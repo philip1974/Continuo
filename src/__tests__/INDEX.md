@@ -494,6 +494,7 @@
 ## [窗口缩放比例(devicePixelRatio)变化后重算像素相关布局](./device-pixel-ratio-change/README.md)
 
 - [`device-pixel-ratio.spec.ts`](./device-pixel-ratio-change/device-pixel-ratio.spec.ts)
+- [`terminal-window-reattach.spec.ts`](./device-pixel-ratio-change/terminal-window-reattach.spec.ts)
 
 ## [对话框的可访问说明(aria-describedby / alertdialog)](./dialog-accessible-description/README.md)
 

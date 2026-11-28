@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-// BDD:终端面板把 dockview 显隐 / location 变化告知 WebGL 渲染器(切 tab 不卸载组件,只能靠事件),创建时询问的可见性取 api.isVisible。
+// BDD:终端面板把 dockview 显隐 / location 变化告知 WebGL 渲染器(切 tab 不卸载组件,只能靠事件),创建时询问的可见性取 api.isVisible;
+// location 变化先让 xterm 改用新窗口(reattachWindow)。
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 
 const hoisted = vi.hoisted(() => ({
   setRendererVisible: vi.fn(),
+  reattachWindow: vi.fn(),
+  calls: [] as string[],
   options: null as null | { isVisible?: () => boolean },
 }));
 
@@ -18,6 +21,7 @@ vi.mock('../../panels/Terminal/useTerminal', () => ({
       requestFit: vi.fn(),
       focus: vi.fn(),
       setRendererVisible: hoisted.setRendererVisible,
+      reattachWindow: hoisted.reattachWindow,
       searchApi: { open: vi.fn(), close: vi.fn(), isOpen: false },
       contextMenuActions: {
         hasSelection: () => false,
@@ -44,7 +48,11 @@ import { TerminalPanelView } from '../../panels/Terminal/TerminalPanelView';
 import { useTerminalStore } from '../../stores/terminal.store';
 
 beforeEach(() => {
-  hoisted.setRendererVisible.mockClear();
+  hoisted.setRendererVisible.mockReset();
+  hoisted.reattachWindow.mockReset();
+  hoisted.calls = [];
+  hoisted.setRendererVisible.mockImplementation(() => void hoisted.calls.push('renderer'));
+  hoisted.reattachWindow.mockImplementation(() => void hoisted.calls.push('reattach'));
   useTerminalStore.setState({
     sessions: [
       { id: 't1', title: 't1', cwd: '/', originHint: 'user', createdAt: 0, exitCode: null, ownerWindowId: 1 },
@@ -86,14 +94,21 @@ describe('终端面板显隐 → WebGL 渲染器', () => {
     expect(hoisted.setRendererVisible).toHaveBeenLastCalledWith(true);
 
     hoisted.setRendererVisible.mockClear();
+    hoisted.calls = [];
     onLocation!();
     expect(hoisted.setRendererVisible).not.toHaveBeenCalled(); // 等 location 落定(微任务)
+    expect(hoisted.reattachWindow).not.toHaveBeenCalled();
     await Promise.resolve();
     expect(hoisted.setRendererVisible).toHaveBeenCalledWith(true);
+    // xterm 先改用新窗口,再按新窗口重建 WebGL
+    expect(hoisted.calls).toEqual(['reattach', 'renderer']);
     hoisted.setRendererVisible.mockClear();
+    hoisted.reattachWindow.mockClear();
     api.isVisible = false;
     onLocation!();
     await Promise.resolve();
     expect(hoisted.setRendererVisible).not.toHaveBeenCalled();
+    // 隐藏时也换窗口(DPR / 行列按所在窗口算,重新可见前就对)
+    expect(hoisted.reattachWindow).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,6 +11,7 @@
 // - scroll:终端滚动命令(⌘Home / ⌘End / PageUp …,见 terminal-hotkeys TERMINAL_SCROLL_COMMANDS)滚动视口。
 // - readText:当前缓冲区文本(e2e 测试钩子读终端内容;WebGL 渲染时 DOM 里没有文字)。
 // - readViewport:视口位置(e2e 测试钩子读滚动结果)。
+// - readRender:行列与渲染用的设备像素比 / cell 宽(e2e 测试钩子验 popout 子窗按子窗 DPR 算行列)。
 //
 // stale 安全:createCallbackRegistry 的 disposer 带 Symbol token,同 id 被新注册覆盖后旧
 // disposer 不会误删新句柄;句柄内部用 termRef.current?.focus() 等 optional chain,
@@ -26,6 +27,14 @@ export interface TerminalViewport {
   readonly alternate: boolean;
 }
 
+/** 渲染尺寸:行列、xterm 渲染所用窗口的 devicePixelRatio 与 CSS cell 宽(取不到 → null)。 */
+export interface TerminalRenderInfo {
+  readonly cols: number;
+  readonly rows: number;
+  readonly devicePixelRatio: number | null;
+  readonly cellWidth: number | null;
+}
+
 export interface TerminalPanelHandles {
   readonly focus: () => void;
   readonly openSearch: () => void;
@@ -35,6 +44,7 @@ export interface TerminalPanelHandles {
   readonly clipboard: (action: TerminalClipboardCommand['action']) => void;
   readonly readText: () => string;
   readonly readViewport: () => TerminalViewport | null;
+  readonly readRender?: () => TerminalRenderInfo | null;
 }
 
 const handlesRegistry = createCallbackRegistry<TerminalPanelHandles>();
@@ -78,6 +88,11 @@ export function runTerminalPanelClipboard(panelId: string, action: TerminalClipb
 /** 该 panel 的视口位置;未注册 → null。 */
 export function readTerminalPanelViewport(panelId: string): TerminalViewport | null {
   return handlesRegistry.get(panelId)?.readViewport() ?? null;
+}
+
+/** 该 panel 的渲染尺寸;未注册 → null。 */
+export function readTerminalPanelRender(panelId: string): TerminalRenderInfo | null {
+  return handlesRegistry.get(panelId)?.readRender?.() ?? null;
 }
 
 /** 该 panel 当前缓冲区文本(每行去尾空白,\n 连接);未注册 → null。 */

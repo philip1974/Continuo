@@ -59,7 +59,7 @@ import {
   type TerminalClipboardCommand,
   type TerminalScrollAction,
 } from './terminal-hotkeys';
-import type { TerminalViewport } from './terminal-panel-handles';
+import type { TerminalRenderInfo, TerminalViewport } from './terminal-panel-handles';
 import { TERMINAL_ALT_BUFFER_ATTR, TERMINAL_ATTR, TERMINAL_SELECTION_ATTR } from '@/lib/editor-text-focus';
 import { createOutputCoalescer } from './output-coalescer';
 import { replaySegments, replayWithDimensions } from './history-replay';
@@ -561,6 +561,8 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
   const searchAddonRef = useRef<SearchAddon | null>(null);
   // 拖拽等高频尺寸变化入口(容器 RO / 侧栏 / dock 尺寸)走它:长 buffer 时列变化防抖。
   const resizeDebouncerRef = useRef<ReturnType<typeof createResizeDebouncer> | null>(null);
+  /** 容器换了窗口(popout)时让 xterm 跟过去,见 doInitXterm 的 syncTermWindow。 */
+  const syncTermWindowRef = useRef<(() => void) | null>(null);
   // 性能 P9:本终端上次发往 main/PTY 的网格尺寸。fit() 后只有 cols/rows 真变化才发
   // resize IPC —— 侧栏拖拽/窗口 resize 多为像素级变化不改格子数,跳过无效 IPC+PTY resize。
   const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null);
@@ -1014,29 +1016,42 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     resizeDebouncerRef.current = resizeDebouncer;
     // 窗口换到缩放比例不同的屏(DPR 变):容器 CSS 尺寸不变、RO 不触发,但 cell 的设备像素尺寸变了 → 行列要重算
     //(VSCode PixelRatio.onDidChange)。等 xterm 自己的 DPR 监听先更新 cell 尺寸(媒体查询 change 都在渲染步骤的
-    // rAF 之前派发),下一帧再 fit。终端拖进 / 拖出 popout 时容器重新布局、RO 触发 → 顺带改听新窗口。
+    // rAF 之前派发),下一帧再 fit。
     let dprFitFrame: { readonly win: Window; readonly id: number } | null = null;
     const cancelDprFit = () => {
       if (dprFitFrame) dprFitFrame.win.cancelAnimationFrame(dprFitFrame.id);
       dprFitFrame = null;
     };
-    const dprWatch = watchDevicePixelRatio(
-      () => container.ownerDocument.defaultView,
-      () => {
-        const win = container.ownerDocument.defaultView;
-        if (!win) return;
-        cancelDprFit();
-        dprFitFrame = {
-          win,
-          id: win.requestAnimationFrame(() => {
-            dprFitFrame = null;
-            resizeDebouncer.request();
-          }),
-        };
-      },
-    );
-    const ro = new ResizeObserver(() => {
+    const fitNextFrame = () => {
+      const win = container.ownerDocument.defaultView;
+      if (!win) return;
+      cancelDprFit();
+      dprFitFrame = {
+        win,
+        id: win.requestAnimationFrame(() => {
+          dprFitFrame = null;
+          resizeDebouncer.request();
+        }),
+      };
+    };
+    const dprWatch = watchDevicePixelRatio(() => container.ownerDocument.defaultView, fitNextFrame);
+    // 终端拖进 / 拖出 popout 子窗(容器随组搬到另一个窗口的文档):xterm 只在 open 时取所在窗口(CoreBrowserService.window:
+    // DPR、DPR 监听、可见性观察、WebGL canvas 的设备像素观察都跟它走),已打开的再 open 一次才换成元素现在所在的窗口(不重建
+    // DOM,焦点 / 选区 / 滚动位置不变)—— 同 VSCode terminalInstance.attachToElement 的 `raw.open(raw.element)`。随后
+    // xterm 按新窗口 DPR 重算 cell 尺寸,下一帧按它重算行列。由容器 RO 与面板 onDidLocationChange(reattachWindow)触发。
+    let termWindow = container.ownerDocument.defaultView;
+    const syncTermWindow = () => {
       dprWatch.sync();
+      const win = container.ownerDocument.defaultView;
+      if (!win || win === termWindow) return;
+      termWindow = win;
+      term.open(container);
+      term.refresh(0, term.rows - 1);
+      fitNextFrame();
+    };
+    syncTermWindowRef.current = syncTermWindow;
+    const ro = new ResizeObserver(() => {
+      syncTermWindow();
       resizeDebouncer.request();
     });
     ro.observe(container);
@@ -1067,6 +1082,7 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
         fileLinksDisposable.dispose();
         searchResultsDisposable.dispose();
         ro.disconnect();
+        if (syncTermWindowRef.current === syncTermWindow) syncTermWindowRef.current = null;
         dprWatch.dispose();
         cancelDprFit();
         resizeDebouncer.dispose();
@@ -1236,6 +1252,24 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     const buffer = termRef.current?.buffer.active;
     if (!buffer) return null;
     return { viewportY: buffer.viewportY, baseY: buffer.baseY, alternate: buffer.type === 'alternate' };
+  }, []);
+
+  // e2e 测试钩子:xterm 渲染所用窗口的 DPR 与 cell 宽(私有字段,取不到 → null;xterm 改名只影响测试钩子)
+  const readRender = useCallback((): TerminalRenderInfo | null => {
+    const term = termRef.current;
+    if (!term) return null;
+    const core = (term as unknown as {
+      _core?: {
+        _coreBrowserService?: { dpr?: number };
+        _renderService?: { dimensions?: { css?: { cell?: { width?: number } } } };
+      };
+    })._core;
+    return {
+      cols: term.cols,
+      rows: term.rows,
+      devicePixelRatio: core?._coreBrowserService?.dpr ?? null,
+      cellWidth: core?._renderService?.dimensions?.css?.cell?.width ?? null,
+    };
   }, []);
 
   const readText = useCallback((): string => {
@@ -1429,6 +1463,8 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
   );
 
   const setRendererVisible = useCallback((visible: boolean) => webglRef.current?.setVisible(visible), []);
+  /** 面板换了位置(拖进 / 拖出 popout):容器在新窗口里时让 xterm 改用该窗口(DPR / 行列按它算)。 */
+  const reattachWindow = useCallback(() => syncTermWindowRef.current?.(), []);
 
   return {
     containerRef,
@@ -1440,9 +1476,11 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     scroll,
     readText,
     readViewport,
+    readRender,
     contextMenuActions,
     runClipboard,
     searchApi,
     setRendererVisible,
+    reattachWindow,
   };
 }

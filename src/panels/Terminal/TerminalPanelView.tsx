@@ -133,10 +133,12 @@ function TerminalPanelContent({
     scroll,
     readText,
     readViewport,
+    readRender,
     contextMenuActions,
     runClipboard,
     searchApi,
     setRendererVisible,
+    reattachWindow,
   } = useTerminal(sessionId, { onExitDismiss, focusOnInit, inputAriaLabel, isVisible });
   const { ref: dropZoneRef } = useTerminalDragDrop({ sessionId, focus, api });
   // tab 右键「重命名…」→ 本面板显示重命名框;portal 进面板所在文档的 body(popout 子窗画在子窗),关闭后焦点回终端。
@@ -166,8 +168,9 @@ function TerminalPanelContent({
       clipboard: runClipboard,
       readText,
       readViewport,
+      readRender,
     });
-  }, [api.id, focus, searchApi.open, clear, scroll, runClipboard, readText, readViewport]);
+  }, [api.id, focus, searchApi.open, clear, scroll, runClipboard, readText, readViewport, readRender]);
 
   // issue #38 R2: ref-capture latest searchApi.isOpen so the
   // onDidActiveChange handler reads fresh value without re-creating
@@ -212,9 +215,11 @@ function TerminalPanelContent({
       setRendererVisible(event.isVisible);
       if (event.isVisible) tryFit();
     });
-    // 拖进 / 拖出 popout 子窗:可见性未必变化,但 canvas 换了窗口,可见时按新窗口重建(VSCode updateGpuRendererWindow)
+    // 拖进 / 拖出 popout 子窗:xterm 先改用新窗口(VSCode attachToElement 的 raw.open),再在可见时按新窗口重建 WebGL
+    //(updateGpuRendererWindow)。可见性未必变化,但 canvas 换了窗口。
     const locationDisposable = api.onDidLocationChange(() => {
       queueMicrotask(() => {
+        reattachWindow();
         if (api.isVisible) setRendererVisible(true);
       });
     });
@@ -227,7 +232,7 @@ function TerminalPanelContent({
       visibilityDisposable.dispose();
       locationDisposable.dispose();
     };
-  }, [api, fit, requestFit, focus, setRendererVisible]);
+  }, [api, fit, requestFit, focus, setRendererVisible, reattachWindow]);
 
   return (
     <div

@@ -18,7 +18,7 @@
 - **上下文丢失**(`onContextLoss`):卸掉回退 DOM;可见时按退避重试(1s、2s、4s),累计丢失 3 次后不再重试(防抖动);
   丢失时隐藏则等重新显示再装。
 - **WebGL 不可用**(创建 / 加载抛错):保持 DOM,不再重试,控制台告警。
-- **换窗口**:拖进 / 拖出 popout 子窗后在新窗口可见时重建渲染器(canvas 上下文属于原窗口;VSCode `updateGpuRendererWindow`)。
+- **换窗口**:拖进 / 拖出 popout 子窗后先让 xterm 改用新窗口(`reattachWindow`,见 `device-pixel-ratio-change`),再在新窗口可见时重建渲染器(canvas 上下文属于原窗口;VSCode `attachToElement` 先 `raw.open` 再 `updateGpuRendererWindow`)。新渲染器按新窗口 DPR 取纹理图集。
 - 渲染器换了(装上 / 卸下)请求重新 fit(两种渲染器 cell 尺寸可能不同)。
 - 显隐来源:dockview `onDidVisibilityChange`(切 tab 不卸载 React 组件,见 topic-34);popout 移动经 `onDidLocationChange`。
 - 纹理图集按配置在终端间共享,卸 / 装只增减引用;页版本碰撞由 `scripts/vite-xterm-webgl-atlas-version.ts` 修正,

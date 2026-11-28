@@ -32,4 +32,6 @@ export interface ContinuoTestHooks {
   readActiveTerminalText: () => string | null;
   /** 活动 dock 面板是终端 → 其视口位置(viewportY / baseY / 是否备用屏);否则 null。 */
   readActiveTerminalViewport: () => { viewportY: number; baseY: number; alternate: boolean } | null;
+  /** 活动 dock 面板是终端 → 行列与 xterm 渲染所用的 devicePixelRatio / CSS cell 宽;否则 null。 */
+  readActiveTerminalRender: () => { cols: number; rows: number; devicePixelRatio: number | null; cellWidth: number | null } | null;
 }

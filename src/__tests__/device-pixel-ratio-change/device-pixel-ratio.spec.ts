@@ -82,12 +82,12 @@ describe('watchDevicePixelRatio(VSCode DevicePixelRatioMonitor)', () => {
 describe('终端接线(useTerminal)', () => {
   const src = readFileSync(join(process.cwd(), 'src/panels/Terminal/useTerminal.ts'), 'utf8');
 
-  it('监听终端所在窗口的 DPR,变化后下一帧请求重算行列;容器 RO 回调先 sync(拖进 / 拖出 popout 换窗口)', () => {
-    const block = src.slice(src.indexOf('const dprWatch = watchDevicePixelRatio('));
-    const watch = block.slice(0, block.indexOf('const ro = new ResizeObserver'));
-    expect(watch).toMatch(/\(\) => container\.ownerDocument\.defaultView,/);
+  it('监听终端所在窗口的 DPR,变化后下一帧请求重算行列;容器 RO 回调先同步窗口(拖进 / 拖出 popout 换窗口)', () => {
+    const block = src.slice(src.indexOf('const fitNextFrame = () => {'));
+    const watch = src.slice(src.indexOf('const fitNextFrame = () => {'), src.indexOf('const ro = new ResizeObserver'));
     expect(watch).toMatch(/win\.requestAnimationFrame\(\(\) => \{[^}]*resizeDebouncer\.request\(\);/);
-    expect(block).toMatch(/new ResizeObserver\(\(\) => \{\s*dprWatch\.sync\(\);\s*resizeDebouncer\.request\(\);/);
+    expect(watch).toMatch(/watchDevicePixelRatio\(\(\) => container\.ownerDocument\.defaultView, fitNextFrame\)/);
+    expect(block).toMatch(/new ResizeObserver\(\(\) => \{\s*syncTermWindow\(\);\s*resizeDebouncer\.request\(\);/);
   });
 
   it('卸载时摘监听并取消待执行的帧', () => {
