@@ -344,6 +344,10 @@
 
 - [`chrome-select-none.spec.tsx`](./chrome-select-none/chrome-select-none.spec.tsx)
 
+## [清除最近打开 / 编辑器历史 / 命令历史(隐私)](./clear-recent-history/README.md)
+
+- [`clear-history.spec.tsx`](./clear-recent-history/clear-history.spec.tsx)
+
 ## [cli-args-folder (Issue #45)](./cli-args-folder/README.md)
 
 - [`cli-args-folder.spec.ts`](./cli-args-folder/cli-args-folder.spec.ts)
@@ -1503,6 +1507,10 @@
 - [`semver.spec.ts`](./marketplace/semver.spec.ts)
 - [`session-cache.spec.ts`](./marketplace/session-cache.spec.ts)
 
+## [自动检查插件更新可关闭(隐私:extensions.autoCheckUpdates)](./marketplace-auto-check-updates/README.md)
+
+- [`auto-check-updates.spec.tsx`](./marketplace-auto-check-updates/auto-check-updates.spec.tsx)
+
 ## [marketplace reviews-fetcher(评论拉取)](./marketplace-reviews-fetcher/README.md)
 
 - [`reviews-fetcher.spec.ts`](./marketplace-reviews-fetcher/reviews-fetcher.spec.ts)
@@ -1510,6 +1518,10 @@
 ## [marketplace reviews-store](./marketplace-reviews-store/README.md)
 
 - [`reviews-store.spec.ts`](./marketplace-reviews-store/reviews-store.spec.ts)
+
+## [市场评分只用专用令牌(隐私:不悄悄用 GITHUB_TOKEN)](./marketplace-reviews-token/README.md)
+
+- [`reviews-token.spec.tsx`](./marketplace-reviews-token/reviews-token.spec.tsx)
 
 ## [MarketplaceTab(插件市场 SettingTab)](./marketplace-tab/README.md)
 
@@ -2211,6 +2223,10 @@
 ## [special-file-open(打开 FIFO / socket 等特殊文件)](./special-file-open/README.md)
 
 - [`special-file-open.spec.ts`](./special-file-open/special-file-open.spec.ts)
+
+## [关闭 Chromium 拼写检查(隐私)](./spellcheck-disabled/README.md)
+
+- [`spellcheck-disabled.spec.ts`](./spellcheck-disabled/spellcheck-disabled.spec.ts)
 
 ## [splash-terminal-ready-barrier](./splash-terminal-ready-barrier/README.md)
 

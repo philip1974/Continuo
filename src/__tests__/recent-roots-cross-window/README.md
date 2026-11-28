@@ -23,6 +23,8 @@ A、B 两窗,A 打开 /x 落盘后盘上为 `[/x, …]`;B 任意一次落盘(展
 - `removeRecentRoot(list, path)`:移除同一项(比较键同 `promoteRecentRoot`),其余顺序不变。
 - IPC `explorer:remove-recent { path }`(入参校验同 touch):文件锁内重读盘 → 移除 → 写盘 → 广播
   `explorer:recent-changed`;盘上无文件不写不广播。陈旧窗口随后的 `explorer:write` 不会把已移除项写回。
+- IPC `explorer:clear-recent`(无参;「清除最近打开…」,见 `clear-recent-history`):文件锁内重读盘 → 列表清空 → 写盘 →
+  广播空列表;盘上无文件不写不广播;带参数拒绝。
 - `pinned` 同形,但目前无运行时修改入口(各窗写回的都是盘上同一份),暂不处理;加 pin/unpin 时须同样改增量。
 
 ### renderer(`src/lib/persist/explorer-persist.ts`)
@@ -32,6 +34,7 @@ A、B 两窗,A 打开 /x 落盘后盘上为 `[/x, …]`;B 任意一次落盘(展
 - 收到 `onRecentChanged(list)` → 以 main 列表覆盖本窗 store(main 权威、按序推送);这次 store 变化不回发 touch。
 - `forgetRecentRoot(path)`(最近列表的 × / Delete / 不存在时确认删除):先发 `removeRecent(path)`,再立即从本窗
   store 去掉该项;移除头部时不把新头部当作置顶回发 touch。未接上持久化时只改本窗。
+- `clearRecentRoots()`:先发 `clearRecent()`(失败有可见反馈),再立即清空本窗 store,不发 touch。未接上持久化时只改本窗。
 
 ## 规范文件
 

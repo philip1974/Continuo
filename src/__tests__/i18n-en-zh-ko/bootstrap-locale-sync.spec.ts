@@ -168,6 +168,7 @@ vi.mock('@/plugins/protocol/handler', () => ({
 }));
 
 vi.mock('@/marketplace/update-store', () => ({
+  autoCheckUpdatesEnabled: () => true,
   useUpdateStore: {
     getState: () => ({ refresh: mocks.updateRefresh }),
   },

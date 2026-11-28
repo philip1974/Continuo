@@ -1,6 +1,6 @@
 // 更新检查 store(Phase 3)。
 //
-// 启动时静默 refresh:拉索引 → 为已安装插件命中的 entry 拉远程 manifest → 存远端版本表。
+// 启动时静默 refresh(设置 extensions.autoCheckUpdates 关则不做,见 autoCheckUpdatesEnabled):拉索引 → 为已安装插件命中的 entry 拉远程 manifest → 存远端版本表。
 // 可用更新 = 已安装列表 × 远端版本 × dismissed 现算(useAvailableUpdates),
 // IconSidebar 角标 + MarketplaceTab 按钮都读它。
 //
@@ -20,6 +20,16 @@ import type { MarketplaceEntry } from './types';
 import { createLatestGuard } from '@/lib/latest-wins';
 import { APP_VERSION } from '@/lib/app-version';
 import { admitManifestVersion } from '@/plugins/manifest';
+import { getStoredSettingValue } from '@/plugins/settings/values-store';
+import { EXTENSIONS_AUTO_CHECK_UPDATES } from '@/plugins/settings/core-setting-specs';
+
+/**
+ * 设置 extensions.autoCheckUpdates(默认开):关 → 启动与打开市场页都不自动检查(手动「检查更新」照常)。
+ * BDD: src/__tests__/marketplace-auto-check-updates/
+ */
+export function autoCheckUpdatesEnabled(): boolean {
+  return (getStoredSettingValue(EXTENSIONS_AUTO_CHECK_UPDATES.id) ?? EXTENSIONS_AUTO_CHECK_UPDATES.default) !== false;
+}
 
 // 边界(E234):manifest 拉取最大并发数。8-16 区间足以掩盖网络延迟又不打爆本地/远端。
 export const MAX_MANIFEST_FETCH_CONCURRENCY = 12;

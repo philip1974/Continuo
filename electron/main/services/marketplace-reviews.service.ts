@@ -1,7 +1,10 @@
-// 安全 S4:marketplace reviews 拉取移到 main 进程。token 走运行时 GITHUB_TOKEN env,
+// 安全 S4:marketplace reviews 拉取移到 main 进程。token 走运行时专用环境变量 CONTINUO_MARKETPLACE_GITHUB_TOKEN,
 // 绝不内联进 renderer 产物;只跑固定查询,renderer 接触不到 token。
+// 隐私:不读通用的 GITHUB_TOKEN —— 很多人为 gh / CI 工具在 shell 里设了它,此前会在用户不知情时以其 GitHub 身份请求
+// GitHub(请求带身份,GitHub 能把这次访问与账号关联)。只有专门为 Continuo 设了这个变量才带令牌请求;评分区标明
+//「以你的 GitHub 身份获取」。BDD: src/__tests__/marketplace-reviews-token/
 //
-// 无 GITHUB_TOKEN(prod GUI 启动常态)→ available:false,renderer 降级到 cache。
+// 未设(prod GUI 启动常态)→ available:false,renderer 降级到 cache。
 
 import type {
   FetchReviewsResult,
@@ -80,8 +83,11 @@ interface GraphqlResp {
   readonly errors?: readonly { readonly message: string }[];
 }
 
+/** 评分专用令牌的环境变量名(不读通用的 GITHUB_TOKEN,见文件头)。 */
+export const MARKETPLACE_TOKEN_ENV = 'CONTINUO_MARKETPLACE_GITHUB_TOKEN';
+
 function readToken(): string | null {
-  const t = process.env['GITHUB_TOKEN'] ?? '';
+  const t = process.env[MARKETPLACE_TOKEN_ENV] ?? '';
   return t.length > 0 ? t : null;
 }
 
@@ -110,7 +116,7 @@ function toNode(n: GraphqlNode): MarketplaceReviewNode {
 }
 
 /**
- * 用运行时 GITHUB_TOKEN 拉全部 reviews discussions(分页),返回原始 nodes。
+ * 用运行时 CONTINUO_MARKETPLACE_GITHUB_TOKEN 拉全部 reviews discussions(分页),返回原始 nodes。
  * 无 token → available:false（renderer 降级 cache）。GraphQL/网络错误 → throw（safeHandle
  * 包成 IpcFail，renderer 退守 cache）。
  */

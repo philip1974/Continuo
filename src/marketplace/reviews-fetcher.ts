@@ -1,7 +1,7 @@
 // 评论拉取(doc/15 Phase 1)。
 //
 // 安全 S4(安全审计):token + GitHub GraphQL fetch 已移到 **main 进程**
-// (electron/main/services/marketplace-reviews.service.ts),token 走运行时 GITHUB_TOKEN
+// (electron/main/services/marketplace-reviews.service.ts),token 走运行时 CONTINUO_MARKETPLACE_GITHUB_TOKEN
 // env,绝不内联进 renderer 产物。本文件(renderer)只经 IPC 拿聚合前的 discussion
 // nodes,做 parse/aggregate + sessionStorage 缓存,**接触不到 token**。
 //
@@ -42,7 +42,7 @@ const EMPTY_REVIEW_AGGREGATES: ReadonlyMap<string, PluginAggregateRating> =
  * 拉所有 reviews,按 plugin id 聚合。token + 网络在 main(IPC)。
  *
  * - cache 新鲜 且非 force → 走 cache
- * - main 无 GITHUB_TOKEN(available:false)→ 有 cache 返 cache,否则抛 NO_TOKEN
+ * - main 未设 CONTINUO_MARKETPLACE_GITHUB_TOKEN(available:false)→ 有 cache 返 cache,否则抛 NO_TOKEN
  * - 网络/IPC 失败 → 退守 cache;无 cache 抛
  * - forceRefresh → 跳 cache 强拉
  */

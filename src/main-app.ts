@@ -33,7 +33,7 @@ import { isPopoutWindow } from './lib/popout-mode';
 import { prefetchDockLayout } from './shell/dock/layout-prefetch';
 import { installPopoutWindowMoveHook } from './shell/dock/popout-window-move';
 import { installPopoutWindowStateTracking } from './shell/dock/popout-window-state';
-import { useUpdateStore } from './marketplace/update-store';
+import { autoCheckUpdatesEnabled, useUpdateStore } from './marketplace/update-store';
 import { useKeybindingsStore } from './plugins/keybindings/keybindings-store';
 import {
   getStoredSettingValue,
@@ -229,7 +229,12 @@ export async function init(): Promise<void> {
   // Marketplace Phase 3:启动时静默拉一次更新清单(IconSidebar 角标用),排在插件扫描完成之后 —— refresh 按
   // listAll() 裁剪,扫描前为空会直接落空;不等激活(可能挂在授权弹窗上)。popout 已在上方早退,此处恒为主窗。
   // fire-and-forget,不阻塞 UI 渲染;失败 console.warn 不抛。
-  void initPluginsThenCheckUpdates(userPluginManager, () => useUpdateStore.getState().refresh()).catch(
+  // 设置 extensions.autoCheckUpdates 关 → 不检查(零请求)。
+  void initPluginsThenCheckUpdates(
+    userPluginManager,
+    () => useUpdateStore.getState().refresh(),
+    autoCheckUpdatesEnabled,
+  ).catch(
     (err) => console.warn('[main] user plugin manager init failed', err),
   );
   // M-Plugin v4.3.1 mtime watch → 热重载;终审 P1 跨窗口卸载 / 启停 / 新安装广播 → 本窗口同步(幂等、不触盘)。
@@ -284,6 +289,7 @@ export async function init(): Promise<void> {
       write: (snap) => coApi.explorer.write(snap),
       touchRecent: (path) => coApi.explorer.touchRecent(path),
       removeRecent: (path) => coApi.explorer.removeRecent(path),
+      clearRecent: () => coApi.explorer.clearRecent(),
       onRecentChanged: (cb) => coApi.explorer.onRecentChanged(cb),
       switchWorkspace: (input) => coApi.explorer.switchWorkspace(input),
     },

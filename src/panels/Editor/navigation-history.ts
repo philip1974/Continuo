@@ -69,6 +69,11 @@ export function navigationStack(): EditorNavigationStack {
   return stack;
 }
 
+/** 清空后退 / 前进栈(「清除编辑器历史记录」,VSCode HistoryService.clear → clearEditorNavigationStacks);执行中的导航照常完成。 */
+export function clearNavigationHistory(): void {
+  stack = new EditorNavigationStack();
+}
+
 /** 清空(规范用)。 */
 export function resetNavigationHistory(): void {
   stack = new EditorNavigationStack();

@@ -1535,6 +1535,9 @@ app.whenReady().then(async () => {
   installPermissionHandlers(session.defaultSession);
   // 安全:拒绝带主机名的 file: 请求(Windows UNC/SMB 外连泄露 NTLM,见 file-request-policy)。
   installFileRequestGuard(session.defaultSession, RENDERER_FILE);
+  // 隐私:会话级也关掉拼写检查(各窗口 webPreferences.spellcheck 已为 false),保证不初始化拼写服务、不下载词典
+  //(Windows / Linux 从 Google CDN 下载)。BDD: src/__tests__/spellcheck-disabled/
+  session.defaultSession.setSpellCheckerEnabled(false);
 
   const userData = app.getPath('userData');
   const explorerFile = path.join(userData, EXPLORER_FILE_NAME);

@@ -240,3 +240,24 @@ describe('explorer:remove-recent · 多窗口', () => {
     expect(blank.ok).toBe(false);
   });
 });
+
+describe('explorer:clear-recent(清除最近打开)· 多窗口', () => {
+  it('锁内写盘清空列表 → 向所有窗口广播空列表;陈旧窗口随后整表落盘不写回', async () => {
+    await fs.writeFile(explorerFile, JSON.stringify(diskWith(['/old', '/x'])), 'utf-8');
+    const r = await invoke(EXPLORER_CHANNELS.CLEAR_RECENT, undefined, senderA);
+    expect(r).toEqual({ ok: true, data: undefined });
+    expect((await loadExplorer(explorerFile))?.workspace.recentRoots).toEqual([]);
+    expect(recentSends(winA).at(-1)).toEqual({ recentRoots: [] });
+    expect(recentSends(winB).at(-1)).toEqual({ recentRoots: [] });
+    await invoke(EXPLORER_CHANNELS.WRITE, writableFor(1, ['/old', '/x']), senderB);
+    expect((await loadExplorer(explorerFile))?.workspace.recentRoots).toEqual([]);
+  });
+
+  it('盘上无 explorer.json → 不写不广播;带参数 → 拒绝', async () => {
+    await invoke(EXPLORER_CHANNELS.CLEAR_RECENT, undefined, senderA);
+    expect(await loadExplorer(explorerFile)).toBeNull();
+    expect(recentSends(winA)).toEqual([]);
+    const bad = (await invoke(EXPLORER_CHANNELS.CLEAR_RECENT, { path: '/x' }, senderA)) as { ok: boolean };
+    expect(bad.ok).toBe(false);
+  });
+});

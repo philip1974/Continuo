@@ -50,6 +50,11 @@ export function buildCommonWebPreferences(
     // 暂停 paint 后永久不退出 → 进程健康但屏幕静止。Continuo 是 IDE 类应用,
     // 窗口永远应保持 paint;关掉节流。
     backgroundThrottling: false,
+    // 隐私:关掉 Chromium 内建拼写检查(VSCode windows.ts defaultBrowserWindowOptions 同:spellcheck: false)。开着时 Windows /
+    // Linux 会按界面语言从 Google CDN 下载 hunspell 词典(macOS 用系统拼写服务),且 Markdown 编辑模式(contenteditable)
+    // 里画红色波浪线却没有改正入口。主窗与 popout 子窗(setWindowOpenHandler 的 overrideBrowserWindowOptions)都用本函数。
+    // BDD: src/__tests__/spellcheck-disabled/
+    spellcheck: false,
     additionalArguments,
   };
 

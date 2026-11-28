@@ -224,6 +224,8 @@ const api = {
     /** 从全局「最近打开」移除一项(main 锁内移除后广播 onRecentChanged). */
     removeRecent: (path: string): Promise<IpcResult<void>> =>
       ipcRenderer.invoke(EXPLORER_CHANNELS.REMOVE_RECENT, { path }),
+    /** 清空全局「最近打开」(main 锁内写盘后广播 onRecentChanged). */
+    clearRecent: (): Promise<IpcResult<void>> => ipcRenderer.invoke(EXPLORER_CHANNELS.CLEAR_RECENT),
     /** 同一窗口切换 root:存切走前的状态为旧 root 的快照,返回切到的 root 的快照(无则 null;形态由 main zod 校验). */
     switchWorkspace: (input: { save: unknown; open: string | null }): Promise<IpcResult<unknown | null>> =>
       ipcRenderer.invoke(EXPLORER_CHANNELS.SWITCH_WORKSPACE, input),
@@ -612,7 +614,7 @@ const api = {
   marketplace: {
     /**
      * 安全 S4:拉 marketplace reviews。token + GitHub fetch 在 main(运行时
-     * GITHUB_TOKEN,绝不内联进 renderer);main 跑固定查询,返回聚合前 nodes。
+     * CONTINUO_MARKETPLACE_GITHUB_TOKEN,绝不内联进 renderer);main 跑固定查询,返回聚合前 nodes。
      * 无 token → { available:false, nodes:[] },renderer 降级 cache。
      */
     fetchReviews: (): Promise<IpcResult<FetchReviewsResult>> =>

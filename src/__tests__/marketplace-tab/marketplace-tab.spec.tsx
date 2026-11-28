@@ -1083,7 +1083,7 @@ describe('MarketplaceTab — 更新按钮', () => {
     });
     const updateBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>('button'),
-    ).find((b) => b.textContent?.includes('更新'));
+    ).find((b) => b.textContent?.includes('更新到'));
     expect(updateBtn).toBeDefined();
     fireEvent.click(updateBtn!);
     await waitFor(() => {
@@ -1132,7 +1132,7 @@ describe('MarketplaceTab — 更新按钮', () => {
     fireEvent.click(
       Array.from(
         container.querySelectorAll<HTMLButtonElement>('button'),
-      ).find((b) => b.textContent?.includes('更新'))!,
+      ).find((b) => b.textContent?.includes('更新到'))!,
     );
     await waitFor(() => {
       expect(reload).toHaveBeenCalledWith('a');

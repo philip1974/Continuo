@@ -68,7 +68,7 @@ export function recentlyClosedEditorPaths(): string[] {
   return stack.map((e) => e.path);
 }
 
-/** 测试用:清空。 */
+/** 清空(「清除编辑器历史记录」,VSCode HistoryService.clear 同清 recentlyClosedEditors;规范也用)。 */
 export function clearRecentlyClosedEditors(): void {
   stack = [];
 }

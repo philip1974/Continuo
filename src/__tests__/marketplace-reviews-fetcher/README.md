@@ -6,7 +6,7 @@ discussion nodes,parseReview 抽出有效条目,按 pluginId 聚合 `PluginAggre
 NO_TOKEN;IPC/网络失败时若有 cache → 静默 fallback。**
 
 > 安全 S4:token + GitHub GraphQL fetch + 翻页全在 **main 进程**
-> (`electron/main/services/marketplace-reviews.service.ts`,token 走运行时 `GITHUB_TOKEN`,
+> (`electron/main/services/marketplace-reviews.service.ts`,token 走运行时专用 `CONTINUO_MARKETPLACE_GITHUB_TOKEN`(不读通用 `GITHUB_TOKEN`),
 > 绝不内联进 renderer 产物)。renderer 再无 `VITE_GITHUB_TOKEN` / 直连 GitHub。
 > 见 `src/__tests__/49-polish-bugfixes/security-marketplace-token-main.spec.ts`。
 

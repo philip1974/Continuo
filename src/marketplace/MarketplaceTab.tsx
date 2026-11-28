@@ -13,7 +13,7 @@ import { entryInstallOptions, entryToGitUrl, type MarketplaceEntry } from './typ
 import { fetchMarketplaceIndex, MARKETPLACE_NETWORK } from './fetcher';
 import { applyFilter, collectAllTags } from './filter';
 import { clampSearchQuery } from '@/lib/search-query';
-import { useAvailableUpdates, useUpdateStore, type AvailableUpdate } from './update-store';
+import { autoCheckUpdatesEnabled, useAvailableUpdates, useUpdateStore, type AvailableUpdate } from './update-store';
 import { recordPendingInstall, usePendingInstalls } from '@/plugins/pending-installs-store';
 import { useReviewsStore } from './reviews-store';
 import type { PluginAggregateRating, Review } from './reviews-types';
@@ -147,6 +147,9 @@ export function MarketplaceTab() {
   const reviewsLoading = useReviewsStore((s) => s.loading);
   const reviewsError = useReviewsStore((s) => s.error);
   const reviewsUnavailable = useReviewsStore((s) => s.unavailable);
+  // 评分拿到了 = main 用专用令牌 CONTINUO_MARKETPLACE_GITHUB_TOKEN 请求过 GitHub(没有令牌就没有评分;缓存也只来自本会话带令牌的请求)
+  // → 标明「以你的 GitHub 身份获取」(隐私:请求带用户身份)。
+  const reviewsViaToken = useReviewsStore((s) => s.lastFetchedAt !== null && !s.unavailable && s.error === null);
   // 未配置 token 时评分静默不显示;只有用户手动点过「刷新评分」才给中性提示(否则点了没反应无从理解)。
   const [reviewsRefreshClicked, setReviewsRefreshClicked] = useState(false);
   // 索引加载失败后「重试」:递增即重跑拉取 effect(同 QuickOpenModal 扫描失败重试)。
@@ -176,8 +179,18 @@ export function MarketplaceTab() {
 
   // 打开市场页时顺带刷新「可用更新」(remoteVersions):此前只在启动时拉一次,启动时离线则整个会话卡片无更新按钮、
   // 侧栏无角标,直到重启。refresh 自带最新代际守卫(并发 / 过期结果不落库),失败只记日志。
+  // 设置 extensions.autoCheckUpdates 关 → 不顺带检查(VSCode 同),只经下方「检查更新」按钮手动检查。
   useEffect(() => {
-    void useUpdateStore.getState().refresh();
+    if (autoCheckUpdatesEnabled()) void useUpdateStore.getState().refresh();
+  }, []);
+  // 手动「检查更新」(VSCode workbench.extensions.action.checkForUpdates):进行中禁用;完成后没有可用更新 → 说明「已是最新」。
+  const [updateCheck, setUpdateCheck] = useState<'idle' | 'checking' | 'done'>('idle');
+  const checkForUpdates = useCallback(() => {
+    setUpdateCheck('checking');
+    void useUpdateStore
+      .getState()
+      .refresh()
+      .finally(() => setUpdateCheck('done'));
   }, []);
 
   useEffect(() => {
@@ -468,6 +481,19 @@ export function MarketplaceTab() {
           {reviewsLoading ? t('marketplace.reviews.refreshing') : ''}
         </span>
       </div>
+      <div className="flex flex-wrap items-center justify-end gap-2 text-2xs text-fg-dim">
+        {updateCheck === 'done' && updates.length === 0 && <span role="status">{t('marketplace.updates_none')}</span>}
+        {/* native button:与上方「刷新评分」同款紧凑文本按钮(design Button 尺寸不适用);颜色走语义 token。 */}
+        <button
+          type="button"
+          onClick={checkForUpdates}
+          disabled={updateCheck === 'checking'}
+          aria-busy={updateCheck === 'checking'}
+          className="shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50"
+        >
+          {updateCheck === 'checking' ? t('marketplace.updates_checking') : t('marketplace.check_updates')}
+        </button>
+      </div>
       {reviewsError && !reviewsLoading && (
         // 刷新评论失败必须给反馈,否则按钮恢复原样 + 评论区无变化 → 用户无法区分
         // "刷新成功但无新评论" vs "刷新失败"。见第二十二轮 P2-BC。
@@ -482,6 +508,7 @@ export function MarketplaceTab() {
           })}
         </div>
       )}
+      {reviewsViaToken && <div className="text-2xs text-fg-dim">{t('marketplace.reviews.via_token')}</div>}
       {reviewsUnavailable && reviewsRefreshClicked && !reviewsLoading && (
         // 未配置 token 是正常状态:中性提示(非 alert、非错误色),仅在用户主动刷新后出现。
         <div className="text-2xs text-fg-dim" role="status">

@@ -4,10 +4,12 @@
 // ⌘Enter / ⌘ 单击(Windows / Linux Ctrl)在新窗口打开(openRecentRootInNewWindow,同「在新窗口打开文件夹…」;VSCode 同,占位文字
 // 照抄其提示)。
 // 列表机制(虚拟化 / 键盘 / ARIA)走共享 usePickerList,与命令面板 / Quick Open 一致。
+// 底部「清除最近打开…」= workbench.action.clearRecentFiles(确认后清空;VSCode 在文件 ▸ 打开最近 子菜单末项,BDD:
+// src/__tests__/clear-recent-history/)。
 // BDD: src/__tests__/workbench-missing-commands/
 
 import { useMemo } from 'react';
-import { Input, Modal, TruncateStart } from '@/design';
+import { Button, Input, Modal, TruncateStart } from '@/design';
 import { useT } from '@/i18n';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { pathEquals } from '@/lib/path-cross';
@@ -21,6 +23,7 @@ import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { fuzzyFilter } from '../command-palette/fuzzy';
 import { useOpenRecentStore } from './store';
+import { requestClearHistory } from '../clear-history/clear-history';
 
 interface RecentItem {
   readonly path: string;
@@ -149,6 +152,18 @@ function OpenRecentBody({ onMissing }: { readonly onMissing: (path: string) => v
             })}
           </ul>
         )}
+      </div>
+      <div className="flex justify-end border-t border-line px-2 py-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            close();
+            requestClearHistory('recentlyOpened');
+          }}
+        >
+          {t('open_recent.clear')}
+        </Button>
       </div>
     </div>
   );

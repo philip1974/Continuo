@@ -121,6 +121,15 @@ export const useRecentCommandsStore = create<RecentState>((set, get) => ({
   },
 }));
 
+/**
+ * 清除命令历史(VSCode workbench.action.clearCommandHistory → CommandsHistory.clearHistory):本窗立即清空并删掉存储键,
+ * 别的窗口经 storage 事件(下方订阅)同步为空。
+ */
+export function clearRecentCommands(): void {
+  useRecentCommandsStore.setState({ list: EMPTY_RECENT_LIST });
+  clearStoredKey(RECENT_STORAGE_KEY);
+}
+
 // race(R10):跨窗口同步 —— 别窗 record 写了 localStorage 时,本窗重读收敛列表
 // (与 values-store 同款),避免本窗 in-memory 长期陈旧 + 下次 record 基于旧内存(已由
 // live 读修;此处让 UI 即时反映别窗最近命令)。

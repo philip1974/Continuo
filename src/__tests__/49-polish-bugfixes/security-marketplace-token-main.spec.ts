@@ -2,7 +2,7 @@
 // `import.meta.env.VITE_GITHUB_TOKEN` —— Vite 会把 VITE_* 内联进 renderer 产物,任何
 // renderer 内插件 / 拿到打包应用的人都能提取(凭据泄漏 + 配额滥用)。
 //
-// 修复:token + GitHub fetch 移到 main 进程,token 走运行时 GITHUB_TOKEN env,绝不内联。
+// 修复:token + GitHub fetch 移到 main 进程,token 走运行时专用 env CONTINUO_MARKETPLACE_GITHUB_TOKEN(不读通用 GITHUB_TOKEN),绝不内联。
 // 本规范锁定:(1) main 服务无 token → available:false(不发请求);(2) 有 token → 固定
 // 查询 + 分页 + reactions 拍平成 thumbsUp;(3) renderer 源码不再含 VITE_GITHUB_TOKEN /
 // 直连 GitHub GraphQL。
@@ -46,16 +46,16 @@ afterEach(() => {
 });
 
 describe('安全 S4 — marketplace token 在 main(不内联 renderer)', () => {
-  it('无 GITHUB_TOKEN → available:false 且不发任何网络请求(核心:不内联/不需密钥即降级)', async () => {
-    vi.stubEnv('GITHUB_TOKEN', '');
+  it('无 CONTINUO_MARKETPLACE_GITHUB_TOKEN → available:false 且不发任何网络请求(核心:不内联/不需密钥即降级)', async () => {
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', '');
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const r = await fetchReviewNodes();
     expect(r).toEqual({ available: false, nodes: [] });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('有 GITHUB_TOKEN → 带 Bearer 调固定 GraphQL,reactions.totalCount 拍平成 thumbsUp', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+  it('有 CONTINUO_MARKETPLACE_GITHUB_TOKEN → 带 Bearer 调固定 GraphQL,reactions.totalCount 拍平成 thumbsUp', async () => {
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(
@@ -76,7 +76,7 @@ describe('安全 S4 — marketplace token 在 main(不内联 renderer)', () => {
   });
 
   it('分页:hasNextPage=true → 用 endCursor 续拉,nodes 汇总返回', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
@@ -99,7 +99,7 @@ describe('安全 S4 — marketplace token 在 main(不内联 renderer)', () => {
   // 边界(E298):endCursor 回传进下一页请求 body(after)。超 MAX_CURSOR_LEN(2048)的畸形/被篡改 cursor
   // → 停止翻页(cursor 不透明不能截断,否则损坏分页;已收到页仍可用),不把超大 cursor 发出。
   it('E298 超长 endCursor(> 2048)→ 停止翻页,不回传超大 cursor', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
@@ -120,7 +120,7 @@ describe('安全 S4 — marketplace token 在 main(不内联 renderer)', () => {
   });
 
   it('HTTP 非 2xx / GraphQL errors → 抛(safeHandle 包成 IpcFail,renderer 退守 cache)', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 503 }));
     await expect(fetchReviewNodes()).rejects.toThrow(/HTTP 503/);
   });
@@ -147,7 +147,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   });
 
   it('超长 body → 截断到 16384', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     const oversize = {
       data: {
         repository: {
@@ -175,7 +175,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   });
 
   it('节点总数超上限(2000)→ 停止累计/翻页', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     const full = page(
       Array.from({ length: 100 }, (_, i) => ({ pid: `p${i}`, thumbs: 0 })),
       true, // 永远 hasNextPage,靠节点上限收敛
@@ -194,7 +194,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   });
 
   it('响应体 Content-Length 超上限 → 抛(不 json 解析)', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('{}', {
         status: 200,
@@ -211,7 +211,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   // 放行预检,真正的字节闸是读 text 后按 text.length 硬拦。此处伪造一个小 content-length
   // 但响应体远超 8MiB,验证仍在 JSON.parse 之前抛 MARKETPLACE_RESPONSE_TOO_LARGE。
   it('E65 Content-Length 伪造为小值但响应体超 8MiB → 仍抛(text 字节闸,不 json 解析)', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     const hugeBody = 'x'.repeat(9 * 1024 * 1024); // 非合法 JSON 也无妨:在 parse 前就被拦
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(hugeBody, {
@@ -229,7 +229,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   // 错误状态/通知链路放大。
   // 边界(E93):thumbsUp 须非负安全整数 —— 畸形 GraphQL 把点赞数设负数/小数 → canonicalize 0。
   it('E93 reactions.totalCount 负数/小数 → thumbsUp 归 0', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify(
@@ -251,7 +251,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   });
 
   it('E75 GraphQL errors 超量/超长 → 错误 message 有上限 + 截断标记', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     const errors = Array.from({ length: 100 }, (_, i) => ({
       message: `err ${i} ${'z'.repeat(100)}`,
     }));
@@ -270,7 +270,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   // `errors && errors.length > 0` 通过后 `.map` 抛 TypeError → 整次拉取失败退 stale。Array.isArray
   // 守卫后视为无结构化错误跳过(无 data → break → 空 nodes),不抛 TypeError。
   it('E165 errors 非数组({length:1})→ 不抛 TypeError,当无结构化错误', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(JSON.stringify({ errors: { length: 1 }, data: null }), {
         status: 200,
@@ -281,7 +281,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   });
 
   it('E165 errors 为字符串 → 不抛 TypeError', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(JSON.stringify({ errors: 'boom', data: null }), {
         status: 200,
@@ -300,7 +300,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
     ['数组', '[1,2,3]'],
     ['数字', '42'],
   ])('E166 响应顶层为 %s → 抛 MARKETPLACE_RESPONSE_INVALID(非 TypeError)', async (_label, body) => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(body, { status: 200 }),
     );
@@ -313,7 +313,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   // 边界(E106):外部 GraphQL node 可能 null/非对象;toNode 直接读会抛 → 单坏节点让整次拉取失败。
   // 逐节点校验对象形态,坏节点跳过(其余 review 仍可用)。
   it('E106 nodes 含 null/非对象 → 跳过坏节点,不整次失败', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     const resp = {
       data: {
         repository: {
@@ -345,7 +345,7 @@ describe('E57 · marketplace reviews 外部响应边界', () => {
   });
 
   it('E106 pageInfo 畸形(null)→ 不抛,返回已收集节点', async () => {
-    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     const resp = {
       data: {
         repository: {

@@ -618,6 +618,22 @@ export const GENERAL_LANGUAGE: CoreSettingSpec<Locale> = {
 
 // VSCode window.restoreWindows(默认 all):重启时恢复上次退出时开着的全部主窗口(各自的工作区 / 布局 / 几何);关掉只恢复一个
 //(上次最后活动的窗口)。权威值在 main(explorer.json restoreAllWindowsOnLaunch,启动恢复在任何 renderer 之前读),
+/**
+ * 自动检查插件更新(VSCode extensions.autoCheckUpdates,默认开):开 → 启动时(插件扫描完成后)与打开插件市场页时检查已装插件
+ * 有无新版本(向插件市场 —— GitHub 上的索引与各插件 manifest —— 发请求,请求里有已装插件的仓库);关 → 都不检查,市场页的
+ *「检查更新」按钮手动检查(VSCode workbench.extensions.action.checkForUpdates)。BDD: src/__tests__/marketplace-auto-check-updates/
+ */
+export const EXTENSIONS_AUTO_CHECK_UPDATES: CoreSettingSpec<boolean> = {
+  id: 'extensions.autoCheckUpdates',
+  category: 'general',
+  title: 'Auto check plugin updates',
+  titleKey: 'settings.general.auto_check_updates',
+  descriptionKey: 'settings.general.auto_check_updates.desc',
+  type: 'boolean',
+  default: true,
+  priority: 4,
+};
+
 // RestoreWindowsFromSettings 把本值推给 main。
 export const GENERAL_RESTORE_WINDOWS: CoreSettingSpec<boolean> = {
   id: 'window.restoreWindows',

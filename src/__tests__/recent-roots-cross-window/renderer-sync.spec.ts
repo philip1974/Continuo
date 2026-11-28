@@ -10,6 +10,7 @@ import { usePinnedStore } from '../../stores/pinned.store';
 import { useEditorStore } from '../../stores/editor.store';
 import { workspaceRootSelectionGuard } from '../../lib/workspace-root-guard';
 import {
+  clearRecentRoots,
   forgetRecentRoot,
   initExplorerPersistence,
   type ExplorerPersistApi,
@@ -46,6 +47,7 @@ function makeApi(read: ExplorerPersistApi['read']) {
     write: vi.fn(async () => ({ ok: true as const, data: undefined })),
     touchRecent: vi.fn(async (_path: string) => ({ ok: true as const, data: undefined })),
     removeRecent: vi.fn(async (_path: string) => ({ ok: true as const, data: undefined })),
+    clearRecent: vi.fn(async () => ({ ok: true as const, data: undefined })),
     onRecentChanged: vi.fn((cb: (list: string[]) => void) => {
       listener = cb;
       return () => {
@@ -122,5 +124,20 @@ describe('recentRoots 移除 · renderer', () => {
     api.removeRecent.mockRejectedValueOnce(new Error('ipc gone'));
     forgetRecentRoot('/b');
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('recentRoots 清空 · renderer', () => {
+  it('clearRecentRoots → 发 clearRecent(main 锁内清空并广播),本窗列表立即清空,不发 touch;失败有可见反馈', async () => {
+    const { api } = makeApi(async () => ({ ok: true, data: snap(['/a', '/b']) }));
+    await initExplorerPersistence(api);
+    useWorkspaceStore.setState({ recentRoots: ['/a', '/b'] });
+    clearRecentRoots();
+    expect(api.clearRecent).toHaveBeenCalledTimes(1);
+    expect(useWorkspaceStore.getState().recentRoots).toEqual([]);
+    expect(api.touchRecent).not.toHaveBeenCalled();
+    api.clearRecent.mockResolvedValueOnce({ ok: false, code: 'FS_DENIED', message: 'denied' } as never);
+    clearRecentRoots();
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
   });
 });

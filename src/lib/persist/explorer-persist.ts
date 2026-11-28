@@ -132,6 +132,8 @@ export interface ExplorerPersistApi {
   touchRecent?: (path: string) => Promise<IpcResult<void>>;
   /** 从全局「最近打开」移除一项(main 锁内移除并广播)。缺省(测试)则只改本窗。 */
   removeRecent?: (path: string) => Promise<IpcResult<void>>;
+  /** 清空全局「最近打开」(main 锁内写盘并广播)。缺省(测试)则只改本窗。 */
+  clearRecent?: () => Promise<IpcResult<void>>;
   /** 订阅 main 广播的最新 recentRoots(任一窗口 touch / remove 后推给所有窗口),返 unsubscribe。 */
   onRecentChanged?: (cb: (recentRoots: string[]) => void) => () => void;
   /**
@@ -1040,8 +1042,18 @@ function withoutRecentRoot(list: readonly string[], path: string): string[] {
   return list.filter((p) => !pathEquals(p, path));
 }
 
-// 由 wireRecentRootsSync 接上(持久化可信加载后);未接上时 forgetRecentRoot 只改本窗。
+// 由 wireRecentRootsSync 接上(持久化可信加载后);未接上时 forgetRecentRoot / clearRecentRoots 只改本窗。
 let recentRootRemover: ((path: string) => void) | null = null;
+let recentRootsClearer: (() => void) | null = null;
+
+/** 清空「最近打开」(VSCode「清除最近打开…」):main 锁内写盘并广播给所有窗口,本窗立即清空。 */
+export function clearRecentRoots(): void {
+  if (recentRootsClearer !== null) {
+    recentRootsClearer();
+    return;
+  }
+  useWorkspaceStore.setState({ recentRoots: [] });
+}
 
 /**
  * 从「最近打开」移除一项(VSCode「从最近打开列表中删除」):main 锁内从盘上移除并广播给所有窗口,本窗立即更新。
@@ -1080,6 +1092,11 @@ function wireRecentRootsSync(api: ExplorerPersistApi, startupPicks: readonly str
     const removing = api.removeRecent?.(path);
     if (removing) notifyIfFailed(removing);
     applyWithoutTouch(withoutRecentRoot(useWorkspaceStore.getState().recentRoots, path));
+  };
+  recentRootsClearer = () => {
+    const clearing = api.clearRecent?.();
+    if (clearing) notifyIfFailed(clearing);
+    applyWithoutTouch([]);
   };
   if (!touch) return;
   const send = (path: string): void => {

@@ -9,6 +9,7 @@ import { renderCategoryTab } from './lazy-category-tab';
 import { GeneralIcon } from '@/plugins/settings/tab-icons';
 import {
   EDITOR_ACCESSIBILITY_SUPPORT,
+  EXTENSIONS_AUTO_CHECK_UPDATES,
   GENERAL_RESTORE_WINDOWS,
   GENERAL_THEME,
   SCREENCAST_FONT_SIZE,
@@ -36,6 +37,8 @@ export default class GeneralTabPlugin extends Plugin {
     this.addSettingItem(GENERAL_THEME);
     // 启动时恢复所有窗口(VSCode window.restoreWindows;RestoreWindowsFromSettings 推给 main)
     this.addSettingItem(GENERAL_RESTORE_WINDOWS);
+    // 自动检查插件更新(VSCode extensions.autoCheckUpdates;关掉后启动 / 打开市场页不检查,BDD: src/__tests__/marketplace-auto-check-updates/)
+    this.addSettingItem(EXTENSIONS_AUTO_CHECK_UPDATES);
     // 缩放级别(VSCode window.zoomLevel;ZoomLevelFromSettings 推给 main,所有窗口统一)
     this.addSettingItem(WINDOW_ZOOM_LEVEL);
     // 读屏优化(VSCode editor.accessibilitySupport;终端 screenReaderMode 按它 + 系统检测判定)

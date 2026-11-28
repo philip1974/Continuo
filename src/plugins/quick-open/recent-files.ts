@@ -65,6 +65,14 @@ function writeAll(entries: RootEntry[]): void {
   }
 }
 
+/**
+ * 清空所有工作区的最近文件(VSCode「清除最近打开…」/「清除编辑器历史记录」→ HistoryService.clearRecentlyOpened)。各窗口每次都
+ * 读 live 存储,别的窗口随即也看不到。
+ */
+export function clearRecentFiles(): void {
+  clearStoredKey(RECENT_FILES_STORAGE_KEY);
+}
+
 /** 该工作区最近打开的文件(最近在前)。 */
 export function recentFilesFor(root: string): readonly string[] {
   return readAll().find((e) => pathEquals(e.root, root))?.paths ?? [];

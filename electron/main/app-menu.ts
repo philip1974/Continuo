@@ -86,6 +86,8 @@ export function appMenuTemplate(
     command('workbench.action.openRecent', 'menu.file.open_recent'),
     // VSCode 在「打开最近 ▸」子菜单首项;这里「打开最近」是文件夹选择器,紧随其后放同组
     command('workbench.action.reopenClosedEditor', 'menu.file.reopen_closed_editor'),
+    // VSCode「打开最近 ▸」子菜单末项「清除最近打开…」(z_clear 组;确认后清空,BDD: src/__tests__/clear-recent-history/)
+    command('workbench.action.clearRecentFiles', 'menu.file.clear_recent'),
     SEPARATOR,
     // 保存 / 另存为… / 全部保存(VSCode 文件菜单同组;BDD: src/__tests__/editor-save-as/)
     command('workbench.action.files.save', 'menu.file.save'),

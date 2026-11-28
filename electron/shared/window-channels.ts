@@ -187,6 +187,7 @@ export const MENU_COMMAND_IDS = [
   'workbench.action.files.saveAll',
   'workbench.action.toggleAutoSave',
   'workbench.action.reopenClosedEditor',
+  'workbench.action.clearRecentFiles',
   'workbench.action.files.revert',
   'workbench.action.closeActiveEditor',
   'workbench.action.closeFolder',

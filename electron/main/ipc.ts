@@ -272,29 +272,31 @@ export function registerIpc(deps: WindowIpcDeps): void {
   // 全局「最近打开」增量变更(多窗口:explorer:write 不再整表覆盖 recentRoots,见 mergeWritableIntoFull)。
   // 锁内重读盘 → 变更 → 写盘 → 锁内广播(多次变更的广播与写盘同序)。盘上尚无文件(首启)不写不广播:
   // 该窗口随后的 explorer:write 以 writable 值创建文件。
+  const rewriteRecentRoots = (change: (list: readonly string[]) => string[]): Promise<void> =>
+    withExplorerFileMutex(async () => {
+      const current = await loadExplorer(explorerFile);
+      if (!current) return;
+      const recentRoots = change(current.workspace.recentRoots);
+      if (!isDeepStrictEqual(recentRoots, current.workspace.recentRoots)) {
+        await writeExplorerFile(explorerFile, { ...current, workspace: { ...current.workspace, recentRoots } });
+      }
+      broadcastToWindows(
+        EXPLORER_CHANNELS.RECENT_CHANGED,
+        () => ({ recentRoots }),
+        '[explorer] RECENT_CHANGED',
+      );
+    });
   const mutateRecentRoots = (
     channel: string,
     change: (list: readonly string[], path: string) => string[],
   ): void => {
-    safeHandle(channel, TouchRecentInput, async ({ path: root }) => {
-      await withExplorerFileMutex(async () => {
-        const current = await loadExplorer(explorerFile);
-        if (!current) return;
-        const recentRoots = change(current.workspace.recentRoots, root);
-        if (!isDeepStrictEqual(recentRoots, current.workspace.recentRoots)) {
-          await writeExplorerFile(explorerFile, { ...current, workspace: { ...current.workspace, recentRoots } });
-        }
-        broadcastToWindows(
-          EXPLORER_CHANNELS.RECENT_CHANGED,
-          () => ({ recentRoots }),
-          '[explorer] RECENT_CHANGED',
-        );
-      });
-    });
+    safeHandle(channel, TouchRecentInput, ({ path: root }) => rewriteRecentRoots((list) => change(list, root)));
   };
   mutateRecentRoots(EXPLORER_CHANNELS.TOUCH_RECENT, (list, p) => promoteRecentRoot(list, p));
   // VSCode「从最近打开列表中删除」:最近项上的 × / Delete、或打开时发现目录已不存在后确认移除。
   mutateRecentRoots(EXPLORER_CHANNELS.REMOVE_RECENT, (list, p) => removeRecentRoot(list, p));
+  // VSCode「清除最近打开…」(workbench.action.clearRecentFiles → workspacesService.clearRecentlyOpened):清空整个列表。
+  safeHandle(EXPLORER_CHANNELS.CLEAR_RECENT, z.undefined(), () => rewriteRecentRoots(() => []));
 
   // 资源管理器 fs.*(Step 2)
   registerFsIpc();
