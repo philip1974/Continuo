@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 // ⌘D / ⇧⌘L 在大文档里不卡主线程:分片搜索(与 ⌘F 计数同一时间片);小文档(一个时间片内扫完)与 CodeMirror 原命令逐项相同。
-// 扫不完的分片排到后续宏任务:扫描期间只看文档变化(末尾追加接着扫、改到扫过的部分重扫);选区 / effect 事务不作废 ⇧⌘L。
+// 扫不完的分片排到后续宏任务:用户操作(点击 / 方向键 / 输入 / 撤销 / Esc)作废扫描;非用户事务只看文档变化(末尾追加接着扫、
+// 改到扫过的部分重扫),其选区 / effect 事务不作废 ⇧⌘L。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorSelection, EditorState, StateEffect } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorView, keymap } from '@codemirror/view';
+import { cursorLineDown, history, simplifySelection, undo } from '@codemirror/commands';
 import { selectNextOccurrence, selectSelectionMatches } from '@codemirror/search';
 import {
   selectHighlightsSliced,
@@ -293,5 +295,64 @@ describe('大文档:分片、让出主线程', () => {
     vi.runAllTimers();
     expect(v.state.selection.ranges).toHaveLength(1);
     expect(v.state.selection.main.head).toBe(0);
+  });
+
+  // 第七十一轮:扫描期间的用户操作作废扫描 —— 结果不再迟到改写选区(接着打字就会改掉屏幕外多处)
+  const userActions: Array<[string, (v: EditorView) => void]> = [
+    ['点击(select.pointer)', (v) => v.dispatch({ selection: EditorSelection.cursor(3), userEvent: 'select.pointer' })],
+    ['点击原处(选区不变的 select.pointer)', (v) => v.dispatch({ selection: v.state.selection, userEvent: 'select.pointer' })],
+    ['↓(cursorLineDown)', (v) => void cursorLineDown(v)],
+    ['输入(input.type)', (v) => v.dispatch({ changes: { from: 3, insert: 'q' }, userEvent: 'input.type' })],
+    ['末尾输入(input.type,改动在已扫过的部分之后)', (v) => v.dispatch({ changes: { from: v.state.doc.length, insert: 'q' }, userEvent: 'input.type' })],
+    ['删除(delete.backward)', (v) => v.dispatch({ changes: { from: 3, to: 4 }, userEvent: 'delete.backward' })],
+    ['撤销', (v) => {
+      v.dispatch({ changes: { from: 0, insert: 'z' }, userEvent: 'input.type' });
+      undo(v);
+    }],
+    ['Esc(单个光标:不派发事务)', (v) => {
+      v.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    }],
+  ];
+  const editable = (d: string, sel: EditorSelection) => {
+    const v = viewOf(d, sel);
+    v.dispatch({ effects: StateEffect.appendConfig.of([history(), keymap.of([{ key: 'Escape', run: simplifySelection }])]) });
+    return v;
+  };
+  for (const [name, act] of userActions) {
+    it(`⇧⌘L 扫描期间用户${name} → 作废,扫完也不改写选区`, () => {
+      const d = `${wdoc} needle`;
+      const v = editable(d, EditorSelection.single(wat + 2));
+      expect(selectHighlightsSliced(v, slow)).toBe(true);
+      for (let i = 0; i < 3; i++) vi.advanceTimersToNextTimer();
+      act(v);
+      const after = snapshot(v);
+      vi.runAllTimers();
+      expect(snapshot(v)).toBe(after);
+      expect(v.state.selection.ranges).toHaveLength(1);
+    });
+    it(`⌘D 扫描期间用户${name} → 作废`, () => {
+      const d = `${doc}needle`;
+      const v = editable(d, EditorSelection.single(at, at + 6));
+      expect(selectNextOccurrenceSliced(v, slow)).toBe(true);
+      for (let i = 0; i < 3; i++) vi.advanceTimersToNextTimer();
+      act(v);
+      const after = snapshot(v);
+      vi.runAllTimers();
+      expect(snapshot(v)).toBe(after);
+    });
+  }
+
+  it('⇧⌘L 扫描期间非用户事务(外部重载的 revert、无 userEvent 的追加 / 选区)照常放行', () => {
+    const d = `${wdoc} needle`;
+    const v = editable(d, EditorSelection.single(wat + 2));
+    selectHighlightsSliced(v, slow);
+    let n = 0;
+    drain(v, () => {
+      n++;
+      if (n % 3 === 0) v.dispatch({ changes: { from: v.state.doc.length, insert: ' needle' }, userEvent: 'revert' });
+      else if (n % 3 === 1) v.dispatch({ changes: { from: v.state.doc.length, insert: '\nlorem' } });
+      else v.dispatch({ selection: EditorSelection.cursor(wat + 2) });
+    });
+    expect(snapshot(v)).toBe(fresh(v.state.doc.toString(), EditorSelection.single(wat + 2), highlightsRef));
   });
 });

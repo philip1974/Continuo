@@ -1,9 +1,10 @@
 // ⌘D(添加下一个匹配,editor.action.addSelectionToNextFindMatch)/ ⇧⌘L(选择所有匹配,editor.action.selectHighlights)的分片版本。
 // CodeMirror 的 selectNextOccurrence / selectSelectionMatches 一次 SearchCursor 扫到结果为止:词在文档里不再出现时就是整篇
 // (8.7 MB 日志实测约 0.5s 卡住)。这里与 ⌘F 计数同一套分片(find-match-scan / codemirror-find 的 SCAN_SLICE_MS):先在当前按键里扫
-// 一个时间片 —— 小文档就此扫完,行为与 CodeMirror 原命令逐项相同(同一结果);扫不完的分片排到后续宏任务。扫描期间只看文档变化:
-// 改动在已扫过的部分之后(日志追加)→ 接着扫,否则按命令重扫 / 作废;选区 / effect 事务不作废(大文档后台解析、外部追加时光标跟随
-// 都会派发)。语义照抄 @codemirror/search(src/selection-match.ts 的 findNextOccurrence /
+// 一个时间片 —— 小文档就此扫完,行为与 CodeMirror 原命令逐项相同(同一结果);扫不完的分片排到后续宏任务。扫描期间用户的操作
+//(点击 / 方向键 / 输入 / 删除 / 撤销 / 拖放 / Esc)作废扫描 —— VSCode 这两条命令是同步的,扫完前用户什么都做不了,结果不会落在用户
+// 之后的操作上;非用户事务(外部追加、后台解析、光标跟随)只看文档变化:改动在已扫过的部分之后(日志追加)→ 接着扫,否则按命令
+// 重扫 / 作废。语义照抄 @codemirror/search(src/selection-match.ts 的 findNextOccurrence /
 // selectNextOccurrence、src/search.ts 的 selectSelectionMatches)。BDD: src/__tests__/editor-text-commands/
 
 import { EditorView, type Command, type ViewUpdate } from '@codemirror/view';
@@ -121,34 +122,61 @@ interface RunningScan {
   readonly scan: Scan<unknown>;
   /** 扫描跟到的文档(每次文档变化 remap 后更新)。 */
   doc: Text;
-  /** 发起时的选区,随文档变化映射。 */
+  /** 发起时的选区,随文档变化映射(⇧⌘L:非用户事务改的选区也接受,见 followSelection)。 */
   selection: EditorSelection;
+  /** true = 非用户事务改了选区(光标跟随等)时以新选区为准(结果整体替换选区,不依赖它);false(⌘D)= 选区是输入,保持发起时的。 */
+  readonly followSelection: boolean;
   cancel: () => void;
 }
 
 /** 进行中的分片命令(每个视图至多一个):新命令取消旧的。 */
 const running = new WeakMap<EditorView, RunningScan>();
 
+/** 用户操作的事务类型:扫描期间出现任何一个 → 作废(结果不能迟到改写用户之后的选区)。 */
+const USER_EVENTS = ['select', 'input', 'delete', 'undo', 'redo', 'move'] as const;
+
+function cancelRunning(view: EditorView): void {
+  const entry = running.get(view);
+  if (!entry) return;
+  entry.cancel();
+  running.delete(view);
+}
+
 /**
- * 扫描期间的文档变化 → remap(选区 / effect 变化不影响扫描:大文档后台解析、外部追加时光标跟随末尾都会派发这类事务)。
+ * 扫描期间:用户事务 → 作废;其余事务的文档变化 → remap(大文档后台解析、外部追加时光标跟随末尾派发的选区 / effect 事务不作废)。
  * 分片命令第一次转入后台时按需 appendConfig 挂到视图上(同 foldEnclosing 按需挂 codeFolding)。
  */
 const onScanUpdate = (u: ViewUpdate): void => {
   const entry = running.get(u.view);
-  if (!entry || !u.docChanged) return;
-  if (u.startState.doc !== entry.doc || !entry.scan.remap(u.changes, u.state)) {
-    entry.cancel();
-    running.delete(u.view);
+  if (!entry) return;
+  if (u.transactions.some((tr) => USER_EVENTS.some((e) => tr.isUserEvent(e)))) {
+    cancelRunning(u.view);
     return;
   }
-  entry.doc = u.state.doc;
-  entry.selection = entry.selection.map(u.changes);
+  if (u.docChanged) {
+    if (u.startState.doc !== entry.doc || !entry.scan.remap(u.changes, u.state)) {
+      cancelRunning(u.view);
+      return;
+    }
+    entry.doc = u.state.doc;
+    entry.selection = entry.selection.map(u.changes);
+  }
+  if (entry.followSelection && u.selectionSet) entry.selection = u.state.selection;
 };
-const scanTracker: Extension = EditorView.updateListener.of(onScanUpdate);
+const scanTracker: Extension = [
+  EditorView.updateListener.of(onScanUpdate),
+  // Esc 不一定派发事务(单个光标时 simplifySelection 不动作),按键本身就作废;不消费按键(照常关查找条 / 折叠多选区)
+  EditorView.domEventHandlers({
+    keydown(e, view) {
+      if (e.key === 'Escape') cancelRunning(view);
+      return false;
+    },
+  }),
+];
 
 /**
- * 分片执行 scan:当前调用里先跑一个时间片,扫完直接 apply(同步,与原命令相同);否则排到后续宏任务接着扫。只有文档变化会影响
- * 进行中的扫描(remap 迁移或作废);扫完时 apply 拿当前视图状态与映射后的发起选区。同一命令、同一文档与选区下已在进行 → 不重复开
+ * 分片执行 scan:当前调用里先跑一个时间片,扫完直接 apply(同步,与原命令相同);否则排到后续宏任务接着扫。用户事务作废进行中的
+ * 扫描,非用户事务的文档变化 remap(迁移或作废);扫完时 apply 拿当前视图状态与映射后的发起选区。同一命令、同一文档与选区下已在进行 → 不重复开
  *(按住 ⌘D 连按,原命令也是在同一状态上算出同一个结果)。
  */
 function runSliced<T>(
@@ -157,6 +185,7 @@ function runSliced<T>(
   scan: Scan<T>,
   apply: (result: T, selection: EditorSelection) => boolean,
   opts: OccurrenceScanOptions,
+  followSelection: boolean,
 ): boolean {
   const now = opts.now ?? (() => performance.now());
   const sliceMs = opts.sliceMs ?? SLICE_MS;
@@ -176,6 +205,7 @@ function runSliced<T>(
     scan,
     doc: view.state.doc,
     selection,
+    followSelection,
     cancel: () => clearTimeout(timer),
   };
   const tick = (): void => {
@@ -268,12 +298,14 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
       return true;
     },
     opts,
+    false,
   );
 }
 
 /**
  * 选中 [from, to) 文本的全部出现处(超过 1000 个不做;word = 空选区时取的光标处单词,此时不做也要选中该词,同原命令先选词)。
- * 文档变化:改动全在已扫过的部分之后 → 接着扫;否则对新文档从头重扫(同一文本)。选区变化不作废(结果整体替换选区)。
+ * 非用户事务的文档变化:改动全在已扫过的部分之后 → 接着扫;否则对新文档从头重扫(同一文本)。非用户事务的选区变化不作废(结果
+ * 整体替换选区);用户事务作废。
  */
 function selectAllMatches(view: EditorView, from: number, to: number, word: boolean, opts: OccurrenceScanOptions): boolean {
   const chunk = opts.chunk ?? CHUNK;
@@ -307,7 +339,9 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
     view,
     'all',
     scan,
-    (ranges) => {
+    (ranges, selection) => {
+      // 选区不是扫描认定的那个(用户事务本该已作废扫描;兜底)→ 不改写
+      if (!view.state.selection.eq(selection)) return false;
       if (!ranges) {
         if (word && target.to > target.from) view.dispatch({ selection: EditorSelection.single(target.from, target.to) });
         return false;
@@ -316,6 +350,7 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
       return true;
     },
     opts,
+    true,
   );
 }
 

@@ -172,7 +172,7 @@ test('8 万行日志:选中只出现一次的词后 ⌘D / ⇧⌘L 每键 < 150m
 // 第七十轮:大文档里光标在词内按 ⇧⌘L / ⌘F2 —— 修前先派发「选中当前词」事务,后台分片扫描随即被任何事务(后台解析等)作废,
 // 只剩选中的那个词。修后直接用光标处单词开始扫描,扫描期间只看文档变化;日志在末尾持续追加时也能完成。
 // BDD: src/__tests__/editor-text-commands/ 第 6 条。8 万行 ≈ 8.4 MB。
-test('8 万行日志:光标在词内 ⇧⌘L 选中全部出现处(含持续追加时),⌘F2 同', async () => {
+test('8 万行日志:光标在词内 ⇧⌘L 选中全部出现处(含持续追加时),⌘F2 同;扫描期间用户操作作废扫描', async () => {
   test.setTimeout(180_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'ui214-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'ui214-ws-'));
@@ -224,6 +224,32 @@ test('8 万行日志:光标在词内 ⇧⌘L 选中全部出现处(含持续追�
       await caretInWord();
       await win.keyboard.press('ControlOrMeta+F2');
       await expect.poll(selections, { timeout: 10_000 }).toEqual([WORD, WORD, WORD]);
+
+      // 第七十一轮:扫描期间用户点击 / Esc / ↓ / 输入 → 扫描作废,结果不再迟到改写选区(修前扫完把选区换成全部出现处,
+      // 接着打字就改掉屏幕外多处)。⌘F2 同一实现。
+      const cases: Array<[string, string, () => Promise<void>]> = [
+        [
+          '点击',
+          'ControlOrMeta+Shift+KeyL',
+          async () => {
+            // 点编辑区可见部分的中间(.cm-content 极高,其左上角在视口外)
+            const box = (await win.locator('main .cm-scroller').first().boundingBox())!;
+            await win.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+          },
+        ],
+        ['Esc', 'ControlOrMeta+Shift+KeyL', () => win.keyboard.press('Escape')],
+        ['↓', 'ControlOrMeta+Shift+KeyL', () => win.keyboard.press('ArrowDown')],
+        ['输入', 'ControlOrMeta+Shift+KeyL', () => win.keyboard.type('Q')],
+        ['⌘F2 后 ↓', 'ControlOrMeta+F2', () => win.keyboard.press('ArrowDown')],
+      ];
+      for (const [name, key, act] of cases) {
+        await caretInWord();
+        await win.keyboard.press(key);
+        await act();
+        await win.waitForTimeout(2_500); // 修前扫描在这段时间内扫完并套用
+        expect((await selections())?.length, name).toBe(1);
+        if (name === '输入') await win.keyboard.press('Backspace'); // 还原(下一轮 caretInWord 要数到 3 个)
+      }
 
       // 日志在末尾持续追加(每 50ms 一行,最多 60 行;外部修改自动重载)期间按 ⇧⌘L
       await caretInWord();
