@@ -20,7 +20,7 @@
 // BDD: src/__tests__/editor-unicode-highlight/
 
 import { language } from '@codemirror/language';
-import type { Extension } from '@codemirror/state';
+import { Facet, type Extension } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
@@ -154,10 +154,14 @@ function ambiguousDecorator(locales: readonly AmbiguousLocaleKey[]): MatchDecora
   });
 }
 
-/** 正文类文件:Markdown 与纯文本(无语言)。 */
+/**
+ * 正文类文件:Markdown 由选语言的一方(CodeEditor pickLanguage / loadedLanguage)随语言声明,不按语言名猜 —— 源码模式的顶层语言
+ * 是包着 Markdown 的 yaml-frontmatter;没有语言(纯文本)的直接认。
+ */
+export const proseDocument = Facet.define<boolean, boolean>({ combine: (values) => values.some(Boolean) });
+
 function isProse(view: EditorView): boolean {
-  const lang = view.state.facet(language);
-  return lang === null || lang.name === 'markdown';
+  return view.state.facet(proseDocument) || view.state.facet(language) === null;
 }
 
 /** Markdown 与纯文本不标同形字(VSCode [markdown] / [plaintext] 的语言默认值)。 */

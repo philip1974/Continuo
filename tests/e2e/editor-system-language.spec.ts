@@ -78,3 +78,23 @@ test('纯文本里的 RLM 保留字符、加框(框有宽度);代码里的 RLM �
     expect(await code.textContent()).not.toContain('‏');
   });
 });
+
+// 第七十七轮审计:Markdown 源码模式(顶层语言是包着 Markdown 的 yaml-frontmatter)曾按代码处理 —— RLM 被换成占位符、弯撇号加框。
+test('Markdown 源码模式:RLM 保留字符、加框;弯撇号不当同形字(代码里照标)', async () => {
+  test.setTimeout(60_000);
+  const files = { 'rtl.md': '---\ntitle: x\n---\nשלום‏! it’s\n', 'c.ts': 'const s = "it’s";\n' };
+  await withApp(files, ['--lang=en-US'], async (win) => {
+    await open(win, 'rtl.md');
+    const line = win.locator('.cm-content .cm-line', { hasText: 'שלום' }).first();
+    await expect(line).toBeVisible({ timeout: 10_000 });
+    expect(await line.textContent()).toBe('שלום‏! it’s');
+    await expect(line.locator('.cm-bidiMark')).toHaveCount(1);
+    expect(await line.locator('.cm-specialChar').count()).toBe(0);
+    expect(await win.locator('.cm-content .cm-ambiguousChar').count()).toBe(0);
+
+    await open(win, 'c.ts');
+    const code = win.locator('.cm-content').first();
+    await expect(code).toContainText('const s');
+    await expect(code.locator('.cm-ambiguousChar')).toHaveText(['’']);
+  });
+});

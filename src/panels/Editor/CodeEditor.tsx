@@ -35,6 +35,7 @@ import {
   type LanguageMatch,
 } from './vscode-language-config';
 import { languageConfigExtension } from './codemirror-language-config';
+import { proseDocument } from './codemirror-unicode-highlight';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import {
   EDITOR_FONT_FAMILY,
@@ -248,11 +249,19 @@ export function languageDescriptionFor(fileName: string, firstLine?: string): La
   return resolveLanguage(fileName, firstLine).desc;
 }
 
+/**
+ * Markdown 是正文类文件(同形字不加框、LRM / RLM 保留;VSCode [markdown] 默认关 editor.unicodeHighlight.ambiguousCharacters,
+ * markdown-basics/package.json)。源码模式的顶层语言是 yaml-frontmatter,故随语言显式声明;没有语言的纯文本由
+ * codemirror-unicode-highlight 自己认(保持稳定的空语言扩展)。
+ */
+const PROSE_DOCUMENT = proseDocument.of(true);
+
 function withLanguageConfig(base: Extension, id: string | undefined, fileName?: string): Extension {
   const config = languageConfigExtension(id);
   // Emmet(html / css / jsx / tsx 等;随语言一起换。BDD: src/__tests__/editor-emmet/)
   const emmet = fileName === undefined ? [] : emmetExtension(fileName, id);
-  const extras = [config, emmet].filter((ext) => !(Array.isArray(ext) && ext.length === 0));
+  const prose = id === 'markdown' ? PROSE_DOCUMENT : [];
+  const extras = [config, emmet, prose].filter((ext) => !(Array.isArray(ext) && ext.length === 0));
   return extras.length === 0 ? base : [base, ...extras];
 }
 

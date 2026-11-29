@@ -5,9 +5,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EditorState, StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { javascript } from '@codemirror/lang-javascript';
-import { markdown } from '@codemirror/lang-markdown';
 import type { Extension } from '@codemirror/state';
 import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
+import { pickLanguage } from '../../panels/Editor/CodeEditor';
 import {
   ambiguousCharacters,
   ambiguousLocaleKey,
@@ -28,6 +28,10 @@ afterEach(() => {
   vi.restoreAllMocks();
   setLocale(originalLocale);
 });
+
+// Markdown 源码模式 / 纯文本走编辑器真实的选语言(Markdown 的顶层语言是包着 Markdown 的 yaml-frontmatter)
+const markdown = (): Extension => pickLanguage('note.md');
+const plainText = (): Extension => pickLanguage('note.txt');
 
 function mount(doc: string, lang: Extension = javascript()): HTMLElement {
   const parent = document.createElement('div');
@@ -84,8 +88,15 @@ describe('同形字加框', () => {
   });
 
   it('Markdown / 纯文本不标(VSCode [markdown] / [plaintext] 默认关闭)', () => {
+    setLocale('en'); // 英文界面 + 英文系统:集合含弯撇号 ’(_default)
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue('en-US');
     expect(boxes(mount('pаssword', markdown()))).toEqual([]);
-    expect(boxes(mount('pаssword', []))).toEqual([]);
+    expect(boxes(mount('pаssword', plainText()))).toEqual([]);
+    // 第七十七轮审计:Markdown 源码模式的弯撇号 / 西里尔字母曾被加框(按语言名认 Markdown,源码模式是 yaml-frontmatter 包着)
+    expect(boxes(mount('---\ntitle: x\n---\nit’s pаssword', markdown()))).toEqual([]);
+    expect(boxes(mount('it’s', pickLanguage('note.mdx')))).toEqual([]);
+    expect(boxes(mount('it’s', pickLanguage('anything', 'markdown')))).toEqual([]);
+    expect(boxes(mount('const s = "it’s";'))).toEqual(['’']);
   });
 
   it('词规则(VSCode CodePointHighlighter)', () => {
@@ -165,7 +176,8 @@ describe('方向标记 LRM / RLM / ALM(U+200E / 200F / 061C)', () => {
 
   it.each([
     ['Markdown', markdown()],
-    ['纯文本', []],
+    ['纯文本', plainText()],
+    ['.mdx', pickLanguage('note.mdx')],
   ])('%s(希伯来文 / 阿拉伯文正文)保留字符(方向作用不变),只加框、悬停说明', (_name, lang) => {
     const root = mount('שלום\u200f! مرحبا\u061c (1)\u200e', lang as Extension);
     expect(specialTitles(root)).toEqual([]);

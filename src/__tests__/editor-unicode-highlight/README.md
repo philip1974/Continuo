@@ -19,7 +19,11 @@ Markdown 源码模式、冲突比较)。
   (cs / de / es / fr / it / ja / ko / pl / pt-BR / ru / tr / zh-hans / zh-hant;英文没有),有集合的取交集、都没有用 `_default`,
   再并上 `_common`(VSCode `AmbiguousCharacters.getInstance`)。例:英文界面 + 日文系统不标「ノ」「（」,简体界面 + 繁体系统不标「‵」
 - 词规则(VSCode CodePointHighlighter):所在词里没有 ASCII、又有明显非 ASCII 字符(中文、整段西里尔文)→ 不标
-- Markdown / 纯文本不标同形字(VSCode `[markdown]` / `[plaintext]` 默认值);只装饰可视范围
+- Markdown / 纯文本不标同形字(VSCode `[markdown]` / `[plaintext]` 默认值:`extensions/markdown-basics/package.json`、
+  `src/vs/editor/common/languages/modesRegistry.ts`);只装饰可视范围
+- 「正文类」:Markdown 由选语言处(`CodeEditor` `pickLanguage` / `loadedLanguage`)随语言声明(`proseDocument` facet),不按 CodeMirror
+  语言名猜 —— 源码模式的顶层语言是包着 Markdown 的 `yaml-frontmatter`(第七十七轮审计:曾被当成代码,RLM 被替换、弯撇号 `’` 加框),
+  `.mdx` / 强制 Markdown / 语言表里的 Markdown 同;没有语言(纯文本)的文件直接认
 
 ## 与 VSCode 的差异
 
