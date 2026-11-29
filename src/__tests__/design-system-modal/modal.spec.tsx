@@ -489,6 +489,58 @@ describe('Modal — 焦点恢复', () => {
 
     document.body.removeChild(trigger);
   });
+
+  // 资源管理器重命名输入框开着时打开命令面板:输入框失焦即提交重命名并卸载,Esc 关面板后焦点此前落到 body。
+  // 原焦点元素已被移除 → 回到它原所在面板(打开时记下的祖先链里第一个仍在文档里的)的当前行(roving tabindex=0)。
+  function mountTree(): { tree: HTMLDivElement; current: HTMLDivElement; input: HTMLInputElement } {
+    const tree = document.createElement('div');
+    tree.setAttribute('role', 'tree');
+    tree.tabIndex = -1;
+    const other = document.createElement('div');
+    other.tabIndex = -1;
+    const current = document.createElement('div');
+    current.tabIndex = 0;
+    const row = document.createElement('div');
+    const input = document.createElement('input');
+    row.appendChild(input);
+    tree.append(other, current, row);
+    document.body.appendChild(tree);
+    return { tree, current, input };
+  }
+
+  it('打开前的焦点元素在关闭时已被移除 → 焦点回到它原所在面板的当前行(tabindex=0),不落到 body', () => {
+    const { tree, current, input } = mountTree();
+    // 页面别处还有 tabindex=0 的元素:不越出原面板去找
+    const elsewhere = document.createElement('button');
+    elsewhere.tabIndex = 0;
+    document.body.prepend(elsewhere);
+    input.focus();
+    const { unmount } = render(
+      <Modal visible>
+        <button type="button">in</button>
+      </Modal>,
+    );
+    input.parentElement!.remove(); // 输入框连同其所在行一起卸载
+    unmount();
+    expect(document.activeElement).toBe(current);
+    tree.remove();
+    elsewhere.remove();
+  });
+
+  it('原面板里没有当前行 → 聚焦仍在文档里、可聚焦的最近祖先', () => {
+    const { tree, current, input } = mountTree();
+    current.remove();
+    input.focus();
+    const { unmount } = render(
+      <Modal visible>
+        <button type="button">in</button>
+      </Modal>,
+    );
+    input.remove();
+    unmount();
+    expect(document.activeElement).toBe(tree);
+    tree.remove();
+  });
 });
 
 describe('Modal — 打开状态订阅(hasOpenModal / subscribeOpenModals)', () => {

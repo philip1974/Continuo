@@ -1,6 +1,7 @@
 import { useEffect, useRef, type HTMLAttributes, type ReactNode } from 'react';
 import { isImeComposing } from './ime';
 import { focusWithinOrLost } from './focus-within-or-lost';
+import { captureFocusReturn, focusReturnTarget, type FocusReturn } from './focus-return';
 
 type ModalSize = 'sm' | 'md' | 'lg';
 
@@ -98,7 +99,7 @@ export function Modal({
   ...rest
 }: ModalProps) {
   const contentRef = useRef<HTMLDivElement>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const prevFocusRef = useRef<FocusReturn | null>(null);
   const keyIdRef = useRef<symbol | null>(null);
   const overlayPressedRef = useRef(false);
   if (keyIdRef.current == null) keyIdRef.current = Symbol('modal');
@@ -109,7 +110,7 @@ export function Modal({
     // 键盘 / 焦点都按 Modal 内容所在文档处理:面板弹出到 dockview popout 子窗时,Modal 随面板经 portal
     // 渲染在子窗 DOM,而代码运行在主窗(globalThis.document 是主窗)。Modal 自身不 portal,内容即在此文档。
     const doc = contentRef.current?.ownerDocument ?? globalThis.document;
-    prevFocusRef.current = (doc.activeElement as HTMLElement | null) ?? null;
+    prevFocusRef.current = captureFocusReturn(doc.activeElement as HTMLElement | null);
 
     const keyId = keyIdRef.current!;
     const modalKeyStack = modalKeyStackOf(doc);
@@ -217,11 +218,11 @@ export function Modal({
       modalContents.delete(keyId);
       changeOpenModalCount(-1);
       // 只在焦点仍在弹窗里(内容已随关闭移除 → 落到 body)时还原;关闭期间焦点已被移到弹窗外(如命令面板执行的
-      // 命令聚焦了别处)→ 不覆盖(VSCode Quick Input 同:隐藏后命令自己的焦点为准)。
+      // 命令聚焦了别处)→ 不覆盖(VSCode Quick Input 同:隐藏后命令自己的焦点为准)。打开前的焦点元素已被移除(如
+      // 资源管理器重命名输入框随命令面板打开失焦提交而卸载)→ 回到它原所在面板的当前行(focusReturnTarget),不落到 body。
       const prev = prevFocusRef.current;
-      if (focusWithinOrLost(doc, content) && prev != null && typeof prev.focus === 'function') {
-        prev.focus();
-      }
+      const target = prev === null ? null : focusReturnTarget(prev);
+      if (focusWithinOrLost(doc, content) && target !== null) target.focus();
     };
   }, [visible, onClose]);
 

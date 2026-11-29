@@ -40,6 +40,9 @@ Shift+Tab 在第一个上循环到最后一个;overlay click 调 onClose;关闭�
   晚于 rAF)→ 拉回初始焦点(对齐 VSCode Dialog 焦点离开即拉回);用户操作之后不管;落到另一个 Modal
   (叠加弹出)或本 Modal 不在栈顶时不管
 - 卸载时:把焦点还给 prevFocus
+- prevFocus 已被移除(如资源管理器重命名输入框:命令面板打开时失焦即提交重命名并卸载)→ 沿打开时记下的祖先链找第一个
+  仍在文档里的祖先,聚焦其中的当前行(roving `tabindex="0"`),没有则聚焦该祖先自身(带 tabindex 时);不越过 body,
+  不落到 body(VSCode QuickInputController.hide 沿父链找可见元素;`src/design/focus-return.ts`)
 
 ### Tab 循环
 
