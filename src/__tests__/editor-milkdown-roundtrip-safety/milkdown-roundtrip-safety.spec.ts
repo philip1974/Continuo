@@ -1,3 +1,6 @@
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import { unified } from 'unified';
 import { describe, expect, it, vi } from 'vitest';
 import {
   isMilkdownUnsafe,
@@ -187,6 +190,87 @@ describe('isMilkdownUnsafe', () => {
     for (let n = 0; n < 200; n += 1) expect(isMilkdownUnsafe(head + tail + 'x'.repeat(n))).toBe(false);
     expect(performance.now() - t0).toBeLessThan(500);
   });
+
+  // 第七十七轮审计 A1:两层容器写在同一行时表头行前缀没剥干净,漏判 → 编辑保存后表头错位。
+  it('flags irregular tables whose header line opens two containers', () => {
+    expect(isMilkdownUnsafe('- > | a | b |\n  > |---|---|\n  > | 1 | 2 | 3 |\n')).toBe(true);
+    expect(isMilkdownUnsafe('- - | a | b |\n    |---|---|\n    | 1 | 2 | 3 |\n')).toBe(true);
+    expect(isMilkdownUnsafe('1. 1. | a | b |\n      |---|---|\n      | 1 | 2 | 3 |\n')).toBe(true);
+    expect(isMilkdownUnsafe('> - | a | b |\n>   |---|---|\n>   | 1 |\n')).toBe(true);
+    expect(isMilkdownUnsafe('>  > | a | b |\n>  > |---|---|\n>  > | 1 | 2 | 3 |\n')).toBe(true);
+    expect(isMilkdownUnsafe('- > | a | b |\n  > |---|---|\n  > | 1 | 2 |\n')).toBe(false);
+    expect(isMilkdownUnsafe('1. 1. | a | b |\n      |---|---|\n      | 1 | 2 |\n')).toBe(false);
+  });
+
+  // 第七十七轮审计 A2:只解析候选所在的一段 —— 段首之前跨空行的块(围栏 / HTML 块 / 列表 / 缩进代码)不能被切错。
+  it('confirms a candidate within its segment, honouring blocks that span blank lines before it', () => {
+    const irregular = '| a | b |\n|---|---|\n| 1 | 2 | 3 |\n';
+    // 未闭合的围栏 / HTML 块吞掉后文:不是表格
+    for (const before of ['```\ncode\n\n', '~~~~\n\n~~~\n\n', '<!--\n\n', '<pre>\n\n', '<?php\n\n', '<![CDATA[\n\n', '<!DOCTYPE\n\n', ' ```\n\n', '<div>\n```\n</div>\n\n```\n\n']) {
+      expect(isMilkdownUnsafe(`${before}x\n\n${irregular}`), JSON.stringify(before)).toBe(false);
+    }
+    // 已闭合 / 在列表项里的:表格照判
+    for (const before of ['```\ncode\n\n```\n\n', '<!--\n\n-->\n\n', '1. step\n\n   ```sh\n   run\n\n   ```\n\n', '- ```\n  x\n\n  ```\n\n', '    code\n\n', '> q\n>\n> ```\n\n', '<div>\n```\n</div>\n\n']) {
+      expect(isMilkdownUnsafe(`${before}x\n\n${irregular}`), JSON.stringify(before)).toBe(true);
+    }
+    // micromark:文档级缩进代码之后、空行后的空列表项不能打断(成了段落 `* ` + `</pre>`),其后的 `<pre>` 打断段落开 HTML 块
+    // 吞掉表格;前面是普通段落时 `* ` 是列表项、`</pre>` 开的 HTML 块遇空行结束,表格照判
+    expect(isMilkdownUnsafe(`    code\n\n* \n</pre>\n<pre>\n\n${irregular}`)).toBe(false);
+    expect(isMilkdownUnsafe(`text\n\n* \n</pre>\n<pre>\n\n${irregular}`)).toBe(true);
+    expect(isMilkdownUnsafe(`    code\n\n* \n</pre>\n\n${irregular}`)).toBe(true);
+  });
+
+  it('typing before a far-away table candidate does not re-parse the whole doc', () => {
+    const para = 'Paragraph with *emphasis*, `code` and [a link](https://example.com) plus | pipe.\n\n';
+    // 常见的跨空行块(顶层 / 列表项里的围栏、HTML 注释)之后照样能认出段首
+    const blocks = '```js\nconst a = 1;\n\nconst b = 2;\n```\n\n1. Step\n\n   ```sh\n   run\n   ```\n\n<!--\nnote\n\n-->\n\n';
+    const irregular = '| a | b |\n|---|---|\n| `x|y` | 2 |\n';
+    for (const [head, tail] of [
+      ['', irregular],
+      ['', '| a | b |\n|---|---|\n| 1 | 2 |\n- item\n'],
+      [blocks, irregular],
+    ] as const) {
+      let doc = head + para.repeat(12_000) + tail; // ≈ 1MB
+      const expected = isMilkdownUnsafe(doc); // 预热
+      const middle = head.length + para.length * 6_000;
+      const t0 = performance.now();
+      for (let n = 0; n < 10; n += 1) {
+        doc = `${doc.slice(0, middle)}x${doc.slice(middle)}`; // 在文档中间打字
+        expect(isMilkdownUnsafe(doc)).toBe(expected);
+      }
+      expect(performance.now() - t0).toBeLessThan(400); // 整篇重解析约 1.8s / 次
+    }
+  });
+
+  it('table judgment agrees with a full GFM parse on random line soups', () => {
+    // 逐行拼的随机文档:各种缩进 / 容器前缀 × 表格行 / 围栏 / HTML / 列表 / 缩进代码 / 空行;FUZZ_N / FUZZ_SEED 本地加大
+    const gfm = unified().use(remarkParse).use(remarkGfm);
+    interface Md {
+      type: string;
+      children?: Md[];
+    }
+    const irregularIn = (node: Md): boolean =>
+      (node.type === 'table' && node.children!.some((row) => row.children!.length !== node.children![0]!.children!.length)) ||
+      (node.children ?? []).some(irregularIn);
+    let seed = Number(process.env.FUZZ_SEED ?? 77);
+    const r = (): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
+    const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
+    const PREFIX = ['', '', '', ' ', '  ', '   ', '    ', '\t', '> ', '>', '- ', '* ', '1. ', '2. ', '1) ', '- > ', '> - ', '- - ', '1. 1. ', '> > ', '>  > ', '  > ', '   - ', '-\t', '  - ', '     '];
+    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |'];
+    const rounds = Number(process.env.FUZZ_N ?? 3000);
+    let irregular = 0;
+    for (let round = 0; round < rounds; round += 1) {
+      const lines: string[] = [];
+      for (let k = 3 + Math.floor(r() * 22); k > 0; k -= 1) lines.push(r() < 0.7 ? pick(PREFIX) + pick(LINE) : pick(LINE));
+      if (r() < 0.7) lines.push('', `${pick(['', '- ', '> ', '1. '])}| a | b |`, `${pick(['', '  ', '> ', '   '])}|---|---|`, `${pick(['', '  ', '> ', '   '])}${pick(['| 1 | 2 |', '| 1 | 2 | 3 |'])}`);
+      const doc = `${lines.join(r() < 0.1 ? '\r\n' : '\n')}\n`;
+      if (doc.startsWith('---')) continue; // frontmatter 另有判定
+      const expected = irregularIn(gfm.parse(doc) as Md);
+      if (expected) irregular += 1;
+      expect(isMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)}`).toBe(expected);
+    }
+    expect(irregular).toBeGreaterThan(rounds * 0.02);
+  }, 60_000);
 
   it('does not flag empty or broken wiki-link delimiters', () => {
     expect(isMilkdownUnsafe('[[]]')).toBe(false);

@@ -58,31 +58,42 @@ export function splitTableRow(line: string): string[] {
 /*
  * 不规整表格(某行格数 ≠ 表头)。两步:
  *  1. 纯文本快判(线性,每次按键都跑):表头 + 分隔行(格数相同才是表格)之后,到空行为止的每一行都按表格行数格,格数 ≠ 表头
- *     → 候选。行首的引用 `>` 先去掉再认,表头行另按去掉列表标记再认一次。只在空行停、不认围栏 / HTML 块,是 GFM 判定的超集:
- *     会把表格后紧接的标题 / 列表项 / 引用 / 分隔线 / HTML 行、围栏里示范的表格也算进去。
+ *     → 候选。行首的引用 `>` 先去掉再认;表头行另把行首的 `>` / 列表标记 / 空白反复剥光再认一次(`- > | a |`、`- - | a |`、
+ *     `1. 1. | a |` 这类两层容器写在同一行;剥掉的前缀不含 `|`,格数只可能是这两种)。只在空行停、不认围栏 / HTML 块,是 GFM
+ *     判定的超集:会把表格后紧接的标题 / 列表项 / 引用 / 分隔线 / HTML 行、围栏里示范的表格也算进去。
  *  2. 有候选才用 remark-gfm 实际解析确认,以解析出的表格(含引用 / 列表里的)行格数为准 —— GFM 表格遇空行或另一个块级结构
- *     即结束(spec 201/202),围栏 / HTML 块里的不是表格。块结构逐行确定、后文不改前文的结构,故只解析到最后一个候选结束的
- *     空行为止;同一前缀的结果记一份(在候选之后打字不重复解析)。
+ *     即结束(spec 201/202),围栏 / HTML 块里的不是表格。只解析候选所在的一段:从候选表头往前最近的「顶层段首」(见
+ *     topLevelStarts)到候选结束的空行 —— 段首之前的内容不影响段内的块结构,块结构逐行确定、后文不改前文;每段按原文记结果
+ *     (多个候选各自一段),在候选之前 / 之后打字都不重复解析整篇。
  */
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
-const QUOTE_PREFIX = /^[ \t]*(?:>[ \t]?)*/;
-const LIST_MARKER = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/;
+const QUOTE_PREFIX = /^(?:[ \t]*>)*/;
+const CONTAINER_PREFIX = /^(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*/;
 const LINE_BREAK = /\r\n|\n|\r/;
 
 function hasIrregularTable(body: string, content: string): boolean {
-  const end = irregularTableCandidatesEnd(body);
-  if (end === 0) return false;
+  const candidates = irregularTableCandidates(body);
+  if (candidates.length === 0) return false;
   // body 与 content 行数相同(stripCode 只把代码行换成空行、去掉文首 BOM)
-  const prefix = (content.charCodeAt(0) === 0xfeff ? content.slice(1) : content).split(LINE_BREAK, end).join('\n');
-  return parsesToIrregularTable(prefix);
+  const lines = (content.charCodeAt(0) === 0xfeff ? content.slice(1) : content).split(LINE_BREAK);
+  const starts = topLevelStarts(lines, candidates[candidates.length - 1]!.header);
+  const segments: { start: number; end: number }[] = [];
+  let s = 0;
+  for (const c of candidates) {
+    while (s + 1 < starts.length && starts[s + 1]! <= c.header) s += 1;
+    const last = segments[segments.length - 1];
+    if (last && starts[s]! < last.end) last.end = c.end;
+    else segments.push({ start: starts[s]!, end: c.end });
+  }
+  return segments.some((g) => parsesToIrregularTable(lines.slice(g.start, g.end).join('\n')));
 }
 
-/** 快判:最后一个候选表格之后那一行的行号(不含);没有候选 → 0。 */
-function irregularTableCandidatesEnd(content: string): number {
-  if (!content.includes('|') || !content.includes('-')) return 0;
+/** 快判:候选表格(表头行号、表格之后那一行的行号,不含),按行号升序。 */
+function irregularTableCandidates(content: string): { header: number; end: number }[] {
+  const found: { header: number; end: number }[] = [];
+  if (!content.includes('|') || !content.includes('-')) return found;
   const lines = content.split(LINE_BREAK);
   const strip = (line: string): string => line.replace(QUOTE_PREFIX, '').trim();
-  let end = 0;
   for (let i = 1; i < lines.length; i += 1) {
     const delimiter = strip(lines[i]!);
     if (!delimiter.includes('-') || !TABLE_DELIMITER.test(delimiter)) continue;
@@ -90,7 +101,7 @@ function irregularTableCandidatesEnd(content: string): number {
     if (!header.includes('|') && !delimiter.includes('|')) continue; // `text\n---` 是 Setext 标题
     const columns = splitTableRow(delimiter).length;
     const isHeader = (h: string): boolean => splitTableRow(h).length === columns;
-    if (!isHeader(header) && !isHeader(header.replace(LIST_MARKER, ''))) continue;
+    if (!isHeader(header) && !isHeader(header.replace(CONTAINER_PREFIX, '').trim())) continue;
     let j = i + 1;
     let candidate = false;
     for (; j < lines.length; j += 1) {
@@ -98,10 +109,162 @@ function irregularTableCandidatesEnd(content: string): number {
       if (row === '') break;
       if (splitTableRow(row).length !== columns) candidate = true;
     }
-    if (candidate) end = j;
+    if (candidate) found.push({ header: i - 1, end: j });
     i = j; // 表格行不会再当分隔行(线性)
   }
-  return end;
+  return found;
+}
+
+/*
+ * 顶层段首:空行之后第 0 列的非空行,且此时文档级没有可能未闭合的围栏代码块 / HTML 块。空行已结束段落与引用、第 0 列的行
+ * 结束所有列表项(空行后没有惰性续行)与缩进代码,能跨过这里的只有文档级的围栏与 HTML 块(类型 1-5 可跨空行)—— 故从段首
+ * 单独解析与整篇解析在段内结构相同(列表项另起一个列表不影响项内的表格)。例外:micromark 的文档级缩进代码块跨空行向后看,
+ * 其后第一行按「打断」处理(空列表项、非 1 起的有序列表成了段落续行),故上一个非空行缩进 ≥ 4 列时不认段首。
+ *
+ * 文档级的开合只能按行猜(缩进 1-3 列的围栏可能在列表项里),所以并行跟踪所有可能的状态,只在每种可能都确定没有未闭合块时
+ * 才认段首;猜错只会少认段首(多解析一些),不会多认:
+ *  - N:文档级没有未闭合块。第 0 列的行按文档级规则确定;缩进 ≥ 4 列的行不会开文档级块;缩进 1-3 列的围栏 / HTML 行两种都留。
+ *  - F<符><长度>:文档级围栏代码块未闭合,缩进 ≤ 3 列、同字符且不短于开栏的闭栏行闭合。
+ *  - H1-H5:文档级 HTML 块(类型 1-5),出现结束标记的行闭合;H6:其它 `<` 开头的行可能开了 HTML 块(类型 6/7),遇空行结束。
+ *  - L<符><长度>:<列>:列表项里的围栏(文档级等同 N),列 ≥ 开栏列的行一定还在项里,第 0 列的行结束列表项。
+ */
+const LIST_ITEM_FENCE = /^(?:[-*+]|(\d{1,9})[.)])(?:[ \t]+(?:[-*+]|\d{1,9}[.)]))*[ \t]+((?:`{3,}|~{3,}).*)$/;
+const HTML_BLOCKS: readonly (readonly [RegExp, RegExp])[] = [
+  [/^<(?:pre|script|style|textarea)(?=[\s/>]|$)/i, /<\/(?:pre|script|style|textarea)>/i],
+  [/^<!--/, /-->/],
+  [/^<\?/, /\?>/],
+  [/^<!\[CDATA\[/, /\]\]>/],
+  [/^<![A-Za-z]/, />/],
+];
+const MAX_STATES = 64;
+
+function topLevelStarts(lines: readonly string[], upTo: number): number[] {
+  const starts = [0];
+  let states = new Set(['N']);
+  let lastIndented = false; // 上一个非空行缩进 ≥ 4 列
+  for (let i = 0; i <= upTo && i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const blank = isBlankLine(line);
+    const prevBlank = i === 0 || isBlankLine(lines[i - 1]!);
+    if (i > 0 && prevBlank && !blank && line[0] !== ' ' && line[0] !== '\t' && !lastIndented) {
+      if ([...states].every((st) => st === 'N' || st[0] === 'L')) starts.push(i);
+    }
+    if (!blank) lastIndented = indentOf(line).col >= 4;
+    const next = new Set<string>();
+    for (const st of states) stepState(st, line, prevBlank, next);
+    if (next.size > MAX_STATES) break; // 病态输入:之后不再认段首(多解析,结果仍对)
+    states = next;
+  }
+  return starts;
+}
+
+function isBlankLine(line: string): boolean {
+  return /^[ \t]*$/.test(line);
+}
+
+/** 行首缩进的列数(tab 进到下一个 4 的倍数)与正文起点。 */
+function indentOf(line: string): { col: number; at: number } {
+  let col = 0;
+  let at = 0;
+  for (; at < line.length; at += 1) {
+    if (line[at] === ' ') col += 1;
+    else if (line[at] === '\t') col += 4 - (col % 4);
+    else break;
+  }
+  return { col, at };
+}
+
+/** 第 index 个字符所在的列(tab 进到下一个 4 的倍数)。 */
+function columnAt(line: string, index: number): number {
+  let col = 0;
+  for (let i = 0; i < index; i += 1) col += line[i] === '\t' ? 4 - (col % 4) : 1;
+  return col;
+}
+
+/** 围栏开栏行(正文部分)→ `<符><长度>`;反引号围栏的 info 不得含反引号。 */
+function fenceKey(rest: string): string | null {
+  const m = FENCE_OPEN.exec(rest);
+  if (!m || (m[1]![0] === '`' && m[2]!.includes('`'))) return null;
+  return `${m[1]![0]}${m[1]!.length}`;
+}
+
+function isFenceClose(rest: string, key: string): boolean {
+  const m = /^(`+|~+)[ \t]*$/.exec(rest);
+  return !!m && m[1]![0] === key[0] && m[1]!.length >= Number(key.slice(1));
+}
+
+function stepState(st: string, line: string, prevBlank: boolean, out: Set<string>): void {
+  const { col, at } = indentOf(line);
+  const blank = at === line.length;
+  const rest = line.slice(at);
+  switch (st[0]) {
+    case 'F':
+      out.add(col <= 3 && isFenceClose(rest, st.slice(1)) ? 'N' : st);
+      return;
+    case 'H':
+      if (st === 'H6') out.add(blank ? 'N' : st);
+      else out.add(HTML_BLOCKS[Number(st[1]) - 1]![1].test(line) ? 'N' : st);
+      return;
+    case 'L': {
+      const sep = st.lastIndexOf(':');
+      const key = st.slice(1, sep);
+      const k = Number(st.slice(sep + 1));
+      if (blank) out.add(st);
+      else if (col === 0) stepNone(line, col, at, prevBlank, out); // 列表项结束,这一行回到文档级
+      else if (col >= k) {
+        // 项的内容列 W ∈ [k - 3, k]:列 ≤ k 的闭栏行一定闭合,列 ≥ k + 4 的一定是内容
+        const close = isFenceClose(rest, key) && col < k + 4;
+        if (close) out.add('N');
+        if (!close || col > k) out.add(st);
+      } else {
+        // 可能还在项里(内容或闭栏),也可能项已结束
+        out.add(st);
+        if (isFenceClose(rest, key)) out.add('N');
+        stepNone(line, col, at, prevBlank, out);
+      }
+      return;
+    }
+    default:
+      stepNone(line, col, at, prevBlank, out);
+  }
+}
+
+function stepNone(line: string, col: number, at: number, prevBlank: boolean, out: Set<string>): void {
+  if (at === line.length || col >= 4) {
+    out.add('N');
+    return;
+  }
+  const rest = line.slice(at);
+  const fence = fenceKey(rest);
+  if (fence) {
+    out.add(`F${fence}`);
+    if (col > 0) out.add(`L${fence}:${col}`);
+    return;
+  }
+  if (rest[0] === '<') {
+    const type = HTML_BLOCKS.findIndex(([start]) => start.test(rest));
+    if (type < 0) {
+      out.add('N');
+      out.add('H6');
+      return;
+    }
+    const [start, end] = HTML_BLOCKS[type]!;
+    if (end.test(rest.slice(start.exec(rest)![0].length))) out.add('N');
+    else {
+      out.add(`H${type + 1}`);
+      if (col > 0) out.add('N');
+    }
+    return;
+  }
+  const m = LIST_ITEM_FENCE.exec(rest);
+  const fenceInItem = m ? fenceKey(m[2]!) : null;
+  if (m && fenceInItem) {
+    out.add(`L${fenceInItem}:${columnAt(line, line.length - m[2]!.length)}`);
+    // 非 1 起的有序列表不能打断段落(那是段落续行,后面的围栏样行可能开文档级围栏)
+    if (m[1] !== undefined && Number(m[1]) !== 1 && !prevBlank) out.add('N');
+    return;
+  }
+  out.add('N');
 }
 
 interface MdNode {
@@ -110,10 +273,17 @@ interface MdNode {
 }
 
 let gfmParser: { parse(doc: string): unknown } | null = null;
-let lastParsed: { readonly doc: string; readonly irregular: boolean } | null = null;
+/** 按段原文记的解析结果(最近用过的在后;多个候选段、多个编辑器交替判定都不互相挤掉)。 */
+const parsedSegments = new Map<string, boolean>();
+const MAX_PARSED_SEGMENTS = 16;
 
 function parsesToIrregularTable(doc: string): boolean {
-  if (lastParsed?.doc === doc) return lastParsed.irregular;
+  const cached = parsedSegments.get(doc);
+  if (cached !== undefined) {
+    parsedSegments.delete(doc);
+    parsedSegments.set(doc, cached);
+    return cached;
+  }
   gfmParser ??= unified().use(remarkParse).use(remarkGfm).freeze();
   const irregularIn = (node: MdNode): boolean => {
     if (node.type === 'table' && node.children && node.children.length > 0) {
@@ -123,7 +293,8 @@ function parsesToIrregularTable(doc: string): boolean {
     return (node.children ?? []).some(irregularIn);
   };
   const irregular = irregularIn(gfmParser.parse(doc) as MdNode);
-  lastParsed = { doc, irregular };
+  parsedSegments.set(doc, irregular);
+  if (parsedSegments.size > MAX_PARSED_SEGMENTS) parsedSegments.delete(parsedSegments.keys().next().value!);
   return irregular;
 }
 

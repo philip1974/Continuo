@@ -725,6 +725,27 @@ describe('模糊测试', () => {
       }
       return (node.children ?? []).some(irregularIn);
     };
+    const NESTED_ON_ONE_LINE: readonly (readonly [string, string])[] = [
+      ['- > ', '  > '],
+      ['> - ', '>   '],
+      ['- - ', '    '],
+      ['1. 1. ', '      '],
+      ['> > ', '> > '],
+      ['* 1) ', '     '],
+    ];
+    const BLOCKS_BEFORE = [
+      '```\ntext\n\n| a | b |\n|---|---|\n```',
+      '```\nunclosed fence\n\n',
+      '<!--\n\ncomment\n\n-->',
+      '<!--\n\nunclosed comment',
+      '<pre>\n\n| a |\n|---|\n| 1 | 2 |\n</pre>',
+      '1. step\n\n   ```sh\n   run\n\n   ```',
+      '- item\n\n      ~~~\n      x',
+      '    indented code',
+      '<div>\nblock\n</div>',
+      '> quote\n>\n> more',
+      'para\n2. not a list\n   ```',
+    ];
     const CELLS = ['a', '`x|y`', 'b \\| c', '`p`', '$5', '', ' q ', '**w**', '<b>h</b>'];
     const AFTER = ['', '', 'tail text', '# heading', '> quote', '- item', '```', '| lone |', 'x | y', '## sub', '1. one', '* star', '---', '***', '<br>', '<!-- c -->', '<div>x</div>', '~~~', '    indented'];
     let irregular = 0;
@@ -744,15 +765,21 @@ describe('模糊测试', () => {
       for (let i = Math.floor(r() * 4); i > 0; i -= 1) lines.push(row(r() < 0.6 ? cols : Math.max(0, cols + pick([-1, 1, 2]))));
       const after = pick(AFTER);
       if (after) lines.push(after);
-      const wrap = Math.floor(r() * 5); // 0 顶层,1 引用,2 列表项,3 前面紧接一段文字,4 列表项后紧跟下一项
+      // 0 顶层,1 引用,2 列表项,3 前面紧接一段文字,4 列表项后紧跟下一项,5 两层容器写在同一行(第七十七轮审计:`- > `、`- - `、`1. 1. `)
+      const wrap = Math.floor(r() * 6);
+      const [first, rest] = pick(NESTED_ON_ONE_LINE);
       let body =
         wrap === 1
           ? lines.map((l) => `> ${l}`).join('\n')
           : wrap === 2 || wrap === 4
             ? lines.map((l, i) => (i === 0 ? `- ${l}` : `  ${l}`)).join('\n') + (wrap === 4 ? '\n- next item' : '')
-            : (wrap === 3 ? 'intro line\n' : '') + lines.join('\n');
+            : wrap === 5
+              ? lines.map((l, i) => (i === 0 ? first : rest) + l).join('\n')
+              : (wrap === 3 ? 'intro line\n' : '') + lines.join('\n');
       if (r() < 0.15) body = `\`\`\`\n${body}\n\`\`\``;
       if (r() < 0.2) body = `${pick(['<br>', '<!-- note -->', '<div>\nhtml\n</div>'])}\n\n${body}`; // 文档里有 HTML 行
+      // 前面有跨空行的块(第七十七轮审计 A2:只解析候选所在的一段,段首之前的围栏 / HTML 块 / 列表 / 缩进代码不能被切错)
+      if (r() < 0.3) body = `${pick(BLOCKS_BEFORE)}\n\n${body}`;
       const doc = (r() < 0.3 ? body.replace(/\n/g, '\r\n') : body) + '\n';
       const tree = remark.runSync(remark.parse(doc), doc) as Md;
       if (irregularIn(tree)) {
