@@ -1,0 +1,153 @@
+/*---------------------------------------------------------------------------------------------
+ *  elideSearchLine Ported from microsoft/vscode src/vs/workbench/services/search/common/search.ts
+ *  (TextSearchMatch 的单行预览截取:SEARCH_ELIDED_PREFIX / SEARCH_ELIDED_SUFFIX / SEARCH_ELIDED_MIN_LEN)
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See https://github.com/microsoft/vscode/blob/main/LICENSE.txt
+ *--------------------------------------------------------------------------------------------*/
+// 搜索编辑器(VSCode Search Editor)要的「整行」结果:命中行的文本(VSCode previewOptions { matchLines: 1, charsPerLine: 1000 }:
+// 行太长时按命中位置截取,被跳过的部分写成「⟪ N characters skipped ⟫」,搜索编辑器据此换算列号)与命中前后的上下文行
+//(VSCode surroundingContext,ripgrep --before/--after-context)。main worker(磁盘文件,整读 / 流式分块)与 renderer
+//(已打开编辑器的内存内容)共用同一实现。纯函数,无 node 依赖。BDD: src/__tests__/search-editor/
+
+import type { SearchMatch } from './workspace-search';
+
+/** 命中行预览的字符数(VSCode 搜索编辑器 previewOptions.charsPerLine)。 */
+export const SEARCH_EDITOR_CHARS_PER_LINE = 1000;
+/** 上下文行数上限(VSCode 不设上限;这里限制结果体积:每个命中至多带 2 × 该值行)。 */
+export const SEARCH_CONTEXT_LINES_MAX = 20;
+/** 结果行文本长度上限(守卫用:每个命中至多一段 charsPerLine 加一个省略标记)。 */
+export const SEARCH_EDITOR_LINE_TEXT_MAX = 1_100_000;
+
+const SEARCH_ELIDED_PREFIX = '⟪ ';
+const SEARCH_ELIDED_SUFFIX = ' characters skipped ⟫';
+const SEARCH_ELIDED_MIN_LEN = (SEARCH_ELIDED_PREFIX.length + SEARCH_ELIDED_SUFFIX.length + 5) * 2;
+
+/** 省略标记(搜索编辑器换算列号用;格式改了要同时改 search-editor-serialization 的 ELISION_REGEX)。 */
+export function searchElision(skipped: number): string {
+  return `${SEARCH_ELIDED_PREFIX}${String(skipped)}${SEARCH_ELIDED_SUFFIX}`;
+}
+
+/**
+ * 命中行的预览文本(VSCode TextSearchMatch 单行预览,原样照抄):每个命中前留 charsPerLine / 5 个字符、往后取到命中起点 + charsPerLine;
+ * 两段之间跳过的部分足够长才写成省略标记,否则原样保留;最后一个命中窗口之后的内容丢弃。ranges 为 0 起的 UTF-16 偏移,按起点升序。
+ */
+export function elideSearchLine(
+  text: string,
+  ranges: readonly { readonly start: number }[],
+  charsPerLine: number = SEARCH_EDITOR_CHARS_PER_LINE,
+): string {
+  let result = '';
+  let lastEnd = 0;
+  const leadingChars = Math.floor(charsPerLine / 5);
+  for (const range of ranges) {
+    const previewStart = Math.max(range.start - leadingChars, 0);
+    const previewEnd = range.start + charsPerLine;
+    if (previewStart > lastEnd + leadingChars + SEARCH_ELIDED_MIN_LEN) {
+      result += searchElision(previewStart - lastEnd) + text.slice(previewStart, previewEnd);
+    } else {
+      result += text.slice(lastEnd, previewEnd);
+    }
+    lastEnd = previewEnd;
+  }
+  return result;
+}
+
+/** 上下文行:超过 charsPerLine 的截断并以省略标记结尾(VSCode 原样给整行;这里限制体积)。 */
+function contextLineText(text: string): string {
+  return text.length <= SEARCH_EDITOR_CHARS_PER_LINE
+    ? text
+    : text.slice(0, SEARCH_EDITOR_CHARS_PER_LINE) + searchElision(text.length - SEARCH_EDITOR_CHARS_PER_LINE);
+}
+
+export interface SearchLineCollector {
+  /**
+   * 喂一段文本(整篇,或大文件流式匹配的一块完整行):lineBase = 这段之前已有的行数,matches = 这段里的命中(行号是全文行号)。
+   * 按顺序调用;跨块的上下文(前一块末尾的行、下一块开头的行)也能取到。last = 这是全文最后一段:末尾换行之后的空串不算一行
+   *(matchSearchText 把它数成一行,但它不是文件里的行,不作上下文)。
+   */
+  feed(block: string, lineBase: number, matches: readonly SearchMatch[], last?: boolean): void;
+  /** 收集到的行(命中行 + 上下文行,行号升序)。 */
+  lines(): [number, string][];
+}
+
+/** 结果行收集器(contextLines = 命中前后各取几行,0 = 只要命中行)。 */
+export function createSearchLineCollector(contextLines: number): SearchLineCollector {
+  const context = Math.max(0, Math.min(SEARCH_CONTEXT_LINES_MAX, Math.floor(contextLines)));
+  const out = new Map<number, string>();
+  /** 最近处理过的至多 context 行(取「命中前」的上下文)。 */
+  let ring: { readonly line: number; readonly text: string }[] = [];
+  /** 「命中后」的上下文要取到第几行。 */
+  let afterUntil = 0;
+
+  const remember = (line: number, text: string): void => {
+    if (context === 0) return;
+    ring.push({ line, text });
+    if (ring.length > context) ring.shift();
+  };
+
+  return {
+    feed(block, lineBase, matches, last = false) {
+      const byLine = new Map<number, { start: number }[]>();
+      for (const m of matches) {
+        let list = byLine.get(m.line);
+        if (!list) byLine.set(m.line, (list = []));
+        list.push({ start: m.column - 1 });
+      }
+      if (byLine.size === 0 && afterUntil <= lineBase) {
+        // 没有要取的行:只记下这块的末尾几行(下一块开头若有命中,它们是「命中前」的上下文)
+        if (context > 0) ring = lastLines(block, lineBase, context, ring);
+        return;
+      }
+      let lineNo = lineBase;
+      let start = 0;
+      while (start <= block.length) {
+        let end = block.indexOf('\n', start);
+        if (end < 0) end = block.length;
+        lineNo += 1;
+        const text = block.charCodeAt(end - 1) === 13 ? block.slice(start, end - 1) : block.slice(start, end);
+        if (last && start === block.length && start > 0) break; // 末尾换行之后
+        const ranges = byLine.get(lineNo);
+        if (ranges) {
+          ranges.sort((a, b) => a.start - b.start);
+          out.set(lineNo, elideSearchLine(text, ranges));
+          for (const r of ring) if (r.line >= lineNo - context && !out.has(r.line)) out.set(r.line, contextLineText(r.text));
+          afterUntil = Math.max(afterUntil, lineNo + context);
+        } else if (lineNo <= afterUntil && !out.has(lineNo)) {
+          out.set(lineNo, contextLineText(text));
+        }
+        remember(lineNo, text);
+        start = end + 1;
+      }
+    },
+    lines() {
+      return [...out.entries()].sort((a, b) => a[0] - b[0]);
+    },
+  };
+}
+
+/** block 的末尾 n 行(并入 prev 里更早的行,总数至多 n);行切分同 matchSearchText(`\n`,去行尾 `\r`)。 */
+function lastLines(
+  block: string,
+  lineBase: number,
+  n: number,
+  prev: readonly { readonly line: number; readonly text: string }[],
+): { line: number; text: string }[] {
+  let total = 1;
+  for (let i = block.indexOf('\n'); i >= 0; i = block.indexOf('\n', i + 1)) total += 1;
+  const tail: { line: number; text: string }[] = [];
+  let end = block.length; // 当前行的结尾(不含)
+  for (let k = 0; k < n && k < total; k += 1) {
+    const nl = end <= 0 ? -1 : block.lastIndexOf('\n', end - 1);
+    const raw = block.slice(nl + 1, end);
+    tail.unshift({ line: lineBase + total - k, text: raw.endsWith('\r') ? raw.slice(0, -1) : raw });
+    end = nl;
+  }
+  return [...prev, ...tail].slice(-n);
+}
+
+/** 整篇文本的结果行(renderer 搜已打开编辑器、main 整读的小文件用)。 */
+export function collectSearchEditorLines(text: string, matches: readonly SearchMatch[], contextLines: number): [number, string][] {
+  const c = createSearchLineCollector(contextLines);
+  c.feed(text, 0, matches, true);
+  return c.lines();
+}

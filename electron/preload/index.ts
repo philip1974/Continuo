@@ -264,11 +264,11 @@ const api = {
   },
   /**
    * 在文件中查找(workspace-search):根由 main 取自本窗口工作区(root = renderer 当前的根,只用于比对,不符 → STALE);
-   * 结果经 onEvent 分批推送。
+   * 结果经 onEvent 分批推送。slot:单飞槽位(搜索编辑器各用一个,缺省 = 搜索视图;同槽位的新查询取消旧查询)。
    */
   search: {
-    start: (searchId: string, query: SearchQuery, root: string): Promise<IpcResult<SearchStartResult>> =>
-      ipcRenderer.invoke(SEARCH_CHANNELS.START, { searchId, query, root }),
+    start: (searchId: string, query: SearchQuery, root: string, slot?: string): Promise<IpcResult<SearchStartResult>> =>
+      ipcRenderer.invoke(SEARCH_CHANNELS.START, slot === undefined ? { searchId, query, root } : { searchId, query, root, slot }),
     cancel: (searchId: string): Promise<IpcResult<void>> => ipcRenderer.invoke(SEARCH_CHANNELS.CANCEL, { searchId }),
     onEvent: (cb: (event: SearchEvent) => void): (() => void) =>
       subscribeIpc(

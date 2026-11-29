@@ -201,3 +201,23 @@ export function SeverityIcon({ level, size }: IconProps & { readonly level: Seve
       );
   }
 }
+
+/** 上下文行(VSCode codicon list-selection:三行,中间一行加粗):搜索编辑器「切换上下文行」。 */
+export function ContextLinesIcon({ size }: IconProps) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M3 4h10M3 12h10" />
+      <path d="M3 8h10" strokeWidth="2.4" />
+    </StrokeIcon>
+  );
+}
+
+/** 新建搜索编辑器(VSCode codicon new-file:页面 + 加号)。 */
+export function NewSearchEditorIcon({ size }: IconProps) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14H8M9 2l4 4v2M9 2v4h4" />
+      <path d="M12 10v4M10 12h4" />
+    </StrokeIcon>
+  );
+}

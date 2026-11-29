@@ -1,0 +1,58 @@
+# search-editor — 搜索编辑器(`.code-search`)
+
+对齐 VSCode Search Editor(`src/vs/workbench/contrib/searchEditor/`:`searchEditor.ts`、`searchEditorSerialization.ts`、
+`searchEditorInput.ts`、`searchEditorActions.ts`、`searchEditor.contribution.ts`;结果跳转 / 着色来自内置扩展 `extensions/search-result`):
+在编辑器 tab 里做整页搜索,上方查询区、下方只读的结果文本,可存成 `.code-search` 文件,与 VSCode 互相打开。
+
+## 行为契约
+
+1. **文件格式**(`serialization.spec.ts`,与 VSCode 逐字一致;样例取自 VSCode 仓库 `.vscode/searches/ts36031.code-search`):
+   - 头部:`# Query: <查询>`(`\` → `\\`、换行 → `\n`)、有区分大小写 / 全词 / 正则 / 关闭「使用排除设置与忽略文件」时
+     `# Flags: CaseSensitive WordMatch RegExp OpenEditors IgnoreExcludeSettings`(只有 OpenEditors 时不写这一行,VSCode 同)、
+     `# Including:` / `# Excluding:`(非空才写)、`# ContextLines: N`(非 0 才写),以空行结束。读回:头部到第一个空行为止,
+     未知 / 不合格的行忽略;查询里出现未转义的 `\` → 报错(VSCode「All backslashes in Query string must be escaped」)。
+   - 结果:摘要行「N results - M files」(单数「1 result」/「1 file」;无命中「No Results」;结果被截断另起一行 VSCode 的提示),
+     空行,然后每个文件一块:`相对路径:`,命中行 `  <行号>: <文本>`、上下文行 `  <行号>  <文本>`,行号按该文件**最后一个命中**的
+     位数右对齐;同一行多个命中只写一次;不相邻的行之间空一行;最后一个命中之后的上下文行不补齐、不空行(VSCode 原样);块后空一行。
+     文件按 VSCode 默认排序(`comparePaths`:逐级比较,同一目录下文件先于子目录)。
+   - 存盘文本 = 头部 + 空行 + 结果;VSCode 存的样例读入后再写出逐字相同。
+2. **结果行**(`result-lines.spec.ts`,main worker 与已打开编辑器的内存搜索共用):查询带 `contextLines`(0..20)时每个命中文件
+   附带结果行:命中行整行(超长时照抄 VSCode `TextSearchMatch` 单行预览:每个命中前留 200 字符、取到命中起点后 1000 字符,
+   跳过的部分写成 `⟪ N characters skipped ⟫`,最后一个命中窗口之后丢弃)与命中前后各 N 行上下文(超过 1000 字符截断并加
+   省略标记;命中行不重复算作上下文)。大文件流式分块匹配时跨块的上下文与整篇匹配结果相同。
+3. **后端**(`backend.spec.ts`):与搜索视图同一搜索服务与选项;`search:start` 新增可选 `query.contextLines`(0..20,超出拒绝)与
+   `slot`(单飞槽位):每个搜索编辑器一个槽位,新查询只取消同槽位的旧查询 —— 搜索编辑器搜索不打断搜索视图,反之亦然;
+   每个窗口至多 8 个在途搜索,超出取消最早的;取消 / 窗口离开照旧终止对应 worker。
+   大文件(超过整读上限,按块流式匹配)边读边收集结果行,与整读结果相同。`*.code-search` 文件(VSCode `search.exclude` 默认
+   `**/*.code-search`)不进在文件中查找 / 搜索编辑器的结果,「使用排除设置与忽略文件」关闭时照常搜。
+4. **跳转与高亮**(`navigation.spec.ts`,照 search-result 扩展):结果文本里某一处 → 文件位置:文件行 → 打开该文件;结果行 →
+   源文件该行,列 = 点在正文里的偏移(跨过省略标记加上被跳过的字符数),点在行号前缀上按偏移当列(VSCode 同);路径相对工作区根。
+   命中高亮按头部的查询在命中行正文上重算(上下文行、省略标记里的不算;存的文件重新打开也有高亮)。F4 / ⇧F4:光标之后 / 之前的
+   下一个命中(到头循环)。
+5. **打开与标题**(`open.spec.tsx`):
+   - 命令「搜索编辑器: 新建搜索编辑器」`search.action.openNewEditor`(编辑器单行选区带入查询)、「搜索编辑器: 在编辑器中打开结果」
+     `search.action.openInEditor`(带上搜索视图的查询、正则 / 大小写 / 全词、包含 / 排除、「使用排除设置与忽略文件」;查询为空不打开),
+     三语,出现在命令面板。搜索视图:标题栏按钮「打开新的搜索编辑器」(带上视图选项、不带查询)、结果计数后的「在编辑器中打开」链接,
+     查询框 / 结果树里 ⌘Enter(Windows / Linux Alt+Enter,VSCode 同)。
+   - 新建的是未保存的搜索编辑器 tab(`untitled:Search-N`,常驻),上下文行数取设置 `search.searchEditor.defaultNumberOfContextLines`
+     (默认 1);有查询就立即搜索。打开 `.code-search` 文件即为搜索编辑器。
+   - tab 标题:未保存 →「Search: 查询」(zh「搜索：查询」、ko「검색: 查询」)(查询去首尾空白,≥ 12 个字符截成 9 个 + `...`;无查询 →「搜索」),随查询更新;
+     `.code-search` 文件 →「搜索: 文件名」(去扩展名)。
+   - 未保存的搜索编辑器搜索后保持未修改(VSCode 同:关闭不提示;Continuo 无热退出,关窗 / 重启后不恢复);⌘S 走另存为,
+     建议文件名 = 查询里非 `\w 空格 - _` 的字符换成 `_`(空 → `Search`)+ `.code-search`;存好后 tab 换成该文件。
+     `.code-search` 文件搜索后结果变了即为已修改,关闭照常确认,⌘S 存回;作为普通文件 tab 随会话恢复。
+   - F4 / ⇧F4:活动编辑器是搜索编辑器时在其结果间跳转(选中命中、读屏播报「Matched … at … in file …」),否则照旧作用于搜索视图。
+6. **视图**(`view.spec.tsx`):查询框 + Aa / ab / .*(⌥⌘C/W/R)、上下文行开关(`aria-pressed`,⌥⌘L / Alt+L)与行数框(改为非 0 即打开开关;
+   ⌥= / ⌥- 增减)、「切换搜索详细信息」展开包含 / 排除;输入去抖 300ms 搜索、Enter 立即、改选项 / 上下文行立即;非法正则不搜并标红;
+   搜索完成才写入结果(期间又改了输入 → 丢弃)。双击结果按 `search.searchEditor.doubleClickBehaviour`(默认 goToLocation:在本组打开
+   并定位;openLocationToSide:侧边;selectWord:只选词),⌘ / Ctrl 单击同转到位置;结果里 Esc → 查询框。有查询而结果为空时显示
+   「运行搜索」。读屏:查询区各控件有名称,结果区名为「搜索编辑器结果」,搜索中 `aria-busy`。
+
+## 与 VSCode 的刻意差异
+
+- 结果只读(VSCode 可编辑结果、⇧⌘⌫ 删除文件块);不做 Peek、单击行为(`singleClickBehaviour`)、`reusePriorSearchConfiguration`、
+  `focusResultsOnSearch`、「仅在打开的编辑器中搜索」(`OpenEditors` 标志只读写往返)、notebook 选项、「再次搜索」⇧⌘R、在侧边新建。
+- 上下文行数上限 20、上下文行超过 1000 字符截断(VSCode 不限)。
+- 「在编辑器中打开结果」总是按视图的查询重新搜索(VSCode 默认上下文行数为 0 时直接拷贝视图结果)。
+- 已修改判定按内容比较(VSCode 文件型搜索编辑器每次搜索后都算已修改)。
+- 无热退出:未保存的搜索编辑器不跨重启恢复。

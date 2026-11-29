@@ -1,0 +1,178 @@
+// @vitest-environment jsdom
+// BDD: search-editor / 5 打开与标题:命令(三语、命令面板)、新建 / 在编辑器中打开结果、默认上下文行数设置、标题随查询、
+// 未保存的不脏且走另存为、不进会话快照、F4 交给活动搜索编辑器
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({ focusNextSearchResult: vi.fn(() => Promise.resolve()) }));
+vi.mock('@/panels/Search/search-store', async (orig) => ({
+  ...(await orig<typeof import('@/panels/Search/search-store')>()),
+  focusNextSearchResult: h.focusNextSearchResult,
+}));
+
+import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
+import { coApp } from '@/plugins/co-app';
+import { createTab, useEditorStore } from '@/stores/editor.store';
+import { useSearchStore, __resetSearchForTest } from '@/panels/Search/search-store';
+import { editorTabTitle, suggestedUntitledFileName } from '@/panels/Editor/untitled';
+import { collectEditorSnapshot } from '@/lib/persist/explorer-persist';
+import { setLocale } from '@/i18n';
+import { useSettingsValuesStore } from '@/plugins/settings/values-store';
+import { SEARCH_EDITOR_DEFAULT_CONTEXT_LINES } from '@/plugins/settings/core-setting-specs';
+import {
+  openNewSearchEditor,
+  openSearchResultsInEditor,
+  registerSearchEditorHandle,
+  takeInitialSearch,
+} from '@/panels/SearchEditor/search-editor-open';
+import { isSearchEditorTabPath, parseSerializedSearchEditor, serializeSearchEditor } from '@/panels/SearchEditor/search-editor-serialization';
+import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
+import { isUntitledPath } from '../../../electron/shared/untitled';
+import { LOCALE_DICTS } from '../../../electron/shared/i18n-interpolate';
+
+const st = () => useEditorStore.getState();
+const cmd = (id: string) => coApp.commands.getAll().find((c) => c.id === id);
+const configOf = (id: string) => parseSerializedSearchEditor(st().tabs.find((t) => t.id === id)!.content).config;
+
+beforeEach(() => {
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    cb(0);
+    return 0;
+  });
+  useEditorStore.setState({
+    tabs: [],
+    activeTabId: null,
+    groups: [{ id: PRIMARY_EDITOR_GROUP_ID, tabIds: [], activeTabId: null }],
+    activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+    tabMru: new Map(),
+    previewTabs: new Map(),
+  });
+  bootCorePlugins();
+});
+afterEach(async () => {
+  await shutdownCorePlugins();
+  __resetSearchForTest();
+  useSettingsValuesStore.setState({ values: {} } as never);
+  setLocale('en');
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe('命令', () => {
+  it('新建搜索编辑器 / 在编辑器中打开结果:id 照 VSCode,分类「搜索编辑器」,三语,无默认键', () => {
+    for (const [id, key] of [
+      ['search.action.openNewEditor', 'commands.search_editor.new.title'],
+      ['search.action.openInEditor', 'commands.search_editor.open_in_editor.title'],
+    ] as const) {
+      const c = cmd(id)!;
+      expect(c).toMatchObject({ titleKey: key, categoryKey: 'commands.search_editor.category' });
+      expect(c.hotkey).toBeUndefined();
+      for (const dict of Object.values(LOCALE_DICTS)) expect((dict as Record<string, string>)[key]).toBeTruthy();
+    }
+    expect((LOCALE_DICTS.zh as Record<string, string>)['commands.search_editor.new.title']).toBe('新建搜索编辑器');
+  });
+
+  it('新建:未保存的搜索编辑器 untitled:Search-N,常驻、激活、不脏;编号取未占用的最小值', async () => {
+    await cmd('search.action.openNewEditor')!.fn();
+    const id = st().activeTabId!;
+    expect(id).toBe('untitled:Search-1');
+    expect(isUntitledPath(id) && isSearchEditorTabPath(id)).toBe(true);
+    const tab = st().tabs.find((t) => t.id === id)!;
+    expect(tab.dirty).toBe(false);
+    expect(st().previewTabs?.get(PRIMARY_EDITOR_GROUP_ID)).not.toBe(id);
+    expect(openNewSearchEditor()).toBe('untitled:Search-2');
+    // 查询为空 → 不在挂载后自动搜索
+    expect(takeInitialSearch(id)).toBe(false);
+  });
+
+  it('上下文行数默认取设置 search.searchEditor.defaultNumberOfContextLines(默认 1)', () => {
+    expect(SEARCH_EDITOR_DEFAULT_CONTEXT_LINES.default).toBe(1);
+    const a = openNewSearchEditor({ query: 'x' })!;
+    expect(configOf(a).contextLines).toBe(1);
+    expect(takeInitialSearch(a)).toBe(true); // 带查询 → 挂载后立即搜索(只取一次)
+    expect(takeInitialSearch(a)).toBe(false);
+    useSettingsValuesStore.setState({ values: { [SEARCH_EDITOR_DEFAULT_CONTEXT_LINES.id]: 3 } } as never);
+    expect(configOf(openNewSearchEditor({ query: 'x' })!).contextLines).toBe(3);
+  });
+
+  it('在编辑器中打开结果:带上搜索视图的查询与选项;查询为空不打开', async () => {
+    await cmd('search.action.openInEditor')!.fn();
+    expect(st().tabs).toHaveLength(0);
+    useSearchStore.setState({
+      pattern: 'needle',
+      isRegex: true,
+      matchCase: true,
+      wholeWord: false,
+      include: 'src',
+      exclude: '',
+      useExcludesAndIgnoreFiles: false,
+    });
+    await cmd('search.action.openInEditor')!.fn();
+    const id = st().activeTabId!;
+    expect(configOf(id)).toMatchObject({
+      query: 'needle',
+      isRegexp: true,
+      isCaseSensitive: true,
+      matchWholeWord: false,
+      filesToInclude: 'src',
+      useExcludeSettingsAndIgnoreFiles: false,
+      showIncludesExcludes: true,
+      contextLines: 1,
+    });
+    expect(takeInitialSearch(id)).toBe(true);
+    expect(openSearchResultsInEditor({ ...useSearchStore.getState(), pattern: '' })).toBeNull();
+  });
+});
+
+describe('标题与保存', () => {
+  it('未保存:「Search: 查询」(≥ 12 字符截成 9 + ...),无查询「Search」;随查询更新(chrome 变化);三语', () => {
+    const id = openNewSearchEditor()!;
+    expect(editorTabTitle(id)).toBe('Search');
+    const v0 = st().chromeVersion;
+    st().updateContent(id, serializeSearchEditor({ query: '  short  ' }, ''));
+    expect(st().chromeVersion).toBeGreaterThan(v0);
+    expect(editorTabTitle(id)).toBe('Search: short');
+    st().updateContent(id, serializeSearchEditor({ query: 'abcdefghijkl' }, ''));
+    expect(editorTabTitle(id)).toBe('Search: abcdefghi...');
+    setLocale('zh');
+    expect(editorTabTitle(id)).toBe('搜索：abcdefghi...');
+    setLocale('ko');
+    expect(editorTabTitle(id)).toBe('검색: abcdefghi...');
+  });
+
+  it('.code-search 文件:「Search: 文件名」(去扩展名),也是搜索编辑器', () => {
+    expect(isSearchEditorTabPath('/w/todo.code-search')).toBe(true);
+    expect(isSearchEditorTabPath('/w/todo.code-search.txt')).toBe(false);
+    expect(editorTabTitle('/w/my search.code-search')).toBe('Search: my search');
+  });
+
+  it('另存为建议文件名:查询里连续的非 \\w / 空格 / - / _ 字符换成一个 _,空 → Search,扩展名 .code-search', () => {
+    const id = 'untitled:Search-1';
+    expect(suggestedUntitledFileName(id, serializeSearchEditor({ query: 'foo(bar)/baz q-1' }, ''))).toBe('foo_bar_baz q-1.code-search');
+    expect(suggestedUntitledFileName(id, serializeSearchEditor({ query: '' }, ''))).toBe('Search.code-search');
+    // 普通无标题文件不受影响
+    expect(suggestedUntitledFileName('untitled:Untitled-1', 'hello')).toBe('hello.txt');
+  });
+
+  it('未保存的搜索编辑器不进会话快照;.code-search 文件 tab 照常进', () => {
+    openNewSearchEditor();
+    st().openTab(createTab('/w/a.code-search', serializeSearchEditor({ query: 'q' }, '')));
+    const snap = collectEditorSnapshot(st().tabs, st().activeTabId);
+    expect(snap.openFilePaths).toEqual(['/w/a.code-search']);
+  });
+});
+
+describe('F4 / ⇧F4', () => {
+  it('活动编辑器是搜索编辑器 → 交给它;否则交给搜索视图', async () => {
+    const next = vi.fn();
+    const id = openNewSearchEditor()!;
+    const off = registerSearchEditorHandle(id, PRIMARY_EDITOR_GROUP_ID, { focusNextResult: next });
+    await cmd('search.action.focusNextSearchResult')!.fn();
+    await cmd('search.action.focusPreviousSearchResult')!.fn();
+    expect(next.mock.calls).toEqual([[false], [true]]);
+    expect(h.focusNextSearchResult).not.toHaveBeenCalled();
+    off();
+    st().openTab(createTab('/w/a.ts', 'x'));
+    await cmd('search.action.focusNextSearchResult')!.fn();
+    expect(h.focusNextSearchResult).toHaveBeenCalledWith(1);
+  });
+});

@@ -42,7 +42,8 @@ import { EditorHeader, type TabChrome } from './EditorHeader';
 import { EditorWelcome } from './EditorWelcome';
 import { ImageViewer } from './ImageViewer';
 import { contentFingerprint, isImagePreviewPath, isSvgPath, showsImagePreview } from './editor-image';
-import { createLazyCodeEditor, createLazyMilkdownEditor } from './editor-engine-loaders';
+import { createLazyCodeEditor, createLazyMilkdownEditor, createLazySearchEditor } from './editor-engine-loaders';
+import { isSearchEditorTabPath } from '../SearchEditor/search-editor-serialization';
 import { EditorEngineErrorBoundary } from './EditorEngineErrorBoundary';
 import { toPreviewMarkdown } from './milkdown-roundtrip-safety';
 import { findEditorFileTabById } from './editor-tab-lookup';
@@ -114,10 +115,12 @@ const MODE_IDS: readonly EditorMode[] = ['edit', 'source', 'preview'];
 type LazyEngines = {
   code: ReturnType<typeof createLazyCodeEditor>;
   milkdown: ReturnType<typeof createLazyMilkdownEditor>;
+  search: ReturnType<typeof createLazySearchEditor>;
 };
 let lazyEngines: LazyEngines = {
   code: createLazyCodeEditor(),
   milkdown: createLazyMilkdownEditor(),
+  search: createLazySearchEditor(),
 };
 
 /** 文案模板 {name} 占位的拆分标记(不会出现在 catalog 文案里)。 */
@@ -262,12 +265,14 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 引擎 lazy 实例 + 重试代数:重试新建失败引擎的 lazy 实例,并换 key 重挂错误边界。
   const [engines, setEngines] = useState(() => lazyEngines);
   const [engineRetry, setEngineRetry] = useState(0);
-  const { code: CodeEditor, milkdown: MilkdownEditor } = engines;
-  const retryEngine = useCallback((which: 'welcome' | 'image' | 'code' | 'milkdown') => {
+  const { code: CodeEditor, milkdown: MilkdownEditor, search: SearchEditor } = engines;
+  const retryEngine = useCallback((which: 'welcome' | 'image' | 'code' | 'milkdown' | 'search') => {
     if (which === 'code') {
       lazyEngines = { ...lazyEngines, code: createLazyCodeEditor() };
     } else if (which === 'milkdown') {
       lazyEngines = { ...lazyEngines, milkdown: createLazyMilkdownEditor() };
+    } else if (which === 'search') {
+      lazyEngines = { ...lazyEngines, search: createLazySearchEditor() };
     }
     setEngines(lazyEngines);
     setEngineRetry((n) => n + 1);
@@ -895,10 +900,14 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
 
   // 判定主体渲染(根据 activeTab 类型 + mode)
   let body: React.ReactNode;
-  let engine: 'welcome' | 'image' | 'code' | 'milkdown';
+  let engine: 'welcome' | 'image' | 'code' | 'milkdown' | 'search';
   if (!activeTab) {
     engine = 'welcome';
     body = <EditorWelcome />;
+  } else if (isSearchEditorTabPath(activeTab.filePath)) {
+    // 搜索编辑器(未保存的 untitled:Search-N / `.code-search` 文件;VSCode 按扩展名注册的 Search Editor)。BDD: src/__tests__/search-editor/
+    engine = 'search';
+    body = <SearchEditor key={activeTab.id} tabId={activeTab.id} filePath={activeTab.filePath} content={activeTab.content} />;
   } else if (showsImagePreview(activeTab, svgAsText)) {
     // 图片:只读预览(位图不读成文本,见 editor-image;svg 是文本 tab,默认显示预览)。reloadEpoch 并入 key:外部修改后重挂重新读图;
     // svg 另并入已保存内容的指纹:在源文本里保存后切回预览 / 预览期间 ⌘S,都按新的磁盘内容重新读图;imageEpoch:有未保存修改时

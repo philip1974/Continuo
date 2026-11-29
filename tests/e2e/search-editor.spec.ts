@@ -1,0 +1,177 @@
+// 搜索编辑器(BDD: src/__tests__/search-editor/):从搜索视图「在编辑器中打开」(⌘Enter / Alt+Enter)、结果为 VSCode `.code-search`
+// 格式(上下文行默认 1)、改查询重新搜索、切换上下文行 / 改行数、双击结果跳到文件行列、F4 在命中间跳转;⌘S 另存为 `.code-search`,
+// 关掉重开 / 重启后恢复查询与结果,再搜索变脏、⌘S 存回。走真实 main 搜索 worker。
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { closeDiscardingUnsaved } from './helpers/close-app';
+import { launchContinuo } from './helpers/launch';
+import { seedExplorerJson } from './helpers/seed-explorer';
+import { waitForTestHooks } from './helpers/app-ready';
+import { editorTab, editorTabItem } from './helpers/editor';
+
+const MAC = process.platform === 'darwin';
+const OPEN_IN_EDITOR = MAC ? 'Meta+Enter' : 'Alt+Enter';
+const QUERY = /^(搜索|Search|검색)$/;
+const SE = '[data-search-editor]';
+
+const FILE = ['line1', '    const needle = 3;', 'line3', 'line4', 'line5', 'line6', 'needle();', 'line8', ''].join('\n');
+
+/** seed = 首次启动预置工作区;重启时不再写(保留会话)。 */
+async function launch(ud: string, ws: string, seed = true): Promise<{ app: ElectronApplication; win: Page }> {
+  if (seed) seedExplorerJson(ud, { root: ws });
+  const app = await launchContinuo(ud);
+  const win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  await waitForTestHooks(win);
+  const cdp = await win.context().newCDPSession(win);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  return { app, win };
+}
+
+/** 搜索编辑器结果文本(CodeMirror 文档)。 */
+const resultsText = (win: Page) =>
+  win.locator(`${SE} .cm-content`).evaluate((el) => {
+    const view = (el as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view;
+    return view.state.doc.toString();
+  });
+const resultsSelection = (win: Page) =>
+  win.locator(`${SE} .cm-content`).evaluate((el) => {
+    const view = (el as unknown as {
+      cmTile: { root: { view: { state: { sliceDoc(a: number, b: number): string; selection: { main: { from: number; to: number } } } } } };
+    }).cmTile.root.view;
+    return view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
+  });
+/** 结果文本去掉摘要行(按界面语言)与其后的空行。 */
+const resultsBody = async (win: Page) => (await resultsText(win)).replace(/^[^\n]*\n\n/, '');
+const seQuery = (win: Page) => win.locator(SE).getByRole('textbox', { name: QUERY });
+
+async function searchViewOpenInEditor(win: Page, query: string): Promise<void> {
+  await win.locator('body').click({ position: { x: 1, y: 1 } }).catch(() => {});
+  await win.keyboard.press('ControlOrMeta+Shift+KeyF');
+  const input = win.locator('[data-testid=search-panel]').getByRole('textbox', { name: QUERY });
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await input.fill(query);
+  await expect(win.locator('[data-testid=search-panel] [role=status]')).toHaveText(/2/, { timeout: 10_000 });
+  await input.press(OPEN_IN_EDITOR);
+  await expect(editorTab(win, new RegExp(`^(搜索：|Search: |검색: )${query}`))).toBeVisible({ timeout: 10_000 });
+}
+
+/** 编辑器光标所在行文本(活动 CodeMirror 编辑器,不含搜索编辑器)。 */
+const caretLine = (win: Page) =>
+  win.evaluate(() => {
+    const sel = document.getSelection();
+    const line = (sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement)?.closest('.cm-line');
+    return line && !line.closest('[data-search-editor]') ? line.textContent : null;
+  });
+
+test('从搜索视图在编辑器中打开;上下文行;改查询重搜;双击跳转;F4', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui268-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui268-ws-'));
+  writeFileSync(path.join(ws, 'c.ts'), FILE);
+  const { app, win } = await launch(ud, ws);
+  try {
+    await searchViewOpenInEditor(win, 'needle');
+    // 上下文行默认 1:命中前后各一行,不相邻处空一行;摘要按界面语言
+    await expect
+      .poll(() => resultsBody(win), { timeout: 10_000 })
+      .toBe(['c.ts:', '  1  line1', '  2:     const needle = 3;', '  3  line3', '', '  6  line6', '  7: needle();', '  8  line8', ''].join('\n'));
+    await expect(win.locator(`${SE} .cm-searchMatch`).first()).toHaveText('needle');
+    await expect(win.locator(SE).getByRole('spinbutton')).toHaveValue('1');
+
+    // 关上下文行 → 只剩命中行;行数改成 2 → 开关打开,前后各两行
+    const toggle = win.locator(SE).getByRole('button', { name: /^(切换上下文行|Toggle Context Lines|컨텍스트 줄 설정\/해제)$/ });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => resultsBody(win), { timeout: 10_000 }).toBe(['c.ts:', '  2:     const needle = 3;', '  7: needle();', ''].join('\n'));
+    await win.locator(SE).getByRole('spinbutton').fill('2');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => resultsBody(win), { timeout: 10_000 }).toBe(
+      ['c.ts:', '  1  line1', '  2:     const needle = 3;', '  3  line3', '  4  line4', '  5  line5', '  6  line6', '  7: needle();', '  8  line8', ''].join(
+        '\n',
+      ),
+    );
+
+    // 改查询 → 去抖后重新搜索,tab 标题跟随
+    await seQuery(win).fill('line5');
+    await expect.poll(() => resultsText(win), { timeout: 10_000 }).toContain('  5: line5\n');
+    await expect(editorTab(win, /^(搜索：|Search: |검색: )line5/)).toBeVisible();
+
+    // F4:选中下一个命中(结果获焦)
+    await win.keyboard.press('F4');
+    await expect.poll(() => resultsSelection(win), { timeout: 5_000 }).toBe('line5');
+
+    // 双击命中行 → 在本组打开 c.ts 并定位到该行
+    await win.locator(`${SE} .cm-line`, { hasText: '  5: line5' }).dblclick();
+    await expect(editorTab(win, /^c\.ts/)).toBeVisible({ timeout: 10_000 });
+    await expect.poll(() => caretLine(win), { timeout: 10_000 }).toBe('line5');
+    await win.screenshot({ path: test.info().outputPath('search-editor.png') });
+  } finally {
+    await closeDiscardingUnsaved(app);
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test('⌘S 另存为 .code-search;关掉重开 / 重启恢复查询与结果;再搜索变脏、⌘S 存回', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui268-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui268-ws-'));
+  writeFileSync(path.join(ws, 'c.ts'), FILE);
+  const saved = path.join(ws, 'needle.code-search');
+  let { app, win } = await launch(ud, ws);
+  try {
+    await app.evaluate(({ dialog }, picked) => {
+      const g = globalThis as unknown as { __saveDialogDefaults: string[] };
+      g.__saveDialogDefaults = [];
+      dialog.showSaveDialog = (async (...args: unknown[]) => {
+        g.__saveDialogDefaults.push((args[args.length - 1] as { defaultPath?: string }).defaultPath ?? '');
+        return { canceled: false, filePath: picked };
+      }) as typeof dialog.showSaveDialog;
+    }, saved);
+    await searchViewOpenInEditor(win, 'needle');
+    await expect.poll(() => resultsText(win), { timeout: 10_000 }).toContain('c.ts:\n');
+    await seQuery(win).click();
+    await win.keyboard.press('ControlOrMeta+s');
+    await expect.poll(() => (existsSync(saved) ? readFileSync(saved, 'utf8') : ''), { timeout: 10_000 }).toMatch(
+      /^# Query: needle\n# ContextLines: 1\n\n.*2.*\n\nc\.ts:\n {2}1 {2}line1\n {2}2: {5}const needle = 3;\n/,
+    );
+    // 建议文件名 = 查询 + .code-search(工作区根下)
+    expect(await app.evaluate(() => (globalThis as unknown as { __saveDialogDefaults: string[] }).__saveDialogDefaults)).toEqual([
+      path.join(ws, 'needle.code-search'),
+    ]);
+    const tab = editorTab(win, /^(搜索：|Search: |검색: )needle/);
+    await expect(tab).toBeVisible();
+    const before = await resultsText(win);
+
+    // 关掉再从资源管理器打开 → 查询与结果恢复
+    await win.keyboard.press('ControlOrMeta+w');
+    await expect(tab).toHaveCount(0);
+    await win.getByRole('treeitem', { name: /^needle\.code-search$/ }).click();
+    await expect(seQuery(win)).toHaveValue('needle', { timeout: 10_000 });
+    expect(await resultsText(win)).toBe(before);
+    await expect(win.locator(`${SE} .cm-searchMatch`).first()).toHaveText('needle');
+
+    // 重启 → 会话恢复该 tab
+    await closeDiscardingUnsaved(app);
+    ({ app, win } = await launch(ud, ws, false));
+    await expect(seQuery(win)).toHaveValue('needle', { timeout: 15_000 });
+    await expect.poll(() => resultsText(win), { timeout: 10_000 }).toBe(before);
+
+    // 再搜索(结果变了)→ 已修改;⌘S 直接存回
+    await seQuery(win).fill('line3');
+    await expect.poll(() => resultsText(win), { timeout: 10_000 }).toContain('  3: line3\n');
+    const savedTab = editorTabItem(win, /^(搜索：|Search: |검색: )needle/);
+    await expect(savedTab).toHaveAttribute('data-dirty', 'true');
+    await seQuery(win).click();
+    await win.keyboard.press('ControlOrMeta+s');
+    await expect.poll(() => readFileSync(saved, 'utf8'), { timeout: 10_000 }).toMatch(/^# Query: line3\n/);
+    await expect(savedTab).toHaveAttribute('data-dirty', 'false');
+  } finally {
+    await closeDiscardingUnsaved(app);
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});

@@ -20,7 +20,7 @@ import { localizeErrorByCode } from '@/lib/localize-error';
 import { regexSyntaxError } from '@/lib/search-query';
 import { TabContextMenu, type TabMenuEntry } from '@/lib/TabContextMenu';
 import { copyToClipboardOrNotify } from '@/panels/Explorer/copy-to-clipboard';
-import { ChevronDownIcon, ClearAllIcon, CollapseAllIcon, ExcludeIcon, ExpandAllIcon, MoreActionsIcon, RefreshIcon, StopIcon } from '@/lib/ui-icons';
+import { ChevronDownIcon, ClearAllIcon, CollapseAllIcon, ExcludeIcon, ExpandAllIcon, MoreActionsIcon, NewSearchEditorIcon, RefreshIcon, StopIcon } from '@/lib/ui-icons';
 import { matchesHotkey } from '@/plugins/command-palette/useCommandHotkeys';
 import { OPEN_TO_SIDE_HOTKEY } from '@/panels/Explorer/tree-keyboard';
 import { PICKER_MATCH_CLASS_NAME, pickerRowClassName, pickerRowSecondaryClassName } from '@/plugins/picker/picker-row';
@@ -47,6 +47,9 @@ import {
   type SearchRowKey,
 } from './search-store';
 import { searchAllText, searchFileText, searchLineDelimiter, searchMatchText } from './search-copy';
+import { detectPlatform, formatHotkey } from '@/plugins/command-palette/format-hotkey';
+import { editorSelectionSeed } from './editor-selection-seed';
+import { openNewSearchEditor, openSearchResultsInEditor, searchViewOptions } from '../SearchEditor/search-editor-open';
 import { SEARCH_MAX_FILES, searchRegExpFlags, searchRegExpSource, type SearchFileResult } from '../../../electron/shared/workspace-search';
 
 const ROW_HEIGHT = 22;
@@ -57,6 +60,9 @@ const STORE_OPTION: Readonly<Record<FindOption, 'matchCase' | 'wholeWord' | 'isR
 };
 const CHEVRON_ICON = <ChevronDownIcon size={14} />;
 const DETAILS_ICON = <MoreActionsIcon size={14} />;
+const NEW_SEARCH_EDITOR_ICON = <NewSearchEditorIcon size={14} />;
+/** 在编辑器中打开搜索结果(VSCode search.action.openInEditor:mac ⌘Enter、其它 Alt+Enter,搜索视图获焦且有结果时)。 */
+const OPEN_IN_EDITOR_HOTKEY = (): string => (detectPlatform() === 'mac' ? 'mod+enter' : 'alt+enter');
 const EXCLUDE_ICON = <ExcludeIcon size={14} />;
 const STOP_ICON = <StopIcon size={14} />;
 const REFRESH_ICON = <RefreshIcon size={14} />;
@@ -373,9 +379,23 @@ export function SearchPanel() {
     e.stopPropagation();
     actions.toggleOption(STORE_OPTION[option]);
   };
+  // ⌘Enter / Alt+Enter:有结果时在编辑器中打开(先于查询框 / 结果树自己的 Enter 处理)
+  const onViewKeyDownCapture = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Enter' || isImeComposing(e.nativeEvent) || s.resultCount === 0) return;
+    if (!matchesHotkey(OPEN_IN_EDITOR_HOTKEY(), e.nativeEvent)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openSearchResultsInEditor(useSearchStore.getState());
+  };
+  const openInEditorTitle = `${t('panels.search.open_in_editor_tooltip')} (${formatHotkey(OPEN_IN_EDITOR_HOTKEY(), detectPlatform())})`;
 
   return (
-    <div className="relative flex h-full w-full min-w-0 flex-col bg-canvas text-fg" data-testid="search-panel" onKeyDown={onViewKeyDown}>
+    <div
+      className="relative flex h-full w-full min-w-0 flex-col bg-canvas text-fg"
+      data-testid="search-panel"
+      onKeyDown={onViewKeyDown}
+      onKeyDownCapture={onViewKeyDownCapture}
+    >
       <ProgressBar
         active={searching}
         delayMs={SEARCH_PROGRESS_DELAY_MS}
@@ -449,6 +469,19 @@ export function SearchPanel() {
             >
               {DETAILS_ICON}
             </IconButton>
+            {/* VSCode 搜索视图标题栏「打开新的搜索编辑器」(search.action.openNewEditorFromView):带上视图的选项,查询取编辑器选区 */}
+            <IconButton
+              size="xs"
+              aria-label={t('panels.search.new_search_editor')}
+              title={t('panels.search.new_search_editor')}
+              onClick={() => {
+                const seed = editorSelectionSeed();
+                openNewSearchEditor({ ...searchViewOptions(useSearchStore.getState()), ...(seed === undefined ? {} : { query: seed }) });
+              }}
+              className="shrink-0"
+            >
+              {NEW_SEARCH_EDITOR_ICON}
+            </IconButton>
           </div>
         </div>
         {s.detailsOpen && (
@@ -506,6 +539,20 @@ export function SearchPanel() {
                 onClick={runStatusAction}
               >
                 {t(STATUS_ACTION_LABEL_KEY[statusAction])}
+              </button>
+            </>
+          )}
+          {s.resultCount > 0 && s.status !== 'searching' && (
+            <>
+              {' - '}
+              {/* native:行内文字链接(VSCode「在编辑器中打开」SearchLinkButton),同上 */}
+              <button
+                type="button"
+                title={openInEditorTitle}
+                className="cursor-pointer rounded-sm text-accent underline-offset-2 hover:underline"
+                onClick={() => openSearchResultsInEditor(useSearchStore.getState())}
+              >
+                {t('panels.search.open_in_editor')}
               </button>
             </>
           )}

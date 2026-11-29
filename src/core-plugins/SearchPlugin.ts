@@ -9,6 +9,7 @@ import { openOrFocusPanel } from '@/shell/dock/dock-api-ref';
 import { SEARCH_PANEL_ID, SIDE_PANEL_INITIAL_WIDTH, SIDE_PANEL_POSITION } from '@/shell/dock/side-panel';
 import { focusNextSearchResult, useSearchStore } from '@/panels/Search/search-store';
 import { editorSelectionSeed } from '@/panels/Search/editor-selection-seed';
+import { activeSearchEditorHandle } from '@/panels/SearchEditor/search-editor-open';
 
 const searchPanel = preloadableLazy(() =>
   import('@/panels/Search/SearchPanel').then((m) => ({ default: m.SearchPanel })),
@@ -53,7 +54,11 @@ export default class SearchPlugin extends Plugin {
       category: 'Search',
       categoryKey: 'commands.search.category',
       hotkey: 'f4',
-      fn: () => focusNextSearchResult(1),
+      // 活动编辑器是搜索编辑器 → 在它的结果间跳转(VSCode focusNextSearchResult),否则搜索视图
+      fn: () => {
+        const editor = activeSearchEditorHandle();
+        return editor ? editor.focusNextResult(false) : focusNextSearchResult(1);
+      },
     });
     this.addCommand({
       id: 'search.action.focusPreviousSearchResult',
@@ -62,7 +67,10 @@ export default class SearchPlugin extends Plugin {
       category: 'Search',
       categoryKey: 'commands.search.category',
       hotkey: 'shift+f4',
-      fn: () => focusNextSearchResult(-1),
+      fn: () => {
+        const editor = activeSearchEditorHandle();
+        return editor ? editor.focusNextResult(true) : focusNextSearchResult(-1);
+      },
     });
     const st = () => useSearchStore.getState();
     const view = [

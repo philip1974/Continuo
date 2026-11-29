@@ -8,6 +8,7 @@ import type { SettingItemSpec, SettingItemValue } from '../registries/SettingIte
 import type { ThemeMode } from '@/theme/ThemeProvider';
 import type { Locale } from '../../../electron/shared/i18n-types';
 import { DEFAULT_ZOOM_LEVEL, MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL } from '../../../electron/shared/window-zoom';
+import { SEARCH_CONTEXT_LINES_MAX } from '../../../electron/shared/search-editor-lines';
 import { osVariantKey } from '@/i18n/translate';
 import {
   TERMINAL_CONFIRM_ON_EXIT_DEFAULT,
@@ -646,6 +647,51 @@ export const SEARCH_USE_IGNORE_FILES: CoreSettingSpec<boolean> = {
   type: 'boolean',
   default: true,
   priority: 22,
+};
+
+/**
+ * 搜索编辑器新建时的上下文行数(VSCode search.searchEditor.defaultNumberOfContextLines,默认 1;VSCode 另允许 null = 沿用上一个
+ * 搜索编辑器,这里不做):「新建搜索编辑器」与「在编辑器中打开搜索结果」都按它取命中前后各几行。BDD: src/__tests__/search-editor/
+ */
+export const SEARCH_EDITOR_DEFAULT_CONTEXT_LINES: CoreSettingSpec<number> = {
+  id: 'search.searchEditor.defaultNumberOfContextLines',
+  category: 'explorer',
+  group: 'search',
+  groupKey: 'settings.group.search',
+  title: 'Search editor default context lines',
+  titleKey: 'settings.search.search_editor_context_lines',
+  descriptionKey: 'settings.search.search_editor_context_lines.desc',
+  type: 'number',
+  default: 1,
+  min: 0,
+  max: SEARCH_CONTEXT_LINES_MAX,
+  step: 1,
+  priority: 23,
+};
+
+export type SearchEditorDoubleClickBehaviour = 'selectWord' | 'goToLocation' | 'openLocationToSide';
+
+/** 搜索编辑器里双击结果(VSCode search.searchEditor.doubleClickBehaviour,默认 goToLocation)。BDD: src/__tests__/search-editor/ */
+export const SEARCH_EDITOR_DOUBLE_CLICK: CoreSettingSpec<SearchEditorDoubleClickBehaviour> = {
+  id: 'search.searchEditor.doubleClickBehaviour',
+  category: 'explorer',
+  group: 'search',
+  groupKey: 'settings.group.search',
+  title: 'Search editor double-click',
+  titleKey: 'settings.search.search_editor_double_click',
+  descriptionKey: 'settings.search.search_editor_double_click.desc',
+  type: 'select',
+  default: 'goToLocation',
+  enum: [
+    { value: 'selectWord', label: 'Select word', labelKey: 'settings.search.search_editor_double_click.select_word' },
+    { value: 'goToLocation', label: 'Go to location', labelKey: 'settings.search.search_editor_double_click.go_to_location' },
+    {
+      value: 'openLocationToSide',
+      label: 'Open location to the side',
+      labelKey: 'settings.search.search_editor_double_click.open_to_side',
+    },
+  ],
+  priority: 24,
 };
 
 // ── 通用(general)────────────────────────────────────────────────────────────

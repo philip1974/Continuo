@@ -1,0 +1,258 @@
+// @vitest-environment jsdom
+// BDD: search-editor / 6 视图:去抖 / Enter / 选项立即搜索、上下文行开关与行数、非法正则、完成才写入结果(未保存的不脏,
+// 文件型变脏)、迟到结果丢弃、双击 / ⌘ 单击转到位置(按设置)、F4 选中命中并播报、Esc 回查询框、「运行搜索」、读屏名称
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { SearchEvent, SearchQuery } from '../../../electron/shared/workspace-search';
+
+const h = vi.hoisted(() => ({
+  start: vi.fn(async (_id: string, _q: unknown, _root?: string, _slot?: string): Promise<{ ok: true; data?: unknown }> => ({ ok: true })),
+  cancel: vi.fn(async (_id: string) => ({ ok: true })),
+  listeners: new Set<(e: unknown) => void>(),
+  openFile: vi.fn(async (_p: string, _o?: unknown, _oo?: unknown, _r?: unknown) => ({ ok: true, lineApplied: true })),
+  side: vi.fn(() => 'side-group'),
+  announce: vi.fn(),
+}));
+vi.mock('@/lib/announce', () => ({ announce: h.announce }));
+vi.mock('@/lib/co-api', () => ({
+  coApi: {
+    search: {
+      start: h.start,
+      cancel: h.cancel,
+      onEvent: (cb: (e: unknown) => void) => {
+        h.listeners.add(cb);
+        return () => h.listeners.delete(cb);
+      },
+    },
+  },
+}));
+vi.mock('@/plugins/co-app', () => ({ coApp: { settingItems: new Map() }, openFileInEditor: h.openFile }));
+vi.mock('@/shell/dock/explorer-editor-drop', () => ({ takeSideEditorGroup: h.side }));
+
+import { EditorView } from 'codemirror';
+import { runScopeHandlers } from '@codemirror/view';
+import { setLocale } from '@/i18n';
+import { isMacRuntime } from '@/lib/path-cross';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import { createTab, useEditorStore } from '@/stores/editor.store';
+import { useSettingsValuesStore } from '@/plugins/settings/values-store';
+import { SEARCH_EDITOR_DOUBLE_CLICK } from '@/plugins/settings/core-setting-specs';
+import { SearchEditor, SEARCH_EDITOR_DEBOUNCE_MS } from '@/panels/SearchEditor/SearchEditor';
+import { activeSearchEditorHandle } from '@/panels/SearchEditor/search-editor-open';
+import { parseSerializedSearchEditor, serializeSearchEditor } from '@/panels/SearchEditor/search-editor-serialization';
+import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
+
+const UNTITLED = 'untitled:Search-1';
+const st = () => useEditorStore.getState();
+const tabOf = (id: string) => st().tabs.find((t) => t.id === id)!;
+
+function mount(id: string, content: string) {
+  useEditorStore.setState({
+    tabs: [createTab(id, content)],
+    activeTabId: id,
+    groups: [{ id: PRIMARY_EDITOR_GROUP_ID, tabIds: [id], activeTabId: id }],
+    activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+  });
+  const Live = () => {
+    const tab = useEditorStore((s) => s.tabs.find((t) => t.id === id))!;
+    return <SearchEditor tabId={id} filePath={id} content={tab.content} />;
+  };
+  return render(<Live />);
+}
+
+const queryBox = () => screen.getByRole('textbox', { name: 'Search' });
+const lastStart = () => {
+  const call = h.start.mock.calls.at(-1)!;
+  return { id: call[0], query: call[1] as SearchQuery, root: call[2], slot: call[3] };
+};
+const emit = (e: SearchEvent) =>
+  act(async () => {
+    for (const l of [...h.listeners]) l(e);
+    await Promise.resolve();
+  });
+const resultsText = () => EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)!.state.doc.toString();
+const resultsView = () => EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)!;
+
+/** 一个命中文件(带结果行)+ done。 */
+async function answer(lines: [number, string][], matchLines: [number, number, number][]) {
+  const { id } = lastStart();
+  await emit({
+    searchId: id,
+    kind: 'files',
+    files: [
+      {
+        path: '/w/a.txt',
+        relPath: 'a.txt',
+        matches: matchLines.map(([line, column, length]) => ({ line, column, length, preview: '', previewStart: 0, previewLength: 0 })),
+        lines,
+      },
+    ],
+  });
+  await emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: false });
+}
+
+beforeEach(() => {
+  // jsdom 无布局:CodeMirror 测量 / 滚到可见用到的 Range 矩形
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+  setLocale('en');
+  useWorkspaceStore.setState({ root: '/w' });
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  h.listeners.clear();
+  useSettingsValuesStore.setState({ values: {} } as never);
+  useWorkspaceStore.setState({ root: null });
+});
+
+describe('搜索', () => {
+  it('输入去抖 300ms 后搜索:与搜索视图同一后端,带上下文行数与本编辑器的槽位', () => {
+    mount(UNTITLED, serializeSearchEditor({ contextLines: 1 }, ''));
+    fireEvent.change(queryBox(), { target: { value: 'foo' } });
+    act(() => vi.advanceTimersByTime(SEARCH_EDITOR_DEBOUNCE_MS - 1));
+    expect(h.start).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    const s = lastStart();
+    expect(s.query).toMatchObject({ pattern: 'foo', isRegex: false, matchCase: false, wholeWord: false, contextLines: 1 });
+    expect(s.root).toBe('/w');
+    expect(s.slot).toMatch(/^search-editor-view-\d+$/);
+  });
+
+  it('完成后写入 VSCode 格式的结果;未保存的搜索编辑器保持不脏;标题随查询', async () => {
+    mount(UNTITLED, serializeSearchEditor({ contextLines: 1 }, ''));
+    fireEvent.change(queryBox(), { target: { value: 'foo' } });
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    await answer(
+      [
+        [1, 'one'],
+        [2, 'two foo'],
+        [3, 'three'],
+      ],
+      [[2, 5, 3]],
+    );
+    const tab = tabOf(UNTITLED);
+    expect(parseSerializedSearchEditor(tab.content).config).toMatchObject({ query: 'foo', contextLines: 1 });
+    expect(resultsText()).toBe(['1 result - 1 file', '', 'a.txt:', '  1  one', '  2: two foo', '  3  three', ''].join('\n'));
+    expect(tab.dirty).toBe(false);
+    // 命中高亮
+    expect(document.querySelector('.cm-searchMatch')?.textContent).toBe('foo');
+  });
+
+  it('.code-search 文件:结果变了即为已修改', async () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, 'No Results\n'));
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    await answer([[2, 'two foo']], [[2, 5, 3]]);
+    expect(tabOf('/w/s.code-search').dirty).toBe(true);
+  });
+
+  it('搜索期间又改了输入 → 旧结果丢弃,等新的搜索', async () => {
+    mount(UNTITLED, serializeSearchEditor({}, ''));
+    fireEvent.change(queryBox(), { target: { value: 'foo' } });
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    const first = lastStart().id;
+    fireEvent.change(queryBox(), { target: { value: 'food' } });
+    await emit({ searchId: first, kind: 'done', limitHit: false, filesLimitHit: false });
+    expect(parseSerializedSearchEditor(tabOf(UNTITLED).content).config.query).toBe('');
+  });
+
+  it('选项开关立即搜索;非法正则不搜并标红', () => {
+    mount(UNTITLED, serializeSearchEditor({ query: 'foo' }, ''));
+    fireEvent.click(screen.getByRole('button', { name: 'Match Case' }));
+    expect(lastStart().query.matchCase).toBe(true);
+    h.start.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Use Regular Expression' }));
+    fireEvent.change(queryBox(), { target: { value: '(' } });
+    act(() => vi.advanceTimersByTime(SEARCH_EDITOR_DEBOUNCE_MS));
+    expect(h.start.mock.calls.map((c) => (c[1] as SearchQuery).pattern)).toEqual(['foo']);
+    expect(queryBox().getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('上下文行:开关 aria-pressed、行数改为非 0 即打开;⌥= / ⌥- 增减;都立即重搜', () => {
+    mount(UNTITLED, serializeSearchEditor({ query: 'foo', contextLines: 2 }, ''));
+    const toggle = screen.getByRole('button', { name: 'Toggle Context Lines' });
+    const count = screen.getByRole('spinbutton', { name: 'Context lines' }) as HTMLInputElement;
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(count.value).toBe('2');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(lastStart().query.contextLines).toBe(0);
+    fireEvent.change(count, { target: { value: '4' } });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(lastStart().query.contextLines).toBe(4);
+    fireEvent.keyDown(queryBox(), { code: 'Equal', key: '=', altKey: true });
+    expect(lastStart().query.contextLines).toBe(5);
+    fireEvent.keyDown(queryBox(), { code: 'Minus', key: '-', altKey: true });
+    expect(lastStart().query.contextLines).toBe(4);
+    const mac = isMacRuntime();
+    fireEvent.keyDown(queryBox(), { code: 'KeyL', key: 'l', altKey: true, metaKey: mac });
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('有查询而结果为空 →「Run Search」,点它搜索', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, ''));
+    fireEvent.click(screen.getByRole('button', { name: 'Run Search' }));
+    expect(lastStart().query.pattern).toBe('foo');
+  });
+});
+
+describe('结果交互', () => {
+  const RESULTS = ['1 result - 1 file', '', 'a.txt:', '  1  one', '  2: two foo', ''].join('\n');
+  const at = (pos: number) => vi.spyOn(EditorView.prototype, 'posAtCoords').mockReturnValue(pos);
+
+  it('双击结果行(默认 goToLocation)→ 在本组常驻打开并定位到对应行列', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    const pos = RESULTS.indexOf('foo');
+    at(pos);
+    fireEvent.dblClick(document.querySelector('.cm-content')!);
+    expect(h.openFile).toHaveBeenCalledWith(
+      '/w/a.txt',
+      { line: 2, column: 5 },
+      { preview: false, groupId: PRIMARY_EDITOR_GROUP_ID },
+      { clampToDocument: true },
+    );
+  });
+
+  it('设置 openLocationToSide → 侧边组;selectWord → 不跳转', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    at(RESULTS.indexOf('foo'));
+    useSettingsValuesStore.setState({ values: { [SEARCH_EDITOR_DOUBLE_CLICK.id]: 'openLocationToSide' } } as never);
+    fireEvent.dblClick(document.querySelector('.cm-content')!);
+    expect(h.openFile.mock.calls[0]![2]).toEqual({ preview: false, groupId: 'side-group' });
+    useSettingsValuesStore.setState({ values: { [SEARCH_EDITOR_DOUBLE_CLICK.id]: 'selectWord' } } as never);
+    fireEvent.dblClick(document.querySelector('.cm-content')!);
+    expect(h.openFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('⌘ / Ctrl 单击文件行 → 打开该文件', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    at(RESULTS.indexOf('a.txt:') + 1);
+    const mac = isMacRuntime();
+    fireEvent.mouseDown(document.querySelector('.cm-content')!, { button: 0, metaKey: mac, ctrlKey: !mac });
+    expect(h.openFile).toHaveBeenCalledWith('/w/a.txt', undefined, { preview: false, groupId: PRIMARY_EDITOR_GROUP_ID }, { clampToDocument: true });
+  });
+
+  it('F4:选中下一个命中、聚焦结果并播报;Esc 回到查询框', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    act(() => activeSearchEditorHandle()!.focusNextResult(false));
+    const sel = resultsView().state.selection.main;
+    expect(resultsText().slice(sel.from, sel.to)).toBe('foo');
+    expect(h.announce).toHaveBeenCalledWith('Matched foo at   2: two foo in file a.txt');
+    act(() => {
+      runScopeHandlers(resultsView(), new KeyboardEvent('keydown', { key: 'Escape' }), 'editor');
+    });
+    expect(document.activeElement).toBe(queryBox());
+  });
+
+  it('读屏:结果区名「Search editor results」,外部改了内容(重读 / 另一组)→ 查询框跟随', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    expect(document.querySelector('.cm-content')!.getAttribute('aria-label')).toBe('Search editor results');
+    act(() => st().reloadFromDisk('/w/s.code-search', serializeSearchEditor({ query: 'bar' }, '')));
+    expect((queryBox() as HTMLInputElement).value).toBe('bar');
+  });
+});

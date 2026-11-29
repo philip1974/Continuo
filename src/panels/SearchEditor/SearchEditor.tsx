@@ -1,0 +1,606 @@
+// 搜索编辑器视图(VSCode SearchEditor,`workbench.editor.searchEditor`):编辑器 tab 里的整页搜索。上方查询区 —— 查询框 + Aa / ab / .*、
+// 上下文行(开关 + 行数,VSCode showContextToggle)、「切换搜索详细信息」展开包含 / 排除(含「使用排除设置与忽略文件」);下方结果
+// 为只读 CodeMirror,显示 `.code-search` 格式的结果文本(文件行 / `  12: 命中行` / `  11  上下文行`),命中高亮。
+// 搜索:输入时去抖 300ms(VSCode search.searchOnType)、Enter 立即、改选项 / 上下文行立即;搜索完成才写入结果(tab 内容 = 头部 + 结果)。
+// 双击结果按 search.searchEditor.doubleClickBehaviour(默认 goToLocation:在本组打开并定位;openLocationToSide:在侧边;selectWord:只选词),
+// ⌘ / Ctrl 单击同「转到位置」;F4 / ⇧F4 在命中间跳转(见 search-editor-open 的登记,由 SearchPlugin 的命令分发)。结果里 Esc → 查询框。
+// 键:查询框内 ⌥⌘C/W/R 切换选项;⌥⌘L(Windows / Linux Alt+L)切换上下文行,⌥= / ⌥- 增减行数(VSCode searchEditor.contribution)。
+// 未保存的搜索编辑器(untitled:Search-N)写入结果后保持未修改(VSCode:未保存的搜索编辑器搜索后不算脏,关闭不提示);
+// `.code-search` 文件写入新结果后内容变了即为已修改,⌘S 存回。BDD: src/__tests__/search-editor/
+
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { EditorView } from 'codemirror';
+import { Compartment, EditorSelection, EditorState, Prec, RangeSetBuilder } from '@codemirror/state';
+import { Decoration, keymap, type DecorationSet } from '@codemirror/view';
+import { searchPanelOpen } from '@codemirror/search';
+import { IconButton, Input, ProgressBar } from '@/design';
+import { isImeComposing } from '@/design/ime';
+import { useT } from '@/i18n';
+import { t as translate, translateCount } from '@/i18n/translate';
+import { announce } from '@/lib/announce';
+import { matchFindOptionHotkey, type FindOption } from '@/lib/find-options';
+import { FindOptionToggles } from '@/lib/FindOptionToggles';
+import { basename, isMacRuntime } from '@/lib/path-cross';
+import { localizeErrorByCode } from '@/lib/localize-error';
+import { regexSyntaxError } from '@/lib/search-query';
+import { ContextLinesIcon, ExcludeIcon, MoreActionsIcon } from '@/lib/ui-icons';
+import { openFileInEditor } from '@/plugins/co-app';
+import { getStoredSettingValue } from '@/plugins/settings/values-store';
+import { SEARCH_EDITOR_DOUBLE_CLICK } from '@/plugins/settings/core-setting-specs';
+import { openFileOrNotify } from '@/notifications/notify-open-failed';
+import { takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
+import { useEditorStore } from '@/stores/editor.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import { useTheme } from '@/theme';
+import { codeEditorBasicSetup } from '../Editor/codemirror-basic-setup';
+import { codeEditorTheme } from '../Editor/code-editor-theme';
+import { codeMirrorFind } from '../Editor/codemirror-find';
+import { codeMirrorContentLabel, codeMirrorPhrases } from '../Editor/codemirror-phrases';
+import { registerEditorFocus } from '../Editor/editor-focus-registry';
+import { useEditorGroupId } from '../Editor/editor-group-context';
+import { isUntitledPath } from '../../../electron/shared/untitled';
+import { SEARCH_CONTEXT_LINES_MAX } from '../../../electron/shared/search-editor-lines';
+import { searchRegExpFlags, searchRegExpSource } from '../../../electron/shared/workspace-search';
+import { defaultSearchEditorContextLines, registerSearchEditorHandle, takeInitialSearch } from './search-editor-open';
+import { runSearchEditorSearch, type SearchEditorRun } from './search-editor-search';
+import {
+  defaultSearchConfig,
+  nextMatchRange,
+  parseSerializedSearchEditor,
+  searchEditorLocationAt,
+  searchEditorMarks,
+  searchEditorMatchRanges,
+  serializeSearchEditor,
+  serializeSearchResultForEditor,
+  type SearchEditorConfig,
+  type SearchEditorLocation,
+  type SearchEditorMarkKind,
+} from './search-editor-serialization';
+
+/** 输入去抖(VSCode search.searchOnTypeDebouncePeriod 默认 300)。 */
+export const SEARCH_EDITOR_DEBOUNCE_MS = 300;
+/** 进度条出现延迟(同搜索视图)。 */
+const PROGRESS_DELAY_MS = 300;
+
+interface Form {
+  readonly query: string;
+  readonly isRegexp: boolean;
+  readonly isCaseSensitive: boolean;
+  readonly matchWholeWord: boolean;
+  readonly filesToInclude: string;
+  readonly filesToExclude: string;
+  readonly useExcludeSettingsAndIgnoreFiles: boolean;
+  readonly onlyOpenEditors: boolean;
+  /** 上下文行开关(VSCode showContextToggle)与行数输入框的值。 */
+  readonly contextOn: boolean;
+  readonly contextValue: string;
+  readonly showDetails: boolean;
+}
+
+function formOf(config: SearchEditorConfig): Form {
+  return {
+    query: config.query,
+    isRegexp: config.isRegexp,
+    isCaseSensitive: config.isCaseSensitive,
+    matchWholeWord: config.matchWholeWord,
+    filesToInclude: config.filesToInclude,
+    filesToExclude: config.filesToExclude,
+    useExcludeSettingsAndIgnoreFiles: config.useExcludeSettingsAndIgnoreFiles,
+    onlyOpenEditors: config.onlyOpenEditors,
+    // VSCode:行数框初值 = 设置的默认行数;配置里行数非 0 → 开关打开并填入
+    contextOn: config.contextLines > 0,
+    contextValue: String(config.contextLines > 0 ? config.contextLines : defaultSearchEditorContextLines()),
+    showDetails: config.showIncludesExcludes,
+  };
+}
+
+function contextLinesOf(f: Form): number {
+  if (!f.contextOn) return 0;
+  const n = Math.floor(Number(f.contextValue));
+  return Number.isFinite(n) ? Math.max(0, Math.min(SEARCH_CONTEXT_LINES_MAX, n)) : 0;
+}
+
+function configOf(f: Form): SearchEditorConfig {
+  return {
+    query: f.query,
+    filesToInclude: f.filesToInclude,
+    filesToExclude: f.filesToExclude,
+    contextLines: contextLinesOf(f),
+    matchWholeWord: f.matchWholeWord,
+    isCaseSensitive: f.isCaseSensitive,
+    isRegexp: f.isRegexp,
+    useExcludeSettingsAndIgnoreFiles: f.useExcludeSettingsAndIgnoreFiles,
+    showIncludesExcludes: f.showDetails,
+    onlyOpenEditors: f.onlyOpenEditors,
+  };
+}
+
+/** tab 内容 → 配置 + 结果(查询串转义非法 → 默认配置,结果照常显示)。 */
+function parseContent(content: string): { config: SearchEditorConfig; text: string } {
+  try {
+    return parseSerializedSearchEditor(content);
+  } catch {
+    const end = content.indexOf('\n\n');
+    return { config: defaultSearchConfig(), text: end < 0 ? '' : content.slice(end + 2) };
+  }
+}
+
+const regexErrorOf = (f: Form): string | null =>
+  f.isRegexp && f.query !== ''
+    ? regexSyntaxError(
+        searchRegExpSource({ pattern: f.query, isRegex: true, wholeWord: f.matchWholeWord }),
+        searchRegExpFlags(f.isCaseSensitive),
+      )
+    : null;
+
+const STORE_OPTION: Readonly<Record<FindOption, 'isCaseSensitive' | 'matchWholeWord' | 'isRegexp'>> = {
+  caseSensitive: 'isCaseSensitive',
+  wholeWord: 'matchWholeWord',
+  regex: 'isRegexp',
+};
+
+const MARK_DECORATION: Readonly<Record<SearchEditorMarkKind, Decoration>> = {
+  file: Decoration.mark({ class: 'cm-search-editor-file' }),
+  'match-prefix': Decoration.mark({ class: 'cm-search-editor-prefix cm-search-editor-match-prefix' }),
+  'context-prefix': Decoration.mark({ class: 'cm-search-editor-prefix cm-search-editor-context-prefix' }),
+  // 与编辑器查找同一底色 / 高对比度轮廓(code-editor-theme 的 .cm-searchMatch)
+  match: Decoration.mark({ class: 'cm-searchMatch' }),
+};
+
+function decorationsOf(text: string, ranges: readonly { from: number; to: number }[]): DecorationSet {
+  const b = new RangeSetBuilder<Decoration>();
+  for (const m of searchEditorMarks(text, ranges)) if (m.to > m.from) b.add(m.from, m.to, MARK_DECORATION[m.kind]);
+  return b.finish();
+}
+
+/** 文件行用字符串色、行号前缀用常量色(VSCode search-result 语法);命中行前缀加粗、上下文行前缀淡化(search-result 扩展的装饰)。 */
+const RESULTS_THEME = EditorView.theme({
+  '.cm-search-editor-file': { color: 'var(--md-syntax-string)' },
+  '.cm-search-editor-prefix': { color: 'var(--md-syntax-constant)' },
+  '.cm-search-editor-match-prefix': { fontWeight: 'bold' },
+  '.cm-search-editor-context-prefix': { opacity: '0.7' },
+});
+
+interface SearchEditorProps {
+  readonly tabId: string;
+  readonly filePath: string;
+  readonly content: string;
+}
+
+let viewSeq = 0;
+
+export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
+  const t = useT();
+  const groupId = useEditorGroupId();
+  const { resolved } = useTheme();
+  const idPrefix = useId();
+  const parsed = useMemo(() => parseContent(content), [content]);
+  const matchRanges = useMemo(() => searchEditorMatchRanges(parsed.text, parsed.config), [parsed]);
+  const [form, setFormState] = useState(() => formOf(parsed.config));
+  const formRef = useRef(form);
+  const [status, setStatus] = useState<
+    { kind: 'idle' } | { kind: 'searching' } | { kind: 'no-workspace' } | { kind: 'error'; message: string }
+  >({ kind: 'idle' });
+  const queryRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  /** 本视图最后写进 tab 的内容:内容变化不是它 → 外部来的(另一编辑器组 / 外部修改重读 / 还原),表单随之重置。 */
+  const lastWrittenRef = useRef(content);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const runRef = useRef<SearchEditorRun | null>(null);
+  const slotRef = useRef('');
+  if (slotRef.current === '') {
+    viewSeq += 1;
+    slotRef.current = `search-editor-view-${String(viewSeq)}`;
+  }
+  const textRef = useRef(parsed.text);
+  textRef.current = parsed.text;
+  const rangesRef = useRef(matchRanges);
+  rangesRef.current = matchRanges;
+  const themeCompartment = useRef(new Compartment());
+  const decoCompartment = useRef(new Compartment());
+
+  const setForm = (next: Form) => {
+    formRef.current = next;
+    setFormState(next);
+  };
+
+  // 外部改了内容(不是本视图写的)→ 表单按新头部重置
+  useEffect(() => {
+    if (content === lastWrittenRef.current) return;
+    lastWrittenRef.current = content;
+    setForm(formOf(parsed.config));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [content]);
+
+  const runSearch = (resetCursor: boolean) => {
+    clearTimeout(timerRef.current);
+    timerRef.current = undefined;
+    const f = formRef.current;
+    const config = configOf(f);
+    // VSCode doRunSearch:查询为空不搜、结果不动;非法正则不搜(查询框标红)
+    if (config.query === '' || regexErrorOf(f) !== null) return;
+    const root = useWorkspaceStore.getState().root;
+    runRef.current?.cancel();
+    runRef.current = null;
+    if (root === null) {
+      setStatus({ kind: 'no-workspace' });
+      return;
+    }
+    setStatus({ kind: 'searching' });
+    const run = runSearchEditorSearch(config, root, slotRef.current);
+    runRef.current = run;
+    void run.done.then((outcome) => {
+      if (runRef.current !== run) return;
+      runRef.current = null;
+      // 搜索期间输入又变了(VSCode onSearchComplete 比对配置)→ 丢弃,等新的搜索
+      if (JSON.stringify(configOf(formRef.current)) !== JSON.stringify(config)) return;
+      if (outcome.kind === 'error') {
+        setStatus({ kind: 'error', message: localizeErrorByCode(outcome.code, outcome.message) });
+        return;
+      }
+      setStatus({ kind: 'idle' });
+      const text = serializeSearchResultForEditor(
+        outcome.files,
+        {
+          results: (n) => translateCount('panels.search.result_count', n),
+          files: (n) => translateCount('panels.search.file_count', n),
+          noResults: translate('search_editor.no_results'),
+          limitHit: translate('search_editor.limit_hit'),
+        },
+        outcome.limitHit,
+      );
+      const next = serializeSearchEditor(config, text);
+      const view = viewRef.current;
+      const keepAt = view?.state.selection.main.head ?? 0;
+      lastWrittenRef.current = next;
+      const store = useEditorStore.getState();
+      store.updateContent(tabId, next);
+      // 未保存的搜索编辑器:写入结果不算修改(VSCode setDirty(!untitled))
+      if (isUntitledPath(filePath)) store.markSaved(tabId, next);
+      // 光标:新查询回到开头并滚到顶(VSCode resetCursor),改选项 / 上下文行保持原位
+      requestAnimationFrame(() => {
+        const v = viewRef.current;
+        if (!v) return;
+        const at = resetCursor ? 0 : Math.min(keepAt, v.state.doc.length);
+        v.dispatch({ selection: EditorSelection.cursor(at) });
+        if (resetCursor) v.scrollDOM.scrollTop = 0;
+      });
+    });
+  };
+
+  const schedule = (delay: number, resetCursor: boolean) => {
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => runSearch(resetCursor), delay);
+  };
+
+  const update = (patch: Partial<Form>, search: 'now' | 'debounced' | 'none', resetCursor = false) => {
+    setForm({ ...formRef.current, ...patch });
+    if (search === 'now') runSearch(resetCursor);
+    else if (search === 'debounced') schedule(SEARCH_EDITOR_DEBOUNCE_MS, resetCursor);
+  };
+
+  const toggleContextLines = () => update({ contextOn: !formRef.current.contextOn }, 'now');
+  const modifyContextLines = (increase: boolean) => {
+    const current = Math.floor(Number(formRef.current.contextValue)) || 0;
+    const modified = Math.max(0, Math.min(SEARCH_CONTEXT_LINES_MAX, current + (increase ? 1 : -1)));
+    update({ contextOn: modified !== 0, contextValue: String(modified) }, 'now');
+  };
+
+  const openLocation = (loc: SearchEditorLocation, toSide: boolean) => {
+    const target = toSide ? takeSideEditorGroup() : groupId;
+    const name = basename(loc.path);
+    void openFileOrNotify(
+      () =>
+        openFileInEditor(
+          loc.path,
+          loc.line === undefined ? undefined : { line: loc.line, column: loc.column ?? 1 },
+          target === undefined ? { preview: false } : { preview: false, groupId: target },
+          { clampToDocument: true },
+        ),
+      name,
+    );
+  };
+
+  const locationAt = (view: EditorView, pos: number): SearchEditorLocation | null => {
+    const line = view.state.doc.lineAt(pos);
+    return searchEditorLocationAt(textRef.current, line.number - 1, pos - line.from, useWorkspaceStore.getState().root);
+  };
+
+  const focusNextResult = (reverse: boolean) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const range = nextMatchRange(rangesRef.current, view.state.selection.main.from, reverse);
+    if (!range) return;
+    view.dispatch({ selection: EditorSelection.range(range.from, range.to), effects: EditorView.scrollIntoView(range.from, { y: 'center' }) });
+    view.focus();
+    // VSCode iterateThroughMatches 的读屏提示:命中文本、所在行、文件
+    const doc = view.state.doc;
+    const line = doc.lineAt(range.from);
+    let file = '';
+    for (let n = line.number; n >= 1; n -= 1) {
+      const text = doc.line(n).text;
+      if (text !== '' && text[0] !== ' ') {
+        file = text.slice(0, -1);
+        break;
+      }
+    }
+    announce(translate('search_editor.matched', { match: doc.sliceString(range.from, range.to), line: line.text, file }));
+  };
+  const handleRef = useRef({ focusNextResult, toggleContextLines, modifyContextLines, openLocation, locationAt });
+  handleRef.current = { focusNextResult, toggleContextLines, modifyContextLines, openLocation, locationAt };
+
+  // 结果视图:创建一次(tab 换了父组件按 key 重挂)
+  useEffect(() => {
+    const parent = resultsRef.current;
+    if (!parent) return;
+    const isMac = isMacRuntime();
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: textRef.current,
+        extensions: [
+          codeEditorBasicSetup,
+          // 查找(⌘F)在结果里查找(同 Markdown 代码块:面板自带键)
+          codeMirrorFind,
+          EditorState.readOnly.of(true),
+          themeCompartment.current.of(codeEditorTheme(resolved)),
+          RESULTS_THEME,
+          codeMirrorPhrases(),
+          codeMirrorContentLabel(translate('search_editor.results_label')),
+          decoCompartment.current.of(EditorView.decorations.of(decorationsOf(textRef.current, rangesRef.current))),
+          // Esc → 查询框(VSCode search.action.focusQueryEditorWidget,优先于取消选区;查找面板开着时 Esc 先关面板)
+          Prec.high(
+            keymap.of([
+              {
+                key: 'Escape',
+                run: (v) => {
+                  if (searchPanelOpen(v.state) || !queryRef.current) return false;
+                  queryRef.current.focus();
+                  return true;
+                },
+              },
+            ]),
+          ),
+          EditorView.domEventHandlers({
+            mousedown: (e, v) => {
+              // ⌘ / Ctrl 单击 = 转到位置(VSCode 结果行转到定义、文件行打开链接)
+              if (e.button !== 0 || !(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return false;
+              const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+              const loc = pos === null ? null : handleRef.current.locationAt(v, pos);
+              if (!loc) return false;
+              e.preventDefault();
+              handleRef.current.openLocation(loc, false);
+              return true;
+            },
+            dblclick: (e, v) => {
+              const behaviour = getStoredSettingValue(SEARCH_EDITOR_DOUBLE_CLICK.id) ?? SEARCH_EDITOR_DOUBLE_CLICK.default;
+              if (behaviour === 'selectWord') return false;
+              const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+              const loc = pos === null ? null : handleRef.current.locationAt(v, pos);
+              if (!loc || pos === null) return false;
+              v.dispatch({ selection: EditorSelection.cursor(pos) });
+              handleRef.current.openLocation(loc, behaviour === 'openLocationToSide');
+              return true;
+            },
+          }),
+        ],
+      }),
+    });
+    viewRef.current = view;
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: themeCompartment.current.reconfigure(codeEditorTheme(resolved)) });
+  }, [resolved]);
+
+  // 结果文本 / 高亮随 tab 内容更新
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const cur = view.state.doc.toString();
+    view.dispatch({
+      ...(cur === parsed.text ? {} : { changes: { from: 0, to: cur.length, insert: parsed.text } }),
+      effects: decoCompartment.current.reconfigure(EditorView.decorations.of(decorationsOf(parsed.text, matchRanges))),
+    });
+  }, [parsed, matchRanges]);
+
+  // 聚焦登记(打开后聚焦查询框;VSCode SearchEditor.focus)与 F4 句柄
+  useEffect(() => {
+    const offFocus = registerEditorFocus(tabId, () => queryRef.current?.focus(), groupId);
+    const offHandle = registerSearchEditorHandle(tabId, groupId, {
+      focusNextResult: (reverse) => handleRef.current.focusNextResult(reverse),
+    });
+    return () => {
+      offFocus();
+      offHandle();
+    };
+  }, [tabId, groupId]);
+
+  // 新开的搜索编辑器带查询 → 立即搜索;卸载取消在途搜索
+  useEffect(() => {
+    if (takeInitialSearch(tabId)) runSearch(true);
+    return () => {
+      clearTimeout(timerRef.current);
+      runRef.current?.cancel();
+      runRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const onViewKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e.nativeEvent)) return;
+    const n = e.nativeEvent;
+    const mac = isMacRuntime();
+    // ⌥⌘L(mac)/ Alt+L:切换上下文行;Alt+= / Alt+-:增减行数
+    const toggleKey = mac ? n.altKey && n.metaKey && !n.ctrlKey && !n.shiftKey : n.altKey && !n.ctrlKey && !n.metaKey && !n.shiftKey;
+    const altOnly = n.altKey && !n.ctrlKey && !n.metaKey && !n.shiftKey;
+    let handled = true;
+    if (toggleKey && n.code === 'KeyL') handleRef.current.toggleContextLines();
+    else if (altOnly && n.code === 'Equal') handleRef.current.modifyContextLines(true);
+    else if (altOnly && n.code === 'Minus') handleRef.current.modifyContextLines(false);
+    else {
+      const option = e.target instanceof HTMLInputElement ? matchFindOptionHotkey(n) : null;
+      if (option) update({ [STORE_OPTION[option]]: !formRef.current[STORE_OPTION[option]] } as Partial<Form>, 'now');
+      else handled = false;
+    }
+    if (!handled) return;
+    e.preventDefault();
+    // 截住冒泡:同键的全局命令不再执行(焦点在搜索编辑器内时归它)
+    e.stopPropagation();
+  };
+
+  const regexError = regexErrorOf(form);
+  const searching = status.kind === 'searching';
+  const message =
+    regexError !== null
+      ? t('editor.find.invalid_regex')
+      : status.kind === 'no-workspace'
+        ? t('quick_open.no_workspace')
+        : status.kind === 'error'
+          ? t('panels.search.failed', { reason: status.message })
+          : null;
+  // VSCode toggleRunAgainMessage:有查询而结果为空(新打开的、或存的文件没有结果)→「运行搜索」
+  const showRunSearch = message === null && !searching && parsed.text === '' && form.query !== '';
+  const detailsId = `${idPrefix}-details`;
+
+  return (
+    <div className="relative flex h-full min-h-0 w-full flex-col bg-canvas text-fg" data-search-editor="" onKeyDown={onViewKeyDown}>
+      <ProgressBar
+        active={searching}
+        delayMs={PROGRESS_DELAY_MS}
+        aria-label={t('panels.search.searching')}
+        className="absolute inset-x-0 top-0 z-10"
+      />
+      <div className="flex flex-col gap-1.5 border-b border-line px-3 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <Input
+            ref={queryRef}
+            size="sm"
+            value={form.query}
+            onChange={(e) => update({ query: e.target.value }, 'debounced', true)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || isImeComposing(e.nativeEvent) || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
+              e.preventDefault();
+              runSearch(true);
+            }}
+            placeholder={t('panels.search.query_label')}
+            aria-label={t('panels.search.query_label')}
+            aria-invalid={regexError !== null ? true : undefined}
+            title={regexError ?? undefined}
+            data-search-editor-query=""
+            className="min-w-24 flex-1"
+          />
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <FindOptionToggles
+              values={{ caseSensitive: form.isCaseSensitive, wholeWord: form.matchWholeWord, regex: form.isRegexp }}
+              onToggle={(option) => update({ [STORE_OPTION[option]]: !form[STORE_OPTION[option]] } as Partial<Form>, 'now')}
+            />
+            <Input
+              size="sm"
+              type="number"
+              min={0}
+              max={SEARCH_CONTEXT_LINES_MAX}
+              value={form.contextValue}
+              // VSCode:改行数(非 0)即打开开关;负数 → 0
+              onChange={(e) => {
+                const v = e.target.value.includes('-') ? '0' : e.target.value;
+                update(v !== '0' && v !== '' ? { contextValue: v, contextOn: true } : { contextValue: v }, 'now');
+              }}
+              aria-label={t('search_editor.context_lines')}
+              title={t('search_editor.context_lines')}
+              data-search-editor-context=""
+              className="w-12 shrink-0"
+            />
+            <IconButton
+              size="xs"
+              aria-label={t('search_editor.toggle_context_lines')}
+              title={`${t('search_editor.toggle_context_lines')} (${isMacRuntime() ? '⌥⌘L' : 'Alt+L'})`}
+              aria-pressed={form.contextOn}
+              onClick={toggleContextLines}
+              className="shrink-0"
+            >
+              <ContextLinesIcon size={14} />
+            </IconButton>
+            <IconButton
+              size="xs"
+              aria-label={t('panels.search.toggle_details')}
+              title={t('panels.search.toggle_details')}
+              aria-expanded={form.showDetails}
+              aria-controls={form.showDetails ? detailsId : undefined}
+              onClick={() => update({ showDetails: !form.showDetails }, 'none')}
+              className="shrink-0"
+            >
+              <MoreActionsIcon size={14} />
+            </IconButton>
+          </div>
+        </div>
+        {form.showDetails && (
+          <div id={detailsId} className="flex flex-col gap-1.5">
+            <Input
+              size="sm"
+              value={form.filesToInclude}
+              onChange={(e) => update({ filesToInclude: e.target.value }, 'debounced')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isImeComposing(e.nativeEvent)) runSearch(false);
+              }}
+              placeholder={t('panels.search.include_placeholder')}
+              aria-label={t('panels.search.include_label')}
+              title={t('panels.search.include_placeholder')}
+            />
+            <div className="flex min-w-0 items-center gap-1">
+              <Input
+                size="sm"
+                value={form.filesToExclude}
+                onChange={(e) => update({ filesToExclude: e.target.value }, 'debounced')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isImeComposing(e.nativeEvent)) runSearch(false);
+                }}
+                placeholder={t('panels.search.exclude_placeholder')}
+                aria-label={t('panels.search.exclude_label')}
+                title={t('panels.search.exclude_placeholder')}
+                className="min-w-0 flex-1"
+              />
+              <IconButton
+                size="xs"
+                aria-label={t('panels.search.use_excludes_and_ignore_files')}
+                title={t('panels.search.use_excludes_and_ignore_files')}
+                aria-pressed={form.useExcludeSettingsAndIgnoreFiles}
+                onClick={() => update({ useExcludeSettingsAndIgnoreFiles: !form.useExcludeSettingsAndIgnoreFiles }, 'now')}
+                className="shrink-0"
+              >
+                <ExcludeIcon size={14} />
+              </IconButton>
+            </div>
+          </div>
+        )}
+        {(message !== null || showRunSearch) && (
+          <div className={`min-h-4 break-words text-xs ${message !== null ? 'text-error' : 'text-fg-dim'}`}>
+            <span role="status" aria-live="polite">
+              {message}
+            </span>
+            {showRunSearch && (
+              // native:行内文字链接(VSCode「Run Search」链接),design Button 的内边距 / 底色不适用;复用语义 token(同搜索视图状态行)。
+              <button
+                type="button"
+                className="cursor-pointer rounded-sm text-accent underline-offset-2 hover:underline"
+                onClick={() => {
+                  runSearch(true);
+                  viewRef.current?.focus();
+                }}
+              >
+                {t('search_editor.run_search')}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <div ref={resultsRef} aria-busy={searching || undefined} className="min-h-0 flex-1 overflow-hidden [&_.cm-editor]:h-full" />
+    </div>
+  );
+}

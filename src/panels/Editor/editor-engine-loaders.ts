@@ -26,6 +26,7 @@ export function cachedLoader<T>(load: () => Promise<T>): () => Promise<T> {
 export const loadEditorPanelModule = cachedLoader(() => import('./EditorPanel'));
 export const loadCodeEditorModule = cachedLoader(() => import('./CodeEditor'));
 export const loadMilkdownEditorModule = cachedLoader(() => import('./MilkdownEditor'));
+export const loadSearchEditorModule = cachedLoader(() => import('../SearchEditor/SearchEditor'));
 
 /** 新建 CodeEditor lazy 实例(重试时须新建,旧实例缓存了 rejection)。 */
 export function createLazyCodeEditor() {
@@ -37,6 +38,11 @@ export function createLazyMilkdownEditor() {
   return lazy(() =>
     loadMilkdownEditorModule().then((m) => ({ default: m.MilkdownEditor })),
   );
+}
+
+/** 新建搜索编辑器 lazy 实例(重试时须新建,旧实例缓存了 rejection)。 */
+export function createLazySearchEditor() {
+  return lazy(() => loadSearchEditorModule().then((m) => ({ default: m.SearchEditor })));
 }
 
 /**

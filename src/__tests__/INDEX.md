@@ -2246,6 +2246,16 @@
 - [`notifications-scoped-wrapper.spec.ts`](./sdk-notifications-namespace/notifications-scoped-wrapper.spec.ts)
 - [`notifications-show-raw.spec.ts`](./sdk-notifications-namespace/notifications-show-raw.spec.ts)
 
+## [search-editor — 搜索编辑器(`.code-search`)](./search-editor/README.md)
+
+- [`backend.spec.ts`](./search-editor/backend.spec.ts)
+- [`navigation.spec.ts`](./search-editor/navigation.spec.ts)
+- [`open.spec.tsx`](./search-editor/open.spec.tsx)
+- [`result-lines.spec.ts`](./search-editor/result-lines.spec.ts)
+- [`search-view-entry.spec.tsx`](./search-editor/search-view-entry.spec.tsx)
+- [`serialization.spec.ts`](./search-editor/serialization.spec.ts)
+- [`view.spec.tsx`](./search-editor/view.spec.tsx)
+
 ## [在文件中查找 / Quick Open 遵从忽略文件(VSCode `search.useIgnoreFiles`)](./search-ignore-files/README.md)
 
 - [`search-ignore-files.spec.ts`](./search-ignore-files/search-ignore-files.spec.ts)

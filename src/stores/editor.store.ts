@@ -43,7 +43,8 @@ import {
 } from '@/panels/Editor/recently-closed-editors';
 import { EDITOR_GROUPS_MAX, PRIMARY_EDITOR_GROUP_ID } from '../../electron/shared/editor-group-id';
 import type { TextEncodingId } from '../../electron/shared/text-encoding';
-import { isUntitledPath } from '../../electron/shared/untitled';
+import { isUntitledPath, searchEditorUntitledNumberOf } from '../../electron/shared/untitled';
+import { searchEditorQueryOf } from '@/panels/SearchEditor/search-editor-serialization';
 
 // ── 路径变更通知 ─────────────────────────────────────────────
 // removePaths / renamePath / markPathsDeleted 是「文件已删除 / 已移走」的入口(资源管理器删除 / 改名 / 移动 / 撤销;
@@ -946,7 +947,11 @@ function tabChromeChanged(prev: EditorTab, next: EditorTab): boolean {
     !!prev.milkdownLargeAccepted !== !!next.milkdownLargeAccepted ||
     !!prev.orphaned !== !!next.orphaned ||
     prev.encoding !== next.encoding ||
-    !!prev.encodingPinned !== !!next.encodingPinned
+    !!prev.encodingPinned !== !!next.encodingPinned ||
+    // 未保存的搜索编辑器:tab 标题随内容里的查询变(「搜索: 查询词」,见 editorTabTitle)
+    (prev.content !== next.content &&
+      searchEditorUntitledNumberOf(next.filePath) !== null &&
+      searchEditorQueryOf(prev.content) !== searchEditorQueryOf(next.content))
   );
 }
 

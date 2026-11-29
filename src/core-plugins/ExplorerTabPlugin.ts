@@ -17,6 +17,8 @@ import {
   SEARCH_DECORATIONS_BADGES,
   SEARCH_DECORATIONS_COLORS,
   SEARCH_USE_IGNORE_FILES,
+  SEARCH_EDITOR_DEFAULT_CONTEXT_LINES,
+  SEARCH_EDITOR_DOUBLE_CLICK,
 } from '@/plugins/settings/core-setting-specs';
 import { renderCategoryTab } from './lazy-category-tab';
 import { ExplorerIcon } from '@/plugins/settings/tab-icons';
@@ -75,5 +77,10 @@ export default class ExplorerTabPlugin extends Plugin {
     this.addSettingItem(SEARCH_DECORATIONS_BADGES);
 
     this.addSettingItem(SEARCH_USE_IGNORE_FILES);
+
+    // 搜索编辑器(VSCode search.searchEditor.*)
+    this.addSettingItem(SEARCH_EDITOR_DEFAULT_CONTEXT_LINES);
+
+    this.addSettingItem(SEARCH_EDITOR_DOUBLE_CLICK);
   }
 }

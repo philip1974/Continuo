@@ -6,8 +6,10 @@
 import { containmentFold, isSameOrInsidePath, stripRootPrefix } from '@/lib/path-cross';
 import { LIST_DIR_DEFAULT_EXCLUDE, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 import { isImagePreviewPath } from '../../../electron/shared/image-preview';
+import { collectSearchEditorLines } from '../../../electron/shared/search-editor-lines';
 import {
   compileSearchPathFilter,
+  isSearchExcludedFile,
   matchSearchText,
   SEARCH_MAX_RESULTS,
   SEARCH_MAX_RESULTS_PER_FILE,
@@ -65,6 +67,7 @@ export function searchOpenEditors(
     const rel = searchRelPath(root, doc.filePath);
     if (rel === null) continue;
     if (rel.split('/').some((seg) => excluded.has(seg))) continue; // 同 main 的工作区排除表(已打开的被忽略文件照常搜,VSCode 同)
+    if (query.disregardExcludeSettings !== true && isSearchExcludedFile(rel)) continue; // search.exclude 的 **/*.code-search
     if (filter !== null && !filter(rel)) continue;
     const key = searchOverrideKey(rel, fold);
     if (searched.has(key)) continue;
@@ -77,6 +80,8 @@ export function searchOpenEditors(
         relPath: rel,
         matches: found.matches,
         ...(found.more && budget === SEARCH_MAX_RESULTS_PER_FILE ? { truncated: true as const } : {}),
+        // 搜索编辑器:命中行整行预览 + 上下文行(与 main worker 同一实现)
+        ...(query.contextLines === undefined ? {} : { lines: collectSearchEditorLines(doc.content, found.matches, query.contextLines) }),
       });
       total += found.matches.length;
     }

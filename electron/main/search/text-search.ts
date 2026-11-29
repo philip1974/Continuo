@@ -13,10 +13,12 @@ import { scanDir } from '../ipc/fs/list-dir';
 import type { FileHandle } from 'node:fs/promises';
 import { openForReadNonBlocking, readBytesCappedFromHandle } from '../lib/read-fh-capped';
 import { decodeTextFile, detectEncodingByBom } from '../lib/text-codec';
+import { createSearchLineCollector, type SearchLineCollector } from '../../shared/search-editor-lines';
 import { LIST_DIR_DEFAULT_EXCLUDE, LIST_DIR_MAX_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../shared/fs-limits';
 import {
   buildSearchRegExp,
   compileSearchPathFilter,
+  isSearchExcludedFile,
   matchSearchText,
   SEARCH_BATCH_MS,
   SEARCH_MAX_FILE_BYTES,
@@ -85,6 +87,7 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
     enumerated += 1;
     // 显示 / 过滤 / 与已打开编辑器结果对齐用 NFC(见 searchRelPath);读文件仍用磁盘原样的 e.path。
     const rel = path.relative(root, e.path).split(path.sep).join('/').normalize('NFC');
+    if (query.disregardExcludeSettings !== true && isSearchExcludedFile(rel)) continue;
     if (filter === null || filter(rel)) files.push({ abs: e.path, rel });
   }
   const filesLimitHit = enumerated >= maxFiles;
@@ -109,8 +112,14 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
       const f = chunk[j]!;
       const budget = Math.min(SEARCH_MAX_RESULTS_PER_FILE, SEARCH_MAX_RESULTS - total);
       // 大文件按序逐个流式读(块内其它小文件已并发读完):同时只有一个大文件的一块在内存里
+      // 搜索编辑器(query.contextLines):命中行整行预览 + 上下文行;流式读的大文件边读边收集
+      const collector = query.contextLines === undefined ? undefined : createSearchLineCollector(query.contextLines);
       const found =
-        text === STREAM ? await matchLargeFile(f.abs, regex, budget, limits) : typeof text === 'string' ? matchSearchText(text, regex, budget) : text;
+        text === STREAM
+          ? await matchLargeFile(f.abs, regex, budget, limits, collector)
+          : typeof text === 'string'
+            ? matchSearchText(text, regex, budget)
+            : text;
       if (found === TOO_LARGE) {
         skippedLargeCount += 1;
         if (skippedLargePaths.length < SEARCH_SKIPPED_LARGE_REPORT_MAX) skippedLargePaths.push(f.abs);
@@ -123,6 +132,7 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
           relPath: f.rel,
           matches: found.matches,
           ...(found.more && budget === SEARCH_MAX_RESULTS_PER_FILE ? { truncated: true as const } : {}),
+          ...(collector === undefined ? {} : { lines: collectedLines(collector, text, found.matches) }),
         });
         total += found.matches.length;
       }
@@ -187,6 +197,7 @@ async function matchLargeFile(
   regex: RegExp,
   budget: number,
   limits: FileLimits,
+  collector?: SearchLineCollector,
 ): Promise<{ matches: SearchMatch[]; more: boolean } | typeof TOO_LARGE | null> {
   let fh: FileHandle | undefined;
   try {
@@ -200,9 +211,10 @@ async function matchLargeFile(
     let pos = 0;
     let lineBase = 0;
     let partial: string[] = []; // 尚未遇到换行的行尾片段
-    const matchBlock = (block: string): boolean => {
+    const matchBlock = (block: string, last: boolean): boolean => {
       const found = matchSearchText(block, regex, budget - matches.length, lineBase);
       for (const m of found.matches) matches.push(m);
+      collector?.feed(block, lineBase, found.matches, last);
       lineBase += countLines(block);
       return found.more;
     };
@@ -223,17 +235,23 @@ async function matchLargeFile(
       partial.push(piece.slice(0, cut));
       const block = partial.join('');
       partial = [piece.slice(cut + 1)];
-      if (matchBlock(block)) return { matches, more: true };
+      if (matchBlock(block, false)) return { matches, more: true };
     }
     const tail = decoder?.decode() ?? '';
     if (tail.includes('\0')) return null;
     partial.push(tail);
-    return { matches, more: matchBlock(partial.join('')) };
+    return { matches, more: matchBlock(partial.join(''), true) };
   } catch {
     return null;
   } finally {
     await fh?.close().catch(() => {});
   }
+}
+
+/** 搜索编辑器的结果行:整读的文件现收集;流式读的已在读的过程中喂给 collector(text 为 STREAM)。 */
+function collectedLines(collector: SearchLineCollector, text: unknown, matches: readonly SearchMatch[]): [number, string][] {
+  if (typeof text === 'string') collector.feed(text, 0, matches, true);
+  return collector.lines();
 }
 
 /** block 含的行数(= 换行数 + 1,与 matchSearchText 的拆行一致)。 */

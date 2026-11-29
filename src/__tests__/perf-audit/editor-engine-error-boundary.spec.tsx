@@ -19,6 +19,7 @@ vi.mock('../../panels/Editor/editor-engine-loaders', () => ({
   },
   createLazyMilkdownEditor: () =>
     lazy(async () => ({ default: () => <div data-testid="milkdown-editor" /> })),
+  createLazySearchEditor: () => lazy(async () => ({ default: () => <div data-testid="search-editor" /> })),
 }));
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),

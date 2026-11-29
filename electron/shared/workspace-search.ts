@@ -2,6 +2,8 @@
 // 包含 / 排除 glob。纯函数,无 node / zod 依赖:main(worker 引擎 / IPC)、preload(推送守卫)、renderer 共用。
 // BDD: src/__tests__/workspace-search/
 
+import { SEARCH_CONTEXT_LINES_MAX, SEARCH_EDITOR_LINE_TEXT_MAX } from './search-editor-lines';
+
 export const SEARCH_CHANNELS = {
   /**
    * renderer → main(invoke,入参带 `root` = renderer 当前的工作区根):发起搜索;同一 webContents 的在途搜索被取消。
@@ -70,6 +72,11 @@ export interface SearchQuery {
    *(LIST_DIR_DEFAULT_EXCLUDE),bower_components 等照常搜。缺省 = SEARCH_DEFAULT_EXCLUDE。
    */
   readonly disregardExcludeSettings?: boolean;
+  /**
+   * 搜索编辑器(VSCode Search Editor surroundingContext):给出时每个命中文件附带结果行(SearchFileResult.lines:命中行的
+   * 整行预览 + 命中前后各这么多行上下文,0 = 只要命中行;0..SEARCH_CONTEXT_LINES_MAX)。缺省 = 搜索视图,不带。
+   */
+  readonly contextLines?: number;
 }
 
 export interface SearchMatch {
@@ -93,6 +100,8 @@ export interface SearchFileResult {
   readonly matches: readonly SearchMatch[];
   /** 该文件结果超过 SEARCH_MAX_RESULTS_PER_FILE 被截断。 */
   readonly truncated?: true;
+  /** 查询带 contextLines 时:命中行与上下文行的 [行号, 文本](行号升序;见 search-editor-lines)。 */
+  readonly lines?: readonly (readonly [number, string])[];
 }
 
 export type SearchEvent =
@@ -129,6 +138,22 @@ function isSearchMatch(v: unknown): boolean {
   );
 }
 
+/** 结果行:每个命中至多带 1 + 2 × SEARCH_CONTEXT_LINES_MAX 行;文本长度有上限。 */
+function isResultLines(v: unknown): boolean {
+  return (
+    Array.isArray(v) &&
+    v.length <= SEARCH_MAX_RESULTS_PER_FILE * (1 + 2 * SEARCH_CONTEXT_LINES_MAX) &&
+    v.every(
+      (e) =>
+        Array.isArray(e) &&
+        e.length === 2 &&
+        isNonNegInt(e[0]) &&
+        typeof e[1] === 'string' &&
+        (e[1] as string).length <= SEARCH_EDITOR_LINE_TEXT_MAX,
+    )
+  );
+}
+
 function isSearchFileResult(v: unknown): boolean {
   return (
     isObj(v) &&
@@ -137,7 +162,8 @@ function isSearchFileResult(v: unknown): boolean {
     Array.isArray(v.matches) &&
     v.matches.length <= SEARCH_MAX_RESULTS_PER_FILE &&
     v.matches.every(isSearchMatch) &&
-    (v.truncated === undefined || v.truncated === true)
+    (v.truncated === undefined || v.truncated === true) &&
+    (v.lines === undefined || isResultLines(v.lines))
   );
 }
 
@@ -385,6 +411,14 @@ export function compileGlobList(text: string): ((relPath: string) => boolean) | 
   if (sources.length === 0) return null;
   const re = new RegExp(`^(?:${sources.join('|')})(?:/.*)?$`, 'i');
   return (relPath) => re.test(relPath.normalize('NFC'));
+}
+
+/**
+ * VSCode search.exclude 默认的 `**\/*.code-search`:搜索编辑器存下的结果文件不进在文件中查找的结果(否则每次搜索都命中上次存的结果);
+ * 「使用排除设置与忽略文件」关闭时照常搜。relPath 为 `/` 分隔的相对路径。
+ */
+export function isSearchExcludedFile(relPath: string): boolean {
+  return relPath.endsWith('.code-search');
 }
 
 /** 包含 + 排除 → 文件过滤器(排除优先;都空 → null)。 */

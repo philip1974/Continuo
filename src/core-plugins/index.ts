@@ -18,6 +18,7 @@ import SettingsPanelPlugin from './SettingsPanelPlugin';
 import KeybindingsTabPlugin from './KeybindingsTabPlugin';
 import WindowPlugin from './WindowPlugin';
 import SearchPlugin from './SearchPlugin';
+import SearchEditorPlugin from './SearchEditorPlugin';
 import WelcomePlugin from './WelcomePlugin';
 import { coApp } from '@/plugins/co-app';
 import { createScopedApp } from '@/plugins/scoped-app';
@@ -45,6 +46,10 @@ const CORES: readonly CoreEntry[] = [
   {
     Cls: SearchPlugin,
     manifest: { id: 'core.search', name: 'Search', version: '1.0.0' },
+  },
+  {
+    Cls: SearchEditorPlugin,
+    manifest: { id: 'core.search-editor', name: 'SearchEditor', version: '1.0.0' },
   },
   {
     Cls: OutputPlugin,

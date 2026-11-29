@@ -124,7 +124,8 @@ export const LIST_DIR_DEFAULT_EXCLUDE: readonly string[] = [
 
 /**
  * 在文件中查找 / Quick Open(⌘P)文件列表的默认排除:list-dir 默认排除 + bower_components —— 即 VSCode `files.exclude` +
- * `search.exclude` 的默认(任意层级的 node_modules、bower_components;`*.code-search` 是 VSCode 搜索编辑器文件,Continuo 没有)。
+ * `search.exclude` 的默认(任意层级的 node_modules、bower_components;搜索编辑器文件 `*.code-search` 按文件名另行排除,见
+ * isSearchExcludedFile,只作用于在文件中查找)。
  * 构建产物目录(dist / out / build …)**不**硬排除:被跟踪的 `build/` 源码照常可搜,生成物靠 .gitignore(search.useIgnoreFiles)
  * 排除,同 VSCode。list-dir 的 exclude 是整体替换语义,须带上完整列表。
  */
