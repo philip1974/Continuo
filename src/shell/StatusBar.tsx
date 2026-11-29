@@ -7,7 +7,7 @@ import { memo, useDeferredValue, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { useRegistry } from '@/plugins/registries/useRegistry';
-import { groupActiveTabIdOf, useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
+import { groupActiveTabIdOf, isSvgShownAsText, useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminal.store';
@@ -406,7 +406,7 @@ export function StatusBar() {
           // Markdown 编辑 / 预览(Milkdown)不涉及缩进:不显示缩进项(mode 在同一 store,随之重算)
           activeMilkdown: found ? s.mode !== 'source' && usesMilkdownEngine(found.filePath, found) : false,
           // 显示图片预览(位图;svg 未「以源文本重新打开」时):不显示文本类状态项
-          activeImage: found ? showsImagePreview(found) : false,
+          activeImage: found ? showsImagePreview(found, mainGroupId !== null && isSvgShownAsText(s, mainGroupId, found.id)) : false,
         };
       }),
     );

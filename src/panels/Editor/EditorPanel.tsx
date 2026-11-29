@@ -17,6 +17,7 @@ import {
   groupTabsOf,
   isTabMilkdownTooLarge,
   isTabMilkdownUnsafe,
+  isSvgShownAsText,
   isTabOpenInOtherGroup,
   isTabSticky,
   useEditorStore,
@@ -868,6 +869,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     setUnsafeEditConfirmOpen(false);
   }, [acceptUnsafeEdit, activeTabId, applyMode]);
 
+  // svg 在本组按源文本 / 图片预览显示(按组记:拆分后各组各自切换,见 EditorSvgTextTabs)
+  const svgAsText = useEditorStore((s) => isSvgShownAsText(s, groupId, groupActiveTabIdOf(s, groupId)));
   // svg 预览按已保存内容换 key(见下方 ImageViewer);只在已保存内容变化时算一次
   const svgSavedContent = activeTab !== null && isSvgPath(activeTab.filePath) ? activeTab.originalContent : null;
   const svgDiskKey = useMemo(() => (svgSavedContent === null ? '' : contentFingerprint(svgSavedContent)), [svgSavedContent]);
@@ -878,14 +881,15 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   if (!activeTab) {
     engine = 'welcome';
     body = <EditorWelcome />;
-  } else if (showsImagePreview(activeTab)) {
+  } else if (showsImagePreview(activeTab, svgAsText)) {
     // 图片:只读预览(位图不读成文本,见 editor-image;svg 是文本 tab,默认显示预览)。reloadEpoch 并入 key:外部修改后重挂重新读图;
-    // svg 另并入已保存内容的指纹:在源文本里保存后切回预览 / 预览期间 ⌘S,都按新的磁盘内容重新读图。预览读的是磁盘内容(未保存的
-    // 修改不显示,VSCode 同)。BDD: src/__tests__/svg-preview/
+    // svg 另并入已保存内容的指纹:在源文本里保存后切回预览 / 预览期间 ⌘S,都按新的磁盘内容重新读图;imageEpoch:有未保存修改时
+    // 外部改了磁盘(文本不重载)也重新读图(VSCode imagePreviewEditor 监视文件)。预览读的是磁盘内容(未保存的修改不显示,VSCode 同)。
+    // BDD: src/__tests__/svg-preview/
     engine = 'image';
     body = (
       <ImageViewer
-        key={`${activeTab.id}-${activeTab.reloadEpoch ?? 0}-${svgDiskKey}`}
+        key={`${activeTab.id}-${activeTab.reloadEpoch ?? 0}-${activeTab.imageEpoch ?? 0}-${svgDiskKey}`}
         tabId={activeTab.id}
         filePath={activeTab.filePath}
       />

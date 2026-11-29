@@ -4,6 +4,7 @@
 import type { Disposable } from '../types';
 import { KeyedRegistry } from './keyed-registry';
 import {
+  assertOptionalSpecFunction,
   assertOptionalSpecString,
   assertSpecFunction,
   assertSpecObject,
@@ -58,7 +59,23 @@ export interface CommandSpec {
    * 让给后面的绑定,所以与条件不同的同键绑定不算冲突。命令面板执行不受影响。BDD: src/__tests__/editor-text-commands/
    */
   readonly when?: CommandWhen;
+  /**
+   * 命令当前是否可用(VSCode Action2 的 precondition;`f1: true` 的命令在命令面板里同样只在它成立时列出):打开命令面板时求值,
+   * 不成立(或抛错)→ 不列出。缺省 = 总是可用。如 svg 的「以源文本重新打开」只在活动编辑器是 svg 图片预览时列出。
+   * BDD: src/__tests__/svg-preview/
+   */
+  readonly precondition?: () => boolean;
   readonly fn: () => void | Promise<void>;
+}
+
+/** 命令当前是否可用(见 CommandSpec.precondition;求值抛错按不可用)。 */
+export function isCommandAvailable(spec: CommandSpec): boolean {
+  if (spec.precondition === undefined) return true;
+  try {
+    return spec.precondition() === true;
+  } catch {
+    return false;
+  }
 }
 
 
@@ -113,6 +130,7 @@ function validateCommandSpec(spec: CommandSpec): void {
   assertSpecString(TAG, 'id', spec.id, SPEC_ID_MAX);
   assertSpecString(TAG, 'title', spec.title, SPEC_TITLE_MAX);
   assertSpecFunction(TAG, 'fn', spec.fn);
+  assertOptionalSpecFunction(TAG, 'precondition', spec.precondition);
   assertOptionalSpecString(TAG, 'titleKey', spec.titleKey, SPEC_ID_MAX);
   assertOptionalSpecString(TAG, 'category', spec.category, SPEC_ID_MAX);
   assertOptionalSpecString(TAG, 'categoryKey', spec.categoryKey, SPEC_ID_MAX);

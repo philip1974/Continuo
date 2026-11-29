@@ -10,6 +10,7 @@ import { COMMAND_LIST, commandPaletteInput, openCommandPalette } from './helpers
 
 const AS_TEXT = /^(以源文本重新打开|Reopen as Source Text|소스 텍스트로 다시 열기)$/;
 const AS_PREVIEW = /^(以图片预览重新打开|Reopen as Image Preview|이미지 미리 보기로 다시 열기)$/;
+const REOPEN_ANY = /(以源文本重新打开|Reopen as Source Text|소스 텍스트로 다시 열기|以图片预览重新打开|Reopen as Image Preview|이미지 미리 보기로 다시 열기)/;
 const VIEWER = /^(logo\.svg，图片预览|logo\.svg, Image Preview|logo\.svg, 이미지 미리 보기)$/;
 
 /** 64×48 的 svg:带脚本 / 事件属性 / 外部图片 / foreignObject 探针(都指向本地计数服务器)。 */
@@ -122,4 +123,84 @@ test('预览时外部修改 svg → 重新读图', async ({ window, workspaceRoo
   await expect(window.getByText(/64x48 · /)).toBeVisible({ timeout: 10_000 });
   writeFileSync(file, probeSvg(9, 40));
   await expect(window.getByText(/40x48 · /)).toBeVisible({ timeout: 10_000 });
+});
+
+// 第七十八轮审计:视图按「组 + tab」记(VSCode reopenWith 只替换当前组);拆分继承原组当前视图。
+test('拆分后两组各自切换源文本 / 预览', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'logo.svg'), probeSvg(9));
+  await openWorkspaceFile(window, ['logo.svg']);
+  await expect(viewerOf(window)).toBeVisible({ timeout: 10_000 });
+  await viewerOf(window).click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  const groups = window.locator('[data-editor-panel-root]');
+  await expect(groups).toHaveCount(2, { timeout: 10_000 });
+  const [left, right] = [groups.nth(0), groups.nth(1)];
+  await expect(left.getByRole('img', { name: VIEWER })).toBeVisible();
+  await expect(right.getByRole('img', { name: VIEWER })).toBeVisible();
+  // 右组切到源文本:左组仍是预览
+  await right.getByRole('button', { name: AS_TEXT }).click();
+  await expect(right.locator('.cm-content')).toBeVisible({ timeout: 10_000 });
+  await expect(right.getByRole('img', { name: VIEWER })).toHaveCount(0);
+  await expect(left.getByRole('img', { name: VIEWER })).toBeVisible();
+  await expect(left.locator('.cm-content')).toHaveCount(0);
+  // 源文本组再拆分 → 新组也是源文本
+  await right.locator('.cm-content').click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(groups).toHaveCount(3, { timeout: 10_000 });
+  await expect(groups.nth(2).locator('.cm-content')).toBeVisible({ timeout: 10_000 });
+  // 左组切到源文本、中组切回预览:各自独立
+  await left.getByRole('button', { name: AS_TEXT }).click();
+  await groups.nth(1).getByRole('button', { name: AS_PREVIEW }).click();
+  await expect(left.locator('.cm-content')).toBeVisible({ timeout: 10_000 });
+  await expect(groups.nth(1).getByRole('img', { name: VIEWER })).toBeVisible({ timeout: 10_000 });
+  await expect(groups.nth(2).locator('.cm-content')).toBeVisible();
+  await window.screenshot({ path: test.info().outputPath('svg-split.png') });
+});
+
+test('有未保存修改时外部修改 svg → 预览刷新,修改保留', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'logo.svg');
+  writeFileSync(file, probeSvg(9));
+  await openWorkspaceFile(window, ['logo.svg']);
+  await expect(window.getByText(/64x48 · /)).toBeVisible({ timeout: 10_000 });
+  await window.getByRole('button', { name: AS_TEXT }).click();
+  await expect(cmContent(window)).toBeFocused({ timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('<!-- unsaved -->');
+  await window.getByRole('button', { name: AS_PREVIEW }).click();
+  await expect(window.getByText(/64x48 · /)).toBeVisible({ timeout: 10_000 });
+  writeFileSync(file, probeSvg(9, 40));
+  await expect(window.getByText(/40x48 · /)).toBeVisible({ timeout: 10_000 });
+  await window.getByRole('button', { name: AS_TEXT }).click();
+  await expect.poll(() => cmText(window)).toContain('<!-- unsaved -->');
+  await expect.poll(() => cmText(window)).toContain('width="64"');
+});
+
+test('命令面板只在活动编辑器是 svg 预览 / svg 源文本时列出对应的「重新打开」命令', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'logo.svg'), probeSvg(9));
+  writeFileSync(path.join(workspaceRoot, 'a.txt'), 'plain\n');
+  const reopenOptions = async (): Promise<string[]> => {
+    await openCommandPalette(window);
+    await commandPaletteInput(window).fill('Reopen as');
+    const list = window.getByRole('listbox', { name: COMMAND_LIST });
+    // 等列表按查询过滤完(有 / 无结果都可能)
+    await window.waitForTimeout(300);
+    const texts = await list
+      .getByRole('option')
+      .allTextContents()
+      .catch(() => [] as string[]);
+    await window.keyboard.press('Escape');
+    return texts.filter((x) => REOPEN_ANY.test(x));
+  };
+  await openWorkspaceFile(window, ['a.txt']);
+  expect(await reopenOptions()).toEqual([]);
+  await openWorkspaceFile(window, ['logo.svg']);
+  await expect(viewerOf(window)).toBeVisible({ timeout: 10_000 });
+  const asPreview = await reopenOptions();
+  expect(asPreview).toHaveLength(1);
+  expect(asPreview[0]).toMatch(/(以源文本重新打开|Reopen as Source Text|소스 텍스트로 다시 열기)/);
+  await window.getByRole('button', { name: AS_TEXT }).click();
+  await expect(cmContent(window)).toBeVisible({ timeout: 10_000 });
+  const asText = await reopenOptions();
+  expect(asText).toHaveLength(1);
+  expect(asText[0]).toMatch(/(以图片预览重新打开|Reopen as Image Preview|이미지 미리 보기로 다시 열기)/);
 });

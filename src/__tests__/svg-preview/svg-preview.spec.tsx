@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 // BDD: svg-preview —— 默认预览(<img> + data URL)、读图 MIME、切换(标题栏按钮 / tab 右键 / 命令)、记住与关闭重开、
 // 脏 / 保存 / 外部修改后重新读图、预览时不作用于文本项。见同目录 README。
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useEditorStore, type EditorTab } from '../../stores/editor.store';
+import { isSvgShownAsText, useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { EditorPanel } from '../../panels/Editor/EditorPanel';
 import { openFileByPath } from '../../panels/Editor/editor-file-actions';
 import { editorFileDeps } from '../../panels/Editor/editor-file-deps';
 import { editorCommandSpecs, reopenSvgAs } from '../../panels/Editor/editor-commands';
+import { useExternalFileSync } from '../../panels/Editor/useExternalFileSync';
 import { showsImagePreview } from '../../panels/Editor/editor-image';
 import { readImage } from '../../../electron/main/ipc/fs/read-image';
 import { isImagePreviewPath, isSvgPath, previewImageMimeOf } from '../../../electron/shared/image-preview';
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   stat: vi.fn(),
   readImage: vi.fn(),
   error: vi.fn(),
+  dirChanged: null as null | ((dir: string, files?: string[]) => void),
 }));
 
 vi.mock('electron', () => ({
@@ -46,7 +48,12 @@ vi.mock('../../lib/co-api', () => ({
       writeFile: mocks.writeFile,
       stat: mocks.stat,
       readImage: mocks.readImage,
-      onDirChanged: () => () => {},
+      onDirChanged: (cb: (dir: string, files?: string[]) => void) => {
+        mocks.dirChanged = cb;
+        return () => {
+          mocks.dirChanged = null;
+        };
+      },
       onRootPresenceChanged: () => () => {},
     },
     shell: { openExternal: vi.fn() },
@@ -68,7 +75,13 @@ beforeEach(() => {
   mocks.writeFile.mockResolvedValue({ ok: true, data: undefined });
   mocks.stat.mockResolvedValue({ ok: true, data: { mtimeMs: 1, size: SVG.length, ino: 3 } });
   mocks.readImage.mockResolvedValue({ ok: true, data: { dataUrl: DATA_URL, size: SVG.length } });
-  useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
+  useEditorStore.setState({
+    tabs: [],
+    activeTabId: null,
+    groups: [{ id: 'editor', tabIds: [], activeTabId: null }],
+    activeGroupId: 'editor',
+    mode: 'edit',
+  });
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
     cb(0);
     return 0;
@@ -81,6 +94,8 @@ afterEach(() => {
 
 const textTab = (path: string, content: string): EditorTab => ({ id: path, filePath: path, content, originalContent: content, dirty: false });
 const tabOf = () => useEditorStore.getState().tabs.find((x) => x.id === PATH);
+/** svg 在组 groupId(缺省活动组)里是否按源文本显示。 */
+const asTextIn = (groupId = useEditorStore.getState().activeGroupId, id = PATH) => isSvgShownAsText(useEditorStore.getState(), groupId, id);
 const viewerName = (name = 'logo.svg') => t('editor.image.aria', { name });
 const SOURCE = () => t('commands.image_preview.reopen_as_text.title');
 const PREVIEW = () => t('commands.image_preview.reopen_as_preview.title');
@@ -99,8 +114,8 @@ describe('打开 svg', () => {
     expect(previewImageMimeOf('/a/b.png')).toBe('image/png');
     expect(previewImageMimeOf('/a/b.txt')).toBeNull();
     expect(showsImagePreview({ filePath: '/a/b.svg' })).toBe(true);
-    expect(showsImagePreview({ filePath: '/a/b.svg', svgAsText: true })).toBe(false);
-    expect(showsImagePreview({ filePath: '/a/b.png', svgAsText: true })).toBe(true);
+    expect(showsImagePreview({ filePath: '/a/b.svg' }, true)).toBe(false);
+    expect(showsImagePreview({ filePath: '/a/b.png' }, true)).toBe(true);
     expect(showsImagePreview({ filePath: '/a/b.xml' })).toBe(false);
   });
 
@@ -133,13 +148,13 @@ describe('切换源文本 / 图片预览', () => {
     });
     expect((await screen.findByTestId('code-editor')).textContent).toBe(SVG);
     expect(screen.queryByRole('img', { name: viewerName() })).toBeNull();
-    expect(tabOf()?.svgAsText).toBe(true);
+    expect(asTextIn()).toBe(true);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: PREVIEW() }));
     });
     expect(await screen.findByRole('img', { name: viewerName() })).toBeTruthy();
     expect(screen.queryByTestId('code-editor')).toBeNull();
-    expect(tabOf()?.svgAsText).toBeUndefined();
+    expect(asTextIn()).toBe(false);
     expect(tabOf()?.content).toBe(SVG);
   });
 
@@ -163,7 +178,7 @@ describe('切换源文本 / 图片预览', () => {
     await act(async () => {
       fireEvent.click(item);
     });
-    expect(tabOf()?.svgAsText).toBe(true);
+    expect(asTextIn()).toBe(true);
     await act(async () => {
       fireEvent.contextMenu(tabEl('logo.svg'));
     });
@@ -181,11 +196,11 @@ describe('切换源文本 / 图片预览', () => {
     await act(async () => {
       await asPreview.fn();
     });
-    expect(tabOf()?.svgAsText).toBeUndefined();
+    expect(asTextIn()).toBe(false);
     await act(async () => {
       await asText.fn();
     });
-    expect(tabOf()?.svgAsText).toBe(true);
+    expect(asTextIn()).toBe(true);
     expect(await screen.findByTestId('code-editor')).toBeTruthy();
     await act(async () => {
       await asPreview.fn();
@@ -193,17 +208,106 @@ describe('切换源文本 / 图片预览', () => {
     expect(await screen.findByRole('img', { name: viewerName() })).toBeTruthy();
     useEditorStore.getState().openTab(textTab('/w/a.xml', '<a/>'));
     act(() => reopenSvgAs(true));
-    expect(useEditorStore.getState().tabs.find((x) => x.id === '/w/a.xml')?.svgAsText).toBeUndefined();
+    expect(asTextIn(undefined, '/w/a.xml')).toBe(false);
   });
 
   it('选择跟着 tab;关闭后重新打开回到预览', async () => {
     await openAndRender();
     act(() => reopenSvgAs(true, { tabId: PATH, groupId: useEditorStore.getState().activeGroupId }));
-    expect(tabOf()?.svgAsText).toBe(true);
+    expect(asTextIn()).toBe(true);
     act(() => useEditorStore.getState().closeTab(PATH));
     expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
-    expect(tabOf()?.svgAsText).toBeUndefined();
+    expect(asTextIn()).toBe(false);
     expect(await screen.findByRole('img', { name: viewerName() })).toBeTruthy();
+  });
+});
+
+// 第七十八轮审计:视图选择按「组 + tab」记(VSCode reopenActiveEditorWith 只替换当前组的编辑器;splitEditor → copyEditor 复制同一种
+// 编辑器,新组继承原组当前视图)。
+describe('按组记视图', () => {
+  const api = (id: string) => ({ id, onDidLocationChange: () => ({ dispose: () => {} }) });
+  const st = () => useEditorStore.getState();
+
+  it('拆分:新组继承原组当前视图;之后一组切换不影响另一组(各组面板各自显示)', async () => {
+    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+    act(() => reopenSvgAs(true, { tabId: PATH, groupId: 'editor' }));
+    act(() => void st().splitGroup('editor', 'editor:2', PATH));
+    expect(asTextIn('editor')).toBe(true);
+    expect(asTextIn('editor:2')).toBe(true);
+    act(() => reopenSvgAs(false, { tabId: PATH, groupId: 'editor:2' }));
+    expect(asTextIn('editor:2')).toBe(false);
+    expect(asTextIn('editor')).toBe(true);
+    render(
+      <div>
+        <div data-testid="left">
+          <EditorPanel api={api('editor')} />
+        </div>
+        <div data-testid="right">
+          <EditorPanel api={api('editor:2')} />
+        </div>
+      </div>,
+    );
+    const left = screen.getByTestId('left');
+    const right = screen.getByTestId('right');
+    expect(left.querySelector('[data-testid=code-editor]')).not.toBeNull();
+    expect(await within(right).findByRole('img', { name: viewerName() })).toBeTruthy();
+    // 标题栏按钮作用于本组
+    await act(async () => {
+      fireEvent.click(within(right).getByRole('button', { name: SOURCE() }));
+    });
+    expect(asTextIn('editor:2')).toBe(true);
+    await act(async () => {
+      fireEvent.click(within(left).getByRole('button', { name: PREVIEW() }));
+    });
+    expect(asTextIn('editor')).toBe(false);
+    expect(asTextIn('editor:2')).toBe(true);
+    expect(await within(left).findByRole('img', { name: viewerName() })).toBeTruthy();
+    expect(right.querySelector('[data-testid=code-editor]')).not.toBeNull();
+  });
+
+  it('预览时拆分 → 新组也是预览;移到别的组 / 合并组时带上视图;关闭组 / 关闭 tab 清除;改名随文件走', async () => {
+    st().openTab(textTab('/w/a.ts', 'x'));
+    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+    act(() => void st().splitGroup('editor', 'editor:2', PATH));
+    expect(asTextIn('editor:2')).toBe(false);
+    // 组 2 改成源文本后移到组 3(组 3 原本没有它)→ 组 3 是源文本
+    act(() => reopenSvgAs(true, { tabId: PATH, groupId: 'editor:2' }));
+    act(() => void st().splitGroup('editor:2', 'editor:3', null));
+    act(() => void st().moveTab(PATH, 'editor:2', 'editor:3'));
+    expect(asTextIn('editor:3')).toBe(true);
+    expect(asTextIn('editor:2')).toBe(false);
+    expect(asTextIn('editor')).toBe(false);
+    // 合并:组 3 关闭、它独有的 tab 移到相邻组时带上视图(先让组 1 不再有它)
+    act(() => st().closeTab(PATH, 'editor'));
+    expect(asTextIn('editor')).toBe(false);
+    act(() => st().removeGroup('editor:3', 'all'));
+    const target = 'editor';
+    expect(st().groups.map((g) => g.id)).toEqual([target]);
+    expect(st().tabs.map((t) => t.id)).toContain(PATH);
+    expect(asTextIn(target)).toBe(true);
+    // 改名 / 移动文件:随新 id
+    act(() => st().renamePath(PATH, '/w/logo2.svg'));
+    expect(asTextIn(target, '/w/logo2.svg')).toBe(true);
+    // 关闭 tab 清除:重新打开回到预览
+    act(() => st().closeTab('/w/logo2.svg', target));
+    expect([...st().svgTextTabs.values()].flat()).toEqual([]);
+  });
+
+  it('命令只在对应视图时可用(VSCode precondition:活动编辑器是 svg 预览 / svg 文本),命令面板据此列出', async () => {
+    const specs = editorCommandSpecs('mac');
+    const asText = specs.find((c) => c.id === 'imagePreview.reopenAsText')!;
+    const asPreview = specs.find((c) => c.id === 'imagePreview.reopenAsPreview')!;
+    expect(asText.precondition?.()).toBe(false); // 没有活动编辑器
+    expect(asPreview.precondition?.()).toBe(false);
+    st().openTab(textTab('/w/a.ts', 'x'));
+    expect(asText.precondition?.()).toBe(false);
+    expect(asPreview.precondition?.()).toBe(false);
+    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+    expect(asText.precondition?.()).toBe(true);
+    expect(asPreview.precondition?.()).toBe(false);
+    act(() => reopenSvgAs(true));
+    expect(asText.precondition?.()).toBe(false);
+    expect(asPreview.precondition?.()).toBe(true);
   });
 });
 
@@ -224,6 +328,30 @@ describe('脏 / 保存 / 外部修改', () => {
     await screen.findByRole('img', { name: viewerName() });
     expect(mocks.readImage.mock.calls.length).toBe(reads + 1);
     expect(tabOf()?.dirty).toBe(false);
+  });
+
+  // 第七十八轮审计:有未保存修改时外部改了磁盘 → 文本不重载(保留修改),预览照样重新读图(VSCode imagePreviewEditor 监视文件)
+  it('有未保存修改时外部修改 → 预览重新读图,文本修改保留', async () => {
+    function Sync() {
+      useExternalFileSync();
+      return null;
+    }
+    render(<Sync />);
+    await openAndRender();
+    act(() => useEditorStore.getState().updateContent(PATH, `${SVG}\n<!-- edit -->`));
+    const reads = mocks.readImage.mock.calls.length;
+    await act(async () => {
+      mocks.dirChanged!('/w', ['logo.svg']);
+    });
+    await screen.findByRole('img', { name: viewerName() });
+    expect(mocks.readImage.mock.calls.length).toBe(reads + 1);
+    expect(tabOf()?.dirty).toBe(true);
+    expect(tabOf()?.content).toBe(`${SVG}\n<!-- edit -->`);
+    // 别的文件变化不重新读图
+    await act(async () => {
+      mocks.dirChanged!('/w', ['other.svg']);
+    });
+    expect(mocks.readImage.mock.calls.length).toBe(reads + 1);
   });
 
   it('外部修改(重新读盘换了内容)→ 预览重新读图', async () => {

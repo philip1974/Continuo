@@ -14,7 +14,7 @@ import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { Input, KeyCap, Modal } from '@/design';
 import { useRegistry } from '../registries/useRegistry';
-import type { CommandRegistry, CommandSpec } from '../registries/CommandRegistry';
+import { isCommandAvailable, type CommandRegistry, type CommandSpec } from '../registries/CommandRegistry';
 import { useCommandPaletteStore } from './store';
 import { fuzzyFilter, fuzzyMatchIndices } from './fuzzy';
 import { highlightMatches } from '../picker/highlight-matches';
@@ -334,7 +334,9 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
   const moveSelection = useCommandPaletteStore((s) => s.moveSelection);
   const clampSelection = useCommandPaletteStore((s) => s.clampSelection);
 
-  const allCommands = useRegistry(commands);
+  const registered = useRegistry(commands);
+  // 只列当前可用的命令(VSCode:命令面板按 precondition 过滤),打开面板时求值
+  const allCommands = useMemo(() => registered.filter(isCommandAvailable), [registered]);
   const recentList = useRecentCommandsStore((s) => s.list);
   const recordRecent = useRecentCommandsStore((s) => s.record);
   const recentIds = useMemo(() => buildRecentCommandIds(recentList), [recentList]);

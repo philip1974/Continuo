@@ -8,8 +8,7 @@
 import type { EditorView } from '@codemirror/view';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { useEditorStore } from '@/stores/editor.store';
-import { activeGroupTab } from '@/panels/Editor/editor-commands';
-import { showsImagePreview } from '@/panels/Editor/editor-image';
+import { activeGroupTab, showsImagePreviewInCommandGroup } from '@/panels/Editor/editor-commands';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry';
 import {
@@ -33,7 +32,7 @@ export const INDENTATION_TO_TABS_COMMAND_ID = 'editor.action.indentationToTabs';
 function textTab(tabId: string | undefined) {
   const tab =
     tabId === undefined ? activeGroupTab() : findEditorFileTabById(useEditorStore.getState().tabs, tabId);
-  return tab && !showsImagePreview(tab) ? tab : null;
+  return tab && !showsImagePreviewInCommandGroup(tab) ? tab : null;
 }
 
 function indentationOf(tab: { readonly id: string; readonly filePath: string; readonly content: string }): IndentOptions {

@@ -11,10 +11,9 @@ import { notify } from '@/notifications/notify';
 import { fileFailureText, notifySaveFailed } from '@/notifications/notify-open-failed';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { useEditorStore } from '@/stores/editor.store';
-import { activeGroupTab, saveHotkeyLabel } from '@/panels/Editor/editor-commands';
+import { activeGroupTab, saveHotkeyLabel, showsImagePreviewInCommandGroup } from '@/panels/Editor/editor-commands';
 import { EDITOR_DISK_CHANGED, reopenWithEncoding, saveFile } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
-import { showsImagePreview } from '@/panels/Editor/editor-image';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry';
 import { editorTabTitle, isUntitledPath } from '@/panels/Editor/untitled';
@@ -32,7 +31,7 @@ export const CHANGE_EOL_COMMAND_ID = 'workbench.action.editor.changeEOL';
 function textTab(tabId: string | undefined) {
   const tab =
     tabId === undefined ? activeGroupTab() : findEditorFileTabById(useEditorStore.getState().tabs, tabId);
-  return tab && !showsImagePreview(tab) ? tab : null;
+  return tab && !showsImagePreviewInCommandGroup(tab) ? tab : null;
 }
 
 /** 更改文件编码(tabId 缺省 = 触发窗口编辑器组的活动 tab;无文本 tab → 无操作)。 */

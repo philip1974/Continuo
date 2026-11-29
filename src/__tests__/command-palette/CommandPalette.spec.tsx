@@ -125,6 +125,32 @@ describe('CommandPalette UI', () => {
     expect(input.getAttribute('aria-activedescendant')).toBeNull();
   });
 
+  // 第七十八轮审计:命令的 precondition(VSCode Action2 precondition / f1)不成立 → 命令面板不列出;打开面板时求值,抛错按不可用。
+  it('precondition 不成立 / 抛错的命令不列出,成立的照常列出(打开时求值)', () => {
+    const reg = makeReg();
+    let available = false;
+    reg.register({ id: 'cond.cmd', title: '有条件的命令', precondition: () => available, fn: vi.fn() });
+    reg.register({
+      id: 'throws.cmd',
+      title: '条件抛错的命令',
+      precondition: () => {
+        throw new Error('x');
+      },
+      fn: vi.fn(),
+    });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const titles = () => Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent ?? '');
+    expect(titles()).toHaveLength(3);
+    expect(titles().some((x) => x.includes('有条件的命令') || x.includes('条件抛错的命令'))).toBe(false);
+    act(() => useCommandPaletteStore.getState().close());
+    available = true;
+    act(() => useCommandPaletteStore.getState().open());
+    expect(titles()).toHaveLength(4);
+    expect(titles().some((x) => x.includes('有条件的命令'))).toBe(true);
+    expect(() => reg.register({ id: 'bad.cmd', title: 'x', precondition: 1 as never, fn: vi.fn() })).toThrow();
+  });
+
   it('输入 query → fuzzy 过滤', () => {
     const reg = makeReg();
     render(<CommandPalette commands={reg} />);

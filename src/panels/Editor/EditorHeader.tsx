@@ -15,6 +15,7 @@ import {
   groupPreviewTabIdOf,
   groupStickyTabsOf,
   groupTabsOf,
+  isSvgShownAsText,
   useEditorStore,
   type EditorMode,
   type EditorTab,
@@ -386,17 +387,18 @@ export const EditorHeader = memo(function EditorHeader({
   // [filePath, dirty, effectiveMode]。持续输入已脏 tab → 三者不变 → O(1) 跳过。
   const requestedMode = useEditorStore((s) => s.mode);
   const { activeFilePath, dirty, effectiveMode, svgAsText } = useMemo(() => {
-    const found = findEditorFileTabById(useEditorStore.getState().tabs, activeTabId);
+    const st = useEditorStore.getState();
+    const found = findEditorFileTabById(st.tabs, activeTabId);
     return {
       activeFilePath: found?.filePath ?? null,
       dirty: found?.dirty ?? false,
       effectiveMode: getEffectiveMode(found),
-      svgAsText: found?.svgAsText === true,
+      svgAsText: isSvgShownAsText(st, groupId, found?.id),
     };
     // chromeVersion/requestedMode/activeTabId 作失效键:覆盖 filePath/dirty/milkdownUnsafe
     // (经 chromeVersion)+ mode + active 切换。eslint 看不到 body 引用故误判 unnecessary。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTabId, chromeVersion, requestedMode]);
+  }, [activeTabId, chromeVersion, requestedMode, groupId]);
 
   const headerRef = useRef<HTMLDivElement>(null);
   const focusEditorContent = useCallback(() => focusEditorContentNextFrame(headerRef.current), []);
@@ -468,7 +470,7 @@ export const EditorHeader = memo(function EditorHeader({
         // svg:以源文本 / 图片预览重新打开(VSCode tab 右键是通用的「重新打开编辑器的方式…」,Continuo 只有这两种视图,直接给出)
         ...(isSvgPath(tab.filePath)
           ? ([
-              findEditorFileTabById(useEditorStore.getState().tabs, tab.id)?.svgAsText === true
+              isSvgShownAsText(useEditorStore.getState(), groupId, tab.id)
                 ? {
                     label: t('commands.image_preview.reopen_as_preview.title'),
                     onSelect: () => reopenSvgAs(false, { tabId: tab.id, groupId }),

@@ -40,7 +40,7 @@ import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { MAX_WRITE_BYTES } from '../../../electron/shared/fs-limits';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
-import { formatBinarySize } from './editor-image';
+import { formatBinarySize, isSvgPath } from './editor-image';
 
 /** watch-restored 子树重读的最大同时在途 readFile 数(与 hydrateEditorTabs RESTORE_READ_CONCURRENCY 同口径). */
 const RESTORED_RELOAD_CONCURRENCY = 32;
@@ -263,6 +263,13 @@ export function useExternalFileSync(): void {
       })();
     };
 
+    // 脏 tab 的磁盘变化:查存在性;svg 另让预览重新读图(文本不重载,预览读的是磁盘内容;VSCode imagePreviewEditor 监视文件,
+    // 与文本脏状态无关。BDD: src/__tests__/svg-preview/)
+    const dirtyTabDiskChanged = (tab: EditorTab): void => {
+      checkOrphan(tab.filePath, tab.id);
+      if (isSvgPath(tab.filePath)) useEditorStore.getState().noteImageChanged(tab.id);
+    };
+
     // dir-changed:精确匹配直接父目录(+ 可选文件名集合),命中数通常很小,直接逐个发起。
     const reloadMatching = (
       match: (filePath: string, realPath: string | undefined) => boolean,
@@ -279,7 +286,7 @@ export function useExternalFileSync(): void {
     const reloadSubtree = (dir: string): void => {
       const inDir = (fp: string, rp: string | undefined): boolean =>
         isSameOrInsidePath(dir, fp) || (rp !== undefined && isSameOrInsidePath(dir, rp));
-      for (const tab of matchingTabs(inDir, true)) checkOrphan(tab.filePath, tab.id);
+      for (const tab of matchingTabs(inDir, true)) dirtyTabDiskChanged(tab);
       const targets = matchingCleanTabs(inDir);
       void allSettledWithConcurrency(targets, RESTORED_RELOAD_CONCURRENCY, async (t) => {
         if (cancelled) return;
@@ -316,7 +323,7 @@ export function useExternalFileSync(): void {
           (subtreeHit(changedDir, names, fp) ||
             (rp !== undefined && subtreeHit(changedDir, names, rp))));
       reloadMatching(match);
-      for (const tab of matchingTabs(match, true)) checkOrphan(tab.filePath, tab.id);
+      for (const tab of matchingTabs(match, true)) dirtyTabDiskChanged(tab);
     });
     // 已删除 tab 的低频复查:文件回来了(stat 存在)→ 干净 tab 重读(reloadFromDisk 清除标记),脏 tab 走 checkOrphan 清除
     //(恢复自动保存;写回前 checkDiskBeforeSave 仍会比对磁盘内容,不会覆盖期间出现的不同内容)。仍不存在 → 不动。

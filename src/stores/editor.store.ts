@@ -157,10 +157,10 @@ export interface EditorTab {
    */
   readonly encodingPinned?: boolean;
   /**
-   * svg 按源文本显示(用户「以源文本重新打开」;VSCode imagePreview.reopenAsText):缺省 = 显示图片预览。只由 setSvgAsText 改;
-   * 跟着这个 tab(关闭后重新打开回到预览,VSCode 同)。runtime only。BDD: src/__tests__/svg-preview/
+   * svg 磁盘内容变了的计数(外部修改 / 获焦复查发现,脏 tab 也算):预览按 key 重新读图(VSCode imagePreviewEditor 监视文件、
+   * 与文本脏状态无关)。干净 tab 的外部修改走 reloadEpoch。runtime only。BDD: src/__tests__/svg-preview/
    */
-  readonly svgAsText?: boolean;
+  readonly imageEpoch?: number;
 }
 
 /** 读盘结果里的编码写进 tab(utf8 = 缺省,不留字段);pinned 缺省保留原值。未变则原样返回(保持对象 identity)。 */
@@ -208,6 +208,13 @@ export type EditorTabMru = ReadonlyMap<string, readonly string[]>;
  * 编辑器总在最左)。不在表里的组没有固定 tab。BDD: src/__tests__/editor-tab-management/
  */
 export type EditorStickyTabs = ReadonlyMap<string, readonly string[]>;
+
+/**
+ * 组 id → 该组里按源文本显示的 svg(用户「以源文本重新打开」;VSCode reopenActiveEditorWith 只替换当前组的编辑器):不在表里 =
+ * 显示图片预览。拆分出的组继承原组当前的视图(VSCode copyEditor 复制同一种编辑器),tab 移到别的组 / 合并组时随之带过去;
+ * 关闭(组里不再有它)即清除,重新打开回到预览。runtime only。BDD: src/__tests__/svg-preview/
+ */
+export type EditorSvgTextTabs = ReadonlyMap<string, readonly string[]>;
 
 /**
  * 组 id → 该组的预览 tab(VSCode preview editor:每组至多一个,标题斜体,以预览方式再打开别的文件时原位替换它)。
@@ -715,6 +722,8 @@ type EditorState = {
   previewTabs: EditorPreviewTabs;
   /** 各组的固定 tab(见 EditorStickyTabs;变化时 bump chromeVersion)。 */
   stickyTabs: EditorStickyTabs;
+  /** 各组按源文本显示的 svg(见 EditorSvgTextTabs;变化时 bump chromeVersion)。 */
+  svgTextTabs: EditorSvgTextTabs;
   /** 最近活动的编辑器组:打开文件落在这里。 */
   activeGroupId: string;
   /**
@@ -847,8 +856,10 @@ type EditorState = {
   acceptUnsafeEdit: (id: string) => void;
   /** 较大的 Markdown 用户手动选了编辑 / 预览:该 tab 按所选模式渲染(见 EditorTab.milkdownLargeAccepted)。 */
   acceptLargeMilkdown: (id: string) => void;
-  /** svg 在源文本 / 图片预览之间切换(见 EditorTab.svgAsText)。 */
-  setSvgAsText: (id: string, asText: boolean) => void;
+  /** 组 groupId 里的 svg 在源文本 / 图片预览之间切换(见 EditorSvgTextTabs)。 */
+  setSvgAsText: (id: string, asText: boolean, groupId: string) => void;
+  /** svg 的磁盘内容变了(外部修改,含脏 tab):递增 imageEpoch,预览重新读图。 */
+  noteImageChanged: (id: string) => void;
   /** 登记 tab 在组 groupId(缺省第一个组)里挂着的 CodeMirror 视图。 */
   registerView: (tabId: string, view: EditorView, groupId?: string) => void;
   unregisterView: (tabId: string, expectedView: EditorView) => void;
@@ -914,8 +925,7 @@ function tabChromeChanged(prev: EditorTab, next: EditorTab): boolean {
     !!prev.milkdownLargeAccepted !== !!next.milkdownLargeAccepted ||
     !!prev.orphaned !== !!next.orphaned ||
     prev.encoding !== next.encoding ||
-    !!prev.encodingPinned !== !!next.encodingPinned ||
-    !!prev.svgAsText !== !!next.svgAsText
+    !!prev.encodingPinned !== !!next.encodingPinned
   );
 }
 
@@ -1266,7 +1276,14 @@ function withStickyEntry(m: EditorStickyTabs, groupId: string, ids: readonly str
 
 /** 固定表规范化:剔除组已不在 / tab 已不在该组的条目(固定区仍是前缀:关闭 / 移走不改变其余 tab 的相对顺序)。 */
 function syncStickyTabs(s: Pick<EditorState, 'tabs' | 'activeTabId' | 'groups' | 'stickyTabs'>): EditorStickyTabs {
-  const prev = s.stickyTabs ?? EMPTY_STICKY_TABS;
+  return pruneGroupTabIds(s, s.stickyTabs ?? EMPTY_STICKY_TABS);
+}
+
+/** 组 id → tab id 表(固定表 / svg 源文本表)的规范化:剔除组已不在 / tab 已不在该组的条目。无变化返回原表。 */
+function pruneGroupTabIds(
+  s: Pick<EditorState, 'tabs' | 'activeTabId' | 'groups'>,
+  prev: ReadonlyMap<string, readonly string[]>,
+): ReadonlyMap<string, readonly string[]> {
   if (prev.size === 0) return prev;
   const groups = materializedGroups(s);
   let next: Map<string, readonly string[]> | null = null;
@@ -1281,7 +1298,26 @@ function syncStickyTabs(s: Pick<EditorState, 'tabs' | 'activeTabId' | 'groups' |
   return next ?? prev;
 }
 
-/** 改名 / 另存为换 tab id 后,固定表里的旧 id 换成新 id(固定状态随文件走)。无变化返回原表。 */
+/** 组内 svg 是否按源文本显示(见 EditorSvgTextTabs)。 */
+export function isSvgShownAsText(
+  s: Partial<Pick<EditorState, 'svgTextTabs'>>,
+  groupId: string,
+  tabId: string | null | undefined,
+): boolean {
+  return tabId != null && (s.svgTextTabs?.get(groupId)?.includes(tabId) ?? false);
+}
+
+/** svg 源文本表里组 groupId 加入 / 去掉 tabId。无变化返回原表。 */
+function withSvgText(m: EditorSvgTextTabs | undefined, groupId: string, tabId: string, asText: boolean): EditorSvgTextTabs {
+  const prev = m ?? EMPTY_SVG_TEXT_TABS;
+  const ids = prev.get(groupId) ?? EMPTY_IDS;
+  if (ids.includes(tabId) === asText) return prev;
+  return withStickyEntry(prev, groupId, asText ? [...ids, tabId] : ids.filter((id) => id !== tabId));
+}
+
+const EMPTY_SVG_TEXT_TABS: EditorSvgTextTabs = new Map();
+
+/** 改名 / 另存为换 tab id 后,固定表(或 svg 源文本表)里的旧 id 换成新 id(状态随文件走)。无变化返回原表。 */
 function remapStickyIds(m: EditorStickyTabs | undefined, renamed: ReadonlyMap<string, string>): EditorStickyTabs {
   const prev = m ?? EMPTY_STICKY_TABS;
   let next: Map<string, readonly string[]> | null = null;
@@ -1424,6 +1460,7 @@ function withTabMru(creator: StateCreator<EditorState>): StateCreator<EditorStat
           cur.tabMru === s.tabMru &&
           cur.previewTabs === s.previewTabs &&
           cur.stickyTabs === s.stickyTabs &&
+          cur.svgTextTabs === s.svgTextTabs &&
           cur.activeGroupId === s.activeGroupId &&
           cur.groupMru === s.groupMru
         ) {
@@ -1432,8 +1469,15 @@ function withTabMru(creator: StateCreator<EditorState>): StateCreator<EditorStat
         const tabMru = syncTabMru(cur);
         const previewTabs = syncPreviewTabs(cur);
         const stickyTabs = syncStickyTabs(cur);
+        const svgTextTabs = pruneGroupTabIds(cur, cur.svgTextTabs ?? EMPTY_SVG_TEXT_TABS);
         const groupMru = syncGroupMru(cur);
-        if (tabMru === cur.tabMru && previewTabs === cur.previewTabs && stickyTabs === cur.stickyTabs && groupMru === cur.groupMru) {
+        if (
+          tabMru === cur.tabMru &&
+          previewTabs === cur.previewTabs &&
+          stickyTabs === cur.stickyTabs &&
+          svgTextTabs === cur.svgTextTabs &&
+          groupMru === cur.groupMru
+        ) {
           return patch;
         }
         return {
@@ -1446,6 +1490,9 @@ function withTabMru(creator: StateCreator<EditorState>): StateCreator<EditorStat
           ...(previewTabs === cur.previewTabs
             ? null
             : { previewTabs, ...(cur.chromeVersion === s.chromeVersion ? { chromeVersion: s.chromeVersion + 1 } : null) }),
+          ...(svgTextTabs === cur.svgTextTabs
+            ? null
+            : { svgTextTabs, ...(cur.chromeVersion === s.chromeVersion ? { chromeVersion: s.chromeVersion + 1 } : null) }),
         };
       };
       (set as (p: (s: EditorState) => Patch, r?: boolean) => void)(apply, replace);
@@ -1486,6 +1533,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   tabMru: EMPTY_TAB_MRU,
   previewTabs: EMPTY_PREVIEW_TABS,
   stickyTabs: EMPTY_STICKY_TABS,
+  svgTextTabs: EMPTY_SVG_TEXT_TABS,
   activeGroupId: PRIMARY_EDITOR_GROUP_ID,
   groupMru: [PRIMARY_EDITOR_GROUP_ID],
   mode: 'source',
@@ -1625,6 +1673,10 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     next.splice(idx + 1, 0, { id: newGroupId, tabIds: docId === null ? EMPTY_IDS : [docId], activeTabId: docId });
     set((cur) => ({
       ...commitGroups(cur, cur.tabs, next, newGroupId),
+      // 新组继承原组当前的视图(VSCode splitEditor → copyEditor 复制同一种编辑器:svg 源文本拆出来还是源文本)
+      ...(docId !== null && isSvgShownAsText(cur, source.id, docId)
+        ? { svgTextTabs: withSvgText(cur.svgTextTabs, newGroupId, docId, true) }
+        : null),
       editorFocusPulse: cur.editorFocusPulse + 1,
     }));
     return true;
@@ -1658,7 +1710,10 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       };
       const tabs = closed.size === 0 ? s.tabs : s.tabs.filter((t) => !closed.has(t.id));
       const activeGroupId = s.activeGroupId === groupId ? target.id : s.activeGroupId;
-      return commitGroups(s, tabs, replaceGroup(others, nextTarget), activeGroupId, others);
+      // 移过去的 svg 带上本组的视图(源文本 / 预览)
+      let svgTextTabs = s.svgTextTabs;
+      for (const id of move) if (isSvgShownAsText(s, groupId, id)) svgTextTabs = withSvgText(svgTextTabs, target.id, id, true);
+      return { ...commitGroups(s, tabs, replaceGroup(others, nextTarget), activeGroupId, others), svgTextTabs };
     });
   },
 
@@ -1769,7 +1824,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
           if (s.tabs[i]!.id !== after[i]!.id) renamedIds.set(s.tabs[i]!.id, after[i]!.id);
         }
         const stickyTabs = remapStickyIds(s.stickyTabs, renamedIds);
-        return stickyTabs === s.stickyTabs ? r : { ...r, stickyTabs };
+        const svgTextTabs = remapStickyIds(s.svgTextTabs, renamedIds);
+        return stickyTabs === s.stickyTabs && svgTextTabs === s.svgTextTabs ? r : { ...r, stickyTabs, svgTextTabs };
       });
     changeTabsWithWriteBack(get, withSticky, (cur, active) =>
       getStateAfterRenamingPath(cur, active, oldPath, newPath),
@@ -1791,7 +1847,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       for (const [gid, ids] of s.tabMru ?? EMPTY_TAB_MRU) {
         tabMru.set(gid, ids.filter((id) => id !== newPath).map((id) => (id === oldId ? newPath : id)));
       }
-      return { ...base, tabMru, stickyTabs: remapStickyIds(s.stickyTabs, new Map([[oldId, newPath]])) };
+      const renamed = new Map([[oldId, newPath]]);
+      return { ...base, tabMru, stickyTabs: remapStickyIds(s.stickyTabs, renamed), svgTextTabs: remapStickyIds(s.svgTextTabs, renamed) };
     });
   },
 
@@ -2090,11 +2147,15 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       let previewTabs = s.previewTabs ?? EMPTY_PREVIEW_TABS;
       if (previewTabs.get(src.id) === tabId) previewTabs = withPreviewEntry(previewTabs, src.id, null);
       if (previewTabs.get(dst.id) === tabId) previewTabs = withPreviewEntry(previewTabs, dst.id, null);
+      // svg 的视图随 tab 移过去;目标组已有该文件 → 用目标组的那个(同上)
+      const svgTextTabs =
+        !dst.tabIds.includes(tabId) && isSvgShownAsText(s, src.id, tabId) ? withSvgText(s.svgTextTabs, dst.id, tabId, true) : s.svgTextTabs;
       moved = true;
       return {
         ...commitGroups(s, s.tabs, nextGroups, dst.id, groups),
         stickyTabs,
         previewTabs,
+        svgTextTabs,
         editorFocusPulse: s.editorFocusPulse + 1,
       };
     });
@@ -2125,12 +2186,20 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       return replaceTabBumpingChrome(s, idx, { ...s.tabs[idx]!, milkdownLargeAccepted: true });
     }),
 
-  setSvgAsText: (id, asText) =>
+  setSvgAsText: (id, asText, groupId) =>
+    set((s) => {
+      if (!groupTabsOf(s, groupId).some((t) => t.id === id)) return s;
+      const svgTextTabs = withSvgText(s.svgTextTabs, groupId, id, asText);
+      return svgTextTabs === s.svgTextTabs ? s : { svgTextTabs, chromeVersion: s.chromeVersion + 1 };
+    }),
+
+  noteImageChanged: (id) =>
     set((s) => {
       const idx = findEditorTabIndexById(s.tabs, id);
-      if (idx < 0 || !!s.tabs[idx]!.svgAsText === asText) return s;
-      const { svgAsText: _prev, ...rest } = s.tabs[idx]!;
-      return replaceTabBumpingChrome(s, idx, asText ? { ...rest, svgAsText: true } : rest);
+      if (idx < 0) return s;
+      const tabs = s.tabs.slice();
+      tabs[idx] = { ...tabs[idx]!, imageEpoch: (tabs[idx]!.imageEpoch ?? 0) + 1 };
+      return { tabs };
     }),
 
   registerView: (tabId, view, groupId = PRIMARY_EDITOR_GROUP_ID) => {
