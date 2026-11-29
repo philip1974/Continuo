@@ -1121,6 +1121,8 @@ export const zh: Record<TranslationKey, string> = {
   // agent 撤销按钮可访问名称:以可见文字开头(WCAG 2.5.3 Label in Name),再接撤销动作说明。
   'statusbar.agent_revoke_aria': '{label}，{action}',
   'statusbar.no_workspace': '未打开文件夹',
+  'statusbar.git_branch': 'Git 分支：{name}',
+  'statusbar.git_detached': 'Git 提交（分离的 HEAD）：{name}',
   'statusbar.sidebar_hidden': '侧栏已隐藏',
   'statusbar.show_sidebar': '显示侧栏',
   'statusbar.unsaved_changes': '未保存的更改',

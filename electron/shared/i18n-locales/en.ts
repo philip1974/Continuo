@@ -1156,6 +1156,9 @@ export const en = {
   // agent 撤销按钮可访问名称:以可见文字开头(WCAG 2.5.3 Label in Name),再接撤销动作说明。
   'statusbar.agent_revoke_aria': '{label}, {action}',
   'statusbar.no_workspace': 'No folder open',
+  // 状态栏分支项(VSCode git 扩展 CheckoutStatusBar;只读,不提供点击切换)
+  'statusbar.git_branch': 'Git branch: {name}',
+  'statusbar.git_detached': 'Git commit (detached HEAD): {name}',
   'statusbar.sidebar_hidden': 'Sidebar hidden',
   'statusbar.show_sidebar': 'Show Sidebar',
   'statusbar.unsaved_changes': 'Unsaved changes',

@@ -31,10 +31,21 @@ export type GitStatusKind =
  */
 export type GitStatusEntry = readonly [path: string, kind: GitStatusKind, letter: string];
 
+/**
+ * 当前 HEAD(状态栏分支项;VSCode git 扩展 Repository.headLabel 的名称部分):在分支上(含尚无提交的分支)→ 分支名;
+ * detached HEAD → 提交 SHA 前 8 位(VSCode `HEAD.commit.substr(0, 8)`)。BDD: src/__tests__/statusbar-git-branch/
+ */
+export interface GitHead {
+  readonly name: string;
+  readonly detached: boolean;
+}
+
 export interface GitStatusSnapshot {
   /** 本次查询所用的工作区根(renderer 据此丢弃根已切换后迟到的结果)。 */
   readonly root: string;
   readonly entries: readonly GitStatusEntry[];
+  /** 取不到(status 无分支头、detached 时读不到 SHA)→ null。 */
+  readonly head: GitHead | null;
 }
 
 /** 期望的根与本窗口登记的根不符:不跑 git,renderer 稍后重试。 */

@@ -2347,6 +2347,11 @@
 
 - [`statusbar-selection.spec.tsx`](./statusbar-editor-selection/statusbar-selection.spec.tsx)
 
+## [statusbar-git-branch(状态栏当前分支项)](./statusbar-git-branch/README.md)
+
+- [`git-head-service.spec.ts`](./statusbar-git-branch/git-head-service.spec.ts)
+- [`statusbar-git-branch.spec.tsx`](./statusbar-git-branch/statusbar-git-branch.spec.tsx)
+
 ## [状态栏项的点击区域与悬停底色](./statusbar-item-hit-area/README.md)
 
 - [`statusbar-hit-area.spec.tsx`](./statusbar-item-hit-area/statusbar-hit-area.spec.tsx)

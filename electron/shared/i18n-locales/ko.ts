@@ -1129,6 +1129,8 @@ export const ko: Record<TranslationKey, string> = {
   // agent 撤销按钮可访问名称:以可见文字开头(WCAG 2.5.3 Label in Name),再接撤销动作说明。
   'statusbar.agent_revoke_aria': '{label}, {action}',
   'statusbar.no_workspace': '열린 폴더 없음',
+  'statusbar.git_branch': 'Git 분기: {name}',
+  'statusbar.git_detached': 'Git 커밋(분리된 HEAD): {name}',
   'statusbar.sidebar_hidden': '사이드바 숨김',
   'statusbar.show_sidebar': '사이드바 표시',
   'statusbar.unsaved_changes': '저장되지 않은 변경 사항',

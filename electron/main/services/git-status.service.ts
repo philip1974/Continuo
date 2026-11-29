@@ -13,11 +13,13 @@
 //   取舍:被置空的 filter 让 stat 变化的受影响文件按原始内容比较,可能显示为已修改(VSCode 受限模式干脆不跑 git)。
 // - Windows 上 git 只在 PATH 绝对目录中解析(不执行工作区里的 git.exe)。
 // 资源:单条命令超时 + 输出上限(SIGKILL);全局并发上限;同一根至多一个在跑 + 一个排队(期间的请求合并到排队那次)。
-// BDD: src/__tests__/explorer-git-decorations/
+// 快照另带当前 HEAD(`--branch` 的分支头;状态栏分支项)。
+// BDD: src/__tests__/explorer-git-decorations/、src/__tests__/statusbar-git-branch/
 
 import { execFile } from 'node:child_process';
 import {
   GIT_STATUS_STALE,
+  type GitHead,
   type GitStatusEntry,
   type GitStatusKind,
   type GitStatusResult,
@@ -150,6 +152,23 @@ export function parsePorcelainZ(stdout: string, rawPrefix: string): GitStatusEnt
   return out;
 }
 
+/** detached HEAD 显示的 SHA 长度(VSCode git 扩展 Repository.headLabel:`HEAD.commit.substr(0, 8)`)。 */
+export const GIT_DETACHED_SHA_LENGTH = 8;
+
+/**
+ * `status --porcelain=v1 --branch` 的分支头记录(`## …`)→ HEAD。形如 `## main`、`## main...origin/main [ahead 1]`、
+ * `## No commits yet on main`(旧版 git:`## Initial commit on main`)、`## HEAD (no branch)`(detached,name 留空由调用方补 SHA)。
+ * 分支名不含空格与 `..`(git check-ref-format),故截到首个 `...` / 空格即可。不是分支头 → null。
+ */
+export function parseBranchHeader(token: string): GitHead | null {
+  if (!token.startsWith('## ')) return null;
+  const rest = token.slice(3);
+  if (rest === 'HEAD (no branch)') return { name: '', detached: true };
+  const unborn = /^(?:No commits yet|Initial commit) on (\S+)$/.exec(rest);
+  const name = unborn ? unborn[1]! : rest.split('...')[0]!.split(' ')[0]!;
+  return name === '' ? null : { name, detached: false };
+}
+
 /** 列出全部配置键及其作用域(`scope\0key\0` 交替);无条目时也退出 0(不像 --get-regexp 无匹配退出 1)。 */
 export const GIT_CONFIG_LIST_ARGS: readonly string[] = ['config', '--list', '--show-scope', '-z', '--name-only'];
 
@@ -198,6 +217,7 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
       [
         'status',
         '--porcelain=v1',
+        '--branch',
         '-z',
         '--ignored=matching',
         '--untracked-files=normal',
@@ -211,7 +231,20 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   } catch {
     return null;
   }
-  return { root, entries: parsePorcelainZ(out, prefix) };
+  return { root, entries: parsePorcelainZ(out, prefix), head: await headOf(out, root, exec) };
+}
+
+/** status 输出首条记录即分支头;detached 时再读 HEAD 提交(读不到 → null,不影响装饰)。 */
+async function headOf(statusOut: string, root: string, exec: GitExec): Promise<GitHead | null> {
+  const end = statusOut.indexOf('\0');
+  const head = parseBranchHeader(end < 0 ? statusOut : statusOut.slice(0, end));
+  if (head === null || !head.detached) return head;
+  try {
+    const sha = (await exec(['rev-parse', '--verify', '--quiet', 'HEAD'], root)).trim();
+    return /^[0-9a-f]{7,}$/i.test(sha) ? { name: sha.slice(0, GIT_DETACHED_SHA_LENGTH), detached: true } : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface GitStatusService {

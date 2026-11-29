@@ -266,7 +266,7 @@ describe('并发与合并', () => {
 describe('IPC 处理:根取自发送窗口', () => {
   it('用窗口登记的工作区根作 cwd', async () => {
     const roots: string[] = [];
-    const snap: GitStatusSnapshot = { root: '/ws', entries: [] };
+    const snap: GitStatusSnapshot = { root: '/ws', entries: [], head: null };
     const handle = makeGitStatusHandler(
       {
         status: async (root) => {
@@ -286,7 +286,7 @@ describe('IPC 处理:根取自发送窗口', () => {
       {
         status: async (root) => {
           roots.push(root);
-          return { root, entries: [] };
+          return { root, entries: [], head: null };
         },
       },
       (id) => (id === 1 ? '/old' : null),

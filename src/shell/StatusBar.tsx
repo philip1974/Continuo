@@ -45,6 +45,7 @@ import { RestrictedModeStatusItem, useWorkspaceRestricted } from './workspace-tr
 import { useStatusBarVisible } from './workbench-layout';
 import { handleRovingKeyDown, useRovingTabStops } from '@/lib/roving-toolbar';
 import { focusWorkbenchPart } from './focus-parts';
+import { useGitHead } from '@/panels/Explorer/hooks/useGitStatus';
 
 /** MCP 复制按钮在窄状态栏下的图标(lucide copy 字形;只在容器 < xl 时显示,替代文字)。 */
 const MCP_COPY_ICON = (
@@ -345,6 +346,49 @@ const EditorSelectionItem = memo(function EditorSelectionItem({ tabId, groupId }
   );
 });
 
+/** 分支 / 提交图标(VSCode codicon git-branch / git-commit 的语义;lucide 字形)。仅装饰。 */
+const GIT_BRANCH_ICON = (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+    <line x1="6" x2="6" y1="3" y2="15" />
+    <circle cx="18" cy="6" r="3" />
+    <circle cx="6" cy="18" r="3" />
+    <path d="M18 9a9 9 0 0 1-9 9" />
+  </svg>
+);
+const GIT_COMMIT_ICON = (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+    <circle cx="12" cy="12" r="3" />
+    <line x1="3" x2="9" y1="12" y2="12" />
+    <line x1="15" x2="21" y1="12" y2="12" />
+  </svg>
+);
+
+/**
+ * 当前分支项(VSCode git 扩展 CheckoutStatusBar:图标 + HEAD 名称,detached 显示提交前 8 位)。只读:不提供点击切换分支(刻意
+ * 差异)。与资源管理器装饰共用 git 状态数据源(切分支后随根内 fs 变化 / 获焦刷新);非仓库 / 受限模式 → 不显示。
+ * 不是 <button>:无动作;照 VSCode 状态栏项 role=button(无命令的项也是)、tabindex 由 roving 管理,键盘可达、读屏读出 aria-label。
+ * 状态栏容器 < sm 时隐藏。BDD: src/__tests__/statusbar-git-branch/
+ */
+function GitBranchItem({ root }: { readonly root: string }) {
+  const t = useT();
+  const head = useGitHead(root, true);
+  if (head === null) return null;
+  const label = t(head.detached ? 'statusbar.git_detached' : 'statusbar.git_branch', { name: head.name });
+  return (
+    <span
+      role="button"
+      data-statusbar-git-branch=""
+      aria-label={label}
+      title={label}
+      // 同 STATUS_ITEM_CLASS,但可收缩(长分支名截断而非把其它项挤没)
+      className="flex min-w-0 max-w-[240px] items-center gap-1 self-stretch whitespace-nowrap px-1.5 focus-visible:-outline-offset-1 @max-sm:hidden"
+    >
+      {head.detached ? GIT_COMMIT_ICON : GIT_BRANCH_ICON}
+      <span className="truncate">{head.name}</span>
+    </span>
+  );
+}
+
 /** 切换侧栏的命令(状态栏「侧栏已隐藏」悬停提示显示其当前生效键位)。 */
 const TOGGLE_SIDEBAR_COMMAND_ID = 'explorer.toggleSidebar';
 /** 显示资源管理器并聚焦(workbench.view.explorer:侧栏打开 + 焦点进文件树,无工作区 → 「打开文件夹」)。 */
@@ -536,6 +580,7 @@ export function StatusBar() {
         ) : (
           <span className="whitespace-nowrap px-1.5">{t('statusbar.no_workspace')}</span>
         )}
+        {root && <GitBranchItem root={root} />}
         {!sidebarOpen && <SidebarHiddenItem label={t('statusbar.sidebar_hidden')} showLabel={t('statusbar.show_sidebar')} />}
         {/* 插件贡献的左侧 statusBar items(race R56:render 时 live 复查) */}
         {leftItems.map((item) => (

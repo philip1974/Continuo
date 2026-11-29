@@ -5,6 +5,7 @@ import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
 import { useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceTrustStore } from '@/stores/workspace-trust.store';
 import { buildGitDecorationIndex, type GitDecorationIndex } from '../git-decorations';
+import type { GitHead } from '../../../../electron/shared/git-status';
 
 /** 文件变化 / 保存 / 窗口获焦后的刷新防抖;持续变化(如构建输出)下至多每 2s 一次。 */
 export const GIT_REFRESH_DEBOUNCE_MS = 300;
@@ -40,6 +41,8 @@ interface Source {
   readonly root: string;
   readonly consumers: Set<Consumer>;
   index: GitDecorationIndex | null;
+  /** 当前 HEAD(状态栏分支项);名称 / detached 不变时保持同一引用(订阅方不重渲)。 */
+  head: GitHead | null;
   /** 没有可见使用方期间发生过变化:任一使用方再次可见时补查一次。 */
   dirty: boolean;
   readonly run: () => void;
@@ -65,9 +68,12 @@ function createSource(root: string): Source {
   let rerun = false;
   let staleRetries = 0;
   let staleTimer: ReturnType<typeof setTimeout> | undefined;
-  const setIndex = (index: GitDecorationIndex | null): void => {
-    if (source.index === index) return;
+  const setIndex = (index: GitDecorationIndex | null, head: GitHead | null): void => {
+    const prev = source.head;
+    const nextHead = head !== null && prev !== null && head.name === prev.name && head.detached === prev.detached ? prev : head;
+    if (source.index === index && source.head === nextHead) return;
     source.index = index;
+    source.head = nextHead;
     emit();
   };
   const run = (): void => {
@@ -92,8 +98,8 @@ function createSource(root: string): Source {
           return;
         }
         staleRetries = 0;
-        if (r.data === null) setIndex(null);
-        else if (pathEquals(r.data.root, root)) setIndex(buildGitDecorationIndex(r.data.entries));
+        if (r.data === null) setIndex(null, null);
+        else if (pathEquals(r.data.root, root)) setIndex(buildGitDecorationIndex(r.data.entries), r.data.head ?? null);
       } catch {
         // 静默:git 装饰是增强信息,取不到就不显示(保留上一份)
       } finally {
@@ -145,6 +151,7 @@ function createSource(root: string): Source {
     root,
     consumers: new Set(),
     index: null,
+    head: null,
     dirty: false,
     run,
     refresh,
@@ -177,7 +184,7 @@ function acquire(root: string, consumer: Consumer): () => void {
     if (s.consumers.size > 0 || sources.get(root) !== s) return;
     s.dispose();
     sources.delete(root);
-    if (s.index !== null) emit();
+    if (s.index !== null || s.head !== null) emit();
   };
 }
 
@@ -198,6 +205,23 @@ function catchUp(source: Source): void {
  * BDD: src/__tests__/explorer-git-decorations/、src/__tests__/editor-search-git-decorations/
  */
 export function useGitStatus(root: string, enabled: boolean, visible: boolean): GitDecorationIndex | null {
+  useGitConsumer(root, enabled, visible);
+  const index = useSyncExternalStore(subscribe, () => sources.get(root)?.index ?? null);
+  return enabled ? index : null;
+}
+
+/**
+ * 工作区根的当前 HEAD(状态栏分支项),与资源管理器 / tab / 搜索共用同一数据源与刷新链路(切分支改写 `.git/HEAD` → 根内 fs 变化
+ * 防抖刷新;获焦同样刷新)。非仓库 / 受限模式 / 失败 → null。BDD: src/__tests__/statusbar-git-branch/
+ */
+export function useGitHead(root: string | null, visible: boolean): GitHead | null {
+  useGitConsumer(root ?? '', root !== null, visible);
+  const head = useSyncExternalStore(subscribe, () => (root === null ? null : (sources.get(root)?.head ?? null)));
+  return root === null ? null : head;
+}
+
+/** 登记 / 退出使用方,并同步可见性。 */
+function useGitConsumer(root: string, enabled: boolean, visible: boolean): void {
   const consumerRef = useRef<Consumer | null>(null);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -220,7 +244,4 @@ export function useGitStatus(root: string, enabled: boolean, visible: boolean): 
     const source = sources.get(root);
     if (visible && source?.consumers.has(consumer)) catchUp(source);
   }, [root, visible]);
-
-  const index = useSyncExternalStore(subscribe, () => sources.get(root)?.index ?? null);
-  return enabled ? index : null;
 }

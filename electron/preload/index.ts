@@ -241,7 +241,7 @@ const api = {
       ),
   },
   /**
-   * 资源管理器 git 状态装饰:根由 main 取自本窗口工作区;非仓库 / 未装 git / 失败 → data=null;root(renderer 期望的根)
+   * 资源管理器 git 状态装饰 + 状态栏分支项(快照带 head):根由 main 取自本窗口工作区;非仓库 / 未装 git / 失败 → data=null;root(renderer 期望的根)
    * 与登记根不符 → data=GIT_STATUS_STALE。
    */
   git: {
