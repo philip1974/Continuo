@@ -15,6 +15,7 @@ import { FS_PATH_MAX, MAX_UNDO_FILE_BYTES, MAX_WRITE_BYTES } from '../../shared/
 import { utf8BytesExceed } from '../../shared/utf8-byte-length';
 import { ERROR_CODES } from '../../shared/error-codes';
 import { listDir, scanDir } from './fs/list-dir';
+import { pathOnDisk } from './fs/path-on-disk';
 import type { FsScanFilesData } from '../../shared/fs-entry';
 import { FS_IPC_NAME_MAX, ListDirOptionsSchema } from '../../shared/fs-list-dir-schema';
 import { fsError, mapNodeErrnoCode } from './fs/path-utils';
@@ -202,13 +203,17 @@ export const scanFilesHandler = async (input: ListDirInput): Promise<FsScanFiles
 // leaf 为 symlink 时随结果带 realPath(见 FsReadFileData):与保存写穿复用 resolveSymlinkTarget;解析失败 /
 // 断链(返回原路径)/ 超长 → 不带,不影响读取结果。
 // encoding:按编码解码(BOM / UTF-16 / 用户指定,见 read-file);结果的 encoding 只在不是 utf8 时带(旧形态不变)。
+// pathOnDisk:打开拼写与磁盘上的拼写只差大小写 / Unicode 规范化形式时带磁盘上的拼写(macOS;不解开符号链接,见 path-on-disk)——
+// 编辑器按它判「已开过」并作为新标签的路径(BDD: src/__tests__/markdown-link-resolve/)。
 export const readFileHandler = async (input: ReadFileInput): Promise<FsReadFileData> => {
   const { content, encoding } = await readFile(input.path, input.encoding);
   const target = await resolveSymlinkTarget(input.path).catch(() => input.path);
+  const spelled = await pathOnDisk(input.path).catch(() => input.path);
   const enc = encoding === 'utf8' ? null : { encoding };
+  const onDisk = spelled !== input.path && spelled.length <= FS_PATH_MAX ? { pathOnDisk: spelled } : null;
   return target !== input.path && target.length <= FS_PATH_MAX
-    ? { content, realPath: target, ...enc }
-    : { content, ...enc };
+    ? { content, realPath: target, ...enc, ...onDisk }
+    : { content, ...enc, ...onDisk };
 };
 /**
  * Markdown 图片的允许根(对齐 VSCode markdown 预览的 localResourceRoots):发送窗口的工作区根;documentPath 是**本窗口
@@ -293,6 +298,11 @@ export const recordingReadFileHandler = async (
   if (senderWindowId !== null) {
     recordEditorDocument(senderWindowId, input.path);
     recordEditorFile(senderWindowId, input.path);
+    // 编辑器以磁盘上的拼写开标签(之后按它 watch / 读图片)
+    if (data.pathOnDisk !== undefined) {
+      recordEditorDocument(senderWindowId, data.pathOnDisk);
+      recordEditorFile(senderWindowId, data.pathOnDisk);
+    }
   }
   return data;
 };

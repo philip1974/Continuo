@@ -102,7 +102,7 @@ const SOURCE = () => t('commands.image_preview.reopen_as_text.title');
 const PREVIEW = () => t('commands.image_preview.reopen_as_preview.title');
 
 async function openAndRender() {
-  expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+  expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined, path: PATH });
   render(<EditorPanel />);
   return screen.findByRole('img', { name: viewerName() });
 }
@@ -217,7 +217,7 @@ describe('切换源文本 / 图片预览', () => {
     act(() => reopenSvgAs(true, { tabId: PATH, groupId: useEditorStore.getState().activeGroupId }));
     expect(asTextIn()).toBe(true);
     act(() => useEditorStore.getState().closeTab(PATH));
-    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined, path: PATH });
     expect(asTextIn()).toBe(false);
     expect(await screen.findByRole('img', { name: viewerName() })).toBeTruthy();
   });
@@ -230,7 +230,7 @@ describe('按组记视图', () => {
   const st = () => useEditorStore.getState();
 
   it('拆分:新组继承原组当前视图;之后一组切换不影响另一组(各组面板各自显示)', async () => {
-    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined, path: PATH });
     act(() => reopenSvgAs(true, { tabId: PATH, groupId: 'editor' }));
     act(() => void st().splitGroup('editor', 'editor:2', PATH));
     expect(asTextIn('editor')).toBe(true);
@@ -268,7 +268,7 @@ describe('按组记视图', () => {
 
   it('预览时拆分 → 新组也是预览;移到别的组 / 合并组时带上视图;关闭组 / 关闭 tab 清除;改名随文件走', async () => {
     st().openTab(textTab('/w/a.ts', 'x'));
-    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined, path: PATH });
     act(() => void st().splitGroup('editor', 'editor:2', PATH));
     expect(asTextIn('editor:2')).toBe(false);
     // 组 2 改成源文本后移到组 3(组 3 原本没有它)→ 组 3 是源文本
@@ -303,7 +303,7 @@ describe('按组记视图', () => {
     st().openTab(textTab('/w/a.ts', 'x'));
     expect(asText.precondition?.()).toBe(false);
     expect(asPreview.precondition?.()).toBe(false);
-    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined, path: PATH });
     expect(asText.precondition?.()).toBe(true);
     expect(asPreview.precondition?.()).toBe(false);
     act(() => reopenSvgAs(true));

@@ -146,7 +146,7 @@ describe('openFileByPath 的打开方式', () => {
     const first = openFileByPath(A, d, { preview: true });
     await openFileByPath(B, d, { preview: true });
     releaseFirst();
-    expect(await first).toEqual({ ok: true, data: undefined });
+    expect(await first).toEqual({ ok: true, data: undefined, path: A });
     expect(ids()).toEqual([B]);
     expect(preview()).toBe(B);
     expect(st().activeTabId).toBe(B);

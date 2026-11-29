@@ -81,14 +81,14 @@ const tabOf = () => useEditorStore.getState().tabs.find((x) => x.id === PATH);
 const viewerName = () => t('editor.image.aria', { name: 'a.png' });
 
 async function openAndRender() {
-  expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+  expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined, path: PATH });
   render(<EditorPanel />);
   return screen.findByRole('img', { name: viewerName() });
 }
 
 describe('打开图片文件', () => {
   it('png 不走文本 readFile(不报 FS_NOT_UTF8),按 stat 建 tab,tab 不脏', async () => {
-    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined });
+    expect(await openFileByPath(PATH, editorFileDeps)).toEqual({ ok: true, data: undefined, path: PATH });
     expect(mocks.readFile).not.toHaveBeenCalled();
     expect(mocks.stat).toHaveBeenCalledWith(PATH);
     expect(tabOf()?.dirty).toBe(false);

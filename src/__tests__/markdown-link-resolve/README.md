@@ -52,6 +52,19 @@ app 打开外链、还是不可解析(返回 null)。
   SMB/WebDAV 并自动 NTLM 认证,markdown 来源不受信,直接书写的跨主机 UNC 链接会泄露凭据哈希。
   UNC 工作区内(同 server+share)的相对/绝对链接照常打开。
 
+### 大小写与磁盘上不同(`link-case-on-disk.spec.ts`)
+
+macOS 默认文件系统大小写不敏感:`[K](projects/ALPHA.md)`、`[K](Notes/NOTE-001)`(补 `.md` 后)与磁盘上的 `projects/alpha.md` /
+`notes/note-001.md` 是同一个文件。照 VSCode uriIdentityService(磁盘文件系统只有 Linux 区分大小写):
+
+- 已开着该文件 → 切到那个标签(不新开、不重读覆盖其中未保存的修改),片段在它里面定位;
+- 没开过 → 新标签用**磁盘上的拼写**(标签名、资源管理器选中项、之后的保存与外部同步都按它)。
+- 收口在打开文件的公共入口 `openFileByPath`(链接、Quick Open、资源管理器 / 拖放、终端文件链接、搜索结果、转到定义、命令行 /
+  最近文件、调试停止位置都经它):main `fs:read-file` 在打开拼写与磁盘上的只差大小写 / Unicode 规范化形式时带 `pathOnDisk`
+  (`electron/main/ipc/fs/path-on-disk.ts`:`realpath.native` 相同即已是磁盘拼写;否则逐级 readdir 取每段磁盘上的名字,
+  **符号链接段保留链接名本身**,不解开;原样存在的段不改 —— 区分大小写的卷上两个只差大小写的文件各是各的)。
+- 只在 macOS 做:Linux 区分大小写;Windows 的路径比较本就忽略大小写(`pathEquals`),不改其拼写。
+
 ## 点击链接不把应用窗口带走
 
 Milkdown 视图里的 `<a>`(Markdown 链接、mermaid 图的 `click` 链接)被点击时,**永远不走浏览器默认导航**(否则整个应用窗口被导航到那个 URL):

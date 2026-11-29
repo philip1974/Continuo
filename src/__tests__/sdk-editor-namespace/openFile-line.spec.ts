@@ -22,7 +22,7 @@ const view = { id: 'view' };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockedOpenFileByPath.mockResolvedValue({ ok: true, data: undefined });
+  mockedOpenFileByPath.mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
   mockedScrollToLine.mockReturnValue('applied');
   useEditorStore.setState({
     tabs: [

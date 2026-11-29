@@ -18,7 +18,7 @@ vi.mock('@/lib/co-api', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(openFileByPath).mockResolvedValue({ ok: true, data: undefined });
+  vi.mocked(openFileByPath).mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
   useEditorStore.setState({
     tabs: [
       {

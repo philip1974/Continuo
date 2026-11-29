@@ -128,6 +128,8 @@ export function readFsDirChangedChangeOnly(v: FsDirChangedPayload): boolean {
 export interface FsReadFileData {
   readonly content: string;
   readonly realPath?: string;
+  /** 打开拼写与磁盘上的拼写只差大小写 / Unicode 规范化形式时 = 磁盘上的拼写(macOS;不解开符号链接)。 */
+  readonly pathOnDisk?: string;
   /** 解码所用编码(见 shared/text-encoding;content 不含 BOM)。缺省 = utf8(无 BOM 的 UTF-8)。 */
   readonly encoding?: TextEncodingId;
 }
@@ -148,7 +150,7 @@ export interface FsReadImageData {
 
 /** 渲染端 readFile 结果:data 仍为文件内容 string(既有调用方不变),成功时可选附 realPath. */
 export type FsReadFileResult =
-  | (IpcOk<string> & { readonly realPath?: string; readonly encoding?: TextEncodingId })
+  | (IpcOk<string> & { readonly realPath?: string; readonly encoding?: TextEncodingId; readonly pathOnDisk?: string })
   | IpcFail;
 
 /**
@@ -167,9 +169,11 @@ export function toFsReadFileResult(
     return { ok: false, code: IPC_ERR.HANDLER_ERROR, message: 'malformed fs:read-file result (unknown encoding)' };
   }
   const enc = encoding === undefined || encoding === 'utf8' ? null : { encoding };
+  const spelled: unknown = r.data.pathOnDisk;
+  const onDisk = typeof spelled === 'string' && spelled.length > 0 && spelled.length <= maxPathLen ? { pathOnDisk: spelled } : null;
   return typeof realPath === 'string' && realPath.length > 0 && realPath.length <= maxPathLen
-    ? { ok: true, data: r.data.content, realPath, ...enc }
-    : { ok: true, data: r.data.content, ...enc };
+    ? { ok: true, data: r.data.content, realPath, ...enc, ...onDisk }
+    : { ok: true, data: r.data.content, ...enc, ...onDisk };
 }
 
 /**

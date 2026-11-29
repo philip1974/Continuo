@@ -23,6 +23,7 @@ import {
   openFileWithContent,
   type FileOpResult,
   type OpenFileOptions,
+  type OpenFileResult,
 } from '@/panels/Editor/editor-file-actions';
 import { mapFsCodeToEditorCode } from './editor-open-codes';
 import { ensurePluginOpenedTabTracking, releasePluginOpenedPath } from './plugin-opened-tabs';
@@ -153,7 +154,8 @@ async function openInEditor(
   opts: EditorOpenOptions | undefined,
   /** 插件原路径(openVerifiedFile):找标签跳行与打开时的判重同一口径(findPluginOpenedTab)。 */
   requestedPath: string | undefined,
-  open: () => Promise<FileOpResult>,
+  /** 打开;成功结果带 path(openFileByPath:实际打开 / 切换到的标签路径,可能与 path 只差大小写)→ 按它找标签。 */
+  open: () => Promise<FileOpResult | OpenFileResult>,
   /** 行列越界时夹到文档范围(见 EditorRevealOptions.clampToDocument)。 */
   clamp = false,
   /** 定位后不聚焦编辑器(见 EditorRevealOptions.preserveFocus)。 */
@@ -188,9 +190,10 @@ async function openInEditor(
   // 这里若用 `t.id === path` 找不到 activeTab、waitForViewRef 用错 key → 行号跳转失败。
   // viewRef 必须用**已开 tab 的真实 id**(大小写可能不同)查。
   const state = useEditorStore.getState();
+  const openedPath = 'path' in openResult ? openResult.path : path;
   const activeTab =
     requestedPath === undefined
-      ? findEditorFileTabByPath(state.tabs, path)
+      ? findEditorFileTabByPath(state.tabs, openedPath)
       : findPluginOpenedTab(state.tabs, path, requestedPath);
   const viewKey = activeTab?.id ?? path;
   // 按标签实际的打开路径判引擎(与 EditorPanel 同口径):经链接打开时其扩展名可能与 canonical 不同。

@@ -9,6 +9,7 @@ import {
   saveFile as saveFileImpl,
   type FileOpResult,
   type OpenFileOptions,
+  type OpenFileResult,
   type SaveFileOptions,
 } from './editor-file-actions';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
@@ -19,7 +20,7 @@ export const NO_ACTIVE_TAB = 'NO_ACTIVE_TAB';
 
 export interface EditorFileApi {
   /** Explorer 单击文件触发(opts.preview 见 OpenFileOptions). 返 IpcResult,UI 决定如何提示. */
-  openFileByPath: (path: string, opts?: OpenFileOptions) => Promise<FileOpResult>;
+  openFileByPath: (path: string, opts?: OpenFileOptions) => Promise<OpenFileResult>;
   /** Cmd+S 触发(tabId 缺省 = 活动 tab;编辑器组面板传本组的活动 tab). 磁盘被外部改过 → EDITOR_DISK_CHANGED. */
   saveActive: (tabId?: string) => Promise<FileOpResult>;
   /** 按 tabId 保存(自动保存 / 确认覆盖用,不依赖当前 active tab). */

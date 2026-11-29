@@ -15,7 +15,7 @@ import { isMarkdownPath } from './editor-path-utils';
 import { navigationSelectionAtLine, notifyEditorSelection, recordNavigationOrigin } from './navigation-history';
 import { tryAppendMarkdownFileExtension, workspaceFolderForDocument } from './link-resolve';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import type { FileOpResult } from './editor-file-actions';
+import type { FileOpResult, OpenFileResult } from './editor-file-actions';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { revealInExplorerView } from '@/panels/Explorer/explorer-commands';
 import { basenameForChrome } from '@/lib/path-label';
@@ -28,8 +28,15 @@ export function linkRootFolder(docPath: string | null): string | null {
   return workspaceFolderForDocument(docPath, root === null ? [] : [root]);
 }
 
-type OpenFile = (path: string, opts?: { readonly encoding: TextEncodingId }) => Promise<FileOpResult>;
-type LinkOpen = { readonly kind: 'file'; readonly path: string; readonly result: FileOpResult } | { readonly kind: 'folder'; readonly path: string };
+/** 打开文件;成功结果带 path(openFileByPath)= 实际打开 / 切换到的标签路径(磁盘上的拼写,可能与链接写的大小写不同)。 */
+type OpenFile = (path: string, opts?: { readonly encoding: TextEncodingId }) => Promise<FileOpResult | OpenFileResult>;
+type OpenResult = FileOpResult | OpenFileResult;
+type LinkOpen = { readonly kind: 'file'; readonly path: string; readonly result: OpenResult } | { readonly kind: 'folder'; readonly path: string };
+
+/** 打开结果对应的标签路径(结果没带 → 请求的路径)。 */
+function openedPathOf(result: OpenResult, requested: string): string {
+  return result.ok && 'path' in result ? result.path : requested;
+}
 
 /**
  * 按链接打开:先打开 absPath;是文件夹(FS_NOT_FILE)→ folder;不存在(FS_NOT_FOUND)且可补 `.md` → 打开补后的路径,它也不存在
@@ -70,10 +77,15 @@ export function followMarkdownFileLink(
       return null;
     }
     const { path, result } = opened;
+    // 链接与已开标签只差大小写(macOS)→ 打开的是那个标签:片段按它的路径找
+    let openedPath = openedPathOf(result, path);
     const ok = await openFileOrNotify(() => Promise.resolve(result), basenameForChrome(path), undefined, (encoding) =>
-      openFile(path, { encoding }),
+      openFile(path, { encoding }).then((r) => {
+        openedPath = openedPathOf(r, path);
+        return r;
+      }),
     );
-    return ok ? path : null;
+    return ok ? openedPath : null;
   });
 }
 

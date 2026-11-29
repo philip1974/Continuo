@@ -240,6 +240,7 @@ async function openLocation(loc: NavigationLocation, fallbackGroup: string | und
   const panel = getDockApi()?.getPanel(groupId);
   if (panel) activateDockPanel(panel);
   const existing = findEditorFileTabByPath(s.tabs, loc.path);
+  let openedPath = loc.path;
   if (existing) {
     s.switchTab(existing.id, { groupId });
   } else if (isUntitledPath(loc.path)) {
@@ -252,9 +253,10 @@ async function openLocation(loc: NavigationLocation, fallbackGroup: string | und
       notifyFailure(r);
       return;
     }
+    openedPath = r.path;
   }
   const after = useEditorStore.getState();
-  const tab = findEditorFileTabByPath(after.tabs, loc.path);
+  const tab = findEditorFileTabByPath(after.tabs, openedPath);
   // 读盘期间用户已切到别处(openFileByPath 只在后台加入)→ 不抢焦点 / 光标
   if (!tab || groupActiveTabIdOf(after, groupId) !== tab.id) return;
   const sel = loc.selection;

@@ -29,7 +29,7 @@ beforeEach(() => {
 
 describe('app.editor.openFile happy path', () => {
   it('T1 opens a file without line and reports no-line-arg', async () => {
-    mockedOpenFileByPath.mockResolvedValue({ ok: true, data: undefined });
+    mockedOpenFileByPath.mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
 
     const result = await coApp.editor.openFile('/work/a.ts');
 
@@ -59,7 +59,7 @@ describe('app.editor.openFile happy path', () => {
       activeTabId: '/work/other.ts',
       mode: 'edit',
     });
-    mockedOpenFileByPath.mockResolvedValue({ ok: true, data: undefined });
+    mockedOpenFileByPath.mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
 
     const result = await coApp.editor.openFile('/work/a.ts');
 
@@ -76,7 +76,7 @@ describe('app.editor.openFile happy path', () => {
   });
 
   it('T3 delegates unopened files to create and open', async () => {
-    mockedOpenFileByPath.mockResolvedValue({ ok: true, data: undefined });
+    mockedOpenFileByPath.mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
 
     const result = await coApp.editor.openFile('/work/new.ts');
 

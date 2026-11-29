@@ -6,7 +6,7 @@
 
 import type { FsApi } from '@/lib/fs/api';
 import type { IpcResult } from '@/lib/fs/types';
-import type { IpcFail } from '../../../electron/shared/ipc-result';
+import type { IpcFail, IpcOk } from '../../../electron/shared/ipc-result';
 import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import {
@@ -77,6 +77,12 @@ export interface EditorFileDeps {
 
 export type FileOpResult = IpcResult<void>;
 
+/**
+ * openFileByPath 的结果。成功时 path = 打开 / 切换到的标签的路径:已开着同一文件 → 那个标签的路径;新开 → 磁盘上的拼写
+ *(macOS 上与传入的只差大小写 / 规范化形式时,见 fs:read-file 的 pathOnDisk)。调用方按它找标签(跳行 / 定位片段)。
+ */
+export type OpenFileResult = (IpcOk<void> & { readonly path: string }) | IpcFail;
+
 const exception = (err: unknown): IpcFail => ({
   ok: false,
   // IPC reject 带的稳定 code 原样保留(无则 EXCEPTION),调用方才能按 code 本地化。
@@ -115,7 +121,7 @@ export async function openFileByPath(
   path: string,
   deps: EditorFileDeps,
   opts?: OpenFileOptions,
-): Promise<FileOpResult> {
+): Promise<OpenFileResult> {
   const encoding = opts?.encoding;
   const r = await openTabWith(
     path,
@@ -125,7 +131,7 @@ export async function openFileByPath(
     previewOpt(opts),
     encoding !== undefined,
   );
-  return r.ok ? OPENED : r;
+  return r.ok ? { ok: true, data: undefined, path: r.path } : r;
 }
 
 /** 预览设置关闭 → 以预览方式打开按缺省(常驻)处理。 */
@@ -138,8 +144,6 @@ function previewOpt(opts: OpenFileOptions | undefined): OpenFileOptions | undefi
   if (opts.preview && !isEditorPreviewEnabled()) return group;
   return { ...group, preview: opts.preview };
 }
-
-const OPENED: FileOpResult = { ok: true, data: undefined };
 
 /**
  * 安全(插件 editor.openFile):用主进程已校验并读出的内容开标签,不再经宿主受信通道按路径另读一次(见
@@ -175,7 +179,11 @@ export function findPluginOpenedTab(
   );
 }
 
-/** data = 是否新建了标签(false:已开着只切换)。findExisting:判定「已开过」的查找(读前、读后各查一次)。 */
+/**
+ * data = 是否新建了标签(false:已开着只切换);path = 该标签的路径。findExisting:判定「已开过」的查找(读前、读后各查一次)。
+ * 读盘结果带 pathOnDisk(打开拼写与磁盘上的只差大小写 / 规范化形式,macOS)→ 读后也按它查已开标签,新标签用它作路径:
+ * 大小写不敏感的文件系统上同一文件不按两种拼写开成两个标签(VSCode uriIdentityService 同;BDD: src/__tests__/markdown-link-resolve/)。
+ */
 async function openTabWith(
   path: string,
   read: () => Promise<FsReadFileResult>,
@@ -183,7 +191,7 @@ async function openTabWith(
   pluginOpenedPath?: string,
   preview?: OpenFileOptions,
   pinEncoding = false,
-): Promise<IpcResult<boolean>> {
+): Promise<IpcOk<boolean> & { readonly path: string } | IpcFail> {
   const store = useEditorStore;
   // 没指定组 → 在触发打开的窗口里打开(活动编辑器组在别的窗口时改投该窗口的编辑器组,主窗没有就新建;见 editor-open-group)。
   // 触发窗口在第一个 await 前读出;要新建组的等读盘成功、仍是最新的用户选择时再建。
@@ -199,7 +207,7 @@ async function openTabWith(
   const existing = findExisting(store.getState().tabs);
   if (existing) {
     store.getState().switchTab(existing.id, where());
-    return { ok: true, data: false };
+    return { ok: true, data: false, path: existing.filePath };
   }
 
   warmEditorEngineFor(path);
@@ -223,23 +231,25 @@ async function openTabWith(
   // existing,读后各自 createTab → 同一磁盘文件出现两个 tab,分别保存互相覆盖(重现 X10
   // pathEquals 想防的数据丢失)。读后、建 tab 前再用 pathEquals 复检 store,已存在则只切换。
   const latest = my === null || my === getUserActivationGen();
-  const raced = findExisting(store.getState().tabs);
+  const onDisk = r.pathOnDisk ?? path;
+  const tabsNow = store.getState().tabs;
+  const raced = findExisting(tabsNow) ?? (onDisk === path ? null : findEditorFileTabByPath(tabsNow, onDisk));
   if (raced) {
     if (latest) store.getState().switchTab(raced.id, where());
-    return { ok: true, data: false };
+    return { ok: true, data: false, path: raced.filePath };
   }
 
   // 以预览方式打开却已被更晚的用户选择超越(读盘慢时连点 A、B)→ 放弃:VSCode 连点两个文件只剩后一个预览 tab,
   // 前一个不该以常驻插进后台(后台加入不替换正在显示的预览 tab,会落成常驻)。常驻打开照旧后台加入。
-  if (!latest && preview?.preview === true) return { ok: true, data: false };
-  const decoded = createTab(path, r.data, r.realPath, r.encoding);
+  if (!latest && preview?.preview === true) return { ok: true, data: false, path: onDisk };
+  const decoded = createTab(onDisk, r.data, r.realPath, r.encoding);
   const created = pinEncoding ? withEncoding(decoded, readEncodingOf(r), true) : decoded;
   const tab = pluginOpenedPath === undefined ? created : { ...created, pluginOpenedPath };
   store
     .getState()
     .openTab(tab, latest ? where() : { ...preview, activate: false, requestFocus: false });
   // openTab 可能拒开(tab 数 / 路径长度上限)→ 按 store 里是否真有这个标签对象判定
-  return { ok: true, data: store.getState().tabs.includes(tab) };
+  return { ok: true, data: store.getState().tabs.includes(tab), path: onDisk };
 }
 
 /**

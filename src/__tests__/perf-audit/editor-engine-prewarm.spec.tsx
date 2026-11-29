@@ -62,7 +62,7 @@ describe('openFileByPath — readFile 之前预热编辑引擎', () => {
       readFile.mock.invocationCallOrder[0]!,
     );
     resolve('const a = 1');
-    await expect(done).resolves.toEqual({ ok: true, data: undefined });
+    await expect(done).resolves.toEqual({ ok: true, data: undefined, path: '/w/a.ts' });
   });
 
   it('Markdown + edit/preview 模式:预热 Milkdown;source 模式:预热 CodeEditor', async () => {
@@ -106,7 +106,7 @@ describe('openFileByPath — readFile 之前预热编辑引擎', () => {
     const { deps, resolve } = pendingRead();
     const done = openFileByPath('/w/a.ts', deps);
     resolve('x');
-    await expect(done).resolves.toEqual({ ok: true, data: undefined });
+    await expect(done).resolves.toEqual({ ok: true, data: undefined, path: '/w/a.ts' });
     expect(useEditorStore.getState().activeTabId).toBe('/w/a.ts');
   });
 });

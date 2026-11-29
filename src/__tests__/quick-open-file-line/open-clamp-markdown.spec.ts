@@ -16,7 +16,7 @@ const CONTENT = '# title\r\n\r\nshort\nlast line';
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(openFileByPath).mockResolvedValue({ ok: true, data: undefined });
+  vi.mocked(openFileByPath).mockImplementation(async (p) => ({ ok: true, data: undefined, path: p }));
   vi.mocked(revealInMarkdown).mockResolvedValue('applied');
   useEditorStore.setState({
     tabs: [{ id: MD, filePath: MD, content: CONTENT, originalContent: CONTENT, dirty: false }],

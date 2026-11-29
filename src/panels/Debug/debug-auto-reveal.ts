@@ -64,7 +64,7 @@ const VIEW_POLL_MS = 25;
 async function revealInBackgroundGroup(file: string, line: number, groupId: string): Promise<void> {
   const opened = await openFileByPath(file, editorFileDeps, { preview: true, groupId, requestFocus: false });
   if (!opened.ok) return;
-  const tab = findEditorFileTabByPath(useEditorStore.getState().tabs, file);
+  const tab = findEditorFileTabByPath(useEditorStore.getState().tabs, opened.path);
   if (!tab) return;
   const deadline = Date.now() + VIEW_WAIT_MS;
   let view = liveEditorViewOf(tab.id, groupId);
