@@ -12,7 +12,7 @@ import { CellSelection } from '@milkdown/kit/prose/tables';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { configureMarkdownStyle, withSingleLineCells } from '../../panels/Editor/milkdown-markdown-style';
 import { configureMarkdownMath } from '../../panels/Editor/milkdown-math';
-import { columnMap, configureSourceBlocks } from '../../panels/Editor/milkdown-source-blocks';
+import { columnMap, configureSourceBlocks, withTrimmedCells } from '../../panels/Editor/milkdown-source-blocks';
 import { markdownWritingKeys } from '../../panels/Editor/milkdown-writing-keys';
 import {
   cellAlignmentFromDom,
@@ -308,6 +308,102 @@ describe('格内公式 / 行内 HTML:`|` 转义、换行写成空格,整张表�
       const out = JSON.stringify(withSingleLineCells(tree as never));
       expect(out).toContain('"value":"a b"');
       expect(out).not.toContain('$a\\n b$');
+    }
+  });
+});
+
+// 第七十四轮审计 A1 / A2 / A3
+describe('格内输入 `|` 接空格、扩列粘贴、同行未改的格(第七十四轮 A1 / A2 / A3)', () => {
+  it('格内打 `a|b ` / ` | ` / ` x | y`(首尾带空格)→ 写成 `\\|`、格首尾空白不写;另一格的改动同样保存;不报告写不出', async () => {
+    for (const [typed, cell] of [
+      ['a|b ', 'applea\\|b'],
+      [' | ', 'apple \\|'],
+      [' x | y', 'apple x \\| y'],
+      ['|', 'apple\\|'],
+    ] as const) {
+      const root = document.createElement('div');
+      document.body.appendChild(root);
+      const crepe = new Crepe({ root, defaultValue: DOC, features: { [Crepe.Feature.ImageBlock]: false } });
+      configureMarkdownStyle(crepe, DOC);
+      const blocks = configureSourceBlocks(crepe, DOC);
+      configureMarkdownMath(crepe);
+      crepe.editor.use(markdownWritingKeys).use(tableCellAlignmentSchema).use(tableHeaderAlignmentSchema);
+      editors.push(crepe);
+      await crepe.create();
+      const view = crepe.editor.ctx.get<EditorView, 'editorView'>('editorView');
+      caretAfter(view, 'apple');
+      type(view, typed);
+      caretAfter(view, 'banana');
+      type(view, 'Z');
+      const saved = crepe.getMarkdown();
+      expect(saved, typed).toBe(`# T\n\n| Name | Value |\n| --- | --- |\n| ${cell} | 100 |\n| bananaZ | 200 |\n\ntail\n`);
+      expect(blocks.lossy(), typed).toBe(false);
+      // 重开:各格同编辑器里去掉首尾空白(GFM 忽略格首尾空白)
+      expect(await reopenRows(saved), typed).toEqual(rows(view.state.doc).map((r) => r.map((c) => c.trim())));
+    }
+  });
+
+  it('格内紧跟自动链接打 `|`(链接随文字延伸到含 `|`)→ 写成 `[文字](地址)`、竖线转义;不拆表、不报告写不出', async () => {
+    const md = '| h | i |\n| - | - |\n| <https://ex.com/p> x | d |\n';
+    const { crepe, view } = await open(md);
+    caretAfter(view, 'https://ex.com/p');
+    type(view, '|');
+    caretAfter(view, 'd');
+    type(view, 'Z');
+    const saved = crepe.getMarkdown();
+    expect(saved).toBe('| h | i |\n| - | - |\n| [https://ex.com/p\\|](https://ex.com/p\\|) x | dZ |\n');
+    expect(await reopenRows(saved)).toEqual(rows(view.state.doc));
+  });
+
+  it('withTrimmedCells:只去表格各格首尾的空格 / 制表符(含去空的文字节点),其余不动;非表格原样', async () => {
+    const { view } = await open('| a | b |\n| - | - |\n| c | d |\n\npara\n');
+    caretAfter(view, 'c');
+    type(view, ' \t');
+    view.dispatch(view.state.tr.insertText('  ', posAfter(view, 'd') - 1));
+    const table = view.state.doc.firstChild!;
+    expect(rows(view.state.doc)[1]).toEqual(['c \t', '  d']);
+    const trimmed = withTrimmedCells(table);
+    expect(rows(view.state.doc.type.create(null, [trimmed]))).toEqual([['a', 'b'], ['c', 'd']]);
+    const para = view.state.doc.lastChild!;
+    expect(withTrimmedCells(para)).toBe(para);
+    const clean = (await open('| a | b |\n| - | - |\n| c | d |\n')).view.state.doc.firstChild!;
+    expect(withTrimmedCells(clean)).toBe(clean);
+  });
+
+  it('数据行粘贴表格扩出新列:新列各格(含补出的表头格)无对齐,分隔行写 `---` 而不是 `:-`;原列对齐不变', async () => {
+    const md = '# T\n\n| Name | Value | Note |\n| :--- | ---: | :---: |\n| apple | 100 | n1 |\n| banana | 200 | n2 |\n\ntail\n';
+    const { crepe, view } = await open(md);
+    caretAfter(view, 'n2');
+    paste(view, {
+      'text/html': '<table><tr><td>e1</td><td>e2</td></tr><tr><td>e3</td><td>e4</td></tr></table>',
+      'text/plain': 'e1\te2\ne3\te4',
+    });
+    expect(rows(view.state.doc)).toEqual([
+      ['Name', 'Value', 'Note', ''],
+      ['apple', '100', 'n1', ''],
+      ['banana', '200', 'e1', 'e2'],
+      ['', '', 'e3', 'e4'],
+    ]);
+    const aligns: unknown[] = [];
+    view.state.doc.child(1).forEach((row) => aligns.push(row.child(3).attrs.alignment));
+    expect(aligns).toEqual([null, null, null, null]);
+    expect(crepe.getMarkdown().split('\n')[3]).toBe('| :--- | ---: | :---: | --- |');
+  });
+
+  it('改一行里的一格:同行未改的格沿用原文写法(格内 `$ … $` 不被加转义);改的格照常写出', async () => {
+    for (const md of [
+      '| A | B |\n| --- | --- |\n| $ \\lvert x \\rvert $ and $b$ | x |\n',
+      '| A | B |\n|:--|--:|\n| $ a $ and $\\|b\\|$ | x |\n',
+      'A | B\n--- | ---\n\\* $5 and *e* | x\n',
+      '| A | B | C |\n| --- | --- | --- |\n| $ y $ | x | `$z` $ |\n',
+    ]) {
+      const { crepe, view } = await open(md);
+      let pos = -1;
+      view.state.doc.descendants((n, p) => {
+        if (n.isText && n.text === 'x') pos = p + 1;
+      });
+      view.dispatch(view.state.tr.insertText('Z', pos));
+      expect(crepe.getMarkdown(), md).toBe(md.replace(/ x( \||\n)/, ' xZ$1'));
     }
   });
 });

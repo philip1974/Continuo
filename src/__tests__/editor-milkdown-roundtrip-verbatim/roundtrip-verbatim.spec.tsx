@@ -12,7 +12,13 @@ import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { configureMarkdownStyle } from '../../panels/Editor/milkdown-markdown-style';
 import { configureMarkdownMath } from '../../panels/Editor/milkdown-math';
-import { configureSourceBlocks, sameBlock, splitTableRow } from '../../panels/Editor/milkdown-source-blocks';
+import {
+  configureSourceBlocks,
+  sameBlock,
+  splitTableRow,
+  withTrimmedCells,
+  type MarkdownSourceBlocks,
+} from '../../panels/Editor/milkdown-source-blocks';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { markdownWritingKeys } from '../../panels/Editor/milkdown-writing-keys';
 
@@ -36,17 +42,17 @@ vi.mock('../../plugins/settings/values-store', () => ({
 const editors: Crepe[] = [];
 
 /** 与 MilkdownEditor 相同的序列化配置(风格 + 原样写回 + 公式 + 写作按键:编辑自动链接时地址跟随文字)。 */
-async function open(markdown: string): Promise<{ crepe: Crepe; view: EditorView }> {
+async function open(markdown: string): Promise<{ crepe: Crepe; view: EditorView; blocks: MarkdownSourceBlocks }> {
   const root = document.createElement('div');
   document.body.appendChild(root);
   const crepe = new Crepe({ root, defaultValue: markdown, features: { [Crepe.Feature.ImageBlock]: false } });
   configureMarkdownStyle(crepe, markdown);
-  configureSourceBlocks(crepe, markdown);
+  const blocks = configureSourceBlocks(crepe, markdown);
   configureMarkdownMath(crepe);
   crepe.editor.use(markdownWritingKeys);
   editors.push(crepe);
   await crepe.create();
-  return { crepe, view: crepe.editor.ctx.get<EditorView, 'editorView'>('editorView') };
+  return { crepe, view: crepe.editor.ctx.get<EditorView, 'editorView'>('editorView'), blocks };
 }
 
 afterEach(async () => {
@@ -523,6 +529,8 @@ const BLOCKS: ReadonlyArray<(r: () => number) => string> = [
   () => '| Name | Value |\n| ---- | ----- |\n| a    | 1     |',
   // 格内转义的竖线:公式 / 行内 HTML 里的 `\|`(第七十三轮审计 A1)
   (r) => `| h1 | h2 |\n| --- | --- |\n| $\\|x\\|$ ${sentence(r)} | <b title="u\\|v">w</b> c |`,
+  // 格内转义的竖线挨着格首尾、两侧多余空格(第七十四轮审计 A1)
+  (r) => `| h1 | h2 |\n| --- | --- |\n|  \\| ${sentence(r)} \\|  | c |`,
   (r) => `> ${sentence(r)}\n> ${sentence(r)}`,
   () => '```js\nconst a = 1;\n```',
   () => '~~~\nplain\n~~~',
@@ -793,6 +801,78 @@ describe('模糊测试', () => {
       const b = strip(view.state.doc);
       expect(a.length, `${label}\n${out}`).toBe(b.length);
       a.forEach((node, i) => expect(sameBlock(node, b[i]!), `${label}\n块 ${i} 不同:\n${out}`).toBe(true));
+      await closeLast();
+    }
+  }, 600_000);
+
+  it('随机文档 × 表格格内输入含 `|` 且首尾带空格的文字(± 另一格打字):表格改动都写出,表格之外逐字节不变,解析回来与编辑后的文档相同(格首尾空白不计)', async () => {
+    // 第七十四轮审计 A1:格内打 `a|b ` 这类以空白结尾的文字,Milkdown 原样写出 `|` → 整张表写不出(写回原文、改动丢失)
+    const rounds = Number(process.env.FUZZ_N ?? 40);
+    const seed = Number(process.env.FUZZ_SEED ?? 74) + 3;
+    const TYPED = ['a|b ', ' | ', ' x | y', '| ', ' |', '|', ' a\\|b ', ' $|$ ', '\t|\t', ' `|` '];
+    const TABLES = BLOCKS.filter((f) => f(() => 0).includes('|'));
+    for (let round = FUZZ_FROM; round < FUZZ_FROM + rounds; round += 1) {
+      const r = roundRng(seed, round);
+      const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
+      const blocks: string[] = [];
+      for (let i = Math.floor(r() * 3); i > 0; i -= 1) blocks.push(pick(BLOCKS)(r));
+      const at = blocks.length;
+      blocks.push(pick(TABLES)(r));
+      for (let i = Math.floor(r() * 3); i > 0; i -= 1) blocks.push(pick(BLOCKS)(r));
+      const eol = r() < 0.3 ? '\r\n' : '\n';
+      const source = `${blocks.join('\n\n')}\n`.replace(/\n/g, eol);
+      const { crepe, view, blocks: sb } = await open(source);
+      const label = `round ${round}: ${JSON.stringify(source)}`;
+      expect(crepe.getMarkdown(), label).toBe(source);
+      // 目标表格:按它在原文里的起点找顶层 mdast 块(相邻的两个列表会并成一个,块数与 blocks 不一一对应)
+      const remark = crepe.editor.ctx.get<{ parse(s: string): unknown; runSync(t: unknown, f?: string): unknown }, 'remark'>('remark');
+      const tree = remark.runSync(remark.parse(source), source) as { children: MdPos[] };
+      const tops = tree.children.filter((c) => c.type !== 'definition');
+      const startOffset = blocks.slice(0, at).map((b) => `${b}\n\n`).join('').replace(/\n/g, eol).length;
+      const k = tops.findIndex((c) => c.type === 'table' && c.position!.start.offset === startOffset);
+      const doc = view.state.doc;
+      let tablePos = -1;
+      let seen = -1;
+      doc.forEach((child, offset) => {
+        if (child.type.name === 'paragraph' && child.childCount === 0) return;
+        seen += 1;
+        if (seen === k) tablePos = offset;
+      });
+      expect(tablePos, label).toBeGreaterThanOrEqual(0);
+      const cells: Array<{ from: number; to: number }> = [];
+      doc.nodeAt(tablePos)!.descendants((node, p) => {
+        if (node.type.name === 'paragraph') cells.push({ from: tablePos + 1 + p + 1, to: tablePos + 1 + p + 1 + node.content.size });
+        return node.type.name !== 'paragraph';
+      });
+      const cell = pick(cells);
+      const typed = pick(TYPED);
+      // 候选处:格首 / 格尾 / 行内节点之间 / 无标记文字中间(不劈开带标记的文字:劈开链接、在标记里留首尾空白是另外的写法问题,
+      // Milkdown 序列化本就把标记里的首尾空白挪出标记,见 randomEdit)
+      const spots = [cell.from, cell.to];
+      doc.nodesBetween(cell.from, cell.to, (node, p) => {
+        if (!node.isInline) return true;
+        spots.push(p);
+        if (node.isText && node.marks.length === 0) for (let i = 1; i < node.nodeSize; i += 1) spots.push(p + i);
+        return false;
+      });
+      const pos = pick(spots);
+      view.dispatch(view.state.tr.replaceWith(pos, pos, view.state.schema.text(typed)));
+      const other = cells.filter((c) => c !== cell);
+      if (other.length > 0 && r() < 0.5) {
+        const o = pick(other);
+        const shift = o.from > cell.from ? typed.length : 0;
+        view.dispatch(view.state.tr.insertText('Z', o.to + shift));
+      }
+      const out = crepe.getMarkdown();
+      const detail = `${label}\n输入 ${JSON.stringify(typed)} @${pos}:\n${out}`;
+      expect(sb.lossy(), `${detail}\n报告写不出`).toBe(false);
+      const target = tops[k]!;
+      expect(out.startsWith(source.slice(0, target.position!.start.offset!)), `${detail}\n前缀变了`).toBe(true);
+      expect(out.endsWith(source.slice(target.position!.end.offset!)), `${detail}\n后缀变了`).toBe(true);
+      const parsed = topBlocks(crepe.editor.ctx.get<(md: string) => PmNode, 'parser'>('parser')(out));
+      const now = topBlocks(view.state.doc);
+      expect(parsed.length, detail).toBe(now.length);
+      parsed.forEach((node, i) => expect(sameBlock(node, withTrimmedCells(now[i]!)), `${detail}\n块 ${i} 不同`).toBe(true));
       await closeLast();
     }
   }, 600_000);

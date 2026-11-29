@@ -30,7 +30,7 @@ import {
   serializerCtx,
 } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
-import type { Node as PmNode } from '@milkdown/kit/prose/model';
+import { Fragment, type Node as PmNode } from '@milkdown/kit/prose/model';
 import { $remark } from '@milkdown/kit/utils';
 import { convertLineEndings, detectLineEnding } from './editor-encoding';
 import { inferMarkdownStyleParts, type MarkdownStyle } from './milkdown-markdown-style';
@@ -421,9 +421,22 @@ function serializeTable(
   if (lines.length !== rows.length + 1 || level.blocks.length < 1) return null;
   const parsed = lines.map(splitTableRow);
   const aligns = parsed[1]!.map(alignOf);
-  const cells = [parsed[0]!, ...parsed.slice(2)];
   const slice = (b: SourceBlock): string => source.slice(b.from, b.to);
   const origRows = level.blocks.map(slice);
+  const orig = matchLevel(level, rows);
+  // 改动的行逐格:与原文同一位置(行数未变时同一行、按 map 对应的列)那格相同的格沿用原文写法(remark 重写会改掉别的格里
+  // `$`、转义等写法;第七十四轮审计 A3),其余按 remark
+  const sameRows = rows.length === level.blocks.length;
+  const cells = [parsed[0]!, ...parsed.slice(2)].map((row, j) => {
+    if (orig[j]! >= 0 || !sameRows) return row;
+    const before = level.blocks[j]!.node;
+    const origCells = splitTableRow(origRows[j]!);
+    if (origCells.length !== before.childCount || row.length !== rows[j]!.childCount) return row;
+    return row.map((text, c) => {
+      const m = map[c] ?? -1;
+      return m >= 0 && m < before.childCount && sameBlock(rows[j]!.child(c), before.child(m)) ? origCells[m]! : text;
+    });
+  });
   const delimLine = level.gaps[1]!.split(/\r?\n/).find((l) => l.trim() !== '')?.trim();
   if (!delimLine) return null;
   const origDelim = splitTableRow(delimLine);
@@ -434,7 +447,6 @@ function serializeTable(
   const aligned =
     padded(delimLine) === style.padding && [...origRows, delimLine].every((l) => trimmedWidth(l) === trimmedWidth(header));
   const sameShape = origDelim.length === aligns.length && origDelim.every((c, i) => alignOf(c) === aligns[i]);
-  const orig = matchLevel(level, rows);
   let widths: number[] = [];
   let widthsSame = true;
   if (aligned) {
@@ -682,6 +694,48 @@ const RUN_FALLBACKS: ReadonlyArray<Readonly<Record<string, unknown>>> = [
   { ...SAFE_STYLE, continuoInlineCodeEol: 'keep' },
 ];
 
+/** 段落首尾的空格 / 制表符去掉(去空的文字节点一并去掉);没有可去的 → 原节点。 */
+function trimEdges(para: PmNode): PmNode {
+  const kids: PmNode[] = [];
+  para.forEach((child) => kids.push(child));
+  const trim = (i: number, re: RegExp): boolean => {
+    const child = kids[i]!;
+    if (!child.isText) return false;
+    const text = child.text!.replace(re, '');
+    if (text === child.text) return false;
+    if (text === '') kids.splice(i, 1);
+    else kids[i] = child.type.schema.text(text, child.marks);
+    return true;
+  };
+  let changed = false;
+  while (kids.length > 0 && trim(0, /^[ \t]+/)) changed = true;
+  while (kids.length > 0 && trim(kids.length - 1, /[ \t]+$/)) changed = true;
+  return changed ? para.copy(Fragment.fromArray(kids)) : para;
+}
+
+/**
+ * 表格各格首尾的空格 / 制表符去掉:GFM 解析时忽略格首尾空白(Typora、GitHub 同),格内打的首尾空格(如 `a|b `)写不进 Markdown,
+ * 比较写法时不算差别 —— 否则任何写法解析回来都「不同」,整张表的改动被当作写不出(第七十四轮审计 A1)。不是表格 / 没有可去的 → 原节点。
+ */
+export function withTrimmedCells(node: PmNode): PmNode {
+  if (node.type.name !== 'table') return node;
+  let changed = false;
+  const rows: PmNode[] = [];
+  node.forEach((row) => {
+    const cells: PmNode[] = [];
+    row.forEach((cell) => {
+      const paras: PmNode[] = [];
+      cell.forEach((p) => paras.push(p.isTextblock ? trimEdges(p) : p));
+      const same = paras.every((p, i) => p === cell.child(i));
+      cells.push(same ? cell : cell.copy(Fragment.fromArray(paras)));
+    });
+    const same = cells.every((c, i) => c === row.child(i));
+    if (!same) changed = true;
+    rows.push(same ? row : row.copy(Fragment.fromArray(cells)));
+  });
+  return changed ? node.copy(Fragment.fromArray(rows)) : node;
+}
+
 /** 块结构相同:类型相同;表格还要行数、各行格数相同。 */
 function sameShape(a: PmNode, b: PmNode): boolean {
   if (a.type !== b.type) return false;
@@ -744,10 +798,10 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: () 
       return null;
     }
   };
-  // 拼出的块按同一解析器解析回来须与当前块(们)写法相同
+  // 拼出的块按同一解析器解析回来须与当前块(们)写法相同(表格各格首尾空白不算,见 withTrimmedCells)
   const roundTripsAll = (markdown: string, nodes: readonly PmNode[]): boolean => {
     const kids = parseKids(markdown);
-    return !!kids && kids.length === nodes.length && kids.every((kid, i) => sameBlock(kid, nodes[i]!));
+    return !!kids && kids.length === nodes.length && kids.every((kid, i) => sameBlock(kid, withTrimmedCells(nodes[i]!)));
   };
   // 退一步:块结构相同(块数、类型、表格行列数),只是块内写法有出入
   const sameShapeAll = (markdown: string, nodes: readonly PmNode[]): boolean => {

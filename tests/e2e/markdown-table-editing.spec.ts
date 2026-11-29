@@ -9,7 +9,16 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
+import {
+  EDITOR_MODE_EDIT,
+  EDITOR_MODE_PREVIEW,
+  EDITOR_UNSAVED_CHANGES_SELECTOR,
+  editorModeButton,
+  openWorkspaceFile,
+} from './helpers/editor';
+import { en } from '../../electron/shared/i18n-locales/en';
+import { ko } from '../../electron/shared/i18n-locales/ko';
+import { zh } from '../../electron/shared/i18n-locales/zh';
 
 const PM = 'main .milkdown .ProseMirror';
 
@@ -177,6 +186,28 @@ test('格内粘贴 `$|x|$` 后在另一格打字:保存后两处都在、表格�
   await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
   await expect.poll(async () => (await tableRows(window)).map((r) => r.length)).toEqual([2, 2, 2]);
   await expect.poll(async () => (await tableRows(window))[2]).toEqual(['bananaXYZ', '200']);
+});
+
+// 第七十四轮审计 A1:格内打 `a|b `(`|` 接空格)此前整张表写不出 —— 保存后磁盘仍是原文、另一格的改动也丢,反复提示「无法保存」
+test('格内打 `a|b ` 后另一格打字:保存成 `a\\|b`(格尾空格不写),两处都在、不再脏;没有「无法保存」提示', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'pipe.md', TABLE_DOC);
+  await caretAtEnd(window, window.locator(`${PM} td`, { hasText: /^apple$/ }));
+  await window.keyboard.type('a|b ');
+  await caretAtEnd(window, window.locator(`${PM} td`, { hasText: /^banana$/ }));
+  await window.keyboard.type('XYZ');
+  await save(window);
+  await expect
+    .poll(() => readFile(file, 'utf8'))
+    .toBe(['# T', '', '| Name | Value |', '| --- | --- |', '| applea\\|b | 100 |', '| bananaXYZ | 200 |', '', 'tail', ''].join('\n'));
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  const unsaved = [en, zh, ko].map((cat) => (cat as Record<string, string>)['panels.editor.md.table.unsavedEdits']!);
+  for (const text of unsaved) await expect(window.getByText(text, { exact: true })).toHaveCount(0);
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  await expect.poll(() => tableRows(window)).toEqual([
+    ['Name', 'Value'],
+    ['applea|b', '100'],
+    ['bananaXYZ', '200'],
+  ]);
 });
 
 // 第七十三轮审计 A2 / A3:格内粘贴表格此前把原表拆成多张;删末行后光标跳出表格

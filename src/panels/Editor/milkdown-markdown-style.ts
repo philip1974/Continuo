@@ -324,14 +324,17 @@ const CM_URI = /^[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>\p{Cc}]*$/u;
  * 开头)→ 重新打开成了带尖括号的文字。这类链接改写成 `[文字](地址)`:链接文字前垫一个空文字节点,remark 就不按自动链接写
  *(mdast-util-to-markdown formatLinkAsAutolink 要求恰好一个文字子节点),输出不变多余字符。就地改树。
  */
-function guardAngleLinks(node: MdLink): void {
-  for (const child of node.children ?? []) guardAngleLinks(child as MdLink);
+function guardAngleLinks(node: MdLink, inCell = false): void {
+  const cell = inCell || node.type === 'tableCell';
+  for (const child of node.children ?? []) guardAngleLinks(child as MdLink, cell);
   if (node.type !== 'link' || node.title || node.children?.length !== 1 || node.children[0]!.type !== 'text') return;
   const text = (node.children[0] as MdLink).value ?? '';
   const url = node.url ?? '';
   if (url !== text && url !== `mailto:${text}`) return;
   const valid = url === `mailto:${text}` ? CM_EMAIL.test(text) : CM_URI.test(url);
-  if (!valid) node.children = [{ type: 'text', value: '' } as MdLink, ...node.children];
+  // 表格单元格里地址含 `|`(如格内紧跟自动链接打 `|`,链接随文字延伸):`<…|…>` 里的竖线没法转义,原样写出把表格行拆开 →
+  // 同样写成 `[文字](地址)`(文字与地址里的 `|` 照常写成 `\|`;第七十四轮审计 A1)
+  if (!valid || (cell && url.includes('|'))) node.children = [{ type: 'text', value: '' } as MdLink, ...node.children];
 }
 
 // 行内代码里的换行:remark 把「换行 + 可能被当成块开头的字符」换成空格(渲染相同,但解析回来内容变了)。
@@ -451,10 +454,13 @@ export function configureMarkdownStyle(crepe: Crepe, source: string): void {
       const handlers: Record<string, unknown> = { ...prev.handlers, break: hardBreak, html: htmlMarkdown };
       if (text) {
         handlers.text = (...args: Parameters<TextHandler>) => {
-          const out = dropNeedlessEscapes(text(...args), args[3]?.after ?? '');
+          let out = dropNeedlessEscapes(text(...args), args[3]?.after ?? '');
+          const state = args[2] as { options?: Record<string, unknown>; stack?: readonly string[] } | undefined;
+          // 表格单元格里未转义的 `|` 写成 `\|`:Milkdown 的 text 处理器对「以空白结尾、不含 `*_\`」的文字原样返回、不走转义
+          //(如格内打 `a|b `),竖线原样写出会把表格行拆开(第七十四轮审计 A1)
+          if (state?.stack?.includes('tableCell') === true) out = escapeUnescaped(out, '|');
           // 保守写法(试解析校验的候选,见 milkdown-source-blocks):文字里的反引号一律转义(remark 不转义,可能与后面的行内代码配对)
-          const options = (args[2] as { options?: Record<string, unknown> } | undefined)?.options;
-          return options?.continuoSafeEscapes === true ? escapeUnescaped(out, '`') : out;
+          return state?.options?.continuoSafeEscapes === true ? escapeUnescaped(out, '`') : out;
         };
       }
       return { ...prev, handlers: handlers as typeof prev.handlers };

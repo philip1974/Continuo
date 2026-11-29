@@ -1960,6 +1960,24 @@ describe('MarketplaceTab — 断网提示不重复', () => {
     }
   });
 
+  // 第七十四轮审计 A4:HTTP 500 时错误行已写「请稍后重试」,下方提示又说一遍(且服务器连得上,「GitHub 不可达」不对)
+  it.each(['en', 'zh', 'ko'] as const)('%s:HTTP 错误 → 只有错误行,不显示任何提示(「稍后重试」只说一次)', async (locale) => {
+    setI18nLocale(locale);
+    try {
+      fetchIndexMock.mockRejectedValue(Object.assign(new Error('MARKETPLACE_NETWORK'), { status: 500 }));
+      installApi(vi.fn());
+      const { container } = render(<MarketplaceTab />);
+      await waitFor(() => expect(container.textContent).toContain(t('marketplace.error_http', { status: 500 })));
+      expect(container.textContent).not.toContain(t('marketplace.index_fetch_hint_network'));
+      expect(container.textContent).not.toContain(t('marketplace.index_fetch_hint'));
+      expect(container.querySelector('[role="alert"]')!.textContent).toBe(
+        t('marketplace.index_fetch_failed', { message: t('marketplace.error_http', { status: 500 }) }),
+      );
+    } finally {
+      setI18nLocale('zh');
+    }
+  });
+
   it('其它失败(索引无效)仍显示通用提示', async () => {
     fetchIndexMock.mockRejectedValue(new Error('MARKETPLACE_INDEX_INVALID'));
     installApi(vi.fn());

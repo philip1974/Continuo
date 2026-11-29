@@ -23,7 +23,8 @@ mgr.uninstall + installFromGit + refreshUpdates;ratings 显示评分。**
 - fetch 失败 → 「拉取索引失败:${msg}」;网络类失败(`MARKETPLACE_NETWORK`)msg 为三语「无法连接插件市场,请检查网络后重试」,
   不显示「Failed to fetch」;HTTP 非 2xx 时附「HTTP <状态码>」
 - 错误行下的提示:网络类失败已在错误行写「检查网络后重试」→ 提示换成不重复的补充「索引托管在 GitHub 上;若 GitHub
-  暂不可达,请稍后再试」(`marketplace.index_fetch_hint_network`);其它失败仍显示通用 `marketplace.index_fetch_hint`
+  暂不可达,请稍后再试」(`marketplace.index_fetch_hint_network`);服务器回了 HTTP 错误(错误行「插件市场返回错误(HTTP 500),
+  请稍后重试」已说了,服务器也连得上)→ 不显示提示(第七十四轮审计 A4);其它失败仍显示通用 `marketplace.index_fetch_hint`
 - 评分 / 评价计数按单复数(en:(1 review) / (2 reviews)、1 like / 3 likes;见 i18n-count-plural)
 - 拉到空数组 → 「暂无插件」+ 索引仓库链接
 

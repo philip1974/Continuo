@@ -72,7 +72,7 @@ export function marketplaceReviewSortButtonClassName(active: boolean): string {
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'ok'; entries: readonly MarketplaceEntry[] }
-  | { kind: 'error'; message: string; readonly network: boolean };
+  | { kind: 'error'; message: string; readonly hint: 'network' | 'generic' | null };
 
 interface InstallState {
   /** 正在装的 entry id. */
@@ -132,6 +132,16 @@ function localizeMarketplaceError(err: unknown): string {
   const status = (err as { status?: unknown } | null)?.status;
   if (raw === MARKETPLACE_NETWORK && typeof status === 'number') return translate('marketplace.error_http', { status });
   return localizeErrorByCode(raw, raw);
+}
+
+/**
+ * 索引加载失败时错误行下的提示:连不上(MARKETPLACE_NETWORK)→ 不重复「检查网络」的补充(索引托管在 GitHub);服务器回了 HTTP 错误
+ * → 不显示(错误行「插件市场返回错误(HTTP 500),请稍后重试」已说了,服务器连得上,「GitHub 不可达」也不对;第七十四轮审计 A4);
+ * 其它 → 通用提示。
+ */
+function indexFetchHint(err: unknown): 'network' | 'generic' | null {
+  if (errorMessage(err) !== MARKETPLACE_NETWORK) return 'generic';
+  return typeof (err as { status?: unknown } | null)?.status === 'number' ? null : 'network';
 }
 
 /**
@@ -250,11 +260,7 @@ export function MarketplaceTab() {
           // i18n(I5):fetcher 对可本地化的失败抛稳定 code(MARKETPLACE_INDEX_INVALID),
           // 这里按 errors.<CODE> catalog 翻译;网络/HTTP 等动态错误无 catalog → 回退原文。
           // 网络类失败(MARKETPLACE_NETWORK,断网 / 超时 / HTTP 非 2xx)本地化为「无法连接插件市场」,HTTP 状态码附在详情。
-          setState({
-            kind: 'error',
-            message: localizeMarketplaceError(err),
-            network: errorMessage(err) === MARKETPLACE_NETWORK,
-          });
+          setState({ kind: 'error', message: localizeMarketplaceError(err), hint: indexFetchHint(err) });
         }
       }
     })();
@@ -394,10 +400,12 @@ export function MarketplaceTab() {
       <div ref={errorBlockRef} className="rounded border border-line bg-panel-soft/40 p-4 text-xs">
         <div role="alert" className="text-error">
           {t('marketplace.index_fetch_failed', { message: state.message })}
-          {/* 网络失败的错误行已写「检查网络后重试」→ 提示换成不重复的补充(索引托管在 GitHub)。 */}
-          <div className="mt-1 text-fg-dim">
-            {t(state.network ? 'marketplace.index_fetch_hint_network' : 'marketplace.index_fetch_hint')}
-          </div>
+          {/* 网络失败的错误行已写「检查网络后重试」→ 提示换成不重复的补充(索引托管在 GitHub);HTTP 错误不显示(见 indexFetchHint)。 */}
+          {state.hint !== null && (
+            <div className="mt-1 text-fg-dim">
+              {t(state.hint === 'network' ? 'marketplace.index_fetch_hint_network' : 'marketplace.index_fetch_hint')}
+            </div>
+          )}
         </div>
         <Button
           size="sm"

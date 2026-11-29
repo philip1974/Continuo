@@ -163,6 +163,28 @@ function tableGrid(content: Fragment, schema: Schema): Grid | null {
 }
 
 /**
+ * 扩出来的列(第 `width` 列起)各格不带对齐:prosemirror-tables 的 growTable 补的空格(如粘到数据行时新列的表头格)用 schema 默认的
+ * `alignment: 'left'`,Milkdown 又把数据行各格同步成表头的对齐 → 新列写成 `:-`(第七十四轮审计 A2)。表头格置空后同步也随之为空。
+ */
+function clearNewColumnAlignment(tr: Transaction, tableStart: number, width: number): void {
+  const table = tr.doc.nodeAt(tableStart - 1);
+  if (!table || table.type.spec.tableRole !== 'table') return;
+  const map = TableMap.get(table);
+  const seen = new Set<number>();
+  for (let row = 0; row < map.height; row += 1) {
+    for (let col = width; col < map.width; col += 1) {
+      const pos = map.map[row * map.width + col]!;
+      if (seen.has(pos)) continue;
+      seen.add(pos);
+      const cell = table.nodeAt(pos);
+      // 跨进原有列的合并格不动(GFM 表格没有合并格,防御)
+      if (!cell || cell.attrs.alignment == null || map.findCell(pos).left < width) continue;
+      tr.setNodeMarkup(tableStart + pos, undefined, { ...cell.attrs, alignment: null });
+    }
+  }
+}
+
+/**
  * 格子从所在格起按格粘贴(prosemirror-tables 的 handlePaste / insertCells:覆盖,超出原表的行列扩出来)。落在表头行的格用表头格类型
  *(表头行只能放表头格);每格沿用所在列的对齐(新列无对齐)。粘完光标在最后一格末尾。
  */
@@ -186,6 +208,7 @@ function pasteGrid(view: EditorView, grid: Grid, event: ClipboardEvent): boolean
   const slice = new Slice(Fragment.from(types.table!.create(null, rows)), 0, 0);
   // insertCells 粘完选中粘贴的格子(CellSelection):接着打字会清掉其余格子 → 光标收到最后一格末尾(同普通粘贴光标在插入内容之后)
   const dispatch = (tr: Transaction): void => {
+    clearNewColumnAlignment(tr, rect.tableStart, map.width);
     const sel = tr.selection;
     if (sel instanceof CellSelection) {
       const end = sel.$headCell.pos + sel.$headCell.nodeAfter!.nodeSize - 1;
