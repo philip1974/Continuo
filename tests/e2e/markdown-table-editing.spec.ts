@@ -282,3 +282,12 @@ test('不规整表格:选编辑模式仍用源码模式打开并提示;改一处
   await save(window);
   await expect.poll(() => readFile(file, 'utf8')).toBe(doc.replace('| a | b |', '| a | bQ |'));
 });
+
+// 第七十六轮审计 A1:规整表格后紧接下一个列表项 / 标题(GFM 里表格到此结束)不是不规整表格 —— 选编辑模式直接进编辑模式,不弹确认
+test('规整表格后紧接列表项 / 标题:选编辑模式直接进编辑模式', async ({ window, workspaceRoot }) => {
+  const doc = '- | a | b |\n  |---|---|\n  | 1 | 2 |\n- next item\n\n| c | d |\n|---|---|\n| 3 | 4 |\n# Heading\n';
+  await openInEdit(window, workspaceRoot, 'regular-tables.md', doc);
+  await expect(window.getByRole('dialog')).toHaveCount(0);
+  await expect(window.locator(`${PM} table.children`)).toHaveCount(2);
+  await expect(window.locator(`${PM} h1`)).toHaveText('Heading');
+});

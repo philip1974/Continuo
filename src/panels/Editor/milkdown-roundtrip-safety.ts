@@ -1,3 +1,7 @@
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import { unified } from 'unified';
+
 /**
  * Syntax known to be unsafe for Milkdown/Crepe markdown round-tripping.
  *
@@ -16,13 +20,16 @@
  * Irregular GFM tables (a body row with more or fewer cells than the header —
  * typically a `|` inside inline code, which GFM still splits on) are flagged:
  * Milkdown's table normalization pads every row to the widest one, shifting
- * the unedited rows' cells into other columns when the table is saved.
+ * the unedited rows' cells into other columns when the table is saved. A cheap
+ * text pre-check runs first; only its hits are confirmed with a real
+ * remark-gfm parse, so regular tables followed by a list / heading / quote /
+ * HTML block, and tables shown inside fenced code, are not flagged.
  */
 export function isMilkdownUnsafe(content: string): boolean {
   // wiki-link / 引用定义 / 表格只看正文:围栏代码块 / 行内代码里的 `[[`(TOML `[[bin]]`、bash `if [[ … ]]`)原样往返,不是 wiki-link。
   if (hasYamlFrontmatter(content)) return true;
   const body = stripCode(content);
-  return hasWikiLink(body) || hasLinkDefinition(body) || hasIrregularTable(body);
+  return hasWikiLink(body) || hasLinkDefinition(body) || hasIrregularTable(body, content);
 }
 
 /** 表格行按未转义的 `|` 拆成单元格(去掉首尾竖线与两侧空白)。GFM 里行内代码中的 `|` 同样拆格。 */
@@ -49,18 +56,33 @@ export function splitTableRow(line: string): string[] {
 }
 
 /*
- * 不规整表格:表头 + 分隔行(格数相同才是表格)之后,到空行为止的每一行都按表格行数格,格数 ≠ 表头 → 不安全。误差只许偏向
- * 「不安全」:行首的引用 `>` 先去掉再认(引用里的表格同样会被规整),表头行另按去掉列表标记再认一次(列表项里的表格),任一
- * 种认法是表格就查;表格后紧接的段落行在 GFM 里本就是一格的表格行,标题等打断表格的行也按表格行数(多锁 Source 无害)。
+ * 不规整表格(某行格数 ≠ 表头)。两步:
+ *  1. 纯文本快判(线性,每次按键都跑):表头 + 分隔行(格数相同才是表格)之后,到空行为止的每一行都按表格行数格,格数 ≠ 表头
+ *     → 候选。行首的引用 `>` 先去掉再认,表头行另按去掉列表标记再认一次。只在空行停、不认围栏 / HTML 块,是 GFM 判定的超集:
+ *     会把表格后紧接的标题 / 列表项 / 引用 / 分隔线 / HTML 行、围栏里示范的表格也算进去。
+ *  2. 有候选才用 remark-gfm 实际解析确认,以解析出的表格(含引用 / 列表里的)行格数为准 —— GFM 表格遇空行或另一个块级结构
+ *     即结束(spec 201/202),围栏 / HTML 块里的不是表格。块结构逐行确定、后文不改前文的结构,故只解析到最后一个候选结束的
+ *     空行为止;同一前缀的结果记一份(在候选之后打字不重复解析)。
  */
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const QUOTE_PREFIX = /^[ \t]*(?:>[ \t]?)*/;
 const LIST_MARKER = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/;
+const LINE_BREAK = /\r\n|\n|\r/;
 
-function hasIrregularTable(content: string): boolean {
-  if (!content.includes('|') || !content.includes('-')) return false;
-  const lines = content.split(/\r\n|\n|\r/);
+function hasIrregularTable(body: string, content: string): boolean {
+  const end = irregularTableCandidatesEnd(body);
+  if (end === 0) return false;
+  // body 与 content 行数相同(stripCode 只把代码行换成空行、去掉文首 BOM)
+  const prefix = (content.charCodeAt(0) === 0xfeff ? content.slice(1) : content).split(LINE_BREAK, end).join('\n');
+  return parsesToIrregularTable(prefix);
+}
+
+/** 快判:最后一个候选表格之后那一行的行号(不含);没有候选 → 0。 */
+function irregularTableCandidatesEnd(content: string): number {
+  if (!content.includes('|') || !content.includes('-')) return 0;
+  const lines = content.split(LINE_BREAK);
   const strip = (line: string): string => line.replace(QUOTE_PREFIX, '').trim();
+  let end = 0;
   for (let i = 1; i < lines.length; i += 1) {
     const delimiter = strip(lines[i]!);
     if (!delimiter.includes('-') || !TABLE_DELIMITER.test(delimiter)) continue;
@@ -70,14 +92,39 @@ function hasIrregularTable(content: string): boolean {
     const isHeader = (h: string): boolean => splitTableRow(h).length === columns;
     if (!isHeader(header) && !isHeader(header.replace(LIST_MARKER, ''))) continue;
     let j = i + 1;
+    let candidate = false;
     for (; j < lines.length; j += 1) {
       const row = strip(lines[j]!);
       if (row === '') break;
-      if (splitTableRow(row).length !== columns) return true;
+      if (splitTableRow(row).length !== columns) candidate = true;
     }
+    if (candidate) end = j;
     i = j; // 表格行不会再当分隔行(线性)
   }
-  return false;
+  return end;
+}
+
+interface MdNode {
+  readonly type: string;
+  readonly children?: readonly MdNode[];
+}
+
+let gfmParser: { parse(doc: string): unknown } | null = null;
+let lastParsed: { readonly doc: string; readonly irregular: boolean } | null = null;
+
+function parsesToIrregularTable(doc: string): boolean {
+  if (lastParsed?.doc === doc) return lastParsed.irregular;
+  gfmParser ??= unified().use(remarkParse).use(remarkGfm).freeze();
+  const irregularIn = (node: MdNode): boolean => {
+    if (node.type === 'table' && node.children && node.children.length > 0) {
+      const columns = node.children[0]!.children?.length ?? 0;
+      if (node.children.some((row) => (row.children?.length ?? 0) !== columns)) return true;
+    }
+    return (node.children ?? []).some(irregularIn);
+  };
+  const irregular = irregularIn(gfmParser.parse(doc) as MdNode);
+  lastParsed = { doc, irregular };
+  return irregular;
 }
 
 /*

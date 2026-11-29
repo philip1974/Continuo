@@ -707,8 +707,9 @@ function roundRng(seed: number, round: number): () => number {
 }
 
 describe('模糊测试', () => {
-  it('不规整表格判定 × GFM 解析对照:解析出的表格(含引用 / 列表里的)有行格数 ≠ 表头 → isMilkdownUnsafe 必为真', async () => {
-    // 第七十五轮审计 A1:判定只看文本,误差只许偏向「不安全」(漏判 → 进编辑模式 → 改表格时未改的行换列)
+  it('不规整表格判定 × GFM 解析对照:解析出的表格(含引用 / 列表里的)有行格数 ≠ 表头 ⇔ isMilkdownUnsafe 为真', async () => {
+    // 第七十五轮审计 A1:漏判 → 进编辑模式 → 改表格时未改的行换列。第七十六轮审计 A1:规整表格后紧接标题 / 列表 / 引用 / 分隔线 /
+    // HTML 块、含 HTML 行的文档里围栏中示范的表格也不得误锁 —— 判定与 Milkdown 的 GFM 解析双向一致。
     const rounds = Number(process.env.FUZZ_N ?? 400) * 5;
     const seed = Number(process.env.FUZZ_SEED ?? 75);
     const { crepe } = await open('');
@@ -725,7 +726,7 @@ describe('模糊测试', () => {
       return (node.children ?? []).some(irregularIn);
     };
     const CELLS = ['a', '`x|y`', 'b \\| c', '`p`', '$5', '', ' q ', '**w**', '<b>h</b>'];
-    const AFTER = ['', '', 'tail text', '# heading', '> quote', '- item', '```', '| lone |', 'x | y'];
+    const AFTER = ['', '', 'tail text', '# heading', '> quote', '- item', '```', '| lone |', 'x | y', '## sub', '1. one', '* star', '---', '***', '<br>', '<!-- c -->', '<div>x</div>', '~~~', '    indented'];
     let irregular = 0;
     let safe = 0;
     for (let round = FUZZ_FROM; round < FUZZ_FROM + rounds; round += 1) {
@@ -743,20 +744,24 @@ describe('模糊测试', () => {
       for (let i = Math.floor(r() * 4); i > 0; i -= 1) lines.push(row(r() < 0.6 ? cols : Math.max(0, cols + pick([-1, 1, 2]))));
       const after = pick(AFTER);
       if (after) lines.push(after);
-      const wrap = Math.floor(r() * 4); // 0 顶层,1 引用,2 列表项,3 前面紧接一段文字
+      const wrap = Math.floor(r() * 5); // 0 顶层,1 引用,2 列表项,3 前面紧接一段文字,4 列表项后紧跟下一项
       let body =
         wrap === 1
           ? lines.map((l) => `> ${l}`).join('\n')
-          : wrap === 2
-            ? lines.map((l, i) => (i === 0 ? `- ${l}` : `  ${l}`)).join('\n')
+          : wrap === 2 || wrap === 4
+            ? lines.map((l, i) => (i === 0 ? `- ${l}` : `  ${l}`)).join('\n') + (wrap === 4 ? '\n- next item' : '')
             : (wrap === 3 ? 'intro line\n' : '') + lines.join('\n');
       if (r() < 0.15) body = `\`\`\`\n${body}\n\`\`\``;
+      if (r() < 0.2) body = `${pick(['<br>', '<!-- note -->', '<div>\nhtml\n</div>'])}\n\n${body}`; // 文档里有 HTML 行
       const doc = (r() < 0.3 ? body.replace(/\n/g, '\r\n') : body) + '\n';
       const tree = remark.runSync(remark.parse(doc), doc) as Md;
       if (irregularIn(tree)) {
         irregular += 1;
         expect(isMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)} 是不规整表格,却判安全`).toBe(true);
-      } else if (!isMilkdownUnsafe(doc)) safe += 1;
+      } else {
+        expect(isMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)} 没有不规整表格,却锁源码模式`).toBe(false);
+        safe += 1;
+      }
     }
     // 重放单轮(FUZZ_N 很小)时不查比例:两类都要出现(规整的表格不能被一概锁住)
     if (rounds >= 100) {

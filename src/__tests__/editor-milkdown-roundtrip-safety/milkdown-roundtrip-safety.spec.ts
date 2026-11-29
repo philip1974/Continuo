@@ -151,11 +151,41 @@ describe('isMilkdownUnsafe', () => {
     expect(isMilkdownUnsafe('Title\n---\n| a | b |\n')).toBe(false);
   });
 
+  // 第七十六轮审计 A1:GFM 表格遇空行或另一个块级结构即结束(spec 201/202);围栏里示范的表格不是表格 —— 这些规整表格不得锁源码模式。
+  it('does not flag regular tables ended by another block or shown inside fenced code', () => {
+    const table = '| a | b |\n|---|---|\n| 1 | 2 |\n';
+    expect(isMilkdownUnsafe('- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n- next item\n')).toBe(false);
+    expect(isMilkdownUnsafe('- | a | b |\n  |---|---|\n  | 1 | 2 |\n- next item\n')).toBe(false);
+    for (const after of ['# Heading', '## Sub', '- item', '* item', '1. item', '> quote', '---', '***', '<br>', '<!-- note -->', '<div>x</div>', '```\ncode\n```']) {
+      expect(isMilkdownUnsafe(`${table}${after}\n`), JSON.stringify(after)).toBe(false);
+    }
+    // 文档里有 HTML 行(stripCode 整篇不剥围栏)时,围栏里示范的不规整表格仍不是表格
+    expect(isMilkdownUnsafe('<br>\n\n```md\n| a | b |\n|---|---|\n| 1 | 2 | 3 |\n```\n')).toBe(false);
+    expect(isMilkdownUnsafe('<div>\nhtml\n</div>\n\n~~~\n| a |\n|---|\n| 1 | 2 |\n~~~\n')).toBe(false);
+  });
+
+  it('still flags genuinely irregular tables next to other blocks', () => {
+    expect(isMilkdownUnsafe('| a | b |\n|---|---|\n| 1 | 2 | 3 |\n# Heading\n')).toBe(true);
+    expect(isMilkdownUnsafe('- | a | b |\n  |---|---|\n  | 1 |\n- next item\n')).toBe(true);
+    expect(isMilkdownUnsafe('<br>\n\n| a | b |\n|---|---|\n| 1 | 2 | 3 |\n')).toBe(true);
+    expect(isMilkdownUnsafe('```\nx\n```\n\n| a | b |\n|---|---|\n| 1 |\n')).toBe(true);
+  });
+
   it('table scans stay linear', () => {
     const t0 = performance.now();
     expect(isMilkdownUnsafe('| a | b |\n|---|---|\n' + '| 1 | 2 |\n'.repeat(100_000))).toBe(false);
     expect(isMilkdownUnsafe('|-|\n'.repeat(100_000))).toBe(false);
     expect(performance.now() - t0).toBeLessThan(1000);
+  });
+
+  // 快判命中才解析,且只解析到候选表格结束处:在候选之后打字(长文档里最常见)不重复解析全文。
+  it('confirming a table candidate only parses up to it, once per prefix', () => {
+    const head = '| a | b |\n|---|---|\n| 1 | 2 |\n- item\n\n';
+    const tail = 'Paragraph with *emphasis*, `code` and [a link](https://example.com).\n\n'.repeat(1500);
+    expect(isMilkdownUnsafe(head + tail)).toBe(false); // 预热解析器
+    const t0 = performance.now();
+    for (let n = 0; n < 200; n += 1) expect(isMilkdownUnsafe(head + tail + 'x'.repeat(n))).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 
   it('does not flag empty or broken wiki-link delimiters', () => {
