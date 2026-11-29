@@ -100,6 +100,14 @@ export function settingNumberInput(window: Page, id: string) {
   return window.locator(`[data-setting-row="${id}"] input[type=number]`);
 }
 
+/**
+ * 按设置 id 定位布尔开关(同 settingNumberInput):不要「页上第一个 switch」—— 哪个开关排第一取决于页内项顺序,
+ * 增删 / 调整设置项就会悄悄换成别的设置。
+ */
+export function settingSwitch(window: Page, id: string) {
+  return window.locator(`[data-setting-row="${id}"] button[role=switch]`);
+}
+
 export function resetDefaultButtons(window: Page) {
   return window.locator(RESET_DEFAULT_SELECTOR);
 }

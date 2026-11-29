@@ -3,7 +3,7 @@
 import type { Locator } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { commandPaletteInput, COMMAND_LIST, openCommandPalette } from './helpers/palette';
-import { EDITOR_TAB, SETTINGS, SETTINGS_NAV } from './helpers/settings';
+import { EDITOR_TAB, SETTINGS, SETTINGS_NAV, settingSwitch } from './helpers/settings';
 import { editorTab, openWorkspaceFile } from './helpers/editor';
 
 /** 与 src/styles/forced-colors.css 第一条规则同一组选择器。 */
@@ -63,7 +63,8 @@ test('强制颜色:设置开关开 / 关轨道底色不同,滑块与轨道可区
   expect((await outlineOf(nav.locator('[aria-current=page]'))).style).toBe('solid');
   expect((await outlineOf(nav.locator('button:not([aria-current])').first())).style).toBe('none');
 
-  const toggle = window.locator('button[role=switch]').first();
+  // 按设置 id 定位一个默认开的开关(editor.lineNumbers),不取页上第一个
+  const toggle = settingSwitch(window, 'editor.lineNumbers');
   const read = () =>
     toggle.evaluate((el) => ({
       track: getComputedStyle(el).backgroundColor,

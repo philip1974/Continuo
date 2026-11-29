@@ -1,4 +1,4 @@
-import { EXPLORER_TAB, SETTINGS, SETTINGS_NAV } from './helpers/settings';
+import { EXPLORER_TAB, SETTINGS, SETTINGS_NAV, settingSwitch } from './helpers/settings';
 // showHiddenFiles UI toggle(默认开 → 关)→ 重启同 ud → setting 仍 false(显式选择持久)。
 import { expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,7 +32,7 @@ test('toggle showHiddenFiles → 重启 → 仍 false + .secret 不显', async (
       .getByRole('button', { name: EXPLORER_TAB })
       .click();
 
-    const toggle = win1.locator('button[role=switch]').first();
+    const toggle = settingSwitch(win1, 'explorer.showHiddenFiles');
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');

@@ -1,4 +1,4 @@
-import { EDITOR_TAB, SETTINGS, SETTINGS_NAV } from './helpers/settings';
+import { EDITOR_TAB, SETTINGS, SETTINGS_NAV, settingSwitch } from './helpers/settings';
 // lineNumbers UI toggle off → 重启同 ud → CM 含 cm-no-gutters.
 import { expect, test } from '@playwright/test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,7 +31,7 @@ test('toggle lineNumbers off → 重启 → CM 仍 cm-no-gutters', async () => {
       .getByRole('navigation', { name: SETTINGS_NAV })
       .getByRole('button', { name: EDITOR_TAB })
       .click();
-    const toggle = win1.locator('button[role=switch]').first();
+    const toggle = settingSwitch(win1, 'editor.lineNumbers');
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');

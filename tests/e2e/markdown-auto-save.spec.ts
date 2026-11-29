@@ -4,6 +4,7 @@ import {
   EDITOR_TAB,
   SETTINGS,
   SETTINGS_NAV,
+  settingNumberInput,
 } from './helpers/settings';
 // Markdown 自动保存设置的默认值在设置面板可见(autoSave.markdown.enabled=true、autoSave.delayMs=2000)。
 // 真实的「修改 → 防抖后写盘」见 markdown-auto-save-real.spec.ts。
@@ -40,14 +41,8 @@ test('打开 .md → 设置面板显示自动保存默认值(开启、2000ms)', 
     'true',
   );
 
-  // 也验证 autoSave.delayMs number input 默认 2000
-  // 数 input 中至少有一个值是 2000(autoSave.delayMs);
-  // editor.fontSize 是另一个 number,默认 13(可能在 fontSize 行)
-  const numberInputs = window.locator('main input[type=number]');
-  const values = await numberInputs.evaluateAll((els) =>
-    (els as HTMLInputElement[]).map((el) => el.value),
-  );
-  expect(values).toContain('2000');
+  // 也验证 autoSave.delayMs number input 默认 2000(按设置 id 定位,不在全部数字框里找值)
+  await expect(settingNumberInput(window, 'autoSave.delayMs')).toHaveValue('2000');
 
   await window.getByRole('button', { name: CLOSE_SETTINGS }).click();
 });

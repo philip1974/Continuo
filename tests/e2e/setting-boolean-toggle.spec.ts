@@ -6,6 +6,7 @@ import {
   SETTINGS,
   SETTINGS_NAV,
   SHOW_LINE_NUMBERS,
+  settingSwitch,
   visibleResetDefaultCount,
 } from './helpers/settings';
 
@@ -23,8 +24,8 @@ test('editor.lineNumbers 切换 → aria-checked 同步 + reset 可见', async (
 
   // 找「显示行号」行的 toggle(aria-checked='true' 是默认)
   await expect(window.locator('main').getByText(SHOW_LINE_NUMBERS)).toBeVisible();
-  // 行内的 ToggleSwitch
-  const toggle = window.locator('button[role=switch]').first();
+  // 行内的 ToggleSwitch(按设置 id 定位,不取页上第一个开关)
+  const toggle = settingSwitch(window, 'editor.lineNumbers');
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
 
