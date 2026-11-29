@@ -678,6 +678,10 @@ export const ko: Record<TranslationKey, string> = {
   'editor.image.too_large': '이미지가 너무 커서 미리 볼 수 없습니다({max} 초과).',
   'editor.external_sync.too_large':
     '“{name}”이(가) 편집기에서 열 수 있는 최대 크기({max})를 넘어 디스크에서 자동으로 새로 고치지 않습니다. 파일이 작아지면 다시 새로 고칩니다.',
+  'editor.external_sync.undecodable':
+    '“{name}”이(가) 디스크에서 현재 인코딩으로 읽을 수 없는 내용으로 바뀌어 편집기에 이전 내용이 계속 표시됩니다.',
+  'editor.external_sync.binary':
+    '“{name}”이(가) 디스크에서 텍스트 편집기로 표시할 수 없는 바이너리 내용으로 바뀌어 편집기에 이전 내용이 계속 표시됩니다.',
   'editor.image.load_failed': '이미지를 로드하는 동안 오류가 발생했습니다: {reason}',
   'editor.image.decode_failed': '이미지를 로드하는 동안 오류가 발생했습니다.',
   'editor.image.zoom_fit': '전체 이미지',
@@ -749,6 +753,8 @@ export const ko: Record<TranslationKey, string> = {
   'editor.autosave_paused_deleted': '자동 저장 일시 중지: 디스크에서 {name} 파일을 찾을 수 없습니다. 변경 내용은 편집기에 남아 있으며 {hotkey}로 다시 저장할 수 있습니다.',
   'editor.save_failed': '저장 실패',
   'editor.save_no_space_unchanged': '디스크 공간이 부족합니다. 디스크의 원본 파일은 변경되지 않았습니다',
+  'editor.save_disk_undecodable':
+    '디스크의 파일이 변경되어 현재 인코딩으로 더 이상 읽을 수 없습니다. 디스크의 파일을 덮어쓰지 않았습니다',
   // Markdown 粘贴 / 拖入图片(editor-media-drop)
   'editor.media.save_document_first': '이미지를 추가하려면 먼저 파일을 저장하세요.',
   'editor.media.outside_workspace': '열린 폴더 안의 Markdown 파일에만 이미지를 저장할 수 있습니다.',

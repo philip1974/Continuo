@@ -1238,6 +1238,10 @@
 
 - [`too-large-reload.spec.tsx`](./external-sync-too-large/too-large-reload.spec.tsx)
 
+## [外部改成解不了码的内容(GBK / 二进制)](./external-sync-undecodable/README.md)
+
+- [`undecodable-reload.spec.tsx`](./external-sync-undecodable/undecodable-reload.spec.tsx)
+
 ## [file-failure-reason(打开 / 保存失败提示:动作 + 文件名 + 本地化原因)](./file-failure-reason/README.md)
 
 - [`file-failure-reason.spec.tsx`](./file-failure-reason/file-failure-reason.spec.tsx)

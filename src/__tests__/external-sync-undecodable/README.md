@@ -1,0 +1,28 @@
+# 外部改成解不了码的内容(GBK / 二进制)
+
+第八十八轮审计 B 组:干净 tab 的文件被外部进程改成按当前编码解不了码的内容后,外部同步重读失败被静默跳过 —— tab 停在旧内容、
+没有任何提示;之后编辑再保存,保存前的读盘比对失败,提示却是打开语境的「文件不是 UTF-8 编码,请选择编码后打开」。
+
+## 行为(`undecodable-reload.spec.tsx`)
+
+- 外部同步重读干净 tab 得到 `FS_UNKNOWN_ENCODING`(不是 UTF-8)/ `FS_DECODE_FAILED`(所选编码不可逆)→ 提示一次
+  「“name” 在磁盘上被改成了无法按当前编码读取的内容,编辑器仍显示之前的内容」,附「通过编码重新打开」按钮(现有编码选择器的同一步);
+  `FS_NOT_UTF8`(二进制)→ 同样提示一次(二进制文案),不附编码按钮
+- 按文件合并(同 `external-sync-too-large` 的做法):同一文件不重复提示;读成功即清除记录,之后再出现再提示;tab 内容不动
+- 其它读失败(无权限等)维持原样不提示
+- 保存失败报这三个码时(保存前读盘比对读不出磁盘内容)换保存语境文案「磁盘上的文件已被修改,无法再按当前编码读取,未覆盖磁盘上的版本」
+  (en / zh / ko);打开 / 恢复语境文案不变
+
+## 与 VSCode 的差异
+
+VSCode 已解析的模型外部变化时照常按当前编码重载(`textFileEditorModel.resolveFromFile`:`allowBinary = this.isResolved()`),可能显示
+乱码但不会停在旧内容。本仓读取入口拒绝有损解码(防保存把替换字符写回、损坏原文件),所以无法重载,改为明确提示并给出「通过编码重新打开」。
+tab 不另加「与磁盘不一致」标记(没有现成机制,只提示)。
+
+## 模块
+
+| 文件 | 职责 |
+|---|---|
+| `src/panels/Editor/useExternalFileSync.ts` | 重读失败码判定、按文件去重提示 |
+| `src/plugins/editor-encoding/encoding-actions.ts` | `openReopenWithEncoding`:直接进入「通过编码重新打开」的编码选择 |
+| `src/notifications/notify-open-failed.ts` | `saveFailureReason` 保存语境文案 |

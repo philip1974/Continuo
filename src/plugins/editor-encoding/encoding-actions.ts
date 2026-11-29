@@ -48,6 +48,14 @@ export function openChangeEncoding(tabId?: string): void {
   show(request, encodingPickItems(request, { encoding: tabEncodingOf(tab) }).selectedIndex);
 }
 
+/** 直接进入「通过编码重新打开」的编码选择(外部改成解不了码的内容后的提示按钮;无文本 tab → 无操作)。 */
+export function openReopenWithEncoding(tabId: string): void {
+  const tab = textTab(tabId);
+  if (!tab) return;
+  const request = { kind: 'reopen', tabId: tab.id } as const;
+  show(request, encodingPickItems(request, { encoding: tabEncodingOf(tab) }).selectedIndex);
+}
+
 /** 更改行尾序列(同上),选中行落在当前行尾。 */
 export function openChangeEol(tabId?: string): void {
   const tab = textTab(tabId);

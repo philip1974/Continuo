@@ -41,6 +41,7 @@ import { MAX_WRITE_BYTES } from '../../../electron/shared/fs-limits';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { formatBinarySize, isSvgPath } from './editor-image';
+import { openReopenWithEncoding } from '@/plugins/editor-encoding/encoding-actions';
 
 /** watch-restored 子树重读的最大同时在途 readFile 数(与 hydrateEditorTabs RESTORE_READ_CONCURRENCY 同口径). */
 const RESTORED_RELOAD_CONCURRENCY = 32;
@@ -64,6 +65,30 @@ const isTooLarge = (r: ReadResult): boolean => r !== null && !r.ok && r.code ===
 
 /** 「文件已超过上限、已停止自动刷新」通知的合并键(每个文件只留一条)。 */
 export const tooLargeNotifyKey = (path: string): string => `external-sync-too-large:${path}`;
+
+/** 外部改成按当前编码解不了码的内容(不是 UTF-8 / 所选编码不可逆)或二进制。 */
+const UNDECODABLE_CODES: ReadonlySet<string> = new Set([
+  ERROR_CODES.FS_UNKNOWN_ENCODING,
+  ERROR_CODES.FS_DECODE_FAILED,
+  ERROR_CODES.FS_NOT_UTF8,
+]);
+const undecodableCode = (r: ReadResult): string | null =>
+  r !== null && !r.ok && r.code !== undefined && UNDECODABLE_CODES.has(r.code) ? r.code : null;
+
+/** 「外部改成解不了码的内容、仍显示之前的内容」通知的合并键(每个文件只留一条)。 */
+export const undecodableNotifyKey = (path: string): string => `external-sync-undecodable:${path}`;
+
+function notifyUndecodable(path: string, tabId: string, code: string): void {
+  const name = basename(path);
+  if (code === ERROR_CODES.FS_NOT_UTF8) {
+    notify.warn(t('editor.external_sync.binary', { name }), { replaceKey: undecodableNotifyKey(path) });
+    return;
+  }
+  notify.warn(t('editor.external_sync.undecodable', { name }), {
+    replaceKey: undecodableNotifyKey(path),
+    actions: [{ label: t('encoding_picker.reopen'), run: () => openReopenWithEncoding(tabId) }],
+  });
+}
 
 /**
  * 性能:编辑器自己保存的回声识别。原子写(tmp + rename)让 watcher 上报被保存文件本身,此前保存后
@@ -111,6 +136,10 @@ export function useExternalFileSync(): void {
     // 首次遇到时提示一次(同一文件不重复),之后的读取照常尝试 —— 文件变小(轮转 / 截断)读成功即恢复自动刷新并清除记录,
     // 再次超限会再提示。
     const tooLarge = new Set<string>();
+    // 同上:干净 tab 的文件被外部改成解不了码的内容(GBK 等非 UTF-8、所选编码不可逆、二进制)。此前静默停在旧内容 —— 提示一次
+    //(附「通过编码重新打开」),读成功即清除记录。VSCode 已解析的模型照常按当前编码重载(可能乱码、不会停在旧内容);本仓读取入口拒绝
+    // 有损解码(防保存写坏原文件),故改为提示。
+    const undecodable = new Set<string>();
 
     // resolve/reject 两路共用收尾:无论成功失败都清 inFlight 并尾随重读 pending。
     // 数据安全(P2):readFile 的 promise reject(桥/进程/通道异常,非 handler 的
@@ -129,7 +158,18 @@ export function useExternalFileSync(): void {
       inFlight.delete(path);
       const superseded = pending.delete(path); // 在途期间又有事件?
       // 未被尾随事件取代且读成功 → 应用。r=null(reject)本次不 reloadFromDisk(不拿失败/陈旧覆盖)。
-      if (!superseded && r && r.ok) tooLarge.delete(path);
+      if (!superseded && r && r.ok) {
+        tooLarge.delete(path);
+        undecodable.delete(path);
+      }
+      const badCode = superseded ? null : undecodableCode(r);
+      if (badCode !== null && !undecodable.has(path)) {
+        const live = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+        if (live !== null && live === tabRef) {
+          undecodable.add(path);
+          notifyUndecodable(path, tabId, badCode);
+        }
+      }
       if (!superseded && isTooLarge(r) && !tooLarge.has(path)) {
         const live = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
         if (live !== null && live === tabRef) {

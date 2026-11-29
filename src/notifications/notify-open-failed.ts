@@ -55,6 +55,15 @@ export function saveFailureNotifyKey(filePath: string): string {
  */
 export function saveFailureReason(failure: Failure, params?: Parameters<typeof localizeErrorByCode>[2]): string {
   if (failure.code === ERROR_CODES.FS_NO_SPACE) return t('editor.save_no_space_unchanged');
+  // 保存前读盘比对时磁盘内容已被外部改成按当前编码解不了码的内容(GBK / 所选编码不可逆 / 二进制):这几个码的通用文案是打开语境
+  //(「请选择编码后打开」),保存时换成保存语境 —— 磁盘上的版本没被覆盖。
+  if (
+    failure.code === ERROR_CODES.FS_UNKNOWN_ENCODING ||
+    failure.code === ERROR_CODES.FS_DECODE_FAILED ||
+    failure.code === ERROR_CODES.FS_NOT_UTF8
+  ) {
+    return t('editor.save_disk_undecodable');
+  }
   return localizeErrorByCode(failure.code, failure.message, params);
 }
 

@@ -676,6 +676,8 @@ export const zh: Record<TranslationKey, string> = {
   'editor.image.aria': '{name}，图片预览',
   'editor.image.too_large': '图片过大，无法预览（超过 {max}）。',
   'editor.external_sync.too_large': '「{name}」已超过编辑器可打开的上限（{max}），已停止自动刷新；文件变小后自动恢复。',
+  'editor.external_sync.undecodable': '「{name}」在磁盘上被改成了无法按当前编码读取的内容，编辑器仍显示之前的内容。',
+  'editor.external_sync.binary': '「{name}」在磁盘上被改成了文本编辑器无法显示的二进制内容，编辑器仍显示之前的内容。',
   'editor.image.load_failed': '加载图片时出错：{reason}',
   'editor.image.decode_failed': '加载图片时出错。',
   'editor.image.zoom_fit': '整个图像',
@@ -747,6 +749,7 @@ export const zh: Record<TranslationKey, string> = {
   'editor.autosave_paused_deleted': '自动保存已暂停：磁盘上已找不到 {name}。修改仍保留在编辑器中，按 {hotkey} 可重新保存。',
   'editor.save_failed': '保存失败',
   'editor.save_no_space_unchanged': '磁盘空间不足，磁盘上的原文件未改动',
+  'editor.save_disk_undecodable': '磁盘上的文件已被修改，无法再按当前编码读取，未覆盖磁盘上的版本',
   // Markdown 粘贴 / 拖入图片(editor-media-drop)
   'editor.media.save_document_first': '请先保存文件再添加图片。',
   'editor.media.outside_workspace': '只能为已打开文件夹内的 Markdown 文件保存图片。',

@@ -693,6 +693,10 @@ export const en = {
   'editor.image.too_large': 'The image is too large to preview (over {max}).',
   'editor.external_sync.too_large':
     '“{name}” is now larger than {max}, the most the editor can open, so it is no longer refreshed from disk. Refreshing resumes once the file is smaller.',
+  'editor.external_sync.undecodable':
+    '“{name}” was changed on disk and can no longer be read with the current encoding, so the editor still shows the previous content.',
+  'editor.external_sync.binary':
+    '“{name}” was changed on disk to binary content the text editor cannot show, so the editor still shows the previous content.',
   'editor.image.load_failed': 'An error occurred while loading the image: {reason}',
   'editor.image.decode_failed': 'An error occurred while loading the image.',
   'editor.image.zoom_fit': 'Whole Image',
@@ -764,6 +768,8 @@ export const en = {
   'editor.autosave_paused_deleted': 'Auto-save paused: {name} no longer exists on disk. Your changes are kept in the editor; press {hotkey} to save it again.',
   'editor.save_failed': 'Failed to save',
   'editor.save_no_space_unchanged': 'Not enough disk space. The file on disk was not changed',
+  'editor.save_disk_undecodable':
+    'The file on disk was changed and can no longer be read as text with the current encoding. It was not overwritten',
   // Markdown 粘贴 / 拖入图片(editor-media-drop)
   'editor.media.save_document_first': 'Save the file before adding images.',
   'editor.media.outside_workspace': 'Images can only be saved next to Markdown files inside the open folder.',
