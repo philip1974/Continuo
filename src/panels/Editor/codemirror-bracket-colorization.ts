@@ -10,7 +10,9 @@
 //
 // 这里的实现:
 // - Lezer 语言:直接用语法树。括号是名字为 ( ) [ ] { } 的单字符记号(字符串 / 注释 / 正则 / 模板字符串的文字部分是整段记号,里面
-//   的括号不会是这种节点;模板字符串 ${} 里的代码照常着色)。同一父节点的子节点里按栈配对(CodeMirror 括号匹配也只在兄弟间找,
+//   的括号不会是这种节点;模板字符串 ${} 里的代码照常着色),以及插值的 InterpolationStart / InterpolationEnd:JS / TS 模板字符串的
+//   `${` 整个与 `}` 配成一对(VSCode typescript-basics 的 brackets 含 ["${", "}"],punctuation.definition.template-expression 的记号
+//   类型是 other,照常着色),SCSS 的 `#{` 只算其中的 `{`(VSCode 括号表只有 `{`)。同一父节点的子节点里按栈配对(CodeMirror 括号匹配也只在兄弟间找,
 //   两者结论一致);层级 = 祖先链上未闭合的左括号数。只遍历与可视范围相交的子树:可视范围之前的子树整棵跳过(语法树里括号对不跨
 //   子树;长的重复列表被 Lezer 平衡成匿名分块,范围外的分块整块跳过 —— 括号记号是重复列表两端的定界符),之后只扫兄弟记号直到可视
 //   范围内的左括号都找到右括号。CodeMirror 只往可视范围后解析一段:延伸到已解析末尾的节点里
@@ -30,9 +32,10 @@ import { RangeSetBuilder, StateEffect, type EditorState, type Extension } from '
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { getStyleTags, tags } from '@lezer/highlight';
 
-/** 一个要着色的括号:level 是嵌套层级(0 起),null = 配不上对。 */
+/** 一个要着色的括号(from..to,模板字符串的 `${` 为两个字符):level 是嵌套层级(0 起),null = 配不上对。 */
 export interface ColoredBracket {
   readonly from: number;
+  readonly to: number;
   readonly level: number | null;
 }
 
@@ -54,7 +57,7 @@ interface Pending {
   readonly level: number;
 }
 
-type Out = { from: number; level: number | null }[];
+type Out = { from: number; to: number; level: number | null }[];
 
 /**
  * 一组兄弟括号(语法树同一父节点的子记号 / 旧式模式的整篇)的配对。左括号入栈;右括号找栈里最近的同种左括号,配上后两者取该
@@ -73,13 +76,14 @@ class Pairing {
   get depth(): number {
     return this.base + this.stack.length;
   }
-  add(ch: string, at: number, visible: boolean): void {
+  /** ch:括号种类(单字符);at..end:着色范围。 */
+  add(ch: string, at: number, visible: boolean, end = at + 1): void {
     const i = OPEN.indexOf(ch);
     if (i >= 0) {
       let index = -1;
       if (visible) {
         index = this.out.length;
-        this.out.push({ from: at, level: null });
+        this.out.push({ from: at, to: end, level: null });
         this.pendingVisible++;
       }
       this.stack.push({ close: CLOSE[i]!, index, level: this.depth });
@@ -95,7 +99,7 @@ class Pairing {
       this.stack.length = k;
       break;
     }
-    if (visible) this.out.push({ from: at, level });
+    if (visible) this.out.push({ from: at, to: end, level });
   }
   /** 语法树还没解析到文档末尾(CodeMirror 只往可视范围后解析一段):还没配上的左括号按层级着色,不当成配不上。 */
   assumeClosed(): void {
@@ -113,7 +117,7 @@ const INCLUDE_ANONYMOUS = 2;
  * 依次处理 c 的子节点(同一组兄弟的配对 pairs)。匿名分块(重复列表的平衡分块)里的子节点仍属这一组兄弟:与可视范围相交才进入,
  * 之前 / 之后的整块跳过(语法里括号记号是重复列表两端的定界符,不在重复项之间)。返回 false = 已过可视范围且无待配的左括号,可停。
  */
-function walkChildren(c: Cursor, pairs: Pairing, from: number, to: number, parsedTo: number, out: Out): boolean {
+function walkChildren(state: EditorState, c: Cursor, pairs: Pairing, from: number, to: number, parsedTo: number, out: Out): boolean {
   if (!c.firstChild()) return true;
   let more = true;
   do {
@@ -124,7 +128,7 @@ function walkChildren(c: Cursor, pairs: Pairing, from: number, to: number, parse
       break;
     }
     if (c.type.isAnonymous) {
-      if (end > from && start < to && !walkChildren(c, pairs, from, to, parsedTo, out)) {
+      if (end > from && start < to && !walkChildren(state, c, pairs, from, to, parsedTo, out)) {
         more = false;
         break;
       }
@@ -133,10 +137,15 @@ function walkChildren(c: Cursor, pairs: Pairing, from: number, to: number, parse
     const name = c.name;
     if (end - start === 1 && name.length === 1 && isBracketChar(name)) {
       pairs.add(name, start, start >= from && start < to);
+    } else if (name === 'InterpolationStart' && state.sliceDoc(end - 1, end) === '{') {
+      const at = end - start === 2 && state.sliceDoc(start, start + 1) === '$' ? start : end - 1;
+      pairs.add('{', at, at >= from && at < to, end);
+    } else if (name === 'InterpolationEnd' && end - start === 1 && state.sliceDoc(start, end) === '}') {
+      pairs.add('}', start, start >= from && start < to);
     } else if (end > from && start < to && end > start) {
       const inner = new Pairing(pairs.depth, out);
       const truncated = end >= parsedTo;
-      walkChildren(c, inner, from, to, parsedTo, out);
+      walkChildren(state, c, inner, from, to, parsedTo, out);
       if (truncated) inner.assumeClosed();
     }
   } while (c.nextSibling());
@@ -187,7 +196,7 @@ export function coloredBrackets(state: EditorState, from: number, to: number): C
   } else {
     const parsedTo = tree.length < state.doc.length ? tree.length : Infinity;
     const top = new Pairing(0, out);
-    walkChildren(tree.cursor(INCLUDE_ANONYMOUS), top, from, to, parsedTo, out);
+    walkChildren(state, tree.cursor(INCLUDE_ANONYMOUS), top, from, to, parsedTo, out);
     if (tree.length >= parsedTo) top.assumeClosed();
   }
   return out.sort((a, b) => a.from - b.from);
@@ -213,7 +222,7 @@ export function bracketDecorations(state: EditorState, ranges: readonly { from: 
     for (const b of coloredBrackets(state, from, to)) {
       if (b.from > line.to) line = doc.lineAt(b.from);
       if (b.from - line.from >= LONG_LINE_COLUMN) continue;
-      builder.add(b.from, b.from + 1, b.level === null ? UNEXPECTED_MARK : LEVEL_MARKS[b.level % BRACKET_COLOR_COUNT]!);
+      builder.add(b.from, b.to, b.level === null ? UNEXPECTED_MARK : LEVEL_MARKS[b.level % BRACKET_COLOR_COUNT]!);
     }
   }
   return builder.finish();

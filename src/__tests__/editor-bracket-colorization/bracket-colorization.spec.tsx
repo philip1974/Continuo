@@ -8,6 +8,7 @@ import { StreamLanguage, ensureSyntaxTree, forceParsing, syntaxTree } from '@cod
 import { javascript } from '@codemirror/lang-javascript';
 import { css } from '@codemirror/lang-css';
 import { json } from '@codemirror/lang-json';
+import { languages } from '@codemirror/language-data';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -29,7 +30,7 @@ import { ko } from '@shared/i18n-locales/ko';
 function colors(doc: string, lang: Extension, from = 0, to = doc.length): string[] {
   const state = EditorState.create({ doc, extensions: [lang] });
   ensureSyntaxTree(state, state.doc.length, 5000);
-  return coloredBrackets(state, from, to).map((b) => `${doc[b.from]}${b.level === null ? '!' : `@${b.level}`}`);
+  return coloredBrackets(state, from, to).map((b) => `${doc.slice(b.from, b.to)}${b.level === null ? '!' : `@${b.level}`}`);
 }
 
 describe('按嵌套层级着色(语法树语言)', () => {
@@ -41,9 +42,21 @@ describe('按嵌套层级着色(语法树语言)', () => {
 
   it('字符串 / 注释 / 正则 / 模板字符串文字里的括号不着色;模板字符串 ${} 里的代码照常着色', () => {
     expect(colors('f("(", \'[\', /[(]/, `a(${g(1)}`) // (', javascript())).toEqual([
-      '(@0', '(@1', ')@1', ')@0',
+      '(@0', '${@1', '(@2', ')@2', '}@1', ')@0',
     ]);
     expect(colors('/* { */ a { b: "}" }', css())).toEqual(['{@0', '}@0']);
+  });
+
+  it('模板字符串插值 `${` `}` 是一对括号(VSCode typescript-basics brackets 含 ["${", "}"]),`${` 整个着色,里面的层级加一;SCSS `#{` 只算 `{`', () => {
+    expect(colors('const s = `${a[0]}-${ {b: (1)} }`;', javascript({ typescript: true }))).toEqual([
+      '${@0', '[@1', ']@1', '}@0', '${@0', '{@1', '(@2', ')@2', '}@1', '}@0',
+    ]);
+    expect(colors('`${`${x}`}`', javascript())).toEqual(['${@0', '${@1', '}@1', '}@0']);
+  });
+
+  it('SCSS 插值 `#{…}`:只给 `{` `}` 着色(VSCode scss 括号表只有 `{`)', async () => {
+    const scss = await languages.find((l) => l.name === 'SCSS')!.load();
+    expect(colors('.a-#{$x} { b: c(#{$y}); }', scss)).toEqual(['{@0', '}@0', '{@0', '(@1', '{@2', '}@2', ')@1', '}@0']);
   });
 
   it('多出来的右括号、没有右括号的左括号用错误色(VSCode unexpectedBracket)', () => {
@@ -62,7 +75,7 @@ describe('按嵌套层级着色(语法树语言)', () => {
     const doc = `f(\n${'  a,\n'.repeat(200_000)})`;
     const state = EditorState.create({ doc, extensions: [javascript()] });
     expect(syntaxTree(state).length).toBeLessThan(doc.length);
-    expect(coloredBrackets(state, 0, 2)).toEqual([{ from: 1, level: 0 }]);
+    expect(coloredBrackets(state, 0, 2)).toEqual([{ from: 1, to: 2, level: 0 }]);
   });
 
   it('JSON / CSS 同样着色', () => {
@@ -138,6 +151,13 @@ describe('代码编辑器里', () => {
     expect(rendered(view)).toEqual([
       '(:cm-bracket-1', '[:cm-bracket-2', '{:cm-bracket-3', '(:cm-bracket-1',
       '):cm-bracket-1', '}:cm-bracket-3', ']:cm-bracket-2', '):cm-bracket-1', '):cm-bracket-unexpected',
+    ]);
+  });
+
+  it('模板字符串:`${` 整个与 `}` 同色,插值里的括号层级加一', () => {
+    const view = open('/w/t.ts', 'f(`${g(1)}`);');
+    expect(rendered(view)).toEqual([
+      '(:cm-bracket-1', '${:cm-bracket-2', '(:cm-bracket-3', '):cm-bracket-3', '}:cm-bracket-2', '):cm-bracket-1',
     ]);
   });
 

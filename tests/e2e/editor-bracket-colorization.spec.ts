@@ -17,6 +17,7 @@ test.use({
   workspaceRoot: async ({}, use) => {
     const root = mkdtempSync(path.join(tmpdir(), 'ui234-bpc-ws-'));
     writeFileSync(path.join(root, 'brackets.js'), JS);
+    writeFileSync(path.join(root, 'tpl.ts'), 'f(`${g(1)}`);\n');
     // 10 万行(≈ 4.6 MB,括号密集)与 2 MB 单行 minified(14 万个元素的数组)
     const block = 'function f(a) {\n  if ((a[0] + g(a)) > 1) { return [{ x: (1) }]; }\n  return h(`${a}`);\n}\n';
     writeFileSync(path.join(root, 'big.ts'), block.repeat(25_000));
@@ -84,6 +85,24 @@ test('括号按层级三色、字符串 / 注释里的不着色、多出的右�
   await expect(window.locator('.cm-content [class*="cm-bracket-"]')).toHaveCount(0);
   await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.bracketPairColorization.enabled', true));
   await expect(window.locator('.cm-content .cm-bracket-unexpected')).toHaveCount(1);
+});
+
+test('模板字符串插值:`${` 整个与 `}` 同色(VSCode TS brackets 含 ["${", "}"]),插值里的括号层级加一', async ({ window }) => {
+  await openWorkspaceFile(window, ['tpl.ts']);
+  await expect(window.locator('.cm-content').first()).toContainText('g(1)');
+  const [c1, c2, c3] = await Promise.all(['--md-bracket-1', '--md-bracket-2', '--md-bracket-3'].map((n) => tokenColor(window, n)));
+  const marks = () =>
+    window
+      .locator('.cm-content [class*="cm-bracket-"]')
+      .evaluateAll((els) => els.map((el) => ({ text: el.textContent, color: getComputedStyle(el).color })));
+  await expect.poll(marks).toEqual([
+    { text: '(', color: c1 },
+    { text: '${', color: c2 },
+    { text: '(', color: c3 },
+    { text: ')', color: c3 },
+    { text: '}', color: c2 },
+    { text: ')', color: c1 },
+  ]);
 });
 
 test('大文件:10 万行与 2 MB 单行 minified,括号着色开 / 关耗时相近', async ({ window }) => {
