@@ -144,6 +144,10 @@ const indicator = (mask: string) => ({
   maskSize: '100% 1lh',
 });
 
+// 静态主题都是模块级常量:EditorView.theme 每次调用生成新 StyleModule 且不卸载,放进挂载路径会每打开一次累积规则
+//(BDD: src/__tests__/long-session-accumulation/)。
+const diffLayoutTheme = EditorView.theme({ '&': { fontSize: 'inherit' }, '.cm-gutters': { border: 'none' } });
+
 /** 差异配色:取 git 装饰 token(已在亮 / 暗两套主题里给值),整行淡底 + 行内较深底;gutter 淡底 + 「−」/「+」指示符。 */
 const diffTheme = EditorView.theme({
   '&.cm-merge-a .cm-changedLine': { backgroundColor: 'color-mix(in srgb, var(--md-git-deleted) 12%, transparent)' },
@@ -301,7 +305,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       cursorCompartment.current.of(editorCursor(cursorRef.current)),
       phrasesCompartment.current.of(codeMirrorPhrases()),
       diffTheme,
-      EditorView.theme({ '&': { fontSize: 'inherit' }, '.cm-gutters': { border: 'none' } }),
+      diffLayoutTheme,
       EditorView.domEventHandlers({
         focus: () => {
           lastFocusedRef.current = side;

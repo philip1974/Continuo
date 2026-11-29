@@ -297,6 +297,30 @@ export function pickLanguage(
 /** editor.lineNumbers=false → .cm-editor 带 cm-no-gutters(主题据此隐藏行号 gutter)。 */
 const lineNumbersAttrs = (show: boolean): Extension => (show ? [] : EditorView.editorAttributes.of({ class: 'cm-no-gutters' }));
 
+// 布局主题(静态):模块级常量。EditorView.theme 每次调用都生成新主题类名 + 新 StyleModule,style-mod 只挂不卸,
+// 放在挂载路径里会让每次挂载(每切一次 tab)永久多 5 条规则(BDD: src/__tests__/long-session-accumulation/)。
+const CODE_EDITOR_LAYOUT_THEME: Extension = EditorView.theme({
+  // fontSize 走 inherit 从外层 div 继承,改 settings 字号无需重建 EditorView。
+  // CodeMirror theme 注入的 stylesheet 中 var() 不会响应外部容器 inline
+  // style 变化,所以这里用 inherit 而非 var()。
+  '&': { height: '100%', fontSize: 'inherit' },
+  // 字体族由 code-editor-theme 取 --wm-editor-font-family;行高取 editor.lineHeight 换算的 --wm-editor-line-height
+  //(EditorFontFromSettings 写到 <html>),自动 → CodeMirror 默认 1.4
+  '.cm-scroller': {
+    overflow: 'auto',
+    fontSize: 'inherit',
+    lineHeight: 'var(--wm-editor-line-height, 1.4)',
+  },
+  // 横向 padding 16px:不让 markdown / 代码内容贴 editor 容器右边
+  // (尤其中文长段无空格 wrap 时贴边格外难读);左侧 gutter 之后加
+  // 16px 给视觉呼吸,无行号时(lineNumbers=false)整体往内缩。
+  '.cm-content': { padding: '12px 16px', fontSize: 'inherit' },
+  '.cm-gutters': { border: 'none', fontSize: 'inherit' },
+  // editor.lineNumbers=false 时(.cm-editor 带 .cm-no-gutters)只隐藏行号:VSCode lineNumbers: off 同样只去掉行号,
+  // 折叠控件(editor.folding)与断点所在的 glyph margin 是独立选项,照常显示。
+  '&.cm-no-gutters .cm-lineNumbers': { display: 'none !important' },
+});
+
 function sameDoc(state: EditorState, value: string, eol: '\r\n' | '\n'): boolean {
   return state.doc.sliceString(0, state.doc.length, eol) === value;
 }
@@ -538,27 +562,7 @@ export function CodeEditor({
           noteCodeEditorScroll(v);
         },
       }),
-      EditorView.theme({
-        // fontSize 走 inherit 从外层 div 继承,改 settings 字号无需重建 EditorView。
-        // CodeMirror theme 注入的 stylesheet 中 var() 不会响应外部容器 inline
-        // style 变化,所以这里用 inherit 而非 var()。
-        '&': { height: '100%', fontSize: 'inherit' },
-        // 字体族由 code-editor-theme 取 --wm-editor-font-family;行高取 editor.lineHeight 换算的 --wm-editor-line-height
-        //(EditorFontFromSettings 写到 <html>),自动 → CodeMirror 默认 1.4
-        '.cm-scroller': {
-          overflow: 'auto',
-          fontSize: 'inherit',
-          lineHeight: 'var(--wm-editor-line-height, 1.4)',
-        },
-        // 横向 padding 16px:不让 markdown / 代码内容贴 editor 容器右边
-        // (尤其中文长段无空格 wrap 时贴边格外难读);左侧 gutter 之后加
-        // 16px 给视觉呼吸,无行号时(lineNumbers=false)整体往内缩。
-        '.cm-content': { padding: '12px 16px', fontSize: 'inherit' },
-        '.cm-gutters': { border: 'none', fontSize: 'inherit' },
-        // editor.lineNumbers=false 时(.cm-editor 带 .cm-no-gutters)只隐藏行号:VSCode lineNumbers: off 同样只去掉行号,
-        // 折叠控件(editor.folding)与断点所在的 glyph margin 是独立选项,照常显示。
-        '&.cm-no-gutters .cm-lineNumbers': { display: 'none !important' },
-      }),
+      CODE_EDITOR_LAYOUT_THEME,
     ];
 
     // 视图状态按「本组 + 该 tab」取(同一文件在两个组各自一份;BDD: src/__tests__/editor-view-state-groups/),依次:

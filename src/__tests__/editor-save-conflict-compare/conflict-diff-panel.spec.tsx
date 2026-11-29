@@ -432,5 +432,22 @@ describe('工具栏窄宽', () => {
   });
 });
 
+// BDD: src/__tests__/long-session-accumulation/ 契约 1 —— 主题扩展是模块级常量,重复打开不往文档样式表追加规则。
+describe('重复打开不累积 CSS 规则', () => {
+  it('打开 → 关闭 5 次,规则数与第一次打开后相同', async () => {
+    const ruleCount = () => Array.from(document.styleSheets).reduce((n, s) => n + s.cssRules.length, 0);
+    const openOnce = async () => {
+      const r = renderPanel();
+      await flush();
+      r.unmount();
+    };
+    await openOnce();
+    const base = ruleCount();
+    expect(base).toBeGreaterThan(0);
+    for (let i = 0; i < 5; i++) await openOnce();
+    expect(ruleCount()).toBe(base);
+  });
+});
+
 // React 未使用警告防护(JSX 运行时)
 void React;
