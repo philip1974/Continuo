@@ -409,6 +409,46 @@ describe('FolderTree · 删除确认(VSCode explorer.confirmDelete)', () => {
     expect(dialog.textContent).toMatch(/charlie\.ts/);
   });
 
+  // 第七十五轮审计 A2:⌘A 全选会连展开文件夹里的子项一起选中;删的只是最外层项(子项随父目录),确认框也只数 / 列最外层
+  //(VSCode deleteFiles 先 distinctParents)
+  async function selectWithExpandedFolder(container: HTMLElement, extra: readonly string[]): Promise<void> {
+    act(() => {
+      fireEvent.click(row(container, '/work/alpha')!);
+    });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')).not.toBeNull());
+    for (const p of ['/work/alpha/inner.ts', ...extra]) {
+      act(() => {
+        fireEvent.click(row(container, p)!, { ctrlKey: true });
+      });
+      await waitFor(() => expect(row(container, p)!.getAttribute('aria-selected')).toBe('true'));
+    }
+    expect(row(container, '/work/alpha')!.getAttribute('aria-selected')).toBe('true');
+  }
+
+  it('选中展开的文件夹及其子项:确认框只算文件夹本身,按单个文件夹的句式(不列子项)', async () => {
+    const { container } = await mount();
+    await selectWithExpandedFolder(container, []);
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'Delete', code: 'Delete' });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByRole('heading').textContent).toMatch(/alpha/);
+    expect(within(dialog).getByRole('heading').textContent).not.toMatch(/2/);
+    expect(dialog.textContent).not.toMatch(/inner\.ts/);
+    expect(dialog.querySelector('ul')).toBeNull();
+    await confirmTrash();
+    await waitFor(() => expect(coApi.fs.trash).toHaveBeenCalledTimes(1));
+    expect(coApi.fs.trash).toHaveBeenCalledWith('/work/alpha');
+  });
+
+  it('展开的文件夹 + 子项 + 另一文件:确认框数 2 项、只列最外层两项', async () => {
+    const { container } = await mount();
+    await selectWithExpandedFolder(container, ['/work/beta.ts']);
+    key(row(container, '/work/beta.ts')!, { key: 'Delete', code: 'Delete' });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByRole('heading').textContent).toMatch(/2/);
+    const names = Array.from(dialog.querySelectorAll('li'), (li) => li.textContent);
+    expect(names).toEqual(['alpha', 'beta.ts']);
+  });
+
   it('按住 Delete 的自动重复(repeat)不弹确认、不删', async () => {
     const { container } = await mount();
     await focusRow(container, '/work/bravo.ts');

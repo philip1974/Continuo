@@ -31,3 +31,20 @@ test('空格:文件预览打开,焦点留在树里', async ({ window }) => {
   await expect(a).toBeFocused();
   await expect(window.locator('.cm-content')).not.toBeFocused();
 });
+
+// 第七十五轮审计 A2:⌘A 连展开文件夹里的子项一起选中,删除确认只数 / 列最外层项(VSCode deleteFiles 先 distinctParents)
+test('⌘A 后删除:确认框只数 / 列最外层项(展开文件夹里的子项不另算)', async ({ window }) => {
+  await expandTreeItem(window, /^src$/);
+  await expect(explorerTreeItem(window, /^b\.ts$/)).toBeVisible({ timeout: 10_000 });
+  await explorerTreeItem(window, /^README\.md$/).click();
+  await window.keyboard.press('ControlOrMeta+A');
+  await expect(window.locator('[role=treeitem][aria-selected="true"]')).toHaveCount(4);
+  await window.keyboard.press('Delete');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading')).toContainText('2');
+  expect((await dialog.locator('li').allTextContents()).sort()).toEqual(['README.md', 'src']);
+  await window.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(explorerTreeItem(window, /^a\.ts$/)).toBeVisible();
+});

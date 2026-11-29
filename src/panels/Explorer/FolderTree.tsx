@@ -6,6 +6,7 @@ import {
   createNameConflict,
   dirname,
   isCaseSensitiveFsRuntime,
+  outermostPaths,
   renameTarget,
   sameNameKey,
 } from './path-utils';
@@ -1784,8 +1785,9 @@ export function FolderTree({ root }: { root: string }) {
       : tt(singleFile ? 'panels.explorer.trash_confirm.unsaved_single' : 'panels.explorer.trash_confirm.unsaved_one');
 
   // 删除确认框文案(VSCode explorer.confirmDelete):单项按文件 / 文件夹区分,多项列出名字(最多 10 个)。
+  // 只数 / 列最外层项(VSCode deleteFiles 先 distinctParents):⌘A 全选连展开文件夹里的子项也选中,子项随父目录删,不另算。
   const renderTrashConfirm = () => {
-    const paths = trashConfirm?.paths ?? EMPTY_PATH_LIST;
+    const paths = trashConfirm ? outermostPaths(trashConfirm.paths) : EMPTY_PATH_LIST;
     let title = '';
     let names: string[] = EMPTY_PATH_LIST;
     let singleFile = false;
@@ -1843,7 +1845,8 @@ export function FolderTree({ root }: { root: string }) {
   // 无法移到废纸篓 → 是否永久删除(VSCode fileActions.deleteFiles trashFailed:「…Do you want to permanently delete instead?」+
   // 「This action is irreversible!」+ 主按钮 Delete Permanently)。不可撤销:默认焦点在「取消」,回车不直接删除。
   const renderPermanentDeleteConfirm = () => {
-    const paths = permanentDeleteConfirm ?? EMPTY_PATH_LIST;
+    // 同移到废纸篓的确认:只数 / 列最外层项
+    const paths = permanentDeleteConfirm ? outermostPaths(permanentDeleteConfirm) : EMPTY_PATH_LIST;
     const title =
       paths.length === 1
         ? tt(osVariantKey('panels.explorer.delete_permanently.single'), { name: basenamePreserveTrailing(paths[0]!) })
