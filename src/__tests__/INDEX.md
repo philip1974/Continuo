@@ -786,6 +786,7 @@
 
 ## [editor-merge-conflict(编辑器内合并冲突:着色 + 接受动作 + 命令)](./editor-merge-conflict/README.md)
 
+- [`conflict-syntax-mask.spec.ts`](./editor-merge-conflict/conflict-syntax-mask.spec.ts)
 - [`merge-conflict-colors.spec.ts`](./editor-merge-conflict/merge-conflict-colors.spec.ts)
 - [`merge-conflict-model.spec.ts`](./editor-merge-conflict/merge-conflict-model.spec.ts)
 - [`merge-conflict-view.spec.ts`](./editor-merge-conflict/merge-conflict-view.spec.ts)

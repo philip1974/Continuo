@@ -10,6 +10,7 @@ import { javascriptLanguage, tsxLanguage } from '@codemirror/lang-javascript';
 import { language, syntaxTree } from '@codemirror/language';
 import { Prec, type EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { unmaskedLanguage } from './codemirror-conflict-mask';
 
 type SyntaxNode = ReturnType<ReturnType<typeof syntaxTree>['resolveInner']>;
 
@@ -45,7 +46,7 @@ function isUnclosed(state: EditorState, element: SyntaxNode, name: string): bool
 const TSX_TYPE_PARAMS = /^<\s*(?:const\s+)?[A-Za-z_$][\w$]*\s*(?:[,=]|extends(?![\w$])\s*[^\s=>/])/;
 
 function isTsxTypeParams(state: EditorState, tag: SyntaxNode): boolean {
-  return state.facet(language) === tsxLanguage && TSX_TYPE_PARAMS.test(state.doc.sliceString(tag.from, tag.to));
+  return unmaskedLanguage(state.facet(language)) === tsxLanguage && TSX_TYPE_PARAMS.test(state.doc.sliceString(tag.from, tag.to));
 }
 
 const android = typeof navigator === 'object' && /Android\b/.test(navigator.userAgent);

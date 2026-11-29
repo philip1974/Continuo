@@ -52,11 +52,21 @@
   透明度按对比度调低:叠底后正文 / 语法色 / 括号色 ≥ 4.5,标记行正文 / 说明文字 ≥ 4.5;`merge.border` 为 null
 - 高对比度:VSCode 不铺底(null),标记行 / 分隔线画 `merge.border`(hcDark `#c3df6f` / hcLight `#007acc`,≥ 3);文字 ≥ 7
 
+### 语法高亮(`conflict-syntax-mask.spec.ts`,`codemirror-conflict-mask.ts`)
+- Lezer 语法把标记行当代码:JS / TS / JSX / TSX 第一个 `>>>>>>>` 之后全文失去高亮(当 JSX 片段闭合 / 移位运算),YAML / Rust
+  同样崩坏(CSS / Python / Go / Java / C++ / PHP / SQL / HTML / XML / JSON 实测不受影响)。代码语言(LR 语法,内置与语言表按需加载的)
+  统一包一层解析器:解析器读到的标记行(规则同 `isMergeConflictMarkerLine`:行首 `<<<<<<<` / `|||||||` / `>>>>>>>`、整行 `=======`)
+  换成等长空格,文档 / 位置 / 冲突着色 / CodeLens 不变;任意分块输入与整串遮罩一致;增量解析照常复用
+- 性能(10 万行 TS,文件开头一个冲突,第 60 行逐键输入,含事务):遮罩前 ≈ 235ms / 次(每次重解析到文末),遮罩后 ≈ 1.0ms / 次
+  (无冲突同文件 ≈ 1.3ms);整篇首次解析多约 5%
+- Markdown 源码模式不遮(`=======` 是 Setext 下划线);旧式 StreamLanguage 不遮(逐行着色,不受影响)。语言名不变,按语言身份判断的
+  代码用 `unmaskedLanguage` 取回原语言(JSX 自动闭合认 `tsxLanguage`)
+
 ## 刻意差异
 - 不做「比较变更」(`merge-conflict.compare`:需要冲突两侧的 diff 视图)与 `merge-conflict.accept.selection`
 - 不做 `autoNavigateNextConflict` / `diffViewPosition` 设置、概览标尺、编辑器标题栏的上一个 / 下一个按钮、SCM 资源右键菜单
 - Markdown 编辑 / 预览(Milkdown)不着色;含冲突的 Markdown 本就锁定源码模式
 
 ## 规范
-- `merge-conflict-model.spec.ts` / `merge-conflict-view.spec.ts` / `merge-conflict-colors.spec.ts`
+- `merge-conflict-model.spec.ts` / `merge-conflict-view.spec.ts` / `merge-conflict-colors.spec.ts` / `conflict-syntax-mask.spec.ts`
 - e2e:`tests/e2e/editor-merge-conflict.spec.ts`

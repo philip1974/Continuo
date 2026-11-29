@@ -36,6 +36,7 @@ import {
   type LanguageMatch,
 } from './vscode-language-config';
 import { languageConfigExtension } from './codemirror-language-config';
+import { withConflictMarkerMask } from './codemirror-conflict-mask';
 import { proseDocument } from './codemirror-unicode-highlight';
 import { jsxAutoCloseTags } from './codemirror-jsx-auto-close';
 import { useSettingValue } from '@/plugins/settings/values-store';
@@ -158,17 +159,19 @@ function markdownWithFrontmatter(): Extension {
   return yamlFrontmatter({ content: markdown() });
 }
 
+// 代码语言(Lezer LR 语法)一律经 withConflictMarkerMask:合并冲突标记行解析前遮成空白,`>>>>>>>` 不再让 JS / TS / YAML / Rust
+// 等之后全文失去高亮(codemirror-conflict-mask)。Markdown 源码模式(frontmatter + markdown)不包:`=======` 是 Setext 下划线。
 // JSX:输入 `>` 补结束标签按 VSCode / TypeScript 的配对规则(codemirror-jsx-auto-close,先于上游 autoCloseTags)
-const jsx = () => [javascript({ jsx: true }), jsxAutoCloseTags];
-const plainJs = () => javascript();
-const ts = () => javascript({ typescript: true });
-const jsonLang = () => json();
+const jsx = () => [withConflictMarkerMask(javascript({ jsx: true })), jsxAutoCloseTags];
+const plainJs = () => withConflictMarkerMask(javascript());
+const ts = () => withConflictMarkerMask(javascript({ typescript: true }));
+const jsonLang = () => withConflictMarkerMask(json());
 // JSON Lines(VSCode jsonl 语言:.jsonl / .ndjson,每行一个 JSON 值):用 JSON 语法着色(多个顶层值经错误恢复逐个解析,折叠按每个
 // 对象),但语言名是 jsonl —— 不提供 JSON 格式化(整篇不是一个 JSON 值,格式化必报语法错误;VSCode 的 JSON 语言功能也不含 jsonl)。
 // 编辑器本身没有 JSON 校验,不会整篇报错。
 const jsonLinesLanguage = jsonLanguage.configure({}, 'jsonl');
-const jsonLinesLang = () => new LanguageSupport(jsonLinesLanguage);
-const htmlLang = () => html();
+const jsonLinesLang = () => withConflictMarkerMask(new LanguageSupport(jsonLinesLanguage));
+const htmlLang = () => withConflictMarkerMask(html());
 
 /** 同步给出的内置语言(扩展名 → 工厂;markdown 源码模式的 frontmatter 配置在此)。不在表内的交给语言表。 */
 const BUILTIN_LANGUAGES = new Map<string, () => Extension>([
@@ -181,7 +184,7 @@ const BUILTIN_LANGUAGES = new Map<string, () => Extension>([
   ['ts', ts],
   ['mts', ts],
   ['cts', ts],
-  ['tsx', () => [javascript({ jsx: true, typescript: true }), jsxAutoCloseTags]],
+  ['tsx', () => [withConflictMarkerMask(javascript({ jsx: true, typescript: true })), jsxAutoCloseTags]],
   // lang-json 语法不含注释:jsonc 的注释不着色,其余照常高亮(比整篇纯文本好)。
   ['json', jsonLang],
   ['jsonc', jsonLang],
@@ -203,7 +206,7 @@ const BUILTIN_LANGUAGES = new Map<string, () => Extension>([
   ['hintrc', jsonLang],
   ['jsonl', jsonLinesLang],
   ['ndjson', jsonLinesLang],
-  ['css', () => css()],
+  ['css', () => withConflictMarkerMask(css())],
   ['html', htmlLang],
   ['htm', htmlLang],
   ['md', markdownWithFrontmatter],
@@ -288,7 +291,7 @@ function withLanguageConfig(base: Extension, id: string | undefined, fileName?: 
 
 /** 懒加载完成的语言包 + 该文件的 VSCode 语言配置(注释符 / 闭合括号 / 折叠标记 …)。 */
 export function loadedLanguage(fileName: string, support: LanguageSupport, firstLine?: string): Extension {
-  return withLanguageConfig(support, resolveLanguage(fileName, firstLine).id, fileName);
+  return withLanguageConfig(withConflictMarkerMask(support), resolveLanguage(fileName, firstLine).id, fileName);
 }
 
 /** 文档第一行(至多 1000 个字符,不取整篇)。 */
@@ -304,7 +307,8 @@ export function pickLanguage(
 ): Extension {
   if (forceLanguage === 'markdown') return withLanguageConfig(markdownWithFrontmatter(), 'markdown');
   const r = resolveLanguage(fileName, firstLine);
-  return withLanguageConfig(r.builtin ? r.builtin() : (r.desc?.support ?? EMPTY_LANGUAGE_EXTENSIONS), r.id, fileName);
+  const loaded = r.desc?.support;
+  return withLanguageConfig(r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS, r.id, fileName);
 }
 
 /**

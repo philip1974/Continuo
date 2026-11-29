@@ -30,6 +30,14 @@ export function scanMergeConflicts(content: string): MergeConflictBlock[] {
   return scan(content, false);
 }
 
+/**
+ * 单行(不含换行符)形如冲突标记行:行首 `<<<<<<<` / `|||||||` / `>>>>>>>`,或整行恰为 `=======`(同 scan 的逐行规则,不看上下文)。
+ * 供只按行判断的场合(如代码编辑器解析前把标记行遮成空白)。
+ */
+export function isMergeConflictMarkerLine(line: string): boolean {
+  return line.startsWith(START) || line.startsWith(END) || line.startsWith(COMMON_ANCESTORS) || line === SPLITTER;
+}
+
 /** 全文是否至少有一个完整冲突块(找到第一个就停)。 */
 export function hasMergeConflict(content: string): boolean {
   return scan(content, true).length > 0;

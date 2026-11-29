@@ -58,6 +58,11 @@ function conflictedRepo(): string {
   const filler = Array.from({ length: 100_000 }, (_, i) => `export const v${i} = ${i};`).join('\n');
   writeFileSync(path.join(repo, 'big.txt'), `${readFileSync(path.join(repo, 'conf.ts'), 'utf8')}${filler}\n`);
   writeFileSync(path.join(repo, 'plain.txt'), `${filler}\n`);
+  // TS:文件开头一个冲突 + 10 万行(冲突标记行解析前遮成空白,`>>>>>>>` 之后照常高亮、增量解析照常复用)
+  const conflictTs = '<<<<<<< HEAD\nexport const a = 1;\n=======\nexport const a = 2;\n>>>>>>> feature\n';
+  writeFileSync(path.join(repo, 'hl.tsx'), `${conflictTs}export function tail(n: number): string {\n  return \`v\${n}\` + "x"; // note\n}\n`);
+  writeFileSync(path.join(repo, 'big.ts'), `${conflictTs}${filler}\n`);
+  writeFileSync(path.join(repo, 'plainbig.ts'), `${filler}\n`);
   return repo;
 }
 
@@ -205,6 +210,59 @@ test('10 万行冲突文件:逐键输入不整篇重扫,耗时与无冲突文件
     test.info().annotations.push({ type: 'perf', description: `plain=${plain.toFixed(2)}ms conflicted=${conflicted.toFixed(2)}ms` });
     // 每次输入多出的耗时远小于一帧
     expect(conflicted - plain).toBeLessThan(3);
+  } finally {
+    await close();
+  }
+});
+
+// 第八十二轮审计 A 组:JS / TS / JSX / TSX 冲突文件第一个 `>>>>>>>` 之后全文失去高亮(Lezer 把它当 JSX 片段闭合 / 移位运算),
+// 大文件之后每键都重解析到文末
+test('TS / TSX 冲突文件:`>>>>>>>` 之后照常高亮;10 万行逐键输入与无冲突文件相当', async () => {
+  test.setTimeout(180_000);
+  const { win, close } = await open();
+  // 一行里各段文字的颜色种类数(关键字 / 函数名 / 字符串 / 注释各有颜色;失去高亮时全是正文色)
+  const colorsOfLine = (text: string) =>
+    win.locator('.cm-line', { hasText: text }).first().evaluate((line) => {
+      const colors = new Set<string>();
+      const walk = (n: Node) => {
+        if (n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== '') colors.add(getComputedStyle(n.parentElement!).color);
+        n.childNodes.forEach(walk);
+      };
+      walk(line);
+      return colors.size;
+    });
+  const typeCost = () =>
+    content(win).evaluate(async (el) => {
+      type View = { state: { doc: { line(n: number): { to: number } } }; dispatch(tr: unknown): void };
+      const view = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+      const at = view.state.doc.line(60).to;
+      view.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const t = performance.now();
+      for (let i = 0; i < 30; i++) {
+        view.dispatch({ changes: { from: at + i, insert: 'x' }, selection: { anchor: at + i + 1 } });
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      return (performance.now() - t) / 30;
+    });
+  try {
+    await openWorkspaceFile(win, ['hl.tsx']);
+    await expect(win.locator('.cm-line.cm-merge-incoming-header')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => colorsOfLine('export function tail'), { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+    expect(await colorsOfLine('return')).toBeGreaterThanOrEqual(3);
+    await win.screenshot({ path: test.info().outputPath('ts-conflict-highlight.png') });
+
+    await openWorkspaceFile(win, ['plainbig.ts']);
+    await expect(content(win)).toBeVisible({ timeout: 30_000 });
+    await typeCost();
+    const plain = Math.min(await typeCost(), await typeCost());
+    await openWorkspaceFile(win, ['big.ts']);
+    await expect(win.locator('.cm-line.cm-merge-current-header').first()).toBeVisible({ timeout: 30_000 });
+    await typeCost();
+    const conflicted = Math.min(await typeCost(), await typeCost());
+    console.log(`[perf merge-conflict ts] 100k lines: per keystroke+frame plain=${plain.toFixed(2)}ms conflicted=${conflicted.toFixed(2)}ms`);
+    test.info().annotations.push({ type: 'perf', description: `ts plain=${plain.toFixed(2)}ms conflicted=${conflicted.toFixed(2)}ms` });
+    expect(conflicted - plain).toBeLessThan(5);
   } finally {
     await close();
   }
