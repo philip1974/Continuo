@@ -16,7 +16,8 @@ import { markDockLayoutRestored, setDockApi, showEditorGroupPanel } from './dock
 import { focusTerminalPanel } from '@/panels/Terminal/terminal-panel-handles';
 import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
 import { stripTerminalPanelsFromLayout } from './strip-terminal-layout';
-import { popoutPositionsRelativeToWindow } from './popout-restore-position';
+import { popoutsForRestore } from './popout-restore-position';
+import { popoutUrlFor } from '@/lib/popout-mode';
 import { onPopoutWindowStateChange, withPopoutWindowStates } from './popout-window-state';
 import { trackPopoutRestore, whenPopoutRestoreSettled } from './popout-restore-settle';
 import { makeJsonSafe } from '../../../electron/shared/make-json-safe';
@@ -297,8 +298,11 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       const sanitized = sanitizePersistedDockLayout(persisted);
       if (sanitized) {
         try {
-          // popout 位置:dockview 存的是屏幕坐标、恢复时又加主窗原点 → 先换算成相对主窗原点(否则每次重启往右下漂)。
-          event.api.fromJSON(popoutPositionsRelativeToWindow(sanitized, window.screenX, window.screenY));
+          // popout 位置:dockview 存的是屏幕坐标、恢复时又加主窗原点 → 先换算成相对主窗原点(否则每次重启往右下漂);
+          // popout url 换成当前构建的(存盘的绝对 url 在应用路径变化后会被主进程拒绝,popout 被并回主窗)。
+          event.api.fromJSON(
+            popoutsForRestore(sanitized, window.screenX, window.screenY, popoutUrlFor(window.location.href)),
+          );
           // popout 组之后才异步开窗挂上;落定前的布局快照不完整,写盘须等(见 popout-restore-settle)。
           popoutRestoreTracking = trackPopoutRestore(
             event.api,

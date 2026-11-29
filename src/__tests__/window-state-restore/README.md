@@ -22,7 +22,12 @@
 
 - dockview 6 的 `PopoutWindow.dimensions()` 把子窗序列化成**屏幕绝对坐标**(`screenX/screenY` + `innerWidth/innerHeight`),
   但恢复时 `addPopoutGroup` 又加了一次主窗原点(`window.screenX + box.left`)→ 每次重启往右下漂主窗原点的距离。
-  renderer 在 `fromJSON` 前把 popout 位置换算成相对主窗原点(`popoutPositionsRelativeToWindow`),dockview 加回原点后即原值。
+  renderer 在 `fromJSON` 前把 popout 位置换算成相对主窗原点(`popoutsForRestore`),dockview 加回原点后即原值。
+- 子窗 url 不信存盘值:dockview 把建窗时的完整 url(`file:///…/index.html?popout=1`)存进布局并原样 `window.open`,应用路径
+  一变(mac 未签名包 App Translocation、移动 .app、Windows portable、dev 端口变化)主进程按「与当前 renderer 入口完全一致」
+  拒绝,popout 恢复失败、组被并回主窗。`popoutsForRestore` 同时把每个 popout 组的 url 换成当前构建的
+  `popoutUrlFor(location.href)`(VSCode 辅助窗口状态只存位置,不存 url);主进程信任校验不放宽。e2e:
+  `tests/e2e/popout-restore-moved-app.spec.ts`(构建复制到另一目录后启动,popout 照常恢复)。
 - 主进程不再用固定 800×600 覆盖 `window.open` features:解析 `left/top/width/height`(屏幕坐标;width/height 是内容尺寸 →
   `useContentSize`),尺寸不小于子窗最小尺寸 400×270,位置按与主窗同一显示器校验(看得见的收进所在工作区,同主窗);校验不过
   (屏已拔掉 / Windows 上的负坐标)或缺失 → 默认 800×600(不超过工作区)在**主显示器**工作区居中,**明确给出 x / y**(VSCode

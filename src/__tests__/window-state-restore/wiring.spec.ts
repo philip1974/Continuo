@@ -7,10 +7,10 @@ import { join } from 'node:path';
 const read = (rel: string): string => readFileSync(join(process.cwd(), rel), 'utf8');
 
 describe('窗口状态恢复接线', () => {
-  it('DockShell:fromJSON 的入参是按主窗原点换算过 popout 位置的布局', () => {
+  it('DockShell:fromJSON 的入参是按主窗原点换算过 popout 位置、url 换成当前构建 popout url 的布局', () => {
     const src = read('src/shell/dock/DockShell.tsx');
     expect(src).toMatch(
-      /\.fromJSON\(\s*popoutPositionsRelativeToWindow\(\s*sanitized,\s*window\.screenX,\s*window\.screenY\s*\)\s*\)/,
+      /\.fromJSON\(\s*popoutsForRestore\(\s*sanitized,\s*window\.screenX,\s*window\.screenY,\s*popoutUrlFor\(window\.location\.href\)\s*\),?\s*\)/,
     );
   });
 

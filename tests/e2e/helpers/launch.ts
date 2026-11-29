@@ -5,7 +5,7 @@ import type { ElectronApplication } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
 
 export function launchContinuo(
@@ -16,10 +16,12 @@ export function launchContinuo(
     readonly env?: Readonly<Record<string, string>>;
     /** 追加的命令行参数(如 `--lang=zh-TW` 模拟系统语言)。 */
     readonly args?: readonly string[];
+    /** 换一个 main 入口(如把构建复制到另一目录,模拟应用路径变化);缺省为仓库的 out/main/index.js。 */
+    readonly mainEntry?: string;
   } = {},
 ): Promise<ElectronApplication> {
   return electron.launch({
-    args: [MAIN_ENTRY, `--user-data-dir=${userDataDir}`, ...(opts.args ?? [])],
+    args: [opts.mainEntry ?? MAIN_ENTRY,`--user-data-dir=${userDataDir}`, ...(opts.args ?? [])],
     // ELECTRON_DISABLE_GPU:让 CI / headless 更稳,本地无副作用;CONTINUO_E2E:main 与 preload 据此启用
     // e2e 行为 / testing helpers。
     // E2E 默认关闭工作区信任(一切受信任、不弹信任对话框,见 electron/main/ipc/workspace-trust.ipc);信任专项 e2e 经
