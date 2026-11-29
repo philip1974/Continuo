@@ -220,6 +220,52 @@ describe('isMilkdownUnsafe', () => {
     expect(isMilkdownUnsafe(`    code\n\n* \n</pre>\n\n${irregular}`)).toBe(true);
   });
 
+  // 第七十八轮审计 A:HTML 块开始 / 结束条件照 CommonMark 4.6 / micromark html-flow —— `<pre/>` 不是类型 1(是类型 7,遇空行结束);
+  // `<!-->`、`<!--->` 当行闭合(结束标记可与开始标记重叠),`<?>` 同理;类型 1 的标签名后只认空格 / tab / `>` / 行尾。
+  // 认错会把其后真正开着的围栏当成已闭合、在围栏里认出段首,把围栏里示范的表格当成表格。
+  it('reads HTML block start / end conditions like micromark when finding segment starts', () => {
+    const irregular = '| a | b |\n|---|---|\n| 1 | 2 | 3 |\n';
+    for (const [open, close] of [['<pre/>', '</pre>'], ['<!-->', '-->'], ['<!--->', '-->'], ['<?>', '?>'], ['<pre\f', '</pre>'], ['<style/>', '</style>']]) {
+      expect(isMilkdownUnsafe(`${open}\n\n\`\`\`\n${close}\n\n${irregular}`), JSON.stringify(open)).toBe(false);
+    }
+    // 真的类型 1 / 未闭合的注释仍跨空行吞掉后文
+    for (const open of ['<pre', '<PRE class=x>', '<script\t', '<!-- x ->', '<?x']) {
+      expect(isMilkdownUnsafe(`${open}\n\n${irregular}`), JSON.stringify(open)).toBe(false);
+    }
+    for (const open of ['<pre></pre>', '<!-- x -->', '<?x ?>', '<![CDATA[]]>', '<!A>']) {
+      expect(isMilkdownUnsafe(`${open}\n\n${irregular}`), JSON.stringify(open)).toBe(true);
+    }
+  });
+
+  // 第七十八轮审计 A:整篇都在引用块 / 列表项里时没有顶层段首,此前每键整篇解析(150KB 约 0.3-1.2s)。空引用行之后第 0 列的行
+  // 也是段首;一段整个落在段首处开的引用块 / 列表项里 → 剥掉这层容器在内容里再切段。
+  it('typing in a document that lives entirely in a quote or list item does not re-parse the whole doc', () => {
+    const para = 'Paragraph with *emphasis*, `code` and [a link](https://example.com) plus | pipe.\n\n';
+    const irregular = '| a | b |\n|---|---|\n| `x|y` | 2 |\n\n';
+    const body = para.repeat(2_000) + irregular + para.repeat(50);
+    const quoted = body.split('\n').map((l) => `> ${l}`).join('\n');
+    for (let doc of [
+      quoted,
+      body.split('\n').map((l) => `> > ${l}`).join('\n'),
+      `- ${body.split('\n').map((l) => `  ${l}`).join('\n').slice(2)}`,
+      `${para.repeat(2_000).split('\n').map((l) => `> ${l}`).join('\n')}\n${irregular}`, // 表格紧跟在引用块之后
+    ]) {
+      expect(isMilkdownUnsafe(doc)).toBe(true); // 预热
+      const middle = doc.length >> 2;
+      const t0 = performance.now();
+      for (let n = 0; n < 10; n += 1) {
+        doc = `${doc.slice(0, middle)}x${doc.slice(middle)}`;
+        expect(isMilkdownUnsafe(doc)).toBe(true);
+      }
+      expect(performance.now() - t0).toBeLessThan(300); // 整篇重解析约 200-300ms / 次
+    }
+    // 容器里的块结构照旧:引用里未闭合的围栏吞掉其后的表格;惰性续行 / 同级下一项不当作同一容器
+    expect(isMilkdownUnsafe(`> \`\`\`\n>\n> x\n>\n> ${irregular.split('\n').join('\n> ')}`)).toBe(false);
+    expect(isMilkdownUnsafe(`> x\n>\n> ${irregular.split('\n').join('\n> ')}`)).toBe(true);
+    expect(isMilkdownUnsafe(`- \`\`\`\n\n  x\n\n  ${irregular.split('\n').join('\n  ')}`)).toBe(false);
+    expect(isMilkdownUnsafe(`- x\n\n  ${irregular.split('\n').join('\n  ')}`)).toBe(true);
+  });
+
   it('typing before a far-away table candidate does not re-parse the whole doc', () => {
     const para = 'Paragraph with *emphasis*, `code` and [a link](https://example.com) plus | pipe.\n\n';
     // 常见的跨空行块(顶层 / 列表项里的围栏、HTML 注释)之后照样能认出段首
@@ -256,14 +302,18 @@ describe('isMilkdownUnsafe', () => {
     const r = (): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
     const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
     const PREFIX = ['', '', '', ' ', '  ', '   ', '    ', '\t', '> ', '>', '- ', '* ', '1. ', '2. ', '1) ', '- > ', '> - ', '- - ', '1. 1. ', '> > ', '>  > ', '  > ', '   - ', '-\t', '  - ', '     '];
-    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |'];
+    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |', '<!-->', '<!--->', '<pre/>', '<pre', '<style/>', '<?>', '<![CDATA[]]>', '<!A>', '</pre >', '> >', '>     code', '> - x'];
     const rounds = Number(process.env.FUZZ_N ?? 3000);
     let irregular = 0;
     for (let round = 0; round < rounds; round += 1) {
       const lines: string[] = [];
       for (let k = 3 + Math.floor(r() * 22); k > 0; k -= 1) lines.push(r() < 0.7 ? pick(PREFIX) + pick(LINE) : pick(LINE));
       if (r() < 0.7) lines.push('', `${pick(['', '- ', '> ', '1. '])}| a | b |`, `${pick(['', '  ', '> ', '   '])}|---|---|`, `${pick(['', '  ', '> ', '   '])}${pick(['| 1 | 2 |', '| 1 | 2 | 3 |'])}`);
-      const doc = `${lines.join(r() < 0.1 ? '\r\n' : '\n')}\n`;
+      let doc = `${lines.join(r() < 0.1 ? '\r\n' : '\n')}\n`;
+      // 整篇放进引用块 / 列表项(偶尔漏掉前缀 = 惰性续行 / 容器结束)
+      const wrap = r();
+      if (wrap < 0.2) doc = doc.split('\n').map((l) => (r() < 0.95 ? pick(['> ', '>', '> > ', ' > ']) + l : l)).join('\n');
+      else if (wrap < 0.3) doc = doc.split('\n').map((l, i) => (i === 0 ? pick(['- ', '1. ', '*   ', '-\t']) : r() < 0.95 ? pick(['  ', '    ', '   ', '\t']) : '') + l).join('\n');
       if (doc.startsWith('---')) continue; // frontmatter 另有判定
       const expected = irregularIn(gfm.parse(doc) as Md);
       if (expected) irregular += 1;

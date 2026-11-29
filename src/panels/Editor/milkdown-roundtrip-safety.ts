@@ -64,7 +64,8 @@ export function splitTableRow(line: string): string[] {
  *  2. 有候选才用 remark-gfm 实际解析确认,以解析出的表格(含引用 / 列表里的)行格数为准 —— GFM 表格遇空行或另一个块级结构
  *     即结束(spec 201/202),围栏 / HTML 块里的不是表格。只解析候选所在的一段:从候选表头往前最近的「顶层段首」(见
  *     topLevelStarts)到候选结束的空行 —— 段首之前的内容不影响段内的块结构,块结构逐行确定、后文不改前文;每段按原文记结果
- *     (多个候选各自一段),在候选之前 / 之后打字都不重复解析整篇。
+ *     (多个候选各自一段),在候选之前 / 之后打字都不重复解析整篇。一段整个落在段首处开的引用块 / 列表项里(整篇都在引用里的
+ *     文档没有别的段首)→ 剥掉这层容器,在内容里按同样规则再切段(见 containerContent)。
  */
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const QUOTE_PREFIX = /^(?:[ \t]*>)*/;
@@ -76,16 +77,77 @@ function hasIrregularTable(body: string, content: string): boolean {
   if (candidates.length === 0) return false;
   // body 与 content 行数相同(stripCode 只把代码行换成空行、去掉文首 BOM)
   const lines = (content.charCodeAt(0) === 0xfeff ? content.slice(1) : content).split(LINE_BREAK);
+  return candidatesConfirmed(lines, candidates, 0);
+}
+
+type Candidate = { header: number; end: number };
+const MAX_CONTAINER_DEPTH = 8;
+
+/** lines 当作一篇文档:候选按段解析确认;一段整个落在段首处开的引用块 / 列表项里 → 剥掉这一层容器在内容里再切段(递归)。 */
+function candidatesConfirmed(lines: readonly string[], candidates: readonly Candidate[], depth: number): boolean {
   const starts = topLevelStarts(lines, candidates[candidates.length - 1]!.header);
-  const segments: { start: number; end: number }[] = [];
+  const segments: { start: number; end: number; candidates: Candidate[] }[] = [];
   let s = 0;
   for (const c of candidates) {
     while (s + 1 < starts.length && starts[s + 1]! <= c.header) s += 1;
     const last = segments[segments.length - 1];
-    if (last && starts[s]! < last.end) last.end = c.end;
-    else segments.push({ start: starts[s]!, end: c.end });
+    if (last && starts[s]! < last.end) {
+      last.end = c.end;
+      last.candidates.push(c);
+    } else segments.push({ start: starts[s]!, end: c.end, candidates: [c] });
   }
-  return segments.some((g) => parsesToIrregularTable(lines.slice(g.start, g.end).join('\n')));
+  return segments.some((g) => {
+    const inner = depth < MAX_CONTAINER_DEPTH ? containerContent(lines, g.start, g.end) : null;
+    if (inner === null) return parsesToIrregularTable(lines.slice(g.start, g.end).join('\n'));
+    const shifted = g.candidates.map((c) => ({ header: c.header - g.start, end: c.end - g.start }));
+    return candidatesConfirmed(inner, shifted, depth + 1);
+  });
+}
+
+/*
+ * 段 [start, end) 整个落在第 start 行开的同一个容器里时,剥掉这层容器后的内容行(与原行一一对应);否则 null。段首处文档级
+ * 没有未闭合块、上一行是空行(或文首),第 start 行开的引用块 / 列表项就是新容器,其内容本身按一篇文档解析(CommonMark 容器
+ * 定义),表格结构与在容器里相同。只认能证明的两种:
+ *  - 引用块:每行都有 `>` 标记(没有惰性续行),去掉 ` {0,3}>` 与其后一个可选空格;
+ *  - 列表项:首行 ` {0,3}(?:[-*+]|\d{1,9}[.)])` + 1-4 个空格 + 正文(不是分隔线),内容列 W = 正文起点;其余行空白或缩进 ≥ W
+ *   (没有惰性续行、没有同级的下一项),去掉 W 列。
+ * tab 先按原列号展开成空格(块结构只看列数;表格格数不受影响),剥掉前缀后的缩进与原来一致。
+ */
+const QUOTE_MARKER = /^ {0,3}> ?/;
+const LIST_ITEM_START = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))( {1,4})(?=[^ ])/;
+const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+
+function containerContent(lines: readonly string[], start: number, end: number): string[] | null {
+  const first = expandTabs(lines[start]!);
+  const out: string[] = [];
+  if (QUOTE_MARKER.test(first)) {
+    for (let i = start; i < end; i += 1) {
+      const line = i === start ? first : expandTabs(lines[i]!);
+      const m = QUOTE_MARKER.exec(line);
+      if (!m) return null;
+      out.push(line.slice(m[0].length));
+    }
+    return out;
+  }
+  const m = LIST_ITEM_START.exec(first);
+  if (!m || THEMATIC_BREAK.test(first)) return null;
+  const width = m[0].length;
+  out.push(first.slice(width));
+  for (let i = start + 1; i < end; i += 1) {
+    const line = expandTabs(lines[i]!);
+    if (isBlankLine(line)) out.push('');
+    else if (indentOf(line).col >= width) out.push(line.slice(width));
+    else return null;
+  }
+  return out;
+}
+
+/** tab 按所在列展开到下一个 4 的倍数。 */
+function expandTabs(line: string): string {
+  if (!line.includes('\t')) return line;
+  let out = '';
+  for (const ch of line) out += ch === '\t' ? ' '.repeat(4 - (out.length % 4)) : ch;
+  return out;
 }
 
 /** 快判:候选表格(表头行号、表格之后那一行的行号,不含),按行号升序。 */
@@ -116,7 +178,7 @@ function irregularTableCandidates(content: string): { header: number; end: numbe
 }
 
 /*
- * 顶层段首:空行之后第 0 列的非空行,且此时文档级没有可能未闭合的围栏代码块 / HTML 块。空行已结束段落与引用、第 0 列的行
+ * 顶层段首:空行(或只有引用标记的空引用行,其后不带 `>` 的行结束引用块)之后第 0 列的非空行,且此时文档级没有可能未闭合的围栏代码块 / HTML 块。空行已结束段落与引用、第 0 列的行
  * 结束所有列表项(空行后没有惰性续行)与缩进代码,能跨过这里的只有文档级的围栏与 HTML 块(类型 1-5 可跨空行)—— 故从段首
  * 单独解析与整篇解析在段内结构相同(列表项另起一个列表不影响项内的表格)。例外:micromark 的文档级缩进代码块跨空行向后看,
  * 其后第一行按「打断」处理(空列表项、非 1 起的有序列表成了段落续行),故上一个非空行缩进 ≥ 4 列时不认段首。
@@ -126,30 +188,38 @@ function irregularTableCandidates(content: string): { header: number; end: numbe
  *  - N:文档级没有未闭合块。第 0 列的行按文档级规则确定;缩进 ≥ 4 列的行不会开文档级块;缩进 1-3 列的围栏 / HTML 行两种都留。
  *  - F<符><长度>:文档级围栏代码块未闭合,缩进 ≤ 3 列、同字符且不短于开栏的闭栏行闭合。
  *  - H1-H5:文档级 HTML 块(类型 1-5),出现结束标记的行闭合;H6:其它 `<` 开头的行可能开了 HTML 块(类型 6/7),遇空行结束。
+ *    开始 / 结束条件照 CommonMark 4.6 与 micromark html-flow:类型 1 的标签名后只能是空格 / tab / `>` / 行尾(`<pre/>` 是
+ *    类型 7);开栏行上的结束标记可与开始标记重叠(`<!-->`、`<!--->` 是闭合的注释,`<?>` 是闭合的处理指令)。
  *  - L<符><长度>:<列>:列表项里的围栏(文档级等同 N),列 ≥ 开栏列的行一定还在项里,第 0 列的行结束列表项。
  */
 const LIST_ITEM_FENCE = /^(?:[-*+]|(\d{1,9})[.)])(?:[ \t]+(?:[-*+]|\d{1,9}[.)]))*[ \t]+((?:`{3,}|~{3,}).*)$/;
-const HTML_BLOCKS: readonly (readonly [RegExp, RegExp])[] = [
-  [/^<(?:pre|script|style|textarea)(?=[\s/>]|$)/i, /<\/(?:pre|script|style|textarea)>/i],
-  [/^<!--/, /-->/],
-  [/^<\?/, /\?>/],
-  [/^<!\[CDATA\[/, /\]\]>/],
-  [/^<![A-Za-z]/, />/],
+/** [开始, 结束, 开栏行上从第几个字符起找结束标记(可与开始标记重叠)]。 */
+const HTML_BLOCKS: readonly (readonly [RegExp, RegExp, number])[] = [
+  [/^<(?:pre|script|style|textarea)(?=[ \t>]|$)/i, /<\/(?:pre|script|style|textarea)>/i, 4],
+  [/^<!--/, /-->/, 2],
+  [/^<\?/, /\?>/, 1],
+  [/^<!\[CDATA\[/, /\]\]>/, 9],
+  [/^<![A-Za-z]/, />/, 3],
 ];
 const MAX_STATES = 64;
+/** 只有引用标记的行(` {0,3}>`,可多层);缩进 ≥ 4 列的不是引用(缩进代码 / 段落续行)。 */
+const QUOTE_BLANK = /^ {0,3}(?:>[ \t]*)+$/;
 
 function topLevelStarts(lines: readonly string[], upTo: number): number[] {
   const starts = [0];
   let states = new Set(['N']);
-  let lastIndented = false; // 上一个非空行缩进 ≥ 4 列
+  let lastIndented = false; // 上一个非空行(空引用行不算)缩进 ≥ 4 列(引用行按 `>` 之后的正文算)
   for (let i = 0; i <= upTo && i < lines.length; i += 1) {
     const line = lines[i]!;
     const blank = isBlankLine(line);
     const prevBlank = i === 0 || isBlankLine(lines[i - 1]!);
-    if (i > 0 && prevBlank && !blank && line[0] !== ' ' && line[0] !== '\t' && !lastIndented) {
+    const quoteBlank = !blank && QUOTE_BLANK.test(line);
+    // 空引用行之后第 0 列不带 `>` 的行同样是段首:引用里的段落已被空引用行结束,这一行不是惰性续行,引用块到此结束
+    const afterBlank = prevBlank || (QUOTE_BLANK.test(lines[i - 1]!) && line[0] !== '>');
+    if (i > 0 && afterBlank && !blank && line[0] !== ' ' && line[0] !== '\t' && !lastIndented) {
       if ([...states].every((st) => st === 'N' || st[0] === 'L')) starts.push(i);
     }
-    if (!blank) lastIndented = indentOf(line).col >= 4;
+    if (!blank && !quoteBlank) lastIndented = indentOf(line.replace(QUOTE_PREFIX, '')).col >= 4;
     const next = new Set<string>();
     for (const st of states) stepState(st, line, prevBlank, next);
     if (next.size > MAX_STATES) break; // 病态输入:之后不再认段首(多解析,结果仍对)
@@ -248,8 +318,8 @@ function stepNone(line: string, col: number, at: number, prevBlank: boolean, out
       out.add('H6');
       return;
     }
-    const [start, end] = HTML_BLOCKS[type]!;
-    if (end.test(rest.slice(start.exec(rest)![0].length))) out.add('N');
+    const [, end, from] = HTML_BLOCKS[type]!;
+    if (end.test(rest.slice(from))) out.add('N');
     else {
       out.add(`H${type + 1}`);
       if (col > 0) out.add('N');
