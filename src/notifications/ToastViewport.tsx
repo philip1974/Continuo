@@ -4,7 +4,7 @@
 // 子窗只能这样看到)。toast 本身不是 live region;读屏播报由 NotificationsProvider 写进全局播报区(src/lib/announce),
 // 此处只为主窗与每个 popout 子窗预先建好那一对常驻 live region。
 
-import { handleToastListKeyDown } from './focus-toast';
+import { handleToastListKeyDown, trackToastEntryFocus } from './focus-toast';
 import { useEffect, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -112,6 +112,8 @@ function ToastViewportContent({
       aria-label={t('notifications.viewport_label')}
       // 通知之间 ↑ / ↓ / Home / End(VSCode notifications.focusPreviousToast / focusNextToast 等)
       onKeyDown={handleToastListKeyDown}
+      // 焦点进入通知之前的位置(Esc / 关掉获焦的通知时还回去)
+      onFocus={trackToastEntryFocus}
     >
       {visible.map((n) => (
         <Toast

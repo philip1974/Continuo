@@ -190,3 +190,95 @@ describe('roving 只管区域 DOM 里的按键', () => {
     expect(document.activeElement).toBe(el('dialog'));
   });
 });
+
+describe('没有布局盒的项(窄窗口下容器查询隐藏的状态栏项)不算', () => {
+  /** 标了 data-gone 的元素 checkVisibility() 为 false(jsdom 不做布局,按 Chromium 的 display:none 语义模拟)。 */
+  function stubVisibility() {
+    const proto = HTMLElement.prototype as { checkVisibility?: () => boolean };
+    const had = Object.hasOwn(proto, 'checkVisibility');
+    const prev = proto.checkVisibility;
+    proto.checkVisibility = function (this: HTMLElement) {
+      return this.closest('[data-gone]') === null;
+    };
+    return () => {
+      if (had) proto.checkVisibility = prev;
+      else delete proto.checkVisibility;
+    };
+  }
+  let restore: (() => void) | null = null;
+  let resized: (() => void) | null = null;
+  beforeEach(() => {
+    restore = stubVisibility();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          resized = cb;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => {
+    restore?.();
+    restore = null;
+    resized = null;
+  });
+
+  function Bar({ gone }: { gone: string[] }) {
+    const ref = useRef<HTMLElement>(null);
+    useRovingTabStops(ref);
+    return (
+      <footer ref={ref} data-workbench-part="statusbar" onKeyDown={(e) => void handleRovingKeyDown(e, 'horizontal')}>
+        {['a', 'b', 'c', 'd'].map((x) => (
+          <button key={x} data-x={x} data-gone={gone.includes(x) ? '' : undefined}>
+            {x}
+          </button>
+        ))}
+      </footer>
+    );
+  }
+
+  it('停靠点落在第一个可见项;→ / End / Home 跳过不可见项', () => {
+    render(<Bar gone={['a', 'c']} />);
+    const footer = document.querySelector('footer')!;
+    expect(stops(footer)).toEqual([el('b')]);
+    el('b').focus();
+    fireEvent.keyDown(el('b'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(el('d'));
+    fireEvent.keyDown(el('d'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(el('b'));
+    fireEvent.keyDown(el('b'), { key: 'End' });
+    expect(document.activeElement).toBe(el('d'));
+    fireEvent.keyDown(el('d'), { key: 'Home' });
+    expect(document.activeElement).toBe(el('b'));
+  });
+
+  it('区域尺寸变化后停靠点所在项变得不可见 → 停靠点移到第一个可见项(容器查询显隐不改 DOM,靠 ResizeObserver 对账)', () => {
+    render(<Bar gone={[]} />);
+    const footer = document.querySelector('footer')!;
+    expect(stops(footer)).toEqual([el('a')]);
+    // 窗口变窄:a 被隐藏(属性不经 React,只模拟布局变化)
+    el('a').setAttribute('data-gone', '');
+    el('c').setAttribute('data-gone', '');
+    expect(resized).not.toBeNull();
+    act(() => resized!());
+    expect(stops(footer)).toEqual([el('b')]);
+    expect(el('a').getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('F6 进区域:停靠点聚焦不了(仍是 tabindex=0 的隐藏项)→ 退到第一个能聚焦的项', () => {
+    document.body.innerHTML = `
+      <div data-workbench-part="dock"><div data-x="content"><textarea data-x="editor"></textarea></div></div>
+      <footer data-workbench-part="statusbar"><button tabindex="0" data-x="gone">a</button><button tabindex="-1" data-x="st-b">b</button></footer>`;
+    fakeDock(el('content'));
+    // Chromium:display:none 的元素 focus() 不生效(jsdom 不做布局,照此模拟)
+    el('gone').focus = () => undefined;
+    el('editor').focus();
+    focusAdjacentPart(1);
+    expect(document.activeElement).toBe(el('st-b'));
+  });
+});
+

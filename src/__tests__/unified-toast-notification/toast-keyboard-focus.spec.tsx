@@ -100,4 +100,58 @@ describe('聚焦与键盘', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(document.activeElement).toBe(editor);
   });
+
+  it('多条通知:↑ / ↓ 在通知间移动后 Esc 仍还回进入通知之前的元素(不是上一条通知)', () => {
+    const { outside, toasts } = mount();
+    outside.focus();
+    focusNotificationToast(document);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+    expect(toasts[0]!.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(document.activeElement).toBe(outside);
+    // 再进再出(这次 ↓ 循环两次)同样
+    focusNotificationToast(document);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('在通知间移动后用 × / 操作按钮关掉获焦的那条 → 焦点还回进入通知之前的元素', () => {
+    const { outside, toasts } = mount();
+    outside.focus();
+    focusNotificationToast(document);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+    const dismiss = toasts[0]!.querySelector<HTMLElement>('.toast__dismiss')!;
+    dismiss.focus();
+    act(() => dismiss.click());
+    expect(document.querySelectorAll('.toast-viewport > .toast').length).toBe(1);
+    expect(document.activeElement).toBe(outside);
+    // 剩下一条:经 ↑(循环回自己)后点操作按钮
+    focusNotificationToast(document);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+    act(() => (document.activeElement as HTMLElement).click());
+    expect(document.querySelectorAll('.toast-viewport > .toast').length).toBe(0);
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('进入前没有焦点元素 / 关掉时它已不在 → 回活动编辑器', () => {
+    const { outside, toasts } = mount();
+    const dock = document.createElement('div');
+    dock.setAttribute('data-workbench-part', 'dock');
+    const editor = document.createElement('textarea');
+    dock.appendChild(editor);
+    document.body.appendChild(dock);
+    const panel: Record<string, unknown> = { id: 'e', view: { content: { element: dock } } };
+    panel.api = { id: 'e', location: { type: 'grid' }, group: { panels: [panel] } };
+    setDockApi({ activePanel: panel } as never);
+    outside.focus();
+    focusNotificationToast(document);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+    outside.remove();
+    const dismiss = toasts[0]!.querySelector<HTMLElement>('.toast__dismiss')!;
+    dismiss.focus();
+    act(() => dismiss.click());
+    expect(document.activeElement).toBe(editor);
+  });
 });

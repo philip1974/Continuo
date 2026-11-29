@@ -943,7 +943,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       tabIndex={-1}
       data-editor-panel-root=""
       data-editor-group-id={groupId}
-      className="flex h-full w-full flex-col bg-canvas outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring"
+      className="flex h-full w-full flex-col bg-canvas outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring"
       onKeyDown={(e) => {
         // 保存 / 下一个 / 上一个编辑器在面板内就地处理并截住冒泡:不再到 document 的全局分发(否则一次按键执行两次);
         // 面板在 popout 子窗时全局分发不监听子窗 document,靠这里处理;切换只作用于本编辑器的文件 tab。

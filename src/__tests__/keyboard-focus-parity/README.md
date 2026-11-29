@@ -20,7 +20,8 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 | `src/shell/dock/EmptyState.tsx` / `src/shell/dock/group-mru.ts` | 主窗空态(`data-dock-empty`,tabIndex=-1);`isMainWindowDockEmpty` 按主窗内面板数判空 |
 | `src/panels/Editor/EditorPanel.tsx` | 关掉最后一个 tab 后焦点给面板根(tabIndex=-1) |
 | `src/shell/focus-parts.ts` | F6 / ⇧F6 命令:活动 dock 组 → 状态栏 → 活动栏 → 侧栏循环;popout 子窗里组 tab 栏 ↔ 面板内容 |
-| `src/lib/roving-toolbar.ts` / `src/shell/StatusBar.tsx` / `src/shell/IconSidebar.tsx` | 状态栏 / 活动栏 roving tabindex + 方向键;状态栏 Esc 回编辑器 |
+| `src/lib/roving-toolbar.ts` / `src/shell/StatusBar.tsx` / `src/shell/IconSidebar.tsx` | 状态栏 / 活动栏 roving tabindex + 方向键(只认有布局盒的项);状态栏 Esc 回编辑器 |
+| `src/shell/keyboard-focus-modality.ts` / `src/styles/tailwind.css` | 获焦方式标记 `<html data-keyboard-focus>` 与 `keyboard-focus` 变体(面板根描边) |
 | `src/panels/Explorer/explorer-commands.ts` | 聚焦侧栏 `workbench.action.focusSideBar`(⌘0) |
 | `src/panels/Terminal/terminal-hotkeys.ts` | F6 / ⇧F6 在终端里让出给命令(VSCode commandsToSkipShell 默认含 focusNextPart / focusPreviousPart) |
 | `src/plugins/command-palette/useCommandHotkeys.ts` | 无修饰的功能键(F1–F24)绑定在可编辑控件里照常分发(不是文字输入键) |
@@ -89,14 +90,21 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
   `focusLast`);Esc 把焦点还给活动编辑器(`workbench.statusBar.clearFocus`)
 - 活动栏(VSCode 纵向 ActionBar):↑ / ↓ 循环、Home / End;←/→ 不动
 - 带修饰键的方向键不处理;经 portal 冒泡上来的按键(区域里打开的弹窗)不移动焦点
+- 只认有布局盒的项(VSCode 状态栏只把可见项放进 ActionBar):窄窗口下容器查询隐藏的状态栏项(`@max-lg:hidden` / `@max-md:hidden`)
+  不当停靠点,方向键 / Home / End 跳过;这种显隐不改 DOM → 区域尺寸变化(ResizeObserver)时重新对账停靠点。F6 落到的停靠点聚焦不了
+  时退到区域里能聚焦的第一个控件
 - **差异(刻意)**:VSCode 状态栏第一次 Esc 先把焦点停在状态栏容器、第二次才回编辑器;Continuo 状态栏容器不可聚焦,一次 Esc 直接回编辑器。
   VSCode 活动栏的视图图标与底部「管理」是两个 ActionBar(Tab 在两组间移动),这里整栏一组
 
 ### 9. 面板根落点的焦点指示(`panel-root-focus-indicator.spec.ts`)
 
 - 只经脚本聚焦(tabIndex=-1)的面板根:空编辑器组(`data-editor-panel-root`)、输出面板根(两种状态)、主窗空态(`data-dock-empty`)、
-  欢迎页根、资源管理器空文件夹提示 —— 键盘获焦(`:focus-visible`)时 1px 内描边 `--md-focus-ring`(负 offset,不被裁),
-  鼠标点击不显示;四套主题 token 各有值
+  欢迎页根、资源管理器空文件夹提示 —— 键盘获焦时 1px 内描边 `--md-focus-ring`(负 offset,不被裁),鼠标操作带来的焦点不显示;
+  四套主题 token 各有值
+- 「键盘获焦」= `:focus-visible` 且获焦时最近一次输入是键盘(`keyboard-focus` 变体,`<html data-keyboard-focus>` 由
+  `src/shell/keyboard-focus-modality.ts` 在每次 focusin 时按最近的 keydown / pointerdown 设置,主窗与 popout 子窗各一份):Chromium
+  对脚本移焦沿用原焦点的 focus-visible —— 焦点原在编辑器(contenteditable / 文本框)时,鼠标点 ✕ 关掉最后一个 tab 后空编辑器组根
+  也算 focus-visible。获焦之后的按键不改标记(同 :focus-visible:焦点不动描边不变)。只用于这批面板根,其它控件的 focus-visible 不变
 - VSCode:欢迎页 `.gettingStartedContainer:focus-visible` focusBorder;列表 / 空编辑器组获焦有描边(`editorGroupView.css`
   `.editor-group-container.empty.active:focus`)。**差异(刻意)**:VSCode 空编辑器组描边色 `editorGroup.focusedEmptyBorder` 默认只在
   高对比主题有值、编辑区全空时不画;这里四套主题都画 focusBorder(键盘用户 F6 / ⌘W 后要能看到焦点在哪)
@@ -105,7 +113,8 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 
 - `workbench.action.focusSideBar`(VSCode `sidebarActions.ts` FocusSideBarAction,`Focus into Primary Side Bar`,⌘0 / Ctrl+0),分类「查看」,三语
 - 侧栏已显示 → 按 F6 的侧栏落点聚焦(文件树当前项 / 第一个控件);隐藏 → 先显示,再同「显示资源管理器」聚焦(树就绪后 / 无工作区时下一帧)
-- ⌘0 归它:重置缩放只剩 VSCode 的 ⌘Numpad0(菜单「显示 › 重置缩放」显示 ⌘Numpad0,原生菜单不占 ⌘0;见 `src/__tests__/window-zoom/`)
+- ⌘0 归它:重置缩放只剩 VSCode 的 ⌘Numpad0(菜单「显示 › 重置缩放」把 ⌘NumPad0 写进标签、不设 accelerator —— macOS 上 `num0`
+  accelerator 会被主键盘 ⌘0 触发;见 `src/__tests__/window-zoom/`、`src/__tests__/app-menu-bar/` 第 2 条)
 - 终端里 ⌘0 让出(带 Meta),Win/Linux 的 Ctrl+0 照常进 shell(不在 VSCode commandsToSkipShell 默认列表)
 - 图片预览获焦时 ⌘0 仍是「适应窗口」(视图自己的键,先于全局快捷键)
 
@@ -114,4 +123,5 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 - `tests/e2e/keyboard-focus-parity.spec.ts`:代码编辑器 Tab 缩进、Esc+Tab 移出;编辑器里 F6 → 状态栏 → 侧栏 → 回编辑器;
   空编辑区 F6 进编辑区;编辑器 tab 上 ←/→ + Enter / Space 激活后焦点留在 tab,Tab 进入编辑区
 - `tests/e2e/keyboard-workbench-parts.spec.ts`:F6 循环经过活动栏;状态栏 ←/→ / Esc;空编辑器组键盘获焦有可见描边(截图);
-  ⌘0 聚焦侧栏、⌘1 回编辑器、缩放后 ⌘0 不重置缩放;命令面板「聚焦通知」→ 通知里 Esc 还回焦点
+  ⌘0 聚焦侧栏、⌘1 回编辑器、缩放后 ⌘0 不重置缩放;命令面板「聚焦通知」→ 通知里 Esc 还回焦点(两条通知 ↑ 后 Esc 仍回编辑器);
+  460px 窗口里停靠点所在项被隐藏后 F6 仍进状态栏、→ 走遍可见项 / Home / End;鼠标点 ✕ 关最后一个 tab 空组无描边、⌘W 后有

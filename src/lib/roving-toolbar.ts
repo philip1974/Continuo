@@ -1,6 +1,8 @@
 // 工具条式区域的 roving tabindex + 方向键移动(VSCode ActionBar / 状态栏):整个区域只有一个 Tab 停靠点(当前项 tabindex=0,
 // 其余 -1),区域内用方向键 / Home / End 在项之间移动(循环)。项 = 区域里可见、未禁用的按钮 / 链接;项由子组件各自渲染、
 // 随时增减(插件状态栏项、ribbon)→ MutationObserver 对账,只改 tabindex 属性(不在观察的属性里,不会自激)。
+// 可见 = 有布局盒(VSCode 状态栏只把可见项放进 ActionBar):窄窗口下容器查询把部分项 display:none(StatusBar 的 @max-lg:hidden),
+// 停靠点 / 方向键都跳过它们;这种显隐不改 DOM,MutationObserver 看不到 → 区域尺寸变化(ResizeObserver)时再对账。
 // 状态栏:←/↑ 上一项、→/↓ 下一项(VSCode workbench.statusBar.focusPrevious / focusNext);活动栏(纵向 ActionBar):↑ / ↓。
 // BDD: src/__tests__/keyboard-focus-parity/
 
@@ -11,17 +13,26 @@ export type RovingOrientation = 'horizontal' | 'vertical';
 
 const ITEM_SELECTOR = 'button:not([disabled]), a[href], [role="button"]:not([aria-disabled="true"])';
 
-/** 区域里的项(hidden 子树里的不算)。 */
-export function rovingItems(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(ITEM_SELECTOR)].filter((el) => el.closest('[hidden]') === null);
+function candidates(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(ITEM_SELECTOR)];
 }
 
-/** 让 current(不在项里 → 原来的停靠点,没有 → 第一项)成为唯一的 Tab 停靠点。 */
+/** 元素有布局盒(自身或祖先不是 display:none 等)。不支持 checkVisibility 的环境(jsdom)按可见。 */
+export function isRendered(el: Element): boolean {
+  return typeof el.checkVisibility !== 'function' || el.checkVisibility();
+}
+
+/** 区域里的项(hidden 子树里的、没有布局盒的不算)。 */
+export function rovingItems(root: HTMLElement): HTMLElement[] {
+  return candidates(root).filter((el) => el.closest('[hidden]') === null && isRendered(el));
+}
+
+/** 让 current(不在项里 → 原来的停靠点,没有 → 第一项)成为唯一的 Tab 停靠点;不是项的(隐藏 / 禁用)一律 -1。 */
 export function syncRovingTabStops(root: HTMLElement, current?: Element | null): void {
   const items = rovingItems(root);
   let stop = current ? items.find((el) => el === current) : undefined;
   stop ??= items.find((el) => el.getAttribute('tabindex') === '0') ?? items[0];
-  for (const el of items) el.setAttribute('tabindex', el === stop ? '0' : '-1');
+  for (const el of candidates(root)) el.setAttribute('tabindex', el === stop ? '0' : '-1');
 }
 
 function moveOf(key: string, orientation: RovingOrientation): RovingMove | null {
@@ -58,12 +69,18 @@ export function useRovingTabStops(ref: RefObject<HTMLElement | null>, rootKey?: 
     const root = ref.current;
     if (!root) return;
     syncRovingTabStops(root);
-    const observer = new MutationObserver(() => syncRovingTabStops(root, root.ownerDocument.activeElement));
+    const resync = (): void => syncRovingTabStops(root, root.ownerDocument.activeElement);
+    const observer = new MutationObserver(resync);
     observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'aria-disabled'] });
+    // 容器查询显隐跟随区域尺寸(popout 子窗里的区域用子窗的 ResizeObserver)
+    const RO = root.ownerDocument.defaultView?.ResizeObserver;
+    const resizeObserver = RO ? new RO(resync) : null;
+    resizeObserver?.observe(root);
     const onFocusIn = (e: FocusEvent): void => syncRovingTabStops(root, e.target as Element | null);
     root.addEventListener('focusin', onFocusIn);
     return () => {
       observer.disconnect();
+      resizeObserver?.disconnect();
       root.removeEventListener('focusin', onFocusIn);
     };
   }, [ref, rootKey]);

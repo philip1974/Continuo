@@ -1,5 +1,6 @@
 // 纯键盘在工作台区域间移动(VSCode 对齐):F6 循环经过活动栏;状态栏 roving + ←/→ / Home / End / Esc;空编辑器组键盘获焦有可见
-// 描边;⌘0 聚焦侧栏(不再重置缩放)、⌘1 回编辑器;命令面板「聚焦通知」→ 通知里 Esc 还回焦点。
+// 描边;⌘0 聚焦侧栏(不再重置缩放)、⌘1 回编辑器;命令面板「聚焦通知」→ 通知里 Esc 还回焦点(两条通知间 ↑ 后同样);
+// 窄窗口下状态栏停靠点 / 方向键跳过容器查询隐藏的项;鼠标点 ✕ 关最后一个 tab 不画键盘描边、⌘W 画。
 // BDD: src/__tests__/keyboard-focus-parity/、src/__tests__/unified-toast-notification/
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
@@ -161,4 +162,100 @@ test('命令面板「聚焦通知」→ 焦点进最新通知;Esc 还回编辑�
   await window.keyboard.press('Escape');
   await expect(window.locator('.cm-content')).toBeFocused();
   await expect(toast).toHaveCount(1);
+});
+
+test('两条通知:↑ 移到另一条后 Esc 仍回编辑器(不回上一条通知)', async ({ window }) => {
+  await realFocus(window);
+  // TS / Markdown 没有格式化程序 → 两条内容不同的 info 通知
+  await openATs(window);
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('editor.action.formatDocument'));
+  await window.keyboard.press('ControlOrMeta+KeyP');
+  await window.keyboard.type('README.md');
+  await expect(window.getByRole('option').filter({ hasText: 'README.md' }).first()).toBeVisible({ timeout: 5_000 });
+  await window.keyboard.press('Enter');
+  await expect(window.locator('[data-editor-panel-root] [role="tab"]')).toHaveCount(2, { timeout: 10_000 });
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('editor.action.formatDocument'));
+  const toasts = window.locator('.toast-viewport > .toast');
+  await expect(toasts).toHaveCount(2, { timeout: 5_000 });
+  await openATs(window);
+  await openCommandPalette(window);
+  await commandPaletteInput(window).fill('Focus Notification');
+  await expect(window.getByRole('option').filter({ hasText: /(Focus Notification Toast|聚焦通知提示|알림 토스트에 포커스)/ })).toHaveCount(1);
+  await window.keyboard.press('Enter');
+  const focusedToast = () =>
+    window.evaluate(() => [...document.querySelectorAll('.toast-viewport > .toast')].findIndex((t) => t.contains(document.activeElement)));
+  await expect.poll(focusedToast).toBe(1);
+  await window.keyboard.press('ArrowUp');
+  await expect.poll(focusedToast).toBe(0);
+  await window.keyboard.press('Escape');
+  await expect(window.locator('.cm-content')).toBeFocused();
+  await expect(toasts).toHaveCount(2);
+});
+
+test('窄窗口(460px):停靠点所在项被容器查询隐藏后 F6 仍进状态栏落在可见项上,→ / End 只在可见项间移动', async ({ window, electronApp }) => {
+  await realFocus(window);
+  await openATs(window);
+  const footer = window.locator('footer[data-workbench-part="statusbar"]');
+  const state = () =>
+    footer.evaluate((el) => {
+      const visible = [...el.querySelectorAll('button')].filter((b) => b.checkVisibility());
+      return {
+        index: visible.indexOf(document.activeElement as HTMLButtonElement),
+        count: visible.length,
+        stops: [...el.querySelectorAll('button[tabindex="0"]')].length,
+      };
+    });
+  // 宽窗口:停靠点移到编码项(窄窗口下会被隐藏),Esc 回编辑器
+  const encoding = await footer.evaluate((el) =>
+    [...el.querySelectorAll('button')].findIndex((b) => b.hasAttribute('data-statusbar-encoding')),
+  );
+  expect(encoding).toBeGreaterThan(0);
+  await window.keyboard.press('F6');
+  await expect.poll(() => inPart(window, 'statusbar')).toBe(true);
+  for (let i = 0; i < encoding; i += 1) await window.keyboard.press('ArrowRight');
+  await expect(footer.locator('[data-statusbar-encoding]')).toBeFocused();
+  await window.keyboard.press('Escape');
+  await expect(window.locator('.cm-content')).toBeFocused();
+
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(460, 700));
+  await expect.poll(() => window.evaluate(() => innerWidth)).toBeLessThanOrEqual(460);
+  await expect.poll(() => footer.locator('[data-statusbar-encoding]').evaluate((b) => b.checkVisibility())).toBe(false);
+  await window.keyboard.press('F6');
+  await expect.poll(() => inPart(window, 'statusbar')).toBe(true);
+  const start = await state();
+  expect(start.index).toBeGreaterThanOrEqual(0);
+  expect(start.stops).toBe(1);
+  // → 走遍可见项回到起点,每一步都在可见项上
+  const seen: number[] = [];
+  for (let i = 0; i < start.count; i += 1) {
+    await window.keyboard.press('ArrowRight');
+    seen.push((await state()).index);
+  }
+  expect(seen).toEqual(Array.from({ length: start.count }, (_, i) => (start.index + i + 1) % start.count));
+  await window.keyboard.press('Home');
+  expect((await state()).index).toBe(0);
+  await window.keyboard.press('End');
+  expect((await state()).index).toBe(start.count - 1);
+});
+
+test('关掉最后一个文件 tab:鼠标点 ✕ 后空组不画键盘描边;⌘W 后画', async ({ window }) => {
+  await realFocus(window);
+  const root = window.locator('[data-editor-panel-root]');
+  const ring = () =>
+    root.evaluate((el) => ({
+      focused: document.activeElement === el,
+      outline: getComputedStyle(el).outlineStyle,
+    }));
+  await openATs(window);
+  const close = window.locator('[data-editor-panel-root] [role="tab"] .wm-tab-nav-item__close').first();
+  await close.hover();
+  await window.mouse.down();
+  await window.mouse.up();
+  await expect.poll(ring).toEqual({ focused: true, outline: 'none' });
+  // 获焦后按键(焦点不动)也不让描边冒出来
+  await window.keyboard.press('Shift');
+  expect(await ring()).toEqual({ focused: true, outline: 'none' });
+  await openATs(window);
+  await window.keyboard.press('ControlOrMeta+KeyW');
+  await expect.poll(ring).toEqual({ focused: true, outline: 'solid' });
 });

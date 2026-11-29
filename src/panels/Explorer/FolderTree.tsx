@@ -1720,7 +1720,7 @@ export function FolderTree({ root }: { root: string }) {
     }
     return (
       // tabIndex=-1:「重试」成功但根目录为空时焦点落在这里(重试按钮已卸载,不掉到 body)
-      <div ref={emptyStateRef} tabIndex={-1} className="p-4 text-xs text-fg-dim outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring" role="status">
+      <div ref={emptyStateRef} tabIndex={-1} className="p-4 text-xs text-fg-dim outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring" role="status">
         {rootLoad === ROOT_LOADING ? tt('common.loading') : tt('panels.explorer.empty_folder')}
       </div>
     );

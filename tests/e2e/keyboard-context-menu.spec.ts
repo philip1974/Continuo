@@ -1,6 +1,6 @@
 // mac:代码编辑器 / 输入框里 ⇧F10(VSCode editor.action.showContextMenu)→ main 在光标处弹原生编辑菜单。
 // Playwright 看不到原生菜单:同 edit-context-menu.spec,在 main 里把 Menu.prototype.popup 换成记录器(不真正弹出),
-// 记下菜单项与弹出参数。BDD: src/__tests__/edit-context-menu/
+// 记下菜单项与弹出参数。光标滚出视口时先滚进来再弹。BDD: src/__tests__/edit-context-menu/
 import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { commandPaletteInput, openCommandPalette } from './helpers/palette';
@@ -83,3 +83,28 @@ test('输入框(命令面板)里 ⇧F10 → 普通编辑菜单(剪切 / 复制 /
   expect(popup!.items).toEqual(['cut', 'copy', 'paste', 'separator', 'selectall']);
   await expect(commandPaletteInput(window)).toBeFocused();
 });
+
+test('光标滚出视口时 ⇧F10:先把光标滚进来,菜单弹在光标附近(不在窗口顶 / 底边)', async ({ window, electronApp }) => {
+  await recordMenus(electronApp);
+  await openATs(window);
+  // 造一个长文档,光标留在最后一行,再把视口滚到顶部(光标滚出视口)
+  for (let i = 0; i < 80; i += 1) await window.keyboard.press('Enter');
+  await window.keyboard.type('// caret');
+  await window.evaluate(() => {
+    document.querySelector('.cm-scroller')!.scrollTop = 0;
+  });
+  await expect.poll(() => window.evaluate(() => document.querySelector('.cm-scroller')!.scrollTop)).toBe(0);
+  await window.keyboard.press('Shift+F10');
+  await expect.poll(async () => (await popups(electronApp)).length).toBe(1);
+  const [popup] = await popups(electronApp);
+  const caret = await window.evaluate(() => {
+    const scroller = document.querySelector('.cm-scroller')!.getBoundingClientRect();
+    const r = document.querySelector('.cm-cursor-primary, .cm-cursor')!.getBoundingClientRect();
+    return { x: r.left, y: r.bottom, inView: r.top >= scroller.top && r.bottom <= scroller.bottom };
+  });
+  expect(caret.inView).toBe(true);
+  expect(Math.abs(popup!.x! - caret.x)).toBeLessThanOrEqual(3);
+  expect(Math.abs(popup!.y! - caret.y)).toBeLessThanOrEqual(3);
+  await expect(window.locator('.cm-content')).toBeFocused();
+});
+

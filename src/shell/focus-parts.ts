@@ -48,13 +48,16 @@ function focusPart(doc: Document, part: Part): boolean {
     if (panel) focusPanelContent(panel.api);
     else root.querySelector<HTMLElement>('[data-dock-empty]')?.focus();
   } else {
-    // 侧栏:Explorer 树的当前项(roving tabindex=0);状态栏 / 活动栏:roving 停靠点(上次聚焦的项,VSCode 同);都没有时退到
-    // 第一个控件。
-    const target =
-      (part === 'sidebar'
+    // 侧栏:Explorer 树的当前项(roving tabindex=0);状态栏 / 活动栏:roving 停靠点(上次聚焦的项,VSCode 同);没有、或它聚焦不了
+    //(窄窗口下容器查询隐藏的状态栏项)时依次退到能聚焦的第一个控件。
+    const preferred =
+      part === 'sidebar'
         ? root.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')
-        : root.querySelector<HTMLElement>('[tabindex="0"]')) ?? root.querySelector<HTMLElement>(TABBABLE);
-    target?.focus();
+        : root.querySelector<HTMLElement>('[tabindex="0"]');
+    for (const el of [preferred, ...root.querySelectorAll<HTMLElement>(TABBABLE)]) {
+      el?.focus();
+      if (el && doc.activeElement === el) break;
+    }
   }
   return root.contains(doc.activeElement);
 }

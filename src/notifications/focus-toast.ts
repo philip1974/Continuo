@@ -1,12 +1,15 @@
 // 键盘进出通知(VSCode notificationsCommands):「聚焦通知」notifications.focusToasts(无默认键,只进命令面板)把焦点交给最新
 // 一条通知的第一个可操作元素(操作按钮 / ×);通知之间 ↑ / ↓(notifications.focusPreviousToast / focusNextToast),Home / End
 // 到最旧 / 最新(focusFirstToast / focusLastToast);通知里 Esc 把焦点还回进入通知之前的位置(见 Toast)。
+// 「进入通知之前」按视口记(焦点从视口外进来时的 relatedTarget):通知之间移动不改写它,Esc、关掉获焦的通知(× / 操作按钮 /
+// 到时)都还给它。
 // 通知视口在触发命令的窗口(主窗 / popout 子窗各有一份)。
 // BDD: src/__tests__/unified-toast-notification/
 
-import type { KeyboardEvent } from 'react';
+import type { FocusEvent, KeyboardEvent } from 'react';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
+import { focusWorkbenchPart } from '@/shell/focus-parts';
 
 export const FOCUS_NOTIFICATION_TOAST_COMMAND_ID = 'notifications.focusToasts';
 
@@ -37,6 +40,32 @@ export function handleToastListKeyDown(e: KeyboardEvent<HTMLElement>): void {
   const next =
     e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : e.key === 'ArrowDown' ? (idx + 1) % n : (idx - 1 + n) % n;
   if (focusToast(toasts[next])) e.preventDefault();
+}
+
+/** 视口 → 焦点进入视口之前所在的元素(没有 / 不可聚焦 → null)。 */
+const entryFocus = new WeakMap<Element, HTMLElement | null>();
+
+/** 视口的 onFocus(focusin 冒泡):焦点从视口外进来 → 记下来处;在通知之间移动(来处在视口内)不改写。 */
+export function trackToastEntryFocus(e: FocusEvent<HTMLElement>): void {
+  const from = e.relatedTarget;
+  if (from && e.currentTarget.contains(from)) return;
+  // 跨文档(popout)节点不是本窗口的 HTMLElement 实例,按 focus 方法判断。
+  entryFocus.set(e.currentTarget, from && 'focus' in from ? (from as HTMLElement) : null);
+}
+
+/**
+ * 焦点离开通知(Esc / 获焦的通知被关掉):还给进入视口之前的元素;它已不在(如命令面板的输入框)/ 在视口里 / 聚焦不了 →
+ * 活动编辑器(F6 的 dock 落点,VSCode 通知里 Esc / 移除获焦的最后一条通知同样回编辑器组)。
+ */
+export function restoreFocusFromToast(toast: HTMLElement): void {
+  const viewport = toast.closest('.toast-viewport');
+  const doc = toast.ownerDocument;
+  const prev = viewport ? entryFocus.get(viewport) : null;
+  if (prev?.isConnected && !viewport?.contains(prev)) {
+    prev.focus();
+    if (!viewport?.contains(doc.activeElement)) return;
+  }
+  focusWorkbenchPart('dock', doc);
 }
 
 export function notificationCommandSpecs(): CommandSpec[] {

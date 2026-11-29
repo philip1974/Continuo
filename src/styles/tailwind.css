@@ -5,3 +5,7 @@
 @import "../design/index.css" layer(components);
 @import "./forced-colors.css";
 @import "./high-contrast.css";
+
+/* 键盘带来的焦点(只经脚本聚焦的面板根描边)::focus-visible 且获焦时最近一次输入是键盘(<html data-keyboard-focus>,
+ * 见 src/shell/keyboard-focus-modality.ts)—— 鼠标关最后一个 tab 后焦点交给空编辑器组根不画键盘描边。 */
+@custom-variant keyboard-focus (:root[data-keyboard-focus] &:focus-visible);

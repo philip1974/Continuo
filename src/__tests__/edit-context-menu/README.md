@@ -35,6 +35,9 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
     (`code` / `code-format` / `code-definition`,同右键),其它 CodeMirror(Milkdown 里的代码块)按普通可编辑元素。
   - 输入框 / 多行文本框:没有可取的光标坐标 → 控件左下角;只读 / 禁用 → 不可编辑(同 Chromium 右键:只给「复制」)。
   - contenteditable(Milkdown):选区末端矩形的左下角,取不到 → 元素左下角。
+  - 光标滚出视口时先把它滚进来再取坐标(VSCode `contextmenu.ts`:键盘打开时 `revealPosition` 后再取光标位置):CodeMirror 发
+    `scrollIntoView` 事务、等它的测量 / 滚动帧过后取主选区 head 的坐标;contenteditable 逐层滚动可滚动的祖先,让选区末端进入可视区。
+    菜单不弹在窗口顶 / 底边上。
 - main(`popupEditContextMenuAt`,`keyboard-menu-main.spec.ts`):按 renderer 给的「可编辑 / 有选区」换算成右键时的 editFlags
   (可编辑:可粘贴 / 全选,有选区才可剪切 / 复制),用同一个 `buildEditContextMenuTemplate` 生成菜单,弹在发起方窗口(带 `popoutName` →
   它打开的那个子窗)的光标处(CSS 像素 × 窗口缩放)。坐标非法 / 多余字段拒收;子窗已关 → 不弹。
@@ -44,4 +47,4 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
 ## 端到端
 
 - `tests/e2e/keyboard-context-menu.spec.ts`(mac):代码编辑器里 ⇧F10 → 弹出一次编辑器菜单(带编辑器项),位置在光标左下角、弹在主窗;
-  命令面板输入框里 ⇧F10 → 普通编辑菜单。同 `edit-context-menu.spec.ts`,在 main 里把 `Menu.prototype.popup` 换成记录器(不真正弹出)。
+  命令面板输入框里 ⇧F10 → 普通编辑菜单;光标滚出视口时 ⇧F10 → 光标先滚回视口,菜单在光标左下角。同 `edit-context-menu.spec.ts`,在 main 里把 `Menu.prototype.popup` 换成记录器(不真正弹出)。

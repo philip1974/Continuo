@@ -204,7 +204,7 @@ export function Output() {
   if (active === null) {
     return (
       // 没有任何控件:根是打开 / 显示输出后的焦点落点(只经脚本聚焦,不进 Tab 顺序;BDD: open-panel-focus)。
-      <div tabIndex={-1} data-panel-focus-root="" className="flex h-full w-full overflow-auto outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring">
+      <div tabIndex={-1} data-panel-focus-root="" className="flex h-full w-full overflow-auto outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring">
         <EmptyState>{t('panels.output.empty')}</EmptyState>
       </div>
     );
@@ -213,7 +213,7 @@ export function Output() {
   const channelLabel = t('panels.output.channel');
   const autoScrollLabel = t(autoScroll ? 'panels.output.auto_scroll_off' : 'panels.output.auto_scroll_on');
   return (
-    <div tabIndex={-1} data-panel-focus-root="" className="flex h-full w-full flex-col outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring">
+    <div tabIndex={-1} data-panel-focus-root="" className="flex h-full w-full flex-col outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring">
       <div className="flex h-8 shrink-0 items-center gap-1 border-b border-line px-2">
         <Button
           ref={triggerRef}

@@ -117,7 +117,7 @@ export function WelcomePage(): ReactNode {
       tabIndex={-1}
       data-editor-focus-target=""
       data-welcome-page=""
-      className="@container h-full w-full overflow-auto bg-canvas text-fg outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring"
+      className="@container h-full w-full overflow-auto bg-canvas text-fg outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring"
     >
       <div className="mx-auto flex max-w-4xl flex-col gap-8 px-4 py-8 @md:px-10 @md:py-12">
         <header className="flex flex-col gap-1 px-3">

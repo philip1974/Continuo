@@ -55,6 +55,7 @@ import { readDockLayout } from './layout-prefetch';
 import { trackPopoutDocuments } from './popout-documents';
 import { trackPopoutStylesheets } from './popout-stylesheets';
 import { trackEditContextMenuKey } from '@/shell/edit-context-menu-key';
+import { trackKeyboardFocusModality } from '@/shell/keyboard-focus-modality';
 import { trackPopoutWindowTitles } from './popout-window-titles';
 import { isMainWindowDockEmpty, mainWindowAddPosition, trackGroupMru } from './group-mru';
 import { keepSidePanelWidth } from './side-panel-width';
@@ -393,6 +394,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
         trackPopoutStylesheets(),
         // mac:可编辑元素里 ⇧F10 / 菜单键弹原生编辑菜单(主窗与 popout 子窗;BDD: src/__tests__/edit-context-menu/)。
         trackEditContextMenuKey(),
+        // 获焦方式(键盘 / 指针)标在主窗与子窗 <html> 上:面板根的键盘焦点描边只在键盘获焦时画(BDD: keyboard-focus-parity)。
+        trackKeyboardFocusModality(),
         // popout 子窗原生标题 = 子窗自己的活动文件 / 面板(dockview 只在开窗时抄一次主窗标题)。
         trackPopoutWindowTitles(event.api),
         // 关掉活动组 / popout 子窗后激活最近使用的组、收回的面板获焦(VSCode),而非 dockview 默认的最早的组。

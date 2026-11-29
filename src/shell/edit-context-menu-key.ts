@@ -2,6 +2,7 @@
 // Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 contextmenu → main 的原生编辑菜单照常弹出(edit-context-menu),不重复处理;
 // mac 的 Chromium 不这样做 → 这里在主窗与 popout 子窗的文档上(捕获阶段)接住,经 IPC 让 main 在光标处弹同一份菜单
 //(代码编辑器带编辑器项)。位置同 VSCode:光标(主选区 head)的左下角;输入框没有可取的光标坐标 → 控件左下角。
+// 光标滚出视口时先把它滚进来再取坐标(VSCode contextmenu.ts:键盘打开时先 revealPosition 再取光标位置),菜单不弹在窗口边上。
 // 终端(xterm 的隐藏 textarea)不管:终端自己的菜单处理 ⇧F10(terminal-hotkeys)。
 // BDD: src/__tests__/edit-context-menu/
 
@@ -21,8 +22,36 @@ function bottomLeft(rect: { left: number; bottom: number }): { x: number; y: num
   return { x: Math.max(0, rect.left), y: Math.max(0, rect.bottom) };
 }
 
-/** 焦点元素对应的菜单请求;不是可编辑文本控件(或是终端)→ null。 */
-export function editContextMenuRequestFor(el: Element | null): EditContextMenuRequest | null {
+/** 下一帧(CodeMirror 的测量在 rAF 里,先注册的先执行:滚动与重绘已完成)。 */
+function nextFrame(view: EditorView): Promise<void> {
+  const win = view.dom.ownerDocument.defaultView ?? window;
+  return new Promise((resolve) => win.requestAnimationFrame(() => resolve()));
+}
+
+/** Range 末端的光标矩形(没有尺寸 → null)。 */
+function caretRectOf(range: Range): DOMRect | null {
+  const rects = range.getClientRects();
+  const caret = rects.length > 0 ? rects[rects.length - 1]! : null;
+  return caret && (caret.width > 0 || caret.height > 0) ? caret : null;
+}
+
+/** 逐层滚动可滚动的祖先,让光标矩形进入其可视区(同 ProseMirror scrollRectIntoView 的纵向部分)。 */
+function revealCaret(target: HTMLElement, range: Range): void {
+  const win = target.ownerDocument.defaultView;
+  for (let el = target as HTMLElement | null; el; el = el.parentElement) {
+    if (el.scrollHeight <= el.clientHeight) continue;
+    const overflow = win?.getComputedStyle(el).overflowY;
+    if (overflow !== 'auto' && overflow !== 'scroll') continue;
+    const caret = caretRectOf(range);
+    if (!caret) return;
+    const box = el.getBoundingClientRect();
+    if (caret.bottom > box.bottom) el.scrollTop += caret.bottom - box.bottom;
+    else if (caret.top < box.top) el.scrollTop -= box.top - caret.top;
+  }
+}
+
+/** 焦点元素对应的菜单请求(光标已滚进视口后的坐标);不是可编辑文本控件(或是终端)→ null。 */
+export function editContextMenuRequestFor(el: Element | null): Promise<EditContextMenuRequest> | null {
   if (!el || typeof (el as HTMLElement).tagName !== 'string') return null;
   const target = el as HTMLElement;
   if (target.closest('.xterm')) return null;
@@ -30,13 +59,18 @@ export function editContextMenuRequestFor(el: Element | null): EditContextMenuRe
   const view = cm ? EditorView.findFromDOM(cm) : null;
   if (view) {
     const main = view.state.selection.main;
-    const caret = view.coordsAtPos(main.head) ?? view.contentDOM.getBoundingClientRect();
-    return {
-      ...bottomLeft(caret),
+    const rest = {
       editable: view.state.facet(EditorView.editable),
       hasSelection: !main.empty,
       kind: codeEditorContextMenuKindOf(view),
     };
+    // 把主选区 head 滚进视口(已在视口内不滚),等 CodeMirror 的测量 / 滚动帧过后再取坐标
+    view.dispatch({ scrollIntoView: true });
+    return nextFrame(view).then(() => {
+      const head = view.state.selection.main.head;
+      const caret = view.coordsAtPos(head) ?? view.contentDOM.getBoundingClientRect();
+      return { ...bottomLeft(caret), ...rest };
+    });
   }
   if (target.tagName === 'TEXTAREA' || isTextInput(target)) {
     const field = target as HTMLInputElement | HTMLTextAreaElement;
@@ -46,24 +80,24 @@ export function editContextMenuRequestFor(el: Element | null): EditContextMenuRe
     } catch {
       // 不支持选区的类型(如 email 在部分实现里):按无选区
     }
-    return {
+    return Promise.resolve({
       ...bottomLeft(field.getBoundingClientRect()),
       editable: !field.readOnly && !field.disabled,
       hasSelection,
       kind: null,
-    };
+    });
   }
   if (target.isContentEditable) {
     const selection = target.ownerDocument.getSelection();
     const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-    const rects = range ? range.getClientRects() : null;
-    const caret = rects && rects.length > 0 ? rects[rects.length - 1]! : null;
-    return {
-      ...bottomLeft(caret && (caret.width > 0 || caret.height > 0) ? caret : target.getBoundingClientRect()),
+    if (range) revealCaret(target, range);
+    const caret = range ? caretRectOf(range) : null;
+    return Promise.resolve({
+      ...bottomLeft(caret ?? target.getBoundingClientRect()),
       editable: true,
       hasSelection: selection !== null && !selection.isCollapsed,
       kind: null,
-    };
+    });
   }
   return null;
 }
@@ -79,8 +113,8 @@ function keyHandler(doc: Document): (e: KeyboardEvent) => void {
     if (!request) return;
     e.preventDefault();
     const popoutName = doc === document ? undefined : doc.defaultView?.name;
-    void Promise.resolve()
-      .then(() => coApi.window.showEditContextMenu(popoutName ? { ...request, popoutName } : request))
+    void request
+      .then((r) => coApi.window.showEditContextMenu(popoutName ? { ...r, popoutName } : r))
       .catch(() => undefined);
   };
 }

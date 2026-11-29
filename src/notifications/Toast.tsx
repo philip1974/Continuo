@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent, ReactNode } from 'react';
-import { focusWorkbenchPart } from '@/shell/focus-parts';
+import { restoreFocusFromToast } from './focus-toast';
 import type { Notification } from './types';
 import { Button } from '@/design';
 import { SeverityIcon } from '@/lib/ui-icons';
@@ -31,9 +31,6 @@ export function Toast({
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  // 焦点进入 toast 前所在的元素(focusin 的 relatedTarget);toast 卸载时若焦点在其内,还给它,
-  // 否则节点移除后焦点落到 body(Tab 到 × 停住,计时到 / 点 × 后键盘用户丢失位置)。
-  const prevFocusRef = useRef<HTMLElement | null>(null);
 
   const paused = hovered || focusWithin;
   useEffect(() => {
@@ -42,33 +39,22 @@ export function Toast({
     return () => onResume(id);
   }, [paused, id, onPause, onResume]);
 
-  // layout cleanup 在 React 移除 DOM 之前执行,此时还能看到焦点仍在本节点内。
+  // 卸载(到时 / 点 × / 操作按钮)时焦点在本条里 → 还给进入通知之前的元素(见 restoreFocusFromToast),否则节点移除后焦点落到
+  // body(键盘用户丢失位置)。layout cleanup 在 React 移除 DOM 之前执行,此时还能看到焦点仍在本节点内、本节点仍在视口里。
   useLayoutEffect(() => {
     const root = rootRef.current;
     return () => {
-      const prev = prevFocusRef.current;
-      if (!root || !prev || !prev.isConnected) return;
-      if (root.contains(root.ownerDocument.activeElement)) prev.focus();
+      if (root?.contains(root.ownerDocument.activeElement)) restoreFocusFromToast(root);
     };
   }, []);
 
-  const onFocus = (e: FocusEvent<HTMLDivElement>) => {
-    setFocusWithin(true);
-    const from = e.relatedTarget;
-    // 跨文档(popout)节点不是本窗口的 HTMLElement 实例,按 focus 方法判断。
-    if (from && !e.currentTarget.contains(from) && 'focus' in from) {
-      prevFocusRef.current = from as HTMLElement;
-    }
-  };
+  const onFocus = () => setFocusWithin(true);
   // Esc(VSCode:通知里 Esc 收起通知、焦点回编辑器):焦点还回进入通知之前的元素;它已不在(如命令面板的输入框)→ 活动编辑器。
   // 通知不关闭(没有通知中心可回看,关掉就丢了)。
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Escape' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
-    const prev = prevFocusRef.current;
-    const doc = e.currentTarget.ownerDocument;
-    if (prev?.isConnected && !e.currentTarget.contains(prev)) prev.focus();
-    else focusWorkbenchPart('dock', doc);
+    restoreFocusFromToast(e.currentTarget);
   };
   const onBlur = (e: FocusEvent<HTMLDivElement>) => {
     if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return;
