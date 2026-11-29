@@ -489,13 +489,26 @@ describe('fetchMarketplaceIndex', () => {
     await fetchMarketplaceIndex();
 
     // 网络断
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
-    const r = await fetchMarketplaceIndex(true);
+    const offline = new Error('offline');
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(offline);
+    const onStale = vi.fn();
+    const r = await fetchMarketplaceIndex(true, onStale);
     expect(r).toHaveLength(1);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('falling back to cache'),
       expect.anything(),
     );
+    // 回落缓存要告知调用方(更新检查据此判「检查不完整」),错误为稳定码、原错误在 cause
+    expect(onStale).toHaveBeenCalledTimes(1);
+    expect((onStale.mock.calls[0]![0] as Error).message).toBe('MARKETPLACE_NETWORK');
+    expect((onStale.mock.calls[0]![0] as Error).cause).toBe(offline);
+  });
+
+  it('网络成功 → 不调用 onStaleFallback', async () => {
+    mockFetch({ ok: true, data: [SAMPLE_ENTRY] });
+    const onStale = vi.fn();
+    await fetchMarketplaceIndex(true, onStale);
+    expect(onStale).not.toHaveBeenCalled();
   });
 
   it('HTTP 非 2xx → 当作网络失败,无 cache 时抛 MARKETPLACE_NETWORK,状态码附在 status', async () => {
@@ -730,13 +743,22 @@ describe('fetchPluginManifest', () => {
     expect(r).toEqual({ id: 'a', name: 'A', version: '1.0.0', minLMVersion: '2.0.0' });
   });
 
-  it('HTTP 非 2xx → 抛 HTTP {status}', async () => {
+  // 与索引同口径:网络类失败抛稳定码 MARKETPLACE_NETWORK(「检查更新失败」按 errors.<CODE> 本地化),HTTP 状态码随 status 带出。
+  it('HTTP 非 2xx → 抛 MARKETPLACE_NETWORK + status', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response('', { status: 404 }),
     );
-    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(
-      /HTTP 404/,
-    );
+    const thrown = (await fetchPluginManifest(SAMPLE_ENTRY).catch((e: unknown) => e)) as Error & { status?: number };
+    expect(thrown.message).toBe('MARKETPLACE_NETWORK');
+    expect(thrown.status).toBe(404);
+  });
+
+  it('断网(fetch reject)→ 抛 MARKETPLACE_NETWORK,原错误在 cause', async () => {
+    const err = new TypeError('Failed to fetch');
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(err);
+    const thrown = (await fetchPluginManifest(SAMPLE_ENTRY).catch((e: unknown) => e)) as Error;
+    expect(thrown.message).toBe('MARKETPLACE_NETWORK');
+    expect(thrown.cause).toBe(err);
   });
 
   it('manifest 缺字段 → 抛 invalid id / name / version', async () => {

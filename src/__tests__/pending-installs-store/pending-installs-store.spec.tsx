@@ -108,7 +108,7 @@ beforeEach(() => {
   });
   fetchIndexMock.mockReset();
   fetchIndexMock.mockResolvedValue([ENTRY]);
-  useUpdateStore.setState({ remoteVersions: new Map(), dismissed: new Map(), refresh: async () => {} });
+  useUpdateStore.setState({ remoteVersions: new Map(), dismissed: new Map(), refresh: async () => ({ ok: true, failed: 0 }) });
   useReviewsStore.setState({ byPid: new Map(), loading: false, error: null, lastFetchedAt: Date.now() });
   installApi(vi.fn().mockResolvedValue(INSTALLED));
 });

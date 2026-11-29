@@ -1334,6 +1334,8 @@ export const en = {
   'marketplace.check_updates': 'Check for updates',
   'marketplace.updates_checking': 'Checking for updates…',
   'marketplace.updates_none': 'All installed plugins are up to date',
+  'marketplace.updates_failed': 'Couldn’t check for updates: {message}',
+  'marketplace.updates_partial_failed': 'Some plugins couldn’t be checked for updates: {message}',
   'marketplace.reviews.refresh_failed': 'Failed to refresh reviews: {message}',
   'marketplace.reviews.unavailable': 'Ratings are unavailable: no GitHub token is configured (set CONTINUO_MARKETPLACE_GITHUB_TOKEN to enable).',
   'marketplace.reviews.official_review': 'Officially reviewed',

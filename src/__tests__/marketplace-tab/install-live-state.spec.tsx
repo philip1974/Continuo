@@ -53,7 +53,7 @@ beforeEach(() => {
   _resetPendingInstallsForTest();
   state.list = [];
   notifyUserPluginListChanged();
-  useUpdateStore.setState({ remoteVersions: new Map(), dismissed: new Map(), refresh: async () => {} });
+  useUpdateStore.setState({ remoteVersions: new Map(), dismissed: new Map(), refresh: async () => ({ ok: true, failed: 0 }) });
   fetchIndexMock.mockReset();
   fetchIndexMock.mockResolvedValue([
     { id: 'a', name: 'A', description: 'd', author: 'me', repo: 'me/a', branch: 'main', tags: [], verified: false },

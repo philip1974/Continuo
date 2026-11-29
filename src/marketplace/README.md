@@ -19,7 +19,7 @@ A read-only browser over a curated plugin index hosted on GitHub. Continuo does 
 | File | Role |
 |---|---|
 | `types.ts` | `MarketplaceEntry` (the index row shape) + URL builders `entryToGitUrl` / `entryToManifestUrl`. |
-| `fetcher.ts` | `fetchMarketplaceIndex(forceRefresh?)` and `fetchPluginManifest(entry)`. Uses `getCachedFetch()` from `plugins/sandbox-sweep.ts` because the sandbox sweeper otherwise nukes `globalThis.fetch` from the renderer scope. |
+| `fetcher.ts` | `fetchMarketplaceIndex(forceRefresh?, onStaleFallback?)` and `fetchPluginManifest(entry)`. Uses `getCachedFetch()` from `plugins/sandbox-sweep.ts` because the sandbox sweeper otherwise nukes `globalThis.fetch` from the renderer scope. |
 | `filter.ts` | Pure-function search / tag filtering for the rendered list. |
 | `semver.ts` | Comparator for "update available" badges. |
 | `update-store.ts` | Tracks which installed plugins have a newer manifest version upstream. |

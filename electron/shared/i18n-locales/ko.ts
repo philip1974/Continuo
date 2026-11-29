@@ -1295,6 +1295,8 @@ export const ko: Record<TranslationKey, string> = {
   'marketplace.check_updates': '업데이트 확인',
   'marketplace.updates_checking': '업데이트 확인 중…',
   'marketplace.updates_none': '설치된 플러그인이 모두 최신 버전입니다',
+  'marketplace.updates_failed': '업데이트를 확인하지 못했습니다: {message}',
+  'marketplace.updates_partial_failed': '일부 플러그인의 업데이트를 확인하지 못했습니다: {message}',
   'marketplace.reviews.refresh_failed': '리뷰 새로 고침 실패: {message}',
   'marketplace.reviews.unavailable': '평점을 사용할 수 없습니다: GitHub 토큰이 설정되지 않았습니다(CONTINUO_MARKETPLACE_GITHUB_TOKEN 설정 시 사용 가능).',
   'marketplace.reviews.official_review': '공식 검토됨',

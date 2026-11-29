@@ -13,8 +13,17 @@
 2. 启动:插件扫描完成时读设置(`initPluginsThenCheckUpdates(manager, refresh, autoCheckUpdatesEnabled)`),关 → 不调用
    `refresh`,零请求;开 → 照旧检查一次。
 3. 插件市场页:挂载时开 → 顺带检查(此前行为);关 → 只拉市场列表本身(浏览市场需要它),不拉已装插件的 manifest。
-4. 市场页「检查更新」:手动检查(进行中禁用、`aria-busy`);完成后没有可用更新 → 显示「已安装的插件都是最新版本」
-   (`role=status`);有 → 卡片出现「更新」按钮、侧栏角标(同自动检查)。
+4. 市场页「检查更新」:手动检查(进行中禁用、`aria-busy`);完成后三态(`refresh()` 返回 `{ ok, failed, error }`,
+   索引抛 / 回落缓存或任一已装插件的 manifest 没拉到即 `ok: false`):
+   - 检查完整且没有可用更新 → 「已安装的插件都是最新版本」(`role=status`);
+   - 检查不完整且没有可用更新 → 「检查更新失败:<原因>」(`role=alert`,错误色;原因走 localize-error,断网 =「无法连接插件市场」),
+     **不显示「已是最新」**(断网时此前误报已是最新);
+   - 有可用更新 → 卡片出现「更新」按钮、侧栏角标(同自动检查);检查不完整时另提示「部分插件未能检查更新:<原因>」(`role=status`)。
+   对齐 VSCode `workbench.extensions.action.checkForUpdates`:`checkForUpdates()` 里 `galleryService.getExtensions` 失败即 reject,
+   命令报错,只有成功且没有过期扩展才弹「All extensions are up to date」。
+5. 设置由关变开(本窗口改,或别的窗口改后经 main 广播同步到本窗口设置 store)→ 主窗立即检查一次(`checkUpdatesWhenAutoCheckEnabled`,
+   main-app 接线);开着再写开、开 → 关不检查。对齐 VSCode `ExtensionsWorkbenchService` 的 `onDidChangeConfiguration`:
+   `AutoCheckUpdatesConfigurationKey` 变化且已开 → `checkForUpdates('Enabled auto check updates')`。
 
 ## 刻意差异
 
@@ -24,4 +33,5 @@
 ## 规范
 
 - `auto-check-updates.spec.tsx`:设置项默认值与三语;启动关 → 索引 / manifest 替身零调用,开 → 各一次;市场页关 → 只拉列表、
-  manifest 零调用,「检查更新」后调用并显示已是最新;开 → 挂载即检查。
+  manifest 零调用,「检查更新」后调用并显示已是最新;开 → 挂载即检查;「检查更新」三态(manifest 失败 / 索引回落缓存 → 检查失败、
+  不显示已是最新;部分失败但有更新 → 显示更新 + 部分失败提示);关 → 开立即检查(本窗口 / 跨窗同步),开 → 开 / 开 → 关不检查。

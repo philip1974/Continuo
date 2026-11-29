@@ -1287,6 +1287,8 @@ export const zh: Record<TranslationKey, string> = {
   'marketplace.check_updates': '检查更新',
   'marketplace.updates_checking': '正在检查更新…',
   'marketplace.updates_none': '已安装的插件都是最新版本',
+  'marketplace.updates_failed': '检查更新失败：{message}',
+  'marketplace.updates_partial_failed': '部分插件未能检查更新：{message}',
   'marketplace.reviews.refresh_failed': '刷新评分失败：{message}',
   'marketplace.reviews.unavailable': '评分暂不可用：未配置 GitHub 令牌（设置 CONTINUO_MARKETPLACE_GITHUB_TOKEN 后可用）。',
   'marketplace.reviews.official_review': '已通过官方审核',

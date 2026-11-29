@@ -64,7 +64,7 @@ describe('评分区标明「以你的 GitHub 身份获取」', () => {
     (fetchMarketplaceIndex as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
       { id: 'a', name: 'A', description: 'd', author: 'me', repo: 'me/a', branch: 'main', tags: [], verified: false },
     ]);
-    useUpdateStore.setState({ refresh: async () => {} });
+    useUpdateStore.setState({ refresh: async () => ({ ok: true, failed: 0 }) });
     useReviewsStore.setState({ byPid: new Map(), loading: false, error: null, unavailable: false, lastFetchedAt: null, refresh: async () => {}, ...state });
     const view = render(<MarketplaceTab />);
     await waitFor(() => expect(view.container.textContent).toContain('A'));

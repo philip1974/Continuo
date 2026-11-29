@@ -32,17 +32,22 @@ entryToGitUrl / entryToManifestUrl 把 entry.repo + branch 拼成可用 URL。**
 - 另按 `git check-ref-format` 拒:任意位置 `..`、组件以 `.` 开头或以 `.lock` 结尾、整体以 `.` 结尾(否则 clone 必败)
 - 显式 `HEAD` 拒(`git check-ref-format --branch HEAD` 非零;按字面区分大小写,`head`/`foo/HEAD` 合法);缺省 branch 时 URL 内部用 `HEAD`、clone 不传 `--branch`
 
-### fetchMarketplaceIndex(forceRefresh = false)
+### fetchMarketplaceIndex(forceRefresh = false, onStaleFallback?)
 
 - in-memory cache 优先,过期前 free hit
 - memory cache miss → sessionStorage cache 兜底(冷启重 hydrate)
 - cache 全部 miss → fetch 网络,成功更新两层 cache
-- fetch 失败 + 有 cache → 返 cache(过期也返,better than nothing)
+- fetch 失败 + 有 cache → 返 cache(过期也返,better than nothing),并以该错误调 `onStaleFallback`(更新检查据此判「不完整」)
 - fetch 失败 + 无 cache → 抛
 - 网络类失败(fetch 本身 reject:断网 TypeError('Failed to fetch') / 超时 / 中止;HTTP 非 2xx)统一抛稳定码
   `MARKETPLACE_NETWORK`(原错误在 `cause`,HTTP 失败另带 `status`),界面按 `errors.MARKETPLACE_NETWORK` 三语本地化,
   不把英文原文透给用户
 - forceRefresh=true → 跳缓存直接 fetch
+
+### fetchPluginManifest(entry)
+
+- 网络类失败与索引同口径:fetch reject → `MARKETPLACE_NETWORK`(原错误在 `cause`);HTTP 非 2xx → `MARKETPLACE_NETWORK` + `status`
+  (「检查更新失败」提示按 `errors.MARKETPLACE_NETWORK` 本地化)
 
 ### 点赞数 / 计数判定(`isReviewCount`)
 

@@ -186,7 +186,7 @@ describe('市场卡片安装:aria-disabled 保持可聚焦,防重复触发', () 
     (fetchMarketplaceIndex as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
       { id: 'm.p', name: 'MP', description: 'd', author: 'me', repo: 'me/mp', branch: 'main', tags: [], verified: false },
     ]);
-    useUpdateStore.setState({ remoteVersions: new Map(), dismissed: new Map(), refresh: async () => {} });
+    useUpdateStore.setState({ remoteVersions: new Map(), dismissed: new Map(), refresh: async () => ({ ok: true, failed: 0 }) });
     useReviewsStore.setState({ byPid: new Map(), loading: false, error: null, unavailable: false, lastFetchedAt: Date.now() });
     let resolveInstall!: (v: unknown) => void;
     const installFromGit = vi.fn(() => new Promise((r) => (resolveInstall = r)));

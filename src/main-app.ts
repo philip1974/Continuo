@@ -33,7 +33,7 @@ import { isPopoutWindow } from './lib/popout-mode';
 import { prefetchDockLayout } from './shell/dock/layout-prefetch';
 import { installPopoutWindowMoveHook } from './shell/dock/popout-window-move';
 import { installPopoutWindowStateTracking } from './shell/dock/popout-window-state';
-import { autoCheckUpdatesEnabled, useUpdateStore } from './marketplace/update-store';
+import { autoCheckUpdatesEnabled, checkUpdatesWhenAutoCheckEnabled, useUpdateStore } from './marketplace/update-store';
 import { useKeybindingsStore } from './plugins/keybindings/keybindings-store';
 import {
   getStoredSettingValue,
@@ -237,6 +237,8 @@ export async function init(): Promise<void> {
   ).catch(
     (err) => console.warn('[main] user plugin manager init failed', err),
   );
+  // 设置「自动检查插件更新」关 → 开:立即检查一次(VSCode 同;BDD: src/__tests__/marketplace-auto-check-updates/)。主窗生命周期内常驻。
+  checkUpdatesWhenAutoCheckEnabled(() => useUpdateStore.getState().refresh());
   // M-Plugin v4.3.1 mtime watch → 热重载;终审 P1 跨窗口卸载 / 启停 / 新安装广播 → 本窗口同步(幂等、不触盘)。
   // race(R16):启动门控在 PluginManager 内 —— 扫描完成前到达的事件等条目登记后再处理,不等全部插件激活完
   //(某插件授权弹窗无人理会时 init 可能永不结束,其它插件的事件须照常生效)。须在 init() 发起之后接线。

@@ -20,7 +20,7 @@ import type { MarketplaceEntry } from './types';
 import { createLatestGuard } from '@/lib/latest-wins';
 import { APP_VERSION } from '@/lib/app-version';
 import { admitManifestVersion } from '@/plugins/manifest';
-import { getStoredSettingValue } from '@/plugins/settings/values-store';
+import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { EXTENSIONS_AUTO_CHECK_UPDATES } from '@/plugins/settings/core-setting-specs';
 
 /**
@@ -31,8 +31,36 @@ export function autoCheckUpdatesEnabled(): boolean {
   return (getStoredSettingValue(EXTENSIONS_AUTO_CHECK_UPDATES.id) ?? EXTENSIONS_AUTO_CHECK_UPDATES.default) !== false;
 }
 
+/**
+ * 设置 extensions.autoCheckUpdates 由关变开(本窗口改,或别的窗口改后经 main 广播同步到本窗口的设置 store)→ 立即检查一次,
+ * 不必等下次启动 / 打开市场页(VSCode ExtensionsWorkbenchService:onDidChangeConfiguration 里 AutoCheckUpdatesConfigurationKey
+ * 变化且已开 → checkForUpdates)。只在主窗接线(main-app;popout 不检查)。返回取消订阅。
+ */
+export function checkUpdatesWhenAutoCheckEnabled(refresh: () => Promise<unknown>): () => void {
+  let enabled = autoCheckUpdatesEnabled();
+  return useSettingsValuesStore.subscribe(() => {
+    const next = autoCheckUpdatesEnabled();
+    if (next === enabled) return;
+    enabled = next;
+    if (next) void refresh();
+  });
+}
+
 // 边界(E234):manifest 拉取最大并发数。8-16 区间足以掩盖网络延迟又不打爆本地/远端。
 export const MAX_MANIFEST_FETCH_CONCURRENCY = 12;
+
+/**
+ * 一次 refresh 的结果:`ok` = 检查完整(索引拿到最新、每个已装插件的 manifest 都拉到);索引失败(抛 / 回落缓存)或任一
+ * manifest 拉取失败 → `ok: false`,`failed` 为失败的 manifest 数,`error` 为首个失败原因(供界面本地化)。
+ * 手动「检查更新」据此区分「已是最新」与「检查失败」(VSCode checkForUpdates 拉取失败即报错,不说已是最新)。
+ */
+export interface RefreshResult {
+  readonly ok: boolean;
+  readonly failed: number;
+  readonly error?: unknown;
+}
+
+const REFRESH_OK: RefreshResult = { ok: true, failed: 0 };
 
 export interface AvailableUpdate {
   readonly id: string;
@@ -63,7 +91,8 @@ interface UpdateState {
    */
   readonly dismissed: ReadonlyMap<string, DismissedUpdate>;
 
-  refresh(): Promise<void>;
+  /** 不抛;结果见 RefreshResult。 */
+  refresh(): Promise<RefreshResult>;
   /** 更新刚成功时乐观收起该 id 当前的可用更新(无可用更新则 no-op)。 */
   dismiss(id: string): void;
 }
@@ -131,14 +160,23 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       // 网络。没装任何 marketplace 插件 → 直接落空,跳过 index + 全部 manifest 请求。
       const installed = readInstalled();
       if (installed.length === 0) {
-        if (!isLatest()) return;
-        clearRemote();
-        return;
+        if (isLatest()) clearRemote();
+        return REFRESH_OK;
       }
       const installedIds = new Set<string>();
       for (const item of installed) installedIds.add(item.id);
 
-      const entries = await fetchMarketplaceIndex();
+      // 索引回落缓存(断网 / 临时错误)= 本次没拿到最新索引:照旧用缓存检查,但结果记为不完整。
+      let indexError: unknown;
+      let indexStale = false;
+      const entries = await fetchMarketplaceIndex(false, (err) => {
+        indexStale = true;
+        indexError = err;
+      });
+      const incomplete = (failed: number, firstManifestError: unknown): RefreshResult =>
+        indexStale || failed > 0
+          ? { ok: false, failed, error: indexStale ? indexError : firstManifestError }
+          : REFRESH_OK;
       let relevant: MarketplaceEntry[] | null = null;
       let relevantCount = 0;
       for (const e of entries) {
@@ -148,9 +186,8 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         }
       }
       if (relevant === null) {
-        if (!isLatest()) return;
-        clearRemote();
-        return;
+        if (isLatest()) clearRemote();
+        return incomplete(0, undefined);
       }
       relevant.length = relevantCount;
       const remoteVersions = new Map<string, string>();
@@ -166,9 +203,12 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         MAX_MANIFEST_FETCH_CONCURRENCY,
         (e) => fetchPluginManifest(e),
       );
+      let failed = 0;
+      let firstManifestError: unknown;
       for (let i = 0; i < relevant.length; i++) {
         const r = results[i];
         if (r && r.status === 'rejected') {
+          if (failed++ === 0) firstManifestError = r.reason;
           const known = previous.get(relevant[i]!.id);
           if (known !== undefined) remoteVersions.set(relevant[i]!.id, known);
           continue;
@@ -192,11 +232,14 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       }
 
       // 更晚的 refresh 已开始 → 丢弃本次过期结果(由最新代际负责落库)
-      if (!isLatest()) return;
-      if (remoteVersions.size === 0) clearRemote();
-      else set({ remoteVersions });
+      if (isLatest()) {
+        if (remoteVersions.size === 0) clearRemote();
+        else set({ remoteVersions });
+      }
+      return incomplete(failed, firstManifestError);
     } catch (err) {
       console.warn('[update-store] refresh failed', err);
+      return { ok: false, failed: 0, error: err };
     }
   },
 }));

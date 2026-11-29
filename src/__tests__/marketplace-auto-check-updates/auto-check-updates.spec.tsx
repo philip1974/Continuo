@@ -21,7 +21,7 @@ vi.mock('../../plugins/PluginManager', async () => {
 
 import { fetchMarketplaceIndex, fetchPluginManifest } from '../../marketplace/fetcher';
 import { initPluginsThenCheckUpdates } from '../../marketplace/startup-update-check';
-import { autoCheckUpdatesEnabled, useUpdateStore } from '../../marketplace/update-store';
+import { autoCheckUpdatesEnabled, checkUpdatesWhenAutoCheckEnabled, useUpdateStore } from '../../marketplace/update-store';
 import { MarketplaceTab } from '../../marketplace/MarketplaceTab';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { EXTENSIONS_AUTO_CHECK_UPDATES } from '../../plugins/settings/core-setting-specs';
@@ -102,5 +102,109 @@ describe('插件市场页', () => {
     const { container } = render(<MarketplaceTab />);
     await waitFor(() => expect(container.textContent).toContain('A'));
     await waitFor(() => expect(manifestMock).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('「检查更新」三态:有更新 / 已是最新 / 检查失败(VSCode checkForUpdates 拉取失败即报错)', () => {
+  const NETWORK_TEXT = () => t('errors.MARKETPLACE_NETWORK');
+
+  async function renderAndCheck() {
+    setAutoCheck(false); // 不让挂载时的自动检查干扰计数
+    const view = render(<MarketplaceTab />);
+    await waitFor(() => expect(view.container.textContent).toContain('A'));
+    fireEvent.click(view.getByRole('button', { name: t('marketplace.check_updates') }));
+    await waitFor(() => expect(manifestMock).toHaveBeenCalledTimes(1));
+    await act(() => flushMicrotasks(10));
+    return view;
+  }
+
+  it('断网:manifest 拉取失败 → 不显示「已是最新」,显示检查失败(role=alert,本地化「无法连接插件市场」)', async () => {
+    manifestMock.mockRejectedValue(new Error('MARKETPLACE_NETWORK'));
+    const { container, getByRole } = await renderAndCheck();
+    expect(container.textContent).not.toContain(t('marketplace.updates_none'));
+    const alert = getByRole('alert');
+    expect(alert.textContent).toBe(t('marketplace.updates_failed', { message: NETWORK_TEXT() }));
+  });
+
+  it('索引回落缓存(拉不到最新索引)→ 同样显示检查失败,不说已是最新', async () => {
+    setAutoCheck(false);
+    const view = render(<MarketplaceTab />);
+    await waitFor(() => expect(view.container.textContent).toContain('A'));
+    indexMock.mockImplementation(async (_force: boolean, onStale?: (e: unknown) => void) => {
+      onStale?.(new Error('MARKETPLACE_NETWORK'));
+      return [ENTRY];
+    });
+    fireEvent.click(view.getByRole('button', { name: t('marketplace.check_updates') }));
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain(NETWORK_TEXT()));
+    expect(view.container.textContent).not.toContain(t('marketplace.updates_none'));
+  });
+
+  it('部分失败但已知有更新(沿用上次远端版本)→ 显示「更新」并提示部分插件未能检查(非 alert)', async () => {
+    useUpdateStore.setState({ remoteVersions: new Map([['a', '2.0.0']]) });
+    manifestMock.mockRejectedValue(new Error('MARKETPLACE_NETWORK'));
+    const { container, queryByRole } = await renderAndCheck();
+    expect(container.textContent).toContain(t('marketplace.update_to', { version: '2.0.0' }));
+    expect(container.textContent).toContain(t('marketplace.updates_partial_failed', { message: NETWORK_TEXT() }));
+    expect(container.textContent).not.toContain(t('marketplace.updates_none'));
+    expect(queryByRole('alert')).toBeNull();
+  });
+
+  it('检查完整且没有新版本 → 已是最新,无失败提示', async () => {
+    const { container, queryByRole } = await renderAndCheck();
+    expect(container.textContent).toContain(t('marketplace.updates_none'));
+    expect(queryByRole('alert')).toBeNull();
+  });
+
+  it('文案三语齐全', () => {
+    for (const cat of [en, zh, ko] as Array<Record<string, string>>) {
+      expect(cat['marketplace.updates_failed']).toContain('{message}');
+      expect(cat['marketplace.updates_partial_failed']).toContain('{message}');
+    }
+  });
+});
+
+describe('设置由关变开 → 立即检查一次(VSCode onDidChangeConfiguration → checkForUpdates)', () => {
+  it('关 → 开(本窗口改)检查一次;开着再写开 / 开 → 关不检查', () => {
+    setAutoCheck(false);
+    const refresh = vi.fn(async () => undefined);
+    const off = checkUpdatesWhenAutoCheckEnabled(refresh);
+    try {
+      setAutoCheck(true);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      setAutoCheck(true);
+      setAutoCheck(undefined); // 回到默认(开)
+      expect(refresh).toHaveBeenCalledTimes(1);
+      setAutoCheck(false);
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
+  });
+
+  it('别的窗口改(main 广播同步整份设置记录到本窗口 store)→ 同样检查', () => {
+    setAutoCheck(false);
+    const refresh = vi.fn(async () => undefined);
+    const off = checkUpdatesWhenAutoCheckEnabled(refresh);
+    try {
+      useSettingsValuesStore.setState({ values: { [EXTENSIONS_AUTO_CHECK_UPDATES.id]: true } });
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
+  });
+
+  it('取消订阅后不再检查', () => {
+    setAutoCheck(false);
+    const refresh = vi.fn(async () => undefined);
+    checkUpdatesWhenAutoCheckEnabled(refresh)();
+    setAutoCheck(true);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('主窗启动时接线(main-app 调用 checkUpdatesWhenAutoCheckEnabled 并传入 update-store 的 refresh)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = readFileSync(join(__dirname, '../../main-app.ts'), 'utf8');
+    expect(src).toMatch(/checkUpdatesWhenAutoCheckEnabled\(\(\) => useUpdateStore\.getState\(\)\.refresh\(\)\)/);
   });
 });

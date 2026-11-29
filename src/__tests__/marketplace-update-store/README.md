@@ -3,7 +3,9 @@
 行为契约:**`useUpdateStore.refresh()` 拉远程 index,只为本地已安装插件对应的 entry 拉远程 manifest
 (有界并发,上限 `MAX_MANIFEST_FETCH_CONCURRENCY`;本地未装插件则不发请求),把合法 semver 的远端版本存成 `remoteVersions`。
 可用更新不存状态:`useAvailableUpdates()` / `computeAvailableUpdates()` 用**当前**已安装列表 × `remoteVersions` × `dismissed`
-现算 remote > local 的项。单个 manifest 失败不影响其它;index fetch 失败 → 静默 console.warn,store 不抛。**
+现算 remote > local 的项。单个 manifest 失败不影响其它;index fetch 失败 → 静默 console.warn,store 不抛。
+`refresh()` 返回 `{ ok, failed, error? }`:索引抛 / 回落缓存(`fetchMarketplaceIndex` 的 `onStaleFallback`)或任一 manifest 失败 →
+`ok: false`(`failed` = 失败的 manifest 数,`error` = 首个失败原因);没装插件 / 全部拉到 → `{ ok: true, failed: 0 }`。**
 
 ## 模块
 

@@ -7,7 +7,7 @@
 // 设置 extensions.autoCheckUpdates 关(enabled() 为 false,扫描完成时读)→ 不检查、零网络请求(VSCode 同:关掉后只能手动检查)。
 export function initPluginsThenCheckUpdates(
   manager: { init(): Promise<void>; whenScanned(): Promise<void> },
-  refresh: () => Promise<void>,
+  refresh: () => Promise<unknown>,
   enabled: () => boolean = () => true,
 ): Promise<void> {
   const done = manager.init();

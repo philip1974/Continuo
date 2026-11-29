@@ -84,7 +84,7 @@ beforeEach(() => {
   useUpdateStore.setState({
     remoteVersions: new Map(),
     dismissed: new Map(),
-    refresh: async () => {},
+    refresh: async () => ({ ok: true, failed: 0 }),
   });
   useReviewsStore.setState({
     byPid: new Map(),

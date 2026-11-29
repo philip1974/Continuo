@@ -95,11 +95,13 @@ function isValidMarketplaceEntryArray(
  * 拉索引。1h cache,非强制刷新且 cache 新鲜直接返。
  *
  * - 网络成功 → 更新 cache 返新数据
- * - 网络失败 + 有 cache → 返 cache(过期也返,better than nothing)
+ * - 网络失败 + 有 cache → 返 cache(过期也返,better than nothing);`onStaleFallback(err)` 告知调用方本次没拉到新数据
+ *   (更新检查据此判「检查不完整」,不把旧索引当作检查成功)
  * - 网络失败 + 无 cache → 抛
  */
 export async function fetchMarketplaceIndex(
   forceRefresh = false,
+  onStaleFallback?: (err: unknown) => void,
 ): Promise<readonly MarketplaceEntry[]> {
   if (!forceRefresh) {
     const fresh = indexCache.getFresh();
@@ -150,6 +152,7 @@ export async function fetchMarketplaceIndex(
         '[marketplace] fetchIndex failed, falling back to cache',
         err,
       );
+      onStaleFallback?.(err);
       return stale;
     }
     throw err;
@@ -186,10 +189,14 @@ const RemoteSnapshotSchema = ManifestSchema.pick({
 export async function fetchPluginManifest(
   entry: MarketplaceEntry,
 ): Promise<RemoteManifestSnapshot> {
-  const r = await getCachedFetch()(entryToManifestUrl(entry), {
-    cache: 'no-cache',
-  });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  let r: Response;
+  try {
+    r = await getCachedFetch()(entryToManifestUrl(entry), { cache: 'no-cache' });
+  } catch (err) {
+    // 同 fetchMarketplaceIndex:网络层失败抛稳定码,「检查更新失败」提示本地化为「无法连接插件市场」。
+    throw new Error(MARKETPLACE_NETWORK, { cause: err });
+  }
+  if (!r.ok) throw Object.assign(new Error(MARKETPLACE_NETWORK), { status: r.status });
   // 边界(E64):manifest 响应体上限(同 main MANIFEST_MAX_BYTES),解析前拦。
   const json = await readJsonCapped(r, MAX_MANIFEST_BYTES);
   // 边界(E80,E74 字段上限族):远端 manifest 的 id/name/version 此前只做 string 类型校验,

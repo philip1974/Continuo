@@ -13,7 +13,7 @@ import { entryInstallOptions, entryToGitUrl, type MarketplaceEntry } from './typ
 import { fetchMarketplaceIndex, MARKETPLACE_NETWORK } from './fetcher';
 import { applyFilter, collectAllTags } from './filter';
 import { clampSearchQuery } from '@/lib/search-query';
-import { autoCheckUpdatesEnabled, useAvailableUpdates, useUpdateStore, type AvailableUpdate } from './update-store';
+import { autoCheckUpdatesEnabled, useAvailableUpdates, useUpdateStore, type AvailableUpdate, type RefreshResult } from './update-store';
 import { recordPendingInstall, usePendingInstalls } from '@/plugins/pending-installs-store';
 import { useReviewsStore } from './reviews-store';
 import type { PluginAggregateRating, Review } from './reviews-types';
@@ -122,6 +122,23 @@ export function buildUpdateVersionMap(
   return byPid;
 }
 
+/**
+ * 市场网络错误 → 展示文本:稳定码按 errors.<CODE> 本地化(MARKETPLACE_NETWORK =「无法连接插件市场」),HTTP 状态码附在详情;
+ * 无 catalog 的动态错误回退原文。索引加载失败与「检查更新失败」共用。
+ */
+function localizeMarketplaceError(err: unknown): string {
+  const raw = errorMessage(err);
+  const status = (err as { status?: unknown } | null)?.status;
+  const localized = localizeErrorByCode(raw, raw);
+  return typeof status === 'number'
+    ? translate('common.label_detail', { label: localized, detail: `HTTP ${status}` })
+    : localized;
+}
+
+type UpdateCheckState =
+  | { readonly kind: 'idle' | 'checking' }
+  | { readonly kind: 'done'; readonly result: RefreshResult };
+
 export function MarketplaceTab() {
   const t = useT();
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
@@ -183,15 +200,23 @@ export function MarketplaceTab() {
   useEffect(() => {
     if (autoCheckUpdatesEnabled()) void useUpdateStore.getState().refresh();
   }, []);
-  // 手动「检查更新」(VSCode workbench.extensions.action.checkForUpdates):进行中禁用;完成后没有可用更新 → 说明「已是最新」。
-  const [updateCheck, setUpdateCheck] = useState<'idle' | 'checking' | 'done'>('idle');
+  // 手动「检查更新」(VSCode workbench.extensions.action.checkForUpdates):进行中禁用;完成后三态 —— 有可用更新(卡片按钮 / 角标)/
+  // 检查完整且没有 → 「已是最新」/ 检查不完整(索引或任一 manifest 没拉到)→ 「检查更新失败」(VSCode 拉取失败即报错,不说已是最新);
+  // 不完整但已发现更新 → 显示更新并提示部分插件未能检查。
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheckState>({ kind: 'idle' });
   const checkForUpdates = useCallback(() => {
-    setUpdateCheck('checking');
+    setUpdateCheck({ kind: 'checking' });
     void useUpdateStore
       .getState()
       .refresh()
-      .finally(() => setUpdateCheck('done'));
+      .then(
+        (result) => setUpdateCheck({ kind: 'done', result }),
+        // refresh 约定不抛;防御:万一抛出也按失败显示,不落成「已是最新」。
+        (error: unknown) => setUpdateCheck({ kind: 'done', result: { ok: false, failed: 0, error } }),
+      );
   }, []);
+  const updateChecking = updateCheck.kind === 'checking';
+  const updateCheckResult = updateCheck.kind === 'done' ? updateCheck.result : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -206,16 +231,10 @@ export function MarketplaceTab() {
           // i18n(I5):fetcher 对可本地化的失败抛稳定 code(MARKETPLACE_INDEX_INVALID),
           // 这里按 errors.<CODE> catalog 翻译;网络/HTTP 等动态错误无 catalog → 回退原文。
           // 网络类失败(MARKETPLACE_NETWORK,断网 / 超时 / HTTP 非 2xx)本地化为「无法连接插件市场」,HTTP 状态码附在详情。
-          const raw = errorMessage(err);
-          const status = (err as { status?: unknown } | null)?.status;
-          const localized = localizeErrorByCode(raw, raw);
           setState({
             kind: 'error',
-            message:
-              typeof status === 'number'
-                ? translate('common.label_detail', { label: localized, detail: `HTTP ${status}` })
-                : localized,
-            network: raw === MARKETPLACE_NETWORK,
+            message: localizeMarketplaceError(err),
+            network: errorMessage(err) === MARKETPLACE_NETWORK,
           });
         }
       }
@@ -482,16 +501,29 @@ export function MarketplaceTab() {
         </span>
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 text-2xs text-fg-dim">
-        {updateCheck === 'done' && updates.length === 0 && <span role="status">{t('marketplace.updates_none')}</span>}
+        {updateCheckResult?.ok === true && updates.length === 0 && (
+          <span role="status">{t('marketplace.updates_none')}</span>
+        )}
+        {updateCheckResult?.ok === false && (
+          // a11y:检查失败须 role=alert(焦点仍在按钮上,AT 要主动播报);部分失败但已发现更新只是提示,用 status。
+          <span
+            role={updates.length === 0 ? 'alert' : 'status'}
+            className={updates.length === 0 ? 'text-error' : undefined}
+          >
+            {t(updates.length === 0 ? 'marketplace.updates_failed' : 'marketplace.updates_partial_failed', {
+              message: localizeMarketplaceError(updateCheckResult.error),
+            })}
+          </span>
+        )}
         {/* native button:与上方「刷新评分」同款紧凑文本按钮(design Button 尺寸不适用);颜色走语义 token。 */}
         <button
           type="button"
           onClick={checkForUpdates}
-          disabled={updateCheck === 'checking'}
-          aria-busy={updateCheck === 'checking'}
+          disabled={updateChecking}
+          aria-busy={updateChecking}
           className="shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50"
         >
-          {updateCheck === 'checking' ? t('marketplace.updates_checking') : t('marketplace.check_updates')}
+          {updateChecking ? t('marketplace.updates_checking') : t('marketplace.check_updates')}
         </button>
       </div>
       {reviewsError && !reviewsLoading && (

@@ -229,6 +229,65 @@ describe('useUpdateStore.refresh', () => {
     expect(available().map((u) => u.id)).toEqual(['a', 'b']);
   });
 
+  // 结果契约(手动「检查更新」据此三态显示):检查完整才 ok;索引失败 / 回落缓存、任一 manifest 失败 → 不完整。
+  describe('refresh 返回 { ok, failed, error }', () => {
+    beforeEach(() => {
+      getMgr.mockReturnValue(fakeMgr([{ id: 'a', version: '0.1.0' }, { id: 'b', version: '0.1.0' }]));
+      fetchIndex.mockResolvedValue([entry('a'), entry('b')]);
+    });
+
+    it('全部拉到 → ok,failed 0', async () => {
+      fetchManifest.mockImplementation(async (e: MarketplaceEntry) => manifest(e.id, '0.1.0'));
+      await expect(useUpdateStore.getState().refresh()).resolves.toEqual({ ok: true, failed: 0 });
+    });
+
+    it('一个 manifest 失败 → 不完整,failed 1,error 为该失败原因', async () => {
+      const err = new Error('MARKETPLACE_NETWORK');
+      fetchManifest.mockImplementation(async (e: MarketplaceEntry) => {
+        if (e.id === 'a') throw err;
+        return manifest('b', '0.5.0');
+      });
+      await expect(useUpdateStore.getState().refresh()).resolves.toEqual({ ok: false, failed: 1, error: err });
+    });
+
+    it('全部 manifest 失败 → failed = 已装命中数', async () => {
+      fetchManifest.mockRejectedValue(new Error('offline'));
+      const r = await useUpdateStore.getState().refresh();
+      expect(r.ok).toBe(false);
+      expect(r.failed).toBe(2);
+    });
+
+    it('索引抛 → 不完整(不抛)', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const err = new Error('MARKETPLACE_NETWORK');
+      fetchIndex.mockRejectedValue(err);
+      await expect(useUpdateStore.getState().refresh()).resolves.toEqual({ ok: false, failed: 0, error: err });
+    });
+
+    it('索引回落缓存(onStaleFallback)→ 不完整,即使 manifest 都拉到', async () => {
+      const err = new Error('MARKETPLACE_NETWORK');
+      fetchIndex.mockImplementation(async (_force: boolean, onStale?: (e: unknown) => void) => {
+        onStale?.(err);
+        return [entry('a'), entry('b')];
+      });
+      fetchManifest.mockImplementation(async (e: MarketplaceEntry) => manifest(e.id, '0.1.0'));
+      await expect(useUpdateStore.getState().refresh()).resolves.toEqual({ ok: false, failed: 0, error: err });
+    });
+
+    it('索引回落缓存且已装插件都不在缓存索引里 → 仍不完整(不当作已是最新)', async () => {
+      fetchIndex.mockImplementation(async (_force: boolean, onStale?: (e: unknown) => void) => {
+        onStale?.(new Error('offline'));
+        return [entry('zzz')];
+      });
+      expect((await useUpdateStore.getState().refresh()).ok).toBe(false);
+    });
+
+    it('没装任何插件 → ok(无需检查)', async () => {
+      getMgr.mockReturnValue(fakeMgr([]));
+      await expect(useUpdateStore.getState().refresh()).resolves.toEqual({ ok: true, failed: 0 });
+    });
+  });
+
   it('本地未装 → 不入 available', async () => {
     fetchIndex.mockResolvedValue([entry('a')]);
     fetchManifest.mockResolvedValue(manifest('a', '9.9.9'));
