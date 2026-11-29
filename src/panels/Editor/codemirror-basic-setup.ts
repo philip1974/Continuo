@@ -126,7 +126,7 @@ function buildBasicSetup(): Extension {
 }
 
 /** 默认开的布尔设置:读取 + 变化订阅(只在该设置的值变了时回调)。 */
-function booleanSetting(id: string): { enabled: () => boolean; subscribe: (onChange: () => void) => () => void } {
+export function booleanSetting(id: string): { enabled: () => boolean; subscribe: (onChange: () => void) => () => void } {
   const enabled = (): boolean => getStoredSettingValue(id) !== false;
   return {
     enabled,

@@ -29,7 +29,12 @@ interface TextCommandDef {
   readonly otherAlso?: readonly string[];
   /** 上下文条件(缺省 editorTextFocus;查找类为 editorFocus —— 查找面板里同样生效,VSCode 同)。 */
   readonly when?: CommandWhen;
+  /** 命令面板里的类别(`类别: 标题`)。 */
+  readonly category?: { readonly title: string; readonly key: string };
 }
+
+/** VSCode merge-conflict 扩展的类别「Merge Conflict」。 */
+const MERGE_CONFLICT = { title: 'Merge Conflict', key: 'commands.merge_conflict.category' } as const;
 
 /**
  * 命令表(VSCode 默认键:mac / Windows;附加默认键同 VSCode secondary:查找下一个 / 上一个在 mac 另有 F3 / ⇧F3,触发建议另有
@@ -150,6 +155,16 @@ export const EDITOR_TEXT_COMMANDS: readonly TextCommandDef[] = [
     other: 'shift+f3',
     when: 'editorFocus',
   },
+  // 合并冲突(VSCode merge-conflict 扩展,无默认键;BDD: src/__tests__/editor-merge-conflict/)。accept.* 作用于光标所在冲突,
+  // accept.all-* 一次接受全部,next / previous 循环跳转。
+  { id: 'merge-conflict.accept.all-current', key: 'merge_accept_all_current', title: 'Accept All Current', category: MERGE_CONFLICT },
+  { id: 'merge-conflict.accept.all-incoming', key: 'merge_accept_all_incoming', title: 'Accept All Incoming', category: MERGE_CONFLICT },
+  { id: 'merge-conflict.accept.all-both', key: 'merge_accept_all_both', title: 'Accept All Both', category: MERGE_CONFLICT },
+  { id: 'merge-conflict.accept.current', key: 'merge_accept_current', title: 'Accept Current', category: MERGE_CONFLICT },
+  { id: 'merge-conflict.accept.incoming', key: 'merge_accept_incoming', title: 'Accept Incoming', category: MERGE_CONFLICT },
+  { id: 'merge-conflict.accept.both', key: 'merge_accept_both', title: 'Accept Both', category: MERGE_CONFLICT },
+  { id: 'merge-conflict.next', key: 'merge_next', title: 'Next Conflict', category: MERGE_CONFLICT },
+  { id: 'merge-conflict.previous', key: 'merge_previous', title: 'Previous Conflict', category: MERGE_CONFLICT },
 ];
 
 /** 命令 id → 在视图上执行(CodeMirror 命令;引擎 chunk 登记)。 */
@@ -213,6 +228,7 @@ export function editorTextCommandSpecs(platform: Platform): CommandSpec[] {
       titleKey: `commands.editor.text.${c.key}.title`,
       ...(hotkey ? { hotkey } : {}),
       ...(also ? { secondaryHotkeys: also } : {}),
+      ...(c.category ? { category: c.category.title, categoryKey: c.category.key } : {}),
       when: c.when ?? 'editorTextFocus',
       fn: () => runTextCommand(c.id),
     };

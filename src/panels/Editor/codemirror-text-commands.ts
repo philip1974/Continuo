@@ -45,6 +45,7 @@ import {
 } from '@codemirror/search';
 import { findNextMatch, findPreviousMatch, openFindPanel, openReplacePanel } from './codemirror-find';
 import { addSelectionToNextFindMatch, selectHighlights } from './codemirror-occurrence-commands';
+import { MERGE_CONFLICT_RUNNERS } from './codemirror-merge-conflict';
 import { MARKDOWN_SOURCE_ATTR, TEXT_EDITOR_ATTR } from '@/lib/editor-text-focus';
 import { registerTextCommandRunner } from './editor-text-commands';
 import { expandEmmetAbbreviation } from './codemirror-emmet';
@@ -190,6 +191,8 @@ const RUNNERS: Readonly<Record<string, Command>> = {
   'editor.action.startFindReplaceAction': openReplacePanel,
   'editor.action.nextMatchFindAction': findNextMatch,
   'editor.action.previousMatchFindAction': findPreviousMatch,
+  // 合并冲突接受 / 跳转(BDD: src/__tests__/editor-merge-conflict/)
+  ...MERGE_CONFLICT_RUNNERS,
 };
 
 /**

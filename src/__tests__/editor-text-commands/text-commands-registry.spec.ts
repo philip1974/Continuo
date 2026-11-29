@@ -55,6 +55,15 @@ const EXPECTED: readonly (readonly [string, string, string | undefined, string |
   ['editor.action.startFindReplaceAction', 'Replace', 'mod+alt+f', 'ctrl+h', 'editorFocus'],
   ['editor.action.nextMatchFindAction', 'Find Next', 'mod+g', 'f3', 'editorFocus'],
   ['editor.action.previousMatchFindAction', 'Find Previous', 'mod+shift+g', 'shift+f3', 'editorFocus'],
+  // 合并冲突(VSCode merge-conflict 扩展,无默认键;类别 Merge Conflict。BDD: editor-merge-conflict)
+  ['merge-conflict.accept.all-current', 'Accept All Current', undefined, undefined],
+  ['merge-conflict.accept.all-incoming', 'Accept All Incoming', undefined, undefined],
+  ['merge-conflict.accept.all-both', 'Accept All Both', undefined, undefined],
+  ['merge-conflict.accept.current', 'Accept Current', undefined, undefined],
+  ['merge-conflict.accept.incoming', 'Accept Incoming', undefined, undefined],
+  ['merge-conflict.accept.both', 'Accept Both', undefined, undefined],
+  ['merge-conflict.next', 'Next Conflict', undefined, undefined],
+  ['merge-conflict.previous', 'Previous Conflict', undefined, undefined],
 ];
 
 /** 在代码编辑器(CodeEditor)正文里按下的键(已派发,target = .cm-content)。 */

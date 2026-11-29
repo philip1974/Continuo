@@ -30,6 +30,8 @@ import {
   EDITOR_WORD_WRAP,
   EMMET_SHOW_EXPANDED_ABBREVIATION,
   EMMET_TRIGGER_EXPANSION_ON_TAB,
+  MERGE_CONFLICT_CODELENS_ENABLED,
+  MERGE_CONFLICT_DECORATORS_ENABLED,
   FILES_AUTO_SAVE,
   FILES_AUTO_SAVE_DELAY,
   WORKBENCH_EDITOR_SHOW_TABS,
@@ -89,5 +91,9 @@ export default class EditorTabPlugin extends Plugin {
     // ── Emmet ──(BDD: src/__tests__/editor-emmet/)
     this.addSettingItem(EMMET_SHOW_EXPANDED_ABBREVIATION);
     this.addSettingItem(EMMET_TRIGGER_EXPANSION_ON_TAB);
+
+    // ── 合并冲突 ──(BDD: src/__tests__/editor-merge-conflict/)
+    this.addSettingItem(MERGE_CONFLICT_CODELENS_ENABLED);
+    this.addSettingItem(MERGE_CONFLICT_DECORATORS_ENABLED);
   }
 }

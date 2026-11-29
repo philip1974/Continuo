@@ -12,7 +12,8 @@
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { EditorView } from 'codemirror';
-import { codeEditorBasicSetup } from './codemirror-basic-setup';
+import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
+import { mergeConflicts } from './codemirror-merge-conflict';
 import { emmetExtension } from './codemirror-emmet';
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { minimalChange, selectionGrowingAtEdges } from './minimal-change';
@@ -49,6 +50,8 @@ import {
   EDITOR_SCROLL_BEYOND_LAST_LINE,
   EDITOR_TAB_SIZE,
   EDITOR_WORD_WRAP,
+  MERGE_CONFLICT_CODELENS_ENABLED,
+  MERGE_CONFLICT_DECORATORS_ENABLED,
 } from '@/plugins/settings/core-setting-specs';
 import { useEditorStore } from '@/stores/editor.store';
 import { useTheme } from '@/theme';
@@ -107,6 +110,22 @@ interface CodeEditorProps {
   /** Markdown 源码模式 Cmd/Ctrl+click 链接 → 地址(见 codemirror-markdown-links;未给 → 不处理)。 */
   onLinkClick?: (href: string) => void;
 }
+
+const mergeCodeLens = booleanSetting(MERGE_CONFLICT_CODELENS_ENABLED.id);
+const mergeDecorators = booleanSetting(MERGE_CONFLICT_DECORATORS_ENABLED.id);
+/** 合并冲突扩展(模块级:两项设置的读取 / 订阅,任一变化即重算)。 */
+const mergeConflictsExtension = mergeConflicts({
+  decorators: mergeDecorators.enabled,
+  codeLens: mergeCodeLens.enabled,
+  subscribe: (onChange) => {
+    const a = mergeCodeLens.subscribe(onChange);
+    const b = mergeDecorators.subscribe(onChange);
+    return () => {
+      a();
+      b();
+    };
+  },
+});
 
 export function fileExtensionLower(fileName: string): string | undefined {
   const idx = fileName.lastIndexOf('.');
@@ -523,6 +542,8 @@ export function CodeEditor({
       // 缩进参考线按上面的文档缩进计级(Markdown 源码模式同样显示,VSCode 同)
       guidesCompartment.current.of(editorGuides(appliedGuidesRef.current)),
       debugDecorationsExtension(),
+      // 合并冲突着色 + 接受动作(VSCode merge-conflict;代码 / 纯文本 / Markdown 源码模式;BDD: src/__tests__/editor-merge-conflict/)
+      mergeConflictsExtension,
       // 点断点 gutter 切换断点(VSCode 点行号左侧;BDD: src/__tests__/debug-user-controls/)
       breakpointGutterToggle(() => fileNameRef.current),
       // 选区变化 → 后退 / 前进的导航记录(BDD: src/__tests__/editor-navigation-history/)

@@ -107,6 +107,18 @@
   /* CSS 颜色色块的边框(VSCode colorPicker.css .colorpicker-color-decoration:亮色 #000、暗色 #eee),浅色色块在亮底上也看得清 */
   --md-color-decorator-border: #000000;
 
+  /* 合并冲突(VSCode merge.currentHeaderBackground / currentContentBackground / incomingHeaderBackground / incomingContentBackground /
+   * commonHeaderBackground / commonContentBackground / merge.border;MD3 无对应槽):VSCode 亮 / 暗同值 —— 当前 #40c8ae、传入 #40a6ff
+   * 50% 作标记行底,内容行再 ×40%(20%);共同祖先 #606060 40% / 16%;merge.border 亮 / 暗为 null。内容行透明度按语法色对叠底后 ≥ 4.5
+   * 调低(传入 16%、共同祖先 12%),标记行文字用正文色。BDD: src/__tests__/editor-merge-conflict/ */
+  --md-merge-current-header: rgba(64, 200, 174, 0.5);
+  --md-merge-current-content: rgba(64, 200, 174, 0.2);
+  --md-merge-incoming-header: rgba(64, 166, 255, 0.5);
+  --md-merge-incoming-content: rgba(64, 166, 255, 0.16);
+  --md-merge-common-header: rgba(96, 96, 96, 0.4);
+  --md-merge-common-content: rgba(96, 96, 96, 0.12);
+  --md-merge-border: transparent;
+
   /* 高对比度边框(VSCode contrastBorder / contrastActiveBorder;MD3 无对应槽)。亮 / 暗主题为 null(透明),只在 .hc-black /
    * .hc-light 有色;规则集中在 high-contrast.css(只在 HC 下命中)。 */
   --md-contrast-border: transparent;
@@ -173,6 +185,15 @@
   --md-bracket-unexpected: #ff6b6b;
   --md-color-decorator-border: #eeeeee;
 
+  /* 合并冲突:VSCode 同亮色;暗底上 50% / 20% 叠底后正文 / 语法色不足 4.5 → 标记行 40%,内容行当前 12%、传入 15%,共同祖先保持 40% / 16% */
+  --md-merge-current-header: rgba(64, 200, 174, 0.4);
+  --md-merge-current-content: rgba(64, 200, 174, 0.12);
+  --md-merge-incoming-header: rgba(64, 166, 255, 0.4);
+  --md-merge-incoming-content: rgba(64, 166, 255, 0.15);
+  --md-merge-common-header: rgba(96, 96, 96, 0.4);
+  --md-merge-common-content: rgba(96, 96, 96, 0.16);
+  --md-merge-border: transparent;
+
   --md-contrast-border: transparent;
   --md-contrast-active-border: transparent;
 }
@@ -232,6 +253,15 @@
   --md-bracket-3: #87cefa;
   --md-bracket-unexpected: #ff8f8f;
   --md-color-decorator-border: #eeeeee;
+
+  /* 合并冲突 hcDark:VSCode 各底色为 null(不铺底),标记行与分隔线画 merge.border #c3df6f 边框 */
+  --md-merge-current-header: transparent;
+  --md-merge-current-content: transparent;
+  --md-merge-incoming-header: transparent;
+  --md-merge-incoming-content: transparent;
+  --md-merge-common-header: transparent;
+  --md-merge-common-content: transparent;
+  --md-merge-border: #c3df6f;
 }
 
 .hc-light {
@@ -281,6 +311,15 @@
   --md-bracket-3: #6e3211;
   --md-bracket-unexpected: #8a180a;
   --md-color-decorator-border: #000000;
+
+  /* 合并冲突 hcLight:同 hcDark,merge.border #007acc */
+  --md-merge-current-header: transparent;
+  --md-merge-current-content: transparent;
+  --md-merge-incoming-header: transparent;
+  --md-merge-incoming-content: transparent;
+  --md-merge-common-header: transparent;
+  --md-merge-common-content: transparent;
+  --md-merge-border: #007acc;
 }
 
 /* ── Tailwind v4 @theme:把 LM 14 个语义 token 映射到 MD3 ───── */

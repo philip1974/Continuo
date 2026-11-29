@@ -1089,3 +1089,33 @@ export const EMMET_TRIGGER_EXPANSION_ON_TAB: CoreSettingSpec<boolean> = {
   default: false,
   priority: 31,
 };
+
+// ── 合并冲突(VSCode 内置 merge-conflict 扩展 merge-conflict.*)─────────────────────────────────────────────────────────
+
+/** 冲突块上方显示「接受当前更改 | 接受传入的更改 | 保留双方更改」(VSCode merge-conflict.codeLens.enabled,默认开)。BDD: src/__tests__/editor-merge-conflict/ */
+export const MERGE_CONFLICT_CODELENS_ENABLED: CoreSettingSpec<boolean> = {
+  id: 'merge-conflict.codeLens.enabled',
+  category: 'editor',
+  group: 'merge_conflict',
+  groupKey: 'settings.group.merge_conflict',
+  title: 'CodeLens',
+  titleKey: 'settings.merge_conflict.codelens',
+  descriptionKey: 'settings.merge_conflict.codelens.desc',
+  type: 'boolean',
+  default: true,
+  priority: 40,
+};
+
+/** 冲突块着色(VSCode merge-conflict.decorators.enabled,默认开)。BDD: src/__tests__/editor-merge-conflict/ */
+export const MERGE_CONFLICT_DECORATORS_ENABLED: CoreSettingSpec<boolean> = {
+  id: 'merge-conflict.decorators.enabled',
+  category: 'editor',
+  group: 'merge_conflict',
+  groupKey: 'settings.group.merge_conflict',
+  title: 'Decorators',
+  titleKey: 'settings.merge_conflict.decorators',
+  descriptionKey: 'settings.merge_conflict.decorators.desc',
+  type: 'boolean',
+  default: true,
+  priority: 41,
+};

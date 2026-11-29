@@ -784,6 +784,12 @@
 
 - [`writing-keys.spec.tsx`](./editor-markdown-writing-keys/writing-keys.spec.tsx)
 
+## [editor-merge-conflict(编辑器内合并冲突:着色 + 接受动作 + 命令)](./editor-merge-conflict/README.md)
+
+- [`merge-conflict-colors.spec.ts`](./editor-merge-conflict/merge-conflict-colors.spec.ts)
+- [`merge-conflict-model.spec.ts`](./editor-merge-conflict/merge-conflict-model.spec.ts)
+- [`merge-conflict-view.spec.ts`](./editor-merge-conflict/merge-conflict-view.spec.ts)
+
 ## [editor-mermaid-preview](./editor-mermaid-preview/README.md)
 
 - [`mermaid-directive-css.spec.ts`](./editor-mermaid-preview/mermaid-directive-css.spec.ts)
