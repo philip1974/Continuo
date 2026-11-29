@@ -48,6 +48,19 @@ describe('SettingItemRow — 窄宽上下排列', () => {
     expect(cls).not.toContain('justify-between'); // 窄宽时不能左右撑开
   });
 
+  // 选项很多的分段控件(资源管理器「排序方式」5 个长选项)按内容宽度不收缩:并排时文字列须有 16rem 伸缩基准、主体可换行,
+  // 控件放不下就整块换到文字下方;否则文字列被挤成几像素宽,标题一字一行、id 徽标与「…」被挤没(1280 宽窗口即复现)。
+  it('并排时主体可换行、文字列以 16rem 为伸缩基准:控件过宽时换到文字下方,不把标题挤成竖排', () => {
+    const { container } = render(<SettingItemRow spec={spec} />);
+    const body = container.firstElementChild!.firstElementChild!;
+    expect(classesOf(body)).toContain('@lg:flex-wrap');
+    const text = container.querySelector('#setting-title-general\\.language')!.parentElement!.parentElement!;
+    expect(classesOf(text)).toEqual(expect.arrayContaining(['flex-1', '@lg:basis-64', 'min-w-0', 'max-w-full']));
+    // 控件区不收缩(由换行让位),否则分段控件会被压窄
+    const controls = container.querySelector('[role=radiogroup]')!.parentElement!;
+    expect(classesOf(controls)).toContain('shrink-0');
+  });
+
   it('标题行可换行;id 徽标可收缩且 code 省略号截断', () => {
     const { container } = render(<SettingItemRow spec={spec} />);
     const title = container.querySelector('#setting-title-general\\.language')!;

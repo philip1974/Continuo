@@ -9,7 +9,7 @@ import { coApi } from '@/lib/co-api';
 import { CloseIcon } from '@/lib/ui-icons';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import type { SettingItemSpec } from '../registries/SettingItemRegistry';
-import { SETTING_ROW_LAYOUT_CLASS_NAME } from './SettingItemRow';
+import { SETTING_ROW_LAYOUT_CLASS_NAME, SETTING_ROW_TEXT_CLASS_NAME } from './SettingItemRow';
 import { TRUSTED_DOMAIN_MAX_LEN } from '../../../electron/shared/trusted-domains';
 
 export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemSpec }) {
@@ -79,7 +79,7 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
       className="group/setting @container relative border-b border-line/50 py-5 outline-none last:border-b-0"
     >
       <div className={SETTING_ROW_LAYOUT_CLASS_NAME}>
-        <div className="min-w-0 max-w-full flex-1">
+        <div className={SETTING_ROW_TEXT_CLASS_NAME}>
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <span id={titleId} className="min-w-0 break-words text-sm text-fg">
               {title}

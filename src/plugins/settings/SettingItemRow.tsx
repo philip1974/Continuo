@@ -107,9 +107,15 @@ const EMPTY_SETTING_SELECT_OPTIONS: readonly SegmentedControlOption<string>[] = 
 const ROW_CONTROL_SELECTOR = 'input, [role="switch"], [role="radio"][tabindex="0"]';
 const RESET_DEFAULT_ICON = <ResetIcon size={12} />;
 const MORE_ACTIONS_ICON = <GeneralIcon />;
-/** 设置项主体布局:窄于 32rem(行自身宽度)上下排列,否则左右并排(控件靠右)。导出供规范断言。 */
+/**
+ * 设置项主体布局:窄于 32rem(行自身宽度)上下排列,否则左右并排(控件靠右)。并排时允许换行:文字列至少占 16rem
+ *(SETTING_ROW_TEXT_CLASS_NAME),控件放不下(如选项很多的分段控件)就整块换到文字下方(VSCode 设置项本就是上下排列),
+ * 不再把文字列挤成几像素宽、标题一字一行。导出供规范断言。
+ */
 export const SETTING_ROW_LAYOUT_CLASS_NAME =
-  'flex flex-col items-start gap-3 @lg:flex-row @lg:justify-between @lg:gap-6';
+  'flex flex-col items-start gap-3 @lg:flex-row @lg:flex-wrap @lg:justify-between @lg:gap-x-6 @lg:gap-y-3';
+/** 设置项文字列(标题 / id / 描述):并排时的伸缩基准 16rem,见 SETTING_ROW_LAYOUT_CLASS_NAME。 */
+export const SETTING_ROW_TEXT_CLASS_NAME = 'min-w-0 max-w-full flex-1 @lg:basis-64';
 
 interface SettingItemRowProps {
   readonly spec: SettingItemSpec;
@@ -222,8 +228,8 @@ function ValueSettingItemRow({
   };
 
   // 窄宽(设置面板被挤到几百像素)时按行自身宽度(容器查询 @container)改为上下排列:标题 / 描述在上、控件
-  // 在下(VSCode 设置项本就是上下排列);宽于 32rem 才左右并排。左右并排时控件区 shrink-0,若不换行,
-  // 左侧只剩几十像素 → 描述一行一个词、标题被截断。标题行可换行;id 徽标过长时省略号截断而不撑破行。
+  // 在下(VSCode 设置项本就是上下排列);宽于 32rem 才左右并排。左右并排时控件区 shrink-0,文字列至少 16rem,
+  // 放不下时控件整块换到下一行(否则左侧只剩几像素 → 标题一字一行)。标题行可换行;id 徽标过长时省略号截断而不撑破行。
   // 行可聚焦(tabIndex=-1,不进 Tab 序):右键按下即聚焦本行,菜单 Esc 关闭后焦点回到本行。
   // 键盘回焦(Esc)时 focus-visible 画内嵌 focus-ring 轮廓(同搜索结果树 / 资源管理器行);鼠标点击不画。
   return (
@@ -245,7 +251,7 @@ function ValueSettingItemRow({
           />
         )}
         <div className={SETTING_ROW_LAYOUT_CLASS_NAME}>
-          <div className="min-w-0 max-w-full flex-1">
+          <div className={SETTING_ROW_TEXT_CLASS_NAME}>
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <span id={titleId} className="min-w-0 break-words text-sm text-fg">
                 {title}

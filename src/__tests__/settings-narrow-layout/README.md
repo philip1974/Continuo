@@ -31,6 +31,9 @@
 ### 设置项(SettingItemRow)
 
 - 行根节点是尺寸容器(`@container`);主体默认上下排列(`flex-col`),行宽 ≥ 32rem 才左右并排(`@lg:flex-row`)
+- 并排时主体可换行(`@lg:flex-wrap`),文字列以 16rem 为伸缩基准(`flex-1 @lg:basis-64`):控件(如资源管理器「排序方式」
+  5 个长选项的分段控件)放不下时整块换到文字下方(VSCode 设置项本就上下排列),文字列不被挤成几像素宽、标题一字一行
+  (1280 宽窗口即复现);受信域名行同一布局
 - 标题行 `flex-wrap`:标题与 id 徽标放不下时徽标换行;id 徽标 `min-w-0 max-w-full`,`<code>` `min-w-0 truncate` 省略号截断;
   `<code>` 带 `title`(完整设置 id,截断后悬停可看全文);标题列 `max-w-full`(上下排列时按内容取宽,须以行宽为上限,徽标截断才有参照)
 - 控件区可换行(`flex-wrap`)且 `min-w-0 max-w-full`,分段控件 + 重置按钮放不下时换行而不溢出
