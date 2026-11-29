@@ -36,6 +36,12 @@ export interface PanelSpec {
    * 打开也忽略(缺 params 的空面板没有意义)。
    */
   readonly hidden?: boolean;
+  /**
+   * true = 内置面板在编辑器区(对应 VSCode 的编辑器而非视图:设置页、保存冲突对比、欢迎页)。启动判断「恢复出编辑器」时只认它
+   * 与第三方插件面板(同 VSCode 扩展的 webview 编辑器);未声明的内置面板(搜索、运行和调试、输出、终端)是视图。
+   * BDD: src/__tests__/welcome-page/
+   */
+  readonly editorArea?: boolean;
 }
 
 // 边界(E37,E35/E36 兄弟 registry):register 接受插件 PanelSpec 无运行时校验。type/title/titleKey

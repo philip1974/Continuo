@@ -41,6 +41,7 @@ export default class SettingsPanelPlugin extends Plugin {
       title: 'Settings',
       titleKey: 'panels.settings.title',
       factory: lazyPanel(settingsPanel.Component),
+      editorArea: true,
     });
 
     this.addCommand({

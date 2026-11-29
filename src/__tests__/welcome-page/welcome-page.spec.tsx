@@ -89,15 +89,23 @@ describe('启动判断 shouldOpenWelcomeOnStartup', () => {
     expect(shouldOpenWelcomeOnStartup({ ...base, panelComponents: [] })).toBe(true);
   });
 
-  it('只有终端面板不算编辑器 → 仍打开', () => {
+  it('只有视图类面板(终端 / 搜索 / 运行和调试 / 输出)不算编辑器 → 仍打开', () => {
+    bootCorePlugins();
     expect(shouldOpenWelcomeOnStartup({ ...base, panelComponents: ['editor', 'terminal'] })).toBe(true);
+    expect(shouldOpenWelcomeOnStartup({ ...base, panelComponents: ['search'] })).toBe(true);
+    expect(shouldOpenWelcomeOnStartup({ ...base, panelComponents: ['editor', 'search', 'debug', 'output', 'terminal'] })).toBe(true);
   });
 
   it('设置为 none → 不打开', () => {
     expect(shouldOpenWelcomeOnStartup({ ...base, startupEditor: 'none' })).toBe(false);
   });
 
-  it('恢复出编辑器 tab / 设置页 / 插件面板 / 已有欢迎页 → 不打开', () => {
+  it('恢复出编辑器 tab / 设置页 / 保存冲突对比 / 插件面板 / 已有欢迎页 → 不打开', () => {
+    bootCorePlugins();
+    const plugin = coApp.panels.register({ type: 'acme.panel', title: 'Acme', factory: () => null });
+    expect(shouldOpenWelcomeOnStartup({ ...base, panelComponents: ['editor', 'search', 'acme.panel'] })).toBe(false);
+    plugin.dispose();
+    expect(shouldOpenWelcomeOnStartup({ ...base, panelComponents: ['search', 'conflict-diff'] })).toBe(false);
     expect(shouldOpenWelcomeOnStartup({ ...base, editorTabCount: 1 })).toBe(false);
     expect(shouldOpenWelcomeOnStartup({ ...base, panelComponents: ['editor', 'settings'] })).toBe(false);
     expect(shouldOpenWelcomeOnStartup({ ...base, panelComponents: ['editor', 'some-plugin.panel'] })).toBe(false);
@@ -110,21 +118,38 @@ describe('启动判断 shouldOpenWelcomeOnStartup', () => {
   });
 });
 
-/** 伪 dock api:panels 为给定组件类型的面板;addPanel 记录调用。 */
-function fakeDock(components: readonly string[]) {
-  const added: { id: string; component: string }[] = [];
+/** 伪 dock api:panels 为给定组件类型的面板(欢迎页 id 固定);addPanel 记录调用(含 inactive)。 */
+function fakeDock(components: readonly string[], opts: { welcomeActive?: boolean } = {}) {
+  const added: { id: string; component: string; inactive?: boolean }[] = [];
+  const group = { activePanel: undefined as unknown };
+  const panels = components.map((c, i) => ({
+    id: c === WELCOME_PANEL_TYPE ? WELCOME_PANEL_ID : `${c}-${i}`,
+    view: { contentComponent: c },
+    group,
+  }));
+  const welcome = panels.find((p) => p.id === WELCOME_PANEL_ID);
+  group.activePanel = opts.welcomeActive === false ? panels.find((p) => p !== welcome) : (welcome ?? panels[0]);
   const api = {
-    panels: components.map((c, i) => ({ id: `${c}-${i}`, view: { contentComponent: c } })),
+    panels,
     groups: [],
     activeGroup: undefined,
     activePanel: undefined,
-    getPanel: vi.fn(() => undefined),
-    addPanel: vi.fn((opts: { id: string; component: string }) => {
-      added.push({ id: opts.id, component: opts.component });
-      return { id: opts.id, api: { setActive: vi.fn() }, view: { content: { element: document.createElement('div') } } };
+    getPanel: vi.fn((id: string) => panels.find((p) => p.id === id)),
+    addPanel: vi.fn((o: { id: string; component: string; inactive?: boolean }) => {
+      added.push({ id: o.id, component: o.component, ...(o.inactive ? { inactive: true } : {}) });
+      const panel = { id: o.id, view: { contentComponent: o.component }, group };
+      panels.push(panel);
+      if (!o.inactive) group.activePanel = panel;
+      return { id: o.id, api: { setActive: vi.fn() }, view: { content: { element: document.createElement('div') } } };
     }),
   };
   return { api, added };
+}
+
+/** 窗口重新加载:先派发卸载前事件(本窗口当前 dock 记录状态),渲染进程会话(sessionStorage)保留。 */
+function unloadForReload(): void {
+  window.dispatchEvent(new Event('beforeunload'));
+  setDockApi(null);
 }
 
 describe('启动时 runStartupEditor', () => {
@@ -141,6 +166,54 @@ describe('启动时 runStartupEditor', () => {
     setDockApi(reloaded.api as never);
     runStartupEditor();
     expect(reloaded.added).toEqual([]);
+  });
+
+  it('欢迎页开着时重新加载窗口 → 重载后仍在;重载前已关闭 → 不出现;重启(会话清空)照常判断', () => {
+    const first = fakeDock(['editor']);
+    setDockApi(first.api as never);
+    runStartupEditor();
+    expect(first.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE }]);
+
+    // 欢迎页开着(且是活动 tab),即便设置为 none 也照样恢复(恢复不是启动判断)
+    useSettingsValuesStore.setState({ values: { [STARTUP_EDITOR]: 'none' } });
+    unloadForReload();
+    const reloaded = fakeDock(['editor']);
+    setDockApi(reloaded.api as never);
+    runStartupEditor();
+    expect(reloaded.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE }]);
+
+    // 读后即删:没有卸载前记录的再次重载(如渲染进程崩溃后重载)不凭旧记录打开
+    setDockApi(null);
+    const crashed = fakeDock(['editor']);
+    setDockApi(crashed.api as never);
+    runStartupEditor();
+    expect(crashed.added).toEqual([]);
+
+    // 欢迎页已关(dock 里没有)→ 重载后不出现
+    unloadForReload();
+    const closed = fakeDock(['editor']);
+    setDockApi(closed.api as never);
+    runStartupEditor();
+    expect(closed.added).toEqual([]);
+
+    // 重启:sessionStorage 为空 → 按设置判断(none → 不打开;welcomePage → 打开)
+    useSettingsValuesStore.setState({ values: {} });
+    setDockApi(null);
+    window.sessionStorage.clear();
+    const restarted = fakeDock(['editor']);
+    setDockApi(restarted.api as never);
+    runStartupEditor();
+    expect(restarted.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE }]);
+  });
+
+  it('重新加载前欢迎页开着但不是活动 tab → 重载后加在后台,不抢活动 tab', () => {
+    window.sessionStorage.setItem('continuo.startupEditor.ran', '1');
+    setDockApi(fakeDock(['editor', WELCOME_PANEL_TYPE], { welcomeActive: false }).api as never);
+    unloadForReload();
+    const reloaded = fakeDock(['editor']);
+    setDockApi(reloaded.api as never);
+    runStartupEditor();
+    expect(reloaded.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE, inactive: true }]);
   });
 
   it('dock 晚于会话恢复就绪 → 等 dock 出现后判断', () => {

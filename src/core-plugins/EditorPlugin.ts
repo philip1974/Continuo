@@ -42,6 +42,7 @@ export default class EditorPlugin extends Plugin {
       // 每个文档一个(id 带 tab id),只由「比较」带 params 打开:不进「⋯」菜单;多实例 → dock 重建时不当作重复单例关掉
       hidden: true,
       multiInstance: true,
+      editorArea: true,
     });
     // 差异 tab 上的「接受我的版本 / 使用磁盘版本」(VSCode workbench.files.action.acceptLocalChanges / revertLocalChanges)
     for (const spec of conflictCompareCommandSpecs()) this.addCommand(spec);

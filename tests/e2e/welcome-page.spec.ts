@@ -4,6 +4,8 @@
 //    「帮助: 欢迎」(帮助菜单)重新打开
 // 2. 「最近」列出最近文件夹(不含当前文件夹),单击在本窗口打开
 // 3. 有恢复的编辑器 tab 时不显示;退出时开着的欢迎页不进布局、不被恢复成空白面板
+// 4. 布局只恢复出搜索面板(视图,不是编辑器)时重启仍显示欢迎页
+// 5. 欢迎页开着时重新加载窗口 → 仍在;关掉后重新加载 → 不出现
 // 「复制 MCP 配置」会写系统剪贴板,这里不点(单测覆盖其接线)。
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -162,4 +164,55 @@ test('有恢复的编辑器 tab 时不显示欢迎页;退出时开着的欢迎�
   await expectNoWelcome(win);
   // 布局里没有残留的空白 / 未知面板 tab:只有编辑器
   await expect(win.locator('.dv-tab')).toHaveCount(1);
+});
+
+const SEARCH_TAB = /^(搜索|Search|검색)$/;
+
+/** 重新加载窗口(同 ⌘R 的最后一步 webContents.reload),等新文档就绪。 */
+async function reloadWindow(app: ElectronApplication, win: Page): Promise<void> {
+  await win.evaluate(() => {
+    (window as unknown as { __beforeReload?: boolean }).__beforeReload = true;
+  });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
+  await win.waitForFunction(() => !(window as unknown as { __beforeReload?: boolean }).__beforeReload, undefined, {
+    timeout: 15_000,
+  });
+  await win.waitForLoadState('domcontentloaded');
+  await waitForAppReady(win);
+}
+
+test('布局只恢复出搜索面板(视图)时重启仍显示欢迎页', async () => {
+  test.setTimeout(90_000);
+  const ud = tempDir('ui242-ud-');
+  const ws = tempDir('ui242-ws-');
+  writeFileSync(path.join(ws, 'a.ts'), 'export const a = 1;\n');
+  seedExplorerJson(ud, { root: ws });
+
+  let { app, win } = await launch(ud);
+  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
+  await win.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(win.locator('.dv-tab', { hasText: SEARCH_TAB })).toHaveCount(1, { timeout: 10_000 });
+
+  await close(app);
+  ({ app, win } = await launch(ud));
+  // 搜索面板随布局恢复,欢迎页照样打开
+  await expect(win.locator('.dv-tab', { hasText: SEARCH_TAB })).toHaveCount(1, { timeout: 10_000 });
+  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
+  await expect(welcomeTab(win)).toHaveCount(1);
+});
+
+test('欢迎页开着时重新加载窗口仍在;关掉后重新加载不出现', async () => {
+  test.setTimeout(90_000);
+  const ud = tempDir('ui242-ud-');
+  const { app, win } = await launch(ud);
+  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
+
+  await reloadWindow(app, win);
+  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
+  await expect(welcomeTab(win)).toHaveCount(1);
+
+  await welcomeTab(win).getByRole('button', { name: /^(关闭 |Close |.+ 닫기$)/ }).click();
+  await expect(welcomeTab(win)).toHaveCount(0);
+  await reloadWindow(app, win);
+  await expectNoWelcome(win);
 });

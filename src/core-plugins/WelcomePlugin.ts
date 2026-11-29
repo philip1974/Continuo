@@ -17,6 +17,7 @@ export default class WelcomePlugin extends Plugin {
       title: 'Welcome',
       titleKey: 'panels.welcome.title',
       factory: lazyPanel(WelcomePage),
+      editorArea: true,
     });
     this.addCommand({
       id: OPEN_WELCOME_COMMAND_ID,
