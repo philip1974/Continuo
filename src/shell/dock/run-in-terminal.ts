@@ -11,7 +11,8 @@
 //   不切过去(不盖住编辑器)。
 // - 写入走终端既有写入通道 coApi.terminal.write(与拖放路径同一 IPC,会话只允许本窗口、单次 ≤ 2MB):超过单次上限切成块数组
 //   一次 IPC 发出,main 在同一次调用里按序写完(VSCode sendText 整段一次写入:期间用户在终端打的字只排在整段之后,不插进
-//   粘贴内容 / 行首);每块 ≤ 上限,不切开代理对与 bracketed paste 标记,标记只包整体一次;超过块数上限(≈ 64MB)→ 提示,不写。
+//   粘贴内容 / 行首);每块 ≤ 上限,不切开代理对与 bracketed paste 标记,标记只包整体一次;超过块数上限(≈ 64MB)→ 提示,不写
+//   (所选文本在取 / 建终端之前按最坏情况判,超限不新建终端)。
 // BDD: src/__tests__/terminal-run-in-terminal/
 
 import type { IDockviewPanel } from 'dockview-react';
@@ -178,6 +179,11 @@ export function selectedTextForTerminal(): string | null {
 export async function runSelectedTextInTerminal(): Promise<void> {
   const text = selectedTextForTerminal();
   if (text === null) return;
+  // 先按最坏情况(包粘贴标记)判块数上限,再取 / 建终端:不为一次必然失败的运行起终端(同 runActiveFileInTerminal)
+  if (chunkTerminalWrite(prepareTerminalSendText(text, true, true)).length > TERMINAL_WRITE_MAX_CHUNKS) {
+    notify.error(t('errors.terminal.run_text_too_large'));
+    return;
+  }
   const target = await activeOrCreateTerminal();
   if (!target) return;
   const bracketed = target.panel !== null && readTerminalPanelBracketedPasteMode(target.panel.api.id);

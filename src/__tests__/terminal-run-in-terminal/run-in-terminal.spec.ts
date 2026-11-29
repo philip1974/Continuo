@@ -347,6 +347,30 @@ describe('6 超过单次写入上限:按顺序分块写入(VSCode sendText 不�
     expect(h.write).not.toHaveBeenCalled();
     expect(h.notify.error).toHaveBeenCalledWith(t('errors.terminal.run_text_too_large'));
   });
+
+  it('超过块数上限且没有运行中终端 → 只提示所选文本太大,不新建终端(不切出空终端盖住编辑器)、不写', async () => {
+    const line = `${'x'.repeat(99)}\n`;
+    const text = line.repeat(Math.ceil((TERMINAL_WRITE_MAX_CHUNKS * TERMINAL_WRITE_MAX_BYTES + 1) / line.length));
+    setup();
+    mountEditor('/w/huge.sh', text, 0, text.length);
+    await run(RUN_SELECTION);
+    expect(h.createUserTerminal).not.toHaveBeenCalled();
+    expect(h.write).not.toHaveBeenCalled();
+    expect(h.notify.error).toHaveBeenCalledWith(t('errors.terminal.run_text_too_large'));
+  });
+
+  it('多块但未超块数上限且没有运行中终端 → 照常新建终端并整段写入', async () => {
+    const text = 'x'.repeat(TERMINAL_WRITE_MAX_BYTES * 2);
+    setup();
+    mountEditor('/w/big.sh', text, 0, text.length);
+    await run(RUN_SELECTION);
+    expect(h.createUserTerminal).toHaveBeenCalledTimes(1);
+    expect(h.write).toHaveBeenCalledTimes(1);
+    const [id, sent] = h.write.mock.calls[0]!;
+    expect(id).toBe('new-term');
+    expect((sent as readonly string[]).join('')).toBe(prepareTerminalSendText(text, true, false));
+    expect(h.notify.error).not.toHaveBeenCalled();
+  });
 });
 
 describe('5 写入失败', () => {
