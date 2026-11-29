@@ -12,6 +12,7 @@ import type { Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { logTags } from './codemirror-log-tags';
+import { diffTags } from './codemirror-diff-tags';
 import { codeMirrorFind } from './codemirror-find';
 import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window-background';
 
@@ -237,6 +238,9 @@ const codeHighlightStyle = HighlightStyle.define([
   { tag: logTags.date, color: 'var(--md-syntax-comment)' },
   { tag: logTags.exceptionType, color: 'var(--md-syntax-name)', fontStyle: 'italic' },
   { tag: logTags.stackFrame, color: 'var(--md-syntax-comment)', fontStyle: 'italic' },
+  // Diff / Patch(VSCode 默认主题:meta.diff.header 蓝色系 dark #569cd6 / light #000080;markup.changed 同为蓝色系)。
+  // 新增 / 删除行沿用 t.inserted / t.deleted。
+  { tag: [diffTags.header, diffTags.changed], color: 'var(--md-syntax-diff-header)' },
 ]);
 
 const HIGHLIGHT: Extension = syntaxHighlighting(codeHighlightStyle);

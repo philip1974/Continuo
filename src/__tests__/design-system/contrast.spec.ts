@@ -48,7 +48,18 @@ const contrast = (a: Rgba, b: Rgba): number => {
   return (hi! + 0.05) / (lo! + 0.05);
 };
 
-const SYNTAX = ['keyword', 'name', 'function', 'constant', 'definition', 'type', 'operator', 'comment', 'string'] as const;
+const SYNTAX = [
+  'keyword',
+  'name',
+  'function',
+  'constant',
+  'definition',
+  'type',
+  'operator',
+  'comment',
+  'string',
+  'diff-header',
+] as const;
 
 describe.each(['dark', 'light'] as const)('%s:代码编辑器语法色叠在各行底色上', (theme) => {
   const surface = token(theme, '--md-surface');

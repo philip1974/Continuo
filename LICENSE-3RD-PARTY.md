@@ -73,6 +73,7 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `src/shell/screencast/screencast.css` — `.screencast-keyboard` / `.screencast-mouse` styles ported from `src/vs/workbench/browser/actions/media/actions.css` (colors replaced by theme tokens).
 - `src/panels/Editor/vscode-language-config.ts` — language file associations (`extensions` / `filenames` / `filenamePatterns` / `firstLine`) from `extensions/*/package.json`, and `comments` / `folding` / `autoClosingPairs` / `indentationRules` data from `extensions/*/language-configuration.json` (subset); the path / first-line matching order ported from `getAssociationByPath` / `getAssociationByFirstline` (`src/vs/editor/common/services/languagesAssociations.ts`).
 - `src/panels/Editor/codemirror-language-config.ts` — indentation folding (`computeIndentLevel`, the region / off-side rules of `computeRanges`) ported from `src/vs/editor/common/model/utils.ts` and `src/vs/editor/contrib/folding/browser/indentRangeProvider.ts`.
+- `src/panels/Editor/codemirror-diff-language.ts` — diff / patch highlighting rules ported from `extensions/diff/syntaxes/diff.tmLanguage.json` (itself converted from textmate/diff.tmbundle, see below); the `.diff` / `.patch` / `.rej` association from `extensions/diff/package.json`; the file-header color (`--md-syntax-diff-header` in `src/styles/theme.css`) from the `meta.diff.header` rule of `extensions/theme-defaults/themes/light_vs.json` / `dark_vs.json` / `hc_light.json` (high-contrast dark uses Continuo's keyword color instead).
 - `src/panels/Editor/codemirror-log-language.ts` — log-file highlighting rules ported from `extensions/log/syntaxes/log.tmLanguage.json` (itself converted from vscode-logfile-highlighter, see below); the `.log` / `*.log.?` file association from `extensions/log/package.json`.
 - `src/panels/Editor/css-color.ts` — `guessColorPresentation` (how a picked color is written back, chosen by the original text's prefix) ported from `src/vs/editor/contrib/colorPicker/browser/colorPickerModel.ts`; alpha rounding from `RGBA` (`src/vs/base/common/color.ts`).
 - `src/panels/Editor/codemirror-merge-conflict.ts` — inline merge-conflict support ported from `extensions/merge-conflict/src/`: conflict ranges (`scanItemTolMergeConflictDescriptor`) and `mayHaveAddedConflict` (`mergeConflictParser.ts`), accept semantics (`applyEdit` / `replaceRangeWithContent`, `documentMergeConflict.ts`), cursor / next / previous lookup (`findConflictContainingSelection` / `findConflictForNavigation`, `commandHandler.ts`), the conflict-free fast path (`documentTracker.ts`), decoration layout (`mergeDecorator.ts`) and CodeLens actions (`codelensProvider.ts`); command ids and English strings from `package.json` / `package.nls.json`. Merge-conflict colors (`--md-merge-*` in `src/styles/theme.css`) from the `merge.*` defaults in `src/vs/platform/theme/common/colors/editorColors.ts` (content transparency lowered for contrast).
@@ -107,6 +108,17 @@ Code copied from <https://github.com/codemirror/search> (`@codemirror/search`, �
 ## vscode-logfile-highlighter · MIT License
 
 The log-file grammar that VSCode ships (`extensions/log/syntaxes/log.tmLanguage.json`) is converted from <https://github.com/emilast/vscode-logfile-highlighter> (Copyright (c) 2015 emilast); its rules are ported in `src/panels/Editor/codemirror-log-language.ts`. Full license text: [MIT License text (vscode-logfile-highlighter)](#mit-license-text-vscode-logfile-highlighter).
+
+## textmate/diff.tmbundle · TextMate Bundle License
+
+The diff grammar that VSCode ships (`extensions/diff/syntaxes/diff.tmLanguage.json`) is converted from <https://github.com/textmate/diff.tmbundle> (Copyright (c) textmate-diff.tmbundle project authors); its rules are ported in `src/panels/Editor/codemirror-diff-language.ts`. License (as listed in VSCode's ThirdPartyNotices):
+
+```
+Permission to copy, use, modify, sell and distribute this
+software is granted. This software is provided "as is" without
+express or implied warranty, and with no claim as to its
+suitability for any purpose.
+```
 
 ## vscode-js-debug · MIT License
 

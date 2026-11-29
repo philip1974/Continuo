@@ -240,6 +240,16 @@ const LOG_LANGUAGE = LanguageDescription.of({
   load: () => import('./codemirror-log-language').then((m) => m.logLanguageSupport()),
 });
 
+/**
+ * Diff / Patch(VSCode 内置 diff 语言,extensions/diff/package.json:.diff / .patch / .rej)。语法见 codemirror-diff-language
+ *(按需加载;移植 diff.tmLanguage.json)。语言表里的旧式 diff 模式只看行首字符,`--- a/x` / `+++ b/x` 文件头着成删除 / 新增色。
+ */
+const DIFF_LANGUAGE = LanguageDescription.of({
+  name: 'diff',
+  extensions: ['diff', 'patch', 'rej'],
+  load: () => import('./codemirror-diff-language').then((m) => m.diffLanguageSupport()),
+});
+
 interface ResolvedLanguage {
   /** VSCode 语言 id(取语言配置用;无 → 不补)。 */
   readonly id?: string;
@@ -266,6 +276,7 @@ function resolveLanguage(fileName: string, firstLine = ''): ResolvedLanguage {
   const association = associationByPath(lowerIfNeeded(fileName), lowerBase);
   if (association) return fromMatch(association);
   if (LanguageDescription.matchFilename([LOG_LANGUAGE], lowerBase)) return { desc: LOG_LANGUAGE };
+  if (LanguageDescription.matchFilename([DIFF_LANGUAGE], lowerBase)) return { desc: DIFF_LANGUAGE };
   const desc = LanguageDescription.matchFilename(languages, base) ?? LanguageDescription.matchFilename(languages, lowerBase);
   if (desc) return { id: LANGUAGE_DATA_IDS.get(desc.name), desc };
   const first = associationByFirstLine(firstLine);

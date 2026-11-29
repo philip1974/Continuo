@@ -22,6 +22,12 @@
     (`--md-syntax-*`,亮 / 暗 / 两套高对比度):错误红色粗体、警告黄、信息绿、调试蓝、日期 / verbose 注释色(渲染出的 ERROR / FATAL 用日志错误色,不落到通用
     invalid 色)。语言名 `log`
     (格式化等命令显示该名)。
+  - Diff / Patch(VSCode 内置 diff 语言,`extensions/diff`):`.diff` / `.patch` / `.rej` → diff,按需加载。规则移植自
+    `diff.tmLanguage.json`(不用语言表里只看行首字符的旧式 diff 模式 —— 它把 `--- a/x` / `+++ b/x` 着成删除 / 新增色):
+    文件头 `diff --git …` / `diff -u …` / `--- a/x` / `+++ b/x` / `*** a/x` 用文件头色(`--md-syntax-diff-header`,VSCode
+    `meta.diff.header` 蓝色系,四套主题各有值);`+` / `>` 行新增色、`-` / `<` 行删除色、`!` 行改动(同文件头色)、`#` 行注释色。
+    `@@ … @@` 区间、`index …`、`---` 分隔线、`Only in …` 与邮件头(`From:` / `Subject:`)不着色 —— VSCode 默认主题对这些 scope
+    同样不配色。语言名 `diff`。
   - 其余按 `@codemirror/language-data` 的语言表(与 Markdown 编辑模式代码块同源)按扩展名 / 文件名匹配;该表认不出 / 认错的常见文件
     按 VSCode 内置的文件名 / 扩展名表先认(`Dockerfile.*` / `*.dockerfile` / `Containerfile` → Dockerfile;`.env` / `.env.*` → Properties;
     `.bashrc` / `.zshrc` / `.profile` / `*.zsh` 等 → Shell;`Makefile` / `GNUmakefile` / `*.mk` → Shell(语言表无 Makefile 语法,
@@ -38,6 +44,7 @@
 | `src/panels/Editor/CodeEditor.tsx` | `pickLanguage`(同步可得的语言)、`languageDescriptionFor`(语言表匹配 + 补充文件名)、懒加载后 reconfigure 语言 Compartment |
 | `src/panels/Editor/codemirror-log-language.ts` | Log 语言(StreamLanguage;移植 VSCode log.tmLanguage.json) |
 | `src/panels/Editor/codemirror-log-tags.ts` / `code-editor-theme.ts` | 日志 tag 与语义配色 |
+| `src/panels/Editor/codemirror-diff-language.ts` / `codemirror-diff-tags.ts` | Diff 语言(StreamLanguage;移植 VSCode diff.tmLanguage.json)与文件头 tag |
 
 ## Specs
 
@@ -45,3 +52,4 @@
 |---|---|
 | `code-editor-language.spec.tsx` | .ts 泛型箭头函数无解析错误且后续 token 正常;各扩展名对应的 TS / JSX 配置;常见语言 / 补充文件名匹配;懒加载后高亮生效;加载中改名 / 卸载不串台 |
 | `log-and-json-lines.spec.tsx` | Log 的文件匹配(`.log` / `*.log.?`)、各规则着色、加载后语言名与四套主题配色、四套主题下渲染出的 span 带对应日志高亮类;JSON 家族扩展名 / 文件名;jsonl 逐行解析且语言名 jsonl |
+| `diff-language.spec.tsx` | `.diff` / `.patch` / `.rej` 加载本仓 diff 语言;各规则 scope(文件头 / 新增 / 删除 / 改动 / 注释 / 不着色的区间·index·分隔线·邮件头);四套主题下渲染出的文件头 span 带文件头类、不带删除 / 新增类 |

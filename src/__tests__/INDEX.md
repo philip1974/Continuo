@@ -359,6 +359,7 @@
 ## [code-editor-language](./code-editor-language/README.md)
 
 - [`code-editor-language.spec.tsx`](./code-editor-language/code-editor-language.spec.tsx)
+- [`diff-language.spec.tsx`](./code-editor-language/diff-language.spec.tsx)
 - [`log-and-json-lines.spec.tsx`](./code-editor-language/log-and-json-lines.spec.tsx)
 
 ## [code-editor-theme](./code-editor-theme/README.md)

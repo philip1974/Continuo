@@ -78,6 +78,8 @@
   --md-syntax-heading: #c4321f;
   --md-syntax-link: #0b6d96;
   --md-syntax-invalid: #ca1243;
+  /* Diff / Patch 文件头(`diff --git` / `--- a/x` / `+++ b/x`):VSCode light_vs meta.diff.header 原值 */
+  --md-syntax-diff-header: #000080;
 
   /* git 状态装饰(资源管理器 / 编辑器 tab / 搜索结果;VSCode gitDecoration.*ResourceForeground 亮色默认值;MD3 无对应槽)。
    * renamed / copied 与 untracked 同色(VSCode 默认即同值),不另设槽。最低对比度取 canvas / 激活 tab(container-high)/
@@ -163,6 +165,8 @@
   --md-syntax-heading: #e06c75;
   --md-syntax-link: #939cad;
   --md-syntax-invalid: #ffffff;
+  /* Diff / Patch 文件头:VSCode dark_vs meta.diff.header 原值 */
+  --md-syntax-diff-header: #569cd6;
 
   /* git 状态装饰:VSCode gitDecoration.* 暗色默认值。最低对比度(背景同亮色注释,最差多为搜索选中行 accent/15):
    * modified 7.83、added 5.90、untracked 6.76、deleted 4.61(VSCode #c74e39 仅 3.12,提亮;原 #e0705c 在选中行 4.28)、
@@ -235,6 +239,8 @@
   --md-syntax-heading: #8eb0f0;
   --md-syntax-link: #5cbcff;
   --md-syntax-invalid: #ff8f8f;
+  /* Diff / Patch 文件头:hc_black.json 的 meta.diff.header 是 #000080(黑底上看不见,沿用自亮色主题),改用同主题蓝色关键字色 */
+  --md-syntax-diff-header: #7cb7ec;
 
   /* gitDecoration.* hcDark(deleted / conflicting #c74e39 提亮,ignored #a7a8a9 提亮) */
   --md-git-modified: #e2c08d;
@@ -293,6 +299,8 @@
   --md-syntax-heading: #0f4a85;
   --md-syntax-link: #0f4a85;
   --md-syntax-invalid: #8a180a;
+  /* Diff / Patch 文件头:hc_light.json meta.diff.header 原值 */
+  --md-syntax-diff-header: #062f4a;
 
   /* gitDecoration.* hcLight(modified #895503 / untracked #007100 / deleted #ad0707 / ignored #8e8e90 加深) */
   --md-git-modified: #634000;
