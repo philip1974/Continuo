@@ -179,7 +179,7 @@ export type MoveEditorTarget = 'next' | 'previous' | 'first' | 'last' | 'left' |
 /**
  * 移动编辑器(VSCode moveActiveEditor):'left' / 'right' = 组内左移 / 右移一位(到头不动);'next' / 'previous' / 'first' / 'last' = 移到
  * 所在窗口按空间顺序的下一个 / 上一个 / 第一个 / 最后一个组。没有下一个(上一个)组 → 向右(左)拆出新组再移过去;第一个 / 最后一个
- * 就是本组 → 不动(VSCode 同)。跨组后目标组成为活动组、编辑器获焦。缺省 = 触发窗口的编辑器组的活动 tab(该组被设置页等非编辑器面板
+ * 就是本组 → 不动(VSCode 同)。移动后(组内 / 跨组)所在组成为活动组、编辑器露出并获焦。缺省 = 触发窗口的编辑器组的活动 tab(该组被设置页等非编辑器面板
  * 挡住 → 不动,见 visibleCommandEditorGroupId)。返回是否移动了。
  */
 export function moveEditor(to: MoveEditorTarget, opts: { readonly groupId?: string; readonly tabId?: string } = {}): boolean {
@@ -191,7 +191,12 @@ export function moveEditor(to: MoveEditorTarget, opts: { readonly groupId?: stri
   const tabs = groupTabsOf(store, from);
   const index = tabs.findIndex((t) => t.id === tabId);
   if (index < 0) return false;
-  if (to === 'left' || to === 'right') return store.moveTab(tabId, from, from, index + (to === 'left' ? -1 : 1));
+  if (to === 'left' || to === 'right') {
+    if (!store.moveTab(tabId, from, from, index + (to === 'left' ? -1 : 1))) return false;
+    // 与跨组一致:编辑器组被终端等视图挡住时露出并聚焦(否则只在后台改了 tab 顺序,看不见)
+    openEditorInGroup(from, tabId);
+    return true;
+  }
   const order = editorGroupsInWindow(from);
   const at = order.indexOf(from);
   let target = to === 'next' ? order[at + 1] : to === 'previous' ? order[at - 1] : to === 'first' ? order[0] : order.at(-1);

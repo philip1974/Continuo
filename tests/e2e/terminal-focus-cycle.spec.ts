@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { DOCK_POPOUT, TERMINAL_PANEL_TAB } from './helpers/editor';
+import { DOCK_POPOUT, EDITOR_TABS, TERMINAL_PANEL_TAB } from './helpers/editor';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -269,6 +269,38 @@ test('只有一个终端窗格时 ⌥⌘→ / ⌥⌘← 落到下一个 / 上一
   }
   expect(await focusedTerminal(win)).toBeNull();
   await expect(win.locator('.cm-content')).toHaveText('export const a = 1;');
+});
+
+test('终端叠在编辑器组上时「向左 / 向右移动编辑器」:改 tab 顺序并露出编辑器、焦点进编辑器(不只在后台改顺序)', async () => {
+  test.setTimeout(120_000);
+  const { win } = await launch();
+  await openTreeItem(win, /^a\.ts$/);
+  await expect(win.locator('.cm-content')).toContainText('export const a = 1;', { timeout: 10_000 });
+  await openTreeItem(win, /^b\.ts$/);
+  await expect(win.locator('.cm-content')).toContainText('export const b = 2;', { timeout: 10_000 });
+  const tabOrder = () =>
+    win
+      .getByRole('tablist', { name: EDITOR_TABS })
+      .getByRole('tab')
+      .evaluateAll((els) => els.map((e) => /\b[ab]\.ts\b/.exec(e.textContent ?? '')?.[0] ?? '?'));
+  const editorFocused = () => win.evaluate(() => document.activeElement?.closest('.cm-editor') !== null);
+  expect(await tabOrder()).toEqual(['a.ts', 'b.ts']);
+
+  await newTerminal(win, 1);
+  const id = (await layout(win)).groups.flatMap((g) => g.terminals)[0]!;
+  for (const [cmd, order, text] of [
+    ['workbench.action.moveEditorLeftInGroup', ['b.ts', 'a.ts'], 'export const b = 2;'],
+    ['workbench.action.moveEditorRightInGroup', ['a.ts', 'b.ts'], 'export const b = 2;'],
+  ] as const) {
+    await focusTerminalTab(win, id);
+    // 前提:终端与编辑器叠在同一 dock 组、终端在前,编辑器被挡住
+    await expect(win.locator('.cm-content')).toBeHidden();
+    expect(await runCommand(win, cmd)).toBe(true);
+    await expect(win.locator('.cm-content')).toBeVisible({ timeout: 10_000 });
+    await expect(win.locator('.cm-content')).toHaveText(text);
+    expect(await tabOrder()).toEqual(order);
+    await expect.poll(editorFocused, { timeout: 10_000 }).toBe(true);
+  }
 });
 
 test('popout 子窗:⇧⌘] / ⇧⌘[ 只在本窗口的终端间轮转 —— 子窗里不跳到主窗,主窗里不跳进子窗', async () => {

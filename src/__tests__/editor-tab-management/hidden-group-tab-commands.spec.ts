@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // BDD:设置页 / 冲突比较页等非编辑器面板挡在编辑器组前面(同一 dock 组里是活动面板)时,tab 级键盘命令(移动编辑器 ⌃⌘← / →…、
 // 按序号打开 ⌃1…⌃9 / ⌃0、下一个 / 上一个编辑器 ⌥⌘← / →、组内循环)不去动藏在后面看不见的文件;编辑器组可见(焦点在别的组的终端)
-// 照旧作用于它;挡在前面的是终端等视图(非编辑器区面板)→ 照旧作用于该编辑器组并露出编辑器(第八十一轮回归)。tab 右键「移到上一组 /
-// 下一组」(显式指定组与 tab)不受影响。见同目录 README 第 7 条。
+// 照旧作用于它;挡在前面的是终端等视图(非编辑器区面板)→ 照旧作用于该编辑器组并露出编辑器(第八十一轮回归;组内左右移也露出,
+// 第八十二轮)。欢迎页 / 第三方插件面板同设置页按编辑器区面板算。tab 右键「移到上一组 / 下一组」(显式指定组与 tab)不受影响。
+// 见同目录 README 第 7 条。
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/co-api', () => ({
@@ -26,10 +27,25 @@ import {
 import { moveEditor } from '../../panels/Editor/editor-groups-actions';
 import { setDockApi } from '../../shell/dock/dock-api-ref';
 import { bootCorePlugins, shutdownCorePlugins } from '../../core-plugins';
+import { coApp } from '../../plugins/co-app';
+import { createScopedApp } from '../../plugins/scoped-app';
 
-// 面板类型按真实注册信息判断(设置页 / 冲突比较页声明 editorArea,终端是视图)
-beforeAll(() => bootCorePlugins());
-afterAll(() => shutdownCorePlugins());
+// 面板类型按真实注册信息判断(设置页 / 冲突比较页 / 欢迎页声明 editorArea,第三方插件面板按编辑器区面板算,终端是视图)
+const PLUGIN_PANEL = 'acme.viewer.panel';
+let unregisterPluginPanel: (() => void) | undefined;
+beforeAll(() => {
+  bootCorePlugins();
+  const reg = createScopedApp(coApp, 'acme.viewer', null, 'tok').panels.register({
+    type: PLUGIN_PANEL,
+    title: 'Acme Viewer',
+    factory: () => null,
+  });
+  unregisterPluginPanel = () => reg.dispose();
+});
+afterAll(() => {
+  unregisterPluginPanel?.();
+  shutdownCorePlugins();
+});
 
 const A = '/w/a.ts';
 const B = '/w/b.ts';
@@ -106,6 +122,8 @@ describe('设置页 / 比较页挡在编辑器组前面 → tab 级命令不动�
   it.each([
     ['设置页', { id: 'settings', component: 'settings' }],
     ['冲突比较页', { id: 'conflict-diff:/w/a.ts', component: 'conflict-diff' }],
+    ['欢迎页', { id: 'welcome', component: 'welcome' }],
+    ['第三方插件面板', { id: 'acme-viewer-1', component: PLUGIN_PANEL }],
   ])('%s:移动编辑器、按序号打开、下一个 / 上一个编辑器、组内循环都 no-op', (_name, other) => {
     dock(other, true);
     expect(moveEditor('right')).toBe(false);
@@ -158,5 +176,19 @@ describe('终端等视图与编辑器组叠在同一 dock 组(终端是活动面
     expect(ids()).toEqual([A, C, B]);
     openEditorAtIndex(1);
     expect(groupActiveTabIdOf(st(), 'editor')).toBe(A);
+  });
+
+  it.each([
+    ['右', 'right'],
+    ['左', 'left'],
+  ] as const)('组内向%s移动编辑器后编辑器组在 dock 里激活到前面并请求聚焦(不只在后台改 tab 顺序)', (_name, to) => {
+    const terminal = dock({ id: 'terminal:1', component: 'terminal' }, true);
+    const editorPanel = terminal.group.panels.find((p) => p.id === 'editor')!;
+    const pulse = st().editorFocusPulse;
+    expect(moveEditor(to)).toBe(true);
+    expect(ids()).toEqual(to === 'right' ? [A, C, B] : [B, A, C]);
+    expect(groupActiveTabIdOf(st(), 'editor')).toBe(B);
+    expect(editorPanel.api.setActive).toHaveBeenCalled();
+    expect(st().editorFocusPulse).toBeGreaterThan(pulse);
   });
 });
