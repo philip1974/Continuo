@@ -1,11 +1,12 @@
-// 终端:文件链接 ⌘ + 单击打开并定位(src/__tests__/terminal-file-links)、mac 行内编辑键(terminal-vscode-parity 10)、
+// 终端:文件链接 ⌘ + 单击打开并定位(src/__tests__/terminal-file-links;含 Python traceback / bash 报错行号)、mac 行内编辑键(terminal-vscode-parity 10)、
 // 进程名标题 / 重命名(src/__tests__/terminal-title)。走真实 PTY 与 shell。
-import { writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { TERMINAL_INPUT, TERMINAL_PANEL_TAB } from './helpers/editor';
+import { cmSelection } from './helpers/codemirror';
 
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
 
@@ -125,6 +126,56 @@ test('文件链接:(line,col) 形态,相对路径按终端 cwd(工作区根)解�
   await expect
     .poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
     .toMatch(/file-2\.ts$/);
+});
+
+/** 修饰键 + 单击缓冲区里内容恰为 lineText 的行的第 col 列,等编辑器打开 fileRe 并返回光标所在行号。 */
+async function openLinkAt(window: Page, lineText: string, col: number, fileRe: RegExp): Promise<number> {
+  const row = await rowOf(window, lineText);
+  const at = await cellCenter(window, col, row);
+  await window.mouse.move(at.x, at.y + 1);
+  await window.mouse.move(at.x, at.y);
+  await expect(window.locator('[data-testid=terminal-panel-view-xterm-host]')).toHaveAttribute(
+    'title',
+    /(click to open file|单击打开文件|클릭하여 파일 열기)/,
+    { timeout: 5_000 },
+  );
+  await window.keyboard.down(MOD);
+  await window.mouse.click(at.x, at.y);
+  await window.keyboard.up(MOD);
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
+    .toMatch(fileRe);
+  const content = window.locator('.cm-content').first();
+  let line = 0;
+  await expect
+    .poll(async () => {
+      line = (await cmSelection(content)).headLine;
+      return line;
+    }, { timeout: 10_000 })
+    .toBeGreaterThan(1);
+  return line;
+}
+
+test('文件链接:Python traceback 的 File "…", line N 跳到该行', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'src', 'boom.py'), 'x = 1\n\nraise ValueError("boom")\n');
+  await newTerminal(window);
+  await run(window, 'python3 src/boom.py');
+  // traceback 行:`  File "<路径>", line 3, in <module>`(Python 3.9+ 打印脚本绝对路径,更早版本按命令行原样);第 9 列落在路径里
+  const shown = await expect
+    .poll(async () => (await terminalText(window)).split('\n').find((l) => l.startsWith('  File "') && l.includes('boom.py')), { timeout: 10_000 })
+    .toBeTruthy()
+    .then(async () => (await terminalText(window)).split('\n').find((l) => l.startsWith('  File "') && l.includes('boom.py'))!);
+  expect(shown).toMatch(/^ {2}File ".*src\/boom\.py", line 3, in <module>$/);
+  expect(await openLinkAt(window, shown, 9, /boom\.py$/)).toBe(3);
+});
+
+test('文件链接:bash 的 ./run.sh: line N: 跳到该行', async ({ window, workspaceRoot }) => {
+  const script = path.join(workspaceRoot, 'src', 'run.sh');
+  writeFileSync(script, '#!/bin/bash\necho start\nnosuchcmd_ui261\n');
+  chmodSync(script, 0o755);
+  await newTerminal(window);
+  await run(window, './src/run.sh');
+  expect(await openLinkAt(window, './src/run.sh: line 3: nosuchcmd_ui261: command not found', 3, /run\.sh$/)).toBe(3);
 });
 
 test('mac:⌘← / ⌘→ / ⌘⌫ / ⌥← 行内编辑', async ({ window }) => {

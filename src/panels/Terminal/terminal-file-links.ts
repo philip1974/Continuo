@@ -25,12 +25,41 @@ export interface ParsedTerminalLink {
   readonly end: number;
 }
 
-// 路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符;后缀 `:12` / `:12:5` / `(12,5)` / `(12, 5)`。
-const LINK_RE =
-  /((?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?[^\s'"`<>()[\]{}|,;:]+)(?::(\d+)(?::(\d+))?|\((\d+)(?:,\s?(\d+))?\))?/g;
+// 无后缀路径:可选前缀(盘符 / ~/ / ./ / ../ / 根)+ 不含空白、引号、括号、分隔符与冒号的字符。带行列后缀的链接先按
+// LINK_SUFFIX_RE 找后缀、再向前取路径(VSCode detectLinksViaSuffix),无后缀的路径再补上不重叠的(detectPathsNoSuffix)。
+const PATH_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?[^\s'"`<>()[\]{}|,;:]+/g;
 const HAS_SEPARATOR = /[\\/]/;
 // 带扩展名(以字母开头)的裸文件名,如 `long.ts`;排除 `3.14` / `v1.2` 一类数字。
 const HAS_EXTENSION = /\.[A-Za-z][\w-]*$/;
+
+// Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// src/vs/workbench/contrib/terminalContrib/links/browser/terminalLinkParsing.ts 的 generateLinkSuffixRegex(非行尾版)
+// 与 linkWithSuffixPathCharacters。三类子句(339 = 行,12 = 列,341 / 789 = 行尾 / 列尾,本实现只取行列):
+// - `foo:339` `foo:339:12` `foo:339.12` `foo:339:12-789` `foo:339.12-341.789` `foo#339` `foo 339` `foo 339:12` `foo, 339`
+//   `"foo",339` `"foo",339:12`
+// - 引号可选:`"foo", line 339` `, col 12` `, column 12` `"foo":line 339` `"foo": line 339` `"foo" on line 339`
+//   `"foo" line 339 column 12` `"foo", line 339, character 12` `characters 12-789` `"foo", lines 339-341`
+//   (Python traceback `File "x.py", line 3`、bash `./run.sh: line 3:`)
+// - () 与 [] 互换:`foo(339)` `foo(339,12)` `foo(339, 12)` `foo (339)` `foo: (339, 12)` `foo(339:12)` `foo[339]`
+// 子句里的空格同时匹配不间断空格(U+00A0)。
+const LINK_SUFFIX_RE = (() => {
+  let ri = 0;
+  let ci = 0;
+  let rei = 0;
+  let cei = 0;
+  const r = () => `(?<row${ri++}>\\d+)`;
+  const c = () => `(?<col${ci++}>\\d+)`;
+  const re = () => `(?<rowEnd${rei++}>\\d+)`;
+  const ce = () => `(?<colEnd${cei++}>\\d+)`;
+  const clauses = [
+    `(?::|#| |['"],|, )${r()}([:.]${c()}(?:-(?:${re()}\\.)?${ce()})?)?`,
+    `['"]?(?:,? |: ?| on )lines? ${r()}(?:-${re()})?(?:,? (?:col(?:umn)?|characters?) ${c()}(?:-${ce()})?)?`,
+    `:? ?[\\[\\(]${r()}(?:(?:, ?|:)${c()})?[\\]\\)]`,
+  ];
+  return new RegExp(`(${clauses.join('|').replace(/ /g, '[\u00A0 ]')})`, 'g');
+})();
+/** 后缀之前的路径:首字符不能是空白 | < > [ ( {,之后不含空白 | < >(到后缀为止)。 */
+const PATH_BEFORE_SUFFIX_RE = /(?<path>(?:file:\/\/\/)?[^\s|<>[({][^\s|<>]*)$/;
 
 function positiveInt(s: string | undefined): number | undefined {
   if (s === undefined) return undefined;
@@ -38,29 +67,68 @@ function positiveInt(s: string | undefined): number | undefined {
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
-/** 从一行文本识别文件路径候选(纯函数;是否存在由 main 解析确认)。 */
+/** 候选是否像文件路径:含分隔符或带扩展名;不是 URL(`https://…` 交给 WebLinksAddon)。 */
+function isPathCandidate(path: string): boolean {
+  return (HAS_SEPARATOR.test(path) || HAS_EXTENSION.test(path)) && !path.includes('://');
+}
+
+/** 带行列后缀的链接(Ported from VSCode detectLinksViaSuffix;链接范围含路径前的引号与整个后缀)。 */
+function linksViaSuffix(text: string): ParsedTerminalLink[] {
+  const out: ParsedTerminalLink[] = [];
+  for (const m of text.matchAll(LINK_SUFFIX_RE)) {
+    const g = m.groups!;
+    const suffixStart = m.index;
+    const suffixEnd = suffixStart + m[0].length;
+    // 后缀后紧跟 `/`(git diff 的 `1/` 前缀等):不是行列后缀
+    if (text[suffixEnd] === '/') continue;
+    const pathMatch = PATH_BEFORE_SUFFIX_RE.exec(text.slice(0, suffixStart));
+    if (!pathMatch?.groups?.path) continue;
+    let start = pathMatch.index;
+    let path = pathMatch.groups.path;
+    let prefixLength = 0;
+    const quotes = /^['"]+/.exec(path)?.[0];
+    if (quotes) {
+      path = path.slice(quotes.length);
+      if (path.trim().length === 0) continue;
+      prefixLength = quotes.length;
+      // 多个引号作前缀时,后缀首字符与最后一个前缀引号相同 → 只留这一个(`echo "'foo' on line 1"` 的前缀是 `'`)
+      if (quotes.length > 1 && /['"]/.test(m[0][0]!) && quotes[quotes.length - 1] === m[0][0]) {
+        start += quotes.length - 1;
+        prefixLength = 1;
+      }
+    }
+    const line = positiveInt(g.row0 ?? g.row1 ?? g.row2);
+    const column = line === undefined ? undefined : positiveInt(g.col0 ?? g.col1 ?? g.col2);
+    const pathStart = start + prefixLength;
+    // 有引号前缀时链接从前缀起(括号之后的候选也一样,同 VSCode 共用 prefix),否则从路径起
+    const push = (from: number, p: string) => {
+      if (isPathCandidate(p)) out.push({ path: p, line, column, start: prefixLength > 0 ? start : from, end: suffixEnd });
+    };
+    push(pathStart, path);
+    // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
+    for (const b of path.matchAll(/[[(](?![\])])/g)) push(pathStart + b.index + 1, path.slice(b.index + 1));
+  }
+  return out;
+}
+
+/** 从一行文本识别文件路径候选(纯函数;是否存在由 main 解析确认)。按起点排序,互不重叠的无后缀路径补在带后缀的之间。 */
 export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
   if (text.length > MAX_LINK_LINE_LENGTH) return [];
-  const out: ParsedTerminalLink[] = [];
-  for (const m of text.matchAll(LINK_RE)) {
+  const withSuffix = linksViaSuffix(text);
+  const out = [...withSuffix];
+  for (const m of text.matchAll(PATH_RE)) {
     const start = m.index;
     // `https://x/y` 的 `//x/y`、`foo:bar` 的 `bar`:冒号后的片段不是独立路径(URL 交给 WebLinksAddon)。
     if (start > 0 && text[start - 1] === ':') continue;
-    const line = positiveInt(m[2] ?? m[4]);
-    const column = line === undefined ? undefined : positiveInt(m[3] ?? m[5]);
-    let path = m[1]!;
-    let end = start + m[0].length;
-    if (line === undefined) {
-      // 句末标点不属于路径(`see src/a.ts.`);无行号时整段即路径。
-      const trimmed = path.replace(/\.+$/, '');
-      end -= path.length - trimmed.length;
-      path = trimmed;
-    }
-    if (!HAS_SEPARATOR.test(path) && !HAS_EXTENSION.test(path)) continue;
-    out.push({ path, line, column, start, end });
-    if (out.length >= MAX_LINKS_PER_LINE) break;
+    // 句末标点不属于路径(`see src/a.ts.`)。
+    const path = m[0].replace(/\.+$/, '');
+    const end = start + path.length;
+    if (!isPathCandidate(path)) continue;
+    if (withSuffix.some((l) => start < l.end && end > l.start)) continue;
+    out.push({ path, line: undefined, column: undefined, start, end });
   }
-  return out;
+  out.sort((a, b) => a.start - b.start);
+  return out.slice(0, MAX_LINKS_PER_LINE);
 }
 
 interface LogicalLine {

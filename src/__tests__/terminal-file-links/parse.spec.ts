@@ -26,7 +26,147 @@ describe('路径 + 行列后缀', () => {
   it('一行多个;编译器 / 堆栈常见形态(引号、括号包裹)', () => {
     expect(pick('error in src/a.ts:1:2 and lib/b.js:3').map((l) => l.text)).toEqual(['src/a.ts:1:2', 'lib/b.js:3']);
     expect(pick('    at fn (/w/src/x.ts:12:7)').map((l) => l.text)).toEqual(['/w/src/x.ts:12:7']);
-    expect(pick('File "/w/y.py", line 3').map((l) => l.path)).toEqual(['/w/y.py']);
+  });
+});
+
+// Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// src/vs/workbench/contrib/terminalContrib/links/test/browser/terminalLinkParsing.test.ts 的 testLinks(带后缀的全部条目;
+// 路径 `foo` 换成 `/w/foo.ts`,339 = 行、12 = 列)。[链接, 有行号, 有列号]
+const VSCODE_SUFFIX_LINKS: ReadonlyArray<readonly [string, boolean, boolean]> = [
+  ['foo:339', true, false],
+  ['foo:339:12', true, true],
+  ['foo:339:12-789', true, true],
+  ['foo:339.12', true, true],
+  ['foo:339.12-789', true, true],
+  ['foo:339.12-341.789', true, true],
+  ['foo#339', true, false],
+  ['foo#339:12', true, true],
+  ['foo#339:12-789', true, true],
+  ['foo#339.12', true, true],
+  ['foo#339.12-789', true, true],
+  ['foo#339.12-341.789', true, true],
+  ['foo 339', true, false],
+  ['foo 339:12', true, true],
+  ['foo 339:12-789', true, true],
+  ['foo 339.12', true, true],
+  ['foo 339.12-789', true, true],
+  ['foo 339.12-341.789', true, true],
+  ['foo, 339', true, false],
+  // Double quotes
+  ['"foo",339', true, false],
+  ['"foo",339:12', true, true],
+  ['"foo",339.12', true, true],
+  ['"foo", line 339', true, false],
+  ['"foo", line 339, col 12', true, true],
+  ['"foo", line 339, column 12', true, true],
+  ['"foo":line 339', true, false],
+  ['"foo":line 339, col 12', true, true],
+  ['"foo":line 339, column 12', true, true],
+  ['"foo": line 339', true, false],
+  ['"foo": line 339, col 12', true, true],
+  ['"foo": line 339, column 12', true, true],
+  ['"foo" on line 339', true, false],
+  ['"foo" on line 339, col 12', true, true],
+  ['"foo" on line 339, column 12', true, true],
+  ['"foo" line 339', true, false],
+  ['"foo" line 339 column 12', true, true],
+  // Single quotes
+  ['\'foo\',339', true, false],
+  ['\'foo\',339:12', true, true],
+  ['\'foo\',339.12', true, true],
+  ['\'foo\', line 339', true, false],
+  ['\'foo\', line 339, col 12', true, true],
+  ['\'foo\', line 339, column 12', true, true],
+  ['\'foo\':line 339', true, false],
+  ['\'foo\':line 339, col 12', true, true],
+  ['\'foo\':line 339, column 12', true, true],
+  ['\'foo\': line 339', true, false],
+  ['\'foo\': line 339, col 12', true, true],
+  ['\'foo\': line 339, column 12', true, true],
+  ['\'foo\' on line 339', true, false],
+  ['\'foo\' on line 339, col 12', true, true],
+  ['\'foo\' on line 339, column 12', true, true],
+  ['\'foo\' line 339', true, false],
+  ['\'foo\' line 339 column 12', true, true],
+  // No quotes
+  ['foo, line 339', true, false],
+  ['foo, line 339, col 12', true, true],
+  ['foo, line 339, column 12', true, true],
+  ['foo:line 339', true, false],
+  ['foo:line 339, col 12', true, true],
+  ['foo:line 339, column 12', true, true],
+  ['foo: line 339', true, false],
+  ['foo: line 339, col 12', true, true],
+  ['foo: line 339, column 12', true, true],
+  ['foo on line 339', true, false],
+  ['foo on line 339, col 12', true, true],
+  ['foo on line 339, column 12', true, true],
+  ['foo line 339', true, false],
+  ['foo line 339 column 12', true, true],
+  // Parentheses
+  ['foo(339)', true, false],
+  ['foo(339,12)', true, true],
+  ['foo(339, 12)', true, true],
+  ['foo (339)', true, false],
+  ['foo (339,12)', true, true],
+  ['foo (339, 12)', true, true],
+  ['foo: (339)', true, false],
+  ['foo: (339,12)', true, true],
+  ['foo: (339, 12)', true, true],
+  ['foo(339:12)', true, true],
+  ['foo (339:12)', true, true],
+  // Square brackets
+  ['foo[339]', true, false],
+  ['foo[339,12]', true, true],
+  ['foo[339, 12]', true, true],
+  ['foo [339]', true, false],
+  ['foo [339,12]', true, true],
+  ['foo [339, 12]', true, true],
+  ['foo: [339]', true, false],
+  ['foo: [339,12]', true, true],
+  ['foo: [339, 12]', true, true],
+  ['foo[339:12]', true, true],
+  ['foo [339:12]', true, true],
+  // OCaml-style
+  ['"foo", line 339, character 12', true, true],
+  ['"foo", line 339, characters 12-789', true, true],
+  ['"foo", lines 339-341', true, false],
+  ['"foo", lines 339-341, characters 12-789', true, true],
+  // Non-breaking space
+  ['foo\u00A0339:12', true, true],
+  ['"foo" on line 339,\u00A0column 12', true, true],
+  ['\'foo\' on line\u00A0339, column 12', true, true],
+  ['foo (339,\u00A012)', true, true],
+  ['foo\u00A0[339, 12]', true, true],
+];
+
+describe('VSCode 行列后缀全集(terminalLinkParsing lineAndColumnRegexClauses)', () => {
+  it.each(VSCODE_SUFFIX_LINKS)('`%s`', (link, hasRow, hasCol) => {
+    const text = link.replace('foo', '/w/foo.ts');
+    expect(pick(text)).toEqual([
+      { path: '/w/foo.ts', line: hasRow ? 339 : undefined, column: hasCol ? 12 : undefined, text },
+    ]);
+  });
+});
+
+describe('Python traceback / bash / 编译器报错的行号', () => {
+  it('Python:File "…", line N(链接含路径前的引号)', () => {
+    expect(pick('  File "/w/y.py", line 3, in <module>')).toEqual([
+      { path: '/w/y.py', line: 3, column: undefined, text: '"/w/y.py", line 3' },
+    ]);
+  });
+  it('bash:./run.sh: line N:', () => {
+    expect(pick('./run.sh: line 3: foo: command not found')).toEqual([
+      { path: './run.sh', line: 3, column: undefined, text: './run.sh: line 3' },
+    ]);
+  });
+  it('OCaml:lines / characters;多重引号前缀只留与后缀相同的那个', () => {
+    expect(pick('File "src/m.ml", lines 4-6, characters 2-9:')[0]).toMatchObject({ path: 'src/m.ml', line: 4, column: 2 });
+    expect(pick(`echo '"src/a.ts", line 5, col 6'`)[0]).toMatchObject({ path: 'src/a.ts', text: '"src/a.ts", line 5, col 6' });
+  });
+  it('后缀后紧跟 / 不是行列(端口号 / git diff 前缀);路径中的左括号之后也作候选', () => {
+    expect(pick('see https://example.com:8080/a/b.ts')).toEqual([]);
+    expect(pick('foo(src/x.ts:3').map((l) => l.path)).toEqual(['foo(src/x.ts', 'src/x.ts']);
   });
 });
 

@@ -5,9 +5,14 @@
 ## 行为契约
 
 1. **识别**(`parseTerminalFileLinks`,纯函数):相对 / 绝对路径(`src/a.ts`、`./x`、`../x`、`/abs/x`、`~/x`、Windows
-   `C:\x`)与行列后缀 `:line`、`:line:col`、`(line,col)`、`(line, col)`、`(line)`。裸文件名须带以字母开头的扩展名
-   (`long.ts:300`),排除 `3.14` / `1999` 一类;冒号后的片段(`https://…` 的 `//…`、`foo:bar`)不算(URL 交给
-   WebLinksAddon);无行号时去掉句末的 `.`。每行最多 10 个候选,逻辑行超过 2000 字符不扫描(同 VSCode)。
+   `C:\x`)与 VSCode `terminalLinkParsing` 的全部行列后缀(`lineAndColumnRegexClauses`):`:339`、`:339:12`、`:339.12`、
+   `#339`、` 339`、`, 339`、`"foo",339`、`"foo", line 339`(Python traceback)、`: line 339`(bash `./run.sh: line 3:`)、
+   ` on line 339`、`, col 12` / `, column 12` / `, character 12`、`lines 339-341`、`(339)` / `(339,12)` / `(339, 12)` /
+   `(339:12)` 及 `[]` 形态;空格也认不间断空格。先找后缀再向前取路径,路径前的引号算进链接(不算进路径),多重引号只留与后缀
+   首字符相同的那个;后缀后紧跟 `/`(端口号、git diff `1/`)不算;路径含左括号时括号之后的部分也作候选。无后缀的路径再补上
+   与之不重叠的。裸文件名须带以字母开头的扩展名(`long.ts:300`),排除 `3.14` / `1999` 一类;URL(`://`)与冒号后的片段
+   (`foo:bar`)不算(URL 交给 WebLinksAddon);无行号时去掉句末的 `.`;行号 0 视为无行号。每行最多 10 个候选,逻辑行超过
+   2000 字符不扫描(同 VSCode)。行尾 / 列尾(`-789`、`341.789`)识别但不用(只定位到起点)。
 2. **解析与存在性**(main `terminal:resolve_links` → `resolveTerminalLinkPaths`):`~/` 按 home 展开;绝对路径原样;
    相对路径依次按**该终端当前 cwd**(OSC 7 跟踪,未上报时为 spawn cwd)、本窗口工作区根解析,取第一个存在的。
    **只有存在的普通文件**(`stat.isFile()`)才算链接 —— 目录 / FIFO / 设备 / 不存在 → 不显示链接(不误报,也不会把
