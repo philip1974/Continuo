@@ -241,6 +241,22 @@ describe('选项与非法正则', () => {
     expect(screen.getByRole('status').textContent).toBe('正则表达式无效');
   });
 
+  // 与发起搜索同一校验(含 u flag,VSCode createRegExp unicode):`\p{…}` 合法照常搜;u 下非法的写法(孤立的 `{`)标红、不搜
+  it('正则校验带 u:`\\p{Script=Han}+` 合法照常搜,`a{` 非法(查询框与状态行一致)', () => {
+    render(<SearchPanel />);
+    fireEvent.click(screen.getByRole('button', { name: '使用正则表达式' }));
+    type('\\p{Script=Han}+');
+    flush();
+    expect(queryBox().getAttribute('aria-invalid')).toBeNull();
+    expect(lastStart().query).toMatchObject({ pattern: '\\p{Script=Han}+', isRegex: true });
+    h.start.mockClear();
+    type('a{');
+    flush();
+    expect(h.start).not.toHaveBeenCalled();
+    expect(queryBox().getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('status').textContent).toBe('正则表达式无效');
+  });
+
   it('「切换搜索详细信息」展开包含 / 排除输入,输入后带入查询', () => {
     render(<SearchPanel />);
     const toggle = screen.getByRole('button', { name: '切换搜索详细信息' });

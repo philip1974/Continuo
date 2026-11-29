@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// BDD: workspace-search / 7 已打开编辑器的内存内容(VSCode getLocalResults):未保存修改可搜、超 1 MiB 的打开文件可搜、结果覆盖磁盘
+// BDD: workspace-search / 7 已打开编辑器的内存内容(VSCode getLocalResults):未保存修改可搜、超过磁盘搜索上限的打开文件可搜、结果覆盖磁盘
 // 同一文件、规则 / 上限与 main 同口径;未打开的大文件提示「已跳过 N 个」;无结果时范围提示照样显示。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -122,7 +122,7 @@ describe('已打开编辑器在内存内容上搜索', () => {
     expect(useSearchStore.getState().files[0]!.matches.map((m) => m.column)).toEqual([8]);
   });
 
-  it('打开的大文件(> 1 MiB)在内存里搜到,且不计入「已跳过的大文件」;未打开的大文件提示已跳过', () => {
+  it('打开的大文件(超过磁盘搜索上限)在内存里搜到,且不计入「已跳过的大文件」;未打开的大文件提示已跳过', () => {
     const big = `${'x'.repeat(SEARCH_MAX_FILE_BYTES)}\nfoo here\n`;
     setTabs(openDoc('/w/big.log', big));
     const id = search('foo');
@@ -136,7 +136,7 @@ describe('已打开编辑器在内存内容上搜索', () => {
       skippedLargePaths: ['/w/big.log', '/w/data/huge.json'],
     });
     expect(screen.getByRole('status').textContent).toBe(
-      '1 个文件中有 1 个结果。已跳过 1 个超过 1 MiB 的文件（在编辑器中打开后可搜索）',
+      '1 个文件中有 1 个结果。已跳过 1 个超过 64 MiB 的文件',
     );
   });
 
@@ -144,14 +144,14 @@ describe('已打开编辑器在内存内容上搜索', () => {
     const id = search('foo');
     emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: true, skippedLargeCount: 2, skippedLargePaths: [] });
     expect(screen.getByRole('status').textContent).toBe(
-      '未找到结果。文件过多，只搜索了前 50000 个文件。已跳过 2 个超过 1 MiB 的文件（在编辑器中打开后可搜索）。查看设置中配置的排除项并检查 gitignore 文件',
+      '未找到结果。文件过多，只搜索了前 50000 个文件。已跳过 2 个超过 64 MiB 的文件。查看设置中配置的排除项并检查 gitignore 文件',
     );
     act(() => {
       setLocale('en');
     });
     act(() => useSearchStore.setState({ skippedLarge: 1, filesLimitHit: false }));
     expect(screen.getByRole('status').textContent).toBe(
-      'No results found. Skipped 1 file larger than 1 MiB (open it in the editor to search it). Review your settings for configured exclusions and check your gitignore files',
+      'No results found. Skipped 1 file larger than 64 MiB. Review your settings for configured exclusions and check your gitignore files',
     );
   });
 

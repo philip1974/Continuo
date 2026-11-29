@@ -6,7 +6,7 @@ import path from 'node:path';
 import { scanDir } from '../../../electron/main/ipc/fs/list-dir';
 import { runTextSearch } from '../../../electron/main/search/text-search';
 import { walkWorkspaceFiles } from '../../plugins/quick-open/walk-files';
-import { LIST_DIR_MAX_DEPTH, WORKSPACE_SCAN_EXCLUDE } from '../../../electron/shared/fs-limits';
+import { LIST_DIR_MAX_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 import type { SearchFileResult, SearchQuery } from '../../../electron/shared/workspace-search';
 import { SEARCH_USE_IGNORE_FILES } from '../../plugins/settings/core-setting-specs';
 import { listDirInputSchema } from '../../../electron/main/ipc/fs.ipc';
@@ -29,7 +29,7 @@ function write(rel: string, content = 'needle'): void {
 async function scanned(useIgnoreFiles = true, base = root): Promise<string[]> {
   const { entries } = await scanDir(base, {
     maxDepth: LIST_DIR_MAX_DEPTH,
-    exclude: WORKSPACE_SCAN_EXCLUDE,
+    exclude: SEARCH_DEFAULT_EXCLUDE,
     withStats: false,
     useIgnoreFiles,
   });
@@ -139,24 +139,36 @@ describe('gitignore 语法', () => {
 
 describe('在文件中查找', () => {
   beforeEach(() => {
-    write('.gitignore', 'logs/\n*.local\n');
+    write('.gitignore', 'logs/\n*.local\ndist/\n');
     write('src/a.ts');
     write('logs/today.txt');
     write('config.local');
     write('dist/bundle.js');
+    write('build/tool.ts');
+    write('bower_components/lib/index.js');
     write('node_modules/pkg/index.js');
   });
 
-  it('默认遵从忽略文件', async () => {
-    expect(await searched(query())).toEqual(['src/a.ts']);
+  // 构建产物目录不在默认排除表里(VSCode search.exclude 默认只有 node_modules / bower_components):被跟踪的 build/ 照常搜,
+  // .gitignore 里的 dist/ 由忽略文件排除(第八十四轮审计 B)
+  it('默认遵从忽略文件;未被忽略的 build/ 照常搜', async () => {
+    expect(await searched(query())).toEqual(['build/tool.ts', 'src/a.ts']);
   });
 
   it('disregardIgnoreFiles(设置 search.useIgnoreFiles 关)→ 忽略文件里的照常搜,排除表照旧', async () => {
-    expect(await searched(query({ disregardIgnoreFiles: true }))).toEqual(['config.local', 'logs/today.txt', 'src/a.ts']);
+    expect(await searched(query({ disregardIgnoreFiles: true }))).toEqual([
+      'build/tool.ts',
+      'config.local',
+      'dist/bundle.js',
+      'logs/today.txt',
+      'src/a.ts',
+    ]);
   });
 
-  it('「使用排除设置与忽略文件」关 → 构建产物目录也搜,node_modules 等仍排除', async () => {
+  it('「使用排除设置与忽略文件」关 → bower_components 也搜,node_modules 等版本控制 / 依赖目录仍排除', async () => {
     expect(await searched(query({ disregardIgnoreFiles: true, disregardExcludeSettings: true }))).toEqual([
+      'bower_components/lib/index.js',
+      'build/tool.ts',
       'config.local',
       'dist/bundle.js',
       'logs/today.txt',

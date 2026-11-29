@@ -4,7 +4,7 @@
 // 只读 editor.store 的 state,不改它。BDD: src/__tests__/workspace-search/(search-open-editors.spec.ts)
 
 import { containmentFold, isSameOrInsidePath, stripRootPrefix } from '@/lib/path-cross';
-import { LIST_DIR_DEFAULT_EXCLUDE, WORKSPACE_SCAN_EXCLUDE } from '../../../electron/shared/fs-limits';
+import { LIST_DIR_DEFAULT_EXCLUDE, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 import { isImagePreviewPath } from '../../../electron/shared/image-preview';
 import {
   compileSearchPathFilter,
@@ -30,7 +30,7 @@ export interface OpenEditorSearch {
   readonly searched: ReadonlySet<string>;
 }
 
-const EXCLUDED_SEGMENTS: ReadonlySet<string> = new Set(WORKSPACE_SCAN_EXCLUDE);
+const EXCLUDED_SEGMENTS: ReadonlySet<string> = new Set(SEARCH_DEFAULT_EXCLUDE);
 // 「使用排除设置与忽略文件」关:只排除版本控制元数据等(同 main 的 LIST_DIR_DEFAULT_EXCLUDE)
 const DEFAULT_EXCLUDED_SEGMENTS: ReadonlySet<string> = new Set(LIST_DIR_DEFAULT_EXCLUDE);
 

@@ -59,7 +59,7 @@ interface SearchState {
   readonly wholeWord: boolean;
   readonly include: string;
   readonly exclude: string;
-  /** 「使用排除设置与忽略文件」(VSCode 排除框内的开关,默认开):关 → 不用工作区排除表的构建产物目录与 .gitignore / .ignore。 */
+  /** 「使用排除设置与忽略文件」(VSCode 排除框内的开关,默认开):关 → 不用默认排除表(SEARCH_DEFAULT_EXCLUDE 里 list-dir 默认之外的项)与 .gitignore / .ignore。 */
   readonly useExcludesAndIgnoreFiles: boolean;
   readonly detailsOpen: boolean;
   readonly status: SearchStatus;

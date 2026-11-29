@@ -1,5 +1,6 @@
 // 在文件中查找与 Quick Open 遵从 .gitignore / .ignore(VSCode search.useIgnoreFiles 默认开;BDD: src/__tests__/search-ignore-files/):
-// 非 git 仓库同样读;搜索视图排除框旁「使用排除设置与忽略文件」关 → 忽略文件里的与构建产物目录照常搜。
+// 非 git 仓库同样读;构建产物目录(dist/)不硬排除(VSCode search.exclude 默认只有 node_modules / bower_components),
+// 没被忽略就照常出现;搜索视图排除框旁「使用排除设置与忽略文件」关 → 忽略文件里的照常搜。
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -31,7 +32,7 @@ const fileRows = (window: Page) =>
     .locator('[role=treeitem][aria-level="1"]')
     .evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') ?? el.textContent ?? ''));
 
-test('在文件中查找:默认跳过 .gitignore 匹配的文件;关闭开关后照常搜(含构建产物目录)', async ({ window, workspaceRoot }) => {
+test('在文件中查找:默认跳过 .gitignore 匹配的文件(未被忽略的 dist/ 照常搜);关闭开关后照常搜', async ({ window, workspaceRoot }) => {
   seed(workspaceRoot);
   await waitForTestHooks(window);
   await window.keyboard.press('ControlOrMeta+Shift+KeyF');
@@ -39,8 +40,9 @@ test('在文件中查找:默认跳过 .gitignore 匹配的文件;关闭开关后
   await expect(input).toBeFocused({ timeout: 10_000 });
   await input.fill('needle');
   const tree = resultsTree(window);
-  await expect(tree.locator('[role=treeitem][aria-level="1"]')).toHaveCount(1, { timeout: 10_000 });
+  await expect(tree.locator('[role=treeitem][aria-level="1"]')).toHaveCount(2, { timeout: 10_000 });
   expect((await fileRows(window)).join('|')).toContain('kept.ts');
+  expect((await fileRows(window)).join('|')).toContain('bundle.js');
 
   await window.getByRole('button', { name: DETAILS }).click();
   const toggle = window.getByRole('button', { name: USE_EXCLUDES });
@@ -64,4 +66,5 @@ test('Quick Open:.gitignore 匹配的文件不在候选里', async ({ window, wo
   expect(all).not.toContain('logs/today.txt');
   expect(all).not.toContain('config.local');
   expect(all).not.toContain('pkg/secret.ts');
+  expect(all).toContain('dist/bundle.js'); // 构建目录不硬排除(VSCode files.exclude + search.exclude 默认)
 });

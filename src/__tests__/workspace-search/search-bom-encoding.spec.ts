@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import iconv from 'iconv-lite';
-import { runTextSearch } from '../../../electron/main/search/text-search';
+import { runTextSearch, type TextSearchOptions } from '../../../electron/main/search/text-search';
 import { mergeDiskBatch, searchOpenEditors } from '../../panels/Search/open-editor-search';
 import {
   buildSearchRegExp,
@@ -48,9 +48,9 @@ const query = (pattern: string): SearchQuery => ({
   exclude: '',
 });
 
-async function search(q: SearchQuery) {
+async function search(q: SearchQuery, fileLimits?: TextSearchOptions['fileLimits']) {
   const files: SearchFileResult[] = [];
-  const summary = await runTextSearch({ root, query: q, onFiles: (batch) => files.push(...batch) });
+  const summary = await runTextSearch({ root, query: q, onFiles: (batch) => files.push(...batch), ...(fileLimits && { fileLimits }) });
   const byRel = new Map(files.map((f) => [f.relPath, f]));
   return { summary, files, byRel, rel: [...byRel.keys()].sort() };
 }
@@ -95,9 +95,11 @@ describe('带 BOM 的 UTF-16 LE / BE 与 UTF-8 BOM 文件按 BOM 解码后搜', 
     expect((await search(query('needle'))).rel).toEqual(['ok.txt']);
   });
 
-  it('大小上限按磁盘字节:超过 1 MiB 的 UTF-16 文件计入「已跳过大文件」', async () => {
-    write('big-le.txt', Buffer.concat([LE_BOM, utf16le(`needle${'x'.repeat(SEARCH_MAX_FILE_BYTES / 2)}`)]));
-    const { summary, rel } = await search(query('needle'));
+  // 测试注入小上限(不建大文件);默认上限见 search-engine.spec「大文件流式搜索」
+  it('大小上限按磁盘字节:超过上限的 UTF-16 文件计入「已跳过大文件」', async () => {
+    write('big-le.txt', Buffer.concat([LE_BOM, utf16le(`needle${'x'.repeat(2048)}`)]));
+    expect(SEARCH_MAX_FILE_BYTES).toBeGreaterThan(4096);
+    const { summary, rel } = await search(query('needle'), { maxBytes: 4096, wholeReadBytes: 1024, chunkBytes: 256 });
     expect(rel).toEqual([]);
     expect(summary.skippedLargePaths).toEqual([path.join(root, 'big-le.txt')]);
   });

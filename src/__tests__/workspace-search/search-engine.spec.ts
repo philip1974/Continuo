@@ -10,13 +10,14 @@ import {
   buildSearchRegExp,
   SEARCH_MAX_FILE_BYTES,
   SEARCH_MAX_RESULTS,
+  SEARCH_WHOLE_READ_BYTES,
   SEARCH_MAX_RESULTS_PER_FILE,
   SEARCH_PREVIEW_LEAD,
   SEARCH_PREVIEW_MAX,
   type SearchFileResult,
   type SearchQuery,
 } from '../../../electron/shared/workspace-search';
-import { WORKSPACE_SCAN_EXCLUDE } from '../../../electron/shared/fs-limits';
+import { SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 
 let root: string;
 beforeEach(() => {
@@ -49,39 +50,49 @@ async function search(q: SearchQuery, extra: Partial<TextSearchOptions> = {}) {
   return { summary, batches, files, rel: files.map((f) => f.relPath).sort() };
 }
 
+/** 测试用的小上限(不建大文件):> 4 KiB 跳过,> 1 KiB 流式读,每块 256 字节。 */
+const SMALL_LIMITS = { maxBytes: 4096, wholeReadBytes: 1024, chunkBytes: 256 } as const;
+/** 流式读但不触大小上限。 */
+const STREAM_LIMITS = { maxBytes: 1 << 20, wholeReadBytes: 1024, chunkBytes: 256 } as const;
+
 describe('排除规则与跳过的文件', () => {
-  it('与 Quick Open 同一排除表:.git / node_modules / dist / out / build 等不搜', async () => {
-    expect(WORKSPACE_SCAN_EXCLUDE).toEqual(expect.arrayContaining(['.git', 'node_modules', 'dist', 'out', 'build', '.next']));
+  // VSCode files.exclude + search.exclude 默认:只排除版本控制元数据、node_modules、bower_components;构建产物目录不硬排除
+  //(第八十四轮审计 B:被跟踪的 build/ 源码搜不到),生成物靠 .gitignore(见 search-ignore-files)
+  it('默认排除表 = VSCode files.exclude + search.exclude:.git / node_modules / bower_components 不搜;dist / out / build / .next 照常搜', async () => {
+    expect(SEARCH_DEFAULT_EXCLUDE).toEqual(expect.arrayContaining(['.git', 'node_modules', 'bower_components']));
     write('src/a.ts', 'needle');
-    for (const dir of ['.git', 'node_modules/pkg', 'dist', 'out', 'build', '.next']) write(`${dir}/x.ts`, 'needle');
-    expect((await search(query('needle'))).rel).toEqual(['src/a.ts']);
+    for (const dir of ['.git', 'node_modules/pkg', 'pkg/node_modules/dep', 'bower_components/lib']) write(`${dir}/x.ts`, 'needle');
+    for (const dir of ['dist', 'out', 'build', '.next', '.cache', '.vite']) write(`${dir}/x.ts`, 'needle');
+    expect((await search(query('needle'))).rel).toEqual(
+      ['.cache/x.ts', '.next/x.ts', '.vite/x.ts', 'build/x.ts', 'dist/x.ts', 'out/x.ts', 'src/a.ts'].sort(),
+    );
   });
 
-  it('二进制(含 NUL)、非 UTF-8、超过 1 MiB 的文件跳过', async () => {
+  it('二进制(含 NUL)、非 UTF-8、超过大小上限的文件跳过', async () => {
     write('ok.txt', 'needle');
     write('bin.dat', Buffer.from([0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x00, 0x01]));
     write('latin1.txt', Buffer.from([0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0xe9, 0xff]));
-    write('big.txt', `needle\n${'x'.repeat(SEARCH_MAX_FILE_BYTES)}`);
-    expect((await search(query('needle'))).rel).toEqual(['ok.txt']);
+    write('big.txt', `needle\n${'x'.repeat(4096)}`);
+    expect((await search(query('needle'), { fileLimits: SMALL_LIMITS })).rel).toEqual(['ok.txt']);
   });
 
-  it('因超过 1 MiB 跳过的文件计数并报告路径(其它原因的跳过不计;renderer 据此提示「已跳过 N 个大文件」)', async () => {
+  it('因超过大小上限跳过的文件计数并报告路径(其它原因的跳过不计;renderer 据此提示「已跳过 N 个大文件」)', async () => {
     write('ok.txt', 'needle');
     write('bin.dat', Buffer.from([0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x00, 0x01]));
-    write('big.txt', `needle\n${'x'.repeat(SEARCH_MAX_FILE_BYTES)}`);
-    write('sub/big.log', 'y'.repeat(SEARCH_MAX_FILE_BYTES + 1));
-    write('sub/excluded.big', 'y'.repeat(SEARCH_MAX_FILE_BYTES + 1));
-    const { summary } = await search(query('needle', { exclude: '*.big' }));
+    write('big.txt', `needle\n${'x'.repeat(4096)}`);
+    write('sub/big.log', 'y'.repeat(4097));
+    write('sub/excluded.big', 'y'.repeat(4097));
+    const { summary } = await search(query('needle', { exclude: '*.big' }), { fileLimits: SMALL_LIMITS });
     expect(summary.skippedLargeCount).toBe(2);
     expect([...summary.skippedLargePaths].sort()).toEqual([path.join(root, 'big.txt'), path.join(root, 'sub/big.log')].sort());
   });
 
   // VSCode / ripgrep:二进制文件静默跳过,不出现在「已跳过的大文件」提示里(第五十三轮:1 MiB 以上的二进制被计入)
-  it('超过 1 MiB 的二进制(开头含 NUL)静默跳过、不计入大文件;带 UTF-16 BOM 的大文件仍计入', async () => {
-    write('big.bin', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00]), Buffer.alloc(SEARCH_MAX_FILE_BYTES, 0x41)]));
-    write('big-utf16.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('needle\n'.repeat(80_000), 'utf16le')]));
-    write('big.txt', `needle\n${'x'.repeat(SEARCH_MAX_FILE_BYTES)}`);
-    const { summary } = await search(query('needle'));
+  it('超过大小上限的二进制(开头含 NUL)静默跳过、不计入大文件;带 UTF-16 BOM 的大文件仍计入', async () => {
+    write('big.bin', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00]), Buffer.alloc(4096, 0x41)]));
+    write('big-utf16.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('needle\n'.repeat(400), 'utf16le')]));
+    write('big.txt', `needle\n${'x'.repeat(4096)}`);
+    const { summary } = await search(query('needle'), { fileLimits: SMALL_LIMITS });
     expect(summary.skippedLargeCount).toBe(2);
     expect([...summary.skippedLargePaths].sort()).toEqual([path.join(root, 'big-utf16.txt'), path.join(root, 'big.txt')].sort());
   });
@@ -107,6 +118,55 @@ describe('排除规则与跳过的文件', () => {
     expect((await search(query('needle', { include: 'src' }))).rel).toEqual(['src/a.test.ts', 'src/a.ts']);
     expect((await search(query('needle', { include: 'src', exclude: '*.test.ts' }))).rel).toEqual(['src/a.ts']);
     expect((await search(query('needle', { exclude: './docs' }))).rel).toEqual(['src/a.test.ts', 'src/a.ts']);
+  });
+});
+
+// 第八十四轮审计 B:此前 > 1 MiB 的文件一律跳过。VSCode 交给 ripgrep 流式按行搜、无大小上限;这里上限取编辑器能打开的
+// 64 MiB,> 1 MiB 的按块流式读、按完整行匹配(内存不随文件大小增长)。测试注入小上限,不建大文件。
+describe('大文件流式搜索', () => {
+  it('上限:64 MiB(= 编辑器 fs:read-file 上限,搜得到的都能打开);1 MiB 以内整读', () => {
+    expect(SEARCH_MAX_FILE_BYTES).toBe(64 * 1024 * 1024);
+    expect(SEARCH_WHOLE_READ_BYTES).toBe(1024 * 1024);
+  });
+
+  it('超过整读上限的文件照常搜到:行号跨块连续、列号 / 预览与整读一致,命中不因跨块边界丢失', async () => {
+    const lines: string[] = [];
+    for (let i = 1; i <= 300; i += 1) lines.push(i % 37 === 0 ? `line ${i} has needle here` : `line ${i} filler text`);
+    const content = `${lines.join('\n')}\n`;
+    expect(Buffer.byteLength(content)).toBeGreaterThan(STREAM_LIMITS.wholeReadBytes * 4);
+    write('big.txt', content);
+    const { files, summary } = await search(query('needle'), { fileLimits: STREAM_LIMITS });
+    expect(summary.skippedLargeCount).toBe(0);
+    const whole = await search(query('needle'));
+    expect(files.map((f) => f.matches)).toEqual(whole.files.map((f) => f.matches));
+    expect(files[0]!.matches.map((m) => m.line)).toEqual([37, 74, 111, 148, 185, 222, 259, 296]);
+  });
+
+  it('跨多块的长行、CRLF、多字节字符(块边界落在 UTF-8 序列中间)照常匹配', async () => {
+    const longLine = `${'中'.repeat(400)}needle${'文'.repeat(400)}`;
+    write('long.txt', `first\r\n${longLine}\r\nlast needle`);
+    const { files } = await search(query('needle'), { fileLimits: SMALL_LIMITS });
+    expect(files[0]!.matches.map((m) => [m.line, m.column])).toEqual([
+      [2, 401],
+      [3, 6],
+    ]);
+  });
+
+  it('带 BOM 的 UTF-16 大文件按 BOM 解码(BOM 不计入列号);后部出现 NUL / 非法 UTF-8 的大文件整文件跳过、不计入大文件', async () => {
+    write('le.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`${'x\n'.repeat(800)}needle\n`, 'utf16le')]));
+    write('nul.txt', `needle\n${'y\n'.repeat(800)}\0`);
+    write('bad8.txt', Buffer.concat([Buffer.from(`needle\n${'z\n'.repeat(800)}`), Buffer.from([0xff])]));
+    const { files, summary } = await search(query('needle'), { fileLimits: SMALL_LIMITS });
+    expect(files.map((f) => [f.relPath, f.matches[0]!.line, f.matches[0]!.column])).toEqual([['le.txt', 801, 1]]);
+    expect(summary.skippedLargeCount).toBe(0);
+  });
+
+  it('命中数到每文件上限即停读并标记 truncated', async () => {
+    write('many.txt', 'hit\n'.repeat(SEARCH_MAX_RESULTS_PER_FILE + 50));
+    const { files } = await search(query('hit'), { fileLimits: STREAM_LIMITS });
+    expect(files[0]!.matches).toHaveLength(SEARCH_MAX_RESULTS_PER_FILE);
+    expect(files[0]!.truncated).toBe(true);
+    expect(files[0]!.matches.at(-1)!.line).toBe(SEARCH_MAX_RESULTS_PER_FILE);
   });
 });
 
@@ -156,7 +216,8 @@ describe('命中:行列与预览', () => {
 });
 
 describe('限额与分批', () => {
-  it('每文件最多 1000 条(truncated);总计最多 10000 条(limitHit,停止)', async () => {
+  it('每文件最多 1000 条(truncated);总计最多 20000 条(= VSCode search.maxResults 默认;limitHit,停止)', async () => {
+    expect(SEARCH_MAX_RESULTS).toBe(20_000);
     const lines = `${'hit\n'.repeat(SEARCH_MAX_RESULTS_PER_FILE + 5)}`;
     const fileCount = SEARCH_MAX_RESULTS / SEARCH_MAX_RESULTS_PER_FILE + 2;
     for (let i = 0; i < fileCount; i += 1) write(`f${String(i).padStart(2, '0')}.txt`, lines);

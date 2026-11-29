@@ -132,7 +132,9 @@ describe('walkWorkspaceFiles', () => {
     expect(captured?.withStats).toBe(false);
   });
 
-  it('调 listDir 时传默认 + extraExclude(dist/out/build/.next/.nuxt/.cache/.vite)', async () => {
+  // VSCode Quick Open 排除 = files.exclude + search.exclude 默认(node_modules / bower_components);构建产物目录不硬排除,
+  // 靠 .gitignore(useIgnoreFiles),被跟踪的 build/ 源码 ⌘P 能打开(第八十四轮审计 B)
+  it('调 listDir 时传完整默认排除表(VSCode files.exclude + search.exclude);dist / out / build 等不硬排除', async () => {
     let captured:
       | { maxDepth?: number; exclude?: readonly string[] }
       | undefined;
@@ -142,13 +144,8 @@ describe('walkWorkspaceFiles', () => {
     };
     await walkWorkspaceFiles({ rootPath: '/r', listDir });
     expect(captured?.maxDepth).toBe(LIST_DIR_MAX_DEPTH);
-    expect(captured?.exclude).toContain('dist');
-    expect(captured?.exclude).toContain('out');
-    expect(captured?.exclude).toContain('build');
-    expect(captured?.exclude).toContain('.next');
-    expect(captured?.exclude).toContain('.nuxt');
-    expect(captured?.exclude).toContain('.cache');
-    expect(captured?.exclude).toContain('.vite');
+    expect(captured?.exclude).toContain('bower_components');
+    for (const dir of ['dist', 'out', 'build', '.next', '.nuxt', '.cache', '.vite']) expect(captured?.exclude).not.toContain(dir);
     // 也含 listDir 默认的(walkWorkspaceFiles 传了完整列表,不依赖默认 fallback)
     expect(captured?.exclude).toContain('node_modules');
     expect(captured?.exclude).toContain('.git');
@@ -169,7 +166,7 @@ describe('walkWorkspaceFiles', () => {
     expect(captured?.exclude).toContain('venv');
     // 内置仍在
     expect(captured?.exclude).toContain('node_modules');
-    expect(captured?.exclude).toContain('dist');
+    expect(captured?.exclude).toContain('bower_components');
   });
 
   it('extraExclude 为空时复用默认 exclude 引用,非空合并不走数组 spread', async () => {

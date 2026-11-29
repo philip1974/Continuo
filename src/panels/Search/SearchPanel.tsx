@@ -44,7 +44,7 @@ import {
   type SearchRowKey,
 } from './search-store';
 import { searchAllText, searchFileText, searchLineDelimiter, searchMatchText } from './search-copy';
-import { SEARCH_MAX_FILES, type SearchFileResult } from '../../../electron/shared/workspace-search';
+import { SEARCH_MAX_FILES, searchRegExpFlags, searchRegExpSource, type SearchFileResult } from '../../../electron/shared/workspace-search';
 
 const ROW_HEIGHT = 22;
 const STORE_OPTION: Readonly<Record<FindOption, 'matchCase' | 'wholeWord' | 'isRegex'>> = {
@@ -150,7 +150,8 @@ export function SearchPanel() {
   const rowId = (i: number) => `${idPrefix}-row-${i}`;
   const activeRendered = activeIndex >= 0 && isVirtualIndexRendered(virtualItems, activeIndex);
 
-  const regexError = s.isRegex && s.pattern ? regexSyntaxError(s.pattern) : null;
+  // 与 search-store 发起搜索时同一校验(同一正则源与 flags,含 `u`:`\p{…}` 合法、`u` 下的非法写法同样标红)
+  const regexError = s.isRegex && s.pattern ? regexSyntaxError(searchRegExpSource(s), searchRegExpFlags(s.matchCase)) : null;
   // 未打开文件夹(VSCode SearchView.showSearchWithoutFolderMessage:空工作台下一直显示「尚未打开文件夹」+「打开文件夹」,不等用户
   // 先搜一次);非法正则照常提示。
   const noFolder = root === null && s.status !== 'invalid';
@@ -368,7 +369,7 @@ export function SearchPanel() {
               aria-label={t('panels.search.include_label')}
               title={t('panels.search.include_placeholder')}
             />
-            {/* VSCode 排除框内的「使用排除设置与忽略文件」开关(默认开;关 → 本次搜索不用构建产物排除表与 .gitignore / .ignore) */}
+            {/* VSCode 排除框内的「使用排除设置与忽略文件」开关(默认开;关 → 本次搜索不用默认排除表与 .gitignore / .ignore) */}
             <div className="flex min-w-0 items-center gap-1">
               <Input
                 size="sm"

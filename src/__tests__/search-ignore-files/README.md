@@ -5,6 +5,10 @@ VSCode 的在文件中查找与 Quick Open(⌘P)默认遵从 `.gitignore` / `.ig
 「使用排除设置与忽略文件」开关(默认开)关掉时,本次搜索既不用排除设置也不用忽略文件。旧实现只有固定的工作区排除表
 (`WORKSPACE_SCAN_EXCLUDE`),`.gitignore` 里的产物 / 日志 / 本地配置照样出现在结果与 ⌘P 里。
 
+默认排除表(`SEARCH_DEFAULT_EXCLUDE`,在文件中查找与 ⌘P 共用)= VSCode `files.exclude` + `search.exclude` 默认:`.git` / `.svn` /
+`.hg` / `CVS` / `.DS_Store` / `Thumbs.db` + `node_modules` / `bower_components`(第八十四轮审计 B 前还硬排除任意层级的 `dist` /
+`out` / `build` / `.next` / `.nuxt` / `.cache` / `.vite`,被跟踪的 `build/` 源码搜不到、⌘P 也打不开)。构建产物靠 `.gitignore` 排除。
+
 ## 模块
 
 | 文件 | 职责 |
@@ -20,8 +24,9 @@ VSCode 的在文件中查找与 Quick Open(⌘P)默认遵从 `.gitignore` / `.ig
 - 规则语法:通配(`*.log`)、目录(`tmp/`,只匹配目录)、锚定(`/root-only.txt` 只在该忽略文件所在目录)、`**`、否定(`!keep.log`)
 - 嵌套:子目录的 `.gitignore` 作用于其下,并可用 `!` 取消上层的忽略;同一目录 `.ignore` 优先于 `.gitignore`
 - 被忽略的目录不下钻(其下的 `!` 不能重新包含,git 同);不要求是 git 仓库;不读工作区根之上的忽略文件
-- 关闭(`useIgnoreFiles: false` / 设置关 / 视图开关关)→ 与之前一致(忽略文件里的文件照常出现);视图开关关时构建产物目录
-  (`dist` / `build` …)也照常搜,`.git` / `node_modules` 等版本控制与依赖目录仍排除
+- 未被忽略的 `build/` 等目录照常搜;`.gitignore` 里写了的(如 `dist/`)由忽略文件排除
+- 关闭(`useIgnoreFiles: false` / 设置关 / 视图开关关)→ 忽略文件里的文件照常出现;视图开关关时 `bower_components` 也照常搜,
+  `.git` / `node_modules` 等版本控制与依赖目录仍排除(`LIST_DIR_DEFAULT_EXCLUDE`)
 - 已打开编辑器的内容照常在内存里搜(VSCode `getLocalResults` 同,不看忽略文件)
 - 忽略文件过大(> 1 MiB)/ 读不了 → 视作没有规则
 

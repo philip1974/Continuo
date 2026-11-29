@@ -1,5 +1,7 @@
 // 工作区文本搜索引擎(在文件中查找,对齐 VSCode Search):在 worker 线程里运行(text-search.worker.ts),也可直接调用(单测)。
-// 枚举复用 fs:list-dir 的 walker 与 Quick Open 同一排除表,并遵从工作区内的 .gitignore / .ignore(VSCode search.useIgnoreFiles);逐文件有界读(≤ 1 MiB、只读普通文件、含 NUL 视作二进制;带 BOM 的
+// 枚举复用 fs:list-dir 的 walker 与 Quick Open 同一排除表(SEARCH_DEFAULT_EXCLUDE,VSCode files.exclude + search.exclude 默认;
+// 构建产物目录不硬排除),并遵从工作区内的 .gitignore / .ignore(VSCode search.useIgnoreFiles);逐文件有界读(≤ SEARCH_MAX_FILE_BYTES,
+// 超过 SEARCH_WHOLE_READ_BYTES 的按块流式读、按完整行匹配;只读普通文件、含 NUL 视作二进制;带 BOM 的
 // UTF-8 / UTF-16 LE / BE 按 BOM 可逆解码、BOM 不计入列号(VSCode 默认 files.encoding=utf8 时 ripgrep 按 BOM 嗅探);
 // 无 BOM 的须是合法 UTF-8,GBK 等不猜编码、跳过),
 // 逐行匹配(matchSearchText,renderer 搜已打开编辑器的内存内容用同一实现),命中文件按时间窗攒批经 onFiles 推出;
@@ -11,7 +13,7 @@ import { scanDir } from '../ipc/fs/list-dir';
 import type { FileHandle } from 'node:fs/promises';
 import { openForReadNonBlocking, readBytesCappedFromHandle } from '../lib/read-fh-capped';
 import { decodeTextFile, detectEncodingByBom } from '../lib/text-codec';
-import { LIST_DIR_DEFAULT_EXCLUDE, LIST_DIR_MAX_DEPTH, WORKSPACE_SCAN_EXCLUDE } from '../../shared/fs-limits';
+import { LIST_DIR_DEFAULT_EXCLUDE, LIST_DIR_MAX_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../shared/fs-limits';
 import {
   buildSearchRegExp,
   compileSearchPathFilter,
@@ -22,7 +24,9 @@ import {
   SEARCH_MAX_RESULTS,
   SEARCH_MAX_RESULTS_PER_FILE,
   SEARCH_SKIPPED_LARGE_REPORT_MAX,
+  SEARCH_WHOLE_READ_BYTES,
   type SearchFileResult,
+  type SearchMatch,
   type SearchQuery,
 } from '../../shared/workspace-search';
 
@@ -35,6 +39,14 @@ export interface TextSearchOptions {
   readonly maxFiles?: number;
   /** 时钟(攒批用;测试注入)。 */
   readonly now?: () => number;
+  /** 文件大小上限 / 整读上限 / 流式块大小(缺省 SEARCH_MAX_FILE_BYTES / SEARCH_WHOLE_READ_BYTES / 1 MiB;测试调小,不建大文件)。 */
+  readonly fileLimits?: FileLimits;
+}
+
+interface FileLimits {
+  readonly maxBytes: number;
+  readonly wholeReadBytes: number;
+  readonly chunkBytes: number;
 }
 
 export interface TextSearchSummary {
@@ -55,12 +67,13 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
   const { root, query, onFiles } = opts;
   const now = opts.now ?? Date.now;
   const maxFiles = opts.maxFiles ?? SEARCH_MAX_FILES;
+  const limits = opts.fileLimits ?? DEFAULT_FILE_LIMITS;
   const regex = buildSearchRegExp(query); // 非法正则在此抛出
   const filter = compileSearchPathFilter(query.include, query.exclude);
 
   const { entries, skippedDirs: skippedUnreadableDirs } = await scanDir(root, {
     maxDepth: LIST_DIR_MAX_DEPTH,
-    exclude: query.disregardExcludeSettings === true ? LIST_DIR_DEFAULT_EXCLUDE : WORKSPACE_SCAN_EXCLUDE,
+    exclude: query.disregardExcludeSettings === true ? LIST_DIR_DEFAULT_EXCLUDE : SEARCH_DEFAULT_EXCLUDE,
     maxFiles,
     withStats: false,
     useIgnoreFiles: query.disregardIgnoreFiles !== true,
@@ -90,18 +103,20 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
 
   for (let i = 0; i < files.length && !limitHit; i += READ_CHUNK) {
     const chunk = files.slice(i, i + READ_CHUNK);
-    const texts = await Promise.all(chunk.map((f) => readSearchableText(f.abs)));
+    const texts = await Promise.all(chunk.map((f) => readSearchableText(f.abs, limits)));
     for (let j = 0; j < chunk.length; j += 1) {
       const text = texts[j];
       const f = chunk[j]!;
-      if (text === TOO_LARGE) {
+      const budget = Math.min(SEARCH_MAX_RESULTS_PER_FILE, SEARCH_MAX_RESULTS - total);
+      // 大文件按序逐个流式读(块内其它小文件已并发读完):同时只有一个大文件的一块在内存里
+      const found =
+        text === STREAM ? await matchLargeFile(f.abs, regex, budget, limits) : typeof text === 'string' ? matchSearchText(text, regex, budget) : text;
+      if (found === TOO_LARGE) {
         skippedLargeCount += 1;
         if (skippedLargePaths.length < SEARCH_SKIPPED_LARGE_REPORT_MAX) skippedLargePaths.push(f.abs);
         continue;
       }
-      if (text === null || text === undefined) continue;
-      const budget = Math.min(SEARCH_MAX_RESULTS_PER_FILE, SEARCH_MAX_RESULTS - total);
-      const found = matchSearchText(text, regex, budget);
+      if (found === null || found === undefined) continue;
       if (found.matches.length > 0) {
         pending.push({
           path: f.abs,
@@ -128,17 +143,29 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
 
 /** readSearchableText 的「过大而跳过」标记(与其它跳过原因区分,用于「已跳过 N 个大文件」提示)。 */
 const TOO_LARGE: unique symbol = Symbol('too-large');
+/** readSearchableText 的「超过整读上限、需流式读」标记(matchLargeFile 另开 fd 读)。 */
+const STREAM: unique symbol = Symbol('stream');
+
+const DEFAULT_FILE_LIMITS: FileLimits = {
+  maxBytes: SEARCH_MAX_FILE_BYTES,
+  wholeReadBytes: SEARCH_WHOLE_READ_BYTES,
+  chunkBytes: 1024 * 1024,
+};
 
 /**
- * 可搜索的文本(不含 BOM,与编辑器打开后的内容同口径,列号对得上);过大 → TOO_LARGE;其它跳过(符号链接被换入 / 非普通文件 /
- * 无 BOM 且非 UTF-8 / BOM 编码不可逆 / 含 NUL / 读失败)→ null。BDD: src/__tests__/workspace-search/(search-bom-encoding.spec.ts)
+ * 可搜索的文本(不含 BOM,与编辑器打开后的内容同口径,列号对得上);超过 SEARCH_WHOLE_READ_BYTES → STREAM(不超过
+ * SEARCH_MAX_FILE_BYTES)/ TOO_LARGE;其它跳过(符号链接被换入 / 非普通文件 / 无 BOM 且非 UTF-8 / BOM 编码不可逆 / 含 NUL /
+ * 读失败)→ null。开头是二进制的大文件静默跳过(null)。BDD: src/__tests__/workspace-search/(search-bom-encoding.spec.ts)
  */
-async function readSearchableText(abs: string): Promise<string | typeof TOO_LARGE | null> {
+async function readSearchableText(abs: string, limits: FileLimits): Promise<string | typeof TOO_LARGE | typeof STREAM | null> {
   let fh: FileHandle | undefined;
   try {
     fh = await openForReadNonBlocking(abs);
-    const r = await readBytesCappedFromHandle(fh, abs, SEARCH_MAX_FILE_BYTES);
-    if (r.bytes === null) return (await looksBinary(fh)) ? null : TOO_LARGE;
+    const r = await readBytesCappedFromHandle(fh, abs, limits.wholeReadBytes);
+    if (r.bytes === null) {
+      if (await looksBinary(fh)) return null;
+      return r.size > limits.maxBytes ? TOO_LARGE : STREAM;
+    }
     const text = decodeSearchable(r.bytes);
     return text === null || text.includes('\0') ? null : text;
   } catch {
@@ -148,7 +175,81 @@ async function readSearchableText(abs: string): Promise<string | typeof TOO_LARG
   }
 }
 
-/** 过大文件先看开头:二进制(无 BOM 且含 NUL,ripgrep / git 同口径)静默跳过,不计入「已跳过的大文件」(VSCode 不提示二进制)。 */
+
+/**
+ * 大文件(> SEARCH_WHOLE_READ_BYTES)流式匹配(VSCode 交给 ripgrep 按行流式搜,无大小上限):按块读、按 BOM 选解码器
+ *(无 BOM = 严格 UTF-8;UTF-16 LE / BE 带 BOM;BOM 不计入列号,同整读路径),每块只匹配到最后一个换行为止的完整行,
+ * 余下的半行并入下一块(长行按片累积,不反复拼接);行号接着数。命中数到 budget 即停读。读的过程中变得超过
+ * SEARCH_MAX_FILE_BYTES → TOO_LARGE;非法编码 / 含 NUL / 读失败 → null(整文件跳过,同整读路径)。
+ */
+async function matchLargeFile(
+  abs: string,
+  regex: RegExp,
+  budget: number,
+  limits: FileLimits,
+): Promise<{ matches: SearchMatch[]; more: boolean } | typeof TOO_LARGE | null> {
+  let fh: FileHandle | undefined;
+  try {
+    fh = await openForReadNonBlocking(abs);
+    const st = await fh.stat();
+    if (!st.isFile()) return null;
+    if (st.size > limits.maxBytes) return TOO_LARGE;
+    const buf = Buffer.allocUnsafe(limits.chunkBytes);
+    const matches: SearchMatch[] = [];
+    let decoder: InstanceType<typeof TextDecoder> | undefined;
+    let pos = 0;
+    let lineBase = 0;
+    let partial: string[] = []; // 尚未遇到换行的行尾片段
+    const matchBlock = (block: string): boolean => {
+      const found = matchSearchText(block, regex, budget - matches.length, lineBase);
+      for (const m of found.matches) matches.push(m);
+      lineBase += countLines(block);
+      return found.more;
+    };
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, 0, limits.chunkBytes, pos);
+      if (bytesRead === 0) break;
+      pos += bytesRead;
+      if (pos > limits.maxBytes) return TOO_LARGE;
+      const bytes = buf.subarray(0, bytesRead);
+      decoder ??= new TextDecoder(streamEncodingLabel(bytes), { fatal: true });
+      const piece = decoder.decode(bytes, { stream: true });
+      if (piece.includes('\0')) return null;
+      const cut = piece.lastIndexOf('\n');
+      if (cut < 0) {
+        partial.push(piece);
+        continue;
+      }
+      partial.push(piece.slice(0, cut));
+      const block = partial.join('');
+      partial = [piece.slice(cut + 1)];
+      if (matchBlock(block)) return { matches, more: true };
+    }
+    const tail = decoder?.decode() ?? '';
+    if (tail.includes('\0')) return null;
+    partial.push(tail);
+    return { matches, more: matchBlock(partial.join('')) };
+  } catch {
+    return null;
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
+
+/** block 含的行数(= 换行数 + 1,与 matchSearchText 的拆行一致)。 */
+function countLines(block: string): number {
+  let n = 1;
+  for (let i = block.indexOf('\n'); i >= 0; i = block.indexOf('\n', i + 1)) n += 1;
+  return n;
+}
+
+/** 按 BOM 选流式解码器(TextDecoder 会吃掉匹配编码的 BOM);无 BOM → UTF-8(同整读路径:不猜 UTF-16 / GBK)。 */
+function streamEncodingLabel(head: Uint8Array): string {
+  const bom = detectEncodingByBom(head);
+  return bom === 'utf16le' ? 'utf-16le' : bom === 'utf16be' ? 'utf-16be' : 'utf-8';
+}
+
+/** 大文件先看开头:二进制(无 BOM 且含 NUL,ripgrep / git 同口径)静默跳过,不流式读、也不计入「已跳过的大文件」(VSCode 不提示二进制)。 */
 const BINARY_SNIFF_BYTES = 8192;
 async function looksBinary(fh: FileHandle): Promise<boolean> {
   const buf = Buffer.alloc(BINARY_SNIFF_BYTES);

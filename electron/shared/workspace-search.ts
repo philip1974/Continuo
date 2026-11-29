@@ -15,12 +15,17 @@ export const SEARCH_CHANNELS = {
   EVENT: 'search:event',
 } as const;
 
-/** 总结果上限(超出停止搜索并标记 limitHit;VSCode search.maxResults 同类)。 */
-export const SEARCH_MAX_RESULTS = 10_000;
+/** 总结果上限(超出停止搜索并标记 limitHit;= VSCode search.maxResults 默认 DEFAULT_MAX_SEARCH_RESULTS)。 */
+export const SEARCH_MAX_RESULTS = 20_000;
 /** 单文件结果上限(超出该文件标记 truncated,继续搜下一个文件)。 */
 export const SEARCH_MAX_RESULTS_PER_FILE = 1_000;
-/** 只搜不超过该大小的文件(超大文件多为生成物 / 日志)。 */
-export const SEARCH_MAX_FILE_BYTES = 1024 * 1024;
+/**
+ * 只搜不超过该大小的文件(VSCode / ripgrep 无上限;这里取编辑器能打开的上限 fs:read-file MAX_READ_BYTES = MAX_WRITE_BYTES,
+ * 搜得到的都能点开)。超过 SEARCH_WHOLE_READ_BYTES 的文件按块流式读、按完整行匹配,内存不随文件大小增长。
+ */
+export const SEARCH_MAX_FILE_BYTES = 64 * 1024 * 1024;
+/** 不超过该大小的文件整读整搜;更大的流式读(见 SEARCH_MAX_FILE_BYTES)。 */
+export const SEARCH_WHOLE_READ_BYTES = 1024 * 1024;
 /** 枚举的文件数上限(超出只搜前这么多个,标记 filesLimitHit)。 */
 export const SEARCH_MAX_FILES = 50_000;
 /** 预览行最长字符数。 */
@@ -60,7 +65,7 @@ export interface SearchQuery {
   readonly disregardIgnoreFiles?: boolean;
   /**
    * 不用排除设置(VSCode disregardExcludeSettings,搜索视图「使用排除设置与忽略文件」关):只排除版本控制元数据等
-   *(LIST_DIR_DEFAULT_EXCLUDE),dist / build / .cache 等构建产物目录照常搜。缺省 = WORKSPACE_SCAN_EXCLUDE。
+   *(LIST_DIR_DEFAULT_EXCLUDE),bower_components 等照常搜。缺省 = SEARCH_DEFAULT_EXCLUDE。
    */
   readonly disregardExcludeSettings?: boolean;
 }
@@ -159,15 +164,43 @@ export function isSearchEvent(v: unknown): v is SearchEvent {
 }
 
 /**
+ * 整篇预检用的正则(`regex` 加 `m`:`^` / `$` 在每行首尾成立,与逐行匹配同口径);不能安全预检的返回 null(不预检、直接逐行):
+ * 含否定环视 `(?!` / `(?<!` 时整篇里相邻行的换行符可能让它不成立,而单独一行里成立(如 `foo(?!\s)` 在行尾)。
+ */
+const preflightCache = new WeakMap<RegExp, RegExp | null>();
+function preflightRegExp(regex: RegExp): RegExp | null {
+  let pre = preflightCache.get(regex);
+  if (pre === undefined) {
+    pre = /\(\?<?!/.test(regex.source) ? null : new RegExp(regex.source, regex.flags.includes('m') ? regex.flags : `${regex.flags}m`);
+    preflightCache.set(regex, pre);
+  }
+  return pre;
+}
+
+const isHighSurrogateAt = (s: string, i: number) => {
+  const c = s.charCodeAt(i);
+  return c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && isLowSurrogate(s.charCodeAt(i + 1));
+};
+
+/**
  * 逐行匹配(`\r\n` / `\n`),至多 budget 条;more = 还有更多命中(被截断)。列 / 长度为 UTF-16;零长度命中跳过。
  * main worker(磁盘文件)与 renderer(已打开编辑器的内存内容,含未保存修改)共用,两边结果口径一致。
+ * lineBase:text 第一行之前已有的行数(大文件流式分块匹配时传入,行号接着数)。
  */
-export function matchSearchText(text: string, regex: RegExp, budget: number): { matches: SearchMatch[]; more: boolean } {
+export function matchSearchText(
+  text: string,
+  regex: RegExp,
+  budget: number,
+  lineBase = 0,
+): { matches: SearchMatch[]; more: boolean } {
   const matches: SearchMatch[] = [];
   // 整篇预检:无命中的文件(绝大多数)不逐行拆分。
-  regex.lastIndex = 0;
-  if (!regex.test(text)) return { matches, more: false };
-  let lineNo = 0;
+  const pre = preflightRegExp(regex);
+  if (pre !== null) {
+    pre.lastIndex = 0;
+    if (!pre.test(text)) return { matches, more: false };
+  }
+  let lineNo = lineBase;
   let start = 0;
   while (start <= text.length) {
     let end = text.indexOf('\n', start);
@@ -177,7 +210,8 @@ export function matchSearchText(text: string, regex: RegExp, budget: number): { 
     regex.lastIndex = 0;
     for (let m = regex.exec(line); m !== null; m = regex.exec(line)) {
       if (m[0].length === 0) {
-        regex.lastIndex += 1; // 零长度命中跳过
+        // 零长度命中跳过;`u` 模式下按码点前进(落在代理对中间会被引擎退回到同一位置,死循环)
+        regex.lastIndex = m.index + (isHighSurrogateAt(line, m.index) ? 2 : 1);
         continue;
       }
       if (matches.length >= budget) return { matches, more: true };
@@ -235,10 +269,15 @@ function makeMatch(line: string, lineNo: number, index: number, length: number):
 }
 
 const REGEX_SPECIALS = /[\\^$.*+?()[\]{}|/-]/g;
+/** 查询字面量要转义的字符(VSCode strings.escapeRegExpCharacters):`u` 模式下 `\-` 等多余转义是语法错误,不能多转。 */
+const LITERAL_SPECIALS = /[\\{}*+?|^$.[\]()]/g;
 
-/** 正则 flags:全局逐个命中;不区分大小写加 i(不加 u —— 与终端 / 编辑器查找框的正则校验同口径)。 */
+/**
+ * 正则 flags:全局逐个命中 + `u`(VSCode strings.createRegExp 的 unicode,`\p{…}` / 码点语义,与编辑器查找框 `gmu` 同);
+ * 不区分大小写加 i。`^` / `$` 按行:逐行匹配,整篇预检另加 `m`(matchSearchText)。
+ */
 export function searchRegExpFlags(matchCase: boolean): string {
-  return matchCase ? 'g' : 'gi';
+  return matchCase ? 'gu' : 'giu';
 }
 
 /**
@@ -246,7 +285,7 @@ export function searchRegExpFlags(matchCase: boolean): string {
  * 非法正则由调用方 `new RegExp` 时抛出(renderer 先用 regexSyntaxError 拦下)。
  */
 export function searchRegExpSource(q: Pick<SearchQuery, 'pattern' | 'isRegex' | 'wholeWord'>): string {
-  let source = q.isRegex ? q.pattern : q.pattern.replace(REGEX_SPECIALS, '\\$&');
+  let source = q.isRegex ? q.pattern : q.pattern.replace(LITERAL_SPECIALS, '\\$&');
   if (q.wholeWord) {
     if (!/\B/.test(source.charAt(0))) source = `\\b${source}`;
     if (!/\B/.test(source.charAt(source.length - 1))) source = `${source}\\b`;

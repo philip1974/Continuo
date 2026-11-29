@@ -27,7 +27,10 @@
      网格按比例布局、无每视图优先级,由 `keepSidePanelWidth` 在布局变化后校正(此前被劈成一半宽并随窗口按比例缩放,最窄到 100,
      选项按钮被裁掉)。查询框一行在窄宽下选项按钮(Aa / ab / .* / 详细信息)换到下一行靠右,不被裁。
 2. **查询**(`search-query.spec.ts`):查询框 + 三个开关「使用正则表达式 / 区分大小写 / 全词匹配」(`aria-pressed`,成组)。
-   字面量按字面匹配(元字符转义);全词按 VSCode `createRegExp` 规则在首 / 尾是单词字符时加 `\b`;不区分大小写加 `i`。
+   字面量按字面匹配(元字符转义,同 VSCode `escapeRegExpCharacters`:不转义 `-` / `/`,`u` 模式下多余转义是语法错误);全词按 VSCode
+   `createRegExp` 规则在首 / 尾是单词字符时加 `\b`;不区分大小写加 `i`;总带 `u`(VSCode `createRegExp` 的 `unicode`,与编辑器查找框
+   `gmu` 同):`\p{Script=Han}` 等 Unicode 属性类可用,`.` 匹配整个码点。`^` / `$` 按行成立(逐行匹配;整篇预检另加 `m`,含否定环视
+   `(?!` / `(?<!` 时不预检 —— 整篇里行尾的换行符会让它在单独一行里成立的命中被漏掉)(`search-regex-lines.spec.ts`,第八十四轮审计 B)。
    正则模式下非法正则 → 不发起搜索,查询框 `aria-invalid`、提示「正则表达式无效」(`regexSyntaxError`,错误信息作 title)。
    查询长度截到 `MAX_SEARCH_QUERY_LEN`(`clampSearchQuery`)。
 3. **包含 / 排除的文件**(`search-query.spec.ts`):「切换搜索详细信息」按钮(`aria-expanded`)展开两个 glob 输入,逗号分隔;
@@ -39,8 +42,12 @@
      上一个文件夹,或一直报「工作区根目录错误」。renderer 收到 STALE 隔 `SEARCH_STALE_RETRY_MS` 用同一 searchId 重发(至多
      `SEARCH_STALE_RETRY_MAX` 次,用尽 → 工作区根目录错误),期间状态「正在搜索…」(与 git:status 的 STALE 同一约定)。
    - 文件枚举复用 fs:list-dir 的 walker(不跟随符号链接、深度上限 `LIST_DIR_MAX_DEPTH`),排除表与 Quick Open 同一来源
-     (`WORKSPACE_SCAN_EXCLUDE`:`.git` / `node_modules` / `dist` / `out` / `build` / `.next` …);符号链接、非普通文件
-     (FIFO / 设备)、> 1 MiB(`SEARCH_MAX_FILE_BYTES`,按磁盘字节)、含 NUL 的文件(二进制)跳过。编码(`search-bom-encoding.spec.ts`;
+     (`SEARCH_DEFAULT_EXCLUDE` = VSCode `files.exclude` + `search.exclude` 默认:`.git` / `.svn` / `.hg` / `CVS` / `.DS_Store` /
+     `Thumbs.db` / `node_modules` / `bower_components`;`dist` / `out` / `build` 等构建目录**不**硬排除,被跟踪的照常搜,生成物靠
+     `.gitignore`);符号链接、非普通文件(FIFO / 设备)、> 64 MiB(`SEARCH_MAX_FILE_BYTES` = 编辑器能打开的上限,按磁盘字节;VSCode /
+     ripgrep 无上限)、含 NUL 的文件(二进制)跳过。> 1 MiB(`SEARCH_WHOLE_READ_BYTES`)的文件按块流式读、只匹配完整行(半行并入
+     下一块,行号接着数,命中数到每文件上限即停读),内存不随文件大小增长;编码 / 二进制判定同整读(开头 8 KiB 判二进制,后部出现 NUL
+     或非法编码 → 整文件跳过)。编码(`search-bom-encoding.spec.ts`;
      VSCode 默认 `files.encoding=utf8` 时 ripgrep 按 BOM 嗅探):带 BOM 的 UTF-8 / UTF-16 LE / BE 按 BOM 可逆解码后搜(与编辑器打开
      同一解码实现),BOM 不计入列号 —— 行 / 列 / 预览与编辑器里(内容不含 BOM)一致,点击打开时 tab 自动识别为同一编码;BOM 后字节
      不可逆(奇数字节的 UTF-16、非法 UTF-8)的跳过;无 BOM 的须是合法 UTF-8,GBK 等(及无 BOM 的 UTF-16)不猜编码、跳过;遵从工作区内的
@@ -53,7 +60,7 @@
      `SEARCH_PREVIEW_LEAD`(26)个字符时在「保留至少 26 个字符」的最后一个词边界处截掉并加「…」;无词边界的长前文(整行 CJK /
      base64,截后仍超 `SEARCH_PREVIEW_BEFORE_MAX`)按码点硬截到末 26 个字符;前文 + 命中 + 后文总长封顶 `SEARCH_PREVIEW_MAX`;
      截点不拆代理对)。零长度命中跳过。每文件最多 `SEARCH_MAX_RESULTS_PER_FILE`(1000)条(文件标记 `truncated`),
-     总计最多 `SEARCH_MAX_RESULTS`(10000)条(`limitHit`,停止搜索)。
+     总计最多 `SEARCH_MAX_RESULTS`(20000,= VSCode `search.maxResults` 默认)条(`limitHit`,停止搜索)。
    - 流式分批:命中文件攒批推送(`SEARCH_BATCH_MS` / 文件数),大工作区先出的结果先显示;结果顺序稳定(按枚举顺序)。
    - 执行在 worker 线程(VSCode 把 ripgrep 放在独立进程):用户正则的灾难性回溯不卡主进程;取消 = 终止 worker。
    - IPC:`search:start`(searchId + 查询)、`search:cancel`、推送 `search:event`(`files` / `done` / `error`,带 searchId)。
@@ -72,8 +79,8 @@
      (公共 API,打开失败统一提示):选中匹配范围(列 / 长度为 UTF-16,与 worker 同一单位);Markdown 编辑 / 预览模式同样定位并选中
      (见 `search-open-markdown`)。单击匹配行打开;单击文件行切换折叠。
    - 状态行(`role=status`,`aria-live=polite`):搜索中「正在搜索…」/「{files} 个文件中有 {results} 个结果」(三语单复数)/
-     「未找到结果」/ 截断提示「结果过多,只显示了一部分。请缩小搜索范围」/ 文件数上限提示 / 「已跳过 N 个超过 1 MiB 的文件
-     (在编辑器中打开后可搜索)」(三语单复数)/ 失败原因(本地化)。文件数上限与跳过大文件的提示在「未找到结果」时同样显示。
+     「未找到结果」/ 截断提示「结果过多,只显示了一部分。请缩小搜索范围」/ 文件数上限提示 / 「已跳过 N 个超过 64 MiB 的文件」
+     (三语单复数)/ 失败原因(本地化)。文件数上限与跳过大文件的提示在「未找到结果」时同样显示。
      未打开文件夹 → 不发起搜索;搜索视图一直显示「尚未打开文件夹。」+「打开文件夹」按钮(VSCode `SearchView.showSearchWithoutFolderMessage`:
      空工作台下视图创建即显示,不等先搜一次;按钮执行打开文件夹命令,用词同资源管理器。VSCode 无文件夹时只搜已打开的文件,Continuo 不搜。
      BDD: `search-no-folder.spec.tsx`)。
@@ -119,12 +126,13 @@
      只列出相关项 —— 本项目目前只有「使用忽略文件」);开关关着 → 不提示
      (此时已不受排除表与忽略文件影响 —— 与 VSCode 的刻意差异:VSCode 无论开关都提示)。入口是状态行后的行内链接按钮,
      提示句在 `role=status` 内一并播报。
-9. **未做**:替换 / 全部替换(跨文件写入需确认与可撤销,超出本轮);搜索历史;`.git/info/exclude` 与全局 gitignore;多行正则;搜索编辑器。
+9. **未做**:替换 / 全部替换(跨文件写入需确认与可撤销,超出本轮);`.git/info/exclude` 与全局 gitignore;多行正则;搜索编辑器;`search.exclude` 设置(用户自定义排除,目前只有默认表)。
 
 ## 规范文件
 
 - `search-query.spec.ts` — 2 / 3(正则构建、glob 语义)
-- `search-engine.spec.ts` — 4 的搜索引擎(排除、跳过、限额、预览、分批)
+- `search-engine.spec.ts` — 4 的搜索引擎(排除、跳过、大文件流式、限额、预览、分批)
+- `search-regex-lines.spec.ts` — 2 的 `^` / `$` 按行、`u` 模式(磁盘与已打开编辑器同口径)
 - `search-bom-encoding.spec.ts` — 4 的编码(带 BOM 的 UTF-8 / UTF-16)及 6 的覆盖键对这些文件同样成立
 - `search-ipc.spec.ts` — 4 的 IPC / 服务(窗口根、取消、事件转发、schema、preload 守卫)
 - `search-view.spec.tsx` — 5

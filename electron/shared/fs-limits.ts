@@ -108,7 +108,7 @@ export function validateScopesShape(scopes: unknown): string | null {
 /**
  * fs:list-dir 未传 exclude 时的默认排除项。跨进程单一来源:main list-dir 用它建默认 Set;renderer
  * Quick Open 的 walk-files 因 exclude 是**整体替换**语义(传了就不用默认),必须把这份完整带上再追加
- * 构建产物 —— 此前 walk-files 手抄了一份,main 侧加一项而那边不同步就会多扫。
+ *(SEARCH_DEFAULT_EXCLUDE)—— 此前 walk-files 手抄了一份,main 侧加一项而那边不同步就会多扫。
  */
 // 除 node_modules 外即 VSCode files.exclude 默认(**/.git、**/.svn、**/.hg、**/CVS、**/.DS_Store、**/Thumbs.db);
 // node_modules 是 Continuo 既有行为(VSCode 只在 search.exclude 排除)。资源管理器「显示隐藏文件」默认开,其余点文件可见。
@@ -123,8 +123,16 @@ export const LIST_DIR_DEFAULT_EXCLUDE: readonly string[] = [
 ];
 
 /**
- * 工作区整体扫描(Quick Open 文件列表 / 在文件中查找)的排除项:list-dir 默认排除 + 常见构建产物 / 缓存目录(VSCode 默认
- * files.exclude / search.exclude 同思路)。两处同一来源 —— list-dir 的 exclude 是整体替换语义,须带上完整列表。
+ * 在文件中查找 / Quick Open(⌘P)文件列表的默认排除:list-dir 默认排除 + bower_components —— 即 VSCode `files.exclude` +
+ * `search.exclude` 的默认(任意层级的 node_modules、bower_components;`*.code-search` 是 VSCode 搜索编辑器文件,Continuo 没有)。
+ * 构建产物目录(dist / out / build …)**不**硬排除:被跟踪的 `build/` 源码照常可搜,生成物靠 .gitignore(search.useIgnoreFiles)
+ * 排除,同 VSCode。list-dir 的 exclude 是整体替换语义,须带上完整列表。
+ */
+export const SEARCH_DEFAULT_EXCLUDE: readonly string[] = [...LIST_DIR_DEFAULT_EXCLUDE, 'bower_components'];
+
+/**
+ * Markdown 路径补全列目录时的排除:list-dir 默认排除 + 常见构建产物 / 缓存目录(补全候选里不列生成物)。
+ * 在文件中查找 / Quick Open 用 SEARCH_DEFAULT_EXCLUDE。
  */
 export const WORKSPACE_SCAN_EXCLUDE: readonly string[] = [
   ...LIST_DIR_DEFAULT_EXCLUDE,
