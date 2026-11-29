@@ -255,3 +255,30 @@ test('段落里 ⇧Tab:焦点留在编辑区,文档不变', async ({ window, wor
   await expect(window.locator(`${PM} p`)).toHaveText(['para oneZ']);
   await expect.poll(() => window.evaluate(() => !!document.activeElement?.closest('.ProseMirror'))).toBe(true);
 });
+
+// 第七十五轮审计 A1:不规整表格(某行格数多于表头,常见来路是行内代码里的 `|`)锁在源码模式 —— 选编辑模式也用 CodeMirror 打开并
+// 提示原因;源码里改一处保存,只多那一个字(编辑模式会把各行补齐到矩形,未改的行整行换列)。
+test('不规整表格:选编辑模式仍用源码模式打开并提示;改一处保存只多那一个字', async ({ window, workspaceRoot }) => {
+  const doc = '| h1 | h2 |\n|---|---|\n| a | b |\n| `x|y` | z |\n';
+  const file = path.join(workspaceRoot, 'irregular.md');
+  writeFileSync(file, doc);
+  await openWorkspaceFile(window, ['irregular.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  // 选编辑模式先确认(同 frontmatter):说明里点明不规整表格;取消 → 仍是源码模式
+  const dialog = window.getByRole('dialog', { name: new RegExp([en, zh, ko].map((l) => l['panels.editor.milkdownUnsafe.modalTitle'].replace(/[?]/g, '\\?')).join('|')) });
+  await expect(dialog).toBeVisible({ timeout: 10_000 });
+  const text = (await dialog.textContent()) ?? '';
+  expect([en, zh, ko].some((l) => text.includes(l['panels.editor.milkdownUnsafe.modalBody']))).toBe(true);
+  await window.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(window.locator(PM)).toHaveCount(0);
+  const cm = window.locator('main .cm-content');
+  await expect(cm).toContainText('| a | b |');
+  await cm.getByText('| a | b |').click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('ArrowLeft');
+  await window.keyboard.press('ArrowLeft');
+  await window.keyboard.type('Q');
+  await save(window);
+  await expect.poll(() => readFile(file, 'utf8')).toBe(doc.replace('| a | b |', '| a | bQ |'));
+});

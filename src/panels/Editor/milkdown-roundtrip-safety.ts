@@ -12,12 +12,72 @@
  *
  * Math (`$…$` / `$$…$$`) is not flagged: the Latex feature parses it into math
  * nodes and writes unchanged formulas back verbatim (see milkdown-math).
+ *
+ * Irregular GFM tables (a body row with more or fewer cells than the header —
+ * typically a `|` inside inline code, which GFM still splits on) are flagged:
+ * Milkdown's table normalization pads every row to the widest one, shifting
+ * the unedited rows' cells into other columns when the table is saved.
  */
 export function isMilkdownUnsafe(content: string): boolean {
-  // wiki-link / 引用定义只看正文:围栏代码块 / 行内代码里的 `[[`(TOML `[[bin]]`、bash `if [[ … ]]`)原样往返,不是 wiki-link。
+  // wiki-link / 引用定义 / 表格只看正文:围栏代码块 / 行内代码里的 `[[`(TOML `[[bin]]`、bash `if [[ … ]]`)原样往返,不是 wiki-link。
   if (hasYamlFrontmatter(content)) return true;
   const body = stripCode(content);
-  return hasWikiLink(body) || hasLinkDefinition(body);
+  return hasWikiLink(body) || hasLinkDefinition(body) || hasIrregularTable(body);
+}
+
+/** 表格行按未转义的 `|` 拆成单元格(去掉首尾竖线与两侧空白)。GFM 里行内代码中的 `|` 同样拆格。 */
+export function splitTableRow(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  let backslashes = 0;
+  for (let i = s.length - 2; i >= 0 && s[i] === '\\'; i -= 1) backslashes += 1;
+  if (s.endsWith('|') && backslashes % 2 === 0) s = s.slice(0, -1);
+  const cells: string[] = [];
+  let cell = '';
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]!;
+    if (ch === '\\' && i + 1 < s.length) {
+      cell += ch + s[i + 1]!;
+      i += 1;
+    } else if (ch === '|') {
+      cells.push(cell.trim());
+      cell = '';
+    } else cell += ch;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+/*
+ * 不规整表格:表头 + 分隔行(格数相同才是表格)之后,到空行为止的每一行都按表格行数格,格数 ≠ 表头 → 不安全。误差只许偏向
+ * 「不安全」:行首的引用 `>` 先去掉再认(引用里的表格同样会被规整),表头行另按去掉列表标记再认一次(列表项里的表格),任一
+ * 种认法是表格就查;表格后紧接的段落行在 GFM 里本就是一格的表格行,标题等打断表格的行也按表格行数(多锁 Source 无害)。
+ */
+const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
+const QUOTE_PREFIX = /^[ \t]*(?:>[ \t]?)*/;
+const LIST_MARKER = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/;
+
+function hasIrregularTable(content: string): boolean {
+  if (!content.includes('|') || !content.includes('-')) return false;
+  const lines = content.split(/\r\n|\n|\r/);
+  const strip = (line: string): string => line.replace(QUOTE_PREFIX, '').trim();
+  for (let i = 1; i < lines.length; i += 1) {
+    const delimiter = strip(lines[i]!);
+    if (!delimiter.includes('-') || !TABLE_DELIMITER.test(delimiter)) continue;
+    const header = strip(lines[i - 1]!);
+    if (!header.includes('|') && !delimiter.includes('|')) continue; // `text\n---` 是 Setext 标题
+    const columns = splitTableRow(delimiter).length;
+    const isHeader = (h: string): boolean => splitTableRow(h).length === columns;
+    if (!isHeader(header) && !isHeader(header.replace(LIST_MARKER, ''))) continue;
+    let j = i + 1;
+    for (; j < lines.length; j += 1) {
+      const row = strip(lines[j]!);
+      if (row === '') break;
+      if (splitTableRow(row).length !== columns) return true;
+    }
+    i = j; // 表格行不会再当分隔行(线性)
+  }
+  return false;
 }
 
 /*

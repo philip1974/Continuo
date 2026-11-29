@@ -20,6 +20,7 @@ import {
   type MarkdownSourceBlocks,
 } from '../../panels/Editor/milkdown-source-blocks';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
+import { isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
 import { markdownWritingKeys } from '../../panels/Editor/milkdown-writing-keys';
 
 const instances = vi.hoisted(() => [] as Crepe[]);
@@ -188,6 +189,47 @@ describe('改一处只变那一行', () => {
     view.dispatch(view.state.tr.replaceWith(0, table.nodeSize, table.type.create(table.attrs, rows)));
     expect(crepe.getMarkdown()).toBe('|a|b|n|\n|---|---|---|\n|1|2|n|\n\ntail\n');
   });
+});
+
+// 第七十五轮审计 A1:不规整表格(某行格数 ≠ 表头)默认锁在源码模式(isMilkdownUnsafe);用户确认「仍然切换」进了编辑模式时,
+// 改这张表 → Milkdown 已把各行补齐到最宽一行(补的格不一定在行尾),照写会让未改的行整行换列 → 写回该表原文并报告写不出。
+describe('不规整表格(确认后仍进编辑模式)', () => {
+  const docs = [
+    ['某行格数多于表头', '| h1 | h2 |\n|---|---|\n| a | b |\n| c | d | e |\n\ntail\n'],
+    ['表头多于某行(短行)', '| h1 | h2 | h3 |\n|---|---|---|\n| a | b |\n| c | d | e |\n\ntail\n'],
+    ['某行格数少于表头', '| h1 | h2 |\n|---|---|\n| a | b |\n| c |\n\ntail\n'],
+    ['行内代码里的 `|` 拆格', 'a | b\n--|--\n`x|y` | b\n\ntail\n'],
+  ] as const;
+  for (const [name, doc] of docs) {
+    it(`${name}:这类文档锁源码模式;改表格 → 写回原文、报告写不出(不换列、未改的行不变)`, async () => {
+      expect(isMilkdownUnsafe(doc)).toBe(true);
+      const { crepe, view, blocks } = await open(doc);
+      expect(crepe.getMarkdown()).toBe(doc);
+      typeAfter(view, 'b', 'Q');
+      expect(crepe.getMarkdown()).toBe(doc);
+      expect(blocks.lossy()).toBe(true);
+    });
+
+    it(`${name}:改表格之外的块 → 只有那一行变化,表格原样`, async () => {
+      const { crepe, view, blocks } = await open(doc);
+      typeAfter(view, 'tail', 'Z');
+      expect(changedLines(doc, crepe.getMarkdown())).toEqual([
+        `${doc.split('\n').length - 1}: "tail" → "tailZ"`,
+      ]);
+      expect(blocks.lossy()).toBe(false);
+    });
+
+    it(`${name}:把表格拖到文末(Milkdown 把它补齐成矩形)→ 表格原文照旧,不换列`, async () => {
+      const { crepe, view, blocks } = await open(doc);
+      const table = view.state.doc.child(0);
+      const tr = view.state.tr.delete(0, table.nodeSize);
+      tr.insert(tr.doc.content.size, table);
+      view.dispatch(tr);
+      const tableText = doc.slice(0, doc.indexOf('\n\n'));
+      expect(crepe.getMarkdown()).toBe(`tail\n\n${tableText}\n`);
+      expect(blocks.lossy()).toBe(false);
+    });
+  }
 });
 
 describe('CRLF 行尾', () => {
@@ -531,6 +573,11 @@ const BLOCKS: ReadonlyArray<(r: () => number) => string> = [
   (r) => `| h1 | h2 |\n| --- | --- |\n| $\\|x\\|$ ${sentence(r)} | <b title="u\\|v">w</b> c |`,
   // 格内转义的竖线挨着格首尾、两侧多余空格(第七十四轮审计 A1)
   (r) => `| h1 | h2 |\n| --- | --- |\n|  \\| ${sentence(r)} \\|  | c |`,
+  // 不规整表格:某行格数多于 / 少于表头、行内代码里的 `|` 拆格(第七十五轮审计 A1;改动这张表 → 写回原文并报告写不出)
+  (r) => `| h1 | h2 |\n|---|---|\n| ${sentence(r)} | b |\n| c | d | e |`,
+  (r) => `| h1 | h2 | h3 |\n| --- | --- | --- |\n| ${sentence(r)} | b |\n| c | d | e |`,
+  (r) => `| h1 | h2 |\n|---|---|\n| ${sentence(r)} |\n| c | d |`,
+  (r) => `a | b\n--|--\n${sentence(r)} | \`x|y\``,
   (r) => `> ${sentence(r)}\n> ${sentence(r)}`,
   () => '```js\nconst a = 1;\n```',
   () => '~~~\nplain\n~~~',
@@ -601,6 +648,46 @@ async function closeLast(): Promise<void> {
   document.body.innerHTML = '';
 }
 
+/** 表格有行的格数与表头不同(GFM 不规整表格)。 */
+function isIrregularTable(node: PmNode): boolean {
+  if (node.type.name !== 'table') return false;
+  const columns = node.firstChild!.childCount;
+  let irregular = false;
+  node.forEach((row) => {
+    if (row.childCount !== columns) irregular = true;
+  });
+  return irregular;
+}
+
+/** `padded` 是表格 `orig` 各行插入若干空格后的样子(行数相同、去掉空格后逐格内容相同)。 */
+function paddedFrom(padded: PmNode, orig: PmNode): boolean {
+  if (padded.type !== orig.type || padded.childCount !== orig.childCount) return false;
+  let ok = true;
+  padded.forEach((row, _o, i) => {
+    const cells: PmNode[] = [];
+    row.forEach((cell) => {
+      if (cell.textContent !== '') cells.push(cell);
+    });
+    const want: PmNode[] = [];
+    orig.child(i).forEach((cell) => {
+      if (cell.textContent !== '') want.push(cell);
+    });
+    // 只比格的内容(规整时格的对齐属性会按所在列改)
+    if (cells.length !== want.length || cells.some((c, k) => !c.content.eq(want[k]!.content))) ok = false;
+  });
+  return ok;
+}
+
+/** 原文里的不规整表格(顶层):ProseMirror 节点与原文切片。 */
+function irregularTableSlices(crepe: Crepe, source: string, doc: PmNode): Array<{ node: PmNode; text: string }> {
+  const remark = crepe.editor.ctx.get<{ parse(s: string): unknown; runSync(t: unknown, f?: string): unknown }, 'remark'>('remark');
+  const tree = remark.runSync(remark.parse(source), source) as { children: MdPos[] };
+  const kids = tree.children.filter((c) => c.type !== 'definition');
+  return topBlocks(doc).flatMap((node, i) =>
+    isIrregularTable(node) ? [{ node, text: source.slice(kids[i]!.position!.start.offset!, kids[i]!.position!.end.offset!) }] : [],
+  );
+}
+
 /** 顶层块(不计空段落)。 */
 function topBlocks(doc: PmNode): PmNode[] {
   const list: PmNode[] = [];
@@ -620,12 +707,71 @@ function roundRng(seed: number, round: number): () => number {
 }
 
 describe('模糊测试', () => {
+  it('不规整表格判定 × GFM 解析对照:解析出的表格(含引用 / 列表里的)有行格数 ≠ 表头 → isMilkdownUnsafe 必为真', async () => {
+    // 第七十五轮审计 A1:判定只看文本,误差只许偏向「不安全」(漏判 → 进编辑模式 → 改表格时未改的行换列)
+    const rounds = Number(process.env.FUZZ_N ?? 400) * 5;
+    const seed = Number(process.env.FUZZ_SEED ?? 75);
+    const { crepe } = await open('');
+    const remark = crepe.editor.ctx.get<{ parse(s: string): unknown; runSync(t: unknown, f?: string): unknown }, 'remark'>('remark');
+    interface Md {
+      type: string;
+      children?: Md[];
+    }
+    const irregularIn = (node: Md): boolean => {
+      if (node.type === 'table') {
+        const cols = node.children![0]!.children!.length;
+        if (node.children!.some((row) => row.children!.length !== cols)) return true;
+      }
+      return (node.children ?? []).some(irregularIn);
+    };
+    const CELLS = ['a', '`x|y`', 'b \\| c', '`p`', '$5', '', ' q ', '**w**', '<b>h</b>'];
+    const AFTER = ['', '', 'tail text', '# heading', '> quote', '- item', '```', '| lone |', 'x | y'];
+    let irregular = 0;
+    let safe = 0;
+    for (let round = FUZZ_FROM; round < FUZZ_FROM + rounds; round += 1) {
+      const r = roundRng(seed, round);
+      const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
+      const cols = 1 + Math.floor(r() * 3);
+      const outer = r() < 0.7;
+      const row = (n: number): string => {
+        const cells = Array.from({ length: n }, () => pick(CELLS));
+        const body = cells.join(r() < 0.5 ? ' | ' : '|');
+        return outer || n < 2 ? `| ${body} |` : body;
+      };
+      const delim = Array.from({ length: cols + (r() < 0.1 ? 1 : 0) }, () => pick(['---', ':--', '--:', ':-:', '-'])).join('|');
+      const lines = [row(cols), outer || cols < 2 ? `|${delim}|` : delim];
+      for (let i = Math.floor(r() * 4); i > 0; i -= 1) lines.push(row(r() < 0.6 ? cols : Math.max(0, cols + pick([-1, 1, 2]))));
+      const after = pick(AFTER);
+      if (after) lines.push(after);
+      const wrap = Math.floor(r() * 4); // 0 顶层,1 引用,2 列表项,3 前面紧接一段文字
+      let body =
+        wrap === 1
+          ? lines.map((l) => `> ${l}`).join('\n')
+          : wrap === 2
+            ? lines.map((l, i) => (i === 0 ? `- ${l}` : `  ${l}`)).join('\n')
+            : (wrap === 3 ? 'intro line\n' : '') + lines.join('\n');
+      if (r() < 0.15) body = `\`\`\`\n${body}\n\`\`\``;
+      const doc = (r() < 0.3 ? body.replace(/\n/g, '\r\n') : body) + '\n';
+      const tree = remark.runSync(remark.parse(doc), doc) as Md;
+      if (irregularIn(tree)) {
+        irregular += 1;
+        expect(isMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)} 是不规整表格,却判安全`).toBe(true);
+      } else if (!isMilkdownUnsafe(doc)) safe += 1;
+    }
+    // 重放单轮(FUZZ_N 很小)时不查比例:两类都要出现(规整的表格不能被一概锁住)
+    if (rounds >= 100) {
+      expect(irregular).toBeGreaterThan(rounds * 0.1);
+      expect(safe).toBeGreaterThan(rounds * 0.1);
+    }
+  }, 600_000);
+
   it('随机文档 × 随机单处编辑:被编辑块之外逐字节不变,输出解析回来与编辑后的文档相同', async () => {
     // FUZZ_SEED / FUZZ_N / FUZZ_FROM:本地加大轮数找问题(默认固定种子 60 轮)
     const rounds = Number(process.env.FUZZ_N ?? 60);
     const seed = Number(process.env.FUZZ_SEED ?? 20261127);
     let r = rng(seed);
     let checked = 0;
+    let irregular = 0;
     for (let round = FUZZ_FROM; round < FUZZ_FROM + rounds; round += 1) {
       r = roundRng(seed, round);
       const n = 2 + Math.floor(r() * 6);
@@ -639,7 +785,7 @@ describe('模糊测试', () => {
         /\n/g,
         eol,
       );
-      const { crepe, view } = await open(source);
+      const { crepe, view, blocks: sb } = await open(source);
       const label = `round ${round}: ${JSON.stringify(source)}`;
       expect(crepe.getMarkdown(), label).toBe(source);
       const edit = randomEdit(view.state.doc, r);
@@ -647,8 +793,18 @@ describe('模糊测试', () => {
         await closeLast();
         continue;
       }
+      const edited = topBlocks(view.state.doc)[edit.block]!;
       view.dispatch(edit.del ? view.state.tr.delete(edit.pos, edit.pos + 1) : view.state.tr.insertText('q', edit.pos));
       const out = crepe.getMarkdown();
+      // 改的是不规整表格:写回原文(整篇逐字节不变)并报告写不出
+      if (isIrregularTable(edited)) {
+        expect(out, `${label}\n不规整表格的改动被写出:\n${out}`).toBe(source);
+        expect(sb.lossy(), label).toBe(true);
+        irregular += 1;
+        await closeLast();
+        continue;
+      }
+      expect(sb.lossy(), label).toBe(false);
       // 被编辑块在原文里的区间(同一 remark 解析;顶层块与 ProseMirror 顶层节点一一对应)
       const remark = crepe.editor.ctx.get<{ parse(s: string): unknown; runSync(t: unknown, f?: string): unknown }, 'remark'>('remark');
       const tree = remark.runSync(remark.parse(source), source) as { children: MdPos[] };
@@ -679,6 +835,7 @@ describe('模糊测试', () => {
     }
     // 重放单轮(FUZZ_N 很小)时不查比例
     if (rounds >= 20) expect(checked).toBeGreaterThan(rounds * 0.6);
+    if (rounds >= 20) expect(irregular).toBeGreaterThan(0);
   }, 600_000);
 
   it('定向:裸链接 + 含 `$` 的行内代码 + 硬换行 + `$` 混在多行段落 / 引用 / 列表里,随机插一个字:输出只比原文多那一个字', async () => {
@@ -762,9 +919,10 @@ describe('模糊测试', () => {
       if (r() < 0.25) blocks.push(UNCLOSED_FENCE);
       const eol = r() < 0.3 ? '\r\n' : '\n';
       const source = `${blocks.join('\n\n')}\n`.replace(/\n/g, eol);
-      const { crepe, view } = await open(source);
+      const { crepe, view, blocks: sb } = await open(source);
       const label = `round ${round}: ${JSON.stringify(source)}`;
       const doc = view.state.doc;
+      const irregular = irregularTableSlices(crepe, source, doc);
       const offsets: number[] = [];
       doc.forEach((_c, offset) => offsets.push(offset));
       const k = Math.floor(r() * doc.childCount);
@@ -772,8 +930,11 @@ describe('模糊测试', () => {
       const at = offsets[k]!;
       const op = Math.floor(r() * 4);
       const { schema } = view.state;
-      if (op === 0 && doc.childCount > 1) view.dispatch(view.state.tr.delete(at, at + child.nodeSize));
-      else if (op === 1) {
+      let deleted: PmNode | null = null;
+      if (op === 0 && doc.childCount > 1) {
+        deleted = child;
+        view.dispatch(view.state.tr.delete(at, at + child.nodeSize));
+      } else if (op === 1) {
         const target = offsets[Math.floor(r() * doc.childCount)]!;
         const tr = view.state.tr.delete(at, at + child.nodeSize);
         tr.insert(tr.mapping.map(target), child);
@@ -789,6 +950,16 @@ describe('模糊测试', () => {
       // 原文以换行结尾 → 输出也是(行尾同原文)
       expect(out.endsWith(eol), `${label}\n文末换行丢了:\n${JSON.stringify(out)}`).toBe(true);
       if (eol === '\r\n') expect(out.replace(/\r\n/g, ''), label).not.toContain('\n');
+      // 不规整表格(没被删掉的)原文逐字节还在:移动后 Milkdown 把它补齐到矩形,照写会换列(第七十五轮审计 A1)
+      for (const t of irregular) {
+        if (t.node !== deleted) expect(out.includes(t.text), `${label}\n不规整表格没有原样写回:\n${out}`).toBe(true);
+      }
+      if (sb.lossy()) {
+        // 写不出的只能是被补齐过的不规整表格(编辑器里的样子与原文不同,解析回来自然不同)
+        expect(irregular.length, `${label}\n报告写不出:\n${out}`).toBeGreaterThan(0);
+        await closeLast();
+        continue;
+      }
       const parsed = crepe.editor.ctx.get<(md: string) => PmNode, 'parser'>('parser')(out);
       const strip = (d: PmNode): PmNode[] => {
         const list: PmNode[] = [];
@@ -800,7 +971,10 @@ describe('模糊测试', () => {
       const a = strip(parsed);
       const b = strip(view.state.doc);
       expect(a.length, `${label}\n${out}`).toBe(b.length);
-      a.forEach((node, i) => expect(sameBlock(node, b[i]!), `${label}\n块 ${i} 不同:\n${out}`).toBe(true));
+      // 编辑器里被补齐过的不规整表格写回的是原文:解析回来是原来的不规整样子
+      a.forEach((node, i) =>
+        expect(sameBlock(node, b[i]!) || (isIrregularTable(node) && paddedFrom(b[i]!, node)), `${label}\n块 ${i} 不同:\n${out}`).toBe(true),
+      );
       await closeLast();
     }
   }, 600_000);
@@ -857,6 +1031,13 @@ describe('模糊测试', () => {
       });
       const pos = pick(spots);
       view.dispatch(view.state.tr.replaceWith(pos, pos, view.state.schema.text(typed)));
+      // 不规整表格(第七十五轮审计 A1):改动写不出,写回原文(整篇逐字节不变)并报告
+      if (isIrregularTable(doc.nodeAt(tablePos)!)) {
+        expect(crepe.getMarkdown(), `${label}\n不规整表格的改动被写出`).toBe(source);
+        expect(sb.lossy(), label).toBe(true);
+        await closeLast();
+        continue;
+      }
       const other = cells.filter((c) => c !== cell);
       if (other.length > 0 && r() < 0.5) {
         const o = pick(other);

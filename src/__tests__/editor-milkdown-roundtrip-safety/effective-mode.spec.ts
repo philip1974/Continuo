@@ -60,3 +60,15 @@ describe('getEffectiveMode for unsafe markdown', () => {
     expect(useEditorStore.getState()).toBe(state);
   });
 });
+
+// 第七十五轮审计 A1:不规整表格(某行格数 ≠ 表头)同 frontmatter 一样锁源码模式;在源码模式里改成规整后即可进编辑模式。
+describe('getEffectiveMode for irregular tables', () => {
+  const irregular = '| h1 | h2 |\n|---|---|\n| a | b |\n| c | d | e |\n';
+  it('forces edit to source; a regular table no longer does', () => {
+    useEditorStore.getState().openTab(createTab('/work/table.md', irregular));
+    useEditorStore.getState().setMode('edit');
+    expect(getEffectiveMode(activeTab())).toBe('source');
+    useEditorStore.getState().updateContent('/work/table.md', '| h1 | h2 |\n|---|---|\n| a | b |\n| c | d \\| e |\n');
+    expect(getEffectiveMode(activeTab())).toBe('edit');
+  });
+});

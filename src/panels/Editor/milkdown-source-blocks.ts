@@ -34,6 +34,7 @@ import { Fragment, type Node as PmNode } from '@milkdown/kit/prose/model';
 import { $remark } from '@milkdown/kit/utils';
 import { convertLineEndings, detectLineEnding } from './editor-encoding';
 import { inferMarkdownStyleParts, type MarkdownStyle } from './milkdown-markdown-style';
+import { splitTableRow } from './milkdown-roundtrip-safety';
 
 interface MdNode {
   readonly type: string;
@@ -298,27 +299,35 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
 
 type Align = '' | 'l' | 'r' | 'c';
 
-/** 表格行按未转义的 `|` 拆成单元格(去掉首尾竖线与两侧空白)。 */
-export function splitTableRow(line: string): string[] {
-  let s = line.trim();
-  if (s.startsWith('|')) s = s.slice(1);
-  let backslashes = 0;
-  for (let i = s.length - 2; i >= 0 && s[i] === '\\'; i -= 1) backslashes += 1;
-  if (s.endsWith('|') && backslashes % 2 === 0) s = s.slice(0, -1);
-  const cells: string[] = [];
-  let cell = '';
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s[i]!;
-    if (ch === '\\' && i + 1 < s.length) {
-      cell += ch + s[i + 1]!;
-      i += 1;
-    } else if (ch === '|') {
-      cells.push(cell.trim());
-      cell = '';
-    } else cell += ch;
+// 表格行拆格与「不规整表格锁源码模式」同一实现(见 milkdown-roundtrip-safety)
+export { splitTableRow };
+
+/** 表格有行的格数与表头不同(GFM:多的格忽略、缺的补空;Milkdown 编辑时把各行补齐到最宽一行)。 */
+function isIrregularTable(table: PmNode): boolean {
+  const columns = table.firstChild?.childCount ?? 0;
+  for (let i = 1; i < table.childCount; i += 1) if (table.child(i).childCount !== columns) return true;
+  return false;
+}
+
+/**
+ * `node` 是不是不规整表格 `orig` 只被补了空格的样子(Milkdown 的表格规整在表格被事务碰到时补齐,如移动、改了又改回):
+ * 行数相同,每行去掉若干空格后与原行逐格内容相同。
+ */
+function samePadded(node: PmNode, orig: PmNode): boolean {
+  if (node.childCount !== orig.childCount) return false;
+  for (let i = 0; i < node.childCount; i += 1) {
+    const row = node.child(i);
+    const before = orig.child(i);
+    let j = 0;
+    for (let c = 0; c < row.childCount; c += 1) {
+      const cell = row.child(c);
+      // 只比格的内容:规整时 Milkdown 会改格的对齐属性(按所在列),对齐只由分隔行决定,原文分隔行照旧
+      if (j < before.childCount && cell.content.eq(before.child(j).content)) j += 1;
+      else if (cell.textContent !== '' || cell.childCount > 1) return false;
+    }
+    if (j !== before.childCount) return false;
   }
-  cells.push(cell.trim());
-  return cells;
+  return true;
 }
 
 function alignOf(delimiterCell: string): Align {
@@ -833,11 +842,22 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: () 
       onLoss();
       return source.slice(cp.from, cp.to);
     },
-    table: (node, cp) => writeBlock(node, cp),
+    // 原文是不规整表格且被改动:不交给 remark(会按补齐后的样子换列写出),写回该表原文并报告写不出(同 one)
+    table: (node, cp) => {
+      const out = writeBlock(node, cp);
+      if (out !== null || !isIrregularTable(cp.node)) return out;
+      onLoss();
+      return source.slice(cp.from, cp.to);
+    },
   };
 
   /** 被改动的块按原文块的写法(见 one);表格连结构都保不住 → null,其余仍用原文写法。 */
   function writeBlock(node: PmNode, cp: SourceBlock): string | null {
+    // 原文是不规整表格(某行格数 ≠ 表头;这类文档默认锁在源码模式,见 milkdown-roundtrip-safety):Milkdown 已把各行补齐到最宽
+    // 一行,补的格不一定在行尾 —— 照写会让未改的行整行换列。只是被补了空格 → 原文;真改了 → 写不出,由调用方写回原文并报告
+    if (node.type.name === 'table' && isIrregularTable(cp.node)) {
+      return samePadded(node, cp.node) ? source.slice(cp.from, cp.to) : null;
+    }
     // 表格不就地改:对齐的表格改了列宽要整表重排(serializeTable)
     const spliced = node.type.name === 'table' ? null : spliceText(source, cp, node, roundTrips);
     if (spliced !== null) return spliced;

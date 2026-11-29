@@ -126,6 +126,38 @@ describe('isMilkdownUnsafe', () => {
     expect(performance.now() - t0).toBeLessThan(500);
   });
 
+  // 不规整表格(第七十五轮审计 A1):Milkdown 编辑时把各行补齐到最宽一行,保存时未改的行整行换列。
+  it('flags tables whose body rows have more or fewer cells than the header', () => {
+    expect(isMilkdownUnsafe('| h1 | h2 |\n|---|---|\n| a | b |\n| c | d | e |\n')).toBe(true);
+    expect(isMilkdownUnsafe('| h1 | h2 | h3 |\n|---|---|---|\n| a | b |\n| c | d | e |\n')).toBe(true);
+    expect(isMilkdownUnsafe('| h1 | h2 |\n|---|---|\n| a | b |\n| c |\n')).toBe(true);
+    // 行内代码里的 `|` 在 GFM 里照样拆格(最常见的来路)
+    expect(isMilkdownUnsafe('a | b\n--|--\n`x|y` | z\n')).toBe(true);
+    // 表格后紧接的段落行在 GFM 里是一格的表格行
+    expect(isMilkdownUnsafe('| a | b |\n|---|---|\n| 1 | 2 |\ntrailing text\n')).toBe(true);
+    // 引用 / 列表项里的表格、CRLF
+    expect(isMilkdownUnsafe('> | a | b |\n> |---|---|\n> | 1 | 2 | 3 |\n')).toBe(true);
+    expect(isMilkdownUnsafe('- | a | b |\n  |---|---|\n  | 1 |\n')).toBe(true);
+    expect(isMilkdownUnsafe('| a | b |\r\n|---|---|\r\n| 1 | 2 | 3 |\r\n')).toBe(true);
+  });
+
+  it('does not flag regular tables, escaped pipes or tables inside code', () => {
+    expect(isMilkdownUnsafe('| h1 | h2 |\n|:--|--:|\n| a | b |\n| c \\| d | e |\n\nnext\n')).toBe(false);
+    expect(isMilkdownUnsafe('x | y\n--|--\np | q\n')).toBe(false);
+    expect(isMilkdownUnsafe('```\n| a | b |\n|---|---|\n| 1 | 2 | 3 |\n```\n')).toBe(false);
+    // 表头与分隔行格数不同 → 不是表格
+    expect(isMilkdownUnsafe('| a | b | c |\n|---|---|\n| 1 |\n')).toBe(false);
+    // `text\n---` 是 Setext 标题
+    expect(isMilkdownUnsafe('Title\n---\n| a | b |\n')).toBe(false);
+  });
+
+  it('table scans stay linear', () => {
+    const t0 = performance.now();
+    expect(isMilkdownUnsafe('| a | b |\n|---|---|\n' + '| 1 | 2 |\n'.repeat(100_000))).toBe(false);
+    expect(isMilkdownUnsafe('|-|\n'.repeat(100_000))).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+
   it('does not flag empty or broken wiki-link delimiters', () => {
     expect(isMilkdownUnsafe('[[]]')).toBe(false);
     expect(isMilkdownUnsafe('See [[note] tail')).toBe(false);
