@@ -5,7 +5,8 @@
 //  (含未保存修改,不缓存 —— VSCode 同:打开的文档以内存内容为准);
 // - 失效:缓存建立时为工作区根申请一个 watcher(main 按路径引用计数,与资源管理器 / 外部同步共用同一个),fs:dir-changed 到达 →
 //   命中的文件(或整个目录:平台没给文件名时)的解析结果作废;有新建 / 删除 / 改名(非 changeOnly)→ 文件列表作废;
-//   watcher 失效(fs:watch-lost)→ 全部作废、下次使用时重新申请。切换工作区 → 全部丢弃、释放旧根的 watcher。
+//   watcher 失效(fs:watch-lost)→ 全部作废、下次使用时重新申请。切换 / 关闭工作区 → 当即全部丢弃、释放旧根的 watcher(订阅工作区
+//   根的变化;不等下次使用);之后迟到的旧根请求(切换前发起的补全 / 符号读取)不再建缓存、不再申请 watcher。
 //   Linux 的根 watcher 不递归:深层目录的变化可能收不到(与外部同步同一限制)。
 // - 读盘有界并发(READ_CONCURRENCY);超过 MAX_DOCUMENT_CHARS 的文档不解析(当作没有标题 / 链接)。
 // BDD: src/__tests__/markdown-workspace-index/
@@ -13,6 +14,7 @@
 import { coApi } from '@/lib/co-api';
 import { isSameOrInsidePath, joinPath, pathEquals } from '@/lib/path-cross';
 import { useEditorStore } from '@/stores/editor.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { SEARCH_USE_IGNORE_FILES } from '@/plugins/settings/core-setting-specs';
 import { walkWorkspaceFiles, type ListDirFn, type WalkResult } from '@/plugins/quick-open/walk-files';
@@ -51,6 +53,10 @@ export interface MarkdownIndexDeps {
   /** 已打开标签的内容(没打开 → undefined)。 */
   readonly openContent: (path: string) => string | undefined;
   readonly useIgnoreFiles: () => boolean;
+  /** 当前工作区根(没打开文件夹 → null)。 */
+  readonly currentRoot: () => string | null;
+  /** 工作区根变化时回调;返回取消订阅。 */
+  readonly onRootChange: (cb: (root: string | null) => void) => () => void;
 }
 
 export interface MarkdownWorkspaceIndex {
@@ -66,7 +72,7 @@ export interface MarkdownWorkspaceIndex {
     paths: readonly string[],
     onProgress?: (done: number, total: number) => void,
   ): Promise<Map<string, MarkdownDocumentFacts>>;
-  /** 释放 watcher 与订阅(单测用)。 */
+  /** 释放 watcher 与全部订阅(单测用)。 */
   dispose(): void;
 }
 
@@ -81,6 +87,17 @@ interface RootCache {
 export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownWorkspaceIndex {
   let cache: RootCache | null = null;
   let unsubscribe: (() => void) | null = null;
+
+  /** 丢弃缓存、释放旧根的 watcher 与 fs 事件订阅(下次使用时重建)。 */
+  const release = (): void => {
+    unsubscribe?.();
+    unsubscribe = null;
+    if (cache?.watching) void deps.unwatchDir(cache.root);
+    cache = null;
+  };
+  const offRoot = deps.onRootChange((root) => {
+    if (cache && (root === null || !pathEquals(cache.root, root))) release();
+  });
 
   const dropFacts = (match: (path: string) => boolean): void => {
     if (!cache) return;
@@ -118,6 +135,11 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
     if (cache && pathEquals(cache.root, root)) {
       if (!cache.watching) watch(cache);
       return cache;
+    }
+    // 已不是当前工作区(切换前发起、迟到的请求):一次性的,不缓存、不申请 watcher
+    const current = deps.currentRoot();
+    if (current === null || !pathEquals(current, root)) {
+      return { root, files: null, filesIgnore: false, facts: new Map(), watching: false };
     }
     if (cache?.watching) void deps.unwatchDir(cache.root);
     cache = { root, files: null, filesIgnore: false, facts: new Map(), watching: false };
@@ -207,10 +229,8 @@ export function createMarkdownWorkspaceIndex(deps: MarkdownIndexDeps): MarkdownW
       return ordered;
     },
     dispose() {
-      unsubscribe?.();
-      unsubscribe = null;
-      if (cache?.watching) void deps.unwatchDir(cache.root);
-      cache = null;
+      release();
+      offRoot();
     },
   };
 }
@@ -228,6 +248,11 @@ export function markdownWorkspaceIndex(): MarkdownWorkspaceIndex {
     onWatchLost: (cb) => coApi.fs.onWatchLost(cb),
     openContent: (p) => findEditorFileTabByPath(useEditorStore.getState().tabs, p)?.content,
     useIgnoreFiles: () => (getStoredSettingValue(SEARCH_USE_IGNORE_FILES.id) ?? SEARCH_USE_IGNORE_FILES.default) !== false,
+    currentRoot: () => useWorkspaceStore.getState().root,
+    onRootChange: (cb) =>
+      useWorkspaceStore.subscribe((s, prev) => {
+        if (s.root !== prev.root) cb(s.root);
+      }),
   });
   return shared;
 }

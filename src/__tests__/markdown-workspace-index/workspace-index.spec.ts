@@ -18,6 +18,8 @@ function setup(initial: Record<string, string>) {
   let inFlight = 0;
   let maxInFlight = 0;
   let ignore = true;
+  let root: string | null = '/w';
+  let rootChanged: ((r: string | null) => void) | null = null;
   const deps: MarkdownIndexDeps = {
     scanFiles: vi.fn(async (root: string) => {
       const entries = [...disk.keys()]
@@ -49,6 +51,13 @@ function setup(initial: Record<string, string>) {
     },
     openContent: (p) => open.get(p),
     useIgnoreFiles: () => ignore,
+    currentRoot: () => root,
+    onRootChange: (cb) => {
+      rootChanged = cb;
+      return () => {
+        rootChanged = null;
+      };
+    },
   };
   const index = createMarkdownWorkspaceIndex(deps);
   return {
@@ -62,6 +71,10 @@ function setup(initial: Record<string, string>) {
       ignore = v;
     },
     maxInFlight: () => maxInFlight,
+    setRoot: (r: string | null) => {
+      root = r;
+      rootChanged?.(r);
+    },
   };
 }
 
@@ -153,14 +166,37 @@ describe('缓存与失效', () => {
     expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['Disk']);
   });
 
-  it('切换工作区:丢弃旧缓存、释放旧根 watcher', async () => {
+  it('切换工作区:当即丢弃旧缓存、释放旧根 watcher(不等下次使用);迟到的旧根请求不再申请 watcher、不缓存', async () => {
     const t = setup({ '/w/a.md': '# A', '/v/b.md': '# B' });
     await t.index.facts('/w', '/w/a.md');
-    await t.index.facts('/v', '/v/b.md');
+    expect(t.deps.watchDir).toHaveBeenCalledWith('/w');
+    t.setRoot('/v');
     expect(t.deps.unwatchDir).toHaveBeenCalledWith('/w');
+    await t.index.facts('/v', '/v/b.md');
     expect(t.deps.watchDir).toHaveBeenLastCalledWith('/v');
+    // 切换前发起、迟到的旧根请求:照常给结果,但不再为旧根申请 watcher,也不缓存
+    expect(titles(await t.index.facts('/w', '/w/a.md'))).toEqual(['A']);
     await t.index.facts('/w', '/w/a.md');
-    expect(t.deps.readFile).toHaveBeenCalledTimes(3);
+    expect(t.deps.watchDir).toHaveBeenCalledTimes(2);
+    expect(t.deps.readFile).toHaveBeenCalledTimes(4);
+    // /v 的缓存不受影响
+    await t.index.facts('/v', '/v/b.md');
+    expect(t.deps.readFile).toHaveBeenCalledTimes(4);
+  });
+
+  it('关闭文件夹:当即释放 watcher;每个 watch 都有对应的 unwatch;dispose 后不再响应根变化', async () => {
+    const t = setup({ '/w/a.md': '# A' });
+    await t.index.files('/w');
+    t.setRoot(null);
+    const watched = vi.mocked(t.deps.watchDir).mock.calls.map(([p]) => p);
+    const unwatched = vi.mocked(t.deps.unwatchDir).mock.calls.map(([p]) => p);
+    expect(watched).toEqual(['/w']);
+    expect(unwatched).toEqual(['/w']);
+    t.setRoot('/w');
+    await t.index.files('/w');
+    t.index.dispose();
+    t.setRoot('/v');
+    expect(vi.mocked(t.deps.unwatchDir).mock.calls.map(([p]) => p)).toEqual(['/w', '/w']);
   });
 
   it('批量读取有界并发,结果按输入顺序', async () => {

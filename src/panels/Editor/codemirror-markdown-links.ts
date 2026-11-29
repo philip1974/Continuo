@@ -1,31 +1,63 @@
 // Markdown 源码模式(CodeMirror):Cmd/Ctrl+click 链接跳转(VSCode Markdown 文档链接同;编辑 / 预览模式见 MilkdownEditor)。
 // 按 lang-markdown 语法树取链接地址:`[文字](地址)`、`![alt](地址)`、`<地址>` 自动链接、裸 URL;引用式链接等无地址的不处理。
+// 地址去掉尖括号与反斜杠转义(CommonMark;`./a\(b.md` → `./a(b.md`,与编辑 / 预览模式、查找文件引用同一结果)。尖括号地址里有转义的
+// `\<` `\>`(路径补全插入的 `<./a\<b\>.md>`)lezer 认不出链接 → 按所在行的 `[…](<…>)` 文字兜底(代码里的不算)。
 // 命中链接时吞掉这次按下(不移动光标;添加光标是 ⌥ 单击,见 editor-mouse-multicursor),地址交给 onLink(EditorPanel 的 resolveLink 路由)。
 // BDD: src/__tests__/markdown-anchor-links/
 
 import { syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
+import { unescapeDestination } from './markdown-document-links';
 
 /** pos 处的 Markdown 链接地址;不在链接上 → null。 */
 export function markdownLinkHrefAt(state: EditorState, pos: number): string | null {
   const tree = syntaxTree(state);
   for (const side of [1, -1] as const) {
     for (let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(pos, side); node; node = node.parent) {
-      if (node.name === 'Link' || node.name === 'Image' || node.name === 'Autolink') {
+      if (node.name === 'Link' || node.name === 'Image') {
         const url = node.getChild('URL');
-        if (!url) return null;
-        return unwrap(state.sliceDoc(url.from, url.to));
+        if (!url) return angleLinkHrefAt(state, pos);
+        return unwrap(state.sliceDoc(url.from, url.to), true);
       }
-      if (node.name === 'URL') return unwrap(state.sliceDoc(node.from, node.to)); // 裸 URL(GFM 自动链接)
+      if (node.name === 'Autolink') {
+        const url = node.getChild('URL');
+        return url ? unwrap(state.sliceDoc(url.from, url.to), false) : null;
+      }
+      // 裸 URL(GFM 自动链接);链接 / 图片 / 自动链接里的 URL 交给上一级
+      if (node.name === 'URL' && !LINK_PARENTS.has(node.parent?.name ?? '')) return unwrap(state.sliceDoc(node.from, node.to), false);
+      if (CODE.has(node.name)) return null;
       if (node.name === 'Paragraph' || node.name === 'Document') break;
     }
+  }
+  return angleLinkHrefAt(state, pos);
+}
+
+const LINK_PARENTS: ReadonlySet<string> = new Set(['Link', 'Image', 'Autolink']);
+const CODE: ReadonlySet<string> = new Set(['InlineCode', 'CodeText', 'FencedCode', 'CodeBlock', 'HTMLBlock', 'CommentBlock']);
+
+/** 链接文字 + 尖括号目标(可带标题),目标里允许转义(CommonMark link destination)。 */
+const ANGLE_LINK = /!?\[(?:[^[\]\\]|\\.|\[[^[\]]*\])*\]\(\s*<((?:[^<>\n\\]|\\.)*)>(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
+
+/** lezer 认不出的尖括号链接:pos 所在行里覆盖 pos 的 `[…](<…>)`(起点在代码里的不算)。 */
+function angleLinkHrefAt(state: EditorState, pos: number): string | null {
+  const line = state.doc.lineAt(pos);
+  for (const m of line.text.matchAll(ANGLE_LINK)) {
+    const from = line.from + m.index;
+    if (pos < from || pos > from + m[0].length) continue;
+    for (let node: ReturnType<ReturnType<typeof syntaxTree>['resolveInner']> | null = syntaxTree(state).resolveInner(from, 1); node; node = node.parent) {
+      if (CODE.has(node.name)) return null;
+    }
+    const href = unescapeDestination(m[1]!);
+    return href === '' ? null : href;
   }
   return null;
 }
 
-function unwrap(url: string): string | null {
-  const s = url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url;
+/** 去尖括号;链接 / 图片的目标再去反斜杠转义(自动链接没有转义)。 */
+function unwrap(url: string, destination: boolean): string | null {
+  const inner = url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url;
+  const s = destination ? unescapeDestination(inner) : inner;
   return s === '' ? null : s;
 }
 

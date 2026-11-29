@@ -46,7 +46,7 @@ import { focusActiveEditor } from '@/panels/Editor/editor-focus-registry';
 import { normalizeSearchQuery } from '@/lib/search-query';
 import { useGotoLine } from './use-goto-line';
 import { useGotoSymbol } from './use-goto-symbol';
-import { useGotoWorkspaceSymbol } from './use-goto-workspace-symbol';
+import { useGotoWorkspaceSymbol, workspaceSymbolNameQuery } from './use-goto-workspace-symbol';
 import { parseFileLineQuery, type GotoLineRequest } from './goto-line';
 import { openFileInEditor, type EditorRevealOptions } from '@/plugins/co-app';
 import { takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
@@ -406,7 +406,7 @@ function QuickOpenBody() {
                 const idx = vRow.index;
                 const sym = wsSymbol.items[idx]!;
                 const selected = idx === selectedIndex;
-                const hl = wsSymbol.filter ? fuzzyMatchIndices(wsSymbol.filter, sym.name, sym.lower) : null;
+                const hl = wsSymbol.filter ? fuzzyMatchIndices(workspaceSymbolNameQuery(wsSymbol.filter, sym), sym.name, sym.lower) : null;
                 return (
                   <li
                     key={`${sym.file.absPath}\0${sym.line}`}

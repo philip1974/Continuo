@@ -18,15 +18,21 @@
   `markdown.suggest.paths.includeWorkspaceHeaderCompletions` 默认 `onDoubleHash`(`never` / `onDoubleHash` / `onSingleOrDoubleHash`)。
 - `microsoft/vscode-markdown-languageserver` `src/server.ts`:补全 `triggerCharacters: ['.', '/', '#']`;`markdown-language-features` 给
   `[markdown]` 设 `editor.quickSuggestions` 全关 → 只在触发字符 / ⌃Space 时弹出。
+- Markdown 没有 HTML 标签补全:`extensions/emmet/package.json` `emmet.excludeLanguages` 默认 `["markdown"]`,HTML 语言服务不服务 Markdown。
+- `src/vs/editor/contrib/suggest/browser/suggestModel.ts`:组字中不过滤,`onDidCompositionEnd` → `_onCompositionEnd` 在当前会话上重新过滤
+  (没有会话则按快速建议规则触发)。
 
 ## 行为
 
 1. **上下文**:光标在 `[t](` / `![t](` / `[t](<` / `[id]: ` 的目标里才给;正文、行内代码以外的普通文字、`[^1]: `、`http:` / `mailto:`
    开头的目标不给。光标后的同一目标文字(`[t](a|bc)` 的 `bc`)保留不动(插入模式)。
 2. **触发**:键入 `/`、`.`、`#` 或 ⌃Space(显式)时弹出;直接键入字母不弹(VSCode Markdown 关了自动建议);列表开着时继续键入照常过滤。
+   列表开着时用输入法组字:组字结束后列表若没了而光标仍在链接目标里 → 重新弹出(按组字结果过滤);组字前没开 / 已离开链接目标 → 不弹。
+   Markdown 源码视图不装 CodeMirror 的 HTML 标签补全:`[x](<` ⌃Space 只有路径与标题。
 3. **空目标**(`[t](` + ⌃Space):本文档的标题(`#slug`,说明 `## 标题`)+ 本文档所在目录的文件夹(`名称/`)与文件。
-4. **目录**:`[t](notes/` → `notes` 下一级的文件 / 文件夹;`../` 上一级;`/` 开头 = 工作区文件夹。文件列表与 Quick Open 同一扫描
-  (工作区扫描排除表 + `search.useIgnoreFiles`);工作区外的目录不给。
+4. **目录**:`[t](notes/` → `notes` 下一级的文件 / 文件夹;`../` 上一级;`/` 开头 = 工作区文件夹。工作区内的目录由 Quick Open
+  同一扫描推出(工作区扫描排除表 + `search.useIgnoreFiles`);工作区外的目录(工作区外的文档、`../` 出了工作区、没打开文件夹)直接读该目录
+  (VSCode readDirectory;`fs:list-dir`,同一排除表),读不了 → 不给。
 5. **选中文件夹**:插入 `名称/` 并立即继续补全下一级;选中文件:插入文件名。
 6. **转义**:名称含空格 → `%20`;含 `%` → `%25`;括号不配对 → 反斜杠;尖括号路径 `<…` 里只转义 `<` `>`、空格原样。
 7. **本文档标题**:`[t](#` → 本文档所有标题(slug 与渲染出的标题 id 同一规则,重复加 `-1`)。
@@ -41,7 +47,7 @@
 
 - 引用式链接 `[t][…]` 的定义名补全、HTML 属性(`<img src="`)路径补全不做。
 - `includeWorkspaceHeaderCompletions` 不做设置,固定为 VSCode 默认 `onDoubleHash`。
-- 目录内容由工作区文件扫描推出:只含有文件的子文件夹出现(空文件夹不出现);工作区外的目录不给(VSCode 直接读目录)。
+- 工作区内的目录内容由工作区文件扫描推出:只含有文件的子文件夹出现(空文件夹不出现;VSCode 直接读目录)。
 - 补全项不带图片 / 视频预览(VSCode documentation)。
 
 ## 规范

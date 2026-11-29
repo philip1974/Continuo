@@ -579,6 +579,10 @@ export function notifyWatchLost(path: string, ownerIds: readonly number[]): void
 
 // 任一窗口的 workspace root 钉住不被 LRU 驱逐(外部修改同步依赖 root watcher,见 createWatcherPool isPinned)。
 const watcherPool = createWatcherPool(createFsWatcher, notifyWatchLost, isAnyWorkspaceRoot);
+// e2e(CONTINUO_E2E=1)钩子:目录 watcher 是否还在(切换工作区后旧根的 watcher 应已释放,见 markdown-workspace-index)。
+if (process.env['CONTINUO_E2E'] === '1') {
+  (globalThis as { __continuoDirWatched?: (p: string) => boolean }).__continuoDirWatched = (p) => watcherPool.has(p);
+}
 
 // watch 引用按 BrowserWindow id 记账,但 renderer reload(webContents 与窗口都不变)时旧文档不会
 // unwatch,新文档又重新 watch 已展开目录 → 旧引用永不释放(折叠后 fs.watch 关不掉、持续广播、占 LRU

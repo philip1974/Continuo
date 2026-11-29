@@ -2,7 +2,9 @@
 // SymbolsQuickAccessProvider + vscode-markdown-languageservice MdWorkspaceSymbolProvider:
 // - 符号 = 工作区里所有 Markdown 文件的标题(本项目没有代码语言服务,代码文件不提供符号);名称 `## 标题`(VSCode 同),
 //   行右侧 = 文件相对工作区的路径;
-// - `#` 后的文字模糊匹配名称,按分数、再按名称排序(VSCode compareSymbols);空查询列出全部(按名称);
+// - `#` 后的文字模糊匹配名称,按分数、再按名称排序(VSCode compareSymbols);空查询列出全部(按名称);带空格时整段先匹配名称,
+//   不中则第一段匹配名称、其余各段都要匹配文件的相对路径(VSCode doGetSymbolPicks 的 symbol / container 拆分,分数相加):
+//   `#重复 alpha` = projects/alpha.md 里的「重复」;
 // - Enter / 单击打开该文件并跳到标题所在行(常驻;⌥Enter / ⌘Enter 在侧边打开,同文件);
 // - 首次进入要读取并解析全部 Markdown(工作区索引按需扫描并缓存,文件变化时作废,见 markdown-workspace-index):期间显示
 //  「正在扫描」。索引含 lezer,动态 import(Quick Open 在启动路径上)。
@@ -11,7 +13,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useT } from '@/i18n';
 import { normalizeSearchQuery } from '@/lib/search-query';
-import { fuzzyFilter } from '../command-palette/fuzzy';
+import { fuzzyFilter, fuzzyScoreBothLower } from '../command-palette/fuzzy';
 import { isMarkdownPath } from '@/panels/Editor/editor-path-utils';
 import type { QuickOpenFile } from './store';
 
@@ -47,9 +49,39 @@ export function workspaceSymbolsOf(
   return out.sort((a, b) => a.lower.localeCompare(b.lower));
 }
 
-/** 过滤(模糊匹配名称;fuzzyFilter 按分数排、同分保持名称顺序)。 */
+/**
+ * 过滤(模糊匹配名称;按分数排、同分保持名称顺序)。带空格:整段匹配名称优先;否则第一段匹配名称 + 其余各段匹配文件相对路径
+ *(VSCode symbolsQuickAccess doGetSymbolPicks:symbol query = 第一段,container query = 其余段,分数相加)。
+ */
 export function filterWorkspaceSymbols(symbols: readonly WorkspaceSymbol[], filter: string): readonly WorkspaceSymbol[] {
-  return filter ? fuzzyFilter(symbols, filter, (s) => s.lower) : symbols;
+  if (!filter) return symbols;
+  const pieces = filter.toLowerCase().split(/\s+/).filter((p) => p !== '');
+  if (pieces.length < 2) return fuzzyFilter(symbols, filter, (s) => s.lower);
+  const whole = filter.toLowerCase();
+  const [first, ...container] = pieces as [string, ...string[]];
+  const scored: { readonly symbol: WorkspaceSymbol; readonly score: number; readonly order: number }[] = [];
+  symbols.forEach((symbol, order) => {
+    const direct = fuzzyScoreBothLower(whole, symbol.lower);
+    if (direct !== null) {
+      scored.push({ symbol, score: direct, order });
+      return;
+    }
+    let score = fuzzyScoreBothLower(first, symbol.lower);
+    if (score === null) return;
+    for (const piece of container) {
+      const c = fuzzyScoreBothLower(piece, symbol.file.relPathLower);
+      if (c === null) return;
+      score += c;
+    }
+    scored.push({ symbol, score, order });
+  });
+  return scored.sort((a, b) => b.score - a.score || a.order - b.order).map((x) => x.symbol);
+}
+
+/** 列表行高亮名称用的查询:整段能匹配名称就用整段,否则第一段(其余段匹配的是路径)。 */
+export function workspaceSymbolNameQuery(filter: string, symbol: WorkspaceSymbol): string {
+  if (fuzzyScoreBothLower(filter.toLowerCase(), symbol.lower) !== null) return filter;
+  return filter.split(/\s+/)[0] ?? filter;
 }
 
 export interface GotoWorkspaceSymbolState {

@@ -108,3 +108,31 @@ describe('源码模式 Cmd/Ctrl+click:链接地址提取', () => {
     expect(at('[ref]')).toBeNull();
   });
 });
+
+describe('markdownLinkHrefAt:目标里的反斜杠转义(与编辑 / 预览模式、查找文件引用一致)', () => {
+  const doc = [
+    '[p](./a\\(b.md) [q](<./a\\<b\\>.md>) ![i](<./x\\>y.png> "t") [r](<./sp ace.md>)',
+    '`[c](<./a\\<b\\>.md>)` <https://x.dev/a\\b>',
+    '',
+  ].join('\n');
+  const state = EditorState.create({ doc, extensions: markdown() });
+  ensureSyntaxTree(state, doc.length, 5000);
+  const at = (needle: string, offset = 1) => markdownLinkHrefAt(state, doc.indexOf(needle) + offset);
+  it.each([
+    ['[p]', './a(b.md'],
+    ['./a\\(', './a(b.md'],
+    ['[q]', './a<b>.md'],
+    ['<./a\\<', './a<b>.md'],
+    ['b\\>.md>', './a<b>.md'],
+    ['![i]', './x>y.png'],
+    ['./x\\>', './x>y.png'],
+    ['[r]', './sp ace.md'],
+  ])('点在 %j 上 → %j', (needle, href) => {
+    expect(at(needle)).toBe(href);
+  });
+  it('行内代码里的不算;自动链接不去转义', () => {
+    expect(at('`[c]')).toBeNull();
+    expect(at('./a\\<b\\>.md>)`')).toBeNull();
+    expect(at('<https')).toBe('https://x.dev/a\\b');
+  });
+});

@@ -155,9 +155,12 @@ export function indentationExtension(opts: IndentOptions): Extension {
   return [indentUnit.of(indentUnitText(opts)), EditorState.tabSize.of(opts.tabSize)];
 }
 
-/** Markdown:文首 `---` 包起来的 YAML frontmatter 按 YAML 解析(否则 `key: v\n---` 会被当成 Setext 标题)。 */
+/**
+ * Markdown:文首 `---` 包起来的 YAML frontmatter 按 YAML 解析(否则 `key: v\n---` 会被当成 Setext 标题)。不装 HTML 标签补全:
+ * VSCode 的 Markdown 只有链接路径 / 标题补全(emmet.excludeLanguages 默认含 markdown),`[x](<` ⌃Space 不被标签名占满。
+ */
 function markdownWithFrontmatter(): Extension {
-  return yamlFrontmatter({ content: markdown() });
+  return yamlFrontmatter({ content: markdown({ completeHTMLTags: false }) });
 }
 
 // 代码语言(Lezer LR 语法)一律经 withConflictMarkerMask:合并冲突标记行解析前遮成空白,`>>>>>>>` 不再让 JS / TS / YAML / Rust

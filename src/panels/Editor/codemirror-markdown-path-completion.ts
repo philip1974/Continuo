@@ -4,19 +4,22 @@
 // #getPathInsertText / #refLooksLikeUrl)与 src/util/mdLinks.ts(escapeForAngleBracketLink / hasBalancedParens)。
 // - 触发:`[文字](…`、`![alt](…`(含 `<…` 尖括号路径)与引用定义 `[id]: …` 的目标里;VSCode 的 Markdown 关了自动建议
 //  (`[markdown]` editor.quickSuggestions = off),只在键入触发字符 `.` `/` `#`(语言服务器 triggerCharacters)或 ⌃Space 时弹出,
-//   列表开着时继续键入照常过滤。看起来像 URL(`http:` 一类)不给。
+//   列表开着时继续键入照常过滤;列表开着时用输入法组字,组字结束后列表若没了(仍在链接目标里)重新请求(VSCode SuggestModel
+//   #onCompositionEnd 继续当前会话)。看起来像 URL(`http:` 一类)不给。
 // - 内容:空目标 → 本文档的标题(`#slug`)+ 本文档所在目录的文件 / 文件夹;`#…` → 本文档的标题;`##…` → 工作区所有 Markdown 的标题
 //  (VSCode markdown.suggest.paths.includeWorkspaceHeaderCompletions 默认 onDoubleHash;插入「相对路径#slug」);`路径#…` → 该文档的标题
 //  (路径按链接规则解析,省略的 `.md` 补上);其余 → 已键入的最后一个 `/` 之前那一级目录里的文件 / 文件夹(`/` 开头 = 工作区文件夹)。
 //   图片链接只给路径,不给标题。选中文件夹插入 `名称/` 并继续补全下一级(VSCode editor.action.triggerSuggest)。
-// - 文件列表 = Quick Open 同一扫描(工作区扫描排除表 + search.useIgnoreFiles;工作区外的目录不给);标题 = 大纲同一套规则与 slug。
+// - 文件列表 = Quick Open 同一扫描(工作区扫描排除表 + search.useIgnoreFiles);工作区外的目录(工作区外的文档、`../` 出了工作区、
+//   没打开文件夹)直接读该目录(VSCode readDirectory;同一排除表);标题 = 大纲同一套规则与 slug。
 // - 插入:`%` → `%25`;尖括号路径只转义 `<` `>`;否则括号不配对时加反斜杠、空格 → `%20`(VSCode 同;不像拖放那样包尖括号)。
 // - 设置 markdown.suggest.paths.enabled(默认开)。编辑 / 预览模式不做(Milkdown)。引用式链接 `[文字][…]` 与 HTML 属性的补全不做。
 // BDD: src/__tests__/markdown-path-completion/
 
 import { type Extension } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorView, ViewPlugin } from '@codemirror/view';
 import {
+  completionStatus,
   insertCompletionText,
   pickedCompletion,
   startCompletion,
@@ -35,6 +38,8 @@ import { resolveLink, tryAppendMarkdownFileExtension, workspaceFolderForDocument
 import { relativeLinkPath } from './editor-media-drop';
 import { isMarkdownPath } from './editor-path-utils';
 import { markdownWorkspaceIndex, type MarkdownDocumentFacts } from './markdown-workspace-index';
+import { coApi } from '@/lib/co-api';
+import { WORKSPACE_SCAN_EXCLUDE } from '../../../electron/shared/fs-limits';
 
 // ── 上下文(VSCode #getPathCompletionContext)────────────────────────────────────────────────────────────────
 
@@ -146,6 +151,8 @@ export interface PathCompletionSources {
   readonly facts: (path: string) => Promise<MarkdownDocumentFacts | null>;
   /** 多篇(有界并发)。 */
   readonly factsOf: (paths: readonly string[]) => Promise<ReadonlyMap<string, MarkdownDocumentFacts>>;
+  /** 直接读一个目录(工作区外;读不了 → null)。 */
+  readonly readDirectory: (dir: string) => Promise<readonly DirectoryEntry[] | null>;
 }
 
 /** 文件夹项接受后继续补全下一级(VSCode command: editor.action.triggerSuggest)。 */
@@ -244,12 +251,15 @@ async function pathItems(
   sources: PathCompletionSources,
   folder: string | null,
 ): Promise<CompletionResult | null> {
-  if (sources.root === null) return null;
   const valueBeforeLastSlash = ctx.linkPrefix.slice(0, ctx.linkPrefix.lastIndexOf('/') + 1);
   const parent = resolveLink(valueBeforeLastSlash === '' ? '.' : valueBeforeLastSlash, sources.documentPath, folder);
-  // 工作区外的目录不给(文件列表只有工作区内的)
-  if (parent?.kind !== 'file' || !isSameOrInsidePath(sources.root, parent.absPath)) return null;
-  const entries = directoryEntries(await sources.files(), parent.absPath);
+  if (parent?.kind !== 'file') return null;
+  // 工作区内:由工作区文件列表推出;工作区外(文件列表里没有):直接读目录(VSCode readDirectory)
+  const entries =
+    sources.root !== null && isSameOrInsidePath(sources.root, parent.absPath)
+      ? directoryEntries(await sources.files(), parent.absPath)
+      : await sources.readDirectory(parent.absPath);
+  if (entries === null) return null;
   const options: Completion[] = entries.map((e) => {
     const insert = pathInsertText(ctx, e.name);
     return e.isDirectory
@@ -272,6 +282,67 @@ export interface MarkdownPathCompletionOptions {
   readonly markdown: boolean;
 }
 
+/** 工作区外的目录:fs:list-dir(排除表同工作区扫描),文件夹在前、按名称排序。 */
+async function readDirectory(dir: string): Promise<readonly DirectoryEntry[] | null> {
+  let r;
+  try {
+    r = await coApi.fs.listDir(dir, { exclude: WORKSPACE_SCAN_EXCLUDE });
+  } catch {
+    return null;
+  }
+  if (!r.ok) return null;
+  return r.data
+    .map((e) => ({ name: e.name.normalize('NFC'), isDirectory: e.isDirectory }))
+    .sort((a, b) => (a.isDirectory === b.isDirectory ? a.name.localeCompare(b.name) : a.isDirectory ? -1 : 1));
+}
+
+/**
+ * 列表开着时用输入法组字:组字结束后列表没了(组字中途的文字让列表作废,而非触发字符的输入不再请求)且光标仍在链接目标里 →
+ * 重新请求(VSCode SuggestModel 组字结束时继续当前会话)。CodeMirror 自己的组字结束重查是非显式的,会被「只认触发字符」拦下。
+ */
+const continueAfterComposition = ViewPlugin.fromClass(
+  class {
+    open = false;
+    timer: ReturnType<typeof setTimeout> | null = null;
+    destroy(): void {
+      if (this.timer !== null) clearTimeout(this.timer);
+    }
+  },
+  {
+    eventHandlers: {
+      compositionstart(_e, view) {
+        this.open = completionStatus(view.state) === 'active' && inLinkTarget(view.state);
+      },
+      compositionend(_e, view) {
+        if (!this.open) return;
+        this.open = false;
+        if (this.timer !== null) clearTimeout(this.timer);
+        // 等组字的最后一次改动与 CodeMirror 自己的重查(键入后 activateOnTypingDelay 才发起)落定:还在查 → 稍后再看;列表在 → 不动;
+        // 没了 → 仍在链接目标里就重新请求
+        let tries = 0;
+        const check = (): void => {
+          this.timer = null;
+          const status = completionStatus(view.state);
+          if (status === 'pending' && ++tries < COMPOSITION_SETTLE_TRIES) {
+            this.timer = setTimeout(check, COMPOSITION_SETTLE_MS);
+            return;
+          }
+          if (status === null && inLinkTarget(view.state)) startCompletion(view);
+        };
+        this.timer = setTimeout(check, COMPOSITION_SETTLE_MS);
+      },
+    },
+  },
+);
+const COMPOSITION_SETTLE_MS = 60;
+const COMPOSITION_SETTLE_TRIES = 10;
+
+function inLinkTarget(state: EditorState): boolean {
+  const pos = state.selection.main.head;
+  const line = state.doc.lineAt(pos);
+  return pathCompletionContextAt(line.text.slice(0, pos - line.from), '') !== undefined;
+}
+
 function enabled(): boolean {
   return (getStoredSettingValue(MARKDOWN_SUGGEST_PATHS_ENABLED.id) ?? MARKDOWN_SUGGEST_PATHS_ENABLED.default) !== false;
 }
@@ -284,8 +355,7 @@ export function markdownPathCompletion(opts: MarkdownPathCompletionOptions): Ext
     if (!context.explicit && !TRIGGER_CHARACTERS.includes(state.sliceDoc(pos - 1, pos))) return null;
     const documentPath = opts.documentPath();
     if (documentPath === '') return null;
-    const line = state.doc.lineAt(pos);
-    if (!pathCompletionContextAt(line.text.slice(0, pos - line.from), '')) return null;
+    if (!inLinkTarget(state)) return null;
     const root = useWorkspaceStore.getState().root;
     const index = markdownWorkspaceIndex();
     return markdownPathCompletions(state.doc.toString(), pos, {
@@ -298,7 +368,8 @@ export function markdownPathCompletion(opts: MarkdownPathCompletionOptions): Ext
       },
       facts: (p) => (root === null ? Promise.resolve(null) : index.facts(root, p)),
       factsOf: (paths) => (root === null ? Promise.resolve(new Map()) : index.factsOf(root, paths)),
+      readDirectory,
     }).then((r) => (context.aborted ? null : r));
   };
-  return EditorState.languageData.of(() => [{ autocomplete: source }]);
+  return [EditorState.languageData.of(() => [{ autocomplete: source }]), continueAfterComposition];
 }

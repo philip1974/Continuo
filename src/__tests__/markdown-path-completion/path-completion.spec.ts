@@ -3,11 +3,15 @@
 // CodeMirror(补全源经 languageData 挂上,同 CodeEditor)。工作区索引换成内存替身。见同目录 README。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorSelection, EditorState } from '@codemirror/state';
+import { ensureSyntaxTree } from '@codemirror/language';
+import { pickLanguage } from '@/panels/Editor/CodeEditor';
 import { EditorView } from '@codemirror/view';
 import {
   autocompletion,
+  closeCompletion,
   completionStatus,
   CompletionContext,
+  startCompletion,
   type Completion,
   type CompletionResult,
   type CompletionSource,
@@ -64,6 +68,17 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 
 const DOC_PATH = '/w/index.md';
 
+/** 工作区外的目录(直接读目录的替身)。 */
+const OUTSIDE: Record<string, readonly { name: string; isDirectory: boolean }[]> = {
+  '/out': [
+    { name: 'sub', isDirectory: true },
+    { name: 'out.md', isDirectory: false },
+    { name: 'sibling.md', isDirectory: false },
+  ],
+  '/out/sub': [{ name: 'deep.md', isDirectory: false }],
+};
+const readDirCalls: string[] = [];
+
 const sources = (documentPath = DOC_PATH, root: string | null = ROOT) => ({
   documentPath,
   root,
@@ -73,6 +88,10 @@ const sources = (documentPath = DOC_PATH, root: string | null = ROOT) => ({
     const m = new Map<string, MarkdownDocumentFacts>();
     for (const p of paths) if (p in FILES) m.set(p, markdownDocumentFacts(FILES[p]!));
     return m;
+  },
+  readDirectory: async (dir: string) => {
+    readDirCalls.push(dir);
+    return OUTSIDE[dir] ?? null;
   },
 });
 
@@ -95,6 +114,7 @@ beforeEach(() => {
   useSettingsValuesStore.setState({ values: {} });
   useWorkspaceStore.setState({ root: ROOT });
   factsCalls.length = 0;
+  readDirCalls.length = 0;
 });
 
 describe('1. 上下文', () => {
@@ -130,13 +150,21 @@ describe('3–5. 空目标 / 目录', () => {
     expect(r?.from).toBe('[t](notes/'.length);
     expect(r?.to).toBe('[t](notes/no'.length);
   });
-  it('../ 上一级;/ 开头 = 工作区文件夹;工作区外不给', async () => {
+  it('../ 上一级;/ 开头 = 工作区文件夹;出了工作区 → 直接读那个目录(VSCode readDirectory)', async () => {
     expect(labels(await complete('[t](../|', '/w/notes/note-001.md'))).toContain('index.md');
     expect(labels(await complete('[t](/notes/|', '/w/notes/deep/x.md'))).toEqual(['deep/', 'note-001.md', 'note-002.md']);
+    expect(readDirCalls).toEqual([]); // 工作区内不读目录(用工作区文件列表)
     expect(labels(await complete('[t](../../|', '/w/notes/note-001.md'))).toEqual([]);
+    expect(readDirCalls).toEqual(['/']);
   });
-  it('没有工作区:只有本文档标题', async () => {
-    expect(labels(await complete('[t](|', DOC_PATH, null))).toEqual(['#索引', '#待办']);
+  it('工作区外的文档:`./` 列出它所在目录,`./sub/` 下一级;读不了 → 不给', async () => {
+    expect(labels(await complete('[t](./|', '/out/out.md'))).toEqual(['sub/', 'out.md', 'sibling.md']);
+    expect(labels(await complete('[t](./sub/|', '/out/out.md'))).toEqual(['deep.md']);
+    expect(await complete('[t](./nope/|', '/out/out.md')).toBeNull();
+  });
+  it('没有工作区:本文档标题 + 本文档所在目录', async () => {
+    expect(labels(await complete('[t](|', '/out/out.md', null))).toEqual(['sub/', 'out.md', 'sibling.md']);
+    expect(labels(await complete('[t](|', DOC_PATH, null))).toEqual(['#索引', '#待办']); // /w 读不了(替身里没有)
   });
 });
 
@@ -241,6 +269,53 @@ describe('2 / 5 / 11. 编辑器里(CodeMirror 补全源)', () => {
     (folder.apply as (view: EditorView, c: Completion, from: number, to: number) => void)(v, folder, r!.from, r!.to ?? r!.from);
     expect(v.state.doc.toString()).toBe('[t](notes/)');
     expect(completionStatus(v.state)).not.toBeNull();
+  });
+  it('输入法组字:组字前列表开着、组字结束后列表没了且仍在链接目标里 → 重新请求;组字前没开 / 已离开链接 → 不请求', async () => {
+    vi.useFakeTimers();
+    try {
+      const v = mount('[t](notes/|');
+      startCompletion(v);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(completionStatus(v.state)).toBe('active');
+      v.contentDOM.dispatchEvent(new Event('compositionstart'));
+      // 组字中途的文字让列表作废(CodeMirror 的非显式重查被「只认触发字符」拦下);组字结果 `note` 仍匹配目录里的文件
+      v.dispatch({ changes: { from: v.state.selection.main.head, insert: 'note' }, selection: { anchor: v.state.selection.main.head + 4 } });
+      closeCompletion(v);
+      expect(completionStatus(v.state)).toBeNull();
+      v.contentDOM.dispatchEvent(new Event('compositionend'));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(completionStatus(v.state)).toBe('active');
+
+      // 组字前列表没开 → 组字结束不弹
+      closeCompletion(v);
+      v.contentDOM.dispatchEvent(new Event('compositionstart'));
+      v.contentDOM.dispatchEvent(new Event('compositionend'));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(completionStatus(v.state)).toBeNull();
+
+      // 组字结束时已不在链接目标里(键入了 `)`)→ 不弹
+      startCompletion(v);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(completionStatus(v.state)).toBe('active');
+      v.contentDOM.dispatchEvent(new Event('compositionstart'));
+      v.dispatch({ changes: { from: v.state.selection.main.head, insert: ') x' }, selection: { anchor: v.state.selection.main.head + 3 } });
+      closeCompletion(v);
+      v.contentDOM.dispatchEvent(new Event('compositionend'));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(completionStatus(v.state)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('Markdown 源码视图没有 HTML 标签补全:`[x](<` ⌃Space 只有路径与标题(VSCode 的 Markdown 不补 HTML 标签)', () => {
+    const doc = '[x](<';
+    const state = EditorState.create({
+      doc,
+      extensions: [pickLanguage('a.md'), markdownPathCompletion({ documentPath: () => DOC_PATH, markdown: true })],
+    });
+    ensureSyntaxTree(state, doc.length, 5000);
+    expect(state.languageDataAt('autocomplete', doc.length)).toHaveLength(1);
+    expect(EditorState.create({ doc: '<di', extensions: pickLanguage('a.md') }).languageDataAt('autocomplete', 3)).toEqual([]);
   });
   it('设置 markdown.suggest.paths.enabled 关 → 不给;非 Markdown 视图没有该补全源', async () => {
     useSettingsValuesStore.setState({ values: { [MARKDOWN_SUGGEST_PATHS_ENABLED.id]: false } });

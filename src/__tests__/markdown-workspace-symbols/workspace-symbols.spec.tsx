@@ -91,6 +91,23 @@ describe('2. 列表(纯函数)', () => {
     expect(filterWorkspaceSymbols(all, 'topic 42').map((s) => [s.name, s.file.absPath, s.line])).toEqual([['## Topic 42', '/a.md', 5]]);
     expect(filterWorkspaceSymbols(all, '')).toBe(all);
   });
+  it('带空格:第一段匹配名称、其余各段匹配文件相对路径(VSCode symbol / container 拆分);整段能匹配名称时不看路径', () => {
+    const g = (relPath: string): QuickOpenFile => ({ absPath: `/w/${relPath}`, relPath, relPathLower: relPath.toLowerCase(), name: relPath });
+    const heads: Record<string, { text: string; level: number; line: number }[]> = {
+      '/w/projects/alpha.md': [{ text: '重复', level: 2, line: 3 }, { text: 'Change Log', level: 2, line: 9 }],
+      '/w/projects/beta.md': [{ text: '重复', level: 2, line: 4 }],
+      '/w/notes/Change.md': [{ text: 'Log', level: 1, line: 1 }],
+    };
+    const all = workspaceSymbolsOf([g('projects/alpha.md'), g('projects/beta.md'), g('notes/Change.md')], (p) => heads[p]);
+    const pick = (q: string) => filterWorkspaceSymbols(all, q).map((s) => `${s.name} @ ${s.file.relPath}`);
+    expect(pick('重复')).toEqual(['## 重复 @ projects/alpha.md', '## 重复 @ projects/beta.md']);
+    expect(pick('重复 alpha')).toEqual(['## 重复 @ projects/alpha.md']);
+    expect(pick('重复 proj beta')).toEqual(['## 重复 @ projects/beta.md']); // 其余每一段都要匹配路径
+    expect(pick('重复 nothing')).toEqual([]);
+    // 整段匹配名称(「change log」就是那个标题)→ 不再按路径过滤;按第一段 + 路径匹配的也在
+    expect(pick('change log')).toEqual(['## Change Log @ projects/alpha.md']);
+    expect(pick('log change')).toEqual(['# Log @ notes/Change.md']);
+  });
 });
 
 describe('⌘P `#`', () => {

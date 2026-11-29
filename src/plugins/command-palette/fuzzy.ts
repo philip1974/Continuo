@@ -12,7 +12,7 @@ function isBoundaryChar(ch: string): boolean {
  * 性能 P16:把 target 的 lowercase 也抽出,让调用方可传预 lowercase 的 target
  * (Quick Open 每按键对 ≤5000 条稳定 relPath 重复 lowercasing 的来源)。
  */
-function fuzzyScoreBothLower(q: string, t: string): number | null {
+export function fuzzyScoreBothLower(q: string, t: string): number | null {
   if (q.length > t.length) return null;
   let qi = 0;
   let score = 0;

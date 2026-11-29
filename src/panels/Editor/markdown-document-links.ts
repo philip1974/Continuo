@@ -23,8 +23,8 @@ export interface MarkdownLinkRef {
 const PREVIEW_MAX = 200;
 const KIND_OF: Readonly<Record<string, MarkdownLinkKind>> = { Link: 'link', Image: 'image', LinkReference: 'definition' };
 
-/** CommonMark 反斜杠转义:ASCII 标点前的 `\` 去掉。 */
-function unescapeDestination(raw: string): string {
+/** CommonMark 反斜杠转义:ASCII 标点前的 `\` 去掉(链接目标;源码模式 ⌘ 单击同用,见 codemirror-markdown-links)。 */
+export function unescapeDestination(raw: string): string {
   return raw.includes('\\') ? raw.replace(/\\([!-/:-@[-`{-~])/g, '$1') : raw;
 }
 
