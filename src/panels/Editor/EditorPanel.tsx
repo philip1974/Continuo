@@ -8,7 +8,7 @@
 //   activeTab 非 .md → 直接 CodeEditor(mode 不显示)
 //   activeTab 为 null → Welcome
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import type { DockviewPanelApi } from 'dockview-react';
 import {
   editorGroupIdsOf,
@@ -21,6 +21,8 @@ import {
   isSvgShownAsText,
   isTabOpenInOtherGroup,
   isTabSticky,
+  groupTabMruOf,
+  successorAfterClose,
   useEditorStore,
   usesMilkdownEngine,
   type EditorMode,
@@ -688,12 +690,21 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     if (candidate) openConflictCompare(candidate.id, groupId);
   }, [overwriteCandidate, groupId]);
 
+  // 关闭中的 tab 批次:等其中进行中的保存结束(慢盘上 ⌘S 后马上 ⌘W)、以及保存失败弹出的覆盖确认框(写保护 / 磁盘已被外部修改)
+  // 结束后再判脏(VSCode shouldConfirmClose:脏且不在保存中才确认;否则按保存前的脏标记弹出过时的「是否保存」)。等确认框结束:
+  // 否则「是否保存」叠在覆盖确认框上一起弹出。期间这些 tab 算作关闭中,⌘W 改关下一个(见 closeActiveTab)。
+  const closeWaitsRef = useRef(new Set<readonly string[]>());
+  const [closeWaitTick, bumpCloseWait] = useReducer((n: number) => n + 1, 0);
+  const isCloseWaiting = useCallback(
+    (id: string): boolean => [...closeWaitsRef.current].some((ids) => ids.includes(id)),
+    [],
+  );
   const onTabsCloseRequest = useStableCallback((ids: readonly string[]) => {
-    // 这批里有正在保存的 tab(慢盘上 ⌘S 后马上 ⌘W)→ 等保存结束再判脏(VSCode shouldConfirmClose:脏且不在保存中才确认);
-    // 否则按保存前的脏标记弹出过时的「是否保存」。保存失败仍脏 → 照常确认。
-    const saving = pendingSavesOf(ids);
-    if (saving !== undefined) {
-      void saving.then(() => onTabsCloseRequest(ids));
+    if (pendingSavesOf(ids) !== undefined) {
+      if (!ids.every(isCloseWaiting)) {
+        closeWaitsRef.current.add(ids);
+        bumpCloseWait();
+      }
       return;
     }
     // TabChrome 的 dirty 是快照,store 可能落后编辑器(Milkdown 自适应延迟上抛,单次最长约 2s、持续输入最长 5s):
@@ -712,6 +723,22 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     advanceBatchClose(progress);
   });
   const onTabCloseRequest = useCallback((tab: TabChrome) => onTabsCloseRequest([tab.id]), [onTabsCloseRequest]);
+  // 推进等待中的关闭批次:保存还在进行 → 保存结束(成败都算)后再看;保存失败弹出的覆盖确认框还开着 → 等它结束(覆盖 → 又一次
+  // 保存,接着等;取消 → 仍脏,照常确认)。保存结束的推进与保存失败弹出的覆盖确认框在同一批微任务里排定、同一次渲染里提交,此处看得到框。
+  useEffect(() => {
+    const dialogFor = (ids: readonly string[]): boolean =>
+      [readonlyCandidate?.id, overwriteCandidate?.id].some((id) => id !== undefined && ids.includes(id));
+    for (const ids of [...closeWaitsRef.current]) {
+      const saving = pendingSavesOf(ids);
+      if (saving !== undefined) {
+        void saving.then(() => bumpCloseWait());
+        continue;
+      }
+      if (dialogFor(ids)) continue;
+      closeWaitsRef.current.delete(ids);
+      onTabsCloseRequest(ids);
+    }
+  }, [closeWaitTick, readonlyCandidate, overwriteCandidate, onTabsCloseRequest]);
 
   // 关闭编辑器组(dock tab ×、「关闭编辑器组」)/ 全部关闭(跨组)前确认将被关闭的文档 ids(调用方只传随之真正关闭的文档:仍在别处
   // 打开的不传)。先回写未上抛的输入;关闭时自动保存的照常直接保存、不进框(同关闭 tab)。选「保存」→ 逐个保存,任一失败(按 code
@@ -810,8 +837,20 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
           saveAs: activePanelSaveAs,
           closeActiveTab: () => {
             const s = useEditorStore.getState();
-            const tab = findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, groupId));
-            if (!tab) return false;
+            const active = findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, groupId));
+            if (!active) return false;
+            // 活动 tab 已在关闭中(等保存结束)→ 改关它关掉后会成为活动的 tab(同组最近使用的、不在关闭中的;VSCode 正在保存的
+            // 编辑器直接关闭,下一个立即成为活动的),连按 ⌘W 每按一次关一个;都在关闭中 → 不动。被跳到的是固定 tab → 不关(同下)。
+            let tab = active;
+            if (isCloseWaiting(active.id)) {
+              const ids = groupTabsOf(s, groupId)
+                .map((t) => t.id)
+                .filter((id) => id === active.id || !isCloseWaiting(id));
+              const next = successorAfterClose(ids, ids.indexOf(active.id), groupTabMruOf(s, groupId));
+              const nextTab = next === null ? null : findEditorFileTabById(s.tabs, next);
+              if (!nextTab || isTabSticky(s, groupId, nextTab.id)) return true;
+              tab = nextTab;
+            }
             // 固定的 tab:⌘W / 菜单「关闭编辑器」不关它,改打开最近使用的非固定编辑器(VSCode preventPinnedEditorClose 默认
             // keyboardAndMouse);tab 右键「关闭」照常关(走 closeTabs)。BDD: src/__tests__/editor-tab-management/
             if (isTabSticky(s, groupId, tab.id)) {
@@ -828,7 +867,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         },
         groupId,
       ),
-    [handleSave, activePanelSaveAs, onTabCloseRequest, onTabsCloseRequest, saveTabForSaveAll, confirmRevertLosingUndo, confirmCloseDocs, groupId],
+    [handleSave, activePanelSaveAs, onTabCloseRequest, onTabsCloseRequest, saveTabForSaveAll, confirmRevertLosingUndo, confirmCloseDocs, groupId, isCloseWaiting],
   );
 
   // 切模式;较大的 Markdown 切到编辑 / 预览:该 tab 记为已接受。渲染是同步长任务 → 先让「正在渲染」提示画出来(下一帧之后)

@@ -23,6 +23,8 @@ VSCode:Esc 关闭 Quick Input(⌘P / ⌘⇧P)后焦点回到打开前的编辑�
 - Modal 内的初始焦点只用 `data-autofocus`:React `autoFocus` 在 commit 期就聚焦,Modal 随后记下的「打开前焦点」
   会变成弹窗里的输入框,关闭后聚焦已卸载的输入框 → body(静态扫描守护:渲染 `<Modal` 的组件不出现 `autoFocus`)
 - 命令面板执行的命令自己把焦点移到别处 → 关闭时不还原覆盖;关闭期间焦点已在弹窗外 → 同样不还原
+- 两个对话框叠放、关掉上层时同文档里还有对话框开着 → 焦点进仍开着的栈顶对话框:打开前的焦点在它里面 → 回到那里,否则落到它的
+  初始焦点(默认按钮),不还给打开前的编辑器(否则下层「是否保存」开着时键入改了后面的文档;VSCode 模态对话框期间焦点不离开对话框)
 
 ### 2. 关闭编辑器 tab / 同组面板(`editor-tab-close-focus.spec.tsx`、`dock-panel-close-focus.spec.ts`)
 

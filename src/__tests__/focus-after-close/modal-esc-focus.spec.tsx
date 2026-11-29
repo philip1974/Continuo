@@ -117,6 +117,71 @@ describe('Modal 关闭时的焦点还原', () => {
     expect(document.activeElement).toBe(other);
     other.remove();
   });
+
+  // 第八十八轮审计 A:保存失败的只读覆盖框与「是否保存」框同一帧弹出(都记下编辑器为打开前焦点),Esc 关上层后焦点回到编辑器,
+  // 下层框仍开着,键入改了后面的文档
+  it('两个对话框叠放、关掉上层 → 焦点进仍开着的下层对话框的初始焦点,不回到打开前的编辑器', async () => {
+    // 引用稳定的 onClose(同 ConfirmDialog 经 latest-ref 交给 Modal):Modal 的 effect 不随重渲重跑
+    const noop = () => undefined;
+    const both = (upper: boolean) => (
+      <>
+        <Modal visible onClose={noop}>
+          <button type="button">cancel</button>
+          <button type="button" data-autofocus>
+            save
+          </button>
+        </Modal>
+        <Modal visible={upper} onClose={noop}>
+          <button type="button" data-autofocus>
+            overwrite
+          </button>
+        </Modal>
+      </>
+    );
+    const { rerender, getByText } = render(both(true));
+    await act(nextFrame);
+    expect(document.activeElement).toBe(getByText('overwrite'));
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    rerender(both(false));
+
+    expect(document.activeElement).toBe(getByText('save'));
+  });
+
+  it('上层打开前焦点就在下层对话框里 → 关掉上层后回到那个元素', async () => {
+    const both = (upper: boolean) => (
+      <>
+        <Modal visible>
+          <button type="button">first</button>
+          <button type="button" data-autofocus>
+            second
+          </button>
+        </Modal>
+        <Modal visible={upper}>
+          <button type="button">upper</button>
+        </Modal>
+      </>
+    );
+    const { rerender, getByText } = render(
+      <>
+        <Modal visible>
+          <button type="button">first</button>
+          <button type="button" data-autofocus>
+            second
+          </button>
+        </Modal>
+      </>,
+    );
+    await act(nextFrame);
+    getByText('first').focus();
+    rerender(both(true));
+    await act(nextFrame);
+    expect(document.activeElement).toBe(getByText('upper'));
+
+    rerender(both(false));
+
+    expect(document.activeElement).toBe(getByText('first'));
+  });
 });
 
 /** src 下(不含测试)所有 .tsx。 */

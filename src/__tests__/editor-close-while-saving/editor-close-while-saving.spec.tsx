@@ -4,7 +4,22 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ writeFile: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  writeFile: vi.fn(),
+  // 各编辑器组面板登记的动作(⌘S / ⌘W 经此调用;真实路径还要 dock api 找活动面板)
+  actions: new Map<string, { save: () => Promise<void>; closeActiveTab: () => boolean }>(),
+}));
+
+vi.mock('../../panels/Editor/editor-commands', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../../panels/Editor/editor-commands')>();
+  return {
+    ...orig,
+    registerEditorPanelActions: (actions: Parameters<typeof orig.registerEditorPanelActions>[0], groupId?: string) => {
+      mocks.actions.set(groupId ?? 'editor', actions);
+      return orig.registerEditorPanelActions(actions, groupId);
+    },
+  };
+});
 
 vi.mock('@/plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -169,6 +184,98 @@ describe('关闭前等该 tab 进行中的保存(VSCode:脏且不在保存中才
     });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(groupTabIds('editor:2')).toEqual([]);
+  });
+});
+
+describe('等保存期间该 tab 算作关闭中(第八十八轮审计 A)', () => {
+  const closeActive = () => act(() => void mocks.actions.get('editor:2')!.closeActiveTab());
+
+  it('⌘S 写盘未完时连按 3 次 ⌘W → 每按一次关一个(后两次关掉其余 tab),写完后保存中的 tab 也关闭、内容已落盘', async () => {
+    setup();
+    const D = '/w/d.ts';
+    act(() => st().openTab(createTab(D, 'c'))); // editor:2:B C D,活动 D(磁盘桩读 d.ts 得 'c')
+    act(() => st().updateContent(D, 'changed'));
+    const disk = slowDisk();
+    let saved: Promise<unknown> | undefined;
+    act(() => {
+      saved = saveFile(D, editorFileDeps);
+    });
+    closeActive();
+    closeActive();
+    closeActive();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(groupTabIds('editor:2')).toEqual([D]); // 保存中的仍在,其余两次按键各关一个
+    await disk.finish(true);
+    await saved;
+    expect(groupTabIds('editor:2')).toEqual([]);
+    expect(document.querySelectorAll('.wm-modal-content')).toHaveLength(0);
+    expect(mocks.writeFile.mock.calls[0]?.slice(0, 2)).toEqual([D, 'changed']);
+  });
+
+  it('单个编辑器组(组的 tab 列表不单独维护)同样每按一次关一个', async () => {
+    setup();
+    cleanup();
+    act(() => st().removeGroup('editor:2', 'none'));
+    act(() => st().openTab(createTab(B, 'b')));
+    act(() => st().openTab(createTab(C, 'c'))); // editor:A B C,活动 C
+    expect(editorGroupIdsOf(st())).toEqual(['editor']);
+    expect(groupTabIds('editor')).toEqual([A, B, C]);
+    render(<EditorPanel api={api('editor')} />);
+    act(() => st().updateContent(C, 'changed'));
+    const disk = slowDisk();
+    act(() => {
+      void saveFile(C, editorFileDeps);
+    });
+    const close = () => act(() => void mocks.actions.get('editor')!.closeActiveTab());
+    close();
+    close();
+    close();
+    expect(groupTabIds('editor')).toEqual([C]);
+    await disk.finish(true);
+    expect(groupTabIds('editor')).toEqual([]);
+  });
+
+  it('只有保存中的 tab → 再按 ⌘W 不动(不重复排队、不弹框);写完关闭', async () => {
+    setup();
+    act(() => st().closeTab(C, 'editor:2'));
+    act(() => st().updateContent(B, 'changed'));
+    const disk = slowDisk();
+    act(() => {
+      void saveFile(B, editorFileDeps);
+    });
+    closeActive();
+    closeActive();
+    expect(groupTabIds('editor:2')).toEqual([B]);
+    await disk.finish(true);
+    expect(groupTabIds('editor:2')).toEqual([]);
+    expect(document.querySelectorAll('.wm-modal-content')).toHaveLength(0);
+  });
+
+  it('保存遇写保护弹出覆盖确认框 → 先不弹「是否保存」(不叠放);取消覆盖后才确认是否保存', async () => {
+    setup();
+    act(() => st().switchTab(B, { groupId: 'editor:2' }));
+    act(() => st().updateContent(B, 'changed'));
+    mocks.writeFile.mockReset();
+    let resolveWrite: ((r: unknown) => void) | undefined;
+    mocks.writeFile.mockImplementationOnce(() => new Promise((r) => (resolveWrite = r)));
+    act(() => void mocks.actions.get('editor:2')!.save());
+    closeActive();
+    await vi.waitFor(() => expect(resolveWrite).toBeDefined());
+    await act(async () => {
+      resolveWrite!({ ok: false, code: 'FS_READONLY', message: 'read-only' });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(await screen.findByText('File Is Read-Only')).toBeTruthy();
+    expect(screen.queryByText(SAVE_B_TITLE)).toBeNull();
+    expect(document.querySelectorAll('.wm-modal-content')).toHaveLength(1);
+    await act(async () => {
+      fireEvent.keyDown(document, { key: 'Escape' });
+    });
+    expect(screen.queryByText('File Is Read-Only')).toBeNull();
+    expect(await screen.findByText(SAVE_B_TITLE)).toBeTruthy();
+    expect(groupTabIds('editor:2')).toContain(B);
   });
 });
 

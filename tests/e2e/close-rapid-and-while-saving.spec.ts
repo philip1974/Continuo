@@ -3,12 +3,17 @@
 //    被关的终端仍是活动面板,后续按键被吞,只关掉 1 个。
 //  - 慢盘上 ⌘S 后马上 ⌘W(BDD:src/__tests__/editor-close-while-saving):此前按保存前的脏标记弹出过时的「是否保存」。
 //    主进程写盘处理用测试钩子延迟,模拟慢盘(只在本测试进程内生效,不改产品代码)。
-import { readFile } from 'node:fs/promises';
+// 第八十八轮审计 A:
+//  - 慢盘上 ⌘S 后 120ms 间隔连按 3 次 ⌘W(BDD:src/__tests__/editor-close-while-saving 第 1 条):此前保存中的 tab 仍是活动 tab,
+//    后两次按键重复排队关同一个,只关掉 1 个。
+//  - 只读文件 + 慢盘:⌘S 后 ⌘W,保存失败的覆盖确认框与「是否保存」叠放弹出,Esc 关上层后焦点回到编辑器、键入改了文档
+//   (BDD:editor-close-while-saving 第 1 条、focus-after-close 第 1 条)。
+import { chmod, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
-import { editorTab, openWorkspaceFile, TERMINAL_PANEL_TAB } from './helpers/editor';
+import { EDITOR_SAVE_CHANGES_TITLE, editorTab, openWorkspaceFile, TERMINAL_PANEL_TAB } from './helpers/editor';
 
 const terminalTabs = (window: Page) => window.getByRole('tab', { name: TERMINAL_PANEL_TAB });
 
@@ -34,9 +39,8 @@ test('60ms 间隔连按 4 次 ⌘W → 关掉 4 个空闲终端(每按一次关�
   await expect(window.getByRole('alertdialog')).toHaveCount(0);
 });
 
-test('慢盘上 ⌘S 后马上 ⌘W → 不弹「是否保存」,写完后 tab 关闭、内容已落盘', async ({ electronApp, window, workspaceRoot }) => {
-  test.setTimeout(60_000);
-  await waitForTestHooks(window);
+/** 主进程写盘处理延迟 800ms(慢盘)。 */
+async function slowDisk(electronApp: ElectronApplication): Promise<void> {
   const wrapped = await electronApp.evaluate(({ ipcMain }) => {
     const table = (ipcMain as unknown as { _invokeHandlers?: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers;
     const orig = table?.get('fs:write-file');
@@ -48,6 +52,12 @@ test('慢盘上 ⌘S 后马上 ⌘W → 不弹「是否保存」,写完后 tab �
     return true;
   });
   expect(wrapped).toBe(true);
+}
+
+test('慢盘上 ⌘S 后马上 ⌘W → 不弹「是否保存」,写完后 tab 关闭、内容已落盘', async ({ electronApp, window, workspaceRoot }) => {
+  test.setTimeout(60_000);
+  await waitForTestHooks(window);
+  await slowDisk(electronApp);
   await openWorkspaceFile(window, ['src', 'a.ts']);
   const cm = window.locator('.cm-content').first();
   await expect(cm).toBeVisible({ timeout: 10_000 });
@@ -65,4 +75,62 @@ test('慢盘上 ⌘S 后马上 ⌘W → 不弹「是否保存」,写完后 tab �
   await expect(editorTab(window, 'a.ts')).toHaveCount(0, { timeout: 5_000 });
   await expect(dialog).toHaveCount(0);
   expect(await readFile(path.join(workspaceRoot, 'src/a.ts'), 'utf8')).toContain('// slow');
+});
+
+/** 打开 README.md、b.ts、a.ts(a.ts 活动),在 a.ts 末尾键入 text。 */
+async function openThreeAndEditA(window: Page, text: string): Promise<void> {
+  await openWorkspaceFile(window, ['README.md']);
+  await openWorkspaceFile(window, ['src', 'b.ts']);
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  const cm = window.locator('.cm-content').first();
+  await expect(cm).toContainText('export const a', { timeout: 10_000 });
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type(text);
+}
+
+test('慢盘上 ⌘S 后 120ms 间隔连按 3 次 ⌘W → 关掉 3 个 tab,保存中的写完才关、内容已落盘', async ({ electronApp, window, workspaceRoot }) => {
+  test.setTimeout(60_000);
+  await waitForTestHooks(window);
+  await slowDisk(electronApp);
+  await openThreeAndEditA(window, '// rapid');
+  await window.keyboard.press('ControlOrMeta+s');
+  for (let i = 0; i < 3; i += 1) {
+    await window.waitForTimeout(120);
+    await window.keyboard.press('ControlOrMeta+w');
+  }
+  for (const name of ['README.md', 'b.ts', 'a.ts']) await expect(editorTab(window, name)).toHaveCount(0, { timeout: 5_000 });
+  await expect(window.locator('.wm-modal-content')).toHaveCount(0);
+  expect(await readFile(path.join(workspaceRoot, 'src/a.ts'), 'utf8')).toContain('// rapid');
+});
+
+test('只读文件 + 慢盘:⌘S 后 ⌘W → 先只弹覆盖确认框;Esc 后才弹「是否保存」,焦点在框里、键入不进文档', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  test.skip(process.platform === 'win32', 'chmod 444 在 Windows 只映射只读属性');
+  test.setTimeout(60_000);
+  await waitForTestHooks(window);
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await slowDisk(electronApp);
+  const aPath = path.join(workspaceRoot, 'src/a.ts');
+  await openThreeAndEditA(window, '// ro');
+  await chmod(aPath, 0o444);
+  await window.keyboard.press('ControlOrMeta+s');
+  await window.waitForTimeout(100);
+  await window.keyboard.press('ControlOrMeta+w');
+  const modals = window.locator('.wm-modal-content');
+  await expect(modals.getByText(/^(File Is Read-Only|文件是只读的|읽기 전용 파일)$/)).toBeVisible({ timeout: 5_000 });
+  await window.waitForTimeout(300);
+  await expect(modals).toHaveCount(1); // 「是否保存」不叠在覆盖确认框上
+  await window.keyboard.press('Escape');
+  await expect(modals.getByText(EDITOR_SAVE_CHANGES_TITLE)).toBeVisible({ timeout: 5_000 });
+  await expect(modals).toHaveCount(1);
+  await expect.poll(() => window.evaluate(() => document.activeElement?.closest('.wm-modal-content') != null)).toBe(true);
+  await window.keyboard.type('zzz');
+  await expect(window.locator('.cm-content').first()).not.toContainText('zzz');
+  await expect(editorTab(window, 'a.ts')).toHaveCount(1);
+  await chmod(aPath, 0o644);
 });

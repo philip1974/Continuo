@@ -331,7 +331,7 @@ export interface CloseTabResult {
  * 关闭活动 tab 后接替它的 tab(VSCode focusRecentEditorAfterClose):MRU 里第一个仍在组里的(除被关的);
  * MRU 无可用项 → 后一个,否则前一个。ids = 关闭前组内 tab 顺序。BDD: src/__tests__/editor-close-mru/
  */
-function successorAfterClose(
+export function successorAfterClose(
   ids: readonly string[],
   closingIndex: number,
   mru: readonly string[] | undefined,

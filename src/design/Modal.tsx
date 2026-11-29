@@ -71,6 +71,8 @@ export function hasOpenModalIn(doc: Document, besides = 0): boolean {
 
 // 每个打开中的 Modal 的内容节点(按其键盘栈条目):供 getTopModalContent 查询顶层模态。
 const modalContents = new Map<symbol, HTMLElement>();
+// 每个打开中的 Modal 的「聚焦初始焦点」:叠放时上层关闭,焦点交给仍开着的栈顶对话框(见关闭清理)。
+const modalFocusInitials = new Map<symbol, () => void>();
 
 /**
  * 该文档最后打开、仍可见的 Modal 内容节点(`.wm-modal-content`);没有时为 null。`aria-modal` 让读屏忽略对话框外的
@@ -147,6 +149,7 @@ export function Modal({
       else root.focus();
     };
     const raf = requestAnimationFrame(focusInitial);
+    modalFocusInitials.set(keyId, focusInitial);
 
     // 打开后、用户还没按键 / 点按之前,焦点被程序移出弹窗(如 headless-tree 拖放后在定时器里轮询聚焦源行,
     // 晚于上面的 rAF)→ 拉回初始焦点(对齐 VSCode Dialog:焦点离开对话框即拉回)。只管用户操作前:之后
@@ -216,13 +219,24 @@ export function Modal({
       const idx = modalKeyStack.lastIndexOf(keyId);
       if (idx >= 0) modalKeyStack.splice(idx, 1);
       modalContents.delete(keyId);
+      modalFocusInitials.delete(keyId);
       changeOpenModalCount(-1);
       // 只在焦点仍在弹窗里(内容已随关闭移除 → 落到 body)时还原;关闭期间焦点已被移到弹窗外(如命令面板执行的
       // 命令聚焦了别处)→ 不覆盖(VSCode Quick Input 同:隐藏后命令自己的焦点为准)。打开前的焦点元素已被移除(如
       // 资源管理器重命名输入框随命令面板打开失焦提交而卸载)→ 回到它原所在面板的当前行(focusReturnTarget),不落到 body。
+      if (!focusWithinOrLost(doc, content)) return;
       const prev = prevFocusRef.current;
       const target = prev === null ? null : focusReturnTarget(prev);
-      if (focusWithinOrLost(doc, content) && target !== null) target.focus();
+      // 本文档还有别的对话框开着(两个框叠放、关掉的是上层)→ 焦点进仍开着的栈顶对话框:打开前的焦点就在它里面 → 回到那里,
+      // 否则落到它的初始焦点(默认按钮)。还给打开前的编辑器会让下层「是否保存」开着时键入改了后面的文档(VSCode Dialog 模态期间
+      // 焦点不离开仍开着的对话框)。
+      const top = modalKeyStack[modalKeyStack.length - 1];
+      if (top !== undefined) {
+        if (target !== null && modalContents.get(top)?.contains(target) === true) target.focus();
+        else modalFocusInitials.get(top)?.();
+        return;
+      }
+      if (target !== null) target.focus();
     };
   }, [visible, onClose]);
 
