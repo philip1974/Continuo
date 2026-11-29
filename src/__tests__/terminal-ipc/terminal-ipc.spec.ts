@@ -173,6 +173,16 @@ describe('writeInputSchema', () => {
       writeInputSchema.safeParse({ id: 'a', data: 'x'.repeat(2_000_000) }).success,
     ).toBe(true);
   });
+  // 块数组(一次 IPC 内按序写完多块,在终端中运行超大选区):每块单次上限照旧,块数 1..32(总量 ≤ 64MB)
+  it('块数组:每块 ≤ 2M 字节、块数 ≤ 32 → ok;空数组 / 超 32 块 / 某块超 2M 字节(按字节)→ fail', () => {
+    const chunk = 'x'.repeat(2_000_000);
+    expect(writeInputSchema.safeParse({ id: 'a', data: ['a', 'b'] }).success).toBe(true);
+    expect(writeInputSchema.safeParse({ id: 'a', data: Array(32).fill(chunk) }).success).toBe(true);
+    expect(writeInputSchema.safeParse({ id: 'a', data: [] }).success).toBe(false);
+    expect(writeInputSchema.safeParse({ id: 'a', data: Array(33).fill('a') }).success).toBe(false);
+    expect(writeInputSchema.safeParse({ id: 'a', data: ['a', '中'.repeat(700_000)] }).success).toBe(false);
+    expect(writeInputSchema.safeParse({ id: 'a', data: ['a', 1] }).success).toBe(false);
+  });
 });
 
 describe('resizeInputSchema', () => {

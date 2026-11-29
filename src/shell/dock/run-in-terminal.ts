@@ -9,8 +9,9 @@
 //   getActiveOrCreateInstance 取全局活动终端,不分窗口);都没有 → 新建一个(createUserTerminal)。
 //   已有终端在其组里露出但不抢焦点、不换活动组(VSCode revealActiveTerminal(preserveFocus) / showPanel());与活动编辑器同组时
 //   不切过去(不盖住编辑器)。
-// - 写入走终端既有写入通道 coApi.terminal.write(与拖放路径同一 IPC,会话只允许本窗口、单次 ≤ 2MB):超过单次上限按顺序分块
-//   写入(VSCode sendText 不限长度;每块 ≤ 上限,不切开代理对与 bracketed paste 标记,标记只包整体一次)。
+// - 写入走终端既有写入通道 coApi.terminal.write(与拖放路径同一 IPC,会话只允许本窗口、单次 ≤ 2MB):超过单次上限切成块数组
+//   一次 IPC 发出,main 在同一次调用里按序写完(VSCode sendText 整段一次写入:期间用户在终端打的字只排在整段之后,不插进
+//   粘贴内容 / 行首);每块 ≤ 上限,不切开代理对与 bracketed paste 标记,标记只包整体一次;超过块数上限(≈ 64MB)→ 提示,不写。
 // BDD: src/__tests__/terminal-run-in-terminal/
 
 import type { IDockviewPanel } from 'dockview-react';
@@ -24,7 +25,7 @@ import { commandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
 import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
 import { getIndexedTerminalSessionById, getShellFamily, useTerminalStore } from '@/stores/terminal.store';
 import { isUntitledPath } from '../../../electron/shared/untitled';
-import { TERMINAL_WRITE_MAX_BYTES } from '../../../electron/shared/terminal-session-limits';
+import { TERMINAL_WRITE_MAX_BYTES, TERMINAL_WRITE_MAX_CHUNKS } from '../../../electron/shared/terminal-session-limits';
 import { utf8BytesExceed } from '../../../electron/shared/utf8-byte-length';
 import { markdownSelectionTextOf } from '@/panels/Editor/markdown-selection-registry';
 import { getDockApi } from './dock-api-ref';
@@ -128,14 +129,14 @@ function revealWithoutFocus(panel: IDockviewPanel | null): void {
 }
 
 async function writeToTerminal(target: RunTarget, data: string): Promise<void> {
+  const chunks = chunkTerminalWrite(data);
+  if (chunks.length > TERMINAL_WRITE_MAX_CHUNKS) {
+    notify.error(t('errors.terminal.run_text_too_large'));
+    return;
+  }
   try {
-    let ok = true;
-    // 逐块等写完再写下一块(保持顺序);某块失败 → 不再写后面的
-    for (const chunk of chunkTerminalWrite(data)) {
-      ok = (await coApi.terminal.write(target.sessionId, chunk)).ok;
-      if (!ok) break;
-    }
-    if (ok) {
+    // 多块 → 一次 IPC 带块数组(不逐块 await:块之间的空档里用户按键的写入会插进来)
+    if ((await coApi.terminal.write(target.sessionId, chunks.length === 1 ? chunks[0]! : chunks)).ok) {
       revealWithoutFocus(target.panel);
       return;
     }

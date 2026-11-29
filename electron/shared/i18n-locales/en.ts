@@ -1224,6 +1224,7 @@ export const en = {
   'errors.terminal.run_active_file_no_file': 'Only files on disk can be run in the terminal',
   'errors.terminal.run_write_failed': 'Failed to send text to the terminal — the terminal session may have closed.',
   'errors.terminal.run_path_unrepresentable': 'This file path cannot be safely written for this shell',
+  'errors.terminal.run_text_too_large': 'The selected text is too large to send to the terminal (limit about 64 MB).',
   // a11y(A128):feedback when closing a terminal panel fails to terminate its session.
   'errors.terminal.remove_failed': 'Failed to close terminal: {code}',
   // a11y(A130):feedback when restoring terminal sessions on startup fails.

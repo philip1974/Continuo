@@ -1195,6 +1195,7 @@ export const ko: Record<TranslationKey, string> = {
   'errors.terminal.run_active_file_no_file': '디스크에 있는 파일만 터미널에서 실행할 수 있습니다.',
   'errors.terminal.run_write_failed': '터미널에 텍스트를 보내지 못했습니다. 터미널 세션이 닫혔을 수 있습니다.',
   'errors.terminal.run_path_unrepresentable': '이 셸에서는 이 파일 경로를 안전하게 입력할 수 없습니다.',
+  'errors.terminal.run_text_too_large': '선택한 텍스트가 너무 커서 터미널로 보낼 수 없습니다(최대 약 64MB).',
   'errors.terminal.remove_failed': '터미널 닫기 실패: {code}',
   'errors.terminal.sessions_restore_failed': '터미널 세션 복원 실패',
   'errors.dock.layout_restore_failed': '패널 레이아웃 복원 실패; 기본값으로 초기화됨',

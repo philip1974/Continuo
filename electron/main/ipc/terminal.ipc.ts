@@ -42,7 +42,7 @@ import { mergeSpawnEnv } from '../lib/child-spawn-hardening';
 import { codedError } from '../../shared/error-message';
 import { defaultTerminalTitle, type TerminalSessionSnapshot } from '../../shared/terminal-session';
 import { arraysEqual } from '../../shared/array-equal';
-import { TERMINAL_WRITE_MAX_BYTES } from '../../shared/terminal-session-limits';
+import { TERMINAL_WRITE_MAX_BYTES, TERMINAL_WRITE_MAX_CHUNKS } from '../../shared/terminal-session-limits';
 import { discardTerminalSession } from '../services/terminal-discard';
 import { statDirGated } from '../lib/dir-stat-gate';
 
@@ -82,16 +82,17 @@ export function setStopHookCanceller(
 // 可维护性 M24:create 入参 schema/类型抽到 shared/terminal-create(main+preload 单一来源)。
 export const createInputSchema = TerminalCreateInputSchema;
 
+// 边界(E219,E129 同款):按真实 UTF-8 字节限,非 .max()(UTF-16 code unit)。CJK/emoji 多字节
+// 输入否则 length≤上限但真实字节数倍超,实际写 6-8MB 到 PTY/IPC,与下游字节 cap 边界语义不一致。
+const writeChunkSchema = z.string().refine((s) => !utf8BytesExceed(s, MAX_WRITE_BYTES), {
+  message: `data 超过上限 ${MAX_WRITE_BYTES} 字节`,
+});
+
 export const writeInputSchema = z
   .object({
     id: z.string().min(1).max(SESSION_ID_MAX),
-    // 边界(E219,E129 同款):按真实 UTF-8 字节限,非 .max()(UTF-16 code unit)。CJK/emoji 多字节
-    // 输入否则 length≤上限但真实字节数倍超,实际写 6-8MB 到 PTY/IPC,与下游字节 cap 边界语义不一致。
-    data: z
-      .string()
-      .refine((s) => !utf8BytesExceed(s, MAX_WRITE_BYTES), {
-        message: `data 超过上限 ${MAX_WRITE_BYTES} 字节`,
-      }),
+    // 字符串 = 一次写入;块数组 = 一次 IPC 内按序写完的多块(每块单次上限照旧,块数 ≤ TERMINAL_WRITE_MAX_CHUNKS)
+    data: z.union([writeChunkSchema, z.array(writeChunkSchema).min(1).max(TERMINAL_WRITE_MAX_CHUNKS)]),
   })
   .strict();
 
@@ -470,10 +471,13 @@ export function makeWriteHandler(deps?: { service?: typeof termService }) {
   return async (input: WriteInput, win: BrowserWindow): Promise<void> => {
     assertOwnedSession(terminalSessions, input.id, win);
     if (!service.has(input.id)) throw ERR_NOT_FOUND(input.id);
+    // 块数组:同步依次发起每块写入(service.write 在首个 await 前已把数据交给 node-pty 写队列)再一起等结果 —— 整段在本次
+    // IPC 调用内按序入队,之后到达的其它 terminal:write(用户按键)只能排在整段之后(VSCode sendText 整段一次写入)。
     // race(R4):await 真实写入结果;失败(check 后 PTY 退出 / 写拒绝)→ 抛 TERMINAL_WRITE_FAILED,
     // IPC 返 ok:false,让 renderer(A144)真正感知写入失败而非收到假成功。
-    const ok = await service.write(input.id, input.data);
-    if (!ok) throw ERR_WRITE_FAILED(input.id);
+    const chunks = typeof input.data === 'string' ? [input.data] : input.data;
+    const results = await Promise.all(chunks.map((chunk) => service.write(input.id, chunk)));
+    if (results.includes(false)) throw ERR_WRITE_FAILED(input.id);
   };
 }
 

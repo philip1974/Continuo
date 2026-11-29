@@ -722,6 +722,7 @@ function foregroundProcess(id: string): string | null {
 // race(R4):必须 await sendInput 并把真实结果上抛。此前 fire-and-forget 恒返 true → IPC 恒
 // ok:true,即使 PTY 在 instances.get(id) 与实际 sendInput 之间退出 / server-node 拒绝写入,
 // renderer 也收到假成功 —— 用户输入在终端退出/重启边界被静默丢弃,前端 A144 的 r.ok 检查失效。
+// 不变式:sendInput(server-node SessionManager)在调用当下同步 pty.write —— terminal:write 的块数组靠它在一次 IPC 内按序入队。
 export async function write(id: string, data: string): Promise<boolean> {
   const inst = instances.get(id);
   if (!inst) return false;

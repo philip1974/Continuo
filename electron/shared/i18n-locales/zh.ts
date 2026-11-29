@@ -1187,6 +1187,7 @@ export const zh: Record<TranslationKey, string> = {
   'errors.terminal.run_active_file_no_file': '只能在终端中运行磁盘上的文件',
   'errors.terminal.run_write_failed': '向终端发送文本失败 — 终端会话可能已关闭。',
   'errors.terminal.run_path_unrepresentable': '无法为该 shell 安全地写入此文件路径',
+  'errors.terminal.run_text_too_large': '所选文本太大，无法发送到终端（上限约 64 MB）。',
   'errors.terminal.remove_failed': '关闭终端失败：{code}',
   'errors.terminal.sessions_restore_failed': '恢复终端会话失败',
   'errors.dock.layout_restore_failed': '恢复面板布局失败，已重置为默认',

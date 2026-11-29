@@ -16,7 +16,7 @@ handler 真行为(node-pty spawn / write / resize)需 PTY 运行时,留 E2E 验�
 | Channel | schema | data |
 |---|---|---|
 | `terminal:create` | `{ shell?, args?, cwd?, env? }` | `{ id }` |
-| `terminal:write` | `{ id, data: string ≤ 2M chars }` | `void` |
+| `terminal:write` | `{ id, data: string ≤ 2M 字节 \| (string ≤ 2M 字节)[] 1–32 块 }` | `void` |
 | `terminal:resize` | `{ id, cols 1-1000, rows 1-500 }` | `void` |
 | `terminal:data` | event push | `(id, data)` |
 | `terminal:sessions_changed` | event push | 本窗口会话快照(退出状态 = 各会话的 `exitCode`,无单独的退出事件) |
@@ -25,7 +25,9 @@ handler 真行为(node-pty spawn / write / resize)需 PTY 运行时,留 E2E 验�
 
 - TERMINAL_CHANNELS 常量字符串与契约一致,值唯一,前缀 `terminal:`
 - schemas .strict() 拒未知字段
-- write data 超 2M chars → schema fail
+- write data 超 2M 字节 → schema fail;块数组(在终端中运行超大选区)每块同此上限、1–32 块(总量 ≤ 64MB),空数组 / 超块数 → fail。
+  块数组在同一次调用里同步依次交给 PTY 写队列(VSCode sendText 整段一次写入),之后到达的写入(用户按键)排在整段之后;任一块失败 →
+  `TERMINAL_WRITE_FAILED`(`terminal-window-isolation.spec.ts`)
 - resize cols/rows 出范围 → schema fail
 - isAllowedShell 白名单(沿用 Mind):`/bin/{zsh,bash,sh,fish}` + `/usr/{bin,local/bin}` + `/opt/homebrew/bin/` + Win 三件套
 - getDefaultShell:Win 默认 powershell.exe;Unix 优先 `$SHELL`,降级 `/bin/zsh`

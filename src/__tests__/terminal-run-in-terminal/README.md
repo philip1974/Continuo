@@ -12,7 +12,8 @@
    bracketed paste(DECSET 2004)→ 包上 `ESC[200~ … ESC[201~`;换行(`\n` / `\r\n`)统一成回车 `\r`;末尾不是回车就补一个
    (= 执行)。没有活动文本编辑器 → 什么也不做。
    - **2b Markdown 编辑模式(Milkdown)**:VSCode 里 `.md` 也是文本编辑器,这里取 ProseMirror 选区(刻意近似):有选区 →
-     选中的纯文本(`textBetween`,块之间换行、硬换行为换行,不含 Markdown 标记);无选区 → 光标所在文本块里光标所在的那一行
+     选中的纯文本(`textBetween`,块之间换行、硬换行为换行,不含 Markdown 标记;原子节点:行内公式 `math_inline` → `$…$`、
+     行内图片 → alt、行内 HTML → 原文、脚注引用 → `[^label]`);无选区 → 光标所在文本块里光标所在的那一行
      (按硬换行 / 代码块内的换行分行)去首尾空白。光标在代码块内嵌的 CodeMirror 里 → 其选区 / 所在行(Milkdown 代码块视图把
      CodeMirror 选区同步为 ProseMirror 选区)。运行活动文件同样可用。预览(只读)模式不是文本编辑器 → 什么也不做(同 VSCode
      Markdown 预览)。
@@ -27,8 +28,10 @@
 5. **写入**:走终端既有写入通道 `coApi.terminal.write`(会话只允许本窗口、单次 ≤ 2MB 等规则照旧);写入失败(`ok:false`
    或 IPC reject)→ 提示,不切面板。
 6. **超过单次上限**(VSCode `sendText` 不限长度):整段数据(已包好粘贴标记、换行转回车)按 UTF-8 字节切成每块 ≤
-   `TERMINAL_WRITE_MAX_BYTES` 的块,逐块等写完再写下一块(保持顺序);只在码点边界切(代理对不拆开),bracketed paste 标记
-   不拆开且只包整体一次。某块失败 → 不再写后面的块,提示失败(已写出的部分不撤回)。
+   `TERMINAL_WRITE_MAX_BYTES` 的块,块数组**一次** `terminal:write` 发出,main 在同一次调用里按序交给 PTY 写队列(VSCode
+   `sendText` 整段一次 `processManager.write`):期间用户在终端里打的字只出现在整段之后,不插进粘贴内容 / 行首。只在码点边界切
+  (代理对不拆开),bracketed paste 标记不拆开且只包整体一次。超过 `TERMINAL_WRITE_MAX_CHUNKS`(32 块 ≈ 64MB)→ 提示「所选文本
+   太大」,不写。写入失败 → 提示失败(已写出的部分不撤回)。
 
 ## 规范文件
 

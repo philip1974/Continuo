@@ -431,7 +431,8 @@ const api = {
       options?: TerminalCreateOptions,
     ): Promise<IpcResult<{ id: string }>> =>
       ipcRenderer.invoke(TERMINAL_CHANNELS.CREATE, options ?? {}),
-    write: (id: string, data: string): Promise<IpcResult<void>> =>
+    // data 为块数组:main 在同一次调用里按序写完(其它写入插不进中间),见 TERMINAL_WRITE_MAX_CHUNKS
+    write: (id: string, data: string | readonly string[]): Promise<IpcResult<void>> =>
       ipcRenderer.invoke(TERMINAL_CHANNELS.WRITE, { id, data }),
     resize: (
       id: string,

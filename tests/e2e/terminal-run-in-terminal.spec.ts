@@ -1,5 +1,5 @@
 // 终端:在活动终端中运行所选文本 / 活动文件(src/__tests__/terminal-run-in-terminal)。走真实 PTY、shell 与 python3。
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
@@ -91,6 +91,97 @@ test('超过单次写入上限(2.1 MB)的选区:分块写入,终端里的程序�
   await window.locator('[role=tab][data-panel-id^="terminal-"]').first().click();
   await expect.poll(async () => (await terminalText(window)).split('\n'), { timeout: 60_000 }).toContain('GOT 2100000');
   await expect(window.getByText(/(may have closed|可能已关闭|닫혔을 수 있습니다)/)).toHaveCount(0);
+});
+
+// 原始模式下读 stdin 到整段结束(bracketed:ESC[201~;否则 END 行),再收 1.5s 尾巴;结果写 JSON:整段内部有几个 Q、一共几个
+const PASTE_PROBE = `import sys, os, tty, termios, select, json
+mode, out = sys.argv[1], sys.argv[2]
+old = termios.tcgetattr(0)
+tty.setraw(0)
+if mode == 'bp':
+    os.write(1, b'\\x1b[?2004h')
+os.write(1, b'READY\\r\\n')
+end = b'\\x1b[201~' if mode == 'bp' else b'END\\r'
+buf = bytearray()
+while end not in buf:
+    buf += os.read(0, 1 << 20)
+while select.select([0], [], [], 1.5)[0]:
+    buf += os.read(0, 1 << 20)
+termios.tcsetattr(0, termios.TCSADRAIN, old)
+if mode == 'bp':
+    os.write(1, b'\\x1b[?2004l')
+start = buf.index(b'\\x1b[200~') + 6 if mode == 'bp' else buf.index(b'x')
+inner = bytes(buf[start:buf.index(end)])
+json.dump({'innerQ': inner.count(b'Q'), 'totalQ': buf.count(b'Q'), 'innerLen': len(inner), 'starts': buf.count(b'\\x1b[200~')}, open(out, 'w'))
+print('PROBE-DONE')
+`;
+
+// 第八十五轮审计 A 组:此前多块逐块 await 写入,块之间的空档里用户按键插进粘贴内容(bracketed)/ 行首(非 bracketed)
+const TYPED = 200;
+for (const mode of ['bp', 'raw'] as const) {
+  test(`超大选区(6.3 MB)运行期间在终端里连续打字:输入只出现在整段之后(${mode === 'bp' ? 'bracketed paste' : '非 bracketed'})`, async ({ window, workspaceRoot }) => {
+    test.setTimeout(180_000);
+    writeFileSync(path.join(workspaceRoot, 'probe.py'), PASTE_PROBE);
+    writeFileSync(path.join(workspaceRoot, 'src', 'big.txt'), `${`${'x'.repeat(99)}\n`.repeat(63_000)}END\n`);
+    const out = path.join(workspaceRoot, `probe-${mode}.json`);
+    await newTerminal(window);
+    await openWorkspaceFile(window, ['src', 'big.txt']);
+    const content = window.locator('.cm-content').first();
+    await expect(content).toBeVisible({ timeout: 10_000 });
+    // 终端 tab 拖到所在组(与编辑器同组)右缘:终端与编辑器并排(运行时编辑器保持活动、终端可见可打字)
+    const termTab = window.locator('[role=tab][data-panel-id^="terminal-"]').first();
+    const area = window.locator('.dv-groupview').filter({ has: termTab }).locator('.dv-content-container').first();
+    const box = (await area.boundingBox())!;
+    await termTab.dragTo(area, { targetPosition: { x: box.width - 8, y: box.height / 2 } });
+    await expect(window.locator('.dv-groupview')).toHaveCount(2, { timeout: 10_000 });
+    const input = window.getByRole('textbox', { name: TERMINAL_INPUT });
+    await input.focus();
+    await window.keyboard.type(`python3 probe.py ${mode} ${out}`);
+    await window.keyboard.press('Enter');
+    await expectTerminalLine(window, 'READY');
+
+    await content.click();
+    await window.keyboard.press('ControlOrMeta+KeyA');
+    // 焦点先进终端(编辑器组的活动编辑器与选区不变),运行命令的同时在终端里连续打字
+    await input.focus();
+    await Promise.all([
+      window.evaluate((cmd) => globalThis.__continuoTest!.executeCommand(cmd), RUN_SELECTION),
+      window.keyboard.type('Q'.repeat(TYPED), { delay: 3 }),
+    ]);
+    await expect.poll(() => (existsSync(out) ? readFileSync(out, 'utf8') : ''), { timeout: 90_000 }).not.toBe('');
+    // 整段(粘贴标记之间 / 首个 x 到 END 行)里没有 Q;打的字一个不少(在整段之前或之后)
+    const r = JSON.parse(readFileSync(out, 'utf8')) as { innerQ: number; totalQ: number; innerLen: number; starts: number };
+    expect(r).toEqual({
+      innerQ: 0,
+      totalQ: TYPED,
+      innerLen: 63_000 * 100 + (mode === 'bp' ? 'END\r'.length : 0),
+      starts: mode === 'bp' ? 1 : 0,
+    });
+    await window.screenshot({ path: test.info().outputPath(`typing-during-run-${mode}.png`) });
+  });
+}
+
+test('Markdown 编辑模式(Milkdown):含行内公式的选区发出 `$…$`', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'math.md'), "intro\n\necho 'M=$x^2+1$'\n");
+  await newTerminal(window);
+  await openWorkspaceFile(window, ['math.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror');
+  await expect(pm).toBeVisible({ timeout: 10_000 });
+  // 行内公式渲染成原子节点(KaTeX)
+  await expect(pm.locator('[data-type="math_inline"]')).toHaveCount(1);
+  await pm.getByText('M=').click();
+  await window.evaluate(() => {
+    const p = [...document.querySelectorAll('main .milkdown .ProseMirror p')].find((el) => el.textContent!.includes('M='))!;
+    const range = document.createRange();
+    range.setStart(p, 0);
+    range.setEnd(p, p.childNodes.length);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+  });
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('M=');
+  expect(await execute(window, RUN_SELECTION)).toBe(true);
+  await expectTerminalLine(window, 'M=$x^2+1$');
 });
 
 test('Markdown 编辑模式(Milkdown)的选区运行到终端', async ({ window, workspaceRoot }) => {

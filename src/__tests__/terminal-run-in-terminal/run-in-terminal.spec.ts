@@ -7,7 +7,7 @@ import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
 
 const h = vi.hoisted(() => ({
-  write: vi.fn(async (_id: string, _data: string) => ({ ok: true }) as { ok: boolean }),
+  write: vi.fn(async (_id: string, _data: string | readonly string[]) => ({ ok: true }) as { ok: boolean }),
   createUserTerminal: vi.fn(async (): Promise<string | null> => 'new-term'),
   notify: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), success: vi.fn() },
 }));
@@ -29,7 +29,7 @@ import {
   chunkTerminalWrite,
   prepareTerminalSendText,
 } from '@/shell/dock/run-in-terminal';
-import { TERMINAL_WRITE_MAX_BYTES } from '../../../electron/shared/terminal-session-limits';
+import { TERMINAL_WRITE_MAX_BYTES, TERMINAL_WRITE_MAX_CHUNKS } from '../../../electron/shared/terminal-session-limits';
 import { utf8ByteLength } from '../../../electron/shared/utf8-byte-length';
 import { __resetTerminalPanelHandlesForTest, registerTerminalPanelHandles } from '@/panels/Terminal/terminal-panel-handles';
 import { createTab, useEditorStore } from '@/stores/editor.store';
@@ -303,7 +303,7 @@ describe('6 超过单次写入上限:按顺序分块写入(VSCode sendText 不�
     expect(chunkTerminalWrite('abcde\x1b[201~', 8)).toEqual(['abcde', '\x1b[201~']);
   });
 
-  it('2.2 MB(多字节)选区:多次写入、每次 ≤ 上限字节、按序拼起来就是整段;粘贴标记只包整体一次;不提示失败', async () => {
+  it('2.2 MB(多字节)选区:一次写入调用带块数组(每块 ≤ 上限字节、按序拼起来就是整段;粘贴标记只包整体一次);不提示失败', async () => {
     const text = 'echo 中文 ok\n'.repeat(150_000);
     expect(text.length).toBeLessThan(TERMINAL_WRITE_MAX_BYTES);
     expect(utf8ByteLength(text)).toBeGreaterThan(TERMINAL_WRITE_MAX_BYTES);
@@ -311,18 +311,22 @@ describe('6 超过单次写入上限:按顺序分块写入(VSCode sendText 不�
     addTerminal(api, 't1', { bracketed: true, ref: 'editor' });
     mountEditor('/w/big.sh', text, 0, text.length);
     await run(RUN_SELECTION);
-    const sent = h.write.mock.calls.map((c) => c[1]);
-    expect(h.write.mock.calls.every((c) => c[0] === 't1')).toBe(true);
-    expect(sent.length).toBeGreaterThan(1);
-    for (const chunk of sent) expect(utf8ByteLength(chunk)).toBeLessThanOrEqual(TERMINAL_WRITE_MAX_BYTES);
-    const joined = sent.join('');
+    // 整段一次 IPC(main 同一次调用里按序写完):逐块 await 的空档里用户按键的写入会插进粘贴内容 / 行首
+    expect(h.write).toHaveBeenCalledTimes(1);
+    const [id, sent] = h.write.mock.calls[0]!;
+    expect(id).toBe('t1');
+    expect(Array.isArray(sent)).toBe(true);
+    const chunks = sent as readonly string[];
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) expect(utf8ByteLength(chunk)).toBeLessThanOrEqual(TERMINAL_WRITE_MAX_BYTES);
+    const joined = chunks.join('');
     expect(joined).toBe(prepareTerminalSendText(text, true, true));
     expect(joined.split('\x1b[200~')).toHaveLength(2);
     expect(joined.split('\x1b[201~')).toHaveLength(2);
     expect(h.notify.error).not.toHaveBeenCalled();
   });
 
-  it('某块写入失败 → 不再写后面的块,提示失败', async () => {
+  it('多块写入失败 → 提示失败', async () => {
     h.write.mockResolvedValueOnce({ ok: false });
     const text = 'x'.repeat(TERMINAL_WRITE_MAX_BYTES + 10);
     const { api } = setup();
@@ -331,6 +335,17 @@ describe('6 超过单次写入上限:按顺序分块写入(VSCode sendText 不�
     await run(RUN_SELECTION);
     expect(h.write).toHaveBeenCalledTimes(1);
     expect(h.notify.error).toHaveBeenCalledWith(t('errors.terminal.run_write_failed'));
+  });
+
+  it(`超过块数上限(${TERMINAL_WRITE_MAX_CHUNKS} 块 ≈ 64 MB)→ 提示所选文本太大,不写`, async () => {
+    const line = `${'x'.repeat(99)}\n`;
+    const text = line.repeat(Math.ceil((TERMINAL_WRITE_MAX_CHUNKS * TERMINAL_WRITE_MAX_BYTES + 1) / line.length));
+    const { api } = setup();
+    addTerminal(api, 't1', { ref: 'editor' });
+    mountEditor('/w/huge.sh', text, 0, text.length);
+    await run(RUN_SELECTION);
+    expect(h.write).not.toHaveBeenCalled();
+    expect(h.notify.error).toHaveBeenCalledWith(t('errors.terminal.run_text_too_large'));
   });
 });
 

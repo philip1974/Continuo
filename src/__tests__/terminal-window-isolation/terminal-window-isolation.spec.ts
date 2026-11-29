@@ -307,6 +307,26 @@ describe('terminal 控制 IPC 按 owner 校验', () => {
     expect(service.write).toHaveBeenCalledWith('term-a', 'x');
   });
 
+  // 块数组(在终端中运行超大选区):同一次调用里同步依次发起每块写入(service.write 同步交给 PTY 写队列),之后到达的写入
+  //(用户按键)只能排在整段之后;任一块失败 → TERMINAL_WRITE_FAILED。VSCode sendText 整段一次 processManager.write。
+  it('块数组:调用当下同步按序写完全部块,随后的写入排在整段之后;任一块失败 → TERMINAL_WRITE_FAILED', async () => {
+    const service = makeService();
+    const create = makeCreate(service, () => 'term-a');
+    await create({}, fakeWin(11));
+    const write = makeWriteHandler({ service: service as never });
+
+    const bulk = write({ id: 'term-a', data: ['c1', 'c2', 'c3'] }, fakeWin(11));
+    expect(service.write.mock.calls).toEqual([['term-a', 'c1'], ['term-a', 'c2'], ['term-a', 'c3']]);
+    const key = write({ id: 'term-a', data: 'Q' }, fakeWin(11));
+    await Promise.all([bulk, key]);
+    expect(service.write.mock.calls.map((c) => (c as unknown[])[1])).toEqual(['c1', 'c2', 'c3', 'Q']);
+
+    service.write.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(write({ id: 'term-a', data: ['d1', 'd2', 'd3'] }, fakeWin(11))).rejects.toMatchObject({
+      code: 'TERMINAL_WRITE_FAILED',
+    });
+  });
+
   it('非 owner window 不能 remove ownerA 的 session', async () => {
     const service = makeService();
     const create = makeCreate(service, () => 'term-a');

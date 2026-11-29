@@ -28,7 +28,37 @@ export function markdownSelectionTextOf(tabId: string, groupId: string): Markdow
 
 interface PmTextNodeLike {
   readonly content: { readonly size: number };
-  textBetween(from: number, to: number, blockSeparator?: string): string;
+  textBetween(from: number, to: number, blockSeparator?: string, leafText?: (node: PmLeafNodeLike) => string): string;
+}
+
+interface PmLeafNodeLike {
+  readonly type: { readonly name: string; readonly spec: { readonly leafText?: (node: never) => string } };
+  readonly attrs: Readonly<Record<string, unknown>>;
+}
+
+const attrText = (node: PmLeafNodeLike, name: string): string => {
+  const v = node.attrs[name];
+  return typeof v === 'string' ? v : '';
+};
+
+/**
+ * 原子(叶)节点的文本:textBetween 不给 leafText 时只取节点 spec.leafText(Milkdown 只有硬换行定义了),行内公式等整个丢掉。
+ * 行内公式(Crepe latex 的 math_inline,attrs.value)→ `$…$`(其 Markdown 源);行内 HTML(html,attrs.value)→ 原文;
+ * 脚注引用(footnote_reference,attrs.label)→ `[^label]`;行内图片(image)→ alt;其它 → spec.leafText(硬换行 → 换行),没有 → 空。
+ */
+export function pmLeafTextForTerminal(node: PmLeafNodeLike): string {
+  switch (node.type.name) {
+    case 'math_inline':
+      return `$${attrText(node, 'value')}$`;
+    case 'html':
+      return attrText(node, 'value');
+    case 'footnote_reference':
+      return `[^${attrText(node, 'label')}]`;
+    case 'image':
+      return attrText(node, 'alt');
+    default:
+      return (node.type.spec.leafText as ((n: PmLeafNodeLike) => string) | undefined)?.(node) ?? '';
+  }
 }
 
 export interface PmSelectionTextView {
@@ -45,17 +75,17 @@ export interface PmSelectionTextView {
 
 /**
  * 发往终端的文本(VSCode runSelectedText 在富文本上的近似):有选区 → 选中的纯文本(块之间换行;硬换行按其 leafText 为换行;
- * Markdown 标记不在其中,如列表符号 / 强调星号);无选区 → 光标所在文本块里光标所在的那一行(按硬换行 / 代码块里的换行分行),
+ * 行内公式为 `$…$`,其它原子节点见 pmLeafTextForTerminal;Markdown 标记不在其中,如列表符号 / 强调星号);无选区 → 光标所在文本块里光标所在的那一行(按硬换行 / 代码块里的换行分行),
  * 去首尾空白。光标在代码块内嵌的 CodeMirror 里时,Milkdown 代码块视图把其选区同步成 ProseMirror 选区(forwardUpdate),
  * 同样适用。光标不在文本块里(如选中了图片节点之外的空位)→ 空串。
  */
 export function pmSelectionTextForTerminal(view: PmSelectionTextView): string {
   const { doc, selection } = view.state;
-  if (!selection.empty) return doc.textBetween(selection.from, selection.to, '\n');
+  if (!selection.empty) return doc.textBetween(selection.from, selection.to, '\n', pmLeafTextForTerminal);
   const { parent, parentOffset } = selection.$head;
   if (!parent.isTextblock) return '';
-  const before = parent.textBetween(0, parentOffset, '\n');
-  const after = parent.textBetween(parentOffset, parent.content.size, '\n');
+  const before = parent.textBetween(0, parentOffset, '\n', pmLeafTextForTerminal);
+  const after = parent.textBetween(parentOffset, parent.content.size, '\n', pmLeafTextForTerminal);
   const lineEnd = after.indexOf('\n');
   return (before.slice(before.lastIndexOf('\n') + 1) + (lineEnd < 0 ? after : after.slice(0, lineEnd))).trim();
 }

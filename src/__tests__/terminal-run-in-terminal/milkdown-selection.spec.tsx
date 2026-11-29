@@ -133,6 +133,21 @@ describe('2b Markdown 编辑模式(Milkdown)', () => {
     expect(view.state.selection.empty).toBe(false);
   });
 
+  it('原子节点:行内公式 → `$…$`、行内图片 → alt、硬换行 → 换行(选区与光标所在行都如此)', async () => {
+    const { view } = await mount('echo $x^2+1$ ![IMG-ALT](a.png) tail  \nnext\n');
+    const nodes: string[] = [];
+    view.state.doc.descendants((n) => {
+      nodes.push(n.type.name);
+    });
+    expect(nodes).toEqual(expect.arrayContaining(['math_inline', 'image', 'hardbreak']));
+    select(view, posOf(view, 'echo'), posOf(view, 'next') + 4);
+    await run();
+    expect(h.write).toHaveBeenLastCalledWith('new-term', 'echo $x^2+1$ IMG-ALT tail\rnext\r');
+    select(view, posOf(view, 'echo') + 2);
+    await run();
+    expect(h.write).toHaveBeenLastCalledWith('new-term', 'echo $x^2+1$ IMG-ALT tail\r');
+  });
+
   it('预览模式(只读)不是文本编辑器 → 不写、不新建终端(同 VSCode Markdown 预览)', async () => {
     await mount('echo MD-A\n', true);
     await run();
