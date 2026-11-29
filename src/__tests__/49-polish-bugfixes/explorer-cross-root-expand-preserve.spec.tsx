@@ -74,7 +74,6 @@ function fakeTree(config: TreeConfig<FileEntry>) {
 beforeEach(() => {
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
   useTreeMock.mockImplementation(fakeTree);
 });

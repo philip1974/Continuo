@@ -81,7 +81,7 @@ beforeEach(() => {
   fsTree.set('/work/alpha', []);
   vi.mocked(coApi.fs.createFile).mockClear();
   vi.mocked(coApi.fs.createDir).mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => {
   cleanup();

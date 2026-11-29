@@ -84,7 +84,18 @@ VSCode `fileCommands.ts`:
 - 在文件中查找 / 终端查找条里 ⌥⌘C 是切换区分大小写:选项键截住冒泡,不再同时复制路径(`find-options-parity`)
 - 资源管理器右键与 tab 右键的「复制路径 / 复制相对路径」右侧显示命令当前生效键位(改键跟随、无键不显示)
 
+### 7. 在资源管理器视图中显示(`reveal-in-explorer.spec.tsx`)
+
+命令 `workbench.files.action.showActiveFileInExplorer`(VSCode `ShowActiveFileInExplorer`,「文件」类,无默认键;`editor-commands.ts`
+注册)对活动 tab 的文件、编辑器 tab 右键「在资源管理器视图中显示」对该 tab 的文件,都走 `revealInExplorerView`(VSCode
+`revealInExplorer`:`explorerService.select(uri, 'force')` + `explorerView.focus()`):
+
+- 显示侧栏(隐藏时;从弹出窗口触发先激活主窗),文件树逐级展开折叠的父目录,行出现后选中、设为焦点项并聚焦 —— DOM 焦点原在
+  编辑器等树外也移进树(与 `explorer.autoReveal` 跟随不同:后者不抢焦点)。文件树未挂载时请求挂起到挂载后
+- 工作区外 / 工作区根本身 → 无操作;未显示隐藏文件时隐藏项无处可显示 → 无操作
+
 ## 端到端
 
 - `tests/e2e/copy-path.spec.ts`:资源管理器获焦按 ⌥⌘C / ⇧⌥⌘C 复制焦点项的路径 / 相对路径;编辑器获焦按 ⌥⌘C 不复制
-- `tests/e2e/explorer-commands.spec.ts`:⌘⇧E 聚焦资源管理器树;命令面板「新建文件」在根目录创建并打开
+- `tests/e2e/explorer-commands.spec.ts`:⌘⇧E 聚焦资源管理器树;命令面板「新建文件」在根目录创建并打开;命令面板「在资源管理器视图中显示活动文件」
+  展开折叠的父目录并聚焦活动文件的行

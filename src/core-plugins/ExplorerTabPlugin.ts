@@ -13,6 +13,7 @@ import {
   EXPLORER_CONFIRM_DRAG_AND_DROP,
   EXPLORER_INDENT_SIZE,
   EXPLORER_SHOW_HIDDEN_FILES,
+  EXPLORER_SORT_ORDER,
   SEARCH_DECORATIONS_BADGES,
   SEARCH_DECORATIONS_COLORS,
   SEARCH_USE_IGNORE_FILES,
@@ -55,6 +56,8 @@ export default class ExplorerTabPlugin extends Plugin {
     this.addSettingItem(EXPLORER_SHOW_HIDDEN_FILES);
 
     this.addSettingItem(EXPLORER_INDENT_SIZE);
+
+    this.addSettingItem(EXPLORER_SORT_ORDER);
 
     this.addSettingItem(EXPLORER_CONFIRM_DELETE);
 

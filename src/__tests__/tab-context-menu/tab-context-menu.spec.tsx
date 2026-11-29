@@ -93,7 +93,7 @@ const editorTabEl = (name: string): HTMLElement =>
   Array.from(document.querySelectorAll<HTMLElement>('[role=tab]')).find((el) => el.textContent?.startsWith(name))!;
 
 describe('编辑器文件 tab 右键菜单', () => {
-  it('右键 → VSCode 同序菜单项(关闭类 + 固定 + 复制路径 / 相对路径 + 在 Finder 中显示 + 向右 / 向下拆分 + 移到上一组 / 下一组)', () => {
+  it('右键 → VSCode 同序菜单项(关闭类 + 固定 + 复制路径 / 相对路径 + 在 Finder 中显示 / 在资源管理器视图中显示 + 向右 / 向下拆分 + 移到上一组 / 下一组)', () => {
     renderEditorHeader(vi.fn());
     fireEvent.contextMenu(editorTabEl('b.ts'));
     expect(labels()).toEqual([
@@ -106,6 +106,7 @@ describe('编辑器文件 tab 右键菜单', () => {
       'Copy Path',
       'Copy Relative Path',
       'Reveal in Finder',
+      'Reveal in Explorer View',
       'Split Right',
       'Split Down',
       'Move into Previous Group',
@@ -141,6 +142,35 @@ describe('编辑器文件 tab 右键菜单', () => {
     await act(async () => {});
     expect(h.writeText.mock.calls.map((c) => c[0])).toEqual(['/w/c.ts', 'src/b.ts']);
     expect(h.reveal).toHaveBeenCalledWith('/w/src/b.ts');
+  });
+
+  it('「在资源管理器视图中显示」:显示侧栏并请求文件树定位到该 tab 的文件(VSCode EditorTitleContext revealInExplorer)', async () => {
+    const { onExplorerRequest } = await import('@/panels/Explorer/explorer-requests');
+    const { useLayoutUiStore } = await import('@/stores/layout-ui.store');
+    useLayoutUiStore.setState({ sidebarOpen: false });
+    const requests: unknown[] = [];
+    const off = onExplorerRequest((r) => {
+      requests.push(r);
+      return true;
+    });
+    try {
+      renderEditorHeader(vi.fn());
+      fireEvent.contextMenu(editorTabEl('b.ts'));
+      fireEvent.click(item('Reveal in Explorer View'));
+      await afterMenuClose();
+      expect(requests).toEqual([{ kind: 'reveal', path: '/w/src/b.ts' }]);
+      expect(useLayoutUiStore.getState().sidebarOpen).toBe(true);
+    } finally {
+      off();
+    }
+  });
+
+  it('工作区外的文件:没有「在资源管理器视图中显示」', () => {
+    renderEditorHeader(vi.fn());
+    useWorkspaceStore.setState({ root: '/other' });
+    fireEvent.contextMenu(editorTabEl('b.ts'));
+    expect(labels()).toContain('Reveal in Finder');
+    expect(labels()).not.toContain('Reveal in Explorer View');
   });
 
   it('键盘:tab 聚焦时 Shift+F10 / 菜单键打开菜单', () => {

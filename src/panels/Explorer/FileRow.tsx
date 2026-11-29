@@ -1,5 +1,6 @@
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { revealInvisibleChars } from '@/lib/untrusted-text';
+import { highlightMatches } from '@/plugins/picker/highlight-matches';
 import { hasFiles } from '@/lib/window-drop'; // 边界(E225):共享早停 hasFiles
 import type { ItemInstance, TreeInstance } from '@headless-tree/core';
 import type { FileEntry } from '@/lib/fs/types';
@@ -114,6 +115,11 @@ interface FileRowProps extends FileRowState {
   gitKind?: GitStatusKind;
   gitColor?: boolean;
   gitLetter?: string;
+  /**
+   * 树内查找命中时名字里命中字符的下标(高亮显示,VSCode list.highlightForeground);未命中 / 未在查找 → undefined。
+   * FolderTree 在同一查找结果内复用同一数组引用,不击穿 memo。BDD: src/__tests__/explorer-tree-find/
+   */
+  findMatches?: readonly number[];
 }
 
 const ICON_SIZE = 16;
@@ -269,6 +275,7 @@ export const FileRow = memo(function FileRow({
   gitKind,
   gitColor = false,
   gitLetter = '',
+  findMatches,
 }: FileRowProps) {
   // posInSet / setSize 不在此解构:它们只作 memo 失效键 —— 行内 item.getProps() 现取 aria-posinset/setsize,
   // 这些 props 变化时本行必重渲,现取值与 props 一致(见 FileRowState)。renamingValue 用于输入时校验。
@@ -420,7 +427,7 @@ export const FileRow = memo(function FileRow({
           className={gitKind !== undefined && gitColor ? `truncate ${GIT_KIND_TEXT_CLASS[gitKind]}` : 'truncate'}
           style={decoration?.textColor ? { color: decoration.textColor } : undefined}
         >
-          {revealInvisibleChars(data.name)}
+          {findMatches ? highlightMatches(data.name, findMatches) : revealInvisibleChars(data.name)}
         </span>
       )}
       {/* 读屏:git 状态进 treeitem 朗读(「a.ts, 已修改」);视觉上由颜色 / 徽标表达 */}

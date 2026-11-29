@@ -80,7 +80,7 @@ beforeEach(() => {
     activeGroupId: 'editor',
     mode: 'source',
   });
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: SORT });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useLayoutUiStore.setState({ sidebarOpen: true, sidebarWidth: SIDEBAR_DEFAULT_WIDTH });
   switchWorkspace = vi.fn(async () => ({ ok: true as const, data: null }));
   onRestored = vi.fn();

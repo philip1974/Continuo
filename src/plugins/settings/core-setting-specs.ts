@@ -14,6 +14,7 @@ import {
   TERMINAL_CONFIRM_ON_EXIT_ID,
   type TerminalConfirmOnExit,
 } from '../../../electron/shared/terminal-confirm-on-exit';
+import type { ExplorerSortOrder } from '@/panels/Explorer/explorer-sort';
 
 /** 带值类型的内置设置项 spec(default 的类型即消费方拿到的值类型)。 */
 export type CoreSettingSpec<T extends SettingItemValue> = SettingItemSpec & { readonly default: T };
@@ -523,6 +524,26 @@ export const EXPLORER_AUTO_REVEAL: CoreSettingSpec<boolean> = {
   type: 'boolean',
   default: true,
   priority: 4,
+};
+
+// VSCode explorer.sortOrder(默认 default:目录在前、按名字自然序)。取值 / 比较见 panels/Explorer/explorer-sort.ts;
+// 改了即重排已加载的目录。BDD: src/__tests__/explorer-sort-order/
+export const EXPLORER_SORT_ORDER: CoreSettingSpec<ExplorerSortOrder> = {
+  id: 'explorer.sortOrder',
+  category: 'explorer',
+  title: 'Sort order',
+  titleKey: 'settings.explorer.sort_order',
+  descriptionKey: 'settings.explorer.sort_order.desc',
+  type: 'select',
+  default: 'default',
+  enum: [
+    { value: 'default', label: 'Folders before files, sorted by name.', labelKey: 'settings.explorer.sort_order.default' },
+    { value: 'mixed', label: 'Files and folders mixed, sorted by name.', labelKey: 'settings.explorer.sort_order.mixed' },
+    { value: 'filesFirst', label: 'Files before folders, sorted by name.', labelKey: 'settings.explorer.sort_order.files_first' },
+    { value: 'type', label: 'Grouped by file extension, folders first.', labelKey: 'settings.explorer.sort_order.type' },
+    { value: 'modified', label: 'Last modified first, folders first.', labelKey: 'settings.explorer.sort_order.modified' },
+  ],
+  priority: 2.5,
 };
 
 // VSCode explorer.decorations.colors / explorer.decorations.badges(默认开):文件名按 git 状态着色 / 右侧显示状态字母。

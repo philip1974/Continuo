@@ -20,7 +20,10 @@ import type {
   TreeInstance,
 } from '@headless-tree/core';
 import type { FileEntry } from '@/lib/fs/types';
-import { Button, ProgressBar } from '@/design';
+import { Button, IconButton, Input, ProgressBar } from '@/design';
+import { CloseIcon, ListFilterIcon } from '@/lib/ui-icons';
+import { isImeComposing } from '@/design/ime';
+import { matchesHotkey } from '@/plugins/command-palette/useCommandHotkeys';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
 import { ContextMenu, type ContextMenuActions } from './ContextMenu';
 import { CreateInput } from './CreateInput';
@@ -29,10 +32,11 @@ import { ExplorerHeader } from './ExplorerHeader';
 import {
   buildTreeChildrenWithData,
   createTreeConfig,
-  filterHiddenEntries,
   isHiddenWithinRoot,
+  prepareTreeEntries,
   sameTreeChildren,
 } from './tree-config';
+import { normalizeSortOrder } from './explorer-sort';
 import {
   focusAndSelect,
   focusFallbackIndex,
@@ -43,8 +47,10 @@ import {
   EXPLORER_FILE_TREE_ATTR,
   pageFocusTarget,
   selectOnly,
+  TREE_FIND_HOTKEY,
   type TypeAheadState,
 } from './tree-keyboard';
+import { computeTreeFind, nextMatchIndex, TREE_FIND_DEBOUNCE_MS } from './tree-find';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { FILE_ROW_HEIGHT, FileRow, readFileRowState } from './FileRow';
 import {
@@ -100,12 +106,13 @@ import {
   EXPLORER_DECORATIONS_COLORS,
   EXPLORER_INDENT_SIZE,
   EXPLORER_SHOW_HIDDEN_FILES,
+  EXPLORER_SORT_ORDER,
 } from '@/plugins/settings/core-setting-specs';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { coApp } from '@/plugins/co-app';
 import { useRegistry } from '@/plugins/registries/useRegistry';
 import { useExplorerClipboardStore } from './clipboard-store';
-import { osVariantKey, t, useT } from '@/i18n';
+import { osVariantKey, t, translateCount, useT } from '@/i18n';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { createUserTerminal } from '@/shell/dock/create-user-terminal';
 import { openDroppedFiles, openFilesToSide } from '@/shell/dock/explorer-editor-drop';
@@ -150,7 +157,15 @@ interface PendingReveal {
    * → 序号变了 → 定位作废,不在加载完成后把选中 / 焦点抢回去。
    */
   inputSeq: number;
+  /**
+   * 不论 DOM 焦点在哪都把焦点移到该行(「在资源管理器视图中显示」命令 / tab 右键:VSCode revealInExplorer 选中后
+   * explorerView.focus())。缺省:DOM 焦点已在树外时只移树焦点 / 选中。
+   */
+  force?: boolean;
 }
+
+const FIND_FILTER_ICON = <ListFilterIcon size={14} />;
+const FIND_CLOSE_ICON = <CloseIcon size={14} />;
 
 // 根目录读取状态:加载中 / 已读到 / 读取失败(原因)。
 const ROOT_LOADING = 'loading';
@@ -440,6 +455,10 @@ export function FolderTree({ root }: { root: string }) {
   const showHidden = useSettingValue(EXPLORER_SHOW_HIDDEN_FILES.id, EXPLORER_SHOW_HIDDEN_FILES.default);
   const showHiddenRef = useRef(showHidden);
   showHiddenRef.current = showHidden;
+  // explorer.sortOrder:同 showHidden,在 loader / 刷新里按它排序(键盘导航基于 tree.getItems(),须与渲染一致)。
+  const sortOrder = normalizeSortOrder(useSettingValue(EXPLORER_SORT_ORDER.id, EXPLORER_SORT_ORDER.default));
+  const sortOrderRef = useRef(sortOrder);
+  sortOrderRef.current = sortOrder;
   const confirmDelete = useSettingValue(EXPLORER_CONFIRM_DELETE.id, EXPLORER_CONFIRM_DELETE.default);
   const confirmDeleteRef = useRef(confirmDelete);
   confirmDeleteRef.current = confirmDelete;
@@ -514,6 +533,24 @@ export function FolderTree({ root }: { root: string }) {
   // 子目录读取失败(VSCode:展开失败的目录下显示错误行):目录 → 原因;读到即删除。
   const [dirErrors, setDirErrors] = useState<ReadonlyMap<string, DirLoadFailure>>(EMPTY_DIR_ERRORS);
   const [pendingReveal, setPendingReveal] = useState<PendingReveal | null>(null);
+  // 树内查找(VSCode list.find;BDD: src/__tests__/explorer-tree-find/):findOpen 时树顶显示查找条。findInput = 输入框的值(关闭后
+  // 保留,下次打开预填并全选,同 VSCode previousPattern);findPattern = 防抖后实际用来匹配的值(关闭时为空);findFilter = 筛选模式。
+  const [findOpen, setFindOpen] = useState(false);
+  const [findInput, setFindInput] = useState('');
+  const [findFilter, setFindFilter] = useState(false);
+  const [findPattern, setFindPattern] = useState('');
+  // 每次「打开查找」(含已打开时再按 ⌥⌘F)递增:输入框聚焦并全选
+  const [findFocusSeq, setFindFocusSeq] = useState(0);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const openFind = useCallback(() => {
+    setFindOpen(true);
+    setFindFocusSeq((n) => n + 1);
+  }, []);
+  // 关闭(Esc / ×):匹配清空,DOM 焦点回树的焦点项(VSCode FindController.close → tree.domFocus()),焦点项不变。
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    treeRef.current?.updateDomFocus();
+  }, []);
   // 用户在树里的点击 / 右键 / 按键计数(见 PendingReveal.inputSeq)。用 ref 而非 state:定位 effect 可能在用户这次操作
   // 引发的渲染之前才执行(主线程繁忙时 passive effect 晚于下一次输入),须在事件当下就能读到。
   const treeInputSeqRef = useRef(0);
@@ -705,7 +742,7 @@ export function FolderTree({ root }: { root: string }) {
         if (parentPath === root) setRootLoad(ROOT_LOADED);
         else setDirErrors((prev) => updateDirErrors(prev, parentPath, null));
       }
-      if (entries !== null) entries = filterHiddenEntries(entries, showHiddenRef.current);
+      if (entries !== null) entries = prepareTreeEntries(entries, showHiddenRef.current, sortOrderRef.current);
       const data = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
       const cachedIds = data.childrenIds?.[parentPath];
       // 缓存缺失 = 该目录被别处 invalidate、正在重新加载 → 原路径会复用那次在途加载。
@@ -941,6 +978,7 @@ export function FolderTree({ root }: { root: string }) {
           void dropForeignFilesInto(dataTransfer.items, destDir, coApi.fs, refreshParent, confirmOverwrite, recordDropped);
         },
         showHidden: () => showHiddenRef.current,
+        sortOrder: () => sortOrderRef.current,
         expandedItems: treeExpandedItems,
         setExpandedItems,
         scrollToItem,
@@ -966,7 +1004,24 @@ export function FolderTree({ root }: { root: string }) {
 
   const allItems = tree.getItems();
   // loader 已按 showHidden 过滤;切换为隐藏后、已加载目录刷新完成前缓存里仍有隐藏项,渲染这里再滤一次。
-  const items = useMemo(() => selectVisibleTreeItems(allItems, showHidden), [allItems, showHidden]);
+  const visibleItems = useMemo(() => selectVisibleTreeItems(allItems, showHidden), [allItems, showHidden]);
+  // 树内查找:在显示中的行里按名字模糊匹配;筛选模式只留命中项与其祖先目录。items = 实际渲染的行(键盘目标、全选等都以它为准)。
+  const findResult = useMemo(
+    () =>
+      findOpen
+        ? computeTreeFind(
+            visibleItems.map((it) => ({ id: it.getId(), name: it.getItemData().name })),
+            findPattern,
+            findFilter,
+            root,
+          )
+        : null,
+    [findOpen, visibleItems, findPattern, findFilter, root],
+  );
+  const items = useMemo(() => {
+    const kept = findResult?.kept;
+    return kept ? visibleItems.filter((it) => kept.has(it.getId())) : visibleItems;
+  }, [visibleItems, findResult]);
   renderedItemsRef.current = items;
   const rows = useMemo(() => insertDirLoadErrorRows(items, dirErrors), [items, dirErrors]);
   treeRowsRef.current = rows;
@@ -1032,12 +1087,14 @@ export function FolderTree({ root }: { root: string }) {
     for (const p of dirty) refreshParent(p);
   }, [visible, refreshParent]);
 
-  // 切换「显示隐藏文件」→ 刷新全部已加载目录(loader 缓存是按旧设置过滤的)。首次挂载不刷。
-  // 关掉时还要把隐藏项(及隐藏目录下的项)移出选中集合:否则多选里看不见的项仍会被删除 / 剪切 / 复制 / 拖动。
+  // 切换「显示隐藏文件」/ 排序方式 → 刷新全部已加载目录(loader 缓存是按旧设置过滤 / 排序的)。首次挂载不刷。
+  // 关掉显示隐藏文件时还要把隐藏项(及隐藏目录下的项)移出选中集合:否则多选里看不见的项仍会被删除 / 剪切 / 复制 / 拖动。
   const lastShowHiddenRef = useRef(showHidden);
+  const lastSortOrderRef = useRef(sortOrder);
   useEffect(() => {
-    if (lastShowHiddenRef.current === showHidden) return;
+    if (lastShowHiddenRef.current === showHidden && lastSortOrderRef.current === sortOrder) return;
     lastShowHiddenRef.current = showHidden;
+    lastSortOrderRef.current = sortOrder;
     const t = treeRef.current;
     if (t === null) return;
     if (!showHidden) {
@@ -1047,7 +1104,7 @@ export function FolderTree({ root }: { root: string }) {
     }
     const loaded = t.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
     for (const dir of Object.keys(loaded)) refreshParent(dir);
-  }, [showHidden, refreshParent, root]);
+  }, [showHidden, sortOrder, refreshParent, root]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // 侧栏保活:隐藏(display:none)期间滚动容器没有布局盒,浏览器可能把 scrollTop 归零;记下可见时
@@ -1120,7 +1177,7 @@ export function FolderTree({ root }: { root: string }) {
     const item = rows[index] as ItemInstance<FileEntry>;
     setPendingReveal(null);
     // DOM 焦点已在树外(失焦提交重命名时用户点到了编辑器等处)→ 不拉回,只移树焦点 / 选中
-    if (pendingReveal.focusRow && !isDomFocusOutside(scrollRef.current)) {
+    if (pendingReveal.focusRow && (pendingReveal.force === true || !isDomFocusOutside(scrollRef.current))) {
       focusAndSelect(tree, item);
     } else {
       item.setFocused();
@@ -1133,6 +1190,42 @@ export function FolderTree({ root }: { root: string }) {
     const timer = setTimeout(() => setPendingReveal(null), PENDING_REVEAL_TTL_MS);
     return () => clearTimeout(timer);
   }, [pendingReveal]);
+
+  // 查找词 / 模式变了:树焦点移到当前项或其后第一个命中项(首尾相接,VSCode applyPattern → focusNext(0))并滚动入视野。
+  // 只移树焦点(DOM 焦点留在查找框,继续键入),不改选中。
+  const findRetargetRef = useRef('');
+  useEffect(() => {
+    const key = findResult === null ? '' : `${findFilter ? 'filter' : 'highlight'}:${findPattern}`;
+    if (key === findRetargetRef.current) return;
+    findRetargetRef.current = key;
+    if (findResult === null || findResult.matches.size === 0) return;
+    const ids = rows.map((r) => (isDirLoadErrorRow(r) ? null : r.getId()));
+    const focusedId = tree.getState().focusedItem;
+    const from = focusedId == null ? 0 : Math.max(0, ids.indexOf(focusedId));
+    const index = nextMatchIndex(ids, findResult.matches, from, 1, { inclusive: true, loop: true });
+    if (index < 0) return;
+    (rows[index] as ItemInstance<FileEntry>).setFocused();
+    virtualizer.scrollToIndex(index, { align: 'auto' });
+  }, [findResult, findPattern, findFilter, rows, tree, virtualizer]);
+  /**
+   * 查找有命中时在命中项间移动(VSCode:查找打开、命中 > 1 时 ↑ / ↓ 只落在命中项上;Home / End 到首 / 末个命中)。
+   * 返回目标行;没有更多命中 → null。
+   */
+  const findMatchTarget = (move: 'next' | 'previous' | 'first' | 'last'): ItemInstance<FileEntry> | null => {
+    if (findResult === null || findResult.matches.size === 0) return null;
+    const ids = rows.map((r) => (isDirLoadErrorRow(r) ? null : r.getId()));
+    const m = findResult.matches;
+    let index: number;
+    if (move === 'first') index = nextMatchIndex(ids, m, 0, 1, { inclusive: true });
+    else if (move === 'last') index = nextMatchIndex(ids, m, ids.length - 1, -1, { inclusive: true });
+    else {
+      const focusedId = tree.getState().focusedItem;
+      const cur = focusedId == null ? -1 : ids.indexOf(focusedId);
+      const step = move === 'next' ? 1 : -1;
+      index = nextMatchIndex(ids, m, cur >= 0 ? cur : step === 1 ? -1 : ids.length, step);
+    }
+    return index < 0 ? null : (rows[index] as ItemInstance<FileEntry>);
+  };
 
   // 跟随活动编辑器(VSCode explorer.autoReveal,默认开):活动文件换了(⌘P / 终端链接 / 编辑器 tab 切换等)→ 逐级展开父目录,
   // 文件出现在渲染列表里后经「新建后定位」同一机制(pendingReveal,不聚焦行)选中、设为树焦点项并滚动入视野;不移 DOM 焦点。
@@ -1170,6 +1263,54 @@ export function FolderTree({ root }: { root: string }) {
       prev?.path === path ? prev : { path, focusRow: false, inputSeq: treeInputSeqRef.current },
     );
   }, [activeEditorPath, autoReveal, root, expandAncestors]);
+
+  // 「在资源管理器视图中显示」(请求 reveal):逐级展开父目录,行出现后选中并聚焦(不论 DOM 焦点在哪)。未显示隐藏文件时
+  // 隐藏项无处可显示(VSCode 被 files.exclude 排除的文件同样选不中)→ 无操作。
+  const revealPath = useCallback(
+    (path: string) => {
+      if (pathEquals(path, root) || !isWithinRoot(path, root)) return;
+      if (!showHiddenRef.current && isHiddenWithinRoot(root, path)) return;
+      expandAncestors(path);
+      setPendingReveal({ path, focusRow: true, force: true, inputSeq: treeInputSeqRef.current });
+    },
+    [root, expandAncestors],
+  );
+
+  // 查找输入防抖后才匹配(大树逐键匹配 + 重渲会卡输入);关闭即清空匹配。
+  useEffect(() => {
+    if (!findOpen) {
+      setFindPattern('');
+      return;
+    }
+    const timer = setTimeout(() => setFindPattern(findInput), TREE_FIND_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [findOpen, findInput]);
+  // 打开(或已打开时再按 ⌥⌘F):输入框聚焦并全选(VSCode FindController.open → focus + select)
+  useEffect(() => {
+    if (!findOpen) return;
+    const el = findInputRef.current;
+    el?.focus();
+    el?.select();
+  }, [findOpen, findFocusSeq]);
+  // 筛选会话(筛选模式下查找条打开期间)结束时恢复开始时的展开状态(VSCode ExplorerFindProvider endFilterSession 恢复视图状态);
+  // 焦点项的祖先保持展开,焦点留在原处。
+  const filterActive = findOpen && findFilter;
+  const filterSessionRef = useRef<readonly string[] | null>(null);
+  const treeExpandedItemsRef = useRef(treeExpandedItems);
+  treeExpandedItemsRef.current = treeExpandedItems;
+  useEffect(() => {
+    if (filterActive) {
+      filterSessionRef.current ??= treeExpandedItemsRef.current;
+      return;
+    }
+    const snapshot = filterSessionRef.current;
+    if (snapshot === null) return;
+    filterSessionRef.current = null;
+    const keep = new Set(snapshot);
+    const focusedId = treeRef.current?.getState().focusedItem;
+    if (focusedId) for (let d = dirname(focusedId); !isSameOrInsidePath(d, root); d = dirname(d)) keep.add(d);
+    setExpandedItemsRef.current([...keep]);
+  }, [filterActive, root]);
 
   const treeApi = useMemo(() => ({ invalidateChildrenIds: refreshParent }), [refreshParent]);
   const mutateDeps = useMemo(() => ({ fs: coApi.fs }), []);
@@ -1618,6 +1759,8 @@ export function FolderTree({ root }: { root: string }) {
           refreshAllStable();
         } else if (request.kind === 'undo' || request.kind === 'redo') {
           runFileUndoStable(request.kind === 'undo');
+        } else if (request.kind === 'reveal') {
+          revealPath(request.path);
         } else if (request.kind === 'copyPath') {
           // 同右键「复制路径 / 复制相对路径」:焦点项在多选里 → 全部选中项(\n 拼接),否则焦点项
           const t = treeRef.current;
@@ -1630,7 +1773,7 @@ export function FolderTree({ root }: { root: string }) {
         }
         return true;
       }),
-    [root, startCreateAtFocus, refreshAllStable, runFileUndoStable, contextActions],
+    [root, startCreateAtFocus, refreshAllStable, runFileUndoStable, contextActions, revealPath],
   );
 
   // 删除 / 撤销新建确认框的未保存警告,按数量用单 / 复数句式:只删这一个脏文件 →「该文件……其编辑器」;
@@ -1971,6 +2114,50 @@ export function FolderTree({ root }: { root: string }) {
     await dropForeignFilesInto(e.dataTransfer.items, target, coApi.fs, refreshParent, confirmOverwrite, recordDropped);
   };
 
+  // 查找框按键:↑ / ↓ 在命中项间移动树焦点 + 选中(DOM 焦点留在框里);Enter 打开焦点所在的命中项(文件同树里 Enter:打开并
+  // 聚焦编辑器;文件夹:焦点交给树);⌥⌘F 全选框内文字(VSCode 再次 open)。Esc 由查找条根节点处理。IME 组合中的按键属于输入法。
+  const onFindInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e.nativeEvent)) return;
+    if (matchesHotkey(TREE_FIND_HOTKEY, e.nativeEvent, platform)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.select();
+      return;
+    }
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const target = findMatchTarget(e.key === 'ArrowDown' ? 'next' : 'previous');
+      if (target === null) return;
+      target.setFocused();
+      selectOnly(tree, target.getId());
+      const index = rowIndexOf(rows, target.getId());
+      if (index >= 0) virtualizer.scrollToIndex(index, { align: 'auto' });
+      return;
+    }
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const focusedId = tree.getState().focusedItem;
+    if (focusedId == null || findResult?.matches.has(focusedId) !== true) return;
+    const item = items.find((it) => it.getId() === focusedId);
+    if (item === undefined) return;
+    if (item.isFolder()) {
+      focusAndSelect(tree, item);
+      return;
+    }
+    selectOnly(tree, item.getId());
+    handleRowFileOpen(item.getId(), true);
+  };
+  const findCount = findResult?.matches.size ?? 0;
+  const findNoResults = findResult !== null && findCount === 0;
+  const findStatus =
+    findResult === null
+      ? ''
+      : findNoResults
+        ? tt('panels.explorer.find.no_results')
+        : translateCount('panels.explorer.find.results', findCount);
+  const findPlaceholder = tt(findFilter ? 'panels.explorer.find.placeholder_filter' : 'panels.explorer.find.placeholder_search');
+
   return (
     <div
       className="relative flex h-full w-full flex-col"
@@ -2001,6 +2188,55 @@ export function FolderTree({ root }: { root: string }) {
           className="absolute inset-x-0 top-0 z-10"
         />
       </div>
+      {findOpen && (
+        // 树内查找条(VSCode 树的 find widget,在树顶):输入框 + 命中数(读屏 live region)+「筛选」开关 + 关闭。Esc(焦点在条内任意处)关闭。
+        <div
+          className="flex items-center gap-1 border-b border-line bg-panel px-2 py-1"
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || isImeComposing(e.nativeEvent)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            closeFind();
+          }}
+        >
+          <Input
+            ref={findInputRef}
+            size="sm"
+            value={findInput}
+            onChange={(e) => setFindInput(e.target.value)}
+            onKeyDown={onFindInputKeyDown}
+            placeholder={findPlaceholder}
+            aria-label={findPlaceholder}
+            aria-invalid={findNoResults ? true : undefined}
+            spellCheck={false}
+            autoComplete="off"
+            className="min-w-0 flex-1"
+          />
+          <span
+            role="status"
+            className={`shrink-0 text-xs tabular-nums ${findNoResults ? 'text-error' : 'text-fg-dim'}`}
+          >
+            {findStatus}
+          </span>
+          <IconButton
+            size="xs"
+            aria-label={tt('panels.explorer.find.filter')}
+            title={tt('panels.explorer.find.filter')}
+            aria-pressed={findFilter}
+            onClick={() => setFindFilter((f) => !f)}
+          >
+            {FIND_FILTER_ICON}
+          </IconButton>
+          <IconButton
+            size="xs"
+            aria-label={tt('panels.explorer.find.close')}
+            title={tt('panels.explorer.find.close')}
+            onClick={closeFind}
+          >
+            {FIND_CLOSE_ICON}
+          </IconButton>
+        </div>
+      )}
       {dragActive && <DropOverlay targetDir={dropTargetDir} />}
       {creating && (
         <CreateInput
@@ -2033,7 +2269,7 @@ export function FolderTree({ root }: { root: string }) {
             if (visible) lastScrollTopRef.current = e.currentTarget.scrollTop;
           }}
         >
-          {items.length === 0 ? (
+          {visibleItems.length === 0 ? (
             renderEmptyState()
           ) : (
             <div
@@ -2041,7 +2277,34 @@ export function FolderTree({ root }: { root: string }) {
               // 只感知无名 tree。传本地化 treeLabel 给容器一个可访问名。
               {...tree.getContainerProps(tt('panels.explorer.tree_aria'))}
               {...{ [EXPLORER_FILE_TREE_ATTR]: '' }}
+              onKeyDownCapture={(e) => {
+                // 查找有多个命中时 ↑ / ↓ / Home / End 只在命中项间移动:在捕获阶段截住,不让 headless-tree(容器上的原生
+                // 监听)按普通行移动焦点。
+                if (!findOpen || findResult === null || findResult.matches.size < 2) return;
+                if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || tree.isRenamingItem()) return;
+                const move =
+                  e.key === 'ArrowDown' ? 'next' : e.key === 'ArrowUp' ? 'previous' : e.key === 'Home' ? 'first' : e.key === 'End' ? 'last' : null;
+                const el = e.target as HTMLElement;
+                if (move === null || el.tagName === 'INPUT' || el.closest?.('[role="treeitem"]') == null) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const target = findMatchTarget(move);
+                if (target !== null) focusAndSelect(tree, target);
+              }}
               onKeyDown={(e) => {
+                // 查找条打开时树里按 Esc 关闭查找(VSCode list.closeFind),焦点留在当前项
+                if (
+                  findOpen &&
+                  e.key === 'Escape' &&
+                  !isImeComposing(e.nativeEvent) &&
+                  (e.target as HTMLElement).tagName !== 'INPUT' &&
+                  !tree.isRenamingItem()
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  closeFind();
+                  return;
+                }
                 handleTreeKeyDown(e.nativeEvent, {
                   tree,
                   items,
@@ -2054,6 +2317,9 @@ export function FolderTree({ root }: { root: string }) {
                   onUndo,
                   onRedo,
                   onPage: pageFocus,
+                  // 空格 = VSCode filesExplorer.openFilePreserveFocus:预览打开、焦点留在树里
+                  previewFile: (path) => handleRowFileOpen(path, false),
+                  onFind: openFind,
                 });
               }}
               onFocus={(e) => {
@@ -2104,6 +2370,7 @@ export function FolderTree({ root }: { root: string }) {
                     hasClipboard={hasClipboard}
                     pluginMenuItems={pluginMenuItems}
                     indent={indent}
+                    findMatches={findResult?.matches.get(item.getId())}
                   />
                 );
               })}

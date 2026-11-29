@@ -103,7 +103,7 @@ async function pressEndFrom(first: string) {
 beforeEach(() => {
   h.range = { start: 0, end: 10 };
   h.scrollToIndex = vi.fn();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => cleanup());
 

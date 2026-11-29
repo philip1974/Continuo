@@ -13,3 +13,30 @@ export function compareFileNames(a: string, b: string): number {
   if (a.length !== b.length) return a.length < b.length ? -1 : 1;
   return a === b ? 0 : a < b ? -1 : 1;
 }
+
+/*---------------------------------------------------------------------------------------------
+ *  Ported from microsoft/vscode src/vs/base/common/comparers.ts(compareFileExtensionsDefault / extractExtension /
+ *  compareAndDisambiguateByLength)
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See https://github.com/microsoft/vscode/blob/main/LICENSE.txt
+ *--------------------------------------------------------------------------------------------*/
+// 资源管理器 explorer.sortOrder: type 的文件比较:先按扩展名(不分大小写、数字段按数值),同扩展名再按完整文件名
+// (compareFileNames)。点文件(`.gitignore`)算作无扩展名的名字。与 VSCode 的差异:同名兜底沿用 compareFileNames 的码元全序。
+
+const extensionCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'accent' });
+const FILE_NAME_MATCH = /^(.*?)(\.([^.]*))?$/;
+
+/** 文件名的扩展名(最后一个 `.` 之后;点文件 / 无 `.` → 空串)。 */
+function extractExtension(name: string): string {
+  const match = FILE_NAME_MATCH.exec(name);
+  return (match && match[1] && match[1].charAt(0) !== '.' && match[3]) || '';
+}
+
+export function compareFileExtensions(a: string, b: string): number {
+  const extA = extractExtension(a);
+  const extB = extractExtension(b);
+  const r = extensionCollator.compare(extA, extB);
+  if (r !== 0) return r;
+  if (extA.length !== extB.length) return extA.length < extB.length ? -1 : 1;
+  return compareFileNames(a, b);
+}

@@ -29,6 +29,7 @@ import {
   type TreeInstance,
 } from '@headless-tree/core';
 import type { FileEntry, IpcResult } from '@/lib/fs/types';
+import { sortExplorerEntries, type ExplorerSortOrder } from './explorer-sort';
 
 // 仅依赖 listDir 的最小 fs api 形状,便于 spec mock
 export interface FsForTree {
@@ -51,6 +52,8 @@ export interface CreateTreeConfigDeps {
    * 切换后由调用方刷新已加载目录。
    */
   showHidden?: () => boolean;
+  /** 排序方式(explorer.sortOrder),每次列子项时读取;缺省 default(listDir 原序)。切换后由调用方刷新已加载目录。 */
+  sortOrder?: () => ExplorerSortOrder;
   /**
    * 每次 getChildrenWithData 的结果:成功 null,失败 { code, message }。失败时 loader 仍返回 [],
    * 调用方据此区分「读取失败」与「空目录」(FolderTree 用于根目录的失败态 + 重试)。
@@ -138,6 +141,15 @@ export function filterHiddenEntries(
   return entries.filter((e) => !e.name.startsWith('.'));
 }
 
+/** 列目录结果 → 树的子项顺序:按 showHidden 过滤后按排序方式排序。loader 与不经 loader 的刷新共用。 */
+export function prepareTreeEntries(
+  entries: readonly FileEntry[],
+  showHidden: boolean,
+  sortOrder: ExplorerSortOrder,
+): readonly FileEntry[] {
+  return sortExplorerEntries(filterHiddenEntries(entries, showHidden), sortOrder);
+}
+
 /**
  * path 在 showHidden=false 时是否不可见:相对 root 的任一段以 . 开头(隐藏项本身,或隐藏目录下的项)。
  * root 自身的路径段不计(工作区本身可以在 . 开头的目录里)。
@@ -165,6 +177,7 @@ export function createDataLoader(deps: CreateTreeConfigDeps): FileTreeDataLoader
     onIpcWarn = (m, c) => console.warn('[explorer-tree]', m, c),
     onChildrenLoad,
     showHidden,
+    sortOrder,
   } = deps;
 
   return {
@@ -203,7 +216,9 @@ export function createDataLoader(deps: CreateTreeConfigDeps): FileTreeDataLoader
           return EMPTY_TREE_CHILDREN;
         }
         onChildrenLoad?.(itemId, null);
-        return buildTreeChildrenWithData(filterHiddenEntries(r.data, showHidden?.() ?? true));
+        return buildTreeChildrenWithData(
+          prepareTreeEntries(r.data, showHidden?.() ?? true, sortOrder?.() ?? 'default'),
+        );
       } catch (err) {
         const message = (err as Error).message;
         onIpcWarn(`listDir threw for ${itemId}: ${message}`, 'IPC_HANDLER_ERROR', itemId);
@@ -376,6 +391,14 @@ export function createTreeConfig(
           below.setFocused();
           tree.updateDomFocus();
         },
+      },
+      // 全选由 tree-keyboard 的 mod+A 处理(VSCode list.selectAll:按焦点项的父目录逐级扩大、只选显示中的行)。库预设
+      // 写死 Control+KeyA、选中 tree.getItems() 全部(含隐藏文件):mac 上 ⌃A 是行首而非全选,Windows / Linux 的 Ctrl+A
+      // 也交给 tree-keyboard → 关掉预设(同上:照抄 hotkey,isEnabled 恒 false)。
+      selectAll: {
+        hotkey: 'Control+KeyA',
+        isEnabled: () => false,
+        handler: () => {},
       },
       completeRenaming: {
         hotkey: 'Enter',

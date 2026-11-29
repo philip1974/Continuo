@@ -1,0 +1,67 @@
+// 树内查找的纯逻辑(tree-find.ts):模糊命中、筛选保留祖先、命中项间移动。见同目录 README。
+import { describe, expect, it } from 'vitest';
+import { computeTreeFind, nextMatchIndex } from '../../panels/Explorer/tree-find';
+
+const items = [
+  { id: '/w/src', name: 'src' },
+  { id: '/w/src/lib', name: 'lib' },
+  { id: '/w/src/lib/tree-find.ts', name: 'tree-find.ts' },
+  { id: '/w/src/main.ts', name: 'main.ts' },
+  { id: '/w/README.md', name: 'README.md' },
+];
+
+describe('computeTreeFind', () => {
+  it('空查询 → null(不查找)', () => {
+    expect(computeTreeFind(items, '', false, '/w')).toBeNull();
+  });
+
+  it('模糊匹配(字符按序出现、不分大小写),给出名字里命中字符的下标', () => {
+    const r = computeTreeFind(items, 'TF', false, '/w')!;
+    expect([...r.matches.keys()]).toEqual(['/w/src/lib/tree-find.ts']);
+    // t(0) … f(5)
+    expect(r.matches.get('/w/src/lib/tree-find.ts')).toEqual([0, 5]);
+    expect(r.kept).toBeNull();
+  });
+
+  it('不命中的项不在 matches 里', () => {
+    const r = computeTreeFind(items, 'zzz', false, '/w')!;
+    expect(r.matches.size).toBe(0);
+  });
+
+  it('筛选:保留命中项与其各级祖先目录(不含工作区根),其余不保留', () => {
+    const r = computeTreeFind(items, 'tree', true, '/w')!;
+    expect([...r.kept!].sort()).toEqual(['/w/src', '/w/src/lib', '/w/src/lib/tree-find.ts']);
+  });
+
+  it('筛选:目录自身命中也保留(其祖先同样保留)', () => {
+    const r = computeTreeFind(items, 'lib', true, '/w')!;
+    expect(r.matches.has('/w/src/lib')).toBe(true);
+    expect(r.kept!.has('/w/src')).toBe(true);
+    expect(r.kept!.has('/w/README.md')).toBe(false);
+  });
+});
+
+describe('nextMatchIndex', () => {
+  const ids = ['a', 'b', null, 'c', 'd'];
+  const m = new Map<string, readonly number[]>([
+    ['b', [0]],
+    ['d', [0]],
+  ]);
+
+  it('向下找下一个命中;到头不环绕 → -1', () => {
+    expect(nextMatchIndex(ids, m, 0, 1)).toBe(1);
+    expect(nextMatchIndex(ids, m, 1, 1)).toBe(4);
+    expect(nextMatchIndex(ids, m, 4, 1)).toBe(-1);
+  });
+
+  it('向上找;跳过读取失败行(null)', () => {
+    expect(nextMatchIndex(ids, m, 4, -1)).toBe(1);
+    expect(nextMatchIndex(ids, m, 1, -1)).toBe(-1);
+  });
+
+  it('inclusive:起点本身命中即返回;loop:到尾从头接着找', () => {
+    expect(nextMatchIndex(ids, m, 1, 1, { inclusive: true })).toBe(1);
+    expect(nextMatchIndex(ids, m, 4, 1, { loop: true })).toBe(1);
+    expect(nextMatchIndex(ids, m, 3, 1, { inclusive: true, loop: true })).toBe(4);
+  });
+});

@@ -1,0 +1,29 @@
+# 资源管理器树内查找(explorer-tree-find)
+
+行为契约:**文件树获焦时按 ⌥⌘F(Windows / Linux Ctrl+Alt+F)在树顶打开查找条,在显示中的行(已展开目录的子孙)里按
+名字模糊查找;「高亮」模式标出命中字符,「筛选」模式只留命中项及其祖先目录。**
+
+对齐 VSCode 树的查找(`src/vs/base/browser/ui/tree/abstractTree.ts` 的 `FindController` / `FindFilter`,`list.find`
+`listCommands.ts`:`CtrlCmd+Alt+F`;`workbench.list.defaultFindMode` 默认 highlight)。VSCode 的 `workbench.list.typeNavigationMode`
+默认 `automatic`:在树里直接键入仍是前缀跳转(本仓库 `explorer-tree` 主题的键入跳转保持不变),查找条只由 ⌥⌘F 打开。
+
+## 行为
+
+- 打开:树里按 ⌥⌘F → 树顶出现查找条,输入框获焦;读屏名称「键入以搜索」(筛选模式「键入以筛选」)。已打开时再按 → 输入框
+  获焦并全选。关闭后再打开,上次的查找词预填并全选(VSCode previousPattern)。
+- 匹配:输入停顿约 100ms 后匹配(大树防抖);名字模糊匹配(查询字符按序出现,不分大小写),命中字符高亮(`text-list-highlight`,
+  含高对比主题)。只查显示中的行 —— 折叠 / 未加载的目录不查(VSCode 资源管理器另接工作区文件搜索,这里交给 ⌘P)。
+- 键入后树焦点移到当前项或其后第一个命中项(首尾相接)并滚动入视野,DOM 焦点留在查找框;不改选中。
+- 命中数:查找条内 `role=status` 显示并播报「N 个结果」/「无结果」。
+- 「筛选」开关(aria-pressed):隐藏不命中的行,命中项的祖先目录保留;无命中时树为空、查找条仍在(不显示「文件夹为空」)。
+- 移动:查找框里 ↑ / ↓ 移到上一个 / 下一个命中项(树焦点 + 选中,DOM 焦点留在框里);树里命中 > 1 时 ↑ / ↓ / Home / End 只落在
+  命中项上(VSCode shouldAllowFocus),到头不动。
+- Enter(查找框):焦点所在的命中项是文件 → 打开并把焦点交给编辑器(同树里 Enter);是文件夹 → 焦点交给树。树里 Enter 照旧。
+- Esc(查找框或树里):关闭查找,高亮 / 筛选清除,DOM 焦点回树的焦点项(停在最后落到的命中项上)。
+- 筛选会话结束(关闭查找或切回高亮)时恢复开始筛选时的展开状态;焦点项的祖先保持展开。
+
+## 规范
+
+- `tree-find.spec.ts`:`computeTreeFind`(模糊命中与下标、筛选保留祖先、空查询)、`nextMatchIndex`
+- `folder-tree-find.spec.tsx`:FolderTree 里打开 / 高亮 / 命中数 / 筛选 / ↑↓ / Enter / Esc / 展开状态恢复 / 预填
+- e2e:`tests/e2e/explorer-tree-find.spec.ts`(真实 Electron:⌥⌘F 高亮、筛选、Esc)

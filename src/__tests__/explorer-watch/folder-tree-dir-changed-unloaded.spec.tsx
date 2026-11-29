@@ -81,7 +81,6 @@ beforeEach(() => {
   vi.mocked(coApi.fs.listDir).mockClear();
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
 });
 

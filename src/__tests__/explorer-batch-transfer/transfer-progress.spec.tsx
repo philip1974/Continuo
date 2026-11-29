@@ -116,7 +116,7 @@ beforeEach(() => {
   h.pending = [];
   vi.mocked(coApi.fs.copy).mockClear();
   Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true });
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useEditorStore.setState({ activeTabId: null });
   useExplorerClipboardStore.setState({ kind: 'copy', paths: ['/work/a.txt'] });
 });

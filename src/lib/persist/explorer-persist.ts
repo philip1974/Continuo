@@ -4,7 +4,7 @@
 //
 // 持久化字段范围(VSCode 风):
 //   ✅ workspace.root / recentRoots
-//   ✅ explorer.expandedPaths / sort
+//   ✅ explorer.expandedPaths(sort 只写保留位,排序是设置 explorer.sortOrder)
 //   ✅ pinned.paths
 //   ✅ editor.openFilePaths / activePath(M-Editor Step E5,session 恢复)
 //   ✅ editor.viewStates(打开中 tab 的选区 / 首行 / Markdown 滚动 / 图片缩放)/ mode(非默认的 Markdown 模式)
@@ -502,7 +502,8 @@ export function snapshotFromStores(
       // schema 维持兼容,继续写保留位 null;旧数据里的值在 hydrate 时被忽略。
       activePath: null,
       expandedPaths: copyPersistPathSet(e.expandedPaths),
-      sort: { ...e.sort },
+      // 排序已是用户设置 explorer.sortOrder(不在窗口段);磁盘 schema 维持兼容(旧版本读盘要求有该字段),写保留位默认值。
+      sort: { by: 'name', reverse: false },
     },
     layoutUi: { sidebarOpen: ui.sidebarOpen, sidebarWidth: ui.sidebarWidth },
     editor: {
@@ -557,10 +558,7 @@ export function hydrateStores(
   if (entry) {
     hydrateWindowSegment(entry);
   } else {
-    useExplorerStore.setState({
-      expandedPaths: new Set(),
-      sort: { by: 'name', reverse: false },
-    });
+    useExplorerStore.setState({ expandedPaths: new Set() });
     useLayoutUiStore.setState({
       sidebarOpen: true,
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
@@ -577,10 +575,8 @@ function hydrateWindowSegment(entry: ExplorerWindowEntry): void {
   // Markdown 模式在 tab 恢复(挂载编辑器)前回填,恢复出的 tab 直接按该模式挂载。
   if (entry.editor?.mode !== undefined) useEditorStore.setState({ mode: entry.editor.mode });
   restoreSearchInput(entry.search);
-  useExplorerStore.setState({
-    expandedPaths: new Set(entry.explorer.expandedPaths),
-    sort: entry.explorer.sort,
-  });
+  // entry.explorer.sort 不再回填(排序是用户设置 explorer.sortOrder)
+  useExplorerStore.setState({ expandedPaths: new Set(entry.explorer.expandedPaths) });
   if (entry.layoutUi) {
     useLayoutUiStore.setState({
       sidebarOpen: entry.layoutUi.sidebarOpen,
@@ -1153,12 +1149,7 @@ function hydrateStoresForNewWindow(
     // 这类目录永远进不了最近列表。
     recentRoots: root === null ? persisted : buildRecentRoots(persisted, root),
   });
-  // 主窗段的 sort 拿来当默认(同项目两窗口偏好排序应一致),无则 by:name
-  const primary = snap ? findWindowEntryBySeq(snap.windows, PRIMARY_WINDOW_SEQ) : null;
-  useExplorerStore.setState({
-    expandedPaths: new Set(),
-    sort: primary ? primary.explorer.sort : { by: 'name', reverse: false },
-  });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   usePinnedStore.setState({
     paths: snap ? copyPersistPaths(snap.pinned.paths) : EMPTY_PERSIST_PATHS,
   });

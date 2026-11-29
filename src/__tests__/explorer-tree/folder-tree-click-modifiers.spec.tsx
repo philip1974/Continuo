@@ -82,7 +82,7 @@ beforeEach(() => {
   h.editorFile = { openFileByPath: h.openFileByPath };
   vi.mocked(coApi.fs.trash).mockClear();
   vi.mocked(coApi.fs.copy).mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useExplorerClipboardStore.setState({ kind: null, paths: [] });
 });
 afterEach(() => {

@@ -84,6 +84,15 @@ export function CloseIcon({ size }: IconProps) {
   );
 }
 
+/** 由长到短的三条横线(VSCode codicon list-filter):树内查找的「筛选」开关。 */
+export function ListFilterIcon({ size }: IconProps) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3" />
+    </StrokeIcon>
+  );
+}
+
 /** 方块:停止 / 取消进行中的操作(搜索视图「取消搜索」)。 */
 export function StopIcon({ size }: IconProps) {
   return (

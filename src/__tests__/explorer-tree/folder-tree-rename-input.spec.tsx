@@ -117,7 +117,7 @@ beforeEach(() => {
   vi.mocked(coApi.fs.copy).mockClear();
   fsTree.clear();
   for (const [k, v] of initialTree()) fsTree.set(k, v);
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useExplorerClipboardStore.setState({ kind: null, paths: [] });
 });
 afterEach(() => {

@@ -974,6 +974,7 @@
 - [`explorer-commands.spec.ts`](./explorer-commands/explorer-commands.spec.ts)
 - [`header-new-target.spec.tsx`](./explorer-commands/header-new-target.spec.tsx)
 - [`menu-open-folder.spec.ts`](./explorer-commands/menu-open-folder.spec.ts)
+- [`reveal-in-explorer.spec.tsx`](./explorer-commands/reveal-in-explorer.spec.tsx)
 
 ## [explorer-confirm-drag-and-drop(误操作防护:资源管理器拖动前确认 / 外部拖入同名确认)](./explorer-confirm-drag-and-drop/README.md)
 
@@ -1096,6 +1097,11 @@
 - [`explorer-sidebar-window-clamp.spec.tsx`](./explorer-sidebar/explorer-sidebar-window-clamp.spec.tsx)
 - [`explorer-sidebar.spec.tsx`](./explorer-sidebar/explorer-sidebar.spec.tsx)
 
+## [资源管理器排序方式(explorer-sort-order)](./explorer-sort-order/README.md)
+
+- [`explorer-sort-order.spec.ts`](./explorer-sort-order/explorer-sort-order.spec.ts)
+- [`folder-tree-sort-order.spec.tsx`](./explorer-sort-order/folder-tree-sort-order.spec.tsx)
+
 ## [explorer-stores (M-Explorer Step 3)](./explorer-stores/README.md)
 
 - [`explorer.spec.ts`](./explorer-stores/explorer.spec.ts)
@@ -1137,8 +1143,14 @@
 - [`folder-tree-rename-input.spec.tsx`](./explorer-tree/folder-tree-rename-input.spec.tsx)
 - [`folder-tree-row-memo.spec.tsx`](./explorer-tree/folder-tree-row-memo.spec.tsx)
 - [`folder-tree-scroll-to-item.spec.tsx`](./explorer-tree/folder-tree-scroll-to-item.spec.tsx)
+- [`folder-tree-select-all-space.spec.tsx`](./explorer-tree/folder-tree-select-all-space.spec.tsx)
 - [`tree-config.spec.ts`](./explorer-tree/tree-config.spec.ts)
 - [`tree-keyboard.spec.ts`](./explorer-tree/tree-keyboard.spec.ts)
+
+## [资源管理器树内查找(explorer-tree-find)](./explorer-tree-find/README.md)
+
+- [`folder-tree-find.spec.tsx`](./explorer-tree-find/folder-tree-find.spec.tsx)
+- [`tree-find.spec.ts`](./explorer-tree-find/tree-find.spec.ts)
 
 ## [explorer-watch (M-Explorer Step 6)](./explorer-watch/README.md)
 

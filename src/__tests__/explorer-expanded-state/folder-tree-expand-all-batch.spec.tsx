@@ -75,7 +75,6 @@ import { FolderTree } from '../../panels/Explorer/FolderTree';
 beforeEach(() => {
   useExplorerStore.setState({
     expandedPaths: new Set(['/elsewhere/x']),
-    sort: { by: 'name', reverse: false },
   });
 });
 

@@ -52,3 +52,37 @@ test('命令面板「新建文件」:焦点在 src 行 → 在 src 下创建并�
   ]);
   await expect(window.locator('.cm-content')).toBeFocused({ timeout: 10_000 });
 });
+
+const REVEAL_COMMAND = /(在资源管理器视图中显示活动文件|Reveal Active File in Explorer View|탐색기 보기에서 활성 파일 표시)/;
+const REVEAL_TAB_ITEM = /^(在资源管理器视图中显示|Reveal in Explorer View|탐색기 보기에 표시)$/;
+
+test('命令面板「在资源管理器视图中显示活动文件」/ tab 右键:展开折叠的父目录,选中并聚焦活动文件的行', async ({ window }) => {
+  // 测焦点:关掉 Playwright 的焦点模拟,按真实焦点判定
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  const src = window.getByRole('treeitem', { name: /^src$/ }).first();
+  await src.click();
+  await window.locator('text=a.ts').first().dblclick();
+  const cm = window.locator('.cm-content');
+  await expect(cm).toBeFocused({ timeout: 10_000 });
+  // 折叠 src(a.ts 不再显示),焦点回编辑器
+  await src.click();
+  await expect(window.getByRole('treeitem', { name: /^a\.ts$/ })).toHaveCount(0);
+  await cm.click();
+  await expect(cm).toBeFocused();
+
+  await openCommandPalette(window);
+  await commandPaletteInput(window).fill('Reveal Active File in Explorer');
+  await window.getByRole('listbox', { name: COMMAND_LIST }).getByRole('option').filter({ hasText: REVEAL_COMMAND }).first().click();
+  const aRow = window.getByRole('treeitem', { name: /^a\.ts$/ }).first();
+  await expect(aRow).toBeFocused({ timeout: 5_000 });
+  await expect(aRow).toHaveAttribute('aria-selected', 'true');
+  await expect(src).toHaveAttribute('aria-expanded', 'true');
+
+  // tab 右键同一定位
+  await src.click();
+  await expect(window.getByRole('treeitem', { name: /^a\.ts$/ })).toHaveCount(0);
+  await window.getByRole('tab', { name: /a\.ts/ }).first().click({ button: 'right' });
+  await window.getByRole('menuitem', { name: REVEAL_TAB_ITEM }).click();
+  await expect(aRow).toBeFocused({ timeout: 5_000 });
+});

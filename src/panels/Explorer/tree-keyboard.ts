@@ -30,7 +30,9 @@ export type TreeKeyCommand =
   | 'undo'
   | 'redo'
   | 'openToSide'
-  | 'findInFolder';
+  | 'findInFolder'
+  | 'selectAll'
+  | 'find';
 
 /** 剪切 / 复制 / 粘贴 / 重命名的树内键位(右键菜单右侧显示同一来源;树内键不经快捷键设置,不可改绑)。 */
 export const TREE_KEY_HOTKEYS = { cut: 'mod+x', copy: 'mod+c', paste: 'mod+v', rename: 'f2' } as const;
@@ -44,6 +46,11 @@ export const OPEN_TO_SIDE_HOTKEY = 'ctrl+enter';
 /** 在文件夹中查找(VSCode filesExplorer.findInFolder:⇧⌥F,资源管理器聚焦且焦点项是文件夹)。 */
 export const FIND_IN_FOLDER_HOTKEY = 'shift+alt+f';
 
+/** 全选(VSCode list.selectAll:mac ⌘A,其它 Ctrl+A)。 */
+export const TREE_SELECT_ALL_HOTKEY = 'mod+a';
+/** 打开树内查找条(VSCode list.find:mac ⌥⌘F,其它 Ctrl+Alt+F)。 */
+export const TREE_FIND_HOTKEY = 'mod+alt+f';
+
 /** 移到废纸篓的主键位:mac ⌘⌫(另认 Delete),其它 Delete。 */
 export function trashHotkey(platform: Platform): string {
   return platform === 'mac' ? 'cmd+backspace' : 'delete';
@@ -51,7 +58,8 @@ export function trashHotkey(platform: Platform): string {
 
 /**
  * VSCode Explorer 键位:Enter 打开(文件)/ 切换展开(目录);Delete 移到废纸篓(mac 另有 ⌘⌫);
- * mod+C / mod+X / mod+V 复制 / 剪切 / 粘贴(mod = mac ⌘、其它 Ctrl);mod+Z / mod+shift+Z(非 mac 另 Ctrl+Y)撤销 / 重做文件操作。
+ * mod+C / mod+X / mod+V 复制 / 剪切 / 粘贴(mod = mac ⌘、其它 Ctrl);mod+Z / mod+shift+Z(非 mac 另 Ctrl+Y)撤销 / 重做文件操作;
+ * mod+A 全选;mod+alt+F 打开树内查找。
  */
 export function matchTreeKeyCommand(e: KeyboardEvent, platform: Platform): TreeKeyCommand | null {
   if (matchesHotkey('enter', e, platform)) return 'open';
@@ -65,6 +73,8 @@ export function matchTreeKeyCommand(e: KeyboardEvent, platform: Platform): TreeK
   if (matchesHotkey(TREE_UNDO_HOTKEY, e, platform)) return 'undo';
   if (matchesHotkey(TREE_REDO_HOTKEY, e, platform)) return 'redo';
   if (platform !== 'mac' && matchesHotkey('ctrl+y', e, platform)) return 'redo';
+  if (matchesHotkey(TREE_SELECT_ALL_HOTKEY, e, platform)) return 'selectAll';
+  if (matchesHotkey(TREE_FIND_HOTKEY, e, platform)) return 'find';
   return null;
 }
 
@@ -127,6 +137,10 @@ export interface TreeKeyContext {
    * 未提供则不处理这两个键。
    */
   readonly onPage?: (direction: 1 | -1) => void;
+  /** 空格预览打开文件、焦点留在树里(VSCode filesExplorer.openFilePreserveFocus);未提供则空格只用于键入跳转。 */
+  readonly previewFile?: (path: string) => void;
+  /** mod+alt+F 打开树内查找条(VSCode list.find);未提供则不处理。 */
+  readonly onFind?: () => void;
 }
 
 /** 翻页计算用的列表视图:各行高度(下标同虚拟列表的行)、滚动位置、可视高度;不可聚焦的行(读取失败行)跳过。 */
@@ -358,6 +372,40 @@ export function focusedTargetDir(
   return focused.isFolder() ? focused.getId() : dirname(focused.getId());
 }
 
+/*---------------------------------------------------------------------------------------------
+ *  Ported from microsoft/vscode src/vs/workbench/browser/actions/listCommands.ts(list.selectAll 的树分支)
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See https://github.com/microsoft/vscode/blob/main/LICENSE.txt
+ *--------------------------------------------------------------------------------------------*/
+/**
+ * 全选的目标(VSCode list.selectAll):范围 = 起点项的父目录 —— 起点取焦点项(它不在选中里时),否则第一个选中项;
+ * 都没有 → 整棵树。选中范围内所有显示中的项(已展开目录的子孙,即 items 里位于范围之下的行);范围不是根、且原选中数
+ * 已等于范围内的项数(再按一次)→ 把范围目录本身也加进来,下一次就以它的父目录为范围,逐级扩大。
+ * items:实际渲染的行(隐藏文件 / 查找过滤之外的不选)。
+ */
+export function selectAllTargets(
+  items: readonly ItemInstance<FileEntry>[],
+  focusedId: string | undefined,
+  selected: readonly string[],
+  rootPath: string,
+): string[] {
+  const rendered = new Set<string>();
+  for (const it of items) rendered.add(it.getId());
+  const selection = selected.filter((id) => rendered.has(id));
+  let start: string | undefined;
+  if (focusedId !== undefined && (selection.length === 0 || !selection.includes(focusedId))) start = focusedId;
+  if (start === undefined && selection.length > 0) start = selection[0];
+  const scope = start === undefined ? rootPath : dirname(start);
+  const atRoot = pathEquals(scope, rootPath) || !isSameOrInsidePath(rootPath, scope);
+  const next: string[] = [];
+  for (const it of items) {
+    const id = it.getId();
+    if (atRoot || (!pathEquals(id, scope) && isSameOrInsidePath(scope, id))) next.push(id);
+  }
+  if (!atRoot && selection.length === next.length) next.unshift(scope);
+  return next;
+}
+
 /**
  * 处理树容器上的 keydown。返回是否消费了该键(已 preventDefault + stopPropagation)。
  * 输入框(重命名)内的按键、重命名进行中一律不处理。
@@ -398,6 +446,16 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
       const run = command === 'undo' ? ctx.onUndo : ctx.onRedo;
       if (!run) return false;
       run();
+      return consume();
+    }
+    if (command === 'find') {
+      if (!ctx.onFind) return false;
+      ctx.onFind();
+      return consume();
+    }
+    if (command === 'selectAll') {
+      // 截住浏览器默认的全选页面文字;mac 上库预设的 ⌃A 已在 tree-config 关掉
+      tree.setSelectedItems(selectAllTargets(items, focused?.getId(), tree.getState().selectedItems ?? [], ctx.rootPath));
       return consume();
     }
     if (rawFocused && !focused) return false;
@@ -467,7 +525,21 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
   const ta = ctx.typeAhead;
   const t = (ctx.now ?? Date.now)();
   if (t - ta.at > TYPE_AHEAD_RESET_MS) ta.query = '';
-  if (e.key === ' ' && ta.query === '') return false;
+  if (e.key === ' ' && ta.query === '') {
+    // 无键入前缀的空格(VSCode):文件 → 预览打开、焦点留在树里(filesExplorer.openFilePreserveFocus);
+    // 目录 → 切换展开(list.toggleExpand)。都截住默认的滚动。Shift+空格不处理。
+    if (e.shiftKey || !focused || (rawFocused && !focused)) return false;
+    if (focused.isFolder()) {
+      if (focused.isExpanded()) focused.collapse();
+      else focused.expand();
+    } else {
+      if (!ctx.previewFile) return false;
+      ctx.previewFile(focused.getId());
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
   ta.query += e.key;
   ta.at = t;
   const fromId = focused?.getId();

@@ -91,7 +91,7 @@ const wheelTo = (start: number) =>
 
 beforeEach(() => {
   h.range = { start: 0, end: 10 };
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => cleanup());
 

@@ -128,7 +128,7 @@ beforeEach(() => {
   vi.mocked(coApi.fs.trash).mockClear();
   vi.mocked(coApi.fs.copy).mockClear();
   h.settings = {};
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useExplorerClipboardStore.setState({ kind: null, paths: [] });
   // 活动编辑器是全局 store:上一用例打开的文件若留着,本用例挂载时 autoReveal 会去定位它,与用例自己的点击 / 按键竞争
   useEditorStore.setState({ activeTabId: null });

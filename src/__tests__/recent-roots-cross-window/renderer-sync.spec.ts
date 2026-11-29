@@ -19,7 +19,7 @@ import {
 
 beforeEach(() => {
   useWorkspaceStore.setState({ root: null, recentRoots: [] });
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   usePinnedStore.setState({ paths: [] });
   useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
 });

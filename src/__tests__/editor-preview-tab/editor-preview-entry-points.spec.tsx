@@ -56,7 +56,7 @@ const row = (container: HTMLElement, p: string) => container.querySelector(`[tit
 beforeEach(() => {
   h.openFileByPath.mockClear();
   h.openFileInEditor.mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => cleanup());
 

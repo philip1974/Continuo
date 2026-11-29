@@ -30,7 +30,6 @@ function resetAll(): void {
   useWorkspaceStore.setState({ root: null, recentRoots: [] });
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
   usePinnedStore.setState({ paths: [] });
   useLayoutUiStore.setState({

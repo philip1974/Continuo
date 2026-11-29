@@ -97,7 +97,7 @@ beforeEach(() => {
   h.failDirs = new Set();
   vi.mocked(coApi.fs.copy).mockClear();
   vi.spyOn(notify, 'error').mockImplementation(() => '');
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useExplorerClipboardStore.setState({ kind: null, paths: [] });
   __resetExplorerRequestsForTest();
 });

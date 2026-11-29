@@ -6,12 +6,6 @@ import {
   PATH_STR_MAX,
 } from '../../electron/shared/explorer-persistence-schema';
 
-export type ExplorerSortBy = 'name' | 'mtime' | 'ctime' | 'size';
-export interface ExplorerSort {
-  by: ExplorerSortBy;
-  reverse: boolean;
-}
-
 type ExplorerState = {
   // 注:Explorer 焦点 / 单选锚点现由 headless-tree 的 selection state 持有,
   // 不在本 store。曾有的 `activePath`(打磨 R18)与 `search`/`setSearch`(打磨 R19)
@@ -19,29 +13,20 @@ type ExplorerState = {
   // 实际交互重新引入 search。文件级"活跃 tab 恢复"由 editor.activePath 负责。
   /** 树展开状态(持久化). */
   expandedPaths: ReadonlySet<string>;
-  /**
-   * 排序配置(持久化)。**Reserved scaffolding**:FolderTree/tree-config 目前
-   * 直接用 fs.listDir 的顺序,尚未按 sort 排序,Header 也无排序 UI(打磨 R20:
-   * 已确认未接线)。与已删的 activePath/search 不同 —— sort 是唯一、强类型
-   * (ExplorerSortBy 全枚举)、已持久化的用户偏好,无替代实现,是为「Explorer
-   * 排序」功能预留的脚手架,故保留 store 字段 + 持久化通路 ready;接 Explorer
-   * 排序 UI 时把 sort 接到 getChildrenWithData 的 children 排序即可。
-   */
-  sort: ExplorerSort;
+  // 排序不在本 store:VSCode explorer.sortOrder 是用户设置(见 core-setting-specs EXPLORER_SORT_ORDER)。explorer.json 的
+  // 窗口段仍写 sort 保留位(旧版本读盘要求有该字段),hydrate 时忽略。
 
   setExpandedPaths: (paths: Iterable<string>) => void;
   /** 路径已移走(改名 / 移动):旧路径及其后代前缀替换为新路径,保留展开状态。 */
   renameExpanded: (oldPath: string, newPath: string) => void;
   /** 路径已删除:移除这些路径及其后代的展开状态。 */
   forgetExpanded: (removedPaths: readonly string[]) => void;
-  setSort: (sort: ExplorerSort) => void;
 };
 
 const EMPTY_EXPANDED_PATHS: ReadonlySet<string> = new Set();
 
 export const useExplorerStore = create<ExplorerState>((set, get) => ({
   expandedPaths: EMPTY_EXPANDED_PATHS,
-  sort: { by: 'name', reverse: false },
 
   setExpandedPaths: (paths) =>
     set((s) => {
@@ -79,12 +64,6 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
     if (next !== null) get().setExpandedPaths(next);
   },
 
-  setSort: (sort) =>
-    set((s) =>
-      s.sort.by === sort.by && s.sort.reverse === sort.reverse
-        ? s
-        : { sort },
-    ),
 }));
 
 /**

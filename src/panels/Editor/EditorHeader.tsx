@@ -43,11 +43,12 @@ import {
   isEditorActionVisible,
   type EditorActionSpec,
 } from '@/plugins/registries/EditorActionRegistry';
-import { stripRootPrefix } from '@/lib/path-cross';
+import { isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import { TabContextMenu, type TabMenuEntry } from '@/lib/TabContextMenu';
 import { tabCloseTargets, type TabCloseKind } from '@/lib/tab-close-targets';
 import { copyToClipboardOrNotify } from '@/panels/Explorer/copy-to-clipboard';
 import { revealPathOrNotify } from '@/panels/Explorer/reveal-or-notify';
+import { revealInExplorerView } from '@/panels/Explorer/explorer-commands';
 import { COPY_FILE_PATH_COMMAND_ID, COPY_RELATIVE_FILE_PATH_COMMAND_ID } from '@/panels/Explorer/explorer-requests';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { tabLabelDescriptions } from './tab-label-description';
@@ -148,6 +149,12 @@ function useTabOverflowFades(wrapper: RefObject<HTMLDivElement | null>, tabsKey:
     };
   }, [wrapper, tabsKey]);
   return fades;
+}
+
+/** 文件在当前工作区内(根本身除外):tab 右键「在资源管理器视图中显示」只对它们出现(菜单打开时读取)。 */
+function revealableInExplorer(path: string): boolean {
+  const root = useWorkspaceStore.getState().root;
+  return root !== null && !pathEquals(root, path) && isSameOrInsidePath(root, path);
 }
 
 /**
@@ -432,6 +439,11 @@ export const EditorHeader = memo(function EditorHeader({
           onSelect: () => void revealPathOrNotify(tab.filePath),
           disabled: tab.orphaned === true || untitled,
         },
+        // VSCode EditorTitleContext 2_files:「在 Finder 中显示」(order 0)之后的「在资源管理器视图中显示」(order 1),只对工作区内的
+        // 文件显示(VSCode revealInExplorer 对工作区外的资源转去「打开的编辑器」视图,Continuo 没有该视图)。BDD: src/__tests__/tab-context-menu/
+        ...(revealableInExplorer(tab.filePath) && !tab.orphaned && !untitled
+          ? ([{ label: t('shell.tab.ctx.reveal_in_explorer'), onSelect: () => revealInExplorerView(tab.filePath) }] satisfies TabMenuEntry[])
+          : []),
         'separator',
         // VSCode 编辑器 tab 右键「向右拆分 / 向下拆分」:以该 tab 的文件拆出新组(BDD: src/__tests__/editor-groups/)
         {

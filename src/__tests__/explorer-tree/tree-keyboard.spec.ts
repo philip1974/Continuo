@@ -9,6 +9,7 @@ import {
   handleTreeKeyDown,
   matchTreeKeyCommand,
   pageFocusTarget,
+  selectAllTargets,
   type PageView,
   type TreeKeyContext,
 } from '../../panels/Explorer/tree-keyboard';
@@ -37,6 +38,48 @@ describe('matchTreeKeyCommand', () => {
     expect(matchTreeKeyCommand(ev({ key: 'x', ctrlKey: true }), 'other')).toBe('cut');
     expect(matchTreeKeyCommand(ev({ key: 'v', ctrlKey: true }), 'other')).toBe('paste');
     expect(matchTreeKeyCommand(ev({ key: 'v', ctrlKey: true, shiftKey: true }), 'other')).toBeNull();
+  });
+});
+
+describe('matchTreeKeyCommand · 全选 / 查找', () => {
+  it('全选:mac ⌘A,其它 Ctrl+A(VSCode list.selectAll);mac 上 ⌃A 不算', () => {
+    expect(matchTreeKeyCommand(ev({ key: 'a', code: 'KeyA', metaKey: true }), 'mac')).toBe('selectAll');
+    expect(matchTreeKeyCommand(ev({ key: 'a', code: 'KeyA', ctrlKey: true }), 'mac')).toBeNull();
+    expect(matchTreeKeyCommand(ev({ key: 'a', code: 'KeyA', ctrlKey: true }), 'other')).toBe('selectAll');
+  });
+
+  it('查找:mac ⌥⌘F,其它 Ctrl+Alt+F(VSCode list.find)', () => {
+    expect(matchTreeKeyCommand(ev({ key: 'ƒ', code: 'KeyF', metaKey: true, altKey: true }), 'mac')).toBe('find');
+    expect(matchTreeKeyCommand(ev({ key: 'f', code: 'KeyF', ctrlKey: true, altKey: true }), 'other')).toBe('find');
+    expect(matchTreeKeyCommand(ev({ key: 'f', code: 'KeyF', metaKey: true }), 'mac')).toBeNull();
+  });
+});
+
+describe('selectAllTargets(VSCode list.selectAll 的树分支)', () => {
+  const items = ['/w/a', '/w/a/x.ts', '/w/a/y.ts', '/w/b.ts', '/w/c.ts'].map(
+    (id) => ({ getId: () => id }) as unknown as ItemInstance<FileEntry>,
+  );
+
+  it('焦点项在根下:选中全部显示中的行', () => {
+    expect(selectAllTargets(items, '/w/b.ts', ['/w/b.ts'], '/w')).toEqual(['/w/a', '/w/a/x.ts', '/w/a/y.ts', '/w/b.ts', '/w/c.ts']);
+  });
+
+  it('焦点项在子目录里:先选它的兄弟;再按一次加上父目录;再按扩大到上一级', () => {
+    const first = selectAllTargets(items, '/w/a/x.ts', ['/w/a/x.ts'], '/w');
+    expect(first).toEqual(['/w/a/x.ts', '/w/a/y.ts']);
+    const second = selectAllTargets(items, '/w/a/x.ts', first, '/w');
+    expect(second).toEqual(['/w/a', '/w/a/x.ts', '/w/a/y.ts']);
+    const third = selectAllTargets(items, '/w/a/x.ts', second, '/w');
+    expect(third).toEqual(['/w/a', '/w/a/x.ts', '/w/a/y.ts', '/w/b.ts', '/w/c.ts']);
+  });
+
+  it('焦点项不在选中里 → 以焦点项为起点;没有焦点也没有选中 → 全部', () => {
+    expect(selectAllTargets(items, '/w/a/y.ts', ['/w/b.ts'], '/w')).toEqual(['/w/a/x.ts', '/w/a/y.ts']);
+    expect(selectAllTargets(items, undefined, [], '/w')).toHaveLength(5);
+  });
+
+  it('只选显示中的行:选中集合里看不见的项不计入', () => {
+    expect(selectAllTargets(items, '/w/a/x.ts', ['/w/a/x.ts', '/w/a/hidden'], '/w')).toEqual(['/w/a/x.ts', '/w/a/y.ts']);
   });
 });
 

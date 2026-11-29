@@ -1,5 +1,5 @@
-// explorer.json 中 explorer.sort 可解析、hydrate 不报错 + 文件树正常渲染.
-// 排序尚未接到树上(explorer.store 的 sort 是预留脚手架,FolderTree 直接用 listDir 顺序),故不断言顺序.
+// explorer.json 中旧版写下的 explorer.sort 可解析、hydrate 不报错 + 文件树正常渲染.
+// 排序是用户设置 explorer.sortOrder(见 explorer-sort-order.spec.ts),窗口段的 sort 只是保留位,读盘时忽略 → 仍按 default 排.
 import { expect, test } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { expandTreeItem, explorerTreeItem } from './helpers/explorer';
 import { launchContinuo } from './helpers/launch';
 
-test('explorer.sort=mtime+reverse 可解析 → 文件树正常渲染(排序尚未实现)', async () => {
+test('旧版 explorer.sort=mtime+reverse 可解析 → 文件树正常渲染、按 default(名字)排序', async () => {
   const ud = mkdtempSync(path.join(tmpdir(), 'continuo-sort-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'continuo-sort-ws-'));
   try {
@@ -47,10 +47,12 @@ test('explorer.sort=mtime+reverse 可解析 → 文件树正常渲染(排序尚�
       timeout: 10_000,
     });
 
-    // 排序尚未接到树上:只验证三个文件都已渲染.
-    await expect(explorerTreeItem(win, /^a\.ts$/)).toBeVisible();
-    await expect(explorerTreeItem(win, /^b\.ts$/)).toBeVisible();
+    // 旧的 sort 字段被忽略:按 default(名字)排序,不是 mtime 倒序
     await expect(explorerTreeItem(win, /^c\.ts$/)).toBeVisible();
+    const names = await win
+      .getByRole('treeitem')
+      .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop()));
+    expect(names.filter((n) => n?.endsWith('.ts'))).toEqual(['a.ts', 'b.ts', 'c.ts']);
 
     await app.close();
   } finally {

@@ -91,6 +91,13 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - macOS 按住 ⌘ 时其它键无 keyup:按 ⌘ 组合后从库的 pressedKeys 摘掉该键,之后方向键照常
 - 键入可打印字符:跳到名称以已键入前缀开头的项(不分大小写、环绕;停顿 800ms 重置;同一字母重复按则在
   同首字母项间循环),选中跟随
+- 空格(`folder-tree-select-all-space.spec.tsx`;无键入前缀时;已有前缀的空格仍算进前缀):文件 → 预览打开(同单击),
+  焦点留在树里(VSCode `filesExplorer.openFilePreserveFocus`);目录 → 切换展开(VSCode `list.toggleExpand`);都阻止默认滚动。
+  与 VSCode 的差异:多选时只打开焦点项(VSCode 打开选中的全部文件)
+- mod+A 全选(mac ⌘A、其它 Ctrl+A,VSCode `list.selectAll`,`selectAllTargets`):范围 = 焦点项(不在选中里时;否则第一个选中项)
+  的父目录,选中范围内显示中的行(已展开目录的子孙);再按一次把该目录也加进来,下一次扩大到上一级;根下即全部显示中的行。
+  阻止浏览器全选页面文字。headless-tree 预设的 Control+A(选中含隐藏项的全部 `getItems()`)关掉:mac 上 ⌃A 不全选
+- mod+alt+F(mac ⌥⌘F,VSCode `list.find`):打开树内查找条,见 `src/__tests__/explorer-tree-find/`
 - 重命名输入框内的按键、重命名进行中:以上都不触发
 
 ## 行的键盘焦点样式(`file-row-focus-style.spec.ts`)

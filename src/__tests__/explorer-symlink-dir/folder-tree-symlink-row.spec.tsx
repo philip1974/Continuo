@@ -68,7 +68,7 @@ const row = (container: HTMLElement, p: string) =>
 beforeEach(() => {
   h.openFileByPath = vi.fn(async () => ({ ok: true as const }));
   h.editorFile = { openFileByPath: h.openFileByPath };
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useExplorerClipboardStore.setState({ kind: null, paths: [] });
 });
 afterEach(() => {

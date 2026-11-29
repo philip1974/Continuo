@@ -26,12 +26,15 @@ import { useQuickOpenStore } from '@/plugins/quick-open/store';
 import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import { useOpenRecentStore } from '@/plugins/open-recent/store';
 import { focusMainWindowFromPopout } from '@/shell/dock/main-window-focus';
+import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
 
 export const NEW_FILE_COMMAND_ID = 'explorer.newFile';
 export const NEW_FOLDER_COMMAND_ID = 'explorer.newFolder';
 export const OPEN_FOLDER_COMMAND = { id: 'workbench.action.files.openFolder', hotkey: 'mod+o' } as const;
 export const SHOW_EXPLORER_COMMAND = { id: 'workbench.view.explorer', hotkey: 'mod+shift+e' } as const;
 export const OPEN_RECENT_COMMAND_ID = 'workbench.action.openRecent';
+/** 在资源管理器视图中显示活动文件(VSCode ShowActiveFileInExplorer,无默认键;命令在 editor-commands 注册)。 */
+export const SHOW_ACTIVE_FILE_IN_EXPLORER_COMMAND_ID = 'workbench.files.action.showActiveFileInExplorer';
 
 /** 打开「打开最近的文件夹」Quick Pick(与命令面板 / Quick Open 互斥)。 */
 export function openRecentPicker(): void {
@@ -49,6 +52,18 @@ export function showExplorer(): void {
   if (root) requestExplorer({ kind: 'focusTree', root });
   // 无工作区:等侧栏渲染出来(下一帧)再按 F6 的侧栏规则聚焦(第一个控件 =「打开文件夹」)。
   else requestAnimationFrame(() => focusWorkbenchPart('sidebar'));
+}
+
+/**
+ * 在资源管理器视图中显示 path(VSCode revealInExplorer):只认工作区内的路径(工作区外 / 根本身 → 无操作);显示侧栏,
+ * 文件树逐级展开父目录、选中并聚焦该行(文件树未挂载时请求挂起到挂载后)。
+ */
+export function revealInExplorerView(path: string): void {
+  const root = useWorkspaceStore.getState().root;
+  if (!root || pathEquals(root, path) || !isSameOrInsidePath(root, path)) return;
+  focusMainWindowFromPopout();
+  useLayoutUiStore.getState().setSidebarOpen(true);
+  requestExplorer({ kind: 'reveal', path });
 }
 
 /**

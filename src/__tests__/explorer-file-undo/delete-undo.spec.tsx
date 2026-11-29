@@ -120,7 +120,7 @@ beforeEach(() => {
   vi.mocked(coApi.fs.copy).mockClear();
   vi.mocked(coApi.fs.readForUndo).mockClear();
   vi.mocked(coApi.fs.writeBinary).mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useExplorerClipboardStore.setState({ kind: null, paths: [] });
   useEditorStore.setState({ activeTabId: null });
 });

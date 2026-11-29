@@ -22,7 +22,12 @@ export type ExplorerRequest =
   /** 撤销 / 重做文件操作(命令 explorer.undo / explorer.redo)。 */
   | { readonly kind: 'undo' | 'redo' }
   /** 复制树焦点项 / 多选项的路径(命令 copyFilePath / copyRelativeFilePath 在树获焦时;BDD: src/__tests__/explorer-commands/)。 */
-  | { readonly kind: 'copyPath'; readonly relative: boolean };
+  | { readonly kind: 'copyPath'; readonly relative: boolean }
+  /**
+   * 在树里显示 path(命令 workbench.files.action.showActiveFileInExplorer / tab 右键「在资源管理器视图中显示」):逐级展开
+   * 父目录,选中并聚焦该行(VSCode revealInExplorer:explorerService.select(uri, 'force') + explorerView.focus())。
+   */
+  | { readonly kind: 'reveal'; readonly path: string };
 
 /** 处理请求;返回 false = 不归自己(如 root 不符),请求继续挂起。 */
 type RequestHandler = (request: ExplorerRequest) => boolean;

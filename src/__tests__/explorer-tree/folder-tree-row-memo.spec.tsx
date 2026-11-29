@@ -115,7 +115,7 @@ async function mount() {
 beforeEach(() => {
   h.renders.clear();
   h.range = { start: 0, end: 10 };
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useExplorerClipboardStore.setState({ kind: null, paths: [] });
 });
 afterEach(() => cleanup());

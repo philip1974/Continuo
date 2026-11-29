@@ -23,7 +23,6 @@ const RESET = () => {
   useWorkspaceStore.setState({ root: null, recentRoots: [] });
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
   usePinnedStore.setState({ paths: [] });
   useLayoutUiStore.setState({
@@ -62,7 +61,6 @@ describe('snapshotFromStores', () => {
     useWorkspaceStore.setState({ root: '/work', recentRoots: ['/work'] });
     useExplorerStore.setState({
       expandedPaths: new Set(['/work', '/work/sub']),
-      sort: { by: 'size', reverse: false },
     });
     usePinnedStore.setState({ paths: ['/p'] });
 
@@ -79,7 +77,8 @@ describe('snapshotFromStores', () => {
     expect(new Set(w0.explorer.expandedPaths)).toEqual(
       new Set(['/work', '/work/sub']),
     );
-    expect(w0.explorer.sort).toEqual({ by: 'size', reverse: false });
+    // 排序是用户设置 explorer.sortOrder:窗口段的 sort 只写保留位默认值(旧版本读盘要求有该字段)
+    expect(w0.explorer.sort).toEqual({ by: 'name', reverse: false });
   });
 
   it('snapshot recentRoots 归一化单次遍历,不对 recentRoots 数组 map 出中间数组', () => {
@@ -189,11 +188,11 @@ describe('hydrateStores', () => {
     expect(useWorkspaceStore.getState().root).toBe('/work');
     expect(useWorkspaceStore.getState().recentRoots).toEqual(['/work', '/old']);
     // 打磨 R18:explorer.activePath 已从 store 移除,hydrate 不再回写它(磁盘
-    // 里的旧值被忽略);expandedPaths / sort 仍正常恢复。
+    // 里的旧值被忽略);expandedPaths 正常恢复。sort 同样忽略(排序是用户设置 explorer.sortOrder)。
     expect(useExplorerStore.getState().expandedPaths).toEqual(
       new Set(['/work', '/work/sub']),
     );
-    expect(useExplorerStore.getState().sort).toEqual({ by: 'mtime', reverse: true });
+    expect(useExplorerStore.getState()).not.toHaveProperty('sort');
     expect(usePinnedStore.getState().paths).toEqual(['/work/star.md']);
   });
 

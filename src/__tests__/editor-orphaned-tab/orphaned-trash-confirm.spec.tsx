@@ -109,7 +109,7 @@ beforeEach(() => {
   Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true });
   vi.mocked(coApi.fs.trash).mockClear();
   h.settings = {};
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useEditorStore.setState({
     tabs: [
       { id: '/work/beta.md', filePath: '/work/beta.md', content: 'mine', originalContent: 'orig', dirty: true },

@@ -115,7 +115,6 @@ beforeEach(() => {
   useWorkspaceStore.setState({ root: null, recentRoots: [] });
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
   usePinnedStore.setState({ paths: [] });
   useLayoutUiStore.setState({
@@ -171,7 +170,6 @@ describe('window-scoped layout IPC', () => {
     useWorkspaceStore.setState({ root: '/renderer', recentRoots: ['/renderer'] });
     useExplorerStore.setState({
       expandedPaths: new Set(['/renderer']),
-      sort: { by: 'mtime', reverse: true },
     });
     const writable = snapshotFromStores(fullSnapshotWithMainOwned);
     const w0 = writable.windows[0]! as unknown as Record<string, unknown>;

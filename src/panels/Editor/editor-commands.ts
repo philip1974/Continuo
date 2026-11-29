@@ -64,6 +64,7 @@ import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activePanelInDocument, popoutGroupOfDocument } from '@/shell/dock/group-mru';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { isExplorerTreeFocused } from '@/panels/Explorer/tree-keyboard';
+import { revealInExplorerView, SHOW_ACTIVE_FILE_IN_EXPLORER_COMMAND_ID } from '@/panels/Explorer/explorer-commands';
 import {
   COPY_FILE_PATH_COMMAND_ID,
   COPY_RELATIVE_FILE_PATH_COMMAND_ID,
@@ -904,6 +905,18 @@ export function editorCommandSpecs(platform: Platform, windows: boolean = isWind
       category: 'File',
       categoryKey: 'commands.file.category',
       fn: () => copyFocusedPath(true),
+    },
+    // VSCode ShowActiveFileInExplorer(f1,无默认键):在资源管理器视图里展开、选中并聚焦活动文件。BDD: src/__tests__/explorer-commands/
+    {
+      id: SHOW_ACTIVE_FILE_IN_EXPLORER_COMMAND_ID,
+      title: 'Reveal Active File in Explorer View',
+      titleKey: 'commands.file.show_active_file_in_explorer.title',
+      category: 'File',
+      categoryKey: 'commands.file.category',
+      fn: () => {
+        const tab = activeGroupTab();
+        if (tab) revealInExplorerView(tab.filePath);
+      },
     },
     {
       id: 'revealFileInOS',

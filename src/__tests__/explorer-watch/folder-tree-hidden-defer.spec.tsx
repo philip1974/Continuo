@@ -84,7 +84,7 @@ beforeEach(() => {
   dirChanged.cb = null;
   vi.mocked(coApi.fs.listDir).mockClear();
   vi.mocked(coApi.fs.unwatchDir).mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => cleanup());
 

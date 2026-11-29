@@ -65,7 +65,7 @@ beforeEach(() => {
   fsTree.set('/work/alpha', [{ path: '/work/alpha/inner.ts', name: 'inner.ts', isDirectory: false }]);
   __resetExplorerRequestsForTest();
   vi.mocked(coApi.fs.listDir).mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useLayoutUiStore.setState({ sidebarOpen: true });
   useWorkspaceStore.setState({ root: '/work', recentRoots: [] });
 });

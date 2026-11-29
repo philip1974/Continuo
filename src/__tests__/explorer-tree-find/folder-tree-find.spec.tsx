@@ -1,0 +1,322 @@
+// @vitest-environment jsdom
+// 资源管理器树内查找(VSCode list.find / FindController)。见同目录 README。
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { FileEntry } from '../../lib/fs/types';
+import { useExplorerStore } from '../../stores/explorer.store';
+
+const h = vi.hoisted(() => ({
+  openFileByPath: null as null | ((p: string, o?: unknown) => Promise<{ ok: true }>),
+  editorFile: null as null | { openFileByPath: (p: string, o?: unknown) => Promise<{ ok: true }> },
+}));
+
+// /work:alpha/(apple.md, inner.ts)、beta.ts、bravo.ts、charlie.ts、delta/(dx.ts)、readme.md
+const fsTree = new Map<string, FileEntry[]>([
+  [
+    '/work',
+    [
+      { path: '/work/alpha', name: 'alpha', isDirectory: true },
+      { path: '/work/delta', name: 'delta', isDirectory: true },
+      { path: '/work/beta.ts', name: 'beta.ts', isDirectory: false },
+      { path: '/work/bravo.ts', name: 'bravo.ts', isDirectory: false },
+      { path: '/work/charlie.ts', name: 'charlie.ts', isDirectory: false },
+      { path: '/work/readme.md', name: 'readme.md', isDirectory: false },
+    ],
+  ],
+  [
+    '/work/alpha',
+    [
+      { path: '/work/alpha/apple.md', name: 'apple.md', isDirectory: false },
+      { path: '/work/alpha/inner.ts', name: 'inner.ts', isDirectory: false },
+    ],
+  ],
+  ['/work/delta', [{ path: '/work/delta/dx.ts', name: 'dx.ts', isDirectory: false }]],
+]);
+
+vi.mock('@/lib/co-api', () => ({
+  coApi: {
+    fs: {
+      listDir: vi.fn(async (p: string) => ({ ok: true, data: fsTree.get(p) ?? [] })),
+      watchDir: vi.fn(async () => ({ ok: true })),
+      unwatchDir: vi.fn(async () => ({ ok: true })),
+      onDirChanged: vi.fn(() => vi.fn()),
+      onWatchLost: vi.fn(() => vi.fn()),
+      onRootPresenceChanged: vi.fn(() => vi.fn()),
+    },
+    terminal: { create: vi.fn() },
+  },
+}));
+vi.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: (opts: { count: number }) => ({
+    getTotalSize: () => opts.count * 28,
+    getVirtualItems: () =>
+      Array.from({ length: opts.count }, (_, i) => ({ index: i, start: i * 28, size: 28, key: i })),
+    scrollToIndex: () => {},
+  }),
+}));
+vi.mock('@/panels/Editor/useEditorFile', () => ({ useEditorFile: () => h.editorFile }));
+vi.mock('@/plugins/settings/values-store', () => ({
+  useSettingValue: (_key: string, fallback: unknown) => fallback,
+}));
+vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
+vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => null }));
+
+import { useEditorStore } from '../../stores/editor.store';
+import { FolderTree } from '../../panels/Explorer/FolderTree';
+import { setLocale } from '@/i18n';
+
+const row = (container: HTMLElement, p: string) => container.querySelector(`[title="${p}"]`) as HTMLElement | null;
+const marks = (container: HTMLElement, p: string) =>
+  Array.from(row(container, p)?.querySelectorAll('mark') ?? []).map((m) => m.textContent);
+const findInput = () => screen.queryByRole('textbox', { name: /^Type to (search|filter)$/ }) as HTMLInputElement | null;
+
+let originalPlatform: PropertyDescriptor | undefined;
+
+async function mount(expanded: string[] = ['/work/alpha']) {
+  useExplorerStore.setState({ expandedPaths: new Set(expanded) });
+  const r = render(<FolderTree root="/work" />);
+  await waitFor(() => expect(row(r.container, '/work/alpha/inner.ts') ?? row(r.container, '/work/beta.ts')).not.toBeNull());
+  await waitFor(() => expect(row(r.container, '/work/readme.md')).not.toBeNull());
+  return r;
+}
+
+async function focusRow(container: HTMLElement, p: string) {
+  act(() => {
+    fireEvent.click(row(container, p)!);
+  });
+  await waitFor(() => expect(row(container, p)!.getAttribute('tabindex')).toBe('0'));
+  row(container, p)!.focus();
+}
+
+function key(el: Element, init: KeyboardEventInit) {
+  act(() => {
+    fireEvent.keyDown(el, init);
+  });
+}
+
+/** 在树里按 ⌥⌘F(mac)打开查找条,键入查找词并等防抖后的匹配生效。 */
+async function openFind(container: HTMLElement, from: string, query?: string) {
+  await focusRow(container, from);
+  key(row(container, from)!, { key: 'ƒ', code: 'KeyF', metaKey: true, altKey: true });
+  await waitFor(() => expect(findInput()).not.toBeNull());
+  if (query !== undefined) await type(query);
+}
+
+async function type(query: string) {
+  act(() => {
+    fireEvent.change(findInput()!, { target: { value: query } });
+  });
+  await act(() => new Promise((r) => setTimeout(r, 150)));
+}
+
+const focusedRowTitle = (container: HTMLElement) =>
+  container.querySelector('[role=treeitem][tabindex="0"]')?.getAttribute('title');
+
+beforeEach(() => {
+  setLocale('en');
+  originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, 'platform');
+  Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true });
+  h.openFileByPath = vi.fn(async () => ({ ok: true as const }));
+  h.editorFile = { openFileByPath: h.openFileByPath };
+  useEditorStore.setState({ activeTabId: null });
+});
+afterEach(() => {
+  cleanup();
+  if (originalPlatform) Object.defineProperty(window.navigator, 'platform', originalPlatform);
+  else delete (window.navigator as { platform?: string }).platform;
+});
+
+describe('打开查找条', () => {
+  it('树里按 ⌥⌘F → 树顶出现查找条,输入框获焦(读屏名称「Type to search」)', async () => {
+    const { container } = await mount();
+    expect(findInput()).toBeNull();
+    await openFind(container, '/work/beta.ts');
+    expect(document.activeElement).toBe(findInput());
+  });
+
+  it('Windows / Linux:Ctrl+Alt+F', async () => {
+    Object.defineProperty(window.navigator, 'platform', { value: 'Win32', configurable: true });
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'f', code: 'KeyF', ctrlKey: true, altKey: true });
+    await waitFor(() => expect(findInput()).not.toBeNull());
+  });
+
+  it('树里直接键入仍是前缀跳转,不打开查找条', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'c', code: 'KeyC' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/charlie.ts'));
+    expect(findInput()).toBeNull();
+  });
+});
+
+describe('高亮模式', () => {
+  it('命中项的命中字符高亮;不命中的行照常显示、无高亮;命中数播报', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/readme.md', 'bt');
+    await waitFor(() => expect(marks(container, '/work/beta.ts')).toEqual(['b', 't']));
+    expect(marks(container, '/work/bravo.ts')).toEqual(['b', 't']);
+    expect(row(container, '/work/charlie.ts')).not.toBeNull();
+    expect(marks(container, '/work/charlie.ts')).toEqual([]);
+    expect(screen.getByText('2 results').getAttribute('role')).toBe('status');
+  });
+
+  it('键入后树焦点移到当前项或其后第一个命中项(首尾相接),DOM 焦点留在查找框,不改选中', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/readme.md', 'bt');
+    // readme.md 在末尾 → 从头接着找到 beta.ts
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/beta.ts'));
+    expect(document.activeElement).toBe(findInput());
+    expect(row(container, '/work/readme.md')!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('只查显示中的行:折叠目录里的项不命中', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/beta.ts', 'dx');
+    await waitFor(() => expect(screen.getByText('No results')).toBeTruthy());
+  });
+
+  it('无命中 → 「No results」', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/beta.ts', 'zzz');
+    expect(screen.getByText('No results')).toBeTruthy();
+    expect(findInput()!.getAttribute('aria-invalid')).toBe('true');
+  });
+});
+
+describe('筛选模式', () => {
+  it('打开「Filter」→ 只留命中项与其祖先目录;占位改为「Type to filter」', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/beta.ts', 'inn');
+    const filter = screen.getByRole('button', { name: 'Filter' });
+    expect(filter.getAttribute('aria-pressed')).toBe('false');
+    act(() => {
+      fireEvent.click(filter);
+    });
+    expect(filter.getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(row(container, '/work/beta.ts')).toBeNull());
+    expect(row(container, '/work/alpha/inner.ts')).not.toBeNull();
+    expect(row(container, '/work/alpha')).not.toBeNull();
+    expect(row(container, '/work/alpha/apple.md')).toBeNull();
+    expect(findInput()!.getAttribute('placeholder')).toBe('Type to filter');
+  });
+
+  it('无命中:树为空,不显示「文件夹为空」,查找条仍在', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/beta.ts', 'zzz');
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    });
+    await waitFor(() => expect(container.querySelectorAll('[role=treeitem]')).toHaveLength(0));
+    expect(screen.queryByText('This folder is empty')).toBeNull();
+    expect(findInput()).not.toBeNull();
+  });
+
+  /** 筛选「d」(命中 delta、readme.md),再在树里经 ↑ 落到 delta 并 → 展开它。 */
+  async function filterAndExpandDelta(container: HTMLElement) {
+    await openFind(container, '/work/beta.ts', 'd');
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    });
+    await waitFor(() => expect(row(container, '/work/beta.ts')).toBeNull());
+    await focusRow(container, '/work/readme.md');
+    key(row(container, '/work/readme.md')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/delta'));
+    row(container, '/work/delta')!.focus();
+    key(row(container, '/work/delta')!, { key: 'ArrowRight', code: 'ArrowRight' });
+    await waitFor(() => expect(row(container, '/work/delta/dx.ts')).not.toBeNull());
+    expect(useExplorerStore.getState().expandedPaths.has('/work/delta')).toBe(true);
+  }
+
+  it('关闭查找后恢复开始筛选时的展开状态(筛选期间展开的目录收起)', async () => {
+    const { container } = await mount();
+    await filterAndExpandDelta(container);
+    key(row(container, '/work/delta')!, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(useExplorerStore.getState().expandedPaths.has('/work/delta')).toBe(false));
+    expect(useExplorerStore.getState().expandedPaths.has('/work/alpha')).toBe(true);
+    await waitFor(() => expect(row(container, '/work/beta.ts')).not.toBeNull());
+    expect(row(container, '/work/delta/dx.ts')).toBeNull();
+  });
+
+  it('恢复展开状态时焦点项的祖先保持展开,焦点留在原处', async () => {
+    const { container } = await mount();
+    await filterAndExpandDelta(container);
+    key(row(container, '/work/delta')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/delta/dx.ts'));
+    key(row(container, '/work/delta/dx.ts')!, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(findInput()).toBeNull());
+    expect(useExplorerStore.getState().expandedPaths.has('/work/delta')).toBe(true);
+    expect(focusedRowTitle(container)).toBe('/work/delta/dx.ts');
+  });
+});
+
+describe('在命中项间移动 / 打开 / 关闭', () => {
+  it('查找框里 ↓ / ↑ 移到下一个 / 上一个命中项(树焦点 + 选中),DOM 焦点留在框里', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/alpha/apple.md', 'ts');
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/alpha/inner.ts'));
+    key(findInput()!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/beta.ts'));
+    expect(row(container, '/work/beta.ts')!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(findInput());
+    key(findInput()!, { key: 'ArrowUp', code: 'ArrowUp' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/alpha/inner.ts'));
+  });
+
+  it('树里命中 > 1:↑ / ↓ / End 只落在命中项上,到头不动', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/alpha/apple.md', 'ts');
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/alpha/inner.ts'));
+    row(container, '/work/alpha/inner.ts')!.focus();
+    // 上面是不命中的 apple.md:不落过去
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    expect(focusedRowTitle(container)).toBe('/work/alpha/inner.ts');
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/beta.ts'));
+    // 末尾是不命中的 readme.md:End 落到最后一个命中项 charlie.ts
+    key(row(container, '/work/beta.ts')!, { key: 'End', code: 'End' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/charlie.ts'));
+  });
+
+  it('查找框里 Enter:焦点所在的命中文件打开并把焦点交给编辑器(同树里 Enter)', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/readme.md', 'bt');
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/beta.ts'));
+    key(findInput()!, { key: 'Enter', code: 'Enter' });
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false }));
+  });
+
+  it('Esc(查找框)→ 关闭,高亮清除,DOM 焦点回树的焦点项(停在命中项上)', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/readme.md', 'bt');
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/beta.ts'));
+    key(findInput()!, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(findInput()).toBeNull());
+    expect(marks(container, '/work/beta.ts')).toEqual([]);
+    await waitFor(() => expect(document.activeElement).toBe(row(container, '/work/beta.ts')));
+  });
+
+  it('关闭后再打开:上次的查找词预填并全选', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/readme.md', 'bt');
+    key(findInput()!, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(findInput()).toBeNull());
+    await openFind(container, '/work/readme.md');
+    const input = findInput()!;
+    expect(input.value).toBe('bt');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 2]);
+    await waitFor(() => expect(marks(container, '/work/beta.ts')).toEqual(['b', 't']));
+  });
+
+  it('关闭按钮 → 关闭查找', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/readme.md', 'bt');
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    });
+    await waitFor(() => expect(findInput()).toBeNull());
+    expect(marks(container, '/work/beta.ts')).toEqual([]);
+  });
+});

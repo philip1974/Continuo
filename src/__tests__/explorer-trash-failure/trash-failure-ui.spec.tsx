@@ -78,7 +78,7 @@ beforeEach(() => {
   vi.mocked(coApi.fs.trash).mockReset();
   vi.mocked(coApi.fs.deletePermanently).mockClear();
   Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true });
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useEditorStore.setState({ activeTabId: null });
 });
 afterEach(() => {

@@ -88,7 +88,7 @@ beforeEach(() => {
   fsTree.set('/work/src/deep', [file('/work/src/deep/b.ts')]);
   fsTree.set('/work/node_modules', [dir('/work/node_modules/pkg')]);
   fsTree.set('/work/node_modules/pkg', [file('/work/node_modules/pkg/index.js')]);
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useEditorStore.setState({ tabs: [], activeTabId: null });
 });
 afterEach(() => {

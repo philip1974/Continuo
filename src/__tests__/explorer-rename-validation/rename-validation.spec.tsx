@@ -112,7 +112,7 @@ beforeEach(() => {
   h.notifyError.mockReset();
   fsTree.clear();
   fsTree.set('/work', entries);
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => {
   cleanup();

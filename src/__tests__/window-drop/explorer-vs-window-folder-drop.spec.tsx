@@ -139,7 +139,7 @@ const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
 
 beforeEach(() => {
   h.dropInto.mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useWorkspaceStore.setState({ root: '/work', recentRoots: [] });
 });
 afterEach(() => cleanup());

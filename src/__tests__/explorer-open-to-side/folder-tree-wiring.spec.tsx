@@ -69,7 +69,7 @@ beforeEach(() => {
   h.openFileByPath.mockClear();
   h.openFilesToSide.mockClear();
   h.findInFolders.mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => cleanup());
 

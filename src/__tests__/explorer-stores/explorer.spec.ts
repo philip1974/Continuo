@@ -9,7 +9,6 @@ beforeEach(() => {
   // 复位到初态(避免 spec 间互相污染)
   useExplorerStore.setState({
     expandedPaths: new Set(),
-    sort: { by: 'name', reverse: false },
   });
 });
 
@@ -17,7 +16,8 @@ describe('explorer.store · 初态', () => {
   it('字段默认值', () => {
     const s = useExplorerStore.getState();
     expect(s.expandedPaths.size).toBe(0);
-    expect(s.sort).toEqual({ by: 'name', reverse: false });
+    // 排序不在本 store(用户设置 explorer.sortOrder,见 explorer-sort-order)
+    expect(s).not.toHaveProperty('sort');
   });
 });
 
@@ -144,25 +144,6 @@ describe('explorer.store · forgetExpanded', () => {
     try {
       useExplorerStore.getState().forgetExpanded(['/r/zz']);
       expect(useExplorerStore.getState().expandedPaths).toBe(before);
-      expect(listener).not.toHaveBeenCalled();
-    } finally {
-      unsub();
-    }
-  });
-});
-
-describe('explorer.store · setSort', () => {
-  it('setSort 替换 sort', () => {
-    useExplorerStore.getState().setSort({ by: 'mtime', reverse: true });
-    expect(useExplorerStore.getState().sort).toEqual({ by: 'mtime', reverse: true });
-  });
-
-  it('setSort 设置相同值时 no-op,不触发订阅', () => {
-    const listener = vi.fn();
-    const unsub = useExplorerStore.subscribe(listener);
-
-    try {
-      useExplorerStore.getState().setSort({ by: 'name', reverse: false });
       expect(listener).not.toHaveBeenCalled();
     } finally {
       unsub();

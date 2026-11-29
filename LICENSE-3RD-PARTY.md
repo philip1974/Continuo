@@ -46,6 +46,9 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 
 - `src/panels/Editor/unicode-ambiguous-data.ts` — confusable-character data from `src/vs/base/common/strings.ts` (`AmbiguousCharacters.ambiguousCharacterData`); subset for the UI languages.
 - `src/lib/fuzzy-scorer.ts` — ported from `src/vs/base/common/fuzzyScorer.ts`, with `matchesPrefix` (`filters.ts`) and `compareAnything` / `compareByPrefix` (`comparers.ts`).
+- `electron/shared/compare-file-names.ts` — `compareFileExtensions` ported from `compareFileExtensionsDefault` / `extractExtension` / `compareAndDisambiguateByLength` (`src/vs/base/common/comparers.ts`).
+- `src/panels/Explorer/explorer-sort.ts` — Explorer sort orders (`explorer.sortOrder`) ported from `FileSorter.compare` (`src/vs/workbench/contrib/files/browser/views/explorerViewer.ts`).
+- `src/panels/Explorer/tree-keyboard.ts` — `selectAllTargets` ported from the tree branch of `list.selectAll` (`src/vs/workbench/browser/actions/listCommands.ts`).
 - `src/panels/Editor/indentation-guesser.ts` — ported from `src/vs/editor/common/model/indentationGuesser.ts`.
 - `electron/shared/workspace-search.ts` — `lcut` ported from `src/vs/base/common/strings.ts`.
 - `electron/main/menu-mnemonic.ts` — `mnemonicMenuLabel` ported from `src/vs/base/common/labels.ts`.

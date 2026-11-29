@@ -106,7 +106,7 @@ beforeEach(() => {
   hoisted.cb = null;
   hoisted.tree = null;
   vi.mocked(coApi.fs.listDir).mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => cleanup());
 

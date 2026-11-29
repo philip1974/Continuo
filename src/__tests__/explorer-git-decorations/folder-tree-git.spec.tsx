@@ -75,7 +75,7 @@ const nameOf = (container: HTMLElement, p: string) =>
 beforeEach(() => {
   h.settings = {};
   vi.mocked(coApi.git.status).mockClear();
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
 });
 afterEach(() => cleanup());
 

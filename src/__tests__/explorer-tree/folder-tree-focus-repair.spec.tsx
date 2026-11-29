@@ -81,7 +81,7 @@ beforeEach(() => {
     { path: '/work/alpha/b.ts', name: 'b.ts', isDirectory: false },
   ]);
   h.dirListeners = [];
-  useExplorerStore.setState({ expandedPaths: new Set(), sort: { by: 'name', reverse: false } });
+  useExplorerStore.setState({ expandedPaths: new Set() });
   useEditorStore.setState({ activeTabId: null });
 });
 afterEach(() => cleanup());
