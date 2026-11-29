@@ -103,6 +103,23 @@ export const WINDOW_CHANNELS = {
    * BDD: src/__tests__/window-state-restore/popout-window-mode.spec.ts
    */
   POPOUT_STATE: 'window:popout-state',
+  /**
+   * renderer → main(invoke,payload `{}`):取走 main 为本窗口排队的「开窗后执行」的菜单命令(返回 MenuCommandId | null,取一次即清)。
+   * macOS 关光窗口后点文件 → 新建文本文件 / 打开最近:main 开新窗口并为它排队该命令,窗口布局就绪后 renderer 取走执行。
+   * BDD: src/__tests__/macos-native-integration/
+   */
+  TAKE_PENDING_MENU_COMMAND: 'window:take-pending-menu-command',
+  /**
+   * renderer → main(invoke,payload `{ path, popoutName? }`):macOS 标题栏代理图标(BrowserWindow.setRepresentedFilename)= 该窗口
+   * 活动编辑器的磁盘文件;非磁盘文件 / 非编辑器 → `''`(清除)。带 popoutName → 发起方打开的那个 dockview popout 子窗(VSCode
+   * window.ts updateRepresentedFilename 按主窗 / 辅助窗各自的活动编辑器)。其它平台 no-op。BDD: src/__tests__/macos-native-integration/
+   */
+  SET_REPRESENTED_FILENAME: 'window:set-represented-filename',
+  /**
+   * renderer → main(invoke,payload `{}`):⌘ 点击 / 右键 macOS 自定义标题栏的标题 → 在发起方窗口弹出代理文件的逐级路径菜单(原生菜单,
+   * 点一级 = 在 Finder 中显示;VSCode window.ts provideCustomTitleContextMenu)。没有代理文件 → 不弹(返回 false)。
+   */
+  SHOW_TITLE_PATH_MENU: 'window:show-title-path-menu',
 } as const;
 
 /** popout 子窗的窗口状态(同 VSCode AuxiliaryWindowMode;普通以外的两种才持久化)。 */

@@ -520,6 +520,7 @@ export const en = {
   'settings.terminal.font_size': 'Font size',
   'settings.terminal.font_family': 'Font family',
   'settings.terminal.line_height': 'Line height',
+  'settings.terminal.confirm_on_exit': 'Confirm on exit',
   'settings.terminal.cursor_style': 'Cursor style',
   'settings.keybindings.tab_title': 'Keybindings',
   'settings.plugin_settings.tab_title': 'Plugin Settings',
@@ -591,6 +592,10 @@ export const en = {
   'settings.editor.files_auto_save_delay.desc': 'How long after the last edit files are saved when Auto save is “After delay”.',
   'settings.terminal.font_size.desc': 'xterm font size. Refits on change.',
   'settings.terminal.font_size.keywords': 'text size',
+  'settings.terminal.confirm_on_exit.desc': 'Controls whether to confirm when closing a window or quitting the application if there are active terminal sessions.',
+  'settings.terminal.confirm_on_exit.never': 'Never confirm.',
+  'settings.terminal.confirm_on_exit.always': 'Always confirm if there are terminals.',
+  'settings.terminal.confirm_on_exit.has_child_processes': 'Confirm if there are any terminals that have child processes.',
   'settings.terminal.cursor_style.desc': 'Controls the style of the terminal cursor when the terminal is focused.',
   'settings.terminal.font_family.desc': 'Font family of the terminal. Leave empty to use the editor font family.',
   'settings.terminal.line_height.desc': 'Line height of the terminal, as a multiple of the font size.',
@@ -698,6 +703,11 @@ export const en = {
 
   // 关窗 / 退出时的未保存确认(main dialog.showMessageBox)+ 保存失败提示(renderer toast)
   // 仅多个文件(≥2)时使用(1 个时用 panels.editor.save_changes_title 写文件名);文件名逐行列出(VSCode showSaveConfirm)。
+  'dialog.terminal_exit.message_one': 'Do you want to terminate the active terminal session?',
+  'dialog.terminal_exit.message_other': 'Do you want to terminate the {count} active terminal sessions?',
+  'dialog.terminal_exit.item_process': '{title} (running “{process}”)',
+  'dialog.terminal_exit.more_one': '...{count} more',
+  'dialog.terminal_exit.more_other': '...{count} more',
   'dialog.unsaved_close.message': 'Do you want to save the changes to the following {count} files?',
   'dialog.unsaved_close.more_other': '...{count} additional files not shown',
   'dialog.unsaved_close.more_one': '...{count} additional file not shown',

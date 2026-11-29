@@ -13,12 +13,14 @@ describe('主进程开新窗口入口失败时提示用户', () => {
     expect(src).not.toMatch(/void openPathInNewWindow\(/);
   });
 
-  it('应用菜单与 Dock 菜单的两个入口都经 runWindowOpen', () => {
-    expect(src.match(/runWindowOpen\(\(\) => openWorkspaceWindow\(\)/g) ?? []).toHaveLength(2);
+  it('应用菜单 / Dock 菜单 / 点 Dock 图标(无可见窗口)的入口都经 runWindowOpen', () => {
+    // 3 处:应用菜单「新建窗口」、Dock 菜单「新建窗口」、app activate(BDD: macos-native-integration)
+    expect(src.match(/runWindowOpen\(\(\) => openWorkspaceWindow\(\)/g) ?? []).toHaveLength(3);
     // 2 处:应用菜单的注入动作(app-menu.ts 的「在新窗口中打开文件夹…」与「打开文件夹…」无可用主窗时的兜底共用)、Dock 菜单。
     expect(src.match(/runWindowOpen\(openFolderInNewWindow/g) ?? []).toHaveLength(2);
     const menu = readFileSync(join(process.cwd(), 'electron/main/app-menu.ts'), 'utf8');
-    expect(menu.match(/actions\.openFolderInNewWindow\(\)/g) ?? []).toHaveLength(2);
+    // 3 处:「在新窗口中打开文件夹…」、「打开文件夹…」没有可用主窗时的兜底、macOS 关光窗口后的无窗口兜底(macos-native-integration)
+    expect(menu.match(/actions\.openFolderInNewWindow\(\)/g) ?? []).toHaveLength(3);
     expect(menu).toMatch(/click: \(\) => actions\.newWindow\(\)/);
   });
 

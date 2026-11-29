@@ -735,6 +735,19 @@ const api = {
     /** 推送勾选类菜单项的勾选状态(如 文件 → 自动保存):main 据此重建菜单。 */
     setMenuChecked: (checked: Readonly<Record<string, boolean>>): Promise<IpcResult<void>> =>
       ipcRenderer.invoke(WINDOW_CHANNELS.SET_MENU_CHECKED, { checked }),
+    /** 取走 main 为本窗口排队的「开窗后执行」菜单命令(macOS 关光窗口后的 新建文本文件 / 打开最近);没有 → null。 */
+    takePendingMenuCommand: (): Promise<IpcResult<string | null>> =>
+      ipcRenderer.invoke(WINDOW_CHANNELS.TAKE_PENDING_MENU_COMMAND, {}),
+    /**
+     * macOS 标题栏代理图标 = 该窗口活动编辑器的磁盘文件(`''` 清除);target.popoutName → 本窗口打开的那个 popout 子窗。其它平台 no-op。
+     */
+    setRepresentedFilename: (filePath: string, target?: WindowViewActionTarget): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke(
+        WINDOW_CHANNELS.SET_REPRESENTED_FILENAME,
+        target?.popoutName === undefined ? { path: filePath } : { path: filePath, popoutName: target.popoutName },
+      ),
+    /** ⌘ 点击 / 右键 macOS 标题栏的标题:弹出代理文件的逐级路径菜单(点一级在 Finder 中显示);没有代理文件 → false。 */
+    showTitlePathMenu: (): Promise<IpcResult<boolean>> => ipcRenderer.invoke(WINDOW_CHANNELS.SHOW_TITLE_PATH_MENU, {}),
   },
   agentAuth: {
     /** 订阅 main 推的授权请求(MCP tool 调时);返回 unsubscribe。payload 未经校验(renderer isAgentAuthRequestPayload 校验)。 */

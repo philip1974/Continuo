@@ -17,9 +17,17 @@ import nodeFs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { registerIpc } from './ipc';
+import { clearRecentRootsFromMain, registerIpc } from './ipc';
+import { syncSystemRecentDocuments } from './services/mac-recent-documents';
+import { handleDockActivate } from './lib/dock-activate';
+import { queueWindowCommand } from './lib/pending-window-commands';
+import { confirmTerminalsOnExit, type ExitTerminal } from './lib/terminal-exit-confirm';
+import { parseTerminalConfirmOnExit, TERMINAL_CONFIRM_ON_EXIT_ID } from '../shared/terminal-confirm-on-exit';
+import { ownValue } from '../shared/own-value';
+import type { MenuCommandId } from '../shared/window-channels';
+import type { MainTerminalSession } from './services/terminal-sessions.service';
 import { getCurrentLocale, getSystemDefaultLocale, loadSettings } from './services/settings.service';
-import { adoptNewerLocale, loadUserSettings } from './services/user-settings.service';
+import { adoptNewerLocale, getUserSettingsSnapshot, loadUserSettings } from './services/user-settings.service';
 import { registerUserSettingsSnapshotIpc } from './ipc/user-settings.ipc';
 import { loadWindowTheme } from './services/window-theme.service';
 import { loadWindowZoom, trackWindowZoom } from './services/window-zoom.service';
@@ -507,6 +515,43 @@ function e2eQuitTrace(message: string): void {
   if (process.env['CONTINUO_E2E'] === '1') console.log(`[quit-trace] ${message} @${Date.now()}`);
 }
 
+/** 终端显示名:用户命名 > 本地化默认名(「终端 N」)> 存储的 title。 */
+function terminalDisplayTitle(session: MainTerminalSession, t: MainT): string {
+  const user = session.userTitle?.trim();
+  if (user) return user;
+  if (session.defaultTitleIndex !== undefined) return t('panels.terminal.default_title', { n: session.defaultTitleIndex });
+  return session.title;
+}
+
+/** 这些主窗口里仍在运行的终端会话(显示名 + shell 以外的前台程序)。 */
+function liveTerminalsOf(windows: readonly BrowserWindow[], t: MainT): ExitTerminal[] {
+  const out: ExitTerminal[] = [];
+  for (const w of windows) {
+    if (w.isDestroyed()) continue;
+    for (const session of terminalSessions.getAll({ ownerWindowId: w.id })) {
+      if (session.exitCode !== null) continue;
+      out.push({ title: terminalDisplayTitle(session, t), process: termService.runningChildProcess(session.id) });
+    }
+  }
+  return out;
+}
+
+/**
+ * 关闭这些主窗口(关窗 / 退出)前的终端确认(VSCode terminal.integrated.confirmOnExit,见 lib/terminal-exit-confirm):
+ * 不需要确认 → null(调用方同步继续);需要 → 确认框(挂在 parent 上;没有 → 应用级),resolve 是否继续。
+ */
+function confirmTerminalsBeforeClose(
+  windows: readonly BrowserWindow[],
+  parent: BrowserWindow | null,
+): Promise<boolean> | null {
+  const mode = parseTerminalConfirmOnExit(ownValue(getUserSettingsSnapshot().settings.record, TERMINAL_CONFIRM_ON_EXIT_ID));
+  if (mode === 'never') return null;
+  const t = getMainT();
+  return confirmTerminalsOnExit(mode, liveTerminalsOf(windows, t), t, (opts) =>
+    parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts),
+  );
+}
+
 function wireWindowCloseFlush(win: BrowserWindow): void {
   const windowId = win.id; // closed 之后窗口已销毁,提前取 id
   // 文档换掉(Cmd+R reload / 渲染进程崩溃 / 主框架加载失败):flush 就绪与脏态都只属于旧文档 —— 不作废则
@@ -576,22 +621,39 @@ function wireWindowCloseFlush(win: BrowserWindow): void {
       flushedOnQuit.add(win.id);
       win.close();
     };
-    const confirm = confirmDirtyClose(win);
-    // 无脏 tab:与之前完全一致(同步 hide + 发 flush,不弹框)。
-    if (!confirm) {
-      void flushAndClose('none');
+    const continueClose = (): void => {
+      const confirm = confirmDirtyClose(win);
+      // 无脏 tab:与之前完全一致(同步 hide + 发 flush,不弹框)。
+      if (!confirm) {
+        void flushAndClose('none');
+        return;
+      }
+      void (async () => {
+        const choice = await confirm.choice;
+        if (win.isDestroyed() || superseded()) return;
+        if (choice === 'cancel') {
+          finish();
+          flushing = false;
+          return;
+        }
+        await flushAndClose(choice === 'save' ? 'save' : 'discard', confirm.state);
+      })();
+    };
+    // 终端确认(terminal.integrated.confirmOnExit,默认 never → null,与之前完全一致):先于脏文件确认;取消 → 窗口保持打开。
+    const terminalAsk = confirmTerminalsBeforeClose([win], win);
+    if (!terminalAsk) {
+      continueClose();
       return;
     }
-    void (async () => {
-      const choice = await confirm.choice;
+    void terminalAsk.then((ok) => {
       if (win.isDestroyed() || superseded()) return;
-      if (choice === 'cancel') {
+      if (!ok) {
         finish();
         flushing = false;
         return;
       }
-      await flushAndClose(choice === 'save' ? 'save' : 'discard', confirm.state);
-    })();
+      continueClose();
+    });
   });
 }
 
@@ -1048,8 +1110,52 @@ async function openFolderInNewWindow(): Promise<void> {
   await openWorkspaceWindow(r.filePaths[0]!);
 }
 
+/** 还有打开的主窗口(popout 子窗不算;已销毁的关窗中间态不算)。 */
+function hasOpenMainWindow(): boolean {
+  return BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && getWindowSeq(w.id) !== null);
+}
+
+/** 开一个空白新窗口,布局就绪后在其中执行菜单命令(macOS 关光窗口后的 新建文本文件 / 打开最近,见 pending-window-commands)。 */
+function openWindowThenRun(id: MenuCommandId): Promise<void> {
+  return openWorkspaceWindowWith((opts) => {
+    const win = createMainWindow(opts);
+    queueWindowCommand(win.id, id);
+    return win;
+  });
+}
+
+/**
+ * 没有窗口时的 文件 → 清除最近打开…(VSCode menubar fallback → workspacesHistoryMainService.clearRecentlyOpened({ confirm: true })):
+ * main 直接弹确认(无父窗口 → 应用级对话框),确认后清空「最近打开」文件夹列表与系统最近列表。Quick Open 的最近文件在各窗口
+ * renderer 存储里,无窗口时清不到(VSCode 的 main 兜底同样只清 workspacesHistory)。
+ */
+async function clearRecentlyOpenedFromMenu(): Promise<void> {
+  const t = getMainT();
+  const opts: Electron.MessageBoxOptions = {
+    type: 'warning',
+    buttons: [t('clear_history.clear'), t('common.cancel')],
+    cancelId: 1,
+    noLink: true,
+    message: t('clear_history.confirm_recently_opened'),
+    detail: t('clear_history.irreversible'),
+  };
+  const parent = BrowserWindow.getFocusedWindow();
+  const { response } = await (parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts));
+  if (response !== 0) return;
+  await clearRecentRootsFromMain();
+}
+
 /** 应用菜单里依赖本组合根的动作(开窗 / 重新加载);模板见 app-menu.ts。 */
 const appMenuActions: AppMenuActions = {
+  hasOpenWindow: hasOpenMainWindow,
+  runInNewWindow: (id) => {
+    void runWindowOpen(() => openWindowThenRun(id), windowOpenFailureUi);
+  },
+  clearRecentlyOpened: () => {
+    clearRecentlyOpenedFromMenu().catch((err: unknown) => {
+      console.warn('[recent] clear recently opened failed', err);
+    });
+  },
   newWindow: () => {
     void runWindowOpen(() => openWorkspaceWindow(), windowOpenFailureUi);
   },
@@ -1069,9 +1175,20 @@ const appMenuActions: AppMenuActions = {
   },
 };
 
+// macOS:菜单按「有无主窗口」构建(无窗口时命令项置灰 / 走兜底);窗口数在 0 与非 0 之间变化时重建(VSCode menubar
+// onDidChangeWindowsCount)。null = 尚未构建。
+let menuBuiltWithWindow: boolean | null = null;
+
 export function buildAppMenu(t: MainT): Menu {
+  menuBuiltWithWindow = hasOpenMainWindow();
   return Menu.buildFromTemplate(appMenuTemplate(t, appMenuActions));
 }
+
+function refreshMenuForWindowCount(): void {
+  if (process.platform !== 'darwin' || menuBuiltWithWindow === hasOpenMainWindow()) return;
+  rebuildAppMenu();
+}
+
 
 /** macOS dock 右键菜单(locale 依赖)。启动 + setLocale 后都要(重)建,否则切语言
  * 后 dock 菜单标签永久停留旧语言。Linux/Windows 无 dock 跳过。 */
@@ -1127,7 +1244,11 @@ app.on('browser-window-created', (_evt, win) => {
   installEditContextMenu(win, getMainT);
   // 统一缩放级别(设置项 window.zoomLevel):主窗与 popout 子窗每次加载都套用,不用 Chromium 按 URL 记的级别。
   trackWindowZoom(win.webContents);
+  // macOS 菜单按「有无主窗口」构建:窗口创建 / 关闭后(下一轮:建窗时 windowSeq 随后才登记,关窗时 closed 监听里才退出活跃集)
+  // 按窗口数重建(见 refreshMenuForWindowCount)。
+  setImmediate(refreshMenuForWindowCount);
   win.once('closed', () => {
+    setImmediate(refreshMenuForWindowCount);
     void debugService.killByOwner(win.id, 'window-closed').catch((err) => {
       console.warn('[debug] killByOwner failed during window close', err);
     });
@@ -1601,6 +1722,8 @@ app.whenReady().then(async () => {
   const startup = pickStartupMode(pendingOpenPaths.splice(0), isDirectorySync);
   // 各窗口上次的几何(windowState 段;读失败 → 全按新窗口)。
   const startupData = await explorerAtStartup.catch(() => null);
+  // 系统「最近使用」与上次的「最近打开」对齐(VSCode 开窗即 addRecentlyOpened;之后每次变更再同步,见 mac-recent-documents)。
+  if (startupData) syncSystemRecentDocuments(startupData.workspace.recentRoots);
   for (const w of startupData?.windows ?? []) {
     if (w.windowState) knownWindowStates.set(w.windowSeq, w.windowState);
   }
@@ -1664,10 +1787,14 @@ app.whenReady().then(async () => {
     if (url) dispatchProtocolUrl(url);
   }
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow({ windowSeq: 0 });
-    }
+  // macOS 点 Dock 图标且没有可见窗口 → 开一个空白新窗口(同 Dock 菜单「新建窗口」,见 lib/dock-activate)。
+  app.on('activate', (_event, hasVisibleWindows) => {
+    handleDockActivate(hasVisibleWindows, {
+      isQuitting: () => quitCommitted,
+      openNewWindow: () => {
+        void runWindowOpen(() => openWorkspaceWindow(), windowOpenFailureUi);
+      },
+    });
   });
 });
 
@@ -1733,6 +1860,12 @@ app.on('before-quit', async (event) => {
       closeFlowReleases.delete(w.id);
       takenOver.push(release);
     }
+  }
+  // 终端确认(terminal.integrated.confirmOnExit,默认 never → 不进 await):要关的主窗口的终端合并问一次;取消 → 中止退出。
+  const terminalAsk = confirmTerminalsBeforeClose(targets, BrowserWindow.getFocusedWindow());
+  if (terminalAsk && !(await terminalAsk)) {
+    abortQuit([]);
+    return;
   }
   // 脏文件确认:逐窗(一次一个框)问「保存 / 不保存 / 取消」,任一取消 → 中止整个退出。
   // 无脏窗口时不进任何 await,flush 与之前一样同步发出。

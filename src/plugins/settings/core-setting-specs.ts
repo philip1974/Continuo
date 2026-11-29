@@ -9,6 +9,11 @@ import type { ThemeMode } from '@/theme/ThemeProvider';
 import type { Locale } from '../../../electron/shared/i18n-types';
 import { DEFAULT_ZOOM_LEVEL, MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL } from '../../../electron/shared/window-zoom';
 import { osVariantKey } from '@/i18n/translate';
+import {
+  TERMINAL_CONFIRM_ON_EXIT_DEFAULT,
+  TERMINAL_CONFIRM_ON_EXIT_ID,
+  type TerminalConfirmOnExit,
+} from '../../../electron/shared/terminal-confirm-on-exit';
 
 /** 带值类型的内置设置项 spec(default 的类型即消费方拿到的值类型)。 */
 export type CoreSettingSpec<T extends SettingItemValue> = SettingItemSpec & { readonly default: T };
@@ -418,6 +423,31 @@ export const TERMINAL_CURSOR_STYLE: CoreSettingSpec<TerminalCursorStyle> = {
     { value: 'bar', label: 'Bar', labelKey: 'settings.terminal.cursor_style.bar' },
   ],
   priority: 2,
+};
+
+/**
+ * 退出时确认(VSCode terminal.integrated.confirmOnExit,默认 never):关闭窗口 / 退出应用前有终端会话时是否确认 —— always = 有终端
+ * 就确认,hasChildProcesses = 有终端在运行 shell 以外的程序才确认。main 在关窗 / 退出流程里读本项(id 与取值见 electron/shared)。
+ * BDD: src/__tests__/macos-native-integration/
+ */
+export const TERMINAL_CONFIRM_ON_EXIT: CoreSettingSpec<TerminalConfirmOnExit> = {
+  id: TERMINAL_CONFIRM_ON_EXIT_ID,
+  category: 'terminal',
+  title: 'Confirm on exit',
+  titleKey: 'settings.terminal.confirm_on_exit',
+  descriptionKey: 'settings.terminal.confirm_on_exit.desc',
+  type: 'select',
+  default: TERMINAL_CONFIRM_ON_EXIT_DEFAULT,
+  enum: [
+    { value: 'never', label: 'Never confirm.', labelKey: 'settings.terminal.confirm_on_exit.never' },
+    { value: 'always', label: 'Always confirm if there are terminals.', labelKey: 'settings.terminal.confirm_on_exit.always' },
+    {
+      value: 'hasChildProcesses',
+      label: 'Confirm if there are any terminals that have child processes.',
+      labelKey: 'settings.terminal.confirm_on_exit.has_child_processes',
+    },
+  ],
+  priority: 3,
 };
 
 /**

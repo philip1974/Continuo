@@ -22,6 +22,15 @@ export interface AppMenuActions {
   readonly openHelpLink: (url: string) => void;
   /** Windows / Linux 帮助 → 关于:版本信息对话框(VSCode ShowAboutDialogAction;macOS 用应用菜单的 role about)。 */
   readonly showAbout: (win: BrowserWindow | undefined) => void;
+  /**
+   * 是否还有打开的主窗口(macOS 关光窗口后应用不退出:命令项无窗口可执行 → 有兜底的走兜底,其余置灰,同 VSCode menubar.ts
+   * 的 closedLastWindow + fallbackMenuHandlers)。缺省 = 有。BDD: src/__tests__/macos-native-integration/
+   */
+  readonly hasOpenWindow?: () => boolean;
+  /** 无窗口时的兜底:开新窗口,布局就绪后在其中执行该命令(新建文本文件 / 打开最近)。 */
+  readonly runInNewWindow?: (id: MenuCommandId) => void;
+  /** 无窗口时的「清除最近打开…」兜底:main 直接确认并清空(VSCode workspacesHistoryMainService.clearRecentlyOpened({ confirm }))。 */
+  readonly clearRecentlyOpened?: () => void;
 }
 
 /** 菜单命令 → 显示的 accelerator(缺省取 renderer 推送的生效键位)。 */
@@ -41,16 +50,37 @@ export function appMenuTemplate(
   checkedOf: MenuCheckedOf = menuCheckedOf,
 ): Item[] {
   const name = app.name;
+  // macOS 关光窗口(应用不退出):命令项没有 renderer 可执行 → 有兜底的走兜底,其余置灰(VSCode menubar.ts setMenu 的 fallback 分支;
+  // 其它平台关掉最后一个窗口即退出,不会进入此状态)。窗口数在 0 与非 0 之间变化时 index.ts 重建菜单。
+  const noWindow = isMac && actions.hasOpenWindow?.() === false;
+  const { runInNewWindow, clearRecentlyOpened } = actions;
+  const noWindowFallbacks: Partial<Record<MenuCommandId, () => void>> = {
+    'workbench.action.files.openFolder': () => actions.openFolderInNewWindow(),
+    ...(runInNewWindow
+      ? {
+          'workbench.action.files.newUntitledFile': () => runInNewWindow('workbench.action.files.newUntitledFile'),
+          'workbench.action.openRecent': () => runInNewWindow('workbench.action.openRecent'),
+        }
+      : {}),
+    ...(clearRecentlyOpened ? { 'workbench.action.clearRecentFiles': () => clearRecentlyOpened() } : {}),
+  };
   // 命令项:点击 = 在获焦窗口执行命令(popout 子窗 → 打开它的主窗执行,命令作用于该子窗);没有可用主窗 → fallback。
   // triggeredByAccelerator(macOS 上 registerAccelerator: false 无效,按键未被 renderer 处理时仍会触发)→ viaKey,renderer
   // 按命令的上下文条件重新判定(VSCode:accelerator 触发的菜单项交给渲染进程按键位重新解析)。
   const command = (id: MenuCommandId, labelKey: TranslationKey, fallback?: () => void): Item => {
     const accelerator = acceleratorOf(id);
-    return {
+    const base: Item = {
       // id = 命令 id(同一菜单内唯一;e2e 钩子据此找菜单项)
       id,
       label: t(labelKey),
       ...(accelerator ? { accelerator, registerAccelerator: false } : {}),
+    };
+    if (noWindow) {
+      const noWindowFallback = noWindowFallbacks[id];
+      return noWindowFallback ? { ...base, click: () => noWindowFallback() } : { ...base, enabled: false };
+    }
+    return {
+      ...base,
       click: (_item, win, event: KeyboardEvent) => {
         if (!sendMenuCommand(win, id, event?.triggeredByAccelerator === true)) fallback?.();
       },
@@ -115,6 +145,7 @@ export function appMenuTemplate(
     {
       label: t('menu.file.close_window'),
       accelerator: 'Shift+CmdOrCtrl+W',
+      ...(noWindow ? { enabled: false } : {}),
       click: (_item, win) => {
         if (win instanceof BrowserWindow) win.close();
       },
@@ -245,6 +276,7 @@ export function appMenuTemplate(
     {
       label: t('menu.view.reload'),
       accelerator: 'CmdOrCtrl+R',
+      ...(noWindow ? { enabled: false } : {}),
       click: (_item, win) => {
         if (win instanceof BrowserWindow) actions.reloadWindow(win, false);
       },
@@ -252,6 +284,7 @@ export function appMenuTemplate(
     {
       label: t('menu.view.force_reload'),
       accelerator: 'Shift+CmdOrCtrl+R',
+      ...(noWindow ? { enabled: false } : {}),
       click: (_item, win) => {
         if (win instanceof BrowserWindow) actions.reloadWindow(win, true);
       },

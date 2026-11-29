@@ -161,6 +161,20 @@ export function layoutMenuCheckedState(
   };
 }
 
+/**
+ * 取走并执行 main 为本窗口排队的「开窗后执行」菜单命令(macOS 关光窗口后点 文件 → 新建文本文件 / 打开最近:main 开新窗口并排队,
+ * 见 electron/main/lib/pending-window-commands)。窗口布局就绪后调用一次;取不到 / 无 preload → 什么也不做。
+ * BDD: src/__tests__/macos-native-integration/
+ */
+export async function runPendingMenuCommand(commands: CommandRegistry): Promise<void> {
+  try {
+    const r = await coApi.window.takePendingMenuCommand();
+    if (r.ok && r.data !== null) runMenuCommand(commands, { id: r.data, fromPopout: false, viaKey: false });
+  } catch {
+    // 无 preload / 旧 preload(测试替身):没有排队的命令
+  }
+}
+
 export function useMenuCommands(commands: CommandRegistry): void {
   useEffect(() => coApi.window.onMenuCommand((payload) => runMenuCommand(commands, payload)), [commands]);
   useEffect(() => coApi.window.onEditUndoRedo(runEditUndoRedo), []);

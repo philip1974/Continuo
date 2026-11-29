@@ -36,7 +36,7 @@ import {
   waitForWorkspaceRootRestored,
 } from '@/stores/workspace.store';
 import { notifyRootWhenHydrated } from './notify-root-when-hydrated';
-import { useMenuCommands } from './menu-commands';
+import { runPendingMenuCommand, useMenuCommands } from './menu-commands';
 import { NotificationsProvider } from '@/notifications/NotificationsProvider';
 import { ToastViewport } from '@/notifications/ToastViewport';
 import { LanguageFromSettings } from '@/plugins/settings/LanguageFromSettings';
@@ -169,6 +169,10 @@ function MainApp() {
   }, [setRoot]);
 
   const onLayoutReady = useCallback(() => setLayoutReady(true), []);
+  // 布局就绪后执行 main 为本窗口排队的菜单命令(macOS 关光窗口后的 新建文本文件 / 打开最近,见 runPendingMenuCommand)。
+  useEffect(() => {
+    if (layoutReady) void runPendingMenuCommand(coApp.commands);
+  }, [layoutReady]);
   const showSplash = !layoutReady;
 
   return (

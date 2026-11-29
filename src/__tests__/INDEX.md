@@ -1435,6 +1435,15 @@
 
 - [`env-compat.spec.ts`](./m4-continuo-adopt-host/env-compat.spec.ts)
 
+## [macOS 原生集成(Dock / 无窗口菜单 / 系统最近使用 / 标题栏代理图标 / 退出确认)](./macos-native-integration/README.md)
+
+- [`dock-activate.spec.ts`](./macos-native-integration/dock-activate.spec.ts)
+- [`menu-no-window.spec.ts`](./macos-native-integration/menu-no-window.spec.ts)
+- [`recent-documents.spec.ts`](./macos-native-integration/recent-documents.spec.ts)
+- [`terminal-exit-confirm.spec.ts`](./macos-native-integration/terminal-exit-confirm.spec.ts)
+- [`title-bar-represented.spec.tsx`](./macos-native-integration/title-bar-represented.spec.tsx)
+- [`title-path-menu.spec.ts`](./macos-native-integration/title-path-menu.spec.ts)
+
 ## [main-bundle-mcp-sdk-treeshake](./main-bundle-mcp-sdk-treeshake/README.md)
 
 - [`main-bundle-mcp-sdk-treeshake.spec.ts`](./main-bundle-mcp-sdk-treeshake/main-bundle-mcp-sdk-treeshake.spec.ts)

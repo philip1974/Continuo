@@ -2,7 +2,9 @@
 // 其它面板 → 面板名,后接工作区名(格式同主窗,formatWindowTitle)。dockview 开子窗时只把主窗当时的 document.title 抄过去、
 // 之后不再更新 → 子窗标题是主窗某一时刻的文件,重启恢复后主 / 子窗标题对调(VSCode:窗口标题按窗口分别计算)。
 // 子窗面板由主窗 React 经 portal 渲染,这里在主窗直接写子窗 document.title;只在算出的标题变化时写。
-// BDD: src/__tests__/chrome-active-panel/
+// macOS 代理图标(setRepresentedFilename)同样按子窗自己的活动编辑器设置(VSCode window.ts:主窗 / 辅助窗各自的活动编辑器);
+// 子窗是原生标题栏,⌘ 点击标题的逐级路径菜单由系统提供。只在路径变化时推送。
+// BDD: src/__tests__/chrome-active-panel/、src/__tests__/macos-native-integration/
 
 import type { DockviewApi, IDockviewPanel } from 'dockview-react';
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
@@ -10,9 +12,18 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { basenameForChrome } from '@/lib/path-label';
 import { editorTabTitle } from '@/panels/Editor/untitled';
-import { formatWindowTitle } from '@/shell/window-title';
+import { formatWindowTitle, representedFilenameOf } from '@/shell/window-title';
+import { coApi } from '@/lib/co-api';
+import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { subscribePopoutDocuments } from './popout-documents';
+
+/** 子窗活动编辑器的代理文件路径(非编辑器 / 无标题 → '')。 */
+function representedOf(panel: IDockviewPanel | undefined): string {
+  if (!panel || !isEditorGroupId(panel.id)) return '';
+  const s = useEditorStore.getState();
+  return representedFilenameOf(findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, panel.id))?.filePath);
+}
 
 function titleOf(panel: IDockviewPanel | undefined, workspace: string | null): string {
   if (panel && isEditorGroupId(panel.id)) {
@@ -26,6 +37,9 @@ function titleOf(panel: IDockviewPanel | undefined, workspace: string | null): s
 export function trackPopoutWindowTitles(api: DockviewApi): { dispose: () => void } {
   let titleSubs: { dispose: () => void }[] = [];
   let disposed = false;
+  const mac = detectPlatform() === 'mac';
+  // 各子窗上次推送的代理文件(子窗 window 关闭即随之回收)
+  const represented = new WeakMap<Window, string>();
 
   const sync = (): void => {
     if (disposed) return;
@@ -37,12 +51,21 @@ export function trackPopoutWindowTitles(api: DockviewApi): { dispose: () => void
       const location = group.api.location;
       if (location.type !== 'popout') continue;
       // 子窗关闭途中 getWindow() 可能已是 null(类型未标)
-      const doc = (location.getWindow() as Window | null)?.document;
-      if (!doc || doc === document) continue;
+      const popoutWindow = location.getWindow() as Window | null;
+      const doc = popoutWindow?.document;
+      if (!popoutWindow || !doc || doc === document) continue;
       const panel = group.activePanel;
       if (panel) titleSubs.push(panel.api.onDidTitleChange(syncSoon));
       const title = titleOf(panel, workspace);
       if (doc.title !== title) doc.title = title;
+      const file = mac ? representedOf(panel) : '';
+      if (mac && represented.get(popoutWindow) !== file && popoutWindow.name) {
+        represented.set(popoutWindow, file);
+        const popoutName = popoutWindow.name;
+        void Promise.resolve()
+          .then(() => coApi.window.setRepresentedFilename(file, { popoutName }))
+          .catch(() => undefined);
+      }
     }
   };
   // 组结构 / 面板增删事件先于 location 变化派发 → 延到 microtask

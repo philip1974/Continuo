@@ -11,6 +11,7 @@ export interface MenuSnapshotItem {
   readonly role?: string;
   readonly type?: string;
   readonly checked?: boolean;
+  readonly enabled?: boolean;
   readonly accelerator?: string;
   readonly registerAccelerator?: boolean;
   readonly submenu?: readonly MenuSnapshotItem[];
@@ -18,7 +19,7 @@ export interface MenuSnapshotItem {
 
 export interface AppMenuE2eHook {
   snapshot(): MenuSnapshotItem[];
-  /** 按下标路径点击菜单项,win = 该 id 的窗口(模拟它获焦);返回是否找到可点击的项。 */
+  /** 按下标路径点击菜单项,win = 该 id 的窗口(模拟它获焦);返回是否找到可点击(有 click、未置灰)的项。 */
   click(path: readonly number[], windowId: number, triggeredByAccelerator?: boolean): boolean;
 }
 
@@ -29,6 +30,7 @@ function snapshotOf(items: readonly MenuItemConstructorOptions[]): MenuSnapshotI
     ...(m.role === undefined ? {} : { role: m.role }),
     ...(m.type === undefined ? {} : { type: m.type }),
     ...(m.checked === undefined ? {} : { checked: m.checked }),
+    ...(m.enabled === undefined ? {} : { enabled: m.enabled }),
     ...(typeof m.accelerator === 'string' ? { accelerator: m.accelerator } : {}),
     ...(m.registerAccelerator === undefined ? {} : { registerAccelerator: m.registerAccelerator }),
     ...(Array.isArray(m.submenu) ? { submenu: snapshotOf(m.submenu) } : {}),
@@ -46,7 +48,8 @@ export function installAppMenuE2eHook(template: () => MenuItemConstructorOptions
         item = items[i];
         items = Array.isArray(item?.submenu) ? item.submenu : [];
       }
-      if (!item?.click) return false;
+      // 置灰的项(真实菜单点不到)
+      if (!item?.click || item.enabled === false) return false;
       const win = BrowserWindow.fromId(windowId) ?? undefined;
       item.click(item as never, win, { triggeredByAccelerator } as KeyboardEvent);
       return true;

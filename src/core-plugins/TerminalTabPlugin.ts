@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { Plugin } from '@/plugins/Plugin';
 import {
   TERMINAL_CURSOR_STYLE,
+  TERMINAL_CONFIRM_ON_EXIT,
   TERMINAL_FONT_FAMILY,
   TERMINAL_FONT_SIZE,
   TERMINAL_LINE_HEIGHT,
@@ -32,5 +33,7 @@ export default class TerminalTabPlugin extends Plugin {
     this.addSettingItem(TERMINAL_MOUSE_WHEEL_ZOOM);
 
     this.addSettingItem(TERMINAL_CURSOR_STYLE);
+    // 关闭窗口 / 退出应用前的终端确认(main 读取,见 electron/main/lib/terminal-exit-confirm)
+    this.addSettingItem(TERMINAL_CONFIRM_ON_EXIT);
   }
 }

@@ -25,6 +25,7 @@ import {
 import { switchWorkspaceSnapshot } from './services/workspace-snapshot.service';
 import { isBlankString } from '../shared/ecma-whitespace';
 import { broadcastToWindows } from './lib/broadcast';
+import { syncSystemRecentDocuments } from './services/mac-recent-documents';
 import { safeHandle, safeHandleWithCtx, withTrustedFrameGate } from './safe-handle';
 import { withExplorerFileMutex } from './lib/file-mutex';
 import { getWindowSeq } from './services/window-seq.service';
@@ -148,6 +149,36 @@ function senderWindowSeqOrThrow(event: IpcMainInvokeEvent): number {
   return seq;
 }
 
+/**
+ * 全局「最近打开」增量变更(多窗口:explorer:write 不再整表覆盖 recentRoots,见 mergeWritableIntoFull)。
+ * 锁内重读盘 → 变更 → 写盘 → 锁内广播(多次变更的广播与写盘同序)并同步系统最近列表(macOS Dock / 最近使用的项目)。
+ * 盘上尚无文件(首启)不写不广播:该窗口随后的 explorer:write 以 writable 值创建文件。
+ */
+function rewriteRecentRootsIn(explorerFile: string, change: (list: readonly string[]) => string[]): Promise<void> {
+  return withExplorerFileMutex(async () => {
+    const current = await loadExplorer(explorerFile);
+    if (!current) return;
+    const recentRoots = change(current.workspace.recentRoots);
+    if (!isDeepStrictEqual(recentRoots, current.workspace.recentRoots)) {
+      await writeExplorerFile(explorerFile, { ...current, workspace: { ...current.workspace, recentRoots } });
+    }
+    broadcastToWindows(
+      EXPLORER_CHANNELS.RECENT_CHANGED,
+      () => ({ recentRoots }),
+      '[explorer] RECENT_CHANGED',
+    );
+    syncSystemRecentDocuments(recentRoots);
+  });
+}
+
+/**
+ * 清空全局「最近打开」(main 直接执行:macOS 关光窗口后的 文件 → 清除最近打开…,VSCode menubar fallback
+ * workspacesHistoryMainService.clearRecentlyOpened)。同 explorer:clear-recent。
+ */
+export function clearRecentRootsFromMain(): Promise<void> {
+  return rewriteRecentRootsIn(path.join(app.getPath('userData'), EXPLORER_FILE_NAME), () => []);
+}
+
 export function registerIpc(deps: WindowIpcDeps): void {
   const userData = app.getPath('userData');
   const explorerFile = path.join(userData, EXPLORER_FILE_NAME);
@@ -269,23 +300,8 @@ export function registerIpc(deps: WindowIpcDeps): void {
     switchWorkspaceSnapshot(explorerFile, senderWindowSeqOrThrow(event), input),
   );
 
-  // 全局「最近打开」增量变更(多窗口:explorer:write 不再整表覆盖 recentRoots,见 mergeWritableIntoFull)。
-  // 锁内重读盘 → 变更 → 写盘 → 锁内广播(多次变更的广播与写盘同序)。盘上尚无文件(首启)不写不广播:
-  // 该窗口随后的 explorer:write 以 writable 值创建文件。
   const rewriteRecentRoots = (change: (list: readonly string[]) => string[]): Promise<void> =>
-    withExplorerFileMutex(async () => {
-      const current = await loadExplorer(explorerFile);
-      if (!current) return;
-      const recentRoots = change(current.workspace.recentRoots);
-      if (!isDeepStrictEqual(recentRoots, current.workspace.recentRoots)) {
-        await writeExplorerFile(explorerFile, { ...current, workspace: { ...current.workspace, recentRoots } });
-      }
-      broadcastToWindows(
-        EXPLORER_CHANNELS.RECENT_CHANGED,
-        () => ({ recentRoots }),
-        '[explorer] RECENT_CHANGED',
-      );
-    });
+    rewriteRecentRootsIn(explorerFile, change);
   const mutateRecentRoots = (
     channel: string,
     change: (list: readonly string[], path: string) => string[],

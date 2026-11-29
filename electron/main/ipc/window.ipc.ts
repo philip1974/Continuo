@@ -50,6 +50,10 @@ import { getWindowTheme, setWindowTheme } from '../services/window-theme.service
 import { setWindowZoomLevel } from '../services/window-zoom.service';
 import { menuCommandTargetWindow } from '../lib/menu-command';
 import { getWorkspaceTrust } from './workspace-trust.ipc';
+import { syncSystemRecentDocuments } from '../services/mac-recent-documents';
+import { dropWindowCommand, takeWindowCommand } from '../lib/pending-window-commands';
+import { popupTitlePathMenu } from '../lib/title-path-menu';
+import { PATH_STR_MAX } from '../../shared/explorer-persistence-schema';
 
 function summarizePath(p: string): string {
   return p.length > 60 ? p.slice(0, 50) + '...' : p;
@@ -173,6 +177,7 @@ export async function workspaceWindowOpts(
   if (recentRoots === null) return { windowSeq, workspace, fresh: true };
   const payload = { recentRoots };
   broadcastToWindows(EXPLORER_CHANNELS.RECENT_CHANGED, () => payload, '[explorer] RECENT_CHANGED');
+  syncSystemRecentDocuments(recentRoots);
   return { windowSeq, workspace };
 }
 
@@ -229,6 +234,12 @@ function switchWindows(current: BrowserWindow | null): { entries: WindowSwitchEn
 }
 
 const CloseInput = z.object({}).strict();
+const TakePendingMenuCommandInput = z.object({}).strict();
+const ShowTitlePathMenuInput = z.object({}).strict();
+// 代理文件:绝对路径或 ''(清除);popoutName 同 VIEW_ACTION。
+const SetRepresentedFilenameInput = z
+  .object({ path: z.string().max(PATH_STR_MAX), popoutName: z.string().min(1).max(POPOUT_NAME_MAX).optional() })
+  .strict();
 const FocusInput = z.object({}).strict();
 const IsFullScreenInput = z.object({}).strict();
 const RelaunchInput = z.object({}).strict();
@@ -394,11 +405,39 @@ export function registerWindowIpc(deps: WindowIpcDeps): void {
   safeHandle(WINDOW_CHANNELS.RELAUNCH_APP, RelaunchInput, () => {
     deps.relaunchApp();
   });
-  // 窗口关闭清 map(防泄漏):工作区根、打开过的 Markdown 文档登记。
+  // 本窗口排队的「开窗后执行」菜单命令(macOS 关光窗口后的 新建文本文件 / 打开最近,见 pending-window-commands):取一次即清。
+  safeHandleWithCtx(WINDOW_CHANNELS.TAKE_PENDING_MENU_COMMAND, TakePendingMenuCommandInput, (_input, { event }) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) throw codedError(ERROR_CODES.NO_WINDOW, 'no browser window');
+    return takeWindowCommand(win.id);
+  });
+  // macOS 标题栏代理图标(VSCode setRepresentedFilename):发起方窗口或它打开的 popout 子窗;其它平台 no-op。
+  safeHandleWithCtx(WINDOW_CHANNELS.SET_REPRESENTED_FILENAME, SetRepresentedFilenameInput, (input, { event }) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (!owner) throw codedError(ERROR_CODES.NO_WINDOW, 'no browser window');
+    if (input.path !== '' && !path.isAbsolute(input.path)) {
+      throw codedError(ERROR_CODES.BAD_INPUT, 'represented filename must be an absolute path');
+    }
+    if (process.platform !== 'darwin') return;
+    const win = input.popoutName === undefined ? owner : ownedPopoutWindow(owner, input.popoutName);
+    // 子窗正在关闭 / 已关:没有可设的窗口,不算错误
+    if (!win || win.isDestroyed()) return;
+    if (win.getRepresentedFilename() !== input.path) win.setRepresentedFilename(input.path);
+  });
+  // ⌘ 点击 / 右键 macOS 自定义标题栏的标题:弹出发起方窗口代理文件的逐级路径菜单(VSCode provideCustomTitleContextMenu)。
+  safeHandleWithCtx(WINDOW_CHANNELS.SHOW_TITLE_PATH_MENU, ShowTitlePathMenuInput, (_input, { event }) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) throw codedError(ERROR_CODES.NO_WINDOW, 'no browser window');
+    if (process.platform !== 'darwin') return false;
+    const file = win.getRepresentedFilename();
+    return file !== '' && popupTitlePathMenu(win, file);
+  });
+  // 窗口关闭清 map(防泄漏):工作区根、打开过的 Markdown 文档登记、未取走的开窗后命令。
   app.on('browser-window-created', (_event, win) => {
     win.on('closed', () => {
       clearWindowRoot(win.id);
       clearEditorDocuments(win.id);
+      dropWindowCommand(win.id);
     });
   });
 }

@@ -116,7 +116,7 @@ describe('启动接线', () => {
     const block = src.match(/await Promise\.all\(\[([\s\S]*?)\]\);/)?.[1] ?? '';
     expect(block).toContain('loadSettings()');
     expect(block).toContain('loadWindowTheme()');
-    const firstWindow = src.search(/createMainWindow\(\{\s*windowSeq: 0/);
+    const firstWindow = src.search(/createMainWindow\(\{\s*windowSeq: /);
     expect(firstWindow).toBeGreaterThan(0);
     expect(src.indexOf('loadWindowTheme()')).toBeLessThan(firstWindow);
   });

@@ -880,10 +880,11 @@ describe('File 菜单「打开文件夹…」:显示生效键位,交给聚焦主
   it('accelerator = renderer 推送的生效键位(见 app-menu-bar);点击 → 向该主窗发送执行 workbench.action.files.openFolder 的请求', async () => {
     const { setMenuKeybindings } = await import('../../../electron/main/menu-keybindings');
     setMenuKeybindings({ 'workbench.action.files.openFolder': 'ctrl+o' });
+    // 菜单按「有无主窗口」构建(macOS 无窗口时命令项走兜底,见 macos-native-integration):先有主窗再建菜单
+    const win = createReadyWindow(71);
     const item = openFolderItem();
     expect(item.accelerator).toBe(process.platform === 'darwin' ? 'Control+O' : 'Ctrl+O');
     setMenuKeybindings({});
-    const win = createReadyWindow(71);
     item.click?.(item, win, {});
     expect(win.webContents.send).toHaveBeenCalledWith('window:run-menu-command', {
       id: 'workbench.action.files.openFolder',

@@ -16,7 +16,7 @@ import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { basenameForChrome } from '@/lib/path-label';
 import { editorTabTitle } from '@/panels/Editor/untitled';
 import { useActiveNonEditorPanel, useMainWindowEditorGroupId } from '@/shell/dock/main-window-active-panel';
-import { formatWindowTitle } from '@/shell/window-title';
+import { formatWindowTitle, representedFilenameOf } from '@/shell/window-title';
 
 // 界面缩放(⌘- / ⌘+)由 Chromium 页面缩放实现,变化时视口的 CSS 尺寸随之变化并派发 resize;缩放系数经 preload 的 webFrame 取。
 function subscribeResize(onChange: () => void): () => void {
@@ -86,6 +86,12 @@ function useMacFullScreen(mac: boolean): boolean {
 const TITLE_PAD_MAC_TRAFFIC_LIGHTS = 'px-20';
 const TITLE_PAD_DEFAULT = 'px-12';
 
+function showTitlePathMenu(): void {
+  void Promise.resolve()
+    .then(() => coApi.window.showTitlePathMenu())
+    .catch(() => undefined);
+}
+
 export function TitleBar() {
   const t = useT();
   const root = useWorkspaceStore((s) => s.root);
@@ -126,6 +132,15 @@ export function TitleBar() {
   const mac = detectPlatform() === 'mac';
   const fullScreen = useMacFullScreen(mac);
   const titlePad = mac && !fullScreen ? TITLE_PAD_MAC_TRAFFIC_LIGHTS : TITLE_PAD_DEFAULT;
+  // macOS 标题栏代理图标 = 标题里显示的磁盘文件(VSCode setRepresentedFilename;终端等非编辑器面板活动 / 无标题文件 → 清除)。
+  const represented = representedFilenameOf(filePath);
+  useEffect(() => {
+    if (!mac) return;
+    // 推送失败只影响代理图标,不打扰用户(测试替身可能没有该方法:同样吞掉)
+    void Promise.resolve()
+      .then(() => coApi.window.setRepresentedFilename(represented))
+      .catch(() => undefined);
+  }, [mac, represented]);
   // Windows / Linux 是原生标题栏(titleBarStyle: 'default',显示 document.title)+ 原生菜单栏:不再画应用内标题栏,否则窗口顶部
   // 两条标题(VSCode window.titleBarStyle = native 时同样只有原生标题栏)。窗口标题照常同步(上面的 effect)。
   // BDD: src/__tests__/win-linux-parity/
@@ -135,7 +150,22 @@ export function TitleBar() {
     <header
       style={counterZoom === undefined ? undefined : { zoom: counterZoom }}
       className="flex h-9 shrink-0 items-center justify-center border-b border-line bg-panel/40 text-xs text-fg-muted select-none [-webkit-app-region:drag]">
-      <span className={`truncate ${titlePad}`} title={filePath ?? root ?? undefined} data-title-text="">
+      {/* ⌘ 点击 / 右键标题 → 代理文件的逐级路径菜单(原生菜单,点一级在 Finder 中显示;VSCode browserTitlebarPart:mac 上
+          标题的 contextmenu 与捕获阶段 ⌘+mousedown 弹 TitleBarTitleContext)。没有代理文件时 main 不弹。 */}
+      <span
+        className={`truncate ${titlePad}`}
+        title={filePath ?? root ?? undefined}
+        data-title-text=""
+        onMouseDownCapture={(e) => {
+          if (!e.metaKey || e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          showTitlePathMenu();
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          showTitlePathMenu();
+        }}>
         {fileName}
         {dirty && (
           <>
