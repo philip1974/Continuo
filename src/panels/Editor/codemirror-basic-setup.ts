@@ -28,6 +28,7 @@ import { unicodeHighlight } from './codemirror-unicode-highlight';
 import { editorClipboard } from './codemirror-clipboard';
 import { markerAndIndentFolding } from './codemirror-language-config';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
+import { editorContentLang } from '@/i18n/system-language';
 import { EDITOR_COPY_WITH_SYNTAX_HIGHLIGHTING } from '@/plugins/settings/core-setting-specs';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
@@ -97,6 +98,13 @@ function buildBasicSetup(): Extension {
   out.push(lineNumberSelect);
   // 不可见 / 双向控制字符补全 + 同形字加框(VSCode renderControlCharacters / unicodeHighlight;BDD: src/__tests__/editor-unicode-highlight/)
   out.push(unicodeHighlight);
+  // 内容区 lang 跟系统语言(繁体中文系统下 zh-TW 等:繁体字形与标点位置);其它系统不设、继承界面语言(BDD: src/__tests__/editor-system-language/)
+  out.push(
+    EditorView.contentAttributes.of(() => {
+      const lang = editorContentLang();
+      return lang === null ? null : { lang };
+    }),
+  );
   // 无选区复制 / 剪切整行带换行 + 编辑器元数据(跨窗口粘贴仍整行插到上方)、带语法高亮的 HTML、粘贴前后断开撤销
   //(VSCode emptySelectionClipboard / copyWithSyntaxHighlighting;BDD: src/__tests__/editor-clipboard/)
   out.push(

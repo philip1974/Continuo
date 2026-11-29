@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // BDD: editor-unicode-highlight / 编辑器(代码与 Markdown 源码)把双向控制 / 不可见字符显示出来,同形字加框
 // (VSCode editor.renderControlCharacters + editor.unicodeHighlight.invisibleCharacters / ambiguousCharacters)。
-import { afterEach, describe, expect, it } from 'vitest';
-import { EditorState } from '@codemirror/state';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { EditorState, StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { javascript } from '@codemirror/lang-javascript';
 import { markdown } from '@codemirror/lang-markdown';
@@ -10,14 +10,23 @@ import type { Extension } from '@codemirror/state';
 import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
 import {
   ambiguousCharacters,
+  ambiguousLocaleKey,
+  ambiguousLocaleKeys,
   shouldHighlightAmbiguous,
 } from '../../panels/Editor/codemirror-unicode-highlight';
-import { t } from '../../i18n';
+import { getLocale, setLocale, t } from '../../i18n';
 
 let view: EditorView | null = null;
+const originalLocale = getLocale();
+beforeAll(() => {
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList; // jsdom 无此方法(重配置后的测量要用)
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+});
 afterEach(() => {
   view?.destroy();
   view = null;
+  vi.restoreAllMocks();
+  setLocale(originalLocale);
 });
 
 function mount(doc: string, lang: Extension = javascript()): HTMLElement {
@@ -80,9 +89,105 @@ describe('同形字加框', () => {
   });
 
   it('词规则(VSCode CodePointHighlighter)', () => {
-    const map = ambiguousCharacters('en');
+    const map = ambiguousCharacters([]);
     expect(shouldHighlightAmbiguous('pаss', 1, map)).toBe(true);
     expect(shouldHighlightAmbiguous('Привет', 1, map)).toBe(false);
     expect(shouldHighlightAmbiguous('а', 0, map)).toBe(true); // 单个同形字(无明显外文)照标
+  });
+});
+
+describe('同形字集合按界面语言 + 系统语言选(VSCode allowedLocales 默认 { _os, _vscode })', () => {
+  const boxes = (root: HTMLElement) => [...root.querySelectorAll('.cm-ambiguousChar')].map((e) => e.textContent);
+  const withSystem = (tag: string) => vi.spyOn(navigator, 'language', 'get').mockReturnValue(tag);
+
+  it('语言标签归一到数据里的集合:地区 / 文字归并,无对应集合(英文、葡萄牙葡语、非法标签)→ 不算', () => {
+    expect(['ja-JP', 'de-AT', 'fr', 'pt-BR', 'ru-RU', 'tr', 'pl', 'cs', 'es-MX', 'it', 'ko-KR'].map(ambiguousLocaleKey)).toEqual(
+      ['ja', 'de', 'fr', 'pt-BR', 'ru', 'tr', 'pl', 'cs', 'es', 'it', 'ko'],
+    );
+    expect(['zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant'].map(ambiguousLocaleKey)).toEqual(Array(4).fill('zh-hant'));
+    expect(['zh-CN', 'zh', 'zh-SG', 'zh-Hans'].map(ambiguousLocaleKey)).toEqual(Array(4).fill('zh-hans'));
+    expect(['en-US', 'en', 'pt-PT', 'ar', 'not a tag!', ''].map(ambiguousLocaleKey)).toEqual(Array(6).fill(null));
+  });
+
+  it('界面语言与系统语言各取一个集合,去重;英文界面不贡献集合', () => {
+    expect(ambiguousLocaleKeys('en', 'ja-JP')).toEqual(['ja']);
+    expect(ambiguousLocaleKeys('zh', 'zh-TW')).toEqual(['zh-hans', 'zh-hant']);
+    expect(ambiguousLocaleKeys('zh', 'zh-CN')).toEqual(['zh-hans']);
+    expect(ambiguousLocaleKeys('en', 'en-US')).toEqual([]);
+  });
+
+  it('VSCode AmbiguousCharacters.getInstance:多个集合取交集,一个都没有用 _default,都并上 _common', () => {
+    const cp = (c: string) => c.codePointAt(0)!;
+    expect(ambiguousCharacters([]).has(cp('ノ'))).toBe(true); // _default
+    expect(ambiguousCharacters(['ja']).has(cp('ノ'))).toBe(false);
+    expect(ambiguousCharacters(['zh-hans']).has(cp('‵'))).toBe(true);
+    expect(ambiguousCharacters(['zh-hans', 'zh-hant']).has(cp('‵'))).toBe(false); // zh-hant 里不算易混 → 交集里没有
+    expect(ambiguousCharacters(['ja']).has(cp('а'))).toBe(true); // _common 之外、各集合都有的西里尔字母照标
+    expect(ambiguousCharacters(['ja']).has(0x2028)).toBe(true); // _common
+  });
+
+  it.each([
+    ['日文系统:片假名ノ、全角括号', 'ja-JP', 'const s = "aノb（c）";', ['ノ', '（', '）']],
+    ['德文系统:短破折号、低位引号', 'de-DE', 'const s = "a–b‚c";', ['–', '‚']],
+    ['繁体中文系统:全角标点', 'zh-TW', 'const s = "a！b，c";', ['！', '，']],
+  ])('%s 在英文界面下不再加框(英文系统照旧加框)', (_name, sys, doc, chars) => {
+    setLocale('en');
+    withSystem('en-US');
+    expect(boxes(mount(doc))).toEqual(chars);
+    view!.destroy();
+    withSystem(sys);
+    expect(boxes(mount(doc))).toEqual([]);
+  });
+
+  it('简体界面 + 繁体系统:简体集合里算易混、繁体里不算的字符(‵)不加框;简体系统照旧加框', () => {
+    setLocale('zh');
+    withSystem('zh-CN');
+    expect(boxes(mount('const s = "a‵b";'))).toEqual(['‵']);
+    view!.destroy();
+    withSystem('zh-TW');
+    expect(boxes(mount('const s = "a‵b";'))).toEqual([]);
+  });
+});
+
+describe('方向标记 LRM / RLM / ALM(U+200E / 200F / 061C)', () => {
+  const marks = (root: HTMLElement) => [...root.querySelectorAll('.cm-bidiMark')];
+
+  it.each([
+    ['LRM', '\u200e', 'Control character left-to-right mark'],
+    ['RLM', '\u200f', 'Control character right-to-left mark'],
+    ['ALM', '\u061c', 'Control character 0x61c'],
+  ])('代码里替换成占位符(VSCode renderControlCharacters 同):%s', (_name, ch, title) => {
+    const root = mount(`const a = "x${ch}1 + 2";`);
+    expect(specialTitles(root)).toEqual([title]);
+    expect(root.textContent).not.toContain(ch);
+    expect(marks(root)).toEqual([]);
+  });
+
+  it.each([
+    ['Markdown', markdown()],
+    ['纯文本', []],
+  ])('%s(希伯来文 / 阿拉伯文正文)保留字符(方向作用不变),只加框、悬停说明', (_name, lang) => {
+    const root = mount('שלום\u200f! مرحبا\u061c (1)\u200e', lang as Extension);
+    expect(specialTitles(root)).toEqual([]);
+    expect(root.textContent).toBe('שלום\u200f! مرحبا\u061c (1)\u200e');
+    expect(marks(root).map((e) => [e.textContent, e.getAttribute('title')])).toEqual([
+      ['\u200f', 'Control character right-to-left mark'],
+      ['\u061c', 'Control character 0x61c'],
+      ['\u200e', 'Control character left-to-right mark'],
+    ]);
+  });
+
+  it('Markdown 里的嵌入 / 覆盖 / 隔离字符照旧替换(Trojan Source)', () => {
+    const root = mount('a\u202eb\u2066c\u2069d\u202ae', markdown());
+    expect(specialTitles(root)).toHaveLength(4);
+    expect(marks(root)).toEqual([]);
+  });
+
+  it('切换语言(代码 ↔ Markdown)后按新语言处理', () => {
+    const root = mount('x\u200fy');
+    expect(specialTitles(root)).toHaveLength(1);
+    view!.dispatch({ effects: StateEffect.reconfigure.of([codeEditorBasicSetup, markdown()]) });
+    expect(specialTitles(root)).toEqual([]);
+    expect(marks(root)).toHaveLength(1);
   });
 });

@@ -14,10 +14,12 @@ export function launchContinuo(
     readonly timeout?: number;
     /** 追加 / 覆盖的环境变量(如工作区信任专项 e2e 的 CONTINUO_E2E_WORKSPACE_TRUST=1)。 */
     readonly env?: Readonly<Record<string, string>>;
+    /** 追加的命令行参数(如 `--lang=zh-TW` 模拟系统语言)。 */
+    readonly args?: readonly string[];
   } = {},
 ): Promise<ElectronApplication> {
   return electron.launch({
-    args: [MAIN_ENTRY, `--user-data-dir=${userDataDir}`],
+    args: [MAIN_ENTRY, `--user-data-dir=${userDataDir}`, ...(opts.args ?? [])],
     // ELECTRON_DISABLE_GPU:让 CI / headless 更稳,本地无副作用;CONTINUO_E2E:main 与 preload 据此启用
     // e2e 行为 / testing helpers。
     // E2E 默认关闭工作区信任(一切受信任、不弹信任对话框,见 electron/main/ipc/workspace-trust.ipc);信任专项 e2e 经

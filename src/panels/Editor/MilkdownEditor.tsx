@@ -29,6 +29,7 @@ import '@/styles/milkdown-font-override.css';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
 import { nativeCaretStyle, useEditorCursorOptions } from './codemirror-cursor';
 import { t, useLocale, type TranslationKey } from '@/i18n';
+import { editorContentLang } from '@/i18n/system-language';
 import { useTheme } from '@/theme';
 import {
   redrawMermaidPreviews,
@@ -155,6 +156,12 @@ const TABLE_BUTTON_LABELS: Readonly<Record<string, TranslationKey>> = {
 };
 
 /** 表格块按钮 / 句柄的可访问名称(按上游 renderButton 的类型名)。 */
+/** 编辑 / 预览区(ProseMirror 根)的 lang:同代码编辑器内容区(editorContentLang),不设时为空。 */
+function contentLangAttr(): { lang?: string } {
+  const lang = editorContentLang();
+  return lang === null ? {} : { lang };
+}
+
 function tableButtonLabel(type: string): string | undefined {
   const key = TABLE_BUTTON_LABELS[type];
   return key ? t(key) : undefined;
@@ -727,9 +734,13 @@ function CrepeEditor({
             .get<{ setProps(props: { attributes: Record<string, string> }): void }, 'editorView'>('editorView')
             .setProps({
               // 只读预览可聚焦(tabIndex=0):⌘F 查找、键盘滚动与 F6 落点都要焦点在预览区里(VSCode 预览 webview 同可聚焦)。
-              attributes: readonly
-                ? { 'aria-label': previewContentLabel(fileName), 'aria-readonly': 'true', tabindex: '0' }
-                : { 'aria-label': editorContentLabel(fileName, groupNumberRef.current) },
+              // lang:繁体中文系统下按系统语言(繁体字形与标点位置),其它系统不设(BDD: src/__tests__/editor-system-language/)
+              attributes: {
+                ...(readonly
+                  ? { 'aria-label': previewContentLabel(fileName), 'aria-readonly': 'true', tabindex: '0' }
+                  : { 'aria-label': editorContentLabel(fileName, groupNumberRef.current) }),
+                ...contentLangAttr(),
+              },
             });
         } catch {
           /* 已拆除 */

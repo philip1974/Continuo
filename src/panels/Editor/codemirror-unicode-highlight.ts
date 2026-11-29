@@ -5,12 +5,16 @@
 // - 不可见 / 控制字符:CodeMirror basicSetup 的 highlightSpecialChars 默认集合漏了 VSCode 视为控制字符的 U+202A–202C、U+2068,
 //   与 VSCode InvisibleCharacters 里的大部分(U+2060–206F、各种宽度的空格 U+2000–200A、填充符、tag 字符 …)→ addSpecialChars 补上
 //   (显示成红点占位,悬停给出码位;只改显示,不改内容)。代码与 Markdown 源码都生效。
+// - 方向标记 LRM / RLM / ALM(U+200E / 200F / 061C):VSCode renderControlCharacters 在所有文件里都换成「[U+200F]」。代码里照此
+//   替换(它们能挪动数字与标点的显示位置,属 Trojan Source 一类);Markdown / 纯文本(希伯来文 / 阿拉伯文正文常用)刻意不同:
+//   保留字符(方向作用照旧)、只加框 + 悬停说明。嵌入 / 覆盖 / 隔离(U+202A–202E、U+2066–2069)在哪里都替换(VSCode 同)。
 //   刻意不补(避免破坏正常文字的显示):ZWNJ / ZWJ(U+200C / 200D:emoji 组合、波斯文 / 印地文)、变体选择符(U+FE00–FE0F、
 //   U+E0100–E01EF:emoji 呈现、汉字异体)、不换行空格 U+00A0 与全角空格 U+3000(中日文常用)—— VSCode 把它们也画框,
 //   但 CodeMirror 的占位会替换掉字符本身。
 // - 同形字(VSCode unicodeHighlight.ambiguousCharacters,默认开;Markdown / 纯文本默认关,同 VSCode 的
 //   [markdown] / [plaintext] 语言默认值):易与 ASCII 混淆的非 ASCII 字符加框,悬停说明「可能与 ASCII 字符 x 混淆」。数据取自
-//   VSCode(见 unicode-ambiguous-data),按界面语言选集合(VSCode allowedLocales 的 _vscode);规则同 VSCode
+//   VSCode(见 unicode-ambiguous-data),按界面语言与系统语言选集合(VSCode allowedLocales 默认 { _os, _vscode },
+//   AmbiguousCharacters.getInstance:有数据的语言集合取交集,都没有用 _default,再并上 _common);规则同 VSCode
 //   CodePointHighlighter:所在「词」里没有 ASCII、又有明显的非 ASCII 字符(如中文)时不标(整段外文不被刷满框)。
 //   只装饰可视范围(MatchDecorator)。注释里同样标(相当于 VSCode 未信任工作区的 includeComments)。
 // BDD: src/__tests__/editor-unicode-highlight/
@@ -22,13 +26,25 @@ import {
   EditorView,
   MatchDecorator,
   ViewPlugin,
+  WidgetType,
   highlightSpecialChars,
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view';
-import { getLocale, t } from '@/i18n';
+import { getLocale, localeTag, systemLanguageTag, t } from '@/i18n';
+import { maximizedLocale } from '@/i18n/system-language';
 import type { Locale } from '../../../electron/shared/i18n-types';
-import { AMBIGUOUS_CHARACTER_DATA } from './unicode-ambiguous-data';
+import { AMBIGUOUS_CHARACTER_DATA, type AmbiguousLocaleKey } from './unicode-ambiguous-data';
+
+/**
+ * CodeMirror highlightSpecialChars 的默认集合(@codemirror/view Specials)去掉 LRM / RLM / ALM —— 这三个由 bidiMarks 按语言处理
+ *(见文件头)。其余照抄上游:C0 / C1、软连字符、零宽空格、行 / 段分隔符、LRO / RLO、LRI / RLI / PDI、BOM、U+FFF9–FFFC。
+ */
+export const SPECIAL_CHARS =
+  // eslint-disable-next-line no-control-regex -- 本就是要匹配控制字符
+  /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u00ad\u200b\u2028\u2029\u202d\u202e\u2066\u2067\u2069\ufeff\ufff9-\ufffc]/u;
+/** 方向标记:ALM、LRM、RLM。 */
+const BIDI_MARK = /[\u061c\u200e\u200f]/gu;
 
 const EXTRA_SPECIAL_RANGES: readonly (readonly [number, number])[] = [
   [0x034f, 0x034f], [0x115f, 0x1160], [0x17b4, 0x17b5], [0x180b, 0x180e], [0x1cbb, 0x1cbc], [0x2000, 0x200a],
@@ -43,24 +59,49 @@ export const EXTRA_SPECIAL_CHARS = new RegExp(
   'u',
 );
 
-const LOCALE_SET: Readonly<Record<Locale, keyof typeof AMBIGUOUS_CHARACTER_DATA>> = {
-  en: '_default',
-  zh: 'zh-hans',
-  ko: 'ko',
-};
+/**
+ * 语言标签 → 同形字数据的语言集合;没有对应集合 → null(如英文)。VSCode 按原样字符串精确匹配键(zh-cn、ja-JP 都对不上、
+ * 落到 _default);这里刻意按语言 / 文字 / 地区归一:zh-TW / zh-HK / zh-Hant → zh-hant,其余中文 → zh-hans,pt-BR(葡萄牙语
+ * 只有巴西集合),其它取语言子标签(ja-JP → ja)。
+ */
+export function ambiguousLocaleKey(tag: string): AmbiguousLocaleKey | null {
+  const loc = maximizedLocale(tag);
+  if (!loc) return null;
+  if (loc.language === 'zh') return loc.script === 'Hant' ? 'zh-hant' : 'zh-hans';
+  const key = loc.language === 'pt' && loc.region === 'BR' ? 'pt-BR' : loc.language;
+  return !key.startsWith('_') && key !== 'pt' && Object.hasOwn(AMBIGUOUS_CHARACTER_DATA, key) ? (key as AmbiguousLocaleKey) : null;
+}
 
-const mapCache = new Map<Locale, ReadonlyMap<number, number>>();
+/** 当前要用的语言集合:界面语言(VSCode _vscode)+ 系统语言(_os),各自归一后去重。 */
+export function ambiguousLocaleKeys(ui: Locale = getLocale(), sysTag: string = systemLanguageTag()): AmbiguousLocaleKey[] {
+  const keys = [ambiguousLocaleKey(localeTag(ui)), ambiguousLocaleKey(sysTag)].filter((k) => k !== null);
+  return [...new Set(keys)];
+}
 
-/** 码位 → 易混的 ASCII 码位:_common + 界面语言对应的集合(VSCode AmbiguousCharacters.getInstance)。 */
-export function ambiguousCharacters(locale: Locale): ReadonlyMap<number, number> {
-  let m = mapCache.get(locale);
+const mapCache = new Map<string, ReadonlyMap<number, number>>();
+
+function pairs(arr: readonly number[]): Map<number, number> {
+  const map = new Map<number, number>();
+  for (let i = 0; i + 1 < arr.length; i += 2) map.set(arr[i]!, arr[i + 1]!);
+  return map;
+}
+
+/**
+ * 码位 → 易混的 ASCII 码位(VSCode AmbiguousCharacters.getInstance):各语言集合取交集(某语言里正常使用的字符不标),
+ * 一个都没有 → _default;再并上 _common。
+ */
+export function ambiguousCharacters(locales: readonly AmbiguousLocaleKey[]): ReadonlyMap<number, number> {
+  const cacheKey = locales.join(',');
+  let m = mapCache.get(cacheKey);
   if (!m) {
-    const map = new Map<number, number>();
-    for (const arr of [AMBIGUOUS_CHARACTER_DATA._common, AMBIGUOUS_CHARACTER_DATA[LOCALE_SET[locale]]]) {
-      for (let i = 0; i + 1 < arr.length; i += 2) map.set(arr[i]!, arr[i + 1]!);
+    let specific: Map<number, number> | undefined;
+    for (const key of locales.length > 0 ? locales : (['_default'] as const)) {
+      const map = pairs(AMBIGUOUS_CHARACTER_DATA[key]);
+      if (specific) for (const cp of [...specific.keys()]) if (!map.has(cp)) specific.delete(cp);
+      specific ??= map;
     }
-    m = map;
-    mapCache.set(locale, m);
+    m = new Map([...pairs(AMBIGUOUS_CHARACTER_DATA._common), ...specific!]);
+    mapCache.set(cacheKey, m);
   }
   return m;
 }
@@ -92,8 +133,8 @@ export function shouldHighlightAmbiguous(line: string, index: number, map: Reado
 
 const pretty = (cp: number): string => `U+${cp.toString(16).toUpperCase().padStart(4, '0')} "${String.fromCodePoint(cp)}"`;
 
-function ambiguousDecorator(locale: Locale): MatchDecorator {
-  const map = ambiguousCharacters(locale);
+function ambiguousDecorator(locales: readonly AmbiguousLocaleKey[]): MatchDecorator {
+  const map = ambiguousCharacters(locales);
   const cls = [...map.keys()].map((cp) => `\\u{${cp.toString(16)}}`).join('');
   const marks = new Map<number, Decoration>();
   return new MatchDecorator({
@@ -113,11 +154,14 @@ function ambiguousDecorator(locale: Locale): MatchDecorator {
   });
 }
 
-/** Markdown 与纯文本(无语言)不标同形字(VSCode [markdown] / [plaintext] 的语言默认值)。 */
-function ambiguousEnabled(view: EditorView): boolean {
+/** 正文类文件:Markdown 与纯文本(无语言)。 */
+function isProse(view: EditorView): boolean {
   const lang = view.state.facet(language);
-  return lang !== null && lang.name !== 'markdown';
+  return lang === null || lang.name === 'markdown';
 }
+
+/** Markdown 与纯文本不标同形字(VSCode [markdown] / [plaintext] 的语言默认值)。 */
+const ambiguousEnabled = (view: EditorView): boolean => !isProse(view);
 
 const ambiguousPlugin = ViewPlugin.fromClass(
   class {
@@ -125,7 +169,7 @@ const ambiguousPlugin = ViewPlugin.fromClass(
     private readonly decorator: MatchDecorator;
     private enabled: boolean;
     constructor(view: EditorView) {
-      this.decorator = ambiguousDecorator(getLocale());
+      this.decorator = ambiguousDecorator(ambiguousLocaleKeys());
       this.enabled = ambiguousEnabled(view);
       this.decorations = this.enabled ? this.decorator.createDeco(view) : Decoration.none;
     }
@@ -141,18 +185,94 @@ const ambiguousPlugin = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
-/** 同形字的框(VSCode editorUnicodeHighlight.border = editorWarning.foreground → --md-warning;强制颜色下用系统文字色)。 */
+const BIDI_MARK_NAMES: Readonly<Record<number, string>> = { 0x200e: 'left-to-right mark', 0x200f: 'right-to-left mark' };
+
+/** 悬停说明,同 CodeMirror 占位符:「Control character right-to-left mark」/「Control character 0x61c」。 */
+function bidiMarkDescription(view: EditorView, cp: number): string {
+  return `${view.state.phrase('Control character')} ${BIDI_MARK_NAMES[cp] ?? `0x${cp.toString(16)}`}`;
+}
+
+/** 代码里的方向标记占位符:与 CodeMirror highlightSpecialChars 的占位(SpecialCharWidget)同样子。 */
+class BidiMarkWidget extends WidgetType {
+  constructor(private readonly code: number) {
+    super();
+  }
+  override eq(other: BidiMarkWidget): boolean {
+    return other.code === this.code;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const desc = bidiMarkDescription(view, this.code);
+    const span = document.createElement('span');
+    span.textContent = '\u2022';
+    span.title = desc;
+    span.setAttribute('aria-label', desc);
+    span.className = 'cm-specialChar';
+    return span;
+  }
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+function bidiMarkDecorator(prose: boolean): MatchDecorator {
+  const cache = new Map<number, Decoration>();
+  return new MatchDecorator({
+    regexp: BIDI_MARK,
+    decoration: (m, view) => {
+      const cp = m[0].codePointAt(0)!;
+      let deco = cache.get(cp);
+      if (!deco) {
+        deco = prose
+          ? Decoration.mark({ class: 'cm-bidiMark', attributes: { title: bidiMarkDescription(view, cp) } })
+          : Decoration.replace({ widget: new BidiMarkWidget(cp) });
+        cache.set(cp, deco);
+      }
+      return deco;
+    },
+  });
+}
+
+/** LRM / RLM / ALM:代码里替换成占位符(VSCode 同),Markdown / 纯文本里保留字符、加框(见文件头)。 */
+const bidiMarks = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    private prose: boolean;
+    private decorator: MatchDecorator;
+    constructor(view: EditorView) {
+      this.prose = isProse(view);
+      this.decorator = bidiMarkDecorator(this.prose);
+      this.decorations = this.decorator.createDeco(view);
+    }
+    update(update: ViewUpdate) {
+      const prose = isProse(update.view);
+      if (prose !== this.prose) {
+        this.prose = prose;
+        this.decorator = bidiMarkDecorator(prose);
+        this.decorations = this.decorator.createDeco(update.view);
+      } else this.decorations = this.decorator.updateDeco(update, this.decorations);
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+/**
+ * 同形字的框(VSCode editorUnicodeHighlight.border = editorWarning.foreground → --md-warning;强制颜色下用系统文字色)。
+ * 正文里的方向标记同样加框:字符零宽,左右各 1px 内边距让框可见、可悬停;不设 display(inline-block 会把它隔离出双向算法,
+ * 方向作用随之失效)。
+ */
 const ambiguousTheme = EditorView.baseTheme({
-  '.cm-ambiguousChar': {
+  '.cm-ambiguousChar, .cm-bidiMark': {
     outline: '1px solid var(--md-warning)',
     outlineOffset: '-1px',
     borderRadius: '2px',
   },
-  '@media (forced-colors: active)': { '.cm-ambiguousChar': { outline: '1px solid CanvasText' } },
+  '.cm-bidiMark': { padding: '0 1px' },
+  '@media (forced-colors: active)': { '.cm-ambiguousChar, .cm-bidiMark': { outline: '1px solid CanvasText' } },
 });
 
 export const unicodeHighlight: Extension = [
-  highlightSpecialChars({ addSpecialChars: EXTRA_SPECIAL_CHARS }),
+  highlightSpecialChars({ specialChars: SPECIAL_CHARS, addSpecialChars: EXTRA_SPECIAL_CHARS }),
+  bidiMarks,
   ambiguousPlugin,
   ambiguousTheme,
 ];

@@ -551,7 +551,7 @@ describe('SettingItemRow — 语言项默认 = 系统语言', () => {
     const { container } = render(<SettingItemRow spec={languageSettingSpec('zh')} />);
     const resetBtn = container.querySelector('button[aria-label=恢复默认]') as HTMLButtonElement;
     expect(resetBtn.disabled).toBe(true);
-    expect(container.querySelector('[aria-checked="true"]')?.textContent).toBe('中文');
+    expect(container.querySelector('[aria-checked="true"]')?.textContent).toBe('中文(简体)');
   });
 
   it('中文系统、用户改成 en → 显示已修改,重置标签为系统默认语言名', () => {
@@ -559,7 +559,7 @@ describe('SettingItemRow — 语言项默认 = 系统语言', () => {
     const { container } = render(<SettingItemRow spec={languageSettingSpec('zh')} />);
     const resetBtn = container.querySelector('button[aria-label=恢复默认]') as HTMLButtonElement;
     expect(resetBtn.disabled).toBe(false);
-    expect(resetBtn.title).toContain('中文');
+    expect(resetBtn.title).toContain('中文(简体)');
     expect(resetBtn.title).not.toContain('English');
   });
 });

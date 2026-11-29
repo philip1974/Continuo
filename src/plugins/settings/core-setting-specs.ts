@@ -642,11 +642,12 @@ export const GENERAL_THEME: CoreSettingSpec<ThemeMode> = {
   priority: 1,
 };
 
-// 选项文案是该语言的自称(用户看到「中文」而非「Chinese」),不走 i18n。Record<Locale, …>:新增 locale
-// 漏配即编译报错(枚举随 electron/shared/i18n-types 的 LOCALES 走,不再手抄)。
+// 选项文案是该语言的自称(用户看到「中文(简体)」而非「Chinese」),不走 i18n —— 同 VSCode 语言选择器(标签取语言包的
+// localizedLanguageName:「中文(简体)」「한국어」)。中文写明简体:繁体中文系统首启也落到这一项(没有繁体界面)。
+// Record<Locale, …>:新增 locale 漏配即编译报错(枚举随 electron/shared/i18n-types 的 LOCALES 走,不再手抄)。
 const LOCALE_SELF_NAMES: Record<Locale, string> = {
   en: 'English',
-  zh: '中文',
+  zh: '中文(简体)',
   ko: '한국어',
 };
 

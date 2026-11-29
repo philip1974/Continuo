@@ -44,7 +44,7 @@ Source copied and adapted (not installed from npm):
 
 Code and data ported or copied from <https://github.com/microsoft/vscode> (© Microsoft Corporation). Code that only follows VS Code's behavior or design is not listed. Full license text: [MIT License text (Visual Studio Code)](#mit-license-text-visual-studio-code).
 
-- `src/panels/Editor/unicode-ambiguous-data.ts` — confusable-character data from `src/vs/base/common/strings.ts` (`AmbiguousCharacters.ambiguousCharacterData`); subset for the UI languages.
+- `src/panels/Editor/unicode-ambiguous-data.ts` — confusable-character data from `src/vs/base/common/strings.ts` (`AmbiguousCharacters.ambiguousCharacterData`); all language sets except the `qps-ploc` pseudo-locale.
 - `src/lib/fuzzy-scorer.ts` — ported from `src/vs/base/common/fuzzyScorer.ts`, with `matchesPrefix` (`filters.ts`) and `compareAnything` / `compareByPrefix` (`comparers.ts`).
 - `electron/shared/compare-file-names.ts` — `compareFileExtensions` ported from `compareFileExtensionsDefault` / `extractExtension` / `compareAndDisambiguateByLength` (`src/vs/base/common/comparers.ts`).
 - `src/panels/Explorer/explorer-sort.ts` — Explorer sort orders (`explorer.sortOrder`) ported from `FileSorter.compare` (`src/vs/workbench/contrib/files/browser/views/explorerViewer.ts`).

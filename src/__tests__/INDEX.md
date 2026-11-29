@@ -894,6 +894,10 @@
 
 - [`editor-store.spec.ts`](./editor-store/editor-store.spec.ts)
 
+## [editor-system-language(系统语言与界面语言分开:编辑器内容按系统语言)](./editor-system-language/README.md)
+
+- [`editor-system-language.spec.tsx`](./editor-system-language/editor-system-language.spec.tsx)
+
 ## [编辑器 tab 与编辑器组管理(移动 / 固定 / 跨组切换 / 组 MRU / 组管理命令 / 按序号直达)](./editor-tab-management/README.md)
 
 - [`hidden-group-tab-commands.spec.ts`](./editor-tab-management/hidden-group-tab-commands.spec.ts)
