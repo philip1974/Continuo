@@ -1472,9 +1472,11 @@
 
 - [`layout-ui-store.spec.ts`](./layout-ui-store/layout-ui-store.spec.ts)
 
-## [lazy-panel](./lazy-panel/)
+## [lazy-panel(懒加载面板 / 编辑引擎首次挂载不挂起)](./lazy-panel/README.md)
 
+- [`editor-preloaded-sync.spec.tsx`](./lazy-panel/editor-preloaded-sync.spec.tsx)
 - [`lazy-panel.spec.tsx`](./lazy-panel/lazy-panel.spec.tsx)
+- [`no-suspense-throttle.spec.tsx`](./lazy-panel/no-suspense-throttle.spec.tsx)
 
 ## [leaf-name-guard(E274,E268 收口)](./leaf-name-guard/README.md)
 
@@ -2368,6 +2370,7 @@
 - [`init-ipc-prefetch.spec.ts`](./startup-critical-path/init-ipc-prefetch.spec.ts)
 - [`notify-root-gate.spec.tsx`](./startup-critical-path/notify-root-gate.spec.tsx)
 - [`plugin-source-prefetch.spec.ts`](./startup-critical-path/plugin-source-prefetch.spec.ts)
+- [`session-chunk-preload.spec.ts`](./startup-critical-path/session-chunk-preload.spec.ts)
 - [`terminal-root-gate.spec.ts`](./startup-critical-path/terminal-root-gate.spec.ts)
 
 ## [startup-mode (Issue #30 修复)](./startup-mode/README.md)

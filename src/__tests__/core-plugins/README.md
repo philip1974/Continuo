@@ -41,7 +41,7 @@
 
 - 内置插件不得静态导入 `CategoryTabContent` / `PluginsTabContent`(源码钉测试):General / Editor / Explorer / Terminal
   共用 `src/core-plugins/lazy-category-tab.ts` 一个 lazy chunk,插件市场 / 插件 / 快捷键 tab 内容各自独立 chunk
-  (均经 `preloadableLazy` + 模块级 `lazyPanel`,Suspense fallback=null)。
+  (均经 `preloadableLazy` + 模块级 `lazyPanel`,不经 Suspense 挂起)。
 - 各 tab 的 `render()` 多次调用返回同一组件类型。
 - 设置首开不走两级 chunk 瀑布:SettingsPanel 外壳的 lazy 工厂同时发起 CategoryTabContent 加载(复用
   `lazy-category-tab` 的 `loadCategoryTabContent`,同一模块实例);注册期不加载;分类预取不阻塞外壳、失败不影响

@@ -1,9 +1,9 @@
-// xterm 全套走 lazy chunk,Terminal panel 没打开时不下载。
+// xterm 全套走 lazy chunk,Terminal panel 没打开时不下载(组件与预热共用 terminal-chunk-warmup 的 preloadableLazy)。
 
-import { lazy } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { Plugin } from '@/plugins/Plugin';
 import { lazyPanel } from '@/lib/lazy-panel';
+import { terminalPanelView } from '@/lib/terminal-chunk-warmup';
 import type { TerminalPanelViewParams } from '@/panels/Terminal/TerminalPanelView';
 import { createUserTerminal } from '@/shell/dock/create-user-terminal';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
@@ -45,12 +45,6 @@ import {
 } from '@/panels/Terminal/terminal-hotkeys';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 
-const TerminalPanelView = lazy(() =>
-  import('@/panels/Terminal/TerminalPanelView').then((m) => ({
-    default: m.TerminalPanelView,
-  })),
-);
-
 export default class TerminalPlugin extends Plugin {
   onload(): void {
     // 终端: 放大 / 缩小 / 重置字体大小(改 terminal.integrated.fontSize;BDD: src/__tests__/font-zoom/)
@@ -61,7 +55,7 @@ export default class TerminalPlugin extends Plugin {
       titleKey: 'panels.terminal.title',
       multiInstance: true,
       factory: lazyPanel<IDockviewPanelProps<TerminalPanelViewParams>>(
-        TerminalPanelView,
+        terminalPanelView.Component,
       ),
     });
     this.addCommand({

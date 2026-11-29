@@ -57,7 +57,7 @@ const welcomeTab = (win: Page) => win.locator('.dv-tab', { hasText: WELCOME_TAB 
 
 /** 启动完成后再等一会:欢迎页在会话恢复完成后才打开,断言「没有」前给它出现的机会。 */
 async function expectNoWelcome(win: Page): Promise<void> {
-  await expect(win.locator('footer')).toBeVisible();
+  await expect(win.locator('footer[data-statusbar]')).toBeVisible();
   await win.waitForTimeout(1500);
   await expect(welcome(win)).toHaveCount(0);
   await expect(welcomeTab(win)).toHaveCount(0);

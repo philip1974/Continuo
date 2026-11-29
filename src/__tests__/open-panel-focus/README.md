@@ -12,7 +12,7 @@ VSCode:`workbench.view.output` / `workbench.view.debug` 等「显示视图」命
 | `src/shell/dock/dock-panel-actions.ts` | `showPanelOfType`(查看:显示输出 / 显示调试)走同一落点 |
 | `src/shell/dock/HeaderActions.tsx` | dock「⋯」菜单:多实例面板(输出 / 调试)新建走 `addPanelAndFocus`,单例走 `openOrFocusPanelNow` |
 | `src/panels/Output.tsx` | 空输出面板的根 `tabIndex=-1` + `data-panel-focus-root`(无任何控件时焦点仍进面板) |
-| `src/lib/lazy-panel.tsx` | `preloadableLazy`:预取完成后首次渲染直接用已加载的组件,不经 Suspense 挂起(React 挂起后至少 ~300ms 才揭示内容) |
+| `src/lib/lazy-panel.tsx` | `preloadableLazy`:预取完成后首次渲染直接用已加载的组件;未加载也不经 Suspense 挂起(React 挂起后至少 ~300ms 才揭示内容) |
 | `src/core-plugins/SearchPlugin.ts` / `SettingsPanelPlugin.ts` | 面板组件经 `preloadableLazy`,导出 `preloadSearchPanel` / `preloadSettingsPanel` |
 | `src/core-plugins/lazy-category-tab.ts` | 设置默认分类页签内容同经 `preloadableLazy`,随设置预取一并预取(外壳挂载后分类内容不再另挂起) |
 | `src/main-app.ts` | 启动后空闲时(`requestIdleCallback`)预取 ⇧⌘F / ⌘, 两个面板 chunk |
@@ -33,7 +33,7 @@ VSCode:`workbench.view.output` / `workbench.view.debug` 等「显示视图」命
 
 ### 2. 冷启动按 ⇧⌘F / ⌘, 后立刻打字不丢字(`panel-chunk-preload.spec.tsx`)
 
-- `preloadableLazy`:预取完成后挂载不经 Suspense 回退、同步渲染出内容;预取前照常挂起
+- `preloadableLazy`:预取完成后挂载同步渲染出内容;预取前先渲染空、加载完换上(均不经 Suspense 挂起,见 lazy-panel 主题)
 - 预取前挂载(走 lazy)的实例在模块加载后父组件重渲染时不换组件类型、不重挂(状态保留)
 - 搜索 / 设置面板经 `preloadableLazy`,启动后空闲时预取(与面板 lazy 共用同一加载器 → 同一 chunk)
 - 设置的分类页签内容同经 `preloadableLazy`,设置预取时一并预取(设置外壳同步挂载后,分类内容不再另挂起约 300ms)

@@ -42,7 +42,7 @@ import { EditorHeader, type TabChrome } from './EditorHeader';
 import { EditorWelcome } from './EditorWelcome';
 import { ImageViewer } from './ImageViewer';
 import { contentFingerprint, isImagePreviewPath, isSvgPath, showsImagePreview } from './editor-image';
-import { createLazyCodeEditor, createLazyMilkdownEditor, createLazySearchEditor } from './editor-engine-loaders';
+import { CodeEditorEngine as CodeEditor, MilkdownEditorEngine as MilkdownEditor, SearchEditorEngine as SearchEditor } from './editor-engine-loaders';
 import { isSearchEditorTabPath } from '../SearchEditor/search-editor-serialization';
 import { EditorEngineErrorBoundary } from './EditorEngineErrorBoundary';
 import { toPreviewMarkdown } from './milkdown-roundtrip-safety';
@@ -105,23 +105,11 @@ const SAVE_FAILURE_ACTION_CODES: ReadonlySet<string> = new Set([
 // zh/ko 工具栏显英文且不随 locale 切换。id 稳定,label 在组件内用 useT 生成(响应 locale)。
 const MODE_IDS: readonly EditorMode[] = ['edit', 'source', 'preview'];
 
-// perf E2:两套编辑引擎各自 lazy —— CodeEditor(CodeMirror + 语言包)与 MilkdownEditor
+// perf E2:两套编辑引擎各自懒加载 —— CodeEditor(CodeMirror + 语言包)与 MilkdownEditor
 // (Crepe/ProseMirror/katex)不再一起进 Editor chunk:Welcome 不加载任何引擎,代码文件不加载
-// Milkdown,Markdown edit/preview 不加载 CodeEditor。body 外的 <Suspense key={engine}> 让
-// 切换引擎时整个边界重挂(旧编辑器完整卸载,新编辑器首挂才可能 suspend),与原先 key 重挂语义一致。
-// import 工厂取自共享加载器:co-app 的 openFile({line}) 预加载与这里共用同一 promise。
-// 模块级实例:引擎已加载后再挂载同步渲染、不闪 fallback。chunk 加载失败由 EditorEngineErrorBoundary
-// 接住;重试时替换失败引擎的实例(React.lazy 永久缓存 rejection),后续挂载也用新实例。
-type LazyEngines = {
-  code: ReturnType<typeof createLazyCodeEditor>;
-  milkdown: ReturnType<typeof createLazyMilkdownEditor>;
-  search: ReturnType<typeof createLazySearchEditor>;
-};
-let lazyEngines: LazyEngines = {
-  code: createLazyCodeEditor(),
-  milkdown: createLazyMilkdownEditor(),
-  search: createLazySearchEditor(),
-};
+// Milkdown,Markdown edit/preview 不加载 CodeEditor。组件取自共享加载器(preloadableLazy):启动按会话预取、
+// openFile({line}) / 首次打开文件的预热与这里共用同一 promise;已加载则首次挂载即同步渲染。
+// chunk 加载失败由 EditorEngineErrorBoundary 接住;重试换 key 重挂,失败不缓存 → 重新加载。
 
 /** 文案模板 {name} 占位的拆分标记(不会出现在 catalog 文案里)。 */
 const NAME_SLOT = '\u0000name\u0000';
@@ -262,21 +250,9 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const unlockUnsafeSource = useEditorStore((s) => s.unlockUnsafeSource);
   const confirmMilkdownUnsafe = useEditorStore((s) => s.confirmMilkdownUnsafe);
   const acceptLargeMilkdown = useEditorStore((s) => s.acceptLargeMilkdown);
-  // 引擎 lazy 实例 + 重试代数:重试新建失败引擎的 lazy 实例,并换 key 重挂错误边界。
-  const [engines, setEngines] = useState(() => lazyEngines);
+  // 引擎重试代数:重试换 key 重挂错误边界,引擎重新加载(失败的加载不缓存)。
   const [engineRetry, setEngineRetry] = useState(0);
-  const { code: CodeEditor, milkdown: MilkdownEditor, search: SearchEditor } = engines;
-  const retryEngine = useCallback((which: 'welcome' | 'image' | 'code' | 'milkdown' | 'search') => {
-    if (which === 'code') {
-      lazyEngines = { ...lazyEngines, code: createLazyCodeEditor() };
-    } else if (which === 'milkdown') {
-      lazyEngines = { ...lazyEngines, milkdown: createLazyMilkdownEditor() };
-    } else if (which === 'search') {
-      lazyEngines = { ...lazyEngines, search: createLazySearchEditor() };
-    }
-    setEngines(lazyEngines);
-    setEngineRetry((n) => n + 1);
-  }, []);
+  const retryEngine = useCallback(() => setEngineRetry((n) => n + 1), []);
   const effective = getEffectiveMode(activeTab);
   const activeIsMarkdown = activeTab !== null && isMarkdownPath(activeTab.filePath);
   // 较大的 Markdown 且未手动选过编辑 / 预览:编辑 / 预览落到源码(窗口级 mode 不改),顶部一行提示
@@ -1053,11 +1029,11 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         )
       )}
       <div className="min-h-0 flex-1">
-        {/* perf E2:引擎 chunk 首次加载期间 fallback 为空(同 lazyPanel 外层),加载完即挂载。
+        {/* perf E2:引擎 chunk 首次加载期间引擎区为空,加载完即挂载(已预取则同步渲染)。
             key 含 engine:切换引擎时边界整体重挂;含重试代数:重试后清掉错误态重新加载。 */}
         <EditorEngineErrorBoundary
           key={`${engine}:${engineRetry}`}
-          onRetry={() => retryEngine(engine)}
+          onRetry={retryEngine}
         >
           <Suspense fallback={null}>{body}</Suspense>
         </EditorEngineErrorBoundary>

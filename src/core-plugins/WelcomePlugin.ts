@@ -2,13 +2,14 @@
 // VSCode 同 id,命令面板 + 帮助菜单)与设置 workbench.startupEditor。启动时是否打开见 panels/Welcome/startup-editor。
 // BDD: src/__tests__/welcome-page/
 
-import { lazy } from 'react';
 import { Plugin } from '@/plugins/Plugin';
-import { lazyPanel } from '@/lib/lazy-panel';
+import { lazyPanel, preloadableLazy } from '@/lib/lazy-panel';
 import { WORKBENCH_STARTUP_EDITOR } from '@/plugins/settings/core-setting-specs';
 import { OPEN_WELCOME_COMMAND_ID, openWelcomePage, WELCOME_PANEL_TYPE } from '@/panels/Welcome/startup-editor';
 
-const WelcomePage = lazy(() => import('@/panels/Welcome/WelcomePage').then((m) => ({ default: m.WelcomePage })));
+const welcomePage = preloadableLazy(() => import('@/panels/Welcome/WelcomePage').then((m) => ({ default: m.WelcomePage })));
+/** 启动预取(main-app:会话没有编辑器 tab、将按 workbench.startupEditor 打开欢迎页时)。 */
+export const preloadWelcomePage = welcomePage.preload;
 
 export default class WelcomePlugin extends Plugin {
   onload(): void {
@@ -16,7 +17,7 @@ export default class WelcomePlugin extends Plugin {
       type: WELCOME_PANEL_TYPE,
       title: 'Welcome',
       titleKey: 'panels.welcome.title',
-      factory: lazyPanel(WelcomePage),
+      factory: lazyPanel(welcomePage.Component),
       editorArea: true,
     });
     this.addCommand({

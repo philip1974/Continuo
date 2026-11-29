@@ -1,10 +1,9 @@
-import { lazy } from 'react';
 import { Plugin } from '@/plugins/Plugin';
-import { lazyPanel } from '@/lib/lazy-panel';
+import { lazyPanel, preloadableLazy } from '@/lib/lazy-panel';
 import { debugCommandSpecs } from '@/panels/Debug/debug-commands';
 import { startDebugAutoReveal } from '@/panels/Debug/debug-auto-reveal';
 
-const DebugPanel = lazy(() =>
+const debugPanel = preloadableLazy(() =>
   import('@/panels/Debug/DebugPanel').then((m) => ({ default: m.DebugPanel })),
 );
 
@@ -15,7 +14,7 @@ export default class DebugPanelPlugin extends Plugin {
       title: 'Debug',
       titleKey: 'panels.debug.title',
       multiInstance: true,
-      factory: lazyPanel(DebugPanel),
+      factory: lazyPanel(debugPanel.Component),
     });
     // 调试工具栏命令(继续 F5 / 暂停 F6 / 单步 F10·F11·⇧F11 / 停止 ⇧F5),见 debug-commands。
     for (const spec of debugCommandSpecs()) this.addCommand(spec);

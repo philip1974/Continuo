@@ -106,15 +106,17 @@ describe('perf E2 — 编辑引擎共享加载器', () => {
     expect(loadCodeEditorModule()).toBe(a);
   });
 
-  it('cachedLoader:rejection 不缓存,下次调用重新加载', async () => {
-    const { cachedLoader } = await import('../../panels/Editor/editor-engine-loaders');
+  it('加载器即引擎组件的 preload:rejection 不缓存,下次调用重新加载', async () => {
+    const { preloadableLazy } = await import('../../lib/lazy-panel');
     const load = vi
-      .fn<() => Promise<string>>()
+      .fn<() => Promise<{ default: () => null }>>()
       .mockRejectedValueOnce(new Error('chunk failed'))
-      .mockResolvedValueOnce('ok');
-    const loader = cachedLoader(load);
-    await expect(loader()).rejects.toThrow('chunk failed');
-    await expect(loader()).resolves.toBe('ok');
+      .mockResolvedValueOnce({ default: () => null });
+    const { preload } = preloadableLazy(load);
+    await expect(preload()).rejects.toThrow('chunk failed');
+    await expect(preload()).resolves.toBeTruthy();
     expect(load).toHaveBeenCalledTimes(2);
+    const src = readFileSync(join(process.cwd(), 'src/panels/Editor/editor-engine-loaders.ts'), 'utf-8');
+    expect(src).toMatch(/export const loadCodeEditorModule = codeEditorView\.preload;/);
   });
 });

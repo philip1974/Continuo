@@ -6,7 +6,8 @@
 import { expect, type Page } from '@playwright/test';
 
 export async function waitForAppReady(page: Page): Promise<void> {
-  await expect(page.locator('footer')).toBeVisible({ timeout: 15_000 });
+  // 状态栏(欢迎页等面板也有 <footer>:面板首帧与状态栏同时出现时裸 'footer' 会命中多个)
+  await expect(page.locator('footer[data-statusbar]')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('splash')).toHaveCount(0, { timeout: 15_000 });
 }
 

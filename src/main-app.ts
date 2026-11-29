@@ -8,6 +8,7 @@ import { initExplorerPersistence } from './lib/persist/explorer-persist';
 import { focusActiveEditorAfterRestore } from './shell/dock/restore-focus';
 import { reconcileEditorGroupsAfterRestore } from './shell/dock/editor-groups-dock-sync';
 import { consumeStartupQuery } from './lib/initial-workspace';
+import { preloadStartupChunks, startupChunksForSession } from './shell/startup-chunk-preload';
 import { bootCorePlugins } from './core-plugins';
 import { preloadSearchPanel } from './core-plugins/SearchPlugin';
 import { preloadSettingsPanel } from './core-plugins/SettingsPanelPlugin';
@@ -114,7 +115,12 @@ export async function init(): Promise<void> {
   // popout 子窗口两者都不发(见下方 popout 早退)。
   const popout = isPopoutWindow();
   let explorerReadPrefetch: ReturnType<typeof coApi.explorer.read> | null = null;
-  if (!popout) {
+  // 多窗口 Phase 2B:从 query string 读 ?windowSeq=N(主窗 0,新窗自增)+ ?workspace=<path>。windowSeq 标识自己在
+  // explorer.json windows[] 中的段,各窗 hydrate / persist 自己段不互相覆盖。query workspace 仅在自己段不存在
+  // (全新窗口编号)时启动用。见 issue #23。?fresh=1 是一次性参数,解析后即从地址栏去掉,刷新不再被当成新窗口
+  // 覆盖本窗段(见 consumeStartupQuery)。popout 子窗口不消费(沿用主窗 query,只渲染 PopoutHost)。
+  const startupQuery = popout ? null : consumeStartupQuery(window.location, window.history);
+  if (startupQuery) {
     prefetchDockLayout();
     try {
       // Promise.resolve:非 promise 返回值(桩 / 异常桥)与原先 `await api.read()` 同样交给 initExplorerPersistence 处理。
@@ -125,6 +131,13 @@ export async function init(): Promise<void> {
     }
     // 被 initExplorerPersistence 取用前 reject 不应成为 unhandled rejection(取用方 await 仍拿到 reject)。
     explorerReadPrefetch.catch(() => {});
+    // 按上次会话预取首屏面板 chunk(编辑器面板 + 活动 tab 引擎 / 欢迎页),与 layout.read 并行:dock 恢复挂载时已加载 →
+    // 同步渲染,不再空白约 300ms(见 startup-chunk-preload)。
+    const { windowSeq, fresh } = startupQuery;
+    void explorerReadPrefetch.then(
+      (r) => preloadStartupChunks(startupChunksForSession(r, windowSeq, fresh)),
+      () => {},
+    );
   }
 
   // 系统默认 locale(语言设置项的默认值)与 getLocale 并发取,不拉长启动关键路径;失败保持 'en'(旧行为)。
@@ -269,17 +282,11 @@ export async function init(): Promise<void> {
   // Splash 屏障经 rootRestored(终端首个快照对齐前提)间接等待 explorer 恢复。
   // 注入 coApi.fs:启动时按 explorer.json 的 editor.openFilePaths 异步读
   // 文件内容,恢复上次会话的 editor tabs。BDD: editor-session-restore。
-  //
-  // 多窗口 Phase 2B:从 query string 读 ?windowSeq=N(主窗 0,新窗自增)+
-  // ?workspace=<path>。windowSeq 标识自己在 explorer.json windows[] 中的段,
-  // 各窗 hydrate / persist 自己段不互相覆盖。query workspace 仅在自己段不存在
-  // (全新窗口编号)时启动用。见 issue #23。?fresh=1 是一次性参数,解析后即从地址栏去掉,
-  // 刷新不再被当成新窗口覆盖本窗段(见 consumeStartupQuery)。
   const {
     windowSeq: initialWindowSeq,
     workspace: initialWorkspace,
     fresh: initialFresh,
-  } = consumeStartupQuery(window.location, window.history);
+  } = startupQuery ?? consumeStartupQuery(window.location, window.history); // 非 popout 时已在 init 开头消费
   // 启动恢复(含编辑器 tab 读盘)结束后把焦点交给活动编辑器(VSCode 同;焦点仍在 body / 用户未操作时才做)。
   void initExplorerPersistence(
     {

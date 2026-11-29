@@ -28,11 +28,12 @@ describe('preloadableLazy', () => {
     expect(screen.getByRole('button').textContent).toBe('c:0');
   });
 
-  it('预取前挂载 → 照常挂起,加载后显示内容;之后父组件重渲染不重挂(状态保留)', async () => {
+  it('预取前挂载 → 不经 Suspense 挂起(先渲染空),加载后显示内容;之后父组件重渲染不重挂(状态保留)', async () => {
     let resolve!: (m: { default: typeof Counter }) => void;
     const { Component } = preloadableLazy(() => new Promise<{ default: typeof Counter }>((r) => (resolve = r)));
     const { rerender } = render(withSuspense(createElement(Component, { label: 'c' })));
-    expect(screen.getByText('loading')).toBeTruthy();
+    expect(screen.queryByText('loading')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
     await act(async () => resolve({ default: Counter }));
     fireEvent.click(screen.getByRole('button'));
     expect(screen.getByRole('button').textContent).toBe('c:1');

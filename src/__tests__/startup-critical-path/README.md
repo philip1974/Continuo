@@ -50,3 +50,15 @@ renderer `init()` 原先先 `await coApi.i18n.getLocale()`,之后才发 explorer
   在途读取完成时作废并立即 revoke),Blob URL 不泄漏。
 - 语义说明:预取后、激活前磁盘上 manifest 被改 → 激活执行的是预取时与快照令牌一致的那一对(旧 manifest + 旧
   main,一致),随后 watcher 热重载;不会以旧 manifest 执行新 main。
+
+## 4 — 按上次会话预取首屏面板 chunk
+
+编辑器面板 / 编辑引擎 / 欢迎页是懒加载 chunk(不进首屏同步 bundle)。此前 dock 恢复挂载面板、tab 读盘后渲染引擎才开始拉,
+首次挂载又经 Suspense 挂起吃 React 300ms 回退节流(见 lazy-panel 主题),恢复会话时编辑器组空白数百毫秒。
+
+- `init()` 在 explorer.read 预取返回时(与 layout.read 并行,不等 getLocale / `initExplorerPersistence`)按本窗口段
+  (`windowSeq` / `fresh` 只读不消费 query)发起预取:有编辑器 tab → 编辑器面板 + 各编辑器组活动 tab 的引擎(活动组在前、
+  去重;Markdown 在编辑 / 预览模式 → Milkdown,会话未记模式按默认 source → CodeEditor;图片无引擎;搜索编辑器);
+  没有 tab / 无段 / 新窗口 / 读失败 / 畸形数据 → 欢迎页。原始快照只作提示防御性读取,校验仍由 `initExplorerPersistence` 做;
+  预取失败吞掉。popout 子窗口不预取(面板由父窗口渲染)。终端仍由 `watchTerminalIntent` 在出现终端会话时预热。
+  (`session-chunk-preload.spec.ts`、`init-ipc-prefetch.spec.ts`)

@@ -160,6 +160,8 @@
 
 复审修正:import 工厂抽到 `editor-engine-loaders.ts`(成功 promise 共享、失败不缓存),EditorPlugin / EditorPanel / co-app 预加载共用;引擎 Suspense 外包局部 `EditorEngineErrorBoundary`,chunk 加载失败只在引擎区显示错误 + 重试(i18n),重试新建该引擎的 lazy 实例并换 key 重挂边界。
 
+后续(第 85 轮):React.lazy 换成 `preloadableLazy`(见 lazy-panel 主题)—— 首次挂载不经 Suspense 挂起、不吃 300ms 回退节流;加载器即各引擎的 `preload`(失败不缓存),重试只需换 key 重挂边界。
+
 **契约不变量**(`editor-engine-lazy.spec.tsx`:Welcome 不加载引擎;代码文件只加载 CodeEditor;Markdown edit 再加载 Milkdown;引擎已加载后切换同步渲染;加载器共享 promise、失败可重试。`editor-engine-error-boundary.spec.tsx`:加载失败面板不崩、显示错误与重试,重试后加载成功)。
 
 **首开预热**:首次打开文件时引擎 chunk 原要等 readFile 返回、openTab 提交、EditorPanel 渲染后才开始加载(两段串行)。

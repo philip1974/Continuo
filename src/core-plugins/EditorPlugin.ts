@@ -1,12 +1,12 @@
 // 内置 Editor 插件(吃自家狗粮,验证 Plugin API,M-Plugin v1.7)。
 // 把原 panels.tsx 硬编码的 'editor' 渲染搬进来,通过 registerPanel 贡献。
 // codemirror + milkdown + prosemirror + katex 全部走 lazy chunk,不进主 bundle。
-// 面板 chunk 走共享加载器:openFile({line}) 冷路径预加载与这里共用同一 promise。
+// 面板 chunk 走共享加载器(preloadableLazy):启动按会话预取 / openFile({line}) 冷路径预加载与这里共用同一 promise,
+// 已加载则首次挂载同步渲染(不吃 React Suspense 的 300ms 回退节流)。
 
-import { lazy } from 'react';
 import { Plugin } from '@/plugins/Plugin';
-import { lazyPanel } from '@/lib/lazy-panel';
-import { loadEditorPanelModule } from '@/panels/Editor/editor-engine-loaders';
+import { lazyPanel, preloadableLazy } from '@/lib/lazy-panel';
+import { editorPanelView } from '@/panels/Editor/editor-engine-loaders';
 import { editorCommandSpecs } from '@/panels/Editor/editor-commands';
 import { editorFontZoomCommandSpecs } from '@/panels/Editor/editor-font-zoom';
 import { encodingCommandSpecs } from '@/plugins/editor-encoding/encoding-actions';
@@ -20,11 +20,8 @@ import { CONFLICT_DIFF_PANEL_TYPE } from '@/panels/Editor/conflict-diff-constant
 import { conflictCompareCommandSpecs } from '@/panels/Editor/conflict-compare';
 import { autoSaveCommandSpecs } from '@/panels/Editor/auto-save-config';
 
-const Editor = lazy(() =>
-  loadEditorPanelModule().then((m) => ({ default: m.EditorPanel })),
-);
 // 保存冲突差异 tab(@codemirror/merge 只在这个 chunk 里;BDD: src/__tests__/editor-save-conflict-compare/)
-const ConflictDiff = lazy(() => import('@/panels/Editor/ConflictDiffPanel').then((m) => ({ default: m.ConflictDiffPanel })));
+const conflictDiff = preloadableLazy(() => import('@/panels/Editor/ConflictDiffPanel').then((m) => ({ default: m.ConflictDiffPanel })));
 
 export default class EditorPlugin extends Plugin {
   onload(): void {
@@ -32,13 +29,13 @@ export default class EditorPlugin extends Plugin {
       type: 'editor',
       title: 'Editor',
       titleKey: 'panels.editor.title',
-      factory: lazyPanel(Editor),
+      factory: lazyPanel(editorPanelView.Component),
     });
     this.registerPanel({
       type: CONFLICT_DIFF_PANEL_TYPE,
       title: 'Resolve Save Conflict',
       titleKey: 'panels.editor.conflict_diff.panel_title',
-      factory: lazyPanel(ConflictDiff),
+      factory: lazyPanel(conflictDiff.Component),
       // 每个文档一个(id 带 tab id),只由「比较」带 params 打开:不进「⋯」菜单;多实例 → dock 重建时不当作重复单例关掉
       hidden: true,
       multiInstance: true,

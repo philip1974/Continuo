@@ -74,8 +74,15 @@ const mocks = vi.hoisted(() => {
     pluginsOnPermissionsChanged: vi.fn(),
     updateRefresh: vi.fn(),
     reviewsRefresh: vi.fn(),
+    startupChunksForSession: vi.fn((..._args: unknown[]) => ['editor', 'code']),
+    preloadStartupChunks: vi.fn(),
   };
 });
+
+vi.mock('@/shell/startup-chunk-preload', () => ({
+  startupChunksForSession: mocks.startupChunksForSession,
+  preloadStartupChunks: mocks.preloadStartupChunks,
+}));
 
 vi.mock('react-dom/client', () => ({
   createRoot: mocks.createRoot,
@@ -268,6 +275,18 @@ describe('renderer init() 启动 IPC 并发', () => {
     expect(mocks.layoutRead).toHaveBeenCalledTimes(1);
   });
 
+  it('explorer.read 预取返回即按会话预取首屏面板 chunk(不等 getLocale / initExplorerPersistence)', async () => {
+    mocks.i18nGetLocale.mockReturnValue(new Promise(() => {}));
+    const snap = { ok: true, data: { version: 3, windows: [] } };
+    mocks.explorerRead.mockResolvedValue(snap);
+    const init = await loadInit();
+    void init();
+    await flushMacrotasks(2);
+    expect(mocks.initExplorerPersistence).not.toHaveBeenCalled();
+    expect(mocks.startupChunksForSession).toHaveBeenCalledWith(snap, 0, false);
+    expect(mocks.preloadStartupChunks).toHaveBeenCalledWith(['editor', 'code']);
+  });
+
   it('popout 子窗口(无 DockShell / 无 windowSeq 段)→ 不预取 layout', async () => {
     mocks.popout.value = true;
     mocks.i18nGetLocale.mockResolvedValue({ ok: true, data: 'zh' });
@@ -275,6 +294,7 @@ describe('renderer init() 启动 IPC 并发', () => {
     await init();
     expect(mocks.layoutRead).not.toHaveBeenCalled();
     expect(mocks.createRoot).toHaveBeenCalledTimes(1);
+    expect(mocks.preloadStartupChunks).not.toHaveBeenCalled();
   });
 
   // perf:popout 子窗口是独立 JS 上下文(独立 BrowserWindow 加载同一 renderer 入口 ?popout=1),只渲染 PopoutHost;
