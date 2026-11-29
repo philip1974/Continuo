@@ -71,6 +71,12 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `src/panels/Editor/css-color.ts` — `guessColorPresentation` (how a picked color is written back, chosen by the original text's prefix) ported from `src/vs/editor/contrib/colorPicker/browser/colorPickerModel.ts`; alpha rounding from `RGBA` (`src/vs/base/common/color.ts`).
 - `src/panels/Editor/codemirror-merge-conflict.ts` — inline merge-conflict support ported from `extensions/merge-conflict/src/`: conflict ranges (`scanItemTolMergeConflictDescriptor`) and `mayHaveAddedConflict` (`mergeConflictParser.ts`), accept semantics (`applyEdit` / `replaceRangeWithContent`, `documentMergeConflict.ts`), cursor / next / previous lookup (`findConflictContainingSelection` / `findConflictForNavigation`, `commandHandler.ts`), the conflict-free fast path (`documentTracker.ts`), decoration layout (`mergeDecorator.ts`) and CodeLens actions (`codelensProvider.ts`); command ids and English strings from `package.json` / `package.nls.json`. Merge-conflict colors (`--md-merge-*` in `src/styles/theme.css`) from the `merge.*` defaults in `src/vs/platform/theme/common/colors/editorColors.ts` (content transparency lowered for contrast).
 
+## vscode-markdown-languageservice (microsoft/vscode-markdown-languageservice) · MIT License
+
+Code ported from <https://github.com/microsoft/vscode-markdown-languageservice> (the Markdown language service behind VS Code's markdown-language-features, © Microsoft Corporation). Full license text: [MIT License text (vscode-markdown-languageservice)](#mit-license-text-vscode-markdown-languageservice).
+
+- `src/panels/Editor/codemirror-markdown-path-completion.ts` — link path completion contexts (`#linkStartPattern`, `#definitionPattern`, `#getAnchorContext`, `#refLooksLikeUrl`) and insert-text escaping (`#getPathInsertText`) ported from `src/languageFeatures/pathCompletions.ts`; `hasBalancedParens` / `escapeForAngleBracketLink` from `src/util/mdLinks.ts`.
+
 ## vscode-css-languageservice (microsoft/vscode-css-languageservice) · MIT License
 
 Code and data ported from <https://github.com/microsoft/vscode-css-languageservice> (the CSS language service behind VS Code's css-language-features, © Microsoft). Full license text: [MIT License text (vscode-css-languageservice)](#mit-license-text-vscode-css-languageservice).
@@ -133,6 +139,32 @@ SOFTWARE.
 MIT License
 
 Copyright (c) 2015 - present Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## MIT License text (vscode-markdown-languageservice)
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

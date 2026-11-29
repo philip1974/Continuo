@@ -62,6 +62,20 @@ function blankFrontmatter(source: string): string {
  * 按文档顺序与渲染出的标题节点一一对应,BDD: src/__tests__/markdown-outline/)。
  */
 export function markdownHeadings(source: string, opts?: { readonly keepEmpty?: boolean }): MarkdownHeading[] {
+  return headingsOf(parseMarkdownSource(source), opts);
+}
+
+/** 解析过的 Markdown 源码(frontmatter 已抹成空白;行号与原文一致):标题与链接收集(markdown-document-links)共用一次解析。 */
+export interface ParsedMarkdown {
+  readonly text: string;
+  readonly tree: ReturnType<typeof markdownLanguage.parser.parse>;
+  /** 偏移 → 行号(1 起)。 */
+  readonly lineAt: (pos: number) => number;
+  /** 各行起始偏移。 */
+  readonly lineStarts: readonly number[];
+}
+
+export function parseMarkdownSource(source: string): ParsedMarkdown {
   const text = blankFrontmatter(source);
   const tree = markdownLanguage.parser.parse(text);
   const lineStarts = [0];
@@ -76,6 +90,12 @@ export function markdownHeadings(source: string, opts?: { readonly keepEmpty?: b
     }
     return lo + 1;
   };
+  return { text, tree, lineAt, lineStarts };
+}
+
+/** 已解析源码里的标题(同 markdownHeadings)。 */
+export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?: boolean }): MarkdownHeading[] {
+  const { text, tree, lineAt } = parsed;
   const slugOf = createSlugBuilder();
   const out: MarkdownHeading[] = [];
   tree.iterate({

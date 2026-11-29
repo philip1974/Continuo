@@ -1778,6 +1778,22 @@ export const en = {
   'settings.screencast.vertical_offset.desc': 'Distance of the keyboard overlay from the bottom of the window, as a percentage of the window height.',
   'settings.screencast.keyboard_overlay_timeout': 'Keyboard overlay timeout',
   'settings.screencast.keyboard_overlay_timeout.desc': 'How long (in milliseconds) the keyboard overlay stays after the last key press before fading out.',
+  'commands.editor.show_all_symbols.title': 'Go to Symbol in Workspace…',
+  'quick_open.workspace_symbol.no_match': 'No matching workspace symbols',
+  'quick_open.workspace_symbol.list_aria': 'Workspace symbols',
+  'commands.markdown.find_file_references.title': 'Find File References',
+  'panels.explorer.ctx.find_file_references': 'Find File References',
+  'definition_picker.references.input_aria': 'Search references',
+  'definition_picker.references.placeholder': 'References to “{name}”',
+  'definition_picker.references.list_aria': 'References',
+  'definition_picker.references.no_match': 'No matching references',
+  'definition_picker.references.searching': 'Finding file references…',
+  'markdown.file_references.none': 'No references to “{name}” found',
+  'markdown.file_references.no_workspace': 'Open a folder to find file references',
+  'markdown.file_references.failed': 'Finding references to “{name}” failed',
+  'settings.group.markdown': 'Markdown',
+  'settings.markdown.suggest_paths': 'Suggest paths',
+  'settings.markdown.suggest_paths.desc': 'Controls whether path suggestions are shown while writing links in Markdown files (Source mode).',
 } as const;
 
 export type TranslationKey = keyof typeof en;

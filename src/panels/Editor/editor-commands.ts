@@ -95,6 +95,8 @@ import { useQuickOpenStore } from '@/plugins/quick-open/store';
 import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import { GOTO_LINE_PREFIX } from '@/plugins/quick-open/goto-line';
 import { GOTO_SYMBOL_PREFIX } from '@/plugins/quick-open/use-goto-symbol';
+import { WORKSPACE_SYMBOL_PREFIX } from '@/plugins/quick-open/use-goto-workspace-symbol';
+import { findFileReferences, supportsFileReferences } from './markdown-file-references';
 import {
   LEAST_RECENT_EDITOR_IN_GROUP_COMMAND,
   RECENT_EDITOR_IN_GROUP_COMMAND,
@@ -165,6 +167,18 @@ export const GOTO_SYMBOL_COMMAND = { id: 'workbench.action.gotoSymbol', hotkey: 
 export function openGotoSymbol(): void {
   useCommandPaletteStore.getState().close();
   useQuickOpenStore.getState().openWith(GOTO_SYMBOL_PREFIX);
+}
+
+/**
+ * 转到工作区中的符号(VSCode workbench.action.showAllSymbols:mac ⌘T、Windows / Linux Ctrl+T)。Continuo 的 ⌘T / Ctrl+T 是新建终端
+ *(已登记的刻意差异)→ 不给默认键,命令面板 / 快捷键设置可用。符号 = 工作区 Markdown 的标题。BDD: src/__tests__/markdown-workspace-symbols/
+ */
+export const SHOW_ALL_SYMBOLS_COMMAND_ID = 'workbench.action.showAllSymbols';
+
+/** 打开 Quick Open 并预填 `#`(与命令面板互斥,同 ⌘P)。 */
+export function openWorkspaceSymbols(): void {
+  useCommandPaletteStore.getState().close();
+  useQuickOpenStore.getState().openWith(WORKSPACE_SYMBOL_PREFIX);
 }
 /** 聚焦第 N 个编辑器组(N = 1..8)的命令 id 与默认键(VSCode 同:⌘1 … ⌘8,其它平台 Ctrl+1 …)。 */
 export const FOCUS_EDITOR_GROUP_COMMANDS = [
@@ -454,6 +468,20 @@ function activeSvgShownAsText(asText: boolean): boolean {
   const s = useEditorStore.getState();
   const tab = findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, groupId));
   return tab !== null && isSvgPath(tab.filePath) && isSvgShownAsText(s, groupId, tab.id) === asText;
+}
+
+/**
+ * 查找文件引用(VSCode markdown.findAllFileReferences;命令面板只在活动编辑器是 Markdown 时列出 —— 这里另含图片,见
+ * markdown-file-references)。资源管理器 / 编辑器 tab 右键菜单带上目标文件。BDD: src/__tests__/markdown-file-references/
+ */
+export const FIND_ALL_FILE_REFERENCES_COMMAND_ID = 'markdown.findAllFileReferences';
+
+/** 触发窗口编辑器组的活动 tab 的文件路径(没有 → null)。 */
+function activeEditorFilePath(): string | null {
+  const groupId = commandEditorGroupId();
+  if (groupId === undefined) return null;
+  const s = useEditorStore.getState();
+  return findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, groupId))?.filePath ?? null;
 }
 
 export function reopenSvgAs(asText: boolean, target?: { readonly tabId: string; readonly groupId: string }): void {
@@ -884,6 +912,14 @@ export function editorCommandSpecs(platform: Platform, windows: boolean = isWind
       fn: openGotoSymbol,
     },
     {
+      id: SHOW_ALL_SYMBOLS_COMMAND_ID,
+      title: 'Go to Symbol in Workspace…',
+      titleKey: 'commands.editor.show_all_symbols.title',
+      category: 'View',
+      categoryKey: 'commands.view.category',
+      fn: openWorkspaceSymbols,
+    },
+    {
       id: NAVIGATE_BACK_COMMAND_ID,
       title: 'Go Back',
       titleKey: 'commands.editor.navigate_back.title',
@@ -1003,6 +1039,21 @@ export function editorCommandSpecs(platform: Platform, windows: boolean = isWind
       categoryKey: 'commands.image_preview.category',
       precondition: () => activeSvgShownAsText(true),
       fn: () => reopenSvgAs(false),
+    },
+    {
+      id: FIND_ALL_FILE_REFERENCES_COMMAND_ID,
+      title: 'Find File References',
+      titleKey: 'commands.markdown.find_file_references.title',
+      category: 'Markdown',
+      categoryKey: 'commands.markdown.category',
+      precondition: () => {
+        const path = activeEditorFilePath();
+        return path !== null && supportsFileReferences(path);
+      },
+      fn: () => {
+        const path = activeEditorFilePath();
+        if (path !== null && supportsFileReferences(path)) void findFileReferences(path);
+      },
     },
     ...FOCUS_EDITOR_GROUP_COMMANDS.map(
       (c): CommandSpec => ({

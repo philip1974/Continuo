@@ -1,9 +1,10 @@
 // 转到定义有多个结果时的选择器(VSCode 默认在 peek 视图里列出全部定义;本项目没有 peek,改用 Quick Pick 式列表):每行 = 定义所在行的
 // 预览 + 「文件名:行」+ 相对工作区的目录;可输入过滤,↑↓ / Enter / 单击跳到所选定义(记导航来处,⌃- 退回)。Esc 关闭不跳。
 // 列表机制走共享 usePickerList。BDD: src/__tests__/editor-go-to-definition/
+// 「查找文件引用」同用此列表(标题 / 提示换成引用;扫描期间显示「正在查找」)。BDD: src/__tests__/markdown-file-references/
 
 import { useMemo } from 'react';
-import { Input, Modal } from '@/design';
+import { Input, Modal, Spinner } from '@/design';
 import { useT } from '@/i18n';
 import { normalizeSearchQuery } from '@/lib/search-query';
 import { basename, dirname, stripRootPrefix } from '@/lib/path-cross';
@@ -19,10 +20,17 @@ import { useDefinitionPickerStore } from './store';
 export function DefinitionPickerModal() {
   const isOpen = useDefinitionPickerStore((s) => s.isOpen);
   const close = useDefinitionPickerStore((s) => s.close);
+  const references = useDefinitionPickerStore((s) => s.list.kind === 'references');
   const t = useT();
   if (!isOpen) return null;
   return (
-    <Modal visible onClose={close} size="lg" className="!p-0 !rounded-md" aria-label={t('definition_picker.input_aria')}>
+    <Modal
+      visible
+      onClose={close}
+      size="lg"
+      className="!p-0 !rounded-md"
+      aria-label={t(references ? 'definition_picker.references.input_aria' : 'definition_picker.input_aria')}
+    >
       <DefinitionPickerBody />
     </Modal>
   );
@@ -33,6 +41,8 @@ function DefinitionPickerBody() {
   const query = useDefinitionPickerStore((s) => s.query);
   const selectedIndex = useDefinitionPickerStore((s) => s.selectedIndex);
   const locations = useDefinitionPickerStore((s) => s.locations);
+  const list = useDefinitionPickerStore((s) => s.list);
+  const loading = useDefinitionPickerStore((s) => s.loading);
   const close = useDefinitionPickerStore((s) => s.close);
   const setQuery = useDefinitionPickerStore((s) => s.setQuery);
   const moveSelection = useDefinitionPickerStore((s) => s.moveSelection);
@@ -76,20 +86,32 @@ function DefinitionPickerBody() {
         <Input
           size="sm"
           data-autofocus
-          aria-label={t('definition_picker.input_aria')}
+          aria-label={t(list.kind === 'references' ? 'definition_picker.references.input_aria' : 'definition_picker.input_aria')}
           {...comboboxProps}
-          placeholder={t('definition_picker.placeholder')}
+          placeholder={
+            list.kind === 'references'
+              ? t('definition_picker.references.placeholder', { name: list.name })
+              : t('definition_picker.placeholder')
+          }
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
       <div ref={scrollRef} className="max-h-[min(420px,calc(100vh-8rem))] overflow-y-auto py-1">
-        {filtered.length === 0 ? (
+        {loading ? (
+          <div role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-dim">
+            <Spinner size="sm" aria-hidden />
+            <span>{t('definition_picker.references.searching')}</span>
+          </div>
+        ) : filtered.length === 0 ? (
           <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
-            {t('definition_picker.no_match')}
+            {t(list.kind === 'references' ? 'definition_picker.references.no_match' : 'definition_picker.no_match')}
           </div>
         ) : (
-          <ul {...listboxProps} aria-label={t('definition_picker.list_aria')}>
+          <ul
+            {...listboxProps}
+            aria-label={t(list.kind === 'references' ? 'definition_picker.references.list_aria' : 'definition_picker.list_aria')}
+          >
             {virtualItems.map((vRow) => {
               const item = filtered[vRow.index]!;
               const selected = vRow.index === selectedIndex;

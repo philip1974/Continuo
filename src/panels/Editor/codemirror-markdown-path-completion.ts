@@ -1,0 +1,304 @@
+// Markdown 源码模式的链接路径 / 标题补全(VSCode markdown.suggest.paths,vscode-markdown-languageservice MdPathCompletionProvider)。
+// 上下文判定、插入文字的转义 Ported from microsoft/vscode-markdown-languageservice (MIT, © Microsoft Corporation; see
+// LICENSE-3RD-PARTY.md):src/languageFeatures/pathCompletions.ts(#linkStartPattern / #definitionPattern / #getAnchorContext /
+// #getPathInsertText / #refLooksLikeUrl)与 src/util/mdLinks.ts(escapeForAngleBracketLink / hasBalancedParens)。
+// - 触发:`[文字](…`、`![alt](…`(含 `<…` 尖括号路径)与引用定义 `[id]: …` 的目标里;VSCode 的 Markdown 关了自动建议
+//  (`[markdown]` editor.quickSuggestions = off),只在键入触发字符 `.` `/` `#`(语言服务器 triggerCharacters)或 ⌃Space 时弹出,
+//   列表开着时继续键入照常过滤。看起来像 URL(`http:` 一类)不给。
+// - 内容:空目标 → 本文档的标题(`#slug`)+ 本文档所在目录的文件 / 文件夹;`#…` → 本文档的标题;`##…` → 工作区所有 Markdown 的标题
+//  (VSCode markdown.suggest.paths.includeWorkspaceHeaderCompletions 默认 onDoubleHash;插入「相对路径#slug」);`路径#…` → 该文档的标题
+//  (路径按链接规则解析,省略的 `.md` 补上);其余 → 已键入的最后一个 `/` 之前那一级目录里的文件 / 文件夹(`/` 开头 = 工作区文件夹)。
+//   图片链接只给路径,不给标题。选中文件夹插入 `名称/` 并继续补全下一级(VSCode editor.action.triggerSuggest)。
+// - 文件列表 = Quick Open 同一扫描(工作区扫描排除表 + search.useIgnoreFiles;工作区外的目录不给);标题 = 大纲同一套规则与 slug。
+// - 插入:`%` → `%25`;尖括号路径只转义 `<` `>`;否则括号不配对时加反斜杠、空格 → `%20`(VSCode 同;不像拖放那样包尖括号)。
+// - 设置 markdown.suggest.paths.enabled(默认开)。编辑 / 预览模式不做(Milkdown)。引用式链接 `[文字][…]` 与 HTML 属性的补全不做。
+// BDD: src/__tests__/markdown-path-completion/
+
+import { type Extension } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import {
+  insertCompletionText,
+  pickedCompletion,
+  startCompletion,
+  type Completion,
+  type CompletionContext,
+  type CompletionResult,
+} from '@codemirror/autocomplete';
+import { EditorState } from '@codemirror/state';
+import { getStoredSettingValue } from '@/plugins/settings/values-store';
+import { MARKDOWN_SUGGEST_PATHS_ENABLED } from '@/plugins/settings/core-setting-specs';
+import { dirname, isSameOrInsidePath, pathEquals, splitPathSegments, stripRootPrefix } from '@/lib/path-cross';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import type { QuickOpenFile } from '@/plugins/quick-open/store';
+import { markdownHeadings, type MarkdownHeading } from './markdown-fragment';
+import { resolveLink, tryAppendMarkdownFileExtension, workspaceFolderForDocument } from './link-resolve';
+import { relativeLinkPath } from './editor-media-drop';
+import { isMarkdownPath } from './editor-path-utils';
+import { markdownWorkspaceIndex, type MarkdownDocumentFacts } from './markdown-workspace-index';
+
+// ── 上下文(VSCode #getPathCompletionContext)────────────────────────────────────────────────────────────────
+
+export type PathCompletionKind = 'link' | 'definition';
+
+export interface PathCompletionContext {
+  readonly kind: PathCompletionKind;
+  /** 目标里光标前的文字(`[t](xy#z|abc)` → `xy#z`;尖括号路径不含 `<`)。 */
+  readonly linkPrefix: string;
+  /** 目标里光标后的文字(`abc`)。 */
+  readonly linkSuffix: string;
+  /** `路径#片段` 形式:# 前的路径与 # 后已键入的部分。 */
+  readonly anchorInfo?: { readonly beforeAnchor: string; readonly anchorPrefix: string };
+  readonly isAngleBracketPath: boolean;
+  readonly isImageLink: boolean;
+}
+
+/** `[...](...|`:链接文字(非方括号 / 转义 / 配对的方括号)+ 目标开头(尖括号路径或无空白括号的串),须到光标为止。 */
+const LINK_START = /\[(?:[^[\]\\]|\\.|\[[^[\]]*\])*\]\(\s*(<[^>)]*|[^\s()]*)$/;
+/** `[id]: |`(脚注 `[^x]:` 除外)。 */
+const DEFINITION = /^\s*\[(?!\^)(?:\\\]|\\\[|[^\][\n])+]:\s*([^\s]*)$/m;
+
+function refLooksLikeUrl(prefix: string): boolean {
+  return /^\s*[\w\d-]+:/.test(prefix);
+}
+
+function anchorContext(prefix: string): PathCompletionContext['anchorInfo'] {
+  const m = /^([^#]*)#([^#]*)$/.exec(prefix);
+  return m ? { beforeAnchor: m[1]!, anchorPrefix: m[2]! } : undefined;
+}
+
+/** 光标所在行:光标前 / 后的文字 → 补全上下文(不在链接目标里 → undefined)。 */
+export function pathCompletionContextAt(linePrefix: string, lineSuffix: string): PathCompletionContext | undefined {
+  const link = LINK_START.exec(linePrefix);
+  if (link) {
+    const angle = link[1]!.startsWith('<');
+    const prefix = link[1]!.slice(angle ? 1 : 0);
+    if (refLooksLikeUrl(prefix)) return undefined;
+    const isImageLink = linePrefix.charAt(link.index - 1) === '!';
+    const suffix = /^[^)\s][^)\s>]*/.exec(lineSuffix)?.[0] ?? '';
+    return { kind: 'link', linkPrefix: prefix, linkSuffix: suffix, anchorInfo: anchorContext(prefix), isAngleBracketPath: angle, isImageLink };
+  }
+  const def = DEFINITION.exec(linePrefix);
+  if (def) {
+    const angle = def[1]!.startsWith('<');
+    const prefix = def[1]!.slice(angle ? 1 : 0);
+    if (refLooksLikeUrl(prefix)) return undefined;
+    const suffix = /^[^\s]*/.exec(lineSuffix)?.[0] ?? '';
+    return { kind: 'definition', linkPrefix: prefix, linkSuffix: suffix, anchorInfo: anchorContext(prefix), isAngleBracketPath: angle, isImageLink: false };
+  }
+  return undefined;
+}
+
+/** 括号是否配对(未转义的 `(` `)`)。 */
+function hasBalancedParens(text: string): boolean {
+  if (!/[()]/.test(text)) return true;
+  let previous = '';
+  let nesting = 0;
+  for (const ch of text) {
+    if (ch === '(' && previous !== '\\') nesting++;
+    else if (ch === ')' && previous !== '\\') nesting--;
+    if (nesting < 0) return false;
+    previous = ch;
+  }
+  return nesting === 0;
+}
+
+/** 插入到链接目标里的文字(VSCode #getPathInsertText)。 */
+export function pathInsertText(ctx: Pick<PathCompletionContext, 'isAngleBracketPath'>, name: string): string {
+  let out = name.replaceAll('%', '%25');
+  if (ctx.isAngleBracketPath) return out.replace(/([<>])/g, '\\$1');
+  if (!hasBalancedParens(out)) out = out.replace(/([()])/g, '\\$1');
+  return out.replaceAll(' ', '%20');
+}
+
+// ── 目录内容(由工作区文件列表推出)──────────────────────────────────────────────────────────────────────
+
+export interface DirectoryEntry {
+  readonly name: string;
+  readonly isDirectory: boolean;
+}
+
+/** dir 下一级的文件与文件夹(文件夹 = 有文件在其下的子目录;按文件夹在前、名称排序)。 */
+export function directoryEntries(files: readonly QuickOpenFile[], dir: string): DirectoryEntry[] {
+  const dirs = new Set<string>();
+  const out: DirectoryEntry[] = [];
+  for (const f of files) {
+    if (!isSameOrInsidePath(dir, f.absPath) || pathEquals(dir, f.absPath)) continue;
+    const segs = splitPathSegments(stripRootPrefix(dir, f.absPath), dir).filter((s) => s !== '');
+    if (segs.length === 0) continue;
+    const first = segs[0]!.normalize('NFC');
+    if (segs.length === 1) out.push({ name: first, isDirectory: false });
+    else if (!dirs.has(first)) {
+      dirs.add(first);
+      out.push({ name: first, isDirectory: true });
+    }
+  }
+  return out.sort((a, b) => (a.isDirectory === b.isDirectory ? a.name.localeCompare(b.name) : a.isDirectory ? -1 : 1));
+}
+
+// ── 补全项 ────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface PathCompletionSources {
+  /** 当前文档的绝对路径。 */
+  readonly documentPath: string;
+  /** 工作区文件夹(没有 → null:只给本文档的标题)。 */
+  readonly root: string | null;
+  readonly files: () => Promise<readonly QuickOpenFile[]>;
+  readonly facts: (path: string) => Promise<MarkdownDocumentFacts | null>;
+  /** 多篇(有界并发)。 */
+  readonly factsOf: (paths: readonly string[]) => Promise<ReadonlyMap<string, MarkdownDocumentFacts>>;
+}
+
+/** 文件夹项接受后继续补全下一级(VSCode command: editor.action.triggerSuggest)。 */
+function applyAndContinue(text: string) {
+  return (view: EditorView, completion: Completion, from: number, to: number): void => {
+    view.dispatch({
+      ...insertCompletionText(view.state, text, from, to),
+      annotations: pickedCompletion.of(completion),
+    });
+    startCompletion(view);
+  };
+}
+
+function headingItems(headings: readonly MarkdownHeading[], insertPrefix = '', labelPrefix = ''): Completion[] {
+  return headings.map((h) => ({
+    label: `${labelPrefix}#${h.slug}`,
+    displayLabel: `#${h.slug}`,
+    detail: `${'#'.repeat(h.level)} ${h.text}`,
+    type: 'text',
+    apply: `${insertPrefix}#${h.slug}`,
+  }));
+}
+
+function existingFile(files: readonly QuickOpenFile[], path: string): string | null {
+  const nfc = path.normalize('NFC');
+  const hit = files.find((f) => pathEquals(f.absPath.normalize('NFC'), nfc));
+  return hit ? hit.absPath : null;
+}
+
+/**
+ * pos 处的补全(纯逻辑:文档内容 + 来源注入)。不在链接目标里 → null。
+ */
+export async function markdownPathCompletions(
+  text: string,
+  pos: number,
+  sources: PathCompletionSources,
+): Promise<CompletionResult | null> {
+  const lineStart = text.lastIndexOf('\n', pos - 1) + 1;
+  const lineEndRaw = text.indexOf('\n', pos);
+  const lineEnd = lineEndRaw < 0 ? text.length : lineEndRaw;
+  const ctx = pathCompletionContextAt(text.slice(lineStart, pos), text.slice(pos, lineEnd));
+  if (!ctx) return null;
+  const { documentPath, root } = sources;
+  const prefixStart = pos - ctx.linkPrefix.length;
+  const folder = workspaceFolderForDocument(documentPath, root === null ? [] : [root]);
+
+  if (ctx.isImageLink) {
+    if (ctx.anchorInfo || ctx.linkPrefix.startsWith('#')) return null;
+    return pathItems(ctx, pos, sources, folder);
+  }
+
+  // `##…`:工作区所有 Markdown 的标题(onDoubleHash)
+  if (ctx.linkPrefix.startsWith('##')) {
+    const options: Completion[] = [];
+    const docDir = dirname(documentPath);
+    const md = root === null ? [] : (await sources.files()).filter((f) => isMarkdownPath(f.absPath));
+    const own = markdownHeadings(text);
+    options.push(...headingItems(own, '', '#').map((o) => ({ ...o, boost: 1 })));
+    const others = md.filter((f) => !pathEquals(f.absPath, documentPath)).map((f) => f.absPath);
+    for (const [path, facts] of await sources.factsOf(others)) {
+      if (facts.headings.length === 0) continue;
+      const rel = pathInsertText(ctx, relativeLinkPath(docDir, path));
+      for (const o of headingItems(facts.headings, rel, '#')) options.push({ ...o, detail: `${o.detail} — ${rel}` });
+    }
+    return { from: prefixStart, to: pos, options, validFor: /^##[^\s()<>]*$/ };
+  }
+
+  const anchor = ctx.anchorInfo;
+  // 本文档的标题:空目标或 `#…`
+  if (ctx.linkPrefix === '' || (anchor && anchor.beforeAnchor === '')) {
+    const headings = headingItems(markdownHeadings(text));
+    if (anchor) return { from: prefixStart, to: pos, options: headings, validFor: /^#[^\s#()<>]*$/ };
+    const paths = await pathItems(ctx, pos, sources, folder);
+    return { from: prefixStart, to: pos, options: [...headings, ...(paths?.options ?? [])], validFor: /^[^\s#/()<>]*$/ };
+  }
+
+  // `路径#…`:另一篇 Markdown 的标题
+  if (anchor) {
+    const target = resolveLink(anchor.beforeAnchor, documentPath, folder);
+    if (target?.kind !== 'file') return null;
+    const files = root === null ? [] : await sources.files();
+    const withMd = tryAppendMarkdownFileExtension(target.absPath);
+    const found = existingFile(files, target.absPath) ?? (withMd === null ? null : existingFile(files, withMd));
+    if (found === null || !isMarkdownPath(found)) return null;
+    const facts = await sources.facts(found);
+    if (!facts) return null;
+    return { from: pos - anchor.anchorPrefix.length - 1, to: pos, options: headingItems(facts.headings), validFor: /^#[^\s#()<>]*$/ };
+  }
+
+  return pathItems(ctx, pos, sources, folder);
+}
+
+async function pathItems(
+  ctx: PathCompletionContext,
+  pos: number,
+  sources: PathCompletionSources,
+  folder: string | null,
+): Promise<CompletionResult | null> {
+  if (sources.root === null) return null;
+  const valueBeforeLastSlash = ctx.linkPrefix.slice(0, ctx.linkPrefix.lastIndexOf('/') + 1);
+  const parent = resolveLink(valueBeforeLastSlash === '' ? '.' : valueBeforeLastSlash, sources.documentPath, folder);
+  // 工作区外的目录不给(文件列表只有工作区内的)
+  if (parent?.kind !== 'file' || !isSameOrInsidePath(sources.root, parent.absPath)) return null;
+  const entries = directoryEntries(await sources.files(), parent.absPath);
+  const options: Completion[] = entries.map((e) => {
+    const insert = pathInsertText(ctx, e.name);
+    return e.isDirectory
+      ? { label: `${e.name}/`, type: 'folder', apply: applyAndContinue(`${insert}/`) }
+      : { label: e.name, type: 'file', apply: insert };
+  });
+  const from = pos - (ctx.linkPrefix.length - valueBeforeLastSlash.length);
+  return { from, to: pos, options, validFor: /^[^\s#/()<>]*$/ };
+}
+
+// ── 扩展 ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** VSCode Markdown 语言服务器的补全触发字符。 */
+const TRIGGER_CHARACTERS = './#';
+
+export interface MarkdownPathCompletionOptions {
+  /** 编辑器的文档路径(取最新值:标签改名后会变)。 */
+  readonly documentPath: () => string;
+  /** 是否 Markdown 源码视图。 */
+  readonly markdown: boolean;
+}
+
+function enabled(): boolean {
+  return (getStoredSettingValue(MARKDOWN_SUGGEST_PATHS_ENABLED.id) ?? MARKDOWN_SUGGEST_PATHS_ENABLED.default) !== false;
+}
+
+export function markdownPathCompletion(opts: MarkdownPathCompletionOptions): Extension {
+  if (!opts.markdown) return [];
+  const source = (context: CompletionContext): Promise<CompletionResult | null> | null => {
+    if (!enabled()) return null;
+    const { state, pos } = context;
+    if (!context.explicit && !TRIGGER_CHARACTERS.includes(state.sliceDoc(pos - 1, pos))) return null;
+    const documentPath = opts.documentPath();
+    if (documentPath === '') return null;
+    const line = state.doc.lineAt(pos);
+    if (!pathCompletionContextAt(line.text.slice(0, pos - line.from), '')) return null;
+    const root = useWorkspaceStore.getState().root;
+    const index = markdownWorkspaceIndex();
+    return markdownPathCompletions(state.doc.toString(), pos, {
+      documentPath,
+      root,
+      files: async () => {
+        if (root === null) return [];
+        const r = await index.files(root);
+        return r.ok ? r.data : [];
+      },
+      facts: (p) => (root === null ? Promise.resolve(null) : index.facts(root, p)),
+      factsOf: (paths) => (root === null ? Promise.resolve(new Map()) : index.factsOf(root, paths)),
+    }).then((r) => (context.aborted ? null : r));
+  };
+  return EditorState.languageData.of(() => [{ autocomplete: source }]);
+}

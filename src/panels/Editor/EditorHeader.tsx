@@ -46,6 +46,7 @@ import {
 } from '@/plugins/registries/EditorActionRegistry';
 import { isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import { TabContextMenu, type TabMenuEntry } from '@/lib/TabContextMenu';
+import { findFileReferences, supportsFileReferences } from './markdown-file-references';
 import { tabCloseTargets, type TabCloseKind } from '@/lib/tab-close-targets';
 import { copyToClipboardOrNotify } from '@/panels/Explorer/copy-to-clipboard';
 import { revealPathOrNotify } from '@/panels/Explorer/reveal-or-notify';
@@ -481,6 +482,17 @@ export const EditorHeader = memo(function EditorHeader({
                     label: t('commands.image_preview.reopen_as_text.title'),
                     onSelect: () => reopenSvgAs(true, { tabId: tab.id, groupId }),
                   },
+              'separator',
+            ] satisfies TabMenuEntry[])
+          : []),
+        // 查找文件引用(VSCode editor/title/context markdown.findAllFileReferences;Markdown / 图片;BDD: src/__tests__/markdown-file-references/)
+        ...(supportsFileReferences(tab.filePath)
+          ? ([
+              {
+                label: t('panels.explorer.ctx.find_file_references'),
+                onSelect: () => void findFileReferences(tab.filePath),
+                opensDialog: true,
+              },
               'separator',
             ] satisfies TabMenuEntry[])
           : []),

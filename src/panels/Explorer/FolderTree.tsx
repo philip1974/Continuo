@@ -124,6 +124,7 @@ import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { createClickOpenSequencer } from './click-open-sequencer';
 import { announce } from '@/lib/announce';
 import { holdAutoSave } from '@/panels/Editor/autosave-hold';
+import { findFileReferences, supportsFileReferences } from '@/panels/Editor/markdown-file-references';
 import { isRequestForRoot, onExplorerRequest } from './explorer-requests';
 import { useStableCallback } from '@/lib/use-stable-callback';
 import {
@@ -1508,6 +1509,9 @@ export function FolderTree({ root }: { root: string }) {
           paths.map((p) => (isTreeFolder(p) ? p : dirname(p))),
         );
       },
+      // 查找文件引用(右键,Markdown / 图片文件):结果列进引用列表(BDD: src/__tests__/markdown-file-references/)
+      onFindFileReferences: (path: string) => void findFileReferences(path),
+      canFindFileReferences: supportsFileReferences,
       onPaste: (destDir: string) => {
         const { kind, paths } = useExplorerClipboardStore.getState();
         if (!kind || paths.length === 0) return;

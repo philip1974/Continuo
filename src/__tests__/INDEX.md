@@ -1533,6 +1533,10 @@
 - [`milkdown-style-override.spec.ts`](./markdown-editor-style/milkdown-style-override.spec.ts)
 - [`wrapper-font-size-var.spec.tsx`](./markdown-editor-style/wrapper-font-size-var.spec.tsx)
 
+## [查找文件引用(反向链接)](./markdown-file-references/README.md)
+
+- [`file-references.spec.tsx`](./markdown-file-references/file-references.spec.tsx)
+
 ## [Markdown 编辑 / 预览模式 ⌘F 查找(对齐 VSCode 编辑器 / Markdown 预览的查找)](./markdown-find/README.md)
 
 - [`markdown-find.spec.tsx`](./markdown-find/markdown-find.spec.tsx)
@@ -1577,6 +1581,18 @@
 - [`outline-handle.spec.ts`](./markdown-outline/outline-handle.spec.ts)
 - [`outline-model.spec.ts`](./markdown-outline/outline-model.spec.ts)
 - [`outline-view.spec.tsx`](./markdown-outline/outline-view.spec.tsx)
+
+## [Markdown 链接路径 / 标题补全(源码模式)](./markdown-path-completion/README.md)
+
+- [`path-completion.spec.ts`](./markdown-path-completion/path-completion.spec.ts)
+
+## [工作区 Markdown 索引(按需扫描 + 缓存 + 文件变化失效)](./markdown-workspace-index/README.md)
+
+- [`workspace-index.spec.ts`](./markdown-workspace-index/workspace-index.spec.ts)
+
+## [转到工作区中的符号(⌘P `#`:Markdown 标题)](./markdown-workspace-symbols/README.md)
+
+- [`workspace-symbols.spec.tsx`](./markdown-workspace-symbols/workspace-symbols.spec.tsx)
 
 ## [marketplace(插件市场浏览 Phase 1)](./marketplace/README.md)
 

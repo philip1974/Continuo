@@ -1090,6 +1090,22 @@ export const EMMET_TRIGGER_EXPANSION_ON_TAB: CoreSettingSpec<boolean> = {
   priority: 31,
 };
 
+// ── Markdown(VSCode 内置 markdown-language-features 的 markdown.*)──────────────────────────────────────────────────────
+
+/** 写链接时给出路径 / 标题补全(VSCode markdown.suggest.paths.enabled,默认开;源码模式)。BDD: src/__tests__/markdown-path-completion/ */
+export const MARKDOWN_SUGGEST_PATHS_ENABLED: CoreSettingSpec<boolean> = {
+  id: 'markdown.suggest.paths.enabled',
+  category: 'editor',
+  group: 'markdown',
+  groupKey: 'settings.group.markdown',
+  title: 'Suggest paths',
+  titleKey: 'settings.markdown.suggest_paths',
+  descriptionKey: 'settings.markdown.suggest_paths.desc',
+  type: 'boolean',
+  default: true,
+  priority: 32,
+};
+
 // ── 合并冲突(VSCode 内置 merge-conflict 扩展 merge-conflict.*)─────────────────────────────────────────────────────────
 
 /** 冲突块上方显示「接受当前更改 | 接受传入的更改 | 保留双方更改」(VSCode merge-conflict.codeLens.enabled,默认开)。BDD: src/__tests__/editor-merge-conflict/ */

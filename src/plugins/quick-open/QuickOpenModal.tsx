@@ -14,6 +14,8 @@
 //   BDD: src/__tests__/quick-open-file-line/
 //   转到编辑器中的符号:查询以 `@` 开头(⇧⌘O 预填;`@:` 按类别分组)→ 列表换成活动编辑器的符号(Markdown 标题),
 //   选中项跟随预览、Enter 跳转(见 use-goto-symbol)。BDD: src/__tests__/markdown-outline/
+//   转到工作区中的符号:查询以 `#` 开头(命令「转到工作区中的符号…」预填)→ 列表换成工作区所有 Markdown 的标题,Enter 打开并跳到
+//   该行(见 use-goto-workspace-symbol)。BDD: src/__tests__/markdown-workspace-symbols/
 //   未打开文件夹:没有文件可列,改列最近打开的文件夹(可输入过滤,Enter / 单击打开,同「打开最近」);一个都没有 / 都不匹配 →
 //  「尚未打开文件夹」+「打开文件夹」按钮,不留死胡同。VSCode 空窗口的 ⌘P 只列本窗口的编辑器历史,否则「没有匹配的结果」;
 //   Continuo 无文件夹时没有编辑器历史,刻意改列最近的文件夹。BDD: src/__tests__/quick-open-modal/
@@ -44,6 +46,7 @@ import { focusActiveEditor } from '@/panels/Editor/editor-focus-registry';
 import { normalizeSearchQuery } from '@/lib/search-query';
 import { useGotoLine } from './use-goto-line';
 import { useGotoSymbol } from './use-goto-symbol';
+import { useGotoWorkspaceSymbol } from './use-goto-workspace-symbol';
 import { parseFileLineQuery, type GotoLineRequest } from './goto-line';
 import { openFileInEditor, type EditorRevealOptions } from '@/plugins/co-app';
 import { takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
@@ -279,6 +282,7 @@ function QuickOpenBody() {
   // filtered 仍是逻辑全集(最多 QUICK_OPEN_MAX_FILES),只渲染可视行。
   const gotoLine = useGotoLine(query, close);
   const gotoSymbol = useGotoSymbol(query, selectedIndex, close);
+  const wsSymbol = useGotoWorkspaceSymbol(query, root, liveResults, !loading && resultsRoot === root);
   const { scrollRef, virtualItems, comboboxProps, listboxProps, getOptionProps } = usePickerList({
     idPrefix: 'quick-open',
     count: gotoLine.active
@@ -287,7 +291,9 @@ function QuickOpenBody() {
         : 0
       : gotoSymbol.active
         ? gotoSymbol.items.length
-        : (recentFolders ?? filtered).length,
+        : wsSymbol.active
+          ? wsSymbol.items.length
+          : (recentFolders ?? filtered).length,
     selectedIndex,
     rowHeight: 28, // li: py-1.5 text-xs ≈ 28px
     overscan: 12,
@@ -300,6 +306,11 @@ function QuickOpenBody() {
       }
       if (gotoSymbol.active) {
         gotoSymbol.accept(index);
+        return;
+      }
+      if (wsSymbol.active) {
+        const sym = wsSymbol.items[index];
+        if (sym) void openFile(sym.file, { line: sym.line }, isOpenToSideEnter(e.nativeEvent));
         return;
       }
       if (recentFolders) {
@@ -386,6 +397,45 @@ function QuickOpenBody() {
             // 无编辑器 / 不提供符号 / 无符号 / 无匹配(VSCode 同款提示);焦点在输入框时读屏同样播报
             <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
               {gotoSymbol.message}
+            </div>
+          )
+        ) : wsSymbol.active ? (
+          wsSymbol.items.length > 0 ? (
+            <ul {...listboxProps} aria-label={t('quick_open.workspace_symbol.list_aria')}>
+              {virtualItems.map((vRow) => {
+                const idx = vRow.index;
+                const sym = wsSymbol.items[idx]!;
+                const selected = idx === selectedIndex;
+                const hl = wsSymbol.filter ? fuzzyMatchIndices(wsSymbol.filter, sym.name, sym.lower) : null;
+                return (
+                  <li
+                    key={`${sym.file.absPath}\0${sym.line}`}
+                    {...getOptionProps(vRow)}
+                    className={pickerRowClassName(selected)}
+                    title={`${sym.name} — ${sym.file.relPath}`}
+                    onClick={() => void openFile(sym.file, { line: sym.line })}
+                  >
+                    {/* 名称(`## 标题`,命中高亮)+ 右侧文件相对路径(VSCode 行描述 = 相对路径) */}
+                    <span className="max-w-[60%] shrink-0 truncate font-medium">{highlightMatches(sym.name, hl)}</span>
+                    <TruncateStart
+                      text={sym.file.relPath}
+                      title={sym.file.relPath}
+                      className={`min-w-0 flex-1 text-2xs ${pickerRowSecondaryClassName(selected)}`}
+                    >
+                      {sym.file.relPath}
+                    </TruncateStart>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : wsSymbol.loading ? (
+            <div role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-dim">
+              <Spinner size="sm" aria-hidden />
+              <span>{t('quick_open.scanning')}</span>
+            </div>
+          ) : (
+            <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
+              {wsSymbol.message}
             </div>
           )
         ) : recentFolders !== null && recentFolders.length > 0 ? (

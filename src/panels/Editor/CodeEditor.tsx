@@ -98,6 +98,7 @@ import { codeEditorContextMenuMarker } from './codemirror-context-menu';
 import { editorGuides, type EditorGuidesOptions } from './codemirror-editor-guides';
 import { editorWordWrap } from './codemirror-wrapping-indent';
 import { goToDefinitionExtension } from './codemirror-go-to-definition';
+import { markdownPathCompletion } from './codemirror-markdown-path-completion';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
 
@@ -555,6 +556,8 @@ export function CodeEditor({
       // 资源管理器拖来的文件只打开(⇧ 放下插入路径 / Markdown 链接);Markdown 源码视图粘贴 / 拖入图片存成文件再插相对路径。
       // BDD: src/__tests__/explorer-drag-out/、src/__tests__/markdown-image-paste/
       codeMirrorMediaDrop({ documentPath: () => fileNameRef.current, markdown: forceLanguage === 'markdown' }),
+      // Markdown 源码模式写链接时的路径 / 标题补全(BDD: src/__tests__/markdown-path-completion/)
+      markdownPathCompletion({ documentPath: () => fileNameRef.current, markdown: forceLanguage === 'markdown' }),
       // Markdown 源码模式 Cmd/Ctrl+click 链接跳转(含 `#标题` 锚点;BDD: src/__tests__/markdown-anchor-links/)
       markdownLinkClickExtension(() => onLinkClickRef.current),
       // TS / JS 转到定义:⌘ 单击 / ⌘ 悬停下划线 / F12 接语言服务(其它文件不做事;BDD: src/__tests__/editor-go-to-definition/)

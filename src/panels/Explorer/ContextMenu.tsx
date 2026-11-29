@@ -55,6 +55,12 @@ export interface ContextMenuActions {
    * 未提供则不显示该项。
    */
   onFindInFolder?: (paths: string[]) => void;
+  /**
+   * 查找文件引用(VSCode markdown.findAllFileReferences,Markdown 文件菜单的 4_search 组;这里另含图片):只对单个文件、
+   * canFindFileReferences 为真时显示。未提供则不显示该项。
+   */
+  onFindFileReferences?: (path: string) => void;
+  canFindFileReferences?: (path: string) => boolean;
 }
 
 interface ContextMenuProps {
@@ -274,6 +280,20 @@ function ContextMenuContent({
               shortcut={keyOf(OPEN_TO_SIDE_HOTKEY)}
             >
               {t('panels.explorer.ctx.open_to_side')}
+            </CtxItem>
+            <Menu.Separator className={sepCls} />
+          </>
+        )}
+        {/* 文件:「查找文件引用」单独一组(VSCode 4_search;多选时不显示) */}
+        {!isFolder && !isBlank && actionTargetCount === 1 && actions.onFindFileReferences && actions.canFindFileReferences?.(target!.path) && (
+          <>
+            <CtxItem
+              onSelect={() => {
+                focusRestore.skipOnce(); // 焦点交给引用列表的输入框 → 跳过还原
+                actions.onFindFileReferences?.(target!.path);
+              }}
+            >
+              {t('panels.explorer.ctx.find_file_references')}
             </CtxItem>
             <Menu.Separator className={sepCls} />
           </>
