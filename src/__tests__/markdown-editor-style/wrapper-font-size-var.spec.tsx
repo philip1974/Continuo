@@ -18,7 +18,8 @@ vi.mock('@milkdown/react', () => ({
   },
 }));
 // 只把 editor.fontSize 设成 19,其余设置(光标样式等)取默认
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (id: string, fallback: unknown) => (id === 'editor.fontSize' ? 19 : fallback),
 }));
 

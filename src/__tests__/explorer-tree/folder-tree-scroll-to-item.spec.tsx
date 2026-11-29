@@ -75,7 +75,8 @@ vi.mock('@tanstack/react-virtual', async () => {
 vi.mock('@/panels/Editor/useEditorFile', () => ({
   useEditorFile: () => h.editorFile,
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (key: string, fallback: unknown) =>
     key === 'explorer.showHiddenFiles' ? h.showHidden : fallback,
 }));

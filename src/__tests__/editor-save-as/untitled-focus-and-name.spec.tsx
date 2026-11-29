@@ -24,7 +24,8 @@ vi.mock('../../panels/Editor/CodeEditor', () => ({
 vi.mock('../../panels/Editor/MilkdownEditor', () => ({
   MilkdownEditor: () => <div data-testid="milkdown-editor" />,
 }));
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 vi.mock('../../lib/co-api', () => ({

@@ -5,9 +5,10 @@
 // 卷卸载 / 挂回(dmg、U 盘):根事件与卷实际状态不同步 → 每次根事件后延迟复查一次(见 ROOT_PRESENCE_SETTLE_MS);
 // 不带 filename 的根级事件同样当作根事件。
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { createRootPresenceTracker } from '../../../electron/main/ipc/fs/watch';
 
 const mocks = vi.hoisted(() => ({
@@ -43,7 +44,8 @@ afterEach(() => {
   vi.spyOn(console, 'warn').mockRestore();
 });
 
-const settle = () => new Promise((r) => setTimeout(r, 20));
+// 跟踪器单测里 exists 是立即结算的 mock(微任务):等一个宏任务,其后的 then 回调必然已跑完
+const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe('createRootPresenceTracker', () => {
   it('不存在 → 通知;仍不存在再报 → 再通知;重新出现 → 通知一次;此后存在 → 不通知', async () => {
@@ -149,6 +151,19 @@ describe('卷卸载 / 挂回:根事件后延迟复查', () => {
 
 describe('生产 watcher 接线', () => {
   const rootPresenceSends = () => mocks.sends.filter(([ch]) => ch === 'fs:root-presence-changed');
+  // 生产接线按真实 fs.promises.stat 判根在不在:I/O 时长随负载变化,不按固定毫秒数等,等对该根的 stat 结算(其后的 then 回调
+  // —— 广播 —— 在同一轮微任务里跑完)
+  let stat: MockInstance<(p: fs.PathLike) => Promise<unknown>>;
+  beforeEach(() => {
+    stat = vi.spyOn(fs.promises, 'stat') as unknown as typeof stat;
+  });
+  afterEach(() => stat.mockRestore());
+  const presenceChecked = async (root: string): Promise<void> => {
+    const calls = () => stat.mock.calls.flatMap((c, i) => (c[0] === root ? [stat.mock.results[i]!.value] : []));
+    await vi.waitFor(() => expect(calls().length).toBeGreaterThan(0), { timeout: 5_000 });
+    await Promise.allSettled(calls());
+    await new Promise((r) => setTimeout(r, 0));
+  };
 
   it('filename = 根 basename 且根已不存在 → 广播 { path }(不带文件名)', async () => {
     const { createFsWatcher } = await import('../../../electron/main/ipc/fs.ipc');
@@ -158,7 +173,7 @@ describe('生产 watcher 接线', () => {
     try {
       createFsWatcher(root, vi.fn(), vi.fn());
       mocks.watchers[0]!.cb('rename', path.basename(root));
-      await settle();
+      await presenceChecked(root);
       expect(rootPresenceSends()).toEqual([['fs:root-presence-changed', { path: root }]]);
     } finally {
       setWorkspaceRoot(901, null);
@@ -174,7 +189,7 @@ describe('生产 watcher 接线', () => {
       const onChange = vi.fn();
       createFsWatcher(root, onChange, vi.fn());
       mocks.watchers[0]!.cb('rename', null);
-      await settle();
+      await presenceChecked(root);
       expect(onChange).toHaveBeenCalledWith(root);
       expect(rootPresenceSends()).toEqual([['fs:root-presence-changed', { path: root }]]);
     } finally {
@@ -190,7 +205,7 @@ describe('生产 watcher 接线', () => {
     try {
       createFsWatcher(root, vi.fn(), vi.fn());
       mocks.watchers[0]!.cb('rename', path.basename(root));
-      await settle();
+      await presenceChecked(root);
       expect(rootPresenceSends()).toEqual([]);
     } finally {
       setWorkspaceRoot(902, null);
@@ -207,7 +222,7 @@ describe('生产 watcher 接线', () => {
       const onError = vi.fn();
       createFsWatcher(root, vi.fn(), onError);
       mocks.watchers[0]!.emit('error', Object.assign(new Error('EPERM'), { code: 'EPERM' }));
-      await settle();
+      await presenceChecked(root);
       expect(onError).toHaveBeenCalledTimes(1);
       expect(rootPresenceSends()).toEqual([['fs:root-presence-changed', { path: root }]]);
     } finally {

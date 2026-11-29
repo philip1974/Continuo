@@ -102,10 +102,20 @@ afterEach(() => {
   cleanup();
 });
 
+/**
+ * 把视图的语法树解析到文末并让插件看到(空事务带出新树):色块按语法树找颜色,CodeMirror 首次 / 编辑后的解析有时间预算
+ *(约 20ms),高负载下预算内解析不完,剩下的交给空闲回调 —— 同步断言色块前先等解析完,不赌预算。
+ */
+function parsed(view: EditorView): EditorView {
+  ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+  act(() => view.dispatch({}));
+  return view;
+}
+
 function open(p: string, content: string): EditorView {
   useEditorStore.getState().openTab(createTab(p, content));
   render(<CodeEditor tabId={p} value={content} fileName={p.slice(p.lastIndexOf('/') + 1)} />);
-  return useEditorStore.getState().viewRefs.get(p) as EditorView;
+  return parsed(useEditorStore.getState().viewRefs.get(p) as EditorView);
 }
 
 const swatches = (view: EditorView) => [...view.contentDOM.querySelectorAll<HTMLElement>('.cm-color-swatch')];
@@ -171,6 +181,7 @@ describe('代码编辑器里的色块与取色器', () => {
     HTMLInputElement.prototype.showPicker = vi.fn();
     // 取色前的编辑(审计场景:第二行打 `.b{}`)
     act(() => view.dispatch({ changes: { from: doc.length, insert: '.b{}' }, userEvent: 'input.type' }));
+    parsed(view);
     act(() => swatches(view)[0]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
     const input = pickerInput(view)!;
     pick(input, '#00ff00', 'input');
@@ -224,6 +235,7 @@ describe('代码编辑器里的色块与取色器', () => {
     const view = open('/w/a.css', doc);
     HTMLInputElement.prototype.showPicker = vi.fn();
     act(() => view.dispatch({ changes: { from: 11, insert: ' ' }, userEvent: 'input.type' }));
+    parsed(view);
     act(() => swatches(view)[0]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
     const input = pickerInput(view)!;
     pick(input, '#00ff00', 'input');

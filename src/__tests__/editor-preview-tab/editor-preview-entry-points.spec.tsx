@@ -37,7 +37,8 @@ vi.mock('@tanstack/react-virtual', () => ({
 vi.mock('@/panels/Editor/useEditorFile', () => ({
   useEditorFile: () => ({ openFileByPath: h.openFileByPath }),
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (_key: string, fallback: unknown) => fallback,
 }));
 vi.mock('@/plugins/co-app', async (importOriginal) => ({

@@ -4,12 +4,13 @@
 // 再触发面板 location 变化。
 import React from 'react';
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DockviewPanelApi } from 'dockview-react';
 import { EditorView } from '@codemirror/view';
 import type { Crepe as CrepeType } from '@milkdown/crepe';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { EditorPanel } from '../../panels/Editor/EditorPanel';
+import { loadCodeEditorModule, loadMilkdownEditorModule } from '../../panels/Editor/editor-engine-loaders';
 import { makeChildDocument, type ChildDocument } from '../_helpers/child-document';
 import { flushMacrotasks, flushMicrotasks } from '../_helpers/async';
 
@@ -25,7 +26,8 @@ vi.mock('@milkdown/crepe', async (importOriginal) => {
   }
   return { ...mod, Crepe: RecordingCrepe };
 });
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 vi.mock('../../lib/co-api', () => ({
@@ -82,8 +84,10 @@ function pmViewOf(crepe: CrepeType): PmView {
   return crepe.editor.ctx.get<PmView, 'editorView'>('editorView');
 }
 
-async function waitFor<T>(probe: () => T | null | undefined): Promise<T> {
-  for (let i = 0; i < 200; i++) {
+/** 等 probe 返回真值:按时间截止(不按宏任务轮数 —— 高负载下同样轮数里懒 chunk / Crepe 异步创建可能还没完成)。 */
+async function waitFor<T>(probe: () => T | null | undefined, timeoutMs = 10_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
     let v: T | null | undefined = null;
     try {
       v = probe();
@@ -91,11 +95,11 @@ async function waitFor<T>(probe: () => T | null | undefined): Promise<T> {
       /* 尚未就绪 */
     }
     if (v) return v;
+    if (Date.now() > deadline) throw new Error('等待超时');
     await act(async () => {
       await flushMacrotasks();
     });
   }
-  throw new Error('等待超时');
 }
 
 async function renderPanel(api: LocationApi): Promise<HTMLElement> {
@@ -130,6 +134,11 @@ function stubRangeLayout(win: Window): void {
   }
 }
 
+// 编辑引擎是懒 chunk:冷加载(首个用例、高负载)可能要好几秒,先在这里加载好,用例里的等待只覆盖挂载本身
+beforeAll(async () => {
+  await Promise.all([loadCodeEditorModule(), loadMilkdownEditorModule()]);
+}, 60_000);
+
 beforeEach(() => {
   child = makeChildDocument();
   stubRangeLayout(window);
@@ -142,7 +151,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Editor popout:已挂载编辑器跟随面板所在文档', () => {
+// 用例超时放宽到能容下 waitFor 的截止时间(高负载下挂载 + 多次往返)
+describe('Editor popout:已挂载编辑器跟随面板所在文档', { timeout: 30_000 }, () => {
   it('代码文件:弹出后 CodeMirror root = 子窗文档,收回后回到主窗文档;视图不重建', async () => {
     useEditorStore.setState({
       tabs: [createTab('/w/a.ts', 'const a = 1;\n')],

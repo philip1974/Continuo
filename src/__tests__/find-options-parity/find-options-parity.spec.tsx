@@ -12,7 +12,8 @@ vi.mock('@/lib/co-api', () => ({
   coApi: { search: { start: vi.fn(async () => ({ ok: true })), cancel: vi.fn(async () => ({ ok: true })), onEvent: () => () => {} } },
 }));
 vi.mock('@/plugins/co-app', () => ({ coApp: { editor: { openFile: vi.fn() } } }));
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 

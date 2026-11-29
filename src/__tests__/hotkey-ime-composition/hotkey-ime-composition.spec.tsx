@@ -9,7 +9,8 @@ import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store
 import { useQuickOpenStore } from '../../plugins/quick-open/store';
 import { useQuickOpenHotkey } from '../../plugins/quick-open/useQuickOpenHotkey';
 
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 

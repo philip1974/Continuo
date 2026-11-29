@@ -13,7 +13,8 @@ import { codeEditorTheme } from '../../panels/Editor/code-editor-theme';
 import { languageIdOf } from '../../panels/Editor/codemirror-language-commands';
 import { ThemeContext } from '../../theme/ThemeProvider';
 
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 

@@ -60,7 +60,8 @@ vi.mock('@tanstack/react-virtual', () => ({
 vi.mock('@/panels/Editor/useEditorFile', () => ({
   useEditorFile: () => ({ openFileByPath: vi.fn() }),
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (key: string, fallback: unknown) => (key in h.settings ? h.settings[key] : fallback),
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));

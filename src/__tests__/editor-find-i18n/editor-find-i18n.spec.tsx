@@ -14,7 +14,8 @@ import { CODEMIRROR_PHRASE_KEYS, codeMirrorPhrases } from '../../panels/Editor/c
 import { ThemeContext } from '../../theme/ThemeProvider';
 import { getLocale, notifyLocaleChange, setLocale, t, type Locale } from '../../i18n';
 
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
 }));
 

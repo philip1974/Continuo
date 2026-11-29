@@ -40,7 +40,7 @@ vi.mock('@/lib/co-api', () => ({
     },
   },
 }));
-vi.mock('@/plugins/settings/values-store', () => ({ useSettingValue: <T,>(_k: string, fb: T) => fb }));
+vi.mock('@/plugins/settings/values-store', async () => ({ ...(await import('../_helpers/values-store-mock')).emptyValuesStore(), useSettingValue: <T,>(_k: string, fb: T) => fb }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 vi.mock('@/panels/Terminal/terminal-file-links', async (importActual) => {
   const actual = await importActual<typeof import('@/panels/Terminal/terminal-file-links')>();

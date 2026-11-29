@@ -66,7 +66,8 @@ vi.mock('@/panels/Editor/useEditorFile', () => {
   const editorFile = { openFileByPath: async () => ({ ok: true }) };
   return { useEditorFile: () => editorFile };
 });
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (_key: string, fallback: unknown) => fallback,
 }));
 vi.mock('../../panels/Explorer/batch-transfer', async (orig) => ({

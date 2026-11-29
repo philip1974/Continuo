@@ -42,7 +42,8 @@ vi.mock('@/panels/Editor/useEditorFile', () => {
   const editorFile = { openFileByPath: async () => ({ ok: true }) };
   return { useEditorFile: () => editorFile };
 });
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (key: string, fallback: unknown) =>
     h.settings.has(key) ? h.settings.get(key) : fallback,
   useSettingsValuesStore: { getState: () => ({ setValue: h.setValue }) },

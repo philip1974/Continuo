@@ -59,7 +59,7 @@ vi.mock('@/lib/co-api', () => ({
     shell: { openExternal: vi.fn() },
   },
 }));
-vi.mock('@/plugins/settings/values-store', () => ({ useSettingValue: <T,>(_k: string, fb: T) => fb }));
+vi.mock('@/plugins/settings/values-store', async () => ({ ...(await import('../_helpers/values-store-mock')).emptyValuesStore(), useSettingValue: <T,>(_k: string, fb: T) => fb }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: h.resolved }) }));
 
 import { terminalMinimumContrastRatio, terminalThemeFor, useTerminal } from '@/panels/Terminal/useTerminal';

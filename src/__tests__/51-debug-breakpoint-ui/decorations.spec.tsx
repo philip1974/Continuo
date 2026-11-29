@@ -9,7 +9,8 @@ import { cleanup, render } from '@testing-library/react';
 
 let lineNumbersSetting = true;
 
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (key: string, fallback: unknown) =>
     key === 'editor.lineNumbers' ? lineNumbersSetting : fallback,
 }));

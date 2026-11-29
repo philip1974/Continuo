@@ -1782,13 +1782,18 @@ describe('MarketplaceTab — 重试后焦点不丢', () => {
     const retry = getByRole('button', { name: '重试' });
     retry.focus();
     fireEvent.click(retry);
-    await waitFor(() => expect(container.textContent).toContain('正在加载'));
-    expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement?.textContent).toContain('正在加载');
+    // 焦点在渲染提交后的 effect 里移动:断言放进 waitFor,不赌它与文本同一轮就绪
+    await waitFor(() => {
+      expect(container.textContent).toContain('正在加载');
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.textContent).toContain('正在加载');
+    });
     resolveIndex([entry({ id: 'a', name: 'Alpha' })]);
-    await waitFor(() => expect(container.textContent).toContain('Alpha'));
-    expect(document.activeElement?.tagName).toBe('INPUT');
-    expect(container.contains(document.activeElement)).toBe(true);
+    await waitFor(() => {
+      expect(container.textContent).toContain('Alpha');
+      expect(document.activeElement?.tagName).toBe('INPUT');
+      expect(container.contains(document.activeElement)).toBe(true);
+    });
   });
 
   it('重试后再次失败 → 焦点在新的「重试」按钮', async () => {
@@ -1801,9 +1806,10 @@ describe('MarketplaceTab — 重试后焦点不丢', () => {
     const first = getByRole('button', { name: '重试' });
     first.focus();
     fireEvent.click(first);
-    await waitFor(() => expect(container.textContent).toContain('still offline'));
-    const second = getByRole('button', { name: '重试' });
-    expect(document.activeElement).toBe(second);
+    await waitFor(() => {
+      expect(container.textContent).toContain('still offline');
+      expect(document.activeElement).toBe(getByRole('button', { name: '重试' }));
+    });
   });
 
   it('首次加载成功(未点重试)不抢焦点', async () => {

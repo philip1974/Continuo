@@ -133,10 +133,20 @@ afterEach(() => {
   cleanup();
 });
 
+/**
+ * 把视图的语法树解析到文末并让插件看到(空事务带出新树):层级按语法树算,CodeMirror 首次 / 编辑后的解析有时间预算(约 20ms),
+ * 高负载下预算内解析不完、剩下的交给空闲回调 —— 同步断言着色前先等解析完,不赌预算。
+ */
+function parsed(view: EditorView): EditorView {
+  ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+  act(() => view.dispatch({}));
+  return view;
+}
+
 function open(p: string, content: string, forceLanguage?: 'markdown'): EditorView {
   useEditorStore.getState().openTab(createTab(p, content));
   render(<CodeEditor tabId={p} value={content} fileName={p.slice(p.lastIndexOf('/') + 1)} forceLanguage={forceLanguage} />);
-  return useEditorStore.getState().viewRefs.get(p) as EditorView;
+  return parsed(useEditorStore.getState().viewRefs.get(p) as EditorView);
 }
 
 /** 渲染出的括号及其类名(cm-bracket-1..3 / cm-bracket-unexpected)。 */
@@ -180,6 +190,7 @@ describe('代码编辑器里', () => {
     const view = open('/w/a.ts', 'f(a');
     expect(rendered(view)).toEqual(['(:cm-bracket-unexpected']);
     act(() => view.dispatch({ changes: { from: 3, insert: ')' } }));
+    parsed(view);
     expect(rendered(view)).toEqual(['(:cm-bracket-1', '):cm-bracket-1']);
   });
 });

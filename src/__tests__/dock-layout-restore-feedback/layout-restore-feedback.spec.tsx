@@ -133,13 +133,17 @@ const CLEAN_ACK = { state: { dirty: 0, ids: [] } };
 // globals:false 下 testing-library 不会自动 cleanup:须显式卸载,否则 DockShell 的终端就绪计时器在环境销毁后触发。
 afterEach(cleanup);
 
-describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
+// DockShell 挂载 → onReady → layout.read 结算、布局变化 → 300ms debounce 写盘都要经过若干宏任务:按条件等,超时给到高负载下
+// 也够用(vi.waitFor 默认只等 1s);用例超时相应放宽
+const WAIT = { timeout: 5_000 };
+
+describe('a11y(A131) — Dock 布局恢复失败须反馈', { timeout: 30_000 }, () => {
   it('layout.read reject → notify.error(且不中断 onReady)', async () => {
     h.read.mockRejectedValue(new Error('ipc down'));
     render(React.createElement(DockShell));
     await vi.waitFor(() => {
       expect(h.notifyError).toHaveBeenCalledTimes(1);
-    });
+    }, WAIT);
   });
 
   it('layout.read {ok:false} → notify.error', async () => {
@@ -147,7 +151,7 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
     render(React.createElement(DockShell));
     await vi.waitFor(() => {
       expect(h.notifyError).toHaveBeenCalledTimes(1);
-    });
+    }, WAIT);
   });
 
   it('首次无持久布局(ok + data=null)→ 不报错(默认布局静默)', async () => {
@@ -198,7 +202,7 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
     render(React.createElement(DockShell));
     await vi.waitFor(() => {
       expect(h.layoutChangeCb.current).not.toBeNull();
-    });
+    }, WAIT);
     h.notifyError.mockReset(); // 忽略 onReady 阶段(无 write)
     // 触发布局变化 → debounce(300ms)→ writeDockLayoutSnapshot(notifyOnFail=true)
     h.layoutChangeCb.current!();
@@ -206,7 +210,7 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
       () => {
         expect(h.notifyError).toHaveBeenCalledTimes(1);
       },
-      { timeout: 1500 },
+      WAIT,
     );
   });
 
@@ -216,14 +220,14 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
     render(React.createElement(DockShell));
     await vi.waitFor(() => {
       expect(h.layoutChangeCb.current).not.toBeNull();
-    });
+    }, WAIT);
 
     h.layoutChangeCb.current!();
     await vi.waitFor(
       () => {
         expect(h.write).toHaveBeenCalledTimes(1);
       },
-      { timeout: 1500 },
+      WAIT,
     );
 
     h.layoutChangeCb.current!();
@@ -255,9 +259,9 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
       },
     } as never);
     render(React.createElement(DockShell));
-    await vi.waitFor(() => expect(h.layoutChangeCb.current).not.toBeNull());
+    await vi.waitFor(() => expect(h.layoutChangeCb.current).not.toBeNull(), WAIT);
     h.layoutChangeCb.current!();
-    await vi.waitFor(() => expect(h.write).toHaveBeenCalledTimes(1), { timeout: 1500 });
+    await vi.waitFor(() => expect(h.write).toHaveBeenCalledTimes(1), WAIT);
     const written = JSON.stringify(h.write.mock.calls[0]![0]);
     expect(written).not.toContain('terminal');
     expect(written).not.toContain('/secret/project');
@@ -287,17 +291,17 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
     render(React.createElement(DockShell));
     await vi.waitFor(() => {
       expect(h.layoutChangeCb.current).not.toBeNull();
-    });
+    }, WAIT);
 
     h.layoutChangeCb.current!();
-    await vi.waitFor(() => expect(h.write).toHaveBeenCalledTimes(1), { timeout: 1500 });
+    await vi.waitFor(() => expect(h.write).toHaveBeenCalledTimes(1), WAIT);
 
     // 写#1 在途:布局再变一次
     h.toJSON.mockReturnValue({ panels: { b: { contentComponent: 'editor' } } });
     h.layoutChangeCb.current!();
     releaseFirst!();
 
-    await vi.waitFor(() => expect(h.write).toHaveBeenCalledTimes(2), { timeout: 1500 });
+    await vi.waitFor(() => expect(h.write).toHaveBeenCalledTimes(2), WAIT);
     expect(JSON.stringify(h.write.mock.calls[1]![0])).toContain('"b"');
   });
 
@@ -323,14 +327,14 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
     await vi.waitFor(() => {
       expect(h.layoutChangeCb.current).not.toBeNull();
       expect(flushCb).not.toBeNull();
-    });
+    }, WAIT);
 
     h.layoutChangeCb.current!();
     await vi.waitFor(
       () => {
         expect(h.write).toHaveBeenCalledTimes(1);
       },
-      { timeout: 1500 },
+      WAIT,
     );
 
     h.toJSON.mockClear();
@@ -380,7 +384,7 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
     );
 
     render(React.createElement(DockShell));
-    await vi.waitFor(() => expect(flushCb).not.toBeNull());
+    await vi.waitFor(() => expect(flushCb).not.toBeNull(), WAIT);
 
     const flushPromise = flushCb!({ windowId: 1 });
     await Promise.resolve();
@@ -419,7 +423,7 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
     };
     h.read.mockResolvedValue({ ok: true, data: null });
     const view = render(React.createElement(DockShell));
-    await vi.waitFor(() => expect(flushCb).not.toBeNull());
+    await vi.waitFor(() => expect(flushCb).not.toBeNull(), WAIT);
 
     view.unmount(); // apiRef.current → null(R30 卸载置空)
     h.write.mockClear();
@@ -458,7 +462,7 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
     const view = render(React.createElement(DockShell));
     await vi.waitFor(() => {
       expect(h.layoutChangeCb.current).not.toBeNull();
-    });
+    }, WAIT);
     expect(h.disposeCount.value).toBe(0); // 挂载期间不 dispose
 
     // 触发一次布局变化排定 debounce 写盘(300ms)。
@@ -482,7 +486,7 @@ describe('a11y(A131) — Dock 布局恢复失败须反馈', () => {
 // 回归守卫:DockShell 曾从不存在的 `window.electron` 取 flush bridge(preload 只暴露 __lmApi,经
 // coApi 访问)→ `layout:flush-request` 无人监听,关窗前 layout / explorer / autosave 三路 flush 从不
 // 执行,main 每次关窗干等 10s ack 超时(窗口已先 hide,用户无感)。必须经 coApi.layout 订阅 + ack。
-describe('关窗 flush 握手走 coApi(不读 window.electron)', () => {
+describe('关窗 flush 握手走 coApi(不读 window.electron)', { timeout: 30_000 }, () => {
   it('DockShell 源码不再引用 window.electron / FlushBridge', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
@@ -515,7 +519,7 @@ describe('关窗 flush 握手走 coApi(不读 window.electron)', () => {
     };
     h.read.mockResolvedValue({ ok: true, data: null });
     render(React.createElement(DockShell));
-    await vi.waitFor(() => expect(flushCb).not.toBeNull());
+    await vi.waitFor(() => expect(flushCb).not.toBeNull(), WAIT);
 
     await flushCb!({ windowId: 7 });
     expect(h.flushExplorerPersistence).toHaveBeenCalledTimes(1);

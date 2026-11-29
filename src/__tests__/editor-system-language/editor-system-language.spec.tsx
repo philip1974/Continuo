@@ -10,7 +10,8 @@ import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { editorContentLang, getLocale, notifyLocaleChange, setLocale, type Locale } from '../../i18n';
 import { GENERAL_LANGUAGE } from '../../plugins/settings/core-setting-specs';
 
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
   getStoredSettingValue: () => undefined,
 }));

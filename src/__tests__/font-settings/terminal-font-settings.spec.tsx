@@ -65,7 +65,8 @@ vi.mock('@/lib/co-api', () => ({
     shell: { openExternal: vi.fn() },
   },
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(key: string, fallback: T) => (h.settings.has(key) ? (h.settings.get(key) as T) : fallback),
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));

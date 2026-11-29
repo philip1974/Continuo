@@ -10,7 +10,8 @@ import { languageDescriptionFor, pickLanguage } from '../../panels/Editor/CodeEd
 import { markerAndIndentFolding } from '../../panels/Editor/codemirror-language-config';
 import { firstLineOf } from '../../panels/Editor/vscode-language-config';
 
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
   getStoredSettingValue: () => undefined,
 }));

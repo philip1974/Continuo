@@ -11,7 +11,8 @@ import type { GitStatusKind } from '../../../electron/shared/git-status';
 vi.mock('../../panels/Explorer/ContextMenu', () => ({
   ContextMenu: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (_k: string, fallback: unknown) => fallback,
 }));
 

@@ -64,7 +64,8 @@ vi.mock('@/lib/co-api', () => ({
     shell: { openExternal: vi.fn() },
   },
 }));
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(key: string, fallback: T) =>
     key === 'terminal.integrated.fontSize' ? (h.fontSize as unknown as T) : fallback,
 }));

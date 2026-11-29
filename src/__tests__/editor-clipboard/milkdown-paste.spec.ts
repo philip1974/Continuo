@@ -12,7 +12,8 @@ import { configureMarkdownMath } from '../../panels/Editor/milkdown-math';
 import { codeBlockLanguageFromDom, imagePasteSchema, pasteHistoryBoundary } from '../../panels/Editor/milkdown-paste';
 import { EDITOR_CLIPBOARD_MIME } from '../../panels/Editor/codemirror-clipboard';
 
-vi.mock('../../plugins/settings/values-store', () => ({
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
   getStoredSettingValue: () => undefined,
 }));

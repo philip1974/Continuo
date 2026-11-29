@@ -48,7 +48,8 @@ vi.mock('@/panels/Editor/useEditorFile', () => ({
   }),
 }));
 
-vi.mock('@/plugins/settings/values-store', () => ({
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: (_key: string, fallback: unknown) => fallback,
 }));
 
