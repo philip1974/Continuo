@@ -385,7 +385,7 @@ async function saveFileNow(
  */
 export function revertLeavesMilkdown(tab: EditorTab, diskContent: string): boolean {
   if (!usesMilkdownEngine(tab.filePath, tab)) return false;
-  const { milkdownUnsafe: _u, milkdownTooLarge: _l, ...rest } = tab;
+  const { milkdownUnsafe: _u, milkdownUnsafePending: _p, milkdownTooLarge: _l, ...rest } = tab;
   return !usesMilkdownEngine(tab.filePath, { ...rest, content: diskContent });
 }
 

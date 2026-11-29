@@ -4,6 +4,7 @@ import { unified } from 'unified';
 import { describe, expect, it, vi } from 'vitest';
 import {
   isMilkdownUnsafe,
+  quickMilkdownUnsafe,
   toPreviewMarkdown,
 } from '../../panels/Editor/milkdown-roundtrip-safety';
 
@@ -181,16 +182,6 @@ describe('isMilkdownUnsafe', () => {
     expect(performance.now() - t0).toBeLessThan(1000);
   });
 
-  // 快判命中才解析,且只解析到候选表格结束处:在候选之后打字(长文档里最常见)不重复解析全文。
-  it('confirming a table candidate only parses up to it, once per prefix', () => {
-    const head = '| a | b |\n|---|---|\n| 1 | 2 |\n- item\n\n';
-    const tail = 'Paragraph with *emphasis*, `code` and [a link](https://example.com).\n\n'.repeat(1500);
-    expect(isMilkdownUnsafe(head + tail)).toBe(false); // 预热解析器
-    const t0 = performance.now();
-    for (let n = 0; n < 200; n += 1) expect(isMilkdownUnsafe(head + tail + 'x'.repeat(n))).toBe(false);
-    expect(performance.now() - t0).toBeLessThan(500);
-  });
-
   // 第七十七轮审计 A1:两层容器写在同一行时表头行前缀没剥干净,漏判 → 编辑保存后表头错位。
   it('flags irregular tables whose header line opens two containers', () => {
     expect(isMilkdownUnsafe('- > | a | b |\n  > |---|---|\n  > | 1 | 2 | 3 |\n')).toBe(true);
@@ -202,8 +193,8 @@ describe('isMilkdownUnsafe', () => {
     expect(isMilkdownUnsafe('1. 1. | a | b |\n      |---|---|\n      | 1 | 2 |\n')).toBe(false);
   });
 
-  // 第七十七轮审计 A2:只解析候选所在的一段 —— 段首之前跨空行的块(围栏 / HTML 块 / 列表 / 缩进代码)不能被切错。
-  it('confirms a candidate within its segment, honouring blocks that span blank lines before it', () => {
+  // 第七十七轮审计 A2:表格之前跨空行的块(围栏 / HTML 块 / 列表 / 缩进代码)照 GFM 认。
+  it('honours blocks that span blank lines before a table', () => {
     const irregular = '| a | b |\n|---|---|\n| 1 | 2 | 3 |\n';
     // 未闭合的围栏 / HTML 块吞掉后文:不是表格
     for (const before of ['```\ncode\n\n', '~~~~\n\n~~~\n\n', '<!--\n\n', '<pre>\n\n', '<?php\n\n', '<![CDATA[\n\n', '<!DOCTYPE\n\n', ' ```\n\n', '<div>\n```\n</div>\n\n```\n\n']) {
@@ -222,8 +213,8 @@ describe('isMilkdownUnsafe', () => {
 
   // 第七十八轮审计 A:HTML 块开始 / 结束条件照 CommonMark 4.6 / micromark html-flow —— `<pre/>` 不是类型 1(是类型 7,遇空行结束);
   // `<!-->`、`<!--->` 当行闭合(结束标记可与开始标记重叠),`<?>` 同理;类型 1 的标签名后只认空格 / tab / `>` / 行尾。
-  // 认错会把其后真正开着的围栏当成已闭合、在围栏里认出段首,把围栏里示范的表格当成表格。
-  it('reads HTML block start / end conditions like micromark when finding segment starts', () => {
+  // 认错会把其后真正开着的围栏当成已闭合,把围栏里示范的表格当成表格。
+  it('reads HTML block start / end conditions like micromark', () => {
     const irregular = '| a | b |\n|---|---|\n| 1 | 2 | 3 |\n';
     for (const [open, close] of [['<pre/>', '</pre>'], ['<!-->', '-->'], ['<!--->', '-->'], ['<?>', '?>'], ['<pre\f', '</pre>'], ['<style/>', '</style>']]) {
       expect(isMilkdownUnsafe(`${open}\n\n\`\`\`\n${close}\n\n${irregular}`), JSON.stringify(open)).toBe(false);
@@ -237,55 +228,44 @@ describe('isMilkdownUnsafe', () => {
     }
   });
 
-  // 第七十八轮审计 A:整篇都在引用块 / 列表项里时没有顶层段首,此前每键整篇解析(150KB 约 0.3-1.2s)。空引用行之后第 0 列的行
-  // 也是段首;一段整个落在段首处开的引用块 / 列表项里 → 剥掉这层容器在内容里再切段。
-  it('typing in a document that lives entirely in a quote or list item does not re-parse the whole doc', () => {
-    const para = 'Paragraph with *emphasis*, `code` and [a link](https://example.com) plus | pipe.\n\n';
+  // 容器里的块结构照 GFM:引用里未闭合的围栏吞掉其后的表格;惰性续行 / 同级下一项不当作同一容器
+  it('reads block structure inside quotes and list items like GFM', () => {
     const irregular = '| a | b |\n|---|---|\n| `x|y` | 2 |\n\n';
-    const body = para.repeat(2_000) + irregular + para.repeat(50);
-    const quoted = body.split('\n').map((l) => `> ${l}`).join('\n');
-    for (let doc of [
-      quoted,
-      body.split('\n').map((l) => `> > ${l}`).join('\n'),
-      `- ${body.split('\n').map((l) => `  ${l}`).join('\n').slice(2)}`,
-      `${para.repeat(2_000).split('\n').map((l) => `> ${l}`).join('\n')}\n${irregular}`, // 表格紧跟在引用块之后
-    ]) {
-      expect(isMilkdownUnsafe(doc)).toBe(true); // 预热
-      const middle = doc.length >> 2;
-      const t0 = performance.now();
-      for (let n = 0; n < 10; n += 1) {
-        doc = `${doc.slice(0, middle)}x${doc.slice(middle)}`;
-        expect(isMilkdownUnsafe(doc)).toBe(true);
-      }
-      expect(performance.now() - t0).toBeLessThan(300); // 整篇重解析约 200-300ms / 次
-    }
-    // 容器里的块结构照旧:引用里未闭合的围栏吞掉其后的表格;惰性续行 / 同级下一项不当作同一容器
     expect(isMilkdownUnsafe(`> \`\`\`\n>\n> x\n>\n> ${irregular.split('\n').join('\n> ')}`)).toBe(false);
     expect(isMilkdownUnsafe(`> x\n>\n> ${irregular.split('\n').join('\n> ')}`)).toBe(true);
     expect(isMilkdownUnsafe(`- \`\`\`\n\n  x\n\n  ${irregular.split('\n').join('\n  ')}`)).toBe(false);
     expect(isMilkdownUnsafe(`- x\n\n  ${irregular.split('\n').join('\n  ')}`)).toBe(true);
   });
 
-  it('typing before a far-away table candidate does not re-parse the whole doc', () => {
-    const para = 'Paragraph with *emphasis*, `code` and [a link](https://example.com) plus | pipe.\n\n';
-    // 常见的跨空行块(顶层 / 列表项里的围栏、HTML 注释)之后照样能认出段首
-    const blocks = '```js\nconst a = 1;\n\nconst b = 2;\n```\n\n1. Step\n\n   ```sh\n   run\n   ```\n\n<!--\nnote\n\n-->\n\n';
-    const irregular = '| a | b |\n|---|---|\n| `x|y` | 2 |\n';
-    for (const [head, tail] of [
-      ['', irregular],
-      ['', '| a | b |\n|---|---|\n| 1 | 2 |\n- item\n'],
-      [blocks, irregular],
-    ] as const) {
-      let doc = head + para.repeat(12_000) + tail; // ≈ 1MB
-      const expected = isMilkdownUnsafe(doc); // 预热
-      const middle = head.length + para.length * 6_000;
-      const t0 = performance.now();
-      for (let n = 0; n < 10; n += 1) {
-        doc = `${doc.slice(0, middle)}x${doc.slice(middle)}`; // 在文档中间打字
-        expect(isMilkdownUnsafe(doc)).toBe(expected);
-      }
-      expect(performance.now() - t0).toBeLessThan(400); // 整篇重解析约 1.8s / 次
+  // 第七十九轮审计 A 组之二:此前按「顶层段首」切段解析,手写状态机近似 micromark 的块结构屡有反例;现在候选一律整篇解析。
+  it('agrees with GFM where segment splitting used to misjudge (indented code lines starting with `>`)', () => {
+    // 缩进代码行里的 `>` 不是引用标记:此前把它连前导空白一起剥掉,认错段首 → 漏判 / 误判
+    expect(isMilkdownUnsafe('# Build\n\n    > npm run build\n\n2) Name | Role\n--|--\nAlice | admin | extra\n')).toBe(true);
+    expect(isMilkdownUnsafe('    >\n\n0. >x\n   >-|\n   >||x')).toBe(false);
+  });
+
+  // 第七十九轮审计 A 组之二:无竖线的单列表格(分隔行带冒号)—— `:--` / `-:` / `:-:` 不是 Setext 下划线
+  it('flags irregular single-column tables without pipes; text over plain dashes stays a Setext heading', () => {
+    expect(isMilkdownUnsafe('# Users\n\nName\n:--\nAlice | admin\n')).toBe(true);
+    for (const doc of ['Name\n-:\nA | b\n', 'Name\n:-:\nA | b\n', 'Name\n---:\nA | b\n', '> Name\n> :--\n> A | b\n']) {
+      expect(isMilkdownUnsafe(doc), JSON.stringify(doc)).toBe(true);
     }
+    expect(isMilkdownUnsafe('Name\n:--\nAlice\n')).toBe(false);
+    for (const underline of ['---', '-', ' -- ', '   ---']) {
+      expect(isMilkdownUnsafe(`Name\n${underline}\nA | b\n`), JSON.stringify(underline)).toBe(false);
+    }
+  });
+
+  // 快判(每键都跑)线性;只有它给出候选才需要整篇解析(长文档的解析由 editor.store 延后到停止输入后,见 deferred-confirm.spec.ts)
+  it('the quick pre-check stays linear and leaves only table candidates undecided', () => {
+    const para = 'Paragraph with *emphasis*, `code` and [a link](https://example.com) plus | pipe.\n\n';
+    const outline = '- Topic\n    - sub point\n\n'.repeat(40_000); // ≈ 1MB
+    const t0 = performance.now();
+    expect(quickMilkdownUnsafe(`${para.repeat(12_000)}| a | b |\n|---|---|\n| \`x|y\` | 2 |\n`)).toBeNull();
+    expect(quickMilkdownUnsafe(`${outline}| a | b |\n|---|---|\n| 1 | 2 |\n`)).toBe(false);
+    expect(quickMilkdownUnsafe(`---\nid: x\n---\n${outline}| a | b |\n|---|---|\n| 1 |\n`)).toBe(true);
+    expect(quickMilkdownUnsafe(`${outline}[[Page]]\n| a | b |\n|---|---|\n| 1 |\n`)).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 
   it('table judgment agrees with a full GFM parse on random line soups', () => {
@@ -302,7 +282,7 @@ describe('isMilkdownUnsafe', () => {
     const r = (): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
     const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
     const PREFIX = ['', '', '', ' ', '  ', '   ', '    ', '\t', '> ', '>', '- ', '* ', '1. ', '2. ', '1) ', '- > ', '> - ', '- - ', '1. 1. ', '> > ', '>  > ', '  > ', '   - ', '-\t', '  - ', '     '];
-    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |', '<!-->', '<!--->', '<pre/>', '<pre', '<style/>', '<?>', '<![CDATA[]]>', '<!A>', '</pre >', '> >', '>     code', '> - x'];
+    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |', '<!-->', '<!--->', '<pre/>', '<pre', '<style/>', '<?>', '<![CDATA[]]>', '<!A>', '</pre >', '> >', '>     code', '> - x', '    > npm run build', '    >', '0. >x', '>-|', '>||x', '2) Name | Role', 'Alice | admin | extra', 'Name', ':--', '-:', ':-:', '---', '===', '- Topic', '    - sub point', '\t- sub point'];
     const rounds = Number(process.env.FUZZ_N ?? 3000);
     let irregular = 0;
     for (let round = 0; round < rounds; round += 1) {
@@ -317,6 +297,8 @@ describe('isMilkdownUnsafe', () => {
       if (doc.startsWith('---')) continue; // frontmatter 另有判定
       const expected = irregularIn(gfm.parse(doc) as Md);
       if (expected) irregular += 1;
+      // 快判是超集(有不规整表格就必须给出候选),结论与整篇解析一致
+      if (expected) expect(quickMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)}`).not.toBe(false);
       expect(isMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)}`).toBe(expected);
     }
     expect(irregular).toBeGreaterThan(rounds * 0.02);

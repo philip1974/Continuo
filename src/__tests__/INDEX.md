@@ -795,6 +795,7 @@
 
 ## [editor-milkdown-roundtrip-safety](./editor-milkdown-roundtrip-safety/README.md)
 
+- [`deferred-confirm.spec.ts`](./editor-milkdown-roundtrip-safety/deferred-confirm.spec.ts)
 - [`editor-panel-unsafe.spec.tsx`](./editor-milkdown-roundtrip-safety/editor-panel-unsafe.spec.tsx)
 - [`effective-mode.spec.ts`](./editor-milkdown-roundtrip-safety/effective-mode.spec.ts)
 - [`milkdown-preview.spec.tsx`](./editor-milkdown-roundtrip-safety/milkdown-preview.spec.tsx)

@@ -291,3 +291,51 @@ test('规整表格后紧接列表项 / 标题:选编辑模式直接进编辑模�
   await expect(window.locator(`${PM} table.children`)).toHaveCount(2);
   await expect(window.locator(`${PM} h1`)).toHaveText('Heading');
 });
+
+// 第七十九轮审计 A 组之二:不规整表格的权威判定是整篇 GFM 解析,长文档输入时延后到停止输入之后。刚打完字就选编辑模式照样确认;
+// 编辑模式下停在源码的长文档改规整后,确认前仍是源码模式 + 提示,确认后进编辑模式。缩进代码行 `    > …` 是代码不是引用。
+test('长文档里刚打完字就选编辑模式照样确认;改规整后停止输入即进编辑模式', async ({ window, workspaceRoot }) => {
+  const prose = 'Long prose paragraph to make the document long enough for deferred checks.\n\n'.repeat(400);
+  // 表格后紧接列表项(GFM 里表格到此结束):文本快判始终是候选,结论要靠整篇解析
+  const doc = `${prose}# Build\n\n    > npm run build\n\n2) Name | Role\n--|--\nAlice | admin\n- note\n`;
+  writeFileSync(path.join(workspaceRoot, 'long-table.md'), doc);
+  writeFileSync(path.join(workspaceRoot, 'plain.md'), '# Plain\n\ntext\n');
+  const dialog = window.getByRole('dialog', { name: new RegExp([en, zh, ko].map((l) => l['panels.editor.milkdownUnsafe.modalTitle'].replace(/[?]/g, '\\?')).join('|')) });
+  const banner = window.getByText(new RegExp([en, zh, ko].map((l) => l['panels.editor.milkdownUnsafe.banner'].replace(/[.?()]/g, '\\$&')).join('|')));
+  await openWorkspaceFile(window, ['long-table.md']);
+  const cm = window.locator('main .cm-content');
+  await expect(cm).toBeVisible({ timeout: 10_000 });
+  // 光标到表格末行(`Alice | admin`)行尾
+  const toLastRow = async (): Promise<void> => {
+    await cm.click();
+    await window.keyboard.press('ControlOrMeta+End');
+    await window.keyboard.press('ArrowUp');
+    await window.keyboard.press('ArrowUp');
+    await window.keyboard.press('End');
+  };
+  await toLastRow();
+  await window.keyboard.type(' | extra');
+  await editorModeButton(window, EDITOR_MODE_EDIT).click(); // 不等防抖
+  await expect(dialog).toBeVisible({ timeout: 10_000 });
+  await window.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(window.locator(PM)).toHaveCount(0);
+
+  // 先在另一个文件进编辑模式,再回到这个(不规整)文件:源码模式 + 提示
+  await openWorkspaceFile(window, ['plain.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await expect(window.locator(PM)).toBeVisible({ timeout: 10_000 });
+  await openWorkspaceFile(window, ['long-table.md']);
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+  await expect(window.locator(PM)).toHaveCount(0);
+  await toLastRow();
+  await expect(cm).toContainText('Alice | admin | extra');
+  for (let n = 0; n < ' | extra'.length; n += 1) await window.keyboard.press('Backspace');
+  // 防抖期间(刚打完字)沿用上一版的不安全结论:仍是源码模式 + 提示,不改写文件
+  await expect(banner).toBeVisible({ timeout: 200 });
+  await expect(window.locator(PM)).toHaveCount(0);
+  // 停止输入后确认:规整了 → 进编辑模式,提示收起(缩进代码之后的 `2)` 不开列表,表格在文档级)
+  await expect(window.locator(PM)).toBeVisible({ timeout: 10_000 });
+  await expect(banner).toHaveCount(0);
+  await expect(window.locator(`${PM} table.children`)).toHaveCount(1);
+});

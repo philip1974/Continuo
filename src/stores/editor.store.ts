@@ -6,7 +6,7 @@
 
 import { create, type StateCreator } from 'zustand';
 import type { EditorView } from '@codemirror/view';
-import { isMilkdownUnsafe } from '@/panels/Editor/milkdown-roundtrip-safety';
+import { hasIrregularGfmTable, isMilkdownUnsafe, quickMilkdownUnsafe } from '@/panels/Editor/milkdown-roundtrip-safety';
 import { isMarkdownPath } from '@/panels/Editor/editor-path-utils';
 import {
   containmentFold,
@@ -98,8 +98,14 @@ export interface EditorTab {
    * 改名)算一次,避免 getEffectiveMode 在每次渲染 / Header selector 里对
    * 全文重复跑未锚定的 wiki-link 正则(长 Markdown 输入时 ~3 次 O(file)/按键)。
    * optional:缺省时 getEffectiveMode 回退到现场计算(行为等价,不破坏旧构造)。
+   * milkdownUnsafePending 为 true 时它是上一版内容的结论(见 withMilkdownUnsafe)。
    */
   readonly milkdownUnsafe?: boolean;
+  /**
+   * milkdownUnsafe 待确认:快判只差候选表格的 GFM 全文解析,解析延后到停止输入之后的空闲时刻(大文档整篇解析是数百毫秒的
+   * 长任务,不能每键做)。只读权威结论的入口(isTabMilkdownUnsafe)遇到它当场解析。runtime only。
+   */
+  readonly milkdownUnsafePending?: true;
   /**
    * 变脏代际:取自模块级全局单调计数器(进程内唯一、永不复用),在 clean→dirty 跃迁、以及 markSaved 推进了
    * 已落盘基线但 tab 仍脏(保存期间继续输入)时赋新值;持续输入不变。关窗脏确认按 `${id}#${dirtyGen}` 上报身份
@@ -250,10 +256,9 @@ export function createTab(
     content,
     originalContent: content,
     dirty: false,
-    milkdownUnsafe: computeMilkdownUnsafe(filePath, content), // perf P4
     milkdownTooLarge: computeMilkdownTooLarge(filePath, content),
   };
-  const linked = realPath === undefined ? tab : { ...tab, realPath };
+  const linked = withMilkdownUnsafe(realPath === undefined ? tab : { ...tab, realPath }, false); // perf P4
   return encoding === undefined ? linked : withEncoding(linked, encoding);
 }
 
@@ -411,13 +416,7 @@ export function getStateAfterRenamingPath(
       // perf P4:filePath 变(可能改变 markdown 判定)→ 重算派生缓存(content 不变)。
       // 改名 / 移动到新路径 = 文件在新位置存在 → 清除已删除标记
       const { orphaned: _gone, ...rest } = t;
-      nextTab = {
-        ...rest,
-        id: np,
-        filePath: np,
-        milkdownUnsafe: computeMilkdownUnsafe(np, t.content),
-        milkdownTooLarge: computeMilkdownTooLarge(np, t.content),
-      };
+      nextTab = withMilkdownUnsafe({ ...rest, id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) }, false);
       if (t.id === activeTabId) nextActive = nextTab.id;
     }
 
@@ -444,13 +443,10 @@ export function getStateAfterRetargetingTab(
   if (idx < 0 || oldId === newPath) return { tabs, activeTabId };
   const t = tabs[idx]!;
   const { orphaned: _o, realPath: _r, pluginOpenedPath: _p, savedGen: _s, ...rest } = t;
-  const moved: EditorTab = {
-    ...rest,
-    id: newPath,
-    filePath: newPath,
-    milkdownUnsafe: computeMilkdownUnsafe(newPath, t.content),
-    milkdownTooLarge: computeMilkdownTooLarge(newPath, t.content),
-  };
+  const moved = withMilkdownUnsafe(
+    { ...rest, id: newPath, filePath: newPath, milkdownTooLarge: computeMilkdownTooLarge(newPath, t.content) },
+    false,
+  );
   const next: EditorTab[] = [];
   for (const x of tabs) {
     if (x === t) next.push(moved);
@@ -854,6 +850,8 @@ type EditorState = {
   setMode: (mode: EditorMode) => void;
   /** unsafe markdown 的「仍然切换」确认:允许该 tab 在 Edit 模式下用 Milkdown. */
   acceptUnsafeEdit: (id: string) => void;
+  /** tab 当前内容是否 milkdown-unsafe(权威结论);待确认的当场解析并写回。tab 不存在 → false。 */
+  confirmMilkdownUnsafe: (id: string) => boolean;
   /** 较大的 Markdown 用户手动选了编辑 / 预览:该 tab 按所选模式渲染(见 EditorTab.milkdownLargeAccepted)。 */
   acceptLargeMilkdown: (id: string) => void;
   /** 组 groupId 里的 svg 在源文本 / 图片预览之间切换(见 EditorSvgTextTabs)。 */
@@ -920,6 +918,7 @@ function tabChromeChanged(prev: EditorTab, next: EditorTab): boolean {
     prev.dirty !== next.dirty ||
     prev.dirtyGen !== next.dirtyGen ||
     !!prev.milkdownUnsafe !== !!next.milkdownUnsafe ||
+    !!prev.milkdownUnsafePending !== !!next.milkdownUnsafePending ||
     !!prev.unsafeEditAccepted !== !!next.unsafeEditAccepted ||
     !!prev.milkdownTooLarge !== !!next.milkdownTooLarge ||
     !!prev.milkdownLargeAccepted !== !!next.milkdownLargeAccepted ||
@@ -1887,16 +1886,18 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       // 基线已不是自己写盘的内容 → 保存记录失效;读到了磁盘内容 → 文件存在,清除已删除标记
       // 换成磁盘内容 = 编辑器里没能写出的改动也一并丢弃
       const { savedGen: _staleSave, orphaned: _exists, unsavedEdits: _dropped, ...rest } = base;
-      const next: EditorTab = {
-        ...rest,
-        content,
-        originalContent: content,
-        dirty: false,
-        // 外部内容已变 → 递增 epoch,让 Milkdown 视图按 key remount 拿新内容
-        reloadEpoch: (cur.reloadEpoch ?? 0) + 1,
-        milkdownUnsafe: computeMilkdownUnsafe(cur.filePath, content), // perf P4
-        milkdownTooLarge: computeMilkdownTooLarge(cur.filePath, content),
-      };
+      const next = withMilkdownUnsafe(
+        {
+          ...rest,
+          content,
+          originalContent: content,
+          dirty: false,
+          // 外部内容已变 → 递增 epoch,让 Milkdown 视图按 key remount 拿新内容
+          reloadEpoch: (cur.reloadEpoch ?? 0) + 1,
+          milkdownTooLarge: computeMilkdownTooLarge(cur.filePath, content),
+        },
+        false,
+      ); // perf P4
       // perf P14:外部 reload 改 content,chrome(id/filePath/dirty)不变,但 milkdownUnsafe 翻转会改 effectiveMode。
       return replaceTabBumpingChrome(s, idx, next);
     });
@@ -1965,12 +1966,10 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       if (idx < 0) return s;
       const cur = s.tabs[idx]!;
       if (cur.content === content) return s;
-      const next = withDirtyGen(cur, {
-        ...cur,
-        content,
-        dirty: content !== cur.originalContent || cur.unsavedEdits === true,
-        milkdownUnsafe: computeMilkdownUnsafe(cur.filePath, content), // perf P4
-      });
+      const next = withDirtyGen(
+        cur,
+        withMilkdownUnsafe({ ...cur, content, dirty: content !== cur.originalContent || cur.unsavedEdits === true }, true),
+      );
       // perf P12/P14:持续在已脏 tab 输入(dirty 恒 true、unsafe 不变)不 bump → header selector O(1) 跳过。
       return replaceTabBumpingChrome(s, idx, next);
     }),
@@ -2169,6 +2168,12 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     set({ mode });
   },
 
+  confirmMilkdownUnsafe: (id) => {
+    set((s) => confirmedMilkdownUnsafe(s, (t) => t.id === id));
+    const tabs = get().tabs;
+    return isTabMilkdownUnsafe(tabs[findEditorTabIndexById(tabs, id)] ?? null);
+  },
+
   acceptUnsafeEdit: (id) =>
     set((s) => {
       const idx = findEditorTabIndexById(s.tabs, id);
@@ -2257,6 +2262,37 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   },
 })));
 
+// 待确认的 milkdownUnsafe:只有所选是编辑模式时结论才影响显示(引擎 / 提示);其余模式切编辑时由 confirmMilkdownUnsafe 当场确认。
+// tab / 模式变化后防抖,再等到空闲时按 tab 的**当前**内容解析并写回(同一次 set 里读内容、写结论,旧文本的结论不会落到新文本上)。
+// 较大且落到源码的文档不解析(用不到;接受后 tabs 变化再排)。
+function confirmedMilkdownUnsafe(
+  s: Pick<EditorState, 'tabs' | 'chromeVersion'>,
+  pick: (t: EditorTab) => boolean,
+): Pick<EditorState, 'tabs' | 'chromeVersion'> {
+  let next = s;
+  s.tabs.forEach((t, idx) => {
+    if (!t.milkdownUnsafePending || !pick(t)) return;
+    const { milkdownUnsafePending: _p, ...rest } = t;
+    next = { ...next, ...replaceTabBumpingChrome(next, idx, { ...rest, milkdownUnsafe: computeMilkdownUnsafe(t.filePath, t.content) }) };
+  });
+  return next;
+}
+const needsIdleConfirm = (t: EditorTab): boolean => t.milkdownUnsafePending === true && !isLargeForced(t);
+let milkdownUnsafeConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+function confirmPendingWhenIdle(): void {
+  milkdownUnsafeConfirmTimer = null;
+  const run = (): void => {
+    if (useEditorStore.getState().mode === 'edit') useEditorStore.setState((s) => confirmedMilkdownUnsafe(s, needsIdleConfirm));
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2_000 });
+  else run();
+}
+useEditorStore.subscribe((s, prev) => {
+  if ((s.tabs === prev.tabs && s.mode === prev.mode) || s.mode !== 'edit' || !s.tabs.some(needsIdleConfirm)) return;
+  if (milkdownUnsafeConfirmTimer !== null) clearTimeout(milkdownUnsafeConfirmTimer);
+  milkdownUnsafeConfirmTimer = setTimeout(confirmPendingWhenIdle, MILKDOWN_UNSAFE_CONFIRM_DELAY_MS);
+});
+
 // tab 关闭 / 移除(close / 删除路径 / 切 root)后丢弃其编辑器视图状态。tab 增删改名必 bump chromeVersion,
 // 只在它变化时比对(正文输入不触发)。BDD: src/__tests__/editor-view-state/
 // 编辑器组关闭(含拆分组收拢回单组)后丢弃该组的视图状态;只丢「此前在、现在不在」的组 —— 会话恢复时为尚未建出的组
@@ -2280,6 +2316,31 @@ function computeMilkdownUnsafe(filePath: string, content: string): boolean {
   return isMarkdownPath(filePath) && isMilkdownUnsafe(content);
 }
 
+/** 输入时不超过这么长(UTF-16 code unit)的文档当场做 GFM 全文解析(普通文档几毫秒,嵌套大纲约 20ms),更长的延后到停止输入后(见 withMilkdownUnsafe)。 */
+export const MILKDOWN_UNSAFE_SYNC_CHARS = 5_000;
+/** 停止输入多久之后(再等到空闲)确认待定的 milkdownUnsafe。 */
+export const MILKDOWN_UNSAFE_CONFIRM_DELAY_MS = 300;
+
+/** 较大的 Markdown 且未手动选过编辑 / 预览:编辑 / 预览都落到源码,milkdownUnsafe 只在切模式的确认时用到。 */
+function isLargeForced(t: EditorTab): boolean {
+  return t.milkdownTooLarge === true && !t.milkdownLargeAccepted;
+}
+
+/**
+ * 按 next 的 filePath / content 写 milkdownUnsafe(去掉旧的待确认标记)。快判能下结论 → 结论;只差候选表格的 GFM 全文解析
+ *(长文档数百毫秒)时:较大且落到源码的文档、以及输入中(typing)超过 MILKDOWN_UNSAFE_SYNC_CHARS 的文档延后 —— 沿用上一版
+ * 结论(没有则按不安全)并标 milkdownUnsafePending,停止输入后在空闲时解析(见下方订阅);其余当场解析。
+ */
+function withMilkdownUnsafe(next: EditorTab, typing: boolean): EditorTab {
+  const { milkdownUnsafePending: _stale, ...rest } = next;
+  const quick = isMarkdownPath(next.filePath) ? quickMilkdownUnsafe(next.content) : false;
+  if (quick !== null) return { ...rest, milkdownUnsafe: quick };
+  if (!isLargeForced(next) && !(typing && next.content.length > MILKDOWN_UNSAFE_SYNC_CHARS)) {
+    return { ...rest, milkdownUnsafe: hasIrregularGfmTable(next.content) };
+  }
+  return { ...rest, milkdownUnsafe: next.milkdownUnsafe ?? true, milkdownUnsafePending: true };
+}
+
 /**
  * 较大 Markdown 的阈值(UTF-16 code unit):超过即默认以源码模式显示。依据:Milkdown 解析 + 建视图是同步长任务,耗时约与长度
  * 成正比(实测 240 KB ≈ 3.5 s 冻结、编辑模式逐键 80–140 ms),10 万字符约 1.5 s 内;常见文档远小于此。
@@ -2297,12 +2358,12 @@ export function isTabMilkdownTooLarge(tab: EditorTab | null): boolean {
   return tab.milkdownTooLarge ?? computeMilkdownTooLarge(tab.filePath, tab.content);
 }
 
-// 性能 P4/P5:tab 是否 milkdown-unsafe 的**单一读取口径**。优先读派生缓存,缺省
-// (旧构造 / 未迁移路径)回退现场计算 —— 与历史逐字节等价。getEffectiveMode 与
-// EditorPanel 都经此读,避免任一处直接对 content 重跑未锚定 wiki-link 正则。
+// 性能 P4/P5:tab 是否 milkdown-unsafe 的**单一读取口径**(当前内容的权威结论)。优先读派生缓存;缺省(旧构造 / 未迁移路径)
+// 或待确认(milkdownUnsafePending,缓存是上一版内容的)→ 现场计算(全文解析按文本记忆,同一文本只解析一次)。
 export function isTabMilkdownUnsafe(tab: EditorTab | null): boolean {
   if (!tab) return false;
-  return tab.milkdownUnsafe ?? computeMilkdownUnsafe(tab.filePath, tab.content);
+  if (tab.milkdownUnsafe !== undefined && !tab.milkdownUnsafePending) return tab.milkdownUnsafe;
+  return computeMilkdownUnsafe(tab.filePath, tab.content);
 }
 
 // 较大的 Markdown:编辑 / 预览都落到 Source,除非用户对该 tab 手动选过(acceptLargeMilkdown)。窗口级 mode 不改。
@@ -2311,8 +2372,10 @@ export function isTabMilkdownUnsafe(tab: EditorTab | null): boolean {
 export function getEffectiveMode(tab: EditorTab | null): EditorMode {
   const requestedMode = useEditorStore.getState().mode;
   if (requestedMode !== 'source' && isTabMilkdownTooLarge(tab) && !tab?.milkdownLargeAccepted) return 'source';
-  if (requestedMode !== 'edit' || !isTabMilkdownUnsafe(tab)) return requestedMode;
-  return tab?.unsafeEditAccepted ? 'edit' : 'source';
+  if (requestedMode !== 'edit' || !tab || tab.unsafeEditAccepted) return requestedMode;
+  // 待确认时上一版是不安全的:先留在源码模式(不改写文件,确认后再放行);上一版安全的不能沿用 —— 进 / 留在编辑模式前当场确认
+  if (tab.milkdownUnsafePending && tab.milkdownUnsafe) return 'source';
+  return isTabMilkdownUnsafe(tab) ? 'source' : 'edit';
 }
 
 /**

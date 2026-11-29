@@ -2,7 +2,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useEditorStore } from '../../stores/editor.store';
+import { createTab, useEditorStore } from '../../stores/editor.store';
 import { EditorPanel } from '../../panels/Editor/EditorPanel';
 import { t } from '../../i18n';
 
@@ -51,7 +51,7 @@ vi.mock('../../lib/co-api', () => ({
 }));
 
 vi.mock('../../notifications/notify', () => ({
-  notify: { error: vi.fn() },
+  notify: { error: vi.fn(), warn: vi.fn() },
 }));
 
 // perf E2:EditorPanel 内编辑引擎 lazy 加载 → render 后须等引擎模块解析、Suspense 重试完成再断言。
@@ -167,5 +167,26 @@ describe('EditorPanel unsafe markdown routing', () => {
     await flushLazyEditors();
     expect(screen.queryByTestId('milkdown-editor')).toBeNull();
     expect(screen.getByTestId('code-editor')).not.toBeNull();
+  });
+
+  // 第七十九轮审计 A 组之二:长文档的整篇解析延后到停止输入后;刚打完字(结论还在防抖里)就选编辑模式也必须确认
+  it('asks for confirmation when Edit is chosen right after typing made a long doc unsafe', async () => {
+    const path = '/work/long.md';
+    const regular = `${'Some prose | with a pipe.\n\n'.repeat(2_000)}# Build\n\n    > npm run build\n\n2) Name | Role\n--|--\nAlice | admin\n`;
+    useEditorStore.setState({
+      mode: 'source',
+      tabs: [createTab(path, regular)],
+      activeTabId: path,
+    });
+    render(<EditorPanel />);
+    await flushLazyEditors();
+    act(() => {
+      useEditorStore.getState().updateContent(path, regular.replace('Alice | admin', 'Alice | admin | extra'));
+    });
+    expect(useEditorStore.getState().tabs[0]?.milkdownUnsafePending).toBe(true);
+    fireEvent.click(screen.getByRole('radio', { name: t('panels.editor.mode.edit') }));
+    expect(screen.getByRole('button', { name: t('panels.editor.milkdownUnsafe.switchAnyway') })).not.toBeNull();
+    expect(screen.queryByTestId('milkdown-editor')).toBeNull();
+    expect(useEditorStore.getState().mode).toBe('source');
   });
 });

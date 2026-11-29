@@ -16,7 +16,6 @@ import {
   groupActiveTabIdOf,
   groupTabsOf,
   isTabMilkdownTooLarge,
-  isTabMilkdownUnsafe,
   isSvgShownAsText,
   isTabOpenInOtherGroup,
   isTabSticky,
@@ -256,6 +255,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     [closeStoreTab, groupId],
   );
   const acceptUnsafeEdit = useEditorStore((s) => s.acceptUnsafeEdit);
+  const confirmMilkdownUnsafe = useEditorStore((s) => s.confirmMilkdownUnsafe);
   const acceptLargeMilkdown = useEditorStore((s) => s.acceptLargeMilkdown);
   // 引擎 lazy 实例 + 重试代数:重试新建失败引擎的 lazy 实例,并换 key 重挂错误边界。
   const [engines, setEngines] = useState(() => lazyEngines);
@@ -271,14 +271,12 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     setEngineRetry((n) => n + 1);
   }, []);
   const effective = getEffectiveMode(activeTab);
-  // perf P5:复用派生缓存(isTabMilkdownUnsafe 内部 cache-or-compute),不再在 render
-  // 里对全文重跑 isMilkdownUnsafe —— 否则每按键 = updateContent 1 次 + 此处 1 次。
-  const unsafeMarkdown = isTabMilkdownUnsafe(activeTab);
   const activeIsMarkdown = activeTab !== null && isMarkdownPath(activeTab.filePath);
   // 较大的 Markdown 且未手动选过编辑 / 预览:编辑 / 预览落到源码(窗口级 mode 不改),顶部一行提示
   const largeMarkdown = activeIsMarkdown && isTabMilkdownTooLarge(activeTab) && !activeTab.milkdownLargeAccepted;
   const forcedLarge = largeMarkdown && mode !== 'source';
-  const forcedSource = unsafeMarkdown && effective !== mode && !forcedLarge;
+  // 实际模式与所选不同、又不是因为文档较大 → 是不安全的 Markdown(与引擎选择同一结论;待确认期间沿用上一版的不安全结论)
+  const forcedSource = effective !== mode && !forcedLarge;
   // 手动切到编辑 / 预览后正在渲染的较大文件(tab id):提示换成「正在渲染」,Milkdown 就绪后收起
   const [renderingLarge, setRenderingLarge] = useState<string | null>(null);
   const handleViewReady = useCallback(() => setRenderingLarge(null), []);
@@ -841,13 +839,15 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const [unsafeEditConfirmOpen, setUnsafeEditConfirmOpen] = useState(false);
   const requestModeChange = useCallback(
     (next: EditorMode) => {
-      if (next === 'edit' && unsafeMarkdown && !activeTab?.unsafeEditAccepted) {
+      // 按 store 里的当前内容取权威结论(防抖中的待确认结论当场解析并写回):刚打完字就切编辑模式也照样确认
+      const tab = findEditorFileTabById(useEditorStore.getState().tabs, activeTabIdForMode ?? null);
+      if (next === 'edit' && tab !== null && !tab.unsafeEditAccepted && confirmMilkdownUnsafe(tab.id)) {
         setUnsafeEditConfirmOpen(true);
         return;
       }
       applyMode(next);
     },
-    [applyMode, unsafeMarkdown, activeTab?.unsafeEditAccepted],
+    [applyMode, activeTabIdForMode, confirmMilkdownUnsafe],
   );
   // 命令 markdown.switchTo*Mode(BDD: src/__tests__/command-discoverability/):与模式切换控件同一路径;活动 tab 不是 Markdown → 忽略。
   useEffect(
