@@ -1,7 +1,7 @@
 // 第八十四轮审计 A 组(macOS 大小写不敏感卷):工作区根的写法与磁盘不同时资源管理器改名后标签跟随(不变成「已删除」);外部只改了
 // 大小写后双击磁盘拼写的文件 → 复用已开的脏标签(不多开);区分大小写的卷上只差大小写的两个文件各开各的。
 // BDD: src/__tests__/markdown-link-resolve/(link-case-on-disk.spec.ts)
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -125,4 +125,29 @@ test('区分大小写的卷上 a.txt 与 A.txt 是两个文件:各开各的标�
   expect(await docText(win)).toBe('UPPER\n');
   await tabs(win).filter({ hasText: /^a\.txt/ }).first().click();
   await expect.poll(() => docText(win)).toBe('lower\n');
+});
+
+// 第八十五轮审计 A 组:互为硬链接(dev + ino 相同)的 a.txt / A.txt 此前被合并成一个标签、来回改名
+test('区分大小写的卷上 a.txt 与 A.txt 互为硬链接:两个标签各自独立,来回切换不改名', async () => {
+  const volume = process.env.CASE_SENSITIVE_VOLUME;
+  test.skip(volume === undefined || !existsSync(volume), 'needs CASE_SENSITIVE_VOLUME');
+  const root = mkdtempSync(path.join(volume!, 'ws-'));
+  dirs.push(root);
+  writeFileSync(path.join(root, 'a.txt'), 'same\n');
+  linkSync(path.join(root, 'a.txt'), path.join(root, 'A.txt'));
+  const win = await launch(root);
+  await openTreeItem(win, /^a\.txt$/);
+  await expect.poll(() => activeTab(win), { timeout: 10_000 }).toBe(path.join(root, 'a.txt'));
+  await typeAtStart(win, 'mine ');
+  await openTreeItem(win, /^A\.txt$/);
+  await expect.poll(() => activeTab(win), { timeout: 10_000 }).toBe(path.join(root, 'A.txt'));
+  await expect(tabs(win)).toHaveCount(2);
+  expect(await docText(win)).toBe('same\n');
+  await openTreeItem(win, /^a\.txt$/);
+  await expect.poll(() => activeTab(win), { timeout: 10_000 }).toBe(path.join(root, 'a.txt'));
+  await expect(tabs(win)).toHaveCount(2);
+  expect(await docText(win)).toBe('mine same\n');
+  await expect(tabs(win).filter({ hasText: /^a\.txt/ })).toHaveCount(1);
+  await expect(tabs(win).filter({ hasText: /^A\.txt/ })).toHaveCount(1);
+  await win.screenshot({ path: test.info().outputPath('case-sensitive-hardlink-two-tabs.png') });
 });

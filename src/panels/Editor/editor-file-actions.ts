@@ -72,8 +72,11 @@ export function warmEditorEngineFor(path: string): void {
 const saveChains = new Map<string, Promise<unknown>>();
 
 export interface EditorFileDeps {
-  /** stat 可选:有则保存前先用上次保存的 stat 基线做快路径(无则一律整读比对)。 */
-  fs: Pick<FsApi, 'readFile' | 'writeFile'> & Partial<Pick<FsApi, 'stat'>>;
+  /**
+   * stat 可选:有则保存前先用上次保存的 stat 基线做快路径(无则一律整读比对)。stat + listDir 都有才判「已开标签的拼写与磁盘上的
+   * 只差大小写是同一文件」(见 sameFileOnDisk)。
+   */
+  fs: Pick<FsApi, 'readFile' | 'writeFile'> & Partial<Pick<FsApi, 'stat' | 'listDir'>>;
 }
 
 export type FileOpResult = IpcResult<void>;
@@ -124,7 +127,7 @@ export async function openFileByPath(
   opts?: OpenFileOptions,
 ): Promise<OpenFileResult> {
   const encoding = opts?.encoding;
-  const stat = deps.fs.stat;
+  const { stat, listDir } = deps.fs;
   const r = await openTabWith(
     path,
     () => (encoding === undefined ? deps.fs.readFile(path) : deps.fs.readFile(path, { encoding })),
@@ -132,16 +135,37 @@ export async function openFileByPath(
     undefined,
     previewOpt(opts),
     encoding !== undefined,
-    stat === undefined ? undefined : (a, b) => sameFileOnDisk(stat, a, b),
+    stat === undefined || listDir === undefined ? undefined : (a, b) => sameFileOnDisk(stat, listDir, a, b),
   );
   return r.ok ? { ok: true, data: undefined, path: r.path } : r;
 }
 
-/** 两条路径是不是磁盘上同一个文件(主进程 stat 的 dev + ino;任一读不到 → 不是)。 */
-async function sameFileOnDisk(stat: FsApi['stat'], a: string, b: string): Promise<boolean> {
+/**
+ * 已开标签的拼写 a 与磁盘上的拼写 b(只差大小写 / 规范化形式)是不是同一个资源:主进程 stat 的 dev + ino 相同,且 a 这种拼写
+ * 已不在磁盘上(外部只改了大小写)。区分大小写的卷上 a.txt 与 A.txt 可以同时存在 —— 互为硬链接时 dev + ino 也相同,但仍是两个
+ * 资源(VSCode 在区分大小写的文件系统上按路径区分资源),不合并。任一读不到 → 不是。
+ */
+async function sameFileOnDisk(stat: FsApi['stat'], listDir: FsApi['listDir'], a: string, b: string): Promise<boolean> {
   const [sa, sb] = await Promise.all([stat(a), stat(b)]).catch(() => [null, null]);
   if (!sa?.ok || !sb?.ok || sa.data.dev === undefined || sa.data.dev !== sb.data.dev) return false;
-  return sa.data.ino !== 0 && sa.data.ino === sb.data.ino;
+  if (sa.data.ino === 0 || sa.data.ino !== sb.data.ino) return false;
+  return !(await spellingListed(listDir, a, b));
+}
+
+/**
+ * 拼写 p 原样在磁盘上:与 other 不同的每一段都原样列在其父目录(按 p 的拼写)里。大小写不敏感的卷上目录列出的是磁盘上的拼写,
+ * 外部改过大小写后旧拼写不再列出。读不了 → 当作在(不合并,保守)。
+ */
+async function spellingListed(listDir: FsApi['listDir'], p: string, other: string): Promise<boolean> {
+  const a = p.split('/');
+  const b = other.split('/');
+  if (a.length !== b.length) return true;
+  for (let i = 1; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    const r = await listDir(a.slice(0, i).join('/') || '/', { exclude: [] }).catch(() => null);
+    if (r?.ok && !r.data.some((e) => e.name === a[i])) return false;
+  }
+  return true;
 }
 
 /** macOS 上只差大小写 / Unicode 规范化形式的已开标签(字面相同的不算,那由 findExisting 查)。 */
@@ -225,7 +249,7 @@ export function findPluginOpenedTab(
  * 读盘结果带 pathOnDisk(打开拼写与磁盘上的只差大小写 / 规范化形式,macOS)→ 读后也按它查已开标签,新标签用它作路径:
  * 大小写不敏感的文件系统上同一文件不按两种拼写开成两个标签(VSCode uriIdentityService 同;BDD: src/__tests__/markdown-link-resolve/)。
  * sameFile(给了才查):已开标签的拼写与磁盘上的不同(外部只改了大小写 `a.txt` → `A.txt`,再按磁盘拼写打开)→ 只差大小写 /
- * 规范化形式且主进程确认是同一文件(dev + ino;区分大小写的卷上两个文件不合并)→ 复用该标签,路径改成磁盘上的拼写(随
+ * 规范化形式且主进程确认是同一文件(dev + ino,且已开标签的拼写已不在磁盘上;区分大小写的卷上两个文件 / 互为硬链接的两种拼写不合并)→ 复用该标签,路径改成磁盘上的拼写(随
  * 资源管理器之后的改名 / 删除匹配;未保存的修改保留)。
  */
 async function openTabWith(

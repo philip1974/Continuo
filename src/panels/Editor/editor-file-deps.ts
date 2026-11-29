@@ -12,6 +12,7 @@ export const editorFileDeps: EditorFileDeps = {
     readFile: (p, o) => readEditorFile(coApi.fs, p, o),
     writeFile: (p, c, o) => (o ? coApi.fs.writeFile(p, c, o) : coApi.fs.writeFile(p, c)),
     stat: (p) => coApi.fs.stat(p),
+    listDir: (p, o) => coApi.fs.listDir(p, o),
   },
 };
 

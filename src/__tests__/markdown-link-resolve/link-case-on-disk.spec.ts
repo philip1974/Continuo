@@ -138,9 +138,16 @@ describe('打开文件的公共入口(openFileByPath)按磁盘上的拼写判重
 
   // 第八十四轮审计 A 组:已开 a.txt(有未保存修改),外部只改大小写成 A.txt,再按磁盘拼写 A.txt 打开 → 此前开出第二个标签
   describe('已开标签的拼写与磁盘上的不同(外部只改了大小写)', () => {
-    /** 磁盘替身:files = 磁盘上的拼写;sensitive = 区分大小写的卷(只差大小写是两个文件)。stat 给 dev + ino。 */
-    const volume = (files: readonly string[], sensitive: boolean): EditorFileDeps => {
+    /**
+     * 磁盘替身:files = 磁盘上的拼写;sensitive = 区分大小写的卷(只差大小写是两个文件)。stat 给 dev + ino(links:互为硬链接、
+     * 同一 ino 的拼写组);listDir 列出磁盘上的拼写。
+     */
+    const volume = (files: readonly string[], sensitive: boolean, links: readonly (readonly string[])[] = []): EditorFileDeps => {
       const find = (p: string) => (sensitive ? files.indexOf(p) : files.findIndex((f) => f.toLowerCase() === p.toLowerCase()));
+      const inoOf = (i: number) => {
+        const group = links.findIndex((g) => g.includes(files[i]!));
+        return group < 0 ? 100 + i : 1000 + group;
+      };
       return {
         fs: {
           readFile: vi.fn(async (p: string) => {
@@ -151,7 +158,13 @@ describe('打开文件的公共入口(openFileByPath)按磁盘上的拼写判重
           writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
           stat: vi.fn(async (p: string) => {
             const i = find(p);
-            return i < 0 ? { ok: false as const, code: 'FS_NOT_FOUND', message: 'nope' } : { ok: true as const, data: { mtimeMs: 1, size: 1, ino: 100 + i, dev: 7 } };
+            return i < 0 ? { ok: false as const, code: 'FS_NOT_FOUND', message: 'nope' } : { ok: true as const, data: { mtimeMs: 1, size: 1, ino: inoOf(i), dev: 7 } };
+          }),
+          listDir: vi.fn(async (d: string) => {
+            const prefix = `${d}/`;
+            const under = (f: string) => (sensitive ? f.startsWith(prefix) : f.toLowerCase().startsWith(prefix.toLowerCase()));
+            const names = new Set(files.filter(under).map((f) => f.slice(prefix.length).split('/')[0]!));
+            return { ok: true as const, data: [...names].map((name) => ({ path: d + '/' + name, name, isDirectory: false })) };
           }),
         },
       };
@@ -188,11 +201,38 @@ describe('打开文件的公共入口(openFileByPath)按磁盘上的拼写判重
       ]);
     });
 
-    it('没有 stat(无法确认)或 macOS 以外 → 不合并', async () => {
+    // 第八十五轮审计 A 组:区分大小写的卷上 a.txt 与 A.txt 互为硬链接(dev + ino 相同)→ 此前合并成一个标签来回改名
+    it('区分大小写的卷上 a.txt 与 A.txt 互为硬链接(dev + ino 相同,两种拼写都在)→ 仍各开各的(VSCode 按路径区分资源)', async () => {
+      const deps = volume(['/v/a.txt', '/v/A.txt'], true, [['/v/a.txt', '/v/A.txt']]);
+      useEditorStore.getState().openTab({ ...createTab('/v/a.txt', 'disk'), content: 'mine (unsaved)', dirty: true });
+      const r = await openFileByPath('/v/A.txt', deps);
+      expect(r).toEqual({ ok: true, data: undefined, path: '/v/A.txt' });
+      expect(useEditorStore.getState().tabs.map((t) => [t.filePath, t.content])).toEqual([
+        ['/v/a.txt', 'mine (unsaved)'],
+        ['/v/A.txt', 'disk /v/A.txt'],
+      ]);
+      await openFileByPath('/v/a.txt', deps);
+      expect(useEditorStore.getState().tabs.map((t) => t.filePath)).toEqual(['/v/a.txt', '/v/A.txt']);
+    });
+
+    it('外部只改了目录的大小写(/v/dir → /v/Dir)→ 同样复用(按与磁盘拼写不同的每一段确认旧拼写已不在)', async () => {
+      const deps = volume(['/v/Dir/a.txt'], false);
+      useEditorStore.getState().openTab(createTab('/v/dir/a.txt', 'disk'));
+      const r = await openFileByPath('/v/Dir/a.txt', deps);
+      expect(r).toEqual({ ok: true, data: undefined, path: '/v/Dir/a.txt' });
+      expect(useEditorStore.getState().tabs.map((t) => t.filePath)).toEqual(['/v/Dir/a.txt']);
+    });
+
+    it('没有 stat / listDir(无法确认)或 macOS 以外 → 不合并', async () => {
       const deps = volume(['/v/A.txt'], false);
       const { stat: _s, ...noStat } = deps.fs;
       useEditorStore.getState().openTab(createTab('/v/a.txt', 'old'));
       await openFileByPath('/v/A.txt', { fs: noStat });
+      expect(useEditorStore.getState().tabs.map((t) => t.filePath)).toEqual(['/v/a.txt', '/v/A.txt']);
+      useEditorStore.setState({ tabs: [], activeTabId: null });
+      const { listDir: _l, ...noList } = deps.fs;
+      useEditorStore.getState().openTab(createTab('/v/a.txt', 'old'));
+      await openFileByPath('/v/A.txt', { fs: noList });
       expect(useEditorStore.getState().tabs.map((t) => t.filePath)).toEqual(['/v/a.txt', '/v/A.txt']);
       useEditorStore.setState({ tabs: [], activeTabId: null });
       vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64');
