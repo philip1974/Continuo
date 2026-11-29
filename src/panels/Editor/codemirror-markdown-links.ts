@@ -39,10 +39,21 @@ const CODE: ReadonlySet<string> = new Set(['InlineCode', 'CodeText', 'FencedCode
 /** 链接文字 + 尖括号目标(可带标题),目标里允许转义(CommonMark link destination)。 */
 const ANGLE_LINK = /!?\[(?:[^[\]\\]|\\.|\[[^[\]]*\])*\]\(\s*<((?:[^<>\n\\]|\\.)*)>(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
 
-/** lezer 认不出的尖括号链接:pos 所在行里覆盖 pos 的 `[…](<…>)`(起点在代码里的不算)。 */
+/**
+ * lezer 认不出的尖括号链接:pos 所在行里覆盖 pos 的 `[…](<…>)`(起点在代码里的不算)。`[` 前有奇数个反斜杠 = 转义的方括号,
+ * 不是链接(CommonMark / Milkdown 渲染成文字),从下一个字符起再找。
+ */
 function angleLinkHrefAt(state: EditorState, pos: number): string | null {
   const line = state.doc.lineAt(pos);
-  for (const m of line.text.matchAll(ANGLE_LINK)) {
+  const re = new RegExp(ANGLE_LINK.source, 'g');
+  for (let m = re.exec(line.text); m !== null; m = re.exec(line.text)) {
+    const bracket = m.index + (m[0].startsWith('!') ? 1 : 0);
+    let slashes = 0;
+    while (bracket - slashes > 0 && line.text[bracket - slashes - 1] === '\\') slashes += 1;
+    if (slashes % 2 === 1) {
+      re.lastIndex = m.index + 1;
+      continue;
+    }
     const from = line.from + m.index;
     if (pos < from || pos > from + m[0].length) continue;
     for (let node: ReturnType<ReturnType<typeof syntaxTree>['resolveInner']> | null = syntaxTree(state).resolveInner(from, 1); node; node = node.parent) {

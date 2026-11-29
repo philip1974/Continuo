@@ -135,4 +135,17 @@ describe('markdownLinkHrefAt:目标里的反斜杠转义(与编辑 / 预览模�
     expect(at('./a\\<b\\>.md>)`')).toBeNull();
     expect(at('<https')).toBe('https://x.dev/a\\b');
   });
+  // 第八十四轮审计 A 组:转义的方括号 `\[r](<./b.md>)` 是文字(Milkdown 渲染 / CommonMark 同),源码模式 ⌘ 单击兜底此前仍当链接
+  it('`[` 前有奇数个反斜杠(转义的方括号)→ 不是链接;偶数个(反斜杠本身被转义)照常;`\\![i](<…>)` 只转义 `!`,仍是链接', () => {
+    const d = ['\\[r](<./b.md>) x', '\\\\[s](<./c.md>)', '\\![i](<./d.md>)', '\\[a](<./e.md>) [t](<./f.md>)', ''].join('\n');
+    const st = EditorState.create({ doc: d, extensions: markdown() });
+    ensureSyntaxTree(st, d.length, 5000);
+    const href = (needle: string) => markdownLinkHrefAt(st, d.indexOf(needle) + 1);
+    expect(href('[r]')).toBeNull();
+    expect(href('./b.md')).toBeNull();
+    expect(href('[s]')).toBe('./c.md');
+    expect(href('[i]')).toBe('./d.md');
+    expect(href('[a]')).toBeNull();
+    expect(href('[t]')).toBe('./f.md');
+  });
 });
