@@ -281,7 +281,7 @@ describe('MarketplaceTab — load 状态', () => {
   });
 
   // 断网 / HTTP 非 2xx / 超时:fetcher 抛 MARKETPLACE_NETWORK → 三语「无法连接插件市场,请检查网络后重试」,
-  // 不泄漏英文原文「Failed to fetch」;HTTP 状态码附在详情。
+  // 不泄漏英文原文「Failed to fetch」;HTTP 错误见下一条。
   it.each([
     ['zh', /无法连接插件市场/],
     ['en', /Can't reach the plugin marketplace/],
@@ -302,12 +302,13 @@ describe('MarketplaceTab — load 状态', () => {
     }
   });
 
-  it('HTTP 非 2xx → 文案附 HTTP 状态码', async () => {
+  // 第七十三轮审计 A5:HTTP 错误是服务器回了错误,不是连不上 —— 不说成网络问题,也不在句末标点后再拼「:HTTP 503」
+  it('HTTP 非 2xx → 「插件市场返回错误(HTTP 503)」,不说无法连接', async () => {
     fetchIndexMock.mockRejectedValue(Object.assign(new Error('MARKETPLACE_NETWORK'), { status: 503 }));
     installApi(vi.fn());
     const { container } = render(<MarketplaceTab />);
-    await waitFor(() => expect(container.textContent).toContain('无法连接插件市场'));
-    expect(container.textContent).toContain('HTTP 503');
+    await waitFor(() => expect(container.textContent).toContain('插件市场返回错误（HTTP 503）'));
+    expect(container.textContent).not.toContain('无法连接插件市场');
   });
 
   // 「从 Git URL 安装」不依赖市场索引:索引加载中 / 失败 / 为空时也须可用(此前只在成功分支渲染,断网时整段消失)。

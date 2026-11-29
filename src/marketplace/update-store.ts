@@ -58,6 +58,10 @@ export interface RefreshResult {
   readonly ok: boolean;
   readonly failed: number;
   readonly error?: unknown;
+  /** 要检查的已装插件数(市场里有的;manifest 拉取数)。缺省 = 未知(按全部失败展示)。 */
+  readonly total?: number;
+  /** manifest 没拉到的插件(市场显示名),按检查顺序;部分失败时界面逐个列出。 */
+  readonly failedNames?: readonly string[];
 }
 
 const REFRESH_OK: RefreshResult = { ok: true, failed: 0 };
@@ -173,9 +177,14 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         indexStale = true;
         indexError = err;
       });
-      const incomplete = (failed: number, firstManifestError: unknown): RefreshResult =>
+      const incomplete = (
+        failed: number,
+        firstManifestError: unknown,
+        total = 0,
+        failedNames: readonly string[] = [],
+      ): RefreshResult =>
         indexStale || failed > 0
-          ? { ok: false, failed, error: indexStale ? indexError : firstManifestError }
+          ? { ok: false, failed, error: indexStale ? indexError : firstManifestError, total, failedNames }
           : REFRESH_OK;
       let relevant: MarketplaceEntry[] | null = null;
       let relevantCount = 0;
@@ -205,10 +214,12 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
       );
       let failed = 0;
       let firstManifestError: unknown;
+      const failedNames: string[] = [];
       for (let i = 0; i < relevant.length; i++) {
         const r = results[i];
         if (r && r.status === 'rejected') {
           if (failed++ === 0) firstManifestError = r.reason;
+          failedNames.push(relevant[i]!.name || relevant[i]!.id);
           const known = previous.get(relevant[i]!.id);
           if (known !== undefined) remoteVersions.set(relevant[i]!.id, known);
           continue;
@@ -236,7 +247,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
         if (remoteVersions.size === 0) clearRemote();
         else set({ remoteVersions });
       }
-      return incomplete(failed, firstManifestError);
+      return incomplete(failed, firstManifestError, relevant.length, failedNames);
     } catch (err) {
       console.warn('[update-store] refresh failed', err);
       return { ok: false, failed: 0, error: err };

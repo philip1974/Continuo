@@ -10,10 +10,12 @@ vi.mock('../../marketplace/fetcher', () => ({
   fetchPluginManifest: vi.fn(),
 }));
 vi.mock('../../marketplace/reviews-fetcher', () => ({ fetchAllReviews: vi.fn(async () => new Map()) }));
+const installedPlugins = vi.hoisted(() => ({ ids: ['a'] as string[] }));
 vi.mock('../../plugins/PluginManager', async () => {
   const { asSubscribableManager } = await import('../plugins-tab-content/fake-user-plugin-manager');
   const mgr = {
-    listAll: () => [{ id: 'a', manifest: { id: 'a', name: 'A', version: '1.0.0' }, status: 'enabled' }],
+    listAll: () =>
+      installedPlugins.ids.map((id) => ({ id, manifest: { id, name: id.toUpperCase(), version: '1.0.0' }, status: 'enabled' })),
     adoptInstalled: async () => true,
   };
   return { getUserPluginManager: () => asSubscribableManager(mgr), setUserPluginManager: vi.fn() };
@@ -30,6 +32,7 @@ import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
 import { flushMicrotasks } from '../_helpers/async';
+import { notifyUserPluginListChanged } from '../plugins-tab-content/fake-user-plugin-manager';
 
 const indexMock = fetchMarketplaceIndex as unknown as ReturnType<typeof vi.fn>;
 const manifestMock = fetchPluginManifest as unknown as ReturnType<typeof vi.fn>;
@@ -44,6 +47,8 @@ function setAutoCheck(on: boolean | undefined): void {
 
 beforeEach(() => {
   setLocale('en');
+  installedPlugins.ids = ['a'];
+  notifyUserPluginListChanged();
   indexMock.mockReset();
   indexMock.mockResolvedValue([ENTRY]);
   manifestMock.mockReset();
@@ -139,14 +144,49 @@ describe('「检查更新」三态:有更新 / 已是最新 / 检查失败(VSCod
     expect(view.container.textContent).not.toContain(t('marketplace.updates_none'));
   });
 
-  it('部分失败但已知有更新(沿用上次远端版本)→ 显示「更新」并提示部分插件未能检查(非 alert)', async () => {
+  // 第七十三轮审计 A5:全部失败也说「部分」且 role=status;HTTP 500 说成网络问题且标点重叠(「…再试。：HTTP 500」);不列插件名
+  it('全部失败但已知有更新(沿用上次远端版本)→ 显示「更新」,提示是「检查更新失败」(role=alert),不说「部分」', async () => {
     useUpdateStore.setState({ remoteVersions: new Map([['a', '2.0.0']]) });
     manifestMock.mockRejectedValue(new Error('MARKETPLACE_NETWORK'));
-    const { container, queryByRole } = await renderAndCheck();
+    const { container, getByRole } = await renderAndCheck();
     expect(container.textContent).toContain(t('marketplace.update_to', { version: '2.0.0' }));
-    expect(container.textContent).toContain(t('marketplace.updates_partial_failed', { message: NETWORK_TEXT() }));
+    expect(getByRole('alert').textContent).toBe(t('marketplace.updates_failed', { message: NETWORK_TEXT() }));
     expect(container.textContent).not.toContain(t('marketplace.updates_none'));
-    expect(queryByRole('alert')).toBeNull();
+  });
+
+  it('只有部分插件没拉到 → 「部分插件未能检查更新」列出插件名(role=status,非 alert);HTTP 错误不说成网络问题', async () => {
+    installedPlugins.ids = ['a', 'b', 'c'];
+    act(() => notifyUserPluginListChanged()); // 假 manager 按代际缓存 listAll
+    indexMock.mockResolvedValue(['a', 'b', 'c'].map((id) => ({ ...ENTRY, id, name: `Plugin ${id.toUpperCase()}`, repo: `me/${id}` })));
+    manifestMock.mockImplementation(async (e: { id: string }) => {
+      if (e.id === 'a') return { id: 'a', name: 'A', version: '1.0.0' };
+      throw Object.assign(new Error('MARKETPLACE_NETWORK'), { status: 500 });
+    });
+    setAutoCheck(false);
+    const view = render(<MarketplaceTab />);
+    await waitFor(() => expect(view.container.textContent).toContain('Plugin A'));
+    fireEvent.click(view.getByRole('button', { name: t('marketplace.check_updates') }));
+    await waitFor(() => expect(manifestMock).toHaveBeenCalledTimes(3));
+    await act(() => flushMicrotasks(10));
+    const http = t('marketplace.error_http', { status: 500 });
+    expect(http).not.toContain(NETWORK_TEXT());
+    const status = view.getAllByRole('status').find((el) => el.textContent?.includes('Plugin B'));
+    expect(status?.textContent).toBe(t('marketplace.updates_partial_failed', { names: 'Plugin B and Plugin C', message: http }));
+    expect(view.queryByRole('alert')).toBeNull();
+  });
+
+  it('全部是 HTTP 错误 → 「检查更新失败:插件市场返回错误(HTTP 500)」,句末标点不重叠(三语)', async () => {
+    manifestMock.mockRejectedValue(Object.assign(new Error('MARKETPLACE_NETWORK'), { status: 500 }));
+    for (const locale of ['en', 'zh', 'ko'] as const) {
+      setLocale(locale);
+      cleanup();
+      manifestMock.mockClear();
+      const { getByRole } = await renderAndCheck();
+      const text = getByRole('alert').textContent!;
+      expect(text).toBe(t('marketplace.updates_failed', { message: t('marketplace.error_http', { status: 500 }) }));
+      expect(text).toContain('HTTP 500');
+      expect(text).not.toMatch(/[.。]\s*[:：]/);
+    }
   });
 
   it('检查完整且没有新版本 → 已是最新,无失败提示', async () => {
@@ -159,6 +199,8 @@ describe('「检查更新」三态:有更新 / 已是最新 / 检查失败(VSCod
     for (const cat of [en, zh, ko] as Array<Record<string, string>>) {
       expect(cat['marketplace.updates_failed']).toContain('{message}');
       expect(cat['marketplace.updates_partial_failed']).toContain('{message}');
+      expect(cat['marketplace.updates_partial_failed']).toContain('{names}');
+      expect(cat['marketplace.error_http']).toContain('{status}');
     }
   });
 });

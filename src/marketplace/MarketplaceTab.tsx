@@ -18,7 +18,7 @@ import { recordPendingInstall, usePendingInstalls } from '@/plugins/pending-inst
 import { useReviewsStore } from './reviews-store';
 import type { PluginAggregateRating, Review } from './reviews-types';
 import { isHttpUrl } from './url-safety';
-import { useT, t as translate, translateCount } from '@/i18n';
+import { getLocale, useT, t as translate, translateCount } from '@/i18n';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { useUserPluginList } from '@/plugins/use-user-plugin-list';
@@ -123,16 +123,33 @@ export function buildUpdateVersionMap(
 }
 
 /**
- * 市场网络错误 → 展示文本:稳定码按 errors.<CODE> 本地化(MARKETPLACE_NETWORK =「无法连接插件市场」),HTTP 状态码附在详情;
+ * 市场网络错误 → 展示文本:稳定码按 errors.<CODE> 本地化(MARKETPLACE_NETWORK =「无法连接插件市场」);服务器回了 HTTP 错误
+ *(带 status)不是连不上 → 「插件市场返回错误(HTTP 500)」(此前说成网络问题,且在句号后再拼「:HTTP 500」)。
  * 无 catalog 的动态错误回退原文。索引加载失败与「检查更新失败」共用。
  */
 function localizeMarketplaceError(err: unknown): string {
   const raw = errorMessage(err);
   const status = (err as { status?: unknown } | null)?.status;
-  const localized = localizeErrorByCode(raw, raw);
-  return typeof status === 'number'
-    ? translate('common.label_detail', { label: localized, detail: `HTTP ${status}` })
-    : localized;
+  if (raw === MARKETPLACE_NETWORK && typeof status === 'number') return translate('marketplace.error_http', { status });
+  return localizeErrorByCode(raw, raw);
+}
+
+/**
+ * 「检查更新」没检查完整时的提示:要检查的插件全部没拉到(或索引都没拿到)→ 「检查更新失败」(role=alert,错误色);只有一部分
+ * 没拉到 → 「部分插件未能检查更新(插件名…)」(role=status:其余插件已检查)。
+ */
+function updateCheckFailure(result: RefreshResult): { readonly alert: boolean; readonly text: string } {
+  const message = localizeMarketplaceError(result.error);
+  const names = result.failedNames ?? [];
+  const partial = result.failed > 0 && result.total !== undefined && result.failed < result.total && names.length > 0;
+  if (!partial) return { alert: true, text: translate('marketplace.updates_failed', { message }) };
+  let list: string;
+  try {
+    list = new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(names);
+  } catch {
+    list = names.join(', ');
+  }
+  return { alert: false, text: translate('marketplace.updates_partial_failed', { names: list, message }) };
 }
 
 type UpdateCheckState =
@@ -217,6 +234,8 @@ export function MarketplaceTab() {
   }, []);
   const updateChecking = updateCheck.kind === 'checking';
   const updateCheckResult = updateCheck.kind === 'done' ? updateCheck.result : null;
+  // 文案随界面语言(useT 订阅语言变化后重渲,这里每次渲染现算)
+  const updateCheckFailureInfo = updateCheckResult?.ok === false ? updateCheckFailure(updateCheckResult) : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -504,15 +523,10 @@ export function MarketplaceTab() {
         {updateCheckResult?.ok === true && updates.length === 0 && (
           <span role="status">{t('marketplace.updates_none')}</span>
         )}
-        {updateCheckResult?.ok === false && (
-          // a11y:检查失败须 role=alert(焦点仍在按钮上,AT 要主动播报);部分失败但已发现更新只是提示,用 status。
-          <span
-            role={updates.length === 0 ? 'alert' : 'status'}
-            className={updates.length === 0 ? 'text-error' : undefined}
-          >
-            {t(updates.length === 0 ? 'marketplace.updates_failed' : 'marketplace.updates_partial_failed', {
-              message: localizeMarketplaceError(updateCheckResult.error),
-            })}
+        {updateCheckFailureInfo && (
+          // a11y:检查失败须 role=alert(焦点仍在按钮上,AT 要主动播报);只有部分插件没检查到是提示,用 status。
+          <span role={updateCheckFailureInfo.alert ? 'alert' : 'status'} className={updateCheckFailureInfo.alert ? 'text-error' : undefined}>
+            {updateCheckFailureInfo.text}
           </span>
         )}
         {/* native button:与上方「刷新评分」同款紧凑文本按钮(design Button 尺寸不适用);颜色走语义 token。 */}

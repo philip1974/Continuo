@@ -247,7 +247,14 @@ describe('useUpdateStore.refresh', () => {
         if (e.id === 'a') throw err;
         return manifest('b', '0.5.0');
       });
-      await expect(useUpdateStore.getState().refresh()).resolves.toEqual({ ok: false, failed: 1, error: err });
+      // total / failedNames:界面据此区分「全部失败」与「部分失败」并列出插件名(第七十三轮审计 A5)
+      await expect(useUpdateStore.getState().refresh()).resolves.toEqual({
+        ok: false,
+        failed: 1,
+        error: err,
+        total: 2,
+        failedNames: [entry('a').name],
+      });
     });
 
     it('全部 manifest 失败 → failed = 已装命中数', async () => {
@@ -271,7 +278,7 @@ describe('useUpdateStore.refresh', () => {
         return [entry('a'), entry('b')];
       });
       fetchManifest.mockImplementation(async (e: MarketplaceEntry) => manifest(e.id, '0.1.0'));
-      await expect(useUpdateStore.getState().refresh()).resolves.toEqual({ ok: false, failed: 0, error: err });
+      await expect(useUpdateStore.getState().refresh()).resolves.toEqual({ ok: false, failed: 0, error: err, total: 2, failedNames: [] });
     });
 
     it('索引回落缓存且已装插件都不在缓存索引里 → 仍不完整(不当作已是最新)', async () => {
