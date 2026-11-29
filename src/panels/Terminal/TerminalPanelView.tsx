@@ -134,6 +134,7 @@ function TerminalPanelContent({
     readText,
     readViewport,
     readRender,
+    readBracketedPasteMode,
     contextMenuActions,
     runClipboard,
     searchApi,
@@ -169,8 +170,9 @@ function TerminalPanelContent({
       readText,
       readViewport,
       readRender,
+      readBracketedPasteMode,
     });
-  }, [api.id, focus, searchApi.open, clear, scroll, runClipboard, readText, readViewport, readRender]);
+  }, [api.id, focus, searchApi.open, clear, scroll, runClipboard, readText, readViewport, readRender, readBracketedPasteMode]);
 
   // issue #38 R2: ref-capture latest searchApi.isOpen so the
   // onDidActiveChange handler reads fresh value without re-creating

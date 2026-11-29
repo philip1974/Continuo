@@ -1,0 +1,142 @@
+// 在终端中运行所选文本 / 活动文件(VSCode workbench.action.terminal.runSelectedText / runActiveFile,
+// src/vs/workbench/contrib/terminal/browser/terminalActions.ts):
+// - 所选文本:触发窗口活动编辑器的主选区;选区为空 → 光标所在行(去首尾空白)。终端程序开了 bracketed paste 时包上
+//   `\x1b[200~ … \x1b[201~`(多行作为一次粘贴,不被逐行执行),换行统一成回车,末尾不是回车就补一个(= 执行)。
+// - 活动文件:活动编辑器的文件路径按该终端 shell 的引号规则引用后发送并回车(VSCode sendPath:只发路径,不经 bracketed
+//   paste;PowerShell 前加调用运算符 `&`;脏文件不先保存,运行磁盘上的版本);含控制字符等无法安全引用的路径 → 提示;无标题(未落盘)→ 提示「只能在终端中运行磁盘上的文件」。
+// - 「活动终端」= 触发窗口最近使用的、仍在运行的终端(popout 子窗里没有 → 主窗的);都没有 → 新建一个(createUserTerminal)。
+//   已有终端在其组里露出但不抢焦点、不换活动组(VSCode revealActiveTerminal(preserveFocus) / showPanel());与活动编辑器同组时
+//   不切过去(不盖住编辑器)。
+// - 写入走终端既有写入通道 coApi.terminal.write(与拖放路径同一 IPC,会话只允许本窗口、单次 ≤ 2MB)。
+// BDD: src/__tests__/terminal-run-in-terminal/
+
+import type { IDockviewPanel } from 'dockview-react';
+import { coApi } from '@/lib/co-api';
+import { notify } from '@/notifications/notify';
+import { t } from '@/i18n';
+import { quoteDropPaths } from '@/lib/terminal-drop-quote';
+import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
+import { readTerminalPanelBracketedPasteMode } from '@/panels/Terminal/terminal-panel-handles';
+import { commandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
+import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
+import { getIndexedTerminalSessionById, getShellFamily, useTerminalStore } from '@/stores/terminal.store';
+import { isUntitledPath } from '../../../electron/shared/untitled';
+import { getDockApi } from './dock-api-ref';
+import { activePanelInDocument, mostRecentPanelInDocument } from './group-mru';
+import { getCommandDocument } from './popout-documents';
+import { createUserTerminal } from './create-user-terminal';
+import { sessionIdFromPanel } from './terminal-panel-id';
+
+export const TERMINAL_RUN_SELECTED_TEXT_COMMAND_ID = 'workbench.action.terminal.runSelectedText';
+export const TERMINAL_RUN_ACTIVE_FILE_COMMAND_ID = 'workbench.action.terminal.runActiveFile';
+
+/**
+ * 发往终端的数据(Ported from microsoft/vscode TerminalInstance.sendText,MIT,© Microsoft Corporation;see
+ * LICENSE-3RD-PARTY.md):bracketed → 包粘贴标记;`\r?\n` → `\r`(= 回车键);execute 且末尾不是 `\r` → 补 `\r`。
+ */
+export function prepareTerminalSendText(text: string, execute: boolean, bracketed: boolean): string {
+  let data = bracketed ? `\x1b[200~${text}\x1b[201~` : text;
+  data = data.replace(/\r?\n/g, '\r');
+  if (execute && !data.endsWith('\r')) data += '\r';
+  return data;
+}
+
+interface RunTarget {
+  /** 终端面板(新建时为 null:面板尚未挂载)。 */
+  readonly panel: IDockviewPanel | null;
+  readonly sessionId: string;
+}
+
+const isRunningTerminalPanel = (panel: IDockviewPanel): boolean => {
+  if (panel.view?.contentComponent !== TERMINAL_PANEL_TYPE) return false;
+  const id = sessionIdFromPanel(panel);
+  if (!id) return false;
+  // VSCode getActiveOrCreateInstance({ acceptsInput: true }):已退出(保留快照)的终端不接受输入
+  return getIndexedTerminalSessionById(useTerminalStore.getState().sessions, id)?.exitCode === null;
+};
+
+/** 触发窗口最近使用的运行中终端(子窗没有 → 主窗);都没有 → 新建。新建失败 → null(createUserTerminal 已提示)。 */
+async function activeOrCreateTerminal(): Promise<RunTarget | null> {
+  const api = getDockApi();
+  const doc = getCommandDocument();
+  const panel =
+    (api && mostRecentPanelInDocument(api, doc, isRunningTerminalPanel)) ||
+    (api && doc !== document ? mostRecentPanelInDocument(api, document, isRunningTerminalPanel) : undefined);
+  if (panel) return { panel, sessionId: sessionIdFromPanel(panel)! };
+  const sessionId = await createUserTerminal();
+  return sessionId ? { panel: null, sessionId } : null;
+}
+
+/**
+ * 在终端所在组里露出它,不激活该组、不动焦点(已是该组正显示的面板 → 不动)。终端与触发命令的活动面板(编辑器)同组时不切:
+ * 切过去会盖住正在用的编辑器,且活动组里换面板会把焦点交给终端(同 revealPanelOfTypeWithoutFocus 的 keepFocusedVisible)。
+ */
+function revealWithoutFocus(panel: IDockviewPanel | null): void {
+  if (!panel || panel.group.activePanel === panel) return;
+  const api = getDockApi();
+  const active = api ? activePanelInDocument(api, getCommandDocument()) : undefined;
+  if (active?.group === panel.group) return;
+  panel.group.model.openPanel(panel, { skipSetGroupActive: true });
+}
+
+async function writeToTerminal(target: RunTarget, data: string): Promise<void> {
+  try {
+    const r = await coApi.terminal.write(target.sessionId, data);
+    if (r.ok) {
+      revealWithoutFocus(target.panel);
+      return;
+    }
+  } catch {
+    // IPC reject 同 {ok:false}
+  }
+  notify.error(t('errors.terminal.run_write_failed'));
+}
+
+/** 触发窗口编辑器组里活动 tab 的 CodeMirror 视图与文件(没有 → null:Markdown 富文本 / 图片等非文本编辑器同 VSCode no-op)。 */
+function activeCodeEditor() {
+  const groupId = commandEditorGroupId();
+  if (groupId === undefined) return null;
+  const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
+  if (tabId === null) return null;
+  const view = liveEditorViewOf(tabId, groupId);
+  if (!view || !view.dom.isConnected) return null;
+  return { view, filePath: tabId };
+}
+
+/** 所选文本(无选区 → 光标所在行,去首尾空白);没有活动文本编辑器 → null。 */
+export function selectedTextForTerminal(): string | null {
+  const editor = activeCodeEditor();
+  if (!editor) return null;
+  const { state } = editor.view;
+  const sel = state.selection.main;
+  return sel.empty ? state.doc.lineAt(sel.head).text.trim() : state.sliceDoc(sel.from, sel.to);
+}
+
+export async function runSelectedTextInTerminal(): Promise<void> {
+  const text = selectedTextForTerminal();
+  if (text === null) return;
+  const target = await activeOrCreateTerminal();
+  if (!target) return;
+  const bracketed = target.panel !== null && readTerminalPanelBracketedPasteMode(target.panel.api.id);
+  await writeToTerminal(target, prepareTerminalSendText(text, true, bracketed));
+}
+
+export async function runActiveFileInTerminal(): Promise<void> {
+  const editor = activeCodeEditor();
+  if (!editor) return;
+  // VSCode 先取 / 建终端再判 scheme(无标题文件也会新建终端);这里先判,不为一次必然失败的运行起终端
+  if (isUntitledPath(editor.filePath)) {
+    notify.warn(t('errors.terminal.run_active_file_no_file'));
+    return;
+  }
+  const target = await activeOrCreateTerminal();
+  if (!target) return;
+  const family = getShellFamily(target.sessionId);
+  const path = quoteDropPaths([editor.filePath], family).quoted[0];
+  if (path === undefined) {
+    notify.warn(t('errors.terminal.run_path_unrepresentable'));
+    return;
+  }
+  // PowerShell 里引号括起的路径是字符串表达式,须经调用运算符 `&` 才执行(VSCode preparePathForShell 同)
+  await writeToTerminal(target, prepareTerminalSendText(family === 'powershell' ? `& ${path}` : path, true, false));
+}

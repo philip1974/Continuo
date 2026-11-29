@@ -292,6 +292,8 @@ export const MENU_COMMAND_IDS = [
   // 终端
   'terminal.new',
   'workbench.action.terminal.split',
+  'workbench.action.terminal.runActiveFile',
+  'workbench.action.terminal.runSelectedText',
   // 帮助
   'workbench.action.openWalkthrough',
 ] as const;

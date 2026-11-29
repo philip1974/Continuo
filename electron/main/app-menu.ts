@@ -339,6 +339,10 @@ export function appMenuTemplate(
     command('terminal.new', 'menu.terminal.new_terminal'),
     command('workbench.action.terminal.split', 'menu.terminal.split_terminal'),
     command('workbench.action.terminal.toggleTerminal', 'menu.terminal.toggle_terminal'),
+    // VSCode MenubarTerminalMenu 的 2_run 组(运行任务等 Continuo 没有):运行活动文件 / 运行所选文本
+    SEPARATOR,
+    command('workbench.action.terminal.runActiveFile', 'menu.terminal.run_active_file'),
+    command('workbench.action.terminal.runSelectedText', 'menu.terminal.run_selected_text'),
   ];
 
   // 帮助(VSCode MenubarHelpMenu):1_welcome 欢迎 / 显示所有命令 / 文档 / 发行说明;2_reference 键盘快捷方式参考(VSCode 打开 PDF 速查表,

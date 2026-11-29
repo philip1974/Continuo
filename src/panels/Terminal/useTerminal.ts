@@ -1254,6 +1254,9 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     return { viewportY: buffer.viewportY, baseY: buffer.baseY, alternate: buffer.type === 'alternate' };
   }, []);
 
+  /** 终端里的程序是否开了 bracketed paste(DECSET 2004);「在终端中运行所选文本」据此包裹(VSCode sendText)。 */
+  const readBracketedPasteMode = useCallback((): boolean => termRef.current?.modes.bracketedPasteMode ?? false, []);
+
   // e2e 测试钩子:xterm 渲染所用窗口的 DPR 与 cell 宽(私有字段,取不到 → null;xterm 改名只影响测试钩子)
   const readRender = useCallback((): TerminalRenderInfo | null => {
     const term = termRef.current;
@@ -1477,6 +1480,7 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     readText,
     readViewport,
     readRender,
+    readBracketedPasteMode,
     contextMenuActions,
     runClipboard,
     searchApi,

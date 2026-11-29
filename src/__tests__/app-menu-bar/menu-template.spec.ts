@@ -224,6 +224,8 @@ describe('菜单结构(对齐 VSCode mac 菜单栏)', () => {
       'terminal.new',
       'workbench.action.terminal.split',
       'workbench.action.terminal.toggleTerminal',
+      'workbench.action.terminal.runActiveFile',
+      'workbench.action.terminal.runSelectedText',
     ]);
     expect(commandsOf(submenu(top, 'menu.help.label'))).toEqual([
       'workbench.action.openWalkthrough',

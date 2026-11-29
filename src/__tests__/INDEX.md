@@ -2527,6 +2527,10 @@
 - [`resize-debounce.spec.ts`](./terminal-resize-debounce/resize-debounce.spec.ts)
 - [`sidebar-width-subscription.spec.ts`](./terminal-resize-debounce/sidebar-width-subscription.spec.ts)
 
+## [terminal-run-in-terminal — 在终端中运行所选文本 / 活动文件](./terminal-run-in-terminal/README.md)
+
+- [`run-in-terminal.spec.ts`](./terminal-run-in-terminal/run-in-terminal.spec.ts)
+
 ## [终端读屏支持(screenReaderMode + 输入框可访问名)](./terminal-screen-reader/README.md)
 
 - [`accessibility-main.spec.ts`](./terminal-screen-reader/accessibility-main.spec.ts)

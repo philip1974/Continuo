@@ -9,6 +9,7 @@
 // - clear:terminal.clear command(⌘K)与终端右键菜单「清除」清空屏幕与滚动缓冲。
 // - clipboard:终端复制 / 粘贴命令(Windows Ctrl+C 有选区 / Ctrl+V,Ctrl+Shift+C / Ctrl+Shift+V)。
 // - scroll:终端滚动命令(⌘Home / ⌘End / PageUp …,见 terminal-hotkeys TERMINAL_SCROLL_COMMANDS)滚动视口。
+// - readBracketedPasteMode:终端程序是否开了 bracketed paste(「在终端中运行所选文本」据此包裹)。
 // - readText:当前缓冲区文本(e2e 测试钩子读终端内容;WebGL 渲染时 DOM 里没有文字)。
 // - readViewport:视口位置(e2e 测试钩子读滚动结果)。
 // - readRender:行列与渲染用的设备像素比 / cell 宽(e2e 测试钩子验 popout 子窗按子窗 DPR 算行列)。
@@ -45,6 +46,7 @@ export interface TerminalPanelHandles {
   readonly readText: () => string;
   readonly readViewport: () => TerminalViewport | null;
   readonly readRender?: () => TerminalRenderInfo | null;
+  readonly readBracketedPasteMode?: () => boolean;
 }
 
 const handlesRegistry = createCallbackRegistry<TerminalPanelHandles>();
@@ -93,6 +95,11 @@ export function readTerminalPanelViewport(panelId: string): TerminalViewport | n
 /** 该 panel 的渲染尺寸;未注册 → null。 */
 export function readTerminalPanelRender(panelId: string): TerminalRenderInfo | null {
   return handlesRegistry.get(panelId)?.readRender?.() ?? null;
+}
+
+/** 该 panel 的终端程序是否开了 bracketed paste(DECSET 2004);未注册(面板尚未挂载)→ false。 */
+export function readTerminalPanelBracketedPasteMode(panelId: string): boolean {
+  return handlesRegistry.get(panelId)?.readBracketedPasteMode?.() ?? false;
 }
 
 /** 该 panel 当前缓冲区文本(每行去尾空白,\n 连接);未注册 → null。 */

@@ -14,6 +14,12 @@ import { toggleTerminal } from '@/shell/dock/toggle-terminal';
 import { terminalFocusCycleCommandSpecs } from '@/shell/dock/terminal-focus-cycle';
 import { splitActiveTerminal } from '@/shell/dock/terminal-split';
 import {
+  TERMINAL_RUN_ACTIVE_FILE_COMMAND_ID,
+  TERMINAL_RUN_SELECTED_TEXT_COMMAND_ID,
+  runActiveFileInTerminal,
+  runSelectedTextInTerminal,
+} from '@/shell/dock/run-in-terminal';
+import {
   clearTerminalPanel,
   openTerminalSearch,
   runTerminalPanelClipboard,
@@ -166,6 +172,24 @@ export default class TerminalPlugin extends Plugin {
       ...terminalSplitDefaultHotkeys(platform),
       when: TERMINAL_SPLIT_WHEN,
       fn: () => splitActiveTerminal().then(() => undefined),
+    });
+    // VSCode workbench.action.terminal.runSelectedText / runActiveFile(无默认键;应用菜单 终端 → 运行活动文件 / 运行所选文本):
+    // 所选文本(无选区 → 当前行)/ 活动文件路径发到活动终端并执行,没有终端则新建。BDD: src/__tests__/terminal-run-in-terminal/
+    this.addCommand({
+      id: TERMINAL_RUN_SELECTED_TEXT_COMMAND_ID,
+      title: 'Run Selected Text In Active Terminal',
+      titleKey: 'commands.terminal.run_selected_text.title',
+      category: 'Terminal',
+      categoryKey: 'commands.terminal.category',
+      fn: runSelectedTextInTerminal,
+    });
+    this.addCommand({
+      id: TERMINAL_RUN_ACTIVE_FILE_COMMAND_ID,
+      title: 'Run Active File In Active Terminal',
+      titleKey: 'commands.terminal.run_active_file.title',
+      category: 'Terminal',
+      categoryKey: 'commands.terminal.category',
+      fn: runActiveFileInTerminal,
     });
     // VSCode workbench.action.terminal.toggleTerminal(各平台 ⌃`):焦点不在终端 → 最近使用的终端(没有则新建);在终端 → 回到编辑器。
     // BDD: src/__tests__/terminal-toggle/

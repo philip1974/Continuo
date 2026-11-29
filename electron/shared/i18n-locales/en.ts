@@ -112,6 +112,8 @@ export const en = {
   'menu.terminal.new_terminal': 'New Terminal',
   'menu.terminal.split_terminal': 'Split Terminal',
   'menu.terminal.toggle_terminal': 'Toggle Terminal',
+  'menu.terminal.run_active_file': 'Run Active File',
+  'menu.terminal.run_selected_text': 'Run Selected Text',
   'menu.help.label': '&&Help',
   'menu.help.show_all_commands': 'Show All Commands',
   'menu.help.welcome': 'Welcome',
@@ -278,6 +280,8 @@ export const en = {
   // commands.* (7)
   'commands.terminal.new.title': 'New Terminal',
   'commands.terminal.split.title': 'Split Terminal',
+  'commands.terminal.run_selected_text.title': 'Run Selected Text In Active Terminal',
+  'commands.terminal.run_active_file.title': 'Run Active File In Active Terminal',
   'commands.terminal.toggle.title': 'Toggle Terminal',
   'commands.terminal.zoom.title': 'Toggle Terminal Zoom',
   'commands.terminal.search.title': 'Find in Terminal',
@@ -1215,6 +1219,9 @@ export const en = {
   'errors.terminal.cwd_missing': 'Directory does not exist or is not accessible: {path}',
   'errors.terminal.create_failed': 'Failed to create terminal: {code}',
   'errors.terminal.panel_open_failed': 'Could not show the terminal panel',
+  'errors.terminal.run_active_file_no_file': 'Only files on disk can be run in the terminal',
+  'errors.terminal.run_write_failed': 'Failed to send text to the terminal — the terminal session may have closed.',
+  'errors.terminal.run_path_unrepresentable': 'This file path cannot be safely written for this shell',
   // a11y(A128):feedback when closing a terminal panel fails to terminate its session.
   'errors.terminal.remove_failed': 'Failed to close terminal: {code}',
   // a11y(A130):feedback when restoring terminal sessions on startup fails.
