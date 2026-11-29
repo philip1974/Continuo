@@ -1,10 +1,11 @@
 // 第七十九轮审计 A 组之二:不规整表格的权威判定是整篇 GFM 解析(长文档数百毫秒)。输入时长文档只做线性快判,整篇解析延后到
 // 停止输入之后的空闲时刻;决定能否进 / 留在编辑模式的时刻(getEffectiveMode、切编辑模式的确认)一律拿当前文本的权威结论。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
+import { hasIrregularGfmTable, isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
 import {
   MILKDOWN_LARGE_DOC_CHARS,
   MILKDOWN_UNSAFE_CONFIRM_DELAY_MS,
+  MILKDOWN_UNSAFE_OPEN_SYNC_CHARS,
   MILKDOWN_UNSAFE_SYNC_CHARS,
   createTab,
   getEffectiveMode,
@@ -127,6 +128,49 @@ describe('deferred irregular-table confirmation', () => {
     expect(tab().milkdownUnsafePending).toBeUndefined();
     expect(getEffectiveMode(tab())).toBe('edit');
   });
+
+  // 第八十一轮审计:打开带不规整大表格的 Markdown 时整篇解析同步卡界面。打开 / 外部重读 / 改名时超过 MILKDOWN_UNSAFE_OPEN_SYNC_CHARS
+  // 的候选文档同样标待确认、空闲时解析;决定能否进编辑模式的时刻照旧当场拿权威结论。
+  it('opening / reloading / renaming a long candidate doc defers the parse; Edit decisions stay authoritative', async () => {
+    const longFiller = PARA.repeat(Math.ceil((MILKDOWN_UNSAFE_OPEN_SYNC_CHARS + 1_000) / PARA.length));
+    open(longFiller + REGULAR);
+    expect(tab().milkdownUnsafePending).toBe(true);
+    expect(getEffectiveMode(tab())).toBe('source'); // 未确认:不在未判定的文本上进编辑模式(不改写文件)
+    await settle();
+    expect(tab().milkdownUnsafePending).toBeUndefined();
+    expect(getEffectiveMode(tab())).toBe('edit');
+
+    useEditorStore.getState().reloadFromDisk(PATH, longFiller + IRREGULAR);
+    expect(tab().milkdownUnsafePending).toBe(true);
+    expect(getEffectiveMode(tab())).toBe('source'); // 上一版「安全」不沿用:当场确认
+    expect(tab().milkdownUnsafe).toBe(false);
+    expect(isTabMilkdownUnsafe(tab())).toBe(true);
+    await settle();
+    expect(tab().milkdownUnsafe).toBe(true);
+
+    useEditorStore.getState().setMode('source');
+    useEditorStore.getState().renamePath(PATH, '/work/renamed.md');
+    const renamed = useEditorStore.getState().tabs.find((t) => t.id === '/work/renamed.md')!;
+    expect(renamed.milkdownUnsafePending).toBe(true);
+    expect(useEditorStore.getState().confirmMilkdownUnsafe(renamed.id)).toBe(true); // 切编辑模式的确认当场解析
+
+    // 不超过阈值的仍当场解析
+    useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
+    open(filler + IRREGULAR);
+    expect(tab().milkdownUnsafePending).toBeUndefined();
+    expect(tab().milkdownUnsafe).toBe(true);
+  });
+
+  // 第八十一轮审计:micromark-extension-gfm-table 2.1.1 的 EditMap 每次 add 线性查找 → 表格解析随行数近平方增长(8000 行约 40s);
+  // 2.1.2 修复后线性(约 0.3s)。上限放宽到数秒,只抓平方级退化。
+  it('whole-document parse of a huge irregular table is linear (no quadratic table resolver)', () => {
+    vi.useRealTimers();
+    const rows = (n: number): string =>
+      `| a | b | c |\n|---|---|---|\n${Array.from({ length: n }, (_, i) => `| r${i} | \`x|y\` | z |`).join('\n')}\n`;
+    const t0 = performance.now();
+    expect(hasIrregularGfmTable(rows(8_000))).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(4_000);
+  }, 60_000);
 
   it('random edits, mode switches and pauses: every decision matches a whole-document GFM parse', async () => {
     let seed = Number(process.env.FUZZ_SEED ?? 79);

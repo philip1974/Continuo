@@ -2318,6 +2318,11 @@ function computeMilkdownUnsafe(filePath: string, content: string): boolean {
 
 /** 输入时不超过这么长(UTF-16 code unit)的文档当场做 GFM 全文解析(普通文档几毫秒,嵌套大纲约 20ms),更长的延后到停止输入后(见 withMilkdownUnsafe)。 */
 export const MILKDOWN_UNSAFE_SYNC_CHARS = 5_000;
+/**
+ * 打开 / 外部重读 / 改名时当场做 GFM 全文解析的长度上限(约 2KB/ms,2 万字符几十毫秒),更长的同样标待确认、空闲时解析
+ *(第八十一轮审计:不规整大表格打开时同步解析卡界面)。
+ */
+export const MILKDOWN_UNSAFE_OPEN_SYNC_CHARS = 20_000;
 /** 停止输入多久之后(再等到空闲)确认待定的 milkdownUnsafe。 */
 export const MILKDOWN_UNSAFE_CONFIRM_DELAY_MS = 300;
 
@@ -2328,14 +2333,15 @@ function isLargeForced(t: EditorTab): boolean {
 
 /**
  * 按 next 的 filePath / content 写 milkdownUnsafe(去掉旧的待确认标记)。快判能下结论 → 结论;只差候选表格的 GFM 全文解析
- *(长文档数百毫秒)时:较大且落到源码的文档、以及输入中(typing)超过 MILKDOWN_UNSAFE_SYNC_CHARS 的文档延后 —— 沿用上一版
- * 结论(没有则按不安全)并标 milkdownUnsafePending,停止输入后在空闲时解析(见下方订阅);其余当场解析。
+ *(长文档数百毫秒)时:较大且落到源码的文档、输入中(typing)超过 MILKDOWN_UNSAFE_SYNC_CHARS 的文档、打开 / 重读 / 改名时超过
+ * MILKDOWN_UNSAFE_OPEN_SYNC_CHARS 的文档延后 —— 沿用上一版结论(没有则按不安全)并标 milkdownUnsafePending,停止输入后在
+ * 空闲时解析(见下方订阅);其余当场解析。
  */
 function withMilkdownUnsafe(next: EditorTab, typing: boolean): EditorTab {
   const { milkdownUnsafePending: _stale, ...rest } = next;
   const quick = isMarkdownPath(next.filePath) ? quickMilkdownUnsafe(next.content) : false;
   if (quick !== null) return { ...rest, milkdownUnsafe: quick };
-  if (!isLargeForced(next) && !(typing && next.content.length > MILKDOWN_UNSAFE_SYNC_CHARS)) {
+  if (!isLargeForced(next) && next.content.length <= (typing ? MILKDOWN_UNSAFE_SYNC_CHARS : MILKDOWN_UNSAFE_OPEN_SYNC_CHARS)) {
     return { ...rest, milkdownUnsafe: hasIrregularGfmTable(next.content) };
   }
   return { ...rest, milkdownUnsafe: next.milkdownUnsafe ?? true, milkdownUnsafePending: true };

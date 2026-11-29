@@ -1,6 +1,7 @@
 import { parse, postprocess, preprocess } from 'micromark';
 import { gfm } from 'micromark-extension-gfm';
 import { math } from 'micromark-extension-math';
+import { hasMergeConflict } from '@/lib/merge-conflict-markers';
 
 /**
  * Syntax known to be unsafe for Milkdown/Crepe markdown round-tripping.
@@ -8,9 +9,12 @@ import { math } from 'micromark-extension-math';
  * Fenced code blocks (including ```mermaid diagrams) round-trip unchanged and
  * are deliberately not flagged.
  *
- * Covers the reported corruption classes: YAML frontmatter, wiki-links and
+ * Covers the reported corruption classes: YAML frontmatter, wiki-links,
  * reference-style link definitions (`[ref]: url` — Milkdown inlines
- * `[text][ref]` and drops the definition). MDX, inline HTML, and custom
+ * `[text][ref]` and drops the definition) and Git merge conflict markers
+ * (`<<<<<<<` / `=======` / `>>>>>>>` parse as heading + setext underline +
+ * nested quotes; rules as VSCode's merge-conflict extension, see
+ * src/lib/merge-conflict-markers). MDX, inline HTML, and custom
  * directives are not detected here; those remain protected by Source being
  * the default and Edit being an explicit opt-in.
  *
@@ -32,12 +36,12 @@ export function isMilkdownUnsafe(content: string): boolean {
 }
 
 /**
- * 快判(线性,不解析):frontmatter / wiki-link / 引用定义 → true;没有不规整表格候选 → false;只差候选表格待 GFM 全文解析
+ * 快判(线性,不解析):frontmatter / 合并冲突标记(全文,含代码块里的,同 VSCode)/ wiki-link / 引用定义 → true;没有不规整表格候选 → false;只差候选表格待 GFM 全文解析
  * 确认 → null(由 isMilkdownUnsafe 解析,或由调用方延后解析,见 editor.store 的 milkdownUnsafePending)。
  */
 export function quickMilkdownUnsafe(content: string): boolean | null {
   // wiki-link / 引用定义 / 表格只看正文:围栏代码块 / 行内代码里的 `[[`(TOML `[[bin]]`、bash `if [[ … ]]`)原样往返,不是 wiki-link。
-  if (hasYamlFrontmatter(content)) return true;
+  if (hasYamlFrontmatter(content) || hasMergeConflict(content)) return true;
   const body = stripCode(content);
   if (hasWikiLink(body) || hasLinkDefinition(body)) return true;
   return hasIrregularTableCandidate(body) ? null : false;

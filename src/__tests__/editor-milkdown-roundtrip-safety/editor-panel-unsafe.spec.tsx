@@ -189,4 +189,41 @@ describe('EditorPanel unsafe markdown routing', () => {
     expect(screen.queryByTestId('milkdown-editor')).toBeNull();
     expect(useEditorStore.getState().mode).toBe('source');
   });
+
+  // 第八十一轮审计 B 组:含合并冲突标记的 Markdown 锁源码,横幅 / 确认框说明原因;解决冲突(删掉标记)后可进编辑模式
+  it('locks conflicted Markdown to Source with a conflict-specific banner, unlocking once resolved', async () => {
+    const path = '/work/conflict.md';
+    const conflicted = '# Notes\n\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\n';
+    useEditorStore.setState({ mode: 'edit', tabs: [createTab(path, conflicted)], activeTabId: path });
+    const { container } = render(<EditorPanel />);
+    await flushLazyEditors();
+    expect(screen.getByTestId('code-editor')).not.toBeNull();
+    expect(container.textContent).toContain(t('panels.editor.milkdownUnsafe.conflictBanner'));
+    expect(container.textContent).not.toContain(t('panels.editor.milkdownUnsafe.banner'));
+
+    act(() => {
+      useEditorStore.getState().updateContent(path, '# Notes\n\nours\n');
+    });
+    await flushLazyEditors();
+    expect(screen.getByTestId('milkdown-editor').getAttribute('data-readonly')).toBe('false');
+    expect(container.textContent).not.toContain(t('panels.editor.milkdownUnsafe.conflictBanner'));
+  });
+
+  it('explains conflict markers in the confirmation when Edit is chosen from Source', async () => {
+    const path = '/work/conflict.md';
+    const conflicted = '<<<<<<< HEAD\r\nours\r\n||||||| base\r\nbase\r\n=======\r\ntheirs\r\n>>>>>>> feature';
+    useEditorStore.setState({ mode: 'source', tabs: [createTab(path, conflicted)], activeTabId: path });
+    render(<EditorPanel />);
+    await flushLazyEditors();
+    fireEvent.click(screen.getByRole('radio', { name: t('panels.editor.mode.edit') }));
+    expect(screen.getByText(t('panels.editor.milkdownUnsafe.conflictModalBody'))).not.toBeNull();
+    expect(screen.queryByText(t('panels.editor.milkdownUnsafe.modalBody'))).toBeNull();
+    expect(screen.queryByTestId('milkdown-editor')).toBeNull();
+  });
+
+  it('keeps the general banner for other unsafe syntax', async () => {
+    const { container } = render(<EditorPanel />);
+    await flushLazyEditors();
+    expect(container.textContent).not.toContain(t('panels.editor.milkdownUnsafe.conflictBanner'));
+  });
 });

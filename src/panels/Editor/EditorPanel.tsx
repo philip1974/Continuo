@@ -30,6 +30,7 @@ import { isMarkdownPath } from './editor-path-utils';
 import { basename } from '@/lib/path-cross';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { isInsideMenu } from '@/lib/menu-focus';
+import { hasMergeConflict } from '@/lib/merge-conflict-markers';
 import { SegmentedControl, type SegmentedControlOption } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { focusActiveEditor, requestEditorFocus } from './editor-focus-registry';
@@ -837,6 +838,9 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
 
   // Unsafe markdown cannot be opened in Milkdown without an explicit warning.
   const [unsafeEditConfirmOpen, setUnsafeEditConfirmOpen] = useState(false);
+  // 横幅 / 确认框按原因给文案:含合并冲突标记的单独说明(只在横幅或确认框显示时扫描,线性)
+  const conflictMarkers =
+    (forcedSource || unsafeEditConfirmOpen) && activeTab !== null && hasMergeConflict(activeTab.content);
   const requestModeChange = useCallback(
     (next: EditorMode) => {
       // 按 store 里的当前内容取权威结论(防抖中的待确认结论当场解析并写回):刚打完字就切编辑模式也照样确认
@@ -1006,7 +1010,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       ) : (
         forcedSource && (
           <div className="bg-panel-soft px-4 py-2 text-xs text-fg-muted">
-            {translate('panels.editor.milkdownUnsafe.banner')}
+            {translate(conflictMarkers ? 'panels.editor.milkdownUnsafe.conflictBanner' : 'panels.editor.milkdownUnsafe.banner')}
           </div>
         )
       )}
@@ -1125,7 +1129,9 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       <ConfirmDialog
         open={unsafeEditConfirmOpen}
         title={translate('panels.editor.milkdownUnsafe.modalTitle')}
-        description={translate('panels.editor.milkdownUnsafe.modalBody')}
+        description={translate(
+          conflictMarkers ? 'panels.editor.milkdownUnsafe.conflictModalBody' : 'panels.editor.milkdownUnsafe.modalBody',
+        )}
         confirmLabel={translate('panels.editor.milkdownUnsafe.switchAnyway')}
         onConfirm={confirmUnsafeEdit}
         onCancel={() => setUnsafeEditConfirmOpen(false)}

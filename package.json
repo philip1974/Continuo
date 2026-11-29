@@ -153,6 +153,7 @@
       "brace-expansion@>=2 <2.1.7": "^2.1.7",
       "brace-expansion@>=4 <5.0.12": "^5.0.12",
       "undici@>=7 <7.30.1": "^7.30.1",
+      "micromark-extension-gfm-table@<2.1.2": "^2.1.2",
       "node-pty": "1.2.0-beta.18"
     },
     "onlyBuiltDependencies": [
