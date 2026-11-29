@@ -311,7 +311,7 @@ test('规整表格后紧接列表项 / 标题:选编辑模式直接进编辑模�
 
 // 第七十九轮审计 A 组之二:不规整表格的权威判定是整篇 GFM 解析,长文档输入时延后到停止输入之后。刚打完字就选编辑模式照样确认;
 // 编辑模式下停在源码的长文档改规整后,确认前仍是源码模式 + 提示,确认后进编辑模式。缩进代码行 `    > …` 是代码不是引用。
-test('长文档里刚打完字就选编辑模式照样确认;改规整后停止输入即进编辑模式', async ({ window, workspaceRoot }) => {
+test('长文档里刚打完字就选编辑模式照样确认;在源码里改规整后留在源码并提示可切换,点了才进编辑模式', async ({ window, workspaceRoot }) => {
   const prose = 'Long prose paragraph to make the document long enough for deferred checks.\n\n'.repeat(400);
   // 表格后紧接列表项(GFM 里表格到此结束):文本快判始终是候选,结论要靠整篇解析
   const doc = `${prose}# Build\n\n    > npm run build\n\n2) Name | Role\n--|--\nAlice | admin\n- note\n`;
@@ -351,8 +351,16 @@ test('长文档里刚打完字就选编辑模式照样确认;改规整后停止�
   // 防抖期间(刚打完字)沿用上一版的不安全结论:仍是源码模式 + 提示,不改写文件
   await expect(banner).toBeVisible({ timeout: 200 });
   await expect(window.locator(PM)).toHaveCount(0);
-  // 停止输入后确认:规整了 → 进编辑模式,提示收起(缩进代码之后的 `2)` 不开列表,表格在文档级)
+  // 停止输入后确认:规整了 → 用户正在源码里输入,不自动换引擎(第八十二轮审计 A 组);提示改成可切换,点了才进编辑模式
+  //(缩进代码之后的 `2)` 不开列表,表格在文档级)
+  const resolved = window.getByText(new RegExp([en, zh, ko].map((l) => l['panels.editor.milkdownUnsafe.resolvedBanner'].replace(/[.?()]/g, '\\$&')).join('|')));
+  await expect(resolved).toBeVisible({ timeout: 10_000 });
+  await expect(window.locator(PM)).toHaveCount(0);
+  await window
+    .getByRole('button', { name: new RegExp(`^(${[en, zh, ko].map((l) => l['panels.editor.milkdownUnsafe.switchToEdit']).join('|')})$`) })
+    .click();
   await expect(window.locator(PM)).toBeVisible({ timeout: 10_000 });
   await expect(banner).toHaveCount(0);
+  await expect(resolved).toHaveCount(0);
   await expect(window.locator(`${PM} table.children`)).toHaveCount(1);
 });

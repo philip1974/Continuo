@@ -69,15 +69,36 @@ describe('deferred irregular-table confirmation', () => {
     expect(isTabMilkdownUnsafe(tab())).toBe(true);
   });
 
-  it('a stale "unsafe" verdict keeps Source until the confirmation, then unlocks edit mode', async () => {
+  it('a stale "unsafe" verdict keeps Source until the confirmation; fixed by typing in Source → stays Source until Edit is chosen', async () => {
     open(filler + IRREGULAR);
     expect(getEffectiveMode(tab())).toBe('source');
     type(filler + REGULAR); // 改成规整
     expect(getEffectiveMode(tab())).toBe('source'); // 防抖期间按上一版(不安全)留在源码模式,不改写文件
     const chrome = useEditorStore.getState().chromeVersion;
     await settle();
+    expect(tab().milkdownUnsafe).toBe(false);
+    // 用户在被迫进入的源码里输入过:结论变安全也不自动换引擎(焦点 / 按键 / 撤销栈都在源码编辑器里)
+    expect(tab().unsafeSourceLock).toBe('unsafe');
+    expect(getEffectiveMode(tab())).toBe('source');
+    useEditorStore.getState().unlockUnsafeSource(PATH);
     expect(getEffectiveMode(tab())).toBe('edit');
     expect(useEditorStore.getState().chromeVersion).toBeGreaterThan(chrome); // EditorHeader 的 effectiveMode 跟着刷新
+  });
+
+  it('opened long doc pending → safe: switches to Edit when untouched, stays in Source when its source editor has focus', async () => {
+    const longFiller = PARA.repeat(Math.ceil((MILKDOWN_UNSAFE_OPEN_SYNC_CHARS + 1_000) / PARA.length));
+    open(longFiller + REGULAR);
+    const view = { hasFocus: true } as unknown as Parameters<ReturnType<typeof useEditorStore.getState>['registerView']>[1];
+    useEditorStore.getState().registerView(PATH, view);
+    try {
+      expect(getEffectiveMode(tab())).toBe('source');
+      await settle();
+      expect(tab().milkdownUnsafe).toBe(false);
+      expect(tab().unsafeSourceLock).toBe('unsafe');
+      expect(getEffectiveMode(tab())).toBe('source');
+    } finally {
+      useEditorStore.getState().unregisterView(PATH, view);
+    }
   });
 
   it('confirmMilkdownUnsafe answers for the current text right away (switching to edit mode right after typing)', () => {

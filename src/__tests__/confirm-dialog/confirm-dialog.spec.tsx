@@ -201,6 +201,15 @@ describe('ConfirmDialog', () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
+  it('hideCancel → 只有确认按钮(说明性提示框);Esc 仍走 onCancel', () => {
+    const onCancel = vi.fn();
+    renderD({ hideCancel: true, onCancel });
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button'));
+    expect(buttons.map((b) => b.textContent)).toEqual(['确认']);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
   it('未给 onAlternative → 只有两个按钮', () => {
     renderD({ alternativeLabel: '不保存' });
     expect(document.querySelectorAll('.wm-modal-content button')).toHaveLength(2);

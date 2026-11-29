@@ -6,7 +6,14 @@
 
 import { create, type StateCreator } from 'zustand';
 import type { EditorView } from '@codemirror/view';
-import { hasIrregularGfmTable, isMilkdownUnsafe, quickMilkdownUnsafe } from '@/panels/Editor/milkdown-roundtrip-safety';
+import {
+  hasIrregularGfmTable,
+  isMilkdownUnsafe,
+  milkdownUnsafeReasons,
+  peekIrregularGfmTable,
+  quickMilkdownUnsafe,
+} from '@/panels/Editor/milkdown-roundtrip-safety';
+import { hasMergeConflict } from '@/lib/merge-conflict-markers';
 import { isMarkdownPath } from '@/panels/Editor/editor-path-utils';
 import {
   containmentFold,
@@ -114,10 +121,21 @@ export interface EditorTab {
    */
   readonly dirtyGen?: number;
   /**
-   * 用户已对本 tab 确认「仍然切换」:milkdownUnsafe 的内容也允许进 Milkdown Edit。
-   * 只由 acceptUnsafeEdit 置 true;按 tab 记,不影响其它 unsafe tab。runtime only。
+   * 用户已对本 tab 确认「仍然切换」:milkdownUnsafe 的内容也允许进 Milkdown Edit —— 合并冲突除外(冲突标记必须原样保留,总是源码)。
+   * 只由 acceptUnsafeEdit 置 true;外部重读后出现了新的不安全原因(milkdownUnsafeReasons)即清除、退回源码。按 tab 记,不影响其它
+   * unsafe tab。runtime only。
    */
   readonly unsafeEditAccepted?: boolean;
+  /**
+   * 派生缓存:Markdown 内容含完整的合并冲突块(与 milkdownUnsafe 同时算)。缺省 → 现场计算。合并冲突不受 unsafeEditAccepted 豁免。
+   */
+  readonly milkdownConflict?: boolean;
+  /**
+   * 因内容不安全被留在源码模式后,用户已在源码里操作(输入 / 接受冲突等改动;或结论变化时编辑器有焦点):本会话内保持源码,
+   * 不随内容变安全自动换成 Milkdown(换引擎会让焦点掉到 body、之后的按键丢失、撤销栈断开),直到用户主动选编辑
+   *(unlockUnsafeSource / acceptUnsafeEdit)。值为锁定时的原因(横幅文案)。runtime only。
+   */
+  readonly unsafeSourceLock?: 'conflict' | 'unsafe';
   /**
    * 派生缓存:Markdown 内容超过 MILKDOWN_LARGE_DOC_CHARS(打开 / 外部重新读盘 / 改名时算;编辑中不重算,免得输入跨过阈值时
    * 编辑器突然换引擎)。为 true 且未 milkdownLargeAccepted → 编辑 / 预览实际落到源码。BDD: src/__tests__/markdown-large-file/
@@ -848,8 +866,10 @@ type EditorState = {
    */
   markSaved: (id: string, savedContent?: string, savedGen?: number) => void;
   setMode: (mode: EditorMode) => void;
-  /** unsafe markdown 的「仍然切换」确认:允许该 tab 在 Edit 模式下用 Milkdown. */
+  /** unsafe markdown 的「仍然切换」确认:允许该 tab 在 Edit 模式下用 Milkdown(合并冲突除外);同时解除 unsafeSourceLock。 */
   acceptUnsafeEdit: (id: string) => void;
+  /** 用户主动选编辑:解除该 tab 的 unsafeSourceLock(内容已安全 → 换成 Milkdown)。 */
+  unlockUnsafeSource: (id: string) => void;
   /** tab 当前内容是否 milkdown-unsafe(权威结论);待确认的当场解析并写回。tab 不存在 → false。 */
   confirmMilkdownUnsafe: (id: string) => boolean;
   /** 较大的 Markdown 用户手动选了编辑 / 预览:该 tab 按所选模式渲染(见 EditorTab.milkdownLargeAccepted)。 */
@@ -920,6 +940,8 @@ function tabChromeChanged(prev: EditorTab, next: EditorTab): boolean {
     !!prev.milkdownUnsafe !== !!next.milkdownUnsafe ||
     !!prev.milkdownUnsafePending !== !!next.milkdownUnsafePending ||
     !!prev.unsafeEditAccepted !== !!next.unsafeEditAccepted ||
+    !!prev.milkdownConflict !== !!next.milkdownConflict ||
+    prev.unsafeSourceLock !== next.unsafeSourceLock ||
     !!prev.milkdownTooLarge !== !!next.milkdownTooLarge ||
     !!prev.milkdownLargeAccepted !== !!next.milkdownLargeAccepted ||
     !!prev.orphaned !== !!next.orphaned ||
@@ -1886,7 +1908,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       // 基线已不是自己写盘的内容 → 保存记录失效;读到了磁盘内容 → 文件存在,清除已删除标记
       // 换成磁盘内容 = 编辑器里没能写出的改动也一并丢弃
       const { savedGen: _staleSave, orphaned: _exists, unsavedEdits: _dropped, ...rest } = base;
-      const next = withMilkdownUnsafe(
+      const next = withHeldSource(s.mode, cur, withMilkdownUnsafe(
         {
           ...rest,
           content,
@@ -1895,9 +1917,11 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
           // 外部内容已变 → 递增 epoch,让 Milkdown 视图按 key remount 拿新内容
           reloadEpoch: (cur.reloadEpoch ?? 0) + 1,
           milkdownTooLarge: computeMilkdownTooLarge(cur.filePath, content),
+          // 确认过「仍然切换」后外部写入了新的不安全原因(如合并冲突、frontmatter)→ 作废确认,退回源码
+          ...(cur.unsafeEditAccepted && gainsUnsafeReason(cur, content) ? { unsafeEditAccepted: false } : null),
         },
         false,
-      ); // perf P4
+      ), false); // perf P4
       // perf P14:外部 reload 改 content,chrome(id/filePath/dirty)不变,但 milkdownUnsafe 翻转会改 effectiveMode。
       return replaceTabBumpingChrome(s, idx, next);
     });
@@ -1968,7 +1992,12 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       if (cur.content === content) return s;
       const next = withDirtyGen(
         cur,
-        withMilkdownUnsafe({ ...cur, content, dirty: content !== cur.originalContent || cur.unsavedEdits === true }, true),
+        withHeldSource(
+          s.mode,
+          cur,
+          withMilkdownUnsafe({ ...cur, content, dirty: content !== cur.originalContent || cur.unsavedEdits === true }, true),
+          true,
+        ),
       );
       // perf P12/P14:持续在已脏 tab 输入(dirty 恒 true、unsafe 不变)不 bump → header selector O(1) 跳过。
       return replaceTabBumpingChrome(s, idx, next);
@@ -2179,9 +2208,18 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const idx = findEditorTabIndexById(s.tabs, id);
       if (idx < 0) return s;
       const cur = s.tabs[idx]!;
-      if (cur.unsafeEditAccepted) return s;
+      if (cur.unsafeEditAccepted && cur.unsafeSourceLock === undefined) return s;
+      const { unsafeSourceLock: _unlocked, ...rest } = cur;
       // effectiveMode 变 → bump 让 EditorHeader action 区更新(同 milkdownUnsafe 翻转)
-      return replaceTabBumpingChrome(s, idx, { ...cur, unsafeEditAccepted: true });
+      return replaceTabBumpingChrome(s, idx, { ...rest, unsafeEditAccepted: true });
+    }),
+
+  unlockUnsafeSource: (id) =>
+    set((s) => {
+      const idx = findEditorTabIndexById(s.tabs, id);
+      if (idx < 0 || s.tabs[idx]!.unsafeSourceLock === undefined) return s;
+      const { unsafeSourceLock: _unlocked, ...rest } = s.tabs[idx]!;
+      return replaceTabBumpingChrome(s, idx, rest);
     }),
 
   acceptLargeMilkdown: (id) =>
@@ -2266,14 +2304,15 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
 // tab / 模式变化后防抖,再等到空闲时按 tab 的**当前**内容解析并写回(同一次 set 里读内容、写结论,旧文本的结论不会落到新文本上)。
 // 较大且落到源码的文档不解析(用不到;接受后 tabs 变化再排)。
 function confirmedMilkdownUnsafe(
-  s: Pick<EditorState, 'tabs' | 'chromeVersion'>,
+  s: Pick<EditorState, 'tabs' | 'chromeVersion' | 'mode'>,
   pick: (t: EditorTab) => boolean,
-): Pick<EditorState, 'tabs' | 'chromeVersion'> {
+): Pick<EditorState, 'tabs' | 'chromeVersion' | 'mode'> {
   let next = s;
   s.tabs.forEach((t, idx) => {
     if (!t.milkdownUnsafePending || !pick(t)) return;
     const { milkdownUnsafePending: _p, ...rest } = t;
-    next = { ...next, ...replaceTabBumpingChrome(next, idx, { ...rest, milkdownUnsafe: computeMilkdownUnsafe(t.filePath, t.content) }) };
+    const confirmed = withHeldSource(s.mode, t, { ...rest, milkdownUnsafe: computeMilkdownUnsafe(t.filePath, t.content) }, false);
+    next = { ...next, ...replaceTabBumpingChrome(next, idx, confirmed) };
   });
   return next;
 }
@@ -2338,8 +2377,12 @@ function isLargeForced(t: EditorTab): boolean {
  * 空闲时解析(见下方订阅);其余当场解析。
  */
 function withMilkdownUnsafe(next: EditorTab, typing: boolean): EditorTab {
-  const { milkdownUnsafePending: _stale, ...rest } = next;
-  const quick = isMarkdownPath(next.filePath) ? quickMilkdownUnsafe(next.content) : false;
+  const { milkdownUnsafePending: _stale, milkdownConflict: _conflict, ...withoutVerdict } = next;
+  const md = isMarkdownPath(next.filePath);
+  // 合并冲突(也是快判的一部分):单独缓存,getEffectiveMode 据此不让「仍然切换」豁免
+  const conflict = md && hasMergeConflict(next.content);
+  const rest: EditorTab = { ...withoutVerdict, milkdownConflict: conflict };
+  const quick = md ? (conflict || quickMilkdownUnsafe(next.content)) : false;
   if (quick !== null) return { ...rest, milkdownUnsafe: quick };
   if (!isLargeForced(next) && next.content.length <= (typing ? MILKDOWN_UNSAFE_SYNC_CHARS : MILKDOWN_UNSAFE_OPEN_SYNC_CHARS)) {
     return { ...rest, milkdownUnsafe: hasIrregularGfmTable(next.content) };
@@ -2378,10 +2421,59 @@ export function isTabMilkdownUnsafe(tab: EditorTab | null): boolean {
 export function getEffectiveMode(tab: EditorTab | null): EditorMode {
   const requestedMode = useEditorStore.getState().mode;
   if (requestedMode !== 'source' && isTabMilkdownTooLarge(tab) && !tab?.milkdownLargeAccepted) return 'source';
-  if (requestedMode !== 'edit' || !tab || tab.unsafeEditAccepted) return requestedMode;
+  if (requestedMode !== 'edit' || !tab) return requestedMode;
+  return unsafeHoldsSource(tab) ? 'source' : 'edit';
+}
+
+/** tab 内容是否含合并冲突(读派生缓存;缺省现场算)。 */
+export function isTabMergeConflict(tab: EditorTab | null): boolean {
+  if (!tab) return false;
+  return tab.milkdownConflict ?? (isMarkdownPath(tab.filePath) && hasMergeConflict(tab.content));
+}
+
+/**
+ * 所选为编辑模式时,该 tab 是否因内容不安全(或已被锁定)留在源码。peekOnly:待确认的「安全」结论不当场解析,只查解析记忆
+ *(显示时 getEffectiveMode 已为显示的文本解析过;没解析过 = 没显示过,按不留在源码算)—— 输入路径每键调用,不能整篇解析。
+ */
+function unsafeHoldsSource(tab: EditorTab, peekOnly = false): boolean {
+  // 合并冲突不受「仍然切换」豁免:冲突标记必须原样保留(Milkdown 会把它们改写成标题 / 引用)
+  if (isTabMergeConflict(tab)) return true;
+  // 用户已在被迫进入的源码里操作:本会话内留在源码,直到主动选编辑
+  if (tab.unsafeSourceLock !== undefined) return true;
+  if (tab.unsafeEditAccepted) return false;
   // 待确认时上一版是不安全的:先留在源码模式(不改写文件,确认后再放行);上一版安全的不能沿用 —— 进 / 留在编辑模式前当场确认
-  if (tab.milkdownUnsafePending && tab.milkdownUnsafe) return 'source';
-  return isTabMilkdownUnsafe(tab) ? 'source' : 'edit';
+  if (tab.milkdownUnsafePending && tab.milkdownUnsafe) return true;
+  if (peekOnly && tab.milkdownUnsafePending) return peekIrregularGfmTable(tab.content) === true;
+  return isTabMilkdownUnsafe(tab);
+}
+
+/** 所选为编辑模式、tab 因内容不安全(不是因为较大)正留在源码。 */
+function isUnsafeHeldInSource(mode: EditorMode, tab: EditorTab): boolean {
+  return mode === 'edit' && isMarkdownPath(tab.filePath) && !isLargeForced(tab) && unsafeHoldsSource(tab, true);
+}
+
+/** 该 tab 的源码编辑器有焦点(任一编辑器组)。 */
+function sourceViewHasFocus(tabId: string): boolean {
+  return liveEditorViewsOf(tabId).some((v) => v.view.hasFocus);
+}
+
+/**
+ * prev → next 的内容 / 结论变化时,prev 正因不安全留在源码且用户已在其中操作 —— 本次是用户改动(edited:输入、接受冲突),或
+ * 结论变化(打开后的延后确认 / 外部重读)时源码编辑器有焦点 —— 则锁定源码(unsafeSourceLock),不让内容变安全时自动换引擎。
+ * 打开后尚未操作、焦点也不在编辑器里时照常放行(换引擎无损)。
+ */
+function withHeldSource(mode: EditorMode, prev: EditorTab, next: EditorTab, edited: boolean): EditorTab {
+  if (next.unsafeSourceLock !== undefined || !isUnsafeHeldInSource(mode, prev)) return next;
+  if (!edited && !sourceViewHasFocus(prev.id)) return next;
+  return { ...next, unsafeSourceLock: isTabMergeConflict(prev) ? 'conflict' : 'unsafe' };
+}
+
+/** 外部重读的新内容出现了旧内容没有的不安全原因(线性快判)。 */
+function gainsUnsafeReason(prev: EditorTab, content: string): boolean {
+  if (!isMarkdownPath(prev.filePath)) return false;
+  const before = milkdownUnsafeReasons(prev.content);
+  for (const r of milkdownUnsafeReasons(content)) if (!before.has(r)) return true;
+  return false;
 }
 
 /**

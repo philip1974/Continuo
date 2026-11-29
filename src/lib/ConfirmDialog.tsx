@@ -10,6 +10,8 @@ interface ConfirmDialogProps {
   description: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** 只有确认按钮(说明性的提示框,如「无法切换,原因 …」:确认 = 知道了);Esc / 遮罩点击仍走 onCancel。 */
+  hideCancel?: boolean;
   destructive?: boolean;
   /**
    * 初始焦点(回车 / 空格默认执行哪个)。缺省:非 destructive → 确认,destructive → 取消。
@@ -48,6 +50,7 @@ function ConfirmDialogBody({
   description,
   confirmLabel,
   cancelLabel,
+  hideCancel = false,
   destructive = false,
   defaultAction = destructive ? 'cancel' : 'confirm',
   onConfirm,
@@ -100,16 +103,18 @@ function ConfirmDialogBody({
             {alternativeLabel}
           </Button>
         )}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onCancel}
-          // 数据完整性:destructive 确认框常在用户操作后异步弹出(Cmd+S 遇外部修改 →「仍然覆盖」),
-          // 用户继续打的空格 / 回车会激活焦点按钮 —— 初始焦点放在取消,破坏性操作须显式选择(defaultAction 缺省)。
-          data-autofocus={defaultAction === 'cancel' ? true : undefined}
-        >
-          {cancelText}
-        </Button>
+        {!hideCancel && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onCancel}
+            // 数据完整性:destructive 确认框常在用户操作后异步弹出(Cmd+S 遇外部修改 →「仍然覆盖」),
+            // 用户继续打的空格 / 回车会激活焦点按钮 —— 初始焦点放在取消,破坏性操作须显式选择(defaultAction 缺省)。
+            data-autofocus={defaultAction === 'cancel' ? true : undefined}
+          >
+            {cancelText}
+          </Button>
+        )}
         <Button
           variant={destructive ? 'danger' : 'primary'}
           size="sm"

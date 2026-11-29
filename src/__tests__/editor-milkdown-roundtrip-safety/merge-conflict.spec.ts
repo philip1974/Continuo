@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { hasMergeConflict, scanMergeConflicts } from '../../lib/merge-conflict-markers';
 import { isMilkdownUnsafe, quickMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
-import { createTab, getEffectiveMode, useEditorStore } from '../../stores/editor.store';
+import { createTab, getEffectiveMode, isTabMilkdownUnsafe, useEditorStore } from '../../stores/editor.store';
 
 const conflict = '# Notes\n\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\n\nTail.\n';
 
@@ -106,17 +106,42 @@ describe('merge conflict marker detection (VSCode merge-conflict rules)', () => 
 });
 
 describe('editor store: conflicted Markdown stays in Source until resolved', () => {
-  it('forces Source in Edit mode, and unlocks Edit once every marker is removed', () => {
+  it('forces Source in Edit mode; resolving it in Source keeps Source (locked) until Edit is chosen', () => {
     const path = '/work/conflict.md';
     useEditorStore.setState({ tabs: [createTab(path, conflict)], activeTabId: path, mode: 'edit' });
     const tab = (): ReturnType<typeof createTab> => useEditorStore.getState().tabs[0]!;
     expect(getEffectiveMode(tab())).toBe('source');
-    // 删掉开始标记:剩下的已不是完整冲突块(VSCode 也不再识别),按普通文档判定
+    // 删掉开始标记:剩下的已不是完整冲突块(VSCode 也不再识别),按普通文档判定 —— 但用户正在源码里操作,不自动换成 Milkdown
     useEditorStore.getState().updateContent(path, '# Notes\n\nours\n=======\ntheirs\n>>>>>>> feature\n\nTail.\n');
-    expect(getEffectiveMode(tab())).toBe('edit');
+    expect(isTabMilkdownUnsafe(tab())).toBe(false);
+    expect(tab().unsafeSourceLock).toBe('conflict');
+    expect(getEffectiveMode(tab())).toBe('source');
     useEditorStore.getState().updateContent(path, conflict);
     expect(getEffectiveMode(tab())).toBe('source');
     useEditorStore.getState().updateContent(path, '# Notes\n\nours\n\nTail.\n');
+    expect(getEffectiveMode(tab())).toBe('source');
+    // 用户主动选编辑 → 解锁
+    useEditorStore.getState().unlockUnsafeSource(path);
     expect(getEffectiveMode(tab())).toBe('edit');
+  });
+
+  it('"switch anyway" survives an external write with the same reasons, and is dropped when it adds a new one', () => {
+    const path = '/work/fm.md';
+    useEditorStore.setState({ tabs: [createTab(path, '---\nid: a\n---\n# T\n')], activeTabId: path, mode: 'edit' });
+    const tab = (): ReturnType<typeof createTab> => useEditorStore.getState().tabs[0]!;
+    useEditorStore.getState().acceptUnsafeEdit(path);
+    expect(getEffectiveMode(tab())).toBe('edit');
+    useEditorStore.getState().reloadFromDisk(path, '---\nid: b\n---\n# T2\n');
+    expect(getEffectiveMode(tab())).toBe('edit');
+    useEditorStore.getState().reloadFromDisk(path, '---\nid: b\n---\n# T2 [[Wiki]]\n');
+    expect(tab().unsafeEditAccepted).toBe(false);
+    expect(getEffectiveMode(tab())).toBe('source');
+  });
+
+  it('a conflict is never exempted by "switch anyway"', () => {
+    const path = '/work/conflict2.md';
+    useEditorStore.setState({ tabs: [createTab(path, conflict)], activeTabId: path, mode: 'edit' });
+    useEditorStore.getState().acceptUnsafeEdit(path);
+    expect(getEffectiveMode(useEditorStore.getState().tabs[0]!)).toBe('source');
   });
 });

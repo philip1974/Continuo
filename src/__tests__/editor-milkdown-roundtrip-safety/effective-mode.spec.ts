@@ -64,11 +64,18 @@ describe('getEffectiveMode for unsafe markdown', () => {
 // 第七十五轮审计 A1:不规整表格(某行格数 ≠ 表头)同 frontmatter 一样锁源码模式;在源码模式里改成规整后即可进编辑模式。
 describe('getEffectiveMode for irregular tables', () => {
   const irregular = '| h1 | h2 |\n|---|---|\n| a | b |\n| c | d | e |\n';
-  it('forces edit to source; a regular table no longer does', () => {
+  it('forces edit to source; a regular table no longer does (a fresh tab opens in Edit; a fixed one stays in Source until Edit is chosen)', () => {
     useEditorStore.getState().openTab(createTab('/work/table.md', irregular));
     useEditorStore.getState().setMode('edit');
     expect(getEffectiveMode(activeTab())).toBe('source');
-    useEditorStore.getState().updateContent('/work/table.md', '| h1 | h2 |\n|---|---|\n| a | b |\n| c | d \\| e |\n');
+    const fixed = '| h1 | h2 |\n|---|---|\n| a | b |\n| c | d \\| e |\n';
+    useEditorStore.getState().updateContent('/work/table.md', fixed);
+    // 在被迫进入的源码里修好:本会话内留在源码(不自动换引擎),用户主动选编辑才换
+    expect(getEffectiveMode(activeTab())).toBe('source');
+    expect(activeTab()?.unsafeSourceLock).toBe('unsafe');
+    useEditorStore.getState().unlockUnsafeSource('/work/table.md');
+    expect(getEffectiveMode(activeTab())).toBe('edit');
+    useEditorStore.getState().openTab(createTab('/work/regular.md', fixed));
     expect(getEffectiveMode(activeTab())).toBe('edit');
   });
 });

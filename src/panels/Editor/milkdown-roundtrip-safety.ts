@@ -47,6 +47,23 @@ export function quickMilkdownUnsafe(content: string): boolean | null {
   return hasIrregularTableCandidate(body) ? null : false;
 }
 
+/** 不安全的原因(milkdownUnsafeReasons)。 */
+export type MilkdownUnsafeReason = 'frontmatter' | 'conflict' | 'wikiLink' | 'linkDefinition' | 'table';
+
+/**
+ * 内容里出现的不安全原因(线性,不解析;不规整表格按候选算 —— 偏向不安全)。外部重读后判断是否出现了确认「仍然切换」时没有的新原因。
+ */
+export function milkdownUnsafeReasons(content: string): Set<MilkdownUnsafeReason> {
+  const out = new Set<MilkdownUnsafeReason>();
+  if (hasYamlFrontmatter(content)) out.add('frontmatter');
+  if (hasMergeConflict(content)) out.add('conflict');
+  const body = stripCode(content);
+  if (hasWikiLink(body)) out.add('wikiLink');
+  if (hasLinkDefinition(body)) out.add('linkDefinition');
+  if (hasIrregularTableCandidate(body)) out.add('table');
+  return out;
+}
+
 /** 表格行按未转义的 `|` 拆成单元格(去掉首尾竖线与两侧空白)。GFM 里行内代码中的 `|` 同样拆格。 */
 export function splitTableRow(line: string): string[] {
   let s = line.trim();
@@ -129,6 +146,11 @@ const MAX_PARSED_DOCS = 4;
  * micromark 语法与事件(mdast 的表格行 = tableRow、格 = tableHeader / tableData),只数格不建 mdast —— 建树对长列表是超线性的
  *(4 空格嵌套大纲 100KB:mdast 约 1.6s,数事件约 0.3s)。
  */
+/** hasIrregularGfmTable 对 doc 已解析过的结果(只查记忆,不解析);没解析过 → undefined。 */
+export function peekIrregularGfmTable(doc: string): boolean | undefined {
+  return parsedDocs.get(doc);
+}
+
 export function hasIrregularGfmTable(doc: string): boolean {
   const cached = parsedDocs.get(doc);
   if (cached !== undefined) {

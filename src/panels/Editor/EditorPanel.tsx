@@ -15,7 +15,9 @@ import {
   getEffectiveMode,
   groupActiveTabIdOf,
   groupTabsOf,
+  isTabMergeConflict,
   isTabMilkdownTooLarge,
+  isTabMilkdownUnsafe,
   isSvgShownAsText,
   isTabOpenInOtherGroup,
   isTabSticky,
@@ -30,8 +32,7 @@ import { isMarkdownPath } from './editor-path-utils';
 import { basename } from '@/lib/path-cross';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { isInsideMenu } from '@/lib/menu-focus';
-import { hasMergeConflict } from '@/lib/merge-conflict-markers';
-import { SegmentedControl, type SegmentedControlOption } from '@/design';
+import { Button, SegmentedControl, type SegmentedControlOption } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { focusActiveEditor, requestEditorFocus } from './editor-focus-registry';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
@@ -255,6 +256,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     [closeStoreTab, groupId],
   );
   const acceptUnsafeEdit = useEditorStore((s) => s.acceptUnsafeEdit);
+  const unlockUnsafeSource = useEditorStore((s) => s.unlockUnsafeSource);
   const confirmMilkdownUnsafe = useEditorStore((s) => s.confirmMilkdownUnsafe);
   const acceptLargeMilkdown = useEditorStore((s) => s.acceptLargeMilkdown);
   // 引擎 lazy 实例 + 重试代数:重试新建失败引擎的 lazy 实例,并换 key 重挂错误边界。
@@ -831,21 +833,40 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
 
   // Unsafe markdown cannot be opened in Milkdown without an explicit warning.
   const [unsafeEditConfirmOpen, setUnsafeEditConfirmOpen] = useState(false);
-  // 横幅 / 确认框按原因给文案:含合并冲突标记的单独说明(只在横幅或确认框显示时扫描,线性)
-  const conflictMarkers =
-    (forcedSource || unsafeEditConfirmOpen) && activeTab !== null && hasMergeConflict(activeTab.content);
+  // 横幅 / 确认框按原因给文案:含合并冲突标记的单独说明(读派生缓存)
+  const conflictMarkers = (forcedSource || unsafeEditConfirmOpen) && isTabMergeConflict(activeTab);
+  // 被锁在源码(用户在被迫进入的源码里操作过)而内容已安全:横幅改成「可切换到编辑模式」并给按钮(不自动换引擎)
+  const sourceLockResolved =
+    forcedSource &&
+    activeTab !== null &&
+    activeTab.unsafeSourceLock !== undefined &&
+    !conflictMarkers &&
+    !activeTab.milkdownUnsafePending &&
+    !isTabMilkdownUnsafe(activeTab);
   const requestModeChange = useCallback(
     (next: EditorMode) => {
       // 按 store 里的当前内容取权威结论(防抖中的待确认结论当场解析并写回):刚打完字就切编辑模式也照样确认
-      const tab = findEditorFileTabById(useEditorStore.getState().tabs, activeTabIdForMode ?? null);
-      if (next === 'edit' && tab !== null && !tab.unsafeEditAccepted && confirmMilkdownUnsafe(tab.id)) {
-        setUnsafeEditConfirmOpen(true);
-        return;
+      const id = activeTabIdForMode ?? null;
+      if (next === 'edit' && id !== null && findEditorFileTabById(useEditorStore.getState().tabs, id) !== null) {
+        const unsafe = confirmMilkdownUnsafe(id);
+        const tab = findEditorFileTabById(useEditorStore.getState().tabs, id)!;
+        // 合并冲突:不提供「仍然切换」(冲突标记必须原样保留),确认框只说明原因
+        if (unsafe && (isTabMergeConflict(tab) || !tab.unsafeEditAccepted)) {
+          setUnsafeEditConfirmOpen(true);
+          return;
+        }
+        // 主动选编辑:解除「留在源码」
+        unlockUnsafeSource(id);
       }
       applyMode(next);
     },
-    [applyMode, activeTabIdForMode, confirmMilkdownUnsafe],
+    [applyMode, activeTabIdForMode, confirmMilkdownUnsafe, unlockUnsafeSource],
   );
+  // 横幅里的「切换到编辑模式」:按钮随横幅消失,焦点交给切换后的编辑器(不掉到 body)
+  const switchToEditFromBanner = useCallback(() => {
+    requestModeChange('edit');
+    if (activeTabIdForMode !== undefined) requestEditorFocus(activeTabIdForMode, groupId);
+  }, [requestModeChange, activeTabIdForMode, groupId]);
   // 命令 markdown.switchTo*Mode(BDD: src/__tests__/command-discoverability/):与模式切换控件同一路径;活动 tab 不是 Markdown → 忽略。
   useEffect(
     () =>
@@ -1002,8 +1023,23 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         </div>
       ) : (
         forcedSource && (
-          <div className="bg-panel-soft px-4 py-2 text-xs text-fg-muted">
-            {translate(conflictMarkers ? 'panels.editor.milkdownUnsafe.conflictBanner' : 'panels.editor.milkdownUnsafe.banner')}
+          <div className="flex items-center gap-3 bg-panel-soft px-4 py-2 text-xs text-fg-muted" data-milkdown-unsafe-banner="">
+            <span className="min-w-0 flex-1">
+              {translate(
+                sourceLockResolved
+                  ? activeTab.unsafeSourceLock === 'conflict'
+                    ? 'panels.editor.milkdownUnsafe.resolvedConflictBanner'
+                    : 'panels.editor.milkdownUnsafe.resolvedBanner'
+                  : conflictMarkers
+                    ? 'panels.editor.milkdownUnsafe.conflictBanner'
+                    : 'panels.editor.milkdownUnsafe.banner',
+              )}
+            </span>
+            {sourceLockResolved && (
+              <Button variant="secondary" size="sm" onClick={switchToEditFromBanner}>
+                {translate('panels.editor.milkdownUnsafe.switchToEdit')}
+              </Button>
+            )}
           </div>
         )
       )}
@@ -1119,14 +1155,18 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         onConfirm={() => settleRevert(true)}
         onCancel={() => settleRevert(false)}
       />
+      {/* 合并冲突:只说明原因(没有「仍然切换」——Milkdown 会改写冲突标记);其它原因:可「仍然切换」 */}
       <ConfirmDialog
         open={unsafeEditConfirmOpen}
-        title={translate('panels.editor.milkdownUnsafe.modalTitle')}
+        title={translate(
+          conflictMarkers ? 'panels.editor.milkdownUnsafe.conflictModalTitle' : 'panels.editor.milkdownUnsafe.modalTitle',
+        )}
         description={translate(
           conflictMarkers ? 'panels.editor.milkdownUnsafe.conflictModalBody' : 'panels.editor.milkdownUnsafe.modalBody',
         )}
-        confirmLabel={translate('panels.editor.milkdownUnsafe.switchAnyway')}
-        onConfirm={confirmUnsafeEdit}
+        confirmLabel={translate(conflictMarkers ? 'common.ok' : 'panels.editor.milkdownUnsafe.switchAnyway')}
+        hideCancel={conflictMarkers}
+        onConfirm={conflictMarkers ? () => setUnsafeEditConfirmOpen(false) : confirmUnsafeEdit}
         onCancel={() => setUnsafeEditConfirmOpen(false)}
       />
     </div>
