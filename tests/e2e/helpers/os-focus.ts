@@ -48,11 +48,16 @@ export async function expectOsFocus(
     return true;
   } catch (err) {
     if (await canAppTakeOsFocus(app)) throw err;
-    const info = test.info();
-    info.annotations.push({ type: 'focus', description: '应用拿不到系统焦点(别的应用在前台),未验证窗口焦点' });
-    recordUnverifiedFocus(info.titlePath.join(' › '));
+    markFocusUnverified('应用拿不到系统焦点(别的应用在前台),未验证窗口焦点');
     return false;
   }
+}
+
+/** 一条焦点相关断言因系统焦点不受本用例控制而没验证:记 annotation,并进全部跑完后的汇总告警(helpers/focus-summary.ts)。 */
+export function markFocusUnverified(description: string): void {
+  const info = test.info();
+  info.annotations.push({ type: 'focus', description });
+  recordUnverifiedFocus(info.titlePath.join(' › '));
 }
 
 /** `page` 所在窗口拿到系统焦点(document.hasFocus();须先关掉该页的焦点模拟)。 */

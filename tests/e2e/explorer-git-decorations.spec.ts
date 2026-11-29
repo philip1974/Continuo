@@ -19,6 +19,7 @@ import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
+import { expectPageOsFocus, markFocusUnverified } from './helpers/os-focus';
 
 const row = (window: Page, name: string) =>
   window.locator('[role=treeitem]').filter({ has: window.locator('span.truncate', { hasText: new RegExp(`^${name.replace(/\./g, '\\.')}$`) }) });
@@ -122,11 +123,18 @@ test('不触发窗口获焦地换根(打开最近 / 首次打开):新根的装�
     const cdp = await win.context().newCDPSession(win);
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
+    // 窗口先拿到系统焦点,之后才没有 focus 事件可发(应用不在前台时,别的应用退出 / 让出前台会把焦点交回本窗口、发 focus 事件,
+    // 与换根无关)。拿不到(已记 annotation、进汇总)→ 跳过末尾的 focus 计数断言,装饰断言照常
+    const osFocused = await expectPageOsFocus(app, win);
     await expect(nameOf(win, 'top.ts')).toHaveClass(/\btext-git-modified\b/, { timeout: 15_000 });
-    // 之后不再有窗口 focus 事件:换根后的装饰只能来自换根本身的查询
+    // 之后不再有窗口 focus 事件:换根后的装饰只能来自换根本身的查询。用例里的点击走 CDP 派发,不激活窗口、不产生 focus 事件;
+    // blur 计数:中途被别的应用抢走前台(之后再拿回会发 focus)时计数断言不成立
     await win.evaluate(() => {
-      (globalThis as { __e2eWindowFocusCount?: number }).__e2eWindowFocusCount = 0;
-      window.addEventListener('focus', () => ((globalThis as { __e2eWindowFocusCount?: number }).__e2eWindowFocusCount! += 1));
+      const g = globalThis as { __e2eWindowFocusCount?: number; __e2eWindowBlurCount?: number };
+      g.__e2eWindowFocusCount = 0;
+      g.__e2eWindowBlurCount = 0;
+      window.addEventListener('focus', () => (g.__e2eWindowFocusCount! += 1));
+      window.addEventListener('blur', () => (g.__e2eWindowBlurCount! += 1));
     });
 
     const openRecent = async (dir: string) => {
@@ -160,7 +168,13 @@ test('不触发窗口获焦地换根(打开最近 / 首次打开):新根的装�
     await expect(row(win, 'fresh.ts')).toBeVisible({ timeout: 10_000 });
     await expect(nameOf(win, 'fresh.ts')).toHaveClass(/\btext-git-untracked\b/, { timeout: DECO_TIMEOUT });
 
-    expect(await win.evaluate(() => (globalThis as { __e2eWindowFocusCount?: number }).__e2eWindowFocusCount)).toBe(0);
+    const counts = await win.evaluate(() => {
+      const g = globalThis as { __e2eWindowFocusCount?: number; __e2eWindowBlurCount?: number };
+      return { focus: g.__e2eWindowFocusCount, blur: g.__e2eWindowBlurCount };
+    });
+    // 开头没拿到系统焦点的已记未验证
+    if (osFocused && counts.blur === 0) expect(counts.focus).toBe(0);
+    else if (osFocused) markFocusUnverified('中途失去系统焦点(别的应用抢到前台),未验证换根不触发窗口获焦');
   } finally {
     await closeDiscardingUnsaved(app).catch(() => undefined);
     for (const d of tmp) rmSync(d, { recursive: true, force: true });

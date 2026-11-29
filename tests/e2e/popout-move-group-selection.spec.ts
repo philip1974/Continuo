@@ -11,6 +11,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
+import { expectPageOsFocus } from './helpers/os-focus';
 
 const MOVE_GROUP = 'workbench.action.moveEditorGroupToNewWindow';
 
@@ -90,13 +91,15 @@ async function popOutActiveGroup(app: ElectronApplication, win: Page): Promise<P
   return popout;
 }
 
-/** 焦点在 page 的编辑器里(弹出 / 收回后焦点交给编辑器)。 */
-async function expectEditorFocused(page: Page, selector: string): Promise<void> {
+/**
+ * 焦点在 page 的编辑器里(弹出 / 收回后焦点交给编辑器):页面焦点元素硬断言;窗口拿到系统焦点走 expectPageOsFocus —— 应用不在前台
+ *(别的应用 / 并发的另一套 Electron 测试在前台)时拿不到,记 annotation 进汇总、不中止用例(见 helpers/os-focus.ts)。
+ */
+async function expectEditorFocused(app: ElectronApplication, page: Page, selector: string): Promise<void> {
   await expect
-    .poll(() => page.evaluate((sel) => document.hasFocus() && document.activeElement?.closest(sel) != null, selector), {
-      timeout: 10_000,
-    })
+    .poll(() => page.evaluate((sel) => document.activeElement?.closest(sel) != null, selector), { timeout: 10_000 })
     .toBe(true);
+  await expectPageOsFocus(app, page);
 }
 
 const LONG = Array.from({ length: 200 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n') + '\n';
@@ -113,7 +116,7 @@ test('代码文件:⌘\\ 拆分后将组移到新窗口 → 直接输入落在�
 
   // 弹出:直接打字
   const child = await popOutActiveGroup(app, win);
-  await expectEditorFocused(child, '.cm-content');
+  await expectEditorFocused(app, child, '.cm-content');
   // 子窗获焦后等一会儿(此前子窗随后报告的起点选区在这段时间里覆盖 state)
   await child.waitForTimeout(500);
   await child.keyboard.type('AA');
@@ -127,7 +130,7 @@ test('代码文件:⌘\\ 拆分后将组移到新窗口 → 直接输入落在�
   }, child.url());
   await expect.poll(() => app.windows().length, { timeout: 10_000 }).toBe(1);
   await focusWindowOf(app, win);
-  await expectEditorFocused(win, '.cm-content');
+  await expectEditorFocused(app, win, '.cm-content');
   await win.waitForTimeout(500);
   await win.keyboard.type('BB');
   const active = win.locator('[data-editor-panel-root] .cm-content:focus');
@@ -138,7 +141,7 @@ test('代码文件:⌘\\ 拆分后将组移到新窗口 → 直接输入落在�
 
   // 再弹出一次
   const again = await popOutActiveGroup(app, win);
-  await expectEditorFocused(again, '.cm-content');
+  await expectEditorFocused(app, again, '.cm-content');
   await again.waitForTimeout(500);
   await again.keyboard.type('CC');
   await expect.poll(() => cmProbe(content(again), [1, 150])).toEqual({
@@ -160,7 +163,7 @@ test('Markdown 编辑模式:将组移到新窗口 → 直接输入落在原光�
   await win.keyboard.press('End');
 
   const child = await popOutActiveGroup(app, win);
-  await expectEditorFocused(child, '.ProseMirror');
+  await expectEditorFocused(app, child, '.ProseMirror');
   await child.waitForTimeout(500);
   await child.keyboard.type('ZZ');
   await expect(child.locator('.ProseMirror p', { hasText: 'para 40 textZZ' })).toHaveCount(1, { timeout: 10_000 });

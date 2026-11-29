@@ -9,6 +9,7 @@ import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
+import { expectOsFocus } from './helpers/os-focus';
 
 const isMac = process.platform === 'darwin';
 const NEXT = isMac ? 'Meta+Shift+BracketRight' : 'Control+PageDown';
@@ -317,6 +318,12 @@ test('popout 子窗:⇧⌘] / ⇧⌘[ 只在本窗口的终端间轮转 —— �
 
   // 主窗:只在主窗的两个终端间轮转,不跳进子窗(子窗的终端保持不变、应用不激活子窗)
   await focusWindowBestEffort(app, win, false);
+  // mac 上 ⇧⌘] / ⇧⌘[ 是应用菜单快捷键,作用于系统 key window(见 electron/main/menu-keybindings.ts):应用不在前台时主窗当不了
+  // key window,按键落到上面获焦过的子窗 —— 拿不到系统焦点(已记 annotation、进汇总)就验证不了,到此为止(前面的断言已跑完)。
+  // 看 BrowserWindow#isFocused(key window)而不是页面的 document.hasFocus():CDP 派发过输入的页面即使窗口没有系统焦点也报 true
+  const mainIsKeyWindow = () =>
+    app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('popout=1') === false);
+  if (isMac && !(await expectOsFocus(app, mainIsKeyWindow))) return;
   await focusTerminalTab(win, mainTerms[0]!);
   const mainActivations = await recordWindowActivations(app);
   for (let i = 1; i <= 3; i++) {

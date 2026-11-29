@@ -9,6 +9,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
+import { expectOsFocus } from './helpers/os-focus';
 
 const apps: ElectronApplication[] = [];
 const dirs: string[] = [];
@@ -20,6 +21,26 @@ test.afterEach(async () => {
 
 const focusedUrl = (app: ElectronApplication): Promise<string | null> =>
   app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL() ?? null);
+
+/**
+ * 记录此后应用对窗口调用的 BrowserWindow#focus(被激活窗口的 URL),返回读取函数。用来断言应用激活了哪个窗口 —— 与系统焦点
+ *(getFocusedWindow,应用不在前台时一直是 null)无关。
+ */
+async function recordWindowFocusCalls(app: ElectronApplication): Promise<() => Promise<string[]>> {
+  await app.evaluate(({ BrowserWindow }) => {
+    const g = globalThis as unknown as { __e2eFocusCalls?: string[]; __e2eFocusHooked?: boolean };
+    g.__e2eFocusCalls = [];
+    if (g.__e2eFocusHooked) return;
+    g.__e2eFocusHooked = true;
+    const proto = BrowserWindow.prototype as unknown as { focus: (this: Electron.BrowserWindow) => void };
+    const orig = proto.focus;
+    proto.focus = function (this: Electron.BrowserWindow) {
+      g.__e2eFocusCalls?.push(this.webContents.getURL());
+      return orig.call(this);
+    };
+  });
+  return () => app.evaluate(() => (globalThis as unknown as { __e2eFocusCalls?: string[] }).__e2eFocusCalls ?? []);
+}
 
 async function openRecentAndPick(win: Page, name: string): Promise<void> {
   await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.openRecent'));
@@ -59,9 +80,15 @@ test('⌘Enter → 在新窗口打开,本窗口 root 不变;再对已在新窗�
   await app.evaluate(({ BrowserWindow }, url) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === url)!.focus();
   }, win.url());
-  await expect.poll(() => focusedUrl(app)).toBe(win.url());
+  // 系统焦点(getFocusedWindow)取决于应用是否在前台:拿不到时记 annotation 进汇总、不中止(见 helpers/os-focus.ts)
+  await expectOsFocus(app, () => focusedUrl(app), win.url());
+  const focusCalls = await recordWindowFocusCalls(app);
   await openRecentAndPick(win, path.basename(other));
-  await expect.poll(() => focusedUrl(app), { timeout: 10_000 }).toBe(second.url());
+  // 产品行为:应用把第二个窗口激活(BrowserWindow#focus),与应用此刻在不在前台无关
+  await expect.poll(focusCalls, { timeout: 10_000 }).toContain(second.url());
   await win.waitForTimeout(500);
+  // 只激活了第二个窗口(在 expectOsFocus 之前取:它的探测窗口也走 BrowserWindow#focus)
+  expect(await focusCalls()).toEqual([second.url()]);
   expect(app.windows().length).toBe(2);
+  await expectOsFocus(app, () => focusedUrl(app), second.url());
 });
