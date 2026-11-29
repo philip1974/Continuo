@@ -37,6 +37,11 @@ export const FS_CHANNELS = {
   /** 递归复制(fs.cp recursive). */
   COPY: 'fs:copy',
   SELECT_DIRECTORY: 'fs:select-directory',
+  /**
+   * 「打开文件…」的原生打开对话框(可多选文件;VSCode workbench.action.files.openFile):返回选定的绝对路径(取消 → null)。
+   * 无参数:路径只来自 main 弹出的对话框,renderer 不能经此通道指定任何路径。
+   */
+  SELECT_FILES: 'fs:select-files',
   /** 另存为的原生保存对话框:返回选定路径(取消 → null),不写盘. */
   SHOW_SAVE_DIALOG: 'fs:show-save-dialog',
   /**

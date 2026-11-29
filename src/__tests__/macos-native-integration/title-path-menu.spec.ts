@@ -76,7 +76,7 @@ beforeEach(() => {
   popout = fakeWindow('dock-popout-1', main);
   electronMock.allWindows = [main, popout];
   electronMock.senderToWindow.set(sender, main);
-  registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn() });
+  registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
 });
 afterEach(() => {
   setPlatform(realPlatform);

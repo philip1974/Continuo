@@ -106,6 +106,10 @@ export function appMenuTemplate(
       click: () => actions.newWindow(),
     },
     SEPARATOR,
+    // 打开文件…(VSCode workspaceActions OpenFileAction,2_open 组首项;可多选文件,工作区外的文件同样打开)。VSCode mac 菜单此处是
+    //「打开…」(openFileFolder,⌘O,文件和文件夹都可选)、Windows / Linux 是「打开文件… Ctrl+O」;Continuo 以文件夹为中心,⌘O / Ctrl+O
+    // 保留给「打开文件夹」(用户习惯与和弦缺失:VSCode Windows / Linux 的打开文件夹是 Ctrl+K Ctrl+O 和弦),本项不设默认键。
+    command('workbench.action.files.openFile', 'menu.file.open_file'),
     // 打开文件夹(VSCode 文件菜单同款 ⌘O):即 renderer 命令 workbench.action.files.openFolder(在当前窗口切换工作区,
     // 单飞 / 失败提示 / 焦点交文件树都在命令里)。没有可用主窗(mac 关光窗口)→ 选定后在新窗口打开。
     command('workbench.action.files.openFolder', 'menu.file.open_folder', () => actions.openFolderInNewWindow()),

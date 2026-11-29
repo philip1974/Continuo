@@ -168,6 +168,8 @@ const copyInputSchema = z
 
 // select-directory 显式严格:接受 undefined,拒绝 {} 与其它值
 export const selectDirectoryInputSchema = z.undefined();
+// select-files 同上:不收任何参数(路径只来自对话框)
+export const selectFilesInputSchema = z.undefined();
 
 const watchInputSchema = z.object({ path: fsPath() }).strict();
 const unwatchInputSchema = z.object({ path: fsPath() }).strict();
@@ -417,6 +419,14 @@ export const makeSelectDirectoryHandler =
     );
     if (r.canceled || r.filePaths.length === 0) return null;
     return r.filePaths[0] ?? null;
+  };
+
+/** 「打开文件…」(VSCode pickFileAndOpen):可多选文件的打开对话框;取消 / 没选 → null。 */
+export const makeSelectFilesHandler =
+  <P>(deps: SelectDirectoryDeps<P>) => async (): Promise<string[] | null> => {
+    const r = await deps.showOpenDialog({ properties: ['openFile', 'multiSelections'] }, deps.parentWindow?.());
+    if (r.canceled || r.filePaths.length === 0) return null;
+    return [...r.filePaths];
   };
 
 /**
@@ -702,24 +712,22 @@ export function registerFsIpc(): void {
   safeHandle(FS_CHANNELS.MOVE, moveInputSchema, moveHandler);
   safeHandle(FS_CHANNELS.COPY, copyInputSchema, copyHandler);
 
+  // 选择文件夹 / 打开文件…共用:挂在发起窗口上(同另存为;popout 子窗里发起时挂子窗)。发送方不是主窗 → 获焦窗口(VSCode
+  // dialogMainService 同)。经 showOpenDialogRemembering:Electron 43+ 未给 defaultPath 时固定从「下载」打开,这里记住上次位置。
+  const openDialogDeps = (event: Electron.IpcMainInvokeEvent): SelectDirectoryDeps<BrowserWindow> => ({
+    parentWindow: () => {
+      const owner = trustedSenderWindow(event);
+      return (owner ? dialogParentFor(owner) : BrowserWindow.getFocusedWindow()) ?? undefined;
+    },
+    showOpenDialog: (opts, parent) =>
+      // adapter 抽象用 ReadonlyArray<string>,Electron 真 API 要窄字面量 enum,真接处补 type assertion。
+      showOpenDialogRemembering({ properties: opts.properties as Electron.OpenDialogOptions['properties'] }, parent),
+  });
   safeHandleWithCtx(FS_CHANNELS.SELECT_DIRECTORY, selectDirectoryInputSchema, (_input, { event }) =>
-    makeSelectDirectoryHandler({
-      // 挂在发起窗口上(同另存为;popout 子窗里发起时挂子窗)。发送方不是主窗 → 获焦窗口(VSCode dialogMainService 同)。
-      parentWindow: () => {
-        const owner = trustedSenderWindow(event);
-        return (owner ? dialogParentFor(owner) : BrowserWindow.getFocusedWindow()) ?? undefined;
-      },
-      showOpenDialog: (opts, parent) =>
-        // adapter 抽象用 ReadonlyArray<string>,Electron 真 API 要窄字面量 enum,
-        // 真接处补 type assertion。spec 已断言 properties 含 'openDirectory'。
-        // 经 showOpenDialogRemembering:Electron 43+ 未给 defaultPath 时固定从「下载」打开,这里记住上次位置。
-        showOpenDialogRemembering(
-          {
-            properties: opts.properties as Electron.OpenDialogOptions['properties'],
-          },
-          parent,
-        ),
-    })(),
+    makeSelectDirectoryHandler(openDialogDeps(event))(),
+  );
+  safeHandleWithCtx(FS_CHANNELS.SELECT_FILES, selectFilesInputSchema, (_input, { event }) =>
+    makeSelectFilesHandler(openDialogDeps(event))(),
   );
 
   // 另存为的保存对话框(只返回路径,写入仍走 fs:write-file;见 fs/save-dialog.ts)。

@@ -2,7 +2,7 @@
 // 用户不丢信任,UI 仍可用(无 pageerror)。UI 在持久化读完前即以 root=null 渲染空态,故先等就绪屏障
 // (Splash 消失)再断言;另有合法文件的对照用例证明同一路径能恢复出文件树。
 import { expect, test } from '@playwright/test';
-import { EXPLORER_NO_FOLDER_OPEN, explorerTreeItem } from './helpers/explorer';
+import { EXPLORER_NO_FOLDER_OPEN, explorerSidebar, explorerTreeItem } from './helpers/explorer';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,7 +20,7 @@ async function launchAndAssertEmpty(ud: string): Promise<void> {
   // 就绪屏障放行(Splash 已挂上又撤除;正常路径下意味着持久化已读完、root 已恢复,旁路见 helpers/app-ready)
   // 后再断言空态,避免首帧 root=null 的空态恒真。合法工作区对照用例证明同一屏障后会恢复出文件树。
   await waitForAppReady(win);
-  await expect(win.getByText(EXPLORER_NO_FOLDER_OPEN)).toBeVisible({
+  await expect(explorerSidebar(win).getByText(EXPLORER_NO_FOLDER_OPEN)).toBeVisible({
     timeout: 10_000,
   });
   expect(pageErrors).toEqual([]);
@@ -82,7 +82,7 @@ test('对照:合法 explorer.json(v1 + 存在的 ws)→ 恢复出文件树(证�
     await win.waitForLoadState('domcontentloaded');
     await waitForAppReady(win);
     await expect(explorerTreeItem(win, /^restored\.txt$/)).toBeVisible({ timeout: 10_000 });
-    await expect(win.getByText(EXPLORER_NO_FOLDER_OPEN)).toHaveCount(0);
+    await expect(explorerSidebar(win).getByText(EXPLORER_NO_FOLDER_OPEN)).toHaveCount(0);
     await app.close();
   } finally {
     rmSync(ws, { recursive: true, force: true });

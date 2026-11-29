@@ -30,9 +30,10 @@ import { openRecentRootInNewWindow, openRecentRootOrNotify } from '../Explorer/o
 import { useRecentRootMissingPrompt } from '../Explorer/RecentRootMissingDialog';
 import { recentRootAccessibleName, recentRootLabelParts } from '../Explorer/path-utils';
 import { WORKBENCH_NEW_UNTITLED_FILE_COMMAND } from '../Terminal/terminal-hotkeys';
+import { OPEN_FILE_COMMAND_ID } from '../Explorer/open-file-dialog';
 
-/** 打开文件…(VSCode workbench.action.files.openFile)。 */
-export const OPEN_FILE_COMMAND_ID = 'workbench.action.files.openFile';
+/** 打开文件…(VSCode workbench.action.files.openFile;命令见 Explorer/open-file-dialog)。 */
+export { OPEN_FILE_COMMAND_ID };
 /** 帮助: 文档(VSCode workbench.action.openDocumentationUrl)。 */
 export const OPEN_DOCUMENTATION_COMMAND_ID = 'workbench.action.openDocumentationUrl';
 

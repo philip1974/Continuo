@@ -7,6 +7,7 @@ import { useQuickOpenStore } from '@/plugins/quick-open/store';
 import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import { useOpenRecentStore } from '@/plugins/open-recent/store';
 import { useThemePickerStore } from '@/plugins/theme-picker/store';
+import { useLocalePickerStore } from '@/plugins/locale-picker/store';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
 export type EncodingPickRequest =
@@ -55,6 +56,7 @@ export function showEncodingPicker(request: EncodingPickRequest, selectedIndex?:
   useCommandPaletteStore.getState().close();
   useOpenRecentStore.getState().close();
   useThemePickerStore.getState().close();
+  useLocalePickerStore.getState().close();
   useEncodingPickerStore.getState().show(request, selectedIndex);
 }
 

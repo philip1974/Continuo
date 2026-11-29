@@ -125,7 +125,7 @@ describe('main 通道', () => {
   it('notify-theme 接受四值主题与五值模式;HC 底色 #000000 / #ffffff 推到所有窗口', async () => {
     const w = win();
     m.windows = [w];
-    registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn() });
+    registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
     await invoke(WINDOW_CHANNELS.NOTIFY_THEME, { theme: 'hcDark', mode: 'hcDark' });
     expect(w.setBackgroundColor).toHaveBeenLastCalledWith(WINDOW_BACKGROUND_COLORS.hcDark);
     expect(currentWindowBackgroundColor()).toBe('#000000');
@@ -137,7 +137,7 @@ describe('main 通道', () => {
 
   it('system 模式:新窗口底色按 OS 当前配色(含高对比度)', async () => {
     setPlatform('win32');
-    registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn() });
+    registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
     await invoke(WINDOW_CHANNELS.NOTIFY_THEME, { theme: 'dark', mode: 'system' });
     expect(currentWindowBackgroundColor()).toBe(WINDOW_BACKGROUND_COLORS.dark);
     // Windows 高对比度白:shouldUseInvertedColorScheme=false → HC 浅

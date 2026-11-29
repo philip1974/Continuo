@@ -39,11 +39,14 @@ describe('选择文件夹对话框的父窗口', () => {
       /parent && !parent\.isDestroyed\(\) \? dialog\.showOpenDialog\(parent, opts\) : dialog\.showOpenDialog\(opts\)/,
     );
     const fsIpc = read('electron/main/ipc/fs.ipc.ts');
-    const sel = fsIpc.slice(fsIpc.indexOf('safeHandleWithCtx(FS_CHANNELS.SELECT_DIRECTORY'));
-    const body = sel.slice(0, sel.indexOf('})(),'));
+    // 选择文件夹 / 打开文件…共用 openDialogDeps(event)
+    const deps = fsIpc.slice(fsIpc.indexOf('const openDialogDeps = (event'));
+    const body = deps.slice(0, deps.indexOf('\n  });'));
     expect(body).toMatch(/const owner = trustedSenderWindow\(event\);/);
     expect(body).toMatch(/\(owner \? dialogParentFor\(owner\) : BrowserWindow\.getFocusedWindow\(\)\) \?\? undefined/);
-    expect(body).toMatch(/showOpenDialogRemembering\([^]*?,\s*parent,\s*\)/);
+    expect(body).toMatch(/showOpenDialogRemembering\(\{[^]*?\}, parent\)/);
+    expect(fsIpc).toMatch(/makeSelectDirectoryHandler\(openDialogDeps\(event\)\)\(\)/);
+    expect(fsIpc).toMatch(/makeSelectFilesHandler\(openDialogDeps\(event\)\)\(\)/);
     // 另存为与选择文件夹共用同一父窗口规则
     expect(fsIpc).toMatch(/parentFor: dialogParentFor,/);
     const index = read('electron/main/index.ts');

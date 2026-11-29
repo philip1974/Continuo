@@ -2,7 +2,7 @@
 
 行为契约:**isOpen=true 时弹 Modal,展示搜索框 + 文件列表;打开/root 切换时异步 walk 工作区。
 query 输入用 VSCode 文件打分过滤排序(文件名优先、空格拆段,见 `quick-open-fuzzy-score`);ArrowUp/Down 移 selectedIndex,Enter 调
-openFileByPath + close(⌘Enter / ⌥Enter 在侧边打开,见 `open-to-side-from-pickers`)。无 root 显「请先在 Explorer 打开工作区」;扫描中显 spinner;
+openFileByPath + close(⌘Enter / ⌥Enter 在侧边打开,见 `open-to-side-from-pickers`)。无 root(未打开文件夹)列出最近打开的文件夹(见下);扫描中显 spinner;
 列表为空显「工作区无文件」/「无匹配文件」。候选扫描达上限(`QUICK_OPEN_MAX_FILES` = 50000)被截断 → 底部截断提示
 「只搜索了前 N 个文件」(有结果与无匹配时都显示)。**
 
@@ -20,7 +20,14 @@ openFileByPath + close(⌘Enter / ⌥Enter 在侧边打开,见 `open-to-side-fro
 ### 渲染态
 
 - isOpen=false → Modal 不渲染
-- isOpen=true + root=null → 「请先在 Explorer 打开工作区」
+- isOpen=true + root=null,无最近文件夹 → 「尚未打开文件夹。」(role=status)+「打开文件夹」按钮
+
+### 未打开文件夹(`quick-open-no-folder.spec.tsx`)
+
+- VSCode 空窗口 ⌘P(`anythingQuickAccess.ts`)只列本窗口的编辑器历史,否则「没有匹配的结果」;Continuo 无文件夹时没有编辑器历史,
+  刻意改列最近打开的文件夹(`recentRoots`,同「打开最近」),首行标「最近打开的文件夹」,可输入过滤,Enter / 单击经
+  `openRecentRootOrNotify` 打开并关闭(目录已不存在 → 照常提示)。
+- 没有最近的文件夹 / 都不匹配 →「尚未打开文件夹。」+「打开文件夹」按钮(执行 `workbench.action.files.openFolder`,用词同资源管理器)。
 - isOpen=true + root + walk 进行 + results=[] → spinner「扫描中…」
 - walk 完成 + results=[] → 「工作区无文件」
 - query 过滤后空 + results 非空 → 「无匹配文件」

@@ -23,7 +23,8 @@
 |---|---|---|---|---|
 | `explorer.newFile` | New File… | 资源管理器 | 无 | 同 VSCode(无默认键);⌘N 在 VSCode 是 `newUntitledFile`,Continuo 无 untitled 编辑器,不占用 |
 | `explorer.newFolder` | New Folder… | 资源管理器 | 无 | 同 VSCode |
-| `workbench.action.files.openFolder` | Open Folder… | 文件 | mod+O | VSCode mac ⌘O = 打开文件 / 文件夹;Continuo 没有「打开文件」,⌘O 只开文件夹 |
+| `workbench.action.files.openFile` | Open File… | 文件 | — | VSCode Win/Linux Ctrl+O;Continuo ⌘O 留给打开文件夹,不设默认键(BDD: `open-file-dialog/`) |
+| `workbench.action.files.openFolder` | Open Folder… | 文件 | mod+O | VSCode mac ⌘O = 打开…(文件 / 文件夹)、Win/Linux 打开文件夹是 Ctrl+K Ctrl+O 和弦;Continuo 以文件夹为中心,⌘O 只开文件夹 |
 | `workbench.view.explorer` | Show Explorer | 查看 | mod+⇧E | 同 VSCode |
 
 - 默认键(mac / 其它平台)不与任何其它命令的默认键、Quick Open / 命令面板保留键(⌘P / ⌘⇧P)、应用菜单 accelerator 重合

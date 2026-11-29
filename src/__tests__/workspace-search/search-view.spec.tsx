@@ -130,7 +130,7 @@ describe('去抖与取消', () => {
     type('foo');
     flush();
     expect(h.start).not.toHaveBeenCalled();
-    expect(screen.getByRole('status').textContent).toBe('请先在资源管理器中打开工作区');
+    expect(screen.getByRole('status').textContent).toBe('尚未打开文件夹。');
   });
 });
 
@@ -199,7 +199,7 @@ describe('换工作区(VSCode SearchView.onDidChangeFolderLocation:按新位置�
     await act(async () => vi.advanceTimersByTime(SEARCH_STALE_RETRY_MS * 3));
     expect(h.start.mock.calls.map((c) => c[2])).toEqual(['/w', '/w2']);
     setRoot(null);
-    expect(screen.getByRole('status').textContent).toBe('请先在资源管理器中打开工作区');
+    expect(screen.getByRole('status').textContent).toBe('尚未打开文件夹。');
   });
 
   it('根始终登记不上(重试用尽)→ 工作区根目录错误', async () => {

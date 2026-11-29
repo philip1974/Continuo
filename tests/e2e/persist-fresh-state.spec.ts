@@ -1,6 +1,6 @@
 // 首次启动:userData 中没有 explorer.json → 应用使用默认值、不抛页面错误.
 import { expect, test } from '@playwright/test';
-import { EXPLORER_NO_FOLDER_OPEN } from './helpers/explorer';
+import { EXPLORER_NO_FOLDER_OPEN, explorerSidebar } from './helpers/explorer';
 import { waitForAppReady } from './helpers/app-ready';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,7 +21,7 @@ test('fresh userData(无 explorer.json)→ EmptyWorkspace + 默认值不抛', as
     await waitForAppReady(win);
 
     // 默认 → EmptyWorkspace
-    await expect(win.getByText(EXPLORER_NO_FOLDER_OPEN)).toBeVisible({
+    await expect(explorerSidebar(win).getByText(EXPLORER_NO_FOLDER_OPEN)).toBeVisible({
       timeout: 10_000,
     });
     // sidebar 默认 open + width 280

@@ -20,6 +20,7 @@ import { useQuickOpenStore } from '@/plugins/quick-open/store';
 import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import { useOpenRecentStore } from '@/plugins/open-recent/store';
 import { useThemePickerStore } from './store';
+import { useLocalePickerStore } from '@/plugins/locale-picker/store';
 
 export const SELECT_THEME_COMMAND_ID = 'workbench.action.selectTheme';
 export const TOGGLE_LIGHT_DARK_THEMES_COMMAND_ID = 'workbench.action.toggleLightDarkThemes';
@@ -29,6 +30,7 @@ export function openThemePicker(): void {
   useQuickOpenStore.getState().close();
   useCommandPaletteStore.getState().close();
   useOpenRecentStore.getState().close();
+  useLocalePickerStore.getState().close();
   const store = useThemePickerStore;
   store.getState().open();
   store.setState({ selectedIndex: Math.max(0, THEME_MODES.indexOf(currentThemeMode())) });

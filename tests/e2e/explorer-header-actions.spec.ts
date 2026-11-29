@@ -54,7 +54,7 @@ test('点 ⋯ → 关闭文件夹 → 退回 EmptyWorkspace', async ({ window })
     .getByRole('menuitem', { name: EXPLORER_CLOSE_FOLDER })
     .click();
 
-  await expect(window.getByText(EXPLORER_NO_FOLDER_OPEN)).toBeVisible({
+  await expect(explorerSidebar(window).getByText(EXPLORER_NO_FOLDER_OPEN)).toBeVisible({
     timeout: 5_000,
   });
 });

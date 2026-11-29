@@ -106,6 +106,7 @@ import {
   type IpcWindowCreateInput,
   type WindowSwitchEntry,
   type WindowViewAction,
+  type HelpAction,
   type WindowViewActionTarget,
 } from '../shared/window-channels';
 import {
@@ -370,6 +371,8 @@ const api = {
       ipcRenderer.invoke(FS_CHANNELS.COPY, { src, dest }),
     selectDirectory: (): Promise<IpcResult<string | null>> =>
       ipcRenderer.invoke(FS_CHANNELS.SELECT_DIRECTORY),
+    /** 打开文件…:原生打开对话框(可多选文件);返回选定路径,取消 → null. */
+    selectFiles: (): Promise<IpcResult<string[] | null>> => ipcRenderer.invoke(FS_CHANNELS.SELECT_FILES),
     /** 另存为:原生保存对话框,defaultPath = 绝对路径或只有文件名(主目录下);返回选定路径,取消 → null(不写盘). */
     showSaveDialog: (defaultPath: string): Promise<IpcResult<string | null>> =>
       ipcRenderer.invoke(FS_CHANNELS.SHOW_SAVE_DIALOG, { defaultPath }),
@@ -712,6 +715,8 @@ const api = {
      * 对本窗口执行应用菜单 View 同款动作(重新加载 / 切换全屏);重新加载走脏确认。target.popoutName → 作用于本窗口打开的
      * 那个 dockview popout 子窗(子窗界面跑在本 renderer,IPC 发起方总是主窗)。
      */
+    /** 帮助菜单同款动作(文档 / 发行说明 / 报告问题 = main 里的固定链接;关于 = 「关于」对话框)。 */
+    helpAction: (action: HelpAction): Promise<IpcResult<void>> => ipcRenderer.invoke(WINDOW_CHANNELS.HELP_ACTION, { action }),
     viewAction: (action: WindowViewAction, target?: WindowViewActionTarget): Promise<IpcResult<void>> =>
       ipcRenderer.invoke(
         WINDOW_CHANNELS.VIEW_ACTION,

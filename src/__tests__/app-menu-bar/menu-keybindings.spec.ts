@@ -73,7 +73,7 @@ describe('main:window:set-menu-keybindings', () => {
     setMenuKeybindings({});
     rebuildAppMenu.mockClear();
     electronMock.handlers.clear();
-    registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu });
+    registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu, runHelpAction: vi.fn() });
   });
 
   it('键位变化 → 重建菜单;相同内容再推不重建', async () => {

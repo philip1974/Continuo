@@ -1,4 +1,4 @@
-// EditorWelcome(编辑区无 tab):VSCode 空编辑区水印式的下一步入口。无工作区 →「打开文件夹 ⌘O」「显示所有命令 ⇧⌘P」,
+// EditorWelcome(编辑区无 tab):VSCode 空编辑区水印式的下一步入口。无工作区 → 含「打开文件夹 ⌘O」「显示所有命令 ⇧⌘P」(五项见 first-run-entry-points),
 // 每项是可聚焦按钮;不再提示「在资源管理器中单击文件打开」。BDD: src/__tests__/editor-welcome/
 import { test, expect } from './fixtures/electron-app';
 import { EDITOR_NO_FILE_OPEN } from './helpers/editor';

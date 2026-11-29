@@ -6,7 +6,7 @@ import { installFileRequestGuard } from './lib/file-request-policy';
 import { showOpenDialogRemembering } from './lib/open-dialog';
 import { appMenuTemplate, type AppMenuActions } from './app-menu';
 import { installAppMenuE2eHook } from './app-menu-e2e';
-import { openHelpLink, showAboutDialog } from './help-links';
+import { HELP_LINKS, openHelpLink, showAboutDialog } from './help-links';
 import { LAYOUT_CHANNELS, WINDOW_ID_CHANNEL, type FlushRequestPayload } from '../shared/persistence-channels';
 import type {
   HandlerDetails,
@@ -1704,6 +1704,10 @@ app.whenReady().then(async () => {
     relaunchApp,
     reloadWindow: (win) => void reloadMainWindow(win, false),
     rebuildAppMenu,
+    runHelpAction: (action, win) => {
+      if (action === 'about') appMenuActions.showAbout(win);
+      else appMenuActions.openHelpLink(HELP_LINKS[action]);
+    },
   });
   // topic 16: 把 rebuildAppMenu 注入 i18n.ipc，setLocale 时菜单整体重建
   setMenuRebuilder(rebuildAppMenu);

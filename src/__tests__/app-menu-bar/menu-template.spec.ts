@@ -94,11 +94,13 @@ describe('菜单结构(对齐 VSCode mac 菜单栏)', () => {
     ]);
   });
 
-  it('文件:新建文本文件 / … / 打开最近的文件夹… / 重新打开已关闭的编辑器 / 清除最近打开… / 保存 / … / 自动保存 / 还原文件 / 关闭编辑器 / 关闭文件夹 / 关闭窗口', () => {
+  it('文件:新建文本文件 / 新建窗口 / 打开文件… / 打开文件夹… / … / 打开最近的文件夹… / 重新打开已关闭的编辑器 / 清除最近打开… / 保存 / … / 自动保存 / 还原文件 / 关闭编辑器 / 关闭文件夹 / 关闭窗口', () => {
     const file = commandsOf(submenu(template(true), 'menu.file.label'));
     expect(file).toEqual([
       'workbench.action.files.newUntitledFile',
       'menu.file.new_window',
+      // VSCode 2_open 组:打开文件…(order 1)在打开文件夹…(order 2)前
+      'workbench.action.files.openFile',
       'workbench.action.files.openFolder',
       'menu.file.open_folder_in_new_window',
       'workbench.action.openRecent',

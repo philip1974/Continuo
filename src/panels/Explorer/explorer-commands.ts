@@ -7,7 +7,9 @@
 // 默认键取舍:
 //   - 新建文件 / 新建文件夹无默认键(同 VSCode:explorer.newFile / newFolder 无默认键;⌘N 在 VSCode 是
 //     newUntitledFile,Continuo 没有 untitled 编辑器,不占用)。
-//   - 打开文件夹 mod+O(VSCode mac ⌘O = 打开文件 / 文件夹;Continuo 无「打开文件」,⌘O 只开文件夹)。
+//   - 打开文件夹 mod+O(VSCode mac ⌘O = 打开…(文件 / 文件夹),Windows / Linux Ctrl+O = 打开文件、打开文件夹是 Ctrl+K Ctrl+O 和弦;
+//     Continuo 以文件夹为中心且键位模型不支持和弦,⌘O / Ctrl+O 保留给打开文件夹)。
+//   - 打开文件…(workbench.action.files.openFile,见 open-file-dialog)无默认键(⌘O 已给打开文件夹)。
 //   - 显示资源管理器 mod+shift+E(同 VSCode)。
 //   - 打开最近的文件夹 workbench.action.openRecent:mac ⌃R(同 VSCode);Windows / Linux 不设默认键 —— VSCode 是 Ctrl+R,
 //     但 Continuo 应用菜单的「重新加载窗口」占用 CmdOrCtrl+R(菜单 accelerator 先于页面)。终端里 ⌃R 照常进 shell
@@ -27,6 +29,7 @@ import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import { useOpenRecentStore } from '@/plugins/open-recent/store';
 import { focusMainWindowFromPopout } from '@/shell/dock/main-window-focus';
 import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
+import { OPEN_FILE_COMMAND_ID, openFileFromDialog } from './open-file-dialog';
 
 export const NEW_FILE_COMMAND_ID = 'explorer.newFile';
 export const NEW_FOLDER_COMMAND_ID = 'explorer.newFolder';
@@ -125,6 +128,14 @@ export function explorerCommandSpecs(platform: Platform = detectPlatform()): Com
       category: 'Explorer',
       categoryKey: 'commands.explorer.category',
       fn: () => createInExplorer('dir'),
+    },
+    {
+      id: OPEN_FILE_COMMAND_ID,
+      title: 'Open File…',
+      titleKey: 'commands.file.open_file.title',
+      category: 'File',
+      categoryKey: 'commands.file.category',
+      fn: openFileFromDialog,
     },
     {
       ...OPEN_FOLDER_COMMAND,

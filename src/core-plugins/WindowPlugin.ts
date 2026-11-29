@@ -1,6 +1,6 @@
 // 内置 Window 插件(issue #23 Phase 1)。
 // 命令面板贡献"新窗口" / "在新窗口打开文件夹",Cmd+Shift+N 直开空 workspace 新窗口;另注册窗口 / dock 类命令与
-// 首选项:颜色主题 / 切换浅深(src/plugins/theme-picker/)。
+// 首选项:颜色主题 / 切换浅深(src/plugins/theme-picker/)、配置显示语言(src/plugins/locale-picker/)与帮助类命令。
 
 import { Plugin } from '@/plugins/Plugin';
 import { coApi } from '@/lib/co-api';
@@ -14,6 +14,8 @@ import { windowCommandSpecs } from '@/shell/window-commands';
 import { switchWindowCommandSpec } from '@/plugins/switch-window/switch-window-command';
 import { dockCommandSpecs } from '@/shell/dock/dock-panel-actions';
 import { themeCommandSpecs } from '@/plugins/theme-picker/theme-commands';
+import { configureLocaleCommandSpec } from '@/plugins/locale-picker/locale-commands';
+import { helpCommandSpecs } from '@/shell/help-commands';
 import { manageWorkspaceTrustCommandSpec } from '@/shell/workspace-trust/WorkspaceTrust';
 import { workbenchLayoutCommandSpecs } from '@/shell/workbench-layout';
 import { screencastCommandSpec } from '@/shell/screencast/screencast-store';
@@ -86,6 +88,10 @@ export default class WindowPlugin extends Plugin {
     for (const spec of dockCommandSpecs()) this.addCommand(spec);
     // 首选项:颜色主题 / 在浅色和深色主题之间切换(BDD: src/__tests__/theme-commands/)
     for (const spec of themeCommandSpecs()) this.addCommand(spec);
+    // 配置显示语言(VSCode workbench.action.configureLocale;BDD: src/__tests__/configure-locale/)
+    this.addCommand(configureLocaleCommandSpec());
+    // 帮助: 文档 / 显示发行说明 / 报告问题… / 关于(应用菜单「帮助」同款;BDD: src/__tests__/help-commands/)
+    for (const spec of helpCommandSpecs()) this.addCommand(spec);
     // 工作区: 管理工作区信任(VSCode workbench.trust.manage;BDD: src/__tests__/workspace-trust/)
     this.addCommand(manageWorkspaceTrustCommandSpec());
     // 查看: 切换状态栏 / 活动栏、显示 / 隐藏编辑器标签、切换最大化编辑器组(BDD: src/__tests__/workbench-layout-visibility/)

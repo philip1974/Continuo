@@ -75,7 +75,7 @@ beforeEach(() => {
   h.handlers.clear();
   h.windows = [];
   _resetWindowZoomForTest();
-  registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn() });
+  registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
 });
 afterEach(async () => {
   await flushWindowZoomForTest();

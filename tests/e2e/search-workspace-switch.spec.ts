@@ -12,7 +12,7 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 const QUERY = /^(搜索|Search|검색)$/;
 const STATUS = '[data-testid=search-panel] [role=status]';
 const ONE_RESULT = /(1 个文件中有 1 个结果|1 result in 1 file|파일 1개에서 결과 1개)/;
-const NO_WORKSPACE = /(请先在资源管理器中打开工作区|Please open a workspace in Explorer first|먼저 탐색기에서 워크스페이스를 여세요)/;
+const NO_WORKSPACE = /(尚未打开文件夹。|You have not yet opened a folder\.|아직 폴더를 열지 않았습니다\.)/;
 const MORE_ACTIONS = /^(更多操作|More actions|추가 작업)$/;
 const CLOSE_FOLDER = /^(关闭文件夹|Close folder|폴더 닫기)$/;
 

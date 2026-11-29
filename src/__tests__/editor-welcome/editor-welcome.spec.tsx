@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // BDD:编辑区无 tab 时的空状态(对齐 VSCode 空编辑区水印:Show All Commands / Open Folder / Go to File + 快捷键)。
-// 无工作区 →「打开文件夹 ⌘O」「显示所有命令 ⇧⌘P」;有工作区 →「转到文件 ⌘P」「在文件中查找 ⇧⌘F」「新建终端 ⌘T」
-//「显示所有命令 ⇧⌘P」。
+// 无工作区 →「显示所有命令 ⇧⌘P」「打开最近的文件夹 ⌃R」「打开文件」「打开文件夹 ⌘O」「新建无标题文本文件 ⌘N」(VSCode
+// emptyWindowEntries 顺序);有工作区 →「转到文件 ⌘P」「在文件中查找 ⇧⌘F」「新建终端 ⌘T」「显示所有命令 ⇧⌘P」。
 // 每项是可聚焦按钮,快捷键标签取命令的实际生效绑定(改键 / 解绑后跟随)。
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { act, render, cleanup, fireEvent, screen } from '@testing-library/react';
@@ -46,7 +46,7 @@ function keycaps(button: HTMLElement): string[] {
 }
 
 describe('EditorWelcome · 无工作区', () => {
-  it('显示「打开文件夹 ⌘O」「显示所有命令 ⇧⌘P」两个按钮,不再提示「在资源管理器中单击文件」', () => {
+  it('至少有「打开文件夹 ⌘O」「显示所有命令 ⇧⌘P」(其余命令未注册时不列),不再提示「在资源管理器中单击文件」', () => {
     const { container } = render(<EditorWelcome />);
     expect(container.textContent).toContain(t('editor.welcome.title'));
     const open = screen.getByRole('button', { name: new RegExp(t('editor.welcome.open_folder')) });
@@ -95,6 +95,76 @@ describe('EditorWelcome · 无工作区', () => {
     render(<EditorWelcome />);
     const cmds = screen.getByRole('button', { name: new RegExp(t('editor.welcome.show_commands')) });
     expect(keycaps(cmds)).toEqual(['Ctrl', 'Shift', 'P']);
+  });
+});
+
+// VSCode editorGroupWatermark emptyWindowEntries:showCommands → openRecent → openFile, openFolder → (mac) newUntitledFile。
+// 新用户没打开文件夹时也能直接打开单个文件 / 新建文件 / 回到最近的文件夹。
+describe('EditorWelcome · 无工作区:五项入口', () => {
+  const RECENT = { id: 'workbench.action.openRecent', hotkey: 'ctrl+r' } as const;
+  const OPEN_FILE = { id: 'workbench.action.files.openFile' } as const;
+  const NEW_UNTITLED = { id: 'workbench.action.files.newUntitledFile', hotkey: 'mod+n' } as const;
+  function registerCommands() {
+    const fns = { recent: vi.fn(), openFile: vi.fn(), folder: vi.fn(), untitled: vi.fn() };
+    const regs = [
+      coApp.commands.register({ ...RECENT, title: 'Open Recent…', fn: fns.recent }),
+      coApp.commands.register({ ...OPEN_FILE, title: 'Open File…', fn: fns.openFile }),
+      coApp.commands.register({ ...OPEN_FOLDER_COMMAND, title: 'Open Folder…', fn: fns.folder }),
+      coApp.commands.register({ ...NEW_UNTITLED, title: 'New Untitled Text File', fn: fns.untitled }),
+    ];
+    return { fns, dispose: () => regs.forEach((r) => r.dispose()) };
+  }
+  const order = (c: HTMLElement) =>
+    [...c.querySelectorAll('[data-welcome-action]')].map((b) => b.getAttribute('data-welcome-action'));
+
+  it('顺序与快捷键:显示所有命令 ⇧⌘P → 打开最近的文件夹 ⌃R → 打开文件 → 打开文件夹 ⌘O → 新建无标题文本文件 ⌘N', () => {
+    const cmds = registerCommands();
+    try {
+      const { container } = render(<EditorWelcome />);
+      expect(order(container)).toEqual(['show-commands', 'open-recent', 'open-file', 'open-folder', 'new-untitled']);
+      const btn = (id: string) => container.querySelector<HTMLElement>(`[data-welcome-action="${id}"]`)!;
+      expect(btn('open-recent').textContent).toContain(t('editor.welcome.open_recent'));
+      expect(btn('open-file').textContent).toContain(t('editor.welcome.open_file'));
+      expect(btn('new-untitled').textContent).toContain(t('editor.welcome.new_untitled'));
+      expect(keycaps(btn('open-recent'))).toEqual(['⌃', 'R']);
+      expect(keycaps(btn('open-file'))).toEqual([]);
+      expect(keycaps(btn('new-untitled'))).toEqual(['⌘', 'N']);
+      fireEvent.click(btn('open-recent'));
+      fireEvent.click(btn('open-file'));
+      fireEvent.click(btn('new-untitled'));
+      expect(cmds.fns.recent).toHaveBeenCalledTimes(1);
+      expect(cmds.fns.openFile).toHaveBeenCalledTimes(1);
+      expect(cmds.fns.untitled).toHaveBeenCalledTimes(1);
+    } finally {
+      cmds.dispose();
+    }
+  });
+
+  it('快捷键走实际生效绑定:给打开文件绑键后显示,新建文本文件解绑后不显示', () => {
+    const cmds = registerCommands();
+    try {
+      const { container } = render(<EditorWelcome />);
+      const btn = (id: string) => container.querySelector<HTMLElement>(`[data-welcome-action="${id}"]`)!;
+      act(() => useKeybindingsStore.getState().setHotkey(OPEN_FILE.id, 'mod+alt+o'));
+      act(() => useKeybindingsStore.getState().setHotkey(NEW_UNTITLED.id, ''));
+      expect(keycaps(btn('open-file'))).toEqual(['⌥', '⌘', 'O']);
+      expect(keycaps(btn('new-untitled'))).toEqual([]);
+    } finally {
+      cmds.dispose();
+    }
+  });
+
+  it('有工作区不列这三项', () => {
+    useWorkspaceStore.setState({ root: '/ws' });
+    const cmds = registerCommands();
+    try {
+      const { container } = render(<EditorWelcome />);
+      expect(order(container)).not.toContain('open-file');
+      expect(order(container)).not.toContain('open-recent');
+      expect(order(container)).not.toContain('new-untitled');
+    } finally {
+      cmds.dispose();
+    }
   });
 });
 
@@ -212,6 +282,9 @@ describe('EditorWelcome · 文案与命令标题一致', () => {
   ] as const)('%s', (_locale, catalog) => {
     const pairs = [
       ['editor.welcome.open_folder', 'commands.file.open_folder.title'],
+      ['editor.welcome.open_file', 'commands.file.open_file.title'],
+      ['editor.welcome.open_recent', 'commands.file.open_recent.title'],
+      ['editor.welcome.new_untitled', 'commands.file.new_untitled.title'],
       ['editor.welcome.quick_open', 'commands.quick_open.title'],
       ['editor.welcome.show_commands', 'commands.show_commands.title'],
       ['editor.welcome.find_in_files', 'commands.search.find_in_files.title'],

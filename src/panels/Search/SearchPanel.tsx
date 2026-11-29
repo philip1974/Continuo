@@ -10,7 +10,7 @@ import { revealInvisibleChars } from '@/lib/untrusted-text';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useShallow } from 'zustand/react/shallow';
-import { Badge, IconButton, Input, ProgressBar, TruncateStart, useDelayedActive } from '@/design';
+import { Badge, Button, IconButton, Input, ProgressBar, TruncateStart, useDelayedActive } from '@/design';
 import { isImeComposing } from '@/design/ime';
 import { translateCount, useT } from '@/i18n';
 import { matchFindOptionHotkey, type FindOption } from '@/lib/find-options';
@@ -26,6 +26,9 @@ import { PICKER_MATCH_CLASS_NAME, pickerRowClassName, pickerRowSecondaryClassNam
 import { isVirtualIndexRendered } from '@/plugins/picker/use-picker-list';
 import { measurePageNavGeometry, pageNavTarget } from '@/lib/list-page-nav';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { coApp } from '@/plugins/co-app';
+import { runRegisteredCommand } from '@/lib/run-contributed-action';
+import { OPEN_FOLDER_COMMAND } from '@/panels/Explorer/explorer-commands';
 import { openSettingsWithQuery } from '@/lib/toggle-settings-panel';
 import { useGitStatus } from '@/panels/Explorer/hooks/useGitStatus';
 import { fileGitDecoration, GIT_KIND_LABEL_KEY, GIT_KIND_TEXT_CLASS } from '@/panels/Explorer/git-decorations';
@@ -148,8 +151,12 @@ export function SearchPanel() {
   const activeRendered = activeIndex >= 0 && isVirtualIndexRendered(virtualItems, activeIndex);
 
   const regexError = s.isRegex && s.pattern ? regexSyntaxError(s.pattern) : null;
-  const statusText = searchStatusText(s, t);
-  const statusAction = searchStatusAction(s);
+  // 未打开文件夹(VSCode SearchView.showSearchWithoutFolderMessage:空工作台下一直显示「尚未打开文件夹」+「打开文件夹」,不等用户
+  // 先搜一次);非法正则照常提示。
+  const noFolder = root === null && s.status !== 'invalid';
+  const openFolderLabel = t('panels.explorer.empty.open_folder');
+  const statusText = noFolder ? t('quick_open.no_workspace') : searchStatusText(s, t);
+  const statusAction = noFolder ? null : searchStatusAction(s);
   const searching = s.status === 'searching';
   const slowSearch = useDelayedActive(searching, SEARCH_PROGRESS_DELAY_MS);
   // 被点的「取消搜索」/ 行内链接随状态卸载,焦点交回查询框而不是掉到 body。VSCode:cancelSearch(focus = true) →
@@ -406,6 +413,17 @@ export function SearchPanel() {
             </>
           )}
         </div>
+        {noFolder && (
+          <Button
+            variant="outlined"
+            size="sm"
+            className="self-start"
+            data-open-folder
+            onClick={() => void runRegisteredCommand(coApp.commands, OPEN_FOLDER_COMMAND.id, openFolderLabel)}
+          >
+            {openFolderLabel}
+          </Button>
+        )}
       </div>
       {/* Shift+F10 / 菜单键:焦点在树容器上,菜单定位到活动行 */}
       <TabContextMenu

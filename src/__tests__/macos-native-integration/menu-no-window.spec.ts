@@ -136,7 +136,7 @@ describe('开窗后执行的排队命令', () => {
 
   it('window:take-pending-menu-command 只取发起方窗口的命令,取一次即清', async () => {
     mocks.handlers.clear();
-    registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn() });
+    registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
     const senderA = {};
     const senderB = {};
     mocks.senderToWindow.set(senderA, { id: 101 });

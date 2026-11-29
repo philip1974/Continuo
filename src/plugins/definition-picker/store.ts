@@ -7,6 +7,7 @@ import { useQuickOpenStore } from '../quick-open/store';
 import { useCommandPaletteStore } from '../command-palette/store';
 import { useOpenRecentStore } from '../open-recent/store';
 import { useThemePickerStore } from '../theme-picker/store';
+import { useLocalePickerStore } from '@/plugins/locale-picker/store';
 import { useSwitchWindowStore } from '../switch-window/store';
 import type { TsLocation } from '../../../electron/shared/ts-language';
 
@@ -25,6 +26,7 @@ export const useDefinitionPickerStore = create<DefinitionPickerState>((set) => {
       useCommandPaletteStore.getState().close();
       useOpenRecentStore.getState().close();
       useThemePickerStore.getState().close();
+      useLocalePickerStore.getState().close();
       useSwitchWindowStore.getState().close();
       slice.open();
       set({ locations });

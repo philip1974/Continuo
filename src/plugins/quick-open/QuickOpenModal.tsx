@@ -14,6 +14,9 @@
 //   BDD: src/__tests__/quick-open-file-line/
 //   转到编辑器中的符号:查询以 `@` 开头(⇧⌘O 预填;`@:` 按类别分组)→ 列表换成活动编辑器的符号(Markdown 标题),
 //   选中项跟随预览、Enter 跳转(见 use-goto-symbol)。BDD: src/__tests__/markdown-outline/
+//   未打开文件夹:没有文件可列,改列最近打开的文件夹(可输入过滤,Enter / 单击打开,同「打开最近」);一个都没有 / 都不匹配 →
+//  「尚未打开文件夹」+「打开文件夹」按钮,不留死胡同。VSCode 空窗口的 ⌘P 只列本窗口的编辑器历史,否则「没有匹配的结果」;
+//   Continuo 无文件夹时没有编辑器历史,刻意改列最近的文件夹。BDD: src/__tests__/quick-open-modal/
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePickerList } from '../picker/use-picker-list';
@@ -45,6 +48,13 @@ import { parseFileLineQuery, type GotoLineRequest } from './goto-line';
 import { openFileInEditor, type EditorRevealOptions } from '@/plugins/co-app';
 import { takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
 import { matchesHotkey } from '../command-palette/useCommandHotkeys';
+import { fuzzyFilter } from '../command-palette/fuzzy';
+import { openRecentItems } from '../open-recent/OpenRecentModal';
+import { openRecentRootOrNotify } from '@/panels/Explorer/open-recent-root';
+import { recentRootAccessibleName } from '@/panels/Explorer/path-utils';
+import { OPEN_FOLDER_COMMAND } from '@/panels/Explorer/explorer-commands';
+import { coApp } from '@/plugins/co-app';
+import { runRegisteredCommand } from '@/lib/run-contributed-action';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
 /** 在侧边打开:⌥Enter,或 ⌘Enter(Windows / Linux Ctrl+Enter)—— VSCode anythingQuickAccess 常驻打开时 keyMods.alt || keyMods.ctrlCmd。 */
@@ -124,6 +134,8 @@ function QuickOpenBody() {
   const setScanFailed = useQuickOpenStore((s) => s.setScanFailed);
 
   const root = useWorkspaceStore((s) => s.root);
+  const recentRoots = useWorkspaceStore((s) => s.recentRoots);
+  const setRoot = useWorkspaceStore((s) => s.setRoot);
   // VSCode:Quick Open 的文件列表同样遵从 search.useIgnoreFiles(.gitignore / .ignore);设置变化 → 重扫
   const useIgnoreFiles = useSettingValue(SEARCH_USE_IGNORE_FILES.id, SEARCH_USE_IGNORE_FILES.default);
   // 重试令牌:walk 失败后用户点"重试"递增 → 重跑 effect。
@@ -203,6 +215,21 @@ function QuickOpenBody() {
   );
   const recentCount = effectiveQuery ? 0 : ordered.recentCount;
   const recentLabel = t('quick_open.recently_opened');
+  // 未打开文件夹:列最近打开的文件夹(有文件夹时 null)
+  const recentFolders = useMemo(
+    () => (root ? null : fuzzyFilter(openRecentItems(recentRoots, null), effectiveQuery, (i) => i.lower)),
+    [root, recentRoots, effectiveQuery],
+  );
+  // 目录已不存在 → 照常提示(不带「从列表删除」询问:询问框须在关闭后的外层常驻,会让关闭态的 shell 订阅 i18n,见打磨 R33)
+  const openRecentFolder = (path: string): void => {
+    close();
+    void openRecentRootOrNotify(path, setRoot);
+  };
+  const openFolderLabel = t('panels.explorer.empty.open_folder');
+  const openFolder = (): void => {
+    close();
+    void runRegisteredCommand(coApp.commands, OPEN_FOLDER_COMMAND.id, openFolderLabel);
+  };
   // 候选扫描到上限被截断:有结果与无匹配时都提示(第二十四轮:旧实现只在有结果时提示,截断导致的「无匹配」看不出原因)。
   // a11y(A65,A56 同族):动态出现的信息,焦点锁在搜索框时 SR 也须获知搜索范围不完整 → role=status(polite 中性提示)。
   // 读不了的子目录(无权限 / 路径超长):已跳过,其余文件照常可搜(VSCode / ripgrep 同);一条计数提示,不逐个刷屏。
@@ -254,7 +281,13 @@ function QuickOpenBody() {
   const gotoSymbol = useGotoSymbol(query, selectedIndex, close);
   const { scrollRef, virtualItems, comboboxProps, listboxProps, getOptionProps } = usePickerList({
     idPrefix: 'quick-open',
-    count: gotoLine.active ? (gotoLine.canAccept ? 1 : 0) : gotoSymbol.active ? gotoSymbol.items.length : filtered.length,
+    count: gotoLine.active
+      ? gotoLine.canAccept
+        ? 1
+        : 0
+      : gotoSymbol.active
+        ? gotoSymbol.items.length
+        : (recentFolders ?? filtered).length,
     selectedIndex,
     rowHeight: 28, // li: py-1.5 text-xs ≈ 28px
     overscan: 12,
@@ -267,6 +300,11 @@ function QuickOpenBody() {
       }
       if (gotoSymbol.active) {
         gotoSymbol.accept(index);
+        return;
+      }
+      if (recentFolders) {
+        const folder = recentFolders[index];
+        if (folder) openRecentFolder(folder.path);
         return;
       }
       const file = filtered[index];
@@ -350,11 +388,49 @@ function QuickOpenBody() {
               {gotoSymbol.message}
             </div>
           )
+        ) : recentFolders !== null && recentFolders.length > 0 ? (
+          <ul {...listboxProps} aria-label={t('quick_open.recent_folders')}>
+            {virtualItems.map((vRow) => {
+              const idx = vRow.index;
+              const folder = recentFolders[idx]!;
+              const selected = idx === selectedIndex;
+              return (
+                <li
+                  key={folder.path}
+                  {...getOptionProps(vRow)}
+                  className={pickerRowClassName(selected)}
+                  title={folder.path}
+                  aria-label={recentRootAccessibleName(folder.path)}
+                  data-recent-folder
+                  onClick={() => openRecentFolder(folder.path)}
+                >
+                  <span className="max-w-[60%] shrink-0 truncate font-medium">{folder.name}</span>
+                  {folder.parent !== '' && (
+                    <TruncateStart
+                      text={folder.parent}
+                      title={folder.path}
+                      className={`min-w-0 flex-1 text-2xs ${pickerRowSecondaryClassName(selected)}`}
+                    >
+                      {folder.parent}
+                    </TruncateStart>
+                  )}
+                  {idx === 0 && (
+                    <span className={`ml-auto shrink-0 pl-2 text-2xs ${pickerRowSecondaryClassName(selected)}`}>
+                      {t('quick_open.recent_folders')}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         ) : !root ? (
           // a11y(A69,A56 同族):弹窗打开焦点自动落搜索框,无 workspace 空态须 role=status,
-          // 否则 SR 用户不被告知"当前无法搜索文件"及原因。
-          <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
-            {t('quick_open.no_workspace')}
+          // 否则 SR 用户不被告知"当前无法搜索文件"及原因。下一步:打开文件夹(按钮在 status 之外,播报只读提示)。
+          <div className="flex flex-col items-center gap-2 px-3 py-4 text-center text-xs text-fg-dim">
+            <div role="status">{t('quick_open.no_workspace')}</div>
+            <Button size="sm" variant="outlined" onClick={openFolder} data-open-folder>
+              {openFolderLabel}
+            </Button>
           </div>
         ) : loading && liveResults.length === 0 ? (
           // a11y(A102,A93 同族):扫描中态须 role=status 播报「正在扫描」具体语义,Spinner 自带

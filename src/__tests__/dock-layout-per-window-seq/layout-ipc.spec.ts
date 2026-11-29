@@ -132,7 +132,7 @@ beforeEach(async () => {
   electronMock.senderToWindow.set(senderA, { id: 101 });
   electronMock.senderToWindow.set(senderB, { id: 202 });
   resetWindowSeq();
-  registerIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn() });
+  registerIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
 });
 
 afterEach(async () => {

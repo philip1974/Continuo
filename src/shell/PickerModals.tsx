@@ -1,4 +1,4 @@
-// 工作台选择器(命令面板 / Quick Open 含转到行 / 打开最近 / 颜色主题 / 编码与行尾 / 切换窗口 / 多个定义)与清除历史的确认框:画在触发它的窗口(popout 子窗里打开 → portal 进子窗,见
+// 工作台选择器(命令面板 / Quick Open 含转到行 / 打开最近 / 颜色主题 / 显示语言 / 编码与行尾 / 切换窗口 / 多个定义)与清除历史的确认框:画在触发它的窗口(popout 子窗里打开 → portal 进子窗,见
 // picker-window)。App 顶层常驻挂载。BDD: src/__tests__/popout-picker/
 
 import { CommandPalette } from '@/plugins/command-palette/CommandPalette';
@@ -9,6 +9,8 @@ import { OpenRecentModal } from '@/plugins/open-recent/OpenRecentModal';
 import { useOpenRecentStore } from '@/plugins/open-recent/store';
 import { ThemePickerModal } from '@/plugins/theme-picker/ThemePickerModal';
 import { useThemePickerStore } from '@/plugins/theme-picker/store';
+import { LocalePickerModal } from '@/plugins/locale-picker/LocalePickerModal';
+import { useLocalePickerStore } from '@/plugins/locale-picker/store';
 import { EncodingPickerModal } from '@/plugins/editor-encoding/EncodingPickerModal';
 import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
 import { SwitchWindowModal } from '@/plugins/switch-window/SwitchWindowModal';
@@ -34,6 +36,9 @@ export function PickerModals({ commands }: { readonly commands: CommandRegistry 
       </PickerPortal>
       <PickerPortal store={useThemePickerStore}>
         <ThemePickerModal />
+      </PickerPortal>
+      <PickerPortal store={useLocalePickerStore}>
+        <LocalePickerModal />
       </PickerPortal>
       <PickerPortal store={useEncodingPickerStore}>
         <EncodingPickerModal />

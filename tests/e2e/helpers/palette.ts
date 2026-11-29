@@ -8,7 +8,7 @@ export const COMMAND_NO_MATCH = /(无匹配命令|No matching command|일치하�
 export const QUICK_OPEN_SEARCH = /^(搜索文件|Search files|파일 검색)$/;
 export const QUICK_OPEN_PLACEHOLDER = /(搜索文件名|Search file name|파일 이름)/;
 export const QUICK_OPEN_NO_WORKSPACE =
-  /(请先在资源管理器中打开工作区|Please open a workspace in Explorer first|먼저 탐색기에서 워크스페이스를 여세요)/;
+  /(尚未打开文件夹。|You have not yet opened a folder\.|아직 폴더를 열지 않았습니다\.)/;
 const SETTINGS_COMMAND_TITLE = /(打开设置|Open Settings|설정 열기)/;
 
 async function waitForShell(window: Page): Promise<void> {

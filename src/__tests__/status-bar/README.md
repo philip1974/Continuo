@@ -18,7 +18,7 @@ agent terminal 数量 > 0 → 显示「N agent」按钮(点击 → design Modal 
 
 ### 工作区与 sidebar
 
-- root 缺 → 「无工作区」
+- root 缺 → 「未打开文件夹」(与资源管理器空态同一用语;VSCode 中文版无文件夹时说「尚未打开文件夹」,不说「无工作区」)
 - root 有 → basename
 - sidebarOpen=false → 显示「侧栏已隐藏」
 

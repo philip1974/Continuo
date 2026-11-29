@@ -77,7 +77,7 @@ beforeEach(() => {
   h.handlers.clear();
   h.windows.length = 0;
   h.senderToWindow.clear();
-  registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn() });
+  registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
 });
 
 describe('listSwitchWindows', () => {

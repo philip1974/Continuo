@@ -416,6 +416,10 @@
 
 - [`command-secondary-hotkeys.spec.tsx`](./command-secondary-hotkeys/command-secondary-hotkeys.spec.tsx)
 
+## [配置显示语言(workbench.action.configureLocale)](./configure-locale/README.md)
+
+- [`configure-locale.spec.tsx`](./configure-locale/configure-locale.spec.tsx)
+
 ## [ConfirmDialog(通用确认对话框)](./confirm-dialog/README.md)
 
 - [`confirm-dialog.spec.tsx`](./confirm-dialog/confirm-dialog.spec.tsx)
@@ -1018,6 +1022,11 @@
 
 - [`explorer-decorator.spec.ts`](./explorer-decorator/explorer-decorator.spec.ts)
 
+## [资源管理器双击打不开的文件只提示一次](./explorer-double-click-open/README.md)
+
+- [`click-open-sequencer.spec.ts`](./explorer-double-click-open/click-open-sequencer.spec.ts)
+- [`folder-tree-double-click.spec.tsx`](./explorer-double-click-open/folder-tree-double-click.spec.tsx)
+
 ## [explorer-downgrade-compat(会话文件降级兼容)](./explorer-downgrade-compat/README.md)
 
 - [`explorer-downgrade-compat.spec.ts`](./explorer-downgrade-compat/explorer-downgrade-compat.spec.ts)
@@ -1290,6 +1299,10 @@
 ## [HeaderActions(Dockview group header 自定义按钮)](./header-actions/README.md)
 
 - [`header-actions.spec.tsx`](./header-actions/header-actions.spec.tsx)
+
+## [帮助类命令(命令面板)](./help-commands/README.md)
+
+- [`help-commands.spec.ts`](./help-commands/help-commands.spec.ts)
 
 ## [high-contrast-theme(高对比度深色 / 高对比度浅色主题 + 系统高对比度自动切换)](./high-contrast-theme/README.md)
 
@@ -1642,6 +1655,10 @@
 ## [open-failed-toast(打开文件失败的统一提示)](./open-failed-toast/README.md)
 
 - [`open-failed-toast.spec.ts`](./open-failed-toast/open-failed-toast.spec.ts)
+
+## [打开文件…(workbench.action.files.openFile)](./open-file-dialog/README.md)
+
+- [`open-file-dialog.spec.ts`](./open-file-dialog/open-file-dialog.spec.ts)
 
 ## [open-panel-focus(用户打开 / 显示面板后焦点进面板)](./open-panel-focus/README.md)
 
@@ -2075,6 +2092,7 @@
 ## [QuickOpenModal(VSCode ⌘P 文件搜索)](./quick-open-modal/README.md)
 
 - [`quick-open-modal.spec.tsx`](./quick-open-modal/quick-open-modal.spec.tsx)
+- [`quick-open-no-folder.spec.tsx`](./quick-open-modal/quick-open-no-folder.spec.tsx)
 
 ## [Quick Open「最近打开」(VSCode 对齐)](./quick-open-recent/README.md)
 
@@ -2743,6 +2761,7 @@
 - [`search-engine.spec.ts`](./workspace-search/search-engine.spec.ts)
 - [`search-input-restart.spec.ts`](./workspace-search/search-input-restart.spec.ts)
 - [`search-ipc.spec.ts`](./workspace-search/search-ipc.spec.ts)
+- [`search-no-folder.spec.tsx`](./workspace-search/search-no-folder.spec.tsx)
 - [`search-open-editors.spec.tsx`](./workspace-search/search-open-editors.spec.tsx)
 - [`search-panel-placement.spec.tsx`](./workspace-search/search-panel-placement.spec.tsx)
 - [`search-path-gone.spec.ts`](./workspace-search/search-path-gone.spec.ts)

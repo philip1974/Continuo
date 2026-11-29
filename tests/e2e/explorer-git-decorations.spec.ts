@@ -153,7 +153,7 @@ test('不触发窗口获焦地换根(打开最近 / 首次打开):新根的装�
     // 关闭文件夹 → 从「未打开文件夹」的最近列表首次打开
     await explorerMoreActionsButton(win).click();
     await win.getByRole('menu').getByRole('menuitem', { name: EXPLORER_CLOSE_FOLDER }).click();
-    await expect(win.getByText(EXPLORER_NO_FOLDER_OPEN)).toBeVisible({ timeout: 5_000 });
+    await expect(explorerSidebar(win).getByText(EXPLORER_NO_FOLDER_OPEN)).toBeVisible({ timeout: 5_000 });
     await explorerSidebar(win)
       .getByRole('button', { name: new RegExp(`^${path.basename(repoB)}[，,]`) })
       .click();

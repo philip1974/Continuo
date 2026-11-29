@@ -9,6 +9,7 @@ import { useQuickOpenStore } from '@/plugins/quick-open/store';
 import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import { useOpenRecentStore } from '@/plugins/open-recent/store';
 import { useThemePickerStore } from '@/plugins/theme-picker/store';
+import { useLocalePickerStore } from '@/plugins/locale-picker/store';
 import { useSwitchWindowStore } from './store';
 
 export const SWITCH_WINDOW_COMMAND_ID = 'workbench.action.switchWindow';
@@ -19,6 +20,7 @@ export function openSwitchWindowPicker(): void {
   useCommandPaletteStore.getState().close();
   useOpenRecentStore.getState().close();
   useThemePickerStore.getState().close();
+  useLocalePickerStore.getState().close();
   useSwitchWindowStore.getState().show();
 }
 

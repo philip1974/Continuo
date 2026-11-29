@@ -87,10 +87,12 @@ describe('StatusBar — 左侧 workspace', () => {
     expect(src).toContain('title={agentRevokeTooltip}');
   });
 
-  it('root=null → 「无工作区」', () => {
+  // 与资源管理器空态「未打开文件夹」同一用语(VSCode 中文版无文件夹时一律说「尚未打开文件夹」,不说「无工作区」)。
+  it('root=null → 「未打开文件夹」', () => {
     installApi({});
     const { container } = render(<StatusBar />);
-    expect(container.textContent).toContain('无工作区');
+    expect(container.textContent).toContain('未打开文件夹');
+    expect(container.textContent).not.toContain('工作区');
   });
 
   // 状态栏只显示真实信息:此前恒显示的分支名 main、编码 UTF-8、换行 LF 都是写死的占位

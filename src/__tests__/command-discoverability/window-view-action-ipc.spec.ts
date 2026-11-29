@@ -60,7 +60,7 @@ beforeEach(() => {
   electronMock.senderToWindow.set(sender, win);
   electronMock.allWindows = [win];
   electronMock.popoutOwner.clear();
-  registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow, rebuildAppMenu: vi.fn() });
+  registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow, rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
 });
 
 describe('window:view-action', () => {

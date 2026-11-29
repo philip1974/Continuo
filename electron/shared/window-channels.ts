@@ -77,6 +77,11 @@ export const WINDOW_CHANNELS = {
    */
   VIEW_ACTION: 'window:view-action',
   /**
+   * 命令面板里的帮助命令(应用菜单「帮助」同款动作,payload `{ action }`,仅限 HELP_ACTIONS):文档 / 发行说明 / 报告问题打开
+   * main 里的固定 https 链接(renderer 不传 URL),关于 = 「关于」对话框(模态于发起方窗口)。BDD: src/__tests__/help-commands/
+   */
+  HELP_ACTION: 'window:help-action',
+  /**
    * 切换窗口(workbench.action.switchWindow)的列表:各主窗口及其 popout 子窗(VSCode 同列辅助窗口,排在所属主窗之后),标题与
    * 「当前窗口」(发起方所在窗口;带 popoutName → 发起方的那个子窗)。payload `{ popoutName? }`,返回 WindowSwitchEntry[]。
    * BDD: src/__tests__/switch-window/
@@ -172,6 +177,9 @@ export interface WindowSwitchEntry {
 // undo / redo:应用菜单「编辑 → 撤销 / 重做」焦点不在文件树时的原生撤销 / 重做(webContents.undo / redo,同 role 菜单项)。
 export const WINDOW_VIEW_ACTIONS = ['reload', 'toggleFullScreen', 'undo', 'redo'] as const;
 export type WindowViewAction = (typeof WINDOW_VIEW_ACTIONS)[number];
+/** window:help-action 可执行的动作(VSCode 帮助菜单:文档 / 显示发行说明 / 报告问题 / 关于)。 */
+export const HELP_ACTIONS = ['documentation', 'releaseNotes', 'reportIssue', 'about'] as const;
+export type HelpAction = (typeof HELP_ACTIONS)[number];
 /** window:view-action 的 popoutName 上限(dockview popout 名 = `<dockview id>-<组 id>`,远小于此)。 */
 export const POPOUT_NAME_MAX = 256;
 /** window:view-action 的可选目标:popout 子窗的 window.open 名。 */
@@ -197,6 +205,7 @@ export const EDITOR_CONTEXT_MENU_COMMAND_IDS = [
 export const MENU_COMMAND_IDS = [
   // 文件
   'workbench.action.files.newUntitledFile',
+  'workbench.action.files.openFile',
   'workbench.action.files.openFolder',
   'workbench.action.openRecent',
   'workbench.action.files.save',

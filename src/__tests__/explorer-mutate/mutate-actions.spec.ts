@@ -35,6 +35,7 @@ const makeFs = (overrides: Partial<FsApi> = {}): FsApi => ({
   move: vi.fn(async () => ok(undefined as void)),
   copy: vi.fn(async () => ok(undefined as void)),
   selectDirectory: vi.fn(async () => ok(null)),
+  selectFiles: vi.fn(async () => ok(null)),
   watchDir: vi.fn(async () => ok(undefined as void)),
   unwatchDir: vi.fn(async () => ok(undefined as void)),
   watchFile: vi.fn(async () => ok(undefined as void)),

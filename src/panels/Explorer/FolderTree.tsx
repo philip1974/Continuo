@@ -121,6 +121,7 @@ import { findInFolders } from '@/panels/Search/find-in-folder';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { ERROR_CODES } from '@shared/error-codes';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
+import { createClickOpenSequencer } from './click-open-sequencer';
 import { announce } from '@/lib/announce';
 import { holdAutoSave } from '@/panels/Editor/autosave-hold';
 import { isRequestForRoot, onExplorerRequest } from './explorer-requests';
@@ -1342,6 +1343,24 @@ export function FolderTree({ root }: { root: string }) {
     },
     [handleFileOpen],
   );
+  // 文件行鼠标单击 / 双击(FileRow onFileOpen;focusEditor = click.detail ≥ 2):双击的第二下先等第一下(预览打开)的结果,
+  // 第一下没打开 → 不再打开、不重复提示(见 click-open-sequencer)。键盘 Enter / 右键「打开」仍走 handleRowFileOpen。
+  const clickOpen = useMemo(
+    () => createClickOpenSequencer((path, preview) => handleFileOpen(path, { preview })),
+    [handleFileOpen],
+  );
+  const handleRowClickOpen = useCallback(
+    (path: string, focusEditor: boolean, toSide = false) => {
+      if (toSide) {
+        handleRowFileOpen(path, focusEditor, true);
+        return;
+      }
+      void clickOpen(path, focusEditor).then((ok) => {
+        if (ok && focusEditor) focusActiveEditor();
+      });
+    },
+    [clickOpen, handleRowFileOpen],
+  );
 
   const hasClipboard = useExplorerClipboardStore((s) => s.kind !== null && s.paths.length > 0);
   // 键盘操作(Enter / Delete / 剪切复制粘贴 / 键入跳转 / 选中跟随焦点),见 tree-keyboard.ts
@@ -2367,7 +2386,7 @@ export function FolderTree({ root }: { root: string }) {
                     contextActions={contextActions}
                     onHoverDropTarget={reportHoverTarget}
                     isDropHover={dragActive && hoverTarget?.path === item.getId()}
-                    onFileOpen={handleRowFileOpen}
+                    onFileOpen={handleRowClickOpen}
                     onFileIntent={warmEditorEngineFor}
                     decorators={decorators}
                     hasClipboard={hasClipboard}

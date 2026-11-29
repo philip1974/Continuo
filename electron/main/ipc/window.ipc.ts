@@ -15,6 +15,8 @@ import {
   WINDOW_CHANNELS,
   POPOUT_NAME_MAX,
   WINDOW_VIEW_ACTIONS,
+  HELP_ACTIONS,
+  type HelpAction,
   type IpcWindowCreateInput,
   type WindowSwitchEntry,
   type WindowViewAction,
@@ -79,6 +81,8 @@ export interface WindowIpcDeps {
   readonly reloadWindow: (win: BrowserWindow) => void;
   /** 重建应用菜单(菜单命令的生效键位变化后;见 index.ts rebuildAppMenu)。 */
   readonly rebuildAppMenu: () => void;
+  /** 帮助菜单同款动作(固定链接 / 关于对话框,见 index.ts appMenuActions);win = 对话框模态于的窗口。 */
+  readonly runHelpAction: (action: HelpAction, win: BrowserWindow) => void;
 }
 
 // 边界(数量上限):renderer 发起的新建窗口(「新建窗口」命令 / 在新窗口打开文件夹)此前无上限。第三方插件经
@@ -244,6 +248,7 @@ const FocusInput = z.object({}).strict();
 const IsFullScreenInput = z.object({}).strict();
 const RelaunchInput = z.object({}).strict();
 // popoutName:命令在 dockview popout 子窗里触发(renderer 的命令窗口是子窗)→ 作用于发起方打开的、以此为 window.open 名的子窗。
+export const HelpActionInput = z.object({ action: z.enum(HELP_ACTIONS) }).strict();
 const ViewActionInput = z
   .object({ action: z.enum(WINDOW_VIEW_ACTIONS), popoutName: z.string().min(1).max(POPOUT_NAME_MAX).optional() })
   .strict();
@@ -364,6 +369,12 @@ export function registerWindowIpc(deps: WindowIpcDeps): void {
     const win = input.popoutName === undefined ? owner : ownedPopoutWindow(owner, input.popoutName);
     if (!win) throw codedError(ERROR_CODES.NO_WINDOW, 'no popout window');
     applyWindowViewAction(win, input.action, deps.reloadWindow);
+  });
+  // 命令面板的帮助命令(应用菜单「帮助」同款):链接是 main 的常量,renderer 只选动作。
+  safeHandleWithCtx(WINDOW_CHANNELS.HELP_ACTION, HelpActionInput, (input, { event }) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) throw codedError(ERROR_CODES.NO_WINDOW, 'no browser window');
+    deps.runHelpAction(input.action, win);
   });
   // 菜单命令的生效键位(renderer 改键 / 解绑 / 命令注册变化后推送):有变化才重建菜单(accelerator 只作显示)。
   safeHandle(WINDOW_CHANNELS.SET_MENU_KEYBINDINGS, SetMenuKeybindingsInput, (input) => {

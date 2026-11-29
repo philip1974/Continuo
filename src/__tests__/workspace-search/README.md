@@ -74,10 +74,12 @@
    - 状态行(`role=status`,`aria-live=polite`):搜索中「正在搜索…」/「{files} 个文件中有 {results} 个结果」(三语单复数)/
      「未找到结果」/ 截断提示「结果过多,只显示了一部分。请缩小搜索范围」/ 文件数上限提示 / 「已跳过 N 个超过 1 MiB 的文件
      (在编辑器中打开后可搜索)」(三语单复数)/ 失败原因(本地化)。文件数上限与跳过大文件的提示在「未找到结果」时同样显示。
-     未打开工作区 → 提示先打开文件夹,不发起搜索。
+     未打开文件夹 → 不发起搜索;搜索视图一直显示「尚未打开文件夹。」+「打开文件夹」按钮(VSCode `SearchView.showSearchWithoutFolderMessage`:
+     空工作台下视图创建即显示,不等先搜一次;按钮执行打开文件夹命令,用词同资源管理器。VSCode 无文件夹时只搜已打开的文件,Continuo 不搜。
+     BDD: `search-no-folder.spec.tsx`)。
    - 换工作区(⌘O 切文件夹 / 打开最近 / 关闭文件夹;VSCode `SearchView.onDidChangeFolderLocation` → 按新位置重搜):已搜过
-     (含「请先打开工作区」提示)→ 旧结果与 setRoot 同步作废(下一帧就不显示上一个文件夹的结果,面板没打开时同样作废),按当前
-     查询对新根重搜;关闭文件夹 → 提示先打开工作区。还没搜过 → 不搜(见 8)。
+     (含「尚未打开文件夹」提示)→ 旧结果与 setRoot 同步作废(下一帧就不显示上一个文件夹的结果,面板没打开时同样作废),按当前
+     查询对新根重搜;关闭文件夹 → 提示尚未打开文件夹。还没搜过 → 不搜(见 8)。
    - 设计系统:design `Input` / `IconButton`,语义 token;亮暗主题、窄宽(输入与开关在窄面板内换行不溢出)。
 6. **已打开编辑器的内存内容**(`search-open-editors.spec.tsx`,`search-engine.spec.ts` 同口径一节;VSCode
    `searchService.getLocalResults`):工作区根下已打开的文本编辑器(图片标签除外)按编辑器 store 里的当前内容匹配 —— 含未保存
