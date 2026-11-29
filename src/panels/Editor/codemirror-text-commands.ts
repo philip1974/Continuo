@@ -32,6 +32,7 @@ import {
   foldEffect,
   foldedRanges,
   foldState,
+  forceParsing,
   language,
   unfoldAll,
   unfoldCode,
@@ -147,6 +148,56 @@ export const foldEnclosing: Command = (view) => {
   return true;
 };
 
+/**
+ * 文档里所有可折叠区域(按行序;每行至多一个,同折叠栏的 foldable;已折叠区域里的行照样遍历 —— 按文档行走,不按视图行块)。
+ */
+export function allFoldableRanges(state: EditorState): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  const { doc } = state;
+  for (let pos = 0; pos <= doc.length; ) {
+    const line = doc.lineAt(pos);
+    const range = foldable(state, line.from, line.to);
+    if (range) out.push(range);
+    pos = line.to + 1;
+  }
+  return out;
+}
+
+/** 解析整篇语法树的时间预算(大文档后台解析只到视口之后一段;全部折叠要整篇的区域)。 */
+const FOLD_ALL_PARSE_BUDGET_MS = 200;
+
+/**
+ * 全部折叠(VSCode editor.foldAll = setCollapseStateLevelsDown(model, true):所有层级的区域都折叠 —— 展开外层后内层仍是折着的)。
+ * CodeMirror 的 foldAll 只折最外层。已折叠的区域不重复加;被折叠内容里的光标移到包住它的最外层折叠起点(首行行尾)。
+ */
+export const foldAllLevels: Command = (view) => {
+  forceParsing(view, view.state.doc.length, FOLD_ALL_PARSE_BUDGET_MS);
+  const { state } = view;
+  const existing: { from: number; to: number }[] = [];
+  foldedRanges(state).between(0, state.doc.length, (from, to) => void existing.push({ from, to }));
+  const foldedFrom = new Set(existing.map((r) => r.from));
+  const ranges = allFoldableRanges(state).filter((r) => !foldedFrom.has(r.from));
+  if (ranges.length === 0) return false;
+  // 从文档末尾往前加:foldState 每个 effect 各做一次 RangeSet.update,按起点升序加时每次都重建其后的分块(1 万行 3400 个区域
+  // 约 90ms),倒序约 16ms
+  const effects: StateEffect<unknown>[] = ranges.map((r) => foldEffect.of(r)).reverse();
+  if (!state.field(foldState, false)) effects.push(StateEffect.appendConfig.of(codeFolding()));
+  const all = [...existing, ...ranges];
+  let moved = false;
+  const selection = EditorSelection.create(
+    state.selection.ranges.map((r) => {
+      let outer: { from: number; to: number } | undefined;
+      for (const f of all) if (f.from < r.head && r.head < f.to && (!outer || f.from < outer.from)) outer = f;
+      if (!outer) return r;
+      moved = true;
+      return EditorSelection.cursor(outer.from);
+    }),
+    state.selection.mainIndex,
+  );
+  view.dispatch(moved ? { effects, selection, scrollIntoView: true } : { effects });
+  return true;
+};
+
 const RUNNERS: Readonly<Record<string, Command>> = {
   'editor.action.commentLine': toggleComment,
   'editor.action.blockComment': toggleBlockComment,
@@ -169,7 +220,8 @@ const RUNNERS: Readonly<Record<string, Command>> = {
   expandLineSelection,
   'editor.fold': foldEnclosing,
   'editor.unfold': unfoldCode,
-  'editor.foldAll': foldAll,
+  'editor.foldAll': foldAllLevels,
+  // 全部展开:CodeMirror 的 unfoldAll 去掉所有折叠(各层级;VSCode setCollapseStateLevelsDown(model, false) 同)
   'editor.unfoldAll': unfoldAll,
   'editor.action.jumpToBracket': cursorMatchingBracket,
   cursorUndo: undoSelection,
@@ -197,8 +249,8 @@ const RUNNERS: Readonly<Record<string, Command>> = {
 
 /**
  * basicSetup 键表里改由注册表分发的命令(其键从键表去掉):selectNextOccurrence / selectSelectionMatches 由分片的
- * addSelectionToNextFindMatch / selectHighlights 取代,selectLine / foldCode 由
- * expandLineSelection / foldEnclosing 取代,openSearchPanel(⌘F)由 openFindPanel 取代,findNext / findPrevious(⌘G / F3)由
+ * addSelectionToNextFindMatch / selectHighlights 取代,selectLine / foldCode / foldAll(⌃⌥[)由
+ * expandLineSelection / foldEnclosing / foldAllLevels 取代,openSearchPanel(⌘F)由 openFindPanel 取代,findNext / findPrevious(⌘G / F3)由
  * findNextMatch / findPreviousMatch 取代,selectParentSyntax(⌘I)由扩展选区(⌃⇧⌘→)取代 —— ⌘I 归触发建议(VSCode),
  * nextDiagnostic(F8)由 nextProblem(无诊断时提示)取代。
  */
@@ -208,6 +260,7 @@ export const ROUTED_KEYMAP_COMMANDS: ReadonlySet<Command> = new Set([
   selectSelectionMatches,
   selectLine,
   foldCode,
+  foldAll,
   openSearchPanel,
   findNext,
   findPrevious,

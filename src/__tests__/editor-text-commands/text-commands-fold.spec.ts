@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // BDD: editor-text-commands 第 5 条 —— 折叠(editor.fold)折叠包住光标的最内层可折叠区域(VSCode 同),不只在区域首行有效;
-// 已折叠的跳过取外一层;多光标各自处理;光标不藏进折叠内容。展开(editor.unfold)光标在折叠占位所在行即展开。见同目录 README。
+// 已折叠的跳过取外一层;多光标各自处理;光标不藏进折叠内容。展开(editor.unfold)光标在折叠占位所在行即展开。
+// 全部折叠(editor.foldAll)折叠所有层级、全部展开去掉所有层级(第 5 条)。见同目录 README。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, renderHook } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
@@ -49,13 +50,14 @@ function mount(cursors: readonly number[]): EditorView {
 
 /** 第 n 行(1 起)行首偏移 col 处的位置。 */
 const at = (line: number, col = 0) => EditorState.create({ doc: SRC }).doc.line(line).from + col;
-/** 已折叠区域:[首行号, 末行号]。 */
+/** 已折叠区域:[首行号, 末行号](按首行排序)。 */
 const folds = (v: EditorView): [number, number][] => {
   const out: [number, number][] = [];
   foldedRanges(v.state).between(0, v.state.doc.length, (from, to) => {
     out.push([v.state.doc.lineAt(from).number, v.state.doc.lineAt(to).number]);
   });
-  return out;
+  // 嵌套折叠在 RangeSet 里分层存放,between 不保证按起点排序
+  return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 };
 const fold = () => coApp.commands.execute('editor.fold');
 const unfold = () => coApp.commands.execute('editor.unfold');
@@ -137,6 +139,48 @@ describe('折叠:包住光标的最内层区域', () => {
       new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', keyCode: 219, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }),
     );
     expect(folds(v)).toEqual([[7, 9]]);
+  });
+});
+
+describe('全部折叠 / 全部展开:所有层级(VSCode editor.foldAll / unfoldAll)', () => {
+  const foldAll = () => coApp.commands.execute('editor.foldAll');
+  const unfoldAll = () => coApp.commands.execute('editor.unfoldAll');
+
+  it('全部折叠折叠所有层级:展开外层函数后里面的 if 仍是折着的', async () => {
+    const v = mount([at(10, 3)]);
+    await foldAll();
+    expect(folds(v)).toEqual([
+      [1, 6],
+      [2, 4],
+      [7, 9],
+    ]);
+    v.dispatch({ selection: EditorSelection.cursor(at(1, 3)) });
+    await unfold();
+    expect(folds(v)).toEqual([
+      [2, 4],
+      [7, 9],
+    ]);
+  });
+
+  it('已有折叠不重复加;全部展开去掉所有层级的折叠', async () => {
+    const v = mount([at(3, 6)]);
+    await fold(); // if 已折叠
+    await foldAll();
+    expect(folds(v)).toEqual([
+      [1, 6],
+      [2, 4],
+      [7, 9],
+    ]);
+    await unfoldAll();
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('被折叠内容里的光标移到包住它的最外层折叠起点(首行行尾)', async () => {
+    const v = mount([at(3, 6), at(8, 2)]);
+    await foldAll();
+    const doc = EditorState.create({ doc: SRC }).doc;
+    expect(v.state.selection.ranges.map((r) => r.head)).toEqual([doc.line(1).to, doc.line(7).to]);
+    expect(folds(v)).toHaveLength(3);
   });
 });
 
