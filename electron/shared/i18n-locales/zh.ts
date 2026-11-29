@@ -1638,6 +1638,10 @@ export const zh: Record<TranslationKey, string> = {
   'commands.search.find_in_files.title': '在文件中查找',
   'commands.search.next_result.title': '聚焦下一个搜索结果',
   'commands.search.previous_result.title': '聚焦上一个搜索结果',
+  'commands.search.refresh.title': '刷新',
+  'commands.search.clear_results.title': '清除搜索结果',
+  'commands.search.collapse_all.title': '全部折叠',
+  'commands.search.expand_all.title': '全部展开',
 
   // workspace trust(VSCode workspace.contribution / workspaceTrustEditor 文案;BDD: src/__tests__/workspace-trust/)
   'commands.workspaces.category': '工作区',

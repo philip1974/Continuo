@@ -111,6 +111,35 @@ export function ExcludeIcon({ size }: IconProps) {
   );
 }
 
+/** 刷新(VSCode codicon refresh:双向循环箭头)。 */
+export function RefreshIcon({ size }: IconProps) {
+  return (
+    <StrokeIcon size={size}>
+      <path d="M3 8a5 5 0 0 1 8.5-3.5L13 6M13 3v3h-3M13 8a5 5 0 0 1-8.5 3.5L3 10M3 13v-3h3" />
+    </StrokeIcon>
+  );
+}
+
+/** 全部折叠(VSCode codicon collapse-all:方框 + 减号)。 */
+export function CollapseAllIcon({ size }: IconProps) {
+  return (
+    <StrokeIcon size={size}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M5.5 8h5" />
+    </StrokeIcon>
+  );
+}
+
+/** 全部展开(VSCode codicon expand-all:方框 + 加号)。 */
+export function ExpandAllIcon({ size }: IconProps) {
+  return (
+    <StrokeIcon size={size}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M5.5 8h5M8 5.5v5" />
+    </StrokeIcon>
+  );
+}
+
 /** 清除全部(VSCode codicon clear-all:三行列表 + 叉):清空输出。 */
 export function ClearAllIcon({ size }: IconProps) {
   return (

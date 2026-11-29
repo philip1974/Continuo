@@ -43,6 +43,8 @@ export const SEARCH_PATTERN_MAX = 1024;
 /** searchId / glob 输入的长度上限(IPC schema 与 renderer 共用)。 */
 export const SEARCH_ID_MAX = 64;
 export const SEARCH_GLOB_MAX = 1024;
+/** 查询 / 包含 / 排除各自的历史条数上限(= 编辑器查找框历史 FIND_HISTORY_LIMIT,VSCode HistoryNavigator 50)。 */
+export const SEARCH_HISTORY_MAX = 50;
 
 /** search:start 期望的根与本窗口登记的根不符:不搜,renderer 稍后重试(与 git:status 的 GIT_STATUS_STALE 同一约定)。 */
 export const SEARCH_START_STALE = { stale: true } as const;

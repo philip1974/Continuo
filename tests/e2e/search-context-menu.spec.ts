@@ -57,7 +57,7 @@ test('结果树聚焦时 Shift+F10 → 活动行菜单(定位在该行);Esc → 
   await searchFor(window, 'needle');
   const tree = resultsTree(window);
   await expect(tree.getByRole('treeitem')).toHaveCount(3, { timeout: 10_000 });
-  await window.keyboard.press('ArrowDown'); // 查询框 ↓ → 结果树,活动行 = 第一行
+  await window.keyboard.press('ControlOrMeta+ArrowDown'); // 查询框 ⌘↓ → 结果树,活动行 = 第一行(VSCode focusNextInputBox)
   await expect(tree).toBeFocused();
   await window.keyboard.press('ArrowDown'); // 第一个匹配
 

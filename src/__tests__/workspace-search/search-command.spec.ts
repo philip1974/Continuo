@@ -12,6 +12,7 @@ vi.mock('@/shell/dock/dock-api-ref', async (orig) => ({
 
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
+import { isCommandAvailable } from '@/plugins/registries/CommandRegistry';
 import { __resetSearchForTest, useSearchStore } from '@/panels/Search/search-store';
 import { SIDEBAR_DEFAULT_WIDTH } from '@/stores/layout-ui.store';
 
@@ -108,5 +109,44 @@ describe('F4 / ⇧F4', () => {
   it('注册下一个 / 上一个搜索结果命令(VSCode search.action.focusNext/PreviousSearchResult)', () => {
     expect(cmd('search.action.focusNextSearchResult')).toMatchObject({ hotkey: 'f4' });
     expect(cmd('search.action.focusPreviousSearchResult')).toMatchObject({ hotkey: 'shift+f4' });
+  });
+});
+
+// 第八十四轮审计 B:VSCode searchActionsTopBar 的四个视图操作(同 id、同可用条件,命令面板只在可用时列出)
+describe('视图操作命令:刷新 / 清除搜索结果 / 全部折叠 / 全部展开', () => {
+  const avail = (id: string) => isCommandAvailable(cmd(id)!);
+  const results = [
+    { path: '/w/a.ts', relPath: 'a.ts', matches: [{ line: 1, column: 1, length: 1, preview: 'a', previewStart: 0, previewLength: 1 }] },
+  ];
+
+  it('注册:VSCode 同 id、三语标题', () => {
+    for (const [id, key] of [
+      ['search.action.refreshSearchResults', 'refresh'],
+      ['search.action.clearSearchResults', 'clear_results'],
+      ['search.action.collapseSearchResults', 'collapse_all'],
+      ['search.action.expandSearchResults', 'expand_all'],
+    ] as const) {
+      expect(cmd(id)).toMatchObject({ titleKey: `commands.search.${key}.title`, categoryKey: 'commands.search.category' });
+    }
+  });
+
+  it('可用条件:无查询 / 无结果时不可用;有结果时折叠与展开互斥;执行即作用于视图状态', async () => {
+    expect(avail('search.action.refreshSearchResults')).toBe(false);
+    expect(avail('search.action.clearSearchResults')).toBe(false);
+    expect(avail('search.action.collapseSearchResults')).toBe(false);
+    expect(avail('search.action.expandSearchResults')).toBe(false);
+    useSearchStore.setState({ pattern: 'a', files: results, resultCount: 1 });
+    expect(avail('search.action.refreshSearchResults')).toBe(true);
+    expect(avail('search.action.clearSearchResults')).toBe(true);
+    expect(avail('search.action.collapseSearchResults')).toBe(true);
+    expect(avail('search.action.expandSearchResults')).toBe(false);
+    await cmd('search.action.collapseSearchResults')!.fn();
+    expect([...useSearchStore.getState().collapsed]).toEqual(['/w/a.ts']);
+    expect(avail('search.action.collapseSearchResults')).toBe(false);
+    expect(avail('search.action.expandSearchResults')).toBe(true);
+    await cmd('search.action.expandSearchResults')!.fn();
+    expect(useSearchStore.getState().collapsed.size).toBe(0);
+    await cmd('search.action.clearSearchResults')!.fn();
+    expect(useSearchStore.getState()).toMatchObject({ pattern: '', files: [], status: 'idle' });
   });
 });

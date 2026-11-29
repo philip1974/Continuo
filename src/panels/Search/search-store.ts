@@ -2,6 +2,7 @@
 // search.searchOnTypeDebouncePeriod)发起 main 搜索;新查询先取消在途查询,迟到的旧 searchId 事件丢弃;结果按文件分组累加。
 // 状态放在模块级 store:面板关掉再开(⇧⌘F)仍保留上次查询与结果(VSCode 搜索视图同)。
 // 已打开的编辑器在内存内容上搜(含未保存修改、不受大小上限),结果先显示并覆盖磁盘同一文件的结果(open-editor-search)。
+// 结果文件在编辑器中打开并被编辑(含外部重载)→ 防抖后按结果所属查询在新内容上重算该文件(VSCode FileMatch.bindModel)。
 // 文件删除 / 改名 / 移动(editor.store 路径变更通知)→ 其结果从列表移除(VSCode SearchView.onFilesChanged:删除的
 // 文件移除匹配;移动 = 旧路径删除,新位置不自动补搜)。
 // 查询 / 开关 / 包含排除 / 详情展开随 explorer.json 窗口段跨重启恢复(VSCode SearchView 视图状态),只恢复输入、不自动重搜
@@ -19,13 +20,19 @@ import { onEditorPathChange, useEditorStore } from '@/stores/editor.store';
 import { isSameOrInsidePath } from '@/lib/path-cross';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { mergeDiskBatch, searchOpenEditors, searchOverrideKey, searchRelPath } from './open-editor-search';
+import { FindHistory } from '@/panels/Editor/find-widget-model';
 import {
   buildSearchRegExp,
+  matchSearchText,
+  SEARCH_HISTORY_MAX,
+  SEARCH_MAX_RESULTS,
+  SEARCH_MAX_RESULTS_PER_FILE,
   searchRegExpFlags,
   searchRegExpSource,
   SEARCH_GLOB_MAX,
   type SearchEvent,
   type SearchFileResult,
+  type SearchMatch,
   type SearchQuery,
 } from '../../../electron/shared/workspace-search';
 import type { PersistedSearchInput } from '../../../electron/shared/explorer-persistence-schema';
@@ -38,6 +45,21 @@ function ignoreFilesSettingOn(): boolean {
 }
 
 export const SEARCH_DEBOUNCE_MS = 300;
+/** 结果文件内容变化后重算的防抖(VSCode FileMatch 的 RunOnceScheduler 250ms)。 */
+export const SEARCH_LIVE_UPDATE_MS = 250;
+/** 发起搜索后把三个输入框的值记入历史的延迟(VSCode SearchView.addToSearchHistoryDelayer 2000ms;Enter 立即记)。 */
+export const SEARCH_HISTORY_DELAY_MS = 2000;
+
+/**
+ * 查询 / 包含 / 排除三个输入框各自的 ↑ / ↓ 历史(VSCode searchHistoryService 的 search / include / exclude;语义同编辑器
+ * 查找框的 FindHistory)。随窗口段持久化(searchInputSnapshot)。
+ */
+export const searchHistory = {
+  pattern: new FindHistory(SEARCH_HISTORY_MAX),
+  include: new FindHistory(SEARCH_HISTORY_MAX),
+  exclude: new FindHistory(SEARCH_HISTORY_MAX),
+} as const;
+export type SearchHistoryField = keyof typeof searchHistory;
 /**
  * main 回 STALE(换根时本搜索早于 App 的 window:notify-root 到达,main 还按旧根 / 未登记)→ 隔这么久重发,至多这么多次
  *(与资源管理器 git 状态的 GIT_STALE_RETRY_* 同一约定);根始终登记不上(notify-root 被拒)→ 报工作区根目录错误。
@@ -79,6 +101,8 @@ interface SearchState {
   readonly focusRequest: number;
   /** 面板已兑现到的 focusRequest(启动恢复 / 重挂载不重复聚焦)。 */
   readonly focusHandled: number;
+  /** 搜索历史变化计数(searchHistory 不在 state 里;persist 据此标脏)。 */
+  readonly historyVersion: number;
   setPattern(pattern: string): void;
   toggleOption(option: 'isRegex' | 'matchCase' | 'wholeWord'): void;
   setInclude(include: string): void;
@@ -95,6 +119,18 @@ interface SearchState {
   searchInAllFiles(): void;
   /** 聚焦查询框;seed 非空 → 替换查询(编辑器单行选区)。 */
   requestFocus(seed?: string): void;
+  /** 全部折叠 / 展开(VSCode search.action.collapseSearchResults / expandSearchResults)。 */
+  collapseAll(): void;
+  expandAll(): void;
+  /**
+   * 清除搜索结果(VSCode search.action.clearSearchResults → SearchView.clearSearchResults):取消在途搜索、清空结果与查询词;
+   * 查询词本来就空时连包含 / 排除一起清空(allSearchFieldsClear → clearFilePatternFields)。
+   */
+  clearResults(): void;
+  /** 输入框的值记入历史(Enter / 发起搜索后的延迟)。 */
+  recordHistory(field: SearchHistoryField, value: string): void;
+  /** 在某个历史上执行操作(↑ / ↓ 翻历史会把当前输入记入);历史有变化则标脏持久化。 */
+  withHistory<T>(field: SearchHistoryField, op: (h: FindHistory) => T): T;
 }
 
 const INITIAL = {
@@ -118,6 +154,7 @@ const INITIAL = {
   activeKey: null,
   focusRequest: 0,
   focusHandled: 0,
+  historyVersion: 0,
 };
 
 let currentId: string | null = null;
@@ -130,6 +167,7 @@ let unsubscribe: (() => void) | null = null;
 let currentRoot = '';
 let searchedInMemory: ReadonlySet<string> = new Set();
 let mergedLimitHit = false;
+let historyTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useSearchStore = create<SearchState>((set, get) => ({
   ...INITIAL,
@@ -185,7 +223,39 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     set((s) => ({ focusRequest: s.focusRequest + 1 }));
     if (seed) get().setPattern(seed);
   },
+  collapseAll: () =>
+    set((s) => {
+      if (s.files.length === 0) return s;
+      const activePath = s.activeKey === null ? null : parseRowKey(s.activeKey).path;
+      return { collapsed: new Set(s.files.map((f) => f.path)), activeKey: activePath };
+    }),
+  expandAll: () => set((s) => (s.collapsed.size === 0 ? s : { collapsed: new Set<string>() })),
+  clearResults: () => {
+    clearTimeout(timer);
+    timer = undefined;
+    cancelCurrent();
+    unbindResults();
+    const s = get();
+    set({ ...EMPTY_RESULTS, status: 'idle', pattern: '', ...(s.pattern === '' ? { include: '', exclude: '' } : null) });
+  },
+  recordHistory: (field, value) => get().withHistory(field, (h) => h.add(value)),
+  withHistory: (field, op) => {
+    const h = searchHistory[field];
+    const before = h.entries().at(-1);
+    const len = h.entries().length;
+    const r = op(h);
+    if (h.entries().at(-1) !== before || h.entries().length !== len) set((s) => ({ historyVersion: s.historyVersion + 1 }));
+    return r;
+  },
 }));
+
+/** 查询 / 包含 / 排除的当前值记入各自历史(VSCode onQueryTriggered 的 addToSearchHistoryDelayer)。 */
+function recordAllHistory(): void {
+  const s = useSearchStore.getState();
+  s.recordHistory('pattern', s.pattern);
+  s.recordHistory('include', s.include);
+  s.recordHistory('exclude', s.exclude);
+}
 
 function schedule(): void {
   clearTimeout(timer);
@@ -222,6 +292,7 @@ const EMPTY_RESULTS = {
 
 function run(): void {
   cancelCurrent();
+  unbindResults();
   const s = useSearchStore.getState();
   if (s.pattern === '') {
     useSearchStore.setState({ ...EMPTY_RESULTS, status: 'idle' });
@@ -252,10 +323,18 @@ function run(): void {
     ...(s.useExcludesAndIgnoreFiles ? null : { disregardExcludeSettings: true }),
   };
   // 已打开编辑器:内存内容上先搜(只读 editor.store),结果先显示;main 推来的同一文件结果在 applyEvent 里丢弃。
-  const local = searchOpenEditors(useEditorStore.getState().tabs, root, query, buildSearchRegExp(query));
+  const regex = buildSearchRegExp(query);
+  const local = searchOpenEditors(useEditorStore.getState().tabs, root, query, regex);
   currentRoot = root;
   searchedInMemory = local.searched;
   mergedLimitHit = local.limitHit;
+  resultQuery = { root, regex };
+  bindFiles(local.files);
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(() => {
+    historyTimer = undefined;
+    recordAllHistory();
+  }, SEARCH_HISTORY_DELAY_MS);
   useSearchStore.setState({ ...EMPTY_RESULTS, status: 'searching', files: local.files, resultCount: local.resultCount });
   startOnMain(id, query, root, 0);
 }
@@ -306,6 +385,7 @@ function applyEvent(e: SearchEvent): void {
       const merged = mergeDiskBatch(e.files, searchedInMemory, s.resultCount);
       if (merged.limitHit) mergedLimitHit = true;
       if (merged.files.length === 0) return s;
+      bindFiles(merged.files);
       return { files: s.files.concat(merged.files), resultCount: s.resultCount + merged.added };
     });
     return;
@@ -335,6 +415,7 @@ function dropResultFiles(isGone: (path: string) => boolean): void {
   useSearchStore.setState((s) => {
     const files = s.files.filter((f) => !isGone(f.path));
     if (files.length === s.files.length) return s;
+    for (const f of s.files) if (isGone(f.path)) unbindFile(f.relPath);
     let resultCount = 0;
     for (const f of files) resultCount += f.matches.length;
     const kept = new Set(files.map((f) => f.path));
@@ -374,6 +455,9 @@ export function dismissSearchResult(key: SearchRowKey): void {
     const before = visibleSearchRowKeys(s.files, s.collapsed);
     const at = before.indexOf(key);
     const keepFile = index !== null && file.matches.length > 1;
+    // 编辑后重算时不让移除的匹配复活(VSCode FileMatch._removedTextMatches);整个文件移除 → 解除绑定(VSCode dispose)
+    if (index === null) unbindFile(file.relPath);
+    else rememberDismissed(file.relPath, file.matches[index]!);
     const files = keepFile
       ? s.files.map((f) => (f === file ? { ...f, matches: f.matches.filter((_, i) => i !== index) } : f))
       : s.files.filter((f) => f !== file);
@@ -406,6 +490,121 @@ export function addFileTypeToSearch(file: SearchFileResult, kind: 'include' | 'e
   else s.setExclude(next);
   if (!useSearchStore.getState().detailsOpen) s.toggleDetails();
   s.searchNow();
+}
+
+// ── 结果文件随编辑更新(VSCode FileMatch.bindModel / updateMatchesForModel)────────────────────────────────────────
+// 当前结果里出现过的文件都「绑定」(覆盖键 → 出现顺序);其已打开 tab 的内容变化(用户输入、外部重载)→ 防抖
+// SEARCH_LIVE_UPDATE_MS 后在最新内容上按结果所属的查询重算该文件。编辑到 0 个匹配 → 从列表移除但仍绑定,改回有匹配时按原顺序
+// 插回(VSCode FolderMatch.onFileChange)。tab 新打开不重算(VSCode bindModel 只订阅);关闭前已排队的重算用关闭前的最后内容
+//(VSCode onModelWillDispose),之后不回读磁盘。不在结果里的文件编辑后不加入(VSCode 只有 FileMatch 绑定 model)。
+
+/** 当前结果所属的根与正则(重算用;查询框改了但还没搜不影响)。 */
+let resultQuery: { readonly root: string; readonly regex: RegExp } | null = null;
+let boundOrder = new Map<string, number>();
+let boundSeq = 0;
+/** 用户移除的单个匹配(覆盖键 → `行:列:长`),重算时不复活。 */
+let dismissed = new Map<string, Set<string>>();
+/** 待重算的文件(覆盖键 → 最新的路径与内容)。 */
+let pendingLive = new Map<string, { readonly path: string; readonly content: string }>();
+let liveTimer: ReturnType<typeof setTimeout> | undefined;
+
+const matchId = (m: SearchMatch) => `${m.line}:${m.column}:${m.length}`;
+
+function bindFiles(files: readonly SearchFileResult[]): void {
+  for (const f of files) {
+    const key = searchOverrideKey(f.relPath);
+    if (!boundOrder.has(key)) boundOrder.set(key, boundSeq++);
+  }
+}
+
+function unbindFile(relPath: string): void {
+  const key = searchOverrideKey(relPath);
+  boundOrder.delete(key);
+  dismissed.delete(key);
+  pendingLive.delete(key);
+}
+
+function rememberDismissed(relPath: string, m: SearchMatch): void {
+  const key = searchOverrideKey(relPath);
+  let set = dismissed.get(key);
+  if (!set) dismissed.set(key, (set = new Set()));
+  set.add(matchId(m));
+}
+
+function unbindResults(): void {
+  resultQuery = null;
+  boundOrder = new Map();
+  boundSeq = 0;
+  dismissed = new Map();
+  pendingLive = new Map();
+  clearTimeout(liveTimer);
+  liveTimer = undefined;
+}
+
+useEditorStore.subscribe((s, prev) => {
+  if (s.tabs === prev.tabs || resultQuery === null || boundOrder.size === 0) return;
+  const before = new Map(prev.tabs.map((t) => [t.id, t]));
+  for (const tab of s.tabs) {
+    const old = before.get(tab.id);
+    if (old === undefined || old.content === tab.content) continue; // 新打开不重算(VSCode bindModel)
+    const rel = searchRelPath(resultQuery.root, tab.filePath);
+    if (rel === null) continue;
+    const key = searchOverrideKey(rel);
+    if (!boundOrder.has(key)) continue;
+    pendingLive.set(key, { path: tab.filePath, content: tab.content });
+  }
+  if (pendingLive.size === 0) return;
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(flushLiveUpdates, SEARCH_LIVE_UPDATE_MS);
+});
+
+function flushLiveUpdates(): void {
+  liveTimer = undefined;
+  const q = resultQuery;
+  const pending = pendingLive;
+  pendingLive = new Map();
+  if (q === null) return;
+  for (const [key, doc] of pending) recomputeFile(q, key, doc.path, doc.content);
+}
+
+function recomputeFile(q: NonNullable<typeof resultQuery>, key: string, path: string, content: string): void {
+  const order = boundOrder.get(key);
+  const rel = searchRelPath(q.root, path);
+  if (order === undefined || rel === null) return;
+  useSearchStore.setState((s) => {
+    const at = s.files.findIndex((f) => searchOverrideKey(f.relPath) === key);
+    const old = at >= 0 ? s.files[at]! : null;
+    const others = s.resultCount - (old?.matches.length ?? 0);
+    const budget = Math.min(SEARCH_MAX_RESULTS_PER_FILE, SEARCH_MAX_RESULTS - others);
+    const found = budget > 0 ? matchSearchText(content, q.regex, budget) : { matches: [], more: false };
+    const gone = dismissed.get(key);
+    const matches = gone ? found.matches.filter((m) => !gone.has(matchId(m))) : found.matches;
+    const filePath = old?.path ?? path;
+    const file: SearchFileResult | null =
+      matches.length === 0
+        ? null
+        : { path: filePath, relPath: rel, matches, ...(found.more && budget === SEARCH_MAX_RESULTS_PER_FILE ? { truncated: true as const } : {}) };
+    if (old === null && file === null) return s;
+    let files: SearchFileResult[];
+    if (old !== null) {
+      files = file === null ? s.files.filter((_, i) => i !== at) : s.files.map((f, i) => (i === at ? file : f));
+    } else {
+      const insertAt = s.files.findIndex((f) => (boundOrder.get(searchOverrideKey(f.relPath)) ?? Infinity) > order);
+      files = [...s.files];
+      files.splice(insertAt < 0 ? files.length : insertAt, 0, file!);
+    }
+    // 活动行:文件没了 → 无;匹配行序号越界 → 该文件最后一个匹配
+    let activeKey = s.activeKey;
+    if (activeKey !== null) {
+      const { path: activePath, index } = parseRowKey(activeKey);
+      if (activePath === filePath) {
+        if (file === null) activeKey = null;
+        else if (index !== null && index >= file.matches.length) activeKey = matchRowKey(filePath, file.matches.length - 1);
+      }
+    }
+    const collapsed = file === null && s.collapsed.has(filePath) ? new Set([...s.collapsed].filter((p) => p !== filePath)) : s.collapsed;
+    return { files, resultCount: others + (file?.matches.length ?? 0), activeKey, collapsed };
+  });
 }
 
 onEditorPathChange((c) => {
@@ -476,7 +675,9 @@ export async function focusNextSearchResult(delta: 1 | -1): Promise<void> {
 /** 持久化的搜索输入(只含非默认项;全部默认 → null,窗口段不写该字段)。 */
 export function searchInputSnapshot(): PersistedSearchInput | null {
   const s = useSearchStore.getState();
+  const history = historySnapshot();
   if (
+    history === null &&
     s.pattern === '' &&
     !s.isRegex &&
     !s.matchCase &&
@@ -497,11 +698,28 @@ export function searchInputSnapshot(): PersistedSearchInput | null {
     ...(s.exclude === '' ? null : { exclude: s.exclude }),
     ...(s.useExcludesAndIgnoreFiles ? null : { useExcludesAndIgnoreFiles: false }),
     ...(s.detailsOpen ? { detailsOpen: true } : null),
+    ...(history === null ? null : { history }),
   };
 }
 
+function historySnapshot(): NonNullable<PersistedSearchInput['history']> | null {
+  const out: { -readonly [K in SearchHistoryField]?: string[] } = {};
+  let any = false;
+  for (const field of ['pattern', 'include', 'exclude'] as const) {
+    const items = searchHistory[field].entries();
+    if (items.length === 0) continue;
+    out[field] = [...items];
+    any = true;
+  }
+  return any ? out : null;
+}
+
 /** 重启恢复搜索输入:只回填输入,不发起搜索(结果保持空,status idle);缺省(旧数据)→ 保持当前(空)输入。 */
-export function restoreSearchInput(input: PersistedSearchInput | undefined): void {
+type RestorableSearchInput = Omit<PersistedSearchInput, 'history'> & {
+  readonly history?: { readonly [K in SearchHistoryField]?: readonly string[] } | undefined;
+};
+
+export function restoreSearchInput(input: RestorableSearchInput | undefined): void {
   if (input === undefined) return;
   useSearchStore.setState({
     pattern: clampSearchQuery(input.pattern),
@@ -513,6 +731,11 @@ export function restoreSearchInput(input: PersistedSearchInput | undefined): voi
     useExcludesAndIgnoreFiles: input.useExcludesAndIgnoreFiles !== false,
     detailsOpen: input.detailsOpen === true,
   });
+  for (const field of ['pattern', 'include', 'exclude'] as const) {
+    const h = searchHistory[field];
+    h.clear();
+    for (const item of input.history?.[field] ?? []) h.add(item);
+  }
 }
 
 export function __resetSearchForTest(): void {
@@ -525,6 +748,10 @@ export function __resetSearchForTest(): void {
   currentRoot = '';
   searchedInMemory = new Set();
   mergedLimitHit = false;
+  clearTimeout(historyTimer);
+  historyTimer = undefined;
+  unbindResults();
+  for (const h of Object.values(searchHistory)) h.clear();
   unsubscribe?.();
   unsubscribe = null;
   useSearchStore.setState({ ...INITIAL, collapsed: new Set() });

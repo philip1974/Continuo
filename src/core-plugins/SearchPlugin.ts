@@ -1,5 +1,6 @@
 // 内置「在文件中查找」插件(VSCode Search 视图 workbench.action.findInFiles):注册单例 dock 面板 `search` 与命令
-// ⇧⌘F(打开 / 激活面板并聚焦查询框,编辑器单行选区带入)、F4 / ⇧F4(下一个 / 上一个搜索结果)。
+// ⇧⌘F(打开 / 激活面板并聚焦查询框,编辑器单行选区带入)、F4 / ⇧F4(下一个 / 上一个搜索结果)、刷新 / 清除搜索结果 /
+// 全部折叠 / 全部展开(VSCode searchActionsTopBar,同 id 与可用条件;视图里的同名按钮调同一 store 动作)。
 // 新建的面板放在主窗 dock 网格最左侧的独立组(VSCode 侧栏位置,见 shell/dock/side-panel),已存在只聚焦。BDD: src/__tests__/workspace-search/
 
 import { Plugin } from '@/plugins/Plugin';
@@ -63,5 +64,45 @@ export default class SearchPlugin extends Plugin {
       hotkey: 'shift+f4',
       fn: () => focusNextSearchResult(-1),
     });
+    const st = () => useSearchStore.getState();
+    const view = [
+      // VSCode precondition:ViewHasSearchPattern
+      { id: 'search.action.refreshSearchResults', title: 'Refresh', key: 'refresh', precondition: () => st().pattern !== '', fn: () => st().searchNow() },
+      // HasSearchResults || ViewHasSearchPattern || ViewHasFilePattern
+      {
+        id: 'search.action.clearSearchResults',
+        title: 'Clear Search Results',
+        key: 'clear_results',
+        precondition: () => st().files.length > 0 || st().pattern !== '' || st().include !== '' || st().exclude !== '',
+        fn: () => st().clearResults(),
+      },
+      // HasSearchResults && ViewHasSomeCollapsible(有展开着的文件)
+      {
+        id: 'search.action.collapseSearchResults',
+        title: 'Collapse All',
+        key: 'collapse_all',
+        precondition: () => st().files.some((f) => !st().collapsed.has(f.path)),
+        fn: () => st().collapseAll(),
+      },
+      // HasSearchResults && !ViewHasSomeCollapsible
+      {
+        id: 'search.action.expandSearchResults',
+        title: 'Expand All',
+        key: 'expand_all',
+        precondition: () => st().files.length > 0 && st().files.every((f) => st().collapsed.has(f.path)),
+        fn: () => st().expandAll(),
+      },
+    ] as const;
+    for (const c of view) {
+      this.addCommand({
+        id: c.id,
+        title: c.title,
+        titleKey: `commands.search.${c.key}.title`,
+        category: 'Search',
+        categoryKey: 'commands.search.category',
+        precondition: c.precondition,
+        fn: c.fn,
+      });
+    }
   }
 }

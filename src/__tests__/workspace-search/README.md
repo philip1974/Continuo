@@ -74,7 +74,7 @@
      匹配行 `treeitem`(`aria-level=2`;预览文本用 UI 比例字体(VSCode `.linematch` 不设等宽字体),一行放不下时先截后文、
      再从左侧截前文(省略号在左),命中词在默认侧栏宽度下始终可见(e2e `search-preview-visible`);命中用 `<mark>` 高亮 —— 复用 Quick Open 的 `PICKER_MATCH_CLASS_NAME`,
      `--md-list-highlight`,强制颜色下改下划线)。虚拟化渲染,`aria-activedescendant` 只指向已挂载行。
-   - 键盘:查询框 ↓ 进入结果树;树内 ↑ / ↓ 移动、Home / End、PageDown / PageUp(先到可视区末 / 首行,再按可视行数翻页,不循环;VSCode `list.focusPageDown/Up`,共用 `src/lib/list-page-nav.ts`)、→ 展开 / 进入首个匹配、← 折叠 / 回到文件行、Enter / Space
+   - 键盘:查询框 ⌘↓(Windows / Linux Ctrl+↓,VSCode `search.action.focusNextInputBox`)进入结果树(详情展开时依次经过包含 / 排除框,见 5b;↓ 是翻历史);树内 ↑ / ↓ 移动、Home / End、PageDown / PageUp(先到可视区末 / 首行,再按可视行数翻页,不循环;VSCode `list.focusPageDown/Up`,共用 `src/lib/list-page-nav.ts`)、→ 展开 / 进入首个匹配、← 折叠 / 回到文件行、Enter / Space
      打开当前匹配(文件行:切换折叠);F4 / ⇧F4(面板内)下一个 / 上一个结果并以预览方式打开(VSCode pinned=false,见 editor-preview-tab)。打开 = `editor.openFile(path, { line, column, length })`
      (公共 API,打开失败统一提示):选中匹配范围(列 / 长度为 UTF-16,与 worker 同一单位);Markdown 编辑 / 预览模式同样定位并选中
      (见 `search-open-markdown`)。单击匹配行打开;单击文件行切换折叠。
@@ -88,13 +88,34 @@
      (含「尚未打开文件夹」提示)→ 旧结果与 setRoot 同步作废(下一帧就不显示上一个文件夹的结果,面板没打开时同样作废),按当前
      查询对新根重搜;关闭文件夹 → 提示尚未打开文件夹。还没搜过 → 不搜(见 8)。
    - 设计系统:design `Input` / `IconButton`,语义 token;亮暗主题、窄宽(输入与开关在窄面板内换行不溢出)。
+5b. **输入框历史与焦点移动**(`search-history-actions.spec.tsx`;VSCode `searchHistoryService` + `HistoryInputBox`、
+   `focusNextInputBox` / `focusPreviousInputBox`):查询 / 包含 / 排除各一份历史(复用编辑器查找框的 `FindHistory`:去重、最多
+   `SEARCH_HISTORY_MAX` 50 条;↑ 先把当前输入记入再往前翻、到最旧停住,↓ 往回、越过最新回到空;改输入后从最新重新翻;组字中 /
+   带修饰键不翻)。记入时机:Enter 立即记入该框;每次发起搜索后 `SEARCH_HISTORY_DELAY_MS`(2s,VSCode `addToSearchHistoryDelayer`)
+   把三框当前值各自记入。翻到的词照常去抖搜索。随窗口段持久化(`search.history`,见 8)。⌘↓:查询 →(详情展开时)包含 → 排除 →
+   结果树(没有活动行时选中第一行;无结果不动);⌘↑ 反向(排除 → 包含 → 查询)。包含 / 排除框 Enter 立即搜索。
+5c. **视图操作**(`search-history-actions.spec.tsx` / `search-command.spec.ts`;VSCode `searchActionsTopBar`,同 id 与可用条件,
+   命令面板只在可用时列出,视图按钮与命令同一 store 动作;按钮在选项按钮旁,design `IconButton`,三语):
+   - 「刷新」`search.action.refreshSearchResults`(有查询词时可用):按当前输入重搜,焦点回查询框(不全选);搜索进行中该位置换成
+     「取消搜索」(VSCode 同:SlowSearch 时 Refresh 隐藏、Cancel 出现)。
+   - 「清除搜索结果」`search.action.clearSearchResults`(有结果 / 查询词 / 包含 / 排除时可用;VSCode `SearchView.clearSearchResults`):
+     取消在途搜索、清空结果与查询词,状态空白;查询词本来就空时连包含 / 排除一起清空(`allSearchFieldsClear`)。按钮随之禁用,焦点交回查询框。
+   - 「全部折叠」`search.action.collapseSearchResults` ↔「全部展开」`search.action.expandSearchResults`(同一按钮位,VSCode 按
+     `ViewHasSomeCollapsible` 切换):有展开着的文件 → 全部折叠(活动的匹配行回到其文件行);全部折叠着 → 全部展开;无结果时禁用。
 6. **已打开编辑器的内存内容**(`search-open-editors.spec.tsx`,`search-engine.spec.ts` 同口径一节;VSCode
    `searchService.getLocalResults`):工作区根下已打开的文本编辑器(图片标签除外)按编辑器 store 里的当前内容匹配 —— 含未保存
    修改、不受 `SEARCH_MAX_FILE_BYTES` 限制;与 worker 同一匹配实现 `matchSearchText`(逐行、UTF-16 列号、正则 / 大小写 /
    全词、每文件上限),同样受工作区排除表与包含 / 排除 glob 约束。发起搜索时即显示(排在磁盘结果前),main 推来的同一文件
    (相对路径按平台大小写策略比较)结果丢弃 —— 未保存修改删掉的命中不显示。内存 + 磁盘合并后总数仍最多 `SEARCH_MAX_RESULTS`
-   (超出截断并标记 `limitHit`)。main 报告的跳过大文件中已打开的不计入提示。只读编辑器 store,不改它;搜索发起后编辑器
-   继续修改不实时刷新结果(重新搜索即更新)。
+   (超出截断并标记 `limitHit`)。main 报告的跳过大文件中已打开的不计入提示。只读编辑器 store,不改它。
+6a. **结果随编辑更新**(`search-live-update.spec.ts`;VSCode `FileMatch.bindModel` / `updateMatchesForModel` /
+   `FolderMatch.onFileChange`;第八十四轮审计 B:此前编辑后结果停在旧行列,点击跳错行):当前结果里出现过的文件都绑定;其已打开
+   tab 的内容变化(输入、外部重载)→ 防抖 `SEARCH_LIVE_UPDATE_MS`(250ms,VSCode RunOnceScheduler)后按**结果所属的查询**(查询框改了
+   但还没搜不影响)在最新内容上重算该文件(同 `matchSearchText`,每文件 / 总数上限),计数随之更新,点击跳到新行列。编辑到 0 个匹配 →
+   从列表移除(活动行 / 折叠修正)但仍绑定,改回有匹配时按原顺序插回;活动匹配行序号越界 → 该文件最后一个匹配。tab 新打开不重算
+   (VSCode bindModel 只订阅);防抖中关闭 tab → 用关闭前的最后内容重算(VSCode `onModelWillDispose`),之后**不回读磁盘**(VSCode 同:
+   关闭时丢弃了未保存修改,结果仍是丢弃前的内容,重新搜索即更新)。不在结果里的文件编辑后不加入(VSCode 只有已有 FileMatch 绑定 model)。
+   用户「移除」的单个匹配重算后不复活(VSCode `_removedTextMatches`),整个文件移除后解除绑定。新搜索 / 清除结果 → 旧绑定失效。
 7. **文件删除 / 改名 / 移动**(`search-path-gone.spec.ts`;VSCode `SearchView.onFilesChanged`:文件删除时移除其匹配,移动 =
    旧路径删除,新位置不自动补搜):订阅编辑器 store 的路径变更通知(`removePaths` / `renamePath` / `markPathsDeleted` —— 资源管理器删除 / 改名 /
    移动 / 撤销;已打开 tab 的外部删除确认,tab 保留并标记已删除),被删除或移走的文件(目录则其下全部,包含判断平台感知大小写、分隔符无关,
@@ -103,7 +124,8 @@
    可复用的「已确认删除」通知,为此逐事件 stat 结果文件成本偏高),点击时照常提示打开失败,重新搜索即更新。
 8. **搜索输入跨重启**(`search-input-restart.spec.ts`;VSCode SearchView 视图状态 `query.contentPattern` / `regex` /
    `caseSensitive` / `wholeWords` / `folderIncludes` / `folderExclusions` / `queryDetailsExpanded`):查询词、三个开关、包含 /
-   排除、详情展开随 explorer.json 的**窗口段**(`windows[].search`,按窗口独立)持久化,写盘时机即窗口段既有的去抖写 / 关窗
+   排除、详情展开及三个输入框的历史(`history.pattern / include / exclude`,旧到新,空的不写;VSCode `searchHistoryService`
+   存工作区存储)随 explorer.json 的**窗口段**(`windows[].search`,按窗口独立)持久化,写盘时机即窗口段既有的去抖写 / 关窗
    立即落盘(只在这些输入变化时标脏,结果流式更新不触发写);只写非默认项,全默认不写该字段(旧形态不变)。重启只恢复输入,
    **不自动重搜**,结果为空、状态行空白(VSCode 同:恢复后只在用户提交 / 改输入时搜索);恢复后工作区根变化也不触发搜索
    (还没搜过)。查询词上限 `SEARCH_PATTERN_MAX`、glob 上限 `SEARCH_GLOB_MAX`(与 search:start 入参同一常量,运行时输入已截到
@@ -142,3 +164,5 @@
 - `search-path-gone.spec.ts` — 7
 - `search-input-restart.spec.ts` — 8
 - `search-progress-cancel.spec.tsx` — 8a
+- `search-history-actions.spec.tsx` — 5b / 5c
+- `search-live-update.spec.ts` — 6a

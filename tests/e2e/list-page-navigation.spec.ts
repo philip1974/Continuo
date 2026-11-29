@@ -32,7 +32,7 @@ test('搜索结果树:PageDown 先到可视区末行再翻页,PageUp 反向;活�
   await input.fill('needle');
   const tree = window.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ });
   await expect(tree.getByRole('treeitem').nth(5)).toBeVisible({ timeout: 10_000 });
-  await window.keyboard.press('ArrowDown');
+  await window.keyboard.press('ControlOrMeta+ArrowDown'); // 查询框 ⌘↓ → 结果树(VSCode focusNextInputBox)
   await expect(tree).toBeFocused();
   expect((await activeRow(window, tree, tree))!.index).toBe(0);
 

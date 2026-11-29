@@ -85,7 +85,7 @@ test('搜索结果匹配行 ⌃Enter(Ctrl+Enter)→ 侧边组打开并定位到�
   await input.fill('needle');
   const tree = window.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ });
   await expect(tree.getByRole('treeitem')).toHaveCount(2, { timeout: 10_000 });
-  await input.press('ArrowDown'); // 进入结果树(文件行)
+  await input.press('ControlOrMeta+ArrowDown'); // 进入结果树(文件行;VSCode focusNextInputBox)
   await window.keyboard.press('ArrowDown'); // 匹配行
   await window.keyboard.press('Control+Enter');
   const right = await sideIndex(window);

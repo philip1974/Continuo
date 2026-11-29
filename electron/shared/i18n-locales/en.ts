@@ -1692,6 +1692,10 @@ export const en = {
   'commands.search.find_in_files.title': 'Find in Files',
   'commands.search.next_result.title': 'Focus Next Search Result',
   'commands.search.previous_result.title': 'Focus Previous Search Result',
+  'commands.search.refresh.title': 'Refresh',
+  'commands.search.clear_results.title': 'Clear Search Results',
+  'commands.search.collapse_all.title': 'Collapse All',
+  'commands.search.expand_all.title': 'Expand All',
 
   // workspace trust(VSCode workspace.contribution / workspaceTrustEditor 文案;BDD: src/__tests__/workspace-trust/)
   'commands.workspaces.category': 'Workspaces',

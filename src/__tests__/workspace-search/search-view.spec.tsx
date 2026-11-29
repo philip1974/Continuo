@@ -40,6 +40,7 @@ import { setLocale } from '@/i18n';
 import { notifyLocaleChange } from '@/i18n/react';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { SearchPanel } from '@/panels/Search/SearchPanel';
+import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import {
   __resetSearchForTest,
   focusNextSearchResult,
@@ -64,6 +65,8 @@ afterEach(() => {
 });
 
 const queryBox = () => screen.getByRole('textbox', { name: '搜索' });
+/** ⌘ / Ctrl(VSCode focusNextInputBox 的 CtrlCmd)。 */
+const MOD = detectPlatform() === 'mac' ? { metaKey: true } : { ctrlKey: true };
 function type(value: string) {
   fireEvent.change(queryBox(), { target: { value } });
 }
@@ -380,10 +383,10 @@ describe('结果树与计数', () => {
     expect(screen.getByRole('status').textContent).toBe('搜索失败：目录条目过多');
   });
 
-  it('键盘:↓ 从查询框进入结果树;↑↓ 移动;← 折叠 / → 展开;Enter 打开并定位行列、选中匹配(length)', async () => {
+  it('键盘:⌘↓ 从查询框进入结果树(VSCode focusNextInputBox);↑↓ 移动;← 折叠 / → 展开;Enter 打开并定位行列、选中匹配(length)', async () => {
     withResults();
     const tree = screen.getByRole('tree');
-    fireEvent.keyDown(queryBox(), { key: 'ArrowDown' });
+    fireEvent.keyDown(queryBox(), { key: 'ArrowDown', ...MOD });
     expect(document.activeElement).toBe(tree);
     const active = () => document.getElementById(tree.getAttribute('aria-activedescendant')!)!;
     expect(active().getAttribute('aria-level')).toBe('1');
@@ -410,7 +413,7 @@ describe('结果树与计数', () => {
     const tree = screen.getByRole('tree');
     // 可视 3 行(3 × 22px);5 行:文件 a、匹配×2、文件 b、匹配
     Object.defineProperty(tree, 'clientHeight', { configurable: true, value: 66 });
-    fireEvent.keyDown(queryBox(), { key: 'ArrowDown' });
+    fireEvent.keyDown(queryBox(), { key: 'ArrowDown', ...MOD });
     const activeIndex = () => Number(document.getElementById(tree.getAttribute('aria-activedescendant')!)!.dataset['rowIndex']);
     expect(activeIndex()).toBe(0);
     expect(fireEvent.keyDown(tree, { key: 'PageDown' })).toBe(false); // preventDefault,不只原生滚动

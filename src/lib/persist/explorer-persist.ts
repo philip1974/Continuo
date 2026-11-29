@@ -969,7 +969,7 @@ export async function initExplorerPersistence(
       markDirtyAndPersist();
     }
   });
-  // 搜索输入:只在查询 / 开关 / 包含排除 / 详情展开变化时标脏(结果流式更新不触发写)。
+  // 搜索输入:只在查询 / 开关 / 包含排除 / 详情展开 / 历史变化时标脏(结果流式更新不触发写)。
   useSearchStore.subscribe((s, prev) => {
     if (
       s.pattern !== prev.pattern ||
@@ -979,7 +979,8 @@ export async function initExplorerPersistence(
       s.include !== prev.include ||
       s.exclude !== prev.exclude ||
       s.useExcludesAndIgnoreFiles !== prev.useExcludesAndIgnoreFiles ||
-      s.detailsOpen !== prev.detailsOpen
+      s.detailsOpen !== prev.detailsOpen ||
+      s.historyVersion !== prev.historyVersion
     ) {
       markDirtyAndPersist();
     }

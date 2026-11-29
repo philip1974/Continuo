@@ -2,7 +2,8 @@
 // 排除 glob;状态行(aria-live)给出计数 / 搜索中 / 无结果 / 截断 / 失败 / 已取消,无结果时附排除项提示与入口(打开设置 /
 // 在所有文件中重新搜索,VSCode SearchView.onSearchComplete);搜索进行中顶部细进度条(延迟 300ms)+「取消搜索」按钮、
 // 结果树 aria-busy,结果树上 Esc 取消(VSCode search.action.cancel);结果按文件分组的虚拟化树(role=tree,
-// aria-activedescendant),键盘 ↑↓ / ←→ / Home / End / Enter,单击打开。状态与调度在 search-store。
+// aria-activedescendant),键盘 ↑↓ / ←→ / Home / End / Enter,单击打开。三个输入框 ↑ / ↓ 翻各自的历史、⌘↓ / ⌘↑ 在输入框与结果树间
+// 移动;选项按钮旁「刷新 / 清除搜索结果 / 全部折叠 ↔ 全部展开」(VSCode 视图标题栏操作)。状态与调度在 search-store。
 // 结果行右键 / Shift+F10 菜单(VSCode MenuId.SearchContext),外壳同 tab 右键菜单(TabContextMenu)。
 // BDD: src/__tests__/workspace-search/、src/__tests__/list-context-menus/
 
@@ -19,7 +20,7 @@ import { localizeErrorByCode } from '@/lib/localize-error';
 import { regexSyntaxError } from '@/lib/search-query';
 import { TabContextMenu, type TabMenuEntry } from '@/lib/TabContextMenu';
 import { copyToClipboardOrNotify } from '@/panels/Explorer/copy-to-clipboard';
-import { ChevronDownIcon, ExcludeIcon, MoreActionsIcon, StopIcon } from '@/lib/ui-icons';
+import { ChevronDownIcon, ClearAllIcon, CollapseAllIcon, ExcludeIcon, ExpandAllIcon, MoreActionsIcon, RefreshIcon, StopIcon } from '@/lib/ui-icons';
 import { matchesHotkey } from '@/plugins/command-palette/useCommandHotkeys';
 import { OPEN_TO_SIDE_HOTKEY } from '@/panels/Explorer/tree-keyboard';
 import { PICKER_MATCH_CLASS_NAME, pickerRowClassName, pickerRowSecondaryClassName } from '@/plugins/picker/picker-row';
@@ -40,7 +41,9 @@ import {
   matchRowKey,
   openSearchMatch,
   openSearchMatchToSide,
+  searchHistory,
   useSearchStore,
+  type SearchHistoryField,
   type SearchRowKey,
 } from './search-store';
 import { searchAllText, searchFileText, searchLineDelimiter, searchMatchText } from './search-copy';
@@ -56,6 +59,13 @@ const CHEVRON_ICON = <ChevronDownIcon size={14} />;
 const DETAILS_ICON = <MoreActionsIcon size={14} />;
 const EXCLUDE_ICON = <ExcludeIcon size={14} />;
 const STOP_ICON = <StopIcon size={14} />;
+const REFRESH_ICON = <RefreshIcon size={14} />;
+const CLEAR_ICON = <ClearAllIcon size={14} />;
+const COLLAPSE_ALL_ICON = <CollapseAllIcon size={14} />;
+const EXPAND_ALL_ICON = <ExpandAllIcon size={14} />;
+/** 输入框之间 / 进结果树的焦点移动(VSCode search.action.focusNextInputBox / focusPreviousInputBox:⌘↓ / ⌘↑)。 */
+const FOCUS_NEXT_INPUT_HOTKEY = 'mod+down';
+const FOCUS_PREVIOUS_INPUT_HOTKEY = 'mod+up';
 /** 进度条 / 「取消搜索」按钮的出现延迟(VSCode searchView withProgress delay 300):很快完成的搜索不闪。 */
 export const SEARCH_PROGRESS_DELAY_MS = 300;
 /**
@@ -114,6 +124,8 @@ export function SearchPanel() {
   const actions = useSearchStore.getState();
   const idPrefix = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const includeRef = useRef<HTMLInputElement>(null);
+  const excludeRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
 
   // ⇧⌘F:焦点进查询框并全选(已打开时面板不重挂,靠 focusRequest)。只兑现未处理过的请求 —— 启动恢复出的面板 /
@@ -283,16 +295,72 @@ export function SearchPanel() {
     return entries;
   };
 
-  const onQueryKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+  // 焦点进结果树(VSCode selectTreeIfNotSelected:没有活动行时选中第一行);无结果不动
+  const focusTree = () => {
+    if (rows.length === 0) return;
+    if (activeIndex < 0) actions.setActiveKey(rows[0]!.key);
+    treeRef.current?.focus();
+  };
+  const focusInput = (el: HTMLInputElement | null) => {
+    el?.focus();
+    el?.select();
+  };
+  // 三个输入框共用的键:Enter 搜索(VSCode 回车立即记入历史)、↑ / ↓ 翻各自的历史(VSCode HistoryInputBox)、⌘↓ / ⌘↑ 在
+  // 查询 →(详情展开时)包含 → 排除 → 结果树之间移动(VSCode focusNextInputBox / focusPreviousInputBox)
+  const onInputKeyDown = (field: SearchHistoryField, value: string, setValue: (v: string) => void) => (e: KeyboardEvent<HTMLInputElement>) => {
     if (isImeComposing(e.nativeEvent)) return;
-    if (e.key === 'Enter') {
+    const native = e.nativeEvent;
+    if (matchesHotkey(FOCUS_NEXT_INPUT_HOTKEY, native) || matchesHotkey(FOCUS_PREVIOUS_INPUT_HOTKEY, native)) {
       e.preventDefault();
-      actions.searchNow();
-    } else if (e.key === 'ArrowDown' && rows.length > 0) {
-      e.preventDefault();
-      if (activeIndex < 0) actions.setActiveKey(rows[0]!.key);
-      treeRef.current?.focus();
+      const next = matchesHotkey(FOCUS_NEXT_INPUT_HOTKEY, native);
+      if (field === 'pattern') {
+        if (!next) return;
+        if (s.detailsOpen) focusInput(includeRef.current);
+        else focusTree();
+      } else if (field === 'include') {
+        focusInput(next ? excludeRef.current : inputRef.current);
+      } else if (next) {
+        focusTree();
+      } else {
+        focusInput(includeRef.current);
+      }
+      return;
     }
+    if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault();
+      actions.recordHistory(field, value);
+      actions.searchNow();
+      return;
+    }
+    if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    const up = e.key === 'ArrowUp';
+    const term = actions.withHistory(field, (h) => (up ? h.previous(value) : h.next()));
+    if (term !== undefined) setValue(term);
+  };
+  const onQueryKeyDown = onInputKeyDown('pattern', s.pattern, actions.setPattern);
+  const onIncludeKeyDown = onInputKeyDown('include', s.include, actions.setInclude);
+  const onExcludeKeyDown = onInputKeyDown('exclude', s.exclude, actions.setExclude);
+  const onInputChange = (field: SearchHistoryField, setValue: (v: string) => void) => (v: string) => {
+    searchHistory[field].resetCursor();
+    setValue(v);
+  };
+
+  // 视图标题栏操作(VSCode searchActionsTopBar,同序):刷新(搜索进行中换成「取消搜索」)/ 清除搜索结果 / 全部折叠 ↔ 全部展开。
+  const hasResults = s.files.length > 0;
+  const allCollapsed = hasResults && s.files.every((f) => s.collapsed.has(f.path));
+  const canClear = hasResults || s.pattern !== '' || s.include !== '' || s.exclude !== '';
+  const refreshLabel = t('commands.search.refresh.title');
+  const clearLabel = t('commands.search.clear_results.title');
+  const collapseLabel = t(allCollapsed ? 'commands.search.expand_all.title' : 'commands.search.collapse_all.title');
+  const refresh = () => {
+    actions.searchNow();
+    focusQueryInput(false);
+  };
+  const clearResults = () => {
+    actions.clearResults();
+    // 按钮随之禁用,焦点交回查询框而不是掉到 body
+    focusQueryInput(false);
   };
 
   // 三处查找共用的选项名称 / 切换键(src/lib/find-options):⌥⌘C / ⌥⌘W / ⌥⌘R(Windows / Linux Alt+C / W / R),焦点在本视图内即生效。
@@ -321,7 +389,7 @@ export function SearchPanel() {
             ref={inputRef}
             size="sm"
             value={s.pattern}
-            onChange={(e) => actions.setPattern(e.target.value)}
+            onChange={(e) => onInputChange('pattern', actions.setPattern)(e.target.value)}
             onKeyDown={onQueryKeyDown}
             placeholder={t('panels.search.query_label')}
             aria-label={t('panels.search.query_label')}
@@ -335,8 +403,8 @@ export function SearchPanel() {
               values={{ caseSensitive: s.matchCase, wholeWord: s.wholeWord, regex: s.isRegex }}
               onToggle={(option) => actions.toggleOption(STORE_OPTION[option])}
             />
-            {/* VSCode 搜索进行中把标题栏「清除」换成「取消搜索」;本视图无标题栏操作,放在选项按钮旁,与进度条同一延迟出现 */}
-            {slowSearch && (
+            {/* VSCode 搜索进行中把标题栏「刷新」换成「取消搜索」;本视图无标题栏,操作放在选项按钮旁,与进度条同一延迟出现 */}
+            {slowSearch ? (
               <IconButton
                 size="xs"
                 aria-label={t('panels.search.cancel')}
@@ -346,7 +414,31 @@ export function SearchPanel() {
               >
                 {STOP_ICON}
               </IconButton>
+            ) : (
+              <IconButton
+                size="xs"
+                aria-label={refreshLabel}
+                title={refreshLabel}
+                disabled={s.pattern === ''}
+                onClick={refresh}
+                className="shrink-0"
+              >
+                {REFRESH_ICON}
+              </IconButton>
             )}
+            <IconButton size="xs" aria-label={clearLabel} title={clearLabel} disabled={!canClear} onClick={clearResults} className="shrink-0">
+              {CLEAR_ICON}
+            </IconButton>
+            <IconButton
+              size="xs"
+              aria-label={collapseLabel}
+              title={collapseLabel}
+              disabled={!hasResults}
+              onClick={allCollapsed ? actions.expandAll : actions.collapseAll}
+              className="shrink-0"
+            >
+              {allCollapsed ? EXPAND_ALL_ICON : COLLAPSE_ALL_ICON}
+            </IconButton>
             <IconButton
               size="xs"
               aria-label={t('panels.search.toggle_details')}
@@ -362,9 +454,11 @@ export function SearchPanel() {
         {s.detailsOpen && (
           <>
             <Input
+              ref={includeRef}
               size="sm"
               value={s.include}
-              onChange={(e) => actions.setInclude(e.target.value)}
+              onChange={(e) => onInputChange('include', actions.setInclude)(e.target.value)}
+              onKeyDown={onIncludeKeyDown}
               placeholder={t('panels.search.include_placeholder')}
               aria-label={t('panels.search.include_label')}
               title={t('panels.search.include_placeholder')}
@@ -372,9 +466,11 @@ export function SearchPanel() {
             {/* VSCode 排除框内的「使用排除设置与忽略文件」开关(默认开;关 → 本次搜索不用默认排除表与 .gitignore / .ignore) */}
             <div className="flex min-w-0 items-center gap-1">
               <Input
+                ref={excludeRef}
                 size="sm"
                 value={s.exclude}
-                onChange={(e) => actions.setExclude(e.target.value)}
+                onChange={(e) => onInputChange('exclude', actions.setExclude)(e.target.value)}
+                onKeyDown={onExcludeKeyDown}
                 placeholder={t('panels.search.exclude_placeholder')}
                 aria-label={t('panels.search.exclude_label')}
                 title={t('panels.search.exclude_placeholder')}

@@ -13,7 +13,7 @@
 import { z } from 'zod';
 import { IMAGE_MAX_SCALE, IMAGE_MIN_SCALE } from './image-preview';
 import { EDITOR_GROUP_ID_RE, EDITOR_GROUPS_MAX } from './editor-group-id';
-import { SEARCH_GLOB_MAX, SEARCH_PATTERN_MAX } from './workspace-search';
+import { SEARCH_GLOB_MAX, SEARCH_HISTORY_MAX, SEARCH_PATTERN_MAX } from './workspace-search';
 import { TEXT_ENCODING_IDS, type TextEncodingId } from './text-encoding';
 
 // 边界(E14):explorer.json 的路径数组/字符串此前无上限。损坏/畸形快照只要 shape 对就通过,
@@ -168,6 +168,15 @@ const WindowSearchSchema = z
     // 「使用排除设置与忽略文件」(VSCode query.useExcludesAndIgnoreFiles;默认开,只写关)
     useExcludesAndIgnoreFiles: z.boolean().optional(),
     detailsOpen: z.boolean().optional(),
+    // 三个输入框的 ↑ / ↓ 历史(VSCode searchHistoryService 的 search / include / exclude;旧到新,空的不写)
+    history: z
+      .object({
+        pattern: z.array(z.string().max(SEARCH_PATTERN_MAX)).max(SEARCH_HISTORY_MAX).optional(),
+        include: z.array(z.string().max(SEARCH_GLOB_MAX)).max(SEARCH_HISTORY_MAX).optional(),
+        exclude: z.array(z.string().max(SEARCH_GLOB_MAX)).max(SEARCH_HISTORY_MAX).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

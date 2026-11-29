@@ -1649,6 +1649,10 @@ export const ko: Record<TranslationKey, string> = {
   'commands.search.find_in_files.title': '파일에서 찾기',
   'commands.search.next_result.title': '다음 검색 결과에 포커스',
   'commands.search.previous_result.title': '이전 검색 결과에 포커스',
+  'commands.search.refresh.title': '새로 고침',
+  'commands.search.clear_results.title': '검색 결과 지우기',
+  'commands.search.collapse_all.title': '모두 축소',
+  'commands.search.expand_all.title': '모두 펼치기',
 
   // workspace trust(VSCode workspace.contribution / workspaceTrustEditor 文案;BDD: src/__tests__/workspace-trust/)
   'commands.workspaces.category': '작업 영역',
