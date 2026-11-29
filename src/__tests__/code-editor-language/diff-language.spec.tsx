@@ -119,6 +119,85 @@ describe('Diff 语言(VSCode extensions/diff:.diff / .patch / .rej)', () => {
     },
   );
 
+  describe('超长行:分词时间随行长线性(不回溯成平方),达到 20000 字符不分词(VSCode editor.maxTokenizationLineLength)', () => {
+    const time = (line: string): number => {
+      const t0 = performance.now();
+      tokenizeDiffLine(line);
+      return performance.now() - t0;
+    };
+    // 每种都是 20000 字符以内(仍要分词):` - ` 很多的上下文行、`@@` 后一长串空白、Perforce 头 / 文件头变体
+    const pathological: Record<string, string> = {
+      'context with many " - "': (' ' + 'a - b '.repeat(3330)).slice(0, 19_990),
+      // 原 `^@@\s*.+?\s*@@` 在空白串上是三次方:1000 个空白约 0.5s、2 万个约一小时;这里只用 1500 个(修前约 2s),免得修前跑不完
+      '@@ then whitespace': '@@ ' + ' '.repeat(1500) + 'x',
+      '@@ x then whitespace': '@@x' + ' '.repeat(1500),      '==== with many " - "': '====' + ' x - y'.repeat(3300),
+      'diff then spaces': 'diff a' + ' '.repeat(19_990),
+      'Only in many ": "': 'Only in ' + 'a: '.repeat(6600),
+      '--- with many " ----"': '--- ' + 'x ----y'.repeat(2850),
+    };
+    it.each(Object.entries(pathological))('%s(< 20000 字符,仍分词)分词 < 100ms', (_name, line) => {
+      expect(line.length).toBeLessThan(20_000);
+      time(line); // 预热(正则编译)
+      expect(time(line)).toBeLessThan(100);
+    });
+
+    it('达到 20000 字符的行整行无 scope;19999 字符的行照常分词', () => {
+      expect(tokenizeDiffLine('+' + 'x'.repeat(19_999))).toEqual([['+' + 'x'.repeat(19_999), null]]);
+      expect(tokenizeDiffLine('+' + 'x'.repeat(19_998))).toEqual([['+' + 'x'.repeat(19_998), 'inserted']]);
+    });
+
+    it('改写后的规则与 VSCode 原规则逐行同结果(随机短行对照)', () => {
+      // 原 diff.tmLanguage.json 规则(去掉 `$\n?`),作为对照
+      const ORIGINAL: ReadonlyArray<readonly [DiffToken, string]> = [
+        ['separator', '^(?:\\*{15}|={67}|-{3})$'],
+        ['range', '^\\d+(?:,\\d+)*[adc]\\d+(?:,\\d+)*$'],
+        ['range', '^@@\\s*.+?\\s*@@'],
+        ['range', '^(?:-{3} .+ -{4}|\\*{3} .+ \\*{4})$'],
+        ['header', '^diff --git a/.*$'],
+        ['header', '^diff (?:-|\\S+\\s+\\S+).*$'],
+        ['header', '^(?:-{3} .+|\\*{3} .+)$|^={4} .+(?= - )'],
+        ['header', '^\\+{3} .+$| - .* ={4}$'],
+        ['inserted', '^(?:>(?: .*)?|\\+.*)$'],
+        ['changed', '^!.*$'],
+        ['deleted', '^(?:<(?: .*)?|-.*)$'],
+        ['comment', '^#.*$'],
+        ['index', '^index [0-9a-f]{7,40}\\.\\.[0-9a-f]{7,40}.*$'],
+        ['index', '^Index: .+$'],
+        ['onlyIn', '^Only in .*: .*$'],
+      ];
+      const re = new RegExp(ORIGINAL.map(([, s]) => `(${s})`).join('|'), 'g');
+      const oracle = (line: string): Array<[string, DiffToken | null]> => {
+        const out: Array<[string, DiffToken | null]> = [];
+        for (let pos = 0; pos < line.length; ) {
+          re.lastIndex = pos;
+          const m = re.exec(line);
+          let end: number;
+          let scope: DiffToken | null = null;
+          if (!m) end = line.length;
+          else if (m.index > pos) end = m.index;
+          else {
+            let i = 1;
+            while (m[i] === undefined) i++;
+            scope = ORIGINAL[i - 1]![0];
+            end = Math.max(pos + 1, pos + m[0].length);
+          }
+          out.push([line.slice(pos, end), scope]);
+          pos = end;
+        }
+        return out;
+      };
+      const pieces = ['@', '@@', ' ', '  ', '\t', '-', '---', '----', '=', '====', '+', '+++', '*', '***', 'a', '1', ',', 'c', ':', 'diff ', 'Only in ', 'index ', '#', '!', '<', '>', ' - '];
+      let seed = 7;
+      const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed % n);
+      for (let k = 0; k < 20_000; k++) {
+        let line = '';
+        const n = 1 + rand(8);
+        for (let j = 0; j < n; j++) line += pieces[rand(pieces.length)];
+        expect(tokenizeDiffLine(line), JSON.stringify(line)).toEqual(oracle(line));
+      }
+    });
+  });
+
   it('文件头颜色取 --md-syntax-diff-header(四套主题各有值)', () => {
     for (const resolved of ['dark', 'light', 'hcDark', 'hcLight'] as const) {
       const state = EditorState.create({ extensions: [codeEditorTheme(resolved)] });

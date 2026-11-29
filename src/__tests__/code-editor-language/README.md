@@ -27,7 +27,9 @@
     文件头 `diff --git …` / `diff -u …` / `--- a/x` / `+++ b/x` / `*** a/x` 用文件头色(`--md-syntax-diff-header`,VSCode
     `meta.diff.header` 蓝色系,四套主题各有值);`+` / `>` 行新增色、`-` / `<` 行删除色、`!` 行改动(同文件头色)、`#` 行注释色。
     `@@ … @@` 区间、`index …`、`---` 分隔线、`Only in …` 与邮件头(`From:` / `Subject:`)不着色 —— VSCode 默认主题对这些 scope
-    同样不配色。语言名 `diff`。
+    同样不配色。语言名 `diff`。超长行分词时间随行长线性(规则改写成不回溯的等价形式:行尾不是 ` ====` 时不试唯一不锚定行首的
+    Perforce 文件头后半段规则,`@@` 区间不再在长串空白上回溯);达到 20000 字符的行不分词、整行不着色(VSCode
+    `editor.maxTokenizationLineLength` 默认 20000)。
   - 其余按 `@codemirror/language-data` 的语言表(与 Markdown 编辑模式代码块同源)按扩展名 / 文件名匹配;该表认不出 / 认错的常见文件
     按 VSCode 内置的文件名 / 扩展名表先认(`Dockerfile.*` / `*.dockerfile` / `Containerfile` → Dockerfile;`.env` / `.env.*` → Properties;
     `.bashrc` / `.zshrc` / `.profile` / `*.zsh` 等 → Shell;`Makefile` / `GNUmakefile` / `*.mk` → Shell(语言表无 Makefile 语法,
@@ -52,4 +54,4 @@
 |---|---|
 | `code-editor-language.spec.tsx` | .ts 泛型箭头函数无解析错误且后续 token 正常;各扩展名对应的 TS / JSX 配置;常见语言 / 补充文件名匹配;懒加载后高亮生效;加载中改名 / 卸载不串台 |
 | `log-and-json-lines.spec.tsx` | Log 的文件匹配(`.log` / `*.log.?`)、各规则着色、加载后语言名与四套主题配色、四套主题下渲染出的 span 带对应日志高亮类;JSON 家族扩展名 / 文件名;jsonl 逐行解析且语言名 jsonl |
-| `diff-language.spec.tsx` | `.diff` / `.patch` / `.rej` 加载本仓 diff 语言;各规则 scope(文件头 / 新增 / 删除 / 改动 / 注释 / 不着色的区间·index·分隔线·邮件头);四套主题下渲染出的文件头 span 带文件头类、不带删除 / 新增类 |
+| `diff-language.spec.tsx` | `.diff` / `.patch` / `.rej` 加载本仓 diff 语言;各规则 scope(文件头 / 新增 / 删除 / 改动 / 注释 / 不着色的区间·index·分隔线·邮件头);四套主题下渲染出的文件头 span 带文件头类、不带删除 / 新增类;病态长行(≤ 20000 字符)分词 < 100ms、超过 20000 字符整行无 scope、改写后的规则与原规则随机短行对照逐项相同 |

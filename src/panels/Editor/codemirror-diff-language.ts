@@ -32,8 +32,9 @@ const RULES: ReadonlyArray<readonly [DiffToken, string]> = [
   ['separator', '^(?:\\*{15}|={67}|-{3})$'],
   // meta.diff.range.normal
   ['range', '^\\d+(?:,\\d+)*[adc]\\d+(?:,\\d+)*$'],
-  // meta.diff.range.unified(`@@ … @@` 之后的函数上下文不在 scope 里)
-  ['range', '^@@\\s*.+?\\s*@@'],
+  // meta.diff.range.unified(`@@ … @@` 之后的函数上下文不在 scope 里)。原式 `^@@\s*.+?\s*@@` 在长串空白上回溯呈平方:
+  // 它匹配到第 3 个字符起的第一个 `@@`,与 `^@@.+?@@` 相同(只在行内含 U+2028 / U+2029 时有别)
+  ['range', '^@@.+?@@'],
   // meta.diff.range.context
   ['range', '^(?:-{3} .+ -{4}|\\*{3} .+ \\*{4})$'],
   // meta.diff.header.git / meta.diff.header.command
@@ -41,7 +42,10 @@ const RULES: ReadonlyArray<readonly [DiffToken, string]> = [
   ['header', '^diff (?:-|\\S+\\s+\\S+).*$'],
   // meta.diff.header.from-file / meta.diff.header.to-file
   ['header', '^(?:-{3} .+|\\*{3} .+)$|^={4} .+(?= - )'],
-  ['header', '^\\+{3} .+$| - .* ={4}$'],
+  ['header', '^\\+{3} .+$'],
+  // 唯一不锚定行首的规则(Perforce `==== a#1 - b ====` 的后半段):每个 ` - ` 处都试着匹配到行尾,行内 ` - ` 多时呈平方 ——
+  // 行尾不是 ` ====` 时它不可能匹配,改用不含它的正则(TAIL_RULE)
+  ['header', ' - .* ={4}$'],
   // markup.inserted / markup.changed / markup.deleted
   ['inserted', '^(?:>(?: .*)?|\\+.*)$'],
   ['changed', '^!.*$'],
@@ -54,12 +58,25 @@ const RULES: ReadonlyArray<readonly [DiffToken, string]> = [
   ['onlyIn', '^Only in .*: .*$'],
 ];
 
-const RULE_RE = new RegExp(RULES.map(([, src]) => `(${src})`).join('|'), 'g');
+const TAIL_RULE = ' - .* ={4}$';
+const ruleRe = (skipTail: boolean): RegExp =>
+  // 跳过的规则换成永不匹配的 `(?!)`,捕获组序号不变
+  new RegExp(RULES.map(([, src]) => `(${skipTail && src === TAIL_RULE ? '(?!)' : src})`).join('|'), 'g');
+const RULE_RE = ruleRe(false);
+const RULE_RE_NO_TAIL = ruleRe(true);
+
+/**
+ * 长度达到此值的行不分词、整行无 scope(VSCode editor.maxTokenizationLineLength 默认 20000;
+ * TokenizationSupportWithLineLimit:`line.length >= max` → nullTokenize)。
+ */
+export const MAX_TOKENIZATION_LINE_LENGTH = 20000;
 
 /** 从 pos 起的下一个 token:[scope, 终点];到下一个匹配之前的文本为 null。 */
 function nextToken(line: string, pos: number): [DiffToken | null, number] {
-  RULE_RE.lastIndex = pos;
-  const m = RULE_RE.exec(line);
+  if (line.length >= MAX_TOKENIZATION_LINE_LENGTH) return [null, line.length];
+  const re = line.endsWith(' ====') ? RULE_RE : RULE_RE_NO_TAIL;
+  re.lastIndex = pos;
+  const m = re.exec(line);
   if (!m) return [null, line.length];
   if (m.index > pos) return [null, m.index];
   let i = 1;
