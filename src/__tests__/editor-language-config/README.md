@@ -18,6 +18,7 @@
    - XML:VSCode xml 的扩展名(`.csproj` / `.fsproj` / `.vbproj` / `.xaml` / `.props` / `.targets` / `.storyboard` / `.xib` / `.nuspec` …);
      `.dtd` 保留语言表的 DTD。
    - `.bat` / `.cmd`:无对应语言包 → 纯文本,⌘/ 加 `@REM`。
+   - `go.mod` / `go.work` / `go.sum`(Go 扩展 golang/vscode-go 的文件名语言,非 VSCode 内置):完整文件名优先于 XML 的 `.mod` 扩展名 → 纯文本;`go.mod` / `go.work` 的 ⌘/ 加 `//`(不再写 `<!-- -->` 弄坏文件)。其余 `.mod` 仍按 VSCode 认成 XML。
 2. **文件名认不出时按首行**(VSCode `firstLine`,在文件名之后、只看打开时内容的第一行的前 1000 个字符,去掉 BOM):`#!…bash/sh/zsh/fish…`
    → Shell;`#!…python3` → Python;`#!…ruby` / `perl` / `pwsh` / `php` / `julia` / `groovy`;`#!/usr/bin/make` → Shell;`#!…node`
    → JavaScript;`#!…deno|bun|ts-node` → TypeScript;`<?xml` / `<svg` → XML;`#cloud-config` → YAML。之后编辑不改语言;改名时按当前第一行重判。

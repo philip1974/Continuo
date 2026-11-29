@@ -96,6 +96,17 @@ describe('识别:VSCode 内置扩展名 / 文件名', () => {
     const state = await stateFor('run.bat', 'echo 1\n');
     expect(run(state, toggleComment)).toBe('@REM echo 1\n');
   });
+
+  // 第七十六轮审计 A2:go.mod 的 `.mod` 是 XML 扩展名;按 Go 扩展的文件名认成 go.mod 语言(纯文本),⌘/ 用 `//`
+  it('go.mod / go.work / go.sum:文件名优先于 XML 的 .mod → 纯文本,go.mod / go.work 的 ⌘/ 用 //', async () => {
+    expect(languageDescriptionFor('go.mod')).toBeNull();
+    expect(languageDescriptionFor('/repo/sub/GO.MOD')).toBeNull();
+    expect(languageDescriptionFor('go.work')).toBeNull();
+    expect(languageDescriptionFor('go.sum')).toBeNull();
+    expect(languageDescriptionFor('schema.mod')?.name).toBe('XML'); // 其余 .mod 仍按 VSCode 认成 XML
+    expect(run(await stateFor('go.mod', 'module example.com/x\n'), toggleComment)).toBe('// module example.com/x\n');
+    expect(run(await stateFor('go.work', 'go 1.22\n'), toggleComment)).toBe('// go 1.22\n');
+  });
 });
 
 describe('识别:文件名认不出时按首行(VSCode firstLine)', () => {

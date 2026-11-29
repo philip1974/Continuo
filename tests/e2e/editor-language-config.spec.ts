@@ -1,5 +1,5 @@
 // VSCode 内置语言配置对齐(实机):Shell 按缩进折叠、Python `# region` 折叠、Rust 输入 `'` 不补全、YAML `a:` 回车缩进、
-// tsconfig.json ⌘/ 加 `//`、无扩展名的 shebang 脚本按首行认作 Shell。BDD: src/__tests__/editor-language-config/
+// tsconfig.json ⌘/ 加 `//`、无扩展名的 shebang 脚本按首行认作 Shell、go.mod ⌘/ 加 `//`(不当 XML)。BDD: src/__tests__/editor-language-config/
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,6 +20,7 @@ const FILES: Record<string, string> = {
   'config.yaml': 'a:\nb: 1\n',
   'tsconfig.json': '{\n  "a": 1\n}\n',
   deploy: '#!/bin/bash\necho hi\n',
+  'go.mod': 'module example.com/x\n\ngo 1.22\n',
 };
 
 let app: ElectronApplication;
@@ -93,6 +94,14 @@ test('tsconfig.json ⌘/ 加 `//` 行注释', async () => {
   await open('tsconfig.json', 2);
   await win.keyboard.press(COMMENT);
   await expect.poll(async () => (await lines())[1]).toBe('  // "a": 1');
+  await win.keyboard.press('ControlOrMeta+z');
+});
+
+// 第七十六轮审计 A2:go.mod 的 `.mod` 是 XML 扩展名,此前 ⌘/ 写 `<!-- -->` 弄坏文件
+test('go.mod ⌘/ 加 `//` 行注释(不当 XML)', async () => {
+  await open('go.mod', 3);
+  await win.keyboard.press(COMMENT);
+  await expect.poll(async () => (await lines())[2]).toBe('// go 1.22');
   await win.keyboard.press('ControlOrMeta+z');
 });
 

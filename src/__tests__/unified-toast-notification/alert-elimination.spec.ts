@@ -27,7 +27,8 @@ function stripCommentsAndStrings(source: string): string {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/.*$/gm, '')
-    .replace(/(['"`])(?:\\.|(?!\1)[\s\S])*\1/g, '');
+    // 两个分支互斥(普通字符不含反斜杠):否则未配对的引号后跟大量 `\\s` 时指数回溯(整条用例卡死)
+    .replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/g, '');
 }
 
 function alertCalls(file: string): Array<{ file: string; pos: number }> {

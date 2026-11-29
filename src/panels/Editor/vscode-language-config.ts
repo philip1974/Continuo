@@ -90,6 +90,8 @@ const COMMENTS: Readonly<Record<string, VscodeLanguageConfig['comments']>> = {
   ignore: { line: '#' },
   // VSCode 写作 "@REM "(带尾随空格);CodeMirror 加注释时自己补一个空格
   bat: { line: '@REM' },
+  // vscode-go extension/languages/go.mod.language-configuration.json(go.mod 与 go.work 共用)
+  'go.mod': { line: '//' },
 };
 
 /** autoClosingPairs 里没有单引号的语言(CodeMirror 语言包缺省会自动闭合 `'`)。 */
@@ -251,6 +253,10 @@ const ASSOCIATIONS: readonly Association[] = [
     ],
   },
   { id: 'bat', mode: null, extensions: ['.bat', '.cmd'] },
+  // 非 VSCode 内置:Go 扩展(golang/vscode-go extension/package.json)的 go.mod / go.work / go.sum 语言;语言表无对应语法 → 纯文本。
+  // 文件名优先于扩展名,否则 go.mod 落到 XML 的 `.mod`,⌘/ 写 `<!-- -->` 弄坏文件
+  { id: 'go.mod', mode: null, filenames: ['go.mod', 'go.work'] },
+  { id: 'go.sum', mode: null, filenames: ['go.sum'] },
 ];
 
 export interface LanguageMatch {
