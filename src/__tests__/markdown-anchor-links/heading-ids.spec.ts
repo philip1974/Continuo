@@ -155,6 +155,14 @@ describe('标题 id 同步的开销(低配 / 电池:打字不额外派发全文�
     expect(keys.some((k) => k.startsWith('MILKDOWN_HEADING_ID'))).toBe(false);
   });
 
+  it('挂载时只改重复标题的 id(其余已按 slug 渲染,不再整篇改节点属性重绘)', async () => {
+    const { crepe, root } = await open(BIG + '\n## Section 0\n');
+    const ids = editorView(crepe).state.doc.content.content.filter((n) => n.type.name === 'heading').map((n) => n.attrs.id as string);
+    expect(ids.slice(0, 40).every((id) => id === '')).toBe(true);
+    expect(ids[40]).toBe('section-0-1');
+    expect(renderedIds(root).slice(-2)).toEqual(['section-39', 'section-0-1']);
+  });
+
   it('正文里打字:不重算标题 id、不派发任何 id 同步事务', async () => {
     const { crepe } = await open(BIG);
     const view = editorView(crepe);

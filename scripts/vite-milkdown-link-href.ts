@@ -22,6 +22,8 @@ import type { Plugin } from 'vite';
 //      鼠标点击已由 pointerdown 处理,不重复执行)。
 // 5. 列表项(@milkdown/components list-item-block,B7):任务项的勾选框补 role="checkbox" / aria-checked / 可访问名称
 //    (listItemBlockConfig 的 continuoTaskLabel),只读时 aria-disabled;同样接 detail === 0 的 click。
+//    每个列表项的图标(圆点 / 勾选框)按图标字符串缓存 DOMPurify 的清洗结果:图标来自配置、只有几种,上游每个列表项挂载都重新
+//    清洗一遍(长文档 Markdown 编辑模式首次挂载约 30ms,第八十五轮审计)。只缓存列表项自己的 Icon。
 // 升级 Milkdown 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
 type Rewrite = readonly [name: string, from: RegExp, to: string, expected?: number];
@@ -84,6 +86,20 @@ const TABLE_BLOCK_REWRITES: readonly Rewrite[] = [
 ];
 
 const LIST_ITEM_REWRITES: readonly Rewrite[] = [
+  [
+    '图标清洗结果按图标字符串缓存',
+    /function Icon\(\{ icon, class: className, onClick \}\) \{([\s\S]*?)innerHTML: icon \? DOMPurify\.sanitize\(icon\.trim\(\)\) : void 0/,
+    `const continuoIconHtml = new Map();
+function continuoSanitizeIcon(icon) {
+  let html = continuoIconHtml.get(icon);
+  if (html === void 0) {
+    html = DOMPurify.sanitize(icon.trim());
+    if (continuoIconHtml.size < 64) continuoIconHtml.set(icon, html);
+  }
+  return html;
+}
+function Icon({ icon, class: className, onClick }) {$1innerHTML: icon ? continuoSanitizeIcon(icon) : void 0`,
+  ],
   [
     '任务勾选框:role=checkbox / aria-checked / 名称 / 键盘激活',
     /class: "label-wrapper",\s*onPointerdown: onClickLabel,\s*contenteditable: false/,

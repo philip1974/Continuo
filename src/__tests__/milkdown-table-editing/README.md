@@ -70,6 +70,8 @@ Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一�
   - Windows / Linux 上 ⌘ = Ctrl。
 - **句柄 / 按钮**(构建期补丁):对齐、删除、加行 / 列按钮有 aria-label / title(三语),列 / 行句柄 role="button" + aria-label;
   只认 pointerdown 的按钮另接 click(只在 detail = 0,即键盘 Enter / Space 与读屏激活时执行,鼠标点击不重复执行)。
+- **列表项图标**(list-item-block 构建期补丁,第八十五轮审计):圆点 / 勾选框图标的 DOMPurify 清洗结果按图标字符串缓存,
+  长文档挂载时清洗次数不随列表项数增长(上游每个列表项各清洗一遍,约 30ms)。
 - **复制多个单元格**:纯文本是 TSV(一行一行、格间制表符,格内换行 / 制表符换成空格),HTML 照旧;普通文字选区不变。
 - **粘贴网页表格**:没有 text-align / align 的列 → 无对齐(`---`);编辑器渲染无对齐的格不写 text-align(从编辑器复制的表格粘回不变成左对齐)。
 - **宽表格**:表格自己横向滚动(`.milkdown-table-block .table-wrapper { overflow-x: auto }`),整篇不再横移;选区换到另一格后

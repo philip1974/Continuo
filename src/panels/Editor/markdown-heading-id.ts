@@ -18,7 +18,11 @@ import { createSlugBuilder, githubSlug } from './markdown-heading-slug';
 /** 标题改动后等多久(停手)再同步 id。 */
 export const HEADING_ID_SYNC_DELAY_MS = 250;
 
-/** 按文档顺序重算全部标题 id;只深入容器块(引用 / 列表),不进段落 / 代码块等文本块的行内内容。 */
+/**
+ * 按文档顺序重算全部标题 id;只深入容器块(引用 / 列表),不进段落 / 代码块等文本块的行内内容。
+ * 与渲染出的 DOM id 比(没有 DOM 时比节点属性):挂载时 toDOM 已按生成器(GitHub slug)渲染,只有重复标题(-1 / -2)要改 ——
+ * 不再给每个标题都改一次节点属性(长文档挂载时整篇标题重绘一遍,约 45ms 卡在 Markdown 编辑模式首帧)。
+ */
 function syncHeadingIds(view: EditorView): void {
   const slugOf = createSlugBuilder();
   const tr = view.state.tr;
@@ -26,7 +30,9 @@ function syncHeadingIds(view: EditorView): void {
   view.state.doc.descendants((node, pos) => {
     if (node.type.name !== 'heading') return !node.isTextblock;
     const id = slugOf(node.textContent);
-    if (node.attrs.id !== id) {
+    const dom = view.nodeDOM(pos);
+    const current = dom instanceof HTMLElement ? dom.id : (node.attrs.id as string);
+    if (current !== id) {
       tr.setNodeMarkup(pos, undefined, { ...node.attrs, id });
       changed = true;
     }

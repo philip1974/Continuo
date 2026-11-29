@@ -16,6 +16,7 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { t } from '@/i18n';
 import { patchListItemBlock, patchTableBlock } from '../../../scripts/vite-milkdown-link-href';
+import DOMPurify from 'dompurify';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const instances = vi.hoisted(() => [] as Crepe[]);
@@ -167,6 +168,27 @@ describe('任务勾选框:读屏与键盘可用(B7)', () => {
     roBox.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
     expect(markdownOf()).toBe('- [ ] task a\n');
     expect(ro.state.selection).not.toBeInstanceOf(NodeSelection);
+  });
+});
+
+describe('列表项图标:清洗结果按图标缓存(长文档首次挂载不逐项清洗)', () => {
+  it('60 个列表项挂载的图标清洗次数与 1 个列表项相同(不随列表项数增长),图标照常渲染', async () => {
+    const doc = (n: number) => Array.from({ length: n }, (_, i) => `- item ${i}`).join('\n') + '\n\n- [ ] task a\n- [x] task b\n';
+    const svgSanitizeCalls = async (n: number): Promise<number> => {
+      cleanup();
+      instances.length = 0;
+      const spy = vi.spyOn(DOMPurify, 'sanitize');
+      try {
+        const view = await mount(doc(n));
+        expect(view.dom.querySelectorAll('.milkdown-list-item-block').length).toBe(n + 2);
+        expect(view.dom.querySelectorAll('.milkdown-list-item-block .milkdown-icon svg').length).toBeGreaterThanOrEqual(n + 2);
+        return spy.mock.calls.filter(([html]) => typeof html === 'string' && html.includes('<svg')).length;
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    await svgSanitizeCalls(1); // 预热:模块级缓存装入每种图标
+    expect(await svgSanitizeCalls(60)).toBe(await svgSanitizeCalls(1));
   });
 });
 
