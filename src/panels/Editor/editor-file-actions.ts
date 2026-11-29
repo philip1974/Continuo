@@ -26,6 +26,7 @@ import {
   findEditorFileTabByPath,
   tabMatchesDiskPath,
 } from './editor-tab-lookup';
+import { isMacRuntime } from '@/lib/path-cross';
 import { getSavedDiskStat, ownSaveStatCheck, recordSavedDiskStat } from './saved-disk-stat';
 import {
   loadCodeEditorModule,
@@ -123,6 +124,7 @@ export async function openFileByPath(
   opts?: OpenFileOptions,
 ): Promise<OpenFileResult> {
   const encoding = opts?.encoding;
+  const stat = deps.fs.stat;
   const r = await openTabWith(
     path,
     () => (encoding === undefined ? deps.fs.readFile(path) : deps.fs.readFile(path, { encoding })),
@@ -130,8 +132,47 @@ export async function openFileByPath(
     undefined,
     previewOpt(opts),
     encoding !== undefined,
+    stat === undefined ? undefined : (a, b) => sameFileOnDisk(stat, a, b),
   );
   return r.ok ? { ok: true, data: undefined, path: r.path } : r;
+}
+
+/** 两条路径是不是磁盘上同一个文件(主进程 stat 的 dev + ino;任一读不到 → 不是)。 */
+async function sameFileOnDisk(stat: FsApi['stat'], a: string, b: string): Promise<boolean> {
+  const [sa, sb] = await Promise.all([stat(a), stat(b)]).catch(() => [null, null]);
+  if (!sa?.ok || !sb?.ok || sa.data.dev === undefined || sa.data.dev !== sb.data.dev) return false;
+  return sa.data.ino !== 0 && sa.data.ino === sb.data.ino;
+}
+
+/** macOS 上只差大小写 / Unicode 规范化形式的已开标签(字面相同的不算,那由 findExisting 查)。 */
+function foldedCandidates(tabs: readonly EditorTab[], p: string): EditorTab[] {
+  if (!isMacRuntime()) return [];
+  const key = p.normalize('NFC').toLowerCase();
+  return tabs.filter((t) => t.filePath !== p && t.filePath.normalize('NFC').toLowerCase() === key);
+}
+
+/**
+ * candidates(拼写与磁盘上的 onDisk 只差大小写 / 规范化形式的已开标签)里 sameFile 确认是同一文件的 → 改成磁盘上的拼写后返回它;判定期间
+ * 已有按 onDisk / 打开路径的标签(另一次打开建出)→ 返回那个;都没有 → null。
+ */
+async function respelledTab(
+  candidates: readonly EditorTab[],
+  onDisk: string,
+  findExisting: (tabs: readonly EditorTab[]) => EditorTab | null,
+  sameFile: (a: string, b: string) => Promise<boolean>,
+): Promise<EditorTab | null> {
+  for (const candidate of candidates) {
+    if (!(await sameFile(candidate.filePath, onDisk))) continue;
+    // 判定期间标签可能已关 / 已改名,或磁盘拼写的标签已被另一次打开建出 → 以当时的 store 为准
+    const now = useEditorStore.getState();
+    const opened = findExisting(now.tabs) ?? findEditorFileTabByPath(now.tabs, onDisk);
+    if (opened !== null) return opened;
+    if (!now.tabs.some((t) => t.id === candidate.id && t.filePath === candidate.filePath)) continue;
+    now.renamePath(candidate.filePath, onDisk);
+    return findEditorFileTabByPath(useEditorStore.getState().tabs, onDisk);
+  }
+  const tabs = useEditorStore.getState().tabs;
+  return findExisting(tabs) ?? findEditorFileTabByPath(tabs, onDisk);
 }
 
 /** 预览设置关闭 → 以预览方式打开按缺省(常驻)处理。 */
@@ -183,6 +224,9 @@ export function findPluginOpenedTab(
  * data = 是否新建了标签(false:已开着只切换);path = 该标签的路径。findExisting:判定「已开过」的查找(读前、读后各查一次)。
  * 读盘结果带 pathOnDisk(打开拼写与磁盘上的只差大小写 / 规范化形式,macOS)→ 读后也按它查已开标签,新标签用它作路径:
  * 大小写不敏感的文件系统上同一文件不按两种拼写开成两个标签(VSCode uriIdentityService 同;BDD: src/__tests__/markdown-link-resolve/)。
+ * sameFile(给了才查):已开标签的拼写与磁盘上的不同(外部只改了大小写 `a.txt` → `A.txt`,再按磁盘拼写打开)→ 只差大小写 /
+ * 规范化形式且主进程确认是同一文件(dev + ino;区分大小写的卷上两个文件不合并)→ 复用该标签,路径改成磁盘上的拼写(随
+ * 资源管理器之后的改名 / 删除匹配;未保存的修改保留)。
  */
 async function openTabWith(
   path: string,
@@ -191,6 +235,7 @@ async function openTabWith(
   pluginOpenedPath?: string,
   preview?: OpenFileOptions,
   pinEncoding = false,
+  sameFile?: (a: string, b: string) => Promise<boolean>,
 ): Promise<IpcOk<boolean> & { readonly path: string } | IpcFail> {
   const store = useEditorStore;
   // 没指定组 → 在触发打开的窗口里打开(活动编辑器组在别的窗口时改投该窗口的编辑器组,主窗没有就新建;见 editor-open-group)。
@@ -230,7 +275,7 @@ async function openTabWith(
   // (尤其 Windows 不同大小写路径 C:\Repo\a.md / c:\repo\a.md)时,两个调用都在读前看不到
   // existing,读后各自 createTab → 同一磁盘文件出现两个 tab,分别保存互相覆盖(重现 X10
   // pathEquals 想防的数据丢失)。读后、建 tab 前再用 pathEquals 复检 store,已存在则只切换。
-  const latest = my === null || my === getUserActivationGen();
+  let latest = my === null || my === getUserActivationGen();
   const onDisk = r.pathOnDisk ?? path;
   const tabsNow = store.getState().tabs;
   const raced = findExisting(tabsNow) ?? (onDisk === path ? null : findEditorFileTabByPath(tabsNow, onDisk));
@@ -238,6 +283,14 @@ async function openTabWith(
     if (latest) store.getState().switchTab(raced.id, where());
     return { ok: true, data: false, path: raced.filePath };
   }
+  // 只有存在只差大小写的已开标签时才问主进程(多数打开不多一次异步)
+  const folded = sameFile === undefined ? [] : foldedCandidates(tabsNow, onDisk);
+  const respelled = sameFile === undefined || folded.length === 0 ? null : await respelledTab(folded, onDisk, findExisting, sameFile);
+  if (respelled !== null) {
+    if (my === null || my === getUserActivationGen()) store.getState().switchTab(respelled.id, where());
+    return { ok: true, data: false, path: respelled.filePath };
+  }
+  latest = my === null || my === getUserActivationGen();
 
   // 以预览方式打开却已被更晚的用户选择超越(读盘慢时连点 A、B)→ 放弃:VSCode 连点两个文件只剩后一个预览 tab,
   // 前一个不该以常驻插进后台(后台加入不替换正在显示的预览 tab,会落成常驻)。常驻打开照旧后台加入。

@@ -188,6 +188,8 @@ export interface FsFileStat {
   readonly size: number;
   /** inode 号(Windows 上可能超出安全整数,仅作相等比较). */
   readonly ino: number;
+  /** 设备号(fs:stat 才带;与 ino 一起判「同一文件」,如只差大小写的两条路径). */
+  readonly dev?: number;
 }
 
 /**
@@ -199,14 +201,14 @@ export interface FsCreated {
   readonly created: string;
 }
 
-/** 形态守卫:有限非负 mtimeMs + 非负安全整数 size + 有限非负 ino → 规范化副本(丢弃多余字段);否则 undefined. */
+/** 形态守卫:有限非负 mtimeMs + 非负安全整数 size + 有限非负 ino(+ 可选有限非负 dev)→ 规范化副本(丢弃多余字段);否则 undefined. */
 export function toFsFileStat(v: unknown): FsFileStat | undefined {
   if (v === null || typeof v !== 'object') return undefined;
-  const { mtimeMs, size, ino } = v as { mtimeMs?: unknown; size?: unknown; ino?: unknown };
+  const { mtimeMs, size, ino, dev } = v as { mtimeMs?: unknown; size?: unknown; ino?: unknown; dev?: unknown };
   if (typeof mtimeMs !== 'number' || !Number.isFinite(mtimeMs) || mtimeMs < 0) return undefined;
   if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return undefined;
   if (typeof ino !== 'number' || !Number.isFinite(ino) || ino < 0) return undefined;
-  return { mtimeMs, size, ino };
+  return typeof dev === 'number' && Number.isFinite(dev) && dev >= 0 ? { mtimeMs, size, ino, dev } : { mtimeMs, size, ino };
 }
 
 /** preload 映射 fs:write-file 结果:成功时 data = 合规 FsFileStat,畸形 / 缺省 → undefined(写盘结果不受影响). */

@@ -379,13 +379,13 @@ describe('handlers 接线', () => {
   });
 
   // 性能(编辑器保存回声识别):写成功返回写入内容的 { mtimeMs, size, ino },与随后 fs:stat 一致。
-  it('writeFileHandler 返回写入后的 { mtimeMs, size, ino },与 statHandler 一致', async () => {
+  it('writeFileHandler 返回写入后的 { mtimeMs, size, ino },与 statHandler 一致(stat 另带 dev)', async () => {
     const f = path.join(dir, 'w.txt');
     const written = await writeFileHandler({ path: f, content: '世界' });
     const st = statSync(f);
     expect(written).toEqual({ mtimeMs: st.mtimeMs, size: st.size, ino: st.ino });
     expect(written?.size).toBe(6);
-    expect(await statHandler({ path: f })).toEqual(written);
+    expect(await statHandler({ path: f })).toEqual({ ...written, dev: st.dev });
   });
 
   it('writeFileHandler 写穿 symlink:返回链接目标的 stat', async () => {

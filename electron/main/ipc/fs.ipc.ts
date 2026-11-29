@@ -204,11 +204,12 @@ export const scanFilesHandler = async (input: ListDirInput): Promise<FsScanFiles
 // 断链(返回原路径)/ 超长 → 不带,不影响读取结果。
 // encoding:按编码解码(BOM / UTF-16 / 用户指定,见 read-file);结果的 encoding 只在不是 utf8 时带(旧形态不变)。
 // pathOnDisk:打开拼写与磁盘上的拼写只差大小写 / Unicode 规范化形式时带磁盘上的拼写(macOS;不解开符号链接,见 path-on-disk)——
-// 编辑器按它判「已开过」并作为新标签的路径(BDD: src/__tests__/markdown-link-resolve/)。
-export const readFileHandler = async (input: ReadFileInput): Promise<FsReadFileData> => {
+// 编辑器按它判「已开过」并作为新标签的路径(BDD: src/__tests__/markdown-link-resolve/)。workspaceRoot = 发送窗口的工作区根:
+// 其下的路径保留根的写法(资源管理器等按根的写法给路径,见 path-on-disk)。
+export const readFileHandler = async (input: ReadFileInput, workspaceRoot: string | null = null): Promise<FsReadFileData> => {
   const { content, encoding } = await readFile(input.path, input.encoding);
   const target = await resolveSymlinkTarget(input.path).catch(() => input.path);
-  const spelled = await pathOnDisk(input.path).catch(() => input.path);
+  const spelled = await pathOnDisk(input.path, workspaceRoot).catch(() => input.path);
   const enc = encoding === 'utf8' ? null : { encoding };
   const onDisk = spelled !== input.path && spelled.length <= FS_PATH_MAX ? { pathOnDisk: spelled } : null;
   return target !== input.path && target.length <= FS_PATH_MAX
@@ -286,15 +287,15 @@ async function saveEditorFile(
 }
 // 安全:注册到 fs:read-file / fs:write-file 的是这两个包装 —— 路径是插件经 editor.openFile 打开过的标签时,
 // 读 / 写前在 plugin-fs 锁内确认路径没有被换入链接(见 guardPluginOpenedPath);其它路径原样直通。
-export const guardedReadFileHandler = (input: ReadFileInput): Promise<FsReadFileData> =>
-  guardPluginOpenedPath(input.path, () => readFileHandler(input));
+export const guardedReadFileHandler = (input: ReadFileInput, workspaceRoot: string | null = null): Promise<FsReadFileData> =>
+  guardPluginOpenedPath(input.path, () => readFileHandler(input, workspaceRoot));
 // fs:read-file 注册的入口:读取成功后把 Markdown 文档登记为发送窗口打开过的文档(供 fs:read-image 放行其目录内图片)。
 // 发送方无窗口(null)不登记。
 export const recordingReadFileHandler = async (
   input: ReadFileInput,
   senderWindowId: number | null,
 ): Promise<FsReadFileData> => {
-  const data = await guardedReadFileHandler(input);
+  const data = await guardedReadFileHandler(input, senderWindowId === null ? null : getWorkspaceRoot(senderWindowId));
   if (senderWindowId !== null) {
     recordEditorDocument(senderWindowId, input.path);
     recordEditorFile(senderWindowId, input.path);
@@ -330,11 +331,11 @@ export const recordingWriteFileHandler = async (
 export const writeBinaryHandler = async (input: WriteBinaryInput): Promise<void> => {
   await atomicReplaceFileNoFollow(input.path, input.content);
 };
-// fs:stat:跟随 symlink(与 readFile / 保存写穿同口径)取 { mtimeMs, size, ino };errno 同其它 fs 通道映射。
+// fs:stat:跟随 symlink(与 readFile / 保存写穿同口径)取 { mtimeMs, size, ino, dev };errno 同其它 fs 通道映射。
 export const statHandler = async (input: StatInput): Promise<FsFileStat> => {
   try {
     const st = await fs.promises.stat(input.path);
-    return { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino };
+    return { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, dev: st.dev };
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `stat failed: ${input.path}`);
   }

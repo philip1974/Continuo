@@ -1,5 +1,6 @@
 // 链接(及任何打开入口)写的大小写与磁盘上的不同(macOS 默认大小写不敏感):打开的是已开着的那个标签 / 以磁盘上的拼写开新标签,
-// 不按两种拼写开成两个标签(各自编辑保存互相覆盖)。VSCode uriIdentityService(磁盘文件系统只有 Linux 区分大小写)。见同目录 README。
+// 不按两种拼写开成两个标签(各自编辑保存互相覆盖)。VSCode uriIdentityService(磁盘文件系统只有 Linux 区分大小写)。工作区根之下保留
+// 根的写法;已开标签的拼写与磁盘不同(外部只改大小写)时按 dev + ino 确认同一文件后复用。见同目录 README。
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,8 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ reveal: vi.fn(async () => ({ ok: true, lineApplied: true })) }));
 vi.mock('@/plugins/co-app', () => ({ openFileInEditor: h.reveal }));
 import { pathOnDisk } from '../../../electron/main/ipc/fs/path-on-disk';
-import { readFileHandler } from '../../../electron/main/ipc/fs.ipc';
-import { toFsReadFileResult } from '../../../electron/shared/fs-channels';
+import { readFileHandler, statHandler } from '../../../electron/main/ipc/fs.ipc';
+import { toFsReadFileResult, toFsStatResult } from '../../../electron/shared/fs-channels';
 import { openFileByPath, type EditorFileDeps } from '@/panels/Editor/editor-file-actions';
 import { followMarkdownFileLink } from '@/panels/Editor/markdown-link-follow';
 import { createTab, useEditorStore } from '@/stores/editor.store';
@@ -51,9 +52,32 @@ describe('磁盘上的拼写(main fs:read-file 的 pathOnDisk)', () => {
     expect(await readFileHandler({ path: path.join(dir, 'Projects', 'Notes', 'alpha.md') })).toEqual({ content: '# A\n' });
   });
 
+  // 第八十四轮审计 A 组:工作区根的写法与磁盘不同(以 `.../projects` 打开、磁盘上是 `Projects`)时根也被换成磁盘拼写,资源管理器
+  // (按根的写法给路径)改名后标签对不上、变成「已删除」
+  it.runIf(process.platform === 'darwin')('工作区根之下:保留根的写法,只改写根以下的段;根外 / 不给根 → 整条按磁盘拼写', async () => {
+    if (!insensitive()) return;
+    const root = path.join(dir, 'projects');
+    const typed = path.join(dir, 'PROJECTS', 'notes', 'ALPHA.md');
+    expect(await pathOnDisk(typed, root)).toBe(path.join(dir, 'projects', 'Notes', 'alpha.md'));
+    // 资源管理器给的路径(根的写法 + 磁盘上的名字)原样
+    const explorer = path.join(dir, 'projects', 'Notes', 'alpha.md');
+    expect(await pathOnDisk(explorer, root)).toBe(explorer);
+    expect(await pathOnDisk(typed)).toBe(path.join(dir, 'Projects', 'Notes', 'alpha.md'));
+    expect(await pathOnDisk(typed, path.join(dir, 'other'))).toBe(path.join(dir, 'Projects', 'Notes', 'alpha.md'));
+    expect(await readFileHandler({ path: typed }, root)).toEqual({ content: '# A\n', pathOnDisk: explorer });
+    expect(await readFileHandler({ path: explorer }, root)).toEqual({ content: '# A\n' });
+  });
+
   it.runIf(process.platform !== 'darwin')('macOS 以外原样(Linux 区分大小写;Windows 的路径比较本就忽略大小写)', async () => {
     const p = path.join(dir, 'projects', 'ALPHA.md');
     expect(await pathOnDisk(p)).toBe(p);
+  });
+
+  it('fs:stat 带 dev(与 ino 一起判同一文件);preload 映射保留合规的 dev,畸形的丢弃', async () => {
+    const st = await statHandler({ path: path.join(dir, 'Projects', 'Notes', 'alpha.md') });
+    expect(typeof st.dev).toBe('number');
+    expect(toFsStatResult({ ok: true, data: { mtimeMs: 1, size: 2, ino: 3, dev: 4 } })).toEqual({ ok: true, data: { mtimeMs: 1, size: 2, ino: 3, dev: 4 } });
+    expect(toFsStatResult({ ok: true, data: { mtimeMs: 1, size: 2, ino: 3, dev: -1 } })).toEqual({ ok: true, data: { mtimeMs: 1, size: 2, ino: 3 } });
   });
 
   it('preload 映射:pathOnDisk 非字符串 / 空 / 超长 → 丢弃', () => {
@@ -110,6 +134,72 @@ describe('打开文件的公共入口(openFileByPath)按磁盘上的拼写判重
     expect(useEditorStore.getState().activeTabId).toBe('/v/projects/alpha.md');
     // 片段在已开标签的内容里找到(第 3 行),按它的路径定位
     expect(h.reveal).toHaveBeenCalledWith('/v/projects/alpha.md', { line: 3 });
+  });
+
+  // 第八十四轮审计 A 组:已开 a.txt(有未保存修改),外部只改大小写成 A.txt,再按磁盘拼写 A.txt 打开 → 此前开出第二个标签
+  describe('已开标签的拼写与磁盘上的不同(外部只改了大小写)', () => {
+    /** 磁盘替身:files = 磁盘上的拼写;sensitive = 区分大小写的卷(只差大小写是两个文件)。stat 给 dev + ino。 */
+    const volume = (files: readonly string[], sensitive: boolean): EditorFileDeps => {
+      const find = (p: string) => (sensitive ? files.indexOf(p) : files.findIndex((f) => f.toLowerCase() === p.toLowerCase()));
+      return {
+        fs: {
+          readFile: vi.fn(async (p: string) => {
+            const i = find(p);
+            if (i < 0) return { ok: false as const, code: 'FS_NOT_FOUND', message: 'nope' };
+            return files[i] === p ? { ok: true as const, data: `disk ${files[i]}` } : { ok: true as const, data: `disk ${files[i]}`, pathOnDisk: files[i]! };
+          }),
+          writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
+          stat: vi.fn(async (p: string) => {
+            const i = find(p);
+            return i < 0 ? { ok: false as const, code: 'FS_NOT_FOUND', message: 'nope' } : { ok: true as const, data: { mtimeMs: 1, size: 1, ino: 100 + i, dev: 7 } };
+          }),
+        },
+      };
+    };
+    beforeEach(() => {
+      vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('同一文件(dev + ino 相同)→ 复用该标签,路径改成磁盘上的拼写,未保存的修改保留,不多开', async () => {
+      const deps = volume(['/v/A.txt', '/v/b.txt'], false);
+      const dirty = { ...createTab('/v/a.txt', 'disk'), content: 'mine (unsaved)', dirty: true };
+      useEditorStore.getState().openTab(dirty);
+      useEditorStore.getState().openTab(createTab('/v/b.txt', 'b'));
+      const r = await openFileByPath('/v/A.txt', deps);
+      expect(r).toEqual({ ok: true, data: undefined, path: '/v/A.txt' });
+      const { tabs, activeTabId } = useEditorStore.getState();
+      expect(tabs.map((t) => t.filePath)).toEqual(['/v/A.txt', '/v/b.txt']);
+      expect(activeTabId).toBe('/v/A.txt');
+      expect(tabs[0]!.content).toBe('mine (unsaved)');
+      expect(tabs[0]!.dirty).toBe(true);
+    });
+
+    it('区分大小写的卷上 a.txt 与 A.txt 是两个文件(ino 不同)→ 各开各的', async () => {
+      const deps = volume(['/v/a.txt', '/v/A.txt'], true);
+      useEditorStore.getState().openTab(createTab('/v/a.txt', 'disk /v/a.txt'));
+      const r = await openFileByPath('/v/A.txt', deps);
+      expect(r).toEqual({ ok: true, data: undefined, path: '/v/A.txt' });
+      expect(useEditorStore.getState().tabs.map((t) => [t.filePath, t.content])).toEqual([
+        ['/v/a.txt', 'disk /v/a.txt'],
+        ['/v/A.txt', 'disk /v/A.txt'],
+      ]);
+    });
+
+    it('没有 stat(无法确认)或 macOS 以外 → 不合并', async () => {
+      const deps = volume(['/v/A.txt'], false);
+      const { stat: _s, ...noStat } = deps.fs;
+      useEditorStore.getState().openTab(createTab('/v/a.txt', 'old'));
+      await openFileByPath('/v/A.txt', { fs: noStat });
+      expect(useEditorStore.getState().tabs.map((t) => t.filePath)).toEqual(['/v/a.txt', '/v/A.txt']);
+      useEditorStore.setState({ tabs: [], activeTabId: null });
+      vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64');
+      useEditorStore.getState().openTab(createTab('/v/a.txt', 'old'));
+      await openFileByPath('/v/A.txt', deps);
+      expect(useEditorStore.getState().tabs.map((t) => t.filePath)).toEqual(['/v/a.txt', '/v/A.txt']);
+    });
   });
 
   it('[K](Notes/NOTE-001) 省略 .md 且大小写不同 → 补 .md 后同样复用已开标签', async () => {
