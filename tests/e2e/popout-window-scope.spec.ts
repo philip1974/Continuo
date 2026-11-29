@@ -17,6 +17,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { readPersistedExplorer } from './helpers/persisted-explorer';
+import { expectPageOsFocus } from './helpers/os-focus';
 
 const OUTPUT_TAB = /^(输出|Output|출력)/;
 const ALL_IN_OTHER_WINDOWS = /(其他窗口|other windows|다른 창)/;
@@ -201,7 +202,7 @@ test('编辑器组弹出后切换窗口:主窗标题 / 状态栏不变成子窗�
   await focusWindow(app, false);
   await win.getByRole('treeitem', { name: /^src$/ }).click();
   await focusWindow(app, true);
-  await expect.poll(() => child.evaluate(() => document.hasFocus())).toBe(true);
+  await expectPageOsFocus(app, child);
   await expect(header).toContainText('main-file.ts');
   await expect(header).not.toContainText('child-file.ts');
   await expect(footer).toContainText('main-file.ts');
@@ -211,16 +212,16 @@ test('编辑器组弹出后切换窗口:主窗标题 / 状态栏不变成子窗�
 
   // 切回主窗按 ⌘\ → 拆主窗的组,子窗不多出组
   await focusWindow(app, false);
-  await expect.poll(() => win.evaluate(() => document.hasFocus())).toBe(true);
+  await expectPageOsFocus(app, win);
   await win.keyboard.press('ControlOrMeta+Backslash');
   await expect(editorRoots(win)).toHaveCount(2, { timeout: 10_000 });
   await expect(editorRoots(child)).toHaveCount(1);
 
   // 再切到子窗、切回主窗(焦点放在资源管理器),「关闭组中的所有编辑器」→ 关主窗的,子窗的 tab 还在
   await focusWindow(app, true);
-  await expect.poll(() => child.evaluate(() => document.hasFocus())).toBe(true);
+  await expectPageOsFocus(app, child);
   await focusWindow(app, false);
-  await expect.poll(() => win.evaluate(() => document.hasFocus())).toBe(true);
+  await expectPageOsFocus(app, win);
   await win.getByRole('treeitem', { name: /^src$/ }).click();
   expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.closeEditorsInGroup'))).toBe(true);
   await expect(editorRoots(win)).toHaveCount(1, { timeout: 10_000 });

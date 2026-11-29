@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { cleanup, renderHook } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
-import { foldedRanges } from '@codemirror/language';
+import { foldedRanges, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -39,6 +39,8 @@ function mount(cursors: readonly number[]): EditorView {
       selection: EditorSelection.create(cursors.map((c) => EditorSelection.cursor(c))),
     }).state,
   });
+  // 语法树解析完再测:首次解析只有约 20ms 预算,高负载(并行跑全量)下没解析完,foldable() 为 null → 折叠偶发不生效
+  forceParsing(view, view.state.doc.length, 5000);
   useEditorStore.getState().openTab(createTab('/w/a.js', SRC), { groupId: 'editor' });
   useEditorStore.getState().registerView('/w/a.js', view, 'editor');
   views.push(view);

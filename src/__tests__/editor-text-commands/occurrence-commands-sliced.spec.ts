@@ -3,7 +3,7 @@
 // 扫不完的分片排到后续宏任务:用户操作(点击 / 方向键 / 输入 / 撤销 / Esc)作废扫描;非用户事务只看文档变化(末尾追加接着扫、
 // 改到扫过的部分重扫),其选区 / effect 事务不作废 ⇧⌘L。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EditorSelection, EditorState, StateEffect } from '@codemirror/state';
+import { EditorSelection, EditorState, StateEffect, type Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { cursorLineDown, history, simplifySelection, undo } from '@codemirror/commands';
 import { selectNextOccurrence, selectSelectionMatches } from '@codemirror/search';
@@ -65,47 +65,109 @@ const snapshot = (v: EditorView) => JSON.stringify(v.state.selection.toJSON());
 // 不让时间片用完:整条命令同步完成(小文档的情形);块很小,强制跨块边界。
 const SYNC = { chunk: 5, sliceMs: Number.POSITIVE_INFINITY };
 
+/**
+ * 原命令(CodeMirror StateCommand)直接在 `{ state, dispatch }` 上跑,不建视图;分片版本复用同一个视图(setState 换文档 / 选区)。
+ * 此前每轮新建两个 EditorView(400 轮 × 3 个用例),高负载下超时(第七十四轮)。
+ */
+type StateCommand = (target: { state: EditorState; dispatch: (tr: Transaction) => void }) => boolean;
+function runOriginal(doc: string, sel: EditorSelection, ...cmds: StateCommand[]): { result: boolean; selection: string } {
+  let state = EditorState.create({ doc, selection: sel, extensions: [EditorState.allowMultipleSelections.of(true)] });
+  const target = {
+    get state() {
+      return state;
+    },
+    dispatch: (tr: Transaction) => {
+      state = tr.state;
+    },
+  };
+  let result = false;
+  for (const cmd of cmds) result = cmd(target);
+  return { result, selection: JSON.stringify(state.selection.toJSON()) };
+}
+function sharedView(): (doc: string, sel: EditorSelection) => EditorView {
+  const view = viewOf('', EditorSelection.single(0));
+  return (doc, sel) => {
+    view.setState(EditorState.create({ doc, selection: sel, extensions: [EditorState.allowMultipleSelections.of(true)] }));
+    return view;
+  };
+}
+
+/** 随机轮数(各用例另设 20s 上限:高负载下 jsdom 视图渲染慢):固定种子 100 轮(鉴别力见 README:跨块边界的变异在 100 轮内必被抓到),另有手写的跨块边界用例。 */
+const RANDOM_ROUNDS = 100;
+
+/** 手写:块大小 5(SYNC)时匹配跨过块边界 / 正好落在块尾 / 绕回 / 代理对。 */
+const BOUNDARY_CASES: ReadonlyArray<readonly [string, EditorSelection]> = [
+  ['abcdab cdabc dabcd', EditorSelection.single(0, 2)],
+  ['xxxxab ab xxxab', EditorSelection.single(4, 6)],
+  ['abab abab abab', EditorSelection.single(0, 4)],
+  ['xxxx😀 x😀xx😀', EditorSelection.single(4, 6)],
+  ['ab\nab\nab\nab', EditorSelection.single(9, 11)],
+  ['aaaaaaaaaaaa', EditorSelection.single(3, 6)],
+  ['b ab bab ab b', EditorSelection.create([EditorSelection.range(2, 4), EditorSelection.range(9, 11)], 1)],
+];
+
 describe('小文档:与 CodeMirror 原命令逐项相同', () => {
+  it('手写跨块边界:⌘D / ⇧⌘L / selectHighlights 与原命令相同', () => {
+    const fresh = sharedView();
+    for (const [doc, sel] of BOUNDARY_CASES) {
+      const label = `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`;
+      for (let k = 0; k < 4; k++) {
+        // 连按:⌘D 连续多次(每次在上一次的结果上)
+        const ref = runOriginal(doc, sel, ...Array<StateCommand>(k + 1).fill(selectNextOccurrence));
+        const b = fresh(doc, sel);
+        let rb = false;
+        for (let i = 0; i <= k; i++) rb = selectNextOccurrenceSliced(b, SYNC);
+        expect(rb, `⌘D×${k + 1} ${label}`).toBe(ref.result);
+        expect(snapshot(b), `⌘D×${k + 1} ${label}`).toBe(ref.selection);
+      }
+      const all = runOriginal(doc, sel, selectSelectionMatches);
+      const b = fresh(doc, sel);
+      expect(selectSelectionMatchesSliced(b, SYNC), label).toBe(all.result);
+      expect(snapshot(b), label).toBe(all.selection);
+    }
+  }, 20_000);
+
   it('⌘D(selectNextOccurrence):随机文档 × 随机选区(含多选区、空光标、整词、绕回、跨块边界的匹配)', () => {
     const rand = rng(7);
-    for (let i = 0; i < 400; i++) {
+    const fresh = sharedView();
+    for (let i = 0; i < RANDOM_ROUNDS; i++) {
       const doc = randomDoc(rand);
       const sel = randomSelection(rand, doc.length);
-      const a = viewOf(doc, sel);
-      const b = viewOf(doc, sel);
-      const ra = selectNextOccurrence(a);
+      const ref = runOriginal(doc, sel, selectNextOccurrence);
+      const b = fresh(doc, sel);
       const rb = selectNextOccurrenceSliced(b, SYNC);
-      expect(rb, `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`).toBe(ra);
-      expect(snapshot(b)).toBe(snapshot(a));
+      expect(rb, `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`).toBe(ref.result);
+      expect(snapshot(b)).toBe(ref.selection);
     }
-  });
+  }, 20_000);
 
   it('⇧⌘L(selectSelectionMatches):随机文档 × 随机选区', () => {
     const rand = rng(11);
-    for (let i = 0; i < 400; i++) {
+    const fresh = sharedView();
+    for (let i = 0; i < RANDOM_ROUNDS; i++) {
       const doc = randomDoc(rand);
       const sel = randomSelection(rand, doc.length);
-      const a = viewOf(doc, sel);
-      const b = viewOf(doc, sel);
-      expect(selectSelectionMatchesSliced(b, SYNC)).toBe(selectSelectionMatches(a));
-      expect(snapshot(b)).toBe(snapshot(a));
+      const ref = runOriginal(doc, sel, selectSelectionMatches);
+      const b = fresh(doc, sel);
+      expect(selectSelectionMatchesSliced(b, SYNC), `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`).toBe(ref.result);
+      expect(snapshot(b)).toBe(ref.selection);
     }
-  });
+  }, 20_000);
 
   it('⇧⌘L / ⌘F2(selectHighlights):随机文档 × 随机选区(含单个空光标)= 原命令「选词 + selectSelectionMatches」', () => {
     const rand = rng(23);
-    for (let i = 0; i < 400; i++) {
+    const fresh = sharedView();
+    for (let i = 0; i < RANDOM_ROUNDS; i++) {
       const doc = randomDoc(rand);
       const sel = rand() < 0.5 ? EditorSelection.single(Math.floor(rand() * (doc.length + 1))) : randomSelection(rand, doc.length);
-      const a = viewOf(doc, sel);
-      const b = viewOf(doc, sel);
-      const { selection } = a.state;
-      if (selection.ranges.length === 1 && selection.main.empty) selectNextOccurrence(a);
-      const ra = selectSelectionMatches(a);
-      expect(selectHighlightsSliced(b, SYNC), `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`).toBe(ra);
-      expect(snapshot(b)).toBe(snapshot(a));
+      const cmds: StateCommand[] =
+        sel.ranges.length === 1 && sel.main.empty ? [selectNextOccurrence, selectSelectionMatches] : [selectSelectionMatches];
+      const ref = runOriginal(doc, sel, ...cmds);
+      const b = fresh(doc, sel);
+      expect(selectHighlightsSliced(b, SYNC), `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`).toBe(ref.result);
+      expect(snapshot(b)).toBe(ref.selection);
     }
-  });
+  }, 20_000);
 
   it('⇧⌘L 空光标、超过 1000 个匹配 → 只选中该词(同原命令先选词)', () => {
     const doc = 'x '.repeat(1002);

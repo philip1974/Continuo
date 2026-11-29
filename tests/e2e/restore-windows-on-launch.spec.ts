@@ -12,6 +12,7 @@ import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { GENERAL_TAB, SETTINGS, SETTINGS_NAV } from './helpers/settings';
 import { readPersistedExplorer } from './helpers/persisted-explorer';
+import { expectOsFocus } from './helpers/os-focus';
 
 const RESTORE_WINDOWS_SETTING = /^(启动时恢复所有窗口|Restore all windows on launch|시작 시 모든 창 복원)$/;
 
@@ -69,7 +70,7 @@ async function focusSeq(a: ElectronApplication, seq: string): Promise<void> {
       .find((w) => new URL(w.webContents.getURL()).searchParams.get('windowSeq') === s)!
       .focus();
   }, seq);
-  await expect.poll(() => focusedSeq(a)).toBe(seq);
+  await expectOsFocus(a, () => focusedSeq(a), seq);
 }
 
 /** 关掉 Playwright 的焦点模拟后,该页面 document 是否真有焦点。 */
@@ -124,8 +125,8 @@ test('两个主窗口各开一个文件夹 → 退出重启两个都恢复(各�
   const bySeq = await restoredWindows(a, 2);
   await expect(explorerSidebar(bySeq.get(mainSeq)!)).toContainText('alpha.txt', { timeout: 15_000 });
   await expect(explorerSidebar(bySeq.get(secondSeq)!)).toContainText('bravo.txt', { timeout: 15_000 });
-  await expect.poll(() => focusedSeq(a), { timeout: 10_000 }).toBe(mainSeq);
-  await expect.poll(() => realHasFocus(bySeq.get(mainSeq)!)).toBe(true);
+  await expectOsFocus(a, () => focusedSeq(a), mainSeq);
+  await expectOsFocus(a, () => realHasFocus(bySeq.get(mainSeq)!));
   await expect.poll(() => realHasFocus(bySeq.get(secondSeq)!)).toBe(false);
 
   // 再来一轮:这次最后活动的是第二个窗口 → 重启后焦点在它
@@ -133,8 +134,8 @@ test('两个主窗口各开一个文件夹 → 退出重启两个都恢复(各�
   await quit(a);
   a = await launch();
   const again = await restoredWindows(a, 2);
-  await expect.poll(() => focusedSeq(a), { timeout: 10_000 }).toBe(secondSeq);
-  await expect.poll(() => realHasFocus(again.get(secondSeq)!)).toBe(true);
+  await expectOsFocus(a, () => focusedSeq(a), secondSeq);
+  await expectOsFocus(a, () => realHasFocus(again.get(secondSeq)!));
   await expect.poll(() => realHasFocus(again.get(mainSeq)!)).toBe(false);
 });
 

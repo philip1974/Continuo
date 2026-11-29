@@ -79,5 +79,5 @@
 - `text-commands-registry.spec.ts`:命令 id / 标题 / 默认键、命令面板可搜到、改键 / 解绑
 - `text-commands-dispatch.spec.ts`:`editorTextFocus` 分发(编辑器 / 终端 / 输入框 / Milkdown 代码块 / 组字)、⇧⌘Enter 区分、冲突不误报
 - `text-commands-run.spec.ts`:作用于活动编辑器组的视图、各命令效果、无编辑器静默、CodeMirror 键表去掉这些键;⌘D 经注册表走分片搜索
-- `text-commands-fold.spec.ts`:折叠包住光标的最内层区域(嵌套 / 首末行 / 多光标 / 光标不藏)、展开占位行
-- `occurrence-commands-sliced.spec.ts`:小文档与 CodeMirror 原命令随机对照逐项相同(含跨块边界);大文档按键当下只扫一个时间片、之后扫完套用;⇧⌘L 空光标不先选词、扫描期间非用户的选区 / effect 不作废、用户点击 / Esc / ↓ / 输入 / 撤销作废(⌘D 同)、末尾追加接着扫、改到扫过部分重扫;⌘D 末尾追加照样找到、改到选区前作废
+- `text-commands-fold.spec.ts`:折叠包住光标的最内层区域(嵌套 / 首末行 / 多光标 / 光标不藏)、展开占位行(挂载后 `forceParsing` 解析完语法树再测:首次解析只有约 20ms 预算,高负载下 `foldable()` 为 null)
+- `occurrence-commands-sliced.spec.ts`:小文档与 CodeMirror 原命令随机对照逐项相同(固定种子各 100 轮,原命令直接在 `{ state, dispatch }` 上跑、分片版本复用一个视图;另有手写的跨块边界 / 连按 ⌘D 用例);大文档按键当下只扫一个时间片、之后扫完套用;⇧⌘L 空光标不先选词、扫描期间非用户的选区 / effect 不作废、用户点击 / Esc / ↓ / 输入 / 撤销作废(⌘D 同)、末尾追加接着扫、改到扫过部分重扫;⌘D 末尾追加照样找到、改到选区前作废

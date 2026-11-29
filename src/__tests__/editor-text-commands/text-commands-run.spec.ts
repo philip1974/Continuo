@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { cleanup, renderHook } from '@testing-library/react';
 import { EditorView, keymap } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
-import { foldedRanges } from '@codemirror/language';
+import { foldedRanges, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -28,6 +28,8 @@ function mount(tabId: string, doc: string, groupId = 'editor', anchor = 0, head 
     }),
     parent,
   });
+  // 语法树解析完再测(首次解析只有约 20ms 预算,高负载下没解析完:折叠 / 匹配括号 / 按语法选择偶发不生效)
+  forceParsing(view, view.state.doc.length, 5000);
   useEditorStore.getState().openTab(createTab(tabId, doc), { groupId });
   useEditorStore.getState().registerView(tabId, view, groupId);
   views.push({ tabId, view });

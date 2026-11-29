@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView, keymap } from '@codemirror/view';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
-import { indentUnit } from '@codemirror/language';
+import { indentUnit, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { selectParentSyntax, selectSyntaxLeft, selectSyntaxRight, undo } from '@codemirror/commands';
@@ -35,6 +35,8 @@ function mount(tabId: string, doc: string, lang: Extension[] = [], anchor = 0, h
     }),
     parent,
   });
+  // 语法树解析完再测(首次解析只有约 20ms 预算,高负载下没解析完:折叠 / 匹配括号 / 按语法选择偶发不生效)
+  forceParsing(view, view.state.doc.length, 5000);
   useEditorStore.getState().openTab(createTab(tabId, doc), { groupId: 'editor' });
   useEditorStore.getState().registerView(tabId, view, 'editor');
   views.push({ tabId, view });

@@ -15,6 +15,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
+import { expectPageOsFocus } from './helpers/os-focus';
 
 const KEYBINDINGS_SEARCH = /^(搜索命令名 \/ 分类 \/ 快捷键…|Search commands \/ categories \/ hotkeys…|명령어 \/ 카테고리 \/ 단축키 검색…)$/;
 
@@ -118,7 +119,9 @@ test('帮助 → 键盘快捷方式参考:打开设置的快捷键页,焦点在�
   await clickMenu(app, HELP, 'workbench.action.openGlobalKeybindings');
   const search = win.getByRole('textbox', { name: KEYBINDINGS_SEARCH });
   await expect(search).toBeVisible({ timeout: 10_000 });
-  await expect(search).toBeFocused();
+  // 只验页面里的焦点元素:比较 document.activeElement,不看系统焦点(toBeFocused 还要求 document.hasFocus(),机器上别的
+  // Electron 应用在前台时为 false;第七十四轮)
+  await expect.poll(() => search.evaluate((el) => el === el.ownerDocument.activeElement)).toBe(true);
 });
 
 test('编辑 → 切换行注释:作用于获焦窗口的活动文本编辑器;popout 子窗获焦 → 子窗的编辑器,主窗不动', async () => {
@@ -155,7 +158,7 @@ test('编辑 → 切换行注释:作用于获焦窗口的活动文本编辑器;p
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('popout=1'))?.focus();
   });
-  await expect.poll(() => child.evaluate(() => document.hasFocus())).toBe(true);
+  await expectPageOsFocus(app, child);
 
   await clickMenu(app, EDIT, 'editor.action.commentLine', true);
   await expect(childCm).toContainText('// let child = 2;');
