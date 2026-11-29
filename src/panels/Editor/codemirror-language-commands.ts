@@ -6,7 +6,8 @@
 // - 重命名 / 快速修复(F2 / ⌘.):本项目没有对应的语言服务功能 → 按 VSCode 无结果时的文案提示。
 // - 下一个问题(F8):跳到下一个诊断(CodeMirror lint 的 nextDiagnostic,⇧⌘M 的面板同源);没有诊断 → 提示。
 // - 触发建议(⌃Space / ⌘I):CodeMirror 补全的 startCompletion(⌃Space 同时仍在补全扩展自带的键表里,同一命令)。
-//   这两个 CodeMirror 命令按键从 basicSetup 键表里取(@codemirror/lint / autocomplete 不是本项目的直接依赖,不另引入)。
+//   这两个 CodeMirror 命令按键从 basicSetup 键表里取(@codemirror/lint 不是本项目的直接依赖;autocomplete 后来为 Emmet 片段成了直接依赖,
+//   这里仍沿用取法)。
 // - 扩展 / 收缩选区(VSCode smartSelect,mac ⌃⇧⌘→ / ⌃⇧⌘←):扩展到父语法节点;收缩退回上一次扩展前的选区(中间有别的
 //   选区变化 / 编辑 → 历史作废,同 VSCode)。
 // BDD: src/__tests__/editor-language-commands/

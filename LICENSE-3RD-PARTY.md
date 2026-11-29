@@ -69,6 +69,15 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `src/panels/Editor/codemirror-language-config.ts` — indentation folding (`computeIndentLevel`, the region / off-side rules of `computeRanges`) ported from `src/vs/editor/common/model/utils.ts` and `src/vs/editor/contrib/folding/browser/indentRangeProvider.ts`.
 - `src/panels/Editor/codemirror-log-language.ts` — log-file highlighting rules ported from `extensions/log/syntaxes/log.tmLanguage.json` (itself converted from vscode-logfile-highlighter, see below); the `.log` / `*.log.?` file association from `extensions/log/package.json`.
 
+## vscode-emmet-helper (microsoft/vscode-emmet-helper) · MIT License
+
+Code and data ported or copied from <https://github.com/microsoft/vscode-emmet-helper> (© Microsoft), the helper library behind VS Code's built-in Emmet extension. Full license text: [MIT License text (vscode-emmet-helper)](#mit-license-text-vscode-emmet-helper).
+
+- `src/panels/Editor/emmet-abbreviation.ts` — `isAbbreviationValid`, `isExpandedTextNoise`, the expanded-abbreviation item and stylesheet filters of `doComplete`, and the VS Code defaults of `getExpandOptions` ported from `src/emmetHelper.ts`; the `this.` / `[…]` noise rule from `extensions/emmet/src/defaultCompletionProvider.ts` in microsoft/vscode.
+- `src/panels/Editor/emmet-data.ts` — `htmlData.tags` and `cssData.properties` copied from `src/data.ts`.
+
+The Emmet engine itself is the `emmet` npm package (MIT, © Sergey Chikuyonok), bundled from `node_modules`.
+
 ## CodeMirror (codemirror/search) · MIT License
 
 Code copied from <https://github.com/codemirror/search> (`@codemirror/search`, © Marijn Haverbeke and others) where the package does not export it. Full license text: [MIT License text (CodeMirror)](#mit-license-text-codemirror).
@@ -160,6 +169,32 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+## MIT License text (vscode-emmet-helper)
+
+```
+The MIT License (MIT)
+
+Copyright (c) Microsoft
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## MIT License text (vscode-logfile-highlighter)

@@ -47,6 +47,7 @@ import { findNextMatch, findPreviousMatch, openFindPanel, openReplacePanel } fro
 import { addSelectionToNextFindMatch, selectHighlights } from './codemirror-occurrence-commands';
 import { MARKDOWN_SOURCE_ATTR, TEXT_EDITOR_ATTR } from '@/lib/editor-text-focus';
 import { registerTextCommandRunner } from './editor-text-commands';
+import { expandEmmetAbbreviation } from './codemirror-emmet';
 import {
   expandSelection,
   formatDocument,
@@ -182,6 +183,8 @@ const RUNNERS: Readonly<Record<string, Command>> = {
   'editor.action.triggerSuggest': startCompletionCommand,
   'editor.action.smartSelect.expand': expandSelection,
   'editor.action.smartSelect.shrink': shrinkSelection,
+  // Emmet: 展开缩写(BDD: src/__tests__/editor-emmet/)
+  'editor.emmet.action.expandAbbreviation': expandEmmetAbbreviation,
   // 查找 / 替换 / 查找下一个·上一个(when: editorFocus,查找面板里同样生效;BDD: src/__tests__/editor-find-keybindings/)
   'actions.find': openFindPanel,
   'editor.action.startFindReplaceAction': openReplacePanel,

@@ -989,3 +989,50 @@ export const SCREENCAST_KEYBOARD_OVERLAY_TIMEOUT: CoreSettingSpec<number> = {
   unit: 'ms',
   priority: 22,
 };
+
+// ── Emmet(VSCode 内置 emmet 扩展 emmet.*)─────────────────────────────────────────────────────────────────────────
+
+export const EMMET_SHOW_EXPANDED_ABBREVIATIONS = ['never', 'always', 'inMarkupAndStylesheetFilesOnly'] as const;
+export type EmmetShowExpandedAbbreviation = (typeof EMMET_SHOW_EXPANDED_ABBREVIATIONS)[number];
+
+const EMMET_SHOW_EXPANDED_LABELS: Record<EmmetShowExpandedAbbreviation, string> = {
+  never: 'Never',
+  always: 'Always',
+  inMarkupAndStylesheetFilesOnly: 'In markup and stylesheet files only',
+};
+
+/**
+ * 把展开后的 Emmet 缩写作为补全项显示(VSCode emmet.showExpandedAbbreviation,默认 always;inMarkupAndStylesheetFilesOnly =
+ * jsx / tsx 与映射到 html 的语言(php 等)不给)。BDD: src/__tests__/editor-emmet/
+ */
+export const EMMET_SHOW_EXPANDED_ABBREVIATION: CoreSettingSpec<EmmetShowExpandedAbbreviation> = {
+  id: 'emmet.showExpandedAbbreviation',
+  category: 'editor',
+  group: 'emmet',
+  groupKey: 'settings.group.emmet',
+  title: 'Show expanded abbreviation',
+  titleKey: 'settings.emmet.show_expanded_abbreviation',
+  descriptionKey: 'settings.emmet.show_expanded_abbreviation.desc',
+  type: 'select',
+  default: 'always',
+  enum: EMMET_SHOW_EXPANDED_ABBREVIATIONS.map((value) => ({
+    value,
+    label: EMMET_SHOW_EXPANDED_LABELS[value],
+    labelKey: `settings.emmet.show_expanded_abbreviation.${value}`,
+  })),
+  priority: 30,
+};
+
+/** 按 Tab 展开光标前的 Emmet 缩写(补全列表没出现也展开;VSCode emmet.triggerExpansionOnTab,默认关)。BDD: src/__tests__/editor-emmet/ */
+export const EMMET_TRIGGER_EXPANSION_ON_TAB: CoreSettingSpec<boolean> = {
+  id: 'emmet.triggerExpansionOnTab',
+  category: 'editor',
+  group: 'emmet',
+  groupKey: 'settings.group.emmet',
+  title: 'Trigger expansion on Tab',
+  titleKey: 'settings.emmet.trigger_expansion_on_tab',
+  descriptionKey: 'settings.emmet.trigger_expansion_on_tab.desc',
+  type: 'boolean',
+  default: false,
+  priority: 31,
+};

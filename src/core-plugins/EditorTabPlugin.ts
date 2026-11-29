@@ -26,6 +26,8 @@ import {
   EDITOR_GUIDES_INDENTATION,
   EDITOR_OCCURRENCES_HIGHLIGHT,
   EDITOR_WORD_WRAP,
+  EMMET_SHOW_EXPANDED_ABBREVIATION,
+  EMMET_TRIGGER_EXPANSION_ON_TAB,
   FILES_AUTO_SAVE,
   FILES_AUTO_SAVE_DELAY,
   WORKBENCH_EDITOR_SHOW_TABS,
@@ -78,5 +80,9 @@ export default class EditorTabPlugin extends Plugin {
     this.addSettingItem(EDITOR_ENABLE_PREVIEW);
     this.addSettingItem(EDITOR_DECORATIONS_COLORS);
     this.addSettingItem(EDITOR_DECORATIONS_BADGES);
+
+    // ── Emmet ──(BDD: src/__tests__/editor-emmet/)
+    this.addSettingItem(EMMET_SHOW_EXPANDED_ABBREVIATION);
+    this.addSettingItem(EMMET_TRIGGER_EXPANSION_ON_TAB);
   }
 }

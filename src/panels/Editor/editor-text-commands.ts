@@ -116,6 +116,9 @@ export const EDITOR_TEXT_COMMANDS: readonly TextCommandDef[] = [
     title: 'Go to Next Problem in Files (Error, Warning, Info)',
     mac: 'f8',
   },
+  // Emmet: 展开缩写(VSCode 默认键 Tab 仅在 emmet.triggerExpansionOnTab 开时生效 —— 那条由 Emmet 扩展自己的 Tab 键处理,
+  // 这里不给默认键;BDD: src/__tests__/editor-emmet/)
+  { id: 'editor.emmet.action.expandAbbreviation', key: 'emmet_expand_abbreviation', title: 'Emmet: Expand Abbreviation' },
   // 查找 / 替换 / 查找下一个·上一个(VSCode actions.find ⌘F、startFindReplaceAction ⌥⌘F / Ctrl+H、nextMatchFindAction ⌘G + F3 /
   // F3、previousMatchFindAction ⇧⌘G + ⇧F3 / ⇧F3):键已从 CodeMirror 键表去掉,经注册表分发(可改键);when: editorFocus ——
   // 查找面板里同样生效(面板里再按 ⌘F 全选查找词)。Markdown 编辑 / 预览(及其查找条)里 editorFocus 同样成立,查找 / 查找下一个·

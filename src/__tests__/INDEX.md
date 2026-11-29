@@ -642,6 +642,10 @@
 
 - [`dirty-close-save.spec.tsx`](./editor-dirty-close/dirty-close-save.spec.tsx)
 
+## [编辑器 Emmet(对齐 VSCode 内置 emmet 扩展)](./editor-emmet/README.md)
+
+- [`emmet.spec.ts`](./editor-emmet/emmet.spec.ts)
+
 ## [外部追加时光标跟随(editor-external-append-cursor)](./editor-external-append-cursor/README.md)
 
 - [`external-append-cursor.spec.tsx`](./editor-external-append-cursor/external-append-cursor.spec.tsx)

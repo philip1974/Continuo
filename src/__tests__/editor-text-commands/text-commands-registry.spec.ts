@@ -48,6 +48,8 @@ const EXPECTED: readonly (readonly [string, string, string | undefined, string |
   ['editor.action.revealDefinition', 'Go to Definition', 'f12', 'f12'],
   ['editor.action.quickFix', 'Quick Fix...', 'mod+.', 'mod+.'],
   ['editor.action.marker.nextInFiles', 'Go to Next Problem in Files (Error, Warning, Info)', 'f8', 'f8'],
+  // Emmet: 展开缩写(VSCode 的 Tab 只在 emmet.triggerExpansionOnTab 开时生效,由 Emmet 扩展自己处理;这里无默认键。BDD: editor-emmet)
+  ['editor.emmet.action.expandAbbreviation', 'Emmet: Expand Abbreviation', undefined, undefined],
   // 查找类:条件 editorFocus(查找面板里同样生效);查找下一个 / 上一个 mac 另有 F3 / ⇧F3(见 editor-find-keybindings)
   ['actions.find', 'Find', 'mod+f', 'mod+f', 'editorFocus'],
   ['editor.action.startFindReplaceAction', 'Replace', 'mod+alt+f', 'ctrl+h', 'editorFocus'],

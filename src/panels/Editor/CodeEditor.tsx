@@ -13,6 +13,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { EditorView } from 'codemirror';
 import { codeEditorBasicSetup } from './codemirror-basic-setup';
+import { emmetExtension } from './codemirror-emmet';
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { minimalChange, selectionGrowingAtEdges } from './minimal-change';
 import { Compartment, EditorState, StateEffect, type Extension } from '@codemirror/state';
@@ -247,14 +248,17 @@ export function languageDescriptionFor(fileName: string, firstLine?: string): La
   return resolveLanguage(fileName, firstLine).desc;
 }
 
-function withLanguageConfig(base: Extension, id: string | undefined): Extension {
+function withLanguageConfig(base: Extension, id: string | undefined, fileName?: string): Extension {
   const config = languageConfigExtension(id);
-  return Array.isArray(config) && config.length === 0 ? base : [base, config];
+  // Emmet(html / css / jsx / tsx 等;随语言一起换。BDD: src/__tests__/editor-emmet/)
+  const emmet = fileName === undefined ? [] : emmetExtension(fileName, id);
+  const extras = [config, emmet].filter((ext) => !(Array.isArray(ext) && ext.length === 0));
+  return extras.length === 0 ? base : [base, ...extras];
 }
 
 /** 懒加载完成的语言包 + 该文件的 VSCode 语言配置(注释符 / 闭合括号 / 折叠标记 …)。 */
 export function loadedLanguage(fileName: string, support: LanguageSupport, firstLine?: string): Extension {
-  return withLanguageConfig(support, resolveLanguage(fileName, firstLine).id);
+  return withLanguageConfig(support, resolveLanguage(fileName, firstLine).id, fileName);
 }
 
 /** 文档第一行(至多 1000 个字符,不取整篇)。 */
@@ -270,7 +274,7 @@ export function pickLanguage(
 ): Extension {
   if (forceLanguage === 'markdown') return withLanguageConfig(markdownWithFrontmatter(), 'markdown');
   const r = resolveLanguage(fileName, firstLine);
-  return withLanguageConfig(r.builtin ? r.builtin() : (r.desc?.support ?? EMPTY_LANGUAGE_EXTENSIONS), r.id);
+  return withLanguageConfig(r.builtin ? r.builtin() : (r.desc?.support ?? EMPTY_LANGUAGE_EXTENSIONS), r.id, fileName);
 }
 
 /**
