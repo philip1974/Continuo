@@ -75,6 +75,34 @@ describe('标记行之后照常高亮', () => {
     }
   });
 
+  // 冲突示例写在字符串 / 注释里(测试夹具、文档):标记行上的结束符(反引号、引号、`*/`、`-->`)不能被遮掉,否则后续全文变成
+  // 字符串 / 注释。语法树与不包遮罩的原语言完全一致
+  it.each([
+    ['TS 模板字符串', 'a.ts', 'const fixture = `a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> feature`;\nexport function after(n: number) { return n; }\n'],
+    ['JS 块注释', 'a.js', '/* example\n<<<<<<< HEAD\n=======\n>>>>>>> end */\nconst q = 1;\n'],
+  ])('%s 里的冲突示例:之后照常高亮,语法树与不遮罩一致', (_name, file, doc) => {
+    const state = stateFor(file, doc);
+    const plain = unmaskedLanguage(state.facet(language))!.parser.parse(doc).toString();
+    expect(ensureSyntaxTree(state, doc.length, 5000)!.toString()).toBe(plain);
+    expect(highlightsAfter(state, doc.lastIndexOf('\n', doc.length - 2) + 1)).toContain('tok-keyword');
+  });
+
+  it.each([
+    ['Python 三引号', 'a.py', 'Python', 'FIX = """\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> br"""\ndef after(x):\n    return 1\n'],
+    ['HTML 注释', 'a.html', 'HTML', '<!--\n<<<<<<< HEAD\n=======\n>>>>>>> b -->\n<div class="a">x</div>\n'],
+  ])('%s 里的冲突示例(语言表语言):语法树与不遮罩一致', async (_name, file, name, doc) => {
+    const support = (await languages.find((l) => l.name === name)!.load()) as LanguageSupport;
+    const state = EditorState.create({ doc, extensions: loadedLanguage(file, support) });
+    expect(state.facet(language)).not.toBe(support.language); // 确实包了遮罩
+    expect(ensureSyntaxTree(state, doc.length, 5000)!.toString()).toBe(support.language.parser.parse(doc).toString());
+  });
+
+  it('真冲突的标签带引号(如变基的提交说明)时只遮 7 个标记字符,之后的代码仍照常高亮', () => {
+    const head = "<<<<<<< HEAD\nconst a = 1;\n=======\nconst a = 2;\n>>>>>>> 1a2b3c4 (Fix it's broken)\n";
+    const tail = TS_TAIL.join('\n');
+    expect(highlightsAfter(stateFor('a.ts', head + tail), head.length)).toContain('tok-keyword');
+  });
+
   it('文档本身不变:位置与文本原样(只有解析器看到空白)', () => {
     const doc = `${CONFLICT.join('\n')}\n${TS_TAIL.join('\n')}`;
     const state = stateFor('a.ts', doc);
@@ -121,8 +149,41 @@ describe('遮罩规则', () => {
     ]);
   });
 
+  it('标签只含引用名 / SHA / 提交说明常见字符 → 整行遮;含引号、反引号、`*/`、`-->`、花括号等 → 只遮 7 个标记字符', () => {
+    const lines = [
+      '>>>>>>> 1a2b3c4 (Fix #12: a, b & c!)',
+      '<<<<<<< HEAD',
+      '>>>>>>> 分支/x-1.2_y@~^+',
+      '>>>>>>> feature`;',
+      '>>>>>>> br"""',
+      "<<<<<<< it's",
+      '>>>>>>> end */',
+      '>>>>>>> b -->',
+      '>>>>>>> x}',
+    ];
+    const seven = (l: string) => ' '.repeat(7) + l.slice(7);
+    expect(maskConflictMarkerLines(lines.join('\n')).split('\n')).toEqual([
+      ' '.repeat(lines[0]!.length),
+      ' '.repeat(12),
+      ' '.repeat(lines[2]!.length),
+      ...lines.slice(3).map(seven),
+    ]);
+  });
+
   it('任意分块的输入(行内断块、不按行分块)与整串遮罩的解析树一致', () => {
-    const doc = [...CONFLICT, ...TS_TAIL, '<<<<<<< a', '=======', '>>>>>>> b', 'let z = 1 >> 2;'].join('\n');
+    const doc = [
+      ...CONFLICT,
+      ...TS_TAIL,
+      '<<<<<<< a',
+      '=======',
+      '>>>>>>> b',
+      'let z = 1 >> 2;',
+      'const t = `',
+      '<<<<<<< a label longer than several chunks',
+      '=======',
+      '>>>>>>> another long label spanning chunks`;',
+      ...TS_TAIL,
+    ].join('\n');
     const wrapped = withConflictMarkerMask(javascript({ typescript: true })).language.parser;
     const expected = wrapped.parse(maskConflictMarkerLines(doc)).toString();
     let seed = 7;

@@ -63,6 +63,8 @@ function conflictedRepo(): string {
   writeFileSync(path.join(repo, 'hl.tsx'), `${conflictTs}export function tail(n: number): string {\n  return \`v\${n}\` + "x"; // note\n}\n`);
   writeFileSync(path.join(repo, 'big.ts'), `${conflictTs}${filler}\n`);
   writeFileSync(path.join(repo, 'plainbig.ts'), `${filler}\n`);
+  // 冲突示例写在模板字符串里(测试夹具):最后一行 `>>>>>>> feature\`;` 的反引号不能被遮掉
+  writeFileSync(path.join(repo, 'tpl.ts'), `const fixture = \`a\n${conflictTs.slice(0, -1)}\`;\nexport function after(n: number): string {\n  return "x" + n; // note\n}\n`);
   return repo;
 }
 
@@ -216,8 +218,8 @@ test('10 万行冲突文件:逐键输入不整篇重扫,耗时与无冲突文件
 });
 
 // 第八十二轮审计 A 组:JS / TS / JSX / TSX 冲突文件第一个 `>>>>>>>` 之后全文失去高亮(Lezer 把它当 JSX 片段闭合 / 移位运算),
-// 大文件之后每键都重解析到文末
-test('TS / TSX 冲突文件:`>>>>>>>` 之后照常高亮;10 万行逐键输入与无冲突文件相当', async () => {
+// 大文件之后每键都重解析到文末;第八十三轮:模板字符串里的冲突示例之后同样照常高亮
+test('TS / TSX 冲突文件:`>>>>>>>` 之后照常高亮(含模板字符串里的冲突示例);10 万行逐键输入与无冲突文件相当', async () => {
   test.setTimeout(180_000);
   const { win, close } = await open();
   // 一行里各段文字的颜色种类数(关键字 / 函数名 / 字符串 / 注释各有颜色;失去高亮时全是正文色)
@@ -251,6 +253,13 @@ test('TS / TSX 冲突文件:`>>>>>>>` 之后照常高亮;10 万行逐键输入�
     await expect.poll(() => colorsOfLine('export function tail'), { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
     expect(await colorsOfLine('return')).toBeGreaterThanOrEqual(3);
     await win.screenshot({ path: test.info().outputPath('ts-conflict-highlight.png') });
+
+    // 第八十三轮审计 A 组:模板字符串里的冲突示例,标记行上的结束反引号保留 → 之后照常高亮
+    await openWorkspaceFile(win, ['tpl.ts']);
+    await expect(win.locator('.cm-line', { hasText: 'export function after' })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => colorsOfLine('export function after'), { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+    expect(await colorsOfLine('return "x"')).toBeGreaterThanOrEqual(3);
+    await win.screenshot({ path: test.info().outputPath('ts-template-conflict-example.png') });
 
     await openWorkspaceFile(win, ['plainbig.ts']);
     await expect(content(win)).toBeVisible({ timeout: 30_000 });

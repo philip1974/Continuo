@@ -1,7 +1,12 @@
 // 合并冲突标记行不进语法解析:Lezer 语法把 `>>>>>>> branch` 当运算符 / JSX 片段闭合(JS / TS / JSX / TSX 第一个 `>>>>>>>`
-// 之后全文失去高亮,且之后每次输入都重解析到文末,大文件逐键卡顿)。解析器读到的标记行一律换成等长空格 —— 位置不变,语法树
+// 之后全文失去高亮,且之后每次输入都重解析到文末,大文件逐键卡顿)。解析器读到的标记行换成等长空格 —— 位置不变,语法树
 // 只是把标记行当空白,其余行照常解析,增量解析照常复用(未改动的片段不重解析)。文档本身、选区、冲突着色 / CodeLens
 // (codemirror-merge-conflict 按文档文本扫描)都不受影响。
+//
+// 只遮 7 个标记字符不够(YAML 把 `        HEAD` 当缩进标量续行,后续键全错),所以标记后的分支标签(git 写的引用名 / SHA /
+// `(提交说明)`)也遮;但标签里有可能结束字符串 / 注释的字符(引号、反引号、`*/`、`-->`、`}` …,即不在 SAFE_LABEL 白名单里)时
+// 只遮 7 个标记字符:那多半是写在字符串 / 注释里的冲突示例(TS 模板字符串里的 `` >>>>>>> b`; ``、Python `>>>>>>> b"""`),
+// 抹掉结束符会让后续全文变成字符串 / 注释。标记字符本身不结束任何字符串 / 注释,在字符串 / 注释里遮掉对语法树无影响。
 //
 // 行规则同 src/lib/merge-conflict-markers 的逐行规则(isMergeConflictMarkerLine;不看是否成块:这些行在各语言里都不是合法代码)。
 // 只包 Lezer LR 语言(LRLanguage);Markdown(`=======` 是 Setext 标题下划线)与旧式 StreamLanguage 不包。
@@ -21,6 +26,14 @@ type ParseTree = ReturnType<LezerParser['parse']>;
 /** 判断标记行最多要看的行首字符数(`=======` 需多看一位确认整行恰为它;再多一位容纳 CRLF 输入里的 `\r`)。 */
 const MARKER_HEAD = 9;
 const MARKER_FIRST_CHARS = '<>|=';
+const MARKER_LEN = 7;
+/** 可整段遮掉的标签:字母 / 数字 / 空白与 git 引用名、提交说明常见的标点(不含引号、反引号、`*` `>` `}` `]` 等结束符)。 */
+const SAFE_LABEL = /^[\p{L}\p{N}\s._/+@~^:,()#!&-]*$/u;
+
+/** 标记行(不含换行符)要遮掉的前缀长度:标签安全 → 整行;否则只遮 7 个标记字符。 */
+function maskLength(line: string): number {
+  return SAFE_LABEL.test(line.slice(MARKER_LEN)) ? line.length : MARKER_LEN;
+}
 
 function isMarkerHead(head: string): boolean {
   return isMergeConflictMarkerLine(head.endsWith('\r') ? head.slice(0, -1) : head);
@@ -29,7 +42,11 @@ function isMarkerHead(head: string): boolean {
 /** 字符串整体遮罩(Parser.parse / startParse 传入字符串时)。 */
 export function maskConflictMarkerLines(text: string): string {
   if (!text.includes('<<<<<<<') && !text.includes('>>>>>>>') && !text.includes('|||||||') && !text.includes('=======')) return text;
-  return text.replace(/^[^\n]*/gm, (line) => (isMarkerHead(line.slice(0, MARKER_HEAD)) ? ' '.repeat(line.length) : line));
+  return text.replace(/^[^\n]*/gm, (line) => {
+    if (!isMarkerHead(line.slice(0, MARKER_HEAD))) return line;
+    const n = maskLength(line);
+    return ' '.repeat(n) + line.slice(n);
+  });
 }
 
 /**
@@ -41,10 +58,10 @@ class ConflictMaskedInput implements ParseInput {
   // 上一次 chunk 的结束位置与它是不是换行(顺序读取时据此知道行首)
   private lastEnd = -1;
   private lastWasBreak = false;
-  // 最近一行的判定缓存:[lineFrom, lineTo) 是否为标记行
+  // 最近一行的判定缓存:[lineFrom, lineTo) 内,[lineFrom, maskTo) 遮成空格(非标记行 maskTo = lineFrom)
   private lineFrom = -1;
   private lineTo = -1;
-  private lineMarker = false;
+  private maskTo = -1;
 
   constructor(private readonly inner: ParseInput) {}
 
@@ -67,7 +84,8 @@ class ConflictMaskedInput implements ParseInput {
     if (text === '') return text;
     // 快路径:已知是行首且首字符不是 < > | = → 不是标记行(绝大多数行)
     if ((afterBreak || from === 0) && !MARKER_FIRST_CHARS.includes(text[0]!)) return text;
-    return this.markerLineAt(from, text, afterBreak, br > 0) ? ' '.repeat(text.length) : text;
+    const n = Math.min(text.length, this.maskEndAt(from, text, afterBreak, br > 0) - from);
+    return n <= 0 ? text : ' '.repeat(n) + text.slice(n);
   }
 
   read(from: number, to: number): string {
@@ -82,9 +100,9 @@ class ConflictMaskedInput implements ParseInput {
     return out;
   }
 
-  /** from 所在行是不是标记行;text = 从 from 到行尾(或到内层块尾,lineEnded = false)的原文。 */
-  private markerLineAt(from: number, text: string, afterBreak: boolean, lineEnded: boolean): boolean {
-    if (from >= this.lineFrom && from < this.lineTo) return this.lineMarker;
+  /** from 所在行遮罩的结束位置(不遮 → 行首);text = 从 from 到行尾(或到内层块尾,lineEnded = false)的原文。 */
+  private maskEndAt(from: number, text: string, afterBreak: boolean, lineEnded: boolean): number {
+    if (from >= this.lineFrom && from < this.lineTo) return this.maskTo;
     const end = from + text.length;
     const lineFrom = from === 0 || afterBreak || this.inner.read(from - 1, from) === '\n' ? from : this.lineStartBefore(from);
     let head: string;
@@ -97,8 +115,27 @@ class ConflictMaskedInput implements ParseInput {
     }
     this.lineFrom = lineFrom;
     this.lineTo = end;
-    this.lineMarker = isMarkerHead(head);
-    return this.lineMarker;
+    this.maskTo = lineFrom;
+    if (isMarkerHead(head)) {
+      // 标记行(少见):读整行判定标签
+      const line = lineEnded && lineFrom === from ? text : this.lineText(lineFrom);
+      this.lineTo = lineFrom + line.length;
+      this.maskTo = lineFrom + maskLength(line);
+    }
+    return this.maskTo;
+  }
+
+  /** lineFrom 起到行尾(不含换行符)的原文。 */
+  private lineText(lineFrom: number): string {
+    let line = '';
+    for (let step = 256, pos = lineFrom; pos < this.inner.length; step *= 2) {
+      const part = this.inner.read(pos, Math.min(pos + step, this.inner.length));
+      const br = part.indexOf('\n');
+      if (br >= 0) return line + part.slice(0, br);
+      line += part;
+      pos += part.length;
+    }
+    return line;
   }
 
   private lineStartBefore(pos: number): number {
