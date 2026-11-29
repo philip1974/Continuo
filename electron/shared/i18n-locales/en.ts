@@ -815,6 +815,8 @@ export const en = {
   'dock.empty.restore': 'Restore default layout',
   'dock.panel.plugin_unavailable': 'Plugin panel not loaded. The plugin may still be starting, or it has been disabled or uninstalled — you can close this panel.',
   'dock.panel.plugin_disabled': 'Plugin “{name}” is disabled. Enable it to show this panel again.',
+  'dock.panel.load_failed': 'This panel failed to load.',
+  'dock.panel.load_retry': 'Retry',
   'panels.explorer.empty_folder': 'This folder is empty',
   'panels.explorer.file_operation_progress': 'File operation in progress…',
   'panels.explorer.load_failed': 'Unable to read this folder: {message}',

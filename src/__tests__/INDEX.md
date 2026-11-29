@@ -554,6 +554,10 @@
 
 - [`layout-restore-feedback.spec.tsx`](./dock-layout-restore-feedback/layout-restore-feedback.spec.tsx)
 
+## [dock-panel-error-boundary — 内置面板加载失败只影响该面板,可就地重试](./dock-panel-error-boundary/README.md)
+
+- [`panel-error-boundary.spec.tsx`](./dock-panel-error-boundary/panel-error-boundary.spec.tsx)
+
 ## [同组切换 dock 面板:视口保持、点 tab 焦点进内容(VSCode 对齐)](./dock-panel-switch-keep-view/README.md)
 
 - [`keep-scroll.spec.tsx`](./dock-panel-switch-keep-view/keep-scroll.spec.tsx)

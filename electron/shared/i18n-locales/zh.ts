@@ -792,6 +792,8 @@ export const zh: Record<TranslationKey, string> = {
   'dock.empty.restore': '恢复默认布局',
   'dock.panel.plugin_unavailable': '插件面板未加载。插件可能仍在启动，或已被禁用 / 卸载 —— 可关闭此面板。',
   'dock.panel.plugin_disabled': '插件「{name}」已禁用，启用后此面板恢复显示。',
+  'dock.panel.load_failed': '此面板加载失败。',
+  'dock.panel.load_retry': '重试',
   'panels.explorer.empty_folder': '此文件夹为空',
   'panels.explorer.file_operation_progress': '正在执行文件操作…',
   'panels.explorer.load_failed': '无法读取此文件夹：{message}',

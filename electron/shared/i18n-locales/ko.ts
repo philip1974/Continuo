@@ -797,6 +797,8 @@ export const ko: Record<TranslationKey, string> = {
   'dock.empty.restore': '기본 레이아웃 복원',
   'dock.panel.plugin_unavailable': '플러그인 패널이 로드되지 않았습니다. 플러그인이 아직 시작 중이거나 비활성화 / 제거되었을 수 있습니다 — 이 패널을 닫을 수 있습니다.',
   'dock.panel.plugin_disabled': "플러그인 '{name}'이(가) 비활성화되었습니다. 활성화하면 이 패널이 다시 표시됩니다.",
+  'dock.panel.load_failed': '이 패널을 불러오지 못했습니다.',
+  'dock.panel.load_retry': '다시 시도',
   'panels.explorer.empty_folder': '이 폴더는 비어 있습니다',
   'panels.explorer.file_operation_progress': '파일 작업 진행 중…',
   'panels.explorer.load_failed': '이 폴더를 읽을 수 없습니다: {message}',

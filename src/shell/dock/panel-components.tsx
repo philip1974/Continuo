@@ -14,7 +14,9 @@ import type { PluginPanelProps } from '@/plugins/types';
 import { PanelMount } from '@/shell/motion/PanelMount';
 import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
 import { keepScrollWhileHidden } from './keep-scroll-while-hidden';
-import { focusPanelContent } from './panel-focus';
+import { focusWithinOrLost } from '@/design/focus-within-or-lost';
+import { focusPanelContent, focusPanelContentWhenReady } from './panel-focus';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 
 // 安全:第三方插件面板的 factory 只拿 SDK 声明的最小 props(PluginPanelProps)。dockview 原始 props 带
 // containerApi(整个 dock 的 DockviewApi)与完整 panel api(group / close / moveTo …):零权限插件注册一个面板
@@ -110,18 +112,31 @@ function createPanelHost(panels: PanelRegistry, type: string): React.FC<IDockvie
     }, [p.api]);
     return (
       <PanelMount panelId={p.api.id} ref={rootRef}>
-        {live ? (
+        {live && isThirdPartyContribution(live) ? (
           // 插件面板渲染抛错只在本面板显示错误块(BDD: plugin-render-isolation)。
           // 错误块「禁用插件」/「重载」后焦点交给替换出的内容(占位的「启用」/ 恢复的面板内容)。
           <PluginRenderBoundary key={specKey(live)} owner={live} variant="block" refocus={() => focusPanelContent(p.api)}>
             <FactoryContent spec={live} panelProps={p} />
           </PluginRenderBoundary>
+        ) : live ? (
+          // 内置面板 chunk 加载失败 / 渲染抛错只在本面板显示错误 +「重试」,不让整个窗口白屏(BDD: dock-panel-error-boundary)。
+          <PanelErrorBoundary key={specKey(live)} type={type} refocus={() => refocusAfterRetry(p)}>
+            <FactoryContent spec={live} panelProps={p} />
+          </PanelErrorBoundary>
         ) : (
           <PluginPanelPlaceholder type={type} panelApi={p.api} />
         )}
       </PanelMount>
     );
   };
+}
+
+// 重试重挂的内容可能还要等 chunk 加载:等落点出现再聚焦(用户期间按下指针 / 焦点移走即放弃)。
+function refocusAfterRetry(p: IDockviewPanelProps): void {
+  const panel = p.containerApi.getPanel(p.api.id);
+  if (!panel) return;
+  const content = panel.view.content.element;
+  focusPanelContentWhenReady(panel, () => focusWithinOrLost(content.ownerDocument, content));
 }
 
 // 每个注册 spec 一个稳定 key:占位 ↔ 真实内容、插件 reload 换新 spec 时整体重新挂载 factory 产物。factory 可能直接
