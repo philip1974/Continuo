@@ -12,11 +12,16 @@ import { cmSelection } from './helpers/codemirror';
 
 const CSS = '.a {\n  color: #ff0000;\n  background: rgba(0, 0, 255, 0.5);\n  border-color: hsl(120, 50%, 50%);\n  outline-color: rebeccapurple;\n}\n';
 
+// 审计截图同款:一行 40 个颜色,自动换行时总有色块落在折行处
+const WRAP_CSS = `.a { box-shadow: ${Array.from({ length: 40 }, (_, i) => `0 0 ${i}px #${(i * 6).toString(16).padStart(2, '0')}0000`).join(', ')}; }\n`;
+
 test.use({
   // eslint-disable-next-line no-empty-pattern -- Playwright 夹具要求对象解构参数
   workspaceRoot: async ({}, use) => {
     const root = mkdtempSync(path.join(tmpdir(), 'ui234-cd-ws-'));
     writeFileSync(path.join(root, 'b.css'), CSS);
+    writeFileSync(path.join(root, 'c.css'), '.a { color: #ff0000; }\n');
+    writeFileSync(path.join(root, 'e.css'), WRAP_CSS);
     await use(root);
     rmSync(root, { recursive: true, force: true });
   },
@@ -50,12 +55,11 @@ test('色块在颜色值前、背景为该颜色;点色块不动光标,取色按
   // 色块紧贴颜色值左侧、带边框(浅色也看得清)
   const geo = await swatches.first().evaluate((el) => {
     const box = el.getBoundingClientRect();
+    // 色块与颜色值第一个字符同在不可断开的 span 里
+    const target = el.closest('.cm-color-value')!.lastChild!.firstChild!;
     const range = document.createRange();
-    const node = [...el.parentElement!.childNodes].find((n) => n.textContent?.includes('#ff0000'))!;
-    const target = node.nodeType === Node.TEXT_NODE ? node : node.firstChild!;
-    const at = target.textContent!.indexOf('#');
-    range.setStart(target, at);
-    range.setEnd(target, at + 1);
+    range.setStart(target, 0);
+    range.setEnd(target, 1);
     const hash = range.getBoundingClientRect();
     return { right: box.right, width: box.width, hashLeft: hash.left, border: getComputedStyle(el).borderTopWidth };
   });
@@ -104,4 +108,77 @@ test('色块在颜色值前、背景为该颜色;点色块不动光标,取色按
   await expect(swatches).toHaveCount(0);
   await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.colorDecorators', true));
   await expect(swatches).toHaveCount(4);
+});
+
+/** 系统取色面板换成桩(不弹出)。 */
+const stubPicker = (window: Page) =>
+  window.evaluate(() => {
+    HTMLInputElement.prototype.showPicker = function showPicker() {};
+  });
+
+test('取色面板开着时 ⌘Z 撤掉的是这次取色,⌘⇧Z 重做;取色前的编辑照常可撤销 / 重做', async ({ window }) => {
+  await openWorkspaceFile(window, ['c.css']);
+  const content = window.locator('.cm-content').first();
+  await expect(content).toContainText('#ff0000');
+  // 审计场景:先在第二行打 `.b{}`
+  await window.locator('.cm-line').nth(1).click();
+  await window.keyboard.type('.b{}');
+  await expect.poll(() => lineText(window, 2)).toBe('.b{}');
+  await stubPicker(window);
+  await window.locator('.cm-content .cm-color-swatch').first().click();
+  await pick(window, '#00ff00', 'input');
+  await pick(window, '#0000ff', 'input');
+  expect(await lineText(window, 1)).toBe('.a { color: #0000ff; }');
+
+  const redo = process.platform === 'win32' ? 'Control+y' : 'ControlOrMeta+Shift+z';
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lineText(window, 1)).toBe('.a { color: #ff0000; }');
+  expect(await lineText(window, 2)).toBe('.b{}');
+  // 撤销结束了取色
+  await expect(window.locator('input.cm-color-picker-input')).toHaveCount(0);
+  await window.keyboard.press(redo);
+  await expect.poll(() => lineText(window, 1)).toBe('.a { color: #0000ff; }');
+  expect(await lineText(window, 2)).toBe('.b{}');
+  // 再往前:取色 → 取色前的编辑;重做依次回来
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lineText(window, 1)).toBe('.a { color: #ff0000; }');
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lineText(window, 2)).not.toBe('.b{}');
+  expect(await lineText(window, 1)).toBe('.a { color: #ff0000; }');
+  await window.keyboard.press(redo);
+  await expect.poll(() => lineText(window, 2)).toBe('.b{}');
+  await window.keyboard.press(redo);
+  await expect.poll(() => lineText(window, 1)).toBe('.a { color: #0000ff; }');
+});
+
+test('自动换行时色块不和颜色值拆到两行', async ({ window }) => {
+  await waitForTestHooks(window);
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.wordWrap', true));
+  await openWorkspaceFile(window, ['e.css']);
+  const swatches = window.locator('.cm-content .cm-color-swatch');
+  await expect(swatches).toHaveCount(40);
+  const rows = await swatches.evaluateAll((els) =>
+    els.map((el) => {
+      const box = el.getBoundingClientRect();
+      // 色块后面第一个文字(颜色值第一个字符 `#`)
+      const walker = document.createTreeWalker(el.closest('.cm-line')!, NodeFilter.SHOW_TEXT);
+      let text = walker.nextNode();
+      while (text && !((el.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && text.textContent)) text = walker.nextNode();
+      const range = document.createRange();
+      range.setStart(text!, 0);
+      range.setEnd(text!, 1);
+      const hash = range.getBoundingClientRect();
+      return { swatchMid: (box.top + box.bottom) / 2, hashTop: hash.top, hashBottom: hash.bottom, gap: hash.left - box.right };
+    }),
+  );
+  // 自动换行确实生效(折成多行)
+  const tops = new Set(rows.map((r) => Math.round(r.hashTop)));
+  expect(tops.size).toBeGreaterThan(2);
+  for (const r of rows) {
+    expect(r.swatchMid).toBeGreaterThan(r.hashTop);
+    expect(r.swatchMid).toBeLessThan(r.hashBottom);
+    expect(r.gap).toBeGreaterThanOrEqual(0);
+    expect(r.gap).toBeLessThan(6);
+  }
+  await window.locator('main').first().screenshot({ path: test.info().outputPath('swatch-wrap.png') });
 });

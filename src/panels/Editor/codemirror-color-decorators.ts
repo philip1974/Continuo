@@ -11,10 +11,12 @@
 // - 识别:按语法树(@codemirror/lang-css / lang-sass / lang-less,以及 lang-html 里 <style> / style 属性的内嵌 CSS)只扫可视范围 ——
 //   ColorLiteral(hex)、CallExpression(rgb / rgba / hsl / hsla / hwb)、声明值里的命名色(ValueName);解析与写法见 css-color。
 // - 色块:Decoration.widget(side 1:光标停在颜色开头时画在色块左侧,方向键不会在色块上多停一下),背景是解析出的 rgba,边框
-//   --md-color-decorator-border(四套主题都给值)。
-// - 取色器:原生 <input type="color">(系统取色面板;mac 为 NSColorPanel)。原生取色器没有 alpha 通道:alpha 保留原值不可改。拖动时
-//   即时改写文本(不进撤销历史),取色结束(change)或编辑器里有别的改动时,整段「原文 → 最终值」作为一次可撤销的编辑记录 ——
-//   撤销一次即还原。
+//   --md-color-decorator-border(四套主题都给值)。色块与颜色值第一个字符一起包在 white-space: pre 的 mark 里:自动换行时色块不会
+//   和颜色值拆到两行(VSCode 的色块是 noBreakWhitespace 注入文字,同样与后面的字符不断开)。
+// - 取色器:原生 <input type="color">(系统取色面板;mac 为 NSColorPanel)。原生取色器没有 alpha 通道:alpha 保留原值不可改。改色
+//   即时改写文本,是普通编辑(VSCode updateEditorModel:executeEdits + pushUndoStop):一次取色(打开到关闭)的第一次改色新开一个撤销
+//   事件,之后拖动的中间值并进同一事件 —— 撤销一次还原到取色前、重做回到取色结果。编辑器里有别的改动(打字、撤销 / 重做)或选区变了,
+//   取色结束(VSCode 取色悬停在编辑器内容变化时关闭),之后取色面板的改动不再写回。
 // 刻意差异:只点击打开(原生取色器不能做成悬停弹层;VSCode 默认 clickAndHover),不提供 editor.colorDecoratorsActivatedOn;取色器
 // 不能改 alpha、不能在面板里切换写法;lab / lch / oklab / oklch / color() 不识别(见 css-color)。
 // BDD: src/__tests__/editor-color-decorators/
@@ -140,13 +142,17 @@ const pickerEdit = Annotation.define<true>();
 const refreshColors = StateEffect.define<null>();
 
 interface PickerSession {
-  from: number;
+  readonly from: number;
   to: number;
   readonly originalText: string;
   readonly originalColor: CssColor;
   readonly input: HTMLInputElement;
-  changed: boolean;
+  /** 已写进撤销历史(第一次改色建事件,之后的改色并进它) */
+  recorded: boolean;
 }
+
+/** 色块 + 颜色值第一个字符:不可断开(inclusiveStart:色块 widget 落在 mark 里)。 */
+const NO_BREAK = Decoration.mark({ class: 'cm-color-value', inclusiveStart: true });
 
 const optionsFacet = Facet.define<ColorDecoratorsOptions, ColorDecoratorsOptions>({
   combine: (values) => values[0] ?? { enabled: () => true },
@@ -165,18 +171,8 @@ class ColorPlugin {
   }
 
   update(u: ViewUpdate): void {
-    const s = this.session;
-    if (s && u.docChanged) {
-      let foreign = false;
-      for (const tr of u.transactions) {
-        if (!tr.docChanged || tr.annotation(pickerEdit)) continue;
-        foreign = true;
-        s.from = tr.changes.mapPos(s.from, 1);
-        s.to = tr.changes.mapPos(s.to, -1);
-      }
-      // 编辑器里有别的改动:先把取色结果记成一次编辑(不能在 update 里派发事务)
-      if (foreign) queueMicrotask(() => this.session === s && this.commit());
-    }
+    // 别的改动(打字、撤销 / 重做 …)或选区变了:取色结束
+    if (this.session && u.transactions.some((tr) => !tr.annotation(pickerEdit) && (tr.docChanged || tr.selection))) this.end();
     if (
       u.docChanged ||
       u.viewportChanged ||
@@ -195,6 +191,7 @@ class ColorPlugin {
       for (const m of findColors(this.view.state, from, to)) {
         if (m.from <= last) continue;
         last = m.from;
+        builder.add(m.from, m.from + 1, NO_BREAK);
         builder.add(m.from, m.from, Decoration.widget({ widget: new SwatchWidget(toCssRgba(m.color)), side: 1 }));
       }
     }
@@ -203,7 +200,7 @@ class ColorPlugin {
 
   /** 点色块:打开该颜色的取色器。 */
   openPicker(swatch: HTMLElement): void {
-    this.commit();
+    this.end();
     const view = this.view;
     const pos = view.posAtDOM(swatch);
     const match = findColors(view.state, pos, pos + 1).find((m) => m.from === pos);
@@ -227,13 +224,13 @@ class ColorPlugin {
       originalText: view.state.sliceDoc(match.from, match.to),
       originalColor: match.color,
       input,
-      changed: false,
+      recorded: false,
     };
     this.session = session;
     input.addEventListener('input', () => this.preview(session));
     input.addEventListener('change', () => {
       this.preview(session);
-      if (this.session === session) this.commit();
+      if (this.session === session) this.end();
     });
     try {
       input.showPicker();
@@ -242,7 +239,11 @@ class ColorPlugin {
     }
   }
 
-  /** 拖动取色:即时改写文本(不进撤销历史)。 */
+  /**
+   * 改色:即时改写文本。第一次改色是一次独立的撤销事件(不并进之前的打字);之后的改色并进它 —— CodeMirror history 把「时间差小于
+   * newGroupDelay、无 userEvent、与上一事件相邻」的改动并进上一事件:第一次改色后隔离(上一事件时间记为 0),之后的改色时间也记为 0,
+   * 拖多久都并进同一事件;取色结束后的打字按真实时间,不会并进来。
+   */
   private preview(s: PickerSession): void {
     if (this.session !== s) return;
     const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(s.input.value);
@@ -250,38 +251,25 @@ class ColorPlugin {
     const next = pickedColor(parseInt(m[1]!, 16), parseInt(m[2]!, 16), parseInt(m[3]!, 16), s.originalColor.alpha);
     const text = formatColorLike(s.originalText, s.originalColor, next);
     if (text === this.view.state.sliceDoc(s.from, s.to)) return;
+    const first = !s.recorded;
     this.view.dispatch({
       changes: { from: s.from, to: s.to, insert: text },
-      annotations: [pickerEdit.of(true), Transaction.addToHistory.of(false)],
+      annotations: [pickerEdit.of(true), first ? isolateHistory.of('full') : Transaction.time.of(0)],
+      userEvent: first ? 'input.color' : undefined,
     });
     s.to = s.from + text.length;
-    s.changed = true;
+    s.recorded = true;
   }
 
-  /** 结束取色:「原文 → 最终值」记成一次可撤销的编辑。 */
-  private commit(): void {
-    const s = this.session;
-    if (!s) return;
+  /** 结束取色(取色面板之后的改动不再写回)。 */
+  private end(): void {
+    this.session?.input.remove();
     this.session = null;
-    s.input.remove();
-    if (!s.changed || s.to <= s.from) return;
-    const final = this.view.state.sliceDoc(s.from, s.to);
-    if (final === s.originalText) return;
-    this.view.dispatch({
-      changes: { from: s.from, to: s.to, insert: s.originalText },
-      annotations: [pickerEdit.of(true), Transaction.addToHistory.of(false)],
-    });
-    this.view.dispatch({
-      changes: { from: s.from, to: s.from + s.originalText.length, insert: final },
-      annotations: [pickerEdit.of(true), isolateHistory.of('full')],
-      userEvent: 'input.color',
-    });
   }
 
   destroy(): void {
     this.unsubscribe();
-    this.session?.input.remove();
-    this.session = null;
+    this.end();
   }
 }
 
@@ -311,6 +299,7 @@ export function colorDecorators(opts: ColorDecoratorsOptions): Extension {
         border: '0.1em solid var(--md-color-decorator-border)',
         cursor: 'pointer',
       },
+      '.cm-color-value': { whiteSpace: 'pre' },
       '.cm-color-picker-input': {
         position: 'absolute',
         width: '1px',

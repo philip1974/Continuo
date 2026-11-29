@@ -9,7 +9,7 @@ import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { javascript } from '@codemirror/lang-javascript';
 import { languages } from '@codemirror/language-data';
-import { undo } from '@codemirror/commands';
+import { redo, undo } from '@codemirror/commands';
 
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
@@ -165,22 +165,91 @@ describe('代码编辑器里的色块与取色器', () => {
     expect(view.state.doc.toString()).toBe(doc);
   });
 
-  it('取色中在编辑器里打字:先把取色结果记成一次编辑,两者各自可撤销', async () => {
+  it('取色面板开着时撤销:撤掉的是这次取色(不是之前的编辑),重做回到取色结果;之前的编辑照常可撤销 / 重做', () => {
+    const doc = '.a { color: #ff0000; }\n';
+    const view = open('/w/a.css', doc);
+    HTMLInputElement.prototype.showPicker = vi.fn();
+    // 取色前的编辑(审计场景:第二行打 `.b{}`)
+    act(() => view.dispatch({ changes: { from: doc.length, insert: '.b{}' }, userEvent: 'input.type' }));
+    act(() => swatches(view)[0]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
+    const input = pickerInput(view)!;
+    pick(input, '#00ff00', 'input');
+    pick(input, '#0000ff', 'input');
+    expect(view.state.doc.toString()).toBe('.a { color: #0000ff; }\n.b{}');
+    const run = (cmd: typeof undo): void =>
+      act(() => {
+        cmd(view);
+      });
+    run(undo);
+    expect(view.state.doc.toString()).toBe('.a { color: #ff0000; }\n.b{}');
+    // 撤销结束了取色:面板之后的改动不再写回
+    expect(pickerInput(view)).toBeNull();
+    pick(input, '#ffffff', 'input');
+    expect(view.state.doc.toString()).toBe('.a { color: #ff0000; }\n.b{}');
+    run(redo);
+    expect(view.state.doc.toString()).toBe('.a { color: #0000ff; }\n.b{}');
+    run(undo);
+    run(undo);
+    expect(view.state.doc.toString()).toBe(doc);
+    run(redo);
+    expect(view.state.doc.toString()).toBe('.a { color: #ff0000; }\n.b{}');
+    run(redo);
+    expect(view.state.doc.toString()).toBe('.a { color: #0000ff; }\n.b{}');
+  });
+
+  it('取色中在编辑器里打字:取色结束,取色与打字各是一次编辑,按先后撤销', () => {
     const doc = '.a { color: #ff0000; }';
     const view = open('/w/a.css', doc);
     HTMLInputElement.prototype.showPicker = vi.fn();
     act(() => swatches(view)[0]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
-    pick(pickerInput(view)!, '#00ff00', 'input');
+    const input = pickerInput(view)!;
+    pick(input, '#00ff00', 'input');
+    // 紧接着打字(在合并时间窗内、位置相邻)也不并进取色那一步
     act(() => view.dispatch({ changes: { from: 0, insert: 'x' }, userEvent: 'input.type' }));
-    await act(async () => {
-      await Promise.resolve();
-    });
     expect(pickerInput(view)).toBeNull();
+    pick(input, '#0000ff', 'input');
     expect(view.state.doc.toString()).toBe('x.a { color: #00ff00; }');
     act(() => {
       undo(view);
     });
-    expect(view.state.doc.toString()).toBe('x.a { color: #ff0000; }');
+    expect(view.state.doc.toString()).toBe('.a { color: #00ff00; }');
+    act(() => {
+      undo(view);
+    });
+    expect(view.state.doc.toString()).toBe(doc);
+  });
+
+  it('取色前刚打的字不并进取色那一步;取色结束后紧接着打的字也不并进', () => {
+    const doc = '.a { color: #ff0000; }';
+    const view = open('/w/a.css', doc);
+    HTMLInputElement.prototype.showPicker = vi.fn();
+    act(() => view.dispatch({ changes: { from: 11, insert: ' ' }, userEvent: 'input.type' }));
+    act(() => swatches(view)[0]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
+    const input = pickerInput(view)!;
+    pick(input, '#00ff00', 'input');
+    pick(input, '#00ff00', 'change');
+    act(() => view.dispatch({ changes: { from: view.state.doc.toString().indexOf(';'), insert: 'a' }, userEvent: 'input.type' }));
+    expect(view.state.doc.toString()).toBe('.a { color:  #00ff00a; }');
+    const step = (): string => {
+      act(() => {
+        undo(view);
+      });
+      return view.state.doc.toString();
+    };
+    expect([step(), step(), step()]).toEqual(['.a { color:  #00ff00; }', '.a { color:  #ff0000; }', doc]);
+  });
+
+  it('色块与颜色值第一个字符包在不可断开的 span 里(自动换行时不拆到两行);点击、位置不变', () => {
+    const doc = '.a { color: #ff0000; }';
+    const view = open('/w/a.css', doc);
+    const swatch = swatches(view)[0]!;
+    const wrap = swatch.parentElement!;
+    expect(wrap.classList.contains('cm-color-value')).toBe(true);
+    // 色块在颜色值第一个字符之前(CodeMirror 可能在 widget 旁放光标定位用的 img.cm-widgetBuffer)
+    expect(swatch.nextSibling?.textContent).toBe('#');
+    expect(wrap.textContent).toBe('#');
+    expect(getComputedStyle(wrap).whiteSpace).toBe('pre');
+    expect(view.posAtDOM(swatch)).toBe(doc.indexOf('#'));
   });
 
   it('关掉设置 → 色块即时去掉(同一个视图);再开恢复', () => {
