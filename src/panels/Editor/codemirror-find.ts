@@ -1,6 +1,12 @@
 // CodeMirror ⌘F 查找面板的补强(对齐 VSCode 查找控件 findWidget):匹配计数「当前 / 总数」与「无结果」(标红 + 读屏播报)、
 // 替换快捷键(⌥⌘F / Ctrl+H;只在 Markdown 代码块的键表里,CodeEditor 经命令注册表)、选项切换(⌥⌘C / ⌥⌘W / ⌥⌘R,Windows / Linux 为 Alt+C / W / R;与在文件中查找 / 终端查找同一组,
-// 见 src/lib/find-options)、查找框 ↑ / ↓ 历史、选项 / 按钮 tooltip(名称 + 快捷键)。
+// 见 src/lib/find-options)、查找框 ↑ / ↓ 历史、选项 / 按钮 tooltip(名称 + 快捷键)、
+// ⌘F 带入选区 / 光标处单词(VSCode editor.find.seedSearchStringFromSelection 默认 always)、在选区中查找(⌥⌘L)、保留大小写
+//(⌥⌘P)、选中所有匹配(⌥Enter;查找框里 ⇧⌘L)与全部替换(⌘⌥Enter)。
+//
+// 在选区中查找:范围存在 findScopeField(随编辑映射),经 SearchQuery 的 test 限定 —— 计数 / 高亮 / 下一个 / 替换 / 全部替换 / 选中
+// 所有匹配都走同一个查询,自动只看范围内的匹配。默认面板提交查询时丢掉 test,findScopeSync 在每个设置查询的事务里补回;关闭面板清掉
+// 范围(VSCode closeFindWidget)。
 //
 // 不自建面板(search({ createPanel })):@codemirror/search 不导出默认 SearchPanel,自建等于整段重写替换 / 只读 / 键盘
 // scope / phrases 逻辑。这里保留默认面板,ViewPlugin 在面板上追加一个计数元素并挂查找框按键 —— 面板结构只依赖
@@ -12,14 +18,25 @@
 // Ported from codemirror/search (MIT, © Marijn Haverbeke and others; see LICENSE-3RD-PARTY.md):announceMatch、
 // replacementFor(unquote + getReplacement)与 lastMatchIn(prevMatchInRange)照抄 / 移植自 @codemirror/search src/search.ts(其未导出)。
 
-import { EditorSelection, Prec, type ChangeDesc, type EditorState, type Extension } from '@codemirror/state';
-import { EditorView, ViewPlugin, keymap, type Command, type ViewUpdate } from '@codemirror/view';
+import {
+  EditorSelection,
+  EditorState,
+  Prec,
+  StateEffect,
+  StateField,
+  type ChangeDesc,
+  type Extension,
+  type SelectionRange,
+  type Text,
+} from '@codemirror/state';
+import { Decoration, EditorView, type DecorationSet, ViewPlugin, keymap, type Command, type ViewUpdate } from '@codemirror/view';
 import {
   SearchQuery,
   findNext,
   findPrevious,
   getSearchQuery,
   openSearchPanel,
+  replaceAll,
   replaceNext,
   search,
   searchPanelOpen,
@@ -30,12 +47,14 @@ import { regexSyntaxError } from '@/lib/search-query';
 import { t } from '@/i18n';
 import { FIND_OPTION_GLYPHS, FIND_OPTIONS, FIND_OPTIONS_GROUP_KEY, findOptionTooltip, type FindOption } from '@/lib/find-options';
 import { hotkeyText, withHotkey } from '@/lib/hotkey-label';
+import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { editorFindHistory, formatFindCount, type FindCountState } from './find-widget-model';
 import { MatchScan } from './find-match-scan';
+import { buildReplaceStringWithCasePreserved } from './find-preserve-case';
 
 type ToggleField = 'caseSensitive' | 'wholeWord' | 'regexp';
 
-function withQuery(q: SearchQuery, patch: Partial<Pick<SearchQuery, 'search' | ToggleField>>): SearchQuery {
+function withQuery(q: SearchQuery, patch: Partial<Pick<SearchQuery, 'search' | 'test' | ToggleField>>): SearchQuery {
   return new SearchQuery({
     search: q.search,
     caseSensitive: q.caseSensitive,
@@ -58,12 +77,56 @@ export function toggleSearchOption(field: ToggleField): Command {
   };
 }
 
+/** VSCode findController SEARCH_STRING_MAX_LENGTH:更长的选区不带入查找框。 */
+const SEARCH_STRING_MAX_LENGTH = 524288;
+
+/**
+ * 从选区带入的查找词(VSCode getSelectionSearchString 的 'single' 模式):主选区跨行 → 不带入;空选区 → 光标处单词(word 为 false
+ * 时不带入,VSCode「替换」只带入非空选区);非空 → 选中文本(过长不带入)。
+ */
+export function selectionSearchString(state: EditorState, word: boolean): string | null {
+  const sel = state.selection.main;
+  if (state.doc.lineAt(sel.from).number !== state.doc.lineAt(sel.to).number) return null;
+  if (sel.empty) {
+    const range = word ? state.wordAt(sel.head) : null;
+    return range ? state.sliceDoc(range.from, range.to) : null;
+  }
+  return sel.to - sel.from < SEARCH_STRING_MAX_LENGTH ? state.sliceDoc(sel.from, sel.to) : null;
+}
+
+/**
+ * 带入的文本写成查找词:正则模式转义元字符(VSCode escapeRegExpCharacters);非 literal 的文本查询里 `\` 是转义前缀(\n / \t / \\),
+ * 原样的反斜杠写成 `\\`。
+ */
+function seedSearchText(text: string, q: SearchQuery): string {
+  if (q.regexp) return text.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&');
+  return q.literal ? text : text.replace(/\\/g, '\\\\');
+}
+
+/**
+ * 打开查找面板。焦点不在查找框时按 VSCode 规则重设查找词:带入选区 / 单词(selectionSearchString),没有可带入的保留原查找词 ——
+ * CodeMirror 的 openSearchPanel 自己只带入非空选区(跨行也带入,超过 100 字不带),这里统一覆盖。
+ */
+function openPanelSeeded(view: EditorView, word: boolean): void {
+  const input = view.dom.querySelector<HTMLInputElement>('.cm-search [main-field]');
+  if (input && input === view.root.activeElement) {
+    openSearchPanel(view);
+    return;
+  }
+  const prev = getSearchQuery(view.state);
+  const seed = selectionSearchString(view.state, word);
+  openSearchPanel(view);
+  const next = withQuery(prev, { search: seed === null ? prev.search : seedSearchText(seed, prev) });
+  if (!next.eq(getSearchQuery(view.state))) view.dispatch({ effects: setSearchQuery.of(next) });
+}
+
 /**
  * 打开查找面板,聚焦并全选查找框(VSCode「查找」;菜单 / 命令面板执行时焦点也落到查找框)。焦点已在查找框时再按也全选
- *(VSCode 同;CodeMirror 的 openSearchPanel 此时不做任何事)。
+ *(VSCode 同;CodeMirror 的 openSearchPanel 此时不做任何事)。查找词按 VSCode seedSearchStringFromSelection 默认 always:
+ * 单行选区带入选中文本,空选区带入光标处单词。
  */
 export const openFindPanel: Command = (view) => {
-  openSearchPanel(view);
+  openPanelSeeded(view, true);
   const input = view.dom.querySelector<HTMLInputElement>('.cm-search [main-field]');
   if (input) {
     input.focus();
@@ -72,9 +135,9 @@ export const openFindPanel: Command = (view) => {
   return true;
 };
 
-/** 打开查找面板并聚焦替换框(VSCode「替换」);只读文档无替换框,停在查找框。 */
+/** 打开查找面板并聚焦替换框(VSCode「替换」;只带入非空单行选区);只读文档无替换框,停在查找框。 */
 export const openReplacePanel: Command = (view) => {
-  openSearchPanel(view);
+  openPanelSeeded(view, false);
   const replace = view.dom.querySelector<HTMLInputElement>('.cm-search input[name="replace"]');
   if (replace) {
     replace.focus();
@@ -82,6 +145,126 @@ export const openReplacePanel: Command = (view) => {
   }
   return true;
 };
+
+// ── 在选区中查找(VSCode toggleFindInSelection ⌥⌘L / searchScope)──────────────────────────────────────────────────
+
+interface ScopeRange {
+  readonly from: number;
+  readonly to: number;
+}
+type ScopeTest = NonNullable<SearchQuery['test']>;
+interface FindScope {
+  readonly ranges: readonly ScopeRange[];
+  /** 本次开启范围专用的 test(每次开启新建:查询随之变化,计数 / 高亮重算)。 */
+  readonly test: ScopeTest;
+}
+
+const setFindScope = StateEffect.define<FindScope | null>();
+
+/** 范围按行整行显示(VSCode findScope 装饰 isWholeLine)。颜色见 code-editor-theme 的 .cm-findScope。 */
+const scopeLine = Decoration.line({ class: 'cm-findScope' });
+
+interface FindScopeValue extends FindScope {
+  readonly deco: DecorationSet;
+}
+
+function withScopeLines(scope: FindScope, doc: Text): FindScopeValue {
+  const starts = new Set<number>();
+  for (const r of scope.ranges)
+    for (let n = doc.lineAt(r.from).number, end = doc.lineAt(r.to).number; n <= end; n++) starts.add(doc.line(n).from);
+  return { ...scope, deco: Decoration.set([...starts].map((from) => scopeLine.range(from)), true) };
+}
+
+const findScopeField = StateField.define<FindScopeValue | null>({
+  create: () => null,
+  update(value, tr) {
+    let next: FindScope | null = value;
+    let set = false;
+    for (const e of tr.effects)
+      if (e.is(setFindScope)) {
+        next = e.value;
+        set = true;
+      }
+    if (!next) return null;
+    if (set) return withScopeLines(next, tr.newDoc);
+    if (!tr.docChanged) return value;
+    // 随编辑移动 / 伸缩(VSCode 装饰默认在边缘输入时扩展)
+    const ranges = next.ranges.map((r) => ({ from: tr.changes.mapPos(r.from, -1), to: tr.changes.mapPos(r.to, 1) }));
+    return withScopeLines({ ranges, test: next.test }, tr.newDoc);
+  },
+  provide: (f) => EditorView.decorations.from(f, (scope) => scope?.deco ?? Decoration.none),
+});
+
+function inScopeTest(): ScopeTest {
+  return (_match, state, from, to) => {
+    const scope = state.field(findScopeField, false);
+    return !scope || scope.ranges.some((r) => from >= r.from && to <= r.to);
+  };
+}
+
+/**
+ * 选区 → 查找范围(VSCode toggleSearchScope + findModel.research):空选区不算;跨行选区止于下一行行首的退回上一行行尾,再扩成
+ * 整行;单行选区保持原样。
+ */
+export function findScopeFromSelection(state: EditorState): ScopeRange[] {
+  const { doc } = state;
+  const out: ScopeRange[] = [];
+  for (const r of state.selection.ranges) {
+    if (r.empty) continue;
+    const start = doc.lineAt(r.from);
+    let end = doc.lineAt(r.to);
+    let to = r.to;
+    if (to === end.from && end.number > start.number) {
+      end = doc.line(end.number - 1);
+      to = end.to;
+    }
+    if (end.number > start.number) out.push({ from: start.from, to: end.to });
+    else if (to > r.from) out.push({ from: r.from, to });
+  }
+  return out;
+}
+
+/** 当前是否在选区中查找(测试 / 面板 toggle 同步用)。 */
+export function findInSelectionActive(state: EditorState): boolean {
+  return !!state.field(findScopeField, false);
+}
+
+/**
+ * 切换在选区中查找(VSCode toggleFindInSelection):开 → 范围取当前选区(没有非空选区不开);关 → 清掉范围。面板未打开时不处理。
+ */
+export const toggleFindInSelection: Command = (view) => {
+  if (!searchPanelOpen(view.state)) return false;
+  if (findInSelectionActive(view.state)) {
+    view.dispatch({ effects: setFindScope.of(null) });
+    return true;
+  }
+  const ranges = findScopeFromSelection(view.state);
+  if (ranges.length) view.dispatch({ effects: setFindScope.of({ ranges, test: inScopeTest() }) });
+  return true;
+};
+
+/**
+ * 查询的 test 与范围保持一致:设置查询 / 切换范围的事务里,查询的 test 不是当前范围的 → 追加一次带对的 test 的 setSearchQuery
+ *(默认面板 commit 新建的查询不带 test)。范围开着时关闭面板 → 清掉范围并去掉 test(VSCode 关闭查找控件 searchScope = null)。
+ */
+const findScopeSync = EditorState.transactionExtender.of((tr) => {
+  let scope: FindScope | null = tr.startState.field(findScopeField, false) ?? null;
+  let scopeSet = false;
+  let query: SearchQuery | null = null;
+  for (const e of tr.effects) {
+    if (e.is(setFindScope)) {
+      scope = e.value;
+      scopeSet = true;
+    } else if (e.is(setSearchQuery)) query = e.value;
+  }
+  if (scope && searchPanelOpen(tr.startState) && !searchPanelOpen(tr.state)) {
+    return { effects: [setFindScope.of(null), setSearchQuery.of(withQuery(getSearchQuery(tr.state), { test: undefined }))] };
+  }
+  if (!query && !scopeSet) return null;
+  const q = query ?? getSearchQuery(tr.startState);
+  const test = scope?.test;
+  return q.test === test ? null : { effects: setSearchQuery.of(withQuery(q, { test })) };
+});
 
 /** 文档变化后把已数到的匹配映射到新位置(VSCode 的查找装饰随编辑移动);被删掉 / 改成空的匹配丢弃。 */
 function mapRanges(ranges: readonly number[], changes: ChangeDesc): number[] {
@@ -201,15 +384,27 @@ function prevMatchBefore(state: EditorState, q: SearchQuery, ranges: readonly nu
   return { from: ranges[i * 2]!, to: ranges[i * 2 + 1]! };
 }
 
-/** 替换文本(照抄 @codemirror/search src/search.ts 的 unquote + 正则 getReplacement,MIT,其未导出):\n \r \t \\ 转义;正则 $& / $$ / $n 捕获组。 */
-function replacementFor(state: EditorState, q: SearchQuery, m: Match): string {
+/** 正则替换文本里引用匹配 / 捕获组的 $& / $n(VSCode ReplacePattern 非静态:此时不做保留大小写)。 */
+const REPLACE_GROUP_REF = /\$(&|\d)/;
+
+/**
+ * 替换文本(照抄 @codemirror/search src/search.ts 的 unquote + 正则 getReplacement,MIT,其未导出):\n \r \t \\ 转义;正则 $& / $$ / $n 捕获组。
+ * preserveCase:替换文本是静态的(不引用捕获组)时按被替换文本的大小写形态改写(VSCode ReplacePattern.buildReplaceString)。
+ * regexMatch:调用方已有的正则匹配结果(全部替换逐个扫到的),省得重跑。
+ */
+function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCase = false, regexMatch?: RegExpExecArray): string {
   const text = q.literal
     ? q.replace
     : q.replace.replace(/\\([nrt\\])/g, (_, ch: string) => (ch === 'n' ? '\n' : ch === 'r' ? '\r' : ch === 't' ? '\t' : '\\'));
+  if (preserveCase && !(q.regexp && REPLACE_GROUP_REF.test(text)))
+    return buildReplaceStringWithCasePreserved([state.sliceDoc(m.from, m.to)], q.regexp ? text.replace(/\$\$/g, '$') : text);
   if (!q.regexp) return text;
   // 已数到的匹配不带捕获组:从匹配起点重跑一次正则(只扫到这个匹配)
-  const r = q.getCursor(state, m.from).next();
-  const match = !r.done && r.value.from === m.from && r.value.to === m.to ? (r.value as { match?: RegExpExecArray }).match : undefined;
+  let match = regexMatch;
+  if (!match) {
+    const r = q.getCursor(state, m.from).next();
+    match = !r.done && r.value.from === m.from && r.value.to === m.to ? (r.value as { match?: RegExpExecArray }).match : undefined;
+  }
   if (!match) return text;
   return text.replace(/\$([$&]|\d+)/g, (whole, i: string) => {
     if (i === '&') return match[0];
@@ -254,7 +449,7 @@ function stepMatch(view: EditorView, dir: 1 | -1, ranges: readonly number[] | nu
  * 仍匹配时不会停在原处);否则只选中那个匹配。一次替换一个事务(撤销一步撤回一次)。@codemirror/search 的 replaceNext 替换后
  * 选区停在替换出的文字上,每处要按两次,替换结果仍匹配时永远卡住。
  */
-function replaceStep(view: EditorView, ranges: readonly number[] | null): boolean {
+function replaceStep(view: EditorView, ranges: readonly number[] | null, preserveCase: boolean): boolean {
   const { state } = view;
   const q = getSearchQuery(state);
   if (!q.valid) return replaceNext(view);
@@ -266,7 +461,7 @@ function replaceStep(view: EditorView, ranges: readonly number[] | null): boolea
     selectMatch(view, m);
     return true;
   }
-  const changes = state.changes({ from: m.from, to: m.to, insert: state.toText(replacementFor(state, q, m)) });
+  const changes = state.changes({ from: m.from, to: m.to, insert: state.toText(replacementFor(state, q, m, preserveCase)) });
   const after = state.update({ changes }).state;
   const end = changes.mapPos(m.to, 1);
   // 已数到的匹配随替换映射(被替换的那处丢弃);只剩它一个时搜索(替换结果可能仍匹配)
@@ -281,6 +476,58 @@ function replaceStep(view: EditorView, ranges: readonly number[] | null): boolea
       ...(next ? [announceMatch(after, next), EditorView.scrollIntoView(selection.main)] : []),
     ],
     userEvent: 'input.replace',
+  });
+  return true;
+}
+
+/**
+ * 全部替换(VSCode findModel.replaceAll):不保留大小写时沿用 CodeMirror 的 replaceAll(语义不变);保留大小写时逐个匹配按其大小写
+ * 改写替换文本,一个事务(撤销一步)。范围限定经查询的 test 自动生效。
+ */
+function replaceAllStep(view: EditorView, preserveCase: boolean): boolean {
+  const { state } = view;
+  const q = getSearchQuery(state);
+  if (!preserveCase || !q.valid) return replaceAll(view);
+  if (state.readOnly) return false;
+  const changes: { from: number; to: number; insert: string }[] = [];
+  const cursor = q.getCursor(state);
+  for (let r = cursor.next(); !r.done; r = cursor.next()) {
+    const m = r.value as Match & { match?: RegExpExecArray };
+    changes.push({ from: m.from, to: m.to, insert: replacementFor(state, q, m, true, m.match) });
+  }
+  if (!changes.length) return false;
+  view.dispatch({
+    changes,
+    effects: EditorView.announce.of(`${state.phrase('replaced $ matches', changes.length)}.`),
+    userEvent: 'input.replace.all',
+  });
+  return true;
+}
+
+/**
+ * 选中所有匹配为多个选区(VSCode findModel.selectAllMatches / 查找控件里 ⇧⌘L 的 multicursor selectAll:查找控件拥有查找条件时
+ * 按查找词 / 选项 / 范围选)。主选区:primary 'equal' → 与原选区相同的那个匹配(⌥Enter),'intersect' → 与原选区相交的那个(⇧⌘L);
+ * 都没有时第一个。ranges:已数到的完整匹配(null → 搜索,不封顶,同 VSCode)。
+ */
+function selectAllFound(view: EditorView, ranges: readonly number[] | null, primary: 'equal' | 'intersect'): boolean {
+  const { state } = view;
+  const q = getSearchQuery(state);
+  if (!q.valid || !q.search) return false;
+  const found: SelectionRange[] = [];
+  if (ranges) for (let i = 0; i < ranges.length; i += 2) found.push(EditorSelection.range(ranges[i]!, ranges[i + 1]!));
+  else {
+    const cursor = q.getCursor(state);
+    for (let r = cursor.next(); !r.done; r = cursor.next()) found.push(EditorSelection.range(r.value.from, r.value.to));
+  }
+  if (!found.length) return false;
+  const sel = state.selection.main;
+  const at = found.findIndex((r) =>
+    primary === 'equal' ? r.from === sel.from && r.to === sel.to : r.from <= sel.to && r.to >= sel.from,
+  );
+  view.dispatch({
+    selection: EditorSelection.create(found, Math.max(0, at)),
+    scrollIntoView: true,
+    userEvent: 'select.search.matches',
   });
   return true;
 }
@@ -310,11 +557,39 @@ const OPTION_INPUT_NAME: Readonly<Record<FindOption, string>> = { caseSensitive:
 const BUTTON_TITLES: ReadonlyArray<readonly [name: string, phrase: string, combo?: string]> = [
   ['next', 'next', 'enter'],
   ['prev', 'previous', 'shift+enter'],
-  ['select', 'all'],
+  ['select', 'all', 'alt+enter'],
   ['replace', 'replace'],
-  ['replaceAll', 'replace all'],
+  ['replaceAll', 'replace all', 'mod+alt+enter'],
   ['close', 'close', 'escape'],
 ];
+
+/** toggle 字形(VSCode codicon selection / preserve-case 的文字版)。 */
+const IN_SELECTION_GLYPH = '≡';
+const PRESERVE_CASE_GLYPH = 'AB';
+
+/** 在选区中查找 / 保留大小写的切换键(VSCode ToggleSearchScopeKeybinding / TogglePreserveCaseKeybinding:mac ⌥⌘L / ⌥⌘P,其它 Alt+L / P)。 */
+const findToggleCombo = (letter: 'l' | 'p'): string => `${detectPlatform() === 'mac' ? 'mod+alt' : 'alt'}+${letter}`;
+
+/**
+ * 面板上追加的 toggle(在选区中查找 / 保留大小写):与 Aa / ab / .* 同一外观(label.cm-search-option + 透明原生复选框 + aria-hidden
+ * 字形 + 视觉隐藏的名称),tooltip「名称 (快捷键)」。
+ */
+function createToggle(doc: Document, name: string, glyph: string, label: string, combo: string): HTMLLabelElement {
+  const el = doc.createElement('label');
+  el.className = 'cm-search-option';
+  el.setAttribute('title', withHotkey(label, hotkeyText(combo)));
+  const input = doc.createElement('input');
+  input.type = 'checkbox';
+  input.name = name;
+  const glyphEl = doc.createElement('span');
+  glyphEl.setAttribute('aria-hidden', 'true');
+  glyphEl.textContent = glyph;
+  const nameEl = doc.createElement('span');
+  nameEl.className = 'cm-search-option-name';
+  nameEl.textContent = label;
+  el.append(input, glyphEl, nameEl);
+  return el;
+}
 
 /** 默认面板控件补 tooltip(VSCode:选项 / 按钮悬停显示名称与快捷键)。默认面板的复选框 / 按钮本身无 title。 */
 function addPanelTitles(view: EditorView, panel: HTMLElement): void {
@@ -369,6 +644,11 @@ class FindWidget {
   private panel: HTMLElement | null = null;
   private input: HTMLInputElement | null = null;
   private count: HTMLElement | null = null;
+  /** 「在选区中查找」toggle 的复选框(勾选态随 findScopeField 同步)。 */
+  private inSelection: HTMLInputElement | null = null;
+  private preserveCaseInput: HTMLInputElement | null = null;
+  /** 保留大小写(VSCode preserveCase;本编辑器内跨面板开关保留)。 */
+  private preserveCase = false;
   private query: SearchQuery | null = null;
   private ranges: number[] = [];
   private capped = false;
@@ -488,7 +768,37 @@ class FindWidget {
   /** 替换(面板「替换」按钮、替换框回车);面板未打开 → undefined。 */
   replace(): boolean | undefined {
     if (!this.panel) return undefined;
-    return replaceStep(this.view, this.completeRanges());
+    return replaceStep(this.view, this.completeRanges(), this.preserveCase);
+  }
+
+  /** 全部替换(面板「全部替换」按钮、⌘⌥Enter);面板未打开 → undefined。 */
+  replaceAll(): boolean | undefined {
+    if (!this.panel) return undefined;
+    return replaceAllStep(this.view, this.preserveCase);
+  }
+
+  /**
+   * 选中所有匹配(⌥Enter / 面板「全部」按钮:VSCode selectAllMatches,之后焦点回到编辑区;查找框 ⇧⌘L:VSCode 查找控件拥有查找条件时的
+   * selectHighlights,焦点留在面板)。面板未打开 → undefined。
+   */
+  selectAll(focusEditor: boolean): boolean | undefined {
+    if (!this.panel) return undefined;
+    const done = selectAllFound(this.view, this.completeRanges(), focusEditor ? 'equal' : 'intersect');
+    if (done && focusEditor) this.view.focus();
+    return done;
+  }
+
+  /** 切换保留大小写(VSCode togglePreserveCase ⌥⌘P);面板未打开 → undefined。 */
+  togglePreserveCase(): boolean | undefined {
+    if (!this.panel) return undefined;
+    this.preserveCase = !this.preserveCase;
+    this.render();
+    return true;
+  }
+
+  /** 测试用:当前是否保留大小写。 */
+  get preservingCase(): boolean {
+    return this.preserveCase;
   }
 
   /** 已数到的匹配是当前查询在当前文档上的完整结果(未封顶)→ 它;否则 null(调用方搜索)。 */
@@ -525,6 +835,8 @@ class FindWidget {
       if (error) el?.setAttribute('title', error);
       else el?.removeAttribute('title');
     }
+    if (this.inSelection) this.inSelection.checked = findInSelectionActive(state);
+    if (this.preserveCaseInput) this.preserveCaseInput.checked = this.preserveCase;
   }
 
   private attach(panel: HTMLElement): void {
@@ -539,6 +851,19 @@ class FindWidget {
     this.count = count;
     this.input?.after(count);
     arrangeOptionToggles(panel, count);
+    // 在选区中查找(VSCode 查找控件里紧跟上一个 / 下一个按钮):放在「全部」按钮之后
+    const doc = panel.ownerDocument;
+    const inSelection = createToggle(doc, 'inSelection', IN_SELECTION_GLYPH, t('editor.find.in_selection'), findToggleCombo('l'));
+    (panel.querySelector('button[name="select"]') ?? count).after(inSelection);
+    this.inSelection = inSelection.querySelector('input');
+    // 保留大小写(VSCode 替换框里的 AB):紧跟替换框;只读文档无替换框
+    const replace = panel.querySelector('input[name="replace"]');
+    if (replace) {
+      const preserve = createToggle(doc, 'preserveCase', PRESERVE_CASE_GLYPH, t('editor.find.preserve_case'), findToggleCombo('p'));
+      replace.after(preserve);
+      this.preserveCaseInput = preserve.querySelector('input');
+    }
+    panel.addEventListener('change', this.onToggleChange);
     panel.addEventListener('keydown', this.onPanelKeyDownCapture, true);
     panel.addEventListener('click', this.onPanelClickCapture, true);
     this.input?.addEventListener('keydown', this.onKeyDown);
@@ -552,6 +877,10 @@ class FindWidget {
     if (this.input) editorFindHistory.add(this.input.value);
     this.panel.removeEventListener('keydown', this.onPanelKeyDownCapture, true);
     this.panel.removeEventListener('click', this.onPanelClickCapture, true);
+    this.panel.removeEventListener('change', this.onToggleChange);
+    this.inSelection?.closest('label')?.remove();
+    this.preserveCaseInput?.closest('label')?.remove();
+    this.inSelection = this.preserveCaseInput = null;
     this.input?.removeEventListener('keydown', this.onKeyDown);
     this.input?.removeEventListener('input', this.onInput);
     this.count?.remove();
@@ -563,6 +892,15 @@ class FindWidget {
   }
 
   private readonly onInput = (): void => editorFindHistory.resetCursor();
+
+  /** 点击 / 空格翻转追加的 toggle(勾选态再由 render 按实际状态同步:没有非空选区时开不了在选区中查找)。 */
+  private readonly onToggleChange = (event: Event): void => {
+    const target = event.target;
+    if (target === this.inSelection) toggleFindInSelection(this.view);
+    else if (target === this.preserveCaseInput) this.togglePreserveCase();
+    else return;
+    this.render();
+  };
 
   /**
    * 组字中(拼音 / 日文 / 韩文输入法)的按键止于面板(捕获阶段,查找框与替换框都在面板内):Esc 是取消组字、Enter 是确认候选、
@@ -583,12 +921,17 @@ class FindWidget {
     this.replace();
   };
 
-  /** 面板「下一个 / 上一个 / 替换」按钮:同查找框 / 替换框回车(捕获阶段截住按钮自己的 onclick)。 */
+  /**
+   * 面板「下一个 / 上一个 / 替换 / 全部替换 / 全部」按钮:同查找框 / 替换框回车、⌘⌥Enter、⌥Enter(捕获阶段截住按钮自己的 onclick;
+   * 全部替换要按保留大小写改写,全部要能选空匹配、不封顶)。
+   */
   private readonly onPanelClickCapture = (event: MouseEvent): void => {
     const name = (event.target as Element | null)?.closest?.('button')?.getAttribute('name');
-    if (name !== 'next' && name !== 'prev' && name !== 'replace') return;
+    if (name !== 'next' && name !== 'prev' && name !== 'replace' && name !== 'replaceAll' && name !== 'select') return;
     event.stopPropagation();
     if (name === 'replace') this.replace();
+    else if (name === 'replaceAll') this.replaceAll();
+    else if (name === 'select') this.selectAll(true);
     else this.navigate(name === 'next' ? 1 : -1);
   };
 
@@ -621,6 +964,17 @@ const findWidgetPlugin = ViewPlugin.fromClass(FindWidget);
 export const findNextMatch: Command = (view) => view.plugin(findWidgetPlugin)?.navigate(1) ?? stepMatch(view, 1, null);
 export const findPreviousMatch: Command = (view) => view.plugin(findWidgetPlugin)?.navigate(-1) ?? stepMatch(view, -1, null);
 
+/** 选中所有匹配(VSCode editor.action.selectAllMatches ⌥Enter;查找面板开着时,焦点回到编辑区)。 */
+export const selectAllMatches: Command = (view) => view.plugin(findWidgetPlugin)?.selectAll(true) ?? false;
+/** 查找面板里 ⇧⌘L:按查找条件选中所有匹配(VSCode isFindWidgetSearch 时的 selectHighlights),焦点留在面板。 */
+const selectAllMatchesInPanel: Command = (view) => view.plugin(findWidgetPlugin)?.selectAll(false) ?? false;
+/** 全部替换(VSCode editor.action.replaceAll ⌘⌥Enter;查找面板开着时)。 */
+export const replaceAllMatches: Command = (view) => view.plugin(findWidgetPlugin)?.replaceAll() ?? false;
+/** 切换保留大小写(VSCode togglePreserveCase ⌥⌘P;查找面板开着时)。 */
+export const togglePreserveCase: Command = (view) => view.plugin(findWidgetPlugin)?.togglePreserveCase() ?? false;
+/** 测试用:查找面板是否在保留大小写。 */
+export const preserveCaseActive = (view: EditorView): boolean => view.plugin(findWidgetPlugin)?.preservingCase ?? false;
+
 /**
  * 查找面板补强(面板计数等 + 选项切换键)。计数插件 Prec.lowest:排在面板插件之后更新,打开面板的那次更新里面板 DOM 已在。
  */
@@ -630,7 +984,16 @@ const findWidgetCore: Extension = [
     { key: 'Alt-c', mac: 'Mod-Alt-c', run: toggleSearchOption('caseSensitive'), scope: 'editor search-panel' },
     { key: 'Alt-w', mac: 'Mod-Alt-w', run: toggleSearchOption('wholeWord'), scope: 'editor search-panel' },
     { key: 'Alt-r', mac: 'Mod-Alt-r', run: toggleSearchOption('regexp'), scope: 'editor search-panel' },
+    { key: 'Alt-l', mac: 'Mod-Alt-l', run: toggleFindInSelection, scope: 'editor search-panel' },
+    { key: 'Alt-p', mac: 'Mod-Alt-p', run: togglePreserveCase, scope: 'editor search-panel' },
+    // VSCode selectAllMatches(⌥Enter)/ replaceAll(⌘⌥Enter):查找控件可见时编辑区与查找控件里都生效
+    { key: 'Alt-Enter', run: selectAllMatches, scope: 'editor search-panel' },
+    { key: 'Mod-Alt-Enter', run: replaceAllMatches, scope: 'editor search-panel' },
+    // 查找框 / 替换框里的 ⇧⌘L:按查找条件选中所有匹配(编辑区里的 ⇧⌘L 仍是命令注册表的 selectHighlights)
+    { key: 'Mod-Shift-l', run: selectAllMatchesInPanel, scope: 'search-panel' },
   ]),
+  findScopeField,
+  findScopeSync,
   Prec.lowest(findWidgetPlugin),
 ];
 
@@ -647,4 +1010,6 @@ export const codeEditorFind: Extension = findWidgetCore;
 export const codeMirrorFind: Extension = [
   findWidgetCore,
   keymap.of([{ key: 'Ctrl-h', mac: 'Mod-Alt-f', run: openReplacePanel, scope: 'editor search-panel', preventDefault: true }]),
+  // ⌘F 带入光标处单词(VSCode seedSearchStringFromSelection):压过 basicSetup 查找键表的 openSearchPanel
+  Prec.high(keymap.of([{ key: 'Mod-f', run: openFindPanel, scope: 'editor search-panel', preventDefault: true }])),
 ];

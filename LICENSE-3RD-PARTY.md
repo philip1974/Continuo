@@ -51,6 +51,7 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `src/panels/Explorer/tree-keyboard.ts` — `selectAllTargets` ported from the tree branch of `list.selectAll` (`src/vs/workbench/browser/actions/listCommands.ts`).
 - `src/panels/Editor/indentation-guesser.ts` — ported from `src/vs/editor/common/model/indentationGuesser.ts`.
 - `electron/shared/workspace-search.ts` — `lcut` ported from `src/vs/base/common/strings.ts`.
+- `src/panels/Editor/find-preserve-case.ts` — `buildReplaceStringWithCasePreserved` (find / replace "Preserve Case") ported from `src/vs/base/common/search.ts`, with `containsUppercaseCharacter` from `src/vs/base/common/strings.ts`.
 - `electron/main/menu-mnemonic.ts` — `mnemonicMenuLabel` ported from `src/vs/base/common/labels.ts`.
 - `src/plugins/quick-open/goto-line.ts` — `FILE_LINE_PATTERN` copied from `LINE_COLON_PATTERN` (`extractRangeFromFilter`, `src/vs/workbench/contrib/search/common/search.ts`).
 - `electron/shared/host-color-scheme.ts` — `hostColorSchemeFromNativeTheme` ported from `getColorScheme` in `src/vs/platform/theme/electron-main/themeMainServiceImpl.ts`.

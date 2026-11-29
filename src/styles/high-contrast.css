@@ -152,6 +152,12 @@
   background-color: transparent;
   outline: 2px solid var(--md-contrast-active-border);
 }
+/* 在选区中查找的范围(editor.findRangeHighlightBorder = transparent(contrastActiveBorder, 0.4),HC 无底色)。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-line.cm-findScope {
+  background-color: transparent;
+  outline: 1px solid color-mix(in srgb, var(--md-contrast-active-border) 40%, transparent);
+  outline-offset: -1px;
+}
 /* 出现处高亮(editor.selectionHighlightBorder = contrastActiveBorder):1px dotted,无底色。 */
 :root:is(.hc-black, .hc-light) .cm-editor .cm-selectionMatch {
   background-color: transparent;

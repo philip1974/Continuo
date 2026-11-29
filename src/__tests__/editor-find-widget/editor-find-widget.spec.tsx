@@ -110,6 +110,8 @@ describe('匹配计数与无结果提示(VSCode「1 of 154」/「No results」)'
   it('输入后显示总数;跳到匹配后显示「当前 / 总数」;计数是 role=status 播报区', async () => {
     switchLocale('zh');
     const view = await mount(FOO_154);
+    // 光标放在末尾空行(不挨着单词):⌘F 不带入光标处单词,查找框为空;回车绕回第一个匹配
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.length } }));
     openFind(view);
     expect(countEl(view).getAttribute('role')).toBe('status');
     expect(countEl(view).textContent).toBe('');

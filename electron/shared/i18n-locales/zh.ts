@@ -735,6 +735,8 @@ export const zh: Record<TranslationKey, string> = {
   'editor.find.match_total_other': '{count} 个匹配',
   'editor.find.no_results': '无结果',
   'editor.find.invalid_regex': '正则表达式无效',
+  'editor.find.in_selection': '在选定内容中查找',
+  'editor.find.preserve_case': '保留大小写',
   // 三处查找(编辑器查找面板、在文件中查找、终端 / Markdown 查找条)共用的选项名称(对齐 VSCode findInput)
   'find.options_group': '搜索选项',
   'find.option.match_case': '区分大小写',

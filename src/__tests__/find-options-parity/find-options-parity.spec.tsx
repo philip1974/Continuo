@@ -189,7 +189,7 @@ describe('编辑器查找面板(⌘F)', () => {
     const button = (name: string) => view.dom.querySelector(`.cm-search button[name="${name}"]`)!;
     expect(button('next').getAttribute('title')).toBe(`${t('editor.cm.next')} (Enter)`);
     expect(button('prev').getAttribute('title')).toBe(`${t('editor.cm.previous')} (Shift+Enter)`);
-    expect(button('select').getAttribute('title')).toBe(t('editor.cm.all'));
+    expect(button('select').getAttribute('title')).toBe(`${t('editor.cm.all')} (Alt+Enter)`);
     expect(button('close').getAttribute('title')).toBe(`${t('editor.cm.close')} (Esc)`);
     // 切换键仍是同一组(Alt+C)
     act(() => void runScopeHandlers(view, new KeyboardEvent('keydown', { key: 'c', code: 'KeyC', altKey: true, keyCode: 67 }), 'editor'));

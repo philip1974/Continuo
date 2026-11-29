@@ -53,6 +53,8 @@ function chromeTheme(dark: boolean): Extension {
         outline: '1px solid color-mix(in srgb, var(--md-warning) 60%, transparent)',
       },
       '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: SEARCH_CURRENT },
+      // 在选区中查找的范围(codemirror-find 按整行加 .cm-findScope;VSCode editor.findRangeHighlightBackground:灰色半透明底)
+      '.cm-findScope': { backgroundColor: 'color-mix(in srgb, var(--md-on-surface) 8%, transparent)' },
       // 强制颜色(Windows 高对比度):底色被抹成 Canvas、轮廓改 CanvasText,当前匹配与其它匹配、选区都不可辨。
       // 对齐 VSCode 高对比度主题:当前匹配 2px Highlight 实线(contrastActiveBorder),其它匹配 1px CanvasText 虚线,
       // 选区画 Highlight 轮廓(不改底色:选区层在文字下方,Highlight 底 + CanvasText 字在部分高对比度主题下对比不足)。
@@ -60,6 +62,8 @@ function chromeTheme(dark: boolean): Extension {
         '.cm-searchMatch': { outline: '1px dashed CanvasText' },
         '.cm-searchMatch.cm-searchMatch-selected': { outline: '2px solid Highlight' },
         '.cm-selectionBackground': { outline: '1px solid Highlight', outlineOffset: '-1px' },
+        // 查找范围底色被抹掉 → 画虚线框(同 VSCode HC 的 findRangeHighlightBorder 思路)
+        '.cm-findScope': { outline: '1px dotted CanvasText', outlineOffset: '-1px' },
         // 与选区相同的文本 / 光标处单词的其它出现处(VSCode HC editor.selectionHighlightBorder = contrastActiveBorder,
         // hc 主题 border-style: dotted)与匹配括号(editorBracketMatch.border = contrastBorder,实线):底色被抹掉后改画轮廓。
         '.cm-selectionMatch': { outline: '1px dotted CanvasText', outlineOffset: '-1px' },
@@ -134,6 +138,8 @@ function chromeTheme(dark: boolean): Extension {
       // 查找选项 toggle(codemirror-find 把复选框排成 Aa / ab / .*):外观同 design IconButton xs(20px 方块、按下态同
       // .wm-icon-button[aria-pressed=true]),原生复选框透明铺满 label(仍可点 / 空格 / Tab 聚焦),选项名视觉隐藏。
       '.cm-search-options': { display: 'inline-flex', alignItems: 'center', gap: '2px', margin: '0 .4em 0 0', verticalAlign: 'middle' },
+      // 不在选项组里的 toggle(在选区中查找、保留大小写):与相邻按钮 / 输入框留同样的间距
+      '.cm-panel > label.cm-search-option': { margin: '0 .4em 0 0', verticalAlign: 'middle' },
       '.cm-panel label.cm-search-option': {
         position: 'relative',
         display: 'inline-flex',

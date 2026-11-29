@@ -737,6 +737,8 @@ export const ko: Record<TranslationKey, string> = {
   'editor.find.match_total_other': '{count}개 일치',
   'editor.find.no_results': '결과 없음',
   'editor.find.invalid_regex': '잘못된 정규식',
+  'editor.find.in_selection': '선택 영역에서 찾기',
+  'editor.find.preserve_case': '대/소문자 보존',
   // 三处查找(编辑器查找面板、在文件中查找、终端 / Markdown 查找条)共用的选项名称(对齐 VSCode findInput)
   'find.options_group': '검색 옵션',
   'find.option.match_case': '대/소문자 구분',

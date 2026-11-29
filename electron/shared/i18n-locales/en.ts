@@ -752,6 +752,8 @@ export const en = {
   'editor.find.match_total_other': '{count} matches',
   'editor.find.no_results': 'No results',
   'editor.find.invalid_regex': 'Invalid regular expression',
+  'editor.find.in_selection': 'Find in Selection',
+  'editor.find.preserve_case': 'Preserve Case',
   // 三处查找(编辑器查找面板、在文件中查找、终端 / Markdown 查找条)共用的选项名称(对齐 VSCode findInput)
   'find.options_group': 'Search options',
   'find.option.match_case': 'Match Case',

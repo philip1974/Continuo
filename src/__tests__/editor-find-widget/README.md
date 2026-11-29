@@ -25,7 +25,27 @@
 - **替换一次一步**(VSCode `findModel.replace()`):面板「替换」按钮与替换框回车 —— 选区恰是起点不早于选区起点的第一个匹配 →
   替换它并选中替换结尾之后的下一个匹配;否则只选中那个匹配(第一次按 = 选中)。替换结果仍匹配(不区分大小写 `id`→`ID`)也从替换
   结尾之后继续,不卡在同一处;`^` 替换为 `> ` 一次一行。一次替换一个撤销步;正则 `$1` / `$&` / `$$`、`\n` / `\t` 转义同
-  CodeMirror;计数分片期间同样一次一步。「全部替换」仍是 CodeMirror 的 replaceAll(`^` 每行一次)。
+  CodeMirror;计数分片期间同样一次一步。「全部替换」不保留大小写时仍是 CodeMirror 的 replaceAll(`^` 每行一次)。
+- **⌘F 带入查找词**(VSCode `editor.find.seedSearchStringFromSelection` 默认 `always`,`getSelectionSearchString` 的 single
+  模式):焦点不在查找框时打开查找面板 —— 主选区为空 → 带入光标处单词(光标挨着单词即可,词首 / 词尾都算);单行非空选区 → 带入
+  选中文本;跨行选区或不挨着单词 → 不带入,保留原查找词。正则模式下带入的文本转义元字符(`escapeRegExpCharacters`)。焦点已在
+  查找框时再按只全选。「替换」(⌥⌘F / Ctrl+H)只带入非空单行选区(VSCode StartFindReplaceAction)。Markdown 代码块的 ⌘F 同样。
+  不提供 never / selection 设置(Continuo 无 `editor.find.*` 设置项,只实现默认 always)。
+- **在选区中查找**(VSCode `toggleFindInSelection`,mac ⌥⌘L,Windows / Linux Alt+L;查找框后「全部」按钮之后的 ≡ toggle):开启时
+  范围取当前各个非空选区(多选区各成一段);跨行选区止于下一行行首的退回上一行行尾,再扩成整行,单行选区只限定选中部分;没有
+  非空选区开不了。范围按整行显示淡灰底(`.cm-findScope`,VSCode `editor.findRangeHighlightBackground`;HC 改 contrastActiveBorder
+  40% 边框),随编辑移动。计数 / 高亮 / 回车 / ⌘G / 替换 / 全部替换 / 选中所有匹配都只看范围内的匹配(经查询的 `test`);改查找词、
+  切选项后仍限定。再按关闭;关闭面板(Esc / ×)清掉范围,重新打开查全文。`editor.find.autoFindInSelection` 取 VSCode 默认 never
+  (⌘F 不自动开启)。
+- **保留大小写**(VSCode `togglePreserveCase`,mac ⌥⌘P,Windows / Linux Alt+P;替换框后的 AB toggle,只读文档无):替换 / 全部替换
+  按被替换文本改写替换文本(`buildReplaceStringWithCasePreserved`):全大写 → 全大写、全小写 → 全小写、首字母大写 → 首字母大写、
+  首字母小写 → 首字母小写;匹配与替换文本含同样段数的 `-` 或 `_`(只含其一)时逐段套用。正则替换文本引用 `$&` / `$n` 时不改写
+  (VSCode 只对静态替换文本生效)。开关在同一编辑器内跨面板开关保留。
+- **选中所有匹配 / 全部替换**:⌥Enter(VSCode `editor.action.selectAllMatches`,查找面板开着时编辑区与面板里都生效;面板「全部」
+  按钮同)把范围内全部匹配(含正则空匹配,不封顶)选成多个选区,原选区恰是某个匹配时它作主选区,焦点回到编辑区,面板保持打开;
+  查找框 / 替换框里 ⇧⌘L(Windows / Linux Ctrl+Shift+L;VSCode 查找控件拥有查找条件时的 selectHighlights)按查找条件选中,焦点
+  留在面板,与原选区相交的匹配作主选区。⌘⌥Enter / Ctrl+Alt+Enter(VSCode `editor.action.replaceAll`)全部替换,同「全部替换」
+  按钮。按钮 tooltip 带键位。面板关着时这些键不处理。
 - **非法正则**:正则模式下查找词不是合法正则 → 计数区显示「正则表达式无效」(en / zh / ko,`editor.find.invalid_regex`,
   同无结果标红 + `aria-invalid`),`new RegExp` 的错误信息(按 CodeMirror 编译用的 `gmu`)作查找框与计数区的 `title`
   (悬停可见,也是查找框的可访问描述;VSCode 查找框弹出正则错误信息)。改回合法 / 清空即恢复。
@@ -53,6 +73,7 @@
 |---|---|
 | `src/panels/Editor/find-widget-model.ts` | 引擎无关的纯逻辑:`FindHistory` / 窗口共享 `editorFindHistory`、`formatFindCount`、`FIND_MATCH_LIMIT` |
 | `src/panels/Editor/codemirror-find.ts` | `codeEditorFind` / `codeMirrorFind` 扩展:默认面板上追加计数(分片 / 防抖)、aria-invalid、↑↓ 历史、用已数到的匹配跳转(`findNextMatch` / `findPreviousMatch`)、空匹配前进、替换一次一步;选项切换键位(`codeMirrorFind` 另带替换键) |
+| `src/panels/Editor/find-preserve-case.ts` | `buildReplaceStringWithCasePreserved`(移植自 VSCode `src/vs/base/common/search.ts`) |
 | `src/panels/Editor/find-match-scan.ts` | `MatchScan`:按时间预算分块扫描匹配,结果同整篇 cursor |
 | `src/panels/Editor/codemirror-text-commands.ts` | 查找下一个 / 上一个命令接 `findNextMatch` / `findPreviousMatch` |
 | `src/panels/Editor/CodeEditor.tsx` | 挂 `codeEditorFind` |
@@ -64,5 +85,8 @@
 - `find-widget-model.spec.ts`
 - `find-match-scan.spec.ts`(分片 vs 整篇 cursor 的随机对照)
 - `find-replace-step.spec.tsx`(替换一次一步、空匹配逐个前进)
+- `find-seed-scope-case.spec.tsx`(⌘F 带入单词、在选区中查找、保留大小写、⌥Enter / ⇧⌘L / ⌘⌥Enter)
+- `find-preserve-case.spec.ts`(保留大小写改写规则)
+- e2e:`tests/e2e/editor-find-seed-scope-case.spec.ts`(mac 键位:⌘F 带入单词、⌥⌘L、保留大小写、⌥Enter、⌘⌥Enter、查找框 ⇧⌘L)
 - e2e:`tests/e2e/editor-find-large-file.spec.ts`(10 万行文件开查找条输入 / 编辑 / 回车的每键耗时)
 - e2e:`tests/e2e/editor-find-replace-step.spec.ts`(替换一次一处、替换结果仍匹配继续前进、`^` 回车逐行、全部替换 `^`)
