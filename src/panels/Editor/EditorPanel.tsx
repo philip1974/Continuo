@@ -39,7 +39,7 @@ import { focusDockPanelSoon } from '@/shell/dock/panel-focus';
 import { EditorHeader, type TabChrome } from './EditorHeader';
 import { EditorWelcome } from './EditorWelcome';
 import { ImageViewer } from './ImageViewer';
-import { isImagePreviewPath } from './editor-image';
+import { contentFingerprint, isImagePreviewPath, isSvgPath, showsImagePreview } from './editor-image';
 import { createLazyCodeEditor, createLazyMilkdownEditor } from './editor-engine-loaders';
 import { EditorEngineErrorBoundary } from './EditorEngineErrorBoundary';
 import { toPreviewMarkdown } from './milkdown-roundtrip-safety';
@@ -868,18 +868,24 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     setUnsafeEditConfirmOpen(false);
   }, [acceptUnsafeEdit, activeTabId, applyMode]);
 
+  // svg 预览按已保存内容换 key(见下方 ImageViewer);只在已保存内容变化时算一次
+  const svgSavedContent = activeTab !== null && isSvgPath(activeTab.filePath) ? activeTab.originalContent : null;
+  const svgDiskKey = useMemo(() => (svgSavedContent === null ? '' : contentFingerprint(svgSavedContent)), [svgSavedContent]);
+
   // 判定主体渲染(根据 activeTab 类型 + mode)
   let body: React.ReactNode;
   let engine: 'welcome' | 'image' | 'code' | 'milkdown';
   if (!activeTab) {
     engine = 'welcome';
     body = <EditorWelcome />;
-  } else if (isImagePreviewPath(activeTab.filePath)) {
-    // 图片:只读预览(不读成文本,见 editor-image)。reloadEpoch 并入 key:外部修改后重挂重新读图。
+  } else if (showsImagePreview(activeTab)) {
+    // 图片:只读预览(位图不读成文本,见 editor-image;svg 是文本 tab,默认显示预览)。reloadEpoch 并入 key:外部修改后重挂重新读图;
+    // svg 另并入已保存内容的指纹:在源文本里保存后切回预览 / 预览期间 ⌘S,都按新的磁盘内容重新读图。预览读的是磁盘内容(未保存的
+    // 修改不显示,VSCode 同)。BDD: src/__tests__/svg-preview/
     engine = 'image';
     body = (
       <ImageViewer
-        key={`${activeTab.id}-${activeTab.reloadEpoch ?? 0}`}
+        key={`${activeTab.id}-${activeTab.reloadEpoch ?? 0}-${svgDiskKey}`}
         tabId={activeTab.id}
         filePath={activeTab.filePath}
       />

@@ -2319,6 +2319,10 @@
 - [`broker-reliability.spec.ts`](./stop-hook-broker-reliability/broker-reliability.spec.ts)
 - [`install-malformed-config.spec.ts`](./stop-hook-broker-reliability/install-malformed-config.spec.ts)
 
+## [SVG 图片预览(与源文本切换)](./svg-preview/README.md)
+
+- [`svg-preview.spec.tsx`](./svg-preview/svg-preview.spec.tsx)
+
 ## [switch-window(切换窗口:workbench.action.switchWindow)](./switch-window/README.md)
 
 - [`switch-window-main.spec.ts`](./switch-window/switch-window-main.spec.ts)

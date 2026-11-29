@@ -156,6 +156,11 @@ export interface EditorTab {
    * 冲突比较)都按 encoding 解码;缺省 = 每次读盘自动识别(BOM / UTF-8)。会话内记住,runtime only。
    */
   readonly encodingPinned?: boolean;
+  /**
+   * svg 按源文本显示(用户「以源文本重新打开」;VSCode imagePreview.reopenAsText):缺省 = 显示图片预览。只由 setSvgAsText 改;
+   * 跟着这个 tab(关闭后重新打开回到预览,VSCode 同)。runtime only。BDD: src/__tests__/svg-preview/
+   */
+  readonly svgAsText?: boolean;
 }
 
 /** 读盘结果里的编码写进 tab(utf8 = 缺省,不留字段);pinned 缺省保留原值。未变则原样返回(保持对象 identity)。 */
@@ -842,6 +847,8 @@ type EditorState = {
   acceptUnsafeEdit: (id: string) => void;
   /** 较大的 Markdown 用户手动选了编辑 / 预览:该 tab 按所选模式渲染(见 EditorTab.milkdownLargeAccepted)。 */
   acceptLargeMilkdown: (id: string) => void;
+  /** svg 在源文本 / 图片预览之间切换(见 EditorTab.svgAsText)。 */
+  setSvgAsText: (id: string, asText: boolean) => void;
   /** 登记 tab 在组 groupId(缺省第一个组)里挂着的 CodeMirror 视图。 */
   registerView: (tabId: string, view: EditorView, groupId?: string) => void;
   unregisterView: (tabId: string, expectedView: EditorView) => void;
@@ -907,7 +914,8 @@ function tabChromeChanged(prev: EditorTab, next: EditorTab): boolean {
     !!prev.milkdownLargeAccepted !== !!next.milkdownLargeAccepted ||
     !!prev.orphaned !== !!next.orphaned ||
     prev.encoding !== next.encoding ||
-    !!prev.encodingPinned !== !!next.encodingPinned
+    !!prev.encodingPinned !== !!next.encodingPinned ||
+    !!prev.svgAsText !== !!next.svgAsText
   );
 }
 
@@ -2115,6 +2123,14 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const idx = findEditorTabIndexById(s.tabs, id);
       if (idx < 0 || s.tabs[idx]!.milkdownLargeAccepted) return s;
       return replaceTabBumpingChrome(s, idx, { ...s.tabs[idx]!, milkdownLargeAccepted: true });
+    }),
+
+  setSvgAsText: (id, asText) =>
+    set((s) => {
+      const idx = findEditorTabIndexById(s.tabs, id);
+      if (idx < 0 || !!s.tabs[idx]!.svgAsText === asText) return s;
+      const { svgAsText: _prev, ...rest } = s.tabs[idx]!;
+      return replaceTabBumpingChrome(s, idx, asText ? { ...rest, svgAsText: true } : rest);
     }),
 
   registerView: (tabId, view, groupId = PRIMARY_EDITOR_GROUP_ID) => {

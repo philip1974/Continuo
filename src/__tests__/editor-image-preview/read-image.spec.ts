@@ -34,9 +34,9 @@ describe('readImage', () => {
     expect(r.size).toBe(PNG.length);
   });
 
-  it('非可预览图片扩展名(txt / svg)→ FS_DENIED,不读', async () => {
+  it('非可预览图片扩展名(txt / xml / 无扩展名)→ FS_DENIED,不读(svg 可预览,见 svg-preview)', async () => {
     const d = await tmp.make('continuo-img-');
-    for (const name of ['a.txt', 'a.svg']) {
+    for (const name of ['a.txt', 'a.xml', 'svg']) {
       const f = join(d, name);
       await writeFile(f, 'x');
       expect(await codeOf(readImage(f))).toBe('FS_DENIED');

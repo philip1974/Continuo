@@ -8,7 +8,8 @@
 
 - 内置扩展 media-preview 的 `imagePreview.previewEditor`(selector `*.{jpg,jpe,jpeg,png,bmp,gif,ico,webp,avif}`):只读,
   图片居中、大于编辑区时按比例缩小适应(不放大小图),透明像素下衬棋盘格;状态栏显示尺寸(`宽x高`)与文件大小;
-  文件在磁盘上变化后重新加载;加载失败显示「加载图片时出错」。`.svg` 不在其中 —— VSCode 把 svg 当文本打开,Continuo 同(保持现状)。
+  文件在磁盘上变化后重新加载;加载失败显示「加载图片时出错」。1.97 起 selector 含 `svg`:svg 是文本文件,默认显示图片预览、可切换到
+  源文本,见 `svg-preview`(本主题的「图片 tab」指位图)。
 - imagePreview 缩放(media/imagePreview.js):初始「适应」(状态栏「整个图像」);单击放大、⌥单击缩小,按档位
   10% 20% … 90% 100% 150% 200% 300% 500% 700% 1000% 1500% 2000%(上下限 10% / 2000%);⌘ / ⌃ 滚轮与触控板捏合按 ×(1 ∓ 0.075)
   连续缩放;光标 zoom-in(按住 ⌥ 为 zoom-out);放大后像素化显示(VSCode 阈值 300%,Continuo 按需求超过 100% 即像素化),

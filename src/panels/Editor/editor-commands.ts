@@ -100,7 +100,7 @@ import {
   openRecentlyUsedEditorInGroup,
 } from './editor-recent-cycle';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
-import { isImagePreviewPath } from './editor-image';
+import { isImagePreviewPath, isSvgPath } from './editor-image';
 import { isMarkdownPath } from './editor-path-utils';
 import { EDITOR_WORD_WRAP } from '@/plugins/settings/core-setting-specs';
 import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
@@ -427,6 +427,24 @@ export function activeGroupTab(): EditorTab | null {
   if (groupId === undefined) return null;
   const s = useEditorStore.getState();
   return findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, groupId));
+}
+
+/**
+ * svg 以源文本 / 图片预览重新打开(VSCode imagePreview.reopenAsText「Reopen as Source Text」/ imagePreview.reopenAsPreview
+ *「Reopen as Image Preview」,编辑器标题栏按钮;Continuo 另在 tab 右键):同一个 tab 就地切换(内容 / 未保存修改 / 撤销留在 tab 里),
+ * 焦点进入新视图。target 缺省 = 触发窗口编辑器组的活动 tab;不是 svg / 已是该视图 → 无操作。BDD: src/__tests__/svg-preview/
+ */
+export const REOPEN_SVG_AS_TEXT_COMMAND_ID = 'imagePreview.reopenAsText';
+export const REOPEN_SVG_AS_PREVIEW_COMMAND_ID = 'imagePreview.reopenAsPreview';
+
+export function reopenSvgAs(asText: boolean, target?: { readonly tabId: string; readonly groupId: string }): void {
+  const groupId = target?.groupId ?? commandEditorGroupId();
+  if (groupId === undefined) return;
+  const s = useEditorStore.getState();
+  const tab = findEditorFileTabById(s.tabs, target?.tabId ?? groupActiveTabIdOf(s, groupId));
+  if (!tab || !isSvgPath(tab.filePath) || (tab.svgAsText === true) === asText) return;
+  s.setSvgAsText(tab.id, asText);
+  requestEditorFocus(tab.id, groupId);
 }
 
 /** 触发窗口的编辑器组内,以活动 tab 为目标做 tab 右键的关闭类动作(无活动 tab / 组面板未挂载 → no-op)。 */
@@ -948,6 +966,22 @@ export function editorCommandSpecs(platform: Platform, windows: boolean = isWind
       categoryKey: 'commands.markdown.category',
       when: 'markdownEditorFocus',
       fn: toggleMarkdownPreview,
+    },
+    {
+      id: REOPEN_SVG_AS_TEXT_COMMAND_ID,
+      title: 'Reopen as Source Text',
+      titleKey: 'commands.image_preview.reopen_as_text.title',
+      category: 'Image Preview',
+      categoryKey: 'commands.image_preview.category',
+      fn: () => reopenSvgAs(true),
+    },
+    {
+      id: REOPEN_SVG_AS_PREVIEW_COMMAND_ID,
+      title: 'Reopen as Image Preview',
+      titleKey: 'commands.image_preview.reopen_as_preview.title',
+      category: 'Image Preview',
+      categoryKey: 'commands.image_preview.category',
+      fn: () => reopenSvgAs(false),
     },
     ...FOCUS_EDITOR_GROUP_COMMANDS.map(
       (c): CommandSpec => ({

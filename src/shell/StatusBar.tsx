@@ -30,7 +30,7 @@ import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { codedError, errorCodeOf } from '../../electron/shared/error-message';
 import { createLatestGuard } from '@/lib/latest-wins';
 import { useCopyMcpConfig } from './use-copy-mcp-config';
-import { isImagePreviewPath } from '../../electron/shared/image-preview';
+import { showsImagePreview } from '@/panels/Editor/editor-image';
 import { useActiveNonEditorPanel, useMainWindowEditorGroupId } from '@/shell/dock/main-window-active-panel';
 import { encodingLabelShort, lineEndingOf } from '@/panels/Editor/editor-encoding';
 import { openChangeEncoding, openChangeEol } from '@/plugins/editor-encoding/encoding-actions';
@@ -393,7 +393,7 @@ export function StatusBar() {
   // 只是 string ref(不像旧 EditorHeader 的 JSON 签名 selector,这里避免序列化大文档正文)。
   // 取主窗正显示的编辑器组的活动 tab(活动编辑器组可能在 popout 子窗,主窗状态栏不显示子窗的文件)。
   const mainGroupId = useMainWindowEditorGroupId();
-  const { activeTabId, activeFilePath, activeDirty, activeContent, activeEncoding, activeMilkdown } =
+  const { activeTabId, activeFilePath, activeDirty, activeContent, activeEncoding, activeMilkdown, activeImage } =
     useEditorStore(
       useShallow((s) => {
         const found = findEditorFileTabById(s.tabs, mainGroupId === null ? null : groupActiveTabIdOf(s, mainGroupId));
@@ -405,6 +405,8 @@ export function StatusBar() {
           activeEncoding: found?.encoding ?? 'utf8',
           // Markdown 编辑 / 预览(Milkdown)不涉及缩进:不显示缩进项(mode 在同一 store,随之重算)
           activeMilkdown: found ? s.mode !== 'source' && usesMilkdownEngine(found.filePath, found) : false,
+          // 显示图片预览(位图;svg 未「以源文本重新打开」时):不显示文本类状态项
+          activeImage: found ? showsImagePreview(found) : false,
         };
       }),
     );
@@ -566,15 +568,15 @@ export function StatusBar() {
                 </>
               )}
             </span>
-            {/* 图片 tab 的内容是 stat 指纹,不是文本:不显示统计(尺寸 / 大小在图片视图里)。 */}
-            {!isImagePreviewPath(activeFilePath) && <EditorStats tabId={activeTabId} content={activeContent} />}
-            {!isImagePreviewPath(activeFilePath) && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
+            {/* 图片预览:不显示统计 / 光标 / 缩进 / 编码(位图 tab 的内容是 stat 指纹;尺寸 / 大小在图片视图里)。 */}
+            {!activeImage && <EditorStats tabId={activeTabId} content={activeContent} />}
+            {!activeImage && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
               <EditorSelectionItem tabId={activeTabId} groupId={mainGroupId} />
             )}
-            {!isImagePreviewPath(activeFilePath) && activeTabId !== null && !activeMilkdown && (
+            {!activeImage && activeTabId !== null && !activeMilkdown && (
               <EditorIndentationItem tabId={activeTabId} />
             )}
-            {!isImagePreviewPath(activeFilePath) && activeTabId !== null && activeContent !== undefined && (
+            {!activeImage && activeTabId !== null && activeContent !== undefined && (
               <EditorEncodingItems tabId={activeTabId} content={activeContent} encoding={activeEncoding} />
             )}
           </>

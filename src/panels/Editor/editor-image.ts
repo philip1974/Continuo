@@ -4,9 +4,24 @@
 // 递增 reloadEpoch → 视图按 key 重挂重新读图;图片 tab 不可编辑,永不变脏。
 import type { FsApi } from '@/lib/fs/api';
 import type { FsFileStat, FsReadFileResult } from '../../../electron/shared/fs-channels';
-import { isImagePreviewPath } from '../../../electron/shared/image-preview';
+import { isImagePreviewPath, isSvgPath } from '../../../electron/shared/image-preview';
 
-export { isImagePreviewPath } from '../../../electron/shared/image-preview';
+export { isImagePreviewPath, isSvgPath } from '../../../electron/shared/image-preview';
+
+/**
+ * tab 当前显示图片预览:位图恒是;svg 默认是,用户「以源文本重新打开」后不是(内容一直是文本,见 EditorTab.svgAsText)。
+ * 只管「显示什么」;内容是指纹还是文本仍按 isImagePreviewPath。BDD: src/__tests__/svg-preview/
+ */
+export function showsImagePreview(tab: { readonly filePath: string; readonly svgAsText?: boolean }): boolean {
+  return isImagePreviewPath(tab.filePath) || (isSvgPath(tab.filePath) && tab.svgAsText !== true);
+}
+
+/** 文本内容的短指纹(FNV-1a 32 位 + 长度):svg 预览按已保存内容换 key 用,不必逐字比较整篇。 */
+export function contentFingerprint(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return `${text.length}:${(h >>> 0).toString(36)}`;
+}
 
 /** 图片 tab 的内容 = 磁盘身份指纹(外部修改检测用,不是图片数据)。 */
 export function imageFingerprint(st: FsFileStat): string {

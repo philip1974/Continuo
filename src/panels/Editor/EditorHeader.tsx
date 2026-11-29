@@ -55,7 +55,8 @@ import { tabLabelDescriptions } from './tab-label-description';
 import { CONTENT_FOCUS_TARGET_SELECTOR, focusContentTarget } from '@/lib/content-focus-target';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { commandHotkeyText, useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
-import { CLOSE_ACTIVE_EDITOR_COMMAND, moveEditorCommands, SPLIT_EDITOR_COMMAND } from './editor-commands';
+import { CLOSE_ACTIVE_EDITOR_COMMAND, moveEditorCommands, reopenSvgAs, SPLIT_EDITOR_COMMAND } from './editor-commands';
+import { isSvgPath } from './editor-image';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { useGitStatus } from '@/panels/Explorer/hooks/useGitStatus';
 import { fileGitDecoration, GIT_KIND_LABEL_KEY, GIT_KIND_TEXT_CLASS } from '@/panels/Explorer/git-decorations';
@@ -249,6 +250,24 @@ export function buildEditorTabChrome(
   return out;
 }
 
+// svg 视图切换按钮图标(VSCode codicon go-to-file / preview 的意象:带 `<>` 的文件、带放大镜的方框)
+const SOURCE_TEXT_ICON = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 1.5H4A1.5 1.5 0 0 0 2.5 3v10A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5V6L9 1.5Z" />
+    <path d="M9 1.5V6h4.5" />
+    <path d="M6.5 8.5 5 10l1.5 1.5M9.5 8.5 11 10l-1.5 1.5" />
+  </svg>
+);
+
+const PREVIEW_ICON = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+    <path d="M1.5 5.5h13" />
+    <circle cx="7.5" cy="9.5" r="2" />
+    <path d="m9 11 1.5 1.5" />
+  </svg>
+);
+
 /**
  * 抽出 actions 段为 memo 子组件:plugin 启停 actions 变化时,只本子组件
  * 重渲,父 EditorHeader 的 tabs 列表那段不动。
@@ -366,12 +385,13 @@ export const EditorHeader = memo(function EditorHeader({
   // 仅 active 切换 / chrome 真变化 / mode 变化时从 getState() 读 active tab 派生
   // [filePath, dirty, effectiveMode]。持续输入已脏 tab → 三者不变 → O(1) 跳过。
   const requestedMode = useEditorStore((s) => s.mode);
-  const { activeFilePath, dirty, effectiveMode } = useMemo(() => {
+  const { activeFilePath, dirty, effectiveMode, svgAsText } = useMemo(() => {
     const found = findEditorFileTabById(useEditorStore.getState().tabs, activeTabId);
     return {
       activeFilePath: found?.filePath ?? null,
       dirty: found?.dirty ?? false,
       effectiveMode: getEffectiveMode(found),
+      svgAsText: found?.svgAsText === true,
     };
     // chromeVersion/requestedMode/activeTabId 作失效键:覆盖 filePath/dirty/milkdownUnsafe
     // (经 chromeVersion)+ mode + active 切换。eslint 看不到 body 引用故误判 unnecessary。
@@ -445,6 +465,21 @@ export const EditorHeader = memo(function EditorHeader({
           ? ([{ label: t('shell.tab.ctx.reveal_in_explorer'), onSelect: () => revealInExplorerView(tab.filePath) }] satisfies TabMenuEntry[])
           : []),
         'separator',
+        // svg:以源文本 / 图片预览重新打开(VSCode tab 右键是通用的「重新打开编辑器的方式…」,Continuo 只有这两种视图,直接给出)
+        ...(isSvgPath(tab.filePath)
+          ? ([
+              findEditorFileTabById(useEditorStore.getState().tabs, tab.id)?.svgAsText === true
+                ? {
+                    label: t('commands.image_preview.reopen_as_preview.title'),
+                    onSelect: () => reopenSvgAs(false, { tabId: tab.id, groupId }),
+                  }
+                : {
+                    label: t('commands.image_preview.reopen_as_text.title'),
+                    onSelect: () => reopenSvgAs(true, { tabId: tab.id, groupId }),
+                  },
+              'separator',
+            ] satisfies TabMenuEntry[])
+          : []),
         // VSCode 编辑器 tab 右键「向右拆分 / 向下拆分」:以该 tab 的文件拆出新组(BDD: src/__tests__/editor-groups/)
         {
           label: t('shell.tab.ctx.split_right'),
@@ -631,6 +666,18 @@ export const EditorHeader = memo(function EditorHeader({
           形成"奇怪小矩形"。 */}
       <div className="flex shrink-0 items-center gap-2 border-l border-line px-3 text-xs empty:hidden">
         {/* 与 VSCode 对齐:不显「保存」按钮,dirty 走 TabNavItem 自带 ● + ⌘S */}
+
+        {/* svg:以源文本 / 图片预览重新打开(VSCode 编辑器标题栏 imagePreview.reopenAsText / reopenAsPreview;BDD: src/__tests__/svg-preview/) */}
+        {activeFilePath !== null && activeTabId !== null && isSvgPath(activeFilePath) && (
+          <IconButton
+            size="xs"
+            onClick={() => reopenSvgAs(!svgAsText, { tabId: activeTabId, groupId })}
+            title={t(svgAsText ? 'commands.image_preview.reopen_as_preview.title' : 'commands.image_preview.reopen_as_text.title')}
+            aria-label={t(svgAsText ? 'commands.image_preview.reopen_as_preview.title' : 'commands.image_preview.reopen_as_text.title')}
+          >
+            {svgAsText ? PREVIEW_ICON : SOURCE_TEXT_ICON}
+          </IconButton>
+        )}
 
         {/* 插件贡献的 editor action(memo 子组件,plugin 启停时只本段重渲) */}
         <EditorActionsArea

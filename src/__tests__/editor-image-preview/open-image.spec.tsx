@@ -94,7 +94,7 @@ describe('打开图片文件', () => {
     expect(useEditorStore.getState().activeTabId).toBe(PATH);
   });
 
-  it('svg 照 VSCode 仍按文本打开(走 readFile)', async () => {
+  it('svg 是文本文件:按文本读入(走 readFile;预览 / 源文本切换见 svg-preview)', async () => {
     mocks.readFile.mockResolvedValue({ ok: true, data: '<svg/>' });
     await openFileByPath('/w/a.svg', editorFileDeps);
     expect(mocks.readFile).toHaveBeenCalledWith('/w/a.svg');
