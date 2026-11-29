@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
-import { TERMINAL_INPUT, TERMINAL_PANEL_TAB, openWorkspaceFile } from './helpers/editor';
+import { EDITOR_MODE_EDIT, TERMINAL_INPUT, TERMINAL_PANEL_TAB, editorModeButton, openWorkspaceFile } from './helpers/editor';
 
 const RUN_SELECTION = 'workbench.action.terminal.runSelectedText';
 const RUN_FILE = 'workbench.action.terminal.runActiveFile';
@@ -58,6 +58,61 @@ test('所选两行 python 在终端运行出现输出;无选区运行光标所�
   await window.locator('.cm-line', { hasText: 'CUR' }).click();
   expect(await execute(window, RUN_SELECTION)).toBe(true);
   await expectTerminalLine(window, 'RUN-CUR');
+});
+
+/** 新建终端并等 shell 就绪(有输出)。 */
+async function newTerminal(window: Page) {
+  await waitForTestHooks(window);
+  expect(await execute(window, 'terminal.new')).toBe(true);
+  const input = window.getByRole('textbox', { name: TERMINAL_INPUT });
+  await expect(input).toBeVisible({ timeout: 15_000 });
+  await input.focus();
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).not.toBe('');
+}
+
+test('超过单次写入上限(2.1 MB)的选区:分块写入,终端里的程序收到全部内容', async ({ window, workspaceRoot }) => {
+  test.setTimeout(120_000);
+  // 21000 行 × 100 字节 + END 行:超过 terminal:write 单次 2 MB 上限(此前整段被拒、提示「终端会话可能已关闭」)
+  writeFileSync(path.join(workspaceRoot, 'src', 'big.txt'), `${`${'x'.repeat(99)}\n`.repeat(21_000)}END\n`);
+  await newTerminal(window);
+  // 关回显(2 MB 回显渲染很慢);python 逐行读到 END 为止,打印收到的字符数
+  await window.keyboard.type(
+    `stty -echo; python3 -c "import sys,itertools as i; print('READY', flush=True); print('GOT', sum(map(len, i.takewhile(lambda l: l != 'END\\n', sys.stdin))))"; stty echo`,
+  );
+  await window.keyboard.press('Enter');
+  await expectTerminalLine(window, 'READY');
+
+  await openWorkspaceFile(window, ['src', 'big.txt']);
+  const content = window.locator('.cm-content').first();
+  await expect(content).toBeVisible({ timeout: 10_000 });
+  await content.click();
+  await window.keyboard.press('ControlOrMeta+KeyA');
+  expect(await execute(window, RUN_SELECTION)).toBe(true);
+  await window.locator('[role=tab][data-panel-id^="terminal-"]').first().click();
+  await expect.poll(async () => (await terminalText(window)).split('\n'), { timeout: 60_000 }).toContain('GOT 2100000');
+  await expect(window.getByText(/(may have closed|可能已关闭|닫혔을 수 있습니다)/)).toHaveCount(0);
+});
+
+test('Markdown 编辑模式(Milkdown)的选区运行到终端', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'run.md'), 'intro\n\necho MD-$((40+2))\n');
+  await newTerminal(window);
+  await openWorkspaceFile(window, ['run.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror');
+  await expect(pm).toBeVisible({ timeout: 10_000 });
+  await pm.getByText('MD-').click();
+  // DOM 选区选中整段(ProseMirror 经 selectionchange 读回)
+  await window.evaluate(() => {
+    const node = [...document.querySelectorAll('main .milkdown .ProseMirror p')].find((p) => p.textContent!.includes('MD-'))!.firstChild!;
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, node.textContent!.length);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+  });
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('echo MD-$((40+2))');
+  expect(await execute(window, RUN_SELECTION)).toBe(true);
+  await expectTerminalLine(window, 'MD-42');
 });
 
 test('没有终端时运行活动 .py 文件:新建终端并执行该文件', async ({ window, workspaceRoot }) => {

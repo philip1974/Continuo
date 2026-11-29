@@ -41,6 +41,7 @@ import { registerEditorRootRebind } from './editor-root-registry';
 import { registerEditorFocus } from './editor-focus-registry';
 import { registerMarkdownReveal, type MarkdownRevealTarget } from './markdown-reveal-registry';
 import { createPmOutlineHandle, registerMarkdownOutline, type PmOutlineView } from './markdown-outline-registry';
+import { pmSelectionTextForTerminal, registerMarkdownSelectionText } from './markdown-selection-registry';
 import { installGithubHeadingIds } from './markdown-heading-id';
 import { useEditorGroupId } from './editor-group-context';
 import { useEditorGroupNumber } from './editor-group-number';
@@ -1083,6 +1084,14 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
       step: (direction) => stepFromCommandRef.current(direction, inBody()),
     });
   }, [tabId, groupId]);
+  // 在终端中运行所选文本(编辑模式;预览同 VSCode Markdown 预览不是文本编辑器)。BDD: src/__tests__/terminal-run-in-terminal/
+  useEffect(() => {
+    if (viewMode !== 'edit') return undefined;
+    return registerMarkdownSelectionText(tabId, groupId, () => {
+      const view = getViewRef.current();
+      return view?.state ? pmSelectionTextForTerminal(view) : null;
+    });
+  }, [tabId, groupId, viewMode]);
   const onViewReadyRef = useRef(props.onViewReady);
   onViewReadyRef.current = props.onViewReady;
   const handleReady = useCallback<OnEditorReady>(

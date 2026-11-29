@@ -1,13 +1,16 @@
 // 在终端中运行所选文本 / 活动文件(VSCode workbench.action.terminal.runSelectedText / runActiveFile,
 // src/vs/workbench/contrib/terminal/browser/terminalActions.ts):
-// - 所选文本:触发窗口活动编辑器的主选区;选区为空 → 光标所在行(去首尾空白)。终端程序开了 bracketed paste 时包上
+// - 所选文本:触发窗口活动编辑器的主选区;选区为空 → 光标所在行(去首尾空白)。Markdown 编辑模式(Milkdown)取 ProseMirror
+//   选区的纯文本 / 光标所在行(markdown-selection-registry 的近似)。终端程序开了 bracketed paste 时包上
 //   `\x1b[200~ … \x1b[201~`(多行作为一次粘贴,不被逐行执行),换行统一成回车,末尾不是回车就补一个(= 执行)。
 // - 活动文件:活动编辑器的文件路径按该终端 shell 的引号规则引用后发送并回车(VSCode sendPath:只发路径,不经 bracketed
 //   paste;PowerShell 前加调用运算符 `&`;脏文件不先保存,运行磁盘上的版本);含控制字符等无法安全引用的路径 → 提示;无标题(未落盘)→ 提示「只能在终端中运行磁盘上的文件」。
-// - 「活动终端」= 触发窗口最近使用的、仍在运行的终端(popout 子窗里没有 → 主窗的);都没有 → 新建一个(createUserTerminal)。
+// - 「活动终端」= 触发窗口最近使用的、仍在运行的终端;没有 → 主窗的;主窗也没有 → 任一 popout 子窗里最近使用的(VSCode
+//   getActiveOrCreateInstance 取全局活动终端,不分窗口);都没有 → 新建一个(createUserTerminal)。
 //   已有终端在其组里露出但不抢焦点、不换活动组(VSCode revealActiveTerminal(preserveFocus) / showPanel());与活动编辑器同组时
 //   不切过去(不盖住编辑器)。
-// - 写入走终端既有写入通道 coApi.terminal.write(与拖放路径同一 IPC,会话只允许本窗口、单次 ≤ 2MB)。
+// - 写入走终端既有写入通道 coApi.terminal.write(与拖放路径同一 IPC,会话只允许本窗口、单次 ≤ 2MB):超过单次上限按顺序分块
+//   写入(VSCode sendText 不限长度;每块 ≤ 上限,不切开代理对与 bracketed paste 标记,标记只包整体一次)。
 // BDD: src/__tests__/terminal-run-in-terminal/
 
 import type { IDockviewPanel } from 'dockview-react';
@@ -21,8 +24,11 @@ import { commandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
 import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
 import { getIndexedTerminalSessionById, getShellFamily, useTerminalStore } from '@/stores/terminal.store';
 import { isUntitledPath } from '../../../electron/shared/untitled';
+import { TERMINAL_WRITE_MAX_BYTES } from '../../../electron/shared/terminal-session-limits';
+import { utf8BytesExceed } from '../../../electron/shared/utf8-byte-length';
+import { markdownSelectionTextOf } from '@/panels/Editor/markdown-selection-registry';
 import { getDockApi } from './dock-api-ref';
-import { activePanelInDocument, mostRecentPanelInDocument } from './group-mru';
+import { activePanelInDocument, mostRecentPanel, mostRecentPanelInDocument } from './group-mru';
 import { getCommandDocument } from './popout-documents';
 import { createUserTerminal } from './create-user-terminal';
 import { sessionIdFromPanel } from './terminal-panel-id';
@@ -41,6 +47,43 @@ export function prepareTerminalSendText(text: string, execute: boolean, brackete
   return data;
 }
 
+const PASTE_START = '\x1b[200~';
+const PASTE_END = '\x1b[201~';
+
+/**
+ * 把发往终端的数据切成按顺序写入的块,每块 UTF-8 字节数 ≤ maxBytes(terminal:write 单次上限):只在码点边界切(代理对
+ * 不拆开,否则两半各编码成 U+FFFD),bracketed paste 标记整体留在一块里。不超限 → 原样一块。
+ */
+export function chunkTerminalWrite(data: string, maxBytes: number = TERMINAL_WRITE_MAX_BYTES): string[] {
+  if (!utf8BytesExceed(data, maxBytes)) return [data];
+  const chunks: string[] = [];
+  let start = 0;
+  let bytes = 0;
+  for (let i = 0; i < data.length; ) {
+    const c = data.charCodeAt(i);
+    let units = 1;
+    let size: number;
+    if (c === 0x1b && (data.startsWith(PASTE_START, i) || data.startsWith(PASTE_END, i))) {
+      units = PASTE_START.length;
+      size = units;
+    } else if (c < 0x80) size = 1;
+    else if (c < 0x800) size = 2;
+    else if (c >= 0xd800 && c <= 0xdbff && (data.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      units = 2;
+      size = 4;
+    } else size = 3; // 其它 BMP 字符;lone surrogate 同 main 按 U+FFFD 计
+    if (bytes + size > maxBytes && i > start) {
+      chunks.push(data.slice(start, i));
+      start = i;
+      bytes = 0;
+    }
+    bytes += size;
+    i += units;
+  }
+  chunks.push(data.slice(start));
+  return chunks;
+}
+
 interface RunTarget {
   /** 终端面板(新建时为 null:面板尚未挂载)。 */
   readonly panel: IDockviewPanel | null;
@@ -55,13 +98,18 @@ const isRunningTerminalPanel = (panel: IDockviewPanel): boolean => {
   return getIndexedTerminalSessionById(useTerminalStore.getState().sessions, id)?.exitCode === null;
 };
 
-/** 触发窗口最近使用的运行中终端(子窗没有 → 主窗);都没有 → 新建。新建失败 → null(createUserTerminal 已提示)。 */
+/**
+ * 触发窗口最近使用的运行中终端(没有 → 主窗的 → 任一窗口最近使用的,即 popout 子窗里的);都没有 → 新建。新建失败 → null
+ *(createUserTerminal 已提示)。
+ */
 async function activeOrCreateTerminal(): Promise<RunTarget | null> {
   const api = getDockApi();
   const doc = getCommandDocument();
   const panel =
-    (api && mostRecentPanelInDocument(api, doc, isRunningTerminalPanel)) ||
-    (api && doc !== document ? mostRecentPanelInDocument(api, document, isRunningTerminalPanel) : undefined);
+    api &&
+    (mostRecentPanelInDocument(api, doc, isRunningTerminalPanel) ??
+      (doc !== document ? mostRecentPanelInDocument(api, document, isRunningTerminalPanel) : undefined) ??
+      mostRecentPanel(api, isRunningTerminalPanel));
   if (panel) return { panel, sessionId: sessionIdFromPanel(panel)! };
   const sessionId = await createUserTerminal();
   return sessionId ? { panel: null, sessionId } : null;
@@ -81,8 +129,13 @@ function revealWithoutFocus(panel: IDockviewPanel | null): void {
 
 async function writeToTerminal(target: RunTarget, data: string): Promise<void> {
   try {
-    const r = await coApi.terminal.write(target.sessionId, data);
-    if (r.ok) {
+    let ok = true;
+    // 逐块等写完再写下一块(保持顺序);某块失败 → 不再写后面的
+    for (const chunk of chunkTerminalWrite(data)) {
+      ok = (await coApi.terminal.write(target.sessionId, chunk)).ok;
+      if (!ok) break;
+    }
+    if (ok) {
       revealWithoutFocus(target.panel);
       return;
     }
@@ -92,24 +145,33 @@ async function writeToTerminal(target: RunTarget, data: string): Promise<void> {
   notify.error(t('errors.terminal.run_write_failed'));
 }
 
-/** 触发窗口编辑器组里活动 tab 的 CodeMirror 视图与文件(没有 → null:Markdown 富文本 / 图片等非文本编辑器同 VSCode no-op)。 */
-function activeCodeEditor() {
+/**
+ * 触发窗口编辑器组里活动 tab 的文本编辑器:CodeMirror 视图,或 Markdown 编辑模式(Milkdown)视图;读出所选文本与文件路径。
+ * 没有 → null(Markdown 预览 / 图片等非文本编辑器同 VSCode no-op)。
+ */
+function activeTextEditor(): { readonly filePath: string; readonly selectedText: () => string | null } | null {
   const groupId = commandEditorGroupId();
   if (groupId === undefined) return null;
   const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
   if (tabId === null) return null;
   const view = liveEditorViewOf(tabId, groupId);
-  if (!view || !view.dom.isConnected) return null;
-  return { view, filePath: tabId };
+  if (view?.dom.isConnected) {
+    return {
+      filePath: tabId,
+      selectedText: () => {
+        const { state } = view;
+        const sel = state.selection.main;
+        return sel.empty ? state.doc.lineAt(sel.head).text.trim() : state.sliceDoc(sel.from, sel.to);
+      },
+    };
+  }
+  const markdown = markdownSelectionTextOf(tabId, groupId);
+  return markdown ? { filePath: tabId, selectedText: markdown } : null;
 }
 
 /** 所选文本(无选区 → 光标所在行,去首尾空白);没有活动文本编辑器 → null。 */
 export function selectedTextForTerminal(): string | null {
-  const editor = activeCodeEditor();
-  if (!editor) return null;
-  const { state } = editor.view;
-  const sel = state.selection.main;
-  return sel.empty ? state.doc.lineAt(sel.head).text.trim() : state.sliceDoc(sel.from, sel.to);
+  return activeTextEditor()?.selectedText() ?? null;
 }
 
 export async function runSelectedTextInTerminal(): Promise<void> {
@@ -122,7 +184,7 @@ export async function runSelectedTextInTerminal(): Promise<void> {
 }
 
 export async function runActiveFileInTerminal(): Promise<void> {
-  const editor = activeCodeEditor();
+  const editor = activeTextEditor();
   if (!editor) return;
   // VSCode 先取 / 建终端再判 scheme(无标题文件也会新建终端);这里先判,不为一次必然失败的运行起终端
   if (isUntitledPath(editor.filePath)) {

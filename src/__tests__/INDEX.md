@@ -2533,6 +2533,7 @@
 
 ## [terminal-run-in-terminal — 在终端中运行所选文本 / 活动文件](./terminal-run-in-terminal/README.md)
 
+- [`milkdown-selection.spec.tsx`](./terminal-run-in-terminal/milkdown-selection.spec.tsx)
 - [`run-in-terminal.spec.ts`](./terminal-run-in-terminal/run-in-terminal.spec.ts)
 
 ## [终端读屏支持(screenReaderMode + 输入框可访问名)](./terminal-screen-reader/README.md)

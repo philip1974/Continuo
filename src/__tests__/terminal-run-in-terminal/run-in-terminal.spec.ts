@@ -26,8 +26,11 @@ import { trackGroupMru } from '@/shell/dock/group-mru';
 import {
   TERMINAL_RUN_ACTIVE_FILE_COMMAND_ID as RUN_FILE,
   TERMINAL_RUN_SELECTED_TEXT_COMMAND_ID as RUN_SELECTION,
+  chunkTerminalWrite,
   prepareTerminalSendText,
 } from '@/shell/dock/run-in-terminal';
+import { TERMINAL_WRITE_MAX_BYTES } from '../../../electron/shared/terminal-session-limits';
+import { utf8ByteLength } from '../../../electron/shared/utf8-byte-length';
 import { __resetTerminalPanelHandlesForTest, registerTerminalPanelHandles } from '@/panels/Terminal/terminal-panel-handles';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useTerminalStore } from '@/stores/terminal.store';
@@ -37,7 +40,7 @@ import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
 import { makeSession } from '../dock-reconciler-windowid-filter/fixtures';
-import { createDock } from '../dock-terminal-vscode-focus/dock-fixtures';
+import { createDock, openFakePopout } from '../dock-terminal-vscode-focus/dock-fixtures';
 
 const disposers: { dispose(): void }[] = [];
 const views: { tabId: string; view: EditorView }[] = [];
@@ -80,7 +83,7 @@ function setup() {
   setDockApi(api);
   const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'editor' });
   disposers.push(trackGroupMru(api));
-  return { api, editor };
+  return { api, editor, dock };
 }
 
 const run = (id: string): Promise<void> => coApp.commands.execute(id);
@@ -252,6 +255,82 @@ describe('4 活动终端', () => {
     await flush();
     expect(h.write).toHaveBeenCalledWith('t1', 'echo hi\r');
     expect(editor.group.activePanel).toBe(editor);
+  });
+});
+
+describe('4b 主窗没有终端、终端在 popout 子窗(VSCode getActiveOrCreateInstance 取全局活动终端)', () => {
+  it('从主窗运行 → 写入子窗里最近使用的运行中终端,不新建', async () => {
+    const { api, dock } = setup();
+    addTerminal(api, 't1', { ref: 'editor' });
+    await openFakePopout(dock, 'terminal:t1');
+    expect(api.getPanel('terminal:t1')!.api.location.type).toBe('popout');
+    api.getPanel('editor')!.api.setActive();
+    mountEditor('/w/a.sh', 'echo hi');
+    await run(RUN_SELECTION);
+    expect(h.createUserTerminal).not.toHaveBeenCalled();
+    expect(h.write).toHaveBeenCalledWith('t1', 'echo hi\r');
+  });
+
+  it('子窗里的终端已退出 → 新建;主窗有运行中终端 → 仍优先主窗的(即使子窗的更近)', async () => {
+    useTerminalStore.setState({ sessions: [makeSession('t1', { exitCode: 0 }), makeSession('t2'), makeSession('new-term')] });
+    const { api, dock } = setup();
+    addTerminal(api, 't1', { ref: 'editor' });
+    await openFakePopout(dock, 'terminal:t1');
+    api.getPanel('editor')!.api.setActive();
+    mountEditor('/w/a.sh', 'echo hi');
+    await run(RUN_SELECTION);
+    expect(h.write).toHaveBeenLastCalledWith('new-term', 'echo hi\r');
+
+    useTerminalStore.setState({ sessions: [makeSession('t1'), makeSession('t2')] });
+    h.createUserTerminal.mockClear();
+    const t2 = addTerminal(api, 't2', { ref: 'editor' });
+    t2.api.setActive();
+    api.getPanel('terminal:t1')!.api.setActive();
+    api.getPanel('editor')!.api.setActive();
+    await run(RUN_SELECTION);
+    expect(h.createUserTerminal).not.toHaveBeenCalled();
+    expect(h.write).toHaveBeenLastCalledWith('t2', 'echo hi\r');
+  });
+});
+
+describe('6 超过单次写入上限:按顺序分块写入(VSCode sendText 不限长度)', () => {
+  it('chunkTerminalWrite:按 UTF-8 字节切、只在码点边界切(代理对不拆)、bracketed paste 标记不拆;不超限 → 一块', () => {
+    expect(chunkTerminalWrite('echo hi\r')).toEqual(['echo hi\r']);
+    expect(chunkTerminalWrite('aaaaaaaaa😀b', 10)).toEqual(['aaaaaaaaa', '😀b']);
+    expect(chunkTerminalWrite('aaaaaaa😀', 10)).toEqual(['aaaaaaa', '😀']);
+    expect(chunkTerminalWrite('中中中中', 7)).toEqual(['中中', '中中']);
+    expect(chunkTerminalWrite('\x1b[200~abcd\x1b[201~\r', 8)).toEqual(['\x1b[200~ab', 'cd\x1b[201~', '\r']);
+    expect(chunkTerminalWrite('abcde\x1b[201~', 8)).toEqual(['abcde', '\x1b[201~']);
+  });
+
+  it('2.2 MB(多字节)选区:多次写入、每次 ≤ 上限字节、按序拼起来就是整段;粘贴标记只包整体一次;不提示失败', async () => {
+    const text = 'echo 中文 ok\n'.repeat(150_000);
+    expect(text.length).toBeLessThan(TERMINAL_WRITE_MAX_BYTES);
+    expect(utf8ByteLength(text)).toBeGreaterThan(TERMINAL_WRITE_MAX_BYTES);
+    const { api } = setup();
+    addTerminal(api, 't1', { bracketed: true, ref: 'editor' });
+    mountEditor('/w/big.sh', text, 0, text.length);
+    await run(RUN_SELECTION);
+    const sent = h.write.mock.calls.map((c) => c[1]);
+    expect(h.write.mock.calls.every((c) => c[0] === 't1')).toBe(true);
+    expect(sent.length).toBeGreaterThan(1);
+    for (const chunk of sent) expect(utf8ByteLength(chunk)).toBeLessThanOrEqual(TERMINAL_WRITE_MAX_BYTES);
+    const joined = sent.join('');
+    expect(joined).toBe(prepareTerminalSendText(text, true, true));
+    expect(joined.split('\x1b[200~')).toHaveLength(2);
+    expect(joined.split('\x1b[201~')).toHaveLength(2);
+    expect(h.notify.error).not.toHaveBeenCalled();
+  });
+
+  it('某块写入失败 → 不再写后面的块,提示失败', async () => {
+    h.write.mockResolvedValueOnce({ ok: false });
+    const text = 'x'.repeat(TERMINAL_WRITE_MAX_BYTES + 10);
+    const { api } = setup();
+    addTerminal(api, 't1', { ref: 'editor' });
+    mountEditor('/w/big.sh', text, 0, text.length);
+    await run(RUN_SELECTION);
+    expect(h.write).toHaveBeenCalledTimes(1);
+    expect(h.notify.error).toHaveBeenCalledWith(t('errors.terminal.run_write_failed'));
   });
 });
 

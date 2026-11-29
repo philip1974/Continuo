@@ -80,8 +80,13 @@ export function mostRecentPanelInDocument(
   const popout = doc === document ? undefined : popoutGroupOfDocument(api, doc);
   if (doc !== document && !popout) return undefined;
   const inWindow = (panel: IDockviewPanel): boolean => (popout ? panel.group === popout : windowKeyOf(panel.group) === 'main');
+  return mostRecentPanel(api, (panel) => inWindow(panel) && match(panel));
+}
+
+/** 所有窗口(主窗与各 popout 子窗)里满足 match 的最近激活的面板;排序同 mostRecentPanelInDocument。没有 → undefined。 */
+export function mostRecentPanel(api: DockviewApi, match: (panel: IDockviewPanel) => boolean): IDockviewPanel | undefined {
   const recent = (panelMruByApi.get(api) ?? []).map((id) => api.getPanel(id));
-  for (const panel of [...recent, ...api.panels]) if (panel && inWindow(panel) && match(panel)) return panel;
+  for (const panel of [...recent, ...api.panels]) if (panel && match(panel)) return panel;
   return undefined;
 }
 
