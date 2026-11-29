@@ -24,6 +24,8 @@ function typeIn(file: string, doc: string, text: string): string {
     cursors.push(at - cursors.length);
     return '';
   });
+  // 同一用例里多次 typeIn:先销毁上一个视图(否则它的自动补全查询在测试环境关闭后才回来,在未销毁的视图上 dispatch 抛错)
+  view?.destroy();
   view = new EditorView({
     state: EditorState.create({
       doc: plain,
@@ -84,6 +86,20 @@ describe('输入 `>` 补结束标签', () => {
     expect(typeIn('a.jsx', 'const x = <p onClick={() => a |} />;', '> b')).toBe('const x = <p onClick={() => a > b|} />;');
     expect(typeIn('a.jsx', 'if (a |) {}', '> b')).toBe('if (a > b|) {}');
     expect(typeIn('a.ts', 'const x = |;', '<div>')).toBe('const x = <div>|;');
+  });
+
+  // 第七十八轮审计:TypeScript 在 .tsx 里把 `<T,` / `<T =` / `<T extends X`(extends 后不是 `=` / `>` / `/`)认作泛型参数
+  //(parser isParenthesizedArrowFunctionExpressionWorker 的 JSX 分支),不是开始标签 —— 不补 `</T>`。
+  it('.tsx 泛型参数 <T,> / <T = string,> / <T extends X> 不补', () => {
+    for (const typed of ['<T,>', '<T = string,>', '<T = string>', '<T extends X>', '<T extends X = Y>', '<const T,>', '<T, U>']) {
+      expect(typeIn('a.tsx', 'const f = |', typed), typed).toBe(`const f = ${typed}|`);
+      expect(typeIn('a.tsx', 'const f = |(x: T) => x;', typed), typed).toBe(`const f = ${typed}|(x: T) => x;`);
+    }
+    // 带属性的标签照常是元素(`extendsX`、`a="1"` 不是泛型的 extends / 默认值;.jsx 不按 TypeScript 判)
+    expect(typeIn('a.tsx', 'const x = |;', '<T extendsX>')).toBe('const x = <T extendsX>|</T>;');
+    expect(typeIn('a.jsx', 'const x = |;', '<T = a>')).toBe('const x = <T = a>|</T>;');
+    expect(typeIn('a.tsx', 'const x = |;', '<T a="1">')).toBe('const x = <T a="1">|</T>;');
+    expect(typeIn('a.jsx', 'const x = |;', '<T a>')).toBe('const x = <T a>|</T>;');
   });
 
   it('多光标各自判定;补的结束标签一次撤销', () => {

@@ -3,11 +3,11 @@
 // `<main>|</main>` 里新写 `<p>` 不补 `</p>`;光标后是别的内容时又一律补:`<p>|foo</p>` 改出第二个 `</p>`。这里在它之前接管 `>`:
 // 新开的元素(或片段 `<>`)没有自己的结束标签才补 —— 语法树把其后第一个结束标签归给最内层元素、不看名字,故按名字配对:
 // 结束标签与开始标签同名才算自己的;同名嵌套(`<div><div>|</div>`)看外层是否也未闭合。自闭合标签不补。输入 `/` 补全
-// `</name>` 仍交给上游。
+// `</name>` 仍交给上游。.tsx 里 `<T,` / `<T =` / `<T extends X` 是泛型参数(TypeScript 的判定,见 isTsxTypeParams),不补。
 // BDD: src/__tests__/editor-jsx-auto-close/
 
-import { javascriptLanguage } from '@codemirror/lang-javascript';
-import { syntaxTree } from '@codemirror/language';
+import { javascriptLanguage, tsxLanguage } from '@codemirror/lang-javascript';
+import { language, syntaxTree } from '@codemirror/language';
 import { Prec, type EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 
@@ -37,6 +37,17 @@ function isUnclosed(state: EditorState, element: SyntaxNode, name: string): bool
   return parent?.name === 'JSXElement' && openName(state, parent) === name && isUnclosed(state, parent, name);
 }
 
+/*
+ * .tsx 里开始标签样的 `<…` 其实是箭头函数的泛型参数:同 TypeScript isParenthesizedArrowFunctionExpressionWorker 的 JSX 分支 ——
+ * `<` 后(可选 `const`)标识符之后是 `,` / `=`,或是 `extends` 且其后不是 `=` / `>` / `/`(那是名为 extends 的属性)。lezer
+ * 把 `<T,>`、`<T extends X>` 解析成 TypeParamList(本就不补),`<T = string>`、`<const T,>` 却解析成 JSX 开始标签,按文本补判。
+ */
+const TSX_TYPE_PARAMS = /^<\s*(?:const\s+)?[A-Za-z_$][\w$]*\s*(?:[,=]|extends(?![\w$])\s*[^\s=>/])/;
+
+function isTsxTypeParams(state: EditorState, tag: SyntaxNode): boolean {
+  return state.facet(language) === tsxLanguage && TSX_TYPE_PARAMS.test(state.doc.sliceString(tag.from, tag.to));
+}
+
 const android = typeof navigator === 'object' && /Android\b/.test(navigator.userAgent);
 
 const handler = EditorView.inputHandler.of((view, from, to, text, defaultInsert) => {
@@ -64,7 +75,7 @@ const handler = EditorView.inputHandler.of((view, from, to, text, defaultInsert)
     atTag = true;
     if (/^\/?>/.test(state.doc.sliceString(head, head + 2))) return { range };
     const name = tagName(state, tag);
-    if (tag.name === 'JSXOpenTag' && name === '') return { range };
+    if (tag.name === 'JSXOpenTag' && (name === '' || isTsxTypeParams(state, tag))) return { range };
     if (!isUnclosed(state, element, name)) return { range };
     return { range, changes: { from: head, insert: `</${name}>` } };
   });

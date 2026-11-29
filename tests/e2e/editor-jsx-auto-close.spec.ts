@@ -12,6 +12,7 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 const FILES: Record<string, string> = {
   'App.tsx': 'export const App = () => <main></main>;\n',
   'Card.jsx': 'export const Card = () => <p>text</p>;\n',
+  'Gen.tsx': 'export const n = 1;\n',
 };
 
 let app: ElectronApplication;
@@ -68,4 +69,20 @@ test('JSX:已有自己的结束标签不再补', async () => {
   await win.keyboard.press('Backspace');
   await win.keyboard.type('>');
   await expect.poll(lines).toEqual([doc, '']);
+});
+
+// 第七十八轮审计:.tsx 里 `<T,>` / `<T = string,>` / `<T extends X>` 是泛型参数(TypeScript 的判定),输入 `>` 不补 `</T>`
+test('TSX:箭头函数泛型参数 <T,> / <T = string,> / <T extends X> 不补结束标签', async () => {
+  await open('Gen.tsx', 1);
+  const typed = ['const a = <T,>', 'const b = <T = string,>', 'const c = <T extends X>', 'const d = <T = string>'];
+  for (const text of typed) {
+    await win.keyboard.press('Enter');
+    await win.keyboard.type(text);
+  }
+  // 未写完的泛型声明后回车会缩进,只比去掉首尾空白后的文字
+  await expect.poll(async () => (await lines()).map((l) => l.trim())).toEqual(['export const n = 1;', ...typed, '']);
+  // 普通元素照常补
+  await win.keyboard.press('Enter');
+  await win.keyboard.type('const e = <div>');
+  await expect.poll(async () => (await lines()).at(-2)?.trim()).toBe('const e = <div></div>');
 });
