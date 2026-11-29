@@ -5,7 +5,9 @@
 ## 落点 ① · Tab active indicator
 
 - 同一 group 内切换 tab,**底部蓝色 indicator 平滑滑过**而非闪现。
-- 跨 group 不共享 indicator(避免"飞越"两个区域)。
+- 跨 group 不共享 indicator(避免"飞越"两个区域)。tab 拖到别的组后,indicator 归新组(dockview 复用 tab DOM,换组时重挂载到新组的 layoutId);
+  回原组点剩下的 tab、在新组里切 tab 都只在本组内滑动。
+- tab 标题**没有**跨组「飞行」动效(VSCode 同样没有;dockview 换组不重挂载 tab,共享布局动画本就无从触发)。
 - indicator 用 spring(stiffness 500 / damping 35)。
 
 ## 落点 ② · Panel 进场
@@ -32,4 +34,5 @@
 ## 可机检的契约
 
 - `tabIndicatorLayoutId(groupId)` 返回 `tab-indicator-${groupId}`(SharedTab 唯一性的关键)。
+- `TAB_INDICATOR_SPRING` 常量值固定。
 - `PANEL_MOUNT_TRANSITION` 常量值固定(防止误改)。

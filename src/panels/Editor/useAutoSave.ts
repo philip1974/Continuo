@@ -312,8 +312,9 @@ export function useAutoSave(
     const root = rootRef?.current;
     if (!root || saveOn !== 'focusChange') return;
     const onFocusOut = (e: FocusEvent): void => {
-      const next = e.relatedTarget;
-      if (next instanceof Node && root.contains(next)) return;
+      // 不用 instanceof Node:popout 子窗里的元素可能属于子窗 realm(面板内移动会被当成失焦)
+      const next = e.relatedTarget as Node | null;
+      if (typeof next?.nodeType === 'number' && root.contains(next)) return;
       flushActiveRef.current?.();
     };
     root.addEventListener('focusout', onFocusOut);

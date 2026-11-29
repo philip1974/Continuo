@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, cleanup, act } from '@testing-library/react';
 import { DockviewComponent } from 'dockview-react';
+import { domMax, LazyMotion, rootProjectionNode } from 'motion/react';
 import { SharedTab } from '../../shell/motion/SharedTab';
 import { setLocale, notifyLocaleChange } from '@/i18n';
 import {
@@ -184,6 +185,52 @@ describe('SharedTab — active 同步', () => {
     });
     // 现在 m.span 指示条已挂载
     expect(container.querySelector('.bg-accent')).not.toBeNull();
+  });
+});
+
+// 跨组拖动:dockview 把面板挪到别的组时复用同一 tab 组件与 DOM(不重挂载,只派发 onDidGroupChange)。
+describe('SharedTab — 换组与 motion 共享布局', () => {
+  function renderInMotion(api: FakeApi) {
+    const props = {
+      api,
+      containerApi: { onDidMaximizedGroupChange: () => ({ dispose: vi.fn() }), exitMaximizedGroup: vi.fn() } as never,
+      params: {},
+    } as unknown as Parameters<typeof SharedTab>[0];
+    return render(
+      <LazyMotion features={domMax}>
+        <SharedTab {...props} />
+      </LazyMotion>,
+    );
+  }
+  const shared = () => rootProjectionNode.current?.sharedNodes;
+
+  it('标题不挂 layoutId(不会有跨组飞行,VSCode 也没有):活动 tab 的标题不进 motion 共享布局表', () => {
+    renderInMotion(makeApi({ id: 'p-title', isActive: true }));
+    expect(shared()?.has('tab-indicator-g1')).toBe(true);
+    expect([...(shared()?.keys() ?? [])].filter((k) => k.includes('p-title'))).toEqual([]);
+  });
+
+  it('挪到别组 → 强调条换成新组的 layoutId(重挂载为新节点,登记在新组栈里),不再留在旧组栈里', () => {
+    const groupCbs = new Set<() => void>();
+    const api = makeApi({
+      id: 'p-moved',
+      isActive: true,
+      group: { id: 'g-old', api: { isMaximized: () => false } },
+      onDidGroupChange: (cb) => (groupCbs.add(cb), { dispose: () => groupCbs.delete(cb) }),
+    });
+    const { container } = renderInMotion(api);
+    const before = container.querySelector('.bg-accent');
+    expect(shared()?.get('tab-indicator-g-old')?.lead?.instance).toBe(before);
+    act(() => {
+      api.group = { ...api.group, id: 'g-new' };
+      for (const cb of groupCbs) cb();
+    });
+    const after = container.querySelector('.bg-accent');
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(before);
+    const stack = shared()?.get('tab-indicator-g-new');
+    expect(stack?.lead?.instance).toBe(after);
+    expect(shared()?.get('tab-indicator-g-old')?.members.some((n) => n.instance === after) ?? false).toBe(false);
   });
 });
 

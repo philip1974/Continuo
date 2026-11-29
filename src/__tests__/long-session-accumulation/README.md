@@ -18,14 +18,17 @@ VSCode 参考:主题 CSS 由 theming participant 汇总成一张样式表、换�
 
 ## 2. 关闭的 tab / 组不在 motion 共享布局表留残留
 
-**问题**:SharedTab 的标题(`panel-title-<panelId>`)与组强调条(`tab-indicator-<groupId>`)挂 motion `layoutId`。motion 12.38 的
-根投影节点 `sharedNodes`(Map<layoutId, NodeStack>)只增不删:`NodeStack.remove` 不清 `lead`(跨组飞行要靠这个刚卸载的旧 lead 起飞),
-条目本身永不删除 → 每个关掉的面板 / 组留一个 NodeStack 及其整棵投影节点(约 10KB / 终端,新建 → 拆分 → 全关一轮留 3 个)。
+**问题**:SharedTab 的组强调条(`tab-indicator-<groupId>`)挂 motion `layoutId`(标题原先也挂 `panel-title-<panelId>`,已删除:
+跨组飞行从未生效,见 `shared-tab/`)。motion 12.38 的根投影节点 `sharedNodes`(Map<layoutId, NodeStack>)只增不删:`NodeStack.remove`
+不清 `lead`,条目本身永不删除 → 每个关掉的组留一个 NodeStack 及其整棵投影节点。
 
-**契约**:tab 卸载后(关闭、拖走),延迟 `SHARED_LAYOUT_RELEASE_DELAY_MS` 检查它用过的两个 layoutId:栈里已没有仍挂在文档上的成员 → 删掉该条目;
-仍有(同组别的 tab 接过了强调条、拖到别组后接着显示标题)→ 保留。延迟远大于一帧:同一次更新里新成员接手(跨组飞行 / 组内强调条滑动)不受影响。
+**契约**:tab 卸载(关闭)或挪到别的组后,延迟 `SHARED_LAYOUT_RELEASE_DELAY_MS` 检查它用过的(旧)组强调条 layoutId:栈里已没有仍挂在文档上的
+成员 → 删掉该条目;仍有(同组别的 tab 接过了强调条)→ 保留。延迟远大于一帧:同一次更新里新成员接手(组内强调条滑动)不受影响。
+「仍挂在文档上」按 `nodeType` / `isConnected` 判断,不用 `instanceof Element`:popout 子窗里的元素可能属于子窗 realm,主窗的 `Element`
+认不出 → 会把仍挂着的条目误删(此后子窗里第一次切 tab 不滑动)。
 
 VSCode 参考:tab 强调条是 `.tab.active` 的 CSS 边框(`src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts`),没有全局共享布局表;
-此处保留 motion 动效,只补上卸载后的清理。
+此处保留 motion 动效,只补上卸载后的清理。跨窗口元素判断参照 VSCode `src/vs/base/browser/dom.ts` `isHTMLElement`
+(同时认主窗与元素所在窗口的构造器,不单靠全局 `instanceof`)。
 
 规范:`shared-layout-release.spec.tsx`(含 motion 内部行为守护:卸载后条目仍在 → 升级 motion 若修了会提示)。

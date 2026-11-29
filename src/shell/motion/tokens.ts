@@ -1,7 +1,6 @@
 // 动画 token 集中地。变更需对应改 BDD spec(src/__tests__/animation-contracts/)。
 
 export const tabIndicatorLayoutId = (groupId: string) => `tab-indicator-${groupId}`;
-export const panelTitleLayoutId = (panelId: string) => `panel-title-${panelId}`;
 
 // PanelMount 进场配置:220ms + 自定 ease(VSCode/macOS 果冻 ease)。
 export const PANEL_MOUNT_TRANSITION = {
@@ -21,12 +20,4 @@ export const TAB_INDICATOR_SPRING = {
   type: 'spring' as const,
   stiffness: 500,
   damping: 35,
-};
-
-// 落点 ③:active tab 标题跨 group 飞行的 spring。damping 略高,
-// 避免标题文字在长距离飞行后过冲过明显。
-export const TAB_TITLE_SPRING = {
-  type: 'spring' as const,
-  stiffness: 500,
-  damping: 38,
 };

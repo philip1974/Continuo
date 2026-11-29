@@ -1,11 +1,14 @@
 # SharedTab(Dockview tab header,带 motion shared layout)
 
 行为契约:**渲染 Dockview panel 的 tab title + close 按钮。
-active 时 title 与底部下划线指示条都挂 motion layoutId(panelTitleLayoutId/tabIndicatorLayoutId)
-让跨 group 拖动有飞行动画;inactive 不挂 layoutId 减噪。
+active 时顶部强调条挂 motion layoutId(tabIndicatorLayoutId,按组),同组切 tab 时滑动;标题是普通 span,
+不挂 layoutId(不做跨组「飞行」:dockview 换组复用同一 tab 组件与 DOM、不重挂载,共享布局动画无从触发;VSCode 也没有)。
 关闭按钮 → api.close()。中键(button=1)按下后抬起 → api.close()。**
 
-tab 卸载(关闭 / 拖走)后延迟释放它用过的两个 layoutId 在 motion `sharedNodes` 里的条目(无仍挂载的成员才删;见 `src/__tests__/long-session-accumulation/`)。
+tab 卸载(关闭)或换组后延迟释放它用过的强调条 layoutId 在 motion `sharedNodes` 里的条目(无仍挂载的成员才删;见 `src/__tests__/long-session-accumulation/`)。
+
+VSCode 参考:tab 强调条是每个 tab 自己的 `.tab-border-top-container`(`src/vs/workbench/browser/parts/editor/multiEditorTabsControl.ts`),
+标签相关 CSS(`media/multieditortabscontrol.css`)无 transition / animation,拖到别的组也没有标题飞行。
 
 ## 模块
 
@@ -20,7 +23,7 @@ tab 卸载(关闭 / 拖走)后延迟释放它用过的两个 layoutId 在 motion
 ### title / active 同步
 
 - 订阅 api.onDidTitleChange → 更新 title
-- 订阅 api.onDidActiveChange → 更新 active(全局活动组的活动面板:顶部强调条、标题 / 指示条 layoutId、关闭按钮常显)
+- 订阅 api.onDidActiveChange → 更新 active(全局活动组的活动面板:顶部强调条、关闭按钮常显)
 - 订阅 api.onDidVisibilityChange → 更新「本组正显示」:`aria-selected` 与 roving `tabIndex` 按它 —— 每个组正显示的 tab
   都 `aria-selected=true`、`tabIndex=0`(非活动组同样;VSCode 每个编辑器组的活动 tab 都选中、在 Tab 顺序里),组内被遮住的
   tab `aria-selected=false`、`tabIndex=-1`。强调条仍只在全局活动 tab 上(读屏 / Tab 顺序不再把非活动组的 tab 当未选中)
@@ -55,5 +58,8 @@ tab 卸载(关闭 / 拖走)后延迟释放它用过的两个 layoutId 在 motion
 
 ### 动画 layoutId
 
-- active=true → m.span title 挂 layoutId、底部指示条挂 layoutId
-- active=false → 普通 span,不挂指示条
+- active=true → 顶部强调条(m.span)挂 `tabIndicatorLayoutId(所在组)`
+- active=false → 不挂强调条
+- 标题始终是普通 span,不进 motion 共享布局表
+- 订阅 api.onDidGroupChange → 所在组 id 更新:面板挪到别的组(dockview 复用本组件,不重挂载)后强调条按 key 重挂载、
+  登记到新组的 layoutId;修复前一直用旧组的 layoutId,回原组点剩下的 tab 时强调条从别的组飞过来,新组里第一次切 tab 不滑动

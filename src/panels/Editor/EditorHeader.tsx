@@ -122,7 +122,9 @@ function focusEditorContentNextFrame(header: HTMLElement | null): void {
  */
 export function isTabBarBlankTarget(target: EventTarget | null, container: Element): boolean {
   if (target === container) return true;
-  return target instanceof Element && target.parentElement === container && target.getAttribute('role') === 'tablist';
+  // 不用 instanceof Element:popout 子窗里的元素可能属于子窗 realm
+  const el = target as Partial<Element> | null;
+  return el?.nodeType === 1 && el.parentElement === container && el.getAttribute?.('role') === 'tablist';
 }
 
 /** tab 栏两侧渐隐遮罩:只在该方向确有被遮住的 tab 时显示(溢出提示)。 */

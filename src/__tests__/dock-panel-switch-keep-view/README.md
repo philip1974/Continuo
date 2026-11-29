@@ -19,7 +19,7 @@ VSCode:同一编辑器组里在编辑器 / 面板之间切换,回来时视口原
 |---|---|
 | `src/shell/dock/keep-scroll-while-hidden.ts` | 面板根上捕获阶段记录各滚动容器最近一次位置;重新可见(dockview 插回 DOM 后同步派发)时写回 |
 | `src/shell/dock/panel-components.tsx` | 每个 dock 面板(终端除外)挂上述记录 / 恢复 |
-| `src/shell/motion/SharedTab.tsx` | 标题元素 active ↔ inactive 保持同一 DOM 节点(只切换 layoutId) |
+| `src/shell/motion/SharedTab.tsx` | 标题是普通 span,active ↔ inactive 保持同一 DOM 节点 |
 
 ## 行为
 

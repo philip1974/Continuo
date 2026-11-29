@@ -10,6 +10,7 @@ import { DEFAULT_AUTO_SAVE_SETTINGS, resolveAutoSave, type AutoSaveSettings } fr
 import { registerEditorWriteBack } from '@/panels/Editor/editor-writeback-registry';
 import { useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { notify } from '@/notifications/notify';
+import { makeChildDocument } from '../_helpers/child-document';
 
 type SaveTab = (tabId: string, opts?: unknown) => Promise<unknown>;
 
@@ -125,6 +126,29 @@ describe('onFocusChange', () => {
     focus(view.getByTestId('tab'));
     await settle();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('popout 子窗(另一个 realm 的元素)里焦点在面板内移动也不保存;移出面板 → 保存', async () => {
+    const child = makeChildDocument();
+    try {
+      useEditorStore.setState({ tabs: [tab('/w/a.ts', true)], activeTabId: '/w/a.ts' });
+      const save = okSave();
+      const view = render(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />, { container: child.host });
+      const childOutside = child.doc.createElement('button');
+      child.doc.body.appendChild(childOutside);
+      const editor = view.getByTestId('editor');
+      expect(editor instanceof Node).toBe(false); // 前提:主窗 Node 认不出
+      focus(editor);
+      focus(view.getByTestId('tab'));
+      await settle();
+      expect(save).not.toHaveBeenCalled();
+      focus(childOutside);
+      await settle();
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      child.dispose();
+    }
   });
 
   it('切到同组另一个 tab → 保存被切走的 tab', async () => {

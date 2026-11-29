@@ -22,12 +22,7 @@ import { scheduleSharedLayoutRelease } from './shared-layout-release';
 
 /** ⌘W 关闭活动 tab 的命令(tab ✕ 悬停提示与右键「关闭」显示其当前生效键位)。 */
 const CLOSE_ACTIVE_EDITOR_COMMAND_ID = 'workbench.action.closeActiveEditor';
-import {
-  panelTitleLayoutId,
-  tabIndicatorLayoutId,
-  TAB_INDICATOR_SPRING,
-  TAB_TITLE_SPRING,
-} from './tokens';
+import { tabIndicatorLayoutId, TAB_INDICATOR_SPRING } from './tokens';
 
 const EXIT_ZOOM_ICON = (
   <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -77,6 +72,16 @@ function useIsShownInGroup(api: DockviewPanelApi): boolean {
   return visible;
 }
 
+function useGroupId(api: DockviewPanelApi): string {
+  const [groupId, setGroupId] = useState(api.group.id);
+  useEffect(() => {
+    setGroupId(api.group.id);
+    const d = api.onDidGroupChange(() => setGroupId(api.group.id));
+    return () => d.dispose();
+  }, [api]);
+  return groupId;
+}
+
 function useTitle(api: DockviewPanelApi): string {
   const [title, setTitle] = useState(api.title ?? '');
   useEffect(() => {
@@ -116,7 +121,7 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
   //(此前静态 t 在 locale 变化时不重渲,aria-label 停留旧语言)。
   const t = useT();
   const active = useIsActive(api);
-  // a11y 选中态 / roving tabIndex 按「本组正显示」(每组一个);顶部强调条、标题 layoutId 仍按全局活动。
+  // a11y 选中态 / roving tabIndex 按「本组正显示」(每组一个);顶部强调条仍按全局活动。
   const selected = useIsShownInGroup(api);
   const title = useTitle(api);
   // a11y:tab 名称只取标题(aria-labelledby),不按内容把关闭 / 退出最大化按钮的名称拼进来(对齐 VSCode tab)。
@@ -127,13 +132,12 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
     t('shell.tab.close_tooltip'),
     useRegisteredCommandHotkeyText(coApp.commands, CLOSE_ACTIVE_EDITOR_COMMAND_ID),
   );
-  const groupId = api.group.id;
-  // 卸载(关闭 / 拖走)后释放本 tab 用过的 motion 共享布局条目,否则 sharedNodes 每个关掉的面板 / 组留一份
+  // 所在组 id(强调条 layoutId 按组)。面板挪到别的组时 dockview 复用本组件与 DOM、不重挂载 → 订阅组变化,否则强调条
+  // 还用旧组的 layoutId,在两组之间乱飞。BDD: src/__tests__/shared-tab/
+  const groupId = useGroupId(api);
+  // 换组(旧组)/ 卸载(关闭)后释放本 tab 用过的强调条共享布局条目,否则 sharedNodes 每个关掉的组留一份
   //(BDD: src/__tests__/long-session-accumulation/)
-  useEffect(
-    () => () => scheduleSharedLayoutRelease([panelTitleLayoutId(api.id), tabIndicatorLayoutId(groupId)]),
-    [api.id, groupId],
-  );
+  useEffect(() => () => scheduleSharedLayoutRelease(tabIndicatorLayoutId(groupId)), [groupId]);
   const isMiddleDown = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -382,19 +386,12 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
     >
-      {/* 落点 ③:active tab 标题挂 layoutId,跨 group 拖动后让标题"飞"过去。
-          只对 active 加,避免 inactive tab 的 portal 测量噪声(R2)。 */}
-      {/* 标题元素在 active ↔ inactive 间保持同一个 DOM 节点(只切换 layoutId):点非活动 tab 的标题时,dockview 在
-          pointerdown 里就激活面板,若此时把标题换成另一个元素,按下的节点已脱离文档,Chromium 不再派发 click →
-          handleClick 不执行,焦点停在 tab 上、进不了编辑区。BDD: src/__tests__/dock-panel-switch-keep-view/ */}
-      <m.span
-        id={titleId}
-        layoutId={active ? panelTitleLayoutId(api.id) : undefined}
-        className="min-w-0 truncate select-none"
-        transition={TAB_TITLE_SPRING}
-      >
+      {/* 标题是普通 span(不挂 layoutId):dockview 换组复用同一 tab DOM,不会有「跨组飞行」;VSCode 也没有这类动效。
+          active ↔ inactive 保持同一个 DOM 节点:点非活动 tab 的标题时 dockview 在 pointerdown 里就激活面板,若此时换掉
+          按下的节点,Chromium 不再派发 click → 焦点进不了编辑区。BDD: src/__tests__/dock-panel-switch-keep-view/ */}
+      <span id={titleId} className="min-w-0 truncate select-none">
         {title}
-      </m.span>
+      </span>
       {/* tab 的子元素按 ARIA 是 presentational,不能有可聚焦控件(axe nested-interactive):退出缩放 / 关闭用不可聚焦的
           span[role=button] 套 design IconButton 的样式(wm-icon-button),只作鼠标点击目标;键盘走 tab 上的 Delete /
           Escape(最大化态)/ ⇧⌘Enter。按下 preventDefault:不抢焦点、不起拖拽。 */}
@@ -433,7 +430,9 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
       {active && (
         // 顶部 accent line(VSCode workbench tab 风格)。放底部会与下一行
         // EditorHeader 的 TabNav active underline 视觉撞,形成"双下划线"。
+        // key=组:换组后重挂载,登记到新组的 layoutId(同一节点改 layoutId,motion 仍留在旧组的栈里)
         <m.span
+          key={groupId}
           layoutId={tabIndicatorLayoutId(groupId)}
           className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-accent"
           transition={TAB_INDICATOR_SPRING}

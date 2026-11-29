@@ -6,6 +6,7 @@ import { EditorHeader, isTabBarBlankTarget, type TabChrome } from '../../panels/
 import { groupPreviewTabIdOf, groupTabsOf, useEditorStore } from '../../stores/editor.store';
 import { isUntitledPath } from '../../panels/Editor/untitled';
 import { setLocale } from '../../i18n';
+import { makeChildDocument } from '../_helpers/child-document';
 
 function tab(id: string) {
   return { id, filePath: id, content: 'x', originalContent: 'x', dirty: false };
@@ -67,5 +68,20 @@ describe('双击 tab 栏空白处', () => {
     expect(isTabBarBlankTarget(list, container)).toBe(true);
     expect(isTabBarBlankTarget(t, container)).toBe(false);
     expect(isTabBarBlankTarget(null, container)).toBe(false);
+  });
+
+  it('popout 子窗(另一个 realm 的元素)里双击 tablist 空白处同样算空白', () => {
+    const child = makeChildDocument();
+    try {
+      const container = child.doc.createElement('div');
+      const list = child.doc.createElement('nav');
+      list.setAttribute('role', 'tablist');
+      container.appendChild(list);
+      child.host.appendChild(container);
+      expect(list instanceof Element).toBe(false); // 前提:主窗 Element 认不出
+      expect(isTabBarBlankTarget(list, container)).toBe(true);
+    } finally {
+      child.dispose();
+    }
   });
 });
