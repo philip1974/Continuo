@@ -9,6 +9,8 @@ import { coApi } from '@/lib/co-api';
 import { t } from '@/i18n';
 import { resolveLink } from './link-resolve';
 import { isImagePreviewPath } from './editor-image';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import { isSameOrInsidePath } from '@/lib/path-cross';
 
 export type MarkdownImageSource =
   | { readonly kind: 'file'; readonly absPath: string }
@@ -17,12 +19,15 @@ export type MarkdownImageSource =
 /**
  * 图片 src → 加载来源:本地(相对 / 绝对)路径 → 按 docPath 所在目录解析(同链接解析,含 %20 解码、`..` 折叠、UNC 限制),
  * 且须是可预览图片扩展名;`https:` / `data:image/…` → 原样;其它(http / file: / javascript: / 非图片 / 空)→ null(不加载)。
+ * `/` 开头:文档在工作区内 → 相对工作区文件夹,否则按磁盘绝对路径(VSCode markdownEngine toResourceUri 同)。
  */
 export function resolveMarkdownImageSource(src: string, docPath: string | null): MarkdownImageSource | null {
   if (!src) return null;
   const lower = src.slice(0, 11).toLowerCase();
   if (lower.startsWith('https:') || lower.startsWith('data:image/')) return { kind: 'url', url: src };
-  const target = resolveLink(src, docPath);
+  const root = useWorkspaceStore.getState().root;
+  const inWorkspace = root !== null && docPath !== null && isSameOrInsidePath(root, docPath);
+  const target = resolveLink(src, docPath, inWorkspace ? root : undefined);
   if (target?.kind !== 'file' || !isImagePreviewPath(target.absPath)) return null;
   return { kind: 'file', absPath: target.absPath };
 }

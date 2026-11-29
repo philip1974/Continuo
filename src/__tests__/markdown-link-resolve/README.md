@@ -10,7 +10,8 @@ app 打开外链、还是不可解析(返回 null)。
 |---|---|
 | `src/panels/Editor/link-resolve.ts` | 纯函数 `resolveLink(href, currentFilePath)` |
 | `src/panels/Editor/MilkdownEditor.tsx` | Cmd/Ctrl+click on `<a>` 时调用方 |
-| `src/panels/Editor/EditorPanel.tsx` | 把 resolved target 路由到 openFileByPath / coApi.shell.openExternal |
+| `src/panels/Editor/EditorPanel.tsx` | 把 resolved target 路由到 followMarkdownFileLink / coApi.shell.openExternal |
+| `src/panels/Editor/markdown-link-follow.ts` | 文件链接打开哪个目标(`openLinkedPath`:文件夹 / 补 `.md`)+ 片段定位 |
 
 ## 关键行为
 
@@ -20,16 +21,31 @@ app 打开外链、还是不可解析(返回 null)。
 
 ### file — 相对 / 绝对路径
 
-绝对(`/abs/x.md`)直接用;相对(`./x.md` / `../sib/y.md` / `x.md`)以
+`/` 开头(`/notes/a.md`)**相对工作区文件夹**(VSCode `resolveInternalDocumentLink`):基准 = 包含当前文档的工作区文件夹里最长的
+(`workspaceFolderForDocument`;Continuo 一个窗口一个文件夹),文档不在工作区内 → 第一个工作区文件夹,**没打开文件夹 → 不打开**
+(VSCode 同:不算链接)。Windows 盘符 `C:\x.md` / UNC 仍是绝对路径。相对(`./x.md` / `../sib/y.md` / `x.md`)以
 `currentFilePath` 所在目录为基底拼接。`#section` 后部作为片段(fragment)带上,打开后定位到对应标题 / 行
 (见 `markdown-anchor-links`)。纯锚点 `#section` = 当前文档 + 片段。路径部分按 URL 规则做 percent-decode(`my%20notes.md` → `my notes.md`、
 `%E4%B8%AD%E6%96%87.md` → `中文.md`);非法的 percent 序列保留原样。`../` `./` 标准 normalize。
+
+### 打开哪个目标(点击后看磁盘,三种模式同)
+
+照 VSCode `#resolveInternalLinkTarget` + `openDocumentLink`(`openLinkedPath`):
+
+- 目标存在且是文件 → 打开它(无扩展名的同名文件存在时打开它本身)。
+- 目标是**文件夹** → 在资源管理器中显示(侧栏隐藏时先显示,逐级展开父目录并选中;VSCode `revealInExplorer`),不报「不是文件」。
+  文件夹在工作区外 / 就是工作区根 → 无操作(同「在资源管理器视图中显示」)。
+- 目标不存在 → 试补 `.md`(`tryAppendMarkdownFileExtension`):扩展名为空或不是常见被链接的图片(jpg / jpeg / png / gif / webp / bmp / tiff)
+  就补(`note-001` → `note-001.md`、`v1.2` → `v1.2.md`);本身是 Markdown 扩展名(md / markdown / mkd / mdown …)不补。
+  补后打开成功 → 片段(`note-001#标题`)在补后的文件里定位;补后也不存在 → 按**原路径**报「打开失败」。
+- 其它失败(无权限等)→ 照常提示,不试 `.md`。
 
 ### null — 不可解析 / 不安全
 
 - 空片段 `#`,或纯锚点但 `currentFilePath = null`
 - 未知 / 不安全 scheme(如 `javascript:`、`tel:`、自定义 `myapp://`)
 - 相对路径但 `currentFilePath = null`(无 base,放弃)
+- `/` 开头但没有工作区文件夹
 - 空 href
 - 解析结果是 UNC 路径(`\\server\share\...`)但当前文档不在**同一 server+share** 下(含本地文档、
   无当前文档、残缺 UNC、设备命名空间 `\\?\` / `\\.\`)。安全:Windows 打开 UNC 会向该主机发起

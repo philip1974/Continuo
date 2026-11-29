@@ -51,6 +51,8 @@
     `window-editor-documents.service`,窗口关闭清空、每窗口上限 256)—— 该文档所在目录(含子目录)。renderer 自报、本窗口没打开过
     的文档不加根(`outside-doc-image.spec.ts`)。先字面判定、再 realpath 图片与根复判(符号链接逃逸拒绝);都不在 / 无任何根 →
     FS_DENIED。非图片扩展名不请求。
+  - `/` 开头:当前 md 在工作区内 → 相对工作区文件夹(`/img/q.png` → `<工作区>/img/q.png`);不在工作区内 / 没打开文件夹 → 磁盘绝对路径
+   (VSCode markdown 预览 `toResourceUri` 同;链接点击的规则见 `markdown-link-resolve`)。
   - `https:` → 原样加载(CSP `img-src https:` 现状,与 VSCode 默认一致);`data:image/*` → 原样。
   - `http:` / `file:` / 其它协议 → 不加载。
 - 加载失败或不加载 → 渲染 alt 文字占位(虚线框,`role=img` 名称「图片无法显示：<alt>」),不出现破图图标。

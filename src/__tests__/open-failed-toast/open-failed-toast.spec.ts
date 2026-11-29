@@ -69,7 +69,7 @@ describe('接线守卫:三个打开入口共用 openFileOrNotify(ok:false 与 re
   it.each([
     'panels/Explorer/FolderTree.tsx',
     'plugins/quick-open/QuickOpenModal.tsx',
-    'panels/Editor/EditorPanel.tsx',
+    'panels/Editor/markdown-link-follow.ts',
   ])('%s', (rel) => {
     const src = readFileSync(path.join(SRC_ROOT, rel), 'utf-8');
     expect(src).toContain('openFileOrNotify(');

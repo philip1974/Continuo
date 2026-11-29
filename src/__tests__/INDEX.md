@@ -1554,6 +1554,7 @@
 ## [Markdown 链接解析(`resolveLink`)](./markdown-link-resolve/README.md)
 
 - [`link-click-no-navigation.spec.tsx`](./markdown-link-resolve/link-click-no-navigation.spec.tsx)
+- [`link-open-target.spec.ts`](./markdown-link-resolve/link-open-target.spec.ts)
 - [`markdown-link-resolve.spec.ts`](./markdown-link-resolve/markdown-link-resolve.spec.ts)
 
 ## [markdown-math](./markdown-math/README.md)

@@ -27,7 +27,7 @@ import { navigationHistoryExtension } from '@/panels/Editor/codemirror-navigatio
 import { openFileByPath } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
 import { resolveLink } from '@/panels/Editor/link-resolve';
-import { followMarkdownLink } from '@/panels/Editor/markdown-link-follow';
+import { followMarkdownFileLink, linkRootFolder } from '@/panels/Editor/markdown-link-follow';
 import {
   __resetMarkdownRevealForTest,
   registerMarkdownReveal,
@@ -93,15 +93,12 @@ function autoMount(): () => void {
   });
 }
 
-/** EditorPanel handleLinkClick 的同一路由:resolveLink → followMarkdownLink(打开失败由 open 提示)。 */
+/** EditorPanel handleLinkClick 的同一路由:resolveLink → followMarkdownFileLink(打开失败由其提示)。 */
 async function click(href: string): Promise<boolean> {
   const current = active();
-  const target = resolveLink(href, current);
+  const target = resolveLink(href, current, linkRootFolder(current));
   if (target?.kind !== 'file') throw new Error(`not a file link: ${href}`);
-  return followMarkdownLink(target.absPath, target.fragment, current, async () => {
-    const r = await openFileByPath(target.absPath, editorFileDeps);
-    return r.ok;
-  });
+  return followMarkdownFileLink(target, current, (p, o) => openFileByPath(p, editorFileDeps, o));
 }
 
 let uninstall: () => void = () => {};
@@ -186,6 +183,19 @@ describe('源码模式(CodeMirror):光标移到标题行,后退回到原处', ()
     await navigateBack();
     expect(active()).toBe(DOC_PATH);
     expect(cursorLine(views.get(DOC_PATH)!)).toBe(1);
+  });
+
+  it('省略扩展名 + 锚点 ./sub/other#section-b → 补 .md 打开 other.md 并定位到 `## Section B`', async () => {
+    expect(await click('./sub/other#section-b')).toBe(true);
+    expect(active()).toBe(OTHER_PATH);
+    expect(cursorLine(views.get(OTHER_PATH)!)).toBe(lineOf(OTHER, '## Section B'));
+  });
+
+  it('/ 开头相对工作区文件夹 + 省略扩展名:/sub/other#section-b(工作区 /w)', async () => {
+    useWorkspaceStore.setState({ root: '/w' });
+    expect(await click('/sub/other#section-b')).toBe(true);
+    expect(active()).toBe(OTHER_PATH);
+    expect(cursorLine(views.get(OTHER_PATH)!)).toBe(lineOf(OTHER, '## Section B'));
   });
 
   it('跨文件但片段对不上:照常打开(停在开头),不报错', async () => {

@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { resolveLink } from '../../panels/Editor/link-resolve';
+import {
+  resolveLink,
+  tryAppendMarkdownFileExtension,
+  workspaceFolderForDocument,
+} from '../../panels/Editor/link-resolve';
 
 describe('resolveLink — external scheme', () => {
   it('http:// → external', () => {
@@ -125,7 +129,7 @@ describe('resolveLink — file 路径', () => {
     expect(source).not.toContain('segs.push(');
   });
 
-  it('绝对路径 / 开头 → file,直接用', () => {
+  it('不给 rootFolder(文档不在工作区内的预览图片):/ 开头按磁盘绝对路径', () => {
     expect(resolveLink('/abs/x.md', '/work/cur.md')).toEqual({
       kind: 'file',
       absPath: '/abs/x.md',
@@ -365,5 +369,85 @@ describe('resolveLink — 安全:拒绝跨主机 UNC 链接(NTLM 凭据泄露)',
   it('file: scheme 指向远程主机 → null', () => {
     expect(resolveLink('file://attacker/share/a.md', 'C:\\work\\cur.md')).toBeNull();
     expect(resolveLink('file:\\\\attacker\\share\\a.md', 'C:\\work\\cur.md')).toBeNull();
+  });
+});
+
+// VSCode resolveInternalDocumentLink:`/path` = 文档所属工作区文件夹 + path(getWorkspaceFolder:最长包含的文件夹,
+// 文档不在工作区内 → 第一个文件夹,没有工作区 → 不是链接)。
+describe('resolveLink — / 开头相对工作区文件夹', () => {
+  it('/notes/a.md → 工作区文件夹 + notes/a.md;`..` 不越过文件夹前缀之外的规则同普通路径', () => {
+    expect(resolveLink('/notes/a.md', '/vault/daily/today.md', '/vault')).toEqual({
+      kind: 'file',
+      absPath: '/vault/notes/a.md',
+    });
+    expect(resolveLink('/notes/a.md#标题', '/vault/x.md', '/vault/')).toEqual({
+      kind: 'file',
+      absPath: '/vault/notes/a.md',
+      fragment: '标题',
+    });
+  });
+  it('%20 解码与 <带空格>(尖括号由解析器剥掉后传入)照常', () => {
+    expect(resolveLink('/my%20notes/a%20b.md', '/vault/x.md', '/vault')).toEqual({
+      kind: 'file',
+      absPath: '/vault/my notes/a b.md',
+    });
+    expect(resolveLink('/my notes/a b.md', '/vault/x.md', '/vault')).toEqual({
+      kind: 'file',
+      absPath: '/vault/my notes/a b.md',
+    });
+  });
+  it('没有工作区文件夹(rootFolder = null)→ null', () => {
+    expect(resolveLink('/notes/a.md', '/vault/x.md', null)).toBeNull();
+  });
+  it('Windows 工作区:拼成反斜杠路径;盘符 / UNC 链接不受 rootFolder 影响', () => {
+    expect(resolveLink('/notes/a.md', 'C:\\vault\\x.md', 'C:\\vault')).toEqual({
+      kind: 'file',
+      absPath: 'C:\\vault\\notes\\a.md',
+    });
+    expect(resolveLink('D:\\other\\b.md', 'C:\\vault\\x.md', 'C:\\vault')).toEqual({
+      kind: 'file',
+      absPath: 'D:\\other\\b.md',
+    });
+    expect(resolveLink('\\\\srv\\share\\c.md', '\\\\srv\\share\\x.md', '\\\\srv\\share')).toEqual({
+      kind: 'file',
+      absPath: '\\\\srv\\share\\c.md',
+    });
+  });
+  it('相对链接不受 rootFolder 影响', () => {
+    expect(resolveLink('notes/a.md', '/vault/daily/x.md', '/vault')).toEqual({
+      kind: 'file',
+      absPath: '/vault/daily/notes/a.md',
+    });
+  });
+});
+
+describe('workspaceFolderForDocument(VSCode getWorkspaceFolder)', () => {
+  it('多根:取包含文档的最长文件夹', () => {
+    expect(workspaceFolderForDocument('/a/b/c/x.md', ['/a', '/a/b', '/z'])).toBe('/a/b');
+    expect(workspaceFolderForDocument('/z/x.md', ['/a', '/a/b', '/z'])).toBe('/z');
+  });
+  it('文档在工作区外 / 无文档 → 第一个文件夹;路径边界(/ab 不在 /a 内)', () => {
+    expect(workspaceFolderForDocument('/elsewhere/x.md', ['/a', '/z'])).toBe('/a');
+    expect(workspaceFolderForDocument('/ab/x.md', ['/z', '/a'])).toBe('/z');
+    expect(workspaceFolderForDocument(null, ['/a'])).toBe('/a');
+  });
+  it('没有工作区文件夹 → null', () => {
+    expect(workspaceFolderForDocument('/a/x.md', [])).toBeNull();
+  });
+});
+
+// VSCode tryAppendMarkdownFileExtension:扩展名为空或不是常见被链接文件(图片)→ 补 `.md`;本身是 Markdown 扩展名 → 不补。
+describe('tryAppendMarkdownFileExtension', () => {
+  it.each([
+    ['/v/notes/note-001', '/v/notes/note-001.md'],
+    ['/v/notes/v1.2', '/v/notes/v1.2.md'],
+    ['/v/notes/a.txt', '/v/notes/a.txt.md'],
+    ['/v/.hidden', '/v/.hidden.md'],
+    ['C:\\v\\note', 'C:\\v\\note.md'],
+  ])('%s → %s', (p, want) => {
+    expect(tryAppendMarkdownFileExtension(p)).toBe(want);
+  });
+  it.each(['/v/a.md', '/v/a.MD', '/v/a.markdown', '/v/a.mdown', '/v/a.png', '/v/a.JPEG', '/v/a.tiff'])('%s → null', (p) => {
+    expect(tryAppendMarkdownFileExtension(p)).toBeNull();
   });
 });

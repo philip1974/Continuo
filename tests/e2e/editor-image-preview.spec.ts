@@ -78,7 +78,9 @@ test('Markdown 相对图片在编辑 / 预览模式加载,工作区外图片不�
     const outPng = path.join(outside, 'secret.png');
     writeFileSync(outPng, makePng(8, 8));
     const doc = path.join(workspaceRoot, 'doc.md');
-    writeFileSync(doc, `# Images\n\n![logo](./img/q.png)\n\n![out](${outPng})\n`);
+    // 相对路径指到工作区外(`/` 开头在工作区内文档里相对工作区文件夹,不再是磁盘绝对路径)
+    const outRel = path.relative(workspaceRoot, outPng).split(path.sep).join('/');
+    writeFileSync(doc, `# Images\n\n![logo](./img/q.png)\n\n![out](${outRel})\n`);
     await openWorkspaceFile(window, ['doc.md']);
 
     for (const mode of [EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW]) {
@@ -102,7 +104,7 @@ test('Markdown 相对图片在编辑 / 预览模式加载,工作区外图片不�
       const content = await readFile(doc, 'utf8');
       expect(content).toContain('# Images edited');
       expect(content).toContain('![logo](./img/q.png)');
-      expect(content).toContain(`![out](${outPng})`);
+      expect(content).toContain(`![out](${outRel})`);
     }).toPass({ timeout: 5_000 });
   } finally {
     rmSync(outside, { recursive: true, force: true });
@@ -140,7 +142,9 @@ test('工作区外的 md(经链接打开):同目录图片显示;目录外图片�
     writeFileSync(path.join(other, 'x.png'), makePng(8, 8));
     const outDoc = path.join(outside, 'outside.md');
     writeFileSync(outDoc, `# Outside\n\n![o](./o.png)\n\n![x](${path.join(other, 'x.png')})\n`);
-    writeFileSync(path.join(workspaceRoot, 'linkout.md'), `# L\n\n[outside](${outDoc})\n`);
+    // `/` 开头的链接相对工作区文件夹(VSCode 同,见 markdown-link-resolve)→ 用相对路径链到工作区外
+    const rel = path.relative(workspaceRoot, outDoc).split(path.sep).join('/');
+    writeFileSync(path.join(workspaceRoot, 'linkout.md'), `# L\n\n[outside](${rel})\n`);
     await openWorkspaceFile(window, ['linkout.md']);
     await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
     await window.locator('main .milkdown .ProseMirror a', { hasText: 'outside' }).click();

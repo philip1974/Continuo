@@ -8,6 +8,7 @@ import type { Crepe as CrepeType } from '@milkdown/crepe';
 import { resolveMarkdownImageSource } from '../../panels/Editor/markdown-image-view';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { t } from '../../i18n';
+import { useWorkspaceStore } from '../../stores/workspace.store';
 
 const mocks = vi.hoisted(() => ({ readImage: vi.fn(), instances: [] as CrepeType[] }));
 
@@ -46,6 +47,18 @@ describe('resolveMarkdownImageSource', () => {
     expect(resolveMarkdownImageSource('./q.png', MD)).toEqual({ kind: 'file', absPath: '/w/docs/q.png' });
     expect(resolveMarkdownImageSource('../img/my%20q.png', MD)).toEqual({ kind: 'file', absPath: '/w/img/my q.png' });
     expect(resolveMarkdownImageSource('/w/q.gif', MD)).toEqual({ kind: 'file', absPath: '/w/q.gif' });
+  });
+
+  it('/ 开头:文档在工作区内 → 相对工作区文件夹;不在 / 无工作区 → 磁盘绝对路径(VSCode 预览 toResourceUri)', () => {
+    try {
+      useWorkspaceStore.setState({ root: '/w' });
+      expect(resolveMarkdownImageSource('/img/q.png', MD)).toEqual({ kind: 'file', absPath: '/w/img/q.png' });
+      expect(resolveMarkdownImageSource('/img/q.png', '/elsewhere/a.md')).toEqual({ kind: 'file', absPath: '/img/q.png' });
+      useWorkspaceStore.setState({ root: null });
+      expect(resolveMarkdownImageSource('/img/q.png', MD)).toEqual({ kind: 'file', absPath: '/img/q.png' });
+    } finally {
+      useWorkspaceStore.setState({ root: null });
+    }
   });
 
   it('https / data:image → 原样加载', () => {

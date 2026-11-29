@@ -3,6 +3,9 @@
 // - 跳转前记下当前位置(后退 ⌃- 回到这里);
 // - 同一文档内的锚点不重新打开;跨文件先打开(失败照常提示),再按打开后标签的内容找片段;
 // - 找不到对应标题 / 行:只打开(同文档则不动),不报错(VSCode 同)。
+// 打开哪个文件(VSCode vscode-markdown-languageservice #resolveInternalLinkTarget + openDocumentLink):目标是文件夹 → 在资源管理器
+// 中显示(revealInExplorer);不存在 → 试补 `.md`(tryAppendMarkdownFileExtension),也不存在则按原路径报打开失败。
+// BDD: src/__tests__/markdown-link-resolve/
 
 import { openFileInEditor } from '@/plugins/co-app';
 import { useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
@@ -10,16 +13,79 @@ import { pathEquals } from '@/lib/path-cross';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { isMarkdownPath } from './editor-path-utils';
 import { navigationSelectionAtLine, notifyEditorSelection, recordNavigationOrigin } from './navigation-history';
+import { tryAppendMarkdownFileExtension, workspaceFolderForDocument } from './link-resolve';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import type { FileOpResult } from './editor-file-actions';
+import { openFileOrNotify } from '@/notifications/notify-open-failed';
+import { revealInExplorerView } from '@/panels/Explorer/explorer-commands';
+import { basenameForChrome } from '@/lib/path-label';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
+import type { TextEncodingId } from '../../../electron/shared/text-encoding';
+
+/** 本窗口里 `/` 开头链接的基准文件夹(resolveLink 的 rootFolder):Continuo 一个窗口一个工作区文件夹;没打开文件夹 → null。 */
+export function linkRootFolder(docPath: string | null): string | null {
+  const root = useWorkspaceStore.getState().root;
+  return workspaceFolderForDocument(docPath, root === null ? [] : [root]);
+}
+
+type OpenFile = (path: string, opts?: { readonly encoding: TextEncodingId }) => Promise<FileOpResult>;
+type LinkOpen = { readonly kind: 'file'; readonly path: string; readonly result: FileOpResult } | { readonly kind: 'folder'; readonly path: string };
 
 /**
- * 打开 absPath(currentPath = 链接所在文档;同一文档不重新打开),再定位到 fragment。open = 打开文件(失败已提示);返回是否打开。
- * 返回是否定位到了片段。
+ * 按链接打开:先打开 absPath;是文件夹(FS_NOT_FILE)→ folder;不存在(FS_NOT_FOUND)且可补 `.md` → 打开补后的路径,它也不存在
+ * → 报原路径的失败(VSCode 同:回退没找到就按原目标打开)。其它失败原样返回。
+ */
+export async function openLinkedPath(absPath: string, openFile: OpenFile): Promise<LinkOpen> {
+  const first = await openFile(absPath);
+  if (first.ok || first.code !== ERROR_CODES.FS_NOT_FOUND) {
+    return !first.ok && first.code === ERROR_CODES.FS_NOT_FILE ? { kind: 'folder', path: absPath } : { kind: 'file', path: absPath, result: first };
+  }
+  const withMd = tryAppendMarkdownFileExtension(absPath);
+  if (withMd === null) return { kind: 'file', path: absPath, result: first };
+  const second = await openFile(withMd);
+  if (!second.ok && second.code === ERROR_CODES.FS_NOT_FILE) return { kind: 'folder', path: withMd };
+  if (!second.ok && second.code === ERROR_CODES.FS_NOT_FOUND) return { kind: 'file', path: absPath, result: first };
+  return { kind: 'file', path: withMd, result: second };
+}
+
+/**
+ * 点 Markdown 文件链接(三种模式共用,EditorPanel handleLinkClick):打开(文件夹 → 资源管理器中显示;失败照常提示 /
+ * 非 UTF-8 弹编码选择),再按 fragment 定位。
+ */
+export function followMarkdownFileLink(
+  target: { readonly absPath: string; readonly fragment?: string },
+  currentPath: string | null,
+  openFile: OpenFile,
+): Promise<boolean> {
+  return followMarkdownLink(target.absPath, target.fragment, currentPath, async () => {
+    let opened: LinkOpen;
+    try {
+      opened = await openLinkedPath(target.absPath, openFile);
+    } catch (err) {
+      await openFileOrNotify(() => Promise.reject(err), basenameForChrome(target.absPath));
+      return null;
+    }
+    if (opened.kind === 'folder') {
+      revealInExplorerView(opened.path);
+      return null;
+    }
+    const { path, result } = opened;
+    const ok = await openFileOrNotify(() => Promise.resolve(result), basenameForChrome(path), undefined, (encoding) =>
+      openFile(path, { encoding }),
+    );
+    return ok ? path : null;
+  });
+}
+
+/**
+ * 打开 absPath(currentPath = 链接所在文档;同一文档不重新打开),再定位到 fragment。open = 打开文件(失败已提示);返回实际打开的
+ * 文件路径(补了 `.md` 时是补后的路径),没打开 → null。返回是否定位到了片段。
  */
 export async function followMarkdownLink(
   absPath: string,
   fragment: string | undefined,
   currentPath: string | null,
-  open: () => Promise<boolean>,
+  open: () => Promise<string | null>,
 ): Promise<boolean> {
   const sameDocument = currentPath !== null && pathEquals(absPath, currentPath);
   if (!fragment) {
@@ -34,9 +100,10 @@ export async function followMarkdownLink(
     return reveal(absPath, at);
   }
   recordNavigationOrigin();
-  if (!(await open())) return false;
-  const at = await fragmentTarget(absPath, fragment);
-  return at ? reveal(absPath, at) : false;
+  const opened = await open();
+  if (opened === null) return false;
+  const at = await fragmentTarget(opened, fragment);
+  return at ? reveal(opened, at) : false;
 }
 
 /** 已打开标签里片段的目标位置:Markdown 先找标题;其它文件只认行号片段(VSCode 同)。解析器(lezer)动态加载。 */

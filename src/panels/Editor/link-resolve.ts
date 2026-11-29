@@ -3,8 +3,10 @@
 // 给定 link 的 href + 当前文件绝对路径,判定:
 //   - external:已知安全 protocol(http/https/mailto),走系统默认 app
 //   - file:相对 / 绝对路径(**无 scheme**),在 IDE 内 editor 打开;带 `#片段` 时 fragment = 片段(未解码),
-//     打开后定位到对应标题 / 行(见 markdown-fragment);纯锚点 `#片段` = 当前文档 + 片段
-//   - null:空片段 `#` / 未知或不安全 scheme(含 file:)/ 无 base 解相对
+//     打开后定位到对应标题 / 行(见 markdown-fragment);纯锚点 `#片段` = 当前文档 + 片段。
+//     `/` 开头 = 相对工作区文件夹(VSCode resolveInternalDocumentLink,见 resolveLink 的 rootFolder);Windows 盘符 / UNC 照旧是绝对路径
+//   - null:空片段 `#` / 未知或不安全 scheme(含 file:)/ 无 base 解相对 / `/` 开头但没有工作区文件夹
+// 省略扩展名(`notes/note-001` → `.md`)的回退要看磁盘,见 tryAppendMarkdownFileExtension + markdown-link-follow。
 //
 // 见 issue #25。安全:javascript: / tel: / 自定义 scheme 一律 null,防恶意
 // markdown 通过 [text](javascript:...) 在主进程触发任意 protocol handler。
@@ -23,8 +25,10 @@ import {
   isAsciiAlphaCode,
   isPathSeparatorCode,
   isUncPath,
+  isSameOrInsidePath,
   isWindowsDriveAbsolute,
   lastSeparatorIndex,
+  pathEquals,
 } from '@/lib/path-cross';
 
 export type LinkTarget =
@@ -169,9 +173,49 @@ function normalize(p: string): string {
   return root + segs.join(sep);
 }
 
+/**
+ * `/` 开头链接的基准文件夹(VSCode vscode-markdown-languageservice getWorkspaceFolder):包含文档的工作区文件夹里最长的那个;
+ * 文档不在任何工作区文件夹内 → 第一个工作区文件夹;没有工作区文件夹 → null。
+ */
+export function workspaceFolderForDocument(docPath: string | null, folders: readonly string[]): string | null {
+  let best: string | null = null;
+  if (docPath !== null) {
+    for (const f of folders) {
+      if (!pathEquals(f, docPath) && isSameOrInsidePath(f, docPath) && (best === null || f.length > best.length)) best = f;
+    }
+  }
+  return best ?? folders[0] ?? null;
+}
+
+/** 本身就是 Markdown 的扩展名(VSCode markdown-language-features util/file.ts markdownFileExtensions,第一个是回退时补的)。 */
+const MARKDOWN_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  'md', 'mkd', 'mdwn', 'mdown', 'markdown', 'markdn', 'mdtxt', 'mdtext', 'workbook',
+]);
+/** 常被链接的非 Markdown 文件(VSCode vscode-markdown-languageservice config.ts knownLinkedToFileExtensions):不存在时不补 `.md`。 */
+const KNOWN_LINKED_TO_FILE_EXTENSIONS: ReadonlySet<string> = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tiff']);
+
+/**
+ * 链接目标不存在时改试的 Markdown 文件(VSCode tryAppendMarkdownFileExtension):扩展名(小写,同 posix extname:文件名首字符的
+ * `.` 不算)为空或不是常见被链接文件 → 补 `.md`(`v1.2` → `v1.2.md`、`a.txt` → `a.txt.md`);本身是 Markdown 扩展名 / 图片 → null(不回退)。
+ */
+export function tryAppendMarkdownFileExtension(absPath: string): string | null {
+  const name = absPath.slice(lastSeparatorIndex(absPath) + 1);
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+  if (MARKDOWN_FILE_EXTENSIONS.has(ext)) return null;
+  if (ext !== '' && KNOWN_LINKED_TO_FILE_EXTENSIONS.has(ext)) return null;
+  return `${absPath}.md`;
+}
+
+/**
+ * rootFolder:`/` 开头链接的基准(VSCode resolveInternalDocumentLink:`/path` = 工作区文件夹 + path,见 workspaceFolderForDocument)。
+ * 给 string → 拼在它下面;给 null(没有工作区文件夹)→ 解析不了(null,VSCode 同:不是链接);不给 → 按磁盘绝对路径(Markdown 预览里
+ * 文档不在工作区内的图片,VSCode toResourceUri 同)。
+ */
 export function resolveLink(
   href: string,
   currentFilePath: string | null,
+  rootFolder?: string | null,
 ): LinkTarget | null {
   if (!href) return null;
 
@@ -214,7 +258,10 @@ export function resolveLink(
   }
 
   let absPath: string;
-  if (isAbsolutePath(pathPart)) {
+  if (pathPart.startsWith('/') && rootFolder !== undefined) {
+    if (rootFolder === null) return null;
+    absPath = `${rootFolder}/${pathPart}`;
+  } else if (isAbsolutePath(pathPart)) {
     absPath = pathPart;
   } else {
     if (!currentFilePath) return null;

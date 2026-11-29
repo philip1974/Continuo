@@ -58,17 +58,16 @@ import { useAutoSave } from './useAutoSave';
 import { resolveAutoSave, savesOnClose, useAutoSaveSettings } from './auto-save-config';
 import { NO_ACTIVE_TAB, useEditorFile } from './useEditorFile';
 import { blockedLinkScheme, resolveLink } from './link-resolve';
-import { followMarkdownLink } from './markdown-link-follow';
+import { followMarkdownFileLink, linkRootFolder } from './markdown-link-follow';
 import { startDebugDecorationSync } from './decorations/debug-decoration-sync';
 import { coApi } from '@/lib/co-api';
 import type { EditorTab } from '@/stores/editor.store';
 import { notifyFailure, notifyIfFailed, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
-import { notifySaveFailed, openFileOrNotify } from '@/notifications/notify-open-failed';
+import { notifySaveFailed } from '@/notifications/notify-open-failed';
 import { openOsDroppedFiles } from './os-file-drop';
 import { isOsFileDrop } from './editor-media-drop';
 import { notify, type NotifyAction } from '@/notifications/notify';
-import { basenameForChrome } from '@/lib/path-label';
 import { isModalOpenFor, winningCommandFor, withDefaultCommands } from '@/plugins/command-palette/useCommandHotkeys';
 import { coApp } from '@/plugins/co-app';
 import { editorCommandSpecs, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID } from './editor-commands';
@@ -290,7 +289,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const handleLinkClick = useCallback(
     (href: string) => {
       const currentPath = activeTab?.filePath ?? null;
-      const target = resolveLink(href, currentPath);
+      const target = resolveLink(href, currentPath, linkRootFolder(currentPath));
       if (!target) {
         // 不安全 / 未知 scheme(javascript: / file: / 自定义协议 …):说明为什么没反应(VSCode 对不允许的 scheme 同样给出提示);
         // 同一 scheme 只留一条。
@@ -301,15 +300,9 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         return;
       }
       if (target.kind === 'file') {
-        // a11y(A127,A117 同族):本地文件链接打开须检查 FileOpResult.ok + catch reject,否则
-        // 目标文件不存在/读取失败时无 toast/live 反馈,用户只感知链接「没反应」(同外链分支)。
-        // 失败提示与 Explorer / Quick Open 一致:「打开失败 <文件名>: <按 code 本地化的原因>」。
-        const name = basenameForChrome(target.absPath);
-        void followMarkdownLink(target.absPath, target.fragment, currentPath, () =>
-          openFileOrNotify(() => openFileByPath(target.absPath), name, undefined, (encoding) =>
-            openFileByPath(target.absPath, { encoding }),
-          ),
-        );
+        // a11y(A127,A117 同族):本地文件链接打开须检查 FileOpResult.ok + catch reject,否则目标不存在/读取失败时无反馈。
+        // 文件夹 → 资源管理器中显示;不存在 → 试补 `.md`(见 markdown-link-follow)。
+        void followMarkdownFileLink(target, currentPath, openFileByPath);
       } else {
         // a11y(A117,A50/A116 同族):外链打开须检查 IpcResult.ok + catch reject,否则 URL 被
         // 白名单拒绝或系统打开失败时无 toast/live 反馈,用户只感知链接「没反应」。
