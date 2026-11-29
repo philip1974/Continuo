@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { cleanup, renderHook } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
-import { foldedRanges, forceParsing } from '@codemirror/language';
+import { foldEffect, foldedRanges, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -31,13 +31,17 @@ const SRC = [
 
 const views: EditorView[] = [];
 
-function mount(cursors: readonly number[]): EditorView {
+/** cursors:光标位置,或 [anchor, head] 选区。 */
+function mount(cursors: ReadonlyArray<number | readonly [number, number]>, mainIndex = 0): EditorView {
   const parent = document.body.appendChild(document.createElement('div'));
   const state = EditorState.create({ doc: SRC, extensions: [codeEditorBasicSetup, codeEditorTextCommands(), javascript()] });
   const view = new EditorView({
     parent,
     state: state.update({
-      selection: EditorSelection.create(cursors.map((c) => EditorSelection.cursor(c))),
+      selection: EditorSelection.create(
+        cursors.map((c) => (typeof c === 'number' ? EditorSelection.cursor(c) : EditorSelection.range(c[0], c[1]))),
+        mainIndex,
+      ),
     }).state,
   });
   // 语法树解析完再测:首次解析只有约 20ms 预算,高负载(并行跑全量)下没解析完,foldable() 为 null → 折叠偶发不生效
@@ -181,6 +185,84 @@ describe('全部折叠 / 全部展开:所有层级(VSCode editor.foldAll / unfol
     const doc = EditorState.create({ doc: SRC }).doc;
     expect(v.state.selection.ranges.map((r) => r.head)).toEqual([doc.line(1).to, doc.line(7).to]);
     expect(folds(v)).toHaveLength(3);
+  });
+});
+
+describe('折叠后选区两端各自不留在折叠内容里(VSCode HiddenRangeModel.adjustSelections)', () => {
+  const doc = EditorState.create({ doc: SRC }).doc;
+  const end = (line: number) => doc.line(line).to;
+  const sel = (v: EditorView) => v.state.selection.ranges.map((r) => [r.anchor, r.head]);
+  const foldAll = () => coApp.commands.execute('editor.foldAll');
+
+  it('全部折叠:anchor 在折叠里、head 在外 → anchor 移到最外层折叠起点,head 不动(不再整段留在看不见的代码里)', async () => {
+    const v = mount([[at(3, 6), at(10, 3)]]);
+    await foldAll();
+    expect(sel(v)).toEqual([[end(1), at(10, 3)]]);
+  });
+
+  it('全部折叠:head 在折叠里、anchor 在外 → head 移到最外层折叠起点,anchor 不动', async () => {
+    const v = mount([[at(10, 3), at(8, 2)]]);
+    await foldAll();
+    expect(sel(v)).toEqual([[at(10, 3), end(7)]]);
+  });
+
+  it('全部折叠:两端在不同折叠里 → 各自移到所在最外层折叠起点', async () => {
+    const v = mount([[at(3, 2), at(8, 2)]]);
+    await foldAll();
+    expect(sel(v)).toEqual([[end(1), end(7)]]);
+  });
+
+  it('全部折叠:多光标各自调整(非主选区同样)', async () => {
+    const v = mount(
+      [
+        [at(3, 2), at(7, 0)],
+        [at(10, 5), at(8, 2)],
+      ],
+      1,
+    );
+    await foldAll();
+    expect(sel(v)).toEqual([
+      [end(1), at(7, 0)],
+      [at(10, 5), end(7)],
+    ]);
+  });
+
+  it('全部折叠后打字:替换的正是看得见的选区,被折叠的代码不受影响', async () => {
+    // 从 if 体内向上选到函数首行行尾,再全部折叠:anchor 被藏起来;此前打字会删掉 if / 函数的一半括号
+    const v = mount([[at(3, 6), end(1)]]);
+    await foldAll();
+    v.dispatch(v.state.replaceSelection('X'));
+    expect(v.state.doc.toString()).toBe(SRC.replace('function a() {', 'function a() {X'));
+  });
+
+  it('折叠(editor.fold):head 在区域首行、anchor 在区域内 → anchor 移到折叠起点,head 不动', async () => {
+    const v = mount([[at(3, 6), at(2, 1)]]);
+    await fold();
+    expect(folds(v)).toEqual([[2, 4]]);
+    expect(sel(v)).toEqual([[end(2), at(2, 1)]]);
+  });
+
+  it('折叠(editor.fold):head 在区域内、anchor 在区域外 → 只移 head,选区不被换成光标', async () => {
+    const v = mount([[at(8, 2), at(5, 2)]]);
+    await fold();
+    expect(folds(v)).toEqual([[1, 6]]);
+    expect(sel(v)).toEqual([[at(8, 2), end(1)]]);
+  });
+
+  it('点击折叠栏等直接加折叠的事务同样调整(非主光标在折叠内容里)', () => {
+    const v = mount([at(10, 1), at(3, 6)]);
+    v.dispatch({ effects: foldEffect.of({ from: end(2), to: doc.line(4).from + 2 }) });
+    expect(folds(v)).toEqual([[2, 4]]);
+    expect(sel(v)).toEqual([
+      [end(2), end(2)],
+      [at(10, 1), at(10, 1)],
+    ]);
+  });
+
+  it('端点在折叠起点 / 终点上(看得见)→ 不动', () => {
+    const v = mount([[end(2), doc.line(4).from + 2]]);
+    v.dispatch({ effects: foldEffect.of({ from: end(2), to: doc.line(4).from + 2 }) });
+    expect(sel(v)).toEqual([[end(2), doc.line(4).from + 2]]);
   });
 });
 

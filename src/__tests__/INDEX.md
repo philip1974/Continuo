@@ -954,6 +954,7 @@
 
 - [`occurrence-commands-sliced.spec.ts`](./editor-text-commands/occurrence-commands-sliced.spec.ts)
 - [`text-commands-dispatch.spec.ts`](./editor-text-commands/text-commands-dispatch.spec.ts)
+- [`text-commands-fold-large.spec.ts`](./editor-text-commands/text-commands-fold-large.spec.ts)
 - [`text-commands-fold.spec.ts`](./editor-text-commands/text-commands-fold.spec.ts)
 - [`text-commands-registry.spec.ts`](./editor-text-commands/text-commands-registry.spec.ts)
 - [`text-commands-run.spec.ts`](./editor-text-commands/text-commands-run.spec.ts)
