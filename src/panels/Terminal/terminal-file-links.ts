@@ -72,6 +72,34 @@ function isPathCandidate(path: string): boolean {
   return (HAS_SEPARATOR.test(path) || HAS_EXTENSION.test(path)) && !path.includes('://');
 }
 
+// 无后缀的 file:// URI(Node ESM 报错 / 栈帧):主机只能为空或 localhost;盘符冒号之外不含冒号(行列后缀交给 linksViaSuffix)。
+const FILE_URI_RE = /file:\/\/(?:localhost)?\/(?:[A-Za-z]:)?[^\s'"`<>()[\]{}|,;:]+/gi;
+
+/**
+ * `file://` URI → 本地路径(VSCode 对 `file://` 候选 URI.parse 后用 fsPath;规则同 Node fileURLToPath):主机须为空或
+ * localhost;去掉查询 / 片段;含编码的分隔符(%2F / %5C)或非法百分号编码 → null;百分号解码;`/C:/…` → `C:/…`(Windows 盘符)。
+ * 不是 file:// → 原样。
+ */
+export function fileUriToPath(text: string): string | null {
+  const m = /^file:\/\/([^/]*)(\/[^?#]*)/i.exec(text);
+  if (!m) return /^file:/i.test(text) ? null : text;
+  if (m[1] !== '' && m[1]!.toLowerCase() !== 'localhost') return null;
+  if (/%(?:2f|5c)/i.test(m[2]!)) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(m[2]!);
+  } catch {
+    return null;
+  }
+  return /^\/[A-Za-z]:(?:[\\/]|$)/.test(path) ? path.slice(1) : path;
+}
+
+/** 候选(可能是 file:// URI)→ 本地路径;不像文件路径 → null。 */
+function localPathCandidate(text: string): string | null {
+  const path = fileUriToPath(text);
+  return path !== null && isPathCandidate(path) ? path : null;
+}
+
 /** 带行列后缀的链接(Ported from VSCode detectLinksViaSuffix;链接范围含路径前的引号与整个后缀)。 */
 function linksViaSuffix(text: string): ParsedTerminalLink[] {
   const out: ParsedTerminalLink[] = [];
@@ -102,7 +130,8 @@ function linksViaSuffix(text: string): ParsedTerminalLink[] {
     const pathStart = start + prefixLength;
     // 有引号前缀时链接从前缀起(括号之后的候选也一样,同 VSCode 共用 prefix),否则从路径起
     const push = (from: number, p: string) => {
-      if (isPathCandidate(p)) out.push({ path: p, line, column, start: prefixLength > 0 ? start : from, end: suffixEnd });
+      const local = localPathCandidate(p);
+      if (local !== null) out.push({ path: local, line, column, start: prefixLength > 0 ? start : from, end: suffixEnd });
     };
     push(pathStart, path);
     // 路径里有左括号(且其后不是右括号):括号之后的部分也作候选(`foo(bar/x.ts:3`)
@@ -116,6 +145,13 @@ export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
   if (text.length > MAX_LINK_LINE_LENGTH) return [];
   const withSuffix = linksViaSuffix(text);
   const out = [...withSuffix];
+  const overlaps = (start: number, end: number) => out.some((l) => start < l.end && end > l.start);
+  for (const m of text.matchAll(FILE_URI_RE)) {
+    const uri = m[0].replace(/\.+$/, '');
+    const end = m.index + uri.length;
+    const path = localPathCandidate(uri);
+    if (path !== null && !overlaps(m.index, end)) out.push({ path, line: undefined, column: undefined, start: m.index, end });
+  }
   for (const m of text.matchAll(PATH_RE)) {
     const start = m.index;
     // `https://x/y` 的 `//x/y`、`foo:bar` 的 `bar`:冒号后的片段不是独立路径(URL 交给 WebLinksAddon)。
@@ -124,7 +160,7 @@ export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
     const path = m[0].replace(/\.+$/, '');
     const end = start + path.length;
     if (!isPathCandidate(path)) continue;
-    if (withSuffix.some((l) => start < l.end && end > l.start)) continue;
+    if (overlaps(start, end)) continue;
     out.push({ path, line: undefined, column: undefined, start, end });
   }
   out.sort((a, b) => a.start - b.start);

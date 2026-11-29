@@ -11,7 +11,9 @@
    `(339:12)` 及 `[]` 形态;空格也认不间断空格。先找后缀再向前取路径,路径前的引号算进链接(不算进路径),多重引号只留与后缀
    首字符相同的那个;后缀后紧跟 `/`(端口号、git diff `1/`)不算;路径含左括号时括号之后的部分也作候选。无后缀的路径再补上
    与之不重叠的。裸文件名须带以字母开头的扩展名(`long.ts:300`),排除 `3.14` / `1999` 一类;URL(`://`)与冒号后的片段
-   (`foo:bar`)不算(URL 交给 WebLinksAddon);无行号时去掉句末的 `.`;行号 0 视为无行号。每行最多 10 个候选,逻辑行超过
+   (`foo:bar`)不算(URL 交给 WebLinksAddon);`file://` URI(Node ESM 栈帧 `at file:///…/esm.mjs:3:7`、报错头 `file:///…:3`,有无后缀都认)按 VSCode `URI.parse` → `fsPath`
+   (同 Node `fileURLToPath`)转成本地路径再解析:主机须为空或 `localhost`,百分号解码(`%20` → 空格),`file:///C:/…` → `C:/…`,
+   含 `%2F` / `%5C` 或非法编码的不算,链接范围含 `file://` 前缀;无行号时去掉句末的 `.`;行号 0 视为无行号。每行最多 10 个候选,逻辑行超过
    2000 字符不扫描(同 VSCode)。行尾 / 列尾(`-789`、`341.789`)识别但不用(只定位到起点)。
 2. **解析与存在性**(main `terminal:resolve_links` → `resolveTerminalLinkPaths`):`~/` 按 home 展开;绝对路径原样;
    相对路径依次按**该终端当前 cwd**(OSC 7 跟踪,未上报时为 spawn cwd)、本窗口工作区根解析,取第一个存在的。
@@ -28,7 +30,7 @@
 
 ## 规范文件
 
-- `parse.spec.ts` — 1
+- `parse.spec.ts` — 1(含 file:// URI)
 - `resolve-main.spec.ts` — 2 / 3
 - `provider.spec.ts` — 4(provider:范围、缓存、激活)
 - `wiring.spec.ts` — 4(useTerminal 接线、修饰键、悬停提示、打开定位行列)

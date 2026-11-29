@@ -170,6 +170,35 @@ describe('Python traceback / bash / 编译器报错的行号', () => {
   });
 });
 
+describe('file:// URI(Node ESM 栈帧 / 报错头;VSCode 按 URI.parse → fsPath 转本地路径)', () => {
+  it('ESM 栈帧 `at file:///…:3:7`、`at fn (file:///…:3:7)`、报错头 `file:///…:3`', () => {
+    expect(pick('    at file:///Users/u/p/src/esm.mjs:3:7')).toEqual([
+      { path: '/Users/u/p/src/esm.mjs', line: 3, column: 7, text: 'file:///Users/u/p/src/esm.mjs:3:7' },
+    ]);
+    expect(pick('    at main (file:///w/a.mjs:12:5)')).toEqual([
+      { path: '/w/a.mjs', line: 12, column: 5, text: 'file:///w/a.mjs:12:5' },
+    ]);
+    expect(pick('file:///w/esm.mjs:3')).toEqual([{ path: '/w/esm.mjs', line: 3, column: undefined, text: 'file:///w/esm.mjs:3' }]);
+  });
+  it('百分号编码解码(%20 → 空格、非 ASCII);file://localhost/;Windows file:///C:/ 去掉前导斜杠', () => {
+    expect(pick('at file:///w/my%20dir/%E4%B8%AD.mjs:3:7')[0]).toMatchObject({ path: '/w/my dir/中.mjs', line: 3, column: 7 });
+    expect(pick('file://localhost/w/a.mjs:2')[0]).toMatchObject({ path: '/w/a.mjs', line: 2 });
+    expect(pick('at file:///C:/w/a.mjs:2:1')[0]).toMatchObject({ path: 'C:/w/a.mjs', line: 2, column: 1 });
+  });
+  it('无行列后缀的 file:// 路径同样转换(链接范围含 file:// 前缀)', () => {
+    expect(pick('see file:///w/my%20dir/a.mjs done')).toEqual([
+      { path: '/w/my dir/a.mjs', line: undefined, column: undefined, text: 'file:///w/my%20dir/a.mjs' },
+    ]);
+    expect(pick('file:///C:/w/a.mjs')[0]).toMatchObject({ path: 'C:/w/a.mjs', text: 'file:///C:/w/a.mjs' });
+  });
+  it('不能转成本地路径的不算(其它主机、编码的分隔符、非法编码);其它 scheme 仍交给 WebLinksAddon', () => {
+    expect(pick('file://host/w/a.mjs:1')).toEqual([]);
+    expect(pick('file:///w/a%2Fb.mjs:1')).toEqual([]);
+    expect(pick('file:///w/a%E0%A4.mjs:1')).toEqual([]);
+    expect(pick('vscode://file/w/a.mjs:1')).toEqual([]);
+  });
+});
+
 describe('排除误报', () => {
   it('纯数字 / 版本号 / 无扩展名无分隔符的词不是候选', () => {
     expect(pick('1999 3.14 v1.2 hello world')).toEqual([]);

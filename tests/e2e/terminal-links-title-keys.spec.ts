@@ -1,6 +1,6 @@
 // 终端:文件链接 ⌘ + 单击打开并定位(src/__tests__/terminal-file-links;含 Python traceback / bash 报错行号)、mac 行内编辑键(terminal-vscode-parity 10)、
 // 进程名标题 / 重命名(src/__tests__/terminal-title)。走真实 PTY 与 shell。
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
@@ -176,6 +176,47 @@ test('文件链接:bash 的 ./run.sh: line N: 跳到该行', async ({ window, wo
   await newTerminal(window);
   await run(window, './src/run.sh');
   expect(await openLinkAt(window, './src/run.sh: line 3: nosuchcmd_ui261: command not found', 3, /run\.sh$/)).toBe(3);
+});
+
+test('文件链接:Node ESM 栈帧 `at file:///…/my%20dir/esm.mjs:L:C` 跳到该行列', async ({ window, workspaceRoot }) => {
+  mkdirSync(path.join(workspaceRoot, 'my dir'));
+  writeFileSync(path.join(workspaceRoot, 'my dir', 'esm.mjs'), "// esm\n\n  throw new Error('boom-esm');\n");
+  await newTerminal(window);
+  await run(window, "node 'my dir/esm.mjs'");
+  // 栈帧(file URL,空格编码成 %20);行较长时可能软换行,按首行找
+  let frame = '';
+  await expect
+    .poll(async () => {
+      frame = (await terminalText(window)).split('\n').find((l) => /^ {4}at file:\/\/\/.*my%20dir\/esm\.mjs:3:\d+/.test(l)) ?? '';
+      return frame;
+    }, { timeout: 15_000 })
+    .not.toBe('');
+  const column = Number(/esm\.mjs:3:(\d+)/.exec(frame)![1]);
+  const row = (await terminalText(window)).split('\n').lastIndexOf(frame);
+  const at = await cellCenter(window, 12, row);
+  await window.mouse.move(at.x, at.y + 1);
+  await window.mouse.move(at.x, at.y);
+  await expect(window.locator('[data-testid=terminal-panel-view-xterm-host]')).toHaveAttribute(
+    'title',
+    /(click to open file|单击打开文件|클릭하여 파일 열기)/,
+    { timeout: 5_000 },
+  );
+  await window.keyboard.down(MOD);
+  await window.mouse.click(at.x, at.y);
+  await window.keyboard.up(MOD);
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
+    .toMatch(/my dir\/esm\.mjs$/);
+  const content = window.locator('.cm-content').first();
+  await expect
+    .poll(async () => {
+      const sel = await cmSelection(content);
+      return `${sel.headLine}:${sel.head - (await content.evaluate((el, head) => {
+        const view = (el as unknown as { cmTile: { root: { view: { state: { doc: { lineAt(p: number): { from: number } } } } } } }).cmTile.root.view;
+        return view.state.doc.lineAt(head).from;
+      }, sel.head)) + 1}`;
+    }, { timeout: 10_000 })
+    .toBe(`3:${column}`);
 });
 
 test('mac:⌘← / ⌘→ / ⌘⌫ / ⌥← 行内编辑', async ({ window }) => {
