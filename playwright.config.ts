@@ -15,6 +15,8 @@ export default defineConfig({
   forbidOnly: !!process.env['CI'],
   retries: process.env['CI'] ? 2 : 0,
   reporter: [['list']],
+  // 焦点断言因拿不到系统焦点而未验证时,全部跑完在 stderr 汇总告警(任何 reporter 下都生效)
+  globalSetup: './tests/e2e/helpers/focus-summary.ts',
   timeout: 30_000,
   use: {
     actionTimeout: 5_000,

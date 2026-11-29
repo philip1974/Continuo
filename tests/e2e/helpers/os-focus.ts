@@ -5,22 +5,27 @@
 // 「能不能验证」不能拿被测状态本身来判(第七十五轮审计 A3):此前「应用没有获焦窗口 → 跳过」在被测代码没把焦点给任何窗口时
 // 同样成立,真缺陷被当成环境问题跳过;且 test.skip 一跳就丢掉整条用例后面与焦点无关的断言。现在等不到时先探测此刻能否把焦点
 // 给到本应用:已有获焦窗口,或临时开一个空窗口 focus() 拿得到焦点 → 环境没问题,照常失败;探测窗口也拿不到 → 记一条
-// annotation、返回 false,用例继续跑后面的断言。
+// annotation、返回 false,用例继续跑后面的断言;全部跑完由 globalSetup 的 teardown 汇总未验证条数告警(helpers/focus-summary.ts)。
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { recordUnverifiedFocus } from './focus-summary';
 
 /**
  * 此刻能否把系统焦点给到本应用的窗口:已有获焦窗口 → 能;否则临时开一个不加载页面的空窗口,showInactive 后 focus()(与被测代码
- * 同一个 API,不用 app.focus({ steal: true }) 强抢前台 —— 那会让「别的应用在前台」时也判「能」),最多等 2 秒看它拿不拿得到焦点,
- * 用后销毁。拿不到时应用不在前台,销毁它不会把焦点挪给别的窗口(不影响被测状态);拿到了则调用方照常判失败。
+ * 同一个 API,不用 app.focus({ steal: true }) 强抢前台 —— 那会让「别的应用在前台」时也判「能」),等它的 focus 事件(拿得到时
+ * 通常几十毫秒内就到),最多 1 秒,用后销毁。拿不到时应用不在前台,销毁它不会把焦点挪给别的窗口(不影响被测状态);拿到了则调用方照常判失败。
  */
 export function canAppTakeOsFocus(app: ElectronApplication): Promise<boolean> {
   return app.evaluate(async ({ BrowserWindow }) => {
     if (BrowserWindow.getFocusedWindow() !== null) return true;
     const probe = new BrowserWindow({ show: false, width: 160, height: 100, skipTaskbar: true, title: 'e2e focus probe' });
     try {
+      const focused = new Promise<void>((resolve) => {
+        probe.once('focus', () => resolve());
+        setTimeout(resolve, 1000);
+      });
       probe.showInactive();
       probe.focus();
-      for (let i = 0; i < 20 && !probe.isFocused(); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+      if (!probe.isFocused()) await focused;
       return probe.isFocused();
     } finally {
       probe.destroy();
@@ -43,7 +48,9 @@ export async function expectOsFocus(
     return true;
   } catch (err) {
     if (await canAppTakeOsFocus(app)) throw err;
-    test.info().annotations.push({ type: 'focus', description: '应用拿不到系统焦点(别的应用在前台),未验证窗口焦点' });
+    const info = test.info();
+    info.annotations.push({ type: 'focus', description: '应用拿不到系统焦点(别的应用在前台),未验证窗口焦点' });
+    recordUnverifiedFocus(info.titlePath.join(' › '));
     return false;
   }
 }
