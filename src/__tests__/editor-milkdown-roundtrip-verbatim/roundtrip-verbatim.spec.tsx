@@ -745,8 +745,12 @@ describe('模糊测试', () => {
       '<div>\nblock\n</div>',
       '> quote\n>\n> more',
       'para\n2. not a list\n   ```',
+      '$$\n\n| a |\n|---|\n| 1 | 2 |\n$$',
     ];
-    const CELLS = ['a', '`x|y`', 'b \\| c', '`p`', '$5', '', ' q ', '**w**', '<b>h</b>'];
+    // 紧接在表格之前(不隔空行)的 `$$` 公式块,含引用 / 列表项里的(第八十轮审计 A 组之一:Milkdown 解析器带 remark-math,公式块结束后
+    // 紧接的表格是顶层表格,纯 GFM 下却是惰性续行)
+    const MATH_BEFORE = ['> 质能方程:\n>\n> $$\n> E = mc^2\n> $$', '> $$\n> x\n> $$', '- $$\n  E\n  $$', '1. $$\n   x\n   $$', '$$\nx\n$$', '$$$\n$$\n$$$', '  $$\n  x\n  $$', '$$ x', '$$x$$', '> $$\n> unclosed'];
+    const CELLS = ['a', '`x|y`', 'b \\| c', '`p`', '$5', '$x$', '', ' q ', '**w**', '<b>h</b>'];
     const AFTER = ['', '', 'tail text', '# heading', '> quote', '- item', '```', '| lone |', 'x | y', '## sub', '1. one', '* star', '---', '***', '<br>', '<!-- c -->', '<div>x</div>', '~~~', '    indented'];
     let irregular = 0;
     let safe = 0;
@@ -778,6 +782,7 @@ describe('模糊测试', () => {
               : (wrap === 3 ? 'intro line\n' : '') + lines.join('\n');
       if (r() < 0.15) body = `\`\`\`\n${body}\n\`\`\``;
       if (r() < 0.2) body = `${pick(['<br>', '<!-- note -->', '<div>\nhtml\n</div>'])}\n\n${body}`; // 文档里有 HTML 行
+      if (r() < 0.25) body = `${pick(MATH_BEFORE)}\n${body}`;
       // 前面有跨空行的块(第七十七轮审计 A2:只解析候选所在的一段,段首之前的围栏 / HTML 块 / 列表 / 缩进代码不能被切错)
       if (r() < 0.3) body = `${pick(BLOCKS_BEFORE)}\n\n${body}`;
       const doc = (r() < 0.3 ? body.replace(/\n/g, '\r\n') : body) + '\n';

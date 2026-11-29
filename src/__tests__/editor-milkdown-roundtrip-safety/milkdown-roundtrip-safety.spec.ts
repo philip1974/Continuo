@@ -1,4 +1,5 @@
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { describe, expect, it, vi } from 'vitest';
@@ -244,6 +245,16 @@ describe('isMilkdownUnsafe', () => {
     expect(isMilkdownUnsafe('    >\n\n0. >x\n   >-|\n   >||x')).toBe(false);
   });
 
+  // 第八十轮审计 A 组之一:Milkdown 的解析器还带 remark-math(Crepe Latex 特性),`$$` 公式块改变块结构 —— 纯 GFM 下是惰性续行、
+  // 没有表格,加上公式块后公式块结束、表格是顶层(不规整)表格;反过来公式块里形似表格的文字不是表格。
+  it('reads `$$` math blocks like the Milkdown parser (remark-math) before judging tables', () => {
+    const irregular = '| 名称 | 值 |\n|---|---|\n| a | b | c |\n| d | e |\n';
+    expect(isMilkdownUnsafe(`> 质能方程:\n>\n> $$\n> E = mc^2\n> $$\n${irregular}`)).toBe(true);
+    expect(isMilkdownUnsafe(`- $$\n  E = mc^2\n  $$\n${irregular}`)).toBe(true);
+    expect(isMilkdownUnsafe(`> $$\n> E = mc^2\n> $$\n| 名称 | 值 |\n|---|---|\n| a | b |\n`)).toBe(false);
+    expect(isMilkdownUnsafe(`$$\n${irregular}$$\n`)).toBe(false);
+  });
+
   // 第七十九轮审计 A 组之二:无竖线的单列表格(分隔行带冒号)—— `:--` / `-:` / `:-:` 不是 Setext 下划线
   it('flags irregular single-column tables without pipes; text over plain dashes stays a Setext heading', () => {
     expect(isMilkdownUnsafe('# Users\n\nName\n:--\nAlice | admin\n')).toBe(true);
@@ -268,9 +279,11 @@ describe('isMilkdownUnsafe', () => {
     expect(performance.now() - t0).toBeLessThan(500);
   });
 
-  it('table judgment agrees with a full GFM parse on random line soups', () => {
-    // 逐行拼的随机文档:各种缩进 / 容器前缀 × 表格行 / 围栏 / HTML / 列表 / 缩进代码 / 空行;FUZZ_N / FUZZ_SEED 本地加大
-    const gfm = unified().use(remarkParse).use(remarkGfm);
+  it('table judgment agrees with a full GFM + math parse on random line soups', () => {
+    // 逐行拼的随机文档:各种缩进 / 容器前缀 × 表格行 / 围栏 / `$$` 公式块 / HTML / 列表 / 缩进代码 / 空行;FUZZ_N / FUZZ_SEED 本地加大。
+    // 对照 = remark-parse + Milkdown 解析器的同一套语法插件(remark-gfm + remark-math;一致性见 milkdown-parser-syntax.spec.tsx)
+    const gfm = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+    const gfmOnly = unified().use(remarkParse).use(remarkGfm);
     interface Md {
       type: string;
       children?: Md[];
@@ -282,9 +295,10 @@ describe('isMilkdownUnsafe', () => {
     const r = (): number => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
     const pick = <T,>(list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
     const PREFIX = ['', '', '', ' ', '  ', '   ', '    ', '\t', '> ', '>', '- ', '* ', '1. ', '2. ', '1) ', '- > ', '> - ', '- - ', '1. 1. ', '> > ', '>  > ', '  > ', '   - ', '-\t', '  - ', '     '];
-    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |', '<!-->', '<!--->', '<pre/>', '<pre', '<style/>', '<?>', '<![CDATA[]]>', '<!A>', '</pre >', '> >', '>     code', '> - x', '    > npm run build', '    >', '0. >x', '>-|', '>||x', '2) Name | Role', 'Alice | admin | extra', 'Name', ':--', '-:', ':-:', '---', '===', '- Topic', '    - sub point', '\t- sub point'];
+    const LINE = ['| a | b |', '|---|---|', '| 1 | 2 |', '| 1 | 2 | 3 |', '| 1 |', 'a | b', '--|--', '`x|y` | z', '```', '```js', '~~~', '````', '``` `x`', '<!--', '-->', '<!-- c -->', '<div>', '</div>', '<pre>', '</pre>', '<?x', '?>', '<!D', '>', '', '', '', 'text', '# h', '***', '<span>', '<![CDATA[', ']]>', '* ', '-', '2. x', '    code', '<SCRIPT>', '</script>', '\\| a |', '<!-->', '<!--->', '<pre/>', '<pre', '<style/>', '<?>', '<![CDATA[]]>', '<!A>', '</pre >', '> >', '>     code', '> - x', '    > npm run build', '    >', '0. >x', '>-|', '>||x', '2) Name | Role', 'Alice | admin | extra', 'Name', ':--', '-:', ':-:', '---', '===', '- Topic', '    - sub point', '\t- sub point', '$$', '$$', '$$ x', '$$x$$', '$$$', '  $$', 'E = mc^2', '质能方程:'];
     const rounds = Number(process.env.FUZZ_N ?? 3000);
     let irregular = 0;
+    let mathMatters = 0; // 公式块改变了结论的轮数(生成器确实覆盖到 `$$` 对块结构的影响)
     for (let round = 0; round < rounds; round += 1) {
       const lines: string[] = [];
       for (let k = 3 + Math.floor(r() * 22); k > 0; k -= 1) lines.push(r() < 0.7 ? pick(PREFIX) + pick(LINE) : pick(LINE));
@@ -297,11 +311,13 @@ describe('isMilkdownUnsafe', () => {
       if (doc.startsWith('---')) continue; // frontmatter 另有判定
       const expected = irregularIn(gfm.parse(doc) as Md);
       if (expected) irregular += 1;
+      if (expected !== irregularIn(gfmOnly.parse(doc) as Md)) mathMatters += 1;
       // 快判是超集(有不规整表格就必须给出候选),结论与整篇解析一致
       if (expected) expect(quickMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)}`).not.toBe(false);
       expect(isMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)}`).toBe(expected);
     }
     expect(irregular).toBeGreaterThan(rounds * 0.02);
+    expect(mathMatters).toBeGreaterThan(rounds * 0.002);
   }, 60_000);
 
   it('does not flag empty or broken wiki-link delimiters', () => {

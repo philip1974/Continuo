@@ -1,5 +1,6 @@
 import { parse, postprocess, preprocess } from 'micromark';
 import { gfm } from 'micromark-extension-gfm';
+import { math } from 'micromark-extension-math';
 
 /**
  * Syntax known to be unsafe for Milkdown/Crepe markdown round-tripping.
@@ -21,9 +22,10 @@ import { gfm } from 'micromark-extension-gfm';
  * Milkdown's table normalization pads every row to the widest one, shifting
  * the unedited rows' cells into other columns when the table is saved. A cheap
  * text pre-check (a superset) runs first; only its hits are decided by a
- * GFM parse of the whole document (micromark + the same GFM syntax remark-gfm
- * uses), so the verdict agrees with GFM by construction (regular tables followed by a list / heading / quote / HTML
- * block, and tables shown inside fenced code, are not flagged).
+ * parse of the whole document with the Milkdown parser's micromark syntax
+ * (remark-gfm + remark-math, see milkdownMicromarkSyntax), so the verdict agrees with what Milkdown parses by
+ * construction (regular tables followed by a list / heading / quote / HTML block, and tables shown inside fenced
+ * code or a `$$` math block, are not flagged).
  */
 export function isMilkdownUnsafe(content: string): boolean {
   return quickMilkdownUnsafe(content) ?? hasIrregularGfmTable(content);
@@ -69,7 +71,7 @@ export function splitTableRow(line: string): string[] {
  * → 候选。行首的引用 `>` 先去掉再认;表头行另把行首的 `>` / 列表标记 / 空白反复剥光再认一次(`- > | a |`、`- - | a |`、
  * `1. 1. | a |` 这类两层容器写在同一行;剥掉的前缀不含 `|`,格数只可能是这两种)。只在空行停、不认围栏 / HTML 块 / 容器,
  * 是 GFM 判定的超集:会把表格后紧接的标题 / 列表项 / 引用 / 分隔线 / HTML 行、围栏里示范的表格也算进去 —— 候选的结论一律
- * 由整篇 GFM 解析给出(hasIrregularGfmTable;手写状态机近似 micromark 的块结构处处有反例,不再按段切分)。
+ * 由整篇解析给出(hasIrregularGfmTable,语法同 Milkdown 解析器;手写状态机近似 micromark 的块结构处处有反例,不再按段切分)。
  */
 const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const QUOTE_PREFIX = /^(?:[ \t]*>)*/;
@@ -100,13 +102,26 @@ function hasIrregularTableCandidate(content: string): boolean {
   return false;
 }
 
-let gfmSyntax: ReturnType<typeof gfm>[] | null = null;
+/**
+ * Milkdown(本项目的 Crepe 配置)解析器里的 micromark 语法扩展,顺序同解析器:remark-gfm(commonmark / gfm 预设)、remark-math
+ *(Crepe Latex 特性;`$$` 公式块改变块结构,例如引用 / 列表项里的公式块结束后,紧接的表格是顶层表格而不是惰性续行)。解析器里的其余
+ * remark 插件(remarkInlineLinks、Milkdown 预设的 remarkAddOrderInList / remarkLineBreak / remarkHTMLTransformer / remarkMarker、
+ * Crepe 的 remarkMathBlock / 行内公式守卫、本项目的 continuoMarkdownStyle / continuoSourceBlocks)只变换 mdast 或改序列化,
+ * 不加语法;continuoMath 只替换行内公式的分词器(行内,不影响块结构与表格的拆格)。与解析器实际语法的一致性由
+ * src/__tests__/editor-milkdown-roundtrip-safety/milkdown-parser-syntax.spec.tsx 守护(Milkdown 加语法插件会让它失败)。
+ */
+export function milkdownMicromarkSyntax(): ReturnType<typeof gfm>[] {
+  return [gfm(), math()];
+}
+
+let parserSyntax: ReturnType<typeof gfm>[] | null = null;
 /** 按全文记的解析结果(最近用过的在后;同一文本在关键时刻与延后确认里各问一次只解析一次,多个编辑器交替判定不互相挤掉)。 */
 const parsedDocs = new Map<string, boolean>();
 const MAX_PARSED_DOCS = 4;
 
 /**
- * 整篇按 GFM 解析后是否有不规整表格(含引用 / 列表项里的):不规整表格判定的权威结果。与 remark-parse + remark-gfm 同一套
+ * 整篇按 Milkdown 解析器的语法(GFM + 公式)解析后是否有不规整表格(含引用 / 列表项里的):不规整表格判定的权威结果。与 remark-parse
+ * + remark-gfm + remark-math 同一套
  * micromark 语法与事件(mdast 的表格行 = tableRow、格 = tableHeader / tableData),只数格不建 mdast —— 建树对长列表是超线性的
  *(4 空格嵌套大纲 100KB:mdast 约 1.6s,数事件约 0.3s)。
  */
@@ -117,8 +132,8 @@ export function hasIrregularGfmTable(doc: string): boolean {
     parsedDocs.set(doc, cached);
     return cached;
   }
-  gfmSyntax ??= [gfm()];
-  const events = postprocess(parse({ extensions: gfmSyntax }).document().write(preprocess()(doc, undefined, true)));
+  parserSyntax ??= milkdownMicromarkSyntax();
+  const events = postprocess(parse({ extensions: parserSyntax }).document().write(preprocess()(doc, undefined, true)));
   let columns = -1; // 本表表头的格数(表格不嵌套)
   let cells = 0;
   let irregular = false;

@@ -283,6 +283,23 @@ test('不规整表格:选编辑模式仍用源码模式打开并提示;改一处
   await expect.poll(() => readFile(file, 'utf8')).toBe(doc.replace('| a | b |', '| a | bQ |'));
 });
 
+// 第八十轮审计 A 组之一:Milkdown 解析器带 remark-math,引用里的 `$$` 公式块结束后紧接的表格是顶层表格(纯 GFM 下是惰性续行、
+// 没有表格)—— 这张不规整表格同样锁源码模式:选编辑模式先确认,取消后仍是源码模式。
+test('引用里的公式块后紧接不规整表格:选编辑模式先确认,取消仍是源码模式', async ({ window, workspaceRoot }) => {
+  writeFileSync(
+    path.join(workspaceRoot, 'math-quote.md'),
+    '> 质能方程:\n>\n> $$\n> E = mc^2\n> $$\n| 名称 | 值 |\n|---|---|\n| a | b | c |\n| d | e |\n',
+  );
+  await openWorkspaceFile(window, ['math-quote.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const dialog = window.getByRole('dialog', { name: new RegExp([en, zh, ko].map((l) => l['panels.editor.milkdownUnsafe.modalTitle'].replace(/[?]/g, '\\?')).join('|')) });
+  await expect(dialog).toBeVisible({ timeout: 10_000 });
+  await window.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(window.locator(PM)).toHaveCount(0);
+  await expect(window.locator('main .cm-content')).toContainText('| a | b | c |');
+});
+
 // 第七十六轮审计 A1:规整表格后紧接下一个列表项 / 标题(GFM 里表格到此结束)不是不规整表格 —— 选编辑模式直接进编辑模式,不弹确认
 test('规整表格后紧接列表项 / 标题:选编辑模式直接进编辑模式', async ({ window, workspaceRoot }) => {
   const doc = '- | a | b |\n  |---|---|\n  | 1 | 2 |\n- next item\n\n| c | d |\n|---|---|\n| 3 | 4 |\n# Heading\n';
