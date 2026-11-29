@@ -28,6 +28,7 @@ import {
 } from './editor-view-state-cache';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { requestEditorFocus } from './editor-focus-registry';
+import { isEditorAreaPanelType } from '@/panels/Welcome/startup-editor';
 
 /**
  * 编辑器组类命令作用的组:触发命令的窗口(按键所在窗口 / 命令面板所在窗口)的编辑器组(VSCode:命令作用于触发它的窗口的
@@ -41,17 +42,18 @@ export function commandEditorGroupId(): string | undefined {
 }
 
 /**
- * tab 级命令(移动编辑器、按序号打开、下一个 / 上一个编辑器)作用的组:同 commandEditorGroupId,但触发窗口的活动 dock 面板不是编辑器组
- *(设置页 / 冲突比较页等)且该编辑器组被它挡住(不可见)时 → undefined(命令 no-op),不去动用户看不见的文件。VSCode 里设置 / 比较页
- * 本身是编辑器,这些命令作用于它;Continuo 里它们是 dock 面板,不归编辑器组管。活动面板在别的组(编辑器组仍可见,如焦点在旁边的
- * 终端)→ 照旧作用于该编辑器组(VSCode:焦点在面板区终端时同样作用于活动编辑器组)。
+ * tab 级命令(移动编辑器、按序号打开、下一个 / 上一个编辑器)作用的组:同 commandEditorGroupId,但触发窗口的活动 dock 面板是编辑器区
+ * 面板(设置页 / 冲突比较页等,isEditorAreaPanelType)且该编辑器组被它挡住(不可见)时 → undefined(命令 no-op),不去动用户看不见的
+ * 文件。VSCode 里设置 / 比较页本身是编辑器,这些命令作用于它;Continuo 里它们是 dock 面板,不归编辑器组管。活动面板是终端等视图
+ *(VSCode 面板区 / 侧栏的东西)→ 照旧作用于该编辑器组,被挡住也一样(切 tab 时编辑器随之露出;VSCode:焦点在终端时 nextEditor 等
+ * 同样作用于活动编辑器组)。活动面板在别的组(编辑器组仍可见)→ 照旧。
  */
 export function visibleCommandEditorGroupId(): string | undefined {
   const groupId = commandEditorGroupId();
   const api = getDockApi();
   if (groupId === undefined || !api) return groupId;
   const active = activePanelInDocument(api, getCommandDocument());
-  if (!active || isEditorGroupId(active.id)) return groupId;
+  if (!active || isEditorGroupId(active.id) || !isEditorAreaPanelType(active.view.contentComponent)) return groupId;
   return api.getPanel(groupId)?.api.isVisible === false ? undefined : groupId;
 }
 

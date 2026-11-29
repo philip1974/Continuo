@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // BDD:设置页 / 冲突比较页等非编辑器面板挡在编辑器组前面(同一 dock 组里是活动面板)时,tab 级键盘命令(移动编辑器 ⌃⌘← / →…、
 // 按序号打开 ⌃1…⌃9 / ⌃0、下一个 / 上一个编辑器 ⌥⌘← / →、组内循环)不去动藏在后面看不见的文件;编辑器组可见(焦点在别的组的终端)
-// 照旧作用于它。tab 右键「移到上一组 / 下一组」(显式指定组与 tab)不受影响。见同目录 README 第 7 条。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+// 照旧作用于它;挡在前面的是终端等视图(非编辑器区面板)→ 照旧作用于该编辑器组并露出编辑器(第八十一轮回归)。tab 右键「移到上一组 /
+// 下一组」(显式指定组与 tab)不受影响。见同目录 README 第 7 条。
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/co-api', () => ({
   coApi: {
@@ -24,6 +25,11 @@ import {
 } from '../../panels/Editor/editor-commands';
 import { moveEditor } from '../../panels/Editor/editor-groups-actions';
 import { setDockApi } from '../../shell/dock/dock-api-ref';
+import { bootCorePlugins, shutdownCorePlugins } from '../../core-plugins';
+
+// 面板类型按真实注册信息判断(设置页 / 冲突比较页声明 editorArea,终端是视图)
+beforeAll(() => bootCorePlugins());
+afterAll(() => shutdownCorePlugins());
 
 const A = '/w/a.ts';
 const B = '/w/b.ts';
@@ -131,5 +137,26 @@ describe('编辑器组可见(活动面板在别的组,如旁边的终端)→ 照
     expect(groupActiveTabIdOf(st(), 'editor')).toBe(A);
     openAdjacentEditor(1);
     expect(groupActiveTabIdOf(st(), 'editor')).toBe(C);
+  });
+});
+
+describe('终端等视图与编辑器组叠在同一 dock 组(终端是活动面板、编辑器被挡住)→ 照旧作用于编辑器组并露出编辑器', () => {
+  it('⌥⌘→ / ⌥⌘←(下一个 / 上一个编辑器)切换文件 tab,并请求在 dock 里激活编辑器(露出)', () => {
+    dock({ id: 'terminal:1', component: 'terminal' }, true);
+    const pulse = st().editorFocusPulse;
+    openAdjacentEditor(1);
+    expect(groupActiveTabIdOf(st(), 'editor')).toBe(C);
+    // editorFocusPulse 递增 = 请求 DockShell 把编辑器组面板激活到前面(从终端切回编辑器,见 editor.store)
+    expect(st().editorFocusPulse).toBeGreaterThan(pulse);
+    openAdjacentEditor(-1);
+    expect(groupActiveTabIdOf(st(), 'editor')).toBe(B);
+  });
+
+  it('移动编辑器 / 按序号打开同样作用于被终端挡住的编辑器组', () => {
+    dock({ id: 'terminal:1', component: 'terminal' }, true);
+    expect(moveEditor('right')).toBe(true);
+    expect(ids()).toEqual([A, C, B]);
+    openEditorAtIndex(1);
+    expect(groupActiveTabIdOf(st(), 'editor')).toBe(A);
   });
 });
