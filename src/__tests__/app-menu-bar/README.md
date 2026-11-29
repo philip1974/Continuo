@@ -19,7 +19,7 @@
 | 显示 | 命令面板…(`workbench.action.showCommands`)、编辑器布局 ▸ 向右 / 向下拆分、资源管理器(`workbench.view.explorer`)、搜索(`workbench.action.findInFiles`)、运行(`workbench.view.debug`)、终端(`workbench.action.terminal.toggleTerminal`)、输出(`workbench.view.output`)、切换侧栏(`explorer.toggleSidebar`)、自动换行(`editor.action.toggleWordWrap`)、重置缩放 / 放大 / 缩小(`workbench.action.zoomReset` / `zoomIn` / `zoomOut`,所有窗口统一,见 `src/__tests__/window-zoom/`);重新加载 / 开发者工具 / 全屏不变 |
 | 转到 | 返回 / 前进(`navigateBack` / `navigateForward`)、转到文件…(`quickOpen`)、转到编辑器中的符号…(`gotoSymbol`)、转到定义、转到行/列…(`gotoLine`)、转到括号、下一个问题、下一个 / 上一个编辑器、切换组 ▸ |
 | 终端 | 新建终端(`terminal.new`)、切换终端(`workbench.action.terminal.toggleTerminal`) |
-| 帮助(role help) | 显示所有命令、文档、显示发行说明、键盘快捷方式参考(= 打开键盘快捷方式;VSCode 打开 PDF 速查表)、报告问题、[Windows / Linux:关于](外链与关于见 `entry-discoverability`) |
+| 帮助(role help) | 欢迎(`workbench.action.openWalkthrough`,见 `welcome-page`)、显示所有命令、文档、显示发行说明、键盘快捷方式参考(= 打开键盘快捷方式;VSCode 打开 PDF 速查表)、报告问题、[Windows / Linux:关于](外链与关于见 `entry-discoverability`) |
 
 - 每个标签三语齐全(`menu.*`),界面语言切换时菜单整体重建(既有 `setMenuRebuilder`)
 - 原生编辑项(cut / copy / selectAll…)保留 role;撤销 / 重做是自定义项(第 6 条)

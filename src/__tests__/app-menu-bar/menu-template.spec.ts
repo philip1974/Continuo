@@ -224,6 +224,7 @@ describe('菜单结构(对齐 VSCode mac 菜单栏)', () => {
       'workbench.action.terminal.toggleTerminal',
     ]);
     expect(commandsOf(submenu(top, 'menu.help.label'))).toEqual([
+      'workbench.action.openWalkthrough',
       'workbench.action.showCommands',
       'menu.help.documentation',
       'menu.help.release_notes',

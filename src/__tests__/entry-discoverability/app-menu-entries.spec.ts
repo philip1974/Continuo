@@ -131,9 +131,10 @@ describe('帮助菜单:文档 / 发行说明 / 报告问题 / 关于', () => {
     for (const url of Object.values(HELP_LINKS)) expect(isHttpsUrl(url)).toBe(true);
   });
 
-  it('菜单项点击 → openHelpLink(对应链接);顺序 显示所有命令 / 文档 / 发行说明 / 快捷键参考 / 报告问题', () => {
+  it('菜单项点击 → openHelpLink(对应链接);顺序 欢迎 / 显示所有命令 / 文档 / 发行说明 / 快捷键参考 / 报告问题', () => {
     const help = submenu(template(true), 'menu.help.label').filter((m) => m.type !== 'separator');
     expect(help.map((m) => m.id ?? m.label)).toEqual([
+      'workbench.action.openWalkthrough',
       'workbench.action.showCommands',
       'menu.help.documentation',
       'menu.help.release_notes',

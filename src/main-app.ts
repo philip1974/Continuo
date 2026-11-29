@@ -59,6 +59,7 @@ import { openFileByPath } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
 import { basenamePreserveTrailing } from '@/panels/Explorer/path-utils';
 import { notifyRestoreEncodingFailed } from '@/notifications/notify-open-failed';
+import { runStartupEditor } from '@/panels/Welcome/startup-editor';
 import './styles/tailwind.css';
 
 // E2E hook:Playwright 通过 page.evaluate 调 dock 操作 / store 重置。
@@ -312,6 +313,8 @@ export async function init(): Promise<void> {
   ).then(() => {
     // 编辑器组与 dock 里的编辑器面板对齐(会话与 dock 布局分开持久化,可能不一致;BDD: editor-groups)
     reconcileEditorGroupsAfterRestore();
+    // 没有恢复出编辑器 → 按 workbench.startupEditor 打开欢迎页(VSCode StartupPageRunnerContribution;BDD: welcome-page)
+    runStartupEditor();
     focusActiveEditorAfterRestore();
   });
 

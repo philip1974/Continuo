@@ -968,6 +968,25 @@ export const WORKBENCH_EDITOR_SHOW_TABS: CoreSettingSpec<EditorShowTabs> = {
   priority: 19,
 };
 
+/**
+ * 启动时显示的编辑器(VSCode workbench.startupEditor;只取 none / welcomePage 两档,默认 welcomePage):没有从上次会话恢复出编辑器时
+ * 打开欢迎页。欢迎页底部「启动时显示欢迎页」复选框与之双向同步。BDD: src/__tests__/welcome-page/
+ */
+export const WORKBENCH_STARTUP_EDITOR: CoreSettingSpec<'none' | 'welcomePage'> = {
+  id: 'workbench.startupEditor',
+  category: 'general',
+  title: 'Startup editor',
+  titleKey: 'settings.general.startup_editor',
+  descriptionKey: 'settings.general.startup_editor.desc',
+  type: 'select',
+  default: 'welcomePage',
+  enum: [
+    { value: 'none', label: 'None', labelKey: 'settings.general.startup_editor.none' },
+    { value: 'welcomePage', label: 'Welcome page', labelKey: 'settings.general.startup_editor.welcome_page' },
+  ],
+  priority: 3.5,
+};
+
 // ── 屏幕录制模式(VSCode screencastMode.*)──────────────────────────────────────────────────────────────────────────
 
 /** 屏幕录制模式按键浮层的字号(VSCode screencastMode.fontSize,默认 56,20..100)。BDD: src/__tests__/screencast-mode/ */

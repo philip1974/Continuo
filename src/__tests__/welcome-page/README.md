@@ -1,0 +1,62 @@
+# welcome-page(欢迎页 tab + workbench.startupEditor)
+
+行为契约:**首次使用 / 没有恢复出编辑器时打开一个轻量欢迎页 tab:开始(新建 / 打开)、最近文件夹、Agent 终端与 MCP 接入说明;
+底部「启动时显示欢迎页」与设置 `workbench.startupEditor` 双向同步;命令「帮助: 欢迎」随时重新打开。**
+
+对标 VSCode `src/vs/workbench/contrib/welcomeGettingStarted/`:`browser/startupPage.ts`(StartupPageRunnerContribution 启动判断)、
+`browser/gettingStarted.ts`(buildCategoriesSlide:Start / Recent 列表、showOnStartup 复选框)、`common/gettingStartedContent.ts`
+(startEntries)、`browser/gettingStarted.contribution.ts`(`workbench.action.openWalkthrough` 命令与帮助菜单项、`workbench.startupEditor` 设置)。
+
+## 模块
+
+| 文件 | 职责 |
+|---|---|
+| `src/panels/Welcome/WelcomePage.tsx` | 欢迎页 UI |
+| `src/panels/Welcome/startup-editor.ts` | 打开入口 `openWelcomePage`、启动判断 `shouldOpenWelcomeOnStartup` / `runStartupEditor` |
+| `src/core-plugins/WelcomePlugin.ts` | 注册 `welcome` 面板、命令、设置项 |
+| `src/shell/dock/strip-terminal-layout.ts` | 欢迎页不进持久化布局 |
+| `electron/main/app-menu.ts` | 帮助菜单「欢迎」 |
+
+## 关键行为
+
+### 设置 `workbench.startupEditor`
+
+- 「通用」分类下的选择项,取值 `none`(不打开)/ `welcomePage`(欢迎页,默认)。VSCode 另有 `readme` / `newUntitledFile` /
+  `welcomePageInEmptyWorkbench` / `terminal`,刻意不做(极简)。
+
+### 启动时(`runStartupEditor`,会话恢复 —— 布局与编辑器 tab —— 完成后调用一次)
+
+- 设置为 `welcomePage` 且**没有恢复出编辑器** → 打开欢迎页(活动 tab;焦点空闲时接过焦点,用户已在别处操作则不抢 —— VSCode
+  shouldPreserveFocus)。「编辑器」= 任何编辑器 tab(所有编辑器组)+ 布局恢复出的其它面板(设置页、插件面板等);空的编辑器组面板与
+  终端不算(VSCode `!editorService.activeEditor`,终端在面板区)。
+- 设置为 `none` → 不打开。
+- 窗口重新加载(⌘R / Ctrl+R)不打开(VSCode `StartupKind.ReloadedWindow`);新窗口照常判断(VSCode 每个窗口各自运行)。
+- E2E 默认跳过(`CONTINUO_E2E_SKIP_WELCOME=1`,对应 VSCode `--skip-welcome`;e2e 启动助手默认设置,欢迎页专项用例设为 `0`)。
+
+### 欢迎页内容
+
+- 标题 Continuo + 副标题。
+- 「开始」:新建文本文件(`workbench.action.files.newUntitledFile`)、打开文件…(`workbench.action.files.openFile`)、打开文件夹…
+  (`workbench.action.files.openFolder`):执行已注册的命令,显示实际生效的快捷键(改键 / 解绑 / 冲突落败后跟随);命令未注册的项不列。
+- 「最近」:`recentRoots` 里除当前文件夹外的文件夹(名称 + 父路径,可访问名「名称，父路径」);单击在本窗口打开(目录已不存在 →
+  询问是否从列表删除),⌘ / Ctrl 单击在新窗口打开(VSCode forceNewWindow);「更多…」执行 `workbench.action.openRecent`(带其快捷键)。
+  没有可列的 → 提示「没有最近打开的文件夹」,不显示「更多…」。
+- 「Agent 终端与 MCP」:两句说明 +「复制 MCP 配置」(与状态栏同一动作与反馈,结果由 live region 播报)+「文档」(执行帮助命令
+  `workbench.action.openDocumentationUrl`,链接由 main 的帮助链接校验后打开;命令未注册则不列)。
+- 底部「启动时显示欢迎页」开关:勾选 ⇔ 设置为 `welcomePage`。点开关 / 点标签切换会写设置(勾选 = 删掉覆盖回到默认,取消 = `none`);
+  设置页改值后开关跟随。
+- 页面根是面板的焦点落点(tabIndex=-1),各入口都是可 Tab 到的 design 控件;窄面板单栏、宽面板双栏(容器查询),不横向溢出。
+- 三语(en / zh / ko)。
+
+### 命令与菜单
+
+- 「帮助: 欢迎」(`workbench.action.openWalkthrough`,VSCode 同 id):打开欢迎页;已开着 → 激活(单例,不重复)。帮助菜单第一项「欢迎」。
+
+### 布局持久化
+
+- 欢迎页**不写进持久化布局**(同终端 / 保存冲突对比 tab):重启后是否出现只由上面的启动判断决定,关掉后不会被恢复成空白 / 错误面板;
+  降级到 0.2.15(不认识 `welcome` 面板类型)也不会因布局里有未知面板而恢复失败。刻意差异:VSCode 会恢复开着的欢迎页。
+
+## 规范
+
+- `welcome-page.spec.tsx`

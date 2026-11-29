@@ -333,13 +333,14 @@ export function appMenuTemplate(
     command('workbench.action.terminal.toggleTerminal', 'menu.terminal.toggle_terminal'),
   ];
 
-  // 帮助(VSCode MenubarHelpMenu):1_welcome 显示所有命令 / 文档 / 发行说明;2_reference 键盘快捷方式参考(VSCode 打开 PDF 速查表,
+  // 帮助(VSCode MenubarHelpMenu):1_welcome 欢迎 / 显示所有命令 / 文档 / 发行说明;2_reference 键盘快捷方式参考(VSCode 打开 PDF 速查表,
   // 这里打开设置的快捷键页);3_feedback 报告问题;z_about 关于(仅 Windows / Linux,macOS 在应用菜单)。外链见 help-links。
   const link = (labelKey: TranslationKey, url: string): Item => ({
     label: t(labelKey),
     click: () => actions.openHelpLink(url),
   });
   const helpSubmenu: Item[] = [
+    command('workbench.action.openWalkthrough', 'menu.help.welcome'),
     command('workbench.action.showCommands', 'menu.help.show_all_commands'),
     link('menu.help.documentation', HELP_LINKS.documentation),
     link('menu.help.release_notes', HELP_LINKS.releaseNotes),

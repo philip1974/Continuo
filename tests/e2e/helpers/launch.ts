@@ -24,7 +24,9 @@ export function launchContinuo(
     // e2e 行为 / testing helpers。
     // E2E 默认关闭工作区信任(一切受信任、不弹信任对话框,见 electron/main/ipc/workspace-trust.ipc);信任专项 e2e 经
     // opts.env 设 CONTINUO_E2E_WORKSPACE_TRUST=1 打开真实行为。
-    env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1', ...opts.env },
+    // CONTINUO_E2E_SKIP_WELCOME:启动时不自动打开欢迎页(VSCode --skip-welcome)—— 既有用例假定首启是空编辑区;欢迎页专项 e2e
+    // 经 opts.env 设为 '0' 走真实行为。
+    env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1', CONTINUO_E2E_SKIP_WELCOME: '1', ...opts.env },
     ...(opts.timeout === undefined ? {} : { timeout: opts.timeout }),
   });
 }

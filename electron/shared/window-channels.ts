@@ -267,6 +267,8 @@ export const MENU_COMMAND_IDS = [
   // 终端
   'terminal.new',
   'workbench.action.terminal.split',
+  // 帮助
+  'workbench.action.openWalkthrough',
 ] as const;
 
 export type MenuCommandId = (typeof MENU_COMMAND_IDS)[number];

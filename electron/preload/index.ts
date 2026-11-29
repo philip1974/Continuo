@@ -908,4 +908,6 @@ contextBridge.exposeInMainWorld('__lmApi', {
 // 非 e2e 环境完全不存在,无副作用.
 if (process.env['CONTINUO_E2E'] === '1') {
   contextBridge.exposeInMainWorld('__continuoE2E', true);
+  // 启动时不自动打开欢迎页(VSCode 冒烟测试的 --skip-welcome);e2e 启动助手默认设置,欢迎页专项用例不设。BDD: welcome-page
+  if (process.env['CONTINUO_E2E_SKIP_WELCOME'] === '1') contextBridge.exposeInMainWorld('__continuoE2ESkipWelcome', true);
 }

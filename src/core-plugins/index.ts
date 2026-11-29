@@ -18,6 +18,7 @@ import SettingsPanelPlugin from './SettingsPanelPlugin';
 import KeybindingsTabPlugin from './KeybindingsTabPlugin';
 import WindowPlugin from './WindowPlugin';
 import SearchPlugin from './SearchPlugin';
+import WelcomePlugin from './WelcomePlugin';
 import { coApp } from '@/plugins/co-app';
 import { createScopedApp } from '@/plugins/scoped-app';
 import type { Plugin } from '@/plugins/Plugin';
@@ -92,6 +93,10 @@ const CORES: readonly CoreEntry[] = [
   {
     Cls: WindowPlugin,
     manifest: { id: 'core.window', name: 'Window', version: '1.0.0' },
+  },
+  {
+    Cls: WelcomePlugin,
+    manifest: { id: 'core.welcome', name: 'Welcome', version: '1.0.0' },
   },
 ];
 

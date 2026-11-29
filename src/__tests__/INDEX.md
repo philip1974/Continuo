@@ -2629,6 +2629,11 @@
 
 - [`wc-gone-hook-navigation.spec.ts`](./wc-gone-hook/wc-gone-hook-navigation.spec.ts)
 
+## [welcome-page(欢迎页 tab + workbench.startupEditor)](./welcome-page/README.md)
+
+- [`welcome-menu.spec.ts`](./welcome-page/welcome-menu.spec.ts)
+- [`welcome-page.spec.tsx`](./welcome-page/welcome-page.spec.tsx)
+
 ## [Windows / Linux 用户视角对齐 VSCode](./win-linux-parity/README.md)
 
 - [`platform-labels.spec.tsx`](./win-linux-parity/platform-labels.spec.tsx)

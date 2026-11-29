@@ -31,7 +31,7 @@ vscode-loc 语言包)。
 
 ### 3. 帮助菜单(`app-menu-entries.spec.ts`)
 
-- 顺序:显示所有命令 / 文档 / 显示发行说明 ‖ 键盘快捷方式参考 ‖ 报告问题 ‖ [Windows / Linux:关于 Continuo](VSCode `1_welcome` /
+- 顺序:欢迎(见 `welcome-page`)/ 显示所有命令 / 文档 / 显示发行说明 ‖ 键盘快捷方式参考 ‖ 报告问题 ‖ [Windows / Linux:关于 Continuo](VSCode `1_welcome` /
   `2_reference` / `3_feedback` / `z_about`)
 - 文档 = package.json `homepage`、发行说明 = `homepage/releases`、报告问题 = `bugs.url`(`electron/main/help-links.ts` 的 `HELP_LINKS`,
   BDD 校验与 package.json 一致);点击经 `shell.openExternal` 打开,只允许 https
@@ -69,7 +69,7 @@ VSCode `settingsSearchMenu`:搜索框右侧漏斗按钮(`aria-haspopup="menu"`),
 - 「重新打开已关闭的编辑器」放在文件菜单「打开最近的文件夹…」之后(本项目没有「打开最近 ▸」子菜单)
 - 编辑器布局只有向右 / 向下拆分,切换组只有第 1–3 组(没有对应命令的不新造)
 - 「上一个问题」「转到声明 / 类型定义 / 实现 / 引用」「源代码管理」「扩展」视图没有对应命令 / 视图,不加
-- 帮助菜单没有欢迎页 / 视频教程 / 许可证 / 隐私声明等 VSCode 产品链接
+- 帮助菜单没有视频教程 / 许可证 / 隐私声明等 VSCode 产品链接
 - 设置筛选菜单只有本项目支持的 `@modified` / `@id:`(VSCode 另有 扩展 / 功能 / 标记 / 语言 / 策略等)
 - VSCode 状态栏没有「侧栏已隐藏」项(本项目自有提示,做成可点;点击后焦点进资源管理器树)
 - 活动栏再点已激活的「搜索」「运行和调试」= 关掉该 dock 面板(本项目它们是 dock 面板,不是侧栏视图;无 iconClickBehavior 设置)
