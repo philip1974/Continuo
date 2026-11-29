@@ -9,7 +9,7 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 import { DOCK_POPOUT, openWorkspaceFile } from './helpers/editor';
 import { SETTINGS } from './helpers/settings';
 import { readPersistedExplorer } from './helpers/persisted-explorer';
-import { appHasOsFocus } from './helpers/os-focus';
+import { expectOsFocus } from './helpers/os-focus';
 
 interface Rect {
   x: number;
@@ -150,12 +150,11 @@ test('popout 子窗位置 / 尺寸重启两次不漂移;恢复出来的子窗不
     await expect.poll(async () => (await popoutState())?.content, { timeout: 10_000 }).toEqual(popoutContent);
     const p = (await popoutState())!;
     expect(p.visible).toBe(true);
-    // 子窗不抢主窗焦点:子窗没有系统焦点。「主窗有焦点」只在应用在前台(有获焦窗口)时能看到 —— 机器上别的应用(如并发跑的
-    // 另一套 Electron)在前台时两窗都没有系统焦点,不据此判失败(第七十四轮;恢复时 showInactive 的意图见
+    // 子窗不抢主窗焦点:子窗没有系统焦点。「主窗有焦点」只在应用拿得到系统焦点时能看到 —— 机器上别的应用(如并发跑的另一套
+    // Electron)在前台时两窗都没有系统焦点,探测确认拿不到才不据此判失败(第七十四 / 七十五轮;恢复时 showInactive 的意图见
     // src/__tests__/window-state-restore/popout-restore-focus.spec.ts)
     expect(p.focused).toBe(false);
-    if (await appHasOsFocus(a)) expect((await mainWindowState(a)).focused).toBe(true);
-    else test.info().annotations.push({ type: 'focus', description: `restart ${restart}: 应用不在前台,跳过「主窗有焦点」` });
+    await expectOsFocus(a, async () => (await mainWindowState(a)).focused);
   }
 });
 

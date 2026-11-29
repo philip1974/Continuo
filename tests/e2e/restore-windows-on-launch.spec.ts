@@ -64,13 +64,14 @@ function focusedSeq(a: ElectronApplication): Promise<string | null> {
   });
 }
 
-async function focusSeq(a: ElectronApplication, seq: string): Promise<void> {
+/** 把系统焦点给到该窗口;应用拿不到系统焦点(别的应用在前台)→ false(见 expectOsFocus),窗口间的「最后活动」顺序就没设上。 */
+async function focusSeq(a: ElectronApplication, seq: string): Promise<boolean> {
   await a.evaluate(({ BrowserWindow }, s) => {
     BrowserWindow.getAllWindows()
       .find((w) => new URL(w.webContents.getURL()).searchParams.get('windowSeq') === s)!
       .focus();
   }, seq);
-  await expectOsFocus(a, () => focusedSeq(a), seq);
+  return expectOsFocus(a, () => focusedSeq(a), seq);
 }
 
 /** 关掉 Playwright 的焦点模拟后,该页面 document 是否真有焦点。 */
@@ -115,28 +116,37 @@ test('两个主窗口各开一个文件夹 → 退出重启两个都恢复(各�
   const [main, second] = await openTwoWindows(a);
   const mainSeq = seqOf(main);
   const secondSeq = seqOf(second);
-  // 最后活动的是主窗(新窗建出时抢了焦点,再切回主窗)
-  await focusSeq(a, mainSeq);
+  // 最后活动的是主窗(新窗建出时抢了焦点,再切回主窗)。应用拿不到系统焦点时「最后活动」没设上:只查与焦点无关的部分(两个窗口都
+  // 恢复、各自的文件夹),焦点相关的断言记 annotation 跳过,不中止后面的第二轮(第七十五轮审计 A3)
+  const mainFocused = await focusSeq(a, mainSeq);
   await quit(a);
 
-  expect(persisted().openWindowSeqs).toEqual([Number(secondSeq), Number(mainSeq)]);
+  const open = persisted().openWindowSeqs;
+  if (mainFocused) expect(open).toEqual([Number(secondSeq), Number(mainSeq)]);
+  else expect([...(open ?? [])].sort()).toEqual([Number(secondSeq), Number(mainSeq)].sort());
 
   a = await launch();
   const bySeq = await restoredWindows(a, 2);
   await expect(explorerSidebar(bySeq.get(mainSeq)!)).toContainText('alpha.txt', { timeout: 15_000 });
   await expect(explorerSidebar(bySeq.get(secondSeq)!)).toContainText('bravo.txt', { timeout: 15_000 });
-  await expectOsFocus(a, () => focusedSeq(a), mainSeq);
-  await expectOsFocus(a, () => realHasFocus(bySeq.get(mainSeq)!));
-  await expect.poll(() => realHasFocus(bySeq.get(secondSeq)!)).toBe(false);
+  if (mainFocused) {
+    await expectOsFocus(a, () => focusedSeq(a), mainSeq);
+    await expectOsFocus(a, () => realHasFocus(bySeq.get(mainSeq)!));
+    await expect.poll(() => realHasFocus(bySeq.get(secondSeq)!)).toBe(false);
+  }
 
   // 再来一轮:这次最后活动的是第二个窗口 → 重启后焦点在它
-  await focusSeq(a, secondSeq);
+  const secondFocused = await focusSeq(a, secondSeq);
   await quit(a);
   a = await launch();
   const again = await restoredWindows(a, 2);
-  await expectOsFocus(a, () => focusedSeq(a), secondSeq);
-  await expectOsFocus(a, () => realHasFocus(again.get(secondSeq)!));
-  await expect.poll(() => realHasFocus(again.get(mainSeq)!)).toBe(false);
+  await expect(explorerSidebar(again.get(mainSeq)!)).toContainText('alpha.txt', { timeout: 15_000 });
+  await expect(explorerSidebar(again.get(secondSeq)!)).toContainText('bravo.txt', { timeout: 15_000 });
+  if (secondFocused) {
+    await expectOsFocus(a, () => focusedSeq(a), secondSeq);
+    await expectOsFocus(a, () => realHasFocus(again.get(secondSeq)!));
+    await expect.poll(() => realHasFocus(again.get(mainSeq)!)).toBe(false);
+  }
 });
 
 test('用户先关掉一个窗口再退出 → 重启只恢复退出时开着的那个(关掉的立即移出记录)', async () => {

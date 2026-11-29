@@ -158,7 +158,8 @@ test('编辑 → 切换行注释:作用于获焦窗口的活动文本编辑器;p
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('popout=1'))?.focus();
   });
-  await expectPageOsFocus(app, child);
+  // 下面的菜单命令都作用于获焦窗口:应用拿不到系统焦点(别的应用在前台,已记 annotation)时没法验证,到此为止(前面的断言已跑完)
+  if (!(await expectPageOsFocus(app, child))) return;
 
   await clickMenu(app, EDIT, 'editor.action.commentLine', true);
   await expect(childCm).toContainText('// let child = 2;');
