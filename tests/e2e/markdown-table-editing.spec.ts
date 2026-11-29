@@ -1,0 +1,164 @@
+// Markdown 编辑模式(Milkdown)的表格与结构化编辑(第七十二轮审计 B 组 1 / 2 / 3 / 4 / 5 / 7 / 8):
+//  - 单元格里粘贴多行纯文本 / 纯文本列表 / 多段 HTML → 保存、重开后表格行列不变;
+//  - 点击另一个单元格的文字 → 光标在点击处,打字不替换整格;
+//  - 段首 Tab 不写出 `&#x20;`;格内回车到下一行;宽表格自己横向滚动、Tab 到最后一列时露出来;
+//  - 任务勾选框的读屏语义与 ⌘Enter 切换;⌥↑ 移动列表项。
+// 见 src/__tests__/milkdown-table-editing/、src/__tests__/milkdown-list-keys/。
+import { readFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { Locator, Page } from '@playwright/test';
+import { test, expect } from './fixtures/with-workspace';
+import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
+
+const PM = 'main .milkdown .ProseMirror';
+
+async function openInEdit(window: Page, workspaceRoot: string, name: string, content: string): Promise<string> {
+  const file = path.join(workspaceRoot, name);
+  writeFileSync(file, content);
+  await openWorkspaceFile(window, [name]);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await expect(window.locator(PM)).toBeVisible({ timeout: 10_000 });
+  return file;
+}
+
+async function save(window: Page): Promise<void> {
+  await window.keyboard.press('ControlOrMeta+KeyS');
+}
+
+/** 点在元素文字末尾(右缘内侧)再按 End。 */
+async function caretAtEnd(window: Page, target: Locator): Promise<void> {
+  const box = (await target.boundingBox())!;
+  await window.mouse.click(box.x + box.width - 3, box.y + box.height / 2);
+  await window.keyboard.press('End');
+}
+
+/** 向焦点元素派发带剪贴板数据的 paste 事件(不碰系统剪贴板)。 */
+async function paste(window: Page, data: Record<string, string>): Promise<void> {
+  await window.evaluate((d) => {
+    const dt = new DataTransfer();
+    for (const [k, v] of Object.entries(d)) dt.setData(k, v);
+    document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, data);
+}
+
+/** 编辑区第一张表的各行各格文字。 */
+function tableRows(window: Page): Promise<string[][]> {
+  return window
+    .locator(`${PM} table.children tr`)
+    .evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => (c as HTMLElement).innerText.trim())));
+}
+
+const TABLE_DOC = ['# T', '', '| Name | Value |', '| --- | --- |', '| apple | 100 |', '| banana | 200 |', '', 'tail', ''].join('\n');
+
+test('单元格里粘贴多行纯文本 / 列表 / 多段 HTML:保存、重开后表格行列不变,分隔行原样', async ({ window, workspaceRoot }) => {
+  const cases: ReadonlyArray<readonly [string, Record<string, string>, string]> = [
+    ['a.md', { 'text/plain': 'line1\nline2\nline3' }, 'appleline1 line2 line3'],
+    ['b.md', { 'text/plain': '- item1\n- item2' }, 'appleitem1 item2'],
+    ['c.md', { 'text/plain': 'para1\n\npara2', 'text/html': '<p>para1</p><p>para2</p>' }, 'applepara1 para2'],
+  ];
+  for (const [name, data, cell] of cases) {
+    const file = await openInEdit(window, workspaceRoot, name, TABLE_DOC);
+    await caretAtEnd(window, window.locator(`${PM} td`, { hasText: /^apple$/ }));
+    await paste(window, data);
+    const expected = [
+      ['Name', 'Value'],
+      [cell, '100'],
+      ['banana', '200'],
+    ];
+    await expect.poll(() => tableRows(window)).toEqual(expected);
+    await save(window);
+    await expect
+      .poll(() => readFile(file, 'utf8'))
+      .toBe(['# T', '', '| Name | Value |', '| --- | --- |', `| ${cell} | 100 |`, '| banana | 200 |', '', 'tail', ''].join('\n'));
+    // 重开(预览):同样的行列
+    await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+    await expect.poll(() => tableRows(window)).toEqual(expected);
+  }
+});
+
+test('点击另一个单元格的文字:光标在点击处,打字插入而不是替换整格;回车到下一行同列', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(
+    window,
+    workspaceRoot,
+    'click.md',
+    ['| Name | Value |', '| :--- | ---: |', '| hello world foo | 1 |', '| b | 2 |', '', 'tail', ''].join('\n'),
+  );
+  await caretAtEnd(window, window.locator(`${PM} td`, { hasText: /^b$/ }));
+  const td = window.locator(`${PM} td`, { hasText: 'hello world foo' });
+  const box = (await td.boundingBox())!;
+  await window.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => window.evaluate(() => document.getSelection()!.toString())).toBe('');
+  await window.keyboard.type('Q');
+  await expect(td).toContainText('hello');
+  await expect(td).toContainText('foo');
+  await expect(td).toContainText('Q');
+  // 格内回车:到下一行同一列,不跳出表格
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('E');
+  await expect.poll(() => tableRows(window)).toEqual([
+    ['Name', 'Value'],
+    [expect.stringContaining('Q'), '1'],
+    ['bE', '2'],
+  ]);
+  await expect(window.locator(`${PM} > p`)).toHaveText(['tail']);
+  await save(window);
+  await expect.poll(async () => (await readFile(file, 'utf8')).split('\n')[3]).toBe('| bE | 2 |');
+});
+
+test('段首 Tab 不写出 `&#x20;`;⌥↑ 移动列表项;任务勾选框是 checkbox,⌘Enter 切换', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(
+    window,
+    workspaceRoot,
+    'list.md',
+    ['# L', '', 'Para text here', '', '1. first', '2. second', '', '- [ ] todo one', '', 'tail', ''].join('\n'),
+  );
+  const para = window.locator(`${PM} p`, { hasText: /^Para text here$/ });
+  const pb = (await para.boundingBox())!;
+  await window.mouse.click(pb.x + 2, pb.y + pb.height / 2);
+  await window.keyboard.press('Home');
+  await window.keyboard.press('Tab');
+  await caretAtEnd(window, window.locator(`${PM} li p`, { hasText: /^second$/ }));
+  await window.keyboard.press('Alt+ArrowUp');
+  const box = window.locator(`${PM} li .label-wrapper[role="checkbox"]`);
+  await expect(box).toHaveCount(1);
+  await expect(box).toHaveAttribute('aria-checked', 'false');
+  await expect(box).toHaveAttribute('aria-label', /^(任务已完成|Task done|작업 완료)$/);
+  await caretAtEnd(window, window.locator(`${PM} li p`, { hasText: /^todo one$/ }));
+  await window.keyboard.press('ControlOrMeta+Enter');
+  await expect(box).toHaveAttribute('aria-checked', 'true');
+  await save(window);
+  await expect
+    .poll(() => readFile(file, 'utf8'))
+    .toBe(['# L', '', 'Para text here', '', '1. second', '2. first', '', '- [x] todo one', '', 'tail', ''].join('\n'));
+});
+
+test('宽表格:表格自己横向滚动(整篇不横移),Tab 到最后一列时所在格露出来', async ({ window, workspaceRoot }) => {
+  const cols = 12;
+  const row = (f: (i: number) => string): string => `| ${Array.from({ length: cols }, (_, i) => f(i)).join(' | ')} |`;
+  await openInEdit(
+    window,
+    workspaceRoot,
+    'wide.md',
+    ['# W', '', row((i) => `Column${i}`), row(() => '---'), row((i) => `value-long-text-${i}`), '', 'tail', ''].join('\n'),
+  );
+  const info = () =>
+    window.locator(`${PM} .milkdown-table-block .table-wrapper`).evaluate((w) => {
+      const cs = getComputedStyle(w);
+      const pm = w.closest('.ProseMirror')!;
+      let docScroll = 0;
+      for (let e: Element | null = pm; e; e = e.parentElement) docScroll = Math.max(docScroll, e.scrollLeft);
+      const last = w.querySelector('tbody tr:nth-child(2) td:last-child')!.getBoundingClientRect();
+      const box = w.getBoundingClientRect();
+      return {
+        overflowX: cs.overflowX,
+        scrolls: w.scrollWidth > w.clientWidth,
+        docScroll,
+        lastVisible: last.right <= box.right + 1 && last.left >= box.left - 1,
+      };
+    });
+  await expect.poll(info).toMatchObject({ overflowX: 'auto', scrolls: true, docScroll: 0, lastVisible: false });
+  await window.locator(`${PM} td`).first().click();
+  for (let i = 0; i < cols - 1; i += 1) await window.keyboard.press('Tab');
+  await expect.poll(info).toMatchObject({ docScroll: 0, lastVisible: true });
+});

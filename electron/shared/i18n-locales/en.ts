@@ -1007,6 +1007,16 @@ export const en = {
   'panels.editor.md.toolbar.link': 'Link',
   'panels.editor.md.toolbar.math': 'Inline math',
   'panels.editor.md.link.placeholder': 'Paste link…',
+  'panels.editor.md.table.alignColLeft': 'Align column left',
+  'panels.editor.md.table.alignColCenter': 'Align column center',
+  'panels.editor.md.table.alignColRight': 'Align column right',
+  'panels.editor.md.table.deleteCol': 'Delete column',
+  'panels.editor.md.table.deleteRow': 'Delete row',
+  'panels.editor.md.table.addRow': 'Add row',
+  'panels.editor.md.table.addCol': 'Add column',
+  'panels.editor.md.table.colHandle': 'Column options',
+  'panels.editor.md.table.rowHandle': 'Row options',
+  'panels.editor.md.task.done': 'Task done',
 
   // permissions.* (3)
   'permissions.agent.terminal_create_session': 'open a new terminal',

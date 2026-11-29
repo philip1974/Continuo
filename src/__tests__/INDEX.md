@@ -1576,6 +1576,15 @@
 - [`no-dangling-import.spec.ts`](./migration-step2-buffer-merge/no-dangling-import.spec.ts)
 - [`replay-completeness.spec.ts`](./migration-step2-buffer-merge/replay-completeness.spec.ts)
 
+## [milkdown-list-keys](./milkdown-list-keys/README.md)
+
+- [`list-keys.spec.tsx`](./milkdown-list-keys/list-keys.spec.tsx)
+
+## [milkdown-table-editing](./milkdown-table-editing/README.md)
+
+- [`table-block-patches.spec.tsx`](./milkdown-table-editing/table-block-patches.spec.tsx)
+- [`table-editing.spec.tsx`](./milkdown-table-editing/table-editing.spec.tsx)
+
 ## [ndjson-line-decoder (E135)](./ndjson-line-decoder/README.md)
 
 - [`ndjson-line-decoder.spec.ts`](./ndjson-line-decoder/ndjson-line-decoder.spec.ts)

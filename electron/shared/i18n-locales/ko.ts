@@ -981,6 +981,16 @@ export const ko: Record<TranslationKey, string> = {
   'panels.editor.md.toolbar.link': '링크',
   'panels.editor.md.toolbar.math': '인라인 수식',
   'panels.editor.md.link.placeholder': '링크 붙여넣기…',
+  'panels.editor.md.table.alignColLeft': '열 왼쪽 정렬',
+  'panels.editor.md.table.alignColCenter': '열 가운데 정렬',
+  'panels.editor.md.table.alignColRight': '열 오른쪽 정렬',
+  'panels.editor.md.table.deleteCol': '열 삭제',
+  'panels.editor.md.table.deleteRow': '행 삭제',
+  'panels.editor.md.table.addRow': '행 추가',
+  'panels.editor.md.table.addCol': '열 추가',
+  'panels.editor.md.table.colHandle': '열 옵션',
+  'panels.editor.md.table.rowHandle': '행 옵션',
+  'panels.editor.md.task.done': '작업 완료',
 
   // permissions.*
   'permissions.agent.terminal_create_session': '새 터미널 열기',

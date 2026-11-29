@@ -73,7 +73,9 @@ import { configureMarkdownStyle } from './milkdown-markdown-style';
 import { configureSourceBlocks } from './milkdown-source-blocks';
 import { configureMarkdownMath } from './milkdown-math';
 import { markdownWritingKeys } from './milkdown-writing-keys';
-import { imagePasteSchema, pasteHistoryBoundary } from './milkdown-paste';
+import { imagePasteSchema, pasteHistoryBoundary, tableCellAlignmentSchema, tableHeaderAlignmentSchema } from './milkdown-paste';
+import { tableBlockConfig } from '@milkdown/kit/component/table-block';
+import { listItemBlockConfig } from '@milkdown/kit/component/list-item-block';
 import {
   escapeRegExp,
   forgetMarkdownFindSession,
@@ -132,6 +134,24 @@ interface MilkdownEditorProps {
   onWriteBack?: (markdown: string, base: string) => void;
   /** 编辑器视图就绪(Crepe 异步创建完成)时回调(EditorPanel 据此收起较大文件的「正在渲染」提示)。 */
   onViewReady?: () => void;
+}
+
+const TABLE_BUTTON_LABELS: Readonly<Record<string, TranslationKey>> = {
+  align_col_left: 'panels.editor.md.table.alignColLeft',
+  align_col_center: 'panels.editor.md.table.alignColCenter',
+  align_col_right: 'panels.editor.md.table.alignColRight',
+  delete_col: 'panels.editor.md.table.deleteCol',
+  delete_row: 'panels.editor.md.table.deleteRow',
+  add_row: 'panels.editor.md.table.addRow',
+  add_col: 'panels.editor.md.table.addCol',
+  col_drag_handle: 'panels.editor.md.table.colHandle',
+  row_drag_handle: 'panels.editor.md.table.rowHandle',
+};
+
+/** 表格块按钮 / 句柄的可访问名称(按上游 renderButton 的类型名)。 */
+function tableButtonLabel(type: string): string | undefined {
+  const key = TABLE_BUTTON_LABELS[type];
+  return key ? t(key) : undefined;
 }
 
 /** 斜杠菜单(BlockEdit)分组与条目名;icon 不传,沿用 Crepe 默认。 */
@@ -458,6 +478,15 @@ function CrepeEditor({
     // 粘贴前后断开撤销;粘贴网页 HTML 时图片 title 不取 alt(代码块语言见 milkdown-math 的代码块 schema)。BDD: src/__tests__/editor-clipboard/
     crepe.editor.use(pasteHistoryBoundary);
     crepe.editor.use(imagePasteSchema);
+    // 粘贴 HTML 表格:没有对齐的列不写成 `:-`(第七十二轮审计 B10)。BDD: src/__tests__/milkdown-table-editing/
+    crepe.editor.use(tableCellAlignmentSchema);
+    crepe.editor.use(tableHeaderAlignmentSchema);
+    // 表格句柄 / 按钮与任务勾选框的可访问名称(构建期补丁读这两个配置项,见 scripts/vite-milkdown-link-href)。BDD 同上、
+    // src/__tests__/milkdown-list-keys/
+    crepe.editor.config((ctx) => {
+      ctx.update(tableBlockConfig.key, (prev) => ({ ...prev, continuoButtonLabel: tableButtonLabel }));
+      ctx.update(listItemBlockConfig.key, (prev) => ({ ...prev, continuoTaskLabel: () => t('panels.editor.md.task.done') }));
+    });
 
     // Markdown 图片:image 节点换成自定义视图 —— 相对路径按文档目录解析、经受控通道(仅工作区内)加载,失败给 alt 占位;
     // 只换 DOM 视图,src 原样留在文档里(序列化不变)。按 slice 名 'nodeView' 注册(@milkdown/kit 非直接依赖,

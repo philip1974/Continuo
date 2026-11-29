@@ -973,6 +973,16 @@ export const zh: Record<TranslationKey, string> = {
   'panels.editor.md.toolbar.link': '链接',
   'panels.editor.md.toolbar.math': '行内公式',
   'panels.editor.md.link.placeholder': '粘贴链接…',
+  'panels.editor.md.table.alignColLeft': '列左对齐',
+  'panels.editor.md.table.alignColCenter': '列居中',
+  'panels.editor.md.table.alignColRight': '列右对齐',
+  'panels.editor.md.table.deleteCol': '删除列',
+  'panels.editor.md.table.deleteRow': '删除行',
+  'panels.editor.md.table.addRow': '添加行',
+  'panels.editor.md.table.addCol': '添加列',
+  'panels.editor.md.table.colHandle': '列操作',
+  'panels.editor.md.table.rowHandle': '行操作',
+  'panels.editor.md.task.done': '任务已完成',
 
   // permissions.*
   'permissions.agent.terminal_create_session': '新建一个终端',

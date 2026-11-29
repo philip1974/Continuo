@@ -10,6 +10,7 @@
 //    再按该块自己的写法覆盖(milkdown-source-blocks)。
 //  - 不写 `<br />` 空行占位:去掉 commonmark 预设的 remarkPreserveEmptyLine(连按两次回车留下的空段落序列化时丢弃);
 //    手写的 `<br />` 作为 HTML 原样保留。
+//  - 表格单元格文字里的换行写成空格(一格只能在一行里,见 withSingleLineCells)。
 //  - 少转义:`2 * 3`(两侧空白的 `*`)与 `snake_case`(词内 `_`)不会被解析成强调,文中 `[x]`(后面不是 `(` / `[` / `:`)
 //    不会成为链接,都不加反斜杠。
 // 引用式链接定义无法保留(Milkdown 解析时把 `[text][ref]` 内联、删掉 `[ref]: …`;schema 没有对应节点),
@@ -358,6 +359,21 @@ function withoutEmptyParagraphs(node: MdParent): MdParent {
   return { ...node, children };
 }
 
+/**
+ * 表格单元格里文字的换行换成空格(原树不动,有改动才返回新树;第七十二轮审计 B1)。GFM 的一格只能在一行里:换行原样写出会把表格行拆断,
+ * 重新打开后行列错位。格内粘贴已压成一行(milkdown-table-editing),这里兜底其余来源。
+ */
+export function withSingleLineCells(node: MdParent, inCell = false): MdParent {
+  const leaf = node as MdParent & { value?: unknown };
+  if (inCell && node.type === 'text' && typeof leaf.value === 'string' && /[\r\n]/.test(leaf.value)) {
+    return { ...node, value: leaf.value.replace(/[ \t]*(?:\r\n|\r|\n)[ \t]*/g, ' ') } as MdParent;
+  }
+  if (!node.children) return node;
+  const cell = inCell || node.type === 'tableCell';
+  const children = node.children.map((c) => withSingleLineCells(c, cell));
+  return children.every((c, i) => c === node.children![i]) ? node : { ...node, children };
+}
+
 type TextHandler = (node: unknown, parent: unknown, state: unknown, info: { readonly after?: string }) => string;
 
 /** remark 插件:首次解析(挂载时的初始内容)时按原文推断风格写进 stringify 设置;序列化前丢弃空段落。 */
@@ -381,7 +397,7 @@ const markdownStylePlugin = $remark('continuoMarkdownStyle', () => function cont
   const compile = self.compiler;
   if (compile) {
     self.compiler = (tree, file) => {
-      const clean = withoutEmptyParagraphs(tree);
+      const clean = withSingleLineCells(withoutEmptyParagraphs(tree));
       if (settings!.continuoAutolink === 'literal') {
         writeBareLinks(clean, settings!.continuoHardBreak === 'spaces' ? '  \n' : '\\\n', (markdown) => self.parse(markdown));
       }

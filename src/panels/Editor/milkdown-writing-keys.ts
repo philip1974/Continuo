@@ -10,9 +10,13 @@
 //  - 拆段(回车)落在空白前:新段段首的空格 / 制表符去掉(CommonMark 段首空白不属于内容;否则保存成 `&#x20;tail`,编辑器里
 //    却显示成空格开头)。与回车同一步撤销。全角空格(U+3000)等不是 Markdown 空白,保留;落在行内代码里不删(代码内容)。
 //  - 表格里 Tab:下一格;最后一格 → 在表格末尾加一行并进入其首格(不再由缩进插件在格内插 4 个空格)。⇧Tab:上一格;首格 → 不动。
+//  - 表格、代码块之外的 Tab 不插空格(Crepe 的缩进插件在光标处插 4 个空格,段首的保存成 `&#x20;   `、重新打开就没了;Typora 的 Tab
+//    只是缩进列表):列表项里 → 缩进(sink;缩不进去 —— 首项 / 已到最深 —— 就不动),其余位置不动(按键仍被吞掉,焦点不离开编辑区)。
+//  - 表格编辑(格内粘贴压成一行、回车到下一行、行列快捷键、复制格子成 TSV、换格露出)见 milkdown-table-editing;⌥↑ / ⌥↓ 移动块 /
+//    列表项 / 表格行、⌘Enter 切换任务勾选见 milkdown-block-move。
 
 import { linkTooltipAPI, linkTooltipState } from '@milkdown/kit/component/link-tooltip';
-import { linkSchema } from '@milkdown/kit/preset/commonmark';
+import { linkSchema, listItemSchema } from '@milkdown/kit/preset/commonmark';
 import { addRowWithAlignment } from '@milkdown/kit/preset/gfm';
 import { prosePluginsCtx, remarkCtx, SchemaReady } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
@@ -23,7 +27,19 @@ import { AddMarkStep, ReplaceStep } from '@milkdown/kit/prose/transform';
 import { createAutolinkFollower, type ParseMarkdown } from './milkdown-autolink-follow';
 import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/tables';
 import type { EditorView } from '@milkdown/kit/prose/view';
+import { sinkListItem } from '@milkdown/kit/prose/schema-list';
 import { pasteEditorCopyAsMarkdown } from './milkdown-paste';
+import { moveBlock, toggleTaskItem } from './milkdown-block-move';
+import {
+  cellSelectionText,
+  createCellReveal,
+  pasteIntoTableCell,
+  tableDeleteColumn,
+  tableDeleteRow,
+  tableEnter,
+  tableInsertColumn,
+  tableInsertRow,
+} from './milkdown-table-editing';
 
 /** 剪贴板纯文本是否单个 URL(两端空白忽略;中间不得有空白)。 */
 export function pastedUrl(text: string): string | null {
@@ -81,6 +97,20 @@ function tableTab(ctx: Ctx, dir: 1 | -1, state: EditorState, dispatch?: EditorVi
   const rect = selectedRect(state);
   dispatch(addRowWithAlignment(ctx, state.tr, rect, rect.bottom).scrollIntoView());
   goToNextCell(1)(view.state, view.dispatch);
+  return true;
+}
+
+/** 表格、代码块之外的 Tab:列表项里缩进(缩不进去不动),其余不动;都吞掉按键(不交给插空格的缩进插件)。 */
+function plainTab(ctx: Ctx, state: EditorState, dispatch?: EditorView['dispatch']): boolean {
+  const { $from } = state.selection;
+  if ($from.parent.type.spec.code) return false;
+  const item = listItemSchema.type(ctx);
+  for (let d = $from.depth; d > 0; d -= 1) {
+    if ($from.node(d).type === item) {
+      sinkListItem(item)(state, dispatch);
+      return true;
+    }
+  }
   return true;
 }
 
@@ -152,8 +182,20 @@ function pasteUrlAsLink(ctx: Ctx, view: EditorView, event: ClipboardEvent): bool
 function createWritingKeysPlugin(ctx: Ctx): Plugin {
   const keydown = keydownHandler({
     'Mod-k': (_state, _dispatch, view) => (view ? openLinkEditor(ctx, view) : false),
-    Tab: (state, dispatch, view) => tableTab(ctx, 1, state, dispatch, view),
+    Tab: (state, dispatch, view) => tableTab(ctx, 1, state, dispatch, view) || plainTab(ctx, state, dispatch),
     'Shift-Tab': (state, dispatch, view) => tableTab(ctx, -1, state, dispatch, view),
+    Enter: (state, dispatch) => tableEnter(ctx, state, dispatch),
+    'Mod-Enter': toggleTaskItem,
+    'Mod-Alt-Enter': tableInsertRow(ctx, true),
+    'Mod-Alt-Shift-Enter': tableInsertRow(ctx, false),
+    'Mod-Shift-Backspace': tableDeleteRow,
+    'Mod-Alt-Shift-Backspace': tableDeleteColumn,
+    'Mod-Alt-Shift-ArrowRight': tableInsertColumn(true),
+    'Mod-Alt-Shift-ArrowLeft': tableInsertColumn(false),
+    'Alt-ArrowUp': moveBlock(-1),
+    'Alt-ArrowDown': moveBlock(1),
+    'Mod-Alt-ArrowUp': moveBlock(-1, true),
+    'Mod-Alt-ArrowDown': moveBlock(1, true),
   });
   // 链接框确认后 Crepe 在下一帧直接 DOM focus 编辑区(不经 view.focus,链接框聚焦期间 DOM 选区没跟着收起):这次聚焦时
   // 按 state 里已收起的选区写回 DOM 选区,否则随后的 selectionchange 把光标读成文首
@@ -170,7 +212,8 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
     key: writingKeysKey,
     view: (view) => {
       follower.setView(view);
-      return { destroy: () => follower.setView(null) };
+      const reveal = createCellReveal();
+      return { update: (v, prev) => reveal.update(v, prev), destroy: () => follower.setView(null) };
     },
     appendTransaction: (trs, old, state) => {
       const tr = collapseConfirmedLink(ctx, trs, state);
@@ -200,8 +243,14 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
         },
       },
       handleKeyDown: (view, event) => view.editable && keydown(view, event),
-      // 选中文字粘贴 URL → 加链接;否则从代码编辑器复制来的内容按纯文本当 Markdown 解析(不用随附的高亮 HTML;见 milkdown-paste)
-      handlePaste: (view, event) => pasteUrlAsLink(ctx, view, event) || pasteEditorCopyAsMarkdown(ctx, view, event),
+      // 选中文字粘贴 URL → 加链接;单元格里 → 压成一段行内内容;否则从代码编辑器复制来的内容按纯文本当 Markdown 解析(不用随附的
+      // 高亮 HTML;见 milkdown-paste)
+      handlePaste: (view, event) =>
+        pasteUrlAsLink(ctx, view, event) ||
+        pasteIntoTableCell(ctx, view, event) ||
+        pasteEditorCopyAsMarkdown(ctx, view, event),
+      // 复制多个单元格:纯文本写成 TSV;其余('')交给剪贴板插件
+      clipboardTextSerializer: (_slice, view) => cellSelectionText(view.state.selection) ?? '',
     },
   });
 }

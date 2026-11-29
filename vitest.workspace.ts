@@ -87,6 +87,7 @@ const CI_WINDOWS_UNIT_EXCLUDE =
 const MILKDOWN_PATCHED_INCLUDE = [
   'src/__tests__/editor-markdown-link-href/**/*.spec.ts',
   'src/__tests__/editor-markdown-ime-composition/**/*.spec.ts',
+  'src/__tests__/milkdown-table-editing/table-block-patches.spec.tsx',
 ];
 
 export default defineWorkspace([

@@ -10,6 +10,8 @@
 //   每块按其原文块自己的写法序列化(列表符号、编号、标题、围栏……);列表逐项、表格逐行再找原文(未改的项 / 行原样,改动的
 //   项按原列表的符号与编号写、改动的行按原表格的竖线 / 空格 / 对齐写,分隔行列数与对齐未变则原样),拼好后用同一解析器
 //   试解析,结构与当前块不同就退回 remark。其余情形(拆分 / 合并 / 插入)整段走 remark,块间写一个空行。
+//  - 所有写法试解析都与当前块不同时,先取块结构不变(块数、类型、表格行列数)的写法;被改动的表格连结构都保不住 → 写回该表原文
+//   (不写出拆断 / 合并表格行的源码)。表格列数与对齐未变时分隔行沿用原文(`---` 不变成 `-`)。
 //  - 两个列表(或列表与代码块)变成相邻而原文不相邻时并入 remark 那一段(原样拼接会让它们合并成一个列表)。原文最后一块是
 //   没闭合的围栏代码块且后面又有块时也不原样写(它会吞掉后面的内容)。
 //  - 嵌套更深的结构(列表项里的子列表、引用里的块)不再逐层原样:所在列表项 / 引用被改动时按风格推断重写(见 milkdown-markdown-style)。
@@ -593,6 +595,27 @@ const RUN_FALLBACKS: ReadonlyArray<Readonly<Record<string, unknown>>> = [
   { ...SAFE_STYLE, continuoInlineCodeEol: 'keep' },
 ];
 
+/** 块结构相同:类型相同;表格还要行数、各行格数相同。 */
+function sameShape(a: PmNode, b: PmNode): boolean {
+  if (a.type !== b.type) return false;
+  if (a.type.name !== 'table') return true;
+  if (a.childCount !== b.childCount) return false;
+  for (let i = 0; i < a.childCount; i += 1) if (a.child(i).childCount !== b.child(i).childCount) return false;
+  return true;
+}
+
+/** 写出的表格 `out` 与原文表格 `orig` 列数、各列对齐相同 → 分隔行换回原文那行。 */
+function keepDelimiterLine(out: string, orig: string): string {
+  const lines = out.split('\n');
+  const origDelim = orig.split(/\r?\n/)[1]?.trimEnd();
+  if (lines.length < 2 || !origDelim) return out;
+  const a = splitTableRow(lines[1]!).map(alignOf);
+  const b = splitTableRow(origDelim).map(alignOf);
+  if (a.length !== b.length || a.some((al, i) => al !== b[i])) return out;
+  lines[1] = origDelim;
+  return lines.join('\n');
+}
+
 function createSerializers(ctx: Ctx, bound: Bound, base: Serializer): Serializers {
   const remark = ctx.get(remarkCtx) as unknown as ProcessorLike;
   const docOf = (nodes: readonly PmNode[]): PmNode => nodes[0]!.type.schema.topNodeType.create(null, nodes);
@@ -612,14 +635,22 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer): Serializer
       Object.assign(settings, saved);
     }
   };
+  const parseKids = (markdown: string): PmNode[] | null => {
+    try {
+      return blockChildren(ctx.get(parserCtx)(markdown) as PmNode);
+    } catch {
+      return null;
+    }
+  };
   // 拼出的块按同一解析器解析回来须与当前块(们)写法相同
   const roundTripsAll = (markdown: string, nodes: readonly PmNode[]): boolean => {
-    try {
-      const kids = blockChildren(ctx.get(parserCtx)(markdown) as PmNode);
-      return kids.length === nodes.length && kids.every((kid, i) => sameBlock(kid, nodes[i]!));
-    } catch {
-      return false;
-    }
+    const kids = parseKids(markdown);
+    return !!kids && kids.length === nodes.length && kids.every((kid, i) => sameBlock(kid, nodes[i]!));
+  };
+  // 退一步:块结构相同(块数、类型、表格行列数),只是块内写法有出入
+  const sameShapeAll = (markdown: string, nodes: readonly PmNode[]): boolean => {
+    const kids = parseKids(markdown);
+    return !!kids && kids.length === nodes.length && kids.every((kid, i) => sameShape(kid, nodes[i]!));
   };
   const roundTrips = (markdown: string, node: PmNode): boolean => roundTripsAll(markdown, [node]);
   const { source } = bound;
@@ -629,11 +660,14 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer): Serializer
     run: (nodes) => {
       const plain = write(nodes);
       if (roundTripsAll(plain, nodes)) return plain;
+      const tried = [plain];
       for (const fallback of RUN_FALLBACKS) {
         const out = withStyle(fallback, () => write(nodes));
         if (roundTripsAll(out, nodes)) return out;
+        tried.push(out);
       }
-      return plain;
+      // 都不完全相同:优先块结构不变的写法(表格不拆行 / 不并表)
+      return tried.find((out) => sameShapeAll(out, nodes)) ?? plain;
     },
     one: (node, cp) => {
       // 表格不就地改:对齐的表格改了列宽要整表重排(serializeTable)
@@ -641,33 +675,41 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer): Serializer
       if (spliced !== null) return spliced;
       cp.style ??= inferMarkdownStyleParts(cp.md, source);
       const style = cp.style;
+      const isTable = node.type.name === 'table';
+      // 表格:列数与对齐未变时分隔行沿用原文(remark 写 `-`,原文 `---`)
+      const writeOne = (): string => (isTable ? keepDelimiterLine(write([node]), source.slice(cp.from, cp.to)) : write([node]));
       const styled = withStyle(style, () => {
-        const plain = write([node]);
-        const deep = node.type.name === 'table' || isList(node);
+        const plain = writeOne();
+        const deep = isTable || isList(node);
         if (!deep) return plain;
         if (cp.children === undefined) cp.children = pairLevel(cp.node, cp.md, source, cp.from, cp.to);
         const level = cp.children;
         if (!level) return plain;
-        const custom =
-          node.type.name === 'table'
+        const custom = isTable
             ? serializeTable(source, level, node, plain)
             : serializeList(cp, level, node, source, (list) => write([list]));
         return custom !== null && custom !== plain && roundTrips(custom, node) ? custom : plain;
       });
       if (roundTrips(styled, node)) return styled;
       // 安全网:按原文写法(块风格推断、裸链接、`$` 不转义……)写出的块解析回来与当前块不同 → 依次退回:同写法但保留行内代码里的
-      // 换行、全文风格的 remark 默认写法、保守写法(`<url>`、`$` 与反引号一律转义;再加保留换行);都不行仍用原文写法
+      // 换行、全文风格的 remark 默认写法、保守写法(`<url>`、`$` 与反引号一律转义;再加保留换行);都不完全相同 → 取第一个块结构
+      // 不变的写法(块数、类型、表格行列数相同);连结构都变了:表格写回原文(会改变表格结构的源码把别的行一起拆断 / 并错,
+      // 编辑器里的这次改动不落盘,好过毁掉整张表),其余仍用原文写法
       const fallbacks: ReadonlyArray<Readonly<Record<string, unknown>>> = [
         { ...style, continuoInlineCodeEol: 'keep' },
         {},
         SAFE_STYLE,
         { ...SAFE_STYLE, continuoInlineCodeEol: 'keep' },
       ];
+      const tried = [styled];
       for (const fallback of fallbacks) {
-        const out = withStyle(fallback, () => write([node]));
+        const out = withStyle(fallback, writeOne);
         if (roundTrips(out, node)) return out;
+        tried.push(out);
       }
-      return styled;
+      const shaped = tried.find((out) => sameShapeAll(out, [node]));
+      if (shaped !== undefined) return shaped;
+      return isTable ? source.slice(cp.from, cp.to) : styled;
     },
   };
 }

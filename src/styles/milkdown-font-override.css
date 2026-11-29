@@ -55,9 +55,14 @@
 }
 
 /* 表格:prosemirror-tables 默认 table-layout: fixed + width 100%,列宽均分,窄宽下长单词被拆开。
- * 改为按内容分配列宽(列不窄于最长单词),放不下时由 .tableWrapper 横向滚动。 */
+ * 改为按内容分配列宽(列不窄于最长单词),放不下时由表格自己横向滚动(Crepe 的容器是 .milkdown-table-block 里的
+ * .table-wrapper;此前没有滚动容器,宽表把整篇文档撑宽横移)。换格后所在格由 milkdown-table-editing 露出。
+ * .table-wrapper 不定位:句柄 / 加行列按钮按更外层定位,不被这里的滚动裁掉。 */
 .milkdown .ProseMirror table {
   table-layout: auto;
+}
+.milkdown .milkdown-table-block .table-wrapper {
+  overflow-x: auto;
 }
 
 .milkdown .ProseMirror p {

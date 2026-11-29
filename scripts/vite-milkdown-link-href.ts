@@ -14,9 +14,17 @@ import type { Plugin } from 'vite';
 // 3. 输入法组合(IME):链接气泡输入框与 Crepe 斜杠菜单(window 捕获阶段)的 keydown 不判组合 → zh / ko 用户组合中按
 //    Enter 上屏 / Esc 撤销拼音 / 方向键选候选会被当成确认 / 取消 / 移动高亮。两处 keydown 开头加组合判断(组合中直接返回,
 //    交给输入法)。见 src/__tests__/editor-markdown-ime-composition/README.md。
+// 4. 表格块(@milkdown/components table-block,第七十二轮审计 B2 / B6;见 src/__tests__/milkdown-table-editing/README.md):
+//    - 点击另一个单元格:上游在下一帧把选区设成格内整段的节点选区(NodeSelection,无可见高亮,接着打字替换整格)→ 改为光标放在
+//      点击处(posAtCoords,夹在格内段落里)。拖选 / 句柄 / 格选区的处理不变。
+//    - 列 / 行句柄与其按钮(对齐、删除、加行 / 列)补 aria-label / title(文案由 MilkdownEditor 经 tableBlockConfig 的
+//      continuoButtonLabel 提供,三语);只认 pointerdown 的按钮另接 click(仅 detail === 0:键盘 Enter / Space 与读屏激活,
+//      鼠标点击已由 pointerdown 处理,不重复执行)。
+// 5. 列表项(@milkdown/components list-item-block,B7):任务项的勾选框补 role="checkbox" / aria-checked / 可访问名称
+//    (listItemBlockConfig 的 continuoTaskLabel),只读时 aria-disabled;同样接 detail === 0 的 click。
 // 升级 Milkdown 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
-type Rewrite = readonly [name: string, from: RegExp, to: string];
+type Rewrite = readonly [name: string, from: RegExp, to: string, expected?: number];
 
 const SANITIZE_REWRITES: readonly Rewrite[] = [
   [
@@ -47,12 +55,57 @@ const CREPE_SLASH_REWRITES: readonly Rewrite[] = [
   ],
 ];
 
+const KEYBOARD_CLICK = (handler: string): string => `onClick: (e) => { if (e.detail === 0) (${handler})(e); }`;
+
+const TABLE_BLOCK_REWRITES: readonly Rewrite[] = [
+  [
+    '点击另一格:光标放在点击处(不选中整格)',
+    /const \{ from \} = node;\s*const selection = NodeSelection\.create\(state\.doc, from \+ 1\);/,
+    'const { from } = node;\n  const selection = TextSelection.create(state.doc, Math.min(Math.max(pos.pos, from + 2), from + node.node.nodeSize - 2));',
+  ],
+  [
+    '对齐 / 删除按钮:aria-label + 键盘激活',
+    /h\("button", \{ type: "button", onPointerdown: (onAlign\("\w+"\)|deleteSelected) \}, \/\* @__PURE__ \*\/ h\(Icon, \{ icon: config\.renderButton\("(\w+)"\) \}\)\)/g,
+    `h("button", { type: "button", "aria-label": config.continuoButtonLabel?.("$2"), title: config.continuoButtonLabel?.("$2"), onPointerdown: $1, ${KEYBOARD_CLICK('$1')} }, /* @__PURE__ */ h(Icon, { icon: config.renderButton("$2") }))`,
+    5,
+  ],
+  [
+    '加行 / 加列按钮:aria-label',
+    /h\("button", \{ type: "button", onClick: (onAdd(?:Row|Col)), class: "add-button" \}, \/\* @__PURE__ \*\/ h\(Icon, \{ icon: config\.renderButton\("(\w+)"\) \}\)\)/g,
+    'h("button", { type: "button", "aria-label": config.continuoButtonLabel?.("$2"), title: config.continuoButtonLabel?.("$2"), onClick: $1, class: "add-button" }, /* @__PURE__ */ h(Icon, { icon: config.renderButton("$2") }))',
+    2,
+  ],
+  [
+    '列 / 行句柄:role=button + aria-label',
+    /"data-role": "(col|row)-drag-handle",/g,
+    '"data-role": "$1-drag-handle", role: "button", "aria-label": config.continuoButtonLabel?.("$1_drag_handle"),',
+    2,
+  ],
+];
+
+const LIST_ITEM_REWRITES: readonly Rewrite[] = [
+  [
+    '任务勾选框:role=checkbox / aria-checked / 名称 / 键盘激活',
+    /class: "label-wrapper",\s*onPointerdown: onClickLabel,\s*contenteditable: false/,
+    `class: "label-wrapper",
+            onPointerdown: onClickLabel,
+            contenteditable: false,
+            ...(checked.value == null ? {} : {
+              role: "checkbox",
+              "aria-checked": checked.value ? "true" : "false",
+              "aria-label": config.continuoTaskLabel?.() ?? "Task",
+              "aria-disabled": readonly.value ? "true" : void 0,
+              ${KEYBOARD_CLICK('onClickLabel')}
+            })`,
+  ],
+];
+
 function applyRewrites(code: string, pkg: string, rewrites: readonly Rewrite[]): string {
   let out = code;
-  for (const [name, from, to] of rewrites) {
+  for (const [name, from, to, expected = 1] of rewrites) {
     const hits = out.match(new RegExp(from.source, 'g'))?.length ?? 0;
-    if (hits !== 1) {
-      throw new Error(`[milkdown-link-href] ${pkg} 产物里「${name}」锚点命中 ${hits} 次(应为 1),补丁需重新评估`);
+    if (hits !== expected) {
+      throw new Error(`[milkdown-patches] ${pkg} 产物里「${name}」锚点命中 ${hits} 次(应为 ${expected}),补丁需重新评估`);
     }
     out = out.replace(from, to);
   }
@@ -71,18 +124,30 @@ export function patchCrepeSlashMenuKeydown(code: string): string {
   return applyRewrites(code, '@milkdown/crepe slash menu', CREPE_SLASH_REWRITES);
 }
 
+export function patchTableBlock(code: string): string {
+  return applyRewrites(code, '@milkdown/components table-block', TABLE_BLOCK_REWRITES);
+}
+
+export function patchListItemBlock(code: string): string {
+  return applyRewrites(code, '@milkdown/components list-item-block', LIST_ITEM_REWRITES);
+}
+
 const PRESET_COMMONMARK_BUNDLE = /[\\/]@milkdown[\\/]preset-commonmark[\\/]lib[\\/]index\.js$/;
 const LINK_TOOLTIP_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]link-tooltip[\\/]index\.js$/;
+const TABLE_BLOCK_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]table-block[\\/]index\.js$/;
+const LIST_ITEM_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]list-item-block[\\/]index\.js$/;
 // `@milkdown/crepe` 主入口(内联了 block-edit)与子路径入口 `feature/block-edit` 各有一份斜杠菜单。
 const CREPE_SLASH_BUNDLE = /[\\/]@milkdown[\\/]crepe[\\/]lib[\\/]esm[\\/](?:feature[\\/]block-edit[\\/])?index\.js$/;
 const PATCHED_BUNDLE = new RegExp(
-  `${PRESET_COMMONMARK_BUNDLE.source}|${LINK_TOOLTIP_BUNDLE.source}|${CREPE_SLASH_BUNDLE.source}`,
+  `${PRESET_COMMONMARK_BUNDLE.source}|${LINK_TOOLTIP_BUNDLE.source}|${CREPE_SLASH_BUNDLE.source}|${TABLE_BLOCK_BUNDLE.source}|${LIST_ITEM_BUNDLE.source}`,
 );
 
 function patchBundle(code: string, id: string): string | null {
   if (PRESET_COMMONMARK_BUNDLE.test(id)) return patchSanitizeLinkHref(code);
   if (LINK_TOOLTIP_BUNDLE.test(id)) return patchLinkTooltipConfirm(code);
   if (CREPE_SLASH_BUNDLE.test(id)) return patchCrepeSlashMenuKeydown(code);
+  if (TABLE_BLOCK_BUNDLE.test(id)) return patchTableBlock(code);
+  if (LIST_ITEM_BUNDLE.test(id)) return patchListItemBlock(code);
   return null;
 }
 
