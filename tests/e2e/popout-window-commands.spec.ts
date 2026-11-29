@@ -5,7 +5,8 @@
 // 3. 子窗里经命令面板「重新加载窗口」→ 重载主窗(VSCode 辅助窗口同);子窗随主窗卸载关闭、随 dock 布局恢复。
 // 4. 只有终端的子窗里 F6 / ⇧F6 在 tab 栏 ↔ 终端之间切换,Tab 从 tab 到「打开视图…」—— 此前焦点困在终端里。
 // 5. 非活动组里正显示的 dock tab 也 aria-selected=true、在 Tab 顺序里(每组一个);强调条只在活动组。
-// Playwright 默认焦点模拟让每个窗口 document.hasFocus() 都为 true → 关掉它,用 BrowserWindow.focus() 真正切换窗口。
+// Playwright 默认焦点模拟让每个窗口 document.hasFocus() 都为 true → 关掉它,用 BrowserWindow.focus() 真正切换窗口。子窗是否拿到系统
+// 焦点走 expectPageOsFocus(应用不在前台时记未验证进汇总);「焦点没被拉回主窗」另记应用对主窗的 BrowserWindow#focus 调用。
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -16,6 +17,7 @@ import { COMMAND_SEARCH } from './helpers/palette';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
+import { expectPageOsFocus, recordWindowFocusCalls } from './helpers/os-focus';
 
 const OUTPUT_TAB = /^(输出|Output|출력)/;
 
@@ -71,7 +73,7 @@ async function newTerminal(win: Page): Promise<Locator> {
   return win.locator(`[role=tab][data-panel-id="${id}"]`);
 }
 
-/** 弹出 tab 所在组;返回子窗(已关焦点模拟、已获焦)。 */
+/** 弹出 tab 所在组;返回子窗(已关焦点模拟、已把系统焦点给子窗 —— 应用不在前台时拿不到,记未验证)。 */
 async function popOut(app: ElectronApplication, win: Page, tab: Locator): Promise<Page> {
   await tab.click();
   await groupOf(tab).getByRole('button', { name: DOCK_POPOUT }).click();
@@ -82,7 +84,7 @@ async function popOut(app: ElectronApplication, win: Page, tab: Locator): Promis
   await disableFocusEmulation(win);
   await disableFocusEmulation(child);
   await focusWindow(app, true);
-  await expect.poll(() => child.evaluate(() => document.hasFocus())).toBe(true);
+  await expectPageOsFocus(app, child);
   return child;
 }
 
@@ -174,6 +176,13 @@ test('子窗里经命令面板「重新加载窗口」→ 重载主窗;子窗随
   await expect(restored.locator('.dv-tab').filter({ hasText: OUTPUT_TAB })).toBeVisible({ timeout: 15_000 });
 });
 
+/**
+ * 页面里的焦点元素是 `el`(比较 document.activeElement)。不用 toBeFocused:它还要求 document.hasFocus(),应用不在前台时子窗
+ * 没有系统焦点就失败 —— 窗口系统焦点另走 expectPageOsFocus(第七十四轮,同 app-menu-bar)。
+ */
+const expectActive = (el: Locator): Promise<void> =>
+  expect.poll(() => el.evaluate((node) => node === node.ownerDocument.activeElement)).toBe(true);
+
 test('只有终端的子窗:F6 / ⇧F6 在 tab ↔ 终端之间切换,Tab 从 tab 到「打开视图…」', async () => {
   test.setTimeout(120_000);
   const { app, win } = await launch();
@@ -184,14 +193,15 @@ test('只有终端的子窗:F6 / ⇧F6 在 tab ↔ 终端之间切换,Tab 从 ta
   await expect(childTab).toBeVisible({ timeout: 10_000 });
   const input = child.getByRole('textbox', { name: TERMINAL_INPUT });
   await input.focus();
-  await expect(input).toBeFocused();
+  await expectActive(input);
+  const focusCalls = await recordWindowFocusCalls(app);
 
   await child.keyboard.press('F6');
-  await expect(childTab).toBeFocused();
+  await expectActive(childTab);
   await child.keyboard.press('F6');
-  await expect(input).toBeFocused();
+  await expectActive(input);
   await child.keyboard.press('Shift+F6');
-  await expect(childTab).toBeFocused();
+  await expectActive(childTab);
 
   // tab 上 Tab → 本组标题栏的操作按钮(「更多操作」可达)
   const more = groupOf(childTab).getByRole('button', { name: DOCK_OPEN_VIEW });
@@ -199,12 +209,13 @@ test('只有终端的子窗:F6 / ⇧F6 在 tab ↔ 终端之间切换,Tab 从 ta
     if (await more.evaluate((el) => el === document.activeElement)) break;
     await child.keyboard.press('Tab');
   }
-  await expect(more).toBeFocused();
+  await expectActive(more);
 
   await child.keyboard.press('Shift+F6');
-  await expect(input).toBeFocused();
-  // 焦点一直在子窗(没被拉回主窗)
-  expect(await child.evaluate(() => document.hasFocus())).toBe(true);
+  await expectActive(input);
+  // 焦点一直在子窗:应用没把主窗激活(与在不在前台无关);子窗仍有系统焦点(应用不在前台时记未验证)
+  expect((await focusCalls()).filter((url) => !url.includes('popout=1'))).toEqual([]);
+  await expectPageOsFocus(app, child);
 });
 
 test('两个编辑器组:非活动组里正显示的 dock tab 也 aria-selected=true、tabIndex=0;强调条只在活动组', async () => {

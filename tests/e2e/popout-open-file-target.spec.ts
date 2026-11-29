@@ -10,6 +10,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
+import { expectOsFocus, recordWindowFocusCalls } from './helpers/os-focus';
 
 const apps: ElectronApplication[] = [];
 const dirs: string[] = [];
@@ -38,7 +39,7 @@ const focusMain = (app: ElectronApplication): Promise<void> =>
   });
 
 /** 打开 one.ts 后把唯一的编辑器组移到新窗口;回到主窗。 */
-async function setup(): Promise<{ app: ElectronApplication; win: Page; child: Page }> {
+async function setup(): Promise<{ app: ElectronApplication; win: Page; child: Page; focusCalls: () => Promise<string[]> }> {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui145-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'ui145-ws-'));
   dirs.push(ud, ws);
@@ -61,20 +62,27 @@ async function setup(): Promise<{ app: ElectronApplication; win: Page; child: Pa
   await noFocusEmulation(win);
   await noFocusEmulation(child);
   await focusMain(app);
-  await expect.poll(() => focusedWindow(app)).toBe('main');
-  return { app, win, child };
+  // 前提:系统焦点在主窗(应用不在前台时拿不到,记未验证进汇总)
+  await expectOsFocus(app, () => focusedWindow(app), 'main');
+  return { app, win, child, focusCalls: await recordWindowFocusCalls(app) };
+}
+
+/** 主窗仍获焦:应用没激活子窗(BrowserWindow#focus,与在不在前台无关);系统焦点仍在主窗(应用不在前台时记未验证)。 */
+async function expectMainStillFocused(app: ElectronApplication, focusCalls: () => Promise<string[]>): Promise<void> {
+  expect((await focusCalls()).filter((url) => url.includes('popout=1'))).toEqual([]);
+  await expectOsFocus(app, () => focusedWindow(app), 'main', 2_000);
 }
 
 test('主窗没有编辑器组:资源管理器单击 / ⌘P 打开 → 落在主窗新建的编辑器组,主窗仍获焦,打字进主窗的文件', async () => {
   test.setTimeout(120_000);
-  const { app, win, child } = await setup();
+  const { app, win, child, focusCalls } = await setup();
 
   // 资源管理器单击(预览):文件在主窗打开,子窗不变,焦点留在主窗
   await explorerTreeItem(win, /^two\.ts$/).click();
   await expect(editors(win)).toContainText('export const two', { timeout: 10_000 });
   await expect(editors(child)).toHaveCount(1);
   await expect(editors(child)).not.toContainText('export const two');
-  expect(await focusedWindow(app)).toBe('main');
+  await expectMainStillFocused(app, focusCalls);
 
   // ⌘P 打开子窗里开着的 one.ts → 在主窗的组里也打开,焦点进主窗编辑器;打字进主窗
   await win.keyboard.press('ControlOrMeta+KeyP');
@@ -88,7 +96,7 @@ test('主窗没有编辑器组:资源管理器单击 / ⌘P 打开 → 落在主
   await win.keyboard.press('ControlOrMeta+End');
   await win.keyboard.type('zz');
   await expect(editors(win)).toContainText('zz');
-  expect(await focusedWindow(app)).toBe('main');
+  await expectMainStillFocused(app, focusCalls);
   // 子窗的编辑器显示同一文档(共享内容),但窗口焦点仍在主窗、子窗 tab 栏没有多出 two.ts
   await expect(child.getByRole('tab', { name: /two\.ts/ })).toHaveCount(0);
 });

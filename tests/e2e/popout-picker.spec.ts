@@ -3,7 +3,8 @@
 // 1. 转到文件 / 命令面板 / 转到行 / 打开最近 → 选择器画在子窗、子窗仍是获焦窗口、输入进选择器、Esc 在子窗关闭、选中后作用于
 //    子窗的编辑器组(此前画在主窗,焦点留在子窗,接着输入的字进了子窗编辑器,子窗里 Esc 关不掉)
 // 2. ⇧⌘F(在文件中查找)→ 搜索面板在主窗打开并激活主窗,输入进搜索框(VSCode 同)
-// Playwright 默认焦点模拟让每个窗口 document.hasFocus() 都为 true → 关掉它,用 BrowserWindow.focus() 真正切换窗口。
+// Playwright 默认焦点模拟让每个窗口 document.hasFocus() 都为 true → 关掉它,用 BrowserWindow.focus() 真正切换窗口。窗口有没有系统焦点
+// 走 expectOsFocus(应用不在前台时记未验证进汇总);「激活了 / 没激活哪个窗口」另记应用的 BrowserWindow#focus 调用(产品行为)。
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,6 +14,7 @@ import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
+import { expectOsFocus, isPageWindowFocused, recordWindowFocusCalls } from './helpers/os-focus';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
 
 const apps: ElectronApplication[] = [];
@@ -87,7 +89,7 @@ async function disableFocusEmulation(page: Page): Promise<void> {
 }
 
 /** 主窗编辑器组开 main-file.ts;⌘\ 拆出第二组开 child-file.ts 并弹出到子窗;关焦点模拟,切到子窗。 */
-async function setup(): Promise<{ app: ElectronApplication; win: Page; child: Page; recent: string }> {
+async function setup(): Promise<{ app: ElectronApplication; win: Page; child: Page; recent: string; focusCalls: () => Promise<string[]> }> {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui102c-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'ui102c-ws-'));
   const recent = mkdtempSync(path.join(tmpdir(), 'ui102c-recent-'));
@@ -118,28 +120,41 @@ async function setup(): Promise<{ app: ElectronApplication; win: Page; child: Pa
   await disableFocusEmulation(win);
   await disableFocusEmulation(child);
   await focusPopout(app);
-  await expect.poll(() => focusedWindow(app)).toBe('popout');
+  await expectOsFocus(app, () => focusedWindow(app), 'popout');
+  const focusCalls = await recordWindowFocusCalls(app);
   await editorRoots(child).locator('.cm-content').click();
-  return { app, win, child, recent };
+  return { app, win, child, recent, focusCalls };
+}
+
+/** 子窗仍是获焦窗口:应用没激活主窗(BrowserWindow#focus,与在不在前台无关);系统焦点仍在子窗(应用不在前台时记未验证)。 */
+async function expectPopoutStillFocused(app: ElectronApplication, focusCalls: () => Promise<string[]>): Promise<void> {
+  expect((await focusCalls()).filter((url) => !url.includes('popout=1'))).toEqual([]);
+  // 此时焦点早已落定,不必等满默认 10 秒(应用不在前台时每处都要等到超时才记未验证)
+  await expectOsFocus(app, () => focusedWindow(app), 'popout', 2_000);
 }
 
 /** 选择器在子窗、焦点在其输入框、子窗仍是获焦窗口;主窗没有选择器。 */
-async function expectPickerInPopout(app: ElectronApplication, win: Page, child: Page): Promise<void> {
+async function expectPickerInPopout(
+  app: ElectronApplication,
+  win: Page,
+  child: Page,
+  focusCalls: () => Promise<string[]>,
+): Promise<void> {
   await expect(dialog(child)).toBeVisible({ timeout: 10_000 });
   await expect(dialog(win)).toHaveCount(0);
   await expect.poll(() => child.evaluate(() => document.activeElement?.closest('[role="dialog"]') != null)).toBe(true);
-  expect(await focusedWindow(app)).toBe('popout');
+  await expectPopoutStillFocused(app, focusCalls);
 }
 
 test('子窗获焦时经菜单打开 转到文件 / 命令面板 / 转到行 / 打开最近:画在子窗,输入进选择器,Esc 在子窗关闭,选中作用于子窗', async () => {
   test.setTimeout(150_000);
-  const { app, win, child, recent } = await setup();
+  const { app, win, child, recent, focusCalls } = await setup();
   const childCm = editorRoots(child).locator('.cm-content');
   const mainCm = editorRoots(win).first().locator('.cm-content');
 
   // 转到文件:输入 → 选择器;Enter → 文件开在子窗的编辑器组,主窗编辑器不变
   await clickMenuInPopout(app, GOTO, 'workbench.action.quickOpen');
-  await expectPickerInPopout(app, win, child);
+  await expectPickerInPopout(app, win, child, focusCalls);
   await child.keyboard.type('zebra');
   await expect(dialogInput(child)).toHaveValue('zebra');
   await expect(dialog(child).getByText('zebra-target.ts').first()).toBeVisible({ timeout: 10_000 });
@@ -155,7 +170,7 @@ test('子窗获焦时经菜单打开 转到文件 / 命令面板 / 转到行 / �
 
   // 命令面板:输入 xyz 进面板,不进子窗编辑器;Esc 在子窗关闭,焦点回子窗编辑器
   await clickMenuInPopout(app, VIEW, 'workbench.action.showCommands');
-  await expectPickerInPopout(app, win, child);
+  await expectPickerInPopout(app, win, child, focusCalls);
   await child.keyboard.type('xyz');
   await expect(dialogInput(child)).toHaveValue('xyz');
   await child.keyboard.press('Escape');
@@ -165,18 +180,18 @@ test('子窗获焦时经菜单打开 转到文件 / 命令面板 / 转到行 / �
 
   // 转到行(经 accelerator 触发,viaKey):预填 `:`;输入 3 + Enter → 子窗编辑器光标到第 3 行
   await clickMenuInPopout(app, GOTO, 'workbench.action.gotoLine', true);
-  await expectPickerInPopout(app, win, child);
+  await expectPickerInPopout(app, win, child, focusCalls);
   await expect(dialogInput(child)).toHaveValue(':');
   await child.keyboard.type('3');
   await child.keyboard.press('Enter');
   await expect(dialog(child)).toHaveCount(0);
   await expect(child.locator('.cm-activeLine')).toContainText('line3');
   await expect.poll(() => child.evaluate(() => document.activeElement?.closest('.cm-editor') != null)).toBe(true);
-  expect(await focusedWindow(app)).toBe('popout');
+  await expectPopoutStillFocused(app, focusCalls);
 
   // 打开最近:列出最近文件夹;Esc 在子窗关闭
   await clickMenuInPopout(app, FILE, 'workbench.action.openRecent');
-  await expectPickerInPopout(app, win, child);
+  await expectPickerInPopout(app, win, child, focusCalls);
   await expect(dialog(child).getByText(path.basename(recent)).first()).toBeVisible({ timeout: 10_000 });
   await child.keyboard.press('Escape');
   await expect(dialog(child)).toHaveCount(0);
@@ -185,21 +200,21 @@ test('子窗获焦时经菜单打开 转到文件 / 命令面板 / 转到行 / �
 
 test('子窗里按 ⌘P / ⇧⌘P / ⌃G:选择器画在子窗;同一窗口再按 ⌘P 关闭', async () => {
   test.setTimeout(120_000);
-  const { app, win, child } = await setup();
+  const { app, win, child, focusCalls } = await setup();
 
   await child.keyboard.press('ControlOrMeta+p');
-  await expectPickerInPopout(app, win, child);
+  await expectPickerInPopout(app, win, child, focusCalls);
   await child.keyboard.press('ControlOrMeta+p');
   await expect(dialog(child)).toHaveCount(0);
 
   await child.keyboard.press('ControlOrMeta+Shift+p');
-  await expectPickerInPopout(app, win, child);
+  await expectPickerInPopout(app, win, child, focusCalls);
   await child.keyboard.press('Escape');
   await expect(dialog(child)).toHaveCount(0);
 
   await editorRoots(child).locator('.cm-content').click();
   await child.keyboard.press('Control+g');
-  await expectPickerInPopout(app, win, child);
+  await expectPickerInPopout(app, win, child, focusCalls);
   await expect(dialogInput(child)).toHaveValue(':');
   await child.keyboard.press('Escape');
   await expect(dialog(child)).toHaveCount(0);
@@ -207,15 +222,15 @@ test('子窗里按 ⌘P / ⇧⌘P / ⌃G:选择器画在子窗;同一窗口再�
 
 test('子窗获焦时 ⇧⌘F(菜单 编辑 → 在文件中查找):搜索面板在主窗打开并激活主窗,输入进搜索框', async () => {
   test.setTimeout(120_000);
-  const { app, win, child } = await setup();
+  const { app, win, child, focusCalls } = await setup();
   const childCm = editorRoots(child).locator('.cm-content');
 
   await clickMenuInPopout(app, EDIT, 'workbench.action.findInFiles', true);
-  await expect.poll(() => focusedWindow(app), { timeout: 10_000 }).toBe('main');
-  await expect
-    .poll(() => win.evaluate(() => document.hasFocus() && document.activeElement instanceof HTMLInputElement))
-    .toBe(true);
-  expect(await child.evaluate(() => document.hasFocus())).toBe(false);
+  // 产品行为:应用激活主窗(BrowserWindow#focus),与在不在前台无关;系统焦点到主窗(应用不在前台时记未验证)。不看 document.hasFocus():
+  // 收到过 CDP 输入的页面即使窗口没有系统焦点也恒为 true
+  await expect.poll(focusCalls, { timeout: 10_000 }).toContain(win.url());
+  if (await expectOsFocus(app, () => focusedWindow(app), 'main')) expect(await isPageWindowFocused(app, child)).toBe(false);
+  await expect.poll(() => win.evaluate(() => document.activeElement instanceof HTMLInputElement)).toBe(true);
   await win.keyboard.type('needle');
   await expect.poll(() => win.evaluate(() => (document.activeElement as HTMLInputElement).value)).toBe('needle');
   await expect(childCm).not.toContainText('needle');

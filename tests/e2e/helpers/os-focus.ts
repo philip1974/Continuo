@@ -60,7 +60,45 @@ export function markFocusUnverified(description: string): void {
   recordUnverifiedFocus(info.titlePath.join(' › '));
 }
 
-/** `page` 所在窗口拿到系统焦点(document.hasFocus();须先关掉该页的焦点模拟)。 */
+/**
+ * `page` 所在的 BrowserWindow 此刻是否有系统焦点(主进程 isFocused)。不能看 document.hasFocus():页面经 CDP 收到过点击 / 按键后,
+ * 即使窗口没有系统焦点(应用不在前台、app.hide() 后)它也恒为 true(第八十二轮审计)。
+ */
+export async function isPageWindowFocused(app: ElectronApplication, page: Page): Promise<boolean> {
+  const win = await app.browserWindow(page);
+  try {
+    return await win.evaluate((w) => !w.isDestroyed() && w.isFocused());
+  } finally {
+    await win.dispose();
+  }
+}
+
+/** `page` 所在窗口拿到系统焦点:主进程看该窗口 isFocused,页面里 document.hasFocus() 也为 true(须先关掉该页的焦点模拟)。 */
 export function expectPageOsFocus(app: ElectronApplication, page: Page): Promise<boolean> {
-  return expectOsFocus(app, () => page.evaluate(() => document.hasFocus()));
+  return expectOsFocus(
+    app,
+    async () => (await isPageWindowFocused(app, page)) && (await page.evaluate(() => document.hasFocus())),
+  );
+}
+
+/**
+ * 记录此后应用对窗口调用的 BrowserWindow#focus(被激活窗口的 URL),返回读取函数。用来断言应用激活了 / 没激活哪个窗口 —— 产品行为,
+ * 与系统焦点(应用不在前台时 getFocusedWindow 一直是 null)无关。canAppTakeOsFocus 的探测窗口不加载页面(URL 为空),不计入。
+ * 再次调用清空记录。
+ */
+export async function recordWindowFocusCalls(app: ElectronApplication): Promise<() => Promise<string[]>> {
+  await app.evaluate(({ BrowserWindow }) => {
+    const g = globalThis as unknown as { __e2eFocusCalls?: string[]; __e2eFocusHooked?: boolean };
+    g.__e2eFocusCalls = [];
+    if (g.__e2eFocusHooked) return;
+    g.__e2eFocusHooked = true;
+    const proto = BrowserWindow.prototype as unknown as { focus: (this: Electron.BrowserWindow) => void };
+    const orig = proto.focus;
+    proto.focus = function (this: Electron.BrowserWindow) {
+      const url = this.webContents.getURL();
+      if (url !== '') g.__e2eFocusCalls?.push(url);
+      return orig.call(this);
+    };
+  });
+  return () => app.evaluate(() => (globalThis as unknown as { __e2eFocusCalls?: string[] }).__e2eFocusCalls ?? []);
 }

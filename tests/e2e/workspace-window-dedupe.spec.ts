@@ -1,6 +1,7 @@
 // 同一文件夹只在一个窗口打开(VSCode 同):打开一个已在某窗口打开的文件夹 → 聚焦那个窗口,当前窗口不变。
 // BDD: src/__tests__/workspace-window-dedupe/
-// 聚焦断言用主进程的 BrowserWindow.getFocusedWindow()(系统级焦点,不受 Playwright 焦点模拟影响)。
+// 「聚焦那个窗口」是产品行为:记应用对窗口的 BrowserWindow#focus 调用(与应用在不在前台无关);系统焦点(getFocusedWindow)走
+// expectOsFocus —— 应用不在前台时拿不到,记未验证进汇总(helpers/os-focus.ts)。
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import { EXPLORER_NO_FOLDER_OPEN_TEXT, explorerSidebar } from './helpers/explore
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
+import { expectOsFocus, expectPageOsFocus, isPageWindowFocused, recordWindowFocusCalls } from './helpers/os-focus';
 
 const apps: ElectronApplication[] = [];
 const dirs: string[] = [];
@@ -39,11 +41,9 @@ function focusedSeq(app: ElectronApplication): Promise<string | null> {
   });
 }
 
-/** 关掉 Playwright 的焦点模拟后,该页面 document 是否真有焦点。 */
-async function realHasFocus(page: Page): Promise<boolean> {
+async function disableFocusEmulation(page: Page): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-  return page.evaluate(() => document.hasFocus());
 }
 
 const seqOf = (page: Page): string | null => new URL(page.url()).searchParams.get('windowSeq');
@@ -64,15 +64,20 @@ test('新窗口「最近打开」里点已在主窗打开的文件夹 → 聚焦
   await app.evaluate(({ BrowserWindow }, url) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === url)!.focus();
   }, second.url());
-  await expect.poll(() => focusedSeq(app)).toBe(seqOf(second));
+  // 前提:系统焦点在新窗口(应用不在前台时拿不到,记未验证)
+  await expectOsFocus(app, () => focusedSeq(app), seqOf(second));
+  const focusCalls = await recordWindowFocusCalls(app);
 
   await explorerSidebar(second)
     .getByRole('button', { name: new RegExp(`^${path.basename(ws)}[，,]`) })
     .click();
 
-  await expect.poll(() => focusedSeq(app), { timeout: 10_000 }).toBe(seqOf(main));
-  await expect.poll(() => realHasFocus(main)).toBe(true);
-  await expect.poll(() => realHasFocus(second)).toBe(false);
+  // 产品行为:应用激活了主窗(且只激活它)
+  await expect.poll(focusCalls, { timeout: 10_000 }).toContain(main.url());
+  expect(await focusCalls()).toEqual([main.url()]);
+  await expectOsFocus(app, () => focusedSeq(app), seqOf(main));
+  await disableFocusEmulation(main);
+  if (await expectPageOsFocus(app, main)) expect(await isPageWindowFocused(app, second)).toBe(false);
   // 新窗口不切过去(稍等,确认不是「还没来得及切」)
   await main.waitForTimeout(500);
   await expect(explorerSidebar(second)).toContainText(EXPLORER_NO_FOLDER_OPEN_TEXT);
@@ -87,7 +92,9 @@ test('open-file / 在新窗口打开一个已打开的文件夹 → 聚焦那个
   await app.evaluate(({ BrowserWindow }, url) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === url)!.focus();
   }, second.url());
-  await expect.poll(() => focusedSeq(app)).toBe(seqOf(second));
+  // 前提:系统焦点在新窗口(应用不在前台时拿不到,记未验证)
+  await expectOsFocus(app, () => focusedSeq(app), seqOf(second));
+  const focusCalls = await recordWindowFocusCalls(app);
 
   // 经软链路径打开(realpath 后与主窗 root 同一目录)
   const linkDir = mkdtempSync(path.join(tmpdir(), 'wsdd-link-'));
@@ -98,7 +105,9 @@ test('open-file / 在新窗口打开一个已打开的文件夹 → 聚焦那个
     electronApp.emit('open-file', { preventDefault: () => undefined }, p);
   }, link);
 
-  await expect.poll(() => focusedSeq(app), { timeout: 10_000 }).toBe(seqOf(main));
+  await expect.poll(focusCalls, { timeout: 10_000 }).toContain(main.url());
   await main.waitForTimeout(500);
+  expect(await focusCalls()).toEqual([main.url()]);
+  await expectOsFocus(app, () => focusedSeq(app), seqOf(main));
   expect(app.windows().length).toBe(2);
 });

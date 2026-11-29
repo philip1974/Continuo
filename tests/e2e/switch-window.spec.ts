@@ -10,6 +10,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
+import { expectOsFocus, recordWindowFocusCalls } from './helpers/os-focus';
 
 const apps: ElectronApplication[] = [];
 const dirs: string[] = [];
@@ -60,7 +61,8 @@ async function setup(): Promise<{ app: ElectronApplication; win: Page; child: Pa
   for (const p of [win, child, second]) await noFocusEmulation(p);
   const winId = await idOf(app, win);
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)!.focus(), winId);
-  await expect.poll(() => focusedId(app)).toBe(winId);
+  // 前提:系统焦点在第一个主窗(应用不在前台时拿不到,记未验证进汇总;选择器的「当前窗口」按打开它的窗口算,不依赖系统焦点)
+  await expectOsFocus(app, () => focusedId(app), winId);
   return { app, win, child, second };
 }
 
@@ -68,6 +70,7 @@ test('列出主窗口与子窗、当前窗口标注、按名称过滤、选中�
   test.setTimeout(150_000);
   const { app, win, child, second } = await setup();
   const [winId, childId, secondId] = await Promise.all([idOf(app, win), idOf(app, child), idOf(app, second)]);
+  const focusCalls = await recordWindowFocusCalls(app);
 
   // 主窗:在编辑器里按 ⌃W(mac)/ 命令(其它平台无默认键)→ 选择器画在主窗
   await openTreeItem(win, /^two\.ts$/);
@@ -90,7 +93,9 @@ test('列出主窗口与子窗、当前窗口标注、按名称过滤、选中�
   await expect(options).toHaveCount(1);
   await expect(options.first()).toHaveAttribute('data-window-id', String(childId));
   await win.keyboard.press('Enter');
-  await expect.poll(() => focusedId(app), { timeout: 10_000 }).toBe(childId);
+  // 产品行为:选中 → 应用激活子窗(BrowserWindow#focus);系统焦点到子窗(应用不在前台时记未验证)
+  await expect.poll(focusCalls, { timeout: 10_000 }).toEqual([child.url()]);
+  await expectOsFocus(app, () => focusedId(app), childId);
   await expect(win.getByRole('combobox')).toHaveCount(0);
 
   // 子窗里打开:选择器画在子窗,当前窗口是子窗;选第二个主窗口 → 聚焦它
@@ -100,8 +105,10 @@ test('列出主窗口与子窗、当前窗口标注、按名称过滤、选中�
   await child.keyboard.press('Control+KeyW');
   await expect(child.getByRole('option')).toHaveCount(3, { timeout: 10_000 });
   await expect(child.locator(`[data-window-id="${childId}"]`)).toContainText(CURRENT);
+  const focusCalls2 = await recordWindowFocusCalls(app);
   await child.locator(`[data-window-id="${secondId}"]`).click();
-  await expect.poll(() => focusedId(app), { timeout: 10_000 }).toBe(secondId);
+  await expect.poll(focusCalls2, { timeout: 10_000 }).toEqual([second.url()]);
+  await expectOsFocus(app, () => focusedId(app), secondId);
 });
 
 test('终端获焦时 ⌃W 交给 shell(删前一个词),不打开选择器(mac)', async () => {
