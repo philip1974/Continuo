@@ -5,12 +5,15 @@ active 时 title 与底部下划线指示条都挂 motion layoutId(panelTitleLay
 让跨 group 拖动有飞行动画;inactive 不挂 layoutId 减噪。
 关闭按钮 → api.close()。中键(button=1)按下后抬起 → api.close()。**
 
+tab 卸载(关闭 / 拖走)后延迟释放它用过的两个 layoutId 在 motion `sharedNodes` 里的条目(无仍挂载的成员才删;见 `src/__tests__/long-session-accumulation/`)。
+
 ## 模块
 
 | 文件 | 职责 |
 |---|---|
 | `src/shell/motion/SharedTab.tsx` | UI |
 | `src/shell/motion/tokens.ts` | layoutId / spring(已知常量) |
+| `src/shell/motion/shared-layout-release.ts` | 卸载后清理 motion 共享布局条目 |
 
 ## 关键行为
 

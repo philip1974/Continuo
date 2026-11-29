@@ -1477,6 +1477,11 @@
 
 - [`local-storage-record-guard.spec.ts`](./local-storage-record-guard/local-storage-record-guard.spec.ts)
 
+## [long-session-accumulation(整天不关窗口:随操作次数无界累积)](./long-session-accumulation/README.md)
+
+- [`code-editor-style-modules.spec.tsx`](./long-session-accumulation/code-editor-style-modules.spec.tsx)
+- [`shared-layout-release.spec.tsx`](./long-session-accumulation/shared-layout-release.spec.tsx)
+
 ## [long-text-wrap(长路径 / 长文件名在对话框与 toast 里折行,韩文界面也一样)](./long-text-wrap/README.md)
 
 - [`long-text-wrap.spec.tsx`](./long-text-wrap/long-text-wrap.spec.tsx)

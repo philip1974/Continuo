@@ -18,6 +18,7 @@ import { sessionIdFromPanel } from '@/shell/dock/terminal-panel-id';
 import { groupSizeMenuEntries, toggleExpandGroup } from '@/shell/dock/group-sizes';
 import { commandHotkeyText, useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { coApp } from '@/plugins/co-app';
+import { scheduleSharedLayoutRelease } from './shared-layout-release';
 
 /** ⌘W 关闭活动 tab 的命令(tab ✕ 悬停提示与右键「关闭」显示其当前生效键位)。 */
 const CLOSE_ACTIVE_EDITOR_COMMAND_ID = 'workbench.action.closeActiveEditor';
@@ -127,6 +128,12 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
     useRegisteredCommandHotkeyText(coApp.commands, CLOSE_ACTIVE_EDITOR_COMMAND_ID),
   );
   const groupId = api.group.id;
+  // 卸载(关闭 / 拖走)后释放本 tab 用过的 motion 共享布局条目,否则 sharedNodes 每个关掉的面板 / 组留一份
+  //(BDD: src/__tests__/long-session-accumulation/)
+  useEffect(
+    () => () => scheduleSharedLayoutRelease([panelTitleLayoutId(api.id), tabIndicatorLayoutId(groupId)]),
+    [api.id, groupId],
+  );
   const isMiddleDown = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
