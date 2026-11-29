@@ -733,6 +733,10 @@
 - [`indentation-guess.spec.ts`](./editor-indentation/indentation-guess.spec.ts)
 - [`indentation-statusbar-commands.spec.tsx`](./editor-indentation/indentation-statusbar-commands.spec.tsx)
 
+## [editor-jsx-auto-close(JSX / TSX 输入 `>` 补结束标签)](./editor-jsx-auto-close/README.md)
+
+- [`jsx-auto-close.spec.ts`](./editor-jsx-auto-close/jsx-auto-close.spec.ts)
+
 ## [语言功能类编辑器命令:格式化 / 重命名 / 转到定义 / 快速修复 / 下一个问题 / 触发建议 / 扩展·收缩选区](./editor-language-commands/README.md)
 
 - [`json-format.spec.ts`](./editor-language-commands/json-format.spec.ts)

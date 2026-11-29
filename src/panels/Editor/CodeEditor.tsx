@@ -36,6 +36,7 @@ import {
 } from './vscode-language-config';
 import { languageConfigExtension } from './codemirror-language-config';
 import { proseDocument } from './codemirror-unicode-highlight';
+import { jsxAutoCloseTags } from './codemirror-jsx-auto-close';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import {
   EDITOR_FONT_FAMILY,
@@ -138,7 +139,8 @@ function markdownWithFrontmatter(): Extension {
   return yamlFrontmatter({ content: markdown() });
 }
 
-const jsx = () => javascript({ jsx: true });
+// JSX:输入 `>` 补结束标签按 VSCode / TypeScript 的配对规则(codemirror-jsx-auto-close,先于上游 autoCloseTags)
+const jsx = () => [javascript({ jsx: true }), jsxAutoCloseTags];
 const plainJs = () => javascript();
 const ts = () => javascript({ typescript: true });
 const jsonLang = () => json();
@@ -160,7 +162,7 @@ const BUILTIN_LANGUAGES = new Map<string, () => Extension>([
   ['ts', ts],
   ['mts', ts],
   ['cts', ts],
-  ['tsx', () => javascript({ jsx: true, typescript: true })],
+  ['tsx', () => [javascript({ jsx: true, typescript: true }), jsxAutoCloseTags]],
   // lang-json 语法不含注释:jsonc 的注释不着色,其余照常高亮(比整篇纯文本好)。
   ['json', jsonLang],
   ['jsonc', jsonLang],
