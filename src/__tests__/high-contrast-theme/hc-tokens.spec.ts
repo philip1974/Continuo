@@ -20,7 +20,7 @@ function block(css: string, selector: ':root' | '.dark' | '.hc-black' | '.hc-lig
 function palette(selector: ':root' | '.dark' | '.hc-black' | '.hc-light'): Record<string, string> {
   const out: Record<string, string> = {};
   for (const css of [TOKENS, THEME]) {
-    for (const m of block(css, selector).matchAll(/(--md-[a-z-]+):\s*([^;]+);/g)) out[m[1]!] = m[2]!.trim();
+    for (const m of block(css, selector).matchAll(/(--md-[a-z0-9-]+):\s*([^;]+);/g)) out[m[1]!] = m[2]!.trim();
   }
   return out;
 }
@@ -81,6 +81,10 @@ const TEXT_TOKENS = [
   'syntax-heading',
   'syntax-link',
   'syntax-invalid',
+  'bracket-1',
+  'bracket-2',
+  'bracket-3',
+  'bracket-unexpected',
 ];
 
 const UI_TOKENS = [
@@ -94,6 +98,7 @@ const UI_TOKENS = [
   'debug-exec-marker',
   'indent-guide',
   'indent-guide-active',
+  'color-decorator-border',
 ];
 
 describe('高对比度色板:文字 ≥ 7:1', () => {

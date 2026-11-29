@@ -11,6 +11,9 @@ import { ThemeContext } from '../../theme/ThemeProvider';
 
 vi.mock('../../plugins/settings/values-store', () => ({
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
+  // basicSetup 里括号对着色 / 颜色装饰器读设置并订阅变化
+  getStoredSettingValue: () => undefined,
+  useSettingsValuesStore: { subscribe: () => () => {} },
 }));
 
 // jsdom 没有 Range 的布局接口:CodeMirror 的异步测量(rAF)在高负载下赶上断言前触发会 console.error

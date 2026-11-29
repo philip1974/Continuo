@@ -97,6 +97,16 @@
   --md-indent-guide: #d3d3d8;
   --md-indent-guide-active: #939399;
 
+  /* 括号对着色(VSCode editorBracketHighlight.foreground1..3 / unexpectedBracket.foreground;MD3 无对应槽):亮色默认 #0431fa /
+   * #319331 / #7b3814、错误 #ff1212cc;绿与错误色加深到对正文底 / 当前行 / 调试执行行 ≥ 4.5、对选区 ≥ 4。
+   * BDD: src/__tests__/editor-bracket-colorization/ */
+  --md-bracket-1: #0431fa;
+  --md-bracket-2: #267326;
+  --md-bracket-3: #7b3814;
+  --md-bracket-unexpected: #b81c1c;
+  /* CSS 颜色色块的边框(VSCode colorPicker.css .colorpicker-color-decoration:亮色 #000、暗色 #eee),浅色色块在亮底上也看得清 */
+  --md-color-decorator-border: #000000;
+
   /* 高对比度边框(VSCode contrastBorder / contrastActiveBorder;MD3 无对应槽)。亮 / 暗主题为 null(透明),只在 .hc-black /
    * .hc-light 有色;规则集中在 high-contrast.css(只在 HC 下命中)。 */
   --md-contrast-border: transparent;
@@ -156,6 +166,13 @@
   --md-indent-guide: #343744;
   --md-indent-guide-active: #6c6f7e;
 
+  /* 括号对着色:VSCode 暗色默认 #ffd700 / #da70d6 / #179fff;错误色 rgba(255, 18, 18, 0.8) 叠底后过暗,提亮到 ≥ 4.5 */
+  --md-bracket-1: #ffd700;
+  --md-bracket-2: #da70d6;
+  --md-bracket-3: #179fff;
+  --md-bracket-unexpected: #ff6b6b;
+  --md-color-decorator-border: #eeeeee;
+
   --md-contrast-border: transparent;
   --md-contrast-active-border: transparent;
 }
@@ -208,6 +225,13 @@
 
   --md-indent-guide: #7f7f7f;
   --md-indent-guide-active: #ffffff;       /* hc_black.json editorIndentGuide.activeBackground1 */
+
+  /* 括号对着色 hcDark:#ffd700 / #da70d6 / #87cefa、错误 rgba(255, 50, 50, 1)(#da70d6 与错误色提亮到 ≥ 7);色块边框同暗色 #eee */
+  --md-bracket-1: #ffd700;
+  --md-bracket-2: #e898e5;
+  --md-bracket-3: #87cefa;
+  --md-bracket-unexpected: #ff8f8f;
+  --md-color-decorator-border: #eeeeee;
 }
 
 .hc-light {
@@ -250,6 +274,13 @@
 
   --md-indent-guide: #767676;
   --md-indent-guide-active: #292929;
+
+  /* 括号对着色 hcLight:#0431fa / #319331 / #7b3814、错误 #b5200d(加深到 ≥ 7);色块边框同亮色 #000 */
+  --md-bracket-1: #0326c0;
+  --md-bracket-2: #174f17;
+  --md-bracket-3: #6e3211;
+  --md-bracket-unexpected: #8a180a;
+  --md-color-decorator-border: #000000;
 }
 
 /* ── Tailwind v4 @theme:把 LM 14 个语义 token 映射到 MD3 ───── */

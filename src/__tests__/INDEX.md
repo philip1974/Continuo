@@ -620,6 +620,10 @@
 
 - [`editor-action.spec.ts`](./editor-action/editor-action.spec.ts)
 
+## [括号对着色(editor.bracketPairColorization.enabled)](./editor-bracket-colorization/README.md)
+
+- [`bracket-colorization.spec.tsx`](./editor-bracket-colorization/bracket-colorization.spec.tsx)
+
 ## [编辑器剪贴板(复制 / 剪切 / 粘贴,对齐 VSCode)](./editor-clipboard/README.md)
 
 - [`clipboard-copy-html.spec.ts`](./editor-clipboard/clipboard-copy-html.spec.ts)
@@ -629,6 +633,10 @@
 ## [关闭编辑器 tab 回到组内最近使用的 tab](./editor-close-mru/README.md)
 
 - [`editor-close-mru.spec.ts`](./editor-close-mru/editor-close-mru.spec.ts)
+
+## [CSS 颜色色块与取色器(editor.colorDecorators)](./editor-color-decorators/README.md)
+
+- [`color-decorators.spec.tsx`](./editor-color-decorators/color-decorators.spec.tsx)
 
 ## [editor-crlf-line-endings](./editor-crlf-line-endings/README.md)
 

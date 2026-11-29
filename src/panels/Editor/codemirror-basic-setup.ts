@@ -27,9 +27,15 @@ import { lineNumberSelect } from './codemirror-line-number-select';
 import { unicodeHighlight } from './codemirror-unicode-highlight';
 import { editorClipboard } from './codemirror-clipboard';
 import { markerAndIndentFolding } from './codemirror-language-config';
-import { getStoredSettingValue } from '@/plugins/settings/values-store';
+import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { editorContentLang } from '@/i18n/system-language';
-import { EDITOR_COPY_WITH_SYNTAX_HIGHLIGHTING } from '@/plugins/settings/core-setting-specs';
+import {
+  EDITOR_BRACKET_PAIR_COLORIZATION,
+  EDITOR_COLOR_DECORATORS,
+  EDITOR_COPY_WITH_SYNTAX_HIGHLIGHTING,
+} from '@/plugins/settings/core-setting-specs';
+import { bracketPairColorization } from './codemirror-bracket-colorization';
+import { colorDecorators } from './codemirror-color-decorators';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -112,7 +118,29 @@ function buildBasicSetup(): Extension {
       copyWithSyntaxHighlighting: () => getStoredSettingValue(EDITOR_COPY_WITH_SYNTAX_HIGHLIGHTING.id) !== false,
     }),
   );
+  // 括号对着色 / CSS 颜色色块与取色器(VSCode editor.bracketPairColorization.enabled / editor.colorDecorators,默认开;改设置即时生效)
+  //(BDD: src/__tests__/editor-bracket-colorization/、src/__tests__/editor-color-decorators/)
+  out.push(bracketPairColorization(booleanSetting(EDITOR_BRACKET_PAIR_COLORIZATION.id)));
+  out.push(colorDecorators(booleanSetting(EDITOR_COLOR_DECORATORS.id)));
   return out;
+}
+
+/** 默认开的布尔设置:读取 + 变化订阅(只在该设置的值变了时回调)。 */
+function booleanSetting(id: string): { enabled: () => boolean; subscribe: (onChange: () => void) => () => void } {
+  const enabled = (): boolean => getStoredSettingValue(id) !== false;
+  return {
+    enabled,
+    subscribe: (onChange) => {
+      let last = enabled();
+      return useSettingsValuesStore.subscribe(() => {
+        const next = enabled();
+        if (next !== last) {
+          last = next;
+          onChange();
+        }
+      });
+    },
+  };
 }
 
 export const codeEditorBasicSetup: Extension = buildBasicSetup();

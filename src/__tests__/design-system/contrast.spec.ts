@@ -77,6 +77,21 @@ describe.each(['dark', 'light'] as const)('%s:代码编辑器语法色叠在各�
   });
 });
 
+// 括号对着色(BDD: src/__tests__/editor-bracket-colorization/):同语法色的门槛;CSS 色块边框是图形(≥ 3)
+describe.each(['dark', 'light'] as const)('%s:括号对着色与颜色色块边框', (theme) => {
+  const surface = token(theme, '--md-surface');
+  const BRACKETS = ['--md-bracket-1', '--md-bracket-2', '--md-bracket-3', '--md-bracket-unexpected'];
+  it.each(BRACKETS)('%s 在正文底 / 当前行 / 调试执行行上 ≥ 4.5、选区上 ≥ 4', (name) => {
+    for (const bg of [surface, over(token(theme, '--md-state-hover'), surface), over(token(theme, '--md-debug-exec-line'), surface)]) {
+      expect(contrast(token(theme, name), bg)).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(token(theme, name), over(token(theme, '--md-editor-selection'), surface))).toBeGreaterThanOrEqual(4);
+  });
+  it('--md-color-decorator-border 对正文底 ≥ 3', () => {
+    expect(contrast(token(theme, '--md-color-decorator-border'), surface)).toBeGreaterThanOrEqual(3);
+  });
+});
+
 describe.each(['dark', 'light'] as const)('%s:图形与占位文字', (theme) => {
   const SURFACES = [
     '--md-surface',

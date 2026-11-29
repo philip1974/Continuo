@@ -24,6 +24,8 @@ import {
   EDITOR_MOUSE_WHEEL_ZOOM,
   EDITOR_SCROLL_BEYOND_LAST_LINE,
   EDITOR_GUIDES_INDENTATION,
+  EDITOR_BRACKET_PAIR_COLORIZATION,
+  EDITOR_COLOR_DECORATORS,
   EDITOR_OCCURRENCES_HIGHLIGHT,
   EDITOR_WORD_WRAP,
   EMMET_SHOW_EXPANDED_ABBREVIATION,
@@ -61,6 +63,9 @@ export default class EditorTabPlugin extends Plugin {
     this.addSettingItem(EDITOR_WORD_WRAP);
     this.addSettingItem(EDITOR_SCROLL_BEYOND_LAST_LINE);
     this.addSettingItem(EDITOR_GUIDES_INDENTATION);
+    // 括号对着色 / 颜色装饰器(BDD: src/__tests__/editor-bracket-colorization/、src/__tests__/editor-color-decorators/)
+    this.addSettingItem(EDITOR_BRACKET_PAIR_COLORIZATION);
+    this.addSettingItem(EDITOR_COLOR_DECORATORS);
     this.addSettingItem(EDITOR_OCCURRENCES_HIGHLIGHT);
     this.addSettingItem(EDITOR_COPY_WITH_SYNTAX_HIGHLIGHTING);
 

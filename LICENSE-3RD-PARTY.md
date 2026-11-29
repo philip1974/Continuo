@@ -56,7 +56,7 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `electron/shared/host-color-scheme.ts` — `hostColorSchemeFromNativeTheme` ported from `getColorScheme` in `src/vs/platform/theme/electron-main/themeMainServiceImpl.ts`.
 - `electron/shared/text-encoding.ts` — encoding ids, labels and order from `SUPPORTED_ENCODINGS` (`src/vs/workbench/services/textfile/common/encoding.ts`); subset.
 - `src/panels/Terminal/useTerminal.ts` — high-contrast terminal palettes from the `hcDark` / `hcLight` defaults in `src/vs/workbench/contrib/terminal/common/terminalColorRegistry.ts`.
-- `src/styles/theme.css` — high-contrast (`.hc-black` / `.hc-light`) values of Continuo's own slots: syntax colors from `extensions/theme-defaults/themes/hc_black.json` / `hc_light.json`, and the `hcDark` / `hcLight` defaults of `contrastBorder` / `contrastActiveBorder`, debug breakpoint / stack-frame colors, `list.highlightForeground`, `textLink.foreground` and `gitDecoration.*` (some lightened / darkened for contrast).
+- `src/styles/theme.css` — high-contrast (`.hc-black` / `.hc-light`) values of Continuo's own slots: syntax colors from `extensions/theme-defaults/themes/hc_black.json` / `hc_light.json`, and the `hcDark` / `hcLight` defaults of `contrastBorder` / `contrastActiveBorder`, debug breakpoint / stack-frame colors, `list.highlightForeground`, `textLink.foreground` and `gitDecoration.*` (some lightened / darkened for contrast); bracket pair colors (`--md-bracket-*`, all four themes) from the `editorBracketHighlight.foreground1..3` / `unexpectedBracket.foreground` defaults in `src/vs/editor/common/core/editorColorRegistry.ts` (some lightened / darkened for contrast), and the color-decorator border (`--md-color-decorator-border`) from `.colorpicker-color-decoration` in `src/vs/editor/contrib/colorPicker/browser/colorPicker.css`.
 - `src/styles/design-tokens.css` — the `.hc-black` / `.hc-light` palettes from the `hcDark` / `hcLight` defaults in `src/vs/platform/theme/common/colors/*.ts` (color registry; some lightened / darkened for contrast).
 - `src/panels/Editor/copy-html.ts` — copy-with-syntax-highlighting HTML: `tokenizeLineToHTML` ported from `src/vs/editor/common/languages/textToHtmlTokenizer.ts`, outer wrapper from `getRichTextToCopy` (`src/vs/editor/common/viewModel/viewModelImpl.ts`).
 - `src/panels/Editor/editor-font-zoom.ts` — editor font zoom level (clamp to [-5, 20], ±1 steps, reset to 0) ported from `EditorZoom` (`src/vs/editor/common/config/editorZoom.ts`) and the `fontZoom` actions (`src/vs/editor/contrib/fontZoom/browser/fontZoom.ts`); the `1 + level × 0.1` font-size / line-height multiplier from `src/vs/editor/common/config/fontInfo.ts`.
@@ -68,6 +68,13 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `src/panels/Editor/vscode-language-config.ts` — language file associations (`extensions` / `filenames` / `filenamePatterns` / `firstLine`) from `extensions/*/package.json`, and `comments` / `folding` / `autoClosingPairs` / `indentationRules` data from `extensions/*/language-configuration.json` (subset); the path / first-line matching order ported from `getAssociationByPath` / `getAssociationByFirstline` (`src/vs/editor/common/services/languagesAssociations.ts`).
 - `src/panels/Editor/codemirror-language-config.ts` — indentation folding (`computeIndentLevel`, the region / off-side rules of `computeRanges`) ported from `src/vs/editor/common/model/utils.ts` and `src/vs/editor/contrib/folding/browser/indentRangeProvider.ts`.
 - `src/panels/Editor/codemirror-log-language.ts` — log-file highlighting rules ported from `extensions/log/syntaxes/log.tmLanguage.json` (itself converted from vscode-logfile-highlighter, see below); the `.log` / `*.log.?` file association from `extensions/log/package.json`.
+- `src/panels/Editor/css-color.ts` — `guessColorPresentation` (how a picked color is written back, chosen by the original text's prefix) ported from `src/vs/editor/contrib/colorPicker/browser/colorPickerModel.ts`; alpha rounding from `RGBA` (`src/vs/base/common/color.ts`).
+
+## vscode-css-languageservice (microsoft/vscode-css-languageservice) · MIT License
+
+Code and data ported from <https://github.com/microsoft/vscode-css-languageservice> (the CSS language service behind VS Code's css-language-features, © Microsoft). Full license text: [MIT License text (vscode-css-languageservice)](#mit-license-text-vscode-css-languageservice).
+
+- `src/panels/Editor/css-color.ts` — the named-color table `colors`, `colorFromHex`, `getNumericValue` / `getAngle`, the `rgb` / `rgba` / `hsl` / `hsla` / `hwb` branches of `getColorValue`, and `colorFromHSL` / `hslFromColor` / `colorFromHWB` / `hwbFromColor` from `src/languageFacts/colors.ts`; the rgb / hex / hsl / hwb labels of `getColorPresentations` from `src/services/cssNavigation.ts`.
 
 ## vscode-emmet-helper (microsoft/vscode-emmet-helper) · MIT License
 
@@ -125,6 +132,32 @@ SOFTWARE.
 MIT License
 
 Copyright (c) 2015 - present Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## MIT License text (vscode-css-languageservice)
+
+```
+The MIT License (MIT)
+
+Copyright (c) Microsoft
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

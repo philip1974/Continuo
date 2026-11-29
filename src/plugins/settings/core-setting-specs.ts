@@ -144,6 +144,40 @@ export const EDITOR_GUIDES_INDENTATION: CoreSettingSpec<boolean> = {
   priority: 3.6,
 };
 
+/**
+ * 括号对着色(VSCode editor.bracketPairColorization.enabled,默认开):( ) [ ] { } 按嵌套层级三色循环,配不上对的括号用错误色;代码编辑器
+ * 与冲突比较(Markdown 正文不着色)。BDD: src/__tests__/editor-bracket-colorization/
+ */
+export const EDITOR_BRACKET_PAIR_COLORIZATION: CoreSettingSpec<boolean> = {
+  id: 'editor.bracketPairColorization.enabled',
+  category: 'editor',
+  group: 'appearance',
+  groupKey: 'settings.group.appearance',
+  title: 'Bracket pair colorization',
+  titleKey: 'settings.editor.bracket_pair_colorization',
+  descriptionKey: 'settings.editor.bracket_pair_colorization.desc',
+  type: 'boolean',
+  default: true,
+  priority: 3.61,
+};
+
+/**
+ * 颜色装饰器(VSCode editor.colorDecorators,默认开):CSS / SCSS / LESS 与 HTML 的 <style> / style 属性里的颜色值前画色块,点色块
+ * 打开取色器、按原格式写回。BDD: src/__tests__/editor-color-decorators/
+ */
+export const EDITOR_COLOR_DECORATORS: CoreSettingSpec<boolean> = {
+  id: 'editor.colorDecorators',
+  category: 'editor',
+  group: 'appearance',
+  groupKey: 'settings.group.appearance',
+  title: 'Color decorators',
+  titleKey: 'settings.editor.color_decorators',
+  descriptionKey: 'settings.editor.color_decorators.desc',
+  type: 'boolean',
+  default: true,
+  priority: 3.62,
+};
+
 export type EditorOccurrencesHighlight = 'off' | 'singleFile';
 
 /**
