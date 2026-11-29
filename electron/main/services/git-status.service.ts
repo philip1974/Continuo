@@ -17,6 +17,8 @@
 // BDD: src/__tests__/explorer-git-decorations/、src/__tests__/statusbar-git-branch/
 
 import { execFile } from 'node:child_process';
+import { open } from 'node:fs/promises';
+import path from 'node:path';
 import {
   GIT_STATUS_STALE,
   type GitHead,
@@ -156,17 +158,21 @@ export function parsePorcelainZ(stdout: string, rawPrefix: string): GitStatusEnt
 export const GIT_DETACHED_SHA_LENGTH = 8;
 
 /**
- * `status --porcelain=v1 --branch` 的分支头记录(`## …`)→ HEAD。形如 `## main`、`## main...origin/main [ahead 1]`、
- * `## No commits yet on main`(旧版 git:`## Initial commit on main`)、`## HEAD (no branch)`(detached,name 留空由调用方补 SHA)。
- * 分支名不含空格与 `..`(git check-ref-format),故截到首个 `...` / 空格即可。不是分支头 → null。
+ * `status --porcelain=v1 --branch` 的分支头记录(`## …`)→ HEAD。git wt-status.c wt_shortstatus_print_tracking 的形态:
+ * `## <分支>`,可带 `...<上游>`,再可带 ` [ahead N]` / ` [behind N]` / ` [ahead N, behind M]` / ` [gone]`;尚无提交的分支前缀
+ * `No commits yet on `(旧版 git:`Initial commit on `),同样可带上游(如克隆空仓库:`## No commits yet on main...origin/main [gone]`);
+ * detached:`## HEAD (no branch)`(name 留空由调用方补 SHA)。先去掉上游与方括号部分,再认前缀。分支名不含空格与 `..`
+ * (git check-ref-format),故截到首个 `...` 即可。不是分支头 → null。
  */
 export function parseBranchHeader(token: string): GitHead | null {
   if (!token.startsWith('## ')) return null;
-  const rest = token.slice(3);
+  let rest = token.slice(3).replace(/ \[[^\]]*\]$/, '');
+  const dots = rest.indexOf('...');
+  if (dots >= 0) rest = rest.slice(0, dots);
   if (rest === 'HEAD (no branch)') return { name: '', detached: true };
   const unborn = /^(?:No commits yet|Initial commit) on (\S+)$/.exec(rest);
-  const name = unborn ? unborn[1]! : rest.split('...')[0]!.split(' ')[0]!;
-  return name === '' ? null : { name, detached: false };
+  const name = unborn ? unborn[1]! : rest;
+  return name === '' || /\s/.test(name) ? null : { name, detached: false };
 }
 
 /** 列出全部配置键及其作用域(`scope\0key\0` 交替);无条目时也退出 0(不像 --get-regexp 无匹配退出 1)。 */
@@ -203,13 +209,14 @@ export function repoFilterOverrides(stdout: string): GitConfigOverrides {
 export async function queryGitStatus(root: string, exec: GitExec = execGit): Promise<GitStatusSnapshot | null> {
   let head: string;
   try {
-    head = await exec(['rev-parse', '--is-inside-work-tree', '--show-prefix'], root);
+    head = await exec(['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir'], root);
   } catch {
     return null;
   }
   const lines = head.split('\n');
   if (lines[0]?.trim() !== 'true') return null;
   const prefix = (lines[1] ?? '').replace(/\r$/, '');
+  const gitDir = (lines[2] ?? '').replace(/\r$/, '');
   let out: string;
   try {
     const config = repoFilterOverrides(await exec(GIT_CONFIG_LIST_ARGS, root));
@@ -231,17 +238,60 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   } catch {
     return null;
   }
-  return { root, entries: parsePorcelainZ(out, prefix), head: await headOf(out, root, exec) };
+  return { root, entries: parsePorcelainZ(out, prefix), head: await headOf(out, root, gitDir, exec) };
 }
 
-/** status 输出首条记录即分支头;detached 时再读 HEAD 提交(读不到 → null,不影响装饰)。 */
-async function headOf(statusOut: string, root: string, exec: GitExec): Promise<GitHead | null> {
+/** 变基状态目录(VSCode Repository.getRebaseCommit:`<gitdir>/rebase-merge` 交互式 / merge 后端,`rebase-apply` apply 后端)。 */
+const REBASE_STATE_DIRS = ['rebase-merge', 'rebase-apply'] as const;
+/** head-name 读取上限(内容是一个 ref 名;防仓库里放的大文件 / 设备文件)。 */
+const REBASE_HEAD_NAME_MAX_BYTES = 1024;
+
+/**
+ * 变基进行中?读 gitDir(`rev-parse --absolute-git-dir`:链接的 worktree / 子模块是它们自己的 git 目录)下变基状态目录里的
+ * head-name(变基前所在分支,`refs/heads/<分支>`;从 detached HEAD 开始的变基是 `detached HEAD`)。
+ * 不在变基 → undefined;在变基 → 分支名(取不到 / 不是分支 → '')。
+ */
+export async function readRebaseBranch(gitDir: string): Promise<string | undefined> {
+  if (!path.isAbsolute(gitDir)) return undefined;
+  for (const dir of REBASE_STATE_DIRS) {
+    let handle;
+    try {
+      handle = await open(path.join(gitDir, dir, 'head-name'), 'r');
+    } catch {
+      continue;
+    }
+    try {
+      const buf = Buffer.alloc(REBASE_HEAD_NAME_MAX_BYTES);
+      const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+      const ref = buf.toString('utf8', 0, bytesRead).trim();
+      const name = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : '';
+      // 合法分支名不含空白与控制字符(git check-ref-format);不合法 → 当取不到
+      const valid = name !== '' && ![...name].some((c) => c.trim() === '' || c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
+      return valid ? name : '';
+    } catch {
+      return '';
+    } finally {
+      await handle.close().catch(() => undefined);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * status 输出首条记录即分支头;detached 时再读 HEAD 提交(读不到 → null,不影响装饰)。detached 且在变基中(VSCode
+ * CheckoutStatusBar 的「(Rebasing)」)→ rebasing,名称取变基前所在的分支(取不到 → 短 SHA)。
+ */
+async function headOf(statusOut: string, root: string, gitDir: string, exec: GitExec): Promise<GitHead | null> {
   const end = statusOut.indexOf('\0');
   const head = parseBranchHeader(end < 0 ? statusOut : statusOut.slice(0, end));
   if (head === null || !head.detached) return head;
+  const rebaseBranch = await readRebaseBranch(gitDir);
+  if (rebaseBranch) return { name: rebaseBranch, detached: false, rebasing: true };
   try {
     const sha = (await exec(['rev-parse', '--verify', '--quiet', 'HEAD'], root)).trim();
-    return /^[0-9a-f]{7,}$/i.test(sha) ? { name: sha.slice(0, GIT_DETACHED_SHA_LENGTH), detached: true } : null;
+    if (!/^[0-9a-f]{7,}$/i.test(sha)) return null;
+    const name = sha.slice(0, GIT_DETACHED_SHA_LENGTH);
+    return rebaseBranch === '' ? { name, detached: true, rebasing: true } : { name, detached: true };
   } catch {
     return null;
   }

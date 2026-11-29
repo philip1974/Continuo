@@ -77,3 +77,56 @@ test('非 git 目录不显示分支项', async () => {
     await closeDiscardingUnsaved(app);
   }
 });
+
+// 第八十二轮审计 A 组:克隆空仓库(`## No commits yet on main...origin/main [gone]`)此前显示「No」
+test('克隆空仓库:显示分支名而不是「No」', async () => {
+  test.setTimeout(60_000);
+  const ud = temp('sgb-ud3-');
+  const origin = temp('sgb-origin-');
+  const clone = path.join(temp('sgb-clone-'), 'repo');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  execFileSync('git', ['clone', '-q', origin, clone], { stdio: 'ignore' });
+  writeFileSync(path.join(clone, 'a.ts'), 'a\n');
+  seedExplorerJson(ud, { root: clone });
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForAppReady(win);
+    await expect(win.locator('footer [data-statusbar-git-branch]')).toHaveText('main', { timeout: 10_000 });
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+// 变基进行中:VSCode CheckoutStatusBar 追加「(Rebasing)」;这里显示变基前的分支名 + 标注(三语)
+test('变基中:分支名 + (Rebasing);中止后恢复', async () => {
+  test.setTimeout(90_000);
+  const ud = temp('sgb-ud4-');
+  const repo = temp('sgb-rebase-');
+  gitIn(repo, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(repo, 'a.ts'), 'base\n');
+  gitIn(repo, 'add', '.');
+  gitIn(repo, 'commit', '-q', '-m', 'base');
+  gitIn(repo, 'checkout', '-q', '-b', 'topic');
+  writeFileSync(path.join(repo, 'a.ts'), 'topic\n');
+  gitIn(repo, 'commit', '-q', '-am', 'topic');
+  gitIn(repo, 'checkout', '-q', 'main');
+  writeFileSync(path.join(repo, 'a.ts'), 'main\n');
+  gitIn(repo, 'commit', '-q', '-am', 'main');
+  gitIn(repo, 'checkout', '-q', 'topic');
+  seedExplorerJson(ud, { root: repo });
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForAppReady(win);
+    const item = win.locator('footer [data-statusbar-git-branch]');
+    await expect(item).toHaveText('topic', { timeout: 10_000 });
+    expect(() => gitIn(repo, '-c', 'core.editor=true', 'rebase', 'main')).toThrow(); // 停在冲突
+    await expect(item).toHaveText(/^topic( \(Rebasing\)|（变基中）| \(리베이스 중\))$/, { timeout: 5_000 });
+    await expect(item).toHaveAttribute('aria-label', /topic( \(Rebasing\)|（变基中）| \(리베이스 중\))$/);
+    gitIn(repo, 'rebase', '--abort');
+    await expect(item).toHaveText('topic', { timeout: 5_000 });
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});

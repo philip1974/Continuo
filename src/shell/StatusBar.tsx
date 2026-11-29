@@ -364,7 +364,7 @@ const GIT_COMMIT_ICON = (
 );
 
 /**
- * 当前分支项(VSCode git 扩展 CheckoutStatusBar:图标 + HEAD 名称,detached 显示提交前 8 位)。只读:不提供点击切换分支(刻意
+ * 当前分支项(VSCode git 扩展 CheckoutStatusBar:图标 + HEAD 名称,detached 显示提交前 8 位;变基中追加「(Rebasing)」)。只读:不提供点击切换分支(刻意
  * 差异)。与资源管理器装饰共用 git 状态数据源(切分支后随根内 fs 变化 / 获焦刷新);非仓库 / 受限模式 → 不显示。
  * 不是 <button>:无动作;照 VSCode 状态栏项 role=button(无命令的项也是)、tabindex 由 roving 管理,键盘可达、读屏读出 aria-label。
  * 状态栏容器 < sm 时隐藏。BDD: src/__tests__/statusbar-git-branch/
@@ -373,7 +373,9 @@ function GitBranchItem({ root }: { readonly root: string }) {
   const t = useT();
   const head = useGitHead(root, true);
   if (head === null) return null;
-  const label = t(head.detached ? 'statusbar.git_detached' : 'statusbar.git_branch', { name: head.name });
+  // 变基中:名称后追加「(Rebasing)」(VSCode CheckoutStatusBar:`${headLabel} (Rebasing)`)
+  const name = head.rebasing ? t('statusbar.git_rebasing', { name: head.name }) : head.name;
+  const label = t(head.detached ? 'statusbar.git_detached' : 'statusbar.git_branch', { name });
   return (
     <span
       role="button"
@@ -384,7 +386,7 @@ function GitBranchItem({ root }: { readonly root: string }) {
       className="flex min-w-0 max-w-[240px] items-center gap-1 self-stretch whitespace-nowrap px-1.5 focus-visible:-outline-offset-1 @max-sm:hidden"
     >
       {head.detached ? GIT_COMMIT_ICON : GIT_BRANCH_ICON}
-      <span className="truncate">{head.name}</span>
+      <span className="truncate">{name}</span>
     </span>
   );
 }

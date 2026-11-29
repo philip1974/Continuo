@@ -38,6 +38,8 @@ export type GitStatusEntry = readonly [path: string, kind: GitStatusKind, letter
 export interface GitHead {
   readonly name: string;
   readonly detached: boolean;
+  /** 变基进行中(VSCode 状态栏「(Rebasing)」);name 为变基前所在分支(取不到时为短 SHA,detached)。 */
+  readonly rebasing?: boolean;
 }
 
 export interface GitStatusSnapshot {

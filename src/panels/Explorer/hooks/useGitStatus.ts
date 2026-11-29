@@ -70,7 +70,9 @@ function createSource(root: string): Source {
   let staleTimer: ReturnType<typeof setTimeout> | undefined;
   const setIndex = (index: GitDecorationIndex | null, head: GitHead | null): void => {
     const prev = source.head;
-    const nextHead = head !== null && prev !== null && head.name === prev.name && head.detached === prev.detached ? prev : head;
+    const nextHead = head !== null && prev !== null && head.name === prev.name && head.detached === prev.detached && !!head.rebasing === !!prev.rebasing
+        ? prev
+        : head;
     if (source.index === index && source.head === nextHead) return;
     source.index = index;
     source.head = nextHead;

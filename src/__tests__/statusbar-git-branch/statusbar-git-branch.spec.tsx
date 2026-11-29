@@ -86,6 +86,27 @@ describe('显示', () => {
     expect(item(container)!.getAttribute('aria-label')).toBe('Git commit (detached HEAD): 0123abcd');
   });
 
+  it.each([
+    ['en', 'feature/x (Rebasing)', 'Git branch: feature/x (Rebasing)'],
+    ['zh', 'feature/x（变基中）', 'Git 分支：feature/x（变基中）'],
+    ['ko', 'feature/x (리베이스 중)', 'Git 분기: feature/x (리베이스 중)'],
+  ] as const)('变基中:分支名后追加「(Rebasing)」(VSCode CheckoutStatusBar)—— %s', async (locale, text, label) => {
+    setLocale(locale);
+    h.status.mockResolvedValue(snap('/w', { name: 'feature/x', detached: false, rebasing: true }));
+    const { container } = render(<StatusBar />);
+    await flush();
+    expect(item(container)!.textContent).toBe(text);
+    expect(item(container)!.getAttribute('aria-label')).toBe(label);
+  });
+
+  it('变基中且取不到原分支(从 detached HEAD 开始的变基):短 SHA + (Rebasing)', async () => {
+    h.status.mockResolvedValue(snap('/w', { name: '0123abcd', detached: true, rebasing: true }));
+    const { container } = render(<StatusBar />);
+    await flush();
+    expect(item(container)!.textContent).toBe('0123abcd (Rebasing)');
+    expect(item(container)!.getAttribute('aria-label')).toBe('Git commit (detached HEAD): 0123abcd (Rebasing)');
+  });
+
   it('非仓库 / 受限模式(data=null)→ 不显示;未打开文件夹 → 不查询', async () => {
     h.status.mockResolvedValue({ ok: true, data: null });
     const { container, unmount } = render(<StatusBar />);
@@ -116,6 +137,27 @@ describe('刷新', () => {
       vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS);
     });
     await flush();
+    expect(item(container)!.textContent).toBe('dev');
+  });
+
+  it('同一分支进入 / 结束变基 → 标注随之出现 / 消失', async () => {
+    vi.useFakeTimers();
+    h.status.mockResolvedValue(snap('/w', { name: 'dev', detached: false }));
+    const { container } = render(<StatusBar />);
+    await flush();
+    const refresh = async (head: GitHead) => {
+      h.status.mockResolvedValue(snap('/w', head));
+      act(() => {
+        for (const cb of h.dirListeners) cb('/w/.git');
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS);
+      });
+      await flush();
+    };
+    await refresh({ name: 'dev', detached: false, rebasing: true });
+    expect(item(container)!.textContent).toBe('dev (Rebasing)');
+    await refresh({ name: 'dev', detached: false });
     expect(item(container)!.textContent).toBe('dev');
   });
 });
