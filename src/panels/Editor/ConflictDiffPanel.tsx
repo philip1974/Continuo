@@ -38,7 +38,8 @@ import { codeEditorTheme } from './code-editor-theme';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
 import { codeMirrorContentLabel, codeMirrorPhrases } from './codemirror-phrases';
-import { detectLineEnding, languageDescriptionFor, pickLanguage } from './CodeEditor';
+import { detectLineEnding, languageDescriptionFor, loadedLanguage, pickLanguage } from './CodeEditor';
+import { firstLineOf } from './vscode-language-config';
 import { minimalChange } from './minimal-change';
 import { isMarkdownPath } from './editor-path-utils';
 import { findEditorFileTabById } from './editor-tab-lookup';
@@ -277,9 +278,11 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     if (!host) return;
     const name = basename(filePath);
     const md = isMarkdownPath(filePath);
-    const lang = (): Extension => pickLanguage(filePath, md ? 'markdown' : undefined);
     // 「你的版本」= store 里的文档(换布局重建时也从这里取:视图里的每次输入都已同步写进 store)
     const initial = useEditorStore.getState().tabs.find((x) => x.id === tabId)?.content ?? '';
+    // 文件名认不出时按首行(shebang 等)选语言,同 CodeEditor
+    const firstLine = firstLineOf(initial);
+    const lang = (): Extension => pickLanguage(filePath, md ? 'markdown' : undefined, firstLine);
     eolRef.current = detectLineEnding(initial);
     lastSyncedRef.current = initial;
     // 换布局重建:旧视图里的焦点 / 选区带到新的「你的版本」
@@ -377,13 +380,14 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     prevHadFocusRef.current = false;
     if (hadFocus && (active === null || active === doc.body || (panelRoot?.contains(active) ?? false))) views.b.focus();
     // 语言表里的语言包未加载 → 先纯文本,加载完一起换上
-    const desc = md ? null : languageDescriptionFor(filePath);
+    const desc = md ? null : languageDescriptionFor(filePath, firstLine);
     if (desc && !desc.support) {
       desc.load().then(
         (support) => {
           if (mvRef.current !== views) return;
-          views.a?.dispatch({ effects: langA.current.reconfigure(support) });
-          views.b.dispatch({ effects: langB.current.reconfigure(support) });
+          const loaded = loadedLanguage(filePath, support, firstLine);
+          views.a?.dispatch({ effects: langA.current.reconfigure(loaded) });
+          views.b.dispatch({ effects: langB.current.reconfigure(loaded) });
         },
         () => {},
       );

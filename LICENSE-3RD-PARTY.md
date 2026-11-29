@@ -65,6 +65,8 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `src/shell/screencast/screencast-store.ts` — screencast-mode keyboard overlay state (when to clear, the 20-key limit) ported from `ToggleScreencastModeAction` in `src/vs/workbench/browser/actions/developerActions.ts`.
 - `src/shell/screencast/screencast-keys.ts` — which keys / command titles the screencast-mode overlay shows, ported from the `onKeyDown` handler of the same action.
 - `src/shell/screencast/screencast.css` — `.screencast-keyboard` / `.screencast-mouse` styles ported from `src/vs/workbench/browser/actions/media/actions.css` (colors replaced by theme tokens).
+- `src/panels/Editor/vscode-language-config.ts` — language file associations (`extensions` / `filenames` / `filenamePatterns` / `firstLine`) from `extensions/*/package.json`, and `comments` / `folding` / `autoClosingPairs` / `indentationRules` data from `extensions/*/language-configuration.json` (subset); the path / first-line matching order ported from `getAssociationByPath` / `getAssociationByFirstline` (`src/vs/editor/common/services/languagesAssociations.ts`).
+- `src/panels/Editor/codemirror-language-config.ts` — indentation folding (`computeIndentLevel`, the region / off-side rules of `computeRanges`) ported from `src/vs/editor/common/model/utils.ts` and `src/vs/editor/contrib/folding/browser/indentRangeProvider.ts`.
 - `src/panels/Editor/codemirror-log-language.ts` — log-file highlighting rules ported from `extensions/log/syntaxes/log.tmLanguage.json` (itself converted from vscode-logfile-highlighter, see below); the `.log` / `*.log.?` file association from `extensions/log/package.json`.
 
 ## CodeMirror (codemirror/search) · MIT License

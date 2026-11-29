@@ -1,0 +1,109 @@
+// VSCode 语言配置(vscode-language-config)接到 CodeMirror:
+// - 注释符 / 自动闭合括号:按文件语言覆盖语言包的 commentTokens / closeBrackets(languageData,优先级高于语言包);
+// - 折叠:`#region` 一类标记成对折叠(与语法树折叠共存);语言没有语法树折叠(旧式模式 / 纯文本)时按缩进折叠 —— VSCode 无
+//   折叠提供程序时同样用缩进 + 标记(indentRangeProvider);
+// - YAML / Dockerfile:回车时光标前的文本匹配 increaseIndentPattern → 下一行多缩一级。
+// 缩进层级与缩进 / 标记折叠的规则 Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// src/vs/editor/common/model/utils.ts(computeIndentLevel)、src/vs/editor/contrib/folding/browser/indentRangeProvider.ts(computeRanges)。
+// BDD: src/__tests__/editor-language-config/
+
+import { EditorState, Facet, Prec, type Extension, type Line, type Text } from '@codemirror/state';
+import { foldService, getIndentUnit, indentService, language, StreamLanguage } from '@codemirror/language';
+import { vscodeLanguageConfig, type FoldingRules } from './vscode-language-config';
+
+/** 当前文件语言的折叠规则(随语言配置进语言 Compartment;未给 = 无标记、非 offSide)。 */
+const foldingRules = Facet.define<FoldingRules, FoldingRules>({ combine: (values) => values[0] ?? {} });
+
+/** VSCode computeIndentLevel:空白行 → -1;tab 推进到下一个 tabSize 的整数倍。 */
+function indentLevel(text: string, tabSize: number): number {
+  let indent = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === 32) indent++;
+    else if (ch === 9) indent = indent - (indent % tabSize) + tabSize;
+    else return indent;
+  }
+  return -1;
+}
+
+/** 标记折叠:起始标记行 → 同层配对的结束标记行(含结束行;嵌套按层配对,配不上 → null,当普通行)。 */
+function markerRange(doc: Text, line: Line, m: NonNullable<FoldingRules['markers']>): { from: number; to: number } | null {
+  if (!m.start.test(line.text)) return null;
+  let depth = 1;
+  for (let n = line.number + 1; n <= doc.lines; n++) {
+    const text = doc.line(n).text;
+    if (m.start.test(text)) depth++;
+    else if (m.end.test(text) && --depth === 0) return { from: line.to, to: doc.line(n).to };
+  }
+  return null;
+}
+
+/**
+ * 缩进折叠(与 VSCode computeRanges 的结果一致):本行之后、遇到第一个缩进不大于本行的非空行之前的各行;其间至少有一行更深。
+ * 非 offSide:块尾空行算进块里(到那一行的上一行);offSide(Python / YAML 一类):块尾空行归下一块,块止于最后一个更深的行。
+ */
+function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): { from: number; to: number } | null {
+  const indent = indentLevel(line.text, tabSize);
+  if (indent < 0) return null;
+  let lastDeeper = -1;
+  let end = doc.lines;
+  for (let n = line.number + 1; n <= doc.lines; n++) {
+    const level = indentLevel(doc.line(n).text, tabSize);
+    if (level < 0) continue;
+    if (level <= indent) {
+      end = n - 1;
+      break;
+    }
+    lastDeeper = n;
+  }
+  if (lastDeeper < 0) return null;
+  return { from: line.to, to: doc.line(offSide ? lastDeeper : end).to };
+}
+
+/** 有语法树折叠的语言(Lezer 语法:JS / Python / YAML / Rust / Go …)不按缩进折叠;旧式模式与纯文本没有,按缩进。 */
+function hasSyntaxFolding(state: EditorState): boolean {
+  const lang = state.facet(language);
+  return lang !== null && !(lang instanceof StreamLanguage);
+}
+
+/** 标记 / 缩进折叠(CodeEditor 常驻;foldService 先于语法树折叠求值,标记行之外交回语法树)。 */
+export const markerAndIndentFolding: Extension = foldService.of((state, lineStart) => {
+  const rules = state.facet(foldingRules);
+  const line = state.doc.lineAt(lineStart);
+  const marked = rules.markers ? markerRange(state.doc, line, rules.markers) : null;
+  if (marked) return marked;
+  if (hasSyntaxFolding(state)) return null;
+  return indentRange(state.doc, line, state.tabSize, rules.offSide === true);
+});
+
+/** 回车(光标处模拟换行)时按 increaseIndentPattern 加一级;其它情况交回语言包。 */
+function increaseIndentService(pattern: RegExp): Extension {
+  return indentService.of((cx, pos) => {
+    if (cx.simulatedBreak !== pos) return undefined;
+    const before = cx.lineAt(pos, -1);
+    if (!pattern.test(before.text)) return undefined;
+    return cx.lineIndent(before.from, -1) + getIndentUnit(cx.state);
+  });
+}
+
+const EMPTY: Extension = [];
+const cache = new Map<string, Extension>();
+
+/** VSCode 语言 id 的配置扩展(同一 id 复用同一实例:重配置语言时不因扩展换新而重算);没有要补的 → 空。 */
+export function languageConfigExtension(id: string | undefined): Extension {
+  if (id === undefined) return EMPTY;
+  const hit = cache.get(id);
+  if (hit) return hit;
+  const cfg = vscodeLanguageConfig(id);
+  const parts: Extension[] = [];
+  if (cfg?.folding) parts.push(foldingRules.of(cfg.folding));
+  const data: Record<string, unknown> = {};
+  if (cfg?.comments) data.commentTokens = cfg.comments;
+  if (cfg?.closeBrackets) data.closeBrackets = cfg.closeBrackets;
+  // 语言包的 languageData 取第一个提供者的值:高优先级排在语言包之前
+  if (Object.keys(data).length > 0) parts.push(Prec.high(EditorState.languageData.of(() => [data])));
+  if (cfg?.increaseIndent) parts.push(increaseIndentService(cfg.increaseIndent));
+  const ext = parts.length > 0 ? parts : EMPTY;
+  cache.set(id, ext);
+  return ext;
+}

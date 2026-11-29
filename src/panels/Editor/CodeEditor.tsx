@@ -26,6 +26,14 @@ import { markdown } from '@codemirror/lang-markdown';
 import { yamlFrontmatter } from '@codemirror/lang-yaml';
 import { indentUnit, LanguageDescription, LanguageSupport } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
+import {
+  associationByFirstLine,
+  associationByPath,
+  firstLineOf,
+  LANGUAGE_DATA_IDS,
+  type LanguageMatch,
+} from './vscode-language-config';
+import { languageConfigExtension } from './codemirror-language-config';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import {
   EDITOR_FONT_FAMILY,
@@ -180,17 +188,15 @@ const BUILTIN_LANGUAGES = new Map<string, () => Extension>([
   ['mdx', markdownWithFrontmatter],
 ]);
 
-/**
- * language-data 语言表认不出、VSCode 能高亮的常见文件 → 表内条目名。
- * Makefile:表内无 Makefile 语法,recipe 行本就是 shell,取 Shell 最接近。
- */
-const FILENAME_ALIASES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^(?:composer\.lock|\.watchmanconfig)$/i, 'JSON'],
-  [/^(?:dockerfile|containerfile)(?:\..+)?$|\.(?:dockerfile|containerfile)$/i, 'Dockerfile'],
-  [/^\.env(?:\..+)?$/i, 'Properties files'],
-  [/^\.(?:bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zshenv|zprofile|zlogin|zlogout)$|\.zsh$/i, 'Shell'],
-  [/^(?:gnu)?makefile$|\.mk$/i, 'Shell'],
-];
+/** 同步内置语言(扩展名)→ VSCode 语言 id(取其语言配置:#region 折叠标记、JSON 注释符)。 */
+function builtinLanguageId(ext: string): string {
+  const factory = BUILTIN_LANGUAGES.get(ext);
+  if (factory === jsonLang || factory === jsonLinesLang) return 'json';
+  if (factory === markdownWithFrontmatter) return 'markdown';
+  if (factory === htmlLang) return 'html';
+  if (ext === 'css') return 'css';
+  return /^[mc]?tsx?$/.test(ext) ? 'typescript' : 'javascript';
+}
 
 /**
  * 日志(VSCode 内置 Log 语言,extensions/log/package.json:`.log` 与 `*.log.?`,如轮转出的 app.log.1)。语法见
@@ -204,34 +210,67 @@ const LOG_LANGUAGE = LanguageDescription.of({
   load: () => import('./codemirror-log-language').then((m) => m.logLanguageSupport()),
 });
 
-/**
- * 需按语言表(@codemirror/language-data,与 Markdown 代码块同源)懒加载的语言;同步内置语言 / 认不出 → null。
- * 先按原文件名匹配(R 的 .r / .R 等大小写敏感项),再按小写重试(.PY 同 .py)。
- */
-export function languageDescriptionFor(fileName: string): LanguageDescription | null {
-  const ext = fileExtensionLower(fileName);
-  if (ext !== undefined && BUILTIN_LANGUAGES.has(ext)) return null;
-  const base = fileName.slice(lastSeparatorIndex(fileName) + 1);
-  for (const [pattern, name] of FILENAME_ALIASES) {
-    if (pattern.test(base)) return LanguageDescription.matchLanguageName(languages, name, false);
-  }
-  if (LanguageDescription.matchFilename([LOG_LANGUAGE], lowerIfNeeded(base))) return LOG_LANGUAGE;
-  return (
-    LanguageDescription.matchFilename(languages, base) ??
-    LanguageDescription.matchFilename(languages, lowerIfNeeded(base))
-  );
+interface ResolvedLanguage {
+  /** VSCode 语言 id(取语言配置用;无 → 不补)。 */
+  readonly id?: string;
+  readonly builtin?: () => Extension;
+  readonly desc: LanguageDescription | null;
 }
 
-/** 同步可得的语言:内置语言,或语言表里已加载过的;否则(含待懒加载)纯文本。 */
+function fromMatch(m: LanguageMatch): ResolvedLanguage {
+  if (m.mode?.startsWith('builtin:')) return { id: m.id, builtin: BUILTIN_LANGUAGES.get(m.mode.slice('builtin:'.length)), desc: null };
+  return { id: m.id, desc: m.mode === null ? null : LanguageDescription.matchLanguageName(languages, m.mode, false) };
+}
+
+/**
+ * 按文件名选语言,对齐 VSCode 的优先级:同步内置语言(扩展名)→ VSCode 的文件名 / 文件名模式 / 扩展名表(语言表认不出或认错的几族,
+ * 见 vscode-language-config)→ 日志 → 语言表(先按原文件名匹配 R 的 .r / .R 等大小写敏感项,再按小写重试)→ 都认不出才看首行
+ * (`#!/usr/bin/env python3` 一类;firstLine = 打开时内容的第一行)。
+ */
+function resolveLanguage(fileName: string, firstLine = ''): ResolvedLanguage {
+  const ext = fileExtensionLower(fileName);
+  const builtin = ext === undefined ? undefined : BUILTIN_LANGUAGES.get(ext);
+  if (ext !== undefined && builtin) return { id: builtinLanguageId(ext), builtin, desc: null };
+  const base = fileName.slice(lastSeparatorIndex(fileName) + 1);
+  const lowerBase = lowerIfNeeded(base);
+  const association = associationByPath(lowerIfNeeded(fileName), lowerBase);
+  if (association) return fromMatch(association);
+  if (LanguageDescription.matchFilename([LOG_LANGUAGE], lowerBase)) return { desc: LOG_LANGUAGE };
+  const desc = LanguageDescription.matchFilename(languages, base) ?? LanguageDescription.matchFilename(languages, lowerBase);
+  if (desc) return { id: LANGUAGE_DATA_IDS.get(desc.name), desc };
+  const first = associationByFirstLine(firstLine);
+  return first ? fromMatch(first) : { desc: null };
+}
+
+/** 需按语言表(@codemirror/language-data,与 Markdown 代码块同源)懒加载的语言;同步内置语言 / 纯文本 → null。 */
+export function languageDescriptionFor(fileName: string, firstLine?: string): LanguageDescription | null {
+  return resolveLanguage(fileName, firstLine).desc;
+}
+
+function withLanguageConfig(base: Extension, id: string | undefined): Extension {
+  const config = languageConfigExtension(id);
+  return Array.isArray(config) && config.length === 0 ? base : [base, config];
+}
+
+/** 懒加载完成的语言包 + 该文件的 VSCode 语言配置(注释符 / 闭合括号 / 折叠标记 …)。 */
+export function loadedLanguage(fileName: string, support: LanguageSupport, firstLine?: string): Extension {
+  return withLanguageConfig(support, resolveLanguage(fileName, firstLine).id);
+}
+
+/** 文档第一行(至多 1000 个字符,不取整篇)。 */
+export function docFirstLine(state: EditorState): string {
+  return firstLineOf(state.doc.sliceString(0, Math.min(state.doc.length, 1000)));
+}
+
+/** 同步可得的语言(内置语言,或语言表里已加载过的;否则含待懒加载的 → 纯文本)+ 该文件的 VSCode 语言配置。 */
 export function pickLanguage(
   fileName: string,
   forceLanguage?: CodeEditorProps['forceLanguage'],
+  firstLine?: string,
 ): Extension {
-  if (forceLanguage === 'markdown') return markdownWithFrontmatter();
-  const ext = fileExtensionLower(fileName);
-  const builtin = ext === undefined ? undefined : BUILTIN_LANGUAGES.get(ext);
-  if (builtin) return builtin();
-  return languageDescriptionFor(fileName)?.support ?? EMPTY_LANGUAGE_EXTENSIONS;
+  if (forceLanguage === 'markdown') return withLanguageConfig(markdownWithFrontmatter(), 'markdown');
+  const r = resolveLanguage(fileName, firstLine);
+  return withLanguageConfig(r.builtin ? r.builtin() : (r.desc?.support ?? EMPTY_LANGUAGE_EXTENSIONS), r.id);
 }
 
 /**
@@ -380,12 +419,13 @@ export function CodeEditor({
   // 旧结果丢弃(不套到新文件上)。加载失败保持纯文本。
   const loadPendingLanguage = (view: EditorView, key: string) => {
     if (forceLanguage) return;
-    const desc = languageDescriptionFor(fileName);
+    const firstLine = docFirstLine(view.state);
+    const desc = languageDescriptionFor(fileName, firstLine);
     if (!desc || desc.support) return;
     desc.load().then(
       (support) => {
         if (viewRef.current !== view || appliedLangKeyRef.current !== key) return;
-        view.dispatch({ effects: langCompartment.current.reconfigure(support) });
+        view.dispatch({ effects: langCompartment.current.reconfigure(loadedLanguage(fileName, support, firstLine)) });
         const folds = pendingFoldsRef.current;
         pendingFoldsRef.current = null;
         const effects = restorableFoldEffects(view.state, folds ?? undefined);
@@ -398,7 +438,9 @@ export function CodeEditor({
   // 创建 editor 一次,父用 key={tabId} 强制 remount 切 tab(视图状态经 editor-view-state-cache 按 tab 保留)
   useEffect(() => {
     if (!containerRef.current) return;
-    const lang = pickLanguage(fileName, forceLanguage);
+    // 文件名认不出时按打开时内容的第一行(shebang 等)选语言,VSCode 同;之后编辑不再改语言
+    const firstLine = firstLineOf(value);
+    const lang = pickLanguage(fileName, forceLanguage, firstLine);
     const themeExt = codeEditorTheme(resolved);
     appliedLangKeyRef.current = `${fileName}\u0000${forceLanguage ?? ''}`;
     appliedThemeRef.current = resolved;
@@ -522,7 +564,7 @@ export function CodeEditor({
       : seed
         ? seededState(seed, value, extensions)
         : restoreState(saved, value, eolRef.current, extensions);
-    const pendingLanguage = forceLanguage ? null : languageDescriptionFor(fileName);
+    const pendingLanguage = forceLanguage ? null : languageDescriptionFor(fileName, firstLine);
     if (seed?.folds && pendingLanguage && !pendingLanguage.support) pendingFoldsRef.current = seed.folds;
     const seeded = seed && !anchor ? applySourceModeAnchor(restored, { mode: 'edit', topLine: seed.topLine }) : null;
     const anchored = anchor ? applySourceModeAnchor(restored, anchor) : seeded;
@@ -632,7 +674,10 @@ export function CodeEditor({
     if (appliedLangKeyRef.current === key) return;
     appliedLangKeyRef.current = key;
     view.dispatch({
-      effects: [langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage)), ...labelEffects()],
+      effects: [
+        langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage, docFirstLine(view.state))),
+        ...labelEffects(),
+      ],
     });
     loadPendingLanguage(view, key);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -22,10 +22,11 @@
     (`--md-syntax-*`,亮 / 暗 / 两套高对比度):错误红色粗体、警告黄、信息绿、调试蓝、日期 / verbose 注释色(渲染出的 ERROR / FATAL 用日志错误色,不落到通用
     invalid 色)。语言名 `log`
     (格式化等命令显示该名)。
-  - 其余按 `@codemirror/language-data` 的语言表(与 Markdown 编辑模式代码块同源)按扩展名 / 文件名匹配,另补该表认不出的常见文件:
-    `Dockerfile.*` / `*.dockerfile` / `Containerfile` → Dockerfile;`.env` / `.env.*` → Properties;
+  - 其余按 `@codemirror/language-data` 的语言表(与 Markdown 编辑模式代码块同源)按扩展名 / 文件名匹配;该表认不出 / 认错的常见文件
+    按 VSCode 内置的文件名 / 扩展名表先认(`Dockerfile.*` / `*.dockerfile` / `Containerfile` → Dockerfile;`.env` / `.env.*` → Properties;
     `.bashrc` / `.zshrc` / `.profile` / `*.zsh` 等 → Shell;`Makefile` / `GNUmakefile` / `*.mk` → Shell(语言表无 Makefile 语法,
-    recipe 行本就是 shell,取最接近的)。扩展名大小写不敏感(`.PY` 同 `.py`)。认不出的文件 → 纯文本。
+    recipe 行本就是 shell,取最接近的);Python / Ruby / INI / properties / XML / ignore / bat 各族见 `src/__tests__/editor-language-config/`)。
+    扩展名大小写不敏感(`.PY` 同 `.py`)。都认不出 → 按首行(shebang 等,见 `editor-language-config`),再认不出 → 纯文本。
 - 语言表里的语言包按需懒加载(独立 chunk,首屏不变大):加载完成前先按纯文本显示,完成后原地换上高亮,不重建编辑器、
   不动光标 / 撤销历史;同一语言加载过一次后再打开即同步高亮。
 - 防竞态:加载期间文件改名 / 换文件 / 编辑器卸载 → 旧文件的加载结果不套用到新文件(不报错)。语言包加载失败 → 保持纯文本。

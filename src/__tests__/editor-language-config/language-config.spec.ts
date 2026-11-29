@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+// VSCode 内置语言配置对齐:识别(文件名 / 首行)、注释符、#region 与缩进折叠、YAML 回车缩进、自动闭合(BDD: README.md)。
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EditorSelection, EditorState, type Extension, type Transaction } from '@codemirror/state';
+import { ensureSyntaxTree, foldable, indentUnit, language } from '@codemirror/language';
+import { toggleBlockComment, toggleComment, insertNewlineAndIndent } from '@codemirror/commands';
+import { EditorView } from '@codemirror/view';
+import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
+import { languageDescriptionFor, pickLanguage } from '../../panels/Editor/CodeEditor';
+import { markerAndIndentFolding } from '../../panels/Editor/codemirror-language-config';
+import { firstLineOf } from '../../panels/Editor/vscode-language-config';
+
+vi.mock('../../plugins/settings/values-store', () => ({
+  useSettingValue: <T,>(_id: string, fallback: T) => fallback,
+  getStoredSettingValue: () => undefined,
+}));
+
+afterEach(() => vi.restoreAllMocks());
+
+async function stateFor(file: string, doc: string, selection?: EditorSelection, extra: Extension[] = []): Promise<EditorState> {
+  const firstLine = firstLineOf(doc);
+  await languageDescriptionFor(file, firstLine)?.load();
+  const state = EditorState.create({
+    doc,
+    selection,
+    extensions: [pickLanguage(file, undefined, firstLine), markerAndIndentFolding, indentUnit.of('  '), ...extra],
+  });
+  ensureSyntaxTree(state, state.doc.length, 5000);
+  return state;
+}
+
+function run(state: EditorState, cmd: (t: { state: EditorState; dispatch: (tr: Transaction) => void }) => boolean): string {
+  let out = state;
+  cmd({ state, dispatch: (tr) => void (out = tr.state) });
+  return out.doc.toString();
+}
+
+/** 可折叠的行号 → 折叠到的行号。 */
+function foldMap(state: EditorState): Record<number, number> {
+  const out: Record<number, number> = {};
+  for (let n = 1; n <= state.doc.lines; n++) {
+    const line = state.doc.line(n);
+    const range = foldable(state, line.from, line.to);
+    if (range) out[n] = state.doc.lineAt(range.to).number;
+  }
+  return out;
+}
+
+describe('识别:VSCode 内置扩展名 / 文件名', () => {
+  it.each([
+    ['a.pyi', 'Python'],
+    ['SConstruct', 'Python'],
+    ['x.cpy', 'Python'],
+    ['x.gemspec', 'Ruby'],
+    ['/repo/lib/tasks/db.rake', 'Ruby'],
+    ['config.ru', 'Ruby'],
+    ['A.podspec', 'Ruby'],
+    ['Podfile', 'Ruby'],
+    ['Vagrantfile', 'Ruby'],
+    ['Brewfile', 'Ruby'],
+    ['Guardfile', 'Ruby'],
+    ['Gemfile', 'Ruby'],
+    ['.bash_aliases', 'Shell'],
+    ['.envrc', 'Shell'],
+    ['config.fish', 'Shell'],
+    ['.zshrc', 'Shell'],
+    ['APKBUILD', 'Shell'],
+    ['Makefile', 'Shell'],
+    ['x.mak', 'Shell'],
+    ['.gitignore', 'Shell'],
+    ['setup.cfg', 'Properties files'],
+    ['app.conf', 'Properties files'],
+    ['.gitconfig', 'Properties files'],
+    ['.gitmodules', 'Properties files'],
+    ['.editorconfig', 'Properties files'],
+    ['/repo/.git/config', 'Properties files'],
+    ['a.ini', 'Properties files'],
+    ['.env', 'Properties files'],
+    ['.env.local', 'Properties files'],
+    ['.flaskenv', 'Properties files'],
+    ['nginx.conf', 'Nginx'],
+    ['a.csproj', 'XML'],
+    ['App.xaml', 'XML'],
+    ['Directory.Build.props', 'XML'],
+    ['x.targets', 'XML'],
+    ['a.fsproj', 'XML'],
+    ['Main.storyboard', 'XML'],
+    ['a.dtd', 'DTD'],
+  ])('%s → %s', (file, name) => {
+    expect(languageDescriptionFor(file)?.name).toBe(name);
+  });
+
+  it('.bat / .cmd:无对应语言包 → 纯文本,但 ⌘/ 用 @REM', async () => {
+    expect(languageDescriptionFor('run.bat')).toBeNull();
+    expect(languageDescriptionFor('RUN.CMD')).toBeNull();
+    const state = await stateFor('run.bat', 'echo 1\n');
+    expect(run(state, toggleComment)).toBe('@REM echo 1\n');
+  });
+});
+
+describe('识别:文件名认不出时按首行(VSCode firstLine)', () => {
+  it.each([
+    ['deploy', '#!/bin/bash\necho 1\n', 'Shell'],
+    ['bin/tool', '#!/usr/bin/env python3\nprint(1)\n', 'Python'],
+    ['run', '#!/usr/bin/env ruby\n', 'Ruby'],
+    ['run', '#!/usr/bin/perl -w\n', 'Perl'],
+    ['run', '#!/usr/bin/env pwsh\n', 'PowerShell'],
+    ['run', '\uFEFF#!/bin/sh\n', 'Shell'],
+    ['feed', '<?xml version="1.0"?>\n<a/>\n', 'XML'],
+    ['user-data', '#cloud-config\na: 1\n', 'YAML'],
+    ['build', '#!/usr/bin/make -f\nall:\n', 'Shell'],
+  ])('%s(首行 %j)→ %s', (file, doc, name) => {
+    expect(languageDescriptionFor(file, firstLineOf(doc))?.name).toBe(name);
+  });
+
+  it('node / deno 脚本 → 同步内置的 JavaScript / TypeScript', () => {
+    const js = EditorState.create({ doc: '', extensions: pickLanguage('serve', undefined, '#!/usr/bin/env node') });
+    expect(js.facet(language)?.name).toBe('javascript');
+    const ts = EditorState.create({ doc: '', extensions: pickLanguage('serve', undefined, '#!/usr/bin/env -S deno run') });
+    expect(ts.facet(language)?.name).toBe('typescript');
+  });
+
+  it('文件名能认出时不看首行;首行认不出 / 为空 → 纯文本', () => {
+    expect(languageDescriptionFor('a.py', '#!/bin/bash')?.name).toBe('Python');
+    expect(languageDescriptionFor('README', 'hello')).toBeNull();
+    expect(languageDescriptionFor('README', '')).toBeNull();
+    expect(pickLanguage('README', undefined, 'hello')).toEqual([]);
+  });
+
+  it('只看前 1000 个字符的第一行', () => {
+    expect(firstLineOf('#!/bin/sh\r\nx')).toBe('#!/bin/sh');
+    expect(firstLineOf('a'.repeat(5000)).length).toBe(1000);
+  });
+});
+
+describe('注释符(⌘/ 与 ⇧⌥A)', () => {
+  const line = (s: string) => EditorSelection.single(0, s.indexOf('\n'));
+  it.each([
+    ['tsconfig.json', '"a": 1\n', '// "a": 1\n', '/* "a": 1 */\n'],
+    ['a.jsonc', '"a": 1\n', '// "a": 1\n', '/* "a": 1 */\n'],
+    ['.env', 'A=1\n', '# A=1\n', null],
+    ['a.ini', 'a=1\n', '; a=1\n', null],
+    ['a.properties', 'a=1\n', '# a=1\n', null],
+    ['setup.cfg', 'a=1\n', '# a=1\n', null],
+    ['.gitconfig', 'a=1\n', '# a=1\n', null],
+    ['.gitignore', 'dist\n', '# dist\n', null],
+    ['app.py', 'x = 1\n', '# x = 1\n', '""" x = 1 """\n'],
+    ['a.rb', 'x = 1\n', '# x = 1\n', '=begin x = 1 =end\n'],
+    ['a.lua', 'x = 1\n', '-- x = 1\n', '--[[ x = 1 ]]\n'],
+  ])('%s', async (file, doc, lineComment, blockComment) => {
+    const state = await stateFor(file, doc, line(doc));
+    expect(run(state, toggleComment)).toBe(lineComment);
+    expect(run(state, toggleBlockComment)).toBe(blockComment ?? doc);
+  });
+});
+
+describe('折叠:#region 标记(与语法树折叠共存)与无语法树折叠时按缩进', () => {
+  it.each([
+    // 旧式模式(无语法树折叠):缩进 + 标记
+    ['build.sh', 'f() {\n  echo 1\n}\n# region setup\nx=1\n# endregion\n', { 1: 2, 4: 6 }],
+    ['build.sh', '##region\nx=1\n##endregion\n', { 1: 3 }],
+    ['a.rb', 'def f\n  1\nend\n', { 1: 2 }],
+    ['a.lua', 'function f()\n  return 1\nend\n', { 1: 2 }],
+    ['a.cs', '#region A\nclass A {\n    int a;\n}\n#endregion\n', { 1: 5, 2: 3 }],
+    ['Dockerfile', 'RUN a && \\\n    b\nCMD x\n', { 1: 2 }],
+    ['Makefile', 'all:\n\tgo build\nclean:\n', { 1: 2 }],
+    // 非 offSide 文件末尾的空行也算进块里(VSCode 同)
+    ['a.ini', '[s]\n  a=1\n', { 1: 3 }],
+    ['a.ps1', '#region x\n$a = 1\n#endregion\n', { 1: 3 }],
+    // 非 offSide:块尾空行算进块里;offSide(CoffeeScript):块止于最后一个更深的行
+    ['run.sh', 'if x; then\n  y\n\nfi\n', { 1: 3 }],
+    ['a.coffee', 'f = ->\n  1\n\ng = 2\n', { 1: 2 }],
+    // 有语法树折叠的语言:语法树折叠照旧,另加标记
+    ['app.py', '# region a\nx = 1\n# endregion\ndef f():\n    return 1', { 1: 3, 4: 5 }],
+    ['lib.rs', '// region a\nfn f() {\n    x();\n}\n// endregion\n', { 1: 5, 2: 4 }],
+    ['main.go', '// #region\nvar a = 1\n// #endregion\n', { 1: 3 }],
+    ['m.c', '#pragma region x\nint a;\n#pragma endregion\n', { 1: 3 }],
+    ['A.java', '// <editor-fold>\nint a;\n// </editor-fold>\n', { 1: 3 }],
+    ['a.css', '/* #region x */\na { b: c }\n/* #endregion */\n', { 1: 3 }],
+    ['a.yaml', '# region\na: 1\n# endregion\n', { 1: 3 }],
+    ['a.ts', '// #region\nconst a = 1;\n// #endregion\n', { 1: 3 }],
+    // 嵌套标记按层配对;配不上的起始标记当普通行
+    ['build.sh', '# region a\n# region b\nx\n# endregion\n# endregion\n', { 1: 5, 2: 4 }],
+    ['build.sh', '# region a\nx\n', {}],
+  ])('%s %j', async (file, doc, expected) => {
+    expect(foldMap(await stateFor(file, doc))).toEqual(expected);
+  });
+
+  it('有语法树折叠的语言不按缩进折叠(Python 的 `x = [` 换行续写不产生缩进折叠)', async () => {
+    expect(foldMap(await stateFor('a.py', 'x = 1\n  # c\n'))).toEqual({});
+  });
+
+  it('Ruby / Lua 没有 #region 标记(VSCode 的 ruby / lua 语言配置无 folding.markers)', async () => {
+    expect(foldMap(await stateFor('a.rb', '# region\nx\n# endregion\n'))).toEqual({});
+  });
+
+  it('纯文本按缩进折叠', async () => {
+    expect(foldMap(await stateFor('README', 'a\n  b\nc\n'))).toEqual({ 1: 2 });
+  });
+});
+
+describe('回车缩进:YAML increaseIndentPattern', () => {
+  const atEnd = (doc: string, line: string) => EditorSelection.single(doc.indexOf(line) + line.length);
+  it.each([
+    ['a:', 'a:\n  '],
+    ['a:\n  b:', 'a:\n  b:\n    '],
+    ['  -', '  -\n    '],
+    ['a: {', 'a: {\n  '],
+    ['a: 1', 'a: 1\n'],
+  ])('%j 行尾回车', async (doc, expected) => {
+    const last = doc.split('\n').at(-1)!;
+    const state = await stateFor('config.yaml', doc, atEnd(doc, last));
+    expect(run(state, insertNewlineAndIndent)).toBe(expected);
+  });
+});
+
+describe("自动闭合:VSCode autoClosingPairs 没有单引号的语言不补 `'`", () => {
+  it.each([
+    ['lib.rs', "'", false],
+    ['lib.rs', '"', true],
+    ['lib.rs', '(', true],
+    ['a.fs', "'", false],
+    ['a.properties', "'", false],
+    ['app.py', "'", true],
+    ['run.sh', "'", true],
+  ])('%s 输入 %s → 自动闭合 %s', async (file, ch, closes) => {
+    const view = new EditorView({ state: await stateFor(file, '', undefined, [codeEditorBasicSetup]), parent: document.body });
+    const typed = () => view.state.update({ changes: { from: 0, insert: ch }, selection: { anchor: 1 }, userEvent: 'input.type' });
+    if (!view.state.facet(EditorView.inputHandler).some((h) => h(view, 0, 0, ch, typed))) view.dispatch(typed());
+    expect(view.state.doc.length === 2).toBe(closes);
+    view.destroy();
+  });
+});

@@ -1,0 +1,61 @@
+# editor-language-config
+
+行为契约:**代码编辑器按 VSCode 内置语言配置(`extensions/*/package.json` 与 `language-configuration.json`)认语言、加注释、折叠、
+回车缩进与自动闭合 —— 非 JS 语言的开发者从 VSCode 迁来,常用文件不再是纯文本、⌘/ 不再无反应、旧式模式语言也能折叠。**
+
+## 行为
+
+1. **按文件名认语言**(VSCode 优先级:完整文件名 > 文件名模式 > 最长扩展名,都不分大小写;只补语言表认不出 / 认错的几族):
+   - Python:`.pyi` / `.rpy` / `.pyw` / `.cpy` / `.gyp` / `.gypi` / `.ipy` / `.pyt`、`SConstruct` / `SConscript`。
+   - Ruby:`.gemspec` / `.rake` / `.ru` / `.podspec` / `.rbx` / `.rjs` / `.erb` / `.rbi`,`Gemfile` / `Rakefile` / `Podfile` /
+     `Vagrantfile` / `Brewfile` / `Guardfile` / `Capfile` / `Fastfile` … 等 VSCode 列出的文件名。
+   - Shell:VSCode shellscript 的扩展名(`.bash_aliases` / `.zsh-theme` / `.fish` / `.csh` / `.ebuild` …)与文件名(`.envrc` /
+     `APKBUILD` / `PKGBUILD` / `.hushlogin` …);Makefile(`Makefile` / `GNUmakefile` / `OCamlMakefile` / `.mk` / `.mak`)仍取 Shell 着色。
+   - INI(`.ini`)、properties(`.conf` / `.properties` / `.cfg` / `.gitconfig` / `.gitmodules` / `.gitattributes` / `.editorconfig` /
+     `.directory` / `.repo`、`gitconfig`、`.git/config`、`.config/git/config`)、dotenv(`.env` / `.env.*` / `.flaskenv` / `user-dirs.dirs`)
+     → Properties 着色(`.cfg` 不再误认为 TTCN_CFG);`nginx*.conf` 保留 Nginx 着色,注释等按 properties。
+   - `.gitignore` / `.gitignore_global` / `.git-blame-ignore-revs`(VSCode ignore 语言,无对应语言包)→ Shell 着色(`#` 注释、glob 路径)。
+   - XML:VSCode xml 的扩展名(`.csproj` / `.fsproj` / `.vbproj` / `.xaml` / `.props` / `.targets` / `.storyboard` / `.xib` / `.nuspec` …);
+     `.dtd` 保留语言表的 DTD。
+   - `.bat` / `.cmd`:无对应语言包 → 纯文本,⌘/ 加 `@REM`。
+2. **文件名认不出时按首行**(VSCode `firstLine`,在文件名之后、只看打开时内容的第一行的前 1000 个字符,去掉 BOM):`#!…bash/sh/zsh/fish…`
+   → Shell;`#!…python3` → Python;`#!…ruby` / `perl` / `pwsh` / `php` / `julia` / `groovy`;`#!/usr/bin/make` → Shell;`#!…node`
+   → JavaScript;`#!…deno|bun|ts-node` → TypeScript;`<?xml` / `<svg` → XML;`#cloud-config` → YAML。之后编辑不改语言;改名时按当前第一行重判。
+3. **注释符**(⌘/ 与 ⇧⌥A):JSON / JSONC(`tsconfig.json` 等)`//` 与 `/* */`;INI `;`;properties / dotenv / ignore `#`;
+   Python 块注释 `"""`;Ruby 块注释 `=begin` / `=end`;Lua 块注释 `--[[` / `]]`(此前 `]]--`)。
+4. **折叠**:
+   - `#region` 一类成对标记按各语言 `folding.markers` 折叠(Python / YAML / Shell `# region`、C / C++ `#pragma region`、C# / PowerShell
+     `#region`、Go / Rust / Java / JS / TS / JSON `// region`、Java `<editor-fold>`、CSS / SCSS / LESS `/* #region */`、HTML / XML /
+     Markdown `<!-- #region -->`、SQL `-- #region`、Perl `=pod` / `=cut`、VB `#Region`、bat `:: #region` …),含结束标记行;嵌套按层
+     配对,配不上的起始标记当普通行。与语法树折叠共存。Ruby / Lua / Makefile / Dockerfile / INI 等 VSCode 无标记的语言不认 `# region`。
+   - 语言没有语法树折叠(旧式模式:Shell / Ruby / Lua / C# / Dockerfile / Makefile / INI / .env …,以及纯文本)→ 按缩进折叠:本行之后、
+     第一个缩进不大于本行的非空行之前的各行(至少一行更深)。非 offSide 语言块尾空行算进块里;offSide 语言(CoffeeScript / F# /
+     Clojure / Pug …)块尾空行归下一块。有语法树折叠的语言(Python / YAML / JS …)不另按缩进折叠。
+5. **回车缩进**:YAML(与 Dockerfile)光标前的文本匹配 VSCode `increaseIndentPattern`(以 `:` / `-` 结尾,或末尾有未闭合的 `{` / `(`)
+   → 下一行多缩一级(`a:` 回车 → `  `);其它情况照旧。
+6. **自动闭合**:VSCode `autoClosingPairs` 没有单引号的语言不再自动补 `'`:Rust(生命周期 `<'a>` / `&'a`)、F#、properties、bat;
+   其余语言不变。
+
+## 刻意差异
+
+- properties / INI 的 `blockComment`(`#` / `;` 加空格)不移植:VSCode 的占位写法,CodeMirror 判断块注释时会把行尾空格当闭合符。
+- 缩进折叠逐行求值(结果与 VSCode `computeRanges` 一致;起始 / 结束标记与缩进块交错的少见写法不做 VSCode 的整篇丢弃处理)。
+- YAML `decreaseIndentPattern`(`^\s+\}$`)由语言包 indentOnInput 在输入 `}` 时处理;increaseIndentPattern 里的 `&amp;` 原样照搬
+  (VSCode 原文如此,`key: &anchor` 行尾回车不加缩进)。
+- 首行正则 VSCode 按「后注册的先测」,此处按扩展目录名倒序近似(这些正则实际互不重叠)。
+
+## Modules
+
+| File | Role |
+|---|---|
+| `src/panels/Editor/vscode-language-config.ts` | 移植的 VSCode 数据:文件名 / 模式 / 扩展名表、首行正则、折叠规则、注释符、闭合括号、YAML 缩进规则;`associationByPath` / `associationByFirstLine` |
+| `src/panels/Editor/codemirror-language-config.ts` | 接到 CodeMirror:languageData 覆盖、`markerAndIndentFolding`(foldService)、YAML 回车缩进(indentService) |
+| `src/panels/Editor/CodeEditor.tsx` | `resolveLanguage`(内置 → VSCode 表 → 日志 → 语言表 → 首行)、`pickLanguage` / `loadedLanguage` 带上语言配置 |
+| `src/panels/Editor/codemirror-basic-setup.ts` | 常驻 `markerAndIndentFolding` |
+
+## Specs
+
+| File | 覆盖 |
+|---|---|
+| `language-config.spec.ts` | 文件名 / 首行识别表;各语言 ⌘/ 与 ⇧⌥A;标记与缩进折叠(offSide、嵌套、配不上、与语法树共存、Ruby 无标记、纯文本);YAML 回车缩进;Rust / F# / properties 不补 `'` |
+| `tests/e2e/editor-language-config.spec.ts` | 实机:Shell 折叠箭头 + ⌥⌘[、Python `# region`、Rust `'`、YAML `a:` 回车、tsconfig.json ⌘/、shebang 脚本 |

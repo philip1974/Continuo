@@ -734,6 +734,10 @@
 - [`json-format.spec.ts`](./editor-language-commands/json-format.spec.ts)
 - [`language-commands.spec.ts`](./editor-language-commands/language-commands.spec.ts)
 
+## [editor-language-config](./editor-language-config/README.md)
+
+- [`language-config.spec.ts`](./editor-language-config/language-config.spec.ts)
+
 ## [行号栏鼠标选行(对齐 VSCode)](./editor-line-number-select/README.md)
 
 - [`line-number-select.spec.ts`](./editor-line-number-select/line-number-select.spec.ts)

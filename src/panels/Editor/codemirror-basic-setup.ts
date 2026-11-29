@@ -26,6 +26,7 @@ import { ROUTED_KEYMAP_COMMANDS } from './codemirror-text-commands';
 import { lineNumberSelect } from './codemirror-line-number-select';
 import { unicodeHighlight } from './codemirror-unicode-highlight';
 import { editorClipboard } from './codemirror-clipboard';
+import { markerAndIndentFolding } from './codemirror-language-config';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { EDITOR_COPY_WITH_SYNTAX_HIGHLIGHTING } from '@/plugins/settings/core-setting-specs';
 
@@ -90,6 +91,8 @@ function buildBasicSetup(): Extension {
         : ext,
     );
   }
+  // #region 标记折叠;语言无语法树折叠(旧式模式 / 纯文本)时按缩进折叠(VSCode 无折叠提供程序时同样如此;BDD: src/__tests__/editor-language-config/)
+  out.push(markerAndIndentFolding);
   // 单击 / 拖动 / ⇧ 单击行号选整行(VSCode 同;BDD: src/__tests__/editor-line-number-select/)
   out.push(lineNumberSelect);
   // 不可见 / 双向控制字符补全 + 同形字加框(VSCode renderControlCharacters / unicodeHighlight;BDD: src/__tests__/editor-unicode-highlight/)
