@@ -9,10 +9,17 @@
 // - 每键开销:只取光标前至多 1000 / 后至多 200 个字符的同一行文本,语法树按位置查一次。
 // BDD: src/__tests__/editor-emmet/
 
-import { EditorState, Facet, Prec, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, Facet, Prec, Transaction, type Extension, type SelectionRange } from '@codemirror/state';
 import { EditorView, keymap, ViewPlugin, type Command } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
-import { completionStatus, snippet, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
+import {
+  completionStatus,
+  pickedCompletion,
+  snippet,
+  type Completion,
+  type CompletionContext,
+  type CompletionResult,
+} from '@codemirror/autocomplete';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { EMMET_SHOW_EXPANDED_ABBREVIATION, EMMET_TRIGGER_EXPANSION_ON_TAB } from '@/plugins/settings/core-setting-specs';
 import { translate } from '@/i18n';
@@ -188,10 +195,27 @@ function completionResult(state: EditorState, pos: number, file: EmmetFileSyntax
         detail: translate('editor.emmet.abbreviation'),
         info: e.preview,
         type: 'emmet',
-        apply: snippet(e.template),
+        apply: (view, completion, from, to) => applyExpansions(view, sameTextAtCursors(view.state, from, to, e.template), completion),
       },
     ],
   };
+}
+
+/**
+ * 接受补全项时各光标的替换处(同 CodeMirror insertCompletionText / VSCode 多光标接受补全):主光标替换 from..to;其余光标按同样的
+ * 相对位置替换,替换处文字与主光标处不同的光标跳过。
+ */
+function sameTextAtCursors(state: EditorState, from: number, to: number, template: string): Planned[] {
+  const { main } = state.selection;
+  const typed = state.sliceDoc(from, to);
+  const out: Planned[] = [];
+  for (const r of state.selection.ranges) {
+    const f = r === main ? from : r.from + (from - main.from);
+    const t = r === main ? to : r.from + (to - main.from);
+    if (r !== main && (f < 0 || t > state.doc.length || state.sliceDoc(f, t) !== typed)) continue;
+    if (!out.some((o) => f < o.to && o.from < t)) out.push({ from: f, to: t, template });
+  }
+  return out;
 }
 
 /** 补全源(经 languageData 并入编辑器的补全列表,与语言自带补全共存)。 */
@@ -202,30 +226,90 @@ function emmetCompletionSource(context: CompletionContext): CompletionResult | n
   return loadEmmetCore().then((m) => (context.aborted ? null : completionResult(context.state, context.pos, file, m)));
 }
 
-/** 用片段替换 from..to(跳转位可 Tab 依次跳转)。 */
-function applyExpansion(view: EditorView, e: Pick<EmmetExpansion, 'from' | 'to' | 'template'>): void {
-  snippet(e.template)(view, null, e.from, e.to);
+/** 一处要展开的缩写(文档偏移)。 */
+type Planned = Pick<EmmetExpansion, 'from' | 'to' | 'template'>;
+
+/**
+ * 展开各处缩写(VSCode expandAbbreviationInRange):只有一处 → 片段(跳转位可 Tab 依次跳转);多处且展开结果相同 → 一次编辑插入所有
+ * 位置,每处光标落在各自第一个跳转位(VSCode 多光标片段;CodeMirror 的片段会话只能管一处插入,这里不留跳转位会话 —— 刻意差异);
+ * 多处结果不同 → VSCode 逐处插入片段、只剩最靠前那处的片段会话与光标:最靠前那处用片段,其余插入展开文本,同一次编辑(一步撤销)。
+ * 插入文本与片段同款(各行补上所在行缩进、模板里的 \t 换成缩进单位):借 snippet() 生成各处的事务再合并。
+ */
+function applyExpansions(view: EditorView, items: readonly Planned[], completion: Completion | null): void {
+  if (items.length === 1) {
+    const e = items[0]!;
+    snippet(e.template)(view, completion, e.from, e.to);
+    return;
+  }
+  const { state } = view;
+  const sorted = [...items].sort((a, b) => a.from - b.from);
+  const captured = sorted.map((e) => {
+    let tr: Transaction | null = null;
+    // snippet() 在 to 等于主选区开头时会把替换延伸到主选区末尾:用光标在 from 处的同文档状态生成,只替换 from..to
+    const at = state.update({ selection: EditorSelection.cursor(e.from) }).state;
+    snippet(e.template)({ state: at, dispatch: (t) => (tr = t) }, completion, e.from, e.to);
+    return tr! as Transaction;
+  });
+  const annotations = completion ? [pickedCompletion.of(completion), Transaction.userEvent.of('input.complete')] : undefined;
+  const insertedLength = (i: number): number => captured[i]!.changes.newLength - state.doc.length + (sorted[i]!.to - sorted[i]!.from);
+  if (sorted.some((e) => e.template !== sorted[0]!.template)) {
+    const [first, ...rest] = captured;
+    // 没有跳转位的片段不设选区:光标放在它的末尾(VSCode 插入片段后光标在末尾)
+    const selection = first!.selection ?? EditorSelection.cursor(sorted[0]!.from + insertedLength(0));
+    view.dispatch(
+      state.update(
+        { changes: first!.changes, selection, effects: first!.effects, scrollIntoView: true, annotations },
+        { changes: state.changes(rest.map((t) => t.changes)) },
+      ),
+    );
+    return;
+  }
+  const changes = state.changes(captured.map((t) => t.changes));
+  const mainPos = state.selection.main.head;
+  let mainIndex = 0;
+  let delta = 0;
+  const ranges: SelectionRange[] = [];
+  sorted.forEach((e, i) => {
+    const t = captured[i]!;
+    const inserted = insertedLength(i);
+    const start = e.from + delta;
+    if (e.from <= mainPos && mainPos <= e.to) mainIndex = ranges.length;
+    const sel = t.selection?.ranges ?? [EditorSelection.cursor(e.from + inserted)];
+    for (const r of sel) ranges.push(EditorSelection.range(start + r.anchor - e.from, start + r.head - e.from));
+    delta += inserted - (e.to - e.from);
+  });
+  view.dispatch({ changes, selection: EditorSelection.create(ranges, mainIndex), scrollIntoView: true, annotations });
 }
 
-/** 主光标处(或主选区里的文字)能展开 → 展开并返回 true。 */
+/**
+ * 各选区处的展开(VSCode expandEmmetAbbreviation 逐个选区取缩写):空选区取光标前的缩写,有选区以选中文字作缩写(VSCode 同);
+ * 取不到有效缩写的选区跳过、原样不动;和前一处重叠的跳过。
+ */
+function plannedExpansions(state: EditorState, emmet: EmmetCore, file: EmmetFileSyntax): Planned[] {
+  const out: Planned[] = [];
+  for (const sel of state.selection.ranges) {
+    let e: Planned | null = null;
+    if (sel.empty) {
+      e = expansionAt(emmet, state, sel.head, file, 'command');
+    } else {
+      const ctx = contextAt(state, sel.from, file.syntax);
+      const text = state.sliceDoc(sel.from, sel.to);
+      const x = ctx && !text.includes('\n') ? emmet.expandAt(text, text.length, ctx.syntax, { kind: 'command' }) : null;
+      if (x) e = { from: sel.from, to: sel.to, template: x.template };
+    }
+    if (e && !out.some((o) => e.from < o.to && o.from < e.to)) out.push(e);
+  }
+  return out;
+}
+
+/** 各光标处(或各选区里的文字)能展开的都展开;至少展开一处 → true。 */
 function expandInView(view: EditorView, emmet: EmmetCore): boolean {
   const { state } = view;
   const file = state.facet(emmetFileSyntax);
   if (!file || state.readOnly) return false;
-  const sel = state.selection.main;
-  if (sel.empty) {
-    const e = expansionAt(emmet, state, sel.head, file, 'command');
-    if (!e) return false;
-    applyExpansion(view, e);
-    return true;
-  }
-  // 选中文字作缩写(VSCode 同),替换整个选区
-  const ctx = contextAt(state, sel.from, file.syntax);
-  const text = state.sliceDoc(sel.from, sel.to);
-  if (!ctx || text.includes('\n')) return false;
-  const e = emmet.expandAt(text, text.length, ctx.syntax, { kind: 'command' });
-  if (!e) return false;
-  applyExpansion(view, { from: sel.from, to: sel.to, template: e.template });
+  const items = plannedExpansions(state, emmet, file);
+  if (!items.length) return false;
+  applyExpansions(view, items, null);
   return true;
 }
 
@@ -239,14 +323,17 @@ export const expandEmmetAbbreviation: Command = (view) => {
   return true;
 };
 
-/** emmet.triggerExpansionOnTab 开 → Tab 先试着展开光标前的缩写;展开不了(或补全列表开着、有选区、前一个字符是空白)照常缩进。 */
+/** emmet.triggerExpansionOnTab 开 → Tab 先试着展开各光标前的缩写;展开不了(或补全列表开着、有选区、单光标前一个字符是空白)照常缩进。 */
 const tabExpansion: Command = (view) => {
   if (getStoredSettingValue(EMMET_TRIGGER_EXPANSION_ON_TAB.id) !== true || !core) return false;
   const { state } = view;
   const sel = state.selection;
-  if (sel.ranges.length > 1 || !sel.main.empty || completionStatus(state) === 'active') return false;
-  const prev = state.sliceDoc(sel.main.head - 1, sel.main.head);
-  if (prev === '' || prev === ' ' || prev === '\t') return false;
+  // VSCode:有非空选区 → 照常 Tab;只有一个光标时前一个字符是空白 / 行首也照常 Tab;多光标逐个试展开,一处都展开不了才照常 Tab
+  if (sel.ranges.some((r) => !r.empty) || completionStatus(state) === 'active') return false;
+  if (sel.ranges.length === 1) {
+    const prev = state.sliceDoc(sel.main.head - 1, sel.main.head);
+    if (prev === '' || prev === ' ' || prev === '\t') return false;
+  }
   return expandInView(view, core);
 };
 

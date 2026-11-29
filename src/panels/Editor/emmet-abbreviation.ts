@@ -158,11 +158,19 @@ function toVscodeSnippet(expanded: string): string {
 
 /**
  * 哨兵 → CodeMirror 片段模板(`${1:x}`;正文里的 `{` `}` 转义;占位文字里的花括号去掉 —— CodeMirror 编号跳转位不允许)。
- * CodeMirror 按编号升序跳转,0 号排最前;VSCode 的 `${0}` 是最后一站 → 改成最大编号 + 1。
+ * CodeMirror 按编号升序跳转,0 号排最前;VSCode 的 `${0}` 是最后一站 → 改成最大编号 + 1。有跳转位却没有 `${0}` 时在末尾补一个
+ *(VSCode SnippetParser.ensureFinalTabstop:片段插入时 insertFinalTabstop)—— 最后一个跳转位上再按 Tab 跳到展开结果末尾、退出片段,
+ * 而不是在跳转位上缩进。
  */
 function toCodeMirrorTemplate(expanded: string): string {
   let max = 0;
-  for (const m of expanded.matchAll(FIELD_RE)) max = Math.max(max, Number(m[1]));
+  let hasFinal = false;
+  let hasField = false;
+  for (const m of expanded.matchAll(FIELD_RE)) {
+    max = Math.max(max, Number(m[1]));
+    hasField = true;
+    if (Number(m[1]) === 0) hasFinal = true;
+  }
   let out = '';
   let last = 0;
   for (const m of expanded.matchAll(FIELD_RE)) {
@@ -172,7 +180,8 @@ function toCodeMirrorTemplate(expanded: string): string {
     out += placeholder ? `\${${index}:${placeholder}}` : `\${${index}}`;
     last = m.index + m[0].length;
   }
-  return out + expanded.slice(last).replace(/[{}]/g, '\\$&');
+  out += expanded.slice(last).replace(/[{}]/g, '\\$&');
+  return hasField && !hasFinal ? `${out}\${${max + 1}}` : out;
 }
 
 /** 展开结果的可读预览:跳转位换成占位文字(空跳转位去掉)。 */

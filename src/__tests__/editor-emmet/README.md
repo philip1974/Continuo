@@ -24,7 +24,9 @@
 ## 行为
 
 1. **补全**:支持 Emmet 的文件里,光标前是有效缩写 → 补全列表出现一项(说明「Emmet 缩写」/ `Emmet Abbreviation` /
-   `Emmet 약어`,信息为展开预览),与语言自带补全共存;**回车接受** → 替换缩写为展开结果,跳转位可 Tab 依次跳转。
+   `Emmet 약어`,信息为展开预览),与语言自带补全共存;**回车接受** → 替换缩写为展开结果,跳转位可 Tab 依次跳转;展开结果有跳转位
+   时末尾补一个最终跳转位(VSCode `SnippetParser.ensureFinalTabstop`):最后一个跳转位上再按 Tab 跳到展开结果末尾、退出片段,不缩进。
+   多光标时其余光标处同样的文字一并替换(VSCode 多光标接受补全),见 9。
    - HTML:`ul>li*3` → `<ul>` + 三个 `<li></li>`(按文档缩进单位缩进),光标在第一个 `<li>` 里。
    - JSX(.jsx / .tsx):`div.a` → `<div className="a"></div>`;`label[for=x]` → `htmlFor`。`.js` / `.ts` 不给。
    - CSS:规则体里 `m10` → `margin: 10px;`(补全项标题即展开文本)。
@@ -35,18 +37,23 @@
 4. **html 内嵌**:`<style>` 里按 css(`m10` → `margin: 10px;`),`style=""` 属性里按 css。
 5. **设置 `emmet.showExpandedAbbreviation`**(编辑器 › Emmet):`never` 不给;`inMarkupAndStylesheetFilesOnly` jsx / tsx 与 php 等
    映射语言不给;`always`(默认)都给。改设置即时生效。
-6. **Tab**:默认(`emmet.triggerExpansionOnTab` 关)Tab 照常缩进,不展开;打开后 Tab 展开光标前的有效缩写(补全列表开着、有选区、
-   多光标、前一个字符是空白 / 行首时照常缩进);展开不了照常缩进。
+6. **Tab**:默认(`emmet.triggerExpansionOnTab` 关)Tab 照常缩进,不展开;打开后 Tab 展开各光标前的有效缩写(补全列表开着、有非空
+   选区、单光标前一个字符是空白 / 行首时照常缩进);一处都展开不了照常缩进。
 7. **命令「Emmet: 展开缩写」**(`editor.emmet.action.expandAbbreviation`,命令面板可执行,无默认键):展开光标前的缩写(不套用
    噪声过滤:`abc` → `<abc></abc>`;html 里 `<div|` → `<div></div>`);有选区 → 以选中文字作缩写替换选区;不支持 Emmet 的文件 /
-   位置无操作。
+   位置无操作。多光标见 9。
 8. **性能**:每次按键只取光标前至多 1000 / 后至多 200 个字符的同一行文本、语法树按位置查一次;Emmet 引擎(emmet 库)按需加载,
    打开支持 Emmet 的文件时预取。
+9. **多光标**(VSCode `abbreviationActions.ts` `expandEmmetAbbreviation` 逐个选区取缩写 + `expandAbbreviationInRange`):命令 / Tab /
+   回车接受对每个光标(选区)各自展开,取不到有效缩写的光标处原样不动,整次展开一步撤销。各处展开结果相同 → 每处光标都留下,落在各自
+   第一个跳转位;结果不同 → 各处都展开,只留最靠前那处的片段(跳转位可 Tab)与光标(VSCode 逐处插入片段,同样只剩最靠前那处)。
 
 ## 刻意差异
 
 - 不提供缩写前缀建议(`emmet.showAbbreviationSuggestions` 的 `a:link` 等)、`|bem` / `|c` / `|t` 过滤器、`emmet.includeLanguages` /
-  `excludeLanguages` / `syntaxProfiles` / `preferences` / 自定义片段;多光标时命令只展开主光标。
+  `excludeLanguages` / `syntaxProfiles` / `preferences` / 自定义片段。
+- 多光标展开结果相同时,VSCode 是多光标片段(各处跳转位同步 Tab);CodeMirror 的片段会话只能管一次插入,这里各处光标落在第一个
+  跳转位,不留跳转位会话。
 - js / ts 的「文档符号」噪声过滤近似为「小写开头且不是 HTML 标签名的 `标识符.…`」(Continuo 无文档符号)。
 - 补全列表里 Tab 不接受建议(沿用编辑器现有补全键位:回车接受);VSCode 设置说明里「关闭时仍可按 Tab 接受显示的补全」不适用。
 

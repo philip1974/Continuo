@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
-import { indentWithTab } from '@codemirror/commands';
+import { history, indentWithTab, undo } from '@codemirror/commands';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { CompletionContext, type Completion, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
 import { languageDescriptionFor, loadedLanguage, pickLanguage } from '@/panels/Editor/CodeEditor';
@@ -24,7 +24,7 @@ afterEach(() => {
   views = [];
 });
 
-/** 按文件名建编辑器(语言 + Emmet 同 CodeEditor);`|` 标光标,`[` `]` 之间为选区(可选)。 */
+/** 按文件名建编辑器(语言 + Emmet 同 CodeEditor);`|` 标光标(可多个 = 多光标,最后一个为主光标),`[[` `]]` 之间为选区(可选)。 */
 async function editor(fileName: string, marked: string): Promise<EditorView> {
   let doc = marked;
   let selection: EditorSelection;
@@ -35,14 +35,24 @@ async function editor(fileName: string, marked: string): Promise<EditorView> {
     doc = doc.replace(']]', '');
     selection = EditorSelection.single(open, close);
   } else {
-    const pos = doc.indexOf('|');
-    doc = doc.replace('|', '');
-    selection = EditorSelection.single(pos);
+    const cursors: number[] = [];
+    for (let pos = doc.indexOf('|'); pos >= 0; pos = doc.indexOf('|')) {
+      cursors.push(pos);
+      doc = doc.slice(0, pos) + doc.slice(pos + 1);
+    }
+    selection = EditorSelection.create(
+      cursors.map((p) => EditorSelection.cursor(p)),
+      cursors.length - 1,
+    );
   }
   const desc = languageDescriptionFor(fileName);
   const lang = desc ? loadedLanguage(fileName, await desc.load()) : pickLanguage(fileName);
   const view = new EditorView({
-    state: EditorState.create({ doc, selection, extensions: [lang, keymap.of([indentWithTab])] }),
+    state: EditorState.create({
+      doc,
+      selection,
+      extensions: [lang, history(), EditorState.allowMultipleSelections.of(true), keymap.of([indentWithTab])],
+    }),
     parent: document.body,
   });
   ensureSyntaxTree(view.state, view.state.doc.length, 5000);
@@ -80,6 +90,7 @@ async function accept(view: EditorView): Promise<void> {
 
 const text = (view: EditorView) => view.state.doc.toString();
 const cursor = (view: EditorView) => view.state.selection.main.head;
+const cursors = (view: EditorView) => view.state.selection.ranges.map((r) => [r.from, r.to]);
 
 function pressTab(view: EditorView): void {
   runScopeHandlers(view, new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }), 'editor');
@@ -259,5 +270,93 @@ describe('性能:只看光标附近一段', () => {
   it('超长行里仍按光标前的缩写给项(不取整行)', async () => {
     const view = await editor('a.html', `<p>${'x'.repeat(200_000)} ul>li|</p>`);
     expect((await emmetItem(view))?.option.label).toBe('ul>li');
+  });
+});
+
+describe('最终跳转位(VSCode SnippetParser.ensureFinalTabstop)', () => {
+  it('单元素缩写展开后光标在元素里;再按 Tab 跳到展开结果末尾、退出片段,不缩进', async () => {
+    useSettingsValuesStore.setState({ values: { [EMMET_TRIGGER_EXPANSION_ON_TAB.id]: true } });
+    const view = await editor('a.html', '<p>\ndiv|\n</p>');
+    pressTab(view);
+    expect(text(view)).toBe('<p>\n<div></div>\n</p>');
+    expect(cursor(view)).toBe('<p>\n<div>'.length);
+    pressTab(view);
+    expect(text(view)).toBe('<p>\n<div></div>\n</p>');
+    expect(cursor(view)).toBe('<p>\n<div></div>'.length);
+  });
+
+  it('回车接受补全同样:`a` 的 href → 正文 → 末尾', async () => {
+    const view = await editor('a.html', '<p>a|</p>');
+    await accept(view);
+    expect(text(view)).toBe('<p><a href=""></a></p>');
+    expect(cursor(view)).toBe('<p><a href="'.length);
+    pressTab(view);
+    expect(cursor(view)).toBe('<p><a href="">'.length);
+    pressTab(view);
+    expect(cursor(view)).toBe('<p><a href=""></a>'.length);
+    expect(text(view)).toBe('<p><a href=""></a></p>');
+  });
+
+  it('展开结果没有跳转位(`hr` → `<hr>`)不补:光标在末尾', async () => {
+    const view = await editor('a.html', '<p>hr|</p>');
+    expandEmmetAbbreviation(view);
+    expect(text(view)).toBe('<p><hr></p>');
+    expect(cursor(view)).toBe('<p><hr>'.length);
+  });
+});
+
+describe('多光标(VSCode expandEmmetAbbreviation 逐个选区展开)', () => {
+  it('命令:两个光标前是同一缩写 → 两处都展开,两个光标各落在第一个跳转位;一次撤销还原两处', async () => {
+    const doc = '<div>\nul>li|\nul>li|\n</div>';
+    const view = await editor('a.html', doc);
+    expect(expandEmmetAbbreviation(view)).toBe(true);
+    const li = '<ul>\n  <li></li>\n</ul>';
+    expect(text(view)).toBe(`<div>\n${li}\n${li}\n</div>`);
+    const first = '<div>\n<ul>\n  <li>'.length;
+    const second = `<div>\n${li}\n<ul>\n  <li>`.length;
+    expect(cursors(view)).toEqual([
+      [first, first],
+      [second, second],
+    ]);
+    expect(cursor(view)).toBe(second);
+    undo(view);
+    expect(text(view)).toBe(doc.replaceAll('|', ''));
+  });
+
+  it('命令:各光标缩写不同、有的光标处不是有效位置 → 能展开的各自展开,无效处原样;只留最靠前那处的片段与光标', async () => {
+    const view = await editor('a.html', 'p|\n<!-- x| -->\nspan.b|');
+    expect(expandEmmetAbbreviation(view)).toBe(true);
+    expect(text(view)).toBe('<p></p>\n<!-- x -->\n<span class="b"></span>');
+    expect(cursors(view)).toEqual([[3, 3]]);
+    // 最靠前那处是片段:Tab 跳到它的末尾
+    pressTab(view);
+    expect(cursor(view)).toBe('<p></p>'.length);
+    expect(text(view)).toBe('<p></p>\n<!-- x -->\n<span class="b"></span>');
+    undo(view);
+    expect(text(view)).toBe('p\n<!-- x -->\nspan.b');
+  });
+
+  it('打开 triggerExpansionOnTab:多光标 Tab 各自展开;一处都展开不了照常缩进', async () => {
+    useSettingsValuesStore.setState({ values: { [EMMET_TRIGGER_EXPANSION_ON_TAB.id]: true } });
+    const view = await editor('a.css', 'a {\nm10|\np5|\n}');
+    pressTab(view);
+    expect(text(view)).toBe('a {\nmargin: 10px;\npadding: 5px;\n}');
+    // 结果不同:只留最靠前那处的光标(在它末尾)
+    expect(cursors(view)).toEqual([['a {\nmargin: 10px;'.length, 'a {\nmargin: 10px;'.length]]);
+    const none = await editor('a.html', '<!-- p| -->\n<!-- q| -->');
+    pressTab(none);
+    expect(text(none)).toBe('  <!-- p -->\n  <!-- q -->');
+  });
+
+  it('回车接受补全:其余光标前同样的缩写一并展开,光标都留下', async () => {
+    const view = await editor('index.html', '<body>\ndiv.a|\ndiv.a|\n</body>');
+    await accept(view);
+    expect(text(view)).toBe('<body>\n<div class="a"></div>\n<div class="a"></div>\n</body>');
+    const a = '<body>\n<div class="a">'.length;
+    const b = '<body>\n<div class="a"></div>\n<div class="a">'.length;
+    expect(cursors(view)).toEqual([
+      [a, a],
+      [b, b],
+    ]);
   });
 });

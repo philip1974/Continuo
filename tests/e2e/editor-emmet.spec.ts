@@ -5,6 +5,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { openWorkspaceFile } from './helpers/editor';
 import { COMMAND_LIST, commandPaletteInput, openCommandPalette } from './helpers/palette';
+import { waitForTestHooks } from './helpers/app-ready';
 
 const EMMET_DETAIL = /(Emmet 缩写|Emmet Abbreviation|Emmet 약어)/;
 
@@ -88,4 +89,89 @@ test('默认 Tab 不展开(照常缩进);命令「Emmet: 展开缩写」展开�
   await option.click();
   await expect.poll(() => cmText(window)).toMatch(/^<div>\n\s+<ul>\n\s+<li><\/li>\n\s+<\/ul>\n<\/div>\n$/);
   await expect(cmContent(window)).toBeFocused();
+});
+
+/** 在各行(1 起)末尾放一个光标(最后一个为主光标),返回前先聚焦编辑器。 */
+async function cursorsAtLineEnds(window: Page, lines: number[]): Promise<void> {
+  await cmContent(window).evaluate((el, ns) => {
+    type Sel = { cursor(pos: number): unknown; create(ranges: unknown[], main: number): unknown };
+    const view = (el as unknown as {
+      cmTile: {
+        root: {
+          view: {
+            state: { doc: { line(n: number): { to: number } }; selection: { constructor: Sel } };
+            dispatch(spec: unknown): void;
+            focus(): void;
+          };
+        };
+      };
+    }).cmTile.root.view;
+    const S = view.state.selection.constructor;
+    view.focus();
+    view.dispatch({ selection: S.create(ns.map((n) => S.cursor(view.state.doc.line(n).to)), ns.length - 1) });
+  }, lines);
+}
+
+/** 各光标 / 选区的 [from, to]。 */
+function cmRanges(window: Page): Promise<number[][]> {
+  return cmContent(window).evaluate((el) => {
+    const view = (el as unknown as { cmTile: { root: { view: { state: { selection: { ranges: { from: number; to: number }[] } } } } } })
+      .cmTile.root.view;
+    return view.state.selection.ranges.map((r) => [r.from, r.to]);
+  });
+}
+
+test('多光标:回车接受补全、命令、Tab 都在每个光标处展开(VSCode 逐个选区展开)', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'multi.html'), '<div>\n\n\n</div>\n');
+  await openWorkspaceFile(window, ['multi.html']);
+  await expect(cmContent(window)).toBeVisible({ timeout: 10_000 });
+  await cursorsAtLineEnds(window, [2, 3]);
+  await window.keyboard.type('span.a');
+  await expect(emmetOption(window, 'span.a')).toBeVisible({ timeout: 10_000 });
+  await acceptCompletion(window);
+  await expect.poll(() => cmText(window)).toBe('<div>\n<span class="a"></span>\n<span class="a"></span>\n</div>\n');
+  // 两个光标都留下,各在自己的 span 里
+  const inner = '<div>\n<span class="a">'.length;
+  expect(await cmRanges(window)).toEqual([
+    [inner, inner],
+    [inner + '</span>\n<span class="a">'.length, inner + '</span>\n<span class="a">'.length],
+  ]);
+
+  writeFileSync(path.join(workspaceRoot, 'cmd.html'), '<div>\nul>li\np\n</div>\n');
+  await openWorkspaceFile(window, ['cmd.html']);
+  await expect(cmContent(window)).toContainText('ul>li');
+  await cursorsAtLineEnds(window, [2, 3]);
+  await openCommandPalette(window);
+  await commandPaletteInput(window).fill('Emmet: Expand Abbreviation');
+  await window
+    .getByRole('listbox', { name: COMMAND_LIST })
+    .getByRole('option')
+    .filter({ hasText: /(Emmet: 展开缩写|Emmet: Expand Abbreviation|Emmet: 약어 펼치기)/ })
+    .click();
+  await expect.poll(() => cmText(window)).toMatch(/^<div>\n<ul>\n\s+<li><\/li>\n<\/ul>\n<p><\/p>\n<\/div>\n$/);
+
+  await waitForTestHooks(window);
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('emmet.triggerExpansionOnTab', true));
+  writeFileSync(path.join(workspaceRoot, 'tab.html'), '<div>\nem\nem\n</div>\n');
+  await openWorkspaceFile(window, ['tab.html']);
+  await expect(cmContent(window)).toContainText('em');
+  await cursorsAtLineEnds(window, [2, 3]);
+  await window.keyboard.press('Tab');
+  await expect.poll(() => cmText(window)).toBe('<div>\n<em></em>\n<em></em>\n</div>\n');
+  expect(await cmRanges(window)).toHaveLength(2);
+});
+
+test('单元素缩写 Tab 展开后,再按 Tab 跳到展开结果末尾、退出片段,不缩进(VSCode 隐式最终跳转位)', async ({ window, workspaceRoot }) => {
+  await waitForTestHooks(window);
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('emmet.triggerExpansionOnTab', true));
+  writeFileSync(path.join(workspaceRoot, 'one.html'), '<div>\ndiv\n</div>\n');
+  await openWorkspaceFile(window, ['one.html']);
+  await expect(cmContent(window)).toContainText('div');
+  await cursorsAtLineEnds(window, [2]);
+  await window.keyboard.press('Tab');
+  await expect.poll(() => cmText(window)).toBe('<div>\n<div></div>\n</div>\n');
+  expect(await cmRanges(window)).toEqual([['<div>\n<div>'.length, '<div>\n<div>'.length]]);
+  await window.keyboard.press('Tab');
+  await expect.poll(() => cmRanges(window)).toEqual([['<div>\n<div></div>'.length, '<div>\n<div></div>'.length]]);
+  expect(await cmText(window)).toBe('<div>\n<div></div>\n</div>\n');
 });
