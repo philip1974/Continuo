@@ -380,3 +380,52 @@ describe('打开自动保存:立即保存已有的脏文件', () => {
     expect(save.mock.calls.map((c) => c[0]).sort()).toEqual(['/w/a.ts', '/w/b.ts', '/w/c.ts']);
   });
 });
+
+// BDD 第 3 条「只在 ok→失败时提示一次」:tab 变干净(覆盖 / 还原 / 重载 / 放弃修改)后再失败要重新提示
+//(VSCode textFileEditorModel setDirty(false) 清除 inErrorMode / inConflictMode)。第八十八轮审计 B 组:此前去重只在自动保存成功时清零,
+// 用户覆盖 / 还原后下次冲突静默失败,tab 一直脏、磁盘停在外部版本。
+describe('失败提示去重:tab 变干净后重置', () => {
+  const setTab = (id: string, patch: Partial<EditorTab>): void =>
+    act(() => useEditorStore.setState((st) => ({ tabs: st.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) })));
+
+  it.each(['EDITOR_DISK_CHANGED', 'FS_READONLY', 'FS_DENIED', 'FS_NO_SPACE'])(
+    '活动 tab(afterDelay)%s 失败 → 提示;变干净后再编辑再失败 → 再提示一次',
+    async (code) => {
+      useEditorStore.setState({ tabs: [tab('/w/a.ts', true)], activeTabId: '/w/a.ts' });
+      const warn = vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
+      const save = vi.fn<SaveTab>(async () => ({ ok: false, code, message: 'x' }));
+      render(<Probe saveTab={save} opts={optsFor('/w/a.ts', settings({ mode: 'afterDelay', delayMs: 100 }))} />);
+      await settle(150);
+      setTab('/w/a.ts', { content: 'newer' });
+      await settle(150);
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      // 用户按保存键覆盖 / 还原 → 干净
+      setTab('/w/a.ts', { content: 'newer', originalContent: 'newer', dirty: false });
+      await settle(150);
+      setTab('/w/a.ts', { content: 'again', dirty: true });
+      await settle(150);
+      expect(save).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('后台 tab(窗口失焦批量保存)失败 → 提示;变干净后再变脏再失败 → 再提示一次', async () => {
+    useEditorStore.setState({ tabs: [tab('/w/a.ts', false), tab('/w/b.ts', true)], activeTabId: '/w/a.ts' });
+    const warn = vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
+    const save = vi.fn<SaveTab>(async () => ({ ok: false, code: 'EDITOR_DISK_CHANGED', message: 'x' }));
+    render(<Probe saveTab={save} opts={optsFor('/w/a.ts', settings({ mode: 'onWindowChange' }))} />);
+    blurWindow();
+    await settle();
+    blurWindow();
+    await settle();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    setTab('/w/b.ts', { originalContent: 'new', dirty: false });
+    setTab('/w/b.ts', { content: 'again', dirty: true });
+    blurWindow();
+    await settle();
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+});

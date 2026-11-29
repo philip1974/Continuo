@@ -82,7 +82,25 @@ function notifyAutoSaveFailed(tabId: string, err: unknown): void {
 }
 
 // 窗口失焦批量保存的后台 tab 最近一次失败(按 tab id;成功即清除):连续失败只提示一次,同 scheduler 的 ok→失败去重。
+// tab 变干净(显式保存 / 还原 / 重载)或关闭也清除(同 scheduler.resetFailure),否则之后再失败静默:有记录时订阅 store。
 const backgroundFailed = new Set<string>();
+let unsubBackgroundFailed: (() => void) | null = null;
+
+/** 记下后台 tab 失败;返回是否首次(该通知)。 */
+function markBackgroundFailed(tabId: string): boolean {
+  if (backgroundFailed.has(tabId)) return false;
+  backgroundFailed.add(tabId);
+  unsubBackgroundFailed ??= useEditorStore.subscribe((s) => {
+    for (const id of backgroundFailed) {
+      if (!findEditorFileTabById(s.tabs, id)?.dirty) backgroundFailed.delete(id);
+    }
+    if (backgroundFailed.size === 0) {
+      unsubBackgroundFailed?.();
+      unsubBackgroundFailed = null;
+    }
+  });
+  return true;
+}
 
 /**
  * 保存组内(除活动 tab,它走自己的 scheduler)生效模式满足 eligible 的脏 tab(VSCode saveAllDirtyAutoSaveables):窗口失焦 =
@@ -114,15 +132,11 @@ function saveBackgroundTabs(
           backgroundFailed.delete(tab.id);
           return;
         }
-        if (backgroundFailed.has(tab.id)) return;
-        backgroundFailed.add(tab.id);
-        notifyAutoSaveFailed(tab.id, failure);
+        if (markBackgroundFailed(tab.id)) notifyAutoSaveFailed(tab.id, failure);
       },
       (err: unknown) => {
         console.warn('[auto-save] failed:', err);
-        if (backgroundFailed.has(tab.id)) return;
-        backgroundFailed.add(tab.id);
-        notifyAutoSaveFailed(tab.id, err);
+        if (markBackgroundFailed(tab.id)) notifyAutoSaveFailed(tab.id, err);
       },
     );
   }
@@ -239,8 +253,11 @@ export function useAutoSave(
     }
     if (!active.filePath) return;
     // 已不脏(Cmd+S 保存成功 / 撤销回原样)→ 取消防抖窗口里已排的保存,到点不再空写一遍。
+    // 同时重置失败去重(覆盖 / 还原 / 重载 / 放弃修改后变干净):否则此后再冲突 / 只读 / 磁盘满等失败一律静默,
+    // tab 一直脏而磁盘停在旧版本(VSCode setDirty(false) 清除 inErrorMode / inConflictMode)。
     if (!active.dirty) {
       scheduler.cancel();
+      scheduler.resetFailure();
       return;
     }
     scheduler.schedule();

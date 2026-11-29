@@ -48,6 +48,19 @@ describe('makeAutoSaveScheduler onError(去重通知)', () => {
     expect(onError).toHaveBeenCalledTimes(2);
   });
 
+  it('失败后 resetFailure(tab 变干净)再失败 → 再通知', async () => {
+    const onError = vi.fn();
+    const save = vi.fn().mockRejectedValue(new Error('conflict'));
+    const s = makeAutoSaveScheduler(save, null, onError);
+    for (const reset of [false, true, false]) {
+      if (reset) s.resetFailure();
+      s.schedule();
+      await s.flush();
+    }
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(onError).toHaveBeenCalledTimes(2);
+  });
+
   it('保存成功 → onError 不触发', async () => {
     const onError = vi.fn();
     const save = vi.fn().mockResolvedValue(undefined);

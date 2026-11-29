@@ -18,6 +18,11 @@ export interface AutoSaveScheduler {
    * 返回可 await 的 Promise:关窗 flush 握手需在 ack 前等保存真正落盘(失败 swallow)。
    */
   flush: () => Promise<void>;
+  /**
+   * 重置失败去重:tab 由脏变干净(显式保存 / 还原 / 重载 / 放弃修改)后调用,之后再失败会重新通知
+   *(VSCode textFileEditorModel setDirty(false) 清除 inErrorMode / inConflictMode)。
+   */
+  resetFailure: () => void;
 }
 
 export function makeAutoSaveScheduler(
@@ -26,7 +31,7 @@ export function makeAutoSaveScheduler(
   delayMs: number | null,
   /**
    * 保存失败时的可选通知钩子。**去重**:仅在 ok→fail 跃迁时触发一次,连续失败不重复
-   * (防 2s 防抖反复失败刷屏);一次成功后重置,下次再失败会再通知。
+   * (防 2s 防抖反复失败刷屏);一次成功或 resetFailure 后重置,下次再失败会再通知。
    */
   onError?: (err: unknown) => void,
 ): AutoSaveScheduler {
@@ -94,6 +99,9 @@ export function makeAutoSaveScheduler(
       // timer 已 fire 但保存可能仍在途 → 等它落盘,避免关窗 ack 早于写盘。
       if (inFlight) return inFlight;
       return Promise.resolve();
+    },
+    resetFailure() {
+      lastFailed = false;
     },
   };
 }
