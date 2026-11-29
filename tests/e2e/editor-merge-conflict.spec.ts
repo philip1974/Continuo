@@ -276,3 +276,55 @@ test('TS / TSX 冲突文件:`>>>>>>>` 之后照常高亮(含模板字符串里�
     await close();
   }
 });
+
+// 第八十四轮审计 A 组:变基冲突的标签 `>>>>>>> <sha> (Don't drop index)` 带撇号,此前只遮 7 个标记字符,剩下的标签让 Python
+// 之后整段变成字符串。真实 git rebase 出冲突,冲突之后的函数照常高亮(关键字 / 函数名 / 字符串 / 注释各有颜色)
+test("Python 变基冲突(提交说明带撇号):冲突之后照常高亮", async () => {
+  test.setTimeout(120_000);
+  const repo = temp('mc-rebase-');
+  git(repo, 'init', '-q', '-b', 'main');
+  const py = (v: string) => `LIMIT = ${v}\n\n\ndef after(x):\n    return "s" + x  # note\n`;
+  writeFileSync(path.join(repo, 'app.py'), py('1'));
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'base');
+  git(repo, 'checkout', '-q', '-b', 'feature');
+  writeFileSync(path.join(repo, 'app.py'), py('3'));
+  git(repo, 'commit', '-q', '-am', "Don't drop index");
+  git(repo, 'checkout', '-q', 'main');
+  writeFileSync(path.join(repo, 'app.py'), py('2'));
+  git(repo, 'commit', '-q', '-am', 'main');
+  git(repo, 'checkout', '-q', 'feature');
+  try {
+    git(repo, 'rebase', '-q', 'main');
+  } catch {
+    // 冲突:rebase 以非零退出
+  }
+  const text = readFileSync(path.join(repo, 'app.py'), 'utf8');
+  expect(text).toMatch(/^>>>>>>> [0-9a-f]{7,} \(Don't drop index\)$/m);
+  const ud = temp('mc-ud-');
+  seedExplorerJson(ud, { root: repo });
+  const app = await launchContinuo(ud);
+  const win = await app.firstWindow();
+  try {
+    await waitForAppReady(win);
+    await waitForTestHooks(win);
+    await openWorkspaceFile(win, ['app.py']);
+    await expect(win.locator('.cm-line.cm-merge-incoming-header')).toBeVisible({ timeout: 30_000 });
+    const colorsOfLine = (needle: string) =>
+      win.locator('.cm-line', { hasText: needle }).first().evaluate((line) => {
+        const colors = new Set<string>();
+        const walk = (n: Node) => {
+          if (n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== '') colors.add(getComputedStyle(n.parentElement!).color);
+          n.childNodes.forEach(walk);
+        };
+        walk(line);
+        return colors.size;
+      });
+    // `def after(x):`:关键字 / 函数名 / 标点;`return "s" + x  # note`:关键字 / 字符串 / 注释(变成字符串时整行一种颜色)
+    await expect.poll(() => colorsOfLine('def after'), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => colorsOfLine('return "s"'), { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+    await win.screenshot({ path: test.info().outputPath('python-rebase-conflict-highlight.png') });
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});

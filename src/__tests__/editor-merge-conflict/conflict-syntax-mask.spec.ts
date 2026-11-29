@@ -7,11 +7,7 @@ import { highlightTree, classHighlighter } from '@lezer/highlight';
 import { languages } from '@codemirror/language-data';
 import { javascript, tsxLanguage } from '@codemirror/lang-javascript';
 import { pickLanguage, loadedLanguage } from '../../panels/Editor/CodeEditor';
-import {
-  maskConflictMarkerLines,
-  unmaskedLanguage,
-  withConflictMarkerMask,
-} from '../../panels/Editor/codemirror-conflict-mask';
+import { unmaskedLanguage, withConflictMarkerMask } from '../../panels/Editor/codemirror-conflict-mask';
 import { isMergeConflictMarkerLine } from '../../lib/merge-conflict-markers';
 
 const TS_TAIL = [
@@ -97,10 +93,25 @@ describe('标记行之后照常高亮', () => {
     expect(ensureSyntaxTree(state, doc.length, 5000)!.toString()).toBe(support.language.parser.parse(doc).toString());
   });
 
-  it('真冲突的标签带引号(如变基的提交说明)时只遮 7 个标记字符,之后的代码仍照常高亮', () => {
-    const head = "<<<<<<< HEAD\nconst a = 1;\n=======\nconst a = 2;\n>>>>>>> 1a2b3c4 (Fix it's broken)\n";
-    const tail = TS_TAIL.join('\n');
-    expect(highlightsAfter(stateFor('a.ts', head + tail), head.length)).toContain('tok-keyword');
+  // 第八十四轮审计 A 组:变基 / 拣选的冲突标签 `>>>>>>> <sha> (提交说明)` 带撇号 / 反引号 / `/*` 时此前只遮 7 个标记字符,
+  // 剩下的标签让 Python / SQL / PHP / TS 之后整段变成字符串 / 注释。真冲突整行遮:之后的高亮与删掉标记行一致
+  it.each([
+    ['a.py', 'Python', 'x = 1', ['def after(x):', '    return "s"  # c']],
+    ['a.sql', 'SQL', 'SELECT 1;', ["SELECT a FROM t WHERE b = 'x';"]],
+    ['a.php', 'PHP', '$a = 2;', ['$a = 1; // c', 'function f($x) { return $x; }']],
+    ['a.ts', null, 'const a = 2;', ['export function f(a: number): string {', '  return `${a}`; // c', '}']],
+  ] as const)('%s:变基冲突标签带撇号 / 反引号 / `/*` → 整行遮,之后与删掉标记行一致', async (file, name, ours, tailLines) => {
+    const support = name === null ? javascript({ typescript: true }) : ((await languages.find((l) => l.name === name)!.load()) as LanguageSupport);
+    const prelude = file.endsWith('.php') ? '<?php\n' : '';
+    const label = "3f2a1b9 (Don't drop `index` /* yet)";
+    const conflict = ['<<<<<<< HEAD', ours, `||||||| parent of ${label}`, ours, '=======', ours, `>>>>>>> ${label}`];
+    const tail = `${tailLines.join('\n')}\n`;
+    const mk = (lines: readonly string[]) => EditorState.create({ doc: `${prelude}${lines.join('\n')}\n${tail}`, extensions: loadedLanguage(file, support) });
+    const conflicted = mk(conflict);
+    const clean = mk(conflict.filter((l) => !isMergeConflictMarkerLine(l)));
+    const after = highlightsAfter(conflicted, conflicted.doc.length - tail.length);
+    expect(after).toBe(highlightsAfter(clean, clean.doc.length - tail.length));
+    expect(after).toMatch(/tok-(keyword|variableName|definition)/);
   });
 
   it('文档本身不变:位置与文本原样(只有解析器看到空白)', () => {
@@ -132,51 +143,24 @@ describe('标记行之后照常高亮', () => {
 });
 
 describe('遮罩规则', () => {
-  it('只遮标记行(行首 <<<<<<< / ||||||| / >>>>>>>、整行 =======),长度不变;CRLF 的 \\r 不算行内容', () => {
-    const src = ['<<<<<<< HEAD', 'x <<<<<<< y', '||||||| base', '=======', '======== ', '>>>>>>> b', ' >>>>>>> c', '=======\r', ''].join('\n');
-    const out = maskConflictMarkerLines(src);
-    expect(out.length).toBe(src.length);
-    expect(out.split('\n')).toEqual([
-      ' '.repeat(12),
-      'x <<<<<<< y',
-      ' '.repeat(12),
-      ' '.repeat(7),
-      '======== ',
-      ' '.repeat(9),
-      ' >>>>>>> c',
-      ' '.repeat(8),
-      '',
-    ]);
+  const ts = withConflictMarkerMask(javascript({ typescript: true })).language.parser;
+  const plain = javascript({ typescript: true }).language.parser;
+
+  it('只认标记行(行首 <<<<<<< / ||||||| / >>>>>>>、整行 =======,CRLF 的 \\r 不算行内容),标记行整行当空白;其它行原样解析', () => {
+    const notMarkers = 'let x = 1 <<<<<<< 2;\n ;\n======== ;\n';
+    expect(ts.parse(notMarkers).toString()).toBe(plain.parse(notMarkers).toString());
+    const markers = '<<<<<<< HEAD\r\nconst a = 1;\r\n||||||| base\r\n=======\r\nconst a = 2;\r\n>>>>>>> b`\r\nlet z = 3;\r\n';
+    const blanked = markers.replace(/^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)[^\r\n]*/gm, (l) => ' '.repeat(l.length));
+    expect(ts.parse(markers).toString()).toBe(plain.parse(blanked).toString());
   });
 
-  it('标签只含引用名 / SHA / 提交说明常见字符 → 整行遮;含引号、反引号、`*/`、`-->`、花括号等 → 只遮 7 个标记字符', () => {
-    const lines = [
-      '>>>>>>> 1a2b3c4 (Fix #12: a, b & c!)',
-      '<<<<<<< HEAD',
-      '>>>>>>> 分支/x-1.2_y@~^+',
-      '>>>>>>> feature`;',
-      '>>>>>>> br"""',
-      "<<<<<<< it's",
-      '>>>>>>> end */',
-      '>>>>>>> b -->',
-      '>>>>>>> x}',
-    ];
-    const seven = (l: string) => ' '.repeat(7) + l.slice(7);
-    expect(maskConflictMarkerLines(lines.join('\n')).split('\n')).toEqual([
-      ' '.repeat(lines[0]!.length),
-      ' '.repeat(12),
-      ' '.repeat(lines[2]!.length),
-      ...lines.slice(3).map(seven),
-    ]);
-  });
-
-  it('任意分块的输入(行内断块、不按行分块)与整串遮罩的解析树一致', () => {
+  it('任意分块的输入(行内断块、不按行分块)与整串解析的语法树一致(真冲突与模板字符串里的示例混在一起)', () => {
     const doc = [
       ...CONFLICT,
       ...TS_TAIL,
       '<<<<<<< a',
       '=======',
-      '>>>>>>> b',
+      ">>>>>>> 1a2b3c4 (it's `x` /* y)",
       'let z = 1 >> 2;',
       'const t = `',
       '<<<<<<< a label longer than several chunks',
@@ -184,8 +168,8 @@ describe('遮罩规则', () => {
       '>>>>>>> another long label spanning chunks`;',
       ...TS_TAIL,
     ].join('\n');
-    const wrapped = withConflictMarkerMask(javascript({ typescript: true })).language.parser;
-    const expected = wrapped.parse(maskConflictMarkerLines(doc)).toString();
+    const expected = ts.parse(doc).toString();
+    expect(expected).toContain('TemplateString');
     let seed = 7;
     const rand = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
     for (let k = 0; k < 30; k++) {
@@ -195,7 +179,7 @@ describe('遮罩规则', () => {
         chunk: (from: number) => doc.slice(from, from + 1 + Math.floor(rand() * 9)),
         read: (from: number, to: number) => doc.slice(from, to),
       };
-      expect(wrapped.parse(input).toString()).toBe(expected);
+      expect(ts.parse(input).toString()).toBe(expected);
     }
   });
 });
@@ -203,46 +187,52 @@ describe('遮罩规则', () => {
 describe('增量解析', () => {
   // 冲突在文件开头、其后大量代码:在冲突上方 / 下方输入只重解析改动附近(未遮罩时 `>>>>>>>` 之后全文是错误恢复出的结构,
   // 每次输入都重解析到文末)
-  it('冲突之后的大文件里逐键输入,每次读取的字符远少于全文', () => {
-    const lines = [...CONFLICT, ...Array.from({ length: 20_000 }, (_, i) => `export const v${i} = ${i};`)];
-    const doc = lines.join('\n');
-    let state = stateFor('a.ts', doc);
-    ensureSyntaxTree(state, state.doc.length, 60_000);
-    let pos = lines.slice(0, 60).join('\n').length;
-    const lang = state.facet(language)!;
-    const parser = lang.parser;
-    let read = 0;
-    const orig = parser.createParse.bind(parser);
-    // 统计内层输入被读的字符数(遮罩层之上)
-    (parser as { createParse: typeof parser.createParse }).createParse = (input, fragments, ranges) =>
-      orig(
-        {
-          length: input.length,
-          lineChunks: input.lineChunks,
-          chunk: (from) => {
-            const c = input.chunk(from);
-            read += c.length;
-            return c;
+  it('冲突之后的大文件里逐键输入,每次读取的字符与无冲突的同样文件相当(远少于全文)', () => {
+    const typedReads = (head: readonly string[]) => {
+      const lines = [...head, ...Array.from({ length: 20_000 }, (_, i) => `export const v${i} = ${i};`)];
+      const doc = lines.join('\n');
+      let state = stateFor('a.ts', doc);
+      ensureSyntaxTree(state, state.doc.length, 60_000);
+      let pos = lines.slice(0, 60).join('\n').length;
+      const parser = state.facet(language)!.parser;
+      let read = 0;
+      const orig = parser.createParse.bind(parser);
+      // 统计内层输入被读的字符数(遮罩层之上;CodeMirror 经 startParse 进入)
+      (parser as { createParse: typeof parser.createParse }).createParse = (input, fragments, ranges) =>
+        orig(
+          {
+            length: input.length,
+            lineChunks: input.lineChunks,
+            chunk: (from) => {
+              const c = input.chunk(from);
+              read += c.length;
+              return c;
+            },
+            read: (from, to) => {
+              read += to - from;
+              return input.read(from, to);
+            },
           },
-          read: (from, to) => {
-            read += to - from;
-            return input.read(from, to);
-          },
-        },
-        fragments,
-        ranges,
-      );
-    try {
-      for (let k = 0; k < 5; k++) {
-        state = state.update({ changes: { from: pos, insert: 'x' } }).state;
-        pos += 1;
-        ensureSyntaxTree(state, state.doc.length, 60_000);
+          fragments,
+          ranges,
+        );
+      try {
+        for (let k = 0; k < 5; k++) {
+          state = state.update({ changes: { from: pos, insert: 'x' } }).state;
+          pos += 1;
+          ensureSyntaxTree(state, state.doc.length, 60_000);
+        }
+      } finally {
+        delete (parser as { createParse?: unknown }).createParse;
       }
-    } finally {
-      delete (parser as { createParse?: unknown }).createParse;
-    }
-    expect(read).toBeLessThan(doc.length / 10);
-    expect(errorCount(state)).toBe(0);
+      expect(errorCount(state)).toBe(0);
+      return { read, length: doc.length };
+    };
+    const conflicted = typedReads(CONFLICT);
+    const clean = typedReads(['//', '//', '//', '//', '//']);
+    expect(conflicted.read).toBeGreaterThan(0);
+    expect(conflicted.read).toBeLessThan(clean.read * 1.5);
+    expect(conflicted.read).toBeLessThan(conflicted.length / 5);
   });
 
   it('输入出 / 删掉标记行后,增量结果与重新整篇解析一致', () => {

@@ -76,6 +76,7 @@
     "@continuo-terminal/shell-quote": "file:../ContinuoTerminal/packages/shell-quote",
     "@headless-tree/core": "^1.6.3",
     "@headless-tree/react": "^1.6.3",
+    "@lezer/common": "^1.5.2",
     "@lezer/highlight": "^1.2.3",
     "@milkdown/crepe": "^7.23.0",
     "@milkdown/kit": "^7.23.0",

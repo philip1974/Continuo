@@ -3,10 +3,17 @@
 // 只是把标记行当空白,其余行照常解析,增量解析照常复用(未改动的片段不重解析)。文档本身、选区、冲突着色 / CodeLens
 // (codemirror-merge-conflict 按文档文本扫描)都不受影响。
 //
-// 只遮 7 个标记字符不够(YAML 把 `        HEAD` 当缩进标量续行,后续键全错),所以标记后的分支标签(git 写的引用名 / SHA /
-// `(提交说明)`)也遮;但标签里有可能结束字符串 / 注释的字符(引号、反引号、`*/`、`-->`、`}` …,即不在 SAFE_LABEL 白名单里)时
-// 只遮 7 个标记字符:那多半是写在字符串 / 注释里的冲突示例(TS 模板字符串里的 `` >>>>>>> b`; ``、Python `>>>>>>> b"""`),
-// 抹掉结束符会让后续全文变成字符串 / 注释。标记字符本身不结束任何字符串 / 注释,在字符串 / 注释里遮掉对语法树无影响。
+// 验收语义(fuzz 守护,见 BDD):
+// (a) 真冲突(标签任意:分支名、变基 / 拣选的 `<sha> (提交说明)` 可带引号 / 反引号 / `/*` …)→ 整行遮,语法树与删掉标记行一致;
+// (b) 冲突示例写在字符串 / 注释里(模板字符串、三引号、块注释、HTML 注释,标记行上带结束符)→ 不遮,语法树与不遮罩一致。
+// 两者只差标记行行首是否位于字符串 / 注释内(由行首之前的文本决定),而解析器读到标记行时还不知道。判定(MaskDecisions):
+// - 标签只含 SAFE_LABEL 字符(`HEAD`、分支名、`=======` …)→ 遮:在字符串 / 注释外是真冲突;在其内遮掉不改变语法树,不必区分;
+// - 其余标签(可能含结束符):第一次读到 → 先按不遮给出原文,并让本轮解析停在该行行首;停下得到的树里行首落在字符串 / 注释节点内
+//  (高亮标签判定,各语言通用、进入嵌套语言)→ 不遮,否则遮;记下判定,以这棵树作片段续解析(判为遮 = 该行内容改动,片段在
+//   该行处切开,其余照常复用)。判定只依赖其前的文本与已判定的行;之前的注释 / 字符串若要靠该行上的结束符才成立(PHP 的 `/*`
+//   不闭合就不是注释),按不遮读到的正是闭合后的样子。首次解析(没有旧树)同样适用,不需要缺省取舍;每个这样的行一次停顿。
+// - 增量解析:上一次的语法树里该行行首在字符串 / 注释内 → 直接不遮(示例反复被读到时不停顿),交出树前按新树核对,猜错 →
+//   从该行起不再猜、丢掉其后的片段重解析。
 //
 // 行规则同 src/lib/merge-conflict-markers 的逐行规则(isMergeConflictMarkerLine;不看是否成块:这些行在各语言里都不是合法代码)。
 // 只包 Lezer LR 语言(LRLanguage);Markdown(`=======` 是 Setext 标题下划线)与旧式 StreamLanguage 不包。
@@ -14,6 +21,8 @@
 // BDD: src/__tests__/editor-merge-conflict/
 
 import { Language, LanguageSupport, LRLanguage } from '@codemirror/language';
+import { TreeFragment } from '@lezer/common';
+import { getStyleTags, tagHighlighter, tags } from '@lezer/highlight';
 import { isMergeConflictMarkerLine } from '@/lib/merge-conflict-markers';
 
 type LezerParser = Language['parser'];
@@ -22,35 +31,79 @@ type ParseFragments = Parameters<LezerParser['createParse']>[1];
 type ParseRanges = Parameters<LezerParser['createParse']>[2];
 type PartialParse = ReturnType<LezerParser['createParse']>;
 type ParseTree = ReturnType<LezerParser['parse']>;
+type SyntaxNode = ReturnType<ParseTree['resolveInner']>;
 
 /** 判断标记行最多要看的行首字符数(`=======` 需多看一位确认整行恰为它;再多一位容纳 CRLF 输入里的 `\r`)。 */
 const MARKER_HEAD = 9;
 const MARKER_FIRST_CHARS = '<>|=';
 const MARKER_LEN = 7;
-/** 可整段遮掉的标签:字母 / 数字 / 空白与 git 引用名、提交说明常见的标点(不含引号、反引号、`*` `>` `}` `]` 等结束符)。 */
+/**
+ * 标签只含这些字符:在字符串 / 注释里遮掉不改变语法树(字母 / 数字 / 空白与 git 引用名、提交说明常见的标点;不含引号、反引号、
+ * `*` `>` `}` `$` `\\` 等可能结束 / 改变字符串、注释的字符)。
+ */
 const SAFE_LABEL = /^[\p{L}\p{N}\s._/+@~^:,()#!&-]*$/u;
-
-/** 标记行(不含换行符)要遮掉的前缀长度:标签安全 → 整行;否则只遮 7 个标记字符。 */
-function maskLength(line: string): number {
-  return SAFE_LABEL.test(line.slice(MARKER_LEN)) ? line.length : MARKER_LEN;
-}
+const STRING_OR_COMMENT = tagHighlighter([{ tag: [tags.string, tags.comment], class: 'x' }]);
 
 function isMarkerHead(head: string): boolean {
   return isMergeConflictMarkerLine(head.endsWith('\r') ? head.slice(0, -1) : head);
 }
 
-/** 字符串整体遮罩(Parser.parse / startParse 传入字符串时)。 */
-export function maskConflictMarkerLines(text: string): string {
-  if (!text.includes('<<<<<<<') && !text.includes('>>>>>>>') && !text.includes('|||||||') && !text.includes('=======')) return text;
-  return text.replace(/^[^\n]*/gm, (line) => {
-    if (!isMarkerHead(line.slice(0, MARKER_HEAD))) return line;
-    const n = maskLength(line);
-    return ' '.repeat(n) + line.slice(n);
-  });
+/** tree 里 pos 是否严格位于字符串 / 注释节点内(高亮标签判定,各语言通用;进入嵌套语言)。 */
+function insideStringOrComment(tree: ParseTree, pos: number): boolean {
+  if (pos <= 0 || pos >= tree.length) return false;
+  for (let n: SyntaxNode | null = tree.resolveInner(pos, 1); n; n = n.parent) {
+    if (n.from >= pos || n.to <= pos) continue;
+    const rule = getStyleTags(n);
+    if (rule !== null && STRING_OR_COMMENT.style(rule.tags) !== null) return true;
+  }
+  return false;
 }
 
 /**
- * 包一层 Input:按行给出 chunk(lineChunks = true),标记行的内容换成等长空格。行首判定:上一块刚好是换行 → 本位置是行首(顺序
+ * 一次解析(含续解析)里各标记行(按行首位置)的判定:
+ * - 标签只含 SAFE_LABEL 字符 → 遮(在字符串 / 注释外是真冲突;在其内遮掉也不改变语法树,不必区分);行首在解析范围起点的同样遮;
+ * - 其余(标签带引号 / 反引号 / `*` …,可能正是结束符)→ 上一次的语法树(传入的片段)覆盖该行且行首在字符串 / 注释内 → 不遮
+ *  (增量解析的常态,交出树前按新树核对);否则先按不遮给出,记下文档顺序最早的一个并让解析停在它的行首(onPending)。
+ *   旧树说「不在内」不拿来猜:遮掉的可能正是让之前的注释 / 字符串成立的结束符(PHP 的 `/*` 不闭合就不是注释),两种遮法
+ *   都自洽,核对不出来。
+ */
+class MaskDecisions {
+  /** guessed = 按旧树猜的(解析完核对)。 */
+  readonly decided = new Map<number, { readonly mask: boolean; readonly guessed?: true }>();
+  pending: { readonly from: number; readonly to: number } | null = null;
+  /** 从这里起不再按旧树猜(核对发现旧树的上下文已变)。 */
+  guessBefore = Infinity;
+
+  constructor(
+    private readonly start: number,
+    private readonly oldTrees: ParseFragments,
+    private readonly onPending: (lineFrom: number) => void,
+  ) {}
+
+  mask(lineFrom: number, lineTo: number, line: string): boolean {
+    const known = this.decided.get(lineFrom);
+    if (known !== undefined) return known.mask;
+    if (lineFrom <= this.start || SAFE_LABEL.test(line.slice(MARKER_LEN))) {
+      this.decided.set(lineFrom, { mask: true });
+      return true;
+    }
+    if (lineFrom < this.guessBefore) {
+      const f = this.oldTrees.find((t) => t.from <= lineFrom && lineFrom < t.to);
+      if (f !== undefined && insideStringOrComment(f.tree, lineFrom + f.offset)) {
+        this.decided.set(lineFrom, { mask: false, guessed: true });
+        return false;
+      }
+    }
+    if (this.pending === null || lineFrom < this.pending.from) {
+      this.pending = { from: lineFrom, to: lineTo };
+      this.onPending(lineFrom);
+    }
+    return false;
+  }
+}
+
+/**
+ * 包一层 Input:按行给出 chunk(lineChunks = true),要遮的标记行内容换成等长空格。行首判定:上一块刚好是换行 → 本位置是行首(顺序
  * 读取的常态,零额外读取);否则向前读到上一个换行。行首几个字符取自本块(块已到行尾 / 足够长)或再读一次。
  */
 class ConflictMaskedInput implements ParseInput {
@@ -58,12 +111,15 @@ class ConflictMaskedInput implements ParseInput {
   // 上一次 chunk 的结束位置与它是不是换行(顺序读取时据此知道行首)
   private lastEnd = -1;
   private lastWasBreak = false;
-  // 最近一行的判定缓存:[lineFrom, lineTo) 内,[lineFrom, maskTo) 遮成空格(非标记行 maskTo = lineFrom)
+  // 最近一行的判定缓存:[lineFrom, lineTo) 内,[lineFrom, maskTo) 遮成空格(不遮 maskTo = lineFrom)
   private lineFrom = -1;
   private lineTo = -1;
   private maskTo = -1;
 
-  constructor(private readonly inner: ParseInput) {}
+  constructor(
+    private readonly inner: ParseInput,
+    private readonly decisions: MaskDecisions,
+  ) {}
 
   get length(): number {
     return this.inner.length;
@@ -117,10 +173,10 @@ class ConflictMaskedInput implements ParseInput {
     this.lineTo = end;
     this.maskTo = lineFrom;
     if (isMarkerHead(head)) {
-      // 标记行(少见):读整行判定标签
+      // 标记行(少见):读整行,遮不遮见 MaskDecisions
       const line = lineEnded && lineFrom === from ? text : this.lineText(lineFrom);
       this.lineTo = lineFrom + line.length;
-      this.maskTo = lineFrom + maskLength(line);
+      if (this.decisions.mask(lineFrom, this.lineTo, line)) this.maskTo = this.lineTo;
     }
     return this.maskTo;
   }
@@ -150,16 +206,114 @@ class ConflictMaskedInput implements ParseInput {
   }
 }
 
+/** 字符串输入按行给块(Parser.parse / startParse 传字符串时;整串切片给块会让逐行包装退化成平方)。 */
+function stringInput(text: string): ParseInput {
+  return {
+    length: text.length,
+    lineChunks: true,
+    chunk: (from) => {
+      const br = text.indexOf('\n', from);
+      return text.slice(from, br < 0 ? text.length : br === from ? from + 1 : br);
+    },
+    read: (from, to) => text.slice(from, to),
+  };
+}
+
+/**
+ * 一次解析:内层解析停在未判定的标记行时判定它并续解析;交出树前核对按旧树猜的行,猜错(旧树的上下文已变)→ 从第一个猜错的行起
+ * 不再猜,丢掉其后的片段重解析(见文件头);外部 stopAt / 完成时交出树。
+ */
+class ConflictMaskedParse implements PartialParse {
+  private parse: PartialParse;
+  private readonly decisions: MaskDecisions;
+  private stopPos: number | null = null;
+  private readonly base: number;
+
+  constructor(
+    private readonly inner: LezerParser,
+    private readonly input: ParseInput,
+    private fragments: ParseFragments,
+    private readonly ranges: ParseRanges,
+  ) {
+    this.base = ranges[0]?.from ?? 0;
+    this.decisions = new MaskDecisions(this.base, fragments, (pos) => this.stopInnerAt(pos));
+    this.parse = inner.createParse(new ConflictMaskedInput(input, this.decisions), fragments, ranges);
+  }
+
+  get parsedPos(): number {
+    return this.parse.parsedPos;
+  }
+
+  get stoppedAt(): number | null {
+    return this.stopPos;
+  }
+
+  stopAt(pos: number): void {
+    this.stopPos = pos;
+    this.stopInnerAt(pos);
+  }
+
+  private stopInnerAt(pos: number): void {
+    const cur = this.parse.stoppedAt;
+    if (cur === null || cur > pos) this.parse.stopAt(pos);
+  }
+
+  advance(): ParseTree | null {
+    const tree = this.parse.advance();
+    if (tree === null) return null;
+    const line = this.decisions.pending;
+    if (line !== null && (this.stopPos === null || this.stopPos > line.from)) {
+      // 停在未判定的标记行:按这棵树判定,再以它作片段续解析(判为遮 = 该行内容改动,片段在该行处切开)
+      const mask = !insideStringOrComment(tree, line.from - this.base);
+      this.decisions.decided.set(line.from, { mask });
+      this.resume(tree, mask ? [line.from, line.to] : null);
+      return null;
+    }
+    const wrong = this.firstWrongGuess(tree);
+    if (wrong === null) return tree;
+    for (const lineFrom of [...this.decisions.decided.keys()]) if (lineFrom >= wrong) this.decisions.decided.delete(lineFrom);
+    this.decisions.guessBefore = wrong;
+    this.resume(tree, [wrong, this.input.length]);
+    return null;
+  }
+
+  /** 按刚解析出的树,文档顺序第一个按旧树猜错(行首已不在字符串 / 注释内)的行;都对 → null。 */
+  private firstWrongGuess(tree: ParseTree): number | null {
+    let first: number | null = null;
+    for (const [lineFrom, d] of this.decisions.decided) {
+      if (d.guessed !== true || (first !== null && lineFrom >= first) || lineFrom - this.base >= tree.length) continue;
+      if (!insideStringOrComment(tree, lineFrom - this.base)) first = lineFrom;
+    }
+    return first;
+  }
+
+  /** 以 tree 作片段续解析;changed = 遮法与 tree 不同的范围(片段在此切开)。 */
+  private resume(tree: ParseTree, changed: readonly [number, number] | null): void {
+    this.decisions.pending = null;
+    // 嵌套语言(解析范围不从 0 起)的树坐标不是文档坐标,不拿来作片段,只用传入的
+    let fragments = this.base === 0 ? TreeFragment.addTree(tree, this.fragments, true) : this.fragments;
+    if (changed !== null) {
+      const [from, to] = changed;
+      fragments = TreeFragment.applyChanges(fragments, [{ fromA: from, toA: to, fromB: from, toB: to }]);
+    }
+    this.fragments = fragments;
+    this.parse = this.inner.createParse(new ConflictMaskedInput(this.input, this.decisions), fragments, this.ranges);
+    if (this.stopPos !== null) this.parse.stopAt(this.stopPos);
+  }
+}
+
 /** 包装的解析器:解析前遮掉标记行,其余全交给原解析器(节点类型 / 属性 / 增量复用都是原解析器的)。 */
 class ConflictMaskedParser implements LezerParser {
   constructor(private readonly inner: LezerParser) {}
 
   createParse(input: ParseInput, fragments: ParseFragments, ranges: ParseRanges): PartialParse {
-    return this.inner.createParse(new ConflictMaskedInput(input), fragments, ranges);
+    return new ConflictMaskedParse(this.inner, input, fragments, ranges);
   }
 
-  startParse(input: ParseInput | string, fragments?: ParseFragments, ranges?: ParseRanges): PartialParse {
-    return this.inner.startParse(typeof input === 'string' ? maskConflictMarkerLines(input) : new ConflictMaskedInput(input), fragments, ranges);
+  startParse(input: ParseInput | string, fragments: ParseFragments = [], ranges?: ParseRanges): PartialParse {
+    const source = typeof input === 'string' ? stringInput(input) : input;
+    const rs = ranges === undefined ? [{ from: 0, to: source.length }] : ranges.length > 0 ? ranges : [{ from: 0, to: 0 }];
+    return this.createParse(source, fragments, rs);
   }
 
   parse(input: ParseInput | string, fragments?: ParseFragments, ranges?: ParseRanges): ParseTree {
