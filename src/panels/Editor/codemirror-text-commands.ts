@@ -3,8 +3,8 @@
 // ROUTED_KEYMAP_COMMANDS 是 basicSetup 键表里改由注册表分发的 CodeMirror 命令(codemirror-basic-setup 去掉它们的键)。
 // BDD: src/__tests__/editor-text-commands/
 
-import { EditorView, type Command, type Decoration } from '@codemirror/view';
-import { EditorSelection, EditorState, StateEffect, type Extension, type RangeSet } from '@codemirror/state';
+import { EditorView, ViewPlugin, type Command, type Decoration } from '@codemirror/view';
+import { EditorSelection, EditorState, StateEffect, StateField, type Extension, type RangeSet } from '@codemirror/state';
 import {
   addCursorAbove,
   addCursorBelow,
@@ -253,27 +253,66 @@ function foldAllParsed(view: EditorView): boolean {
 }
 
 /**
+ * 「待全部折叠」记在编辑器状态里:分片解析期间切走 tab,视图销毁、状态存进视图状态缓存(editor-view-state-cache),切回来重挂的视图
+ * 从状态里看到它,接着解析并折叠(此前视图一销毁这次全部折叠就静默丢了)。VSCode 的折叠计算挂在 model 上,切走编辑器不取消。
+ */
+const setFoldAllPending = StateEffect.define<boolean>();
+const foldAllPendingField = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setFoldAllPending)) value = e.value;
+    return value;
+  },
+});
+/** 视图创建时(切回 tab 重挂)接着跑状态里待执行的全部折叠;视图销毁时停掉定时器(待执行标记留在状态里)。 */
+const foldAllResume = ViewPlugin.define((view) => {
+  if (view.state.field(foldAllPendingField)) scheduleFoldAll(view);
+  return { destroy: () => void cancelPendingFoldAll(view) };
+});
+
+function markFoldAllPending(view: EditorView, pending: boolean): void {
+  const current = view.state.field(foldAllPendingField, false);
+  if (current !== undefined && current !== pending) view.dispatch({ effects: setFoldAllPending.of(pending) });
+}
+
+/** 在后续宏任务里分片解析,解析完全部折叠。 */
+function scheduleFoldAll(view: EditorView): void {
+  cancelPendingFoldAll(view);
+  const step = () => {
+    pendingFoldAll.delete(view);
+    // 没装 foldAllResume 的视图(无法在销毁时停掉定时器)已脱离文档 → 视为已销毁
+    if (view.state.field(foldAllPendingField, false) === undefined && !view.dom.isConnected) return;
+    if (!parsedToEnd(view, FOLD_ALL_PARSE_SLICE_MS)) {
+      pendingFoldAll.set(view, setTimeout(step, 0));
+      return;
+    }
+    markFoldAllPending(view, false);
+    foldAllParsed(view);
+  };
+  pendingFoldAll.set(view, setTimeout(step, 0));
+}
+
+/**
  * 全部折叠(VSCode editor.foldAll = setCollapseStateLevelsDown(model, true):所有层级的区域都折叠 —— 展开外层后内层仍是折着的)。
  * CodeMirror 的 foldAll 只折最外层。已折叠的区域不重复加;区域超过 5000 个按 VSCode 截断(limitFoldingRegions)。大文档的语法树
  * 一次解析不完时分片接着解析、解析完一次全部折叠(VSCode 同样等折叠区域整篇算完才折),不按半截语法树只折前面一段;
- * 期间再次全部折叠重新开始,全部展开取消它。
+ * 期间再次全部折叠重新开始,全部展开取消它;期间切走 tab 再切回来继续(见 foldAllPendingField)。
  */
 export const foldAllLevels: Command = (view) => {
   cancelPendingFoldAll(view);
-  if (parsedToEnd(view, FOLD_ALL_PARSE_BUDGET_MS)) return foldAllParsed(view);
-  const step = () => {
-    pendingFoldAll.delete(view);
-    if (!view.dom.isConnected) return; // 视图已销毁
-    if (parsedToEnd(view, FOLD_ALL_PARSE_SLICE_MS)) foldAllParsed(view);
-    else pendingFoldAll.set(view, setTimeout(step, 0));
-  };
-  pendingFoldAll.set(view, setTimeout(step, 0));
+  if (parsedToEnd(view, FOLD_ALL_PARSE_BUDGET_MS)) {
+    markFoldAllPending(view, false);
+    return foldAllParsed(view);
+  }
+  markFoldAllPending(view, true);
+  scheduleFoldAll(view);
   return true;
 };
 
 /** 全部展开(VSCode editor.unfoldAll):去掉所有层级的折叠;还在等解析的全部折叠一并取消。 */
 export const unfoldAllLevels: Command = (view) => {
   const cancelled = cancelPendingFoldAll(view);
+  markFoldAllPending(view, false);
   return unfoldAll(view) || cancelled;
 };
 
@@ -363,5 +402,5 @@ const markdownSourceMarker = EditorView.editorAttributes.of((view) =>
 /** CodeEditor 的扩展:登记命令实现 + CodeEditor 标记(Markdown 另带标记)+ 收缩选区用的历史。 */
 export function codeEditorTextCommands(): Extension {
   registerTextCommandRunner(runTextCommand);
-  return [textEditorMarker, markdownSourceMarker, languageCommandsExtension, foldSelectionGuard];
+  return [textEditorMarker, markdownSourceMarker, languageCommandsExtension, foldSelectionGuard, foldAllPendingField, foldAllResume];
 }

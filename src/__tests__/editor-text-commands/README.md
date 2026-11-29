@@ -54,7 +54,8 @@
    已折叠内容里的区域照样折):展开外层后内层仍是折着的;已折叠的不重复加。此前用 CodeMirror 的 `foldAll`,只折最外层,展开类后
    里面的方法全是展开的。大文档的语法树一次(约 200ms 预算)解析不完时,在后续宏任务里分片(每片约 50ms)接着解析,解析完**一次**
    全部折完(VSCode 同样等折叠区域整篇算完才折;此前只折已解析的前约 100KB),期间界面照常响应;等待期间再按全部折叠重新开始,
-   全部展开则取消它。区域超过 **5000** 个(VSCode `editor.foldingMaximumRegions` 默认值)按 VSCode 截断:按嵌套层级从外到内整层
+   全部展开则取消它;等待期间切走 tab(视图销毁)→「待全部折叠」随编辑器状态存进视图状态缓存,切回来重挂的视图接着解析并全部折完
+   (VSCode 的折叠计算挂在 model 上,切走编辑器不取消;此前这次全部折叠被静默丢弃)。区域超过 **5000** 个(VSCode `editor.foldingMaximumRegions` 默认值)按 VSCode 截断:按嵌套层级从外到内整层
    保留,装不下的那一层按文档顺序取前面的(此前 4.8 万个区域一次加折叠,主线程冻结约 9 秒)。**全部展开**去掉所有层级的折叠
   (VSCode `editor.unfoldAll` 同)。
    **选区不藏进折叠**(VSCode `HiddenRangeModel.adjustSelections`,每次隐藏区域变化都调整):任何加折叠的操作(折叠 / 全部折叠 /
@@ -90,5 +91,5 @@
 - `text-commands-dispatch.spec.ts`:`editorTextFocus` 分发(编辑器 / 终端 / 输入框 / Milkdown 代码块 / 组字)、⇧⌘Enter 区分、冲突不误报
 - `text-commands-run.spec.ts`:作用于活动编辑器组的视图、各命令效果、无编辑器静默、CodeMirror 键表去掉这些键;⌘D 经注册表走分片搜索
 - `text-commands-fold.spec.ts`:折叠包住光标的最内层区域(嵌套 / 首末行 / 多光标 / 光标不藏)、展开占位行、全部折叠所有层级(展开外层内层仍折叠 / 不重复加 / 光标移到最外层折叠起点)与全部展开;选区两端各自不藏进折叠(全部折叠 / 折叠 / 直接加折叠的事务;anchor 或 head 在内、两端在不同折叠、多光标、端点在折叠边界不动、打字只改看得见的选区)(挂载后 `forceParsing` 解析完语法树再测:首次解析只有约 20ms 预算,高负载下 `foldable()` 为 null)
-- `text-commands-fold-large.spec.ts`:解析预算压到 2ms 模拟大文档:全部折叠分片续解析后一次折完、等待期间全部展开取消;区域超过 5000 按层级截断(`limitFoldingRegions` 纯函数另测)
+- `text-commands-fold-large.spec.ts`:解析预算压到 2ms 模拟大文档:全部折叠分片续解析后一次折完、等待期间全部展开取消、等待期间视图销毁后用缓存的状态重挂接着折完(全部展开过的不再折);区域超过 5000 按层级截断(`limitFoldingRegions` 纯函数另测)
 - `occurrence-commands-sliced.spec.ts`:小文档与 CodeMirror 原命令随机对照逐项相同(固定种子各 100 轮,原命令直接在 `{ state, dispatch }` 上跑、分片版本复用一个视图;另有手写的跨块边界 / 连按 ⌘D 用例);大文档按键当下只扫一个时间片、之后扫完套用;⇧⌘L 空光标不先选词、扫描期间非用户的选区 / effect 不作废、用户点击 / Esc / ↓ / 输入 / 撤销作废(⌘D 同)、末尾追加接着扫、改到扫过部分重扫;⌘D 末尾追加照样找到、改到选区前作废

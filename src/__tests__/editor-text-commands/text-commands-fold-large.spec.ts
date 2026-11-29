@@ -3,7 +3,7 @@
 // 前一段,期间不冻结);区域超过 5000 个按 VSCode editor.foldingMaximumRegions 截断(外层整层保留,装不下的那层取前面的)。见同目录 README。
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { EditorState, StateEffect } from '@codemirror/state';
 import * as cmLanguage from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import {
@@ -53,6 +53,36 @@ describe('全部折叠:大文档解析不完时最终全部折完', () => {
     await vi.waitFor(() => expect(foldCount(v)).toBe(800), { timeout: 20_000, interval: 20 });
     expect(cmLanguage.syntaxTree(v.state).length).toBe(v.state.doc.length);
   }, 30_000);
+
+  // 第八十八轮审计 A:切 tab = 视图销毁、EditorState 存进视图状态缓存,切回来用它(reconfigure 同一组扩展)新建视图
+  it('等解析期间切走 tab(视图销毁)再切回来 → 接着解析并全部折完(此前这次全部折叠被静默丢弃)', async () => {
+    const extensions = [codeEditorTextCommands(), javascript()];
+    const v = mount(bigSource(800, 20));
+    expect(foldAllLevels(v)).toBe(true);
+    await new Promise((r) => setTimeout(r, 0)); // 至少跑过一片
+    const cached = v.state;
+    v.destroy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(foldCount(v)).toBe(0);
+    const parent = document.body.appendChild(document.createElement('div'));
+    const back = new EditorView({ parent, state: cached.update({ effects: StateEffect.reconfigure.of(extensions) }).state });
+    views.push(back);
+    await vi.waitFor(() => expect(foldCount(back)).toBe(800), { timeout: 20_000, interval: 20 });
+  }, 30_000);
+
+  it('全部展开后再切回来 → 不再接着全部折叠', async () => {
+    const extensions = [codeEditorTextCommands(), javascript()];
+    const v = mount(bigSource(800, 20));
+    foldAllLevels(v);
+    unfoldAllLevels(v);
+    const cached = v.state;
+    v.destroy();
+    const parent = document.body.appendChild(document.createElement('div'));
+    const back = new EditorView({ parent, state: cached.update({ effects: StateEffect.reconfigure.of(extensions) }).state });
+    views.push(back);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(foldCount(back)).toBe(0);
+  });
 
   it('等解析期间全部展开 → 取消这次全部折叠', async () => {
     const v = mount(bigSource(800, 20));
