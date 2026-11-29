@@ -1,0 +1,85 @@
+// mac:代码编辑器 / 输入框里 ⇧F10(VSCode editor.action.showContextMenu)→ main 在光标处弹原生编辑菜单。
+// Playwright 看不到原生菜单:同 edit-context-menu.spec,在 main 里把 Menu.prototype.popup 换成记录器(不真正弹出),
+// 记下菜单项与弹出参数。BDD: src/__tests__/edit-context-menu/
+import type { ElectronApplication, Page } from '@playwright/test';
+import { test, expect } from './fixtures/with-workspace';
+import { commandPaletteInput, openCommandPalette } from './helpers/palette';
+
+test.skip(process.platform !== 'darwin', '只在 mac 由应用接管(其它平台 Chromium 原生把 ⇧F10 变成 contextmenu)');
+
+interface Popup {
+  readonly windowId: number | undefined;
+  readonly x: number | undefined;
+  readonly y: number | undefined;
+  readonly items: string[];
+}
+
+async function recordMenus(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ Menu }) => {
+    const g = globalThis as { __kbMenuPopups?: unknown[] };
+    g.__kbMenuPopups = [];
+    Menu.prototype.popup = function (this: Electron.Menu, opts?: Electron.PopupOptions) {
+      g.__kbMenuPopups!.push({
+        windowId: opts?.window?.id,
+        x: opts?.x,
+        y: opts?.y,
+        items: this.items.map((i) => (i.id && !/^\d+$/.test(i.id) ? i.id : (i.role ?? i.type))),
+      });
+    };
+  });
+}
+
+const popups = (app: ElectronApplication) =>
+  app.evaluate(() => ((globalThis as { __kbMenuPopups?: unknown[] }).__kbMenuPopups ?? []) as Popup[]);
+
+async function openATs(window: Page): Promise<void> {
+  await expect(window.locator('[data-workbench-part="sidebar"] [role="treeitem"]').first()).toBeVisible({ timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+KeyP');
+  await window.keyboard.type('a.ts');
+  await expect(window.getByRole('option').filter({ hasText: 'a.ts' }).first()).toBeVisible({ timeout: 5_000 });
+  await window.keyboard.press('Enter');
+  await expect(window.locator('.cm-content')).toBeFocused({ timeout: 10_000 });
+}
+
+test('代码编辑器里 ⇧F10 → 编辑器菜单弹在光标左下角(带编辑器项与剪切 / 复制 / 粘贴)', async ({ window, electronApp }) => {
+  await recordMenus(electronApp);
+  await openATs(window);
+  await window.keyboard.press('End');
+  await window.keyboard.press('Shift+F10');
+  await expect.poll(async () => (await popups(electronApp)).length).toBe(1);
+  const [popup] = await popups(electronApp);
+  const caret = await window.evaluate(() => {
+    const r = document.querySelector('.cm-cursor-primary, .cm-cursor')!.getBoundingClientRect();
+    return { x: r.left, y: r.bottom };
+  });
+  const mainId = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.id);
+  expect(popup!.windowId).toBe(mainId);
+  expect(Math.abs(popup!.x! - caret.x)).toBeLessThanOrEqual(3);
+  expect(Math.abs(popup!.y! - caret.y)).toBeLessThanOrEqual(3);
+  // 与右键同一份编辑器菜单(TS:转到定义在最前;没有「全选」)
+  expect(popup!.items).toEqual([
+    'editor.action.revealDefinition',
+    'separator',
+    'editor.action.changeAll',
+    'separator',
+    'cut',
+    'copy',
+    'paste',
+    'separator',
+    'workbench.action.showCommands',
+  ]);
+  // 焦点与文本不受影响
+  await expect(window.locator('.cm-content')).toBeFocused();
+  await expect(window.locator('.cm-line').first()).toHaveText('export const a = 1;');
+});
+
+test('输入框(命令面板)里 ⇧F10 → 普通编辑菜单(剪切 / 复制 / 粘贴 / ─ / 全选)', async ({ window, electronApp }) => {
+  await recordMenus(electronApp);
+  await openCommandPalette(window);
+  await commandPaletteInput(window).fill('abc');
+  await window.keyboard.press('Shift+F10');
+  await expect.poll(async () => (await popups(electronApp)).length).toBe(1);
+  const [popup] = await popups(electronApp);
+  expect(popup!.items).toEqual(['cut', 'copy', 'paste', 'separator', 'selectall']);
+  await expect(commandPaletteInput(window)).toBeFocused();
+});

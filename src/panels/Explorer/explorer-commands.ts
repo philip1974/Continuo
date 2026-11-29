@@ -19,7 +19,7 @@
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { focusWorkbenchPart, WORKBENCH_PART_ATTR } from '@/shell/focus-parts';
+import { FOCUS_SIDEBAR_COMMAND, focusWorkbenchPart, WORKBENCH_PART_ATTR } from '@/shell/focus-parts';
 import { selectWorkspaceFolder } from './hooks/useSelectWorkspaceFolder';
 import { requestExplorer } from './explorer-requests';
 import { cancelPendingWorkspaceRootSelection } from '@/lib/workspace-root-guard';
@@ -55,6 +55,18 @@ export function showExplorer(): void {
   if (root) requestExplorer({ kind: 'focusTree', root });
   // 无工作区:等侧栏渲染出来(下一帧)再按 F6 的侧栏规则聚焦(第一个控件 =「打开文件夹」)。
   else requestAnimationFrame(() => focusWorkbenchPart('sidebar'));
+}
+
+/**
+ * 聚焦侧栏(VSCode workbench.action.focusSideBar:侧栏隐藏时先显示,再聚焦其中的视图)。侧栏已显示 → 按 F6 的侧栏落点
+ *(文件树当前项 / 第一个控件);隐藏 / 还没有可聚焦的内容 → 同「显示资源管理器」(显示后等文件树就绪再聚焦)。
+ */
+export function focusSideBar(): void {
+  if (useLayoutUiStore.getState().sidebarOpen) {
+    focusMainWindowFromPopout();
+    if (focusWorkbenchPart('sidebar')) return;
+  }
+  showExplorer();
 }
 
 /**
@@ -164,6 +176,14 @@ export function explorerCommandSpecs(platform: Platform = detectPlatform()): Com
       category: 'View',
       categoryKey: 'commands.view.category',
       fn: showExplorer,
+    },
+    {
+      ...FOCUS_SIDEBAR_COMMAND,
+      title: 'Focus into Primary Side Bar',
+      titleKey: 'commands.view.focus_side_bar.title',
+      category: 'View',
+      categoryKey: 'commands.view.category',
+      fn: focusSideBar,
     },
     {
       id: 'workbench.files.action.collapseExplorerFolders',

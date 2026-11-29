@@ -1,0 +1,192 @@
+// @vitest-environment jsdom
+// BDD:F6 循环含活动栏(VSCode findVisibleNeighbour:编辑器 → … → 状态栏 → 活动栏 → 侧栏 → 编辑器);状态栏 / 活动栏 roving
+// tabindex + 方向键(VSCode workbench.statusBar.focusPrevious / focusNext / focusFirst / focusLast / clearFocus、纵向 ActionBar)。
+// 见同目录 README 第 8 条。
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { createPortal } from 'react-dom';
+import { useRef } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DockviewComponent, type DockviewApi } from 'dockview-react';
+import { _resetLmApiForTest, captureLmApi } from '@/lib/co-api';
+import { setLocale } from '@/i18n';
+import { focusAdjacentPart } from '@/shell/focus-parts';
+import { setDockApi } from '@/shell/dock/dock-api-ref';
+import { StatusBar } from '@/shell/StatusBar';
+import { IconSidebar } from '@/shell/IconSidebar';
+import { handleRovingKeyDown, useRovingTabStops } from '@/lib/roving-toolbar';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import { useLayoutUiStore } from '@/stores/layout-ui.store';
+import { useSettingsValuesStore } from '@/plugins/settings/values-store';
+
+const el = (x: string) => document.querySelector<HTMLElement>(`[data-x="${x}"]`)!;
+const stops = (root: Element) => [...root.querySelectorAll('button')].filter((b) => b.getAttribute('tabindex') !== '-1');
+
+/** 活动面板内容里一个可编辑区(F6 / Esc 的 dock 落点经 dock api 取)。 */
+function fakeDock(element: HTMLElement) {
+  const panel: Record<string, unknown> = { id: 'editor', view: { content: { element } } };
+  panel.api = { id: 'editor', location: { type: 'grid' }, group: { panels: [panel] } };
+  // 其余 api(事件订阅 / 查询)一律 no-op:onDid* 返回可 dispose 的空订阅,其它返回 undefined
+  const api = new Proxy({ activePanel: panel, panels: [], groups: [] } as Record<string, unknown>, {
+    get: (target, prop: string) =>
+      prop in target ? target[prop] : prop.startsWith('onDid') ? () => ({ dispose: () => undefined }) : () => undefined,
+  });
+  setDockApi(api as unknown as DockviewApi);
+}
+
+beforeEach(() => {
+  setLocale('en');
+  useSettingsValuesStore.setState({ values: {} });
+  _resetLmApiForTest();
+  Object.defineProperty(window, 'api', { value: {}, writable: true, configurable: true });
+  captureLmApi();
+  useWorkspaceStore.setState({ root: '/w', recentRoots: [] });
+});
+afterEach(() => {
+  cleanup();
+  setDockApi(null);
+  vi.unstubAllGlobals();
+  delete (window as { api?: unknown }).api;
+  document.body.innerHTML = '';
+});
+
+describe('F6 / ⇧F6 含活动栏', () => {
+  function workbench() {
+    document.body.innerHTML = `
+      <aside data-workbench-part="activitybar"><button tabindex="-1" data-x="act-a">a</button><button tabindex="0" data-x="act-b">b</button></aside>
+      <aside data-workbench-part="sidebar"><div role="treeitem" tabindex="0" data-x="row">r</div></aside>
+      <div data-workbench-part="dock"><div data-x="content"><textarea data-x="editor"></textarea></div></div>
+      <footer data-workbench-part="statusbar"><button tabindex="-1" data-x="st-a">a</button><button tabindex="0" data-x="st-b">b</button></footer>`;
+    fakeDock(el('content'));
+  }
+
+  it('dock → 状态栏 → 活动栏 → 侧栏 → dock;落到区域的 roving 停靠点(上次聚焦的项)', () => {
+    workbench();
+    el('editor').focus();
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      focusAdjacentPart(1);
+      seen.push(document.activeElement!.getAttribute('data-x')!);
+    }
+    expect(seen).toEqual(['st-b', 'act-b', 'row', 'editor']);
+  });
+
+  it('⇧F6 反向:dock → 侧栏 → 活动栏 → 状态栏 → dock', () => {
+    workbench();
+    el('editor').focus();
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      focusAdjacentPart(-1);
+      seen.push(document.activeElement!.getAttribute('data-x')!);
+    }
+    expect(seen).toEqual(['row', 'act-b', 'st-b', 'editor']);
+  });
+});
+
+describe('状态栏键盘(真实 StatusBar)', () => {
+  function mount() {
+    // 侧栏隐藏 → 状态栏多一个「显示侧栏」按钮:共 2 项(侧栏已隐藏 / 复制 MCP 配置)
+    useLayoutUiStore.setState({ sidebarOpen: false });
+    // 真实 dockview 挂在 dock 区域里,活动面板内容是一个 textarea(Esc 的落点)
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const dockPart = document.createElement('div');
+    dockPart.setAttribute('data-workbench-part', 'dock');
+    document.body.appendChild(dockPart);
+    const editor = document.createElement('textarea');
+    const dock = new DockviewComponent(dockPart, {
+      createComponent: () => {
+        const element = document.createElement('div');
+        element.appendChild(editor);
+        return { element, init: () => {} };
+      },
+    });
+    dock.api.addPanel({ id: 'a', component: 'editor', title: 'A' });
+    setDockApi(dock.api);
+    const { container } = render(<StatusBar />);
+    const footer = container.querySelector<HTMLElement>('[data-workbench-part="statusbar"]')!;
+    return { footer, items: [...footer.querySelectorAll('button')], editor };
+  }
+
+  it('整栏一个 Tab 停靠点;←/→(及 ↑/↓)在项之间移动并循环,Home / End 到首 / 末;停靠点跟随焦点', () => {
+    const { footer, items } = mount();
+    expect(items.length).toBe(2);
+    expect(stops(footer)).toEqual([items[0]]);
+    items[0]!.focus();
+    fireEvent.keyDown(items[0]!, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(items[1]);
+    expect(stops(footer)).toEqual([items[1]]);
+    fireEvent.keyDown(items[1]!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1]!, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: 'End' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1]!, { key: 'Home' });
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it('带修饰键的方向键不处理(留给全局快捷键)', () => {
+    const { items } = mount();
+    items[0]!.focus();
+    fireEvent.keyDown(items[0]!, { key: 'ArrowRight', metaKey: true });
+    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it('Esc → 焦点还给活动编辑器(workbench.statusBar.clearFocus)', () => {
+    const { items, editor } = mount();
+    items[1]!.focus();
+    fireEvent.keyDown(items[1]!, { key: 'Escape' });
+    expect(document.activeElement).toBe(editor);
+  });
+
+  it('项增减(如侧栏隐藏 / 重新显示)后仍只有一个停靠点', async () => {
+    const { footer } = mount();
+    await act(async () => useLayoutUiStore.setState({ sidebarOpen: true }));
+    expect(stops(footer).length).toBe(1);
+    // 再隐藏:多出「侧栏已隐藏」按钮,仍只有一个停靠点
+    await act(async () => useLayoutUiStore.setState({ sidebarOpen: false }));
+    expect(footer.querySelectorAll('button').length).toBe(2);
+    expect(stops(footer).length).toBe(1);
+  });
+});
+
+describe('活动栏键盘(真实 IconSidebar)', () => {
+  it('data-workbench-part=activitybar,纵向 toolbar;一个停靠点,↑ / ↓ 移动并循环,←/→ 不动', () => {
+    const { container } = render(<IconSidebar />);
+    const bar = container.querySelector<HTMLElement>('[data-workbench-part="activitybar"]')!;
+    expect(bar.getAttribute('role')).toBe('toolbar');
+    expect(bar.getAttribute('aria-orientation')).toBe('vertical');
+    const items = [...bar.querySelectorAll('button')];
+    expect(items.length).toBeGreaterThan(2);
+    expect(stops(bar)).toEqual([items[0]]);
+    items[0]!.focus();
+    fireEvent.keyDown(items[0]!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1]!, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1]!, { key: 'ArrowUp' });
+    fireEvent.keyDown(items[0]!, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(items.at(-1));
+  });
+});
+
+describe('roving 只管区域 DOM 里的按键', () => {
+  it('经 portal 冒泡上来的按键(区域里打开的弹窗)不移动焦点', () => {
+    function Bar() {
+      const ref = useRef<HTMLDivElement>(null);
+      useRovingTabStops(ref);
+      return (
+        <div ref={ref} onKeyDown={(e) => void handleRovingKeyDown(e, 'horizontal')}>
+          <button data-x="a">a</button>
+          <button data-x="b">b</button>
+          {createPortal(<button data-x="dialog">ok</button>, document.body)}
+        </div>
+      );
+    }
+    render(<Bar />);
+    el('dialog').focus();
+    fireEvent.keyDown(el('dialog'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(el('dialog'));
+  });
+});

@@ -22,7 +22,7 @@ role `zoomIn` 的键是 `CmdOrCtrl+Plus`,macOS US 键盘 ⌘= 可能触发不了
 - 辅助窗口(`auxiliaryWindowService`)建出时继承主窗缩放。
 
 **差异(刻意)**:Continuo 不提供 `window.zoomPerWindow`,固定采用其 `false` 语义(全局统一、写设置、持久化)——问题本身即
-「窗口之间 / 同窗编辑器组缩放不一致」。重置另留 ⌘0 为主键(此前菜单 role 的键;无小键盘的笔记本可用),⌘Numpad0 为附加键。
+「窗口之间 / 同窗编辑器组缩放不一致」。重置同 VSCode 只有 ⌘Numpad0(⌘0 是「聚焦侧栏」`workbench.action.focusSideBar`,见 `src/__tests__/keyboard-focus-parity/`;无小键盘可自行绑定)。
 Linux 上 VSCode 缩小不绑 ⇧Ctrl-,此处各平台同一组键。
 
 ## 模块
@@ -52,9 +52,9 @@ Linux 上 VSCode 缩小不绑 ⇧Ctrl-,此处各平台同一组键。
    (主窗、新窗口、popout)的主框架 `did-navigate` / `did-finish-load` 都套用统一级别,覆盖 Chromium 按 URL 记的旧值。
 4. renderer 桥:挂载即推当前设置值,值变化(设置页 / 命令 / 别的窗口经 storage 同步)再推;挂载时失败只记日志,之后失败给提示。
 5. 命令:放大 / 缩小 = `Math.round(当前 ± 1)`,越过 [-8, 8] 不动;重置 = 删掉设置覆盖(回到 0)。默认键:放大 `mod+=`
-   (附加 `mod+shift+=`、`mod+numpad_add`),缩小 `mod+-`(附加 `mod+shift+-`、`mod+numpad_subtract`),重置 `mod+0`
-   (附加 `mod+numpad0`);命令面板显示主键。
-6. 菜单「显示」的重置缩放 / 放大 / 缩小是命令项(不再是 role),mac accelerator 显示 `Command+0` / `Command+=` / `Command+-`。
+   (附加 `mod+shift+=`、`mod+numpad_add`),缩小 `mod+-`(附加 `mod+shift+-`、`mod+numpad_subtract`),重置 `mod+numpad0`
+   (无附加键;`mod+0` 不再重置缩放);命令面板显示主键。
+6. 菜单「显示」的重置缩放 / 放大 / 缩小是命令项(不再是 role),mac accelerator 显示 `Command+num0` / `Command+=` / `Command+-`。
 7. 命令面板:中文搜「缩放」、英文别名搜「zoom」都能找到放大 / 缩小 / 重置缩放。
 
 ## e2e

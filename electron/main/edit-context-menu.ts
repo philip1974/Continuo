@@ -93,15 +93,64 @@ async function readEditorKind(frame: WebFrameMain | null | undefined): Promise<E
   }
 }
 
+function popupEditMenu(
+  win: BrowserWindow,
+  params: EditMenuParams,
+  t: MainT,
+  kind: EditorContextMenuKind | null,
+  at?: { x: number; y: number },
+): boolean {
+  // 读标记期间窗口已关 → 不弹
+  if (win.isDestroyed?.()) return false;
+  const run: RunEditorMenuCommand = (id) => void sendMenuCommand(win, id);
+  const template = buildEditContextMenuTemplate(params, t, kind, run);
+  if (template.length === 0) return false;
+  Menu.buildFromTemplate(template).popup(at ? { window: win, ...at } : { window: win });
+  return true;
+}
+
+/**
+ * 键盘打开编辑菜单(⇧F10 / 菜单键;VSCode editor.action.showContextMenu):mac 的 Chromium 不把这两个键变成 contextmenu,
+ * renderer 经 IPC(window:show-edit-context-menu)请求在光标处弹同一份菜单。editable / hasSelection 由 renderer 读自焦点元素,
+ * 换算成右键时 Chromium 给的 editFlags(可编辑:可粘贴 / 全选,有选区才可剪切 / 复制;只读:只可复制选区)。
+ * x / y = 发起文档里的 CSS 像素(光标左下角),按该窗口的缩放换算成窗口坐标。
+ */
+export interface KeyboardEditMenuRequest {
+  readonly x: number;
+  readonly y: number;
+  readonly editable: boolean;
+  readonly hasSelection: boolean;
+  readonly kind: EditorContextMenuKind | null;
+}
+
+export function popupEditContextMenuAt(win: BrowserWindow, req: KeyboardEditMenuRequest, t: MainT): boolean {
+  if (win.isDestroyed?.()) return false;
+  const { editable, hasSelection } = req;
+  const params: EditMenuParams = {
+    isEditable: editable,
+    selectionText: hasSelection ? ' ' : '',
+    editFlags: {
+      canUndo: false,
+      canRedo: false,
+      canCut: editable && hasSelection,
+      canCopy: hasSelection,
+      canPaste: editable,
+      canDelete: editable && hasSelection,
+      canSelectAll: true,
+      canEditRichly: false,
+    },
+  };
+  const zoom = win.webContents.getZoomFactor();
+  return popupEditMenu(win, params, t, editable ? req.kind : null, {
+    x: Math.round(req.x * zoom),
+    y: Math.round(req.y * zoom),
+  });
+}
+
 /** 给窗口(主窗 / popout 子窗)挂右键菜单;文案每次右键时按当前语言取。 */
 export function installEditContextMenu(win: BrowserWindow, getT: () => MainT): void {
   const popup = (params: ContextMenuParams, kind: EditorContextMenuKind | null) => {
-    // 读标记期间窗口已关 → 不弹
-    if (win.isDestroyed?.()) return;
-    const run: RunEditorMenuCommand = (id) => void sendMenuCommand(win, id);
-    const template = buildEditContextMenuTemplate(params, getT(), kind, run);
-    if (template.length === 0) return;
-    Menu.buildFromTemplate(template).popup({ window: win });
+    popupEditMenu(win, params, getT(), kind);
   };
   win.webContents.on('context-menu', (_event, params) => {
     if (!params.isEditable || !params.frame) {

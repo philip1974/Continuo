@@ -20,7 +20,7 @@ import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { runRegisteredCommand } from '@/lib/run-contributed-action';
 import { isContextMenuKey } from '@/lib/context-menu-key';
 import { tWithFallback } from '@/i18n';
-import { FOCUS_NEXT_PART_COMMAND, FOCUS_PREVIOUS_PART_COMMAND } from '@/shell/focus-parts';
+import { FOCUS_NEXT_PART_COMMAND, FOCUS_PREVIOUS_PART_COMMAND, FOCUS_SIDEBAR_COMMAND } from '@/shell/focus-parts';
 // 显示所有命令的附加默认键 F1:VSCode showCommands 在 commandsToSkipShell 默认列表里 → 终端里让出。
 import { isPickerToggleKey, SHOW_COMMANDS_COMMAND } from '@/plugins/picker/use-picker-toggle-hotkey';
 import { WINDOW_ZOOM_COMMAND_IDS } from '../../../electron/shared/window-zoom';
@@ -341,6 +341,8 @@ const SKIP_SHELL_COMMANDS: ReadonlyMap<string, { readonly metaOnly: boolean }> =
   // 放大 / 缩小 / 重置缩放(⌘= / ⌘- / ⌘0):不在 commandsToSkipShell 默认列表 → 只有带 Meta 时让出(VSCode 同;Win/Linux 的
   // Ctrl+= / Ctrl+- 照常进 shell)。BDD: src/__tests__/window-zoom/
   ...WINDOW_ZOOM_COMMAND_IDS.map((id) => [id, { metaOnly: true }] as const),
+  // 聚焦侧栏(⌘0 / Ctrl+0):不在 commandsToSkipShell 默认列表 → 只有带 Meta 时让出(Win/Linux 的 Ctrl+0 照常进 shell)。
+  [FOCUS_SIDEBAR_COMMAND.id, { metaOnly: true }],
   // 切换全屏(F11 / mac ⌃⌘F):在 commandsToSkipShell 默认列表里 → 胜出即让出(BDD: src/__tests__/workbench-layout-visibility/)
   [TOGGLE_FULL_SCREEN_COMMAND_ID, { metaOnly: false }],
   // 滚动(⌘Home / ⌘End / PageUp …):在 commandsToSkipShell 默认列表里 → 胜出即让出(when 限主缓冲,备用屏里不胜出)。

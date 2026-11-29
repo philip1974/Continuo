@@ -4,7 +4,8 @@
 // 不出现裸 hex / Tailwind 默认色(token-only Safeguard)。
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { FocusEvent, ReactNode } from 'react';
+import type { FocusEvent, KeyboardEvent, ReactNode } from 'react';
+import { focusWorkbenchPart } from '@/shell/focus-parts';
 import type { Notification } from './types';
 import { Button } from '@/design';
 import { SeverityIcon } from '@/lib/ui-icons';
@@ -59,6 +60,16 @@ export function Toast({
       prevFocusRef.current = from as HTMLElement;
     }
   };
+  // Esc(VSCode:通知里 Esc 收起通知、焦点回编辑器):焦点还回进入通知之前的元素;它已不在(如命令面板的输入框)→ 活动编辑器。
+  // 通知不关闭(没有通知中心可回看,关掉就丢了)。
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    const prev = prevFocusRef.current;
+    const doc = e.currentTarget.ownerDocument;
+    if (prev?.isConnected && !e.currentTarget.contains(prev)) prev.focus();
+    else focusWorkbenchPart('dock', doc);
+  };
   const onBlur = (e: FocusEvent<HTMLDivElement>) => {
     if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return;
     setFocusWithin(false);
@@ -88,6 +99,7 @@ export function Toast({
       onMouseLeave={() => setHovered(false)}
       onFocus={onFocus}
       onBlur={onBlur}
+      onKeyDown={onKeyDown}
     >
       {/* 等级图标按形状区分(VSCode 通知的 error / warning / info codicon):色觉差异 / 强制颜色下不只靠颜色(WCAG 1.4.1)。 */}
       <span className="toast__icon" aria-hidden="true" data-icon={level}>

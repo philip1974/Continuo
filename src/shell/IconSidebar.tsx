@@ -20,6 +20,8 @@ import { useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { SEARCH_PANEL_ID } from '@/shell/dock/side-panel';
 import { closeVisiblePanelOfType, usePanelTypeVisible } from '@/shell/dock/visible-panel-type';
 import { useActivityBarVisible } from './workbench-layout';
+import { useRef } from 'react';
+import { handleRovingKeyDown, useRovingTabStops } from '@/lib/roving-toolbar';
 
 interface IconBarItemConfig {
   id: string;
@@ -120,6 +122,8 @@ export function IconSidebar() {
   const searchVisible = usePanelTypeVisible(SEARCH_PANEL_ID);
   const debugVisible = usePanelTypeVisible(DEBUG_PANEL_TYPE);
   const visible = useActivityBarVisible();
+  const asideRef = useRef<HTMLElement>(null);
+  useRovingTabStops(asideRef, visible);
 
   const explorerLabel = sidebarOpen ? t('shell.iconbar.hide_explorer') : t('shell.iconbar.show_explorer');
   const explorerItem: IconBarItemConfig = {
@@ -202,7 +206,16 @@ export function IconSidebar() {
   if (!visible) return null;
 
   return (
-    <aside className="flex w-12 shrink-0 flex-col items-center justify-between border-r border-line bg-panel py-2">
+    // data-workbench-part:F6 / ⇧F6 区域切换的「活动栏」区域(src/shell/focus-parts.ts)。键盘同 VSCode 纵向 ActionBar:
+    // roving tabindex(一个 Tab 停靠点),↑ / ↓ / Home / End 在图标之间移动。
+    <aside
+      ref={asideRef}
+      data-workbench-part="activitybar"
+      role="toolbar"
+      aria-orientation="vertical"
+      aria-label={t('menu.view.activity_bar')}
+      onKeyDown={(e) => void handleRovingKeyDown(e, 'vertical')}
+      className="flex w-12 shrink-0 flex-col items-center justify-between border-r border-line bg-panel py-2">
       <div className="flex flex-col items-center gap-1">
         {renderItem(explorerItem)}
         {renderItem(searchItem)}

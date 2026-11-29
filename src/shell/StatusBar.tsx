@@ -3,7 +3,7 @@
 // 右:active editor tab 文件名 + dirty + 行 / 词 / 字符 + 光标位置 + 缩进 + 编码 / 行尾。
 // 可点击项占满栏高、左右留白、悬停有底色(VSCode .statusbar-item:点击区域即整格;STATUS_ITEM_BUTTON_CLASS)。
 
-import { memo, useDeferredValue, useMemo, useState } from 'react';
+import { memo, useDeferredValue, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { useRegistry } from '@/plugins/registries/useRegistry';
@@ -43,6 +43,8 @@ import { useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import type { TextEncodingId } from '../../electron/shared/text-encoding';
 import { RestrictedModeStatusItem, useWorkspaceRestricted } from './workspace-trust/WorkspaceTrust';
 import { useStatusBarVisible } from './workbench-layout';
+import { handleRovingKeyDown, useRovingTabStops } from '@/lib/roving-toolbar';
+import { focusWorkbenchPart } from './focus-parts';
 
 /** MCP 复制按钮在窄状态栏下的图标(lucide copy 字形;只在容器 < xl 时显示,替代文字)。 */
 const MCP_COPY_ICON = (
@@ -385,6 +387,16 @@ export function StatusBar() {
   // 查看 › 外观 › 状态栏(workbench.statusBar.visible;BDD: src/__tests__/workbench-layout-visibility/)
   const visible = useStatusBarVisible();
   const restricted = useWorkspaceRestricted();
+  // 键盘:roving tabindex(整栏一个 Tab 停靠点),←/↑ / →/↓ / Home / End 在项之间移动(VSCode workbench.statusBar.focusPrevious /
+  // focusNext / focusFirst / focusLast),Esc 把焦点还给活动编辑器(workbench.statusBar.clearFocus)。BDD: keyboard-focus-parity
+  const footerRef = useRef<HTMLElement>(null);
+  useRovingTabStops(footerRef, visible);
+  const onFooterKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
+    if (handleRovingKeyDown(e, 'horizontal')) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || !(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
+    e.preventDefault();
+    focusWorkbenchPart('dock', e.currentTarget.ownerDocument);
+  };
 
   // 只订阅 active tab 的派生 primitive(打磨 R24 + 合并优化 R46)。非 active tab 的
   // content / originalContent / reloadEpoch 变化不触发状态栏重渲;active 内容变化
@@ -491,6 +503,8 @@ export function StatusBar() {
         data-statusbar=""
         data-workbench-part="statusbar"
         data-statusbar-minimal=""
+        ref={footerRef}
+        onKeyDown={onFooterKeyDown}
         className="flex h-statusbar shrink-0 items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim select-none"
       >
         <div className="flex min-w-0 items-center gap-0.5 self-stretch overflow-hidden">{restrictedItem}</div>
@@ -506,6 +520,8 @@ export function StatusBar() {
     <footer
       data-statusbar=""
       data-workbench-part="statusbar"
+      ref={footerRef}
+      onKeyDown={onFooterKeyDown}
       // 对齐 VSCode:状态栏项从不折行(条目 whitespace-nowrap / truncate),两组 min-w-0 可收缩、溢出裁掉;@container 供
       // 窄宽按优先级隐藏(先隐藏统计,再把 MCP 按钮缩成图标)。组 self-stretch,项占满栏高;按钮焦点环内嵌(focus-visible:-outline-offset-1),overflow-hidden 不裁掉它。
       className="@container flex h-statusbar shrink-0 items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim select-none"

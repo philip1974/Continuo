@@ -45,3 +45,13 @@ Key invariants:
 - Toast lives under `src/notifications/`, not `src/design/`, until it is generalized and pushed upstream.
 - There is no main → renderer push channel: the `notify:push` infrastructure (T6–T8: `pushNotification`, `NotifyIpcBridge`, `coApi.notify.onPush`) never had a production sender and was removed. Main-side failures reach the user through each IPC's own result, which the renderer turns into a toast.
 - Existing adjacent `console.warn` lines are preserved during alert收编; those toast calls use `mirror:false` to avoid double logging.
+
+## 键盘聚焦通知(`toast-keyboard-focus.spec.tsx`)
+
+对齐 VSCode `notificationsCommands.ts`:
+- 命令 `notifications.focusToasts`(「Focus Notification Toast」,分类「通知」,三语;VSCode 无默认键 → 这里也不绑,只进命令面板):
+  聚焦触发命令的窗口里最新一条通知(视口最后一条)的第一个可操作元素(操作按钮,没有则 ×);没有通知 → 无操作。
+  **差异**:VSCode 只在有通知时把它列进命令面板(when: notificationToastsVisible),这里常列,没有通知时无操作
+- 通知之间 ↑ / ↓(`focusPreviousToast` / `focusNextToast`,循环)、Home / End(`focusFirstToast` / `focusLastToast`)
+- 通知里 Esc:焦点还回进入通知之前的元素(已不在 → 活动编辑器,同 F6 的 dock 落点);通知不关闭。
+  **差异**:VSCode Esc 收起全部通知 toast(仍在通知中心);Continuo 没有通知中心,收起即丢失,所以只还焦点

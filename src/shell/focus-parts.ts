@@ -1,6 +1,6 @@
 // F6 / ⇧F6 在工作台区域间移动焦点(VSCode workbench.action.focusNextPart / focusPreviousPart):终端 / 代码编辑器
-// 吃掉 Tab 时,键盘用户靠它离开当前区域。顺序同 VSCode(编辑器 → … → 状态栏 → … → 侧栏 → 编辑器)取 Continuo 有的
-// 三个区域:活动 dock 组 → 状态栏 → 侧栏。区域由 data-workbench-part 标记;不可聚焦 / 隐藏的区域跳过;焦点不在任何
+// 吃掉 Tab 时,键盘用户靠它离开当前区域。顺序同 VSCode navigationActions findVisibleNeighbour(编辑器 → 面板 → 辅助栏 →
+// 状态栏 → 活动栏 → 侧栏 → 编辑器)取 Continuo 有的四个区域:活动 dock 组 → 状态栏 → 活动栏 → 侧栏。区域由 data-workbench-part 标记;不可聚焦 / 隐藏的区域跳过;焦点不在任何
 // 区域时先到活动 dock 组(VSCode 同)。作用于触发命令的窗口(getCommandDocument):主窗里活动面板在子窗时 dock 区域取主窗
 // 最近使用的组;主窗没有面板(全关光 / 全弹出)时落到主窗空态。popout 子窗只在本窗的两个区域间循环:组 tab 栏(正显示的
 // tab)↔ 面板内容(VSCode 辅助窗口:编辑器 ↔ 状态栏,只在本窗口里移动;子窗没有状态栏,tab 栏是键盘用户到达 tab 与
@@ -16,10 +16,12 @@ import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 
 export const FOCUS_NEXT_PART_COMMAND = { id: 'workbench.action.focusNextPart', hotkey: 'f6' } as const;
 export const FOCUS_PREVIOUS_PART_COMMAND = { id: 'workbench.action.focusPreviousPart', hotkey: 'shift+f6' } as const;
+/** 聚焦侧栏(VSCode workbench.action.focusSideBar,⌘0 / Ctrl+0;命令在 explorer-commands 注册)。 */
+export const FOCUS_SIDEBAR_COMMAND = { id: 'workbench.action.focusSideBar', hotkey: 'mod+0' } as const;
 
-/** 区域标记属性(DockShell 根 / 状态栏 footer / Explorer 侧栏 aside)。 */
+/** 区域标记属性(DockShell 根 / 状态栏 footer / 活动栏 aside / Explorer 侧栏 aside)。 */
 export const WORKBENCH_PART_ATTR = 'data-workbench-part';
-const PARTS = ['dock', 'statusbar', 'sidebar'] as const;
+const PARTS = ['dock', 'statusbar', 'activitybar', 'sidebar'] as const;
 type Part = (typeof PARTS)[number];
 
 const TABBABLE =
@@ -46,10 +48,12 @@ function focusPart(doc: Document, part: Part): boolean {
     if (panel) focusPanelContent(panel.api);
     else root.querySelector<HTMLElement>('[data-dock-empty]')?.focus();
   } else {
-    // 侧栏:Explorer 树的当前项(roving tabindex=0),树未渲染 / 无当前项时退到第一个控件。
+    // 侧栏:Explorer 树的当前项(roving tabindex=0);状态栏 / 活动栏:roving 停靠点(上次聚焦的项,VSCode 同);都没有时退到
+    // 第一个控件。
     const target =
-      (part === 'sidebar' ? root.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') : null) ??
-      root.querySelector<HTMLElement>(TABBABLE);
+      (part === 'sidebar'
+        ? root.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')
+        : root.querySelector<HTMLElement>('[tabindex="0"]')) ?? root.querySelector<HTMLElement>(TABBABLE);
     target?.focus();
   }
   return root.contains(doc.activeElement);

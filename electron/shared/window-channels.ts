@@ -4,6 +4,7 @@
 
 import type { z } from 'zod';
 import type { WindowCreateInputSchema } from './window-create-schema';
+import type { EditorContextMenuKind } from './editor-context-menu';
 
 export const WINDOW_CHANNELS = {
   CREATE: 'window:create',
@@ -125,7 +126,22 @@ export const WINDOW_CHANNELS = {
    * 点一级 = 在 Finder 中显示;VSCode window.ts provideCustomTitleContextMenu)。没有代理文件 → 不弹(返回 false)。
    */
   SHOW_TITLE_PATH_MENU: 'window:show-title-path-menu',
+  /**
+   * renderer → main(invoke,payload ShowEditContextMenuPayload):mac 上可编辑元素里按 ⇧F10 / 菜单键 → 在光标处弹可编辑元素右键的
+   * 同一份原生编辑菜单(VSCode editor.action.showContextMenu;mac Chromium 不把这两个键变成 contextmenu)。带 popoutName → 弹在
+   * 发起方打开的那个子窗。没有可弹的项 → false。BDD: src/__tests__/edit-context-menu/
+   */
+  SHOW_EDIT_CONTEXT_MENU: 'window:show-edit-context-menu',
 } as const;
+
+/** SHOW_EDIT_CONTEXT_MENU 的 payload:x / y = 发起文档里的 CSS 像素(光标左下角);kind = 代码编辑器菜单种类(其它可编辑元素 null)。 */
+export interface ShowEditContextMenuPayload extends WindowViewActionTarget {
+  readonly x: number;
+  readonly y: number;
+  readonly editable: boolean;
+  readonly hasSelection: boolean;
+  readonly kind: EditorContextMenuKind | null;
+}
 
 /** popout 子窗的窗口状态(同 VSCode AuxiliaryWindowMode;普通以外的两种才持久化)。 */
 export type PopoutWindowMode = 'maximized' | 'fullscreen';

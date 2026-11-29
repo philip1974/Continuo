@@ -63,7 +63,7 @@ export function EmptyState({ onRestore, elsewhere = false }: { onRestore: () => 
       data-dock-empty=""
       tabIndex={-1}
       // [container:empty/size]:宽高都可做容器查询(dock 在最小窗口下只有约 145px 宽、200px 高)。
-      className="absolute inset-0 z-10 flex h-full w-full overflow-hidden bg-canvas outline-none [container:empty/size]"
+      className="absolute inset-0 z-10 flex h-full w-full overflow-hidden bg-canvas outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring [container:empty/size]"
     >
       {/* 面板都在 popout 子窗里:用户在子窗里干活,主窗空态只是占位 → 不放装饰动画(VSCode 空编辑区水印静态)。 */}
       {!elsewhere && visible && focused && <BackgroundBeams />}

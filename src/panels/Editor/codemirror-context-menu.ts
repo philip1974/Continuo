@@ -3,6 +3,7 @@
 // 取走的标记(右键被别处 preventDefault、没有原生菜单时),不会串到之后在输入框上的右键。
 // BDD: src/__tests__/edit-context-menu/
 
+import { Facet } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { EDITOR_CONTEXT_MENU_ATTR, type EditorContextMenuKind } from '../../../electron/shared/editor-context-menu';
 import { languageIdOf } from './codemirror-language-commands';
@@ -25,7 +26,15 @@ function moveCursorToContextMenuPosition(event: MouseEvent, view: EditorView): v
   view.dispatch({ selection: { anchor: pos }, userEvent: 'select.pointer' });
 }
 
-export const codeEditorContextMenuMarker = EditorView.domEventObservers({
+/** 装了代码编辑器右键菜单的编辑器(键盘 ⇧F10 据此决定是否带编辑器项,见 codeEditorContextMenuKindOf)。 */
+const codeEditorContextMenuEnabled = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+
+/** view 装了代码编辑器右键菜单 → 菜单种类;否则 null(普通可编辑元素菜单)。 */
+export function codeEditorContextMenuKindOf(view: EditorView): EditorContextMenuKind | null {
+  return view.state.facet(codeEditorContextMenuEnabled) ? editorContextMenuKind(view) : null;
+}
+
+const contextMenuObserver = EditorView.domEventObservers({
   contextmenu(event, view) {
     if (event.defaultPrevented) return;
     const doc = view.dom.ownerDocument;
@@ -40,3 +49,5 @@ export const codeEditorContextMenuMarker = EditorView.domEventObservers({
     });
   },
 });
+
+export const codeEditorContextMenuMarker = [contextMenuObserver, codeEditorContextMenuEnabled.of(true)];

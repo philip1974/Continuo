@@ -108,6 +108,7 @@ import {
   type WindowViewAction,
   type HelpAction,
   type WindowViewActionTarget,
+  type ShowEditContextMenuPayload,
 } from '../shared/window-channels';
 import {
   MARKETPLACE_CHANNELS,
@@ -753,6 +754,9 @@ const api = {
       ),
     /** ⌘ 点击 / 右键 macOS 标题栏的标题:弹出代理文件的逐级路径菜单(点一级在 Finder 中显示);没有代理文件 → false。 */
     showTitlePathMenu: (): Promise<IpcResult<boolean>> => ipcRenderer.invoke(WINDOW_CHANNELS.SHOW_TITLE_PATH_MENU, {}),
+    /** mac 上可编辑元素里 ⇧F10 / 菜单键:在光标处弹原生编辑菜单(同右键);没有可弹的项 → false。 */
+    showEditContextMenu: (payload: ShowEditContextMenuPayload): Promise<IpcResult<boolean>> =>
+      ipcRenderer.invoke(WINDOW_CHANNELS.SHOW_EDIT_CONTEXT_MENU, payload),
   },
   agentAuth: {
     /** 订阅 main 推的授权请求(MCP tool 调时);返回 unsubscribe。payload 未经校验(renderer isAgentAuthRequestPayload 校验)。 */

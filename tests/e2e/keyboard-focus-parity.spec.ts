@@ -1,4 +1,4 @@
-// 代码编辑器 Tab 缩进 / Esc+Tab 移出;F6 / ⇧F6 在 dock 组 / 状态栏 / 侧栏间循环(VSCode 同),空编辑区也可达;
+// 代码编辑器 Tab 缩进 / Esc+Tab 移出;F6 / ⇧F6 在 dock 组 / 状态栏 / 活动栏 / 侧栏间循环(VSCode 同),空编辑区也可达;
 // 弹出子窗关闭后编辑器获焦。
 // BDD: src/__tests__/keyboard-focus-parity/
 import { test, expect } from './fixtures/with-workspace';
@@ -24,7 +24,7 @@ test('代码编辑器:Tab 缩进、⇧Tab 反缩进,焦点留在编辑器;Esc �
   await expect(window.locator('.cm-line').first()).toHaveText(/^export const a/);
 });
 
-test('编辑器里 F6 → 状态栏 → 侧栏(Explorer 树)→ 回编辑器;⇧F6 反向', async ({ window }) => {
+test('编辑器里 F6 → 状态栏 → 活动栏 → 侧栏(Explorer 树)→ 回编辑器;⇧F6 反向', async ({ window }) => {
   await window.locator('text=src').first().click();
   await window.locator('text=a.ts').first().dblclick();
   const cm = window.locator('.cm-content');
@@ -37,6 +37,8 @@ test('编辑器里 F6 → 状态栏 → 侧栏(Explorer 树)→ 回编辑器;⇧
   await window.keyboard.press('F6');
   await expect.poll(() => inPart('statusbar')).toBe(true);
   await window.keyboard.press('F6');
+  await expect.poll(() => inPart('activitybar')).toBe(true);
+  await window.keyboard.press('F6');
   await expect.poll(() => inPart('sidebar')).toBe(true);
   await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
   await window.keyboard.press('F6');
@@ -44,6 +46,8 @@ test('编辑器里 F6 → 状态栏 → 侧栏(Explorer 树)→ 回编辑器;⇧
 
   await window.keyboard.press('Shift+F6');
   await expect.poll(() => inPart('sidebar')).toBe(true);
+  await window.keyboard.press('Shift+F6');
+  await expect.poll(() => inPart('activitybar')).toBe(true);
   await window.keyboard.press('Shift+F6');
   await expect.poll(() => inPart('statusbar')).toBe(true);
   await window.keyboard.press('Shift+F6');

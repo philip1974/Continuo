@@ -22,3 +22,26 @@
     不串到之后在输入框上的右键。读不到 → 按普通可编辑元素。
 - Markdown 编辑 / 预览模式(Milkdown)保持普通编辑菜单:更改所有匹配项(多光标)、格式化文档不适用,VSCode 也没有所见即所得的 Markdown 编辑器可对照。
 - 拼写建议(`dictionarySuggestions`)不做。
+
+## 键盘打开(⇧F10 / 菜单键)
+
+对齐 VSCode `editor.action.showContextMenu`(⇧F10;编辑器里菜单键同,`contextmenu.ts` 在光标 `getScrolledVisiblePosition` 的左下角弹)。
+Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面的原生菜单照常弹出,不重复处理;**mac 的 Chromium 不这样做**,所以:
+
+- renderer(`src/shell/edit-context-menu-key.ts`,DockShell 挂载;只在 mac)在主窗与各 popout 子窗文档的 keydown **捕获阶段**接住
+  ⇧F10(无其它修饰键)/ 菜单键:焦点在可编辑文本控件上时截住默认行为,经 IPC `window:show-edit-context-menu` 请求 main 弹菜单
+  (`keyboard-menu-renderer.spec.ts`)。组件自己 stopPropagation 不影响(设置项输入框)。终端(xterm 的 textarea)不管 —— 终端有自己的菜单。
+  - 代码编辑器(CodeMirror):位置 = 主选区 head 的左下角;装了代码编辑器右键菜单的(`codeEditorContextMenuMarker`)带菜单种类
+    (`code` / `code-format` / `code-definition`,同右键),其它 CodeMirror(Milkdown 里的代码块)按普通可编辑元素。
+  - 输入框 / 多行文本框:没有可取的光标坐标 → 控件左下角;只读 / 禁用 → 不可编辑(同 Chromium 右键:只给「复制」)。
+  - contenteditable(Milkdown):选区末端矩形的左下角,取不到 → 元素左下角。
+- main(`popupEditContextMenuAt`,`keyboard-menu-main.spec.ts`):按 renderer 给的「可编辑 / 有选区」换算成右键时的 editFlags
+  (可编辑:可粘贴 / 全选,有选区才可剪切 / 复制),用同一个 `buildEditContextMenuTemplate` 生成菜单,弹在发起方窗口(带 `popoutName` →
+  它打开的那个子窗)的光标处(CSS 像素 × 窗口缩放)。坐标非法 / 多余字段拒收;子窗已关 → 不弹。
+
+**差异(刻意)**:输入框的菜单位置是控件左下角而非光标处(DOM 不给输入框光标坐标;VSCode 的输入框没有 ⇧F10)。
+
+## 端到端
+
+- `tests/e2e/keyboard-context-menu.spec.ts`(mac):代码编辑器里 ⇧F10 → 弹出一次编辑器菜单(带编辑器项),位置在光标左下角、弹在主窗;
+  命令面板输入框里 ⇧F10 → 普通编辑菜单。同 `edit-context-menu.spec.ts`,在 main 里把 `Menu.prototype.popup` 换成记录器(不真正弹出)。

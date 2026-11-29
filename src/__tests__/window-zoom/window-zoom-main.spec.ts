@@ -197,7 +197,7 @@ describe('菜单「显示」的缩放项是命令项', () => {
     const keys: Record<string, string> = {
       'workbench.action.zoomIn': 'meta+=',
       'workbench.action.zoomOut': 'meta+-',
-      'workbench.action.zoomReset': 'meta+0',
+      'workbench.action.zoomReset': 'meta+numpad0',
     };
     const items = flatten(
       appMenuTemplate(
@@ -211,6 +211,8 @@ describe('菜单「显示」的缩放项是命令项', () => {
     const acc = (id: string) => items.find((m) => m.id === id)?.accelerator;
     expect(acc('workbench.action.zoomIn')).toBe('Command+=');
     expect(acc('workbench.action.zoomOut')).toBe('Command+-');
-    expect(acc('workbench.action.zoomReset')).toBe('Command+0');
+    // 默认键 ⌘Numpad0(⌘0 归聚焦侧栏):显示为小键盘 0,菜单不占 ⌘0
+    expect(acc('workbench.action.zoomReset')).toBe('Command+num0');
+    expect(items.some((m) => m.accelerator === 'Command+0' || m.accelerator === 'CmdOrCtrl+0')).toBe(false);
   });
 });

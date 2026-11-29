@@ -7,7 +7,7 @@
 // 两条命令只显示该键、不分发,见 PICKER_TOGGLE_COMMAND_IDS)。
 // 切换全屏默认键 F11 / mac ⌃⌘F(VSCode 同;BDD: src/__tests__/workbench-layout-visibility/)。
 // 放大 / 缩小 / 重置缩放(VSCode windowActions ZoomIn / ZoomOut / ZoomReset,window.zoomPerWindow=false 语义):改设置项
-// window.zoomLevel(所有窗口统一,ZoomLevelFromSettings 推给 main),默认键同 VSCode(⌘= / ⌘- 及 ⇧ / 小键盘附加键;重置另留 ⌘0)。
+// window.zoomLevel(所有窗口统一,ZoomLevelFromSettings 推给 main),默认键同 VSCode(⌘= / ⌘- 及 ⇧ / 小键盘附加键;重置只有 ⌘Numpad0)。
 // WindowPlugin 注册。
 // BDD: src/__tests__/command-discoverability/、src/__tests__/reserved-command-hotkeys/、src/__tests__/window-zoom/
 
@@ -86,9 +86,8 @@ const ZOOM_COMMANDS: readonly CommandSpec[] = [
     id: 'workbench.action.zoomReset',
     title: 'Reset Zoom',
     titleKey: 'commands.view.zoom_reset.title',
-    // VSCode 只绑 ⌘Numpad0;另留 ⌘0(此前菜单 role resetZoom 的键、无小键盘的笔记本可用)作主键显示。
-    hotkey: 'mod+0',
-    secondaryHotkeys: ['mod+numpad0'],
+    // 同 VSCode 只绑 ⌘Numpad0(Ctrl+Numpad0):⌘0 归「聚焦侧栏」(workbench.action.focusSideBar),无小键盘可自行绑定。
+    hotkey: 'mod+numpad0',
     fn: resetZoomLevel,
   },
 ].map((c) => ({ ...c, category: 'View', categoryKey: 'commands.view.category' }));

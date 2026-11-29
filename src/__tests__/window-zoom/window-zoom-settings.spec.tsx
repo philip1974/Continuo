@@ -127,10 +127,11 @@ describe('放大 / 缩小 / 重置缩放命令改设置值', () => {
 });
 
 describe('默认键(VSCode windowActions keybinding)', () => {
-  it('主键 ⌘= / ⌘- / ⌘0,附加 ⇧⌘= / ⌘Numpad+、⇧⌘- / ⌘Numpad-、⌘Numpad0', () => {
+  it('主键 ⌘= / ⌘- / ⌘Numpad0,附加 ⇧⌘= / ⌘Numpad+、⇧⌘- / ⌘Numpad-(⌘0 归聚焦侧栏,同 VSCode)', () => {
     expect(spec(ZOOM_IN)).toMatchObject({ hotkey: 'mod+=', secondaryHotkeys: ['mod+shift+=', 'mod+numpad_add'] });
     expect(spec(ZOOM_OUT)).toMatchObject({ hotkey: 'mod+-', secondaryHotkeys: ['mod+shift+-', 'mod+numpad_subtract'] });
-    expect(spec(ZOOM_RESET)).toMatchObject({ hotkey: 'mod+0', secondaryHotkeys: ['mod+numpad0'] });
+    expect(spec(ZOOM_RESET)).toMatchObject({ hotkey: 'mod+numpad0' });
+    expect(spec(ZOOM_RESET).secondaryHotkeys ?? []).toEqual([]);
   });
 
   it.each([
@@ -140,10 +141,13 @@ describe('默认键(VSCode windowActions keybinding)', () => {
     ['⌘-', { key: '-', code: 'Minus', metaKey: true }, ZOOM_OUT],
     ['⇧⌘-', { key: '_', code: 'Minus', metaKey: true, shiftKey: true }, ZOOM_OUT],
     ['⌘ 小键盘 -', { key: '-', code: 'NumpadSubtract', metaKey: true }, ZOOM_OUT],
-    ['⌘0', { key: '0', code: 'Digit0', metaKey: true }, ZOOM_RESET],
     ['⌘ 小键盘 0', { key: '0', code: 'Numpad0', metaKey: true }, ZOOM_RESET],
   ] as const)('mac %s → %s', (_label, init, id) => {
     expect(winningCommandFor(key(init), specs, 'mac', {})?.id).toBe(id);
+  });
+
+  it('⌘0 不再重置缩放(归 workbench.action.focusSideBar)', () => {
+    expect(winningCommandFor(key({ key: '0', code: 'Digit0', metaKey: true }), specs, 'mac', {})?.id).not.toBe(ZOOM_RESET);
   });
 
   it('命令面板显示主键', () => {

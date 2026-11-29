@@ -55,6 +55,9 @@ import { getWorkspaceTrust } from './workspace-trust.ipc';
 import { syncSystemRecentDocuments } from '../services/mac-recent-documents';
 import { dropWindowCommand, takeWindowCommand } from '../lib/pending-window-commands';
 import { popupTitlePathMenu } from '../lib/title-path-menu';
+import { popupEditContextMenuAt } from '../edit-context-menu';
+import { getMainT } from '../i18n';
+import { EDITOR_CONTEXT_MENU_KINDS } from '../../shared/editor-context-menu';
 import { PATH_STR_MAX } from '../../shared/explorer-persistence-schema';
 
 function summarizePath(p: string): string {
@@ -240,6 +243,18 @@ function switchWindows(current: BrowserWindow | null): { entries: WindowSwitchEn
 const CloseInput = z.object({}).strict();
 const TakePendingMenuCommandInput = z.object({}).strict();
 const ShowTitlePathMenuInput = z.object({}).strict();
+// 键盘打开编辑菜单的位置(CSS 像素,夹在合理范围:负数 / 超大值 / NaN 拒收)。
+const MENU_COORD_MAX = 100_000;
+const ShowEditContextMenuInput = z
+  .object({
+    x: z.number().min(0).max(MENU_COORD_MAX),
+    y: z.number().min(0).max(MENU_COORD_MAX),
+    editable: z.boolean(),
+    hasSelection: z.boolean(),
+    kind: z.enum(EDITOR_CONTEXT_MENU_KINDS).nullable(),
+    popoutName: z.string().min(1).max(POPOUT_NAME_MAX).optional(),
+  })
+  .strict();
 // 代理文件:绝对路径或 ''(清除);popoutName 同 VIEW_ACTION。
 const SetRepresentedFilenameInput = z
   .object({ path: z.string().max(PATH_STR_MAX), popoutName: z.string().min(1).max(POPOUT_NAME_MAX).optional() })
@@ -434,6 +449,16 @@ export function registerWindowIpc(deps: WindowIpcDeps): void {
     // 子窗正在关闭 / 已关:没有可设的窗口,不算错误
     if (!win || win.isDestroyed()) return;
     if (win.getRepresentedFilename() !== input.path) win.setRepresentedFilename(input.path);
+  });
+  // ⇧F10 / 菜单键(mac):在发起方窗口(带 popoutName → 它打开的那个子窗)的光标处弹可编辑元素的原生编辑菜单。
+  safeHandleWithCtx(WINDOW_CHANNELS.SHOW_EDIT_CONTEXT_MENU, ShowEditContextMenuInput, (input, { event }) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (!owner) throw codedError(ERROR_CODES.NO_WINDOW, 'no browser window');
+    const { popoutName, ...request } = input;
+    const win = popoutName === undefined ? owner : ownedPopoutWindow(owner, popoutName);
+    // 子窗正在关闭 / 已关:不弹,不算错误
+    if (!win || win.isDestroyed()) return false;
+    return popupEditContextMenuAt(win, request, getMainT());
   });
   // ⌘ 点击 / 右键 macOS 自定义标题栏的标题:弹出发起方窗口代理文件的逐级路径菜单(VSCode provideCustomTitleContextMenu)。
   safeHandleWithCtx(WINDOW_CHANNELS.SHOW_TITLE_PATH_MENU, ShowTitlePathMenuInput, (_input, { event }) => {
