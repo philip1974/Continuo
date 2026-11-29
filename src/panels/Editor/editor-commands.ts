@@ -60,9 +60,11 @@ import {
 } from './editor-groups-actions';
 import { markEditorGroupCloseApproved } from '@/shell/dock/editor-groups-dock-sync';
 import { requestEditorFocus } from './editor-focus-registry';
-import type { IDockviewPanel } from 'dockview-react';
+import type { DockviewApi, IDockviewPanel } from 'dockview-react';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
-import { activePanelInDocument, popoutGroupOfDocument } from '@/shell/dock/group-mru';
+import { activePanelInDocument, mostRecentPanel, popoutGroupOfDocument } from '@/shell/dock/group-mru';
+import { isPanelClosing, pendingPanelCloseGuard } from '@/shell/dock/wrap-panel-close';
+import { hasOpenModal, subscribeOpenModals } from '@/design/Modal';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { isExplorerTreeFocused } from '@/panels/Explorer/tree-keyboard';
 import { revealInExplorerView, SHOW_ACTIVE_FILE_IN_EXPLORER_COMMAND_ID } from '@/panels/Explorer/explorer-commands';
@@ -405,24 +407,66 @@ export async function revertActiveEditor(): Promise<void> {
  * 主窗(或反过来)时它仍停在另一个窗口,⌘W 会关掉别的窗口的面板,子窗里更会关掉整个主窗。
  */
 export function closeActiveEditor(): void {
+  closeActiveEditorIn(getCommandDocument());
+}
+
+function closeActiveEditorIn(doc: Document): void {
   const api = getDockApi();
-  const doc = getCommandDocument();
   if (api && doc !== document) {
     const group = popoutGroupOfDocument(api, doc);
     if (!group) return; // 子窗已不在
     const panel = group.activePanel;
-    if (panel) closePanelOrActiveTab(panel);
+    if (panel) closeTargetOf(api, panel, doc);
     else doc.defaultView?.close();
     return;
   }
   const active = api ? activePanelInDocument(api, document) : undefined;
-  if (!active) {
+  if (!api || !active) {
     void coApi.window.close().then((r) => {
       if (!r.ok) notifyFailure(r);
     });
     return;
   }
-  closePanelOrActiveTab(active);
+  closeTargetOf(api, active, doc);
+}
+
+/**
+ * 连按 ⌘W 每按一次关一个(VSCode:关闭是同步的,关完下一个编辑器立即成为活动的):
+ * - 活动面板已开始关闭(EXIT 动画中,dockview 里仍是活动面板)→ 改关它关掉后会成为活动的面板(同组最近使用的、不在关闭中的;
+ *   组将随之移除 → 同窗最近使用的其它组的活动面板);都在关闭中 → 不动(不提前关窗口)。
+ * - 活动面板的关闭守卫还在等结果(终端问 main 有无运行中的程序)→ 等它:放行且期间没弹确认框 → 按同样规则关下一个;
+ *   弹了确认框(运行中的程序)→ 这次按键并入那次确认(VSCode 同一编辑器的关闭确认只弹一次),不连环关掉需要确认的终端。
+ */
+function closeTargetOf(api: DockviewApi, active: IDockviewPanel, doc: Document): void {
+  const target = isPanelClosing(active.api.id) ? nextAfterClosing(api, active, doc) : active;
+  if (!target) return;
+  const guarding = pendingPanelCloseGuard(target.api.id);
+  if (!guarding) {
+    closePanelOrActiveTab(target);
+    return;
+  }
+  let dialogShown = hasOpenModal();
+  const off = subscribeOpenModals(() => {
+    if (hasOpenModal()) dialogShown = true;
+  });
+  void guarding.then((ok) => {
+    off();
+    if (ok && !dialogShown) closeActiveEditorIn(doc);
+  });
+}
+
+/** 正在关闭的活动面板关掉后会成为活动的面板(见 closeTargetOf);没有 → undefined。 */
+function nextAfterClosing(api: DockviewApi, closing: IDockviewPanel, doc: Document): IDockviewPanel | undefined {
+  const open = (panel: IDockviewPanel): boolean => !isPanelClosing(panel.api.id);
+  const inWindow = (panel: IDockviewPanel): boolean =>
+    doc === document ? panel.api.location.type !== 'popout' : panel.group === closing.group;
+  return (
+    mostRecentPanel(api, (panel) => panel.group === closing.group && open(panel)) ??
+    mostRecentPanel(
+      api,
+      (panel) => inWindow(panel) && panel.group !== closing.group && panel.group.activePanel === panel && open(panel),
+    )
+  );
 }
 
 function closePanelOrActiveTab(active: IDockviewPanel): void {

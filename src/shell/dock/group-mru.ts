@@ -12,7 +12,7 @@
 //   活动组(不移 DOM 焦点)—— 同步聚焦会把键盘焦点送进不相干的终端。setActive 仍同步,以压住 groups[0] 兜底。
 
 import type { DockviewApi, IDockviewGroupPanel, IDockviewPanel } from 'dockview-react';
-import { activateDockPanel } from './wrap-panel-close';
+import { activateDockPanel, isPanelClosing } from './wrap-panel-close';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { focusDockPanelSoon } from './panel-focus';
 import { onPopoutRestoreSettled } from './popout-restore-settle';
@@ -236,7 +236,8 @@ export function trackGroupMru(api: DockviewApi): { dispose: () => void } {
       const candidateGroup = api.getGroup(id);
       if (!candidateGroup || windowKeyOf(candidateGroup) !== windowKey) continue;
       const candidate = candidateGroup.activePanel;
-      if (candidate) {
+      // 已开始关闭的面板(连按 ⌘W 关掉的相邻组)不回落过去:激活会撤销它排定的关闭(activateDockPanel),按下的 ⌘W 白按
+      if (candidate && !isPanelClosing(candidate.api.id)) {
         activate(candidate, focusWasInGroup);
         return;
       }

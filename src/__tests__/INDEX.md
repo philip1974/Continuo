@@ -645,6 +645,10 @@
 
 - [`editor-close-mru.spec.ts`](./editor-close-mru/editor-close-mru.spec.ts)
 
+## [保存进行中关闭编辑器(editor-close-while-saving)](./editor-close-while-saving/README.md)
+
+- [`editor-close-while-saving.spec.tsx`](./editor-close-while-saving/editor-close-while-saving.spec.tsx)
+
 ## [CSS 颜色色块与取色器(editor.colorDecorators)](./editor-color-decorators/README.md)
 
 - [`color-decorators.spec.tsx`](./editor-color-decorators/color-decorators.spec.tsx)
@@ -2791,6 +2795,7 @@
 
 ## [工作台编辑器命令(⌘W / ⌘S / 下一个·上一个编辑器)](./workbench-editor-commands/README.md)
 
+- [`close-active-rapid.spec.tsx`](./workbench-editor-commands/close-active-rapid.spec.tsx)
 - [`editor-commands-registration.spec.ts`](./workbench-editor-commands/editor-commands-registration.spec.ts)
 - [`editor-commands.spec.tsx`](./workbench-editor-commands/editor-commands.spec.tsx)
 - [`popout-close-target.spec.tsx`](./workbench-editor-commands/popout-close-target.spec.tsx)

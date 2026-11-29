@@ -177,6 +177,16 @@ export function wrapPanelClose(
   });
 }
 
+/** 面板已开始关闭(EXIT 动画中,动画结束即移除)。 */
+export function isPanelClosing(panelId: string): boolean {
+  return useClosingStore.getState().ids.has(panelId);
+}
+
+/** 面板的关闭守卫正在等结果(查子进程 / 确认框开着)→ 守卫结果(true 放行);没有 → undefined。 */
+export function pendingPanelCloseGuard(panelId: string): Promise<boolean> | undefined {
+  return guardingCloses.get(panelId);
+}
+
 /** 只跑面板的关闭守卫、不关闭:放行 → true。已在关闭中 / reconciler 关闭 / 无守卫 → 直接放行。 */
 function confirmPanelClose(panel: IDockviewPanel): Promise<boolean> {
   const id = panel.api.id;

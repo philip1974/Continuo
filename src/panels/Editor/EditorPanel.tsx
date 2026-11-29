@@ -51,7 +51,15 @@ import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { dirtyTabsInBatch, nextBatchCloseStep, type BatchClose } from './tab-batch-close';
 import { useStableCallback } from '@/lib/use-stable-callback';
 import { rebindEditorRoots } from './editor-root-registry';
-import { applyEditorWriteBack, EDITOR_DISK_CHANGED, EDITOR_UNTITLED, reportUnsavedEdits, revertFile } from './editor-file-actions';
+import {
+  applyEditorWriteBack,
+  EDITOR_DISK_CHANGED,
+  EDITOR_UNTITLED,
+  pendingSavesOf,
+  reportUnsavedEdits,
+  revertFile,
+  settleSavesOf,
+} from './editor-file-actions';
 import { saveTabAs } from './save-as';
 import { editorTabTitle } from './untitled';
 import { openConflictCompare } from './conflict-compare';
@@ -305,6 +313,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 一批里多于 1 个脏 tab:合并确认框(VSCode showSaveConfirm「是否要保存对以下 N 个文件的更改?」全部保存 / 不保存 / 取消)。
   const [multiCloseCandidate, setMultiCloseCandidate] = useState<{
     readonly paths: readonly string[];
+    /** 框里列出的 tab(与 paths 同序);全部变干净时自动继续关闭。 */
+    readonly ids: readonly string[];
     readonly batch: BatchClose;
     /** 这批里关闭时直接自动保存的脏 tab(不列入框;选「不保存」时仍逐个自动保存)。 */
     readonly autoIds: readonly string[];
@@ -315,15 +325,16 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   type DocsCloseChoice = 'save' | 'discard' | 'cancel';
   const [docsCloseCandidate, setDocsCloseCandidate] = useState<{
     readonly paths: readonly string[];
+    readonly ids: readonly string[];
     readonly resolve: (choice: DocsCloseChoice) => void;
   } | null>(null);
   const docsCloseCandidateRef = useRef(docsCloseCandidate);
   docsCloseCandidateRef.current = docsCloseCandidate;
-  const settleDocsClose = (choice: DocsCloseChoice) => {
+  const settleDocsClose = useStableCallback((choice: DocsCloseChoice) => {
     const c = docsCloseCandidateRef.current;
     setDocsCloseCandidate(null);
     c?.resolve(choice);
-  };
+  });
   useEffect(() => () => docsCloseCandidateRef.current?.resolve('cancel'), []);
 
   // 自动保存:按活动 tab 的生效模式(默认 Markdown 停手 2 秒、代码不自动保存)。按 tabId 保存,切走/卸载时
@@ -677,25 +688,29 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     if (candidate) openConflictCompare(candidate.id, groupId);
   }, [overwriteCandidate, groupId]);
 
-  const onTabsCloseRequest = useCallback(
-    (ids: readonly string[]) => {
-      // TabChrome 的 dirty 是快照,store 可能落后编辑器(Milkdown 自适应延迟上抛,单次最长约 2s、持续输入最长 5s):
-      // 先同步回写未上抛的输入,再按 store 最新 dirty 判定。否则「干净」tab 直接关闭,
-      // 随后卸载回写找不到 tab → 这段输入丢失。
-      flushEditorWriteBacks(ids);
-      const progress: BatchClose = { rest: ids, closeIds: ids };
-      // 关闭时直接自动保存的 tab 不进合并框(VSCode 不为它们确认),「不保存」时它们照常保存。
-      const dirty = dirtyTabsInBatch(groupTabsForClose(groupId), progress);
-      const ask = dirty.filter((tab) => !autoSavesOnClose(tab.id));
-      if (ask.length > 1) {
-        const autoIds = dirty.filter((tab) => !ask.includes(tab)).map((tab) => tab.id);
-        setMultiCloseCandidate({ paths: ask.map((tab) => tab.filePath), batch: progress, autoIds });
-        return;
-      }
-      advanceBatchClose(progress);
-    },
-    [advanceBatchClose, autoSavesOnClose, groupId],
-  );
+  const onTabsCloseRequest = useStableCallback((ids: readonly string[]) => {
+    // 这批里有正在保存的 tab(慢盘上 ⌘S 后马上 ⌘W)→ 等保存结束再判脏(VSCode shouldConfirmClose:脏且不在保存中才确认);
+    // 否则按保存前的脏标记弹出过时的「是否保存」。保存失败仍脏 → 照常确认。
+    const saving = pendingSavesOf(ids);
+    if (saving !== undefined) {
+      void saving.then(() => onTabsCloseRequest(ids));
+      return;
+    }
+    // TabChrome 的 dirty 是快照,store 可能落后编辑器(Milkdown 自适应延迟上抛,单次最长约 2s、持续输入最长 5s):
+    // 先同步回写未上抛的输入,再按 store 最新 dirty 判定。否则「干净」tab 直接关闭,
+    // 随后卸载回写找不到 tab → 这段输入丢失。
+    flushEditorWriteBacks(ids);
+    const progress: BatchClose = { rest: ids, closeIds: ids };
+    // 关闭时直接自动保存的 tab 不进合并框(VSCode 不为它们确认),「不保存」时它们照常保存。
+    const dirty = dirtyTabsInBatch(groupTabsForClose(groupId), progress);
+    const ask = dirty.filter((tab) => !autoSavesOnClose(tab.id));
+    if (ask.length > 1) {
+      const autoIds = dirty.filter((tab) => !ask.includes(tab)).map((tab) => tab.id);
+      setMultiCloseCandidate({ paths: ask.map((tab) => tab.filePath), ids: ask.map((tab) => tab.id), batch: progress, autoIds });
+      return;
+    }
+    advanceBatchClose(progress);
+  });
   const onTabCloseRequest = useCallback((tab: TabChrome) => onTabsCloseRequest([tab.id]), [onTabsCloseRequest]);
 
   // 关闭编辑器组(dock tab ×、「关闭编辑器组」)/ 全部关闭(跨组)前确认将被关闭的文档 ids(调用方只传随之真正关闭的文档:仍在别处
@@ -703,6 +718,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 提示 / 覆盖确认 / 另存为)→ false,不关闭;「不保存」→ true(关闭后可 ⌘Z 找回,见 recordClosedEditors);取消 → false。
   // 全部处理完仍有脏的(保存期间又输入)→ false。BDD: src/__tests__/editor-groups/(close-dirty-group)
   const confirmCloseDocs = useStableCallback(async (ids: readonly string[]): Promise<boolean> => {
+    // 正在保存的先等保存结束再判脏(同关闭 tab);没有时同步往下走(回写须在调用方后续同步动作之前)。
+    if (pendingSavesOf(ids) !== undefined) await settleSavesOf(ids);
     flushEditorWriteBacks(ids);
     const dirtyOf = () => {
       const tabs = useEditorStore.getState().tabs;
@@ -718,7 +735,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     if (ask.length > 0) {
       docsCloseCandidateRef.current?.resolve('cancel');
       const choice = await new Promise<DocsCloseChoice>((resolve) =>
-        setDocsCloseCandidate({ paths: ask.map((tab) => tab.filePath), resolve }),
+        setDocsCloseCandidate({ paths: ask.map((tab) => tab.filePath), ids: ask.map((tab) => tab.id), resolve }),
       );
       if (choice === 'cancel') return false;
       if (choice === 'save') toSave = dirty;
@@ -759,6 +776,29 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     setMultiCloseCandidate(null);
     if (candidate) advanceBatchClose({ rest: candidate.autoIds, closeIds: candidate.batch.closeIds });
   }, [multiCloseCandidate, advanceBatchClose]);
+
+  // 「是否保存」确认框开着时,框里列出的 tab 全部变干净(别处的保存写完了,如另一组 / 窗口里同一文档在途的保存)→ 不再需要
+  // 确认,自动收起并继续这次关闭(VSCode:关闭确认以「脏且不在保存中」为准;没有可丢的修改,继续关闭不丢数据)。
+  // 单个 tab 的框 → 同「不保存」推进这批;合并框 → 重新按这批推进(其余仍脏的照常确认 / 自动保存);关闭组 / 全部关闭的框 → 按「不保存」结算。
+  useEffect(() => {
+    const listed = closeCandidate ? [closeCandidate.id] : (multiCloseCandidate?.ids ?? docsCloseCandidate?.ids);
+    if (!listed) return undefined;
+    let done = false;
+    const check = (): void => {
+      const tabs = useEditorStore.getState().tabs;
+      // tab 已不在(被别处关掉)不算变干净:交给用户决定
+      const clean = listed.every((id) => findEditorFileTabById(tabs, id)?.dirty === false);
+      if (done || !clean) return;
+      done = true;
+      if (closeCandidate) confirmDiscard();
+      else if (multiCloseCandidate) {
+        setMultiCloseCandidate(null);
+        advanceBatchClose(multiCloseCandidate.batch);
+      } else settleDocsClose('discard');
+    };
+    check();
+    return useEditorStore.subscribe(check);
+  }, [closeCandidate, multiCloseCandidate, docsCloseCandidate, confirmDiscard, advanceBatchClose, settleDocsClose]);
 
   // 全局命令 workbench.action.files.save / closeActiveEditor(⌘S / ⌘W,焦点在面板外也生效)经此调用面板内同一实现
   //(覆盖确认 / 保存·不保存·取消 确认框状态在本组件)。BDD: src/__tests__/workbench-editor-commands/
