@@ -31,6 +31,10 @@
   显示保留键),归一后经 `window:set-menu-keybindings` 推给 main;有变化才重建菜单
 - main 换算成 Electron accelerator(`meta` → mac `Command` / 其它 `Super`,`arrowup` → `Up`,`enter` → `Return`,`+` → `Plus`…;
   无法表示的键不显示);推送只认菜单命令 id(其余忽略)
+- 小键盘键不作 accelerator(VSCode `keyCodes.ts` `toElectronAccelerator` 同):Electron 能解析 `num0`,但 macOS 上 Chromium
+  (`platform_accelerator_cocoa.mm`)把它换成 keyEquivalent `"0"`、不带小键盘标志 —— 菜单显示成 ⌘0,主键盘 ⌘0 在 renderer 没处理时
+  也会触发该项。键位改写进标签(VSCode `menubar.ts` `withKeybinding` 的非原生键位):「重置缩放 [⌘NumPad0]」/「… [Ctrl+NumPad0]」;
+  应用菜单与编辑器右键菜单同
 - 命令项都带 `registerAccelerator: false`:只显示,按键由 renderer 的全局热键分发处理(Windows / Linux 上该选项生效)。
   **macOS 上 Electron 不支持该选项**(仅 linux / win32):按键先到 renderer,renderer 处理并 preventDefault 后菜单不再触发;
   renderer 没处理的按键才会触发菜单 → 点击事件带 `triggeredByAccelerator`,main 转成 `viaKey` 交给 renderer 按命令上下文条件

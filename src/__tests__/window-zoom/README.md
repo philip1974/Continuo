@@ -54,7 +54,9 @@ Linux 上 VSCode 缩小不绑 ⇧Ctrl-,此处各平台同一组键。
 5. 命令:放大 / 缩小 = `Math.round(当前 ± 1)`,越过 [-8, 8] 不动;重置 = 删掉设置覆盖(回到 0)。默认键:放大 `mod+=`
    (附加 `mod+shift+=`、`mod+numpad_add`),缩小 `mod+-`(附加 `mod+shift+-`、`mod+numpad_subtract`),重置 `mod+numpad0`
    (无附加键;`mod+0` 不再重置缩放);命令面板显示主键。
-6. 菜单「显示」的重置缩放 / 放大 / 缩小是命令项(不再是 role),mac accelerator 显示 `Command+num0` / `Command+=` / `Command+-`。
+6. 菜单「显示」的重置缩放 / 放大 / 缩小是命令项(不再是 role),mac accelerator 显示 `Command+=` / `Command+-`;重置的 ⌘Numpad0
+   是小键盘键,不作 accelerator(macOS 上 `num0` 成了 keyEquivalent "0",主键盘 ⌘0 也会触发重置),写进标签「重置缩放 [⌘NumPad0]」
+   (VSCode 同,见 `src/__tests__/app-menu-bar/` 第 2 条)。
 7. 命令面板:中文搜「缩放」、英文别名搜「zoom」都能找到放大 / 缩小 / 重置缩放。
 
 ## e2e

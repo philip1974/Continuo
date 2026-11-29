@@ -3,7 +3,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MENU_COMMAND_IDS, WINDOW_CHANNELS } from '../../../electron/shared/window-channels';
 import { registerWindowIpc } from '../../../electron/main/ipc/window.ipc';
-import { hotkeyToAccelerator, menuAcceleratorOf, setMenuKeybindings } from '../../../electron/main/menu-keybindings';
+import {
+  hotkeyMenuLabel,
+  hotkeyToAccelerator,
+  menuAcceleratorOf,
+  menuKeyLabelOf,
+  setMenuKeybindings,
+} from '../../../electron/main/menu-keybindings';
 import { menuKeybindings } from '@/shell/menu-commands';
 import { CommandRegistry } from '@/plugins/registries/CommandRegistry';
 
@@ -38,13 +44,28 @@ describe('main:hotkey(归一后)→ Electron accelerator', () => {
     ['ctrl+o', false, 'Ctrl+O'],
     ['meta+t', false, 'Super+T'],
     ['ctrl+alt+arrowleft', false, 'Ctrl+Alt+Left'],
-    ['ctrl+numpad1', false, 'Ctrl+num1'],
   ])('%s(mac=%s)→ %s', (hotkey, isMac, accelerator) => {
     expect(hotkeyToAccelerator(hotkey, isMac)).toBe(accelerator);
   });
 
   it.each(['hyper+x', 'meta+dead', 'meta+', ''])('无法表示 %j → undefined(菜单项不显示键位)', (hotkey) => {
     expect(hotkeyToAccelerator(hotkey, true)).toBeUndefined();
+  });
+
+  // VSCode keyCodes.ts toElectronAccelerator:小键盘键不作 accelerator —— macOS 上 num0 成了 keyEquivalent "0",主键盘 ⌘0 也会触发
+  it.each([
+    ['meta+numpad0', true, '⌘NumPad0'],
+    ['ctrl+numpad1', false, 'Ctrl+NumPad1'],
+    ['meta+numpad_add', true, '⌘NumPad_Add'],
+    ['meta+shift+numpad_subtract', true, '⇧⌘NumPad_Subtract'],
+    ['ctrl+alt+numpad9', false, 'Ctrl+Alt+NumPad9'],
+  ])('小键盘键 %s(mac=%s)→ 无 accelerator,标签写 %s', (hotkey, isMac, label) => {
+    expect(hotkeyToAccelerator(hotkey, isMac)).toBeUndefined();
+    expect(hotkeyMenuLabel(hotkey, isMac)).toBe(label);
+  });
+
+  it.each(['meta+0', 'meta+shift+p', 'hyper+numpad0', 'f1'])('非小键盘键 / 未知修饰 %j → 不写进标签', (hotkey) => {
+    expect(hotkeyMenuLabel(hotkey, true)).toBeUndefined();
   });
 });
 
@@ -55,6 +76,7 @@ describe('main:记下推送的键位', () => {
     expect(setMenuKeybindings({ 'terminal.new': 'meta+t' })).toBe(true);
     expect(setMenuKeybindings({ 'terminal.new': 'meta+t' })).toBe(false);
     expect(menuAcceleratorOf('terminal.new', true)).toBe('Command+T');
+    expect(menuKeyLabelOf('terminal.new', true)).toBeUndefined();
     expect(setMenuKeybindings({ 'terminal.new': 'meta+t', 'other.cmd': 'meta+x', 'workbench.action.gotoLine': 42 })).toBe(false);
     expect(setMenuKeybindings({ 'terminal.new': 'x'.repeat(65) })).toBe(true);
     expect(menuAcceleratorOf('terminal.new', true)).toBeUndefined();

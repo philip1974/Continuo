@@ -240,6 +240,20 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
     }
   });
 
+  it('改绑到小键盘键 → 不作 accelerator(mac 上会被主键盘同字符键触发),键位写进标签', async () => {
+    setMenuKeybindings({ 'editor.action.changeAll': 'meta+numpad5' });
+    try {
+      const { rightClick } = editorWindow('code');
+      rightClick({ isEditable: true, selectionText: '', editFlags: ALL });
+      await vi.waitFor(() => expect(popup).toHaveBeenCalled());
+      const change = editorTemplate().find((i) => i.id === 'editor.action.changeAll')!;
+      expect(change.accelerator).toBeUndefined();
+      expect(change.label).toMatch(/^Change All Occurrences \[(⌘NumPad5|Win\+NumPad5)\]$/);
+    } finally {
+      setMenuKeybindings({});
+    }
+  });
+
   it('三语文案照抄 VSCode', async () => {
     const { rightClick } = editorWindow('code-format');
     localeRef.current = 'zh';

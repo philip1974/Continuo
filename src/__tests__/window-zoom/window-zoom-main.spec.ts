@@ -51,7 +51,7 @@ import {
 } from '../../../electron/main/services/window-zoom.service';
 import { registerWindowIpc } from '../../../electron/main/ipc/window.ipc';
 import { appMenuTemplate } from '../../../electron/main/app-menu';
-import { hotkeyToAccelerator } from '../../../electron/main/menu-keybindings';
+import { hotkeyMenuLabel, hotkeyToAccelerator } from '../../../electron/main/menu-keybindings';
 import type { MenuItemConstructorOptions } from 'electron';
 
 const file = (): string => join(h.userData, WINDOW_ZOOM_FILE_NAME);
@@ -205,14 +205,19 @@ describe('菜单「显示」的缩放项是命令项', () => {
         { newWindow: vi.fn(), openFolderInNewWindow: vi.fn(), reloadWindow: vi.fn(), openHelpLink: vi.fn(), showAbout: vi.fn() },
         true,
         (id) => (keys[id] ? hotkeyToAccelerator(keys[id]!, true) : undefined),
+        () => false,
+        (id) => (keys[id] ? hotkeyMenuLabel(keys[id]!, true) : undefined),
       ),
     );
     expect(items.some((m) => m.role === 'zoomIn' || m.role === 'zoomOut' || m.role === 'resetZoom')).toBe(false);
     const acc = (id: string) => items.find((m) => m.id === id)?.accelerator;
     expect(acc('workbench.action.zoomIn')).toBe('Command+=');
     expect(acc('workbench.action.zoomOut')).toBe('Command+-');
-    // 默认键 ⌘Numpad0(⌘0 归聚焦侧栏):显示为小键盘 0,菜单不占 ⌘0
-    expect(acc('workbench.action.zoomReset')).toBe('Command+num0');
-    expect(items.some((m) => m.accelerator === 'Command+0' || m.accelerator === 'CmdOrCtrl+0')).toBe(false);
+    // 默认键 ⌘Numpad0(⌘0 归聚焦侧栏):小键盘键不作 accelerator(macOS 上 num0 = keyEquivalent "0",主键盘 ⌘0 也会触发重置),
+    // 键位写进标签(VSCode menubar.ts 非原生键位「标签 [键位]」),按键由 renderer 分发
+    expect(acc('workbench.action.zoomReset')).toBeUndefined();
+    expect(items.find((m) => m.id === 'workbench.action.zoomReset')?.label).toBe('menu.view.reset_zoom [⌘NumPad0]');
+    expect(items.find((m) => m.id === 'workbench.action.zoomIn')?.label).toBe('menu.view.zoom_in');
+    expect(items.some((m) => typeof m.accelerator === 'string' && /(^|\+)(0|num0)$/i.test(m.accelerator))).toBe(false);
   });
 });

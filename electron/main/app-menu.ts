@@ -5,7 +5,7 @@
 // 语言切换 / 键位变化时由 index.ts rebuildAppMenu 整体重建。BDD: src/__tests__/command-discoverability/、src/__tests__/app-menu-bar/
 import { app, BrowserWindow, type KeyboardEvent, type MenuItemConstructorOptions } from 'electron';
 import { runEditUndoRedo, sendMenuCommand } from './lib/menu-command';
-import { menuAcceleratorOf } from './menu-keybindings';
+import { menuAcceleratorOf, menuKeyLabelOf, withMenuKeyLabel } from './menu-keybindings';
 import { menuCheckedOf } from './menu-checked';
 import { applyMenuMnemonics } from './menu-mnemonic';
 import { HELP_LINKS, PRODUCT_NAME } from './help-links';
@@ -36,6 +36,9 @@ export interface AppMenuActions {
 /** 菜单命令 → 显示的 accelerator(缺省取 renderer 推送的生效键位)。 */
 export type MenuAcceleratorOf = (id: MenuCommandId) => string | undefined;
 
+/** 菜单命令 → 写进标签的非原生键位(小键盘键,见 menu-keybindings)。 */
+export type MenuKeyLabelOf = (id: MenuCommandId) => string | undefined;
+
 /** 勾选项 → 是否勾选(缺省取 renderer 推送的状态,见 menu-checked)。 */
 export type MenuCheckedOf = (id: MenuCheckboxId) => boolean;
 
@@ -48,6 +51,7 @@ export function appMenuTemplate(
   isMac: boolean = process.platform === 'darwin',
   acceleratorOf: MenuAcceleratorOf = (id) => menuAcceleratorOf(id, isMac),
   checkedOf: MenuCheckedOf = menuCheckedOf,
+  keyLabelOf: MenuKeyLabelOf = (id) => menuKeyLabelOf(id, isMac),
 ): Item[] {
   const name = app.name;
   // macOS 关光窗口(应用不退出):命令项没有 renderer 可执行 → 有兜底的走兜底,其余置灰(VSCode menubar.ts setMenu 的 fallback 分支;
@@ -72,7 +76,7 @@ export function appMenuTemplate(
     const base: Item = {
       // id = 命令 id(同一菜单内唯一;e2e 钩子据此找菜单项)
       id,
-      label: t(labelKey),
+      label: accelerator ? t(labelKey) : withMenuKeyLabel(t(labelKey), keyLabelOf(id)),
       ...(accelerator ? { accelerator, registerAccelerator: false } : {}),
     };
     if (noWindow) {

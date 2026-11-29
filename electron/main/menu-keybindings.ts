@@ -2,6 +2,10 @@
 // renderer 推送菜单命令当前生效的主键(归一后的 hotkey:`meta+ctrl+alt+shift+<e.key 小写名>`,见 canonicalHotkey;
 // 改键 / 解绑 / 冲突落败后为 null),这里换算成 Electron accelerator。accelerator 只作显示(registerAccelerator: false;
 // macOS 上该选项无效,accelerator 触发的点击由 renderer 按上下文重新判定,见 MenuCommandPayload.viaKey)。
+// 小键盘键不给 accelerator(VSCode keyCodes.ts toElectronAccelerator 同):Electron 能解析 num0,但 macOS 上 Chromium 把它换成
+// NSMenuItem 的 keyEquivalent "0"(platform_accelerator_cocoa.mm 不带 NSEventModifierFlagNumericPad),菜单显示成 ⌘0,且主键盘的
+// ⌘0 在 renderer 没处理时(终端里让出、popout 子窗不分发的地方)也会触发该项 —— 键位改写进标签(VSCode menubar.ts withKeybinding
+// 的非原生键位:「重置缩放 [⌘NumPad0]」),键本身由 renderer 的快捷键分发处理。
 // BDD: src/__tests__/app-menu-bar/
 
 import { isMenuCommandId, MENU_HOTKEY_MAX, type MenuCommandId } from '../shared/window-channels';
@@ -36,7 +40,7 @@ function acceleratorKey(key: string): string | undefined {
   if (Object.hasOwn(NAMED_KEYS, key)) return NAMED_KEYS[key];
   if (/^[a-z0-9]$/.test(key)) return key.toUpperCase();
   if (/^f([1-9]|1[0-9]|2[0-4])$/.test(key)) return key.toUpperCase();
-  if (/^numpad[0-9]$/.test(key)) return `num${key.slice('numpad'.length)}`;
+  // 小键盘键:见文件头,不作 accelerator(走 hotkeyMenuLabel)
   return PUNCTUATION.has(key) ? key : undefined;
 }
 
@@ -55,6 +59,23 @@ export function hotkeyToAccelerator(canonical: string, isMac: boolean): string |
   }
   const k = acceleratorKey(key);
   return k === undefined ? undefined : [...out, k].join('+');
+}
+
+// 标签里的键位文字(同 renderer formatHotkey:mac ⌃⌥⇧⌘ 紧排,其它 Ctrl+Alt+Shift+Win;小键盘键 = VSCode uiLabel NumPad0 / NumPad_Add)。
+const LABEL_ORDER = ['ctrl', 'alt', 'shift', 'meta'] as const;
+const MAC_LABELS: Readonly<Record<string, string>> = { ctrl: '⌃', alt: '⌥', shift: '⇧', meta: '⌘' };
+const OTHER_LABELS: Readonly<Record<string, string>> = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', meta: 'Win' };
+
+/** Electron 菜单表示不了、只能写进标签的键位(小键盘键)的显示文字;其它(可作 accelerator / 无法表示)→ undefined。 */
+export function hotkeyMenuLabel(canonical: string, isMac: boolean): string | undefined {
+  const parts = canonical.split('+');
+  const key = parts.pop() ?? '';
+  const m = /^numpad(?:([0-9])|_([a-z]+))$/.exec(key);
+  if (!m || parts.some((mod) => !Object.hasOwn(MAC_LABELS, mod))) return undefined;
+  const names = isMac ? MAC_LABELS : OTHER_LABELS;
+  const mods = LABEL_ORDER.filter((mod) => parts.includes(mod)).map((mod) => names[mod]!);
+  const keyLabel = m[1] !== undefined ? `NumPad${m[1]}` : `NumPad_${m[2]!.charAt(0).toUpperCase()}${m[2]!.slice(1)}`;
+  return [...mods, keyLabel].join(isMac ? '' : '+');
 }
 
 let current: ReadonlyMap<MenuCommandId, string> = new Map();
@@ -77,4 +98,15 @@ export function setMenuKeybindings(raw: Readonly<Record<string, unknown>>): bool
 export function menuAcceleratorOf(id: MenuCommandId, isMac: boolean = process.platform === 'darwin'): string | undefined {
   const hotkey = current.get(id);
   return hotkey === undefined ? undefined : hotkeyToAccelerator(hotkey, isMac);
+}
+
+/** 菜单命令要写进标签的键位(当前生效键位是小键盘键时;否则 undefined)。 */
+export function menuKeyLabelOf(id: MenuCommandId, isMac: boolean = process.platform === 'darwin'): string | undefined {
+  const hotkey = current.get(id);
+  return hotkey === undefined ? undefined : hotkeyMenuLabel(hotkey, isMac);
+}
+
+/** 菜单项标签带上非原生键位(VSCode menubar.ts withKeybinding:`标签 [键位]`)。 */
+export function withMenuKeyLabel(label: string, keyLabel: string | undefined): string {
+  return keyLabel ? `${label} [${keyLabel}]` : label;
 }

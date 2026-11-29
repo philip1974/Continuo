@@ -16,7 +16,7 @@ import {
 } from 'electron';
 import type { MainT } from './i18n';
 import { sendMenuCommand } from './lib/menu-command';
-import { menuAcceleratorOf } from './menu-keybindings';
+import { menuAcceleratorOf, menuKeyLabelOf, withMenuKeyLabel } from './menu-keybindings';
 import type { MenuCommandId } from '../shared/window-channels';
 import {
   isEditorContextMenuKind,
@@ -39,6 +39,7 @@ export function buildEditContextMenuTemplate(
   editorKind: EditorContextMenuKind | null = null,
   run: RunEditorMenuCommand = () => undefined,
   acceleratorOf: (id: MenuCommandId) => string | undefined = (id) => menuAcceleratorOf(id),
+  keyLabelOf: (id: MenuCommandId) => string | undefined = (id) => menuKeyLabelOf(id),
 ): MenuItemConstructorOptions[] {
   const { editFlags } = params;
   const copy: MenuItemConstructorOptions = {
@@ -49,7 +50,9 @@ export function buildEditContextMenuTemplate(
   if (params.isEditable && editorKind !== null) {
     const command = (id: MenuCommandId, label: string): MenuItemConstructorOptions => {
       const accelerator = acceleratorOf(id);
-      return { id, label, ...(accelerator ? { accelerator, registerAccelerator: false } : {}), click: () => run(id) };
+      return accelerator
+        ? { id, label, accelerator, registerAccelerator: false, click: () => run(id) }
+        : { id, label: withMenuKeyLabel(label, keyLabelOf(id)), click: () => run(id) };
     };
     return [
       ...(editorKind === 'code-definition'
