@@ -12,7 +12,7 @@ import { CellSelection } from '@milkdown/kit/prose/tables';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { configureMarkdownStyle, withSingleLineCells } from '../../panels/Editor/milkdown-markdown-style';
 import { configureMarkdownMath } from '../../panels/Editor/milkdown-math';
-import { configureSourceBlocks } from '../../panels/Editor/milkdown-source-blocks';
+import { columnMap, configureSourceBlocks } from '../../panels/Editor/milkdown-source-blocks';
 import { markdownWritingKeys } from '../../panels/Editor/milkdown-writing-keys';
 import {
   cellAlignmentFromDom,
@@ -143,6 +143,83 @@ describe('格内粘贴:压成一段行内内容,保存后表格结构不变(B1)'
   });
 });
 
+function tableCount(doc: PmNode): number {
+  let n = 0;
+  doc.descendants((node) => {
+    if (node.type.name === 'table') n += 1;
+    return node.type.name !== 'table';
+  });
+  return n;
+}
+
+// 第七十三轮审计 A2:格内粘贴表格 / 分隔线此前落到默认粘贴,把原表从光标处拆成多张
+describe('格内粘贴表格:按格子覆盖 / 扩展原表,不拆表(A2)', () => {
+  const sheets =
+    '<google-sheets-html-origin><style type="text/css"><!--td {border: 1px solid #cccccc;}--></style>' +
+    '<table xmlns="http://www.w3.org/1999/xhtml" cellspacing="0" cellpadding="0" dir="ltr" border="1" data-sheets-root="1">' +
+    '<colgroup><col width="100"/><col width="100"/></colgroup><tbody>' +
+    '<tr style="height:21px;"><td style="overflow:hidden;padding:2px 3px">X</td><td>Y<br>Z</td></tr>' +
+    '<tr><td>P</td><td><b>Q</b></td></tr></tbody></table></google-sheets-html-origin>';
+  const cases: ReadonlyArray<readonly [string, Record<string, string>]> = [
+    ['Google Sheets 风格 HTML(无表头行)', { 'text/html': sheets, 'text/plain': 'X\tY Z\nP\tQ' }],
+    ['普通 HTML 表格', { 'text/html': '<table><tr><th>X</th><th>Y Z</th></tr><tr><td>P</td><td>Q</td></tr></table>', 'text/plain': 'X Y Z P Q' }],
+    ['Markdown 表格源码文本', { 'text/plain': '| X | Y Z |\n| --- | --- |\n| P | Q |' }],
+    ['随附高亮 HTML 的 Markdown 表格源码', { 'text/plain': '| X | Y Z |\n|---|---|\n| P | Q |', 'text/html': '<div><span>| X | Y Z |</span><br><span>|---|---|</span></div>' }],
+  ];
+  for (const [name, data] of cases) {
+    it(`${name} → 从所在格起覆盖,多出的行扩出来;仍是一张表;保存 / 重开一致`, async () => {
+      const { crepe, view } = await open(DOC);
+      caretAfter(view, 'banana');
+      paste(view, data);
+      expect(tableCount(view.state.doc)).toBe(1);
+      const editorRows = rows(view.state.doc);
+      expect(editorRows).toEqual([
+        ['Name', 'Value'],
+        ['apple', '100'],
+        ['X', 'Y Z'],
+        ['P', 'Q'],
+      ]);
+      const saved = crepe.getMarkdown();
+      expect(saved).toContain('| Name | Value |\n| --- | --- |\n| apple | 100 |\n');
+      expect(saved.endsWith('\n\ntail\n')).toBe(true);
+      expect(await reopenRows(saved)).toEqual(editorRows);
+    });
+  }
+
+  it('超出原表的列扩出来(新列无对齐);粘到表头行的格是表头格;原列对齐不变', async () => {
+    const { crepe, view } = await open('| a | b |\n| :-: | - |\n| 1 | 2 |\n');
+    caretAfter(view, 'b');
+    paste(view, { 'text/plain': '| H1 | H2 |\n| - | - |\n| v1 | v2 |' });
+    expect(tableCount(view.state.doc)).toBe(1);
+    expect(rows(view.state.doc)).toEqual([
+      ['a', 'H1', 'H2'],
+      ['1', 'v1', 'v2'],
+    ]);
+    const header = view.state.doc.firstChild!.firstChild!;
+    header.forEach((cell) => expect(cell.type.name).toBe('table_header'));
+    // 粘完光标在最后一格末尾(不是格选区:接着打字不清掉其余格子)
+    expect(view.state.selection).toBeInstanceOf(TextSelection);
+    type(view, 'Z');
+    expect(rows(view.state.doc)[1]).toEqual(['1', 'v1', 'v2Z']);
+    const delim = crepe.getMarkdown().split('\n')[1]!.replace(/ /g, '').replace(/-+/g, '-');
+    expect(delim).toBe('|:-:|-|-|');
+  });
+
+  it('分隔线 `---` → 作文字插入格内(不拆表);只有 <hr> 没有纯文本 → 吞掉不改文档', async () => {
+    const { crepe, view } = await open(DOC);
+    caretAfter(view, 'apple');
+    paste(view, { 'text/plain': '---' });
+    expect(tableCount(view.state.doc)).toBe(1);
+    expect(rows(view.state.doc)[1]).toEqual(['apple---', '100']);
+    expect(await reopenRows(crepe.getMarkdown())).toEqual(rows(view.state.doc));
+    const b = await open(DOC);
+    caretAfter(b.view, 'apple');
+    const before = b.view.state.doc;
+    paste(b.view, { 'text/html': '<hr>', 'text/plain': '' });
+    expect(b.view.state.doc).toBe(before);
+  });
+});
+
 describe('序列化保护:单元格文字里的换行写成空格,表格行不被拆断(B1)', () => {
   it('格内文字带换行(非粘贴来源)→ 保存成空格;分隔行原样;重开行列不变', async () => {
     const { crepe, view } = await open(DOC);
@@ -170,6 +247,68 @@ describe('序列化保护:单元格文字里的换行写成空格,表格行不�
     expect(JSON.stringify(tree)).toContain('"value":"c \\n d"');
     const plain = { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: 'x' }] }] };
     expect(withSingleLineCells(plain as never)).toBe(plain);
+  });
+});
+
+/** 第一个行内公式的值。 */
+function mathValues(doc: PmNode): string[] {
+  const out: string[] = [];
+  doc.descendants((n) => {
+    if (n.type.name === 'math_inline') out.push(String(n.attrs.value));
+  });
+  return out;
+}
+
+// 第七十三轮审计 A1:格内有一处写不回去(`$|x|$`、跨行公式 / 行内 HTML)→ 此前整张表写回原文,此后整张表的改动静默丢失
+describe('格内公式 / 行内 HTML:`|` 转义、换行写成空格,整张表的改动都保存(A1)', () => {
+  it('原文 `$\\|x\\|$`:格内公式值是 `|x|`(GFM 格内竖线转义,同 GitHub);改别的格 → 公式原样、改动保存', async () => {
+    const md = '| A | B |\n| --- | --- |\n| $\\|x\\|$ | 123 |\n\ntail\n';
+    const { crepe, view } = await open(md);
+    expect(mathValues(view.state.doc)).toEqual(['|x|']);
+    expect(crepe.getMarkdown()).toBe(md);
+    caretAfter(view, '123');
+    type(view, '4');
+    expect(crepe.getMarkdown()).toBe('| A | B |\n| --- | --- |\n| $\\|x\\|$ | 1234 |\n\ntail\n');
+  });
+
+  it('格内粘贴 `$|x|$` 后在另一格打字 → 保存成 `$\\|x\\|$`,两处改动都在、表格结构不变,重开一致', async () => {
+    const { crepe, view } = await open(DOC);
+    caretAfter(view, 'apple');
+    paste(view, { 'text/plain': '$|x|$' });
+    caretAfter(view, 'banana');
+    type(view, 'XYZ');
+    const saved = crepe.getMarkdown();
+    expect(saved).toBe('# T\n\n| Name | Value |\n| --- | --- |\n| apple$\\|x\\|$ | 100 |\n| bananaXYZ | 200 |\n\ntail\n');
+    const b = await open(saved);
+    expect(rows(b.view.state.doc)).toEqual(rows(view.state.doc));
+    expect(mathValues(b.view.state.doc)).toEqual(['|x|']);
+  });
+
+  it('格内粘贴跨行公式 / 跨行行内 HTML → 值里的换行写成空格;另一格的改动同样保存', async () => {
+    for (const [pasted, cell] of [
+      ['p $a\n+b$ q', 'applep $a +b$ q'],
+      ['a <span\nclass="x">b</span> c', 'applea <span class="x">b</span> c'],
+      ['<b title="u|v">w</b>', 'apple<b title="u\\|v">w</b>'],
+    ] as const) {
+      const { crepe, view } = await open(DOC);
+      caretAfter(view, 'apple');
+      paste(view, { 'text/plain': pasted });
+      caretAfter(view, 'banana');
+      type(view, 'XYZ');
+      const saved = crepe.getMarkdown();
+      expect(saved).toBe(`# T\n\n| Name | Value |\n| --- | --- |\n| ${cell} | 100 |\n| bananaXYZ | 200 |\n\ntail\n`);
+      expect(await reopenRows(saved)).toEqual(rows(view.state.doc));
+    }
+  });
+
+  it('withSingleLineCells:格内公式 / 行内代码 / 行内 HTML 的换行同样写成空格(公式原文作废)', () => {
+    const cell = (child: object) => ({ type: 'table', children: [{ type: 'tableRow', children: [{ type: 'tableCell', children: [child] }] }] });
+    for (const type of ['inlineMath', 'inlineCode', 'html']) {
+      const tree = { type: 'root', children: [cell({ type, value: 'a\n b', data: { continuoRaw: '$a\n b$' } })] };
+      const out = JSON.stringify(withSingleLineCells(tree as never));
+      expect(out).toContain('"value":"a b"');
+      expect(out).not.toContain('$a\\n b$');
+    }
   });
 });
 
@@ -246,6 +385,29 @@ describe('行列快捷键(B6)', () => {
     expect(crepe.getMarkdown()).toContain('| Name |');
   });
 
+  // 第七十三轮审计 A3:删除后光标此前用删除后映射的位置 —— 删末行时落到表格后面
+  it('删行后光标在下一行同列(删末行 → 上一行同列);删列后留在同一行相邻列(删最后一列 → 左侧列)', async () => {
+    const md = '| a | b | c |\n| - | - | - |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n| 7 | 8 | 9 |\n\ntail\n';
+    const { view } = await open(md);
+    caretAfter(view, '5');
+    press(view, { key: 'Backspace', ctrlKey: true, shiftKey: true });
+    type(view, 'X');
+    expect(rows(view.state.doc)).toEqual([['a', 'b', 'c'], ['1', '2', '3'], ['7', '8X', '9']]);
+    caretAfter(view, '8X');
+    press(view, { key: 'Backspace', ctrlKey: true, shiftKey: true });
+    type(view, 'Y');
+    expect(rows(view.state.doc)).toEqual([['a', 'b', 'c'], ['1', '2Y', '3']]);
+    expect(view.state.doc.lastChild!.textContent).toBe('tail');
+    caretAfter(view, '2Y');
+    press(view, { key: 'Backspace', ctrlKey: true, altKey: true, shiftKey: true });
+    type(view, 'Z');
+    expect(rows(view.state.doc)).toEqual([['a', 'c'], ['1', '3Z']]);
+    caretAfter(view, '3Z');
+    press(view, { key: 'Backspace', ctrlKey: true, altKey: true, shiftKey: true });
+    type(view, 'W');
+    expect(rows(view.state.doc)).toEqual([['a'], ['1W']]);
+  });
+
   it('⌥⇧⌘→ / ← 在右 / 左插入列:新列不带对齐标记(写成 ---)', async () => {
     const { crepe, view } = await open('| a | b |\n| :-: | --: |\n| 1 | 2 |\n');
     caretAfter(view, '1');
@@ -259,6 +421,38 @@ describe('行列快捷键(B6)', () => {
     ]);
     const lines = crepe.getMarkdown().split('\n');
     expect(lines[1]!.replace(/ /g, '').replace(/-+/g, '-')).toBe('|-|:-:|-|-:|');
+  });
+
+  // 第七十三轮审计 A4:插入 / 删除列、或表格改动的同时前后有块移动 → 此前分隔行整行换成 remark 写法(`:-:` → `:---:`、`---` → `-`)
+  it('插入 / 删除列:未变的列沿用原文分隔行写法,新列 `---`;表格改动 + 前后有块移动时分隔行同样沿用', async () => {
+    const md = '# T\n\n| Name | Value |\n| --- | :-: |\n| apple | 100 |\n| banana | 200 |\n\ntail\n';
+    const a = await open(md);
+    caretAfter(a.view, 'banana');
+    press(a.view, { key: 'ArrowRight', ctrlKey: true, altKey: true, shiftKey: true });
+    type(a.view, 'Q');
+    expect(a.crepe.getMarkdown().split('\n')[3]).toBe('| --- | --- | :-: |');
+    caretAfter(a.view, 'banana');
+    press(a.view, { key: 'ArrowLeft', ctrlKey: true, altKey: true, shiftKey: true });
+    expect(a.crepe.getMarkdown().split('\n')[3]).toBe('| --- | --- | --- | :-: |');
+    const b = await open(md);
+    caretAfter(b.view, 'Name');
+    press(b.view, { key: 'Backspace', ctrlKey: true, altKey: true, shiftKey: true });
+    expect(b.crepe.getMarkdown()).toBe('# T\n\n| Value |\n| :-: |\n| 100 |\n| 200 |\n\ntail\n');
+    // 表格改了一格,再把 tail 移到表格上方:未改的行原样、分隔行 `:-:` 不变
+    const c = await open(md);
+    caretAfter(c.view, 'apple');
+    type(c.view, 'X');
+    caretAfter(c.view, 'tail');
+    press(c.view, { key: 'ArrowUp', altKey: true });
+    expect(c.crepe.getMarkdown()).toBe('# T\n\ntail\n\n| Name | Value |\n| --- | :-: |\n| appleX | 100 |\n| banana | 200 |\n');
+  });
+
+  it('columnMap:列数相同按位置;插入 / 删除列按表头最长公共子序列', async () => {
+    const { view } = await open('| a | b | c |\n| - | - | - |\n| 1 | 2 | 3 |\n\n| a | x | b | c |\n| - | - | - | - |\n| 1 | 9 | 2 | 3 |\n\n| a | c |\n| - | - |\n| 1 | 3 |\n');
+    const [t3, t4, t2] = [view.state.doc.child(0), view.state.doc.child(1), view.state.doc.child(2)];
+    expect(columnMap(t3, t3)).toEqual([0, 1, 2]);
+    expect(columnMap(t3, t4)).toEqual([0, -1, 1, 2]);
+    expect(columnMap(t3, t2)).toEqual([0, 2]);
   });
 
   it('⌥↑ / ⌥⌘↑ 移动行(同源码模式移动行);表头不动,数据行不移进表头;一次撤销还原', async () => {

@@ -48,7 +48,7 @@ import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { dirtyTabsInBatch, nextBatchCloseStep, type BatchClose } from './tab-batch-close';
 import { useStableCallback } from '@/lib/use-stable-callback';
 import { rebindEditorRoots } from './editor-root-registry';
-import { applyEditorWriteBack, EDITOR_DISK_CHANGED, EDITOR_UNTITLED, revertFile } from './editor-file-actions';
+import { applyEditorWriteBack, EDITOR_DISK_CHANGED, EDITOR_UNTITLED, reportUnsavedEdits, revertFile } from './editor-file-actions';
 import { saveTabAs } from './save-as';
 import { editorTabTitle } from './untitled';
 import { openConflictCompare } from './conflict-compare';
@@ -904,6 +904,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         readonly={effective === 'preview'}
         onChange={(md) => updateContent(tabId, md)}
         onWriteBack={(md, base) => applyEditorWriteBack(tabId, md, base)}
+        onUnsavedEdits={(on) => reportUnsavedEdits(tabId, on)}
         onLinkClick={handleLinkClick}
         onViewReady={handleViewReady}
       />

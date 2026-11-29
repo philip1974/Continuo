@@ -184,9 +184,31 @@ export function canonicalInlineMath(value: string): string {
   return seq + padded + seq;
 }
 
-function inlineMathMarkdown(node: MdNode): string | null {
+/**
+ * 表格单元格里的 `\|` → `|`(GFM:格内的竖线须写成 `\|`,行内代码 / 公式里也一样 —— GitHub 先去掉格内竖线的转义再解析行内内容;
+ * 与 mdast-util-gfm-table 对行内代码的处理同一规则:只去 `\|` 的反斜杠,`\\` 原样)。
+ */
+export function unescapeTablePipes(s: string): string {
+  return s.includes('\\') ? s.replace(/\\([\\|])/g, (m: string, c: string) => (c === '|' ? c : m)) : s;
+}
+
+/** 有未转义的 `|`(写进表格单元格会把这一行拆开)。 */
+function hasUnescapedPipe(s: string): boolean {
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === '\\') i += 1;
+    else if (s[i] === '|') return true;
+  }
+  return false;
+}
+
+/** 公式值未变 → 原文;`inTable`:原文在表格单元格里(其中的 `|` 都已转义,值是去掉转义后的)。 */
+function inlineMathMarkdown(node: MdNode, inTable = false): string | null {
   const raw = node.data?.continuoRaw;
-  return typeof raw === 'string' && inlineMathValueFromRaw(raw) === (node.value ?? '') ? raw : null;
+  if (typeof raw !== 'string') return null;
+  const inner = inlineMathValueFromRaw(raw);
+  if (inner === null) return null;
+  if (!inTable) return inner === (node.value ?? '') ? raw : null;
+  return !hasUnescapedPipe(inner) && unescapeTablePipes(inner) === (node.value ?? '') ? raw : null;
 }
 
 function mathBlockInfoFromRaw(raw: string, meta: string | null): MathBlockInfo {
@@ -200,6 +222,7 @@ function mathBlockInfoFromRaw(raw: string, meta: string | null): MathBlockInfo {
 type Handler = (node: MdNode, parent: unknown, state: unknown, info: unknown) => string;
 interface CompileContext {
   stack: MdNode[];
+  data: Record<string, unknown>;
   sliceSerialize(token: unknown): string;
 }
 type ExitHandler = (this: CompileContext, token: unknown) => void;
@@ -247,7 +270,10 @@ const continuoMathRemark = $remark('continuoMath', () => function continuoMath(t
     exit.mathText = function (token) {
       exitText.call(this, token);
       const node = justExited(this);
-      if (node?.type === 'inlineMath') node.data = { ...node.data, continuoRaw: this.sliceSerialize(token) };
+      if (node?.type !== 'inlineMath') return;
+      node.data = { ...node.data, continuoRaw: this.sliceSerialize(token) };
+      // 表格单元格里:公式里的 `\|` 是转义的竖线(同行内代码,见 unescapeTablePipes)
+      if (this.data.inTable && node.value) node.value = unescapeTablePipes(node.value);
     };
     // 公式块直接成为 language=LaTeX 的代码块(Crepe 的转换会丢掉位置与围栏信息),附上源码信息
     exit.mathFlow = function (token) {
@@ -266,7 +292,15 @@ const continuoMathRemark = $remark('continuoMath', () => function continuoMath(t
     if (!handlers?.inlineMath || !handlers.math || !patchOnce(ext)) continue;
     const inline = handlers.inlineMath;
     const flow = handlers.math;
-    handlers.inlineMath = (node, parent, state, info) => inlineMathMarkdown(node) ?? inline(node, parent, state, info);
+    handlers.inlineMath = (node, parent, state, info) => {
+      // 表格单元格里:公式里的 `|` 写成 `\|`(否则把表格行拆开;mdast-util-gfm-table 对行内代码同样处理)
+      const inTable = (state as { stack?: readonly string[] }).stack?.includes('tableCell') === true;
+      const raw = inlineMathMarkdown(node, inTable);
+      if (raw !== null) return raw;
+      const out = inline(node, parent, state, info);
+      // 已转义的 `\|` 不再加(公式里的 `\|` 进表格只能这样写,读回来是 `|`,同 GitHub;不写出拆行的 `\\|`)
+      return inTable ? escapeUnescaped(out, '|') : out;
+    };
     handlers.math = (node, parent, state, info) => {
       let out = flow(node, parent, state, info);
       const m = node.data?.continuoMath as MathBlockInfo | undefined;
@@ -379,7 +413,7 @@ function decideDollarText(root: MdNode, parse: (doc: string) => MdNode): void {
       }
       case 'inlineMath': {
         const start = probe.length;
-        probe += inlineMathMarkdown(node) ?? canonicalInlineMath(node.value ?? '');
+        probe += inlineMathMarkdown(node, root.type === 'tableCell') ?? canonicalInlineMath(node.value ?? '');
         expected.push([start, probe.length]);
         return;
       }

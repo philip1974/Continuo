@@ -12,6 +12,7 @@
 //  - 表格里 Tab:下一格;最后一格 → 在表格末尾加一行并进入其首格(不再由缩进插件在格内插 4 个空格)。⇧Tab:上一格;首格 → 不动。
 //  - 表格、代码块之外的 Tab 不插空格(Crepe 的缩进插件在光标处插 4 个空格,段首的保存成 `&#x20;   `、重新打开就没了;Typora 的 Tab
 //    只是缩进列表):列表项里 → 缩进(sink;缩不进去 —— 首项 / 已到最深 —— 就不动),其余位置不动(按键仍被吞掉,焦点不离开编辑区)。
+//    ⇧Tab 对称:列表项里反缩进(lift),其余位置不动、按键吞掉(此前段落里 ⇧Tab 把焦点移出编辑区;离开编辑区用 F6 / ⇧F6)。
 //  - 表格编辑(格内粘贴压成一行、回车到下一行、行列快捷键、复制格子成 TSV、换格露出)见 milkdown-table-editing;⌥↑ / ⌥↓ 移动块 /
 //    列表项 / 表格行、⌘Enter 切换任务勾选见 milkdown-block-move。
 
@@ -27,7 +28,7 @@ import { AddMarkStep, ReplaceStep } from '@milkdown/kit/prose/transform';
 import { createAutolinkFollower, type ParseMarkdown } from './milkdown-autolink-follow';
 import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/tables';
 import type { EditorView } from '@milkdown/kit/prose/view';
-import { sinkListItem } from '@milkdown/kit/prose/schema-list';
+import { liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
 import { pasteEditorCopyAsMarkdown } from './milkdown-paste';
 import { moveBlock, toggleTaskItem } from './milkdown-block-move';
 import {
@@ -100,14 +101,17 @@ function tableTab(ctx: Ctx, dir: 1 | -1, state: EditorState, dispatch?: EditorVi
   return true;
 }
 
-/** 表格、代码块之外的 Tab:列表项里缩进(缩不进去不动),其余不动;都吞掉按键(不交给插空格的缩进插件)。 */
-function plainTab(ctx: Ctx, state: EditorState, dispatch?: EditorView['dispatch']): boolean {
+/**
+ * 表格、代码块之外的 Tab / ⇧Tab:列表项里缩进 / 反缩进(做不到就不动),其余不动;都吞掉按键(Tab 不交给插空格的缩进插件,
+ * ⇧Tab 不让浏览器把焦点移出编辑区 —— 离开编辑区用 F6 / ⇧F6,同 Tab)。
+ */
+function plainTab(ctx: Ctx, dir: 1 | -1, state: EditorState, dispatch?: EditorView['dispatch']): boolean {
   const { $from } = state.selection;
   if ($from.parent.type.spec.code) return false;
   const item = listItemSchema.type(ctx);
   for (let d = $from.depth; d > 0; d -= 1) {
     if ($from.node(d).type === item) {
-      sinkListItem(item)(state, dispatch);
+      (dir === 1 ? sinkListItem : liftListItem)(item)(state, dispatch);
       return true;
     }
   }
@@ -182,8 +186,8 @@ function pasteUrlAsLink(ctx: Ctx, view: EditorView, event: ClipboardEvent): bool
 function createWritingKeysPlugin(ctx: Ctx): Plugin {
   const keydown = keydownHandler({
     'Mod-k': (_state, _dispatch, view) => (view ? openLinkEditor(ctx, view) : false),
-    Tab: (state, dispatch, view) => tableTab(ctx, 1, state, dispatch, view) || plainTab(ctx, state, dispatch),
-    'Shift-Tab': (state, dispatch, view) => tableTab(ctx, -1, state, dispatch, view),
+    Tab: (state, dispatch, view) => tableTab(ctx, 1, state, dispatch, view) || plainTab(ctx, 1, state, dispatch),
+    'Shift-Tab': (state, dispatch, view) => tableTab(ctx, -1, state, dispatch, view) || plainTab(ctx, -1, state, dispatch),
     Enter: (state, dispatch) => tableEnter(ctx, state, dispatch),
     'Mod-Enter': toggleTaskItem,
     'Mod-Alt-Enter': tableInsertRow(ctx, true),

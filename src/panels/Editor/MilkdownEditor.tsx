@@ -134,6 +134,12 @@ interface MilkdownEditorProps {
   onWriteBack?: (markdown: string, base: string) => void;
   /** 编辑器视图就绪(Crepe 异步创建完成)时回调(EditorPanel 据此收起较大文件的「正在渲染」提示)。 */
   onViewReady?: () => void;
+  /**
+   * 有 / 不再有没能写进 Markdown 的改动时回调(序列化时被改动的表格怎么写都会拆断表格行,写回了该表原文 —— 编辑器里的改动不在
+   * 上抛的内容里;见 milkdown-source-blocks 的 lossy)。只在状态变化时回调;卸载时若仍为 true 回调 false(改动随视图一起没了)。
+   * EditorPanel 据此让 tab 保持未保存并提示一次。BDD: src/__tests__/milkdown-table-editing/
+   */
+  onUnsavedEdits?: (on: boolean) => void;
 }
 
 const TABLE_BUTTON_LABELS: Readonly<Record<string, TranslationKey>> = {
@@ -385,6 +391,7 @@ function CrepeEditor({
   readonly = false,
   onChange,
   onWriteBack,
+  onUnsavedEdits,
   onReady,
   onUnmount,
 }: MilkdownEditorProps & { readonly onReady?: OnEditorReady; readonly onUnmount?: () => void }) {
@@ -394,6 +401,8 @@ function CrepeEditor({
   onChangeRef.current = onChange;
   const onWriteBackRef = useRef(onWriteBack);
   onWriteBackRef.current = onWriteBack;
+  const onUnsavedEditsRef = useRef(onUnsavedEdits);
+  onUnsavedEditsRef.current = onUnsavedEdits;
   const writeBackRef = useRef<WriteBackHandle | null>(null);
   const crepeRef = useRef<Crepe | null>(null);
   // 多个编辑器组时编辑区名称带组号(随拖动换位 / 增删组变化,见 editor-group-number);挂载时取最新值,之后就地更新
@@ -529,6 +538,13 @@ function CrepeEditor({
     // 排期上抛时(updated / 重排)的文档与本轮首次排期时刻:到点时文档又变了 = 用户仍在打字。
     let pendingDoc: PmDoc | null = null;
     let pendingSince = 0;
+    // 最近报告的「有没能写进 Markdown 的改动」(见 onUnsavedEdits)
+    let unsavedReported = false;
+    const reportUnsaved = (on: boolean): void => {
+      if (on === unsavedReported) return;
+      unsavedReported = on;
+      onUnsavedEditsRef.current?.(on);
+    };
 
     // 编辑器当前文档相对 baseDoc 有无尚未上抛的编辑:有 → 推进基线并返回新全文,否则 null。
     // 只差尾部空白不算编辑:挂载期 Milkdown 会给以代码块 / 表格结尾的文档补一个尾随空段落,不是
@@ -544,6 +560,8 @@ function CrepeEditor({
       serializeMs = performance.now() - t0;
       baseDoc = doc;
       baseMarkdown = markdown;
+      // 输出里少了编辑器里的改动(表格写回了原文):即使内容与上次相同也报告,不把文档当作已保存
+      reportUnsaved(sourceBlocks.lossy());
       return prev !== null && markdown.trimEnd() === prev.trimEnd() ? null : markdown;
     };
 
@@ -667,6 +685,7 @@ function CrepeEditor({
         disposed = true;
         if (emitTimer !== null) clearTimeout(emitTimer);
         emitTimer = null;
+        reportUnsaved(false); // 没能写出的改动随视图一起没了,tab 的脏态回到按内容判断
       },
       // 别处(另一编辑器组 / 程序化)改了内容:增量套进视图,基线换成该内容 —— 之后到点的上抛 / 回写按它判定,
       // 不把套用结果再上抛。本视图尚未上抛的输入被覆盖(同此前重挂载;两组在防抖窗口内同时输入时后上抛者覆盖)。

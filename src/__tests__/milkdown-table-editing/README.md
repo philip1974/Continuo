@@ -14,23 +14,44 @@
 - B9:复制多个单元格,纯文本是一格一段。
 - B10(低):粘贴 HTML 表格,每列写成显式左对齐 `:-`(上游 parseDOM 无对齐记成 left,渲染时无对齐也写 `text-align: left`)。
 
+## 背景(第七十三轮审计 A 组)
+
+- A1(数据):格内有一处写不回去(`$|x|$`、跨行行内公式、跨行行内 HTML)→ 整张表写回原文,此后另一格的改动不显示未保存、⌘S 后
+  磁盘仍是原文、切模式后消失。根因:格内公式不转义 `|`;`withSingleLineCells` 只处理文字节点。
+- A2(数据):往格里粘贴表格 / 分隔线 → 落到默认粘贴,原表从光标处拆成多张。
+- A3:⇧⌘⌫ 删最后一行后光标跳出表格(用删除后映射的位置)。
+- A4:插入列、或表格改动的同时前后有块移动 → 分隔行写法被换成 remark 的(`:-:` → `:---:`、`---` → `-`)。
+- A6:段落里 ⇧Tab 把焦点移出编辑区(见 `editor-markdown-writing-keys`)。
+
 参照:VSCode 无所见即所得表格(源码模式 ⌥↑ / ⌥↓ 移动行是本模块移动行的对照);Typora 表格(⌘Enter 插入行、⇧⌘⌫ 删除行、Tab 加行);
 Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一格只在一行里,`|---|` 无对齐)。
 
 ## 行为
 
-- **格内粘贴**:选区在一个单元格里时,粘贴的纯文本(按 Markdown 解析)/ HTML 压成一段行内内容:段与段、换行处各换成一个空格,列表 /
-  标题等块结构扁平化,加粗 / 行内代码等标记保留。粘贴内容里有表格(从表格 / 电子表格复制的格子)→ 照旧按格子粘贴。表格外粘贴不变。
-- **序列化保护**:单元格文字里的换行(粘贴以外的来源)保存成空格,表格行不被拆断。被改动的表格写回时列数与对齐未变 → 分隔行沿用原文
-  (`---` 不变成 `-`)。所有写法试解析都与当前块不同 → 取块结构不变(块数、类型、表格行列数)的写法;连结构都保不住的被改动表格写回
-  原文(安全网语义「宁可这次改动不落盘,不写出把整张表拆断的源码」;其余块仍按原有安全网用原文写法)。
+- **格内粘贴**:选区在一个单元格里时,粘贴的纯文本(按 Markdown 解析)/ HTML 压成一段行内内容:段与段、换行处(含公式 / 行内 HTML
+  值里的换行)各换成一个空格,列表 / 标题等块结构扁平化,加粗 / 行内代码等标记保留。表格外粘贴不变。
+- **格内粘贴表格**(A2):粘贴内容里有表格 —— HTML 表格(含 Google Sheets 这类没有表头行的 HTML,按 DOM 的 tr / td·th 取格)、
+  Markdown 表格源码文本(也认随附的只是高亮 HTML 的情形)—— 取出各格(每格同样压成一行),从所在格起按格子粘贴(prosemirror-tables
+  `handlePaste` / `insertCells`:覆盖,超出原表的行列扩出来),仍是一张表;落在表头行的格是表头格;各列对齐不变,新列无对齐。
+  压平后什么都没有(分隔线 `---`)→ 照字面插入纯文本(Typora 同);没有纯文本(只有 `<hr>`)→ 吞掉,文档不变。
+- **格内的 `|`**(A1):GFM 格内竖线须写成 `\|`,行内代码 / 公式里也一样(GitHub 先去掉格内竖线的转义再解析行内内容;
+  mdast-util-gfm-table 对行内代码同样处理)。表格单元格里:公式、行内 HTML 解析时 `\|` → `|`(原文 `$\|x\|$` 的值是 `|x|`),
+  写出时未转义的 `|` → `\|`;值未变的公式仍原样写回。公式里本来的 `\|`(范数)在表格里无法表示(同 GitHub),写成 `\|`、读回 `|`。
+- **序列化保护**:单元格里文字 / 行内代码 / 公式 / 行内 HTML 的换行(粘贴以外的来源)保存成空格,表格行不被拆断。被改动的表格写回时
+  分隔行沿用原文(`---` 不变成 `-`):列数与对齐未变 → 整行;插入 / 删除列(A4)→ 按表头配列,未变的列逐列沿用,新列 `---`;
+  表格改动的同时前后有块移动 / 插入(整段走 remark)→ 同样对上原文里的表格按其写法写(未改的行原样)。所有写法试解析都与当前块
+  不同 → 取块结构不变(块数、类型、表格行列数)的写法;连结构都保不住的被改动表格写回原文(不写出把整张表拆断的源码)。
+- **写不出的改动不算已保存**(A1 兜底):写回原文时序列化报告 lossy → MilkdownEditor `onUnsavedEdits(true)` → tab 保持未保存
+  (`unsavedEdits`:内容与磁盘相同也是脏,保存后仍脏),提示一次(三语)「表格中的部分改动无法保存为 Markdown…」;编辑器里的内容
+  不回滚。改动能写出了 / 视图卸载(改动随之没了)/ 外部重载或还原 → 清除。
 - **点击另一个单元格**(构建期补丁):光标放在点击处(posAtCoords,夹在格内段落里),接着打字插入;拖选 / 句柄 / 格选区不受影响。
 - **回车**:到下一行同一列(格末);末行 → 表格末尾加一行(对齐随表头列)并进入同一列;加行与移动同一步撤销。**⌘Enter** 仍是跳出表格
   (表格后新起一段),**⇧Enter** 照旧。
 - **行列快捷键**(只在表格里生效;Typora 的 ⌘Enter 插入行与「⌘Enter 跳出表格」冲突 → 插入行改用 ⌥⌘Enter;避开全局键位:
   ⌥⌘← / → 是切换编辑器标签):
   - ⌥⌘Enter:下方插入行;⌥⇧⌘Enter:上方插入行(表头上方不插);光标进新行同列。
-  - ⇧⌘⌫:删除所在行(同 Typora;表头、唯一的数据行不删);⌥⇧⌘⌫:删除所在列(唯一的列不删)。
+  - ⇧⌘⌫:删除所在行(同 Typora;表头、唯一的数据行不删 —— Milkdown 的表格须至少一行数据);光标进顶上来的下一行同列,删的是
+    末行 → 上一行同列(A3)。⌥⇧⌘⌫:删除所在列(唯一的列不删);光标留在同一行的相邻列(删最后一列 → 左侧列)。
   - ⌥⇧⌘→ / ←:右 / 左插入列,新列无对齐标记(`---`)。
   - ⌥↑ / ⌥↓、⌥⌘↑ / ⌥⌘↓:所在行上移 / 下移(表头不动,数据行不移进表头;一次撤销还原)。见 `milkdown-list-keys`。
   - Windows / Linux 上 ⌘ = Ctrl。
@@ -46,18 +67,21 @@ Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一�
 
 | File | 覆盖 |
 |---|---|
-| `table-editing.spec.tsx` | 真实 Crepe(jsdom,MilkdownEditor 同配置):三种格内粘贴(编辑器 / 保存 / 重开行列一致,分隔行原样)、标记保留、含表格的粘贴不压平、表格外粘贴照旧;格内换行的序列化保护与 `withSingleLineCells`;回车下一行 / 末行加行 / 撤销、⌘Enter 跳出;行列快捷键(插入行上 / 下、删除行 / 列的边界、插入列无对齐、移动行 / 表头不动 / 撤销);TSV 复制;HTML 表格对齐、`cellAlignmentFromDom`、渲染不写 text-align;宽表样式与换格露出 |
+| `table-editing.spec.tsx` | 真实 Crepe(jsdom,MilkdownEditor 同配置):格内粘贴表格(Sheets 风格 HTML / 普通 HTML / Markdown 源码 / 带高亮 HTML 的源码:覆盖 + 扩行扩列、表头格、对齐)、`---` 与 `<hr>`;格内公式 / 行内 HTML 的 `\|` 往返与换行、另一格改动保存;删行 / 删列后光标;插入 / 删除列与块移动时分隔行沿用、`columnMap`;三种格内粘贴(编辑器 / 保存 / 重开行列一致,分隔行原样)、标记保留、含表格的粘贴不压平、表格外粘贴照旧;格内换行的序列化保护与 `withSingleLineCells`;回车下一行 / 末行加行 / 撤销、⌘Enter 跳出;行列快捷键(插入行上 / 下、删除行 / 列的边界、插入列无对齐、移动行 / 表头不动 / 撤销);TSV 复制;HTML 表格对齐、`cellAlignmentFromDom`、渲染不写 text-align;宽表样式与换格露出 |
+| `unsaved-edits.spec.tsx` | 写不出的表格改动:序列化写回原文并报告 lossy、编辑器内容不回滚;MilkdownEditor `onUnsavedEdits`(上抛内容未变也回调,卸载回调 false);store `setUnsavedEdits`(内容同磁盘仍脏、保存后仍脏、清除、重载丢弃);`reportUnsavedEdits` 提示一次与三语文案 |
 | `table-block-patches.spec.tsx` | milkdown-patched project(打过补丁的真实 Crepe,经 MilkdownEditor 挂载):点击另一格光标在点击处;按钮 / 句柄名称;detail = 0 的 click 执行、鼠标 click 不重复;补丁锚点守护与接线 |
-| `tests/e2e/markdown-table-editing.spec.ts` | 真实 Electron:三种格内粘贴后保存重开表格结构不变;点击另一格打字不替换整格;回车下一行;宽表格横向滚动与 Tab 露出 |
+| `tests/e2e/markdown-table-editing.spec.ts` | 真实 Electron:`$|x|$` 格 + 另一格打字保存后两处都在、结构不变;格内粘贴 HTML 表格不拆表、删末行后光标在上一行;段落 ⇧Tab 焦点不离开;三种格内粘贴后保存重开表格结构不变;点击另一格打字不替换整格;回车下一行;宽表格横向滚动与 Tab 露出 |
 
 ## Modules
 
 | File | Role |
 |---|---|
-| `src/panels/Editor/milkdown-table-editing.ts` | 格内粘贴压平、回车、行列命令、TSV、换格露出 |
+| `src/panels/Editor/milkdown-table-editing.ts` | 格内粘贴压平 / 按格粘贴表格、回车、行列命令(删除后光标)、TSV、换格露出 |
+| `src/panels/Editor/milkdown-math.ts` | 格内公式 `\|` 的解析 / 写出(`unescapeTablePipes`) |
+| `src/panels/Editor/MilkdownEditor.tsx`、`editor-file-actions.ts`(`reportUnsavedEdits`)、`src/stores/editor.store.ts`(`unsavedEdits`) | 写不出的改动保持未保存并提示 |
 | `src/panels/Editor/milkdown-writing-keys.ts` | 键位与 handlePaste / clipboardTextSerializer / 插件视图接线(排在所有插件最前) |
-| `src/panels/Editor/milkdown-markdown-style.ts` | `withSingleLineCells`(序列化前格内换行 → 空格) |
-| `src/panels/Editor/milkdown-source-blocks.ts` | 分隔行沿用原文、结构不变优先、表格结构保不住写回原文 |
+| `src/panels/Editor/milkdown-markdown-style.ts` | `withSingleLineCells`(序列化前格内换行 → 空格,含公式 / 行内代码 / HTML)、格内行内 HTML 的 `\|` |
+| `src/panels/Editor/milkdown-source-blocks.ts` | 分隔行沿用原文(逐列 `columnMap`、整段 remark 里的表格)、结构不变优先、表格结构保不住写回原文并报告 lossy |
 | `src/panels/Editor/milkdown-paste.ts` | 单元格 parseDOM / toDOM 的对齐(`tableCellAlignmentSchema` / `tableHeaderAlignmentSchema`) |
 | `scripts/vite-milkdown-link-href.ts` | table-block 构建期补丁(点击放光标、按钮名称与键盘激活) |
 | `src/styles/milkdown-font-override.css` | `.table-wrapper` 横向滚动 |

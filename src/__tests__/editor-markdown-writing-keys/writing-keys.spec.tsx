@@ -239,6 +239,21 @@ describe('表格里 Tab / ⇧Tab', () => {
     press(view, { key: 'Tab' });
     expect(crepe.getMarkdown()).toBe('- one\n  - two\n');
   });
+
+  // 第七十三轮审计 A6:段落里 ⇧Tab 不再把焦点移出编辑区(与 Tab 对称吞掉;离开编辑区用 F6 / ⇧F6)
+  it('表格、列表之外的 ⇧Tab 被吞掉(不移走焦点、不改文档);列表项里 ⇧Tab 反缩进', async () => {
+    const { crepe, view } = await open('para one\n');
+    select(view, posOf(view, 'one'));
+    const before = view.state.doc;
+    expect(press(view, { key: 'Tab', shiftKey: true }).defaultPrevented).toBe(true);
+    expect(view.state.doc).toBe(before);
+    expect(press(view, { key: 'Tab' }).defaultPrevented).toBe(true);
+    expect(crepe.getMarkdown()).toBe('para one\n');
+    const b = await open('- one\n  - two\n');
+    select(b.view, posOf(b.view, 'two'));
+    expect(press(b.view, { key: 'Tab', shiftKey: true }).defaultPrevented).toBe(true);
+    expect(b.crepe.getMarkdown()).toBe('- one\n- two\n');
+  });
 });
 
 // 第五十二轮审计 A2:在空格前回车拆段 → 新段段首空白去掉(不保存成 `&#x20;tail`)

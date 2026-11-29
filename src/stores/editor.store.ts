@@ -77,8 +77,14 @@ export interface EditorTab {
   readonly content: string;
   /** 上次磁盘内容(dirty 比对依据). */
   readonly originalContent: string;
-  /** = content !== originalContent. */
+  /** = content !== originalContent || unsavedEdits. */
   readonly dirty: boolean;
+  /**
+   * 编辑器里有没能写进 content 的改动(Markdown 编辑模式:被改动的表格怎么写都会拆断表格行,序列化写回了该表原文 —— 见
+   * milkdown-source-blocks 的 lossy)。为 true 时 tab 保持脏(content 与磁盘相同也不算已保存,保存后仍脏)。只由 setUnsavedEdits
+   * 置位;外部重载 / 还原(丢弃改动)清除。runtime only。BDD: src/__tests__/milkdown-table-editing/
+   */
+  readonly unsavedEdits?: boolean;
   /**
    * 外部重载计数:仅 reloadFromDisk(外部进程改文件后同步)递增。用户输入 / 保存
    * **不**动它。Milkdown 视图 defaultValue 只在 mount 时读、靠 key remount 刷新,
@@ -819,6 +825,8 @@ type EditorState = {
   switchTab: (id: string, opts?: EditorFocusOpts) => void;
   /** 编辑器 onChange 时调用;dirty 自动比对. */
   updateContent: (id: string, content: string) => void;
+  /** 编辑器报告有 / 没有没能写进内容的改动(见 EditorTab.unsavedEdits);dirty 随之重算。 */
+  setUnsavedEdits: (id: string, on: boolean) => void;
   /**
    * 保存成功后调用。`savedContent` 是实际写盘的内容快照:
    *   - 期间无并发编辑(cur.content === savedContent)→ originalContent ← savedContent,
@@ -1812,7 +1820,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         return replaceTabBumpingChrome(s, idx, kept);
       }
       // 基线已不是自己写盘的内容 → 保存记录失效;读到了磁盘内容 → 文件存在,清除已删除标记
-      const { savedGen: _staleSave, orphaned: _exists, ...rest } = base;
+      // 换成磁盘内容 = 编辑器里没能写出的改动也一并丢弃
+      const { savedGen: _staleSave, orphaned: _exists, unsavedEdits: _dropped, ...rest } = base;
       const next: EditorTab = {
         ...rest,
         content,
@@ -1894,10 +1903,25 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const next = withDirtyGen(cur, {
         ...cur,
         content,
-        dirty: content !== cur.originalContent,
+        dirty: content !== cur.originalContent || cur.unsavedEdits === true,
         milkdownUnsafe: computeMilkdownUnsafe(cur.filePath, content), // perf P4
       });
       // perf P12/P14:持续在已脏 tab 输入(dirty 恒 true、unsafe 不变)不 bump → header selector O(1) 跳过。
+      return replaceTabBumpingChrome(s, idx, next);
+    }),
+
+  setUnsavedEdits: (id, on) =>
+    set((s) => {
+      const idx = findEditorTabIndexById(s.tabs, id);
+      if (idx < 0) return s;
+      const cur = s.tabs[idx]!;
+      if ((cur.unsavedEdits === true) === on) return s;
+      const { unsavedEdits: _prev, ...rest } = cur;
+      const next = withDirtyGen(cur, {
+        ...rest,
+        ...(on ? { unsavedEdits: true } : {}),
+        dirty: cur.content !== cur.originalContent || on,
+      });
       return replaceTabBumpingChrome(s, idx, next);
     }),
 
@@ -1910,7 +1934,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       // 仍与磁盘一致":写盘 await 期间并发键入会让 cur.content 领先 savedContent,
       // 此时必须保留 dirty,否则那段增量既没落盘又不再触发 autosave → 静默丢失。
       const onDisk = savedContent ?? cur.content;
-      const dirty = cur.content !== onDisk;
+      // 编辑器里还有没能写进内容的改动(unsavedEdits):写了盘也仍脏
+      const dirty = cur.content !== onDisk || cur.unsavedEdits === true;
       if (
         cur.originalContent === onDisk &&
         cur.dirty === dirty &&

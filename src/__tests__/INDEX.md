@@ -1584,6 +1584,7 @@
 
 - [`table-block-patches.spec.tsx`](./milkdown-table-editing/table-block-patches.spec.tsx)
 - [`table-editing.spec.tsx`](./milkdown-table-editing/table-editing.spec.tsx)
+- [`unsaved-edits.spec.tsx`](./milkdown-table-editing/unsaved-edits.spec.tsx)
 
 ## [ndjson-line-decoder (E135)](./ndjson-line-decoder/README.md)
 

@@ -162,3 +162,65 @@ test('宽表格:表格自己横向滚动(整篇不横移),Tab 到最后一列时
   for (let i = 0; i < cols - 1; i += 1) await window.keyboard.press('Tab');
   await expect.poll(info).toMatchObject({ docScroll: 0, lastVisible: true });
 });
+
+// 第七十三轮审计 A1:格内 `$|x|$` 此前写不回去 → 整张表写回原文,另一格的改动保存后丢失
+test('格内粘贴 `$|x|$` 后在另一格打字:保存后两处都在、表格结构不变;重开一致', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'math.md', TABLE_DOC);
+  await caretAtEnd(window, window.locator(`${PM} td`, { hasText: /^apple$/ }));
+  await paste(window, { 'text/plain': '$|x|$' });
+  await caretAtEnd(window, window.locator(`${PM} td`, { hasText: /^banana$/ }));
+  await window.keyboard.type('XYZ');
+  await save(window);
+  await expect
+    .poll(() => readFile(file, 'utf8'))
+    .toBe(['# T', '', '| Name | Value |', '| --- | --- |', '| apple$\\|x\\|$ | 100 |', '| bananaXYZ | 200 |', '', 'tail', ''].join('\n'));
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  await expect.poll(async () => (await tableRows(window)).map((r) => r.length)).toEqual([2, 2, 2]);
+  await expect.poll(async () => (await tableRows(window))[2]).toEqual(['bananaXYZ', '200']);
+});
+
+// 第七十三轮审计 A2 / A3:格内粘贴表格此前把原表拆成多张;删末行后光标跳出表格
+test('格内粘贴 HTML 表格按格覆盖、不拆表,光标在最后一格;⇧⌘⌫ 删末行后光标在上一行同列', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'paste-table.md', TABLE_DOC);
+  await caretAtEnd(window, window.locator(`${PM} td`, { hasText: /^banana$/ }));
+  await paste(window, {
+    'text/html': '<table><tbody><tr><td>X</td><td>Y</td></tr><tr><td>P</td><td>Q</td></tr></tbody></table>',
+    'text/plain': 'X\tY\nP\tQ',
+  });
+  await expect(window.locator(`${PM} table.children`)).toHaveCount(1);
+  await expect.poll(() => tableRows(window)).toEqual([
+    ['Name', 'Value'],
+    ['apple', '100'],
+    ['X', 'Y'],
+    ['P', 'Q'],
+  ]);
+  // 粘完光标在最后一格末尾(不是格选区:接着打字不清掉其余格子)
+  await window.keyboard.type('2');
+  await expect.poll(() => tableRows(window)).toEqual([
+    ['Name', 'Value'],
+    ['apple', '100'],
+    ['X', 'Y'],
+    ['P', 'Q2'],
+  ]);
+  await window.keyboard.press('ControlOrMeta+Shift+Backspace');
+  await window.keyboard.type('!');
+  await expect.poll(() => tableRows(window)).toEqual([
+    ['Name', 'Value'],
+    ['apple', '100'],
+    ['X', 'Y!'],
+  ]);
+  await save(window);
+  await expect
+    .poll(() => readFile(file, 'utf8'))
+    .toBe(['# T', '', '| Name | Value |', '| --- | --- |', '| apple | 100 |', '| X | Y! |', '', 'tail', ''].join('\n'));
+});
+
+// 第七十三轮审计 A6:段落里 ⇧Tab 此前把焦点移出编辑区
+test('段落里 ⇧Tab:焦点留在编辑区,文档不变', async ({ window, workspaceRoot }) => {
+  await openInEdit(window, workspaceRoot, 'stab.md', 'para one\n');
+  await caretAtEnd(window, window.locator(`${PM} p`, { hasText: /^para one$/ }));
+  await window.keyboard.press('Shift+Tab');
+  await window.keyboard.type('Z');
+  await expect(window.locator(`${PM} p`)).toHaveText(['para oneZ']);
+  await expect.poll(() => window.evaluate(() => !!document.activeElement?.closest('.ProseMirror'))).toBe(true);
+});

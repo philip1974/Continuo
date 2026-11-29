@@ -39,6 +39,8 @@ import { readEncodingOf, readOptionsForTab, tabEncodingOf } from './editor-encod
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { editorGroupForOpen } from './editor-open-group';
+import { notify } from '@/notifications/notify';
+import { t as translate } from '@/i18n';
 
 /** renderer 内部错误码:保存时发现磁盘已被外部修改(未覆盖)。EditorPanel 据此弹覆盖确认,dirty-close 单独计数。 */
 export const EDITOR_DISK_CHANGED = 'EDITOR_DISK_CHANGED';
@@ -446,6 +448,15 @@ async function reloadTabFromDisk(
     ...(pinEncoding && { pinEncoding: true }),
   });
   return { ok: true, data: undefined };
+}
+
+/**
+ * Markdown 编辑模式报告有 / 没有没能写进 Markdown 的改动(被改动的表格怎么写都会拆断表格行,写回了原文;见 MilkdownEditor
+ * onUnsavedEdits):tab 保持未保存(保存后仍脏,不把文档当作已保存),出现时提示一次。BDD: src/__tests__/milkdown-table-editing/
+ */
+export function reportUnsavedEdits(tabId: string, on: boolean): void {
+  useEditorStore.getState().setUnsavedEdits(tabId, on);
+  if (on) notify.warn(translate('panels.editor.md.table.unsavedEdits'), { replaceKey: `editor.unsaved-edits:${tabId}` });
 }
 
 /**

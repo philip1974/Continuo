@@ -22,7 +22,7 @@ import { remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark';
 import { remarkGFMPlugin } from '@milkdown/kit/preset/gfm';
 import { $remark } from '@milkdown/kit/utils';
 import { gfmLiteralLinkAt, type ParseMarkdown } from './milkdown-autolink-follow';
-import { escapeUnescaped } from './milkdown-math';
+import { escapeUnescaped, unescapeTablePipes } from './milkdown-math';
 
 /** remark-stringify(mdast-util-to-markdown)的风格选项里本模块会设的部分。 */
 export interface MarkdownStyle {
@@ -359,19 +359,34 @@ function withoutEmptyParagraphs(node: MdParent): MdParent {
   return { ...node, children };
 }
 
+/** 按值写出的行内节点(文字、行内代码、公式、行内 HTML):格内的换行原样写出会拆断表格行。 */
+const CELL_VALUE_NODES = new Set(['text', 'inlineCode', 'inlineMath', 'html']);
+
 /**
- * 表格单元格里文字的换行换成空格(原树不动,有改动才返回新树;第七十二轮审计 B1)。GFM 的一格只能在一行里:换行原样写出会把表格行拆断,
- * 重新打开后行列错位。格内粘贴已压成一行(milkdown-table-editing),这里兜底其余来源。
+ * 表格单元格里文字 / 行内代码 / 公式 / 行内 HTML 的换行换成空格(原树不动,有改动才返回新树;第七十二轮审计 B1、第七十三轮 A1)。
+ * GFM 的一格只能在一行里:换行原样写出会把表格行拆断,重新打开后行列错位(此前只处理文字,格内跨行的公式 / 行内 HTML 让整张表
+ * 写不出来)。格内粘贴已压成一行(milkdown-table-editing),这里兜底其余来源。公式的原文随之不用(按新值写)。
  */
 export function withSingleLineCells(node: MdParent, inCell = false): MdParent {
-  const leaf = node as MdParent & { value?: unknown };
-  if (inCell && node.type === 'text' && typeof leaf.value === 'string' && /[\r\n]/.test(leaf.value)) {
-    return { ...node, value: leaf.value.replace(/[ \t]*(?:\r\n|\r|\n)[ \t]*/g, ' ') } as MdParent;
+  const leaf = node as MdParent & { value?: unknown; data?: Record<string, unknown> };
+  if (inCell && CELL_VALUE_NODES.has(node.type) && typeof leaf.value === 'string' && /[\r\n]/.test(leaf.value)) {
+    const value = leaf.value.replace(/[ \t]*(?:\r\n|\r|\n)[ \t]*/g, ' ');
+    const out = { ...leaf, value };
+    if (leaf.data?.continuoRaw !== undefined) out.data = { ...leaf.data, continuoRaw: null };
+    return out as MdParent;
   }
   if (!node.children) return node;
   const cell = inCell || node.type === 'tableCell';
   const children = node.children.map((c) => withSingleLineCells(c, cell));
   return children.every((c, i) => c === node.children![i]) ? node : { ...node, children };
+}
+
+/** 表格单元格里行内 HTML 的 `\|` → `|`(GFM 格内竖线的转义,同公式 / 行内代码,见 unescapeTablePipes)。就地改。 */
+function unescapeCellHtml(node: MdParent, inCell = false): void {
+  const leaf = node as MdParent & { value?: unknown };
+  if (inCell && node.type === 'html' && typeof leaf.value === 'string') leaf.value = unescapeTablePipes(leaf.value);
+  const cell = inCell || node.type === 'tableCell';
+  for (const child of node.children ?? []) unescapeCellHtml(child, cell);
 }
 
 type TextHandler = (node: unknown, parent: unknown, state: unknown, info: { readonly after?: string }) => string;
@@ -412,11 +427,18 @@ const markdownStylePlugin = $remark('continuoMarkdownStyle', () => function cont
   }
   let inferred = false;
   return (tree: MdNode, file: { value?: unknown }) => {
+    unescapeCellHtml(tree as unknown as MdParent);
     if (inferred) return; // 之后的解析(粘贴片段、外部内容同步)不改风格
     inferred = true;
     if (typeof file.value === 'string') Object.assign(settings!, inferMarkdownStyle(tree, file.value));
   };
 });
+
+/** 行内 / 块级 HTML 原样写出;表格单元格里未转义的 `|` 写成 `\|`(否则把表格行拆开;解析时 unescapeCellHtml 去掉)。 */
+function htmlMarkdown(node: unknown, _parent: unknown, state: unknown): string {
+  const value = String((node as { value?: unknown }).value ?? '');
+  return (state as { stack?: readonly string[] }).stack?.includes('tableCell') === true ? escapeUnescaped(value, '|') : value;
+}
 
 /** 在 crepe.create() 之前调用:按初始内容 `source` 配置序列化风格。 */
 export function configureMarkdownStyle(crepe: Crepe, source: string): void {
@@ -426,7 +448,7 @@ export function configureMarkdownStyle(crepe: Crepe, source: string): void {
   editor.config((ctx) => {
     ctx.update(remarkStringifyOptionsCtx, (prev) => {
       const text = (prev.handlers as Record<string, TextHandler> | undefined)?.text;
-      const handlers: Record<string, unknown> = { ...prev.handlers, break: hardBreak };
+      const handlers: Record<string, unknown> = { ...prev.handlers, break: hardBreak, html: htmlMarkdown };
       if (text) {
         handlers.text = (...args: Parameters<TextHandler>) => {
           const out = dropNeedlessEscapes(text(...args), args[3]?.after ?? '');

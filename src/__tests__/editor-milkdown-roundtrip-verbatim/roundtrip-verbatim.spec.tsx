@@ -521,6 +521,8 @@ const BLOCKS: ReadonlyArray<(r: () => number) => string> = [
   (r) => `h1 | h2\n:--|--:\n${sentence(r)} | c`,
   (r) => `|h|i|\n|:-:|-|\n|${sentence(r)}|d|`,
   () => '| Name | Value |\n| ---- | ----- |\n| a    | 1     |',
+  // 格内转义的竖线:公式 / 行内 HTML 里的 `\|`(第七十三轮审计 A1)
+  (r) => `| h1 | h2 |\n| --- | --- |\n| $\\|x\\|$ ${sentence(r)} | <b title="u\\|v">w</b> c |`,
   (r) => `> ${sentence(r)}\n> ${sentence(r)}`,
   () => '```js\nconst a = 1;\n```',
   () => '~~~\nplain\n~~~',

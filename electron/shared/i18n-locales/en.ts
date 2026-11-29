@@ -1016,6 +1016,7 @@ export const en = {
   'panels.editor.md.table.addCol': 'Add column',
   'panels.editor.md.table.colHandle': 'Column options',
   'panels.editor.md.table.rowHandle': 'Row options',
+  'panels.editor.md.table.unsavedEdits': 'Some changes in a table can’t be saved as Markdown. They stay in the editor; the file is kept as unsaved.',
   'panels.editor.md.task.done': 'Task done',
 
   // permissions.* (3)
