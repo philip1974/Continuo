@@ -58,7 +58,8 @@ test('搜索过滤命令(只显匹配项)', async ({ window }) => {
 });
 
 // 保留键归属命令(src/__tests__/reserved-command-hotkeys):转到文件… 显示 ⌘P(Ctrl+P),标「保留键，不可更改」,编辑按钮禁用。
-const GO_TO_FILE_QUERY = 'file';
+// 查询要足够具体:ko / zh 下「file」只经英文别名命中,命中的「File: …」命令一多(faec83fa 起),转到文件… 落在虚拟列表可见行之外
+const GO_TO_FILE_QUERY = 'go to file';
 
 test('转到文件… 行显示 ⌘P + 保留键不可更改,编辑按钮禁用;命令面板显示 ⌘P', async ({ window }) => {
   await openSettingsTab(window, KEYBINDINGS_TAB);

@@ -1,4 +1,4 @@
-// 「通用」tab 的设置项集合:core.general(GeneralTabPlugin 注册的各项)+ core.language-setting(语言)。
+// 「通用」tab 的设置项集合:core.general(GeneralTabPlugin 注册的各项)+ core.language-setting(语言)+ 欢迎页插件的 workbench.startupEditor。
 // 按设置 id 集合比较(每行 SettingItemRow / TrustedDomainsSettingRow 的 data-setting-row),与页内顺序无关;
 // 不数行数 —— 通用页增删设置项时数量断言会过时而不说明差在哪。另断言别页的设置不出现在本页。
 import { test, expect } from './fixtures/electron-app';
@@ -19,6 +19,8 @@ const GENERAL_SETTING_IDS = [
   'workbench.trustedDomains',
   'workbench.statusBar.visible',
   'workbench.activityBar.location',
+  // 270fcd16 欢迎页:启动时显示的编辑器(WelcomePlugin 注册,category general)
+  'workbench.startupEditor',
   'screencastMode.fontSize',
   'screencastMode.verticalOffset',
   'screencastMode.keyboardOverlayTimeout',

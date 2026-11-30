@@ -13,6 +13,7 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 const MORE_ACTIONS = /^(更多操作|More actions|추가 작업)$/;
 const CLOSE_FOLDER = /^(关闭文件夹|Close folder|폴더 닫기)$/;
 const NO_FOLDER_OPEN = /^(未打开文件夹|No folder open|열린 폴더 없음)$/;
+const EXPLORER_SIDEBAR = 'aside[data-workbench-part="sidebar"]';
 
 test('⋯ 关闭文件夹 → explorer.json root=null,recentRoots 仍 [ws1]', async () => {
   test.setTimeout(30_000);
@@ -33,7 +34,8 @@ test('⋯ 关闭文件夹 → explorer.json root=null,recentRoots 仍 [ws1]', as
     await explorerSidebar.getByRole('button', { name: MORE_ACTIONS }).click();
     await win.getByRole('menu').getByRole('menuitem', { name: CLOSE_FOLDER }).click();
 
-    await expect(win.getByText(NO_FOLDER_OPEN)).toBeVisible({
+    // 限定在资源管理器侧栏:状态栏也显示同一文案「未打开文件夹」(faec83fa)
+    await expect(win.locator(EXPLORER_SIDEBAR).getByText(NO_FOLDER_OPEN)).toBeVisible({
       timeout: 5_000,
     });
 

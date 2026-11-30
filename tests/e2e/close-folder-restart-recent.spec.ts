@@ -13,6 +13,7 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 const MORE_ACTIONS = /^(更多操作|More actions|추가 작업)$/;
 const CLOSE_FOLDER = /^(关闭文件夹|Close folder|폴더 닫기)$/;
 const NO_FOLDER_OPEN = /^(未打开文件夹|No folder open|열린 폴더 없음)$/;
+const EXPLORER_SIDEBAR = 'aside[data-workbench-part="sidebar"]';
 const RECENT = /^(最近打开|Recent|최근 열기)$/;
 
 function escapeRegExp(value: string): string {
@@ -42,7 +43,8 @@ test('关 folder + 重启 → EmptyWorkspace 显「最近打开」+ ws', async (
       .getByRole('menu')
       .getByRole('menuitem', { name: CLOSE_FOLDER })
       .click();
-    await expect(win1.getByText(NO_FOLDER_OPEN)).toBeVisible({
+    // 限定在资源管理器侧栏:状态栏也显示同一文案「未打开文件夹」(faec83fa)
+    await expect(win1.locator(EXPLORER_SIDEBAR).getByText(NO_FOLDER_OPEN)).toBeVisible({
       timeout: 5_000,
     });
 
@@ -57,7 +59,7 @@ test('关 folder + 重启 → EmptyWorkspace 显「最近打开」+ ws', async (
     await win2.waitForLoadState('domcontentloaded');
 
     // 仍 EmptyWorkspace
-    await expect(win2.getByText(NO_FOLDER_OPEN)).toBeVisible({
+    await expect(win2.locator(EXPLORER_SIDEBAR).getByText(NO_FOLDER_OPEN)).toBeVisible({
       timeout: 10_000,
     });
     // 「最近打开」 list 含 ws
