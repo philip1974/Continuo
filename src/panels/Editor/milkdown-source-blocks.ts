@@ -1392,11 +1392,25 @@ function recordTyped(typed: Set<string>, tr: Transaction): void {
   });
 }
 
-/** `node`(含自身)各文字块里各二元组的个数。 */
+/**
+ * `node`(含自身)各文字块里各二元组的个数。非文字的行内节点(脚注引用、图片、行内 HTML、公式、换行)隔开两侧的文字、不连成
+ * 二元组:它们读回时可能成了文字(定义没了的脚注引用读回 `[^1]`),两侧之间就不再相邻(第一百零五轮审计 A 组 2)。
+ */
 function gramCounts(node: PmNode, into = new Map<string, number>()): Map<string, number> {
+  const add = (g: string): void => {
+    into.set(g, (into.get(g) ?? 0) + 1);
+  };
   const visit = (block: PmNode): boolean => {
     if (!block.isTextblock) return true;
-    eachGram(block.textContent, (g) => into.set(g, (into.get(g) ?? 0) + 1));
+    let run = '';
+    block.forEach((child) => {
+      if (child.isText) run += child.text;
+      else {
+        eachGram(run, add);
+        run = '';
+      }
+    });
+    eachGram(run, add);
     return false;
   };
   if (visit(node)) node.descendants(visit);
@@ -1411,20 +1425,23 @@ function gramCounts(node: PmNode, into = new Map<string, number>()): Map<string,
  * 前一半即身份不变量本身(写不出的块写回原文、别处按编辑器,文字挪进 / 挪出写不出的块或块边界挪过它时恰好越界,不论是哪种
  * 事务造成的);后一半放过跨了一次写出的巧合:早先往写不出的块里打的字与这次别处删 / 打的字相同,这次输出的变化与编辑器的变化
  * 一致,不是挪动。`typed`(这期间逐字打字新组成的二元组,见 recordTyped)放过:同一期间在一处打字、在写不出的块里删掉同样两字
- * 与挪动个数上无从区分,而打字不是挪动。
+ * 与挪动个数上无从区分,而打字不是挪动 —— 只在 `last` / `prev` 就是上一次序列化时(比较只跨这一期间)才有;上一次整篇写回则
+ * 比较跨了几期间,先前挪进写不出的块的字与这期间打的字相同不是巧合(第一百零五轮审计 A 组 1),传 null 不放过。
+ * 只在输出读回里有、最近写出的内容与编辑器里都没有的二元组不算重复:那是读回才成了文字的语法(定义没了的脚注引用 `[^1]`、
+ * 引用式链接 / 图片),不是用户的文字;真挪出写不出的块的文字在编辑器里也有(第一百零五轮审计 A 组 2)。
  */
 function losesOrRepeats(
   out: ReadonlyMap<string, number>,
   last: ReadonlyMap<string, number>,
   now: ReadonlyMap<string, number>,
   prev: ReadonlyMap<string, number>,
-  typed: ReadonlySet<string>,
+  typed: ReadonlySet<string> | null,
 ): boolean {
   const n = (m: ReadonlyMap<string, number>, g: string): number => m.get(g) ?? 0;
   const bad = (g: string): boolean => {
-    if (typed.has(g)) return false;
+    if (typed?.has(g)) return false;
     const [o, l, e, d] = [n(out, g), n(last, g), n(now, g), n(now, g) - n(prev, g)];
-    return (o < l && o < e && o - l < d) || (o > l && o > e && o - l > d);
+    return (o < l && o < e && o - l < d) || (o > l && o > e && o - l > d && l + e > 0);
   };
   for (const g of last.keys()) if (bad(g)) return true;
   for (const g of out.keys()) if (bad(g)) return true;
@@ -1547,9 +1564,15 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
   let lastOut = source;
   // lastOut 对应的视图文档与此后的映射(见 Anchor):与 lastOut 逐块对应(整篇写回时 lastOut 不变,锚定也不变)
   let anchor: Anchor | null = null;
-  // 最近一次序列化是否整篇写回;上次没整篇写回的序列化之后逐字打字新组成的二元组(见 recordTyped)
+  // 最近一次序列化是否整篇写回;上一次视图序列化之后逐字打字新组成的二元组(见 recordTyped)—— 上一次整篇写回时为 null(不放过,
+  // 见 losesOrRepeats)
   let whole = false;
-  let typed = new Set<string>();
+  let typed: Set<string> | null = new Set<string>();
+  // 文字守护里 `last`(lastOut 读回)与 `prev`(锚定的文档)的二元组个数:只在写出时变,缓存(第一百零五轮审计 A 组 3)
+  let lastGrams: { readonly key: string; readonly counts: Map<string, number> } | null = null;
+  let prevGrams: { readonly key: PmNode; readonly counts: Map<string, number> } | null = null;
+  // 文字守护读回过了守护的输出(即新的 lastOut)时的解析:下次写不出、按 lastOut 重建原文块时不再解析一次
+  let outParse: { readonly markdown: string; readonly doc: unknown; readonly tree: MdNode | null } | null = null;
   // 要记下解析结果的内容:挂载时 = 初始内容(Milkdown 对它的那次解析);之后只在 parse() 期间设
   let capturing: string | null = source;
   editor.use(
@@ -1560,7 +1583,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
             init: () => null,
             apply: (tr) => {
               if (anchor) follow(anchor, tr);
-              recordTyped(typed, tr);
+              if (typed) recordTyped(typed, tr);
               return null;
             },
           },
@@ -1629,7 +1652,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
         if (lossy !== null && bound && lastOut !== bound.source) {
           let rebound: Bound | null = null;
           try {
-            const { tree, doc: parsedDoc } = parseTracked(ctx, lastOut);
+            const { tree, doc: parsedDoc } = outParse?.markdown === lastOut ? outParse : parseTracked(ctx, lastOut);
             rebound = tree ? bind(tree, lastOut, parsedDoc as PmNode) : null;
           } catch {
             // 解析失败:同建不成
@@ -1647,9 +1670,20 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
         if (isView && lossy !== null && !whole && bound?.source === lastOut) {
           let bad = true;
           try {
-            const last = bound.level.blocks.reduce((m, b) => gramCounts(b.node, m), new Map<string, number>());
-            const parsed = ctx.get(parserCtx)(out) as unknown as PmNode;
-            bad = losesOrRepeats(gramCounts(parsed), last, gramCounts(doc), gramCounts(anchor?.doc ?? doc), typed);
+            if (lastGrams?.key !== lastOut) {
+              const counts = bound.level.blocks.reduce((m, b) => gramCounts(b.node, m), new Map<string, number>());
+              lastGrams = { key: lastOut, counts };
+            }
+            const prevDoc = anchor?.doc ?? doc;
+            if (prevGrams?.key !== prevDoc) prevGrams = { key: prevDoc, counts: gramCounts(prevDoc) };
+            const parsed = parseTracked(ctx, out);
+            const [outCounts, nowCounts] = [gramCounts(parsed.doc as PmNode), gramCounts(doc)];
+            bad = losesOrRepeats(outCounts, lastGrams.counts, nowCounts, prevGrams.counts, typed);
+            // 过了守护:out / doc 即新的原文与锚定,个数已算好;下次写不出时按 out 重建原文块用这次的解析
+            if (!bad) {
+              [lastGrams, prevGrams] = [{ key: out, counts: outCounts }, { key: doc, counts: nowCounts }];
+              outParse = { markdown: out, ...parsed };
+            }
           } catch {
             // 读不回:同守护不过
           }
@@ -1658,11 +1692,12 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
             whole = true;
           }
         }
-        // 没整篇写回(全都写出了,或按块写出、过了守护):它与此刻的文档逐块对应,换成新的原文与锚定;整篇写回:原文与锚定都不变
+        // 没整篇写回(全都写出了,或按块写出、过了守护):它与此刻的文档逐块对应,换成新的原文与锚定;整篇写回:原文与锚定都不变,
+        // 之后的比较跨了这一期间,不再按打字放过(见 losesOrRepeats)
+        if (isView) typed = whole ? null : new Set();
         if (isView && !whole) {
           lastOut = out;
           anchor = anchorAt(doc);
-          typed = new Set();
         }
         return out;
       };

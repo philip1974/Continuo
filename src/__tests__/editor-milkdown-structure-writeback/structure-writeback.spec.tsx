@@ -1066,6 +1066,54 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
       expect(o.crepe.getMarkdown()).toBe('Alpha para\n\nBravo moved words tail\n\nCharlie endX\n');
       expect(o.blocks.lossy()).toBe(true);
     });
+
+    // 第一百零五轮审计 A 组 1:挪进写不出的块 → 整篇写回;之后(下一期间)在那一块里接着逐字打字,打出的字含挪进来的那几个字
+    // (` removed` 含 `moved`)。整篇写回不换原文 / 锚定,守护的比较跨了两期间,不能再按这期间的打字放过
+    it('整篇写回后在写不出的段落里接着逐字打字(打出的字含挪进来的字):仍整篇写回,挪进来的文字不丢', async () => {
+      const o = await open(doc);
+      unwritableAlpha(o);
+      setSel(o.view, posOf(o.view, 'moved'), posOf(o.view, 'moved ', true));
+      const clip = cut(o.view);
+      setSel(o.view, posOf(o.view, 'para', true));
+      paste(o.view, clip);
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      setSel(o.view, posOf(o.view, 'para', true));
+      typeText(o.view, ' removed');
+      expect(o.view.state.doc.child(1).textContent).toBe('Bravo words tail');
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+      setSel(o.view, posOf(o.view, 'end', true));
+      typeText(o.view, 'X');
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+  });
+
+  // 第一百零五轮审计 A 组 2:读回整篇输出时,有的内容在编辑器里是不含文字的原子节点、读回却成了文字(脚注引用的定义被删掉
+  // → `[^1]` 是普通文字;引用式链接 / 图片的定义没了同理)。只在输出读回里出现的二元组不是用户的文字,不算重复;原子节点两侧的
+  // 文字不连成二元组(读回时中间隔着 `[^1]`)
+  describe('写不出期间删掉脚注定义:脚注引用读回成文字不算重复,别处的改动照常写出', () => {
+    it.each([
+      { name: '引用后有空格', ref: 'Ref[^1] here' },
+      { name: '引用紧贴前后文字', ref: 'Ref[^1]here' },
+    ])('$name', async ({ ref }) => {
+      const doc = `Alpha para\n\n${ref}\n\n[^1]: note text\n\nCharlie end\n`;
+      const o = await open(doc);
+      const schema = o.view.state.schema;
+      const strike = schema.marks.strike_through!.create();
+      const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+      o.view.dispatch(o.view.state.tr.insert(posOf(o.view, 'Alpha'), nodes));
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      let [from, to] = [-1, -1];
+      o.view.state.doc.forEach((n, p) => {
+        if (n.type.name === 'footnote_definition') [from, to] = [p, p + n.nodeSize];
+      });
+      o.view.dispatch(o.view.state.tr.delete(from, to));
+      setSel(o.view, posOf(o.view, 'end', true));
+      typeText(o.view, 'X');
+      expect(o.crepe.getMarkdown()).toBe(`Alpha para\n\n${ref}\n\nCharlie endX\n`);
+      expect(o.blocks.lossy()).toBe(true);
+    });
   });
 });
 

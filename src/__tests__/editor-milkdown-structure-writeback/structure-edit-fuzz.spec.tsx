@@ -683,6 +683,7 @@ describe('写不出时文字守护:跨块剪切粘贴 / 拖动任意范围不丢
     const fails: string[] = [];
     let lossySaves = 0;
     let ras = 0;
+    let typedAfterWhole = 0;
     for (let round = from; round < from + rounds; round += 1) {
       const r = rng(Math.imul(seed, 100_003) + round);
       let id = 0;
@@ -707,6 +708,8 @@ describe('写不出时文字守护:跨块剪切粘贴 / 拖动任意范围不丢
         dispatch(tr);
       };
       let good = doc;
+      // 最近一次保存是否整篇写回(输出 = 先前写出的内容)
+      let wholeBack = false;
       const steps: string[] = [];
       const textblocks = (): Array<{ pos: number; node: PmNode }> => {
         const out: Array<{ pos: number; node: PmNode }> = [];
@@ -721,6 +724,7 @@ describe('写不出时文字守护:跨块剪切粘贴 / 拖动任意范围不丢
       const anyIn = (tb: { pos: number; node: PmNode }): number => tb.pos + 1 + Math.floor(r() * (tb.node.content.size + 1));
       const save = (): void => {
         const out = o.crepe.getMarkdown();
+        wholeBack = o.blocks.lossy() && out === good;
         if (!o.blocks.lossy()) {
           good = out;
           return;
@@ -747,12 +751,34 @@ describe('写不出时文字守护:跨块剪切粘贴 / 拖动任意范围不丢
           v.dispatch(v.state.tr.insert(end, nodes));
         }
       };
+      /**
+       * 整篇写回后接着编辑(第一百零五轮审计 A 组 1):在任意文字块的任意位置逐字打出一个身份 —— 多半是该块里已有的(挪进写不出的
+       * 块的那个身份再打一遍),然后多半再保存。
+       */
+      const typeAfterWhole = (): void => {
+        const tb = pick(r, textblocks());
+        const own = ids.filter((t) => tb.node.textContent.includes(t));
+        const t = own.length > 0 && r() < 0.7 ? pick(r, own) : pick(r, ids);
+        const at = anyIn(tb);
+        steps.push(`typeAfterWhole:${t}@${tb.node.textContent}:${at - tb.pos - 1}`);
+        setSel(v, at);
+        typeText(v, t);
+        typedAfterWhole += 1;
+        if (r() < 0.7) {
+          steps.push('save');
+          save();
+        }
+      };
       for (let k = 3 + Math.floor(r() * 7); k > 0; k -= 1) {
         const act = r();
         let tbs = textblocks();
         if (act < 0.2) {
           unwritable(pick(r, tbs));
         } else if (act < 0.3) {
+          if (wholeBack) {
+            typeAfterWhole();
+            continue;
+          }
           const tb = pick(r, tbs);
           steps.push(`type:${tb.node.textContent}`);
           setSel(v, tb.pos + tb.node.nodeSize - 1);
@@ -803,6 +829,7 @@ describe('写不出时文字守护:跨块剪切粘贴 / 拖动任意范围不丢
         } else {
           steps.push('save');
           save();
+          while (wholeBack && r() < 0.6) typeAfterWhole();
         }
       }
       steps.push('save');
@@ -813,6 +840,7 @@ describe('写不出时文字守护:跨块剪切粘贴 / 拖动任意范围不丢
     if (rounds >= 20) {
       expect(lossySaves).toBeGreaterThan(rounds / 2);
       expect(ras).toBeGreaterThan(0);
+      expect(typedAfterWhole).toBeGreaterThan(0);
     }
   }, 1_800_000);
 });
