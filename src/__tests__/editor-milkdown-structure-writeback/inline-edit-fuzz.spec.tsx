@@ -43,8 +43,11 @@ const BLOCKS = [
   '- item **bold it** x\n- two',
   // 全角空格 / 不换行空格 / 制表符(第九十三轮审计 A 组 1:CommonMark 的 Unicode 空白,上游只把半角空格移出标记)
   'Wide　gap and nbsp\tand **ab　cd** or *ef gh* x.',
+  // 链接里部分文字加粗 / 斜体 / 删除线、链接紧贴前文(第九十四轮审计 A 组:上游先开加粗再开链接,链接被拆、`see**[` 写不出)
+  'Alpha [**bold** tail](https://e.f) zed and see[*it* more ~~st~~](https://g.h) end.',
+  'see[**bold** tail](https://e.f) zed *x [**b** c](https://e.f) d* y',
 ];
-const WORDS = ['a', ' ', 'word', ' x ', 'Hi', '中文', ' end', '　', ' ', '\t'];
+const WORDS =['a', ' ', 'word', ' x ', 'Hi', '中文', ' end', '　', ' ', '\t'];
 const MARKS = ['strong', 'emphasis', 'strike_through', 'link'];
 
 /** 不带标记(`marked`:带非代码标记)的文字节点 `[起点, 文字]`。 */

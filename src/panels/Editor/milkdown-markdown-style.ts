@@ -363,15 +363,24 @@ const MARK_NODES = new Set(['strong', 'emphasis', 'delete', 'link']);
  */
 function moveOutSpaces(node: MdParent): [string, MdParent, string] {
   const kids = [...(node.children ?? [])] as Array<MdParent & { value?: string }>;
-  const cut = (i: number, re: RegExp): string => {
-    const k = kids[i];
-    const m = k?.type === 'text' ? re.exec(k.value ?? '') : null;
-    if (!m) return '';
-    kids[i] = { ...k!, value: k!.value!.replace(re, '') };
-    return m[0];
+  // 首 / 尾文字整个是空白(或已空)时接着移下一个:上游 moveSpaces 移走空白后留下空文字节点,且内层标记移出的空白与本层的
+  // 空白是相邻的几个文字节点(`*x [b ](url) *` 是 `x `、链接、` `、``)
+  const cut = (from: number, step: 1 | -1, re: RegExp): string => {
+    let out = '';
+    for (let i = from; i >= 0 && i < kids.length; i += step) {
+      const k = kids[i]!;
+      if (k.type === 'text' && !k.value) continue;
+      const m = k.type === 'text' ? re.exec(k.value ?? '') : null;
+      if (!m) break;
+      const rest = k.value!.replace(re, '');
+      kids[i] = { ...k, value: rest };
+      out = step < 0 ? m[0] + out : out + m[0];
+      if (rest) break;
+    }
+    return out;
   };
-  const lead = cut(0, /^\s+/);
-  const trail = cut(kids.length - 1, /\s+$/);
+  const lead = cut(0, 1, /^\s+/);
+  const trail = cut(kids.length - 1, -1, /\s+$/);
   return [lead, { ...node, children: kids }, trail];
 }
 
@@ -453,8 +462,7 @@ const markdownStylePlugin = $remark('continuoMarkdownStyle', () => function cont
   const compile = self.compiler;
   if (compile) {
     self.compiler = (tree, file) => {
-      const clean = withSingleLineCells(withoutEmptyParagraphs(tree));
-      if (settings!.continuoAutolink === 'literal') {
+      const clean = withSingleLineCells(withoutEmptyParagraphs(tree));      if (settings!.continuoAutolink === 'literal') {
         writeBareLinks(clean, settings!.continuoHardBreak === 'spaces' ? '  \n' : '\\\n', (markdown) => self.parse(markdown));
       }
       guardAngleLinks(clean as MdLink);

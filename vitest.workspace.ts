@@ -88,6 +88,9 @@ const MILKDOWN_PATCHED_INCLUDE = [
   'src/__tests__/editor-markdown-link-href/**/*.spec.ts',
   'src/__tests__/editor-markdown-ime-composition/**/*.spec.ts',
   'src/__tests__/milkdown-table-editing/table-block-patches.spec.tsx',
+  // 序列化补丁(新开标记的嵌套顺序)影响写出结果:普通编辑模糊测试同跑打过补丁的产物(同应用)
+  'src/__tests__/editor-milkdown-structure-writeback/link-inner-marks.spec.tsx',
+  'src/__tests__/editor-milkdown-structure-writeback/inline-edit-fuzz.spec.tsx',
 ];
 
 export default defineWorkspace([

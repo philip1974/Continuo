@@ -258,6 +258,16 @@ describe('标记首尾的空白(第九十二轮审计 A 组 1):移到标记外�
     expect(save(p).out).toBe('a b\n');
   });
 
+  // 第九十四轮修复时普通编辑模糊测试查出:链接移出的末尾空白与斜体自己的末尾空白是两个文字节点,斜体只移出了最后一个
+  it('斜体里的链接与斜体末尾各删一个词(`*x [b c](url) d*`):两层末尾空白都移到斜体外,照常保存', async () => {
+    const o = await open('p *x [b c](https://e.f) d* y\n');
+    for (const w of ['c', 'd']) {
+      const a = posOf(o.view, w);
+      o.view.dispatch(o.view.state.tr.delete(a, a + 1));
+    }
+    expect(save(o).out).toBe('p *x [b](https://e.f)*   y\n');
+  });
+
   it('软换行前打的空格(行尾空白写不出):照常保存;两个空格不写出(否则成了硬换行)', async () => {
     const o = await open('Soft\nwrapped line\n');
     setSel(o.view, posOf(o.view, 'Soft', true));

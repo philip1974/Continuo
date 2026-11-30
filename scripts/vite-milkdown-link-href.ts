@@ -24,6 +24,11 @@ import type { Plugin } from 'vite';
 //    (listItemBlockConfig 的 continuoTaskLabel),只读时 aria-disabled;同样接 detail === 0 的 click。
 //    每个列表项的图标(圆点 / 勾选框)按图标字符串缓存 DOMPurify 的清洗结果:图标来自配置、只有几种,上游每个列表项挂载都重新
 //    清洗一遍(长文档 Markdown 编辑模式首次挂载约 30ms,第八十五轮审计)。只缓存列表项自己的 Icon。
+// 6. 序列化(@milkdown/transformer SerializerState,第九十四轮审计 A 组;见 src/__tests__/editor-milkdown-structure-writeback/README.md):
+//    同一文字节点上新开的几个标记上游只按优先级排嵌套(加粗 / 斜体在外、链接在内),不看后面的节点 →
+//    `[**bold** tail](url)` 写成 `**[bold](url)** [tail](url)`(链接拆成两个;紧贴前文时 `see**[` 开不了加粗,写不出)。
+//    改为新开标记按「往后连续延续的节点数」从多到少排(延续更远的在外,同数照旧按优先级),行内代码等 `code` 标记照旧在最内
+//    (它按值写出、不能包别的标记)。prosemirror-markdown 的 renderInline 同样只对已打开的标记重排、不看后面的节点,没有可照搬的实现。
 // 升级 Milkdown 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
 type Rewrite = readonly [name: string, from: RegExp, to: string, expected?: number];
@@ -116,6 +121,36 @@ function Icon({ icon, class: className, onClick }) {$1innerHTML: icon ? continuo
   ],
 ];
 
+const SERIALIZER_MARK_ORDER_REWRITES: readonly Rewrite[] = [
+  [
+    '新开标记按往后延续的节点数排(远的在外)',
+    /this\.#orderMarks = \(marks\) => \{\s*const getPriority = \(x\) => x\.type\.spec\.priority \?\? 50;\s*const rest = \[\.\.\.marks\]\.sort\(\(a, b\) => getPriority\(a\) - getPriority\(b\)\);/,
+    `this.#orderMarks = (marks, nodes, index) => {
+			const getPriority = (x) => x.type.spec.priority ?? 50;
+			const rest = [...marks].sort((a, b) => getPriority(a) - getPriority(b));
+			if (nodes) {
+				const continuoReach = (m) => {
+					if (m.type.spec.code) return -1;
+					let n = 0;
+					while (index + 1 + n < nodes.childCount && m.isInSet(nodes.child(index + 1 + n).marks)) n++;
+					return n;
+				};
+				const reach = new Map(rest.map((m) => [m, continuoReach(m)]));
+				rest.sort((a, b) => reach.get(b) - reach.get(a));
+			}`,
+  ],
+  [
+    'runNode 把兄弟节点与下标交给 orderMarks',
+    /this\.#runNode = \(node, next\) => \{\s*if \(this\.#orderMarks\(node\.marks\)\.every/,
+    'this.#runNode = (node, next, nodes, index) => {\n\t\t\tif (this.#orderMarks(node.marks, nodes, index).every',
+  ],
+  [
+    'next 遍历片段时传兄弟节点与下标',
+    /this\.#runNode\(node, nodes\.maybeChild\(index \+ 1\) \?\? void 0\);/,
+    'this.#runNode(node, nodes.maybeChild(index + 1) ?? void 0, nodes, index);',
+  ],
+];
+
 function applyRewrites(code: string, pkg: string, rewrites: readonly Rewrite[]): string {
   let out = code;
   for (const [name, from, to, expected = 1] of rewrites) {
@@ -148,14 +183,19 @@ export function patchListItemBlock(code: string): string {
   return applyRewrites(code, '@milkdown/components list-item-block', LIST_ITEM_REWRITES);
 }
 
-const PRESET_COMMONMARK_BUNDLE = /[\\/]@milkdown[\\/]preset-commonmark[\\/]lib[\\/]index\.js$/;
+export function patchSerializerMarkOrder(code: string): string {
+  return applyRewrites(code, '@milkdown/transformer serializer', SERIALIZER_MARK_ORDER_REWRITES);
+}
+
+const PRESET_COMMONMARK_BUNDLE =/[\\/]@milkdown[\\/]preset-commonmark[\\/]lib[\\/]index\.js$/;
 const LINK_TOOLTIP_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]link-tooltip[\\/]index\.js$/;
 const TABLE_BLOCK_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]table-block[\\/]index\.js$/;
 const LIST_ITEM_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]list-item-block[\\/]index\.js$/;
+const TRANSFORMER_BUNDLE = /[\\/]@milkdown[\\/]transformer[\\/]lib[\\/]index\.js$/;
 // `@milkdown/crepe` 主入口(内联了 block-edit)与子路径入口 `feature/block-edit` 各有一份斜杠菜单。
 const CREPE_SLASH_BUNDLE = /[\\/]@milkdown[\\/]crepe[\\/]lib[\\/]esm[\\/](?:feature[\\/]block-edit[\\/])?index\.js$/;
 const PATCHED_BUNDLE = new RegExp(
-  `${PRESET_COMMONMARK_BUNDLE.source}|${LINK_TOOLTIP_BUNDLE.source}|${CREPE_SLASH_BUNDLE.source}|${TABLE_BLOCK_BUNDLE.source}|${LIST_ITEM_BUNDLE.source}`,
+  `${PRESET_COMMONMARK_BUNDLE.source}|${LINK_TOOLTIP_BUNDLE.source}|${CREPE_SLASH_BUNDLE.source}|${TABLE_BLOCK_BUNDLE.source}|${LIST_ITEM_BUNDLE.source}|${TRANSFORMER_BUNDLE.source}`,
 );
 
 function patchBundle(code: string, id: string): string | null {
@@ -164,6 +204,7 @@ function patchBundle(code: string, id: string): string | null {
   if (CREPE_SLASH_BUNDLE.test(id)) return patchCrepeSlashMenuKeydown(code);
   if (TABLE_BLOCK_BUNDLE.test(id)) return patchTableBlock(code);
   if (LIST_ITEM_BUNDLE.test(id)) return patchListItemBlock(code);
+  if (TRANSFORMER_BUNDLE.test(id)) return patchSerializerMarkOrder(code);
   return null;
 }
 

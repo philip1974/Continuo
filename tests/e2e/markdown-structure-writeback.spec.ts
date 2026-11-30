@@ -4,7 +4,8 @@
 //  - 含 `$` / 反引号的裸链接所在段落拆段:`<…>` 里不加反斜杠,href 不变;
 //  - 在 HTML 块所在行末打字:打的字另成一段,不并进原始 HTML;
 //  - 加粗里删掉最后一个词(第九十二轮审计 A 组):照常保存,空格写在标记外;全角空格 / 不换行空格同样(第九十三轮审计 A 组 1);
-//  - 只给空格加链接不留 `[](url)`(第九十三轮审计 A 组 3)。
+//  - 只给空格加链接不留 `[](url)`(第九十三轮审计 A 组 3);
+//  - 链接里部分文字加粗、同段别处加斜体:链接不拆、紧贴前文时照常保存(第九十四轮审计 A 组)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -195,6 +196,21 @@ test('只选中空格 ⌘K 加链接、接着打字 → 保存:不留 `[](url)`'
   await window.keyboard.type('X');
   await saved(window, file, 'alpha Xbeta\n');
 });
+
+// 第九十四轮审计 A 组:链接里部分文字加粗,同段别处加标记后链接被拆成两个;链接紧贴前文时整段写不出
+for (const [name, doc, word, expected] of [
+  ['L1.md', 'Alpha [**bold** tail](https://e.f) zed\n', 'Alpha', '*Alpha* [**bold** tail](https://e.f) zed\n'],
+  ['L2.md', 'see[**bold** tail](https://e.f) zed\n', 'zed', 'see[**bold** tail](https://e.f) *zed*\n'],
+] as const) {
+  test(`\`${doc.trimEnd()}\` 选中 ${word} ⌘I ⌘S:链接原样、照常保存`, async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, name, doc);
+    await selectText(window, word, word);
+    await window.keyboard.press('ControlOrMeta+KeyI');
+    await expect(window.locator(`${PM} em`)).toHaveText(word);
+    await saved(window, file, expected);
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  });
+}
 
 test('在 HTML 块所在行末打字 → 保存:打的字另成一段,原始 HTML 不变', async ({ window, workspaceRoot }) => {
   const file = await openInEdit(window, workspaceRoot, 'html.md', '<div align="center">\n  <b>hi</b>\n</div>\n\npara\n');
