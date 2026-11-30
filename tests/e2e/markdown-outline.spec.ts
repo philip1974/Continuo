@@ -164,6 +164,37 @@ test('大纲视图:展开分区 → 标题树;单击跳转;光标移动 → 活�
   await expect(item(20)).toHaveAttribute('aria-selected', 'true');
 });
 
+test('大纲视图:折叠 / 过滤词按文档分别记(VSCode _treeStates)—— 换到同名标题的文档不受影响,换回时折叠恢复、过滤词清空', async ({
+  window,
+  workspaceRoot,
+}) => {
+  writeFileSync(path.join(workspaceRoot, 'a.md'), '# Proj\n\n## Install\n\n### Mac\n\nx\n\n## Usage\n\ny\n');
+  writeFileSync(path.join(workspaceRoot, 'b.md'), '# Proj\n\n## Install\n\n### Linux\n\nz\n\n## Usage\n\nw\n');
+  await openWorkspaceFile(window, ['a.md']);
+  await expect(window.locator('.cm-content')).toContainText('Mac', { timeout: 10_000 });
+  const header = window.getByRole('button', { name: OUTLINE });
+  if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  const install = tree.getByRole('treeitem', { name: 'Install', exact: true });
+  await expect(install).toHaveAttribute('aria-expanded', 'true');
+  await install.locator('span').first().click(); // 箭头:折叠
+  await expect(install).toHaveAttribute('aria-expanded', 'false');
+  const filter = window.getByRole('textbox', { name: FILTER });
+  await filter.fill('Proj');
+
+  await openWorkspaceFile(window, ['b.md']);
+  await expect(window.locator('.cm-content')).toContainText('Linux', { timeout: 10_000 });
+  await expect(filter).toHaveValue('');
+  await expect(install).toHaveAttribute('aria-expanded', 'true');
+  await expect(tree.getByRole('treeitem', { name: 'Linux', exact: true })).toBeVisible();
+
+  await openWorkspaceFile(window, ['a.md']);
+  await expect(window.locator('.cm-content')).toContainText('Mac', { timeout: 10_000 });
+  await expect(install).toHaveAttribute('aria-expanded', 'false');
+  await expect(tree.getByRole('treeitem', { name: 'Mac', exact: true })).toHaveCount(0);
+  await expect(filter).toHaveValue('');
+});
+
 test('popout 子窗里 ⇧⌘O:选择器画在子窗,Enter 跳转子窗的编辑器', async () => {
   test.setTimeout(120_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'ud-'));

@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 
 import { OutlineSection } from '@/panels/Outline/OutlineView';
-import { __resetOutlineStoreForTest, useOutlineStore } from '@/panels/Outline/outline-store';
+import { __resetOutlineStoreForTest, OUTLINE_VIEW_STATES_MAX, useOutlineStore } from '@/panels/Outline/outline-store';
 import { focusOutlineView } from '@/panels/Outline/outline-commands';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { navigationHistoryExtension } from '@/panels/Editor/codemirror-navigation-history';
@@ -250,6 +250,54 @@ describe('树', () => {
     await waitFor(() => expect(labels()).toContain('Added'));
     mountEditor('/w/other.md', '# Other\n', 1);
     await waitFor(() => expect(labels()).toEqual(['Other']));
+  });
+});
+
+// VSCode outlinePane:换编辑器时按 `${outlineKind}/${uri}` 存旧文档的树状态(折叠 / 焦点)进 LRU(10)、换回时取回;每个编辑器新建一棵树,
+// 过滤框不带过去。
+describe('树状态按文档分别记', () => {
+  const B = '/w/b.md';
+
+  it('A 里折叠的节、过滤词、活动行不带到 B(同名标题也不受影响);换回 A 时折叠 / 活动行恢复、过滤词已清空', async () => {
+    useOutlineStore.setState({ followCursor: false }); // 活动行只由用户操作决定
+    mountEditor(MD, DOC, 1);
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    fireEvent.click(item('Intro').querySelector('span')!); // A:折叠 Intro
+    expect(labels()).toEqual(['Intro', 'Usage']);
+    fireEvent.click(item('Intro'), { detail: 1 }); // A 的活动行 = Intro
+    fireEvent.change(screen.getByRole('textbox', { name: '筛选' }), { target: { value: 'us' } });
+    expect(labels()).toEqual(['Usage']);
+
+    mountEditor(B, DOC, 1); // 同样的标题结构
+    await waitFor(() => expect(labels()).toEqual(['Intro', 'Setup', 'Gamma rays', 'Usage']));
+    expect((screen.getByRole('textbox', { name: '筛选' }) as HTMLInputElement).value).toBe('');
+    expect(selectedLabel()).toBeUndefined();
+    fireEvent.click(item('Gamma rays'), { detail: 1 }); // B 的活动行
+    expect(selectedLabel()).toBe('Gamma rays');
+
+    act(() => useEditorStore.getState().switchTab(MD));
+    await waitFor(() => expect(labels()).toEqual(['Intro', 'Usage']));
+    expect(selectedLabel()).toBe('Intro');
+    expect((screen.getByRole('textbox', { name: '筛选' }) as HTMLInputElement).value).toBe('');
+
+    act(() => useEditorStore.getState().switchTab(B));
+    await waitFor(() => expect(labels()).toHaveLength(4));
+    expect(selectedLabel()).toBe('Gamma rays');
+  });
+
+  it('最多记最近 10 个文档(LRU):更早的回到默认(全部展开)', async () => {
+    mountEditor(MD, DOC, 1);
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    fireEvent.click(item('Intro').querySelector('span')!);
+    expect(labels()).toEqual(['Intro', 'Usage']);
+    for (let i = 0; i < OUTLINE_VIEW_STATES_MAX; i++) {
+      mountEditor(`/w/n${i}.md`, `# N${i}\n`, 1);
+      await waitFor(() => expect(labels()).toEqual([`N${i}`]));
+    }
+    act(() => useEditorStore.getState().switchTab(MD));
+    await waitFor(() => expect(labels()).toHaveLength(4));
   });
 });
 

@@ -1,4 +1,5 @@
-// 侧栏「大纲」视图状态(VSCode outline 视图:分区展开 / 跟随光标 / 排序方式跨重启保留;折叠的节、过滤词、键盘活动行只在本次运行)。
+// 侧栏「大纲」视图状态(VSCode outline 视图:分区展开 / 跟随光标 / 排序方式跨重启保留;折叠的节、过滤词、键盘活动行只在本次运行,
+// 且属于当前文档:折叠 / 活动行按文档分别记(最近 10 个),过滤词换文档即清空)。
 // 视图偏好存 localStorage(同设置 / 快捷键的轻量策略;读坏值按默认)。BDD: src/__tests__/markdown-outline/
 
 import { create } from 'zustand';
@@ -30,11 +31,19 @@ function readPrefs(): OutlinePrefs {
 }
 
 interface OutlineState extends OutlinePrefs {
+  /** 大纲当前显示的文档(文件路径;null = 活动编辑器没有大纲)。下面的折叠 / 过滤 / 活动行属于它。 */
+  readonly documentKey: string | null;
   /** 折叠的节(行 id,见 outline-model)。 */
   readonly collapsed: ReadonlySet<string>;
   readonly filter: string;
   /** 键盘活动行(行 id);null = 无。 */
   readonly activeId: string | null;
+  /**
+   * 大纲换到另一个文档(VSCode outlinePane:换编辑器时 _captureViewState 按 `${outlineKind}/${uri}` 存旧文档的树状态进
+   * LRU(10),新树 setInput 时取回该文档的):存下当前文档的折叠 / 活动行,换成 key 文档上次的(没有 → 全部展开、无活动行);
+   * 过滤词清空(VSCode 每个编辑器新建一棵树,过滤框不带过去)。key 不变 → 无操作。
+   */
+  switchDocument: (key: string | null) => void;
   /** 递增:请求把焦点移进大纲树(「聚焦到大纲视图」命令)。 */
   readonly focusRequest: number;
   setExpanded: (expanded: boolean) => void;
@@ -57,11 +66,47 @@ function persist(s: OutlinePrefs): void {
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
+/** 每个文档的树状态最多记几个(VSCode outlinePane `_treeStates = new LRUCache(10)`)。 */
+export const OUTLINE_VIEW_STATES_MAX = 10;
+
+interface OutlineDocumentViewState {
+  readonly collapsed: ReadonlySet<string>;
+  readonly activeId: string | null;
+}
+
+/** 文档 key → 上次离开时的树状态(Map 按插入顺序 = 最近使用在后)。 */
+const viewStates = new Map<string, OutlineDocumentViewState>();
+
+function rememberViewState(key: string, state: OutlineDocumentViewState): void {
+  viewStates.delete(key);
+  viewStates.set(key, state);
+  while (viewStates.size > OUTLINE_VIEW_STATES_MAX) viewStates.delete(viewStates.keys().next().value!);
+}
+
+function takeViewState(key: string): OutlineDocumentViewState | undefined {
+  const state = viewStates.get(key);
+  if (state !== undefined) rememberViewState(key, state); // 取用也算最近使用(LRUCache.get 同)
+  return state;
+}
+
 export const useOutlineStore = create<OutlineState>((set, get) => ({
   ...readPrefs(),
+  documentKey: null,
   collapsed: EMPTY_SET,
   filter: '',
   activeId: null,
+  switchDocument: (key) => {
+    const s = get();
+    if (s.documentKey === key) return;
+    if (s.documentKey !== null) rememberViewState(s.documentKey, { collapsed: s.collapsed, activeId: s.activeId });
+    const restored = key === null ? undefined : takeViewState(key);
+    set({
+      documentKey: key,
+      collapsed: restored?.collapsed ?? EMPTY_SET,
+      activeId: restored?.activeId ?? null,
+      filter: '',
+    });
+  },
   focusRequest: 0,
   collapseAllRequest: 0,
   requestCollapseAll: () => set((s) => ({ collapseAllRequest: s.collapseAllRequest + 1 })),
@@ -99,5 +144,14 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
 
 /** 测试用:恢复默认(不读 localStorage)。 */
 export function __resetOutlineStoreForTest(): void {
-  useOutlineStore.setState({ ...DEFAULT_PREFS, collapsed: EMPTY_SET, filter: '', activeId: null, focusRequest: 0, collapseAllRequest: 0 });
+  viewStates.clear();
+  useOutlineStore.setState({
+    ...DEFAULT_PREFS,
+    documentKey: null,
+    collapsed: EMPTY_SET,
+    filter: '',
+    activeId: null,
+    focusRequest: 0,
+    collapseAllRequest: 0,
+  });
 }

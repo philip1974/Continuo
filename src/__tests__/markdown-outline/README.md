@@ -40,8 +40,14 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    - 标题栏:「全部折叠」;「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按标题
      文字自然序);过滤框:模糊匹配标题文字,保留命中项的上级并展开全部;
    - 侧栏隐藏(保活)时不解析、不监听。
+   - **树状态按文档分别记**(VSCode `outlinePane._treeStates`:`LRUCache(10)`,键 `${outlineKind}/${uri}`,换编辑器时
+     `_captureViewState` 存、新树 `setInput` 时取回):折叠的节与活动行属于当前文档,换到别的文档时存下、换回时恢复,最多记最近
+     10 个文档(更早的回到默认:全部展开、无活动行);同名标题在不同文档互不影响。过滤词换文档即清空、换回也不恢复(VSCode 每个
+     编辑器新建一棵树,查找框里的过滤词不带过去,视图状态里也不存它)。`outline-view.spec.tsx`「树状态按文档分别记」。
 
 ## 与 VSCode 的差异
+
+- 换文档时不记 / 不恢复树的滚动位置(VSCode 视图状态含 scrollTop):活动行恢复后会滚到可见处。
 
 - 过滤匹配标题文字,不含名称里的 `#`;VSCode 的「过滤」是在树上键入弹出的查找框,这里是常驻过滤框。
 - 大纲没有「按类别排序」:Markdown 标题只有一个类别,结果等同按位置。

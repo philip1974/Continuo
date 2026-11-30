@@ -7,7 +7,17 @@
 // - 标题栏:展开 / 折叠分区;全部折叠;「⋯」里 跟随光标、排序依据(位置 / 名称)。过滤框:模糊匹配标题文字,保留命中项的上级。
 // BDD: src/__tests__/markdown-outline/
 
-import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button, IconButton, Input, MenuItem } from '@/design';
 import { isImeComposing } from '@/design/ime';
@@ -175,6 +185,9 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
   const markdown = tab !== null && !isImagePreviewPath(tab.filePath) && isMarkdownPath(tab.filePath);
   const content = markdown ? tab.content : null;
   const tabId = markdown ? tab.id : null;
+  // 折叠 / 活动行按文档分别记、过滤词换文档清空(VSCode outlinePane _treeStates)。layout:在绘制前换好,不闪一帧旧文档的折叠
+  const documentKey = markdown ? tab.filePath : null;
+  useLayoutEffect(() => useOutlineStore.getState().switchDocument(documentKey), [documentKey]);
   const [parsed, setParsed] = useState<{ readonly tabId: string; readonly outline: MarkdownOutline } | null>(null);
   const parsedTabRef = useRef<string | null>(null);
   parsedTabRef.current = parsed?.tabId ?? null;
