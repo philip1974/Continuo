@@ -5,7 +5,8 @@
 //  - 在 HTML 块所在行末打字:打的字另成一段,不并进原始 HTML;
 //  - 加粗里删掉最后一个词(第九十二轮审计 A 组):照常保存,空格写在标记外;全角空格 / 不换行空格同样(第九十三轮审计 A 组 1);
 //  - 只给空格加链接不留 `[](url)`(第九十三轮审计 A 组 3);
-//  - 链接里部分文字加粗、同段别处加斜体:链接不拆、紧贴前文时照常保存(第九十四轮审计 A 组)。
+//  - 链接里部分文字加粗、同段别处加斜体:链接不拆、紧贴前文时照常保存(第九十四轮审计 A 组);
+//  - 链接紧贴前文,给「链接 + 后文」加删除线 / 加粗 / 斜体(中文 / 英文):照常保存、链接不拆(第九十五轮审计 A 组)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -210,6 +211,50 @@ for (const [name, doc, word, expected] of [
     await saved(window, file, expected);
     await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
   });
+}
+
+/** DOM 选区:从第一处 `from` 的开头到第一处 `to` 的末尾(可跨链接等文字节点)。 */
+async function selectSpan(window: Page, from: string, to: string): Promise<void> {
+  await window.locator(PM).getByText(from).first().click();
+  await window.evaluate(
+    ({ sel, from, to }) => {
+      const find = (needle: string, end: boolean): [Node, number] => {
+        const walker = document.createTreeWalker(document.querySelector(sel)!, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const i = n.textContent!.indexOf(needle);
+          if (i >= 0) return [n, i + (end ? needle.length : 0)];
+        }
+        throw new Error(`找不到 ${needle}`);
+      };
+      const [an, ao] = find(from, false);
+      const [bn, bo] = find(to, true);
+      document.getSelection()!.setBaseAndExtent(an, ao, bn, bo);
+    },
+    { sel: PM, from, to },
+  );
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toContain(to.trim());
+}
+
+// 第九十五轮审计 A 组:链接紧贴前面的字母 / 汉字,给「链接 + 后文」加删除线 / 加粗 / 斜体 → 定界符写在链接外开不了,存不下来
+for (const [lang, doc, from, to, wrap] of [
+  ['中文', '参见[文档](https://e.f)第三节。\n', '文档', '第三节', (m: string) => `参见[${m}文档${m}](https://e.f)${m}第三节${m}。\n`],
+  ['英文', 'see[four](https://e.f) x\n', 'four', ' x', (m: string) => `see[${m}four${m}](https://e.f) ${m}x${m}\n`],
+] as const) {
+  for (const [label, keys, marker, tag] of [
+    ['删除线', 'ControlOrMeta+Alt+KeyX', '~~', 'del'],
+    ['加粗', 'ControlOrMeta+KeyB', '**', 'strong'],
+    ['斜体', 'ControlOrMeta+KeyI', '*', 'em'],
+  ] as const) {
+    test(`${lang}:链接紧贴前文,给「链接 + 后文」加${label} ⌘S → 照常保存,链接不拆`, async ({ window, workspaceRoot }) => {
+      const file = await openInEdit(window, workspaceRoot, `${lang === '中文' ? 'zh' : 'en'}-${tag}.md`, doc);
+      await selectSpan(window, from, to);
+      await window.keyboard.press(keys);
+      await expect(window.locator(`${PM} ${tag}`).first()).toBeVisible();
+      await saved(window, file, wrap(marker));
+      await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+      expect((await readFile(file, 'utf8')).match(/\]\(https:\/\/e\.f\)/g)).toHaveLength(1);
+    });
+  }
 }
 
 test('在 HTML 块所在行末打字 → 保存:打的字另成一段,原始 HTML 不变', async ({ window, workspaceRoot }) => {

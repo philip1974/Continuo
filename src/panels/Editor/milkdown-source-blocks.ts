@@ -32,7 +32,7 @@ import {
   serializerCtx,
 } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
-import { Fragment, type Node as PmNode } from '@milkdown/kit/prose/model';
+import { Fragment, type Node as PmNode, type Schema } from '@milkdown/kit/prose/model';
 import { $remark } from '@milkdown/kit/utils';
 import { convertLineEndings, detectLineEnding } from './editor-encoding';
 import { inferMarkdownStyleParts, startsHtmlBlock, type MarkdownStyle } from './milkdown-markdown-style';
@@ -746,6 +746,36 @@ const RUN_FALLBACKS: ReadonlyArray<Readonly<Record<string, unknown>>> = [
   { ...SAFE_STYLE, continuoInlineCodeEol: 'keep' },
 ];
 
+/**
+ * 同一文字节点上新开的几个标记的嵌套顺序(@milkdown/transformer 按 `spec.priority` 排,同优先级延续更远的在外):
+ * `upstream` 照上游;`link-outer` 链接在最外;`priority` 只按优先级(同优先级按 schema 顺序,即 7.23.0 及更早的上游写法)。
+ * 上游写法写不出时依次退回后两种(第九十五轮审计 A 组):链接紧贴前面的字母 / 汉字、标记从链接延续到其后的文字时,
+ * `参见~~[文档](u)第三节~~` 的 `~~` 前是字母、后是标点,按 CommonMark / GFM flanking 规则开不了;链接在外写成
+ * `参见[~~文档~~](u)~~第三节~~`。最后一种保证上游任一写法能写出的这里也写得出。导出供差分测试换用。
+ */
+export type MarkOrder = 'upstream' | 'link-outer' | 'priority';
+export const MARK_ORDERS: MarkOrder[] = ['upstream', 'link-outer', 'priority'];
+
+/** 按 `order` 临时改各标记类型的 `spec.priority`(序列化是同步的,写完即还原)。 */
+function withMarkOrder<T>(schema: Schema, order: MarkOrder, fn: () => T): T {
+  if (order === 'upstream') return fn();
+  const specs = Object.values(schema.marks).map((type) => type.spec as { priority?: number });
+  const saved = specs.map((spec) => spec.priority);
+  specs.forEach((spec, rank) => {
+    if (order === 'link-outer') {
+      if (spec === schema.marks.link?.spec) spec.priority = 0;
+    } else spec.priority ??= 50 + rank / 1000;
+  });
+  try {
+    return fn();
+  } finally {
+    specs.forEach((spec, i) => {
+      if (saved[i] === undefined) delete spec.priority;
+      else spec.priority = saved[i];
+    });
+  }
+}
+
 /** 段落首尾的空格 / 制表符去掉(去空的文字节点一并去掉);没有可去的 → 原节点。 */
 function trimEdges(para: PmNode): PmNode {
   const kids: PmNode[] = [];
@@ -1048,19 +1078,11 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     // 拆分 / 合并 / 新建的块整段走 remark:同样试解析,不同则依次退回保留行内代码换行、保守写法(与 one 的安全网同口径;
     // 如拆段后新段里跨行的行内代码,remark 默认把其中的换行换成空格,行内代码的内容就变了)
     run: (nodes, avoid) => withStyle(bulletsAvoiding(avoid), () => {
-      const plain = write(nodes);
-      if (roundTripsAll(plain, nodes)) return plain;
-      const tried = [plain];
-      for (const fallback of RUN_FALLBACKS) {
-        const out = withStyle(fallback, () => write(nodes));
-        if (roundTripsAll(out, nodes)) return out;
-        tried.push(out);
-      }
-      // 都不完全相同:取等价的写法;没有 → 这些块没有原文可退,照写但报告写不出(不静默采用,MilkdownEditor 保持未保存并提示)
-      const equivalent = tried.find((out) => equivalentAll(out, nodes));
-      if (equivalent !== undefined) return equivalent;
+      const out = anyMarkOrder(nodes[0]!.type.schema, () => writeRun(nodes));
+      if (out !== null) return out;
+      // 没有等价的写法 → 这些块没有原文可退,照写但报告写不出(不静默采用,MilkdownEditor 保持未保存并提示)
       onLoss(nodes);
-      return plain;
+      return write(nodes);
     }),
     indented: (node) => {
       // 与 mdast-util-to-markdown formatCodeAsIndented 同口径(`$$` 公式块不是代码块写法)
@@ -1074,7 +1096,7 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
       );
     },
     one: (node, cp) => {
-      const out = writeBlock(node, cp);
+      const out = anyMarkOrder(node.type.schema, () => writeBlock(node, cp));
       if (out !== null) return out;
       // 被改动的块怎么写都与编辑器里不等价(如表格行被拆断 / 并错、列表结构变了):写回该块原文 —— 编辑器里的
       // 这次改动没能落盘,报告出去(MilkdownEditor 据此保持未保存并提示,不把文档当作已保存)
@@ -1083,12 +1105,34 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     },
     // 原文是不规整表格且被改动:不交给 remark(会按补齐后的样子换列写出),写回该表原文并报告写不出(同 one)
     table: (node, cp) => {
-      const out = writeBlock(node, cp);
+      const out = anyMarkOrder(node.type.schema, () => writeBlock(node, cp));
       if (out !== null || !isIrregularTable(cp.node)) return out;
       onLoss([node]);
       return source.slice(cp.from, cp.to);
     },
   };
+
+  /** 各种标记嵌套顺序依次试(见 MARK_ORDERS),取第一个写得出的;都写不出 → null。 */
+  function anyMarkOrder(schema: Schema, attempt: () => string | null): string | null {
+    for (const order of MARK_ORDERS) {
+      const out = withMarkOrder(schema, order, attempt);
+      if (out !== null) return out;
+    }
+    return null;
+  }
+
+  /** 整段走 remark 的块:试解析不同则依次退回保留行内代码换行、保守写法;都不完全相同取等价的写法;没有 → null。 */
+  function writeRun(nodes: readonly PmNode[]): string | null {
+    const plain = write(nodes);
+    if (roundTripsAll(plain, nodes)) return plain;
+    const tried = [plain];
+    for (const fallback of RUN_FALLBACKS) {
+      const out = withStyle(fallback, () => write(nodes));
+      if (roundTripsAll(out, nodes)) return out;
+      tried.push(out);
+    }
+    return tried.find((out) => equivalentAll(out, nodes)) ?? null;
+  }
 
   /** 被改动的块按原文块的写法(见 one);没有与当前块等价的写法 → null。 */
   function writeBlock(node: PmNode, cp: SourceBlock): string | null {

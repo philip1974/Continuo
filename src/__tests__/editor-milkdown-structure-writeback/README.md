@@ -40,6 +40,11 @@
 11. 修复时模糊测试查出:斜体里的链接与斜体末尾各删一个词(`*x [b c](url) d*` → `x [b ](url) `),链接移出的空白与斜体自己的
     空白是相邻的两个文字节点(上游还留下一个空文字节点),只移出了最后一个 → 斜体以空白收尾,写不出。
 
+第九十五轮审计 A 组:
+
+12. 链接紧贴前面的字母 / 汉字,给「链接 + 后文」加删除线 / 加粗 / 斜体(`参见[文档](u)第三节。` 选「文档第三节」⌘⌥X)→ 标记延续
+    更远、写在链接外:`参见~~[文档](u)第三节~~`,`~~` 前是字母、后是标点,按 CommonMark / GFM flanking 规则开不了 → 报告写不出。
+
 ## 行为
 
 - 紧凑列表项里相邻两块:后块首行会被读成前块的延续(段落 / 引用 / 子列表的懒续行、setext 下划线、表格行、段首 HTML 块的续行)
@@ -60,7 +65,9 @@
   `~~~~`、看不见的 `[](url)`)。首 / 尾的文字整个是空白(或为空)时接着移相邻的下一个文字节点。
 - 同一段文字上新开的几个标记:往后延续得更远的写在外层(同样远的照旧按优先级:加粗 / 斜体在外、链接在内;行内代码总在最内)
   —— 链接里部分文字带加粗 / 斜体 / 删除线 / 行内代码时链接写成一个(`[**bold** tail](url)`),链接外层还有标记也一样;相邻的
-  另一个链接(地址不同,或地址相同但中间隔着不带链接的文字)不并进来。
+  另一个链接(地址不同,或地址相同但中间隔着不带链接的文字)不并进来。这样写不出时(定界符开 / 闭不了)安全网依次改用链接在最外
+  (`参见[~~文档~~](u)~~第三节~~。`)、只按优先级(上游 7.23.0 及更早的写法)再试,取第一个等价的(`MARK_ORDERS`)—— 上游任一
+  写法写得出的这里都写得出。
 - 行首的空白(段首、列表项首、软换行后)一律写成字符引用 `&#x20;` / `&#x9;`(Milkdown 的 text 处理器对以空白结尾的文字原样返回,
   漏了这一步);表格格里不写(格首尾空白本就忽略)。
 - 列表与代码块相邻:只在代码块会写成 / 原本是缩进代码块时并入 remark;围栏代码块原样。两个列表相邻:同种且同符号才会合并 →
@@ -85,7 +92,7 @@
 | File | 覆盖 |
 |---|---|
 | `structure-writeback.spec.tsx` | 真实 Crepe(jsdom):无序 / 有序 / 任务嵌套列表首个子项开头回车、列表项末尾回车 + Tab、删空子项文字 → 读回等价、列表里没有标题 / 硬换行;往紧凑项粘贴段落 + 表格 / 分隔线 / 起始 3 的有序列表 → 表格 2 行、起始号 3;子列表里改字仍紧凑;`$` / 反引号裸链接拆段后 href 不变、`<…>` 里无反斜杠;HTML 块后打字写空行、HTML 不变,行内 HTML 后打字同段;列表与未编辑 `~~~` 围栏 / 符号不同的列表变成相邻逐字节不变,新列表挨着原样松散列表时原样列表不动、新列表换符号;`equivalentBlock` 判出 href / 子列表层级 / 起始号 / 表格行数 / HTML 内容差别、放过松紧;没有等价写法 → 原文 + `lossy()`(`lossyKind` 为 block);标记首尾空白(加粗删末词、选中「hello 」加四种标记、标题 / 表格格 / 列表项 / 嵌套斜体里、粗体末尾打空格、只标空格的删除线、软换行前空格)照常保存;段首 / 列表项首空白写成 `&#x20;`;`equivalentBlock` 仍比出标记里的文字与行内代码里的空白;全角空格 / 不换行空格 / 制表符在加粗末尾(删掉末词)、在三种标记首 / 尾、嵌套斜体末尾 → 移到标记外照常保存;只给(各种)空白加链接 → 不留 `[](url)`;斜体里的链接与斜体末尾各删一个词 → 两层末尾空白都移到斜体外 |
-| `link-inner-marks.spec.tsx` | (milkdown-patched project)链接里部分文字带加粗 / 斜体 / 删除线 / 行内代码 / 多种混合、带 title、链接外层还有标记、前有空格或紧贴前文:同段别处加斜体后链接原样、不报告写不出;相邻的不同地址链接、隔空格的同地址链接不并进来 |
+| `link-inner-marks.spec.tsx` | (milkdown-patched project)链接里部分文字带加粗 / 斜体 / 删除线 / 行内代码 / 多种混合、带 title、链接外层还有标记、前有空格或紧贴前文:同段别处加斜体后链接原样、不报告写不出;相邻的不同地址链接、隔空格的同地址链接不并进来;链接紧贴前文(中文 / 英文)给「链接 + 后文」加删除线 / 加粗 / 斜体照常保存、链接不拆,前有空格照旧写在链接外;差分模糊测试(链接前后字母 / 汉字 / 空格 / 标点 × 随机选区 × 三种标记):写不出的 ⊆ 只按上游默认顺序 / 只按优先级写不出的,写得出的都与编辑器等价,且确有被备选写法救回的情形 |
 | `inline-edit-fuzz.spec.tsx` | (milkdown-patched project)普通编辑模糊测试:随机文档 × 随机普通编辑(打字含空格、删一段文字、给整词加粗 / 斜体 / 删除线 / 链接,可连带其后空白;删掉标记里的整词;文档与输入含全角空格 / 不换行空格 / 制表符,文档含链接内部分加粗 / 斜体 / 删除线与紧贴前文的链接),断言不报告写不出、读回等价、重新打开再保存不变;`FUZZ_SEED` / `FUZZ_N` / `FUZZ_FROM` 加大 |
 | `structure-edit-fuzz.spec.tsx` | 编辑序列模糊测试:随机文档 × 随机结构编辑序列(回车 / 退格 / Tab / Shift+Tab / Shift+Enter / 移块 / 撤销重做 / 应用内剪切粘贴 / 粘贴多块 Markdown),断言读回等价或报告写不出、未触及的顶层块逐字节不变(与同种列表相邻的列表除外)、重新打开再保存不变;`FUZZ_SEED` / `FUZZ_N` / `FUZZ_FROM` 加大 |
 | `tests/e2e/markdown-structure-writeback.spec.ts` | 真实 Electron:三种嵌套列表空子项保存后结构正确;粘贴多块进列表项;`$` / 反引号裸链接拆段后 href 不变;HTML 块后打字 |
@@ -96,5 +103,5 @@
 |---|---|
 | `src/panels/Editor/milkdown-markdown-style.ts` | `joinTightItem`(紧凑项块间空行)、`htmlMarkdown`(段首 HTML 块后空行)、text 处理器在自动链接里不转义、行首空白写成字符引用;`withoutEmptyParagraphs` 把加粗 / 斜体 / 删除线 / 链接首尾的 Unicode 空白移到标记外(`moveOutSpaces`)、去掉只剩空壳的 |
 | `src/panels/Editor/milkdown-math.ts` | text 处理器在自动链接里不转义 `$` / 反引号 |
-| `src/panels/Editor/milkdown-source-blocks.ts` | `equivalentBlock` 安全网(`unmarkSpaces`、`trimAroundSoftBreaks`);`lossyKind`;相邻规则(`merges` / `avoid`) |
+| `src/panels/Editor/milkdown-source-blocks.ts` | `equivalentBlock` 安全网(`unmarkSpaces`、`trimAroundSoftBreaks`);写不出时换标记嵌套顺序再试(`MARK_ORDERS` / `withMarkOrder`);`lossyKind`;相邻规则(`merges` / `avoid`) |
 | `src/panels/Editor/MilkdownEditor.tsx`、`editor-file-actions.ts`(`reportUnsavedEdits`)、`electron/shared/i18n-locales/*`(`panels.editor.md.unsavedEdits`) | 按 `lossyKind` 区分提示文案 |
