@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, MENU_SURFACE_CLASS_NAME } from '../../lib/menu-surface';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const read = (rel: string) => readFileSync(path.join(ROOT, rel), 'utf-8');
@@ -74,5 +75,13 @@ describe('ToastViewport 层级', () => {
     const toast = num(THEME, '--z-toast');
     expect(toast).toBeLessThan(num(TOKENS, '--wm-z-modal'));
     expect(toast).toBeGreaterThan(num(THEME, '--z-overlay'));
+  });
+
+  // 右键菜单(Explorer / 终端 / tab / 搜索结果 / 设置项)与「⋯」下拉菜单在 toast 之上(VSCode 上下文菜单盖住通知):
+  // 菜单浮层共用外观带 z-modal(> --z-toast),此前右键菜单无 z-index,右下角 toast 盖住菜单项、点不到。
+  it('菜单浮层(右键菜单 / 下拉菜单共用外观)层级 z-modal,高于 toast', () => {
+    expect(MENU_SURFACE_CLASS_NAME.split(/\s+/)).toContain('z-modal');
+    expect(CONTEXT_MENU_CONTENT_CLASS_NAME.split(/\s+/)).toContain('z-modal');
+    expect(num(TOKENS, '--wm-z-modal')).toBeGreaterThan(num(THEME, '--z-toast'));
   });
 });

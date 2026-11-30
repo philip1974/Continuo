@@ -178,6 +178,38 @@ describe('默认两主题:输入框 / 分段控件外框 ≥ 3:1', () => {
   }
 });
 
+// 通知 toast 底色是各等级的 *-container(暗色 error / warning / info / success 容器色较深),通用焦点蓝 --md-focus-ring
+// 落在上面只有约 2.8:1(< WCAG 1.4.11 的 3:1)。toast 内(× 与操作按钮)的焦点环改用该等级的前景色 --md-<level>
+//(与 toast 描边、图标同色,MD3 保证对其 container 可读);HC 下 high-contrast.css 的 2px focusBorder 规则特异性更高、
+// 照常生效,两种颜色对 toast 底都须 ≥ 3:1。
+describe('通知 toast 内焦点环 ≥ 3:1(四主题 × 四等级)', () => {
+  const TOAST_CSS = read('notifications/Toast.css');
+  const LEVELS = ['error', 'warning', 'info', 'success'] as const;
+
+  it('Toast.css:各等级设 --toast-level = --md-<level>;toast 内 :focus-visible 轮廓色用 --toast-level', () => {
+    for (const level of LEVELS) {
+      const body = TOAST_CSS.match(new RegExp(`\\.toast--${level}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
+      expect(body, level).toMatch(new RegExp(`--toast-level:\\s*var\\(--md-${level}\\)`));
+      expect(body, level).toMatch(new RegExp(`background:\\s*var\\(--md-${level}-container\\)`));
+    }
+    expect(TOAST_CSS).toMatch(/\.toast :focus-visible\s*\{[^}]*outline-color:\s*var\(--toast-level\)/);
+    expect(TOAST_CSS).not.toMatch(/outline:[^;]*var\(--md-focus-ring\)/);
+  });
+
+  for (const sel of [':root', '.dark', '.hc-black', '.hc-light'] as const) {
+    it(`${sel}:四种等级 toast 的焦点环颜色对 toast 底 ≥ 3`, () => {
+      const p = palette(sel);
+      for (const level of LEVELS) {
+        const bg = tok(p, `${level}-container`);
+        expect(contrastRatio(tok(p, level), bg), `${sel} ${level} ring on ${level}-container`).toBeGreaterThanOrEqual(3);
+        if (sel === '.hc-black' || sel === '.hc-light') {
+          expect(contrastRatio(tok(p, 'focus-ring'), bg), `${sel} focus-ring on ${level}-container`).toBeGreaterThanOrEqual(3);
+        }
+      }
+    });
+  }
+});
+
 describe('HC 专有边框规则(high-contrast.css)', () => {
   const rules = [...HC_CSS.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{[^{}]*\}/g)].map((m) => m[1]!.trim());
 

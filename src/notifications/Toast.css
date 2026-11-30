@@ -21,20 +21,25 @@
   box-shadow: var(--wm-shadow-popover);
 }
 
+/* --toast-level:等级前景色(描边 / 图标 / toast 内焦点环共用),对各自 *-container 底 ≥ 3:1(四主题)。 */
 .toast--error {
-  color: var(--md-error);
+  --toast-level: var(--md-error);
+  color: var(--toast-level);
   background: var(--md-error-container);
 }
 .toast--warning {
-  color: var(--md-warning);
+  --toast-level: var(--md-warning);
+  color: var(--toast-level);
   background: var(--md-warning-container);
 }
 .toast--info {
-  color: var(--md-info);
+  --toast-level: var(--md-info);
+  color: var(--toast-level);
   background: var(--md-info-container);
 }
 .toast--success {
-  color: var(--md-success);
+  --toast-level: var(--md-success);
+  color: var(--toast-level);
   background: var(--md-success-container);
 }
 
@@ -108,6 +113,12 @@
   background-color: var(--md-state-hover);
 }
 .toast__dismiss:focus-visible {
-  outline: 2px solid var(--md-focus-ring);
+  outline: 2px solid;
   outline-offset: 1px;
+}
+/* toast 内(× 与操作按钮 design Button)的键盘焦点环用等级色:通用焦点蓝 --md-focus-ring 在暗色各等级容器底上只有约
+ * 2.8:1(< WCAG 1.4.11 的 3:1)。本文件未分层,压过 design 组件(components 层)的轮廓色;HC 的 2px focusBorder 规则
+ *(high-contrast.css,特异性更高)照常生效。BDD: src/__tests__/high-contrast-theme/hc-tokens.spec.ts */
+.toast :focus-visible {
+  outline-color: var(--toast-level);
 }

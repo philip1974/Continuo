@@ -71,7 +71,7 @@ export function DropdownMenu({
       onKeyDown={onKeyDown}
       onBlur={onBlur}
       style={{ position: 'fixed', top: anchor.top, right: anchor.right, maxHeight: anchor.maxHeight }}
-      className={`z-modal min-w-[140px] ${MENU_SURFACE_CLASS_NAME}`}
+      className={`min-w-[140px] ${MENU_SURFACE_CLASS_NAME}`}
     >
       {children({ close, closeAndRestore })}
     </div>,
