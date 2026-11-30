@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 
 // 编辑器当前文档 = { md }(不可变,改内容换新对象);mount(md) 模拟挂载完成,
-// edit(md) 模拟输入后 plugin-listener 防抖到点触发 updated。
+// edit(md) 模拟输入后文档静止到点(milkdown-doc-quiet)。
 const milkdownHarness = vi.hoisted(() => ({
   doc: { md: '' },
   mounted: [] as Array<(ctx: unknown) => void>,
-  updated: [] as Array<(ctx: unknown, doc: unknown, prev: unknown) => void>,
+  updated: [] as Array<() => void>,
   setReadonly: vi.fn(),
   reset() {
     this.doc = { md: '' };
@@ -23,7 +23,14 @@ const milkdownHarness = vi.hoisted(() => ({
   },
   edit(markdown: string) {
     this.doc = { md: markdown };
-    for (const cb of this.updated) cb({}, this.doc, null);
+    for (const cb of this.updated) cb();
+  },
+}));
+
+vi.mock('../../panels/Editor/milkdown-doc-quiet', () => ({
+  milkdownDocQuiet: (onQuiet: () => void) => {
+    milkdownHarness.updated.push(onQuiet);
+    return () => () => {};
   },
 }));
 
@@ -45,15 +52,11 @@ vi.mock('@milkdown/crepe', () => ({
     on: (
       register: (listener: {
         mounted: (cb: (_ctx: unknown) => void) => void;
-        updated: (cb: (_ctx: unknown, doc: unknown, prev: unknown) => void) => void;
       }) => void,
     ) => {
       register({
         mounted: (cb) => {
           milkdownHarness.mounted.push(cb);
-        },
-        updated: (cb) => {
-          milkdownHarness.updated.push(cb);
         },
       });
     },

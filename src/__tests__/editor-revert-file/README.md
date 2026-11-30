@@ -18,6 +18,8 @@
     也不并进来)。焦点 / 光标保留;套用的内容即视图的新基线、不上抛(保存的源码与磁盘一致,不变脏);原文块 / 行尾按新内容重建
     (`sourceBlocks.resync`,「原样写回」机制不变)。⌘Z → 回到还原前的内容并上抛(tab 变脏),⇧⌘Z 回到磁盘版本。
     epoch 不变的内容变化(另一编辑器组)照旧不进撤销栈(见 `editor-groups`)。
+    之后的编辑(含 ⌘Z)有无改动按套用后的新基线判定:还原后马上 ⌘Z(不到 200ms 防抖)、别组同步把输入改回去后本组再输入同样
+    内容,都照常上抛、tab 变脏(不靠 Milkdown listener「与它上次所见不同」的判定 —— 它看不到不进撤销栈的套用、防抖又会合并)。
   - 外部修改自动重载(干净文件)走同一路径,撤销历史不再丢失。
   - 同一文件拆在多个编辑器组:重载只进一个组的撤销栈(显示它的组里最近使用的那个,活动组优先),其余组不记并清空撤销历史
     (否则两组各 ⌘Z 把同一段文本插两遍;见 `editor-groups`「磁盘重载 / 还原只进一个组的撤销栈」)。别的组之后的修改碰到重载改动的
@@ -42,4 +44,5 @@
 | `revert-file.spec.tsx` | 上述契约(含 Markdown 编辑视图不重挂、确认框) |
 | `revert-undo-milkdown.spec.tsx` | 真实 Crepe:重载可撤销、自成撤销组、套用不上抛、epoch 不变的同步不进撤销栈 |
 | `src/panels/Editor/MilkdownEditor.tsx` | `reloadEpoch` prop → 可撤销的 `applyExternal` |
+| `src/panels/Editor/milkdown-doc-quiet.ts` | 上抛时机:文档改完静止 200ms 到点(不靠 listener 的 updated) |
 | `tests/e2e/editor-revert-file.spec.ts` | 真实 Electron:外部改盘后 ⌘S 冲突 →「放弃更改并重新加载」 |

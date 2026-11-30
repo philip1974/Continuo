@@ -16,6 +16,7 @@ import { $prose } from '@milkdown/kit/utils';
 import { uploadConfig } from '@milkdown/kit/plugin/upload';
 import { markdownImageUploadConfig, markdownMediaDropPlugin } from './milkdown-media-drop';
 import { dropIndicatorDestroyGuard } from './milkdown-drop-indicator-guard';
+import { milkdownDocQuiet } from './milkdown-doc-quiet';
 import { codeMirrorMediaDrop } from './codemirror-media-drop';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { TextSelection, type Plugin } from '@milkdown/kit/prose/state';
@@ -216,7 +217,7 @@ function readEditor(crepe: Crepe): { doc: PmDoc; serialize: (doc: PmDoc) => stri
   };
 }
 
-// @milkdown/plugin-listener 的防抖窗口(updated 已在其后触发)。
+// 文档变化后静止多久到点(同 @milkdown/plugin-listener 的防抖窗口,见 milkdown-doc-quiet)。
 const LISTENER_DEBOUNCE_MS = 200;
 const MAX_EMIT_DELAY_MS = 2000;
 const EMIT_DELAY_PER_SERIALIZE_MS = 8;
@@ -573,7 +574,7 @@ function CrepeEditor({
     let disposed = false;
     let serializeMs = 0; // 最近一次全量序列化实测耗时,决定防抖上抛的延迟
     let emitTimer: ReturnType<typeof setTimeout> | null = null;
-    // 排期上抛时(updated / 重排)的文档与本轮首次排期时刻:到点时文档又变了 = 用户仍在打字。
+    // 排期上抛时(onQuiet / 重排)的文档与本轮首次排期时刻:到点时文档又变了 = 用户仍在打字。
     let pendingDoc: PmDoc | null = null;
     let pendingSince = 0;
     // 最近报告的「有没能写进 Markdown 的改动」(见 onUnsavedEdits)
@@ -616,8 +617,8 @@ function CrepeEditor({
     const emitPending = () => {
       emitTimer = null;
       if (disposed) return;
-      // 到点时文档相对排期时又变了(用户仍在打字,listener 防抖还没到):此刻全量序列化(大文档约 70ms)
-      // 会卡在打字中途 → 按额外延迟重排。不能直接放弃:addToHistory=false 的事务不再触发 updated。
+      // 到点时文档相对排期时又变了(用户仍在打字,onQuiet 防抖还没到):此刻全量序列化(大文档约 70ms)
+      // 会卡在打字中途 → 按额外延迟重排。不能直接放弃:addToHistory=false 的事务不再触发 onQuiet。
       if (pendingDoc !== null) {
         let doc: PmDoc;
         try {
@@ -807,11 +808,13 @@ function CrepeEditor({
           /* 保持 null:不回写 */
         }
       });
-      // 不用 markdownUpdated:它在 200ms 防抖里每次全量序列化。updated 触发条件相同(防抖到点且文档
-      // 相对上次有变)但不序列化;由这里按实测序列化耗时自适应延迟后再序列化上抛 —— 小文档
-      // (<25ms)防抖到点即上抛,与原 200ms 节奏一致。延迟期间的保存 / 关窗 / 卸载由 writeBack 同步补齐,
-      // 之后到点按当前文档判定,不重复、不回退上抛旧内容;到点时用户仍在打字则重排(见 emitPending)。
-      listener.updated(() => {
+    });
+
+    // 文档改完静止 200ms(milkdownDocQuiet;不用 listener 的 updated / markdownUpdated,原因见该模块)→ 按实测序列化耗时自适应
+    // 延迟后再序列化上抛 —— 小文档(<25ms)到点即上抛。延迟期间的保存 / 关窗 / 卸载由 writeBack 同步补齐,之后到点按当前文档判定,
+    // 不重复、不回退上抛旧内容;到点时用户仍在打字则重排(见 emitPending)。有无改动由 takeEdit 按 baseDoc(含外部套用)判定。
+    if (!readonly) {
+      const onQuiet = (): void => {
         if (disposed) return;
         if (emitTimer !== null) clearTimeout(emitTimer);
         emitTimer = null;
@@ -827,8 +830,9 @@ function CrepeEditor({
           return;
         }
         scheduleEmit(doc);
-      });
-    });
+      };
+      crepe.editor.use(milkdownDocQuiet(onQuiet, LISTENER_DEBOUNCE_MS));
+    }
 
     return crepe;
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -133,6 +133,49 @@ describe('还原 / 外部重载(reloadEpoch)→ Milkdown 就地可撤销地套�
     expect(crepe.getMarkdown()).not.toContain('bodyA');
   });
 
+  // e2e editor-revert-file:还原后不到 200ms 就 ⌘Z,文档回到 Milkdown listener 上次记下的样子,它的 updated 不触发 → 不上抛、tab 不脏
+  it('还原后马上 ⌘Z(不等防抖):照样上抛,tab 变脏', async () => {
+    const disk = '# Title\n\nbody\n';
+    const onChange = vi.fn();
+    const { rerender } = render(ui(disk, 0, onChange));
+    const crepe = await waitMounted();
+    const view = viewOf(crepe);
+
+    typeAfter(view, 'body', 'A');
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    const mine = onChange.mock.calls[0]![0] as string;
+    rerender(ui(mine, 0, onChange));
+    await act(async () => {
+      rerender(ui(disk, 1, onChange));
+    });
+    undo(view.state as never, view.dispatch as never);
+    expect(crepe.getMarkdown()).toContain('bodyA');
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(onChange.mock.calls[1]![0]).toBe(mine);
+  });
+
+  it('另一编辑器组的同步把输入改回去后,本组再输入同样的内容照样上抛', async () => {
+    const disk = '# Title\n\nbody\n';
+    const onChange = vi.fn();
+    const { rerender } = render(ui(disk, 0, onChange));
+    const crepe = await waitMounted();
+    const view = viewOf(crepe);
+
+    typeAfter(view, 'body', 'A');
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    const mine = onChange.mock.calls[0]![0] as string;
+    rerender(ui(mine, 0, onChange));
+    await settle();
+    // 另一组删掉了 A(epoch 不变)
+    await act(async () => {
+      rerender(ui(disk, 0, onChange));
+    });
+    expect(crepe.getMarkdown()).not.toContain('bodyA');
+    typeAfter(view, 'body', 'A');
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(onChange.mock.calls[1]![0]).toBe(mine);
+  });
+
   it('紧接着输入就还原:撤销只撤还原这一步(不连带之前的输入);还原后马上输入,撤销也只撤新输入', async () => {
     const disk = '# Title\n\nbody\n';
     const onChange = vi.fn();
