@@ -318,7 +318,8 @@ describe('写不出时不退回比最近一次写出更旧的内容', () => {
       const doc = makeDoc(r);
       if (isMilkdownUnsafe(doc)) continue;
       const o = await open(doc);
-      let good = doc; // 最近一次写出(写得出)的内容;挂载 / 外部同步时 = 该内容
+      // 最近一次实际写出的内容(写不出时按块写出的也算,第一百轮审计 A 组);挂载 / 外部同步时 = 该内容
+      let good = doc;
       const steps: string[] = [];
       let crashed = false;
       const onError = (e: ErrorEvent): void => {
@@ -358,6 +359,7 @@ describe('写不出时不退回比最近一次写出更旧的内容', () => {
           const n = (xs: readonly string[]): number => xs.filter((x) => x === id).length;
           expect(n(idDisk), `磁盘上同一块旧版、新版各一份:${id}\n${label}`).toBeLessThanOrEqual(Math.max(n(idLast), n(idNow)));
         }
+        good = out;
       };
       for (let k = 3 + Math.floor(r() * 8); k > 0 && !crashed; k -= 1) {
         const act = r();
@@ -451,6 +453,7 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
       const o = await open(doc);
       const v = o.view;
       const schema = v.state.schema;
+      // 最近一次实际写出的内容(写不出时按块写出的也算:其中别段的改动已上抛 / 存盘;第一百轮审计 A 组)
       let good = doc;
       const steps: string[] = [];
       /** 写不出的行内内容 `~~d**e**~~f`(见上)。 */
@@ -487,6 +490,7 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
           if (n(disk, id) < Math.min(n(last, id), n(now, id))) fails.push(`LOST ${id}\n${label}`);
         }
         for (const t of disk) if (!last.includes(t) && !now.includes(t)) fails.push(`OLDER ${t}\n${label}`);
+        good = out;
       };
       for (let k = 3 + Math.floor(r() * 9); k > 0; k -= 1) {
         const act = r();
@@ -599,7 +603,8 @@ describe('只做原地改时不误判成移走:写不出的块之外的改动照
       const parts: string[] = [];
       for (let i = 2 + Math.floor(r() * 4); i > 0; i -= 1) {
         const c = r();
-        if (c < 0.5) parts.push(`p${id++} text`);
+        // 段首有时是不带身份的词(双击选中它连同段首打的字重打,身份仍在)
+        if (c < 0.5) parts.push(`${r() < 0.5 ? 'ab ' : ''}p${id++} text`);
         else if (c < 0.8) parts.push(`${'#'.repeat(1 + Math.floor(r() * 3))} h${id++} head`);
         else if (c < 0.9) parts.push(`- l${id++} item\n- l${id++} item`);
         else parts.push(`> p${id++} quoted`);
@@ -650,11 +655,11 @@ describe('只做原地改时不误判成移走:写不出的块之外的改动照
         }
       };
       for (let k = 4 + Math.floor(r() * 10); k > 0; k -= 1) {
-        const act = r();
+        const act = r() * 1.25;
         if (act < 0.2) {
           const tb = pick(r, textblocks());
           const atStart = r() < 0.3;
-          const ch = pick(r, ['X', 'Y', 'Z']);
+          const ch = pick(r, ['X', 'Y', 'Z', 'Big ']);
           steps.push(`type${atStart ? 'Start' : ''}:${tb.node.textContent}+${ch}`);
           setSel(v, atStart ? tb.pos + 1 : tb.pos + tb.node.nodeSize - 1);
           typeText(v, ch);
@@ -706,9 +711,42 @@ describe('只做原地改时不误判成移走:写不出的块之外的改动照
         } else if (act < 0.86) {
           steps.push('redo');
           redo(v.state, v.dispatch);
-        } else {
+        } else if (act < 1) {
           steps.push('save');
           save();
+        } else {
+          // 第一百轮审计 A 组:块内选区替换 / 删除跨过先前段首打字的插入点(此前按段首插入点后的位置认原地,被删除区间包住 → 误判
+          // 成移走)。从段首起到身份之前的一段,或双击选中一个不含身份的词(含段首打的字连着原来的首词),重打或删掉
+          // 多半挑写不出的块(只有它们写不出时才问是不是原地改),多半先在段首打几个字再选
+          const struck = textblocks().filter(({ node }) => node.rangeHasMark(0, node.content.size, schema.marks.strike_through!));
+          let tb = pick(r, struck.length > 0 && r() < 0.6 ? struck : textblocks());
+          if (r() < 0.5) {
+            const prefix = pick(r, ['Big ', 'Q', 'zz']);
+            steps.push(`typeStart:${tb.node.textContent}+${prefix}`);
+            setSel(v, tb.pos + 1);
+            typeText(v, prefix);
+            tb = { pos: tb.pos, node: v.state.doc.nodeAt(tb.pos)! };
+          }
+          const t = tb.node.textContent;
+          const lead = t.indexOf(idOf(t)!);
+          const words = [...t.matchAll(/\S+/g)].filter((w) => idOf(w[0]) === undefined);
+          let a: number;
+          let b: number;
+          if (r() < 0.5) {
+            if (lead === 0) continue;
+            a = Math.floor(r() * lead);
+            b = lead;
+          } else {
+            if (words.length === 0) continue;
+            const w = pick(r, words);
+            a = w.index;
+            b = w.index + w[0].length;
+          }
+          const retype = r() < 0.6 ? pick(r, ['N', 'Wx', 'Big ']) : '';
+          steps.push(`${retype ? 'retype' : 'delete'}[${a},${b})${retype}:${t}`);
+          setSel(v, tb.pos + 1 + a, tb.pos + 1 + b);
+          if (retype) typeText(v, retype);
+          else key(v, 'Backspace');
         }
       }
       steps.push('save');

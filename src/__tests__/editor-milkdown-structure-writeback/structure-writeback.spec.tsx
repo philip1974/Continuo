@@ -718,6 +718,67 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
       expect(o.crepe.getMarkdown()).toBe(doc);
       expect(o.blocks.lossy()).toBe(true);
     });
+
+    // 第一百轮审计 A 组 1:段首打字后,块内选区跨过那个插入点替换 / 删除,此前被当成移走 → 整篇写回,已写出的别段改动被退回
+    it('写不出的段落段首打字后双击选中整词重打:先前写出的别段改动不退回、之后的改动照常写出', async () => {
+      const o = await open('Alpha\n\nBravo\n\nCharlie\n');
+      unwritableDot(o, 'Alpha');
+      append(o, 'Charlie', 'X');
+      expect(o.crepe.getMarkdown()).toBe('Alpha\n\nBravo\n\nCharlieX\n');
+      setSel(o.view, posOf(o.view, 'Alpha'));
+      typeText(o.view, 'Big');
+      setSel(o.view, posOf(o.view, 'BigAlpha'), posOf(o.view, 'BigAlpha', true));
+      typeText(o.view, 'Gamma');
+      append(o, 'Bravo', 'Z');
+      expect(o.view.state.doc.child(0).textContent).toBe('Gamma.');
+      expect(o.crepe.getMarkdown()).toBe('Alpha\n\nBravoZ\n\nCharlieX\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('写不出的段落段首打字后选中跨过插入点的一段退格:先前写出的别段改动不退回、之后的改动照常写出', async () => {
+      const o = await open('Alpha\n\nBravo\n\nCharlie\n');
+      unwritableDot(o, 'Alpha');
+      append(o, 'Charlie', 'X');
+      expect(o.crepe.getMarkdown()).toBe('Alpha\n\nBravo\n\nCharlieX\n');
+      setSel(o.view, posOf(o.view, 'Alpha'));
+      typeText(o.view, 'Big ');
+      setSel(o.view, posOf(o.view, 'Big Alpha'), posOf(o.view, 'Big Al', true));
+      key(o.view, 'Backspace');
+      append(o, 'Bravo', 'Z');
+      expect(o.view.state.doc.child(0).textContent).toBe('pha.');
+      expect(o.crepe.getMarkdown()).toBe('Alpha\n\nBravoZ\n\nCharlieX\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('写不出的标题段首打字后选区跨过插入点替换:先前写出的别段改动不退回、之后的改动照常写出', async () => {
+      const o = await open('# Title\n\nBody\n\nEnd\n');
+      unwritableDot(o, 'Title');
+      append(o, 'End', 'Y');
+      expect(o.crepe.getMarkdown()).toBe('# Title\n\nBody\n\nEndY\n');
+      setSel(o.view, posOf(o.view, 'Title'));
+      typeText(o.view, 'My');
+      setSel(o.view, posOf(o.view, 'MyTitle'), posOf(o.view, 'MyTi', true));
+      typeText(o.view, 'Su');
+      append(o, 'Body', 'Z');
+      expect(o.view.state.doc.child(0).textContent).toBe('Sutle.');
+      expect(o.crepe.getMarkdown()).toBe('# Title\n\nBodyZ\n\nEndY\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    // 第一百轮审计 A 组 2:写不出期间按块写出(别段的改动已上抛 / 存盘)后,再出现只能整篇写回的编辑,此前整篇写回的是更早那次
+    // 写得出的内容,别段改动被退回
+    it('写不出期间写出了别段改动,之后移块只能整篇写回:写回的是最近一次写出的内容,别段改动不退回', async () => {
+      const o = await open('Alpha\n\nBravo\n\nCharlie\n\nDelta\n');
+      unwritableDot(o, 'Alpha');
+      append(o, 'Charlie', 'X');
+      expect(o.crepe.getMarkdown()).toBe('Alpha\n\nBravo\n\nCharlieX\n\nDelta\n');
+      expect(o.blocks.lossy()).toBe(true);
+      setSel(o.view, posOf(o.view, 'Bravo', true));
+      key(o.view, 'ArrowUp', { alt: true });
+      expect(o.view.state.doc.child(0).textContent).toBe('Bravo');
+      expect(o.crepe.getMarkdown()).toBe('Alpha\n\nBravo\n\nCharlieX\n\nDelta\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
   });
 });
 

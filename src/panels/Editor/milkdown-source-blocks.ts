@@ -13,7 +13,7 @@
 //  - 所有写法试解析都与当前块不同时,只取与当前块等价(递归比较结构、属性与文字,只放过 Markdown 写不出的差别,见 equivalentBlock)
 //   的写法;都不等价 → 写回该块原文(不写出拆断表格行、改了列表结构 / 链接地址的源码;整段走 remark 的块写不出 → 整篇写回原文:
 //   移动 / 复制 / 删除后那一段与原文对不上号,分段写回会丢块或重复块;按位置对上、却不是原文块原地改出来的块(按编辑事务映射认,
-//   见 Anchor)写不出同样整篇写回;「原文」取最近一次写得出的序列化结果,先写出的改动不被退回),
+//   见 Anchor)写不出同样整篇写回;「原文」取最近一次视图文档的序列化结果(含写不出时按块写出的),先写出的改动不被退回),
 //   并报告「有改动没能写出」(lossy(),MilkdownEditor 据此保持未保存并提示)。分隔行沿用原文
 //   (`---` 不变成 `-`):列数与对齐未变 → 整行;插入 / 删除列 → 未变的列逐列沿用(按表头配列),新列 `---`。整段走 remark 的块里
 //   的表格(表格改动 + 前后有块移动 / 插入)同样对上原文里的表格按其写法写。
@@ -1376,14 +1376,17 @@ function blockStarts(doc: PmNode): number[] {
 }
 
 /**
- * `doc` 的第 k 块是不是原文第 i 块原地改出来的(锚定文档的块须与原文块一一对应,否则都不算)。按块**内容的起点**(随插入后移)映射:
- * 没被整段删过(移走 / 剪切 / 删除都删过它)、落在这一块的内容里,且这一块里没有排在它前面的别的原文块的内容起点(段落并进上一段:
- * 算上一段的)。不映射块的开头(节点边界):标题 id 同步 / 改级别(setNodeMarkup / setBlockType)换掉块的外壳时边界算被删过,
- * 段首回车后边界留在上方新的空段落上(内容在下一个节点里),再删掉空段落边界也算被删过(第九十九轮审计 A 组)。
+ * `doc` 的第 k 块是不是原文第 i 块原地改出来的(锚定文档的块须与原文块一一对应,否则都不算)。每块映射内容的两端:起点贴着开标记
+ *(assoc -1,段首打字留在字前)、终点贴着闭标记(assoc 1,段末打字留在字后)。块里任何文字编辑(选区替换 / 删除 / 打字,含跨过
+ * 先前段首插入的字;第一百轮审计 A 组)的删除区间都在两端之间、至多以端点为界,两端都不会被「越过」;换掉块的外壳(标题 id
+ * 同步 / 改级别:setNodeMarkup / setBlockType)删的是开 / 闭标记本身,两端恰在其边界上,也不算越过(第九十九轮审计 A 组)。
+ * 块被移走(⌥↑↓ 整段替换)/ 剪切 / 删除:删除区间包住整块,两端都被越过。据此:
+ *  - 两端里没被越过、且不在空段落里(段首 / 段末回车留下的空段落不写出)的,须都落在第 k 块里(段中回车拆成两块 → 不算原地);
+ *  - 第 k 块里没有排在前面的原文块的端点(段首退格并进上一段:算上一段的)。
  * 没有内容的叶子块仍按块的开头映射(开头没被删过、映射到的正是这一块)。
  */
 function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode): (k: number, i: number) => boolean {
-  let probes: Array<number | null> | null = null; // 原文各块映射到的位置(被删过 → null)
+  let probes: number[][] | null = null; // 原文各块的端点映射到的位置(被越过的去掉)
   return (k, i) => {
     if (!anchor || anchor.cur !== doc) return false;
     const ref = blockChildren(anchor.doc);
@@ -1391,18 +1394,27 @@ function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode): (k: 
     const at = blockStarts(doc)[k];
     if (at === undefined) return false;
     probes ??= blockStarts(anchor.doc).map((start) => {
-      if (anchor.doc.nodeAt(start)!.isLeaf) {
+      const block = anchor.doc.nodeAt(start)!;
+      if (block.isLeaf) {
         const mapped = anchor.mapping.mapResult(start, 1);
-        return mapped.deletedAfter ? null : mapped.pos;
+        return mapped.deletedAfter ? [] : [mapped.pos];
       }
-      const mapped = anchor.mapping.mapResult(start + 1, 1);
-      return mapped.deletedAcross ? null : mapped.pos;
+      const ends: Array<readonly [number, number]> = [
+        [start + 1, -1],
+        [start + block.nodeSize - 1, 1],
+      ];
+      return ends.flatMap(([pos, assoc]) => {
+        const mapped = anchor.mapping.mapResult(pos, assoc);
+        if (mapped.deletedAcross) return [];
+        const $pos = doc.resolve(mapped.pos);
+        return $pos.depth > 0 && isEmptyParagraph($pos.node(1)) ? [] : [mapped.pos];
+      });
     });
     const node = doc.nodeAt(at)!;
-    const inside = (p: number | null): p is number => p !== null && (node.isLeaf ? p === at : p > at && p < at + node.nodeSize);
-    const own = probes[i];
-    if (own === undefined || !inside(own)) return false;
-    return probes.every((p, j) => j === i || !inside(p) || p > own || (p === own && j > i));
+    const inside = (p: number): boolean => (node.isLeaf ? p === at : p > at && p < at + node.nodeSize);
+    const own = probes[i]!;
+    if (own.length === 0 || !own.every(inside)) return false;
+    return probes.every((ps, j) => j >= i || !ps.some(inside));
   };
 }
 
@@ -1442,9 +1454,11 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
   let ctxRef: Ctx | null = null; // 插件装上即有(解析器在 ParserReady 后可用)
   let lossy: UnsavedEditsKind | null = null; // 最近一次序列化有被改动的块写不出来(写回了原文 / 照写)
   let ready: Ctx | null = null; // 挂载时的原文块已建好
-  // 最近一次没有写不出的改动的序列化结果(视图文档的):之后写不出时按它重建原文块;外部同步后清空(以同步内容为原文)
-  let lastGood: string | null = null;
-  // 「原文」(挂载 / 同步的内容,有 lastGood 后是它)对应的视图文档与此后的映射(见 Anchor);写不出时须重建原文块时原文就是 lastGood
+  // 最近一次视图文档的序列化结果(上抛 / 写盘的就是它;写得出与否都算,含写不出时按块写回原文、别段照常写出的):写不出时按它重建
+  // 原文块、整篇写回它,磁盘不退回比它更旧的内容(第一百轮审计 A 组:此前只记写得出的,写不出期间写出的别段改动在之后整篇写回时
+  // 被退回)。挂载 / 外部同步时 = 该内容
+  let lastOut = source;
+  // lastOut 对应的视图文档与此后的映射(见 Anchor):与 lastOut 逐块对应(整篇写回时 lastOut 不变,锚定也不变)
   let anchor: Anchor | null = null;
   // 要记下解析结果的内容:挂载时 = 初始内容(Milkdown 对它的那次解析);之后只在 parse() 期间设
   let capturing: string | null = source;
@@ -1509,14 +1523,14 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
         // 只有视图里的文档才是整篇(复制等别处也调用序列化器,序列化的是片段)
         const isView = doc === viewDoc(ctx);
         // 写不出时写回的「原文」须是最近一次写出的内容,不是挂载时的:先前写出(上抛 / 已存盘)的改动不能被退回(第九十六轮审计)。
-        // 按最近一次写得出的序列化结果重建原文块再写一次(只在写不出时付出这次解析)。原文块配对的是编辑器解析器对它的解析
-        // (与挂载时同一方式,块数必然对得上),不是当时的视图文档:写出时被允许的结构差异(只有硬换行的段落不写、段落里只能独占
-        // 成块的 HTML 拆成块)让视图文档与它的块数对不上(第九十七轮审计)。仍建不成 → 整篇写回它,不退回更早的原文
-        if (lossy !== null && lastGood !== null && bound && lastGood !== bound.source) {
+        // 按它重建原文块再写一次(只在写不出时付出这次解析)。原文块配对的是编辑器解析器对它的解析(与挂载时同一方式,块数必然
+        // 对得上),不是当时的视图文档:写出时被允许的结构差异(只有硬换行的段落不写、段落里只能独占成块的 HTML 拆成块)让视图文档
+        // 与它的块数对不上(第九十七轮审计)。仍建不成 → 整篇写回它,不退回更早的原文
+        if (lossy !== null && bound && lastOut !== bound.source) {
           let rebound: Bound | null = null;
           try {
-            const { tree, doc: parsedDoc } = parseTracked(ctx, lastGood);
-            rebound = tree ? bind(tree, lastGood, parsedDoc as PmNode) : null;
+            const { tree, doc: parsedDoc } = parseTracked(ctx, lastOut);
+            rebound = tree ? bind(tree, lastOut, parsedDoc as PmNode) : null;
           } catch {
             // 解析失败:同建不成
           }
@@ -1524,11 +1538,13 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
             bound = rebound;
             out = run(doc);
           } else if (isView) {
-            out = lastGood;
+            out = lastOut;
           }
         }
-        if (lossy === null && isView) {
-          lastGood = out;
+        // 写出的与 lastOut 不同(写不出时也只会是按块写出:整篇写回的就是 lastOut)或全都写出了:它与此刻的文档逐块对应,换成新的
+        // 原文与锚定;整篇写回:原文与锚定都不变
+        if (isView && (lossy === null || out !== lastOut)) {
+          lastOut = out;
           anchor = anchorAt(doc);
         }
         return out;
@@ -1569,7 +1585,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
         anchor = null;
       }
       parsed = null;
-      lastGood = null;
+      lastOut = markdown;
     },
   };
 }

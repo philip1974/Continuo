@@ -12,7 +12,8 @@
 //  - 选区末端落在软换行上加粗、行内代码盖住引用里的两行、全选加粗(含 HTML 块):照常保存、读回一致(第九十六轮审计 B 组);
 //  - 先保存的改动不被之后写不出的保存退回(第九十六轮审计;先保存时另有只含硬换行的段落 / HTML 块并进段落:第九十七轮审计 A 组);
 //  - 段落移走(± 之后又改了内容)后原位置插入写不出的段落:写不出时移走的段落不写成两份(第九十八轮审计 A 组);
-//  - 写不出的块段首回车 / 标题 id 同步(原地改)之后 ⌘S:先前存盘的别段改动不退回、之后的改动照常落盘(第九十九轮审计 A 组)。
+//  - 写不出的块段首回车 / 标题 id 同步(原地改)之后 ⌘S:先前存盘的别段改动不退回、之后的改动照常落盘(第九十九轮审计 A 组);
+//   段首打字后选区跨过插入点重打、写不出期间存盘别段改动后移段同样(第一百轮审计 A 组)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -483,6 +484,48 @@ test.describe('写不出的块原地改之后 ⌘S:先前存盘的别段改动�
     await caretAt(window, 'Body', true);
     await window.keyboard.type('Z');
     await saved(window, file, '# Title\n\nBodyZ\n\nEndY\n');
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
+
+  // 第一百轮审计 A 组 1:段首打字后,选区跨过那个插入点替换,此前被当成移走
+  test('段落写不出期间段首打字、再选中跨过插入点的一段重打', async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, 'retype-across-start.md', 'Alpha\n\nBravo\n\nCharlie\n');
+    await caretAt(window, 'Alpha', true);
+    await unwritableDot(window);
+    await caretAt(window, 'Charlie', true);
+    await window.keyboard.type('X');
+    await saved(window, file, 'Alpha\n\nBravo\n\nCharlieX\n');
+    await caretAt(window, 'Alpha', false);
+    await window.keyboard.type('Big ');
+    await window.keyboard.press('Home');
+    for (let i = 0; i < 6; i += 1) await window.keyboard.press('Shift+ArrowRight');
+    await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('Big Al');
+    await window.keyboard.type('N');
+    await caretAt(window, 'Bravo', true);
+    await window.keyboard.type('Z');
+    await expect
+      .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].map((p) => p.textContent), PM))
+      .toEqual(['Npha.', 'BravoZ', 'CharlieX']);
+    await saved(window, file, 'Alpha\n\nBravoZ\n\nCharlieX\n');
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
+
+  // 第一百轮审计 A 组 2:写不出期间存盘的别段改动,之后只能整篇写回(移段)时此前被退回到更早那次写得出的内容
+  test('段落写不出期间存盘了别段改动,之后 ⌥↑ 移段', async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, 'move-after-lossy-save.md', 'Alpha\n\nBravo\n\nCharlie\n\nDelta\n');
+    await caretAt(window, 'Alpha', true);
+    await unwritableDot(window);
+    await caretAt(window, 'Charlie', true);
+    await window.keyboard.type('X');
+    await saved(window, file, 'Alpha\n\nBravo\n\nCharlieX\n\nDelta\n');
+    await caretAt(window, 'Bravo', true);
+    await window.keyboard.press('Alt+ArrowUp');
+    await expect
+      .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].map((p) => p.textContent), PM))
+      .toEqual(['Bravo', 'Alpha.', 'CharlieX', 'Delta']);
+    await window.keyboard.press('ControlOrMeta+KeyS');
+    await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,没有可等的变化)
+    expect(await readFile(file, 'utf8')).toBe('Alpha\n\nBravo\n\nCharlieX\n\nDelta\n');
     await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
   });
 });
