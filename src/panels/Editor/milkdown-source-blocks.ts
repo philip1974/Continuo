@@ -12,7 +12,8 @@
 //   试解析,结构与当前块不同就退回 remark。其余情形(拆分 / 合并 / 插入)整段走 remark,块间写一个空行。
 //  - 所有写法试解析都与当前块不同时,只取与当前块等价(递归比较结构、属性与文字,只放过 Markdown 写不出的差别,见 equivalentBlock)
 //   的写法;都不等价 → 写回该块原文(不写出拆断表格行、改了列表结构 / 链接地址的源码;整段走 remark 的块写不出 → 整篇写回原文:
-//   移动 / 复制 / 删除后那一段与原文对不上号,分段写回会丢块或重复块;「原文」取最近一次写得出的序列化结果,先写出的改动不被退回),
+//   移动 / 复制 / 删除后那一段与原文对不上号,分段写回会丢块或重复块;按位置对上、却不是原文块原地改出来的块(按编辑事务映射认,
+//   见 Anchor)写不出同样整篇写回;「原文」取最近一次写得出的序列化结果,先写出的改动不被退回),
 //   并报告「有改动没能写出」(lossy(),MilkdownEditor 据此保持未保存并提示)。分隔行沿用原文
 //   (`---` 不变成 `-`):列数与对齐未变 → 整行;插入 / 删除列 → 未变的列逐列沿用(按表头配列),新列 `---`。整段走 remark 的块里
 //   的表格(表格改动 + 前后有块移动 / 插入)同样对上原文里的表格按其写法写。
@@ -34,7 +35,9 @@ import {
 } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
 import { Fragment, type Mark, type Node as PmNode, type Schema } from '@milkdown/kit/prose/model';
-import { $remark } from '@milkdown/kit/utils';
+import { Plugin, type Transaction } from '@milkdown/kit/prose/state';
+import { Mapping } from '@milkdown/kit/prose/transform';
+import { $prose, $remark } from '@milkdown/kit/utils';
 import { convertLineEndings, detectLineEnding } from './editor-encoding';
 import {
   blockOnlyHtml,
@@ -295,8 +298,16 @@ function serializeRun(
   return pieces.includes(null) ? null : pieces.join('\n\n');
 }
 
-/** 顶层:原文块原样、块间原文照旧,其余走 remark(见文件头注释)。 */
-function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): string {
+/**
+ * 顶层:原文块原样、块间原文照旧,其余走 remark(见文件头注释)。`inPlace(k, i)`:第 k 块是不是原文第 i 块原地改出来的(没被
+ * 移走 / 剪切 / 删除过,见 Anchor);只在写不出时问。
+ */
+function assemble(
+  bound: Bound,
+  kids: readonly PmNode[],
+  ser: Serializers,
+  inPlace: (k: number, i: number) => boolean,
+): string {
   const { source, level } = bound;
   const { blocks, gaps } = level;
   const n = blocks.length;
@@ -379,6 +390,8 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
     return kids.some((kid, k) => k !== at && blocksOf(kid).some((n) => mine.some((m) => sameBlock(m, n))));
   };
   let out = '';
+  // 已定整篇写回原文:仍把后面的块写一遍,让它们写不出的改动照样报告(lossyKind 按全部写不出的改动定文案)
+  let whole = false;
   let a = -1; // 上一个原样写出的原文块
   for (let k = 0; k <= kids.length; ) {
     let r = k;
@@ -392,12 +405,13 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
       b - a - 1 === run.length &&
       run.every((node, j) => node.type === blocks[a + 1 + j]!.node.type)
     ) {
-      // 与原文一一对应(只改了块内容):块间原文照旧,每块按原文块的写法;写不出 → 写回该块原文。但对上的原文块(或其中的子块)
-      // 在编辑器别处也有(被移走 / 剪切过去,这里是按位置对上的另一块)→ 整篇写回原文:只写回这一块会让它在磁盘上多一份
+      // 与原文一一对应(只改了块内容):块间原文照旧,每块按原文块的写法;写不出 → 写回该块原文。只是按位置对上、并不是原文块
+      // 原地改出来的(原文块被移走 / 剪切过去再改了,这里是别的块;第九十八轮审计 A 组)→ 整篇写回原文:只写回这一块会让它在
+      // 磁盘上旧版、新版各一份。对上的原文块(或其中的子块)在编辑器别处也有写法相同的(如块里的文字被剪切成别处的一块)→ 同样
       for (let j = 0; j < run.length; j += 1) {
         const cp = blocks[a + 1 + j]!;
         const text = ser.one(run[j]!, cp);
-        if (text === null && elsewhere(cp.node, k + j)) return source;
+        if (text === null && (!inPlace(k + j, a + 1 + j) || elsewhere(cp.node, k + j))) whole = true;
         out += gaps[a + 1 + j]!;
         out += text ?? source.slice(cp.from, cp.to);
       }
@@ -423,7 +437,7 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
   if (n > 0 && gaps[n] === '' && !out.endsWith('\n') && isOpenEnded(source, blocks[n - 1]!)) {
     if (source.endsWith('\n')) out += source.endsWith('\r\n') ? '\r\n' : '\n';
   }
-  return out;
+  return whole ? source : out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1327,6 +1341,54 @@ function bindTo(ctx: Ctx, markdown: string, doc: PmNode): Bound | null {
   return bind(remark.runSync(remark.parse(markdown), markdown) as MdNode, markdown, doc);
 }
 
+/**
+ * 原文块所对应的视图文档(挂载 / 外部同步 / 最近一次写出时的)与此后各事务的映射(第九十八轮审计 A 组):写不出时据此认一块是不是
+ * 原文块原地改出来的 —— 原文块的开头没被删过、映射到的正是这一块的开头。块被移走(⌥↑↓ 整段替换)/ 剪切 / 删除都删过开头;只按
+ * 位置或内容认,会把移走再改过的块当成别的块。
+ */
+interface Anchor {
+  readonly doc: PmNode;
+  /** 已映射到的文档;跟丢了事务(下一个事务不是接着它的)→ null,之后都不算原地。 */
+  cur: PmNode | null;
+  readonly mapping: Mapping;
+}
+
+function anchorAt(doc: PmNode): Anchor {
+  return { doc, cur: doc, mapping: new Mapping() };
+}
+
+function follow(anchor: Anchor, tr: Transaction): void {
+  if (anchor.cur !== tr.before) {
+    anchor.cur = null;
+    return;
+  }
+  anchor.mapping.appendMapping(tr.mapping);
+  anchor.cur = tr.doc;
+}
+
+/** 顶层块(同 blockChildren,不含空段落)的起点。 */
+function blockStarts(doc: PmNode): number[] {
+  const out: number[] = [];
+  doc.forEach((child, pos) => {
+    if (!isEmptyParagraph(child)) out.push(pos);
+  });
+  return out;
+}
+
+/** `doc` 的第 k 块是不是原文第 i 块原地改出来的(锚定文档的块须与原文块一一对应,否则都不算)。 */
+function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode): (k: number, i: number) => boolean {
+  return (k, i) => {
+    if (!anchor || anchor.cur !== doc) return false;
+    const ref = blockChildren(anchor.doc);
+    if (ref.length !== level.blocks.length || ref.some((n, j) => n.type !== level.blocks[j]!.node.type)) return false;
+    const start = blockStarts(anchor.doc)[i];
+    const at = blockStarts(doc)[k];
+    if (start === undefined || at === undefined) return false;
+    const mapped = anchor.mapping.mapResult(start, 1);
+    return !mapped.deletedAfter && mapped.pos === at;
+  };
+}
+
 /** 视图当前的文档(视图未建好 → null)。 */
 function viewDoc(ctx: Ctx): PmNode | null {
   try {
@@ -1365,8 +1427,24 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
   let ready: Ctx | null = null; // 挂载时的原文块已建好
   // 最近一次没有写不出的改动的序列化结果(视图文档的):之后写不出时按它重建原文块;外部同步后清空(以同步内容为原文)
   let lastGood: string | null = null;
+  // 「原文」(挂载 / 同步的内容,有 lastGood 后是它)对应的视图文档与此后的映射(见 Anchor);写不出时须重建原文块时原文就是 lastGood
+  let anchor: Anchor | null = null;
   // 要记下解析结果的内容:挂载时 = 初始内容(Milkdown 对它的那次解析);之后只在 parse() 期间设
   let capturing: string | null = source;
+  editor.use(
+    $prose(
+      () =>
+        new Plugin({
+          state: {
+            init: () => null,
+            apply: (tr) => {
+              if (anchor) follow(anchor, tr);
+              return null;
+            },
+          },
+        }),
+    ),
+  );
   editor.use(
     $remark('continuoSourceBlocks', () => function continuoSourceBlocks() {
       return (tree: MdNode, file: { value?: unknown }) => {
@@ -1402,7 +1480,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
         };
         try {
           out = bound
-            ? assemble(bound, blockChildren(doc), createSerializers(ctx, bound, base, onLoss))
+            ? assemble(bound, blockChildren(doc), createSerializers(ctx, bound, base, onLoss), inPlaceOf(anchor, bound.level, doc))
             : base(doc);
         } catch {
           out = base(doc);
@@ -1432,14 +1510,19 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
             out = lastGood;
           }
         }
-        if (lossy === null && isView) lastGood = out;
+        if (lossy === null && isView) {
+          lastGood = out;
+          anchor = anchorAt(doc);
+        }
         return out;
       };
       ctx.set(serializerCtx, serialize as never);
       await ctx.wait(EditorStateReady);
       const tree = captured;
       captured = null;
-      if (tree) bound = bind(tree, source, ctx.get(editorStateCtx).doc as unknown as PmNode);
+      const doc = ctx.get(editorStateCtx).doc as unknown as PmNode;
+      if (tree) bound = bind(tree, source, doc);
+      anchor = anchorAt(doc);
       ready = ctx;
     };
   };
@@ -1463,8 +1546,10 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
       try {
         const doc = ctx.get(editorViewCtx).state.doc as unknown as PmNode;
         bound = parsed?.markdown === markdown ? bind(parsed.tree, markdown, doc) : bindTo(ctx, markdown, doc);
+        anchor = anchorAt(doc);
       } catch {
         bound = null;
+        anchor = null;
       }
       parsed = null;
       lastGood = null;

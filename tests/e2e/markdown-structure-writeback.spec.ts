@@ -11,7 +11,7 @@
 //   (第九十五轮审计 B 组);
 //  - 选区末端落在软换行上加粗、行内代码盖住引用里的两行、全选加粗(含 HTML 块):照常保存、读回一致(第九十六轮审计 B 组);
 //  - 先保存的改动不被之后写不出的保存退回(第九十六轮审计;先保存时另有只含硬换行的段落 / HTML 块并进段落:第九十七轮审计 A 组);
-//  - 段落移走后原位置插入写不出的段落:写不出时移走的段落不写成两份。
+//  - 段落移走(± 之后又改了内容)后原位置插入写不出的段落:写不出时移走的段落不写成两份(第九十八轮审计 A 组)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -40,31 +40,35 @@ async function openInEdit(window: Page, workspaceRoot: string, name: string, con
   return file;
 }
 
-/** 光标放在第一处文字 `needle` 的开头 / 末尾(DOM 选区,ProseMirror 经 selectionchange 读回)。 */
+/**
+ * 光标放在第一处文字 `needle` 的开头 / 末尾(DOM 选区,ProseMirror 经 selectionchange 读回)。点击后 ProseMirror 可能稍后把
+ * DOM 选区同步回点击处(负载高时晚于这里设的选区,光标落在点击处):不在目标处就重设,直到隔一次轮询仍在目标处。
+ */
 async function caretAt(window: Page, needle: string, atEnd: boolean): Promise<void> {
   await window.locator(PM).getByText(needle).first().click();
-  await window.evaluate(
-    ({ sel, needle, atEnd }) => {
-      const root = document.querySelector(sel) as HTMLElement;
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const i = n.textContent!.indexOf(needle);
-        if (i < 0) continue;
-        const range = document.createRange();
-        range.setStart(n, i + (atEnd ? needle.length : 0));
-        range.collapse(true);
-        const s = document.getSelection()!;
-        s.removeAllRanges();
-        s.addRange(range);
-        return;
-      }
-      throw new Error(`找不到 ${needle}`);
-    },
-    { sel: PM, needle, atEnd },
-  );
-  await expect
-    .poll(() => window.evaluate(() => document.getSelection()?.anchorNode?.textContent ?? ''))
-    .toContain(needle);
+  const place = (): Promise<boolean> =>
+    window.evaluate(
+      ({ sel, needle, atEnd }) => {
+        const root = document.querySelector(sel) as HTMLElement;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const i = n.textContent!.indexOf(needle);
+          if (i < 0) continue;
+          const offset = i + (atEnd ? needle.length : 0);
+          const s = document.getSelection()!;
+          if (s.isCollapsed && s.anchorNode === n && s.anchorOffset === offset) return true;
+          const range = document.createRange();
+          range.setStart(n, offset);
+          range.collapse(true);
+          s.removeAllRanges();
+          s.addRange(range);
+          return false;
+        }
+        throw new Error(`找不到 ${needle}`);
+      },
+      { sel: PM, needle, atEnd },
+    );
+  await expect.poll(place, { intervals: [100] }).toBe(true);
 }
 
 /** 构造 paste 事件(不碰系统剪贴板)。 */
@@ -404,6 +408,32 @@ test('段落 ⌥↓ 移走、原位置插入写不出的段落 ⌘S:文件保持
   await window.keyboard.press('ControlOrMeta+KeyS');
   await window.waitForTimeout(1_500); // 保存落盘(内容与原文相同时没有可等的变化)
   expect(await readFile(file, 'utf8')).toBe(doc);
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+});
+
+// 第九十八轮审计 A 组 1:移走的段落又改了内容(与原文不再逐字相同)→ 此前认不出它在别处,原位置写不出的段落按位置写回它的原文,
+// 磁盘上旧版 `Bravo`、新版 `BravoZ` 各一份
+test('段落 ⌥↓ 移走后又改了内容、原位置插入写不出的段落 ⌘S:磁盘上不写成旧版 + 新版两份', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'move-edit-dup.md', 'Alpha\n\nBravo\n\nCharlie\n');
+  await caretAt(window, 'Bravo', false);
+  await window.keyboard.press('Alt+ArrowDown');
+  await caretAt(window, 'Charlie', false);
+  await window.keyboard.press('Enter');
+  await window.keyboard.press('ArrowUp');
+  // `end*.*`:`.` 紧接字母后单独加斜体,写不出
+  await window.keyboard.type('end.');
+  await window.keyboard.press('Shift+ArrowLeft');
+  await window.keyboard.press('ControlOrMeta+KeyI');
+  await caretAt(window, 'Bravo', true);
+  await window.keyboard.type('Z');
+  await expect
+    .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].map((p) => p.textContent), PM))
+    .toEqual(['Alpha', 'end.', 'Charlie', 'BravoZ']);
+  await window.keyboard.press('ControlOrMeta+KeyS');
+  await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,可能与原文相同、没有可等的变化)
+  const blocks = (await readFile(file, 'utf8')).trim().split(/\n\n/);
+  expect(blocks.filter((b) => b.startsWith('Bravo'))).toHaveLength(1);
+  expect(blocks).toEqual(expect.arrayContaining(['Alpha', 'Charlie']));
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
 });
 

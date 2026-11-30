@@ -578,6 +578,45 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
     expect(o.blocks.lossy()).toBe(true);
   });
 
+  // 第九十八轮审计 A 组 1:移走的块又改了内容(与原文不再逐字相同)→ 认不出它在别处,原位置写不出的块按位置写回它的原文,
+  // 磁盘上旧版、新版各一份
+  it('段落 ⌥↓ 移走后又改了内容、原位置前插入写不出的段落:整篇写回原文,不写成旧版 + 新版两份', async () => {
+    const doc = 'Alpha\n\nBravo\n\nCharlie\n';
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'Bravo'));
+    key(o.view, 'ArrowDown', { alt: true });
+    expect(o.view.state.doc.lastChild!.textContent).toBe('Bravo');
+    // Charlie 前回车、输入 `end.`、选中 `.` 斜体(`end*.*`:标点紧挨字母,写不出)
+    setSel(o.view, posOf(o.view, 'Charlie'));
+    key(o.view, 'Enter');
+    setSel(o.view, posOf(o.view, 'Charlie'));
+    typeText(o.view, 'end.');
+    setSel(o.view, posOf(o.view, '.'), posOf(o.view, '.', true));
+    key(o.view, 'i', { mod: true });
+    setSel(o.view, posOf(o.view, 'Bravo', true));
+    typeText(o.view, 'Z');
+    expect(o.view.state.doc.lastChild!.textContent).toBe('BravoZ');
+    expect(o.crepe.getMarkdown()).toBe(doc);
+    expect(o.blocks.lossy()).toBe(true);
+  });
+
+  it('两段对调后都改了内容、移到前面的那段写不出:整篇写回原文(位置一一对应也不按位置写回)', async () => {
+    const doc = 'Alpha\n\nBravo\n\nCharlie\n';
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'Bravo'));
+    key(o.view, 'ArrowDown', { alt: true });
+    setSel(o.view, posOf(o.view, 'Bravo', true));
+    typeText(o.view, 'Z');
+    const schema = o.view.state.schema;
+    const strike = schema.marks.strike_through!.create();
+    const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+    o.view.dispatch(o.view.state.tr.replaceWith(posOf(o.view, 'Charlie'), posOf(o.view, 'Charlie', true), nodes));
+    expect(o.view.state.doc.child(1).textContent).toBe('def');
+    expect(o.view.state.doc.child(2).textContent).toBe('BravoZ');
+    expect(o.crepe.getMarkdown()).toBe(doc);
+    expect(o.blocks.lossy()).toBe(true);
+  });
+
   it('列表项移到另一个列表后原列表写不出:整篇写回原文,移走的项不写成两份', async () => {
     const doc = '- x\n- y\n\np\n\n- q\n';
     const o = await open(doc);

@@ -121,6 +121,18 @@ function topBlocks(doc: PmNode): PmNode[] {
   return out;
 }
 
+/** 各文字块(段落 / 标题 / 代码)的身份(`idOf` 从文字取;取不到的不算),按文档顺序。 */
+function leafIds(doc: PmNode, idOf: (text: string) => string | undefined): string[] {
+  const out: string[] = [];
+  doc.descendants((n) => {
+    if (!n.isTextblock) return true;
+    const id = idOf(n.textContent.trim());
+    if (id !== undefined) out.push(id);
+    return false;
+  });
+  return out;
+}
+
 const isList = (n: PmNode | undefined): boolean => n?.type.name === 'bullet_list' || n?.type.name === 'ordered_list';
 
 describe('编辑序列模糊测试', () => {
@@ -339,6 +351,13 @@ describe('写不出时不退回比最近一次写出更旧的内容', () => {
             Math.max(count(last, m), count(now, m)),
           );
         }
+        // 按身份数(第九十八轮审计 A 组):块移走后又改了内容,按写法相同数抓不到磁盘上「旧版 + 新版」各一份
+        const ids = (doc: PmNode): string[] => leafIds(doc, (t) => /^[A-Za-z]{4,}/.exec(t)?.[0]);
+        const [idNow, idLast, idDisk] = [ids(o.view.state.doc), ids(o.parse(good)), ids(o.parse(out))];
+        for (const id of new Set(idDisk)) {
+          const n = (xs: readonly string[]): number => xs.filter((x) => x === id).length;
+          expect(n(idDisk), `磁盘上同一块旧版、新版各一份:${id}\n${label}`).toBeLessThanOrEqual(Math.max(n(idLast), n(idNow)));
+        }
       };
       for (let k = 3 + Math.floor(r() * 8); k > 0 && !crashed; k -= 1) {
         const act = r();
@@ -391,6 +410,141 @@ describe('写不出时不退回比最近一次写出更旧的内容', () => {
       await closeAll();
     }
     if (rounds >= 20) expect(lossySaves).toBeGreaterThan(0);
+  }, 600_000);
+});
+
+// 第九十八轮审计 A 组 1:块被移走 / 剪切后又改了内容(与原文不再逐字相同),原位置写不出的块按位置写回它的原文 → 磁盘上旧版、新版
+// 各一份。文字块都带身份(`p3` / `h1` / `l2` 开头,改动只追加在末尾),按身份数,不按写法相同数。
+describe('写不出时按身份不重复、不丢、不退回更旧的版本', () => {
+  const pick = <T,>(r: () => number, list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
+  const idOf = (t: string): string | undefined => /^[plh]\d+/.exec(t)?.[0];
+  /** 带身份的文字块的文字。 */
+  const texts = (doc: PmNode): string[] => {
+    const out: string[] = [];
+    doc.descendants((n) => {
+      if (!n.isTextblock) return true;
+      const t = n.textContent.trim();
+      if (idOf(t) !== undefined) out.push(t);
+      return false;
+    });
+    return out;
+  };
+
+  it.each([1, 2, 3])('种子 %i:随机移动(⌥↑↓)/ 改字 / 剪切粘贴 / 复制 / 删除 / 制造写不出的块 / 保存', async (seed) => {
+    const rounds = Number(process.env.FUZZ_N ?? 300);
+    const from = Number(process.env.FUZZ_FROM ?? 0);
+    const fails: string[] = [];
+    let lossySaves = 0;
+    for (let round = from; round < from + rounds; round += 1) {
+      const r = rng(Math.imul(seed, 100_003) + round);
+      let pid = 0;
+      let lid = 0;
+      const parts: string[] = [];
+      for (let i = 2 + Math.floor(r() * 5); i > 0; i -= 1) {
+        const c = r();
+        if (c < 0.6) parts.push(`p${pid++} text`);
+        else if (c < 0.75) parts.push(`# h${pid++} head`);
+        else if (c < 0.9) parts.push(Array.from({ length: 1 + Math.floor(r() * 3) }, () => `- l${lid++} item`).join('\n'));
+        else parts.push(`> p${pid++} quoted`);
+      }
+      const doc = parts.join('\n\n') + '\n';
+      const o = await open(doc);
+      const v = o.view;
+      const schema = v.state.schema;
+      let good = doc;
+      const steps: string[] = [];
+      /** 写不出的行内内容 `~~d**e**~~f`(见上)。 */
+      const unwritable = (): PmNode[] => {
+        const strike = schema.marks.strike_through!.create();
+        return [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+      };
+      const textblocks = (): Array<{ pos: number; node: PmNode }> => {
+        const out: Array<{ pos: number; node: PmNode }> = [];
+        v.state.doc.descendants((node, pos) => {
+          if (!node.isTextblock) return true;
+          out.push({ pos, node });
+          return false;
+        });
+        return out;
+      };
+      const tops = (d: PmNode = v.state.doc): number[] => {
+        const out: number[] = [];
+        d.forEach((_n, pos) => out.push(pos));
+        return [...out, d.content.size];
+      };
+      const save = (): void => {
+        const out = o.crepe.getMarkdown();
+        if (!o.blocks.lossy()) {
+          good = out;
+          return;
+        }
+        lossySaves += 1;
+        const [now, last, disk] = [texts(v.state.doc), texts(o.parse(good)), texts(o.parse(out))];
+        const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN  : ${JSON.stringify(doc)}\nGOOD: ${JSON.stringify(good)}\nOUT : ${JSON.stringify(out)}\nNOW : ${JSON.stringify(now)}`;
+        const n = (xs: readonly string[], id: string): number => xs.filter((t) => idOf(t) === id).length;
+        for (const id of new Set([...now, ...last, ...disk].map((t) => idOf(t)!))) {
+          if (n(disk, id) > Math.max(n(last, id), n(now, id))) fails.push(`DUP ${id}\n${label}`);
+          if (n(disk, id) < Math.min(n(last, id), n(now, id))) fails.push(`LOST ${id}\n${label}`);
+        }
+        for (const t of disk) if (!last.includes(t) && !now.includes(t)) fails.push(`OLDER ${t}\n${label}`);
+      };
+      for (let k = 3 + Math.floor(r() * 9); k > 0; k -= 1) {
+        const act = r();
+        const top = v.state.doc;
+        if (act < 0.2) {
+          const tb = pick(r, textblocks());
+          v.dispatch(v.state.tr.setSelection(TextSelection.create(top, tb.pos + tb.node.nodeSize - 1)));
+          const up = r() < 0.5;
+          steps.push(`move${up ? 'Up' : 'Down'}:${tb.node.textContent}`);
+          key(v, up ? 'ArrowUp' : 'ArrowDown', { alt: true });
+        } else if (act < 0.38) {
+          const tb = pick(r, textblocks());
+          const ch = pick(r, ['Z', 'Y', 'X']);
+          steps.push(`edit:${tb.node.textContent}+${ch}`);
+          v.dispatch(v.state.tr.insertText(ch, tb.pos + tb.node.nodeSize - 1));
+        } else if (act < 0.5) {
+          const at = pick(r, tops());
+          steps.push(`insert-unwritable@${at}`);
+          v.dispatch(v.state.tr.insert(at, schema.nodes.paragraph!.create(null, unwritable())));
+        } else if (act < 0.58) {
+          // 把文字块身份之后的内容换成写不出的(留着身份:复制出的同一块与它仍算同一身份,不把「原地写回旧版 + 别处的副本」当重复)
+          const tb = pick(r, textblocks());
+          steps.push(`unwritable:${tb.node.textContent}`);
+          const keep = (idOf(tb.node.textContent) ?? '').length;
+          v.dispatch(v.state.tr.replaceWith(tb.pos + 1 + keep, tb.pos + tb.node.nodeSize - 1, unwritable()));
+        } else if (act < 0.82) {
+          if (act < 0.76 && act >= 0.7) {
+            // 复制一个顶层块(同一节点)到别处
+            const i = Math.floor(r() * top.childCount);
+            const at = pick(r, tops());
+            steps.push(`copy#${i}->${at}`);
+            v.dispatch(v.state.tr.insert(at, top.child(i)));
+            continue;
+          }
+          if (top.childCount < 2) continue;
+          const i = Math.floor(r() * top.childCount);
+          const start = tops()[i]!;
+          const node = top.child(i);
+          const tr = v.state.tr.delete(start, start + node.nodeSize);
+          if (act < 0.7) {
+            // 剪切一个顶层块粘到别处
+            const at = pick(r, tops(tr.doc));
+            steps.push(`cutpaste#${i}->${at}`);
+            tr.insert(at, node);
+          } else steps.push(`delete#${i}`);
+          v.dispatch(tr);
+        } else {
+          steps.push('save');
+          save();
+        }
+      }
+      steps.push('save');
+      save();
+      await closeAll();
+    }
+    expect(fails.slice(0, 3).join('\n\n')).toBe('');
+    // 确实走到了写不出的保存
+    if (rounds >= 20) expect(lossySaves).toBeGreaterThan(rounds / 2);
   }, 600_000);
 });
 
