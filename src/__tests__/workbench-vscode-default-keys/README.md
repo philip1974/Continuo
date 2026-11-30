@@ -20,7 +20,8 @@ VSCode 迁移用户的常用键在 Continuo 里无反应,而对应命令其实�
      CodeEditor(语言为 Markdown 时 `.cm-editor` 带 `data-co-markdown-source`)。其它文件的编辑器、终端、输入框里不生效 ——
      Windows / Linux 的 Ctrl+Shift+V 在那里照常粘贴。
    - 不在预览 → 切到预览并记下原模式;在预览 → 回到原模式(没记过 → 源码,VSCode 预览回到文本编辑器)。切换后焦点进入新视图,
-     再按一次即切回。
+     再按一次即切回。命令面板执行「切换到编辑 / 源码 / 预览模式」(`markdown.switchTo*Mode`)同样:切换后焦点进入新视图
+     (不停在 tab 上;切到编辑弹出 unsafe 确认框时焦点在确认框里)。
    - 取舍:Markdown 编辑模式(所见即所得)里 ⇧⌘V 原是浏览器的「粘贴为纯文本」。按 VSCode(其 Markdown 编辑器里 ⇧⌘V 同样是
      切换预览)归切换预览;mac 上「粘贴并匹配样式」⌥⇧⌘V(编辑菜单)仍可粘贴纯文本。
 4. 全部进快捷键页:可改键 / 解绑。
@@ -28,4 +29,4 @@ VSCode 迁移用户的常用键在 Continuo 里无反应,而对应命令其实�
 ## 规范
 
 - `default-keys.spec.ts`:四个键的分发胜者(两平台)、⌘J 终端让出、⇧⌘U 不被 CodeMirror 吞、⇧⌘V 只在 Markdown 编辑器里胜出、
-  切换预览往返与焦点
+  切换预览往返与焦点、命令面板切换模式后焦点进入新视图

@@ -182,7 +182,25 @@ describe('⇧⌘V:Markdown 切换预览(markdown.togglePreview)', () => {
     expect(modes).toEqual(['preview', 'edit', 'preview', 'source']);
   });
 
-  it('活动 tab 不是 Markdown(从命令面板执行)→ 不切换模式、不移动焦点', async () => {
+  it.each([
+    ['markdown.switchToEditMode', 'edit'],
+    ['markdown.switchToSourceMode', 'source'],
+    ['markdown.switchToPreviewMode', 'preview'],
+  ] as const)('命令面板执行 %s → 切到 %s,焦点进入新视图(同 ⇧⌘V)', async (id, target) => {
+    const modes: EditorMode[] = [];
+    cleanups.push(registerMarkdownModeAction((m) => modes.push(m), 'editor'));
+    const focus = vi.fn();
+    cleanups.push(registerEditorFocus(MD, focus, 'editor'));
+    // 上一个用例末尾留下的聚焦请求在登记时兑现:先让它过去,只数本次命令的
+    await new Promise((r) => requestAnimationFrame(r));
+    focus.mockClear();
+    await coApp.commands.execute(id);
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(modes).toEqual([target]);
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('活动 tab 不是 Markdown(从命令面板执行 ⇧⌘V / 切换模式)→ 不切换模式、不移动焦点', async () => {
     useEditorStore.setState({
       tabs: [createTab('/w/a.ts', 'x')],
       groups: [{ id: 'editor', tabIds: ['/w/a.ts'], activeTabId: '/w/a.ts' }],
@@ -193,6 +211,7 @@ describe('⇧⌘V:Markdown 切换预览(markdown.togglePreview)', () => {
     const focus = vi.fn();
     cleanups.push(registerEditorFocus('/w/a.ts', focus, 'editor'));
     await coApp.commands.execute(ID);
+    await coApp.commands.execute('markdown.switchToPreviewMode');
     await new Promise((r) => requestAnimationFrame(r));
     expect(mode).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();

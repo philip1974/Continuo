@@ -36,10 +36,7 @@ import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { isInsideMenu } from '@/lib/menu-focus';
 import { Button, SegmentedControl, type SegmentedControlOption } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
-import { focusActiveEditor, requestEditorFocus } from './editor-focus-registry';
-import { getDockApi } from '@/shell/dock/dock-api-ref';
-import { activateGroupKeepingShown } from '@/shell/dock/group-mru';
-import { focusDockPanelSoon } from '@/shell/dock/panel-focus';
+import { requestEditorFocus } from './editor-focus-registry';
 import { EditorHeader, type TabChrome } from './EditorHeader';
 import { EditorWelcome } from './EditorWelcome';
 import { ImageViewer } from './ImageViewer';
@@ -81,7 +78,7 @@ import { isOsFileDrop } from './editor-media-drop';
 import { notify, type NotifyAction } from '@/notifications/notify';
 import { isModalOpenFor, winningCommandFor, withDefaultCommands } from '@/plugins/command-palette/useCommandHotkeys';
 import { coApp } from '@/plugins/co-app';
-import { editorCommandSpecs, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID } from './editor-commands';
+import { editorCommandSpecs, focusActiveEditorGroup, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID } from './editor-commands';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 
 /** 面板就地处理的命令(保存 / 另存为 / 下一个 / 上一个编辑器)。 */
@@ -255,14 +252,11 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       for (const id of ids) closeStoreTab(id, groupId);
       if (!refocus) return;
       const s = useEditorStore.getState();
-      // 组随最后一个 tab 关闭(closeEmptyGroups)→ 焦点交给新的活动组(最近使用的组)。先激活它的 dock 面板:
-      // 否则随后 dock 移除本组时才把它设为活动面板,dockview 重挂其内容,刚给的焦点掉到 body。该 dock 组正显示的是
-      // 别的面板(冲突比较 / 设置页 / 终端)时不切走它,焦点交给它(VSCode:MRU 组正显示的编辑器不变)。
+      // 组随最后一个 tab 关闭(closeEmptyGroups)→ 焦点交给新的活动组(最近使用的组;它也是空组 → 落到空编辑器组根)。
+      // 先激活它的 dock 面板:否则随后 dock 移除本组时才把它设为活动面板,dockview 重挂其内容,刚给的焦点掉到 body。
+      // 该 dock 组正显示的是别的面板(冲突比较 / 设置页 / 终端)时不切走它,焦点交给它(VSCode:MRU 组正显示的编辑器不变)。
       if (!editorGroupIdsOf(s).includes(groupId)) {
-        const next = getDockApi()?.getPanel(s.activeGroupId);
-        const shown = next ? activateGroupKeepingShown(next) : undefined;
-        if (shown && shown !== next) focusDockPanelSoon(shown, () => shown.api.isActive);
-        else focusActiveEditor();
+        focusActiveEditorGroup();
         return;
       }
       const next = groupActiveTabIdOf(s, groupId);

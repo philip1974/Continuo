@@ -219,6 +219,15 @@ describe('编辑器组类命令作用于触发窗口的编辑器组(活动编辑
 
   it('Markdown 模式切换 → 主窗组的编辑器', () => {
     editorGroupsInBothWindows();
+    // 两个组的活动 tab 都是 Markdown(活动 tab 不是 Markdown 时命令不切换)
+    useEditorStore.setState((s) => ({
+      tabs: [...s.tabs, createTab('/w/m.md', '# m\n'), createTab('/w/n.md', '# n\n')],
+      groups: [
+        { id: 'editor', tabIds: [A, A2, '/w/m.md'], activeTabId: '/w/m.md' },
+        { id: 'editor:2', tabIds: [B, B2, '/w/n.md'], activeTabId: '/w/n.md' },
+      ],
+      activeTabId: '/w/m.md',
+    }));
     const mainMode = vi.fn();
     const childMode = vi.fn();
     disposers.push({ dispose: registerMarkdownModeAction(mainMode, 'editor') });

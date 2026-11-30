@@ -341,16 +341,24 @@ export const MARKDOWN_TOGGLE_PREVIEW_COMMAND = { id: 'markdown.togglePreview', h
 let modeBeforePreview: EditorMode = 'source';
 
 function toggleMarkdownPreview(): void {
+  switchMarkdownMode((current) => {
+    if (current === 'preview') return modeBeforePreview;
+    modeBeforePreview = current;
+    return 'preview';
+  });
+}
+
+/**
+ * 切换触发窗口编辑器组活动 Markdown tab 的模式(⇧⌘V 与命令面板 markdown.switchTo*Mode 共用),之后焦点进入新视图
+ *(VSCode 打开 / 切换 Markdown 预览后它获焦;命令面板关闭时还原的旧视图已随模式切换卸载)。活动 tab 不是 Markdown → 无操作。
+ * 切到编辑弹出 unsafe 确认框时它在打开时拉回焦点,不受此影响。BDD: src/__tests__/workbench-vscode-default-keys/
+ */
+function switchMarkdownMode(target: (current: EditorMode) => EditorMode): void {
   const groupId = commandEditorGroupId();
   const action = groupId === undefined ? undefined : markdownModeActions.get(groupId);
   const tab = activeGroupTab();
   if (!action || !tab || !isMarkdownPath(tab.filePath)) return;
-  const current = getEffectiveMode(tab);
-  if (current === 'preview') action(modeBeforePreview);
-  else {
-    modeBeforePreview = current;
-    action('preview');
-  }
+  action(target(getEffectiveMode(tab)));
   requestEditorFocus(tab.id, groupId);
 }
 
@@ -667,7 +675,15 @@ function closeEditorsConfirmed(plan: readonly { readonly groupId: string; readon
   for (const { groupId, ids } of plan) {
     for (const id of ids) useEditorStore.getState().closeTab(id, groupId);
   }
-  if (!refocus) return;
+  if (refocus) focusActiveEditorGroup();
+}
+
+/**
+ * 关闭后把焦点交给活动编辑器组(关闭所有编辑器 / 组随最后一个 tab 关闭回落到最近使用的组共用):有活动 tab → 它的编辑器;
+ * 组已空 → 空编辑器组根(不随卸载的编辑区掉到 body);该 dock 组正显示别的面板 → 不切走,焦点交给它。
+ * BDD: src/__tests__/focus-after-close/
+ */
+export function focusActiveEditorGroup(): void {
   const s = useEditorStore.getState();
   const gid = s.activeGroupId;
   const active = groupActiveTabIdOf(s, gid);
@@ -1077,10 +1093,7 @@ export function editorCommandSpecs(platform: Platform, windows: boolean = isWind
         titleKey: c.titleKey,
         category: 'Markdown',
         categoryKey: 'commands.markdown.category',
-        fn: () => {
-          const groupId = commandEditorGroupId();
-          if (groupId !== undefined) markdownModeActions.get(groupId)?.(c.mode);
-        },
+        fn: () => switchMarkdownMode(() => c.mode),
       }),
     ),
     {

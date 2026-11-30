@@ -1301,6 +1301,7 @@
 
 - [`close-all-editors-focus.spec.ts`](./focus-after-close/close-all-editors-focus.spec.ts)
 - [`close-group-keeps-shown-panel.spec.ts`](./focus-after-close/close-group-keeps-shown-panel.spec.ts)
+- [`close-last-tab-mru-empty-group.spec.tsx`](./focus-after-close/close-last-tab-mru-empty-group.spec.tsx)
 - [`dock-drop-focus.spec.ts`](./focus-after-close/dock-drop-focus.spec.ts)
 - [`dock-panel-close-focus.spec.ts`](./focus-after-close/dock-panel-close-focus.spec.ts)
 - [`editor-tab-close-focus.spec.tsx`](./focus-after-close/editor-tab-close-focus.spec.tsx)

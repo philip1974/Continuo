@@ -1,8 +1,9 @@
 // 关闭弹窗 / tab 后、Explorer 双击文件后焦点归属(VSCode 同款),可直接继续打字。
 // BDD: src/__tests__/focus-after-close/、src/__tests__/editor-focus-on-open/
+import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { EDITOR_TABS } from './helpers/editor';
-import { openQuickOpen, quickOpenInput } from './helpers/palette';
+import { COMMAND_LIST, commandPaletteInput, openQuickOpen, quickOpenInput, ROW_SELECTED } from './helpers/palette';
 
 test('焦点在编辑器 → ⌘P 打开 Quick Open → Esc → 焦点回编辑器,可直接键入', async ({ window }) => {
   await window.locator('text=src').first().click();
@@ -50,4 +51,79 @@ test('Explorer 双击文件 → 焦点进编辑器,可直接键入(单击预览�
   await expect(cm).toBeFocused({ timeout: 5_000 });
   await window.keyboard.type('dbl');
   await expect(cm).toContainText('dbl');
+});
+
+/** 只用键盘:⌘P 按名字打开文件。 */
+async function quickOpenByKeyboard(window: Page, name: string): Promise<void> {
+  await expect(window.locator('text=src').first()).toBeVisible({ timeout: 10_000 }); // 工作台与工作区已就绪
+  await window.keyboard.press('ControlOrMeta+p');
+  await expect(quickOpenInput(window)).toBeFocused({ timeout: 5_000 });
+  await window.keyboard.type(name);
+  await expect(window.getByRole('option').filter({ hasText: name }).first()).toBeVisible({ timeout: 5_000 });
+  await window.keyboard.press('Enter');
+}
+
+test('只用键盘:⌘W 关掉组 1 最后一个 tab、最近使用的组是空组 3 → 焦点在空组 3,不掉到 body;随后按键仍生效', async ({ window }) => {
+  await quickOpenByKeyboard(window, 'a.ts');
+  const cm = window.locator('[data-editor-group-id="editor"] .cm-content');
+  await expect(cm).toBeFocused({ timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+\\'); // 拆到组 2
+  await expect(window.locator('[data-editor-panel-root]')).toHaveCount(2, { timeout: 5_000 });
+  await window.keyboard.press('ControlOrMeta+3'); // 新建空组 3 并聚焦
+  await expect(window.locator('[data-editor-panel-root]')).toHaveCount(3, { timeout: 5_000 });
+  await window.keyboard.press('ControlOrMeta+1');
+  await expect(cm).toBeFocused({ timeout: 5_000 });
+
+  await window.keyboard.press('ControlOrMeta+w');
+  await expect(window.locator('[data-editor-panel-root]')).toHaveCount(2, { timeout: 5_000 });
+  const emptyGroup = window.locator('[data-editor-panel-root]:not(:has(.cm-content))');
+  await expect(emptyGroup).toBeFocused({ timeout: 5_000 });
+  await window.waitForTimeout(300); // 焦点不随后被 dock 移除组面板冲掉
+  await expect(emptyGroup).toBeFocused();
+
+  // 随后的 ⌘W 作用于空组 3(关掉它),焦点进组 2 的 a.ts,接着键入进入它
+  await window.keyboard.press('ControlOrMeta+w');
+  await expect(window.locator('[data-editor-panel-root]')).toHaveCount(1, { timeout: 5_000 });
+  const left = window.locator('[data-editor-panel-root] .cm-content');
+  await expect(left).toBeFocused({ timeout: 5_000 });
+  await window.keyboard.type('kbd');
+  await expect(left).toContainText('kbd');
+});
+
+test('只用键盘:命令面板切换 Markdown 编辑 / 源码 / 预览模式 → 焦点进入新视图,随后键入进入它', async ({ window }) => {
+  await quickOpenByKeyboard(window, 'README.md');
+  const runCommand = async (title: string): Promise<void> => {
+    await window.keyboard.press('ControlOrMeta+Shift+p');
+    await expect(commandPaletteInput(window)).toBeFocused({ timeout: 5_000 });
+    await window.keyboard.type(title); // 非英文界面也按英文原名匹配(行里附英文原名)
+    const option = window.getByRole('listbox', { name: COMMAND_LIST }).getByRole('option').filter({ hasText: title });
+    await expect(option).toHaveCount(1, { timeout: 5_000 });
+    // 模糊匹配的排序不保证它在第一行:↓ 移到它
+    for (let i = 0; i < 20 && !ROW_SELECTED.test((await option.getAttribute('class')) ?? ''); i += 1) {
+      await window.keyboard.press('ArrowDown');
+    }
+    await expect(option).toHaveClass(ROW_SELECTED);
+    await window.keyboard.press('Enter');
+    await expect(window.locator('.wm-modal-content')).toHaveCount(0);
+  };
+  const pm = window.locator('[data-editor-panel-root] .ProseMirror');
+  const cm = window.locator('[data-editor-panel-root] .cm-content');
+
+  await runCommand('Switch to Edit Mode');
+  await expect(pm).toBeFocused({ timeout: 10_000 });
+  await window.keyboard.type('E');
+  await expect(pm).toContainText('E');
+
+  await runCommand('Switch to Source Mode');
+  await expect(cm).toBeFocused({ timeout: 10_000 });
+  await window.keyboard.type('S');
+  await expect(cm).toContainText('S');
+
+  await runCommand('Switch to Preview Mode');
+  await expect(pm).toBeFocused({ timeout: 10_000 });
+  await runCommand('Switch to Edit Mode');
+  await expect(pm).toBeFocused({ timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('Z');
+  await expect(pm).toContainText('Z');
 });
