@@ -304,6 +304,29 @@ test('上一段末尾按 Delete 并入 HTML 块 → ⌘S:之间写空行,HTML �
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
 });
 
+// 第九十六轮审计 A 组 1:段落移过没闭合的 HTML 注释块 → 此前只写回原文里那一段,移进来的 Intro 两头都没写,保存后从文件里消失
+test('段落 ⌥↓ 两次移过没闭合的 HTML 注释块 → ⌘S:文件保持原文(Intro 仍在),提示部分改动无法保存、保持未保存', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const doc = 'Intro paragraph\n\nNotes below\n\n<!-- TODO: finish\nthe draft\n';
+  const file = await openInEdit(window, workspaceRoot, 'open-html.md', doc);
+  await caretAt(window, 'Intro', false);
+  await window.keyboard.press('Alt+ArrowDown');
+  await window.keyboard.press('Alt+ArrowDown');
+  await expect
+    .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].at(-1)?.textContent ?? '', PM))
+    .toBe('Intro paragraph');
+  const unsaved = [en, zh, ko].map((cat) => (cat as Record<string, string>)['panels.editor.md.unsavedEdits']!);
+  await expect(window.getByText(new RegExp(unsaved.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'))).first()).toBeVisible({
+    timeout: 5_000,
+  });
+  await window.keyboard.press('ControlOrMeta+KeyS');
+  await window.waitForTimeout(1_500); // 保存落盘(内容与原文相同时没有可等的变化)
+  expect(await readFile(file, 'utf8')).toBe(doc);
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+});
+
 // 第九十五轮审计 B 组 6:加粗与裸链接之间的空格删掉 → 此前按前一个可见字符去掉链接,`**bo**https://…` 读回仍是链接,存不下来
 test('加粗与裸链接之间的空格删掉 → ⌘S:仍是链接,照常保存', async ({ window, workspaceRoot }) => {
   const file = await openInEdit(window, workspaceRoot, 'bold-link.md', 'x **bo** https://a.b y\n');

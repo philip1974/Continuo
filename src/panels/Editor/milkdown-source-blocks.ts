@@ -11,7 +11,8 @@
 //   项按原列表的符号与编号写、改动的行按原表格的竖线 / 空格 / 对齐写,分隔行列数与对齐未变则原样),拼好后用同一解析器
 //   试解析,结构与当前块不同就退回 remark。其余情形(拆分 / 合并 / 插入)整段走 remark,块间写一个空行。
 //  - 所有写法试解析都与当前块不同时,只取与当前块等价(递归比较结构、属性与文字,只放过 Markdown 写不出的差别,见 equivalentBlock)
-//   的写法;都不等价 → 写回该块原文(不写出拆断表格行、改了列表结构 / 链接地址的源码;整段走 remark 的块写回它在原文里那一段),
+//   的写法;都不等价 → 写回该块原文(不写出拆断表格行、改了列表结构 / 链接地址的源码;整段走 remark 的块写不出 → 整篇写回原文:
+//   移动 / 复制 / 删除后那一段与原文对不上号,分段写回会丢块或重复块),
 //   并报告「有改动没能写出」(lossy(),MilkdownEditor 据此保持未保存并提示)。分隔行沿用原文
 //   (`---` 不变成 `-`):列数与对齐未变 → 整行;插入 / 删除列 → 未变的列逐列沿用(按表头配列),新列 `---`。整段走 remark 的块里
 //   的表格(表格改动 + 前后有块移动 / 插入)同样对上原文里的表格按其写法写。
@@ -245,14 +246,17 @@ interface Serializers {
   indented(node: PmNode): boolean;
   /** 一个被改动的块,按其原文块的写法(无末尾换行)。 */
   one(node: PmNode, counterpart: SourceBlock): string;
-  /** 整段走 remark 的段里的一张表格,按原文里一张被改动的表格的写法(未改的行原样、分隔行沿用);写不出 → null。 */
-  table(node: PmNode, counterpart: SourceBlock): string | null;
+  /**
+   * 整段走 remark 的段里的一张表格,按原文里一张被改动的表格的写法(未改的行原样、分隔行沿用);这样写不出 → null(交给 remark);
+   * 原文是不规整表格且真被改了(也不能交给 remark,见 writeBlock)→ false(已报告写不出)。
+   */
+  table(node: PmNode, counterpart: SourceBlock): string | null | false;
 }
 
 /**
  * 整段走 remark 的块(拆分 / 合并 / 插入 / 移动):其中的表格依次对上原文里没有原样写出的表格(`tables`,按原文顺序,取用即移出),
  * 按其写法写(分隔行 `---` 不变成 `-`、未改的行原样);其余块照旧整段走 remark,块间一个空行(表格与前后的块之间本就是空行)。
- * 有一部分写不出 → null。
+ * 有一部分写不出 → null(已报告)。
  */
 function serializeRun(
   run: readonly PmNode[],
@@ -267,6 +271,7 @@ function serializeRun(
   for (const node of run) {
     const cp = node.type.name === 'table' ? tables.shift() : undefined;
     const out = cp ? ser.table(node, cp) : null;
+    if (out === false) return null;
     if (out === null) {
       seg.push(node);
       continue;
@@ -286,7 +291,7 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
   const n = blocks.length;
   if (kids.length === 0) return n === 0 ? source : '';
   const orig = matchLevel(level, kids);
-  // 后面还有块的没闭合 HTML 块:连同后面的块整段走 remark(试解析必定不等价 → 报告写不出、写回原文,不静默并进 HTML)
+  // 后面还有块的没闭合 HTML 块:连同后面的块整段走 remark(试解析必定不等价 → 报告写不出、整篇写回原文,不静默并进 HTML)
   const openHtml = kids.findIndex((node, k) => k < kids.length - 1 && endsWithOpenHtml(node));
   if (openHtml >= 0) orig.fill(-1, openHtml);
   for (let k = 0; k < kids.length - 1; k += 1) {
@@ -357,18 +362,6 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
   // 原文里没有原样写出的表格(被改动 / 删除):整段走 remark 的表格按它们的写法写(见 serializeRun)
   const used = new Set(orig);
   const spareTables = blocks.filter((block, i) => !used.has(i) && block.node.type.name === 'table');
-  /**
-   * 整段走 remark 的块写不出(已报告,见 Serializers.run):写回原文第 a、b 块之间的原文(同 one 写回该块原文;不把写不出的结果
-   * 写盘)。其间有原文块被原样写在别处(移动)→ 只写其余原文块。
-   */
-  const unwritten = (a: number, b: number): string => {
-    const inner = Array.from({ length: Math.max(0, b - a - 1) }, (_, j) => a + 1 + j);
-    if (b > a && inner.every((i) => !used.has(i))) return source.slice(a < 0 ? 0 : blocks[a]!.to, b === n ? source.length : blocks[b]!.from);
-    const pieces = inner.filter((i) => !used.has(i)).map(sourceOf);
-    const head = a < 0 || pieces.length === 0 ? '' : '\n\n';
-    const tail = b === n ? gaps[n]! : a < 0 && pieces.length === 0 ? '' : '\n\n';
-    return head + pieces.join('\n\n') + tail;
-  };
   let out = '';
   let a = -1; // 上一个原样写出的原文块
   for (let k = 0; k <= kids.length; ) {
@@ -393,13 +386,13 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
       const marks = new Set<string>();
       for (let j = k; j < r; j += 1) avoid.get(j)?.forEach((m) => marks.add(m));
       const text = serializeRun(run, spareTables, ser, marks, fenceAt.has(k));
-      if (text === null) out += unwritten(a, b);
-      else {
-        out += a < 0 ? '' : '\n\n';
-        out += text;
-        // 原文没有块(空文件)→ 按 remark 以换行结尾;否则文末沿用原文(含「没有末尾换行」)
-        out += b === n ? (n === 0 ? '\n' : gaps[n]!) : '\n\n';
-      }
+      // 写不出(已报告,见 Serializers.run):整篇写回原文,不把写不出的结果写盘。不只写回这一段的原文:移动 / 复制 / 删除后
+      // 这一段的块与原文第 a、b 块之间的原文块对不上号,分段写回会丢块(移进来的块两头都没写)或重复块
+      if (text === null) return source;
+      out += a < 0 ? '' : '\n\n';
+      out += text;
+      // 原文没有块(空文件)→ 按 remark 以换行结尾;否则文末沿用原文(含「没有末尾换行」)
+      out += b === n ? (n === 0 ? '\n' : gaps[n]!) : '\n\n';
     }
     if (r < kids.length) out += source.slice(blocks[b]!.from, blocks[b]!.to);
     a = b;
@@ -1192,12 +1185,12 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
       onLoss([node]);
       return source.slice(cp.from, cp.to);
     },
-    // 原文是不规整表格且被改动:不交给 remark(会按补齐后的样子换列写出),写回该表原文并报告写不出(同 one)
+    // 原文是不规整表格且被改动:不交给 remark(会按补齐后的样子换列写出),报告写不出(所在的段写不出,见 assemble)
     table: (node, cp) => {
       const out = anyMarkOrder(node.type.schema, () => writeBlock(node, cp));
       if (out !== null || !isIrregularTable(cp.node)) return out;
       onLoss([node]);
-      return source.slice(cp.from, cp.to);
+      return false;
     },
   };
 

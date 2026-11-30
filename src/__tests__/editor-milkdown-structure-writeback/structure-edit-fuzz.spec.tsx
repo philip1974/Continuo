@@ -9,7 +9,7 @@ import type { Node as PmNode } from '@milkdown/kit/prose/model';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
-import { equivalentBlock } from '../../panels/Editor/milkdown-source-blocks';
+import { equivalentBlock, sameBlock } from '../../panels/Editor/milkdown-source-blocks';
 import { closeAll, cut, key, open, paste, typeText } from './harness';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
@@ -194,6 +194,75 @@ describe('编辑序列模糊测试', () => {
       await closeAll();
     }
     if (rounds >= 20) expect(checked).toBeGreaterThan(rounds * 0.6);
+  }, 600_000);
+});
+
+// 第九十六轮审计 A 组 F1:写不出时写回原文不能丢块 / 重复块。文末放一个没闭合的 HTML 块(写不出的结构:后面再有块就闭合不了),
+// 随机移动 / 删除 / 复制顶层块(同一节点或内容相同的新节点)。
+const OPEN_HTML = ['<!-- TODO: finish\nthe draft', '<!--\nopen', '<script>\nlet a = 1', '<?php\necho 1;', '<style>\np { }', '<![CDATA[\nraw'];
+
+describe('写不出时不丢块、不重复块', () => {
+  it('随机文档(含没闭合的 HTML 块)× 随机移动 / 删除 / 复制块:读回等价,或磁盘上的块 ⊇ 没删的原文块且不重复', async () => {
+    const rounds = Number(process.env.FUZZ_N ?? 40);
+    const seed = Number(process.env.FUZZ_SEED ?? 96);
+    const from = Number(process.env.FUZZ_FROM ?? 0);
+    let lossyRounds = 0;
+    for (let round = from; round < from + rounds; round += 1) {
+      const r = rng(Math.imul(seed, 100_003) + round);
+      const parts = Array.from({ length: 2 + Math.floor(r() * 4) }, () => BLOCKS[Math.floor(r() * BLOCKS.length)]!);
+      if (r() < 0.8) parts.push(OPEN_HTML[Math.floor(r() * OPEN_HTML.length)]!);
+      const doc = parts.join('\n\n') + '\n';
+      if (isMilkdownUnsafe(doc)) continue;
+      const o = await open(doc);
+      const mount = topBlocks(o.view.state.doc);
+      const steps: string[] = [];
+      for (let k = 1 + Math.floor(r() * 4); k > 0; k -= 1) {
+        const kids = topBlocks(o.view.state.doc);
+        if (kids.length === 0) break;
+        const i = Math.floor(r() * kids.length);
+        const node = kids[i]!;
+        const starts: number[] = [];
+        o.view.state.doc.forEach((_n, pos) => starts.push(pos));
+        const at = (j: number): number => (j < starts.length ? starts[j]! : o.view.state.doc.content.size);
+        const src = starts.findIndex((p) => o.view.state.doc.nodeAt(p) === node);
+        const dest = Math.floor(r() * (starts.length + 1));
+        const op = r();
+        let tr = o.view.state.tr;
+        if (op < 0.5) {
+          steps.push(`move ${src}->${dest}`);
+          tr = tr.insert(at(dest), node).delete(tr.mapping.map(at(src)), tr.mapping.map(at(src) + node.nodeSize));
+        } else if (op < 0.7) {
+          steps.push(`delete ${src}`);
+          tr = tr.delete(at(src), at(src) + node.nodeSize);
+        } else {
+          const copy = r() < 0.5 ? node : o.view.state.schema.nodeFromJSON(node.toJSON());
+          steps.push(`copy ${src}->${dest}`);
+          tr = tr.insert(at(dest), copy);
+        }
+        o.view.dispatch(tr);
+      }
+      const out = o.crepe.getMarkdown();
+      const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}`;
+      if (!o.blocks.lossy()) {
+        expect(equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同且没报告写不出\n${label}`).toBe(true);
+      } else {
+        lossyRounds += 1;
+        const now = topBlocks(o.view.state.doc);
+        const disk = topBlocks(o.parse(out));
+        const count = (list: readonly PmNode[], m: PmNode): number => list.filter((n) => sameBlock(n, m)).length;
+        for (const m of mount) {
+          const need = Math.min(count(mount, m), count(now, m));
+          const has = count(disk, m);
+          expect(has, `没删的原文块不在磁盘上:${JSON.stringify(m.textContent)}\n${label}`).toBeGreaterThanOrEqual(need);
+          expect(has, `原文块在磁盘上重复:${JSON.stringify(m.textContent)}\n${label}`).toBeLessThanOrEqual(
+            Math.max(count(mount, m), count(now, m)),
+          );
+        }
+      }
+      await closeAll();
+    }
+    // 确实走到了写不出的组合(没闭合的 HTML 块后面移来 / 复制来块)
+    if (rounds >= 20) expect(lossyRounds).toBeGreaterThan(0);
   }, 600_000);
 });
 

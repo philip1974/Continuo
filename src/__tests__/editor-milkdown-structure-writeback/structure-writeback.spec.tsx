@@ -407,6 +407,30 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
     expect(o.crepe.getMarkdown()).toBe(doc);
     expect(o.blocks.lossy()).toBe(true);
   });
+
+  // 第九十六轮审计 A 组 F1:只写回原文第 a、b 块之间那一段时,移进这一段的块两头都没写
+  it('段落移过没闭合的 HTML 注释块(⌥↓ 两次):整篇写回原文,Intro 不丢', async () => {
+    const doc = 'Intro paragraph\n\nNotes below\n\n<!-- TODO: finish\nthe draft\n';
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'Intro'));
+    key(o.view, 'ArrowDown', { alt: true });
+    key(o.view, 'ArrowDown', { alt: true });
+    expect(o.view.state.doc.lastChild!.textContent).toBe('Intro paragraph');
+    expect(o.crepe.getMarkdown()).toBe(doc);
+    expect(o.blocks.lossyKind()).toBe('block');
+  });
+
+  it('别处另有写得出的改动:同样整篇写回原文(不半写),报告写不出', async () => {
+    const doc = 'Head para\n\nIntro paragraph\n\nNotes below\n\n<!--\nopen\n';
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'Head', true));
+    typeText(o.view, 'X');
+    setSel(o.view, posOf(o.view, 'Intro'));
+    key(o.view, 'ArrowDown', { alt: true });
+    key(o.view, 'ArrowDown', { alt: true });
+    expect(o.crepe.getMarkdown()).toBe(doc);
+    expect(o.blocks.lossy()).toBe(true);
+  });
 });
 
 // 第九十五轮审计 B 组 3:硬换行紧挨软换行(在软换行前 / 后按 Shift+Enter)写成空行把段落拆开;行首硬换行写成行尾两空格(空行)
