@@ -2,7 +2,7 @@
 // BDD: editor-merge-conflict / 视图:冲突行着色 + 行尾说明、CodeLens 三个动作(点击替换、一步撤销)、设置关闭即消失、
 // 全部解决后消失、命令(accept / accept.all / next / previous)、命令面板登记、大文档只装饰可视范围
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState, StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { history, undo } from '@codemirror/commands';
 
@@ -121,6 +121,21 @@ describe('CodeLens(冲突首行上方)', () => {
     expect(view.state.doc.toString()).toBe('a\ntheirs\nz');
     expect(view.hasFocus).toBe(true);
     expect(view.state.selection.main.head).toBe(1);
+  });
+
+  it('点接受不把视图滚到光标处(VSCode commitEdit 不 reveal);键盘命令(光标在冲突内)仍把光标带进视野', () => {
+    const scrolls: boolean[] = [];
+    const record = EditorView.updateListener.of((u) => {
+      for (const tr of u.transactions) if (tr.docChanged) scrolls.push(tr.scrollIntoView);
+    });
+    const view = mk(`${CONFLICT}\n${CONFLICT}`, 0);
+    view.dispatch({ effects: StateEffect.appendConfig.of(record) });
+    actions(view)[4]!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(view.state.doc.toString()).toBe(`${CONFLICT}\na\ntheirs\nz`);
+    expect(view.state.selection.main.head).toBe(0);
+    view.dispatch({ selection: EditorSelection.cursor(CONFLICT.indexOf('mine')) });
+    MERGE_CONFLICT_RUNNERS['merge-conflict.accept.current']!(view);
+    expect(scrolls).toEqual([false, true]);
   });
 
   it('多个冲突:点哪个接受哪个', () => {

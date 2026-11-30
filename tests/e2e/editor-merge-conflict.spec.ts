@@ -64,7 +64,10 @@ function conflictedRepo(): string {
   writeFileSync(path.join(repo, 'big.ts'), `${conflictTs}${filler}\n`);
   writeFileSync(path.join(repo, 'plainbig.ts'), `${filler}\n`);
   // 冲突示例写在模板字符串里(测试夹具):最后一行 `>>>>>>> feature\`;` 的反引号不能被遮掉
-  writeFileSync(path.join(repo, 'tpl.ts'), `const fixture = \`a\n${conflictTs.slice(0, -1)}\`;\nexport function after(n: number): string {\n  return "x" + n; // note\n}\n`);
+  // 第 200 行的冲突(点接受后视图不跳回文件开头的光标)
+  const lead = Array.from({ length: 199 }, (_, i) => `export const w${i} = ${i};`).join('\n');
+  writeFileSync(path.join(repo, 'far.ts'), `${lead}\n${conflictTs}export const end = 0;\n`);
+  writeFileSync(path.join(repo, 'tpl.ts'),`const fixture = \`a\n${conflictTs.slice(0, -1)}\`;\nexport function after(n: number): string {\n  return "x" + n; // note\n}\n`);
   return repo;
 }
 
@@ -86,6 +89,41 @@ async function open(): Promise<{ win: Page; repo: string; close: () => Promise<v
   await waitForTestHooks(win);
   return { win, repo, close: () => closeDiscardingUnsaved(app) };
 }
+
+// 第九十轮审计 A #3:光标在文件开头、滚到第 200 行的冲突点「接受」→ 此前事务带 scrollIntoView,视图跳回光标处(VSCode commitEdit 不 reveal)
+test('第 200 行的冲突:光标在文件开头时点接受,视图不跳回光标(scrollTop 不变)', async () => {
+  test.setTimeout(90_000);
+  const { win, close } = await open();
+  try {
+    await openWorkspaceFile(win, ['far.ts']);
+    await expect(content(win)).toContainText('export const w0', { timeout: 10_000 });
+    await content(win).click();
+    await win.keyboard.press('ControlOrMeta+Home');
+    // 把冲突所在行滚到视口上部(光标留在第 1 行)
+    await content(win).evaluate((el) => {
+      type View = {
+        state: { doc: { line(n: number): { from: number } } };
+        lineBlockAt(p: number): { top: number };
+        scrollDOM: HTMLElement;
+      };
+      const view = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+      view.scrollDOM.scrollTop = view.lineBlockAt(view.state.doc.line(200).from).top - 80;
+    });
+    const scroller = win.locator('.cm-scroller').first();
+    await expect(actions(win).first()).toBeVisible();
+    await win.waitForTimeout(300);
+    const before = await scroller.evaluate((el) => el.scrollTop);
+    expect(before).toBeGreaterThan(1000);
+    await actions(win).nth(1).click();
+    await expect.poll(() => docText(win)).toContain('export const a = 2;\nexport const end');
+    await win.waitForTimeout(400);
+    const after = await scroller.evaluate((el) => el.scrollTop);
+    expect(Math.abs(after - before)).toBeLessThan(60);
+    await expect(win.locator('footer [data-statusbar-selection]')).toHaveText(/^\D*1\D/); // 光标不动
+  } finally {
+    await close();
+  }
+});
 
 test('冲突块着色 + 三个动作;点击接受即替换、⌘Z 一步撤销;命令 next / previous / accept.all-*;设置关闭后消失', async () => {
   test.setTimeout(120_000);

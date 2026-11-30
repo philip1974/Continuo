@@ -195,14 +195,17 @@ export function conflictResolution(doc: Text, c: MergeConflict, type: MergeCommi
   return { from: c.from, to: c.to, insert: content === '\n' || content === '\r\n' ? '' : content };
 }
 
-/** 接受若干冲突,一次事务 = 一步撤销(不与前后的输入合并成一组)。 */
-function commit(view: EditorView, conflicts: readonly MergeConflict[], type: MergeCommitType): void {
+/**
+ * 接受若干冲突,一次事务 = 一步撤销(不与前后的输入合并成一组)。scrollIntoView:键盘命令(光标在冲突内)把光标带进视野;点 CodeLens
+ * 不滚动 —— 光标可能在别处,滚过去会让视图离开刚点的冲突(VSCode commitEdit 只 editor.edit,不 reveal)。
+ */
+function commit(view: EditorView, conflicts: readonly MergeConflict[], type: MergeCommitType, scrollIntoView = true): void {
   const doc = view.state.doc;
   view.dispatch({
     changes: conflicts.map((c) => conflictResolution(doc, c, type)),
     annotations: isolateHistory.of('full'),
     userEvent: 'input.merge-conflict',
-    scrollIntoView: true,
+    scrollIntoView,
   });
 }
 
@@ -384,7 +387,7 @@ class ConflictLens extends WidgetType {
         view.focus();
         const pos = view.posAtDOM(wrap);
         const conflict = mergeConflictsOf(view.state).find((c) => c.from === pos);
-        if (conflict && !view.state.readOnly) commit(view, [conflict], type);
+        if (conflict && !view.state.readOnly) commit(view, [conflict], type, false);
       });
       wrap.append(action);
     });

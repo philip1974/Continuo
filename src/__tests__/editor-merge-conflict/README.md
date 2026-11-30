@@ -43,6 +43,8 @@
 - 同 VSCode CodeLens 不进 Tab 顺序,`role=button`;键盘用命令
 - 点击时编辑器获焦、光标不动(VSCode `mouseHandler`:点 CodeLens 部件 `focusTextArea`):焦点原在资源管理器等处时,随后的 ⌘Z
   撤销的是这次接受,不是资源管理器的文件操作
+- 点接受不滚动视图(VSCode `DocumentMergeConflict.commitEdit` 只 `editor.edit`,不 reveal):光标在别处时视图不跳回光标、停在刚点的
+  冲突处(第九十轮审计 A);键盘命令 `accept.*`(光标在冲突内)仍把光标带进视野(刻意保留)
 
 ### 命令(进命令面板,类别「Merge Conflict / 合并冲突 / 병합 충돌」,VSCode 无默认键 → 不绑键)
 - `merge-conflict.accept.current` / `.incoming` / `.both`:光标所在冲突(两端都算);不在冲突内 → 提示「Editor cursor is not within a merge conflict」
