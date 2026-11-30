@@ -561,6 +561,42 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
     expect(o.crepe.getMarkdown()).toBe(doc);
     expect(o.blocks.lossy()).toBe(true);
   });
+
+  // 原位置的块按位置对上被移走的原文块:写不出时写回它的原文,它在新位置又原样写一份(磁盘上重复)
+  it('段落移走(⌥↓)后在它原来的位置插入写不出的段落:整篇写回原文,移走的段落不写成两份', async () => {
+    const doc = 'a\n\nb\n\nc\n';
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'b'));
+    key(o.view, 'ArrowDown', { alt: true });
+    expect(o.view.state.doc.lastChild!.textContent).toBe('b');
+    const schema = o.view.state.schema;
+    const strike = schema.marks.strike_through!.create();
+    const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+    o.view.dispatch(o.view.state.tr.insert(o.view.state.doc.firstChild!.nodeSize, schema.nodes.paragraph!.create(null, nodes)));
+    expect(o.view.state.doc.child(1).textContent).toBe('def');
+    expect(o.crepe.getMarkdown()).toBe(doc);
+    expect(o.blocks.lossy()).toBe(true);
+  });
+
+  it('列表项移到另一个列表后原列表写不出:整篇写回原文,移走的项不写成两份', async () => {
+    const doc = '- x\n- y\n\np\n\n- q\n';
+    const o = await open(doc);
+    const top = o.view.state.doc;
+    const list1 = top.child(0);
+    const item = list1.child(1);
+    const list2At = list1.nodeSize + top.child(1).nodeSize;
+    const tr = o.view.state.tr
+      .insert(list2At + top.child(2).nodeSize - 1, item)
+      .delete(1 + list1.child(0).nodeSize, 1 + list1.child(0).nodeSize + item.nodeSize);
+    const schema = o.view.state.schema;
+    const strike = schema.marks.strike_through!.create();
+    tr.replaceWith(3, 4, [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')]);
+    o.view.dispatch(tr);
+    expect(o.view.state.doc.child(0).textContent).toBe('def');
+    expect(o.view.state.doc.child(2).textContent).toBe('qy');
+    expect(o.crepe.getMarkdown()).toBe(doc);
+    expect(o.blocks.lossy()).toBe(true);
+  });
 });
 
 // 第九十五轮审计 B 组 3:硬换行紧挨软换行(在软换行前 / 后按 Shift+Enter)写成空行把段落拆开;行首硬换行写成行尾两空格(空行)

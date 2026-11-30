@@ -10,7 +10,8 @@
 //  - 缩进代码块变成紧跟缩进代码块 / 列表、软换行前 Shift+Enter、Delete 并入 HTML 块、加粗与裸链接之间删空格:照常保存、读回一致
 //   (第九十五轮审计 B 组);
 //  - 选区末端落在软换行上加粗、行内代码盖住引用里的两行、全选加粗(含 HTML 块):照常保存、读回一致(第九十六轮审计 B 组);
-//  - 先保存的改动不被之后写不出的保存退回(第九十六轮审计;先保存时另有只含硬换行的段落 / HTML 块并进段落:第九十七轮审计 A 组)。
+//  - 先保存的改动不被之后写不出的保存退回(第九十六轮审计;先保存时另有只含硬换行的段落 / HTML 块并进段落:第九十七轮审计 A 组);
+//  - 段落移走后原位置插入写不出的段落:写不出时移走的段落不写成两份。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -377,6 +378,34 @@ for (const [label, before, edit] of [
     await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
   });
 }
+
+// 移走的段落原位置插入写不出的段落(另有写不出的改动,一直没写出过):此前新段落按位置对上移走段落的原文、写回它,磁盘上写成两份
+test('段落 ⌥↓ 移走、原位置插入写不出的段落 ⌘S:文件保持原文,移走的段落不写成两份', async ({ window, workspaceRoot }) => {
+  const doc = 'Alpha\n\nBravo\n\nCharlie\n';
+  const file = await openInEdit(window, workspaceRoot, 'move-dup.md', doc);
+  // 写不出的强调:`.` 紧接字母后单独加斜体(`Alpha*.*` 读回不是斜体)
+  const unwritableDot = async (): Promise<void> => {
+    await window.keyboard.type('.');
+    await window.keyboard.press('Shift+ArrowLeft');
+    await window.keyboard.press('ControlOrMeta+KeyI');
+  };
+  await caretAt(window, 'Alpha', true);
+  await unwritableDot();
+  await caretAt(window, 'Bravo', false);
+  await window.keyboard.press('Alt+ArrowDown');
+  await caretAt(window, 'Charlie', false);
+  await window.keyboard.press('Enter');
+  await window.keyboard.press('ArrowUp');
+  await window.keyboard.type('end');
+  await unwritableDot();
+  await expect
+    .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].map((p) => p.textContent), PM))
+    .toEqual(['Alpha.', 'end.', 'Charlie', 'Bravo']);
+  await window.keyboard.press('ControlOrMeta+KeyS');
+  await window.waitForTimeout(1_500); // 保存落盘(内容与原文相同时没有可等的变化)
+  expect(await readFile(file, 'utf8')).toBe(doc);
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+});
 
 // 第九十五轮审计 B 组 6:加粗与裸链接之间的空格删掉 → 此前按前一个可见字符去掉链接,`**bo**https://…` 读回仍是链接,存不下来
 test('加粗与裸链接之间的空格删掉 → ⌘S:仍是链接,照常保存', async ({ window, workspaceRoot }) => {

@@ -194,6 +194,16 @@ function matchLevel(level: SourceLevel, nodes: readonly PmNode[]): number[] {
   return out;
 }
 
+/** 块本身与其中的各级子块(文字块里的行内内容不算;空段落不算)。 */
+function blocksOf(node: PmNode): PmNode[] {
+  const out = [node];
+  node.descendants((n) => {
+    if (n.isBlock && !isEmptyParagraph(n)) out.push(n);
+    return !n.isTextblock;
+  });
+  return out;
+}
+
 function isList(node: PmNode): boolean {
   return node.type.name === 'bullet_list' || node.type.name === 'ordered_list';
 }
@@ -245,8 +255,8 @@ interface Serializers {
   run(nodes: readonly PmNode[], avoid?: ReadonlySet<string>, fenceFirst?: boolean): string | null;
   /** 代码块走 remark 会写成缩进代码块(全文风格是缩进代码、没有语言):紧跟在列表后会并进列表项。 */
   indented(node: PmNode): boolean;
-  /** 一个被改动的块,按其原文块的写法(无末尾换行)。 */
-  one(node: PmNode, counterpart: SourceBlock): string;
+  /** 一个被改动的块,按其原文块的写法(无末尾换行);怎么写都与当前块不等价 → null(已报告,由调用方写回原文)。 */
+  one(node: PmNode, counterpart: SourceBlock): string | null;
   /**
    * 整段走 remark 的段里的一张表格,按原文里一张被改动的表格的写法(未改的行原样、分隔行沿用);这样写不出 → null(交给 remark);
    * 原文是不规整表格且真被改了(也不能交给 remark,见 writeBlock)→ false(已报告写不出)。
@@ -363,6 +373,11 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
   // 原文里没有原样写出的表格(被改动 / 删除):整段走 remark 的表格按它们的写法写(见 serializeRun)
   const used = new Set(orig);
   const spareTables = blocks.filter((block, i) => !used.has(i) && block.node.type.name === 'table');
+  /** 原文块 `orig`(或其中的子块)与第 `at` 块以外的某块(或其中的子块)写法相同。只在写不出时用。 */
+  const elsewhere = (orig: PmNode, at: number): boolean => {
+    const mine = blocksOf(orig);
+    return kids.some((kid, k) => k !== at && blocksOf(kid).some((n) => mine.some((m) => sameBlock(m, n))));
+  };
   let out = '';
   let a = -1; // 上一个原样写出的原文块
   for (let k = 0; k <= kids.length; ) {
@@ -377,11 +392,15 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
       b - a - 1 === run.length &&
       run.every((node, j) => node.type === blocks[a + 1 + j]!.node.type)
     ) {
-      // 与原文一一对应(只改了块内容):块间原文照旧,每块按原文块的写法
-      run.forEach((node, j) => {
+      // 与原文一一对应(只改了块内容):块间原文照旧,每块按原文块的写法;写不出 → 写回该块原文。但对上的原文块(或其中的子块)
+      // 在编辑器别处也有(被移走 / 剪切过去,这里是按位置对上的另一块)→ 整篇写回原文:只写回这一块会让它在磁盘上多一份
+      for (let j = 0; j < run.length; j += 1) {
+        const cp = blocks[a + 1 + j]!;
+        const text = ser.one(run[j]!, cp);
+        if (text === null && elsewhere(cp.node, k + j)) return source;
         out += gaps[a + 1 + j]!;
-        out += ser.one(node, blocks[a + 1 + j]!);
-      });
+        out += text ?? source.slice(cp.from, cp.to);
+      }
       out += gaps[b]!;
     } else {
       const marks = new Set<string>();
@@ -947,7 +966,7 @@ function splitHtmlBlockParagraph(node: PmNode): PmNode[] {
 }
 
 /** 容器的子块(拆开段落里独占成块的 HTML、去掉空段落 —— 含只剩空白 / 硬换行的)。 */
-function flowKids(nodes: readonly PmNode[]): PmNode[] {
+export function flowKids(nodes: readonly PmNode[]): PmNode[] {
   return nodes.flatMap(splitHtmlBlockParagraph).filter((n) => !(n.type.name === 'paragraph' && inlineKids(n).length === 0));
 }
 
@@ -1211,10 +1230,10 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     one: (node, cp) => {
       const out = anyMarkOrder(node.type.schema, () => writeBlock(node, cp));
       if (out !== null) return out;
-      // 被改动的块怎么写都与编辑器里不等价(如表格行被拆断 / 并错、列表结构变了):写回该块原文 —— 编辑器里的
+      // 被改动的块怎么写都与编辑器里不等价(如表格行被拆断 / 并错、列表结构变了):由调用方写回原文(见 assemble)—— 编辑器里的
       // 这次改动没能落盘,报告出去(MilkdownEditor 据此保持未保存并提示,不把文档当作已保存)
       onLoss([node]);
-      return source.slice(cp.from, cp.to);
+      return null;
     },
     // 原文是不规整表格且被改动:不交给 remark(会按补齐后的样子换列写出),报告写不出(所在的段写不出,见 assemble)
     table: (node, cp) => {

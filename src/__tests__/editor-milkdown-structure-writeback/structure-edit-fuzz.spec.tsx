@@ -9,7 +9,7 @@ import type { Node as PmNode } from '@milkdown/kit/prose/model';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
-import { equivalentBlock, sameBlock } from '../../panels/Editor/milkdown-source-blocks';
+import { equivalentBlock, flowKids, sameBlock } from '../../panels/Editor/milkdown-source-blocks';
 import { closeAll, cut, key, open, paste, typeText } from './harness';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
@@ -323,16 +323,21 @@ describe('写不出时不退回比最近一次写出更旧的内容', () => {
           return;
         }
         lossySaves += 1;
-        const now = topBlocks(o.view.state.doc);
-        const last = topBlocks(o.parse(good));
-        const disk = topBlocks(o.parse(out));
+        // 按写出后的样子比(段落里独占成块的 HTML 拆成块、只含硬换行的段落不算:写出时被允许的结构差异)
+        const now = flowKids(topBlocks(o.view.state.doc));
+        const last = flowKids(topBlocks(o.parse(good)));
+        const disk = flowKids(topBlocks(o.parse(out)));
         for (const m of last) {
           const need = Math.min(count(last, m), count(now, m));
           expect(count(disk, m), `最近写出且仍在编辑器里的块不在磁盘上:${JSON.stringify(m.textContent)}\n${label}`).toBeGreaterThanOrEqual(need);
         }
-        // 更旧的内容:既不在最近写出的内容里、也不在编辑器里的块(个数不查:块级写回按位置对应,另见上一组)
+        // 更旧的内容:既不在最近写出的内容里、也不在编辑器里的块;重复块:比两者都多(移走的块原位置插入写不出的块后,按位置写回
+        // 原文曾把移走的块再写一份)
         for (const m of disk) {
           expect(count(last, m) + count(now, m), `磁盘上的块既不在最近写出的内容里也不在编辑器里:${JSON.stringify(m.textContent)}\n${label}`).toBeGreaterThan(0);
+          expect(count(disk, m), `磁盘上的块重复:${JSON.stringify(m.textContent)}\n${label}`).toBeLessThanOrEqual(
+            Math.max(count(last, m), count(now, m)),
+          );
         }
       };
       for (let k = 3 + Math.floor(r() * 8); k > 0 && !crashed; k -= 1) {
