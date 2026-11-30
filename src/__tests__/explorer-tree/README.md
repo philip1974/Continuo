@@ -119,7 +119,9 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - Esc 放弃,其后的失焦不提交;Enter 提交只发一次重命名
 - Enter 提交成功 → 焦点与选中留在改名后的新项(VSCode);旧 id 随父目录刷新消失,不用库 `completeRenaming` 的
   `updateDomFocus`(它轮询 500ms 等旧项挂载,超时把焦点打回首项),改为 `tree-config.commitRenaming` + 聚焦原项,
-  新项出现时再经「新建后定位」同一机制(`pendingReveal`)移过去;失败(如同名冲突)→ 焦点留在原项
+  新项出现时再经「新建后定位」同一机制(`pendingReveal`)移过去;失败(如同名冲突)→ 焦点留在原项。
+  新项(及原项消失后的焦点修复落点)已渲染时当场聚焦(`tree-keyboard.focusItemElement`),不交给库 `updateDomFocus`
+  的定时器(首次检查在 20ms 后、找到行就无条件聚焦):提交后立刻点进编辑器,焦点不被抢回树(否则随后的 ⌘Z 撤销的是改名)
 - 失焦提交成功 → 新项成为树的焦点 / 选中项,但 DOM 焦点已在树外时不拉回
 
 ## 新建文件 / 文件夹(`folder-tree-create.spec.tsx`,VSCode 同款)

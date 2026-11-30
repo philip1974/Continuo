@@ -1144,6 +1144,7 @@
 ## [explorer-move-over-unsaved(改名 / 移动到「已删除但未保存」tab 的路径)](./explorer-move-over-unsaved/README.md)
 
 - [`move-over-unsaved.spec.ts`](./explorer-move-over-unsaved/move-over-unsaved.spec.ts)
+- [`replaced-tab-state.spec.ts`](./explorer-move-over-unsaved/replaced-tab-state.spec.ts)
 
 ## [explorer-mutate (M-Explorer Step 5)](./explorer-mutate/README.md)
 

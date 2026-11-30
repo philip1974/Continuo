@@ -138,11 +138,16 @@ describe('单组', () => {
     expect(previewOf()).toBe(B);
   });
 
-  it('改名 / 移动后常驻', () => {
+  it('改名 / 移动后预览与否不变(VSCode handleMovedFile:pinned 取源编辑器的)', () => {
     open(A, { preview: true });
     st().renamePath(A, '/w/a2.ts');
     expect(ids()).toEqual(['/w/a2.ts']);
-    expect(previewOf()).toBeUndefined();
+    expect(previewOf()).toBe('/w/a2.ts');
+    open(B, { preview: true });
+    expect(ids()).toEqual([B]);
+    open(C);
+    st().renamePath(C, '/w/c2.ts');
+    expect(previewOf()).toBe(B);
   });
 });
 

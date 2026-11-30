@@ -41,6 +41,7 @@ import { normalizeSortOrder } from './explorer-sort';
 import {
   focusAndSelect,
   focusFallbackIndex,
+  focusItemElement,
   handleTreeKeyDown,
   focusedActionTargets,
   focusedTargetDir,
@@ -1178,8 +1179,9 @@ export function FolderTree({ root }: { root: string }) {
       domFocusedRowIdRef.current === focusedRowId &&
       container !== null &&
       focusWithinOrLost(container.ownerDocument, null);
-    (rows[index] as ItemInstance<FileEntry>).setFocused();
-    if (hadDomFocus) tree.updateDomFocus();
+    const fallback = rows[index] as ItemInstance<FileEntry>;
+    fallback.setFocused();
+    if (hadDomFocus) focusItemElement(tree, fallback);
   }, [rows, focusedRowId, focusedRowIndex, root, tree]);
   const keepFocusedRowRange = useCallback(
     (range: Range) => rangeWithPinnedIndex(range, focusedRowIndex),
@@ -1206,12 +1208,12 @@ export function FolderTree({ root }: { root: string }) {
     const item = rows[index] as ItemInstance<FileEntry>;
     setPendingReveal(null);
     // DOM 焦点已在树外(失焦提交重命名时用户点到了编辑器等处)→ 不拉回,只移树焦点 / 选中
+    item.setFocused();
+    selectOnly(tree, item.getId());
+    virtualizer.scrollToIndex(index, { align: 'auto' });
+    // 行已渲染 → 当场聚焦,不交给库的定时器(见 focusItemElement)
     if (pendingReveal.focusRow && (pendingReveal.force === true || !isDomFocusOutside(scrollRef.current))) {
-      focusAndSelect(tree, item);
-    } else {
-      item.setFocused();
-      selectOnly(tree, item.getId());
-      virtualizer.scrollToIndex(index, { align: 'auto' });
+      focusItemElement(tree, item);
     }
   }, [rows, pendingReveal, tree, virtualizer]);
   useEffect(() => {

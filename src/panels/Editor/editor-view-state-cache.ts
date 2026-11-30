@@ -430,9 +430,14 @@ export function renameEditorViewStates(
   }
 }
 
-/** 只保留仍打开的 tab 的视图状态(tab 关闭 / 移除后调用)。 */
-export function retainEditorViewStates(isOpen: (tabId: string) => boolean): void {
-  for (const map of ALL_MAPS) for (const key of [...map.keys()]) if (!isOpen(tabOfKey(key))) map.delete(key);
+/** 只保留仍打开的 tab 的视图状态(tab 关闭 / 移除后调用)。groupId:条目所在的组,「任意组」条目为 undefined。 */
+export function retainEditorViewStates(isOpen: (tabId: string, groupId: string | undefined) => boolean): void {
+  for (const map of ALL_MAPS) {
+    for (const key of [...map.keys()]) {
+      const g = groupOfKey(key);
+      if (!isOpen(tabOfKey(key), g === ANY_GROUP ? undefined : g)) map.delete(key);
+    }
+  }
 }
 
 /** 丢弃已关闭的编辑器组的视图状态(VSCode:组移除时清掉该组的 editor memento)。 */

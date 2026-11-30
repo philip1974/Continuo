@@ -182,3 +182,59 @@ test('审计 B:资源管理器撤销移动到已删除未保存 tab 的位置 �
   await expect(tabsNamed(w, /d\.ts/)).toHaveCount(0);
   await expect(tabsNamed(w, /b\.ts/)).not.toContainText(DELETED);
 });
+
+test('第一百零五轮 A:常驻的 a.ts 改名到已删除的预览 tab b.ts → 移入者仍常驻,再单击别的文件预览打开不把它替换掉', async ({
+  window: w,
+  workspaceRoot,
+}) => {
+  const a = path.join(workspaceRoot, 'src/a.ts');
+  const b = path.join(workspaceRoot, 'src/b.ts');
+  const readme = path.join(workspaceRoot, 'README.md');
+  await expandTreeItem(w, /^src$/);
+  await expect(rowOf(w, a)).toBeVisible({ timeout: 10_000 });
+  await rowOf(w, a).dblclick(); // 常驻
+  await rowOf(w, b).click(); // 预览
+  await expect(tabsNamed(w, /b\.ts/)).toHaveCount(1);
+  await rm(b); // 终端删除:tab 留着、标已删除、内容干净
+  await expect(tabsNamed(w, /^b\.ts/).first()).toContainText(DELETED, { timeout: 10_000 });
+
+  await f2Rename(w, a, 'b.ts'); // 被顶掉的 tab 干净 → 不确认
+  await expect.poll(() => exists(b)).toBe(true);
+  await expect(tabsNamed(w, /b\.ts/)).toHaveCount(1);
+  await expect(tabsNamed(w, /b\.ts/)).not.toContainText(DELETED);
+
+  await rowOf(w, readme).click(); // 预览打开别的文件
+  await expect(tabsNamed(w, /README\.md/)).toHaveCount(1);
+  await expect(tabsNamed(w, /b\.ts/)).toHaveCount(1);
+});
+
+test('第一百零五轮 A:大小写不敏感的文件系统上,把 a.ts 改名为 z.ts、已删除未保存的 Z.ts 在 → 先确认,之后只有一个 tab', async ({
+  window: w,
+  workspaceRoot,
+}) => {
+  test.skip(process.platform === 'linux', 'Linux 文件系统大小写敏感:Z.ts 与 z.ts 是两个文件');
+  const a = path.join(workspaceRoot, 'src/a.ts');
+  const upper = path.join(workspaceRoot, 'src/Z.ts');
+  await writeFile(upper, 'export const z = 26;\n');
+  await expandTreeItem(w, /^src$/);
+  const row = rowOf(w, upper);
+  await expect(row).toBeVisible({ timeout: 10_000 });
+  await row.dblclick();
+  await w.locator('.cm-content').first().click();
+  await w.keyboard.press('ControlOrMeta+End');
+  await w.keyboard.type(' // Z-EDIT');
+  await expect(w.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  await rm(upper);
+  await expect(tabsNamed(w, /^Z\.ts/).first()).toContainText(DELETED, { timeout: 10_000 });
+
+  await f2Rename(w, a, 'z.ts');
+  const dialog = w.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await expect(dialog).toContainText('Z.ts');
+  await dialog.getByRole('button', { name: DISCARD }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => exists(path.join(workspaceRoot, 'src/z.ts'))).toBe(true);
+  await expect(tabsNamed(w, /^z\.ts/i)).toHaveCount(1);
+  await expect(tabsNamed(w, /^z\.ts/i)).not.toContainText(DELETED);
+  await expect(w.locator('.cm-content').first()).toContainText('export const a = 1;');
+});

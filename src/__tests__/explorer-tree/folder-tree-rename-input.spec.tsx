@@ -238,6 +238,40 @@ describe('FolderTree · 重命名后的焦点(VSCode:焦点与选中留在改名
     expect(document.activeElement).toBe(row(container, '/work/gamma.ts'));
   });
 
+  it('Enter 提交成功、新项出现时当场聚焦;随后用户把焦点移到树外(点进编辑器)→ 不被定时器抢回树', async () => {
+    const { container } = await mount();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    try {
+      const input = await startRename(container, '/work/beta.ts');
+      act(() => {
+        fireEvent.change(input, { target: { value: 'gamma.ts' } });
+      });
+      // 新项一插入 DOM 就记下(MutationObserver 回调在提交后的微任务里,早于任何定时器)
+      const appeared = new Promise<void>((resolve) => {
+        const mo = new MutationObserver(() => {
+          if (row(container, '/work/gamma.ts') === null) return;
+          mo.disconnect();
+          resolve();
+        });
+        mo.observe(container, { childList: true, subtree: true });
+      });
+      key(input, { key: 'Enter', code: 'Enter' });
+      await appeared;
+      // 一个宏任务:提交后的 effect 已跑完,库 updateDomFocus 的轮询(首次检查在 20ms 后)还没到
+      await new Promise((r) => setTimeout(r, 0));
+      expect(document.activeElement).toBe(row(container, '/work/gamma.ts'));
+      act(() => {
+        outside.focus();
+      });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(document.activeElement).toBe(outside);
+      expect(row(container, '/work/gamma.ts')!.getAttribute('aria-selected')).toBe('true');
+    } finally {
+      outside.remove();
+    }
+  });
+
   // 同目录可见项重名在输入时已拦下(explorer-rename-validation);这里是 main 端才发现的冲突(隐藏文件 / 外部刚建)。
   it('Enter 提交失败(main 端同名冲突)→ 焦点回到原项', async () => {
     const { container } = await mount();

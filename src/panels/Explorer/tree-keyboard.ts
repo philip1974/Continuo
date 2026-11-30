@@ -287,6 +287,17 @@ export function focusAndSelect(tree: TreeInstance<FileEntry>, item: ItemInstance
   tree.updateDomFocus();
 }
 
+/**
+ * 把 DOM 焦点移到 item 的行(item 应已是树焦点项):行已渲染 → 当场聚焦;未渲染(虚拟窗口外)→ 交给库 updateDomFocus 滚到它再聚焦。
+ * 用于异步结果(改名 / 刷新)到达后的定位:库的 updateDomFocus 在定时器里轮询(首次检查在 20ms 后)、找到行就无条件聚焦,
+ * 这期间用户点进编辑器的焦点会被抢回树(随后 ⌘Z 撤销的是文件操作)。
+ */
+export function focusItemElement(tree: TreeInstance<FileEntry>, item: ItemInstance<FileEntry>): void {
+  const el = item.getElement();
+  if (el) el.focus();
+  else tree.updateDomFocus();
+}
+
 /** 删除后焦点落点(VSCode:下一项,没有则上一项),跳过被删项及其子孙。 */
 export function neighborAfterRemoval(
   items: readonly ItemInstance<FileEntry>[],

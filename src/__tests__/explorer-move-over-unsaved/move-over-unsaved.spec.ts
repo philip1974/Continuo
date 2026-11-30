@@ -143,8 +143,9 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-const FILES = ['/w/a.ts', '/w/b.ts', '/w/c.md', '/w/d/a.ts', '/w/d/b.ts', '/w/e/a.ts', '/w/e/b.ts'];
-const DIRS = ['/w/d', '/w/e', '/w/f'];
+// 含只差大小写的路径(规则 7:本文件跑在非 Linux 平台判定下,大小写不同也算同一目标)
+const FILES = ['/w/a.ts', '/w/b.ts', '/w/B.ts', '/w/c.md', '/w/d/a.ts', '/w/d/b.ts', '/w/D/b.ts', '/w/e/a.ts', '/w/e/b.ts'];
+const DIRS = ['/w/d', '/w/D', '/w/e', '/w/f'];
 const GROUPS = ['editor', 'editor:2', 'editor:3'];
 
 describe('规则 1:任何路径操作后 tab id 不重复(属性测试)', () => {

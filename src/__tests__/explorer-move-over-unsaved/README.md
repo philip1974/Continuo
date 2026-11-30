@@ -18,7 +18,8 @@ F2 改名为 `b.ts`:同组出现两个 id 都是 `…/b.ts` 的 tab,都显示活
 1. **store 不变量**:任何路径操作(改名 / 移动 / 文件夹改名批量跟随 / 撤销移动 / 另存为 / 已删除标记 / 删除 / 打开 / 关闭 / 拆分 / 跨组移动)后,
    `tabs` 里 tab id 不重复,每个组的 `tabIds` 不重复且都在 `tabs` 里,活动 tab 在组里。
 2. `getStateAfterRenamingPath`:移入的 tab 的新 id 已被别的(未移动的)tab 占用 → 那个 tab 去掉,移入者占它的位置之外保持原位
-   (同 VSCode:目标工作副本被 revert,移过去的内容接替);活动的是被去掉的 → 同 id 的移入者仍是活动 tab。多组逐组同样处理。
+   (同 VSCode:目标工作副本被 revert,移过去的内容接替);活动的是被去掉的 → 移入者成为活动 tab。多组逐组同样处理;
+   组里没有移入者时被顶掉的 tab 留在该组(同一文件,大小写不同时 id 换成移入者的)。
    被去掉的 tab 的固定 / svg 源文本记录作废,不转给移入者(另存为同)。
 3. `unsavedTabsReplacedByMoves(tabs, moves)`:依次执行这些移动会被顶掉的、**有未保存修改**的 tab(按规则 2 的同一判定)。
    目标上没有移入者(源文件没打开)时什么也不顶掉 —— 目标 tab 保留其未保存内容(保存时按磁盘已变走冲突确认)。
@@ -29,10 +30,21 @@ F2 改名为 `b.ts`:同组出现两个 id 都是 `…/b.ts` 的 tab,都显示活
    规则 3 为空 → 不弹框,行为不变。复制不涉及(源不移走,不产生新 id 冲突)。
 5. 关闭 tab 的未保存确认按将被关掉的那个 tab 判定:万一同 id 出现多次(规则 1 保证不会,防御),任一个脏就按脏处理 —— 宁可多问一次,
    不按另一个干净的同 id tab 判定而把脏的静默关掉。
+6. **每 tab 状态归移入者**(第一百零五轮审计 A 组,c6f6b6cf 引入:双击 a.ts 常驻、单击 b.ts 预览、终端删除 b.ts、F2 把 a.ts 改名为 b.ts,
+   再单击别的文件 → 改名后的 b.ts 被当预览替换掉)。VSCode `editorService.handleMovedFile` 用源编辑器的
+   `pinned: group.isPinned(editor)` / `sticky: group.isSticky(editor)` 替换,`EditorMemento.moveEditorState` 以源的视图状态覆盖目标。
+   按 tab id 记的预览 / 固定 / svg 源文本 / 组内最近使用 / 视图状态(光标、滚动、撤销历史)在改名后:移入者带着自己的(原是预览仍是预览,
+   在组内最近使用里占自己的位置);被顶掉的 tab 的在有移入者的组里作废(移入者没有对应记录也不继承),在没有移入者的组里保留
+   (该组的编辑器没被替换)。没有被顶掉时同样适用:改名 / 移动后预览与否不变(`editor-preview-tab` 规则 7)。
+7. **大小写不敏感的文件系统**(macOS / Windows;VSCode `extUri` 的 ignorePathCasing,同资源管理器 `isCaseSensitiveFsRuntime`
+   只认 Linux 敏感):规则 2、3 的「目标上已有 tab」不计大小写 —— 已删除未保存的 `B.ts`,把 `a.ts` 改名为 `b.ts` 同样先确认、
+   之后只剩一个 `b.ts` tab(不会两个 tab 指向同一文件)。Linux 上 `B.ts` 与 `b.ts` 是两个文件,不顶掉。判定集中在
+   `tabsReplacedByMove`(被顶掉的 id → 接替者 id),改名、确认预测与逐组处理共用。
 
 ## 可执行规范
 
 - `move-over-unsaved.spec.ts`:规则 1(随机操作序列的属性测试,含多组)、规则 2、规则 3(且规则 3 恰好预测改名丢掉的未保存内容)、
   规则 4 的批量移动部分、规则 5。
+- `replaced-tab-state.spec.ts`:规则 6、规则 7(macOS / Windows / Linux 平台切换,含文件夹改名与多组)。
 - `../explorer-file-undo/file-undo.spec.ts`「会顶掉目标上未保存的编辑器 → 先确认」:规则 4 的撤销 / 重做部分。
 - e2e `tests/e2e/explorer-move-over-unsaved.spec.ts`:审计 A(F2 改名)、A2(取消 → 不动)、B(剪切粘贴 / 拖动移动 / 撤销移动)。

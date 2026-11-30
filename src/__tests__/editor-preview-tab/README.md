@@ -38,7 +38,8 @@ tab 标题斜体;以预览方式再打开别的文件时**原位替换**它,不�
    VSCode `computeEditorAriaLabel`),转常驻后去掉。常驻 tab 的名称不变。
 6. Markdown(编辑 / 源码 / 预览模式)、图片预览 tab 同样适用。
 7. **编辑器组**:预览状态按组记录。拆分(⌘\ / tab 右键拆分)出来的副本在新组里常驻(VSCode 复制编辑器 pinned),源组不变;
-   关闭组时移到相邻组的 tab 常驻;文档改名 / 移动后常驻(不跟踪 id 映射,同 MRU 的取舍)。
+   关闭组时移到相邻组的 tab 常驻;文档改名 / 移动后预览与否不变(VSCode `editorService.handleMovedFile` 的
+   `pinned: group.isPinned(editor)`;顶掉目标上的 tab 时见 `explorer-move-over-unsaved` 规则 6)。
 8. **导航历史**:被替换掉的预览文件的后退 / 前进条目保留(VSCode 同:历史按资源记录),后退到它时按常驻重新打开并定位;
    视图状态(光标 / 滚动)与关闭 tab 一样丢弃(由导航条目里的光标定位)。
 9. **持久化**:会话快照记预览 tab —— 单组 `editor.previewPath`,多组各组 `previewPath`(插件打开的 tab 不记),窗口段与
