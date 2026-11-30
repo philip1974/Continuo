@@ -1,5 +1,6 @@
 import { defineWorkspace } from 'vitest/config';
 import { milkdownLinkHrefPlugin } from './scripts/vite-milkdown-link-href';
+import { codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-brackets';
 // @ts-expect-error mjs 共享配置,无 .d.ts
 import { CONTRACT_INCLUDE, INTEGRATION_INCLUDE } from './scripts/test-categories.mjs';
 
@@ -97,6 +98,10 @@ const MILKDOWN_PATCHED_INCLUDE = [
   'src/__tests__/editor-milkdown-roundtrip-safety/milkdown-roundtrip-safety.spec.ts',
 ];
 
+// 需要 @codemirror/autocomplete 构建期补丁(closeBrackets 多光标记录)的规范。同理整组 inline:basicSetup(codemirror 包)与
+// 各 @codemirror/* 都 import autocomplete,只 inline 它会与 Node 原生加载的那份各持一份实例。
+const CODEMIRROR_PATCHED_INCLUDE = ['src/__tests__/editor-close-brackets-multicursor/**/*.spec.ts'];
+
 export default defineWorkspace([
   {
     extends: './vitest.config.ts',
@@ -107,6 +112,7 @@ export default defineWorkspace([
         ...INTEGRATION_INCLUDE,
         ...CONTRACT_INCLUDE,
         ...MILKDOWN_PATCHED_INCLUDE,
+        ...CODEMIRROR_PATCHED_INCLUDE,
         ...CI_ELECTRON_UNIT_EXCLUDE,
         ...CI_WINDOWS_UNIT_EXCLUDE,
       ],
@@ -120,6 +126,15 @@ export default defineWorkspace([
       include: MILKDOWN_PATCHED_INCLUDE,
       // micromark 补丁:连同把它引进来的 remark-parse → mdast-util-from-markdown 一起 inline(Node 原生加载的模块不经 transform)
       server: { deps: { inline: [/[\\/]@milkdown[\\/]/, /[\\/](?:remark-parse|mdast-util-from-markdown|micromark)[\\/]/] } },
+    },
+  },
+  {
+    extends: './vitest.config.ts',
+    plugins: [codemirrorCloseBracketsPlugin()],
+    test: {
+      name: 'codemirror-patched',
+      include: CODEMIRROR_PATCHED_INCLUDE,
+      server: { deps: { inline: [/[\\/](?:@codemirror[\\/][^\\/]+|codemirror|@replit[\\/]codemirror-[^\\/]+)[\\/]/] } },
     },
   },
   {

@@ -45,6 +45,13 @@
   - 重新打开:脏 tab 先确认「放弃更改并重新打开」;同编码且不脏 → 无操作。
   - 保存:成功后 tab 改为该编码;失败 tab 编码不变。
 - 更改行尾序列:LF / CRLF,整篇换行统一改写,tab 变脏,保存写回。
+  - 进撤销栈、自成一步(VSCode `TextModel.pushEOL` → `EditStack.pushEOL`;`eol-undo.spec.tsx`,第九十八轮审计 B 组):CRLF 文件输入
+    `Q` → 改 LF → ⌘Z 恢复 CRLF 且 `Q` 保留 → 再 ⌘Z 撤 `Q`(回到保存时的内容即不脏);⇧⌘Z 依次重做;改完紧接着输入不与之合并。
+    实现:`src/panels/Editor/codemirror-line-ending.ts`(只带行尾效果的事务,`invertedEffects` 撤销 / 重做时反向,CodeEditor 切换
+    行尾并写回全文)。
+  - 多编辑器组:只记在一个组的撤销栈(同磁盘重载 `reloadUndoGroupOf`:显示它的组里活动组优先),别组的撤销不碰行尾、其视图随内容
+    切换行尾(刻意差异:VSCode 撤销栈跨组共享;本项目各组撤销栈独立,见 `editor-groups/README.md`)。没有源码视图显示它(Markdown
+    编辑模式等)→ 照旧直接改内容、不进撤销栈。
 - 状态栏:活动文本 tab 显示编码(UTF-8 / UTF-8 with BOM / UTF-16 LE / GBK …)与行尾(LF / CRLF),点击分别打开对应选择器;
   图片 tab 不显示。
 

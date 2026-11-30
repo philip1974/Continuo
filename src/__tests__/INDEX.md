@@ -642,6 +642,10 @@
 - [`clipboard-copy-paste.spec.ts`](./editor-clipboard/clipboard-copy-paste.spec.ts)
 - [`milkdown-paste.spec.ts`](./editor-clipboard/milkdown-paste.spec.ts)
 
+## [editor-close-brackets-multicursor(多光标输入右引号 / 右括号跳过自动补上的那个)](./editor-close-brackets-multicursor/README.md)
+
+- [`close-brackets-multicursor.spec.ts`](./editor-close-brackets-multicursor/close-brackets-multicursor.spec.ts)
+
 ## [关闭编辑器 tab 回到组内最近使用的 tab](./editor-close-mru/README.md)
 
 - [`editor-close-mru.spec.ts`](./editor-close-mru/editor-close-mru.spec.ts)
@@ -653,6 +657,10 @@
 ## [CSS 颜色色块与取色器(editor.colorDecorators)](./editor-color-decorators/README.md)
 
 - [`color-decorators.spec.tsx`](./editor-color-decorators/color-decorators.spec.tsx)
+
+## [editor-completion-undo(接受补全 / Emmet 展开前后断开撤销)](./editor-completion-undo/README.md)
+
+- [`completion-undo.spec.ts`](./editor-completion-undo/completion-undo.spec.ts)
 
 ## [editor-crlf-line-endings](./editor-crlf-line-endings/README.md)
 
@@ -980,6 +988,7 @@
 
 - [`editor-encoding-flow.spec.ts`](./editor-text-encoding/editor-encoding-flow.spec.ts)
 - [`encoding-restart.spec.ts`](./editor-text-encoding/encoding-restart.spec.ts)
+- [`eol-undo.spec.tsx`](./editor-text-encoding/eol-undo.spec.tsx)
 - [`statusbar-encoding.spec.tsx`](./editor-text-encoding/statusbar-encoding.spec.tsx)
 - [`text-codec.spec.ts`](./editor-text-encoding/text-codec.spec.ts)
 

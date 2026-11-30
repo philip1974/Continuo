@@ -16,6 +16,7 @@ import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
 import { clearIfReloadTouched, clearUndoHistory, markReloadInUndoHistory, withoutUndoHistory } from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
 import { emmetExtension } from './codemirror-emmet';
+import { lineEndingChangedTo, lineEndingUndo } from './codemirror-line-ending';
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
 import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension } from '@codemirror/state';
@@ -605,10 +606,13 @@ export function CodeEditor({
       goToDefinitionExtension(() => fileNameRef.current),
       // 右键菜单追加编辑器项(更改所有匹配项 / 格式化文档 / 命令面板;BDD: src/__tests__/edit-context-menu/)
       codeEditorContextMenuMarker,
+      // 更改行尾序列 / 撤销 / 重做它(codemirror-line-ending):换行风格切过去,全文写回 store
+      lineEndingUndo,
       EditorView.updateListener.of((update: ViewUpdate) => {
+        const eolTo = lineEndingChangedTo(update.transactions);
+        if (eolTo !== null) eolRef.current = eolTo;
         if (
-          update.docChanged &&
-          !suppressNextChange.current &&
+          ((update.docChanged && !suppressNextChange.current) || eolTo !== null) &&
           onChangeRef.current
         ) {
           const doc = update.state.doc;
@@ -616,15 +620,16 @@ export function CodeEditor({
           const prev = lastSyncedValueRef.current;
           // doc 现反映 next;记下来,value-sync effect 据此跳过本地回声(P6)。
           lastSyncedValueRef.current = next;
-          // 先把原始修改套进同一文档的其它视图 / 缓存状态(它们随后收到同一 value 时已一致,不再按差异重套)
-          shareDocChange(tabId, groupId, update.view, prev, next, update.changes);
+          // 先把原始修改套进同一文档的其它视图 / 缓存状态(它们随后收到同一 value 时已一致,不再按差异重套)。
+          // 只改行尾(文本没变)不套:别的视图随 value 同步按新内容定行尾。
+          if (update.docChanged) shareDocChange(tabId, groupId, update.view, prev, next, update.changes);
           onChangeRef.current(next);
         }
         suppressNextChange.current = false;
         // 选区变化 → 会话快照的视图状态可能变了(关窗 / 退出时重取;BDD: src/__tests__/editor-state-restart/)
         if (update.selectionSet) markEditorViewStateChanged();
         // 状态栏「行 X，列 Y」(BDD: src/__tests__/statusbar-editor-selection/)
-        if (update.selectionSet || update.docChanged || update.startState.tabSize !== update.state.tabSize) {
+        if (update.selectionSet || update.docChanged || eolTo !== null || update.startState.tabSize !== update.state.tabSize) {
           publishSelectionStatus(update.state);
         }
       }),

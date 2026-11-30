@@ -105,6 +105,8 @@ Code copied from <https://github.com/codemirror/search> (`@codemirror/search`, �
 
 - `src/panels/Editor/codemirror-find.ts` — `announceMatch` and the replacement-string handling (`unquote` + regexp `getReplacement`) copied from `src/search.ts`; `lastMatchIn` ported from `RegExpQuery.prevMatchInRange` in the same file.
 
+`scripts/vite-codemirror-close-brackets.ts` rewrites the `bracketState` field of the installed `@codemirror/autocomplete` bundle (<https://github.com/codemirror/autocomplete>, `src/closebrackets.ts`, © Marijn Haverbeke and others) at build time so that closed-bracket records are kept for the lines of all cursors, not only the main one. Same license.
+
 ## vscode-logfile-highlighter · MIT License
 
 The log-file grammar that VSCode ships (`extensions/log/syntaxes/log.tmLanguage.json`) is converted from <https://github.com/emilast/vscode-logfile-highlighter> (Copyright (c) 2015 emilast); its rules are ported in `src/panels/Editor/codemirror-log-language.ts`. Full license text: [MIT License text (vscode-logfile-highlighter)](#mit-license-text-vscode-logfile-highlighter).

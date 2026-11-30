@@ -21,7 +21,8 @@ import { basicSetup } from 'codemirror';
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, rectangularSelection, type KeyBinding } from '@codemirror/view';
 import { gotoLine } from '@codemirror/search';
-import { cursorSyntaxLeft, cursorSyntaxRight, historyField } from '@codemirror/commands';
+import { cursorSyntaxLeft, cursorSyntaxRight, historyField, isolateHistory } from '@codemirror/commands';
+import { pickedCompletion } from '@codemirror/autocomplete';
 import { ROUTED_KEYMAP_COMMANDS } from './codemirror-text-commands';
 import { lineNumberSelect } from './codemirror-line-number-select';
 import { unicodeHighlight } from './codemirror-unicode-highlight';
@@ -132,8 +133,15 @@ function buildBasicSetup(): Extension {
   //(BDD: src/__tests__/editor-bracket-colorization/、src/__tests__/editor-color-decorators/)
   out.push(bracketPairColorization(booleanSetting(EDITOR_BRACKET_PAIR_COLORIZATION.id)));
   out.push(colorDecorators(booleanSetting(EDITOR_COLOR_DECORATORS.id)));
+  out.push(completionUndoStops);
   return out;
 }
+
+// 接受补全(含片段 / Emmet 补全项)前后断开撤销(VSCode SuggestController 插入前后 pushUndoStop):否则 500ms 内接着输入与补全
+// 合成一步,⌘Z 连补全一起撤掉。上游 @codemirror/autocomplete 接受补全的事务都带 pickedCompletion。BDD: src/__tests__/editor-completion-undo/
+const completionUndoStops: Extension = EditorState.transactionExtender.of((tr) =>
+  tr.annotation(pickedCompletion) === undefined ? null : { annotations: isolateHistory.of('full') },
+);
 
 /** 默认开的布尔设置:读取 + 变化订阅(只在该设置的值变了时回调)。 */
 export function booleanSetting(id: string): { enabled: () => boolean; subscribe: (onChange: () => void) => () => void } {

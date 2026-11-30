@@ -1,0 +1,52 @@
+import { readFile } from 'node:fs/promises';
+import type { Plugin } from 'vite';
+
+// @codemirror/autocomplete(6.20.1,最新 6.20.4 / main 同)的 closeBrackets:自动补上的右括号 / 引号记在 bracketState 里,
+// 选区一变就只留主光标所在行的记录 → 多光标时其它光标那一行的记录被丢掉,在那里输入右引号 / 右括号不再跳过自动补上的那个,
+// 而是再插一个(两行行尾各一光标输入 `"x";` → `"x";"`)。VSCode autoClosingOvertype 按每个光标各自判断。构建期修补产物:
+// 记录保留所有光标所在行(Ported from @codemirror/autocomplete src/closebrackets.ts,MIT,© Marijn Haverbeke)。
+// 见 src/__tests__/editor-close-brackets-multicursor/README.md。
+// 升级 @codemirror/autocomplete 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
+
+const ANCHOR =
+  /let line = tr\.state\.doc\.lineAt\(tr\.selection\.main\.head\);\s*value = value\.update\(\{ filter: from => from >= line\.from && from <= line\.to \}\);/;
+
+const REPLACEMENT =
+  'let lines = tr.selection.ranges.map(r => tr.state.doc.lineAt(r.head));\n' +
+  '            value = value.update({ filter: from => lines.some(line => from >= line.from && from <= line.to) });';
+
+export function patchCloseBracketsState(code: string): string {
+  const hits = code.match(new RegExp(ANCHOR.source, 'g'))?.length ?? 0;
+  if (hits !== 1) {
+    throw new Error(`[codemirror-close-brackets] @codemirror/autocomplete 产物里 bracketState 锚点命中 ${hits} 次(应为 1),补丁需重新评估`);
+  }
+  return code.replace(ANCHOR, REPLACEMENT);
+}
+
+// renderer 与 vitest 解析 `@codemirror/autocomplete` 都走 exports 的 import 入口(dist/index.js)。
+const AUTOCOMPLETE_BUNDLE = /[\\/]@codemirror[\\/]autocomplete[\\/]dist[\\/]index\.js$/;
+
+/** renderer 构建(rollup)与 vitest(codemirror-patched project,需把 @codemirror/autocomplete 设为 inline)用。 */
+export function codemirrorCloseBracketsPlugin(): Plugin {
+  return {
+    name: 'continuo:codemirror-close-brackets',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!AUTOCOMPLETE_BUNDLE.test(id.split('?')[0]!)) return null;
+      return { code: patchCloseBracketsState(code), map: null };
+    },
+  };
+}
+
+/** dev 预打包(optimizeDeps 走 esbuild,绕过 vite transform)用。 */
+export function codemirrorCloseBracketsEsbuildPlugin() {
+  return {
+    name: 'continuo:codemirror-close-brackets',
+    setup(build: { onLoad: (o: { filter: RegExp }, cb: (a: { path: string }) => Promise<{ contents: string; loader: 'js' }>) => void }) {
+      build.onLoad({ filter: AUTOCOMPLETE_BUNDLE }, async ({ path }) => ({
+        contents: patchCloseBracketsState(await readFile(path, 'utf-8')),
+        loader: 'js',
+      }));
+    },
+  };
+}

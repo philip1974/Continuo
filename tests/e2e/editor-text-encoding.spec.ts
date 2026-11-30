@@ -26,6 +26,7 @@ test.use({
     writeFileSync(path.join(root, 'be.txt'), Buffer.concat([BE_BOM, utf16be('hello\nworld\n')]));
     writeFileSync(path.join(root, 'gbk.txt'), iconv.encode('中文内容\n', 'gbk'));
     writeFileSync(path.join(root, 'lf.txt'), 'one\ntwo\n');
+    writeFileSync(path.join(root, 'crlf.txt'), 'a\r\nb\r\nc\r\n');
     await use(root);
     rmSync(root, { recursive: true, force: true });
   },
@@ -100,4 +101,28 @@ test('切换行尾 LF → CRLF 写回;通过编码保存为 UTF-16 LE 写回 BOM
   await pick(window, 'utf16le').click();
   await expect(encodingItem(window)).toHaveText('UTF-16 LE');
   await expect.poll(() => bytesOf(lf), { timeout: 5_000 }).toEqual([...LE_BOM, ...utf16le('one\r\ntwo\r\n')]);
+});
+
+// 第九十八轮审计 B 组:更改行尾序列进撤销栈、自成一步(VSCode pushEOL)
+test('CRLF 文件输入 Q → 改 LF → ⌘Z 恢复 CRLF 且 Q 保留(保存写回 CRLF)→ 再 ⌘Z 撤 Q', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'crlf.txt');
+  await openWorkspaceFile(window, ['crlf.txt']);
+  await expect(eolItem(window)).toHaveText('CRLF');
+  const editor = window.locator('.cm-content').first();
+  await editor.click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.press('End');
+  await window.keyboard.insertText('Q');
+  await eolItem(window).click();
+  await pick(window, 'LF').click();
+  await expect(eolItem(window)).toHaveText('LF');
+  await editor.click();
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect(eolItem(window)).toHaveText('CRLF');
+  await expect(editor).toContainText('aQ');
+  await window.keyboard.press('ControlOrMeta+s');
+  await expect.poll(() => readFileSync(file, 'utf8'), { timeout: 5_000 }).toBe('aQ\r\nb\r\nc\r\n');
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect(editor).not.toContainText('Q');
+  await expect(eolItem(window)).toHaveText('CRLF');
 });

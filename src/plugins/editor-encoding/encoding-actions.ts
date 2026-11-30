@@ -10,14 +10,22 @@ import { t } from '@/i18n';
 import { notify } from '@/notifications/notify';
 import { fileFailureText, notifySaveFailed } from '@/notifications/notify-open-failed';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
-import { useEditorStore } from '@/stores/editor.store';
+import { isolateHistory } from '@codemirror/commands';
+import { liveEditorViewOf, reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
+import { lineEndingChange } from '@/panels/Editor/codemirror-line-ending';
 import { activeGroupTab, saveHotkeyLabel, showsImagePreviewInCommandGroup } from '@/panels/Editor/editor-commands';
 import { EDITOR_DISK_CHANGED, reopenWithEncoding, saveFile } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry';
 import { editorTabTitle, isUntitledPath } from '@/panels/Editor/untitled';
-import { convertLineEndings, lineEndingOf, tabEncodingOf, type LineEnding } from '@/panels/Editor/editor-encoding';
+import {
+  convertLineEndings,
+  detectLineEnding,
+  lineEndingOf,
+  tabEncodingOf,
+  type LineEnding,
+} from '@/panels/Editor/editor-encoding';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { isTextEncodingId, TEXT_ENCODINGS, type TextEncodingId } from '../../../electron/shared/text-encoding';
 import { encodingPickItems } from './encoding-picks';
@@ -151,13 +159,27 @@ async function saveWithEncoding(tabId: string, encoding: TextEncodingId): Promis
   notifySaveFailed(name, r, undefined, tab.filePath);
 }
 
-/** 整篇换行改成 eol(先写回编辑器里尚未上抛的输入);内容不变则不动。 */
+/**
+ * 整篇换行改成 eol(先写回编辑器里尚未上抛的输入);内容不变则不动。
+ * 显示着它的源码视图(活动组优先,同磁盘重载记入哪组的撤销栈 reloadUndoGroupOf)记入撤销栈、自成一步(VSCode pushEOL):
+ * 由该视图切换行尾并写回全文(codemirror-line-ending)。没有这样的视图(Markdown 编辑模式等)/ 行尾本就是它(混合换行统一)→ 直接改内容。
+ */
 export function changeLineEnding(tabId: string, eol: LineEnding): void {
   flushEditorWriteBacks([tabId]);
   const tab = textTab(tabId);
   if (!tab) return;
   const next = convertLineEndings(tab.content, eol);
-  if (next !== tab.content) useEditorStore.getState().updateContent(tab.id, next);
+  if (next === tab.content) return;
+  const store = useEditorStore.getState();
+  const group = reloadUndoGroupOf(store, tab.id);
+  const view = group === null ? undefined : liveEditorViewOf(tab.id, group);
+  const from = detectLineEnding(tab.content);
+  const to = eol === 'CRLF' ? '\r\n' : '\n';
+  if (view && from !== to) {
+    view.dispatch({ effects: lineEndingChange.of({ from, to }), annotations: isolateHistory.of('full') });
+    if (findEditorFileTabById(useEditorStore.getState().tabs, tab.id)?.content === next) return;
+  }
+  useEditorStore.getState().updateContent(tab.id, next);
 }
 
 export function encodingCommandSpecs(): CommandSpec[] {

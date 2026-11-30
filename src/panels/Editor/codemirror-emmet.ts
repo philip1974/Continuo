@@ -12,6 +12,7 @@
 import { EditorSelection, EditorState, Facet, Prec, Transaction, type Extension, type SelectionRange } from '@codemirror/state';
 import { EditorView, keymap, ViewPlugin, type Command } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
+import { isolateHistory } from '@codemirror/commands';
 import {
   completionStatus,
   pickedCompletion,
@@ -234,11 +235,25 @@ type Planned = Pick<EmmetExpansion, 'from' | 'to' | 'template'>;
  * 位置,每处光标落在各自第一个跳转位(VSCode 多光标片段;CodeMirror 的片段会话只能管一处插入,这里不留跳转位会话 —— 刻意差异);
  * 多处结果不同 → VSCode 逐处插入片段、只剩最靠前那处的片段会话与光标:最靠前那处用片段,其余插入展开文本,同一次编辑(一步撤销)。
  * 插入文本与片段同款(各行补上所在行缩进、模板里的 \t 换成缩进单位):借 snippet() 生成各处的事务再合并。
+ * 展开前后断开撤销(VSCode 经 insertSnippet 插入,前后 pushUndoStop):补全接受由 basicSetup 按 pickedCompletion 断开,命令 / Tab
+ * 展开在这里断开 —— 否则 500ms 内接着输入与展开合成一步。BDD: src/__tests__/editor-completion-undo/
  */
 function applyExpansions(view: EditorView, items: readonly Planned[], completion: Completion | null): void {
+  const annotations = completion
+    ? [pickedCompletion.of(completion), Transaction.userEvent.of('input.complete')]
+    : isolateHistory.of('full');
   if (items.length === 1) {
     const e = items[0]!;
-    snippet(e.template)(view, completion, e.from, e.to);
+    snippet(e.template)(
+      {
+        state: view.state,
+        dispatch: (tr) =>
+          view.dispatch({ changes: tr.changes, selection: tr.selection, effects: tr.effects, scrollIntoView: true, annotations }),
+      },
+      completion,
+      e.from,
+      e.to,
+    );
     return;
   }
   const { state } = view;
@@ -250,7 +265,6 @@ function applyExpansions(view: EditorView, items: readonly Planned[], completion
     snippet(e.template)({ state: at, dispatch: (t) => (tr = t) }, completion, e.from, e.to);
     return tr! as Transaction;
   });
-  const annotations = completion ? [pickedCompletion.of(completion), Transaction.userEvent.of('input.complete')] : undefined;
   const insertedLength = (i: number): number => captured[i]!.changes.newLength - state.doc.length + (sorted[i]!.to - sorted[i]!.from);
   if (sorted.some((e) => e.template !== sorted[0]!.template)) {
     const [first, ...rest] = captured;
