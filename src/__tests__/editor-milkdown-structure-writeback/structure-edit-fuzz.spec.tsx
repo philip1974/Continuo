@@ -417,16 +417,20 @@ describe('写不出时不退回比最近一次写出更旧的内容', () => {
 
 // 第九十八轮审计 A 组 1:块被移走 / 剪切后又改了内容(与原文不再逐字相同),原位置写不出的块按位置写回它的原文 → 磁盘上旧版、新版
 // 各一份。文字块都带身份(`p3` / `h1` / `l2` 开头,改动只追加在末尾),按身份数,不按写法相同数。
+// 第一百零一轮审计 A 组 1:文档含嵌套容器(多段引用、带子列表的列表项),段首退格 / 段末 Delete 把嵌套的段落并进相邻的块;
+// 身份按文字块里出现的每个身份记号数(并进别段的段落,身份不在段首也算)。
 describe('写不出时按身份不重复、不丢、不退回更旧的版本', () => {
   const pick = <T,>(r: () => number, list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
   const idOf = (t: string): string | undefined => /^[plh]\d+/.exec(t)?.[0];
+  /** 文字里的全部身份记号。 */
+  const idsIn = (t: string): string[] => t.match(/[plh]\d+/g) ?? [];
   /** 带身份的文字块的文字。 */
   const texts = (doc: PmNode): string[] => {
     const out: string[] = [];
     doc.descendants((n) => {
       if (!n.isTextblock) return true;
       const t = n.textContent.trim();
-      if (idOf(t) !== undefined) out.push(t);
+      if (idsIn(t).length > 0) out.push(t);
       return false;
     });
     return out;
@@ -446,8 +450,10 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
         const c = r();
         if (c < 0.6) parts.push(`p${pid++} text`);
         else if (c < 0.75) parts.push(`# h${pid++} head`);
-        else if (c < 0.9) parts.push(Array.from({ length: 1 + Math.floor(r() * 3) }, () => `- l${lid++} item`).join('\n'));
-        else parts.push(`> p${pid++} quoted`);
+        else if (c < 0.82) parts.push(Array.from({ length: 1 + Math.floor(r() * 3) }, () => `- l${lid++} item`).join('\n'));
+        else if (c < 0.9) parts.push(`- l${lid++} parent\n  - l${lid++} child`);
+        else if (c < 0.95) parts.push(`> p${pid++} quoted`);
+        else parts.push(`> p${pid++} quoted\n>\n> p${pid++} more`);
       }
       const doc = parts.join('\n\n') + '\n';
       const o = await open(doc);
@@ -484,8 +490,8 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
         lossySaves += 1;
         const [now, last, disk] = [texts(v.state.doc), texts(o.parse(good)), texts(o.parse(out))];
         const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN  : ${JSON.stringify(doc)}\nGOOD: ${JSON.stringify(good)}\nOUT : ${JSON.stringify(out)}\nNOW : ${JSON.stringify(now)}`;
-        const n = (xs: readonly string[], id: string): number => xs.filter((t) => idOf(t) === id).length;
-        for (const id of new Set([...now, ...last, ...disk].map((t) => idOf(t)!))) {
+        const n = (xs: readonly string[], id: string): number => xs.flatMap(idsIn).filter((x) => x === id).length;
+        for (const id of new Set([...now, ...last, ...disk].flatMap(idsIn))) {
           if (n(disk, id) > Math.max(n(last, id), n(now, id))) fails.push(`DUP ${id}\n${label}`);
           if (n(disk, id) < Math.min(n(last, id), n(now, id))) fails.push(`LOST ${id}\n${label}`);
         }
@@ -493,7 +499,7 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
         good = out;
       };
       for (let k = 3 + Math.floor(r() * 9); k > 0; k -= 1) {
-        const act = r();
+        const act = r() * 1.15;
         const top = v.state.doc;
         if (act < 0.2) {
           const tb = pick(r, textblocks());
@@ -557,9 +563,44 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
             else tr.setNodeMarkup(tb.pos, undefined, { ...tb.node.attrs, id: `id-${level}` }).setMeta('addToHistory', false);
             v.dispatch(tr);
           }
-        } else {
+        } else if (act < 1) {
           steps.push('save');
           save();
+        } else {
+          // 第一百零一轮审计 A 组 1:顶层文字块 P 紧接着引用 / 列表 C 时,(多半先把 P 换成写不出的)C 的首段段首退格或 P 段末
+          // Delete,把嵌套的首段并进 P(此前 P 写不出时仍判原地,按块写回原文,并进来的那段丢);没有这样的接缝 → 随机文字块
+          const seams: Array<{ p: number; t: number }> = [];
+          top.forEach((node, pos) => {
+            const next = top.nodeAt(pos + node.nodeSize);
+            if (node.isTextblock && node.childCount > 0 && next && !next.isTextblock && !next.isLeaf) {
+              let t = -1;
+              next.descendants((n, p) => {
+                if (t < 0 && n.isTextblock) t = pos + node.nodeSize + 1 + p;
+                return t < 0;
+              });
+              if (t >= 0) seams.push({ p: pos, t });
+            }
+          });
+          const back = r() < 0.6;
+          if (seams.length > 0) {
+            const s = pick(r, seams);
+            const p = top.nodeAt(s.p)!;
+            if (r() < 0.6 && !p.rangeHasMark(0, p.content.size, schema.marks.strike_through!)) {
+              const keep = (idOf(p.textContent) ?? '').length;
+              steps.push(`unwritable:${p.textContent}`);
+              v.dispatch(v.state.tr.replaceWith(s.p + 1 + keep, s.p + p.nodeSize - 1, unwritable()));
+            }
+            // P 换了内容:C 里的位置随 P 的长度变化平移
+            const now = v.state.doc;
+            const at = back ? s.t + (now.content.size - top.content.size) + 1 : s.p + now.nodeAt(s.p)!.nodeSize - 1;
+            steps.push(`${back ? 'backspaceAtStart' : 'deleteAtEnd'}:${now.resolve(at).parent.textContent}`);
+            v.dispatch(v.state.tr.setSelection(TextSelection.create(now, at)));
+          } else {
+            const tb = pick(r, textblocks());
+            steps.push(`${back ? 'backspaceAtStart' : 'deleteAtEnd'}:${tb.node.textContent}`);
+            v.dispatch(v.state.tr.setSelection(TextSelection.create(top, back ? tb.pos + 1 : tb.pos + tb.node.nodeSize - 1)));
+          }
+          key(v, back ? 'Backspace' : 'Delete');
         }
       }
       steps.push('save');

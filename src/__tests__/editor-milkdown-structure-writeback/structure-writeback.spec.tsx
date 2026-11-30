@@ -780,6 +780,67 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
       expect(o.blocks.lossy()).toBe(true);
     });
   });
+
+  // 第一百零一轮审计 A 组 1:写不出的块段首退格并进下一块里**嵌套**的段落(引用 / 列表项里的首段),顶层块数不变、两端都没被越过,
+  // 此前仍判原地 → 按块写回它的原文,并进来的那段两边都不在,从磁盘上消失
+  describe('写不出的块并进下一块里嵌套的段落:整篇写回,那段不丢', () => {
+    const unwritableAtStart = (o: Opened, word: string): void => {
+      const schema = o.view.state.schema;
+      const strike = schema.marks.strike_through!.create();
+      const at = posOf(o.view, word);
+      const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+      o.view.dispatch(o.view.state.tr.insert(at, nodes));
+    };
+
+    it.each([
+      ['引用里的首段', 'Intro para\n\n> quote one\n>\n> quote two\n\nTail para\n', 'Intro', 'quote one', 'quote two'],
+      ['带子列表的列表项', 'Intro para\n\n- item one\n  - child two\n\nTail para\n', 'Intro', 'item one', 'child two'],
+      ['写不出的标题 + 引用', '## Intro head\n\n> quote one\n>\n> quote two\n\nTail para\n', 'Intro', 'quote one', 'quote two'],
+    ])('%s:段首退格并进写不出的上一块后保存,磁盘上仍有并进来的那段', async (_name, doc, first, joined, rest) => {
+      const o = await open(doc);
+      unwritableAtStart(o, first);
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+      setSel(o.view, posOf(o.view, joined));
+      key(o.view, 'Backspace');
+      expect(o.view.state.doc.child(0).textContent).toContain(joined);
+      expect(o.view.state.doc.child(1).textContent).toBe(rest);
+      const out = o.crepe.getMarkdown();
+      expect(out).toContain(joined);
+      expect(out).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('段首退格把段落挪进上面写不出的引用、别处又拆出一段(块数不变):整篇写回,挪进去的段落不丢', async () => {
+      const doc = '> quote one\n\nTail para\n\nEnd line\n';
+      const o = await open(doc);
+      unwritableAtStart(o, 'quote one');
+      setSel(o.view, posOf(o.view, 'Tail para'));
+      key(o.view, 'Backspace');
+      expect(o.view.state.doc.child(0).type.name).toBe('blockquote');
+      expect(o.view.state.doc.child(0).textContent).toContain('Tail para');
+      setSel(o.view, posOf(o.view, 'End', true));
+      key(o.view, 'Enter');
+      expect(o.view.state.doc.childCount).toBe(3);
+      const out = o.crepe.getMarkdown();
+      expect(out).toContain('Tail para');
+      expect(out).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('反过来:引用写不出、它的首段并进上一段 → 整篇写回,那段不写成两份', async () => {
+      const doc = 'Intro para\n\n> quote one\n>\n> quote two\n';
+      const o = await open(doc);
+      unwritableAtStart(o, 'quote two');
+      setSel(o.view, posOf(o.view, 'quote one'));
+      key(o.view, 'Backspace');
+      expect(o.view.state.doc.child(0).textContent).toBe('Intro paraquote one');
+      const out = o.crepe.getMarkdown();
+      expect(out.split('quote one')).toHaveLength(2);
+      expect(out).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+  });
 });
 
 // 第九十五轮审计 B 组 3:硬换行紧挨软换行(在软换行前 / 后按 Shift+Enter)写成空行把段落拆开;行首硬换行写成行尾两空格(空行)

@@ -530,6 +530,26 @@ test.describe('写不出的块原地改之后 ⌘S:先前存盘的别段改动�
     expect(await readFile(file, 'utf8')).toBe('Alpha\n\nBravo\n\nCharlieX\n\nDelta\n');
     await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
   });
+
+  // 第一百零一轮审计 A 组 1:写不出的段落并进下一块里嵌套的段落(引用的首段),此前仍判原地、按块写回原文,并进来的那段从磁盘消失
+  test('段落写不出期间,下面引用的首段段首退格并进它', async ({ window, workspaceRoot }) => {
+    const doc = 'Intro para\n\n> quote one\n>\n> quote two\n\nTail para\n';
+    const file = await openInEdit(window, workspaceRoot, 'join-nested-into-lossy.md', doc);
+    await caretAt(window, 'Intro para', true);
+    await unwritableDot(window);
+    await caretAt(window, 'Tail para', true);
+    await window.keyboard.type('X');
+    await saved(window, file, 'Intro para\n\n> quote one\n>\n> quote two\n\nTail paraX\n');
+    await caretAt(window, 'quote one', false);
+    await window.keyboard.press('Backspace');
+    await expect
+      .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].map((p) => p.textContent), PM))
+      .toEqual(['Intro para.quote one', 'Tail paraX']);
+    await window.keyboard.press('ControlOrMeta+KeyS');
+    await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,没有可等的变化)
+    expect(await readFile(file, 'utf8')).toBe('Intro para\n\n> quote one\n>\n> quote two\n\nTail paraX\n');
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
 });
 
 // 第九十五轮审计 B 组 6:加粗与裸链接之间的空格删掉 → 此前按前一个可见字符去掉链接,`**bo**https://…` 读回仍是链接,存不下来

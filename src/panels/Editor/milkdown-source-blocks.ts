@@ -1376,33 +1376,54 @@ function blockStarts(doc: PmNode): number[] {
 }
 
 /**
- * `doc` 的第 k 块是不是原文第 i 块原地改出来的(锚定文档的块须与原文块一一对应,否则都不算)。每块映射内容的两端:起点贴着开标记
+ * `doc` 的第 k 块是不是原文第 i 块原地改出来的(锚定文档的块须与原文块一一对应,否则都不算)。每块映射其中每个文字块(引用 /
+ * 列表项里嵌套的段落也各算一个;第一百零一轮审计 A 组 1)内容的两端:起点贴着开标记
  *(assoc -1,段首打字留在字前)、终点贴着闭标记(assoc 1,段末打字留在字后)。块里任何文字编辑(选区替换 / 删除 / 打字,含跨过
  * 先前段首插入的字;第一百轮审计 A 组)的删除区间都在两端之间、至多以端点为界,两端都不会被「越过」;换掉块的外壳(标题 id
  * 同步 / 改级别:setNodeMarkup / setBlockType)删的是开 / 闭标记本身,两端恰在其边界上,也不算越过(第九十九轮审计 A 组)。
- * 块被移走(⌥↑↓ 整段替换)/ 剪切 / 删除:删除区间包住整块,两端都被越过。据此:
- *  - 两端里没被越过、且不在空段落里(段首 / 段末回车留下的空段落不写出)的,须都落在第 k 块里(段中回车拆成两块 → 不算原地);
+ * 块被移走(⌥↑↓ 整段替换)/ 剪切 / 删除:删除区间包住整块,两端都被越过。并段(段首退格 / 段末 Delete / 跨块选区删除;第一百
+ * 零一轮审计 A 组 1)删的区间从前一块里某个文字块的内容起、伸进后面的块:**越过前一块的结尾**(闭标记之后的位置;不论并进来的
+ * 是后一块本身、嵌套在引用 / 列表项里的段落,还是先前被移动过的段落),而被并走的文字块的内容起点随文字落进前一块。据此:
+ *  - 这一块的结尾没被越过(别的块并了进来;换外壳删的是闭标记本身,结尾恰在删除区间的边界上,不算。结尾 assoc -1:紧接着
+ *    插进来的块(粘贴、撤销恢复的空段落)排在它后面,之后与那一块的并段不算越过这一块的结尾);
+ *  - 两端里没被越过、且不在空段落里(段首 / 段末回车留下的空段落不写出)的,须都落在第 k 块里(段中回车拆成两块、这一块的
+ *    (嵌套)段落并进了别的块 → 不算原地);
  *  - 第 k 块里没有排在前面的原文块的端点(段首退格并进上一段:算上一段的)。
  * 没有内容的叶子块仍按块的开头映射(开头没被删过、映射到的正是这一块)。
  */
 function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode): (k: number, i: number) => boolean {
   let probes: number[][] | null = null; // 原文各块的端点映射到的位置(被越过的去掉)
+  let joined: boolean[] | null = null; // 原文各块的结尾被删除区间越过(并段)
   return (k, i) => {
     if (!anchor || anchor.cur !== doc) return false;
     const ref = blockChildren(anchor.doc);
     if (ref.length !== level.blocks.length || ref.some((n, j) => n.type !== level.blocks[j]!.node.type)) return false;
     const at = blockStarts(doc)[k];
     if (at === undefined) return false;
+    joined ??= blockStarts(anchor.doc).map(
+      (start) => anchor.mapping.mapResult(start + anchor.doc.nodeAt(start)!.nodeSize, -1).deletedAcross,
+    );
+    if (joined[i]) return false;
     probes ??= blockStarts(anchor.doc).map((start) => {
       const block = anchor.doc.nodeAt(start)!;
       if (block.isLeaf) {
         const mapped = anchor.mapping.mapResult(start, 1);
         return mapped.deletedAfter ? [] : [mapped.pos];
       }
-      const ends: Array<readonly [number, number]> = [
-        [start + 1, -1],
-        [start + block.nodeSize - 1, 1],
-      ];
+      // 块里每个文字块(块本身是文字块即它自己)内容的两端;没有文字块的按块本身的内容两端
+      const texts: number[] = [];
+      if (block.isTextblock) texts.push(start);
+      else {
+        block.descendants((n, p) => {
+          if (n.isTextblock) texts.push(start + 1 + p);
+          return !n.isTextblock;
+        });
+      }
+      if (texts.length === 0) texts.push(start);
+      const ends = texts.flatMap((s): Array<readonly [number, number]> => [
+        [s + 1, -1],
+        [s + anchor.doc.nodeAt(s)!.nodeSize - 1, 1],
+      ]);
       return ends.flatMap(([pos, assoc]) => {
         const mapped = anchor.mapping.mapResult(pos, assoc);
         if (mapped.deletedAcross) return [];
