@@ -34,6 +34,7 @@ function makeDeps(over: {
     onMoved: vi.fn((src: string, dest: string) => void events.push(`moved:${src}->${dest}`)),
     onItemFailed: vi.fn((src: string, code: string) => void events.push(`failed:${src}:${code}`)),
     onException: vi.fn(() => void events.push('exception')),
+    confirmMoveOverUnsaved: vi.fn(async () => true),
   };
   return { deps: deps as unknown as BatchTransferDeps, spies: deps, events };
 }

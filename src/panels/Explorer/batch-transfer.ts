@@ -76,6 +76,11 @@ export interface BatchTransferDeps {
   onItemFailed: (src: string, code: string, message: string) => void;
   /** 目标名探测 / fs 调用抛出。 */
   onException: (err: unknown) => void;
+  /**
+   * move 执行前:这些移动会顶掉目标路径上有未保存修改的编辑器时确认(见 editor.store unsavedTabsReplacedByMoves);
+   * false = 整批不动。BDD: src/__tests__/explorer-move-over-unsaved/
+   */
+  confirmMoveOverUnsaved: (moves: readonly { readonly from: string; readonly to: string }[]) => Promise<boolean>;
   /** 当前工作区根:源就是根时不改投其父目录(那在工作区之外,副本会静默落到树外)。 */
   root?: string;
 }
@@ -132,9 +137,11 @@ export async function transferEntriesInto(
       }
       return pick;
     };
-    for (const { src, dir } of items) {
-      // dest = dir + src basename;已存在则自动加 ` copy` 后缀(picker 负责)。
-      const dest = (await pickerFor(dir))(basenamePreserveTrailing(src));
+    // dest = dir + src basename;已存在则自动加 ` copy` 后缀(picker 负责)。整批先定名,move 再确认会顶掉的未保存编辑器。
+    const planned: { src: string; dir: string; dest: string }[] = [];
+    for (const { src, dir } of items) planned.push({ src, dir, dest: (await pickerFor(dir))(basenamePreserveTrailing(src)) });
+    if (kind === 'move' && !(await deps.confirmMoveOverUnsaved(planned.map(({ src, dest }) => ({ from: src, to: dest }))))) return;
+    for (const { src, dir, dest } of planned) {
       const r = kind === 'move' ? await deps.fs.move(src, dest) : await deps.fs.copy(src, dest);
       // 失败项可能已部分落盘 → 照样刷新目标 / 源父目录,但不算移走(不 onMoved)。
       toRefresh.add(dir);

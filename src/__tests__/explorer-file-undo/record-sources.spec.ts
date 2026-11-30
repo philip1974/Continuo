@@ -23,6 +23,7 @@ describe('transferEntriesInto · onCopied', () => {
       onCopied,
       onItemFailed: vi.fn(),
       onException: vi.fn(),
+      confirmMoveOverUnsaved: vi.fn(async () => true),
     });
     expect(onCopied.mock.calls).toEqual([['/ws/a', '/ws/d/a']]);
   });

@@ -18,14 +18,30 @@ export type BatchCloseStep =
   | { readonly kind: 'confirm'; readonly tab: TabChrome; readonly batch: BatchClose }
   | { readonly kind: 'close'; readonly ids: readonly string[] };
 
+type CloseTab = Pick<TabChrome, 'id' | 'filePath' | 'dirty'>;
+
+/**
+ * id → tab。关闭按 id 关的是同 id 的第一个;万一同 id 出现多次(store 不变量保证不会,防御),任一个脏就按脏处理 ——
+ * 宁可多问一次,不按另一个干净的同 id tab 判定而把脏的静默关掉。BDD: src/__tests__/explorer-move-over-unsaved/
+ */
+function closeTabsById(tabs: readonly CloseTab[]): Map<string, CloseTab> {
+  const byId = new Map<string, CloseTab>();
+  for (const tab of tabs) {
+    const seen = byId.get(tab.id);
+    if (seen === undefined) byId.set(tab.id, tab);
+    else if (tab.dirty && !seen.dirty) byId.set(tab.id, { ...seen, dirty: true });
+  }
+  return byId;
+}
+
 /**
  * 下一步:rest 里下一个仍存在且脏的 tab → 确认它(batch 为确认之后的进度);没有 → 关闭 closeIds 中仍存在的 tab。
  */
 export function nextBatchCloseStep(
-  tabs: readonly Pick<TabChrome, 'id' | 'filePath' | 'dirty'>[],
+  tabs: readonly CloseTab[],
   progress: BatchClose,
 ): BatchCloseStep {
-  const byId = new Map(tabs.map((tab) => [tab.id, tab]));
+  const byId = closeTabsById(tabs);
   for (let i = 0; i < progress.rest.length; i += 1) {
     const tab = byId.get(progress.rest[i]!);
     if (tab?.dirty) {
@@ -41,10 +57,10 @@ export function nextBatchCloseStep(
 
 /** 这批里仍存在且脏的 tab(按 rest 顺序):多于 1 个时先弹合并确认框。 */
 export function dirtyTabsInBatch(
-  tabs: readonly Pick<TabChrome, 'id' | 'filePath' | 'dirty'>[],
+  tabs: readonly CloseTab[],
   progress: BatchClose,
 ): Pick<TabChrome, 'id' | 'filePath'>[] {
-  const byId = new Map(tabs.map((tab) => [tab.id, tab]));
+  const byId = closeTabsById(tabs);
   return progress.rest.flatMap((id) => {
     const tab = byId.get(id);
     return tab?.dirty ? [{ id: tab.id, filePath: tab.filePath }] : [];

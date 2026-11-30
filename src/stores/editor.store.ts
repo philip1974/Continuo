@@ -409,6 +409,9 @@ export function rewriteMovedPath(path: string, oldPath: string, newPath: string)
  * - 子文件(`oldPath/` 或 `oldPath\\` 前缀)→ 前缀 rewrite
  * - dirty / content / originalContent 全部保留
  * - activeTabId 跟随目标 tab id 改变
+ * - 新路径上已有别的 tab(如目标文件已删除但 tab 留着)→ 那个 tab 去掉,移过去的接替它(VSCode WorkingCopyFileService.doMoveOrCopy
+ *   先 soft revert 目标上的工作副本):tab id 不重复。它有未保存修改时由调用方先确认(见 unsavedTabsReplacedByMoves)。
+ *   BDD: src/__tests__/explorer-move-over-unsaved/
  */
 export function getStateAfterRenamingPath(
   tabs: EditorTab[],
@@ -424,6 +427,7 @@ export function getStateAfterRenamingPath(
 
   let newTabs: EditorTab[] | null = null;
   let nextActive = activeTabId;
+  const movedIds = new Set<string>();
 
   for (let i = 0; i < tabs.length; i++) {
     const t = tabs[i]!;
@@ -440,13 +444,38 @@ export function getStateAfterRenamingPath(
       const { orphaned: _gone, ...rest } = t;
       nextTab = withMilkdownUnsafe({ ...rest, id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) }, false);
       if (t.id === activeTabId) nextActive = nextTab.id;
+      movedIds.add(np);
     }
 
     if (newTabs !== null) newTabs[i] = nextTab;
   }
 
   if (newTabs === null) return { tabs, activeTabId };
-  return { tabs: newTabs, activeTabId: nextActive };
+  // 被移过去的 tab 占了 id 的原有 tab 去掉(活动的是它 → 同 id 的移入者接替,activeTabId 不变)
+  const kept = newTabs.filter((x, i) => !movedIds.has(x.id) || x !== tabs[i]);
+  return { tabs: kept.length === newTabs.length ? newTabs : kept, activeTabId: nextActive };
+}
+
+/**
+ * 依次执行这些移动(from → to)会被移入者顶掉的、有未保存修改的 tab(见 getStateAfterRenamingPath):资源管理器改名 / 移动 / 撤销移动
+ * 前据此确认,不静默丢弃。BDD: src/__tests__/explorer-move-over-unsaved/
+ */
+export function unsavedTabsReplacedByMoves(
+  tabs: EditorTab[],
+  moves: readonly { readonly from: string; readonly to: string }[],
+): EditorTab[] {
+  const out: EditorTab[] = [];
+  let cur = tabs;
+  for (const { from, to } of moves) {
+    const movedTo = new Set<string>();
+    for (const t of cur) {
+      const np = rewriteMovedPath(t.filePath, from, to);
+      if (np !== null) movedTo.add(np);
+    }
+    for (const t of cur) if (t.dirty && movedTo.has(t.id) && rewriteMovedPath(t.filePath, from, to) === null) out.push(t);
+    cur = getStateAfterRenamingPath(cur, null, from, to).tabs;
+  }
+  return out;
 }
 
 /**
@@ -1388,11 +1417,14 @@ const EMPTY_SVG_TEXT_TABS: EditorSvgTextTabs = new Map();
 /** 改名 / 另存为换 tab id 后,固定表(或 svg 源文本表)里的旧 id 换成新 id(状态随文件走)。无变化返回原表。 */
 function remapStickyIds(m: EditorStickyTabs | undefined, renamed: ReadonlyMap<string, string>): EditorStickyTabs {
   const prev = m ?? EMPTY_STICKY_TABS;
+  // 新 id 上原有的 tab 被移入者顶掉(改名到它的路径 / 另存为覆盖它):它的记录作废,不转给移入者
+  const replaced = new Set<string>();
+  for (const id of renamed.values()) if (!renamed.has(id)) replaced.add(id);
   let next: Map<string, readonly string[]> | null = null;
   for (const [gid, ids] of prev) {
-    if (!ids.some((id) => renamed.has(id))) continue;
+    if (!ids.some((id) => renamed.has(id) || replaced.has(id))) continue;
     next ??= new Map(prev);
-    next.set(gid, ids.map((id) => renamed.get(id) ?? id));
+    next.set(gid, ids.filter((id) => !replaced.has(id)).map((id) => renamed.get(id) ?? id));
   }
   return next ?? prev;
 }
@@ -1869,15 +1901,17 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
   // 换 tab id 前按旧 id 回写:卸载回写的闭包仍持旧 id,换完就找不到 tab 而丢弃。
   // 编辑器视图状态(撤销历史 / 光标 / 滚动)随 tab 迁到新 id(BDD: src/__tests__/editor-view-state/)。
   renamePath: (oldPath, newPath) => {
-    const { tabs } = get();
-    const renamed = getStateAfterRenamingPath(tabs, null, oldPath, newPath).tabs;
-    if (renamed !== tabs) {
-      const pairs: Array<readonly [string, string]> = [];
-      for (let i = 0; i < tabs.length; i++) {
-        if (tabs[i]!.id !== renamed[i]!.id) pairs.push([tabs[i]!.id, renamed[i]!.id]);
+    // 换 id 的 tab:旧 id → 新 id(新路径上原有的 tab 被顶掉,见 getStateAfterRenamingPath,不按下标对齐)
+    const renamedIdsOf = (tabs: readonly EditorTab[]): Map<string, string> => {
+      const m = new Map<string, string>();
+      for (const t of tabs) {
+        const np = rewriteMovedPath(t.filePath, oldPath, newPath);
+        if (np !== null && np !== t.id) m.set(t.id, np);
       }
-      renameEditorViewStates(pairs, liveEditorViewsOf);
-    }
+      return m;
+    };
+    const pairs = [...renamedIdsOf(get().tabs)];
+    if (pairs.length > 0) renameEditorViewStates(pairs, liveEditorViewsOf);
     // 最近关闭栈里的旧路径同前缀改写(⇧⌘T 打开新位置)
     rewriteRecentlyClosedEditors((p) => rewriteMovedPath(p, oldPath, newPath));
     // 关闭文件的撤销历史不随移动(旧路径作废;VSCode 同:移走的是另一个 URI)
@@ -1887,11 +1921,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       set((s) => {
         const r = fn(s);
         if (r === s) return s;
-        const renamedIds = new Map<string, string>();
-        const after = getStateAfterRenamingPath(s.tabs, null, oldPath, newPath).tabs;
-        for (let i = 0; i < s.tabs.length && after !== s.tabs; i++) {
-          if (s.tabs[i]!.id !== after[i]!.id) renamedIds.set(s.tabs[i]!.id, after[i]!.id);
-        }
+        const renamedIds = renamedIdsOf(s.tabs);
         const stickyTabs = remapStickyIds(s.stickyTabs, renamedIds);
         const svgTextTabs = remapStickyIds(s.svgTextTabs, renamedIds);
         return stickyTabs === s.stickyTabs && svgTextTabs === s.svgTextTabs ? r : { ...r, stickyTabs, svgTextTabs };

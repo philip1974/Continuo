@@ -77,6 +77,7 @@ describe('transferEntriesInto — 某项失败仍刷新目标与源父目录', (
       onMoved,
       onItemFailed: vi.fn(),
       onException: vi.fn(),
+      confirmMoveOverUnsaved: vi.fn(async () => true),
     });
     expect(refreshDir.mock.calls.map((c) => c[0]).sort()).toEqual(['/a', '/dest']);
     expect(onMoved).not.toHaveBeenCalled();

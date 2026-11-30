@@ -1139,6 +1139,10 @@
 
 - [`hydrate-vs-user-root.spec.ts`](./explorer-hydrate-vs-user-root/hydrate-vs-user-root.spec.ts)
 
+## [explorer-move-over-unsaved(改名 / 移动到「已删除但未保存」tab 的路径)](./explorer-move-over-unsaved/README.md)
+
+- [`move-over-unsaved.spec.ts`](./explorer-move-over-unsaved/move-over-unsaved.spec.ts)
+
 ## [explorer-mutate (M-Explorer Step 5)](./explorer-mutate/README.md)
 
 - [`copy-to-clipboard.spec.ts`](./explorer-mutate/copy-to-clipboard.spec.ts)

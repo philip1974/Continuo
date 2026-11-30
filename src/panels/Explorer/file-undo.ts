@@ -83,6 +83,8 @@ export interface FileUndoDeps {
   confirmUndoCreate: (paths: string[], unsaved: number) => Promise<boolean>;
   /** 这些路径下未保存的编辑器数。 */
   countUnsavedUnder: (paths: readonly string[]) => number;
+  /** 撤销 / 重做移动前:会顶掉目标路径上未保存的编辑器时确认;false = 不执行(同 batch-transfer)。 */
+  confirmMoveOverUnsaved: (moves: readonly MovePair[]) => Promise<boolean>;
 }
 
 interface Stacks {
@@ -196,6 +198,7 @@ async function runMoves(pairs: readonly MovePair[], forward: boolean, deps: File
     // 目标被占:失败归到本次撤销 / 重做的项(src),占位的路径放 existing。
     if (busy) return busy.existing !== undefined ? { ...busy, path: src } : busy;
   }
+  if (!(await deps.confirmMoveOverUnsaved(steps.map(({ src, dst }) => ({ from: src, to: dst }))))) return { status: 'cancelled' };
   try {
     for (const { src, dst } of steps) {
       const sameDir = pathEquals(dirname(src), dirname(dst));

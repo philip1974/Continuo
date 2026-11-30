@@ -90,7 +90,7 @@ import type { GitStatusKind } from '../../../electron/shared/git-status';
 import { ExplorerVisibleContext } from './visibility';
 import { useEditorFile } from '@/panels/Editor/useEditorFile';
 import { warmEditorEngineFor, type OpenFileOptions } from '@/panels/Editor/editor-file-actions';
-import { countDirtyTabsUnder, useEditorStore } from '@/stores/editor.store';
+import { countDirtyTabsUnder, unsavedTabsReplacedByMoves, useEditorStore } from '@/stores/editor.store';
 import { focusActiveEditor } from '@/panels/Editor/editor-focus-registry';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { forgetInExpanded, renameInExpanded, useExplorerStore } from '@/stores/explorer.store';
@@ -513,6 +513,27 @@ export function FolderTree({ root }: { root: string }) {
     [],
   );
   useEffect(() => () => undoCreateResolveRef.current?.(false), []);
+  // 改名 / 移动(粘贴、拖动、撤销 / 重做移动)会顶掉目标路径上有未保存修改的编辑器(如目标文件已删除但 tab 留着)→ 先确认
+  //(VSCode doMoveOrCopy 直接 soft revert 目标,这里不静默丢)。没有 → 直接放行;同 confirmOverwrite 的 Promise 模式。
+  // BDD: src/__tests__/explorer-move-over-unsaved/
+  const [moveUnsavedConfirm, setMoveUnsavedConfirm] = useState<readonly string[] | null>(null);
+  const moveUnsavedResolveRef = useRef<((ok: boolean) => void) | null>(null);
+  const confirmMoveOverUnsaved = useCallback(
+    (moves: readonly MovePair[]): Promise<boolean> => {
+      const replaced = unsavedTabsReplacedByMoves(useEditorStore.getState().tabs, moves);
+      if (replaced.length === 0) return Promise.resolve(true);
+      return new Promise<boolean>((resolve) => {
+        moveUnsavedResolveRef.current?.(false);
+        moveUnsavedResolveRef.current = resolve;
+        // 推迟到下一个任务再弹:改名框按回车时框若在同一次按键里挂上并聚焦「取消」,随后的 keypress 回车会直接激活它
+        setTimeout(() => {
+          if (moveUnsavedResolveRef.current === resolve) setMoveUnsavedConfirm(replaced.map((tab) => basenamePreserveTrailing(tab.filePath)));
+        }, 0);
+      });
+    },
+    [],
+  );
+  useEffect(() => () => moveUnsavedResolveRef.current?.(false), []);
   // 删除确认框打开期间暂停被删文件的自动保存:框里说未保存修改保留在编辑器、不写回磁盘,停留超过自动保存延迟
   // 也须如此(确认后由 runTrash 接着暂停到删除完成)。
   const trashConfirmPaths = trashConfirm?.paths;
@@ -826,6 +847,7 @@ export function FolderTree({ root }: { root: string }) {
           onException: (err) => {
             notifyThrownError(err);
           },
+          confirmMoveOverUnsaved,
         },
       );
       return trackBusy(runSerialPerKey(transferChains, destDir, transfer)).then(() => {
@@ -837,7 +859,7 @@ export function FolderTree({ root }: { root: string }) {
         return kind === 'move' ? moved : copiedPairs;
       });
     },
-    [makeUniqueDestPicker, onPathMoved, refreshParent, root, trackBusy, transferChains],
+    [makeUniqueDestPicker, onPathMoved, refreshParent, root, trackBusy, transferChains, confirmMoveOverUnsaved],
   );
   // 外部拖入写成的新文件入撤销栈(无法重做:内容未保留;选「替换」时 dropForeignFilesInto 不回报)。
   const recordDropped = useCallback(
@@ -940,6 +962,9 @@ export function FolderTree({ root }: { root: string }) {
             // a11y(A133,A50 同族):renameItem 已把 IPC reject 归为 ok:false;try/catch 兜的是其后的 editor /
             // 剪贴板同步抛错 —— fire-and-forget 下不兜即 unhandled rejection、用户无反馈。
             try {
+              // 取消 = 不改名(树上仍是原名,同改名框 Esc)。不涉及时不 await,改名照旧在提交回车的同一刻发出。
+              const moves = [{ from: oldPath, to: joinPath(dirname(oldPath), target) }];
+              if (unsavedTabsReplacedByMoves(useEditorStore.getState().tabs, moves).length > 0 && !(await confirmMoveOverUnsaved(moves))) return;
               const r = await renameItem(
                 oldPath,
                 target,
@@ -996,6 +1021,7 @@ export function FolderTree({ root }: { root: string }) {
       requestDragMove,
       copyDraggedItems,
       confirmOverwrite,
+      confirmMoveOverUnsaved,
       recordDropped,
       setExpandedItems,
       scrollToItem,
@@ -1543,8 +1569,9 @@ export function FolderTree({ root }: { root: string }) {
       refreshDir: refreshParent,
       confirmUndoCreate,
       countUnsavedUnder: (paths) => countDirtyTabsUnder(useEditorStore.getState().tabs, paths),
+      confirmMoveOverUnsaved,
     }),
-    [mutateDeps, treeApi, onPathsRemoved, onPathMoved, refreshParent, confirmUndoCreate],
+    [mutateDeps, treeApi, onPathsRemoved, onPathMoved, refreshParent, confirmUndoCreate, confirmMoveOverUnsaved],
   );
   const runFileUndo = useCallback(
     (isUndo: boolean) => {
@@ -1944,6 +1971,39 @@ export function FolderTree({ root }: { root: string }) {
           close();
           void runBatchTransfer('move', pending.srcs, pending.destDir, pending.logLabel, 'errors.folder.move_failed');
         }}
+      />
+    );
+  };
+
+  // 移动会顶掉未保存编辑器的确认框(见 confirmMoveOverUnsaved):丢弃不可撤销 → destructive,默认焦点在取消。
+  const settleMoveUnsaved = (ok: boolean) => {
+    const resolve = moveUnsavedResolveRef.current;
+    moveUnsavedResolveRef.current = null;
+    setMoveUnsavedConfirm(null);
+    tree.updateDomFocus();
+    resolve?.(ok);
+  };
+  const renderMoveUnsavedConfirm = () => {
+    if (moveUnsavedConfirm === null) return null;
+    const names = moveUnsavedConfirm;
+    return (
+      <ConfirmDialog
+        open
+        title={
+          names.length === 1
+            ? tt('panels.explorer.move_unsaved_confirm.single', { name: names[0]! })
+            : tt('panels.explorer.move_unsaved_confirm.multiple', { count: names.length })
+        }
+        description={
+          <>
+            {names.length > 1 && <ConfirmNameList names={names} />}
+            <p>{tt('panels.explorer.move_unsaved_confirm.detail')}</p>
+          </>
+        }
+        confirmLabel={tt('panels.explorer.move_unsaved_confirm.discard')}
+        destructive
+        onCancel={() => settleMoveUnsaved(false)}
+        onConfirm={() => settleMoveUnsaved(true)}
       />
     );
   };
@@ -2409,6 +2469,7 @@ export function FolderTree({ root }: { root: string }) {
       {renderMoveConfirm()}
       {renderOverwriteConfirm()}
       {renderUndoCreateConfirm()}
+      {renderMoveUnsavedConfirm()}
     </div>
   );
 }

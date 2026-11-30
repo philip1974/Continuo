@@ -28,6 +28,7 @@ function makeDeps() {
     onMoved: vi.fn(),
     onItemFailed: vi.fn(),
     onException: vi.fn(),
+    confirmMoveOverUnsaved: vi.fn(async () => true),
   };
   return { deps: deps as unknown as BatchTransferDeps, spies: deps };
 }

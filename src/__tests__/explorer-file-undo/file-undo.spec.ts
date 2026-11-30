@@ -111,6 +111,7 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
     refreshDir: (d) => refreshed.add(d),
     confirmUndoCreate: confirm,
     countUnsavedUnder: () => 0,
+    confirmMoveOverUnsaved: async () => true,
   };
   return { files, has, put, fs, deps, moved, refreshed, confirm, trash };
 }
@@ -138,6 +139,22 @@ describe('move(改名 / 移动)撤销与重做', () => {
     expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/b.txt' });
     expect(w.has('/ws/b.txt') && !w.has('/ws/a.txt')).toBe(true);
     expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
+  });
+
+  it('会顶掉目标上未保存的编辑器 → 先确认(按执行顺序交出各步移动);取消 → 不动磁盘,操作留在撤销栈(BDD: explorer-move-over-unsaved)', async () => {
+    const w = makeWorld({ '/ws/b.txt': 'file' });
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a.txt', to: '/ws/b.txt' }] });
+    const confirmMove = vi.fn(async () => false);
+    w.deps.confirmMoveOverUnsaved = confirmMove;
+
+    expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'cancelled' });
+    expect(confirmMove).toHaveBeenCalledWith([{ from: '/ws/b.txt', to: '/ws/a.txt' }]);
+    expect(w.fs.rename).not.toHaveBeenCalled();
+    expect(w.moved).toEqual([]);
+
+    confirmMove.mockResolvedValueOnce(true);
+    expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/a.txt' });
+    expect(w.moved).toEqual([['/ws/b.txt', '/ws/a.txt']]);
   });
 
   it('撤销批量移动:跨目录走 move,逆序执行,刷新源 / 目标目录', async () => {
