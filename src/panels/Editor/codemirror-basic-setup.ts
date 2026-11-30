@@ -18,7 +18,7 @@
 // src/__tests__/editor-find-keybindings/、src/__tests__/editor-line-number-select/
 
 import { basicSetup } from 'codemirror';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, rectangularSelection, type KeyBinding } from '@codemirror/view';
 import { gotoLine } from '@codemirror/search';
 import { cursorSyntaxLeft, cursorSyntaxRight, historyField } from '@codemirror/commands';
@@ -36,6 +36,7 @@ import {
 } from '@/plugins/settings/core-setting-specs';
 import { bracketPairColorization } from './codemirror-bracket-colorization';
 import { colorDecorators } from './codemirror-color-decorators';
+import { historyCompartment, undoHistoryExtension } from './codemirror-undo-history';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -79,22 +80,9 @@ function isRectangularSelection(ext: Extension): boolean {
   return EditorState.create({ extensions: ext }).facet(EditorView.mouseSelectionStyle).length > 0;
 }
 
-/** basicSetup 的撤销历史(history())放在 compartment 里,以便清空(clearUndoHistory)。 */
-const historyCompartment = new Compartment();
-
+// basicSetup 的撤销历史(history())放在 historyCompartment 里,以便清空(codemirror-undo-history)。
 function isHistory(ext: Extension): boolean {
   return EditorState.create({ extensions: ext }).field(historyField, false) !== undefined;
-}
-
-/**
- * 清空视图的撤销 / 重做历史(CodeMirror 无公开 API:history 字段移出配置再放回 → 重新创建为空)。视图配置不含 codeEditorBasicSetup → no-op。
- * 用于另一编辑器组记下了磁盘重载时(BDD: src/__tests__/editor-groups/)。
- */
-export function clearUndoHistory(view: EditorView): void {
-  const ext = historyCompartment.get(view.state);
-  if (ext === undefined) return;
-  view.dispatch({ effects: historyCompartment.reconfigure([]) });
-  view.dispatch({ effects: historyCompartment.reconfigure(ext) });
 }
 
 function buildBasicSetup(): Extension {
@@ -103,7 +91,7 @@ function buildBasicSetup(): Extension {
   for (let i = 0; i < parts.length; i++) {
     const ext = parts[i]!;
     if (isHistory(ext)) {
-      out.push(historyCompartment.of(ext));
+      out.push(historyCompartment.of(undoHistoryExtension(ext)));
       continue;
     }
     if (isRectangularSelection(ext)) {

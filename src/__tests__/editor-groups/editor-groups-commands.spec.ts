@@ -10,6 +10,11 @@ import { reconcileEditorGroupsWithDock, trackEditorGroups } from '../../shell/do
 import { closeDuplicateSingletonPanels } from '../../shell/dock/DockShell';
 import { terminalYieldedCommandId } from '../../panels/Terminal/terminal-hotkeys';
 import { applyDefaultLayout } from '../../shell/dock/layout.default';
+import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { undoDepth } from '@codemirror/commands';
+import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
+import { cachedCodeEditorState } from '../../panels/Editor/editor-view-state-cache';
 
 const A = '/w/a.ts';
 const B = '/w/b.ts';
@@ -169,6 +174,24 @@ describe('splitEditor', () => {
     const s = useEditorStore.getState();
     expect(groupTabsOf(s, 'editor:2').map((t) => t.id)).toEqual([B]);
     expect(s.activeGroupId).toBe('editor:2');
+  });
+
+  it('新组从源组视图的光标起步,但不复制撤销历史(各组撤销栈独立,同一步不留在两个组里);源组的撤销历史不变', () => {
+    const dock = fakeDock(['editor']);
+    setDockApi(asApi(dock));
+    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+    const view = new EditorView({ state: EditorState.create({ doc: 'b', extensions: codeEditorBasicSetup }) });
+    view.dispatch({ changes: { from: 1, insert: 'XY' }, selection: { anchor: 3 }, userEvent: 'input.type' });
+    useEditorStore.getState().registerView(B, view, 'editor');
+    expect(splitEditor('right')).toBe(true);
+    const copied = cachedCodeEditorState(B, 'editor:2')!;
+    expect(copied.doc.toString()).toBe('bXY');
+    expect(copied.selection.main.head).toBe(3);
+    expect(undoDepth(copied)).toBe(0);
+    expect(undoDepth(view.state)).toBe(1);
+    useEditorStore.getState().unregisterView(B, view);
+    view.destroy();
   });
 
   it('向下拆分 → direction below;tab 右键可指定文件', () => {

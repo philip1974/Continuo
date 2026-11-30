@@ -30,7 +30,9 @@ import {
   cachedCodeEditorState,
   dropClosedCodeEditorStates,
   dropEditorViewStatesOfGroups,
+  hasCodeEditorViewState,
   persistedEditorViewStateOf,
+  reloadCachedCodeEditorStates,
   renameEditorViewStates,
   retainEditorViewStates,
   revertedForDiscard,
@@ -1069,6 +1071,23 @@ export function reloadUndoGroupOf(
   return null;
 }
 
+/**
+ * 磁盘重载 / 还原把 tabId 换成 content 后,各组缓存着的 CodeMirror 状态(文件在后台 tab)就地套用:有组正显示它 → 那个组的视图记下
+ * (reloadUndoGroupOf),缓存的都不记;都在后台 → 最近使用的组的那份记下(切回后 ⌘Z 找回重载前的内容)。BDD: src/__tests__/editor-groups/
+ */
+function reloadCachedEditorStates(s: EditorState, tabId: string, content: string): void {
+  let record: string | null = null;
+  if (reloadUndoGroupOf(s, tabId) === null) {
+    for (const id of [s.activeGroupId, ...(s.groupMru ?? EMPTY_IDS), ...editorGroupIdsOf(s)]) {
+      if (hasCodeEditorViewState(tabId, id)) {
+        record = id;
+        break;
+      }
+    }
+  }
+  reloadCachedCodeEditorStates(tabId, content, record, record !== null && isTabOpenInOtherGroup(s, tabId, record));
+}
+
 /** 文档 tabId 是否还在 groupId 之外的组里打开(关闭 / 组内批量关闭的脏确认据此跳过:文档仍在别处)。 */
 export function isTabOpenInOtherGroup(
   s: Pick<EditorState, 'groups'>,
@@ -1907,6 +1926,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     // 别的 tab 被外部改动不打断正在输入的 tab(回写会整篇序列化)。还原时同样先回写:编辑器卸载回写
     // 发现 store 内容已不是它的基线 → 不再把被丢弃的输入写回。
     flushEditorWriteBacks([tabId]);
+    let reloaded = false;
     set((s) => {
       const idx = findEditorTabIndexById(s.tabs, tabId);
       if (idx < 0) return s;
@@ -1942,9 +1962,12 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         },
         false,
       ), false); // perf P4
+      reloaded = true;
       // perf P14:外部 reload 改 content,chrome(id/filePath/dirty)不变,但 milkdownUnsafe 翻转会改 effectiveMode。
       return replaceTabBumpingChrome(s, idx, next);
     });
+    // 挂着的视图随 reloadEpoch 自己套用;后台 tab 缓存着的状态在这里就地套用(不等重挂时重建、丢掉撤销历史)
+    if (reloaded) reloadCachedEditorStates(get(), tabId, content);
   },
 
   setEncoding: (tabId, encoding) =>

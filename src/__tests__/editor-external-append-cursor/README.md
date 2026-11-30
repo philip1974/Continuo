@@ -7,19 +7,19 @@
 
 ## 行为
 
-- 外部重读(及另一编辑器组改同一文件)按最小差异应用时,**每个**选区各自判断(多光标照 VSCode):
+- 外部重读按细粒度差异、另一编辑器组改同一文件按其原始修改应用时,**每个**选区各自判断(多光标照 VSCode):
   - 空光标恰在插入点 → 移到插入文本之后(末尾的光标随追加到新末尾);
   - 非空选区边上的插入并入选区(方向不变);
   - 其它位置照常随改动映射(插入点之前的光标不动)。
 - 不滚动视图(VSCode 从标记恢复选区时不 reveal):视图不在末尾时阅读位置不被拽走。
-- 整篇不同(无公共前后缀)的整篇替换不变:旧选区 clamp 到新长度。
+- 整篇都不同时同样按差异区段映射,选区收在新文档范围内。
 
 ## Modules
 
 | File | Role |
 |---|---|
-| `src/panels/Editor/minimal-change.ts` | `selectionGrowingAtEdges`:改动后的选区(边上插入并入 / 空光标折叠到末尾) |
-| `src/panels/Editor/CodeEditor.tsx` | 外部 value 同步按最小差异派发时带上该选区 |
+| `src/panels/Editor/minimal-change.ts` | `selectionGrowingAtEdges`:改动后的选区(边上插入并入 / 空光标折叠到末尾);`documentChanges`:细粒度差异 |
+| `src/panels/Editor/CodeEditor.tsx` | 外部 value 同步 / 套用另一组的原始修改时带上该选区 |
 
 ## Specs
 

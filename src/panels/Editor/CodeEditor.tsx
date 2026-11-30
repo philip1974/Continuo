@@ -12,14 +12,21 @@
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { EditorView } from 'codemirror';
-import { booleanSetting, clearUndoHistory, codeEditorBasicSetup } from './codemirror-basic-setup';
+import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
+import {
+  clearUndoHistory,
+  hasReloadOverHistory,
+  insertsText,
+  markReloadOverEarlierHistory,
+  withoutUndoHistory,
+} from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
 import { emmetExtension } from './codemirror-emmet';
 import { codeEditorTextCommands } from './codemirror-text-commands';
-import { minimalChange, selectionGrowingAtEdges } from './minimal-change';
-import { Compartment, EditorState, StateEffect, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
+import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
+import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension } from '@codemirror/state';
 import { keymap, scrollPastEnd, type ViewUpdate } from '@codemirror/view';
-import { indentWithTab, isolateHistory } from '@codemirror/commands';
+import { indentWithTab, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { json, jsonLanguage } from '@codemirror/lang-json';
 import { css } from '@codemirror/lang-css';
@@ -54,7 +61,7 @@ import {
   MERGE_CONFLICT_CODELENS_ENABLED,
   MERGE_CONFLICT_DECORATORS_ENABLED,
 } from '@/plugins/settings/core-setting-specs';
-import { reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
+import { groupTabsOf, isTabOpenInOtherGroup, reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
 import { useTheme } from '@/theme';
 import { useLocale } from '@/i18n';
 import { codeMirrorContentLabel, codeMirrorPhrases, editorContentLabel } from './codemirror-phrases';
@@ -67,6 +74,8 @@ import { rebindCodeMirrorRoots } from './codemirror-root';
 import { codeEditorTheme } from './code-editor-theme';
 import { codeEditorFind } from './codemirror-find';
 import {
+  applyChangesToCachedCodeEditorStates,
+  clearCachedReloadOverHistory,
   fallbackCodeEditorSeed,
   markEditorViewStateChanged,
   noteCodeEditorScroll,
@@ -76,6 +85,7 @@ import {
   saveCodeEditorViewState,
   saveMarkdownModeAnchor,
   snapshotCodeEditorView,
+  stateDocIs,
   takeClosedCodeEditorState,
   takeCodeEditorSeed,
   takeCodeEditorViewState,
@@ -331,12 +341,6 @@ export function pickLanguage(
   return withLanguageConfig(r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS, r.id, fileName);
 }
 
-/**
- * 重挂时的初始状态。上次卸载时的文档与当前内容一致 → 整份 state 复用(撤销历史在 state field 里),配置整体换成
- * 本实例的扩展(compartment / 更新监听闭包都属于新实例);两份配置共有的 state field(history、debug 装饰)保值。
- * 不一致(切走期间别处改了内容)→ 新建 state,只把旧光标 / 选区收进新文档范围(滚动由 scrollTo 快照自动收进范围)。
- */
-/** 留存的状态的文档是否就是 value(按 value 的换行风格拼接比较)。 */
 /** editor.lineNumbers=false → .cm-editor 带 cm-no-gutters(主题据此隐藏行号 gutter)。 */
 const lineNumbersAttrs = (show: boolean): Extension => (show ? [] : EditorView.editorAttributes.of({ class: 'cm-no-gutters' }));
 
@@ -364,18 +368,42 @@ const CODE_EDITOR_LAYOUT_THEME: Extension = EditorView.theme({
   '&.cm-no-gutters .cm-lineNumbers': { display: 'none !important' },
 });
 
-function sameDoc(state: EditorState, value: string, eol: '\r\n' | '\n'): boolean {
-  return state.doc.sliceString(0, state.doc.length, eol) === value;
+// ── 同一文档的多个视图(拆在多个编辑器组)────────────────────────
+// VSCode 各编辑器共享一个 text model,一处编辑就是对 model 的那次编辑本身。这里每组一个 EditorView、各自一个撤销栈:一个视图的
+// 修改以**原始 ChangeSet** 套进同一文档的其它视图(及别组缓存着的状态),不在接收端按文本重新求差异 —— 差异算法分不清「别组插在
+// 这里的新行」和「本组刚插的那行」,本组撤销历史随之映射错位(第 91 轮审计:两组在同一处各加一行,⌘Z 把行拼坏)。
+// 按内容版本对齐:接收方的文档就是发起方修改前的内容(prev)才套;对不上的留给 value 同步按内容差异处理。BDD: src/__tests__/editor-groups/
+
+/** 同一文档的另一个视图把内容 prev 改成 next(changes 是它的原始修改)→ 本视图套用。 */
+type DocChangeReceiver = (prev: string, next: string, changes: ChangeSet) => void;
+/** 每个文档(tab id)挂着的视图及其接收函数。 */
+const docChangeReceivers = new Map<string, Map<EditorView, DocChangeReceiver>>();
+
+function shareDocChange(tabId: string, groupId: string, from: EditorView, prev: string, next: string, changes: ChangeSet): void {
+  const receivers = docChangeReceivers.get(tabId);
+  if (receivers) {
+    for (const [view, receive] of [...receivers]) if (view !== from) receive(prev, next, changes);
+  }
+  applyChangesToCachedCodeEditorStates(tabId, groupId, prev, next, changes);
 }
 
+/**
+ * 重挂时的初始状态。缓存的文档与当前内容一致 → 整份 state 复用(撤销历史在 state field 里),配置整体换成本实例的扩展
+ *(compartment / 更新监听闭包都属于新实例);两份配置共有的 state field(history、debug 装饰)保值。缓存着的状态平时就随同一文档
+ * 别的视图的原始修改、磁盘重载就地更新(applyChangesToCachedCodeEditorStates / reloadCachedCodeEditorStates),通常一致。
+ * 取自别的组(adopted:该文件新挂进本组)→ 不带撤销历史(各组撤销栈独立,同一步留在两个组的栈里会被撤 / 重做两次)。
+ * 仍不一致(内容在别处以无从映射的方式改了,如 Markdown 编辑模式)→ 新建 state,只把旧光标 / 选区收进新文档范围(滚动由 scrollTo
+ * 快照自动收进范围):旧历史对不上新文档。
+ */
 function restoreState(
   saved: CodeEditorViewState | undefined,
+  adopted: boolean,
   value: string,
-  eol: '\r\n' | '\n',
   extensions: Extension[],
 ): EditorState {
-  if (saved && sameDoc(saved.state, value, eol)) {
-    return saved.state.update({ effects: StateEffect.reconfigure.of(extensions) }).state;
+  if (saved && stateDocIs(saved.state, value)) {
+    const state = saved.state.update({ effects: StateEffect.reconfigure.of(extensions) }).state;
+    return adopted ? withoutUndoHistory(state) : state;
   }
   const state = EditorState.create({ doc: value, extensions });
   if (!saved) return state;
@@ -592,8 +620,11 @@ export function CodeEditor({
         ) {
           const doc = update.state.doc;
           const next = doc.sliceString(0, doc.length, eolRef.current);
+          const prev = lastSyncedValueRef.current;
           // doc 现反映 next;记下来,value-sync effect 据此跳过本地回声(P6)。
           lastSyncedValueRef.current = next;
+          // 先把原始修改套进同一文档的其它视图 / 缓存状态(它们随后收到同一 value 时已一致,不再按差异重套)
+          shareDocChange(tabId, groupId, update.view, prev, next, update.changes);
           onChangeRef.current(next);
         }
         suppressNextChange.current = false;
@@ -620,7 +651,7 @@ export function CodeEditor({
     const own = takeCodeEditorViewState(tabId, groupId);
     // 关闭后重新打开:关闭时留下的撤销历史,内容未变才复用(VSCode files.restoreUndoStack;BDD: src/__tests__/editor-reopen-closed/)
     const closed = own ? undefined : takeClosedCodeEditorState(tabId);
-    const reopened = closed && sameDoc(closed, value, eolRef.current) ? closed : undefined;
+    const reopened = closed && stateDocIs(closed, value) ? closed : undefined;
     const ownSeed = own ? undefined : takeCodeEditorSeed(tabId, groupId);
     const saved = own ?? (ownSeed ? undefined : otherGroupCodeEditorViewState(tabId, groupId));
     const seed = ownSeed ?? (saved ? undefined : fallbackCodeEditorSeed(tabId));
@@ -630,7 +661,7 @@ export function CodeEditor({
       ? reopened.update({ effects: StateEffect.reconfigure.of(extensions) }).state
       : seed
         ? seededState(seed, value, extensions)
-        : restoreState(saved, value, eolRef.current, extensions);
+        : restoreState(saved, own === undefined, value, extensions);
     const pendingLanguage = forceLanguage ? null : languageDescriptionFor(fileName, firstLine);
     if (seed?.folds && pendingLanguage && !pendingLanguage.support) pendingFoldsRef.current = seed.folds;
     const seeded = seed && !anchor ? applySourceModeAnchor(restored, { mode: 'edit', topLine: seed.topLine }) : null;
@@ -645,7 +676,27 @@ export function CodeEditor({
     if (scrollTo) rememberInitialCodeEditorScroll(view, scrollTo, anchor?.topLine ?? seed?.topLine ?? saved?.topLine ?? 1);
     viewRef.current = view;
     publishSelectionStatus(view.state);
-    useEditorStore.getState().registerView(tabId, view, groupId);
+    // 同一文档另一个视图的修改:版本对齐(本视图的文档就是对方修改前的内容)→ 原样套用,不进本组撤销栈(本组撤销只撤本组的输入,
+    // 已有历史按原始修改精确映射);光标 / 选区随之映射,恰在边上的插入并入(同 value 同步)。对不上 → 不套,由 value 同步处理。
+    const receivers = docChangeReceivers.get(tabId) ?? new Map<EditorView, DocChangeReceiver>();
+    docChangeReceivers.set(tabId, receivers);
+    receivers.set(view, (prev, next, changes) => {
+      if (lastSyncedValueRef.current !== prev || changes.length !== view.state.doc.length) return;
+      suppressNextChange.current = true;
+      view.dispatch({
+        changes,
+        selection: selectionGrowingAtEdges(view.state.selection, changes),
+        annotations: Transaction.addToHistory.of(false),
+      });
+      lastSyncedValueRef.current = next;
+    });
+    // 文档开在第二个组了:撤销栈里压在更早步骤之上的重载(只开在一个组时记下的)不再安全 → 清空那些撤销历史(见 reloadOverHistory)
+    const store = useEditorStore.getState();
+    if (store.groups && isTabOpenInOtherGroup(store, tabId, groupId)) {
+      for (const v of receivers.keys()) if (hasReloadOverHistory(v.state)) clearUndoHistory(v);
+      clearCachedReloadOverHistory(tabId);
+    }
+    store.registerView(tabId, view, groupId);
     const unregisterFocus = registerEditorFocus(tabId, () => view.focus(), groupId);
     // popout 弹出 / 收回只移 DOM:按所在文档重绑 root(创建时面板 DOM 可能已不在主窗,先对齐一次)。
     const rebindRoot = () => rebindCodeMirrorRoots(view.dom);
@@ -657,6 +708,8 @@ export function CodeEditor({
       unregisterRoot();
       unregisterFocus();
       useEditorStore.getState().unregisterView(tabId, view);
+      receivers.delete(view);
+      if (receivers.size === 0 && docChangeReceivers.get(tabId) === receivers) docChangeReceivers.delete(tabId);
       clearEditorSelectionStatus(tabId, groupId);
       view.destroy();
       viewRef.current = null;
@@ -665,14 +718,15 @@ export function CodeEditor({
   }, []);
 
   // 卸载时存下视图状态供该 tab 重挂时取回。layout 清理:此时 DOM 尚未移除,滚动快照才准(passive 清理时已脱离文档)。
-  // tab 已关闭 / 已改名(旧 id 不在了;改名时 store 已把状态迁到新 id)→ 不存。
+  // tab 已关闭 / 已改名(旧 id 不在了;改名时 store 已把状态迁到新 id)/ 已不在本组(在本组关掉、移到别的组、组被关闭)→ 不存:
+  // 否则文档之后再进本组时取回这份带撤销历史的旧状态,同一步撤销同时留在两个组的栈里。
   useLayoutEffect(
     () => () => {
       const view = viewRef.current;
       if (!view) return;
-      const tabs = useEditorStore.getState().tabs;
-      if (!tabs?.some((t) => t.id === tabId)) return;
-      saveCodeEditorViewState(tabId, snapshotCodeEditorView(view), groupId);
+      const s = useEditorStore.getState();
+      if (!s.tabs?.some((t) => t.id === tabId) || !groupTabsOf(s, groupId).some((t) => t.id === tabId)) return;
+      saveCodeEditorViewState(tabId, { ...snapshotCodeEditorView(view), synced: lastSyncedValueRef.current }, groupId);
       // 切到编辑 / 预览时据此定位(切 tab 时也记,回到源码模式本身不取用)
       if (forceLanguage === 'markdown') saveMarkdownModeAnchor(tabId, sourceModeAnchor(view), groupId);
     },
@@ -682,25 +736,18 @@ export function CodeEditor({
   );
 
   // 外部 value 变化(rare:外部进程改盘后 reloadFromDisk,或程序化改 content)→ 同步到
-  // editor。正常打字走 `cur === value` early-return,不进这里。
-  // reloadEpoch 变了 → 这次的 value 是磁盘重载,进撤销栈;其余(另一编辑器组)不进本视图撤销栈(已有历史随变化映射):
-  // 否则在本组撤销会撤掉别组的输入、把别组刚撤掉的修改加回来。重载只进一个组的撤销栈(reloadUndoGroupOf),其余组清空撤销历史:
-  // 两组都记的话一组撤掉后,另一组栈里的那一步被映射成再插入一遍原文;别组重载前的输入已被重载盖过(VSCode 共享撤销栈里它们在
-  // 重载之下,不先撤重载够不着),再撤同样把重载已恢复的内容再插一遍。Milkdown 侧同口径。BDD: src/__tests__/editor-groups/
+  // editor。正常打字走 `cur === value` early-return,不进这里;同一文档别的视图的修改已按原始修改套进来(shareDocChange),同样跳过。
+  // reloadEpoch 变了 → 这次的 value 是磁盘重载,进撤销栈;其余(另一视图对不上版本时、Markdown 编辑模式等)不进本视图撤销栈(已有历史
+  // 随变化映射):否则在本组撤销会撤掉别组的输入、把别组刚撤掉的修改加回来。重载只进一个组的撤销栈(reloadUndoGroupOf),其余组清空
+  // 撤销历史:两组都记的话一组撤掉后,另一组栈里的那一步被映射成再插入一遍原文;别组重载前的输入(如删掉的一段,撤销 = 插回)已被重载
+  // 盖过(VSCode 共享撤销栈里它们在重载之下,不先撤重载够不着),留着再撤会把重载已恢复的内容再插一遍 —— 各组独立的撤销栈排不出这个
+  // 先后,只能清空。Milkdown 侧同口径。BDD: src/__tests__/editor-groups/
   const appliedEpochRef = useRef(reloadEpoch);
   useEffect(() => {
     const reload = reloadEpoch !== appliedEpochRef.current;
     appliedEpochRef.current = reloadEpoch;
     const view = viewRef.current;
     if (!view) return;
-    const owner = reload ? reloadUndoGroupOf(useEditorStore.getState(), tabId) : null;
-    const undoable = reload && (owner === null || owner === groupId);
-    // 重载自成一个撤销组(不与之前的输入合并,VSCode updateModel 前后 pushStackElement;Milkdown 侧同为 closeHistory)
-    const history = undoable ? [isolateHistory.of('full')] : [Transaction.addToHistory.of(false)];
-    const sync = (spec: TransactionSpec): void => {
-      view.dispatch({ ...spec, annotations: history });
-      if (reload && !undoable) clearUndoHistory(view);
-    };
     // P6:doc 已反映该 value(本地打字回声 / 已同步过)→ 直接跳过,省一次全文 toString。
     if (value === lastSyncedValueRef.current) return;
     // 外部内容可能换了换行风格:先按新内容定风格,再比较。仅风格不同(行内容相同)时
@@ -712,31 +759,27 @@ export function CodeEditor({
       lastSyncedValueRef.current = value; // 实际相等但 ref 滞后:对齐,后续回声免 toString
       return;
     }
+    const store = useEditorStore.getState();
+    const owner = reload ? reloadUndoGroupOf(store, tabId) : null;
+    const undoable = reload && (owner === null || owner === groupId);
+    // 细粒度差异(文档坐标:CRLF 在 doc 里只占 1 位),只替换真正改了的区段:本视图的光标 / 选区与撤销历史按区段映射,不跳动。
+    // 恰在光标 / 选区边上的插入并入选区、空光标跟到插入之后(VSCode AlwaysGrowsWhenTypingAtEdges:光标在末尾时外部追加跟随到新末尾);
+    // 不滚动(第十五轮 P2-AQ:外部修改不把阅读位置拽走)。
+    const changes = view.state.changes(documentChanges(doc.toString(), view.state.toText(value).toString()));
+    // 记下插入了内容的重载:文档还开在别的组 → 重载成为本组撤销栈的底(更早的步骤清空,见 codemirror-undo-history 的 reloadOverHistory);
+    // 只在本组 → 保留更早的历史(VSCode 同),做上标记,文档之后进入第二个组时再清
+    const reloadOverHistory = undoable && insertsText(changes);
+    if (reloadOverHistory && isTabOpenInOtherGroup(store, tabId, groupId)) clearUndoHistory(view);
+    const markOver = reloadOverHistory && undoDepth(view.state) + redoDepth(view.state) > 0;
     suppressNextChange.current = true;
-    // 新长度按文档坐标算(CRLF 在 doc 里只占 1 位;用 value.length 会越界 → RangeError)。
-    const nextDoc = view.state.toText(value);
-    // 另一编辑器组在编辑同一文件(store 内容是共享文本源,BDD: src/__tests__/editor-groups/):只派发公共前后缀之间
-    // 那一段,本视图的光标 / 选区随变化映射,不跳动。
-    // 恰在光标 / 选区边上的插入并入选区、空光标跟到插入之后(VSCode AlwaysGrowsWhenTypingAtEdges:光标在末尾时外部追加跟随到新末尾)。
-    const change = minimalChange(doc.toString(), nextDoc.toString());
-    if (change) {
-      const changes = view.state.changes(change);
-      sync({ changes, selection: selectionGrowingAtEdges(view.state.selection, changes) });
-      lastSyncedValueRef.current = value;
-      return;
-    }
-    // 保留光标/选区:全文替换不带 selection 时 CodeMirror 会把光标甩到文档边界,用户
-    // 正在文件中部阅读/定位时被外部修改打断会跳回顶部。把旧 selection clamp 到新长度后
-    // 一并 dispatch;scrollIntoView 默认 false,不主动拽动滚动。见第十五轮 P2-AQ。
-    const oldSel = view.state.selection.main;
-    const newLen = nextDoc.length;
-    sync({
-      changes: { from: 0, to: view.state.doc.length, insert: nextDoc },
-      selection: {
-        anchor: Math.min(oldSel.anchor, newLen),
-        head: Math.min(oldSel.head, newLen),
-      },
+    view.dispatch({
+      changes,
+      selection: selectionGrowingAtEdges(view.state.selection, changes),
+      // 重载自成一个撤销组(不与之前的输入合并,VSCode updateModel 前后 pushStackElement;Milkdown 侧同为 closeHistory)
+      annotations: undoable ? isolateHistory.of('full') : Transaction.addToHistory.of(false),
+      ...(markOver ? { effects: markReloadOverEarlierHistory() } : null),
     });
+    if (reload && !undoable) clearUndoHistory(view);
     lastSyncedValueRef.current = value; // doc 现反映 value(P6)
   }, [value, reloadEpoch, tabId, groupId]);
 

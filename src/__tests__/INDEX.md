@@ -723,6 +723,7 @@
 - [`editor-groups-persist.spec.ts`](./editor-groups/editor-groups-persist.spec.ts)
 - [`editor-groups-reload-undo.spec.tsx`](./editor-groups/editor-groups-reload-undo.spec.tsx)
 - [`editor-groups-store.spec.ts`](./editor-groups/editor-groups-store.spec.ts)
+- [`editor-groups-undo-fuzz.spec.tsx`](./editor-groups/editor-groups-undo-fuzz.spec.tsx)
 
 ## [EditorHeader(单行 Header,tabs + mode 切换)](./editor-header/README.md)
 

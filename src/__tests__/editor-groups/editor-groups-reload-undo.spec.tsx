@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // BDD:同一文件拆在多个编辑器组时,磁盘重载 / 还原只进一个组的撤销栈(显示它的组里最近使用的那个),其余组清空撤销历史 ——
 // 任意组的任意撤销 / 重做序列都不把同一次修改应用两次(审计:两组各 ⌘Z 后 `alpha` → `alphalpha`、还原后 `XXalpha`)。
-// 不变量用随机操作 fuzz 守护(打字 / 删除 / 撤销 / 重做 / 外部重载 / 还原 / 保存 / 切换活动组)。见同目录 README「共享文档方案」。
+// 一个组的修改以原始修改套进别的组(挂着的视图与后台缓存的状态),重载以细粒度差异套用:别组的输入在撤重载 / 撤本组输入后
+// 留在原处、不被拼坏(第 91 轮审计)。文件在后台 tab 时的重载就地套进缓存状态,切回后可撤。
+// 不变量的随机操作 fuzz 见 editor-groups-undo-fuzz.spec.tsx。见同目录 README「共享文档方案」。
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
@@ -24,7 +26,7 @@ vi.mock('../../lib/co-api', () => ({
   },
 }));
 
-import { createTab, reloadUndoGroupOf, useEditorStore } from '../../stores/editor.store';
+import { createTab, groupActiveTabIdOf, reloadUndoGroupOf, useEditorStore } from '../../stores/editor.store';
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { EditorGroupIdContext } from '../../panels/Editor/editor-group-context';
 import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
@@ -32,7 +34,6 @@ import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cac
 const A = '/w/a.ts';
 const G1 = 'editor';
 const G2 = 'editor:2';
-const G3 = 'editor:3';
 
 function reset(): void {
   useEditorStore.setState({
@@ -159,102 +160,156 @@ describe('重载只记在一个组的撤销栈', () => {
   });
 });
 
-// ── fuzz ─────────────────────────────────────────────────────
+describe('一个组的修改以原始修改套进别的组,重载按细粒度差异套用', () => {
+  it('两组在同一行尾各加一行:先加的那组 ⌘Z 只撤自己那行,不把行拼坏(不再 `L2foo\\n\\nL3`)', () => {
+    const views = setup('L1\nL2\nL3\n', [G1, G2]);
+    const a = views.get(G1)!;
+    const b = views.get(G2)!;
+    typeAt(b, 5, '\nbar'); // G2 在 L2 行尾回车、输入 bar
+    expect(a.state.doc.toString()).toBe('L1\nL2\nbar\nL3\n');
+    typeAt(a, 5, '\nfoo'); // G1 同样在 L2 行尾加一行 foo
+    expect(content()).toBe('L1\nL2\nfoo\nbar\nL3\n');
+    act(() => void undo(b));
+    expect(content()).toBe('L1\nL2\nfoo\nL3\n');
+    expect(a.state.doc.toString()).toBe('L1\nL2\nfoo\nL3\n');
+    act(() => void undo(a));
+    expect(content()).toBe('L1\nL2\nL3\n');
+    act(() => void redo(b));
+    expect(content()).toBe('L1\nL2\nbar\nL3\n');
+  });
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  it('外部改了第 1 / 5 行,另一组在第 3 行行尾打字,记下重载的组 ⌘Z:只撤回第 1 / 5 行,第 3 行的输入留在原处', () => {
+    const views = setup('one\ntwo\nthree\nfour\nfive\n', [G1, G2]);
+    act(() => useEditorStore.getState().setActiveGroup(G1));
+    reloadExternal('ONE\ntwo\nthree\nfour\nFIVE\n');
+    const b = views.get(G2)!;
+    typeAt(b, b.state.doc.line(3).to, '!!');
+    expect(content()).toBe('ONE\ntwo\nthree!!\nfour\nFIVE\n');
+    act(() => void undo(views.get(G1)!));
+    expect(content()).toBe('one\ntwo\nthree!!\nfour\nfive\n');
+    act(() => void undo(b)); // 本组的输入照常可撤
+    expect(content()).toBe('one\ntwo\nthree\nfour\nfive\n');
+  });
+});
+
+// ── 后台 tab(组切到别的文件:视图卸载、状态在缓存里)──────────────
+
+const O = '/w/other.ts';
+
+/** 同 EditorPanel:组的活动 tab 才挂 CodeEditor(key = tab id;切走即卸载,视图状态进缓存)。 */
+function ActiveTabGroup({ groupId }: { groupId: string }): ReactNode {
+  const active = useEditorStore((s) => groupActiveTabIdOf(s, groupId));
+  const tab = useEditorStore((s) => s.tabs.find((t) => t.id === active));
+  if (!tab) return null;
+  return (
+    <EditorGroupIdContext.Provider value={groupId}>
+      <div data-testid={`tab-${groupId}`}>
+        <CodeEditor
+          key={tab.id}
+          tabId={tab.id}
+          value={tab.content}
+          reloadEpoch={tab.reloadEpoch ?? 0}
+          fileName={tab.id}
+          onChange={(v) => useEditorStore.getState().updateContent(tab.id, v)}
+        />
+      </div>
+    </EditorGroupIdContext.Provider>
+  );
 }
 
-// token = 单个互不相同的字符(CJK 统一表意文字按序取):跨组同步 / 重载都按字符取最小差异,单字符 token 不会被差异撕开。
-const tokenText = (n: number): string => String.fromCharCode(0x4e00 + n);
-const tokensOf = (text: string): { text: string; from: number; to: number }[] =>
-  [...text].map((ch, i) => ({ text: ch, from: i, to: i + 1 }));
-const boundariesOf = (text: string): number[] => [0, ...tokensOf(text).map((t) => t.to)];
-
-/**
- * 不变量:文本始终由互不相同的 token 组成 —— 每次输入 / 重载引入的 token 都是新的,只有「某次修改被应用两次 / 撤销两次」
- * 才会让同一 token 出现两次;各组视图与 store 内容一致。
- */
-function assertInvariant(views: Map<string, EditorView>, log: string[]): void {
-  const text = content();
-  const where = `\n${log.join('\n')}\n=> ${text}`;
-  const seen = tokensOf(text).map((t) => t.text);
-  expect(new Set(seen).size, `token 不重复${where}`).toBe(seen.length);
-  for (const [g, v] of views) expect(v.state.doc.toString(), `${g} 与 store 一致${where}`).toBe(text);
+/** store 里的每个组各一个面板(组增删随之挂载 / 卸载)。 */
+function ActiveTabGroups(): ReactNode {
+  const ids = useEditorStore((s) => s.groups.map((g) => g.id).join(','));
+  return (
+    <div>
+      {ids.split(',').map((g) => (
+        <ActiveTabGroup key={g} groupId={g} />
+      ))}
+    </div>
+  );
 }
 
-function runFuzz(seed: number, groups: readonly string[], steps: number): void {
-  const rnd = mulberry32(seed);
-  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
-  let next = 3;
-  const fresh = (): string => tokenText(next++);
-  const initial = tokenText(0) + tokenText(1) + tokenText(2);
-  const views = setup(initial, groups);
-  let disk = initial;
-  const log: string[] = [];
-  const mutateDisk = (): string => {
-    let d = disk;
-    const toks = tokensOf(d);
-    if (toks.length > 0 && rnd() < 0.7) {
-      const t = pick(toks);
-      d = d.slice(0, t.from) + d.slice(t.to);
-    }
-    const at = pick(boundariesOf(d));
-    return d.slice(0, at) + fresh() + d.slice(at);
-  };
-  for (let i = 0; i < steps; i++) {
-    const g = pick(groups);
-    const v = views.get(g)!;
-    const r = rnd();
-    if (r < 0.25) {
-      const at = pick(boundariesOf(v.state.doc.toString()));
-      const tok = fresh();
-      log.push(`${g} type ${tok}@${at}`);
-      typeAt(v, at, tok);
-    } else if (r < 0.37) {
-      const toks = tokensOf(v.state.doc.toString());
-      if (toks.length === 0) continue;
-      const t = pick(toks);
-      log.push(`${g} delete ${t.text}`);
-      act(() => v.dispatch({ changes: { from: t.from, to: t.to }, userEvent: 'delete' }));
-    } else if (r < 0.6) {
-      log.push(`${g} undo`);
-      act(() => void undo(v));
-    } else if (r < 0.72) {
-      log.push(`${g} redo`);
-      act(() => void redo(v));
-    } else if (r < 0.8) {
-      disk = mutateDisk();
-      log.push(`external ${disk}`);
-      reloadExternal(disk); // 有未保存修改 → 不重载(store 跳过)
-    } else if (r < 0.86) {
-      log.push(`revert ${disk}`);
-      revert(disk);
-    } else if (r < 0.92) {
-      disk = content();
-      log.push(`save ${disk}`);
-      act(() => useEditorStore.getState().markSaved(A, disk));
-    } else {
-      log.push(`focus ${g}`);
-      act(() => useEditorStore.getState().setActiveGroup(g));
-    }
-    assertInvariant(views, log);
-  }
+/** 打开 A(与后台的 O)并拆到 groups 个组,各组按活动 tab 渲染。 */
+function setupTabs(initial: string, groups: readonly string[]): void {
+  useEditorStore.getState().openTab(createTab(A, initial));
+  useEditorStore.getState().openTab(createTab(O, 'other'), { activate: false });
+  for (let i = 1; i < groups.length; i++) useEditorStore.getState().splitGroup(groups[i - 1]!, groups[i]!, A);
+  render(<ActiveTabGroups />);
 }
 
-describe('fuzz:任意组的任意撤销 / 重做序列不把同一次修改应用两次', () => {
-  for (const n of [2, 3]) {
-    for (let seed = 1; seed <= 12; seed++) {
-      it(`${n} 组 · 种子 ${seed}`, () => {
-        runFuzz(seed * 7919 + n, [G1, G2, G3].slice(0, n), 80);
-      });
-    }
-  }
+const viewIn = (g: string): EditorView =>
+  EditorView.findFromDOM(screen.getByTestId(`tab-${g}`).querySelector('.cm-editor') as HTMLElement)!;
+const show = (tabId: string, g: string): void => act(() => useEditorStore.getState().switchTab(tabId, { groupId: g }));
+
+describe('文件在后台 tab / 新进入另一个组时', () => {
+  it('被外部修改:切回后 ⌘Z 撤回重载,再 ⌘Z 撤切走前的输入(撤销历史不丢,VSCode 同)', () => {
+    setupTabs('abc', [G1]);
+    typeAt(viewIn(G1), 3, 'XYZ');
+    act(() => useEditorStore.getState().markSaved(A, 'abcXYZ'));
+    show(O, G1);
+    reloadExternal('abcXYZ-ext');
+    show(A, G1);
+    expect(viewIn(G1).state.doc.toString()).toBe('abcXYZ-ext');
+    act(() => void undo(viewIn(G1)));
+    expect(content()).toBe('abcXYZ');
+    act(() => void undo(viewIn(G1)));
+    expect(content()).toBe('abc');
+  });
+
+  it('两组都在后台时被外部修改:只有最近使用的组记下重载,另一组切回后 ⌘Z 不再撤一遍', () => {
+    setupTabs('one two', [G1, G2]);
+    show(O, G1);
+    show(O, G2); // G2 最近使用
+    reloadExternal('one');
+    show(A, G1);
+    expect(viewIn(G1).state.doc.toString()).toBe('one');
+    act(() => void undo(viewIn(G1)));
+    expect(content()).toBe('one');
+    show(A, G2);
+    act(() => void undo(viewIn(G2)));
+    expect(content()).toBe('one two');
+    act(() => void undo(viewIn(G1)));
+    expect(content()).toBe('one two'); // 不再 `one two two`
+  });
+
+  it('另一组在同一处加了一行:切回后 ⌘Z 只撤本组那行(别组的修改按原始修改套进缓存状态)', () => {
+    setupTabs('L1\nL2\nL3\n', [G1, G2]);
+    typeAt(viewIn(G1), 5, '\nbar');
+    show(O, G1);
+    typeAt(viewIn(G2), 5, '\nfoo');
+    expect(content()).toBe('L1\nL2\nfoo\nbar\nL3\n');
+    show(A, G1);
+    act(() => void undo(viewIn(G1)));
+    expect(content()).toBe('L1\nL2\nfoo\nL3\n');
+  });
+
+  it('只开在一个组时,重载插回了本组删掉的内容:撤销历史保留;文档开到第二个组后清空,别组删了又撤回那段后本组 ⌘Z 不再插第二遍', () => {
+    setupTabs('one two', [G1]);
+    act(() => viewIn(G1).dispatch({ changes: { from: 3, to: 7 }, userEvent: 'delete' }));
+    act(() => useEditorStore.getState().markSaved(A, 'one'));
+    reloadExternal('one two'); // 外部进程把 " two" 写回
+    expect(undoDepth(viewIn(G1).state)).toBe(2); // 单组:重载之下的历史保留(VSCode 同)
+    act(() => void useEditorStore.getState().splitGroup(G1, G2, A));
+    expect(undoDepth(viewIn(G1).state)).toBe(0);
+    act(() => viewIn(G2).dispatch({ changes: { from: 3, to: 7 }, userEvent: 'delete' }));
+    act(() => void undo(viewIn(G2)));
+    expect(content()).toBe('one two');
+    act(() => void undo(viewIn(G1)));
+    act(() => void undo(viewIn(G1)));
+    expect(content()).toBe('one two'); // 不再 `one two two`
+  });
+
+  it('文件新挂进另一组时不带走这一组的撤销历史:两组各 ⌘Z 不把同一次删除撤回两遍', () => {
+    setupTabs('one two', [G1]);
+    act(() => viewIn(G1).dispatch({ changes: { from: 3, to: 7 }, userEvent: 'delete' }));
+    show(O, G1); // G1 的状态(含撤销历史)进缓存
+    act(() => void useEditorStore.getState().splitGroup(G1, G2, A));
+    expect(viewIn(G2).state.doc.toString()).toBe('one');
+    expect(undoDepth(viewIn(G2).state)).toBe(0);
+    show(A, G1);
+    act(() => void undo(viewIn(G1)));
+    expect(content()).toBe('one two');
+    act(() => void undo(viewIn(G2)));
+    expect(content()).toBe('one two');
+  });
 });

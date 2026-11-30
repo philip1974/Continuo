@@ -27,6 +27,7 @@ import {
   takeCodeEditorViewState,
 } from './editor-view-state-cache';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
+import { withoutUndoHistory } from './codemirror-undo-history';
 import { requestEditorFocus } from './editor-focus-registry';
 import { isEditorAreaPanelType } from '@/panels/Welcome/startup-editor';
 
@@ -84,10 +85,14 @@ export function splitEditor(direction: SplitDirection, opts: SplitEditorOptions 
   if (source === undefined || !sourcePanel) return false;
   const tabId = opts.tabId === undefined ? groupActiveTabIdOf(store, source) : opts.tabId;
   const newId = nextEditorGroupId([...editorGroupIdsOf(store), ...api.panels.map((p) => p.id)]);
-  // 新组的视图从源组视图的当前状态起步(VSCode 拆分复制视图状态:光标 / 滚动 / 折叠 / 撤销历史):源组的 CodeMirror 视图
+  // 新组的视图从源组视图的当前状态起步(VSCode 拆分复制视图状态:光标 / 滚动 / 折叠):源组的 CodeMirror 视图
   // 还挂着,先把它的状态存成新组的视图状态,新视图挂载时取用(视图状态按组 + 文件;BDD: src/__tests__/editor-view-state-groups/)。
+  // 撤销历史不复制、留在源组:各组撤销栈独立,同一步留在两个组的栈里会被撤 / 重做两次(BDD: src/__tests__/editor-groups/)。
   const live = tabId === null ? undefined : liveEditorViewOf(tabId, source);
-  if (tabId !== null && live) saveCodeEditorViewState(tabId, snapshotCodeEditorView(live), newId);
+  if (tabId !== null && live) {
+    const snapshot = snapshotCodeEditorView(live);
+    saveCodeEditorViewState(tabId, { ...snapshot, state: withoutUndoHistory(snapshot.state) }, newId);
+  }
   if (!store.splitGroup(source, newId, tabId)) return false;
   const options = {
     id: newId,
