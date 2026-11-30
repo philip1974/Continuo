@@ -233,7 +233,7 @@ describe('命令(VSCode merge-conflict.*)', () => {
 });
 
 describe('共存', () => {
-  it('与括号着色同一行共存;冲突内容可折叠,折叠后其余行照常着色', () => {
+  it('与括号着色同一行共存;冲突内容可折叠,折叠后其余行照常着色', async () => {
     const doc = ['<<<<<<< HEAD', 'f((1));', 'g(2);', '=======', 'h([3]);', '>>>>>>> b', ''].join('\n');
     const view = new EditorView({
       parent: document.body,
@@ -244,7 +244,10 @@ describe('共存', () => {
     });
     views.push(view);
     expect(lineClass(view, 'f((1))')).toContain('cm-merge-current-content');
-    expect(view.contentDOM.querySelector('.cm-merge-current-content .cm-bracket-1')).not.toBeNull();
+    // 括号着色依赖语法树:首帧的解析有时间片,高负载下没解析完,其余在空闲时继续、解析完再着色 → 等到解析完成
+    await vi.waitFor(() => expect(view.contentDOM.querySelector('.cm-merge-current-content .cm-bracket-1')).not.toBeNull(), {
+      timeout: 5_000,
+    });
     const line2 = view.state.doc.line(2);
     view.dispatch({ effects: foldEffect.of({ from: line2.to, to: view.state.doc.line(3).to }) });
     expect(foldedRanges(view.state).size).toBe(1);

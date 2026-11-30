@@ -2,7 +2,7 @@
 // 真实 Crepe(不 mock):编辑模式里编辑自动链接(裸链接 / `<url>` / www. / 邮箱,文字 = 地址)的文字 → 地址跟随文字,保存结果文字与
 // 地址一致;新文字不再是合法链接 → 按 GFM 只把合法开头当链接或去掉链接;`[文字](地址)` 不受影响(第五十轮审计 A2)。
 // 就地改原文(configureSourceBlocks)与整块重写(只有 configureMarkdownStyle)两条序列化路径都查。见同目录 README.md。
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Crepe } from '@milkdown/crepe';
 import { undo } from '@milkdown/kit/prose/history';
 import { TextSelection } from '@milkdown/kit/prose/state';
@@ -236,7 +236,8 @@ for (const verbatim of [true, false]) {
         expect(links(view)).toEqual([['https://example.com中文', 'https://example.com']]);
         if (flush === 'compositionend') {
           view.dom.dispatchEvent(new Event('compositionend'));
-          await new Promise((r) => setTimeout(r, 100));
+          // 补判在 ProseMirror 收尾(endComposition 20ms 定时器)之后;轮询等到,不赌固定时长(高负载下定时器会晚到)
+          await vi.waitFor(() => expect(links(view)).toEqual([['https://example.com中文', 'https://example.com中文']]), { timeout: 5_000 });
         } else {
           view.dispatch(view.state.tr.setSelection(view.state.selection));
         }

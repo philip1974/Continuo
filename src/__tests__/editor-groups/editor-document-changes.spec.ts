@@ -84,10 +84,13 @@ describe('documentChanges:同一对内容只算一次(各视图 / 缓存状态�
 
 describe('documentChanges:大文件不卡(按行求差异、限定工作量)', () => {
   const lines = (n: number): string[] => Array.from({ length: n }, (_, i) => `  const value${i} = compute(${i}, "item ${i % 97}");`);
+  // 量本进程的 CPU 时间(user + system),不用墙钟:机器高负载时墙钟被别的进程拉长(此前 1s 限时在并发跑测时超时),
+  // CPU 时间只随本算法的工作量变。上限相对回归值留足余量:修复前 1 万行 19s、10 万行 > 12 分钟,正常 < 0.5s。
   const time = (prev: string, next: string): number => {
-    const t0 = performance.now();
+    const t0 = process.cpuUsage();
     const changes = documentChanges(prev, next);
-    const ms = performance.now() - t0;
+    const used = process.cpuUsage(t0);
+    const ms = (used.user + used.system) / 1000;
     expect(ChangeSet.of(changes, prev.length).apply(Text.of(prev.split('\n'))).toString()).toBe(next);
     return ms;
   };
@@ -96,7 +99,7 @@ describe('documentChanges:大文件不卡(按行求差异、限定工作量)', (
     const base = lines(10_000);
     const prev = `${base.join('\n')}\n`;
     const next = `${base.map((l, i) => (i % 10 === 0 ? l.replace('compute', 'calc') : l)).join('\n')}\n`;
-    expect(time(prev, next)).toBeLessThan(1000);
+    expect(time(prev, next)).toBeLessThan(3000);
     expect(documentChanges(prev, next)).toHaveLength(1000);
 
     const big = lines(100_000);
@@ -109,6 +112,6 @@ describe('documentChanges:大文件不卡(按行求差异、限定工作量)', (
       ['整篇换掉', big.map((_, i) => `other ${i}`)],
       ['中间改一处', big.map((l, i) => (i === 50_000 ? `${l} // x` : l))],
     ];
-    for (const [name, v] of variants) expect(time(bigPrev, `${v.join('\n')}\n`), name).toBeLessThan(1500);
+    for (const [name, v] of variants) expect(time(bigPrev, `${v.join('\n')}\n`), name).toBeLessThan(4000);
   });
 });
