@@ -28,12 +28,7 @@ import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-i
 import { EDITOR_VIEW_FOLDS_MAX } from '../../../electron/shared/explorer-persistence-schema';
 import { detectLineEnding } from './editor-encoding';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
-import {
-  hasReloadOverHistory,
-  insertsText,
-  markReloadOverEarlierHistory,
-  withoutUndoHistory,
-} from './codemirror-undo-history';
+import { markReloadInUndoHistory, withoutHistoryIfReloadTouched, withoutUndoHistory } from './codemirror-undo-history';
 
 export const CODE_EDITOR_VIEW_STATE_LIMIT = 50;
 
@@ -236,6 +231,18 @@ export function takeCodeEditorViewState(tabId: string, groupId = PRIMARY_EDITOR_
   return entry;
 }
 
+/**
+ * tab 从组 fromGroupId 移到组 toGroupId(移动编辑器 / 合并组 / 关组时移过去;目标组原先没有它):源组的视图状态 —— 挂着的视图的当前
+ * 状态(live)或缓存着的 —— 连同撤销历史整体转到目标组名下(VSCode moveEditor 带视图状态,撤销栈属于 model 不受影响),Markdown 滚动
+ * 位置一并转过去。源组随之不再有该文件(视图卸载时不再存回),同一步不会留在两个组的栈里。BDD: src/__tests__/editor-groups/
+ */
+export function handOverEditorViewState(tabId: string, fromGroupId: string, toGroupId: string, live: EditorView | undefined): void {
+  const entry = live ? snapshotCodeEditorView(live) : takeCodeEditorViewState(tabId, fromGroupId);
+  if (entry) saveCodeEditorViewState(tabId, entry, toGroupId);
+  const scrollTop = markdownScrollTopOf(tabId, fromGroupId);
+  if (scrollTop !== undefined) saveMarkdownScrollTop(tabId, scrollTop, toGroupId);
+}
+
 /** 别的组里该 tab 最近的会话内状态(该文件新挂进本组、本组没有任何状态时的回退;不取出)。 */
 export function otherGroupCodeEditorViewState(tabId: string, groupId = PRIMARY_EDITOR_GROUP_ID): CodeEditorViewState | undefined {
   return latestInOtherGroup(codeStates, tabId, groupId);
@@ -277,24 +284,19 @@ export function applyChangesToCachedCodeEditorStates(
       selection: selectionGrowingAtEdges(s.selection, changes),
       annotations: Transaction.addToHistory.of(false),
     }).state;
-    // 滚动快照不随之映射:它可能记的是更早(更长)的文档上的位置(未布局时沿用的初始滚动),创建视图时自动收进范围
-    codeStates.set(key, { ...entry, state, synced: next });
+    // 滚动快照不随之映射:它可能记的是更早(更长)的文档上的位置(未布局时沿用的初始滚动),创建视图时自动收进范围。
+    // 碰到栈里重载改动的区段 → 清空(重载落点有歧义,见 codemirror-undo-history 的 reloadRanges)
+    codeStates.set(key, { ...entry, state: withoutHistoryIfReloadTouched(s, changes, state), synced: next });
   }
 }
 
 /**
  * 磁盘重载 / 还原把文档换成 next:各组缓存着的状态(该组此刻没挂这个文档的视图,如文件在后台 tab)就地以细粒度差异套用,不重建 ——
- * recordGroupId 组的那份进撤销栈、自成一组(切回后 ⌘Z 找回重载前的内容,更早的撤销历史保留;VSCode 后台编辑器的 model 同样就地
- * updateModel,撤销栈不丢),其余组的不进撤销栈并清空撤销历史(与挂着的视图同口径:一次重载只进一个组的撤销栈,见 editor-groups)。
- * openElsewhere:文档还开在 recordGroupId 之外的组(插入了内容的重载成为撤销栈的底,见 codemirror-undo-history 的 reloadOverHistory)。
- * BDD: src/__tests__/editor-groups/
+ * recordGroupId 组的那份进撤销栈、自成一组并记下栈里有重载(切回后 ⌘Z 找回重载前的内容,更早的撤销历史保留;VSCode 后台编辑器的
+ * model 同样就地 updateModel,撤销栈不丢),其余组的不进撤销栈并清空撤销历史(与挂着的视图同口径:一次重载只进一个组的撤销栈,
+ * 见 editor-groups)。BDD: src/__tests__/editor-groups/
  */
-export function reloadCachedCodeEditorStates(
-  tabId: string,
-  next: string,
-  recordGroupId: string | null,
-  openElsewhere: boolean,
-): void {
+export function reloadCachedCodeEditorStates(tabId: string, next: string, recordGroupId: string | null): void {
   for (const [key, entry] of codeStates) {
     if (tabOfKey(key) !== tabId) continue;
     const record = groupOfKey(key) === recordGroupId;
@@ -303,26 +305,14 @@ export function reloadCachedCodeEditorStates(
     const target = s.toText(next).toString();
     if (cur !== target) {
       const changes = s.changes(documentChanges(cur, target));
-      const over = record && insertsText(changes);
-      if (over && openElsewhere) s = withoutUndoHistory(s);
-      const mark = over && undoDepth(s) + redoDepth(s) > 0;
       s = s.update({
         changes,
         selection: selectionGrowingAtEdges(s.selection, changes),
         annotations: record ? isolateHistory.of('full') : Transaction.addToHistory.of(false),
-        ...(mark ? { effects: markReloadOverEarlierHistory() } : null),
+        ...(record ? { effects: markReloadInUndoHistory(changes) } : null),
       }).state;
     }
     codeStates.set(key, { ...entry, state: record ? s : withoutUndoHistory(s), synced: next });
-  }
-}
-
-/** 文档开在第二个组了:缓存状态里压在更早步骤之上的重载不再安全 → 清空这些撤销历史(见 reloadOverHistory)。 */
-export function clearCachedReloadOverHistory(tabId: string): void {
-  for (const [key, entry] of codeStates) {
-    if (tabOfKey(key) === tabId && hasReloadOverHistory(entry.state)) {
-      codeStates.set(key, { ...entry, state: withoutUndoHistory(entry.state) });
-    }
   }
 }
 
@@ -504,9 +494,12 @@ export function revertedForDiscard(state: EditorState, unsaved: string, saved: s
   const cur = state.doc.toString();
   const next = state.toText(saved).toString();
   if (cur === next) return state;
+  // 与重载同:按内容差异算出的一步,记下它改动的区段(见 codemirror-undo-history 的 reloadRanges)
+  const changes = state.changes(documentChanges(cur, next));
   return state.update({
-    changes: documentChanges(cur, next),
+    changes,
     annotations: [isolateHistory.of('full'), Transaction.addToHistory.of(true), Transaction.userEvent.of('revert')],
+    effects: markReloadInUndoHistory(changes),
   }).state;
 }
 

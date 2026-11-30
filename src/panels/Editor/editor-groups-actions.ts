@@ -19,13 +19,7 @@ import {
 } from '@/stores/editor.store';
 import { tWithFallback } from '@/i18n/translate';
 import { isEditorGroupId, nextEditorGroupId } from '../../../electron/shared/editor-group-id';
-import {
-  markdownScrollTopOf,
-  saveCodeEditorViewState,
-  saveMarkdownScrollTop,
-  snapshotCodeEditorView,
-  takeCodeEditorViewState,
-} from './editor-view-state-cache';
+import { saveCodeEditorViewState, snapshotCodeEditorView } from './editor-view-state-cache';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { withoutUndoHistory } from './codemirror-undo-history';
 import { requestEditorFocus } from './editor-focus-registry';
@@ -163,20 +157,12 @@ export function openEditorInGroup(groupId: string, tabId: string): void {
 }
 
 /**
- * 把组 from 里的 tabId 移到组 to(跨组;store.moveTab):先回写编辑器里尚未上抛的输入(脏内容跟随),目标组还没有它时把源组的视图状态
- *(光标 / 选区 / 滚动 / 折叠 / 撤销历史;隐藏 tab 取缓存里的)交给目标组(VSCode 移动编辑器带视图状态,同拆分)。返回是否移动了。
+ * 把组 from 里的 tabId 移到组 to(跨组;store.moveTab):先回写编辑器里尚未上抛的输入(脏内容跟随);目标组还没有它时 store 把源组的
+ * 视图状态(光标 / 选区 / 滚动 / 折叠 / 撤销历史)交给目标组(VSCode 移动编辑器带视图状态)。返回是否移动了。
  */
 function moveTabAcrossGroups(tabId: string, from: string, to: string): boolean {
   flushEditorWriteBacks([tabId]);
-  const store = useEditorStore.getState();
-  if (!groupTabsOf(store, to).some((t) => t.id === tabId)) {
-    const live = liveEditorViewOf(tabId, from);
-    const entry = live ? snapshotCodeEditorView(live) : takeCodeEditorViewState(tabId, from);
-    if (entry) saveCodeEditorViewState(tabId, entry, to);
-    const scrollTop = markdownScrollTopOf(tabId, from);
-    if (scrollTop !== undefined) saveMarkdownScrollTop(tabId, scrollTop, to);
-  }
-  return store.moveTab(tabId, from, to);
+  return useEditorStore.getState().moveTab(tabId, from, to);
 }
 
 export type MoveEditorTarget = 'next' | 'previous' | 'first' | 'last' | 'left' | 'right';

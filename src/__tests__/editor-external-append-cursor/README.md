@@ -18,7 +18,7 @@
 
 | File | Role |
 |---|---|
-| `src/panels/Editor/minimal-change.ts` | `selectionGrowingAtEdges`:改动后的选区(边上插入并入 / 空光标折叠到末尾);`documentChanges`:细粒度差异 |
+| `src/panels/Editor/minimal-change.ts` | `selectionGrowingAtEdges`:改动后的选区(边上插入并入 / 空光标折叠到末尾);`documentChanges`:细粒度差异(先按行、再在改动行内细化到字符,限定工作量;见 `editor-groups` README) |
 | `src/panels/Editor/CodeEditor.tsx` | 外部 value 同步 / 套用另一组的原始修改时带上该选区 |
 
 ## Specs

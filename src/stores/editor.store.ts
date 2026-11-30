@@ -30,6 +30,7 @@ import {
   cachedCodeEditorState,
   dropClosedCodeEditorStates,
   dropEditorViewStatesOfGroups,
+  handOverEditorViewState,
   hasCodeEditorViewState,
   persistedEditorViewStateOf,
   reloadCachedCodeEditorStates,
@@ -1085,7 +1086,7 @@ function reloadCachedEditorStates(s: EditorState, tabId: string, content: string
       }
     }
   }
-  reloadCachedCodeEditorStates(tabId, content, record, record !== null && isTabOpenInOtherGroup(s, tabId, record));
+  reloadCachedCodeEditorStates(tabId, content, record);
 }
 
 /** 文档 tabId 是否还在 groupId 之外的组里打开(关闭 / 组内批量关闭的脏确认据此跳过:文档仍在别处)。 */
@@ -1299,6 +1300,13 @@ function mruGroupOf(
     if (g) return g;
   }
   return undefined;
+}
+
+/** 关闭组 groupId 时其 tab 移到 / 落到的组:最近使用的组(VSCode doRemoveGroupWithEditors 并入 mostRecentActiveGroups 里的组);无记录 → 左邻。 */
+function groupRemovalTarget(s: Pick<EditorState, 'groups' | 'groupMru'>, groupId: string): EditorGroup | undefined {
+  const idx = s.groups.findIndex((g) => g.id === groupId);
+  const others = s.groups.filter((x) => x.id !== groupId);
+  return mruGroupOf(s, others, groupId) ?? others[Math.max(0, idx - 1)];
 }
 
 /** 组 MRU 规范化:活动组居首,其余保持原相对顺序,已不在的组剔除、新出现的组按组顺序补在末尾。无变化返回原数组。 */
@@ -1751,15 +1759,16 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const s = get();
       const move = groupRemovalMoves(s, findGroup(s, groupId)!, keep);
       recordClosedEditors(s, groupId, findGroup(s, groupId)!.tabIds.filter((id) => !move.includes(id)));
+      // 移过去的 tab 的视图状态(含撤销历史)交给目标组(同 moveTab;移过去的都只开在本组,目标组原先没有)
+      const target = groupRemovalTarget(s, groupId);
+      if (target) for (const id of move) handOverEditorViewState(id, groupId, target.id, liveEditorViewOf(id, groupId));
     }
     set((s) => {
       const idx = s.groups.findIndex((g) => g.id === groupId);
       if (!isMultiGroup(s) || idx < 0) return s;
       const g = s.groups[idx]!;
       const others = s.groups.filter((x) => x.id !== groupId);
-      // 移到 / 落到最近使用的组(VSCode doRemoveGroupWithEditors 并入 mostRecentActiveGroups 里的组);无记录 → 左邻
-      const target =
-        mruGroupOf(s, others, groupId) ?? others[Math.max(0, idx - 1)]!;
+      const target = groupRemovalTarget(s, groupId)!;
       const exclusive = g.tabIds.filter((id) => !others.some((o) => o.tabIds.includes(id)));
       const move = groupRemovalMoves(s, g, keep);
       const closed = new Set(exclusive.filter((id) => !move.includes(id)));
@@ -2169,6 +2178,15 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
 
   moveTab: (tabId, fromGroupId, toGroupId, index) => {
     let moved = false;
+    {
+      // 跨组移到还没有它的组:源组的视图状态(光标 / 选区 / 滚动 / 折叠 / 撤销历史)交给目标组(VSCode 移动编辑器带视图状态)
+      const groups = materializedGroups(get());
+      const src = groups.find((g) => g.id === fromGroupId);
+      const dst = groups.find((g) => g.id === toGroupId);
+      if (fromGroupId !== toGroupId && src?.tabIds.includes(tabId) && dst && !dst.tabIds.includes(tabId)) {
+        handOverEditorViewState(tabId, fromGroupId, toGroupId, liveEditorViewOf(tabId, fromGroupId));
+      }
+    }
     set((s) => {
       const groups = materializedGroups(s);
       const src = groups.find((g) => g.id === fromGroupId);

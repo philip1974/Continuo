@@ -30,6 +30,7 @@ import { createTab, groupActiveTabIdOf, reloadUndoGroupOf, useEditorStore } from
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { EditorGroupIdContext } from '../../panels/Editor/editor-group-context';
 import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
+import { moveEditor } from '../../panels/Editor/editor-groups-actions';
 
 const A = '/w/a.ts';
 const G1 = 'editor';
@@ -192,6 +193,39 @@ describe('一个组的修改以原始修改套进别的组,重载按细粒度差
   });
 });
 
+describe('重载差异落点有歧义时,别组碰到重载改动的地方后撤销重载不删掉用户原有的文字(第 92 轮审计)', () => {
+  // 重载新增 / 删掉的是哪一份重复内容,差异无从知道;别组删掉 / 改动紧挨着或压着重载改动的文字之后,记下重载的组清空撤销历史
+  it.each([
+    ['重复', 'ab\n', 'abab\n', [2, 4], 'ab\n'],
+    ['复制一行', '- item\n', '- item\n- item\n', [7, 14], '- item\n'],
+    ['共用分隔符(差异从 token 中间切开)', '[a][b]\n', '[a][c][b]\n', [3, 6], '[a][b]\n'],
+    ['删掉的是原有的那份', 'ab\n', 'abab\n', [0, 2], 'ab\n'],
+  ])('%s:别组删掉一份后,记下重载的组 ⌘Z 内容不变', (_name, initial, reloaded, [from, to], after) => {
+    const views = setup(initial, [G1, G2]);
+    act(() => useEditorStore.getState().setActiveGroup(G1));
+    reloadExternal(reloaded);
+    act(() => views.get(G2)!.dispatch({ changes: { from: from!, to: to! }, userEvent: 'delete' }));
+    expect(content()).toBe(after);
+    act(() => void undo(views.get(G1)!));
+    expect(content()).toBe(after); // 不再 `\n` / `- item` / `[a]b]`
+    act(() => void undo(views.get(G2)!)); // 别组照常撤自己的删除
+    expect(content()).toBe(reloaded);
+  });
+
+  it('别组没碰重载改动的地方:记下重载的组仍可撤重载、再撤更早的输入', () => {
+    const views = setup('one\ntwo\nthree\n', [G1, G2]);
+    act(() => useEditorStore.getState().setActiveGroup(G1));
+    typeAt(views.get(G1)!, 3, '1');
+    act(() => useEditorStore.getState().markSaved(A, 'one1\ntwo\nthree\n'));
+    reloadExternal('one1\ntwo\nthree\nfour\n');
+    typeAt(views.get(G2)!, 8, '2'); // 第 2 行行尾
+    act(() => void undo(views.get(G1)!));
+    expect(content()).toBe('one1\ntwo2\nthree\n');
+    act(() => void undo(views.get(G1)!));
+    expect(content()).toBe('one\ntwo2\nthree\n');
+  });
+});
+
 // ── 后台 tab(组切到别的文件:视图卸载、状态在缓存里)──────────────
 
 const O = '/w/other.ts';
@@ -283,15 +317,16 @@ describe('文件在后台 tab / 新进入另一个组时', () => {
     expect(content()).toBe('L1\nL2\nfoo\nL3\n');
   });
 
-  it('只开在一个组时,重载插回了本组删掉的内容:撤销历史保留;文档开到第二个组后清空,别组删了又撤回那段后本组 ⌘Z 不再插第二遍', () => {
+  it('重载插回了本组删掉的内容:撤销历史保留;别组删了又撤回那段(碰到重载改动的区段)后本组清空,⌘Z 不再插第二遍', () => {
     setupTabs('one two', [G1]);
     act(() => viewIn(G1).dispatch({ changes: { from: 3, to: 7 }, userEvent: 'delete' }));
     act(() => useEditorStore.getState().markSaved(A, 'one'));
     reloadExternal('one two'); // 外部进程把 " two" 写回
-    expect(undoDepth(viewIn(G1).state)).toBe(2); // 单组:重载之下的历史保留(VSCode 同)
+    expect(undoDepth(viewIn(G1).state)).toBe(2); // 重载之下的历史保留(VSCode 同)
     act(() => void useEditorStore.getState().splitGroup(G1, G2, A));
-    expect(undoDepth(viewIn(G1).state)).toBe(0);
+    expect(undoDepth(viewIn(G1).state)).toBe(2); // 开到第二个组本身不清
     act(() => viewIn(G2).dispatch({ changes: { from: 3, to: 7 }, userEvent: 'delete' }));
+    expect(undoDepth(viewIn(G1).state)).toBe(0);
     act(() => void undo(viewIn(G2)));
     expect(content()).toBe('one two');
     act(() => void undo(viewIn(G1)));
@@ -311,5 +346,55 @@ describe('文件在后台 tab / 新进入另一个组时', () => {
     expect(content()).toBe('one two');
     act(() => void undo(viewIn(G2)));
     expect(content()).toBe('one two');
+  });
+});
+
+describe('把 tab 移到另一组(源组不再有它):撤销历史与光标随之过去(VSCode moveEditor 同;第 92 轮审计)', () => {
+  /** A 在 G1 里输入过、光标在 5;G2 是还没有 A 的组(G1 另有 O,移走 A 后不因变空而关闭)。 */
+  function typedInG1(): void {
+    setupTabs('abc', [G1]);
+    act(() => useEditorStore.getState().ensureGroup(G2));
+    typeAt(viewIn(G1), 3, 'XY');
+    act(() => viewIn(G1).dispatch({ selection: { anchor: 2 } }));
+  }
+  const expectCarried = (g: string): void => {
+    expect(viewIn(g).state.selection.main.head).toBe(2);
+    expect(undoDepth(viewIn(g).state)).toBe(1);
+    act(() => void undo(viewIn(g)));
+    expect(content()).toBe('abc');
+  };
+
+  it.each([
+    ['store.moveTab', () => useEditorStore.getState().moveTab(A, G1, G2)],
+    ['移动编辑器命令(移到下一组)', () => moveEditor('next', { groupId: G1, tabId: A })],
+  ])('%s:目标组 ⌘Z 撤回移动前的输入,光标在原处', (_name, move) => {
+    typedInG1();
+    act(() => void move());
+    expect(groupActiveTabIdOf(useEditorStore.getState(), G2)).toBe(A);
+    expectCarried(G2);
+  });
+
+  it('后台 tab 移过去(视图已卸载、状态在缓存里)同样带过去', () => {
+    typedInG1();
+    show(O, G1);
+    act(() => void useEditorStore.getState().moveTab(A, G1, G2));
+    expectCarried(G2);
+  });
+
+  it('关组时只开在该组的 tab 移到别的组:同样带过去', () => {
+    typedInG1();
+    act(() => void useEditorStore.getState().moveTab(A, G1, G2));
+    act(() => useEditorStore.getState().setActiveGroup(G1));
+    act(() => useEditorStore.getState().removeGroup(G2, 'all'));
+    show(A, G1); // 移过去的 tab 不抢目标组的活动 tab
+    expectCarried(G1);
+  });
+
+  it('拆分(两组同时开着)仍不复制撤销历史;目标组已有该文件时用目标组自己的那个', () => {
+    typedInG1();
+    act(() => void useEditorStore.getState().splitGroup(G1, 'editor:3', A));
+    expect(undoDepth(viewIn('editor:3').state)).toBe(0);
+    act(() => void useEditorStore.getState().moveTab(A, G1, 'editor:3'));
+    expect(undoDepth(viewIn('editor:3').state)).toBe(0); // 同一步不进两个组的栈
   });
 });

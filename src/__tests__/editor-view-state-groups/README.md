@@ -14,7 +14,8 @@
 
 - 会话内缓存 `src/panels/Editor/editor-view-state-cache.ts`:键 = 组 id + tab id(CodeMirror 状态、Markdown 滚动 / 切模式锚点、
   图片缩放)。取用顺序:本组本会话 → 上次会话留给本组的摘要 → 别的组本会话最近的状态 → 上次会话不分组的摘要。
-  拆分 / 取用别的组的状态时不带撤销历史(各组撤销栈独立,见 `editor-groups`「共享文档方案」)。
+  拆分 / 取用别的组的状态时不带撤销历史(各组撤销栈独立,见 `editor-groups`「共享文档方案」);tab **移到**别的组(源组不再有它)时源组的
+  状态连同撤销历史交给目标组(`handOverEditorViewState`)。
 - 视图登记 `editor.store` 的 `registerView(tabId, view, groupId)`;`liveEditorViewOf(tabId, groupId)` 按组取视图。
 - 磁盘契约 `editor.viewStates[]`(`electron/shared/explorer-persistence-schema.ts`):
   - `group?`:多于一个组时每个组各写一条(组 id 随 `editor.groups` 持久化,重启原样恢复,故稳定);只有一个组时不写

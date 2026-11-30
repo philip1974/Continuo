@@ -715,6 +715,7 @@
 
 ## [编辑器拆分(多编辑器组)](./editor-groups/README.md)
 
+- [`editor-document-changes.spec.ts`](./editor-groups/editor-document-changes.spec.ts)
 - [`editor-groups-close-dirty.spec.tsx`](./editor-groups/editor-groups-close-dirty.spec.tsx)
 - [`editor-groups-commands.spec.ts`](./editor-groups/editor-groups-commands.spec.ts)
 - [`editor-groups-milkdown-sync.spec.tsx`](./editor-groups/editor-groups-milkdown-sync.spec.tsx)
@@ -723,6 +724,8 @@
 - [`editor-groups-persist.spec.ts`](./editor-groups/editor-groups-persist.spec.ts)
 - [`editor-groups-reload-undo.spec.tsx`](./editor-groups/editor-groups-reload-undo.spec.tsx)
 - [`editor-groups-store.spec.ts`](./editor-groups/editor-groups-store.spec.ts)
+- [`editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx`](./editor-groups/editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx)
+- [`editor-groups-undo-fuzz-ambiguous-word.spec.tsx`](./editor-groups/editor-groups-undo-fuzz-ambiguous-word.spec.tsx)
 - [`editor-groups-undo-fuzz.spec.tsx`](./editor-groups/editor-groups-undo-fuzz.spec.tsx)
 
 ## [EditorHeader(单行 Header,tabs + mode 切换)](./editor-header/README.md)

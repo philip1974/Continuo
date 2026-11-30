@@ -13,20 +13,14 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { EditorView } from 'codemirror';
 import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
-import {
-  clearUndoHistory,
-  hasReloadOverHistory,
-  insertsText,
-  markReloadOverEarlierHistory,
-  withoutUndoHistory,
-} from './codemirror-undo-history';
+import { clearIfReloadTouched, clearUndoHistory, markReloadInUndoHistory, withoutUndoHistory } from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
 import { emmetExtension } from './codemirror-emmet';
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
 import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension } from '@codemirror/state';
 import { keymap, scrollPastEnd, type ViewUpdate } from '@codemirror/view';
-import { indentWithTab, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
+import { indentWithTab, isolateHistory } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { json, jsonLanguage } from '@codemirror/lang-json';
 import { css } from '@codemirror/lang-css';
@@ -61,7 +55,7 @@ import {
   MERGE_CONFLICT_CODELENS_ENABLED,
   MERGE_CONFLICT_DECORATORS_ENABLED,
 } from '@/plugins/settings/core-setting-specs';
-import { groupTabsOf, isTabOpenInOtherGroup, reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
+import { groupTabsOf, reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
 import { useTheme } from '@/theme';
 import { useLocale } from '@/i18n';
 import { codeMirrorContentLabel, codeMirrorPhrases, editorContentLabel } from './codemirror-phrases';
@@ -75,7 +69,6 @@ import { codeEditorTheme } from './code-editor-theme';
 import { codeEditorFind } from './codemirror-find';
 import {
   applyChangesToCachedCodeEditorStates,
-  clearCachedReloadOverHistory,
   fallbackCodeEditorSeed,
   markEditorViewStateChanged,
   noteCodeEditorScroll,
@@ -645,9 +638,10 @@ export function CodeEditor({
     ];
 
     // 视图状态按「本组 + 该 tab」取(同一文件在两个组各自一份;BDD: src/__tests__/editor-view-state-groups/),依次:
-    //   本组本会话上次卸载时的状态(切 tab / 重命名 / 切模式后重挂;BDD: src/__tests__/editor-view-state/)
+    //   本组本会话上次卸载时的状态(切 tab / 重命名 / 切模式后重挂;BDD: src/__tests__/editor-view-state/;tab 从别的组移过来时
+    //   store 已把源组的状态连同撤销历史交到本组名下,见 handOverEditorViewState)
     //   → 上次会话留给本组的摘要(跨重启首次挂载;越界收进文档范围;BDD: src/__tests__/editor-state-restart/)
-    //   → 别的组本会话的状态(文件新挂进本组,如把 tab 拖到另一组)→ 上次会话不分组的摘要(旧数据 / 单组)。
+    //   → 别的组本会话的状态(文件同时开在别的组、新挂进本组;不带撤销历史)→ 上次会话不分组的摘要(旧数据 / 单组)。
     const own = takeCodeEditorViewState(tabId, groupId);
     // 关闭后重新打开:关闭时留下的撤销历史,内容未变才复用(VSCode files.restoreUndoStack;BDD: src/__tests__/editor-reopen-closed/)
     const closed = own ? undefined : takeClosedCodeEditorState(tabId);
@@ -683,20 +677,17 @@ export function CodeEditor({
     receivers.set(view, (prev, next, changes) => {
       if (lastSyncedValueRef.current !== prev || changes.length !== view.state.doc.length) return;
       suppressNextChange.current = true;
-      view.dispatch({
-        changes,
-        selection: selectionGrowingAtEdges(view.state.selection, changes),
-        annotations: Transaction.addToHistory.of(false),
-      });
+      // 碰到本组栈里重载改动的区段 → 清空本组撤销历史(重载落点有歧义,见 codemirror-undo-history 的 reloadRanges)
+      clearIfReloadTouched(view, changes, () =>
+        view.dispatch({
+          changes,
+          selection: selectionGrowingAtEdges(view.state.selection, changes),
+          annotations: Transaction.addToHistory.of(false),
+        }),
+      );
       lastSyncedValueRef.current = next;
     });
-    // 文档开在第二个组了:撤销栈里压在更早步骤之上的重载(只开在一个组时记下的)不再安全 → 清空那些撤销历史(见 reloadOverHistory)
-    const store = useEditorStore.getState();
-    if (store.groups && isTabOpenInOtherGroup(store, tabId, groupId)) {
-      for (const v of receivers.keys()) if (hasReloadOverHistory(v.state)) clearUndoHistory(v);
-      clearCachedReloadOverHistory(tabId);
-    }
-    store.registerView(tabId, view, groupId);
+    useEditorStore.getState().registerView(tabId, view, groupId);
     const unregisterFocus = registerEditorFocus(tabId, () => view.focus(), groupId);
     // popout 弹出 / 收回只移 DOM:按所在文档重绑 root(创建时面板 DOM 可能已不在主窗,先对齐一次)。
     const rebindRoot = () => rebindCodeMirrorRoots(view.dom);
@@ -719,7 +710,7 @@ export function CodeEditor({
 
   // 卸载时存下视图状态供该 tab 重挂时取回。layout 清理:此时 DOM 尚未移除,滚动快照才准(passive 清理时已脱离文档)。
   // tab 已关闭 / 已改名(旧 id 不在了;改名时 store 已把状态迁到新 id)/ 已不在本组(在本组关掉、移到别的组、组被关闭)→ 不存:
-  // 否则文档之后再进本组时取回这份带撤销历史的旧状态,同一步撤销同时留在两个组的栈里。
+  // 否则文档之后再进本组时取回这份带撤销历史的旧状态,同一步撤销同时留在两个组的栈里(移到别的组时 store 已把状态交给目标组)。
   useLayoutEffect(
     () => () => {
       const view = viewRef.current;
@@ -765,21 +756,25 @@ export function CodeEditor({
     // 细粒度差异(文档坐标:CRLF 在 doc 里只占 1 位),只替换真正改了的区段:本视图的光标 / 选区与撤销历史按区段映射,不跳动。
     // 恰在光标 / 选区边上的插入并入选区、空光标跟到插入之后(VSCode AlwaysGrowsWhenTypingAtEdges:光标在末尾时外部追加跟随到新末尾);
     // 不滚动(第十五轮 P2-AQ:外部修改不把阅读位置拽走)。
+    // 同一次重载各视图 / 缓存状态求的是同一对内容,差异只算一次(documentChanges 共享结果)。
     const changes = view.state.changes(documentChanges(doc.toString(), view.state.toText(value).toString()));
-    // 记下插入了内容的重载:文档还开在别的组 → 重载成为本组撤销栈的底(更早的步骤清空,见 codemirror-undo-history 的 reloadOverHistory);
-    // 只在本组 → 保留更早的历史(VSCode 同),做上标记,文档之后进入第二个组时再清
-    const reloadOverHistory = undoable && insertsText(changes);
-    if (reloadOverHistory && isTabOpenInOtherGroup(store, tabId, groupId)) clearUndoHistory(view);
-    const markOver = reloadOverHistory && undoDepth(view.state) + redoDepth(view.state) > 0;
     suppressNextChange.current = true;
-    view.dispatch({
-      changes,
-      selection: selectionGrowingAtEdges(view.state.selection, changes),
-      // 重载自成一个撤销组(不与之前的输入合并,VSCode updateModel 前后 pushStackElement;Milkdown 侧同为 closeHistory)
-      annotations: undoable ? isolateHistory.of('full') : Transaction.addToHistory.of(false),
-      ...(markOver ? { effects: markReloadOverEarlierHistory() } : null),
-    });
-    if (reload && !undoable) clearUndoHistory(view);
+    const apply = (): void =>
+      view.dispatch({
+        changes,
+        selection: selectionGrowingAtEdges(view.state.selection, changes),
+        // 重载自成一个撤销组(不与之前的输入合并,VSCode updateModel 前后 pushStackElement;Milkdown 侧同为 closeHistory),并记下它改动的
+        // 区段(别组之后的修改碰到这些区段就清空本组历史,见 codemirror-undo-history 的 reloadRanges)
+        annotations: undoable ? isolateHistory.of('full') : Transaction.addToHistory.of(false),
+        ...(undoable ? { effects: markReloadInUndoHistory(changes) } : null),
+      });
+    if (reload) {
+      apply();
+      if (!undoable) clearUndoHistory(view);
+    } else {
+      // 不是重载(别的视图对不上版本 / Markdown 编辑模式等别处的修改):同接收别组的原始修改,碰到重载改动的区段就清空
+      clearIfReloadTouched(view, changes, apply);
+    }
     lastSyncedValueRef.current = value; // doc 现反映 value(P6)
   }, [value, reloadEpoch, tabId, groupId]);
 
