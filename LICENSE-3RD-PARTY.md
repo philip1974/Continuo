@@ -126,7 +126,7 @@ suitability for any purpose.
 
 ## micromark (micromark/micromark) · MIT License
 
-An unreleased upstream fix ported (as a build-time rewrite of the installed 4.0.x `lib/initialize/document.js`, default and `development` builds) in `scripts/vite-milkdown-link-href.ts`: indented code does not count as an interruptible paragraph — from micromark/micromark#228 (fixes micromark/micromark#272), © Titus Wormer. Full license text: [MIT License text (micromark)](#mit-license-text-micromark).
+Unreleased upstream fixes ported (as build-time rewrites of the installed 4.0.x `lib/initialize/document.js`, default and `development` builds) in `scripts/vite-milkdown-link-href.ts`: indented code does not count as an interruptible paragraph — from micromark/micromark#228 (fixes micromark/micromark#272); content after a container opened on the same line no longer interrupts a paragraph — from micromark/micromark#253 (fixes micromark/micromark#252), © Titus Wormer. Full license text: [MIT License text (micromark)](#mit-license-text-micromark).
 
 ## vscode-js-debug · MIT License
 

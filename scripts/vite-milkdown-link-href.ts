@@ -31,6 +31,9 @@ import type { Plugin } from 'vite';
 // 7. micromark 4.0.2(最新 4.0.3 同;lib/initialize/document.js,dev 构建同):缩进代码块之后的新容器被当成「打断段落」—— 空一行接起始号
 //    非 1 的有序列表(`    code\n\n3. x`)、首行为空的列表项被解析成段落,编辑该段后写出 `3\.`(CommonMark 只在打断段落时限制)。
 //    缩进代码块不算可打断的段落。Ported from micromark/micromark#228(MIT,修 micromark/micromark#272,尚未合并 / 发版)。
+//    同一行上新开的容器之后仍按「打断段落」判 —— 段落后一行 `> -` / `- 2. x` 里引用 / 列表项开头的空项、起始号非 1 的子列表被读成
+//    段落(`- item\n  > -\n  > - inner`)。容器开了之后其后的内容是它的首块,不打断段落。Ported from micromark/micromark#253
+//   (MIT,修 micromark/micromark#252,尚未合并 / 发版)。
 // 曾回移的上游修复随 Milkdown 7.23.1 发版已删:列表转有序按绝对位置改项(Milkdown/milkdown#2524)、列表项挂载后只把选区还原到
 // 挂载时的文档上(#2522)、新开标记延续更远的在外(#2537,链接里部分文字加粗时链接不拆)。
 // 升级 Milkdown / micromark 后锚点对不上直接报错:先看上游是否已修(修了就删对应补丁),没修再按新产物调整锚点。
@@ -69,6 +72,11 @@ const MICROMARK_DOCUMENT_REWRITES: readonly Rewrite[] = [
     '缩进代码块不算可打断的段落',
     /self\.interrupt = Boolean\(\s*childFlow\.currentConstruct && !childFlow\._gfmTableDynamicInterruptHack\s*\)/,
     'self.interrupt = Boolean(childFlow.currentConstruct && childFlow.currentConstruct.name !== "codeIndented" && !childFlow._gfmTableDynamicInterruptHack)',
+  ],
+  [
+    '新容器之后的内容不再打断段落',
+    /(stack\.push\(\[self\.currentConstruct, self\.containerState\]\));?(\s*\/\/ Try another\.)/,
+    '$1; self.interrupt = undefined;$2',
   ],
 ];
 

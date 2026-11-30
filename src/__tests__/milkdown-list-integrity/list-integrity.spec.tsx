@@ -311,6 +311,28 @@ describe('缩进代码块后空一行接起始号非 1 的有序列表(CommonMar
   });
 });
 
+describe('段落后一行新开的容器里以空项 / 起始号非 1 的列表开头(CommonMark:是列表)', () => {
+  it('`- item\\n  > -\\n  > - inner`:引用里是两项的列表(首项为空),编辑 inner 后照常保存', async () => {
+    const view = await mount('- item\n  > -\n  > - inner\n');
+    const quote = view.state.doc.firstChild!.firstChild!.child(1);
+    expect(quote.type.name).toBe('blockquote');
+    expect(quote.firstChild!.type.name).toBe('bullet_list');
+    expect(quote.firstChild!.childCount).toBe(2);
+    caretAt(view, posAfter(view, 'inner'));
+    view.dispatch(view.state.tr.insertText('X'));
+    await flush();
+    expect(markdownOf()).toContain('  > - innerX');
+  });
+
+  it('micromark 本身:与 CommonMark 参考实现一致(打断段落的首个容器仍受限)', () => {
+    expect(micromark('a\n- -')).toBe('<p>a</p>\n<ul>\n<li>\n<ul>\n<li></li>\n</ul>\n</li>\n</ul>');
+    expect(micromark('a\n> 2. b')).toBe('<p>a</p>\n<blockquote>\n<ol start="2">\n<li>b</li>\n</ol>\n</blockquote>');
+    expect(micromark('- a\n  - 2. b')).toBe('<ul>\n<li>a\n<ul>\n<li>\n<ol start="2">\n<li>b</li>\n</ol>\n</li>\n</ul>\n</li>\n</ul>');
+    expect(micromark('a\n2. b')).toBe('<p>a\n2. b</p>');
+    expect(micromark('foo\n*')).toBe('<p>foo\n*</p>');
+  });
+});
+
 describe('列表回车后很快按下的字落在光标处(挂载后下一帧的选区还原不覆盖其间的输入)', () => {
   it('回车新建列表项,这一帧内输入 x 再输入 y → 得到 xy', async () => {
     const view = await mount('- a\n');
@@ -340,9 +362,9 @@ describe('补丁本身', () => {
     const li = readFileSync(path.join(sibling(kit, 'components'), 'lib/list-item-block/index.js'), 'utf-8');
     expect(li).toContain('last.$anchor.doc !== state.doc');
     for (const f of ['lib', 'dev/lib']) {
-      expect(patchMicromarkDocument(readFileSync(path.join(micromarkDir, f, 'initialize/document.js'), 'utf-8'))).toContain(
-        'currentConstruct.name !== "codeIndented"',
-      );
+      const doc = patchMicromarkDocument(readFileSync(path.join(micromarkDir, f, 'initialize/document.js'), 'utf-8'));
+      expect(doc).toContain('currentConstruct.name !== "codeIndented"');
+      expect(doc).toMatch(/self\.containerState\]\); self\.interrupt = undefined;\s*\/\/ Try another\./);
     }
   });
 
