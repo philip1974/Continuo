@@ -1,8 +1,9 @@
 # agent-terminal-mcp-kill (Agent Terminal MCP Phase 4)
 
 行为契约:**`terminal.kill` MCP tool**:agent 给 PTY 发信号(SIGINT/SIGTERM/SIGKILL)。
-**不删 metadata**,按信号:SIGINT 只写 `\x03`(会话不结束);SIGTERM 先发 Ctrl+C,宽限期(3s)内自然退出由 onExit
-记真实退出码,期满才同步本地清理并记 -1;SIGKILL(forceKill)立即同步本地清理(setExited(-1))。tab 随之显示 closed。
+**不删 metadata**,按信号:SIGINT 只写 `\x03`(会话不结束);SIGTERM 先挂断 shell(SIGHUP,见 `terminal-close-hangup/`;
+Windows / 拿不到 pid 时写 Ctrl+C),宽限期(3s)内自然退出由 onExit 记退出码(被信号 N 终止记 128 + N,挂断后即 129),期满才同步
+本地清理并记 -1;SIGKILL(forceKill)立即同步本地清理(setExited(-1)),先挂断、500ms 后仍在再 SIGKILL。tab 随之显示 closed。
 输出 buffer 随 PTY 退出释放:需要退出前的输出须先 read_output。
 
 > 配套:`doc/17-agent-terminal-mcp.md`(维护者本地文档,未公开) §5.5
@@ -46,8 +47,8 @@ deps:
 {
   has: (id) => boolean;
   interrupt: (id) => Promise<boolean>; // 包 termService.interrupt(写 \x03);false = 未送达
-  kill: (id) => void;          // 包 termService.kill(SIGINT + 3s grace + force)
-  forceKill: (id) => void;     // 包 termService.forceKill(直接 SIGKILL)
+  kill: (id) => void;          // 包 termService.kill(SIGHUP + 3s grace + SIGKILL)
+  forceKill: (id) => void;     // 包 termService.forceKill(SIGHUP + 500ms + SIGKILL)
 }
 ```
 

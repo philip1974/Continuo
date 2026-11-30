@@ -666,9 +666,9 @@ export interface KillToolDeps {
   readonly has: (sessionId: string) => boolean;
   /** SIGINT:写 \x03 给 PTY,不退出;false = Ctrl-C 未送达(PTY 已退出 / 写被拒). */
   readonly interrupt: (sessionId: string) => Promise<boolean>;
-  /** SIGTERM:SIGINT + 3s grace + force(termService.kill 现行行为). */
+  /** SIGTERM:termService.kill —— 挂断 shell(SIGHUP;Windows / 拿不到 pid → Ctrl+C),3s 后仍在再 SIGKILL. */
   readonly kill: (sessionId: string) => void;
-  /** SIGKILL:直接 pty.kill('SIGKILL'). */
+  /** SIGKILL:termService.forceKill —— 挂断 shell(SIGHUP),500ms 后仍在再 SIGKILL;挂断发不出 → 立即 SIGKILL. */
   readonly forceKill: (sessionId: string) => void;
   readonly getSessionOwner: (sessionId: string) => number | null;
 }
@@ -679,7 +679,7 @@ export function makeKillTool(
   return {
     name: MCP_TOOL_KILL,
     description:
-      'Send a signal to a terminal session. SIGINT writes Ctrl+C without exiting; SIGTERM (default) sends SIGINT then force-kills after 3s grace; SIGKILL kills immediately. Tab metadata is preserved (use list_sessions to see exit_code), but the output buffer is released once the process exits — call read_output first if you need the final output. ' +
+      'Send a signal to a terminal session. SIGINT writes Ctrl+C without exiting; SIGTERM (default) hangs up the shell (SIGHUP, which also hangs up its jobs; Ctrl+C on Windows) and force-kills it (SIGKILL) if still running after 3s; SIGKILL hangs up the shell and force-kills it after 500ms. Tab metadata is preserved (use list_sessions to see exit_code: 128+N when the shell was terminated by signal N, e.g. 129 after SIGHUP; -1 when force-killed), but the output buffer is released once the process exits — call read_output first if you need the final output. ' +
       'Session scope: current window only — sessions from other windows return TERMINAL_SESSION_NOT_FOUND.',
     jsonSchema: {
       type: 'object',

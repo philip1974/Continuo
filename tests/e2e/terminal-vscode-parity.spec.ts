@@ -43,6 +43,16 @@ test('exit 1:终端内显示退出说明,之后按键不再报错,任意键关�
   await expect(window.getByRole('tab', { name: TERMINAL_PANEL_TAB })).toHaveCount(0, { timeout: 5_000 });
 });
 
+// 第九十八轮审计 A 组 2:shell 被信号终止时 node-pty 给 exitCode 0,此前记成 0(面板当正常退出静默关闭);退出码记 128 + 信号号
+// (SIGKILL:shell 无法捕获 / 忽略,确定被信号终止;SIGHUP 时 zsh 自己处理后以 129 正常退出、或继承了忽略)
+test('shell 被信号终止(kill -9 $$):退出说明显示退出码 137(128 + 信号号),不当正常退出关闭', async ({ window }) => {
+  test.skip(process.platform === 'win32', 'Windows 无 POSIX 信号');
+  await newTerminal(window);
+  await run(window, 'kill -9 $$');
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toMatch(/exit code: 137|退出代码：137|종료 코드: 137/);
+  await expect(window.getByRole('tab', { name: TERMINAL_PANEL_TAB })).toHaveCount(1);
+});
+
 test('exit 0:终端面板自动关闭', async ({ window }) => {
   await newTerminal(window);
   await run(window, 'exit 0');

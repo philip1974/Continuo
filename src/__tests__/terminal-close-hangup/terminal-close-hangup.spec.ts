@@ -6,6 +6,8 @@ import { makeWindow } from '../migration-step1-pty-handover/fixtures';
 const sm = vi.hoisted(() => ({
   // 与 server-node SessionManager 的私有字段同形:sessions Map → { pty };shell 退出 / sm.kill 后删会话
   sessions: new Map<string, { pty: { readonly pid: number } }>(),
+  /** SessionManager 构造时传入的 onExit(PTY 自然退出回调)。 */
+  onExit: undefined as ((id: string, info: { exitCode: number; signal?: number }) => void) | undefined,
   sendInput: vi.fn(async () => ({})),
   kill: vi.fn(async ({ session_id }: { session_id: string }) => {
     sm.sessions.delete(session_id);
@@ -15,12 +17,15 @@ const sm = vi.hoisted(() => ({
 
 vi.mock('@continuo-terminal/server-node', async () => ({
   ...(await vi.importActual<typeof import('@continuo-terminal/server-node')>('@continuo-terminal/server-node')),
-  SessionManager: vi.fn().mockImplementation(() => ({
-    sessions: sm.sessions,
-    create: vi.fn(async ({ session_id }: { session_id: string }) => ({ session_id })),
-    sendInput: sm.sendInput,
-    kill: sm.kill,
-  })),
+  SessionManager: vi.fn().mockImplementation((opts: { onExit?: typeof sm.onExit }) => {
+    sm.onExit = opts.onExit;
+    return {
+      sessions: sm.sessions,
+      create: vi.fn(async ({ session_id }: { session_id: string }) => ({ session_id })),
+      sendInput: sm.sendInput,
+      kill: sm.kill,
+    };
+  }),
   prepareShellIntegrationEnv: vi.fn(async (_shell: string, env: Record<string, string>) => ({ env, cleanup: async () => {} })),
 }));
 vi.mock('electron', () => ({ app: { getPath: vi.fn((k: string) => `/tmp/test-${k}`) }, BrowserWindow: {} }));
@@ -144,5 +149,16 @@ describe('关终端 / 退出应用先挂断 shell(SIGHUP)', () => {
     terminalService.kill('a');
     expect(signals).toEqual([]);
     expect(sm.sendInput).toHaveBeenCalledWith({ session_id: 'a', data: '\x03' });
+  });
+
+  it('7 shell 被信号终止(挂断后退出):退出码记 128 + 信号号(SIGHUP → 129);正常退出照记退出码', async () => {
+    await open('a', 4242);
+    await open('b', 4243);
+    terminalService.kill('a');
+    // node-pty:被信号终止时 exitCode 为 0、signal 为信号号
+    sm.onExit?.('a', { exitCode: 0, signal: 1 });
+    sm.onExit?.('b', { exitCode: 3, signal: 0 });
+    expect(terminalSessions.get('a')?.exitCode).toBe(129);
+    expect(terminalSessions.get('b')?.exitCode).toBe(3);
   });
 });

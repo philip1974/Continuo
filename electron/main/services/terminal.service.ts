@@ -125,7 +125,9 @@ function handleExit(id: string, info: { exitCode: number; signal?: number }): vo
   // forceKill/killTimer-grace/makeWindowClosedCleanup paths sync-call cleanupSessionLocal
   // BEFORE sm.kill (which disposes this listener), so this handler is the idempotent
   // fallback for natural exits.
-  cleanupSessionLocal(id, info.exitCode);
+  // 被信号 N 终止(node-pty 此时 exitCode 为 0、signal 为 N)→ 记 128 + N(shell `$?` 的约定;如挂断后 129),
+  // 不记成 0 冒充正常退出。VSCode 只取 exitCode(记 0)。BDD: src/__tests__/terminal-close-hangup/
+  cleanupSessionLocal(id, info.signal !== undefined && info.signal > 0 ? 128 + info.signal : info.exitCode);
 }
 
 // SessionManager singleton (lazy init)
