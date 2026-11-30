@@ -17,6 +17,8 @@ import {
 } from '@/stores/editor.store';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { getDockApi, runWhenDockLayoutReady, subscribeDockApi } from './dock-api-ref';
+import { mainEditorGroupOrder } from './editor-group-order';
+import { mainWindowAddPosition } from './group-mru';
 
 const EDITOR_PANEL_TYPE = 'editor';
 
@@ -71,6 +73,20 @@ export function trackEditorGroups(api: DockviewApi): { dispose: () => void } {
       for (const sub of subs) sub.dispose();
     },
   };
+}
+
+/**
+ * 补建编辑器组面板(DockShell 打开文件时活动组没有面板)的落点:主窗网格里已有别的编辑器组面板 → 拆分到空间顺序最后一个的
+ * 右侧(同 ⌘\ 拆出的组),不叠成同一 dock 组里的标签 —— 会话里的组多于布局里的组面板(编辑器段与 dock 布局分别防抖写盘,
+ * kill -9 落在间隙)时,叠放会被随后的布局写盘固定下来;否则同其它主窗入口(mainWindowAddPosition)。
+ */
+export function editorGroupPanelAddPosition(
+  api: DockviewApi,
+  groupId: string,
+): { referencePanel: string; direction: 'right' } | ReturnType<typeof mainWindowAddPosition> {
+  const grid = mainEditorGroupOrder(api).filter((id) => id !== groupId && api.getPanel(id)?.api.location.type === 'grid');
+  const last = grid[grid.length - 1];
+  return last !== undefined ? { referencePanel: last, direction: 'right' } : mainWindowAddPosition(api);
 }
 
 /**

@@ -1198,6 +1198,7 @@ export const zh: Record<TranslationKey, string> = {
   'errors.terminal.sessions_restore_failed': '恢复终端会话失败',
   'errors.dock.layout_restore_failed': '恢复面板布局失败，已重置为默认',
   'errors.dock.layout_save_failed': '保存面板布局失败',
+  'errors.explorer.session_save_failed': '保存工作区状态失败',
   'errors.folder.move_failed': '无法移动「{name}」：{message}',
   'errors.folder.paste_failed': '无法粘贴「{name}」：{message}',
   'errors.folder.copy_failed': '无法复制「{name}」：{message}',

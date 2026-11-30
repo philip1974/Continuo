@@ -6,7 +6,11 @@ import { createTab, editorGroupIdsOf, groupTabsOf, useEditorStore } from '../../
 import { setDockApi } from '../../shell/dock/dock-api-ref';
 import { editorCommandSpecs } from '../../panels/Editor/editor-commands';
 import { focusEditorGroup, splitEditor } from '../../panels/Editor/editor-groups-actions';
-import { reconcileEditorGroupsWithDock, trackEditorGroups } from '../../shell/dock/editor-groups-dock-sync';
+import {
+  editorGroupPanelAddPosition,
+  reconcileEditorGroupsWithDock,
+  trackEditorGroups,
+} from '../../shell/dock/editor-groups-dock-sync';
 import { closeDuplicateSingletonPanels } from '../../shell/dock/DockShell';
 import { terminalYieldedCommandId } from '../../panels/Terminal/terminal-hotkeys';
 import { applyDefaultLayout } from '../../shell/dock/layout.default';
@@ -343,6 +347,17 @@ describe('dock ↔ 编辑器组同步', () => {
     expect(editorGroupIdsOf(s)).toEqual(['editor', 'editor:9']);
     expect(groupTabsOf(s, 'editor:9').map((t) => t.id)).toEqual([B]);
     expect(dock.getPanel('editor:8')).toBeUndefined();
+  });
+
+  it('补建活动组面板:主窗已有别的编辑器组面板 → 拆分在空间顺序最后一个的右侧,不叠成同一 dock 组的标签', () => {
+    // 编辑器段已写入 ⌘\ 拆出的组、dock 布局还没有它的面板(两者分别防抖写盘,kill -9 落在间隙)
+    const dock = fakeDock(['editor', 'editor:3']);
+    expect(editorGroupPanelAddPosition(asApi(dock), 'editor:2')).toEqual({ referencePanel: 'editor:3', direction: 'right' });
+    // 别的编辑器组面板都在 popout 子窗 / 没有 → 同其它主窗入口(活动组在主窗 → 缺省落点)
+    const popped = fakeDock(['editor']);
+    popped.popout('editor');
+    expect(editorGroupPanelAddPosition(asApi(popped), 'editor:2')).not.toMatchObject({ referencePanel: 'editor' });
+    expect(editorGroupPanelAddPosition(asApi(fakeDock([])), 'editor')).toBeUndefined();
   });
 
   it('恢复默认布局补建的是活动编辑器组的面板(拆分后只剩 editor:2 时不另起空的 editor 组)', () => {

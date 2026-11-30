@@ -102,6 +102,10 @@
 - 读旧格式(无 `groups`)= 单组。读到 `groups`:先按并集恢复文档,再按组分配;读盘失败的文件跳过,变空的组丢弃。
 - dock 布局里的多个 `editor*` 面板随 dock 布局恢复;组与面板在启动恢复结束后对齐:没有面板的组并入有面板的组(文档不丢),
   没有文档的多余组面板关闭。
+- 编辑器段与 dock 布局分别防抖写盘:kill -9 落在两次写盘之间时,编辑器段可能已有 ⌘\ 拆出的(活动)组、布局里还没有它的面板。
+  恢复时为活动组补建的面板拆分在主窗已有编辑器组(空间顺序最后一个)的右侧,不叠成同一 dock 组里的标签(否则随后的布局写盘
+  把叠放固定下来,之后每次重启都如此);补建后的布局照常写盘,再重启保持左右拆分(e2e `editor-groups-restore-inconsistent.spec.ts`)。
+  反过来布局里有组面板而编辑器段没有该组 → 按上一条作为多余面板关闭。
 
 ## 组的空间顺序(`src/shell/dock/editor-group-order.ts`)
 
@@ -122,7 +126,7 @@
 | 打开文件(Explorer / Quick Open / 终端链接 / SDK openFile) | `openTab` / `switchTab` 缺省落到活动组 |
 | 标题栏 / 状态栏 / autoReveal | 读镜像的 `activeTabId`;非编辑器面板判定按「组 id 形态」而非固定 `'editor'` |
 | dock 面板激活 / 编辑区获焦 | 设为活动组(`setActiveGroup`) |
-| DockShell 打开文件激活编辑器 | 激活 / 补建**活动组**的面板 |
+| DockShell 打开文件激活编辑器 | 激活 / 补建**活动组**的面板(主窗已有别的编辑器组面板 → 补建在其右侧) |
 | ⌘W / ⌘S / 下一个·上一个编辑器 | 作用于活动 dock 面板所在组 / 活动组(EditorPanel 动作按组登记) |
 | Markdown 自动保存 | 每个组面板各自调度其活动文件;同一文档的保存按文档串行(saveChains),两组同时到点也只写一次盘 |
 | 终端里的 ⌘\ / ⌘1–8 | 让出给命令(focus*EditorGroup 同 VSCode commandsToSkipShell;拆分只在带 ⌘ 时让出,Ctrl+\ 仍是 shell 的 SIGQUIT) |

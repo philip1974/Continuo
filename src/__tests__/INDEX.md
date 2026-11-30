@@ -2328,6 +2328,10 @@
 
 - [`runserialperkey-cleanup.spec.ts`](./serialize-per-key-cleanup/runserialperkey-cleanup.spec.ts)
 
+## [工作区会话写盘失败提示](./session-save-failure-feedback/README.md)
+
+- [`session-save-failure-feedback.spec.ts`](./session-save-failure-feedback/session-save-failure-feedback.spec.ts)
+
 ## [setting-item-registry](./setting-item-registry/)
 
 - [`setting-item-registry.spec.ts`](./setting-item-registry/setting-item-registry.spec.ts)

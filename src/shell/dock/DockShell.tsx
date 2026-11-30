@@ -24,7 +24,7 @@ import { makeJsonSafe } from '../../../electron/shared/make-json-safe';
 import { useDockReconciler } from './DockReconciler';
 import { useDockLocaleSync } from './useDockLocaleSync';
 import { wrapPanelClose, addPanelKeepingActive } from './wrap-panel-close';
-import { trackEditorGroups } from './editor-groups-dock-sync';
+import { editorGroupPanelAddPosition, trackEditorGroups } from './editor-groups-dock-sync';
 import { trackExplorerEditorDrop } from './explorer-editor-drop';
 import { trackSashReset } from './group-sizes';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
@@ -58,12 +58,13 @@ import { trackPopoutStylesheets } from './popout-stylesheets';
 import { trackEditContextMenuKey } from '@/shell/edit-context-menu-key';
 import { trackKeyboardFocusModality } from '@/shell/keyboard-focus-modality';
 import { trackPopoutWindowTitles } from './popout-window-titles';
-import { isMainWindowDockEmpty, mainWindowAddPosition, trackGroupMru } from './group-mru';
+import { isMainWindowDockEmpty, trackGroupMru } from './group-mru';
 import { keepSidePanelWidth } from './side-panel-width';
 import { trackDropFocus } from './panel-focus';
 import { trackActiveTabReveal } from './reveal-active-tab';
 import { notify } from '@/notifications/notify';
 import { t as translate } from '@/i18n';
+import { createSaveFailureNotifier } from '@/lib/persist/save-failure-notify';
 import '@/styles/dockview.css';
 
 // 外提到 module 顶层常量:DockviewReact 的 components/tabComponents 引用稳定
@@ -120,9 +121,8 @@ function DockReconcilerMount({
 // payload 结构 / 版本号 / 错误处理在两处漂移。warnPrefix 区分日志来源;调用方各自决定是否
 // 再包 try/catch(flush 路径需捕获 toJSON/write 异常,debounce 路径沿用原行为不捕获)。
 // a11y(A132):布局保存失败的 notify 限流 —— 自动保存(debounce)可能连续失败,避免 toast 轰炸,
-// 同类失败 5s 内只播报一次。
-let lastLayoutSaveNotifyAt = 0;
-const LAYOUT_SAVE_NOTIFY_MIN_INTERVAL_MS = 5000;
+// 同类失败 5s 内只播报一次;写成功后重置(与工作区会话写盘共用 save-failure-notify)。
+const layoutSaveFailure = createSaveFailureNotifier('errors.dock.layout_save_failed');
 let lastSuccessfulLayoutPayload: string | null = null;
 // 每个 dock api 的布局版本(每次变更 +1)与「已落盘」的版本;二者相等 = 干净,可跳过快照重建。
 // 用版本号而非布尔标记:写盘 await 期间若又发生变更,版本已前进,写成功后只把**写盘前**的版本记为
@@ -140,13 +140,6 @@ function wrapPanelCloseGuarded(panel: IDockviewPanel): void {
 
 const layoutVersions = new WeakMap<DockviewApi, number>();
 const savedLayoutVersions = new WeakMap<DockviewApi, number>();
-function notifyLayoutSaveFailedRateLimited(): void {
-  const now = Date.now();
-  if (now - lastLayoutSaveNotifyAt < LAYOUT_SAVE_NOTIFY_MIN_INTERVAL_MS) return;
-  lastLayoutSaveNotifyAt = now;
-  notify.error(translate('errors.dock.layout_save_failed'));
-}
-
 async function writeDockLayoutSnapshot(
   api: DockviewApi,
   warnPrefix: string,
@@ -186,14 +179,15 @@ async function writeDockLayoutSnapshot(
     const r = await coApi.layout.write(payload);
     if (!r.ok) {
       console.warn(`${warnPrefix} failed`, r.code, r.message);
-      if (notifyOnFail) notifyLayoutSaveFailedRateLimited();
+      if (notifyOnFail) layoutSaveFailure.failed();
       return;
     }
+    layoutSaveFailure.succeeded();
     lastSuccessfulLayoutPayload = serializedPayload;
     savedLayoutVersions.set(api, version);
   } catch (err) {
     console.warn(`${warnPrefix} rejected`, err);
-    if (notifyOnFail) notifyLayoutSaveFailedRateLimited();
+    if (notifyOnFail) layoutSaveFailure.failed();
     else throw err; // 保留 flush 路径抛出语义(调用方自有 try/catch)
   }
 }
@@ -601,8 +595,9 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
     const userIntent = editorFocusPulse !== handledFocusPulseRef.current;
     let editorPanel = api.getPanel(editorGroupId);
     if (!editorPanel) {
-      // 活动组在 popout 子窗时补建在主窗(VSCode:从主窗打开文件落在主窗),不落进用户看不到的子窗。
-      const position = mainWindowAddPosition(api);
+      // 活动组在 popout 子窗时补建在主窗(VSCode:从主窗打开文件落在主窗),不落进用户看不到的子窗;主窗已有别的编辑器组
+      // 面板 → 拆分在其右侧(会话恢复出的组布局里还没有面板时,不叠成同一 dock 组的标签)。
+      const position = editorGroupPanelAddPosition(api, editorGroupId);
       const options = {
         id: editorGroupId,
         component: 'editor',

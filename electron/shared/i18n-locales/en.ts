@@ -1242,6 +1242,7 @@ export const en = {
   'errors.dock.layout_restore_failed': 'Failed to restore panel layout; reset to default',
   // a11y(A132):feedback when persisting the dock layout fails (changes may be lost on restart).
   'errors.dock.layout_save_failed': 'Failed to save panel layout',
+  'errors.explorer.session_save_failed': 'Failed to save workspace state',
   'errors.folder.move_failed': 'Could not move “{name}”: {message}',
   'errors.folder.paste_failed': 'Could not paste “{name}”: {message}',
   'errors.folder.copy_failed': 'Could not copy “{name}”: {message}',

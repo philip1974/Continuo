@@ -1209,6 +1209,7 @@ export const ko: Record<TranslationKey, string> = {
   'errors.terminal.sessions_restore_failed': '터미널 세션 복원 실패',
   'errors.dock.layout_restore_failed': '패널 레이아웃 복원 실패; 기본값으로 초기화됨',
   'errors.dock.layout_save_failed': '패널 레이아웃 저장 실패',
+  'errors.explorer.session_save_failed': '작업 영역 상태 저장 실패',
   'errors.folder.move_failed': "'{name}'을(를) 이동할 수 없습니다: {message}",
   'errors.folder.paste_failed': "'{name}'을(를) 붙여넣을 수 없습니다: {message}",
   'errors.folder.copy_failed': "'{name}'을(를) 복사할 수 없습니다: {message}",

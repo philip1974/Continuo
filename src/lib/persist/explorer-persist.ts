@@ -84,6 +84,7 @@ import {
   type PersistedEditorViewState,
 } from '@/panels/Editor/editor-view-state-cache';
 import { notifyIfFailed } from '@/notifications/notify-thrown-error';
+import { createSaveFailureNotifier } from './save-failure-notify';
 import { readEncodingOf } from '@/panels/Editor/editor-encoding';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
@@ -769,6 +770,10 @@ function isExplorerSnapshot(v: unknown): v is ExplorerSnapshot {
 // 每个 renderer 是独立 JS context,各窗只持有/flush 自己的段。
 let activeFlush: (() => Promise<void>) | null = null;
 
+// 会话写盘失败(!ok / reject)不再只 console.warn:用户不知道打开的文件 / 组没存上,重启后标签丢失。
+// 与 dock 布局写盘失败同一限流提示(5s 内一次,写成功后重置)。
+const sessionSaveFailure = createSaveFailureNotifier('errors.explorer.session_save_failed');
+
 /**
  * 立即把 explorer / editor 段落盘,绕过 300ms debounce。供关窗 / 退出的
  * flush-request 调用 —— 否则关窗前 debounce 窗口内的 workspace 切换、tab
@@ -922,15 +927,18 @@ export async function initExplorerPersistence(
         }
         const w = await api.write(snap);
         if (w.ok) {
+          sessionSaveFailure.succeeded();
           lastSnap = snap;
           lastWrittenSnapshotPayload = serializedSnap;
           savedStoreVersion = version;
           savedViewStateGen = viewGen;
         } else {
           console.warn('[explorer-persist] write failed', w.code, w.message);
+          sessionSaveFailure.failed();
         }
       } catch (err) {
         console.warn('[explorer-persist] write threw', err);
+        sessionSaveFailure.failed();
       }
     });
     return writeChain;
