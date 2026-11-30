@@ -210,6 +210,26 @@ describe('通知 toast 内焦点环 ≥ 3:1(四主题 × 四等级)', () => {
   }
 });
 
+// 实心填充控件(主按钮 / 开关打开 / 已勾选复选框 = --md-primary 填充)的焦点环:环色对填充 ≥ 3:1,否则环必须画在外侧
+//(outline-offset ≥ 2px,落在 surface 上,对 surface ≥ 3:1 由上面的 UI 边界用例守护)。
+describe('高对比度:焦点色对实心填充 ≥ 3:1 或环在外侧', () => {
+  const css = HC_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  const offsetFor = (needle: string): number => {
+    const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(
+      (m) => m[1]!.includes(needle) && m[1]!.includes(':focus-visible') && !/:not\([^)]*\.wm-button/.test(m[1]!) && /outline-offset/.test(m[2]!),
+    );
+    return Number(rule?.[2]!.match(/outline-offset:\s*(-?\d+)px/)?.[1] ?? -Infinity);
+  };
+  for (const [theme, p] of Object.entries(HC)) {
+    it(`${theme}:focus-ring 对 primary 填充不足 3:1 时,主按钮 / 开关 / 复选框 / 单选框焦点环在外侧`, () => {
+      if (contrastRatio(tok(p, 'focus-ring'), tok(p, 'primary')) >= 3) return;
+      for (const needle of ['.wm-button', '.wm-switch', 'input[type="checkbox"]', 'input[type="radio"]']) {
+        expect(offsetFor(needle), `${theme} ${needle}`).toBeGreaterThanOrEqual(2);
+      }
+    });
+  }
+});
+
 describe('HC 专有边框规则(high-contrast.css)', () => {
   const rules = [...HC_CSS.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{[^{}]*\}/g)].map((m) => m[1]!.trim());
 

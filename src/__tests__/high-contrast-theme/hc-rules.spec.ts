@@ -83,6 +83,20 @@ describe('HC:Milkdown 分隔线 / 引用', () => {
   });
 });
 
+describe('HC:实心填充控件的键盘焦点环画在外侧(VSCode button / checkbox outline-offset: 2px)', () => {
+  const SOLID = ['.wm-button', '.wm-switch', 'input[type="checkbox"]', 'input[type="radio"]', 'button.bg-accent'];
+  it('主按钮 / 开关 / 复选框 / 单选框 / 实心强调色按钮:2px solid focus-ring,offset 2px', () => {
+    const body = bodyOf(`:is(${SOLID.join(', ')}):focus-visible`);
+    expect(body).toMatch(/outline: 2px solid var\(--md-focus-ring\)/);
+    expect(body).toMatch(/outline-offset: 2px/);
+  });
+  it('通用内嵌焦点规则排除这些控件(不靠特异性互相覆盖)', () => {
+    const inset = RULES.filter((r) => /outline-offset: -2px/.test(r.body) && r.selectors.some((s) => s.endsWith(':focus-visible') && s.includes('input')));
+    expect(inset.length).toBe(1);
+    for (const sel of SOLID) expect(inset[0]!.selectors[0], sel).toContain(sel);
+  });
+});
+
 describe('HC:dock tab 键盘焦点', () => {
   it('::after 焦点框 2px,内层 role=tab 的选中轮廓让位(不叠双层)', () => {
     expect(bodyOf('.dockview-theme-abyss .dv-tab:has(:focus-visible)::after')).toMatch(/outline-width: 2px !important/);

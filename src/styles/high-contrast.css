@@ -40,11 +40,28 @@
   outline-offset: -1px;
 }
 
-/* ── 键盘焦点:2px solid focusBorder(选中项获焦也比单纯选中更粗)。dock tab 的焦点由 dockview.css 的 ::after 画,不叠第二层。 */
+/* ── 键盘焦点:2px solid focusBorder(选中项获焦也比单纯选中更粗)。dock tab 的焦点由 dockview.css 的 ::after 画,不叠第二层。
+ * 列表项 / tab / 输入框等画在内侧(VSCode 列表焦点 outline-offset 负值,不被滚动容器裁掉);实心填充控件见下一条。 */
 :root:is(.hc-black, .hc-light)
-  :is(button, a[href], [tabindex]:not([tabindex="-1"]), summary, input, textarea, select):not(.dv-tab [role="tab"]):focus-visible {
+  :is(button, a[href], [tabindex]:not([tabindex="-1"]), summary, input, textarea, select):not(
+    .dv-tab [role="tab"],
+    .wm-button,
+    .wm-switch,
+    input[type="checkbox"],
+    input[type="radio"],
+    button.bg-accent
+  ):focus-visible {
   outline: 2px solid var(--md-focus-ring);
   outline-offset: -2px;
+}
+/* 实心填充控件(design Button / Switch、原生复选框 / 单选框、实心强调色底的原生按钮如市场选中标签):焦点环画在外侧。
+ * focusBorder 叠在 primary 填充上只有 1.24:1(hcDark #f38518 / #f9a03f)/ 1.64:1(hcLight #006bbd / #0f4a85);
+ * 外侧环落在背景上(≥ 3:1)。同 VSCode .monaco-text-button:focus 与 input[type="checkbox"]:focus 的 outline-offset: 2px
+ *(src/vs/base/browser/ui/button/button.css、src/vs/workbench/browser/media/style.css)。 */
+:root:is(.hc-black, .hc-light)
+  :is(.wm-button, .wm-switch, input[type="checkbox"], input[type="radio"], button.bg-accent):focus-visible {
+  outline: 2px solid var(--md-focus-ring);
+  outline-offset: 2px;
 }
 
 /* ── 控件边框 = contrastBorder(input.border / dropdown.border / button.border / button.secondaryBorder / checkbox.border)。 */
