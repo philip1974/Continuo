@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+// 真实 Crepe(jsdom):编辑模式里的结构性编辑保存后,读回的结构与编辑器里一致(第九十一轮审计 B 组)。见同目录 README.md。
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Node as PmNode } from '@milkdown/kit/prose/model';
+import { equivalentBlock } from '../../panels/Editor/milkdown-source-blocks';
+import { closeAll, key, open, paste, posOf, setSel, typeText, type Opened } from './harness';
+
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
+  useSettingValue: <T,>(_id: string, fallback: T) => fallback,
+}));
+
+afterEach(closeAll);
+
+/** 保存结果读回与编辑器文档等价、没有报告写不出;返回保存结果与读回的文档。 */
+function save(o: Opened): { out: string; back: PmNode } {
+  const out = o.crepe.getMarkdown();
+  const back = o.parse(out);
+  expect(equivalentBlock(back, o.view.state.doc), `读回与编辑器不同:\n${out}`).toBe(true);
+  expect(o.blocks.lossy(), out).toBe(false);
+  return { out, back };
+}
+
+/** 节点里所有子孙节点的类型名(先序)。 */
+function types(node: PmNode): string[] {
+  const out: string[] = [];
+  node.descendants((n) => {
+    out.push(n.type.name);
+  });
+  return out;
+}
+
+function deleteWord(o: Opened, word: string): void {
+  setSel(o.view, posOf(o.view, word), posOf(o.view, word, true));
+  key(o.view, 'Backspace');
+  key(o.view, 'Backspace');
+}
+
+describe('紧凑列表项里的空子项 / 多块(B 组 1 / 2):保存后父项不变标题、子列表不并进父段落', () => {
+  it.each([
+    ['无序', '# Notes\n\n- parent\n  - child\n- other\n'],
+    ['有序', '1. parent\n   1. child\n   2. child2\n2. other\n'],
+    ['任务', '- [ ] parent\n  - [ ] child\n'],
+  ])('%s:首个子项开头回车(空的首个子项)', async (_label, doc) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'child'));
+    key(o.view, 'Enter');
+    const { out, back } = save(o);
+    // 父项仍是「段落 + 子列表」,子列表首项为空;列表里没有标题、没有被并进父段落的硬换行
+    const list = back.lastChild!;
+    expect(list.firstChild!.child(1).type.name).toMatch(/_list$/);
+    expect(types(list)).not.toContain('heading');
+    expect(types(list)).not.toContain('hardbreak');
+    expect(out).toMatch(/parent\n\n {2,3}(?:-|1\.)\n/);
+  });
+
+  it('列表项末尾回车再 Tab(新建空子项)', async () => {
+    const o = await open('- parent\n- other\n');
+    setSel(o.view, posOf(o.view, 'parent', true));
+    key(o.view, 'Enter');
+    key(o.view, 'Tab');
+    const { back } = save(o);
+    expect(types(back)).not.toContain('heading');
+    expect(back.firstChild!.childCount).toBe(2);
+  });
+
+  it('删空嵌套有序列表唯一子项的文字:读回仍是子列表(不成父段落的续行)', async () => {
+    const o = await open('- parent\n  1. x\n');
+    setSel(o.view, posOf(o.view, 'x'), posOf(o.view, 'x', true));
+    key(o.view, 'Backspace');
+    const { back } = save(o);
+    expect(types(back)).toContain('ordered_list');
+  });
+
+  it.each([
+    ['段落 + 表格 + 段落', ' x\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nafter table', 'table'],
+    ['段落 + 分隔线 + 段落', 'more\n\n---\n\nafter', 'hr'],
+    ['段落 + 起始非 1 的有序列表', 'text\n\n3. three\n4. four', 'ordered_list'],
+  ])('往紧凑列表项粘贴 %s', async (_label, text, kind) => {
+    const o = await open('- item\n- two\n');
+    setSel(o.view, posOf(o.view, 'item', true));
+    paste(o.view, { text });
+    expect(types(o.view.state.doc)).toContain(kind);
+    const { back } = save(o);
+    expect(types(back)).toContain(kind);
+    expect(types(back)).not.toContain('heading');
+    if (kind === 'table') {
+      let rows = 0;
+      back.descendants((n) => {
+        if (n.type.name === 'table') rows = n.childCount;
+      });
+      expect(rows).toBe(2);
+    }
+    if (kind === 'ordered_list') {
+      let order = 0;
+      back.descendants((n) => {
+        if (n.type.name === 'ordered_list') order = Number(n.attrs.order);
+      });
+      expect(order).toBe(3);
+    }
+  });
+
+  it('能打断段落的子块照旧紧凑:子列表里改字不补空行', async () => {
+    const o = await open('- parent\n  - child\n- other\n');
+    setSel(o.view, posOf(o.view, 'child', true));
+    typeText(o.view, 'x');
+    expect(save(o).out).toBe('- parent\n  - childx\n- other\n');
+  });
+});
+
+describe('自动链接里不加转义(B 组 3):含 `$` / 反引号的裸链接所在段落拆段后 href 不变', () => {
+  it.each([
+    ['https://exam$ple.com/p', ' and `$x` code'],
+    ['https://example.com/a`b', ' cost $5 and $x$'],
+    ['https://example.com/a$b', ' and `$x` code'],
+  ])('%s', async (url, tail) => {
+    const o = await open(`First part. Bare ${url} link${tail}\n`);
+    setSel(o.view, posOf(o.view, 'First part.', true));
+    key(o.view, 'Enter');
+    const { out, back } = save(o);
+    const hrefs: string[] = [];
+    back.descendants((n) => {
+      for (const m of n.marks) if (m.type.name === 'link') hrefs.push(String(m.attrs.href));
+    });
+    expect(hrefs).toEqual([url]);
+    expect(out).not.toMatch(/<[^>]*\\[^>]*>/);
+  });
+});
+
+describe('HTML 块所在行末打字(B 组 4)', () => {
+  it('打的字与 HTML 块之间写空行,不并进原始 HTML', async () => {
+    const o = await open('<div align="center">\n  <b>hi</b>\n</div>\n\npara\n');
+    let pos = -1;
+    o.view.state.doc.descendants((n, p) => {
+      if (n.type.name === 'html' && pos < 0) pos = p + n.nodeSize;
+    });
+    setSel(o.view, pos);
+    typeText(o.view, 'typed');
+    const { out, back } = save(o);
+    expect(out).toBe('<div align="center">\n  <b>hi</b>\n</div>\n\ntyped\n\npara\n');
+    expect(back.firstChild!.firstChild!.attrs.value).toBe('<div align="center">\n  <b>hi</b>\n</div>');
+  });
+
+  it('行内 HTML(段中、类型 7)后打字照旧同段', async () => {
+    const o = await open('Inline <kbd>K</kbd> html\n');
+    setSel(o.view, posOf(o.view, 'html', true));
+    typeText(o.view, 'x');
+    expect(save(o).out).toBe('Inline <kbd>K</kbd> htmlx\n');
+  });
+});
+
+describe('相邻规则只在确有必要时改写(B 组 5)', () => {
+  it('列表与未编辑的 ~~~ 围栏代码块变成相邻(全文风格是 ``` 围栏):两块都逐字节不变', async () => {
+    const o = await open('```js\nx\n```\n\n- a\n- b\n\nmid\n\n~~~\ntilde\n~~~\n');
+    deleteWord(o, 'mid');
+    expect(save(o).out).toBe('```js\nx\n```\n\n- a\n- b\n\n~~~\ntilde\n~~~\n');
+  });
+
+  it('符号不同的两个原样列表变成相邻:都原样', async () => {
+    const o = await open('- a\n- b\n\nmid\n\n+ c\n+ d\n');
+    deleteWord(o, 'mid');
+    expect(save(o).out).toBe('- a\n- b\n\n+ c\n+ d\n');
+  });
+
+  it('新列表挨着原样的松散列表:原样列表不动(不补空行),新列表换用别的符号,读回仍是两个列表', async () => {
+    const o = await open('intro\n\nmid\n\n- loose\n\n- list\n');
+    const list = o.parse('- p1\n- p2\n').firstChild!;
+    let from = -1;
+    let to = -1;
+    o.view.state.doc.forEach((n, p) => {
+      if (n.textContent === 'mid') [from, to] = [p, p + n.nodeSize];
+    });
+    o.view.dispatch(o.view.state.tr.replaceWith(from, to, list));
+    const { out, back } = save(o);
+    expect(out).toBe('intro\n\n* p1\n* p2\n\n- loose\n\n- list\n');
+    expect(back.childCount).toBe(3);
+  });
+
+  it('同符号的两个原样列表变成相邻:仍按 remark 换用符号(否则合并成一个列表)', async () => {
+    const o = await open('- a\n\nmid\n\n- c\n');
+    deleteWord(o, 'mid');
+    expect(save(o).back.childCount).toBe(2);
+  });
+});
+
+describe('安全网:没有等价写法就报告写不出,不静默采用', () => {
+  it('equivalentBlock 递归比较结构与关键属性,只放过写不出的差别', async () => {
+    const o = await open('x\n');
+    const eq = (a: string, b: string): boolean => equivalentBlock(o.parse(a), o.parse(b));
+    expect(eq('[a](https://x.y/1)\n', '[a](https://x.y/2)\n')).toBe(false); // 链接 href
+    expect(eq('- a\n  - b\n', '- a\n- b\n')).toBe(false); // 子列表变成兄弟项
+    expect(eq('- a\n  - b\n', '- a\n  b\n')).toBe(false); // 子列表并进父段落
+    expect(eq('3. a\n', '1. a\n')).toBe(false); // 有序列表起始号
+    expect(eq('| a |\n|---|\n| 1 |\n', '| a |\n|---|\n| 1 |\n| 2 |\n')).toBe(false); // 表格行数
+    expect(eq('<div>\nx\n</div>\n', '<div>\ny\n</div>\n')).toBe(false); // HTML 块内容
+    expect(eq('- a\n- b\n', '- a\n\n- b\n')).toBe(true); // 松紧写不出差别
+  });
+
+  it('被改动的块没有等价写法:写回该块原文并报告写不出,其余块照旧', async () => {
+    const o = await open('a\n\nb\n');
+    const schema = o.view.state.schema;
+    let from = -1;
+    let to = -1;
+    o.view.state.doc.forEach((n, p) => {
+      if (n.textContent === 'b') [from, to] = [p + 1, p + n.nodeSize - 1];
+    });
+    // 以空格开头的强调写不出(`* y*` 不是强调)
+    o.view.dispatch(o.view.state.tr.replaceWith(from, to, [schema.text('x'), schema.text(' y', [schema.marks.emphasis!.create()])]));
+    expect(o.crepe.getMarkdown()).toBe('a\n\nb\n');
+    expect(o.blocks.lossy()).toBe(true);
+  });
+});

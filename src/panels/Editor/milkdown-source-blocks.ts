@@ -10,11 +10,13 @@
 //   每块按其原文块自己的写法序列化(列表符号、编号、标题、围栏……);列表逐项、表格逐行再找原文(未改的项 / 行原样,改动的
 //   项按原列表的符号与编号写、改动的行按原表格的竖线 / 空格 / 对齐写,分隔行列数与对齐未变则原样),拼好后用同一解析器
 //   试解析,结构与当前块不同就退回 remark。其余情形(拆分 / 合并 / 插入)整段走 remark,块间写一个空行。
-//  - 所有写法试解析都与当前块不同时,先取块结构不变(块数、类型、表格行列数)的写法;被改动的表格连结构都保不住 → 写回该表原文
-//   (不写出拆断 / 合并表格行的源码),并报告「有改动没能写出」(lossy(),MilkdownEditor 据此保持未保存并提示)。分隔行沿用原文
+//  - 所有写法试解析都与当前块不同时,只取与当前块等价(递归比较结构、属性与文字,只放过 Markdown 写不出的差别,见 equivalentBlock)
+//   的写法;都不等价 → 写回该块原文(不写出拆断表格行、改了列表结构 / 链接地址的源码;整段走 remark 的新块没有原文,照写),
+//   并报告「有改动没能写出」(lossy(),MilkdownEditor 据此保持未保存并提示)。分隔行沿用原文
 //   (`---` 不变成 `-`):列数与对齐未变 → 整行;插入 / 删除列 → 未变的列逐列沿用(按表头配列),新列 `---`。整段走 remark 的块里
 //   的表格(表格改动 + 前后有块移动 / 插入)同样对上原文里的表格按其写法写。
-//  - 两个列表(或列表与代码块)变成相邻而原文不相邻时并入 remark 那一段(原样拼接会让它们合并成一个列表)。原文最后一块是
+//  - 两个会合并的列表(同种符号)或列表与缩进代码块变成相邻而原文不相邻时并入 remark 那一段(原样拼接会让它们合并成一个列表;
+//   符号不同的列表、围栏代码块原样)。原文最后一块是
 //   没闭合的围栏代码块且后面又有块时也不原样写(它会吞掉后面的内容)。
 //  - 嵌套更深的结构(列表项里的子列表、引用里的块)不再逐层原样:所在列表项 / 引用被改动时按风格推断重写(见 milkdown-markdown-style)。
 //  - 行尾:原文件所有换行都是 CRLF(与 CodeEditor 同口径,detectLineEnding)→ 输出统一成 CRLF。
@@ -33,7 +35,7 @@ import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
 import { Fragment, type Node as PmNode } from '@milkdown/kit/prose/model';
 import { $remark } from '@milkdown/kit/utils';
 import { convertLineEndings, detectLineEnding } from './editor-encoding';
-import { inferMarkdownStyleParts, type MarkdownStyle } from './milkdown-markdown-style';
+import { inferMarkdownStyleParts, startsHtmlBlock, type MarkdownStyle } from './milkdown-markdown-style';
 import { splitTableRow } from './milkdown-roundtrip-safety';
 
 interface MdNode {
@@ -189,6 +191,12 @@ function isList(node: PmNode): boolean {
   return node.type.name === 'bullet_list' || node.type.name === 'ordered_list';
 }
 
+/** 列表源码的首项符号(`-` / `*` / `+` / 有序的 `.` / `)`):相同符号的两个列表相邻即合并成一个(CommonMark 5.3)。 */
+function listMarker(text: string): string {
+  const m = /^[ \t]*(?:([-*+])|\d{1,9}([.)]))/.exec(text);
+  return m ? (m[1] ?? `1${m[2]}`) : '';
+}
+
 /** 没闭合的围栏代码块 / `$$` 公式块(延伸到文末):后面再接块时不能原样写。 */
 function isOpenEnded(source: string, block: SourceBlock): boolean {
   if (block.md.type !== 'code') return false;
@@ -202,8 +210,10 @@ function isOpenEnded(source: string, block: SourceBlock): boolean {
 }
 
 interface Serializers {
-  /** 若干块按全文风格走 remark(无末尾换行)。 */
-  run(nodes: readonly PmNode[]): string;
+  /** 若干块按全文风格走 remark(无末尾换行);`avoid`:无序列表不用的符号(挨着的原样列表用着,同符号会合并)。 */
+  run(nodes: readonly PmNode[], avoid?: ReadonlySet<string>): string;
+  /** 代码块走 remark 会写成缩进代码块(全文风格是缩进代码、没有语言):紧跟在列表后会并进列表项。 */
+  indented(node: PmNode): boolean;
   /** 一个被改动的块,按其原文块的写法(无末尾换行)。 */
   one(node: PmNode, counterpart: SourceBlock): string;
   /** 整段走 remark 的段里的一张表格,按原文里一张被改动的表格的写法(未改的行原样、分隔行沿用);写不出 → null。 */
@@ -214,8 +224,8 @@ interface Serializers {
  * 整段走 remark 的块(拆分 / 合并 / 插入 / 移动):其中的表格依次对上原文里没有原样写出的表格(`tables`,按原文顺序,取用即移出),
  * 按其写法写(分隔行 `---` 不变成 `-`、未改的行原样);其余块照旧整段走 remark,块间一个空行(表格与前后的块之间本就是空行)。
  */
-function serializeRun(run: readonly PmNode[], tables: SourceBlock[], ser: Serializers): string {
-  if (tables.length === 0 || !run.some((node) => node.type.name === 'table')) return ser.run(run);
+function serializeRun(run: readonly PmNode[], tables: SourceBlock[], ser: Serializers, avoid: ReadonlySet<string>): string {
+  if (tables.length === 0 || !run.some((node) => node.type.name === 'table')) return ser.run(run, avoid);
   const pieces: string[] = [];
   let seg: PmNode[] = [];
   for (const node of run) {
@@ -225,11 +235,11 @@ function serializeRun(run: readonly PmNode[], tables: SourceBlock[], ser: Serial
       seg.push(node);
       continue;
     }
-    if (seg.length > 0) pieces.push(ser.run(seg));
+    if (seg.length > 0) pieces.push(ser.run(seg, avoid));
     seg = [];
     pieces.push(out);
   }
-  if (seg.length > 0) pieces.push(ser.run(seg));
+  if (seg.length > 0) pieces.push(ser.run(seg, avoid));
   return pieces.join('\n\n');
 }
 
@@ -243,18 +253,49 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
   for (let k = 0; k < kids.length - 1; k += 1) {
     if (orig[k] === n - 1 && isOpenEnded(source, blocks[n - 1]!)) orig[k] = -1;
   }
-  // 原文不相邻的两个列表 / 列表与代码块:并入 remark 那一段(由它决定换用列表符号等)
+  // 原文不相邻、原样拼接会合并的两个列表(同种同符号)/ 列表与缩进代码块:并入 remark 那一段(由它决定换用列表符号等)。
+  // 原样的无序列表挨着整段走 remark 的无序列表:不并入,那一段改用别的符号(avoid);围栏代码块、符号不同的列表原样
+  const sourceOf = (i: number): string => source.slice(blocks[i]!.from, blocks[i]!.to);
+  /** 第 k-1、k 块原样拼接会合并:true;不会:false;字符串 = 改写的一侧须避开的符号(另一侧是原样的无序列表)。 */
+  const merges = (k: number): boolean | string => {
+    const a = orig[k - 1]!;
+    const b = orig[k]!;
+    const left = kids[k - 1]!;
+    const right = kids[k]!;
+    if (!isList(left)) return false;
+    if (right.type.name === 'code_block') return b < 0 ? ser.indented(right) : !/^ {0,3}(?:`{3,}|~{3,}|\${2,})/.test(sourceOf(b));
+    if (!isList(right) || left.type !== right.type) return false;
+    if (a >= 0 && b >= 0) return listMarker(sourceOf(a)) === listMarker(sourceOf(b));
+    return left.type.name === 'bullet_list' ? listMarker(sourceOf(a >= 0 ? a : b)) : true;
+  };
+  let avoid = new Map<number, Set<string>>();
   for (let changed = true; changed; ) {
     changed = false;
+    avoid = new Map();
     for (let k = 1; k < kids.length; k += 1) {
       const a = orig[k - 1]!;
       const b = orig[k]!;
       if ((a >= 0 && b === a + 1) || (a < 0 && b < 0)) continue;
-      if (isList(kids[k - 1]!) && (isList(kids[k]!) || kids[k]!.type.name === 'code_block')) {
+      const m = merges(k);
+      if (m === true) {
         orig[k - 1] = -1;
         orig[k] = -1;
         changed = true;
+      } else if (typeof m === 'string') {
+        const r = a < 0 ? k - 1 : k;
+        avoid.set(r, (avoid.get(r) ?? new Set()).add(m));
       }
+    }
+    // 一段两头都挨着符号不同的原样无序列表:剩不下 bullet 与 bulletOther 两个可用符号 → 照旧并入
+    for (let s = 0; !changed && s < kids.length; s += 1) {
+      if (orig[s]! >= 0 || (s > 0 && orig[s - 1]! < 0)) continue;
+      let e = s;
+      const union = new Set<string>();
+      for (; e < kids.length && orig[e]! < 0; e += 1) avoid.get(e)?.forEach((m) => union.add(m));
+      if (union.size < 2) continue;
+      if (s > 0 && isList(kids[s - 1]!)) orig[s - 1] = -1;
+      if (e < kids.length && isList(kids[e]!)) orig[e] = -1;
+      changed = true;
     }
   }
   // 原文里没有原样写出的表格(被改动 / 删除):整段走 remark 的表格按它们的写法写(见 serializeRun)
@@ -278,7 +319,9 @@ function assemble(bound: Bound, kids: readonly PmNode[], ser: Serializers): stri
       out += gaps[b]!;
     } else {
       out += a < 0 ? '' : '\n\n';
-      out += serializeRun(run, spareTables, ser);
+      const marks = new Set<string>();
+      for (let j = k; j < r; j += 1) avoid.get(j)?.forEach((m) => marks.add(m));
+      out += serializeRun(run, spareTables, ser, marks);
       // 原文没有块(空文件)→ 按 remark 以换行结尾;否则文末沿用原文(含「没有末尾换行」)
       out += b === n ? (n === 0 ? '\n' : gaps[n]!) : '\n\n';
     }
@@ -745,13 +788,141 @@ export function withTrimmedCells(node: PmNode): PmNode {
   return changed ? node.copy(Fragment.fromArray(rows)) : node;
 }
 
-/** 块结构相同:类型相同;表格还要行数、各行格数相同。 */
-function sameShape(a: PmNode, b: PmNode): boolean {
-  if (a.type !== b.type) return false;
-  if (a.type.name !== 'table') return true;
-  if (a.childCount !== b.childCount) return false;
-  for (let i = 0; i < a.childCount; i += 1) if (a.child(i).childCount !== b.child(i).childCount) return false;
-  return true;
+// ---------------------------------------------------------------------------------------------------------------------
+// 等价:写不进 Markdown 的差别之外完全相同
+
+/** 写不进 Markdown 的属性:列表 / 列表项松紧(紧凑项里的两块之间必须空行,见 milkdown-markdown-style joinTightItem)等。 */
+const UNWRITABLE_ATTRS: Readonly<Record<string, readonly string[]>> = {
+  heading: ['id'],
+  bullet_list: ['spread'],
+  ordered_list: ['spread'],
+  list_item: ['label', 'listType', 'spread'],
+  code_block: ['math'], // 另按 codeMathKey 比
+  math_inline: ['raw'], // 公式原文(未改的公式按原文写),不是内容
+  table_cell: ['alignment'], // 对齐只由分隔行(按表头格)决定,数据格各自的对齐写不出
+};
+
+/**
+ * 列表项的任务框写不出:GFM 的 `[ ]` 只能在项的首段开头(项为空 / 首块不是有内容的段落时无处可写);有序列表的任务项 Milkdown
+ * 序列化本就丢勾选框(见 editor-milkdown-roundtrip-verbatim README「退回风格推断的结构」)。
+ */
+function checkedUnwritable(item: PmNode, ordered: boolean): boolean {
+  const first = item.firstChild;
+  return ordered || !first || first.type.name !== 'paragraph' || inlineKids(first).length === 0;
+}
+
+/** 代码块写成 `$$` 公式块还是代码块(math:null = 编辑器里新建,按语言)与公式块开栏行之后的文字。 */
+function codeMathKey(node: PmNode): string {
+  const math = node.attrs.math as { meta?: string | null } | false | null;
+  const isMath = String(node.attrs.language ?? '').toLowerCase() === 'latex' && math !== false;
+  return isMath ? `math:${math?.meta ?? ''}` : 'code';
+}
+
+/** 段首 HTML 块后面还有行内内容:写出时之间空行(见 milkdown-markdown-style htmlMarkdown),比较时按两段看。 */
+function splitHtmlBlockParagraph(node: PmNode): PmNode[] {
+  if (node.type.name !== 'paragraph' || node.childCount < 2) return [node];
+  const first = node.firstChild!;
+  if (first.type.name !== 'html' || !startsHtmlBlock(String(first.attrs.value ?? ''))) return [node];
+  return [node.copy(Fragment.from(first)), node.copy(node.content.cut(first.nodeSize))];
+}
+
+/** 容器的子块(去掉空段落 —— 含只剩空白 / 硬换行的、拆开段首 HTML 块)。 */
+function flowKids(nodes: readonly PmNode[]): PmNode[] {
+  return nodes.filter((n) => !(n.type.name === 'paragraph' && inlineKids(n).length === 0)).flatMap(splitHtmlBlockParagraph);
+}
+
+/**
+ * 文字块的行内内容:脚注引用按其写法 `[^label]` 当文字(被比较的块单独解析时没有文档里的脚注定义,引用读回成文字),相邻同标记的
+ * 文字合并;去掉首尾硬换行与首尾空白(Markdown 写不出:段首空白被解析器去掉、段末 `\` 是字面反斜杠)。`flat`:不能换行的结构
+ *(表格单元格、标题)里换行 / 硬换行写成空格(见 withSingleLineCells、milkdown-markdown-style hardBreak),按空格比。
+ */
+function inlineKids(node: PmNode, flat = false): PmNode[] {
+  const schema = node.type.schema;
+  const kids: PmNode[] = [];
+  const push = (n: PmNode): void => {
+    const prev = kids[kids.length - 1];
+    if (prev?.isText && n.isText && prev.sameMarkup(n)) kids[kids.length - 1] = schema.text(prev.text! + n.text!, n.marks);
+    else kids.push(n);
+  };
+  node.forEach((c) => {
+    if (c.type.name === 'footnote_reference') push(schema.text(`[^${String(c.attrs.label ?? '')}]`, c.marks));
+    else if (flat && c.type.name === 'hardbreak') push(schema.text(' ', c.marks));
+    else if (!c.isText || !/[\r\n]/.test(c.text!)) push(c);
+    else if (flat) push(schema.text(c.text!.replace(/[ \t]*(?:\r\n|\r|\n)[ \t]*/g, ' '), c.marks));
+    else {
+      // 文字里的换行写出来是软换行(Milkdown 解析成 isInline 的 hardbreak)
+      c.text!.split(/\r\n|\r|\n/).forEach((piece, i) => {
+        if (i > 0) push(schema.nodes.hardbreak!.create({ isInline: true }, null, c.marks));
+        if (piece !== '') push(schema.text(piece, c.marks));
+      });
+    }
+  });
+  const trim = (i: number, re: RegExp): void => {
+    const c = kids[i]!;
+    const text = c.text!.replace(re, '');
+    if (text === '') kids.splice(i, 1);
+    else kids[i] = schema.text(text, c.marks);
+  };
+  for (let changed = true; changed && kids.length > 0; ) {
+    changed = false;
+    if (kids[0]!.type.name === 'hardbreak') {
+      kids.shift();
+      changed = true;
+    } else if (kids[0]!.isText && /^[ \t]/.test(kids[0]!.text!)) {
+      trim(0, /^[ \t]+/);
+      changed = true;
+    }
+  }
+  for (let changed = true; changed && kids.length > 0; ) {
+    changed = false;
+    const l = kids.length - 1;
+    if (kids[l]!.type.name === 'hardbreak') {
+      kids.pop();
+      changed = true;
+    } else if (kids[l]!.isText && /[ \t]$/.test(kids[l]!.text!)) {
+      trim(l, /[ \t]+$/);
+      changed = true;
+    }
+  }
+  return kids;
+}
+
+/**
+ * 两个块写成 Markdown 等价:递归比较类型、属性(含链接 href、有序列表起始号、表头对齐、HTML 内容……)、标记与文字,只放过
+ * Markdown 写不出的差别(UNWRITABLE_ATTRS、写不出的任务框、文字块首尾空白 / 硬换行、空段落、段首 HTML 块后的内容另成一段、
+ * 文字里的换行 = 软换行、格内 / 标题里的换行 = 空格、脚注引用 = `[^label]`)。
+ * 安全网:被改动的块按各写法试解析,都不完全相同时只取与此等价的写法,否则当作写不出(不静默采用结构 / 文字变了的写法)。
+ */
+export function equivalentBlock(a: PmNode, b: PmNode): boolean {
+  return equivalentIn(a, b, false, false);
+}
+
+/** `inOrdered`:a / b 是有序列表的项;`inCell`:在表格单元格里。 */
+function equivalentIn(a: PmNode, b: PmNode, inOrdered: boolean, inCell: boolean): boolean {
+  if (a === b) return true;
+  if (a.type !== b.type || a.isText !== b.isText) return false;
+  if (a.isText) return a.text === b.text && a.marks.length === b.marks.length && a.marks.every((m, i) => m.eq(b.marks[i]!));
+  if (a.marks.length !== b.marks.length || a.marks.some((m, i) => !m.eq(b.marks[i]!))) return false;
+  const name = a.type.name;
+  const skip = UNWRITABLE_ATTRS[name];
+  for (const key of Object.keys(a.attrs)) {
+    if (skip?.includes(key)) continue;
+    if (name === 'list_item' && key === 'checked' && checkedUnwritable(a, inOrdered) && checkedUnwritable(b, inOrdered)) continue;
+    if (!attrEqual(a.attrs[key], b.attrs[key])) return false;
+  }
+  if (name === 'code_block' && codeMathKey(a) !== codeMathKey(b)) return false;
+  const cell = inCell || name === 'table_cell' || name === 'table_header';
+  const flat = cell || name === 'heading';
+  const ka = a.isTextblock ? inlineKids(a, flat) : flowKids(childrenOf(a));
+  const kb = b.isTextblock ? inlineKids(b, flat) : flowKids(childrenOf(b));
+  const ordered = name === 'ordered_list';
+  return ka.length === kb.length && ka.every((k, i) => equivalentIn(k, kb[i]!, ordered, cell));
+}
+
+function childrenOf(node: PmNode): PmNode[] {
+  const out: PmNode[] = [];
+  node.forEach((c) => out.push(c));
+  return out;
 }
 
 /**
@@ -812,17 +983,27 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: () 
     const kids = parseKids(markdown);
     return !!kids && kids.length === nodes.length && kids.every((kid, i) => sameBlock(kid, withTrimmedCells(nodes[i]!)));
   };
-  // 退一步:块结构相同(块数、类型、表格行列数),只是块内写法有出入
-  const sameShapeAll = (markdown: string, nodes: readonly PmNode[]): boolean => {
+  // 退一步:只差 Markdown 写不出的东西(见 equivalentBlock;如紧凑列表项里两块之间必须空行 → 该项成松散)
+  const equivalentAll = (markdown: string, nodes: readonly PmNode[]): boolean => {
     const kids = parseKids(markdown);
-    return !!kids && kids.length === nodes.length && kids.every((kid, i) => sameShape(kid, nodes[i]!));
+    if (!kids) return false;
+    const a = flowKids(kids);
+    const b = flowKids(nodes.map(withTrimmedCells));
+    return a.length === b.length && a.every((kid, i) => equivalentBlock(kid, b[i]!));
   };
   const roundTrips = (markdown: string, node: PmNode): boolean => roundTripsAll(markdown, [node]);
+  // 无序列表不用 avoid 里的符号:bullet 与 bulletOther(同段相邻列表交替用)都从其余符号里取,全文风格的符号优先
+  const bulletsAvoiding = (avoid: ReadonlySet<string> | undefined): Readonly<Record<string, unknown>> => {
+    if (!avoid || avoid.size === 0) return {};
+    const current = remark.data('settings')?.bullet;
+    const free = ['-', '*', '+'].filter((m) => !avoid.has(m)).sort((x, y) => Number(y === current) - Number(x === current));
+    return free.length >= 2 ? { bullet: free[0], bulletOther: free[1] } : {};
+  };
   const { source } = bound;
   return {
     // 拆分 / 合并 / 新建的块整段走 remark:同样试解析,不同则依次退回保留行内代码换行、保守写法(与 one 的安全网同口径;
     // 如拆段后新段里跨行的行内代码,remark 默认把其中的换行换成空格,行内代码的内容就变了)
-    run: (nodes) => {
+    run: (nodes, avoid) => withStyle(bulletsAvoiding(avoid), () => {
       const plain = write(nodes);
       if (roundTripsAll(plain, nodes)) return plain;
       const tried = [plain];
@@ -831,13 +1012,27 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: () 
         if (roundTripsAll(out, nodes)) return out;
         tried.push(out);
       }
-      // 都不完全相同:优先块结构不变的写法(表格不拆行 / 不并表)
-      return tried.find((out) => sameShapeAll(out, nodes)) ?? plain;
+      // 都不完全相同:取等价的写法;没有 → 这些块没有原文可退,照写但报告写不出(不静默采用,MilkdownEditor 保持未保存并提示)
+      const equivalent = tried.find((out) => equivalentAll(out, nodes));
+      if (equivalent !== undefined) return equivalent;
+      onLoss();
+      return plain;
+    }),
+    indented: (node) => {
+      // 与 mdast-util-to-markdown formatCodeAsIndented 同口径(`$$` 公式块不是代码块写法)
+      const v = node.textContent;
+      return (
+        remark.data('settings')?.fences === false &&
+        codeMathKey(node) === 'code' &&
+        !node.attrs.language &&
+        /[^ \r\n]/.test(v) &&
+        !/^[\t ]*(?:[\r\n]|$)|(?:^|[\r\n])[\t ]*$/.test(v)
+      );
     },
     one: (node, cp) => {
       const out = writeBlock(node, cp);
       if (out !== null) return out;
-      // 被改动的表格连结构都保不住:写回该表原文(会改变表格结构的源码把别的行一起拆断 / 并错,好过毁掉整张表)—— 编辑器里的
+      // 被改动的块怎么写都与编辑器里不等价(如表格行被拆断 / 并错、列表结构变了):写回该块原文 —— 编辑器里的
       // 这次改动没能落盘,报告出去(MilkdownEditor 据此保持未保存并提示,不把文档当作已保存)
       onLoss();
       return source.slice(cp.from, cp.to);
@@ -851,7 +1046,7 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: () 
     },
   };
 
-  /** 被改动的块按原文块的写法(见 one);表格连结构都保不住 → null,其余仍用原文写法。 */
+  /** 被改动的块按原文块的写法(见 one);没有与当前块等价的写法 → null。 */
   function writeBlock(node: PmNode, cp: SourceBlock): string | null {
     // 原文是不规整表格(某行格数 ≠ 表头;这类文档默认锁在源码模式,见 milkdown-roundtrip-safety):Milkdown 已把各行补齐到最宽
     // 一行,补的格不一定在行尾 —— 照写会让未改的行整行换列。只是被补了空格 → 原文;真改了 → 写不出,由调用方写回原文并报告
@@ -868,37 +1063,36 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: () 
     const map = isTable ? columnMap(cp.node, node) : [];
     const writeOne = (): string =>
       isTable ? keepDelimiterLine(write([node]), source.slice(cp.from, cp.to), map) : write([node]);
-    const styled = withStyle(style, () => {
+    // 按原文块写法:列表逐项 / 表格逐行沿用原文的写法(custom),与整块按块风格的写法(plain)
+    const tried = withStyle(style, () => {
       const plain = writeOne();
       const deep = isTable || isList(node);
-      if (!deep) return plain;
+      if (!deep) return [plain];
       if (cp.children === undefined) cp.children = pairLevel(cp.node, cp.md, source, cp.from, cp.to);
       const level = cp.children;
-      if (!level) return plain;
+      if (!level) return [plain];
       const custom = isTable
           ? serializeTable(source, level, node, plain, map)
           : serializeList(cp, level, node, source, (list) => write([list]));
-      return custom !== null && custom !== plain && roundTrips(custom, node) ? custom : plain;
+      return custom !== null && custom !== plain ? [custom, plain] : [plain];
     });
-    if (roundTrips(styled, node)) return styled;
+    const exact = tried.find((out) => roundTrips(out, node));
+    if (exact !== undefined) return exact;
     // 安全网:按原文写法(块风格推断、裸链接、`$` 不转义……)写出的块解析回来与当前块不同 → 依次退回:同写法但保留行内代码里的
-    // 换行、全文风格的 remark 默认写法、保守写法(`<url>`、`$` 与反引号一律转义;再加保留换行);都不完全相同 → 取第一个块结构
-    // 不变的写法(块数、类型、表格行列数相同);连结构都变了:表格 → null(由调用方处理),其余仍用原文写法
+    // 换行、全文风格的 remark 默认写法、保守写法(`<url>`、`$` 与反引号一律转义;再加保留换行);都不完全相同 → 取第一个与当前块
+    // 等价的写法(只差 Markdown 写不出的东西,见 equivalentBlock);都不等价 → null(由调用方写回原文并报告写不出)
     const fallbacks: ReadonlyArray<Readonly<Record<string, unknown>>> = [
       { ...style, continuoInlineCodeEol: 'keep' },
       {},
       SAFE_STYLE,
       { ...SAFE_STYLE, continuoInlineCodeEol: 'keep' },
     ];
-    const tried = [styled];
     for (const fallback of fallbacks) {
       const out = withStyle(fallback, writeOne);
       if (roundTrips(out, node)) return out;
       tried.push(out);
     }
-    const shaped = tried.find((out) => sameShapeAll(out, [node]));
-    if (shaped !== undefined) return shaped;
-    return isTable ? null : styled;
+    return tried.find((out) => equivalentAll(out, [node])) ?? null;
   }
 }
 

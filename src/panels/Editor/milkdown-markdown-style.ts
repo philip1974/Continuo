@@ -437,10 +437,87 @@ const markdownStylePlugin = $remark('continuoMarkdownStyle', () => function cont
   };
 });
 
-/** 行内 / 块级 HTML 原样写出;表格单元格里未转义的 `|` 写成 `\|`(否则把表格行拆开;解析时 unescapeCellHtml 去掉)。 */
-function htmlMarkdown(node: unknown, _parent: unknown, state: unknown): string {
+// CommonMark 4.6 HTML 块开始条件 1–6(不看本行其余内容即成块;7 要求整行只有一个标签,后面接了文字就不成块)
+const HTML_BLOCK_TAGS =
+  'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|' +
+  'fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|' +
+  'main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|' +
+  'title|tr|track|ul';
+const HTML_BLOCK_START = new RegExp(
+  `^ {0,3}(?:<(?:script|pre|style|textarea)(?:[ \\t>]|$)|<!--|<\\?|<![A-Za-z]|<!\\[CDATA\\[|</?(?:${HTML_BLOCK_TAGS})(?:[ \\t>]|/>|$))`,
+  'i',
+);
+
+/** 段首的 HTML 写出来是 HTML 块(开始条件 1–6):同一行(类型 6 是直到空行)接着写的内容会并进这段原始 HTML。 */
+export function startsHtmlBlock(value: string): boolean {
+  return HTML_BLOCK_START.test(value);
+}
+
+/**
+ * 行内 / 块级 HTML 原样写出;表格单元格里未转义的 `|` 写成 `\|`(否则把表格行拆开;解析时 unescapeCellHtml 去掉)。
+ * 段首的 HTML 块后面还有行内内容(在 HTML 块所在行末打字)→ 之间写空行(CommonMark 4.6:类型 6 持续到空行,否则字并进原始 HTML)。
+ */
+function htmlMarkdown(node: unknown, parent: unknown, state: unknown): string {
   const value = String((node as { value?: unknown }).value ?? '');
-  return (state as { stack?: readonly string[] }).stack?.includes('tableCell') === true ? escapeUnescaped(value, '|') : value;
+  if ((state as { stack?: readonly string[] }).stack?.includes('tableCell') === true) return escapeUnescaped(value, '|');
+  const kids = (parent as MdParent | undefined)?.children;
+  if ((parent as MdParent | undefined)?.type === 'paragraph' && kids && kids.length > 1 && kids[0] === node && startsHtmlBlock(value)) {
+    return `${value}\n\n`;
+  }
+  return value;
+}
+
+interface FlowNode {
+  readonly type: string;
+  readonly children?: readonly FlowNode[];
+  readonly ordered?: boolean | null;
+  readonly start?: number | null;
+  readonly spread?: boolean | null;
+  readonly value?: string;
+  readonly lang?: string | null;
+}
+
+/** 写在段落(或可被懒续行的块)紧下一行时能打断段落、不被读成其延续的块(CommonMark 4.8 / 5.2 / 5.3)。 */
+function interruptsParagraph(node: FlowNode, options: Record<string, unknown>): boolean {
+  switch (node.type) {
+    case 'heading': // ATX;setext 由默认 join 写空行
+    case 'blockquote':
+    case 'math':
+    case 'table':
+      return true;
+    case 'thematicBreak':
+      return options.rule !== '-'; // `---` 成 setext 下划线
+    case 'code': {
+      // 缩进代码块不能打断段落(与 mdast-util-to-markdown formatCodeAsIndented 同口径)
+      const v = node.value ?? '';
+      const indented =
+        options.fences === false && v !== '' && !node.lang && /[^ \r\n]/.test(v) && !/^[\t ]*(?:[\r\n]|$)|(?:^|[\r\n])[\t ]*$/.test(v);
+      return !indented;
+    }
+    case 'list': {
+      // 空的首项不能打断段落(裸 `-` 成 setext 下划线);有序列表须从 1 起(CommonMark 5.3)
+      const first = node.children?.[0];
+      return !!first && (first.children?.length ?? 0) > 0 && (!node.ordered || (node.start ?? 1) === 1);
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * 紧凑列表项里相邻两块之间写空行的情形(remark 默认只用单换行连接):后块首行会被读成前块的延续(段落 / 引用 / 子列表的懒续行、
+ * setext 下划线、表格行、HTML 块续行)。写了空行这一项就是松散的(Markdown 写不出「紧凑且含两段」的项),其余照默认。
+ */
+function joinTightItem(left: FlowNode, right: FlowNode, parent: FlowNode, state: unknown): number | undefined {
+  if (parent.type !== 'listItem' || parent.spread === true) return undefined;
+  if (left.type === 'table') return 1;
+  if (left.type === 'paragraph') {
+    const first = left.children?.[0];
+    if (first?.type === 'html' && startsHtmlBlock(first.value ?? '')) return 1;
+  }
+  const lazy = left.type === 'paragraph' || left.type === 'blockquote' || left.type === 'list';
+  const options = (state as { options?: Record<string, unknown> }).options ?? {};
+  return lazy && !interruptsParagraph(right, options) ? 1 : undefined;
 }
 
 /** 在 crepe.create() 之前调用:按初始内容 `source` 配置序列化风格。 */
@@ -454,8 +531,10 @@ export function configureMarkdownStyle(crepe: Crepe, source: string): void {
       const handlers: Record<string, unknown> = { ...prev.handlers, break: hardBreak, html: htmlMarkdown };
       if (text) {
         handlers.text = (...args: Parameters<TextHandler>) => {
-          let out = dropNeedlessEscapes(text(...args), args[3]?.after ?? '');
           const state = args[2] as { options?: Record<string, unknown>; stack?: readonly string[] } | undefined;
+          // 自动链接 `<…>` 里反斜杠不是转义(CommonMark 6.5):原样写,否则 href 多出反斜杠
+          if (state?.stack?.includes('autolink') === true) return text(...args);
+          let out = dropNeedlessEscapes(text(...args), args[3]?.after ?? '');
           // 表格单元格里未转义的 `|` 写成 `\|`:Milkdown 的 text 处理器对「以空白结尾、不含 `*_\`」的文字原样返回、不走转义
           //(如格内打 `a|b `),竖线原样写出会把表格行拆开(第七十四轮审计 A1)
           if (state?.stack?.includes('tableCell') === true) out = escapeUnescaped(out, '|');
@@ -463,7 +542,7 @@ export function configureMarkdownStyle(crepe: Crepe, source: string): void {
           return state?.options?.continuoSafeEscapes === true ? escapeUnescaped(out, '`') : out;
         };
       }
-      return { ...prev, handlers: handlers as typeof prev.handlers };
+      return { ...prev, handlers: handlers as typeof prev.handlers, join: [...(prev.join ?? []), joinTightItem as never] };
     });
     ctx.update(remarkGFMPlugin.options.key, (prev) => ({ ...prev, tablePipeAlign: inferTablePipeAlign(source) }));
   });

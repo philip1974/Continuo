@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+// 编辑序列模糊测试(第九十一轮审计 B 组的守护):随机文档 × 随机结构编辑序列(回车 / 退格 / Tab / 移块 / 剪切粘贴 / 粘贴 Markdown /
+// 撤销重做……),保存后断言:读回与编辑器文档等价(或报告了写不出 —— 绝不静默写出结构 / 文字变了的 Markdown)、未触及的顶层块
+// 逐字节不变、重新打开再保存不变(幂等)。见同目录 README.md。
+// FUZZ_SEED / FUZZ_N / FUZZ_FROM:本地加大轮数找问题(每轮独立随机数 = 种子 + 轮次,失败信息里的 round 可单独重放)。
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { redo, undo } from '@milkdown/kit/prose/history';
+import type { Node as PmNode } from '@milkdown/kit/prose/model';
+import { TextSelection } from '@milkdown/kit/prose/state';
+import type { EditorView } from '@milkdown/kit/prose/view';
+import { isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
+import { equivalentBlock } from '../../panels/Editor/milkdown-source-blocks';
+import { closeAll, cut, key, open, paste, typeText } from './harness';
+
+vi.mock('../../plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
+  useSettingValue: <T,>(_id: string, fallback: T) => fallback,
+}));
+
+afterEach(closeAll);
+
+function rng(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s ^= s << 13;
+    s >>>= 0;
+    s ^= s >> 17;
+    s ^= s << 5;
+    s >>>= 0;
+    return s / 4294967296;
+  };
+}
+
+const BLOCKS = [
+  '# Heading one',
+  '## Second *em* head',
+  'Setext\n======',
+  'Plain paragraph with **bold** and `code` and [link](https://x.y).',
+  'Soft\nwrapped line',
+  'Hard break  \nnext',
+  'Back\\\nslash break',
+  'Inline <kbd>K</kbd> html',
+  '<div align="center">\n  <b>hi</b>\n</div>',
+  '---',
+  '***',
+  '- a\n- b\n- c',
+  '* star\n* two',
+  '1. one\n2. two\n3. three',
+  '3. three\n4. four',
+  '1. same\n1. same2',
+  '- [ ] todo\n- [x] done',
+  '- loose\n\n- list',
+  '- parent\n  - child\n  - child2\n- after',
+  '1. a\n   1. nested\n2. b',
+  '- item\n\n  ```js\n  x = 1\n  ```\n- next',
+  '> quote line\n> more',
+  '> outer\n> > inner',
+  '> - ql\n> - ql2',
+  '| h1 | h2 |\n|---|---|\n| a | b |\n| c | d |',
+  '| L | C | R |\n|:--|:-:|--:|\n| 1 | 2 | 3 |',
+  '```py\nprint(1)\n```',
+  '~~~\ntilde\n~~~',
+  '    indented code',
+  'Math $x^2$ inline',
+  '$$\na = b\n$$',
+  'Bare https://exam$ple.com/path. link and `$x` code',
+  'Strike ~~del~~ and <https://a.b>',
+];
+
+const CHARS = ['a', ' ', '*', '_', '`', '\\', '<', '|', '#', '[', ']', '$', '-', '1', '.', '~', '中'];
+const PASTES = [
+  '- p1\n- p2',
+  '1. n1\n2. n2',
+  '> pq',
+  '| a | b |\n|---|---|\n| 1 | 2 |',
+  'para one\n\npara two',
+  'x\n\n---\n\ny',
+  't\n\n3. three\n4. four',
+  ' x\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nafter',
+  '**bold** `c`',
+];
+
+type Op = (v: EditorView, r: () => number) => void;
+const OPS: ReadonlyArray<readonly [string, Op]> = [
+  ['type', (v, r) => typeText(v, Array.from({ length: 1 + Math.floor(r() * 3) }, () => CHARS[Math.floor(r() * CHARS.length)]!).join(''))],
+  ['Enter', (v) => key(v, 'Enter')],
+  ['Backspace', (v) => key(v, 'Backspace')],
+  ['Tab', (v) => key(v, 'Tab')],
+  ['S-Tab', (v) => key(v, 'Tab', { shift: true })],
+  ['S-Enter', (v) => key(v, 'Enter', { shift: true })],
+  ['A-Up', (v) => key(v, 'ArrowUp', { alt: true })],
+  ['A-Down', (v) => key(v, 'ArrowDown', { alt: true })],
+  ['M-Enter', (v) => key(v, 'Enter', { mod: true })],
+  ['undo', (v) => undo(v.state, v.dispatch)],
+  ['redo', (v) => redo(v.state, v.dispatch)],
+  [
+    'cutpaste',
+    (v, r) => {
+      select(v, r, true);
+      if (v.state.selection.empty) return;
+      const clip = cut(v);
+      select(v, r, false);
+      paste(v, clip);
+    },
+  ],
+  ['pastemd', (v, r) => paste(v, { text: PASTES[Math.floor(r() * PASTES.length)]! })],
+];
+
+function select(view: EditorView, r: () => number, range: boolean): void {
+  const doc = view.state.doc;
+  const a = Math.floor(r() * (doc.content.size + 1));
+  const b = range ? Math.floor(r() * (doc.content.size + 1)) : a;
+  view.dispatch(view.state.tr.setSelection(TextSelection.between(doc.resolve(Math.min(a, b)), doc.resolve(Math.max(a, b)))));
+}
+
+function topBlocks(doc: PmNode): PmNode[] {
+  const out: PmNode[] = [];
+  doc.forEach((c) => {
+    if (!(c.type.name === 'paragraph' && c.childCount === 0)) out.push(c);
+  });
+  return out;
+}
+
+const isList = (n: PmNode | undefined): boolean => n?.type.name === 'bullet_list' || n?.type.name === 'ordered_list';
+
+describe('编辑序列模糊测试', () => {
+  it('随机文档 × 随机结构编辑序列:读回等价或报告写不出、未触及的块逐字节不变、再保存不变', async () => {
+    const rounds = Number(process.env.FUZZ_N ?? 40);
+    const seed = Number(process.env.FUZZ_SEED ?? 91);
+    const from = Number(process.env.FUZZ_FROM ?? 0);
+    let checked = 0;
+    for (let round = from; round < from + rounds; round += 1) {
+      const r = rng(Math.imul(seed, 100_003) + round);
+      const n = 2 + Math.floor(r() * 5);
+      const doc = Array.from({ length: n }, () => BLOCKS[Math.floor(r() * BLOCKS.length)]!).join('\n\n') + '\n';
+      if (isMilkdownUnsafe(doc)) continue;
+      const o = await open(doc);
+      const mount = topBlocks(o.view.state.doc);
+      const steps: string[] = [];
+      // 编辑命令自己抛错(粘贴等在事件监听里抛的经 window error 报出):不是序列化的事,这一轮不查
+      let crashed = false;
+      const onError = (e: ErrorEvent): void => {
+        e.preventDefault();
+        crashed = true;
+      };
+      window.addEventListener('error', onError);
+      for (let k = 1 + Math.floor(r() * 5); k > 0 && !crashed; k -= 1) {
+        const [name, run] = OPS[Math.floor(r() * OPS.length)]!;
+        if (name !== 'cutpaste' && name !== 'undo' && name !== 'redo') select(o.view, r, r() < 0.25);
+        steps.push(`${name}@${o.view.state.selection.from}-${o.view.state.selection.to}`);
+        try {
+          run(o.view, r);
+        } catch {
+          crashed = true;
+        }
+      }
+      window.removeEventListener('error', onError);
+      if (crashed) {
+        await closeAll();
+        continue;
+      }
+      const out = o.crepe.getMarkdown();
+      const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}`;
+      const lossy = o.blocks.lossy();
+      // 上游 micromark 的解析偏差(与保存无关):缩进代码块 + 空行后起始号不是 1 的有序列表被读成段落(CommonMark 是列表)
+      const quirk = /(?:^|\n) {4}[^\n]*\n\n(?:[02-9]|\d{2,})[.)] /.test(out);
+      if (!quirk) expect(lossy || equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同且没报告写不出\n${label}`).toBe(true);
+      // 未触及的顶层块(挂载时的同一节点仍在)原文原样在输出里;与同种列表相邻的列表除外(原样拼接会合并,须换符号重写)
+      const remark = o.crepe.editor.ctx.get<{ parse(s: string): unknown; runSync(t: unknown, f?: string): unknown }, 'remark'>('remark');
+      const tree = remark.runSync(remark.parse(doc), doc) as {
+        children: Array<{ type: string; position?: { start: { offset: number }; end: { offset: number } } }>;
+      };
+      const md = tree.children.filter((c) => c.type !== 'definition');
+      const now = topBlocks(o.view.state.doc);
+      if (md.length === mount.length) {
+        mount.forEach((node, i) => {
+          const at = now.indexOf(node);
+          if (at < 0) return;
+          if (isList(node) && [now[at - 1], now[at + 1]].some((m) => m?.type === node.type)) return;
+          const p = md[i]!.position!;
+          const slice = doc.slice(p.start.offset, p.end.offset);
+          expect(out.includes(slice), `未触及的块被改写:${JSON.stringify(slice)}\n${label}`).toBe(true);
+        });
+      }
+      if (!lossy) {
+        const again = await open(out);
+        expect(again.crepe.getMarkdown(), `重新打开再保存变了\n${label}`).toBe(out);
+        checked += 1;
+      }
+      await closeAll();
+    }
+    if (rounds >= 20) expect(checked).toBeGreaterThan(rounds * 0.6);
+  }, 600_000);
+});

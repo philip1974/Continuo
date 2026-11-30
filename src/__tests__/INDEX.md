@@ -834,6 +834,11 @@
 
 - [`roundtrip-verbatim.spec.tsx`](./editor-milkdown-roundtrip-verbatim/roundtrip-verbatim.spec.tsx)
 
+## [editor-milkdown-structure-writeback](./editor-milkdown-structure-writeback/README.md)
+
+- [`structure-edit-fuzz.spec.tsx`](./editor-milkdown-structure-writeback/structure-edit-fuzz.spec.tsx)
+- [`structure-writeback.spec.tsx`](./editor-milkdown-structure-writeback/structure-writeback.spec.tsx)
+
 ## [editor-milkdown-writeback](./editor-milkdown-writeback/README.md)
 
 - [`milkdown-ctx-contract.spec.tsx`](./editor-milkdown-writeback/milkdown-ctx-contract.spec.tsx)

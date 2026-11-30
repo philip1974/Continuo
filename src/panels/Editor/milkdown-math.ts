@@ -632,6 +632,8 @@ export function configureMarkdownMath(crepe: Crepe): void {
       const text = (prev.handlers as Record<string, TextHandler> | undefined)?.text;
       if (!text) return prev;
       const handler: TextHandler = (node, parent, state, info) => {
+        // 自动链接 `<…>` 里反斜杠不是转义(CommonMark 6.5),`$` / 反引号也不会成公式 / 行内代码:原样写
+        if ((state as { stack?: readonly string[] }).stack?.includes('autolink') === true) return text(node, parent, state, info);
         let out = text(node, parent, state, info);
         if (node.data?.continuoBacktick === 'escape') out = escapeUnescaped(out, '`');
         if (!(node.value ?? '').includes('$')) return out;
