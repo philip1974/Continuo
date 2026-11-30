@@ -41,15 +41,18 @@ const BLOCKS = [
   '> quote line\n> more words',
   '| h1 | h2 |\n|---|---|\n| a b | c d |',
   '- item **bold it** x\n- two',
+  // 全角空格 / 不换行空格 / 制表符(第九十三轮审计 A 组 1:CommonMark 的 Unicode 空白,上游只把半角空格移出标记)
+  'Wide　gap and nbsp\tand **ab　cd** or *ef gh* x.',
 ];
-const WORDS = ['a', ' ', 'word', ' x ', 'Hi', '中文', ' end'];
+const WORDS = ['a', ' ', 'word', ' x ', 'Hi', '中文', ' end', '　', ' ', '\t'];
 const MARKS = ['strong', 'emphasis', 'strike_through', 'link'];
 
-/** 不带标记的文字节点 `[起点, 文字]`。 */
-function plainTexts(v: EditorView): Array<[number, string]> {
+/** 不带标记(`marked`:带非代码标记)的文字节点 `[起点, 文字]`。 */
+function plainTexts(v: EditorView, marked = false): Array<[number, string]> {
   const out: Array<[number, string]> = [];
   v.state.doc.descendants((n, p) => {
-    if (n.isText && n.marks.length === 0) out.push([p, n.text!]);
+    if (!n.isText) return;
+    if (marked ? n.marks.length > 0 && !n.marks.some((m) => m.type.spec.code) : n.marks.length === 0) out.push([p, n.text!]);
   });
   return out;
 }
@@ -69,8 +72,8 @@ function pick(v: EditorView, r: () => number, empty: boolean): boolean {
  * 随机几个整词(可连带其后的空白;加粗 / 斜体等标记的首尾空白是要守护的情形)。只在词边界上加标记:标点紧挨字母处的强调
  *(`end*.*`)CommonMark 本就写不出,不是普通编辑。
  */
-function pickWords(v: EditorView, r: () => number): boolean {
-  const texts = plainTexts(v).filter(([, t]) => /\S/.test(t));
+function pickWords(v: EditorView, r: () => number, marked = false): boolean {
+  const texts = plainTexts(v, marked).filter(([, t]) => /\S/.test(t));
   if (texts.length === 0) return false;
   const [s, text] = texts[Math.floor(r() * texts.length)]!;
   const tokens = [...text.matchAll(/\S+|\s+/g)].map((m) => [m.index, m.index + m[0].length, /\S/.test(m[0])] as const);
@@ -86,6 +89,8 @@ type Op = (v: EditorView, r: () => number) => void;
 const OPS: ReadonlyArray<readonly [string, Op]> = [
   ['type', (v, r) => pick(v, r, r() < 0.7) && typeText(v, WORDS[Math.floor(r() * WORDS.length)]!)],
   ['delete', (v, r) => pick(v, r, false) && key(v, 'Backspace')],
+  // 删掉加粗 / 链接等里的整词(`**ab　cd**` 删 `cd` 后标记末尾是空白)
+  ['delete-in-mark', (v, r) => pickWords(v, r, true) && key(v, 'Backspace')],
   [
     'mark',
     (v, r) => {

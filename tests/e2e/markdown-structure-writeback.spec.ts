@@ -3,7 +3,8 @@
 //  - 往紧凑列表项粘贴多块 Markdown(段落 + 表格 + 段落):表格后的段落不并成表格行;
 //  - 含 `$` / 反引号的裸链接所在段落拆段:`<…>` 里不加反斜杠,href 不变;
 //  - 在 HTML 块所在行末打字:打的字另成一段,不并进原始 HTML;
-//  - 加粗里删掉最后一个词(第九十二轮审计 A 组):照常保存,空格写在标记外。
+//  - 加粗里删掉最后一个词(第九十二轮审计 A 组):照常保存,空格写在标记外;全角空格 / 不换行空格同样(第九十三轮审计 A 组 1);
+//  - 只给空格加链接不留 `[](url)`(第九十三轮审计 A 组 3)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -140,6 +141,59 @@ test('加粗里删掉最后一个词 → ⌘S:写成 `**foo**`(空格在标记�
     ['panels.editor.md.table.unsavedEdits', 'panels.editor.md.unsavedEdits'].map((k) => (cat as Record<string, string>)[k]!),
   );
   for (const text of unsaved) await expect(window.getByText(text, { exact: true })).toHaveCount(0);
+});
+
+/** 点一下 `click` 所在处聚焦,再用 DOM 选区选中第一处 `needle`(同一文字节点里;ProseMirror 经 selectionchange 读回)。 */
+async function selectText(window: Page, click: string, needle: string): Promise<void> {
+  await window.locator(PM).getByText(click).first().click();
+  await window.evaluate(
+    ({ sel, needle }) => {
+      const walker = document.createTreeWalker(document.querySelector(sel)!, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = n.textContent!.indexOf(needle);
+        if (i < 0) continue;
+        const range = document.createRange();
+        range.setStart(n, i);
+        range.setEnd(n, i + needle.length);
+        document.getSelection()!.removeAllRanges();
+        document.getSelection()!.addRange(range);
+        return;
+      }
+      throw new Error(`找不到 ${needle}`);
+    },
+    { sel: PM, needle },
+  );
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe(needle);
+}
+
+// 第九十三轮审计 A 组 1:上游只把半角空格移出标记,`**ab　**` 读回不是加粗 → 存不下来
+for (const [label, ws] of [
+  ['全角空格', '　'],
+  ['不换行空格', ' '],
+] as const) {
+  test(`加粗里删掉${label}后的词 → ⌘S:空白写在标记外,照常保存`, async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, 'ws.md', `x **ab${ws}cd** y\n`);
+    await selectText(window, 'ab', 'cd');
+    await window.keyboard.press('Backspace');
+    await expect(window.locator(PM)).not.toContainText('cd');
+    await saved(window, file, `x **ab**${ws} y\n`);
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  });
+}
+
+// 第九十三轮审计 A 组 3:只给空白加链接,文件里留下看不见的 `[](url)`
+test('只选中空格 ⌘K 加链接、接着打字 → 保存:不留 `[](url)`', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'space-link.md', 'alpha beta\n');
+  await selectText(window, 'alpha', ' ');
+  await window.keyboard.press('ControlOrMeta+KeyK');
+  const input = window.locator('.milkdown-link-edit[data-show="true"] input');
+  await expect(input).toBeVisible({ timeout: 5_000 });
+  await input.fill('https://example.com/');
+  await input.press('Enter');
+  await expect(input).toBeHidden({ timeout: 5_000 });
+  await expect.poll(() => window.evaluate((sel) => document.querySelector(sel)?.contains(document.activeElement), PM)).toBe(true);
+  await window.keyboard.type('X');
+  await saved(window, file, 'alpha Xbeta\n');
 });
 
 test('在 HTML 块所在行末打字 → 保存:打的字另成一段,原始 HTML 不变', async ({ window, workspaceRoot }) => {

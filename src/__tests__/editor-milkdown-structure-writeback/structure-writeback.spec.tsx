@@ -292,3 +292,55 @@ describe('标记首尾的空白(第九十二轮审计 A 组 1):移到标记外�
     expect(eq('**a b**\n', '**a** **b**\n')).toBe(true); // 空白上的加粗写不出差别
   });
 });
+
+// 第九十三轮审计 A 组 1 / 3:上游 moveSpaces 只移半角空格;CommonMark「Unicode 空白」(micromark 按 `\s`)紧挨着的 `**` 不能收尾 /
+// 开头,写成 `**ab　**` 读回不是加粗 → 整段存不下来。只剩空白的链接写成看不见的 `[](url)`。
+describe('标记首尾的全角空格 / 不换行空格 / 制表符:移到标记外照常保存', () => {
+  const SPACES = [
+    ['全角空格', '　'],
+    ['不换行空格', ' '],
+    ['制表符', '\t'],
+  ] as const;
+
+  it.each(SPACES)('`x **ab␣cd** y`(␣ 为%s)删掉 cd:写成 `**ab**` 后接该空白', async (_name, ws) => {
+    const o = await open(`x **ab${ws}cd** y\n`);
+    setSel(o.view, posOf(o.view, 'cd'), posOf(o.view, 'cd', true));
+    key(o.view, 'Backspace');
+    expect(save(o).out).toBe(`x **ab**${ws} y\n`);
+  });
+
+  const MARKS = [
+    ['strong', '**'],
+    ['emphasis', '*'],
+    ['strike_through', '~~'],
+  ] as const;
+  it.each(SPACES.flatMap(([name, ws]) => MARKS.map(([mark, d]) => [name, mark, ws, d] as const)))(
+    '%s:给「hello+空白」/「空白+world」加 %s,空白写在标记外',
+    async (_name, mark, ws, d) => {
+      const o = await open(`x hello${ws}world y\n`);
+      const type = o.view.state.schema.marks[mark]!;
+      const [a, b] = [posOf(o.view, 'hello'), posOf(o.view, `hello${ws}`, true)];
+      o.view.dispatch(o.view.state.tr.addMark(a, b, type.create()));
+      expect(save(o).out).toBe(`x ${d}hello${d}${ws}world y\n`);
+      const p = await open(`x hello${ws}world y\n`);
+      const [c, e] = [posOf(p.view, `${ws}world`), posOf(p.view, 'world', true)];
+      p.view.dispatch(p.view.state.tr.addMark(c, e, p.view.state.schema.marks[mark]!.create()));
+      expect(save(p).out).toBe(`x hello${ws}${d}world${d} y\n`);
+    },
+  );
+
+  it.each(SPACES)('嵌套的斜体在加粗里、末尾是%s:两层都移出', async (_name, ws) => {
+    const o = await open(`x hello${ws}world y\n`);
+    const { schema } = o.view.state;
+    const [a, b] = [posOf(o.view, 'hello'), posOf(o.view, `hello${ws}`, true)];
+    o.view.dispatch(o.view.state.tr.addMark(a, b, schema.marks.strong!.create()).addMark(a + 2, b, schema.marks.emphasis!.create()));
+    expect(save(o).out).toBe(`x **he*llo***${ws}world y\n`);
+  });
+
+  it.each([['半角空格', ' '] as const, ...SPACES])('只给%s加链接:去掉链接标记、空白保留,不留看不见的 `[](url)`', async (_name, ws) => {
+    const o = await open(`a${ws}b\n`);
+    const at = posOf(o.view, ws);
+    o.view.dispatch(o.view.state.tr.addMark(at, at + 1, o.view.state.schema.marks.link!.create({ href: 'https://e.x' })));
+    expect(save(o).out).toBe(`a${ws}b\n`);
+  });
+});

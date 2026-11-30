@@ -353,18 +353,50 @@ function markInlineCodeEols(node: MdLink): void {
   for (const child of node.children ?? []) markInlineCodeEols(child as MdLink);
 }
 
-const EMPHASIS_NODES = new Set(['strong', 'emphasis', 'delete']);
+const MARK_NODES = new Set(['strong', 'emphasis', 'delete', 'link']);
 
 /**
- * 去掉空段落(连按两次回车留下的空行;其余容器里的空段落同理)与没有文字的加粗 / 斜体 / 删除线(只标在空白上的:Milkdown 把标记
- * 首尾空白移到标记外后只剩空壳,照写成字面 `****` / `~~~~`)。原树不动,返回新树。
+ * 标记节点首 / 尾文字子节点的首尾空白移到节点外(原节点不动):返回 [前移出的空白, 新节点, 后移出的空白]。空白按 CommonMark
+ * 「Unicode 空白」—— micromark 认定的是 `\s`(micromark-util-character unicodeWhitespace;全角空格、不换行空格、制表符都算),
+ * 紧挨着的 `**` / `*` / `~~` 不能收尾 / 开头(左右 flanking 规则),`**ab　**` 读回不是加粗。上游 @milkdown/transformer
+ * moveSpaces 只移半角空格。比较侧(milkdown-source-blocks unmarkSpaces)同样按 `\s` 放过空白上的标记。
+ */
+function moveOutSpaces(node: MdParent): [string, MdParent, string] {
+  const kids = [...(node.children ?? [])] as Array<MdParent & { value?: string }>;
+  const cut = (i: number, re: RegExp): string => {
+    const k = kids[i];
+    const m = k?.type === 'text' ? re.exec(k.value ?? '') : null;
+    if (!m) return '';
+    kids[i] = { ...k!, value: k!.value!.replace(re, '') };
+    return m[0];
+  };
+  const lead = cut(0, /^\s+/);
+  const trail = cut(kids.length - 1, /\s+$/);
+  return [lead, { ...node, children: kids }, trail];
+}
+
+/**
+ * 去掉空段落(连按两次回车留下的空行;其余容器里的空段落同理);加粗 / 斜体 / 删除线 / 链接首尾的空白移到标记外(见 moveOutSpaces),
+ * 没有文字的(只标在空白上的)去掉标记、空白保留(否则写成字面 `****` / `~~~~`、看不见的 `[](url)`)。原树不动,返回新树。
  */
 function withoutEmptyParagraphs(node: MdParent): MdParent {
   if (!node.children) return node;
-  const children = node.children
-    .filter((c) => !(c.type === 'paragraph' && (c.children?.length ?? 0) === 0))
-    .map(withoutEmptyParagraphs)
-    .filter((c) => !(EMPHASIS_NODES.has(c.type) && (c.children ?? []).every((k) => k.type === 'text' && !(k as { value?: string }).value)));
+  const children: MdParent[] = [];
+  const text = (value: string): void => {
+    if (value) children.push({ type: 'text', value } as MdParent);
+  };
+  for (const c of node.children) {
+    if (c.type === 'paragraph' && (c.children?.length ?? 0) === 0) continue;
+    const k = withoutEmptyParagraphs(c);
+    if (!MARK_NODES.has(k.type)) {
+      children.push(k);
+      continue;
+    }
+    const [lead, inner, trail] = moveOutSpaces(k);
+    text(lead);
+    if (!(inner.children ?? []).every((x) => x.type === 'text' && !(x as { value?: string }).value)) children.push(inner);
+    text(trail);
+  }
   return { ...node, children };
 }
 

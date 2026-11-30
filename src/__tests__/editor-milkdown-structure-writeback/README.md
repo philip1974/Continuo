@@ -23,6 +23,13 @@
 7. 排查同类误判(普通编辑模糊测试)另见:软换行两侧的空白、只标在空白上的标记(写出字面 `~~~~`)、段首 / 列表项首只剩空白再接
    标记(Milkdown 的 text 处理器原样写出行首空白:段落并进上面的列表项、子列表成了兄弟项 —— 静默写错)。
 
+第九十三轮审计 A 组:
+
+8. 加粗 / 斜体 / 删除线首尾是全角空格(U+3000)、不换行空格(U+00A0,⌥空格)或制表符(`x **ab　cd** y` 删掉 `cd`)→ 仍存不下来:
+   上游 @milkdown/transformer moveSpaces 只移半角空格,写出 `**ab　**`;CommonMark 的「Unicode 空白」(micromark 按 `\s`)紧挨着的
+   `**` 不是 right-flanking、不能收尾,读回不是加粗。
+9. 只给空白加链接 → 文件里留下看不见的 `[](url)`。
+
 ## 行为
 
 - 紧凑列表项里相邻两块:后块首行会被读成前块的延续(段落 / 引用 / 子列表的懒续行、setext 下划线、表格行、段首 HTML 块的续行)
@@ -38,7 +45,9 @@
   软换行、表格格内与标题里的换行 = 空格、脚注引用 = `[^label]`(单块解析时没有文档里的定义)、空白上的加粗 / 斜体 / 删除线 / 链接
   (标记首尾空白写出时移到标记外,`**foo **` 写成 `**foo** `)、软换行两侧的空格 / 制表符。都不等价:被改动的块写回原文、整段走
   remark 的新块照写,并报告写不出(`lossyKind()`:都在表格里 → 提示「表格中的部分改动…」,否则「部分改动…」;编辑器保持未保存)。
-- 只标在空白上的加粗 / 斜体 / 删除线:写出时去掉(不写字面 `****` / `~~~~`)。
+- 加粗 / 斜体 / 删除线 / 链接首尾的空白(CommonMark Unicode 空白,与 micromark 一致按 `\s`:半角 / 全角空格、不换行空格、制表符……)
+  写出时一律移到标记外(嵌套的逐层移出),比较侧同一定义;只标在空白上的(含链接):写出时去掉标记、空白保留(不写字面 `****` /
+  `~~~~`、看不见的 `[](url)`)。
 - 行首的空白(段首、列表项首、软换行后)一律写成字符引用 `&#x20;` / `&#x9;`(Milkdown 的 text 处理器对以空白结尾的文字原样返回,
   漏了这一步);表格格里不写(格首尾空白本就忽略)。
 - 列表与代码块相邻:只在代码块会写成 / 原本是缩进代码块时并入 remark;围栏代码块原样。两个列表相邻:同种且同符号才会合并 →
@@ -60,8 +69,8 @@
 
 | File | 覆盖 |
 |---|---|
-| `structure-writeback.spec.tsx` | 真实 Crepe(jsdom):无序 / 有序 / 任务嵌套列表首个子项开头回车、列表项末尾回车 + Tab、删空子项文字 → 读回等价、列表里没有标题 / 硬换行;往紧凑项粘贴段落 + 表格 / 分隔线 / 起始 3 的有序列表 → 表格 2 行、起始号 3;子列表里改字仍紧凑;`$` / 反引号裸链接拆段后 href 不变、`<…>` 里无反斜杠;HTML 块后打字写空行、HTML 不变,行内 HTML 后打字同段;列表与未编辑 `~~~` 围栏 / 符号不同的列表变成相邻逐字节不变,新列表挨着原样松散列表时原样列表不动、新列表换符号;`equivalentBlock` 判出 href / 子列表层级 / 起始号 / 表格行数 / HTML 内容差别、放过松紧;没有等价写法 → 原文 + `lossy()`(`lossyKind` 为 block);标记首尾空白(加粗删末词、选中「hello 」加四种标记、标题 / 表格格 / 列表项 / 嵌套斜体里、粗体末尾打空格、只标空格的删除线、软换行前空格)照常保存;段首 / 列表项首空白写成 `&#x20;`;`equivalentBlock` 仍比出标记里的文字与行内代码里的空白 |
-| `inline-edit-fuzz.spec.tsx` | 普通编辑模糊测试:随机文档 × 随机普通编辑(打字含空格、删一段文字、给整词加粗 / 斜体 / 删除线 / 链接,可连带其后空白),断言不报告写不出、读回等价、重新打开再保存不变;`FUZZ_SEED` / `FUZZ_N` / `FUZZ_FROM` 加大 |
+| `structure-writeback.spec.tsx` | 真实 Crepe(jsdom):无序 / 有序 / 任务嵌套列表首个子项开头回车、列表项末尾回车 + Tab、删空子项文字 → 读回等价、列表里没有标题 / 硬换行;往紧凑项粘贴段落 + 表格 / 分隔线 / 起始 3 的有序列表 → 表格 2 行、起始号 3;子列表里改字仍紧凑;`$` / 反引号裸链接拆段后 href 不变、`<…>` 里无反斜杠;HTML 块后打字写空行、HTML 不变,行内 HTML 后打字同段;列表与未编辑 `~~~` 围栏 / 符号不同的列表变成相邻逐字节不变,新列表挨着原样松散列表时原样列表不动、新列表换符号;`equivalentBlock` 判出 href / 子列表层级 / 起始号 / 表格行数 / HTML 内容差别、放过松紧;没有等价写法 → 原文 + `lossy()`(`lossyKind` 为 block);标记首尾空白(加粗删末词、选中「hello 」加四种标记、标题 / 表格格 / 列表项 / 嵌套斜体里、粗体末尾打空格、只标空格的删除线、软换行前空格)照常保存;段首 / 列表项首空白写成 `&#x20;`;`equivalentBlock` 仍比出标记里的文字与行内代码里的空白;全角空格 / 不换行空格 / 制表符在加粗末尾(删掉末词)、在三种标记首 / 尾、嵌套斜体末尾 → 移到标记外照常保存;只给(各种)空白加链接 → 不留 `[](url)` |
+| `inline-edit-fuzz.spec.tsx` | 普通编辑模糊测试:随机文档 × 随机普通编辑(打字含空格、删一段文字、给整词加粗 / 斜体 / 删除线 / 链接,可连带其后空白;删掉标记里的整词;文档与输入含全角空格 / 不换行空格 / 制表符),断言不报告写不出、读回等价、重新打开再保存不变;`FUZZ_SEED` / `FUZZ_N` / `FUZZ_FROM` 加大 |
 | `structure-edit-fuzz.spec.tsx` | 编辑序列模糊测试:随机文档 × 随机结构编辑序列(回车 / 退格 / Tab / Shift+Tab / Shift+Enter / 移块 / 撤销重做 / 应用内剪切粘贴 / 粘贴多块 Markdown),断言读回等价或报告写不出、未触及的顶层块逐字节不变(与同种列表相邻的列表除外)、重新打开再保存不变;`FUZZ_SEED` / `FUZZ_N` / `FUZZ_FROM` 加大 |
 | `tests/e2e/markdown-structure-writeback.spec.ts` | 真实 Electron:三种嵌套列表空子项保存后结构正确;粘贴多块进列表项;`$` / 反引号裸链接拆段后 href 不变;HTML 块后打字 |
 
@@ -69,7 +78,7 @@
 
 | File | Role |
 |---|---|
-| `src/panels/Editor/milkdown-markdown-style.ts` | `joinTightItem`(紧凑项块间空行)、`htmlMarkdown`(段首 HTML 块后空行)、text 处理器在自动链接里不转义、行首空白写成字符引用;`withoutEmptyParagraphs` 去掉只剩空壳的加粗 / 斜体 / 删除线 |
+| `src/panels/Editor/milkdown-markdown-style.ts` | `joinTightItem`(紧凑项块间空行)、`htmlMarkdown`(段首 HTML 块后空行)、text 处理器在自动链接里不转义、行首空白写成字符引用;`withoutEmptyParagraphs` 把加粗 / 斜体 / 删除线 / 链接首尾的 Unicode 空白移到标记外(`moveOutSpaces`)、去掉只剩空壳的 |
 | `src/panels/Editor/milkdown-math.ts` | text 处理器在自动链接里不转义 `$` / 反引号 |
 | `src/panels/Editor/milkdown-source-blocks.ts` | `equivalentBlock` 安全网(`unmarkSpaces`、`trimAroundSoftBreaks`);`lossyKind`;相邻规则(`merges` / `avoid`) |
 | `src/panels/Editor/MilkdownEditor.tsx`、`editor-file-actions.ts`(`reportUnsavedEdits`)、`electron/shared/i18n-locales/*`(`panels.editor.md.unsavedEdits`) | 按 `lossyKind` 区分提示文案 |
