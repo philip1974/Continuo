@@ -811,6 +811,7 @@
 
 ## [editor-markdown-writing-keys](./editor-markdown-writing-keys/README.md)
 
+- [`key-after-selection.spec.tsx`](./editor-markdown-writing-keys/key-after-selection.spec.tsx)
 - [`writing-keys.spec.tsx`](./editor-markdown-writing-keys/writing-keys.spec.tsx)
 
 ## [editor-merge-conflict(编辑器内合并冲突:着色 + 接受动作 + 命令)](./editor-merge-conflict/README.md)

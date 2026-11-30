@@ -76,6 +76,7 @@ import { configureMarkdownStyle } from './milkdown-markdown-style';
 import { configureSourceBlocks, type UnsavedEditsKind } from './milkdown-source-blocks';
 import { configureMarkdownMath } from './milkdown-math';
 import { markdownWritingKeys } from './milkdown-writing-keys';
+import { clickFocusGuard } from './milkdown-click-focus-guard';
 import { EXTERNAL_DOC_META } from './milkdown-table-editing';
 import { imagePasteSchema, pasteHistoryBoundary, tableCellAlignmentSchema, tableHeaderAlignmentSchema } from './milkdown-paste';
 import { tableBlockConfig } from '@milkdown/kit/component/table-block';
@@ -238,12 +239,11 @@ interface PmRootView {
   readonly root: Document | ShadowRoot;
   updateRoot(): void;
   /**
-   * 内部 API(prosemirror-view 1.42.x 的 DOMObserver):selectionchange 监听按调用时 `dom.ownerDocument`
-   * 挂 / 移,`updateRoot()` 只清 root 缓存、不迁移监听;公开 API 无迁移手段。`connectSelection` 不先移除旧监听。
+   * 内部 API(prosemirror-view ≥1.43 的 DOMSelState):`ensureListener()` 把 selectionchange 监听从上次挂的文档移到
+   * 当前 `dom.ownerDocument`(只在读 / 写选区时顺带调用);`updateRoot()` 只清 root 缓存、不迁移监听,公开 API 无迁移手段。
    */
-  readonly domObserver?: {
-    readonly onSelectionChange: EventListener;
-    connectSelection(): void;
+  readonly domSel?: {
+    ensureListener(): void;
   };
 }
 
@@ -257,32 +257,16 @@ function readPmRootView(crepe: Crepe): PmRootView | null {
   return typeof view.updateRoot === 'function' ? view : null; // slice 初值是空对象
 }
 
-// 各 ProseMirror 视图的 selectionchange 监听当前挂在哪个文档:挂载时记,每次重绑后更新。
-// DOM 已移走后无从得知旧文档,只能事先记下。
-const selectionDocs = new WeakMap<PmRootView, Document>();
-
-/** 视图挂载后记下 selectionchange 监听所在文档(构造时按 `dom.ownerDocument` 挂)。 */
-function recordSelectionDoc(crepe: Crepe): void {
-  const view = readPmRootView(crepe);
-  if (view) selectionDocs.set(view, view.dom.ownerDocument);
-}
-
 /**
  * popout 弹出 / 收回只移 DOM(见 editor-root-registry.ts):ProseMirror 视图 root 不是当前所在文档则 updateRoot,
- * selectionchange 监听从旧文档移到当前文档(否则旧文档一直持有视图,且首次事务前鼠标改选区不进 state);
+ * selectionchange 监听从旧文档移到当前文档(否则下次读 / 写选区前,新文档里鼠标改选区不进 state);
  * 正文里的 CodeMirror 代码块(创建时取 ProseMirror 的 root)同样重绑。视图未就绪 / 已拆除时跳过。
  */
 function rebindMilkdownRoot(crepe: Crepe): void {
   const view = readPmRootView(crepe);
   if (!view) return;
   const doc = view.dom.ownerDocument;
-  const prevDoc = selectionDocs.get(view);
-  const observer = view.domObserver;
-  if (prevDoc && prevDoc !== doc && observer) {
-    prevDoc.removeEventListener('selectionchange', observer.onSelectionChange);
-    observer.connectSelection();
-  }
-  selectionDocs.set(view, doc);
+  view.domSel?.ensureListener();
   if (view.root !== doc) view.updateRoot();
   rebindCodeMirrorRoots(view.dom);
 }
@@ -523,6 +507,8 @@ function CrepeEditor({
     const sourceBlocks = configureSourceBlocks(crepe, defaultValue);
     configureMarkdownMath(crepe);
     crepe.editor.use(markdownWritingKeys);
+    // 点击获焦后马上按 Home 回文首不被退回(见 milkdown-click-focus-guard)。BDD: src/__tests__/editor-markdown-writing-keys/
+    crepe.editor.use(clickFocusGuard);
     // 粘贴前后断开撤销;粘贴网页 HTML 时图片 title 不取 alt(代码块语言见 milkdown-math 的代码块 schema)。BDD: src/__tests__/editor-clipboard/
     crepe.editor.use(pasteHistoryBoundary);
     crepe.editor.use(imagePasteSchema);
@@ -755,7 +741,6 @@ function CrepeEditor({
     };
 
     crepe.on((listener) => {
-      listener.mounted(() => recordSelectionDoc(crepe));
       // 创建(异步)期间内容又被别处改了:按最新 value 补套
       listener.mounted(() => {
         if (valueRef.current !== undefined) writeBackRef.current?.applyExternal(valueRef.current);

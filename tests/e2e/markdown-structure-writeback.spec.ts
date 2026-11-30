@@ -42,35 +42,37 @@ async function openInEdit(window: Page, workspaceRoot: string, name: string, con
   return file;
 }
 
+let lastCaretClick = { x: 0, y: 0, time: 0 };
+
 /**
- * 光标放在第一处文字 `needle` 的开头 / 末尾(DOM 选区,ProseMirror 经 selectionchange 读回)。点击后 ProseMirror 可能稍后把
- * DOM 选区同步回点击处(负载高时晚于这里设的选区,光标落在点击处):不在目标处就重设,直到隔一次轮询仍在目标处。
+ * 真实点击把光标放在第一处文字 `needle` 的开头 / 末尾:点在首字符左缘 / 末字符右缘内侧。ProseMirror 处理按键前先读回
+ * 点击后的选区(prosemirror-view ≥1.43),接着按键即作用在这里,不必等 selectionchange。
+ * 与上一次点击相距 10px 内、500ms 内时 ProseMirror 当作双击选词(如段落移走后原处换成了另一段),先等过这个间隔。
  */
 async function caretAt(window: Page, needle: string, atEnd: boolean): Promise<void> {
-  await window.locator(PM).getByText(needle).first().click();
-  const place = (): Promise<boolean> =>
-    window.evaluate(
-      ({ sel, needle, atEnd }) => {
-        const root = document.querySelector(sel) as HTMLElement;
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-          const i = n.textContent!.indexOf(needle);
-          if (i < 0) continue;
-          const offset = i + (atEnd ? needle.length : 0);
-          const s = document.getSelection()!;
-          if (s.isCollapsed && s.anchorNode === n && s.anchorOffset === offset) return true;
-          const range = document.createRange();
-          range.setStart(n, offset);
-          range.collapse(true);
-          s.removeAllRanges();
-          s.addRange(range);
-          return false;
-        }
-        throw new Error(`找不到 ${needle}`);
-      },
-      { sel: PM, needle, atEnd },
-    );
-  await expect.poll(place, { intervals: [100] }).toBe(true);
+  const point = await window.evaluate(
+    ({ sel, needle, atEnd }) => {
+      const walker = document.createTreeWalker(document.querySelector(sel)!, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = n.textContent!.indexOf(needle);
+        if (i < 0) continue;
+        const at = atEnd ? i + needle.length - 1 : i;
+        const range = document.createRange();
+        range.setStart(n, at);
+        range.setEnd(n, at + 1);
+        const r = range.getBoundingClientRect();
+        return { x: atEnd ? r.right - 1 : r.left + 1, y: r.top + r.height / 2 };
+      }
+      throw new Error(`找不到 ${needle}`);
+    },
+    { sel: PM, needle, atEnd },
+  );
+  const sinceLast = Date.now() - lastCaretClick.time;
+  if (sinceLast < 600 && (point.x - lastCaretClick.x) ** 2 + (point.y - lastCaretClick.y) ** 2 < 100) {
+    await window.waitForTimeout(600 - sinceLast);
+  }
+  await window.mouse.click(point.x, point.y);
+  lastCaretClick = { ...point, time: Date.now() };
 }
 
 /** 构造 paste 事件(不碰系统剪贴板)。 */

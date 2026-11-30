@@ -93,7 +93,7 @@ describe('点击另一个单元格:光标放在点击处(B2)', () => {
     const view = await mount(TABLE);
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, posAfter(view, 'banana'))));
     const target = posAfter(view, 'hello ');
-    view.posAtCoords = () => ({ pos: target, inside: target - 1 });
+    view.posAtCoords = () => ({ pos: target, inside: target - 1, affinity: 0 });
     const td = [...view.dom.querySelectorAll('td')].find((c) => c.textContent === 'hello world')!;
     td.querySelector('p')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     await flush(40);

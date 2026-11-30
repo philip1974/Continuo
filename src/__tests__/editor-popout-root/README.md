@@ -15,9 +15,9 @@ selectionchange 监听与样式也挂在该文档上。不处理时子窗里移�
   `ownerDocument` 重绑 root;面板卸载时退订。无 `api`(测试直接渲染)时不订阅。
 - CodeEditor:`view.setRoot(ownerDocument)`(CodeMirror 同时迁移 selectionchange 监听窗口与样式)。
 - MilkdownEditor:ProseMirror 视图 `updateRoot()`,并把 selectionchange 监听从旧文档迁到当前文档(`updateRoot()`
-  不迁移;prosemirror-view 1.42.x 的 `DOMObserver` 按调用时 `dom.ownerDocument` 挂 / 移,公开 API 无迁移手段,
-  故用内部 `domObserver.onSelectionChange` / `connectSelection()`;DOM 移走后拿不到旧文档,挂载时与每次重绑后记下);
-  否则旧文档永远持有已销毁视图,且弹出后首次事务前纯鼠标改选区不进 state。正文里的 CodeMirror 代码块
+  不迁移;prosemirror-view ≥1.43 的 `DOMSelState` 记着监听所在文档,只在读 / 写选区时顺带 `ensureListener()` 迁移,
+  公开 API 无迁移手段,故重绑时调内部 `domSel.ensureListener()`);否则下次读 / 写选区前,新文档里纯鼠标改选区不进 state。
+  正文里的 CodeMirror 代码块
   (Crepe CodeMirror 特性,创建时取 ProseMirror 的 root)同样 `setRoot`。
 - 光标 / 选区不变(VSCode Move Editor Group into New Window 同):CodeMirror 缓存「上次写入 / 读到的 DOM 选区」,
   节点随面板移进另一文档后缓存仍与 state「等价」,获焦时便不把选区写进新文档,新文档随后报告的默认起点选区会覆盖
@@ -30,7 +30,7 @@ selectionchange 监听与样式也挂在该文档上。不处理时子窗里移�
 
 ## 已知边界
 
-- 监听迁移依赖 prosemirror-view 内部 `DOMObserver` API(1.42.x);升级 prosemirror-view 时由本规范的
+- 监听迁移依赖 prosemirror-view 内部 `DOMSelState` API(≥1.43);升级 prosemirror-view 时由本规范的
   selectionchange 迁移用例守护。
 
 ## 规范

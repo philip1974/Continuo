@@ -30,6 +30,11 @@ overrides:
   # 2.1.1 的 EditMap 每次 add 线性查找同位置的编辑 → 表格解析随行数近平方增长(4000 行表格数秒,打开 / 判定 / 进编辑模式都卡);
   # 2.1.2 上游修复(Fix edit map algorithm for better performance)。见 src/__tests__/editor-milkdown-roundtrip-safety/。
   'micromark-extension-gfm-table@<2.1.2': ^2.1.2
+  # 1.42.x 只在异步 selectionchange 里读回 DOM 选区,主线程忙时 keydown 排在它前面 → 点击 / 双击后紧接着的按键作用在旧选区;
+  # 1.43.0 上游修复(Make sure DOM selection changes and mutations are read before a key is handled)。1.44.0 另修 1.43
+  # 改由库自己处理鼠标选区后的回归。@milkdown/prose 声明 ^1.41.3(兼容),其下限升到 ≥1.44 后可去掉。
+  # 见 src/__tests__/editor-markdown-writing-keys/。
+  'prosemirror-view@<1.44.0': ^1.44.0
   # node-pty 1.1.0 在 macOS 每关一个终端漏 1 ptmx 主端 + 1 从端 + 1 kqueue(posix_spawn 后父进程不 close(slave)),
   # 1.2.0-beta.18 修复;sibling server-node 声明 ^1.1.0(prerelease 不满足),须覆盖成同一份,主进程与测试才加载同一个
   # native 模块。见 src/__tests__/terminal-pty-fd-leak。升到含该修复的正式版后与 package.json 依赖一并改回 ^。

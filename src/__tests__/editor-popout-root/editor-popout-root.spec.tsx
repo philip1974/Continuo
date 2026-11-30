@@ -274,10 +274,10 @@ describe('Editor popout:已挂载编辑器跟随面板所在文档', { timeout: 
     const container = await renderPanel(loc.api);
     const pm = await waitFor(() => {
       const crepe = instances.at(-1);
-      const v = crepe ? (pmViewOf(crepe) as PmView & { domObserver?: { onSelectionChange: EventListener } }) : null;
+      const v = crepe ? (pmViewOf(crepe) as PmView & { domSel?: { onSelectionChange: EventListener } }) : null;
       return v?.state ? v : null;
     });
-    const handler = pm.domObserver!.onSelectionChange;
+    const handler = pm.domSel!.onSelectionChange;
     const selectionCalls = (spy: { mock: { calls: unknown[][] } }) =>
       spy.mock.calls.filter(([type, fn]) => type === 'selectionchange' && fn === handler).length;
     const mainAdd = vi.spyOn(document, 'addEventListener');

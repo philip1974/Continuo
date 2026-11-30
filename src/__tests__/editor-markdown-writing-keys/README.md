@@ -35,6 +35,13 @@
   splitBlock 会抛错时先删掉选区,再按收起的光标照常回车(拆段 / 拆列表项);一次撤销回到原样。不抛错的跨块选区照旧。
   删除与回车合成一个事务(第九十三轮审计 A 组 2:分两次派发、两处改动不相邻 —— 如删空的列表项被回车移出列表 —— 时
   prosemirror-history 分成两组,要按两次 ⌘Z);结果与「先删选区、再回车」相同。
+- 点击 / 双击后紧接着按键(第一百轮审计 B 组)→ 按键作用在点击后的新光标 / 选区:浏览器先改 DOM 选区、稍后才派发
+  selectionchange,主线程忙(大文档、慢机器)时 keydown 排在它前面;此前 prosemirror-view 1.42 只在 selectionchange 里读回
+  DOM 选区,双击 gamma 后 Backspace 删掉先前选中的 alpha、单击 A 段后回车拆的是 B 段、⌘B 加粗旧选区。现由 prosemirror-view
+  ≥1.43 在处理按键前先读回 DOM 选区与变更(上游「Make sure DOM selection changes and mutations are read before a key is
+  handled」;overrides 固定 ≥1.44.0,含 1.43 鼠标选区改由库处理后的回归修复)。源码模式(CodeMirror)本就如此。
+  点击获焦后 200ms 内按 Home / ⌘↑ 回到文首 → 光标留在文首(1.43 去掉了「点击后不当作获焦重置」的排除,光标被退回点击处、
+  随后的 → 跳进下一段;鼠标抬起后清掉获焦时间恢复 1.42 语义,见 `milkdown-click-focus-guard.ts`)。
 - 只读预览里以上都不处理。
 
 ## Specs
@@ -42,11 +49,14 @@
 | File | 覆盖 |
 |---|---|
 | `writing-keys.spec.tsx` | 真实 Crepe(jsdom):粘贴 URL 成链接(之后输入不替换 / 不并进链接)/ 照常粘贴的情形 / URL 识别 / 只读;⌘K 新建与编辑链接(确认后输入同上,无选区插入地址)、preventDefault、只读;表格 Tab / ⇧Tab / 末格加行 / 表格外 Tab;回车拆段去掉新段段首空白(段落 / 列表 / 引用 / 全角空格 / 代码块 / 撤销;行内代码里保留、强调 / 链接 / 删除线里照删);跨块选区回车 splitBlock 会抛错时先删选区(不抛错、一次撤销;改动不相邻也一次撤销、结果同先删再回车)、不抛错的照旧;跨块回车模糊测试(不抛错、一次撤销回原样、结果同先删再回车;`FUZZ_SEED` / `FUZZ_N`);MilkdownEditor 接线 |
+| `key-after-selection.spec.tsx` | 真实 Crepe(jsdom):只改 DOM 选区(不经 selectionchange)后立刻 Backspace / 回车 / Ctrl+B,作用在新选区;点击获焦后马上回文首不被退回 |
 | `tests/e2e/markdown-writing.spec.ts` | 真实 Electron:选中粘贴 URL、⌘K 加链接(之后接着打字不替换链接文字)、表格末格 Tab |
+| `tests/e2e/markdown-key-after-click.spec.ts` | 真实 Electron:渲染进程忙等 400ms 期间经主进程发双击 + Backspace / 单击 + 回车 / 双击 + ⌘B,作用在新选区 |
 
 ## Modules
 
 | File | Role |
 |---|---|
 | `src/panels/Editor/milkdown-writing-keys.ts` | ProseMirror 插件(排在所有插件最前):handlePaste + Mod-k / Tab / Shift-Tab;appendTransaction 里拆段后去掉新段段首空白(`splitLeadingSpace`) |
+| `src/panels/Editor/milkdown-click-focus-guard.ts` | 鼠标抬起时清掉 prosemirror-view 的获焦时间,点击获焦后马上回文首不被当成获焦重置退回 |
 | `src/panels/Editor/MilkdownEditor.tsx` | `crepe.editor.use(markdownWritingKeys)` |
