@@ -617,6 +617,10 @@
 
 - [`dropdown-menu.spec.tsx`](./dropdown-menu/dropdown-menu.spec.tsx)
 
+## [e2e 不留下系统剪贴板改动](./e2e-clipboard-guard/README.md)
+
+- [`e2e-clipboard-guard.spec.ts`](./e2e-clipboard-guard/e2e-clipboard-guard.spec.ts)
+
 ## [可编辑元素原生右键菜单](./edit-context-menu/README.md)
 
 - [`edit-context-menu.spec.ts`](./edit-context-menu/edit-context-menu.spec.ts)

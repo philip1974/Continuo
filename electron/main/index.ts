@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, screen, session } from 'electron';
 import { installNavigationGuard, isAllowedPageReload, isOwnRendererWindowUrl } from './window-open-policy';
 import { setPageReloadPredicate, setReloadUrlPredicate } from './lib/wc-gone-hook';
 import { installPermissionHandlers } from './lib/permission-policy';
@@ -6,6 +6,7 @@ import { installFileRequestGuard } from './lib/file-request-policy';
 import { showOpenDialogRemembering } from './lib/open-dialog';
 import { appMenuTemplate, type AppMenuActions } from './app-menu';
 import { installAppMenuE2eHook } from './app-menu-e2e';
+import { installE2eClipboardGuard } from './e2e-clipboard-guard';
 import { HELP_LINKS, openHelpLink, showAboutDialog } from './help-links';
 import { LAYOUT_CHANNELS, WINDOW_ID_CHANNEL, type FlushRequestPayload } from '../shared/persistence-channels';
 import type {
@@ -1641,7 +1642,12 @@ async function startMcpStdioServer(): Promise<void> {
 // 单向置位:退出被中止(用户取消确认)也不恢复 —— 余下的恢复窗用户可手动再开,不值得冒险。
 let startupRestoreCancelled = false;
 
+// 仅 CONTINUO_E2E:退出清理时把系统剪贴板还原成启动快照(非 E2E 为 null)。
+let restoreE2eClipboard: (() => Promise<void>) | null = null;
+
 app.whenReady().then(async () => {
+  // 仅 CONTINUO_E2E:建窗前快照系统剪贴板,退出时被测试改过就写回(非 E2E 不读不写)。
+  restoreE2eClipboard = installE2eClipboardGuard(process.env, clipboard, (entry) => new ClipboardItem(entry as never));
   // 安全 S1:在建任何窗口 / IPC 之前注册真实 renderer 入口,让 defaultIsTrustedFrame
   // 与 windowOpenHandler 只信这个 file URL,拒绝任意 file:// 弹窗/frame 受信。放在
   // whenReady(而非模块顶层)以免被仅 import index 的单测污染全局注册态。
@@ -1957,6 +1963,7 @@ app.on('before-quit', async (event) => {
     traced('debug', debugService.cleanupAll('before-quit')),
     traced('shell-exec', cleanupAllShellExecs()),
     traced('shell-stream', cleanupAllShellStreams()),
+    traced('e2e-clipboard', restoreE2eClipboard?.()),
   ]);
   // race(R83):此前 mcpHost/mcpStdio close 是 void fire-and-forget,随后立即 markFinished() +
   // app.quit() → 进程可能在 HTTP/SSE server 关闭、unix socket server close + mcp.sock unlink
