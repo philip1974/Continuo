@@ -2,6 +2,7 @@
 //  - 改一处保存,文件只变那一行(未改动的块原样写回,序列化风格跟随原文件);CRLF / UTF-16 LE CRLF 的行尾与编码保持;
 //  - 选中文字粘贴 URL 成链接;⌘K / Ctrl+K 打开链接框给选区加链接;之后接着打字不替换链接文字;
 //  - 表格最后一格 Tab 新起一行(不在格内插空格);
+//  - 跨块选区回车(splitBlock 会抛错的兜底)一次 ⌘Z 回到原样(第九十三轮审计 A 组 2);
 //  - 裸链接末尾接着打字,地址跟随文字(第五十轮审计 A2,src/__tests__/editor-markdown-autolink-edit/)。
 // 见 src/__tests__/editor-milkdown-roundtrip-style/、src/__tests__/editor-milkdown-roundtrip-verbatim/、
 // src/__tests__/editor-markdown-writing-keys/。
@@ -286,6 +287,34 @@ test('⌘K / Ctrl+K 打开链接框,确认后选区成链接', async ({ window, 
   await expect(async () => {
     expect(await readFile(file, 'utf8')).toBe('Read the [guide](https://example.com/guide)X now\n');
   }).toPass({ timeout: 5_000 });
+});
+
+// 第九十三轮审计 A 组 2:splitBlock 会抛错的跨块选区回车,删除与回车分两次派发、改动不相邻时要按两次 ⌘Z
+test('从列表项开头选到子项末尾回车 → 一次 ⌘Z 回到原样', async ({ window, workspaceRoot }) => {
+  const doc = '- item one\n- item two\n  - nested three\n\n## Sub **bold**\n';
+  const file = await openInEdit(window, workspaceRoot, 'xenter.md', doc);
+  await window.locator(PM).getByText('item two').first().click();
+  await window.evaluate((sel) => {
+    const walker = document.createTreeWalker(document.querySelector(sel)!, NodeFilter.SHOW_TEXT);
+    const nodes: Node[] = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+    const start = nodes.find((n) => n.textContent === 'item two')!;
+    const end = nodes.find((n) => n.textContent === 'nested three')!;
+    const range = document.createRange();
+    range.setStart(start, 0);
+    range.setEnd(end, end.textContent!.length);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+  }, PM);
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('nested three');
+  await window.keyboard.press('Enter');
+  await expect(window.locator(PM)).not.toContainText('item two');
+  await window.keyboard.press('ControlOrMeta+KeyZ');
+  await expect(window.locator(PM)).toContainText('item two');
+  await expect(window.locator(PM)).toContainText('nested three');
+  await expect(window.locator(`${PM} li`)).toHaveCount(3);
+  await save(window);
+  expect(await readFile(file, 'utf8')).toBe(doc);
 });
 
 test('表格最后一格 Tab → 新起一行并进入其首格', async ({ window, workspaceRoot }) => {

@@ -5,6 +5,7 @@ import React from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Crepe } from '@milkdown/crepe';
+import { splitBlock } from '@milkdown/kit/prose/commands';
 import { undo } from '@milkdown/kit/prose/history';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
@@ -368,6 +369,101 @@ describe('回车:选区跨块时 splitBlock 会抛错', () => {
     undo(view.state, view.dispatch);
     expect(crepe.getMarkdown()).toBe(md);
   });
+
+  // 第九十三轮审计 A 组 2:删除与回车分两次派发,两处改动不相邻(删空的列表项被回车移出列表,改动不挨着删除处)时
+  // prosemirror-history 分成两组,第一次 ⌘Z 只撤掉回车
+  it('删除与回车的改动不相邻也一次撤销回到原样;结果同「先删选区、再回车」', async () => {
+    const md = '- item one\n- item two\n  - nested three\n\n## Sub **bold**\n';
+    const { crepe, view } = await open(md);
+    // 从第二项开头选到子项末尾:splitBlock 会抛错
+    const [from, to] = [posOf(view, 'item two'), posOf(view, 'nested three') + 'nested three'.length];
+    select(view, from, to);
+    expect(() => splitBlock(view.state)).toThrow();
+    press(view, { key: 'Enter' });
+    const after = view.state.doc;
+    expect(crepe.getMarkdown()).toBe('- item one\n\n## Sub **bold**\n');
+    undo(view.state, view.dispatch);
+    expect(crepe.getMarkdown()).toBe(md);
+    select(view, from, to);
+    view.dispatch(view.state.tr.deleteSelection());
+    press(view, { key: 'Enter' });
+    expect(view.state.doc.eq(after)).toBe(true);
+  });
+
+  it('模糊测试:随机跨块选区回车 —— 不抛错,一次撤销回到原文档;splitBlock 会抛错时结果同「先删选区、再回车」', async () => {
+    const BLOCKS = [
+      '# Title here',
+      '## Sub **bold**',
+      'Para *em* text',
+      '- item one\n- item two\n  - nested three',
+      '1. first\n2. second',
+      '- [ ] task a\n- [x] task b',
+      '> quote one\n>\n> quote two',
+      '- item\n\n  | x | y |\n  | - | - |\n  | 1 | 2 |',
+      '| h1 | h2 |\n| --- | --- |\n| a | b |',
+      '```js\nconst a = 1;\n```',
+    ];
+    let s = Number(process.env.FUZZ_SEED ?? 93) >>> 0 || 1;
+    const r = (): number => {
+      s ^= s << 13;
+      s >>>= 0;
+      s ^= s >> 17;
+      s ^= s << 5;
+      s >>>= 0;
+      return s / 4294967296;
+    };
+    const errors: unknown[] = [];
+    const onError = (e: ErrorEvent): void => {
+      e.preventDefault();
+      errors.push(e.error);
+    };
+    let thrown = 0;
+    window.addEventListener('error', onError);
+    try {
+      for (let round = 0; round < Number(process.env.FUZZ_N ?? 300); round += 1) {
+        const md = Array.from({ length: 2 + Math.floor(r() * 3) }, () => BLOCKS[Math.floor(r() * BLOCKS.length)]!).join('\n\n') + '\n';
+        const { crepe, view } = await open(md);
+        const original = view.state.doc;
+        const saved = crepe.getMarkdown();
+        // 文字块里的位置;一半从块首选起(splitBlock 抛错多在选区从块首开始时)
+        const texts: number[] = [];
+        const starts: number[] = [];
+        original.descendants((n, p) => {
+          if (!n.isTextblock || n.type.spec.code) return;
+          starts.push(p + 1);
+          for (let i = 0; i <= n.content.size; i += 1) texts.push(p + 1 + i);
+        });
+        if (texts.length === 0) continue;
+        const pool = r() < 0.5 ? starts : texts;
+        const a = pool[Math.floor(r() * pool.length)]!;
+        const b = texts[Math.floor(r() * texts.length)]!;
+        const [from, to] = [Math.min(a, b), Math.max(a, b)];
+        if (original.resolve(from).sameParent(original.resolve(to))) continue;
+        const label = `round=${round} sel=${from}-${to}\n${JSON.stringify(md)}`;
+        select(view, from, to);
+        let throws = false;
+        try {
+          splitBlock(view.state);
+        } catch {
+          throws = true;
+        }
+        press(view, { key: 'Enter' });
+        expect(errors, label).toEqual([]);
+        const after = view.state.doc;
+        undo(view.state, view.dispatch);
+        expect(crepe.getMarkdown(), `一次撤销没回到原样\n${label}`).toBe(saved);
+        if (!throws) continue;
+        thrown += 1;
+        select(view, from, to);
+        view.dispatch(view.state.tr.deleteSelection());
+        press(view, { key: 'Enter' });
+        expect(view.state.doc.eq(after), `结果与「先删选区、再回车」不同\n${label}`).toBe(true);
+      }
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+    expect(thrown).toBeGreaterThan(0); // 确实覆盖到 splitBlock 会抛错的情形
+  }, 120_000);
 
   it('splitBlock 不抛错的跨块选区照旧(删选区后在落点拆开)', async () => {
     const { crepe, view } = await open('alpha beta\n\ngamma delta\n');
