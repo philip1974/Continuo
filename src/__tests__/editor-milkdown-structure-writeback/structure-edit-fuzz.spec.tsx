@@ -10,7 +10,7 @@ import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
 import { equivalentBlock, flowKids, sameBlock } from '../../panels/Editor/milkdown-source-blocks';
-import { closeAll, cut, key, open, paste, typeText } from './harness';
+import { closeAll, cut, key, open, paste, setSel, typeText } from './harness';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -533,6 +533,26 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
             tr.insert(at, node);
           } else steps.push(`delete#${i}`);
           v.dispatch(tr);
+        } else if (act < 0.9) {
+          // 第九十九轮审计 A 组:按块内容起点认原地改 —— 段首回车 / 段首退格(并进上一块)/ 标题改级别 / 标题 id 同步
+          const tb = pick(r, textblocks());
+          const c = r();
+          if (c < 0.3) {
+            steps.push(`enterAtStart:${tb.node.textContent}`);
+            v.dispatch(v.state.tr.setSelection(TextSelection.create(top, tb.pos + 1)));
+            key(v, 'Enter');
+          } else if (c < 0.6) {
+            steps.push(`backspaceAtStart:${tb.node.textContent}`);
+            v.dispatch(v.state.tr.setSelection(TextSelection.create(top, tb.pos + 1)));
+            key(v, 'Backspace');
+          } else if (tb.node.type.name === 'heading') {
+            const level = 1 + Math.floor(r() * 3);
+            steps.push(`heading${c < 0.8 ? 'Level' + level : 'Id'}:${tb.node.textContent}`);
+            const tr = v.state.tr;
+            if (c < 0.8) tr.setBlockType(tb.pos + 1, tb.pos + 1, schema.nodes.heading!, { ...tb.node.attrs, level });
+            else tr.setNodeMarkup(tb.pos, undefined, { ...tb.node.attrs, id: `id-${level}` }).setMeta('addToHistory', false);
+            v.dispatch(tr);
+          }
         } else {
           steps.push('save');
           save();
@@ -543,6 +563,159 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
       await closeAll();
     }
     expect(fails.slice(0, 3).join('\n\n')).toBe('');
+    // 确实走到了写不出的保存
+    if (rounds >= 20) expect(lossySaves).toBeGreaterThan(rounds / 2);
+  }, 600_000);
+});
+
+// 第九十九轮审计 A 组(差分):只做原地改(打字 / 制造写不出 / 标题改级别 / 标题 id 同步 / 段首回车 / 删空段落 / 撤销重做)时,
+// 不得把原文块误判成移走 —— 误判就整篇写回最近写出的内容,写不出期间写出过的别段改动被退回、之后的改动不落盘。第九十八轮前的
+// 实现不按事务认原地改(写法相同的不在别处就按块写回),只做原地改时它的输出是「不含写不出改动的顶层块都按编辑器里的内容写出」,
+// 按此断言(写不出的改动只用删除线造,没有删除线的顶层块都写得出)。
+describe('只做原地改时不误判成移走:写不出的块之外的改动照常写出', () => {
+  const pick = <T,>(r: () => number, list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
+  const idOf = (t: string): string | undefined => /[plh]\d+/.exec(t)?.[0];
+  /** 节点(含自身)里带身份的文字块的文字。 */
+  const texts = (node: PmNode): string[] => {
+    const out: string[] = [];
+    const visit = (n: PmNode): boolean => {
+      if (!n.isTextblock) return true;
+      const t = n.textContent.trim();
+      if (idOf(t) !== undefined) out.push(t);
+      return false;
+    };
+    if (visit(node)) node.descendants(visit);
+    return out;
+  };
+
+  it.each([1, 2, 3])('种子 %i:随机原地改 / 保存,写不出时没有删除线的顶层块都按编辑器内容写出', async (seed) => {
+    const rounds = Number(process.env.FUZZ_N ?? 100);
+    const from = Number(process.env.FUZZ_FROM ?? 0);
+    const fails: string[] = [];
+    let lossySaves = 0;
+    for (let round = from; round < from + rounds; round += 1) {
+      const r = rng(Math.imul(seed, 100_003) + round);
+      let id = 0;
+      const parts: string[] = [];
+      for (let i = 2 + Math.floor(r() * 4); i > 0; i -= 1) {
+        const c = r();
+        if (c < 0.5) parts.push(`p${id++} text`);
+        else if (c < 0.8) parts.push(`${'#'.repeat(1 + Math.floor(r() * 3))} h${id++} head`);
+        else if (c < 0.9) parts.push(`- l${id++} item\n- l${id++} item`);
+        else parts.push(`> p${id++} quoted`);
+      }
+      const doc = parts.join('\n\n') + '\n';
+      const o = await open(doc);
+      const v = o.view;
+      const schema = v.state.schema;
+      const steps: string[] = [];
+      const unwritable = (): PmNode[] => {
+        const strike = schema.marks.strike_through!.create();
+        return [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+      };
+      const textblocks = (): Array<{ pos: number; node: PmNode }> => {
+        const out: Array<{ pos: number; node: PmNode }> = [];
+        v.state.doc.descendants((node, pos) => {
+          if (!node.isTextblock) return true;
+          if (idOf(node.textContent) !== undefined) out.push({ pos, node });
+          return false;
+        });
+        return out;
+      };
+      const tops = (match: (n: PmNode) => boolean): Array<{ pos: number; node: PmNode }> => {
+        const out: Array<{ pos: number; node: PmNode }> = [];
+        v.state.doc.forEach((node, pos) => {
+          if (match(node)) out.push({ pos, node });
+        });
+        return out;
+      };
+      const isEmpty = (n: PmNode): boolean => n.type.name === 'paragraph' && n.childCount === 0;
+      const save = (): void => {
+        const out = o.crepe.getMarkdown();
+        if (!o.blocks.lossy()) return;
+        lossySaves += 1;
+        const disk = texts(o.parse(out));
+        const missing: string[] = [];
+        v.state.doc.forEach((top) => {
+          let struck = false;
+          top.descendants((n) => {
+            if (n.marks.some((m) => m.type.name === 'strike_through')) struck = true;
+          });
+          if (!struck) missing.push(...texts(top).filter((t) => !disk.includes(t)));
+        });
+        if (missing.length > 0) {
+          fails.push(
+            `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN  : ${JSON.stringify(doc)}\nOUT : ${JSON.stringify(out)}\n缺: ${JSON.stringify(missing)}`,
+          );
+        }
+      };
+      for (let k = 4 + Math.floor(r() * 10); k > 0; k -= 1) {
+        const act = r();
+        if (act < 0.2) {
+          const tb = pick(r, textblocks());
+          const atStart = r() < 0.3;
+          const ch = pick(r, ['X', 'Y', 'Z']);
+          steps.push(`type${atStart ? 'Start' : ''}:${tb.node.textContent}+${ch}`);
+          setSel(v, atStart ? tb.pos + 1 : tb.pos + tb.node.nodeSize - 1);
+          typeText(v, ch);
+        } else if (act < 0.32) {
+          const tb = pick(r, textblocks());
+          steps.push(`unwritable:${tb.node.textContent}`);
+          const t = tb.node.textContent;
+          const keep = t.indexOf(idOf(t)!) + idOf(t)!.length;
+          v.dispatch(v.state.tr.replaceWith(tb.pos + 1 + keep, tb.pos + tb.node.nodeSize - 1, unwritable()));
+        } else if (act < 0.44) {
+          const hs = tops((n) => n.type.name === 'heading');
+          if (hs.length === 0) continue;
+          const h = pick(r, hs);
+          const level = 1 + Math.floor(r() * 3);
+          steps.push(`level${level}:${h.node.textContent}`);
+          v.dispatch(v.state.tr.setBlockType(h.pos + 1, h.pos + 1, schema.nodes.heading!, { ...h.node.attrs, level }));
+        } else if (act < 0.54) {
+          const hs = tops((n) => n.type.name === 'heading');
+          if (hs.length === 0) continue;
+          const h = pick(r, hs);
+          steps.push(`idSync:${h.node.textContent}`);
+          // 同 markdown-heading-id 的 syncHeadingIds
+          const tr = v.state.tr.setNodeMarkup(h.pos, undefined, { ...h.node.attrs, id: `id-${Math.floor(r() * 1000)}` });
+          v.dispatch(tr.setMeta('addToHistory', false));
+        } else if (act < 0.66) {
+          const ts = tops((n) => n.isTextblock && !isEmpty(n));
+          if (ts.length === 0) continue;
+          const t = pick(r, ts);
+          steps.push(`enterAtStart:${t.node.textContent}`);
+          setSel(v, t.pos + 1);
+          key(v, 'Enter');
+        } else if (act < 0.74) {
+          const es = tops(isEmpty);
+          if (es.length === 0) continue;
+          const e = pick(r, es);
+          const next = v.state.doc.nodeAt(e.pos + e.node.nodeSize);
+          if (r() < 0.5 && next?.type.name === 'paragraph') {
+            // 下一段段首退格(与空段落合并)
+            steps.push(`backspaceInto:${next.textContent}`);
+            setSel(v, e.pos + e.node.nodeSize + 1);
+            key(v, 'Backspace');
+          } else {
+            steps.push(`dropEmpty@${e.pos}`);
+            v.dispatch(v.state.tr.delete(e.pos, e.pos + e.node.nodeSize));
+          }
+        } else if (act < 0.8) {
+          steps.push('undo');
+          undo(v.state, v.dispatch);
+        } else if (act < 0.86) {
+          steps.push('redo');
+          redo(v.state, v.dispatch);
+        } else {
+          steps.push('save');
+          save();
+        }
+      }
+      steps.push('save');
+      save();
+      await closeAll();
+    }
+    expect(fails.length, fails.slice(0, 3).join('\n\n')).toBe(0);
     // 确实走到了写不出的保存
     if (rounds >= 20) expect(lossySaves).toBeGreaterThan(rounds / 2);
   }, 600_000);

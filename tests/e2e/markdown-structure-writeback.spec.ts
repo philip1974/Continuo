@@ -11,7 +11,8 @@
 //   (第九十五轮审计 B 组);
 //  - 选区末端落在软换行上加粗、行内代码盖住引用里的两行、全选加粗(含 HTML 块):照常保存、读回一致(第九十六轮审计 B 组);
 //  - 先保存的改动不被之后写不出的保存退回(第九十六轮审计;先保存时另有只含硬换行的段落 / HTML 块并进段落:第九十七轮审计 A 组);
-//  - 段落移走(± 之后又改了内容)后原位置插入写不出的段落:写不出时移走的段落不写成两份(第九十八轮审计 A 组)。
+//  - 段落移走(± 之后又改了内容)后原位置插入写不出的段落:写不出时移走的段落不写成两份(第九十八轮审计 A 组);
+//  - 写不出的块段首回车 / 标题 id 同步(原地改)之后 ⌘S:先前存盘的别段改动不退回、之后的改动照常落盘(第九十九轮审计 A 组)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -435,6 +436,55 @@ test('段落 ⌥↓ 移走后又改了内容、原位置插入写不出的段落
   expect(blocks.filter((b) => b.startsWith('Bravo'))).toHaveLength(1);
   expect(blocks).toEqual(expect.arrayContaining(['Alpha', 'Charlie']));
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+});
+
+// 第九十九轮审计 A 组:原地改(段首回车上方空一行 / 标题 id 同步换掉标题节点属性)此前被当成移走 → 整篇写回最近写出的内容,
+// 写不出期间已存盘的别段改动被退回、之后的改动不落盘
+test.describe('写不出的块原地改之后 ⌘S:先前存盘的别段改动不退回、之后的改动照常落盘', () => {
+  // `.` 紧接字母后单独加斜体(`word*.*` 读回不是斜体),写不出
+  const unwritableDot = async (window: Page): Promise<void> => {
+    await window.keyboard.type('.');
+    await window.keyboard.press('Shift+ArrowLeft');
+    await window.keyboard.press('ControlOrMeta+KeyI');
+  };
+
+  test('段落写不出期间在它段首回车(上方空一行)', async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, 'enter-at-start.md', 'Alpha\n\nBravo\n\nCharlie\n');
+    await caretAt(window, 'Alpha', true);
+    await unwritableDot(window);
+    await caretAt(window, 'Charlie', true);
+    await window.keyboard.type('X');
+    await saved(window, file, 'Alpha\n\nBravo\n\nCharlieX\n');
+    await caretAt(window, 'Alpha', false);
+    await window.keyboard.press('Enter');
+    await expect
+      .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].map((p) => p.textContent), PM))
+      .toEqual(['', 'Alpha.', 'Bravo', 'CharlieX']);
+    await window.keyboard.press('ControlOrMeta+KeyS');
+    await window.waitForTimeout(1_500); // 保存落盘(内容不变时没有可等的变化)
+    expect(await readFile(file, 'utf8')).toBe('Alpha\n\nBravo\n\nCharlieX\n');
+    await caretAt(window, 'Bravo', true);
+    await window.keyboard.type('Z');
+    await saved(window, file, 'Alpha\n\nBravoZ\n\nCharlieX\n');
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
+
+  test('标题写不出后继续在标题里打字(标题 id 同步)', async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, 'heading-id-sync.md', '# Title\n\nBody\n\nEnd\n');
+    await caretAt(window, 'Title', true);
+    await unwritableDot(window);
+    await caretAt(window, 'End', true);
+    await window.keyboard.type('Y');
+    await saved(window, file, '# Title\n\nBody\n\nEndY\n');
+    await caretAt(window, 'Title', true);
+    await window.keyboard.type(' more');
+    // 停手后标题 id 按新文字同步(setNodeMarkup 换掉标题节点的属性)
+    await expect.poll(() => window.evaluate((sel) => document.querySelector(`${sel} > h1`)?.id, PM)).toBe('title-more');
+    await caretAt(window, 'Body', true);
+    await window.keyboard.type('Z');
+    await saved(window, file, '# Title\n\nBodyZ\n\nEndY\n');
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
 });
 
 // 第九十五轮审计 B 组 6:加粗与裸链接之间的空格删掉 → 此前按前一个可见字符去掉链接,`**bo**https://…` 读回仍是链接,存不下来

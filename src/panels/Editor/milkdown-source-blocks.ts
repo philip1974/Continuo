@@ -1343,8 +1343,8 @@ function bindTo(ctx: Ctx, markdown: string, doc: PmNode): Bound | null {
 
 /**
  * 原文块所对应的视图文档(挂载 / 外部同步 / 最近一次写出时的)与此后各事务的映射(第九十八轮审计 A 组):写不出时据此认一块是不是
- * 原文块原地改出来的 —— 原文块的开头没被删过、映射到的正是这一块的开头。块被移走(⌥↑↓ 整段替换)/ 剪切 / 删除都删过开头;只按
- * 位置或内容认,会把移走再改过的块当成别的块。
+ * 原文块原地改出来的 —— 原文块内容的起点没被整段删过、映射到这一块里(见 inPlaceOf)。块被移走(⌥↑↓ 整段替换)/ 剪切 / 删除都
+ * 整段删过它;只按位置或内容认,会把移走再改过的块当成别的块。
  */
 interface Anchor {
   readonly doc: PmNode;
@@ -1375,17 +1375,34 @@ function blockStarts(doc: PmNode): number[] {
   return out;
 }
 
-/** `doc` 的第 k 块是不是原文第 i 块原地改出来的(锚定文档的块须与原文块一一对应,否则都不算)。 */
+/**
+ * `doc` 的第 k 块是不是原文第 i 块原地改出来的(锚定文档的块须与原文块一一对应,否则都不算)。按块**内容的起点**(随插入后移)映射:
+ * 没被整段删过(移走 / 剪切 / 删除都删过它)、落在这一块的内容里,且这一块里没有排在它前面的别的原文块的内容起点(段落并进上一段:
+ * 算上一段的)。不映射块的开头(节点边界):标题 id 同步 / 改级别(setNodeMarkup / setBlockType)换掉块的外壳时边界算被删过,
+ * 段首回车后边界留在上方新的空段落上(内容在下一个节点里),再删掉空段落边界也算被删过(第九十九轮审计 A 组)。
+ * 没有内容的叶子块仍按块的开头映射(开头没被删过、映射到的正是这一块)。
+ */
 function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode): (k: number, i: number) => boolean {
+  let probes: Array<number | null> | null = null; // 原文各块映射到的位置(被删过 → null)
   return (k, i) => {
     if (!anchor || anchor.cur !== doc) return false;
     const ref = blockChildren(anchor.doc);
     if (ref.length !== level.blocks.length || ref.some((n, j) => n.type !== level.blocks[j]!.node.type)) return false;
-    const start = blockStarts(anchor.doc)[i];
     const at = blockStarts(doc)[k];
-    if (start === undefined || at === undefined) return false;
-    const mapped = anchor.mapping.mapResult(start, 1);
-    return !mapped.deletedAfter && mapped.pos === at;
+    if (at === undefined) return false;
+    probes ??= blockStarts(anchor.doc).map((start) => {
+      if (anchor.doc.nodeAt(start)!.isLeaf) {
+        const mapped = anchor.mapping.mapResult(start, 1);
+        return mapped.deletedAfter ? null : mapped.pos;
+      }
+      const mapped = anchor.mapping.mapResult(start + 1, 1);
+      return mapped.deletedAcross ? null : mapped.pos;
+    });
+    const node = doc.nodeAt(at)!;
+    const inside = (p: number | null): p is number => p !== null && (node.isLeaf ? p === at : p > at && p < at + node.nodeSize);
+    const own = probes[i];
+    if (own === undefined || !inside(own)) return false;
+    return probes.every((p, j) => j === i || !inside(p) || p > own || (p === own && j > i));
   };
 }
 

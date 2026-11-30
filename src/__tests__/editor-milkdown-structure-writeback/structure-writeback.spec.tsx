@@ -636,6 +636,89 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
     expect(o.crepe.getMarkdown()).toBe(doc);
     expect(o.blocks.lossy()).toBe(true);
   });
+
+  // 第九十九轮审计 A 组:原地改(段首回车上方空一行、标题 id 同步 / 改级别换掉块的外壳)此前被当成移走 → 整篇写回最近写出的内容,
+  // 写不出期间已存盘的别段改动被退回、之后的改动不落盘
+  describe('原地改仍按块写回:写不出的块之外的改动照常写出', () => {
+    /** 在 `word` 末尾输入 `.` 并单独加斜体(`word*.*`:标点紧挨字母,写不出)。 */
+    const unwritableDot = (o: Opened, word: string): void => {
+      setSel(o.view, posOf(o.view, word, true));
+      typeText(o.view, '.');
+      setSel(o.view, posOf(o.view, `${word}.`, true) - 1, posOf(o.view, `${word}.`, true));
+      key(o.view, 'i', { mod: true });
+    };
+    const append = (o: Opened, word: string, text: string): void => {
+      setSel(o.view, posOf(o.view, word, true));
+      typeText(o.view, text);
+    };
+    const headingAt = (o: Opened): number => {
+      let at = -1;
+      o.view.state.doc.forEach((n, p) => {
+        if (at < 0 && n.type.name === 'heading') at = p;
+      });
+      return at;
+    };
+
+    it('写不出的段落段首回车(上方空一行):先前写出的别段改动不退回', async () => {
+      const o = await open('Alpha\n\nBravo\n\nCharlie\n');
+      unwritableDot(o, 'Alpha');
+      append(o, 'Charlie', 'X');
+      expect(o.crepe.getMarkdown()).toBe('Alpha\n\nBravo\n\nCharlieX\n');
+      expect(o.blocks.lossy()).toBe(true);
+      setSel(o.view, posOf(o.view, 'Alpha'));
+      key(o.view, 'Enter');
+      expect(o.view.state.doc.child(0).childCount).toBe(0);
+      expect(o.crepe.getMarkdown()).toBe('Alpha\n\nBravo\n\nCharlieX\n');
+      append(o, 'Bravo', 'Z');
+      expect(o.crepe.getMarkdown()).toBe('Alpha\n\nBravoZ\n\nCharlieX\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('写不出的标题继续输入后标题 id 同步(换掉标题节点的属性):先前写出的别段改动不退回、之后的改动照常写出', async () => {
+      const o = await open('# Title\n\nBody\n\nEnd\n');
+      unwritableDot(o, 'Title');
+      append(o, 'End', 'Y');
+      expect(o.crepe.getMarkdown()).toBe('# Title\n\nBody\n\nEndY\n');
+      append(o, '.', ' more');
+      expect(o.view.state.doc.child(0).textContent).toBe('Title. more');
+      // 同 markdown-heading-id 的 syncHeadingIds:setNodeMarkup 换 id,不进撤销历史
+      const at = headingAt(o);
+      const node = o.view.state.doc.nodeAt(at)!;
+      o.view.dispatch(o.view.state.tr.setNodeMarkup(at, undefined, { ...node.attrs, id: 'title-more' }).setMeta('addToHistory', false));
+      append(o, 'Body', 'Z');
+      expect(o.crepe.getMarkdown()).toBe('# Title\n\nBodyZ\n\nEndY\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('写不出的标题改级别(setBlockType):先前写出的别段改动不退回、之后的改动照常写出', async () => {
+      const o = await open('# Title\n\nBody\n\nEnd\n');
+      unwritableDot(o, 'Title');
+      append(o, 'End', 'Y');
+      expect(o.crepe.getMarkdown()).toBe('# Title\n\nBody\n\nEndY\n');
+      const at = headingAt(o);
+      o.view.dispatch(o.view.state.tr.setBlockType(at + 1, at + 1, o.view.state.schema.nodes.heading!, { level: 2 }));
+      expect(o.view.state.doc.child(0).attrs.level).toBe(2);
+      append(o, 'Body', 'Z');
+      expect(o.crepe.getMarkdown()).toBe('# Title\n\nBodyZ\n\nEndY\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('段首退格把段落并进上一段、上方再插入一段,并成的段落写不出:不按位置当成被并进去的那段写回(整篇写回,不丢上一段)', async () => {
+      const doc = 'Alpha\n\nBravo\n';
+      const o = await open(doc);
+      setSel(o.view, posOf(o.view, 'Bravo'));
+      key(o.view, 'Backspace');
+      expect(o.view.state.doc.child(0).textContent).toBe('AlphaBravo');
+      unwritableDot(o, 'AlphaBravo');
+      setSel(o.view, posOf(o.view, 'AlphaBravo'));
+      key(o.view, 'Enter');
+      setSel(o.view, 1);
+      typeText(o.view, 'New');
+      expect(o.view.state.doc.child(0).textContent).toBe('New');
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+  });
 });
 
 // 第九十五轮审计 B 组 3:硬换行紧挨软换行(在软换行前 / 后按 Shift+Enter)写成空行把段落拆开;行首硬换行写成行尾两空格(空行)
