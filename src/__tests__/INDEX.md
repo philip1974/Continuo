@@ -2472,6 +2472,10 @@
 
 - [`fonts-css.spec.ts`](./terminal-bundled-font/fonts-css.spec.ts)
 
+## [关终端 / 退出应用时挂断 shell(后台作业不成孤儿)](./terminal-close-hangup/README.md)
+
+- [`terminal-close-hangup.spec.ts`](./terminal-close-hangup/terminal-close-hangup.spec.ts)
+
 ## [terminal-controller-token-redaction](./terminal-controller-token-redaction/README.md)
 
 - [`controller-token-redaction.spec.ts`](./terminal-controller-token-redaction/controller-token-redaction.spec.ts)

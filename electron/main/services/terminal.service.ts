@@ -785,7 +785,30 @@ export async function interrupt(id: string): Promise<boolean> {
 }
 
 /**
- * 优雅终止:先发 Ctrl+C,3s 后 force kill。
+ * 挂断 shell:向 pty 的 shell 进程发 SIGHUP(VSCode TerminalProcess.shutdown → node-pty IPty.kill() 默认 SIGHUP,
+ * 即 `process.kill(pty.pid, 'SIGHUP')`)。shell 收到 SIGHUP 先把 SIGHUP 转发给它的全部作业(含 `cmd &` 后台作业)再退出;
+ * 直接 SIGKILL shell 则后台作业被 init 收养继续跑。只发给本会话 pty 的 shell pid,且只在 SessionManager 仍登记该会话
+ *(未退出,pid 未被回收)时发。Windows 无 SIGHUP(node-pty 走 conpty)→ 不发。返回是否已发出。
+ * BDD: src/__tests__/terminal-close-hangup/
+ */
+function hangUp(id: string): boolean {
+  if (process.platform === 'win32') return false;
+  const pid = shellPid(id);
+  if (pid === null) return false;
+  try {
+    process.kill(pid, 'SIGHUP');
+    return true;
+  } catch {
+    return false; // 进程已退出(ESRCH)
+  }
+}
+
+// 强杀 / 退出应用时挂断后等 shell 转发 SIGHUP 并退出的上限(shell 收到 SIGHUP 通常几十 ms 内退出),超时再 SIGKILL。
+const HANGUP_GRACE_MS = 500;
+const HANGUP_POLL_MS = 20;
+
+/**
+ * 优雅终止:先挂断 shell(SIGHUP;拿不到 pid / Windows → Ctrl+C),3s 后仍未退出再 SIGKILL。
  * 重复调 kill 同 id 不会重复设 timer。
  */
 export function kill(id: string): void {
@@ -793,10 +816,12 @@ export function kill(id: string): void {
   if (!inst) return;
   if (inst.killTimer) return;
 
-  // Step 1: send Ctrl+C immediately (replaces baseline pty.write('\x03')).
-  void getSessionManager()
-    .sendInput({ session_id: id, data: '\x03' })
-    .catch((err) => warnOnce(`kill-ctrlc:${id}`, `kill Ctrl+C failed for ${id}: ${(err as Error).message}`));
+  // Step 1: SIGHUP the shell (its jobs get HUP too); fallback Ctrl+C.
+  if (!hangUp(id)) {
+    void getSessionManager()
+      .sendInput({ session_id: id, data: '\x03' })
+      .catch((err) => warnOnce(`kill-ctrlc:${id}`, `kill Ctrl+C failed for ${id}: ${(err as Error).message}`));
+  }
 
   // Step 2: 3s grace, then SYNC cleanup + sm.kill (P0-1 fix from design review v3).
   inst.killTimer = setTimeout(() => {
@@ -809,8 +834,8 @@ export function kill(id: string): void {
 }
 
 /**
- * P4 — SIGKILL 强杀:跳过 grace period,直接 pty.kill('SIGKILL')。
- * 撤销已设的 grace timer(若有),避免重复 kill。
+ * P4 — 强杀:不等 3s grace。先挂断 shell(SIGHUP,让它把作业一并挂断),HANGUP_GRACE_MS 后仍未退出再 SIGKILL;
+ * 挂断发不出(拿不到 pid / Windows)→ 立即 SIGKILL。撤销已设的 grace timer(若有),避免重复 kill。
  * 先同步做本地清理(cleanupSessionLocal,exitCode 记 -1)再发 SIGKILL:sm.kill 会卸掉 exit 监听,
  * 等不到 PTY 的自然 onExit。
  */
@@ -824,16 +849,21 @@ export function forceKill(id: string): void {
   // SYNC cleanup BEFORE sm.kill (P0-1 fix).
   // exitCode -1 is deliberate: force-killed PTYs don't deliver a natural exit code.
   cleanupSessionLocal(id, -1);
-  void getSessionManager()
-    .kill({ session_id: id, signal: 'SIGKILL' })
-    .catch((err) => warnOnce(`forceKill:${id}`, `forceKill failed for ${id}: ${(err as Error).message}`));
+  const sigkill = (): void => {
+    void getSessionManager()
+      .kill({ session_id: id, signal: 'SIGKILL' })
+      .catch((err) => warnOnce(`forceKill:${id}`, `forceKill failed for ${id}: ${(err as Error).message}`));
+  };
+  // 已自行退出 → SessionManager 已删会话,sm.kill 是 no-op。
+  if (hangUp(id)) setTimeout(sigkill, HANGUP_GRACE_MS);
+  else sigkill();
 }
 
 /**
- * 主进程退出前调,force-kill 所有 PTY 防 zombie(尤其 agent 跑的长任务子进程)。
- * 必须用 forceKill(立即 SIGKILL)而非 kill():后者把 SIGKILL 放进 3s grace timer,
- * 进程退出时 timer 永不 fire → 只发了 Ctrl+C 杀不掉忽略 SIGINT 的进程(审计 P1)。
- * 返回 await 所有 SIGKILL 完成的 promise,供 before-quit 在 app.quit() 前等待。
+ * 主进程退出前调,终止所有 PTY 防 zombie / 孤儿(尤其 agent 跑的长任务子进程)。
+ * 不能用 kill():它把 SIGKILL 放进 3s grace timer,进程退出时 timer 永不 fire(审计 P1)。
+ * 先挂断全部 shell(SIGHUP,作业随之挂断),至多等 HANGUP_GRACE_MS 让它们退出,再 SIGKILL 仍在的(VSCode 退出时
+ * 对每个 pty 调 IPty.kill() = SIGHUP)。返回 await 全部完成的 promise,供 before-quit 在 app.quit() 前等待。
  * 开始即置退出闸,结束前再扫一遍登记表,强杀清理期间漏网登记的 PTY。
  */
 export async function cleanupAll(): Promise<void> {
@@ -845,8 +875,10 @@ export async function cleanupAll(): Promise<void> {
 async function forceKillAllRegistered(): Promise<void> {
   if (instances.size === 0) return; // 没开过终端就别 lazy-init SessionManager
   const sm = getSessionManager();
+  const ids = new Array<string>(instances.size);
   const kills = new Array<Promise<void>>(instances.size);
-  let killCount = 0;
+  let count = 0;
+  let anyHungUp = false;
   for (const id of instances.keys()) {
     const inst = instances.get(id);
     if (inst?.killTimer) {
@@ -855,12 +887,21 @@ async function forceKillAllRegistered(): Promise<void> {
     }
     // 同步本地拆除(timers / listeners / mcp token revoke),exitCode -1。
     cleanupSessionLocal(id, -1);
-    kills[killCount++] =
-      sm.kill({ session_id: id, signal: 'SIGKILL' }).then(
-        () => undefined,
-        () => undefined, // 进程正在退出,忽略 kill race。
-      );
+    if (hangUp(id)) anyHungUp = true;
+    ids[count++] = id;
   }
-  kills.length = killCount;
+  ids.length = count;
+  // shell 退出后 SessionManager 删会话 → shellPid 取不到。
+  const anyAlive = (): boolean => ids.some((id) => shellPid(id) !== null);
+  for (let waited = 0; anyHungUp && waited < HANGUP_GRACE_MS && anyAlive(); waited += HANGUP_POLL_MS) {
+    await new Promise<void>((resolve) => setTimeout(resolve, HANGUP_POLL_MS));
+  }
+  for (let i = 0; i < count; i++) {
+    kills[i] = sm.kill({ session_id: ids[i]!, signal: 'SIGKILL' }).then(
+      () => undefined,
+      () => undefined, // 进程正在退出,忽略 kill race。
+    );
+  }
+  kills.length = count;
   await Promise.all(kills);
 }
