@@ -18,10 +18,10 @@
 // src/__tests__/editor-find-keybindings/、src/__tests__/editor-line-number-select/
 
 import { basicSetup } from 'codemirror';
-import { EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, rectangularSelection, type KeyBinding } from '@codemirror/view';
 import { gotoLine } from '@codemirror/search';
-import { cursorSyntaxLeft, cursorSyntaxRight } from '@codemirror/commands';
+import { cursorSyntaxLeft, cursorSyntaxRight, historyField } from '@codemirror/commands';
 import { ROUTED_KEYMAP_COMMANDS } from './codemirror-text-commands';
 import { lineNumberSelect } from './codemirror-line-number-select';
 import { unicodeHighlight } from './codemirror-unicode-highlight';
@@ -79,11 +79,33 @@ function isRectangularSelection(ext: Extension): boolean {
   return EditorState.create({ extensions: ext }).facet(EditorView.mouseSelectionStyle).length > 0;
 }
 
+/** basicSetup 的撤销历史(history())放在 compartment 里,以便清空(clearUndoHistory)。 */
+const historyCompartment = new Compartment();
+
+function isHistory(ext: Extension): boolean {
+  return EditorState.create({ extensions: ext }).field(historyField, false) !== undefined;
+}
+
+/**
+ * 清空视图的撤销 / 重做历史(CodeMirror 无公开 API:history 字段移出配置再放回 → 重新创建为空)。视图配置不含 codeEditorBasicSetup → no-op。
+ * 用于另一编辑器组记下了磁盘重载时(BDD: src/__tests__/editor-groups/)。
+ */
+export function clearUndoHistory(view: EditorView): void {
+  const ext = historyCompartment.get(view.state);
+  if (ext === undefined) return;
+  view.dispatch({ effects: historyCompartment.reconfigure([]) });
+  view.dispatch({ effects: historyCompartment.reconfigure(ext) });
+}
+
 function buildBasicSetup(): Extension {
   const parts = basicSetup as readonly Extension[];
   const out: Extension[] = [];
   for (let i = 0; i < parts.length; i++) {
     const ext = parts[i]!;
+    if (isHistory(ext)) {
+      out.push(historyCompartment.of(ext));
+      continue;
+    }
     if (isRectangularSelection(ext)) {
       // 紧随其后的是配套的 crosshairCursor(按住 ⌥ 显示十字光标,只提供 contentAttributes;codemirror 包 basicSetup 的固定搭配)
       const next = parts[i + 1];

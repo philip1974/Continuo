@@ -721,6 +721,7 @@
 - [`editor-groups-order.spec.tsx`](./editor-groups/editor-groups-order.spec.tsx)
 - [`editor-groups-panel.spec.tsx`](./editor-groups/editor-groups-panel.spec.tsx)
 - [`editor-groups-persist.spec.ts`](./editor-groups/editor-groups-persist.spec.ts)
+- [`editor-groups-reload-undo.spec.tsx`](./editor-groups/editor-groups-reload-undo.spec.tsx)
 - [`editor-groups-store.spec.ts`](./editor-groups/editor-groups-store.spec.ts)
 
 ## [EditorHeader(单行 Header,tabs + mode 切换)](./editor-header/README.md)

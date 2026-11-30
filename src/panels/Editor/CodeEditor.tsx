@@ -12,12 +12,12 @@
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { EditorView } from 'codemirror';
-import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
+import { booleanSetting, clearUndoHistory, codeEditorBasicSetup } from './codemirror-basic-setup';
 import { mergeConflicts } from './codemirror-merge-conflict';
 import { emmetExtension } from './codemirror-emmet';
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { minimalChange, selectionGrowingAtEdges } from './minimal-change';
-import { Compartment, EditorState, StateEffect, Transaction, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, StateEffect, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
 import { keymap, scrollPastEnd, type ViewUpdate } from '@codemirror/view';
 import { indentWithTab, isolateHistory } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
@@ -54,7 +54,7 @@ import {
   MERGE_CONFLICT_CODELENS_ENABLED,
   MERGE_CONFLICT_DECORATORS_ENABLED,
 } from '@/plugins/settings/core-setting-specs';
-import { useEditorStore } from '@/stores/editor.store';
+import { reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
 import { useTheme } from '@/theme';
 import { useLocale } from '@/i18n';
 import { codeMirrorContentLabel, codeMirrorPhrases, editorContentLabel } from './codemirror-phrases';
@@ -106,8 +106,8 @@ interface CodeEditorProps {
   tabId: string;
   value: string;
   /**
-   * 磁盘重载代际(tab.reloadEpoch:还原文件 / 外部修改自动重载递增)。变化时随之到来的 value 进撤销栈(⌘Z 找回重载前的内容);
-   * 其余 value 变化(另一编辑器组的输入等)不进本视图撤销栈,本组撤销只撤本组的输入。与 MilkdownEditor 同口径。
+   * 磁盘重载代际(tab.reloadEpoch:还原文件 / 外部修改自动重载递增)。变化时随之到来的 value 进撤销栈(⌘Z 找回重载前的内容)——
+   * 只进一个组的(reloadUndoGroupOf;同一文件拆在多组时其余组不记且清空撤销历史);其余 value 变化(另一编辑器组的输入等)不进本视图撤销栈,本组撤销只撤本组的输入。与 MilkdownEditor 同口径。
    */
   reloadEpoch?: number;
   onChange?: (value: string) => void;
@@ -684,15 +684,23 @@ export function CodeEditor({
   // 外部 value 变化(rare:外部进程改盘后 reloadFromDisk,或程序化改 content)→ 同步到
   // editor。正常打字走 `cur === value` early-return,不进这里。
   // reloadEpoch 变了 → 这次的 value 是磁盘重载,进撤销栈;其余(另一编辑器组)不进本视图撤销栈(已有历史随变化映射):
-  // 否则在本组撤销会撤掉别组的输入、把别组刚撤掉的修改加回来。BDD: src/__tests__/editor-groups/
+  // 否则在本组撤销会撤掉别组的输入、把别组刚撤掉的修改加回来。重载只进一个组的撤销栈(reloadUndoGroupOf),其余组清空撤销历史:
+  // 两组都记的话一组撤掉后,另一组栈里的那一步被映射成再插入一遍原文;别组重载前的输入已被重载盖过(VSCode 共享撤销栈里它们在
+  // 重载之下,不先撤重载够不着),再撤同样把重载已恢复的内容再插一遍。Milkdown 侧同口径。BDD: src/__tests__/editor-groups/
   const appliedEpochRef = useRef(reloadEpoch);
   useEffect(() => {
-    const undoable = reloadEpoch !== appliedEpochRef.current;
+    const reload = reloadEpoch !== appliedEpochRef.current;
     appliedEpochRef.current = reloadEpoch;
     const view = viewRef.current;
     if (!view) return;
+    const owner = reload ? reloadUndoGroupOf(useEditorStore.getState(), tabId) : null;
+    const undoable = reload && (owner === null || owner === groupId);
     // 重载自成一个撤销组(不与之前的输入合并,VSCode updateModel 前后 pushStackElement;Milkdown 侧同为 closeHistory)
     const history = undoable ? [isolateHistory.of('full')] : [Transaction.addToHistory.of(false)];
+    const sync = (spec: TransactionSpec): void => {
+      view.dispatch({ ...spec, annotations: history });
+      if (reload && !undoable) clearUndoHistory(view);
+    };
     // P6:doc 已反映该 value(本地打字回声 / 已同步过)→ 直接跳过,省一次全文 toString。
     if (value === lastSyncedValueRef.current) return;
     // 外部内容可能换了换行风格:先按新内容定风格,再比较。仅风格不同(行内容相同)时
@@ -713,7 +721,7 @@ export function CodeEditor({
     const change = minimalChange(doc.toString(), nextDoc.toString());
     if (change) {
       const changes = view.state.changes(change);
-      view.dispatch({ changes, selection: selectionGrowingAtEdges(view.state.selection, changes), annotations: history });
+      sync({ changes, selection: selectionGrowingAtEdges(view.state.selection, changes) });
       lastSyncedValueRef.current = value;
       return;
     }
@@ -722,16 +730,15 @@ export function CodeEditor({
     // 一并 dispatch;scrollIntoView 默认 false,不主动拽动滚动。见第十五轮 P2-AQ。
     const oldSel = view.state.selection.main;
     const newLen = nextDoc.length;
-    view.dispatch({
+    sync({
       changes: { from: 0, to: view.state.doc.length, insert: nextDoc },
       selection: {
         anchor: Math.min(oldSel.anchor, newLen),
         head: Math.min(oldSel.head, newLen),
       },
-      annotations: history,
     });
     lastSyncedValueRef.current = value; // doc 现反映 value(P6)
-  }, [value, reloadEpoch]);
+  }, [value, reloadEpoch, tabId, groupId]);
 
   // 可访问名称随文件名 / 界面语言变化:与 language / phrases 的 reconfigure 合并在同一次 dispatch 里(不额外派发)。
   const labelEffects = (): StateEffect<unknown>[] => {

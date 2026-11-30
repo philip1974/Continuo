@@ -1,10 +1,11 @@
 // 编辑器拆分(多编辑器组,对齐 VSCode editor groups):⌘\ 拆分后两组显示同一文件、一处编辑另一处同步、⌘1 / ⌘2 切组、
 // Explorer 打开文件落到活动组、关掉组内最后一个文件关闭该组、重启恢复两组。BDD: src/__tests__/editor-groups/
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { EDITOR_MODE_EDIT, EDITOR_TABS, editorModeButton } from './helpers/editor';
+import { EDITOR_MODE_EDIT, EDITOR_MODE_SOURCE, EDITOR_TABS, editorModeButton } from './helpers/editor';
+import { waitForTestHooks } from './helpers/app-ready';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -151,6 +152,64 @@ test('两组编辑同一文件:左组 ⌘Z 撤左组的 A、右组 ⌘Z 撤右�
   await win.keyboard.press(redo);
   await both(`A${base}B`);
 });
+
+// 第九十轮审计 A #1:同一文件两组,外部改盘自动重载 / 还原文件后两组各 ⌘Z —— 此前重载进了两组的撤销栈,一组撤掉后另一组再撤
+// 把原文插入第二遍(`alpha` → `alphalpha`、还原后 `XXalpha`;Markdown 源码模式同样)。现只进活动组的撤销栈,另一组清空撤销历史。
+for (const file of ['a.ts', 'README.md'] as const) {
+  test(`两组打开 ${file}:外部重载 / 还原后两组各 ⌘Z 不重复插入,活动组 ⌘Z 找回重载前的内容`, async () => {
+    test.setTimeout(90_000);
+    const ud = workspace();
+    const ws = (JSON.parse(readFileSync(path.join(ud, 'explorer.json'), 'utf8')) as { workspace: { root: string } }).workspace.root;
+    const win = await launch(ud);
+    await waitForTestHooks(win);
+    await openTreeItem(win, new RegExp(`^${file.replace('.', '\\.')}$`));
+    if (file === 'README.md') await editorModeButton(win, EDITOR_MODE_SOURCE).click();
+    const cm0 = group(win, 0).locator('.cm-content');
+    await expect(cm0).toBeVisible({ timeout: 10_000 });
+    await cm0.click();
+    await win.keyboard.press('ControlOrMeta+Backslash');
+    await expect(groups(win)).toHaveCount(2, { timeout: 10_000 });
+    await expect(group(win, 1).locator('.cm-content')).toBeVisible({ timeout: 10_000 });
+    const docOf = (i: number) =>
+      group(win, i)
+        .locator('.cm-content')
+        .evaluate((el) => (el as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view.state.doc.toString());
+    const both = async (text: string) => {
+      await expect.poll(() => docOf(0), { timeout: 10_000 }).toBe(text);
+      await expect.poll(() => docOf(1), { timeout: 10_000 }).toBe(text);
+    };
+    const original = await docOf(0);
+    const undoIn = async (i: number) => {
+      await win.keyboard.press(`ControlOrMeta+${i + 1}`);
+      await expect.poll(() => focusedGroupIndex(win)).toBe(i);
+      await win.keyboard.press('ControlOrMeta+z');
+      await win.waitForTimeout(300);
+    };
+
+    // 外部改盘(干净文件自动重载):活动组(右)撤回原文,左组撤什么也不变
+    writeFileSync(path.join(ws, file), 'alpha\n');
+    await both('alpha\n');
+    await undoIn(1);
+    await both(original);
+    await undoIn(0);
+    await both(original);
+    await undoIn(1);
+    await both(original);
+
+    // 还原:左组开头键入 XX,还原(左组发起)→ 磁盘内容;右组 ⌘Z 不再插回 XX,左组 ⌘Z 找回 XX
+    await win.keyboard.press('ControlOrMeta+1');
+    await expect.poll(() => focusedGroupIndex(win)).toBe(0);
+    await win.keyboard.press('ControlOrMeta+Home');
+    await win.keyboard.type('XX');
+    await both(`XX${original}`);
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.revert'));
+    await both('alpha\n');
+    await undoIn(1);
+    await both('alpha\n');
+    await undoIn(0);
+    await both(`XX${original}`);
+  });
+}
 
 // dock 标题「编辑器 N」按组位置编号(同 ⌘1/2/3),不按组 id:关掉中间组再拆分时新组复用 id `editor:2`、位置却在第三
 test('关掉中间组再拆分 → dock 标题按位置重新编号「编辑器 | 编辑器 2 | 编辑器 3」,⌘2 聚焦「编辑器 2」', async () => {

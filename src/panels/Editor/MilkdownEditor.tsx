@@ -18,7 +18,7 @@ import { markdownImageUploadConfig, markdownMediaDropPlugin } from './milkdown-m
 import { dropIndicatorDestroyGuard } from './milkdown-drop-indicator-guard';
 import { codeMirrorMediaDrop } from './codemirror-media-drop';
 import type { EditorView } from '@milkdown/kit/prose/view';
-import { TextSelection } from '@milkdown/kit/prose/state';
+import { TextSelection, type Plugin } from '@milkdown/kit/prose/state';
 import { closeHistory } from '@milkdown/kit/prose/history';
 import { clampFloatingToViewport } from './milkdown-floating-clamp';
 import { Milkdown, MilkdownProvider, useEditor } from '@milkdown/react';
@@ -64,7 +64,7 @@ import {
   type PmViewLike,
   type RemarkLike,
 } from './markdown-position-map';
-import { useEditorStore } from '@/stores/editor.store';
+import { reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
 import { rebindCodeMirrorRoots } from './codemirror-root';
 import { markdownCodeBlockTheme } from './code-editor-theme';
 import { codeMirrorContentLabel, codeMirrorPhrases, editorContentLabel, previewContentLabel } from './codemirror-phrases';
@@ -288,10 +288,10 @@ interface WriteBackHandle {
   writeBack: () => void;
   dispose: () => void;
   /**
-   * 套用别处改过的内容(见 props.value);视图未就绪时 no-op(挂载时再按最新 value 补)。undoable = 磁盘重载(见
-   * props.reloadEpoch):这一步单独成一个撤销组;否则不进撤销栈。
+   * 套用别处改过的内容(见 props.value);视图未就绪时 no-op(挂载时再按最新 value 补)。history 见
+   * ExternalHistory(磁盘重载:本组记录则 record,记在别组则 reset;其余 skip)。
    */
-  applyExternal: (markdown: string, undoable?: boolean) => void;
+  applyExternal: (markdown: string, history?: ExternalHistory) => void;
 }
 
 /** 增量套用外部内容用到的 ProseMirror 部分(按 slice 名取,同 readEditor)。 */
@@ -308,16 +308,33 @@ interface PmSyncView {
   readonly state: {
     readonly doc: PmSyncDoc;
     readonly tr: PmSyncTr;
+    readonly plugins: readonly Plugin[];
   };
   dispatch(tr: unknown): void;
 }
 
+/** 外部内容怎样进本视图的撤销栈:record = 自成一组、可撤销;skip = 不进(已有历史随之映射);reset = 不进且清空本视图历史。 */
+type ExternalHistory = 'record' | 'skip' | 'reset';
+
+/**
+ * tr 不进撤销栈并把本视图的撤销 / 重做历史换成空的:prosemirror-history 的 apply 遇到带自己 key 的 meta 直接取其 historyState
+ *(undo / redo 即经此换历史),空历史取插件自己的 init。找不到 history 插件 → 只是不进撤销栈。
+ */
+function withFreshHistory(view: PmSyncView, tr: PmSyncTr): PmSyncTr {
+  const plugin = view.state.plugins.find((p) => (p as unknown as { key: string }).key.startsWith('history$'));
+  const fresh: unknown = plugin?.spec.state?.init({} as never, view.state as never);
+  const isHistory = typeof fresh === 'object' && fresh !== null && 'done' in fresh && 'undone' in fresh;
+  return plugin && isHistory ? tr.setMeta(plugin, { historyState: fresh, redo: false }) : tr.setMeta('addToHistory', false);
+}
+
 /**
  * 把视图文档换成 `next`,只替换两者不同的那一段(公共前后缀之外;ProseMirror 官方示例的 findDiffStart / findDiffEnd 做法):
- * 选区随事务映射。缺省不进撤销栈(prosemirror-history 把本视图已有的撤销历史映射过这一步);undoable(磁盘重载)→ 进撤销栈且
+ * 选区随事务映射。缺省不进撤销栈(prosemirror-history 把本视图已有的撤销历史映射过这一步);'record'(磁盘重载)→ 进撤销栈且
  * 前后各断开一次(closeHistory),自成一组:不与之前的输入合并,之后的输入也不并进来(VSCode updateModel 前后 pushStackElement)。
+ * 'reset'(磁盘重载记在别的组):不进撤销栈并清空本视图的撤销 / 重做历史 —— 重载之前的本组输入被重载盖过,再撤会把已被重载
+ * 恢复的内容再插一遍(VSCode 共享撤销栈里它们在重载之下,不先撤重载够不着)。
  */
-function replaceDocMinimal(view: PmSyncView, next: PmSyncDoc, undoable = false): void {
+function replaceDocMinimal(view: PmSyncView, next: PmSyncDoc, history: ExternalHistory = 'skip'): void {
   const cur = view.state.doc;
   const start = cur.content.findDiffStart(next.content);
   if (start === null) return;
@@ -328,7 +345,11 @@ function replaceDocMinimal(view: PmSyncView, next: PmSyncDoc, undoable = false):
     endB += overlap;
   }
   const tr = view.state.tr.replace(start, endA, next.slice(start, endB) as Parameters<PmSyncTr['replace']>[2]);
-  if (!undoable) {
+  if (history === 'reset') {
+    view.dispatch(withFreshHistory(view, tr));
+    return;
+  }
+  if (history === 'skip') {
     view.dispatch(tr.setMeta('addToHistory', false));
     return;
   }
@@ -414,7 +435,8 @@ function CrepeEditor({
   const writeBackRef = useRef<WriteBackHandle | null>(null);
   const crepeRef = useRef<Crepe | null>(null);
   // 多个编辑器组时编辑区名称带组号(随拖动换位 / 增删组变化,见 editor-group-number);挂载时取最新值,之后就地更新
-  const groupNumber = useEditorGroupNumber(useEditorGroupId());
+  const groupId = useEditorGroupId();
+  const groupNumber = useEditorGroupNumber(groupId);
   const groupNumberRef = useRef(groupNumber);
   groupNumberRef.current = groupNumber;
 
@@ -697,13 +719,13 @@ function CrepeEditor({
       },
       // 别处(另一编辑器组 / 程序化)改了内容:增量套进视图,基线换成该内容 —— 之后到点的上抛 / 回写按它判定,
       // 不把套用结果再上抛。本视图尚未上抛的输入被覆盖(同此前重挂载;两组在防抖窗口内同时输入时后上抛者覆盖)。
-      applyExternal: (markdown, undoable = false) => {
+      applyExternal: (markdown, history = 'skip') => {
         if (disposed || markdown === lastEmitted) return;
         try {
           const ctx = crepe.editor.ctx;
           const view = ctx.get<PmSyncView, 'editorView'>('editorView');
           if (!view.state) return; // 未就绪(slice 初值是空对象):挂载时按最新 value 补
-          replaceDocMinimal(view, sourceBlocks.parse(markdown) as PmSyncDoc, undoable);
+          replaceDocMinimal(view, sourceBlocks.parse(markdown) as PmSyncDoc, history);
           // 原文块与行尾按新内容重建(状态栏改行尾后,编辑模式的保存也按新行尾);只读预览不序列化,不必重建
           if (!readonly) sourceBlocks.resync(markdown);
           if (emitTimer !== null) clearTimeout(emitTimer);
@@ -827,12 +849,16 @@ function CrepeEditor({
   }, []);
 
   // reloadEpoch 变了 → 这次的 value 是磁盘重载(还原 / 外部修改),可撤销地套用;其余变化(另一编辑器组)不进撤销栈。
+  // 重载只进一个组的撤销栈(reloadUndoGroupOf,同 CodeEditor),其余组清空撤销历史(见 ExternalHistory):两组都记的话各撤一次
+  // 文本重复;别组重载前的输入已被重载盖过,再撤同样重复。BDD: src/__tests__/editor-groups/
   const appliedEpochRef = useRef(reloadEpoch);
   useEffect(() => {
-    const undoable = reloadEpoch !== appliedEpochRef.current;
+    const reload = reloadEpoch !== appliedEpochRef.current;
     appliedEpochRef.current = reloadEpoch;
-    if (value !== undefined) writeBackRef.current?.applyExternal(value, undoable);
-  }, [value, reloadEpoch]);
+    if (value === undefined) return;
+    const owner = reload ? reloadUndoGroupOf(useEditorStore.getState(), tabId) : null;
+    writeBackRef.current?.applyExternal(value, !reload ? 'skip' : owner === null || owner === groupId ? 'record' : 'reset');
+  }, [value, reloadEpoch, tabId, groupId]);
 
   useEffect(() => {
     const crepe = crepeRef.current;

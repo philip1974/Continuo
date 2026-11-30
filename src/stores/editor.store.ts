@@ -1054,6 +1054,21 @@ export function groupActiveTabIdOf(
   return findGroup(s, groupId)?.activeTabId ?? null;
 }
 
+/**
+ * 磁盘重载 / 还原(reloadEpoch 递增)记入哪个组的撤销栈:正显示着 tabId 的组里最近使用的那个(活动组优先;还原由活动组发起)。
+ * 只记一处:同一次重载若进了两组的撤销栈,一组撤掉后另一组栈里的那一步被映射成「再插入一遍原文」,两组各 ⌘Z 文本重复。
+ * 没有组显示它 → null。BDD: src/__tests__/editor-groups/
+ */
+export function reloadUndoGroupOf(
+  s: Pick<EditorState, 'activeTabId' | 'groups' | 'activeGroupId'> & Partial<Pick<EditorState, 'groupMru'>>,
+  tabId: string,
+): string | null {
+  for (const id of [s.activeGroupId, ...(s.groupMru ?? EMPTY_IDS), ...editorGroupIdsOf(s)]) {
+    if (groupActiveTabIdOf(s, id) === tabId) return id;
+  }
+  return null;
+}
+
 /** 文档 tabId 是否还在 groupId 之外的组里打开(关闭 / 组内批量关闭的脏确认据此跳过:文档仍在别处)。 */
 export function isTabOpenInOtherGroup(
   s: Pick<EditorState, 'groups'>,

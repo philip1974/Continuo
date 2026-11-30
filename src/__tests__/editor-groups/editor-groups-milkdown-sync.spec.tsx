@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Crepe as CrepeType } from '@milkdown/crepe';
 import { undo, undoDepth } from '@milkdown/kit/prose/history';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
+import { EditorGroupIdContext } from '../../panels/Editor/editor-group-context';
+import { createTab, useEditorStore } from '../../stores/editor.store';
 
 const instances = vi.hoisted(() => [] as CrepeType[]);
 
@@ -142,5 +144,51 @@ describe('另一组编辑同一 Markdown → 本组 Milkdown 增量套用(真实
     });
     expect(instances).toHaveLength(1);
     expect(crepe.getMarkdown()).toContain('body more');
+  });
+
+  it('磁盘重载只进一个组(活动组)的撤销栈,另一组清空撤销历史:两组各 ⌘Z 不把同一段文本插两遍', async () => {
+    const id = '/r.md';
+    const initial = '# Title\n\nbody\n';
+    useEditorStore.setState({
+      tabs: [],
+      activeTabId: null,
+      groups: [{ id: 'editor', tabIds: [], activeTabId: null }],
+      activeGroupId: 'editor',
+      groupMru: ['editor'],
+    });
+    useEditorStore.getState().openTab(createTab(id, initial));
+    useEditorStore.getState().splitGroup('editor', 'editor:2', id);
+    useEditorStore.getState().setActiveGroup('editor');
+    const ui = (value: string, epoch: number) => (
+      <div>
+        {['editor', 'editor:2'].map((g) => (
+          <EditorGroupIdContext.Provider key={g} value={g}>
+            <MilkdownEditor tabId={id} defaultValue={initial} value={value} reloadEpoch={epoch} />
+          </EditorGroupIdContext.Provider>
+        ))}
+      </div>
+    );
+    const { rerender } = render(ui(initial, 0));
+    await waitMounted();
+    await vi.waitFor(() => expect(instances).toHaveLength(2));
+    await waitMounted();
+    const [own, other] = instances.map(viewOf) as [PmView, PmView];
+    // 另一组先有自己的输入(在其撤销栈里)
+    other.dispatch(other.state.tr.insertText('B', posAfter(other, 'body')));
+    expect(undoDepth(other.state as never)).toBe(1);
+    expect(undoDepth(own.state as never)).toBe(0);
+
+    await act(async () => {
+      rerender(ui('# Title\n\nalpha\n', 1));
+    });
+    expect(instances).toHaveLength(2); // 不重挂载
+    expect(undoDepth(own.state as never)).toBe(1);
+    expect(undoDepth(other.state as never)).toBe(0);
+    // 另一组 ⌘Z:没有可撤的(不把重载盖掉的 B / 原文再插一遍)
+    undo(other.state as never, other.dispatch as never);
+    expect(other.state.doc.textContent).toBe('Titlealpha');
+    // 活动组 ⌘Z 撤回重载前的内容
+    undo(own.state as never, own.dispatch as never);
+    expect(own.state.doc.textContent).toBe('Titlebody');
   });
 });
