@@ -133,13 +133,17 @@ export function cutAcrossTable(view: EditorView, event: ClipboardEvent): boolean
   return true;
 }
 
+/** 事务 meta:把视图换成外部给的(解析出的)文档,见 MilkdownEditor applyExternal 与 breaksTable。 */
+export const EXTERNAL_DOC_META = 'continuoExternalDoc';
+
 /**
  * 兜底:事务改出了坏表格(行列结构不合 schema,或某行一个格都没有 —— 表头行的 schema 允许 0 个格,但这样的表既写不出 Markdown,
  * fixTables 补格时又把格补成新的一行)→ true,调用方(filterTransaction)不让它生效。只查改动范围碰到的表格。
- * 覆盖上面那些入口以外的跨表格删除(拖动移走选区、输入法组字等)。
+ * 覆盖上面那些入口以外的跨表格删除(拖动移走选区、输入法组字等)。带 EXTERNAL_DOC_META 的事务(把视图换成解析出的合法文档:
+ * 别的编辑器组同步、还原 / 外部重载)不查:它的结果就是目标文档,拦下会让视图永久停在旧内容(第九十二轮审计 B 组)。
  */
 export function breaksTable(tr: Transaction): boolean {
-  if (!tr.docChanged) return false;
+  if (!tr.docChanged || tr.getMeta(EXTERNAL_DOC_META) === true) return false;
   const { doc, mapping } = tr;
   let broken = false;
   const check = (node: PmNode): boolean => {

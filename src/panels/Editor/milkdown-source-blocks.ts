@@ -857,6 +857,8 @@ function inlineKids(node: PmNode, flat = false): PmNode[] {
       });
     }
   });
+  unmarkSpaces(kids);
+  trimAroundSoftBreaks(kids);
   const trim = (i: number, re: RegExp): void => {
     const c = kids[i]!;
     const text = c.text!.replace(re, '');
@@ -888,9 +890,50 @@ function inlineKids(node: PmNode, flat = false): PmNode[] {
 }
 
 /**
+ * 空白上的加粗 / 斜体 / 删除线 / 链接写不出:标记首尾的空白 Milkdown 序列化时移到标记外(@milkdown/transformer SerializerState
+ * moveSpaces;CommonMark 6.2 `** x**` 也不是加粗),嵌套标记里的空白随内层标记一起移出,读回在标记外;显示上没有差别。比较时
+ * 空白不带这些标记(行内代码里的空白是内容,照旧),再合并相邻同标记的文字。就地改 `kids`。
+ */
+function unmarkSpaces(kids: PmNode[]): void {
+  const plain = (k: PmNode): boolean => k.isText && k.marks.length > 0 && !k.marks.some((m) => m.type.spec.code);
+  if (!kids.some((k) => plain(k) && /\s/.test(k.text!))) return;
+  const schema = kids[0]!.type.schema;
+  const out: PmNode[] = [];
+  const push = (n: PmNode): void => {
+    const prev = out[out.length - 1];
+    if (prev?.isText && n.isText && prev.sameMarkup(n)) out[out.length - 1] = schema.text(prev.text! + n.text!, n.marks);
+    else out.push(n);
+  };
+  for (const k of kids) {
+    if (!plain(k)) push(k);
+    else for (const s of k.text!.split(/(\s+)/)) if (s !== '') push(schema.text(s, /^\s/.test(s) ? [] : k.marks));
+  }
+  kids.splice(0, kids.length, ...out);
+}
+
+/**
+ * 软换行(文字里的换行)两侧的空格 / 制表符写不出:行尾空白被解析器去掉(两个以上则成硬换行,另由属性比出),下一行行首的空白
+ * 也被去掉(同段首空白;remark 只在部分情形写成 `&#x20;`)。就地改 `kids`。
+ */
+function trimAroundSoftBreaks(kids: PmNode[]): void {
+  const trim = (i: number, re: RegExp): void => {
+    const c = kids[i];
+    if (!c?.isText) return;
+    const text = c.text!.replace(re, '');
+    if (text === '') kids.splice(i, 1);
+    else if (text !== c.text) kids[i] = c.type.schema.text(text, c.marks);
+  };
+  for (let i = kids.length - 1; i >= 0; i -= 1) {
+    if (kids[i]!.type.name !== 'hardbreak' || kids[i]!.attrs.isInline !== true) continue;
+    trim(i + 1, /^[ \t]+/);
+    trim(i - 1, /[ \t]+$/);
+  }
+}
+
+/**
  * 两个块写成 Markdown 等价:递归比较类型、属性(含链接 href、有序列表起始号、表头对齐、HTML 内容……)、标记与文字,只放过
  * Markdown 写不出的差别(UNWRITABLE_ATTRS、写不出的任务框、文字块首尾空白 / 硬换行、空段落、段首 HTML 块后的内容另成一段、
- * 文字里的换行 = 软换行、格内 / 标题里的换行 = 空格、脚注引用 = `[^label]`)。
+ * 文字里的换行 = 软换行、格内 / 标题里的换行 = 空格、脚注引用 = `[^label]`、空白上的加粗 / 斜体 / 删除线 / 链接、软换行两侧空白)。
  * 安全网:被改动的块按各写法试解析,都不完全相同时只取与此等价的写法,否则当作写不出(不静默采用结构 / 文字变了的写法)。
  */
 export function equivalentBlock(a: PmNode, b: PmNode): boolean {
@@ -952,7 +995,8 @@ function keepDelimiterLine(out: string, orig: string, map: readonly number[]): s
   return lines.join('\n');
 }
 
-function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: () => void): Serializers {
+/** `onLoss(nodes)`:这些块(其中的改动)没能写出。 */
+function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (nodes: readonly PmNode[]) => void): Serializers {
   const remark = ctx.get(remarkCtx) as unknown as ProcessorLike;
   const docOf = (nodes: readonly PmNode[]): PmNode => nodes[0]!.type.schema.topNodeType.create(null, nodes);
   const write = (nodes: readonly PmNode[]): string => stripNewline(base(docOf(nodes)));
@@ -1015,7 +1059,7 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: () 
       // 都不完全相同:取等价的写法;没有 → 这些块没有原文可退,照写但报告写不出(不静默采用,MilkdownEditor 保持未保存并提示)
       const equivalent = tried.find((out) => equivalentAll(out, nodes));
       if (equivalent !== undefined) return equivalent;
-      onLoss();
+      onLoss(nodes);
       return plain;
     }),
     indented: (node) => {
@@ -1034,14 +1078,14 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: () 
       if (out !== null) return out;
       // 被改动的块怎么写都与编辑器里不等价(如表格行被拆断 / 并错、列表结构变了):写回该块原文 —— 编辑器里的
       // 这次改动没能落盘,报告出去(MilkdownEditor 据此保持未保存并提示,不把文档当作已保存)
-      onLoss();
+      onLoss([node]);
       return source.slice(cp.from, cp.to);
     },
     // 原文是不规整表格且被改动:不交给 remark(会按补齐后的样子换列写出),写回该表原文并报告写不出(同 one)
     table: (node, cp) => {
       const out = writeBlock(node, cp);
       if (out !== null || !isIrregularTable(cp.node)) return out;
-      onLoss();
+      onLoss([node]);
       return source.slice(cp.from, cp.to);
     },
   };
@@ -1107,11 +1151,17 @@ export interface MarkdownSourceBlocks {
   /** 编辑器内容同步后重建原文块与行尾(视图文档已是 `markdown` 的内容)。 */
   resync(markdown: string): void;
   /**
-   * 最近一次序列化是否有改动没能写出:被改动的表格怎么写都会拆断 / 并错表格行 → 写回了该表原文(编辑器里的改动不在输出里)。
+   * 最近一次序列化是否有改动没能写出:被改动的块怎么写都与编辑器里不等价(如表格行被拆断 / 并错)→ 写回了该块原文(编辑器里的
+   * 改动不在输出里)。
    * 调用方据此不把文档当作已保存(MilkdownEditor 的 onUnsavedEdits)。
    */
   lossy(): boolean;
+  /** 最近一次序列化没能写出的改动在哪:都在表格里 → `'table'`,否则 `'block'`(提示文案按此区分);都写出了 → null。 */
+  lossyKind(): UnsavedEditsKind | null;
 }
+
+/** 没能写出的改动所在:表格 / 一般结构。 */
+export type UnsavedEditsKind = 'table' | 'block';
 
 /** 在 crepe.create() 之前调用(configureMarkdownStyle 之后):按初始内容 `source` 原样写回未改动的块、跟随其行尾。 */
 export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSourceBlocks {
@@ -1120,7 +1170,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
   let bound: Bound | null = null;
   let eol = detectLineEnding(source);
   let ctxRef: Ctx | null = null; // 插件装上即有(解析器在 ParserReady 后可用)
-  let lossy = false; // 最近一次序列化有被改动的表格写不出来、写回了原文
+  let lossy: UnsavedEditsKind | null = null; // 最近一次序列化有被改动的块写不出来(写回了原文 / 照写)
   let ready: Ctx | null = null; // 挂载时的原文块已建好
   // 要记下解析结果的内容:挂载时 = 初始内容(Milkdown 对它的那次解析);之后只在 parse() 期间设
   let capturing: string | null = source;
@@ -1141,10 +1191,13 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
       const base = ctx.get(serializerCtx) as unknown as Serializer;
       const serialize: Serializer = (doc) => {
         let out: string;
-        lossy = false;
+        lossy = null;
+        const onLoss = (nodes: readonly PmNode[]): void => {
+          lossy = lossy !== 'block' && nodes.every((n) => n.type.name === 'table') ? 'table' : 'block';
+        };
         try {
           out = bound
-            ? assemble(bound, blockChildren(doc), createSerializers(ctx, bound, base, () => (lossy = true)))
+            ? assemble(bound, blockChildren(doc), createSerializers(ctx, bound, base, onLoss))
             : base(doc);
         } catch {
           out = base(doc);
@@ -1175,7 +1228,8 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
         captured = null;
       }
     },
-    lossy: () => lossy,
+    lossy: () => lossy !== null,
+    lossyKind: () => lossy,
     resync: (markdown) => {
       eol = detectLineEnding(markdown);
       const ctx = ready;

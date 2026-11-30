@@ -1094,6 +1094,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.editor.md.table.colHandle': '列操作',
   'panels.editor.md.table.rowHandle': '行操作',
   'panels.editor.md.table.unsavedEdits': '表格中的部分改动无法保存为 Markdown。改动仍保留在编辑器里，文件保持未保存。',
+  'panels.editor.md.unsavedEdits': '部分改动无法保存为 Markdown。改动仍保留在编辑器里，文件保持未保存。',
   'panels.editor.md.task.done': '任务已完成',
 
   // permissions.*

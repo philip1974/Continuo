@@ -16,14 +16,14 @@ import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { editorTabTitle } from '@/panels/Editor/untitled';
 import { t } from '@/i18n';
 
-type TabLike = Pick<EditorTab, 'id' | 'filePath' | 'dirty' | 'dirtyGen'>;
+type TabLike = Pick<EditorTab, 'id' | 'filePath' | 'dirty' | 'dirtyGen' | 'unsavedEdits'>;
 
 export type DirtyCloseState = DirtyState;
 
 /**
  * 关窗会丢的脏 tab。只有**活动** tab(持有 autosave scheduler、最近一次未失败)且按 autoSave 设置会自动保存的
  *(生效模式 ≠ off,见 auto-save-config.resolveAutoSave;默认只有 Markdown)脏 tab 不计入:关窗 flush 经 flushPendingAutoSave 落盘。
- * 非活动的脏 tab 一律计入 —— 切走时已 flush(或 onWindowChange 等窗口失焦),仍脏即失败或在途,关窗 flush 不会重试
+ * 有写不进 Markdown 的改动(unsavedEdits)的 tab 一律计入(落盘后仍脏)。非活动的脏 tab 一律计入 —— 切走时已 flush(或 onWindowChange 等窗口失焦),仍脏即失败或在途,关窗 flush 不会重试
  *(见 autosave-failures.ts)。autoSave = null:不豁免任何 tab。
  */
 export function countDirtyForClose(
@@ -35,7 +35,9 @@ export function countDirtyForClose(
   for (const tab of tabs) {
     if (!tab.dirty) continue;
     const id = `${tab.id}#${tab.dirtyGen ?? 0}`;
-    if (autoSave !== null && isAutoSaveEnabled(tab.filePath, autoSave) && willAutoSaveOnClose(tab.id)) {
+    // 有写不进 Markdown 的改动(unsavedEdits):自动保存落盘后仍脏,不算会自动保存,直接进确认框
+    //(否则确认框不出、flush 后仍脏,退出被静默中止;第九十二轮审计 B 组)
+    if (autoSave !== null && !tab.unsavedEdits && isAutoSaveEnabled(tab.filePath, autoSave) && willAutoSaveOnClose(tab.id)) {
       pendingAutoSave.push(id);
       continue;
     }

@@ -109,7 +109,24 @@ describe('序列化:被改动的表格写回原文时报告 lossy', () => {
     unwritableEdit(view);
     expect(crepe.getMarkdown()).toBe(DOC.replace('tail', 'tail!'));
     expect(blocks.lossy()).toBe(true);
+    expect(blocks.lossyKind()).toBe('table');
     expect(view.state.doc.textContent).toContain('bananaXYZ');
+  });
+
+  it('写不出的改动不在表格里 → lossyKind 为 block(第九十二轮审计 A 组 2)', async () => {
+    const { crepe, blocks } = await openRaw(DOC);
+    const view = viewOf(crepe);
+    const { schema } = view.state;
+    const at = posAfter(view, 'tail');
+    // 删除线末尾是加粗、紧接字母写不出(`~~d**e**~~f`)
+    const strike = schema.marks.strike_through!.create();
+    const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+    view.dispatch(view.state.tr.replaceWith(at - 4, at, nodes));
+    expect(crepe.getMarkdown()).toBe(DOC);
+    expect(blocks.lossyKind()).toBe('block');
+    unwritableEdit(view);
+    crepe.getMarkdown();
+    expect(blocks.lossyKind()).toBe('block'); // 表格与别处都有 → 一般文案
   });
 });
 
@@ -135,9 +152,9 @@ describe('MilkdownEditor → onUnsavedEdits', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 400));
     });
-    expect(onUnsavedEdits.mock.calls).toEqual([[true]]);
+    expect(onUnsavedEdits.mock.calls).toEqual([[true, 'table']]);
     unmount();
-    expect(onUnsavedEdits.mock.calls).toEqual([[true], [false]]);
+    expect(onUnsavedEdits.mock.calls).toEqual([[true, 'table'], [false]]);
   });
 });
 
@@ -166,7 +183,7 @@ describe('tab 的未保存状态(editor store)与提示', () => {
   it('reportUnsavedEdits:置位并提示一次(三语文案);清除不提示', () => {
     useEditorStore.setState({ tabs: [createTab(PATH, DOC)], activeTabId: PATH });
     const warn = vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
-    reportUnsavedEdits(PATH, true);
+    reportUnsavedEdits(PATH, true, 'table');
     expect(useEditorStore.getState().tabs[0]!.dirty).toBe(true);
     reportUnsavedEdits(PATH, false);
     expect(useEditorStore.getState().tabs[0]!.dirty).toBe(false);
@@ -174,5 +191,18 @@ describe('tab 的未保存状态(editor store)与提示', () => {
     expect(warn.mock.calls[0]![0]).toBe(t('panels.editor.md.table.unsavedEdits'));
     for (const cat of [en, zh, ko] as Array<Record<string, string>>) expect(cat['panels.editor.md.table.unsavedEdits']).toBeTruthy();
     expect(zh['panels.editor.md.table.unsavedEdits' as keyof typeof zh]).toContain('表格中的部分改动无法保存为 Markdown');
+  });
+
+  it('改动不在表格里:提示不提表格(第九十二轮审计 A 组 2,三语)', () => {
+    useEditorStore.setState({ tabs: [createTab(PATH, DOC)], activeTabId: PATH });
+    const warn = vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
+    reportUnsavedEdits(PATH, true, 'block');
+    expect(useEditorStore.getState().tabs[0]!.dirty).toBe(true);
+    expect(warn.mock.calls[0]![0]).toBe(t('panels.editor.md.unsavedEdits'));
+    const key = 'panels.editor.md.unsavedEdits';
+    expect(en[key as keyof typeof en]).toBe('Some changes can’t be saved as Markdown. They stay in the editor; the file is kept as unsaved.');
+    expect(zh[key as keyof typeof zh]).toBe('部分改动无法保存为 Markdown。改动仍保留在编辑器里，文件保持未保存。');
+    expect(ko[key as keyof typeof ko]).toContain('일부 변경 사항을 Markdown으로 저장할 수 없습니다');
+    for (const cat of [en, zh, ko] as Array<Record<string, string>>) expect(cat[key]).not.toMatch(/table|表格|표/i);
   });
 });

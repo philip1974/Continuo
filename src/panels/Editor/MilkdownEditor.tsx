@@ -72,9 +72,10 @@ import { copyToClipboardOrNotify } from '@/panels/Explorer/copy-to-clipboard';
 import { MARKDOWN_EDITOR_ATTR } from '@/lib/editor-text-focus';
 import { markdownImageNodeView } from './markdown-image-view';
 import { configureMarkdownStyle } from './milkdown-markdown-style';
-import { configureSourceBlocks } from './milkdown-source-blocks';
+import { configureSourceBlocks, type UnsavedEditsKind } from './milkdown-source-blocks';
 import { configureMarkdownMath } from './milkdown-math';
 import { markdownWritingKeys } from './milkdown-writing-keys';
+import { EXTERNAL_DOC_META } from './milkdown-table-editing';
 import { imagePasteSchema, pasteHistoryBoundary, tableCellAlignmentSchema, tableHeaderAlignmentSchema } from './milkdown-paste';
 import { tableBlockConfig } from '@milkdown/kit/component/table-block';
 import { listItemBlockConfig } from '@milkdown/kit/component/list-item-block';
@@ -137,11 +138,12 @@ interface MilkdownEditorProps {
   /** 编辑器视图就绪(Crepe 异步创建完成)时回调(EditorPanel 据此收起较大文件的「正在渲染」提示)。 */
   onViewReady?: () => void;
   /**
-   * 有 / 不再有没能写进 Markdown 的改动时回调(序列化时被改动的表格怎么写都会拆断表格行,写回了该表原文 —— 编辑器里的改动不在
-   * 上抛的内容里;见 milkdown-source-blocks 的 lossy)。只在状态变化时回调;卸载时若仍为 true 回调 false(改动随视图一起没了)。
-   * EditorPanel 据此让 tab 保持未保存并提示一次。BDD: src/__tests__/milkdown-table-editing/
+   * 有 / 不再有没能写进 Markdown 的改动时回调(序列化时被改动的块怎么写都与编辑器里不等价,写回了该块原文 —— 编辑器里的改动
+   * 不在上抛的内容里;见 milkdown-source-blocks 的 lossyKind)。`kind`:改动都在表格里 / 一般结构(提示文案按此区分)。只在状态
+   * 变化时回调;卸载时若仍有回调 false(改动随视图一起没了)。EditorPanel 据此让 tab 保持未保存并提示。
+   * BDD: src/__tests__/milkdown-table-editing/
    */
-  onUnsavedEdits?: (on: boolean) => void;
+  onUnsavedEdits?: (on: boolean, kind?: UnsavedEditsKind) => void;
 }
 
 const TABLE_BUTTON_LABELS: Readonly<Record<string, TranslationKey>> = {
@@ -302,6 +304,7 @@ interface PmFragmentLike {
 interface PmSyncDoc {
   readonly content: PmFragmentLike;
   slice(from: number, to: number): unknown;
+  eq(other: PmSyncDoc): boolean;
 }
 type PmSyncTr = Parameters<typeof closeHistory>[0];
 interface PmSyncView {
@@ -334,27 +337,32 @@ function withFreshHistory(view: PmSyncView, tr: PmSyncTr): PmSyncTr {
  * 'reset'(磁盘重载记在别的组):不进撤销栈并清空本视图的撤销 / 重做历史 —— 重载之前的本组输入被重载盖过,再撤会把已被重载
  * 恢复的内容再插一遍(VSCode 共享撤销栈里它们在重载之下,不先撤重载够不着)。
  */
-function replaceDocMinimal(view: PmSyncView, next: PmSyncDoc, history: ExternalHistory = 'skip'): void {
+function replaceDocMinimal(view: PmSyncView, next: PmSyncDoc, history: ExternalHistory = 'skip'): boolean {
   const cur = view.state.doc;
   const start = cur.content.findDiffStart(next.content);
-  if (start === null) return;
+  if (start === null) return true;
   let { a: endA, b: endB } = cur.content.findDiffEnd(next.content)!;
   const overlap = start - Math.min(endA, endB);
   if (overlap > 0) {
     endA += overlap;
     endB += overlap;
   }
-  const tr = view.state.tr.replace(start, endA, next.slice(start, endB) as Parameters<PmSyncTr['replace']>[2]);
-  if (history === 'reset') {
-    view.dispatch(withFreshHistory(view, tr));
-    return;
+  let tr = view.state.tr.replace(start, endA, next.slice(start, endB) as Parameters<PmSyncTr['replace']>[2]);
+  // 最小替换跨了结构边界(如表格格里有多块的旧文档)时 ProseMirror 的补齐可能得出别的文档:整篇替换
+  if (!(tr.doc as unknown as PmSyncDoc).eq(next)) {
+    const all = next.content as unknown as Parameters<PmSyncTr['replaceWith']>[2];
+    tr = view.state.tr.replaceWith(0, (cur as unknown as { content: { size: number } }).content.size, all);
   }
-  if (history === 'skip') {
-    view.dispatch(tr.setMeta('addToHistory', false));
-    return;
+  // 目标是解析出的合法文档:不受「不让事务改坏表格」的兜底拦截(见 milkdown-writing-keys filterTransaction)
+  tr.setMeta(EXTERNAL_DOC_META, true);
+  if (history === 'reset') view.dispatch(withFreshHistory(view, tr));
+  else if (history === 'skip') view.dispatch(tr.setMeta('addToHistory', false));
+  else {
+    view.dispatch(closeHistory(tr));
+    view.dispatch(closeHistory(view.state.tr));
   }
-  view.dispatch(closeHistory(tr));
-  view.dispatch(closeHistory(view.state.tr));
+  // 仍被插件的 filterTransaction 整个拦下(视图文档没动):没套上,调用方不推进基线(appendTransaction 的补齐不算失败)
+  return view.state.doc !== cur;
 }
 
 /**
@@ -569,11 +577,12 @@ function CrepeEditor({
     let pendingDoc: PmDoc | null = null;
     let pendingSince = 0;
     // 最近报告的「有没能写进 Markdown 的改动」(见 onUnsavedEdits)
-    let unsavedReported = false;
-    const reportUnsaved = (on: boolean): void => {
-      if (on === unsavedReported) return;
-      unsavedReported = on;
-      onUnsavedEditsRef.current?.(on);
+    let unsavedReported: UnsavedEditsKind | null = null;
+    const reportUnsaved = (kind: UnsavedEditsKind | null): void => {
+      if (kind === unsavedReported) return;
+      unsavedReported = kind;
+      if (kind) onUnsavedEditsRef.current?.(true, kind);
+      else onUnsavedEditsRef.current?.(false);
     };
 
     // 编辑器当前文档相对 baseDoc 有无尚未上抛的编辑:有 → 推进基线并返回新全文,否则 null。
@@ -590,8 +599,8 @@ function CrepeEditor({
       serializeMs = performance.now() - t0;
       baseDoc = doc;
       baseMarkdown = markdown;
-      // 输出里少了编辑器里的改动(表格写回了原文):即使内容与上次相同也报告,不把文档当作已保存
-      reportUnsaved(sourceBlocks.lossy());
+      // 输出里少了编辑器里的改动(该块写回了原文):即使内容与上次相同也报告,不把文档当作已保存
+      reportUnsaved(sourceBlocks.lossyKind());
       return prev !== null && markdown.trimEnd() === prev.trimEnd() ? null : markdown;
     };
 
@@ -715,7 +724,7 @@ function CrepeEditor({
         disposed = true;
         if (emitTimer !== null) clearTimeout(emitTimer);
         emitTimer = null;
-        reportUnsaved(false); // 没能写出的改动随视图一起没了,tab 的脏态回到按内容判断
+        reportUnsaved(null); // 没能写出的改动随视图一起没了,tab 的脏态回到按内容判断
       },
       // 别处(另一编辑器组 / 程序化)改了内容:增量套进视图,基线换成该内容 —— 之后到点的上抛 / 回写按它判定,
       // 不把套用结果再上抛。本视图尚未上抛的输入被覆盖(同此前重挂载;两组在防抖窗口内同时输入时后上抛者覆盖)。
@@ -725,7 +734,9 @@ function CrepeEditor({
           const ctx = crepe.editor.ctx;
           const view = ctx.get<PmSyncView, 'editorView'>('editorView');
           if (!view.state) return; // 未就绪(slice 初值是空对象):挂载时按最新 value 补
-          replaceDocMinimal(view, sourceBlocks.parse(markdown) as PmSyncDoc, history);
+          // 没套上(视图仍是旧内容):不推进 lastEmitted / baseDoc —— 否则视图永久过期,tab 却按新内容显示干净
+          if (!replaceDocMinimal(view, sourceBlocks.parse(markdown) as PmSyncDoc, history)) return;
+          reportUnsaved(null); // 视图已是这份内容:此前写不出的改动随之没了
           // 原文块与行尾按新内容重建(状态栏改行尾后,编辑模式的保存也按新行尾);只读预览不序列化,不必重建
           if (!readonly) sourceBlocks.resync(markdown);
           if (emitTimer !== null) clearTimeout(emitTimer);

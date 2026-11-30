@@ -68,6 +68,16 @@ describe('countDirtyForClose:只统计关窗会丢的脏 tab', () => {
     ).toMatchObject({ dirty: 2, ids: ['/b.md#0', '/renamed.md#0'] });
   });
 
+  // 第九十二轮审计 B 组:有写不进 Markdown 的改动的活动 tab 自动保存后仍脏,此前被当作「关窗会自动保存」不进确认框,
+  // flush 后仍脏、退出被静默中止(第一次 ⌘Q 无反应)
+  it('有写不进 Markdown 的改动(unsavedEdits)的活动 tab 脏 .md 计入,不进 pendingAutoSave', () => {
+    claimAutoSave('/a.md', owner, noopFlush);
+    expect(countDirtyForClose([{ ...tab('/a.md', true), unsavedEdits: true }], DEFAULT_AUTO_SAVE_SETTINGS)).toEqual({
+      dirty: 1,
+      ids: ['/a.md#0'],
+    });
+  });
+
   it('无活动 autosave scheduler(编辑器未挂载)→ 脏 .md 计入', () => {
     expect(countDirtyForClose([tab('/a.md', true)], DEFAULT_AUTO_SAVE_SETTINGS).dirty).toBe(1);
   });

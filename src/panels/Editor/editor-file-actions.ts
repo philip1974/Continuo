@@ -38,6 +38,7 @@ import { isUntitledPath } from '../../../electron/shared/untitled';
 import { isEditorPreviewEnabled } from './editor-preview';
 import { readEncodingOf, readOptionsForTab, tabEncodingOf } from './editor-encoding';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
+import type { UnsavedEditsKind } from './milkdown-source-blocks';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { editorGroupForOpen } from './editor-open-group';
 import { notify } from '@/notifications/notify';
@@ -551,12 +552,15 @@ async function reloadTabFromDisk(
 }
 
 /**
- * Markdown 编辑模式报告有 / 没有没能写进 Markdown 的改动(被改动的表格怎么写都会拆断表格行,写回了原文;见 MilkdownEditor
- * onUnsavedEdits):tab 保持未保存(保存后仍脏,不把文档当作已保存),出现时提示一次。BDD: src/__tests__/milkdown-table-editing/
+ * Markdown 编辑模式报告有 / 没有没能写进 Markdown 的改动(被改动的块怎么写都与编辑器里不等价,写回了原文;见 MilkdownEditor
+ * onUnsavedEdits):tab 保持未保存(保存后仍脏,不把文档当作已保存),出现时提示一次;文案按所在(表格 / 一般结构)区分。
+ * BDD: src/__tests__/milkdown-table-editing/
  */
-export function reportUnsavedEdits(tabId: string, on: boolean): void {
+export function reportUnsavedEdits(tabId: string, on: boolean, kind: UnsavedEditsKind = 'block'): void {
   useEditorStore.getState().setUnsavedEdits(tabId, on);
-  if (on) notify.warn(translate('panels.editor.md.table.unsavedEdits'), { replaceKey: `editor.unsaved-edits:${tabId}` });
+  if (!on) return;
+  const key = kind === 'table' ? 'panels.editor.md.table.unsavedEdits' : 'panels.editor.md.unsavedEdits';
+  notify.warn(translate(key), { replaceKey: `editor.unsaved-edits:${tabId}` });
 }
 
 /**

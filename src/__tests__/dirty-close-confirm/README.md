@@ -119,7 +119,9 @@ reload 换掉 renderer 文档,未落盘编辑与关窗一样会丢。View 菜单
 - 代际变化即重新上报:上报 effect 只订阅 `chromeVersion`,保存期间继续输入时 dirty 不翻转但代际换新,`markSaved`
   也递增 `chromeVersion`,否则新代际不上报、main 仍按旧代际放行退出(终审 P1)。
 - 不计入:Markdown 自动保存开启时,**活动** tab(持有 autosave scheduler)且其最近一次 autosave 未失败的脏 `.md`
-  (关窗 flush 经 `flushPendingAutoSave` 落盘);关闭该设置则计入。
+  (关窗 flush 经 `flushPendingAutoSave` 落盘);关闭该设置则计入。有写不进 Markdown 的改动(`unsavedEdits`,见
+  milkdown-table-editing)的 tab 落盘后仍脏 → 一律计入(第九十二轮审计 B 组:此前不进确认框、flush 后仍脏,第一次 ⌘Q /
+  关窗被静默中止)。
 - **非活动**的脏 `.md` 一律计入:切走时 `useAutoSave` 已 flush,仍脏即失败或在途;关窗 flush 只持有活动 tab 的
   scheduler,不会重试它(复审:此前按 tab 记失败记录,重命名非活动失败 tab 后记录被清 → 无确认丢失)。
 - 活动 tab 最近一次 autosave 失败(ENOSPC / EACCES / EDITOR_DISK_CHANGED)→ 计入:失败后无 pending timer,flush

@@ -353,12 +353,18 @@ function markInlineCodeEols(node: MdLink): void {
   for (const child of node.children ?? []) markInlineCodeEols(child as MdLink);
 }
 
-/** 去掉空段落(连按两次回车留下的空行;其余容器里的空段落同理)。原树不动,返回新树。 */
+const EMPHASIS_NODES = new Set(['strong', 'emphasis', 'delete']);
+
+/**
+ * 去掉空段落(连按两次回车留下的空行;其余容器里的空段落同理)与没有文字的加粗 / 斜体 / 删除线(只标在空白上的:Milkdown 把标记
+ * 首尾空白移到标记外后只剩空壳,照写成字面 `****` / `~~~~`)。原树不动,返回新树。
+ */
 function withoutEmptyParagraphs(node: MdParent): MdParent {
   if (!node.children) return node;
   const children = node.children
     .filter((c) => !(c.type === 'paragraph' && (c.children?.length ?? 0) === 0))
-    .map(withoutEmptyParagraphs);
+    .map(withoutEmptyParagraphs)
+    .filter((c) => !(EMPHASIS_NODES.has(c.type) && (c.children ?? []).every((k) => k.type === 'text' && !(k as { value?: string }).value)));
   return { ...node, children };
 }
 
@@ -392,7 +398,7 @@ function unescapeCellHtml(node: MdParent, inCell = false): void {
   for (const child of node.children ?? []) unescapeCellHtml(child, cell);
 }
 
-type TextHandler = (node: unknown, parent: unknown, state: unknown, info: { readonly after?: string }) => string;
+type TextHandler = (node: unknown, parent: unknown, state: unknown, info: { readonly after?: string; readonly before?: string }) => string;
 
 /** remark 插件:首次解析(挂载时的初始内容)时按原文推断风格写进 stringify 设置;序列化前丢弃空段落。 */
 /** 本插件用到的 unified 处理器部分(unified 非直接依赖)。 */
@@ -538,6 +544,12 @@ export function configureMarkdownStyle(crepe: Crepe, source: string): void {
           // 表格单元格里未转义的 `|` 写成 `\|`:Milkdown 的 text 处理器对「以空白结尾、不含 `*_\`」的文字原样返回、不走转义
           //(如格内打 `a|b `),竖线原样写出会把表格行拆开(第七十四轮审计 A1)
           if (state?.stack?.includes('tableCell') === true) out = escapeUnescaped(out, '|');
+          // 同上原样返回的文字落在行首时,行首空白照 mdast-util-to-markdown 写成字符引用(其余文字本就如此):原样写出的段首 /
+          // 列表项首空白会让段落并进上面的列表项、子列表缩进不够成了兄弟项(第九十二轮审计 A 组排查)
+          else if (/^(?:[\s\S]*[\r\n])?$/.test(args[3]?.before ?? '')) out = out.replace(/^[ \t]/, (c) => (c === ' ' ? '&#x20;' : '&#x9;'));
+          // 软换行前的空白不写:行尾空白本被解析器去掉,两个以上空格还会把软换行变成硬换行
+          out = out.replace(/[ \t]+(?=\r?\n)/g, '');
+          if (/^[\r\n]/.test(args[3]?.after ?? '')) out = out.replace(/[ \t]+$/, '');
           // 保守写法(试解析校验的候选,见 milkdown-source-blocks):文字里的反引号一律转义(remark 不转义,可能与后面的行内代码配对)
           return state?.options?.continuoSafeEscapes === true ? escapeUnescaped(out, '`') : out;
         };

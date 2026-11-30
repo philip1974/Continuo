@@ -2,14 +2,24 @@
 //  - 嵌套列表(无序 / 有序 / 任务)出现空的首个子项:父项不变二级标题、子列表不并进父段落;
 //  - 往紧凑列表项粘贴多块 Markdown(段落 + 表格 + 段落):表格后的段落不并成表格行;
 //  - 含 `$` / 反引号的裸链接所在段落拆段:`<…>` 里不加反斜杠,href 不变;
-//  - 在 HTML 块所在行末打字:打的字另成一段,不并进原始 HTML。
+//  - 在 HTML 块所在行末打字:打的字另成一段,不并进原始 HTML;
+//  - 加粗里删掉最后一个词(第九十二轮审计 A 组):照常保存,空格写在标记外。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
+import {
+  EDITOR_MODE_EDIT,
+  EDITOR_MODE_PREVIEW,
+  EDITOR_UNSAVED_CHANGES_SELECTOR,
+  editorModeButton,
+  openWorkspaceFile,
+} from './helpers/editor';
+import { en } from '../../electron/shared/i18n-locales/en';
+import { ko } from '../../electron/shared/i18n-locales/ko';
+import { zh } from '../../electron/shared/i18n-locales/zh';
 
 const PM = 'main .milkdown .ProseMirror';
 
@@ -104,6 +114,33 @@ for (const url of ['https://exam$ple.com/p', 'https://example.com/a`b']) {
     await expect(window.locator(`${PM} a`)).toHaveAttribute('href', url);
   });
 }
+
+// 第九十二轮审计 A 组 1 / 2:加粗里删掉最后一个词(粗体末尾留下空格),此前所在段落存不下来:磁盘不变、tab 一直脏、提示「表格中的部分改动…」
+test('加粗里删掉最后一个词 → ⌘S:写成 `**foo**`(空格在标记外),不再脏、没有「无法保存」提示', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'bold.md', 'Some **foo bar** text.\n\nOther para.\n');
+  // 双击选中 `bar`(同审计操作;选区由浏览器建立,ProseMirror 照常读回)
+  const box = await window.evaluate((sel) => {
+    const strong = document.querySelector(`${sel} strong`)!;
+    const text = strong.firstChild!;
+    const range = document.createRange();
+    const i = text.textContent!.indexOf('bar');
+    range.setStart(text, i);
+    range.setEnd(text, i + 3);
+    const r = range.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  }, PM);
+  await window.mouse.dblclick(box.x, box.y);
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('bar');
+  await window.keyboard.press('Backspace');
+  await expect(window.locator(PM)).not.toContainText('bar');
+  // 编辑器里 `foo` 后两个空格(一个在加粗里、一个原在加粗后),照样写出
+  await saved(window, file, 'Some **foo**  text.\n\nOther para.\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  const unsaved = [en, zh, ko].flatMap((cat) =>
+    ['panels.editor.md.table.unsavedEdits', 'panels.editor.md.unsavedEdits'].map((k) => (cat as Record<string, string>)[k]!),
+  );
+  for (const text of unsaved) await expect(window.getByText(text, { exact: true })).toHaveCount(0);
+});
 
 test('在 HTML 块所在行末打字 → 保存:打的字另成一段,原始 HTML 不变', async ({ window, workspaceRoot }) => {
   const file = await openInEdit(window, workspaceRoot, 'html.md', '<div align="center">\n  <b>hi</b>\n</div>\n\npara\n');

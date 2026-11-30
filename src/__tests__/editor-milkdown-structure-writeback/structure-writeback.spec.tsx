@@ -204,9 +204,91 @@ describe('安全网:没有等价写法就报告写不出,不静默采用', () =>
     o.view.state.doc.forEach((n, p) => {
       if (n.textContent === 'b') [from, to] = [p + 1, p + n.nodeSize - 1];
     });
-    // 以空格开头的强调写不出(`* y*` 不是强调)
-    o.view.dispatch(o.view.state.tr.replaceWith(from, to, [schema.text('x'), schema.text(' y', [schema.marks.emphasis!.create()])]));
+    // 删除线末尾是加粗、紧接字母写不出(`~~d**e**~~f`:收尾的 `~~` 前是标点、后是字母,不能收尾)
+    const strike = schema.marks.strike_through!.create();
+    const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+    o.view.dispatch(o.view.state.tr.replaceWith(from, to, nodes));
     expect(o.crepe.getMarkdown()).toBe('a\n\nb\n');
     expect(o.blocks.lossy()).toBe(true);
+    expect(o.blocks.lossyKind()).toBe('block');
+  });
+});
+
+describe('标记首尾的空白(第九十二轮审计 A 组 1):移到标记外照常保存,不报告写不出', () => {
+  it('加粗里删掉最后一个词:写成 `**foo**` 加两个空格(编辑器里就是两个空格),读回等价', async () => {
+    const o = await open('Some **foo bar** text.\n\nOther para.\n');
+    setSel(o.view, posOf(o.view, 'bar'), posOf(o.view, 'bar', true));
+    key(o.view, 'Backspace');
+    expect(save(o).out).toBe('Some **foo**  text.\n\nOther para.\n');
+  });
+
+  it.each([
+    ['strong', '**hello** world\n'],
+    ['emphasis', '*hello* world\n'],
+    ['strike_through', '~~hello~~ world\n'],
+    ['link', '[hello](https://a.b) world\n'],
+  ])('选中「hello 」加 %s:空白写在标记外', async (mark, expected) => {
+    const o = await open('hello world\n');
+    const [a, b] = [posOf(o.view, 'hello '), posOf(o.view, 'hello ', true)];
+    const type = o.view.state.schema.marks[mark]!;
+    o.view.dispatch(o.view.state.tr.addMark(a, b, type.create(mark === 'link' ? { href: 'https://a.b' } : {})));
+    expect(save(o).out).toBe(expected);
+  });
+
+  it.each([
+    ['标题', '# hello world\n'],
+    ['表格格', '| hello world | b |\n|---|---|\n| 1 | 2 |\n'],
+    ['列表项', '- hello world\n- two\n'],
+    ['嵌套在斜体里', '*hello world*\n'],
+  ])('%s里给「hello 」加粗同样照常保存', async (_name, doc) => {
+    const o = await open(doc);
+    const strong = o.view.state.schema.marks.strong!.create();
+    o.view.dispatch(o.view.state.tr.addMark(posOf(o.view, 'hello '), posOf(o.view, 'hello ', true), strong));
+    expect(save(o).out).toContain('**hello**');
+  });
+
+  it('粗体末尾打空格、只给一个空格加删除线:照常保存,不写出字面 `~~~~`', async () => {
+    const o = await open('**bold** x\n');
+    setSel(o.view, posOf(o.view, 'bold', true));
+    typeText(o.view, ' ');
+    save(o);
+    const p = await open('a b\n');
+    const at = posOf(p.view, ' ');
+    p.view.dispatch(p.view.state.tr.addMark(at, at + 1, p.view.state.schema.marks.strike_through!.create()));
+    expect(save(p).out).toBe('a b\n');
+  });
+
+  it('软换行前打的空格(行尾空白写不出):照常保存;两个空格不写出(否则成了硬换行)', async () => {
+    const o = await open('Soft\nwrapped line\n');
+    setSel(o.view, posOf(o.view, 'Soft', true));
+    typeText(o.view, ' ');
+    save(o);
+    typeText(o.view, ' ');
+    expect(save(o).out).toBe('Soft\nwrapped line\n');
+  });
+
+  it('段首 / 列表项首只剩空白再接标记:行首空白写成 `&#x20;`,段落不并进上面的列表、子列表仍是子列表', async () => {
+    const o = await open('- a\n- b\n\nSome **foo** text.\n');
+    // 删掉「Some」后段首剩两个空格(一个原有、一个打的)
+    setSel(o.view, posOf(o.view, 'Some'), posOf(o.view, 'Some', true));
+    key(o.view, 'Backspace');
+    setSel(o.view, posOf(o.view, ' '));
+    typeText(o.view, ' ');
+    const { out, back } = save(o);
+    expect(out).toBe('- a\n- b\n\n&#x20; **foo** text.\n');
+    expect(back.childCount).toBe(2);
+    const p = await open('- parent\n  - child\n');
+    p.view.dispatch(p.view.state.tr.insertText(' ', posOf(p.view, 'parent')));
+    p.view.dispatch(p.view.state.tr.delete(posOf(p.view, 'parent'), posOf(p.view, 'parent', true)));
+    expect(types(save(p).back)).toEqual(['bullet_list', 'list_item', 'paragraph', 'text', 'bullet_list', 'list_item', 'paragraph', 'text']);
+  });
+
+  it('equivalentBlock 仍比出标记里的文字、行内代码里的空白', async () => {
+    const o = await open('x\n');
+    const eq = (a: string, b: string): boolean => equivalentBlock(o.parse(a), o.parse(b));
+    expect(eq('**ab**\n', '**a**b\n')).toBe(false);
+    expect(eq('`a `b\n', '`a` b\n')).toBe(false);
+    expect(eq('a **b** c\n', 'a b c\n')).toBe(false);
+    expect(eq('**a b**\n', '**a** **b**\n')).toBe(true); // 空白上的加粗写不出差别
   });
 });

@@ -1105,6 +1105,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.editor.md.table.colHandle': '열 옵션',
   'panels.editor.md.table.rowHandle': '행 옵션',
   'panels.editor.md.table.unsavedEdits': '표의 일부 변경 사항을 Markdown으로 저장할 수 없습니다. 변경 사항은 편집기에 남아 있으며 파일은 저장되지 않은 상태로 유지됩니다.',
+  'panels.editor.md.unsavedEdits': '일부 변경 사항을 Markdown으로 저장할 수 없습니다. 변경 사항은 편집기에 남아 있으며 파일은 저장되지 않은 상태로 유지됩니다.',
   'panels.editor.md.task.done': '작업 완료',
 
   // permissions.*

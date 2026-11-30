@@ -1059,7 +1059,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         readonly={effective === 'preview'}
         onChange={(md) => updateContent(tabId, md)}
         onWriteBack={(md, base) => applyEditorWriteBack(tabId, md, base)}
-        onUnsavedEdits={(on) => reportUnsavedEdits(tabId, on)}
+        onUnsavedEdits={(on, kind) => reportUnsavedEdits(tabId, on, kind)}
         onLinkClick={handleLinkClick}
         onViewReady={handleViewReady}
       />
