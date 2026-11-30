@@ -153,12 +153,12 @@ test.describe('macOS:常见剪贴板组合经 e2e 还原后条目 / 类型 / 字
    * 已读回一次压低了概率)→ 构造后隔一会儿再读回(读回不全时再等几次),仍不全就重写;都构造不出 → null(夹具问题,不是被测
    * 行为:调用方跳过,不判失败)。
    */
-  const setCombo = async (combo: string): Promise<string[][] | null> => {
+  const setCombo = async (combo: string, files = fx): Promise<string[][] | null> => {
     const want = COMBOS[combo]!;
     const complete = (got: string[][]) =>
       got.length === want.length && want.every((types, k) => types.every((t) => got[k]!.some((row) => row.startsWith(`${t} `))));
     for (let i = 0; i < 6; i++) {
-      jxa(SET_COMBO, combo, path.join(REPO_ROOT, 'build/icon.png'), path.join(fx, 'fa.txt'), path.join(fx, 'fb.txt'));
+      jxa(SET_COMBO, combo, path.join(REPO_ROOT, 'build/icon.png'), path.join(files, 'fa.txt'), path.join(files, 'fb.txt'));
       for (let j = 0; j < 4; j++) {
         await new Promise((r) => setTimeout(r, 150 * (j + 1)));
         const got = pasteboard();
@@ -209,6 +209,46 @@ test.describe('macOS:常见剪贴板组合经 e2e 还原后条目 / 类型 / 字
         expect(pasteboard()).not.toEqual(before);
         await closeDiscardingUnsaved(app);
         expect(pasteboard()).toEqual(before);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  // 第一百零四轮审计:剪贴板里的文件引用指向已删除的文件 → 写回后系统读回时丢掉,此前守护 5 次比对都不同、最后剪贴板为空
+  for (const combo of ['file', 'two-files', 'text-file-png']) {
+    test(`文件引用指向已删除的文件(${combo})→ 跳过它、保留其余类型 / 引用路径文本,不清空剪贴板`, async () => {
+      test.setTimeout(60_000);
+      const gone = mkdtempSync(path.join(tmpdir(), 'continuo-e2e-clip-gone-'));
+      writeFileSync(path.join(gone, 'fa.txt'), 'a');
+      writeFileSync(path.join(gone, 'fb.txt'), 'b');
+      const built = await setCombo(combo, gone);
+      rmSync(gone, { recursive: true, force: true });
+      test.skip(built === null, `本机构造不出剪贴板组合 ${combo}(夹具问题,非还原缺陷)`);
+      const dir = mkdtempSync(path.join(tmpdir(), 'continuo-e2e-clip-'));
+      try {
+        const app = await launchContinuo(dir);
+        captureMainProcessLog(app, test.info().outputDir);
+        await (await app.firstWindow()).waitForLoadState('domcontentloaded');
+        await app.evaluate(({ clipboard, ClipboardItem }) =>
+          clipboard.write([new ClipboardItem({ 'text/plain': 'e2e-sentinel', 'text/html': '<b>e2e</b>' })]),
+        );
+        await closeDiscardingUnsaved(app);
+        const after = pasteboard();
+        // 条目数不变;文件 URL 跳过,其余类型原样(只剩文件 URL 的条目留下它的路径文本)
+        expect(after).toHaveLength(built!.length);
+        const expected = built!.map((row) => {
+          const kept = row.filter((r) => !r.startsWith(`${FILE} `));
+          return kept.length > 0 ? kept : null;
+        });
+        after.forEach((row, k) => {
+          expect(row.some((r) => r.startsWith(`${FILE} `))).toBe(false);
+          if (expected[k]) expect(row).toEqual(expected[k]);
+          else expect(row.map((r) => r.split(' ')[0])).toEqual([TEXT]);
+        });
+        const text = execFileSync('pbpaste', { encoding: 'utf8' });
+        expect(text).not.toBe('e2e-sentinel');
+        if (combo !== 'text-file-png') expect(text).toContain(path.join(gone, 'fa.txt'));
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

@@ -53,13 +53,16 @@ async function snapshot(cb: GuardedClipboard<GuardedItem>): Promise<Snapshot> {
   return { entries, key: parts.join('\u0002') };
 }
 
+const MAX_NATIVE_RESTORES = 5;
+
 /** 平台层原样存取(每个条目、每个类型的原始字节);macOS 见 e2e-clipboard-mac.ts。 */
 export interface NativeClipboardStore {
   /** 同步保存当前剪贴板;失败抛错。 */
   save(): void;
-  /** 当前剪贴板与保存的是否一致(条目数、各条目类型、字节)。 */
+  /** 当前剪贴板与保存的是否一致(条目数、各条目类型、字节;不可还原的类型不计)。 */
   same(): Promise<boolean>;
-  restore(): Promise<void>;
+  /** 写回;返回跳过的不可还原类型(如指向已删除文件的文件引用)。 */
+  restore(): Promise<readonly string[]>;
   dispose(): void;
 }
 
@@ -84,8 +87,14 @@ export function installE2eClipboardGuard<I extends GuardedItem>(
       return async () => {
         try {
           // 平台写入偶发丢类型 / 条目(实测 macOS 含 public.file-url 的剪贴板,另一进程读回时一到三成少一个文件 URL,直接用
-          // AppKit 写也一样)→ 写后读回比对,不同再写,至多 5 次
-          for (let attempt = 0; attempt < 5 && !(await s.same()); attempt++) await s.restore();
+          // AppKit 写也一样)→ 每次写后读回比对(含最后一次),不同再写,至多 5 次;仍不同 / 有跳过的类型就记下
+          if (await s.same()) return;
+          for (let attempt = 1; attempt <= MAX_NATIVE_RESTORES; attempt++) {
+            const skipped = await s.restore();
+            if (attempt === 1 && skipped.length > 0) console.warn('[e2e-clipboard] skipped types that cannot be restored:', skipped);
+            if (await s.same()) return;
+          }
+          console.warn(`[e2e-clipboard] clipboard still differs after ${MAX_NATIVE_RESTORES} restores`);
         } finally {
           s.dispose();
         }

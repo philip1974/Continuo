@@ -1,5 +1,5 @@
 // BDD: e2e-clipboard-guard —— 仅 CONTINUO_E2E 下启动快照系统剪贴板、退出时被改过就写回(README)。
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { installE2eClipboardGuard, type GuardedClipboard, type GuardedItem } from '../../../electron/main/e2e-clipboard-guard';
 
 type Entry = Record<string, unknown>;
@@ -130,7 +130,7 @@ describe('E2E:退出时还原', () => {
   // 第三百二十八轮审计:macOS 上经 Electron 写回会改变条目 / 类型(单张 PNG 变成两条两张图、HTML 被加 <meta charset>、
   // 文本 + 文件 + PNG 的图片丢失),而 clipboard.read() 只看得到第一条,比对发现不了 → 有平台原样存取时只用它
   /** same:依次返回的比对结果(用完后一直是最后一个)。 */
-  function fakeNative(opts: { same?: readonly boolean[]; saveThrows?: boolean } = {}) {
+  function fakeNative(opts: { same?: readonly boolean[]; saveThrows?: boolean; skipped?: readonly string[] } = {}) {
     const calls: string[] = [];
     const seq = [...(opts.same ?? [false, true])];
     const store = {
@@ -144,6 +144,7 @@ describe('E2E:退出时还原', () => {
       },
       restore: async () => {
         calls.push('restore');
+        return opts.skipped ?? [];
       },
       dispose: () => {
         calls.push('dispose');
@@ -171,6 +172,33 @@ describe('E2E:退出时还原', () => {
     const never = fakeNative({ same: [false] });
     await installE2eClipboardGuard({ CONTINUO_E2E: '1' }, fakeClipboard([]).cb, item, never.factory)!();
     expect(never.calls.filter((c) => c === 'restore')).toHaveLength(5);
+  });
+
+  // 第一百零四轮审计:第 5 次写后不再读回比对,还原不完整时无人知晓
+  it('第 5 次写后也读回比对;仍不同 → 记下', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const never = fakeNative({ same: [false] });
+      await installE2eClipboardGuard({ CONTINUO_E2E: '1' }, fakeClipboard([]).cb, item, never.factory)!();
+      expect(never.calls).toEqual(['save', 'same', ...Array<string[]>(5).fill(['restore', 'same']).flat(), 'dispose']);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('still differs after 5 restores'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // 第一百零四轮审计:指向已删除文件的文件引用写回后被系统丢掉 → 平台层跳过它们(不清空剪贴板),守护记下跳过了什么
+  it('平台层跳过了不可还原的类型 → 记下一次', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const n = fakeNative({ same: [false, false, true], skipped: ['public.file-url /gone/a.txt'] });
+      await installE2eClipboardGuard({ CONTINUO_E2E: '1' }, fakeClipboard([]).cb, item, n.factory)!();
+      expect(n.calls.filter((c) => c === 'restore')).toHaveLength(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('cannot be restored'), ['public.file-url /gone/a.txt']);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('有平台原样存取且没被改过 → 不还原', async () => {
