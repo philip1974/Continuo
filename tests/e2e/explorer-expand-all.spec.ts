@@ -1,15 +1,14 @@
 // 点 ⋯ → 展开全部 → 默认折叠的 src 子目录展开,a.ts/b.ts 可见.
 //
-// 跳过原因:expandAll 触发 headless-tree 大量 setOpen + virtualizer 重排,
-// 在 Playwright 的 click 流程中页面不稳定,主进程偶发崩溃。功能本身在手动 QA
-// 下工作;tree 单测覆盖 expandAll 行为。
+// 初始提交起一直 test.skip(当时 expandAll 逐项 setOpen + virtualizer 重排,点击流程中主进程偶发崩溃);
+// 「全部展开」批量期改造后不再复现(第九十三轮连跑 10 次 + CPU 6 倍节流 10 次全过),恢复运行。
 import { test, expect } from './fixtures/with-workspace';
 import {
   EXPLORER_EXPAND_ALL,
   explorerMoreActionsButton,
 } from './helpers/explorer';
 
-test.skip('「展开全部」 → src/a.ts 出现(无须先点 src)', async ({ window }) => {
+test('「展开全部」 → src/a.ts 出现(无须先点 src)', async ({ window }) => {
   // 默认 src 折叠 → a.ts 不显
   await expect(
     window.locator('[role=treeitem]').filter({ hasText: /^a\.ts$/ }),
