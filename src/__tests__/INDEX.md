@@ -1284,6 +1284,7 @@
 
 ## [关闭弹窗 / tab / 面板后的焦点归属(VSCode 对齐)](./focus-after-close/README.md)
 
+- [`close-all-editors-focus.spec.ts`](./focus-after-close/close-all-editors-focus.spec.ts)
 - [`close-group-keeps-shown-panel.spec.ts`](./focus-after-close/close-group-keeps-shown-panel.spec.ts)
 - [`dock-drop-focus.spec.ts`](./focus-after-close/dock-drop-focus.spec.ts)
 - [`dock-panel-close-focus.spec.ts`](./focus-after-close/dock-panel-close-focus.spec.ts)

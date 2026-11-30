@@ -199,12 +199,20 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
     [api],
   );
 
+  // 中键按下 preventDefault(VSCode 编辑器 tab 同):不把焦点移到被按的 tab 上(否则关闭别的组的 tab 时焦点先跳进那个组,
+  // 关闭后交给那组的活动面板 / 随组移除掉到 body),也不触发中键自动滚动。mousedown 同样拦(焦点在 mousedown 默认动作里移动)。
+  // BDD: src/__tests__/shared-tab/
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       isMiddleDown.current = event.button === 1;
+      if (event.button === 1) event.preventDefault();
     },
     [],
   );
+
+  const handleMouseDown = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    if (event.button === 1) event.preventDefault();
+  }, []);
 
   const handlePointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -381,6 +389,7 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
       onKeyDown={handleKeyDown}
       className="group/tab relative flex h-full min-w-0 cursor-pointer items-center gap-2 pl-3 pr-2 text-sm text-fg"
       onPointerDown={handlePointerDown}
+      onMouseDown={handleMouseDown}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerLeave}
       onClick={handleClick}

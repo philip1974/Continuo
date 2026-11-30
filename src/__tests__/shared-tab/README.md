@@ -37,6 +37,9 @@ VSCode 参考:tab 强调条是每个 tab 自己的 `.tab-border-top-container`(`
 - pointerdown button=1 → 标记
 - 同 element pointerup button=1 → api.close() + 重置标记
 - pointerleave → 重置标记(滑出 tab 不触发)
+- 中键按下(pointerdown / mousedown)preventDefault(VSCode `multiEditorTabsControl.ts` 同):焦点不移到被按的 tab 上、不起
+  中键自动滚动。否则中键关闭**别的组**的 tab 时焦点先跳进那个组,关闭后交给那组的活动面板(键入写进别的文件)/ 随组移除掉到
+  body;不拦时焦点留在原处(原组的编辑器 / 终端)。左键不拦(拖拽 / 激活照常)。
 
 ### 键盘关闭
 

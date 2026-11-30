@@ -600,6 +600,18 @@ describe('SharedTab — 中键关闭', () => {
     expect(api.close).not.toHaveBeenCalled();
   });
 
+  it('中键按下 preventDefault(pointerdown + mousedown):焦点不移到被按的 tab,关闭别组的 tab 不抢焦点;左键不拦', () => {
+    const api = makeApi();
+    const { container } = renderTab(api);
+    const root = container.querySelector('.group\\/tab') as HTMLElement;
+    // fireEvent 返回 false = 默认动作被取消
+    expect(fireEvent.pointerDown(root, { button: 1 })).toBe(false);
+    expect(fireEvent.mouseDown(root, { button: 1 })).toBe(false);
+    fireEvent.pointerUp(root, { button: 1 });
+    expect(fireEvent.pointerDown(root, { button: 0 })).toBe(true);
+    expect(fireEvent.mouseDown(root, { button: 0 })).toBe(true);
+  });
+
   it('中键 down 后 pointerleave → 抬起不再触发 close', () => {
     const api = makeApi();
     const { container } = renderTab(api);

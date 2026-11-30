@@ -62,7 +62,14 @@ import { markEditorGroupCloseApproved } from '@/shell/dock/editor-groups-dock-sy
 import { requestEditorFocus } from './editor-focus-registry';
 import type { DockviewApi, IDockviewPanel } from 'dockview-react';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
-import { activePanelInDocument, mostRecentPanel, popoutGroupOfDocument } from '@/shell/dock/group-mru';
+import {
+  activateGroupKeepingShown,
+  activePanelInDocument,
+  mostRecentPanel,
+  popoutGroupOfDocument,
+} from '@/shell/dock/group-mru';
+import { focusDockPanelSoon, focusPanelContent } from '@/shell/dock/panel-focus';
+import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { isPanelClosing, pendingPanelCloseGuard } from '@/shell/dock/wrap-panel-close';
 import { hasOpenModal, subscribeOpenModals } from '@/design/Modal';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
@@ -649,14 +656,33 @@ export async function closeAllEditors(includeSticky: boolean): Promise<void> {
   closeEditorsConfirmed(plan);
 }
 
-/** 已确认后按组关闭(逐个 closeTab:入最近关闭栈、「不保存」的留撤销历史);之后焦点交给活动组的编辑器。 */
+/**
+ * 已确认后按组关闭(逐个 closeTab:入最近关闭栈、「不保存」的留撤销历史)。关闭前焦点在某个编辑器组里或已丢失 → 之后焦点
+ * 交给活动编辑器组(同 EditorPanel closeTabs):有活动 tab → 它的编辑器;组已空 → 空编辑器组根(不随卸载的编辑区掉到 body);
+ * 组随关闭被移除时活动组已回落到最近使用的组。焦点在别处(终端 / Explorer)不动。BDD: src/__tests__/focus-after-close/
+ */
 function closeEditorsConfirmed(plan: readonly { readonly groupId: string; readonly ids: readonly string[] }[]): void {
+  const doc = getCommandDocument();
+  const refocus = focusWithinOrLost(doc, null) || doc.activeElement?.closest('[data-editor-panel-root]') != null;
   for (const { groupId, ids } of plan) {
     for (const id of ids) useEditorStore.getState().closeTab(id, groupId);
   }
+  if (!refocus) return;
   const s = useEditorStore.getState();
-  const active = groupActiveTabIdOf(s, s.activeGroupId);
-  if (active !== null) requestEditorFocus(active, s.activeGroupId);
+  const gid = s.activeGroupId;
+  const active = groupActiveTabIdOf(s, gid);
+  const panel = getDockApi()?.getPanel(gid);
+  // 先激活它的 dock 面板(否则随后 dock 移除被关的组时才把它设为活动面板、重挂内容,刚给的焦点掉到 body);该 dock 组正显示
+  // 别的面板(终端 / 设置页)时不切走,焦点交给它(同 closeTabs)。
+  const shown = panel ? activateGroupKeepingShown(panel) : undefined;
+  if (shown && shown !== panel) focusDockPanelSoon(shown, () => shown.api.isActive);
+  else if (active !== null) requestEditorFocus(active, gid);
+  else if (panel) {
+    // 下一帧(同 requestEditorFocus):被关编辑器的可编辑区此时已卸载,落点是空编辑器组根。
+    requestAnimationFrame(() => {
+      if (panel.api.isActive) focusPanelContent(panel.api);
+    });
+  }
 }
 
 /** 复制活动文件的路径(relative:相对工作区根,同 tab 右键「复制相对路径」)。 */
