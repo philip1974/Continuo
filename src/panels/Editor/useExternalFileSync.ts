@@ -132,14 +132,29 @@ export function useExternalFileSync(): void {
     // 合并安全。
     const inFlight = new Set<string>();
     const pending = new Set<string>();
-    // 外部重读遇到 FS_FILE_TOO_LARGE(文件涨过读取上限,如持续写入的日志)的文件:此前静默不刷新,tab 停在旧内容且无任何提示。
-    // 首次遇到时提示一次(同一文件不重复),之后的读取照常尝试 —— 文件变小(轮转 / 截断)读成功即恢复自动刷新并清除记录,
-    // 再次超限会再提示。
-    const tooLarge = new Set<string>();
-    // 同上:干净 tab 的文件被外部改成解不了码的内容(GBK 等非 UTF-8、所选编码不可逆、二进制)。此前静默停在旧内容 —— 提示一次
-    //(附「通过编码重新打开」),读成功即清除记录。VSCode 已解析的模型照常按当前编码重载(可能乱码、不会停在旧内容);本仓读取入口拒绝
-    // 有损解码(防保存写坏原文件),故改为提示。
-    const undecodable = new Set<string>();
+    // 已提示过的外部重读失败,按通知合并键(tooLargeNotifyKey / undecodableNotifyKey)记:失败码 + 提示时的 tab。
+    // - FS_FILE_TOO_LARGE(文件涨过读取上限,如持续写入的日志):此前静默不刷新,tab 停在旧内容且无任何提示。
+    // - 干净 tab 的文件被外部改成解不了码的内容(GBK 等非 UTF-8、所选编码不可逆、二进制):同样静默停在旧内容 —— 提示(非二进制附
+    //  「通过编码重新打开」)。VSCode 已解析的模型照常按当前编码重载(可能乱码、不会停在旧内容);本仓读取入口拒绝有损解码(防保存写坏
+    //   原文件),故改为提示。
+    // 同一情况只提示一次,之后的读取照常尝试;失败码变了(二进制 → GBK)按新情况再提示(同一合并键,替换旧提示)。读成功(文件变小 /
+    // 恢复可读)→ 清除记录并关掉提示;tab 不再显示提示时的内容(通过编码重新打开 / 保存 / 外部重载)或已关闭 → 同样清除,之后再坏再提示。
+    const notices = new Map<string, { readonly code: string; readonly tab: EditorTab }>();
+    const clearNotice = (key: string): void => {
+      if (notices.delete(key)) notify.dismissKey(key);
+    };
+    const noteFailure = (key: string, code: string, tab: EditorTab, show: () => void): void => {
+      if (notices.get(key)?.code === code) return;
+      notices.set(key, { code, tab });
+      show();
+    };
+    const unsubNotices = useEditorStore.subscribe((s) => {
+      if (notices.size === 0) return;
+      for (const [key, { tab }] of [...notices]) {
+        const live = findEditorFileTabById(s.tabs, tab.id);
+        if (live === null || live.originalContent !== tab.originalContent || live.encoding !== tab.encoding) clearNotice(key);
+      }
+    });
 
     // resolve/reject 两路共用收尾:无论成功失败都清 inFlight 并尾随重读 pending。
     // 数据安全(P2):readFile 的 promise reject(桥/进程/通道异常,非 handler 的
@@ -159,24 +174,24 @@ export function useExternalFileSync(): void {
       const superseded = pending.delete(path); // 在途期间又有事件?
       // 未被尾随事件取代且读成功 → 应用。r=null(reject)本次不 reloadFromDisk(不拿失败/陈旧覆盖)。
       if (!superseded && r && r.ok) {
-        tooLarge.delete(path);
-        undecodable.delete(path);
+        clearNotice(tooLargeNotifyKey(path));
+        clearNotice(undecodableNotifyKey(path));
       }
       const badCode = superseded ? null : undecodableCode(r);
-      if (badCode !== null && !undecodable.has(path)) {
+      if (badCode !== null) {
         const live = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
         if (live !== null && live === tabRef) {
-          undecodable.add(path);
-          notifyUndecodable(path, tabId, badCode);
+          noteFailure(undecodableNotifyKey(path), badCode, live, () => notifyUndecodable(path, tabId, badCode));
         }
       }
-      if (!superseded && isTooLarge(r) && !tooLarge.has(path)) {
+      if (!superseded && isTooLarge(r)) {
         const live = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
         if (live !== null && live === tabRef) {
-          tooLarge.add(path);
-          notify.warn(t('editor.external_sync.too_large', { name: basename(path), max: formatBinarySize(MAX_WRITE_BYTES) }), {
-            replaceKey: tooLargeNotifyKey(path),
-          });
+          noteFailure(tooLargeNotifyKey(path), ERROR_CODES.FS_FILE_TOO_LARGE, live, () =>
+            notify.warn(t('editor.external_sync.too_large', { name: basename(path), max: formatBinarySize(MAX_WRITE_BYTES) }), {
+              replaceKey: tooLargeNotifyKey(path),
+            }),
+          );
         }
       }
       if (!superseded && r && r.ok) {
@@ -393,6 +408,7 @@ export function useExternalFileSync(): void {
     const unsubRootPresence = coApi.fs.onRootPresenceChanged(reloadSubtree);
     return () => {
       cancelled = true; // race(R79):失效在途 readFile 的迟到 settle
+      unsubNotices();
       clearInterval(recheckTimer);
       window.removeEventListener('focus', recheckOrphaned);
       unsub();

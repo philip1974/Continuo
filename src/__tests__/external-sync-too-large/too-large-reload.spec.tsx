@@ -4,8 +4,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, cleanup } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ warn: vi.fn() }));
-vi.mock('@/notifications/notify', () => ({ notify: { warn: h.warn, error: vi.fn(), info: vi.fn() } }));
+const h = vi.hoisted(() => ({ warn: vi.fn(), dismissKey: vi.fn() }));
+vi.mock('@/notifications/notify', () => ({
+  notify: { warn: h.warn, error: vi.fn(), info: vi.fn(), dismissKey: h.dismissKey },
+}));
 
 import { _resetLmApiForTest, captureLmApi } from '../../lib/co-api';
 import { tooLargeNotifyKey, useExternalFileSync } from '../../panels/Editor/useExternalFileSync';
@@ -18,6 +20,7 @@ let disk: { ok: true; data: string } | { ok: false; code: string } = { ok: true,
 beforeEach(() => {
   _resetLmApiForTest();
   h.warn.mockReset();
+  h.dismissKey.mockReset();
   dirCb = null;
   Object.defineProperty(window, 'api', {
     value: {
@@ -66,9 +69,12 @@ describe('外部重读时文件已超过读取上限', () => {
     await change();
     expect(h.warn).toHaveBeenCalledTimes(1);
 
+    expect(h.dismissKey).not.toHaveBeenCalled();
     disk = { ok: true, data: 'rotated' };
     await change();
     expect(content()).toBe('rotated');
+    // 已恢复刷新:关掉「已停止自动刷新」的提示(第八十九轮审计 A)
+    expect(h.dismissKey).toHaveBeenCalledWith(tooLargeNotifyKey('/logs/app.log'));
 
     disk = { ok: false, code: 'FS_FILE_TOO_LARGE' };
     await change();

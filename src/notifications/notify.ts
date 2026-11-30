@@ -49,6 +49,8 @@ export interface NotifyApi {
     level: NotificationLevel,
     opts?: NotifyOpts,
   ) => void;
+  /** 关闭仍在列表里的该 replaceKey 的通知(它描述的情况已不再成立;没有则无操作)。 */
+  readonly dismissKey: (replaceKey: string) => void;
 }
 
 let _api: NotifyApi | null = null;
@@ -126,6 +128,8 @@ interface NotifyPublic {
   warn(message: string, opts?: SugarOpts): void;
   info(message: string, opts?: SugarOpts): void;
   success(message: string, opts?: SugarOpts): void;
+  /** 见 NotifyApi.dismissKey(Provider 未 mount → 无操作)。 */
+  dismissKey(replaceKey: string): void;
 }
 
 const _notify: NotifyPublic = notifyCore as NotifyPublic;
@@ -133,5 +137,6 @@ _notify.error = (message, opts) => notifyCore(message, 'error', opts);
 _notify.warn = (message, opts) => notifyCore(message, 'warning', opts); // 糖函数名 warn → 内部 level 'warning'(贴 Nous)
 _notify.info = (message, opts) => notifyCore(message, 'info', opts);
 _notify.success = (message, opts) => notifyCore(message, 'success', opts);
+_notify.dismissKey = (replaceKey) => _api?.dismissKey(replaceKey);
 
 export const notify = _notify;

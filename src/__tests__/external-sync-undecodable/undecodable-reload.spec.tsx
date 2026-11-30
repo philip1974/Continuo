@@ -5,8 +5,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, cleanup } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ warn: vi.fn(), error: vi.fn() }));
-vi.mock('@/notifications/notify', () => ({ notify: { warn: h.warn, error: h.error, info: vi.fn() } }));
+const h = vi.hoisted(() => ({ warn: vi.fn(), error: vi.fn(), dismissKey: vi.fn() }));
+vi.mock('@/notifications/notify', () => ({
+  notify: { warn: h.warn, error: h.error, info: vi.fn(), dismissKey: h.dismissKey },
+}));
 
 import { _resetLmApiForTest, captureLmApi } from '../../lib/co-api';
 import { undecodableNotifyKey, useExternalFileSync } from '../../panels/Editor/useExternalFileSync';
@@ -24,6 +26,7 @@ beforeEach(() => {
   _resetLmApiForTest();
   h.warn.mockReset();
   h.error.mockReset();
+  h.dismissKey.mockReset();
   dirCb = null;
   Object.defineProperty(window, 'api', {
     value: {
@@ -107,6 +110,65 @@ describe('外部改成解不了码的内容', () => {
     disk = { ok: false, code: 'FS_DENIED' };
     await change();
     expect(h.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('提示按「失败码 + tab 当前显示的内容」合并(第八十九轮审计 A)', () => {
+  const KEY = undecodableNotifyKey('/w/a.txt');
+
+  it('先改成二进制、再改成 GBK(失败码变了)→ 换成「通过编码重新打开」的提示', async () => {
+    renderHook(() => useExternalFileSync());
+    disk = { ok: false, code: 'FS_NOT_UTF8' };
+    await change();
+    disk = { ok: false, code: 'FS_UNKNOWN_ENCODING' };
+    await change();
+    expect(h.warn).toHaveBeenCalledTimes(2);
+    const [message, opts] = h.warn.mock.calls[1]!;
+    expect(message).toBe(t('editor.external_sync.undecodable', { name: 'a.txt' }));
+    expect(opts.replaceKey).toBe(KEY);
+    expect(opts.actions).toHaveLength(1);
+    await change();
+    expect(h.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('通过编码重新打开后(tab 换成按新编码读到的内容),下一次外部改坏再提示', async () => {
+    renderHook(() => useExternalFileSync());
+    disk = { ok: false, code: 'FS_UNKNOWN_ENCODING' };
+    await change();
+    // 「通过编码重新打开」选 GBK 的落地(reopenWithEncoding → reloadFromDisk 换内容并固定编码)
+    useEditorStore.getState().reloadFromDisk('/w/a.txt', '中文', undefined, {
+      discardChanges: true,
+      encoding: 'gbk',
+      pinEncoding: true,
+    });
+    expect(h.dismissKey).toHaveBeenCalledWith(KEY); // 旧提示说的「仍显示之前的内容」已不成立
+    disk = { ok: false, code: 'FS_DECODE_FAILED' };
+    await change();
+    expect(h.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('关闭后重新打开同一文件,再改坏再提示', async () => {
+    renderHook(() => useExternalFileSync());
+    disk = { ok: false, code: 'FS_UNKNOWN_ENCODING' };
+    await change();
+    const tab = useEditorStore.getState().tabs[0]!;
+    useEditorStore.setState({ tabs: [], activeTabId: null });
+    useEditorStore.setState({ tabs: [{ ...tab }], activeTabId: tab.id });
+    await change();
+    expect(h.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('文件恢复可读(读成功)→ 关掉提示;没提示过的读成功不动通知', async () => {
+    renderHook(() => useExternalFileSync());
+    disk = { ok: true, data: 'same' };
+    await change();
+    expect(h.dismissKey).not.toHaveBeenCalled();
+    disk = { ok: false, code: 'FS_UNKNOWN_ENCODING' };
+    await change();
+    disk = { ok: true, data: 'same' }; // 内容与 tab 一致(不换内容)也关
+    await change();
+    expect(h.dismissKey).toHaveBeenCalledTimes(1);
+    expect(h.dismissKey).toHaveBeenCalledWith(KEY);
   });
 });
 

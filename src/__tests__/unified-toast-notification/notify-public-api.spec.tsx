@@ -166,6 +166,26 @@ describe('unified-toast-notification: notify public API', () => {
   });
 });
 
+describe('T2c notify.dismissKey', () => {
+  it('关闭该 replaceKey 的通知,其它通知不动;没有该 key / 未 mount 时无操作', () => {
+    expect(() => notify.dismissKey('k')).not.toThrow();
+    render(
+      <NotificationsProvider>
+        <Probe />
+      </NotificationsProvider>,
+    );
+    act(() => {
+      notify.warn('keyed', { replaceKey: 'k', mirror: false });
+      notify.warn('other', { replaceKey: 'k2', mirror: false });
+      notify.info('plain', { mirror: false });
+    });
+    act(() => notify.dismissKey('missing'));
+    expect(seenMessages).toEqual(['keyed', 'other', 'plain']);
+    act(() => notify.dismissKey('k'));
+    expect(seenMessages).toEqual(['other', 'plain']);
+  });
+});
+
 describe('T2b 通知级别单一来源(shared NOTIFY_LEVELS)', () => {
   it('守卫接受全部级别', () => {
     expect(NOTIFY_LEVELS).toEqual(['info', 'warning', 'error', 'success']);

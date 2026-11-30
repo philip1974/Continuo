@@ -350,16 +350,25 @@ export function NotificationsProvider({
     [clearDismissTimer, dismiss, scheduleDismiss, setNotificationList],
   );
 
+  const dismissKey = useCallback(
+    (replaceKey: string) => {
+      for (const n of notificationsRef.current) {
+        if (n.replaceKey === replaceKey) dismiss(n.id);
+      }
+    },
+    [dismiss],
+  );
+
   // epoch race 防护:mount 时注册,unmount 时仅当自身 epoch === 当前 currentEpoch 才清空
   useEffect(() => {
     const myEpoch = ++moduleEpoch;
-    const api: NotifyApi = { notify };
+    const api: NotifyApi = { notify, dismissKey };
     __registerHandle(api, myEpoch);
     return () => {
       // 仅在自身仍是当前 epoch 时清空(防 StrictMode 双 mount / HMR 旧实例 unmount 清新单例)
       __registerHandle(null, myEpoch);
     };
-  }, [notify]);
+  }, [notify, dismissKey]);
 
   // unmount 清所有 timer
   useEffect(() => {

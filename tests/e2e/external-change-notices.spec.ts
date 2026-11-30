@@ -97,3 +97,49 @@ test('干净 tab 被外部写成 GBK → 提示一次(附通过编码重新打�
     .click();
   await expect(window.locator('.cm-content').first()).toContainText('const 中文 = 2;', { timeout: 5_000 });
 });
+
+// 第八十九轮审计 A(BDD:src/__tests__/external-sync-undecodable/「提示按失败码 + tab 当前显示的内容合并」)
+const UNDECODABLE_B = /b\.ts.*(can no longer be read with the current encoding|无法按当前编码读取|현재 인코딩으로 읽을 수 없는)/;
+const BINARY_B = /b\.ts.*(binary content|二进制内容|바이너리)/;
+const REOPEN_WITH_ENCODING = /^(Reopen with Encoding|通过编码重新打开|인코딩하여 다시 열기)$/;
+
+async function openCleanB(window: Page, workspaceRoot: string): Promise<string> {
+  await openWorkspaceFile(window, ['src', 'b.ts']);
+  await expect(window.locator('.cm-content').first()).toContainText('export const b = 2;');
+  return path.join(workspaceRoot, 'src/b.ts');
+}
+
+test('先外部改成二进制(提示)、再改成 GBK → 换成附「通过编码重新打开」的提示', async ({ window, workspaceRoot }) => {
+  const file = await openCleanB(window, workspaceRoot);
+  writeFileSync(file, Buffer.from([0x00, 0x01, 0x02, 0x00, 0xff, 0x00, 0x10]));
+  await expect(toast(window, BINARY_B)).toHaveCount(1, { timeout: 10_000 });
+  writeFileSync(file, iconv.encode('const 中文 = 1;\n', 'gbk'));
+  const notice = window.locator('.toast', { has: toast(window, UNDECODABLE_B) });
+  await expect(notice).toHaveCount(1, { timeout: 10_000 });
+  await expect(notice.getByRole('button', { name: REOPEN_WITH_ENCODING })).toBeVisible();
+  await expect(toast(window, BINARY_B)).toHaveCount(0); // 同一文件只留最新一条
+});
+
+test('通过编码重新打开(GBK)后,外部再改成解不了码的内容 → 再提示', async ({ window, workspaceRoot }) => {
+  const file = await openCleanB(window, workspaceRoot);
+  writeFileSync(file, iconv.encode('const 中文 = 1;\n', 'gbk'));
+  await window
+    .locator('.toast', { has: toast(window, UNDECODABLE_B) })
+    .getByRole('button', { name: REOPEN_WITH_ENCODING })
+    .click({ timeout: 10_000 });
+  await window.locator('.wm-modal-content [data-encoding-pick="gbk"]').click();
+  await expect(window.locator('.cm-content').first()).toContainText('const 中文 = 1;', { timeout: 5_000 });
+  await expect(toast(window, UNDECODABLE_B)).toHaveCount(0);
+  writeFileSync(file, Buffer.concat([Buffer.from('const x = 1;\n'), Buffer.from([0xff, 0xff, 0x00, 0x81])]));
+  await expect(toast(window, /b\.ts/)).toHaveCount(1, { timeout: 10_000 });
+  await expect(window.locator('.cm-content').first()).toContainText('const 中文 = 1;');
+});
+
+test('解不了码的提示在文件恢复可读(tab 已刷新)后消失', async ({ window, workspaceRoot }) => {
+  const file = await openCleanB(window, workspaceRoot);
+  writeFileSync(file, iconv.encode('const 中文 = 1;\n', 'gbk'));
+  await expect(toast(window, UNDECODABLE_B)).toHaveCount(1, { timeout: 10_000 });
+  writeFileSync(file, 'export const restored = 3;\n');
+  await expect(window.locator('.cm-content').first()).toContainText('restored', { timeout: 10_000 });
+  await expect(toast(window, UNDECODABLE_B)).toHaveCount(0, { timeout: 2_000 });
+});
