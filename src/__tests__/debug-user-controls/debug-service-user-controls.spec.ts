@@ -81,7 +81,10 @@ const PROCESS_OPS = {
   terminateProcessGroup: async () => [],
 };
 
-function setup(realpath: (p: string) => Promise<string> = async (p) => p) {
+function setup(
+  realpath: (p: string) => Promise<string> = async (p) => p,
+  readdir?: (dir: string) => Promise<readonly string[]>,
+) {
   const clients: FakeClient[] = [];
   const service = new DebugService({
     createDapClient: () => {
@@ -90,7 +93,7 @@ function setup(realpath: (p: string) => Promise<string> = async (p) => p) {
       return client;
     },
     processOps: PROCESS_OPS,
-    workspace: { getWorkspaceRoot: () => '/', realpath },
+    workspace: { getWorkspaceRoot: () => '/', realpath, ...(readdir ? { readdir } : {}) },
     resolveNodeRuntime: async () => '/usr/bin/node',
   });
   const sessionEvents: Array<{ win: number; event: DebugViewEvent }> = [];
@@ -339,6 +342,39 @@ describe('文件删除 / 改名(VSCode onFileChanges 对 DELETED 删除断点)',
     await service.onFilesChanged('/repo', ['src', 'locked']);
     expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/locked/c.js', line: 3 }]);
     expect(service.userBreakpointSnapshot(8)).toEqual([]);
+  });
+
+  it('大小写不敏感的文件系统上只改大小写的改名(app.js → App.js,旧拼写仍能 realpath)→ 同样删;目录只改大小写连带其下;规范化形式不同 / 读不了目录不删', async () => {
+    // 模拟 macOS:任何大小写都 realpath 成功,目录项是磁盘上的拼写。
+    const listing = new Map<string, string[]>([
+      ['/repo', ['App.js', 'Src', 'café.js', 'lib.js']],
+    ]);
+    const { service, windowEvents } = setup(
+      async (p) => p,
+      async (dir) => {
+        const entries = listing.get(dir);
+        if (!entries) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+        return entries;
+      },
+    );
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/src/a.js', line: 1, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/café.js', line: 4, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/lib.js', line: 5, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/locked/x.js', line: 6, enabled: true });
+    windowEvents.length = 0;
+    await service.onFilesChanged('/repo', ['app.js', 'App.js', 'src', 'Src', 'café.js', 'lib.js']);
+    await service.onFilesChanged('/locked', ['x.js']);
+    expect(service.userBreakpointSnapshot(7)).toEqual([
+      { file: '/repo/café.js', line: 4 },
+      { file: '/repo/lib.js', line: 5 },
+      { file: '/locked/x.js', line: 6 },
+    ]);
+    expect(windowEvents).toHaveLength(1);
+    // 之后在新拼写上设、再删 → 不残留(launch 不再停)
+    await service.setUserBreakpoint(7, { file: '/repo/App.js', line: 2, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/App.js', line: 2, enabled: false });
+    expect(service.userBreakpointSnapshot(7).some((bp) => bp.line === 2)).toBe(false);
   });
 
   it('文件还在(保存 / 内容变化)不删', async () => {

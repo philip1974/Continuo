@@ -2,7 +2,7 @@
 //(焦点留在资源管理器)→ F10 单步 → F5 继续 → 调试控制台 / debug.read_output 看到 console.log → ⇧F5 停止。
 // BDD: src/__tests__/debug-user-controls/
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -409,6 +409,36 @@ test('断点所在文件被外部删除后重建同名文件 → 断点不复活
 
   const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
   // 没有断点:程序跑完,wait_for_stop 以会话结束报错(MCP 工具错误以 JSON-RPC error 返回)
+  const result = await mcp.rpc('tools/call', { name: 'debug.wait_for_stop', arguments: { session_id, timeout_ms: 30_000 } });
+  expect(JSON.stringify(result)).not.toContain('"reason');
+  expect(JSON.stringify(result)).toMatch(/error/i);
+});
+
+test('只改大小写的改名(app.js → App.js)→ 旧断点删除;在 App.js 上设再删后 launch 不再停下', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.skip(process.platform !== 'darwin', '大小写不敏感的文件系统(macOS 默认)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRAM);
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+
+  const row = explorerTreeItem(win, 'app.js');
+  await row.click();
+  await row.press('F2');
+  const input = win.locator('[role=treeitem] input');
+  await expect(input).toBeFocused({ timeout: 5_000 });
+  await input.fill('App.js');
+  await input.press('Enter');
+  await expect.poll(() => readdirSync(ws)).toEqual(['App.js']);
+  await expect(editorTab(win, /App\.js/)).toBeVisible({ timeout: 10_000 });
+  await expect(win.locator('.cm-debug-breakpoint-marker')).toHaveCount(0);
+  await win.waitForTimeout(1_500); // main 的目录监视处理改名(删掉旧拼写上的断点)
+
+  // 在新拼写上设、再删
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  await win.locator('.cm-debug-breakpoint-marker').click();
+  await expect(win.locator('.cm-debug-breakpoint-marker')).toHaveCount(0);
+
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'App.js'));
   const result = await mcp.rpc('tools/call', { name: 'debug.wait_for_stop', arguments: { session_id, timeout_ms: 30_000 } });
   expect(JSON.stringify(result)).not.toContain('"reason');
   expect(JSON.stringify(result)).toMatch(/error/i);

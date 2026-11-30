@@ -1,7 +1,7 @@
 import { execFile as execFileCb } from 'node:child_process';
 import { asRecord } from '../../shared/as-record';
 import { constants as fsConstants } from 'node:fs';
-import { access, realpath, stat } from 'node:fs/promises';
+import { access, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir, platform } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -128,11 +128,14 @@ export interface ReadOutputResult {
 export interface DebugWorkspaceGuard {
   getWorkspaceRoot(windowId: number): string | null;
   realpath(target: string): Promise<string>;
+  /** 目录项名字(磁盘上的拼写);文件变化时判定只改大小写的改名(见 fileIsGone)。缺省不判定。 */
+  readdir?(dir: string): Promise<readonly string[]>;
 }
 
 const DEFAULT_WORKSPACE_GUARD: DebugWorkspaceGuard = {
   getWorkspaceRoot,
   realpath: (target) => realpath(target),
+  readdir: (dir) => readdir(dir),
 };
 
 export interface DebugServiceOptions {
@@ -598,12 +601,18 @@ function dedupeUserBreakpoints(list: readonly DebugUserBreakpoint[]): DebugUserB
 function fileChangeTouches(dir: string, files: readonly string[] | undefined, target: string): boolean {
   if (!isSameOrInsidePath(dir, target)) return false;
   if (files === undefined) return true;
-  const p = platform() === 'win32' ? path.win32 : path.posix;
-  const rel = p.relative(p.resolve(dir), p.resolve(target));
-  if (rel === '') return true;
-  const first = rel.split(p.sep)[0]!;
+  const first = firstSegmentUnder(dir, target);
+  if (first === null) return true;
   const fold = (name: string): string => (platform() === 'win32' ? lowerIfNeeded(name) : name);
   return files.some((name) => fold(name) === fold(first));
+}
+
+/** target 在 dir 之下时,其相对 dir 的第一级路径段(dir 里的那一项);target 就是 dir / 不在 dir 下 → null。 */
+function firstSegmentUnder(dir: string, target: string): string | null {
+  if (!isSameOrInsidePath(dir, target)) return null;
+  const p = platform() === 'win32' ? path.win32 : path.posix;
+  const rel = p.relative(p.resolve(dir), p.resolve(target));
+  return rel === '' ? null : rel.split(p.sep)[0]!;
 }
 
 /** breakpoint changed 事件体(DAP Breakpoint)写入该连接的回报;缺字段沿用该连接上次的回报。 */
@@ -1454,7 +1463,7 @@ export class DebugService {
     const missing = new Set<string>();
     await Promise.all(
       [...candidates].map(async (file) => {
-        if (await this.fileIsGone(file)) missing.add(file);
+        if (await this.fileIsGone(file, dir)) missing.add(file);
       }),
     );
     for (const [ownerWindowId, list] of [...this.userBreakpoints]) {
@@ -1471,15 +1480,29 @@ export class DebugService {
     );
   }
 
-  /** 文件已不存在(ENOENT / ENOTDIR);其它错误(无权限等)不算。 */
-  private async fileIsGone(file: string): Promise<boolean> {
+  /**
+   * 文件已不存在(ENOENT / ENOTDIR);其它错误(无权限等)不算。
+   * 大小写不敏感的文件系统(macOS / Windows 默认)上只改大小写的改名(`app.js` → `App.js`)后旧拼写仍能 realpath:再看变化的目录 dir
+   * 里 file 所在的那一项是否还按这个拼写存在(Unicode 规范化形式不同不算),不在 → 与普通改名一样算旧路径已不在(VSCode 改名
+   * 产生旧 URI 的 DELETED;否则断点留在旧拼写上:编辑器按新拼写看不见、删不掉,运行时仍会停)。读不了目录 → 不判定。
+   */
+  private async fileIsGone(file: string, dir: string): Promise<boolean> {
     try {
       await this.workspace.realpath(file);
-      return false;
     } catch (err) {
       const code = (err as { code?: unknown } | null)?.code;
       return code === 'ENOENT' || code === 'ENOTDIR';
     }
+    const name = firstSegmentUnder(dir, file);
+    if (name === null || !this.workspace.readdir) return false;
+    let entries: readonly string[];
+    try {
+      entries = await this.workspace.readdir(dir);
+    } catch {
+      return false;
+    }
+    const spelled = name.normalize('NFC');
+    return !entries.some((entry) => entry === name || entry.normalize('NFC') === spelled);
   }
 
   private sendModifiedSource(sessionId: string, source: string): Promise<void> {

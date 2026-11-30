@@ -39,6 +39,8 @@ import { EditorGroupIdContext } from '../../panels/Editor/editor-group-context';
 import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
 import { startDebugDecorationSync } from '../../panels/Editor/decorations/debug-decoration-sync';
 import { toggleBreakpointInView } from '../../panels/Editor/decorations/breakpoint-gutter-toggle';
+import { ConflictDiffPanel } from '../../panels/Editor/ConflictDiffPanel';
+import { CONFLICT_DIFF_TITLE_KEY } from '../../panels/Editor/conflict-diff-constants';
 
 const F = '/w/app.js';
 const PROGRAM = ['function add(a, b) {', '  const sum = a + b;', '  return sum;', '}', 'add(2, 3);', 'add(4, 5);', ''].join('\n');
@@ -241,6 +243,25 @@ describe('磁盘重载 / 还原:按新旧内容的差异移动(VSCode updateMode
     useDebugStore.setState({ userBreakpoints: [{ file: F, line: 5 }] });
     act(() => useEditorStore.getState().reloadFromDisk(F, `// a\r\n${PROGRAM.replace(/\n/g, '\r\n')}`));
     expect(userLines()).toEqual([6]);
+  });
+});
+
+describe('保存冲突对比面板里改「你的版本」', () => {
+  it('断点同样随文本移动,只移动一次(编辑器视图随后按内容同步不再移动)', async () => {
+    open(1);
+    useDebugStore.setState({ userBreakpoints: [{ file: F, line: 5 }] });
+    render(<ConflictDiffPanel params={{ tabId: F, groupId: 'editor', titleKey: CONFLICT_DIFF_TITLE_KEY, titleArgs: { name: 'app.js' } }} />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const mine = EditorView.findFromDOM(document.querySelector<HTMLElement>('.cm-merge-b')!)!;
+    type(mine, 0, '// one\n// two\n');
+    expect(useEditorStore.getState().tabs[0]!.content.startsWith('// one\n// two\n')).toBe(true);
+    expect(userLines()).toEqual([7]);
+    expect(h.moveUserBreakpoints).toHaveBeenCalledTimes(1);
+    expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: F, moves: [{ from: 5, to: 7 }] });
+    expect(viewOf('editor').state.doc.line(7).text).toBe('add(2, 3);');
+    expect(markers(viewOf('editor'))).toBe(1);
   });
 });
 

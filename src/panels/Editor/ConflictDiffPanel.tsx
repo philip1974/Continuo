@@ -48,6 +48,7 @@ import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { rebindCodeMirrorRoots } from './codemirror-root';
 import { registerEditorRootRebind } from './editor-root-registry';
 import { resolveConflict, type ConflictResolution } from './conflict-compare';
+import { moveBreakpointsWithEdit } from './decorations/debug-decoration-sync';
 import type { ConflictDiffParams } from './conflict-diff-constants';
 import {
   CONFLICT_DIFF_TIMEOUT_MS,
@@ -322,6 +323,8 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
           const next = doc.sliceString(0, doc.length, eolRef.current);
           lastSyncedRef.current = next;
           useEditorStore.getState().updateContent(tabId, next);
+          // 该文件的断点随这次编辑移动(同 CodeEditor:发起编辑的视图做一次;各编辑器视图随后按 value 同步不再移动)
+          moveBreakpointsWithEdit(tabId, u.startState.doc, u.changes, doc);
         }
         if (u.docChanged || u.selectionSet) report(u.view, 'b');
       }),
