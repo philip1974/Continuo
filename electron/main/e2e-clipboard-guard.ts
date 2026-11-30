@@ -53,16 +53,47 @@ async function snapshot(cb: GuardedClipboard<GuardedItem>): Promise<Snapshot> {
   return { entries, key: parts.join('\u0002') };
 }
 
+/** 平台层原样存取(每个条目、每个类型的原始字节);macOS 见 e2e-clipboard-mac.ts。 */
+export interface NativeClipboardStore {
+  /** 同步保存当前剪贴板;失败抛错。 */
+  save(): void;
+  /** 当前剪贴板与保存的是否一致(条目数、各条目类型、字节)。 */
+  same(): Promise<boolean>;
+  restore(): Promise<void>;
+  dispose(): void;
+}
+
 /**
  * 非 E2E 返回 null,什么都不做(不读剪贴板)。E2E:立即快照,返回退出时调用的还原函数(没被改过就不写)。
  * makeItem:用一组 类型 → 内容 构造可写回的条目(主进程传 `new ClipboardItem(...)`)。
+ * native:平台层原样存取。有就只用它 —— 经 Electron 写回会改变条目 / 类型(macOS 上单张 PNG 变成两条、HTML 被 Chromium
+ * 加 `<meta charset>`、文本 + 文件 + PNG 的图片丢失),而 `clipboard.read()` 只返回第一条,比对看不出;保存失败才退回 Electron。
  */
 export function installE2eClipboardGuard<I extends GuardedItem>(
   env: Readonly<Record<string, string | undefined>>,
   cb: GuardedClipboard<I>,
   makeItem: (entry: Entry) => I,
+  native?: () => NativeClipboardStore,
 ): (() => Promise<void>) | null {
   if (env['CONTINUO_E2E'] !== '1') return null;
+  if (native) {
+    let store: NativeClipboardStore | undefined;
+    try {
+      const s = (store = native());
+      s.save();
+      return async () => {
+        try {
+          // 平台写入偶发丢类型 / 条目(实测 macOS 含 public.file-url 的剪贴板,另一进程读回时一到三成少一个文件 URL,直接用
+          // AppKit 写也一样)→ 写后读回比对,不同再写,至多 5 次
+          for (let attempt = 0; attempt < 5 && !(await s.same()); attempt++) await s.restore();
+        } finally {
+          s.dispose();
+        }
+      };
+    } catch {
+      store?.dispose();
+    }
+  }
   const saved = snapshot(cb);
   return async () => {
     const before = await saved;

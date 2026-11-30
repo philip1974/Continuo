@@ -14,7 +14,8 @@ e2e 用例会经主进程 Electron `clipboard`、渲染进程 `navigator.clipboa
 | 文件 | 职责 |
 |---|---|
 | `electron/main/e2e-clipboard-guard.ts` | 仅 `CONTINUO_E2E=1`:启动时快照系统剪贴板,退出清理时若被改过就写回 |
-| `electron/main/index.ts` | 应用就绪即安装;`before-quit` 的 awaited 退出清理里等还原完成 |
+| `electron/main/e2e-clipboard-mac.ts` | macOS:经 osascript(JXA)按 NSPasteboard 原样保存 / 比较 / 还原(每个条目、每个有数据的类型的字节) |
+| `electron/main/index.ts` | 应用就绪即安装(macOS 传入原样存取);`before-quit` 的 awaited 退出清理里等还原完成 |
 
 ## 行为(`e2e-clipboard-guard.spec.ts`;e2e:`tests/e2e/e2e-clipboard-restore.spec.ts`)
 
@@ -25,6 +26,14 @@ e2e 用例会经主进程 Electron `clipboard`、渲染进程 `navigator.clipboa
      `text/uri-list`(macOS 由原始格式再派生一份文件 URL,两样都写,Finder 复制的文件引用读回成两条;第一百零一轮审计 A 组 2);
      写不回、或写回后读回与快照不同(按类型排序比较)时退回只写标准类型(文本 / HTML / RTF / 文件 URL / PNG / 书签);
      快照为空剪贴板 → 清空
+   - **macOS 只用平台层原样存取**(第三百二十八轮审计):经 Electron 写回会改变条目 / 类型 —— 单张 PNG 变成两条两张图
+     (Chromium 写 `image/png` 另起一个条目,原始 PNG 又被系统派生出 TIFF)、HTML 被 Chromium 加 `<meta charset>` 前缀导致比对
+     必然不一致而退回标准类型、「文本 + HTML + RTF + 文件 URL + PNG」退回后图片丢失且拆成两条;而 `clipboard.read()` 只返回第一条,
+     比对看不出条目数变化。安装时同步保存(测试可能立刻写剪贴板),退出时条目数 / 类型 / 字节有任何不同就原样写回;
+     写后读回仍不同再写,至多 5 次(实测含文件 URL 的剪贴板写入后,另一进程读回偶发少一个文件 URL,直接用 AppKit 写也一样);
+     保存失败(osascript 不可用)才退回上面的 Electron 路径
 3. 每个 e2e 实例各自快照 / 还原(Playwright `app.close()` 走 `app.quit()`,进 `before-quit` 退出清理);进程被强杀
    (teardown 超时)时无法还原
-4. 守护 e2e:启动 → 读剪贴板 → 写入随机内容(主进程写 + 编辑器原生 ⌘C)→ 关闭 → 重新启动读回,与启动前一致
+4. 守护 e2e:启动 → 读剪贴板 → 写入随机内容(主进程写 + 编辑器原生 ⌘C)→ 关闭 → 重新启动读回,与启动前一致;
+   macOS 另按常见组合(纯文本 / 富文本 / Finder 单文件 / 文件 URL / 两个文件 / PNG / TIFF / HTML + PNG / 文本 + 文件 + PNG /
+   全部)用 AppKit 构造剪贴板,还原后在 NSPasteboard 层比较条目、类型与字节;用例前后原样保存 / 还原开发者本人的剪贴板

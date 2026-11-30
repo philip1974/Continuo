@@ -7,6 +7,7 @@ import { showOpenDialogRemembering } from './lib/open-dialog';
 import { appMenuTemplate, type AppMenuActions } from './app-menu';
 import { installAppMenuE2eHook } from './app-menu-e2e';
 import { installE2eClipboardGuard } from './e2e-clipboard-guard';
+import { createMacClipboardStore } from './e2e-clipboard-mac';
 import { HELP_LINKS, openHelpLink, showAboutDialog } from './help-links';
 import { LAYOUT_CHANNELS, WINDOW_ID_CHANNEL, type FlushRequestPayload } from '../shared/persistence-channels';
 import type {
@@ -1646,8 +1647,13 @@ let startupRestoreCancelled = false;
 let restoreE2eClipboard: (() => Promise<void>) | null = null;
 
 app.whenReady().then(async () => {
-  // 仅 CONTINUO_E2E:建窗前快照系统剪贴板,退出时被测试改过就写回(非 E2E 不读不写)。
-  restoreE2eClipboard = installE2eClipboardGuard(process.env, clipboard, (entry) => new ClipboardItem(entry as never));
+  // 仅 CONTINUO_E2E:建窗前快照系统剪贴板,退出时被测试改过就写回(非 E2E 不读不写)。macOS 按 NSPasteboard 原样存取。
+  restoreE2eClipboard = installE2eClipboardGuard(
+    process.env,
+    clipboard,
+    (entry) => new ClipboardItem(entry as never),
+    process.platform === 'darwin' ? createMacClipboardStore : undefined,
+  );
   // 安全 S1:在建任何窗口 / IPC 之前注册真实 renderer 入口,让 defaultIsTrustedFrame
   // 与 windowOpenHandler 只信这个 file URL,拒绝任意 file:// 弹窗/frame 受信。放在
   // whenReady(而非模块顶层)以免被仅 import index 的单测污染全局注册态。

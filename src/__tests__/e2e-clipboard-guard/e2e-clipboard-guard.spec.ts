@@ -127,6 +127,90 @@ describe('E2E:退出时还原', () => {
     expect(await text(f.content())).toEqual([{ 'text/plain': 'a.txt', 'text/uri-list': 'file:///a.txt' }]);
   });
 
+  // 第三百二十八轮审计:macOS 上经 Electron 写回会改变条目 / 类型(单张 PNG 变成两条两张图、HTML 被加 <meta charset>、
+  // 文本 + 文件 + PNG 的图片丢失),而 clipboard.read() 只看得到第一条,比对发现不了 → 有平台原样存取时只用它
+  /** same:依次返回的比对结果(用完后一直是最后一个)。 */
+  function fakeNative(opts: { same?: readonly boolean[]; saveThrows?: boolean } = {}) {
+    const calls: string[] = [];
+    const seq = [...(opts.same ?? [false, true])];
+    const store = {
+      save: () => {
+        calls.push('save');
+        if (opts.saveThrows) throw new Error('osascript failed');
+      },
+      same: async () => {
+        calls.push('same');
+        return seq.length > 1 ? seq.shift()! : seq[0]!;
+      },
+      restore: async () => {
+        calls.push('restore');
+      },
+      dispose: () => {
+        calls.push('dispose');
+      },
+    };
+    return { calls, factory: () => store };
+  }
+
+  it('有平台原样存取 → 安装时同步保存;被改过就原样还原,不经 Electron 读写', async () => {
+    const f = fakeClipboard([{ 'text/plain': blob('user') }]);
+    const n = fakeNative();
+    const restore = installE2eClipboardGuard({ CONTINUO_E2E: '1' }, f.cb, item, n.factory)!;
+    expect(n.calls).toEqual(['save']);
+    f.set([{ 'text/plain': blob('sentinel') }]);
+    await restore();
+    expect(n.calls).toEqual(['save', 'same', 'restore', 'same', 'dispose']);
+    expect(f.calls).toEqual([]);
+  });
+
+  // 实测 macOS 含 public.file-url 的剪贴板写入后,另一进程读回偶发少一个文件 URL(一到三成)
+  it('原样写回后读回仍不同 → 再写,至多 5 次', async () => {
+    const twice = fakeNative({ same: [false, false, true] });
+    await installE2eClipboardGuard({ CONTINUO_E2E: '1' }, fakeClipboard([]).cb, item, twice.factory)!();
+    expect(twice.calls).toEqual(['save', 'same', 'restore', 'same', 'restore', 'same', 'dispose']);
+    const never = fakeNative({ same: [false] });
+    await installE2eClipboardGuard({ CONTINUO_E2E: '1' }, fakeClipboard([]).cb, item, never.factory)!();
+    expect(never.calls.filter((c) => c === 'restore')).toHaveLength(5);
+  });
+
+  it('有平台原样存取且没被改过 → 不还原', async () => {
+    const f = fakeClipboard([{ 'text/plain': blob('user') }]);
+    const n = fakeNative({ same: [true] });
+    const restore = installE2eClipboardGuard({ CONTINUO_E2E: '1' }, f.cb, item, n.factory)!;
+    await restore();
+    expect(n.calls).toEqual(['save', 'same', 'dispose']);
+    expect(f.calls).toEqual([]);
+  });
+
+  it('平台原样保存失败 → 退回 Electron 快照 / 还原', async () => {
+    const f = fakeClipboard([{ 'text/plain': blob('user') }]);
+    const n = fakeNative({ saveThrows: true });
+    const restore = installE2eClipboardGuard({ CONTINUO_E2E: '1' }, f.cb, item, n.factory)!;
+    await Promise.resolve();
+    f.set([{ 'text/plain': blob('sentinel') }]);
+    await restore();
+    expect(n.calls).toEqual(['save', 'dispose']);
+    expect(await text(f.content())).toEqual([{ 'text/plain': 'user' }]);
+  });
+
+  it('创建平台存取就失败(如建临时目录失败)→ 同样退回 Electron,不抛出', async () => {
+    const f = fakeClipboard([{ 'text/plain': blob('user') }]);
+    const restore = installE2eClipboardGuard({ CONTINUO_E2E: '1' }, f.cb, item, () => {
+      throw new Error('mkdtemp failed');
+    })!;
+    await Promise.resolve();
+    f.set([{ 'text/plain': blob('sentinel') }]);
+    await restore();
+    expect(await text(f.content())).toEqual([{ 'text/plain': 'user' }]);
+  });
+
+  it('非 E2E 不创建平台存取', () => {
+    const n = fakeNative();
+    let created = false;
+    expect(installE2eClipboardGuard({}, fakeClipboard([]).cb, item, () => ((created = true), n.factory()))).toBeNull();
+    expect(created).toBe(false);
+  });
+
   it('快照时剪贴板为空 → 退出时清空', async () => {
     const f = fakeClipboard([]);
     const restore = installE2eClipboardGuard({ CONTINUO_E2E: '1' }, f.cb, item)!;
