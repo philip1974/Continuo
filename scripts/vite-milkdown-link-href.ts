@@ -26,7 +26,8 @@ import type { Plugin } from 'vite';
 //    清洗一遍(长文档 Markdown 编辑模式首次挂载约 30ms,第八十五轮审计)。只缓存列表项自己的 Icon。
 // 6. 有序列表序号同步(preset-commonmark syncListOrderPlugin;见 src/__tests__/milkdown-list-integrity/):无序列表里的非首项若是
 //    有序项(粘贴有序列表文字进无序列表项),改回无序项 —— 保存时它本来就写成 `-` 项(序列化只看所在列表),上游却显示成 `2.`,
-//    之后移到首项会把整个列表静默改成有序。
+//    之后移到首项会把整个列表静默改成有序。首项是有序项、整个无序列表转有序时保留原列表的松紧(上游一律设成松散,紧凑列表
+//    保存后项间多出空行;第九十五轮审计 A 组)。
 // 7. micromark 4.0.2(最新 4.0.3 同;lib/initialize/document.js,dev 构建同):缩进代码块之后的新容器被当成「打断段落」—— 空一行接起始号
 //    非 1 的有序列表(`    code\n\n3. x`)、首行为空的列表项被解析成段落,编辑该段后写出 `3\.`(CommonMark 只在打断段落时限制)。
 //    缩进代码块不算可打断的段落。Ported from micromark/micromark#228(MIT,修 micromark/micromark#272,尚未合并 / 发版)。
@@ -45,6 +46,11 @@ const SANITIZE_REWRITES: readonly Rewrite[] = [
 ];
 
 const LIST_ORDER_REWRITES: readonly Rewrite[] = [
+  [
+    '无序列表转有序:保留原列表的松紧',
+    /tr\.setNodeMarkup\(pos, orderedListType, \{ spread: true \}\);/,
+    'tr.setNodeMarkup(pos, orderedListType, { spread: node.attrs.spread });',
+  ],
   [
     '无序列表里非首项的有序项改回无序项',
     /(tr = tr\.setNodeMarkup\(pos \+ 1 \+ childOffset, void 0, attrs\);\s*\}\s*\}\s*return false;\s*\}\);\s*\})/,

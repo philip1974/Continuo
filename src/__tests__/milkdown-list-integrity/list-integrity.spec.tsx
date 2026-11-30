@@ -14,7 +14,7 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import { micromark } from 'micromark';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { moveBlock } from '../../panels/Editor/milkdown-block-move';
-import { pasteRepairedSlice, repairOpenSlice } from '../../panels/Editor/milkdown-paste';
+import { completeHeaderOnlyTables, pasteRepairedSlice, repairOpenSlice } from '../../panels/Editor/milkdown-paste';
 import {
   patchMicromarkDocument,
   patchSanitizeLinkHref,
@@ -181,6 +181,25 @@ describe('粘贴有序列表文字进无序列表后移动 / 删除列表项:不
     list.forEach((li) => items.push(`${li.attrs.listType}:${li.attrs.label}:${li.textContent}`));
     expect(items).toEqual(['ordered:1.:o2', 'ordered:2.:b1', 'ordered:3.:b2']);
   });
+
+  // 第九十五轮审计 A 组:上游转有序时一律设成松散(spread: true),紧凑列表保存后项间多出空行
+  it.each([
+    ['紧凑', '- b1\n- b2\n\n1. o1\n2. o2\n', /^1\. o2\n2\. b1\n3\. b2\n/],
+    ['松散', '- b1\n\n- b2\n\n1. o1\n2. o2\n', /^1\. o2\n\n2\. b1\n\n3\. b2\n/],
+  ])('%s无序列表因首项有序转成有序列表:保持原来的松紧', async (_label, markdown, expected) => {
+    const view = await mount(markdown);
+    let src = -1;
+    let target = -1;
+    view.state.doc.descendants((node, p) => {
+      if (node.type.name === 'list_item' && node.textContent === 'o2') src = p;
+      if (target < 0 && node.type.name === 'bullet_list') target = p;
+    });
+    const moved = view.state.doc.nodeAt(src)!;
+    view.dispatch(view.state.tr.delete(src, src + moved.nodeSize).insert(target + 1, moved));
+    await flush();
+    expect(view.state.doc.nodeAt(target)!.type.name).toBe('ordered_list');
+    expect(markdownOf()).toMatch(expected);
+  });
 });
 
 describe('跨两个相邻子列表(有序 + 无序)复制,粘到列表项里', () => {
@@ -223,6 +242,50 @@ describe('跨两个相邻子列表(有序 + 无序)复制,粘到列表项里', (
     } as unknown as EditorView;
     expect(() => pasteRepairedSlice(fake, broken)).toThrow(other);
     expect(fake.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+// 第九十五轮审计 A 组:切片里的表格只有表头行(选区止于表头格),默认粘贴补出没有格的数据行 → 改坏表格的事务被拦下,粘贴静默无反应
+describe('选区从列表延伸到表格表头复制,粘贴有结果', () => {
+  it.each([
+    ['表头第一格', 'h1', 'h'],
+    ['表头第二格', 'h2', 'h2'],
+  ])('止于%s:粘贴成功,表格补一行空数据行,文档合法', async (_label, cell, upTo) => {
+    const view = await mount('- item one\n\n| h1 | h2 |\n| --- | --- |\n| a | b |\n\nend\n');
+    const from = posAfter(view, 'item ');
+    const to = posAfter(view, cell) - cell.length + upTo.length;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+    const { dom, text } = view.serializeForClipboard(view.state.selection.content());
+    caretAt(view, posAfter(view, 'end'));
+    const before = view.state.doc;
+    paste(view, { 'text/html': dom.innerHTML, 'text/plain': text });
+    await flush();
+    expect(pageErrors).toEqual([]);
+    expect(view.state.doc.eq(before)).toBe(false);
+    expect(() => view.state.doc.check()).not.toThrow();
+    const tables: number[][] = [];
+    view.state.doc.descendants((node) => {
+      if (node.type.name !== 'table') return true;
+      const rows: number[] = [];
+      node.forEach((row) => rows.push(row.childCount));
+      tables.push(rows);
+      return false;
+    });
+    expect(tables).toHaveLength(2);
+    // 粘进来的表:表头(到选区止处)+ 一行同列数的空数据行
+    const pasted = tables[1]!;
+    expect(pasted).toHaveLength(2);
+    expect(pasted[1]).toBe(pasted[0]);
+    const md = markdownOf();
+    expect(md.match(/one/g)).toHaveLength(2);
+    // 粘进来的表格写成合法的 GFM 表格:表头 + 分隔行 + 空数据行
+    expect(md).toMatch(new RegExp(`\\| ${upTo} +\\|.*\\n\\| *:?-+.*\\n\\|(?: +\\|)+\\n`));
+  });
+
+  it('没有只含表头行的表格:切片原样', async () => {
+    const view = await mount('- item one\n\n| h1 | h2 |\n| --- | --- |\n| a | b |\n');
+    const whole = view.state.doc.slice(0, view.state.doc.content.size);
+    expect(completeHeaderOnlyTables(whole)).toBe(whole);
   });
 });
 
@@ -269,7 +332,9 @@ describe('补丁本身', () => {
 
   it('锚点命中真实产物(含 micromark 的 dev 产物)', () => {
     const preset = readFileSync(path.join(sibling(kit, 'preset-commonmark'), 'lib/index.js'), 'utf-8');
-    expect(patchSyncListOrder(patchSanitizeLinkHref(preset))).toContain('listType: "bullet", label: "•"');
+    const patched = patchSyncListOrder(patchSanitizeLinkHref(preset));
+    expect(patched).toContain('listType: "bullet", label: "•"');
+    expect(patched).toContain('setNodeMarkup(pos, orderedListType, { spread: node.attrs.spread })');
     // 上游 7.23.1 已含的修复(#2524 / #2522)不再回移:产物里原本就有
     expect(preset).toContain('pos + 1 + childOffset');
     const li = readFileSync(path.join(sibling(kit, 'components'), 'lib/list-item-block/index.js'), 'utf-8');

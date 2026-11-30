@@ -8,7 +8,8 @@
 //    代码块语言按常见网页约定取(`<pre data-language>` / `data-lang`、`<code class="language-*">` / `lang-*`),此前只认
 //    Milkdown 自己的 data-language,别处的代码块语言丢失。只认语言名形状的值(字母数字与 + # . - _),其余忽略。
 //  - 粘贴 HTML 表格:没有对齐的列不写成显式左对齐 `:-`(见 withCellAlignment)。
-//  - 切片开口边上的节点内容不合 schema(跨相邻子列表复制)时补全后重试,不再整体失败(见 repairOpenSlice)。
+//  - 切片开口边上的节点内容不合 schema(跨相邻子列表复制)时补全后重试,不再整体失败(见 repairOpenSlice);切片里的表格只有
+//    表头行(选区止于表头格)时补一行空数据行再粘贴,不再静默无反应(见 completeHeaderOnlyTables)。
 
 import type { Ctx } from '@milkdown/kit/ctx';
 import { parserCtx, schemaCtx } from '@milkdown/kit/core';
@@ -100,18 +101,58 @@ export function repairOpenSlice(slice: Slice): Slice | null {
 }
 
 /**
- * 粘贴的切片开口边上有内容不合 schema 的节点、默认粘贴因此抛 contentMatchAt 错(内容不变、报页面错误)→ 补全后重试
- *(handlePaste;不归自己 → false)。只接这一种错误;默认粘贴能放下就仍走默认。
+ * 切片里只有表头行的表格(选区从表格前延伸到表头格里止):补一行与表头同列数的空数据行,表格不再在切片末尾打开(第九十五轮审计
+ * A 组)。schema 要求表格至少一行数据,默认粘贴收尾时补出的数据行没有格 —— 改坏表格的事务被拦下(breaksTable),粘贴静默无反应。
+ * 没有这样的表格 → 原切片。
+ */
+export function completeHeaderOnlyTables(slice: Slice): Slice {
+  let openEnd = slice.openEnd;
+  const fix = (fragment: Fragment, depth: number, onEnd: boolean): Fragment => {
+    let changed = false;
+    const children: PmNode[] = [];
+    fragment.forEach((child, _offset, index) => {
+      const last = onEnd && index === fragment.childCount - 1;
+      let next = child;
+      if (child.type.spec.tableRole === 'table' && child.childCount === 1) {
+        const header = child.firstChild!;
+        const rowType = child.type.contentMatch.matchType(header.type)?.defaultType;
+        const cellType = rowType?.contentMatch.defaultType;
+        const cells = Array.from({ length: Math.max(1, header.childCount) }, () => cellType?.createAndFill());
+        const row = cells.every(Boolean) ? rowType!.createAndFill(null, cells as PmNode[]) : null;
+        if (row) {
+          next = child.copy(child.content.addToEnd(row));
+          if (last && openEnd >= depth) openEnd = depth - 1;
+        }
+      } else if (!child.isTextblock && child.childCount > 0) {
+        const content = fix(child.content, depth + 1, last);
+        if (content !== child.content) next = child.copy(content);
+      }
+      if (next !== child) changed = true;
+      children.push(next);
+    });
+    return changed ? Fragment.from(children) : fragment;
+  };
+  const content = fix(slice.content, 1, true);
+  return content === slice.content ? slice : new Slice(content, slice.openStart, openEnd);
+}
+
+/**
+ * 粘贴的切片开口边上有内容不合 schema 的节点、默认粘贴因此抛 contentMatchAt 错(内容不变、报页面错误)→ 补全后重试;切片里有只含
+ * 表头行的表格 → 补上数据行后粘贴(见 completeHeaderOnlyTables)(handlePaste;不归自己 → false)。只接这两种;默认粘贴能放下
+ * 就仍走默认。
  */
 export function pasteRepairedSlice(view: EditorView, slice: Slice): boolean {
   if (!view.editable) return false;
-  const repaired = repairOpenSlice(slice);
+  const completed = completeHeaderOnlyTables(slice);
+  const repaired = repairOpenSlice(completed);
   if (repaired === null || repaired === slice) return false;
-  try {
-    view.state.tr.replaceSelection(slice);
-    return false;
-  } catch (e) {
-    if (!(e instanceof Error) || e.message !== INVALID_CONTENT) throw e;
+  if (completed === slice) {
+    try {
+      view.state.tr.replaceSelection(slice);
+      return false;
+    } catch (e) {
+      if (!(e instanceof Error) || e.message !== INVALID_CONTENT) throw e;
+    }
   }
   view.dispatch(view.state.tr.replaceSelection(repaired).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'));
   return true;

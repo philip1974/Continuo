@@ -2,7 +2,8 @@
 //  1. 粘贴有序列表文字进无序列表后 ⌥↓ 移动列表项:标题仍是 `##`,列表类型不被静默改掉;
 //  2. 跨相邻的有序 + 无序子列表复制,粘到列表项里:粘贴成功、无页面错误;
 //  3. 缩进代码块后空一行接起始号非 1 的有序列表:显示为列表,编辑后不写出 `3\.`;
-//  4. 4× CPU 节流下回车后 0ms 按下的字落在光标处。
+//  4. 4× CPU 节流下回车后 0ms 按下的字落在光标处;
+//  5. 拖动有序项到紧凑无序列表首项:转成有序后仍紧凑;选区从列表延伸到表头复制粘贴有结果(第九十五轮审计 A 组)。
 // 剪贴板用合成的 copy / paste 事件(DataTransfer),不碰系统剪贴板。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -168,4 +169,41 @@ test('4× CPU 节流:列表回车后 0ms 按下的字落在光标处', async ({ 
   }
   await save(window);
   await expect.poll(() => readFile(file, 'utf8')).toMatch(/\n- w\n- 0y\n- 1y\n- 2y\n- 3y\n- 4y\n- 5y\n$/);
+});
+
+// 第九十五轮审计 A 组:无序列表因首项有序整个转成有序时,上游一律设成松散 → 紧凑列表保存后项间多出空行
+test('拖动有序项到紧凑无序列表首项:整个列表转成有序、保存后仍紧凑', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'drag.md', '- b1\n- b2\n\nmid\n\n1. o1\n2. o2\n');
+  await itemText(window, 'o2').hover();
+  const handle = window.locator('main .milkdown .milkdown-block-handle');
+  await expect(handle).toHaveAttribute('data-show', 'true');
+  // 手柄整体可拖(plugin-block 设 draggable),从拖动图标按下
+  const grip = handle.locator('.operation-item').last();
+  const target = itemText(window, 'b1');
+  const box = (await target.boundingBox())!;
+  await grip.dragTo(target, { targetPosition: { x: Math.min(20, box.width / 2), y: 2 } });
+  await expect(window.locator(`${PM} .label.ordered`).first()).toBeVisible();
+  await expect(itemText(window).first()).toHaveText('o2');
+  await save(window);
+  await expect.poll(() => readFile(file, 'utf8')).toMatch(/^1\. o2\n2\. b1\n3\. b2\n\nmid\n/);
+});
+
+// 第九十五轮审计 A 组:切片里的表格只有表头行,默认粘贴补出没有格的数据行 → 事务被拦下,粘贴静默无反应
+test('选区从列表延伸到表格表头第一格复制,粘到别处:粘贴有结果,表格补一行空数据行', async ({ window, workspaceRoot }) => {
+  const errors: string[] = [];
+  window.on('pageerror', (e) => errors.push(e.message));
+  const file = await openInEdit(window, workspaceRoot, 'th.md', '- item one\n\n| hx1 | hx2 |\n| --- | --- |\n| a | b |\n\nend\n');
+  await selectBetween(window, 'item', 'hx');
+  await expect.poll(() => window.evaluate(() => document.getSelection()!.toString())).toContain('one');
+  const data = await copy(window);
+  expect(data['text/html']).toContain('data-pm-slice');
+  await caretIn(window, 'end');
+  // 表格块的 DOM 里一张表格不止一个 <table>:按 <table> 个数增加判断多出一张表格
+  const tables = window.locator(`${PM} table`);
+  const before = await tables.count();
+  await paste(window, data);
+  await expect.poll(() => tables.count()).toBe(before * 2);
+  await save(window);
+  await expect.poll(() => readFile(file, 'utf8')).toMatch(/\n\| hx +\|\n\| *:?-+:? *\|\n\| +\|\n/);
+  expect(errors).toEqual([]);
 });
