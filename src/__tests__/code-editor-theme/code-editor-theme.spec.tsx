@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorState } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorView, lineNumbers } from '@codemirror/view';
 import { ensureSyntaxTree, highlightingFor } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { CodeEditor, pickLanguage } from '../../panels/Editor/CodeEditor';
@@ -160,13 +160,23 @@ describe('语法高亮走 --md-syntax-* token', () => {
 });
 
 // Markdown 编辑模式(Crepe)的代码块:不传 theme 时 Crepe 用 oneDark,亮色主题下仍是深色配色(正文 #abb2bf 压在
-// 浅底上)。改用同一套 --md-syntax-* HighlightStyle,亮 / 暗同一个扩展;代码块底色由 Crepe CSS 取
-// --crepe-color-surface(= --md-surface-container),语法色对它同样 ≥ 4.5。
+// 浅底上)。改用同一套 --md-syntax-* HighlightStyle,亮 / 暗同一个扩展;代码块外框与编辑区 / gutter 底色都是
+// --crepe-color-surface(= --md-surface-container;Milkdown 7.23.1 起编辑区底色由 CodeMirror 主题给,Milkdown/milkdown#2549),
+// 语法色对它同样 ≥ 4.5(四套主题)。
 describe('Markdown 编辑模式代码块主题', () => {
   const themeCss = readFileSync(join(process.cwd(), 'src/styles/theme.css'), 'utf8');
   const tokensCss = readFileSync(join(process.cwd(), 'src/styles/design-tokens.css'), 'utf8');
-  const block = (css: string, sel: ':root' | '.dark'): string =>
-    css.match(new RegExp(`${sel === ':root' ? ':root' : '\\.dark'}\\s*\\{([\\s\\S]*?)\\n\\}`))?.[1] ?? '';
+  type Sel = ':root' | '.dark' | '.hc-black' | '.hc-light';
+  const rawBlock = (css: string, sel: Sel): string =>
+    css.match(new RegExp(`^${sel.replace('.', '\\.')}\\s*\\{([\\s\\S]*?)\\n\\}`, 'm'))?.[1] ?? '';
+  // 高对比度块只覆盖部分槽位:hc-black 与 .dark 同挂(排在其后)、hc-light 落回 :root
+  const FALLBACK: Record<Sel, Sel | null> = { ':root': null, '.dark': null, '.hc-black': '.dark', '.hc-light': ':root' };
+  const block = (css: string, sel: Sel): string => {
+    const base = FALLBACK[sel];
+    return `${base ? rawBlock(css, base) : ''}\n${rawBlock(css, sel)}`;
+  };
+  const slotsOf = (b: string): Map<string, string> =>
+    new Map([...b.matchAll(/(--md-syntax-[a-z-]+):\s*(#[0-9a-f]{6});/gi)].map((m) => [m[1]!, m[2]!]));
   const hex = (h: string): number[] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
   const lum = (h: string): number => {
     const [r, g, b] = hex(h).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -206,13 +216,38 @@ describe('Markdown 编辑模式代码块主题', () => {
     }
   });
 
-  it.each([':root', '.dark'] as const)('%s:每个语法色对代码块底色(--md-surface-container)≥ 4.5', (sel) => {
-    const surface = block(tokensCss, sel).match(/--md-surface-container:\s*(#[0-9a-f]{6});/i)?.[1] ?? '';
-    expect(surface).not.toBe('');
-    const slots = [...block(themeCss, sel).matchAll(/(--md-syntax-[a-z-]+):\s*(#[0-9a-f]{6});/gi)];
-    expect(slots.length).toBeGreaterThanOrEqual(8);
-    for (const [, name, color] of slots) {
-      expect(contrast(color!, surface), `${sel} ${name} ${color}`).toBeGreaterThanOrEqual(4.5);
+  it.each([':root', '.dark', '.hc-black', '.hc-light'] as const)(
+    '%s:每个语法色对代码块底色(--crepe-color-surface = --md-surface-container)≥ 4.5',
+    (sel) => {
+      // 代码块底色槽位:milkdown-font-override.css 把 --crepe-color-surface 映射到 --md-surface-container
+      const crepe = readFileSync(join(process.cwd(), 'src/styles/milkdown-font-override.css'), 'utf8');
+      expect(crepe).toMatch(/--crepe-color-surface:\s*var\(--md-surface-container\);/);
+      const surfaces = [...block(tokensCss, sel).matchAll(/--md-surface-container:\s*(#[0-9a-f]{6});/gi)];
+      const surface = surfaces.at(-1)?.[1] ?? '';
+      expect(surface).not.toBe('');
+      const slots = slotsOf(block(themeCss, sel));
+      expect(slots.size).toBeGreaterThanOrEqual(8);
+      for (const [name, color] of slots) {
+        expect(contrast(color, surface), `${sel} ${name} ${color}`).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
+
+  // Milkdown 7.23.1 升级回归:Crepe CSS 不再给 .cm-editor / .cm-gutters 上色,chromeTheme 的 --md-surface 让编辑区与外框两种底色
+  it('编辑区与 gutter 底色 = 外框的 --crepe-color-surface(压过代码编辑器外观的 --md-surface)', () => {
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: 'const a = 1;', extensions: [lineNumbers(), markdownCodeBlockTheme] }),
+    });
+    try {
+      const gutters = view.dom.querySelector<HTMLElement>('.cm-gutters')!;
+      expect(getComputedStyle(view.dom).backgroundColor).toBe('var(--crepe-color-surface)');
+      expect(getComputedStyle(gutters).backgroundColor).toBe('var(--crepe-color-surface)');
+    } finally {
+      view.destroy();
+      parent.remove();
     }
   });
 });

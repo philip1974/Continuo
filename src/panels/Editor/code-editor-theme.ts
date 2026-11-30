@@ -27,7 +27,7 @@ function chromeTheme(dark: boolean): Extension {
     {
       '&': { backgroundColor: 'var(--md-surface)', color: 'var(--md-on-surface)' },
       // CodeMirror 基础主题给聚焦编辑器画 1px dotted #212121 轮廓;VSCode 编辑器聚焦无边框(光标 / 当前行即焦点指示)。
-      // Markdown 代码块(markdownCodeBlockTheme)同用本外观。
+      // Markdown 代码块(markdownCodeBlockTheme)同用本外观(底色 / gutter 底色除外,见该常量)。
       '&.cm-focused': { outline: 'none' },
       // 字体族 = 设置 editor.fontFamily(EditorFontFromSettings 写到 <html>;Markdown 代码块同用本外观,一并跟随)
       '.cm-scroller': { fontFamily: 'var(--wm-editor-font-family, var(--wm-font-mono))' },
@@ -254,9 +254,18 @@ export function codeEditorTheme(resolved: ResolvedTheme): Extension {
 
 /**
  * Markdown 编辑模式(Crepe)代码块的 CodeMirror 主题。Crepe 不传 theme 时默认 oneDark,亮色主题下仍是深色配色。
- * 代码块底色 / gutter 由 Crepe CSS 按 --crepe-color-surface 绘制(选择器更具体,压过这里的外观),这里只需同一套
- * token 外观(光标 / 选区 / 当前行 / 面板)+ --md-syntax-* 语法色 —— 全部随 <html class="dark"> 变色,与 resolved
+ * 同一套 token 外观(光标 / 选区 / 当前行 / 面板)+ --md-syntax-* 语法色 —— 全部随 <html class="dark"> 变色,与 resolved
  * 无关,故亮 / 暗共用这一个扩展,切主题不必重挂编辑器。不声明 dark:内建样式的亮 / 暗变体都被上面的 token 规则覆盖。
+ * 编辑区与 gutter 底色 = 代码块外框的 --crepe-color-surface(Milkdown 7.23.1 起 Crepe CSS 不再给 .cm-editor / .cm-gutters
+ * 上色,交给 CodeMirror 主题 —— Milkdown/milkdown#2549;chromeTheme 的 --md-surface 会让编辑区与外框两种底色),放在最前
+ *(优先级最高)压过 chromeTheme。
  * 代码块同样带 basicSetup 的 ⌘F 面板:一并挂上查找补强(计数 / 无结果 / 快捷键 / 历史,与 CodeEditor 同一个扩展常量)。
  */
-export const markdownCodeBlockTheme: Extension = [LIGHT, codeMirrorFind];
+export const markdownCodeBlockTheme: Extension = [
+  EditorView.theme({
+    '&': { backgroundColor: 'var(--crepe-color-surface)' },
+    '.cm-gutters': { backgroundColor: 'var(--crepe-color-surface)' },
+  }),
+  LIGHT,
+  codeMirrorFind,
+];

@@ -178,3 +178,42 @@ test('代码块工具条键盘可见(WCAG 2.4.7):预览 Tab 到复制按钮可�
   await expect(editBlock.locator('.language-button')).toHaveCSS('opacity', '1');
   await expect(editBlock.locator('.tools-button-group > button').first()).toHaveCSS('opacity', '1');
 });
+
+// 第九十六轮审计 A 组 2(Milkdown 7.23.1 升级回归,Milkdown/milkdown#2549):Crepe CSS 不再给 .cm-editor / .cm-gutters 上色,
+// 代码块编辑区取了代码编辑器外观的 --md-surface,与外框 --crepe-color-surface 两种底色。四套主题下代码块 / 公式块内外同色。
+for (const theme of ['dark', 'light', 'hcDark', 'hcLight'] as const) {
+  test(`Edit:${theme} 代码块 / 公式块编辑区与 gutter 底色 = 外框底色(--crepe-color-surface)`, async ({ window, workspaceRoot }) => {
+    await waitForTestHooks(window);
+    await window.evaluate((v) => globalThis.__continuoTest!.setSettingValue('general.theme', v), theme);
+    writeFileSync(path.join(workspaceRoot, 'blocks.md'), '# T\n\n```js\nconst a = 1;\nconst b = 2;\n```\n\n$$\na = b\n$$\n');
+    await openWorkspaceFile(window, ['blocks.md']);
+    await editorModeButton(window, EDITOR_MODE_EDIT).click();
+    const blocks = window.locator('main .milkdown .ProseMirror .milkdown-code-block');
+    await expect(blocks).toHaveCount(2, { timeout: 10_000 });
+    await expect(blocks.locator('.cm-editor')).toHaveCount(2);
+    const colors = await blocks.evaluateAll((els) => {
+      const probe = document.createElement('div');
+      probe.style.background = 'var(--crepe-color-surface)';
+      els[0]!.closest('.milkdown')!.append(probe); // --crepe-* 定义在 .milkdown 上
+      const want = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return els.map((el) => {
+        const cm = el.querySelector('.cm-editor')!;
+        const gutters = cm.querySelector('.cm-gutters');
+        return {
+          want,
+          frame: getComputedStyle(el).backgroundColor,
+          editor: getComputedStyle(cm).backgroundColor,
+          gutters: gutters ? getComputedStyle(gutters).backgroundColor : null,
+        };
+      });
+    });
+    for (const c of colors) {
+      expect(c.frame).toBe(c.want);
+      expect(c.editor).toBe(c.want);
+      if (c.gutters !== null) expect(c.gutters).toBe(c.want);
+    }
+    const shots = process.env['UI307_SHOTS_DIR'];
+    if (shots) await window.screenshot({ path: path.join(shots, `codeblock-${theme}.png`) });
+  });
+}
