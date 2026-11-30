@@ -14,7 +14,8 @@
 //  - 段落移走(± 之后又改了内容)后原位置插入写不出的段落:写不出时移走的段落不写成两份(第九十八轮审计 A 组);
 //  - 写不出的块段首回车 / 标题 id 同步(原地改)之后 ⌘S:先前存盘的别段改动不退回、之后的改动照常落盘(第九十九轮审计 A 组);
 //   段首打字后选区跨过插入点重打、写不出期间存盘别段改动后移段同样(第一百轮审计 A 组);
-//  - 剪切别段的一段文字粘进写不出的段落:磁盘仍含这段文字;引用内 ⌥↑ 后别处改动照常保存(第一百零二轮)。
+//  - 剪切别段的一段文字粘进写不出的段落:磁盘仍含这段文字;引用内 ⌥↑ 后别处改动照常保存(第一百零二轮);
+//  - 剪切列表项里的一段文字粘到写不出的引用段首(带容器上下文的粘贴):磁盘仍含这段文字(第一百零三轮)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -589,6 +590,43 @@ test.describe('写不出的块原地改之后 ⌘S:先前存盘的别段改动�
     await window.keyboard.press('ControlOrMeta+KeyS');
     await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,没有可等的变化)
     expect(await readFile(file, 'utf8')).toBe('Alpha para\n\nBravo moved words tail\n\nCharlie endX\n');
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
+
+  // 第一百零三轮:从列表项剪切的片段带列表项上下文,粘进引用段首生成 ReplaceAroundStep,此前认不出挪动 → 那段文字从磁盘消失
+  test('引用写不出期间,剪切列表项里的一段文字粘到引用段首', async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, 'cut-list-into-quote.md', '- alpha moved words here\n\n> sixteen seventeen\n\nTail end\n');
+    await caretAt(window, 'sixteen seventeen', true);
+    await unwritableDot(window);
+    await caretAt(window, 'Tail end', true);
+    await window.keyboard.type('X');
+    await saved(window, file, '- alpha moved words here\n\n> sixteen seventeen\n\nTail endX\n');
+    await window.evaluate(async (sel) => {
+      const root = document.querySelector(sel)!;
+      const select = (needle: string, length: number): void => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const i = n.textContent!.indexOf(needle);
+          if (i < 0) continue;
+          getSelection()!.setBaseAndExtent(n, i, n, i + length);
+          return;
+        }
+      };
+      const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60)); // 等 ProseMirror 读回 DOM 选区
+      select('moved words ', 'moved words '.length);
+      await settle();
+      const dt = new DataTransfer();
+      root.dispatchEvent(new ClipboardEvent('cut', { clipboardData: dt, bubbles: true, cancelable: true }));
+      select('sixteen', 0);
+      await settle();
+      root.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, PM);
+    await expect
+      .poll(() => window.evaluate((sel) => document.querySelector(`${sel} blockquote`)?.textContent ?? '', PM))
+      .toContain('moved words');
+    await window.keyboard.press('ControlOrMeta+KeyS');
+    await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,没有可等的变化)
+    expect(await readFile(file, 'utf8')).toBe('- alpha moved words here\n\n> sixteen seventeen\n\nTail endX\n');
     await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
   });
 

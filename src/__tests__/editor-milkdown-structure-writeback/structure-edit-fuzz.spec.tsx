@@ -451,10 +451,11 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
         const c = r();
         if (c < 0.6) parts.push(`p${pid++} text w${wid++} more w${wid++}`);
         else if (c < 0.75) parts.push(`# h${pid++} head`);
-        else if (c < 0.82) parts.push(Array.from({ length: 1 + Math.floor(r() * 3) }, () => `- l${lid++} item`).join('\n'));
-        else if (c < 0.9) parts.push(`- l${lid++} parent\n  - l${lid++} child`);
-        else if (c < 0.95) parts.push(`> p${pid++} quoted`);
-        else parts.push(`> p${pid++} quoted\n>\n> p${pid++} more`);
+        // 容器里的文字也带行内身份(第一百零三轮:从列表项 / 引用剪切带容器上下文的片段)
+        else if (c < 0.82) parts.push(Array.from({ length: 1 + Math.floor(r() * 3) }, () => `- l${lid++} item w${wid++}`).join('\n'));
+        else if (c < 0.9) parts.push(`- l${lid++} parent w${wid++}\n  - l${lid++} child`);
+        else if (c < 0.95) parts.push(`> p${pid++} quoted w${wid++}`);
+        else parts.push(`> p${pid++} quoted w${wid++}\n>\n> p${pid++} more`);
       }
       const doc = parts.join('\n\n') + '\n';
       const o = await open(doc);
@@ -572,17 +573,27 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
           // 写出、写不出的目标块按原文写回,那段两边都不在)
           const all = textblocks().filter(({ node }) => /\S/.test(node.textContent));
           if (all.length < 2) continue;
-          const src = pick(r, all);
+          // 第一百零三轮:从列表项 / 引用剪切的片段带容器上下文,粘进引用段首生成 ReplaceAroundStep(此前认不出挪动)
+          const inside = (pos: number, types: readonly string[]): boolean => {
+            const $p = v.state.doc.resolve(pos);
+            for (let d = $p.depth; d > 0; d -= 1) if (types.includes($p.node(d).type.name)) return true;
+            return false;
+          };
+          const quoted = all.filter((tb) => inside(tb.pos, ['blockquote']));
+          const contained = all.filter((tb) => inside(tb.pos, ['blockquote', 'list_item']));
+          const ctx = quoted.length > 0 && contained.length > 1 && r() < 0.6;
+          const src = pick(r, ctx ? contained : all);
           const words = [...src.node.textContent.matchAll(/\S+/g)];
           const i = Math.floor(r() * words.length);
           const j = i + Math.floor(r() * (words.length - i));
           const [a, b] = [src.pos + 1 + words[i]!.index, src.pos + 1 + words[j]!.index + words[j]![0].length];
-          const others = all.filter((tb) => tb.pos !== src.pos);
+          const others = (ctx ? quoted : all).filter((tb) => tb.pos !== src.pos);
+          if (others.length === 0) continue;
           const struck = others.filter(({ node }) => node.rangeHasMark(0, node.content.size, schema.marks.strike_through!));
           const dst = pick(r, struck.length > 0 && r() < 0.6 ? struck : others);
           const gaps = [0, ...[...dst.node.textContent.matchAll(/ /g)].map((m) => m.index + 1), dst.node.content.size];
-          const at = dst.pos + 1 + pick(r, gaps);
-          const drag = r() < 0.5;
+          const at = dst.pos + 1 + (ctx ? 0 : pick(r, gaps));
+          const drag = !ctx && r() < 0.5;
           steps.push(`${drag ? 'drag' : 'cutpaste'}「${src.node.textContent.slice(a - src.pos - 1, b - src.pos - 1)}」->${dst.node.textContent}@${at - dst.pos - 1}`);
           if (drag) {
             const slice = v.state.doc.slice(a, b);
@@ -594,6 +605,13 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
             const clip = cut(v);
             setSel(v, at > a ? at - (b - a) : at);
             paste(v, clip);
+          }
+          const nested = textblocks().filter((t) => inside(t.pos, ['blockquote', 'list_item']));
+          if (ctx && nested.length > 0 && r() < 0.5) {
+            // 同一次写出里让某个容器里的文字块写不出(多半是挪动的源 / 目标块之一)
+            const tb = pick(r, nested);
+            steps.push(`unwritableEnd:${tb.node.textContent}`);
+            v.dispatch(v.state.tr.insert(tb.pos + tb.node.nodeSize - 1, unwritable()));
           }
         } else {
           // 第一百零一轮审计 A 组 1:顶层文字块 P 紧接着引用 / 列表 C 时,(多半先把 P 换成写不出的)C 的首段段首退格或 P 段末

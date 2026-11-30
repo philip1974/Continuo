@@ -36,7 +36,7 @@ import {
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
 import { Fragment, type Mark, type Node as PmNode, type Schema } from '@milkdown/kit/prose/model';
 import { Plugin, type Transaction } from '@milkdown/kit/prose/state';
-import { Mapping, ReplaceStep } from '@milkdown/kit/prose/transform';
+import { Mapping, ReplaceAroundStep, ReplaceStep } from '@milkdown/kit/prose/transform';
 import { $prose, $remark } from '@milkdown/kit/utils';
 import { convertLineEndings, detectLineEnding } from './editor-encoding';
 import {
@@ -1394,8 +1394,13 @@ function eachGram(text: string, fn: (gram: string) => void): void {
 
 function recordMoves(moves: Moves, tr: Transaction): void {
   tr.steps.forEach((step, j) => {
-    if (!(step instanceof ReplaceStep)) return;
-    eachGram(tr.docs[j]!.textBetween(step.from, step.to, '\n', '\n'), (g) => moves.removed.add(g));
+    // 只有这两种 step 改文字(标记 / 属性类 step 不改)。ReplaceAroundStep(如粘贴带容器上下文的片段进引用 / 列表,第一百零三轮)
+    // 保留的 [gapFrom, gapTo) 不算删除,删掉的是它两侧(两段之间隔一个换行,不拼出跨两段的二元组)
+    if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) return;
+    const text = (from: number, to: number): string => tr.docs[j]!.textBetween(from, to, '\n', '\n');
+    const removed =
+      step instanceof ReplaceAroundStep ? `${text(step.from, step.gapFrom)}\n${text(step.gapTo, step.to)}` : text(step.from, step.to);
+    eachGram(removed, (g) => moves.removed.add(g));
     eachGram(step.slice.content.textBetween(0, step.slice.content.size, '\n', '\n'), (g) => moves.inserted.add(g));
   });
 }

@@ -965,6 +965,43 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
       expect(o.blocks.lossy()).toBe(true);
     });
 
+    // 第一百零三轮:从列表项剪切的片段带列表项上下文,粘进引用段首生成 ReplaceAroundStep(不是 ReplaceStep),挪动须同样认出
+    describe('从列表项剪切粘进引用段首(带容器上下文的粘贴)', () => {
+      const listDoc = '- alpha moved words here\n\n> sixteen seventeen\n';
+      const unwritableAt = (o: Opened, word: string): void => {
+        const schema = o.view.state.schema;
+        const strike = schema.marks.strike_through!.create();
+        const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+        o.view.dispatch(o.view.state.tr.insert(posOf(o.view, word, true), nodes));
+        expect(o.crepe.getMarkdown()).toBe(listDoc);
+        expect(o.blocks.lossy()).toBe(true);
+      };
+      const cutIntoQuote = (o: Opened): void => {
+        setSel(o.view, posOf(o.view, 'moved'), posOf(o.view, 'words ', true));
+        const clip = cut(o.view);
+        setSel(o.view, posOf(o.view, 'sixteen'));
+        paste(o.view, clip);
+      };
+
+      it('引用写不出:整篇写回,磁盘上仍有这段文字', async () => {
+        const o = await open(listDoc);
+        unwritableAt(o, 'seventeen');
+        cutIntoQuote(o);
+        expect(o.view.state.doc.child(1).textContent).toContain('moved words');
+        expect(o.crepe.getMarkdown()).toBe(listDoc);
+        expect(o.blocks.lossy()).toBe(true);
+      });
+
+      it('列表项写不出:整篇写回,不写成两份', async () => {
+        const o = await open(listDoc);
+        unwritableAt(o, 'here');
+        cutIntoQuote(o);
+        expect(o.view.state.doc.child(1).textContent).toContain('moved words');
+        expect(o.crepe.getMarkdown()).toBe(listDoc);
+        expect(o.blocks.lossy()).toBe(true);
+      });
+    });
+
     it('复制(不是剪切)一段文字粘进写不出的段落:别处没少,按块写回,别处的改动照常写出', async () => {
       const o = await open(doc);
       unwritableAlpha(o);
