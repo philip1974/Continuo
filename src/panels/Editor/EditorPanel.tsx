@@ -8,7 +8,7 @@
 //   activeTab 非 .md → 直接 CodeEditor(mode 不显示)
 //   activeTab 为 null → Welcome
 
-import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import type { DockviewPanelApi } from 'dockview-react';
 import {
   editorGroupIdsOf,
@@ -60,7 +60,6 @@ import {
   pendingSavesOf,
   reportUnsavedEdits,
   revertFile,
-  settleSavesOf,
 } from './editor-file-actions';
 import { saveTabAs } from './save-as';
 import { editorTabTitle } from './untitled';
@@ -177,6 +176,21 @@ function groupTabsForClose(groupId: string): readonly { id: string; filePath: st
     dirty: t.dirty && !isTabOpenInOtherGroup(s, t.id, groupId),
   }));
 }
+
+/**
+ * 各编辑器组面板里开着的保存失败覆盖确认框(写保护「覆盖」/ 磁盘已被外部修改)属于哪些 tab:关闭批次(⌘W、关闭编辑器组、全部关闭)
+ * 等这些框结束再判脏 —— 框可能开在别的组(全部关闭跨组、同一文档在两个组里打开)。面板在 layout effect 里登记(同一次提交里先于各
+ * 面板的等待 effect),变化时通知各面板重查。
+ */
+const openSaveDialogs = new Map<object, readonly string[]>();
+const saveDialogListeners = new Set<() => void>();
+function setOpenSaveDialogs(owner: object, ids: readonly string[]): void {
+  if (ids.length > 0) openSaveDialogs.set(owner, ids);
+  else if (!openSaveDialogs.delete(owner)) return;
+  for (const listener of [...saveDialogListeners]) listener();
+}
+const saveDialogOpenFor = (ids: readonly string[]): boolean =>
+  [...openSaveDialogs.values()].some((open) => open.some((id) => ids.includes(id)));
 
 export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 本面板 = 一个编辑器组(多实例编辑器面板;BDD: src/__tests__/editor-groups/)。
@@ -693,18 +707,35 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 关闭中的 tab 批次:等其中进行中的保存结束(慢盘上 ⌘S 后马上 ⌘W)、以及保存失败弹出的覆盖确认框(写保护 / 磁盘已被外部修改)
   // 结束后再判脏(VSCode shouldConfirmClose:脏且不在保存中才确认;否则按保存前的脏标记弹出过时的「是否保存」)。等确认框结束:
   // 否则「是否保存」叠在覆盖确认框上一起弹出。期间这些 tab 算作关闭中,⌘W 改关下一个(见 closeActiveTab)。
-  const closeWaitsRef = useRef(new Set<readonly string[]>());
+  // 关闭 tab(onTabsCloseRequest)与关闭编辑器组 / 全部关闭(confirmCloseDocs)共用 whenCloseSettled。
+  const closeWaitsRef = useRef(new Map<readonly string[], () => void>());
   const [closeWaitTick, bumpCloseWait] = useReducer((n: number) => n + 1, 0);
   const isCloseWaiting = useCallback(
-    (id: string): boolean => [...closeWaitsRef.current].some((ids) => ids.includes(id)),
+    (id: string): boolean => [...closeWaitsRef.current.keys()].some((ids) => ids.includes(id)),
     [],
   );
+  const whenCloseSettled = useCallback((ids: readonly string[], then: () => void): void => {
+    closeWaitsRef.current.set(ids, then);
+    bumpCloseWait();
+  }, []);
+  const saveDialogOwner = useRef({}).current;
+  useLayoutEffect(() => {
+    const open = [readonlyCandidate?.id, overwriteCandidate?.id].filter((id) => id !== undefined);
+    setOpenSaveDialogs(saveDialogOwner, open);
+  }, [readonlyCandidate, overwriteCandidate, saveDialogOwner]);
+  useLayoutEffect(() => {
+    const recheck = (): void => {
+      if (closeWaitsRef.current.size > 0) bumpCloseWait();
+    };
+    saveDialogListeners.add(recheck);
+    return () => {
+      saveDialogListeners.delete(recheck);
+      setOpenSaveDialogs(saveDialogOwner, []);
+    };
+  }, [saveDialogOwner]);
   const onTabsCloseRequest = useStableCallback((ids: readonly string[]) => {
     if (pendingSavesOf(ids) !== undefined) {
-      if (!ids.every(isCloseWaiting)) {
-        closeWaitsRef.current.add(ids);
-        bumpCloseWait();
-      }
+      if (!ids.every(isCloseWaiting)) whenCloseSettled(ids, () => onTabsCloseRequest(ids));
       return;
     }
     // TabChrome 的 dirty 是快照,store 可能落后编辑器(Milkdown 自适应延迟上抛,单次最长约 2s、持续输入最长 5s):
@@ -725,28 +756,28 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   const onTabCloseRequest = useCallback((tab: TabChrome) => onTabsCloseRequest([tab.id]), [onTabsCloseRequest]);
   // 推进等待中的关闭批次:保存还在进行 → 保存结束(成败都算)后再看;保存失败弹出的覆盖确认框还开着 → 等它结束(覆盖 → 又一次
   // 保存,接着等;取消 → 仍脏,照常确认)。保存结束的推进与保存失败弹出的覆盖确认框在同一批微任务里排定、同一次渲染里提交,此处看得到框。
+  // 框可能开在别的组面板里(saveDialogOpenFor 跨组;各面板 layout effect 先于这里登记,框变化时经 saveDialogListeners 重查)。
   useEffect(() => {
-    const dialogFor = (ids: readonly string[]): boolean =>
-      [readonlyCandidate?.id, overwriteCandidate?.id].some((id) => id !== undefined && ids.includes(id));
-    for (const ids of [...closeWaitsRef.current]) {
+    for (const [ids, then] of [...closeWaitsRef.current]) {
       const saving = pendingSavesOf(ids);
       if (saving !== undefined) {
         void saving.then(() => bumpCloseWait());
         continue;
       }
-      if (dialogFor(ids)) continue;
+      if (saveDialogOpenFor(ids)) continue;
       closeWaitsRef.current.delete(ids);
-      onTabsCloseRequest(ids);
+      then();
     }
-  }, [closeWaitTick, readonlyCandidate, overwriteCandidate, onTabsCloseRequest]);
+  }, [closeWaitTick]);
 
   // 关闭编辑器组(dock tab ×、「关闭编辑器组」)/ 全部关闭(跨组)前确认将被关闭的文档 ids(调用方只传随之真正关闭的文档:仍在别处
   // 打开的不传)。先回写未上抛的输入;关闭时自动保存的照常直接保存、不进框(同关闭 tab)。选「保存」→ 逐个保存,任一失败(按 code
   // 提示 / 覆盖确认 / 另存为)→ false,不关闭;「不保存」→ true(关闭后可 ⌘Z 找回,见 recordClosedEditors);取消 → false。
   // 全部处理完仍有脏的(保存期间又输入)→ false。BDD: src/__tests__/editor-groups/(close-dirty-group)
   const confirmCloseDocs = useStableCallback(async (ids: readonly string[]): Promise<boolean> => {
-    // 正在保存的先等保存结束再判脏(同关闭 tab);没有时同步往下走(回写须在调用方后续同步动作之前)。
-    if (pendingSavesOf(ids) !== undefined) await settleSavesOf(ids);
+    // 正在保存的先等保存结束、以及保存失败弹出的覆盖确认框结束再判脏(同关闭 tab,不把「是否保存」叠在覆盖框上);
+    // 没有时同步往下走(回写须在调用方后续同步动作之前)。
+    if (pendingSavesOf(ids) !== undefined) await new Promise<void>((resolve) => whenCloseSettled(ids, resolve));
     flushEditorWriteBacks(ids);
     const dirtyOf = () => {
       const tabs = useEditorStore.getState().tabs;

@@ -74,7 +74,7 @@ const saveChains = new Map<string, Promise<unknown>>();
 /**
  * 这些 tab 进行中(含排队)的保存全部结束(成败都算)时 resolve;都没有 → undefined(调用方同步继续)。关闭 tab / 编辑器组前
  * 先等它再判脏(VSCode editorGroupView.shouldConfirmClose:正在保存的编辑器不弹「是否保存」),否则慢盘上 ⌘S 后马上 ⌘W
- * 会按保存前的脏标记弹出过时的确认框。等待期间又排进来的保存由调用方再查一次(见 settleSavesOf)。
+ * 会按保存前的脏标记弹出过时的确认框。等待期间又排进来的保存由调用方再查一次(见 EditorPanel whenCloseSettled)。
  */
 export function pendingSavesOf(tabIds: readonly string[]): Promise<void> | undefined {
   const chains = tabIds.flatMap((id) => {
@@ -82,11 +82,6 @@ export function pendingSavesOf(tabIds: readonly string[]): Promise<void> | undef
     return chain === undefined ? [] : [chain];
   });
   return chains.length === 0 ? undefined : Promise.all(chains).then(() => undefined);
-}
-
-/** 等到这些 tab 没有进行中的保存为止(等待期间新排进来的保存也等)。 */
-export async function settleSavesOf(tabIds: readonly string[]): Promise<void> {
-  for (let pending = pendingSavesOf(tabIds); pending !== undefined; pending = pendingSavesOf(tabIds)) await pending;
 }
 
 export interface EditorFileDeps {

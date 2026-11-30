@@ -42,7 +42,7 @@ vi.mock('../../lib/co-api', () => ({
 
 import { createTab, editorGroupIdsOf, groupTabsOf, useEditorStore } from '../../stores/editor.store';
 import { EditorPanel } from '../../panels/Editor/EditorPanel';
-import { closeEditorGroup, editorGroupCloseGuard } from '../../panels/Editor/editor-commands';
+import { closeAllEditors, closeEditorGroup, editorGroupCloseGuard } from '../../panels/Editor/editor-commands';
 import { saveFile } from '../../panels/Editor/editor-file-actions';
 import { editorFileDeps } from '../../panels/Editor/editor-file-deps';
 import { setLocale, t } from '../../i18n';
@@ -276,6 +276,73 @@ describe('等保存期间该 tab 算作关闭中(第八十八轮审计 A)', () =
     expect(screen.queryByText('File Is Read-Only')).toBeNull();
     expect(await screen.findByText(SAVE_B_TITLE)).toBeTruthy();
     expect(groupTabIds('editor:2')).toContain(B);
+  });
+});
+
+describe('关闭编辑器组 / 全部关闭同样等保存失败弹出的覆盖确认框(第八十九轮审计 A)', () => {
+  /** editor:2 里 ⌘S b.ts,写盘挂起;返回让写盘以写保护失败结束的函数(之后的写盘成功)。 */
+  function saveBHitsReadonly(): () => Promise<void> {
+    act(() => st().switchTab(B, { groupId: 'editor:2' }));
+    act(() => st().updateContent(B, 'changed'));
+    mocks.writeFile.mockReset();
+    mocks.writeFile.mockResolvedValue({ ok: true, data: undefined });
+    let resolveWrite: ((r: unknown) => void) | undefined;
+    mocks.writeFile.mockImplementationOnce(() => new Promise((r) => (resolveWrite = r)));
+    act(() => void mocks.actions.get('editor:2')!.save());
+    return async () => {
+      await vi.waitFor(() => expect(resolveWrite).toBeDefined());
+      await act(async () => {
+        resolveWrite!({ ok: false, code: 'FS_READONLY', message: 'read-only' });
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    };
+  }
+
+  it('「关闭编辑器组」:只弹覆盖框,不叠「是否保存」;取消覆盖后才确认是否保存', async () => {
+    setup();
+    const fail = saveBHitsReadonly();
+    let done: Promise<void> | undefined;
+    act(() => {
+      done = closeEditorGroup('editor:2');
+    });
+    await fail();
+    expect(await screen.findByText('File Is Read-Only')).toBeTruthy();
+    expect(screen.queryByText(SAVE_B_TITLE)).toBeNull();
+    expect(document.querySelectorAll('.wm-modal-content')).toHaveLength(1);
+    await act(async () => {
+      fireEvent.keyDown(document, { key: 'Escape' });
+    });
+    expect(await screen.findByText(SAVE_B_TITLE)).toBeTruthy();
+    expect(document.querySelectorAll('.wm-modal-content')).toHaveLength(1);
+    await act(async () => {
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await done;
+    });
+    expect(groupTabIds('editor:2')).toContain(B);
+  });
+
+  it('全部关闭(从另一个组发起,覆盖框在 b.ts 所在的组):只弹覆盖框;覆盖写成后不再问,全部关闭', async () => {
+    setup();
+    const fail = saveBHitsReadonly();
+    act(() => st().switchTab(A, { groupId: 'editor' }));
+    let done: Promise<void> | undefined;
+    act(() => {
+      done = closeAllEditors(true);
+    });
+    await fail();
+    expect(await screen.findByText('File Is Read-Only')).toBeTruthy();
+    expect(screen.queryByText(SAVE_B_TITLE)).toBeNull();
+    expect(document.querySelectorAll('.wm-modal-content')).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Overwrite' }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await act(async () => {
+      await done;
+    });
+    expect(document.querySelectorAll('.wm-modal-content')).toHaveLength(0);
+    expect(st().tabs).toEqual([]);
+    expect(mocks.writeFile.mock.calls[1]?.slice(0, 2)).toEqual([B, 'changed']);
   });
 });
 

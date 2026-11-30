@@ -8,6 +8,7 @@
 //    后两次按键重复排队关同一个,只关掉 1 个。
 //  - 只读文件 + 慢盘:⌘S 后 ⌘W,保存失败的覆盖确认框与「是否保存」叠放弹出,Esc 关上层后焦点回到编辑器、键入改了文档
 //   (BDD:editor-close-while-saving 第 1 条、focus-after-close 第 1 条)。
+// 第八十九轮审计 A:同上换成「全部关闭」/「关闭编辑器组」(BDD:editor-close-while-saving 第 2 条)。
 import { chmod, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
@@ -134,3 +135,33 @@ test('只读文件 + 慢盘:⌘S 后 ⌘W → 先只弹覆盖确认框;Esc 后�
   await expect(editorTab(window, 'a.ts')).toHaveCount(1);
   await chmod(aPath, 0o644);
 });
+
+// 第八十九轮审计 A:同一场景换成「全部关闭」/「关闭编辑器组」(confirmCloseDocs)—— 此前只等保存、不等覆盖确认框,两个框叠放。
+for (const command of ['workbench.action.closeAllEditors', 'workbench.action.closeEditorsAndGroup']) {
+  test(`只读文件 + 慢盘:⌘S 后 ${command} → 先只弹覆盖确认框;Esc 后才弹「是否保存」`, async ({ electronApp, window, workspaceRoot }) => {
+    test.skip(process.platform === 'win32', 'chmod 444 在 Windows 只映射只读属性');
+    test.setTimeout(60_000);
+    await waitForTestHooks(window);
+    await slowDisk(electronApp);
+    const aPath = path.join(workspaceRoot, 'src/a.ts');
+    await openThreeAndEditA(window, '// ro');
+    await chmod(aPath, 0o444);
+    try {
+      await window.keyboard.press('ControlOrMeta+s');
+      await window.waitForTimeout(100);
+      void window.evaluate((id) => globalThis.__continuoTest!.executeCommand(id), command);
+      const modals = window.locator('.wm-modal-content');
+      await expect(modals.getByText(/^(File Is Read-Only|文件是只读的|읽기 전용 파일)$/)).toBeVisible({ timeout: 5_000 });
+      await window.waitForTimeout(300);
+      await expect(modals).toHaveCount(1); // 「是否保存」不叠在覆盖确认框上
+      await window.keyboard.press('Escape');
+      await expect(modals.getByText(EDITOR_SAVE_CHANGES_TITLE)).toBeVisible({ timeout: 5_000 });
+      await expect(modals).toHaveCount(1);
+      await window.keyboard.press('Escape');
+      await expect(modals).toHaveCount(0);
+      await expect(editorTab(window, 'a.ts')).toHaveCount(1); // 取消 → 不关
+    } finally {
+      await chmod(aPath, 0o644);
+    }
+  });
+}
