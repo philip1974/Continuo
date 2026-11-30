@@ -246,6 +246,56 @@ test('格内粘贴 HTML 表格按格覆盖、不拆表,光标在最后一格;⇧
     .toBe(['# T', '', '| Name | Value |', '| --- | --- |', '| apple | 100 |', '| X | Y! |', '', 'tail', ''].join('\n'));
 });
 
+// 第九十一轮审计 B:选区从表格前的段落跨进表头后 Backspace,此前表头行剩 0 个格,保存时整表写回原文并提示「无法保存」、文件保持未保存,
+// 之后粘贴抛 `Called contentMatchAt on a node with invalid content`
+test('选区从段落跨进表头后 Backspace:表格行列与对齐不变,保存成功;之后粘贴无异常', async ({ window, workspaceRoot }) => {
+  const errors: string[] = [];
+  window.on('pageerror', (e) => errors.push(e.message));
+  const doc = ['para mid', '', '| Name | Value |', '| :--- | ----: |', '| qq | 1 |', '', 'tail', ''].join('\n');
+  const file = await openInEdit(window, workspaceRoot, 'cross.md', doc);
+  // DOM 选区:「para」后 → 表头「Va」后(同拖选)
+  await window.evaluate((pm) => {
+    const root = document.querySelector(pm) as HTMLElement;
+    root.focus();
+    const find = (needle: string): [Node, number] => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = n.textContent!.indexOf(needle);
+        if (i >= 0) return [n, i + needle.length];
+      }
+      throw new Error(`not found ${needle}`);
+    };
+    const [an, ao] = find('para');
+    const [bn, bo] = find('Va');
+    document.getSelection()!.setBaseAndExtent(an, ao, bn, bo);
+  }, PM);
+  await expect.poll(() => window.evaluate(() => document.getSelection()!.toString())).toContain('mid');
+  await window.keyboard.press('Backspace');
+  await expect.poll(() => tableRows(window)).toEqual([
+    ['', 'lue'],
+    ['qq', '1'],
+  ]);
+  await expect(window.locator(`${PM} > p`).first()).toHaveText('para');
+  await save(window);
+  await expect.poll(() => readFile(file, 'utf8')).toMatch(/^para\n\n\| +\| lue \|\n\| :--- \| ----: \|\n\| qq \| 1 \|\n\ntail\n$/);
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  const unsaved = [en, zh, ko].map((cat) => (cat as Record<string, string>)['panels.editor.md.table.unsavedEdits']!);
+  for (const text of unsaved) await expect(window.getByText(text, { exact: true })).toHaveCount(0);
+  // 光标在表头「lue」末尾,粘贴文字,再粘贴表格(按格覆盖)
+  await caretAtEnd(window, window.locator(`${PM} th`, { hasText: /^lue$/ }));
+  await paste(window, { 'text/plain': 'Z' });
+  await expect.poll(() => tableRows(window)).toEqual([
+    ['', 'lueZ'],
+    ['qq', '1'],
+  ]);
+  await paste(window, { 'text/plain': '| p | q |\n| - | - |\n| 7 | 8 |' });
+  await expect.poll(() => tableRows(window)).toEqual([
+    ['', 'p', 'q'],
+    ['qq', '7', '8'],
+  ]);
+  expect(errors).toEqual([]);
+});
+
 // 第七十三轮审计 A6:段落里 ⇧Tab 此前把焦点移出编辑区
 test('段落里 ⇧Tab:焦点留在编辑区,文档不变', async ({ window, workspaceRoot }) => {
   await openInEdit(window, workspaceRoot, 'stab.md', 'para one\n');

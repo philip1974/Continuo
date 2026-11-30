@@ -13,6 +13,8 @@
 //    移动行见 milkdown-block-move(⌥↑↓ / ⌥⌘↑↓)。
 //  - 复制多个单元格(CellSelection):纯文本写成 TSV(行内换行 / 制表符换成空格;粘进电子表格仍是格子),HTML 照旧。
 //  - 换格后(Tab / 回车 / 方向键 / 点击)所在格在表格自身的横向滚动区里露出来(只动横向,不动纵向)。
+//  - 跨表格边界的文字选区上删除 / 输入 / 粘贴 / 剪切:删掉表格外被选中的文字与被选中格里的文字,行列结构与对齐不变;其余入口改出
+//    坏表格的事务不生效(第九十一轮审计 B)。
 
 import type { Ctx } from '@milkdown/kit/ctx';
 import { parserCtx, schemaCtx } from '@milkdown/kit/core';
@@ -45,6 +47,120 @@ function cellDepth($pos: ResolvedPos): number {
     if (role === 'cell' || role === 'header_cell') return d;
   }
   return -1;
+}
+
+/** 位置所在表格的深度;不在表格里 → -1。 */
+function tableDepth($pos: ResolvedPos): number {
+  for (let d = $pos.depth; d > 0; d -= 1) if ($pos.node(d).type.spec.tableRole === 'table') return d;
+  return -1;
+}
+
+/** `[from, to]` 与 `[start, end]` 内各文本块(单元格里的段落)内容的交集。 */
+function textRanges(doc: PmNode, from: number, to: number, start: number, end: number, out: [number, number][]): void {
+  const a = Math.max(from, start);
+  const b = Math.min(to, end);
+  if (a >= b) return;
+  doc.nodesBetween(a, b, (node, pos) => {
+    if (!node.isTextblock) return true;
+    const x = Math.max(a, pos + 1);
+    const y = Math.min(b, pos + node.nodeSize - 1);
+    if (x < y) out.push([x, y]);
+    return false;
+  });
+}
+
+/**
+ * 文字选区跨表格边界(一端在单元格里、两端不在同一格:从表格外跨进表格、从格里跨出表格、跨两张表、同表跨格)→ 在 `tr` 里删掉
+ * 选区内容但保留行列结构:表格外被选中的部分照常删除(其间整张被选中的表格随之删掉),端点所在表格里只清掉被选中格里的文字
+ *(格与其对齐不动;同 prosemirror-tables 的 deleteCellSelection 清空格内容、Word / Google Docs 跨表删除),光标落在选区起点。
+ * 不是这种选区 → false(不动 tr)。默认的删除把端点所在的格 / 行拆开并进表格外的段落,留下 0 个格的表头行(第九十一轮审计 B)。
+ */
+export function deleteAcrossTableBoundary(tr: Transaction): boolean {
+  const sel = tr.selection;
+  if (!(sel instanceof TextSelection) || sel.empty) return false;
+  const { $from, $to, from, to } = sel;
+  const fromCell = cellDepth($from);
+  const toCell = cellDepth($to);
+  if (fromCell < 0 && toCell < 0) return false;
+  if (fromCell >= 0 && toCell >= 0 && $from.before(fromCell) === $to.before(toCell)) return false;
+  const fromTable = fromCell < 0 ? -1 : tableDepth($from);
+  const toTable = toCell < 0 ? -1 : tableDepth($to);
+  const ranges: [number, number][] = [];
+  if (fromTable >= 0 && toTable >= 0 && $from.before(fromTable) === $to.before(toTable)) {
+    textRanges(tr.doc, from, to, $from.start(fromTable), $from.end(fromTable), ranges);
+  } else {
+    const middleFrom = fromTable >= 0 ? $from.after(fromTable) : from;
+    const middleTo = toTable >= 0 ? $to.before(toTable) : to;
+    if (fromTable >= 0) textRanges(tr.doc, from, to, from, middleFrom, ranges);
+    if (middleFrom < middleTo) ranges.push([middleFrom, middleTo]);
+    if (toTable >= 0) textRanges(tr.doc, from, to, middleTo, to, ranges);
+  }
+  // 从后往前删,前面的位置不随之移动
+  for (const [a, b] of ranges.reverse()) tr.delete(a, b);
+  tr.setSelection(TextSelection.create(tr.doc, from));
+  return true;
+}
+
+/** 跨表格边界的文字选区:Backspace / Delete 删除(见 deleteAcrossTableBoundary);不是 → false。 */
+export function deleteSelectionAcrossTable(view: EditorView): boolean {
+  const tr = view.state.tr;
+  if (!deleteAcrossTableBoundary(tr)) return false;
+  view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+/** 跨表格边界的文字选区上键入(handleTextInput,范围即选区):先删(见 deleteAcrossTableBoundary)再在起点插入。 */
+export function typeAcrossTable(view: EditorView, from: number, to: number, text: string): boolean {
+  const { selection } = view.state;
+  if (selection.from !== from || selection.to !== to) return false;
+  const tr = view.state.tr;
+  if (!deleteAcrossTableBoundary(tr)) return false;
+  view.dispatch(tr.insertText(text).scrollIntoView());
+  return true;
+}
+
+/** 剪切跨表格边界的文字选区:照 ProseMirror 的剪切写剪贴板,删除改用 deleteAcrossTableBoundary;不是这种选区 → false。 */
+export function cutAcrossTable(view: EditorView, event: ClipboardEvent): boolean {
+  const data = event.clipboardData;
+  const tr = view.state.tr;
+  if (!data || !deleteAcrossTableBoundary(tr)) return false;
+  const { dom, text } = view.serializeForClipboard(view.state.selection.content());
+  event.preventDefault();
+  data.clearData();
+  data.setData('text/html', dom.innerHTML);
+  data.setData('text/plain', text);
+  view.dispatch(tr.scrollIntoView().setMeta('uiEvent', 'cut'));
+  return true;
+}
+
+/**
+ * 兜底:事务改出了坏表格(行列结构不合 schema,或某行一个格都没有 —— 表头行的 schema 允许 0 个格,但这样的表既写不出 Markdown,
+ * fixTables 补格时又把格补成新的一行)→ true,调用方(filterTransaction)不让它生效。只查改动范围碰到的表格。
+ * 覆盖上面那些入口以外的跨表格删除(拖动移走选区、输入法组字等)。
+ */
+export function breaksTable(tr: Transaction): boolean {
+  if (!tr.docChanged) return false;
+  const { doc, mapping } = tr;
+  let broken = false;
+  const check = (node: PmNode): boolean => {
+    if (broken) return false;
+    if (node.type.spec.tableRole !== 'table') return true;
+    // 只查行列结构(表 → 行 → 格);格内容不合 schema 的写出由 milkdown-source-blocks 的安全网处理
+    if (!node.type.validContent(node.content)) broken = true;
+    node.forEach((row) => {
+      if (row.childCount === 0 || !row.type.validContent(row.content)) broken = true;
+    });
+    return false;
+  };
+  mapping.maps.forEach((map, i) => {
+    map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+      const rest = mapping.slice(i + 1);
+      const a = Math.max(0, rest.map(newStart, -1) - 1);
+      const b = Math.min(doc.content.size, rest.map(newEnd, 1) + 1);
+      doc.nodesBetween(a, b, check);
+    });
+  });
+  return broken;
 }
 
 /** 行内叶子(公式、行内 HTML)的值里的换行换成空格(格内一行;公式原文随之作废,按新值写)。 */

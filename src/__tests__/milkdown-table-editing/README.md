@@ -31,6 +31,12 @@
 - A2(低):格内粘贴表格扩出新列时新列写成 `:-`(growTable 补的表头格用 schema 默认 `alignment: 'left'`,Milkdown 再把数据行同步成表头的对齐)。
 - A3(低):改一行里的一格,同行未改的格被整行重写(格内 `$ … $` 被加转义成 `\$ … \$`)。
 
+## 背景(第九十一轮审计 B 组)
+
+- 选区从表格外跨进表头 / 单元格后删除或输入,表格被拆坏:`para mid` 的「para」后到表头「Va」后按 Backspace → 表头行剩 0 个格,
+  保存时整表写回原文并提示「无法保存」、文件保持未保存;之后粘贴抛 `Called contentMatchAt on a node with invalid content`;选区停在
+  第一格内再输入时该列对齐被改成 `:--`(默认删除把格拆开重建,重建的格用 schema 默认的 `alignment: 'left'`)。
+
 参照:VSCode 无所见即所得表格(源码模式 ⌥↑ / ⌥↓ 移动行是本模块移动行的对照);Typora 表格(⌘Enter 插入行、⇧⌘⌫ 删除行、Tab 加行);
 Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一格只在一行里,`|---|` 无对齐)。
 
@@ -76,6 +82,13 @@ Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一�
 - **粘贴网页表格**:没有 text-align / align 的列 → 无对齐(`---`);编辑器渲染无对齐的格不写 text-align(从编辑器复制的表格粘回不变成左对齐)。
 - **宽表格**:表格自己横向滚动(`.milkdown-table-block .table-wrapper { overflow-x: auto }`),整篇不再横移;选区换到另一格后
   (Tab / 回车 / 方向键 / 点击)该格在表格横向滚动区里露出来(只动横向)。
+- **跨表格边界的文字选区**(第九十一轮 B):一端在单元格里、两端不在同一格(表格前 → 格、格 → 表格后、跨两张表、同表跨格的文字选区)
+  时 Backspace / Delete / 输入 / 粘贴 / 剪切:表格外被选中的文字照常删除(其间整张被选中的表格随之删掉),端点所在表格里只清掉被选中
+  格里的文字,行列结构与各格对齐不变(同 prosemirror-tables `deleteCellSelection` 清空格内容而不删格;Word / Google Docs 跨表删除
+  同样只清格);光标落在选区起点(格里 / 格外),输入 / 粘贴在那里插入(落在格里的粘贴照格内粘贴处理)。剪切的剪贴板内容同复制。
+  两端都在表格外的选区照旧(整张表删掉)。不选「把选区收缩到表格边界」:文字选区停不到表格边界上,收缩会让一部分被选中的文字留着。
+  - 兜底:其余入口(拖动移走选区、输入法组字等)改出坏表格(表 / 行 / 格的结构不合 schema、某行 0 个格)的事务不生效(格内容另由序列化安全网处理)。
+  - 新建 / 补出的格(fixTables 补格、插入表格)默认无对齐(`---`,不是 `:--`)。
 - 只读预览里以上按键 / 粘贴都不处理。
 
 ## Specs
@@ -83,20 +96,21 @@ Notion / 电子表格(回车到下一行、复制格子成 TSV);GFM 规范(一�
 | File | 覆盖 |
 |---|---|
 | `table-editing.spec.tsx` | 真实 Crepe(jsdom,MilkdownEditor 同配置):格内打 `a|b ` / ` | ` / ` x | y` / 紧跟自动链接打 `|` 后另一格改动都保存、不报告写不出、`withTrimmedCells`;数据行粘贴扩列新列 `---`;改一格时同行未改的格(`$ … $`、`\*`、行内代码)原样;格内粘贴表格(Sheets 风格 HTML / 普通 HTML / Markdown 源码 / 带高亮 HTML 的源码:覆盖 + 扩行扩列、表头格、对齐)、`---` 与 `<hr>`;格内公式 / 行内 HTML 的 `\|` 往返与换行、另一格改动保存;删行 / 删列后光标;插入 / 删除列与块移动时分隔行沿用、`columnMap`;三种格内粘贴(编辑器 / 保存 / 重开行列一致,分隔行原样)、标记保留、含表格的粘贴不压平、表格外粘贴照旧;格内换行的序列化保护与 `withSingleLineCells`;回车下一行 / 末行加行 / 撤销、⌘Enter 跳出;行列快捷键(插入行上 / 下、删除行 / 列的边界、插入列无对齐、移动行 / 表头不动 / 撤销);TSV 复制;HTML 表格对齐、`cellAlignmentFromDom`、渲染不写 text-align;宽表样式与换格露出 |
+| `cross-table-selection.spec.tsx` | 真实 Crepe:表格前 → 表头(含有对齐的列)、表头 / 数据格 → 表格后、跨两张表、同表跨格 × Backspace / Delete / 输入 / 粘贴 / 剪切:各块内容、表格合乎结构、对齐不变、保存不报告写不出且读回一致、光标在起点、剪切内容;审计场景保存的分隔行与之后粘贴不抛错;跨整张表照旧;兜底(未经入口的跨表删除不生效);新格默认无对齐 |
 | `unsaved-edits.spec.tsx` | 写不出的表格改动:序列化写回原文并报告 lossy、编辑器内容不回滚;MilkdownEditor `onUnsavedEdits`(上抛内容未变也回调,卸载回调 false);store `setUnsavedEdits`(内容同磁盘仍脏、保存后仍脏、清除、重载丢弃);`reportUnsavedEdits` 提示一次与三语文案 |
 | `table-block-patches.spec.tsx` | milkdown-patched project(打过补丁的真实 Crepe,经 MilkdownEditor 挂载):点击另一格光标在点击处;按钮 / 句柄名称;detail = 0 的 click 执行、鼠标 click 不重复;补丁锚点守护与接线 |
-| `tests/e2e/markdown-table-editing.spec.ts` | 真实 Electron:格内打 `a|b ` 后另一格打字保存:磁盘 `a\|b`、两处都在、不变脏、无「无法保存」提示;`$|x|$` 格 + 另一格打字保存后两处都在、结构不变;格内粘贴 HTML 表格不拆表、删末行后光标在上一行;段落 ⇧Tab 焦点不离开;三种格内粘贴后保存重开表格结构不变;点击另一格打字不替换整格;回车下一行;宽表格横向滚动与 Tab 露出 |
+| `tests/e2e/markdown-table-editing.spec.ts` | 真实 Electron:格内打 `a|b ` 后另一格打字保存:磁盘 `a\|b`、两处都在、不变脏、无「无法保存」提示;`$|x|$` 格 + 另一格打字保存后两处都在、结构不变;格内粘贴 HTML 表格不拆表、删末行后光标在上一行;选区从段落跨进表头后 Backspace:行列与对齐不变、保存成功、之后粘贴无异常;段落 ⇧Tab 焦点不离开;三种格内粘贴后保存重开表格结构不变;点击另一格打字不替换整格;回车下一行;宽表格横向滚动与 Tab 露出 |
 
 ## Modules
 
 | File | Role |
 |---|---|
-| `src/panels/Editor/milkdown-table-editing.ts` | 格内粘贴压平 / 按格粘贴表格、回车、行列命令(删除后光标)、TSV、换格露出 |
+| `src/panels/Editor/milkdown-table-editing.ts` | 格内粘贴压平 / 按格粘贴表格、回车、行列命令(删除后光标)、TSV、换格露出、跨表格边界选区的删除 / 输入 / 剪切与坏表格兜底 |
 | `src/panels/Editor/milkdown-math.ts` | 格内公式 `\|` 的解析 / 写出(`unescapeTablePipes`) |
 | `src/panels/Editor/MilkdownEditor.tsx`、`editor-file-actions.ts`(`reportUnsavedEdits`)、`src/stores/editor.store.ts`(`unsavedEdits`) | 写不出的改动保持未保存并提示 |
 | `src/panels/Editor/milkdown-writing-keys.ts` | 键位与 handlePaste / clipboardTextSerializer / 插件视图接线(排在所有插件最前) |
 | `src/panels/Editor/milkdown-markdown-style.ts` | 格内文字 / 自动链接的 `|` 转义、`withSingleLineCells`(序列化前格内换行 → 空格,含公式 / 行内代码 / HTML)、格内行内 HTML 的 `\|` |
 | `src/panels/Editor/milkdown-source-blocks.ts` | 比较写法时格首尾空白不计(`withTrimmedCells`)、改动的行逐格沿用原文、分隔行沿用原文(逐列 `columnMap`、整段 remark 里的表格)、结构不变优先、表格结构保不住写回原文并报告 lossy |
-| `src/panels/Editor/milkdown-paste.ts` | 单元格 parseDOM / toDOM 的对齐(`tableCellAlignmentSchema` / `tableHeaderAlignmentSchema`) |
+| `src/panels/Editor/milkdown-paste.ts` | 单元格 parseDOM / toDOM 的对齐、新格默认无对齐(`tableCellAlignmentSchema` / `tableHeaderAlignmentSchema`) |
 | `scripts/vite-milkdown-link-href.ts` | table-block 构建期补丁(点击放光标、按钮名称与键盘激活) |
 | `src/styles/milkdown-font-override.css` | `.table-wrapper` 横向滚动 |

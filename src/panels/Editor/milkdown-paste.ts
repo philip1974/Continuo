@@ -139,6 +139,9 @@ type CellSpec = ReturnType<ReturnType<Parameters<typeof tableCellSchema.extendSc
 function withCellAlignment(base: CellSpec): CellSpec {
   return {
     ...base,
+    // 新建 / 补出的格(prosemirror-tables 的 fixTables 补格、插入表格、替换时重建的格)默认无对齐(上游默认 left,写成 `:--`;
+    // 第九十一轮审计 B)
+    attrs: { ...base.attrs, alignment: { ...base.attrs?.alignment, default: null } },
     parseDOM: base.parseDOM?.map((rule) => ({
       ...rule,
       getAttrs: (dom: HTMLElement | string) => {

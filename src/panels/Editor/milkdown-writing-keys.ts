@@ -32,9 +32,13 @@ import { liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
 import { pasteEditorCopyAsMarkdown } from './milkdown-paste';
 import { moveBlock, toggleTaskItem } from './milkdown-block-move';
 import {
+  breaksTable,
   cellSelectionText,
   createCellReveal,
+  cutAcrossTable,
+  deleteSelectionAcrossTable,
   pasteIntoTableCell,
+  typeAcrossTable,
   tableDeleteColumn,
   tableDeleteRow,
   tableEnter,
@@ -232,8 +236,11 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
       follower.reset();
       return tr;
     },
+    // 跨表格边界的删除 / 输入 / 粘贴 / 剪切走下面的入口;其余路径(拖动移走选区、输入法组字等)改坏表格的事务不生效
+    filterTransaction: (tr) => !breaksTable(tr),
     props: {
       handleDOMEvents: {
+        cut: (view, event) => view.editable && cutAcrossTable(view, event),
         compositionend: (view) => {
           follower.compositionEnd(view);
           return false;
@@ -246,13 +253,20 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
           return false;
         },
       },
-      handleKeyDown: (view, event) => view.editable && keydown(view, event),
-      // 选中文字粘贴 URL → 加链接;单元格里 → 压成一段行内内容;否则从代码编辑器复制来的内容按纯文本当 Markdown 解析(不用随附的
-      // 高亮 HTML;见 milkdown-paste)
-      handlePaste: (view, event) =>
-        pasteUrlAsLink(ctx, view, event) ||
-        pasteIntoTableCell(ctx, view, event) ||
-        pasteEditorCopyAsMarkdown(ctx, view, event),
+      handleKeyDown: (view, event) =>
+        view.editable &&
+        (((event.key === 'Backspace' || event.key === 'Delete') && deleteSelectionAcrossTable(view)) || keydown(view, event)),
+      handleTextInput: (view, from, to, text) => view.editable && typeAcrossTable(view, from, to, text),
+      // 跨表格边界的选区先删掉(行列结构不动),再按落点粘贴。选中文字粘贴 URL → 加链接;单元格里 → 压成一段行内内容;否则从代码
+      // 编辑器复制来的内容按纯文本当 Markdown 解析(不用随附的高亮 HTML;见 milkdown-paste)
+      handlePaste: (view, event) => {
+        if (view.editable) deleteSelectionAcrossTable(view);
+        return (
+          pasteUrlAsLink(ctx, view, event) ||
+          pasteIntoTableCell(ctx, view, event) ||
+          pasteEditorCopyAsMarkdown(ctx, view, event)
+        );
+      },
       // 复制多个单元格:纯文本写成 TSV;其余('')交给剪贴板插件
       clipboardTextSerializer: (_slice, view) => cellSelectionText(view.state.selection) ?? '',
     },

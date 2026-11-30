@@ -1699,6 +1699,7 @@
 
 ## [milkdown-table-editing](./milkdown-table-editing/README.md)
 
+- [`cross-table-selection.spec.tsx`](./milkdown-table-editing/cross-table-selection.spec.tsx)
 - [`table-block-patches.spec.tsx`](./milkdown-table-editing/table-block-patches.spec.tsx)
 - [`table-editing.spec.tsx`](./milkdown-table-editing/table-editing.spec.tsx)
 - [`unsaved-edits.spec.tsx`](./milkdown-table-editing/unsaved-edits.spec.tsx)
