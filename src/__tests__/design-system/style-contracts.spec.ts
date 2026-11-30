@@ -312,6 +312,14 @@ describe('原生按钮键盘焦点环', () => {
     expect(base).not.toMatch(/contenteditable/);
   });
 
+  // 原生复选框 / 单选框(设置页布尔项、查找框选项等):键盘焦点同为 focus-ring,不落回系统强调色(Chromium outline: auto)。
+  // HC 下 high-contrast.css 的 2px focusBorder 规则(含 input)特异性更高,照常覆盖。
+  it('原生复选框 / 单选框的 focus-visible 同为 1px focus-ring 轮廓(:where 零特异性)', () => {
+    const base = THEME.match(/@layer base\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const body = ruleBody(base, ':where(input[type="checkbox"], input[type="radio"]):focus-visible');
+    expect(body).toMatch(/outline:\s*1px solid var\(--md-focus-ring\)/);
+  });
+
   it('原生按钮不用 outline-none 去掉焦点环而不补 focus-visible 轮廓', () => {
     const files = execFileSync('git', ['ls-files', 'src/*.tsx'], { encoding: 'utf8' })
       .split('\n')

@@ -435,9 +435,11 @@
 /* 原生 <button>(design 不适用的行内文本按钮,如状态栏)、<a href> 链接、可 Tab 到的自定义控件(tabindex≥0)、<summary>
  * 的键盘焦点环:与 design 控件同为 focus-ring 蓝(VSCode focusBorder),不落回系统强调色(Chromium 默认 outline: auto)。
  * base 层 + :where() 零特异性:design(components)、调用方 utility(如 FileRow 的 focus-visible:outline-*)、dockview.css
- * 都可覆盖。不含 contenteditable:CodeMirror / ProseMirror 内容区聚焦不画轮廓(VSCode 编辑器聚焦无边框)。 */
+ * 都可覆盖。不含 contenteditable:CodeMirror / ProseMirror 内容区聚焦不画轮廓(VSCode 编辑器聚焦无边框)。
+ * 原生复选框 / 单选框同样(VSCode 复选框焦点 = focusBorder);HC 下 high-contrast.css 的 2px 规则(含 input)特异性更高、照常覆盖。 */
 @layer base {
-  :where(button, a[href], [tabindex]:not([tabindex="-1"]), summary):focus-visible {
+  :where(button, a[href], [tabindex]:not([tabindex="-1"]), summary):focus-visible,
+  :where(input[type="checkbox"], input[type="radio"]):focus-visible {
     outline: 1px solid var(--md-focus-ring);
     outline-offset: 1px;
   }

@@ -59,7 +59,8 @@
   (tabindex≥0)、`<summary>`:`theme.css` 的 `@layer base` 给
   `:where(button, a[href], [tabindex]:not([tabindex="-1"]), summary):focus-visible` 1px `--md-focus-ring` 实线轮廓
   (VSCode focusBorder),不落回系统强调色;`:where` 零特异性,design 组件 / utility(FileRow)/ dockview.css 可覆盖;
-  不含 contenteditable(CodeMirror / ProseMirror 内容区聚焦不画轮廓);原生按钮不得
+  不含 contenteditable(CodeMirror / ProseMirror 内容区聚焦不画轮廓);原生复选框 / 单选框
+  (`:where(input[type="checkbox"], input[type="radio"]):focus-visible`)同一规则;原生按钮不得
   `outline-none` 而不补 `focus-visible:outline-*`
 - `Input`:`aria-invalid="true"`(设置页数值越界、新建文件名非法等)→ `--md-error` 描边,聚焦时保持错误色
   (VSCode inputValidation.errorBorder);规则在 `:focus` / variant 之后,同特异性时后者胜
