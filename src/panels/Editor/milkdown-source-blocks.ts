@@ -36,7 +36,7 @@ import {
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
 import { Fragment, type Mark, type Node as PmNode, type Schema } from '@milkdown/kit/prose/model';
 import { Plugin, type Transaction } from '@milkdown/kit/prose/state';
-import { Mapping, ReplaceAroundStep, ReplaceStep } from '@milkdown/kit/prose/transform';
+import { Mapping, ReplaceStep } from '@milkdown/kit/prose/transform';
 import { $prose, $remark } from '@milkdown/kit/utils';
 import { convertLineEndings, detectLineEnding } from './editor-encoding';
 import {
@@ -1371,20 +1371,7 @@ function follow(anchor: Anchor, tr: Transaction): void {
   anchor.cur = tr.doc;
 }
 
-/**
- * 上次(没整篇写回的)序列化之后各事务删掉(removed)/ 插入(inserted)的文字里的二元组(相邻两个不含空白的字符;第一百零二轮)。
- * 两边都有的 = 挪动的文字(剪切粘贴 / 拖动 / 撤销重做);按二元组而不是整段认,挪动前后在它旁边打的字、挪进来之后又插进它中间的字、
- * 挪了几次都还认得出。逐字打字一次只插入一个字,不产生二元组。整篇写回时不清空:挪进来的文字仍在那一块里,之后仍须整篇写回。
- */
-interface Moves {
-  readonly removed: Set<string>;
-  readonly inserted: Set<string>;
-}
-
-function noMoves(): Moves {
-  return { removed: new Set(), inserted: new Set() };
-}
-
+/** 文字里的二元组(相邻两个不含空白的字符;CJK / emoji 同样按 UTF-16 码元成对,各处同一口径)。 */
 function eachGram(text: string, fn: (gram: string) => void): void {
   for (let i = 0; i + 2 <= text.length; i += 1) {
     const gram = text.slice(i, i + 2);
@@ -1392,16 +1379,16 @@ function eachGram(text: string, fn: (gram: string) => void): void {
   }
 }
 
-function recordMoves(moves: Moves, tr: Transaction): void {
+/**
+ * 逐字打字新组成的二元组(插入单个字符的 step 与其前后的字;第一百零四轮):文字守护据此放过「这次在一处打出、另一处(写不出的块)
+ * 删掉同样两字」的巧合 —— 只用来放过,认漏了某种 step 只会多整篇写回(安全侧),不会漏拦挪动。
+ */
+function recordTyped(typed: Set<string>, tr: Transaction): void {
   tr.steps.forEach((step, j) => {
-    // 只有这两种 step 改文字(标记 / 属性类 step 不改)。ReplaceAroundStep(如粘贴带容器上下文的片段进引用 / 列表,第一百零三轮)
-    // 保留的 [gapFrom, gapTo) 不算删除,删掉的是它两侧(两段之间隔一个换行,不拼出跨两段的二元组)
-    if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) return;
-    const text = (from: number, to: number): string => tr.docs[j]!.textBetween(from, to, '\n', '\n');
-    const removed =
-      step instanceof ReplaceAroundStep ? `${text(step.from, step.gapFrom)}\n${text(step.gapTo, step.to)}` : text(step.from, step.to);
-    eachGram(removed, (g) => moves.removed.add(g));
-    eachGram(step.slice.content.textBetween(0, step.slice.content.size, '\n', '\n'), (g) => moves.inserted.add(g));
+    if (!(step instanceof ReplaceStep) || step.slice.size !== 1 || !step.slice.content.firstChild?.isText) return;
+    const after = tr.docs[j + 1] ?? tr.doc;
+    const $at = after.resolve(step.from);
+    eachGram(after.textBetween(Math.max($at.start(), step.from - 1), Math.min($at.end(), step.from + 2)), (g) => typed.add(g));
   });
 }
 
@@ -1414,6 +1401,34 @@ function gramCounts(node: PmNode, into = new Map<string, number>()): Map<string,
   };
   if (visit(node)) node.descendants(visit);
   return into;
+}
+
+/**
+ * 按块写回的输出有没有丢 / 重复文字(第一百零四轮审计 A 组;README I2)。各参数是文字的二元组个数:`out` = 输出读回、`last` =
+ * 最近一次写出的内容读回、`now` = 编辑器、`prev` = 写出 `last` 时的编辑器。某个二元组 g 违反下面两条之一即算:
+ *  - 丢:`out < min(last, now)`,且输出比 `last` 少掉的多于编辑器这期间少掉的(`out − last < min(0, now − prev)`);
+ *  - 重复:`out > max(last, now)`,且输出比 `last` 多出的多于编辑器这期间多出的(`out − last > max(0, now − prev)`)。
+ * 前一半即身份不变量本身(写不出的块写回原文、别处按编辑器,文字挪进 / 挪出写不出的块或块边界挪过它时恰好越界,不论是哪种
+ * 事务造成的);后一半放过跨了一次写出的巧合:早先往写不出的块里打的字与这次别处删 / 打的字相同,这次输出的变化与编辑器的变化
+ * 一致,不是挪动。`typed`(这期间逐字打字新组成的二元组,见 recordTyped)放过:同一期间在一处打字、在写不出的块里删掉同样两字
+ * 与挪动个数上无从区分,而打字不是挪动。
+ */
+function losesOrRepeats(
+  out: ReadonlyMap<string, number>,
+  last: ReadonlyMap<string, number>,
+  now: ReadonlyMap<string, number>,
+  prev: ReadonlyMap<string, number>,
+  typed: ReadonlySet<string>,
+): boolean {
+  const n = (m: ReadonlyMap<string, number>, g: string): number => m.get(g) ?? 0;
+  const bad = (g: string): boolean => {
+    if (typed.has(g)) return false;
+    const [o, l, e, d] = [n(out, g), n(last, g), n(now, g), n(now, g) - n(prev, g)];
+    return (o < l && o < e && o - l < d) || (o > l && o > e && o - l > d);
+  };
+  for (const g of last.keys()) if (bad(g)) return true;
+  for (const g of out.keys()) if (bad(g)) return true;
+  return false;
 }
 
 /** 顶层块(同 blockChildren,不含空段落)的起点。 */
@@ -1441,14 +1456,11 @@ function blockStarts(doc: PmNode): number[] {
  *  - 第 k 块里没有排在前面的原文块的端点(段首退格并进上一段:算上一段的)。
  * 没有内容的叶子块仍按块的开头映射(开头没被删过、映射到的正是这一块)。容器块(引用 / 列表)另取它自身内容的两端:容器内
  * ⌥↑↓ 整段替换兄弟节点,里面的文字块端点全被越过,容器两端仍在,仍是原地改(第一百零二轮 A 组)。
- * 块里的文字编辑也不能是与别处之间挪动文字(第一百零二轮):挪动的二元组(见 Moves)在第 k 块里比原文块多、在别处比原文别处少
- *(挪进来:按块写回原文,那段两边都不在),或反过来(挪出去:写成两份)→ 不算原地。
+ * 块里的文字与别处之间挪动(行内剪切粘贴 / 拖动 / 块边界挪过文字)不在这里认,由写出后的文字守护兜底(见 losesOrRepeats)。
  */
-function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode, moves: Moves): (k: number, i: number) => boolean {
+function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode): (k: number, i: number) => boolean {
   let probes: number[][] | null = null; // 原文各块的端点映射到的位置(被越过的去掉)
   let joined: boolean[] | null = null; // 原文各块的结尾被删除区间越过(并段)
-  const moved = [...moves.removed].filter((g) => moves.inserted.has(g));
-  let totals: { now: Map<string, number>; orig: Map<string, number> } | null = null; // 编辑器里 / 原文里各二元组的个数
   return (k, i) => {
     if (!anchor || anchor.cur !== doc) return false;
     const ref = blockChildren(anchor.doc);
@@ -1489,17 +1501,7 @@ function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode, moves
     const inside = (p: number): boolean => (node.isLeaf ? p === at : p > at && p < at + node.nodeSize);
     const own = probes[i]!;
     if (own.length === 0 || !own.every(inside)) return false;
-    if (!probes.every((ps, j) => j >= i || !ps.some(inside))) return false;
-    // 挪动的二元组在这一块里与别处(都相对原文)一增一减:挪进来(按块写回两边都不在)/ 挪出去(写成两份)
-    if (moved.length === 0) return true;
-    totals ??= { now: gramCounts(doc), orig: level.blocks.reduce((m, b) => gramCounts(b.node, m), new Map<string, number>()) };
-    const { now, orig } = totals;
-    const [mine, was] = [gramCounts(node), gramCounts(level.blocks[i]!.node)];
-    const n = (m: Map<string, number>, g: string): number => m.get(g) ?? 0;
-    return !moved.some((g) => {
-      const here = n(mine, g) - n(was, g);
-      return here * (n(now, g) - n(mine, g) - (n(orig, g) - n(was, g))) < 0;
-    });
+    return probes.every((ps, j) => j >= i || !ps.some(inside));
   };
 }
 
@@ -1545,9 +1547,9 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
   let lastOut = source;
   // lastOut 对应的视图文档与此后的映射(见 Anchor):与 lastOut 逐块对应(整篇写回时 lastOut 不变,锚定也不变)
   let anchor: Anchor | null = null;
-  // 上次没整篇写回的序列化之后挪动的文字(见 Moves);最近一次序列化是否整篇写回
-  let moves = noMoves();
+  // 最近一次序列化是否整篇写回;上次没整篇写回的序列化之后逐字打字新组成的二元组(见 recordTyped)
   let whole = false;
+  let typed = new Set<string>();
   // 要记下解析结果的内容:挂载时 = 初始内容(Milkdown 对它的那次解析);之后只在 parse() 期间设
   let capturing: string | null = source;
   editor.use(
@@ -1558,7 +1560,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
             init: () => null,
             apply: (tr) => {
               if (anchor) follow(anchor, tr);
-              recordMoves(moves, tr);
+              recordTyped(typed, tr);
               return null;
             },
           },
@@ -1605,7 +1607,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
                 bound,
                 blockChildren(doc),
                 createSerializers(ctx, bound, base, onLoss),
-                inPlaceOf(anchor, bound.level, doc, moves),
+                inPlaceOf(anchor, bound.level, doc),
                 () => {
                   whole = true;
                 },
@@ -1640,14 +1642,28 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
             whole = true;
           }
         }
-        // 写出的与 lastOut 不同(写不出时也只会是按块写出:整篇写回的就是 lastOut)或全都写出了:它与此刻的文档逐块对应,换成新的
-        // 原文与锚定;整篇写回:原文与锚定都不变
-        if (isView && (lossy === null || out !== lastOut)) {
+        // 写不出、按块写出的:文字守护(见 losesOrRepeats)—— 相对最近一次写出的内容与编辑器丢了 / 重复了文字 → 整篇写回它。
+        // 只在写不出时付出这次解析;读不回同样整篇写回
+        if (isView && lossy !== null && !whole && bound?.source === lastOut) {
+          let bad = true;
+          try {
+            const last = bound.level.blocks.reduce((m, b) => gramCounts(b.node, m), new Map<string, number>());
+            const parsed = ctx.get(parserCtx)(out) as unknown as PmNode;
+            bad = losesOrRepeats(gramCounts(parsed), last, gramCounts(doc), gramCounts(anchor?.doc ?? doc), typed);
+          } catch {
+            // 读不回:同守护不过
+          }
+          if (bad) {
+            out = lastOut;
+            whole = true;
+          }
+        }
+        // 没整篇写回(全都写出了,或按块写出、过了守护):它与此刻的文档逐块对应,换成新的原文与锚定;整篇写回:原文与锚定都不变
+        if (isView && !whole) {
           lastOut = out;
           anchor = anchorAt(doc);
+          typed = new Set();
         }
-        // 没整篇写回:此前的改动都已按块落定,挪动从此刻重新记(否则早先粘进写不出的块的文字与之后别处删掉的同样的文字被当成挪动)
-        if (isView && !whole) moves = noMoves();
         return out;
       };
       ctx.set(serializerCtx, serialize as never);
@@ -1687,7 +1703,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
       }
       parsed = null;
       lastOut = markdown;
-      moves = noMoves();
+      typed = new Set();
     },
   };
 }

@@ -15,7 +15,8 @@
 //  - 写不出的块段首回车 / 标题 id 同步(原地改)之后 ⌘S:先前存盘的别段改动不退回、之后的改动照常落盘(第九十九轮审计 A 组);
 //   段首打字后选区跨过插入点重打、写不出期间存盘别段改动后移段同样(第一百轮审计 A 组);
 //  - 剪切别段的一段文字粘进写不出的段落:磁盘仍含这段文字;引用内 ⌥↑ 后别处改动照常保存(第一百零二轮);
-//  - 剪切列表项里的一段文字粘到写不出的引用段首(带容器上下文的粘贴):磁盘仍含这段文字(第一百零三轮)。
+//  - 剪切列表项里的一段文字粘到写不出的引用段首(带容器上下文的粘贴):磁盘仍含这段文字(第一百零三轮);
+//  - 跨列表项与写不出的标题剪切、粘回列表项段首(块边界挪过的文字进了写不出的块):磁盘仍含这段文字(第一百零四轮)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -627,6 +628,46 @@ test.describe('写不出的块原地改之后 ⌘S:先前存盘的别段改动�
     await window.keyboard.press('ControlOrMeta+KeyS');
     await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,没有可等的变化)
     expect(await readFile(file, 'utf8')).toBe('- alpha moved words here\n\n> sixteen seventeen\n\nTail endX\n');
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
+
+  // 第一百零四轮审计 A 组:跨块剪切「words⏎title 」粘到 lost 前,块边界挪过 lost(它既没被删除也没被插入)落进写不出的标题,
+  // 此前列表项按编辑器写出、标题按原文写回,lost 从磁盘消失
+  test('标题写不出期间,跨列表项与标题剪切、粘回列表项段首', async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, 'cut-across-blocks.md', '- lost words\n\n# title here\n\nTail end\n');
+    await caretAt(window, 'title here', true);
+    await unwritableDot(window);
+    await caretAt(window, 'Tail end', true);
+    await window.keyboard.type('X');
+    await saved(window, file, '- lost words\n\n# title here\n\nTail endX\n');
+    await window.evaluate(async (sel) => {
+      const root = document.querySelector(sel)!;
+      const textAt = (needle: string): [Node, number] => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const i = n.textContent!.indexOf(needle);
+          if (i >= 0) return [n, i];
+        }
+        throw new Error(`找不到 ${needle}`);
+      };
+      const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60)); // 等 ProseMirror 读回 DOM 选区
+      const [a, i] = textAt('words');
+      const [b, j] = textAt('title ');
+      getSelection()!.setBaseAndExtent(a, i, b, j + 'title '.length);
+      await settle();
+      const dt = new DataTransfer();
+      root.dispatchEvent(new ClipboardEvent('cut', { clipboardData: dt, bubbles: true, cancelable: true }));
+      const [c, k] = textAt('lost');
+      getSelection()!.setBaseAndExtent(c, k, c, k);
+      await settle();
+      root.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, PM);
+    await expect
+      .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} li, ${sel} > h1`)].map((e) => e.textContent?.trim()), PM))
+      .toEqual(['words', 'title lost here.']);
+    await window.keyboard.press('ControlOrMeta+KeyS');
+    await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,没有可等的变化)
+    expect(await readFile(file, 'utf8')).toBe('- lost words\n\n# title here\n\nTail endX\n');
     await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
   });
 

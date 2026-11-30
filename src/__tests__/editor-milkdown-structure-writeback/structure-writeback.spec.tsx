@@ -1002,6 +1002,58 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
       });
     });
 
+    // 第一百零四轮审计 A 组:跨两块选中「后一块的段尾 + 下一块的段首」剪切、粘到前一块段首。前一块段首那几个词既没被删除也没被
+    // 插入,只是块边界挪到了它前面 —— 落进了写不出的后一块;按块写回时前一块按编辑器写出(已没有它)、后一块按原文写回(也没有它)
+    describe('跨块剪切粘到前一块段首:块边界挪过的文字进了写不出的块,整篇写回不丢', () => {
+      const cases = [
+        { name: '列表项 + 标题', doc: '- lost words\n\n# title here\n\nTail end\n', first: 'words', second: 'title lost here.' },
+        { name: '段落 + 段落', doc: 'lost words\n\ntitle here\n\nTail end\n', first: 'words', second: 'title lost here.' },
+      ];
+      /** 第二块末尾的「.」加斜体(标点紧挨字母的强调写不出),再在 Tail end 末尾打 X 写出一次。 */
+      const prepare = async (doc: string): Promise<{ o: Opened; saved: string }> => {
+        const o = await open(doc);
+        const schema = o.view.state.schema;
+        o.view.dispatch(o.view.state.tr.insert(posOf(o.view, 'here', true), schema.text('.', [schema.marks.emphasis!.create()])));
+        expect(o.crepe.getMarkdown()).toBe(doc);
+        expect(o.blocks.lossy()).toBe(true);
+        setSel(o.view, posOf(o.view, 'end', true));
+        typeText(o.view, 'X');
+        const saved = doc.replace('Tail end', 'Tail endX');
+        expect(o.crepe.getMarkdown()).toBe(saved);
+        return { o, saved };
+      };
+      const cutAcross = (o: Opened): { html: string; text: string } => {
+        setSel(o.view, posOf(o.view, 'words'), posOf(o.view, 'title ', true));
+        return cut(o.view);
+      };
+      const pasteAtLost = (o: Opened, clip: { html: string; text: string }, c: (typeof cases)[number]): void => {
+        setSel(o.view, posOf(o.view, 'lost'));
+        paste(o.view, clip);
+        expect(o.view.state.doc.child(0).textContent).toBe(c.first);
+        expect(o.view.state.doc.child(1).textContent).toBe(c.second);
+      };
+
+      it.each(cases)('$name:剪切后粘贴再写出 → 整篇写回最近写出的内容,磁盘上仍有 lost', async (c) => {
+        const { o, saved } = await prepare(c.doc);
+        pasteAtLost(o, cutAcross(o), c);
+        const out = o.crepe.getMarkdown();
+        expect(out).toContain('lost');
+        expect(out).toBe(saved);
+        expect(o.blocks.lossy()).toBe(true);
+      });
+
+      it.each(cases)('$name:剪切与粘贴之间写出过一次 → 同样不丢', async (c) => {
+        const { o, saved } = await prepare(c.doc);
+        const clip = cutAcross(o);
+        o.crepe.getMarkdown();
+        pasteAtLost(o, clip, c);
+        const out = o.crepe.getMarkdown();
+        expect(out).toContain('lost');
+        expect(out.split('lost')).toHaveLength(2);
+        expect(out).toBe(saved);
+      });
+    });
+
     it('复制(不是剪切)一段文字粘进写不出的段落:别处没少,按块写回,别处的改动照常写出', async () => {
       const o = await open(doc);
       unwritableAlpha(o);

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { redo, undo } from '@milkdown/kit/prose/history';
 import type { Node as PmNode } from '@milkdown/kit/prose/model';
 import { TextSelection } from '@milkdown/kit/prose/state';
+import { ReplaceAroundStep } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
 import { equivalentBlock, flowKids, sameBlock } from '../../panels/Editor/milkdown-source-blocks';
@@ -658,6 +659,162 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
     // 确实走到了写不出的保存
     if (rounds >= 20) expect(lossySaves).toBeGreaterThan(rounds / 2);
   }, 600_000);
+});
+
+// 第一百零四轮审计 A 组:跨块剪切粘到前一块 / 后一块的任意位置(块边界挪过的文字既没被删除也没被插入)、拖动任意范围(跨容器时
+// 生成 ReplaceAroundStep,其 gap 挪进别的文字块)。写不出时由写出后的文字守护兜底,断言同上(按身份不丢 / 不重复 / 不退回)。
+// 身份是互不共享二元组的两个汉字(第 i 个 = U+4E00 起第 2i、2i+1 个字),与守护的二元组口径无关地数。
+describe('写不出时文字守护:跨块剪切粘贴 / 拖动任意范围不丢、不重复', () => {
+  const pick = <T,>(r: () => number, list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
+  const token = (i: number): string => String.fromCharCode(0x4e00 + 2 * i, 0x4e01 + 2 * i);
+  const texts = (doc: PmNode): string[] => {
+    const out: string[] = [];
+    doc.descendants((n) => {
+      if (!n.isTextblock) return true;
+      out.push(n.textContent.trim());
+      return false;
+    });
+    return out.filter((t) => t !== '');
+  };
+
+  it.each([1, 2, 3])('种子 %i', async (seed) => {
+    const rounds = Number(process.env.FUZZ_N ?? 150);
+    const from = Number(process.env.FUZZ_FROM ?? 0);
+    const fails: string[] = [];
+    let lossySaves = 0;
+    let ras = 0;
+    for (let round = from; round < from + rounds; round += 1) {
+      const r = rng(Math.imul(seed, 100_003) + round);
+      let id = 0;
+      const words = (): string => `${token(id++)} text ${token(id++)}`;
+      const parts: string[] = [];
+      for (let i = 2 + Math.floor(r() * 4); i > 0; i -= 1) {
+        const c = r();
+        if (c < 0.45) parts.push(words());
+        else if (c < 0.6) parts.push(`# ${words()}`);
+        else if (c < 0.75) parts.push(`- ${words()}\n- ${words()}`);
+        else if (c < 0.85) parts.push(`- ${words()}\n  - ${words()}`);
+        else parts.push(`> ${words()}\n>\n> ${words()}`);
+      }
+      const doc = parts.join('\n\n') + '\n';
+      const ids = Array.from({ length: id }, (_, i) => token(i));
+      const o = await open(doc);
+      const v = o.view;
+      const schema = v.state.schema;
+      const dispatch = v.dispatch.bind(v);
+      v.dispatch = (tr) => {
+        if (tr.steps.some((s) => s instanceof ReplaceAroundStep)) ras += 1;
+        dispatch(tr);
+      };
+      let good = doc;
+      const steps: string[] = [];
+      const textblocks = (): Array<{ pos: number; node: PmNode }> => {
+        const out: Array<{ pos: number; node: PmNode }> = [];
+        v.state.doc.descendants((node, pos) => {
+          if (!node.isTextblock) return true;
+          out.push({ pos, node });
+          return false;
+        });
+        return out;
+      };
+      /** 文字块里的任意位置。 */
+      const anyIn = (tb: { pos: number; node: PmNode }): number => tb.pos + 1 + Math.floor(r() * (tb.node.content.size + 1));
+      const save = (): void => {
+        const out = o.crepe.getMarkdown();
+        if (!o.blocks.lossy()) {
+          good = out;
+          return;
+        }
+        lossySaves += 1;
+        const [now, last, disk] = [texts(v.state.doc), texts(o.parse(good)), texts(o.parse(out))];
+        const label = `seed=${seed} round=${round} steps=${steps.join(' | ')}\nIN  : ${JSON.stringify(doc)}\nGOOD: ${JSON.stringify(good)}\nOUT : ${JSON.stringify(out)}\nNOW : ${JSON.stringify(now)}`;
+        const n = (xs: readonly string[], t: string): number => xs.reduce((s, x) => s + x.split(t).length - 1, 0);
+        for (const t of ids) {
+          if (n(disk, t) > Math.max(n(last, t), n(now, t))) fails.push(`DUP ${t}\n${label}`);
+          if (n(disk, t) < Math.min(n(last, t), n(now, t))) fails.push(`LOST ${t}\n${label}`);
+        }
+        for (const t of disk) if (!last.includes(t) && !now.includes(t)) fails.push(`OLDER ${t}\n${label}`);
+        good = out;
+      };
+      /** 写不出:末尾加 `~~d**e**~~f`,或末尾加斜体的「.」(标点紧挨字母的强调)。 */
+      const unwritable = (tb: { pos: number; node: PmNode }): void => {
+        const end = tb.pos + tb.node.nodeSize - 1;
+        steps.push(`unwritable:${tb.node.textContent}`);
+        if (r() < 0.5) v.dispatch(v.state.tr.insert(end, schema.text('.', [schema.marks.emphasis!.create()])));
+        else {
+          const strike = schema.marks.strike_through!.create();
+          const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+          v.dispatch(v.state.tr.insert(end, nodes));
+        }
+      };
+      for (let k = 3 + Math.floor(r() * 7); k > 0; k -= 1) {
+        const act = r();
+        let tbs = textblocks();
+        if (act < 0.2) {
+          unwritable(pick(r, tbs));
+        } else if (act < 0.3) {
+          const tb = pick(r, tbs);
+          steps.push(`type:${tb.node.textContent}`);
+          setSel(v, tb.pos + tb.node.nodeSize - 1);
+          typeText(v, 'X');
+        } else if (act < 0.65) {
+          // 跨两个相邻文字块选中剪切,粘到合并后那块 / 其前一块 / 后一块的任意位置(有时剪切与粘贴之间写出一次)
+          if (tbs.length < 2) continue;
+          const i = Math.floor(r() * (tbs.length - 1));
+          // 多半先让其中一块写不出(审计:后一块写不出、粘回前一块里)
+          if (r() < 0.6) {
+            unwritable(tbs[i + (r() < 0.7 ? 1 : 0)]!);
+            tbs = textblocks();
+          }
+          const [a, b] = [anyIn(tbs[i]!), anyIn(tbs[i + 1]!)];
+          steps.push(`cut[${v.state.doc.textBetween(a, b, '⏎')}]`);
+          setSel(v, a, b);
+          const clip = cut(v);
+          if (r() < 0.3) {
+            steps.push('save');
+            save();
+          }
+          const after = textblocks();
+          const cutAt = v.state.selection.from;
+          const j = after.findIndex((tb) => tb.pos + tb.node.nodeSize > cutAt);
+          const joined = after[j < 0 ? after.length - 1 : j]!;
+          // 多半粘回合并后那块里剪切点之前(块边界挪过那段文字);否则其前一块 / 后一块 / 它自己的任意位置
+          const back = r() < 0.5 && cutAt > joined.pos;
+          const dst = back ? joined : after[Math.max(0, Math.min(after.length - 1, after.indexOf(joined) + pick(r, [-1, 0, 1])))]!;
+          const at = back ? joined.pos + 1 + Math.floor(r() * (cutAt - joined.pos)) : anyIn(dst);
+          steps.push(`paste@${dst.node.textContent}:${at - dst.pos - 1}`);
+          setSel(v, at);
+          paste(v, clip);
+        } else if (act < 0.85) {
+          // 拖动任意范围(可跨块 / 跨容器)放到任意文字块的任意位置
+          const [x, y] = [anyIn(pick(r, tbs)), anyIn(pick(r, tbs))];
+          const [a, b] = x <= y ? [x, y] : [y, x];
+          if (a === b) continue;
+          const at = anyIn(pick(r, tbs));
+          steps.push(`drag[${v.state.doc.textBetween(a, b, '⏎')}]->${at}`);
+          try {
+            const slice = v.state.doc.slice(a, b);
+            const tr = v.state.tr.delete(a, b);
+            const to = tr.mapping.map(at);
+            v.dispatch(tr.replaceRange(to, to, slice).setMeta('uiEvent', 'drop'));
+          } catch {
+            steps.push('(drag rejected)');
+          }
+        } else {
+          steps.push('save');
+          save();
+        }
+      }
+      steps.push('save');
+      save();
+      await closeAll();
+    }
+    expect(fails.slice(0, 3).join('\n\n')).toBe('');
+    if (rounds >= 20) {
+      expect(lossySaves).toBeGreaterThan(rounds / 2);
+      expect(ras).toBeGreaterThan(0);
+    }
+  }, 1_800_000);
 });
 
 // 第九十九轮审计 A 组(差分):只做原地改(打字 / 制造写不出 / 标题改级别 / 标题 id 同步 / 段首回车 / 删空段落 / 撤销重做)时,
