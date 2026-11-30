@@ -222,6 +222,73 @@ test('复制粘贴后再删除另一个文件,⌘Z:被删文件按原内容回�
   await expect.poll(() => exists(copyPath)).toBe(false);
 });
 
+// 第八十九轮审计 B 组 #1:焦点在树上时点编辑器里的合并冲突「接受…」/ 颜色色块 → 编辑器获焦(VSCode 点 CodeLens / 颜色装饰
+// focusTextArea),随后的 ⌘Z 撤销这次编辑,不撤销资源管理器之前的改名。
+test('焦点在树上点合并冲突「接受传入」/ 色块:编辑器获焦,⌘Z 撤销的是这次编辑,不撤销改名', async ({ window, workspaceRoot }) => {
+  const CONFLICT = 'top\n<<<<<<< HEAD\nmine1\n=======\ntheirs1\n>>>>>>> feature\nend\n';
+  const CSS = '.a { color: #ff0000; }\n';
+  await writeFile(path.join(workspaceRoot, 'conflict.ts'), CONFLICT);
+  await writeFile(path.join(workspaceRoot, 'style.css'), CSS);
+  const aPath = path.join(workspaceRoot, 'README.md');
+  const renamedPath = path.join(workspaceRoot, 'README2.md');
+  const readme = rowOf(window, aPath);
+  await expect(readme).toBeVisible({ timeout: 10_000 });
+  // 资源管理器撤销栈上先有一次改名
+  await readme.click();
+  await readme.press('F2');
+  const input = window.locator('[role=treeitem] input');
+  await expect(input).toBeFocused({ timeout: 5_000 });
+  await input.fill('README2.md');
+  await input.press('Enter');
+  await expect.poll(() => exists(renamedPath)).toBe(true);
+  const docText = () =>
+    window.evaluate(() => {
+      const el = [...document.querySelectorAll('.cm-content')].find((e) => e.getBoundingClientRect().width > 0);
+      return (el as unknown as { cmTile?: { root: { view: { state: { doc: { toString(): string } } } } } } | undefined)?.cmTile?.root.view.state.doc.toString();
+    });
+
+  const conflictRow = rowOf(window, path.join(workspaceRoot, 'conflict.ts'));
+  await expect(conflictRow).toBeVisible({ timeout: 10_000 });
+  await conflictRow.click(); // 打开
+  const accept = window.locator('.cm-merge-lens-action[data-merge-action="incoming"]').first();
+  await expect(accept).toBeVisible({ timeout: 10_000 });
+  await conflictRow.click(); // 焦点回到树
+  await expect(conflictRow).toBeFocused();
+  await accept.click();
+  await expect.poll(docText).toBe('top\ntheirs1\nend\n');
+  await expect(window.locator('.cm-content').first()).toBeFocused();
+  await window.keyboard.press(UNDO);
+  await expect.poll(docText).toBe(CONFLICT);
+  await window.waitForTimeout(300);
+  expect(await exists(renamedPath)).toBe(true);
+  expect(await exists(aPath)).toBe(false);
+
+  const cssRow = rowOf(window, path.join(workspaceRoot, 'style.css'));
+  await cssRow.click(); // 打开
+  const swatch = window.locator('.cm-content .cm-color-swatch').first();
+  await expect(swatch).toBeVisible({ timeout: 10_000 });
+  // 系统取色面板不在测试里弹出:showPicker 换成空桩,直接改原生 input 的值
+  await window.evaluate(() => {
+    HTMLInputElement.prototype.showPicker = function showPicker() {};
+  });
+  await cssRow.click(); // 焦点回到树
+  await expect(cssRow).toBeFocused();
+  await swatch.click();
+  await expect(window.locator('.cm-content').first()).toBeFocused();
+  await window.evaluate(() => {
+    const i = document.querySelector<HTMLInputElement>('input.cm-color-picker-input')!;
+    i.value = '#00ff00';
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+    i.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect.poll(docText).toBe('.a { color: #00ff00; }\n');
+  await window.keyboard.press(UNDO);
+  await expect.poll(docText).toBe(CSS);
+  await window.waitForTimeout(300);
+  expect(await exists(renamedPath)).toBe(true);
+  expect(await exists(aPath)).toBe(false);
+});
+
 // 第五十六轮审计 A 组 #3:撤销删除符号链接 → 不重建,提示写明是符号链接(不是「文件过大或无法读取」)。
 test('删除符号链接后 ⌘Z:不重建,提示「符号链接不能重建」', async ({ window, workspaceRoot }) => {
   test.skip(process.platform === 'win32', '建符号链接要权限');

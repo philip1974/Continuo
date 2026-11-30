@@ -41,6 +41,8 @@
 - 每个冲突首行上方「Accept Current Change | Accept Incoming Change | Accept Both Changes」(三语:接受当前更改 | 接受传入的更改 |
   保留双方更改;현재 변경 사항 수락 | …),点击即接受该冲突;`merge-conflict.codeLens.enabled` 关 → 不显示;只读文档不显示
 - 同 VSCode CodeLens 不进 Tab 顺序,`role=button`;键盘用命令
+- 点击时编辑器获焦、光标不动(VSCode `mouseHandler`:点 CodeLens 部件 `focusTextArea`):焦点原在资源管理器等处时,随后的 ⌘Z
+  撤销的是这次接受,不是资源管理器的文件操作
 
 ### 命令(进命令面板,类别「Merge Conflict / 合并冲突 / 병합 충돌」,VSCode 无默认键 → 不绑键)
 - `merge-conflict.accept.current` / `.incoming` / `.both`:光标所在冲突(两端都算);不在冲突内 → 提示「Editor cursor is not within a merge conflict」

@@ -175,6 +175,27 @@ describe('代码编辑器里的色块与取色器', () => {
     expect(view.state.doc.toString()).toBe(doc);
   });
 
+  it('焦点在编辑器外(如资源管理器)时点色块 → 编辑器获焦(随后 ⌘Z 撤销的是这次取色),光标不动', () => {
+    const doc = '.a { color: #ff0000; }';
+    const view = open('/w/a.css', doc);
+    act(() => view.dispatch({ selection: EditorSelection.cursor(2) }));
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    outside.focus();
+    expect(view.hasFocus).toBe(false);
+    HTMLInputElement.prototype.showPicker = vi.fn();
+    act(() => swatches(view)[0]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
+    expect(view.hasFocus).toBe(true);
+    expect(view.state.selection.main.head).toBe(2);
+    pick(pickerInput(view)!, '#00ff00', 'change');
+    expect(view.state.doc.toString()).toBe('.a { color: #00ff00; }');
+    act(() => {
+      undo(view);
+    });
+    expect(view.state.doc.toString()).toBe(doc);
+    outside.remove();
+  });
+
   it('取色面板开着时撤销:撤掉的是这次取色(不是之前的编辑),重做回到取色结果;之前的编辑照常可撤销 / 重做', () => {
     const doc = '.a { color: #ff0000; }\n';
     const view = open('/w/a.css', doc);

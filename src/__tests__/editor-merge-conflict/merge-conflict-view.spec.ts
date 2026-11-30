@@ -108,6 +108,21 @@ describe('CodeLens(冲突首行上方)', () => {
     expect(view.state.doc.toString()).toBe(CONFLICT);
   });
 
+  it('焦点在编辑器外(如资源管理器)时点接受 → 编辑器获焦(随后 ⌘Z 撤销的是这次接受);mousedown 不移动光标', () => {
+    const view = mk(CONFLICT, 1);
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    outside.focus();
+    expect(view.hasFocus).toBe(false);
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    actions(view)[1]!.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    actions(view)[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(view.state.doc.toString()).toBe('a\ntheirs\nz');
+    expect(view.hasFocus).toBe(true);
+    expect(view.state.selection.main.head).toBe(1);
+  });
+
   it('多个冲突:点哪个接受哪个', () => {
     const view = mk(`${CONFLICT}\n${CONFLICT}`);
     expect(actions(view)).toHaveLength(6);

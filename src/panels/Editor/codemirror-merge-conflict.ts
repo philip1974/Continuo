@@ -376,10 +376,12 @@ class ConflictLens extends WidgetType {
       action.setAttribute('role', 'button');
       action.dataset['mergeAction'] = type;
       action.textContent = t(key);
-      // 不抢焦点、不移动光标(mousedown 默认会把光标放到部件旁)
+      // 不移动光标(mousedown 默认会把光标放到部件旁);点击时编辑器获焦(VSCode mouseHandler:点 CodeLens 部件 focusTextArea),
+      // 之后的 ⌘Z 撤销的是这次接受,而不是焦点原处(如资源管理器)的操作
       action.addEventListener('mousedown', (e) => e.preventDefault());
       action.addEventListener('click', (e) => {
         e.preventDefault();
+        view.focus();
         const pos = view.posAtDOM(wrap);
         const conflict = mergeConflictsOf(view.state).find((c) => c.from === pos);
         if (conflict && !view.state.readOnly) commit(view, [conflict], type);

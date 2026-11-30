@@ -126,10 +126,12 @@ class SwatchWidget extends WidgetType {
     el.className = 'cm-color-swatch';
     el.style.backgroundColor = this.background;
     el.setAttribute('aria-hidden', 'true');
-    // 按下即打开(不让编辑器把它当成点进正文:不移动光标、不改选区)
+    // 按下即打开(不让编辑器把它当成点进正文:不移动光标、不改选区);编辑器获焦(VSCode 点颜色装饰 = 点进正文,focusTextArea),
+    // 之后的 ⌘Z 撤销的是这次取色,而不是焦点原处(如资源管理器)的操作
     el.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
+      view.focus();
       view.plugin(colorPlugin)?.openPicker(el);
     });
     return el;
