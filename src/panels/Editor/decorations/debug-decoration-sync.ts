@@ -1,6 +1,8 @@
+import type { ChangeDesc, Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { canSetBreakpointsIn } from '../../../../electron/shared/debug-view-channels';
 import { useDebugStore, type DebugSessionShadow } from '@/stores/debug.store';
-import { useEditorStore, type EditorTab } from '@/stores/editor.store';
+import { liveEditorViewsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { isMarkdownPath } from '../editor-path-utils';
 import type { setDebugDecorations } from './debug-decorations';
 import { findEditorFileTabById, tabMatchesDiskPath } from '../editor-tab-lookup';
@@ -13,9 +15,87 @@ import { findEditorFileTabById, tabMatchesDiskPath } from '../editor-tab-lookup'
 type ApplyDebugDecorations = typeof setDebugDecorations;
 let applyDebugDecorations: ApplyDebugDecorations | null = null;
 let applierLoad: Promise<unknown> | null = null;
+/** 磁盘重载 prev → next 时断点行的去向(实现同在 debug-decorations,随 CodeEditor 加载;未加载 = 没有代码编辑器,不映射)。 */
+type ReloadLineMapper = (prev: string, next: string) => (line: number) => number;
+let reloadLineMapper: ReloadLineMapper | null = null;
 
-export function provideDebugDecorationsApplier(apply: ApplyDebugDecorations): void {
+export function provideDebugDecorationsApplier(apply: ApplyDebugDecorations, mapReload: ReloadLineMapper): void {
   applyDebugDecorations = apply;
+  reloadLineMapper = mapReload;
+}
+
+/**
+ * VSCode 断点装饰的位置(breakpointEditorContribution.createBreakpointDecorations):该行首个非空白字符(空白行 → 行首),
+ * TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges —— 恰在它前面的插入把它推后;所在内容被删 → 落在删除处。按此把
+ * startDoc 的第 line 行映射到 changes 之后的行号(行号不在 startDoc 范围内的原样返回)。
+ */
+export function mapBreakpointLine(startDoc: Text, changes: ChangeDesc, doc: Text, line: number): number {
+  if (!Number.isInteger(line) || line < 1 || line > startDoc.lines) return line;
+  const { from, text } = startDoc.line(line);
+  const indent = /^[ \t]*/.exec(text)![0].length;
+  const anchor = indent === text.length ? from : from + indent;
+  return doc.lineAt(changes.mapPos(anchor, 1)).number;
+}
+
+/** tab 上的全部断点行(用户断点 + 各会话的断点,不论当前显示哪一种):随文本移动时都要跟着走。 */
+function allBreakpointLinesForTab(
+  state: Pick<ReturnType<typeof useDebugStore.getState>, 'sessions' | 'userBreakpoints'>,
+  tab: EditorTab,
+): Set<number> {
+  const lines = new Set<number>();
+  for (const breakpoint of state.userBreakpoints) if (tabMatchesDiskPath(tab, breakpoint.file)) lines.add(breakpoint.line);
+  for (const session of state.sessions.values()) {
+    for (const breakpoint of session.breakpoints) if (tabMatchesDiskPath(tab, breakpoint.file)) lines.add(breakpoint.line);
+  }
+  return lines;
+}
+
+function moveBreakpointsInTab(tab: EditorTab, mapLine: (line: number) => number): void {
+  const debug = useDebugStore.getState();
+  const moves = new Map<number, number>();
+  for (const line of allBreakpointLinesForTab(debug, tab)) {
+    const to = mapLine(line);
+    if (to !== line) moves.set(line, to);
+  }
+  if (moves.size > 0) debug.moveBreakpointLines(tab.filePath, (file) => tabMatchesDiskPath(tab, file), moves);
+}
+
+function breakpointTabFor(tabs: readonly EditorTab[], tabId: string): EditorTab | null {
+  const tab = findEditorFileTabById(tabs, tabId);
+  return tab !== null && canSetBreakpointsIn(tab.filePath) ? tab : null;
+}
+
+/**
+ * 编辑器里的一次本地编辑(发起编辑的那个视图调用一次;同一文档别的视图套用的同一修改、磁盘重载不经这里):该文件的断点随文本
+ * 移动(VSCode onModelDecorationsChanged → updateBreakpoints)。BDD: src/__tests__/debug-user-controls/breakpoint-tracking.spec.tsx
+ */
+export function moveBreakpointsWithEdit(tabId: string, startDoc: Text, changes: ChangeDesc, doc: Text): void {
+  const tab = breakpointTabFor(useEditorStore.getState().tabs, tabId);
+  if (tab === null) return;
+  moveBreakpointsInTab(tab, (line) => mapBreakpointLine(startDoc, changes, doc, line));
+}
+
+/**
+ * 磁盘重载 / 还原(reloadEpoch 递增)换掉了 tab 的内容:断点按新旧内容的差异移动(VSCode 重载经 modelService.updateModel
+ * 按差异编辑 text model,断点装饰随之映射)。各视图随后套用重载时不再各自移动(见 CodeEditor 的 value 同步)。
+ */
+function moveBreakpointsWithReload(nextTabs: readonly EditorTab[], prevTabs: readonly EditorTab[]): void {
+  if (reloadLineMapper === null || nextTabs === prevTabs) return;
+  let before: Map<string, EditorTab> | null = null;
+  for (let i = 0; i < nextTabs.length; i++) {
+    const tab = nextTabs[i]!;
+    if (tab.reloadEpoch === undefined || prevTabs[i] === tab) continue;
+    // 通常顺序不变:按下标对上;对不上(增删 / 重排)再按 id 找
+    let old = prevTabs[i]?.id === tab.id ? prevTabs[i] : undefined;
+    if (old === undefined) {
+      before ??= new Map(prevTabs.map((t) => [t.id, t]));
+      old = before.get(tab.id);
+    }
+    if (old === undefined || old.reloadEpoch === tab.reloadEpoch || old.filePath !== tab.filePath) continue;
+    if (!canSetBreakpointsIn(tab.filePath)) continue;
+    if (allBreakpointLinesForTab(useDebugStore.getState(), tab).size === 0) continue;
+    moveBreakpointsInTab(tab, reloadLineMapper(old.content, tab.content));
+  }
 }
 
 let unsubscribeDebug: (() => void) | null = null;
@@ -103,25 +183,28 @@ function syncDebugDecorations(): void {
       ? undefined
       : debugState.sessions.get(debugState.activeSessionId);
 
-  for (const [tabId, view] of editorState.viewRefs) {
+  for (const tabId of editorState.viewRefs.keys()) {
     const tab = findEditorFileTabById(editorState.tabs, tabId);
-    if (tab === null || isMarkdownPath(tab.filePath)) {
-      clearView(view);
-      continue;
-    }
-
+    const markdown = tab === null || isMarkdownPath(tab.filePath);
     // 断点 / 帧路径通常是调用方拼写(main 已换回),但 agent 也可能直接用真实路径设断点:filePath / realPath 任一命中。
-    applyDecorations(
-      view,
-      breakpointLinesForTab(debugState, tab),
-      execLineForTab(activeSession, tab),
-    );
+    const breakpointLines = markdown ? NO_BREAKPOINT_LINES : breakpointLinesForTab(debugState, tab);
+    const execLine = markdown ? null : execLineForTab(activeSession, tab);
+    // 同一文件开在多个编辑器组:每组一个视图,都要装饰(viewRefs 只指向最近登记的那个)
+    for (const view of viewsOfTab(editorState, tabId)) applyDecorations(view, breakpointLines, execLine);
   }
 }
 
+function viewsOfTab(editorState: ReturnType<typeof useEditorStore.getState>, tabId: string): EditorView[] {
+  const views = liveEditorViewsOf(tabId).map((live) => live.view);
+  const latest = editorState.viewRefs.get(tabId);
+  if (latest !== undefined && !views.includes(latest)) views.push(latest);
+  return views;
+}
+
 function clearAllViews(): void {
-  for (const view of useEditorStore.getState().viewRefs.values()) {
-    clearView(view);
+  const editorState = useEditorStore.getState();
+  for (const tabId of editorState.viewRefs.keys()) {
+    for (const view of viewsOfTab(editorState, tabId)) clearView(view);
   }
 }
 
@@ -175,6 +258,8 @@ export function startDebugDecorationSync(): () => void {
       if (debugDecorationInputsChanged(next, prev)) syncDebugDecorations();
     });
     unsubscribeEditor = useEditorStore.subscribe((next, prev) => {
+      // 磁盘重载(干净 tab 的重载不 bump chromeVersion):先移动断点(改 debug store → 由上面的订阅推到各视图)
+      moveBreakpointsWithReload(next.tabs, prev.tabs);
       if (editorDecorationInputsChanged(next, prev)) syncDebugDecorations();
     });
     syncDebugDecorations();

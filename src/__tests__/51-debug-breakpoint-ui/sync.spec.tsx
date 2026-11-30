@@ -145,12 +145,21 @@ describe('topic51 Op6 · debug decoration sync', () => {
       changes: { from: 0, to: view.state.doc.length, insert: 'ONE\nTWO\nTHREE\nFOUR\n' },
     });
     expect(view.dom.querySelectorAll('.cm-debug-breakpoint-marker')).toHaveLength(1);
-    // 行号是事实来源:在断点上方插入一行,红点仍在第 2 行(不随文本漂移)
+    // 视图自己不映射行号,store 是唯一来源:断点随文本移动在 store 里只做一次(发起编辑的视图 / 磁盘重载,见
+    // debug-user-controls/breakpoint-tracking.spec.tsx),再推回各视图。没经过那里的修改(如同一文档别的组套来的修改,
+    // 移动已由发起方做过)不让红点各自再漂一次。
     view.dispatch({ changes: { from: 0, insert: 'ZERO\n' } });
     const marker = view.dom.querySelector('.cm-debug-breakpoint-marker')!;
     const gutterElements = Array.from(marker.closest('.cm-gutter')!.querySelectorAll('.cm-gutterElement'));
     const withMarker = gutterElements.filter((el) => el.querySelector('.cm-debug-breakpoint-marker'));
     expect(withMarker).toHaveLength(1);
+    // store 里移动后(第 2 行 → 第 3 行)红点跟着到新行
+    useDebugStore.setState({
+      sessions: new Map([
+        ['s1', session('s1', { breakpoints: [{ file: '/repo/a.ts', line: 3, verified: true }] })],
+      ]),
+    });
+    expect(view.dom.querySelectorAll('.cm-debug-breakpoint-marker')).toHaveLength(1);
   });
 
   it('clears exec-line after continued and terminated events remove stopped state', () => {

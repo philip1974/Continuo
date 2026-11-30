@@ -78,3 +78,31 @@
 - 调试视图是侧栏型面板(同搜索,VSCode 调试视图在侧栏):⇧⌘D / 自动打开都落在侧栏组(已有侧栏组 → 作为 tab 加进去,否则主窗
   网格最左侧),不和编辑器在同一组 —— 点调用栈帧打开文件时调试视图不会被盖住。
 - 多次快速停下只定位最新一停:旧停的栈帧到达时已不是当前停点即跳过;继续运行后到达的不定位。
+
+## 4. 断点随文本移动 / 文件删除(`breakpoint-tracking.spec.tsx`、`debug-service-user-controls.spec.ts`、`file-changes-wiring.spec.ts`)
+
+对照 VSCode `breakpointEditorContribution.ts`(`createBreakpointDecorations` / `onModelDecorationsChanged`)与 `debugService.ts`
+(`updateBreakpoints(uri, data, sendOnResourceSaved=true)` / `onFileChanges`)。
+
+- 编辑时断点随文本移动:断点的位置是该行首个非空白字符(空白行为行首),`NeverGrowsWhenTypingAtEdges` —— 在它前面插入(含在行首、
+  缩进之前回车)把断点推后;它所在的内容被删(删掉整行)→ 落到删除处所在的行;两个断点落到同一行只留一个(`sortAndDeDup`)。
+  例:在第 5 行 `add(2, 3);` 设断点,文首插入 3 行 → 断点在第 8 行(仍是 `add(2, 3);`),之后 launch 停在 `add(2, 3);`。
+- 用户断点(窗口级)与本窗口各会话的断点(红点显示的就是它们,含 agent 设的)一起移动:renderer 就地改行,并经
+  `debug:moveUserBreakpoints`(`{file, moves:[{from,to}]}`)告知 main。main:用户断点即时改行;会话里该 source 的断点按显示的行
+  (adapter 校正后的行)匹配、改行并丢掉旧的校正结果,**等文件保存**(main 目录监视收到该文件的变化)才以 `sourceModified: true`
+  下发给 adapter 并推 `breakpoints-changed`(adapter 读的是磁盘上的文件)。
+- 只移动一次:由发起编辑的那个编辑器视图做(同一文件开在多个编辑器组时,别的组套用的同一修改不再移动);磁盘重载 / 还原
+  (`reloadEpoch` 递增)按新旧内容的差异(与各视图套用重载的同一份 `documentChanges`)在 store 里移动一次,各视图随后套用重载时不各自
+  再移。多个窗口各有各的用户断点,互不回写。
+- 与 main 对齐:main 不为移动推 `user-breakpoints-changed`(发起方已改好),返回处理完后的完整列表;移动请求在途时到达的
+  `user-breakpoints-changed` 是 main 处理它之前的状态,不覆盖本地,最后一个请求的应答为准。
+- 同一文件开在多个编辑器组:每组的视图都显示红点 / 执行行,在任一组点 gutter 都能切换(此前只有最近挂载的那个视图有)。
+- 文件删除 / 改名(含所在目录被删 / 改名):用户断点删除并推 `user-breakpoints-changed`,改回原名 / 重建同名文件时不再出现
+  (VSCode `onFileChanges` 对 DELETED `removeBreakpoints`)。判定:变化涉及的文件 realpath 报 ENOENT / ENOTDIR;其它错误(无权限等)
+  不删。
+- 刻意差异 / 局限:
+  - 文件变化来自 main 现有的目录监视(打开有 tab 时的工作区根、可见的工作区外文件所在目录、资源管理器展开的目录;Linux 根 watcher
+    不递归),不像 VSCode 始终监视整个工作区:没被监视的位置上的删除不会删断点,保存后的下发也要等到有变化事件。
+  - 删除只清用户断点;会话里 agent 设在该文件上的断点不动(会话归 agent 控制)。
+  - 从未在编辑器里挂载过的 tab(启动恢复后一直在后台)磁盘重载时同样按差异移动;没有任何代码编辑器加载过时不移动(VSCode 未解析的
+    编辑器同样没有 text model)。

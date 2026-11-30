@@ -123,6 +123,7 @@ import {
   type DebugGetStackInput,
   type DebugControlInput,
   type DebugGetVariablesInput,
+  type DebugMoveUserBreakpointsInput,
   type DebugSetUserBreakpointInput,
   type DebugViewEvaluateInput,
 } from '../shared/debug-view-channels';
@@ -804,6 +805,8 @@ const api = {
       ipcRenderer.invoke(DEBUG_VIEW_CHANNELS.CONTROL, input),
     setUserBreakpoint: (input: DebugSetUserBreakpointInput): Promise<IpcResult<unknown>> =>
       ipcRenderer.invoke(DEBUG_VIEW_CHANNELS.SET_USER_BREAKPOINT, input),
+    moveUserBreakpoints: (input: DebugMoveUserBreakpointsInput): Promise<IpcResult<unknown>> =>
+      ipcRenderer.invoke(DEBUG_VIEW_CHANNELS.MOVE_USER_BREAKPOINTS, input),
     evaluate: (input: DebugViewEvaluateInput): Promise<IpcResult<unknown>> =>
       ipcRenderer.invoke(DEBUG_VIEW_CHANNELS.EVALUATE, input),
   },

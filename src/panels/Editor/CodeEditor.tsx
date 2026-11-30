@@ -63,6 +63,7 @@ import { codeMirrorContentLabel, codeMirrorPhrases, editorContentLabel } from '.
 import { useEditorGroupNumber } from './editor-group-number';
 import { debugDecorationsExtension } from './decorations/debug-decorations';
 import { breakpointGutterToggle } from './decorations/breakpoint-gutter-toggle';
+import { moveBreakpointsWithEdit } from './decorations/debug-decoration-sync';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { registerEditorRootRebind } from './editor-root-registry';
 import { rebindCodeMirrorRoots } from './codemirror-root';
@@ -624,6 +625,8 @@ export function CodeEditor({
           // 只改行尾(文本没变)不套:别的视图随 value 同步按新内容定行尾。
           if (update.docChanged) shareDocChange(tabId, groupId, update.view, prev, next, update.changes);
           onChangeRef.current(next);
+          // 该文件的断点随这次编辑移动(只在发起编辑的视图做一次;BDD: src/__tests__/debug-user-controls/breakpoint-tracking.spec.tsx)
+          if (update.docChanged) moveBreakpointsWithEdit(tabId, update.startState.doc, update.changes, update.state.doc);
         }
         suppressNextChange.current = false;
         // 选区变化 → 会话快照的视图状态可能变了(关窗 / 退出时重取;BDD: src/__tests__/editor-state-restart/)

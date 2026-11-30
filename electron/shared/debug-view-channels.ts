@@ -4,6 +4,7 @@ import type {
   debugEvaluateInputSchema as debugViewEvaluateInputSchema,
   debugGetStackInputSchema,
   debugGetVariablesInputSchema,
+  debugMoveUserBreakpointsInputSchema,
   debugSetUserBreakpointInputSchema,
 } from './debug-view-schema';
 
@@ -17,6 +18,12 @@ export const DEBUG_VIEW_CHANNELS = {
   CONTROL: 'debug:control',
   /** 编辑器 gutter 切换断点:窗口级用户断点(存到下次 launch)+ 同步到本窗口的全部会话。 */
   SET_USER_BREAKPOINT: 'debug:setUserBreakpoint',
+  /**
+   * 编辑器里的编辑让该文件的断点随文本移动(VSCode breakpointEditorContribution.onModelDecorationsChanged →
+   * debugService.updateBreakpoints(uri, data, sendOnResourceSaved=true)):用户断点即时改行;各会话的断点改行后等文件保存再下发。
+   * 返回本窗口用户断点的完整列表。
+   */
+  MOVE_USER_BREAKPOINTS: 'debug:moveUserBreakpoints',
   /** 调试控制台求值(DAP evaluate context=repl)。 */
   EVALUATE: 'debug:evaluate',
 } as const;
@@ -45,6 +52,8 @@ export const DEBUG_OUTPUT_BYTES_MAX = 2 * 1024 * 1024;
 export const DEBUG_VIEW_OUTPUT_ENTRIES_MAX = 1000;
 /** 窗口级用户断点上限(同 subscribe 快照的断点上限)。 */
 export const DEBUG_USER_BREAKPOINTS_MAX = 1000;
+/** 一次「断点随文本移动」最多带的 旧行 → 新行 条数(同一文件里不同的断点行)。 */
+export const DEBUG_BREAKPOINT_MOVES_MAX = 10_000;
 
 /** 用户在编辑器 gutter 设的断点(窗口级,存到下次 launch;file 为编辑器 tab 路径)。 */
 export interface DebugUserBreakpoint {
@@ -188,6 +197,7 @@ export type DebugGetStackInput = z.infer<typeof debugGetStackInputSchema>;
 export type DebugGetVariablesInput = z.infer<typeof debugGetVariablesInputSchema>;
 export type DebugControlInput = z.infer<typeof debugControlInputSchema>;
 export type DebugSetUserBreakpointInput = z.infer<typeof debugSetUserBreakpointInputSchema>;
+export type DebugMoveUserBreakpointsInput = z.infer<typeof debugMoveUserBreakpointsInputSchema>;
 export type DebugViewEvaluateInput = z.infer<typeof debugViewEvaluateInputSchema>;
 
 /**

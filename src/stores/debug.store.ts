@@ -3,6 +3,7 @@ import { asRecord } from '../../electron/shared/as-record';
 import { coApi } from '@/lib/co-api';
 import {
   capGroupsNewestFirst,
+  DEBUG_BREAKPOINT_MOVES_MAX,
   DEBUG_USER_BREAKPOINTS_MAX,
   DEBUG_VIEW_OUTPUT_ENTRIES_MAX,
   DEBUG_VIEW_SNAPSHOT_BREAKPOINTS_MAX,
@@ -104,6 +105,11 @@ type DebugState = {
   control: (sessionId: string, action: DebugControlAction) => Promise<void>;
   /** 编辑器 gutter:设置 / 删除 file 第 line 行的断点(窗口级用户断点 + 同步到本窗口会话);失败提示,不抛。 */
   setBreakpointAt: (file: string, line: number, enabled: boolean) => Promise<void>;
+  /**
+   * 编辑器里的编辑让 file 的断点随文本移动(moves:旧行 → 新行;matches:断点路径是否指这个文件)。用户断点与各会话的断点
+   * 就地改行(落到同一行的去重),并告知 main(见 DebugService.moveUserBreakpoints);失败提示,不抛。
+   */
+  moveBreakpointLines: (file: string, matches: (path: string) => boolean, moves: ReadonlyMap<number, number>) => void;
   /** 调试控制台求值:输入与结果都追加到该会话的控制台;停住时在首帧求值。 */
   evaluate: (sessionId: string, expression: string) => Promise<void>;
   /** 清除控制台(VSCode「清除控制台」):sessionId = 该会话的控制台;null = 刚结束的会话留下的控制台。 */
@@ -120,6 +126,22 @@ const EMPTY_DEBUG_SESSIONS = new Map<string, DebugSessionShadow>();
 let unsubscribeDebugEvents: (() => void) | null = null;
 /** 同步代际:resetDebugStoreForTest 之后迟到的 subscribe 快照不写回。 */
 const debugSyncGuard = createLatestGuard();
+/**
+ * 在途的「断点随文本移动」请求(moveBreakpointLines)。期间到达的 user-breakpoints-changed 是 main 处理这些请求之前的
+ * 状态,不覆盖本地已改好的列表;最后一个请求的应答(main 处理完它之后的完整列表)为准。generation 随 reset 作废迟到的应答。
+ */
+const breakpointMoves = { pending: 0, generation: 0 };
+
+/** 同一文件同一行只留一个(保留先出现的;main 同规则)。 */
+function dedupeBreakpointLines<T extends { readonly file: string; readonly line: number }>(list: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return list.filter((bp) => {
+    const key = `${bp.line}:${bp.file}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 function emptySession(id: string): DebugSessionShadow {
   return {
@@ -472,7 +494,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
 
   ingestEvent: async (event) => {
     if (event.type === 'user-breakpoints-changed') {
-      set({ userBreakpoints: event.breakpoints });
+      if (breakpointMoves.pending === 0) set({ userBreakpoints: event.breakpoints });
       return;
     }
 
@@ -630,6 +652,48 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     } catch (err) {
       notifyThrownError(err);
     }
+  },
+
+  moveBreakpointLines: (file, matches, moves) => {
+    if (moves.size === 0) return;
+    const move = <T extends { readonly file: string; readonly line: number }>(list: readonly T[]): readonly T[] => {
+      if (!list.some((bp) => matches(bp.file) && moves.has(bp.line))) return list;
+      return dedupeBreakpointLines(
+        list.map((bp) => {
+          const to = matches(bp.file) ? moves.get(bp.line) : undefined;
+          return to === undefined ? bp : { ...bp, line: to };
+        }),
+      );
+    };
+    set((state) => {
+      let sessions: Map<string, DebugSessionShadow> | null = null;
+      for (const [id, session] of state.sessions) {
+        const breakpoints = move(session.breakpoints);
+        if (breakpoints === session.breakpoints) continue;
+        sessions ??= new Map(state.sessions);
+        sessions.set(id, { ...session, breakpoints });
+      }
+      return { userBreakpoints: move(state.userBreakpoints), ...(sessions ? { sessions } : {}) };
+    });
+    const generation = breakpointMoves.generation;
+    breakpointMoves.pending += 1;
+    const settle = (): boolean => {
+      if (generation !== breakpointMoves.generation) return false;
+      breakpointMoves.pending -= 1;
+      return breakpointMoves.pending === 0;
+    };
+    const payload = [...moves].slice(0, DEBUG_BREAKPOINT_MOVES_MAX).map(([from, to]) => ({ from, to }));
+    void coApi.debug.moveUserBreakpoints({ file, moves: payload }).then(
+      (result) => {
+        const last = settle();
+        if (!result.ok) notifyFailure(result);
+        else if (last) set({ userBreakpoints: asUserBreakpoints(result.data) });
+      },
+      (err: unknown) => {
+        settle();
+        notifyThrownError(err);
+      },
+    );
   },
 
   evaluate: async (sessionId, expression) => {
@@ -864,6 +928,8 @@ export function resetDebugStoreForTest(): void {
   unsubscribeDebugEvents?.();
   unsubscribeDebugEvents = null;
   debugSyncGuard.begin(); // 作废在途的 subscribe 快照
+  breakpointMoves.pending = 0;
+  breakpointMoves.generation += 1;
   useDebugStore.setState({
     sessions: EMPTY_DEBUG_SESSIONS,
     activeSessionId: null,

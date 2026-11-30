@@ -8,7 +8,7 @@
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { useDebugStore } from '@/stores/debug.store';
-import { useEditorStore } from '@/stores/editor.store';
+import { liveEditorViewsOf, useEditorStore } from '@/stores/editor.store';
 import { canSetBreakpointsIn } from '../../../../electron/shared/debug-view-channels';
 import { findEditorFileTabById } from '../editor-tab-lookup';
 import { breakpointLinesForTab } from './debug-decoration-sync';
@@ -16,9 +16,10 @@ import { breakpointLinesForTab } from './debug-decoration-sync';
 /** 该 view 所属 tab 的第 line 行切换断点;不是文件 tab / 不能设断点的文件 → 无操作。 */
 export function toggleBreakpointInView(view: EditorView, line: number): void {
   const editor = useEditorStore.getState();
+  // 同一文件开在多个编辑器组时各组一个视图,viewRefs 只指向最近登记的那个:按各 tab 挂着的全部视图找
   let tabId: string | null = null;
-  for (const [id, ref] of editor.viewRefs) {
-    if (ref === view) tabId = id;
+  for (const id of editor.viewRefs.keys()) {
+    if (editor.viewRefs.get(id) === view || liveEditorViewsOf(id).some((live) => live.view === view)) tabId = id;
   }
   const tab = tabId === null ? null : findEditorFileTabById(editor.tabs, tabId);
   if (!tab || !canSetBreakpointsIn(tab.filePath)) return;

@@ -1,13 +1,16 @@
 import {
+  ChangeSet,
   RangeSet,
   RangeSetBuilder,
   StateEffect,
   StateField,
+  Text,
   type Extension,
 } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, GutterMarker, gutter } from '@codemirror/view';
 import { tWithFallback } from '@/i18n';
-import { provideDebugDecorationsApplier } from './debug-decoration-sync';
+import { documentChanges } from '../minimal-change';
+import { mapBreakpointLine, provideDebugDecorationsApplier } from './debug-decoration-sync';
 
 export type DebugDecorationsState = {
   breakpointLines: readonly number[];
@@ -92,8 +95,9 @@ function createExecLineDecorations(state: EditorView['state'], lineNumber: numbe
 }
 
 // 两个 field 都把「行号」(store 里的事实来源)和据此算出的装饰一起存。文档一变就按行号重建,而不是让
-// CodeMirror 把旧装饰随文本映射:外部改盘 reload 是整篇替换,映射后装饰全空;在断点上方增删行时,映射会让
-// 红点跟着文本漂移、与 store 的行号脱节。重建发生在同一个事务里,不依赖之后是否还有 store 通知。
+// CodeMirror 把旧装饰随文本映射:同一文档有多个视图(各编辑器组)时各自映射会与 store 脱节。断点随文本移动(VSCode
+// 断点装饰随编辑映射并回写断点)在 store 里做一次:发起编辑的视图经 moveBreakpointsWithEdit、磁盘重载经
+// debug-decoration-sync 按新旧内容差异,改完 store 再按新行号推回各视图(同一调用栈内,不留旧位置的一帧)。
 const breakpointLinesField = StateField.define<readonly number[]>({
   create: () => [],
   update(value, transaction) {
@@ -228,5 +232,19 @@ export function setDebugDecorations(view: EditorView, state: DebugDecorationsSta
   });
 }
 
+/** 磁盘重载 prev → next(按差异,与各视图套用重载的同一份 documentChanges)时断点行的去向。 */
+function reloadLineMapper(prev: string, next: string): (line: number) => number {
+  const before = toLf(prev);
+  const after = toLf(next);
+  const changes = ChangeSet.of(documentChanges(before, after), before.length);
+  const startDoc = Text.of(before.split('\n'));
+  const doc = Text.of(after.split('\n'));
+  return (line) => mapBreakpointLine(startDoc, changes, doc, line);
+}
+
+function toLf(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
 // perf E5:向随 EditorPanel 静态加载的同步模块注册实现(同步模块不得静态 import 本模块)。
-provideDebugDecorationsApplier(setDebugDecorations);
+provideDebugDecorationsApplier(setDebugDecorations, reloadLineMapper);

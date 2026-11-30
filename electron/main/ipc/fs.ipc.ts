@@ -667,6 +667,22 @@ export function broadcastDirChanged(
   const base: FsDirChangedPayload = files ? { path, files } : { path };
   const payload: FsDirChangedPayload = changeOnly ? { ...base, changeOnly: true } : base;
   broadcastToWindows(FS_CHANNELS.DIR_CHANGED, () => payload, '[fs] DIR_CHANGED');
+  for (const listener of dirChangedListeners) {
+    try {
+      listener(path, files);
+    } catch (err) {
+      console.warn('[fs] dir-changed listener failed', err);
+    }
+  }
+}
+
+type DirChangedListener = (path: string, files?: readonly string[]) => void;
+const dirChangedListeners = new Set<DirChangedListener>();
+
+/** main 侧订阅与 fs:dir-changed 同源的目录变化(VSCode fileService.onDidFilesChange;调试断点据此处理删除 / 保存)。 */
+export function onDirChanged(listener: DirChangedListener): () => void {
+  dirChangedListeners.add(listener);
+  return () => dirChangedListeners.delete(listener);
 }
 
 // 生产 watch 回调入口:同 tick 内同一 changedPath(多个 recursive 祖先 watcher 重复报告)只广播一次

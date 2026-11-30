@@ -2,7 +2,7 @@
 //(焦点留在资源管理器)→ F10 单步 → F5 继续 → 调试控制台 / debug.read_output 看到 console.log → ⇧F5 停止。
 // BDD: src/__tests__/debug-user-controls/
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { explorerTreeItem, openTreeItem } from './helpers/explorer';
+import { editorTab } from './helpers/editor';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ADAPTER = path.join(REPO, 'scripts/debug-spike/.adapter/js-debug/src/dapDebugServer.js');
@@ -319,4 +320,96 @@ test('调试适配器进程被杀 → 会话结束并提示,在途 wait_for_stop
     win.getByText(/(Debug adapter process has terminated unexpectedly|调试适配器进程意外终止|디버그 어댑터 프로세스가 예기치 않게 종료)/).first(),
   ).toBeVisible({ timeout: 15_000 });
   await expect(win.getByRole('button', { name: PAUSE })).toHaveCount(0, { timeout: 15_000 });
+});
+
+// 断点随文本移动 / 文件删除(BDD: src/__tests__/debug-user-controls/ README「4」)。
+async function openWorkspaceWith(program: string): Promise<{ win: Page; ws: string; ud: string }> {
+  const base = process.env.CONTINUO_E2E_TMPDIR ?? tmpdir();
+  const ud = mkdtempSync(path.join(base, 'dbg-ud-'));
+  const ws = mkdtempSync(path.join(base, 'dbg-ws-'));
+  dirs.push(ud, ws);
+  writeFileSync(path.join(ws, 'app.js'), program);
+  seedExplorerJson(ud, { root: ws });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  await expect.poll(() => win.evaluate(() => globalThis.__continuoTest !== undefined), { timeout: 15_000 }).toBe(true);
+  await openTreeItem(win, 'app.js');
+  return { win, ws, ud };
+}
+
+async function clickGutterAt(win: Page, lineIndex: number, text: string): Promise<void> {
+  const line = win.locator('.cm-line').nth(lineIndex);
+  await expect(line).toHaveText(text);
+  const gutter = await win.locator('.cm-breakpoint-gutter').first().boundingBox();
+  const lineBox = await line.boundingBox();
+  await win.mouse.click(gutter!.x + gutter!.width / 2, lineBox!.y + lineBox!.height / 2);
+  await expect(win.locator('.cm-debug-breakpoint-marker')).toHaveCount(1);
+}
+
+/** 红点所在行的文本。 */
+const markedLineText = (win: Page) =>
+  win.evaluate(() => {
+    const marker = document.querySelector('.cm-debug-breakpoint-marker')?.getBoundingClientRect();
+    if (!marker) return null;
+    const y = marker.top + marker.height / 2;
+    return (
+      [...document.querySelectorAll('.cm-line')].find((l) => {
+        const box = l.getBoundingClientRect();
+        return y >= box.top && y <= box.bottom;
+      })?.textContent ?? null
+    );
+  });
+
+async function agentLaunch(win: Page, ud: string, program: string): Promise<{ mcp: McpClient; session_id: string }> {
+  const mcp = new McpClient(path.join(ud, 'mcp.sock'));
+  clients.push(mcp);
+  await mcp.init();
+  const launched = mcp.call<{ session_id: string }>('debug.launch', { program });
+  const grant = win.getByRole('button', { name: GRANT_SESSION });
+  await expect(grant).toBeVisible({ timeout: 15_000 });
+  await win.waitForTimeout(600); // 授权按钮防误触延迟
+  await grant.click();
+  return { mcp, session_id: (await launched).session_id };
+}
+
+test('文首插入 3 行并保存 → 断点随 add(2, 3); 移到第 9 行,launch 停在 add(2, 3);', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRAM);
+  await clickGutterAt(win, 5, 'add(2, 3);');
+
+  await win.locator('.cm-line').first().click();
+  await win.keyboard.press('Meta+ArrowUp');
+  await win.keyboard.type('const x = 1;\nconst y = 2;\nconst z = 3;\n');
+  await expect.poll(() => markedLineText(win)).toBe('add(2, 3);');
+  await win.keyboard.press('Meta+s');
+  await expect.poll(() => readFileSync(path.join(ws, 'app.js'), 'utf8').startsWith('const x = 1;')).toBe(true);
+
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  const stop = await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
+  expect(stop.reason).toBe('breakpoint');
+  await expect(win.locator('.cm-debug-exec-line')).toHaveCount(1, { timeout: 15_000 });
+  expect(await execLineText(win)).toBe('add(2, 3);');
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+test('断点所在文件被外部删除后重建同名文件 → 断点不复活,launch 不再停下', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRAM);
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  // 改一处(断点之后)让 tab 变脏:删除后 tab 留着并标「已删除」,据此知道删除事件已处理
+  await win.locator('.cm-line').last().click();
+  await win.keyboard.type('// edited');
+  rmSync(path.join(ws, 'app.js'));
+  await expect(editorTab(win, /app\.js/)).toContainText(/[(（](Deleted|已删除|삭제됨)[)）]/, { timeout: 15_000 });
+  writeFileSync(path.join(ws, 'app.js'), PROGRAM);
+
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  // 没有断点:程序跑完,wait_for_stop 以会话结束报错(MCP 工具错误以 JSON-RPC error 返回)
+  const result = await mcp.rpc('tools/call', { name: 'debug.wait_for_stop', arguments: { session_id, timeout_ms: 30_000 } });
+  expect(JSON.stringify(result)).not.toContain('"reason');
+  expect(JSON.stringify(result)).toMatch(/error/i);
 });

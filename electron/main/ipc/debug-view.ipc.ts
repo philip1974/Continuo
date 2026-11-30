@@ -9,6 +9,7 @@ import {
   type DebugControlInput,
   type DebugGetStackInput,
   type DebugGetVariablesInput,
+  type DebugMoveUserBreakpointsInput,
   type DebugSetUserBreakpointInput,
   type DebugViewEvaluateInput,
 } from '../../shared/debug-view-channels';
@@ -21,6 +22,7 @@ import {
   debugEvaluateInputSchema,
   debugGetStackInputSchema,
   debugGetVariablesInputSchema,
+  debugMoveUserBreakpointsInputSchema,
   debugSetUserBreakpointInputSchema,
   debugSubscribeInputSchema,
 } from '../../shared/debug-view-schema';
@@ -79,6 +81,13 @@ export function registerDebugViewIpc(service: DebugService): void {
     DEBUG_VIEW_CHANNELS.SET_USER_BREAKPOINT,
     debugSetUserBreakpointInputSchema,
     (input: DebugSetUserBreakpointInput, win) => service.setUserBreakpoint(win.id, input),
+  );
+
+  // 编辑器里的编辑让断点随文本移动(见 DebugService.moveUserBreakpoints);返回本窗口用户断点的完整列表。
+  windowScopedHandle(
+    DEBUG_VIEW_CHANNELS.MOVE_USER_BREAKPOINTS,
+    debugMoveUserBreakpointsInputSchema,
+    (input: DebugMoveUserBreakpointsInput, win) => service.moveUserBreakpoints(win.id, input),
   );
 
   // 调试控制台求值(context=repl;停住时 renderer 带首帧 id)。

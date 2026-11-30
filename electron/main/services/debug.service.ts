@@ -296,6 +296,11 @@ interface RuntimeDebugSession {
    */
   readonly resolvedSources: Map<string, string>;
   /**
+   * 断点随编辑器里的编辑改了行、尚未下发给 adapter 的 source(VSCode breakpointsToSendOnResourceSaved):该文件保存
+   *(onFilesChanged 收到它的变化)时再下发。
+   */
+  readonly sourcesToSendOnSave: Set<string>;
+  /**
    * 各连接上按 id 查不到记录的 breakpoint changed 事件(id → 最新的 breakpoint 体)。DapClient 在同一 chunk 里
    * 先 resolve setBreakpoints 响应、再同步分发紧随其后的事件,await 续体登记新 id 之前事件就到了;登记 id 后补上。
    * 有上限(超出丢最旧的)。
@@ -564,15 +569,41 @@ const CHILD_BREAKPOINT_SYNC_TIMEOUT_MS = 3_000;
  * 一个 source 的 DAP setBreakpoints 参数(父 session 设置与子 session 重放共用)。DAP 语义:请求里的
  * breakpoints 是**该 source 的完整断点集合**,adapter 会清掉不在其中的旧断点 —— 所以必须带上该文件的全部断点。
  */
-function setBreakpointsArgs(file: string, records: readonly BreakpointRecord[]): DapJson {
+function setBreakpointsArgs(file: string, records: readonly BreakpointRecord[], sourceModified = false): DapJson {
   return {
     source: { path: file },
     breakpoints: records.map((bp) => ({
       line: bp.line,
       ...(bp.column !== undefined ? { column: bp.column } : {}),
     })),
-    sourceModified: false,
+    sourceModified,
   };
+}
+
+/** 同一文件同一行只留一个(保留先出现的;VSCode debugModel.sortAndDeDup 按 uri:line 去重)。 */
+function dedupeUserBreakpoints(list: readonly DebugUserBreakpoint[]): DebugUserBreakpoint[] {
+  const seen = new Set<string>();
+  return list.filter((bp) => {
+    const key = `${bp.line}:${bp.file}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * dir 下这次变化(files = 变化项的名字,未知则 undefined)是否涉及 target:target 就是 dir,或在 dir 下且其第一级路径段在
+ * files 里(目录被删 / 改名时连带其下全部文件)。
+ */
+function fileChangeTouches(dir: string, files: readonly string[] | undefined, target: string): boolean {
+  if (!isSameOrInsidePath(dir, target)) return false;
+  if (files === undefined) return true;
+  const p = platform() === 'win32' ? path.win32 : path.posix;
+  const rel = p.relative(p.resolve(dir), p.resolve(target));
+  if (rel === '') return true;
+  const first = rel.split(p.sep)[0]!;
+  const fold = (name: string): string => (platform() === 'win32' ? lowerIfNeeded(name) : name);
+  return files.some((name) => fold(name) === fold(first));
 }
 
 /** breakpoint changed 事件体(DAP Breakpoint)写入该连接的回报;缺字段沿用该连接上次的回报。 */
@@ -1025,6 +1056,7 @@ export class DebugService {
       breakpointEmitOrder: new Set(),
       adapterPaths: new Map(),
       resolvedSources: new Map(),
+      sourcesToSendOnSave: new Set(),
       pendingBreakpointChanges: new Map(),
       processIdsByClient: new Map(),
       configurationDone: false,
@@ -1312,6 +1344,157 @@ export class DebugService {
     this.eventSink?.emitWindowEvent?.(ownerWindowId, {
       type: 'user-breakpoints-changed',
       breakpoints: this.userBreakpointSnapshot(ownerWindowId),
+    });
+  }
+
+  /**
+   * 编辑器里的编辑让 file 的断点随文本移动(VSCode breakpointEditorContribution.onModelDecorationsChanged →
+   * debugService.updateBreakpoints(uri, data, sendOnResourceSaved=true))。moves:该文件各断点 旧行 → 新行(编辑器按断点行
+   * 首个非空白字符随文本映射;所在行被删 → 落到删除处所在的行)。
+   * - 用户断点:即时改行(之后 launch 按新行下发);落到同一行的去重(VSCode sortAndDeDup)。不推 user-breakpoints-changed:
+   *   发起编辑的 renderer 已就地改好,返回(处理完会话之后的)完整列表供它对齐。
+   * - 本窗口存活会话里该 source 的断点(按显示的行 —— adapter 校正后的行 —— 匹配,含 agent 设的):改行、丢掉旧的回报,
+   *   等文件保存(onFilesChanged)再下发给 adapter(adapter 读的是磁盘上的文件)。
+   */
+  async moveUserBreakpoints(
+    ownerWindowId: number,
+    input: { readonly file: string; readonly moves: readonly { readonly from: number; readonly to: number }[] },
+  ): Promise<readonly DebugUserBreakpoint[]> {
+    const file = normalizeSourcePath(input.file);
+    const moves = new Map(input.moves.map((move) => [move.from, move.to]));
+    const current = this.userBreakpoints.get(ownerWindowId);
+    if (current) {
+      this.userBreakpoints.set(
+        ownerWindowId,
+        dedupeUserBreakpoints(
+          current.map((bp) => {
+            const to = bp.file === file ? moves.get(bp.line) : undefined;
+            return to === undefined ? bp : { file, line: to };
+          }),
+        ),
+      );
+    }
+    const sessions = debugSessions
+      .byOwner(ownerWindowId)
+      .filter((session) => session.state === 'active' && session.runtimeState !== 'terminated');
+    await Promise.allSettled(sessions.map((session) => this.moveSessionBreakpoints(session.id, file, moves)));
+    return this.userBreakpointSnapshot(ownerWindowId);
+  }
+
+  private moveSessionBreakpoints(sessionId: string, file: string, moves: ReadonlyMap<number, number>): Promise<void> {
+    return runSerialPerKey(this.breakpointChains, sessionId, async () => {
+      let realFile: string | undefined;
+      try {
+        realFile = await this.workspace.realpath(file);
+      } catch {
+        // 沿用该拼写此前关联的分组(同 removeBreakpoint)。
+      }
+      const runtime = this.runtimes.get(sessionId);
+      if (!runtime) return;
+      const spellingKey = sourceKey(file);
+      const source =
+        realFile !== undefined ? sourceKey(realFile) : (runtime.resolvedSources.get(spellingKey) ?? spellingKey);
+      let changed = false;
+      const lines = new Set<number>();
+      const next: BreakpointRecord[] = [];
+      for (const bp of runtime.breakpoints) {
+        if (bp.source !== source) {
+          next.push(bp);
+          continue;
+        }
+        const to = moves.get(aggregateReport(runtime, bp)?.line ?? bp.line);
+        // 改了行 = 新的断点定义:旧的回报 / id 属于旧行,不再沿用(VSCode 文件未保存时也不显示 adapter 校正的行)。
+        const record: BreakpointRecord =
+          to === undefined
+            ? bp
+            : {
+                source,
+                line: to,
+                ...(bp.column !== undefined ? { column: bp.column } : {}),
+                reportedBy: new Map(),
+                ids: new Map(),
+              };
+        if (record !== bp) changed = true;
+        if (lines.has(record.line)) {
+          changed = true;
+          continue;
+        }
+        lines.add(record.line);
+        next.push(record);
+      }
+      if (!changed) return;
+      runtime.breakpoints.splice(0, runtime.breakpoints.length, ...next);
+      runtime.sourcesToSendOnSave.add(source);
+    });
+  }
+
+  /**
+   * 文件变化(main 的目录监视,与 renderer 的 fs:dir-changed 同源;VSCode debugService.onFileChanges):
+   * - 用户断点所在的文件已不在(删除 / 改名 / 所在目录被删或改名)→ 删掉这些用户断点、推 user-breakpoints-changed
+   *  (VSCode 对 DELETED 的 removeBreakpoints;改名回原名 / 重建同名文件时不再出现)。
+   * - 断点随编辑改了行、等保存的 source 有变化且文件还在(保存)→ 把该 source 的断点下发给会话(sourceModified)并推快照。
+   */
+  async onFilesChanged(dir: string, files?: readonly string[]): Promise<void> {
+    const candidates = new Set<string>();
+    for (const list of this.userBreakpoints.values()) {
+      for (const bp of list) if (fileChangeTouches(dir, files, bp.file)) candidates.add(bp.file);
+    }
+    const resends: Array<{ sessionId: string; source: string; file: string }> = [];
+    for (const [sessionId, runtime] of this.runtimes) {
+      for (const source of runtime.sourcesToSendOnSave) {
+        const file = runtime.sourcePaths.get(source) ?? source;
+        const real = runtime.adapterPaths.get(source);
+        if (fileChangeTouches(dir, files, file) || (real !== undefined && fileChangeTouches(dir, files, real))) {
+          resends.push({ sessionId, source, file });
+          candidates.add(file);
+        }
+      }
+    }
+    if (candidates.size === 0) return;
+    const missing = new Set<string>();
+    await Promise.all(
+      [...candidates].map(async (file) => {
+        if (await this.fileIsGone(file)) missing.add(file);
+      }),
+    );
+    for (const [ownerWindowId, list] of [...this.userBreakpoints]) {
+      const next = list.filter((bp) => !missing.has(bp.file));
+      if (next.length === list.length) continue;
+      if (next.length === 0) this.userBreakpoints.delete(ownerWindowId);
+      else this.userBreakpoints.set(ownerWindowId, next);
+      this.emitUserBreakpoints(ownerWindowId);
+    }
+    await Promise.allSettled(
+      resends
+        .filter((resend) => !missing.has(resend.file))
+        .map((resend) => this.sendModifiedSource(resend.sessionId, resend.source)),
+    );
+  }
+
+  /** 文件已不存在(ENOENT / ENOTDIR);其它错误(无权限等)不算。 */
+  private async fileIsGone(file: string): Promise<boolean> {
+    try {
+      await this.workspace.realpath(file);
+      return false;
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code;
+      return code === 'ENOENT' || code === 'ENOTDIR';
+    }
+  }
+
+  private sendModifiedSource(sessionId: string, source: string): Promise<void> {
+    return runSerialPerKey(this.breakpointChains, sessionId, async () => {
+      const runtime = this.runtimes.get(sessionId);
+      if (!runtime || runtime.endedMessage !== undefined || !runtime.sourcesToSendOnSave.delete(source)) return;
+      const records = runtime.breakpoints.filter((bp) => bp.source === source);
+      const args = setBreakpointsArgs(runtime.adapterPaths.get(source) ?? source, records, true);
+      await Promise.allSettled([
+        this.sendBreakpointsTo(runtime, runtime.parentClient, args, records),
+        ...runtime.childClients.map((child) =>
+          this.sendBreakpointsTo(runtime, child, args, records, CHILD_BREAKPOINT_SYNC_TIMEOUT_MS),
+        ),
+      ]);
+      this.emitBreakpointSnapshot(sessionId, runtime, source);
     });
   }
 

@@ -171,7 +171,7 @@ import {
   type DirtyCloseChoice,
   type DirtyState,
 } from './dirty-close-confirm';
-import { checkWindowRootPresence, configureSaveRecovery, releaseFsWatchersForWindow } from './ipc/fs.ipc';
+import { checkWindowRootPresence, configureSaveRecovery, onDirChanged, releaseFsWatchersForWindow } from './ipc/fs.ipc';
 import { cleanupAllShellExecs, openExternalIfAllowed } from './services/shell.service';
 import { cleanupAllShellStreams } from './services/plugin-shell-stream.service';
 import { MAX_EXTERNAL_URL_LEN } from './../shared/url-limits';
@@ -297,6 +297,10 @@ debugService.setEventSink({
 });
 
 registerDebugViewIpc(debugService);
+// 文件删除 / 改名 / 保存 → 用户断点删除、改了行的断点在保存后下发(VSCode debugService.onFileChanges)。
+onDirChanged((dir, files) => {
+  void debugService.onFilesChanged(dir, files).catch((err: unknown) => console.warn('[debug] file change handling failed', err));
+});
 
 ipcMain.on(WINDOW_ID_CHANNEL, (event: IpcMainEvent) => {
   // 与 layout:flush-ack / plugin-mcp INVOKE_REPLY 对齐:不受信 frame

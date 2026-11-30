@@ -457,11 +457,13 @@
 
 - [`background-open.spec.ts`](./debug-user-controls/background-open.spec.ts)
 - [`breakpoint-gutter.spec.tsx`](./debug-user-controls/breakpoint-gutter.spec.tsx)
+- [`breakpoint-tracking.spec.tsx`](./debug-user-controls/breakpoint-tracking.spec.tsx)
 - [`debug-auto-reveal.spec.ts`](./debug-user-controls/debug-auto-reveal.spec.ts)
 - [`debug-console.spec.tsx`](./debug-user-controls/debug-console.spec.tsx)
 - [`debug-ipc-and-mcp.spec.ts`](./debug-user-controls/debug-ipc-and-mcp.spec.ts)
 - [`debug-service-user-controls.spec.ts`](./debug-user-controls/debug-service-user-controls.spec.ts)
 - [`debug-toolbar-keys.spec.tsx`](./debug-user-controls/debug-toolbar-keys.spec.tsx)
+- [`file-changes-wiring.spec.ts`](./debug-user-controls/file-changes-wiring.spec.ts)
 
 ## [装饰层契约 (M4)](./decor-contracts/README.md) `[contract]`
 

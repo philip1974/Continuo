@@ -81,7 +81,7 @@ const PROCESS_OPS = {
   terminateProcessGroup: async () => [],
 };
 
-function setup() {
+function setup(realpath: (p: string) => Promise<string> = async (p) => p) {
   const clients: FakeClient[] = [];
   const service = new DebugService({
     createDapClient: () => {
@@ -90,7 +90,7 @@ function setup() {
       return client;
     },
     processOps: PROCESS_OPS,
-    workspace: { getWorkspaceRoot: () => '/', realpath: async (p) => p },
+    workspace: { getWorkspaceRoot: () => '/', realpath },
     resolveNodeRuntime: async () => '/usr/bin/node',
   });
   const sessionEvents: Array<{ win: number; event: DebugViewEvent }> = [];
@@ -235,6 +235,119 @@ describe('窗口级用户断点(编辑器 gutter)', () => {
     await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
     await service.killByOwner(7, 'window-closed');
     expect(service.userBreakpointSnapshot(7)).toEqual([]);
+  });
+});
+
+describe('断点随文本移动(VSCode updateBreakpoints,sendOnResourceSaved)', () => {
+  it('用户断点即时改行(同行去重),返回完整列表、不推事件;下一个 launch 按新行下发', async () => {
+    const { service, windowEvents, launch } = setup();
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 5, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 8, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/lib.js', line: 5, enabled: true });
+    windowEvents.length = 0;
+    await expect(
+      service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 8 }, { from: 8, to: 9 }] }),
+    ).resolves.toEqual([
+      { file: '/repo/app.js', line: 8 },
+      { file: '/repo/app.js', line: 9 },
+      { file: '/repo/lib.js', line: 5 },
+    ]);
+    // 落到同一行 → 只留一个
+    await expect(service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 9, to: 8 }] })).resolves.toEqual([
+      { file: '/repo/app.js', line: 8 },
+      { file: '/repo/lib.js', line: 5 },
+    ]);
+    expect(windowEvents).toEqual([]);
+    const { client } = await launch(7);
+    const sent = client.requests.filter((r) => r.command === 'setBreakpoints').map((r) => r.args);
+    expect(sent).toContainEqual(expect.objectContaining({ source: { path: '/repo/app.js' }, breakpoints: [{ line: 8 }] }));
+  });
+
+  it('存活会话:按显示的行(adapter 校正后)改行,不立即下发;文件保存(有变化)后以 sourceModified 下发并推快照', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    client.adjustLine = (line) => (line === 4 ? 5 : line);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 4, enabled: true }); // 显示在第 5 行
+    await service.setBreakpoints(sessionId, { file: '/repo/app.js', line: 9 }); // agent 设的
+    client.requests.length = 0;
+    sessionEvents.length = 0;
+    client.adjustLine = (line) => line;
+
+    await service.moveUserBreakpoints(7, { file: '/repo/app.js', moves: [{ from: 5, to: 8 }, { from: 9, to: 12 }] });
+    expect(client.commands()).not.toContain('setBreakpoints');
+    expect(sessionEvents).toEqual([]);
+    // 重载后的快照显示改过的行
+    expect(service.viewSnapshot(7)[0]?.breakpointsBySource[0]?.breakpoints).toEqual([
+      expect.objectContaining({ file: '/repo/app.js', line: 8 }),
+      expect.objectContaining({ file: '/repo/app.js', line: 12 }),
+    ]);
+
+    // 别的文件变化不触发
+    await service.onFilesChanged('/repo', ['other.js']);
+    expect(client.commands()).not.toContain('setBreakpoints');
+
+    await service.onFilesChanged('/repo', ['app.js']);
+    expect(client.requests.filter((r) => r.command === 'setBreakpoints').map((r) => r.args)).toEqual([
+      { source: { path: '/repo/app.js' }, breakpoints: [{ line: 8 }, { line: 12 }], sourceModified: true },
+    ]);
+    expect(sessionEvents.at(-1)?.event).toMatchObject({
+      type: 'breakpoints-changed',
+      breakpoints: [{ line: 8 }, { line: 12 }],
+    });
+    // 已下发:之后的变化不再重发
+    client.requests.length = 0;
+    await service.onFilesChanged('/repo', ['app.js']);
+    expect(client.commands()).not.toContain('setBreakpoints');
+  });
+});
+
+describe('文件删除 / 改名(VSCode onFileChanges 对 DELETED 删除断点)', () => {
+  const gone = new Set<string>();
+  const realpath = async (p: string): Promise<string> => {
+    if ([...gone].some((g) => p === g || p.startsWith(`${g}/`))) {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    }
+    return p;
+  };
+  afterEach(() => gone.clear());
+
+  it('断点所在文件不在了 → 删掉这些用户断点并推 user-breakpoints-changed;改回原名 / 重建同名文件也不复活', async () => {
+    const { service, windowEvents } = setup(realpath);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/lib.js', line: 1, enabled: true });
+    windowEvents.length = 0;
+    gone.add('/repo/app.js');
+    await service.onFilesChanged('/repo', ['app.js']);
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/lib.js', line: 1 }]);
+    expect(windowEvents).toEqual([
+      { win: 7, event: { type: 'user-breakpoints-changed', breakpoints: [{ file: '/repo/lib.js', line: 1 }] } },
+    ]);
+    gone.clear(); // 改回原名
+    await service.onFilesChanged('/repo', ['app.js']);
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/lib.js', line: 1 }]);
+  });
+
+  it('所在目录被删 / 改名 → 连带其下文件的断点;其它错误(无权限等)不删', async () => {
+    const { service } = setup(async (p) => {
+      if (p.startsWith('/repo/locked/')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return realpath(p);
+    });
+    await service.setUserBreakpoint(7, { file: '/repo/src/a.js', line: 1, enabled: true });
+    await service.setUserBreakpoint(8, { file: '/repo/src/deep/b.ts', line: 2, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/locked/c.js', line: 3, enabled: true });
+    gone.add('/repo/src');
+    await service.onFilesChanged('/repo', ['src', 'locked']);
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/locked/c.js', line: 3 }]);
+    expect(service.userBreakpointSnapshot(8)).toEqual([]);
+  });
+
+  it('文件还在(保存 / 内容变化)不删', async () => {
+    const { service, windowEvents } = setup(realpath);
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
+    windowEvents.length = 0;
+    await service.onFilesChanged('/repo');
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 3 }]);
+    expect(windowEvents).toEqual([]);
   });
 });
 

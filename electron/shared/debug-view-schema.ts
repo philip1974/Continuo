@@ -3,7 +3,7 @@
 
 import { z } from 'zod';
 import { sessionIdSchema } from './mcp-debug-schemas';
-import { DEBUG_CONTROL_ACTIONS } from './debug-view-channels';
+import { DEBUG_BREAKPOINT_MOVES_MAX, DEBUG_CONTROL_ACTIONS } from './debug-view-channels';
 
 export const debugSubscribeInputSchema = z.object({}).strict();
 
@@ -29,6 +29,17 @@ export const debugSetUserBreakpointInputSchema = z
     file: z.string().min(1).max(4096),
     line: z.number().int().min(1),
     enabled: z.boolean(),
+  })
+  .strict();
+
+// 编辑器里的编辑让该文件的断点随文本移动(VSCode updateBreakpoints):各断点的 旧行 → 新行(from 互不相同)。
+export const debugMoveUserBreakpointsInputSchema = z
+  .object({
+    file: z.string().min(1).max(4096),
+    moves: z
+      .array(z.object({ from: z.number().int().min(1), to: z.number().int().min(1) }).strict())
+      .min(1)
+      .max(DEBUG_BREAKPOINT_MOVES_MAX),
   })
   .strict();
 
