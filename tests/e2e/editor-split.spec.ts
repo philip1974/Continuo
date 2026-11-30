@@ -103,6 +103,55 @@ test('⌘\\ 拆分:两组显示同一文件,一处编辑另一处同步;⌘1 / �
   await expect(group(win, 0).locator('.cm-content')).toContainText('// typed in group 2');
 });
 
+// 第八十九轮审计 B 组 #2:同一文件两组,撤销 / 重做按组独立 —— 另一组同步来的修改不进本组撤销栈,本组 ⌘Z 只撤本组的输入,
+// 不会把另一组刚撤掉的修改加回来(VSCode 两组共享 text model 的撤销栈;Continuo 每组独立,但撤销 ≠ 别组的重做)。
+test('两组编辑同一文件:左组 ⌘Z 撤左组的 A、右组 ⌘Z 撤右组的 B,右组再 ⌘Z 不把 A 加回来;⌘⇧Z 各自重做', async () => {
+  test.setTimeout(90_000);
+  const win = await launch(workspace());
+  await openAndSplit(win);
+  const base = 'export const a = 1;\n';
+  const docOf = (i: number) =>
+    group(win, i)
+      .locator('.cm-content')
+      .evaluate((el) => (el as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view.state.doc.toString());
+  const both = async (text: string) => {
+    await expect.poll(() => docOf(0)).toBe(text);
+    await expect.poll(() => docOf(1)).toBe(text);
+  };
+  const redo = process.platform === 'win32' ? 'Control+y' : 'ControlOrMeta+Shift+z';
+  await win.keyboard.press('ControlOrMeta+1');
+  await expect.poll(() => focusedGroupIndex(win)).toBe(0);
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.type('A');
+  await both(`A${base}`);
+  await win.keyboard.press('ControlOrMeta+2');
+  await expect.poll(() => focusedGroupIndex(win)).toBe(1);
+  await win.keyboard.press('ControlOrMeta+End');
+  await win.keyboard.type('B');
+  await both(`A${base}B`);
+
+  await win.keyboard.press('ControlOrMeta+1');
+  await expect.poll(() => focusedGroupIndex(win)).toBe(0);
+  await win.keyboard.press('ControlOrMeta+z');
+  await both(`${base}B`);
+  await win.keyboard.press('ControlOrMeta+2');
+  await expect.poll(() => focusedGroupIndex(win)).toBe(1);
+  await win.keyboard.press('ControlOrMeta+z');
+  await both(base);
+  // 右组没有更早的本组输入:再撤什么也不变(修复前这里会把左组撤掉的 A / B 交替加回来)
+  await win.keyboard.press('ControlOrMeta+z');
+  await win.waitForTimeout(300);
+  await both(base);
+  await win.keyboard.press('ControlOrMeta+1');
+  await expect.poll(() => focusedGroupIndex(win)).toBe(0);
+  await win.keyboard.press(redo);
+  await both(`A${base}`);
+  await win.keyboard.press('ControlOrMeta+2');
+  await expect.poll(() => focusedGroupIndex(win)).toBe(1);
+  await win.keyboard.press(redo);
+  await both(`A${base}B`);
+});
+
 // dock 标题「编辑器 N」按组位置编号(同 ⌘1/2/3),不按组 id:关掉中间组再拆分时新组复用 id `editor:2`、位置却在第三
 test('关掉中间组再拆分 → dock 标题按位置重新编号「编辑器 | 编辑器 2 | 编辑器 3」,⌘2 聚焦「编辑器 2」', async () => {
   test.setTimeout(90_000);

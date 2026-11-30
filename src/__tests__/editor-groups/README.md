@@ -41,7 +41,9 @@
 
 - **CodeMirror**:各组各自一个 `EditorView`,文本源是 store 里同一份 `content`。A 组输入 → `updateContent` → B 组
   `CodeEditor` 的 value 同步 effect 以**最小差异**(公共前后缀之外的一段)派发到 B 的视图:B 的光标 / 选区随变化映射,
-  不跳动;B 自己的 `onChange` 被抑制,不回写。
+  不跳动;B 自己的 `onChange` 被抑制,不回写。该事务**不进 B 的撤销栈**(B 已有的撤销历史随变化映射),与 Milkdown 一侧一致:
+  在 B 撤销只撤 B 自己的输入,不会把 A 刚撤掉的修改加回来(否则撤销 = 别组的重做,重做失效)。外部进程改盘 / 还原文件
+ (`reloadEpoch` 递增,作为 prop 传给 CodeEditor)同样以最小差异套用但**进撤销栈**、自成一组(见 `editor-revert-file`)。
 - **Milkdown**:各组各自一个 Crepe 视图。B 组发现 store 内容被**别处**改了(不是自己最近上抛 / 回写的)→ 把新内容解析成
   ProseMirror 文档,只替换与当前文档不同的那一段(`findDiffStart` / `findDiffEnd`,不重挂载):B 的光标 / 选区随事务映射
   (VSCode 各编辑器保留自己的光标);该事务不进撤销栈,B 已有的撤销历史被映射过去 —— 在 B 撤销只撤 B 自己的输入
@@ -49,8 +51,8 @@
   外部进程改盘 / 还原文件(reloadEpoch 递增)同样就地套用但**进撤销栈**、自成一组(⌘Z 找回重载前的内容,见 `editor-revert-file`)。已知限制:两组几乎同时在同一 Markdown 里输入(防抖窗口内切组继续打)时,后上抛者覆盖
   (B 尚未上抛的输入被套用覆盖)。`editor-groups-milkdown-sync.spec.tsx` 用真实 Crepe 钉住。
 - 视图状态缓存(撤销历史 / 光标 / 滚动)按文档 id 共享;拆分时先把源视图的当前状态存入缓存,新组的视图挂载时取用(VSCode
-  拆分复制视图状态)。之后两个视图各自的撤销历史独立(VSCode 的撤销栈属于 text model、跨组共享;这里 B 收到的同步变更进 B 的
-  历史,在 B 撤销会撤掉 A 的输入并同步回 A,效果接近)。
+  拆分复制视图状态)。之后两个视图各自的撤销历史独立,每组只撤 / 重做本组的输入(残余差异:VSCode 的撤销栈属于 text model、
+  跨组共享,在任一组 ⌘Z 都按时间倒序撤两组的输入;这里在 B 撤不到 A 的输入,要回 A 组撤)。
 - `viewRefs`(SDK 跳行、会话视图状态等用)每个文档指向最近登记的视图;该视图卸载时回指同一文档在别组仍挂着的视图。
 - 聚焦句柄(打开文件后聚焦编辑器)按「组 + 文档」登记,`requestEditorFocus` 缺省聚焦活动组里的视图。
 
@@ -110,7 +112,7 @@
 |---|---|
 | `editor-groups-store.spec.ts` | 组模型:拆分、组内打开 / 切换 / 关闭、关空组、共享文档、删除 / 改名、移除组、恢复布局 |
 | `editor-groups-persist.spec.ts` | 会话快照按组写出、旧格式读为单组、按组恢复 |
-| `editor-groups-panel.spec.tsx` | 两个组面板各自渲染自己的 tab;一处编辑另一处同步;组内关闭;tab 右键向右拆分 |
+| `editor-groups-panel.spec.tsx` | 两个组面板各自渲染自己的 tab;一处编辑另一处同步;撤销按组独立(同步不进撤销栈、重载进);组内关闭;tab 右键向右拆分 |
 | `editor-groups-milkdown-sync.spec.tsx` | 真实 Crepe:另一组的编辑增量套进本组 Milkdown —— 不重挂载、光标映射、撤销只撤本组输入、不回抛;预览同样增量套用 |
 | `editor-groups-close-dirty.spec.tsx` | 关闭含脏文件的组:无脏放行、单个 / 合并确认框、取消不关、不保存后脏文档随组关闭、保存后放行、别组仍打开的不确认 |
 | `editor-groups-commands.spec.ts` | ⌘\ 拆分 / 向下拆分 / ⌘1⌘2⌘3 聚焦、命令注册与默认键、dock ↔ 组同步 |

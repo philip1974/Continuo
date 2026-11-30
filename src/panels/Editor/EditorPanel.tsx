@@ -1041,6 +1041,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         key={activeIsMarkdown ? `${activeTab.id}-src` : activeTab.id}
         tabId={activeTab.id}
         value={activeTab.content}
+        // 磁盘重载(还原 / 外部修改)进撤销栈;另一组的输入不进本组撤销栈。BDD: src/__tests__/editor-groups/
+        reloadEpoch={activeTab.reloadEpoch ?? 0}
         fileName={activeTab.filePath}
         {...(activeIsMarkdown ? { forceLanguage: 'markdown' as const, onLinkClick: handleLinkClick } : {})}
         onChange={(v) => updateContent(activeTab.id, v)}

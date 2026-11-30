@@ -17,9 +17,9 @@ import { mergeConflicts } from './codemirror-merge-conflict';
 import { emmetExtension } from './codemirror-emmet';
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { minimalChange, selectionGrowingAtEdges } from './minimal-change';
-import { Compartment, EditorState, StateEffect, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, StateEffect, Transaction, type Extension } from '@codemirror/state';
 import { keymap, scrollPastEnd, type ViewUpdate } from '@codemirror/view';
-import { indentWithTab } from '@codemirror/commands';
+import { indentWithTab, isolateHistory } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { json, jsonLanguage } from '@codemirror/lang-json';
 import { css } from '@codemirror/lang-css';
@@ -105,6 +105,11 @@ import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from '
 interface CodeEditorProps {
   tabId: string;
   value: string;
+  /**
+   * 磁盘重载代际(tab.reloadEpoch:还原文件 / 外部修改自动重载递增)。变化时随之到来的 value 进撤销栈(⌘Z 找回重载前的内容);
+   * 其余 value 变化(另一编辑器组的输入等)不进本视图撤销栈,本组撤销只撤本组的输入。与 MilkdownEditor 同口径。
+   */
+  reloadEpoch?: number;
   onChange?: (value: string) => void;
   fileName?: string;
   /** 强制按 markdown 高亮(高于 fileName 推断;Markdown 的 Source mode 用). */
@@ -402,6 +407,7 @@ function seededState(seed: PersistedCodeViewState, value: string, extensions: Ex
 export function CodeEditor({
   tabId,
   value,
+  reloadEpoch = 0,
   onChange,
   fileName = '',
   forceLanguage,
@@ -677,9 +683,16 @@ export function CodeEditor({
 
   // 外部 value 变化(rare:外部进程改盘后 reloadFromDisk,或程序化改 content)→ 同步到
   // editor。正常打字走 `cur === value` early-return,不进这里。
+  // reloadEpoch 变了 → 这次的 value 是磁盘重载,进撤销栈;其余(另一编辑器组)不进本视图撤销栈(已有历史随变化映射):
+  // 否则在本组撤销会撤掉别组的输入、把别组刚撤掉的修改加回来。BDD: src/__tests__/editor-groups/
+  const appliedEpochRef = useRef(reloadEpoch);
   useEffect(() => {
+    const undoable = reloadEpoch !== appliedEpochRef.current;
+    appliedEpochRef.current = reloadEpoch;
     const view = viewRef.current;
     if (!view) return;
+    // 重载自成一个撤销组(不与之前的输入合并,VSCode updateModel 前后 pushStackElement;Milkdown 侧同为 closeHistory)
+    const history = undoable ? [isolateHistory.of('full')] : [Transaction.addToHistory.of(false)];
     // P6:doc 已反映该 value(本地打字回声 / 已同步过)→ 直接跳过,省一次全文 toString。
     if (value === lastSyncedValueRef.current) return;
     // 外部内容可能换了换行风格:先按新内容定风格,再比较。仅风格不同(行内容相同)时
@@ -700,7 +713,7 @@ export function CodeEditor({
     const change = minimalChange(doc.toString(), nextDoc.toString());
     if (change) {
       const changes = view.state.changes(change);
-      view.dispatch({ changes, selection: selectionGrowingAtEdges(view.state.selection, changes) });
+      view.dispatch({ changes, selection: selectionGrowingAtEdges(view.state.selection, changes), annotations: history });
       lastSyncedValueRef.current = value;
       return;
     }
@@ -715,9 +728,10 @@ export function CodeEditor({
         anchor: Math.min(oldSel.anchor, newLen),
         head: Math.min(oldSel.head, newLen),
       },
+      annotations: history,
     });
     lastSyncedValueRef.current = value; // doc 现反映 value(P6)
-  }, [value]);
+  }, [value, reloadEpoch]);
 
   // 可访问名称随文件名 / 界面语言变化:与 language / phrases 的 reconfigure 合并在同一次 dispatch 里(不额外派发)。
   const labelEffects = (): StateEffect<unknown>[] => {

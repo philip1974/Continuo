@@ -10,7 +10,8 @@
   - 没有活动文件 tab → 什么也不做。
 - 与外部同步同一出口(`reloadFromDisk`,带 `discardChanges`):递增 `reloadEpoch`;尚未上抛的编辑器输入先回写再丢弃。
 - **还原可撤销**(VSCode:还原不确认,`ModelService.updateModel` 以前后 `pushStackElement` 的最小差异编辑套用,⌘Z 找回):
-  - 代码编辑器 / Markdown 源码模式:CodeEditor 按 value 以最小差异的一步套用(进撤销栈)。
+  - 代码编辑器 / Markdown 源码模式:`reloadEpoch` 作为 prop 传给 CodeEditor;它变了 → 随之到来的 value 以最小差异的一步套用,
+    进撤销栈且自成一组(不与之前的输入合并);epoch 不变的内容变化(另一编辑器组)不进撤销栈(见 `editor-groups`)。
   - Markdown 编辑 / 预览(Milkdown):**不重挂载**(EditorPanel 的 key 不含 `reloadEpoch`),`reloadEpoch` 作为 prop 传给视图;它变了 →
     随之到来的 value 以最小差异的事务就地套用并**进撤销栈**,前后各 `closeHistory` 一次,自成一组(不与之前的输入合并,之后的输入
     也不并进来)。焦点 / 光标保留;套用的内容即视图的新基线、不上抛(保存的源码与磁盘一致,不变脏);原文块 / 行尾按新内容重建

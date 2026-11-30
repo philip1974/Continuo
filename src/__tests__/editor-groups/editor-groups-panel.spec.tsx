@@ -85,6 +85,9 @@ beforeEach(() => {
   reset();
   clearEditorViewStates();
   mocks.milkdownMounts.length = 0;
+  // jsdom 无 Range 布局 API(CodeMirror 测量 / 卸载时存滚动快照要用)
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 });
 afterEach(() => cleanup());
 
@@ -215,6 +218,68 @@ describe('CodeMirror:同一文档两个视图实时同步', () => {
     // B 收到的同步不回写(内容只被 A 写了一次)
     act(() => right.dispatch({ changes: { from: right.state.doc.length, insert: '!' }, userEvent: 'input.type' }));
     expect(left.state.doc.toString()).toBe('>> hello world!');
+  });
+
+  it('撤销按组独立:另一组同步来的修改不进本组撤销栈 —— 在 B 撤销只撤 B 的输入,不会把 A 撤掉的修改加回来', async () => {
+    const { EditorView } = await import('@codemirror/view');
+    const { undo, redo } = await import('@codemirror/commands');
+    open(createTab(A, 's1\ns2\n'));
+    render(
+      <div>
+        <GroupCode groupId="editor" tabId={A} />
+        <GroupCode groupId="editor:2" tabId={A} />
+      </div>,
+    );
+    const left = EditorView.findFromDOM(screen.getByTestId('cm-editor').querySelector('.cm-editor') as HTMLElement)!;
+    const right = EditorView.findFromDOM(screen.getByTestId('cm-editor:2').querySelector('.cm-editor') as HTMLElement)!;
+    const content = () => useEditorStore.getState().tabs[0]!.content;
+    act(() => left.dispatch({ changes: { from: 0, insert: 'A' }, selection: { anchor: 1 }, userEvent: 'input.type' }));
+    act(() => right.dispatch({ changes: { from: right.state.doc.length, insert: 'B' }, userEvent: 'input.type' }));
+    expect(content()).toBe('As1\ns2\nB');
+    // 左组撤销:撤的是左组自己较早的 A(位置随右组之后的 B 映射),不是右组的 B
+    act(() => void undo(left));
+    expect(content()).toBe('s1\ns2\nB');
+    expect(right.state.doc.toString()).toBe('s1\ns2\nB');
+    // 右组撤销:撤 B;左组撤掉 A 不会因同步进右组撤销栈而被加回来
+    act(() => void undo(right));
+    expect(content()).toBe('s1\ns2\n');
+    expect(left.state.doc.toString()).toBe('s1\ns2\n');
+    // 右组再撤:没有更早的本组输入,什么也不变
+    act(() => void undo(right));
+    expect(content()).toBe('s1\ns2\n');
+    // 重做各自恢复本组撤掉的输入
+    act(() => void redo(left));
+    expect(content()).toBe('As1\ns2\n');
+    act(() => void redo(right));
+    expect(content()).toBe('As1\ns2\nB');
+    expect(left.state.doc.toString()).toBe('As1\ns2\nB');
+  });
+
+  it('外部重载(reloadEpoch 递增,如还原文件)仍进撤销栈:⌘Z 找回重载前的内容', async () => {
+    const { EditorView } = await import('@codemirror/view');
+    const { undo } = await import('@codemirror/commands');
+    open(createTab(A, 'v1\n'));
+    function Reloadable(): ReactNode {
+      const tab = useEditorStore((s) => s.tabs.find((t) => t.id === A));
+      return (
+        <div data-testid="cm-r">
+          <CodeEditor
+            tabId={A}
+            value={tab?.content ?? ''}
+            reloadEpoch={tab?.reloadEpoch ?? 0}
+            fileName={A}
+            onChange={(v) => useEditorStore.getState().updateContent(A, v)}
+          />
+        </div>
+      );
+    }
+    render(<Reloadable />);
+    const view = EditorView.findFromDOM(screen.getByTestId('cm-r').querySelector('.cm-editor') as HTMLElement)!;
+    act(() => view.dispatch({ changes: { from: 0, insert: 'X' }, userEvent: 'input.type' }));
+    act(() => useEditorStore.getState().reloadFromDisk(A, 'v1\n', A, { discardChanges: true }));
+    expect(view.state.doc.toString()).toBe('v1\n');
+    act(() => void undo(view));
+    expect(view.state.doc.toString()).toBe('Xv1\n');
   });
 
   it('两个视图各自登记聚焦句柄(按组),不互相覆盖', async () => {
