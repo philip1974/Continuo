@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 // 链接里只有部分文字带加粗 / 斜体(第九十四轮审计 A 组):同段别处改动后保存,链接不被拆成两个、紧贴前文时照常写出。
-// 跑打过构建期补丁的 @milkdown/transformer(milkdown-patched project,补丁见 scripts/vite-milkdown-link-href.ts)。见同目录 README.md。
-import { readFileSync, realpathSync } from 'node:fs';
-import path from 'node:path';
+// 嵌套顺序由上游 @milkdown/transformer 7.23.1 决定(Milkdown/milkdown#2537;此前是 Continuo 的构建期补丁)。见同目录 README.md。
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { equivalentBlock } from '../../panels/Editor/milkdown-source-blocks';
-import { patchSerializerMarkOrder } from '../../../scripts/vite-milkdown-link-href';
 import { closeAll, open, posOf, type Opened } from './harness';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
@@ -73,16 +70,4 @@ describe('链接里部分文字带标记:同段别处加标记后保存,链接�
       expect(save(o)).toBe(`*Alpha* ${link} zed\n`);
     },
   );
-});
-
-describe('构建期补丁(@milkdown/transformer 新开标记的嵌套顺序)', () => {
-  const ROOT = path.resolve(__dirname, '../../..');
-
-  it('当前版本的产物命中锚点;锚点对不上直接报错', () => {
-    const kit = realpathSync(path.join(ROOT, 'node_modules/@milkdown/kit'));
-    const transformer = realpathSync(path.join(kit, '..', 'transformer'));
-    const patched = patchSerializerMarkOrder(readFileSync(path.join(transformer, 'lib/index.js'), 'utf-8'));
-    expect(patched).toContain('continuoReach');
-    expect(() => patchSerializerMarkOrder('var unrelated=1;')).toThrow(/transformer/);
-  });
 });

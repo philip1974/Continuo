@@ -16,7 +16,6 @@ import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { moveBlock } from '../../panels/Editor/milkdown-block-move';
 import { pasteRepairedSlice, repairOpenSlice } from '../../panels/Editor/milkdown-paste';
 import {
-  patchListItemBlock,
   patchMicromarkDocument,
   patchSanitizeLinkHref,
   patchSyncListOrder,
@@ -270,9 +269,11 @@ describe('补丁本身', () => {
 
   it('锚点命中真实产物(含 micromark 的 dev 产物)', () => {
     const preset = readFileSync(path.join(sibling(kit, 'preset-commonmark'), 'lib/index.js'), 'utf-8');
-    expect(patchSyncListOrder(patchSanitizeLinkHref(preset))).toContain('pos + 1 + childOffset');
+    expect(patchSyncListOrder(patchSanitizeLinkHref(preset))).toContain('listType: "bullet", label: "•"');
+    // 上游 7.23.1 已含的修复(#2524 / #2522)不再回移:产物里原本就有
+    expect(preset).toContain('pos + 1 + childOffset');
     const li = readFileSync(path.join(sibling(kit, 'components'), 'lib/list-item-block/index.js'), 'utf-8');
-    expect(patchListItemBlock(li)).toContain('last.$anchor.doc !== state.doc');
+    expect(li).toContain('last.$anchor.doc !== state.doc');
     for (const f of ['lib', 'dev/lib']) {
       expect(patchMicromarkDocument(readFileSync(path.join(micromarkDir, f, 'initialize/document.js'), 'utf-8'))).toContain(
         'currentConstruct.name !== "codeIndented"',

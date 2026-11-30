@@ -134,8 +134,9 @@ describe('补丁本身', () => {
   const kit = sibling(path.join(ROOT, 'node_modules/@milkdown/crepe'), 'kit');
   const file = path.join(sibling(kit, 'preset-commonmark'), 'lib/index.js');
   const load = (code: string): ((href: string) => string) => {
-    const start = code.indexOf('//#region src/mark/sanitize-href.ts');
-    const end = code.indexOf('//#endregion', start);
+    // 7.23.1 起产物的模块分段注释是 `// src/mark/…`(此前 `//#region src/mark/…` … `//#endregion`)
+    const start = code.indexOf('// src/mark/sanitize-href.ts');
+    const end = code.indexOf('\n// src/', start + 1);
     return new Function(`${code.slice(start, end)}; return sanitizeLinkHref;`)() as (href: string) => string;
   };
 

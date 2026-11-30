@@ -581,15 +581,19 @@ export function configureMarkdownStyle(crepe: Crepe, source: string): void {
           // 自动链接 `<…>` 里反斜杠不是转义(CommonMark 6.5):原样写,否则 href 多出反斜杠
           if (state?.stack?.includes('autolink') === true) return text(...args);
           let out = dropNeedlessEscapes(text(...args), args[3]?.after ?? '');
+          const lineStart = /^(?:[\s\S]*[\r\n])?$/.test(args[3]?.before ?? '');
           // 表格单元格里未转义的 `|` 写成 `\|`:Milkdown 的 text 处理器对「以空白结尾、不含 `*_\`」的文字原样返回、不走转义
           //(如格内打 `a|b `),竖线原样写出会把表格行拆开(第七十四轮审计 A1)
           if (state?.stack?.includes('tableCell') === true) out = escapeUnescaped(out, '|');
           // 同上原样返回的文字落在行首时,行首空白照 mdast-util-to-markdown 写成字符引用(其余文字本就如此):原样写出的段首 /
           // 列表项首空白会让段落并进上面的列表项、子列表缩进不够成了兄弟项(第九十二轮审计 A 组排查)
-          else if (/^(?:[\s\S]*[\r\n])?$/.test(args[3]?.before ?? '')) out = out.replace(/^[ \t]/, (c) => (c === ' ' ? '&#x20;' : '&#x9;'));
-          // 软换行前的空白不写:行尾空白本被解析器去掉,两个以上空格还会把软换行变成硬换行
-          out = out.replace(/[ \t]+(?=\r?\n)/g, '');
-          if (/^[\r\n]/.test(args[3]?.after ?? '')) out = out.replace(/[ \t]+$/, '');
+          else if (lineStart) out = out.replace(/^[ \t]/, (c) => (c === ' ' ? '&#x20;' : '&#x9;'));
+          // 软换行前的空白不写:行尾空白本被解析器去掉,两个以上空格还会把软换行变成硬换行。上游 7.23.1 起把软换行前的空白
+          // 写成字符引用(`&#x20;`,Milkdown/milkdown#2548)—— 同样不写;整行只有空白时留下行首的字符引用(否则成了空行)
+          const eolSpace = (m: string, at: number, s: string): string =>
+            (at === 0 ? lineStart : /[\r\n]/.test(s[at - 1]!)) ? m.replace(/[ \t]/g, '') : '';
+          out = out.replace(/(?:[ \t]|&#x(?:20|9);)+(?=\r?\n)/g, eolSpace);
+          if (/^[\r\n]/.test(args[3]?.after ?? '')) out = out.replace(/(?:[ \t]|&#x(?:20|9);)+$/, eolSpace);
           // 保守写法(试解析校验的候选,见 milkdown-source-blocks):文字里的反引号一律转义(remark 不转义,可能与后面的行内代码配对)
           return state?.options?.continuoSafeEscapes === true ? escapeUnescaped(out, '`') : out;
         };

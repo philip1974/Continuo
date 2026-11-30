@@ -10,7 +10,8 @@ Markdown 编辑模式(Milkdown)里列表的结构编辑不改坏文件(第九十
 - 无序列表的首项是有序项(粘贴 / 移动 / 删除 / 拖动之后)时整个列表转成有序列表(上游语义,立即可见),各项序号从 1 起、
   类型都是有序;**只改这个列表里的项**。上游 `@milkdown/preset-commonmark` 7.23.0 `syncListOrderPlugin` 把列表内的相对位置当文档
   绝对位置改属性:改到前面的标题(`## Title` 保存成 `# Title`)等块,列表在文首时抛 `No node at given position` /
-  `NodeType.create can't construct text nodes`、按键无效。照上游 7.23.1(Milkdown/milkdown#2524)改为绝对位置,构建期补丁。
+  `NodeType.create can't construct text nodes`、按键无效。上游 7.23.1(Milkdown/milkdown#2524)已改为绝对位置(此前为回移的构建期补丁,
+  升级后删除)。
 - 无序列表里的非首项若是有序项(粘贴 `1. n1\n2. n2` 进 `- aaa` 的 `aa|a`:粘进来的项保留有序类型)→ 改回无序项(`•`)。
   保存时它本来就写成 `-` 项(序列化只看所在列表;CommonMark 里列表类型不同即两个列表,粘进同一列表的项就是这个列表的项),
   上游却显示成 `2.`,之后把它移到首项会把整个列表静默改成有序。刻意差异:上游 7.23.1 仍保留这种不一致。
@@ -27,7 +28,7 @@ Markdown 编辑模式(Milkdown)里列表的结构编辑不改坏文件(第九十
 ### 3. 缩进代码块之后的有序列表(CommonMark)
 
 - `    code\n\n3. item`:缩进代码块 + 起始号 3 的有序列表(cmark 同),不是段落;编辑该项后写出 `3. itemX`,不再写出 `3\.`。
-  micromark 4.0.2 `lib/initialize/document.js` 把仍开着的缩进代码块当成「被打断的段落」,套用「打断段落的有序列表须从 1 起、
+  micromark 4.0.2(最新 4.0.3 同)`lib/initialize/document.js` 把仍开着的缩进代码块当成「被打断的段落」,套用「打断段落的有序列表须从 1 起、
   列表项不得以空行开头」(micromark/micromark#272)。照未合并的上游修复(micromark/micromark#228)构建期补丁:缩进代码块不算
   可打断的流内容。段落之后(`para\n3. item` 仍是段落)不变。补丁同时作用于源码模式安全判定用的 micromark(同一模块),判定与
   Milkdown 解析一致。
@@ -35,8 +36,8 @@ Markdown 编辑模式(Milkdown)里列表的结构编辑不改坏文件(第九十
 ### 4. 列表回车后很快按下的字
 
 - 回车新建列表项后在下一帧之前按下的字落在光标处(`- xy`,不是 `- yx`)。上游 `@milkdown/components` list-item-block 挂载后下一帧
-  无条件把选区还原成挂载时的位置:其间输入的字被留在光标后(低端机 / 长文档一帧可达 30ms+)。照上游 7.23.1(Milkdown/milkdown#2522)
-  只还原到挂载时那份文档上,文档变了就不还原。
+  无条件把选区还原成挂载时的位置:其间输入的字被留在光标后(低端机 / 长文档一帧可达 30ms+)。上游 7.23.1(Milkdown/milkdown#2522)
+  已改为只还原到挂载时那份文档上,文档变了就不还原(此前为回移的构建期补丁,升级后删除)。
 
 ### 5. 补丁本身
 

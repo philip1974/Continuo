@@ -122,14 +122,11 @@ suitability for any purpose.
 
 ## Milkdown (Milkdown/milkdown) · MIT License
 
-Upstream fixes ported (as build-time rewrites of the installed 7.23.0 bundles) in `scripts/vite-milkdown-link-href.ts`, © Mirone. Full license text: [MIT License text (Milkdown)](#mit-license-text-milkdown).
-
-- `syncListOrderPlugin` list-item positions / `listType` — from `packages/plugins/preset-commonmark/src/plugin/sync-list-order-plugin.ts` in 7.23.1 (Milkdown/milkdown#2524).
-- list-item-block selection restore only onto its own document — from `packages/components/src/list-item-block/view.ts` in 7.23.1 (Milkdown/milkdown#2522).
+`scripts/vite-milkdown-link-href.ts` rewrites parts of the installed Milkdown bundles at build time, © Mirone. Full license text: [MIT License text (Milkdown)](#mit-license-text-milkdown). The upstream fixes it once ported (Milkdown/milkdown#2524, #2522) ship in 7.23.1 and are no longer rewritten.
 
 ## micromark (micromark/micromark) · MIT License
 
-An unreleased upstream fix ported (as a build-time rewrite of the installed 4.0.2 `lib/initialize/document.js`, default and `development` builds) in `scripts/vite-milkdown-link-href.ts`: indented code does not count as an interruptible paragraph — from micromark/micromark#228 (fixes micromark/micromark#272), © Titus Wormer. Full license text: [MIT License text (micromark)](#mit-license-text-micromark).
+An unreleased upstream fix ported (as a build-time rewrite of the installed 4.0.x `lib/initialize/document.js`, default and `development` builds) in `scripts/vite-milkdown-link-href.ts`: indented code does not count as an interruptible paragraph — from micromark/micromark#228 (fixes micromark/micromark#272), © Titus Wormer. Full license text: [MIT License text (micromark)](#mit-license-text-micromark).
 
 ## vscode-js-debug · MIT License
 
