@@ -149,31 +149,59 @@ interface Word {
  */
 function wordsIn(block: PmNode, start: number, type: MarkType): Word[] {
   const words: Word[] = [];
-  let cur: { from: number; text: string; marks: readonly Mark[] } | null = null;
+  let cur: { from: number; text: string; marks: readonly Mark[]; delimiter: string | null } | null = null;
+  let prevMarks: readonly Mark[] | null = null; // 前一个文字节点的标记(紧挨着;非文字节点之后 → null)
   const flush = (): void => {
     if (cur) {
-      const before = cur.from > start ? block.textBetween(cur.from - start - 1, cur.from - start, '\n', '\n') : null;
+      const before =
+        cur.delimiter ?? (cur.from > start ? block.textBetween(cur.from - start - 1, cur.from - start, '\n', '\n') : null);
       const code = cur.marks.some((m) => m.type.spec.code);
       words.push({ from: cur.from, to: cur.from + cur.text.length, text: cur.text, before, code });
     }
     cur = null;
   };
   block.forEach((child, offset) => {
-    if (!child.isText) return flush();
+    if (!child.isText) {
+      prevMarks = null;
+      return flush();
+    }
     const marks = type.removeFromSet(child.marks);
     if (cur && !Mark.sameSet(cur.marks, marks)) flush();
+    // 在这个文字节点开头起词:Markdown 里紧挨着它的是前后文字标记之间写出的定界符(`**bo**https://…` 的 `*`),不是前一个可见字符
+    const delimiter = prevMarks ? delimiterBetween(prevMarks, marks, type) : null;
     let pos = start + offset;
     for (const ch of child.text!) {
       if (/\s/u.test(ch)) flush();
       else {
-        cur ??= { from: pos, text: '', marks };
+        cur ??= { from: pos, text: '', marks, delimiter: pos === start + offset ? delimiter : null };
         cur.text += ch;
       }
       pos += ch.length;
     }
+    prevMarks = marks;
   });
   flush();
   return words;
+}
+
+/** 标记写出的定界符(加粗 / 斜体按其符号,删除线 `~`,行内代码 `` ` ``);链接与别的标记 → null。 */
+function markDelimiter(mark: Mark, link: MarkType): string | null {
+  if (mark.type === link) return null;
+  if (mark.type.spec.code) return '`';
+  const name = mark.type.name;
+  if (name === 'strike_through') return '~';
+  if (name === 'strong' || name === 'emphasis') return typeof mark.attrs.marker === 'string' ? mark.attrs.marker : '*';
+  return null;
+}
+
+/** 前后两段文字(标记 `prev` → `next`)之间紧挨着后者的定界符:后者新开的标记的开头符号,否则前者结束的标记的收尾符号;没有 → null。 */
+function delimiterBetween(prev: readonly Mark[], next: readonly Mark[], link: MarkType): string | null {
+  const pick = (marks: readonly Mark[], other: readonly Mark[]): string | null => {
+    let out: string | null = null;
+    for (const m of marks) if (!m.isInSet(other)) out = markDelimiter(m, link) ?? out;
+    return out;
+  };
+  return pick(next, prev) ?? pick(prev, next);
 }
 
 /** 编辑前的一个自动链接(文字 = 地址)。literal:恰是 GFM 会认出的那一段(裸链接),否则只有 `<url>` 才成立。 */

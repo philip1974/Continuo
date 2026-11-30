@@ -112,6 +112,20 @@ for (const verbatim of [true, false]) {
       expect(b.crepe.getMarkdown()).toBe(`xhttps${esc}example.com bare.\n`);
     });
 
+    // 第九十五轮审计 B 组 6:前一个可见字符是字母(`o`),Markdown 里紧挨链接的却是加粗收尾的 `*`(GFM 认链接)
+    it.each([
+      ['加粗', 'x **bo** https://a.b y\n', 'bo'],
+      ['斜体 `_`', 'x _em_ https://a.b y\n', 'em'],
+      ['删除线', 'x ~~st~~ https://a.b y\n', 'st'],
+    ])('%s与裸链接之间的空格删掉 → 仍是链接(紧挨着的是定界符),保存读回同一链接', async (_label, md, word) => {
+      const { crepe, view } = await open(md, verbatim);
+      deleteAfter(view, word, 1);
+      expect(links(view)).toEqual([['https://a.b', 'https://a.b']]);
+      const again = await open(crepe.getMarkdown(), verbatim);
+      expect(links(again.view)).toEqual([['https://a.b', 'https://a.b']]);
+      expect(again.view.state.doc.textContent).toBe(view.state.doc.textContent);
+    });
+
     it('URL 末尾打空格再打字 → 只有空格前的一段是链接', async () => {
       const { crepe, view } = await open(PARA, verbatim);
       typeAfter(view, 'https://example.com', ' more');
