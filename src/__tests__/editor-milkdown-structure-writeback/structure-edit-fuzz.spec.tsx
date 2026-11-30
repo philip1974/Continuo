@@ -165,7 +165,8 @@ describe('编辑序列模糊测试', () => {
       // 跑打过构建期补丁的产物(milkdown-patched project):缩进代码块之后起始号非 1 的有序列表照 CommonMark 读成列表
       //(上游 micromark 读成段落,见 src/__tests__/milkdown-list-integrity/),不再跳过这一形状
       expect(lossy || equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同且没报告写不出\n${label}`).toBe(true);
-      // 未触及的顶层块(挂载时的同一节点仍在)原文原样在输出里;与同种列表相邻的列表除外(原样拼接会合并,须换符号重写)
+      // 未触及的顶层块(挂载时的同一节点仍在)原文原样在输出里;与同种列表相邻的列表除外(原样拼接会合并,须换符号重写),
+      // 紧跟列表 / 脚注定义 / 代码块的缩进代码块除外(会并进前者,须写成围栏)
       const remark = o.crepe.editor.ctx.get<{ parse(s: string): unknown; runSync(t: unknown, f?: string): unknown }, 'remark'>('remark');
       const tree = remark.runSync(remark.parse(doc), doc) as {
         children: Array<{ type: string; position?: { start: { offset: number }; end: { offset: number } } }>;
@@ -179,6 +180,9 @@ describe('编辑序列模糊测试', () => {
           if (isList(node) && [now[at - 1], now[at + 1]].some((m) => m?.type === node.type)) return;
           const p = md[i]!.position!;
           const slice = doc.slice(p.start.offset, p.end.offset);
+          const prev = now[at - 1];
+          const swallowed = prev && (isList(prev) || /^(?:code_block|footnote_definition)$/.test(prev.type.name));
+          if (node.type.name === 'code_block' && /^ {4}/.test(slice) && swallowed) return;
           expect(out.includes(slice), `未触及的块被改写:${JSON.stringify(slice)}\n${label}`).toBe(true);
         });
       }
@@ -190,5 +194,60 @@ describe('编辑序列模糊测试', () => {
       await closeAll();
     }
     if (rounds >= 20) expect(checked).toBeGreaterThan(rounds * 0.6);
+  }, 600_000);
+});
+
+// 第九十五轮审计 B 组 1:两块原样相邻拼接可能被 CommonMark 合并 / 改义(同符号列表合并、缩进代码块并进前面的列表 / 脚注定义 /
+// 缩进代码块……)。各种块两两之间夹一段、删掉这段后保存:读回的顶层块与编辑器里一致、不报告写不出。
+const PAIR_BLOCKS = [
+  '# Heading one',
+  'Setext\n======',
+  'Plain paragraph with **bold** and `code`.',
+  'Soft\nwrapped line',
+  'Hard break  \nnext',
+  'Inline <kbd>K</kbd> html',
+  '<div align="center">\n  <b>hi</b>\n</div>',
+  '<!-- c -->',
+  '---',
+  '- a\n- b',
+  '* star\n* two',
+  '1. one\n2. two',
+  '3. three\n4. four',
+  '1) paren',
+  '- [ ] todo\n- [x] done',
+  '- loose\n\n- list',
+  '> quote line\n> more',
+  '| h1 | h2 |\n|---|---|\n| a | b |',
+  '```py\nprint(1)\n```',
+  '~~~\ntilde\n~~~',
+  '    indented code',
+  '$$\na = b\n$$',
+  'x[^1]\n\n[^1]: foot',
+];
+
+describe('任意两种块变成相邻', () => {
+  it('删掉夹在中间的段落后保存:读回的顶层块与编辑器里一致,不报告写不出', async () => {
+    let checked = 0;
+    for (const a of PAIR_BLOCKS) {
+      for (const b of PAIR_BLOCKS) {
+        const doc = `${a}\n\nMIDDLE\n\n${b}\n`;
+        if (isMilkdownUnsafe(doc)) continue;
+        const o = await open(doc);
+        o.view.state.doc.forEach((node, pos) => {
+          if (node.textContent === 'MIDDLE') o.view.dispatch(o.view.state.tr.delete(pos, pos + node.nodeSize));
+        });
+        const out = o.crepe.getMarkdown();
+        const label = `${JSON.stringify(a)} + ${JSON.stringify(b)}\nOUT: ${JSON.stringify(out)}`;
+        expect(o.blocks.lossy(), `报告写不出\n${label}`).toBe(false);
+        const back = o.parse(out);
+        expect(topBlocks(back).map((n) => n.type.name), `读回的顶层块变了\n${label}`).toEqual(
+          topBlocks(o.view.state.doc).map((n) => n.type.name),
+        );
+        expect(equivalentBlock(back, o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
+        checked += 1;
+        await closeAll();
+      }
+    }
+    expect(checked).toBeGreaterThan(PAIR_BLOCKS.length ** 2 * 0.9);
   }, 600_000);
 });

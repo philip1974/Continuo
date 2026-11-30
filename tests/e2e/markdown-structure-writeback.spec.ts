@@ -6,7 +6,9 @@
 //  - 加粗里删掉最后一个词(第九十二轮审计 A 组):照常保存,空格写在标记外;全角空格 / 不换行空格同样(第九十三轮审计 A 组 1);
 //  - 只给空格加链接不留 `[](url)`(第九十三轮审计 A 组 3);
 //  - 链接里部分文字加粗、同段别处加斜体:链接不拆、紧贴前文时照常保存(第九十四轮审计 A 组);
-//  - 链接紧贴前文,给「链接 + 后文」加删除线 / 加粗 / 斜体(中文 / 英文):照常保存、链接不拆(第九十五轮审计 A 组)。
+//  - 链接紧贴前文,给「链接 + 后文」加删除线 / 加粗 / 斜体(中文 / 英文):照常保存、链接不拆(第九十五轮审计 A 组);
+//  - 缩进代码块变成紧跟缩进代码块 / 列表、软换行前 Shift+Enter、Delete 并入 HTML 块、加粗与裸链接之间删空格:照常保存、读回一致
+//   (第九十五轮审计 B 组)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -264,4 +266,52 @@ test('在 HTML 块所在行末打字 → 保存:打的字另成一段,原始 HTM
   await window.keyboard.press('End');
   await window.keyboard.type('typed');
   await saved(window, file, '<div align="center">\n  <b>hi</b>\n</div>\n\ntyped\n\npara\n');
+});
+
+// 第九十五轮审计 B 组 1 / 2:缩进代码块变成紧跟缩进代码块(此前静默合并成一个)/ 列表(此前磁盘写入 `<!---->`)
+for (const [name, first] of [
+  ['code2.md', '    a'],
+  ['list-code.md', '- a'],
+] as const) {
+  test(`\`${first}\` 与缩进代码块之间的段落删掉 → ⌘S:代码块写成围栏,读回仍是两块`, async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, name, `${first}\n\npara\n\n    b\n`);
+    await selectText(window, 'para', 'para');
+    await window.keyboard.press('Backspace');
+    await window.keyboard.press('Backspace');
+    await expect(window.locator(PM)).not.toContainText('para');
+    await saved(window, file, `${first}\n\n\`\`\`\nb\n\`\`\`\n`);
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  });
+}
+
+// 第九十五轮审计 B 组 3:软换行前按 Shift+Enter,硬换行紧挨软换行 → 此前写成空行、存不下来
+test('软换行前(行末)按 Shift+Enter → ⌘S:写成硬换行,照常保存', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'soft.md', 'Soft\nwrapped line\n');
+  await caretAt(window, 'Soft', true);
+  await window.keyboard.press('Shift+Enter');
+  await expect(window.locator(`${PM} br`)).toHaveCount(1);
+  await saved(window, file, 'Soft\\\nwrapped line\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+});
+
+// 第九十五轮审计 B 组 5:Delete 把 HTML 块并到上一段末尾 → 此前写成 `para<div>hi</div>` 写进磁盘、读回是行内 HTML
+test('上一段末尾按 Delete 并入 HTML 块 → ⌘S:之间写空行,HTML 块不变', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'html-merge.md', 'para\n\n<div>hi</div>\n');
+  await caretAt(window, 'para', true);
+  await window.keyboard.type('X');
+  await window.keyboard.press('Delete');
+  await saved(window, file, 'paraX\n\n<div>hi</div>\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+});
+
+// 第九十五轮审计 B 组 6:加粗与裸链接之间的空格删掉 → 此前按前一个可见字符去掉链接,`**bo**https://…` 读回仍是链接,存不下来
+test('加粗与裸链接之间的空格删掉 → ⌘S:仍是链接,照常保存', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'bold-link.md', 'x **bo** https://a.b y\n');
+  await caretAt(window, 'https', false);
+  await window.keyboard.press('Backspace');
+  await expect(window.locator(`${PM} a`)).toHaveText('https://a.b');
+  await saved(window, file, 'x **bo**https://a.b y\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  await expect(window.locator(`${PM} a`)).toHaveAttribute('href', 'https://a.b');
 });

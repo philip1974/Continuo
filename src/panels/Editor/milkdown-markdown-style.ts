@@ -215,7 +215,11 @@ function listInScope(stack: readonly string[], list: string | readonly string[] 
  * mdast-util-to-markdown 的 hardBreak 处理器(不能换行的结构 —— setext 标题、表格 —— 里写空格),换行写法按 continuoHardBreak
  *(前面是空白时一律写 `\`)。
  */
-function hardBreak(_node: unknown, _parent: unknown, state: StringifyState, info: { readonly before: string }): string {
+function hardBreak(node: unknown, parent: unknown, state: StringifyState, info: { readonly before: string }): string {
+  // 紧挨着段落里独占成块的 HTML(之间写空行,见 htmlMarkdown):段末的 `\` 是字面反斜杠,写不出 —— 不写(同段末硬换行)
+  const kids = (parent as MdParent | undefined)?.type === 'paragraph' ? (parent as MdParent).children : undefined;
+  const next = kids?.[kids.indexOf(node as MdParent) + 1] as MdLink | undefined;
+  if (next?.type === 'html' && htmlBlockInParagraph(next.value ?? '', kids!.indexOf(next))) return '';
   for (const pattern of state.unsafe) {
     if (
       pattern.character === '\n' &&
@@ -225,8 +229,9 @@ function hardBreak(_node: unknown, _parent: unknown, state: StringifyState, info
       return /[ \t]/.test(info.before) ? '' : ' ';
     }
   }
-  // 前面已是空白(`a \` 的写法)时不能写行尾两空格:行尾空白整个算进硬换行,那个空白随之丢失
-  return state.options.continuoHardBreak === 'spaces' && !/[ \t]$/.test(info.before) ? '  \n' : '\\\n';
+  // 前面已是空白(`a \` 的写法)或在行首(段首 / 紧跟软换行)时不能写行尾两空格:行尾空白整个算进硬换行,那个空白随之丢失;
+  // 行首只有两个空格的一行是空行,把段落拆开
+  return state.options.continuoHardBreak === 'spaces' && !/(?:^|[ \t\r\n])$/.test(info.before) ? '  \n' : '\\\n';
 }
 
 // 裸写的形状(保守:不含 `&` `*` `_`(域名)`'` 括号 `|` 反引号等;非 ASCII 字符(全角标点、中文)可以有)。是否解析回同一链接
@@ -466,6 +471,7 @@ const markdownStylePlugin = $remark('continuoMarkdownStyle', () => function cont
         writeBareLinks(clean, settings!.continuoHardBreak === 'spaces' ? '  \n' : '\\\n', (markdown) => self.parse(markdown));
       }
       guardAngleLinks(clean as MdLink);
+      fenceSwallowedCode(clean as MdLink, settings!, settings!.continuoFenceFirst === true);
       // 占位符只出现在行内代码里(代码内容原样输出,不转义)
       if (settings!.continuoInlineCodeEol === 'keep' && !hasEolMark(clean)) {
         markInlineCodeEols(clean);
@@ -499,18 +505,32 @@ export function startsHtmlBlock(value: string): boolean {
   return HTML_BLOCK_START.test(value);
 }
 
+// 单个行内 HTML(CommonMark 6.6:开 / 闭标签、注释、处理指令、声明、CDATA):写在行中间读回仍是这一个节点
+const INLINE_HTML =
+  /^(?:<[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>|<!--(?:(?!-->)[\s\S])*-->|<\?(?:(?!\?>)[\s\S])*\?>|<![A-Za-z][^>]*>|<!\[CDATA\[(?:(?!\]\]>)[\s\S])*\]\]>)$/;
+
+/**
+ * 段落里第 `index` 个行内节点的 HTML 写出来须独占成块:段首 —— 开始条件 1–6 的 HTML 块(后面接着写的内容会并进它);段中 —— 原是
+ * HTML 块的内容(块首形状、又不是单个行内 HTML,如 Delete 把 HTML 块并到上一段末尾):写在行中间会读成几个行内 HTML 与文字。
+ */
+export function htmlBlockInParagraph(value: string, index: number): boolean {
+  return startsHtmlBlock(value) && (index === 0 || !INLINE_HTML.test(value));
+}
+
 /**
  * 行内 / 块级 HTML 原样写出;表格单元格里未转义的 `|` 写成 `\|`(否则把表格行拆开;解析时 unescapeCellHtml 去掉)。
- * 段首的 HTML 块后面还有行内内容(在 HTML 块所在行末打字)→ 之间写空行(CommonMark 4.6:类型 6 持续到空行,否则字并进原始 HTML)。
+ * 段落里须独占成块的 HTML(htmlBlockInParagraph)前后还有行内内容 → 之间写空行(CommonMark 4.6:类型 6 持续到空行,否则后面的字
+ * 并进原始 HTML;前面的字使它不在行首,不成块)。
  */
 function htmlMarkdown(node: unknown, parent: unknown, state: unknown): string {
   const value = String((node as { value?: unknown }).value ?? '');
   if ((state as { stack?: readonly string[] }).stack?.includes('tableCell') === true) return escapeUnescaped(value, '|');
-  const kids = (parent as MdParent | undefined)?.children;
-  if ((parent as MdParent | undefined)?.type === 'paragraph' && kids && kids.length > 1 && kids[0] === node && startsHtmlBlock(value)) {
-    return `${value}\n\n`;
-  }
-  return value;
+  const kids = (parent as MdParent | undefined)?.type === 'paragraph' ? (parent as MdParent).children : undefined;
+  const at = kids?.indexOf(node as MdParent) ?? -1;
+  if (!kids || kids.length < 2 || at < 0 || !htmlBlockInParagraph(value, at)) return value;
+  // 前面只有硬换行(不写,见 hardBreak):已在段首
+  const lead = kids.slice(0, at).some((k) => k.type !== 'break');
+  return `${lead ? '\n\n' : ''}${value}${at < kids.length - 1 ? '\n\n' : ''}`;
 }
 
 interface FlowNode {
@@ -523,6 +543,35 @@ interface FlowNode {
   readonly lang?: string | null;
 }
 
+/** 代码块会写成缩进代码块(与 mdast-util-to-markdown formatCodeAsIndented 同口径)。 */
+export function writesIndentedCode(value: string, lang: string | null | undefined, options: Record<string, unknown>): boolean {
+  return options.fences === false && !lang && /[^ \r\n]/.test(value) && !/^[\t ]*(?:[\r\n]|$)|(?:^|[\r\n])[\t ]*$/.test(value);
+}
+
+/**
+ * 紧跟在列表 / 脚注定义 / 缩进代码块之后(之间空行)的缩进代码块会并进前者(CommonMark 4.4 / 5.2:缩进足够的行是列表项、脚注定义
+ * 的延续;两个缩进代码块之间的空行是代码内容)。mdast-util-to-markdown 对前两种写 `<!---->` 隔开(读回多出一个 HTML 块),对脚注
+ * 定义直接拼接。这样的代码块改写成围栏(原样输出的 html 节点,mdast 树本次序列化专用,可就地改;读回同一代码块)。`first`:容器的
+ * 第一块前面也是这样的块(整段走 remark 的块紧跟在原样写出的列表 / 缩进代码块之后,见 milkdown-source-blocks)。
+ */
+function fenceSwallowedCode(node: MdLink, options: Record<string, unknown>, first: boolean): void {
+  const kids = node.children;
+  if (!kids) return;
+  const indented = (n: MdLink | undefined): boolean =>
+    n?.type === 'code' && writesIndentedCode(n.value ?? '', (n as FlowNode).lang, options);
+  for (let i = 0; i < kids.length; i += 1) {
+    const prev = i > 0 ? kids[i - 1] : undefined;
+    const code = kids[i] as MdLink;
+    const swallows = i === 0 ? first : prev!.type === 'list' || prev!.type === 'footnoteDefinition' || indented(prev);
+    if (swallows && indented(code)) {
+      const ch = options.fence === '~' ? '~' : '`';
+      const longest = Math.max(0, ...(code.value!.match(ch === '`' ? /`+/g : /~+/g) ?? []).map((s) => s.length));
+      const fence = ch.repeat(Math.max(3, longest + 1));
+      kids[i] = { type: 'html', value: `${fence}\n${code.value!}\n${fence}` } as MdLink;
+    } else fenceSwallowedCode(code, options, false);
+  }
+}
+
 /** 写在段落(或可被懒续行的块)紧下一行时能打断段落、不被读成其延续的块(CommonMark 4.8 / 5.2 / 5.3)。 */
 function interruptsParagraph(node: FlowNode, options: Record<string, unknown>): boolean {
   switch (node.type) {
@@ -533,13 +582,8 @@ function interruptsParagraph(node: FlowNode, options: Record<string, unknown>): 
       return true;
     case 'thematicBreak':
       return options.rule !== '-'; // `---` 成 setext 下划线
-    case 'code': {
-      // 缩进代码块不能打断段落(与 mdast-util-to-markdown formatCodeAsIndented 同口径)
-      const v = node.value ?? '';
-      const indented =
-        options.fences === false && v !== '' && !node.lang && /[^ \r\n]/.test(v) && !/^[\t ]*(?:[\r\n]|$)|(?:^|[\r\n])[\t ]*$/.test(v);
-      return !indented;
-    }
+    case 'code':
+      return !writesIndentedCode(node.value ?? '', node.lang, options); // 缩进代码块不能打断段落
     case 'list': {
       // 空的首项不能打断段落(裸 `-` 成 setext 下划线);有序列表须从 1 起(CommonMark 5.3)
       const first = node.children?.[0];
@@ -582,6 +626,12 @@ export function configureMarkdownStyle(crepe: Crepe, source: string): void {
           if (state?.stack?.includes('autolink') === true) return text(...args);
           let out = dropNeedlessEscapes(text(...args), args[3]?.after ?? '');
           const lineStart = /^(?:[\s\S]*[\r\n])?$/.test(args[3]?.before ?? '');
+          // 确在行首(前面写出的是换行;不含 before 为空 —— mdast-util-to-markdown 为取 after 预先调用时 before 为空)
+          const afterEol = /[\r\n]$/.test(args[3]?.before ?? '');
+          // 行首的软换行(紧跟硬换行 / 另一个软换行)写不出:原样写出是空行,把段落拆开 —— 不写(读回少的只是行首一个空白,
+          // 见 milkdown-source-blocks inlineKids;第九十五轮审计 B 组 3)
+          out = out.replace(/(\r?\n)(?:[ \t]*\r?\n)+/g, '$1');
+          if (afterEol) out = out.replace(/^(?:[ \t]*\r?\n)+/, '');
           // 表格单元格里未转义的 `|` 写成 `\|`:Milkdown 的 text 处理器对「以空白结尾、不含 `*_\`」的文字原样返回、不走转义
           //(如格内打 `a|b `),竖线原样写出会把表格行拆开(第七十四轮审计 A1)
           if (state?.stack?.includes('tableCell') === true) out = escapeUnescaped(out, '|');

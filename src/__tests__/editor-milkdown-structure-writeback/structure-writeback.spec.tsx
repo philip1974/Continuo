@@ -354,3 +354,145 @@ describe('标记首尾的全角空格 / 不换行空格 / 制表符:移到标记
     expect(save(o).out).toBe(`a${ws}b\n`);
   });
 });
+
+/** 顶层块的类型(去掉空段落)。 */
+function topTypes(doc: PmNode): string[] {
+  const out: string[] = [];
+  doc.forEach((n) => {
+    if (!(n.type.name === 'paragraph' && n.childCount === 0)) out.push(n.type.name);
+  });
+  return out;
+}
+
+// 第九十五轮审计 B 组 1 / 2:两块变相邻时原样拼接被 CommonMark 合并(缩进代码块并进前面的列表 / 脚注定义 / 缩进代码块),
+// 或 remark 写出 `<!---->` 隔开(读回多一个 HTML 块)
+describe('缩进代码块变成紧跟列表 / 脚注定义 / 缩进代码块:写成围栏,读回仍是两块', () => {
+  it.each([
+    ['缩进代码块', '    a\n\npara\n\n    b\n', '    a\n\n```\nb\n```\n'],
+    ['列表', '- a\n\npara\n\n    b\n', '- a\n\n```\nb\n```\n'],
+    ['有序列表', '1. a\n\npara\n\n    b\n', '1. a\n\n```\nb\n```\n'],
+    ['脚注定义', 'x[^1]\n\n[^1]: foot\n\npara\n\n    b\n', 'x[^1]\n\n[^1]: foot\n\n```\nb\n```\n'],
+  ])('%s + 段落 + 缩进代码块,删掉段落:前一块原样、代码块写成围栏', async (_label, doc, expected) => {
+    const o = await open(doc);
+    deleteWord(o, 'para');
+    const { out, back } = save(o);
+    expect(out).toBe(expected);
+    expect(topTypes(back)).toEqual(topTypes(o.view.state.doc));
+  });
+
+  it('列表也被改动(整段走 remark):代码块写成围栏,不写 `<!---->`', async () => {
+    const o = await open('- a\n\npara\n\n    b\n');
+    setSel(o.view, posOf(o.view, 'a'), posOf(o.view, 'a', true));
+    typeText(o.view, 'z');
+    deleteWord(o, 'para');
+    const { out } = save(o);
+    expect(out).toBe('- z\n\n```\nb\n```\n');
+  });
+
+  it('代码里有 ``` :围栏比它长(不与代码内容冲突)', async () => {
+    const o = await open('- a\n\npara\n\n    b ``` c\n');
+    deleteWord(o, 'para');
+    expect(save(o).out).toBe('- a\n\n````\nb ``` c\n````\n');
+  });
+});
+
+// 第九十五轮审计 B 组 2 / 5:整段走 remark 的块怎么写都不等价时,此前照写(磁盘上留下 `<!---->`、并进 HTML 的段落)
+describe('整段走 remark 的块写不出:写回原文并报告写不出,不污染磁盘', () => {
+  it('没闭合的 HTML 注释块后面移来一段:不并进注释,写回原文、报告写不出', async () => {
+    const doc = 'para\n\n<!--\nopen\n';
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'para'));
+    key(o.view, 'ArrowDown', { alt: true });
+    expect(topTypes(o.view.state.doc)).toEqual(['paragraph', 'paragraph']);
+    expect(o.crepe.getMarkdown()).toBe(doc);
+    expect(o.blocks.lossy()).toBe(true);
+  });
+});
+
+// 第九十五轮审计 B 组 3:硬换行紧挨软换行(在软换行前 / 后按 Shift+Enter)写成空行把段落拆开;行首硬换行写成行尾两空格(空行)
+describe('硬换行紧挨软换行:照常保存', () => {
+  it('软换行前(上一行末尾)按 Shift+Enter:写成硬换行,行首的软换行不写', async () => {
+    const o = await open('Soft\nwrapped line\n');
+    setSel(o.view, posOf(o.view, 'Soft', true));
+    key(o.view, 'Enter', { shift: true });
+    const { out, back } = save(o);
+    expect(out).toBe('Soft\\\nwrapped line\n');
+    expect(types(back)).toEqual(['paragraph', 'text', 'hardbreak', 'text']);
+  });
+
+  it('全文硬换行是行尾两空格、在软换行后(下一行行首)按 Shift+Enter:行首的硬换行写 `\\`', async () => {
+    const o = await open('Hard  \nbreak\n\nSoft\nwrapped line\n');
+    setSel(o.view, posOf(o.view, 'wrapped'));
+    key(o.view, 'Enter', { shift: true });
+    const { out, back } = save(o);
+    expect(out).toBe('Hard  \nbreak\n\nSoft\n\\\nwrapped line\n');
+    expect(back.childCount).toBe(2);
+  });
+});
+
+// 第九十五轮审计 B 组 4:Milkdown 7.23.0 的 text 处理器对以空白结尾的文字原样返回、不转义,段首的块标记读回成列表 / 引用 / 标题
+//(7.23.1 起一律走 state.safe,随升级修复;回归规范)
+describe('段首是块标记、后接加粗:块标记转义,读回仍是段落', () => {
+  it.each([
+    ['1. a ', '1\\. a '],
+    ['2) a ', '2\\) a '],
+    ['- a ', '\\- a '],
+    ['+ a ', '\\+ a '],
+    ['> a ', '\\> a '],
+    ['# a ', '\\# a '],
+    ['### a ', '\\### a '],
+  ])('`x %s**bo**` 删掉 `x `', async (marker, escaped) => {
+    const o = await open(`x ${marker}**bo**\n`);
+    setSel(o.view, posOf(o.view, 'x '), posOf(o.view, 'x ', true));
+    key(o.view, 'Backspace');
+    const { out, back } = save(o);
+    expect(out).toBe(`${escaped}**bo**\n`);
+    expect(topTypes(back)).toEqual(['paragraph']);
+  });
+
+  it('软换行后的行首同样转义', async () => {
+    const o = await open('p\nx - a **bo**\n');
+    setSel(o.view, posOf(o.view, 'x '), posOf(o.view, 'x ', true));
+    key(o.view, 'Backspace');
+    const { out, back } = save(o);
+    expect(out).toBe('p\n\\- a **bo**\n');
+    expect(topTypes(back)).toEqual(['paragraph']);
+  });
+});
+
+// 第九十五轮审计 B 组 5:Delete 把 HTML 块并到上一段末尾,写成 `para<div>hi</div>` 读回成行内 HTML
+describe('HTML 块前面有行内内容', () => {
+  it('上一段末尾按 Delete 并入 HTML 块:之间写空行,HTML 块不变', async () => {
+    const o = await open('para\n\n<div>hi</div>\n');
+    setSel(o.view, posOf(o.view, 'para', true));
+    key(o.view, 'Delete');
+    const { out, back } = save(o);
+    expect(out).toBe('para\n\n<div>hi</div>\n');
+    expect(back.child(1).firstChild!.attrs.value).toBe('<div>hi</div>');
+  });
+
+  it('HTML 块夹在两段文字之间:前后都写空行', async () => {
+    const o = await open('para\n\n<div>hi</div>\n\nmore\n');
+    setSel(o.view, posOf(o.view, 'para', true));
+    key(o.view, 'Delete');
+    setSel(o.view, posOf(o.view, 'more'));
+    key(o.view, 'Backspace');
+    expect(save(o).out).toBe('para\n\n<div>hi</div>\n\nmore\n');
+  });
+
+  it('HTML 块开头按 Shift+Enter(前面多一个硬换行):硬换行写不出、不写,HTML 块不变', async () => {
+    const o = await open('para\n\n<div>\nhi\n</div>\n');
+    o.view.state.doc.forEach((n, p) => {
+      if (n.firstChild?.type.name === 'html') setSel(o.view, p + 1);
+    });
+    key(o.view, 'Enter', { shift: true });
+    expect(save(o).out).toBe('para\n\n<div>\nhi\n</div>\n');
+  });
+
+  it('单个行内 HTML 标签在段中照旧同段', async () => {
+    const o = await open('a <div> b\n');
+    setSel(o.view, posOf(o.view, ' b', true));
+    typeText(o.view, 'c');
+    expect(save(o).out).toBe('a <div> bc\n');
+  });
+});
