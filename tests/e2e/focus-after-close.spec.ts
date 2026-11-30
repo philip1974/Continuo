@@ -2,7 +2,7 @@
 // BDD: src/__tests__/focus-after-close/、src/__tests__/editor-focus-on-open/
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { EDITOR_TABS } from './helpers/editor';
+import { DOCK_POPOUT, EDITOR_TABS } from './helpers/editor';
 import { COMMAND_LIST, commandPaletteInput, openQuickOpen, quickOpenInput, ROW_SELECTED } from './helpers/palette';
 
 test('焦点在编辑器 → ⌘P 打开 Quick Open → Esc → 焦点回编辑器,可直接键入', async ({ window }) => {
@@ -88,6 +88,39 @@ test('只用键盘:⌘W 关掉组 1 最后一个 tab、最近使用的组是空�
   await expect(left).toBeFocused({ timeout: 5_000 });
   await window.keyboard.type('kbd');
   await expect(left).toContainText('kbd');
+});
+
+// 第一百零三轮:最近使用的组在 popout 子窗时,此前焦点交给子窗的编辑器(子窗未激活)、主窗焦点掉 body,键入丢失
+test('popout:⌘W 关掉主窗组里最后一个 tab、最近使用的组在子窗 → 焦点留在主窗(空态),不进子窗的编辑器', async ({ electronApp, window }) => {
+  await quickOpenByKeyboard(window, 'a.ts');
+  const groups = (p: Page) => p.locator('[data-editor-panel-root]');
+  await expect(groups(window).first().locator('.cm-content')).toBeFocused({ timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+\\'); // 拆到组 2(焦点进组 2)
+  await expect(groups(window)).toHaveCount(2, { timeout: 5_000 });
+  await quickOpenByKeyboard(window, 'b.ts');
+  await expect(groups(window).nth(1).locator('.cm-content')).toContainText('export const b', { timeout: 10_000 });
+  await groups(window).nth(1).locator('xpath=ancestor::*[contains(@class,"dv-groupview")]').getByRole('button', { name: DOCK_POPOUT }).click();
+  await expect.poll(() => electronApp.windows().length, { timeout: 10_000 }).toBe(2);
+  const child = electronApp.windows().find((w) => w !== window)!;
+  await child.waitForLoadState('domcontentloaded');
+  const childCm = groups(child).locator('.cm-content');
+  await expect(childCm).toContainText('export const b', { timeout: 10_000 });
+  // 在子窗用一下(成为最近使用的组),再回主窗组 1
+  await child.bringToFront();
+  await childCm.click();
+  await window.bringToFront();
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('popout=1'))?.focus());
+  const mainCm = groups(window).locator('.cm-content');
+  await mainCm.click();
+  await expect(mainCm).toBeFocused();
+
+  await window.keyboard.press('ControlOrMeta+w');
+  await expect(groups(window)).toHaveCount(0, { timeout: 5_000 });
+  await expect(window.locator('[data-dock-empty]')).toBeFocused({ timeout: 5_000 });
+  await window.waitForTimeout(300); // 不随后被冲掉
+  await expect(window.locator('[data-dock-empty]')).toBeFocused();
+  await window.keyboard.type('QQ');
+  await expect(childCm).not.toContainText('QQ');
 });
 
 test('只用键盘:命令面板切换 Markdown 编辑 / 源码 / 预览模式 → 焦点进入新视图,随后键入进入它', async ({ window }) => {

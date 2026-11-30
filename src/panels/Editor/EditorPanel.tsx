@@ -256,7 +256,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       // 先激活它的 dock 面板:否则随后 dock 移除本组时才把它设为活动面板,dockview 重挂其内容,刚给的焦点掉到 body。
       // 该 dock 组正显示的是别的面板(冲突比较 / 设置页 / 终端)时不切走它,焦点交给它(VSCode:MRU 组正显示的编辑器不变)。
       if (!editorGroupIdsOf(s).includes(groupId)) {
-        focusActiveEditorGroup();
+        focusActiveEditorGroup(root.ownerDocument);
         return;
       }
       const next = groupActiveTabIdOf(s, groupId);

@@ -73,6 +73,7 @@ import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { isPanelClosing, pendingPanelCloseGuard } from '@/shell/dock/wrap-panel-close';
 import { hasOpenModal, subscribeOpenModals } from '@/design/Modal';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
+import { focusWorkbenchPart } from '@/shell/focus-parts';
 import { isExplorerTreeFocused } from '@/panels/Explorer/tree-keyboard';
 import { revealInExplorerView, SHOW_ACTIVE_FILE_IN_EXPLORER_COMMAND_ID } from '@/panels/Explorer/explorer-commands';
 import {
@@ -675,19 +676,41 @@ function closeEditorsConfirmed(plan: readonly { readonly groupId: string; readon
   for (const { groupId, ids } of plan) {
     for (const id of ids) useEditorStore.getState().closeTab(id, groupId);
   }
-  if (refocus) focusActiveEditorGroup();
+  if (refocus) focusActiveEditorGroup(doc);
 }
 
 /**
  * 关闭后把焦点交给活动编辑器组(关闭所有编辑器 / 组随最后一个 tab 关闭回落到最近使用的组共用):有活动 tab → 它的编辑器;
  * 组已空 → 空编辑器组根(不随卸载的编辑区掉到 body);该 dock 组正显示别的面板 → 不切走,焦点交给它。
- * BDD: src/__tests__/focus-after-close/
+ * 活动编辑器组在别的窗口(最近使用的组在 popout 子窗 / 主窗)→ 焦点留在触发关闭的窗口 doc(VSCode:每个窗口各有编辑器部件,
+ * 关闭编辑器不把焦点交给别的窗口):本窗口的活动 dock 面板,主窗没有面板时是空态;不对另一个窗口的元素 focus(那个窗口未激活,
+ * 键入丢失)。BDD: src/__tests__/focus-after-close/
  */
-export function focusActiveEditorGroup(): void {
+export function focusActiveEditorGroup(doc: Document): void {
   const s = useEditorStore.getState();
   const gid = s.activeGroupId;
   const active = groupActiveTabIdOf(s, gid);
-  const panel = getDockApi()?.getPanel(gid);
+  const api = getDockApi();
+  const panel = api?.getPanel(gid);
+  if (api && panel) {
+    const popout = doc === document ? undefined : popoutGroupOfDocument(api, doc);
+    const sameWindow = popout ? panel.group === popout : doc === document && panel.api.location.type !== 'popout';
+    if (!sameWindow) {
+      // 被关的组随后才从 dock 移除、主窗空态随后才渲染:逐帧等到 dock 里没有已关掉的编辑器组面板、且焦点给得出去(至多约半秒);
+      // 其间焦点已不在丢失状态(用户点了别处)就不管。
+      let frames = 0;
+      const attempt = (): void => {
+        if (!focusWithinOrLost(doc, null)) return;
+        const live = editorGroupIdsOf(useEditorStore.getState());
+        const stale = api.panels.some((p) => isEditorGroupId(p.id) && !live.includes(p.id));
+        const own = doc === document ? undefined : activePanelInDocument(api, doc);
+        const done = !stale && (doc === document ? focusWorkbenchPart('dock', doc) : own !== undefined && focusPanelContent(own.api));
+        if (!done && frames++ < 30) requestAnimationFrame(attempt);
+      };
+      requestAnimationFrame(attempt);
+      return;
+    }
+  }
   // 先激活它的 dock 面板(否则随后 dock 移除被关的组时才把它设为活动面板、重挂内容,刚给的焦点掉到 body);该 dock 组正显示
   // 别的面板(终端 / 设置页)时不切走,焦点交给它(同 closeTabs)。
   const shown = panel ? activateGroupKeepingShown(panel) : undefined;

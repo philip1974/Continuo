@@ -121,3 +121,60 @@ describe('关掉组里最后一个 tab,最近使用的组是空编辑器组', ()
     expect(document.activeElement).toBe(right.querySelector('[data-editor-panel-root]'));
   });
 });
+
+// 第一百零三轮:最近使用的组在 popout 子窗 → 焦点留在触发关闭的主窗(VSCode 每个窗口各有编辑器部件),不对子窗元素 focus
+//(子窗未激活,主窗焦点掉 body、键入丢失)
+describe('关掉主窗组里最后一个 tab,最近使用的组在 popout 子窗', () => {
+  it('焦点留在主窗:主窗没有别的面板 → 主窗空态获焦,子窗的编辑器不获焦', async () => {
+    useEditorStore.getState().openTab(createTab(A, 'aaa'));
+    useEditorStore.getState().splitGroup('editor', 'editor:2', null);
+    useEditorStore.getState().openTab(createTab('/work/b.ts', 'bbb'), { groupId: 'editor:2' });
+    useEditorStore.getState().setActiveGroup('editor:2');
+    useEditorStore.getState().setActiveGroup('editor');
+    const stubApi = (id: string) => ({ id, onDidLocationChange: () => ({ dispose: () => {} }) });
+    // 子窗文档里的编辑器组 2
+    const childDoc = document.implementation.createHTMLDocument('popout');
+    const childWindow = { document: childDoc } as unknown as Window;
+    const childHost = childDoc.body.appendChild(childDoc.createElement('div'));
+    render(<EditorPanel api={stubApi('editor:2') as never} />, { container: childHost });
+    render(
+      <div data-workbench-part="dock">
+        <div data-dock-empty="" tabIndex={-1} data-testid="dock-empty" />
+        <div data-testid="left">
+          <EditorPanel api={stubApi('editor') as never} />
+        </div>
+      </div>,
+    );
+    const left = screen.getByTestId('left');
+    const childGroup = { id: 'dock-child', panels: [] as unknown[], activePanel: undefined as unknown, api: { location: { type: 'popout', getWindow: () => childWindow } } };
+    const childPanel = {
+      id: 'editor:2',
+      view: { contentComponent: 'editor', content: { element: childHost } },
+      group: childGroup,
+      api: { id: 'editor:2', isActive: false, group: childGroup, location: childGroup.api.location, setActive: vi.fn() },
+    };
+    childGroup.panels.push(childPanel);
+    childGroup.activePanel = childPanel;
+    setDockApi({
+      getPanel: (id: string) => (id === 'editor:2' ? childPanel : undefined),
+      groups: [childGroup],
+      panels: [childPanel],
+      getGroup: () => undefined,
+      activePanel: childPanel,
+    } as unknown as DockviewApi);
+    (await within(left).findByTestId('code-editor')).focus();
+    // 子窗文档没有 window,testing-library 的查询用不了:直接查 DOM
+    const childEditor = childHost.querySelector<HTMLElement>('[data-testid="code-editor"]');
+    expect(childEditor).not.toBeNull();
+    const childFocus = vi.spyOn(childEditor!, 'focus');
+
+    fireEvent.click(within(left).getByRole('button', { name: t('shell.tab.close', { title: 'a.ts' }) }));
+    await act(nextFrame);
+    await act(nextFrame);
+
+    expect(editorGroupIdsOf(useEditorStore.getState())).toEqual(['editor:2']);
+    expect(childFocus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByTestId('dock-empty'));
+    expect(childPanel.api.setActive).not.toHaveBeenCalled();
+  });
+});

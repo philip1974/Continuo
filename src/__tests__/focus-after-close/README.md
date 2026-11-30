@@ -38,7 +38,10 @@ VSCode:Esc 关闭 Quick Input(⌘P / ⌘⇧P)后焦点回到打开前的编辑�
 - 关掉编辑器组(关掉组里最后一个编辑器):焦点移到最近使用的编辑器组;该编辑器组所在 dock 组正显示的是别的面板(冲突比较 /
   设置页 / 终端)时不切走它,激活它所在组并把焦点交给它(VSCode:MRU 组正显示的编辑器不变;`activateGroupKeepingShown`,
   `close-group-keeps-shown-panel.spec.ts`);最近使用的组是空编辑器组 → 焦点落到它的面板根,不掉到 body(⌘W / × / 中键 /
-  右键关闭类同走 `closeTabs`,与「关闭所有编辑器」共用 `focusActiveEditorGroup`;`close-last-tab-mru-empty-group.spec.tsx`)
+  右键关闭类同走 `closeTabs`,与「关闭所有编辑器」共用 `focusActiveEditorGroup`;`close-last-tab-mru-empty-group.spec.tsx`);
+  最近使用的组在**另一个窗口**(popout 子窗 / 主窗)→ 焦点留在触发关闭的窗口:本窗口的活动 dock 面板,主窗没有面板时是主窗
+  空态(`data-dock-empty`),不对另一个窗口的元素 focus(那个窗口未激活,主窗焦点掉 body、键入丢失;VSCode 每个窗口各有编辑器
+  部件,第一百零三轮)
 - 「关闭所有编辑器 / 关闭所有编辑器组 / 关闭编辑器组」(`close-all-editors-focus.spec.ts`):关闭前焦点在某个编辑器组里或已在
   body → 关闭后焦点交给活动编辑器组(组随关闭被移除时已回落到最近使用的组):有活动 tab → 它的编辑器;组已空 → 空编辑器组根
   (不掉到 body);该 dock 组正显示终端等别的面板 → 不切走,焦点交给它;焦点原在编辑器之外(Explorer / 终端)不动
@@ -58,4 +61,4 @@ VSCode:Esc 关闭 Quick Input(⌘P / ⌘⇧P)后焦点回到打开前的编辑�
 
 - `tests/e2e/focus-after-close.spec.ts`:Esc 关闭 Quick Open 后焦点回编辑器;⌘W 关 tab 后直接键入进入下一个 tab;
   Explorer 双击文件后直接键入进入编辑器;只用键盘 ⌘W 关掉组里最后一个 tab、最近使用的组是空组 → 焦点在空组根,随后 ⌘W / 键入
-  照常生效;只用键盘经命令面板切换 Markdown 模式后焦点进入新视图;三组分栏把「编辑器 2」的 dock tab 拖到组 3 右缘 / 叠放后直接键入进入编辑器 2
+  照常生效;popout:⌘W 关掉主窗组里最后一个 tab、最近使用的组在子窗 → 焦点在主窗空态,键入不进子窗编辑器;只用键盘经命令面板切换 Markdown 模式后焦点进入新视图;三组分栏把「编辑器 2」的 dock tab 拖到组 3 右缘 / 叠放后直接键入进入编辑器 2
