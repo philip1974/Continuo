@@ -69,6 +69,8 @@ test('源码模式:⇧⌘O 过滤 → 预览、焦点留在输入框;Esc 回原�
   await expect(options(window).first()).toContainText(SYMBOLS_GROUP);
   await expect(options(window).first()).toContainText(String(SECTIONS + 1));
 
+  // Modal 的初始焦点在下一帧(design Modal rAF):等输入框接住焦点再键入,否则负载下首个字符先落进编辑器
+  await expect(pickerInput(window)).toBeFocused();
   await window.keyboard.type('Section 40');
   await expect(options(window).first()).toContainText('## Section 40');
   await expect.poll(() => activeLine(window)).toBe('## Section 40'); // 预览
@@ -78,6 +80,9 @@ test('源码模式:⇧⌘O 过滤 → 预览、焦点留在输入框;Esc 回原�
   await expect.poll(() => activeLine(window)).toBe('# Title'); // 恢复
 
   await window.keyboard.press('ControlOrMeta+Shift+O');
+  // 同上:等输入框接住焦点再键入
+  await expect(pickerInput(window)).toHaveValue('@');
+  await expect(pickerInput(window)).toBeFocused();
   await window.keyboard.type('Section 50');
   await expect(options(window).first()).toContainText('## Section 50');
   await window.keyboard.press('Enter');

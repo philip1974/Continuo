@@ -41,7 +41,9 @@ async function launch(): Promise<Page> {
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
   await openTreeItem(win, /^big\.ts$/);
   await expect(win.locator('.cm-content')).toContainText('const line1 = 1;', { timeout: 10_000 });
-  await win.locator('.cm-content').click();
+  // 点在首行:默认点元素中心会落到第 215 / 400 行(.cm-content 是整篇文档高),与首行相距 ≥ 10 行,
+  // 随后的 ⌘Home 让栈上多出一条「点击处」(VSCode 同:光标移动 ≥ 10 行即新记),栈底不再是首行
+  await win.locator('.cm-content').click({ position: { x: 4, y: 4 } });
   await win.keyboard.press('ControlOrMeta+Home');
   await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
   return win;
@@ -124,4 +126,5 @@ test('后退后再打开别的文件 → 前进部分清掉', async () => {
   await win.keyboard.press(BACK);
   await win.waitForTimeout(300);
   await expect(win.locator('.cm-content')).toContainText('const line1 = 1;');
+  await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
 });
