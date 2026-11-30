@@ -91,6 +91,10 @@ const MILKDOWN_PATCHED_INCLUDE = [
   // 序列化补丁(新开标记的嵌套顺序)影响写出结果:普通编辑模糊测试同跑打过补丁的产物(同应用)
   'src/__tests__/editor-milkdown-structure-writeback/link-inner-marks.spec.tsx',
   'src/__tests__/editor-milkdown-structure-writeback/inline-edit-fuzz.spec.tsx',
+  // 列表序号同步 / 列表项选区还原 / micromark 补丁影响结构编辑与解析(源码模式安全判定同用 micromark):同跑打过补丁的产物
+  'src/__tests__/milkdown-list-integrity/**/*.spec.tsx',
+  'src/__tests__/editor-milkdown-structure-writeback/structure-edit-fuzz.spec.tsx',
+  'src/__tests__/editor-milkdown-roundtrip-safety/milkdown-roundtrip-safety.spec.ts',
 ];
 
 export default defineWorkspace([
@@ -114,7 +118,8 @@ export default defineWorkspace([
     test: {
       name: 'milkdown-patched',
       include: MILKDOWN_PATCHED_INCLUDE,
-      server: { deps: { inline: [/[\\/]@milkdown[\\/]/] } },
+      // micromark 补丁:连同把它引进来的 remark-parse → mdast-util-from-markdown 一起 inline(Node 原生加载的模块不经 transform)
+      server: { deps: { inline: [/[\\/]@milkdown[\\/]/, /[\\/](?:remark-parse|mdast-util-from-markdown|micromark)[\\/]/] } },
     },
   },
   {

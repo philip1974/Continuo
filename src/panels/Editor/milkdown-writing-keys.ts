@@ -31,7 +31,7 @@ import { createAutolinkFollower, type ParseMarkdown } from './milkdown-autolink-
 import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/tables';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
-import { pasteEditorCopyAsMarkdown } from './milkdown-paste';
+import { pasteEditorCopyAsMarkdown, pasteRepairedSlice } from './milkdown-paste';
 import { moveBlock, toggleTaskItem } from './milkdown-block-move';
 import {
   breaksTable,
@@ -292,13 +292,15 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
         (((event.key === 'Backspace' || event.key === 'Delete') && deleteSelectionAcrossTable(view)) || keydown(view, event)),
       handleTextInput: (view, from, to, text) => view.editable && typeAcrossTable(view, from, to, text),
       // 跨表格边界的选区先删掉(行列结构不动),再按落点粘贴。选中文字粘贴 URL → 加链接;单元格里 → 压成一段行内内容;否则从代码
-      // 编辑器复制来的内容按纯文本当 Markdown 解析(不用随附的高亮 HTML;见 milkdown-paste)
-      handlePaste: (view, event) => {
+      // 编辑器复制来的内容按纯文本当 Markdown 解析(不用随附的高亮 HTML;见 milkdown-paste);开口节点内容不合 schema 的切片
+      // 补全后粘贴(默认粘贴会抛错)
+      handlePaste: (view, event, slice) => {
         if (view.editable) deleteSelectionAcrossTable(view);
         return (
           pasteUrlAsLink(ctx, view, event) ||
           pasteIntoTableCell(ctx, view, event) ||
-          pasteEditorCopyAsMarkdown(ctx, view, event)
+          pasteEditorCopyAsMarkdown(ctx, view, event) ||
+          pasteRepairedSlice(view, slice)
         );
       },
       // 复制多个单元格:纯文本写成 TSV;其余('')交给剪贴板插件

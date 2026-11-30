@@ -162,9 +162,9 @@ describe('编辑序列模糊测试', () => {
       const out = o.crepe.getMarkdown();
       const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}`;
       const lossy = o.blocks.lossy();
-      // 上游 micromark 的解析偏差(与保存无关):缩进代码块 + 空行后起始号不是 1 的有序列表被读成段落(CommonMark 是列表)
-      const quirk = /(?:^|\n) {4}[^\n]*\n\n(?:[02-9]|\d{2,})[.)] /.test(out);
-      if (!quirk) expect(lossy || equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同且没报告写不出\n${label}`).toBe(true);
+      // 跑打过构建期补丁的产物(milkdown-patched project):缩进代码块之后起始号非 1 的有序列表照 CommonMark 读成列表
+      //(上游 micromark 读成段落,见 src/__tests__/milkdown-list-integrity/),不再跳过这一形状
+      expect(lossy || equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同且没报告写不出\n${label}`).toBe(true);
       // 未触及的顶层块(挂载时的同一节点仍在)原文原样在输出里;与同种列表相邻的列表除外(原样拼接会合并,须换符号重写)
       const remark = o.crepe.editor.ctx.get<{ parse(s: string): unknown; runSync(t: unknown, f?: string): unknown }, 'remark'>('remark');
       const tree = remark.runSync(remark.parse(doc), doc) as {

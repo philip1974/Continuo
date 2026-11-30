@@ -6,6 +6,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Crepe as CrepeType } from '@milkdown/crepe';
 import { undo } from '@milkdown/kit/prose/history';
+import { Slice } from '@milkdown/kit/prose/model';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { useWorkspaceStore } from '../../stores/workspace.store';
@@ -96,7 +97,7 @@ afterAll(() => {
 async function paste(view: PmViewLike, files: File[]): Promise<void> {
   const event = new FakeClipboardEvent({ files, getData: () => '' });
   await act(async () => {
-    view.someProp('handlePaste', (f) => f(view, event, null));
+    view.someProp('handlePaste', (f) => f(view, event, Slice.empty)); // ProseMirror 无内容时传 Slice.empty
   });
   for (let i = 0; i < 5; i++) {
     await act(async () => {

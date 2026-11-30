@@ -364,7 +364,8 @@ test('规整表格后紧接列表项 / 标题:选编辑模式直接进编辑模�
 test('长文档里刚打完字就选编辑模式照样确认;在源码里改规整后留在源码并提示可切换,点了才进编辑模式', async ({ window, workspaceRoot }) => {
   const prose = 'Long prose paragraph to make the document long enough for deferred checks.\n\n'.repeat(400);
   // 表格后紧接列表项(GFM 里表格到此结束):文本快判始终是候选,结论要靠整篇解析
-  const doc = `${prose}# Build\n\n    > npm run build\n\n2) Name | Role\n--|--\nAlice | admin\n- note\n`;
+  // (缩进代码块之后的 `2) Name | Role` 是有序列表项、不是表头 —— CommonMark,见 src/__tests__/milkdown-list-integrity/)
+  const doc = `${prose}# Build\n\n    > npm run build\n\nName | Role\n--|--\nAlice | admin\n- note\n`;
   writeFileSync(path.join(workspaceRoot, 'long-table.md'), doc);
   writeFileSync(path.join(workspaceRoot, 'plain.md'), '# Plain\n\ntext\n');
   const dialog = window.getByRole('dialog', { name: new RegExp([en, zh, ko].map((l) => l['panels.editor.milkdownUnsafe.modalTitle'].replace(/[?]/g, '\\?')).join('|')) });
@@ -402,7 +403,6 @@ test('长文档里刚打完字就选编辑模式照样确认;在源码里改规�
   await expect(banner).toBeVisible({ timeout: 200 });
   await expect(window.locator(PM)).toHaveCount(0);
   // 停止输入后确认:规整了 → 用户正在源码里输入,不自动换引擎(第八十二轮审计 A 组);提示改成可切换,点了才进编辑模式
-  //(缩进代码之后的 `2)` 不开列表,表格在文档级)
   const resolved = window.getByText(new RegExp([en, zh, ko].map((l) => l['panels.editor.milkdownUnsafe.resolvedBanner'].replace(/[.?()]/g, '\\$&')).join('|')));
   await expect(resolved).toBeVisible({ timeout: 10_000 });
   await expect(window.locator(PM)).toHaveCount(0);

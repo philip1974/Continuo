@@ -205,9 +205,9 @@ describe('isMilkdownUnsafe', () => {
     for (const before of ['```\ncode\n\n```\n\n', '<!--\n\n-->\n\n', '1. step\n\n   ```sh\n   run\n\n   ```\n\n', '- ```\n  x\n\n  ```\n\n', '    code\n\n', '> q\n>\n> ```\n\n', '<div>\n```\n</div>\n\n']) {
       expect(isMilkdownUnsafe(`${before}x\n\n${irregular}`), JSON.stringify(before)).toBe(true);
     }
-    // micromark:文档级缩进代码之后、空行后的空列表项不能打断(成了段落 `* ` + `</pre>`),其后的 `<pre>` 打断段落开 HTML 块
-    // 吞掉表格;前面是普通段落时 `* ` 是列表项、`</pre>` 开的 HTML 块遇空行结束,表格照判
-    expect(isMilkdownUnsafe(`    code\n\n* \n</pre>\n<pre>\n\n${irregular}`)).toBe(false);
+    // 空行后的空列表项 `* ` 是列表项(缩进代码块之后同样 —— 构建期补丁照 CommonMark 修正 micromark,见
+    // src/__tests__/milkdown-list-integrity/);`</pre>` 开的 HTML 块(类型 7)遇空行结束,表格照判
+    expect(isMilkdownUnsafe(`    code\n\n* \n</pre>\n<pre>\n\n${irregular}`)).toBe(true);
     expect(isMilkdownUnsafe(`text\n\n* \n</pre>\n<pre>\n\n${irregular}`)).toBe(true);
     expect(isMilkdownUnsafe(`    code\n\n* \n</pre>\n\n${irregular}`)).toBe(true);
   });
@@ -241,8 +241,12 @@ describe('isMilkdownUnsafe', () => {
   // 第七十九轮审计 A 组之二:此前按「顶层段首」切段解析,手写状态机近似 micromark 的块结构屡有反例;现在候选一律整篇解析。
   it('agrees with GFM where segment splitting used to misjudge (indented code lines starting with `>`)', () => {
     // 缩进代码行里的 `>` 不是引用标记:此前把它连前导空白一起剥掉,认错段首 → 漏判 / 误判
-    expect(isMilkdownUnsafe('# Build\n\n    > npm run build\n\n2) Name | Role\n--|--\nAlice | admin | extra\n')).toBe(true);
-    expect(isMilkdownUnsafe('    >\n\n0. >x\n   >-|\n   >||x')).toBe(false);
+    expect(isMilkdownUnsafe('# Build\n\n    > npm run build\n\nName | Role\n--|--\nAlice | admin | extra\n')).toBe(true);
+    // 缩进代码块之后的 `2) Name | Role` 是有序列表项(CommonMark;构建期补丁修正 micromark),下一行是惰性续行、不成表格
+    expect(isMilkdownUnsafe('# Build\n\n    > npm run build\n\n2) Name | Role\n--|--\nAlice | admin | extra\n')).toBe(false);
+    // 同理 `0. >x` 是列表项里的引用,其中 `x` / `-|` / `||x` 是不规整表格(与没有前面缩进代码块时相同)
+    expect(isMilkdownUnsafe('    >\n\n0. >x\n   >-|\n   >||x')).toBe(true);
+    expect(isMilkdownUnsafe('0. >x\n   >-|\n   >||x')).toBe(true);
   });
 
   // 第八十轮审计 A 组之一:Milkdown 的解析器还带 remark-math(Crepe Latex 特性),`$$` 公式块改变块结构 —— 纯 GFM 下是惰性续行、

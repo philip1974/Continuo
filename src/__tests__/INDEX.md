@@ -1704,6 +1704,10 @@
 - [`no-dangling-import.spec.ts`](./migration-step2-buffer-merge/no-dangling-import.spec.ts)
 - [`replay-completeness.spec.ts`](./migration-step2-buffer-merge/replay-completeness.spec.ts)
 
+## [milkdown-list-integrity](./milkdown-list-integrity/README.md)
+
+- [`list-integrity.spec.tsx`](./milkdown-list-integrity/list-integrity.spec.tsx)
+
 ## [milkdown-list-keys](./milkdown-list-keys/README.md)
 
 - [`list-keys.spec.tsx`](./milkdown-list-keys/list-keys.spec.tsx)

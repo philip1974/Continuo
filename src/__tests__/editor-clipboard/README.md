@@ -53,3 +53,4 @@
 - 粘贴网页 HTML:图片 `title` 只取 `title` 属性(上游缺省回落到 `alt`);代码块语言依次取 `<pre data-language>` /
   `<pre data-lang>` / `<code data-language>` / `<code data-lang>` / `<code class="language-*">` / `lang-*`(code 或 pre 上),
   只认语言名形状的值(字母数字与 `+ # . - _`,≤ 64),取不到 → 无语言
+- 切片开口边上的节点内容不合 schema(跨相邻子列表复制)导致默认粘贴抛错时补全后重试,见 `src/__tests__/milkdown-list-integrity/`

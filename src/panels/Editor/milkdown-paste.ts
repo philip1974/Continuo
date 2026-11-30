@@ -8,6 +8,7 @@
 //    代码块语言按常见网页约定取(`<pre data-language>` / `data-lang`、`<code class="language-*">` / `lang-*`),此前只认
 //    Milkdown 自己的 data-language,别处的代码块语言丢失。只认语言名形状的值(字母数字与 + # . - _),其余忽略。
 //  - 粘贴 HTML 表格:没有对齐的列不写成显式左对齐 `:-`(见 withCellAlignment)。
+//  - 切片开口边上的节点内容不合 schema(跨相邻子列表复制)时补全后重试,不再整体失败(见 repairOpenSlice)。
 
 import type { Ctx } from '@milkdown/kit/ctx';
 import { parserCtx, schemaCtx } from '@milkdown/kit/core';
@@ -15,7 +16,7 @@ import { imageSchema } from '@milkdown/kit/preset/commonmark';
 import { tableCellSchema, tableHeaderSchema } from '@milkdown/kit/preset/gfm';
 import { isTextOnlySlice } from '@milkdown/kit/prose';
 import { closeHistory } from '@milkdown/kit/prose/history';
-import { DOMParser, DOMSerializer, type Slice } from '@milkdown/kit/prose/model';
+import { DOMParser, DOMSerializer, Fragment, type Node as PmNode, Slice } from '@milkdown/kit/prose/model';
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
@@ -55,6 +56,65 @@ function dispatchSlice(view: EditorView, slice: Slice): boolean {
   } catch {
     return false;
   }
+}
+
+const INVALID_CONTENT = 'Called contentMatchAt on a node with invalid content';
+
+/**
+ * 切片开口边上(openStart / openEnd 一路往下)内容开头不合 schema 的节点,前面补上必需的节点(fillBefore;如列表项缺的首段)。
+ * 选区从一个列表项的子列表里开始(跨相邻的有序 + 无序子列表复制)时,复制出的切片里打开的列表项首子节点是列表,
+ * prosemirror-transform 的 Fitter 对它求 contentMatchAt 抛错 —— 粘贴整体失败。补出的首节点是文字块时让它也打开
+ *(空的打开节点被 Fitter 丢掉,不多出空段)。都合规 → 原切片;补不出 → null。
+ */
+export function repairOpenSlice(slice: Slice): Slice | null {
+  let openStart = slice.openStart;
+  let failed = false;
+  const fix = (fragment: Fragment, depth: number, start: boolean, end: boolean): Fragment => {
+    let changed = false;
+    const children: PmNode[] = [];
+    fragment.forEach((child, _offset, index) => {
+      const onStart = start && index === 0 && depth <= slice.openStart;
+      const onEnd = end && index === fragment.childCount - 1 && depth <= slice.openEnd;
+      let next = child;
+      if (onStart || onEnd) {
+        let content = fix(child.content, depth + 1, onStart, onEnd);
+        if (!child.type.contentMatch.matchFragment(content)) {
+          const fill = child.type.contentMatch.fillBefore(content);
+          if (!fill) failed = true;
+          else {
+            content = fill.append(content);
+            // 补出的节点成了开头:开口深度到它为止(外层后算,外层补的覆盖内层的)
+            if (onStart) openStart = fill.firstChild?.isTextblock ? depth + 1 : depth;
+          }
+        }
+        if (content !== child.content) next = child.copy(content);
+      }
+      if (next !== child) changed = true;
+      children.push(next);
+    });
+    return changed ? Fragment.from(children) : fragment;
+  };
+  const content = fix(slice.content, 1, true, true);
+  if (failed) return null;
+  return content === slice.content ? slice : new Slice(content, openStart, slice.openEnd);
+}
+
+/**
+ * 粘贴的切片开口边上有内容不合 schema 的节点、默认粘贴因此抛 contentMatchAt 错(内容不变、报页面错误)→ 补全后重试
+ *(handlePaste;不归自己 → false)。只接这一种错误;默认粘贴能放下就仍走默认。
+ */
+export function pasteRepairedSlice(view: EditorView, slice: Slice): boolean {
+  if (!view.editable) return false;
+  const repaired = repairOpenSlice(slice);
+  if (repaired === null || repaired === slice) return false;
+  try {
+    view.state.tr.replaceSelection(slice);
+    return false;
+  } catch (e) {
+    if (!(e instanceof Error) || e.message !== INVALID_CONTENT) throw e;
+  }
+  view.dispatch(view.state.tr.replaceSelection(repaired).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'));
+  return true;
 }
 
 /** 粘贴的是代码编辑器复制的内容 → 按纯文本解析成 Markdown 插入(handlePaste;不归自己 → false)。 */
