@@ -12,8 +12,19 @@ export interface GuardedClipboard<I extends GuardedItem> {
   clear(): void;
 }
 
-/** 写不回全部类型时(平台私有格式)退回这些标准类型。 */
-const STANDARD_TYPES = ['text/plain', 'text/html', 'text/rtf', 'image/png', 'electron application/bookmark'];
+/** 写不回全部类型、或写回后读回与快照不同时(平台私有格式)退回这些标准类型。 */
+const STANDARD_TYPES = ['text/plain', 'text/html', 'text/rtf', 'text/uri-list', 'image/png', 'electron application/bookmark'];
+/** Electron 读出的平台原始格式(macOS 的 NSFilenamesPboardType / dyn.* 等)。 */
+const RAW_PREFIX = 'electron application/osclipboard;';
+
+/**
+ * 写回的一组类型:有平台原始格式时不写由它派生的 `text/uri-list` —— macOS 上原始格式(如 NSFilenamesPboardType)写回时
+ * 系统再派生出文件 URL,两样都写,Finder 复制的文件引用读回成两份。
+ */
+function restorable(entry: Entry): Entry {
+  if (!Object.keys(entry).some((t) => t.startsWith(RAW_PREFIX))) return entry;
+  return Object.fromEntries(Object.entries(entry).filter(([t]) => t !== 'text/uri-list'));
+}
 
 type Entry = Record<string, unknown>;
 interface Snapshot {
@@ -27,15 +38,17 @@ async function snapshot(cb: GuardedClipboard<GuardedItem>): Promise<Snapshot> {
   const parts: string[] = [];
   for (const item of await cb.read()) {
     const entry: Entry = {};
+    const typed: string[] = [];
     for (const type of item.types) {
       const value = await item.getType(type).catch(() => undefined);
       if (value === undefined) continue;
       entry[type] = value;
       const bytes = value instanceof Blob ? Buffer.from(await value.arrayBuffer()).toString('base64') : JSON.stringify(value);
-      parts.push(`${type}\u0000${bytes}`);
+      typed.push(`${type}\u0000${bytes}`);
     }
     if (Object.keys(entry).length > 0) entries.push(entry);
-    parts.push('\u0001');
+    // 按类型排序后比较:写回后平台列出类型的先后可能不同
+    parts.push(...typed.sort(), '\u0001');
   }
   return { entries, key: parts.join('\u0002') };
 }
@@ -58,15 +71,17 @@ export function installE2eClipboardGuard<I extends GuardedItem>(
       cb.clear();
       return;
     }
-    // 一次写入,多类型并存(分次写会互相清掉)。
+    // 一次写入,多类型并存(分次写会互相清掉)。写不进、或读回与快照不同(平台把原始格式换算成别的类型)→ 只写标准类型
     try {
-      await cb.write(before.entries.map(makeItem));
+      await cb.write(before.entries.map((e) => makeItem(restorable(e))));
+      if ((await snapshot(cb)).key === before.key) return;
     } catch {
-      const standard = before.entries
-        .map((e) => Object.fromEntries(Object.entries(e).filter(([t]) => STANDARD_TYPES.includes(t))))
-        .filter((e) => Object.keys(e).length > 0);
-      if (standard.length > 0) await cb.write(standard.map(makeItem));
-      else cb.clear();
+      // 退回标准类型
     }
+    const standard = before.entries
+      .map((e) => Object.fromEntries(Object.entries(e).filter(([t]) => STANDARD_TYPES.includes(t))))
+      .filter((e) => Object.keys(e).length > 0);
+    if (standard.length > 0) await cb.write(standard.map(makeItem));
+    else cb.clear();
   };
 }

@@ -86,6 +86,47 @@ describe('E2E:退出时还原', () => {
     expect(await text(f.content())).toEqual([{ 'text/plain': 'user' }]);
   });
 
+  // 第一百零一轮审计 A 组 2:Finder 复制的文件引用,Electron 读出 text/uri-list(派生)+ 原始格式;两样都写回,macOS 由原始格式
+  // 再派生一份文件 URL,读回成两条
+  const RAW = 'electron application/osclipboard;format="NSFilenamesPboardType"';
+  it('有平台原始格式 → 不写派生的 text/uri-list,读回与快照一致', async () => {
+    const f = fakeClipboard([{ 'text/plain': blob('a.txt'), 'text/uri-list': blob('file:///a.txt'), [RAW]: blob('<plist/>') }]);
+    // 模拟 macOS:写入原始格式时由它派生 text/uri-list(另写了 text/uri-list 就多一条)
+    const write = f.cb.write;
+    f.cb.write = async (next) => {
+      await write(next);
+      f.set(
+        next.map(({ entry }) =>
+          RAW in entry ? { ...entry, 'text/uri-list': blob(['file:///a.txt', ...('text/uri-list' in entry ? ['file:///a.txt'] : [])].join('\r\n')) } : entry,
+        ),
+      );
+    };
+    const restore = installE2eClipboardGuard({ CONTINUO_E2E: '1' }, f.cb, item)!;
+    await Promise.resolve();
+    f.set([{ 'text/plain': blob('sentinel') }]);
+    f.calls.length = 0;
+    await restore();
+    expect(f.calls).toEqual([`write:text/plain,${RAW}`]);
+    expect(await text(f.content())).toEqual([{ 'text/plain': 'a.txt', [RAW]: '<plist/>', 'text/uri-list': 'file:///a.txt' }]);
+  });
+
+  it('写回后读回与快照不同 → 退回只写标准类型(含 text/uri-list)', async () => {
+    const f = fakeClipboard([{ 'text/plain': blob('a.txt'), 'text/uri-list': blob('file:///a.txt'), [RAW]: blob('<plist/>') }]);
+    // 模拟平台接受写入但丢掉原始格式
+    const write = f.cb.write;
+    f.cb.write = async (next) => {
+      await write(next);
+      f.set(next.map(({ entry }) => Object.fromEntries(Object.entries(entry).filter(([t]) => t !== RAW))));
+    };
+    const restore = installE2eClipboardGuard({ CONTINUO_E2E: '1' }, f.cb, item)!;
+    await Promise.resolve();
+    f.set([{ 'text/plain': blob('sentinel') }]);
+    f.calls.length = 0;
+    await restore();
+    expect(f.calls).toEqual([`write:text/plain,${RAW}`, 'write:text/plain,text/uri-list']);
+    expect(await text(f.content())).toEqual([{ 'text/plain': 'a.txt', 'text/uri-list': 'file:///a.txt' }]);
+  });
+
   it('快照时剪贴板为空 → 退出时清空', async () => {
     const f = fakeClipboard([]);
     const restore = installE2eClipboardGuard({ CONTINUO_E2E: '1' }, f.cb, item)!;

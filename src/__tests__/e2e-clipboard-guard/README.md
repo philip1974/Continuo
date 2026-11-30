@@ -21,7 +21,9 @@ e2e 用例会经主进程 Electron `clipboard`、渲染进程 `navigator.clipboa
 1. 非 E2E(`CONTINUO_E2E` 不是 `'1'`):不安装,不读、不写剪贴板 —— 正常使用行为不变
 2. E2E:应用就绪时快照剪贴板全部条目的全部类型(Electron `clipboard.read()`);退出时与快照比较(类型 + 内容字节)
    - 没变 → 什么都不写
-   - 变了 → 一次写回快照的全部类型(多类型并存);平台私有类型写不回时退回只写标准类型(文本 / HTML / RTF / PNG / 书签);
+   - 变了 → 一次写回快照的全部类型(多类型并存);有平台原始格式(`electron application/osclipboard;format=…`)时不写派生的
+     `text/uri-list`(macOS 由原始格式再派生一份文件 URL,两样都写,Finder 复制的文件引用读回成两条;第一百零一轮审计 A 组 2);
+     写不回、或写回后读回与快照不同(按类型排序比较)时退回只写标准类型(文本 / HTML / RTF / 文件 URL / PNG / 书签);
      快照为空剪贴板 → 清空
 3. 每个 e2e 实例各自快照 / 还原(Playwright `app.close()` 走 `app.quit()`,进 `before-quit` 退出清理);进程被强杀
    (teardown 超时)时无法还原
