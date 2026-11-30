@@ -4,12 +4,12 @@
 //   - boolean → design Switch(滑块,占空间小)
 //   - select  → SegmentedControl(spec.enum)
 //   - number  → Input + 单位 chip(右侧)
-//   - text    → Input
+//   - text    → Input(number / text 停止键入后防抖提交,见 useSettingInputDraft)
 //   - reset   → 始终占位的 ↺,override 时可见
 //   - 右键 / Shift+F10 / 行上的「更多操作」齿轮(悬停 / 聚焦时显示)→ 菜单:重置设置 ─ 复制设置 ID / 将设置复制为 JSON
 //     (VSCode settingsTree settingActions;外壳同 tab 右键菜单)。BDD: src/__tests__/list-context-menus/
 
-import { useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import {
   Badge,
   IconButton,
@@ -58,43 +58,90 @@ function numberRangeError(
 }
 
 /**
- * number 设置项输入框的草稿状态(对齐 VSCode 设置编辑器):键入中的文本放本地草稿,范围内的值即时生效;
- * 越界 / 非数字的草稿不保存、也不静默钳制改值(此前失焦时把 99 改成 24、把空改回原值,用户不知道输入被改了),
- * 而是保留草稿并返回允许范围提示,由调用方在行内显示;改成合法值后提示消失。
+ * number / text 输入框停止键入多久后提交(VSCode settingsEditor2 SETTING_UPDATE_SLOW_DEBOUNCE:数字 / 字符串
+ * 设置走 1000ms Delayer,开关 / 枚举走 200ms)。每键提交会让中途的合法前缀生效(键入 1000 时 10 已存盘、
+ * 所有窗口字号变 10),文本项每键重排所有编辑器 / 终端。导出供规范断言。
  */
-function useNumberSettingDraft(
+export const SETTING_INPUT_COMMIT_DELAY_MS = 1000;
+
+interface SettingDraft {
+  readonly text: string;
+  /** 草稿对应的「已知值」:value 不再等于它 → 被别处改了(重置、别的窗口)。 */
+  readonly forValue: SettingItemValue;
+  /** 待提交的合法值(防抖中);undefined = 无待提交(已提交 / 草稿非法)。 */
+  readonly pending: SettingItemValue | undefined;
+}
+
+/**
+ * number / text 设置项输入框的草稿(对齐 VSCode 设置编辑器):键入的文本放本地草稿,合法值停止键入
+ * SETTING_INPUT_COMMIT_DELAY_MS 后提交(新键入重新计时);失焦 / Enter / 卸载(关闭设置页、切换类别)立即提交。
+ * 非法草稿(parse 返回 null:越界 / 非数字)不提交,并取消此前待提交的合法前缀(VSCode 校验失败只是不触发
+ * onChange,已排队的前缀仍会写入 —— 刻意不照搬);也不静默钳制改值,而是保留草稿由调用方显示提示。
+ */
+function useSettingInputDraft(
   spec: SettingItemSpec,
   value: SettingItemValue,
-  onCommit: (n: number) => void,
+  parse: (raw: string) => SettingItemValue | null,
+  onCommit: (v: SettingItemValue) => void,
 ) {
-  const t = useT();
-  // 草稿记下它对应的「已知值」:键入范围内的值会立即提交(已知值 = 提交的数),越界的中间值不提交(已知值 =
-  // 当时的值)。之后 value 若不再等于已知值,说明被别处改了(点了重置、别的窗口改了设置)→ 草稿作废,显示
-  // 新值;否则键入的旧文本会一直遮住它。
-  const [draftState, setDraftState] = useState<{ text: string; forValue: SettingItemValue } | null>(
-    null,
-  );
-  // 已作废的草稿在渲染期就清掉(React 允许对本组件的 state 这样做):只把它当「派生为 null」的话,值之后
-  // 若又变回 forValue,旧文本会复活。
-  if (draftState !== null && !Object.is(draftState.forValue, value)) setDraftState(null);
-  const draft = draftState !== null && Object.is(draftState.forValue, value) ? draftState.text : null;
-  const error = draft === null ? null : numberRangeError(spec, parseSettingNumber(draft), t);
-  // 失焦 / Enter:合法草稿已在键入时提交,丢弃草稿回显规整后的值(「016」→「16」);非法草稿保留(连同提示)。
+  const [draftState, setDraftState] = useState<SettingDraft | null>(null);
+  const [focused, setFocused] = useState(false);
+  // 值被别处改了 → 草稿作废显示新值(否则键入的旧文本一直遮住它),在渲染期就清掉(只派生为 null 的话值
+  // 变回 forValue 时旧文本会复活)。正在编辑(聚焦)时不作废:别的窗口同步来的值不覆盖正在键入的框
+  //(VSCode renderTree 跳过聚焦中的设置控件),失焦后再显示新值。
+  if (draftState !== null && !focused && !Object.is(draftState.forValue, value)) setDraftState(null);
+  const draft = draftState !== null && (focused || Object.is(draftState.forValue, value)) ? draftState : null;
+
+  const commit = (d: SettingDraft): void => {
+    if (d.pending === undefined) return;
+    onCommit(d.pending);
+    setDraftState({ text: d.text, forValue: coerceSettingValue(spec, d.pending), pending: undefined });
+  };
+  // 定时器 / 卸载清理里读最新的草稿与提交函数(提交函数含 isStillRegistered 等每次渲染的闭包)。
+  const latestRef = useRef({ draft, commit });
+  useLayoutEffect(() => {
+    latestRef.current = { draft, commit };
+  });
+  useEffect(() => {
+    if (draft?.pending === undefined) return;
+    const timer = setTimeout(() => latestRef.current.commit(draft), SETTING_INPUT_COMMIT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [draft]);
+  // 防抖中卸载(关闭设置页、切换类别、搜索过滤掉本行)或窗口关闭 / 退出应用(pagehide,React 不卸载)→ 合法草稿
+  // 立即提交,不丢(写入同步发给 main)。
+  useEffect(() => {
+    const flush = (): void => {
+      const { draft: d, commit: c } = latestRef.current;
+      if (d !== null) c(d);
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
+  // 失焦 / Enter:提交待提交的合法草稿并丢弃草稿,回显规整后的值(「016」→「16」);非法草稿保留(连同提示)。
   const settle = (): void => {
-    if (draft !== null && error === null) setDraftState(null);
+    if (draft === null || parse(draft.text) === null) return;
+    if (draft.pending !== undefined) onCommit(draft.pending);
+    setDraftState(null);
   };
   return {
-    error,
+    draftText: draft?.text ?? null,
+    pending: draft?.pending,
+    /** 丢弃草稿(含待提交值):重置等显式改值后显示新值,聚焦中也不再提交旧草稿。 */
+    discard: () => setDraftState(null),
     inputProps: {
-      value: draft ?? String(value),
+      value: draft?.text ?? String(value),
       onChange: (e: ChangeEvent<HTMLInputElement>) => {
         const raw = e.target.value;
-        const n = parseSettingNumber(raw);
-        const inRange = n !== null && clampSettingNumber(spec, n) === n;
-        setDraftState({ text: raw, forValue: inRange ? n : value });
-        if (inRange) onCommit(n);
+        setDraftState({ text: raw, forValue: value, pending: parse(raw) ?? undefined });
       },
-      onBlur: settle,
+      onFocus: () => setFocused(true),
+      onBlur: () => {
+        setFocused(false);
+        settle();
+      },
       onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
         if (e.key === 'Enter') settle();
       },
@@ -170,13 +217,35 @@ function ValueSettingItemRow({
   const reset = (id: string): void => {
     if (!isStillRegistered(id)) return;
     focusControlAfterResetRef.current = true;
+    // 显式重置优先于输入框里待提交的草稿(VSCode manualReset 立即写入并强制重绘):否则焦点仍在输入框时
+    // (键盘 / 菜单触发)草稿不作废,防抖到时又把旧值写回。
+    inputDraft.discard();
     resetRaw(id);
   };
   // 与消费者(useSettingValue)同一 coerceSettingValue 规整:越界 number clamp、非法
   // select 回退 default —— 否则设置页显示篡改/旧版 localStorage 原始脏值,与实际生效值不一致。
   const value = coerceSettingValue(spec, stored ?? spec.default);
-  // values 中存在 override → 显示 reset;undefined 表示走 default,无需 reset
-  const isOverridden = stored !== undefined;
+  // number / text 草稿(其它类型不用,hook 须无条件调用):合法值防抖提交,number 越界不提交并行内提示
+  const inputDraft = useSettingInputDraft(
+    spec,
+    value,
+    (raw) => {
+      if (spec.type !== 'number') return raw.slice(0, SI_TEXT_VALUE_MAX);
+      const n = parseSettingNumber(raw);
+      return n !== null && clampSettingNumber(spec, n) === n ? n : null;
+    },
+    (v) => setValue(spec.id, v),
+  );
+  const numberError =
+    spec.type === 'number' && inputDraft.draftText !== null
+      ? numberRangeError(spec, parseSettingNumber(inputDraft.draftText), t)
+      : null;
+  // values 中存在 override → 显示 reset;undefined 表示走 default,无需 reset。防抖中按待提交值判断(提交时改回
+  // 默认值即重置),不必等一秒才亮起;点重置时输入框先失焦提交草稿,再重置。
+  const isOverridden =
+    inputDraft.pending !== undefined
+      ? coerceSettingValue(spec, inputDraft.pending) !== spec.default
+      : stored !== undefined;
   // 重置提示里的默认值:select 显示选项文案(如语言「中文」),其余显示原始值。
   const defaultOption =
     spec.type === 'select' ? spec.enum?.find((o) => o.value === spec.default) : undefined;
@@ -191,8 +260,6 @@ function ValueSettingItemRow({
   const numberErrorId = `setting-error-${spec.id}`;
   const modifiedId = `setting-modified-${spec.id}`;
   const modifiedDescribedBy = isOverridden ? modifiedId : undefined;
-  // number 草稿 / 越界提示(其它类型不用,hook 须无条件调用)
-  const numberDraft = useNumberSettingDraft(spec, value, (n) => setValue(spec.id, n));
   const selectOptions = useMemo<
     readonly SegmentedControlOption<string>[]
   >(() => {
@@ -285,9 +352,9 @@ function ValueSettingItemRow({
             {description && (
               <div className="mt-1 text-xs text-fg-muted">{description}</div>
             )}
-            {spec.type === 'number' && numberDraft.error !== null && (
+            {numberError !== null && (
               <div id={numberErrorId} className="mt-1 text-xs text-error">
-                {numberDraft.error}
+                {numberError}
               </div>
             )}
           </div>
@@ -327,16 +394,16 @@ function ValueSettingItemRow({
                 type="number"
                 size="sm"
                 aria-labelledby={titleId}
-                aria-invalid={numberDraft.error !== null ? true : undefined}
+                aria-invalid={numberError !== null ? true : undefined}
                 aria-describedby={
-                  [numberDraft.error !== null ? numberErrorId : '', modifiedDescribedBy ?? ''].join(' ').trim() ||
+                  [numberError !== null ? numberErrorId : '', modifiedDescribedBy ?? ''].join(' ').trim() ||
                   undefined
                 }
                 min={spec.min}
                 max={spec.max}
                 // 未给 step → "any"(VSCode settingsTree:非整数设置 inputBox.step='any'):↑ / ↓ 一次 ±1、任意小数合法。
                 step={spec.step ?? 'any'}
-                {...numberDraft.inputProps}
+                {...inputDraft.inputProps}
                 className="w-24 min-w-0 max-w-full text-right"
               />
               {spec.unit && (
@@ -352,18 +419,11 @@ function ValueSettingItemRow({
               size="sm"
               aria-labelledby={titleId}
               aria-describedby={modifiedDescribedBy}
-              value={String(value)}
-              // 边界(E293,E290 同族 / before-store 输入截断):text 设置值 onChange 截断到 SI_TEXT_VALUE_MAX。
-              // values-store.setValue 虽已截断(E142/E241,持久层安全),但 UI 此前无 maxLength/slice → 超长
-              // paste 仍瞬时进 DOM 原生值 + onChange 事件 + setValue 调用链。maxLength 原生拦键入/paste,
-              // onChange slice 兜底(与 CreateInput leaf 名 E290 同款 UI-transient 防御)。
+              // 边界(E293,E290 同族 / before-store 输入截断):text 设置值截断到 SI_TEXT_VALUE_MAX。
+              // values-store.setValue 虽已截断(E142/E241,持久层安全),maxLength 原生拦键入/paste,
+              // 草稿 parse slice 兜底(与 CreateInput leaf 名 E290 同款 UI-transient 防御)。
               maxLength={SI_TEXT_VALUE_MAX}
-              onChange={(e) =>
-                setValue(
-                  spec.id,
-                  (e.target as HTMLInputElement).value.slice(0, SI_TEXT_VALUE_MAX),
-                )
-              }
+              {...inputDraft.inputProps}
               className="w-48 max-w-full"
             />
           )}

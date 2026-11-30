@@ -55,7 +55,9 @@ test('设置页改字号 + 改主题后立即 kill -9 主进程 → 重启后都
   test.setTimeout(90_000);
   const first = await launchReady();
   await openSettingsTab(first.win, EDITOR_TAB);
+  // Enter 立即提交(否则停止键入 1s 后才防抖提交,早于此 kill -9 本就不算已保存)
   await settingNumberInput(first.win, 'editor.fontSize').fill('21');
+  await settingNumberInput(first.win, 'editor.fontSize').press('Enter');
   await first.win.evaluate(() => globalThis.__continuoTest!.setSettingValue('general.theme', 'light'));
   await first.win.waitForTimeout(KILL_AFTER_MS);
   await killMainProcess(first.app);

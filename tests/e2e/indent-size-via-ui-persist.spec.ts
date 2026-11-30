@@ -35,6 +35,8 @@ test('Settings 改 indentSize=24 → 重启 → padding 同步', async () => {
     const indentInput = settingNumberInput(win1, 'explorer.indentSize');
     await expect(indentInput).toHaveValue('16');
     await indentInput.fill('24');
+    // Enter 立即提交(否则停止键入 1s 后才防抖提交,此处 300ms 后就关应用)
+    await indentInput.press('Enter');
     await win1.waitForTimeout(300);
     await app1.close();
     writeExplorerSeed(ud, ws);

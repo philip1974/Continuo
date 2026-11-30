@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, cleanup, act } from '@testing-library/react';
-import { SettingItemRow } from '../../plugins/settings/SettingItemRow';
+import { SETTING_INPUT_COMMIT_DELAY_MS, SettingItemRow } from '../../plugins/settings/SettingItemRow';
 import {
   SI_TEXT_VALUE_MAX,
   type SettingItemSpec,
@@ -322,6 +322,7 @@ describe('SettingItemRow — number', () => {
       'input[type=number]',
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: '16' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(useSettingsValuesStore.getState().values['editor.fontSize']).toBe(
       16,
     );
@@ -329,8 +330,8 @@ describe('SettingItemRow — number', () => {
   });
 
   // 把 13 改成 16:先键入 "1"(< min)。若每次按键都钳制回写,框内变 "10",再键 "6" 得 "106" → 24,
-  // 永远输不进 16。越界的中间值只留在输入框,失焦 / Enter 时才钳制提交。
-  it('键入过程中越界的中间值不被钳制回写;范围内的值即时生效', () => {
+  // 永远输不进 16。越界的中间值只留在输入框,不钳制回写。
+  it('键入过程中越界的中间值不被钳制回写;范围内的值提交后生效', () => {
     const s = spec({ id: 'terminal.integrated.fontSize', type: 'number', default: 13, min: 10, max: 24 });
     const { container } = render(<SettingItemRow spec={s} />);
     const input = container.querySelector('input[type=number]') as HTMLInputElement;
@@ -341,6 +342,7 @@ describe('SettingItemRow — number', () => {
 
     fireEvent.change(input, { target: { value: '16' } });
     expect(input.value).toBe('16');
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(useSettingsValuesStore.getState().values['terminal.integrated.fontSize']).toBe(16);
   });
 
@@ -366,8 +368,9 @@ describe('SettingItemRow — number', () => {
     expect(input.getAttribute('aria-invalid')).toBe('true');
 
     fireEvent.change(input, { target: { value: '20' } });
-    expect(useSettingsValuesStore.getState().values['terminal.integrated.fontSize']).toBe(20);
     expect(input.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(useSettingsValuesStore.getState().values['terminal.integrated.fontSize']).toBe(20);
     // 不再指向错误提示(值已保存 → 只剩「已修改」说明)
     expect(input.getAttribute('aria-describedby')).toBe('setting-modified-terminal.integrated.fontSize');
     expect(container.ownerDocument.getElementById(errId!)).toBeNull();
@@ -413,6 +416,9 @@ describe('SettingItemRow — number', () => {
 
     fireEvent.change(input, { target: { value: '22' } });
     expect(input.value).toBe('22');
+    // 真实点击重置按钮:按下即令输入框失焦 → 先提交草稿,再重置
+    fireEvent.blur(input);
+    expect(useSettingsValuesStore.getState().values['terminal.integrated.fontSize']).toBe(22);
     act(() => {
       useSettingsValuesStore.getState().reset('terminal.integrated.fontSize');
     });
@@ -480,6 +486,7 @@ describe('SettingItemRow — text', () => {
       'input[type=text]',
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'JetBrains Mono' } });
+    fireEvent.blur(input);
     expect(useSettingsValuesStore.getState().values['editor.font']).toBe(
       'JetBrains Mono',
     );
@@ -505,6 +512,7 @@ describe('SettingItemRow — text', () => {
     fireEvent.change(input, {
       target: { value: 'x'.repeat(SI_TEXT_VALUE_MAX + 5000) },
     });
+    fireEvent.blur(input);
     const stored = useSettingsValuesStore.getState().values['editor.font'];
     expect(typeof stored).toBe('string');
     expect((stored as string).length).toBe(SI_TEXT_VALUE_MAX);
@@ -651,12 +659,14 @@ describe('SettingItemRow — 改回默认值即重置', () => {
     const input = row.querySelector('input[type=number]') as HTMLInputElement;
 
     fireEvent.change(input, { target: { value: '14' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(useSettingsValuesStore.getState().values['editor.fontSize']).toBe(14);
     expect(row.getAttribute('data-modified')).toBe('true');
     await act(flushUserSettings);
     expect(fakeMain.record('settings')['editor.fontSize']).toBe(14);
 
     fireEvent.change(input, { target: { value: '13' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(Object.hasOwn(useSettingsValuesStore.getState().values, 'editor.fontSize')).toBe(false);
     await act(flushUserSettings);
     expect(Object.hasOwn(fakeMain.record('settings'), 'editor.fontSize')).toBe(false);
@@ -692,19 +702,187 @@ describe('SettingItemRow — 改回默认值即重置', () => {
         (el) => el.textContent === 'X',
       )!,
     );
-    fireEvent.change(container.querySelector('[data-setting-row="a.txt"] input')!, { target: { value: '' } });
+    const txt = container.querySelector('[data-setting-row="a.txt"] input')!;
+    fireEvent.change(txt, { target: { value: '' } });
+    fireEvent.blur(txt);
     expect(useSettingsValuesStore.getState().values).toEqual({});
   });
 
   it('写入值与默认值不同 → 照常保存 override(对照)', () => {
     const s = spec({ id: 'editor.fontSize', type: 'number', default: 13, min: 10, max: 24 });
     const { container } = render(<SettingItemRow spec={s} />);
-    fireEvent.change(container.querySelector('input[type=number]')!, { target: { value: '15' } });
+    const input = container.querySelector('input[type=number]')!;
+    fireEvent.change(input, { target: { value: '15' } });
+    fireEvent.blur(input);
     expect(useSettingsValuesStore.getState().values['editor.fontSize']).toBe(15);
   });
 
   it('store.setValue(插件 / 其它调用方)语义不变:写默认值仍保存 override', () => {
     act(() => useSettingsValuesStore.getState().setValue('editor.fontSize', 13));
     expect(useSettingsValuesStore.getState().values['editor.fontSize']).toBe(13);
+  });
+});
+
+// VSCode settingsEditor2.onDidChangeSetting:number / string 设置经 SETTING_UPDATE_SLOW_DEBOUNCE(1000ms)Delayer 写入,
+// 新键入重新计时;settingsTree renderValidations 失败不触发 onChange。此前每键即提交:键入 1000 到 10 时 10 已存盘、
+// 所有窗口字号变 10,框里却显示 1000 + 越界红字。
+describe('SettingItemRow — 输入框防抖提交', () => {
+  const FS = 'terminal.integrated.fontSize';
+  const fsSpec = spec({ id: FS, type: 'number', default: 13, min: 10, max: 24 });
+  const stored = (id = FS) => useSettingsValuesStore.getState().values[id];
+  const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  const numberInput = (c: HTMLElement) => c.querySelector('input[type=number]') as HTMLInputElement;
+
+  const realSetValue = useSettingsValuesStore.getState().setValue;
+  /** 记录设置页对 store.setValue 的调用(照常写入)。 */
+  const spySetValue = () => {
+    const setValue = vi.fn(realSetValue);
+    useSettingsValuesStore.setState({ setValue });
+    return setValue;
+  };
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    useSettingsValuesStore.setState({ setValue: realSetValue });
+  });
+
+  it('提交延迟与 VSCode SLOW 防抖一致(1000ms)', () => {
+    expect(SETTING_INPUT_COMMIT_DELAY_MS).toBe(1000);
+  });
+
+  it('键入 1000:中途合法前缀 10 不提交,停下越界也不提交,保留 1000 与范围提示', () => {
+    const { container } = render(<SettingItemRow spec={fsSpec} />);
+    const input = numberInput(container);
+    for (const raw of ['1', '10', '100', '1000']) {
+      fireEvent.change(input, { target: { value: raw } });
+      wait(SETTING_INPUT_COMMIT_DELAY_MS - 1);
+      expect(stored()).toBeUndefined();
+    }
+    wait(SETTING_INPUT_COMMIT_DELAY_MS * 5);
+    expect(stored()).toBeUndefined();
+    expect(input.value).toBe('1000');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(container.ownerDocument.getElementById(input.getAttribute('aria-describedby')!.split(' ')[0]!)!.textContent).toBe(
+      '值须在 10–24 之间',
+    );
+    // 越界草稿没有待提交值 → 不显示「已修改」
+    expect(container.querySelector('[data-testid="setting-modified-indicator"]')).toBeNull();
+  });
+
+  it('键入 20 停下:到时才提交;新键入重新计时', () => {
+    const { container } = render(<SettingItemRow spec={fsSpec} />);
+    const input = numberInput(container);
+    fireEvent.change(input, { target: { value: '2' } }); // 越界中间值
+    wait(500);
+    fireEvent.change(input, { target: { value: '20' } });
+    wait(SETTING_INPUT_COMMIT_DELAY_MS - 1);
+    expect(stored()).toBeUndefined();
+    wait(1);
+    expect(stored()).toBe(20);
+    expect(input.value).toBe('20');
+
+    fireEvent.change(input, { target: { value: '21' } });
+    wait(600);
+    fireEvent.change(input, { target: { value: '22' } });
+    wait(600);
+    expect(stored()).toBe(20);
+    wait(400);
+    expect(stored()).toBe(22);
+  });
+
+  it('Enter / 失焦立即提交合法草稿,之后定时器不再重复写入', () => {
+    const setValue = spySetValue();
+    const { container } = render(<SettingItemRow spec={fsSpec} />);
+    const input = numberInput(container);
+    fireEvent.change(input, { target: { value: '016' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(stored()).toBe(16);
+    expect(input.value).toBe('16');
+    fireEvent.change(input, { target: { value: '18' } });
+    fireEvent.blur(input);
+    expect(stored()).toBe(18);
+    wait(SETTING_INPUT_COMMIT_DELAY_MS * 2);
+    expect(setValue).toHaveBeenCalledTimes(2);
+  });
+
+  it('防抖期间卸载(关闭设置页 / 切换类别)→ 合法草稿提交不丢;越界草稿卸载不提交', () => {
+    const a = render(<SettingItemRow spec={fsSpec} />);
+    fireEvent.change(numberInput(a.container), { target: { value: '17' } });
+    a.unmount();
+    expect(stored()).toBe(17);
+
+    useSettingsValuesStore.setState({ values: {} });
+    const b = render(<SettingItemRow spec={fsSpec} />);
+    fireEvent.change(numberInput(b.container), { target: { value: '170' } });
+    b.unmount();
+    wait(SETTING_INPUT_COMMIT_DELAY_MS * 2);
+    expect(stored()).toBeUndefined();
+  });
+
+  it('防抖期间窗口关闭 / 退出应用(pagehide,React 不卸载)→ 合法草稿提交', () => {
+    const { container } = render(<SettingItemRow spec={fsSpec} />);
+    fireEvent.change(numberInput(container), { target: { value: '19' } });
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(stored()).toBe(19);
+  });
+
+  it('文本项同样防抖:每键不提交,停下只提交最终值一次', () => {
+    const setValue = spySetValue();
+    const { container } = render(<SettingItemRow spec={spec({ id: 'editor.font', type: 'text', default: 'mono' })} />);
+    const input = container.querySelector('input[type=text]') as HTMLInputElement;
+    for (const raw of ['J', 'Je', 'Jet']) {
+      fireEvent.change(input, { target: { value: raw } });
+      wait(300);
+    }
+    expect(setValue).not.toHaveBeenCalled();
+    expect(input.value).toBe('Jet');
+    wait(SETTING_INPUT_COMMIT_DELAY_MS);
+    expect(setValue).toHaveBeenCalledTimes(1);
+    expect(stored('editor.font')).toBe('Jet');
+  });
+
+  it('正在编辑(聚焦)时别处同步来的值不覆盖输入框;失焦后显示新值', () => {
+    const { container } = render(<SettingItemRow spec={fsSpec} />);
+    const input = numberInput(container);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '99' } });
+    act(() => useSettingsValuesStore.getState().setValue(FS, 18)); // 另一窗口改成 18
+    expect(input.value).toBe('99');
+    fireEvent.blur(input); // 越界草稿不提交;值被别处改过 → 显示新值
+    expect(input.value).toBe('18');
+    expect(stored()).toBe(18);
+  });
+
+  it('聚焦防抖期间点重置(焦点未离开输入框,如键盘 / 菜单)→ 丢弃草稿显示默认值,到时不再写回', () => {
+    useSettingsValuesStore.setState({ values: { [FS]: 20 } });
+    const { container } = render(<SettingItemRow spec={fsSpec} />);
+    const input = numberInput(container);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '16' } });
+    fireEvent.click(container.querySelector('button[aria-label=恢复默认]')!);
+    expect(input.value).toBe('13');
+    wait(SETTING_INPUT_COMMIT_DELAY_MS * 2);
+    expect(Object.hasOwn(useSettingsValuesStore.getState().values, FS)).toBe(false);
+    expect(input.value).toBe('13');
+  });
+
+  it('防抖期间「已修改」与重置按钮按待提交值显示', () => {
+    const { container } = render(<SettingItemRow spec={fsSpec} />);
+    const input = numberInput(container);
+    const resetBtn = container.querySelector('button[aria-label=恢复默认]') as HTMLButtonElement;
+    fireEvent.change(input, { target: { value: '16' } });
+    expect(stored()).toBeUndefined();
+    expect(resetBtn.disabled).toBe(false);
+    expect(container.querySelector('[data-testid="setting-modified-indicator"]')).not.toBeNull();
+    wait(SETTING_INPUT_COMMIT_DELAY_MS);
+    // 改回默认值 13:待提交即「未修改」,提交时删除 override
+    fireEvent.change(input, { target: { value: '13' } });
+    expect(resetBtn.disabled).toBe(true);
+    expect(container.querySelector('[data-testid="setting-modified-indicator"]')).toBeNull();
+    wait(SETTING_INPUT_COMMIT_DELAY_MS);
+    expect(Object.hasOwn(useSettingsValuesStore.getState().values, FS)).toBe(false);
   });
 });

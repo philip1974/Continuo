@@ -59,7 +59,8 @@ test('editor.lineHeight 从默认 0 按 ↑ 一次得 1(不是 0.1)', async ({ w
   await input.focus();
   await window.keyboard.press('ArrowUp');
   await expect(input).toHaveValue('1');
-  expect(await window.evaluate(() => globalThis.__continuoTest!.getSettingValue('editor.lineHeight'))).toBe(1);
+  // 停止键入后防抖提交(VSCode SETTING_UPDATE_SLOW_DEBOUNCE)
+  await expect.poll(() => window.evaluate(() => globalThis.__continuoTest!.getSettingValue('editor.lineHeight'))).toBe(1);
 });
 
 test('旧 id terminal.fontSize / terminal.cursorStyle 的已存值重启后迁到 terminal.integrated.*', async () => {

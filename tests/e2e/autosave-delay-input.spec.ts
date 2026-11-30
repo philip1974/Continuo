@@ -36,9 +36,8 @@ test('编辑器 tab 的 Markdown 自动保存延迟输入框(autoSave.delayMs)�
   await input.fill('4000');
   await expect(input).toHaveValue('4000');
 
-  const v = await window.evaluate(
-    () =>
-      globalThis.__continuoTest!.getSettingValue('autoSave.delayMs'),
-  );
-  expect(v).toBe(4000);
+  // 停止键入后防抖提交(VSCode SETTING_UPDATE_SLOW_DEBOUNCE)
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.getSettingValue('autoSave.delayMs')))
+    .toBe(4000);
 });

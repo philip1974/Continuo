@@ -44,20 +44,30 @@
 - 当前 value === 选项 id → 该选项 active
 - 点选项 → setValue(id, optionId)
 
+### 输入框防抖提交(number / text,第 90 轮)
+
+- 对齐 VSCode `settingsEditor2.onDidChangeSetting`(number / string 走 `SETTING_UPDATE_SLOW_DEBOUNCE` 1000ms Delayer):
+  合法草稿停止键入 `SETTING_INPUT_COMMIT_DELAY_MS`(1000ms)后提交,新键入重新计时;文本项同样防抖(不每键重排编辑器 / 终端)
+- 越界 / 非数字草稿不提交,并取消此前待提交的合法前缀:键入 `1000` 途中的 `10` 不会存盘(刻意背离 VSCode:其校验失败只是
+  不触发 onChange,已排队的前缀仍写入)
+- 失焦 / Enter 立即提交合法草稿;防抖期间卸载(关闭设置页 / 切换类别)或窗口关闭 / 退出应用(`pagehide`)也立即提交,不丢
+- 正在编辑(聚焦)时别处同步来的值不覆盖输入框(VSCode `renderTree` 跳过聚焦中的控件),失焦后显示新值
+- 防抖期间「已修改」竖条 / 重置按钮按待提交值显示(改回默认值即显示未修改);点重置时输入框先失焦提交,再重置
+
 ### number
 
-- 键入中的文本放本地草稿:范围内的值即时 setValue;越界的中间值不钳制回写(否则无法键入目标值)
+- 键入中的文本放本地草稿:越界的中间值不钳制回写(否则无法键入目标值);合法值按上节防抖提交
 - 对齐 VSCode:越界 / 清空 / 非数字的草稿**不保存、不静默改值**(失焦 / Enter 也不钳制),行内(描述下方)用
   `text-error` 显示允许范围(「值须在 10–24 之间」;只有下限 / 上限时「值须不小于 / 不大于 N」;无范围「值须为数字」),
-  输入框 `aria-invalid="true"` + `aria-describedby` 指向提示;改成合法值后即保存、提示与 aria 属性一并清除
+  输入框 `aria-invalid="true"` + `aria-describedby` 指向提示;改成合法值后提示与 aria 属性一并清除,按防抖提交
 - 失焦 / Enter 时合法草稿丢弃,回显规整后的值
 
 - spec.unit 存在 → 右侧 chip
 
 ### text
 
-- Input value = String(value)
-- onChange → setValue(id, raw 字符串),超过 `SI_TEXT_VALUE_MAX` 的部分截断
+- Input value = 草稿 ?? String(value)
+- 防抖提交 setValue(id, raw 字符串),超过 `SI_TEXT_VALUE_MAX` 的部分截断
 
 ### reset
 
