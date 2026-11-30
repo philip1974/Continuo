@@ -8,6 +8,7 @@ import { Input } from '@/design';
 import { t } from '@/i18n';
 import { FS_NAME_MAX } from '../../../electron/shared/leaf-name';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
+import { focusInlineInput } from '@/lib/menu-focus';
 import {
   mergeDecorations,
   type DecoratorFn,
@@ -290,12 +291,13 @@ export const FileRow = memo(function FileRow({
   // 同批提交,菜单内容首帧即用到最新选中。
   const [menuSelectedPaths, setMenuSelectedPaths] = useState<ReadonlySet<string>>(getSelectedPaths);
   // 重命名输入框挂载时聚焦并预选主名(VSCode:文件不含扩展名,目录 / 无扩展名全选)。稳定回调:内联 ref
-  // 每次渲染(每次键入)都会重调,把用户的光标 / 选区打回预选。下一帧再聚焦:让 Radix 右键菜单的焦点还原先跑完。
+  // 每次渲染(每次键入)都会重调,把用户的光标 / 选区打回预选。同步聚焦;从右键菜单打开时延到下一帧,让 Radix 右键菜单的
+  // 焦点还原先跑完(见 focusInlineInput)。
   const name = data.name;
   const renameInputRef = useCallback(
     (el: HTMLInputElement | null) => {
       if (!el) return;
-      requestAnimationFrame(() => {
+      focusInlineInput(el, () => {
         el.focus();
         el.setSelectionRange(0, renameStemEnd(name, isDir));
       });

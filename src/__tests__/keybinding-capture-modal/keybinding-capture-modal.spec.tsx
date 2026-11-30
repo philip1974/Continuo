@@ -258,6 +258,9 @@ describe('KeybindingCaptureModal — 按键', () => {
   it('a11y · 按 Shift+Tab 同样放行(不捕获、不阻止默认)', () => {
     const props = defaultProps();
     render(<KeybindingCaptureModal {...props} />);
+    // Modal 打开即同步聚焦第一个可聚焦元素,在它上面 Shift+Tab 由 Modal 焦点陷阱回绕(阻止默认,另有 design-system-modal 覆盖);
+    // 这里只验录键框自身不拦:让焦点离开陷阱的回绕点。
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
     const ev = new KeyboardEvent('keydown', {
       key: 'Tab',
       shiftKey: true,

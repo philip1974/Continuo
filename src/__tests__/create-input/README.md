@@ -56,7 +56,13 @@
 
 ### 卸载
 
-- 移除 keydown / blur listener,cancelAnimationFrame;卸载后到期的失焦判定不再回调
+- 移除 keydown / blur listener,取消未兑现的下一帧聚焦;卸载后到期的失焦判定不再回调
+
+### 挂载即聚焦(`focusInlineInput`,`src/lib/menu-focus.ts`)
+
+- 同步聚焦输入框(VSCode `InlineEditInputBox` 构造时同步 `focus()`):按钮 / 键盘 / 命令打开后紧跟的按键直接进输入框,不先落到树上
+- 例外:此刻焦点在打开的菜单(`role="menu"`)里或已丢失(右键菜单刚选了一项)→ 下一帧再聚焦,让 Radix 关菜单后的焦点还原先跑完
+  (否则焦点被还给树行,输入框失焦即提交 / 放弃)。资源管理器行内重命名输入框同一规则(`explorer-rename-validation`)
 
 ### 每次新建都聚焦
 

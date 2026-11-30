@@ -4,6 +4,7 @@ import { IconButton, Input } from '@/design';
 import { useT } from '@/i18n';
 import { createDirLabel, normalizeLeafNameInput } from './path-utils';
 import { isImeComposing } from '@/design/ime';
+import { focusInlineInput } from '@/lib/menu-focus';
 import { FS_NAME_MAX } from '../../../electron/shared/leaf-name';
 
 interface CreateInputProps {
@@ -96,9 +97,8 @@ export function CreateInput({
     if (!el) return;
     let disposed = false;
 
-    // 延迟到下一帧 focus,让 Radix ContextMenu 的 focus restore 先跑完,
-    // 否则我们 sync 调的 el.focus() 会被它 microtask 覆盖,active 又跑回 body。
-    const rafId = requestAnimationFrame(() => el.focus());
+    // 同步聚焦;从右键菜单打开时延到下一帧,让 Radix ContextMenu 的 focus restore 先跑完(见 focusInlineInput)。
+    const cancelFocus = focusInlineInput(el, () => el.focus());
 
     const handler = (e: KeyboardEvent) => {
       // IME 组合中的 Enter / Esc 属于输入法(确认候选 / 取消组合),不提交也不取消新建。
@@ -134,7 +134,7 @@ export function CreateInput({
     el.addEventListener('blur', onBlur);
     return () => {
       disposed = true;
-      cancelAnimationFrame(rafId);
+      cancelFocus();
       el.removeEventListener('keydown', handler, { capture: true });
       el.removeEventListener('blur', onBlur);
     };

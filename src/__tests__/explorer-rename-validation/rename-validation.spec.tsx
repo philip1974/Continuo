@@ -194,6 +194,30 @@ describe('重命名为同目录已存在的名字', () => {
   });
 });
 
+describe('F2 打开重命名 → 输入框同步获焦', () => {
+  // VSCode InlineEditInputBox 构造时同步 focus:F2 之后紧跟的按键直接进输入框,不先落到树行上(类型跳转挪走焦点行)。
+  // rAF 永不触发 = 下一帧还没到。
+  it('F2 之后(下一帧之前)焦点已在输入框,主名已预选', async () => {
+    const r = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(row(r.container, '/work/beta.ts')).not.toBeNull());
+    act(() => {
+      fireEvent.click(row(r.container, '/work/beta.ts')!);
+    });
+    await waitFor(() => expect(row(r.container, '/work/beta.ts')!.getAttribute('tabindex')).toBe('0'));
+    act(() => row(r.container, '/work/beta.ts')!.focus()); // 真机里单击即聚焦该行;jsdom 的合成 click 不移焦点
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    try {
+      key(row(r.container, '/work/beta.ts')!, { key: 'F2', code: 'F2' });
+      const input = r.container.querySelector('input');
+      expect(input).not.toBeNull();
+      expect(document.activeElement).toBe(input);
+      expect([input!.selectionStart, input!.selectionEnd]).toEqual([0, 'beta'.length]);
+    } finally {
+      raf.mockRestore();
+    }
+  });
+});
+
 describe('空名与非法名', () => {
   it('清空 → 提示必须提供名字;Enter 不提交、输入框保留', async () => {
     const { container, input, type, alert } = await startRename('/work/beta.ts');

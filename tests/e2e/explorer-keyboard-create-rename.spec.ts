@@ -68,6 +68,27 @@ test('F2 预选主名,键入替换主名后点别处(失焦)→ 提交重命名'
   await expect(input).toBeHidden();
 });
 
+// VSCode InlineEditInputBox 构造时同步 focus:F2 之后立即键入(不等输入框获焦)也全部进输入框,不先落到树上(类型跳转)。
+// 此前输入框在下一帧才聚焦,负载下首字符被树吃掉。BDD: src/__tests__/explorer-rename-validation/
+test('F2 后立即键入 → 字符全部进重命名输入框', async ({ window, workspaceRoot }) => {
+  const src = rowOf(window, path.join(workspaceRoot, 'src'));
+  await expect(src).toBeVisible({ timeout: 10_000 });
+  await src.click();
+  const a = rowOf(window, path.join(workspaceRoot, 'src/a.ts'));
+  await expect(a).toBeVisible(); // 子项加载出来再按 ↓(负载下展开是异步的)
+  await src.press('ArrowDown');
+  await expect(a).toBeFocused();
+  const input = window.locator('[role=treeitem] input');
+  for (let i = 0; i < 5; i += 1) {
+    await window.keyboard.press('F2');
+    await window.keyboard.type('bx'); // 不等输入框获焦
+    await expect(input, `第 ${i + 1} 次`).toHaveValue('bx.ts');
+    await window.keyboard.press('Escape');
+    await expect(input).toBeHidden();
+    await expect(a).toBeFocused();
+  }
+});
+
 // 焦点去向(VSCode):Enter 打开 = explorer.openAndPassFocus;重命名 Enter 后焦点留在新项;放弃新建后焦点回树。
 // BDD: src/__tests__/explorer-tree/、src/__tests__/editor-focus-on-open/
 test('键盘 Enter 打开文件 → 焦点进编辑器,可直接键入', async ({ window, workspaceRoot }) => {

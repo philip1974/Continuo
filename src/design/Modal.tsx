@@ -1,4 +1,4 @@
-import { useEffect, useRef, type HTMLAttributes, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react';
 import { isImeComposing } from './ime';
 import { focusWithinOrLost } from './focus-within-or-lost';
 import { captureFocusReturn, focusReturnTarget, type FocusReturn } from './focus-return';
@@ -92,6 +92,27 @@ export function subscribeOpenModals(listener: () => void): () => void {
   };
 }
 
+// Continuo-local 微调(a11y A20):初始焦点优先落到调用方用 [data-autofocus] 显式标记的可聚焦元素(如 ConfirmDialog 的确认
+// 按钮),找不到再回退第一个可聚焦元素(不忽略调用方意图、一律聚焦 first)。用 data-autofocus 而非 React autoFocus:后者在
+// commit 期 imperatively 聚焦、不渲染 DOM 属性(无法在此查到),且早于 Modal 记下打开前焦点,污染 prevFocus 还原。
+// 弹窗容器自身标 [data-autofocus](调用方经 props 传入)→ 初始焦点落在容器上、不落在任何按钮上:出现时机由对方决定的
+// 授权弹窗(用户可能正在打字,空格 / 回车不能落在按钮上),读屏仍读出 aria-labelledby / describedby,Tab 进入按钮。
+function focusModalInitial(root: HTMLElement | null): void {
+  if (root == null) return;
+  if (root.hasAttribute('data-autofocus')) {
+    root.focus();
+    return;
+  }
+  const explicit = root.querySelector<HTMLElement>('[data-autofocus]:not([disabled])');
+  if (explicit != null) {
+    explicit.focus();
+    return;
+  }
+  const first = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)[0];
+  if (first != null) first.focus();
+  else root.focus();
+}
+
 export function Modal({
   visible,
   children,
@@ -105,8 +126,17 @@ export function Modal({
   const keyIdRef = useRef<symbol | null>(null);
   const overlayPressedRef = useRef(false);
   if (keyIdRef.current == null) keyIdRef.current = Symbol('modal');
+  // 键盘监听经 ref 读最新 onClose:下面的 effect 只随 visible 重跑 —— 随 onClose 身份重跑会在打开期间做一次「关闭清理」
+  //(把焦点还给打开前的编辑器),而初始焦点只在打开时给一次,不会再拉回。
+  const onCloseRef = useRef(onClose);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
-  useEffect(() => {
+  // layout effect(commit 期、绘制前):打开时同步记下打开前的焦点、再同步把焦点移入弹窗(对齐 VSCode
+  // QuickInputController.show 同步 inputBox.setFocus())。打开命令之后紧跟的按键(连打、高负载下排在下一帧之前)都进弹窗,
+  // 不落进后面的编辑器改动文档;先记再聚焦,记下的仍是打开前的焦点。焦点拉回 / 键盘监听同时装上,中间没有空档。
+  useLayoutEffect(() => {
     if (!visible) return undefined;
 
     // 键盘 / 焦点都按 Modal 内容所在文档处理:面板弹出到 dockview popout 子窗时,Modal 随面板经 portal
@@ -122,37 +152,11 @@ export function Modal({
     if (content != null) modalContents.set(keyId, content);
     changeOpenModalCount(1);
 
-    // Continuo-local 微调(a11y A20):初始焦点优先落到调用方用 [data-autofocus] 显式标记的
-    // 可聚焦元素(如 ConfirmDialog 的确认按钮),找不到再回退第一个可聚焦元素(不忽略调用方意图、
-    // 一律聚焦 first)。用 data-autofocus 而非 React
-    // autoFocus:后者在 commit 期 imperatively 聚焦、不渲染 DOM 属性(无法在此查到),且会
-    // 污染 prevFocus 还原。
-    // 弹窗容器自身标 [data-autofocus](调用方经 props 传入)→ 初始焦点落在容器上、不落在任何按钮上:出现时机由对方决定的
-    // 授权弹窗(用户可能正在打字,空格 / 回车不能落在按钮上),读屏仍读出 aria-labelledby / describedby,Tab 进入按钮。
-    const focusInitial = () => {
-      const root = contentRef.current;
-      if (root == null) return;
-      if (root.hasAttribute('data-autofocus')) {
-        root.focus();
-        return;
-      }
-      const explicit = root.querySelector<HTMLElement>(
-        '[data-autofocus]:not([disabled])',
-      );
-      if (explicit != null) {
-        explicit.focus();
-        return;
-      }
-      const focusables = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-      const first = focusables[0];
-      if (first != null) first.focus();
-      else root.focus();
-    };
-    const raf = requestAnimationFrame(focusInitial);
+    const focusInitial = () => focusModalInitial(contentRef.current);
     modalFocusInitials.set(keyId, focusInitial);
 
     // 打开后、用户还没按键 / 点按之前,焦点被程序移出弹窗(如 headless-tree 拖放后在定时器里轮询聚焦源行,
-    // 晚于上面的 rAF)→ 拉回初始焦点(对齐 VSCode Dialog:焦点离开对话框即拉回)。只管用户操作前:之后
+    // 晚于打开时的初始聚焦)→ 拉回初始焦点(对齐 VSCode Dialog:焦点离开对话框即拉回)。只管用户操作前:之后
     // 焦点去向以用户为准;落到另一个 Modal(叠加弹出,含其 commit 期 autoFocus)或本 Modal 已不在栈顶时不管。
     let userActed = false;
     const markUserActed = () => {
@@ -169,12 +173,13 @@ export function Modal({
     const handleKey = (e: globalThis.KeyboardEvent) => {
       // 只有栈顶(最后打开)的 Modal 处理键盘,叠加时背后的 Modal 不被连带 Esc 关闭。
       if (modalKeyStack[modalKeyStack.length - 1] !== keyId) return;
-      if (e.key === 'Escape' && onClose != null) {
+      const close = onCloseRef.current;
+      if (e.key === 'Escape' && close != null) {
         // 输入法组合中的 Esc 是取消组合(拼音 / 日文候选),不是关闭弹窗 —— 否则 Quick Open / 命令面板里取消候选会
         // 连带关掉面板、丢掉已输入的查询(各输入框处理自身 Esc 前都已判,Modal 的 document 级监听此前漏了)。
         if (isImeComposing(e)) return;
         e.preventDefault();
-        onClose();
+        close();
         return;
       }
       if (e.key !== 'Tab') return;
@@ -209,6 +214,18 @@ export function Modal({
     doc.addEventListener('focusin', handleFocusIn, true);
     doc.addEventListener('keydown', markUserActed, true);
     doc.addEventListener('pointerdown', markUserActed, true);
+    // 例外:此刻焦点还在打开的菜单里(右键菜单选了「移到废纸篓」)→ 不同步聚焦:Radix 菜单退场前其焦点陷阱会把焦点拉回菜单,
+    // 与上面的拉回互相抢(同步递归到栈溢出)。按键此时由菜单接住,不进编辑器。
+    const opener = doc.activeElement;
+    if (opener == null || typeof opener.closest !== 'function' || opener.closest('[role="menu"]') == null) focusInitial();
+    // 下一帧焦点不在任何弹窗里且本弹窗仍在栈顶 → 再给一次初始焦点:上面的菜单例外;菜单卸载后焦点落到 body(不发 focusin,
+    // 拉回接不住)。
+    const raf = requestAnimationFrame(() => {
+      if (modalKeyStack[modalKeyStack.length - 1] !== keyId) return;
+      const active = doc.activeElement;
+      if (active != null && typeof active.closest === 'function' && active.closest('.wm-modal-content') != null) return;
+      focusInitial();
+    });
 
     return () => {
       cancelAnimationFrame(raf);
@@ -238,7 +255,7 @@ export function Modal({
       }
       if (target !== null) target.focus();
     };
-  }, [visible, onClose]);
+  }, [visible]);
 
   if (!visible) return null;
 

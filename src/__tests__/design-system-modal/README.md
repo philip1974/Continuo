@@ -32,12 +32,19 @@ Shift+Tab 在第一个上循环到最后一个;overlay click 调 onClose;关闭�
 
 ### 焦点
 
-- 挂载时:把当前 activeElement 存 prevFocus,raf 后聚焦第一个 focusable;
+- 挂载时(commit 期 layout effect,同步):先把当前 activeElement 存 prevFocus,再**同步**聚焦第一个 focusable —— 不等下一帧,
+  打开命令之后紧跟的按键(连打 / 高负载)进弹窗输入框,不落进后面的编辑器改动文档(VSCode `QuickInputController.show` 同步
+  `inputBox.setFocus()`;`modal-sync-initial-focus.spec.tsx`)
+- 例外:打开时焦点还在打开的菜单(`role="menu"`)里(右键菜单选了「移到废纸篓」)→ 不同步聚焦:Radix 菜单退场前其焦点陷阱
+  把焦点拉回菜单,与下面的「拉回」互抢(同步递归到栈溢出);按键此时由菜单接住
+- 兜底:下一帧焦点不在任何弹窗里、本弹窗仍在栈顶 → 再给一次初始焦点(上面的菜单例外;菜单卸载后焦点落到 body,不发 focusin,
+  下面的「拉回」接不住)
+- 打开期间父组件重渲、`onClose` 换身份:不重跑打开 / 关闭副作用(焦点不被还给打开前的元素),Esc 调最新的 onClose
 - 没有 focusable → root.focus
 - 容器自身(调用方经 props 传 `data-autofocus`)→ 初始焦点就是 role=dialog 容器,不落在任何按钮上(授权弹窗:出现时机由对方
   决定,用户打字中的空格 / 回车不能点下按钮);Tab 进第一个 focusable,Shift+Tab 回绕到最后一个(不逃出弹窗)
 - 打开后、用户按键 / 点按之前,焦点被程序移到弹窗外(如资源管理器拖放后 headless-tree 在定时器里聚焦源行,
-  晚于 rAF)→ 拉回初始焦点(对齐 VSCode Dialog 焦点离开即拉回);用户操作之后不管;落到另一个 Modal
+  晚于打开时的初始聚焦)→ 拉回初始焦点(对齐 VSCode Dialog 焦点离开即拉回);用户操作之后不管;落到另一个 Modal
   (叠加弹出)或本 Modal 不在栈顶时不管
 - 卸载时:把焦点还给 prevFocus
 - prevFocus 已被移除(如资源管理器重命名输入框:命令面板打开时失焦即提交重命名并卸载)→ 沿打开时记下的祖先链找第一个

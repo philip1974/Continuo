@@ -120,7 +120,7 @@ function ConfirmDialogBody({
           size="sm"
           onClick={onConfirm}
           // a11y(A20):非破坏性确认按钮排在取消之后,但应是初始焦点。用 data-autofocus(Modal
-          // 优先聚焦它),取代 React autoFocus —— 后者会被 Modal rAF 覆盖到第一个(取消)按钮。
+          // 优先聚焦它),取代 React autoFocus —— 后者会被 Modal 打开时的初始聚焦覆盖到第一个(取消)按钮。
           // 可恢复的破坏性操作(移到废纸篓)经 defaultAction='confirm' 也落在这里。
           data-autofocus={defaultAction === 'confirm' ? true : undefined}
         >

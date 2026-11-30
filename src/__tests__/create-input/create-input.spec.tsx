@@ -338,6 +338,50 @@ describe('CreateInput — 实时校验(validate)', () => {
   });
 });
 
+describe('CreateInput — 挂载即聚焦(VSCode InlineEditInputBox 构造时同步 focus)', () => {
+  // rAF 永不自动触发 = 下一帧还没到:按钮 / 键盘打开后紧跟的按键须已进输入框,不先落到树上
+  function holdFrames() {
+    const frames: FrameRequestCallback[] = [];
+    const spy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    return { frames, restore: () => spy.mockRestore() };
+  }
+
+  it('从按钮 / 树行打开 → 挂载时同步聚焦输入框,不等下一帧', () => {
+    const raf = holdFrames();
+    const trigger = document.body.appendChild(document.createElement('button'));
+    trigger.focus();
+    try {
+      const { input } = setup();
+      expect(document.activeElement).toBe(input);
+    } finally {
+      raf.restore();
+      trigger.remove();
+    }
+  });
+
+  it('焦点还在右键菜单里(刚选了「新建文件」)→ 下一帧再聚焦,让菜单的焦点还原先跑完', () => {
+    const raf = holdFrames();
+    const menu = document.body.appendChild(document.createElement('div'));
+    menu.setAttribute('role', 'menu');
+    const item = menu.appendChild(document.createElement('button'));
+    item.focus();
+    try {
+      const { input } = setup();
+      expect(document.activeElement).toBe(item);
+      act(() => {
+        for (const cb of raf.frames.splice(0)) cb(0);
+      });
+      expect(document.activeElement).toBe(input);
+    } finally {
+      raf.restore();
+      menu.remove();
+    }
+  });
+});
+
 describe('createNameConflict(新建实时重名判定)', () => {
   it('与已加载子项同名 → 返回规范化后的名字;平台感知大小写;空名 / 嵌套名不判', async () => {
     const { createNameConflict } = await import('../../panels/Explorer/path-utils');
