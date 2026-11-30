@@ -296,6 +296,76 @@ describe('EditorWelcome · 文案与命令标题一致', () => {
   });
 });
 
+// 矮 / 窄空间(VSCode 水印空间不足时隐藏条目):先隐藏图标,再整行隐藏放不下的行;标签被挤到看不见的行整行隐藏,
+// 不只剩键帽。隐藏的行 inert(不可聚焦)+ 不可见 + 折叠为 0 高。取舍算法见 welcome-fit.spec.ts;真实布局见 e2e
+// editor-welcome-small-space.spec.ts。jsdom 无布局:按 data 属性桩出各元素尺寸。
+describe('EditorWelcome · 矮 / 窄空间', () => {
+  const restores: Array<() => void> = [];
+  function stubGeometry(sizes: (el: HTMLElement) => Partial<Record<'clientHeight' | 'clientWidth' | 'offsetHeight' | 'scrollWidth', number>>): void {
+    for (const prop of ['clientHeight', 'clientWidth', 'offsetHeight', 'scrollWidth'] as const) {
+      const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop) ?? Object.getOwnPropertyDescriptor(Element.prototype, prop);
+      Object.defineProperty(HTMLElement.prototype, prop, {
+        configurable: true,
+        get(this: HTMLElement) {
+          return sizes(this)[prop] ?? 0;
+        },
+      });
+      restores.push(() => {
+        if (desc) Object.defineProperty(HTMLElement.prototype, prop, desc);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[prop];
+      });
+    }
+    const style = document.createElement('style');
+    style.textContent = '[data-welcome-label] { font-size: 13px; }';
+    document.head.appendChild(style);
+    restores.push(() => style.remove());
+  }
+  afterEach(() => {
+    while (restores.length > 0) restores.pop()!();
+  });
+
+  it('未布局(所在面板隐藏 / 无尺寸)→ 图标与全部行照常显示', () => {
+    const { container } = render(<EditorWelcome />);
+    expect(container.querySelector('[data-welcome-icon]')!.className).not.toMatch(/\bhidden\b/);
+    for (const li of container.querySelectorAll('li')) expect(li.hasAttribute('inert')).toBe(false);
+  });
+
+  it('高度不足 → 图标隐藏;标签被挤到 0 宽的行整行隐藏(inert、不可见),其余行保留', () => {
+    stubGeometry((el) => {
+      if (el.matches('[data-welcome-icon]')) return { offsetHeight: 112 };
+      if (el.matches('[data-welcome-title]')) return { offsetHeight: 24 };
+      if (el.matches('[data-welcome-action]')) return { offsetHeight: 30 };
+      if (el.matches('[data-welcome-label]')) {
+        const narrow = el.closest('[data-welcome-action="open-folder"]') !== null;
+        return { clientWidth: narrow ? 0 : 80, scrollWidth: 80 };
+      }
+      if (el.querySelector(':scope > [data-welcome-icon]')) return { clientHeight: 150, clientWidth: 300 };
+      return {};
+    });
+    const { container } = render(<EditorWelcome />);
+    expect(container.querySelector('[data-welcome-icon]')!.className).toMatch(/\bhidden\b/);
+    const row = (id: string) => container.querySelector(`[data-welcome-action="${id}"]`)!.closest('li')!;
+    expect(row('show-commands').hasAttribute('inert')).toBe(false);
+    expect(row('open-folder').hasAttribute('inert')).toBe(true);
+    expect(row('open-folder').className).toMatch(/\binvisible\b/);
+    expect(row('open-folder').className).toMatch(/\bh-0\b/);
+  });
+
+  it('空间足够 → 图标与全部行显示', () => {
+    stubGeometry((el) => {
+      if (el.matches('[data-welcome-icon]')) return { offsetHeight: 112 };
+      if (el.matches('[data-welcome-title]')) return { offsetHeight: 24 };
+      if (el.matches('[data-welcome-action]')) return { offsetHeight: 30 };
+      if (el.matches('[data-welcome-label]')) return { clientWidth: 80, scrollWidth: 80 };
+      if (el.querySelector(':scope > [data-welcome-icon]')) return { clientHeight: 800, clientWidth: 600 };
+      return {};
+    });
+    const { container } = render(<EditorWelcome />);
+    expect(container.querySelector('[data-welcome-icon]')!.className).not.toMatch(/\bhidden\b/);
+    for (const li of container.querySelectorAll('li')) expect(li.hasAttribute('inert')).toBe(false);
+  });
+});
+
 describe('EditorWelcome · 三语', () => {
   it.each([
     ['en', 'No file open', 'Open Folder', 'Show All Commands'],

@@ -9,6 +9,7 @@
 // 跟随),快速打开 / 命令面板是保留键(PICKER_TOGGLE_HOTKEYS,不可改绑)。
 // BDD: src/__tests__/editor-welcome/
 
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button, KeyCap } from '@/design';
 import { useT } from '@/i18n';
 import { formatHotkeyParts, detectPlatform } from '@/plugins/command-palette/format-hotkey';
@@ -25,6 +26,10 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { OPEN_FOLDER_COMMAND, OPEN_RECENT_COMMAND_ID } from '../Explorer/explorer-commands';
 import { OPEN_FILE_COMMAND_ID } from '../Explorer/open-file-dialog';
 import { NEW_UNTITLED_FILE_COMMAND } from './editor-commands';
+import { measureWelcomeFit, type WelcomeFit } from './welcome-fit';
+
+const sameFit = (a: WelcomeFit, b: WelcomeFit): boolean =>
+  a.icon === b.icon && a.rows.length === b.rows.length && a.rows.every((r, i) => r === b.rows[i]);
 
 // 核心插件注册的命令(SearchPlugin / TerminalPlugin / 资源管理器 / 编辑器),按 id 从命令注册表取
 const FIND_IN_FILES_COMMAND_ID = 'workbench.action.findInFiles';
@@ -106,36 +111,67 @@ export function EditorWelcome() {
         ...registeredAction(NEW_UNTITLED_FILE_COMMAND.id, 'new-untitled', t('editor.welcome.new_untitled')),
       ];
 
+  // 矮 / 窄空间(小窗口、放大、拆分出的小组):先隐藏图标,再整行隐藏放不下的快捷项(VSCode 水印空间不足时隐藏条目),
+  // 不溢出盖住 tab 栏、图标不被压扁、不只剩键帽。隐藏的行折叠为 0 高 + 不可见 + inert(不可聚焦、不进无障碍树),
+  // 保留宽度布局以便窗口变宽 / 变高后重新判断。未测量前(首帧前同步测量)全部显示。
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<WelcomeFit | null>(null);
+  const actionsKey = actions.map((a) => `${a.id}\u0000${a.label}\u0000${a.hotkey ?? ''}`).join('\u0001');
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const measure = () => {
+      const next = measureWelcomeFit(root);
+      if (next) setFit((prev) => (prev && sameFit(prev, next) ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    return () => ro.disconnect();
+  }, [actionsKey]);
+
   return (
-    <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-6 text-center">
+    <div
+      ref={rootRef}
+      className="flex h-full w-full flex-col items-center justify-center gap-4 overflow-hidden p-6 text-center"
+    >
       <div
         aria-hidden="true"
-        className="flex h-28 w-28 items-center justify-center rounded-full border border-line bg-panel-soft/40"
+        data-welcome-icon=""
+        className={`${fit && !fit.icon ? 'hidden' : 'flex'} h-28 w-28 shrink-0 items-center justify-center rounded-full border border-line bg-panel-soft/40`}
       >
         {DOCUMENT_ICON}
       </div>
-      <div className="text-base font-medium text-fg">{t('editor.welcome.title')}</div>
-      <ul aria-label={t('editor.welcome.actions_aria')} className="flex w-full max-w-xs flex-col gap-0.5">
-        {actions.map((a) => (
-          <li key={a.id}>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full justify-between gap-6"
-              onClick={a.run}
-              data-welcome-action={a.id}
-            >
-              <span className="truncate">{a.label}</span>
-              {a.hotkey !== undefined && (
-                <span className="flex shrink-0 items-center gap-1">
-                  {formatHotkeyParts(a.hotkey, platform).map((p, i) => (
-                    <KeyCap key={i}>{p}</KeyCap>
-                  ))}
+      <div data-welcome-title="" className="shrink-0 text-base font-medium text-fg">
+        {t('editor.welcome.title')}
+      </div>
+      <ul aria-label={t('editor.welcome.actions_aria')} className="flex w-full max-w-xs shrink-0 flex-col gap-0.5">
+        {actions.map((a, i) => {
+          const shown = fit?.rows[i] ?? true;
+          return (
+            <li key={a.id} inert={!shown} className={shown ? undefined : 'invisible h-0 overflow-hidden'}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full justify-between gap-6"
+                onClick={a.run}
+                data-welcome-action={a.id}
+              >
+                <span data-welcome-label="" className="truncate">
+                  {a.label}
                 </span>
-              )}
-            </Button>
-          </li>
-        ))}
+                {a.hotkey !== undefined && (
+                  <span className="flex shrink-0 items-center gap-1">
+                    {formatHotkeyParts(a.hotkey, platform).map((p, k) => (
+                      <KeyCap key={k}>{p}</KeyCap>
+                    ))}
+                  </span>
+                )}
+              </Button>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

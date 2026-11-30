@@ -1008,6 +1008,7 @@
 ## [EditorWelcome(无 tab 占位)](./editor-welcome/README.md)
 
 - [`editor-welcome.spec.tsx`](./editor-welcome/editor-welcome.spec.tsx)
+- [`welcome-fit.spec.ts`](./editor-welcome/welcome-fit.spec.ts)
 
 ## [自动换行的续行缩进(VSCode editor.wrappingIndent: same)](./editor-wrapping-indent/README.md)
 
