@@ -216,7 +216,12 @@ describe('高对比度:焦点色对实心填充 ≥ 3:1 或环在外侧', () => 
   const css = HC_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
   const offsetFor = (needle: string): number => {
     const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(
-      (m) => m[1]!.includes(needle) && m[1]!.includes(':focus-visible') && !/:not\([^)]*\.wm-button/.test(m[1]!) && /outline-offset/.test(m[2]!),
+      (m) =>
+        m[1]!.includes(needle) &&
+        m[1]!.includes(':focus-visible') &&
+        !m[1]!.includes(':not(:focus-visible)') &&
+        !/:not\([^)]*\.wm-button/.test(m[1]!) &&
+        /outline-offset/.test(m[2]!),
     );
     return Number(rule?.[2]!.match(/outline-offset:\s*(-?\d+)px/)?.[1] ?? -Infinity);
   };
@@ -226,6 +231,22 @@ describe('高对比度:焦点色对实心填充 ≥ 3:1 或环在外侧', () => 
       for (const needle of ['.wm-button', '.wm-switch', 'input[type="checkbox"]', 'input[type="radio"]']) {
         expect(offsetFor(needle), `${theme} ${needle}`).toBeGreaterThanOrEqual(2);
       }
+    });
+  }
+});
+
+// 选中 / 悬停轮廓(contrastActiveBorder)落在实心 primary 填充上(市场选中标签、主按钮 / outlined 按钮悬停、已打开开关悬停):
+// 对填充不足 3:1 时轮廓必须画在外侧(offset ≥ 0,落在背景上;contrastActiveBorder 对 surface ≥ 3:1 由 UI 边界用例守护)。
+describe('高对比度:选中 / 悬停轮廓对实心填充 ≥ 3:1 或画在外侧', () => {
+  const css = HC_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(
+    (m) => m[1]!.includes('button.bg-accent') && m[1]!.includes('[aria-pressed="true"]') && m[1]!.includes(':hover'),
+  );
+  const offset = Number(rule?.[2]!.match(/outline-offset:\s*(-?\d+)px/)?.[1] ?? -Infinity);
+  for (const [theme, p] of Object.entries(HC)) {
+    it(`${theme}:contrastActiveBorder 对 primary 填充不足 3:1 时,实心填充的选中 / 悬停轮廓在外侧`, () => {
+      if (contrastRatio(tok(p, 'contrast-active-border'), tok(p, 'primary')) >= 3) return;
+      expect(offset, theme).toBeGreaterThanOrEqual(0);
     });
   }
 });

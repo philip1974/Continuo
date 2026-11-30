@@ -63,7 +63,11 @@
   键盘焦点 2px solid `--md-focus-ring`(内嵌);实心填充控件(design `Button` / `Switch`、原生复选框 / 单选框、实心强调色
   底的原生按钮如市场选中标签)的焦点环画在外侧 `outline-offset: 2px`(VSCode `.monaco-text-button:focus` /
   `input[type="checkbox"]:focus` 同为 2px):focusBorder 叠在 primary 填充上只有 1.24:1(hcDark)/ 1.64:1(hcLight),
-  外侧环落在背景上 ≥ 3:1,且不被对话框 / toast 裁掉(`tests/e2e/checkbox-focus-ring.spec.ts` 四主题)
+  外侧环落在背景上 ≥ 3:1,且不被对话框 / toast 裁掉(`tests/e2e/checkbox-focus-ring.spec.ts` 四主题)。
+  同理,实心填充状态下的选中 / 悬停轮廓(市场选中标签 = `button.bg-accent[aria-pressed="true"]`、主按钮 / outlined 按钮悬停、
+  已打开开关悬停)也画在外侧 `outline-offset: 1px`:contrastActiveBorder 叠在 primary 填充上同样只有 1.24:1(hcDark
+  `#f38518` / `#f9a03f`)/ 1.64:1(hcLight `#006bbd` / `#0f4a85`);获焦时让给上面的 2px 焦点环
+  (`tests/e2e/high-contrast-solid-fill-outline.spec.ts`:轮廓对其所落底色 ≥ 3:1、不被裁掉)
 - dock:tab 间 `--md-contrast-border` 分隔;活动组的活动 tab 1px solid、非活动组的活动 tab 1px dotted(VSCode 同);tab 键盘焦点
   2px `--md-focus-ring`(dockview `::after` 加粗,内层 role=tab 的选中轮廓让位,不叠双层框)
 - 输入框 / 分段控件 / 按钮 / 对话框 / 通知:`--md-contrast-border` 边框。ghost 文字按钮只在对话框(`.wm-modal-content`)与

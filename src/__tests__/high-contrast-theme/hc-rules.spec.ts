@@ -97,6 +97,16 @@ describe('HC:实心填充控件的键盘焦点环画在外侧(VSCode button / ch
   });
 });
 
+describe('HC:实心填充状态下的选中 / 悬停轮廓画在外侧(contrastActiveBorder 叠 primary 填充不足 3:1)', () => {
+  const SOLID_STATE =
+    ':is(.wm-button:is([data-variant="primary"], [data-variant="outlined"]), .wm-switch[data-checked="true"], button.bg-accent):is(:hover, [aria-pressed="true"]):not(:focus-visible)';
+  // 选择器特异性高于通用选中(0,3,0)/ 悬停(:where,0,2,0)规则,只改 offset(样式 / 颜色仍由它们给);
+  // :not(:focus-visible):获焦时不生效,让给外侧 2px 焦点环。
+  it('市场选中标签 / 主按钮与 outlined 按钮悬停 / 已打开开关悬停:outline-offset 1px(外侧),获焦时让位', () => {
+    expect(bodyOf(SOLID_STATE)).toMatch(/outline-offset: 1px/);
+  });
+});
+
 describe('HC:dock tab 键盘焦点', () => {
   it('::after 焦点框 2px,内层 role=tab 的选中轮廓让位(不叠双层)', () => {
     expect(bodyOf('.dockview-theme-abyss .dv-tab:has(:focus-visible)::after')).toMatch(/outline-width: 2px !important/);
