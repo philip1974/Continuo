@@ -1,6 +1,6 @@
 // 关闭弹窗 / tab 后、Explorer 双击文件后焦点归属(VSCode 同款),可直接继续打字。
 // BDD: src/__tests__/focus-after-close/、src/__tests__/editor-focus-on-open/
-import type { Page } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { DOCK_POPOUT, EDITOR_TABS } from './helpers/editor';
 import { COMMAND_LIST, commandPaletteInput, openQuickOpen, quickOpenInput, ROW_SELECTED } from './helpers/palette';
@@ -90,37 +90,76 @@ test('只用键盘:⌘W 关掉组 1 最后一个 tab、最近使用的组是空�
   await expect(left).toContainText('kbd');
 });
 
-// 第一百零三轮:最近使用的组在 popout 子窗时,此前焦点交给子窗的编辑器(子窗未激活)、主窗焦点掉 body,键入丢失
-test('popout:⌘W 关掉主窗组里最后一个 tab、最近使用的组在子窗 → 焦点留在主窗(空态),不进子窗的编辑器', async ({ electronApp, window }) => {
+const editorGroups = (p: Page) => p.locator('[data-editor-panel-root]');
+
+/** 主窗组 1 a.ts、组 2 b.ts 弹出到子窗;返回子窗页面。 */
+async function popOutSecondGroup(electronApp: ElectronApplication, window: Page): Promise<Page> {
   await quickOpenByKeyboard(window, 'a.ts');
-  const groups = (p: Page) => p.locator('[data-editor-panel-root]');
-  await expect(groups(window).first().locator('.cm-content')).toBeFocused({ timeout: 10_000 });
+  await expect(editorGroups(window).first().locator('.cm-content')).toBeFocused({ timeout: 10_000 });
   await window.keyboard.press('ControlOrMeta+\\'); // 拆到组 2(焦点进组 2)
-  await expect(groups(window)).toHaveCount(2, { timeout: 5_000 });
+  await expect(editorGroups(window)).toHaveCount(2, { timeout: 5_000 });
   await quickOpenByKeyboard(window, 'b.ts');
-  await expect(groups(window).nth(1).locator('.cm-content')).toContainText('export const b', { timeout: 10_000 });
-  await groups(window).nth(1).locator('xpath=ancestor::*[contains(@class,"dv-groupview")]').getByRole('button', { name: DOCK_POPOUT }).click();
+  await expect(editorGroups(window).nth(1).locator('.cm-content')).toContainText('export const b', { timeout: 10_000 });
+  await editorGroups(window).nth(1).locator('xpath=ancestor::*[contains(@class,"dv-groupview")]').getByRole('button', { name: DOCK_POPOUT }).click();
   await expect.poll(() => electronApp.windows().length, { timeout: 10_000 }).toBe(2);
   const child = electronApp.windows().find((w) => w !== window)!;
   await child.waitForLoadState('domcontentloaded');
-  const childCm = groups(child).locator('.cm-content');
-  await expect(childCm).toContainText('export const b', { timeout: 10_000 });
+  await expect(editorGroups(child).locator('.cm-content')).toContainText('export const b', { timeout: 10_000 });
+  return child;
+}
+
+// 第一百零三轮:最近使用的组在 popout 子窗时,此前焦点交给子窗的编辑器(子窗未激活)、主窗焦点掉 body,键入丢失
+async function closeMainGroupWhileMruInPopout({ electronApp, window }: { electronApp: ElectronApplication; window: Page }): Promise<void> {
+  const child = await popOutSecondGroup(electronApp, window);
+  const childCm = editorGroups(child).locator('.cm-content');
   // 在子窗用一下(成为最近使用的组),再回主窗组 1
   await child.bringToFront();
   await childCm.click();
   await window.bringToFront();
   await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('popout=1'))?.focus());
-  const mainCm = groups(window).locator('.cm-content');
+  const mainCm = editorGroups(window).locator('.cm-content');
   await mainCm.click();
   await expect(mainCm).toBeFocused();
 
   await window.keyboard.press('ControlOrMeta+w');
-  await expect(groups(window)).toHaveCount(0, { timeout: 5_000 });
+  await expect(editorGroups(window)).toHaveCount(0, { timeout: 5_000 });
   await expect(window.locator('[data-dock-empty]')).toBeFocused({ timeout: 5_000 });
   await window.waitForTimeout(300); // 不随后被冲掉
   await expect(window.locator('[data-dock-empty]')).toBeFocused();
   await window.keyboard.type('QQ');
   await expect(childCm).not.toContainText('QQ');
+}
+
+// 第一百零四轮:子窗里关掉该组最后一个 tab、子窗随之关闭 → 此前等子窗的活动面板(子窗没了,等不到),主窗焦点停 body、键入丢失。
+// VSCode auxiliaryEditorPart doRemoveLastGroup:激活并聚焦最近使用的组
+async function closeLastTabInPopout({ electronApp, window }: { electronApp: ElectronApplication; window: Page }): Promise<void> {
+  const child = await popOutSecondGroup(electronApp, window);
+  await child.bringToFront();
+  await editorGroups(child).locator('.cm-content').click();
+  // 子窗组里是 a.ts(⌘\ 拆分时带过来)与 b.ts:⌘W 两次关光
+  const childTabs = child.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab');
+  await expect(childTabs).toHaveCount(2);
+  await child.keyboard.press('ControlOrMeta+w');
+  await expect(childTabs).toHaveCount(1, { timeout: 5_000 });
+  await expect(editorGroups(child).locator('.cm-content')).toBeFocused({ timeout: 5_000 });
+  await child.keyboard.press('ControlOrMeta+w');
+  await expect.poll(() => electronApp.windows().length, { timeout: 10_000 }).toBe(1);
+  const mainCm = editorGroups(window).locator('.cm-content');
+  await expect(mainCm).toBeFocused({ timeout: 5_000 });
+  await window.waitForTimeout(300); // 不随后被冲掉
+  await expect(mainCm).toBeFocused();
+  await window.keyboard.type('ZZ');
+  await expect(mainCm).toContainText('ZZexport const a');
+}
+
+test('popout:⌘W 关掉主窗组里最后一个 tab、最近使用的组在子窗 → 焦点留在主窗(空态),不进子窗的编辑器', closeMainGroupWhileMruInPopout);
+test('popout:子窗里 ⌘W 关掉该组最后一个 tab(子窗随之关闭)→ 焦点回主窗最近使用的组的编辑器,可直接键入', closeLastTabInPopout);
+
+// 第一百零四轮:被关的组等 220ms 关闭动画后才从 dock 移除,此前按 30 帧限时,高刷新率 / 不限帧率下帧数先耗尽 → 焦点停 body
+test.describe('不限帧率(--disable-gpu-vsync --disable-frame-rate-limit)', () => {
+  test.use({ launchArgs: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
+  test('popout:⌘W 关掉主窗组里最后一个 tab、最近使用的组在子窗 → 焦点留在主窗(空态)', closeMainGroupWhileMruInPopout);
+  test('popout:子窗里 ⌘W 关掉该组最后一个 tab → 焦点回主窗编辑器', closeLastTabInPopout);
 });
 
 test('只用键盘:命令面板切换 Markdown 编辑 / 源码 / 预览模式 → 焦点进入新视图,随后键入进入它', async ({ window }) => {

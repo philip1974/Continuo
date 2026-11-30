@@ -19,9 +19,13 @@ interface Fixtures {
   window: Page;
   userDataDir: string;
   workspaceRoot: string;
+  /** 追加的 Electron 命令行参数(`test.use({ launchArgs: [...] })`,如解除帧率限制复现时序问题)。 */
+  launchArgs: readonly string[];
 }
 
 export const test = base.extend<Fixtures>({
+  launchArgs: [[], { option: true }],
+
   userDataDir: async ({}, use) => {
     const dir = mkdtempSync(path.join(tmpdir(), 'continuo-e2e-ud-'));
     await use(dir);
@@ -50,11 +54,11 @@ export const test = base.extend<Fixtures>({
     }
   },
 
-  electronApp: async ({ userDataDir, workspaceRoot }, use, testInfo) => {
+  electronApp: async ({ userDataDir, workspaceRoot, launchArgs }, use, testInfo) => {
     // 写入 explorer.json,让 hydrate 自动设 root
     seedExplorerJson(userDataDir, { root: workspaceRoot });
 
-    const app = await launchContinuo(userDataDir);
+    const app = await launchContinuo(userDataDir, { args: launchArgs });
     captureMainProcessLog(app, testInfo.outputDir);
     await use(app);
     await closeDiscardingUnsaved(app);
