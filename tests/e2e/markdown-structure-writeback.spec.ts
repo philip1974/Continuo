@@ -9,7 +9,8 @@
 //  - 链接紧贴前文,给「链接 + 后文」加删除线 / 加粗 / 斜体(中文 / 英文):照常保存、链接不拆(第九十五轮审计 A 组);
 //  - 缩进代码块变成紧跟缩进代码块 / 列表、软换行前 Shift+Enter、Delete 并入 HTML 块、加粗与裸链接之间删空格:照常保存、读回一致
 //   (第九十五轮审计 B 组);
-//  - 选区末端落在软换行上加粗、行内代码盖住引用里的两行、全选加粗(含 HTML 块):照常保存、读回一致(第九十六轮审计 B 组)。
+//  - 选区末端落在软换行上加粗、行内代码盖住引用里的两行、全选加粗(含 HTML 块):照常保存、读回一致(第九十六轮审计 B 组);
+//  - 先保存的改动不被之后写不出的保存退回(第九十六轮审计;先保存时另有只含硬换行的段落 / HTML 块并进段落:第九十七轮审计 A 组)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -344,6 +345,38 @@ test('先改一处 ⌘S 成功,再把段落移过没闭合的注释块 ⌘S:磁�
   expect(await readFile(file, 'utf8')).toBe('IntroA\n\nNotes below\n\n<!-- TODO: finish\nthe draft\n');
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
 });
+
+// 第九十七轮审计 A 组:先保存的内容与当时的编辑器结构有允许的差异(只含硬换行的段落不写 / HTML 块并进段落写成块)→ 此前重建
+// 「原文」失败、退回挂载时的内容,先保存的 IntroA 被写回 Intro
+for (const [label, before, edit] of [
+  [
+    '回车后 Shift+Enter(只含硬换行的段落)',
+    '',
+    async (window: Page) => {
+      await window.keyboard.press('Enter');
+      await window.keyboard.press('Shift+Enter');
+    },
+  ],
+  ['Delete 把 HTML 块并进段落', '<div>hi</div>\n\n', async (window: Page) => window.keyboard.press('Delete')],
+] as const) {
+  test(`Intro 末尾打字、${label} ⌘S,再把段落移过没闭合的注释块 ⌘S:磁盘仍含 IntroA`, async ({ window, workspaceRoot }) => {
+    const rest = `${before}Notes below\n\n<!-- TODO: finish\nthe draft\n`;
+    const file = await openInEdit(window, workspaceRoot, 'keep-saved-2.md', `Intro\n\n${rest}`);
+    await caretAt(window, 'Intro', true);
+    await window.keyboard.type('A');
+    await edit(window);
+    await saved(window, file, `IntroA\n\n${rest}`);
+    await caretAt(window, 'Notes', false);
+    await window.keyboard.press('Alt+ArrowDown');
+    await expect
+      .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].at(-1)?.textContent ?? '', PM))
+      .toBe('Notes below');
+    await window.keyboard.press('ControlOrMeta+KeyS');
+    await window.waitForTimeout(1_500); // 保存落盘(内容不变时没有可等的变化)
+    expect(await readFile(file, 'utf8')).toBe(`IntroA\n\n${rest}`);
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
+}
 
 // 第九十五轮审计 B 组 6:加粗与裸链接之间的空格删掉 → 此前按前一个可见字符去掉链接,`**bo**https://…` 读回仍是链接,存不下来
 test('加粗与裸链接之间的空格删掉 → ⌘S:仍是链接,照常保存', async ({ window, workspaceRoot }) => {

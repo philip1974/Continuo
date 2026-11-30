@@ -259,6 +259,79 @@ describe('安全网:没有等价写法就报告写不出,不静默采用', () =>
       expect(o.blocks.lossy()).toBe(true);
     });
 
+    // 第九十七轮审计 A 组:先写出的内容与当时的视图文档块数对不上(写出时被允许的结构差异)→ 此前重建失败、退回挂载时的原文
+    it('编辑器里有只含硬换行的段落(写出时不写):同块写不出时仍写回含 A 的内容', async () => {
+      const o = await open('a\n\nb\n');
+      setSel(o.view, posOf(o.view, 'a', true));
+      key(o.view, 'Enter');
+      key(o.view, 'Enter', { shift: true });
+      setSel(o.view, posOf(o.view, 'b', true));
+      typeText(o.view, 'A');
+      expect(o.crepe.getMarkdown()).toBe('a\n\nbA\n');
+      expect(o.blocks.lossy()).toBe(false);
+      unwritable(o, 'bA');
+      expect(o.crepe.getMarkdown()).toBe('a\n\nbA\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('HTML 块并进段落(写出时拆成块):同块写不出时仍写回含 A 的内容', async () => {
+      const o = await open('para\n\n<div>hi</div>\n\nmore\n\nb\n');
+      setSel(o.view, posOf(o.view, 'para', true));
+      key(o.view, 'Delete');
+      setSel(o.view, posOf(o.view, 'b', true));
+      typeText(o.view, 'A');
+      expect(o.crepe.getMarkdown()).toBe('para\n\n<div>hi</div>\n\nmore\n\nbA\n');
+      expect(o.blocks.lossy()).toBe(false);
+      unwritable(o, 'bA');
+      expect(o.crepe.getMarkdown()).toBe('para\n\n<div>hi</div>\n\nmore\n\nbA\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('HTML 块并进段落后整篇写回:仍含 A', async () => {
+      const doc = 'first\n\npara\n\n<div>hi</div>\n\nmore\n\npara2\n\n<!--\nopen\n';
+      const o = await open(doc);
+      setSel(o.view, posOf(o.view, 'first', true));
+      typeText(o.view, 'A');
+      setSel(o.view, posOf(o.view, 'para', true));
+      key(o.view, 'Delete');
+      const saved = o.crepe.getMarkdown();
+      expect(saved).toBe(`firstA${doc.slice('first'.length)}`);
+      expect(o.blocks.lossy()).toBe(false);
+      setSel(o.view, posOf(o.view, 'para2'));
+      key(o.view, 'ArrowDown', { alt: true });
+      expect(o.crepe.getMarkdown()).toBe(saved);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('写不出之后再写不出:仍写回最近一次写出的内容(不因上次写不出而丢掉)', async () => {
+      const o = await open('a\n\nb\n\nc\n');
+      setSel(o.view, posOf(o.view, 'a', true));
+      key(o.view, 'Enter');
+      key(o.view, 'Enter', { shift: true });
+      setSel(o.view, posOf(o.view, 'b', true));
+      typeText(o.view, 'A');
+      expect(o.crepe.getMarkdown()).toBe('a\n\nbA\n\nc\n');
+      unwritable(o, 'bA');
+      expect(o.crepe.getMarkdown()).toBe('a\n\nbA\n\nc\n');
+      unwritable(o, 'c');
+      expect(o.crepe.getMarkdown()).toBe('a\n\nbA\n\nc\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('外部同步后以同步内容为原文:写不出时写回同步内容,不写回同步前写出的', async () => {
+      const o = await open('a\n\nb\n');
+      setSel(o.view, posOf(o.view, 'b', true));
+      typeText(o.view, 'A');
+      expect(o.crepe.getMarkdown()).toBe('a\n\nbA\n');
+      const synced = 'x\n\nbS\n';
+      const next = o.blocks.parse(synced) as PmNode;
+      o.view.dispatch(o.view.state.tr.replaceWith(0, o.view.state.doc.content.size, next.content));
+      o.blocks.resync(synced);
+      unwritable(o, 'bS');
+      expect(o.crepe.getMarkdown()).toBe(synced);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
     it('CRLF 文件同样(写回的内容仍是 CRLF)', async () => {
       const o = await open('a\r\n\r\nb\r\n');
       setSel(o.view, posOf(o.view, 'b', true));

@@ -1344,8 +1344,8 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
   let ctxRef: Ctx | null = null; // 插件装上即有(解析器在 ParserReady 后可用)
   let lossy: UnsavedEditsKind | null = null; // 最近一次序列化有被改动的块写不出来(写回了原文 / 照写)
   let ready: Ctx | null = null; // 挂载时的原文块已建好
-  // 最近一次没有写不出的改动的序列化(视图文档与其结果):之后写不出时按它重建原文块
-  let lastGood: { readonly markdown: string; readonly doc: PmNode } | null = null;
+  // 最近一次没有写不出的改动的序列化结果(视图文档的):之后写不出时按它重建原文块;外部同步后清空(以同步内容为原文)
+  let lastGood: string | null = null;
   // 要记下解析结果的内容:挂载时 = 初始内容(Milkdown 对它的那次解析);之后只在 parse() 期间设
   let capturing: string | null = source;
   editor.use(
@@ -1358,6 +1358,18 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
       };
     }),
   );
+  /** 用编辑器的解析器解析 `markdown`,连同这次解析的 mdast(没记到 → null)。挂载后才用(不动挂载时那次记录)。 */
+  const parseTracked = (ctx: Ctx, markdown: string): { doc: unknown; tree: MdNode | null } => {
+    captured = null;
+    capturing = markdown;
+    try {
+      const doc: unknown = ctx.get(parserCtx)(markdown);
+      return { doc, tree: captured as MdNode | null };
+    } finally {
+      capturing = null;
+      captured = null;
+    }
+  };
   const plugin: MilkdownPlugin = (ctx) => {
     ctxRef = ctx;
     return async () => {
@@ -1380,23 +1392,28 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
       };
       const serialize: Serializer = (doc) => {
         let out = run(doc);
+        // 只有视图里的文档才是整篇(复制等别处也调用序列化器,序列化的是片段)
+        const isView = doc === viewDoc(ctx);
         // 写不出时写回的「原文」须是最近一次写出的内容,不是挂载时的:先前写出(上抛 / 已存盘)的改动不能被退回(第九十六轮审计)。
-        // 按最近一次写得出的视图文档序列化结果重建原文块再写一次(只在写不出时付出这次解析)
-        if (lossy !== null && lastGood && bound && lastGood.markdown !== bound.source) {
+        // 按最近一次写得出的序列化结果重建原文块再写一次(只在写不出时付出这次解析)。原文块配对的是编辑器解析器对它的解析
+        // (与挂载时同一方式,块数必然对得上),不是当时的视图文档:写出时被允许的结构差异(只有硬换行的段落不写、段落里只能独占
+        // 成块的 HTML 拆成块)让视图文档与它的块数对不上(第九十七轮审计)。仍建不成 → 整篇写回它,不退回更早的原文
+        if (lossy !== null && lastGood !== null && bound && lastGood !== bound.source) {
           let rebound: Bound | null = null;
           try {
-            rebound = bindTo(ctx, lastGood.markdown, lastGood.doc);
+            const { tree, doc: parsedDoc } = parseTracked(ctx, lastGood);
+            rebound = tree ? bind(tree, lastGood, parsedDoc as PmNode) : null;
           } catch {
-            // 解析失败:照旧按原来的原文块
+            // 解析失败:同建不成
           }
           if (rebound) {
             bound = rebound;
             out = run(doc);
+          } else if (isView) {
+            out = lastGood;
           }
-          lastGood = null;
         }
-        // 只记视图里的文档(复制等别处也调用序列化器,序列化的是片段)
-        if (lossy === null && doc === viewDoc(ctx)) lastGood = { markdown: out, doc };
+        if (lossy === null && isView) lastGood = out;
         return out;
       };
       ctx.set(serializerCtx, serialize as never);
@@ -1413,15 +1430,10 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
     parse: (markdown) => {
       if (!ctxRef) throw new Error('editor not created');
       if (!ready) return ctxRef.get(parserCtx)(markdown); // 挂载前:不动挂载时那次记录
-      captured = null;
-      capturing = markdown;
-      try {
-        return ctxRef.get(parserCtx)(markdown);
-      } finally {
-        capturing = null;
-        parsed = captured ? { markdown, tree: captured } : null;
-        captured = null;
-      }
+      parsed = null;
+      const { doc, tree } = parseTracked(ctxRef, markdown);
+      parsed = tree ? { markdown, tree } : null;
+      return doc;
     },
     lossy: () => lossy !== null,
     lossyKind: () => lossy,

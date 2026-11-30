@@ -266,6 +266,129 @@ describe('写不出时不丢块、不重复块', () => {
   }, 600_000);
 });
 
+// 第九十七轮审计 A 组:写不出时写回的「原文」不得比最近一次写出的内容更旧(此前重建原文块失败时退回挂载时的原文,已存盘的改动
+// 被写回旧内容)。随机文档 × 随机编辑序列,穿插保存(写得出 / 写不出)、制造写不出的块、外部同步。
+describe('写不出时不退回比最近一次写出更旧的内容', () => {
+  const pick = <T,>(r: () => number, list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
+  /** 一段写不出的行内内容(`~~d**e**~~f`:收尾的 `~~` 前是标点、后是字母)。 */
+  const unwritableText = (v: EditorView): PmNode[] => {
+    const schema = v.state.schema;
+    const strike = schema.marks.strike_through!.create();
+    return [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+  };
+  // 另加写出时与编辑器结构有差异(仍算写得出)的编辑:只含硬换行的段落(写出时不写)、Delete(把 HTML 块并进段落,写出时拆成块)
+  const EDIT_OPS: ReadonlyArray<readonly [string, Op]> = [
+    ...OPS,
+    [
+      'hardbreak-paragraph',
+      (v, r) => {
+        const starts: number[] = [v.state.doc.content.size];
+        v.state.doc.forEach((_n, pos) => starts.push(pos));
+        const { paragraph, hardbreak } = v.state.schema.nodes;
+        v.dispatch(v.state.tr.insert(pick(r, starts), paragraph!.create(null, hardbreak!.create())));
+      },
+    ],
+    ['Delete', (v) => key(v, 'Delete')],
+  ];
+
+  it('随机文档 × 随机编辑 / 保存 / 写不出 / 外部同步:写不出时磁盘上的块都来自最近一次写出的内容或编辑器,且不丢两者共有的块', async () => {
+    const rounds = Number(process.env.FUZZ_N ?? 40);
+    const seed = Number(process.env.FUZZ_SEED ?? 97);
+    const from = Number(process.env.FUZZ_FROM ?? 0);
+    let lossySaves = 0;
+    const makeDoc = (r: () => number): string => {
+      const parts = Array.from({ length: 2 + Math.floor(r() * 4) }, () => pick(r, BLOCKS));
+      if (r() < 0.4) parts.push(pick(r, OPEN_HTML));
+      return parts.join('\n\n') + '\n';
+    };
+    for (let round = from; round < from + rounds; round += 1) {
+      const r = rng(Math.imul(seed, 100_003) + round);
+      const doc = makeDoc(r);
+      if (isMilkdownUnsafe(doc)) continue;
+      const o = await open(doc);
+      let good = doc; // 最近一次写出(写得出)的内容;挂载 / 外部同步时 = 该内容
+      const steps: string[] = [];
+      let crashed = false;
+      const onError = (e: ErrorEvent): void => {
+        e.preventDefault();
+        crashed = true;
+      };
+      window.addEventListener('error', onError);
+      const count = (list: readonly PmNode[], m: PmNode): number => list.filter((n) => equivalentBlock(n, m)).length;
+      const save = (): void => {
+        const out = o.crepe.getMarkdown();
+        const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN  : ${JSON.stringify(doc)}\nGOOD: ${JSON.stringify(good)}\nOUT : ${JSON.stringify(out)}`;
+        if (!o.blocks.lossy()) {
+          good = out;
+          return;
+        }
+        lossySaves += 1;
+        const now = topBlocks(o.view.state.doc);
+        const last = topBlocks(o.parse(good));
+        const disk = topBlocks(o.parse(out));
+        for (const m of last) {
+          const need = Math.min(count(last, m), count(now, m));
+          expect(count(disk, m), `最近写出且仍在编辑器里的块不在磁盘上:${JSON.stringify(m.textContent)}\n${label}`).toBeGreaterThanOrEqual(need);
+        }
+        // 更旧的内容:既不在最近写出的内容里、也不在编辑器里的块(个数不查:块级写回按位置对应,另见上一组)
+        for (const m of disk) {
+          expect(count(last, m) + count(now, m), `磁盘上的块既不在最近写出的内容里也不在编辑器里:${JSON.stringify(m.textContent)}\n${label}`).toBeGreaterThan(0);
+        }
+      };
+      for (let k = 3 + Math.floor(r() * 8); k > 0 && !crashed; k -= 1) {
+        const act = r();
+        try {
+          if (act < 0.45) {
+            const [name, run] = pick(r, EDIT_OPS);
+            if (name !== 'cutpaste' && name !== 'undo' && name !== 'redo') select(o.view, r, r() < 0.25);
+            steps.push(`${name}@${o.view.state.selection.from}-${o.view.state.selection.to}`);
+            run(o.view, r);
+          } else if (act < 0.6) {
+            // 写不出的块:改写一个顶层段落,或插入一段
+            const paras: number[] = [];
+            const starts: number[] = [];
+            o.view.state.doc.forEach((n, pos) => {
+              starts.push(pos);
+              if (n.type.name === 'paragraph' && n.childCount > 0) paras.push(pos);
+            });
+            if (paras.length > 0 && r() < 0.6) {
+              const pos = pick(r, paras);
+              const node = o.view.state.doc.nodeAt(pos)!;
+              steps.push(`unwritable@${pos}`);
+              o.view.dispatch(o.view.state.tr.replaceWith(pos + 1, pos + node.nodeSize - 1, unwritableText(o.view)));
+            } else {
+              const at = pick(r, [...starts, o.view.state.doc.content.size]);
+              steps.push(`insert-unwritable@${at}`);
+              o.view.dispatch(o.view.state.tr.insert(at, o.view.state.schema.nodes.paragraph!.create(null, unwritableText(o.view))));
+            }
+          } else if (act < 0.92) {
+            steps.push('save');
+            save();
+          } else {
+            const synced = makeDoc(r);
+            if (isMilkdownUnsafe(synced)) continue;
+            steps.push(`sync ${JSON.stringify(synced)}`);
+            const next = o.blocks.parse(synced) as PmNode;
+            o.view.dispatch(o.view.state.tr.replaceWith(0, o.view.state.doc.content.size, next.content));
+            o.blocks.resync(synced);
+            good = synced;
+          }
+        } catch (e) {
+          if ((e as { name?: string }).name === 'AssertionError') throw e;
+          crashed = true;
+        }
+      }
+      window.removeEventListener('error', onError);
+      if (!crashed) {
+        steps.push('save');
+        save();
+      }
+      await closeAll();
+    }
+    if (rounds >= 20) expect(lossySaves).toBeGreaterThan(0);
+  }, 600_000);
+});
+
 // 第九十五轮审计 B 组 1:两块原样相邻拼接可能被 CommonMark 合并 / 改义(同符号列表合并、缩进代码块并进前面的列表 / 脚注定义 /
 // 缩进代码块……)。各种块两两之间夹一段、删掉这段后保存:读回的顶层块与编辑器里一致、不报告写不出。
 const PAIR_BLOCKS = [
