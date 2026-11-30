@@ -36,7 +36,7 @@ import {
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
 import { Fragment, type Mark, type Node as PmNode, type Schema } from '@milkdown/kit/prose/model';
 import { Plugin, type Transaction } from '@milkdown/kit/prose/state';
-import { Mapping } from '@milkdown/kit/prose/transform';
+import { Mapping, ReplaceStep } from '@milkdown/kit/prose/transform';
 import { $prose, $remark } from '@milkdown/kit/utils';
 import { convertLineEndings, detectLineEnding } from './editor-encoding';
 import {
@@ -307,6 +307,7 @@ function assemble(
   kids: readonly PmNode[],
   ser: Serializers,
   inPlace: (k: number, i: number) => boolean,
+  onWhole: () => void,
 ): string {
   const { source, level } = bound;
   const { blocks, gaps } = level;
@@ -422,7 +423,10 @@ function assemble(
       const text = serializeRun(run, spareTables, ser, marks, fenceAt.has(k));
       // 写不出(已报告,见 Serializers.run):整篇写回原文,不把写不出的结果写盘。不只写回这一段的原文:移动 / 复制 / 删除后
       // 这一段的块与原文第 a、b 块之间的原文块对不上号,分段写回会丢块(移进来的块两头都没写)或重复块
-      if (text === null) return source;
+      if (text === null) {
+        onWhole();
+        return source;
+      }
       out += a < 0 ? '' : '\n\n';
       out += text;
       // 原文没有块(空文件)→ 按 remark 以换行结尾;否则文末沿用原文(含「没有末尾换行」)
@@ -437,6 +441,7 @@ function assemble(
   if (n > 0 && gaps[n] === '' && !out.endsWith('\n') && isOpenEnded(source, blocks[n - 1]!)) {
     if (source.endsWith('\n')) out += source.endsWith('\r\n') ? '\r\n' : '\n';
   }
+  if (whole) onWhole();
   return whole ? source : out;
 }
 
@@ -1366,6 +1371,46 @@ function follow(anchor: Anchor, tr: Transaction): void {
   anchor.cur = tr.doc;
 }
 
+/**
+ * 上次(没整篇写回的)序列化之后各事务删掉(removed)/ 插入(inserted)的文字里的二元组(相邻两个不含空白的字符;第一百零二轮)。
+ * 两边都有的 = 挪动的文字(剪切粘贴 / 拖动 / 撤销重做);按二元组而不是整段认,挪动前后在它旁边打的字、挪进来之后又插进它中间的字、
+ * 挪了几次都还认得出。逐字打字一次只插入一个字,不产生二元组。整篇写回时不清空:挪进来的文字仍在那一块里,之后仍须整篇写回。
+ */
+interface Moves {
+  readonly removed: Set<string>;
+  readonly inserted: Set<string>;
+}
+
+function noMoves(): Moves {
+  return { removed: new Set(), inserted: new Set() };
+}
+
+function eachGram(text: string, fn: (gram: string) => void): void {
+  for (let i = 0; i + 2 <= text.length; i += 1) {
+    const gram = text.slice(i, i + 2);
+    if (!/\s/.test(gram)) fn(gram);
+  }
+}
+
+function recordMoves(moves: Moves, tr: Transaction): void {
+  tr.steps.forEach((step, j) => {
+    if (!(step instanceof ReplaceStep)) return;
+    eachGram(tr.docs[j]!.textBetween(step.from, step.to, '\n', '\n'), (g) => moves.removed.add(g));
+    eachGram(step.slice.content.textBetween(0, step.slice.content.size, '\n', '\n'), (g) => moves.inserted.add(g));
+  });
+}
+
+/** `node`(含自身)各文字块里各二元组的个数。 */
+function gramCounts(node: PmNode, into = new Map<string, number>()): Map<string, number> {
+  const visit = (block: PmNode): boolean => {
+    if (!block.isTextblock) return true;
+    eachGram(block.textContent, (g) => into.set(g, (into.get(g) ?? 0) + 1));
+    return false;
+  };
+  if (visit(node)) node.descendants(visit);
+  return into;
+}
+
 /** 顶层块(同 blockChildren,不含空段落)的起点。 */
 function blockStarts(doc: PmNode): number[] {
   const out: number[] = [];
@@ -1389,11 +1434,16 @@ function blockStarts(doc: PmNode): number[] {
  *  - 两端里没被越过、且不在空段落里(段首 / 段末回车留下的空段落不写出)的,须都落在第 k 块里(段中回车拆成两块、这一块的
  *    (嵌套)段落并进了别的块 → 不算原地);
  *  - 第 k 块里没有排在前面的原文块的端点(段首退格并进上一段:算上一段的)。
- * 没有内容的叶子块仍按块的开头映射(开头没被删过、映射到的正是这一块)。
+ * 没有内容的叶子块仍按块的开头映射(开头没被删过、映射到的正是这一块)。容器块(引用 / 列表)另取它自身内容的两端:容器内
+ * ⌥↑↓ 整段替换兄弟节点,里面的文字块端点全被越过,容器两端仍在,仍是原地改(第一百零二轮 A 组)。
+ * 块里的文字编辑也不能是与别处之间挪动文字(第一百零二轮):挪动的二元组(见 Moves)在第 k 块里比原文块多、在别处比原文别处少
+ *(挪进来:按块写回原文,那段两边都不在),或反过来(挪出去:写成两份)→ 不算原地。
  */
-function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode): (k: number, i: number) => boolean {
+function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode, moves: Moves): (k: number, i: number) => boolean {
   let probes: number[][] | null = null; // 原文各块的端点映射到的位置(被越过的去掉)
   let joined: boolean[] | null = null; // 原文各块的结尾被删除区间越过(并段)
+  const moved = [...moves.removed].filter((g) => moves.inserted.has(g));
+  let totals: { now: Map<string, number>; orig: Map<string, number> } | null = null; // 编辑器里 / 原文里各二元组的个数
   return (k, i) => {
     if (!anchor || anchor.cur !== doc) return false;
     const ref = blockChildren(anchor.doc);
@@ -1410,16 +1460,15 @@ function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode): (k: 
         const mapped = anchor.mapping.mapResult(start, 1);
         return mapped.deletedAfter ? [] : [mapped.pos];
       }
-      // 块里每个文字块(块本身是文字块即它自己)内容的两端;没有文字块的按块本身的内容两端
-      const texts: number[] = [];
-      if (block.isTextblock) texts.push(start);
-      else {
+      // 块本身内容的两端,与块里每个文字块(引用 / 列表等容器里嵌套的段落)内容的两端。容器自身的两端:容器内 ⌥↑↓ 整段替换
+      // 兄弟节点,里面的文字块端点全被越过,容器两端仍在(第一百零二轮 A 组:此前只取文字块端点 → 全被越过 → 判成移走)
+      const texts: number[] = [start];
+      if (!block.isTextblock) {
         block.descendants((n, p) => {
           if (n.isTextblock) texts.push(start + 1 + p);
           return !n.isTextblock;
         });
       }
-      if (texts.length === 0) texts.push(start);
       const ends = texts.flatMap((s): Array<readonly [number, number]> => [
         [s + 1, -1],
         [s + anchor.doc.nodeAt(s)!.nodeSize - 1, 1],
@@ -1435,7 +1484,17 @@ function inPlaceOf(anchor: Anchor | null, level: SourceLevel, doc: PmNode): (k: 
     const inside = (p: number): boolean => (node.isLeaf ? p === at : p > at && p < at + node.nodeSize);
     const own = probes[i]!;
     if (own.length === 0 || !own.every(inside)) return false;
-    return probes.every((ps, j) => j >= i || !ps.some(inside));
+    if (!probes.every((ps, j) => j >= i || !ps.some(inside))) return false;
+    // 挪动的二元组在这一块里与别处(都相对原文)一增一减:挪进来(按块写回两边都不在)/ 挪出去(写成两份)
+    if (moved.length === 0) return true;
+    totals ??= { now: gramCounts(doc), orig: level.blocks.reduce((m, b) => gramCounts(b.node, m), new Map<string, number>()) };
+    const { now, orig } = totals;
+    const [mine, was] = [gramCounts(node), gramCounts(level.blocks[i]!.node)];
+    const n = (m: Map<string, number>, g: string): number => m.get(g) ?? 0;
+    return !moved.some((g) => {
+      const here = n(mine, g) - n(was, g);
+      return here * (n(now, g) - n(mine, g) - (n(orig, g) - n(was, g))) < 0;
+    });
   };
 }
 
@@ -1481,6 +1540,9 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
   let lastOut = source;
   // lastOut 对应的视图文档与此后的映射(见 Anchor):与 lastOut 逐块对应(整篇写回时 lastOut 不变,锚定也不变)
   let anchor: Anchor | null = null;
+  // 上次没整篇写回的序列化之后挪动的文字(见 Moves);最近一次序列化是否整篇写回
+  let moves = noMoves();
+  let whole = false;
   // 要记下解析结果的内容:挂载时 = 初始内容(Milkdown 对它的那次解析);之后只在 parse() 期间设
   let capturing: string | null = source;
   editor.use(
@@ -1491,6 +1553,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
             init: () => null,
             apply: (tr) => {
               if (anchor) follow(anchor, tr);
+              recordMoves(moves, tr);
               return null;
             },
           },
@@ -1527,12 +1590,21 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
       const run = (doc: PmNode): string => {
         let out: string;
         lossy = null;
+        whole = false;
         const onLoss = (nodes: readonly PmNode[]): void => {
           lossy = lossy !== 'block' && nodes.every((n) => n.type.name === 'table') ? 'table' : 'block';
         };
         try {
           out = bound
-            ? assemble(bound, blockChildren(doc), createSerializers(ctx, bound, base, onLoss), inPlaceOf(anchor, bound.level, doc))
+            ? assemble(
+                bound,
+                blockChildren(doc),
+                createSerializers(ctx, bound, base, onLoss),
+                inPlaceOf(anchor, bound.level, doc, moves),
+                () => {
+                  whole = true;
+                },
+              )
             : base(doc);
         } catch {
           out = base(doc);
@@ -1560,6 +1632,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
             out = run(doc);
           } else if (isView) {
             out = lastOut;
+            whole = true;
           }
         }
         // 写出的与 lastOut 不同(写不出时也只会是按块写出:整篇写回的就是 lastOut)或全都写出了:它与此刻的文档逐块对应,换成新的
@@ -1568,6 +1641,8 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
           lastOut = out;
           anchor = anchorAt(doc);
         }
+        // 没整篇写回:此前的改动都已按块落定,挪动从此刻重新记(否则早先粘进写不出的块的文字与之后别处删掉的同样的文字被当成挪动)
+        if (isView && !whole) moves = noMoves();
         return out;
       };
       ctx.set(serializerCtx, serialize as never);
@@ -1607,6 +1682,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
       }
       parsed = null;
       lastOut = markdown;
+      moves = noMoves();
     },
   };
 }

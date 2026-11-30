@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Node as PmNode } from '@milkdown/kit/prose/model';
 import { equivalentBlock } from '../../panels/Editor/milkdown-source-blocks';
-import { closeAll, key, open, paste, posOf, setSel, typeText, type Opened } from './harness';
+import { closeAll, cut, key, open, paste, posOf, setSel, typeText, type Opened } from './harness';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -838,6 +838,143 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
       const out = o.crepe.getMarkdown();
       expect(out.split('quote one')).toHaveLength(2);
       expect(out).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+  });
+
+  // 第一百零二轮 A 组:容器(引用 / 列表 / 任务列表 / 嵌套引用 / 带子列表的列表项)里有写不出的块时在容器内 ⌥↑ / ⌥↓(整段替换
+  // 兄弟节点),容器里全部文字块的端点都被越过,此前判成移走 → 整篇写回,之后别处的改动都不落盘
+  describe('容器内 ⌥↑↓ 仍是原地改:别处的改动照常写出', () => {
+    it.each([
+      ['两段引用', 'p0 text\n\n> q0 one\n>\n> q1 two\n\npz tail\n', 'q1', 'q1 two', 'q1', 'ArrowUp'],
+      ['列表', 'p0 text\n\n- l0 a\n- l1 b\n\npz tail\n', 'l1', 'l1 b', 'l1', 'ArrowUp'],
+      ['任务列表', 'p0 text\n\n- [ ] l0 todo\n- [x] l1 done\n\npz tail\n', 'l1', 'l1 done', 'l0', 'ArrowDown'],
+      ['有序列表', 'p0 text\n\n1. l0 a\n2. l1 b\n\npz tail\n', 'l0', 'l0 a', 'l1', 'ArrowUp'],
+      ['嵌套引用', 'p0 text\n\n> q0 outer\n>\n> > q1 inner\n\npz tail\n', 'q1', 'q1 inner', 'q0', 'ArrowDown'],
+      ['带子列表的列表项', 'p0 text\n\n- l0 parent\n  - l1 child\n- l2 after\n\npz tail\n', 'l1', 'l1 child', 'l2', 'ArrowUp'],
+    ])('%s:写不出的块所在容器里 ⌥↑ / ⌥↓ 后,别处打的字照常写出', async (_name, doc, word, text, mover, dir) => {
+      const expected = doc.replace('p0 text', 'p0 textQ').replace('pz tail', 'pz tailRT');
+      const o = await open(doc);
+      const schema = o.view.state.schema;
+      const strike = schema.marks.strike_through!.create();
+      const at = posOf(o.view, word, true);
+      const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+      o.view.dispatch(o.view.state.tr.replaceWith(at, posOf(o.view, text, true), nodes));
+      setSel(o.view, posOf(o.view, 'p0 text', true));
+      typeText(o.view, 'Q');
+      expect(o.crepe.getMarkdown()).toBe(doc.replace('p0 text', 'p0 textQ'));
+      const before = o.view.state.doc;
+      setSel(o.view, posOf(o.view, mover, true));
+      key(o.view, dir, { alt: true });
+      expect(o.view.state.doc.eq(before)).toBe(false);
+      setSel(o.view, posOf(o.view, 'pz tail', true));
+      typeText(o.view, 'R');
+      o.crepe.getMarkdown();
+      setSel(o.view, posOf(o.view, 'pz tailR', true));
+      typeText(o.view, 'T');
+      expect(o.crepe.getMarkdown()).toBe(expected);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+  });
+
+  // 第一百零二轮:行内文字(不是整块)剪切 / 拖进写不出的块。源块按编辑器写出(文字已不在)、目标块写不出按原文写回(文字也不在)
+  // → 那段文字从磁盘上消失
+  describe('行内文字挪进写不出的块:整篇写回,那段文字不丢', () => {
+    const doc = 'Alpha para\n\nBravo moved words tail\n\nCharlie end\n';
+    const unwritableAlpha = (o: Opened): void => {
+      const schema = o.view.state.schema;
+      const strike = schema.marks.strike_through!.create();
+      const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+      o.view.dispatch(o.view.state.tr.insert(posOf(o.view, 'Alpha'), nodes));
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    };
+
+    it('剪切一段文字粘进写不出的段落后保存:磁盘上仍有这段文字', async () => {
+      const o = await open(doc);
+      unwritableAlpha(o);
+      setSel(o.view, posOf(o.view, 'moved'), posOf(o.view, 'words ', true));
+      const clip = cut(o.view);
+      setSel(o.view, posOf(o.view, 'para', true));
+      paste(o.view, clip);
+      expect(o.view.state.doc.child(0).textContent).toContain('moved words');
+      expect(o.view.state.doc.child(1).textContent).toBe('Bravo tail');
+      const out = o.crepe.getMarkdown();
+      expect(out).toContain('moved words');
+      expect(out).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('拖动一段文字进写不出的段落(一个事务):整篇写回,磁盘上仍有这段文字', async () => {
+      const o = await open(doc);
+      unwritableAlpha(o);
+      const [a, b] = [posOf(o.view, 'moved'), posOf(o.view, 'words', true)];
+      const slice = o.view.state.doc.slice(a, b);
+      const tr = o.view.state.tr.delete(a, b);
+      const at = tr.mapping.map(posOf(o.view, 'para', true));
+      o.view.dispatch(tr.replaceRange(at, at, slice).setMeta('uiEvent', 'drop'));
+      expect(o.view.state.doc.child(0).textContent).toContain('moved words');
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+      // 挪进来的文字仍在写不出的段落里:之后别处再改、再写出,仍整篇写回
+      setSel(o.view, posOf(o.view, 'end', true));
+      typeText(o.view, 'X');
+      expect(o.crepe.getMarkdown()).toBe(doc);
+    });
+
+    it('连同写不出的内容一起拖出写不出的段落、放进别的段落(它因此写不出):整篇写回,挪走的原文不丢', async () => {
+      const o = await open(doc);
+      unwritableAlpha(o);
+      const [a, b] = [posOf(o.view, 'Alpha') - 3, posOf(o.view, 'Alpha', true)];
+      const slice = o.view.state.doc.slice(a, b);
+      const tr = o.view.state.tr.delete(a, b);
+      const at = tr.mapping.map(posOf(o.view, 'end', true));
+      o.view.dispatch(tr.replaceRange(at, at, slice).setMeta('uiEvent', 'drop'));
+      expect(o.view.state.doc.child(0).textContent).toBe(' para');
+      expect(o.view.state.doc.child(2).textContent).toBe('Charlie enddefAlpha');
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('反过来:从写不出的段落剪切一段文字粘到别的段落 → 整篇写回,不写成两份', async () => {
+      const o = await open(doc);
+      unwritableAlpha(o);
+      setSel(o.view, posOf(o.view, 'para'), posOf(o.view, 'para', true));
+      const clip = cut(o.view);
+      setSel(o.view, posOf(o.view, 'end', true));
+      paste(o.view, clip);
+      expect(o.view.state.doc.child(2).textContent).toBe('Charlie endpara');
+      const out = o.crepe.getMarkdown();
+      expect(out.split('para')).toHaveLength(2);
+      expect(out).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('复制粘进写不出的段落的文字与之后另一次保存里别处删掉的文字相同:不算挪动,别处的改动照常写出', async () => {
+      const o = await open(doc);
+      unwritableAlpha(o);
+      setSel(o.view, posOf(o.view, 'moved'), posOf(o.view, 'moved', true));
+      const slice = o.view.state.selection.content();
+      setSel(o.view, posOf(o.view, 'para', true));
+      o.view.dispatch(o.view.state.tr.replaceSelection(slice).setMeta('uiEvent', 'paste'));
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      const from = posOf(o.view, 'moved words');
+      setSel(o.view, from, from + 'moved '.length);
+      key(o.view, 'Backspace');
+      expect(o.crepe.getMarkdown()).toBe('Alpha para\n\nBravo words tail\n\nCharlie end\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('复制(不是剪切)一段文字粘进写不出的段落:别处没少,按块写回,别处的改动照常写出', async () => {
+      const o = await open(doc);
+      unwritableAlpha(o);
+      setSel(o.view, posOf(o.view, 'moved'), posOf(o.view, 'words', true));
+      const slice = o.view.state.selection.content();
+      setSel(o.view, posOf(o.view, 'para', true));
+      o.view.dispatch(o.view.state.tr.replaceSelection(slice).setMeta('uiEvent', 'paste'));
+      setSel(o.view, posOf(o.view, 'end', true));
+      typeText(o.view, 'X');
+      expect(o.crepe.getMarkdown()).toBe('Alpha para\n\nBravo moved words tail\n\nCharlie endX\n');
       expect(o.blocks.lossy()).toBe(true);
     });
   });

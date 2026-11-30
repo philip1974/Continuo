@@ -13,7 +13,8 @@
 //  - 先保存的改动不被之后写不出的保存退回(第九十六轮审计;先保存时另有只含硬换行的段落 / HTML 块并进段落:第九十七轮审计 A 组);
 //  - 段落移走(± 之后又改了内容)后原位置插入写不出的段落:写不出时移走的段落不写成两份(第九十八轮审计 A 组);
 //  - 写不出的块段首回车 / 标题 id 同步(原地改)之后 ⌘S:先前存盘的别段改动不退回、之后的改动照常落盘(第九十九轮审计 A 组);
-//   段首打字后选区跨过插入点重打、写不出期间存盘别段改动后移段同样(第一百轮审计 A 组)。
+//   段首打字后选区跨过插入点重打、写不出期间存盘别段改动后移段同样(第一百轮审计 A 组);
+//  - 剪切别段的一段文字粘进写不出的段落:磁盘仍含这段文字;引用内 ⌥↑ 后别处改动照常保存(第一百零二轮)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -549,6 +550,65 @@ test.describe('写不出的块原地改之后 ⌘S:先前存盘的别段改动�
     await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,没有可等的变化)
     expect(await readFile(file, 'utf8')).toBe('Intro para\n\n> quote one\n>\n> quote two\n\nTail paraX\n');
     await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
+
+  // 第一百零二轮:行内文字剪切粘进写不出的段落,此前源段按编辑器写出、写不出的段按原文写回,那段文字从磁盘消失
+  test('段落写不出期间,剪切别段里的一段文字粘进它', async ({ window, workspaceRoot }) => {
+    const doc = 'Alpha para\n\nBravo moved words tail\n\nCharlie end\n';
+    const file = await openInEdit(window, workspaceRoot, 'cut-into-lossy.md', doc);
+    await caretAt(window, 'Alpha para', true);
+    await unwritableDot(window);
+    await caretAt(window, 'Charlie end', true);
+    await window.keyboard.type('X');
+    await saved(window, file, 'Alpha para\n\nBravo moved words tail\n\nCharlie endX\n');
+    // 选中「moved words」→ 应用内构造的剪切 / 粘贴事件(不碰系统剪贴板);两者之间不留出写出的间隔(跨一次写出的见 README 刻意差异)
+    await window.evaluate(async (sel) => {
+      const root = document.querySelector(sel)!;
+      const select = (needle: string, length: number): void => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const i = n.textContent!.indexOf(needle);
+          if (i < 0) continue;
+          const at = needle === 'moved words' ? i : i + needle.length;
+          getSelection()!.setBaseAndExtent(n, at, n, at + length);
+          return;
+        }
+      };
+      const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60)); // 等 ProseMirror 读回 DOM 选区
+      select('moved words', 'moved words'.length);
+      await settle();
+      const dt = new DataTransfer();
+      root.dispatchEvent(new ClipboardEvent('cut', { clipboardData: dt, bubbles: true, cancelable: true }));
+      select('Alpha para', 0);
+      await settle();
+      root.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, PM);
+    await expect
+      .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].map((p) => p.textContent), PM))
+      .toEqual(['Alpha paramoved words.', 'Bravo  tail', 'Charlie endX']);
+    await window.keyboard.press('ControlOrMeta+KeyS');
+    await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,没有可等的变化)
+    expect(await readFile(file, 'utf8')).toBe('Alpha para\n\nBravo moved words tail\n\nCharlie endX\n');
+    await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+  });
+
+  // 第一百零二轮 A 组:引用里有写不出的段落时在引用内 ⌥↑,此前判成移走 → 之后别处的改动都不落盘
+  test('引用里的段落写不出期间在引用内 ⌥↑,之后别处的改动照常保存', async ({ window, workspaceRoot }) => {
+    const file = await openInEdit(window, workspaceRoot, 'container-move.md', 'p0 text\n\n> q0 one\n>\n> q1 two\n\npz tail\n');
+    await caretAt(window, 'p0 text', true);
+    await window.keyboard.type('Q');
+    await caretAt(window, 'q1 two', true);
+    await unwritableDot(window);
+    await window.keyboard.press('End'); // 收起选区(选区工具条会盖住上面的 p0)
+    await saved(window, file, 'p0 textQ\n\n> q0 one\n>\n> q1 two\n\npz tail\n');
+    await caretAt(window, 'q1 two', true);
+    await window.keyboard.press('Alt+ArrowUp');
+    await expect
+      .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} blockquote p`)].map((p) => p.textContent), PM))
+      .toEqual(['q1 two.', 'q0 one']);
+    await caretAt(window, 'pz tail', true);
+    await window.keyboard.type('R');
+    await saved(window, file, 'p0 textQ\n\n> q0 one\n>\n> q1 two\n\npz tailR\n');
   });
 });
 

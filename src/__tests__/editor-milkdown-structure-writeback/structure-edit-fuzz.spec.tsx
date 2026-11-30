@@ -423,7 +423,7 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
   const pick = <T,>(r: () => number, list: readonly T[]): T => list[Math.floor(r() * list.length)]!;
   const idOf = (t: string): string | undefined => /^[plh]\d+/.exec(t)?.[0];
   /** 文字里的全部身份记号。 */
-  const idsIn = (t: string): string[] => t.match(/[plh]\d+/g) ?? [];
+  const idsIn = (t: string): string[] => t.match(/[plhw]\d+/g) ?? [];
   /** 带身份的文字块的文字。 */
   const texts = (doc: PmNode): string[] => {
     const out: string[] = [];
@@ -445,10 +445,11 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
       const r = rng(Math.imul(seed, 100_003) + round);
       let pid = 0;
       let lid = 0;
+      let wid = 0; // 行内身份(行内文字挪动按它数)
       const parts: string[] = [];
       for (let i = 2 + Math.floor(r() * 5); i > 0; i -= 1) {
         const c = r();
-        if (c < 0.6) parts.push(`p${pid++} text`);
+        if (c < 0.6) parts.push(`p${pid++} text w${wid++} more w${wid++}`);
         else if (c < 0.75) parts.push(`# h${pid++} head`);
         else if (c < 0.82) parts.push(Array.from({ length: 1 + Math.floor(r() * 3) }, () => `- l${lid++} item`).join('\n'));
         else if (c < 0.9) parts.push(`- l${lid++} parent\n  - l${lid++} child`);
@@ -499,7 +500,7 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
         good = out;
       };
       for (let k = 3 + Math.floor(r() * 9); k > 0; k -= 1) {
-        const act = r() * 1.15;
+        const act = r() * 1.3;
         const top = v.state.doc;
         if (act < 0.2) {
           const tb = pick(r, textblocks());
@@ -566,6 +567,34 @@ describe('写不出时按身份不重复、不丢、不退回更旧的版本', (
         } else if (act < 1) {
           steps.push('save');
           save();
+        } else if (act >= 1.15) {
+          // 第一百零二轮:行内文字(整词的一段,不是整块)剪切粘贴 / 拖动到另一个文字块的词边界,多半挑写不出的块(此前源块按编辑器
+          // 写出、写不出的目标块按原文写回,那段两边都不在)
+          const all = textblocks().filter(({ node }) => /\S/.test(node.textContent));
+          if (all.length < 2) continue;
+          const src = pick(r, all);
+          const words = [...src.node.textContent.matchAll(/\S+/g)];
+          const i = Math.floor(r() * words.length);
+          const j = i + Math.floor(r() * (words.length - i));
+          const [a, b] = [src.pos + 1 + words[i]!.index, src.pos + 1 + words[j]!.index + words[j]![0].length];
+          const others = all.filter((tb) => tb.pos !== src.pos);
+          const struck = others.filter(({ node }) => node.rangeHasMark(0, node.content.size, schema.marks.strike_through!));
+          const dst = pick(r, struck.length > 0 && r() < 0.6 ? struck : others);
+          const gaps = [0, ...[...dst.node.textContent.matchAll(/ /g)].map((m) => m.index + 1), dst.node.content.size];
+          const at = dst.pos + 1 + pick(r, gaps);
+          const drag = r() < 0.5;
+          steps.push(`${drag ? 'drag' : 'cutpaste'}「${src.node.textContent.slice(a - src.pos - 1, b - src.pos - 1)}」->${dst.node.textContent}@${at - dst.pos - 1}`);
+          if (drag) {
+            const slice = v.state.doc.slice(a, b);
+            const tr = v.state.tr.delete(a, b);
+            const to = tr.mapping.map(at);
+            v.dispatch(tr.replaceRange(to, to, slice).setMeta('uiEvent', 'drop'));
+          } else {
+            setSel(v, a, b);
+            const clip = cut(v);
+            setSel(v, at > a ? at - (b - a) : at);
+            paste(v, clip);
+          }
         } else {
           // 第一百零一轮审计 A 组 1:顶层文字块 P 紧接着引用 / 列表 C 时,(多半先把 P 换成写不出的)C 的首段段首退格或 P 段末
           // Delete,把嵌套的首段并进 P(此前 P 写不出时仍判原地,按块写回原文,并进来的那段丢);没有这样的接缝 → 随机文字块
@@ -648,7 +677,8 @@ describe('只做原地改时不误判成移走:写不出的块之外的改动照
         if (c < 0.5) parts.push(`${r() < 0.5 ? 'ab ' : ''}p${id++} text`);
         else if (c < 0.8) parts.push(`${'#'.repeat(1 + Math.floor(r() * 3))} h${id++} head`);
         else if (c < 0.9) parts.push(`- l${id++} item\n- l${id++} item`);
-        else parts.push(`> p${id++} quoted`);
+        else if (c < 0.95) parts.push(`> p${id++} quoted`);
+        else parts.push(`> p${id++} quoted\n>\n> p${id++} more`);
       }
       const doc = parts.join('\n\n') + '\n';
       const o = await open(doc);
@@ -696,7 +726,7 @@ describe('只做原地改时不误判成移走:写不出的块之外的改动照
         }
       };
       for (let k = 4 + Math.floor(r() * 10); k > 0; k -= 1) {
-        const act = r() * 1.25;
+        const act = r() * 1.35;
         if (act < 0.2) {
           const tb = pick(r, textblocks());
           const atStart = r() < 0.3;
@@ -755,6 +785,16 @@ describe('只做原地改时不误判成移走:写不出的块之外的改动照
         } else if (act < 1) {
           steps.push('save');
           save();
+        } else if (act >= 1.25) {
+          // 第一百零二轮 A 组:容器(引用 / 列表)里的文字块 ⌥↑ / ⌥↓(容器内整段替换兄弟节点,仍是容器原地改;此前容器里全部文字块
+          // 端点被越过,误判成移走)
+          const nested = textblocks().filter(({ pos }) => v.state.doc.resolve(pos).depth > 0);
+          if (nested.length === 0) continue;
+          const tb = pick(r, nested);
+          const up = r() < 0.5;
+          steps.push(`containerMove${up ? 'Up' : 'Down'}:${tb.node.textContent}`);
+          setSel(v, tb.pos + tb.node.nodeSize - 1);
+          key(v, up ? 'ArrowUp' : 'ArrowDown', { alt: true });
         } else {
           // 第一百轮审计 A 组:块内选区替换 / 删除跨过先前段首打字的插入点(此前按段首插入点后的位置认原地,被删除区间包住 → 误判
           // 成移走)。从段首起到身份之前的一段,或双击选中一个不含身份的词(含段首打的字连着原来的首词),重打或删掉
