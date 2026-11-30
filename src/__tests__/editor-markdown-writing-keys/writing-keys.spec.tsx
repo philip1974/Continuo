@@ -342,6 +342,41 @@ describe('回车拆段:新段段首是行内代码 / 强调 / 链接', () => {
   });
 });
 
+// 第九十二轮审计 A 组 3:选区从标题开头跨进含表格的列表项按回车,prosemirror-commands splitBlock 抛 RangeError、按键无反应
+describe('回车:选区跨块时 splitBlock 会抛错', () => {
+  it('先删掉选区再回车,不抛错;一次撤销回到原样', async () => {
+    const md = '# T\n\n- item\n\n  | x | y |\n  | - | - |\n  | 1 | 2 |\n\nafter\n';
+    const { crepe, view } = await open(md);
+    const errors: unknown[] = [];
+    const onError = (e: ErrorEvent): void => {
+      e.preventDefault();
+      errors.push(e.error);
+    };
+    window.addEventListener('error', onError);
+    try {
+      select(view, posOf(view, 'T'), posOf(view, 'item') + 'item'.length);
+      press(view, { key: 'Enter' });
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+    expect(errors).toEqual([]);
+    const out = crepe.getMarkdown();
+    expect(out).not.toContain('# T');
+    expect(out).not.toContain('item');
+    expect(out).toContain('| x | y |');
+    expect(view.state.selection.empty).toBe(true);
+    undo(view.state, view.dispatch);
+    expect(crepe.getMarkdown()).toBe(md);
+  });
+
+  it('splitBlock 不抛错的跨块选区照旧(删选区后在落点拆开)', async () => {
+    const { crepe, view } = await open('alpha beta\n\ngamma delta\n');
+    select(view, posOf(view, 'beta'), posOf(view, 'gamma') + 'gamma'.length);
+    press(view, { key: 'Enter' });
+    expect(crepe.getMarkdown()).toBe('alpha\n\ndelta\n'); // 段尾空白不写(本就被解析器去掉)
+  });
+});
+
 describe('MilkdownEditor 接上了写作按键', () => {
   async function waitMounted(): Promise<Crepe> {
     for (let i = 0; i < 100; i++) {

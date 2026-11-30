@@ -30,13 +30,16 @@
   保存成 `` ` de` `` 重新打开仍是「 de」。强调 / 加粗 / 链接 / 删除线里的段首空格照删:实测序列化把它移到标记外、落在段首
   (` *ph* x`),重新打开即被 CommonMark 丢弃,不删则编辑器显示与保存不一致。
   参照:CommonMark「段落的原始内容去掉首尾空格 / 制表符」;Typora / Obsidian 拆段后新段不以空白开头。
+- 回车时选区跨块(第九十二轮审计 A 组 3:选中从标题开头到含表格的列表项里的文字按回车,prosemirror-commands splitBlock 删选区后
+  按删除前的位置把块改回段落,那个位置已不是原块 → `RangeError: Invalid content for node type paragraph`,按键无反应)→ 只在
+  splitBlock 会抛错时先删掉选区,再按收起的光标照常回车(拆段 / 拆列表项);一次撤销回到原样。不抛错的跨块选区照旧。
 - 只读预览里以上都不处理。
 
 ## Specs
 
 | File | 覆盖 |
 |---|---|
-| `writing-keys.spec.tsx` | 真实 Crepe(jsdom):粘贴 URL 成链接(之后输入不替换 / 不并进链接)/ 照常粘贴的情形 / URL 识别 / 只读;⌘K 新建与编辑链接(确认后输入同上,无选区插入地址)、preventDefault、只读;表格 Tab / ⇧Tab / 末格加行 / 表格外 Tab;回车拆段去掉新段段首空白(段落 / 列表 / 引用 / 全角空格 / 代码块 / 撤销;行内代码里保留、强调 / 链接 / 删除线里照删);MilkdownEditor 接线 |
+| `writing-keys.spec.tsx` | 真实 Crepe(jsdom):粘贴 URL 成链接(之后输入不替换 / 不并进链接)/ 照常粘贴的情形 / URL 识别 / 只读;⌘K 新建与编辑链接(确认后输入同上,无选区插入地址)、preventDefault、只读;表格 Tab / ⇧Tab / 末格加行 / 表格外 Tab;回车拆段去掉新段段首空白(段落 / 列表 / 引用 / 全角空格 / 代码块 / 撤销;行内代码里保留、强调 / 链接 / 删除线里照删);跨块选区回车 splitBlock 会抛错时先删选区(不抛错、一次撤销)、不抛错的照旧;MilkdownEditor 接线 |
 | `tests/e2e/markdown-writing.spec.ts` | 真实 Electron:选中粘贴 URL、⌘K 加链接(之后接着打字不替换链接文字)、表格末格 Tab |
 
 ## Modules

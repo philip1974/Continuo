@@ -9,6 +9,7 @@
 //  - 编辑自动链接(裸链接 / `<url>`,文字 = 地址)的文字 → 地址跟随文字(milkdown-autolink-follow;输入法组字结束后补判)。
 //  - 拆段(回车)落在空白前:新段段首的空格 / 制表符去掉(CommonMark 段首空白不属于内容;否则保存成 `&#x20;tail`,编辑器里
 //    却显示成空格开头)。与回车同一步撤销。全角空格(U+3000)等不是 Markdown 空白,保留;落在行内代码里不删(代码内容)。
+//  - 回车时选区跨块、prosemirror-commands splitBlock 会抛错(选区从标题开头跨进含表格的列表项):先删选区再照常回车,不抛错。
 //  - 表格里 Tab:下一格;最后一格 → 在表格末尾加一行并进入其首格(不再由缩进插件在格内插 4 个空格)。⇧Tab:上一格;首格 → 不动。
 //  - 表格、代码块之外的 Tab 不插空格(Crepe 的缩进插件在光标处插 4 个空格,段首的保存成 `&#x20;   `、重新打开就没了;Typora 的 Tab
 //    只是缩进列表):列表项里 → 缩进(sink;缩不进去 —— 首项 / 已到最深 —— 就不动),其余位置不动(按键仍被吞掉,焦点不离开编辑区)。
@@ -21,6 +22,7 @@ import { linkSchema, listItemSchema } from '@milkdown/kit/preset/commonmark';
 import { addRowWithAlignment } from '@milkdown/kit/preset/gfm';
 import { prosePluginsCtx, remarkCtx, SchemaReady } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
+import { splitBlock } from '@milkdown/kit/prose/commands';
 import { keydownHandler } from '@milkdown/kit/prose/keymap';
 import type { Mark, MarkType } from '@milkdown/kit/prose/model';
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@milkdown/kit/prose/state';
@@ -170,6 +172,22 @@ function splitLeadingSpace(trs: readonly Transaction[], state: EditorState): { f
   return lead ? { from: $from.pos, to: $from.pos + lead.length } : null;
 }
 
+/**
+ * 回车时选区跨文本块、且 prosemirror-commands splitBlock 会抛错:先删掉选区,再交给之后的回车处理按收起的光标处理(返回 false)。
+ * splitBlock 删选区后按删除前的位置把块改回段落,选区从标题开头跨进含表格的列表项时那个位置已不是原块 → RangeError(上游,
+ * 按键无反应)。不抛错的情形不动(照 splitBlock:删选区 → 在落点拆开)。
+ */
+function deleteBeforeFailingSplit(state: EditorState, dispatch?: EditorView['dispatch']): boolean {
+  const { selection } = state;
+  if (!dispatch || !(selection instanceof TextSelection) || selection.empty || selection.$from.sameParent(selection.$to)) return false;
+  try {
+    splitBlock(state); // 不派发:只看会不会抛错
+  } catch {
+    dispatch(state.tr.deleteSelection().scrollIntoView());
+  }
+  return false;
+}
+
 const writingKeysKey = new PluginKey('continuoMarkdownWritingKeys');
 
 /** 选中文字后粘贴单个 URL → 给选区加链接(handlePaste)。 */
@@ -192,7 +210,7 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
     'Mod-k': (_state, _dispatch, view) => (view ? openLinkEditor(ctx, view) : false),
     Tab: (state, dispatch, view) => tableTab(ctx, 1, state, dispatch, view) || plainTab(ctx, 1, state, dispatch),
     'Shift-Tab': (state, dispatch, view) => tableTab(ctx, -1, state, dispatch, view) || plainTab(ctx, -1, state, dispatch),
-    Enter: (state, dispatch) => tableEnter(ctx, state, dispatch),
+    Enter: (state, dispatch) => tableEnter(ctx, state, dispatch) || deleteBeforeFailingSplit(state, dispatch),
     'Mod-Enter': toggleTaskItem,
     'Mod-Alt-Enter': tableInsertRow(ctx, true),
     'Mod-Alt-Shift-Enter': tableInsertRow(ctx, false),
