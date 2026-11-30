@@ -14,7 +14,7 @@ import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
-import { EDITOR_SAVE_CHANGES_TITLE, editorTab, openWorkspaceFile, TERMINAL_PANEL_TAB } from './helpers/editor';
+import { EDITOR_DONT_SAVE, EDITOR_SAVE_CHANGES_TITLE, editorTab, openWorkspaceFile, TERMINAL_PANEL_TAB } from './helpers/editor';
 
 const terminalTabs = (window: Page) => window.getByRole('tab', { name: TERMINAL_PANEL_TAB });
 
@@ -160,6 +160,63 @@ for (const command of ['workbench.action.closeAllEditors', 'workbench.action.clo
       await window.keyboard.press('Escape');
       await expect(modals).toHaveCount(0);
       await expect(editorTab(window, 'a.ts')).toHaveCount(1); // 取消 → 不关
+    } finally {
+      await chmod(aPath, 0o644);
+    }
+  });
+}
+
+// 第九十轮审计 A(S1 / S1c / S1d):⌘S 后 ⌘W(在等保存),再「全部关闭」/「关闭编辑器组」/ 点 dock 组 × —— 此前 ⌘W 与关组各自
+// 等保存、依次放行,弹出两个相同的「是否保存」,上层「不保存」后下层框残留(BDD:editor-close-while-saving 第 2 条)。
+for (const via of ['workbench.action.closeAllEditors', 'workbench.action.closeEditorsAndGroup', 'dock ×'] as const) {
+  test(`只读文件 + 慢盘:⌘S、⌘W 后再 ${via} → 只弹一个「是否保存」;「不保存」后不留残留框`, async ({
+    electronApp,
+    window,
+    workspaceRoot,
+  }) => {
+    test.skip(process.platform === 'win32', 'chmod 444 在 Windows 只映射只读属性');
+    test.setTimeout(60_000);
+    await waitForTestHooks(window);
+    await slowDisk(electronApp);
+    const aPath = path.join(workspaceRoot, 'src/a.ts');
+    if (via === 'dock ×') {
+      // a.ts 只在第二组打开(关组时才需要确认它)
+      await openWorkspaceFile(window, ['README.md']);
+      await window.keyboard.press('ControlOrMeta+Backslash');
+      await expect(window.locator('[data-editor-panel-root]')).toHaveCount(2, { timeout: 10_000 });
+      await openWorkspaceFile(window, ['src', 'a.ts']);
+      const cm = window.locator('[data-editor-panel-root]').nth(1).locator('.cm-content');
+      await expect(cm).toContainText('export const a', { timeout: 10_000 });
+      await cm.click();
+      await window.keyboard.press('ControlOrMeta+End');
+      await window.keyboard.type('// ro');
+    } else {
+      await openThreeAndEditA(window, '// ro');
+    }
+    await chmod(aPath, 0o444);
+    try {
+      await window.keyboard.press('ControlOrMeta+s');
+      await window.waitForTimeout(100);
+      await window.keyboard.press('ControlOrMeta+w');
+      await window.waitForTimeout(100);
+      if (via === 'dock ×') {
+        const dockTab = window.locator('.dv-tab').filter({ hasText: / 2$/ });
+        await dockTab.hover();
+        await dockTab.getByRole('button', { name: /^(关闭 |Close |.+ 닫기$)/ }).click();
+      } else {
+        void window.evaluate((id) => globalThis.__continuoTest!.executeCommand(id), via);
+      }
+      const modals = window.locator('.wm-modal-content');
+      await expect(modals.getByText(/^(File Is Read-Only|文件是只读的|읽기 전용 파일)$/)).toBeVisible({ timeout: 5_000 });
+      await window.keyboard.press('Escape');
+      await expect(modals.getByText(EDITOR_SAVE_CHANGES_TITLE)).toBeVisible({ timeout: 5_000 });
+      await window.waitForTimeout(500);
+      await expect(modals).toHaveCount(1); // 同一次关闭只问一次
+      await modals.getByRole('button', { name: EDITOR_DONT_SAVE }).click();
+      await expect(modals).toHaveCount(0);
+      await window.waitForTimeout(800);
+      await expect(modals).toHaveCount(0); // 没有残留 / 迟到的第二个框
+      await expect(editorTab(window, 'a.ts')).toHaveCount(0);
     } finally {
       await chmod(aPath, 0o644);
     }

@@ -192,6 +192,15 @@ function setOpenSaveDialogs(owner: object, ids: readonly string[]): void {
 const saveDialogOpenFor = (ids: readonly string[]): boolean =>
   [...openSaveDialogs.values()].some((open) => open.some((id) => ids.includes(id)));
 
+/**
+ * 各组面板里等保存结束后再关闭的 tab(onTabsCloseRequest 遇到进行中的保存)。关闭编辑器组 / 全部关闭(confirmCloseDocs,可能在别的组
+ * 面板)开始时把其中的同一文档吸收过去:同一次关闭只问一次,不再两个「是否保存」叠放(否则上层「不保存」后下层框残留)。
+ */
+const tabCloseWaits = new Set<{ readonly owner: object; ids: readonly string[] }>();
+function absorbTabCloseWaits(ids: readonly string[]): void {
+  for (const wait of tabCloseWaits) wait.ids = wait.ids.filter((id) => !ids.includes(id));
+}
+
 export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 本面板 = 一个编辑器组(多实例编辑器面板;BDD: src/__tests__/editor-groups/)。
   const groupId = api?.id ?? PRIMARY_EDITOR_GROUP_ID;
@@ -731,11 +740,19 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     return () => {
       saveDialogListeners.delete(recheck);
       setOpenSaveDialogs(saveDialogOwner, []);
+      for (const wait of tabCloseWaits) if (wait.owner === saveDialogOwner) tabCloseWaits.delete(wait);
     };
   }, [saveDialogOwner]);
   const onTabsCloseRequest = useStableCallback((ids: readonly string[]) => {
     if (pendingSavesOf(ids) !== undefined) {
-      if (!ids.every(isCloseWaiting)) whenCloseSettled(ids, () => onTabsCloseRequest(ids));
+      if (ids.every(isCloseWaiting)) return;
+      // 等待期间被关闭编辑器组 / 全部关闭吸收的文档由那边确认(absorbTabCloseWaits),这里只关剩下的
+      const wait = { owner: saveDialogOwner, ids };
+      tabCloseWaits.add(wait);
+      whenCloseSettled(ids, () => {
+        tabCloseWaits.delete(wait);
+        if (wait.ids.length > 0) onTabsCloseRequest(wait.ids);
+      });
       return;
     }
     // TabChrome 的 dirty 是快照,store 可能落后编辑器(Milkdown 自适应延迟上抛,单次最长约 2s、持续输入最长 5s):
@@ -776,7 +793,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 全部处理完仍有脏的(保存期间又输入)→ false。BDD: src/__tests__/editor-groups/(close-dirty-group)
   const confirmCloseDocs = useStableCallback(async (ids: readonly string[]): Promise<boolean> => {
     // 正在保存的先等保存结束、以及保存失败弹出的覆盖确认框结束再判脏(同关闭 tab,不把「是否保存」叠在覆盖框上);
-    // 没有时同步往下走(回写须在调用方后续同步动作之前)。
+    // 没有时同步往下走(回写须在调用方后续同步动作之前)。已在等保存结束再关闭的同一文档(先 ⌘W 再关组)归这里确认,只问一次。
+    absorbTabCloseWaits(ids);
     if (pendingSavesOf(ids) !== undefined) await new Promise<void>((resolve) => whenCloseSettled(ids, resolve));
     flushEditorWriteBacks(ids);
     const dirtyOf = () => {
@@ -838,12 +856,26 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // 「是否保存」确认框开着时,框里列出的 tab 全部变干净(别处的保存写完了,如另一组 / 窗口里同一文档在途的保存)→ 不再需要
   // 确认,自动收起并继续这次关闭(VSCode:关闭确认以「脏且不在保存中」为准;没有可丢的修改,继续关闭不丢数据)。
   // 单个 tab 的框 → 同「不保存」推进这批;合并框 → 重新按这批推进(其余仍脏的照常确认 / 自动保存);关闭组 / 全部关闭的框 → 按「不保存」结算。
+  // 框里列出的 tab 全都已被关掉 → 按取消收起(不留一个问已不存在的文件的残留框)。
   useEffect(() => {
     const listed = closeCandidate ? [closeCandidate.id] : (multiCloseCandidate?.ids ?? docsCloseCandidate?.ids);
     if (!listed) return undefined;
     let done = false;
     const check = (): void => {
-      const tabs = useEditorStore.getState().tabs;
+      const s = useEditorStore.getState();
+      const tabs = s.tabs;
+      // 框里列出的 tab 全都已被关掉(别处的关闭先确认了它们;关闭 tab 的框按本组看)→ 没有可问的了,按取消收起
+      const gone = (id: string): boolean =>
+        docsCloseCandidate && !closeCandidate && !multiCloseCandidate
+          ? !findEditorFileTabById(tabs, id)
+          : !groupTabsOf(s, groupId).some((t) => t.id === id);
+      if (!done && listed.every(gone)) {
+        done = true;
+        if (closeCandidate) setCloseCandidate(null);
+        else if (multiCloseCandidate) setMultiCloseCandidate(null);
+        else settleDocsClose('cancel');
+        return;
+      }
       // tab 已不在(被别处关掉)不算变干净:交给用户决定
       const clean = listed.every((id) => findEditorFileTabById(tabs, id)?.dirty === false);
       if (done || !clean) return;
@@ -856,7 +888,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     };
     check();
     return useEditorStore.subscribe(check);
-  }, [closeCandidate, multiCloseCandidate, docsCloseCandidate, confirmDiscard, advanceBatchClose, settleDocsClose]);
+  }, [closeCandidate, multiCloseCandidate, docsCloseCandidate, confirmDiscard, advanceBatchClose, settleDocsClose, groupId]);
 
   // 全局命令 workbench.action.files.save / closeActiveEditor(⌘S / ⌘W,焦点在面板外也生效)经此调用面板内同一实现
   //(覆盖确认 / 保存·不保存·取消 确认框状态在本组件)。BDD: src/__tests__/workbench-editor-commands/

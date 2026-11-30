@@ -346,6 +346,92 @@ describe('关闭编辑器组 / 全部关闭同样等保存失败弹出的覆盖�
   });
 });
 
+describe('⌘W 正在等保存时再关闭编辑器组 / 全部关闭:同一文档只问一次(第九十轮审计 A)', () => {
+  const modals = () => document.querySelectorAll('.wm-modal-content');
+  /** editor:2 里 b.ts 脏、⌘S 写盘挂起,随后 ⌘W;返回让写盘失败结束(仍脏)的函数。 */
+  function saveBThenCmdW(): () => Promise<void> {
+    act(() => st().switchTab(B, { groupId: 'editor:2' }));
+    act(() => st().updateContent(B, 'changed'));
+    const disk = slowDisk();
+    act(() => {
+      void saveFile(B, editorFileDeps);
+    });
+    act(() => void mocks.actions.get('editor:2')!.closeActiveTab());
+    return () => disk.finish(false);
+  }
+
+  for (const [name, start] of [
+    ['全部关闭', () => closeAllEditors(true)],
+    ['dock 组 ×(关闭守卫)', () => editorGroupCloseGuard('editor:2')],
+    ['「关闭编辑器组」命令', () => closeEditorGroup('editor:2')],
+  ] as const) {
+    it(`${name}:保存失败后只弹一个「是否保存」;「不保存」后不留残留框`, async () => {
+      setup();
+      const fail = saveBThenCmdW();
+      let done: Promise<unknown> | boolean | undefined;
+      act(() => {
+        done = start();
+      });
+      await fail();
+      expect(await screen.findByText(SAVE_B_TITLE)).toBeTruthy();
+      expect(modals()).toHaveLength(1);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: "Don't Save" }));
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      await act(async () => {
+        await done;
+      });
+      expect(modals()).toHaveLength(0);
+      expect(screen.queryByText(SAVE_B_TITLE)).toBeNull();
+    });
+  }
+
+  it('取消 → 两处关闭都不进行(同一次确认),不再弹第二个框', async () => {
+    setup();
+    const fail = saveBThenCmdW();
+    let done: Promise<void> | undefined;
+    act(() => {
+      done = closeAllEditors(true);
+    });
+    await fail();
+    expect(await screen.findByText(SAVE_B_TITLE)).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await done;
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(modals()).toHaveLength(0);
+    expect(groupTabIds('editor:2')).toContain(B);
+  });
+});
+
+describe('「是否保存」框列出的 tab 全都已被关掉 → 按取消收起,不留残留框', () => {
+  it('关闭 tab 的确认框:tab 在本组被关掉 → 框收起', async () => {
+    setup();
+    act(() => st().updateContent(B, 'changed'));
+    await clickCloseB();
+    expect(await screen.findByText(SAVE_B_TITLE)).toBeTruthy();
+    act(() => st().closeTab(B, 'editor:2'));
+    expect(screen.queryByText(SAVE_B_TITLE)).toBeNull();
+  });
+
+  it('关闭编辑器组的确认框:文档被关掉 → 框收起,按取消结算(组不关)', async () => {
+    setup();
+    act(() => st().updateContent(B, 'changed'));
+    let verdict: Promise<boolean> | boolean = true;
+    act(() => {
+      verdict = editorGroupCloseGuard('editor:2');
+    });
+    expect(await screen.findByText(SAVE_B_TITLE)).toBeTruthy();
+    act(() => st().closeTab(B, 'editor:2'));
+    expect(await verdict).toBe(false);
+    expect(screen.queryByText(SAVE_B_TITLE)).toBeNull();
+  });
+});
+
 describe('「是否保存」框开着时 tab 变干净(别处的保存写完了)→ 自动收起并继续关闭', () => {
   it('关闭 tab 的确认框 → 框收起,tab 关闭', async () => {
     setup();
