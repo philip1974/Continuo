@@ -18,7 +18,7 @@
 
 import type { Crepe } from '@milkdown/crepe';
 import { remarkStringifyOptionsCtx } from '@milkdown/kit/core';
-import { remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark';
+import { inlineCodeSchema, remarkPreserveEmptyLinePlugin } from '@milkdown/kit/preset/commonmark';
 import { remarkGFMPlugin } from '@milkdown/kit/preset/gfm';
 import { $remark } from '@milkdown/kit/utils';
 import { gfmLiteralLinkAt, type ParseMarkdown } from './milkdown-autolink-follow';
@@ -390,8 +390,33 @@ function moveOutSpaces(node: MdParent): [string, MdParent, string] {
 }
 
 /**
- * 去掉空段落(连按两次回车留下的空行;其余容器里的空段落同理);加粗 / 斜体 / 删除线 / 链接首尾的空白移到标记外(见 moveOutSpaces),
- * 没有文字的(只标在空白上的)去掉标记、空白保留(否则写成字面 `****` / `~~~~`、看不见的 `[](url)`)。原树不动,返回新树。
+ * 加粗 / 斜体 / 删除线 / 链接在只能独占成块的 HTML(blockOnlyHtml)处断开,HTML 移到标记外(嵌套的逐层移出):`**<div>…</div>**`
+ * 读回是几个行内 HTML 与文字,块写不出;写在标记外由 htmlMarkdown 前后空行成块(比较侧 milkdown-source-blocks inlineKids 同样
+ * 不计这种 HTML 上的标记)。
+ */
+function splitAtBlockHtml(node: MdParent): MdParent[] {
+  if (!MARK_NODES.has(node.type) || !node.children) return [node];
+  const out: MdParent[] = [];
+  let seg: MdParent[] = [];
+  const flush = (): void => {
+    if (seg.length > 0) out.push({ ...node, children: seg });
+    seg = [];
+  };
+  for (const part of node.children.flatMap(splitAtBlockHtml)) {
+    if (part.type !== 'html' || !blockOnlyHtml((part as MdLink).value ?? '')) seg.push(part);
+    else {
+      flush();
+      out.push(part);
+    }
+  }
+  flush();
+  return out;
+}
+
+/**
+ * 去掉空段落(连按两次回车留下的空行;其余容器里的空段落同理);段落里的标记在只能成块的 HTML 处断开(见 splitAtBlockHtml);
+ * 加粗 / 斜体 / 删除线 / 链接首尾的空白移到标记外(见 moveOutSpaces),没有文字的(只标在空白上的)去掉标记、空白保留(否则写成
+ * 字面 `****` / `~~~~`、看不见的 `[](url)`)。原树不动,返回新树。
  */
 function withoutEmptyParagraphs(node: MdParent): MdParent {
   if (!node.children) return node;
@@ -401,15 +426,17 @@ function withoutEmptyParagraphs(node: MdParent): MdParent {
   };
   for (const c of node.children) {
     if (c.type === 'paragraph' && (c.children?.length ?? 0) === 0) continue;
-    const k = withoutEmptyParagraphs(c);
-    if (!MARK_NODES.has(k.type)) {
-      children.push(k);
-      continue;
+    const parts = node.type === 'paragraph' ? splitAtBlockHtml(withoutEmptyParagraphs(c)) : [withoutEmptyParagraphs(c)];
+    for (const k of parts) {
+      if (!MARK_NODES.has(k.type)) {
+        children.push(k);
+        continue;
+      }
+      const [lead, inner, trail] = moveOutSpaces(k);
+      text(lead);
+      if (!(inner.children ?? []).every((x) => x.type === 'text' && !(x as { value?: string }).value)) children.push(inner);
+      text(trail);
     }
-    const [lead, inner, trail] = moveOutSpaces(k);
-    text(lead);
-    if (!(inner.children ?? []).every((x) => x.type === 'text' && !(x as { value?: string }).value)) children.push(inner);
-    text(trail);
   }
   return { ...node, children };
 }
@@ -418,9 +445,10 @@ function withoutEmptyParagraphs(node: MdParent): MdParent {
 const CELL_VALUE_NODES = new Set(['text', 'inlineCode', 'inlineMath', 'html']);
 
 /**
- * 表格单元格里文字 / 行内代码 / 公式 / 行内 HTML 的换行换成空格(原树不动,有改动才返回新树;第七十二轮审计 B1、第七十三轮 A1)。
+ * 表格单元格与标题里文字 / 行内代码 / 公式 / 行内 HTML 的换行换成空格(原树不动,有改动才返回新树;第七十二轮审计 B1、第七十三轮 A1)。
  * GFM 的一格只能在一行里:换行原样写出会把表格行拆断,重新打开后行列错位(此前只处理文字,格内跨行的公式 / 行内 HTML 让整张表
- * 写不出来)。格内粘贴已压成一行(milkdown-table-editing),这里兜底其余来源。公式的原文随之不用(按新值写)。
+ * 写不出来)。格内粘贴已压成一行(milkdown-table-editing),这里兜底其余来源。公式的原文随之不用(按新值写)。标题同理(ATX 标题
+ * 只有一行;一二级标题含换行时 remark 改写成 setext,末尾的换行把下划线隔开,标题丢失;第九十六轮审计 B 组)。
  */
 export function withSingleLineCells(node: MdParent, inCell = false): MdParent {
   const leaf = node as MdParent & { value?: unknown; data?: Record<string, unknown> };
@@ -431,7 +459,7 @@ export function withSingleLineCells(node: MdParent, inCell = false): MdParent {
     return out as MdParent;
   }
   if (!node.children) return node;
-  const cell = inCell || node.type === 'tableCell';
+  const cell = inCell || node.type === 'tableCell' || node.type === 'heading';
   const children = node.children.map((c) => withSingleLineCells(c, cell));
   return children.every((c, i) => c === node.children![i]) ? node : { ...node, children };
 }
@@ -514,7 +542,12 @@ const INLINE_HTML =
  * HTML 块的内容(块首形状、又不是单个行内 HTML,如 Delete 把 HTML 块并到上一段末尾):写在行中间会读成几个行内 HTML 与文字。
  */
 export function htmlBlockInParagraph(value: string, index: number): boolean {
-  return startsHtmlBlock(value) && (index === 0 || !INLINE_HTML.test(value));
+  return index === 0 ? startsHtmlBlock(value) : blockOnlyHtml(value);
+}
+
+/** 只能独占成块的 HTML:块首形状、又不是单个行内 HTML(写在行中间 / 标记里读回是几个行内 HTML 与文字)。 */
+export function blockOnlyHtml(value: string): boolean {
+  return startsHtmlBlock(value) && !INLINE_HTML.test(value);
 }
 
 /**
@@ -596,25 +629,45 @@ function interruptsParagraph(node: FlowNode, options: Record<string, unknown>): 
 
 /**
  * 紧凑列表项里相邻两块之间写空行的情形(remark 默认只用单换行连接):后块首行会被读成前块的延续(段落 / 引用 / 子列表的懒续行、
- * setext 下划线、表格行、HTML 块续行)。写了空行这一项就是松散的(Markdown 写不出「紧凑且含两段」的项),其余照默认。
+ * setext 下划线、表格行、HTML 块续行 —— 段首或段末是独占成块的 HTML)、两个引用并成一个。写了空行这一项就是松散的(Markdown 写不出
+ * 「紧凑且含两段」的项),其余照默认。
  */
 function joinTightItem(left: FlowNode, right: FlowNode, parent: FlowNode, state: unknown): number | undefined {
   if (parent.type !== 'listItem' || parent.spread === true) return undefined;
-  if (left.type === 'table') return 1;
+  if (left.type === 'table' || (left.type === 'blockquote' && right.type === 'blockquote')) return 1;
   if (left.type === 'paragraph') {
-    const first = left.children?.[0];
-    if (first?.type === 'html' && startsHtmlBlock(first.value ?? '')) return 1;
+    const kids = left.children ?? [];
+    const last = kids[kids.length - 1];
+    if (kids[0]?.type === 'html' && startsHtmlBlock(kids[0].value ?? '')) return 1;
+    if (last?.type === 'html' && htmlBlockInParagraph(last.value ?? '', kids.length - 1)) return 1;
   }
   const lazy = left.type === 'paragraph' || left.type === 'blockquote' || left.type === 'list';
   const options = (state as { options?: Record<string, unknown> }).options ?? {};
   return lazy && !interruptsParagraph(right, options) ? 1 : undefined;
 }
 
+/**
+ * 行内代码标记只写文字:上游(@milkdown/preset-commonmark inline-code.ts toMarkdown)对带行内代码标记的任何节点都写
+ * `inlineCode(node.text || '')`,盖住的软换行 / 硬换行 / 图片 / 行内 HTML / 公式 / 脚注引用被吞成空代码(整段写不出)。非文字节点
+ * 交回各自的写法,行内代码在此断开(比较侧 milkdown-source-blocks inlineKids 不计非文字节点上的行内代码标记;第九十六轮审计 B 组)。
+ */
+const inlineCodeTextOnlySchema = inlineCodeSchema.extendSchema((prev) => (ctx) => {
+  const base = prev(ctx);
+  return {
+    ...base,
+    toMarkdown: {
+      match: base.toMarkdown.match,
+      runner: (state, mark, node) => (node.isText ? base.toMarkdown.runner(state, mark, node) : false),
+    },
+  };
+});
+
 /** 在 crepe.create() 之前调用:按初始内容 `source` 配置序列化风格。 */
 export function configureMarkdownStyle(crepe: Crepe, source: string): void {
   const editor = crepe.editor;
   void editor.remove(remarkPreserveEmptyLinePlugin);
   editor.use(markdownStylePlugin);
+  editor.use(inlineCodeTextOnlySchema);
   editor.config((ctx) => {
     ctx.update(remarkStringifyOptionsCtx, (prev) => {
       const text = (prev.handlers as Record<string, TextHandler> | undefined)?.text;

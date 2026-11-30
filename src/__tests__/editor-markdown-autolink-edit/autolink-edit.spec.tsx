@@ -15,17 +15,17 @@ import { markdownWritingKeys } from '../../panels/Editor/milkdown-writing-keys';
 const editors: Crepe[] = [];
 
 /** 与 MilkdownEditor 相同的配置;verbatim = false → 不就地改原文(整块重写路径)。 */
-async function open(markdown: string, verbatim = true): Promise<{ crepe: Crepe; view: EditorView }> {
+async function open(markdown: string, verbatim = true): Promise<{ crepe: Crepe; view: EditorView; lossy: () => boolean }> {
   const root = document.createElement('div');
   document.body.appendChild(root);
   const crepe = new Crepe({ root, defaultValue: markdown, features: { [Crepe.Feature.ImageBlock]: false } });
   configureMarkdownStyle(crepe, markdown);
-  if (verbatim) configureSourceBlocks(crepe, markdown);
+  const blocks = verbatim ? configureSourceBlocks(crepe, markdown) : null;
   configureMarkdownMath(crepe);
   crepe.editor.use(markdownWritingKeys);
   editors.push(crepe);
   await crepe.create();
-  return { crepe, view: crepe.editor.ctx.get<EditorView, 'editorView'>('editorView') };
+  return { crepe, view: crepe.editor.ctx.get<EditorView, 'editorView'>('editorView'), lossy: () => blocks?.lossy() ?? false };
 }
 
 afterEach(async () => {
@@ -283,6 +283,10 @@ for (const verbatim of [true, false]) {
       const from = posAfter(b.view, 'Para with ');
       b.view.dispatch(b.view.state.tr.removeMark(from, from + 'https://example.com'.length, type));
       expect(links(b.view)).toEqual([]);
+      // 保存:纯文字网址写不出(写成 `https\://…` 仍被 GFM 读成链接)—— 只差这一点照常保存,不报告写不出、不写回原文
+      //(第九十六轮审计 B 组)
+      expect(b.crepe.getMarkdown()).toBe('Para with https\\://example.com bare.\n');
+      expect(b.lossy()).toBe(false);
       // 行内代码 / 代码块里打网址:不加链接
       const c = await open('Run `cmd` now\n\n```\ncode\n```\n', verbatim);
       typeAfter(c.view, 'cm', ' https://example.com ');

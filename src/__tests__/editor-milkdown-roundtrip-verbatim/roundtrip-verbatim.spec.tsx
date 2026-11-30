@@ -458,6 +458,16 @@ describe('硬换行前是空白(`a \\` 写法)、全文硬换行是行尾两空�
       expect(crepe.getMarkdown()).toBe(`x  \ny\n\na\n\n${expected}\n`);
     });
   }
+
+  // 模糊测试 seed 4242 第 222 轮:硬换行之后的软换行段在列表项 / 引用里(行首有缩进 / `>` 前缀)时就地改对不上原文,整块重写把
+  // 软换行后行首的 `#y` 多转义成 `\#y`
+  for (const doc of ['- a  \n  then #y\n  #y b\n- tail\n', '> a  \n> then #y\n> #y b\n', '- a \\\n  then #y\n  #y b\n']) {
+    it(`硬换行后的下一行(${JSON.stringify(doc.slice(0, 2))} 容器里)打一个字:只多那一个字`, async () => {
+      const { crepe, view } = await open(doc);
+      typeAfter(view, 'then #y', 'q');
+      expect(crepe.getMarkdown()).toBe(doc.replace('then #y', 'then #yq'));
+    });
+  }
 });
 
 describe('同步 / 重建', () => {

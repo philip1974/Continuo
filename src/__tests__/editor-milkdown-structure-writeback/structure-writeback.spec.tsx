@@ -212,6 +212,63 @@ describe('安全网:没有等价写法就报告写不出,不静默采用', () =>
     expect(o.blocks.lossy()).toBe(true);
     expect(o.blocks.lossyKind()).toBe('block');
   });
+
+  // 第九十六轮审计:写回的「原文」此前是挂载时的内容 —— 先写出(保存)的改动 A 在之后出现写不出的改动 B 时被退回
+  describe('先写出的改动不被之后写不出的改动退回', () => {
+    /** 把段落 `text` 换成写不出的 `~~d**e**~~f`(见上)。 */
+    const unwritable = (o: Opened, text: string): void => {
+      const schema = o.view.state.schema;
+      let from = -1;
+      let to = -1;
+      o.view.state.doc.forEach((n, p) => {
+        if (n.textContent === text) [from, to] = [p + 1, p + n.nodeSize - 1];
+      });
+      const strike = schema.marks.strike_through!.create();
+      const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
+      o.view.dispatch(o.view.state.tr.replaceWith(from, to, nodes));
+    };
+
+    it('A 在别的块:写不出的块写回原文,A 仍在(回归守护)', async () => {
+      const o = await open('a\n\nb\n');
+      setSel(o.view, posOf(o.view, 'a', true));
+      typeText(o.view, 'A');
+      expect(save(o).out).toBe('aA\n\nb\n');
+      unwritable(o, 'b');
+      expect(o.crepe.getMarkdown()).toBe('aA\n\nb\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('A 在同一块:写不出时写回该块含 A 的内容', async () => {
+      const o = await open('a\n\nb\n');
+      setSel(o.view, posOf(o.view, 'b', true));
+      typeText(o.view, 'A');
+      expect(save(o).out).toBe('a\n\nbA\n');
+      unwritable(o, 'bA');
+      expect(o.crepe.getMarkdown()).toBe('a\n\nbA\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('整篇写回原文时同样含 A(段落移过没闭合的注释块)', async () => {
+      const o = await open('first\n\npara\n\n<!--\nopen\n');
+      setSel(o.view, posOf(o.view, 'first', true));
+      typeText(o.view, 'A');
+      expect(save(o).out).toBe('firstA\n\npara\n\n<!--\nopen\n');
+      setSel(o.view, posOf(o.view, 'para'));
+      key(o.view, 'ArrowDown', { alt: true });
+      expect(o.crepe.getMarkdown()).toBe('firstA\n\npara\n\n<!--\nopen\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
+    it('CRLF 文件同样(写回的内容仍是 CRLF)', async () => {
+      const o = await open('a\r\n\r\nb\r\n');
+      setSel(o.view, posOf(o.view, 'b', true));
+      typeText(o.view, 'A');
+      expect(o.crepe.getMarkdown()).toBe('a\r\n\r\nbA\r\n');
+      unwritable(o, 'bA');
+      expect(o.crepe.getMarkdown()).toBe('a\r\n\r\nbA\r\n');
+      expect(o.blocks.lossy()).toBe(true);
+    });
+  });
 });
 
 describe('标记首尾的空白(第九十二轮审计 A 组 1):移到标记外照常保存,不报告写不出', () => {
@@ -518,5 +575,106 @@ describe('HTML 块前面有行内内容', () => {
     setSel(o.view, posOf(o.view, ' b', true));
     typeText(o.view, 'c');
     expect(save(o).out).toBe('a <div> bc\n');
+  });
+});
+
+/** 文档里有带标记的 `name` 节点。 */
+function hasMarked(doc: PmNode, name: string): boolean {
+  let found = false;
+  doc.descendants((n) => {
+    if (n.type.name === name && n.marks.length > 0) found = true;
+  });
+  return found;
+}
+
+// 第九十六轮审计 B 组(结构模糊测试广扫):以下各类此前整段写不出(报告写不出、改动不落盘)
+describe('标记盖住非文字节点 / 紧凑项里的块 / 标题里的换行:照常保存', () => {
+  it.each([
+    ['加粗', 'b', '**wrapped line**'],
+    ['斜体', 'i', '*wrapped line*'],
+  ])('选区边缘落在软换行上时%s:换行写在标记外', async (_label, k, written) => {
+    const o = await open('Soft\nwrapped line\nthird\n\nOther para.\n');
+    setSel(o.view, posOf(o.view, 'wrapped'), posOf(o.view, 'third'));
+    key(o.view, k, { mod: true });
+    expect(hasMarked(o.view.state.doc, 'hardbreak')).toBe(true); // 选区末端的软换行带上了标记
+    expect(save(o).out).toBe(`Soft\n${written}\nthird\n\nOther para.\n`);
+  });
+
+  it('行内代码盖住引用里的软换行(全选两行 ⌘E):代码在换行处断开', async () => {
+    const o = await open('> quote line\n> more\n\nOther para.\n');
+    setSel(o.view, posOf(o.view, 'quote'), posOf(o.view, 'more', true));
+    key(o.view, 'e', { mod: true });
+    expect(save(o).out).toBe('> `quote line`\n> `more`\n\nOther para.\n');
+  });
+
+  it('行内代码盖住图片 / 行内 HTML / 公式:这些照常写出,代码在其两侧断开', async () => {
+    const o = await open('Img ![a](a.png) and <kbd>K</kbd> and $x$ end\n');
+    setSel(o.view, posOf(o.view, 'Img'), posOf(o.view, ' end', true));
+    key(o.view, 'e', { mod: true });
+    const { out, back } = save(o);
+    expect(out).toContain('![a](a.png)');
+    expect(out).toContain('<kbd>');
+    expect(out).toContain('$x$');
+    expect(types(back)).toEqual(expect.arrayContaining(['image', 'html', 'math_inline']));
+  });
+
+  it.each([
+    ['加粗', 'b', '**Para**', '**After**'],
+    ['斜体', 'i', '*Para*', '*After*'],
+  ])('%s盖住 HTML 块(全选):HTML 块原样写在标记外', async (_label, k, para, after) => {
+    const html = '<div align="center">\n  <b>hi</b>\n</div>';
+    const o = await open(`Para\n\n${html}\n\nAfter\n`);
+    setSel(o.view, 1, o.view.state.doc.content.size - 1);
+    key(o.view, k, { mod: true });
+    expect(hasMarked(o.view.state.doc, 'html')).toBe(true);
+    const { out, back } = save(o);
+    expect(out).toBe(`${para}\n\n${html}\n\n${after}\n`);
+    expect(back.child(1).firstChild!.attrs.value).toBe(html);
+  });
+
+  it('段落里文字与 HTML 块一起加粗:标记在 HTML 块处断开,HTML 块前后空行', async () => {
+    const o = await open('para\n\n<div>hi</div>\n\nmore\n');
+    setSel(o.view, posOf(o.view, 'para', true));
+    key(o.view, 'Delete'); // HTML 块并到上一段末尾
+    setSel(o.view, posOf(o.view, 'para'), posOf(o.view, 'para', true) + 1);
+    key(o.view, 'b', { mod: true });
+    expect(save(o).out).toBe('**para**\n\n<div>hi</div>\n\nmore\n');
+  });
+
+  it('紧凑列表项里两个引用变成相邻(拖动 / 粘贴):之间空行,读回仍是两个引用', async () => {
+    const o = await open('- a\n  > q1\n- b\n');
+    const { schema } = o.view.state;
+    const quote = schema.nodes.blockquote!.create(null, schema.nodes.paragraph!.create(null, schema.text('q2')));
+    o.view.dispatch(o.view.state.tr.insert(posOf(o.view, 'q1', true) + 2, quote));
+    const { out, back } = save(o);
+    expect(out).toBe('- a\n  > q1\n\n  > q2\n- b\n');
+    expect(types(back.firstChild!.firstChild!).filter((t) => t === 'blockquote')).toHaveLength(2);
+  });
+
+  it('紧凑列表项里段落末尾是 HTML 块、后接子列表:之间空行,子列表不被并进 HTML 块', async () => {
+    const o = await open('- a\n  - sub\n- b\n');
+    o.view.dispatch(o.view.state.tr.insert(posOf(o.view, 'a', true), o.view.state.schema.nodes.html!.create({ value: '<div>\nh\n</div>' })));
+    const { out, back } = save(o);
+    expect(out).toBe('- a\n\n  <div>\n  h\n  </div>\n\n  - sub\n- b\n');
+    expect(back.firstChild!.firstChild!.lastChild!.type.name).toBe('bullet_list');
+  });
+
+  it.each([
+    ['### Title\n', '### Titlea b\n'],
+    ['## Title\n', '## Titlea b\n'],
+  ])('标题文字里有换行(`%s` 末尾插入 `a\\nb`):换行写成空格,仍是标题', async (doc, written) => {
+    const o = await open(doc);
+    o.view.dispatch(o.view.state.tr.insertText('a\nb', posOf(o.view, 'Title', true)));
+    const { out, back } = save(o);
+    expect(out).toBe(written);
+    expect(back.firstChild!.type.name).toBe('heading');
+  });
+
+  it('二级标题文字以换行结尾:不丢标题', async () => {
+    const o = await open('## Sec\n\nafter\n');
+    o.view.dispatch(o.view.state.tr.insertText('on\n', posOf(o.view, 'Sec', true)));
+    const { back } = save(o);
+    expect(back.firstChild!.type.name).toBe('heading');
+    expect(back.firstChild!.attrs.level).toBe(2);
   });
 });

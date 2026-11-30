@@ -12,7 +12,7 @@
 //   试解析,结构与当前块不同就退回 remark。其余情形(拆分 / 合并 / 插入)整段走 remark,块间写一个空行。
 //  - 所有写法试解析都与当前块不同时,只取与当前块等价(递归比较结构、属性与文字,只放过 Markdown 写不出的差别,见 equivalentBlock)
 //   的写法;都不等价 → 写回该块原文(不写出拆断表格行、改了列表结构 / 链接地址的源码;整段走 remark 的块写不出 → 整篇写回原文:
-//   移动 / 复制 / 删除后那一段与原文对不上号,分段写回会丢块或重复块),
+//   移动 / 复制 / 删除后那一段与原文对不上号,分段写回会丢块或重复块;「原文」取最近一次写得出的序列化结果,先写出的改动不被退回),
 //   并报告「有改动没能写出」(lossy(),MilkdownEditor 据此保持未保存并提示)。分隔行沿用原文
 //   (`---` 不变成 `-`):列数与对齐未变 → 整行;插入 / 删除列 → 未变的列逐列沿用(按表头配列),新列 `---`。整段走 remark 的块里
 //   的表格(表格改动 + 前后有块移动 / 插入)同样对上原文里的表格按其写法写。
@@ -33,10 +33,11 @@ import {
   serializerCtx,
 } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
-import { Fragment, type Node as PmNode, type Schema } from '@milkdown/kit/prose/model';
+import { Fragment, type Mark, type Node as PmNode, type Schema } from '@milkdown/kit/prose/model';
 import { $remark } from '@milkdown/kit/utils';
 import { convertLineEndings, detectLineEnding } from './editor-encoding';
 import {
+  blockOnlyHtml,
   htmlBlockInParagraph,
   inferMarkdownStyleParts,
   writesIndentedCode,
@@ -734,6 +735,13 @@ function leafRange(source: string, leaf: MdLeaf, a: number, b: number, skipPad: 
     if (skipPad && pad.exec(source)) cursor = pad.lastIndex;
     else if (skipPad) return null;
   }
+  // 叶子从行首起(如紧跟硬换行的软换行段,区间从硬换行之后起算):跳过该行的容器前缀 `>` / 缩进
+  if (/[\r\n]/.test(source.charAt(cursor - 1)) && !source.startsWith(lines[0]!, cursor)) {
+    const prefix = /[ \t>]*/y;
+    prefix.lastIndex = cursor;
+    prefix.exec(source);
+    cursor = prefix.lastIndex;
+  }
   let offset = 0; // 当前行在 value 里的起点
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
@@ -956,7 +964,9 @@ function inlineKids(node: PmNode, flat = false): PmNode[] {
     if (prev?.isText && n.isText && prev.sameMarkup(n)) kids[kids.length - 1] = schema.text(prev.text! + n.text!, n.marks);
     else kids.push(n);
   };
-  node.forEach((c) => {
+  const inParagraph = node.type.name === 'paragraph' && !flat;
+  node.forEach((original) => {
+    const c = withoutUnwritableMarks(original, inParagraph);
     if (c.type.name === 'footnote_reference') push(schema.text(`[^${String(c.attrs.label ?? '')}]`, c.marks));
     else if (flat && c.type.name === 'hardbreak') push(schema.text(' ', c.marks));
     else if (!c.isText || !/[\r\n]/.test(c.text!)) push(c);
@@ -964,7 +974,7 @@ function inlineKids(node: PmNode, flat = false): PmNode[] {
     else {
       // 文字里的换行写出来是软换行(Milkdown 解析成 isInline 的 hardbreak)
       c.text!.split(/\r\n|\r|\n/).forEach((piece, i) => {
-        if (i > 0) push(schema.nodes.hardbreak!.create({ isInline: true }, null, c.marks));
+        if (i > 0) push(schema.nodes.hardbreak!.create({ isInline: true }));
         if (piece !== '') push(schema.text(piece, c.marks));
       });
     }
@@ -999,6 +1009,27 @@ function inlineKids(node: PmNode, flat = false): PmNode[] {
     }
   }
   return kids;
+}
+
+/**
+ * 行内节点上写不出的标记(第九十六轮审计 B 组):
+ *  - 软换行 / 硬换行上的任何标记(看不见;选区边缘落在换行上时带上,写出时换行在标记外);
+ *  - 非文字节点上的行内代码(只包文字,图片 / 行内 HTML / 公式 / 换行处断开,见 milkdown-markdown-style inlineCodeTextOnlySchema);
+ *  - 段落里只能独占成块的 HTML 上的任何标记(写在标记外成块,见 milkdown-markdown-style splitAtBlockHtml);
+ *  - 文字与地址同文的链接(GFM 自动链接形状):去掉链接后的网址写出来仍被 GFM 读成链接(连 `https\://…` 也是),纯文字网址写不出。
+ */
+function withoutUnwritableMarks(c: PmNode, inParagraph: boolean): PmNode {
+  if (c.marks.length === 0) return c;
+  let marks: readonly Mark[];
+  if (c.isText) marks = c.marks.filter((m) => !(m.type.name === 'link' && autolinkShaped(String(m.attrs.href ?? ''), c.text!)));
+  else if (c.type.name === 'hardbreak' || (inParagraph && c.type.name === 'html' && blockOnlyHtml(String(c.attrs.value ?? '')))) marks = [];
+  else marks = c.marks.filter((m) => !m.type.spec.code);
+  return marks.length === c.marks.length ? c : c.mark(marks);
+}
+
+/** 链接地址就是文字(GFM 自动链接:网址、`www.` 补 `http://`、邮箱补 `mailto:`)。 */
+function autolinkShaped(href: string, text: string): boolean {
+  return href === text || href === `mailto:${text}` || (text.startsWith('www.') && href === `http://${text}`);
 }
 
 /**
@@ -1052,7 +1083,7 @@ function trimAroundSoftBreaks(kids: PmNode[]): void {
  * 两个块写成 Markdown 等价:递归比较类型、属性(含链接 href、有序列表起始号、表头对齐、HTML 内容……)、标记与文字,只放过
  * Markdown 写不出的差别(UNWRITABLE_ATTRS、写不出的任务框、文字块首尾空白 / 硬换行、空段落、段落里独占成块的 HTML 前后的内容
  * 另成一段、文字里的换行 = 软换行、格内 / 标题里的换行 = 空格、脚注引用 = `[^label]`、空白上的加粗 / 斜体 / 删除线 / 链接、
- * 软换行两侧空白、紧跟换行的软换行)。
+ * 软换行两侧空白、紧跟换行的软换行、非文字节点上写不出的标记与去掉链接的网址,见 withoutUnwritableMarks)。
  * 安全网:被改动的块按各写法试解析,都不完全相同时只取与此等价的写法,否则当作写不出(不静默采用结构 / 文字变了的写法)。
  */
 export function equivalentBlock(a: PmNode, b: PmNode): boolean {
@@ -1271,6 +1302,21 @@ function bind(tree: MdNode, source: string, doc: PmNode): Bound | null {
   return level ? { source, level } : null;
 }
 
+/** 按 `markdown`(编辑器的 remark 解析)与其对应的文档 `doc` 建原文块。 */
+function bindTo(ctx: Ctx, markdown: string, doc: PmNode): Bound | null {
+  const remark = ctx.get(remarkCtx) as unknown as ProcessorLike;
+  return bind(remark.runSync(remark.parse(markdown), markdown) as MdNode, markdown, doc);
+}
+
+/** 视图当前的文档(视图未建好 → null)。 */
+function viewDoc(ctx: Ctx): PmNode | null {
+  try {
+    return (ctx.get(editorViewCtx).state?.doc as unknown as PmNode | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export interface MarkdownSourceBlocks {
   /** 用编辑器的解析器解析外部内容(顺带记下 mdast,供随后的 resync 用,不再解析一次)。 */
   parse(markdown: string): unknown;
@@ -1298,6 +1344,8 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
   let ctxRef: Ctx | null = null; // 插件装上即有(解析器在 ParserReady 后可用)
   let lossy: UnsavedEditsKind | null = null; // 最近一次序列化有被改动的块写不出来(写回了原文 / 照写)
   let ready: Ctx | null = null; // 挂载时的原文块已建好
+  // 最近一次没有写不出的改动的序列化(视图文档与其结果):之后写不出时按它重建原文块
+  let lastGood: { readonly markdown: string; readonly doc: PmNode } | null = null;
   // 要记下解析结果的内容:挂载时 = 初始内容(Milkdown 对它的那次解析);之后只在 parse() 期间设
   let capturing: string | null = source;
   editor.use(
@@ -1315,7 +1363,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
     return async () => {
       await ctx.wait(SerializerReady);
       const base = ctx.get(serializerCtx) as unknown as Serializer;
-      const serialize: Serializer = (doc) => {
+      const run = (doc: PmNode): string => {
         let out: string;
         lossy = null;
         const onLoss = (nodes: readonly PmNode[]): void => {
@@ -1329,6 +1377,27 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
           out = base(doc);
         }
         return eol === '\r\n' ? convertLineEndings(out, 'CRLF') : out;
+      };
+      const serialize: Serializer = (doc) => {
+        let out = run(doc);
+        // 写不出时写回的「原文」须是最近一次写出的内容,不是挂载时的:先前写出(上抛 / 已存盘)的改动不能被退回(第九十六轮审计)。
+        // 按最近一次写得出的视图文档序列化结果重建原文块再写一次(只在写不出时付出这次解析)
+        if (lossy !== null && lastGood && bound && lastGood.markdown !== bound.source) {
+          let rebound: Bound | null = null;
+          try {
+            rebound = bindTo(ctx, lastGood.markdown, lastGood.doc);
+          } catch {
+            // 解析失败:照旧按原来的原文块
+          }
+          if (rebound) {
+            bound = rebound;
+            out = run(doc);
+          }
+          lastGood = null;
+        }
+        // 只记视图里的文档(复制等别处也调用序列化器,序列化的是片段)
+        if (lossy === null && doc === viewDoc(ctx)) lastGood = { markdown: out, doc };
+        return out;
       };
       ctx.set(serializerCtx, serialize as never);
       await ctx.wait(EditorStateReady);
@@ -1361,16 +1430,13 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
       const ctx = ready;
       if (!ctx) return;
       try {
-        let tree = parsed?.markdown === markdown ? parsed.tree : null;
-        if (!tree) {
-          const remark = ctx.get(remarkCtx) as unknown as ProcessorLike;
-          tree = remark.runSync(remark.parse(markdown), markdown) as MdNode;
-        }
-        bound = bind(tree, markdown, ctx.get(editorViewCtx).state.doc as unknown as PmNode);
+        const doc = ctx.get(editorViewCtx).state.doc as unknown as PmNode;
+        bound = parsed?.markdown === markdown ? bind(parsed.tree, markdown, doc) : bindTo(ctx, markdown, doc);
       } catch {
         bound = null;
       }
       parsed = null;
+      lastGood = null;
     },
   };
 }

@@ -151,7 +151,6 @@ describe('差分模糊测试:链接与前后文字上加标记', () => {
   it('写不出的 ⊆ 上游写法写不出的;写得出的都与编辑器等价', async () => {
     const rounds = Number(process.env.FUZZ_N ?? 60);
     const seed = Number(process.env.FUZZ_SEED ?? 95);
-    let rescued = 0;
     for (let round = 0; round < rounds; round += 1) {
       const r = rng(Math.imul(seed, 100_003) + round);
       const doc = `${pick(r, BEFORE)}[${pick(r, LINK)}](${U})${pick(r, AFTER)}\n`;
@@ -168,11 +167,13 @@ describe('差分模糊测试:链接与前后文字上加标记', () => {
         const other = await write(doc, a, b, mark, orders);
         if (full.lossy) expect(other.lossy, `${label}\n${orders[0]} 写得出:${other.out}`).toBe(true);
         else if (!other.lossy) expect(other.equivalent, `${label}\n${orders[0]}:${other.out}`).toBe(true);
-        if (orders[0] === 'upstream' && other.lossy && !full.lossy) rescued += 1;
       }
       if (!full.lossy) expect(full.equivalent, `${label}\n${full.out}`).toBe(true);
     }
-    // 有鉴别力:确有上游写不出、备选写法写得出的情形
-    expect(rescued).toBeGreaterThan(0);
+    // 有鉴别力:确有上游写不出、备选写法写得出的情形 —— 定向构造一例(随机轮次里有没有碰到依种子而定,不作断言依据)
+    const doc = `参见[文档](${U})第三节。\n`;
+    const [a, b] = [1 + '参见'.length, 1 + '参见文档第三节'.length];
+    expect((await write(doc, a, b, 'strike_through', ['upstream'])).lossy).toBe(true);
+    expect((await write(doc, a, b, 'strike_through', ['upstream', 'link-outer', 'priority'])).lossy).toBe(false);
   }, 600_000);
 });

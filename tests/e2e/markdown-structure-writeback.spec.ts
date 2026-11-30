@@ -8,7 +8,8 @@
 //  - 链接里部分文字加粗、同段别处加斜体:链接不拆、紧贴前文时照常保存(第九十四轮审计 A 组);
 //  - 链接紧贴前文,给「链接 + 后文」加删除线 / 加粗 / 斜体(中文 / 英文):照常保存、链接不拆(第九十五轮审计 A 组);
 //  - 缩进代码块变成紧跟缩进代码块 / 列表、软换行前 Shift+Enter、Delete 并入 HTML 块、加粗与裸链接之间删空格:照常保存、读回一致
-//   (第九十五轮审计 B 组)。
+//   (第九十五轮审计 B 组);
+//  - 选区末端落在软换行上加粗、行内代码盖住引用里的两行、全选加粗(含 HTML 块):照常保存、读回一致(第九十六轮审计 B 组)。
 // 见 src/__tests__/editor-milkdown-structure-writeback/。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -327,6 +328,23 @@ test('段落 ⌥↓ 两次移过没闭合的 HTML 注释块 → ⌘S:文件保�
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
 });
 
+// 第九十六轮审计:写不出时写回的「原文」此前是挂载时的内容 → 先保存好的改动在之后 ⌘S 时被退回磁盘
+test('先改一处 ⌘S 成功,再把段落移过没闭合的注释块 ⌘S:磁盘仍含先前保存的改动', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'keep-saved.md', 'Intro\n\nNotes below\n\n<!-- TODO: finish\nthe draft\n');
+  await caretAt(window, 'Intro', true);
+  await window.keyboard.type('A');
+  await saved(window, file, 'IntroA\n\nNotes below\n\n<!-- TODO: finish\nthe draft\n');
+  await caretAt(window, 'Notes', false);
+  await window.keyboard.press('Alt+ArrowDown');
+  await expect
+    .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].at(-1)?.textContent ?? '', PM))
+    .toBe('Notes below');
+  await window.keyboard.press('ControlOrMeta+KeyS');
+  await window.waitForTimeout(1_500); // 保存落盘(内容不变时没有可等的变化)
+  expect(await readFile(file, 'utf8')).toBe('IntroA\n\nNotes below\n\n<!-- TODO: finish\nthe draft\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
+});
+
 // 第九十五轮审计 B 组 6:加粗与裸链接之间的空格删掉 → 此前按前一个可见字符去掉链接,`**bo**https://…` 读回仍是链接,存不下来
 test('加粗与裸链接之间的空格删掉 → ⌘S:仍是链接,照常保存', async ({ window, workspaceRoot }) => {
   const file = await openInEdit(window, workspaceRoot, 'bold-link.md', 'x **bo** https://a.b y\n');
@@ -337,4 +355,66 @@ test('加粗与裸链接之间的空格删掉 → ⌘S:仍是链接,照常保存
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
   await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
   await expect(window.locator(`${PM} a`)).toHaveAttribute('href', 'https://a.b');
+});
+
+/** DOM 选区:从文字 `from` 的开头到 `to` 的开头(`toEnd`:末尾),可跨文字节点。 */
+async function selectBetween(window: Page, from: string, to: string, toEnd: boolean): Promise<void> {
+  await window.locator(PM).getByText(from).first().click();
+  await window.evaluate(
+    ({ sel, from, to, toEnd }) => {
+      const find = (needle: string): [Node, number] => {
+        const walker = document.createTreeWalker(document.querySelector(sel)!, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const i = n.textContent!.indexOf(needle);
+          if (i >= 0) return [n, i];
+        }
+        throw new Error(`找不到 ${needle}`);
+      };
+      const [a, ai] = find(from);
+      const [b, bi] = find(to);
+      const range = document.createRange();
+      range.setStart(a, ai);
+      range.setEnd(b, bi + (toEnd ? to.length : 0));
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(range);
+    },
+    { sel: PM, from, to, toEnd },
+  );
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString() ?? '')).toContain(from);
+}
+
+// 第九十六轮审计 B 组 1:选区末端落在软换行上加粗(软换行带上标记)→ 此前整段写不出,磁盘不变、一直脏
+test('选中一行到下一行开头 ⌘B → ⌘S:换行写在加粗外,照常保存', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'soft-bold.md', 'Soft\nwrapped line\nthird\n\nOther para.\n');
+  await selectBetween(window, 'wrapped', 'third', false);
+  await window.keyboard.press('ControlOrMeta+KeyB');
+  await expect(window.locator(`${PM} strong`)).toHaveText('wrapped line');
+  await saved(window, file, 'Soft\n**wrapped line**\nthird\n\nOther para.\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  await expect(window.locator(`${PM} strong`)).toHaveText('wrapped line');
+});
+
+// 第九十六轮审计 B 组 2:行内代码盖住软换行 → 此前上游把换行吞成空代码,整段写不出
+test('选中引用里的两行 ⌘E → ⌘S:行内代码在换行处断开,照常保存', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'quote-code.md', '> quote line\n> more\n\nOther para.\n');
+  await selectBetween(window, 'quote line', 'more', true);
+  await window.keyboard.press('ControlOrMeta+KeyE');
+  await expect(window.locator(`${PM} blockquote code`).first()).toBeVisible();
+  await saved(window, file, '> `quote line`\n> `more`\n\nOther para.\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  await expect(window.locator(`${PM} blockquote code`)).toHaveText(['quote line', 'more']);
+});
+
+// 第九十六轮审计 B 组 3:加粗盖住 HTML 块 → 此前 HTML 块写不出(磁盘不变、一直脏)
+test('全选 ⌘B(含 HTML 块)→ ⌘S:HTML 块原样写在加粗外,照常保存', async ({ window, workspaceRoot }) => {
+  const html = '<div align="center">\n  <b>hi</b>\n</div>';
+  const file = await openInEdit(window, workspaceRoot, 'html-bold.md', `Para\n\n${html}\n\nAfter\n`);
+  await caretAt(window, 'Para', false);
+  await window.keyboard.press('ControlOrMeta+KeyA');
+  await window.keyboard.press('ControlOrMeta+KeyB');
+  await expect(window.locator(`${PM} strong`).first()).toBeVisible();
+  await saved(window, file, `**Para**\n\n${html}\n\n**After**\n`);
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
 });
