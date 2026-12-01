@@ -38,6 +38,7 @@ import { Button, SegmentedControl, type SegmentedControlOption } from '@/design'
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
+import { activateWindow, isWindowActivationSuppressed, raiseWindow } from '@/shell/dock/main-window-focus';
 import { requestEditorFocus } from './editor-focus-registry';
 import { EditorHeader, type TabChrome } from './EditorHeader';
 import { EditorWelcome } from './EditorWelcome';
@@ -140,36 +141,57 @@ function withCodeName(key: TranslationKey, name: string): ReactNode {
 /** 合并确认框里最多逐行列出的文件名数(同关窗确认框 / 删除确认框,VSCode MAX_CONFIRM_FILES),其余一行概括。 */
 const UNSAVED_LIST_MAX_NAMES = 10;
 
-/** 合并确认框正文:逐行文件名(列表样式同资源管理器删除确认)+ 丢失提示。 */
 /**
  * 本组的确认框(覆盖 / 写保护 / 还原 / 关闭脏文件 / Markdown 编辑模式确认)要打开、而组面板被同 dock 组的终端等面板挡住(不可见)
  * → 先把本组面板切到前台再弹:确认框画在组面板里,不切过来就看不见,用户切回时才冒出过时的框(第 130 轮:焦点在终端时 ⌘S 遇磁盘
  * 冲突;关闭所有编辑器的脏文件确认同理)。无需确认的保存照常写盘、不切换。VSCode 的保存冲突是非模态通知,不会藏起来。
  * 放在确认框之前的兄弟位置:它的 layout effect 先于确认框 Modal 的 layout effect 执行,Modal 打开时面板已可见、初始焦点进得去;
- * 原焦点随被挡住的面板一起看不见了(终端)→ 先移到本组面板根,确认框关闭后焦点回到本组,不还给看不见的终端。
+ * 原焦点随被挡住的面板一起看不见了(终端)→ 先移到本组面板根;确认框关闭(确认或取消)后 Modal 把焦点还给组根,此时再交给本组
+ * 活动编辑器的文本区(无活动 tab → 留在组根),接着打字进编辑器(第 131 轮;VSCode 模态框关闭后焦点回活动编辑器)。
+ * 组面板在另一个窗口(编辑器组都在 popout 子窗、从主窗关闭所有编辑器 / 全部保存)→ 确认框弹在那个窗口:用户发起 → 激活该窗口
+ *(activateWindow);程序来源(插件执行命令,activatesRef 由动作入口记下)→ 只移到最上层(raiseWindow),同打开文件的窗口规则
+ *(第 131 轮;VSCode 对话框显示在获焦窗口上,Continuo 的确认框画在组面板里,改为把组所在窗口带到前台)。
  */
 function RevealGroupForPrompt({
   open,
   groupId,
   rootRef,
+  activatesRef,
 }: {
   readonly open: boolean;
   readonly groupId: string;
   readonly rootRef: RefObject<HTMLDivElement | null>;
+  readonly activatesRef: RefObject<boolean>;
 }) {
+  const movedFocusRef = useRef(false);
   useLayoutEffect(() => {
-    if (!open) return;
+    const root = rootRef.current;
+    if (!open) {
+      if (!movedFocusRef.current) return;
+      movedFocusRef.current = false;
+      // 关闭后焦点已被别的流程移到组外(如关闭确认后焦点交给别的组)→ 不抢
+      if (!root || !focusWithinOrLost(root.ownerDocument, root)) return;
+      const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
+      if (tabId !== null) requestEditorFocus(tabId, groupId);
+      return;
+    }
+    const win = root?.ownerDocument.defaultView;
+    if (activatesRef.current) activateWindow(win);
+    else raiseWindow(win);
     const panel = getDockApi()?.getPanel(groupId);
     if (!panel || panel.api.isVisible !== false) return;
     activateDockPanel(panel);
-    const root = rootRef.current;
     const prev = root?.ownerDocument.activeElement as HTMLElement | null | undefined;
     if (!root || !prev || root.contains(prev)) return;
-    if (prev === root.ownerDocument.body || !prev.isConnected || prev.getClientRects().length === 0) root.focus();
-  }, [open, groupId, rootRef]);
+    if (prev === root.ownerDocument.body || !prev.isConnected || prev.getClientRects().length === 0) {
+      root.focus();
+      movedFocusRef.current = true;
+    }
+  }, [open, groupId, rootRef, activatesRef]);
   return null;
 }
 
+/** 合并确认框正文:逐行文件名(列表样式同资源管理器删除确认)+ 丢失提示。 */
 function UnsavedFileList({ paths }: { readonly paths: readonly string[] }) {
   const names = paths.slice(0, UNSAVED_LIST_MAX_NAMES).map((p) => editorTabTitle(p));
   const more = paths.length - names.length;
@@ -917,46 +939,53 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
 
   // 全局命令 workbench.action.files.save / closeActiveEditor(⌘S / ⌘W,焦点在面板外也生效)经此调用面板内同一实现
   //(覆盖确认 / 保存·不保存·取消 确认框状态在本组件)。BDD: src/__tests__/workbench-editor-commands/
-  useEffect(
-    () =>
-      registerEditorPanelActions(
-        {
-          save: handleSave,
-          saveAs: activePanelSaveAs,
-          closeActiveTab: () => {
-            const s = useEditorStore.getState();
-            const active = findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, groupId));
-            if (!active) return false;
-            // 活动 tab 已在关闭中(等保存结束)→ 改关它关掉后会成为活动的 tab(同组最近使用的、不在关闭中的;VSCode 正在保存的
-            // 编辑器直接关闭,下一个立即成为活动的),连按 ⌘W 每按一次关一个;都在关闭中 → 不动。被跳到的是固定 tab → 不关(同下)。
-            let tab = active;
-            if (isCloseWaiting(active.id)) {
-              const ids = groupTabsOf(s, groupId)
-                .map((t) => t.id)
-                .filter((id) => id === active.id || !isCloseWaiting(id));
-              const next = successorAfterClose(ids, ids.indexOf(active.id), groupTabMruOf(s, groupId));
-              const nextTab = next === null ? null : findEditorFileTabById(s.tabs, next);
-              if (!nextTab || isTabSticky(s, groupId, nextTab.id)) return true;
-              tab = nextTab;
-            }
-            // 固定的 tab:⌘W / 菜单「关闭编辑器」不关它,改打开最近使用的非固定编辑器(VSCode preventPinnedEditorClose 默认
-            // keyboardAndMouse);tab 右键「关闭」照常关(走 closeTabs)。BDD: src/__tests__/editor-tab-management/
-            if (isTabSticky(s, groupId, tab.id)) {
-              revealNextNonStickyEditor(groupId);
-              return true;
-            }
-            onTabCloseRequest(tab);
+  // 动作入口(同步段)记下来源:随后弹出的确认框在别的窗口时据此决定激活还是只移到最上层(见 RevealGroupForPrompt)。
+  // 面板内自己的入口(点 tab ×、模式切换)都在本窗口里,窗口已获焦,与此无关。
+  const promptActivatesRef = useRef(true);
+  useEffect(() => {
+    const bySource =
+      <A extends unknown[], R>(fn: (...args: A) => R) =>
+      (...args: A): R => {
+        promptActivatesRef.current = !isWindowActivationSuppressed();
+        return fn(...args);
+      };
+    return registerEditorPanelActions(
+      {
+        save: bySource(handleSave),
+        saveAs: bySource(activePanelSaveAs),
+        closeActiveTab: bySource(() => {
+          const s = useEditorStore.getState();
+          const active = findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, groupId));
+          if (!active) return false;
+          // 活动 tab 已在关闭中(等保存结束)→ 改关它关掉后会成为活动的 tab(同组最近使用的、不在关闭中的;VSCode 正在保存的
+          // 编辑器直接关闭,下一个立即成为活动的),连按 ⌘W 每按一次关一个;都在关闭中 → 不动。被跳到的是固定 tab → 不关(同下)。
+          let tab = active;
+          if (isCloseWaiting(active.id)) {
+            const ids = groupTabsOf(s, groupId)
+              .map((t) => t.id)
+              .filter((id) => id === active.id || !isCloseWaiting(id));
+            const next = successorAfterClose(ids, ids.indexOf(active.id), groupTabMruOf(s, groupId));
+            const nextTab = next === null ? null : findEditorFileTabById(s.tabs, next);
+            if (!nextTab || isTabSticky(s, groupId, nextTab.id)) return true;
+            tab = nextTab;
+          }
+          // 固定的 tab:⌘W / 菜单「关闭编辑器」不关它,改打开最近使用的非固定编辑器(VSCode preventPinnedEditorClose 默认
+          // keyboardAndMouse);tab 右键「关闭」照常关(走 closeTabs)。BDD: src/__tests__/editor-tab-management/
+          if (isTabSticky(s, groupId, tab.id)) {
+            revealNextNonStickyEditor(groupId);
             return true;
-          },
-          closeTabs: onTabsCloseRequest,
-          confirmCloseDocs,
-          saveTabForSaveAll,
-          confirmRevertLosingUndo,
-        },
-        groupId,
-      ),
-    [handleSave, activePanelSaveAs, onTabCloseRequest, onTabsCloseRequest, saveTabForSaveAll, confirmRevertLosingUndo, confirmCloseDocs, groupId, isCloseWaiting],
-  );
+          }
+          onTabCloseRequest(tab);
+          return true;
+        }),
+        closeTabs: bySource(onTabsCloseRequest),
+        confirmCloseDocs: bySource(confirmCloseDocs),
+        saveTabForSaveAll: bySource(saveTabForSaveAll),
+        confirmRevertLosingUndo: bySource(confirmRevertLosingUndo),
+      },
+      groupId,
+    );
+  }, [handleSave, activePanelSaveAs, onTabCloseRequest, onTabsCloseRequest, saveTabForSaveAll, confirmRevertLosingUndo, confirmCloseDocs, groupId, isCloseWaiting]);
 
   // 切模式;较大的 Markdown 切到编辑 / 预览:该 tab 记为已接受。渲染是同步长任务 → 先让「正在渲染」提示画出来(下一帧之后)
   // 再切,渲染期间画面停在提示上。
@@ -1220,6 +1249,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         }
         groupId={groupId}
         rootRef={rootRef}
+        activatesRef={promptActivatesRef}
       />
       {/* VSCode 式「保存 / 不保存 / 取消」:保存是主按钮且为初始焦点(非 destructive → ConfirmDialog 把
           data-autofocus 给确认按钮),弹出后紧接着的回车只会保存、不会丢改动。 */}

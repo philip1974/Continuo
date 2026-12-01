@@ -99,6 +99,7 @@ import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { resolveActiveHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
 import { isHotkeyShadowed } from '@/plugins/command-palette/useCommandHotkeys';
 import { coApp } from '@/plugins/co-app';
+import { isWindowActivationSuppressed, withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import { osVariantKey, t, tWithFallback } from '@/i18n';
 import { tabCloseTargets, type TabCloseKind } from '@/lib/tab-close-targets';
 import { isWindowsRuntime, stripRootPrefix } from '@/lib/path-cross';
@@ -378,6 +379,14 @@ function activeGroupActions(): EditorPanelActions | undefined {
 }
 
 /**
+ * 异步命令在第一个 await 之前记下来源(见 withoutWindowActivation),返回的 runner 之后按它调面板动作:程序来源(插件执行命令)
+ * 弹出的确认框在另一个窗口时只把该窗口移到最上层,不激活它(动作入口据此记来源,见 EditorPanel RevealGroupForPrompt)。
+ */
+function callerSource(): <T>(fn: () => T) => T {
+  return isWindowActivationSuppressed() ? (fn) => withoutWindowActivation(fn) : (fn) => fn();
+}
+
+/**
  * 保存(⌘S / 菜单 / 命令面板):触发窗口的活动面板是保存冲突差异 tab → 保存它比较的文档(VSCode 差异编辑器保存修改侧;冲突提示
  * 不弹进被挡住的编辑器组,见 saveConflictDiffDocument);否则保存可见编辑器组的活动文件 tab(编辑器面板未挂载 / 组被挡住 → no-op)。
  * BDD: src/__tests__/editor-save-conflict-compare/
@@ -409,6 +418,7 @@ export async function saveActiveEditorAs(): Promise<void> {
  * 触发时活动面板是保存冲突差异 tab → 它比较的文档按差异 tab 里的保存处理(同 saveActiveEditor)。
  */
 export async function saveAllEditors(): Promise<void> {
+  const asSource = callerSource();
   const diff = activeConflictDiff();
   flushEditorWriteBacks(useEditorStore.getState().tabs.map((t) => t.id));
   const dirty = useEditorStore.getState().tabs.filter((t) => t.dirty && !isImagePreviewPath(t.filePath));
@@ -423,7 +433,7 @@ export async function saveAllEditors(): Promise<void> {
     const actions = (groupId !== undefined ? panelActions.get(groupId) : undefined) ?? panelActions.values().next().value;
     if (!actions) return;
     const hidden = groupId !== undefined && getDockApi()?.getPanel(groupId)?.api.isVisible === false;
-    if (await actions.saveTabForSaveAll(tab.id, !prompted && !hidden)) prompted = true;
+    if (await asSource(() => actions.saveTabForSaveAll(tab.id, !prompted && !hidden))) prompted = true;
   }
 }
 
@@ -440,6 +450,7 @@ export function toggleWordWrap(): void {
  * 回到原 tab。编辑器组被设置页等挡住 → no-op(activeGroupTab)。
  */
 export async function revertActiveEditor(): Promise<void> {
+  const asSource = callerSource();
   const diff = activeConflictDiff();
   if (diff) {
     await resolveConflict(diff.tabId, diff.groupId, 'revert');
@@ -448,7 +459,8 @@ export async function revertActiveEditor(): Promise<void> {
   const tab = activeGroupTab();
   if (!tab) return;
   const actions = activeGroupActions();
-  const r = await revertFile(tab.id, editorFileDeps, actions ? { confirmLosingUndo: actions.confirmRevertLosingUndo } : undefined);
+  const confirmLosingUndo = actions && ((target: EditorTab) => asSource(() => actions.confirmRevertLosingUndo(target)));
+  const r = await revertFile(tab.id, editorFileDeps, confirmLosingUndo ? { confirmLosingUndo } : undefined);
   if (!r.ok) notifyFailure(r);
 }
 

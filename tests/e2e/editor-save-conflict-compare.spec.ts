@@ -247,3 +247,27 @@ test('终端挡住编辑器组时 ⌘S 遇冲突:编辑器组切到前台弹覆�
   await expect(dialog).toBeHidden();
   await expect.poll(() => readFile(file, 'utf8'), { timeout: 5_000 }).toContain('// mine');
 });
+
+// 第 131 轮:此前 Esc 后焦点停在编辑器组面板根(DIV[data-editor-panel-root]),接着打的字无处可去。VSCode 模态框关闭后焦点回活动编辑器。
+test('终端挡住编辑器组时 ⌘S 遇冲突 → Esc 关掉覆盖确认框:焦点进编辑器,接着打字落进文件', async ({ window, workspaceRoot }) => {
+  test.setTimeout(60_000);
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await dirtyATs(window);
+  await waitForTestHooks(window);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  const term = window.locator('.xterm').first();
+  await expect(term).toBeVisible({ timeout: 15_000 });
+  await writeFile(file, THEIRS);
+  await term.click();
+
+  await window.keyboard.press('ControlOrMeta+s');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await window.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => window.evaluate(() => document.activeElement?.closest('.cm-content') != null)).toBe(true);
+  await window.keyboard.type('ZQX');
+  const cm = window.locator('.cm-content').first();
+  await expect(cm).toContainText('ZQX');
+  expect(await readFile(file, 'utf8')).toBe(THEIRS);
+});

@@ -38,8 +38,10 @@ const focusMain = (app: ElectronApplication): Promise<void> =>
     BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('popout=1'))?.focus();
   });
 
-/** 打开 one.ts 后把唯一的编辑器组移到新窗口;回到主窗。 */
-async function setup(): Promise<{ app: ElectronApplication; win: Page; child: Page; focusCalls: () => Promise<string[]> }> {
+/** 打开 one.ts(beforeMove:随后在主窗里的准备)后把唯一的编辑器组移到新窗口;回到主窗。 */
+async function setup(
+  beforeMove?: (win: Page) => Promise<void>,
+): Promise<{ app: ElectronApplication; win: Page; child: Page; focusCalls: () => Promise<string[]> }> {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui145-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'ui145-ws-'));
   dirs.push(ud, ws);
@@ -53,6 +55,7 @@ async function setup(): Promise<{ app: ElectronApplication; win: Page; child: Pa
   await waitForTestHooks(win);
   await openTreeItem(win, /^one\.ts$/);
   await expect(editors(win)).toContainText('export const one', { timeout: 10_000 });
+  await beforeMove?.(win);
   await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.moveEditorGroupToNewWindow'));
   await expect.poll(() => app.windows().length, { timeout: 15_000 }).toBe(2);
   const child = app.windows().find((w) => w !== win)!;
@@ -99,4 +102,33 @@ test('主窗没有编辑器组:资源管理器单击 / ⌘P 打开 → 落在主
   await expectMainStillFocused(app, focusCalls);
   // 子窗的编辑器显示同一文档(共享内容),但窗口焦点仍在主窗、子窗 tab 栏没有多出 two.ts
   await expect(child.getByRole('tab', { name: /two\.ts/ })).toHaveCount(0);
+});
+
+// 第 131 轮:编辑器组都在子窗时从主窗「关闭所有编辑器」,脏文件的确认框画在子窗的组面板里 → 激活子窗(用户发起),确认框看得见、
+// 键盘落在那里;此前子窗不获焦,在主窗后面时完全看不到,流程挂起。VSCode 对话框显示在获焦窗口上。
+// BDD: src/__tests__/workbench-editor-commands/ 第 8 条「被挡住的组的确认框」
+test('编辑器组都在子窗:主窗关闭所有编辑器 → 脏文件确认框所在的子窗被激活,确认框可操作', async () => {
+  test.setTimeout(120_000);
+  // 在主窗改脏后再移出:子窗页面不经 CDP 点按(否则它的 document.hasFocus() 恒为 true,见 helpers/os-focus isPageWindowFocused)
+  const { app, win, child, focusCalls } = await setup(async (w) => {
+    await editors(w).click();
+    await w.keyboard.press('ControlOrMeta+End');
+    await w.keyboard.type('// dirty');
+    await expect(editors(w)).toContainText('// dirty');
+  });
+  await expect(editors(child)).toContainText('// dirty');
+
+  await win.evaluate(() => {
+    void globalThis.__continuoTest!.executeCommand('workbench.action.closeAllEditors');
+  });
+  const dialog = child.getByRole('dialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await expect(win.getByRole('dialog')).toHaveCount(0);
+  // 应用激活了子窗(BrowserWindow#focus 记录,与应用在不在前台无关);系统焦点到子窗(应用不在前台时记未验证)
+  await expect.poll(async () => (await focusCalls()).some((url) => url.includes('popout=1'))).toBe(true);
+  await expectOsFocus(app, () => focusedWindow(app), 'popout');
+  await expect.poll(() => child.evaluate(() => document.activeElement?.closest('[role="dialog"]') != null)).toBe(true);
+  await dialog.getByRole('button', { name: /^(不保存|Don't Save|저장 안 함)$/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(editors(child)).toHaveCount(0);
 });

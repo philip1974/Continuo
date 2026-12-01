@@ -6,8 +6,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { DockviewComponent } from 'dockview-react';
 import { useEditorStore } from '@/stores/editor.store';
 import { EditorPanel } from '@/panels/Editor/EditorPanel';
-import { closeAllEditors, saveActiveEditor } from '@/panels/Editor/editor-commands';
+import { closeAllEditors, saveActiveEditor, saveAllEditors } from '@/panels/Editor/editor-commands';
 import { setDockApi } from '@/shell/dock/dock-api-ref';
+import { runInCommandDocument } from '@/shell/dock/popout-documents';
+import { withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import { setLocale, t } from '@/i18n';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { createDock } from '../dock-terminal-vscode-focus/dock-fixtures';
@@ -15,10 +17,31 @@ import { createDock } from '../dock-terminal-vscode-focus/dock-fixtures';
 const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
   writeFile: vi.fn(),
+  focusWindow: vi.fn(async () => ({ ok: true, data: undefined })),
+  popouts: [] as Document[],
 }));
 
-vi.mock('@/panels/Editor/CodeEditor', () => ({
-  CodeEditor: ({ value }: { value: string }) => <div data-testid="code-editor">{value}</div>,
+// 编辑区:可输入的 .cm-content,同真实 CodeEditor 按 tab 登记聚焦句柄(requestEditorFocus 经它聚焦)
+vi.mock('@/panels/Editor/CodeEditor', async () => {
+  const { useEffect, useRef } = await import('react');
+  const { registerEditorFocus } = await import('@/panels/Editor/editor-focus-registry');
+  return {
+    CodeEditor: ({ value, tabId }: { value: string; tabId: string }) => {
+      const ref = useRef<HTMLDivElement>(null);
+      useEffect(() => registerEditorFocus(tabId, () => ref.current?.focus()), [tabId]);
+      return (
+        <div data-testid="code-editor">
+          <div ref={ref} className="cm-content" contentEditable tabIndex={-1} suppressContentEditableWarning>
+            {value}
+          </div>
+        </div>
+      );
+    },
+  };
+});
+vi.mock('@/shell/dock/popout-documents', async (orig) => ({
+  ...(await orig<typeof import('@/shell/dock/popout-documents')>()),
+  getPopoutDocuments: () => mocks.popouts,
 }));
 vi.mock('@/panels/Editor/MilkdownEditor', () => ({
   MilkdownEditor: () => <div data-testid="milkdown-editor" />,
@@ -35,6 +58,7 @@ vi.mock('@/lib/co-api', () => ({
       onDirChanged: vi.fn(() => vi.fn()),
     },
     shell: { openExternal: vi.fn() },
+    window: { focus: mocks.focusWindow },
   },
 }));
 vi.mock('@/notifications/notify', () => ({
@@ -72,6 +96,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  mocks.popouts = [];
   terminalInput.remove();
   setDockApi(null);
   dock.dispose();
@@ -116,8 +141,38 @@ describe('被挡住的编辑器组的确认框', () => {
     });
     expect(mocks.writeFile).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    // 原焦点(终端)已被挡住看不见 → 关闭确认框后焦点回到编辑器组,不还给看不见的终端
-    expect(document.activeElement?.closest('[data-editor-panel-root]')).not.toBeNull();
+    // 原焦点(终端)已被挡住看不见 → 关闭确认框后焦点进该组活动编辑器的文本区,不还给看不见的终端、也不停在组面板根
+    expect(document.activeElement?.closest('.cm-content')).not.toBeNull();
+  });
+
+  it('取消 / Esc 关掉确认框 → 焦点进该组活动编辑器的文本区(不停在组面板根,接着打字有去处)', async () => {
+    await mountEditor();
+    terminalCoversEditor();
+    await act(async () => {
+      await saveActiveEditor();
+    });
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+    expect(document.activeElement?.closest('.cm-content')).not.toBeNull();
+  });
+
+  it('关闭所有编辑器的「是否保存」点取消 → 焦点同样进活动编辑器的文本区', async () => {
+    await mountEditor();
+    terminalCoversEditor();
+    let done: Promise<void> | undefined;
+    await act(async () => {
+      done = closeAllEditors(false);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('panels.explorer.confirm.cancel') }));
+      await done;
+    });
+    expect(useEditorStore.getState().tabs).toHaveLength(1);
+    expect(document.activeElement?.closest('.cm-content')).not.toBeNull();
   });
 
   it('不需要确认(磁盘未变)→ 照常写盘,终端仍在前台', async () => {
@@ -163,5 +218,94 @@ describe('被挡住的编辑器组的确认框', () => {
     });
     expect(screen.getByRole('alertdialog')).toBeTruthy();
     expect(dock.api.activePanel?.id).toBe('terminal');
+  });
+});
+
+// 第 131 轮:编辑器组所在窗口不是获焦窗口(用户在另一个窗口触发关闭所有编辑器 / 全部保存,该窗口没有编辑器组时命令落到别的窗口
+// 的组)→ 确认框弹在那个窗口:用户发起 → 激活它;插件执行 → 只移到最上层。这里编辑器组在主窗(jsdom 文档)、系统焦点在 popout 子窗。
+describe('确认框所在的编辑器组不在获焦窗口', () => {
+  let popoutDoc: Document;
+  let frame: HTMLIFrameElement;
+
+  beforeEach(() => {
+    frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    frame.contentWindow!.name = 'popout-1';
+    popoutDoc = frame.contentWindow!.document;
+    mocks.popouts = [popoutDoc];
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    vi.spyOn(popoutDoc, 'hasFocus').mockReturnValue(true);
+  });
+  afterEach(() => frame.remove());
+
+  it('用户在没有编辑器组的窗口里关闭所有编辑器 → 弹框的同时激活编辑器组所在窗口', async () => {
+    await mountEditor();
+    mocks.focusWindow.mockClear();
+    let done: Promise<void> | undefined;
+    await act(async () => {
+      done = runInCommandDocument(popoutDoc, () => closeAllEditors(false));
+    });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(mocks.focusWindow).toHaveBeenCalledTimes(1);
+    expect(mocks.focusWindow).toHaveBeenCalledWith();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('dialog.unsaved_close.dont_save') }));
+      await done;
+    });
+  });
+
+  it('用户全部保存遇磁盘冲突、冲突文件的组在另一个窗口 → 激活该窗口', async () => {
+    await mountEditor();
+    mocks.focusWindow.mockClear();
+    await act(async () => {
+      await runInCommandDocument(popoutDoc, () => saveAllEditors());
+    });
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    expect(mocks.focusWindow).toHaveBeenCalledWith();
+  });
+
+  it('插件执行关闭所有编辑器 / 全部保存 → 确认框所在窗口只移到最上层,不激活', async () => {
+    await mountEditor();
+    mocks.focusWindow.mockClear();
+    let done: Promise<void> | undefined;
+    await act(async () => {
+      done = withoutWindowActivation(() => runInCommandDocument(popoutDoc, () => closeAllEditors(false)));
+    });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(mocks.focusWindow).toHaveBeenCalledTimes(1);
+    expect(mocks.focusWindow).toHaveBeenCalledWith({ mode: 'moveTop' });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('panels.explorer.confirm.cancel') }));
+      await done;
+    });
+
+    mocks.focusWindow.mockClear();
+    await act(async () => {
+      await withoutWindowActivation(() => runInCommandDocument(popoutDoc, () => saveAllEditors()));
+    });
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    expect(mocks.focusWindow).toHaveBeenCalledTimes(1);
+    expect(mocks.focusWindow).toHaveBeenCalledWith({ mode: 'moveTop' });
+  });
+
+  it('插件执行全部保存:冲突的是排在后面的文件(前面的保存 await 之后才轮到它)→ 仍按插件来源只移到最上层', async () => {
+    const B = '/work/b.ts';
+    mocks.readFile.mockImplementation(async (p: string) => ({ ok: true, data: p === B ? 'theirs' : 'orig' }));
+    useEditorStore.setState({
+      tabs: [
+        { id: PATH, filePath: PATH, content: 'mine', originalContent: 'orig', dirty: true },
+        { id: B, filePath: B, content: 'mine', originalContent: 'orig', dirty: true },
+      ],
+      activeTabId: PATH,
+    });
+    await mountEditor();
+    mocks.focusWindow.mockClear();
+    await act(async () => {
+      await withoutWindowActivation(() => runInCommandDocument(popoutDoc, () => saveAllEditors()));
+    });
+    expect(mocks.writeFile).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    expect(mocks.focusWindow).toHaveBeenCalledTimes(1);
+    expect(mocks.focusWindow).toHaveBeenCalledWith({ mode: 'moveTop' });
   });
 });
