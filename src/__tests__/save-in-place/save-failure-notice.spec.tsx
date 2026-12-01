@@ -3,8 +3,11 @@
 //   - 磁盘空间不足(FS_NO_SPACE:预检拒绝 / 回滚后读回与原内容一致)明说「磁盘上的原文件未改动」;
 //   - 同一文件反复保存失败只留一条提示:新的一次替换旧的,不叠成「×2」(VSCode TextFileSaveErrorHandler:每个文件只保留
 //     最近一次保存错误的通知);不同文件各自一条。自动保存失败与 ⌘S 失败是同一个文件的同一条。
+//   - 提示描述的情况不再成立 → 提示关闭(VSCode TextFileSaveErrorHandler 在 onDidSave / onDidRevert 时关掉该文件的通知):
+//     该文件之后保存成功(⌘S / 重试 / 自动保存 / 另存为)、还原、tab 关闭(含「不保存」关闭;Continuo 的「另存为… / 重试」按钮
+//     随 tab 关闭失效,不留点了没反应的按钮)。别的文件的提示不受影响。
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { NotificationsProvider, useNotify } from '@/notifications/NotificationsProvider';
 import { notifySaveFailed, saveFailureNotifyKey } from '@/notifications/notify-open-failed';
@@ -12,6 +15,9 @@ import { notify } from '@/notifications/notify';
 import { setLocale } from '@/i18n';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import type { Notification } from '@/notifications/types';
+import { createTab, useEditorStore } from '@/stores/editor.store';
+import { revertFile, saveFile, type EditorFileDeps } from '@/panels/Editor/editor-file-actions';
+import { saveTabAs } from '@/panels/Editor/save-as';
 
 let current: readonly Notification[] = [];
 function Probe(): React.ReactElement {
@@ -82,5 +88,70 @@ describe('同一文件反复保存失败', () => {
     act(() => notify.error('same'));
     expect(current).toHaveLength(1);
     expect(current[0]!.count).toBe(2);
+  });
+});
+
+describe('情况已不再成立 → 该文件的保存失败提示关闭', () => {
+  const F = '/w/dir/x.txt';
+  const G = '/w/g.txt';
+  const NOT_FOUND = { code: ERROR_CODES.FS_NOT_FOUND, message: 'ENOENT' };
+  const retry = { label: '重试', run: () => {} };
+  const fsDeps = (disk: string): EditorFileDeps => ({
+    fs: {
+      readFile: vi.fn(async () => ({ ok: true as const, data: disk })),
+      writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
+    },
+  });
+
+  beforeEach(() => {
+    useEditorStore.setState({ tabs: [], activeTabId: null, mode: 'edit' });
+    for (const p of [F, G]) {
+      act(() => useEditorStore.getState().openTab(createTab(p, 'orig')));
+      act(() => useEditorStore.getState().updateContent(p, 'mine'));
+    }
+    act(() => notifySaveFailed('x.txt', NOT_FOUND, [retry], F));
+    act(() => notifySaveFailed('g.txt', NOT_FOUND, [retry], G));
+    expect(current).toHaveLength(2);
+  });
+  const messages = () => current.map((n) => n.message);
+
+  it('之后保存成功(⌘S / 重试 / 自动保存同一出口)→ 只关该文件的那条', async () => {
+    await act(async () => {
+      expect((await saveFile(F, fsDeps('orig'))).ok).toBe(true);
+    });
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0]).toContain('g.txt');
+  });
+
+  it('保存又失败 → 提示仍在(换成最新一条)', async () => {
+    const deps = fsDeps('orig');
+    vi.mocked(deps.fs.writeFile).mockResolvedValueOnce({ ok: false, code: ERROR_CODES.FS_IO, message: 'EIO' });
+    await act(async () => {
+      expect((await saveFile(F, deps)).ok).toBe(false);
+    });
+    expect(current).toHaveLength(2);
+  });
+
+  it('还原文件 → 关闭', async () => {
+    await act(async () => {
+      expect((await revertFile(F, fsDeps('orig'))).ok).toBe(true);
+    });
+    expect(messages()).toEqual([expect.stringContaining('g.txt')]);
+  });
+
+  it('关闭 tab(如「不保存」)→ 关闭,按钮不再留着', () => {
+    act(() => useEditorStore.getState().closeTab(F));
+    expect(messages()).toEqual([expect.stringContaining('g.txt')]);
+  });
+
+  it('另存为到别处成功 → 原路径的提示关闭', async () => {
+    const deps = {
+      showSaveDialog: vi.fn(async () => ({ ok: true as const, data: '/w/elsewhere.txt' })),
+      writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
+    };
+    await act(async () => {
+      expect(await saveTabAs(F, deps)).toEqual({ ok: true, data: '/w/elsewhere.txt' });
+    });
+    expect(messages()).toEqual([expect.stringContaining('g.txt')]);
   });
 });

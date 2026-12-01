@@ -7,6 +7,7 @@ import { coApi } from '@/lib/co-api';
 import { notify } from '@/notifications/notify';
 import { t as translate, useLocale } from '@/i18n';
 import { errorCodeOf } from '../../../electron/shared/error-message';
+import { localizeErrorByCode, localizeThrown } from '@/lib/localize-error';
 import {
   addPanelKeepingActive,
   cancelReconcilerPanelClose,
@@ -413,12 +414,13 @@ export function removeTerminalSessionWithFeedback(sessionId: string): Promise<vo
     (r) => {
       if (r.ok) return;
       console.warn('[terminal-panel] remove ok=false', sessionId, r);
-      notify.error(translate('errors.terminal.remove_failed', { code: r.code ?? '?' }), { code: r.code });
+      // 错误码不进正文(unified-toast T12):正文是按 code 本地化的原因,code 留在 toast 的 title / data-code
+      const reason = localizeErrorByCode(r.code ?? 'UNKNOWN', r.message);
+      notify.error(translate('errors.terminal.remove_failed', { reason }), { code: r.code });
     },
     (err) => {
       console.warn('[terminal-panel] remove rejected', sessionId, err);
-      const code = errorCodeOf(err);
-      notify.error(translate('errors.terminal.remove_failed', { code }), { code });
+      notify.error(translate('errors.terminal.remove_failed', { reason: localizeThrown(err) }), { code: errorCodeOf(err) });
     },
   );
 }

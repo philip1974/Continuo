@@ -1232,14 +1232,14 @@ export const en = {
   // errors.* topic-19 (4)
   'errors.terminal.cwd_unresolved': 'Open a folder first',
   'errors.terminal.cwd_missing': 'Directory does not exist or is not accessible: {path}',
-  'errors.terminal.create_failed': 'Failed to create terminal: {code}',
+  'errors.terminal.create_failed': 'Failed to create terminal: {reason}',
   'errors.terminal.panel_open_failed': 'Could not show the terminal panel',
   'errors.terminal.run_active_file_no_file': 'Only files on disk can be run in the terminal',
   'errors.terminal.run_write_failed': 'Failed to send text to the terminal — the terminal session may have closed.',
   'errors.terminal.run_path_unrepresentable': 'This file path cannot be safely written for this shell',
   'errors.terminal.run_text_too_large': 'The selected text is too large to send to the terminal (limit about 64 MB).',
   // a11y(A128):feedback when closing a terminal panel fails to terminate its session.
-  'errors.terminal.remove_failed': 'Failed to close terminal: {code}',
+  'errors.terminal.remove_failed': 'Failed to close terminal: {reason}',
   // a11y(A130):feedback when restoring terminal sessions on startup fails.
   'errors.terminal.sessions_restore_failed': 'Failed to restore terminal sessions',
   // a11y(A131):feedback when restoring the saved dock layout fails (fell back to default).

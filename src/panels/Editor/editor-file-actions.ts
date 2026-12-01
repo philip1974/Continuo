@@ -42,6 +42,7 @@ import type { UnsavedEditsKind } from './milkdown-source-blocks';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { editorGroupForOpen } from './editor-open-group';
 import { notify } from '@/notifications/notify';
+import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import { t as translate } from '@/i18n';
 
 /** renderer 内部错误码:保存时发现磁盘已被外部修改(未覆盖)。EditorPanel 据此弹覆盖确认,dirty-close 单独计数。 */
@@ -477,6 +478,7 @@ async function saveFileNow(
   const savedGen = recordSavedDiskStat(tab.filePath, r.data);
   store.getState().markSaved(tabId, savedContent, savedGen);
   if (opts?.encoding !== undefined) store.getState().setEncoding(tabId, opts.encoding);
+  dismissSaveFailureNotice(tab.filePath);
   return { ok: true, data: undefined };
 }
 
@@ -548,6 +550,8 @@ async function reloadTabFromDisk(
     encoding: readEncodingOf(r),
     ...(pinEncoding && { pinEncoding: true }),
   });
+  // 还原 = 丢弃未保存的修改:之前的保存失败提示随之失效(VSCode onDidRevert 同样关掉它)
+  dismissSaveFailureNotice(tab.filePath);
   return { ok: true, data: undefined };
 }
 

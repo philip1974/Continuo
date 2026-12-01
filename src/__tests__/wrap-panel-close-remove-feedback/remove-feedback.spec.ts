@@ -28,6 +28,7 @@ import {
 } from '../../shell/dock/DockReconciler';
 import { EXIT_DURATION_MS } from '../../shell/motion/tokens';
 import { useClosingStore } from '../../stores/closing.store';
+import { t } from '@/i18n';
 
 /** 模拟 dockview:真 close 同步触发 onDidRemovePanel(DockShell 在其中调 handleTerminalPanelRemoved)。 */
 function makeTermPanel(sessionId: string) {
@@ -64,6 +65,21 @@ describe('a11y(A128) — 关闭终端 panel remove 失败须反馈', () => {
     h.remove.mockRejectedValue(new Error('ipc down'));
     await expect(removeTerminalSessionWithFeedback('s2')).resolves.toBeUndefined();
     expect(h.notifyError).toHaveBeenCalledTimes(1);
+    expect(h.notifyError).toHaveBeenCalledWith(
+      t('errors.terminal.remove_failed', { reason: 'ipc down' }),
+      expect.objectContaining({ code: 'EXCEPTION' }),
+    );
+  });
+
+  // unified-toast T12:错误码不进正文(正文是按 code 本地化的原因),code 走 opts(toast 的 title / data-code)
+  it('{ok:false} 的正文是本地化原因,不含错误码', async () => {
+    h.remove.mockResolvedValue({ ok: false, code: 'TERMINAL_NOT_FOUND', message: 'no such session' });
+    await removeTerminalSessionWithFeedback('s9');
+    expect(h.notifyError).toHaveBeenCalledWith(
+      t('errors.terminal.remove_failed', { reason: t('errors.TERMINAL_NOT_FOUND') }),
+      expect.objectContaining({ code: 'TERMINAL_NOT_FOUND' }),
+    );
+    expect(String(h.notifyError.mock.calls[0]?.[0])).not.toContain('TERMINAL_NOT_FOUND');
   });
 
   it('terminal.remove {ok:true} → 不报错', async () => {

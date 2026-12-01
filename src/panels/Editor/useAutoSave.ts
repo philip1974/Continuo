@@ -26,7 +26,7 @@ import {
 import { observeOrphanedAutoSave } from './autosave-orphan-notice';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
-import { saveFailureNotifyKey, saveFailureReason } from '@/notifications/notify-open-failed';
+import { saveFailureReason, trackSaveFailureNotice } from '@/notifications/notify-open-failed';
 import { failureOf } from '@/lib/failure-of';
 import { basenameForChrome } from '@/lib/path-label';
 import { EDITOR_DISK_CHANGED, type SaveFileOptions } from './editor-file-actions';
@@ -77,7 +77,7 @@ function notifyAutoSaveFailed(tabId: string, err: unknown): void {
           ? t('editor.autosave_readonly_detail', { reason, hotkey: saveHotkeyLabel() })
           : reason,
     }),
-    { mirror: false, replaceKey: saveFailureNotifyKey(filePath) },
+    { mirror: false, replaceKey: trackSaveFailureNotice(filePath) },
   );
 }
 

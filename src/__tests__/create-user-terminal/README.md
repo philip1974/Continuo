@@ -21,7 +21,8 @@ HeaderActions 注释也明写「同 TerminalPlugin.terminal.new」=平行实现�
   - 目录选择器已经开着(对话框期间再按 ⌘T,或 ⌘O 已弹出)→ 静默返回 `null`:不提示、不再调起;选定后只由弹出对话框的那次
     新建 1 个终端(VSCode 的原生对话框是模态,第二次按键到不了工作台)
   - notify 不支持撤掉(dismiss),故不在弹对话框前先提示(否则选定后提示一直挂着)。Continuo 刻意不回退主目录
-- 其余失败 → `notify.error`(CWD_UNRESOLVED 且传了 cwd(root 已被外部删除 / 外置盘断开 / 「在终端中打开」已删目录)时提示「目录不存在或不可访问:{path}」;否则带 code)+ 返回 `null`,不 focus
+- 其余失败 → `notify.error`(CWD_UNRESOLVED 且传了 cwd(root 已被外部删除 / 外置盘断开 / 「在终端中打开」已删目录)时提示「目录不存在或不可访问:{path}」;否则「无法新建终端:<按 code 本地化的原因>」,如同窗口终端数达上限 →「终端会话过多」;
+  错误码不进正文(unified-toast T12),只随 `{ code }` 进 toast 的 title / data-code;未收录的 code 原因回退原文 / code)+ 返回 `null`,不 focus
 - `TERMINAL_CREATE_CANCELLED`(用户关 tab 取消 / 退出闸拒绝)→ 无论 `{ok:false}` 还是 reject 都静默返回 `null`,不 notify
 - 成功有 id → `setPendingFocus(id)` + 返回 id;成功无 id → 返回 `null`,不 focus
 

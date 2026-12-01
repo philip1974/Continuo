@@ -16,6 +16,7 @@ import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { t } from '@/i18n';
 import { setPendingFocus } from './DockReconciler';
 import { errorCodeOf } from '../../../electron/shared/error-message';
+import { localizeErrorByCode, localizeThrown } from '@/lib/localize-error';
 import { coApp } from '@/plugins/co-app';
 import { runRegisteredCommand } from '@/lib/run-contributed-action';
 import { OPEN_FOLDER_COMMAND } from '@/panels/Explorer/explorer-commands';
@@ -93,7 +94,7 @@ export async function createUserTerminal(
       const msg =
         r.code === ERROR_CODES.TERMINAL_CWD_UNRESOLVED
           ? t('errors.terminal.cwd_missing', { path: cwd ?? '' })
-          : t('errors.terminal.create_failed', { code: r.code ?? '?' });
+          : t('errors.terminal.create_failed', { reason: localizeErrorByCode(r.code ?? 'UNKNOWN', r.message) });
       notify.error(msg, { code: r.code });
       return null;
     }
@@ -105,7 +106,8 @@ export async function createUserTerminal(
     // race(R31):用户在 create 期间关掉了刚开的 tab → main 复查 reservation 已取消、kill 了孤儿
     // PTY 并以 TERMINAL_CREATE_CANCELLED 收场。这是用户主动行为,不是失败,静默 no-op 不弹错误。
     if (code === ERROR_CODES.TERMINAL_CREATE_CANCELLED) return null;
-    notify.error(t('errors.terminal.create_failed', { code }), { code });
+    // 错误码不进正文(unified-toast T12):正文是按 code 本地化的原因,code 留在 toast 的 title / data-code
+    notify.error(t('errors.terminal.create_failed', { reason: localizeThrown(err) }), { code });
     return null;
   }
 }

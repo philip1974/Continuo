@@ -22,6 +22,7 @@ import { recordSavedDiskStat } from './saved-disk-stat';
 import { retargetNavigationHistory } from './navigation-history';
 import { isUntitledPath, suggestedUntitledFileName } from './untitled';
 import { tabEncodingOf } from './editor-encoding';
+import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
 export interface SaveAsDeps {
@@ -97,5 +98,8 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   }
   const savedGen = recordSavedDiskStat(target, w.data);
   store.getState().markSaved(target, content, savedGen);
+  // 原文件的保存失败提示随之失效(其「另存为… / 重试」指向的 tab 已换到新路径)
+  dismissSaveFailureNotice(before.filePath);
+  dismissSaveFailureNotice(target);
   return { ok: true, data: target };
 }

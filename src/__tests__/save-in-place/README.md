@@ -55,7 +55,10 @@ VSCode 编辑器保存默认**原地写**已有文件(`open` 已有文件后写�
 - **提示**(`save-failure-notice.spec.tsx`):保存报 `FS_NO_SPACE` → 「保存失败 <文件名>:磁盘空间不足,磁盘上的原文件未改动」
  (`FS_NO_SPACE` 只来自预检不过且退路不可行 / 退路失败、回滚核对一致、tmp + rename 失败,都不动原文件)。同一文件反复保存失败(⌘S 重试、自动保存)
   只留最新一条通知,新的替换旧的,不叠成「×2」(VSCode `TextFileSaveErrorHandler` 每个文件只留最近一次保存错误的通知;
-  通知 `replaceKey` = 文件路径);不同文件各自一条。
+  通知 `replaceKey` = 文件路径);不同文件各自一条。提示描述的情况不再成立 → 关闭(VSCode 同一 handler 在 `onDidSave` / `onDidRevert`
+  时 close):该文件之后保存成功(⌘S / 重试 / 自动保存 / 全部保存 / 另存为,`saveFile` / `saveTabAs` 成功出口)、还原(含「放弃更改并重新加载」)、
+  tab 关闭(含「不保存」关闭 —— VSCode 那是一次还原)。刻意差异:干净 tab 关闭同样关掉提示(VSCode 模型可能还在,Continuo 的
+ 「另存为… / 重试」按 tab 执行,tab 关了就点了没反应)。
 - **写保护**:检查与「覆盖(去掉写保护)」流程不变(见 `save-readonly-file`);可写不可读的文件(读不了回滚备份)退回 tmp + rename。
 - **并发**:同路径写仍 per-path 串行(见 `49-polish-bugfixes/atomic-write-concurrent-same-path`)。
 - **回声身份**:关闭写句柄后按路径 stat,与关闭前经句柄取的 dev / ino / mtime 一致、size = 写入字节数才返回
@@ -71,6 +74,7 @@ VSCode 编辑器保存默认**原地写**已有文件(`open` 已有文件后写�
 | `save-in-place.spec.ts` | 真实文件系统:硬链接 / 扩展属性 / 权限位 / 符号链接 / 只读目录 / 创建时间 / 回声身份 |
 | `save-in-place-failure.spec.ts` | 注入写失败:磁盘满时原文件完整、覆盖阶段失败回滚、可写不可读退回 rename |
 | `save-in-place-cow-no-space.spec.ts` | 可用空间预检(覆盖实测阈值,含 536 GB 卷;大卷余量上限 48 MiB);预检不过退回 tmp + rename(原文件块上 0 写入、权限位 / macOS 扩展属性保留;硬链接 / 属主不同 / tmp ENOSPC / rename 失败 / 只读目录 → FS_NO_SPACE 原文件不变);覆盖 / 截短后 fsync 报 ENOSPC、回滚 fsync 也失败但读回一致 → FS_NO_SPACE 不写副本;写不回 / 读不回 → 恢复副本 = 完整原内容;fs:write-file 提示带副本路径 |
-| `save-failure-notice.spec.tsx` | 磁盘空间不足的提示说明原文件未改动;同一文件反复保存失败只留一条(replaceKey) |
-| `src/notifications/notify-open-failed.ts` | `notifySaveFailed(…, filePath)`、`saveFailureReason`、`saveFailureNotifyKey` |
+| `save-failure-notice.spec.tsx` | 磁盘空间不足的提示说明原文件未改动;同一文件反复保存失败只留一条(replaceKey);之后保存成功 / 还原 / 关闭 tab / 另存为 → 该文件的提示关闭,别的文件不受影响 |
+| `src/notifications/notify-open-failed.ts` | `notifySaveFailed(…, filePath)`、`saveFailureReason`、`saveFailureNotifyKey`、`trackSaveFailureNotice`(记下显示过提示的路径,tab 关闭时关掉)、`dismissSaveFailureNotice`(`saveFile` / `saveTabAs` 成功与还原时调) |
+| `tests/e2e/editor-save-as.spec.ts`(「保存失败提示的按钮」) | 真实 Electron:目录被移走 ⌘S 失败 → 恢复目录再 ⌘S 成功 / 关闭 tab 选「不保存」→ 提示消失 |
 | `tests/e2e/editor-save-in-place.spec.ts` | 真实 Electron:⌘S 保存后硬链接 / xattr / 权限位 / 符号链接保持;只读目录可保存;小 dmg 卷写满时原文件完整;APFS dmg 上 `cp -c` 克隆文件磁盘将满时删一行 / 变长保存 → 提示磁盘空间不足,原文件逐字节不变;20 MB 卷、2 MB 克隆文件、卷剩约 5.4 MB(旧预检放行的区间)删一行 / 加一行 / 同长替换 → 「原文件未改动」、无恢复副本、重复保存只一条提示 |

@@ -37,7 +37,7 @@ vi.mock('@/lib/co-api', () => ({
   },
 }));
 vi.mock('@/notifications/notify', () => ({
-  notify: { warn: vi.fn(), error: mocks.error, info: vi.fn(), success: vi.fn() },
+  notify: { warn: vi.fn(), error: mocks.error, info: vi.fn(), success: vi.fn(), dismissKey: vi.fn() },
 }));
 
 const PATH = '/work/conflict.txt';

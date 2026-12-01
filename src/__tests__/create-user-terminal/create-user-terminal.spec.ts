@@ -206,7 +206,7 @@ describe('createUserTerminal — 共用创建流程', () => {
     expect(mocks.runCommand).not.toHaveBeenCalled();
   });
 
-  it('通用失败 → notify.error 带 code + 返 null', async () => {
+  it('通用失败 → notify.error(未收录的 code 无原文时原因回退 code)+ 返 null', async () => {
     mocks.create.mockResolvedValue({ ok: false, code: 'OTHER' });
 
     const id = await createUserTerminal();
@@ -216,6 +216,19 @@ describe('createUserTerminal — 共用创建流程', () => {
       expect.stringContaining('OTHER'),
       expect.objectContaining({ code: 'OTHER' }),
     );
+  });
+
+  // unified-toast T12:错误码不进正文,正文是按 code 本地化的原因;code 走 opts(toast 的 title / data-code)。
+  it('已收录的错误码(如同窗口终端数达上限)→ 正文是本地化原因,不含错误码', async () => {
+    mocks.create.mockResolvedValue({ ok: false, code: 'TOO_MANY_TERMINALS', message: 'too many terminals in window 1' });
+
+    await createUserTerminal();
+
+    expect(mocks.notifyError).toHaveBeenCalledWith(
+      t('errors.terminal.create_failed', { reason: t('errors.TOO_MANY_TERMINALS') }),
+      expect.objectContaining({ code: 'TOO_MANY_TERMINALS' }),
+    );
+    expect(String(mocks.notifyError.mock.calls[0]?.[0])).not.toContain('TOO_MANY_TERMINALS');
   });
 
   // 终审 P1:退出清理开始后 main 以 TERMINAL_CREATE_CANCELLED 拒绝新建(退出闸)。IPC 以 {ok:false} 返回该码;
@@ -239,6 +252,11 @@ describe('createUserTerminal — 共用创建流程', () => {
 
     expect(id).toBeNull();
     expect(mocks.notifyError).toHaveBeenCalledOnce();
+    // 无 code 的异常:正文是异常原文,不是兜底码 EXCEPTION
+    expect(mocks.notifyError).toHaveBeenCalledWith(
+      t('errors.terminal.create_failed', { reason: 'ipc down' }),
+      expect.objectContaining({ code: 'EXCEPTION' }),
+    );
     expect(mocks.setPendingFocus).not.toHaveBeenCalled();
   });
 

@@ -6,7 +6,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { editorModeButton, editorTab, openWorkspaceFile } from './helpers/editor';
+import {
+  EDITOR_DONT_SAVE,
+  EDITOR_SAVE_CHANGES_TITLE,
+  editorModeButton,
+  editorTab,
+  openWorkspaceFile,
+} from './helpers/editor';
 
 const SAVE_AS_BUTTON = /^(Save As…|另存为…|다른 이름으로 저장…)$/;
 const RETRY_BUTTON = /^(Retry|重试|다시 시도)$/;
@@ -107,6 +113,28 @@ test.describe('保存失败提示的按钮', () => {
     );
     expect(await dialogDefaults(electronApp)).toEqual([path.join(workspaceRoot, 'src/a.ts')]);
     await expect(editorTab(window, /^rescued\.ts/)).toBeVisible();
+  });
+
+  // 提示描述的情况不再成立 → 提示关闭(VSCode TextFileSaveErrorHandler onDidSave / onDidRevert),不留点了没反应的按钮
+  test('恢复目录后再 ⌘S 保存成功 → 提示消失', async ({ window, workspaceRoot }) => {
+    await failSave(window, workspaceRoot);
+    await mkdir(path.join(workspaceRoot, 'src'));
+    await window.locator('.cm-content').first().click();
+    await window.keyboard.press('ControlOrMeta+s');
+    const a = path.join(workspaceRoot, 'src/a.ts');
+    await expect.poll(() => (existsSync(a) ? readFile(a, 'utf8') : ''), { timeout: 10_000 }).toContain('// rescued');
+    await expect(window.locator('.toast').getByRole('button', { name: RETRY_BUTTON })).toHaveCount(0);
+  });
+
+  test('关闭 tab 选「不保存」→ 提示消失', async ({ window, workspaceRoot }) => {
+    await failSave(window, workspaceRoot);
+    await window.locator('.cm-content').first().click();
+    await window.keyboard.press('ControlOrMeta+w');
+    const modal = window.locator('.wm-modal-content');
+    await expect(modal.getByText(EDITOR_SAVE_CHANGES_TITLE)).toBeVisible({ timeout: 5_000 });
+    await modal.getByRole('button', { name: EDITOR_DONT_SAVE }).click();
+    await expect(editorTab(window, /^a\.ts/)).toHaveCount(0);
+    await expect(window.locator('.toast').getByRole('button', { name: SAVE_AS_BUTTON })).toHaveCount(0);
   });
 });
 

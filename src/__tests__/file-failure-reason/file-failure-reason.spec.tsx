@@ -42,7 +42,7 @@ vi.mock('../../lib/co-api', () => ({
   },
 }));
 vi.mock('../../notifications/notify', () => ({
-  notify: { warn: mocks.warn, error: mocks.error, info: vi.fn(), success: vi.fn() },
+  notify: { warn: mocks.warn, error: mocks.error, info: vi.fn(), success: vi.fn(), dismissKey: vi.fn() },
 }));
 
 beforeEach(() => {

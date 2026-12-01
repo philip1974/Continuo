@@ -52,7 +52,7 @@ vi.mock('../../lib/co-api', () => ({
 }));
 
 vi.mock('../../notifications/notify', () => ({
-  notify: { error: vi.fn(), warn: vi.fn() },
+  notify: { error: vi.fn(), warn: vi.fn(), dismissKey: vi.fn() },
 }));
 
 // perf E2:EditorPanel 内编辑引擎 lazy 加载 → render 后须等引擎模块解析、Suspense 重试完成再断言。

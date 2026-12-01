@@ -41,7 +41,7 @@ vi.mock('../../lib/co-api', () => ({
 }));
 vi.mock('../../notifications/notify', async (orig) => ({
   ...(await orig<object>()),
-  notify: { warn: vi.fn(), error: mocks.error, info: vi.fn(), success: vi.fn() },
+  notify: { warn: vi.fn(), error: mocks.error, info: vi.fn(), success: vi.fn(), dismissKey: vi.fn() },
 }));
 
 import { useEditorStore } from '../../stores/editor.store';

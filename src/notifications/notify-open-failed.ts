@@ -5,6 +5,7 @@ import { localizeErrorByCode } from '@/lib/localize-error';
 import { failureOf, type Failure } from '@/lib/failure-of';
 import { notify, type NotifyAction } from './notify';
 import { promptOpenWithEncoding } from '@/plugins/editor-encoding/store';
+import { useEditorStore } from '@/stores/editor.store';
 import { ERROR_CODES } from '../../electron/shared/error-codes';
 import type { TextEncodingId } from '../../electron/shared/text-encoding';
 
@@ -34,7 +35,7 @@ export function notifySaveFailed(
   /** 原因文案的插值参数(如磁盘冲突说明里的保存键 `{hotkey}`)。 */
   reasonParams?: Parameters<typeof localizeErrorByCode>[2],
 ): void {
-  const replace = filePath === undefined ? null : { replaceKey: saveFailureNotifyKey(filePath) };
+  const replace = filePath === undefined ? null : { replaceKey: trackSaveFailureNotice(filePath) };
   notify.error(
     t('common.label_detail', { label: `${t('editor.save_failed')} ${name}`, detail: saveFailureReason(failure, reasonParams) }),
     actions !== undefined && actions.length > 0 ? { code: failure.code, actions, ...replace } : { code: failure.code, ...replace },
@@ -47,6 +48,35 @@ export function notifySaveFailed(
  */
 export function saveFailureNotifyKey(filePath: string): string {
   return `editor.save-failed:${filePath}`;
+}
+
+// 显示过保存失败提示的文件(按 tab 路径)。提示描述的情况不再成立时关掉它(VSCode TextFileSaveErrorHandler 在 onDidSave /
+// onDidRevert 时 close 该文件的通知):之后保存成功 / 还原(editor-file-actions、save-as 调 dismissSaveFailureNotice)、
+// tab 关闭(含「不保存」关闭 —— VSCode 那是一次还原;Continuo 的「另存为… / 重试」按钮随 tab 关闭失效,不留点了没反应的按钮)。
+// 此前只在下一次失败时替换,保存成功后提示仍在、按钮无反应。BDD: src/__tests__/save-in-place/save-failure-notice.spec.tsx
+const shownSaveFailures = new Set<string>();
+let unsubClosedTabs: (() => void) | null = null;
+
+/** 记下该文件显示了保存失败提示(tab 关闭时关掉它),返回提示的 replaceKey。 */
+export function trackSaveFailureNotice(filePath: string): string {
+  shownSaveFailures.add(filePath);
+  unsubClosedTabs ??= useEditorStore.subscribe((s, prev) => {
+    if (s.tabs === prev.tabs) return;
+    for (const path of shownSaveFailures) {
+      if (!s.tabs.some((tab) => tab.filePath === path)) dismissSaveFailureNotice(path);
+    }
+  });
+  return saveFailureNotifyKey(filePath);
+}
+
+/** 关掉该文件的保存失败提示(没有则无操作)。 */
+export function dismissSaveFailureNotice(filePath: string): void {
+  if (!shownSaveFailures.delete(filePath)) return;
+  notify.dismissKey(saveFailureNotifyKey(filePath));
+  if (shownSaveFailures.size === 0) {
+    unsubClosedTabs?.();
+    unsubClosedTabs = null;
+  }
 }
 
 /**

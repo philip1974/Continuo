@@ -184,7 +184,7 @@ describe('window-workspace-roots-map: renderer terminal create failure feedback'
 
     await terminalCommand().fn();
 
-    // topic-19: setup 默认 locale=zh → t('errors.terminal.create_failed', {code}) = '无法新建终端：{code}'
+    // setup 默认 locale=zh → '无法新建终端：{reason}';未收录的 code 且无原文 → 原因回退 code(已收录的只显示本地化原因,见 create-user-terminal)
     expect(mocks.notify.error).toHaveBeenCalledWith(
       expect.stringContaining('OTHER_ERROR'),
       expect.objectContaining({ code: 'OTHER_ERROR' }),
