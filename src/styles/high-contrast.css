@@ -100,6 +100,19 @@
 :root:is(.hc-black, .hc-light) .cm-editor .cm-tooltip {
   border-color: var(--md-contrast-border);
 }
+/* Markdown 编辑模式(Crepe)浮层:斜杠菜单 / 选区工具条 / 链接气泡与输入框 / 代码块语言列表 / 表格列行按钮组 / 行内公式编辑框。
+ * HC 下 --wm-shadow-popover 为 none(widget.shadow hcDark / hcLight = null),Crepe 的 --crepe-shadow-* 跟随它,浮层底色又同
+ * 编辑区 → 无边界。Crepe 原本没有边框(button / input 还被 reset 成 border: none),这里给完整的 1px solid;画在带底色 / 圆角
+ * 的那一层(链接气泡 / 输入框是外层定位容器里的 .link-preview / .link-edit)。图片块 / 顶栏 / AI 特性未启用,不列。 */
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-slash-menu,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-toolbar,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-link-preview > .link-preview,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-link-edit > .link-edit,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-code-block .list-wrapper,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-table-block .cell-handle .button-group,
+:root:is(.hc-black, .hc-light) .milkdown .milkdown-latex-inline-edit {
+  border: 1px solid var(--md-contrast-border);
+}
 :root:is(.hc-black, .hc-light) .toast {
   border-width: 2px;
 }

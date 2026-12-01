@@ -7,6 +7,7 @@
 // - ko 引号用 “ ”(名称 / 占位符)与 ‘ ’(界面按钮 / 选项名),不用中日式「」。
 // - ko workspace 统一译「작업 영역」(VSCode 韩文语言包 606 处,「작업 공간」仅 3 处、无「워크스페이스」;此前三种译法混用)。
 import { describe, expect, it } from 'vitest';
+import { en } from '../../../electron/shared/i18n-locales/en';
 import { ko } from '../../../electron/shared/i18n-locales/ko';
 import { zh } from '../../../electron/shared/i18n-locales/zh';
 
@@ -20,6 +21,8 @@ const stripCode = (value: string): string => value.replace(/`[^`]*`/g, '').repla
 
 const ZH_RULES: ReadonlyArray<readonly [string, RegExp]> = [
   ['半角逗号 / 分号 / 问号 / 叹号紧邻汉字', new RegExp(`${CJK}[,;?!]|[,;?!] ?${CJK}`)],
+  // 问句一律全角「？」:句末紧跟英文 / 占位符(「打开不安全 Markdown?」)时上一条匹配不到
+  ['半角问号(问句用全角「？」)', /\?/],
   ['半角冒号紧跟汉字', new RegExp(`${CJK}:`)],
   ['含中文或紧跟汉字的半角括号', new RegExp(`${CJK} ?\\(|\\([^()]*${CJK}[^()]*\\)`)],
   ['弯引号(统一用「」)', /[“”]/],
@@ -75,6 +78,7 @@ describe('zh / ko 文案术语与标点', () => {
       paren: '回复(stop hook)',
       quote: '删除“{name}”吗',
       term: '与 Quick Open 冲突',
+      question: '打开 {name}?',
     };
     expect(violations(bad, ZH_RULES).map((v) => v.split(' ')[0])).toEqual([
       'comma',
@@ -82,6 +86,7 @@ describe('zh / ko 文案术语与标点', () => {
       'paren',
       'quote',
       'term',
+      'question',
     ]);
     expect(
       violations({ a: '워크스페이스를 여세요', b: '작업 공간 없음', c: '작업공간', ok: '작업 영역 신뢰' }, KO_RULES).map(
@@ -90,5 +95,79 @@ describe('zh / ko 文案术语与标点', () => {
     ).toEqual(['a', 'b', 'c']);
     // 代码段与占位符之间的半角标点不算
     expect(violations({ ok: '执行 `a(b, c)` 后，', ok2: '移动失败：{src}: {message}' }, ZH_RULES)).toEqual([]);
+  });
+});
+
+/**
+ * 同一英文原文按上下文刻意译法不同的(英文原文 → 理由)。新出现的同源异译默认是不一致,要么统一,要么写明理由加进来。
+ */
+const SAME_SOURCE_EXEMPT: Readonly<Record<'zh' | 'ko', Readonly<Record<string, string>>>> = {
+  zh: {
+    Reload: '菜单「重新加载」窗口 / 插件页按钮「重载」插件',
+    'Zoom In': '命令面板标题补「（缩放）」与字号缩放区分',
+    'Zoom Out': '同 Zoom In',
+    Find: '编辑器「查找」/ 终端搜索框占位「搜索」',
+    'Copy Line Up': '菜单「向上复制一行」/ 命令标题「向上复制行」(同 VSCode 中文语言包)',
+    'Copy Line Down': '同 Copy Line Up',
+    'Move Line Up': '同 Copy Line Up',
+    'Move Line Down': '同 Copy Line Up',
+    Off: '读屏支持三态里的「关」/ 开关类设置「关闭」',
+    Recent: '欢迎页分组标题「最近」/ 资源管理器空状态按钮「最近打开」',
+    Refresh: '资源管理器按钮名带对象 / 搜索命令',
+    Text: '斜杠菜单分组「文本」/ 条目「正文」',
+    Dismiss: '通知「关闭」/ 搜索结果右键「移除」',
+  },
+  ko: {
+    'Toggle Terminal': '菜单 / 命令标题(同 VSCode 韩文语言包)',
+    'Split Right': '菜单 / tab 右键菜单',
+    'Split Down': '同 Split Right',
+    Documentation: '帮助菜单「설명서」/ 命令标题「문서」',
+    verified: '断点已绑定「확인됨」/ 市场认证发布者「검증됨」',
+    Recent: '同 zh',
+    Refresh: '同 zh',
+    Text: '同 zh',
+    Dismiss: '同 zh',
+  },
+};
+
+/** 同一英文原文在该语言里出现多种译法的项(英文 → 各译法)。 */
+function sameSourceDivergence(
+  source: Record<string, string>,
+  target: Record<string, string>,
+  exempt: Readonly<Record<string, string>> = {},
+): Record<string, string[]> {
+  const bySource = new Map<string, Set<string>>();
+  for (const [key, text] of Object.entries(source)) {
+    const translated = target[key];
+    if (translated === undefined || Object.hasOwn(exempt, text)) continue;
+    let set = bySource.get(text);
+    if (!set) bySource.set(text, (set = new Set()));
+    set.add(translated);
+  }
+  return Object.fromEntries([...bySource].filter(([, set]) => set.size > 1).map(([text, set]) => [text, [...set]]));
+}
+
+describe('同一英文原文在同一语言里译法一致', () => {
+  it.each([
+    ['zh', zh],
+    ['ko', ko],
+  ] as const)('%s', (lang, catalog) => {
+    expect(sameSourceDivergence(en, catalog, SAME_SOURCE_EXEMPT[lang])).toEqual({});
+  });
+
+  it('白名单里的原文仍存在于 en catalog(删掉的文案不留死条目)', () => {
+    const sources = new Set<string>(Object.values(en));
+    for (const lang of ['zh', 'ko'] as const) {
+      for (const text of Object.keys(SAME_SOURCE_EXEMPT[lang])) expect(sources.has(text), `${lang}: ${text}`).toBe(true);
+    }
+  });
+
+  it('有鉴别力:同源异译被识别,同源同译 / 不同原文不算', () => {
+    expect(
+      sameSourceDivergence(
+        { a: 'Reset to default', b: 'Reset to default', c: 'Save', d: 'Save', e: 'Open' },
+        { a: '恢复默认', b: '重置默认', c: '保存', d: '保存', e: '保存' },
+      ),
+    ).toEqual({ 'Reset to default': ['恢复默认', '重置默认'] });
   });
 });

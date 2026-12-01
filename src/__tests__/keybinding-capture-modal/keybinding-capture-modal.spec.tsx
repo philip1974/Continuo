@@ -413,13 +413,13 @@ describe('KeybindingCaptureModal — 保存 / 重置', () => {
     expect(onSave).toHaveBeenCalledWith('');
   });
 
-  it('defaultHotkey 缺 + captured 未设 → 重置默认 disabled', () => {
+  it('defaultHotkey 缺 + captured 未设 → 恢复默认 disabled', () => {
     const props = defaultProps({ defaultHotkey: undefined });
     render(<KeybindingCaptureModal {...props} />);
-    expect(getButtons()['重置默认']!.disabled).toBe(true);
+    expect(getButtons()['恢复默认']!.disabled).toBe(true);
   });
 
-  it('defaultHotkey 存在 → 重置默认启用,点击调 onResetToDefault + onClose', () => {
+  it('defaultHotkey 存在 → 恢复默认启用,点击调 onResetToDefault + onClose', () => {
     const onResetToDefault = vi.fn();
     const onClose = vi.fn();
     const props = defaultProps({
@@ -428,7 +428,7 @@ describe('KeybindingCaptureModal — 保存 / 重置', () => {
       onClose,
     });
     render(<KeybindingCaptureModal {...props} />);
-    fireEvent.click(getButtons()['重置默认']!);
+    fireEvent.click(getButtons()['恢复默认']!);
     expect(onResetToDefault).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });

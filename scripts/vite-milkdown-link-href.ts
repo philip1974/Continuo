@@ -9,6 +9,9 @@ import type { Plugin } from 'vite';
 //    vbscript: / file: 清空,盘符路径、co: / vscode: / obsidian: 等自定义 scheme 原样保留)—— 只用于 DOM 渲染。
 // 2. components 的链接气泡:confirmEdit 不再 sanitize,存用户输入(trim 后)—— 地址是用户文件内容,不能因编辑器
 //    不认识或不让渲染就在确认编辑时抹掉;输入与原 href 相同时照上游走 no-op 分支。危险 scheme 的 DOM href 仍由 1 清空。
+//    气泡里的图标按钮(复制 / 编辑 / 删除链接、输入框的确认)是只带 SVG 的 <span>:补 role="button" 与 aria-label / title
+//    (文案由 MilkdownEditor 经 linkTooltipConfig 的 continuoButtonLabel 提供,三语;Icon 声明了 props,其余属性透传到 span)。
+//    见 src/__tests__/editor-milkdown-chrome-i18n/README.md。
 // 打开与否另由 resolveLink 白名单决定(拒绝 file: 等;Milkdown 内链接点击一律 preventDefault 后交给它,DOM href
 // 不会被直接导航)。见 src/__tests__/editor-markdown-link-href/README.md。
 // 3. 输入法组合(IME):链接气泡输入框与 Crepe 斜杠菜单(window 捕获阶段)的 keydown 不判组合 → zh / ko 用户组合中按
@@ -90,6 +93,12 @@ const TOOLTIP_CONFIRM_REWRITES: readonly Rewrite[] = [
     '气泡输入框 keydown 组合中交给输入法',
     /const onKeydown = \(e\) => \{\s*e\.stopPropagation\(\);/,
     'const onKeydown = (e) => {\n      e.stopPropagation();\n      if (e.isComposing || e.keyCode === 229) return;',
+  ],
+  [
+    '气泡图标按钮(复制 / 编辑 / 删除 / 确认):role=button + aria-label / title',
+    /class: "button (link-icon|link-edit-button|link-remove-button|confirm)",/g,
+    'class: "button $1", role: "button", "aria-label": config.value.continuoButtonLabel?.("$1"), title: config.value.continuoButtonLabel?.("$1"),',
+    4,
   ],
 ];
 

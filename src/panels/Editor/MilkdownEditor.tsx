@@ -81,6 +81,7 @@ import { EXTERNAL_DOC_META } from './milkdown-table-editing';
 import { imagePasteSchema, pasteHistoryBoundary, tableCellAlignmentSchema, tableHeaderAlignmentSchema } from './milkdown-paste';
 import { tableBlockConfig } from '@milkdown/kit/component/table-block';
 import { listItemBlockConfig } from '@milkdown/kit/component/list-item-block';
+import { linkTooltipConfig } from '@milkdown/kit/component/link-tooltip';
 import {
   escapeRegExp,
   forgetMarkdownFindSession,
@@ -169,6 +170,19 @@ function contentLangAttr(): { lang?: string } {
 
 function tableButtonLabel(type: string): string | undefined {
   const key = TABLE_BUTTON_LABELS[type];
+  return key ? t(key) : undefined;
+}
+
+/** 链接气泡 / 输入框图标按钮的可访问名称(按上游的按钮 class 名)。 */
+const LINK_BUTTON_LABELS: Readonly<Record<string, TranslationKey>> = {
+  'link-icon': 'panels.editor.md.link.copy',
+  'link-edit-button': 'panels.editor.md.link.edit',
+  'link-remove-button': 'panels.editor.md.link.remove',
+  confirm: 'panels.editor.md.link.confirm',
+};
+
+function linkButtonLabel(type: string): string | undefined {
+  const key = LINK_BUTTON_LABELS[type];
   return key ? t(key) : undefined;
 }
 
@@ -530,10 +544,11 @@ function CrepeEditor({
     // 粘贴 HTML 表格:没有对齐的列不写成 `:-`(第七十二轮审计 B10)。BDD: src/__tests__/milkdown-table-editing/
     crepe.editor.use(tableCellAlignmentSchema);
     crepe.editor.use(tableHeaderAlignmentSchema);
-    // 表格句柄 / 按钮与任务勾选框的可访问名称(构建期补丁读这两个配置项,见 scripts/vite-milkdown-link-href)。BDD 同上、
-    // src/__tests__/milkdown-list-keys/
+    // 表格句柄 / 按钮、任务勾选框与链接气泡图标按钮的可访问名称(构建期补丁读这些配置项,见 scripts/vite-milkdown-link-href)。
+    // BDD 同上、src/__tests__/milkdown-list-keys/、src/__tests__/editor-milkdown-chrome-i18n/
     crepe.editor.config((ctx) => {
       ctx.update(tableBlockConfig.key, (prev) => ({ ...prev, continuoButtonLabel: tableButtonLabel }));
+      ctx.update(linkTooltipConfig.key, (prev) => ({ ...prev, continuoButtonLabel: linkButtonLabel }));
       ctx.update(listItemBlockConfig.key, (prev) => ({ ...prev, continuoTaskLabel: () => t('panels.editor.md.task.done') }));
     });
 

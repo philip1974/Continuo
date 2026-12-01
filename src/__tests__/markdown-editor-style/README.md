@@ -17,6 +17,8 @@
 - 代码块工具条键盘可见(WCAG 2.4.7):Crepe 的语言按钮 / 复制按钮只在 :hover 时显示;代码块内有焦点或按钮键盘聚焦(:focus-visible)
   时同样显示,按钮键盘聚焦画 `--md-focus-ring` 焦点环。只读 Preview 不能改语言,不显示语言按钮(Tab 不再停在看不见、无作用的按钮上),
   复制按钮保留。
+- 小号次要文字(斜杠菜单分组标题 h6、代码块预览标签如 mermaid「预览」)用 `--md-on-surface-variant`,不用 Crepe 的 on-surface 混 40%
+  透明(亮色 4.27:1、高对比度浅色 4.03:1,< 4.5):四主题对 surface-container-low / container / container-high 文本 ≥ 4.5,高对比度 ≥ 7。
 - 列表序号 / 圆点 / 勾选框盒高度与行高按段落同一公式(1.5em 行高 + 上下 4px)随字号计算,任意字号下与首行文字对齐(Crepe 固定 32px 只在 16px 时对齐)。
 
 ## Modules
@@ -31,7 +33,7 @@
 
 | File | 覆盖 |
 |---|---|
-| `milkdown-style-override.spec.ts` | 覆写 CSS 的声明契约(变量接 token、字号继承、内边距 clamp / 手柄下限、表格 auto 布局、列表序号盒随字号) |
+| `milkdown-style-override.spec.ts` | 覆写 CSS 的声明契约(变量接 token、字号继承、内边距 clamp / 手柄下限、表格 auto 布局、列表序号盒随字号、小号次要文字四主题对比度) |
 | `floating-viewport-clamp.spec.tsx` | 斜杠菜单夹回视口中间件(放得下不动 / 右越界左移 / 超宽贴左)、接入 BlockEdit.slashMenu、浮层 max-width 兜底 |
 | `wrapper-font-size-var.spec.tsx` | 外层容器同时写入字号与 `--crepe-base-font-size` |
 | `tests/e2e/markdown-editor-style.spec.ts` | 真实 Electron 计算样式:字体、字号随设置(含代码块占位层)、窄宽内边距与块手柄位置、表头不断词、有序列表序号与首行文字同一行(10 / 28px) |

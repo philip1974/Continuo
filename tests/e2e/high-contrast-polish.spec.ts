@@ -5,6 +5,7 @@
 //   4. dock tab 键盘焦点 2px、无内层重复轮廓
 //   5. 光标在调试执行行上:执行行淡底仍在
 //   6. dock 拖放落点高亮:2px dashed contrastActiveBorder 内嵌轮廓;HC 深不铺底、HC 浅 #0F4A85 50%
+//   7. Markdown 编辑模式浮层 1px contrastBorder;链接气泡图标按钮有名称;斜杠菜单分组标题不透明次要文字色
 // 截图放 HC_SHOTS_DIR(未设置则不截)。
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -256,6 +257,66 @@ test('HC:授权弹窗「拒绝」画 contrastBorder;光标在调试执行行上�
   expect(await css(exec, 'background-color')).toBe(execBg);
   expect(execBg).not.toBe('rgba(0, 0, 0, 0)');
   await shot(win.locator('.cm-editor').first(), 'hc-exec-line-cursor');
+});
+
+test('HC:Markdown 编辑模式浮层(选区工具条 / 链接气泡 / 斜杠菜单 / 代码块语言列表)画 1px contrastBorder;链接气泡图标按钮有名称', async () => {
+  test.setTimeout(90_000);
+  const doc = ['# T', '', 'plain words here', '', '[site](https://e.test/)', '', '```ts', 'const a = 1;', '```', ''].join('\n');
+  const { win } = await launchHc({ 'f.md': doc });
+  await openTreeItem(win, /^f\.md$/);
+  await win.locator('.wm-segmented-option').filter({ hasText: EDITOR_MODE_EDIT }).first().click();
+  const md = win.locator('.milkdown');
+  const pm = md.locator('.ProseMirror');
+  await expect(pm.locator('a', { hasText: 'site' })).toBeVisible({ timeout: 15_000 });
+  const border = async (el: Locator, color: string): Promise<void> => {
+    await expect(el).toBeVisible({ timeout: 5_000 });
+    expect(await css(el, 'border-top-style')).toBe('solid');
+    expect(await css(el, 'border-top-width')).toBe('1px');
+    expect(await css(el, 'border-top-color')).toBe(color);
+    expect(await css(el, 'border-bottom-color')).toBe(color);
+  };
+
+  // 选区工具条
+  await pm.locator('p', { hasText: 'plain words' }).dblclick();
+  await border(md.locator('.milkdown-toolbar[data-show="true"]'), CONTRAST_BORDER);
+  await shot(md, 'hc-md-toolbar');
+
+  // 链接预览气泡(悬停链接;只在编辑器有焦点时响应)+ 图标按钮名称
+  await pm.locator('h1').click();
+  await pm.locator('a', { hasText: 'site' }).hover();
+  const preview = md.locator('.milkdown-link-preview[data-show="true"] > .link-preview');
+  await border(preview, CONTRAST_BORDER);
+  for (const sel of ['.link-icon', '.link-edit-button', '.link-remove-button']) {
+    const btn = preview.locator(sel);
+    await expect(btn, sel).toHaveAttribute('role', 'button');
+    const name = await btn.getAttribute('aria-label');
+    expect(name, sel).toBeTruthy();
+    await expect(btn, sel).toHaveAttribute('title', name!);
+  }
+  await expect(preview.getByRole('button', { name: /^(Copy link|复制链接|링크 복사)$/ })).toHaveCount(1);
+  await shot(preview, 'hc-md-link-preview');
+
+  // 斜杠菜单(新空段落输入 /);分组标题不透明次要文字色
+  await pm.locator('p', { hasText: 'plain words' }).click();
+  await win.keyboard.press('End');
+  await win.keyboard.press('Enter');
+  await win.keyboard.type('/');
+  const slash = md.locator('.milkdown-slash-menu[data-show="true"]');
+  await border(slash, CONTRAST_BORDER);
+  expect(await css(slash.locator('.menu-group h6').first(), 'color')).toBe('rgb(230, 230, 230)');
+  await shot(slash, 'hc-dark-md-slash');
+  // 换到 HC 浅:边框跟随 contrastBorder #0F4A85
+  await win.evaluate(() => globalThis.__continuoTest!.setSettingValue('general.theme', 'hcLight'));
+  await expect.poll(() => win.evaluate(() => document.documentElement.classList.contains('hc-light'))).toBe(true);
+  await border(slash, 'rgb(15, 74, 133)');
+  await shot(slash, 'hc-light-md-slash');
+  await win.keyboard.press('Escape');
+
+  // 代码块语言选择列表
+  await md.locator('.cm-editor .cm-line').first().click();
+  await md.locator('.milkdown-code-block .language-button').first().click();
+  await border(md.locator('.milkdown-code-block .list-wrapper').first(), 'rgb(15, 74, 133)');
+  await shot(md, 'hc-light-md-langpicker');
 });
 
 test('HC:dock 拖放落点高亮画 2px dashed contrastActiveBorder;HC 深不铺底、HC 浅 #0F4A85 50%', async () => {

@@ -152,6 +152,13 @@
   overflow-x: auto;
 }
 
+/* 小号次要文字:斜杠菜单分组标题(h6)与代码块预览标签(mermaid「预览」)。Crepe 用 on-surface 混 40% 透明,亮色只有 4.27:1、
+ * 高对比度浅色 4.03:1(< 4.5)→ 用次要文字 token(四主题对浮层 / 代码块底 ≥ 7:1)。选择器同 Crepe 编译后的特异性,后加载取胜。 */
+.milkdown .milkdown-slash-menu .menu-groups .menu-group h6,
+.milkdown .milkdown-code-block .preview-panel .preview-label {
+  color: var(--md-on-surface-variant);
+}
+
 /* 代码块工具条(语言按钮 / 复制)键盘可见(WCAG 2.4.7;BDD: src/__tests__/markdown-editor-style/)。Crepe 只在 :hover 时
  * opacity 1,Tab 到时按钮看不见、也没有焦点轮廓。代码块内有焦点(光标在代码里 / 按钮获焦)或按钮键盘聚焦时显示,
  * 焦点环同全局 focus-ring(theme.css base 层被 Crepe 未分层样式盖过,这里显式给)。

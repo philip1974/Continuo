@@ -76,6 +76,11 @@
   `role="toolbar"` 里画(那里它是次要动作按钮「取消 / 不保存 / 拒绝 / 放弃我的更改」,VSCode `button.secondaryBorder` =
   contrastBorder);列表项 / 标题栏式的 ghost(Welcome 动作、最近文件夹、Outline 标题、调用栈卡片)对应 VSCode 列表项 / 链接,
   只有悬停 / 焦点轮廓;纯图标按钮(`.wm-icon-button`,VSCode toolbar action)只有 `toolbar.hoverOutline`
+- Markdown 编辑模式(Crepe)浮层:斜杠菜单、选区工具条、链接预览气泡 / 链接输入框(画在内层 `.link-preview` / `.link-edit`)、
+  代码块语言选择列表(`.list-wrapper`)、表格列 / 行按钮组(`.cell-handle .button-group`)、行内公式编辑框
+  (`.milkdown-latex-inline-edit`):`1px solid --md-contrast-border`(VSCode `editorWidget.border` / `menu.border` = contrastBorder)。
+  HC 下 `--wm-shadow-popover: none`(`widget.shadow` = null),Crepe 的 `--crepe-shadow-*` 跟随它,浮层底色又同编辑区,原本无任何边界。
+  图片块 / 顶栏 / AI 特性未启用,不列
 - 链接下划线(`a[href]`、Milkdown 正文链接)
 - CodeMirror:当前行无底色、`--md-contrast-active-border` 边框(代码编辑器失焦也画:VSCode
   `editor.renderLineHighlightOnlyWhenFocus` 默认 false;Milkdown 内嵌代码块只在可编辑且该代码块获焦时画,只读预览不画 ——

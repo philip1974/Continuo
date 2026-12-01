@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { contrastRatio } from '../_helpers/contrast';
 
 const css = readFileSync(join(process.cwd(), 'src/styles/milkdown-font-override.css'), 'utf-8').replace(
   /\/\*[\s\S]*?\*\//g,
@@ -101,5 +102,41 @@ describe('Milkdown 样式覆写', () => {
         expect(blocksWith(sel), sel).toMatch(/outline:\s*1px solid var\(--md-focus-ring\)/);
       }
     });
+  });
+});
+
+// Crepe 的斜杠菜单分组标题 / 代码块预览标签用 on-surface 混 40% 透明:亮色 4.27:1、高对比度浅色 4.03:1(< 4.5)。
+describe('小号次要文字对比度(斜杠菜单分组标题、代码块预览标签)', () => {
+  const TOKENS = readFileSync(join(process.cwd(), 'src/styles/design-tokens.css'), 'utf-8');
+  const palette = (selector: string): Record<string, string> => {
+    const body = TOKENS.match(new RegExp(`(?:^|\\n)${selector.replace('.', '\\.')}\\s*\\{([\\s\\S]*?)\\n\\}`))?.[1] ?? '';
+    return Object.fromEntries([...body.matchAll(/(--md-[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
+  };
+  // 文本 ≥ 4.5;高对比度主题按 README 目标 ≥ 7(high-contrast-theme「3. 色板」)
+  const THEMES = [
+    [':root', 4.5],
+    ['.dark', 4.5],
+    ['.hc-black', 7],
+    ['.hc-light', 7],
+  ] as const;
+  // 斜杠菜单底 = --crepe-color-surface(surface-container);代码块底同;另查 low / high 两级(浮层或代码块所在层不同时)
+  const BACKGROUNDS = ['surface-container-low', 'surface-container', 'surface-container-high'];
+
+  it.each([
+    '.milkdown .milkdown-slash-menu .menu-groups .menu-group h6',
+    '.milkdown .milkdown-code-block .preview-panel .preview-label',
+  ])('%s:不透明语义 token,四主题达标', (sel) => {
+    const bodies = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter((m) => m[1]!.split(',').map((x) => x.trim()).includes(sel))
+      .map((m) => m[2]!)
+      .join('\n');
+    const color = /(?:^|[\s;])color:\s*var\((--md-[a-z0-9-]+)\)/.exec(bodies)?.[1];
+    expect(color, `${sel} 缺少 color: var(--md-*) 覆写`).toBeDefined();
+    for (const [theme, min] of THEMES) {
+      const p = palette(theme);
+      for (const bg of BACKGROUNDS) {
+        expect(contrastRatio(p[color!]!, p[`--md-${bg}`]!), `${theme} ${color} on ${bg}`).toBeGreaterThanOrEqual(min);
+      }
+    }
   });
 });

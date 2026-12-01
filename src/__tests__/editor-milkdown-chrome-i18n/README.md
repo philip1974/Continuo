@@ -7,6 +7,10 @@ Markdown Edit 模式(Milkdown / Crepe)里的浮层文案随应用语言(en / zh 
 - 斜杠菜单(BlockEdit):分组名(文本 / 列表 / 高级)与条目名(正文、一至六级标题、引用、分隔线、无序 / 有序 / 任务列表、代码块、表格)取自 catalog `panels.editor.md.slash.*`。
 - 选区浮动工具条(Toolbar):粗体 / 斜体 / 删除线 / 行内代码 / 链接的按钮名(`title` 与 `aria-label`)取自 `panels.editor.md.toolbar.*`。
 - 链接输入框(LinkTooltip)占位符取自 `panels.editor.md.link.placeholder`。
+- 链接预览气泡的图标按钮(复制 / 编辑 / 删除链接)与链接输入框的确认按钮:`role="button"`,`aria-label` 与悬停提示 `title`
+  取自 `panels.editor.md.link.{copy,edit,remove,confirm}`(BDD `link-tooltip-button-names.spec.tsx`,真实 Crepe)。Crepe 原样是
+  只带 SVG 的 `<span>`、没有任何名称,且无配置项 → 构建期补丁 `scripts/vite-milkdown-link-href.ts` 给这四个 Icon 补属性,文案经
+  `linkTooltipConfig` 的 `continuoButtonLabel` 提供(同表格按钮的做法)。规范只读名称,不点「复制」(会写剪贴板)。
 - zh / ko 下上述各项都不是 Crepe 的英文默认值。
 - 切换应用语言后编辑器以当前内容重挂(`MilkdownProvider` 以 locale 为 key),浮层文案换成新语言。不能就地换文案:Crepe 7.23 没有
   运行时更新 `featureConfigs` 的接口(工具条 / 斜杠菜单的 Vue computed 不追踪普通 config 对象,代码块工具条文案在节点视图创建时读取)。
@@ -21,7 +25,9 @@ Markdown Edit 模式(Milkdown / Crepe)里的浮层文案随应用语言(en / zh 
 
 | File | Role |
 |---|---|
-| `src/panels/Editor/MilkdownEditor.tsx` | `featureConfigs` 把 BlockEdit / Toolbar / LinkTooltip 文案接到 catalog |
+| `src/panels/Editor/MilkdownEditor.tsx` | `featureConfigs` 把 BlockEdit / Toolbar / LinkTooltip 文案接到 catalog;`linkTooltipConfig.continuoButtonLabel` 给气泡图标按钮名 |
+| `scripts/vite-milkdown-link-href.ts` | 构建期补丁:链接气泡 / 输入框图标按钮补 `role` / `aria-label` / `title` |
 | `electron/shared/i18n-locales/{en,zh,ko}.ts` | `panels.editor.md.*` 三语文案 |
 | `milkdown-chrome-i18n.spec.tsx` | 每个 locale 下各项 = catalog 值且非英文默认;切换语言重挂 |
+| `link-tooltip-button-names.spec.tsx` | 真实 Crepe(milkdown-patched project):三语下预览气泡三个图标按钮与输入框确认按钮的 role / 名称 / title;补丁锚点 |
 | `milkdown-relocale-state.spec.tsx` | 真实 Crepe:切换语言重挂后选区 / 焦点还原、查找条不重挂、当前匹配不变 |

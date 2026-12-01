@@ -113,7 +113,7 @@ describe('非权限类失败(卷不支持废纸篓等)', () => {
     await deleteRow('/work/a.txt');
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain('无法将「a.txt」移到废纸篓。是否改为永久删除？');
-    expect(dialog.textContent).toContain('此操作不可撤销');
+    expect(dialog.textContent).toContain('此操作不可逆');
     const confirm = within(dialog).getByRole('button', { name: '永久删除' });
     const cancel = within(dialog).getByRole('button', { name: '取消' });
     await waitFor(() => expect(document.activeElement).toBe(cancel));

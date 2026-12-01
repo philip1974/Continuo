@@ -3,7 +3,7 @@
 行为契约:**用户改某 command 的 hotkey:监听 keydown,把组合编成 'mod+shift+x' 形式呈现;
 Backspace=unbind('');无修饰 Enter=保存已录组合;其它键 → 完整组合。Esc 由 Modal 自身处理 onClose。
 保存按钮在 captured!==null 时启用,点击 → onSave + onClose。
-重置默认仅在有 defaultHotkey 或已 captured='' 时启用,点击 → onResetToDefault + onClose。
+恢复默认仅在有 defaultHotkey 或已 captured='' 时启用,点击 → onResetToDefault + onClose。
 冲突检测:captured 非空时扫描其它命令 effective hotkey 命中 → 显示警告(不阻止保存)。**
 
 ## 模块
@@ -68,7 +68,7 @@ Backspace=unbind('');无修饰 Enter=保存已录组合;其它键 → 完整组�
 - captured 命中保留键 → disabled
 - 否则 → onSave(captured) + onClose
 
-### 重置默认
+### 恢复默认
 
 - defaultHotkey 缺 + captured!=='' → disabled
 - 否则 → onResetToDefault() + onClose

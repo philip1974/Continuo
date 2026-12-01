@@ -107,6 +107,23 @@ describe('HC:实心填充状态下的选中 / 悬停轮廓画在外侧(contrastA
   });
 });
 
+describe('HC:Markdown 编辑模式(Crepe)浮层画 contrastBorder(VSCode editorWidget.border / menu.border)', () => {
+  // HC 下 --wm-shadow-popover: none(widget.shadow = null),浮层底色同编辑区,只能靠边框与正文区分。
+  // 边框画在带底色 / 圆角的那一层(链接气泡 / 输入框是外层定位容器里的 .link-preview / .link-edit)。
+  const FLOATS = [
+    '.milkdown .milkdown-slash-menu',
+    '.milkdown .milkdown-toolbar',
+    '.milkdown .milkdown-link-preview > .link-preview',
+    '.milkdown .milkdown-link-edit > .link-edit',
+    '.milkdown .milkdown-code-block .list-wrapper',
+    '.milkdown .milkdown-table-block .cell-handle .button-group',
+    '.milkdown .milkdown-latex-inline-edit',
+  ];
+  it.each(FLOATS)('%s:1px solid --md-contrast-border', (sel) => {
+    expect(bodyOf(sel)).toMatch(/border: 1px solid var\(--md-contrast-border\)/);
+  });
+});
+
 describe('HC:dock tab 键盘焦点', () => {
   it('::after 焦点框 2px,内层 role=tab 的选中轮廓让位(不叠双层)', () => {
     expect(bodyOf('.dockview-theme-abyss .dv-tab:has(:focus-visible)::after')).toMatch(/outline-width: 2px !important/);

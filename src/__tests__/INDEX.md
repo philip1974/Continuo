@@ -836,6 +836,7 @@
 
 ## [editor-milkdown-chrome-i18n](./editor-milkdown-chrome-i18n/README.md)
 
+- [`link-tooltip-button-names.spec.tsx`](./editor-milkdown-chrome-i18n/link-tooltip-button-names.spec.tsx)
 - [`milkdown-chrome-i18n.spec.tsx`](./editor-milkdown-chrome-i18n/milkdown-chrome-i18n.spec.tsx)
 - [`milkdown-relocale-state.spec.tsx`](./editor-milkdown-chrome-i18n/milkdown-relocale-state.spec.tsx)
 
