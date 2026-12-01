@@ -966,6 +966,8 @@ export const en = {
   'keybindings.modal.hint_default': '; default {hotkey}',
   'keybindings.modal.conflict_title': 'This combination is already bound to other commands',
   'keybindings.modal.conflict_advice_override': 'After saving, this command responds to the combination (your keybindings take precedence over defaults); the commands above no longer do.',
+  'keybindings.modal.conflict_advice_reset': 'Saving restores the default: this command responds to the combination (it was registered first); the commands above no longer do.',
+  'keybindings.modal.conflict_advice_unchanged': 'This command already responds to the combination, so saving changes nothing; the commands above do not respond to it.',
   'keybindings.modal.conflict_advice_still_other': 'You also set this combination for “{command}”, which takes precedence — it will keep responding after saving. Unbind it there first.',
   'keybindings.modal.conflict_advice_still_other_default': '“{command}” was registered earlier with this combination as its default — it will keep responding after saving. Unbind it there first.',
   'keybindings.modal.conflict_show_same': 'Show commands using this combination in the list',

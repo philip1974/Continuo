@@ -930,14 +930,16 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     expect(selectShadowedBindings(coApp.commands.getAll(), 'other', useKeybindingsStore.getState().overrides).has('a')).toBe(false);
   });
 
-  it('有覆盖时录回默认键、另一命令的同键默认绑定注册在后 → 删覆盖(恢复默认后本命令仍胜出);弹窗预测本命令响应', () => {
+  it('有覆盖时录回默认键、另一命令的同键默认绑定注册在后 → 删覆盖(恢复默认后本命令仍胜出);弹窗按恢复默认给理由(先注册,不是用户设置优先)', () => {
     coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
     coApp.commands.register({ id: 'b', title: 'B', hotkey: 'mod+a', fn: vi.fn() });
     useKeybindingsStore.setState({ overrides: { a: 'mod+x' } });
     const { container } = render(<KeybindingsTabContent />);
     fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
     pressInModal({ key: 'a', ctrlKey: true });
-    expect(document.querySelector('.wm-modal-content')!.textContent).toContain('保存后由本命令响应');
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('保存后恢复默认，由本命令响应此快捷键（本命令先注册），上述命令不再响应它。');
+    expect(text).not.toContain('用户设置的快捷键优先于默认');
     clickModalSave();
     expect(useKeybindingsStore.getState().overrides).toEqual({});
     expect(selectShadowedBindings(coApp.commands.getAll(), 'other', {}).has('a')).toBe(false);
@@ -955,6 +957,20 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     clickModalSave();
     expect(useKeybindingsStore.getState().overrides).toEqual({});
     expect(selectShadowedBindings(coApp.commands.getAll(), 'other', {}).get('a')?.id).toBe('b');
+  });
+
+  it('录到当前生效键(不写)且本命令本来就响应它 → 弹窗说明本命令已在响应、保存不作更改,不说上述命令「不再」响应', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
+    coApp.commands.register({ id: 'b', title: 'B', hotkey: 'mod+a', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'a', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('此快捷键已由本命令响应，保存不作更改；上述命令不响应它。');
+    expect(text).not.toContain('不再响应');
+    clickModalSave();
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+    expect(selectShadowedBindings(coApp.commands.getAll(), 'other', {}).get('b')?.id).toBe('a');
   });
 
   it('无默认键的命令:未绑定时 Backspace 保存 → 不写;已加覆盖后 Backspace 保存 → 删覆盖', () => {

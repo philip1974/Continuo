@@ -175,23 +175,30 @@ export function hotkeyEditOf(
 }
 
 /**
- * 保存 captured 后仍压过本命令、实际响应该键的命令(用户绑定优先于默认、同层先注册者优先 —— 与分发同一判定);
- * 本命令会胜出 → null。按保存实际走的分支(hotkeyEditOf:恢复默认 / 不写 / 写覆盖)预测,不总按写覆盖口径。
+ * 保存 captured 实际走的分支(hotkeyEditOf:恢复默认 / 不写 / 写覆盖),以及保存后仍压过本命令、实际响应该键的命令
+ *(用户绑定优先于默认、同层先注册者优先 —— 与分发同一判定;本命令会胜出 → null)。不总按写覆盖口径预测。
  */
-export function selectWinnerAfterSave(
+export function selectSaveOutcome(
   allCommands: readonly CommandSpec[],
   commandId: string,
   captured: string,
   overrides: Readonly<Record<string, string>>,
-): CommandSpec | null {
+): { readonly edit: HotkeyEdit; readonly winner: CommandSpec | null } {
   const cmd = allCommands.find((c) => c.id === commandId);
   const edit = cmd ? hotkeyEditOf(cmd, captured, overrides, PLATFORM, allCommands) : 'set';
-  return (
+  const winner =
     selectShadowedBindings(allCommands, PLATFORM, overridesAfterHotkeyEdit(edit, commandId, captured, overrides)).get(
       commandId,
-    ) ?? null
-  );
+    ) ?? null;
+  return { edit, winner };
 }
+
+/** 本命令保存后胜出时的冲突说明:写覆盖 → 用户设置优先;恢复默认 → 本命令先注册;不写 → 本来就由本命令响应。 */
+const SELF_WINS_ADVICE_KEYS: Readonly<Record<HotkeyEdit, string>> = {
+  set: 'keybindings.modal.conflict_advice_override',
+  reset: 'keybindings.modal.conflict_advice_reset',
+  none: 'keybindings.modal.conflict_advice_unchanged',
+};
 
 export type { ReservedPickerHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
 
@@ -336,14 +343,15 @@ function KeybindingCaptureModalBody({
   }, [captured, allCommands, commandId, overrides]);
 
   const reserved = useMemo(() => selectReservedPickerHotkey(captured), [captured]);
-  // 有冲突时:保存后实际响应该键的命令(本命令胜出 → null),决定冲突说明文案。
-  const winnerAfterSave = useMemo(
+  // 有冲突时:保存走的分支与保存后实际响应该键的命令(本命令胜出 → null),决定冲突说明文案。
+  const saveOutcome = useMemo(
     () =>
       captured && conflicts.length > 0
-        ? selectWinnerAfterSave(allCommands, commandId, captured, overrides)
+        ? selectSaveOutcome(allCommands, commandId, captured, overrides)
         : null,
     [captured, conflicts, allCommands, commandId, overrides],
   );
+  const winnerAfterSave = saveOutcome?.winner ?? null;
 
   // 保留键(保存被禁用)与冲突(会让出 / 抢走别的命令的键)时 Enter 不保存 —— 冲突须用户看过警告后显式点「保存」(提示行同步改写)。
   acceptFromEnterRef.current = () => {
@@ -460,7 +468,8 @@ function KeybindingCaptureModalBody({
             ))}
           </ul>
           <div className="mt-1 text-warning/80">
-            {/* 胜出方有用户绑定 → 「也是你设置的且优先」;只是先注册的默认绑定(录到当前生效键、不写覆盖时)→ 「先注册」 */}
+            {/* 胜出方有用户绑定 → 「也是你设置的且优先」;只是先注册的默认绑定(录到当前生效键、不写覆盖时)→ 「先注册」;
+                本命令胜出 → 按保存分支给理由(SELF_WINS_ADVICE_KEYS) */}
             {winnerAfterSave
               ? t(
                   Object.hasOwn(overrides, winnerAfterSave.id)
@@ -468,7 +477,7 @@ function KeybindingCaptureModalBody({
                     : 'keybindings.modal.conflict_advice_still_other_default',
                   { command: tk(winnerAfterSave.titleKey, winnerAfterSave.title) },
                 )
-              : t('keybindings.modal.conflict_advice_override')}
+              : t(SELF_WINS_ADVICE_KEYS[saveOutcome?.edit ?? 'set'])}
           </div>
         </div>
       )}

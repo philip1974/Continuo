@@ -59,10 +59,13 @@ const OPS = { scroll: 20, cursor: 200, type: 100 } as const;
 // 每次操作多出的耗时:滚动一步(两帧)< 8ms、移动光标 / 输入一次 < 3ms(远小于一帧 16ms,按住方向键 / 连续输入不掉帧)
 const BUDGET = { scroll: 8, cursor: 3, type: 3 } as const;
 const KEYS = ['scroll', 'cursor', 'type'] as const;
-// 先测 2 轮;有一项超预算再补测,最多 5 轮。高负载下单次测量可整体偏移数百 ms(第 124 轮批内见过 min.js 输入
-// on=2679ms / off=2139ms,即 5.4ms/次;同文件单独重跑三次为 −3.0~−0.4ms/次),只测两轮取最小值会把这种偶发偏移当成回归。
-const MIN_ROUNDS = 2;
-const MAX_ROUNDS = 5;
+// 先测 3 轮;有一项差值中位数未明显低于预算(≥ 预算一半,含超预算与接近预算两侧)就每次补 2 轮,最多 7 轮(轮数保持奇数,
+// 中位数是实测的某一轮)。高负载下单次测量可整体偏移数百 ms(第 124 轮批内见过 min.js 输入 on=2679ms / off=2139ms,
+// 即 5.4ms/次;同文件单独重跑三次为 −3.0~−0.4ms/次):单轮 on 变慢不会判失败;单轮 off 变慢也不会把真实回归拉到预算内
+//(2 轮时中位数即平均,一轮 off 慢 8ms/次就能把 4ms/次的回归抵成 0)。n 轮中位数容得下 (n−1)/2 轮任一方向的偶发偏移。
+const MIN_ROUNDS = 3;
+const MAX_ROUNDS = 7;
+const DECIDED_BELOW = 0.5;
 
 function median(xs: readonly number[]): number {
   const s = [...xs].sort((a, b) => a - b);
@@ -72,7 +75,7 @@ function median(xs: readonly number[]): number {
 
 /**
  * 打开 file,在同一视图里交替把设置 id 设成 on / off 成对测量(先预热一轮),按每轮 on − off 的差值取中位数,
- * 比较每次操作多出的耗时(同一轮里 on / off 相邻,负载缓慢漂移在差值里抵消;中位数不受单轮尖峰影响)。
+ * 比较每次操作多出的耗时(同一轮里 on / off 相邻,负载缓慢漂移在差值里抵消;奇数轮中位数不受少数轮 on 或 off 一侧尖峰影响)。
  * 鉴别力:预算不变;真实回归(如每次输入都重扫整行)在每一轮都超出预算,补测后中位数仍超出,照样失败。
  * 结果打到日志与用例注释。
  */
@@ -95,12 +98,15 @@ export async function compareSettingCost(
   const on: Timing[] = [];
   const off: Timing[] = [];
   const extraPerOp = (k: keyof Timing) => median(on.map((x, i) => x[k] - off[i]![k])) / OPS[k];
-  const withinBudget = () => KEYS.every((k) => extraPerOp(k) < BUDGET[k]);
-  while (on.length < MAX_ROUNDS && (on.length < MIN_ROUNDS || !withinBudget())) {
-    await set(onValue);
-    on.push(await measure(window, horizontal));
-    await set(offValue);
-    off.push(await measure(window, horizontal));
+  const clearlyWithinBudget = () => KEYS.every((k) => extraPerOp(k) < BUDGET[k] * DECIDED_BELOW);
+  while (on.length < MIN_ROUNDS || (on.length < MAX_ROUNDS && !clearlyWithinBudget())) {
+    const batch = on.length < MIN_ROUNDS ? MIN_ROUNDS : 2;
+    for (let i = 0; i < batch; i++) {
+      await set(onValue);
+      on.push(await measure(window, horizontal));
+      await set(offValue);
+      off.push(await measure(window, horizontal));
+    }
   }
   const med = (xs: Timing[], k: keyof Timing) => median(xs.map((x) => x[k]));
   const report = KEYS.map(
