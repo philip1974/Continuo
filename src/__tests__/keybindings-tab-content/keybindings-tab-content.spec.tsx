@@ -14,6 +14,7 @@ import {
 import { coApp } from '../../plugins/co-app';
 import { CommandRegistry } from '../../plugins/registries/CommandRegistry';
 import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store';
+import { selectShadowedBindings } from '../../plugins/command-palette/useCommandHotkeys';
 
 beforeEach(() => {
   (coApp as { commands: CommandRegistry }).commands = new CommandRegistry();
@@ -908,6 +909,52 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
       Array.from(document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button')).find((b) => b.textContent === '保存')!,
     );
     expect(useKeybindingsStore.getState().overrides).toEqual({ a: 'mod+a', b: 'mod+a' });
+  });
+
+  function clickModalSave() {
+    fireEvent.click(
+      Array.from(document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button')).find((b) => b.textContent === '保存')!,
+    );
+  }
+
+  it('有覆盖时录回默认键、但该键也是先注册的另一命令的默认键 → 写覆盖(恢复默认会落回默认层、同层先注册者胜出);弹窗预测本命令响应', () => {
+    coApp.commands.register({ id: 'b', title: 'B', hotkey: 'mod+a', fn: vi.fn() });
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { a: 'mod+x' } });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'a', ctrlKey: true });
+    expect(document.querySelector('.wm-modal-content')!.textContent).toContain('保存后由本命令响应');
+    clickModalSave();
+    expect(useKeybindingsStore.getState().overrides).toEqual({ a: 'mod+a' });
+    expect(selectShadowedBindings(coApp.commands.getAll(), 'other', useKeybindingsStore.getState().overrides).has('a')).toBe(false);
+  });
+
+  it('有覆盖时录回默认键、另一命令的同键默认绑定注册在后 → 删覆盖(恢复默认后本命令仍胜出);弹窗预测本命令响应', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
+    coApp.commands.register({ id: 'b', title: 'B', hotkey: 'mod+a', fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { a: 'mod+x' } });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'a', ctrlKey: true });
+    expect(document.querySelector('.wm-modal-content')!.textContent).toContain('保存后由本命令响应');
+    clickModalSave();
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+    expect(selectShadowedBindings(coApp.commands.getAll(), 'other', {}).has('a')).toBe(false);
+  });
+
+  it('弹窗预测按保存实际走的分支:录到当前生效键(不写覆盖)而该键由先注册的另一命令响应 → 预测仍由对方响应(先注册的默认绑定),保存后确实不变', () => {
+    coApp.commands.register({ id: 'b', title: 'B', hotkey: 'mod+a', fn: vi.fn() });
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'a', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('「B」先注册且默认也绑定了这个快捷键，保存后仍由「B」响应');
+    expect(text).not.toContain('保存后由本命令响应');
+    clickModalSave();
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+    expect(selectShadowedBindings(coApp.commands.getAll(), 'other', {}).get('a')?.id).toBe('b');
   });
 
   it('无默认键的命令:未绑定时 Backspace 保存 → 不写;已加覆盖后 Backspace 保存 → 删覆盖', () => {

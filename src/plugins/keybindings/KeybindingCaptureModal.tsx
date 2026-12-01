@@ -12,9 +12,9 @@ import {
   detectPlatform,
   type Platform,
 } from '@/plugins/command-palette/format-hotkey';
-import { isValidHotkeyShape, type CommandSpec } from '@/plugins/registries/CommandRegistry';
+import { defaultHotkeysOf, isValidHotkeyShape, type CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { useT, useTWithFallback } from '@/i18n';
-import { resolveEffectiveHotkeys } from './keybindings-store';
+import { resolveEffectiveHotkey, resolveEffectiveHotkeys } from './keybindings-store';
 import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 import { useStableCallback } from '@/lib/use-stable-callback';
 import { renderTemplate } from '@/lib/render-template';
@@ -122,9 +122,61 @@ export function selectKeybindingConflicts(
   return conflicts;
 }
 
+/** 两个快捷键(空串 / undefined = 未绑定)运行时语义是否相同。 */
+function sameHotkey(a: string | undefined, b: string | undefined, platform: Platform): boolean {
+  if (!a || !b) return !a && !b;
+  return canonicalHotkey(a, platform) === canonicalHotkey(b, platform);
+}
+
+export type HotkeyEdit = 'reset' | 'none' | 'set';
+
+/** 按 hotkeyEditOf 的分支落盘后的 overrides(reset 删本命令覆盖 / none 不变 / set 写 combo)。 */
+export function overridesAfterHotkeyEdit(
+  edit: HotkeyEdit,
+  commandId: string,
+  combo: string,
+  overrides: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  if (edit === 'none') return overrides;
+  if (edit === 'set') return { ...overrides, [commandId]: combo };
+  const next: Record<string, string> = {};
+  for (const [id, hotkey] of Object.entries(overrides)) if (id !== commandId) next[id] = hotkey;
+  return next;
+}
+
+/**
+ * 录键保存 / 删除快捷键(combo 空串 = 解绑)该怎么写:
+ * - 'reset':已有用户覆盖且 combo 等于默认键(唯一默认键,或无默认键时解绑),且删掉覆盖后本命令不冲突落败 → 删覆盖,同「恢复默认」
+ *  (同设置页「改回默认值即重置」)。多默认键命令录回主键不算:恢复默认会连附加默认键一起恢复,与只绑主键不等价;
+ *   删覆盖后本命令落回默认层,被占用该键的另一命令压过(对方的用户绑定,或先注册的默认绑定 —— 分发表用户层在前、同层按注册顺序,
+ *   见 buildCompiledBindings)也不算:生效命令会换成另一个,写覆盖才能保住;
+ * - 'none':combo 等于当前生效键 → 不写(VSCode keybindingsEditor.updateKeybinding `currentKey !== key` 才编辑),不标「已修改」;
+ * - 'set':写覆盖。
+ */
+export function hotkeyEditOf(
+  cmd: Pick<CommandSpec, 'id' | 'hotkey' | 'secondaryHotkeys'>,
+  combo: string,
+  overrides: Readonly<Record<string, string>>,
+  platform: Platform,
+  allCommands: readonly CommandSpec[],
+): HotkeyEdit {
+  const defaults = defaultHotkeysOf(cmd);
+  if (
+    Object.hasOwn(overrides, cmd.id) &&
+    defaults.length <= 1 &&
+    sameHotkey(combo, defaults[0], platform) &&
+    !selectShadowedBindings(allCommands, platform, overridesAfterHotkeyEdit('reset', cmd.id, combo, overrides)).has(
+      cmd.id,
+    )
+  ) {
+    return 'reset';
+  }
+  return sameHotkey(combo, resolveEffectiveHotkey(cmd, overrides), platform) ? 'none' : 'set';
+}
+
 /**
  * 保存 captured 后仍压过本命令、实际响应该键的命令(用户绑定优先于默认、同层先注册者优先 —— 与分发同一判定);
- * 本命令会胜出 → null。
+ * 本命令会胜出 → null。按保存实际走的分支(hotkeyEditOf:恢复默认 / 不写 / 写覆盖)预测,不总按写覆盖口径。
  */
 export function selectWinnerAfterSave(
   allCommands: readonly CommandSpec[],
@@ -132,9 +184,12 @@ export function selectWinnerAfterSave(
   captured: string,
   overrides: Readonly<Record<string, string>>,
 ): CommandSpec | null {
+  const cmd = allCommands.find((c) => c.id === commandId);
+  const edit = cmd ? hotkeyEditOf(cmd, captured, overrides, PLATFORM, allCommands) : 'set';
   return (
-    selectShadowedBindings(allCommands, PLATFORM, { ...overrides, [commandId]: captured }).get(commandId) ??
-    null
+    selectShadowedBindings(allCommands, PLATFORM, overridesAfterHotkeyEdit(edit, commandId, captured, overrides)).get(
+      commandId,
+    ) ?? null
   );
 }
 
@@ -405,10 +460,14 @@ function KeybindingCaptureModalBody({
             ))}
           </ul>
           <div className="mt-1 text-warning/80">
+            {/* 胜出方有用户绑定 → 「也是你设置的且优先」;只是先注册的默认绑定(录到当前生效键、不写覆盖时)→ 「先注册」 */}
             {winnerAfterSave
-              ? t('keybindings.modal.conflict_advice_still_other', {
-                  command: tk(winnerAfterSave.titleKey, winnerAfterSave.title),
-                })
+              ? t(
+                  Object.hasOwn(overrides, winnerAfterSave.id)
+                    ? 'keybindings.modal.conflict_advice_still_other'
+                    : 'keybindings.modal.conflict_advice_still_other_default',
+                  { command: tk(winnerAfterSave.titleKey, winnerAfterSave.title) },
+                )
               : t('keybindings.modal.conflict_advice_override')}
           </div>
         </div>

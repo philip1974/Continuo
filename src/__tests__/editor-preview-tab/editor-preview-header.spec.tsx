@@ -104,6 +104,18 @@ describe('预览 tab 右键「保持打开」(VSCode EditorTitleContext 3_previe
     expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBeUndefined();
   });
 
+  it('活动的是常驻 tab 时右键非活动的预览 tab「关闭其他」→ 转常驻的是被右键的预览 tab(留下的那个),不是组的活动 tab', async () => {
+    act(() => useEditorStore.getState().switchTab(A, { groupId: 'editor' }));
+    expect(useEditorStore.getState().groups[0]!.activeTabId).not.toBe(B);
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBe(B);
+    const close = vi.fn();
+    render(<EditorHeader onCloseRequest={vi.fn()} onCloseTabsRequest={close} />);
+    fireEvent.contextMenu(tabEl(/^b\.ts，预览$/));
+    await clickItem('shell.tab.ctx.close_others');
+    expect(close).toHaveBeenCalledWith([A]);
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBeUndefined();
+  });
+
   it('右键别的 tab「关闭右侧」→ 组的活动 tab(预览)转常驻;「关闭已保存」「全部关闭」不转', async () => {
     const C = '/w/c.ts';
     const D = '/w/d.ts';

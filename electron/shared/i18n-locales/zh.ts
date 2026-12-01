@@ -937,6 +937,7 @@ export const zh: Record<TranslationKey, string> = {
   'keybindings.modal.conflict_title': '此组合已绑定到其它命令',
   'keybindings.modal.conflict_advice_override': '保存后由本命令响应此快捷键（用户设置的快捷键优先于默认），上述命令不再响应它。',
   'keybindings.modal.conflict_advice_still_other': '「{command}」的这个快捷键也是你设置的且优先，保存后仍由「{command}」响应；请先在那边解绑。',
+  'keybindings.modal.conflict_advice_still_other_default': '「{command}」先注册且默认也绑定了这个快捷键，保存后仍由「{command}」响应；请先在那边解绑。',
   'keybindings.modal.conflict_show_same': '在列表中显示使用此快捷键的命令',
   'keybindings.modal.hint_keys_conflict': '有冲突，点击「保存」确认保存；{backspace} 清空；{escape} 取消',
   'keybindings.modal.reset_default': '恢复默认',

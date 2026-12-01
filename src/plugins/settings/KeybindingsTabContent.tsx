@@ -22,11 +22,10 @@ import {
 } from '@/plugins/command-palette/format-hotkey';
 import {
   getEffectiveHotkey,
-  resolveEffectiveHotkey,
   resolveEffectiveHotkeys,
   useKeybindingsStore,
 } from '@/plugins/keybindings/keybindings-store';
-import { KeybindingCaptureModal, eventToCombo } from '@/plugins/keybindings/KeybindingCaptureModal';
+import { KeybindingCaptureModal, eventToCombo, hotkeyEditOf } from '@/plugins/keybindings/KeybindingCaptureModal';
 import { ownValue } from '@shared/own-value';
 import { useT, useTWithFallback, useLocale, englishWithFallback } from '@/i18n';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
@@ -374,44 +373,6 @@ export function buildKeybindingDisplayCommands(
 export function keybindingCopyText(commandId: string, hotkey: string | undefined, platform: Platform): string {
   const key = hotkey === undefined ? '' : canonicalHotkey(hotkey, platform).replace('meta+', 'cmd+');
   return JSON.stringify({ key, command: commandId }, null, '  ');
-}
-
-/** 两个快捷键(空串 / undefined = 未绑定)运行时语义是否相同。 */
-function sameHotkey(a: string | undefined, b: string | undefined, platform: Platform): boolean {
-  if (!a || !b) return !a && !b;
-  return canonicalHotkey(a, platform) === canonicalHotkey(b, platform);
-}
-
-/**
- * 录键保存 / 删除快捷键(combo 空串 = 解绑)该怎么写:
- * - 'reset':已有用户覆盖且 combo 等于默认键(唯一默认键,或无默认键时解绑)→ 删覆盖,同「恢复默认」(同设置页「改回默认值即重置」)。
- *   多默认键命令录回主键不算:恢复默认会连附加默认键一起恢复,与只绑主键不等价;默认键已被另一命令的用户绑定占用也不算:
- *   恢复默认后本命令落回默认层,被那条用户绑定压过(分发表用户层在前,见 buildCompiledBindings),生效命令会换成另一个;
- * - 'none':combo 等于当前生效键 → 不写(VSCode keybindingsEditor.updateKeybinding `currentKey !== key` 才编辑),不标「已修改」;
- * - 'set':写覆盖。
- */
-export function hotkeyEditOf(
-  cmd: Pick<CommandSpec, 'id' | 'hotkey' | 'secondaryHotkeys'>,
-  combo: string,
-  overrides: Readonly<Record<string, string>>,
-  platform: Platform,
-  allCommands: readonly CommandSpec[],
-): 'reset' | 'none' | 'set' {
-  const defaults = defaultHotkeysOf(cmd);
-  if (
-    Object.hasOwn(overrides, cmd.id) &&
-    defaults.length <= 1 &&
-    sameHotkey(combo, defaults[0], platform) &&
-    !allCommands.some(
-      (c) =>
-        c.id !== cmd.id &&
-        Object.hasOwn(overrides, c.id) &&
-        resolveEffectiveHotkeys(c, overrides).some((h) => sameHotkey(h, combo, platform)),
-    )
-  ) {
-    return 'reset';
-  }
-  return sameHotkey(combo, resolveEffectiveHotkey(cmd, overrides), platform) ? 'none' : 'set';
 }
 
 export function hasCommandId(commands: readonly CommandSpec[], id: string): boolean {

@@ -945,6 +945,7 @@ export const ko: Record<TranslationKey, string> = {
   'keybindings.modal.conflict_title': '이 조합은 다른 명령에 이미 바인딩되어 있습니다',
   'keybindings.modal.conflict_advice_override': '저장하면 이 명령이 이 조합에 반응합니다(사용자 설정 단축키가 기본값보다 우선). 위 명령은 더 이상 반응하지 않습니다.',
   'keybindings.modal.conflict_advice_still_other': '“{command}”의 이 단축키도 사용자가 설정했고 우선하므로 저장 후에도 “{command}”이(가) 반응합니다. 먼저 그쪽 바인딩을 해제하세요.',
+  'keybindings.modal.conflict_advice_still_other_default': '“{command}”이(가) 먼저 등록되어 이 단축키를 기본값으로 사용하므로 저장 후에도 “{command}”이(가) 반응합니다. 먼저 그쪽 바인딩을 해제하세요.',
   'keybindings.modal.conflict_show_same': '이 단축키를 쓰는 명령을 목록에 표시',
   'keybindings.modal.hint_keys_conflict': '충돌이 있습니다. ‘저장’을 클릭해 확인하세요; {backspace} 지우기; {escape} 취소',
   'keybindings.modal.reset_default': '기본값으로 초기화',
