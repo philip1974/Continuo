@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { clearRecentRootsFromMain, registerIpc } from './ipc';
 import { syncSystemRecentDocuments } from './services/mac-recent-documents';
 import { handleDockActivate } from './lib/dock-activate';
-import { createQuitWindowOpenGate } from './lib/quit-window-open-gate';
+import { windowOpenGate } from './lib/quit-window-open-gate';
 import { queueWindowCommand } from './lib/pending-window-commands';
 import { confirmTerminalsOnExit, type ExitTerminal } from './lib/terminal-exit-confirm';
 import { parseTerminalConfirmOnExit, TERMINAL_CONFIRM_ON_EXIT_ID } from '../shared/terminal-confirm-on-exit';
@@ -244,8 +244,6 @@ function touchMainWindowFocus(seq: number): void {
  * openWindowSeqs(VSCode:退出时开着的窗口全部恢复,运行期关掉的不恢复)。
  */
 let quitCommitted = false;
-/** 退出流程中的开新主窗口请求:确认阶段排到「取消退出」后,退出确定后丢弃(见 lib/quit-window-open-gate)。 */
-const windowOpenGate = createQuitWindowOpenGate();
 /**
  * 正在关闭(已 clearWindow 退出活跃集、但自身 lastClosedAt 尚未落盘)的 seq → 引用计数。
  * 多窗近同时关闭时,先拿到 explorer mutex 的那个执行 LRU,不能把另一个仍在关闭中的窗口段当最旧摘掉
@@ -1147,13 +1145,16 @@ function openWorkspaceWindow(workspace?: string): Promise<void> {
  * 运行期开新主窗口的唯一出口(菜单 / Dock 菜单 / Dock 点击 / open-file / second-instance / renderer 新建窗口 / 冷启动多目录):
  * 退出流程进行中不建窗 —— 新窗口不在 before-quit 取的窗口快照里,最后 app.quit() 关它时 close 被关窗 flush 拦下,
  * Electron 取消退出而 MCP host / PTY 已清理,应用停在没有窗口的半退出状态。确认阶段排到「取消退出」后再建,
- * 退出确定后丢弃。onCreated:建出后对新窗口做的事(排队菜单命令)。
+ * 退出确定后丢弃。退出期间新发起的开窗意图已在 openWorkspaceWindowWith 整条排队(出队时重新去重);这里只兜
+ * 启动首窗与退出开始前已在途的意图。onCreated:建出后对新窗口做的事(排队菜单命令)。
  */
 function createRuntimeMainWindow(opts: CreateMainWindowOpts, onCreated?: (win: BrowserWindow) => void): void {
-  windowOpenGate.run(() => {
-    const win = createMainWindow(opts);
-    onCreated?.(win);
-  });
+  windowOpenGate
+    .run(() => {
+      const win = createMainWindow(opts);
+      onCreated?.(win);
+    })
+    .catch(() => undefined); // 排队后执行失败已由闸记录;立即执行的同步抛错照常抛给调用方
 }
 
 /**

@@ -85,8 +85,11 @@ markdown autosave flush)完成后、回执之前,检查此刻仍 dirty 的 tab(a
     需要用户处理的窗口(保存失败 / 仍有未保存改动)照常 `show` 获焦。
 - **退出期间开新窗口**(菜单 / Dock 菜单 / Dock 点击 / open-file / second-instance / renderer 新建窗口 / 启动首窗,
   `lib/quit-window-open-gate`):新窗口不在 before-quit 取的窗口快照里,最后 `app.quit()` 关它时 close 被关窗 flush 拦下 →
-  Electron 取消退出而 MCP host / PTY 已清理,应用停在没有窗口的半退出状态。退出确认阶段的开窗请求排队(上限 16),
-  退出中止后照常打开;退出确定(`quitCommitted`)后丢弃。启动恢复其余窗口仍由 `startupRestoreCancelled` 取消。
+  Electron 取消退出而 MCP host / PTY 已清理,应用停在没有窗口的半退出状态。退出确认阶段排队的是整条开窗意图(路径 + 选项,
+  上限 16;同一文件夹的多个请求合并为一个,不带文件夹的新窗口每次一个),排队期间不去重、不分配 windowSeq、不写快照段;
+  退出中止后(已回答的窗口已 `showInactive` 恢复)逐个重新走 `openWorkspaceWindowWith` —— 该文件夹已有窗口(含刚恢复的
+  已回答窗口)就聚焦它,不再开第二个同文件夹窗口(两窗共用一份会话快照、退出时互相覆盖)。退出确定(`quitCommitted`)后
+  丢弃,不留孤儿快照段。启动恢复其余窗口仍由 `startupRestoreCancelled` 取消。
 - 冻结(终审 P1):某窗回答确认框(保存 / 不保存)后**立即隐藏**,直到退出完成 —— 否则别窗确认框打开期间回到该窗
   继续编辑同一已脏文件,脏 id 身份不变,全局最终检查视为已接受 → 新增内容静默丢失。退出中止(任一路径)时恢复显示。
   单窗关闭流程不受影响(回答后本就 hide + 关闭)。

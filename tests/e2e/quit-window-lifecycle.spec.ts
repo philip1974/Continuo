@@ -3,6 +3,8 @@
 //      应用停在「有 Dock 图标、没有窗口」的半退出状态)。
 //   2. 多窗未保存退出:获焦窗口先问,下一个框弹出前把其窗口提到前面获焦;取消后已回答的窗口不抢焦点地恢复。
 //   3. 两个主窗口都全屏时退出:只有最后活动的窗口记为全屏,重启后它恢复全屏。
+//   4. 确认期间对同一文件夹的开窗请求(第 135 轮):连续两次只开一个窗口;请求的是已回答而隐藏的窗口的文件夹 → 取消后
+//      聚焦恢复的那个窗口,不再开第二个(此前排队的是已分配好 seq 的建窗动作,出队不再去重)。
 // 原生对话框换成记录桩(不弹真实对话框);open-file 用 app.emit 触发。只在 macOS 跑(open-file / 原生全屏空间 / sheet)。
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,6 +62,21 @@ function windowIdOf(app: ElectronApplication, ws: string): Promise<number | unde
 
 const mainWindowCount = (app: ElectronApplication): Promise<number> =>
   app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length);
+
+/** 以 ws 为 workspace 打开的窗口数(按 renderer URL 认)。 */
+const windowsOf = (app: ElectronApplication, ws: string): Promise<number> =>
+  app.evaluate(
+    ({ BrowserWindow }, root) =>
+      BrowserWindow.getAllWindows().filter(
+        (w) => !w.isDestroyed() && new URL(w.webContents.getURL()).searchParams.get('workspace') === root,
+      ).length,
+    ws,
+  );
+
+const emitOpenFile = (app: ElectronApplication, ws: string): Promise<void> =>
+  app.evaluate(({ app: a }, p) => {
+    a.emit('open-file', { preventDefault() {} }, p);
+  }, ws);
 
 /** open-file 在新窗口打开 ws,等它就绪并显示其文件。 */
 async function openFolderInNewWindow(app: ElectronApplication, ws: string, marker: string): Promise<Page> {
@@ -213,6 +230,69 @@ test('多窗未保存退出:获焦窗口先问,下一个框弹出前把其窗口
     await win.waitForTimeout(500);
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.id ?? null)).toBe(secondId);
   }
+});
+
+test('⌘Q 确认期间对同一文件夹连续两次 open-file:取消后只开一个该文件夹的窗口', async () => {
+  test.setTimeout(150_000);
+  const ws1 = workspace('alpha.ts');
+  const wsX = workspace('xray.ts');
+  const ud = tmp('qwl-ud-');
+  seedExplorerJson(ud, { root: ws1 });
+  const { app, win } = await launch(ud);
+  await expect(explorerSidebar(win)).toContainText('alpha.ts', { timeout: 15_000 });
+  await makeDirty(app, win, 'alpha.ts', await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.id));
+
+  await stubPendingDialogs(app);
+  await app.evaluate(({ app: a }) => a.quit());
+  await expect.poll(async () => (await boxes(app)).length, { timeout: 10_000 }).toBe(1);
+  await emitOpenFile(app, wsX);
+  await emitOpenFile(app, wsX);
+  await win.waitForTimeout(1000);
+  expect(await mainWindowCount(app)).toBe(1);
+
+  const next = app.waitForEvent('window');
+  await answerBox(app, 0, 2); // 取消
+  const opened = await next;
+  await waitForAppReady(opened);
+  await expect(explorerSidebar(opened)).toContainText('xray.ts', { timeout: 15_000 });
+  await win.waitForTimeout(3000); // 给(修复前的)第二个排队请求留出建窗时间
+  expect(await windowsOf(app, wsX)).toBe(1);
+  expect(await mainWindowCount(app)).toBe(2);
+});
+
+test('⌘Q 确认期间打开已回答(隐藏)窗口的文件夹:取消后该窗口恢复并被聚焦,不再开同文件夹的新窗口', async () => {
+  test.setTimeout(150_000);
+  const ws1 = workspace('alpha.ts');
+  const ws2 = workspace('beta.ts');
+  const ud = tmp('qwl-ud-');
+  seedExplorerJson(ud, { root: ws1 });
+  const { app, win } = await launch(ud);
+  await expect(explorerSidebar(win)).toContainText('alpha.ts', { timeout: 15_000 });
+  const id1 = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.id);
+  await makeDirty(app, win, 'alpha.ts', id1);
+  const w2 = await openFolderInNewWindow(app, ws2, 'beta.ts');
+  const id2 = (await windowIdOf(app, ws2))!;
+  await makeDirty(app, w2, 'beta.ts', id2);
+
+  await stubPendingDialogs(app);
+  await app.evaluate(({ app: a }) => a.quit());
+  await expect.poll(async () => (await boxes(app)).length, { timeout: 10_000 }).toBe(1);
+  const firstId = (await boxes(app))[0]!.id;
+  const answeredWs = firstId === id1 ? ws1 : ws2;
+  await answerBox(app, 0, 1); // 不保存 → 该窗口被冻结隐藏
+  await expect.poll(async () => (await boxes(app)).length, { timeout: 10_000 }).toBe(2);
+  expect(await app.evaluate(({ BrowserWindow }, i) => BrowserWindow.fromId(i)!.isVisible(), firstId)).toBe(false);
+
+  await emitOpenFile(app, answeredWs); // 打开隐藏窗口的文件夹
+  await win.waitForTimeout(1000);
+  await answerBox(app, 1, 2); // 取消 → 退出中止,已回答的窗口恢复
+  await expect
+    .poll(() => app.evaluate(({ BrowserWindow }, i) => BrowserWindow.fromId(i)?.isVisible() ?? false, firstId), {
+      timeout: 10_000,
+    })
+    .toBe(true);
+  await win.waitForTimeout(3000); // 给(修复前的)排队建窗留出时间
+  expect(await mainWindowCount(app)).toBe(2);
 });
 
 test('两个主窗口都全屏时退出:只有最后活动的窗口记为全屏,重启后它恢复全屏', async () => {

@@ -28,11 +28,13 @@
   别的主窗口打开了 → 聚焦它、返回 true,调用方不改本窗口 root。询问期间若又发起了新的选择(共享 `workspaceRootSelectionGuard`),
   本次作废。IPC 失败 / 拒绝按「没在别处打开」处理,打开文件夹本身不失效。
 - `openWorkspaceWindowWith` 不排除发起窗口:「在新窗口打开」当前窗口已开着的文件夹 → 聚焦当前窗口,不再开第二个(VSCode 同)。
+- ⌘Q 确认期间的 `openWorkspaceWindowWith` 整条排队(见 dirty-close-confirm「退出期间开新窗口」),取消退出后才判断:
+  确认期间对同一文件夹的多次请求只开一个窗口;请求的是已回答而隐藏的窗口的文件夹 → 取消后该窗口恢复,聚焦它。
 
 ## 规范
 
 - `find-window-with-workspace.spec.ts`:判定纯函数(realpath、子 / 父目录、尾分隔符、Windows 大小写、无候选不 realpath)
-- `focus-workspace-window-ipc.spec.ts`:IPC 与新开窗口入口(聚焦 / 还原最小化 / 自身已打开 / 隐藏窗口不算 / 软链)
+- `focus-workspace-window-ipc.spec.ts`:IPC 与新开窗口入口(聚焦 / 还原最小化 / 自身已打开 / 隐藏窗口不算 / 软链 / 退出确认期间排队与合并)
 - `renderer-entries.spec.ts`:最近打开、打开文件夹…(含失败回退、询问期间被新选择作废)
 - 拖入:`window-drop/explorer-vs-window-folder-drop.spec.tsx` ›「该文件夹已在别的窗口打开」
-- 真机:`tests/e2e/workspace-window-dedupe.spec.ts`
+- 真机:`tests/e2e/workspace-window-dedupe.spec.ts`;退出确认期间的同文件夹请求:`tests/e2e/quit-window-lifecycle.spec.ts`

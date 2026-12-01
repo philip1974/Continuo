@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { app, BrowserWindow } from 'electron';
 import { safeHandle, safeHandleWithCtx } from '../safe-handle';
 import { statDirGated } from '../lib/dir-stat-gate';
+import { windowOpenGate } from '../lib/quit-window-open-gate';
 import {
   MENU_CHECKBOX_IDS,
   MENU_COMMAND_IDS,
@@ -74,7 +75,7 @@ export { ROOT_MAX };
  * index → ipc → ipc/window.ipc → index 的循环导入(index 是带大量启动副作用的入口模块)。
  */
 export interface WindowIpcDeps {
-  /** 建主窗(index.ts createRuntimeMainWindow:退出流程进行中不立即建,见 lib/quit-window-open-gate)。 */
+  /** 建主窗(index.ts createRuntimeMainWindow:在途意图建窗时已开始退出则不立即建,见 lib/quit-window-open-gate)。 */
   readonly createMainWindow: (opts: {
     windowSeq: number;
     workspace?: string;
@@ -144,8 +145,20 @@ async function createWindowNow(
  * 改为按快照建段后非 fresh 打开(见 workspaceWindowOpts),不给则空白新窗。
  * renderer window.new IPC 与 main 的菜单 / Dock 菜单 / argv / open-file / 冷启动多目录(index.ts
  * openWorkspaceWindow)共用。调用方负责校验 workspace。
+ * 经退出开窗闸(lib/quit-window-open-gate):退出确认期间整条意图排队(同一文件夹合并),取消退出后才去重 / 分配 seq /
+ * 写快照段 —— 排队期间同一文件夹的请求、已回答而隐藏的窗口恢复后都能认出来;退出确定后丢弃,不留孤儿段。
  */
-export async function openWorkspaceWindowWith(
+export function openWorkspaceWindowWith(
+  createMainWindow: WindowIpcDeps['createMainWindow'],
+  workspace?: string,
+): Promise<void> {
+  return windowOpenGate.run(
+    () => openWorkspaceWindowNow(createMainWindow, workspace),
+    workspace === undefined ? undefined : path.resolve(workspace),
+  );
+}
+
+async function openWorkspaceWindowNow(
   createMainWindow: WindowIpcDeps['createMainWindow'],
   workspace?: string,
 ): Promise<void> {

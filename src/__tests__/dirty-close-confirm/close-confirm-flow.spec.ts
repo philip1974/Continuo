@@ -1332,13 +1332,17 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     await flushMicrotasks(10);
     const before = electronMock.windows.length;
     openFile(ws);
-    // 开窗前先分配 windowSeq(写 explorer.json);分配落盘后再给建窗留出时间
-    await vi.waitFor(async () => {
-      const payload = JSON.parse(await fs.readFile(path.join(dir, 'explorer.json'), 'utf8')) as { nextWindowSeq?: number };
-      expect(payload.nextWindowSeq).toEqual(expect.any(Number));
-    });
-    await new Promise((r) => setTimeout(r, 100));
+    // 整条开窗意图排队:排队期间不分配 windowSeq、不写快照段(退出确定后丢弃时不留孤儿段)
+    await new Promise((r) => setTimeout(r, 200));
     expect(electronMock.windows.length).toBe(before);
+    const nextSeqOnDisk = async () => {
+      try {
+        return (JSON.parse(await fs.readFile(path.join(dir, 'explorer.json'), 'utf8')) as { nextWindowSeq?: number }).nextWindowSeq;
+      } catch {
+        return undefined;
+      }
+    };
+    expect(await nextSeqOnDisk()).toBeUndefined();
 
     answer({ response: 2 }); // 取消退出
     await done;

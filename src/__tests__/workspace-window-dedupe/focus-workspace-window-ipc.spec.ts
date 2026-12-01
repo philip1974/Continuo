@@ -45,6 +45,7 @@ vi.mock('../../../electron/main/persistence', () => ({ allocateWindowSeq: h.allo
 
 import { openWorkspaceWindowWith, registerWindowIpc } from '../../../electron/main/ipc/window.ipc';
 import { _reset, setWorkspaceRoot } from '../../../electron/main/services/window-workspace-roots.service';
+import { windowOpenGate } from '../../../electron/main/lib/quit-window-open-gate';
 
 function fakeWin(id: number, over: Partial<Pick<FakeWin, 'visible' | 'minimized'>> = {}): FakeWin {
   const w: FakeWin = {
@@ -170,6 +171,58 @@ describe('openWorkspaceWindowWith(新开窗口打开文件夹)', () => {
     await openWorkspaceWindowWith(create);
     expect(create).toHaveBeenCalledWith({ windowSeq: 7 });
     expect(current.focus).not.toHaveBeenCalled();
+  });
+});
+
+// 退出确认期间(⌘Q 确认框开着)的开窗请求排队,取消退出后才执行整条意图(去重 / 分配 seq / 建窗)。
+describe('openWorkspaceWindowWith × 退出确认期间排队', () => {
+  afterEach(() => windowOpenGate.quitCancelled());
+
+  it('同一文件夹连续两次 → 取消退出后只开一个窗口', async () => {
+    const create = vi.fn((opts: { windowSeq: number; workspace?: string }) => {
+      if (opts.workspace !== undefined) setWorkspaceRoot(3, opts.workspace);
+      fakeWin(3);
+    });
+    windowOpenGate.quitStarted();
+    const a = openWorkspaceWindowWith(create, '/u/ws-x');
+    const b = openWorkspaceWindowWith(create, '/u/ws-x/');
+    await Promise.resolve();
+    expect(h.allocateWindowSeq).not.toHaveBeenCalled(); // 排队期间不分配 seq / 不写快照段
+    windowOpenGate.quitCancelled();
+    await Promise.all([a, b]);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(h.allocateWindowSeq).toHaveBeenCalledTimes(1);
+  });
+
+  it('请求时该文件夹的窗口已回答而隐藏、取消退出时恢复 → 出队时聚焦它,不再开第二个', async () => {
+    const answered = fakeWin(2, { visible: false });
+    setWorkspaceRoot(2, '/u/ws-x');
+    const create = vi.fn();
+    windowOpenGate.quitStarted();
+    const done = openWorkspaceWindowWith(create, '/u/ws-x');
+    answered.visible = true; // abortQuit 先 showInactive 已回答的窗口,再放行排队的开窗
+    windowOpenGate.quitCancelled();
+    await done;
+    expect(create).not.toHaveBeenCalled();
+    expect(answered.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('不带文件夹的新窗口每次一个;退出确定后丢弃且未分配 seq', async () => {
+    const create = vi.fn();
+    windowOpenGate.quitStarted();
+    const a = openWorkspaceWindowWith(create);
+    const b = openWorkspaceWindowWith(create);
+    windowOpenGate.quitCancelled();
+    await Promise.all([a, b]);
+    expect(create).toHaveBeenCalledTimes(2);
+
+    vi.clearAllMocks();
+    windowOpenGate.quitStarted();
+    const dropped = openWorkspaceWindowWith(create, '/u/ws-y');
+    windowOpenGate.quitCommitted();
+    await dropped;
+    expect(create).not.toHaveBeenCalled();
+    expect(h.allocateWindowSeq).not.toHaveBeenCalled();
   });
 });
 
