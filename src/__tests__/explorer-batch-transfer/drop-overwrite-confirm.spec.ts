@@ -2,6 +2,7 @@
 // 对齐 VSCode ExternalFileImport / getFileOverwriteConfirm。判重与唯一名 picker 同一套大小写 + NFC 折叠。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileEntry } from '../../lib/fs/types';
+import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
 
 const h = vi.hoisted(() => ({ notifyError: vi.fn() }));
 vi.mock('@/notifications/notify', () => ({ notify: { error: h.notifyError } }));
@@ -43,6 +44,8 @@ const written = (fs: ReturnType<typeof makeFs>) =>
   fs.writeBinary.mock.calls.map((c) => (c as unknown as [string])[0]);
 
 beforeEach(() => h.notifyError.mockReset());
+// 大小写折叠是 macOS / Windows 口径(Linux 大小写敏感,见 dest-picker-case-insensitive.spec.ts)
+pinNavigatorPlatform('MacIntel');
 
 describe('dropForeignFilesInto · 同名确认', () => {
   it('目标目录无同名 → 不询问,全部写入', async () => {

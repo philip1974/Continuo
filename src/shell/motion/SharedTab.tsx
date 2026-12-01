@@ -357,18 +357,17 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
           ];
     return [
       ...rename,
-      // 关闭类项可能弹关闭确认(终端运行中程序;opensDialog:焦点先回 tab 再执行,确认框拿到初始焦点)
+      // 关闭类项可能弹关闭确认(终端运行中程序;菜单项都在焦点先回 tab 后执行,确认框拿到初始焦点,见 TabContextMenu)
       // 右侧键位取当前生效绑定(菜单打开时构建;同编辑器 tab 右键「关闭 ⌘W」)
       {
         label: t('shell.tab.ctx.close'),
         onSelect: close('close'),
         shortcut: commandHotkeyText(coApp.commands.get(CLOSE_ACTIVE_EDITOR_COMMAND_ID)),
-        opensDialog: true,
       },
-      { label: t('shell.tab.ctx.close_others'), onSelect: close('others'), disabled: panels.length <= 1, opensDialog: true },
-      { label: t('shell.tab.ctx.close_right'), onSelect: close('right'), disabled: index >= panels.length - 1, opensDialog: true },
+      { label: t('shell.tab.ctx.close_others'), onSelect: close('others'), disabled: panels.length <= 1 },
+      { label: t('shell.tab.ctx.close_right'), onSelect: close('right'), disabled: index >= panels.length - 1 },
       'separator',
-      { label: t('shell.tab.ctx.close_all'), onSelect: close('all'), opensDialog: true },
+      { label: t('shell.tab.ctx.close_all'), onSelect: close('all') },
       ...groupSizeMenuEntries(containerApi, api.group, t),
     ];
   }, [api, containerApi, t]);

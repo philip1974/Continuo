@@ -21,8 +21,10 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
      进废纸篓失败(该卷无废纸篓等)→ `onItemFailed` 并中止其余项,**不改为永久删除**;目标已不存在(`FS_NOT_FOUND`)照常移动。
    - `cancel` → 整批不动(不进废纸篓、不移动、不刷新、不问未保存)。
    - 同批前面已有同名源要移入 → 后者仍取不重名名字(不顶掉同批刚移入的,不为它提问)。
-   - 同名的目标正是源的上级(`/r/A/A` 移到 `/r`)→ 不提供替换(源会随它进废纸篓;VSCode 同样拒绝「文件会替换包含它的文件夹」),
-     按原名交给 `fs.move`,由其报已存在。
+   - 同名的目标正是本项或**同批任一源**的上级(`/r/A/A` 移到 `/r`;`/r/0lib/A` 与 `/r/A/f.ts` 同移到 `/r`)→ 不提供替换(那个源会随它
+     进废纸篓,随后移错 / 找不到;VSCode 同样拒绝「文件会替换包含它的文件夹」),按原名交给 `fs.move`,由其报已存在。
+   - 判同名(`sameNameKey`)按运行平台:macOS / Windows 大小写不敏感;Linux 大小写敏感(同 `isCaseSensitiveFsRuntime`,VSCode 只认
+     Linux 敏感)—— Linux 上 `A.ts` 移进有 `a.ts` 的目录是两个不同文件,不问替换。
    - 撤销(`file-undo.ts` `runMoves`)只把移入项移回原处,被替换的原项留在废纸篓(VSCode `RenameOperation` 撤销同样只做反向移动,被覆盖内容不恢复)。
    - 刻意差异:VSCode 剪切粘贴遇同名(默认 `incrementalNaming: simple`,`allowOverwrite` 不带 `overwrite`)直接报「已存在」错误;这里与拖动一致问是否替换。
      VSCode 新版对同名文件夹另有「合并」选项,未移植(只修缺陷)。

@@ -373,8 +373,8 @@ export function buildSelectedPathSet(
  * 兜底加时间戳)。**每次 pick 把选中的候选名加进判重集合**,故同一批次内多个同名项
  * 不会都选到同一个 ` copy` 名(批量重名碰撞 → 第二个 move 覆盖第一个的潜在数据丢失)。
  * 抽成模块级纯函数以便单测;makeUniqueDestPicker 先 listDir 一次再委托它。
- * 判重按大小写折叠 + NFC:macOS 默认 / Windows 盘大小写不敏感,已有 Readme.md 时选原名 README.md
- * 会被 main 报 FS_EEXIST 中止整批(大小写敏感的 Linux 上多一个 ` copy` 后缀是可接受的保守行为)。
+ * 判重按 sameNameKey(NFC + 平台大小写口径):macOS 默认 / Windows 盘大小写不敏感,已有 Readme.md 时选原名 README.md
+ * 会被 main 报 FS_EEXIST 中止整批;大小写敏感的 Linux 上两者是不同文件,不折叠(否则移动会误弹替换框)。
  * 返回的实际文件名保持原大小写。
  */
 export function makeNamePicker(destDir: string, existing: Set<string>): (name: string) => string {

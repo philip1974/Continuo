@@ -65,7 +65,7 @@ export interface DropConflicts {
 }
 
 /**
- * 拖入文件与目标目录现有项的同名冲突(sameNameKey:大小写 + NFC 折叠,与唯一名 picker 同口径)。
+ * 拖入文件与目标目录现有项的同名冲突(sameNameKey:NFC + 平台大小写口径折叠,与唯一名 picker 同口径)。
  * 非法名不计(performDrop 会把它归 FS_BAD_NAME)。
  */
 export function findDropConflicts(

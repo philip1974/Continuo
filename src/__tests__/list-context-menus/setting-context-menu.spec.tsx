@@ -61,9 +61,12 @@ describe('菜单项', () => {
       </>,
     );
     fireEvent.contextMenu(rowOf('editor.fontSize'));
+    // 菜单项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu)
     fireEvent.click(item('Copy Setting ID'));
+    await settle();
     fireEvent.contextMenu(rowOf('editor.fontSize'));
     fireEvent.click(item('Copy Setting as JSON'));
+    await settle();
     fireEvent.contextMenu(rowOf('terminal.shell'));
     fireEvent.click(item('Copy Setting as JSON'));
     await settle();

@@ -294,6 +294,19 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
     expect(spies.onItemFailed.mock.calls[0]?.slice(0, 2)).toEqual(['/r/A/A', 'FS_EEXIST']);
   });
 
+  it('同名的目标是同批另一个源的上级(/r/0lib/A 与 /r/A/f.ts 同拖到 /r)→ 同样不提供替换(否则 /r/A 连同 f.ts 进废纸篓,随后移错 / 找不到 f.ts)', async () => {
+    const { deps, spies } = makeDeps({
+      picker: reservingPicker({ '/r': ['0lib', 'A'] }),
+      overwrite: 'replace',
+      move: async () => fail('FS_EEXIST'),
+    });
+    await transferEntriesInto('move', ['/r/0lib/A', '/r/A/f.ts'], '/r', deps);
+    expect(spies.confirmOverwrite).not.toHaveBeenCalled();
+    expect(spies.fs.trash).not.toHaveBeenCalled();
+    expect(spies.fs.move.mock.calls).toEqual([['/r/0lib/A', '/r/A']]);
+    expect(spies.onItemFailed.mock.calls[0]?.slice(0, 2)).toEqual(['/r/0lib/A', 'FS_EEXIST']);
+  });
+
   it('复制遇同名仍自动改名(`a copy.ts`),不问', async () => {
     const { deps, spies } = makeDeps({ picker: reservingPicker({ '/src': ['a.ts'] }), overwrite: 'replace' });
     await transferEntriesInto('copy', ['/a.ts'], '/src', deps);

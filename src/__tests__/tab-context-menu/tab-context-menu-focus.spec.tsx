@@ -174,8 +174,8 @@ describe('tab 右键菜单关闭,无脏文件(不弹框)→ 同 ⌘W', () => {
   });
 });
 
-// dock 面板 tab(SharedTab:终端运行中程序的关闭确认)与编辑器 tab 共用 TabContextMenu 外壳:opensDialog 项的语义在外壳上。
-describe('TabContextMenu opensDialog 项', () => {
+// dock 面板 tab(SharedTab:终端运行中程序的关闭确认)与编辑器 tab 共用 TabContextMenu 外壳:菜单项在菜单关闭、焦点还原后执行。
+describe('TabContextMenu 打开确认框的项', () => {
   beforeEach(() => {
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
       cb(0);
@@ -188,7 +188,7 @@ describe('TabContextMenu opensDialog 项', () => {
     const [open, setOpen] = useState(false);
     return (
       <>
-        <TabContextMenu entries={() => [{ label: 'Close', onSelect: () => setOpen(true), opensDialog: true }]}>
+        <TabContextMenu entries={() => [{ label: 'Close', onSelect: () => setOpen(true) }]}>
           <div role="tab" tabIndex={0}>
             t1
           </div>
@@ -285,6 +285,24 @@ describe('TabContextMenu:动作移动焦点 vs 不移动', () => {
     await settleQueued();
     expect(document.activeElement).toBe(tabNode);
   });
+
+  // 「在资源管理器视图中显示」:文件树在同一次渲染里就聚焦定位到的行(父目录已加载时)。菜单动作若在菜单还开着时执行,
+  // 模态菜单的焦点圈把焦点拉回菜单项,关闭后又还原到 tab。VSCode 菜单动作在菜单关闭后执行 → 行拿到焦点。
+  it('动作同步移动焦点(如「在资源管理器视图中显示」聚焦文件树的行)→ 焦点留在那里,不被拉回菜单 / tab', async () => {
+    render(
+      <>
+        <TabContextMenu entries={() => [{ label: 'Reveal', onSelect: () => screen.getByTestId('tree-row').focus() }]}>
+          <div role="tab" tabIndex={0}>
+            t1
+          </div>
+        </TabContextMenu>
+        <div data-testid="tree-row" tabIndex={-1} />
+      </>,
+    );
+    choose('Reveal');
+    await settleQueued();
+    expect(document.activeElement).toBe(screen.getByTestId('tree-row'));
+  });
 });
 
 // popout 子窗:tab 与菜单在子窗文档,代码跑在主窗(全局 document 是主窗)。Radix FocusScope 按全局 document 记录 / 还原
@@ -318,7 +336,7 @@ describe('popout 子窗里的 tab 右键菜单', () => {
       <>
         <TabContextMenu
           entries={() => [
-            { label: 'Close', onSelect: () => setOpen(true), opensDialog: true },
+            { label: 'Close', onSelect: () => setOpen(true) },
             { label: 'Copy Path', onSelect: () => undefined },
           ]}
         >

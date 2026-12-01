@@ -86,11 +86,15 @@ describe('执行', () => {
   it('复制 = `{ "key", "command" }` JSON(VSCode copyKeybinding);复制命令 ID / 标题', async () => {
     render(<KeybindingsTabContent />);
     fireEvent.contextMenu(rowOf('file.save'));
+    // 菜单项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu)
     fireEvent.click(item('Copy'));
+    await settle();
     fireEvent.contextMenu(rowOf('plain'));
     fireEvent.click(item('Copy'));
+    await settle();
     fireEvent.contextMenu(rowOf('file.save'));
     fireEvent.click(item('Copy Command ID'));
+    await settle();
     fireEvent.contextMenu(rowOf('file.save'));
     fireEvent.click(item('Copy Command Title'));
     await settle();
@@ -127,11 +131,12 @@ describe('执行', () => {
     expect(screen.getByRole('dialog').textContent).toContain('Save');
   });
 
-  it('显示相同的快捷键 → 按该行快捷键精确过滤列表(VSCode 引号精确搜索,修饰键集合相同)', () => {
+  it('显示相同的快捷键 → 按该行快捷键精确过滤列表(VSCode 引号精确搜索,修饰键集合相同)', async () => {
     coApp.commands.register({ id: 'other.save', title: 'Other Save', category: 'Other', hotkey: 'ctrl+s', fn: vi.fn() });
     render(<KeybindingsTabContent />);
     fireEvent.contextMenu(rowOf('file.save'));
     fireEvent.click(item('Show Same Hotkeys'));
+    await settle();
     expect((screen.getByRole('textbox', { hidden: true }) as HTMLInputElement).value).toBe('"ctrl+s"');
     expect(visibleRows()).toEqual(['file.save', 'other.save']);
   });

@@ -99,7 +99,7 @@ async function closeAll() {
   )!;
   fireEvent.contextMenu(first);
   await click(screen.getByRole('menuitem', { name: 'Close All' }));
-  // 关闭类项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu opensDialog)
+  // 关闭类项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu)
   await act(() => new Promise((r) => setTimeout(r, 0)));
 }
 /** 「全部关闭」→ 合并框(file-01、file-03)→「全部保存」。 */

@@ -73,7 +73,7 @@ describe('预览 tab 右键「保持打开」(VSCode EditorTitleContext 3_previe
   beforeEach(() => setLocale('zh'));
   afterEach(() => setLocale('en'));
 
-  it('预览 tab 右键:关闭类之后一组「保持打开」(无键位:VSCode ⌘K Enter 是和弦);点击 → 转常驻', () => {
+  it('预览 tab 右键:关闭类之后一组「保持打开」(无键位:VSCode ⌘K Enter 是和弦);点击 → 转常驻', async () => {
     render(<EditorHeader onCloseRequest={vi.fn()} onCloseTabsRequest={vi.fn()} />);
     fireEvent.contextMenu(tabEl(/^b\.ts，预览$/));
     const labels = items().map(labelOf);
@@ -83,6 +83,8 @@ describe('预览 tab 右键「保持打开」(VSCode EditorTitleContext 3_previe
     const item = items().find((el) => labelOf(el) === keepOpen)!;
     expect(item.querySelector('.wm-menu-item__shortcut')).toBeNull();
     fireEvent.click(item);
+    // 菜单项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu)
+    await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBeUndefined();
   });
 

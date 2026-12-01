@@ -9,6 +9,7 @@ import {
 } from '../../panels/Explorer/drop-handlers';
 import type { IpcResult } from '../../lib/fs/types';
 import { flushMacrotasks } from '../_helpers/async';
+import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
 
 const ok = (): IpcResult<void> => ({ ok: true, data: undefined });
 const fail = (code: string, message = code): IpcResult<never> => ({
@@ -422,6 +423,8 @@ describe('performDrop', () => {
 // arrayBuffer + IPC + fsync)。并发同时须:在途 arrayBuffer/写入有上界;同目标路径(大小写/NFC 折叠后)
 // 严格按输入顺序串行(后项覆盖前项);written/failed 按输入顺序汇总。
 describe('performDrop · 有界并发', () => {
+  // 同目标键的大小写折叠是 macOS / Windows 口径(Linux 大小写敏感,不同大小写是不同文件)
+  pinNavigatorPlatform('MacIntel');
   // 可手动放行的 writeBinary:记录在途峰值与调用顺序。
   function gatedFs() {
     let inFlight = 0;

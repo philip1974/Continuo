@@ -423,17 +423,16 @@ export const EditorHeader = memo(function EditorHeader({
       const untitled = isUntitledPath(tab.filePath);
       return [
         // 右侧键位取当前生效绑定(菜单打开时构建,改键后下次打开即跟随;VSCode 标签右键「关闭 ⌘W」「向右拆分 ⌘\」)
-        // 关闭类项可能弹未保存确认框(opensDialog:焦点先回 tab 再执行,确认框拿到初始焦点)
+        // 关闭类项可能弹未保存确认框(菜单项都在焦点先回 tab 后执行,确认框拿到初始焦点,见 TabContextMenu)
         {
           label: t('shell.tab.ctx.close'),
           onSelect: close('close'),
           shortcut: commandHotkeyText(coApp.commands.get(CLOSE_ACTIVE_EDITOR_COMMAND.id) ?? CLOSE_ACTIVE_EDITOR_COMMAND),
-          opensDialog: true,
         },
-        { label: t('shell.tab.ctx.close_others'), onSelect: close('others'), disabled: tabsChrome.length <= 1, opensDialog: true },
-        { label: t('shell.tab.ctx.close_right'), onSelect: close('right'), disabled: index >= tabsChrome.length - 1, opensDialog: true },
-        { label: t('shell.tab.ctx.close_saved'), onSelect: close('saved'), opensDialog: true },
-        { label: t('shell.tab.ctx.close_all'), onSelect: close('all'), opensDialog: true },
+        { label: t('shell.tab.ctx.close_others'), onSelect: close('others'), disabled: tabsChrome.length <= 1 },
+        { label: t('shell.tab.ctx.close_right'), onSelect: close('right'), disabled: index >= tabsChrome.length - 1 },
+        { label: t('shell.tab.ctx.close_saved'), onSelect: close('saved') },
+        { label: t('shell.tab.ctx.close_all'), onSelect: close('all') },
         'separator',
         // 预览 tab:「保持打开」(VSCode EditorTitleContext 3_preview keepEditor;⌘K Enter 是和弦,不显示键位);
         //「固定 / 取消固定」同组(3_preview order 20;⌘K ⇧Enter 是和弦,不显示键位)。BDD: src/__tests__/editor-tab-management/
@@ -491,7 +490,6 @@ export const EditorHeader = memo(function EditorHeader({
               {
                 label: t('panels.explorer.ctx.find_file_references'),
                 onSelect: () => void findFileReferences(tab.filePath),
-                opensDialog: true,
               },
               'separator',
             ] satisfies TabMenuEntry[])

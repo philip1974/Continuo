@@ -464,7 +464,6 @@ export function KeybindingsTabContent() {
         label: bound ? t('keybindings.ctx.change') : t('keybindings.ctx.add'),
         onSelect: () => setEditing(cmd),
         disabled: d.fixed,
-        opensDialog: true,
       },
       'separator',
       { label: t('keybindings.ctx.remove'), onSelect: () => setHotkey(cmd.id, ''), disabled: !bound || d.fixed },

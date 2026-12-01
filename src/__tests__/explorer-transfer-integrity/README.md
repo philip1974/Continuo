@@ -18,5 +18,6 @@
 3. **硬链接不算「改名到自身」**(`rename-hardlink-eexist.spec.ts`,plugin-fs 兄弟入口见
    `49-polish-bugfixes/plugin-fs-rename-no-overwrite.spec.ts`):目标与源同 inode 时,仅当两名字只差
    大小写 / Unicode 规范化(`isCaseOrNormalizationOnlyRename`)才放行,否则 FS_EEXIST。
-4. **唯一目标名大小写不敏感**(`dest-picker-case-insensitive.spec.ts`):`makeNamePicker` 按大小写折叠
-   + NFC 比较已存在名与同批已分配名;返回的实际文件名保持原大小写。
+4. **唯一目标名按平台大小写口径**(`dest-picker-case-insensitive.spec.ts`):`makeNamePicker` 按 NFC + 平台大小写口径
+   (`sameNameKey`:macOS / Windows 折叠大小写;Linux 大小写敏感不折叠,同 `isCaseSensitiveFsRuntime`)比较已存在名与同批已分配名;
+   返回的实际文件名保持原大小写。Linux 上只差大小写不算同名:移动不弹替换框、外部拖入不列为冲突。

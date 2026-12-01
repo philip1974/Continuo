@@ -21,7 +21,7 @@ const items = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElem
 const labelOf = (el: HTMLElement): string => el.querySelector('.wm-menu-item__content')?.textContent ?? '';
 const labels = (): string[] => items().map(labelOf);
 const item = (label: string): HTMLElement => items().find((el) => labelOf(el) === label)!;
-/** 关闭类项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu opensDialog)。 */
+/** 菜单项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu)。 */
 const afterMenuClose = () => act(() => new Promise((r) => setTimeout(r, 0)));
 
 beforeEach(() => setLocale('en'));
@@ -135,10 +135,13 @@ describe('编辑器文件 tab 右键菜单', () => {
     fireEvent.contextMenu(editorTabEl('c.ts'));
     expect(item('Close to the Right').hasAttribute('disabled')).toBe(true);
     fireEvent.click(item('Copy Path'));
+    await afterMenuClose();
     fireEvent.contextMenu(editorTabEl('b.ts'));
     fireEvent.click(item('Copy Relative Path'));
+    await afterMenuClose();
     fireEvent.contextMenu(editorTabEl('b.ts'));
     fireEvent.click(item('Reveal in Finder'));
+    await afterMenuClose();
     await act(async () => {});
     expect(h.writeText.mock.calls.map((c) => c[0])).toEqual(['/w/c.ts', 'src/b.ts']);
     expect(h.reveal).toHaveBeenCalledWith('/w/src/b.ts');

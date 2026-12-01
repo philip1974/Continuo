@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // BDD: terminal-title / 2 renderer 不订阅 OSC 标题;4 终端 tab 右键「重命名…」与重命名框
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { createElement } from 'react';
 
 const h = vi.hoisted(() => ({
@@ -107,11 +107,13 @@ function renderTab(component: string, params: Record<string, unknown>) {
 }
 
 describe('终端 tab 右键「重命名…」', () => {
-  it('终端 tab 菜单首项是「重命名…」;选中 → 激活面板并请求该会话重命名', () => {
+  it('终端 tab 菜单首项是「重命名…」;选中 → 激活面板并请求该会话重命名', async () => {
     const { api, tab } = renderTab('terminal', { sessionId: 'term-t' });
     fireEvent.contextMenu(tab);
     expect(labels()[0]).toBe('重命名…');
     fireEvent.click(items()[0]!);
+    // 菜单项在菜单关闭后才执行(Radix 在 setTimeout 里触发关闭回调,见 TabContextMenu)
+    await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(api.setActive).toHaveBeenCalled();
     expect(useTerminalRenameRequest.getState().sessionId).toBe('term-t');
     // 菜单关闭不把焦点还给 tab(Radix 默认还原会抢走随后打开的重命名输入框的焦点;jsdom 不还原焦点,

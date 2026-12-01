@@ -24,12 +24,6 @@ export type TabMenuEntry =
        * skipOnce),否则 Radix 的还原会抢走输入框焦点。其它关闭路径照常还原。
        */
       readonly opensFocusedInput?: boolean;
-      /**
-       * 该项可能打开模态确认框(如关闭类项遇未保存文件 / 运行中的终端):等菜单关闭、焦点回到触发 tab 后再执行。
-       * 否则 Radix 在菜单卸载后(setTimeout)才把焦点还给 tab,会抢走刚打开的确认框的初始焦点;先还原再执行,
-       * 不弹框时动作看到的焦点也在 tab 上(与 ⌘W / 点 × 同:关掉活动 tab 后焦点进新的活动编辑器 / 面板)。
-       */
-      readonly opensDialog?: boolean;
     }
   | 'separator';
 
@@ -101,7 +95,7 @@ export function TabContextMenu({
               const prev = restoreFocusRef.current;
               restoreFocusRef.current = null;
               if (!skip && prev?.isConnected && focusWithinOrLost(prev.ownerDocument, null)) prev.focus({ preventScroll: true });
-              // opensDialog 项:焦点回到 tab 后(同一任务内的微任务)再执行。
+              // 选中的项:焦点回到 tab 后(同一任务内的微任务)再执行。
               const pending = pendingActionRef.current;
               if (pending) {
                 pendingActionRef.current = null;
@@ -117,12 +111,12 @@ export function TabContextMenu({
                   key={entry.label}
                   asChild
                   onSelect={() => {
-                    if (entry.opensDialog) {
-                      pendingActionRef.current = entry.onSelect;
-                      return;
-                    }
+                    // 菜单项一律等菜单关闭、焦点还原到 tab 后再执行(VSCode 同:菜单动作在菜单关闭后运行)。菜单还开着时执行,
+                    // 动作同步移走的焦点(如「在资源管理器视图中显示」聚焦文件树的行)会被模态菜单的焦点圈拉回菜单项、关闭后
+                    // 又还原到 tab;动作打开的确认框的初始焦点也会被 Radix 卸载后(setTimeout)的还原抢走。先还原再执行,
+                    // 不移动焦点的动作看到的焦点在 tab 上(与 ⌘W / 点 × 同:关掉活动 tab 后焦点进新的活动编辑器 / 面板)。
                     if (entry.opensFocusedInput) skipFocusRestoreRef.current = true;
-                    entry.onSelect();
+                    pendingActionRef.current = entry.onSelect;
                   }}
                   disabled={entry.disabled}
                 >

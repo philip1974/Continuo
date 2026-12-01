@@ -45,8 +45,12 @@ const files: SearchFileResult[] = [
 const items = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]'));
 const labelOf = (el: HTMLElement): string => el.querySelector('.wm-menu-item__content')?.textContent ?? '';
 const labels = (): string[] => items().map(labelOf);
-const choose = (label: string) => fireEvent.click(items().find((el) => labelOf(el) === label)!);
 const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+/** 选菜单项;菜单项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu)。 */
+const choose = async (label: string) => {
+  fireEvent.click(items().find((el) => labelOf(el) === label)!);
+  await settle();
+};
 // 菜单打开期间 Radix 给菜单外的节点加 aria-hidden(模态),查询带 hidden
 const tree = () => screen.getByRole('tree', { hidden: true });
 const rowsOf = () => within(tree()).getAllByRole('treeitem', { hidden: true });
@@ -114,26 +118,23 @@ describe('复制(VSCode searchActionsCopy 格式)', () => {
   it('匹配行「复制」= `行,列: 预览`', async () => {
     showResults();
     fireEvent.contextMenu(row(/^Line 1, column 7/));
-    choose('Copy');
-    await settle();
+    await choose('Copy');
     expect(h.writeText).toHaveBeenCalledWith('1,7: const foo = 1');
   });
 
   it('文件行「复制」= 绝对路径 + 各匹配(缩进 2);「复制路径」= 绝对路径', async () => {
     showResults();
     fireEvent.contextMenu(row(/^src\/a\.ts/));
-    choose('Copy');
+    await choose('Copy');
     fireEvent.contextMenu(row(/^src\/a\.ts/));
-    choose('Copy Path');
-    await settle();
+    await choose('Copy Path');
     expect(h.writeText.mock.calls.map((c) => c[0])).toEqual(['/w/src/a.ts\n  1,7: const foo = 1\n  4,1: foo()', '/w/src/a.ts']);
   });
 
   it('「全部复制」= 各文件以空行分隔', async () => {
     showResults();
     fireEvent.contextMenu(row(/^Line 4, column 1/));
-    choose('Copy All');
-    await settle();
+    await choose('Copy All');
     expect(h.writeText).toHaveBeenCalledWith(
       '/w/src/a.ts\n  1,7: const foo = 1\n  4,1: foo()\n\n/w/b.test.md\n  2,3: # foo',
     );
@@ -141,10 +142,10 @@ describe('复制(VSCode searchActionsCopy 格式)', () => {
 });
 
 describe('移除(Dismiss)', () => {
-  it('匹配行:只移除该匹配,计数更新,活动行移到原位置的下一行', () => {
+  it('匹配行:只移除该匹配,计数更新,活动行移到原位置的下一行', async () => {
     showResults();
     fireEvent.contextMenu(row(/^Line 1, column 7/));
-    choose('Dismiss');
+    await choose('Dismiss');
     expect(rowsOf().map((r) => r.getAttribute('aria-label'))).toEqual([
       'src/a.ts: 1 result',
       'Line 4, column 1: foo()',
@@ -156,39 +157,39 @@ describe('移除(Dismiss)', () => {
     expect(row(/^Line 4, column 1/).getAttribute('aria-selected')).toBe('true');
   });
 
-  it('文件行:移除该文件全部结果;文件最后一个匹配被移除时连文件一起移除', () => {
+  it('文件行:移除该文件全部结果;文件最后一个匹配被移除时连文件一起移除', async () => {
     showResults();
     fireEvent.contextMenu(row(/^src\/a\.ts/));
-    choose('Dismiss');
+    await choose('Dismiss');
     expect(rowsOf().map((r) => r.getAttribute('aria-label'))).toEqual(['b.test.md: 1 result', 'Line 2, column 3: # foo']);
     expect(useSearchStore.getState().resultCount).toBe(1);
     fireEvent.contextMenu(row(/^Line 2, column 3/));
-    choose('Dismiss');
+    await choose('Dismiss');
     expect(within(tree()).queryAllByRole('treeitem', { hidden: true })).toHaveLength(0);
     expect(useSearchStore.getState().resultCount).toBe(0);
   });
 });
 
 describe('排除 / 包含文件类型(VSCode modifySearchFileTypePattern)', () => {
-  it('追加 `*.扩展名` 到排除框、展开详情并立即重搜;已有则不重复', () => {
+  it('追加 `*.扩展名` 到排除框、展开详情并立即重搜;已有则不重复', async () => {
     showResults();
     fireEvent.contextMenu(row(/^b\.test\.md/));
-    choose('Exclude File Type from Search');
+    await choose('Exclude File Type from Search');
     expect(useSearchStore.getState().exclude).toBe('*.test.md');
     expect(useSearchStore.getState().detailsOpen).toBe(true);
     expect((h.start.mock.calls.at(-1)![1] as SearchQuery).exclude).toBe('*.test.md');
     const calls = h.start.mock.calls.length;
     act(() => useSearchStore.setState({ status: 'done', files, resultCount: 3 }));
     fireEvent.contextMenu(row(/^b\.test\.md/));
-    choose('Exclude File Type from Search');
+    await choose('Exclude File Type from Search');
     expect(h.start.mock.calls.length).toBe(calls);
   });
 
-  it('包含:已有其它 glob → 以「, 」追加', () => {
+  it('包含:已有其它 glob → 以「, 」追加', async () => {
     useSearchStore.setState({ include: 'src/**' });
     showResults();
     fireEvent.contextMenu(row(/^src\/a\.ts/));
-    choose('Include File Type in Search');
+    await choose('Include File Type in Search');
     expect(useSearchStore.getState().include).toBe('src/**, *.ts');
     expect((h.start.mock.calls.at(-1)![1] as SearchQuery).include).toBe('src/**, *.ts');
   });

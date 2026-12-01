@@ -179,6 +179,8 @@ describe('切换源文本 / 图片预览', () => {
     await act(async () => {
       fireEvent.click(item);
     });
+    // 菜单项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu)
+    await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(asTextIn()).toBe(true);
     await act(async () => {
       fireEvent.contextMenu(tabEl('logo.svg'));

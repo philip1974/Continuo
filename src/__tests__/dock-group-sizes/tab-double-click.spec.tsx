@@ -4,7 +4,7 @@
 //   - 编辑器常驻 tab 双击 → 展开该编辑器组;预览 tab 双击仍是转常驻(不改组大小);
 //   - 两种 tab 的右键菜单末尾有「最大化组」,最大化后为「取消最大化组」;只有一个组时不列。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { DockviewComponent, type DockviewApi } from 'dockview-react';
 import { SharedTab } from '@/shell/motion/SharedTab';
 import { EditorHeader } from '@/panels/Editor/EditorHeader';
@@ -44,6 +44,8 @@ function renderDockTab(api: DockviewApi, id: string) {
 
 const menuLabels = () => Array.from(document.querySelectorAll('[role=menuitem]')).map((el) => el.textContent ?? '');
 const group = (api: DockviewApi, id: string) => api.getPanel(id)!.group;
+/** 菜单项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu)。 */
+const afterMenuClose = () => act(() => new Promise((r) => setTimeout(r, 0)));
 
 beforeEach(() => setLocale('en'));
 afterEach(() => {
@@ -75,17 +77,19 @@ describe('dock tab', () => {
     expect(group(api, 't1').api.width).toBe(before);
   });
 
-  it('右键菜单末尾「Maximize Group」→ 最大化;再右键为「Unmaximize Group」→ 取消', () => {
+  it('右键菜单末尾「Maximize Group」→ 最大化;再右键为「Unmaximize Group」→ 取消', async () => {
     const api = twoColumns();
     renderDockTab(api, 't1');
     const tab = screen.getByRole('tab');
     fireEvent.contextMenu(tab);
     expect(menuLabels().at(-1)).toBe('Maximize Group');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Maximize Group' }));
+    await afterMenuClose();
     expect(group(api, 't1').api.isMaximized()).toBe(true);
     fireEvent.contextMenu(tab);
     expect(menuLabels().at(-1)).toBe('Unmaximize Group');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Unmaximize Group' }));
+    await afterMenuClose();
     expect(api.hasMaximizedGroup()).toBe(false);
   });
 
@@ -147,12 +151,13 @@ describe('编辑器 tab', () => {
     expect(group(api, 'editor').api.width).toBe(before);
   });
 
-  it('右键菜单末尾「Maximize Group」→ 最大化编辑器组所在的 dock 组', () => {
+  it('右键菜单末尾「Maximize Group」→ 最大化编辑器组所在的 dock 组', async () => {
     const api = twoColumns();
     renderHeader(api);
     fireEvent.contextMenu(screen.getByRole('tab', { name: 'a.ts' }));
     expect(menuLabels().at(-1)).toBe('Maximize Group');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Maximize Group' }));
+    await afterMenuClose();
     expect(group(api, 'editor').api.isMaximized()).toBe(true);
   });
 });

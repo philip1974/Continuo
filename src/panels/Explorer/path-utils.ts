@@ -19,11 +19,14 @@ import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 export { dirname } from '@/lib/path-cross';
 
 /**
- * 同一目录内名字判重键:大小写折叠 + NFC(macOS 默认 / Windows 盘大小写不敏感,Finder 给的名字常是 NFD)。
- * 唯一名 picker(makeNamePicker)、外部 drop 同名检测与同目标串行共用,三处口径一致。
+ * 同一目录内名字判重键:NFC(Finder 给的名字常是 NFD)+ 按运行平台折叠大小写(macOS 默认 / Windows 盘大小写不敏感;
+ * Linux 大小写敏感不折叠,同 isCaseSensitiveFsRuntime / 改名同名校验 —— 否则 Linux 上只差大小写的两个不同文件也被当成同名,
+ * 移动时弹替换框、替换后实际是两个文件并存)。
+ * 唯一名 picker(makeNamePicker)、移动同名替换、外部 drop 同名检测与同目标串行共用,口径一致。
  */
 export function sameNameKey(name: string): string {
-  return lowerIfNeeded(name.normalize('NFC'));
+  const nfc = name.normalize('NFC');
+  return isCaseSensitiveFsRuntime() ? nfc : lowerIfNeeded(nfc);
 }
 
 /**

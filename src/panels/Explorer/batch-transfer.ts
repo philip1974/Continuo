@@ -144,10 +144,12 @@ export async function transferEntriesInto(
     // dest = dir + src basename。copy 已存在则自动加 ` copy` 后缀(picker 负责)。
     // move 不改名(VSCode doHandleExplorerDropOnMove / 剪切粘贴):与目标目录已有项同名 → 原名,整批问一次是否替换
     //(getMultipleFilesOverwriteConfirm,替换 / 取消);picker 返回的不是原名即「已占用」。例外:同批前面已有同名源移入
-    //(不能顶掉同批刚移入的)→ 仍取 picker 的不重名名字;同名项正是源的上级(/r/A/A → /r)→ 不提供替换(源会随它进废纸篓,
-    // VSCode 同样拒绝「文件会替换包含它的文件夹」),按原名交给 fs 报已存在。
+    //(不能顶掉同批刚移入的)→ 仍取 picker 的不重名名字;同名项正是本项或同批另一项源的上级(/r/A/A → /r;/r/0lib/A 与
+    // /r/A/f.ts 同移到 /r)→ 不提供替换(那个源会随它进废纸篓,随后移错 / 找不到;VSCode 同样拒绝「文件会替换包含它的
+    // 文件夹」),按原名交给 fs 报已存在。
     // 整批先定名,再确认替换、会顶掉的未保存编辑器。
     const planned: { src: string; dir: string; dest: string; name: string; replace: boolean }[] = [];
+    const containsSomeSource = (dest: string): boolean => srcs.some((src) => isDestInsideSource(dest, src));
     const batchNames = new Map<string, Set<string>>();
     for (const { src, dir } of items) {
       const name = basenamePreserveTrailing(src);
@@ -157,7 +159,7 @@ export async function transferEntriesInto(
       const key = sameNameKey(name);
       if (kind === 'move' && !seen.has(key) && basenamePreserveTrailing(picked) !== name) {
         const dest = joinPath(dir, name);
-        planned.push({ src, dir, dest, name, replace: !isDestInsideSource(dest, src) });
+        planned.push({ src, dir, dest, name, replace: !containsSomeSource(dest) });
       } else {
         planned.push({ src, dir, dest: picked, name, replace: false });
       }
