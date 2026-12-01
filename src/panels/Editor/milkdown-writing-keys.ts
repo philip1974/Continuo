@@ -9,6 +9,7 @@
 //  - 编辑自动链接(裸链接 / `<url>`,文字 = 地址)的文字 → 地址跟随文字(milkdown-autolink-follow;输入法组字结束后补判)。
 //  - 拆段(回车)落在空白前:新段段首的空格 / 制表符去掉(CommonMark 段首空白不属于内容;否则保存成 `&#x20;tail`,编辑器里
 //    却显示成空格开头)。与回车同一步撤销。全角空格(U+3000)等不是 Markdown 空白,保留;落在行内代码里不删(代码内容)。
+//  - 回车拆任务项:拆出的新项未勾选(上游复制原项的勾选;Typora / Obsidian / GitHub 新项未勾选)。
 //  - 回车时选区跨块、prosemirror-commands splitBlock 会抛错(选区从标题开头跨进含表格的列表项):先删选区再照常回车,不抛错;两步同一事务、一次撤销。
 //  - 表格里 Tab:下一格;最后一格 → 在表格末尾加一行并进入其首格(不再由缩进插件在格内插 4 个空格)。⇧Tab:上一格;首格 → 不动。
 //  - 表格、代码块之外的 Tab 不插空格(Crepe 的缩进插件在光标处插 4 个空格,段首的保存成 `&#x20;   `、重新打开就没了;Typora 的 Tab
@@ -25,7 +26,7 @@ import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
 import { baseKeymap, splitBlock } from '@milkdown/kit/prose/commands';
 import { keydownHandler } from '@milkdown/kit/prose/keymap';
 import type { Mark, MarkType } from '@milkdown/kit/prose/model';
-import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@milkdown/kit/prose/state';
+import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from '@milkdown/kit/prose/state';
 import { AddMarkStep, ReplaceStep, StepMap } from '@milkdown/kit/prose/transform';
 import { createAutolinkFollower, type ParseMarkdown } from './milkdown-autolink-follow';
 import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/tables';
@@ -198,10 +199,55 @@ function deleteBeforeFailingSplit(ctx: Ctx, state: EditorState, dispatch?: Edito
     tr.setSelection(t.selection.map(tr.doc, StepMap.empty));
     if (t.storedMarksSet) tr.setStoredMarks(t.storedMarks);
   };
-  const splitItem = ctx.get(commandsCtx).get(splitListItemCommand.key)();
-  void (tableEnter(ctx, deleted, absorb) || splitItem(deleted, absorb) || baseKeymap.Enter!(deleted, absorb));
+  void (tableEnter(ctx, deleted, absorb) || splitListItemUnchecked(ctx)(deleted, absorb) || baseKeymap.Enter!(deleted, absorb));
   dispatch(tr.scrollIntoView());
   return true;
+}
+
+/**
+ * Milkdown splitListItem,拆出的新任务项未勾选(第一百三十五轮审计 B2;Typora / Obsidian / GitHub 同,Milkdown#2499):
+ * prosemirror-schema-list 拆项时新项复制原项属性(含 `checked`),嵌套的空项移到外层时 Milkdown 给它外层项的属性。
+ * 新项 = 光标所在的项;光标在有内容的项的项首时内容随光标留在下面那项,新项是上方的空项。非任务项(`checked` 为 null)不动。
+ */
+function splitListItemUnchecked(ctx: Ctx): Command {
+  const split = ctx.get(commandsCtx).get(splitListItemCommand.key)();
+  return (state, dispatch, view) => {
+    const itemType = listItemSchema.type(ctx);
+    const { $from, $to } = state.selection;
+    let depth = $from.depth;
+    while (depth > 0 && $from.node(depth).type !== itemType) depth -= 1;
+    if (depth === 0) return false;
+    const atItemStart = $from.parentOffset === 0 && $from.index(depth) === 0 && $to.pos < $from.end();
+    const fix = (tr: Transaction): Transaction => {
+      const $cursor = tr.selection.$from;
+      let d = $cursor.depth;
+      while (d > 0 && $cursor.node(d).type !== itemType) d -= 1;
+      if (d === 0) return tr;
+      let pos = $cursor.before(d);
+      if (atItemStart) {
+        const prev = tr.doc.resolve(pos).nodeBefore;
+        if (prev?.type !== itemType) return tr;
+        pos -= prev.nodeSize;
+      }
+      const item = tr.doc.nodeAt(pos);
+      return item?.attrs.checked === true ? tr.setNodeMarkup(pos, undefined, { ...item.attrs, checked: false }) : tr;
+    };
+    return split(state, dispatch && ((tr) => dispatch(fix(tr))), view);
+  };
+}
+
+/** 光标所在(各层)列表项里有已勾选的任务项:回车由 splitListItemUnchecked 拆;否则照旧交给 Milkdown 的列表项键位。 */
+function enterInCheckedItem(ctx: Ctx): Command {
+  return (state, dispatch, view) => {
+    const itemType = listItemSchema.type(ctx);
+    const { $from } = state.selection;
+    if ($from.parent.type.spec.code) return false; // 代码块里的回车交给代码块
+    for (let d = $from.depth; d > 0; d -= 1) {
+      const node = $from.node(d);
+      if (node.type === itemType && node.attrs.checked === true) return splitListItemUnchecked(ctx)(state, dispatch, view);
+    }
+    return false;
+  };
 }
 
 const writingKeysKey = new PluginKey('continuoMarkdownWritingKeys');
@@ -226,7 +272,8 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
     'Mod-k': (_state, _dispatch, view) => (view ? openLinkEditor(ctx, view) : false),
     Tab: (state, dispatch, view) => tableTab(ctx, 1, state, dispatch, view) || plainTab(ctx, 1, state, dispatch),
     'Shift-Tab': (state, dispatch, view) => tableTab(ctx, -1, state, dispatch, view) || plainTab(ctx, -1, state, dispatch),
-    Enter: (state, dispatch) => tableEnter(ctx, state, dispatch) || deleteBeforeFailingSplit(ctx, state, dispatch),
+    Enter: (state, dispatch, view) =>
+      tableEnter(ctx, state, dispatch) || deleteBeforeFailingSplit(ctx, state, dispatch) || enterInCheckedItem(ctx)(state, dispatch, view),
     'Mod-Enter': toggleTaskItem,
     'Mod-Alt-Enter': tableInsertRow(ctx, true),
     'Mod-Alt-Shift-Enter': tableInsertRow(ctx, false),

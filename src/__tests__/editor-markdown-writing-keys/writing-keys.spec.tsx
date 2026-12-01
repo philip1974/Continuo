@@ -344,6 +344,72 @@ describe('回车拆段:新段段首是行内代码 / 强调 / 链接', () => {
 });
 
 // 第九十二轮审计 A 组 3:选区从标题开头跨进含表格的列表项按回车,prosemirror-commands splitBlock 抛 RangeError、按键无反应
+// 第一百三十五轮审计 B2:prosemirror-schema-list splitListItem 拆出的新项复制原项属性(含 checked),已勾选的任务项回车得到
+// 已勾选的新项。Typora / Obsidian / GitHub 新项未勾选(Milkdown#2499)。
+describe('回车拆任务项:新项未勾选', () => {
+  function enterAt(view: EditorView, pos: number): void {
+    select(view, pos);
+    press(view, { key: 'Enter' });
+  }
+
+  it('已勾选项末尾回车 → 新项未勾选;原项仍勾选;一次撤销回到原样', async () => {
+    const md = '- [x] done\n';
+    const { crepe, view } = await open(md);
+    enterAt(view, posOf(view, 'done') + 4);
+    view.dispatch(view.state.tr.insertText('fresh'));
+    expect(crepe.getMarkdown()).toBe('- [x] done\n- [ ] fresh\n');
+    undo(view.state, view.dispatch);
+    undo(view.state, view.dispatch);
+    expect(crepe.getMarkdown()).toBe(md);
+  });
+
+  it('已勾选项中间回车 → 拆出的后半是未勾选的新项', async () => {
+    const { crepe, view } = await open('- [x] done more\n');
+    enterAt(view, posOf(view, ' more'));
+    expect(crepe.getMarkdown()).toBe('- [x] done\n- [ ] more\n');
+  });
+
+  it('已勾选项开头回车 → 上方新空项未勾选,原项(带文字)仍勾选', async () => {
+    const { view } = await open('- [x] done\n');
+    enterAt(view, posOf(view, 'done'));
+    const list = view.state.doc.firstChild!;
+    expect(list.childCount).toBe(2);
+    expect([list.child(0).attrs.checked, list.child(0).textContent]).toEqual([false, '']);
+    expect([list.child(1).attrs.checked, list.child(1).textContent]).toEqual([true, 'done']);
+  });
+
+  it('嵌套的空任务项回车移到外层 → 新项未勾选(不沿用外层项的勾选)', async () => {
+    const { view } = await open('- [x] outer\n  - [ ] inner\n');
+    enterAt(view, posOf(view, 'inner') + 5);
+    press(view, { key: 'Enter' });
+    const list = view.state.doc.firstChild!;
+    expect(list.childCount).toBe(2);
+    expect(list.child(0).attrs.checked).toBe(true);
+    expect(list.child(1).attrs.checked).toBe(false);
+  });
+
+  it('未勾选项照旧未勾选;非任务项拆出的仍是非任务项', async () => {
+    const a = await open('- [ ] todo\n');
+    enterAt(a.view, posOf(a.view, 'todo') + 4);
+    a.view.dispatch(a.view.state.tr.insertText('next'));
+    expect(a.crepe.getMarkdown()).toBe('- [ ] todo\n- [ ] next\n');
+    const b = await open('- plain\n');
+    enterAt(b.view, posOf(b.view, 'plain') + 5);
+    b.view.dispatch(b.view.state.tr.insertText('next'));
+    expect(b.crepe.getMarkdown()).toBe('- plain\n- next\n');
+  });
+
+  it('选区跨块、先删选区再回车拆出的任务项同样未勾选(光标在项首:上方新空项未勾选,带文字的原项仍勾选)', async () => {
+    const { view } = await open('# T\n\n- [x] done\n');
+    select(view, posOf(view, 'T'), posOf(view, 'done') + 2);
+    press(view, { key: 'Enter' });
+    const list = view.state.doc.firstChild!;
+    expect(list.type.name).toBe('bullet_list');
+    expect([list.child(0).attrs.checked, list.child(0).textContent]).toEqual([false, '']);
+    expect([list.child(1).attrs.checked, list.child(1).textContent]).toEqual([true, 'ne']);
+  });
+});
+
 describe('回车:选区跨块时 splitBlock 会抛错', () => {
   it('先删掉选区再回车,不抛错;一次撤销回到原样', async () => {
     const md = '# T\n\n- item\n\n  | x | y |\n  | - | - |\n  | 1 | 2 |\n\nafter\n';

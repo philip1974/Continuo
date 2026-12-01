@@ -317,6 +317,25 @@ test('从列表项开头选到子项末尾回车 → 一次 ⌘Z 回到原样', 
   expect(await readFile(file, 'utf8')).toBe(doc);
 });
 
+// 第一百三十五轮审计 B2(src/__tests__/editor-markdown-writing-keys/)
+test('已勾选的任务项末尾 / 中间回车 → 新项未勾选,原项仍勾选', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'tasks.md', '- [x] done\n- [x] keep more\n');
+  await window.locator(PM).getByText('done').first().click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('fresh');
+  // 「keep」后回车拆项:后半「 more」成未勾选的新项
+  await window.locator(PM).getByText('keep more').first().click();
+  await window.keyboard.press('End');
+  for (let i = 0; i < ' more'.length; i += 1) await window.keyboard.press('ArrowLeft');
+  await window.keyboard.press('Enter');
+  await expect(window.locator(PM)).toContainText('fresh');
+  await save(window);
+  await expect(async () => {
+    expect(await readFile(file, 'utf8')).toBe('- [x] done\n- [ ] fresh\n- [x] keep\n- [ ] more\n');
+  }).toPass({ timeout: 5_000 });
+});
+
 test('表格最后一格 Tab → 新起一行并进入其首格', async ({ window, workspaceRoot }) => {
   const file = await openInEdit(window, workspaceRoot, 'table.md', '| a | b |\n| - | - |\n| c | d |\n');
   await window.locator(`${PM} td`).filter({ hasText: /^d$/ }).click();
