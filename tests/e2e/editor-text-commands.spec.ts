@@ -184,6 +184,24 @@ test('有选区时 ⌥⌘↓:整个选区平移到下一行(VSCode translateDown
   await expect.poll(() => lines(win)).toEqual(['Xe', 'Xo', 'three']);
 });
 
+test('⌥⌘↓ 把光标加进折叠区:展开该折叠,键入落在看得见的行(VSCode revealCursor)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('x;\nfunction f() {\n  a;\n  b;\n}\ny;');
+  await expect.poll(() => lines(win)).toEqual(['x;', 'function f() {', '  a;', '  b;', '}', 'y;']);
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press('ArrowDown');
+  await win.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+BracketLeft' : 'Control+Shift+BracketLeft');
+  await expect(win.locator('.cm-foldPlaceholder')).toHaveCount(1);
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await win.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect(win.locator('.cm-foldPlaceholder')).toHaveCount(0);
+  await win.keyboard.type('Z');
+  await expect.poll(() => lines(win)).toEqual(['Zx;', 'Zfunction f() {', 'Z  a;', '  b;', '}', 'y;']);
+});
+
 test('行首是全角空格:⌘] 在它前面加缩进、不删它;⌘[ 不动它(VSCode 只认空格与 tab 为缩进)', async () => {
   test.setTimeout(90_000);
   const win = await launch();

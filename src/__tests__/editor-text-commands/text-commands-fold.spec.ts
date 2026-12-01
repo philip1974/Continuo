@@ -266,6 +266,39 @@ describe('折叠后选区两端各自不留在折叠内容里(VSCode HiddenRange
   });
 });
 
+describe('任何选区的起点落进折叠内容 → 展开包住它的折叠(VSCode FoldingController.revealCursor)', () => {
+  const doc = EditorState.create({ doc: SRC }).doc;
+  const end = (line: number) => doc.line(line).to;
+  /** 折叠 if 块(第 2–4 行)。 */
+  const foldIf = (v: EditorView) => v.dispatch({ effects: foldEffect.of({ from: end(2), to: doc.line(4).from + 2 }) });
+
+  it('⌥⌘↓ 把新光标加进折叠区 → 展开该折叠,打字落在看得见的行', async () => {
+    const v = mount([at(10, 0)]);
+    foldIf(v);
+    v.dispatch({ selection: EditorSelection.cursor(at(2, 0)) });
+    await coApp.commands.execute('editor.action.insertCursorBelow');
+    expect(v.state.selection.ranges.map((r) => r.head)).toEqual([at(2, 0), at(3, 0)]);
+    expect(folds(v)).toEqual([]);
+    v.dispatch(v.state.replaceSelection('Z'));
+    expect(v.state.doc.line(3).text).toBe('Z    foo();');
+  });
+
+  it('非主选区(⌘D / ⇧⌘L / ⌥ 单击加出来的)起点在折叠里 → 展开包住它的所有层级,别的折叠不动', async () => {
+    const v = mount([at(5, 2), at(8, 2)]);
+    await coApp.commands.execute('editor.foldAll');
+    expect(folds(v)).toHaveLength(3);
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(at(10, 1)), EditorSelection.range(at(3, 4), at(3, 7))], 0) });
+    expect(folds(v)).toEqual([[7, 9]]);
+  });
+
+  it('只有 head 在折叠里(起点看得见)→ 不展开(VSCode 只看 selectionStart)', () => {
+    const v = mount([at(10, 0)]);
+    foldIf(v);
+    v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(at(10, 1)), EditorSelection.range(at(1, 0), at(3, 2))], 0) });
+    expect(folds(v)).toEqual([[2, 4]]);
+  });
+});
+
 describe('展开:光标在折叠占位所在行', () => {
   it('折叠后光标在占位行 → 展开;多光标各自展开', async () => {
     const v = mount([at(5, 2), at(8, 2)]);

@@ -46,8 +46,11 @@ function contentSpaces(state: EditorState, line: Line, indentEnd: number, conten
   if (indentEnd + 1 < text.length && !/[ \t/]/.test(text[indentEnd + 1]!)) return 0;
   const tokens = state.languageDataAt<{ block?: { open: string } }>('commentTokens', line.from)[0];
   if (tokens?.block?.open !== '/*') return 0;
+  // 注释节点名大小写不敏感:Lezer 语法是 BlockComment / Comment,旧式模式(StreamLanguage)是小写的 comment。行首的 `*` 落在注释里
+  // 即上一行已开始的块注释(`/*` 注释不会从 `*` 开始):Lezer 的块注释节点跨行(起点在上一行或更早);StreamLanguage 按行出记号,
+  // 多行块注释每行各一个 comment 记号,起点就在本行的 `*`,不能拿「起点在本行之前」判断
   for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(line.from + indentEnd, 1); node; node = node.parent) {
-    if (/Comment/.test(node.name)) return node.from < line.from ? 1 : 0;
+    if (/comment/i.test(node.name)) return 1;
   }
   return 0;
 }

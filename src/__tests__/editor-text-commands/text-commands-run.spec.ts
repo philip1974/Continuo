@@ -203,6 +203,10 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     // 第 1 行再加 → 没有新位置,不处理
     await run('editor.action.insertCursorAbove');
     expect(w.state.selection.ranges).toHaveLength(5);
+    // 全角符号 U+FFE0–FFE6(¢ £ ¬ ￣ ¦ ¥ ₩)同样占 2 列(VSCode isFullWidthCharacter)
+    const y = mount('/w/y.js', 'ab\n￥￥x\nabcd', 'editor', 11); // 第 3 行 abcd|
+    await run('editor.action.insertCursorAbove');
+    expect(y.state.selection.ranges.map((x) => x.head)).toEqual([5, 11]); // ￥￥|x
   });
 
   it('缩进 / 减少缩进', async () => {

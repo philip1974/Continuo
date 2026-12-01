@@ -49,6 +49,7 @@ import {
   language,
   unfoldAll,
   unfoldCode,
+  unfoldEffect,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
 import { isFullWidth } from './copy-html';
@@ -313,6 +314,27 @@ export const foldSelectionGuard: Extension = EditorState.transactionFilter.of((t
 });
 
 /**
+ * 选区变化后,任何选区(不只主光标)的起点(anchor)落在折叠内容里 → 展开包住它的所有折叠(VSCode FoldingController.revealCursor:
+ * 遍历全部选区,selectionStartLineNumber 被隐藏时展开包住该行的已折叠区域)。CodeMirror 的 foldState 只在主光标落进折叠时展开:
+ * ⌥⌘↓ / ⌘D / ⇧⌘L / ⌥ 单击 / 查找全选等加出来的非主选区留在折叠里,打字改到看不见的代码。加折叠的事务不在此处理(foldSelectionGuard
+ * 把端点移出折叠)。
+ * Ported from microsoft/vscode src/vs/editor/contrib/folding/browser/folding.ts(FoldingController.revealCursor),MIT License,
+ * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const revealHiddenSelections: Extension = EditorState.transactionFilter.of((tr) => {
+  if (!tr.selection || tr.effects.some((e) => e.is(foldEffect))) return tr;
+  const folded = foldedRanges(tr.state);
+  if (folded.size === 0) return tr;
+  const reveal: { from: number; to: number }[] = [];
+  for (const { anchor } of tr.newSelection.ranges) {
+    folded.between(anchor, anchor, (from, to) => {
+      if (from < anchor && anchor < to && !reveal.some((r) => r.from === from && r.to === to)) reveal.push({ from, to });
+    });
+  }
+  return reveal.length === 0 ? tr : [tr, { effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
+});
+
+/**
  * 文档里所有可折叠区域(按行序;每行至多一个,同折叠栏的 foldable;已折叠区域里的行照样遍历 —— 按文档行走,不按视图行块)。
  */
 export function allFoldableRanges(state: EditorState): { from: number; to: number }[] {
@@ -559,6 +581,7 @@ export function codeEditorTextCommands(): Extension {
     markdownSourceMarker,
     languageCommandsExtension,
     foldSelectionGuard,
+    revealHiddenSelections,
     foldAllPendingField,
     foldAllResume,
     cursorUndoStacks,

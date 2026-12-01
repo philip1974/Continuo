@@ -42,6 +42,14 @@ describe('HTML 格式(照 VSCode)', () => {
     expect(html).toContain('<div><span style="color: fg;">a&lt;b&gt;&amp;c</span></div><br><div><span style="color: fg;">    x</span></div>');
   });
 
+  it('Tab 展开时全角字符占 2 列(VSCode isFullWidthCharacter,含 U+FFE0–FFE6 全角符号)', () => {
+    const s = st('中\tx\n￥\tx\n￦\tx', []);
+    const html = copyHtml(s, 0, s.doc.length, OPTS);
+    expect(html).toContain('<span style="color: fg;">中  x</span>');
+    expect(html).toContain('<span style="color: fg;">￥  x</span>');
+    expect(html).toContain('<span style="color: fg;">￦  x</span>');
+  });
+
   it('只取范围内的文字(行中起止)', () => {
     const s = st('let abc = 1;');
     expect(copyHtml(s, 4, 7, OPTS)).toContain('<div><span style="color: fg;">abc</span></div>');

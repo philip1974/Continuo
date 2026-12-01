@@ -32,9 +32,17 @@ export interface CopyHtmlOptions {
   readonly useNbsp: boolean;
 }
 
-/** VSCode strings.isFullWidthCharacter(Tab 展开时按 2 列计;加光标的可见列同样按 2 列计)。 */
+/**
+ * VSCode strings.isFullWidthCharacter(Tab 展开时按 2 列计;加光标的可见列同样按 2 列计):CJK 各区段 2E80–D7AF、兼容表意文字
+ * F900–FAFF、全角 ASCII FF01–FF5E、全角符号 FFE0–FFE6(¢ £ ¬ ￣ ¦ ¥ ₩)。
+ */
 export function isFullWidth(code: number): boolean {
-  return (code >= 0x2e80 && code <= 0xd7af) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xff01 && code <= 0xff5e);
+  return (
+    (code >= 0x2e80 && code <= 0xd7af) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xff01 && code <= 0xff5e) ||
+    (code >= 0xffe0 && code <= 0xffe6)
+  );
 }
 
 /** 字体族里的双引号换成单引号(写进 style="…");含 : ; \ / < > 的退回 monospace(VSCode 同理退回默认字体)。 */

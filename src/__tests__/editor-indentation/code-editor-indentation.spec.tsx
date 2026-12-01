@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { act, cleanup, render } from '@testing-library/react';
 import { runScopeHandlers, type EditorView } from '@codemirror/view';
 import { EditorSelection } from '@codemirror/state';
+import { forceParsing } from '@codemirror/language';
 
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
@@ -177,6 +178,21 @@ describe('⌘] / ⌘[ / 有选区 Tab 按 VSCode ShiftCommand(对齐 tab stop、
     view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(2).to) });
     run(view, indentLines);
     expect(lineText(view, 2)).toBe('     * doc');
+  });
+
+  it('旧式语法模式(StreamLanguage:Kotlin / C# / Swift / Scala / Dart / Groovy)同样认块注释续行;乘法续行不算', async () => {
+    for (const file of ['a.kt', 'a.cs', 'a.swift', 'a.scala', 'a.dart', 'a.groovy']) {
+      await languageDescriptionFor(file)!.load();
+      const view = open(`/w/${file}`, '/**\n * doc\n */\nfoo();\nx = a\n   * b');
+      forceParsing(view, view.state.doc.length, 5000);
+      view.dispatch({ selection: EditorSelection.single(0, view.state.doc.line(3).to) });
+      run(view, indentLines);
+      expect(view.state.doc.toString(), file).toBe('    /**\n     * doc\n     */\nfoo();\nx = a\n   * b');
+      view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(6).to) });
+      run(view, indentLines);
+      expect(lineText(view, 6), file).toBe('    * b');
+      unmountAll();
+    }
   });
 
   it('不在块注释里的 ` *` 行(乘法续行、解引用)不算续行:对齐到 tab stop(VSCode 上一行无回车规则 → 无多出的空格)', () => {
