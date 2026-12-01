@@ -2,39 +2,104 @@
 //(入参的 root 只用来与登记根比对,不符 → STALE)。
 // 工作区信任:本窗口文件夹未受信任(受限模式)→ 不跑任何 git 子进程,回 null(无装饰);信任状态未求出时等它求出;
 // 信任服务未注册 → 同样按不受信任处理(fail-closed)。VSCode 受限模式下 git 扩展不激活(不支持不受信任的工作区)。
-// 逻辑在 services/git-status.service(可单测)。BDD: src/__tests__/explorer-git-decorations/、src/__tests__/workspace-trust/
+// 查询成功 → 对本窗口挂上 git 目录监听(git-dir-watch.service,VSCode DotGitWatcher),变化推 git:repo-changed;
+// 非仓库 / 受限模式 → 释放;关窗由 index.ts 调 releaseGitDirWatch。
+// 逻辑在 services/git-status.service(可单测)。BDD: src/__tests__/explorer-git-decorations/、src/__tests__/workspace-trust/、
+// src/__tests__/statusbar-git-branch/
 
+import fs from 'node:fs';
+import { BrowserWindow } from 'electron';
 import { z } from 'zod';
 import { safeHandleWithWindow } from '../safe-handle';
 import { ERROR_CODES } from '../../shared/error-codes';
-import { GIT_CHANNELS, type GitStatusResult } from '../../shared/git-status';
+import { GIT_CHANNELS, type GitStatusResult, type GitStatusStale } from '../../shared/git-status';
 import { ROOT_MAX } from '../../shared/window-create-schema';
 import { getWorkspaceRoot } from '../services/window-workspace-roots.service';
-import { createGitStatusService, makeGitStatusHandler } from '../services/git-status.service';
+import { createGitStatusService, makeGitStatusHandler, type GitRepoSnapshot } from '../services/git-status.service';
+import {
+  createGitDirWatchRegistry,
+  type GitDirWatcherCreator,
+  type GitDirWatchRegistry,
+} from '../services/git-dir-watch.service';
 import { getWorkspaceTrust } from './workspace-trust.ipc';
 
 /** renderer 当前的工作区根(只与登记根比对,不作 cwd)。 */
 const StatusInput = z.object({ root: z.string().min(1).max(ROOT_MAX) });
 
-type GitHandler = (win: { readonly id: number }, expectedRoot: string) => Promise<GitStatusResult>;
+type GitHandler<R = GitStatusResult> = (win: { readonly id: number }, expectedRoot: string) => Promise<R>;
 
 /** 在 git 处理前按工作区信任把关:根不符照旧交给原处理(STALE);未受信任 → null,不调用原处理(不跑 git)。 */
-export function gateGitByWorkspaceTrust(
-  handle: GitHandler,
+export function gateGitByWorkspaceTrust<R>(
+  handle: GitHandler<R>,
   getRoot: (windowId: number) => string | null,
   isTrusted: (windowId: number, root: string) => Promise<boolean>,
-): GitHandler {
+): GitHandler<R | null> {
   return async (win, expectedRoot) => {
     if (getRoot(win.id) !== expectedRoot) return handle(win, expectedRoot);
     return (await isTrusted(win.id, expectedRoot)) ? handle(win, expectedRoot) : null;
   };
 }
 
+/**
+ * 查询结果 → 本窗口的 git 目录监听:快照 → ensure(gitDir);null(非仓库 / 受限模式 / 失败)→ release;STALE 不动。
+ * 查询期间窗口已关(isAlive=false)→ 不再挂。发给 renderer 的快照去掉 gitDir。
+ */
+export function watchGitDirOnStatus(
+  handle: GitHandler<GitRepoSnapshot | null | GitStatusStale>,
+  registry: Pick<GitDirWatchRegistry, 'ensure' | 'release'>,
+  isAlive: (windowId: number) => boolean,
+): GitHandler {
+  return async (win, expectedRoot) => {
+    const r = await handle(win, expectedRoot);
+    if (r === null) {
+      registry.release(win.id);
+      return null;
+    }
+    if ('stale' in r) return r;
+    const { gitDir, ...snapshot } = r;
+    if (isAlive(win.id)) registry.ensure(win.id, gitDir);
+    return snapshot;
+  };
+}
+
+/** 生产监听(导出仅供回归测试):非递归 fs.watch(各平台都支持),不拖住进程退出。 */
+export const createGitDirWatcher: GitDirWatcherCreator = (dir, onChange, onError) => {
+  const watcher = fs.watch(dir, { persistent: false, recursive: false }, (_eventType, filename) => {
+    onChange(filename ?? undefined);
+  });
+  watcher.on('error', () => onError());
+  return { close: () => watcher.close() };
+};
+
+const gitDirWatches = createGitDirWatchRegistry({
+  create: createGitDirWatcher,
+  notify: (windowId) => {
+    const win = BrowserWindow.fromId(windowId);
+    if (win === null || win.isDestroyed() || win.webContents.isDestroyed()) {
+      gitDirWatches.release(windowId);
+      return;
+    }
+    win.webContents.send(GIT_CHANNELS.REPO_CHANGED);
+  },
+});
+
+/** 关窗释放本窗口的 git 目录监听(index.ts 的 closed 处理)。 */
+export function releaseGitDirWatch(windowId: number): void {
+  gitDirWatches.release(windowId);
+}
+
 export function registerGitIpc(): void {
-  const handle = gateGitByWorkspaceTrust(
-    makeGitStatusHandler(createGitStatusService(), getWorkspaceRoot),
-    getWorkspaceRoot,
-    async (windowId, root) => (await getWorkspaceTrust()?.isWindowTrusted(windowId, root)) ?? false,
+  const handle = watchGitDirOnStatus(
+    gateGitByWorkspaceTrust(
+      makeGitStatusHandler(createGitStatusService(), getWorkspaceRoot),
+      getWorkspaceRoot,
+      async (windowId, root) => (await getWorkspaceTrust()?.isWindowTrusted(windowId, root)) ?? false,
+    ),
+    gitDirWatches,
+    (windowId) => {
+      const win = BrowserWindow.fromId(windowId);
+      return win !== null && !win.isDestroyed();
+    },
   );
   safeHandleWithWindow(GIT_CHANNELS.STATUS, StatusInput, (input, win) => handle(win, input.root), ERROR_CODES.NO_WINDOW);
 }

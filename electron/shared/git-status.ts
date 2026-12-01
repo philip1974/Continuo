@@ -9,6 +9,11 @@ export const GIT_CHANNELS = {
    * git 的 cwd 只用 main 登记的根,入参只用于比对,renderer 不能借此指定任意目录。
    */
   STATUS: 'git:status',
+  /**
+   * main → renderer event(无 payload,只推给查询过 git:status 的那个窗口):本窗口仓库的 git 目录第一层变了(commit / checkout /
+   * stash … 只改 `.git`,工作区 fs watch 看不到;VSCode DotGitWatcher)→ renderer 刷新 git 状态。
+   */
+  REPO_CHANGED: 'git:repo-changed',
 } as const;
 
 /**

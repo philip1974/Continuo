@@ -137,6 +137,13 @@ function createSource(root: string): Source {
   } catch {
     // 见上
   }
+  // git 目录变化(commit / checkout / stash … 只改 `.git`):工作区是仓库子目录(`.git` 在根外)或 Linux 非递归 watch 时
+  // 上面的根内 fs 广播收不到;main 在 status 成功后按窗口监听 git 目录(VSCode DotGitWatcher)。
+  try {
+    unsubs.push(coApi.git.onRepoChanged(refresh));
+  } catch {
+    // 见上
+  }
   unsubs.push(
     useEditorStore.subscribe((s, prev) => {
       if (savedSomething(s.tabs, prev.tabs)) refresh();
@@ -201,7 +208,7 @@ function catchUp(source: Source): void {
 
 /**
  * 窗口级共享的 git 状态(VSCode git 扩展的 status 刷新同思路;资源管理器、编辑器 tab、搜索结果共用):同一工作区根只有一个
- * 数据源 —— 首个使用方登记时取一次;根内的 fs 变化(复用资源管理器的 fs watch 广播,含仅内容变化)、编辑器保存、窗口获焦后
+ * 数据源 —— 首个使用方登记时取一次;根内的 fs 变化(复用资源管理器的 fs watch 广播,含仅内容变化)、git 目录变化(git:repo-changed)、编辑器保存、窗口获焦后
  * 防抖刷新;本根的工作区信任状态变化后同样刷新(受限模式下 main 不跑 git、回 null)。单飞:在途时再触发只记一次,完成后补跑。只要还有一个可见的使用方就照常刷新;全部不可见期间只记脏,任一方再次
  * 可见时补一次。最后一个使用方离开即停止监听、丢弃快照。enabled=false(该处装饰全关)→ 本使用方不登记、返回 null。
  * 非仓库 / 未装 git / 失败 → null(静默)。git 在 main 异步执行(超时 + 并发上限),这里只建索引。查询带上根,main 登记的根
@@ -215,8 +222,8 @@ export function useGitStatus(root: string, enabled: boolean, visible: boolean): 
 }
 
 /**
- * 工作区根的当前 HEAD(状态栏分支项),与资源管理器 / tab / 搜索共用同一数据源与刷新链路(切分支改写 `.git/HEAD` → 根内 fs 变化
- * 防抖刷新;获焦同样刷新)。非仓库 / 受限模式 / 失败 → null。BDD: src/__tests__/statusbar-git-branch/
+ * 工作区根的当前 HEAD(状态栏分支项),与资源管理器 / tab / 搜索共用同一数据源与刷新链路(切分支改写 `.git/HEAD` → main 的 git 目录
+ * 监听推 git:repo-changed,防抖刷新;获焦同样刷新)。非仓库 / 受限模式 / 失败 → null。BDD: src/__tests__/statusbar-git-branch/
  */
 export function useGitHead(root: string | null, visible: boolean): GitHead | null {
   useGitConsumer(root ?? '', root !== null, visible);

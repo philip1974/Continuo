@@ -2471,6 +2471,7 @@
 
 ## [statusbar-git-branch(状态栏当前分支项)](./statusbar-git-branch/README.md)
 
+- [`git-dir-watch.spec.ts`](./statusbar-git-branch/git-dir-watch.spec.ts)
 - [`git-head-service.spec.ts`](./statusbar-git-branch/git-head-service.spec.ts)
 - [`statusbar-git-branch.spec.tsx`](./statusbar-git-branch/statusbar-git-branch.spec.tsx)
 

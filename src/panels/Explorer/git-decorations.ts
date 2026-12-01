@@ -1,7 +1,8 @@
 // 资源管理器 git 装饰的纯逻辑:main 的 git 状态快照 → 每行(文件 / 文件夹)的装饰。对齐 VSCode:
 // - 文件:名称按状态着色 + 右侧徽标字母(M / A / U / D / R / C / T / !);.gitignore 命中只置灰、无字母。
 // - 文件夹:继承子项颜色(VSCode FileDecoration.propagate),不显示字母;删除项不向上传播(VSCode 同款),
-//   忽略项不传播(GitIgnoreDecorationProvider 无 propagate)。整个未跟踪 / 被忽略的目录(`dir/` 条目)其下各项同样处理。
+//   忽略项不传播(GitIgnoreDecorationProvider 无 propagate)。整个被忽略的目录(`!! dir/`)其下各项同样置灰;未跟踪文件
+//   由 main 以 `-uall` 逐个列出,`?? dir/` 只剩嵌套仓库,只给该目录本身着色(不向下展开)。
 // BDD: src/__tests__/explorer-git-decorations/
 
 import { isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
@@ -77,12 +78,13 @@ export function gitDecorationOf(
   const hit = index.exact.get(rel);
   if (hit) return isDirectory ? { kind: hit.kind, letter: '' } : hit;
   if (index.wholeDirs.size > 0) {
-    // 自身(目录)或最近的整目录祖先
+    // 自身(目录)或最近的整目录祖先。未跟踪的目录条目(`-uall` 下只有嵌套仓库)只给目录本身着色:嵌套仓库里的文件
+    // 不属于本仓库(其已提交文件不该标 U);被忽略的目录其下各项照常置灰(VSCode GitIgnoreDecorationProvider 逐项判定)。
     let p = rel;
     for (;;) {
       const kind = p === rel && !isDirectory ? undefined : index.wholeDirs.get(p);
-      if (kind !== undefined) {
-        return { kind, letter: !isDirectory && kind === 'untracked' ? 'U' : '' };
+      if (kind !== undefined && (kind !== 'untracked' || p === rel)) {
+        return { kind, letter: '' };
       }
       if (p === '') break;
       const i = p.lastIndexOf('/');

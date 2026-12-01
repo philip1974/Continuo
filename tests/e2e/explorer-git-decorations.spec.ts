@@ -180,3 +180,53 @@ test('不触发窗口获焦地换根(打开最近 / 首次打开):新根的装�
     for (const d of tmp) rmSync(d, { recursive: true, force: true });
   }
 });
+
+// 第 116 轮 B 组:未跟踪目录里的嵌套仓库,其已提交文件此前被标 U;未跟踪目录下的空目录此前着未跟踪色(VSCode -uall 语义)
+test('未跟踪目录:嵌套仓库只给目录本身着色、其内文件无装饰;空目录不着色,含文件的子目录与文件照常', async () => {
+  test.setTimeout(90_000);
+  const tmp: string[] = [];
+  const temp = (prefix: string) => {
+    const d = mkdtempSync(path.join(tmpdir(), prefix));
+    tmp.push(d);
+    return d;
+  };
+  const ud = temp('ui374-gd-ud-');
+  const repo = temp('ui374-gd-repo-');
+  writeFileSync(path.join(repo, 'top.ts'), '1\n');
+  gitIn(repo, 'init', '-q');
+  gitIn(repo, 'add', '.');
+  gitIn(repo, 'commit', '-q', '-m', 'init');
+  const fresh = path.join(repo, 'fresh');
+  mkdirSync(path.join(fresh, 'emptydir'), { recursive: true });
+  mkdirSync(path.join(fresh, 'withfile'));
+  writeFileSync(path.join(fresh, 'withfile', 'w.ts'), 'x\n');
+  const nested = path.join(fresh, 'nestedrepo');
+  mkdirSync(nested);
+  writeFileSync(path.join(nested, 'committed.ts'), 'x\n');
+  gitIn(nested, 'init', '-q');
+  gitIn(nested, 'add', '.');
+  gitIn(nested, 'commit', '-q', '-m', 'n');
+  seedExplorerJson(ud, { root: repo });
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForAppReady(win);
+    await expect(nameOf(win, 'fresh')).toHaveClass(/\btext-git-untracked\b/, { timeout: 15_000 });
+    await row(win, 'fresh').click();
+    await expect(row(win, 'nestedrepo')).toBeVisible({ timeout: 10_000 });
+    await expect(nameOf(win, 'nestedrepo')).toHaveClass(/\btext-git-untracked\b/);
+    await expect(nameOf(win, 'withfile')).toHaveClass(/\btext-git-untracked\b/);
+    await expect(nameOf(win, 'emptydir')).not.toHaveClass(/text-git-/);
+    await row(win, 'nestedrepo').click();
+    await row(win, 'withfile').click();
+    await expect(row(win, 'committed.ts')).toBeVisible({ timeout: 10_000 });
+    await expect(row(win, 'w.ts')).toBeVisible({ timeout: 10_000 });
+    await expect(nameOf(win, 'w.ts')).toHaveClass(/\btext-git-untracked\b/);
+    await expect(row(win, 'w.ts')).toContainText(/U$/);
+    await expect(nameOf(win, 'committed.ts')).not.toHaveClass(/text-git-/);
+    await expect(row(win, 'committed.ts')).not.toContainText(/U$/);
+  } finally {
+    await closeDiscardingUnsaved(app).catch(() => undefined);
+    for (const d of tmp) rmSync(d, { recursive: true, force: true });
+  }
+});

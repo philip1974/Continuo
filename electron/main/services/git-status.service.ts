@@ -13,7 +13,7 @@
 //   取舍:被置空的 filter 让 stat 变化的受影响文件按原始内容比较,可能显示为已修改(VSCode 受限模式干脆不跑 git)。
 // - Windows 上 git 只在 PATH 绝对目录中解析(不执行工作区里的 git.exe)。
 // 资源:单条命令超时 + 输出上限(SIGKILL);全局并发上限;同一根至多一个在跑 + 一个排队(期间的请求合并到排队那次)。
-// 快照另带当前 HEAD(`--branch` 的分支头;状态栏分支项)。
+// 快照另带当前 HEAD(`--branch` 的分支头;状态栏分支项)与 git 目录(仅 main 内部,git-dir-watch 用)。
 // BDD: src/__tests__/explorer-git-decorations/、src/__tests__/statusbar-git-branch/
 
 import { execFile } from 'node:child_process';
@@ -24,8 +24,8 @@ import {
   type GitHead,
   type GitStatusEntry,
   type GitStatusKind,
-  type GitStatusResult,
   type GitStatusSnapshot,
+  type GitStatusStale,
 } from '../../shared/git-status';
 import {
   GIT_OFFLINE_ENV,
@@ -205,8 +205,17 @@ export function repoFilterOverrides(stdout: string): GitConfigOverrides {
   return out;
 }
 
-/** 在 root 跑 rev-parse + config + status;任何失败 → null(读不到配置时 fail-closed,不冒险跑 status)。 */
-export async function queryGitStatus(root: string, exec: GitExec = execGit): Promise<GitStatusSnapshot | null> {
+/** main 内部的快照:另带仓库的 git 目录(`rev-parse --absolute-git-dir`,供 git-dir-watch 监听;不发给 renderer)。 */
+export interface GitRepoSnapshot extends GitStatusSnapshot {
+  readonly gitDir: string;
+}
+
+/**
+ * 在 root 跑 rev-parse + config + status;任何失败 → null(读不到配置时 fail-closed,不冒险跑 status)。
+ * 未跟踪文件用 `-uall`(VSCode git 扩展默认):逐个列出未跟踪目录下的文件,目录颜色只由其下文件向上传播 —— 空目录不着色;
+ * git 不进入嵌套仓库,嵌套仓库只出一条 `?? dir/`(renderer 只给该目录本身着色,其内已提交的文件不标 U)。
+ */
+export async function queryGitStatus(root: string, exec: GitExec = execGit): Promise<GitRepoSnapshot | null> {
   let head: string;
   try {
     head = await exec(['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir'], root);
@@ -227,7 +236,7 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
         '--branch',
         '-z',
         '--ignored=matching',
-        '--untracked-files=normal',
+        '--untracked-files=all',
         '--ignore-submodules=dirty',
         '--',
         '.',
@@ -238,7 +247,7 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   } catch {
     return null;
   }
-  return { root, entries: parsePorcelainZ(out, prefix), head: await headOf(out, root, gitDir, exec) };
+  return { root, entries: parsePorcelainZ(out, prefix), head: await headOf(out, root, gitDir, exec), gitDir };
 }
 
 /** 变基状态目录(VSCode Repository.getRebaseCommit:`<gitdir>/rebase-merge` 交互式 / merge 后端,`rebase-apply` apply 后端)。 */
@@ -298,7 +307,7 @@ async function headOf(statusOut: string, root: string, gitDir: string, exec: Git
 }
 
 export interface GitStatusService {
-  status(root: string): Promise<GitStatusSnapshot | null>;
+  status(root: string): Promise<GitRepoSnapshot | null>;
 }
 
 export function createGitStatusService(
@@ -320,15 +329,15 @@ export function createGitStatusService(
     else active--;
   };
 
-  const running = new Map<string, Promise<GitStatusSnapshot | null>>();
-  const queued = new Map<string, Promise<GitStatusSnapshot | null>>();
+  const running = new Map<string, Promise<GitRepoSnapshot | null>>();
+  const queued = new Map<string, Promise<GitRepoSnapshot | null>>();
 
   return {
     status(root) {
       const pending = queued.get(root);
       if (pending) return pending;
       const prev = running.get(root);
-      const self: { p?: Promise<GitStatusSnapshot | null> } = {};
+      const self: { p?: Promise<GitRepoSnapshot | null> } = {};
       const p = (async () => {
         await prev; // 无在跑时也让出一拍:此后 self.p 已赋值
         queued.delete(root);
@@ -356,7 +365,7 @@ export function makeGitStatusHandler(
   service: GitStatusService,
   getRoot: (windowId: number) => string | null,
 ) {
-  return (win: { readonly id: number }, expectedRoot: string): Promise<GitStatusResult> => {
+  return (win: { readonly id: number }, expectedRoot: string): Promise<GitRepoSnapshot | null | GitStatusStale> => {
     const root = getRoot(win.id);
     return root === null || root !== expectedRoot ? Promise.resolve(GIT_STATUS_STALE) : service.status(root);
   };

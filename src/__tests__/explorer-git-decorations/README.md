@@ -15,7 +15,7 @@
 | 文件 | 职责 |
 |---|---|
 | `electron/shared/git-status.ts` | 通道 `git:status`、装饰种类、快照形状(跨进程) |
-| `electron/main/services/git-status.service.ts` | 跑 `git rev-parse` + `git status --porcelain=v1 -z --ignored=matching`;解析;超时 / 输出上限 / 并发上限 / 同根合并 |
+| `electron/main/services/git-status.service.ts` | 跑 `git rev-parse` + `git status --porcelain=v1 -z --ignored=matching --untracked-files=all`;解析;超时 / 输出上限 / 并发上限 / 同根合并 |
 | `electron/main/ipc/git.ipc.ts` | safeHandle 接线;根取自发送窗口的工作区登记 |
 | `src/panels/Explorer/git-decorations.ts` | 快照 → 每行装饰(文件夹继承、整目录未跟踪 / 忽略);颜色 class、文案 key |
 | `src/panels/Explorer/hooks/useGitStatus.ts` | 窗口级共享数据源(资源管理器 / 编辑器 tab / 搜索共用,见 `editor-search-git-decorations/`):取快照与刷新(fs watch 广播 / 保存 / 窗口获焦,防抖 + 单飞;没有可见使用方期间只记脏) |
@@ -41,7 +41,11 @@
 - 路径统一成 NFC 比较:main 解析时把 git 输出与前缀归一成 NFC(macOS `core.precomposeunicode` 默认开即输出 NFC;关掉的仓库输出磁盘原样,
   可能是 NFD),renderer 查询侧 `gitRelPath` 也归一成 NFC —— 磁盘上 NFD 的名字(如韩文文件名)的行 / tab / 搜索结果照常着色、显示字母
 - 文件夹:颜色取子项中优先级最高者(冲突 > 修改 > 新增 > 重命名 > 未跟踪);已删除、已忽略不向上传播;不显示字母
-- 整个目录未跟踪(`?? dir/`)→ 目录本身着未跟踪色,其下文件显示 U;整个目录被忽略(`!! dir/`)→ 目录及其下各项置灰
+- 未跟踪文件用 `--untracked-files=all`(VSCode 默认 `-uall`)逐个列出:未跟踪目录的颜色只由其下文件向上传播 —— 含文件的子目录着色,
+  空目录(其下没有文件)不着色
+- 嵌套仓库(未跟踪目录里有自己的 `.git`):git 不进入,只出一条 `?? dir/` → 只给该目录本身着未跟踪色、向祖先传播,不向下展开 ——
+  其内已在嵌套仓库提交的文件不标 U(此前 `-unormal` + 向下展开把它们全标成 U)
+- 整个目录被忽略(`!! dir/`)→ 目录及其下各项置灰
 
 ### 安全与资源(`git-status-service.spec.ts`)
 
@@ -62,7 +66,9 @@
 - 挂载 / 换根时取一次;根变了旧快照立即不再使用,迟到的旧根结果丢弃
 - 换根后 main 回 STALE(资源管理器的 effect 先于 App 推 notify-root)→ 每 100ms 重试,至多 30 次;登记到达后装饰随即出现,
   不必等窗口获焦或文件变化;卸载 / 换根后不再重试
-- 工作区根内的 `fs:dir-changed`(含仅内容变化)、编辑器保存、窗口获焦(主窗或任一 popout 子窗;VSCode git 扩展的
+- 仓库 git 目录变化(main 监听推 `git:repo-changed`,VSCode `DotGitWatcher`;commit / checkout / stash 只改 `.git`,工作区是仓库子目录
+  或 Linux 非递归 watch 时根内 fs 广播收不到;见 `statusbar-git-branch/` 的 `git-dir-watch.spec.ts`)、
+  工作区根内的 `fs:dir-changed`(含仅内容变化)、编辑器保存、窗口获焦(主窗或任一 popout 子窗;VSCode git 扩展的
   `window.onDidChangeWindowState` 来自 `hostService.onDidChangeFocus`,含辅助窗口)→ 防抖 300ms(持续变化下至多每 2s)刷新;根外变化忽略
 - 在途时再触发只补跑一次
 - 侧栏隐藏期间(且没有别的可见使用方,如编辑器 tab 栏)不查询,只记脏;再次显示时补一次
@@ -87,7 +93,7 @@
 - 子模块不单独着色;子模块内部未提交的改动不反映到子模块目录(`--ignore-submodules=dirty`,只看记录的提交是否变化)
 - 仓库自带的 filter 被置空:stat 变化(如 touch)的受其影响的文件按原始内容与 index 比较,可能显示为已修改。VSCode 对未信任的
   工作区(受限模式)干脆不跑 git;这里仍显示装饰,但不执行任何仓库提供的程序
-- 用 `--untracked-files=normal`(整个未跟踪目录一条记录,渲染时展开到其下各项),VSCode 默认 `-uall`
+- 嵌套仓库只给目录本身着色,不像 VSCode 那样把它作为另一仓库单独扫描、装饰其内文件(其内无装饰)
 
 ## e2e
 

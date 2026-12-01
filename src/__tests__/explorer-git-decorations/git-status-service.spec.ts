@@ -1,7 +1,7 @@
 // BDD: explorer-git-decorations / main 侧 git 状态:XY → 装饰、porcelain -z 解析、真实仓库查询、静默失败、只读 env、并发与合并、根取自窗口
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -13,8 +13,10 @@ import {
   parsePorcelainZ,
   queryGitStatus,
   type GitExec,
+  type GitRepoSnapshot,
 } from '../../../electron/main/services/git-status.service';
-import { GIT_STATUS_STALE, type GitStatusSnapshot } from '../../../electron/shared/git-status';
+import { GIT_STATUS_STALE } from '../../../electron/shared/git-status';
+import { buildGitDecorationIndex, gitDecorationOf } from '../../panels/Explorer/git-decorations';
 
 function hasGit(): boolean {
   try {
@@ -106,7 +108,7 @@ describe.skipIf(!hasGit())('真实仓库', () => {
   });
   afterEach(() => rmSync(repo, { recursive: true, force: true }));
 
-  it('修改 / 未跟踪 / 新增 / 重命名 / 忽略文件 / 忽略目录 / 未跟踪目录', async () => {
+  it('修改 / 未跟踪 / 新增 / 重命名 / 忽略文件 / 忽略目录 / 未跟踪目录(-uall 逐个列文件,空目录不出现)/ 嵌套仓库', async () => {
     writeFileSync(path.join(repo, 'src/a.ts'), 'a2\n');
     writeFileSync(path.join(repo, 'src/new.ts'), 'n\n');
     writeFileSync(path.join(repo, 'staged.ts'), 's\n');
@@ -117,6 +119,21 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     writeFileSync(path.join(repo, 'dist/out.js'), 'x');
     mkdirSync(path.join(repo, 'fresh'));
     writeFileSync(path.join(repo, 'fresh/f.ts'), 'x');
+    mkdirSync(path.join(repo, 'fresh/sub'));
+    writeFileSync(path.join(repo, 'fresh/sub/g.ts'), 'x');
+    mkdirSync(path.join(repo, 'fresh/empty'));
+    // 未跟踪目录里的嵌套仓库(其文件已在嵌套仓库提交)
+    const nested = path.join(repo, 'fresh/nested');
+    mkdirSync(nested);
+    writeFileSync(path.join(nested, 'committed.ts'), 'x');
+    const nestedGit = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@e', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], {
+        cwd: nested,
+        stdio: 'ignore',
+      });
+    nestedGit('init', '-q');
+    nestedGit('add', '.');
+    nestedGit('commit', '-q', '-m', 'n');
     const snap = await queryGitStatus(repo);
     expect(snap?.root).toBe(repo);
     expect(new Map(snap!.entries.map(([p, k, l]) => [p, `${k}:${l}`]))).toEqual(
@@ -127,9 +144,24 @@ describe.skipIf(!hasGit())('真实仓库', () => {
         ['src/renamed.ts', 'renamed:R'],
         ['debug.log', 'ignored:'],
         ['dist/', 'ignored:'],
-        ['fresh/', 'untracked:U'],
+        ['fresh/f.ts', 'untracked:U'],
+        ['fresh/sub/g.ts', 'untracked:U'],
+        ['fresh/nested/', 'untracked:U'],
       ]),
     );
+    // 内部带上 git 目录(git-dir-watch 用)
+    expect(realpathSync(snap!.gitDir)).toBe(realpathSync(path.join(repo, '.git')));
+    // 装饰:嵌套仓库目录本身着色、其内已提交文件不标 U;空目录不着色
+    const i = buildGitDecorationIndex(snap!.entries);
+    expect(gitDecorationOf(i, 'fresh/nested', true)?.kind).toBe('untracked');
+    expect(gitDecorationOf(i, 'fresh/nested/committed.ts', false)).toBeNull();
+    expect(gitDecorationOf(i, 'fresh/empty', true)).toBeNull();
+    expect(gitDecorationOf(i, 'fresh/sub', true)?.kind).toBe('untracked');
+  });
+
+  it('工作区是仓库子目录:git 目录仍是仓库根的 .git(在工作区根外)', async () => {
+    const snap = await queryGitStatus(path.join(repo, 'src'));
+    expect(realpathSync(snap!.gitDir)).toBe(realpathSync(path.join(repo, '.git')));
   });
 
   it('工作区是仓库子目录:路径相对工作区根,根外变化不出现', async () => {
@@ -266,7 +298,7 @@ describe('并发与合并', () => {
 describe('IPC 处理:根取自发送窗口', () => {
   it('用窗口登记的工作区根作 cwd', async () => {
     const roots: string[] = [];
-    const snap: GitStatusSnapshot = { root: '/ws', entries: [], head: null };
+    const snap: GitRepoSnapshot = { root: '/ws', entries: [], head: null, gitDir: '/ws/.git' };
     const handle = makeGitStatusHandler(
       {
         status: async (root) => {
@@ -286,7 +318,7 @@ describe('IPC 处理:根取自发送窗口', () => {
       {
         status: async (root) => {
           roots.push(root);
-          return { root, entries: [], head: null };
+          return { root, entries: [], head: null, gitDir: `${root}/.git` };
         },
       },
       (id) => (id === 1 ? '/old' : null),

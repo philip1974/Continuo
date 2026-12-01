@@ -7,10 +7,17 @@ import { GIT_STATUS_STALE, type GitStatusSnapshot } from '../../../electron/shar
 const h = vi.hoisted(() => ({
   status: vi.fn(),
   dirListeners: new Set<(path: string, files?: unknown, changeOnly?: boolean) => void>(),
+  repoListeners: new Set<() => void>(),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
-    git: { status: h.status },
+    git: {
+      status: h.status,
+      onRepoChanged: (cb: () => void) => {
+        h.repoListeners.add(cb);
+        return () => h.repoListeners.delete(cb);
+      },
+    },
     fs: {
       onDirChanged: (cb: (path: string, files?: unknown, changeOnly?: boolean) => void) => {
         h.dirListeners.add(cb);
@@ -35,6 +42,9 @@ const snap = (root: string, entries: GitStatusSnapshot['entries']) => ({ ok: tru
 const dirChanged = (p: string, changeOnly = false) => {
   for (const cb of h.dirListeners) cb(p, undefined, changeOnly);
 };
+const repoChanged = () => {
+  for (const cb of h.repoListeners) cb();
+};
 const flush = () => act(async () => {
   await Promise.resolve();
   await Promise.resolve();
@@ -49,6 +59,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   h.dirListeners.clear();
+  h.repoListeners.clear();
 });
 
 describe('取快照', () => {
@@ -162,6 +173,17 @@ describe('刷新时机', () => {
       await act(async () => vi.advanceTimersByTime(100));
     }
     expect(h.status).toHaveBeenCalledTimes(2);
+  });
+
+  it('git 目录变化(git:repo-changed;commit / checkout 只改 .git,工作区 fs 广播收不到)→ 防抖后刷新;卸载后退订', async () => {
+    const { unmount } = renderHook(() => useGitStatus('/w', true, true));
+    await flush();
+    expect(h.repoListeners.size).toBe(1);
+    repoChanged();
+    await act(async () => vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS + 10));
+    expect(h.status).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(h.repoListeners.size).toBe(0);
   });
 
   it('窗口获焦 → 刷新', async () => {

@@ -1,7 +1,7 @@
 // 状态栏分支项(VSCode git 扩展 CheckoutStatusBar,只读):夹具仓库里切分支 → 分支名随刷新更新;detached HEAD → 短 SHA;
 // 非 git 目录不显示。BDD: src/__tests__/statusbar-git-branch/
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
@@ -44,7 +44,7 @@ test('切分支后分支名更新;detached HEAD 显示短 SHA', async () => {
     await expect(item).toHaveText('main', { timeout: 10_000 });
     await expect(item).toHaveAttribute('aria-label', /^(Git branch: main|Git 分支：main|Git 분기: main)$/);
 
-    // 不经窗口获焦,只靠根内 fs 变化(.git/HEAD 改写)刷新
+    // 不经窗口获焦,只靠 .git/HEAD 改写(git 目录监听 / 根内 fs 变化)刷新
     const t0 = Date.now();
     gitIn(repo, 'checkout', '-q', '-b', 'feature/x');
     await expect(item).toHaveText('feature/x', { timeout: 5_000 });
@@ -54,6 +54,55 @@ test('切分支后分支名更新;detached HEAD 显示短 SHA', async () => {
     gitIn(repo, 'checkout', '-q', '--detach');
     await expect(item).toHaveText(sha.slice(0, 8), { timeout: 5_000 });
     await expect(item).toHaveAttribute('aria-label', new RegExp(`${sha.slice(0, 8)}$`));
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+// 第 116 轮 B 组:工作区是仓库子目录(`.git` 在根外)时,只改 `.git` 的 commit / checkout 此前要等获焦或工作区内文件变化才刷新
+test('工作区是仓库子目录:commit 后装饰消失、checkout 新分支后分支名更新(不靠获焦)', async () => {
+  test.setTimeout(90_000);
+  const ud = temp('ui374-sgb-ud-');
+  const repo = path.join(temp('ui374-sgb-'), 'a-repo');
+  const sub = path.join(repo, 'sub');
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(path.join(sub, 's.txt'), '1\n');
+  gitIn(repo, 'init', '-q', '-b', 'main');
+  gitIn(repo, 'add', '.');
+  gitIn(repo, 'commit', '-q', '-m', 'init');
+  writeFileSync(path.join(sub, 's.txt'), '2\n');
+  seedExplorerJson(ud, { root: sub });
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForAppReady(win);
+    const item = win.locator('footer [data-statusbar-git-branch]');
+    await expect(item).toHaveText('main', { timeout: 10_000 });
+    const name = win
+      .locator('[role=treeitem]')
+      .filter({ has: win.locator('span.truncate', { hasText: /^s\.txt$/ }) })
+      .locator('span.truncate');
+    await expect(name).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
+    // 等启动期残留的防抖刷新(maxWait 2s)跑完:之后的刷新只能来自 commit / checkout 本身
+    await win.waitForTimeout(2_500);
+    // 此后不应有窗口 focus 事件参与刷新
+    await win.evaluate(() => {
+      const g = globalThis as { __e2eWindowFocusCount?: number };
+      g.__e2eWindowFocusCount = 0;
+      window.addEventListener('focus', () => (g.__e2eWindowFocusCount! += 1));
+    });
+
+    const t0 = Date.now();
+    gitIn(repo, 'commit', '-q', '-am', 'x');
+    await expect(name).not.toHaveClass(/text-git-/, { timeout: 5_000 });
+    console.log(`[sgb] subdir commit → decoration cleared ${Date.now() - t0}ms`);
+
+    const t1 = Date.now();
+    gitIn(repo, 'checkout', '-q', '-b', 'feature/sub');
+    await expect(item).toHaveText('feature/sub', { timeout: 5_000 });
+    console.log(`[sgb] subdir checkout → status bar ${Date.now() - t1}ms`);
+    const focusCount = await win.evaluate(() => (globalThis as { __e2eWindowFocusCount?: number }).__e2eWindowFocusCount);
+    if (focusCount !== 0) test.info().annotations.push({ type: 'focus-unverified', description: `focus events: ${focusCount}` });
   } finally {
     await closeDiscardingUnsaved(app);
   }

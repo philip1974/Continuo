@@ -247,6 +247,8 @@ const api = {
    */
   git: {
     status: (root: string): Promise<IpcResult<GitStatusResult>> => ipcRenderer.invoke(GIT_CHANNELS.STATUS, { root }),
+    /** 本窗口仓库的 git 目录变了(commit / checkout / stash …;main 只对查询过 status 的窗口监听);返回 unsubscribe. */
+    onRepoChanged: (cb: () => void): (() => void) => subscribeIpc(GIT_CHANNELS.REPO_CHANGED, () => cb()),
   },
   /**
    * 工作区信任(BDD: src/__tests__/workspace-trust/):判定与授予在 main。requestTrust 只请 main 弹原生信任对话框(用户决定),

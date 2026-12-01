@@ -47,13 +47,22 @@ describe('文件夹继承子项颜色(不显示字母)', () => {
 });
 
 describe('整目录条目(`dir/`)', () => {
-  it('未跟踪目录:目录本身着色无字母,其下文件 U,其下子目录着色;祖先继承', () => {
-    const i = idx([['a/fresh/', 'untracked', 'U']]);
-    expect(gitDecorationOf(i, 'a/fresh', true)).toEqual({ kind: 'untracked', letter: '' });
-    expect(gitDecorationOf(i, 'a/fresh/f.ts', false)).toEqual({ kind: 'untracked', letter: 'U' });
-    expect(gitDecorationOf(i, 'a/fresh/sub', true)).toEqual({ kind: 'untracked', letter: '' });
+  it('未跟踪目录条目(`-uall` 下即嵌套仓库):只给目录本身着色无字母,不向下展开(其内文件 / 子目录无装饰);祖先继承', () => {
+    const i = idx([['a/nested/', 'untracked', 'U']]);
+    expect(gitDecorationOf(i, 'a/nested', true)).toEqual({ kind: 'untracked', letter: '' });
+    expect(gitDecorationOf(i, 'a/nested/committed.ts', false)).toBeNull();
+    expect(gitDecorationOf(i, 'a/nested/sub', true)).toBeNull();
+    expect(gitDecorationOf(i, 'a/nested/sub/deep.ts', false)).toBeNull();
     expect(gitDecorationOf(i, 'a', true)).toEqual({ kind: 'untracked', letter: '' });
-    expect(gitDecorationOf(i, 'a/freshness', false)).toBeNull();
+    expect(gitDecorationOf(i, 'a/nestedness', false)).toBeNull();
+  });
+
+  it('未跟踪目录下的文件逐个列出(`-uall`):文件 U,含文件的子目录继承颜色,空子目录(无条目)不着色', () => {
+    const i = idx([['fresh/sub/f.ts', 'untracked', 'U']]);
+    expect(gitDecorationOf(i, 'fresh/sub/f.ts', false)).toEqual({ kind: 'untracked', letter: 'U' });
+    expect(gitDecorationOf(i, 'fresh/sub', true)).toEqual({ kind: 'untracked', letter: '' });
+    expect(gitDecorationOf(i, 'fresh', true)).toEqual({ kind: 'untracked', letter: '' });
+    expect(gitDecorationOf(i, 'fresh/empty', true)).toBeNull();
   });
 
   it('忽略目录:目录及其下各项置灰,不向上传播', () => {
@@ -82,10 +91,10 @@ describe('树行路径 → 相对路径', () => {
     expect(gitRelPath('/w', `/w/${nfd}/${nfd}.ts`)).toBe(`${nfc}/${nfc}.ts`);
     const i = idx([
       [`${nfc}/${nfc}.ts`, 'modified', 'M'],
-      [`new-${nfc}/`, 'untracked', 'U'],
+      [`new-${nfc}/`, 'ignored', ''],
     ]);
     expect(gitDecorationOf(i, gitRelPath('/w', `/w/${nfd}/${nfd}.ts`), false)).toEqual({ kind: 'modified', letter: 'M' });
     expect(gitDecorationOf(i, gitRelPath('/w', `/w/${nfd}`), true)).toEqual({ kind: 'modified', letter: '' });
-    expect(gitDecorationOf(i, gitRelPath('/w', `/w/new-${nfd}/x.ts`), false)).toEqual({ kind: 'untracked', letter: 'U' });
+    expect(gitDecorationOf(i, gitRelPath('/w', `/w/new-${nfd}/x.ts`), false)).toEqual({ kind: 'ignored', letter: '' });
   });
 });

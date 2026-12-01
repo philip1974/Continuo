@@ -35,7 +35,9 @@ import {
 
 const ENTRIES: GitStatusSnapshot['entries'] = [
   ['m.ts', 'modified', 'M'],
-  ['new/', 'untracked', 'U'],
+  // main 用 -uall:未跟踪目录下的文件逐个列出
+  ['new/x.ts', 'untracked', 'U'],
+  ['new/p.ts', 'untracked', 'U'],
   ['out.log', 'ignored', ''],
   ['gone.ts', 'deleted', 'D'],
 ];

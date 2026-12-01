@@ -9,6 +9,7 @@
 |---|---|
 | `electron/main/services/git-status.service.ts` | `git status --porcelain=v1 --branch -z`:首条 `## …` 分支头 → `head`;detached 时先看是否在变基(`rev-parse --absolute-git-dir` 下的 `rebase-merge` / `rebase-apply`),再跑 `rev-parse --verify --quiet HEAD` 取前 8 位 |
 | `electron/shared/git-status.ts` | 快照 `head: { name, detached, rebasing? } \| null` |
+| `electron/main/services/git-dir-watch.service.ts` / `electron/main/ipc/git.ipc.ts` | 按窗口监听仓库 git 目录,变化推 `git:repo-changed` |
 | `src/panels/Explorer/hooks/useGitStatus.ts` | `useGitHead(root, visible)`:与资源管理器 / tab / 搜索装饰共用同一数据源与刷新链路 |
 | `src/shell/StatusBar.tsx` | `GitBranchItem`(工作区名之后) |
 
@@ -24,7 +25,15 @@
 - detached HEAD → 提交 SHA 前 8 位(VSCode `HEAD.commit.substr(0, 8)`),git-commit 图标;读不到 SHA → 不显示(装饰照常)
 - 非 git 目录 / 未装 git / 失败 / 受限模式(不受信任的工作区,main 不跑 git 回 null)/ 未打开文件夹 → 不显示
 - 工作区是仓库子目录 → 显示该仓库的分支(同装饰的快照逻辑)
-- 更新:与装饰同一刷新链路 —— 切分支改写 `.git/HEAD` → 根内 fs 变化广播 → 防抖 300ms 刷新;窗口获焦 / 保存 / 信任变化同样刷新
+- 更新:与装饰同一刷新链路 —— 切分支改写 `.git/HEAD` → main 的 git 目录监听推 `git:repo-changed` → 防抖 300ms 刷新;
+  窗口获焦 / 保存 / 信任变化 / 根内 fs 变化同样刷新
+- git 目录监听(`electron/main/services/git-dir-watch.service.ts`,VSCode `extensions/git/src/repository.ts` 的 `DotGitWatcher`):
+  `git:status` 成功后 main 对发起查询的窗口非递归监听仓库 git 目录第一层(`rev-parse --absolute-git-dir`:HEAD / index / ORIG_HEAD /
+  MERGE_HEAD / COMMIT_EDITMSG / rebase-* …;链接的 worktree / 子模块是它们自己的 git 目录),忽略 `index.lock` 与 watchman cookie;
+  一次操作连写多个文件合并成一次推送(100ms)。工作区是仓库子目录(`.git` 在根外)、Linux 上非递归 fs watch 且 `.git` 不展开时,
+  commit / checkout / stash 只改 git 目录也能刷新(此前只有获焦或工作区内文件变化才刷新,Continuo 自带终端里执行不触发获焦)。
+  同一窗口换仓库换监听;非仓库 / 受限模式(status 回 null)/ 关窗释放;建立失败 / 失效静默降级为其余刷新来源,下次 status 成功再挂
+  (`git-dir-watch.spec.ts`,含真实仓库:子目录工作区 commit -am / checkout -b 各触发推送)
 - 可访问性:aria-label / title 三语「Git branch: main」/「Git 分支：main」/「Git 분기: main」,detached「Git commit (detached HEAD): …」;
   照 VSCode 状态栏项 `role=button`(VSCode 无命令的项也是),接入状态栏 roving 工具栏(方向键 / Home / End 可达);图标 `aria-hidden`
 - 窄窗口:最长 240px 截断,状态栏容器 < sm 时隐藏
@@ -42,4 +51,5 @@
 - `git-head-service.spec.ts`:分支头解析(全部形态)、`--branch` 参数、detached 补 SHA、真实仓库(无提交 / 克隆空仓库 / 切分支 / detached /
   变基中:merge 与 apply 后端、链接的 worktree、从 detached 开始 / 非仓库)
 - `statusbar-git-branch.spec.tsx`:显示 / detached / 变基中(三语)/ 不显示 / 刷新后更新(含进入 / 结束变基)/ 三语 / roving
+- `git-dir-watch.spec.ts`:git 目录监听(合并推送、过滤、换仓库 / 释放 / 失败降级、status 结果 → 挂 / 放、真实仓库子目录工作区)
 - e2e:`tests/e2e/statusbar-git-branch.spec.ts`
