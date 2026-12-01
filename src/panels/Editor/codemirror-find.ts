@@ -19,7 +19,10 @@
 // replacementFor(unquote + getReplacement)与 lastMatchIn(prevMatchInRange)照抄 / 移植自 @codemirror/search src/search.ts(其未导出)。
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):matchFind / startFindKeepFocus 移植自
 // findController.ts 的 matchFindAction / CommonFindController._start;边输入边跳转的起点(FindWidget.startPos / commit)移植自
-// findDecorations.ts 的 startPosition 与 findModel.ts 的 research(moveCursor)。
+// findDecorations.ts 的 startPosition 与 findModel.ts 的 research(moveCursor);替换后的起点移植自 findModel.ts 的 replace()
+//(setStartPosition)与 _executeEditorCommand(_ignoreModelContentChanged)。
+//
+// 非正则查询按原文匹配(VSCode TextModelSearch 不做 Unicode 规范化;@codemirror/search 的 SearchCursor 总按 NFKD 比较),见 queryTest。
 
 import {
   EditorSelection,
@@ -287,9 +290,38 @@ export const toggleFindInSelection: Command = (view) => {
   return true;
 };
 
+/** 非正则查询的 test 记下它按哪个查找词 / 大小写 / 范围建的:条件不变沿用同一个函数(查询不变,不重数)。 */
+interface ExactTest extends ScopeTest {
+  readonly search: string;
+  readonly caseSensitive: boolean;
+  readonly scopeTest: ScopeTest | undefined;
+}
+
 /**
- * 查询的 test 与范围保持一致:设置查询 / 切换范围的事务里,查询的 test 不是当前范围的 → 追加一次带对的 test 的 setSearchQuery
- *(默认面板 commit 新建的查询不带 test)。范围开着时关闭面板 → 清掉范围并去掉 test(VSCode 关闭查找控件 searchScope = null)。
+ * 查询该带的 test。非正则:只认原文与查找词相同的匹配(不区分大小写时按 toLowerCase 比)—— VSCode TextModelSearch 按原文匹配,
+ * 不做 Unicode 规范化;@codemirror/search 的 SearchCursor 总按 NFKD 比较(`e` 匹配 `é` 的一部分、`A` 匹配全角 `Ａ`,无选项关闭),
+ * 这里把这类匹配滤掉,计数 / 高亮 / 跳转 / 替换 / 全部替换 / 选中所有匹配同一结果。正则查询本就按原文(RegExpCursor 不规范化)。
+ * 再叠加在选区中查找的范围 test。
+ */
+function queryTest(q: SearchQuery, scopeTest: ScopeTest | undefined, prev?: SearchQuery): ScopeTest | undefined {
+  if (q.regexp) return scopeTest;
+  const { search, caseSensitive } = q;
+  // 沿用查询自带的或上一个查询的(默认面板 keyup 时按同一查找词新建不带 test 的查询:换新函数会让查询不等,计数重来、待做的跳转作废)
+  for (const t of [q.test, prev?.test]) {
+    const cur = t as Partial<ExactTest> | undefined;
+    if (t && cur!.search === search && cur!.caseSensitive === caseSensitive && cur!.scopeTest === scopeTest) return t;
+  }
+  const needle = caseSensitive ? search : search.toLowerCase();
+  const test: ScopeTest = (match, state, from, to) =>
+    (caseSensitive ? match : match.toLowerCase()) === needle && (!scopeTest || scopeTest(match, state, from, to));
+  const exact: ExactTest = Object.assign(test, { search, caseSensitive, scopeTest });
+  return exact;
+}
+
+/**
+ * 查询的 test 与查找词 / 范围保持一致(见 queryTest):设置查询 / 切换范围的事务里,查询的 test 不对 → 追加一次带对的 test 的
+ * setSearchQuery(默认面板 commit 新建的查询不带 test)。范围开着时关闭面板 → 清掉范围并去掉范围 test(VSCode 关闭查找控件
+ * searchScope = null)。
  * 查询一律 literal(VSCode 非正则查找按字面量,TextModelSearch 先 escapeRegExpCharacters):默认面板 commit 新建的查询不带
  * literal(`\n` / `\t` / `\\` 会被当转义),同样追加一次改成 literal 的查询(SearchQuery.eq 不比较 literal)。
  */
@@ -304,11 +336,12 @@ const findScopeSync = EditorState.transactionExtender.of((tr) => {
     } else if (e.is(setSearchQuery)) query = e.value;
   }
   if (scope && searchPanelOpen(tr.startState) && !searchPanelOpen(tr.state)) {
-    return { effects: [setFindScope.of(null), setSearchQuery.of(withQuery(getSearchQuery(tr.state), { test: undefined }))] };
+    const q = getSearchQuery(tr.state);
+    return { effects: [setFindScope.of(null), setSearchQuery.of(withQuery(q, { test: queryTest(q, undefined) }))] };
   }
   if (!query && !scopeSet) return null;
   const q = query ?? getSearchQuery(tr.startState);
-  const test = scope?.test;
+  const test = queryTest(q, scope?.test, getSearchQuery(tr.startState));
   return q.test === test && q.literal ? null : { effects: setSearchQuery.of(withQuery(q, { test, literal: true })) };
 });
 
@@ -466,14 +499,15 @@ function replacementFor(state: EditorState, q: SearchQuery, m: Match, preserveCa
 }
 
 /**
- * 匹配在视口外时滚到视口中央,在视口内不滚(VSCode findModel._setCurrentFindMatch 的 revealRangeInCenterIfOutsideViewport;
- * 按行块高度判断,视口外未渲染的行同样可算)。
+ * 匹配在视口外时滚到视口中央,在视口内不滚(VSCode findModel._setCurrentFindMatch 的 revealRangeInCenterIfOutsideViewport:按匹配
+ * 范围本身判断 —— 自动换行的长段落里已可见的匹配不滚)。按匹配首尾字符的屏幕坐标判断;未渲染(coordsAtPos 为 null)即视口外。
+ * at:量坐标用的范围(默认 range;替换时视图仍是替换前的文档,传映射回旧文档的位置)。
  */
-function revealMatch(view: EditorView, range: SelectionRange): StateEffect<unknown> {
+export function revealMatch(view: EditorView, range: SelectionRange, at: { from: number; to: number } = range): StateEffect<unknown> {
   const scroller = view.scrollDOM.getBoundingClientRect();
-  const top = scroller.top - view.documentTop;
-  const bottom = scroller.bottom - view.documentTop;
-  const inside = view.lineBlockAt(range.from).top >= top && view.lineBlockAt(range.to).bottom <= bottom;
+  const start = view.coordsAtPos(at.from, 1);
+  const end = at.to === at.from ? start : view.coordsAtPos(at.to, -1);
+  const inside = !!start && !!end && start.top >= scroller.top && end.bottom <= scroller.bottom;
   return EditorView.scrollIntoView(range, { y: inside ? 'nearest' : 'center' });
 }
 
@@ -514,7 +548,12 @@ function stepMatch(view: EditorView, dir: 1 | -1, ranges: readonly number[] | nu
  * 仍匹配时不会停在原处);否则只选中那个匹配。一次替换一个事务(撤销一步撤回一次)。@codemirror/search 的 replaceNext 替换后
  * 选区停在替换出的文字上,每处要按两次,替换结果仍匹配时永远卡住。
  */
-function replaceStep(view: EditorView, ranges: readonly number[] | null, preserveCase: boolean): boolean {
+function replaceStep(
+  view: EditorView,
+  ranges: readonly number[] | null,
+  preserveCase: boolean,
+  setStart: (pos: number) => void,
+): boolean {
   const { state } = view;
   const q = getSearchQuery(state);
   if (!q.valid) return replaceNext(view);
@@ -538,10 +577,22 @@ function replaceStep(view: EditorView, ranges: readonly number[] | null, preserv
     selection,
     effects: [
       EditorView.announce.of(`${state.phrase('replaced match on line $', state.doc.lineAt(m.from).number)}.`),
-      ...(next ? [announceMatch(after, next), EditorView.scrollIntoView(selection.main)] : []),
+      // 下一个匹配同查找跳转:视口外居中(VSCode research(true) → _setCurrentFindMatch)
+      // (视图还是替换前的文档:按映射回旧文档的位置量坐标)
+      ...(next
+        ? [
+            announceMatch(after, next),
+            revealMatch(view, selection.main, {
+              from: changes.invertedDesc.mapPos(next.from, 1),
+              to: changes.invertedDesc.mapPos(next.to, -1),
+            }),
+          ]
+        : []),
     ],
     userEvent: 'input.replace',
   });
+  // 起点 = 被替换处起点 + 替换文本长度(VSCode replace() 的 setStartPosition)
+  setStart(end);
   return true;
 }
 
@@ -557,7 +608,9 @@ function replaceAllStep(view: EditorView, preserveCase: boolean): boolean {
   const changes: { from: number; to: number; insert: string }[] = [];
   const cursor = q.getCursor(state);
   for (let r = cursor.next(); !r.done; r = cursor.next()) {
-    const m = r.value as Match & { match?: RegExpExecArray };
+    const m = r.value as Match & { match?: RegExpExecArray; precise?: boolean };
+    // 范围盖住了匹配之外的内容(NFKD 后只匹配一个字的一部分)不替换;查询的 test(queryTest)已滤掉,这里兜底(同 CodeMirror replaceAll)
+    if (m.precise === false) continue;
     changes.push({ from: m.from, to: m.to, insert: replacementFor(state, q, m, preserveCase, m.match) });
   }
   if (!changes.length) return false;
@@ -743,12 +796,20 @@ class FindWidget {
 
   update(update: ViewUpdate): void {
     if (update.docChanged && this.ranges.length) this.ranges = mapRanges(this.ranges, update.changes);
-    // VSCode findModel:光标因用户操作移动(CursorChangeReason.Explicit)或文档修改时把起点设为光标
-    for (const tr of update.transactions)
-      if (tr.docChanged || (tr.selection && tr.isUserEvent('select') && !tr.isUserEvent('select.search'))) {
+    for (const tr of update.transactions) {
+      const userSelect = !!tr.selection && tr.isUserEvent('select');
+      // 待做的输入时跳转让位给之后的任何用户导航 / 选择 / 编辑(含查找自己的回车 / ⌘G / ⌥Enter / 替换):扫完不再把选区拉回
+      if (tr.docChanged || userSelect) this.moveOnType = null;
+      if (tr.docChanged && tr.isUserEvent('input.replace')) {
+        // VSCode 替换 / 全部替换期间 _ignoreModelContentChanged:起点不随光标,保持原行列(单个替换另设,见 replace())
+        const line = tr.startState.doc.lineAt(Math.min(this.startPos, tr.startState.doc.length));
+        const next = tr.newDoc.line(Math.min(line.number, tr.newDoc.lines));
+        this.startPos = next.from + Math.min(this.startPos - line.from, next.length);
+      } else if (tr.docChanged || (userSelect && !tr.isUserEvent('select.search'))) {
+        // VSCode findModel:光标因用户操作移动(CursorChangeReason.Explicit)或文档修改时把起点设为光标
         this.startPos = tr.state.selection.main.head;
-        this.moveOnType = null;
       }
+    }
     this.sync(update.docChanged);
   }
 
@@ -890,7 +951,7 @@ class FindWidget {
   replace(): boolean | undefined {
     if (!this.panel) return undefined;
     this.commit(false);
-    return replaceStep(this.view, this.completeRanges(), this.preserveCase);
+    return replaceStep(this.view, this.completeRanges(), this.preserveCase, (pos) => (this.startPos = pos));
   }
 
   /** 全部替换(面板「全部替换」按钮、⌘⌥Enter);面板未打开 → undefined。先提交框里的当前值。 */

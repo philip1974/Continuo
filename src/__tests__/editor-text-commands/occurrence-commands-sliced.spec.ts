@@ -95,7 +95,10 @@ interface RefOptions {
 const FIND_DEFAULTS: RefOptions = { caseSensitive: false, wholeWord: false };
 const WORD: RefOptions = { caseSensitive: true, wholeWord: true };
 function allMatches(state: EditorState, text: string, o: RefOptions, from: number, to: number): { from: number; to: number }[] {
-  const cursor = new SearchQuery({ search: text, literal: true, ...o }).getCursor(state, from, to);
+  // 只认原文与选中文本相同的匹配(VSCode 不做 Unicode 规范化;SearchCursor 按 NFKD 比较,`é` 选中时会匹配 `É` 拆出的部分等)
+  const norm = (s: string) => (o.caseSensitive ? s : s.toLowerCase());
+  const test = (m: string) => norm(m) === norm(text);
+  const cursor = new SearchQuery({ search: text, literal: true, ...o, test }).getCursor(state, from, to);
   const out: { from: number; to: number }[] = [];
   for (let r = cursor.next(); !r.done; r = cursor.next()) out.push(r.value);
   return out;

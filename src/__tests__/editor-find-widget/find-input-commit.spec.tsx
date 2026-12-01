@@ -16,6 +16,7 @@ import {
   openFindPanel,
   openReplacePanel,
   replaceAllMatches,
+  selectAllMatches,
 } from '../../panels/Editor/codemirror-find';
 import { ThemeContext } from '../../theme/ThemeProvider';
 import { setLocale } from '../../i18n';
@@ -195,6 +196,92 @@ describe('输入查找词时选中起点之后的第一个匹配(findOnType)', (
     expect(sel(view)).toEqual([7, 7]);
     compose(view, 'search', 'compositionend');
     expect(sel(view)).toEqual([6, 8]);
+  });
+
+  it('替换后改查找词:从被替换处起点 + 替换文本长度起找(VSCode replace() setStartPosition),不跳过当前选中的下一个匹配', async () => {
+    const view = await mount('foo foo foo\n');
+    select(view, 0);
+    act(() => void openReplacePanel(view));
+    inputOnly(view, 'search', 'foo');
+    inputOnly(view, 'replace', 'X');
+    expect(sel(view)).toEqual([0, 3]);
+    act(() => field(view, 'search').closest('.cm-search')!.querySelector<HTMLButtonElement>('button[name="replace"]')!.click());
+    expect(doc(view)).toBe('X foo foo\n');
+    expect(sel(view)).toEqual([2, 5]);
+    inputOnly(view, 'search', 'fo');
+    expect(sel(view)).toEqual([2, 4]);
+  });
+
+  it('全部替换不改起点(VSCode 替换期间 _ignoreModelContentChanged)', async () => {
+    const view = await mount('bar foo bar foo\n');
+    select(view, 0);
+    act(() => void openReplacePanel(view));
+    inputOnly(view, 'search', 'bar');
+    inputOnly(view, 'replace', 'X');
+    expect(sel(view)).toEqual([0, 3]);
+    act(() => void replaceAllMatches(view));
+    expect(doc(view)).toBe('X foo X foo\n');
+    inputOnly(view, 'search', 'X');
+    expect(sel(view)).toEqual([0, 1]);
+  });
+
+  it('大文档计数未扫完时回车 / ⌥Enter:扫完后不再被输入时的跳转覆盖', async () => {
+    const filler = 'INFO 2026-11-27 worker heartbeat ok\n'.repeat(6400);
+    const big = `\nfoo 1\n${filler}foo 2\nfoo 3\n`; // 光标在空行:⌘F 不带入单词
+    const second = big.indexOf('foo 2');
+    const view = await mount(big);
+    select(view, 0);
+    open(view);
+    const slow = () => {
+      let now = 0;
+      return vi.spyOn(performance, 'now').mockImplementation(() => (now += 5));
+    };
+    let clock = slow();
+    try {
+      inputOnly(view, 'search', 'foo');
+      expect(countText(view)).not.toMatch(/ 3$/); // 还没数完
+      pressIn(view, 'search', ENTER);
+      pressIn(view, 'search', ENTER);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(sel(view)).toEqual([second, second + 3]);
+    await vi.waitFor(() => expect(countText(view)).toMatch(/ 3$/));
+    expect(sel(view)).toEqual([second, second + 3]);
+    expect(countText(view)).toBe('2 / 3');
+
+    clock = slow();
+    try {
+      inputOnly(view, 'search', 'foo ');
+      act(() => void selectAllMatches(view));
+    } finally {
+      clock.mockRestore();
+    }
+    expect(view.state.selection.ranges).toHaveLength(3);
+    await vi.waitFor(() => expect(countText(view)).toMatch(/3$/));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(view.state.selection.ranges).toHaveLength(3);
+  });
+
+  it('大文档逐字键入(input + 默认面板 keyup 提交同一查找词):扫完仍选中起点之后的第一个匹配', async () => {
+    const filler = 'INFO 2026-11-27 worker heartbeat ok\n'.repeat(6400);
+    const big = `\n${filler}needle 1\n`;
+    const view = await mount(big);
+    select(view, 0);
+    open(view);
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 5));
+    try {
+      for (const text of ['ne', 'needle']) {
+        inputOnly(view, 'search', text);
+        pressIn(view, 'search', { key: text.slice(-1) }, 'keyup');
+      }
+    } finally {
+      clock.mockRestore();
+    }
+    const at = big.indexOf('needle');
+    await vi.waitFor(() => expect(sel(view)).toEqual([at, at + 6]));
+    expect(countText(view)).toBe('1 / 1');
   });
 
   it('替换框输入不移动选区', async () => {

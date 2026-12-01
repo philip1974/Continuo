@@ -5,13 +5,13 @@ import React from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState, StateEffect } from '@codemirror/state';
 import { undo } from '@codemirror/commands';
 import { basicSetup } from 'codemirror';
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { editorFindHistory } from '../../panels/Editor/find-widget-model';
-import { findNextMatch, findPreviousMatch, openFindPanel } from '../../panels/Editor/codemirror-find';
+import { findNextMatch, findPreviousMatch, openFindPanel, revealMatch } from '../../panels/Editor/codemirror-find';
 import { ThemeContext } from '../../theme/ThemeProvider';
 import { setLocale, t } from '../../i18n';
 
@@ -179,6 +179,57 @@ describe('替换一次一步(VSCode replace():选区是匹配就替换并移到�
     type(all, 'replace', '> ');
     clickButton(all, 'replaceAll');
     expect(doc(all)).toBe('> a\n> b\n> c');
+  });
+});
+
+describe('视口外的匹配滚到中央,视口内不滚(VSCode revealRangeInCenterIfOutsideViewport,按匹配范围本身)', () => {
+  type Rect = { top: number; bottom: number; left: number; right: number };
+  const rect = (top: number): Rect => ({ top, bottom: top + 15, left: 0, right: 10 });
+  /** 编辑区可见范围 0–100px;coords:各位置的坐标(null = 未渲染)。 */
+  function stubLayout(view: EditorView, coords: (pos: number) => Rect | null) {
+    vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 100));
+    vi.spyOn(view, 'coordsAtPos').mockImplementation((pos: number) => coords(pos));
+  }
+  const yOf = (effect: { value: unknown }) => (effect.value as { y?: string }).y;
+  afterEach(() => vi.restoreAllMocks());
+
+  it('自动换行的长段落:所在行块超出视口,但匹配本身在视口内 → 不滚;匹配在视口外 / 未渲染 → 居中', async () => {
+    const view = await mount(`${'word '.repeat(400)}needle\n`);
+    // 整个段落行块远超视口(修前按行块判断,一律居中)
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue({ top: -2000, bottom: 3000 } as ReturnType<EditorView['lineBlockAt']>);
+    const at = view.state.doc.toString().indexOf('needle');
+    const range = EditorSelection.range(at, at + 6);
+    stubLayout(view, () => rect(40));
+    expect(yOf(revealMatch(view, range))).toBe('nearest');
+    stubLayout(view, () => rect(400));
+    expect(yOf(revealMatch(view, range))).toBe('center');
+    stubLayout(view, () => null);
+    expect(yOf(revealMatch(view, range))).toBe('center');
+  });
+
+  it('替换后选中的下一个匹配在视口外 → 居中(同查找跳转)', async () => {
+    const view = await mount('food a\nfood b\n');
+    type(view, 'search', 'food');
+    type(view, 'replace', 'MEAL');
+    clickButton(view, 'replace'); // 先选中第一个
+    expect(sel(view)).toEqual([0, 4]);
+    const ys: (string | undefined)[] = [];
+    act(() =>
+      view.dispatch({
+        effects: StateEffect.appendConfig.of(
+          EditorView.updateListener.of((u) => {
+            for (const tr of u.transactions)
+              if (tr.isUserEvent('input.replace'))
+                for (const e of tr.effects) if (e.value && typeof e.value === 'object' && 'yMargin' in e.value) ys.push(yOf(e));
+          }),
+        ),
+      }),
+    );
+    stubLayout(view, (pos) => (pos >= 7 ? rect(400) : rect(10)));
+    clickButton(view, 'replace');
+    expect(doc(view)).toBe('MEAL a\nfood b\n');
+    expect(sel(view)).toEqual([7, 11]);
+    expect(ys).toEqual(['center']);
   });
 });
 

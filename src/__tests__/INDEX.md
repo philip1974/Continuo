@@ -711,6 +711,7 @@
 ## [编辑器查找控件:计数 / 无结果、快捷键、历史、强制颜色(对齐 VSCode findWidget)](./editor-find-widget/README.md)
 
 - [`editor-find-widget.spec.tsx`](./editor-find-widget/editor-find-widget.spec.tsx)
+- [`find-exact-match.spec.tsx`](./editor-find-widget/find-exact-match.spec.tsx)
 - [`find-input-commit.spec.tsx`](./editor-find-widget/find-input-commit.spec.tsx)
 - [`find-match-scan.spec.ts`](./editor-find-widget/find-match-scan.spec.ts)
 - [`find-preserve-case.spec.ts`](./editor-find-widget/find-preserve-case.spec.ts)

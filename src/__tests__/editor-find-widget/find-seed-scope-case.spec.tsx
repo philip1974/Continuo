@@ -199,7 +199,8 @@ describe('在选区中查找(VSCode toggleFindInSelection)', () => {
     expect(countText(view)).toBe(t('editor.find.match_total_one', { count: 1 }));
     pressIn(view, 'search', { key: 'Escape', keyCode: 27 });
     expect(findInSelectionActive(view.state)).toBe(false);
-    expect(getSearchQuery(view.state).test).toBeUndefined();
+    // 查询的 test 只剩按原文匹配(见 find-exact-match),不再带范围
+    expect((getSearchQuery(view.state).test as { scopeTest?: unknown } | undefined)?.scopeTest).toBeUndefined();
     select(view, view.state.doc.length); // 末尾空行:重新打开不带入新词
     open(view);
     expect(countText(view)).toBe(t('editor.find.match_total_other', { count: 4 }));

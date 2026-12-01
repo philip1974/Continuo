@@ -22,11 +22,19 @@
 - **非正则按字面量**(VSCode `TextModelSearch` 非正则先 `escapeRegExpCharacters`;`findModel._getReplacePattern` 非正则为
   `ReplacePattern.fromStaticValue`):查找框里的 `\n` / `\t` / `\\` 是普通字符(`C:\temp` 能查到,`\n` 不匹配换行);⌘F 带入
   含反斜杠的选区原样显示(不加倍);非正则替换文本原样插入。正则模式下替换文本仍解析 `\n` / `\t` / `\\`(及 CodeMirror 的 `\r`)。
+- **按原文匹配,不做 Unicode 规范化**(VSCode `TextModelSearch` 按原文匹配;与 CodeMirror 默认不同,照 VSCode):`e` 不匹配 `é`、
+  `n` 不匹配 `ñ`、`u` 不匹配 `ü`、`か` 不匹配 `が`、`A` 不匹配全角 `Ａ`,预组合 `é` 与 `e` + U+0301 互不匹配;`e` 匹配
+  `e` + U+0301 里的 `e`(VSCode 同)。不区分大小写时按 `toLowerCase` 比(`É` 匹配 `é`)。计数 / 高亮 / 回车 / ⌘G / 替换 / 全部替换 /
+  ⌥Enter / ⇧⌘L 与 ⌘D / 编辑区 ⇧⌘L(occurrence)一致。以前 @codemirror/search 的 SearchCursor 按 NFKD 比较,全部替换 `café e`
+  查 `e` 会得到 `cafX X`(整个 é 被替换)。实现:非正则查询带一个只认原文相同的 `test`(全部替换另跳过 `precise: false` 的匹配兜底)。
 - **输入时跳到匹配**(VSCode `editor.find.findOnType` / `cursorMoveOnType` 默认开):查找词变化(输入、粘贴、↑ / ↓ 历史)时选中
-  起点之后的第一个匹配(到尾绕回;恰在起点的空匹配跳过),视口外时滚到视口中央(VSCode `revealRangeInCenterIfOutsideViewport`;
-  回车 / ⌘G 跳转同样)。起点 = 打开面板 / 再次「查找」时的光标(VSCode `FindDecorations.startPosition`),此后只随用户移动光标
-  (键盘 / 鼠标)与文档修改更新 —— 回车跳到别处后继续输入仍从起点找。空查找词 / 无匹配 / 组字中不移动;替换框输入不移动;
-  切换选项不移动。Esc 关闭后选区留在匹配处。
+  起点之后的第一个匹配(到尾绕回;恰在起点的空匹配跳过),匹配本身在视口外时滚到视口中央(VSCode
+  `revealRangeInCenterIfOutsideViewport`,按匹配范围判断:自动换行的长段落里已可见的匹配不滚;回车 / ⌘G / 替换后选中下一个同样)。
+  起点 = 打开面板 / 再次「查找」时的光标(VSCode `FindDecorations.startPosition`),此后只随用户移动光标(键盘 / 鼠标)与文档修改
+  更新 —— 回车跳到别处后继续输入仍从起点找。替换 / 全部替换不按光标改起点(VSCode 替换期间 `_ignoreModelContentChanged`):
+  单个替换后起点 = 被替换处起点 + 替换文本长度(VSCode `replace()` 的 `setStartPosition`),全部替换保持原行列。大文档计数未扫完时
+  这次跳转延后到扫完再做;期间任何用户导航 / 选择 / 编辑(含回车 / ⌘G / ⌥Enter / 替换)都作废它,扫完不会把选区拉回。
+  空查找词 / 无匹配 / 组字中不移动;替换框输入不移动;切换选项不移动。Esc 关闭后选区留在匹配处。
 - **面板关着时查找下一个 / 上一个**(VSCode `MatchFindAction`:控件未开先 `start`,`FindStartFocusAction.NoFocusChange`):
   ⌘G / ⇧⌘G / F3 先显示查找面板(焦点留在原处,不进查找框;查找词为空时按 'single' 带入选区 / 光标处单词,否则保留原查找词),
   再跳到下一个 / 上一个。面板开着但没落到新匹配(查找词为空等)时同样先带入再跳。查找词为空 / 非法正则时不动、不抢焦点。
@@ -102,7 +110,9 @@
 - `find-replace-step.spec.tsx`(替换一次一步、空匹配逐个前进)
 - `find-seed-scope-case.spec.tsx`(⌘F 带入单词、在选区中查找、保留大小写、⌥Enter / ⇧⌘L / ⌘⌥Enter)
 - `find-preserve-case.spec.ts`(保留大小写改写规则)
-- `find-input-commit.spec.tsx`(input 事件即提交、组字中不提交、非正则字面量、输入时跳到匹配、面板关着时 ⌘G)
+- `find-input-commit.spec.tsx`(input 事件即提交、组字中不提交、非正则字面量、输入时跳到匹配、替换后的起点、大文档待跳转作废、面板关着时 ⌘G)
+- `find-exact-match.spec.tsx`(按原文匹配:é / かが / ñ / ü / 全角 / 组合字符;计数、替换、全部替换、⌘D、⇧⌘L)
+- e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含按原文匹配的全部替换(`café e`、`かが`)
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts`(菜单粘贴 / insertText、组字、`\n` / `C:\temp` / `\t` 字面量、⌘G 重新显示面板)
 - e2e:`tests/e2e/editor-find-seed-scope-case.spec.ts`(mac 键位:⌘F 带入单词、⌥⌘L、保留大小写、⌥Enter、⌘⌥Enter、查找框 ⇧⌘L)
 - e2e:`tests/e2e/editor-find-large-file.spec.ts`(10 万行文件开查找条输入 / 编辑 / 回车的每键耗时)

@@ -92,6 +92,8 @@
      (VSCode selectAll 经 `_beginSessionIfNeeded`):`foo Foo foobar foo` 光标在首个 foo ⇧⌘L → 两个 foo,再 ⌘D 不加 `Foo`。
      多选区文字比较同样按大小写选项。此前一律区分大小写、选区恰为整词时只认整词,
      空光标 ⇧⌘L 不限整词(`foo` 会选中 `foobar` 里的 foo)。
+     按原文匹配、不做 Unicode 规范化(VSCode 同;同 ⌘F,见 `editor-find-widget`):选中 `e` 时 ⌘D / ⇧⌘L 不选 `é`、选中 `か` 不选 `が`
+     (此前 CodeMirror 的 SearchCursor 按 NFKD 比较会选中整个 `é`)。
      与 VSCode 的差异:查找控件开着且为正则时 VSCode 的 ⇧⌘L 改用查找框的正则搜索,这里仍按选区文字字面量搜索。
 
 7. **⌘D / ⇧⌘L 在大文档里不卡**(添加下一个匹配 / 选择所有匹配;⌘F2 同后者):搜索按块分片,与 ⌘F 匹配计数同一时间片(8ms)——

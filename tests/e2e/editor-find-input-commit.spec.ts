@@ -1,6 +1,7 @@
 // 查找面板(mac 键位):不触发按键的输入(菜单粘贴、webContents.insertText)即提交查询,替换写入框里的当前值;组字中不提交、
 // 不跳转;非正则查找 / 替换按字面量(`\n` / `\t` / `C:\temp`),⌘F 带入的反斜杠不加倍;输入查找词时选中起点之后的第一个匹配;
-// 面板关着时 ⌘G 重新显示面板并跳(焦点留在编辑区,查找词为空时带入光标处单词)。修前:粘贴 / insertText 不生效、替换写入旧文本、
+// 面板关着时 ⌘G 重新显示面板并跳(焦点留在编辑区,查找词为空时带入光标处单词);按原文匹配(`e` 不匹配 `é`,修前全部替换把整个
+// `é` 换掉)。修前:粘贴 / insertText 不生效、替换写入旧文本、
 // `\n` 匹配换行、输入不跳、⌘G 不显示面板或焦点进查找框且选区不动。
 // BDD: src/__tests__/editor-find-widget/(find-input-commit.spec.tsx)
 import { writeFileSync } from 'node:fs';
@@ -106,6 +107,25 @@ test('非正则查找 / 替换按字面量:\\n、C:\\temp 原样匹配,带入不
   await window.keyboard.type('\\t');
   await window.keyboard.press('Meta+Alt+Enter');
   await expect.poll(() => lines(window)).toEqual(['a\\nb', 'C:\\temp', '\\t', 'y', '']);
+});
+
+test('按原文匹配(不做 Unicode 规范化):查 e 不匹配 é、查 か 不匹配 が,全部替换不动这些字', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'accent.ts'), '\ncafé e\nかが か\n');
+  await openAtStart(window, 'accent.ts');
+  await window.keyboard.press('Meta+KeyF');
+  await window.keyboard.type('e');
+  await expect(count(window)).toHaveText('1 / 1');
+  await replace(window).click();
+  await window.keyboard.type('X');
+  await window.keyboard.press('Meta+Alt+Enter');
+  await expect.poll(() => lines(window)).toEqual(['', 'café X', 'かが か', '']);
+
+  await search(window).click();
+  await window.keyboard.press('Meta+KeyA');
+  await window.keyboard.type('か');
+  await expect(count(window)).toHaveText(/^\d \/ 2$/);
+  await window.keyboard.press('Meta+Alt+Enter');
+  await expect.poll(() => lines(window)).toEqual(['', 'café X', 'Xが X', '']);
 });
 
 test('面板关着时 ⌘G:重新显示面板并跳到下一个,焦点留在编辑区;从未查过时带入光标处单词', async ({ window, workspaceRoot }) => {

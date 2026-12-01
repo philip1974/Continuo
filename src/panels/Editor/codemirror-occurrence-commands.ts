@@ -172,15 +172,14 @@ class SlicedMatches {
     const end = Math.min(this.to, start + this.chunk);
     const last = end >= this.to;
     const cursorTo = last ? this.to : Math.min(this.to, end + this.text.length * 2);
-    const { matchCase, wholeWord } = this.options;
-    const cursor = new SearchCursor(
-      this.state.doc,
-      this.text,
-      start,
-      cursorTo,
-      matchCase ? undefined : lowerCase,
-      wholeWord ? wordBoundaryTest(this.state) : undefined,
-    );
+    const { wholeWord } = this.options;
+    const { doc } = this.state;
+    const key = comparable(this.text, this.options);
+    const word = wholeWord ? wordBoundaryTest(this.state) : null;
+    // 只认原文与选中文本相同的匹配(VSCode 按原文匹配;SearchCursor 按 NFKD 比较,`e` 会匹配 `é` 的一部分,见 codemirror-find queryTest)
+    const test = (from: number, to: number): boolean =>
+      comparable(doc.sliceString(from, to), this.options) === key && (!word || word(from, to));
+    const cursor = new SearchCursor(doc, this.text, start, cursorTo, this.options.matchCase ? undefined : lowerCase, test);
     for (cursor.next(); !cursor.done; cursor.next()) {
       const { from, to } = cursor.value;
       if (!last && from >= end) break;
