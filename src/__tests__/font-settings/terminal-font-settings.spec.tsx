@@ -35,24 +35,28 @@ vi.mock('@xterm/xterm', () => ({
   }),
 }));
 vi.mock('@xterm/addon-fit', () => ({
-  FitAddon: vi.fn(() => ({
-    fit: () => {
-      h.fits += 1;
-    },
-  })),
+  FitAddon: vi.fn(function () {
+    return {
+      fit: () => {
+        h.fits += 1;
+      },
+    };
+  }),
 }));
 vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: vi.fn(() => ({
-    findNext: vi.fn(() => false),
-    findPrevious: vi.fn(() => false),
-    clearDecorations: vi.fn(),
-    clearActiveDecoration: vi.fn(),
-    onDidChangeResults: vi.fn(() => ({ dispose: vi.fn() })),
-    dispose: vi.fn(),
-  })),
+  SearchAddon: vi.fn(function () {
+    return {
+      findNext: vi.fn(() => false),
+      findPrevious: vi.fn(() => false),
+      clearDecorations: vi.fn(),
+      clearActiveDecoration: vi.fn(),
+      onDidChangeResults: vi.fn(() => ({ dispose: vi.fn() })),
+      dispose: vi.fn(),
+    };
+  }),
 }));
-vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(() => ({ dispose: vi.fn() })) }));
-vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: vi.fn(() => ({ onContextLoss: vi.fn(), dispose: vi.fn() })) }));
+vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(function () { return { dispose: vi.fn() }; }) }));
+vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: vi.fn(function () { return { onContextLoss: vi.fn(), dispose: vi.fn() }; }) }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
     terminal: {

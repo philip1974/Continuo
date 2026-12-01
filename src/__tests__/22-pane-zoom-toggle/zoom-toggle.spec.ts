@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // BDD: 22-pane-zoom-toggle / main toggle + command registration
 //
 // 用 fake DockviewApi 测 toggleActiveTerminalZoom guard-first 逻辑(P1-1)

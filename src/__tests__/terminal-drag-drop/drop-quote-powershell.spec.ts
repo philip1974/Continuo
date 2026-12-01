@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // 安全(Q2,Windows):拖放 OS 文件进 PowerShell 终端时,特制文件名不得突破引号造成命令注入。
 // PowerShell 把 U+2018–U+201B 与 ASCII ' 一样当单引号定界符;只双写 ASCII ' 时 `a’;calc;’.txt`
 // 会被 `’` 提前闭合 → 回车执行 calc。pwsh 未安装,按 PowerShell tokenizer 规则模拟解析断言。

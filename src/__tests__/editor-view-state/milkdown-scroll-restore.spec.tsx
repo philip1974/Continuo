@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@milkdown/crepe', () => ({
   CrepeFeature: {},
-  Crepe: vi.fn().mockImplementation((opts: { root: HTMLElement }) => {
+  Crepe: vi.fn().mockImplementation(function (opts: { root: HTMLElement }) {
     const view = {
       // 编辑区 DOM 在滚动容器里(同真实 Crepe:视图挂在 root 下)
       dom: opts.root,

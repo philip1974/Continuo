@@ -1,4 +1,4 @@
-// 测试分层的单一真相源:被 vitest.workspace.ts 与 scripts/bdd-index.mjs 共用,
+// 测试分层的单一真相源:被 vitest.config.ts 与 scripts/bdd-index.mjs 共用,
 // 避免双份硬编码漂移。
 //
 // 三档语义:

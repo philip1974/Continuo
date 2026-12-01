@@ -48,11 +48,11 @@ vi.mock('@xterm/xterm', () => ({
     });
   }),
 }));
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(() => ({ fit: vi.fn() })) }));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(function () { return { fit: vi.fn() }; }) }));
 // 搜索 addon 桩:模拟真实 SearchEngine —— regex 模式直接 RegExp(term)(非法即抛 SyntaxError),
 // 合法时同步 fire onDidChangeResults。
 vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: vi.fn(() => {
+  SearchAddon: vi.fn(function () {
     // findNext / findPrevious 各自独立计数(输入搜索词走 findPrevious 增量,见 S2c)。
     const find = (term: string, opts?: { regex?: boolean }) => {
       if (opts?.regex) RegExp(term, 'g');
@@ -74,9 +74,9 @@ vi.mock('@xterm/addon-search', () => ({
     return addon;
   }),
 }));
-vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(() => ({ dispose: vi.fn() })) }));
+vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(function () { return { dispose: vi.fn() }; }) }));
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: vi.fn(() => ({ onContextLoss: vi.fn(), dispose: vi.fn() })),
+  WebglAddon: vi.fn(function () { return { onContextLoss: vi.fn(), dispose: vi.fn() }; }),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {

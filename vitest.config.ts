@@ -1,8 +1,116 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig, type Plugin } from 'vitest/config';
 import { resolve } from 'node:path';
+import { milkdownLinkHrefPlugin } from './scripts/vite-milkdown-link-href';
+import { codemirrorCloseBracketsPlugin } from './scripts/vite-codemirror-close-brackets';
+// @ts-expect-error mjs 共享配置,无 .d.ts
+import { CONTRACT_INCLUDE, INTEGRATION_INCLUDE } from './scripts/test-categories.mjs';
 
-// 这是 base 配置,被 vitest.workspace.ts 各 project 继承(extends)。
-// 多 project 拆分见 vitest.workspace.ts。
+// 历史:下列规范经 electron/main 服务间接 import electron,曾因 Actions 上缺 Electron 二进制
+//(require('electron') 抛 "Electron failed to install correctly")在全部 CI 平台排除。
+// 现状:根 postinstall 先跑 `install-electron`(CI 的 `pnpm install --frozen-lockfile` 会执行根
+// lifecycle 脚本,仓库未设 ignore-scripts),且 Electron 45 的 index.js 缺二进制时还会自行下载,
+// 故 ubuntu 已恢复运行。Windows 仍排除:这些规范从未在 Windows CI 跑过,其中不少依赖 POSIX
+// shell / 路径语义,需先在 Windows runner 上逐个验证再放开。
+const CI_WINDOWS_UNVERIFIED = Boolean(process.env.CI) && process.platform === 'win32';
+
+const CI_ELECTRON_UNIT_EXCLUDE = CI_WINDOWS_UNVERIFIED
+  ? [
+      'src/__tests__/dock-layout-per-window-seq/safe-handle-ctx.spec.ts',
+      'src/__tests__/fs-ipc-bridge/fs-ipc-bridge.spec.ts',
+      'src/__tests__/ipc-safe-handle/safe-handle.spec.ts',
+      'src/__tests__/migration-step2-buffer-merge/exited-session-replay.spec.ts',
+      'src/__tests__/migration-step2-buffer-merge/replay-completeness.spec.ts',
+      'src/__tests__/shell-service/shell-service.spec.ts',
+      'src/__tests__/terminal-service/helpers.spec.ts',
+      'src/__tests__/terminal-workspace-isolation/workspaceRoot-roundtrip.spec.ts',
+      'src/__tests__/window-workspace-roots-map/cwd-fallback-error.spec.ts',
+      'src/__tests__/i18n-set-locale-commit-gen/commit-gen.spec.ts',
+      'src/__tests__/plugins-ipc-input-limits/plugins-ipc-input-limits.spec.ts',
+      'src/__tests__/shell-exec-input-limits/exec-input-limits.spec.ts',
+      'src/__tests__/terminal-create-cancel-orphan/create-cancel-orphan.spec.ts',
+      // topic-49/50 打磨与安全审计新增:经 electron/main 服务间接 import electron
+      'src/__tests__/49-polish-bugfixes/external-url-scheme-whitelist.spec.ts',
+      'src/__tests__/49-polish-bugfixes/read-git-blob-bounds.spec.ts',
+      'src/__tests__/49-polish-bugfixes/security-file-url-trust.spec.ts',
+      'src/__tests__/49-polish-bugfixes/shell-exec-cjk-bytes.spec.ts',
+      'src/__tests__/49-polish-bugfixes/shell-exec-timeout-clamp.spec.ts',
+      'src/__tests__/49-polish-bugfixes/shell-stream-abort.spec.ts',
+      'src/__tests__/49-polish-bugfixes/shell-stream-frame-trust.spec.ts',
+      'src/__tests__/49-polish-bugfixes/shell-stream-reload-kills-children.spec.ts',
+      'src/__tests__/49-polish-bugfixes/stdio-stale-window-binding.spec.ts',
+      'src/__tests__/49-polish-bugfixes/stop-hook-window-close.spec.ts',
+      'src/__tests__/49-polish-bugfixes/terminal-create-reserve-before-spawn.spec.ts',
+    ]
+  : [];
+
+const CI_ELECTRON_CONTRACT_EXCLUDE = CI_WINDOWS_UNVERIFIED
+  ? [
+      'src/__tests__/agent-terminal-mcp-stdio-framing/framing.spec.ts',
+      'src/__tests__/sdk-contract/integration/plugin-fs.service.spec.ts',
+      'src/__tests__/sdk-contract/integration/shell.service.spec.ts',
+      // 间接 import electron(plugin-shell-stream.service),与上两条同源
+      'src/__tests__/sdk-contract/integration/plugin-shell-stream.service.spec.ts',
+    ]
+  : [];
+
+const CI_ELECTRON_INTEGRATION_EXCLUDE = CI_WINDOWS_UNVERIFIED
+  ? [
+      'src/__tests__/terminal-ipc/read-history-ownership.spec.ts',
+      'src/__tests__/terminal-ipc/terminal-ipc.spec.ts',
+      'src/__tests__/terminal-window-isolation/terminal-window-isolation.spec.ts',
+    ]
+  : [];
+
+const CI_WINDOWS_UNIT_EXCLUDE =
+  process.env.CI && process.platform === 'win32'
+    ? [
+        'src/__tests__/ct-b3-socket-safety/socket-safety.spec.ts',
+        'src/__tests__/i18n-strings-r2/hardcode-regression.spec.ts',
+        'src/__tests__/migration-step2-buffer-merge/no-dangling-import.spec.ts',
+        // POSIX-only 测试设定在 Windows 不成立:
+        // - atomic:chmod 0o500 只读目录在 Windows 不阻止建 .tmp → 写成功不抛
+        // - canonicalize:正斜杠分隔符 / symlink 需管理员 / 临时目录短名(RUNNER~1)
+        // 产品代码于 macOS/Linux(应用运行平台)正确,ubuntu job 仍覆盖。
+        'src/__tests__/49-polish-bugfixes/plugin-fs-writefile-atomic.spec.ts',
+        'src/__tests__/49-polish-bugfixes/scope-grant-canonicalizes-path.spec.ts',
+      ]
+    : [];
+
+// 三档语义见 scripts/test-categories.mjs:
+//   contract:稳定外部契约层
+//   integration:跨进程 / 多窗口 / IPC 纵向链路
+//   unit:其余全部
+//
+// src/integration/ 是占位,future 纵向链路用例搬入。
+
+// 需要 renderer 构建期补丁的 Milkdown 规范(真实 Crepe 跑打过补丁的 @milkdown 产物)。补丁只在 vite transform
+// 里生效,@milkdown 须 inline,且要整组 inline —— 只 inline preset-commonmark 会与 Node 原生加载的
+// kit / crepe 各持一份实例。inline 后首次加载 Crepe 明显变慢,故单独成 project,不拖慢其它用到 Crepe 的规范。
+const MILKDOWN_PATCHED_INCLUDE = [
+  'src/__tests__/editor-markdown-link-href/**/*.spec.ts',
+  'src/__tests__/editor-markdown-ime-composition/**/*.spec.ts',
+  // 危险 scheme 链接的 DOM href 由补丁清空:点击仍交出原地址(须跑打过补丁的产物才有空 href)
+  'src/__tests__/editor-external-link-feedback/blocked-scheme-milkdown.spec.tsx',
+  'src/__tests__/milkdown-table-editing/table-block-patches.spec.tsx',
+  // 链接气泡图标按钮的名称由补丁补上
+  'src/__tests__/editor-milkdown-chrome-i18n/link-tooltip-button-names.spec.tsx',
+  // 序列化补丁(新开标记的嵌套顺序)影响写出结果:普通编辑模糊测试同跑打过补丁的产物(同应用)
+  'src/__tests__/editor-milkdown-structure-writeback/link-inner-marks.spec.tsx',
+  'src/__tests__/editor-milkdown-structure-writeback/inline-edit-fuzz.spec.tsx',
+  // 列表序号同步 / 列表项选区还原 / micromark 补丁影响结构编辑与解析(源码模式安全判定同用 micromark):同跑打过补丁的产物
+  'src/__tests__/milkdown-list-integrity/**/*.spec.tsx',
+  'src/__tests__/editor-milkdown-structure-writeback/structure-edit-fuzz.spec.tsx',
+  'src/__tests__/editor-milkdown-roundtrip-safety/milkdown-roundtrip-safety.spec.ts',
+];
+
+// 需要 @codemirror/autocomplete 构建期补丁(closeBrackets 多光标记录 / 退格只成对删自动补上的)的规范。同理整组 inline:
+// basicSetup(codemirror 包)与各 @codemirror/* 都 import autocomplete,只 inline 它会与 Node 原生加载的那份各持一份实例。
+const CODEMIRROR_PATCHED_INCLUDE = [
+  'src/__tests__/editor-close-brackets-multicursor/**/*.spec.ts',
+  'src/__tests__/editor-auto-closing/**/*.spec.ts',
+];
+
+// 根配置的 resolve / test 选项由各 project 经 `extends: true` 继承(vitest 4 移除了 workspace 文件,改用 test.projects)。
 export default defineConfig({
   resolve: {
     alias: {
@@ -11,19 +119,9 @@ export default defineConfig({
     },
   },
   test: {
-    // include / exclude 由 vitest.workspace.ts 各 project 定义,base 不再列。
+    // 默认 node;需要 DOM / localStorage 的 spec 在文件首行用 `// @vitest-environment jsdom` 声明
+    //(vitest 4 移除了 environmentMatchGlobs)。
     environment: 'node',
-    environmentMatchGlobs: [
-      // 默认 node;需要 DOM / localStorage 的 spec 单独走 jsdom
-      ['src/__tests__/design-system/**', 'jsdom'],
-      ['src/__tests__/settings-values/**', 'jsdom'],
-      ['src/__tests__/keybindings-store/**', 'jsdom'],
-      ['src/__tests__/local-storage-record-guard/**', 'jsdom'],
-      // DataTransfer / document / requestAnimationFrame / React testing
-      ['src/__tests__/terminal-drag-drop/**', 'jsdom'],
-      // topic-22: KeyboardEvent / DockShell sanitize import path
-      ['src/__tests__/22-pane-zoom-toggle/**', 'jsdom'],
-    ],
     setupFiles: ['src/__tests__/design-system/setup.ts'],
     // vitest 3 默认伪造全部计时 API(含 requestAnimationFrame / performance)。现有用例按 vitest 2
     // 的默认集合编写(rAF / performance.now 由用例自行 stub),显式沿用该集合以保持语义不变。
@@ -31,5 +129,65 @@ export default defineConfig({
       toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'Date'],
     },
     globals: false,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          include: ['src/**/*.{spec,test}.{ts,tsx}'],
+          exclude: [
+            ...INTEGRATION_INCLUDE,
+            ...CONTRACT_INCLUDE,
+            ...MILKDOWN_PATCHED_INCLUDE,
+            ...CODEMIRROR_PATCHED_INCLUDE,
+            ...CI_ELECTRON_UNIT_EXCLUDE,
+            ...CI_WINDOWS_UNIT_EXCLUDE,
+          ],
+        },
+      },
+      {
+        extends: true,
+        // 补丁插件按应用构建的 vite 5 类型编写(只用 name / enforce / transform),vitest 4 自带 vite 7:仅类型不同,运行时通用
+        plugins: [milkdownLinkHrefPlugin()] as unknown as Plugin[],
+        test: {
+          name: 'milkdown-patched',
+          include: MILKDOWN_PATCHED_INCLUDE,
+          // micromark 补丁:连同把它引进来的 remark-parse → mdast-util-from-markdown 一起 inline(Node 原生加载的模块不经 transform)
+          server: { deps: { inline: [/[\\/]@milkdown[\\/]/, /[\\/](?:remark-parse|mdast-util-from-markdown|micromark)[\\/]/] } },
+        },
+      },
+      {
+        extends: true,
+        plugins: [codemirrorCloseBracketsPlugin()] as unknown as Plugin[],
+        test: {
+          name: 'codemirror-patched',
+          include: CODEMIRROR_PATCHED_INCLUDE,
+          server: { deps: { inline: [/[\\/](?:@codemirror[\\/][^\\/]+|codemirror|@replit[\\/]codemirror-[^\\/]+)[\\/]/] } },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'integration',
+          include: INTEGRATION_INCLUDE,
+          exclude: CI_ELECTRON_INTEGRATION_EXCLUDE,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'contract',
+          include: CONTRACT_INCLUDE,
+          exclude: CI_ELECTRON_CONTRACT_EXCLUDE,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'electron',
+          include: ['electron/**/*.{spec,test}.{ts,tsx}', 'electron/**/*.bench.ts'],
+        },
+      },
+    ],
   },
 });

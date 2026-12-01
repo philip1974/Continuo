@@ -199,7 +199,7 @@ describe('补丁本身', () => {
     // 同一插件(milkdownLinkHrefPlugin / EsbuildPlugin)按路径分派:Crepe 两个入口都在 PATCHED_BUNDLE 里
     expect(src).toMatch(/CREPE_SLASH_BUNDLE\.test\(id\)\) return patchCrepeSlashMenuKeydown\(code\)/);
     expect(src).toMatch(/PATCHED_BUNDLE = new RegExp\([^)]*CREPE_SLASH_BUNDLE\.source/);
-    const workspace = readFileSync(path.join(ROOT, 'vitest.workspace.ts'), 'utf-8');
+    const workspace = readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf-8');
     expect(workspace).toMatch(/MILKDOWN_PATCHED_INCLUDE = \[[^\]]*editor-markdown-ime-composition/);
   });
 });

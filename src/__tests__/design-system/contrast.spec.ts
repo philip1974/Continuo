@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // 关键 token 组合的对比度守护(WCAG 1.4.3 文字 ≥ 4.5、1.4.11 图形 ≥ 3)。值取自 design-tokens.css / theme.css 的
 // :root(light)与 .dark,半透明叠层按 alpha 合成到 --md-surface 上再算。BDD 见 color-vision-cues/README 第 6 条。
 import { readFileSync } from 'node:fs';

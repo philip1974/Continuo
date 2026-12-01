@@ -56,7 +56,7 @@ function startSnap(): ExplorerSnapshot {
 type SwitchInput = Parameters<NonNullable<ExplorerPersistApi['switchWorkspace']>>[0];
 type SwitchReply = { ok: true; data: SwitchInput['save'] | WorkspaceSnapshotState | null };
 let switchWorkspace: ReturnType<typeof vi.fn<(input: SwitchInput) => Promise<SwitchReply>>>;
-let onRestored: ReturnType<typeof vi.fn>;
+let onRestored: ReturnType<typeof vi.fn<() => void>>;
 
 async function init(): Promise<void> {
   const api: ExplorerPersistApi = {

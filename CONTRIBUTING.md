@@ -5,7 +5,7 @@ Continuo is MIT-licensed and welcomes outside contributions. Bug reports, plugin
 ## Prereqs
 
 - **Node 24** (see `.nvmrc` and `engines.node` in `package.json`)
-- **pnpm 9 or newer** (the only supported package manager — `pnpm-lock.yaml` is the lockfile; CI uses pnpm 9, and installs with pnpm 10–12 have been verified manually)
+- **pnpm 10 or newer** (the only supported package manager — `pnpm-lock.yaml` is the lockfile; CI uses pnpm 10, and installs with pnpm 11–12 have been verified manually)
 - The sibling repo [ContinuoTerminal](https://github.com/philip1974/ContinuoTerminal) cloned next to this one and checked out at the commit in `.continuo-terminal-ref` (see the README **Quick start**)
 - Only macOS has been run and tested so far; Windows / Linux are untested. `pnpm install` rebuilds `node-pty` for Electron automatically — if that fails, re-run `pnpm rebuild:native`
 
@@ -25,7 +25,7 @@ pnpm typecheck:test
 # lint
 pnpm lint
 
-# vitest workspace — four projects: unit / integration / contract / electron
+# vitest projects (vitest.config.ts) — four projects: unit / integration / contract / electron
 pnpm test                   # all four
 pnpm test:unit
 pnpm test:integration
@@ -57,7 +57,7 @@ The sibling dependency `../ContinuoTerminal` is pinned by commit SHA in `.contin
    - **Unit tests** for renderer code also live under `src/__tests__/`; main-process tests live next to the code under `electron/main/**/__tests__/`.
    - `CLAUDE.md` (in Chinese) holds the maintainer's full development rules. The parts that apply to every contributor are summarized here; the skills and agents it mentions (`/comprehend`, `test-driven-development`, …) are maintainer-local tooling and are not required.
 4. `pnpm typecheck && pnpm lint && pnpm test` must pass locally before opening a PR.
-5. CI (`.github/workflows/ci.yml`) runs lint and typecheck (Linux), the four vitest projects (Linux and Windows), and a `debug-spike` job that downloads the js-debug adapter and runs the real-debugger tests (Linux) on every pull request. On Windows a set of not-yet-verified specs is excluded (see `vitest.workspace.ts`) and the `electron` project is non-blocking. The `check-no-skip` gate that `pnpm test` runs first is local-only. The maintainer merges pull requests only when CI is green. The Electron end-to-end suite (`e2e.yml`) is run manually by the maintainer.
+5. CI (`.github/workflows/ci.yml`) runs lint and typecheck (Linux), the four vitest projects (Linux and Windows), and a `debug-spike` job that downloads the js-debug adapter and runs the real-debugger tests (Linux) on every pull request. On Windows a set of not-yet-verified specs is excluded (see `vitest.config.ts`) and the `electron` project is non-blocking. The `check-no-skip` gate that `pnpm test` runs first is local-only. The maintainer merges pull requests only when CI is green. The Electron end-to-end suite (`e2e.yml`) is run manually by the maintainer.
 6. Use Conventional Commits-style messages (`feat:`, `fix:`, `chore:`, `test:`, `refactor:`, `docs:`).
 
 ## Writing a plugin

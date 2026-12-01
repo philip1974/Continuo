@@ -40,21 +40,23 @@ vi.mock('@xterm/xterm', () => ({
     });
   }),
 }));
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(() => ({ fit: vi.fn() })) }));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: vi.fn(function () { return { fit: vi.fn() }; }) }));
 // 搜索 addon 桩:真实 SearchAddon 未 loadAddon 到真 Terminal 时 findNext 会抛,挡住 dispatch 路径。
 vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: vi.fn(() => ({
-    findNext: vi.fn(() => false),
-    findPrevious: vi.fn(() => false),
-    clearDecorations: vi.fn(),
-    clearActiveDecoration: vi.fn(),
-    onDidChangeResults: vi.fn(() => ({ dispose: vi.fn() })),
-    dispose: vi.fn(),
-  })),
+  SearchAddon: vi.fn(function () {
+    return {
+      findNext: vi.fn(() => false),
+      findPrevious: vi.fn(() => false),
+      clearDecorations: vi.fn(),
+      clearActiveDecoration: vi.fn(),
+      onDidChangeResults: vi.fn(() => ({ dispose: vi.fn() })),
+      dispose: vi.fn(),
+    };
+  }),
 }));
-vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(() => ({ dispose: vi.fn() })) }));
+vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: vi.fn(function () { return { dispose: vi.fn() }; }) }));
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: vi.fn(() => ({ onContextLoss: vi.fn(), dispose: vi.fn() })),
+  WebglAddon: vi.fn(function () { return { onContextLoss: vi.fn(), dispose: vi.fn() }; }),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {

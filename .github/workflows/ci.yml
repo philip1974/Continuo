@@ -64,14 +64,15 @@ jobs:
       - name: Run unit tests
         if: matrix.os != 'windows-latest'
         # Electron 二进制由根 postinstall 的 `install-electron` 安装;经 electron/main 间接
-        # import electron 的规范已在非 Windows 平台恢复(Windows 排除见 vitest.workspace.ts)。
+        # import electron 的规范已在非 Windows 平台恢复(Windows 排除见 vitest.config.ts)。
         run: pnpm test:unit
 
       - name: Run unit tests (Windows stable workers)
         if: matrix.os == 'windows-latest'
         # Windows runners have intermittently crashed Vitest child-process workers
         # with "Worker exited unexpectedly" even after all tests passed.
-        run: pnpm exec vitest run --project unit --project milkdown-patched --project codemirror-patched --pool=threads --poolOptions.threads.singleThread --no-file-parallelism
+        # vitest 4 移除了 poolOptions(threads.singleThread);--no-file-parallelism 即单 worker,保留逐文件隔离。
+        run: pnpm exec vitest run --project unit --project milkdown-patched --project codemirror-patched --pool=threads --no-file-parallelism
 
       - name: Run contract tests
         run: pnpm test:contract
@@ -92,7 +93,7 @@ jobs:
         # 该项目从未在 Windows runner 跑过,路径/权限断言是否全部有守卫尚未经真实 Actions 验证;
         # 先不阻塞,首次全绿后去掉 continue-on-error。
         continue-on-error: true
-        run: pnpm exec vitest run --project electron --exclude "electron/**/*.bench.ts" --pool=threads --poolOptions.threads.singleThread --no-file-parallelism
+        run: pnpm exec vitest run --project electron --exclude "electron/**/*.bench.ts" --pool=threads --no-file-parallelism
 
   debug-spike:
     name: Debug spike (DAP)

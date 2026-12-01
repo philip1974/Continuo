@@ -2,7 +2,7 @@
 // Milkdown 防抖窗口内的输入在关窗 / 卸载时同步回写 store(见同目录 README.md)。
 import React from 'react';
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import {
   flushEditorWriteBacks,
@@ -23,7 +23,7 @@ type FakeDoc = { md: string };
 const crepeHarness = vi.hoisted(() => {
   const h = {
     doc: { md: '' } as { md: string },
-    serialize: null as unknown as ReturnType<typeof vi.fn>,
+    serialize: null as unknown as Mock<(doc: FakeDoc) => string>,
     mounted: [] as Array<(ctx: unknown) => void>,
     docUpdated: [] as Array<(ctx: unknown, doc: unknown, prev: unknown) => void>,
     updated: [] as Array<(ctx: unknown, markdown: string, prev: string) => void>,
@@ -50,7 +50,7 @@ vi.mock('@milkdown/crepe', () => ({
     Table: 'Table',
     Latex: 'Latex',
   },
-  Crepe: vi.fn().mockImplementation(() => ({
+  Crepe: vi.fn().mockImplementation(function () { return {
     setReadonly: vi.fn(),
     on: (fn: (l: unknown) => void) => {
       fn({
@@ -71,7 +71,7 @@ vi.mock('@milkdown/crepe', () => ({
     getMarkdown: () => crepeHarness.serialize(crepeHarness.doc),
     create: async () => ({}),
     destroy: async () => {},
-  })),
+  }; }),
 }));
 
 // 「文档改完静止」的触发由测试手动调用(fireDocUpdated)

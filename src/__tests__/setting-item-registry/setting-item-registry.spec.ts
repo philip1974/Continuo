@@ -333,7 +333,8 @@ describe('SettingItemRegistry', () => {
       expect(sortSpy).not.toHaveBeenCalled();
       // 过滤 + 排序走共享的 snapshotByPriority;「无命中不分配」由它保证(到第一个命中项才分配)。
       const source = SettingItemRegistry.prototype.getByCategory.toString();
-      expect(source).toContain('snapshotByPriority(');
+      // vitest 4 的模块运行器把具名导入调用改写成 `(0, __vite_ssr_import_N__.snapshotByPriority)(`
+      expect(source).toMatch(/snapshotByPriority\)?\(/);
       expect(source).not.toContain('new Array');
       const helper = snapshotByPriority.toString();
       expect(helper).toContain('out === null');

@@ -33,7 +33,7 @@ vi.mock('@milkdown/crepe', () => ({
     Table: 'Table',
     Latex: 'Latex',
   },
-  Crepe: vi.fn().mockImplementation((options: unknown) => {
+  Crepe: vi.fn().mockImplementation(function (options: unknown) {
     crepeHarness.options.push(options);
     return {
       setReadonly: vi.fn(),

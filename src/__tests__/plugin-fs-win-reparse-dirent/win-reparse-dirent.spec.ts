@@ -130,7 +130,8 @@ describe.skipIf(process.platform === 'win32')('readGitBlob pack 目录检查:win
 
   // readdir 与 lstat 之间条目被删(git gc / repack 并发删 tmp_pack 等):无可经由的链接 → 跳过,不误报越界。
   it('win32:pack 条目 readdir 后即被删除(lstat ENOENT)→ 跳过,正常读取', async () => {
-    const withPackEntries = fsp.readdir as unknown as (p: string, o: { withFileTypes: true }) => Promise<Dirent[]>;
+    // vitest 4 对已是 spy 的方法再 spyOn 返回同一个 mock(换实现即覆盖 beforeEach 的):先取出 beforeEach 的实现再包一层。
+    const withPackEntries = vi.mocked(fsp.readdir).getMockImplementation() as unknown as (p: string, o: { withFileTypes: true }) => Promise<Dirent[]>;
     vi.spyOn(fsp, 'readdir').mockImplementation((async (p: string, o: { withFileTypes: true }) => {
       const entries = await withPackEntries(p, o);
       if (basename(String(p)) !== 'pack' || entries.length === 0) return entries;

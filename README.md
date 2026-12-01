@@ -40,7 +40,7 @@ Feedback/issues:
 
 ## Quick start
 
-Requires **Node 24** and **pnpm 9 or newer**.
+Requires **Node 24** and **pnpm 10 or newer**.
 
 > **Platform support:** Continuo has only been run and tested on **macOS** so far. Windows and Linux are not yet tested — they may work, but expect rough edges. Reports and fixes welcome.
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 真实 Crepe 跑打过构建期补丁的 @milkdown 产物(milkdown-patched project,见 vitest.workspace.ts),经 MilkdownEditor 挂载:
+// 真实 Crepe 跑打过构建期补丁的 @milkdown 产物(milkdown-patched project,见 vitest.config.ts),经 MilkdownEditor 挂载:
 //  - 点击另一个单元格 → 光标放在点击处(上游选中整格的节点选区,接着打字替换整格;第七十二轮审计 B2);
 //  - 表格句柄 / 按钮的可访问名称与键盘 / 读屏激活(B6);
 //  - 任务勾选框 role="checkbox" / aria-checked / 名称,键盘 / 读屏激活切换,只读不改(B7)。
@@ -222,7 +222,7 @@ describe('补丁本身', () => {
     expect(src).toMatch(/TABLE_BLOCK_BUNDLE\.test\(id\)\) return patchTableBlock\(code\)/);
     expect(src).toMatch(/LIST_ITEM_BUNDLE\.test\(id\)\) return patchListItemBlock\(code\)/);
     expect(src).toMatch(/PATCHED_BUNDLE = new RegExp\([^)]*TABLE_BLOCK_BUNDLE\.source[^)]*LIST_ITEM_BUNDLE\.source/);
-    const workspace = readFileSync(path.join(ROOT, 'vitest.workspace.ts'), 'utf-8');
+    const workspace = readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf-8');
     expect(workspace).toMatch(/MILKDOWN_PATCHED_INCLUDE = \[[^\]]*milkdown-table-editing\/table-block-patches/);
   });
 });

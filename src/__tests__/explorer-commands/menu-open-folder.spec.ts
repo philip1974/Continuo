@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // BDD:应用菜单「文件 → 打开文件夹… ⌘O」(VSCode 文件菜单同款)即 renderer 命令 workbench.action.files.openFolder:
 // main 把执行请求发给目标主窗,renderer 经命令注册表执行。见同目录 README 第 5 条。
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 const electronMock = vi.hoisted(() => {
   class FakeBrowserWindow {
@@ -94,7 +94,7 @@ describe('main:菜单命令发往哪个窗口', () => {
 
 describe('renderer:收到菜单命令 → 经命令注册表执行', () => {
   let reg: CommandRegistry;
-  let fn: ReturnType<typeof vi.fn>;
+  let fn: Mock<() => void>;
   beforeEach(() => {
     reg = new CommandRegistry();
     fn = vi.fn();

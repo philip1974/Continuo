@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // BDD: 22-pane-zoom-toggle / terminal-panel-handles
 //
 // 注册表把每个 terminal panel 的句柄 { focus, openSearch } 按 panelId 索引:

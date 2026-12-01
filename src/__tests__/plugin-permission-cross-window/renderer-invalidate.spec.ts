@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 插件授权跨窗口一致(终审 P1):两个 IpcPermissionStore 模拟窗口 A / B,共享 main 侧 _permissions.json 替身。
 // main 替身按权限项合并,并在变更成功后「广播」给所有窗口(调用各 store.invalidate)。见同目录 README.md。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 type Decision = { permission: string; granted: boolean; decidedAt: number };
 type Mutation =
@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({
   now: 100,
   // 每次 readPermissions 取完快照后调用(模拟读取在途期间到达的失效广播)。
   onRead: null as (() => void) | null,
-  shellExec: null as unknown as ReturnType<typeof vi.fn>,
+  shellExec: null as unknown as Mock<(...args: unknown[]) => unknown>,
 }));
 
 vi.mock('@/lib/co-api', () => ({

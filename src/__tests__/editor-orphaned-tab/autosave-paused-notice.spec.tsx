@@ -2,7 +2,7 @@
 // BDD: 自动保存因「已删除」停止时有可见提示(不刷屏)。文件被删 / 所在卷卸载后 tab 标「(已删除)」,自动保存不写回;
 // 此前继续输入磁盘不更新且无任何提示。现在:自动保存开启的 tab 处于「已删除 + 有未保存修改」→ 提示一次(带文件名与保存键);
 // 继续输入不再提示;标记清除(文件回来 / 手动保存)后复位,再次被删才再提示。自动保存未开启(非 Markdown)→ 不提示。
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { useAutoSave } from '@/panels/Editor/useAutoSave';
 import { resetOrphanedAutoSaveNotices } from '@/panels/Editor/autosave-orphan-notice';
@@ -27,7 +27,7 @@ const setTab = (patch: Record<string, unknown>) =>
     useEditorStore.setState({ tabs: [tab(patch)], activeTabId: '/v/README.md' });
   });
 
-let warn: ReturnType<typeof vi.spyOn>;
+let warn: MockInstance<typeof notify.warn>;
 beforeEach(() => {
   resetOrphanedAutoSaveNotices();
   warn = vi.spyOn(notify, 'warn').mockImplementation(() => '');

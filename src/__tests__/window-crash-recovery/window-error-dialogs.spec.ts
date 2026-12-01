@@ -1,6 +1,6 @@
 // BDD: window-crash-recovery / 主窗渲染进程崩溃、无响应的原生提示与恢复(electron 以 EventEmitter 替身驱动)。见同目录 README.md。
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, type Mock } from 'vitest';
 import {
   CLOSE_ID,
   KEEP_WAITING_ID,
@@ -30,9 +30,9 @@ function makeWindow() {
     isDestroyed(): boolean;
     webContents: EventEmitter & {
       isDestroyed(): boolean;
-      isDevToolsOpened: ReturnType<typeof vi.fn>;
-      forcefullyCrashRenderer: ReturnType<typeof vi.fn>;
-      reload: ReturnType<typeof vi.fn>;
+      isDevToolsOpened: Mock<() => boolean>;
+      forcefullyCrashRenderer: Mock<() => void>;
+      reload: Mock<() => void>;
     };
   };
   win.destroyed = false;

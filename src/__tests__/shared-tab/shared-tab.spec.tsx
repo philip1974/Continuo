@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, vi, type Mock } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, cleanup, act } from '@testing-library/react';
@@ -23,8 +23,8 @@ interface FakeApi {
     api: { isMaximized: () => boolean };
     panels?: ReadonlyArray<{ id: string; api: { setActive: () => void } }>;
   };
-  close: ReturnType<typeof vi.fn>;
-  setActive: ReturnType<typeof vi.fn>;
+  close: Mock<() => void>;
+  setActive: Mock<() => void>;
   onDidActiveChange: (cb: (e: { isActive: boolean }) => void) => {
     dispose: () => void;
   };

@@ -17,7 +17,7 @@ const sm = vi.hoisted(() => ({
 
 vi.mock('@continuo-terminal/server-node', async () => ({
   ...(await vi.importActual<typeof import('@continuo-terminal/server-node')>('@continuo-terminal/server-node')),
-  SessionManager: vi.fn().mockImplementation((opts: { onExit?: typeof sm.onExit }) => {
+  SessionManager: vi.fn().mockImplementation(function (opts: { onExit?: typeof sm.onExit }) {
     sm.onExit = opts.onExit;
     return {
       sessions: sm.sessions,

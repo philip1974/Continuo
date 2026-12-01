@@ -11,11 +11,13 @@ const sm = vi.hoisted(() => ({
 
 vi.mock('@continuo-terminal/server-node', async () => ({
   ...(await vi.importActual<typeof import('@continuo-terminal/server-node')>('@continuo-terminal/server-node')),
-  SessionManager: vi.fn().mockImplementation(() => ({
-    sessions: sm.sessions,
-    create: vi.fn(async ({ session_id }: { session_id: string }) => ({ session_id })),
-    kill: vi.fn(async () => ({})),
-  })),
+  SessionManager: vi.fn().mockImplementation(function () {
+    return {
+      sessions: sm.sessions,
+      create: vi.fn(async ({ session_id }: { session_id: string }) => ({ session_id })),
+      kill: vi.fn(async () => ({})),
+    };
+  }),
   prepareShellIntegrationEnv: vi.fn(async (_shell: string, env: Record<string, string>) => ({ env, cleanup: async () => {} })),
 }));
 vi.mock('electron', () => ({ app: { getPath: vi.fn((k: string) => `/tmp/test-${k}`) }, BrowserWindow: {} }));

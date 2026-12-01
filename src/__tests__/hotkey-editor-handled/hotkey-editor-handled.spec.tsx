@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 编辑器(ProseMirror / CodeMirror)已用某键执行了自己的动作(preventDefault)时,全局命令热键不再执行同一按键:
 // 否则 Markdown 里 ⌘B 同时加粗与切换侧栏(Milkdown strong 绑 Mod-b 只 preventDefault 不阻止冒泡)。
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { cleanup, renderHook } from '@testing-library/react';
 import { useCommandHotkeys } from '../../plugins/command-palette/useCommandHotkeys';
 import { detectPlatform } from '../../plugins/command-palette/format-hotkey';
@@ -27,7 +27,7 @@ function press(target: Element, handled: boolean): void {
   target.dispatchEvent(ev);
 }
 
-let fn: ReturnType<typeof vi.fn>;
+let fn: Mock<() => void>;
 beforeEach(() => {
   useKeybindingsStore.setState({ overrides: {} });
   fn = vi.fn();

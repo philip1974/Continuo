@@ -28,7 +28,7 @@ vi.mock('@continuo-terminal/server-node', async () => ({
   ...(await vi.importActual<typeof import('@continuo-terminal/server-node')>(
     '@continuo-terminal/server-node',
   )),
-  SessionManager: vi.fn().mockImplementation((options) => {
+  SessionManager: vi.fn().mockImplementation(function (options) {
     sessionManagerMock.options = options;
     return sessionManagerMock;
   }),

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // design 组件的样式契约(jsdom 不解析组件 .css,故按源码钉规则):键盘焦点环、state layer 叠加等
 // 视觉行为在各组件间须一致。
 import { describe, it, expect } from 'vitest';

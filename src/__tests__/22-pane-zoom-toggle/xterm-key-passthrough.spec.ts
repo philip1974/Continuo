@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // BDD: 22-pane-zoom-toggle / xterm Shift+(Cmd|Ctrl)+Enter passthrough
 //
 // 兄弟包 shouldSkipXtermKey(不分平台,终端已不再使用)保留其自身规范;终端实际按 isTerminalZoomHotkey 判定

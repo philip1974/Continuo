@@ -166,6 +166,9 @@ describe('⌘P `#`', () => {
       focusIntent: expect.anything(),
     });
     cleanup();
+    // 清掉上次扫描结果:否则重开时先按旧文件列表、扫描完成后再按新列表各动态 import 一次索引,两次并发 import。
+    // vitest 4 对同一模块里并发的动态 import 共用 callstack 判自引用,后一次会拿到未 mock 的真实索引(上游已知限制)。
+    useQuickOpenStore.setState({ results: [], resultsRoot: null });
     act(() => useQuickOpenStore.getState().openWith('#Note 41'));
     render(<QuickOpenModal />);
     await waitFor(() => expect(optionTexts()[0]).toBe('# Note 41notes/note-041.md'));

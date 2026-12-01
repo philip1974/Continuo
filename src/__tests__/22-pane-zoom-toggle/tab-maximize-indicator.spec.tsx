@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // BDD: 22-pane-zoom-toggle / SharedTab maximize indicator icon
 //
 // iTerm2 风:tab title 旁加 "exit zoom" 图标,仅在该 tab 所属 group 处于 maximized

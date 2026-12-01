@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // BDD:拆分 / 聚焦编辑器组命令与 dock ↔ 编辑器组同步(对齐 VSCode)。见同目录 README。
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { DockviewApi } from 'dockview-react';
 import { createTab, editorGroupIdsOf, groupTabsOf, useEditorStore } from '../../stores/editor.store';
 import { setDockApi } from '../../shell/dock/dock-api-ref';
@@ -31,8 +31,8 @@ interface FakePanel {
   api: {
     id: string;
     isActive: boolean;
-    setActive: ReturnType<typeof vi.fn>;
-    close: ReturnType<typeof vi.fn>;
+    setActive: Mock<() => void>;
+    close: Mock<() => void>;
     group: { panels: FakePanel[] };
     /** dockview 组位置:popout = 在子窗里。 */
     location: { type: 'grid' | 'floating' | 'popout' };

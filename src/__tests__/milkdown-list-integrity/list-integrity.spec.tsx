@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 真实 Crepe 跑打过构建期补丁的 @milkdown / micromark 产物(milkdown-patched project,见 vitest.workspace.ts),经 MilkdownEditor 挂载。
+// 真实 Crepe 跑打过构建期补丁的 @milkdown / micromark 产物(milkdown-patched project,见 vitest.config.ts),经 MilkdownEditor 挂载。
 // 第九十四轮审计 B 组(低频异常)的列表缺陷。见同目录 README.md;补丁见 scripts/vite-milkdown-link-href.ts,粘贴补全见
 // src/panels/Editor/milkdown-paste.ts。
 import React from 'react';
@@ -378,7 +378,7 @@ describe('补丁本身', () => {
     expect(src).toMatch(/PRESET_COMMONMARK_BUNDLE\.test\(id\)\) return patchSyncListOrder\(patchSanitizeLinkHref\(code\)\)/);
     expect(src).toMatch(/MICROMARK_DOCUMENT\.test\(id\)\) return patchMicromarkDocument\(code\)/);
     expect(src).toMatch(/PATCHED_BUNDLE = new RegExp\([^)]*MICROMARK_DOCUMENT\.source/);
-    const workspace = readFileSync(path.join(ROOT, 'vitest.workspace.ts'), 'utf-8');
+    const workspace = readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf-8');
     expect(workspace).toMatch(/MILKDOWN_PATCHED_INCLUDE = \[[^\]]*milkdown-list-integrity/);
   });
 });

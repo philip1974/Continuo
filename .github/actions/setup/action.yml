@@ -16,7 +16,8 @@ runs:
     - name: Setup pnpm
       uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
-        version: 9
+        # pnpm 10:根 .pnpmfile.cjs 的校验和格式 pnpm 9 与 10+ 不同,pnpm 9 的 --frozen-lockfile 无法通过
+        version: 10
         run_install: false
 
     - name: Setup Node.js

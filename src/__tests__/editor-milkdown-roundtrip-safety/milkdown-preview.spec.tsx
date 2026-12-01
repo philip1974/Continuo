@@ -47,7 +47,7 @@ vi.mock('@milkdown/crepe', () => ({
     Table: 'Table',
     Latex: 'Latex',
   },
-  Crepe: vi.fn().mockImplementation(() => ({
+  Crepe: vi.fn().mockImplementation(function () { return {
     setReadonly: milkdownHarness.setReadonly,
     on: (
       register: (listener: {
@@ -70,7 +70,7 @@ vi.mock('@milkdown/crepe', () => ({
         },
       },
     },
-  })),
+  }; }),
 }));
 
 vi.mock('@milkdown/react', () => ({

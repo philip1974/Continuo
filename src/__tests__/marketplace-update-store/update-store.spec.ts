@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi, afterEach, type Mock } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MarketplaceEntry } from '../../marketplace/types';
@@ -28,7 +28,7 @@ const fetchIndex = fetchMarketplaceIndex as unknown as ReturnType<typeof vi.fn>;
 const fetchManifest = fetchPluginManifest as unknown as ReturnType<
   typeof vi.fn
 >;
-const getMgr = getUserPluginManager as unknown as ReturnType<typeof vi.fn>;
+const getMgr = getUserPluginManager as unknown as Mock<() => unknown>;
 
 function entry(id: string, name = id, repo = `me/${id}`): MarketplaceEntry {
   return {
