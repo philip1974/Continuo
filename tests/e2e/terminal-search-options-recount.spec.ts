@@ -20,8 +20,11 @@ test('终端查找切换 Aa / 全词后计数随之变化,关掉后恢复', asyn
   await expect
     .poll(() => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? ''), { timeout: 15_000 })
     .not.toBe('');
-  // 命令行本身用 '' 拆开字母,不含 foo / oo,只有 60 行输出参与匹配。每行另有 boo:`oo` 的计数(240)与 `foo`(180)不同。
-  await window.keyboard.type("for i in $(seq 1 60); do echo row-$i Fo''o fo''o FO''O bo''o; done; echo ui376-done");
+  // 用不会出现在提示符 / 路径 / 主机名里的罕见字母串 qzxj(不用 foo / oo:用户提示符、随机目录名可能含 oo,大小写不敏感时多计)。
+  // 命令行本身用 '' 拆开,不含 wqzxj / qzxj,只有 60 行输出参与匹配。每行另有 kqzxj:`qzxj` 的计数(240)与 `wqzxj`(180)不同。
+  await window.keyboard.type(
+    "for i in $(seq 1 60); do echo row-$i Wqz''xj wqz''xj WQZ''XJ kqz''xj; done; echo ui376-done",
+  );
   await window.keyboard.press('Enter');
   await expect
     .poll(() => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? ''), { timeout: 15_000 })
@@ -30,7 +33,7 @@ test('终端查找切换 Aa / 全词后计数随之变化,关掉后恢复', asyn
   await window.keyboard.press('ControlOrMeta+f');
   const input = window.getByRole('textbox', { name: SEARCH_INPUT });
   await expect(input).toBeFocused({ timeout: 5_000 });
-  await input.fill('foo');
+  await input.fill('wqzxj');
   const count = input.locator('xpath=..').getByRole('status');
   await expect(count).toHaveText('180 / 180', { timeout: 5_000 });
 
@@ -40,10 +43,10 @@ test('终端查找切换 Aa / 全词后计数随之变化,关掉后恢复', asyn
   await window.keyboard.press(`${MOD_ALT}+c`);
   await expect(count).toHaveText(/^\d+ \/ 180$/, { timeout: 5_000 });
 
-  // `oo` 只在 60 行输出里出现(命令行的 Fo''o / bo''o 已拆开),每行 4 处共 240;全词下无匹配。选项切换先 flush 防抖中的搜索词。
-  // 先确认 `oo` 本身的计数已出(240,与上一步 `foo` 的 180 不同,旧计数满足不了),再切全词断言「无匹配」文案 ——
+  // `qzxj` 只在 60 行输出里出现(命令行已拆开),每行 4 处共 240;全词下无匹配。选项切换先 flush 防抖中的搜索词。
+  // 先确认 `qzxj` 本身的计数已出(240,与上一步 `wqzxj` 的 180 不同,旧计数满足不了),再切全词断言「无匹配」文案 ——
   // 不用「不含 240」:计数暂空 / 过渡态也会满足。
-  await input.fill('oo');
+  await input.fill('qzxj');
   await expect(count).toHaveText(/^\d+ \/ 240$/, { timeout: 5_000 });
   await window.keyboard.press(`${MOD_ALT}+w`);
   await expect(count).toHaveText(anyLocale('panels.terminal.search.no_match', { exact: true }), { timeout: 5_000 });
