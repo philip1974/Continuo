@@ -131,3 +131,38 @@ test('与代码编辑器查找一致:选区带入、⌘G / F3 跳转、↑ 翻�
   await expect(input).toHaveValue('needle');
   await expect(status).toHaveText(/\d+ \/ 3/);
 });
+
+// 第 134 轮:代码块里 ⌘D / ⇧⌘L 是 Crepe 自带 basicSetup 的原命令(按 NFKD:选中 fe 会加上 café 的 fé),改为与代码编辑器同一组命令
+test('编辑模式代码块 ⌘D / ⇧⌘L 按原文匹配(选中 fe 不加 café 的 fé),同代码编辑器', async ({ window, workspaceRoot }) => {
+  test.skip(process.platform !== 'darwin', '键位按 mac 写');
+  writeFileSync(path.join(workspaceRoot, 'code.md'), '# Code\n\n```\nxfe café yfe\n```\n');
+  await openWorkspaceFile(window, ['code.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const content = window.locator('main .milkdown .milkdown-code-block .cm-content');
+  await expect(content).toContainText('xfe café yfe', { timeout: 10_000 });
+  const selected = () =>
+    content.evaluate((el) => {
+      type View = { state: { selection: { ranges: Array<{ from: number; to: number }> }; sliceDoc(a: number, b: number): string } };
+      const view = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+      return view.state.selection.ranges.map((r) => view.state.sliceDoc(r.from, r.to));
+    });
+  const selectFe = async () => {
+    await content.click();
+    await window.keyboard.press('Meta+ArrowLeft');
+    await window.keyboard.press('ArrowRight');
+    await window.keyboard.press('Shift+ArrowRight');
+    await window.keyboard.press('Shift+ArrowRight');
+    await expect.poll(selected).toEqual(['fe']);
+  };
+  await selectFe();
+  await window.keyboard.press('Meta+KeyD');
+  await expect.poll(selected).toEqual(['fe', 'fe']);
+  // 没有下一个:不落到原命令
+  await window.keyboard.press('Meta+KeyD');
+  await window.waitForTimeout(300);
+  expect(await selected()).toEqual(['fe', 'fe']);
+  await window.keyboard.press('Escape');
+  await selectFe();
+  await window.keyboard.press('Meta+Shift+KeyL');
+  await expect.poll(selected).toEqual(['fe', 'fe']);
+});

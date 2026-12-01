@@ -15,6 +15,7 @@ import { logTags } from './codemirror-log-tags';
 import { diffTags } from './codemirror-diff-tags';
 import { codeMirrorFind } from './codemirror-find';
 import { replaceBasicSetupSelectionMatch } from './codemirror-selection-match';
+import { replaceBasicSetupOccurrenceKeys } from './codemirror-occurrence-commands';
 import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window-background';
 
 /** 选区底:theme.css 的 --md-editor-selection(两主题各取值,保证注释 / 关键字等语法色叠选区后的对比度,见该 token 注释)。 */
@@ -271,4 +272,6 @@ export const markdownCodeBlockTheme: Extension = [
   codeMirrorFind,
   // Crepe 自带的 basicSetup 里的选区高亮按 NFKD 匹配:换成按原文匹配的同款(同 CodeEditor 的 codeEditorBasicSetup)
   replaceBasicSetupSelectionMatch,
+  // 同理 ⌘D / ⇧⌘L 换成 CodeEditor 经命令注册表分发的同一组命令
+  replaceBasicSetupOccurrenceKeys,
 ];

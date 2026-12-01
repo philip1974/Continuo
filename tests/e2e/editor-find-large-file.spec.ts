@@ -228,7 +228,18 @@ test('8 万行日志:光标在词内 ⇧⌘L 选中全部出现处(含持续追�
 
       // 第七十一轮:扫描期间用户点击 / Esc / ↓ / 输入 → 扫描作废,结果不再迟到改写选区(修前扫完把选区换成全部出现处,
       // 接着打字就改掉屏幕外多处)。⌘F2 同一实现。
+      // 模拟慢时钟:每读一次 performance.now() 前进 20ms → 分片扫描每个时间片只扫一块(8 万行 ≈ 260 块,每块一个宏任务),
+      // 扫描必然跨过按键之后的用户操作。用真实时钟时 indexOf 一个时间片就扫完整篇,这些用例失去鉴别力(第 134 轮)。
+      // 「不操作」对照:同样的慢时钟下扫描在等待时间内扫完并套用(3 个选区)—— 其余用例的 1 个选区才说明是被作废。
+      await win.evaluate(() => {
+        const g = globalThis as unknown as { __realNow?: () => number };
+        const real = performance.now.bind(performance);
+        g.__realNow = real;
+        let skew = 0;
+        performance.now = () => real() + (skew += 20);
+      });
       const cases: Array<[string, string, () => Promise<void>]> = [
+        ['不操作(对照)', 'ControlOrMeta+Shift+KeyL', async () => {}],
         [
           '点击',
           'ControlOrMeta+Shift+KeyL',
@@ -246,11 +257,17 @@ test('8 万行日志:光标在词内 ⇧⌘L 选中全部出现处(含持续追�
       for (const [name, key, act] of cases) {
         await caretInWord();
         await win.keyboard.press(key);
+        // 按键当下扫描还没扫完(异步),操作落在扫描期间
+        expect((await selections())?.length, name).toBe(1);
         await act();
         await win.waitForTimeout(2_500); // 修前扫描在这段时间内扫完并套用
-        expect((await selections())?.length, name).toBe(1);
+        expect((await selections())?.length, name).toBe(name === '不操作(对照)' ? 3 : 1);
         if (name === '输入') await win.keyboard.press('Backspace'); // 还原(下一轮 caretInWord 要数到 3 个)
       }
+      await win.evaluate(() => {
+        const g = globalThis as unknown as { __realNow?: () => number };
+        if (g.__realNow) performance.now = g.__realNow;
+      });
 
       // 日志在末尾持续追加(每 50ms 一行,最多 60 行;外部修改自动重载)期间按 ⇧⌘L
       await caretInWord();

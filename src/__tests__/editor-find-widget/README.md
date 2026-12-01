@@ -34,6 +34,15 @@
   `toLowerCase`(词尾 Σ 变 ς)、文档逐字符小写,大写希腊词连自身都找不到;`ſ` / `µ` / `ϐ` 等兼容字符也找不到。
   实现:非正则查询是 `LiteralSearchQuery`(`literal-search.ts`;字段 / 复选框同普通查询,匹配走转义后的 `u` 正则,
   @codemirror/search 内部的高亮 / findNext / 替换经同一实现,替换文本仍按字面量);全字匹配、在选区中查找、分片计数照旧。
+  区分大小写或查找词没有大小写之分时用 indexOf(VSCode `canUseSimpleSearch` / simpleSearch,结果相同);只能走正则而正则构建 /
+  编译失败(V8 正则源码约 32K 字起首次匹配抛 `Regular expression too large`)→ 查询无效,面板显示无结果、命令不动(VSCode
+  `parseSearchRequest` 构建失败返回 null)。此前查找词 ≥ 32K 字时查找补强与高亮插件抛错停用,直到关 tab。
+  字面量匹配不再借 @codemirror/search 的 RegExpCursor:它按转义后的源码猜是否跨行(查找词含 `\n` / `\s` / `\W` / `\D` / `\r`
+  / `[^` 字样即当跨行),其跨行 cursor 遇过滤函数拒掉的匹配后不再往后找 —— `nl.c` 三行 `printf("\n");` 查 `\n` 在选区中查找
+  第 2–3 行得 0(应 2)、全字匹配漏结果。全字匹配按文档实际字符判断边界:未数完时 ⌘G / 回车绕回扫 [0, 光标) 不再把截断处当词边界
+  (`foo|bar` 全字查 `foo` 不选中 `foobar` 的 `foo`,findNext / findPrevious 同,VSCode 同)。高亮在可见范围两侧多扫
+  max(250, 查找词长度),起点在可见范围之前的长匹配也高亮。正则模式仍用 @codemirror/search(升到 6.7.3:修了跨行正则遇过滤函数
+  漏结果,正则 `\);\n` 在选区中查找同样不漏)。
 - **输入时跳到匹配**(VSCode `editor.find.findOnType` / `cursorMoveOnType` 默认开):查找词变化(输入、粘贴、↑ / ↓ 历史)时选中
   起点之后的第一个匹配(到尾绕回;恰在起点的空匹配跳过),匹配本身在视口外时滚到视口中央(VSCode
   `revealRangeInCenterIfOutsideViewport`,按匹配范围判断:自动换行的长段落里已可见的匹配不滚;回车 / ⌘G / 替换后选中下一个同样)。
@@ -122,7 +131,10 @@
 - `find-exact-match.spec.tsx`(按原文匹配:é / かが / ñ / ü / 全角 / 组合字符;不区分大小写按折叠:Σ / ς / ſ / µ / ϐ / ϑ / İ / ı / ß;
   计数、高亮、替换、全部替换、⌥Enter、全字、在选区中查找、⌘D、⇧⌘L)
 - `literal-search.spec.ts`(`literalCursor` / `LiteralSearchQuery` 与 VSCode `/…/giu`、`/…/gu` 逐项相同;放进查找状态后
-  getSearchQuery 仍是非正则、findNext 同语义、替换文本按字面量)
+  getSearchQuery 仍是非正则、findNext 同语义、替换文本按字面量;全字匹配绕回不选非整词;≥ 32K 字查找词:indexOf 可查的照常、
+  只能走正则的查询无效且面板 / 高亮不崩;`\n` / `\s` / `[^` 等字样被过滤后照常往后找;真跨行查找词跨块;长匹配高亮余量)
+- e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含 ≥ 32K 字查找词(无结果 / 区分大小写 1 / 1 / ⌘D ⇧⌘L 不抛错 / 之后照常)
+  与 `\n` 字面量在选区中查找(3 处中选区内 2 处)
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含不区分大小写的希腊文(`ΟΔΟΣ` 查 `ΟΔΟΣ` / `οδος` 计数与 ⌥Enter)
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含按原文匹配的全部替换(`café e`、`かが`)
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts`(菜单粘贴 / insertText、组字、`\n` / `C:\temp` / `\t` 字面量、⌘G 重新显示面板)

@@ -154,6 +154,64 @@ test('不区分大小写按 Unicode 大小写折叠(VSCode /…/giu):大写希�
   await expect.poll(async () => (await cmSelection(content(window))).ranges).toBe(2);
 });
 
+// 第 134 轮:查找词 ≥ 32K 字时 V8 正则匹配即抛 `Regular expression too large`,查找补强与 searchHighlighter 插件崩溃停用到关 tab;
+// ⌘D / ⇧⌘L 同样抛错。修后:区分大小写 / 没有大小写之分走 indexOf 照常找到;只能走正则且过大 → 查询无效(无结果),插件不崩。
+test('查找词 ≥ 32K 字:不区分大小写显示无结果、区分大小写照常找到;⌘D / ⇧⌘L 不抛错;之后查找照常', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'huge.ts'), `\nx ${'a'.repeat(40000)}\nfoo\n`);
+  // 正则过大的错误信息以整段正则开头:先判断再截短
+  const crashes: string[] = [];
+  const note = (text: string) => {
+    if (/too large|plugin crashed/i.test(text)) crashes.push(text.slice(-200));
+  };
+  window.on('console', (m) => m.type() === 'error' && note(m.text()));
+  window.on('pageerror', (e) => note(`${e.message}`));
+  const crashed = () => crashes;
+  await openAtStart(window, 'huge.ts');
+  // 选中第 2 行的 40000 个 a
+  await window.keyboard.press('ArrowDown');
+  await window.keyboard.press('ArrowRight');
+  await window.keyboard.press('ArrowRight');
+  await window.keyboard.press('Meta+Shift+ArrowRight');
+  await expect.poll(async () => (await cmSelection(content(window))).text.length).toBe(40000);
+  await window.keyboard.press('Meta+KeyD');
+  await window.keyboard.press('Meta+Shift+KeyL');
+  await window.waitForTimeout(300);
+  expect((await cmSelection(content(window))).ranges).toBe(1);
+  // ⌘F 带入选中的 40000 字:不区分大小写 → 无结果;区分大小写 → 1 / 1
+  await window.keyboard.press('Meta+KeyF');
+  await expect(search(window)).toHaveValue('a'.repeat(40000));
+  await expect(count(window)).toHaveAttribute('data-no-results', '');
+  await window.keyboard.press('Meta+Alt+KeyC');
+  await expect(count(window)).toHaveText('1 / 1');
+  await window.keyboard.press('Meta+Alt+KeyC');
+  await expect(count(window)).toHaveAttribute('data-no-results', '');
+  // 插件没崩:换个查找词照常计数、高亮
+  await window.keyboard.press('Meta+KeyA');
+  await window.keyboard.type('foo');
+  await expect(count(window)).toHaveText('1 / 1');
+  await expect(window.locator('main .cm-searchMatch')).not.toHaveCount(0);
+  expect(crashed()).toEqual([]);
+});
+
+// 第 134 轮:非正则查找词含 `\n` / `\s` 等字样时 @codemirror/search 当成跨行正则,在选区中查找 / 全字匹配被过滤掉一个匹配后漏掉其余
+test('查找词 `\\n`(字面量):在选区中查找只数选区内的,不漏', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'nl.c'), '\nprintf("\\n");\nprintf("\\n");\nprintf("\\n");\n');
+  await openAtStart(window, 'nl.c');
+  await window.keyboard.press('Meta+KeyF');
+  await window.keyboard.type('\\n');
+  await expect(count(window)).toHaveText('1 / 3');
+  // 编辑区选中第 3–4 行,⌥⌘L 在选区中查找
+  await content(window).click();
+  await window.keyboard.press('Meta+ArrowUp');
+  await window.keyboard.press('ArrowDown');
+  await window.keyboard.press('ArrowDown');
+  await window.keyboard.press('Shift+ArrowDown');
+  await window.keyboard.press('Meta+Shift+ArrowRight');
+  await window.keyboard.press('Meta+Alt+KeyL');
+  await expect(window.locator('.cm-search input[name="inSelection"]')).toBeChecked();
+  await expect(count(window)).toHaveText(/^(\d+ \/ )?2\b/);
+});
+
 test('面板关着时 ⌘G:重新显示面板并跳到下一个,焦点留在编辑区;从未查过时带入光标处单词', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'next.ts'), '\ntop 1\ntop 2\ntop 3\n');
   writeFileSync(path.join(workspaceRoot, 'word.ts'), 'word x\nfoo word\n');

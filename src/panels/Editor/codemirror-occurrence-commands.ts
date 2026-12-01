@@ -12,10 +12,10 @@
 // 加 `i`;按原文、不做 NFKD,见 literal-search),不用 CodeMirror 的 SearchCursor(NFKD + 逐字符 toLowerCase)。
 // BDD: src/__tests__/editor-text-commands/
 
-import { EditorView, ViewPlugin, type Command, type ViewUpdate } from '@codemirror/view';
+import { EditorView, ViewPlugin, keymap, type Command, type ViewUpdate } from '@codemirror/view';
 import {
-  CharCategory,
   EditorSelection,
+  Prec,
   StateEffect,
   type ChangeSet,
   type EditorState,
@@ -24,7 +24,7 @@ import {
   type Text,
 } from '@codemirror/state';
 import { getSearchQuery, selectNextOccurrence } from '@codemirror/search';
-import { literalCursor } from './literal-search';
+import { literalCursor, wordBoundaryTest } from './literal-search';
 
 /** 每个时间片(与 ⌘F 计数的 SCAN_SLICE_MS 一致)。 */
 const SLICE_MS = 8;
@@ -88,22 +88,6 @@ function selectionMatchOptions(view: EditorView): MatchOptions {
   if (inWordSession(view)) return WORD_SESSION;
   const q = getSearchQuery(view.state);
   return { matchCase: q.caseSensitive, wholeWord: q.wholeWord };
-}
-
-/** pos 前 / 后一个字符(按码点)。 */
-const charBefore = (state: EditorState, pos: number): string => Array.from(state.sliceDoc(Math.max(0, pos - 2), pos)).pop() ?? '';
-const charAfter = (state: EditorState, pos: number): string => Array.from(state.sliceDoc(pos, pos + 2))[0] ?? '';
-
-/**
- * [from, to) 两端都在单词边界上(同 @codemirror/search 的 stringWordTest:端点外侧或内侧的字符不是单词字符)。自己按文档取两侧字符:
- * cursor 只看自己的缓冲区(当前行截到搜索范围终点),匹配正好在搜索范围起点 / 终点时把外侧字符当成不存在 —— 分块扫描的块边界会误判。
- */
-function wordBoundaryTest(state: EditorState): (from: number, to: number) => boolean {
-  const cat = state.charCategorizer(state.selection.main.head);
-  const word = (ch: string) => ch !== '' && cat(ch) === CharCategory.Word;
-  return (from, to) =>
-    (!word(charBefore(state, from)) || !word(charAfter(state, from))) &&
-    (!word(charAfter(state, to)) || !word(charBefore(state, to)));
 }
 
 /** 各选区文本是否相同时按 matchCase 比较的文本(VSCode modelRangesContainSameText 同样整段 toLowerCase)。 */
@@ -465,3 +449,15 @@ export function selectHighlightsSliced(view: EditorView, opts: OccurrenceScanOpt
 export const addSelectionToNextFindMatch: Command = (view) => selectNextOccurrenceSliced(view);
 
 export const selectHighlights: Command = (view) => selectHighlightsSliced(view);
+
+/**
+ * 带 CodeMirror basicSetup、无法从中去掉其键表的编辑器(Markdown 代码块:Crepe 自带 basicSetup)用:⌘D / ⇧⌘L 压过其 searchKeymap
+ * 的 selectNextOccurrence / selectSelectionMatches(按 NFKD 匹配:选中 `fe` 会加上 `fé`),与代码编辑器同一组命令。键总视为已处理
+ *(本命令没找到时不落到原命令)。
+ */
+export const replaceBasicSetupOccurrenceKeys: Extension = Prec.high(
+  keymap.of([
+    { key: 'Mod-d', run: (view) => (addSelectionToNextFindMatch(view), true), preventDefault: true },
+    { key: 'Mod-Shift-l', run: (view) => (selectHighlights(view), true), preventDefault: true },
+  ]),
+);

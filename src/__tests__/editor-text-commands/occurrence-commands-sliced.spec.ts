@@ -4,7 +4,9 @@
 // 改到扫过的部分重扫),其选区 / effect 事务不作废 ⇧⌘L。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CharCategory, EditorSelection, EditorState, StateEffect, type Transaction } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
+import { basicSetup } from 'codemirror';
+import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { cursorLineDown, history, simplifySelection, undo } from '@codemirror/commands';
 import { search, SearchQuery, selectNextOccurrence, selectSelectionMatches, setSearchQuery } from '@codemirror/search';
 import {
@@ -361,6 +363,56 @@ describe('小文档:与不分片的参照实现逐项相同', () => {
     const b = viewOf(doc, EditorSelection.single(0, 1));
     expect(selectSelectionMatchesSliced(b, SYNC)).toBe(selectSelectionMatches(a));
     expect(snapshot(b)).toBe(snapshot(a));
+  });
+
+  it('选中 ≥ 32K 字:没有大小写之分 → 照常找到下一个 / 全部;不区分大小写且含字母(V8 正则过大)→ 不抛错、选区不变', () => {
+    const digits = '1'.repeat(40000);
+    const d = viewOf(`${digits} ${digits}`, EditorSelection.single(0, 40000));
+    expect(selectNextOccurrenceSliced(d, { sliceMs: Number.POSITIVE_INFINITY })).toBe(true);
+    expect(d.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
+      [0, 40000],
+      [40001, 80001],
+    ]);
+    const letters = 'a'.repeat(40000);
+    for (const cmd of [selectNextOccurrenceSliced, selectSelectionMatchesSliced]) {
+      const v = viewOf(`${letters} ${letters}`, EditorSelection.single(0, 40000));
+      expect(() => cmd(v, { sliceMs: Number.POSITIVE_INFINITY }), cmd.name).not.toThrow();
+      expect(v.state.selection.ranges.map((r) => [r.from, r.to]), cmd.name).toEqual([[0, 40000]]);
+    }
+  });
+
+  it('Markdown 代码块(Crepe 的 basicSetup):⌘D / ⇧⌘L 用同一组命令,按原文匹配(选中 fe 不加 café 的 fé)', () => {
+    const doc = 'xfe café yfe';
+    const block = (sel: EditorSelection) => {
+      const v = new EditorView({
+        state: EditorState.create({ doc, selection: sel, extensions: [basicSetup, markdownCodeBlockTheme] }),
+        parent: document.body,
+      });
+      views.push(v);
+      return v;
+    };
+    const ranges = (v: EditorView) => v.state.selection.ranges.map((r) => [r.from, r.to]);
+    const ctrl = (key: string, shiftKey = false) =>
+      new KeyboardEvent('keydown', { key, keyCode: key.toUpperCase().charCodeAt(0), ctrlKey: true, shiftKey });
+    const next = block(EditorSelection.single(1, 3));
+    expect(runScopeHandlers(next, ctrl('d'), 'editor')).toBe(true);
+    expect(ranges(next)).toEqual([
+      [1, 3],
+      [10, 12],
+    ]);
+    // 没有下一个时也不落到原命令(它会加上 fé)
+    const only = block(EditorSelection.create([EditorSelection.range(1, 3), EditorSelection.range(10, 12)]));
+    expect(runScopeHandlers(only, ctrl('d'), 'editor')).toBe(true);
+    expect(ranges(only)).toEqual([
+      [1, 3],
+      [10, 12],
+    ]);
+    const all = block(EditorSelection.single(1, 3));
+    expect(runScopeHandlers(all, ctrl('L', true), 'editor')).toBe(true);
+    expect(ranges(all)).toEqual([
+      [1, 3],
+      [10, 12],
+    ]);
   });
 });
 

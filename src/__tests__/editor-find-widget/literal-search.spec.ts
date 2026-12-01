@@ -2,10 +2,19 @@
 // TDD:非正则查找的匹配语义(literal-search)= VSCode TextModelSearch:createRegExp(escape(查找词), { unicode: true }),不区分
 // 大小写加 i(/…/giu)—— 按原文匹配、不做 NFKD,大小写按 Unicode 简单折叠。查询仍是非正则(getSearchQuery / 复选框),
 // @codemirror/search 内部的高亮 / findNext / 替换走同一语义,替换文本按字面量。
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { findNext, getSearchQuery, replaceNext, search, SearchQuery, setSearchQuery } from '@codemirror/search';
+import {
+  findNext,
+  findPrevious,
+  getSearchQuery,
+  openSearchPanel,
+  replaceNext,
+  search,
+  SearchQuery,
+  setSearchQuery,
+} from '@codemirror/search';
 import { LiteralSearchQuery, escapeRegExpCharacters, literalCursor } from '../../panels/Editor/literal-search';
 
 const vscode = (doc: string, text: string, caseSensitive: boolean): number[][] =>
@@ -92,4 +101,93 @@ describe('LiteralSearchQuery 放进查找状态:@codemirror/search 内部同样�
   it('eq 只比字段:与同字段的普通 SearchQuery 相等', () => {
     expect(new LiteralSearchQuery({ search: 'x', literal: true }).eq(new SearchQuery({ search: 'x', literal: true }))).toBe(true);
   });
+
+  it('全字匹配:查找下一个 / 上一个绕回扫 [0, 光标) 时按文档字符判断右边界(`foo|bar` 查 foo 不选中 foobar 的 foo)', () => {
+    for (const cmd of [findNext, findPrevious]) {
+      const view = viewWith('foobar', new LiteralSearchQuery({ search: 'foo', wholeWord: true }));
+      view.dispatch({ selection: EditorSelection.cursor(3) });
+      cmd(view);
+      expect([view.state.selection.main.from, view.state.selection.main.to], cmd.name).toEqual([3, 3]);
+    }
+    // 真正的整词仍找得到(绕回)
+    const view = viewWith('foo foobar', new LiteralSearchQuery({ search: 'foo', wholeWord: true }));
+    view.dispatch({ selection: EditorSelection.cursor(7) });
+    findNext(view);
+    expect([view.state.selection.main.from, view.state.selection.main.to]).toEqual([0, 3]);
+  });
+
+  it('查找词 ≥ 32K 字且不区分大小写(只能走正则,V8 正则过大)→ 查询无效,打开面板 / 高亮 / findNext 不抛错、插件不崩', () => {
+    const big = 'a'.repeat(40000);
+    const q = new LiteralSearchQuery({ search: big });
+    expect(q.valid).toBe(false);
+    expect(cursorRanges(q.getCursor(EditorState.create({ doc: big })))).toEqual([]);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const view = viewWith(`x ${big}`, q);
+      openSearchPanel(view);
+      view.dispatch({ effects: setSearchQuery.of(q) });
+      findNext(view);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
 });
+
+describe('literalCursor 的边界情形', () => {
+  it('查找词 ≥ 32K 字:区分大小写 / 没有大小写之分时按 indexOf 查(VSCode simpleSearch),照常找到', () => {
+    const big = 'a'.repeat(40000);
+    const digits = '1'.repeat(40000);
+    const sensitive = new LiteralSearchQuery({ search: big, caseSensitive: true });
+    expect(sensitive.valid).toBe(true);
+    expect(cursorRanges(sensitive.getCursor(EditorState.create({ doc: `x${big}` })))).toEqual([[1, 40001]]);
+    const noCase = new LiteralSearchQuery({ search: digits });
+    expect(noCase.valid).toBe(true);
+    expect(cursorRanges(noCase.getCursor(EditorState.create({ doc: `${digits} ${digits}` })))).toEqual([
+      [0, 40000],
+      [40001, 80001],
+    ]);
+  });
+
+  it('查找词含 `\\n` 等字样(非换行符):在选区中查找 / 全字匹配被过滤掉的匹配之后照常往后找', () => {
+    const doc = 'printf("\\n");\nprintf("\\n");\nprintf("\\n");';
+    const state = EditorState.create({ doc });
+    const line2 = state.doc.line(2).from;
+    const inScope = new LiteralSearchQuery({ search: '\\n', test: (_m, _s, from) => from >= line2 });
+    expect(cursorRanges(inScope.getCursor(state))).toEqual([
+      [line2 + 8, line2 + 10],
+      [state.doc.line(3).from + 8, state.doc.line(3).from + 10],
+    ]);
+    // 正则模式真跨行(@codemirror/search 的跨行 RegExpCursor,6.7.3 修了被过滤后漏结果)同样不漏
+    const re = new SearchQuery({ search: '\\);\\n', regexp: true, test: (_m, _s, from) => from >= line2 });
+    expect(cursorRanges(re.getCursor(state))).toEqual([[state.doc.line(2).to - 2, state.doc.line(3).from]]);
+    const word = new LiteralSearchQuery({ search: '\\n', wholeWord: true });
+    expect(cursorRanges(word.getCursor(EditorState.create({ doc: 'x\\ny \\n' })))).toEqual([[5, 7]]);
+    for (const s of ['\\s', '\\W', '\\D', '\\r', '[^']) {
+      const q = new LiteralSearchQuery({ search: s, test: (_m, _s, from) => from > 0 });
+      expect(cursorRanges(q.getCursor(EditorState.create({ doc: `${s} ${s}` }))), s).toEqual([[s.length + 1, s.length * 2 + 1]]);
+    }
+  });
+
+  it('真含换行的查找词跨行匹配,范围 / 分块边界处照常(块重叠接住跨块的匹配)', () => {
+    const doc = `${'x'.repeat(70000)}ab\ncd${'y'.repeat(70000)}ab\ncd`;
+    const state = EditorState.create({ doc });
+    expect(cursorRanges(literalCursor(state.doc, 'B\nC', false, 0, doc.length))).toEqual([
+      [70001, 70004],
+      [140006, 140009],
+    ]);
+  });
+
+  it('高亮:可见范围之前起始的长匹配(查找词 > 250 字)也高亮', () => {
+    const search = 'x'.repeat(300);
+    const state = EditorState.create({ doc: `${search}${'y'.repeat(1000)}` });
+    const impl = (new LiteralSearchQuery({ search }) as unknown as { create(): Highlighter }).create();
+    const found: number[][] = [];
+    impl.highlight(state, 280, 600, (from, to) => found.push([from, to]));
+    expect(found).toEqual([[0, 300]]);
+  });
+});
+
+interface Highlighter {
+  highlight(state: EditorState, from: number, to: number, add: (from: number, to: number) => void): void;
+}
