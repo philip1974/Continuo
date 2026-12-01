@@ -19,7 +19,7 @@ import type { EditorFileDeps } from './editor-file-actions';
 import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
 import { seedPersistedEditorViewState } from './editor-view-state-cache';
-import { requestEditorFocus } from './editor-focus-registry';
+import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus-registry';
 import { popRecentlyClosedEditor, type RecentlyClosedEditor } from './recently-closed-editors';
 import type { DockviewGroupPanel } from 'dockview-react';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
@@ -31,10 +31,12 @@ import { nextEditorGroupId } from '../../../electron/shared/editor-group-id';
 
 /** 重新打开栈顶的已关闭编辑器(跳过已打开 / 读不到的);重新打开了一个 → true,栈里没有可开的 → false。 */
 export async function reopenClosedEditor(deps: EditorFileDeps = editorFileDeps): Promise<boolean> {
-  // 触发窗口在第一个 await 前读出(之后不再是热键分发的同步上下文)
+  // 触发窗口与焦点意图(含来源:插件执行 → 不激活窗口,见 withoutWindowActivation)在第一个 await 前读出(之后不再是热键分发 /
+  // 插件执行的同步上下文)
   const doc = getCommandDocument();
+  const focusIntent = captureEditorFocusIntent();
   for (let entry = popRecentlyClosedEditor(); entry; entry = popRecentlyClosedEditor()) {
-    if (await reopenEntry(entry, deps, doc)) return true;
+    if (await reopenEntry(entry, deps, doc, focusIntent)) return true;
   }
   return false;
 }
@@ -90,7 +92,12 @@ function createGroupIn(group: DockviewGroupPanel | 'main'): string | null {
   return id;
 }
 
-async function reopenEntry(entry: RecentlyClosedEditor, deps: EditorFileDeps, doc: Document): Promise<boolean> {
+async function reopenEntry(
+  entry: RecentlyClosedEditor,
+  deps: EditorFileDeps,
+  doc: Document,
+  focusIntent: EditorFocusIntent,
+): Promise<boolean> {
   if (openInTargetGroup(entry, doc)) return false;
   const store = useEditorStore;
   // 文档已在别的组打开 → 在目标组再打开它(共享同一文档,不重新读盘)
@@ -134,6 +141,6 @@ async function reopenEntry(entry: RecentlyClosedEditor, deps: EditorFileDeps, do
     if (entry.index < groupStickyTabsOf(s, groupId).length) s.moveTab(id, groupId, groupId, entry.index);
     else s.pinEditor(id, groupId);
   }
-  if (latest) requestEditorFocus(id, groupId);
+  if (latest) focusIntent.focus(id, groupId);
   return true;
 }

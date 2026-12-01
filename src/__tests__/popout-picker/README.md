@@ -60,6 +60,10 @@ VSCode(源码对照 microsoft/vscode main 8a54d5ab):扩展调用 `outputChannel.
     `openVerifiedFile`)、第三方插件 `commands.execute` / `commands.get(..).fn()` 执行的命令
   - agent 驱动的调试停下自动定位(`debug-auto-reveal`;用户调试操作引起的停下见第 5 条)
   - 布局恢复前排队的面板入口(`runWhenDockLayoutReady`)按排队时的来源执行
+  - `withoutWindowActivation` 只覆盖同步段(第 127 轮 A1 复审):异步宿主命令在入口同步段记下焦点意图(`captureEditorFocusIntent`,
+    含来源),await 之后用它聚焦 —— 后退 / 前进(`navigation-history`:等视图、加载 `scrollToLine` 恢复光标之后)、重新打开已关闭的
+    编辑器(`reopen-closed-editor`:读盘之后)。插件执行它们而目标编辑器在另一窗口 → 只移到最上层;用户经快捷键 / 菜单 / 命令面板
+    执行 → 照旧激活。转到定义(语言服务应答之后打开)落在触发它的编辑器所在组、即获焦窗口,不涉及切换窗口
 - 编辑器焦点意图(`captureEditorFocusIntent`)在发起那一刻记下来源:用户发起的意图聚焦时激活编辑器组所在窗口
   (`intent.focus()` 兑现时,及 `intent.activateWindow(groupId)`);程序来源的聚焦编辑器后,编辑器组所在窗口**只移到最上层**
   (`raiseWindow` → `window:focus { mode: 'moveTop' }` → `BrowserWindow.moveTop()`;目标窗口已获焦 / 没有 popout 子窗 → 不操作):
@@ -83,6 +87,8 @@ VSCode `debugSession.ts` `handleStop`(1357–1407,main 8a54d5ab):`!event.preserv
   时激活该窗口(同第 3 条;Continuo 把用户入口的 `activateGroup → moveTop` 统一映射为激活,见第 3 条)
 - 打开后本应用没有任何窗口获焦(用户在别的应用里 / 应用被隐藏)→ `focusWindowOnBreak()` → `window:focus { mode: 'force' }`:
   main 照 VSCode `FocusMode.Force` 抢到前台并激活主窗(不是编辑器所在子窗,同 VSCode `mainWindow`);已有窗口获焦 → 不请求
+- 「用户操作」只算用户来源:第三方插件 `app.commands.execute('workbench.action.debug.stepOver')` 等(在 `withoutWindowActivation`
+  里,`debug.store` `control`)不登记,并作废此前未兑现的用户登记(下一停由插件引起)→ 按非用户停下处理(第 127 轮 A1 复审)
 - 刻意差异:agent 驱动 / 非用户操作引起的停下不激活、不强制激活任何窗口(VSCode `focusWindowOnBreak` 不分来源;Continuo 的调试会话
   多由 agent 驱动,沿用 `debug-user-controls` 第 3 条「非用户引起的停下不抢焦点」);Continuo 不读 DAP `preserveFocusHint`(原有)
 

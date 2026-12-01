@@ -18,7 +18,8 @@ let programmaticDepth = 0;
 /**
  * 以「程序来源」同步运行 fn:期间(含 fn 同步部分里记下的编辑器焦点意图,见 captureEditorFocusIntent;布局恢复前排队的面板入口,
  * 见 runWhenDockLayoutReady)不激活任何窗口 —— 面板 / 编辑器照常显示、DOM 焦点照旧,只是不把另一个窗口拉到前台(聚焦另一窗口里的
- * 编辑器时该窗口只移到最上层,见 raiseWindow)。
+ * 编辑器时该窗口只移到最上层,见 raiseWindow)。只覆盖同步段:异步入口须在第一个 await 之前记下来源(captureEditorFocusIntent /
+ * isWindowActivationSuppressed),await 之后按记下的来源行事(如后退 / 重新打开已关闭的编辑器、debug.store control)。
  */
 export function withoutWindowActivation<T>(fn: () => T): T {
   programmaticDepth += 1;

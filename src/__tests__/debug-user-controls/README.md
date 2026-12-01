@@ -74,7 +74,9 @@
     `StackFrame.openInEditor` 在活动组打开)以预览方式在活动编辑器组打开该文件、该行滚到中间,**焦点进编辑器**;编辑器在另一窗口
     (调试视图在 popout 子窗时按 F10)→ 激活编辑器所在窗口;本应用没有任何窗口获焦(用户在别的应用里)→ 抢到前台激活主窗
     (VSCode `debug.focusWindowOnBreak` 默认 true,`FocusMode.Force`)。详见 `popout-picker` README 第 5 条。
-  - **其它**(agent 经 MCP 驱动、程序自己撞上断点):不抢焦点、不激活任何窗口(刻意差异:VSCode `focusWindowOnBreak` 不分来源),
+  - 第三方插件执行的调试命令(`app.commands.execute('workbench.action.debug.stepOver')` 等,程序来源、在 `withoutWindowActivation`
+    里)不算用户操作:不登记,并作废此前未兑现的用户登记(用户按 F5 后插件再暂停 → 这一停算插件的),按下面「其它」处理
+  - **其它**(agent 经 MCP 驱动、插件执行调试命令、程序自己撞上断点):不抢焦点、不激活任何窗口(刻意差异:VSCode `focusWindowOnBreak` 不分来源),
     且**不换下 / 盖住焦点所在的面板或编辑器**(刻意差异:VSCode 的终端
     在独立面板区,打开停止位置盖不住它;这里终端与编辑器可在同一 dock 组):
     - 在活动编辑器组打开不会盖住焦点所在面板(焦点不在 dock 面板里,或焦点面板在另一个 dock 组)→ 照旧在活动组打开(不抢焦点);

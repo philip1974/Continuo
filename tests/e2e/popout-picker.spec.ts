@@ -342,6 +342,7 @@ export default class FocusProbe extends Plugin {
     this.app.output.appendLine('focus probe ready');
     globalThis.__e2eProbe = {
       show: () => this.app.output.show(),
+      exec: (id) => this.app.commands.execute(id),
       // 已持久化的 scope 在首次 requestScope 时水合,覆盖 → 静默授予(不弹窗)
       open: async (dir, file, line) => {
         if ((await this.app.fs.requestScope([{ path: dir, mode: 'r' }])) !== 'grant') return { ok: false, code: 'SCOPE' };
@@ -364,7 +365,7 @@ function seedProbe(ud: string, ws: string): void {
   writeFileSync(path.join(plugins, '_permissions.json'), JSON.stringify({ [PROBE]: [{ permission: 'fs', granted: true, decidedAt: 1 }] }));
   writeFileSync(path.join(plugins, '_plugin-path-scopes.json'), JSON.stringify({ [PROBE]: [{ path: ws, mode: 'r' }] }));
 }
-type Probe = { show(): void; open(dir: string, file: string, line: number): Promise<{ ok: boolean; lineApplied?: boolean }> };
+type Probe = { show(): void; exec(id: string): Promise<void>; open(dir: string, file: string, line: number): Promise<{ ok: boolean; lineApplied?: boolean }> };
 const probe = (page: Page) => page.waitForFunction(() => (globalThis as { __e2eProbe?: unknown }).__e2eProbe !== undefined);
 
 test('插件 setTimeout 里 app.output.show()(输出面板在子窗,主窗获焦)→ 显示插件通道,不激活子窗;用户「显示输出」→ 激活', async () => {
@@ -483,4 +484,58 @@ test('搜索面板在子窗、子窗获焦:双击结果 → 主窗编辑器定�
   await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null), { timeout: 10_000 }).toBe(true);
   await expect.poll(mainCalls, { timeout: 10_000 }).not.toEqual([]);
   await expectOsFocus(app, () => focusedWindow(app), 'main');
+});
+
+// 第 127 轮 A1 复审(BDD 第 4 条):withoutWindowActivation 只覆盖同步段 —— 插件执行的后退在 await(等视图 / 加载 scrollToLine)之后
+// 聚焦子窗编辑器,此前按用户来源激活了子窗,主窗正在打的字落进子窗。
+test('插件 commands.execute 后退(上一位置在子窗编辑器,主窗获焦)→ 子窗编辑器获 DOM 焦点、子窗只 moveTop 不激活;用户 ⌃- → 激活子窗', async () => {
+  test.setTimeout(120_000);
+  const { app, win, child } = await launchAndPopOut(
+    { 'main-file.ts': 'export const main = 1;\n', 'child-file.ts': 'export const child = 2;\n' },
+    'main-file.ts',
+    (page) => editorRoots(page).nth(1),
+    async (page) => {
+      // ⌘\ 拆出第二组开 child-file.ts(随后弹出到子窗)
+      await editorRoots(page).first().locator('.cm-content').click();
+      await page.keyboard.press('ControlOrMeta+Backslash');
+      await expect(editorRoots(page)).toHaveCount(2, { timeout: 10_000 });
+      await openTreeItem(page, /^child-file\.ts$/);
+      await expect(editorRoots(page).nth(1).locator('.cm-content')).toContainText('export const child', { timeout: 10_000 });
+      // 点进去:这条导航记录带光标,后退时先等视图、加载 scrollToLine 恢复光标(await 之后才聚焦)
+      await editorRoots(page).nth(1).locator('.cm-content').click();
+    },
+    seedProbe,
+  );
+  await probe(win);
+  await expect(editorRoots(child).locator('.cm-content')).toContainText('export const child', { timeout: 10_000 });
+  const popoutEditorFocused = () => child.evaluate(() => document.activeElement?.closest('.cm-editor') != null);
+  const isPopout = (url: string) => url.includes('popout=1');
+  /** 主窗获焦,点进主窗编辑器:导航栈 … 子窗 child-file → 主窗 main-file(当前)。 */
+  const typingInMain = async () => {
+    await focusMain(app);
+    await expectOsFocus(app, () => focusedWindow(app), 'main');
+    await editorRoots(win).locator('.cm-content').click();
+    await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null)).toBe(true);
+    // 各窗口文档各自保留焦点元素:清掉子窗里的,之后据它判断子窗编辑器是否被聚焦
+    await child.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect.poll(popoutEditorFocused).toBe(false);
+  };
+
+  await typingInMain();
+  const calls = await recordWindowFocusCalls(app);
+  const moveTops = await recordMoveTopCalls(app);
+  await win.evaluate(() => (globalThis as unknown as { __e2eProbe: Probe }).__e2eProbe.exec('workbench.action.navigateBack'));
+  await expect.poll(popoutEditorFocused, { timeout: 10_000 }).toBe(true);
+  await expect.poll(async () => (await moveTops()).map(isPopout), { timeout: 10_000 }).toEqual([true]);
+  await win.waitForTimeout(500);
+  expect(await calls()).toEqual([]);
+  await expectOsFocus(app, () => focusedWindow(app), 'main', 2_000);
+
+  // 对照:用户在主窗按 ⌃- / Alt+←(同一栈、同一窗口状态)→ 激活子窗
+  await typingInMain();
+  await recordWindowFocusCalls(app);
+  await win.keyboard.press(process.platform === 'darwin' ? 'Control+Minus' : 'Alt+ArrowLeft');
+  await expect.poll(popoutEditorFocused, { timeout: 10_000 }).toBe(true);
+  await expect.poll(async () => (await calls()).filter(isPopout), { timeout: 10_000 }).not.toEqual([]);
+  await expectOsFocus(app, () => focusedWindow(app), 'popout');
 });

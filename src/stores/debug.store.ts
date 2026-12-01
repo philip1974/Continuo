@@ -21,6 +21,7 @@ import { createLatestGuard } from '@/lib/latest-wins';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
+import { isWindowActivationSuppressed } from '@/shell/dock/main-window-focus';
 
 export type {
   DebugBreakpoint,
@@ -662,16 +663,20 @@ export const useDebugStore = create<DebugState>((set, get) => ({
   },
 
   control: async (sessionId, action) => {
+    // 程序来源(第三方插件执行调试命令,在 withoutWindowActivation 里)不算用户操作:其引起的停下不激活 / 不强制激活窗口;
+    // 盖掉此前未兑现的用户操作(下一停由它引起)
     const resumes = action !== 'stop';
-    if (resumes) userDrivenSessions.add(sessionId);
+    const byUser = resumes && !isWindowActivationSuppressed();
+    if (byUser) userDrivenSessions.add(sessionId);
+    else if (resumes) userDrivenSessions.delete(sessionId);
     try {
       const result = await coApi.debug.control({ sessionId, action });
       if (!result.ok) {
-        if (resumes) userDrivenSessions.delete(sessionId);
+        if (byUser) userDrivenSessions.delete(sessionId);
         notifyFailure(result);
       }
     } catch (err) {
-      if (resumes) userDrivenSessions.delete(sessionId);
+      if (byUser) userDrivenSessions.delete(sessionId);
       notifyThrownError(err);
     }
   },

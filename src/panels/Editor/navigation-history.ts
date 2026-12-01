@@ -33,7 +33,7 @@ import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { notifyFailure } from '@/notifications/notify-thrown-error';
 import { commandEditorGroupId } from './editor-groups-actions';
 import { editorGroupForOpen } from './editor-open-group';
-import { requestEditorFocus } from './editor-focus-registry';
+import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus-registry';
 import { openFileByPath } from './editor-file-actions';
 import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
@@ -230,7 +230,11 @@ function waitForGroupView(tabId: string, groupId: string): Promise<EditorView | 
 }
 
 /** 打开 / 激活该条的文件并恢复光标。fallbackGroup = 原组已不在时用的组(触发窗口的编辑器组)。 */
-async function openLocation(loc: NavigationLocation, fallbackGroup: string | undefined): Promise<void> {
+async function openLocation(
+  loc: NavigationLocation,
+  fallbackGroup: string | undefined,
+  focusIntent: EditorFocusIntent,
+): Promise<void> {
   const s = useEditorStore.getState();
   // 原组已不在且触发窗口没有编辑器组 → 同打开文件(editorGroupForOpen):活动编辑器组在别的窗口时不落进去,主窗新建一个
   const groupId = editorGroupIdsOf(s).includes(loc.groupId)
@@ -270,17 +274,19 @@ async function openLocation(loc: NavigationLocation, fallbackGroup: string | und
       if (view.dom.isConnected) scrollToLine(view, sel.line, sel.column, undefined, { focus: false });
     }
   }
-  requestEditorFocus(tab.id, groupId);
+  focusIntent.focus(tab.id, groupId);
 }
 
 async function navigate(delta: 1 | -1): Promise<void> {
-  // 触发窗口在第一个 await 前读出(之后不再是热键分发的同步上下文)
+  // 触发窗口与焦点意图(含来源:插件执行 → 不激活窗口,见 withoutWindowActivation)在第一个 await 前读出(之后不再是热键分发 /
+  // 插件执行的同步上下文)
   const fallbackGroup = commandEditorGroupId();
+  const focusIntent = captureEditorFocusIntent();
   const loc = delta < 0 ? stack.back() : stack.forward();
   if (!loc) return;
   navigating++;
   try {
-    await openLocation(loc, fallbackGroup);
+    await openLocation(loc, fallbackGroup, focusIntent);
   } finally {
     navigating--;
   }

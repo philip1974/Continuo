@@ -35,6 +35,11 @@ import { useCommandPaletteStore } from '@/plugins/command-palette/store';
 import { useOpenRecentStore } from '@/plugins/open-recent/store';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { _resetLmApiForTest } from '@/lib/co-api';
+import { createTab, useEditorStore } from '@/stores/editor.store';
+import { navigationStack, resetNavigationHistory } from '@/panels/Editor/navigation-history';
+import { reopenClosedEditor } from '@/panels/Editor/reopen-closed-editor';
+import { clearRecentlyClosedEditors, pushRecentlyClosedEditor } from '@/panels/Editor/recently-closed-editors';
+import type { EditorFileDeps } from '@/panels/Editor/editor-file-actions';
 
 class NoopResizeObserver {
   observe() {}
@@ -431,5 +436,102 @@ describe('4. 程序来源(插件)显示面板 → 照常显示,不激活窗口',
     expect(focusWindow).toHaveBeenCalledTimes(2);
     offPopout();
     offMain();
+  });
+
+  // 第 127 轮 A1 复审:withoutWindowActivation 只覆盖同步段 —— 插件执行的异步宿主命令(后退 / 重新打开已关闭的编辑器)在 await
+  // 之后聚焦编辑器时已不在程序来源里,按用户来源激活了编辑器所在的子窗(用户在主窗打的字落进子窗)。入口同步段记下焦点意图。
+  describe('插件执行的异步宿主命令:await 之后聚焦另一窗口里的编辑器 → 只移到最上层;用户执行 → 激活', () => {
+    const [A, B, C] = ['/w/a.ts', '/w/b.ts', '/w/c.ts'] as const;
+    const at = { line: 1, column: 1, startLine: 1 };
+    const userActivated = { popoutName: 'popout-1' };
+    const pluginRaised = { popoutName: 'popout-1', mode: 'moveTop' };
+
+    /** 主窗(获焦)的编辑器组 editor 开着 A;子窗的编辑器组 g-popout 开着 B(CodeMirror 视图挂在子窗)。 */
+    function editorsInBothWindows(): { view: EditorView; offs: (() => void)[] } {
+      const { win } = withPopout();
+      // jsdom 没有(CodeMirror 量坐标)
+      Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+      win.name = 'popout-1';
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      vi.spyOn(win.document, 'hasFocus').mockReturnValue(false);
+      const root = win.document.createElement('div');
+      root.setAttribute('data-editor-panel-root', '');
+      root.setAttribute('data-editor-group-id', 'g-popout');
+      win.document.body.appendChild(root);
+      useEditorStore.setState({
+        tabs: [createTab(A, 'a\n'), createTab(B, 'b\n')],
+        groups: [
+          { id: 'editor', tabIds: [A], activeTabId: A },
+          { id: 'g-popout', tabIds: [B], activeTabId: B },
+        ],
+        activeGroupId: 'editor',
+        activeTabId: A,
+        viewRefs: new Map(),
+      });
+      const view = new EditorView({ doc: 'b\n', parent: root });
+      useEditorStore.getState().registerView(B, view, 'g-popout');
+      return { view, offs: [() => useEditorStore.getState().unregisterView(B, view), () => view.destroy()] };
+    }
+
+    /** 栈:子窗的 B → 主窗的 A(当前);主窗活动。 */
+    function historyFromPopoutToMain(): void {
+      useEditorStore.getState().setActiveGroup('editor');
+      resetNavigationHistory();
+      navigationStack().notify({ groupId: 'g-popout', path: B, selection: at });
+      navigationStack().notify({ groupId: 'editor', path: A, selection: at });
+    }
+
+    afterEach(() => {
+      resetNavigationHistory();
+      clearRecentlyClosedEditors();
+    });
+
+    it('插件 commands.execute 后退(上一位置在子窗编辑器)→ 编辑器聚焦,子窗只 moveTop 不激活;用户执行同一命令 → 激活子窗', async () => {
+      const { offs } = editorsInBothWindows();
+      const focusB = vi.fn();
+      offs.push(registerEditorFocus(B, focusB, 'g-popout'));
+      historyFromPopoutToMain();
+      await plugin().commands.execute('workbench.action.navigateBack');
+      await waitFor(() => expect(focusB).toHaveBeenCalledTimes(1));
+      expect(useEditorStore.getState().activeGroupId).toBe('g-popout');
+      expect(focusWindow).toHaveBeenCalledWith(pluginRaised);
+      expect(focusWindow).not.toHaveBeenCalledWith(userActivated);
+
+      focusWindow.mockClear();
+      historyFromPopoutToMain();
+      await coApp.commands.execute('workbench.action.navigateBack');
+      await waitFor(() => expect(focusB).toHaveBeenCalledTimes(2));
+      expect(focusWindow).toHaveBeenCalledWith(userActivated);
+      for (const off of offs) off();
+    });
+
+    it('插件执行重新打开已关闭的编辑器(读盘后落回子窗的原组)→ 子窗只 moveTop 不激活;用户执行 → 激活子窗', async () => {
+      const { offs } = editorsInBothWindows();
+      const focusC = vi.fn();
+      offs.push(registerEditorFocus(C, focusC, 'g-popout'));
+      const disk = {
+        fs: { readFile: vi.fn(async () => ({ ok: true as const, data: 'c\n' })), writeFile: vi.fn() },
+      } as unknown as EditorFileDeps;
+      const closedInPopout = () => {
+        useEditorStore.getState().setActiveGroup('editor');
+        pushRecentlyClosedEditor({ path: C, groupId: 'g-popout', index: 1, viewState: undefined });
+      };
+
+      closedInPopout();
+      // scoped-app 执行宿主命令即 withoutWindowActivation(() => spec.fn())
+      expect(await withoutWindowActivation(() => reopenClosedEditor(disk))).toBe(true);
+      await waitFor(() => expect(focusC).toHaveBeenCalledTimes(1));
+      expect(focusWindow).toHaveBeenCalledWith(pluginRaised);
+      expect(focusWindow).not.toHaveBeenCalledWith(userActivated);
+
+      focusWindow.mockClear();
+      useEditorStore.getState().closeTab(C, 'g-popout');
+      clearRecentlyClosedEditors();
+      closedInPopout();
+      expect(await reopenClosedEditor(disk)).toBe(true);
+      await waitFor(() => expect(focusC).toHaveBeenCalledTimes(2));
+      expect(focusWindow).toHaveBeenCalledWith(userActivated);
+      for (const off of offs) off();
+    });
   });
 });

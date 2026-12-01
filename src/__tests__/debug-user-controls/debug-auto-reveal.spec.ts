@@ -71,7 +71,7 @@ function fakeDock(groups: readonly (readonly string[])[]): Record<string, HTMLEl
 }
 
 import { startDebugAutoReveal } from '../../panels/Debug/debug-auto-reveal';
-import { isWindowActivationSuppressed } from '../../shell/dock/main-window-focus';
+import { isWindowActivationSuppressed, withoutWindowActivation } from '../../shell/dock/main-window-focus';
 import { resetDebugStoreForTest, startDebugStoreSync, useDebugStore } from '../../stores/debug.store';
 import { useEditorStore } from '../../stores/editor.store';
 import { isSidePanelId, isSidePanelType, sidePanelAddPosition, SIDE_PANEL_POSITION } from '../../shell/dock/side-panel';
@@ -247,6 +247,35 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     expect(h.openFileInEditor).toHaveBeenCalledTimes(1);
     expect(suppressed).toBe(true);
     expect(isWindowActivationSuppressed()).toBe(false);
+    expect(h.focusWindow).not.toHaveBeenCalled();
+  });
+
+  // 第 127 轮 A1 复审:第三方插件 app.commands.execute('workbench.action.debug.stepOver') 等(scoped-app 包 withoutWindowActivation)
+  // 此前也登记为用户操作,停下时可能 force + app.focus({ steal: true }) 从别的应用抢走焦点。
+  it('程序来源(插件执行调试命令)发出的操作:下一停不算用户的,不激活 / 不强制激活窗口;盖掉此前未兑现的用户操作', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    let suppressed: boolean | null = null;
+    h.openFileInEditor.mockImplementationOnce(async () => {
+      suppressed = isWindowActivationSuppressed();
+      return { ok: true, lineApplied: true };
+    });
+    const emit = start();
+    withoutWindowActivation(() => void useDebugStore.getState().control('s1', 'stepOver'));
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step' });
+    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
+    h.stacks[0]!(stack('/repo/app.js', 7));
+    await flushMicrotasks(10);
+    expect(suppressed).toBe(true);
+    expect(h.focusWindow).not.toHaveBeenCalled();
+
+    // 用户继续、停下之前插件暂停 → 这一停是插件引起的
+    emit({ type: 'continued', sessionId: 's1' });
+    void useDebugStore.getState().control('s1', 'continue');
+    withoutWindowActivation(() => void useDebugStore.getState().control('s1', 'pause'));
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'pause' });
+    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
+    h.stacks[1]!(stack('/repo/app.js', 8));
+    await flushMicrotasks(10);
     expect(h.focusWindow).not.toHaveBeenCalled();
   });
 
