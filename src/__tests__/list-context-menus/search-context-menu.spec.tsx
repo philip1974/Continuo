@@ -99,7 +99,8 @@ describe('菜单项(VSCode 同组同序)', () => {
     setLocale('zh');
     showResults();
     fireEvent.contextMenu(row(/^src\/a\.ts/));
-    expect(labels()).toEqual(['移除', '从搜索中排除此文件类型', '在搜索中包含此文件类型', '复制', '复制路径', '全部复制']);
+    // 「Dismiss」译「消除」同 VSCode 中文语言包 searchActionsRemoveReplace RemoveAction.label
+    expect(labels()).toEqual(['消除', '从搜索中排除此文件类型', '在搜索中包含此文件类型', '复制', '复制路径', '全部复制']);
     cleanup();
     setLocale('ko');
     render(<SearchPanel />);

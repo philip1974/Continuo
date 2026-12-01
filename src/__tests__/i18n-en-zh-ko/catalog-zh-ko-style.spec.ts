@@ -114,7 +114,7 @@ const SAME_SOURCE_EXEMPT: Readonly<Record<'zh' | 'ko', Readonly<Record<string, s
     Recent: '欢迎页分组标题「最近」/ 资源管理器空状态按钮「最近打开」',
     Refresh: '资源管理器按钮名带对象 / 搜索命令',
     Text: '斜杠菜单分组「文本」/ 条目「正文」',
-    Dismiss: '通知「关闭」/ 搜索结果右键「移除」',
+    Dismiss: '通知「关闭」/ 搜索结果右键「消除」(同 VSCode 中文语言包:通知类 dismiss「关闭」、searchActionsRemoveReplace RemoveAction.label「消除」)',
   },
   ko: {
     'Split Right': '菜单「오른쪽 분할」/ tab 右键菜单「오른쪽으로 분할」(同 VSCode 韩文语言包 miSplitEditorRight / splitRight)',

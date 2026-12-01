@@ -2676,6 +2676,11 @@
 
 - [`sync.spec.ts`](./terminal-sessions-sync/sync.spec.ts)
 
+## [终端 shell 可执行文件不存在时报出原因(对齐 VSCode)](./terminal-shell-missing/README.md)
+
+- [`shell-missing-main.spec.ts`](./terminal-shell-missing/shell-missing-main.spec.ts)
+- [`shell-missing-renderer.spec.ts`](./terminal-shell-missing/shell-missing-renderer.spec.ts)
+
 ## [拆分终端](./terminal-split/README.md)
 
 - [`process-cwd.spec.ts`](./terminal-split/process-cwd.spec.ts)

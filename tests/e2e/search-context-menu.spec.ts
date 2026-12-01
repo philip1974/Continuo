@@ -8,7 +8,7 @@ import { waitForTestHooks } from './helpers/app-ready';
 
 const QUERY = /^(搜索|Search|검색)$/;
 const STATUS = '[data-testid=search-panel] [role=status]';
-const DISMISS = /^(移除|Dismiss|해제)$/;
+const DISMISS = /^(消除|Dismiss|해제)$/;
 const COPY_PATH = /^(复制路径|Copy Path|경로 복사)$/;
 const COPY = /^(复制|Copy|복사)$/;
 const COPY_ALL = /^(全部复制|Copy All|모두 복사)$/;

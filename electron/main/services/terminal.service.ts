@@ -528,6 +528,23 @@ export function safeTruncate(data: string, maxBytes: number): string {
 
 // ── PTY 生命周期 ──────────────────────────────────────────────
 
+/** server-node 在 spawn 前校验 shell 可执行文件的错误码 → Continuo 错误码(VSCode terminalProcess._validateExecutable)。 */
+const SHELL_LAUNCH_CODES: Readonly<Record<string, string>> = {
+  SHELL_NOT_FOUND: ERROR_CODES.TERMINAL_SHELL_NOT_FOUND,
+  SHELL_NOT_A_FILE: ERROR_CODES.TERMINAL_SHELL_NOT_A_FILE,
+};
+
+/**
+ * sm.create 的 shell 校验失败改抛 Continuo 错误码,details.path 带 shell 路径(经 safeHandle 透传,renderer 作文案插值);
+ * 其它错误原样返回。server-node 尚无该校验时不会出现这两个 code(shell 照旧 spawn 后以 1 退出)。
+ */
+function toShellLaunchError(err: unknown, shell: string): unknown {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  const mapped = typeof code === 'string' && Object.hasOwn(SHELL_LAUNCH_CODES, code) ? SHELL_LAUNCH_CODES[code] : undefined;
+  if (mapped === undefined) return err;
+  return Object.assign(codedError(mapped, (err as Error).message), { details: { path: shell } });
+}
+
 export async function createTerminal(
   id: string,
   win: BrowserWindow,
@@ -632,7 +649,7 @@ export async function createTerminal(
     } catch {
       // ignore rollback cleanup errors
     }
-    throw err;
+    throw toShellLaunchError(err, shell);
   }
   // 退出闸:spawn 在途时 cleanupAll 开始 —— 它对尚未建立的 session 发的 SIGKILL 落空,本地状态也已拆除;
   // PTY 此刻才真正建立,不强杀即成孤儿。cleanupSessionLocal 幂等(已被拆除则 no-op)。

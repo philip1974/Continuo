@@ -33,6 +33,20 @@ export function terminalColorFgBg(): string {
   return dark ? '15;0' : '0;15';
 }
 
+/** shell 可执行文件不存在 / 不是文件:带出 shell 路径的原因(VSCode launchFail.executable*;main 经 details.path 给出路径)。 */
+const SHELL_REASON_KEYS = {
+  [ERROR_CODES.TERMINAL_SHELL_NOT_FOUND]: 'errors.terminal.shell_not_found',
+  [ERROR_CODES.TERMINAL_SHELL_NOT_A_FILE]: 'errors.terminal.shell_not_a_file',
+} as const;
+
+function createFailureReason(code: string | undefined, message: string | undefined, shellPath: string | undefined): string {
+  const key = code !== undefined && Object.hasOwn(SHELL_REASON_KEYS, code)
+    ? SHELL_REASON_KEYS[code as keyof typeof SHELL_REASON_KEYS]
+    : undefined;
+  if (key && shellPath) return t(key, { path: shellPath });
+  return localizeErrorByCode(code ?? 'UNKNOWN', message);
+}
+
 /**
  * 新建一个 user terminal,返回新 terminal id(失败返 null)。
  *
@@ -94,7 +108,7 @@ export async function createUserTerminal(
       const msg =
         r.code === ERROR_CODES.TERMINAL_CWD_UNRESOLVED
           ? t('errors.terminal.cwd_missing', { path: cwd ?? '' })
-          : t('errors.terminal.create_failed', { reason: localizeErrorByCode(r.code ?? 'UNKNOWN', r.message) });
+          : t('errors.terminal.create_failed', { reason: createFailureReason(r.code, r.message, r.details?.path) });
       notify.error(msg, { code: r.code });
       return null;
     }

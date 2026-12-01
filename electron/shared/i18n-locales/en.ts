@@ -237,6 +237,8 @@ export const en = {
   'errors.TERMINAL_CREATE_CANCELLED': 'Terminal creation was cancelled',
   'errors.TERMINAL_CWD_UNRESOLVED': 'Terminal cwd unresolved',
   'errors.TERMINAL_FORBIDDEN_SHELL': 'Forbidden shell',
+  'errors.TERMINAL_SHELL_NOT_FOUND': 'Shell executable does not exist',
+  'errors.TERMINAL_SHELL_NOT_A_FILE': 'Shell executable is not a file or a symlink',
   'errors.TERMINAL_NO_WINDOW': 'Terminal: no window',
   'errors.TERMINAL_NOT_FOUND': 'Terminal not found',
   'errors.TERMINAL_WRITE_FAILED': 'Failed to write to terminal',
@@ -1246,6 +1248,8 @@ export const en = {
   // errors.* topic-19 (4)
   'errors.terminal.cwd_unresolved': 'Open a folder first',
   'errors.terminal.cwd_missing': 'Directory does not exist or is not accessible: {path}',
+  'errors.terminal.shell_not_found': 'Path to shell executable “{path}” does not exist',
+  'errors.terminal.shell_not_a_file': 'Path to shell executable “{path}” is not a file or a symlink',
   'errors.terminal.create_failed': 'Failed to create terminal: {reason}',
   'errors.terminal.panel_open_failed': 'Could not show the terminal panel',
   'errors.terminal.run_active_file_no_file': 'Only files on disk can be run in the terminal',

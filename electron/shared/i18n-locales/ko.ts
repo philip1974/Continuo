@@ -223,6 +223,8 @@ export const ko: Record<TranslationKey, string> = {
   'errors.TERMINAL_CREATE_CANCELLED': '터미널 생성이 취소되었습니다',
   'errors.TERMINAL_CWD_UNRESOLVED': '터미널 작업 디렉터리를 확인할 수 없습니다',
   'errors.TERMINAL_FORBIDDEN_SHELL': '허용되지 않은 셸',
+  'errors.TERMINAL_SHELL_NOT_FOUND': '셸 실행 파일이 없습니다',
+  'errors.TERMINAL_SHELL_NOT_A_FILE': '셸 실행 파일이 파일이나 symlink가 아닙니다',
   'errors.TERMINAL_NO_WINDOW': '터미널: 창을 찾을 수 없습니다',
   'errors.TERMINAL_NOT_FOUND': '터미널을 찾을 수 없습니다',
   'errors.TERMINAL_WRITE_FAILED': '터미널에 쓰기 실패',
@@ -1217,6 +1219,8 @@ export const ko: Record<TranslationKey, string> = {
   // errors.* topic-19
   'errors.terminal.cwd_unresolved': '먼저 폴더를 여세요',
   'errors.terminal.cwd_missing': '디렉터리가 없거나 접근할 수 없습니다: {path}',
+  'errors.terminal.shell_not_found': '셸 실행 파일 “{path}”의 경로가 없습니다',
+  'errors.terminal.shell_not_a_file': '셸 실행 파일 “{path}”의 경로는 파일이나 symlink가 아닙니다',
   'errors.terminal.create_failed': '터미널 생성 실패: {reason}',
   'errors.terminal.panel_open_failed': '터미널 패널을 표시할 수 없습니다',
   'errors.terminal.run_active_file_no_file': '디스크에 있는 파일만 터미널에서 실행할 수 있습니다.',
