@@ -214,3 +214,36 @@ test('popout 子窗里的差异 tab ⌘S:保存差异比较的文档(磁盘已�
   }).toPass({ timeout: 5_000 });
   expect(await readFile(path.join(workspaceRoot, 'src/b.ts'), 'utf8')).toBe('export const b = 2;\n');
 });
+
+test('终端挡住编辑器组时 ⌘S 遇冲突:编辑器组切到前台弹覆盖确认框(不藏起来);⌥⌘S 提示的「按 ⌘S 选择覆盖」在终端里能完成', async ({
+  window,
+  workspaceRoot,
+}) => {
+  test.setTimeout(60_000);
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await dirtyATs(window);
+  await waitForTestHooks(window);
+  // 默认布局:新终端与编辑器在同一 dock 组,终端成为活动面板、编辑器被挡住
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  const term = window.locator('.xterm').first();
+  await expect(term).toBeVisible({ timeout: 15_000 });
+  await expect(window.locator('.cm-content').first()).toBeHidden();
+  await writeFile(file, THEIRS);
+  await term.click();
+
+  await window.keyboard.press('ControlOrMeta+Alt+s');
+  const toast = window.locator('.toast').filter({ hasText: /选择覆盖|to overwrite it|덮어쓰거나/ });
+  await expect(toast).toBeVisible({ timeout: 5_000 });
+  await expect(window.getByRole('alertdialog')).toHaveCount(0);
+
+  await term.click();
+  await window.keyboard.press('ControlOrMeta+s');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await expect(window.locator('.cm-content').first()).toBeVisible();
+  // 初始焦点在确认框里(取消),不留在终端
+  await expect.poll(() => window.evaluate(() => document.activeElement?.closest('[role="alertdialog"]') != null)).toBe(true);
+  await dialog.getByRole('button', { name: /^(覆盖|Overwrite|덮어쓰기)$/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => readFile(file, 'utf8'), { timeout: 5_000 }).toContain('// mine');
+});

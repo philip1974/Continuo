@@ -2889,6 +2889,7 @@
 - [`close-active-rapid.spec.tsx`](./workbench-editor-commands/close-active-rapid.spec.tsx)
 - [`editor-commands-registration.spec.ts`](./workbench-editor-commands/editor-commands-registration.spec.ts)
 - [`editor-commands.spec.tsx`](./workbench-editor-commands/editor-commands.spec.tsx)
+- [`hidden-group-prompt.spec.tsx`](./workbench-editor-commands/hidden-group-prompt.spec.tsx)
 - [`popout-close-target.spec.tsx`](./workbench-editor-commands/popout-close-target.spec.tsx)
 - [`popout-editor-group-target.spec.tsx`](./workbench-editor-commands/popout-editor-group-target.spec.tsx)
 - [`popout-hotkeys.spec.tsx`](./workbench-editor-commands/popout-hotkeys.spec.tsx)

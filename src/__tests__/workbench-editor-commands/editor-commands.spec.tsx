@@ -74,7 +74,8 @@ function panel(id: string, component = id): FakePanel {
 }
 
 function useDock(activePanel: FakePanel | null): void {
-  setDockApi({ activePanel } as unknown as DockviewApi);
+  // getPanel:编辑器组面板不在这个假 dock 里(确认框打开时不需要切到前台)
+  setDockApi({ activePanel, getPanel: () => undefined } as unknown as DockviewApi);
 }
 
 function Hotkeys({ registry }: { readonly registry: CommandRegistry }) {

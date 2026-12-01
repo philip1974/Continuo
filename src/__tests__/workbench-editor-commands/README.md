@@ -58,6 +58,13 @@
      复制路径 / 在 Finder 中显示 / 编码 / Markdown 模式切换)在该组被设置页、冲突比较页等编辑器区面板挡住时 no-op
      (`visibleCommandEditorGroupId`),活动面板是冲突比较差异 tab 时保存类命令作用于它比较的文档
      (`src/__tests__/editor-save-conflict-compare/` 契约 7);
+   - **被挡住的组的确认框**:编辑器组被同 dock 组的终端 / 输出等视图挡住(不可见)时,上述命令照旧作用于该组(无需确认的保存
+     照常写盘,终端仍在前台);一旦要弹该组面板里的确认框(⌘S 遇磁盘冲突的覆盖确认、写保护确认、还原确认、关闭脏文件 /
+     关闭编辑器组 / 关闭所有编辑器的「是否保存」、Markdown 编辑模式确认)→ 先把该组面板切到前台再弹,初始焦点进确认框;原焦点随
+     被挡住的面板看不见了 → 确认框关闭后焦点回到该编辑器组(第 130 轮:此前框弹在看不见的组里,⌥⌘S 提示「按 ⌘S 选择覆盖」后在
+     终端按 ⌘S 毫无反应,切回编辑器才冒出过时的确认框)。VSCode 的保存冲突是非模态通知(`textFileSaveErrorHandler.ts`
+     `onSaveError`),不会藏起来;Continuo 沿用模态确认框,改为确保它看得见。全部保存在被挡住的组仍只提示(一次全部保存不为此
+     切换面板),提示里的「按 ⌘S 选择覆盖」按上面的规则可完成;
    - 同源:⇧⌘Enter 最大化终端、「将组移到新窗口」作用于触发窗口的活动面板(`activePanelInDocument`);⇧⌘T 在主窗里原组已不在
      时落在主窗的编辑器组(`src/__tests__/editor-reopen-closed/`)。
 9. **连按 ⌘W 每按一次关一个**(VSCode 关闭即时生效,下一个编辑器立即成为活动的;Continuo 关闭有 220ms 退出动画、终端关闭
@@ -74,7 +81,7 @@
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Editor/editor-commands.ts` | 命令 id / 默认键、命令 spec、closeActiveEditor / saveActiveEditor / openAdjacentEditor,EditorPanel 动作注册 |
-| `src/panels/Editor/EditorPanel.tsx` | 挂载时注册「保存 / 关当前 tab」实现(依赖面板内确认框状态) |
+| `src/panels/Editor/EditorPanel.tsx` | 挂载时注册「保存 / 关当前 tab」实现(依赖面板内确认框状态);`RevealGroupForPrompt`:确认框打开时组被挡住 → 先切到前台 |
 | `src/core-plugins/EditorPlugin.ts` | 注册上述命令 |
 | `src/plugins/command-palette/useCommandHotkeys.ts` | 全局热键分发;`POPOUT_HOTKEY_COMMAND_IDS` 在 popout 子窗文档分发;经 `runInCommandDocument` 标明按键所在窗口 |
 | `src/shell/dock/popout-documents.ts` | `runInCommandDocument` / `getCommandDocument`:命令的触发窗口 |
@@ -92,5 +99,6 @@
 - `close-active-rapid.spec.tsx`:连按 ⌘W 每按一次关一个(关闭动画 / 关闭守卫等待期间不吞键,确认框不连环关)
 - `popout-close-target.spec.tsx`:⌘W 只作用于按键所在窗口(子窗不关主窗、空子窗只关子窗、主窗不关子窗面板);子窗获焦 → 活动组
 - `popout-editor-group-target.spec.tsx`:第 8 条(主窗获焦 / 恢复落定改回主窗活动组;编辑器组类命令、⇧⌘Enter、移到新窗口按触发窗口)
+- `hidden-group-prompt.spec.tsx`:第 8 条「被挡住的组的确认框」(端到端:`tests/e2e/editor-save-conflict-compare.spec.ts`「终端挡住编辑器组时 ⌘S 遇冲突」)
 - 端到端:`tests/e2e/popout-window-scope.spec.ts`(关掉 Playwright 焦点模拟、真实切换窗口)
 - 菜单项见 `dirty-close-confirm/close-confirm-flow.spec.ts`「File 菜单关闭窗口」;`window:close` 见 `window-close-ipc.spec.ts`

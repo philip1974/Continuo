@@ -8,7 +8,7 @@
 //   activeTab 非 .md → 直接 CodeEditor(mode 不显示)
 //   activeTab 为 null → Welcome
 
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { DockviewPanelApi } from 'dockview-react';
 import {
   editorGroupIdsOf,
@@ -36,6 +36,8 @@ import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { isInsideMenu } from '@/lib/menu-focus';
 import { Button, SegmentedControl, type SegmentedControlOption } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
+import { getDockApi } from '@/shell/dock/dock-api-ref';
+import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { requestEditorFocus } from './editor-focus-registry';
 import { EditorHeader, type TabChrome } from './EditorHeader';
 import { EditorWelcome } from './EditorWelcome';
@@ -139,6 +141,35 @@ function withCodeName(key: TranslationKey, name: string): ReactNode {
 const UNSAVED_LIST_MAX_NAMES = 10;
 
 /** 合并确认框正文:逐行文件名(列表样式同资源管理器删除确认)+ 丢失提示。 */
+/**
+ * 本组的确认框(覆盖 / 写保护 / 还原 / 关闭脏文件 / Markdown 编辑模式确认)要打开、而组面板被同 dock 组的终端等面板挡住(不可见)
+ * → 先把本组面板切到前台再弹:确认框画在组面板里,不切过来就看不见,用户切回时才冒出过时的框(第 130 轮:焦点在终端时 ⌘S 遇磁盘
+ * 冲突;关闭所有编辑器的脏文件确认同理)。无需确认的保存照常写盘、不切换。VSCode 的保存冲突是非模态通知,不会藏起来。
+ * 放在确认框之前的兄弟位置:它的 layout effect 先于确认框 Modal 的 layout effect 执行,Modal 打开时面板已可见、初始焦点进得去;
+ * 原焦点随被挡住的面板一起看不见了(终端)→ 先移到本组面板根,确认框关闭后焦点回到本组,不还给看不见的终端。
+ */
+function RevealGroupForPrompt({
+  open,
+  groupId,
+  rootRef,
+}: {
+  readonly open: boolean;
+  readonly groupId: string;
+  readonly rootRef: RefObject<HTMLDivElement | null>;
+}) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const panel = getDockApi()?.getPanel(groupId);
+    if (!panel || panel.api.isVisible !== false) return;
+    activateDockPanel(panel);
+    const root = rootRef.current;
+    const prev = root?.ownerDocument.activeElement as HTMLElement | null | undefined;
+    if (!root || !prev || root.contains(prev)) return;
+    if (prev === root.ownerDocument.body || !prev.isConnected || prev.getClientRects().length === 0) root.focus();
+  }, [open, groupId, rootRef]);
+  return null;
+}
+
 function UnsavedFileList({ paths }: { readonly paths: readonly string[] }) {
   const names = paths.slice(0, UNSAVED_LIST_MAX_NAMES).map((p) => editorTabTitle(p));
   const more = paths.length - names.length;
@@ -1177,6 +1208,19 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         </EditorEngineErrorBoundary>
       </div>
 
+      <RevealGroupForPrompt
+        open={
+          closeCandidate !== null ||
+          multiCloseCandidate !== null ||
+          docsCloseCandidate !== null ||
+          overwriteCandidate !== null ||
+          readonlyCandidate !== null ||
+          revertCandidate !== null ||
+          unsafeEditConfirmOpen
+        }
+        groupId={groupId}
+        rootRef={rootRef}
+      />
       {/* VSCode 式「保存 / 不保存 / 取消」:保存是主按钮且为初始焦点(非 destructive → ConfirmDialog 把
           data-autofocus 给确认按钮),弹出后紧接着的回车只会保存、不会丢改动。 */}
       <ConfirmDialog
