@@ -1,0 +1,96 @@
+// 插件安装 / 更新操作的会话级状态(BDD: src/__tests__/marketplace-tab/、git-url-install-form/、plugins-tab-content/):进行中(按槽位)+ 同步单飞闸门 + 结果消息 +
+//「覆盖并更新」待确认。
+//
+// 此前这些都是组件局部状态(市场卡片 install.busy / installBusyRef、两个「从 Git URL 安装」表单的 useSingleFlight 与消息);
+// 设置面板只挂载当前页,安装进行中切到别的设置页再回来 → 进行中状态丢失、按钮可再点(第二次安装)、第一次的结果消息丢失。
+// 对齐 VSCode:安装状态在 ExtensionsWorkbenchService(视图之外),视图重建后照样显示「正在安装」。不持久化(会话内)。
+import { create } from 'zustand';
+import type { ResultMsg } from '@/lib/result-message';
+
+export type InstallOpKind = 'install' | 'update';
+
+export interface InstallOpBusy {
+  /** 操作对象(市场卡片为插件 id;Git URL 表单为槽位本身)。 */
+  readonly target: string;
+  readonly kind: InstallOpKind;
+}
+
+/** 结果消息;pluginId:安装 / 更新成功的插件(其后显示它的实时启用状态)。 */
+export interface InstallOpMsg extends ResultMsg {
+  readonly pluginId?: string;
+}
+
+export interface UpdatePrompt {
+  readonly name: string;
+  readonly installed: string;
+  readonly version: string;
+}
+
+interface InstallOpsState {
+  /** 槽位 → 进行中的操作(每个槽位同时只允许一个)。 */
+  readonly busy: ReadonlyMap<string, InstallOpBusy>;
+  /** 消息键 → 最近一次结果。 */
+  readonly msgs: ReadonlyMap<string, InstallOpMsg>;
+  /** 槽位 → 等用户决定的「覆盖并更新」确认。 */
+  readonly prompts: ReadonlyMap<string, UpdatePrompt>;
+}
+
+const EMPTY_BUSY: ReadonlyMap<string, InstallOpBusy> = new Map();
+const EMPTY_MSGS: ReadonlyMap<string, InstallOpMsg> = new Map();
+const EMPTY_PROMPTS: ReadonlyMap<string, UpdatePrompt> = new Map();
+
+export const useInstallOps = create<InstallOpsState>(() => ({
+  busy: EMPTY_BUSY,
+  msgs: EMPTY_MSGS,
+  prompts: EMPTY_PROMPTS,
+}));
+
+function withEntry<V>(map: ReadonlyMap<string, V>, key: string, value: V | null): ReadonlyMap<string, V> {
+  const next = new Map(map);
+  if (value === null) next.delete(key);
+  else next.set(key, value);
+  return next;
+}
+
+/**
+ * 在槽位上执行一次操作:槽位已有操作在途 → 直接返回 undefined、不执行(race R8:同 tick 双击 / 切页重挂后再点都挡掉);
+ * 否则同步占位,结束(含抛出)后释放。
+ */
+export async function runInstallOp<T>(slot: string, op: InstallOpBusy, task: () => Promise<T>): Promise<T | undefined> {
+  if (useInstallOps.getState().busy.has(slot)) return undefined;
+  useInstallOps.setState((s) => ({ busy: withEntry(s.busy, slot, op) }));
+  try {
+    return await task();
+  } finally {
+    useInstallOps.setState((s) => ({ busy: withEntry(s.busy, slot, null) }));
+  }
+}
+
+export function setInstallOpMsg(key: string, msg: InstallOpMsg | null): void {
+  const s = useInstallOps.getState();
+  if (msg === null && !s.msgs.has(key)) return;
+  useInstallOps.setState({ msgs: withEntry(s.msgs, key, msg) });
+}
+
+const promptResolvers = new Map<string, (confirmed: boolean) => void>();
+
+/** 弹「覆盖并更新」确认(由挂着该槽位表单的页面渲染;页面不在时等用户回来再决定),返回是否确认。 */
+export function askUpdate(slot: string, prompt: UpdatePrompt): Promise<boolean> {
+  promptResolvers.get(slot)?.(false);
+  return new Promise<boolean>((resolve) => {
+    promptResolvers.set(slot, resolve);
+    useInstallOps.setState((s) => ({ prompts: withEntry(s.prompts, slot, prompt) }));
+  });
+}
+
+export function settleUpdate(slot: string, confirmed: boolean): void {
+  const resolve = promptResolvers.get(slot);
+  promptResolvers.delete(slot);
+  useInstallOps.setState((s) => ({ prompts: withEntry(s.prompts, slot, null) }));
+  resolve?.(confirmed);
+}
+
+export function _resetInstallOpsForTest(): void {
+  promptResolvers.clear();
+  useInstallOps.setState({ busy: EMPTY_BUSY, msgs: EMPTY_MSGS, prompts: EMPTY_PROMPTS });
+}

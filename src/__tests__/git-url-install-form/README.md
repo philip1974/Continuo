@@ -24,3 +24,6 @@
 - 安装中:输入框 readOnly 且不 disabled,原先在输入框的焦点保持;再按 Enter 不重复安装(单飞)
 - 点按钮发起的安装结束后(按钮 busy 时 disabled 会丢焦点)→ 焦点回到输入框
 - 安装成功(install 返回 true)→ 清空输入
+- 忙碌态 / 单飞闸门 /「覆盖并更新」确认框按 `slot` 存在会话级 `src/plugins/install-ops-store.ts`:安装中卸载(切到别的设置页)再挂载
+  → 仍显示安装中、按钮禁用、输入框 readOnly,再提交不重复安装;等确认时卸载再挂载 → 确认框仍在,确认结果照常交回安装流程
+- 确认框(`plugins_tab.install.update_confirm_*`)由本组件渲染,两处入口共用 `runGitUrlInstall`(`src/plugins/git-url-install.ts`)

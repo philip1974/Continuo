@@ -25,7 +25,9 @@ import { useUserPluginList } from '@/plugins/use-user-plugin-list';
 import { GitUrlInstallForm } from '@/plugins/GitUrlInstallForm';
 import { MARKETPLACE_REPO_SLUG } from '../../electron/shared/marketplace-channels';
 import { ResultMessage, type ResultMsg } from '@/lib/result-message';
-import { installFromGitLocalized, repoNameFromGitUrl } from '@/plugins/install-from-git';
+import { installFromGitLocalized } from '@/plugins/install-from-git';
+import { runGitUrlInstall } from '@/plugins/git-url-install';
+import { runInstallOp, setInstallOpMsg, useInstallOps, type InstallOpKind } from '@/plugins/install-ops-store';
 
 /** 项目维护者(角标用),hard-coded. */
 const MAINTAINERS: ReadonlySet<string> = new Set(['philip1974']);
@@ -74,12 +76,15 @@ type LoadState =
   | { kind: 'ok'; entries: readonly MarketplaceEntry[] }
   | { kind: 'error'; message: string; readonly hint: 'network' | 'generic' | null };
 
-interface InstallState {
-  /** 正在装的 entry id. */
-  busy: string | null;
-  /** 安装结果消息(per entry)。a11y(A44):带严重度 → 渲染按语义选 live region。 */
-  msgs: ReadonlyMap<string, ResultMsg>;
-}
+/**
+ * 卡片安装 / 更新在 install-ops-store 的槽位:各卡片共用一个(一次只允许一个卡片操作,R8);结果消息按 cardMsgKey(插件 id)存。
+ * 放在组件外:安装 / 更新进行中切到别的设置页再回来,仍显示进行中、不能重复触发,结果消息也不丢(VSCode 安装状态在
+ * ExtensionsWorkbenchService)。
+ */
+const CARD_SLOT = 'marketplace:card';
+const cardMsgKey = (id: string): string => `marketplace:card:${id}`;
+/** 市场底部「从 Git URL 安装」的槽位。 */
+const GIT_URL_SLOT = 'git:marketplace';
 
 /** 当前已装插件 id → 实时状态(订阅 user plugin manager 的列表变化)。 */
 function useInstalledPlugins(): ReadonlyMap<string, PluginListItem> {
@@ -172,16 +177,11 @@ export function MarketplaceTab() {
   const installed = useInstalledPlugins();
   const updates = useAvailableUpdates();
   const dismissUpdate = useUpdateStore((s) => s.dismiss);
-  const [install, setInstall] = useState<InstallState>({
-    busy: null,
-    msgs: new Map(),
-  });
+  // 进行中的卡片操作与各卡片结果消息(会话级 store,见 CARD_SLOT)。
+  const cardBusy = useInstallOps((s) => s.busy.get(CARD_SLOT) ?? null);
+  const installMsgs = useInstallOps((s) => s.msgs);
   // 刚装成功但 PluginManager 还没扫到的 id(下次启动才入表):与设置页共用会话级 store,切页不丢;落地摘除在 store 层。
   const pending = usePendingInstalls((s) => s.byId);
-  // race(R8):同步 in-flight 闸门。install.busy 是 render 后异步状态,同一事件循环内双击
-  // install/update 会在 busy 生效前重入 → 双 installFromGit(主进程 lock 要等 clone+manifest
-  // 才串行,期间已双 clone)。一次只允许一个安装/更新操作,ref 同步占位。
-  const installBusyRef = useRef(false);
   const [query, setQuery] = useState('');
   const searchPlaceholderLabel = t('marketplace.search_placeholder');
   const [selectedTags, setSelectedTags] = useState<ReadonlySet<string>>(
@@ -282,46 +282,46 @@ export function MarketplaceTab() {
 
   // 卡片的「安装」与「更新」是同一流程(同步单飞 → installFromGitLocalized → 结果消息 → pending),只差
   // overwrite 标志与成功 / 失败文案 key(reject 与 ok:false 同走 *_failed_code)。返回是否成功,供调用方做后续。
-  // setInstall 函数式更新,不依赖外部 state → 引用稳定,MarketplaceCard memo 不被撑破。
+  // 状态都在 install-ops-store,不依赖组件 state → 引用稳定,MarketplaceCard memo 不被撑破;组件卸载后照常落结果。
   const runCardInstall = useCallback(
-    async (entry: MarketplaceEntry, mode: 'install' | 'update'): Promise<boolean> => {
-      // race(R8):同步单飞 —— 同 tick 双击 / install 与 update 并发在 busy state 生效前重入直接挡掉。
-      if (installBusyRef.current) return false;
-      installBusyRef.current = true;
-      setInstall((prev) => ({ ...prev, busy: entry.id }));
-      const isUpdate = mode === 'update';
-      // 更新 = 原子覆盖安装(overwrite=true)。不再「先卸载后重装」:旧实现一旦卸载成功但重装失败
-      // (网络/clone 错),插件就从磁盘消失且无回滚(审计 #2)。overwrite 在 main 端做 staging+rename
-      // swap,失败保留旧版本;且保留 _enabled / _permissions,更新后无需重新授权。
-      // entryInstallOptions:clone entry.branch(与更新检查读的 manifest 同源)+ main 校验 manifest.id。
-      // i18n(复查 P1,I1 同族):失败(含 reject)按稳定 code 经 catalog 翻译,再套本地化外壳。
-      // a11y(A85,A84 同族):不把装饰性 ✘ 拼进 message —— 失败严重度由 isError+role=alert 表达。
-      const r = await installFromGitLocalized(entryToGitUrl(entry), isUpdate, entryInstallOptions(entry));
-      const success = r.ok;
-      // 全新安装撞 EEXIST:插件已在盘上但不在本窗口列表(别的窗口刚装、plugins:installed 广播尚未登记到本窗口,或登记
-      // 没过准入;待重启记录不跨窗口)→ 如实说明已安装、重启后加载,不报「文件已存在」这类无从下手的错误。
-      const alreadyInstalled = !r.ok && r.alreadyInstalled;
-      const msg = r.ok
-        ? translate(isUpdate ? 'marketplace.update_success' : 'marketplace.install_success', {
-            name: r.data.name,
-            version: r.data.version,
-          })
-        : alreadyInstalled
-          ? translate('marketplace.install_already_installed', { name: entry.name })
-          : // 内部错误码不进用户文案(code 已随 data-code / 日志带走),只显示本地化原因。
-            translate(isUpdate ? 'marketplace.update_failed_code' : 'marketplace.install_failed_code', {
-              message: r.message,
-            });
-      installBusyRef.current = false; // race(R8):清同步闸门(与 busy:null 同步)。
-      // 已在列表(更新 / 覆盖重装)不记待重启,见 recordPendingInstall。
-      if (r.ok) recordPendingInstall(r.data);
-      setInstall((prev) => {
-        const nextMsgs = new Map(prev.msgs);
-        nextMsgs.set(entry.id, { text: msg, isError: !success && !alreadyInstalled });
-        return { busy: null, msgs: nextMsgs };
-      });
-      return success;
-    },
+    async (entry: MarketplaceEntry, mode: InstallOpKind): Promise<boolean> =>
+      // race(R8):同步单飞 —— 同 tick 双击 / install 与 update 并发 / 切页重挂后再点,在途时直接挡掉。
+      (await runInstallOp(CARD_SLOT, { target: entry.id, kind: mode }, async () => {
+        const isUpdate = mode === 'update';
+        // 更新后是否重新运行:热重载按覆盖前的启用意图(enabledIntent)重激活;禁用的更新后仍不运行 → 不说「已重新加载」
+        //(同插件页 Git 覆盖更新)。
+        const reactivates =
+          isUpdate && getUserPluginManager()?.listAll().find((p) => p.id === entry.id)?.enabledIntent === true;
+        // 更新 = 原子覆盖安装(overwrite=true)。不再「先卸载后重装」:旧实现一旦卸载成功但重装失败
+        // (网络/clone 错),插件就从磁盘消失且无回滚(审计 #2)。overwrite 在 main 端做 staging+rename
+        // swap,失败保留旧版本;且保留 _enabled / _permissions,更新后无需重新授权。
+        // entryInstallOptions:clone entry.branch(与更新检查读的 manifest 同源)+ main 校验 manifest.id。
+        // i18n(复查 P1,I1 同族):失败(含 reject)按稳定 code 经 catalog 翻译,再套本地化外壳。
+        // a11y(A85,A84 同族):不把装饰性 ✘ 拼进 message —— 失败严重度由 isError+role=alert 表达。
+        const r = await installFromGitLocalized(entryToGitUrl(entry), isUpdate, entryInstallOptions(entry));
+        // 全新安装撞 EEXIST:插件已在盘上但不在本窗口列表(别的窗口刚装、plugins:installed 广播尚未登记到本窗口,或登记
+        // 没过准入;待重启记录不跨窗口)→ 如实说明已安装、重启后加载,不报「文件已存在」这类无从下手的错误。
+        const alreadyInstalled = !r.ok && r.alreadyInstalled;
+        const msg = r.ok
+          ? translate(
+              !isUpdate
+                ? 'marketplace.install_success'
+                : reactivates
+                  ? 'marketplace.update_success'
+                  : 'plugins_tab.install.updated_not_running',
+              { name: r.data.name, version: r.data.version },
+            )
+          : alreadyInstalled
+            ? translate('marketplace.install_already_installed', { name: entry.name })
+            : // 内部错误码不进用户文案(code 已随 data-code / 日志带走),只显示本地化原因。
+              translate(isUpdate ? 'marketplace.update_failed_code' : 'marketplace.install_failed_code', {
+                message: r.message,
+              });
+        // 已在列表(更新 / 覆盖重装)不记待重启,见 recordPendingInstall。
+        if (r.ok) recordPendingInstall(r.data);
+        setInstallOpMsg(cardMsgKey(entry.id), { text: msg, isError: !r.ok && !alreadyInstalled });
+        return r.ok;
+      })) === true,
     [],
   );
 
@@ -613,9 +613,9 @@ export function MarketplaceTab() {
               installed={installed.has(entry.id) || pending.has(entry.id)}
               pendingRestart={pending.has(entry.id) && !installed.has(entry.id)}
               updateAvailable={updateByPid.get(entry.id) ?? null}
-              installing={install.busy === entry.id}
-              installDisabled={install.busy !== null && install.busy !== entry.id}
-              message={install.msgs.get(entry.id) ?? null}
+              busyKind={cardBusy?.target === entry.id ? cardBusy.kind : null}
+              installDisabled={cardBusy !== null && cardBusy.target !== entry.id}
+              message={installMsgs.get(cardMsgKey(entry.id)) ?? null}
               plugin={installed.get(entry.id)}
               rating={reviewsByPid.get(entry.id) ?? null}
               onInstall={onInstall}
@@ -640,44 +640,22 @@ function withGitUrlSection(block: ReactNode) {
 
 // 从 Git URL 安装段(对齐 demo (3) 扩展商店底部「从 GIT URL 安装」)。
 // 走 v4.5 已有的 installFromGit IPC,与 PluginsTabContent 共用同一接口;
-// 装好后插件磁盘已就位,需重启 Continuo 后 PluginManager 才扫到。成功同样记待重启(此前不记:装了市场里也有的插件后
-// 卡片仍给「安装」,点击 main 抛 EEXIST)。
+// 装好后热激活(失败则重启后加载)。成功同样记待重启(此前不记:装了市场里也有的插件后卡片仍给「安装」,点击 main 抛 EEXIST)。
+// 与插件页同一流程(runGitUrlInstall):撞上已在列表、版本不同的插件 → 确认「覆盖并更新」;同版本 → 已是最新。
+function installFromMarketplaceGitUrl(url: string): Promise<boolean> {
+  return runGitUrlInstall(GIT_URL_SLOT, url, {
+    successKey: 'marketplace.install_success',
+    failureKey: 'marketplace.install_failed_code',
+  });
+}
+
 function GitUrlInstallSection() {
   const t = useT();
-  // a11y(A43,A42 同族):结果消息带严重度 → 渲染时按语义选 live region(成功 status/失败 alert)。
-  const [msg, setMsg] = useState<ResultMsg | null>(null);
-  // 最近一次成功安装的插件 id:其后显示它的实时启用结果(PluginStateNote)。
-  const [installedId, setInstalledId] = useState<string | null>(null);
+  // a11y(A43,A42 同族):结果消息带严重度 → 渲染时按语义选 live region(成功 status/失败 alert)。会话级 store,切页不丢。
+  const msg = useInstallOps((s) => s.msgs.get(GIT_URL_SLOT) ?? null);
+  // 最近一次成功安装 / 更新的插件:其后显示它的实时启用结果(PluginStateNote)。
+  const installedId = msg?.pluginId ?? null;
   const plugins = useUserPluginList();
-
-  const install = async (url: string): Promise<boolean> => {
-    setMsg(null);
-    setInstalledId(null);
-    // 同卡片安装:失败(含 reject)按 code 本地化;不把 ✘ 拼进 alert 文本(severity 由 isError+role=alert 表达)。
-    const r = await installFromGitLocalized(url);
-    if (!r.ok) {
-      setMsg(
-        r.alreadyInstalled
-          ? {
-              // 插件名取 main 带回的仓库 manifest(EEXIST details),缺省才退回 URL 的仓库名。
-              text: translate('marketplace.install_already_installed', { name: r.existing?.name ?? repoNameFromGitUrl(url) }),
-              isError: false,
-            }
-          : { text: translate('marketplace.install_failed_code', { message: r.message }), isError: true },
-      );
-      return false;
-    }
-    setMsg({
-      text: translate('marketplace.install_success', {
-        name: r.data.name,
-        version: r.data.version,
-      }),
-      isError: false,
-    });
-    setInstalledId(r.data.id);
-    recordPendingInstall(r.data);
-    return true;
-  };
 
   return (
     <section className="mt-6 border-t border-line/30 pt-6">
@@ -688,12 +666,13 @@ function GitUrlInstallSection() {
         {t('marketplace.git_url_section_hint')}
       </p>
       <GitUrlInstallForm
+        slot={GIT_URL_SLOT}
         // a11y(A5 同族):placeholder 是 URL 示例非标签 → 用 section 标题作 aria-label。
         ariaLabel={t('marketplace.git_url_section_title')}
         placeholder="https://github.com/user/plugin-repo.git"
         installLabel={t('marketplace.install_extension')}
         installingLabel={t('marketplace.installing')}
-        install={install}
+        install={installFromMarketplaceGitUrl}
       />
       {/* a11y(A43,A42 同族):异步安装结果须 live region 主动播报。 */}
       <ResultMessage msg={msg} className="mt-2 text-xs text-fg-muted" />
@@ -740,7 +719,8 @@ interface CardProps {
   pendingRestart: boolean;
   /** 远程有比本地新的版本号(Phase 3),null 表示没更新可用. */
   updateAvailable: string | null;
-  installing: boolean;
+  /** 本卡片进行中的操作(安装 / 更新),null 表示空闲。 */
+  busyKind: InstallOpKind | null;
   installDisabled: boolean;
   message: ResultMsg | null;
   /** 已在插件列表时的实时状态(启用 / 禁用 / 失败原因)。 */
@@ -766,7 +746,7 @@ const MarketplaceCard = memo(function MarketplaceCard({
   installed,
   pendingRestart,
   updateAvailable,
-  installing,
+  busyKind,
   installDisabled,
   message,
   plugin,
@@ -775,6 +755,7 @@ const MarketplaceCard = memo(function MarketplaceCard({
   onUpdate,
 }: CardProps) {
   const t = useT();
+  const installing = busyKind !== null;
   // entry 引用在 filtered 数组中稳定,onInstall/onUpdate 已 useCallback;
   // 内部按钮的 inline arrow 不影响外层 memo 拦截(Button 自己未 memo)。
   const handleInstall = () => void onInstall(entry);
@@ -878,10 +859,10 @@ const MarketplaceCard = memo(function MarketplaceCard({
           )}
         </div>
       </div>
-      {/* a11y(A94,A51 同族):卡片安装/更新 loading 瞬时态 → 视觉隐藏 role=status 镜像「安装中」
-          (仅 installing 时输出;成功/失败结果由下方 message live region 播报)。 */}
+      {/* a11y(A94,A51 同族):卡片安装/更新 loading 瞬时态 → 视觉隐藏 role=status 按操作镜像「安装中」/「更新中」
+          (仅进行中输出,与按钮文字一致;成功/失败结果由下方 message live region 播报)。 */}
       <span style={SR_ONLY_STYLE} role="status">
-        {installing ? t('marketplace.installing') : ''}
+        {busyKind === 'update' ? t('marketplace.updating') : busyKind === 'install' ? t('marketplace.installing') : ''}
       </span>
       {/* a11y(A44,A42/A43 同族):卡片级安装/更新结果须 live region 主动播报。 */}
       <ResultMessage msg={message} className="mt-1 text-2xs text-fg-muted" />

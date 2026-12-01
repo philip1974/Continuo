@@ -3,7 +3,7 @@
 行为契约:**启动调 fetchMarketplaceIndex,loading=spinner;ok=渲染卡片列表 + 搜索框 + tag 过滤 + Git URL 安装段;
 error=显示错误 + 提示。每张卡:已安装(installed map)显「已安装」,未装显「安装」按钮 →
 coApi.plugins.installFromGit + 记入会话级待重启 store;有可用更新(updateStore)→ 显「更新」按钮 →
-mgr.uninstall + installFromGit + refreshUpdates;ratings 显示评分。**
+installFromGit(overwrite,不卸载)+ reload;ratings 显示评分。**
 
 ## 模块
 
@@ -55,6 +55,17 @@ mgr.uninstall + installFromGit + refreshUpdates;ratings 显示评分。**
   enabled「已启用」/ disabled「已禁用」/ failed 显示本地化原因(如「所需权限已被拒绝:fs」,`role=alert`,同插件页);
   Git URL 段安装成功后同样跟随所装插件的实时状态。插件页 Git 安装成功文案同改为「已安装 X vY」(行内已显示状态)。
 
+- 点「更新」→ 原子覆盖安装;成功文案按覆盖前的启用意图(`PluginListItem.enabledIntent`,热重载据它重新激活,不看瞬时 status,
+  同插件页 Git 覆盖更新):有意图 →「已更新到 {name} v{version} — 已重新加载」;无意图(禁用 / 失败且已无意图)→「已更新 {name} v{version}」
+- 进行中的隐藏 `role=status` 按操作播报:安装「安装中…」、更新「更新中…」(与按钮可访问名一致)
+
+### 进行中状态跨切页保留(install-ops-store)
+
+- 卡片安装 / 更新、底部「从 Git URL 安装」的进行中状态、同步单飞闸门与结果消息存在会话级 store
+  `src/plugins/install-ops-store.ts`(卡片共用一个槽位、消息按插件 id;Git URL 段一个槽位),不随设置页切换卸载丢失
+  (对齐 VSCode:安装状态在 ExtensionsWorkbenchService)
+- 进行中切到别的设置页再回来 → 按钮仍「安装中… / 更新中…」(`aria-busy` + `aria-disabled`),再点不重复安装;完成后结果消息显示在回来后的页面
+
 ### 卡片窄宽布局(容器查询)
 
 - 卡片根节点是尺寸容器(`@container`);卡片窄于 28rem 时头部可换行、操作按钮独占下一行(`@max-md:basis-full`),
@@ -81,3 +92,6 @@ mgr.uninstall + installFromGit + refreshUpdates;ratings 显示评分。**
 
 - 见 GitUrlInstallSection(同 PluginsTabContent 内嵌但独立 component);成功同样记入待重启 store
   (跨页共享行为见 `pending-installs-store/`)
+- 与插件页同一流程(`src/plugins/git-url-install.ts` 的 `runGitUrlInstall`):EEXIST 且该 id 已在本窗口列表 → 版本不同弹确认
+  「「{name}」已安装 v{旧},覆盖并更新到 v{新}?」,确认后 overwrite 安装并提示「已更新 …」(按启用意图决定是否「已重新加载」)、清空输入;
+  同版本提示「已是最新版本」;不在列表(其它窗口装的)才提示「已安装 — 重启后加载」(此前市场段一律提示重启后加载,无更新入口)

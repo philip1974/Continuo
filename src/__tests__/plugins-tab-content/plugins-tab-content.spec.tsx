@@ -45,6 +45,7 @@ import { ExplorerContextMenuRegistry } from '../../plugins/registries/ExplorerCo
 import { getUserPermissionStore } from '../../plugins/permissions/co-permission-store';
 import type { InvalidPluginItem, PluginListItem } from '../../plugins/PluginManager';
 import { _resetPendingInstallsForTest } from '../../plugins/pending-installs-store';
+import { _resetInstallOpsForTest } from '../../plugins/install-ops-store';
 import { useSettingsStore } from '../../plugins/settings/store';
 
 const getPerm = getUserPermissionStore as unknown as ReturnType<typeof vi.fn>;
@@ -98,6 +99,7 @@ beforeEach(() => {
   getMgr.mockReturnValue(null);
   getPerm.mockReturnValue(null);
   _resetPendingInstallsForTest(); // 待重启记录是会话级模块 store,用例间隔离
+  _resetInstallOpsForTest(); // 进行中 / 结果消息 / 待确认同为会话级 store
 });
 
 afterEach(() => {
@@ -1106,6 +1108,37 @@ describe('PluginsTabContent — Git URL 安装', () => {
       await waitFor(() => expect(container.textContent).toContain('「Acme Tools」已是最新版本 v1.1.0'));
       expect(document.querySelector('.wm-modal-content')).toBeNull();
     });
+  });
+
+  // 设置面板只挂载当前页:安装中切到别的设置页再回来,进行中状态与结果消息在会话级 store(install-ops-store)里,不丢。
+  it('安装中卸载再挂载 → 按钮仍「安装中…」、不能再次提交;完成后结果消息显示在新挂载的页面', async () => {
+    let finish!: (v: unknown) => void;
+    const installFromGit = vi.fn().mockReturnValue(new Promise((r) => (finish = r)));
+    installPluginsApi(installFromGit);
+    const first = render(<PluginsTabContent />);
+    const input = first.container.querySelector('input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'https://github.com/x/p.git' } });
+    fireEvent.click(
+      Array.from(first.container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装')!,
+    );
+    await waitFor(() => expect(installFromGit).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    const again = render(<PluginsTabContent />);
+    const btn = Array.from(again.container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装中…');
+    expect(btn).toBeDefined();
+    expect(btn!.disabled).toBe(true);
+    const input2 = again.container.querySelector('input') as HTMLInputElement;
+    fireEvent.change(input2, { target: { value: 'https://github.com/x/p.git' } });
+    await act(async () => {
+      fireEvent.keyDown(input2, { key: 'Enter' });
+    });
+    expect(installFromGit).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finish({ ok: true, data: { id: 'p', name: 'P', version: '0.1.0' } });
+    });
+    await waitFor(() => expect(again.container.textContent).toContain('已安装 P v0.1.0'));
   });
 
   // 内部错误码不进用户文案(code 已随 toast data-code / 日志带走):只显示本地化原因。

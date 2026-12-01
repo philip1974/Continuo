@@ -18,14 +18,17 @@ import { localizeThrown } from '@/lib/localize-error';
 import { localizePluginError } from '../plugin-error-text';
 import { GitUrlInstallForm } from '@/plugins/GitUrlInstallForm';
 import { useCloseWhenGone } from '@/lib/use-close-when-gone';
-import { ResultMessage, type ResultMsg } from '@/lib/result-message';
-import { installFromGitLocalized, repoNameFromGitUrl } from '@/plugins/install-from-git';
-import { clearPendingInstall, recordPendingInstall, usePendingInstalls } from '../pending-installs-store';
+import { ResultMessage } from '@/lib/result-message';
+import { runGitUrlInstall } from '@/plugins/git-url-install';
+import { setInstallOpMsg, useInstallOps, type InstallOpMsg } from '@/plugins/install-ops-store';
+import { clearPendingInstall, usePendingInstalls } from '../pending-installs-store';
 import { coApi } from '@/lib/co-api';
 import { useSettingsStore } from './store';
 
 /** 插件市场设置页签 id(core-plugins/PluginsTabPlugin 注册)。 */
 export const MARKETPLACE_SETTING_TAB_ID = 'core.marketplace';
+/** 本页「从 Git URL 安装」在 install-ops-store 的槽位(忙碌态 / 确认 / 结果消息)。 */
+const PLUGINS_TAB_GIT_SLOT = 'git:plugins-tab';
 
 interface ContributionRow {
   readonly labelKey: string;
@@ -257,7 +260,9 @@ function UserPluginsSection() {
   const invalidPlugins = useUserInvalidPluginList();
   const mgr = getUserPluginManager();
   // a11y(A42):结果消息带严重度 → 渲染时按语义选 live region(成功 status/polite,失败 alert)。
-  const [installMsg, setInstallMsg] = useState<ResultMsg | null>(null);
+  // 存在会话级 install-ops-store(本段 Git 安装槽位):安装进行中切到别的设置页,回来仍能看到结果。
+  const installMsg = useInstallOps((s) => s.msgs.get(PLUGINS_TAB_GIT_SLOT) ?? null);
+  const setInstallMsg = (msg: InstallOpMsg | null) => setInstallOpMsg(PLUGINS_TAB_GIT_SLOT, msg);
   // 已安装、待重启后才进列表的插件(按 id;连续安装多个时各占一行)。与市场共用会话级 store(切页不丢、
   // 市场装的这里也显示);落地摘除在 store 层。渲染时仍按列表过滤,兜住落地到摘除之间的一帧。
   const pendingInstalls = usePendingInstalls((s) => s.byId);
@@ -327,76 +332,12 @@ function UserPluginsSection() {
     }
   };
 
-  // 「覆盖并更新」确认(Git URL 安装撞上已在列表的插件):install 等用户决定后再继续(安装按钮保持忙碌,
-  // 确认后成功即清空输入框;关闭后焦点由 GitUrlInstallForm 还给输入框)。
-  const [updatePrompt, setUpdatePrompt] = useState<{ name: string; installed: string; version: string } | null>(null);
-  const updateDecision = useRef<((confirmed: boolean) => void) | null>(null);
-  const askUpdate = (prompt: { name: string; installed: string; version: string }) =>
-    new Promise<boolean>((resolve) => {
-      updateDecision.current = resolve;
-      setUpdatePrompt(prompt);
+  // 撞上已在列表的插件 → 确认「覆盖并更新」(确认框由 GitUrlInstallForm 按槽位渲染),流程与市场 Git URL 段共用。
+  const install = (url: string): Promise<boolean> =>
+    runGitUrlInstall(PLUGINS_TAB_GIT_SLOT, url, {
+      successKey: 'plugins_tab.install.success',
+      failureKey: 'plugins_tab.error.generic',
     });
-  const settleUpdate = (confirmed: boolean) => {
-    const resolve = updateDecision.current;
-    updateDecision.current = null;
-    setUpdatePrompt(null);
-    resolve?.(confirmed);
-  };
-
-  const install = async (url: string): Promise<boolean> => {
-    setInstallMsg(null);
-    // i18n(复查 P1):installFromGit 各错误站点的 Error.message 是硬编码中文,经 installFromGitLocalized
-    // 按稳定 code 经 catalog 翻译(reject 分支同样处理)。
-    let r = await installFromGitLocalized(url);
-    // 覆盖更新后是否会重新激活:watcher 热重载按启用意图(enabledIntent)重激活 —— 启用中、或失败但仍有启用意图的都会;
-    // 禁用的更新后仍不运行 → 文案不说「已重新加载」。
-    let reactivates = false;
-    if (!r.ok && r.alreadyInstalled && r.existing) {
-      // 已在盘上:main 带回仓库 manifest。该 id 已在本窗口列表(读 manager 最新列表)→ 对齐 VSCode「再次安装 = 覆盖 / 更新」:
-      // 同版本提示已是最新;否则确认后覆盖安装(watcher 热重载,新增权限照常走授权确认)。不在列表(其它窗口装的)→ 下面的原提示。
-      const existing = r.existing;
-      const listed = (mgr?.listAll() ?? plugins).find((p) => p.id === existing.id);
-      if (listed) {
-        if (listed.manifest.version === existing.version) {
-          setInstallMsg({ text: t('plugins_tab.install.up_to_date', { name: existing.name, version: existing.version }), isError: false });
-          return false;
-        }
-        if (!(await askUpdate({ name: existing.name, installed: listed.manifest.version, version: existing.version }))) {
-          return false;
-        }
-        reactivates = listed.enabledIntent === true;
-        r = await installFromGitLocalized(url, true);
-      }
-    }
-    if (!r.ok) {
-      setInstallMsg(
-        r.alreadyInstalled
-          ? {
-              text: t('marketplace.install_already_installed', { name: r.existing?.name ?? repoNameFromGitUrl(url) }),
-              isError: false,
-            }
-          : // 内部错误码不进用户文案(code 已随 data-code / 日志带走),只显示本地化原因。
-            { text: t('plugins_tab.error.generic', { message: r.message }), isError: true },
-      );
-      return false;
-    }
-    // 已在列表(覆盖重装)→ watcher 热重载即生效、不记待重启;全新安装记待重启行,adoptInstalled 热激活落地即摘除。
-    // 文案按此区分(判定读 manager 最新列表,见 recordPendingInstall)。
-    const alreadyListed = !recordPendingInstall(r.data);
-    const key = !alreadyListed
-      ? 'plugins_tab.install.success'
-      : reactivates
-        ? 'plugins_tab.install.updated'
-        : 'plugins_tab.install.updated_not_running';
-    setInstallMsg({
-      text: t(key, {
-        name: r.data.name,
-        version: r.data.version,
-      }),
-      isError: false,
-    });
-    return true;
-  };
 
   // a11y(A47,A46 同族):生命周期操作(reload/disable/enable/retry)失败此前只 console.warn,
   // 用户看似无响应。统一把失败经 installMsg live region(A42:role=alert)反馈,带 code 本地化。
@@ -450,6 +391,7 @@ function UserPluginsSection() {
         </div>
         <div className="mt-1 text-xs text-fg-muted">{t('plugins_tab.section.install_warning')}</div>
         <GitUrlInstallForm
+          slot={PLUGINS_TAB_GIT_SLOT}
           // a11y(A5 同族):placeholder 是 URL 示例(格式提示)非标签 → 用 section 标题作
           // aria-label,给屏幕阅读器「从 Git URL 安装」的可访问名。
           ariaLabel={t('plugins_tab.section.install_from_git')}
@@ -677,22 +619,6 @@ function UserPluginsSection() {
         destructive
         onConfirm={onConfirmUninstall}
         onCancel={() => setUninstallTarget(null)}
-      />
-      <ConfirmDialog
-        open={updatePrompt !== null}
-        title={t('plugins_tab.install.update_confirm_title')}
-        description={
-          updatePrompt
-            ? t('plugins_tab.install.update_confirm_body', {
-                name: updatePrompt.name,
-                installed: updatePrompt.installed,
-                version: updatePrompt.version,
-              })
-            : null
-        }
-        confirmLabel={t('plugins_tab.install.update_confirm')}
-        onConfirm={() => settleUpdate(true)}
-        onCancel={() => settleUpdate(false)}
       />
       {permStore && (
         <PermissionEditorModal

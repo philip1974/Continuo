@@ -33,6 +33,7 @@ import { fetchMarketplaceIndex } from '../../marketplace/fetcher';
 import { useUpdateStore } from '../../marketplace/update-store';
 import { useReviewsStore } from '../../marketplace/reviews-store';
 import { _resetPendingInstallsForTest } from '../../plugins/pending-installs-store';
+import { _resetInstallOpsForTest } from '../../plugins/install-ops-store';
 import { coApp } from '../../plugins/co-app';
 import { CommandRegistry } from '../../plugins/registries/CommandRegistry';
 import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store';
@@ -42,6 +43,7 @@ import type { SettingItemSpec } from '../../plugins/registries/SettingItemRegist
 beforeEach(() => {
   _resetLmApiForTest();
   _resetPendingInstallsForTest();
+  _resetInstallOpsForTest();
   getMgr.mockReset();
   useSettingsValuesStore.setState({ values: {} });
   useKeybindingsStore.setState({ overrides: {} });

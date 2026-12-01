@@ -42,6 +42,7 @@ import { fetchMarketplaceIndex, fetchPluginManifest } from '../../marketplace/fe
 import { useUpdateStore, type AvailableUpdate } from '../../marketplace/update-store';
 import { useReviewsStore } from '../../marketplace/reviews-store';
 import { _resetPendingInstallsForTest } from '../../plugins/pending-installs-store';
+import { _resetInstallOpsForTest } from '../../plugins/install-ops-store';
 import type { PluginAggregateRating, Review } from '../../marketplace/reviews-types';
 import type { MarketplaceEntry } from '../../marketplace/types';
 
@@ -79,6 +80,7 @@ beforeEach(() => {
   fetchManifestMock.mockResolvedValue({ id: '_', name: '_', version: '0.0.0' });
   getMgr.mockReset();
   _resetPendingInstallsForTest(); // 待重启记录是会话级模块 store,用例间隔离
+  _resetInstallOpsForTest(); // 进行中 / 结果消息 / 待确认同为会话级 store
   // 挂载时 MarketplaceTab 会 refresh 可用更新(见 marketplace-reviews-lazy-fetch);这里各用例直接设定 remoteVersions,
   // refresh 置为 no-op 以免按 mock 的远端清单覆盖用例设定。
   useUpdateStore.setState({
@@ -1071,7 +1073,7 @@ describe('MarketplaceTab — 更新按钮', () => {
     const uninstall = vi.fn().mockResolvedValue(undefined);
     getMgr.mockReturnValue({
       listAll: () => [
-        { id: 'a', manifest: { id: 'a', name: 'A', version: '1.0.0' } },
+        { id: 'a', status: 'enabled', enabledIntent: true, manifest: { id: 'a', name: 'A', version: '1.0.0' } },
       ],
       uninstall,
       reload: vi.fn().mockResolvedValue(undefined),
@@ -1121,7 +1123,7 @@ describe('MarketplaceTab — 更新按钮', () => {
       notifyUserPluginListChanged();
     });
     getMgr.mockReturnValue({
-      listAll: () => [{ id: 'a', manifest: localManifest }],
+      listAll: () => [{ id: 'a', status: 'enabled', enabledIntent: true, manifest: localManifest }],
       reload,
     });
     useUpdateStore.setState({ remoteVersions: new Map([['a', '2.0.0']]) });
@@ -1142,6 +1144,134 @@ describe('MarketplaceTab — 更新按钮', () => {
       expect(container.textContent).toContain('更新到 A v2.0.0');
     });
     expect(container.textContent).not.toContain('更新到 v2.0.0');
+  });
+
+  function updateFixture(item: Record<string, unknown>, installFromGit: ReturnType<typeof vi.fn>): void {
+    installApi(installFromGit);
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'A' })]);
+    getMgr.mockReturnValue({
+      listAll: () => [{ id: 'a', manifest: { id: 'a', name: 'A', version: '1.0.0' }, ...item }],
+      reload: vi.fn().mockResolvedValue(undefined),
+    });
+    useUpdateStore.setState({ remoteVersions: new Map([['a', '2.0.0']]) });
+  }
+  const updateButton = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      (b.getAttribute('aria-label') ?? '').endsWith('— A'),
+    );
+
+  // 同插件页 Git 覆盖更新(720ecda4):热重载按覆盖前的启用意图重激活,不看瞬时 status;禁用的更新后不运行 → 不说「已重新加载」。
+  it.each([
+    ['enabled', true, true],
+    ['failed', true, true],
+    ['failed', false, false],
+    ['disabled', false, false],
+  ] as const)('更新已在列表、状态 %s、启用意图 %s 的插件 →「已重新加载」= %s', async (status, intent, reloaded) => {
+    updateFixture(
+      { status, ...(intent ? { enabledIntent: true } : {}) },
+      vi.fn().mockResolvedValue({ ok: true, data: { id: 'a', name: 'A', version: '2.0.0' } }),
+    );
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('更新到 v2.0.0'));
+    fireEvent.click(updateButton(container)!);
+    const resultMsg = () =>
+      Array.from(container.querySelectorAll('[role=status]')).map((s) => s.textContent ?? '').find((s) => s.includes('A v2.0.0'));
+    await waitFor(() => expect(resultMsg()).toBeDefined());
+    const msg = resultMsg();
+    expect(msg!.includes('已重新加载')).toBe(reloaded);
+    if (!reloaded) expect(msg).toBe('已更新 A v2.0.0');
+  });
+
+  // a11y:更新进行中隐藏 live region 播报「更新中」(与按钮可访问名一致),不说「安装中」。
+  it('a11y · 卡片更新进行中 → role=status 播报「更新中」而非「安装中」', async () => {
+    updateFixture({ status: 'enabled', enabledIntent: true }, vi.fn().mockReturnValue(new Promise(() => {})));
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('更新到 v2.0.0'));
+    fireEvent.click(updateButton(container)!);
+    await waitFor(() => expect(updateButton(container)!.getAttribute('aria-busy')).toBe('true'));
+    const statuses = Array.from(container.querySelectorAll('[role=status]')).map((s) => s.textContent ?? '');
+    expect(statuses).toContain('更新中…');
+    expect(statuses.some((s) => s.includes('安装中'))).toBe(false);
+  });
+
+  // 设置面板只挂载当前页:更新进行中切到别的设置页(MarketplaceTab 卸载)再回来,进行中状态、单飞闸门与结果消息都还在
+  //(此前是组件局部状态:回来后按钮可再点 → 第二次 overwrite 安装,第一次的结果消息丢失)。
+  it('更新进行中卸载再挂载 → 仍显示更新中、再点不重复安装;完成后结果消息显示在新挂载的页面', async () => {
+    let finish!: (v: unknown) => void;
+    const installFromGit = vi.fn().mockReturnValue(new Promise((r) => (finish = r)));
+    updateFixture({ status: 'enabled', enabledIntent: true }, installFromGit);
+    const first = render(<MarketplaceTab />);
+    await waitFor(() => expect(first.container.textContent).toContain('更新到 v2.0.0'));
+    fireEvent.click(updateButton(first.container)!);
+    await waitFor(() => expect(installFromGit).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    const again = render(<MarketplaceTab />);
+    await waitFor(() => expect(updateButton(again.container)).toBeDefined());
+    const btn = updateButton(again.container)!;
+    expect(btn.textContent).toBe('更新中…');
+    expect(btn.getAttribute('aria-busy')).toBe('true');
+    expect(btn.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => {
+      btn.click();
+    });
+    expect(installFromGit).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finish({ ok: true, data: { id: 'a', name: 'A', version: '2.0.0' } });
+    });
+    await waitFor(() => expect(again.container.textContent).toContain('更新到 A v2.0.0 — 已重新加载'));
+  });
+});
+
+describe('MarketplaceTab — Git URL 段装已在列表的插件(同插件页流程)', () => {
+  const EEXIST = { ok: false, code: 'EEXIST', message: 'exists', details: { id: 'acme.tools', name: 'Acme Tools', version: '1.1.0' } };
+  const URL = 'https://github.com/x/acme-tools.git';
+  const listed = (version: string) => ({
+    id: 'acme.tools',
+    status: 'enabled',
+    enabledIntent: true,
+    manifest: { id: 'acme.tools', name: 'Acme Tools', version },
+  });
+  async function submit(container: HTMLElement): Promise<HTMLInputElement> {
+    await waitFor(() => expect(container.textContent).toContain('从 Git URL 安装'));
+    const input = container.querySelector('input[placeholder^="https"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: URL } });
+    fireEvent.click(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装插件')!,
+    );
+    return input;
+  }
+  const dialogButton = (text: string) =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button')).find((b) => b.textContent === text);
+
+  it('版本不同 → 确认「覆盖并更新」;确认后 overwrite 安装并提示已更新,输入框清空', async () => {
+    getMgr.mockReturnValue({ listAll: () => [listed('1.0.0')] });
+    const installFromGit = vi
+      .fn()
+      .mockResolvedValueOnce(EEXIST)
+      .mockResolvedValueOnce({ ok: true, data: { id: 'acme.tools', name: 'Acme Tools', version: '1.1.0' } });
+    installApi(installFromGit);
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a' })]);
+    const { container } = render(<MarketplaceTab />);
+    const input = await submit(container);
+    await waitFor(() => expect(dialogButton('覆盖并更新')).toBeDefined());
+    expect(document.querySelector('.wm-modal-content')!.textContent).toContain('「Acme Tools」已安装 v1.0.0');
+    expect(container.textContent).not.toContain('若尚未出现在插件列表中');
+    fireEvent.click(dialogButton('覆盖并更新')!);
+    await waitFor(() => expect(installFromGit).toHaveBeenLastCalledWith(URL, true));
+    await waitFor(() => expect(container.textContent).toContain('已更新 Acme Tools v1.1.0 — 已重新加载'));
+    expect(input.value).toBe('');
+  });
+
+  it('同版本 → 提示已是最新,不弹确认', async () => {
+    getMgr.mockReturnValue({ listAll: () => [listed('1.1.0')] });
+    installApi(vi.fn().mockResolvedValue(EEXIST));
+    fetchIndexMock.mockResolvedValue([entry({ id: 'a' })]);
+    const { container } = render(<MarketplaceTab />);
+    await submit(container);
+    await waitFor(() => expect(container.textContent).toContain('「Acme Tools」已是最新版本 v1.1.0'));
+    expect(document.querySelector('.wm-modal-content')).toBeNull();
   });
 });
 

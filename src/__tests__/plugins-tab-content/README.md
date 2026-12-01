@@ -55,6 +55,8 @@
   - 已在列表且同版本 → 提示「「{name}」已是最新版本 v{版本}」(非错误,不弹确认)
   - 不在列表(其它窗口装的)→「{插件名} 已安装 — 若尚未出现在插件列表中…重启后加载」(用插件名而非仓库名)
 - 抛 → installMsg=「✘ ${err}」
+- 流程与市场底部 Git URL 段共用 `runGitUrlInstall`(`src/plugins/git-url-install.ts`);进行中状态、确认框与 installMsg 存在会话级
+  `src/plugins/install-ops-store.ts`(本段槽位):安装中切到别的设置页再回来 → 按钮仍「安装中…」、不能再次提交,完成后结果显示在回来后的页面
 
 ### 操作按钮
 

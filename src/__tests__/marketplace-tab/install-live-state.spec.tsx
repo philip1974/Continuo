@@ -22,6 +22,7 @@ import { MarketplaceTab } from '../../marketplace/MarketplaceTab';
 import { fetchMarketplaceIndex } from '../../marketplace/fetcher';
 import { useUpdateStore } from '../../marketplace/update-store';
 import { _resetPendingInstallsForTest } from '../../plugins/pending-installs-store';
+import { _resetInstallOpsForTest } from '../../plugins/install-ops-store';
 
 const fetchIndexMock = fetchMarketplaceIndex as unknown as ReturnType<typeof vi.fn>;
 
@@ -51,6 +52,7 @@ function setList(list: unknown[]): void {
 beforeEach(() => {
   _resetLmApiForTest();
   _resetPendingInstallsForTest();
+  _resetInstallOpsForTest();
   state.list = [];
   notifyUserPluginListChanged();
   useUpdateStore.setState({ remoteVersions: new Map(), dismissed: new Map(), refresh: async () => ({ ok: true, failed: 0 }) });
