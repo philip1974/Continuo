@@ -12,6 +12,20 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
 
 0. 只处理最外层路径:父目录与其子项同批时剔除子项(`outermostPaths`,见 `explorer-transfer-integrity/`)。
 1. 目标名:整批只探测一次目标目录(`makeUniqueDestPicker(destDir)`),逐项 `pickDest(basename)`。
+   **copy** 与已有项同名 → 自动改名 `a copy.ts`(VSCode 复制 / 粘贴副本同)。
+1a. **move 不自动改名**(第一百零六轮 B 组:此前拖动 / 剪切粘贴到有同名项的目录悄悄得到 `a copy.ts`,移动确认框却写「将 a.ts 移到 src」)。
+   对齐 VSCode `explorerViewer.doHandleExplorerDropOnMove`(FILE_MOVE_CONFLICT → `getMultipleFilesOverwriteConfirm` → 替换 = `overwrite: true` 重做 / 取消):
+   - 与目标目录已有项同名(picker 判定,`sameNameKey` 大小写 + NFC 折叠)→ 整批定名后、任何写盘前 `confirmOverwrite(names, false)` **一次**列出全部冲突名
+     (与外部文件拖入同一个三语确认框,不提供「跳过」);在「会顶掉未保存编辑器」确认(`explorer-move-over-unsaved/`)之前。
+   - `replace` → 逐项:被替换的目标先 `fs.trash`(进废纸篓,可找回;VSCode 覆盖移动是永久删除),再按**原名** `fs.move`;
+     进废纸篓失败(该卷无废纸篓等)→ `onItemFailed` 并中止其余项,**不改为永久删除**;目标已不存在(`FS_NOT_FOUND`)照常移动。
+   - `cancel` → 整批不动(不进废纸篓、不移动、不刷新、不问未保存)。
+   - 同批前面已有同名源要移入 → 后者仍取不重名名字(不顶掉同批刚移入的,不为它提问)。
+   - 同名的目标正是源的上级(`/r/A/A` 移到 `/r`)→ 不提供替换(源会随它进废纸篓;VSCode 同样拒绝「文件会替换包含它的文件夹」),
+     按原名交给 `fs.move`,由其报已存在。
+   - 撤销(`file-undo.ts` `runMoves`)只把移入项移回原处,被替换的原项留在废纸篓(VSCode `RenameOperation` 撤销同样只做反向移动,被覆盖内容不恢复)。
+   - 刻意差异:VSCode 剪切粘贴遇同名(默认 `incrementalNaming: simple`,`allowOverwrite` 不带 `overwrite`)直接报「已存在」错误;这里与拖动一致问是否替换。
+     VSCode 新版对同名文件夹另有「合并」选项,未移植(只修缺陷)。
 2. 逐项顺序执行;某项 `ok:false` → `onItemFailed(src, code, message)` 后**中止其余项**。
 3. move 成功一项 → `onMoved(src, dest)`(调用方做「路径已移走」清理:editor tab / 展开集合 / 剪贴板,
    见 `explorer-expanded-state/path-gone-cleanup.spec.ts`)。部分成功也只对已移走项调,未移项留给调用方重试。

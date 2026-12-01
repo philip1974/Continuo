@@ -490,7 +490,7 @@ export function FolderTree({ root }: { root: string }) {
   const [moveDontAsk, setMoveDontAsk] = useState(false);
   const [overwriteConfirm, setOverwriteConfirm] = useState<OverwriteConfirmState | null>(null);
   const overwriteResolveRef = useRef<((choice: OverwriteChoice) => void) | null>(null);
-  // 外部 drop 同名询问:dropForeignFilesInto await 这个 Promise。又来一次 drop(上一框未答)→ 上一批按取消;卸载同。
+  // 外部 drop / 树内移动同名询问:dropForeignFilesInto / transferEntriesInto await 这个 Promise。又来一次(上一框未答)→ 上一批按取消;卸载同。
   const confirmOverwrite = useCallback<ConfirmOverwrite>(
     (names, canSkip) =>
       new Promise<OverwriteChoice>((resolve) => {
@@ -849,6 +849,8 @@ export function FolderTree({ root }: { root: string }) {
             notifyThrownError(err);
           },
           confirmMoveOverUnsaved,
+          // 移动遇同名(拖动 / 剪切粘贴):与外部文件拖入同一个替换确认框(VSCode doHandleExplorerDropOnMove)。
+          confirmOverwrite,
         },
       );
       return trackBusy(runSerialPerKey(transferChains, destDir, transfer)).then(() => {
@@ -860,7 +862,7 @@ export function FolderTree({ root }: { root: string }) {
         return kind === 'move' ? moved : copiedPairs;
       });
     },
-    [makeUniqueDestPicker, onPathMoved, refreshParent, root, trackBusy, transferChains, confirmMoveOverUnsaved],
+    [makeUniqueDestPicker, onPathMoved, refreshParent, root, trackBusy, transferChains, confirmMoveOverUnsaved, confirmOverwrite],
   );
   // 外部拖入写成的新文件入撤销栈(无法重做:内容未保留;选「替换」时 dropForeignFilesInto 不回报)。
   const recordDropped = useCallback(
@@ -2050,7 +2052,7 @@ export function FolderTree({ root }: { root: string }) {
     );
   };
 
-  // 外部 drop 同名确认框(VSCode getMultipleFilesOverwriteConfirm):替换 / 跳过同名文件(还有其它项时)/ 取消。
+  // 外部 drop / 树内移动同名确认框(VSCode getMultipleFilesOverwriteConfirm):替换 / 跳过同名文件(外部 drop 还有其它项时)/ 取消。
   const settleOverwrite = (choice: OverwriteChoice) => {
     const resolve = overwriteResolveRef.current;
     overwriteResolveRef.current = null;
