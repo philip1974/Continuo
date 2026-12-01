@@ -40,6 +40,14 @@ Explorer 普通单击打开已有文件时焦点留在树里(单击预览),不�
 - 焦点在文件行按 Enter → 打开成功后焦点进编辑器(VSCode Windows/Linux 键位 `explorer.openAndPassFocus`);
   打开失败不请求聚焦
 
+### 点 Markdown 文件链接(`markdown-link-focus.spec.ts`)
+
+VSCode 编辑器内 ⌘ / Ctrl+点击链接经 `openDocumentLink` 打开,焦点进目标编辑器。编辑 / 预览 / 源码三种模式共用
+`followMarkdownFileLink`(`src/panels/Editor/markdown-link-follow.ts`):
+
+- 打开成功(不带 `#片段`、带片段但找不到标题、非 UTF-8 选定编码后打开)→ 焦点进新编辑器;带片段且定位成功时 reveal 同样聚焦
+- 打开失败(弹提示)/ 目标是文件夹(资源管理器中显示)/ 指向当前文档本身且不带片段 → 不请求聚焦
+
 ## 端到端
 
 - `tests/e2e/quick-open-focus-editor.spec.ts`:Quick Open 打开文件后直接键入,文字进入编辑器

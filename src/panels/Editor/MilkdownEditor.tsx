@@ -369,6 +369,21 @@ interface MarkdownPositionHandle {
 }
 
 /** 编辑器视图就绪(Crepe 异步创建完成)时回调,带聚焦与定位句柄,以及取 ProseMirror 视图(查找用;已拆除 → null)。 */
+/**
+ * 链接的原地址(DOM href 被清空时用):正文里的 <a> → 所在位置的 link mark 的 href;链接气泡里显示的地址(.link-display)
+ * → 它的文字(= mark 原地址,同「复制链接」)。取不到 → null。
+ */
+function sourceLinkHref(a: Element, view: EditorView | null): string | null {
+  if (a.classList.contains('link-display')) return a.textContent || null;
+  if (!view?.dom.contains(a)) return null;
+  try {
+    const href = view.state.doc.nodeAt(view.posAtDOM(a, 0))?.marks.find((m) => m.type.name === 'link')?.attrs.href;
+    return typeof href === 'string' && href !== '' ? href : null;
+  } catch {
+    return null; // 不在文档内容里(nodeView 内部等)
+  }
+}
+
 type OnEditorReady = (focus: () => void, position: MarkdownPositionHandle, getView: () => EditorView | null) => void;
 
 /** 切换界面语言重挂前记下的编辑状态(选区按 ProseMirror 位置;同一份内容重建的文档结构相同)。 */
@@ -1219,8 +1234,11 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
   // 交给 onLinkClick。
   const activateLink = useCallback(
     (a: Element | null, e: React.SyntheticEvent): void => {
-      // SVG <a> 的地址在 xlink:href 上
-      const href = a?.getAttribute('href') ?? a?.getAttribute('xlink:href');
+      if (!a) return;
+      // SVG <a> 的地址在 xlink:href 上。DOM href 为空:危险 scheme(javascript: / data: / vbscript: / file:)的 href 在渲染时
+      // 被清空(scripts/vite-milkdown-link-href.ts)→ 取链接原地址交给 onLinkClick,由 resolveLink 拒绝并提示原因(同源码模式),
+      // 而不是毫无反应;绝不导航(默认行为照样吞掉)。
+      const href = a.getAttribute('href') || a.getAttribute('xlink:href') || sourceLinkHref(a, getViewRef.current());
       if (!href) return;
       e.preventDefault();
       e.stopPropagation();

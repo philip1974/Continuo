@@ -134,6 +134,68 @@ test('编辑模式键入 `![pic](./img/q.png)` → 转成图片并加载;保存�
   }).toPass({ timeout: 5_000 });
 });
 
+// 回归:Tailwind preflight 的 img { display: block } 让徽章行上下堆叠、正文行内图标截断句子;选中图片(选中类在外层 span 上)无可见标记。
+test('Markdown 图片行内显示(徽章同一行、正文图标不断句,独占一段的大图不超宽);选中图片有主色外框(高对比画在外侧)', async ({
+  window,
+  workspaceRoot,
+}) => {
+  writeFileSync(path.join(workspaceRoot, 'b.png'), makePng(40, 16));
+  writeFileSync(path.join(workspaceRoot, 'big.png'), makePng(3000, 20));
+  writeFileSync(
+    path.join(workspaceRoot, 'badges.md'),
+    '# Badges\n\n![b1](b.png) ![b2](b.png) ![b3](b.png)\n\nText with icon ![i](b.png) inline here.\n\n![big](big.png)\n',
+  );
+  await openWorkspaceFile(window, ['badges.md']);
+  const pm = window.locator('main .milkdown .ProseMirror');
+  const box = (alt: string) => pm.locator(`.co-md-image img[alt="${alt}"]`).evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+  for (const mode of [EDITOR_MODE_PREVIEW, EDITOR_MODE_EDIT]) {
+    await editorModeButton(window, mode).click();
+    for (const alt of ['b1', 'b2', 'b3', 'i', 'big']) {
+      await expect(pm.locator(`.co-md-image img[alt="${alt}"]`)).toHaveAttribute('src', /^data:image\/png/, { timeout: 10_000 });
+    }
+    const [b1, b2, b3] = [await box('b1'), await box('b2'), await box('b3')];
+    expect(b2.top).toBe(b1.top);
+    expect(b3.top).toBe(b1.top);
+    expect(b2.left).toBeGreaterThan(b1.right - 1);
+    // 行内图标与前后文字在同一行:前后两段文字与图标的矩形纵向有公共区间
+    const para = pm.locator('p', { hasText: 'Text with icon' });
+    const band = await para.evaluate((p) => {
+      const rects = [...p.childNodes].flatMap((n) => {
+        if (n.nodeType === Node.TEXT_NODE) {
+          const r = p.ownerDocument.createRange();
+          r.selectNodeContents(n);
+          return [...r.getClientRects()];
+        }
+        const img = (n as Element).querySelector?.('img');
+        return img ? [img.getBoundingClientRect()] : [];
+      });
+      return { count: rects.length, top: Math.max(...rects.map((r) => r.top)), bottom: Math.min(...rects.map((r) => r.bottom)) };
+    });
+    expect(band.count).toBe(3);
+    expect(band.top).toBeLessThan(band.bottom);
+    expect(await pm.locator('.co-md-image img[alt="i"]').evaluate((el) => getComputedStyle(el).display)).toBe('inline');
+    // 独占一段的宽图:不超出正文宽度
+    const big = await box('big');
+    const pmBox = await pm.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+    expect(big.width).toBeLessThanOrEqual(pmBox.width);
+    expect(big.width).toBeLessThan(3000);
+  }
+
+  // 编辑模式点击图片 → 节点选中:图片画 2px 主色外框,外层 span 无底色
+  const b2 = pm.locator('.co-md-image img[alt="b2"]');
+  await b2.click();
+  await expect(pm.locator('.co-md-image.ProseMirror-selectednode img[alt="b2"]')).toHaveCount(1);
+  const sel = () =>
+    b2.evaluate((img) => {
+      const s = getComputedStyle(img);
+      return { style: s.outlineStyle, width: s.outlineWidth, offset: s.outlineOffset, span: getComputedStyle(img.parentElement!).backgroundColor };
+    });
+  expect(await sel()).toEqual({ style: 'solid', width: '2px', offset: '0px', span: 'rgba(0, 0, 0, 0)' });
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('general.theme', 'hcDark'));
+  await expect.poll(() => window.evaluate(() => document.documentElement.classList.contains('hc-black'))).toBe(true);
+  await expect.poll(sel).toMatchObject({ style: 'solid', width: '2px', offset: '2px' });
+});
+
 test('工作区外的 md(经链接打开):同目录图片显示;目录外图片仍不加载', async ({ window, workspaceRoot }) => {
   const outside = mkdtempSync(path.join(tmpdir(), 'continuo-e2e-outdoc-'));
   const other = mkdtempSync(path.join(tmpdir(), 'continuo-e2e-other-'));

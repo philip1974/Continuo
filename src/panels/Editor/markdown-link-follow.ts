@@ -19,6 +19,7 @@ import type { FileOpResult, OpenFileResult } from './editor-file-actions';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { revealInExplorerView } from '@/panels/Explorer/explorer-commands';
 import { basenameForChrome } from '@/lib/path-label';
+import { focusActiveEditor } from './editor-focus-registry';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
@@ -79,12 +80,16 @@ export function followMarkdownFileLink(
     const { path, result } = opened;
     // 链接与已开标签只差大小写(macOS)→ 打开的是那个标签:片段按它的路径找
     let openedPath = openedPathOf(result, path);
+    // 打开成功 → 焦点进新编辑器(VSCode openDocumentLink 打开链接目标不保留原焦点;否则点链接所在的旧编辑器随 tab 切换卸载,
+    // 焦点掉到 body)。带片段且定位成功时 reveal 同样聚焦,重复请求无害。BDD: src/__tests__/editor-focus-on-open/
     const ok = await openFileOrNotify(() => Promise.resolve(result), basenameForChrome(path), undefined, (encoding) =>
       openFile(path, { encoding }).then((r) => {
         openedPath = openedPathOf(r, path);
+        if (r.ok) focusActiveEditor();
         return r;
       }),
     );
+    if (ok) focusActiveEditor();
     return ok ? openedPath : null;
   });
 }

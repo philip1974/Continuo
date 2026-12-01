@@ -28,7 +28,8 @@ const isMac = process.platform === 'darwin';
 const BACK = isMac ? 'Control+Minus' : 'Alt+ArrowLeft';
 const MOD = isMac ? 'Meta' : 'Control';
 
-const DOC = '[dir](../notes/archive) · [note](../notes/note-001#second) · [root](/notes/note-002.md)\n\nbody\n';
+const DOC =
+  '[dir](../notes/archive) · [note](../notes/note-001#second) · [root](/notes/note-002.md)\n\nbody [js](javascript:alert(1)) [file](file:///etc/hosts)\n';
 const NOTE1 = ['# Note 1', '', ...Array.from({ length: 120 }, (_, i) => `filler ${i + 1}\n`), '## Second', '', 'second body', ''].join('\n');
 
 async function launch(): Promise<Page> {
@@ -118,5 +119,44 @@ for (const mode of ['edit', 'preview', 'source'] as const) {
     await click('root', '/notes/note-002');
     await expect(header(win)).toContainText('note-002.md', { timeout: 10_000 });
     await expect(win.locator('.toast[data-level="error"]')).toHaveCount(0);
+    // 不带片段的链接打开后焦点在新编辑器里(VSCode openDocumentLink;回归:焦点掉到 body)。BDD: src/__tests__/editor-focus-on-open/
+    await expect
+      .poll(() =>
+        win.evaluate(() => {
+          const a = document.activeElement as HTMLElement | null;
+          return a?.matches('main .ProseMirror, main .cm-content') ? a.innerText.slice(0, 12) : `<${a?.tagName ?? 'null'}>`;
+        }),
+      )
+      .toContain('Note 2');
+  });
+}
+
+// 编辑 / 预览模式点 javascript: / file: 链接:DOM href 被清空,仍给出与源码模式相同的「出于安全原因未打开」提示;不导航、不外部打开。
+// BDD: src/__tests__/editor-external-link-feedback/
+const BLOCKED_TOAST = /(出于安全原因未打开此链接|this link was not opened|링크를 열지 않았습니다)/;
+for (const mode of ['edit', 'preview'] as const) {
+  test(`${mode}:点 javascript: / file: 链接提示已阻止,不导航`, async () => {
+    test.setTimeout(90_000);
+    const win = await launch();
+    const app = apps.at(-1)!;
+    await app.evaluate(({ shell }) => {
+      const g = globalThis as unknown as { __opened: string[] };
+      g.__opened = [];
+      shell.openExternal = (async (u: string) => {
+        g.__opened.push(String(u));
+      }) as typeof shell.openExternal;
+    });
+    await editorModeButton(win, mode === 'edit' ? EDITOR_MODE_EDIT : EDITOR_MODE_PREVIEW).click();
+    const url = win.url();
+    for (const [text, scheme] of [['js', 'javascript'], ['file', 'file']] as const) {
+      const a = win.locator('main .milkdown a', { hasText: new RegExp(`^${text}$`) });
+      await expect(a).toBeVisible({ timeout: 10_000 });
+      await expect(a).toHaveAttribute('href', '');
+      await a.click(mode === 'edit' ? { modifiers: ['ControlOrMeta'] } : {});
+      await expect(win.locator('.toast', { hasText: BLOCKED_TOAST }).filter({ hasText: scheme })).toBeVisible({ timeout: 10_000 });
+    }
+    expect(win.url()).toBe(url);
+    expect(await app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened)).toEqual([]);
+    await expect(header(win)).toContainText('doc.md');
   });
 }

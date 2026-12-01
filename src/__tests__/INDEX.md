@@ -689,8 +689,9 @@
 
 - [`external-append-cursor.spec.tsx`](./editor-external-append-cursor/external-append-cursor.spec.tsx)
 
-## [editor-external-link-feedback](./editor-external-link-feedback/)
+## [editor-external-link-feedback](./editor-external-link-feedback/README.md)
 
+- [`blocked-scheme-milkdown.spec.tsx`](./editor-external-link-feedback/blocked-scheme-milkdown.spec.tsx)
 - [`external-link-feedback.spec.tsx`](./editor-external-link-feedback/external-link-feedback.spec.tsx)
 
 ## [编辑器查找面板随界面语言(对齐 VSCode 查找控件)](./editor-find-i18n/README.md)
@@ -715,6 +716,7 @@
 ## [打开文件后焦点进编辑器(VSCode 对齐)](./editor-focus-on-open/README.md)
 
 - [`editor-focus-registry.spec.ts`](./editor-focus-on-open/editor-focus-registry.spec.ts)
+- [`markdown-link-focus.spec.ts`](./editor-focus-on-open/markdown-link-focus.spec.ts)
 - [`quick-open-focus.spec.tsx`](./editor-focus-on-open/quick-open-focus.spec.tsx)
 
 ## [TS / JS 转到定义(F12 / ⌘ 单击 / ⌘ 悬停),接真实 TypeScript 语言服务](./editor-go-to-definition/README.md)
@@ -763,6 +765,7 @@
 ## [编辑器图片预览与 Markdown 相对路径图片(对齐 VSCode media-preview / markdown 预览)](./editor-image-preview/README.md)
 
 - [`image-zoom.spec.tsx`](./editor-image-preview/image-zoom.spec.tsx)
+- [`markdown-image-style.spec.ts`](./editor-image-preview/markdown-image-style.spec.ts)
 - [`markdown-image.spec.tsx`](./editor-image-preview/markdown-image.spec.tsx)
 - [`open-image.spec.tsx`](./editor-image-preview/open-image.spec.tsx)
 - [`outside-doc-image.spec.ts`](./editor-image-preview/outside-doc-image.spec.ts)

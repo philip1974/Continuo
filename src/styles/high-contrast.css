@@ -248,6 +248,11 @@
 :root:is(.hc-black, .hc-light) .milkdown .ProseMirror hr.ProseMirror-selectednode::before {
   background-color: transparent;
 }
+/* 选中的图片:contrastActiveBorder 外框画在外侧(同实心控件焦点环 outline-offset: 2px),落在背景上而不是贴着图片的颜色。 */
+:root:is(.hc-black, .hc-light) .milkdown .ProseMirror .co-md-image.ProseMirror-selectednode > * {
+  outline: 2px solid var(--md-contrast-active-border);
+  outline-offset: 2px;
+}
 :root:is(.hc-black, .hc-light) .milkdown .ProseMirror :not(pre) > code {
   outline: 1px solid var(--md-contrast-border);
 }

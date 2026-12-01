@@ -61,6 +61,10 @@
 - 加载失败或不加载 → 渲染 alt 文字占位(虚线框,`role=img` 名称「图片无法显示：<alt>」),不出现破图图标。
 - 编辑模式键入完整图片语法 `![alt](path)`(可带 `"title"`)→ 即转成行内 image 节点(`insertImageInputRule`),同上显示;
   序列化回原样 `![alt](path)`,不再保存成转义文本 `!\[alt]\(path)`。
+- 图片行内显示(浏览器默认 / VSCode Markdown 预览同):同一段里的多张图片(徽章行)排在同一行,正文里的行内图标不把句子截断;
+  独占一段的图片照常显示,宽度不超过正文(`max-width: 100%`)。
+- 选中图片(点击 / 键盘选中节点)→ 图片(或 alt 占位)画 2px 主色外框,无被图片挡住的底色(同 Crepe 选中图片);
+  高对比主题用 contrastActiveBorder,外框画在外侧(`outline-offset: 2px`)。
 
 ## Modules
 
@@ -83,3 +87,4 @@
 - `markdown-image.spec.tsx`:解析规则 + 真实 Crepe 渲染与序列化不变 + 键入图片语法转图片
 - `outside-doc-image.spec.ts`:工作区外文档的同目录图片(main 记账、伪造 documentPath / 他窗 / 关窗 / 符号链接逃逸)
 - `image-zoom.spec.tsx`:图片预览缩放
+- `markdown-image-style.spec.ts`:行内显示 / 选中外框的样式声明(含高对比);真实计算样式与位置见 `tests/e2e/editor-image-preview.spec.ts`

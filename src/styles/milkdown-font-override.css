@@ -101,6 +101,21 @@
   line-height: 1.5;
 }
 
+/* Markdown 图片(markdown-image-view.ts 的 nodeView:span.co-md-image 包 <img> 或 alt 占位;BDD: src/__tests__/editor-image-preview/)。
+ * - 行内显示(同浏览器默认 / VSCode Markdown 预览):Tailwind preflight 把 img 设成 display: block,徽章行被拆成上下堆叠、
+ *   正文里的行内图标把句子截断;Crepe reset 的 vertical-align: bottom / max-width: 100% 不变。
+ * - 选中(NodeSelection):ProseMirror-selectednode 落在外层 span 上,Crepe 的 img.ProseMirror-selectednode 主色外框匹配不到,
+ *   通用规则只给一层被图片挡住的淡底 → 外框画在图片(或占位)上,去掉底色(同 Crepe 对选中图片的处理)。 */
+.milkdown .ProseMirror .co-md-image img {
+  display: inline;
+}
+.milkdown .ProseMirror .co-md-image.ProseMirror-selectednode {
+  background: none;
+}
+.milkdown .ProseMirror .co-md-image.ProseMirror-selectednode > * {
+  outline: 2px solid var(--crepe-color-primary);
+}
+
 /* ```mermaid 代码块的图预览(mermaid-preview.ts 产出,落在 Crepe 的 .preview 容器里)。
  * 图居中、超宽时横向滚动;错误提示用语义色,保留换行。 */
 .milkdown .milkdown-code-block .preview .continuo-mermaid {

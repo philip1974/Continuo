@@ -88,6 +88,8 @@ const CI_WINDOWS_UNIT_EXCLUDE =
 const MILKDOWN_PATCHED_INCLUDE = [
   'src/__tests__/editor-markdown-link-href/**/*.spec.ts',
   'src/__tests__/editor-markdown-ime-composition/**/*.spec.ts',
+  // 危险 scheme 链接的 DOM href 由补丁清空:点击仍交出原地址(须跑打过补丁的产物才有空 href)
+  'src/__tests__/editor-external-link-feedback/blocked-scheme-milkdown.spec.tsx',
   'src/__tests__/milkdown-table-editing/table-block-patches.spec.tsx',
   // 序列化补丁(新开标记的嵌套顺序)影响写出结果:普通编辑模糊测试同跑打过补丁的产物(同应用)
   'src/__tests__/editor-milkdown-structure-writeback/link-inner-marks.spec.tsx',

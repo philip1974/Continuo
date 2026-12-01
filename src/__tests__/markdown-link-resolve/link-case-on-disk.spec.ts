@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ reveal: vi.fn(async () => ({ ok: true, lineApplied: true })) }));
 vi.mock('@/plugins/co-app', () => ({ openFileInEditor: h.reveal }));
+// 打开后聚焦编辑器(下一帧)与本规范无关;node 环境没有 requestAnimationFrame
+vi.mock('@/panels/Editor/editor-focus-registry', () => ({ focusActiveEditor: vi.fn() }));
 import { pathOnDisk } from '../../../electron/main/ipc/fs/path-on-disk';
 import { readFileHandler, statHandler } from '../../../electron/main/ipc/fs.ipc';
 import { toFsReadFileResult, toFsStatResult } from '../../../electron/shared/fs-channels';
