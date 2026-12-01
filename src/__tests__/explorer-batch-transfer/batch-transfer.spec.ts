@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   transferEntriesInto,
   type BatchTransferDeps,
+  type OverwriteChoice,
 } from '../../panels/Explorer/batch-transfer';
 import { isDestInsideSource } from '../../panels/Explorer/path-utils';
 import { en } from '@shared/i18n-locales/en';
@@ -19,14 +20,21 @@ const fail = (code: string): Result => ({ ok: false, code, message: `${code} msg
 function makeDeps(over: {
   move?: (src: string, dest: string) => Promise<Result>;
   copy?: (src: string, dest: string) => Promise<Result>;
+  trash?: (path: string) => Promise<Result>;
   picker?: BatchTransferDeps['makeUniqueDestPicker'];
+  overwrite?: OverwriteChoice;
 } = {}) {
   const events: string[] = [];
   const deps = {
     fs: {
-      move: vi.fn(over.move ?? (async () => OK)),
+      move: vi.fn(over.move ?? (async (src: string, dest: string) => (events.push(`move:${src}->${dest}`), OK))),
       copy: vi.fn(over.copy ?? (async () => OK)),
+      trash: vi.fn(over.trash ?? (async (p: string) => (events.push(`trash:${p}`), OK))),
     },
+    confirmOverwrite: vi.fn(async (names: readonly string[]) => {
+      events.push(`overwrite?${names.join(',')}`);
+      return over.overwrite ?? 'cancel';
+    }),
     makeUniqueDestPicker: vi.fn(
       over.picker ?? (async (destDir: string) => (name: string) => `${destDir}/${name}`),
     ),
@@ -34,7 +42,7 @@ function makeDeps(over: {
     onMoved: vi.fn((src: string, dest: string) => void events.push(`moved:${src}->${dest}`)),
     onItemFailed: vi.fn((src: string, code: string) => void events.push(`failed:${src}:${code}`)),
     onException: vi.fn(() => void events.push('exception')),
-    confirmMoveOverUnsaved: vi.fn(async () => true),
+    confirmMoveOverUnsaved: vi.fn(async () => (events.push('unsaved?'), true)),
   };
   return { deps: deps as unknown as BatchTransferDeps, spies: deps, events };
 }
@@ -188,6 +196,110 @@ describe('transferEntriesInto — 目标与源的相对位置(粘贴 / 拖动共
     expect(isDestInsideSource('/r/A', '/r/A/B')).toBe(true);
     expect(isDestInsideSource('/r/A', '/r/AB')).toBe(false);
     expect(isDestInsideSource('/r/A/B', '/r/A')).toBe(false);
+  });
+});
+
+// 第一百零六轮 B 组:移动遇同名此前由 picker 悄悄改名成 `a copy.ts`(移动确认框写「将 a.ts 移到 src」却得到 `a copy.ts`)。
+// VSCode doHandleExplorerDropOnMove:FILE_MOVE_CONFLICT → getMultipleFilesOverwriteConfirm → 替换(overwrite)/ 取消。
+describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规则 1a)', () => {
+  // listDir 快照 + 同批预留(同真实 makeNamePicker):已占用 → ` copy`、` copy 2`…
+  const reservingPicker = (existing: Record<string, string[]>): BatchTransferDeps['makeUniqueDestPicker'] =>
+    async (dir) => {
+      const taken = new Set(existing[dir] ?? []);
+      return (name) => {
+        for (let i = 0; ; i += 1) {
+          const c = i === 0 ? name : i === 1 ? `${name} copy` : `${name} copy ${i}`;
+          if (!taken.has(c)) {
+            taken.add(c);
+            return `${dir}/${c}`;
+          }
+        }
+      };
+    };
+
+  it('与目标目录已有项同名 → 问一次(不提供跳过);替换 → 先把目标移到废纸篓再按原名移动,不改名', async () => {
+    const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/src': ['a.ts'] }), overwrite: 'replace' });
+    await transferEntriesInto('move', ['/a.ts', '/b.ts'], '/src', deps);
+    expect(spies.confirmOverwrite.mock.calls).toEqual([[['a.ts'], false]]);
+    expect(events.filter((e) => !e.startsWith('refresh') && !e.startsWith('moved'))).toEqual([
+      'overwrite?a.ts',
+      'unsaved?',
+      'trash:/src/a.ts',
+      'move:/a.ts->/src/a.ts',
+      'move:/b.ts->/src/b.ts',
+    ]);
+    expect(spies.onMoved.mock.calls).toEqual([
+      ['/a.ts', '/src/a.ts'],
+      ['/b.ts', '/src/b.ts'],
+    ]);
+  });
+
+  it('取消 → 整批不动:不进废纸篓、不移动、不问未保存、不刷新', async () => {
+    const { deps, spies } = makeDeps({ picker: reservingPicker({ '/src': ['a.ts'] }), overwrite: 'cancel' });
+    await transferEntriesInto('move', ['/a.ts', '/b.ts'], '/src', deps);
+    expect(spies.confirmOverwrite).toHaveBeenCalledTimes(1);
+    expect(spies.fs.trash).not.toHaveBeenCalled();
+    expect(spies.fs.move).not.toHaveBeenCalled();
+    expect(spies.confirmMoveOverUnsaved).not.toHaveBeenCalled();
+    expect(spies.refreshDir).not.toHaveBeenCalled();
+    expect(spies.onMoved).not.toHaveBeenCalled();
+  });
+
+  it('多项同名 → 一个确认框列出全部冲突名', async () => {
+    const { deps, spies } = makeDeps({ picker: reservingPicker({ '/d': ['a.ts', 'F'] }), overwrite: 'replace' });
+    await transferEntriesInto('move', ['/x/a.ts', '/x/F', '/x/c.ts'], '/d', deps);
+    expect(spies.confirmOverwrite.mock.calls).toEqual([[['a.ts', 'F'], false]]);
+    expect(spies.fs.trash.mock.calls).toEqual([['/d/a.ts'], ['/d/F']]);
+    expect(spies.fs.move.mock.calls).toEqual([
+      ['/x/a.ts', '/d/a.ts'],
+      ['/x/F', '/d/F'],
+      ['/x/c.ts', '/d/c.ts'],
+    ]);
+  });
+
+  it('目标进废纸篓失败 → 报该项失败、不移动它与其后各项(不永久删除);已不存在当成功照常移动', async () => {
+    const { deps, spies } = makeDeps({
+      picker: reservingPicker({ '/d': ['a.ts', 'b.ts'] }),
+      overwrite: 'replace',
+      trash: async (p) => (p === '/d/a.ts' ? fail('FS_NOT_FOUND') : fail('FS_TRASH_FAILED')),
+    });
+    await transferEntriesInto('move', ['/x/a.ts', '/x/b.ts', '/x/c.ts'], '/d', deps);
+    expect(spies.fs.move.mock.calls).toEqual([['/x/a.ts', '/d/a.ts']]);
+    expect(spies.onItemFailed).toHaveBeenCalledWith('/x/b.ts', 'FS_TRASH_FAILED', 'FS_TRASH_FAILED msg');
+    expect(spies.onMoved.mock.calls).toEqual([['/x/a.ts', '/d/a.ts']]);
+    expect(spies.refreshDir.mock.calls.map((c) => c[0])).toContain('/d');
+  });
+
+  it('同批两个同名源:后一个不顶掉先移入的那个(仍取不重名名字),不为它提问', async () => {
+    const { deps, spies } = makeDeps({ picker: reservingPicker({}), overwrite: 'replace' });
+    await transferEntriesInto('move', ['/x/a.ts', '/y/a.ts'], '/d', deps);
+    expect(spies.confirmOverwrite).not.toHaveBeenCalled();
+    expect(spies.fs.trash).not.toHaveBeenCalled();
+    expect(spies.fs.move.mock.calls).toEqual([
+      ['/x/a.ts', '/d/a.ts'],
+      ['/y/a.ts', '/d/a.ts copy'],
+    ]);
+  });
+
+  it('同名的目标正是源的上级(把 /r/A/A 移到 /r)→ 不提供替换(否则源随目标进废纸篓),按原名移动由 fs 报已存在', async () => {
+    const { deps, spies } = makeDeps({
+      picker: reservingPicker({ '/r': ['A'] }),
+      overwrite: 'replace',
+      move: async () => fail('FS_EEXIST'),
+    });
+    await transferEntriesInto('move', ['/r/A/A'], '/r', deps);
+    expect(spies.confirmOverwrite).not.toHaveBeenCalled();
+    expect(spies.fs.trash).not.toHaveBeenCalled();
+    expect(spies.fs.move.mock.calls).toEqual([['/r/A/A', '/r/A']]);
+    expect(spies.onItemFailed.mock.calls[0]?.slice(0, 2)).toEqual(['/r/A/A', 'FS_EEXIST']);
+  });
+
+  it('复制遇同名仍自动改名(`a copy.ts`),不问', async () => {
+    const { deps, spies } = makeDeps({ picker: reservingPicker({ '/src': ['a.ts'] }), overwrite: 'replace' });
+    await transferEntriesInto('copy', ['/a.ts'], '/src', deps);
+    expect(spies.confirmOverwrite).not.toHaveBeenCalled();
+    expect(spies.fs.trash).not.toHaveBeenCalled();
+    expect(spies.fs.copy.mock.calls).toEqual([['/a.ts', '/src/a.ts copy']]);
   });
 });
 
