@@ -97,7 +97,7 @@ describe('编辑器焦点请求', () => {
     });
   });
 
-  describe('focusMountedEditor:只聚焦此刻已挂载的那个视图实例(确认框关闭后交还焦点)', () => {
+  describe('focusMountedEditor:只在该 tab 此刻有挂载的视图时请求(确认框关闭后交还焦点)', () => {
     const M = '/m.ts';
     afterEach(() => useEditorStore.setState({ tabs: [], activeTabId: null }));
 
@@ -109,7 +109,8 @@ describe('编辑器焦点请求', () => {
       expect(view).toHaveBeenCalledTimes(1);
     });
 
-    it('兑现前该视图卸载(tab 仍开着)→ 作废,之后登记的视图不聚焦', async () => {
+    // 第 133 轮:同一提交里「仍然切换」到编辑模式,旧 CodeEditor 随后注销、Milkdown 异步登记 → 由新视图兑现
+    it('兑现前该视图卸载但 tab 仍开着(换引擎重挂载)→ 之后登记的新视图获焦', async () => {
       useEditorStore.setState({ tabs: [createTab(M, 'x')], activeTabId: M });
       const view = vi.fn();
       const off = registerEditorFocus(M, view);
@@ -120,10 +121,27 @@ describe('编辑器焦点请求', () => {
       cleanups.push(registerEditorFocus(M, later));
       await nextFrame();
       expect(view).not.toHaveBeenCalled();
-      expect(later).not.toHaveBeenCalled();
+      expect(later).toHaveBeenCalledTimes(1);
     });
 
-    it('请求时没有已挂载的视图 → 不请求(之后登记的视图不聚焦),并取代更早的待兑现请求', async () => {
+    it('兑现前 tab 随确认被关掉 → 作废,之后重新打开同一文件(新视图登记)不聚焦', async () => {
+      useEditorStore.setState({ tabs: [createTab(M, 'x')], activeTabId: M });
+      const view = vi.fn();
+      const off = registerEditorFocus(M, view);
+      focusMountedEditor(M);
+      useEditorStore.setState({ tabs: [], activeTabId: null });
+      off();
+      await nextFrame();
+      useEditorStore.setState({ tabs: [createTab(M, 'x')], activeTabId: M });
+      const reopened = vi.fn();
+      cleanups.push(registerEditorFocus(M, reopened));
+      await nextFrame();
+      expect(view).not.toHaveBeenCalled();
+      expect(reopened).not.toHaveBeenCalled();
+    });
+
+    // 第 133 轮:确认后活动 tab 换成另一个(关闭流程已为它请求聚焦),它的视图还没登记 → 不作废那个请求
+    it('请求时没有已挂载的视图 → 不请求(之后登记的视图不因它聚焦),也不作废更早的待兑现请求', async () => {
       requestEditorFocus('/older.ts');
       focusMountedEditor(M);
       await nextFrame();
@@ -133,7 +151,7 @@ describe('编辑器焦点请求', () => {
       cleanups.push(registerEditorFocus('/older.ts', older));
       await nextFrame();
       expect(later).not.toHaveBeenCalled();
-      expect(older).not.toHaveBeenCalled();
+      expect(older).toHaveBeenCalledTimes(1);
     });
 
     it('更新的请求取代它', async () => {

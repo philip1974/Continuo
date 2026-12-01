@@ -6,7 +6,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { DockviewComponent } from 'dockview-react';
 import { useEditorStore } from '@/stores/editor.store';
 import { EditorPanel } from '@/panels/Editor/EditorPanel';
-import { closeAllEditors, saveActiveEditor, saveAllEditors } from '@/panels/Editor/editor-commands';
+import { closeActiveGroupEditors, closeAllEditors, saveActiveEditor, saveAllEditors } from '@/panels/Editor/editor-commands';
+import { coApp } from '@/plugins/co-app';
 import { setDockApi } from '@/shell/dock/dock-api-ref';
 import { runInCommandDocument } from '@/shell/dock/popout-documents';
 import { withoutWindowActivation } from '@/shell/dock/main-window-focus';
@@ -45,9 +46,31 @@ vi.mock('@/shell/dock/popout-documents', async (orig) => ({
   ...(await orig<typeof import('@/shell/dock/popout-documents')>()),
   getPopoutDocuments: () => mocks.popouts,
 }));
-vi.mock('@/panels/Editor/MilkdownEditor', () => ({
-  MilkdownEditor: () => <div data-testid="milkdown-editor" />,
-}));
+// 编辑模式:同真实 MilkdownEditor 在 Crepe 异步创建完成后(下一个宏任务)才登记聚焦句柄
+vi.mock('@/panels/Editor/MilkdownEditor', async () => {
+  const { useEffect, useRef } = await import('react');
+  const { registerEditorFocus } = await import('@/panels/Editor/editor-focus-registry');
+  return {
+    MilkdownEditor: ({ tabId }: { tabId: string }) => {
+      const ref = useRef<HTMLDivElement>(null);
+      useEffect(() => {
+        let off: (() => void) | undefined;
+        const timer = setTimeout(() => {
+          off = registerEditorFocus(tabId, () => ref.current?.focus());
+        }, 0);
+        return () => {
+          clearTimeout(timer);
+          off?.();
+        };
+      }, [tabId]);
+      return (
+        <div data-testid="milkdown-editor">
+          <div ref={ref} className="ProseMirror" contentEditable tabIndex={-1} suppressContentEditableWarning />
+        </div>
+      );
+    },
+  };
+});
 vi.mock('@/plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
   useSettingValue: <T,>(_id: string, fallback: T) => fallback,
@@ -218,6 +241,93 @@ describe('被挡住的编辑器组的确认框', () => {
     act(flushFrames);
     expect(document.activeElement).toBe(treeItem);
     treeItem.remove();
+  });
+
+  // 第 133 轮:确认后活动 tab 换成另一个(关掉别的 / 关掉脏的活动 tab)或同一 tab 换引擎(仍然切换到编辑模式),关框那一刻新视图
+  // 还没登记(CodeEditor 在 passive effect、Milkdown 异步登记)/ 旧视图还没注销 → 焦点仍交给切换后的新活动编辑器,不停在组根
+  //(VSCode editorGroupView doCloseActiveEditor:焦点在组内时新活动编辑器获焦)。帧按真实顺序排队,晚于提交与 passive effect。
+  describe('确认后活动编辑器换成新视图', () => {
+    const B = '/work/b.ts';
+    const P = '/work/p.ts';
+    const README = '/work/README.md';
+    const MD = '/work/n.md';
+    const file = (id: string, dirty = false, content = 'x') => ({
+      id,
+      filePath: id,
+      content: dirty ? `${content}!` : content,
+      originalContent: content,
+      dirty,
+    });
+    let frames: FrameRequestCallback[];
+    const flushFrames = () => {
+      for (const cb of frames.splice(0)) cb(0);
+    };
+    /** 跑完排队的帧与宏任务(Milkdown 的异步登记),直到不再有新帧。 */
+    async function settle(): Promise<void> {
+      for (let i = 0; i < 5; i++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 0));
+          flushFrames();
+        });
+      }
+    }
+    beforeEach(() => {
+      frames = [];
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+        frames.push(cb);
+        return 0;
+      });
+    });
+
+    it('关闭其他编辑器 → 脏文件确认「不保存」→ 焦点进留下的活动编辑器', async () => {
+      useEditorStore.setState({ tabs: [file(B), file(README), file(PATH, true)], activeTabId: B });
+      await mountEditor();
+      terminalCoversEditor();
+      await act(async () => {
+        await coApp.commands.execute('workbench.action.closeOtherEditors');
+      });
+      await settle();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: t('dialog.unsaved_close.dont_save') }));
+      });
+      await settle();
+      expect(useEditorStore.getState().tabs.map((x) => x.id)).toEqual([B]);
+      expect(document.activeElement?.closest('.cm-content')?.textContent).toBe('x');
+    });
+
+    it('关闭组内全部(有固定的 tab)→ 合并确认「不保存」→ 焦点进留下的固定编辑器', async () => {
+      useEditorStore.setState({ tabs: [file(P), file(PATH, true), file(B, true)], activeTabId: PATH });
+      useEditorStore.getState().pinEditor(P);
+      await mountEditor();
+      terminalCoversEditor();
+      await act(async () => {
+        closeActiveGroupEditors('all');
+      });
+      await settle();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: t('dialog.unsaved_close.dont_save') }));
+      });
+      await settle();
+      expect(useEditorStore.getState().tabs.map((x) => x.id)).toEqual([P]);
+      expect(document.activeElement?.closest('.cm-content')?.textContent).toBe('x');
+    });
+
+    it('含 frontmatter 的 Markdown 在源码模式切到编辑模式 →「仍然切换」→ 焦点进编辑模式的编辑区', async () => {
+      useEditorStore.setState({ tabs: [file(MD, false, '---\ntitle: x\n---\n# hi\n')], activeTabId: MD, mode: 'source' });
+      await mountEditor();
+      terminalCoversEditor();
+      await act(async () => {
+        await coApp.commands.execute('markdown.switchToEditMode');
+      });
+      await settle();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: t('panels.editor.milkdownUnsafe.switchAnyway') }));
+      });
+      await settle();
+      await screen.findByTestId('milkdown-editor');
+      await settle();
+      expect(document.activeElement?.closest('.ProseMirror')).not.toBeNull();
+    });
   });
 
   it('不需要确认(磁盘未变)→ 照常写盘,终端仍在前台', async () => {

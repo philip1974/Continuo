@@ -6,11 +6,14 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import {
   DOCK_POPOUT,
+  EDITOR_DONT_SAVE,
   EDITOR_MODE_SOURCE,
   EDITOR_UNSAVED_CHANGES_SELECTOR,
   editorModeButton,
+  editorTab,
   openWorkspaceFile,
 } from './helpers/editor';
+import { openTreeItem } from './helpers/explorer';
 import { waitForTestHooks } from './helpers/app-ready';
 
 const COMPARE = /^(比较|Compare|비교)$/;
@@ -299,4 +302,66 @@ test('终端挡住编辑器组时关闭所有编辑器 →「不保存」→ 立
   await window.evaluate(() => new Promise((r) => setTimeout(r, 500)));
   expect(await window.evaluate(() => document.activeElement?.closest('.cm-content') != null)).toBe(false);
   expect(await window.evaluate(() => document.activeElement?.closest('[role="treeitem"]') != null)).toBe(true);
+});
+
+/** 新终端与编辑器组同 dock 组(挡住编辑器组),焦点在终端。 */
+async function terminalCoversEditor(window: Page): Promise<void> {
+  await waitForTestHooks(window);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  const term = window.locator('.xterm').first();
+  await expect(term).toBeVisible({ timeout: 15_000 });
+  await term.click();
+}
+
+// 第 133 轮:确认后活动编辑器换成另一个,关框那一刻它的视图还没登记 → 此前关框的交还焦点把关闭流程为它发的请求作废,焦点停在
+// 组面板根,打的字无去处。VSCode editorGroupView doCloseActiveEditor:焦点在组内时新的活动编辑器获焦。
+test('终端挡住编辑器组时关闭其他编辑器 →「不保存」:焦点进留下的活动编辑器,接着打字落进它', async ({ window }) => {
+  test.setTimeout(60_000);
+  await openWorkspaceFile(window, ['src', 'b.ts']);
+  await openTreeItem(window, /^README\.md$/);
+  await openTreeItem(window, /^a\.ts$/);
+  const cmA = window.locator('.cm-content').first();
+  await expect(cmA).toContainText('export const a');
+  await cmA.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('// mine\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeVisible({ timeout: 5_000 });
+  await editorTab(window, /^b\.ts/).click();
+  await expect(window.locator('.cm-content').first()).toContainText('export const b');
+  await terminalCoversEditor(window);
+
+  await window.evaluate(() => {
+    void globalThis.__continuoTest!.executeCommand('workbench.action.closeOtherEditors');
+  });
+  const dialog = window.getByRole('dialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: EDITOR_DONT_SAVE }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => window.evaluate(() => document.activeElement?.closest('.cm-content') != null)).toBe(true);
+  await window.keyboard.type('ZQX');
+  await expect(window.locator('.cm-content').first()).toContainText('ZQX');
+  await expect(window.locator('.cm-content').first()).toContainText('export const b');
+});
+
+test('终端挡住编辑器组时含 frontmatter 的 Markdown 切到编辑模式 →「仍然切换」:焦点进编辑模式的编辑区', async ({
+  window,
+  workspaceRoot,
+}) => {
+  test.setTimeout(60_000);
+  await writeFile(path.join(workspaceRoot, 'README.md'), '---\ntitle: x\n---\n\n# Test Workspace\n');
+  await openWorkspaceFile(window, ['README.md']);
+  await expect(editorModeButton(window, EDITOR_MODE_SOURCE)).toBeChecked();
+  await terminalCoversEditor(window);
+
+  await window.evaluate(() => {
+    void globalThis.__continuoTest!.executeCommand('markdown.switchToEditMode');
+  });
+  const dialog = window.getByRole('dialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: /^(仍然切换|Switch anyway|그래도 전환)$/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(window.locator('.milkdown .ProseMirror').first()).toBeVisible({ timeout: 10_000 });
+  await expect
+    .poll(() => window.evaluate(() => document.activeElement?.closest('.ProseMirror') != null), { timeout: 5_000 })
+    .toBe(true);
 });

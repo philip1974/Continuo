@@ -171,7 +171,8 @@ function RevealGroupForPrompt({
       movedFocusRef.current = false;
       // 关闭后焦点已被别的流程移到组外(如关闭确认后焦点交给别的组)→ 不抢
       if (!root || !focusWithinOrLost(root.ownerDocument, root)) return;
-      // 只交给此刻挂着的那个编辑器:随确认(「不保存」/ 保存后关闭)被关掉 → 作废,不留给之后再打开的同一文件(第 132 轮)
+      // 只在活动 tab 此刻有挂载的编辑器时请求:它随确认(「不保存」/ 保存后关闭)被关掉 → 作废,不留给之后再打开的同一文件
+      //(第 132 轮);确认后活动 tab 换了、新视图还没登记 → 不请求也不作废关闭流程为它发的请求(第 133 轮)
       const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
       if (tabId !== null) focusMountedEditor(tabId, groupId);
       return;

@@ -7,7 +7,8 @@
 // 兑现放到下一帧:Quick Open 关闭时 Modal 把焦点还给打开前的元素、旧编辑器随 key 变化卸载,
 // 都在同一次提交里,须晚于它们。视图还没挂上(读盘 / 引擎 chunk 加载 / Milkdown 异步创建)时记为待兑现,
 // 该 tab 的视图登记时(同样下一帧)聚焦一次;超时作废,免得很久之后的重挂载抢焦点;期间 tab 被关掉(视图随之卸载)也作废,
-// 之后重新打开同一文件不被旧请求抢焦点(第 132 轮)。确认框关闭后交还焦点用 focusMountedEditor:只针对当时挂着的那个视图。
+// 之后重新打开同一文件不被旧请求抢焦点(第 132 轮)。确认框关闭后交还焦点用 focusMountedEditor:只在该 tab 当时有挂载的视图时请求,
+// 否则不请求也不作废别的请求(第 133 轮)。
 // 期间用户把焦点移到了别的可输入元素(如读盘期间按 ⇧⌘F 进搜索框)→ 不再抢回(shouldRestoreFocus)。
 
 import { editorGroupsOf, useEditorStore } from '@/stores/editor.store';
@@ -38,8 +39,6 @@ interface Pending {
   readonly groupId: string;
   readonly until: number;
   readonly captured: Captured;
-  /** 只针对请求时已挂载的这个视图实例(focusMountedEditor):它卸载 / 被取代即作废,不等之后登记的视图。 */
-  readonly view?: () => void;
 }
 let pending: Pending | null = null;
 
@@ -126,16 +125,16 @@ export function registerEditorFocus(
 ): () => void {
   const key = keyOf(tabId, groupId);
   focusers.set(key, focus);
-  if (pending !== null && pending.key === key && pending.view === undefined) {
+  if (pending !== null && pending.key === key) {
     const req = pending;
     pending = null;
     if (performance.now() <= req.until) focusNextFrame(key, focus, req);
   }
   return () => {
     if (focusers.get(key) === focus) focusers.delete(key);
-    // 视图卸载时请求作废:请求针对的就是这个视图实例;或 tab 已从该组关掉(之后重新打开同一文件 —— 如资源管理器单击预览 ——
-    // 不该被很久以前的请求抢焦点)。tab 仍开着、视图换一个(Markdown 切换模式重挂载)→ 留给新视图兑现。
-    if (pending !== null && pending.key === key && (pending.view === focus || !isTabInGroup(pending.tabId, groupId))) {
+    // 视图卸载时 tab 已从该组关掉 → 请求作废(之后重新打开同一文件 —— 如资源管理器单击预览 —— 不该被很久以前的请求抢焦点)。
+    // tab 仍开着、视图换一个(Markdown 切换模式重挂载)→ 留给新视图兑现。
+    if (pending !== null && pending.key === key && !isTabInGroup(pending.tabId, groupId)) {
       pending = null;
     }
   };
@@ -145,22 +144,13 @@ function isTabInGroup(tabId: string, groupId: string): boolean {
   return editorGroupsOf(useEditorStore.getState()).some((g) => g.id === groupId && g.tabIds.includes(tabId));
 }
 
-function request(captured: Captured, tabId: string, groupId: string, mountedOnly = false): void {
+function request(captured: Captured, tabId: string, groupId: string): void {
   const key = keyOf(tabId, groupId);
-  const view = mountedOnly ? focusers.get(key) : undefined;
-  if (mountedOnly && view === undefined) {
-    pending = null; // 新请求取代旧请求;没有已挂载的视图 → 不请求
-    return;
-  }
-  const req: Pending = { key, tabId, groupId, until: performance.now() + PENDING_TTL_MS, captured, view };
+  const req: Pending = { key, tabId, groupId, until: performance.now() + PENDING_TTL_MS, captured };
   pending = req;
   requestAnimationFrame(() => {
     if (pending !== req) return;
     const focus = focusers.get(key);
-    if (view !== undefined && focus !== view) {
-      pending = null; // 请求针对的视图已卸载 / 被取代
-      return;
-    }
     if (focus === undefined) return; // 视图还没挂上:等它登记
     pending = null;
     if (shouldRestoreFocus(req.captured, req.groupId)) focusInWindow(focus, req.captured, req.groupId);
@@ -218,10 +208,12 @@ export function requestEditorFocus(tabId: string, groupId: string = useEditorSto
 }
 
 /**
- * 把焦点交还给此刻已挂载的那个编辑器视图(确认框关闭后;下一帧,同 requestEditorFocus 的 shouldRestoreFocus 判断)。只针对这个
- * 视图实例:没有已挂载的视图 → 不请求;兑现前它卸载(tab 随确认被关掉)/ 被别的视图取代 / 有更新的请求 → 作废,不留给之后挂载的
- * 视图(否则随后以预览打开同一文件时焦点被抢进编辑器)。
+ * 确认框关闭后把焦点交还给该 tab 的编辑器(下一帧,同 requestEditorFocus 的 shouldRestoreFocus 判断)。只在此刻该 tab 已有挂载的
+ * 视图时请求:请求跟着 tab 走,视图换一个(同一提交里仍然切换到编辑模式,旧 CodeEditor 随后注销、Milkdown 异步登记)仍由新视图
+ * 兑现;tab 随确认被关掉 → 作废(视图注销时),之后以预览打开同一文件不被抢焦点(第 132 轮)。此刻没有已挂载的视图(确认后活动
+ * tab 换成了别的,新视图还没登记)→ 不请求、也不动别的待兑现请求:关闭流程(closeTabs)已为新的活动 tab 请求过,不能把它作废
+ *(第 133 轮)。
  */
 export function focusMountedEditor(tabId: string, groupId: string = useEditorStore.getState().activeGroupId): void {
-  request(captureNow(), tabId, groupId, true);
+  if (focusers.has(keyOf(tabId, groupId))) request(captureNow(), tabId, groupId);
 }
