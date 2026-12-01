@@ -6,6 +6,7 @@ import type { FileEntry } from '../../lib/fs/types';
 import {
   findTypeAheadIndex,
   focusFallbackIndex,
+  goneTreeIds,
   handleTreeKeyDown,
   matchTreeKeyCommand,
   pageFocusTarget,
@@ -179,6 +180,48 @@ describe('handleTreeKeyDown · 删除防误触', () => {
     expect(actions.onTrash.mock.calls[0]![0]).toEqual(['/work/a.ts']);
   });
 
+  it('选中 > 1 而焦点项不在其中(⌘ 单击取消选中后)→ Delete / 复制 / 剪切 / 在侧边打开作用于选中集;焦点项留在原处', () => {
+    const a = fakeItem('/work/a.ts');
+    const b = fakeItem('/work/b.ts');
+    const c = fakeItem('/work/c.ts');
+    const { ctx, actions } = makeCtx(c, [a, b, c], ['/work/a.ts', '/work/b.ts']);
+    const onOpenToSide = vi.fn();
+    const withSide: TreeKeyContext = { ...ctx, actions: { ...actions, onOpenToSide } };
+    handleTreeKeyDown(keyEv({ key: 'Delete' }), withSide);
+    handleTreeKeyDown(keyEv({ key: 'c', ctrlKey: true }), withSide);
+    handleTreeKeyDown(keyEv({ key: 'x', ctrlKey: true }), withSide);
+    handleTreeKeyDown(keyEv({ key: 'Enter', ctrlKey: true }), withSide);
+    expect(actions.onTrash.mock.calls[0]![0]).toEqual(['/work/a.ts', '/work/b.ts']);
+    expect(actions.onCopy.mock.calls[0]![0]).toEqual(['/work/a.ts', '/work/b.ts']);
+    expect(actions.onCut.mock.calls[0]![0]).toEqual(['/work/a.ts', '/work/b.ts']);
+    expect(onOpenToSide.mock.calls[0]![0]).toEqual(['/work/a.ts', '/work/b.ts']);
+    (actions.onTrash.mock.calls[0]![1] as () => void)();
+    expect(c.setFocused).toHaveBeenCalled();
+  });
+
+  it('选中只有一项且不是焦点项 → 作用于焦点项(VSCode getContext(true))', () => {
+    const a = fakeItem('/work/a.ts');
+    const c = fakeItem('/work/c.ts');
+    const { ctx, actions } = makeCtx(c, [a, c], ['/work/a.ts']);
+    handleTreeKeyDown(keyEv({ key: 'c', ctrlKey: true }), ctx);
+    expect(actions.onCopy.mock.calls[0]![0]).toEqual(['/work/c.ts']);
+  });
+
+  it('多选 Enter → openFiles 打开全部选中文件(不改选中);单选 → openFile 焦点项', () => {
+    const a = fakeItem('/work/a.ts');
+    const b = fakeItem('/work/b.ts');
+    const multi = makeCtx(b, [a, b], ['/work/a.ts', '/work/b.ts']);
+    const openFiles = vi.fn();
+    handleTreeKeyDown(keyEv({ key: 'Enter' }), { ...multi.ctx, openFiles });
+    expect(openFiles).toHaveBeenCalledWith(['/work/a.ts', '/work/b.ts']);
+    expect(multi.ctx.openFile).not.toHaveBeenCalled();
+    expect(multi.ctx.tree.setSelectedItems).not.toHaveBeenCalled();
+    const single = makeCtx(b, [a, b]);
+    handleTreeKeyDown(keyEv({ key: 'Enter' }), { ...single.ctx, openFiles });
+    expect(single.ctx.openFile).toHaveBeenCalledWith('/work/b.ts');
+    expect(openFiles).toHaveBeenCalledTimes(1);
+  });
+
   it('确认前不移动焦点 / 选中:焦点落点只在 onTrash 的确认回调里执行', () => {
     const a = fakeItem('/work/a.ts');
     const b = fakeItem('/work/b.ts');
@@ -234,6 +277,27 @@ describe('pageFocusTarget(PageDown / PageUp 落点)', () => {
     expect(pageFocusTarget(view(0, { isFocusable: (i) => i !== 4 }), 3, 1)).toEqual({ index: 9, scrollTop: 110 });
     expect(pageFocusTarget(view(220, { isFocusable: (i) => i !== 10 }), 14, -1)).toEqual({ index: 11, scrollTop: 220 });
     expect(pageFocusTarget({ sizes: [], scrollTop: 0, viewportHeight: 100, isFocusable: () => true }, undefined, 1)).toBeNull();
+  });
+});
+
+describe('goneTreeIds(外部删除 / 改名后从选中集剔除的项)', () => {
+  const children = {
+    '/w': ['/w/a', '/w/b.ts'],
+    '/w/a': ['/w/a/x.ts'],
+  };
+  it('父目录已加载的列表里没有 → 已消失;其子孙随之消失', () => {
+    expect([...goneTreeIds(['/w/b.ts', '/w/c.ts', '/w/a/x.ts', '/w/a/y.ts'], children, '/w')].sort()).toEqual([
+      '/w/a/y.ts',
+      '/w/c.ts',
+    ]);
+    expect([...goneTreeIds(['/w/a/x.ts', '/w/a'], { '/w': ['/w/b.ts'], '/w/a': ['/w/a/x.ts'] }, '/w')].sort()).toEqual([
+      '/w/a',
+      '/w/a/x.ts',
+    ]);
+  });
+  it('父目录未加载 / 正在重新读取(列表缺失)→ 这一级不判断,看上一级', () => {
+    expect([...goneTreeIds(['/w/a/x.ts', '/w/z/q.ts'], { '/w': ['/w/a'] }, '/w')]).toEqual(['/w/z/q.ts']);
+    expect(goneTreeIds(['/w/a/x.ts'], {}, '/w').size).toBe(0);
   });
 });
 

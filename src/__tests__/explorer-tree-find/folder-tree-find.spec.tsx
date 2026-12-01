@@ -215,6 +215,65 @@ describe('筛选模式', () => {
     expect(findInput()).not.toBeNull();
   });
 
+  /** 筛选「inn」:只剩 alpha 与 alpha/inner.ts(被筛掉:apple.md、delta、beta.ts…);焦点在 inner.ts。 */
+  async function filterInner(container: HTMLElement) {
+    await openFind(container, '/work/beta.ts', 'inn');
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    });
+    await waitFor(() => expect(row(container, '/work/beta.ts')).toBeNull());
+    expect(container.querySelectorAll('[role=treeitem]')).toHaveLength(2);
+    await focusRow(container, '/work/alpha/inner.ts');
+  }
+  /** 关闭查找(树里 Esc)后看各行的选中状态:被筛掉的行这时才重新渲染。 */
+  async function selectedAfterClose(container: HTMLElement, from: string): Promise<string[]> {
+    key(row(container, from)!, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(row(container, '/work/beta.ts')).not.toBeNull());
+    return Array.from(container.querySelectorAll('[role=treeitem][aria-selected="true"]')).map((el) => el.getAttribute('title')!);
+  }
+
+  it('只有一个命中时 ↑ / ↓ / Home / End 也只在显示中的行间移动,不落到被筛掉的行(VSCode FindFilter)', async () => {
+    const { container } = await mount();
+    await filterInner(container);
+    const inner = row(container, '/work/alpha/inner.ts')!;
+    key(inner, { key: 'ArrowDown', code: 'ArrowDown' });
+    expect(focusedRowTitle(container)).toBe('/work/alpha/inner.ts');
+    key(inner, { key: 'ArrowUp', code: 'ArrowUp' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/alpha'));
+    key(row(container, '/work/alpha')!, { key: 'End', code: 'End' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/alpha/inner.ts'));
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'Home', code: 'Home' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/alpha'));
+    // → 在已展开的 alpha 上:第一个子项 apple.md 被筛掉 → 不动(VSCode list.expand 只在子项可见时移过去)
+    key(row(container, '/work/alpha')!, { key: 'ArrowRight', code: 'ArrowRight' });
+    expect(focusedRowTitle(container)).toBe('/work/alpha');
+    expect(await selectedAfterClose(container, '/work/alpha')).toEqual(['/work/alpha']);
+  });
+
+  it('⇧↓ / ⇧↑ 扩选只经过显示中的行,被筛掉的行不进入选中', async () => {
+    const { container } = await mount();
+    await filterInner(container);
+    // 末行再 ⇧↓:库会走到被筛掉的 delta 并选中它
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowDown', code: 'ArrowDown', shiftKey: true });
+    expect(focusedRowTitle(container)).toBe('/work/alpha/inner.ts');
+    // ⇧↑ 越过被筛掉的 apple.md 直接到 alpha
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/alpha'));
+    expect((await selectedAfterClose(container, '/work/alpha')).sort()).toEqual(['/work/alpha', '/work/alpha/inner.ts']);
+  });
+
+  it('Shift+单击的范围选不把中间被筛掉的行选进来', async () => {
+    const { container } = await mount();
+    await filterInner(container);
+    // 锚点 inner.ts(filterInner 已单击它),Shift+单击 alpha:范围 alpha..inner.ts 中间夹着被筛掉的 apple.md
+    act(() => {
+      fireEvent.click(row(container, '/work/alpha')!, { shiftKey: true });
+    });
+    await waitFor(() => expect(row(container, '/work/alpha')!.getAttribute('aria-selected')).toBe('true'));
+    row(container, '/work/alpha')!.focus();
+    expect((await selectedAfterClose(container, '/work/alpha')).sort()).toEqual(['/work/alpha', '/work/alpha/inner.ts']);
+  });
+
   /** 筛选「d」(命中 delta、readme.md),再在树里经 ↑ 落到 delta 并 → 展开它。 */
   async function filterAndExpandDelta(container: HTMLElement) {
     await openFind(container, '/work/beta.ts', 'd');

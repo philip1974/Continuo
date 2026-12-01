@@ -57,7 +57,7 @@ export function computeTreeFind(
  */
 export function nextMatchIndex(
   ids: readonly (string | null)[],
-  matches: ReadonlyMap<string, readonly number[]>,
+  matches: { has(id: string): boolean },
   from: number,
   step: 1 | -1,
   options: { readonly inclusive?: boolean; readonly loop?: boolean } = {},

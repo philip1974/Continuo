@@ -17,6 +17,7 @@ import { rangeWithPinnedIndex } from '@/lib/virtual-range';
 import type {
   AsyncDataLoaderDataRef,
   ItemInstance,
+  SelectionDataRef,
   SetStateFn,
   TreeInstance,
 } from '@headless-tree/core';
@@ -45,6 +46,7 @@ import {
   handleTreeKeyDown,
   focusedActionTargets,
   focusedTargetDir,
+  goneTreeIds,
   neighborAfterRemoval,
   EXPLORER_FILE_TREE_ATTR,
   pageFocusTarget,
@@ -1242,12 +1244,15 @@ export function FolderTree({ root }: { root: string }) {
   }, [findResult, findPattern, findFilter, rows, tree, virtualizer]);
   /**
    * 查找有命中时在命中项间移动(VSCode:查找打开、命中 > 1 时 ↑ / ↓ 只落在命中项上;Home / End 到首 / 末个命中)。
-   * 返回目标行;没有更多命中 → null。
+   * onlyMatches=false:在所有显示中的行(筛选模式下即命中项与其祖先)间移动。返回目标行;没有更多 → null。
    */
-  const findMatchTarget = (move: 'next' | 'previous' | 'first' | 'last'): ItemInstance<FileEntry> | null => {
-    if (findResult === null || findResult.matches.size === 0) return null;
+  const findMatchTarget = (
+    move: 'next' | 'previous' | 'first' | 'last',
+    onlyMatches = true,
+  ): ItemInstance<FileEntry> | null => {
+    if (findResult === null || (onlyMatches && findResult.matches.size === 0)) return null;
     const ids = rows.map((r) => (isDirLoadErrorRow(r) ? null : r.getId()));
-    const m = findResult.matches;
+    const m: { has(id: string): boolean } = onlyMatches ? findResult.matches : { has: () => true };
     let index: number;
     if (move === 'first') index = nextMatchIndex(ids, m, 0, 1, { inclusive: true });
     else if (move === 'last') index = nextMatchIndex(ids, m, ids.length - 1, -1, { inclusive: true });
@@ -1344,6 +1349,35 @@ export function FolderTree({ root }: { root: string }) {
     if (focusedId) for (let d = dirname(focusedId); !isSameOrInsidePath(d, root); d = dirname(d)) keep.add(d);
     setExpandedItemsRef.current([...keep]);
   }, [filterActive, root]);
+
+  // 外部删除 / 改名(watcher 刷新、refreshParent):已从父目录列表消失的项移出选中集与 Shift 扩选锚点(VSCode Trait.onDidModelSplice);
+  // 否则右键 / 拖动仍带着旧路径,同名重建后又自动显示为选中。焦点项消失由上面的焦点修正处理。绘制前修正,不闪出旧选中。
+  useLayoutEffect(() => {
+    const selected = tree.getState().selectedItems ?? EMPTY_PATH_LIST;
+    if (selected.length === 0) return;
+    const selection = tree.getDataRef<SelectionDataRef>().current;
+    const anchor = selection.selectUpToAnchorId;
+    const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
+    const gone = goneTreeIds(anchor ? [...selected, anchor] : selected, childrenIds, root);
+    if (gone.size === 0) return;
+    if (anchor && gone.has(anchor)) selection.selectUpToAnchorId = null;
+    const kept = selected.filter((id) => !gone.has(id));
+    if (kept.length !== selected.length) tree.setSelectedItems(kept);
+  }, [allItems, root, tree]);
+
+  // 筛选模式下被筛掉的行不得进入选中(VSCode FindFilter 把它们移出列表):Shift+单击的范围选按含被筛掉行的 tree.getItems() 取,
+  // 把新加入选中、但当前不显示的项剔掉(开始筛选前已选中的保留,键盘 / 右键动作本就只作用于显示中的选中项)。
+  const prevSelectedRef = useRef<readonly string[]>(selectedItemsArr ?? EMPTY_PATH_LIST);
+  useLayoutEffect(() => {
+    const prev = prevSelectedRef.current;
+    const selected = selectedItemsArr ?? EMPTY_PATH_LIST;
+    prevSelectedRef.current = selected;
+    const kept = findResult?.kept;
+    if (!filterActive || !kept || selected === prev) return;
+    const before = new Set(prev);
+    const next = selected.filter((id) => before.has(id) || kept.has(id));
+    if (next.length !== selected.length) tree.setSelectedItems(next);
+  }, [selectedItemsArr, filterActive, findResult, tree]);
 
   const treeApi = useMemo(() => ({ invalidateChildrenIds: refreshParent }), [refreshParent]);
   const mutateDeps = useMemo(() => ({ fs: coApi.fs }), []);
@@ -1822,7 +1856,7 @@ export function FolderTree({ root }: { root: string }) {
         } else if (request.kind === 'reveal') {
           revealPath(request.path);
         } else if (request.kind === 'copyPath') {
-          // 同右键「复制路径 / 复制相对路径」:焦点项在多选里 → 全部选中项(\n 拼接),否则焦点项
+          // VSCode copyFilePath(getMultiSelectedResources → getContext(true)):多选 → 全部选中项(\n 拼接),否则焦点项
           const t = treeRef.current;
           const targets = t ? focusedActionTargets(t, renderedItemsRef.current) : [];
           if (request.relative) contextActions.onCopyRelativePath(targets);
@@ -2373,18 +2407,49 @@ export function FolderTree({ root }: { root: string }) {
               {...tree.getContainerProps(tt('panels.explorer.tree_aria'))}
               {...{ [EXPLORER_FILE_TREE_ATTR]: '' }}
               onKeyDownCapture={(e) => {
-                // 查找有多个命中时 ↑ / ↓ / Home / End 只在命中项间移动:在捕获阶段截住,不让 headless-tree(容器上的原生
-                // 监听)按普通行移动焦点。
-                if (!findOpen || findResult === null || findResult.matches.size < 2) return;
-                if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || tree.isRenamingItem()) return;
+                // 查找有多个命中时 ↑ / ↓ / Home / End(含 ⇧↑ / ⇧↓ 扩选)只在命中项间移动(VSCode shouldAllowFocus);「筛选」模式下
+                // 不论命中数都只在显示中的行间移动(VSCode FindFilter 把被筛掉的节点移出列表)。在捕获阶段截住,不让 headless-tree
+                //(容器上的原生监听,按含被筛掉行的 tree.getItems() 移动 / 扩选)处理 —— 否则焦点落到看不见的行、扩选把它选进来。
+                if (!findOpen || findResult === null) return;
+                const filtered = findResult.kept !== null;
+                const onlyMatches = findResult.matches.size >= 2;
+                if (!filtered && !onlyMatches) return;
+                if (e.altKey || e.ctrlKey || e.metaKey || tree.isRenamingItem() || tree.getState().dnd) return;
+                const el = e.target as HTMLElement;
+                if (el.tagName === 'INPUT' || el.closest?.('[role="treeitem"]') == null) return;
+                if (e.key === 'ArrowRight' && filtered && !e.shiftKey) {
+                  // VSCode list.expand:已展开 → 焦点到第一个子项,它被筛掉(不可见)则不动;折叠 → 展开(交给库)
+                  const focused = tree.getFocusedItem();
+                  if (!focused.isFolder() || !focused.isExpanded()) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const below = focused.getItemBelow();
+                  if (below === undefined || below.getParent()?.getId() !== focused.getId()) return;
+                  if (rowIndexOf(rows, below.getId()) < 0) return;
+                  focusAndSelect(tree, below);
+                  return;
+                }
                 const move =
                   e.key === 'ArrowDown' ? 'next' : e.key === 'ArrowUp' ? 'previous' : e.key === 'Home' ? 'first' : e.key === 'End' ? 'last' : null;
-                const el = e.target as HTMLElement;
-                if (move === null || el.tagName === 'INPUT' || el.closest?.('[role="treeitem"]') == null) return;
+                if (move === null || (e.shiftKey && (move === 'first' || move === 'last'))) return;
                 e.preventDefault();
                 e.stopPropagation();
-                const target = findMatchTarget(move);
-                if (target !== null) focusAndSelect(tree, target);
+                const target = findMatchTarget(move, onlyMatches);
+                if (target === null) return;
+                if (!e.shiftKey) {
+                  focusAndSelect(tree, target);
+                  return;
+                }
+                // ⇧↑ / ⇧↓(VSCode list.expandSelectionDown/Up 的 expandMultiSelection):新焦点已选中 → 取消原焦点的选中,否则加选新焦点
+                const previous = tree.getState().focusedItem;
+                const selected = tree.getState().selectedItems ?? [];
+                target.setFocused();
+                tree.setSelectedItems(
+                  selected.includes(target.getId())
+                    ? selected.filter((id) => id !== previous)
+                    : [...selected, target.getId()],
+                );
+                tree.updateDomFocus();
               }}
               onKeyDown={(e) => {
                 // 查找条打开时树里按 Esc 关闭查找(VSCode list.closeFind),焦点留在当前项
@@ -2406,6 +2471,8 @@ export function FolderTree({ root }: { root: string }) {
                   actions: contextActions,
                   // Enter = VSCode explorer.openAndPassFocus:打开成功后焦点交编辑器(同双击)
                   openFile: (path) => handleRowFileOpen(path, true),
+                  // 多选 Enter(VSCode openEditors):依次常驻打开到活动组,第一个成为活动编辑器并获焦
+                  openFiles: (paths) => void openDroppedFiles(paths, undefined),
                   rootPath: root,
                   platform,
                   typeAhead: typeAheadRef.current,

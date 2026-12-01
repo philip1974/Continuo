@@ -1,0 +1,84 @@
+// 资源管理器键盘动作目标与树内查找筛选下的键盘导航(VSCode):
+//   - 选中多于一项时键盘删除作用于选中集,即使焦点留在刚 ⌘ 单击取消选中的项上(explorerView getContext(true))
+//   - 「筛选」模式下 ↓ / ⇧↓ 只在显示中的行间移动,被筛掉的行不进入选中(abstractTree FindFilter)
+// BDD: src/__tests__/explorer-tree/、src/__tests__/explorer-tree-find/
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
+import { test, expect } from './fixtures/with-workspace';
+import { confirmExplorerTrash, expandTreeItem, explorerTreeItem } from './helpers/explorer';
+
+const FIND_INPUT = /^(键入以搜索|键入以筛选|Type to search|Type to filter|검색할 내용 입력|필터링할 내용 입력)$/;
+const FILTER = /^(筛选|Filter|필터)$/;
+
+const exists = (p: string): Promise<boolean> =>
+  stat(p)
+    .then(() => true)
+    .catch(() => false);
+
+// 关掉 CDP 焦点模拟:焦点断言反映真实的焦点落点
+test.beforeEach(async ({ window }) => {
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+});
+
+test('⌘ 单击取消选中焦点项后按删除键 → 删的是选中集(a.ts、b.ts),不是焦点项 README.md', async ({ window, workspaceRoot }) => {
+  await expandTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  const b = explorerTreeItem(window, /^b\.ts$/);
+  const readme = explorerTreeItem(window, /^README\.md$/);
+  await a.click();
+  await b.click({ modifiers: ['ControlOrMeta'] });
+  await readme.click({ modifiers: ['ControlOrMeta'] });
+  await expect(readme).toHaveAttribute('aria-selected', 'true');
+  await readme.click({ modifiers: ['ControlOrMeta'] });
+  await expect(readme).toHaveAttribute('aria-selected', 'false');
+  await expect(readme).toBeFocused();
+
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Backspace' : 'Delete');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await expect(dialog).toContainText('a.ts');
+  await expect(dialog).toContainText('b.ts');
+  await expect(dialog).not.toContainText('README.md');
+  await confirmExplorerTrash(window);
+
+  await expect(async () => {
+    expect(await exists(path.join(workspaceRoot, 'src/a.ts'))).toBe(false);
+    expect(await exists(path.join(workspaceRoot, 'src/b.ts'))).toBe(false);
+  }).toPass({ timeout: 5_000 });
+  expect(await exists(path.join(workspaceRoot, 'README.md'))).toBe(true);
+});
+
+test('筛选模式下 ↓ / ⇧↓ 不落到被筛掉的行,看不见的 b.ts 不被选中', async ({ window }) => {
+  await expandTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  await expect(a).toBeVisible({ timeout: 10_000 });
+  await a.click();
+  await expect(a).toBeFocused();
+
+  await window.keyboard.press('ControlOrMeta+Alt+KeyF');
+  const input = window.getByRole('textbox', { name: FIND_INPUT });
+  await expect(input).toBeFocused({ timeout: 5_000 });
+  await input.pressSequentially('a.t');
+  await window.getByRole('button', { name: FILTER }).click();
+  await expect(window.getByRole('treeitem', { name: /^b\.ts$/ })).toHaveCount(0);
+  await expect(window.getByRole('treeitem', { name: /^README\.md$/ })).toHaveCount(0);
+
+  await a.click();
+  await expect(a).toBeFocused();
+  // 焦点落到被筛掉的行后经库的 updateDomFocus 轮询与焦点修正才移到 src:按键后先等一会再断言,免得在修正前就判定通过
+  const settle = () => window.waitForTimeout(300);
+  await window.keyboard.press('ArrowDown');
+  await settle();
+  await expect(a).toBeFocused();
+  await window.keyboard.press('Shift+ArrowDown');
+  await settle();
+  await expect(a).toBeFocused();
+
+  // 关闭查找后被筛掉的行重新显示:b.ts 没有被选进来
+  await window.keyboard.press('Escape');
+  await expect(input).toBeHidden();
+  const b = explorerTreeItem(window, /^b\.ts$/);
+  await expect(b).toBeVisible();
+  await expect(b).toHaveAttribute('aria-selected', 'false');
+});

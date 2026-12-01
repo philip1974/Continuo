@@ -18,7 +18,7 @@ import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
 import { dispatchContextMenuAt, isContextMenuKey } from '@/lib/context-menu-key';
 import { matchesHotkey } from '@/plugins/command-palette/useCommandHotkeys';
 import type { Platform } from '@/plugins/command-palette/format-hotkey';
-import { getContextActionTargets, type ContextMenuActions } from './ContextMenu';
+import type { ContextMenuActions } from './ContextMenu';
 import { dirname } from './path-utils';
 
 export type TreeKeyCommand =
@@ -124,6 +124,10 @@ export interface TreeKeyContext {
   readonly actions: Pick<ContextMenuActions, 'onTrash' | 'onCopy' | 'onCut' | 'onPaste' | 'onOpenToSide' | 'onFindInFolder'>;
   /** 打开文件(与单击同一入口)。 */
   readonly openFile: (path: string) => void;
+  /**
+   * Enter 打开多个文件(多选,VSCode openEditors:依次常驻打开,第一个成为活动编辑器并获焦)。未提供则只打开第一个。
+   */
+  readonly openFiles?: (paths: readonly string[]) => void;
   readonly rootPath: string;
   readonly platform: Platform;
   /** 撤销 / 重做文件操作(见 file-undo.ts);未提供则不处理这两个键。 */
@@ -339,6 +343,42 @@ export function focusFallbackIndex(
 }
 
 /**
+ * ids 中已从树里消失的项(外部删除 / 改名后父目录刷新;VSCode abstractTree Trait.onDidModelSplice 把删除的节点移出选中与焦点):
+ * 自下而上看各级父目录已加载的子项列表,某一级不含该路径即已消失(其子孙随之消失)。某级父目录未加载 / 正在重新读取
+ *(列表缺失)→ 这一级无法判断,接着看上一级。
+ */
+export function goneTreeIds(
+  ids: readonly string[],
+  childrenIds: Readonly<Record<string, readonly string[] | undefined>>,
+  rootPath: string,
+): Set<string> {
+  const gone = new Set<string>();
+  const sets = new Map<string, ReadonlySet<string> | null>();
+  const childrenOf = (dir: string): ReadonlySet<string> | null => {
+    let s = sets.get(dir);
+    if (s === undefined) {
+      const list = childrenIds[dir];
+      s = list === undefined ? null : new Set(list);
+      sets.set(dir, s);
+    }
+    return s;
+  };
+  for (const id of ids) {
+    for (let p = id; isSameOrInsidePath(rootPath, p) && !pathEquals(p, rootPath); ) {
+      const parent = dirname(p);
+      if (parent === p) break;
+      const children = childrenOf(parent);
+      if (children !== null && !children.has(p)) {
+        gone.add(id);
+        break;
+      }
+      p = parent;
+    }
+  }
+  return gone;
+}
+
+/**
  * 树的焦点项,须是实际渲染的行:不在其中(如被过滤的隐藏文件、刷新途中已不显示的项)时视为无焦点项,不对它执行
  * 任何命令 —— 否则 Delete 会删掉用户看不见的项。
  */
@@ -352,21 +392,23 @@ function renderedFocusedItem(
 }
 
 /**
- * 键盘动作的目标(VSCode getMultiSelectedResources):焦点项在多选里 → 全部选中项,否则焦点项本身。
+ * 键盘 / 命令动作的目标(VSCode explorerView getContext(respectMultiSelection = true),删除 / 剪切 / 复制 / 打开 / 复制路径等):
+ * 选中多于一项 → 全部选中项(不论焦点项在不在其中:⌘ 单击取消选中后焦点留在刚取消的项上,动作仍作用于选中集);
+ * 否则焦点项本身;无焦点项 → 选中项。右键菜单另按右键项判断(getContextActionTargets,VSCode getActionsContext)。
  * 选中集合与实际渲染的行取交集(防御:关掉「显示隐藏文件」时 FolderTree 已修剪选中,这里再挡一次)——看不见的项不被删除 /
- * 剪切 / 复制。focused 缺省 = 渲染中的焦点项;没有 → 空。
+ * 剪切 / 复制。focused 缺省 = 渲染中的焦点项。
  */
 export function focusedActionTargets(
   tree: TreeInstance<FileEntry>,
   items: readonly ItemInstance<FileEntry>[],
   focused: ItemInstance<FileEntry> | undefined = renderedFocusedItem(tree, items),
 ): string[] {
-  if (!focused) return [];
   const rendered = new Set<string>();
   for (const it of items) rendered.add(it.getId());
-  const selected = new Set<string>();
-  for (const id of tree.getState().selectedItems ?? []) if (rendered.has(id)) selected.add(id);
-  return getContextActionTargets(focused.getItemData(), selected);
+  const selected: string[] = [];
+  for (const id of tree.getState().selectedItems ?? []) if (rendered.has(id)) selected.push(id);
+  if (selected.length > 1 || !focused) return selected;
+  return [focused.getId()];
 }
 
 /**
@@ -475,17 +517,23 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
       return consume();
     }
     if (!focused) return false;
+    const targets = focusedActionTargets(tree, items, focused);
     if (command === 'open') {
-      selectOnly(tree, focused.getId());
       if (focused.isFolder()) {
+        // VSCode:焦点是文件夹时 Enter = list.select(选中焦点项)+ 切换展开
+        selectOnly(tree, focused.getId());
         if (focused.isExpanded()) focused.collapse();
         else focused.expand();
-      } else {
-        ctx.openFile(focused.getId());
+        return consume();
       }
+      // VSCode explorer.openAndPassFocus:打开 getContext(true) 里的全部文件(多选 → 整个选中集),不改选中;文件夹不打开
+      const folders = new Set<string>();
+      for (const it of items) if (it.isFolder()) folders.add(it.getId());
+      const files = targets.filter((p) => !folders.has(p));
+      if (files.length > 1 && ctx.openFiles) ctx.openFiles(files);
+      else if (files.length > 0) ctx.openFile(files[0]!);
       return consume();
     }
-    const targets = focusedActionTargets(tree, items, focused);
     if (command === 'openToSide') {
       // VSCode:资源管理器聚焦即可(焦点项是文件夹也认,目标里的文件夹不打开;全是文件夹 → 无动作)
       if (!ctx.actions.onOpenToSide) return false;
@@ -503,8 +551,12 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
     else {
       // 按住 Delete 的自动重复不连删(第一次按下已发起删除 / 确认)
       if (e.repeat) return consume();
-      const index = items.findIndex((it) => it.getId() === focused.getId());
-      const next = neighborAfterRemoval(items, index, targets);
+      // 焦点项随之删除 → 落到下一项(没有则上一项);焦点项不在删除目标里(⌘ 单击取消选中后)→ 留在原处
+      const focusedId = focused.getId();
+      const index = items.findIndex((it) => it.getId() === focusedId);
+      const next = targets.some((p) => isSameOrInsidePath(p, focusedId))
+        ? neighborAfterRemoval(items, index, targets)
+        : focused;
       // 焦点落点在确认后才移(取消删除则焦点 / 选中不动)
       ctx.actions.onTrash(targets, () => {
         if (next) focusAndSelect(tree, next);

@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   openFileByPath: null as null | ((p: string) => Promise<{ ok: true }>),
   editorFile: null as null | { openFileByPath: (p: string) => Promise<{ ok: true }> },
   settings: {} as Record<string, unknown>,
+  openDroppedFiles: null as null | ((paths: readonly string[], groupId?: string) => Promise<void>),
 }));
 
 const entries: FileEntry[] = [
@@ -67,6 +68,11 @@ vi.mock('@/plugins/settings/values-store', async () => ({
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => null }));
+// 多选 Enter 依次打开多个文件(VSCode openEditors)走 openDroppedFiles:只记调用
+vi.mock('@/shell/dock/explorer-editor-drop', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../shell/dock/explorer-editor-drop')>()),
+  openDroppedFiles: (paths: readonly string[], groupId?: string) => h.openDroppedFiles!(paths, groupId),
+}));
 
 import { coApi } from '@/lib/co-api';
 import { useEditorStore } from '../../stores/editor.store';
@@ -126,6 +132,7 @@ beforeEach(() => {
   setPlatform('Win32');
   h.openFileByPath = vi.fn(async () => ({ ok: true as const }));
   h.editorFile = { openFileByPath: h.openFileByPath };
+  h.openDroppedFiles = vi.fn(async () => {});
   vi.mocked(coApi.fs.trash).mockClear();
   vi.mocked(coApi.fs.copy).mockClear();
   h.settings = {};
@@ -232,6 +239,37 @@ describe('FolderTree · Enter 打开 / 切换展开', () => {
     key(row(container, '/work/alpha')!, { key: 'Enter', code: 'Enter' });
     await waitFor(() => expect(row(container, '/work/alpha')!.getAttribute('aria-expanded')).toBe('false'));
     expect(h.openFileByPath).not.toHaveBeenCalled();
+  });
+
+  it('多选时 Enter → 打开选中的全部文件(VSCode explorer.openAndPassFocus 用 getContext(true)),选中不变', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    act(() => {
+      fireEvent.click(row(container, '/work/charlie.ts')!, { ctrlKey: true });
+    });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('aria-selected')).toBe('true'));
+    vi.mocked(h.openFileByPath!).mockClear();
+    key(row(container, '/work/charlie.ts')!, { key: 'Enter', code: 'Enter' });
+    await waitFor(() => expect(h.openDroppedFiles).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(h.openDroppedFiles!).mock.calls[0]![0]).toEqual(['/work/beta.ts', '/work/charlie.ts']);
+    expect(vi.mocked(h.openDroppedFiles!).mock.calls[0]![1]).toBeUndefined();
+    expect(h.openFileByPath).not.toHaveBeenCalled();
+    expect(row(container, '/work/beta.ts')!.getAttribute('aria-selected')).toBe('true');
+    expect(row(container, '/work/charlie.ts')!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('多选里有文件夹:Enter 只打开其中的文件', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    for (const p of ['/work/alpha', '/work/bravo.ts']) {
+      act(() => {
+        fireEvent.click(row(container, p)!, { ctrlKey: true });
+      });
+      await waitFor(() => expect(row(container, p)!.getAttribute('aria-selected')).toBe('true'));
+    }
+    key(row(container, '/work/bravo.ts')!, { key: 'Enter', code: 'Enter' });
+    await waitFor(() => expect(h.openDroppedFiles).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(h.openDroppedFiles!).mock.calls[0]![0]).toEqual(['/work/beta.ts', '/work/bravo.ts']);
   });
 });
 
@@ -348,6 +386,48 @@ describe('FolderTree · 删除 / 剪切 / 复制 / 粘贴热键(与右键菜单�
       '/work/beta.ts',
       '/work/charlie.ts',
     ]);
+  });
+
+  /** 单击 beta → Ctrl+单击 bravo、charlie → 再 Ctrl+单击 charlie 取消:选中 {beta, bravo},焦点留在刚取消选中的 charlie。 */
+  async function deselectFocused(container: HTMLElement): Promise<void> {
+    await focusRow(container, '/work/beta.ts');
+    for (const p of ['/work/bravo.ts', '/work/charlie.ts']) {
+      act(() => {
+        fireEvent.click(row(container, p)!, { ctrlKey: true });
+      });
+      await waitFor(() => expect(row(container, p)!.getAttribute('aria-selected')).toBe('true'));
+    }
+    act(() => {
+      fireEvent.click(row(container, '/work/charlie.ts')!, { ctrlKey: true });
+    });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('aria-selected')).toBe('false'));
+    expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0');
+  }
+
+  it('Ctrl+单击取消选中后焦点项不在选中集里:Delete 作用于选中集(VSCode getContext(true):选中 > 1 忽略焦点),焦点留在原处', async () => {
+    const { container } = await mount();
+    await deselectFocused(container);
+    key(row(container, '/work/charlie.ts')!, { key: 'Delete', code: 'Delete' });
+    const dialog = await confirmTrash();
+    expect(dialog.textContent).not.toMatch(/charlie\.ts/);
+    await waitFor(() => expect(coApi.fs.trash).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(coApi.fs.trash).mock.calls.map((c) => c[0]).sort()).toEqual(['/work/beta.ts', '/work/bravo.ts']);
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('aria-selected')).toBe('true'));
+    expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('Ctrl+单击取消选中后:Ctrl+C / Ctrl+X 作用于选中集;右键焦点项仍只作用于它自己(VSCode 右键按右键项)', async () => {
+    const { container, findByText } = await mount();
+    await deselectFocused(container);
+    key(row(container, '/work/charlie.ts')!, { key: 'c', code: 'KeyC', ctrlKey: true });
+    expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: 'copy', paths: ['/work/beta.ts', '/work/bravo.ts'] });
+    key(row(container, '/work/charlie.ts')!, { key: 'x', code: 'KeyX', ctrlKey: true });
+    expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: 'cut', paths: ['/work/beta.ts', '/work/bravo.ts'] });
+    act(() => {
+      fireEvent.contextMenu(row(container, '/work/charlie.ts')!);
+    });
+    const trash = await findByText(/Move to Recycle Bin|移到回收站/);
+    expect(trash.closest('[role="menuitem"]')!.textContent).not.toMatch(/2/);
   });
 
   it('mac:⌘⌫ 移到废纸篓;单独 Backspace 不删', async () => {
@@ -712,5 +792,53 @@ describe('FolderTree · Shift+F10 / 菜单键打开焦点行的右键菜单(VSCo
     await focusRow(container, '/work/alpha');
     key(row(container, '/work/alpha')!, { key: 'F10', code: 'F10', shiftKey: true });
     expect(await findByText(/^(New File…|新建文件…|New File|新建文件)$/)).toBeTruthy();
+  });
+});
+
+describe('FolderTree · 外部删除 / 改名后选中集剔除消失的项(VSCode Trait.onDidModelSplice)', () => {
+  /** 改 /work 的磁盘列表并派发目录变化事件(watcher 刷新路径),等行出现 / 消失。 */
+  async function externalChange(container: HTMLElement, next: FileEntry[], gonePath: string, present: boolean) {
+    fsTree.set('/work', next);
+    for (const [listener] of vi.mocked(coApi.fs.onDirChanged).mock.calls) {
+      (listener as unknown as (p: string, f: unknown, c: boolean) => void)('/work', [], false);
+    }
+    await waitFor(() => expect(row(container, gonePath) !== null).toBe(present));
+  }
+
+  it('选中的文件被外部删除 → 移出选中集;同名重建后不再自动显示为选中', async () => {
+    vi.mocked(coApi.fs.onDirChanged).mockClear();
+    try {
+      const { container } = await mount();
+      await focusRow(container, '/work/charlie.ts');
+      act(() => {
+        fireEvent.click(row(container, '/work/beta.ts')!, { ctrlKey: true });
+      });
+      await waitFor(() => expect(row(container, '/work/beta.ts')!.getAttribute('aria-selected')).toBe('true'));
+      await externalChange(container, entries.filter((e) => e.name !== 'charlie.ts'), '/work/charlie.ts', false);
+      await externalChange(container, entries, '/work/charlie.ts', true);
+      expect(row(container, '/work/charlie.ts')!.getAttribute('aria-selected')).toBe('false');
+      expect(row(container, '/work/beta.ts')!.getAttribute('aria-selected')).toBe('true');
+      // 键盘动作只作用于仍在的选中项
+      key(row(container, '/work/beta.ts')!, { key: 'c', code: 'KeyC', ctrlKey: true });
+      expect(useExplorerClipboardStore.getState().paths).toEqual(['/work/beta.ts']);
+    } finally {
+      fsTree.set('/work', entries);
+    }
+  });
+
+  it('焦点项被外部删除 → 焦点修正到仍显示的行,同名重建后焦点 / 选中都不回到它', async () => {
+    vi.mocked(coApi.fs.onDirChanged).mockClear();
+    try {
+      const { container } = await mount();
+      await focusRow(container, '/work/bravo.ts');
+      await externalChange(container, entries.filter((e) => e.name !== 'bravo.ts'), '/work/bravo.ts', false);
+      await waitFor(() => expect(container.querySelector('[role=treeitem][tabindex="0"]')).not.toBeNull());
+      expect(container.querySelectorAll('[role=treeitem][aria-selected="true"]')).toHaveLength(0);
+      await externalChange(container, entries, '/work/bravo.ts', true);
+      expect(row(container, '/work/bravo.ts')!.getAttribute('aria-selected')).toBe('false');
+      expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('-1');
+    } finally {
+      fsTree.set('/work', entries);
+    }
   });
 });

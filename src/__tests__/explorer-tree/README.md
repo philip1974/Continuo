@@ -64,16 +64,23 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 (晚于 headless-tree hotkeys 的原生监听):
 
 - Enter:文件 → 打开(与单击同一 `openFileByPath`),打开成功后 DOM 焦点交给编辑器(VSCode Windows/Linux 键位
-  `explorer.openAndPassFocus`,同双击;打开失败焦点留在树里);目录 → 切换展开。不接库的 `onPrimaryAction`:
+  `explorer.openAndPassFocus`,同双击;打开失败焦点留在树里);目录 → 选中焦点项并切换展开。不接库的 `onPrimaryAction`:
   库在每次行单击(含 ⌘ / Shift 多选单击)都调它
+  - 多选(选中 > 1)且焦点在文件上:按下述「键盘动作目标」打开选中集里的全部文件(VSCode `openAndPassFocus` 用
+    `getContext(true)` + `openEditors`:依次常驻打开到活动组,第一个成为活动编辑器并获焦;`openDroppedFiles`),选中不变。
+    刻意差异:选中集里的文件夹不打开(VSCode 把文件夹也交给 openEditors)
+- 键盘动作目标(`focusedActionTargets`,VSCode explorerView `getContext(respectMultiSelection = true)`;Delete / 剪切 / 复制 /
+  Enter / ⌃Enter 在侧边打开 / ⇧⌥F 在文件夹中查找 / 命令「复制路径」):选中 > 1 → 整个选中集(不论焦点项在不在其中:
+  ⌘ 单击取消选中后焦点留在刚取消的项上,动作仍作用于选中集);否则焦点项。右键菜单 / Shift+F10 按右键项判断
+  (VSCode `getActionsContext`):右键项在选中集内 → 选中集,否则只作用于右键项
 - 方向键 / Home / End:库移动焦点后选中改为焦点项(Shift 扩选仍由库处理)
 - →(VSCode `list.expand`,when = 可展开 || 有子项):折叠的目录 → 展开;已展开且有子项 → 焦点到第一个子项;文件 / 已展开的空目录
   → 无动作(焦点、选中都不动;库默认 `expandOrDown` 会移到下一行,`tree-config` 覆盖该热键)
 - PageDown / PageUp(VSCode `list.focusPageDown` / `focusPageUp`,`listWidget.focusNextPage` / `focusPreviousPage`,`pageFocusTarget`):
   焦点不在可视区末行(首个完整可见行)→ 先移到那里;已在 → 滚一整页再移到新一页的末行(首行);落点是读取失败行则就近找;
   选中跟随;preventDefault(浏览器不再滚一次)。Shift+PageDown / PageUp 在 VSCode 无绑定 → 不处理
-- Delete(mac 另有 ⌘⌫):移到废纸篓,与右键「移到废纸篓」同一 `onTrash`;多选且焦点在选中集内时作用于整组;
-  确认后焦点与选中移到下一项(没有则上一项),取消则不动;按住不放的自动重复(`e.repeat`)不连删
+- Delete(mac 另有 ⌘⌫):移到废纸篓,与右键「移到废纸篓」同一 `onTrash`;目标见上「键盘动作目标」;
+  确认后焦点与选中移到下一项(没有则上一项;焦点项不在删除目标里时留在原处),取消则不动;按住不放的自动重复(`e.repeat`)不连删
 - 删除确认(VSCode `explorer.confirmDelete`,默认开,设置页可关):键盘与右键共用一处 `ConfirmDialog`(destructive,
   初始焦点在「移到废纸篓」:`defaultAction='confirm'`,可从废纸篓恢复,回车即执行,同 VSCode 删除确认的主按钮默认)。单项标题「确定要删除“x”吗?」/ 文件夹「…及其内容吗?」;多项「确定要删除以下 N 个文件 /
   文件夹吗?」并列出名字(最多 10 个,其余「另有 N 项未列出」);说明「可以从废纸篓恢复」;确认按钮「移到废纸篓」。
@@ -193,3 +200,9 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   (VSCode 列表容器本身可 Tab 进入、焦点为空时 ↓ 从首项起;这里是 roving tabIndex,须修正焦点项)
 - DOM 焦点原在被移除的行上(focusin 记录)且已丢失(落到 body)→ 同时移到新焦点行,↓ / ↑ 照常;DOM 焦点在树外 → 只修正 tabIndex,不抢焦点
 - 父目录正在重新读取(子项暂缺)不算移除,读完再判断
+
+## 外部删除 / 改名后的选中集(`folder-tree-keyboard.spec.tsx`、`tree-keyboard.spec.ts` 的 `goneTreeIds`)
+
+- 父目录刷新(watcher / `refreshParent`)后,已从各级父目录已加载列表里消失的项(及其子孙)移出选中集与 Shift 扩选锚点
+  (VSCode abstractTree `Trait.onDidModelSplice`);同名重建后不再自动显示为选中,右键 / 拖动 / 键盘动作不带旧路径。
+  父目录未加载 / 正在重新读取时该级不判断。焦点项消失按上节修正,重建后不回到它
