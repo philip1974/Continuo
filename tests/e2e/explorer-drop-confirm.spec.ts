@@ -6,13 +6,14 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
+import { anyLocale } from './helpers/i18n';
 
 // 界面语言随系统(三语都认)。
 const CANCEL = /^(Cancel|取消|취소)$/;
 const REPLACE = /^(Replace|替换|바꾸기)$/;
 const MOVE = /^(Move|移动|이동)$/;
 const DONT_ASK = /(Do not ask me again|不再询问|다시 묻지 않음)/;
-const IRREVERSIBLE = /(This action is irreversible!|此操作不可撤销！|이 작업은 되돌릴 수 없습니다!)/;
+const IRREVERSIBLE = anyLocale('panels.explorer.overwrite_confirm.detail');
 
 const rowOf = (window: Page, p: string) => window.locator(`[role=treeitem][title="${p}"]`);
 

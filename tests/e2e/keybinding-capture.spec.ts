@@ -1,6 +1,7 @@
 // 编辑快捷键 modal 的捕获行为:Backspace = unbind,任何键 = 新组合,
-// 重置默认 / 保存按钮.
+// 恢复默认 / 保存按钮.
 import { test, expect } from './fixtures/electron-app';
+import { anyLocale } from './helpers/i18n';
 import { KEYBINDINGS_TAB, openSettingsTab } from './helpers/settings';
 
 const EDIT_HOTKEY = /编辑.*快捷键|Edit hotkey|단축키 편집/;
@@ -8,7 +9,7 @@ const SET_HOTKEY = /^(设置快捷键|Set hotkey|단축키 설정)$/;
 const UNBOUND = /未绑定|Unbound|바인딩 없음/;
 const CANCEL = /^(取消|Cancel|취소)$/;
 const SAVE = /^(保存|Save|저장)$/;
-const KEYBINDING_MODAL_RESET = /^(重置默认|Reset to default|기본값으로 재설정)$/;
+const KEYBINDING_MODAL_RESET = anyLocale('keybindings.modal.reset_default', { exact: true });
 
 async function openCaptureForFirstCommand(
   window: import('@playwright/test').Page,
