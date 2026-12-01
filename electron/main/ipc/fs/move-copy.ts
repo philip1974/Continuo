@@ -9,8 +9,23 @@
 import { cp, lstat, readlink, rename, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ERROR_CODES } from '../../../shared/error-codes';
-import { isSameOrInsidePath } from '../../lib/path-inside';
+import { lowerIfNeeded } from '../../../shared/lower-if-needed';
 import { fsError, lstatOrThrow, mapNodeErrnoCode } from './path-utils';
+
+/**
+ * 绝对链接目标 target 落在 root 内(含 root 本身)时返回其相对 root 的剩余部分('' 表示 root 本身),否则 null。
+ * 按 VSCode `isEqualOrParent(linkTarget, root, !isLinux)` 口径:macOS / Windows 文件系统默认不区分大小写,只差大小写
+ * 也算在内;剩余部分取 target 原文(大小写原样)。
+ */
+function relativeInside(root: string, target: string): string | null {
+  const fold = (s: string): string => (process.platform === 'linux' ? s : lowerIfNeeded(s));
+  const r = path.resolve(root);
+  const t = path.resolve(target);
+  const prefix = r.endsWith(path.sep) ? r : r + path.sep;
+  if (fold(t) === fold(r)) return '';
+  if (t.length > prefix.length && fold(t.slice(0, prefix.length)) === fold(prefix)) return t.slice(prefix.length);
+  return null;
+}
 
 /**
  * 递归复制,符号链接复制链接本身且目标文本原样(verbatimSymlinks;Node 默认会把相对链接改写成指向**源**里对应位置的
@@ -34,8 +49,9 @@ async function copyTree(srcPath: string, destPath: string): Promise<void> {
     filter: async (src, dest) => {
       if (!(await lstat(src)).isSymbolicLink()) return true;
       const target = await readlink(src);
-      if (!path.isAbsolute(target) || !isSameOrInsidePath(srcPath, target)) return true;
-      relocated.push({ dest, target: path.join(destPath, path.relative(srcPath, target)) });
+      const rest = path.isAbsolute(target) ? relativeInside(srcPath, target) : null;
+      if (rest === null) return true;
+      relocated.push({ dest, target: path.join(destPath, rest) });
       return false;
     },
   });

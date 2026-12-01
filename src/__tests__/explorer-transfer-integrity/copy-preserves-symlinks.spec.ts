@@ -72,6 +72,30 @@ describe('copyEntry — 符号链接原样保留', () => {
     expect(await readlink(join(copy, 'dangling'))).toBe('missing');
   });
 
+  // macOS / Windows 文件系统默认不区分大小写(VSCode `isEqualOrParent(..., !isLinux)` 同口径):只差大小写的绝对目标
+  // 同样落在被复制文件夹内,须改指到副本,否则编辑副本经链接改到原件。
+  const caseInsensitiveFs = process.platform !== 'linux';
+
+  it.skipIf(!caseInsensitiveFs)('链接目标与源路径只差大小写(链接写 PROJ)→ 同样改指到副本', async () => {
+    await symlink(join(ws, 'PROJ', 'v2', 'config'), join(proj, 'abs'));
+    const copy = join(ws, 'proj copy');
+    await copyEntry(proj, copy);
+
+    expect(await readlink(join(copy, 'abs'))).toBe(join(copy, 'v2', 'config'));
+    await writeFile(join(copy, 'abs'), 'EDITED');
+    expect(await readFile(join(proj, 'v2', 'config'), 'utf8')).toBe('ORIGINAL');
+  });
+
+  it.skipIf(!caseInsensitiveFs)('源路径只差大小写(按 PROJ 复制、链接写 proj)→ 同样改指到副本', async () => {
+    await symlink(join(proj, 'v2', 'config'), join(proj, 'abs'));
+    const copy = join(ws, 'proj copy');
+    await copyEntry(join(ws, 'PROJ'), copy);
+
+    expect(await readlink(join(copy, 'abs'))).toBe(join(copy, 'v2', 'config'));
+    await writeFile(join(copy, 'abs'), 'EDITED');
+    expect(await readFile(join(proj, 'v2', 'config'), 'utf8')).toBe('ORIGINAL');
+  });
+
   it('单独复制一个链接 → 复制链接本身,目标文本原样', async () => {
     const dest = join(ws, 'cfg-link');
     await copyEntry(join(proj, 'cfg'), dest);
