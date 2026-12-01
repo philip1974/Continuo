@@ -27,7 +27,7 @@ import type { EditorView } from '@codemirror/view';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { EDITOR_VIEW_FOLDS_MAX } from '../../../electron/shared/explorer-persistence-schema';
 import { renderedLineTop } from './codemirror-mode-anchor';
-import { detectLineEnding } from './editor-encoding';
+import { lineEndingStyle } from './editor-encoding';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
 import {
   historyCompartment,
@@ -275,9 +275,14 @@ export function hasCodeEditorViewState(tabId: string, groupId = PRIMARY_EDITOR_G
   return codeStates.has(keyOf(groupId, tabId));
 }
 
-/** 状态的文档是否就是 value(按 value 的换行风格拼接比较)。 */
+/**
+ * 状态的文档是否就是 value 的各行(文档里换行不分 LF / CRLF)。单一行尾的 value 按它拼接比较;混合换行(含只含 CR)按行比较 —— 任何
+ * 单一行尾都拼不回混合原文,此前恒不等:撤销回混合原文后切走再切回,缓存的状态(连同撤销 / 重做历史)被丢弃。
+ */
 export function stateDocIs(state: EditorState, value: string): boolean {
-  return state.doc.sliceString(0, state.doc.length, detectLineEnding(value)) === value;
+  const style = lineEndingStyle(value);
+  if (style.mixed) return state.doc.eq(state.toText(value));
+  return state.doc.sliceString(0, state.doc.length, style.eol) === value;
 }
 
 /**
@@ -539,7 +544,7 @@ function withoutEditorExtensions(state: EditorState): EditorState {
  * 模式里改的,留下的是更早的源码模式状态)/ 与已保存内容相同 → 原样返回。
  */
 export function revertedForDiscard(state: EditorState, unsaved: string, saved: string): EditorState {
-  if (state.doc.sliceString(0, state.doc.length, detectLineEnding(unsaved)) !== unsaved) return state;
+  if (!stateDocIs(state, unsaved)) return state;
   const cur = state.doc.toString();
   const next = state.toText(saved).toString();
   if (cur === next) return state;

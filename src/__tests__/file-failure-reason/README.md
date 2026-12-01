@@ -19,5 +19,5 @@
   (此前缺参全部回退英文原文)。唯一例外 `EDITOR_DISK_CHANGED`(显式保存走确认框;自动保存提示传 `{ hotkey }`)。
 - IPC 入参校验失败(`IPC_BAD_INPUT`,safeHandle 的 zod 校验)按 `errors.IPC_BAD_INPUT` 三语文案显示,不显示 zod 原文(此前韩语界面
   出现「content 超过上限 67108864 字节」;第一百三十二轮 B 组)。
-- 保存时 `FS_FILE_TOO_LARGE`(编码后超过写入上限)→「文件过大，无法保存」(`editor.save_too_large`;`errors.FS_FILE_TOO_LARGE`
-  是打开语境「无法打开」)。
+- 保存时 `FS_FILE_TOO_LARGE`(编码后超过写入上限;code unit 数超过 64 Mi 也是它,不再是 `IPC_BAD_INPUT`)→「文件过大，无法保存」
+  (`editor.save_too_large`;`errors.FS_FILE_TOO_LARGE` 是打开语境「无法打开」)。

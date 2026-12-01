@@ -474,7 +474,14 @@ async function saveFileNow(
   } catch (err) {
     return exception(err);
   }
-  if (!r.ok) return r;
+  if (!r.ok) {
+    // 待写编码(「通过编码保存」遇磁盘已被修改时在渲染端比对阶段就记下,未经主进程的可编码检查)表示不了内容 → 丢弃它:表示不了的字符
+    // 只提示、编码不变(登记差异);否则之后 ⌘S / 自动保存一直按它写、反复失败。BDD: src/__tests__/editor-text-encoding/
+    if (r.code === ERROR_CODES.FS_UNENCODABLE && opts?.encoding === undefined && tab.pendingEncoding !== undefined) {
+      store.getState().dropPendingEncoding(tabId);
+    }
+    return r;
+  }
 
   // 性能:记录写入内容的 { mtimeMs, size, ino } + 保存代际(同写到 tab.savedGen),外部同步据此识别本次保存的
   // dir-changed 回声(免整文件重读)。

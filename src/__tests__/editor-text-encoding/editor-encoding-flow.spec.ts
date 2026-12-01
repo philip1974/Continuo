@@ -299,6 +299,51 @@ describe('通过编码保存遇写保护 / 磁盘已被修改', () => {
     },
   );
 
+  // 第一百三十三轮:磁盘已被外部修改在渲染端比对阶段就返回,所选编码没经主进程的可编码检查就记成待写;覆盖写 FS_UNENCODABLE 后
+  // pendingEncoding 仍是 GBK,之后 ⌘S / 自动保存反复失败。登记的差异是「表示不了的字符只提示、编码不变」。
+  it('磁盘已被修改时选的编码表示不了内容:覆盖写 FS_UNENCODABLE → 丢弃待写编码(不再脏),之后按磁盘编码保存', async () => {
+    disk.set('/w/a.txt', { text: 'hi😀', encoding: 'utf8', autoDetectable: true });
+    await openFileByPath('/w/a.txt', deps);
+    fs.writeFile.mockImplementationOnce(async () => ({ ok: false as const, code: 'EDITOR_DISK_CHANGED', message: 'x' }));
+    // 编辑器组面板的覆盖确认:用户选「覆盖」→ 强制保存
+    let overwrite: Awaited<ReturnType<typeof saveFile>> | undefined;
+    const saveTabForSaveAll = vi.fn(async (tabId: string) => {
+      overwrite = await saveFile(tabId, deps, { force: true });
+      return overwrite.ok;
+    });
+    const unregister = registerEditorPanelActions({ saveTabForSaveAll } as unknown as EditorPanelActions);
+    vi.spyOn(notify, 'error').mockImplementation(() => {});
+    try {
+      acceptEncodingPick({ kind: 'save', tabId: '/w/a.txt' }, 'gbk');
+      await vi.waitFor(() => expect(overwrite).toBeDefined());
+    } finally {
+      unregister();
+    }
+    expect(overwrite).toMatchObject({ ok: false, code: 'FS_UNENCODABLE' });
+    expect(tabOf('/w/a.txt').pendingEncoding).toBeUndefined();
+    expect(tabOf('/w/a.txt')).toMatchObject({ dirty: false, content: 'hi😀' });
+    expect(tabOf('/w/a.txt').encoding).toBeUndefined();
+    fs.writeFile.mockClear();
+    expect((await saveFile('/w/a.txt', deps, { force: true })).ok).toBe(true);
+    expect(fs.writeFile).toHaveBeenLastCalledWith('/w/a.txt', 'hi😀');
+  });
+
+  // 第一百三十三轮:不脏时「通过编码重新打开」选磁盘编码按 tab.encoding 判「编码没变」→ 空操作,待写编码留着。
+  // VSCode isNewEncoding 与 preferredEncoding(待写)比较:不同 → 按所选编码重读,待写编码随之丢弃。
+  it('有待写编码且不脏时「通过编码重新打开」选磁盘编码 → 按它重读并丢弃待写编码', async () => {
+    disk.set('/w/a.txt', { text: 'hi', encoding: 'utf8', autoDetectable: true });
+    await openFileByPath('/w/a.txt', deps);
+    useEditorStore.getState().setPendingEncoding('/w/a.txt', 'gbk');
+    useEditorStore.getState().updateContent('/w/a.txt', 'edited');
+    useEditorStore.getState().updateContent('/w/a.txt', 'hi');
+    expect(tabOf('/w/a.txt')).toMatchObject({ pendingEncoding: 'gbk', dirty: false });
+    fs.readFile.mockClear();
+    acceptEncodingPick({ kind: 'reopen', tabId: '/w/a.txt' }, 'utf8');
+    await vi.waitFor(() => expect(tabOf('/w/a.txt').pendingEncoding).toBeUndefined());
+    expect(fs.readFile).toHaveBeenCalledWith('/w/a.txt', { encoding: 'utf8' });
+    expect(useEncodingPickerStore.getState().confirmReopen).toBeNull();
+  });
+
   it('待写的编码在还原时丢弃(不再脏,之后按磁盘编码保存)', async () => {
     disk.set('/w/a.txt', { text: 'hi', encoding: 'utf8', autoDetectable: true });
     await openFileByPath('/w/a.txt', deps);

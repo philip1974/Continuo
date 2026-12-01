@@ -189,19 +189,19 @@ describe('writeFileInputSchema', () => {
     ).toBe(false);
   });
 
-  // 边界(E13):content 加 64MiB 上限(滥用/误操作 backstop),超限 → fail(走 BAD_INPUT)。
-  it('E13 正常大小 content → ok;超 64MiB → fail', () => {
+  // 边界(E13):content 加 64MiB 上限(滥用/误操作 backstop)。第一百三十三轮:超限不再由 schema 拦成 BAD_INPUT(界面「请求无效」),
+  // 由 handler 按长度先挡 → FS_FILE_TOO_LARGE(「文件过大」),不写。
+  it('E13 正常大小 content → ok;超 64MiB → FS_FILE_TOO_LARGE,不写', async () => {
     const cap = 64 * 1024 * 1024;
     expect(
       writeFileInputSchema.safeParse({ path: '/x', content: 'x'.repeat(1000) })
         .success,
     ).toBe(true);
-    expect(
-      writeFileInputSchema.safeParse({
-        path: '/x',
-        content: 'x'.repeat(cap + 1),
-      }).success,
-    ).toBe(false);
+    const target = path.join(dir, 'big.txt');
+    await expect(writeFileHandler({ path: target, content: 'x'.repeat(cap + 1) })).rejects.toMatchObject({
+      code: 'FS_FILE_TOO_LARGE',
+    });
+    expect(existsSync(target)).toBe(false);
   });
 });
 

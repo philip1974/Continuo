@@ -16,10 +16,16 @@ import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
 import { clearIfReloadTouched, clearUndoHistory, markReloadInUndoHistory, withoutUndoHistory } from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
 import { emmetExtension } from './codemirror-emmet';
-import { lineEndingChangedTo, lineEndingUndo } from './codemirror-line-ending';
+import {
+  lineEndingChangedTo,
+  lineEndingUndo,
+  mixedLineEndingSource,
+  setMixedLineEndingSource,
+  type MixedLineEndingSource,
+} from './codemirror-line-ending';
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
-import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension, type Text } from '@codemirror/state';
+import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension } from '@codemirror/state';
 import { keymap, scrollPastEnd, type ViewUpdate } from '@codemirror/view';
 import { isolateHistory } from '@codemirror/commands';
 import { indentLines, outdentLines } from './codemirror-shift-command';
@@ -417,6 +423,24 @@ function restoreState(
   });
 }
 
+type LineEndingStyle = ReturnType<typeof lineEndingStyle>;
+
+/** 外部内容 v 是混合换行(含只含 CR)且就是 state 文档的各行 → 它的原文记录(见 mixedLineEndingSource);否则 null。 */
+function mixedSourceOf(state: EditorState, v: string, style: LineEndingStyle): MixedLineEndingSource | null {
+  return style.mixed && state.doc.eq(state.toText(v)) ? { doc: state.doc, value: v, eol: style.eol } : null;
+}
+
+/**
+ * 挂载时的混合换行原文:value 是混合原文 → 记它;否则沿用复用状态里的记录(改后切走再切回,撤销仍回到原文)—— 除非文档就是那份
+ * 行内容而 value 不是原文本身(没挂视图时行尾在别处被统一了,如更改行尾序列直接改内容)→ 清掉,之后撤销不再回到混合原文。
+ */
+function withMountedMixedSource(state: EditorState, value: string, style: LineEndingStyle): EditorState {
+  const next = mixedSourceOf(state, value, style);
+  const cur = state.field(mixedLineEndingSource, false) ?? null;
+  if (next === null && (cur === null || cur.value === value || !state.doc.eq(cur.doc))) return state;
+  return state.update({ effects: setMixedLineEndingSource.of(next) }).state;
+}
+
 /**
  * 上次会话快照的选区 / 折叠 → 初始状态(选区收进当前文档范围;文档以换行规范化后的长度为准;折叠只恢复仍可原样折叠的,
  * 见 restorableFoldEffects)。
@@ -515,16 +539,6 @@ export function CodeEditor({
   const lastSyncedValueRef = useRef(value);
   // 当前文件换行风格(创建时 / 外部重读时按内容判定);emit 全文用它拼接行。
   const eolRef = useRef<'\r\n' | '\n'>('\n');
-  // 混合换行(含只含 CR)的原文:VSCode 加载时统一成多数行尾、撤销回到加载版本不算脏。文档回到这份行内容、且行尾仍是当时的多数
-  // 行尾 → emit 原文本身(与 originalContent 逐字节相等,不脏、不改写磁盘);否则按行尾拼接(编辑后统一)。BDD:
-  // src/__tests__/editor-crlf-line-endings/
-  const mixedSourceRef = useRef<{ readonly doc: Text; readonly value: string; readonly eol: string } | null>(null);
-  /** 按外部内容 v 定行尾,并记下 / 清掉混合换行原文(state 的文档是 v 的各行时才记)。 */
-  const syncLineEndings = (state: EditorState, v: string, style = lineEndingStyle(v)): void => {
-    eolRef.current = style.eol;
-    mixedSourceRef.current =
-      style.mixed && state.doc.eq(state.toText(v)) ? { doc: state.doc, value: v, eol: style.eol } : null;
-  };
   const { resolved } = useTheme();
   // 所在编辑器组:聚焦句柄按组登记(同一文件可在两个组各有一个视图)。挂载时取定(组面板不变)。
   const groupId = useEditorGroupId();
@@ -627,6 +641,8 @@ export function CodeEditor({
       codeEditorContextMenuMarker,
       // 更改行尾序列 / 撤销 / 重做它(codemirror-line-ending):换行风格切过去,全文写回 store
       lineEndingUndo,
+      // 混合换行原文(撤销回加载时的各行 → emit 原文,不脏;BDD: src/__tests__/editor-crlf-line-endings/)
+      mixedLineEndingSource,
       EditorView.updateListener.of((update: ViewUpdate) => {
         const eolTo = lineEndingChangedTo(update.transactions);
         if (eolTo !== null) eolRef.current = eolTo;
@@ -635,7 +651,7 @@ export function CodeEditor({
           onChangeRef.current
         ) {
           const doc = update.state.doc;
-          const mixed = mixedSourceRef.current;
+          const mixed = update.state.field(mixedLineEndingSource, false) ?? null;
           const next =
             mixed !== null && mixed.eol === eolRef.current && doc.eq(mixed.doc)
               ? mixed.value
@@ -695,7 +711,7 @@ export function CodeEditor({
     const seededScroll = seed && !anchor ? restoredTopLineScroll(restored, seed.topLine, seed.topOffset) : undefined;
     const scrollTo = anchored?.scrollTo ?? seededScroll ?? saved?.scroll;
     const view = new EditorView({
-      state: anchored?.state ?? restored,
+      state: withMountedMixedSource(anchored?.state ?? restored, value, lineStyle),
       parent: containerRef.current,
       ...(scrollTo ? { scrollTo } : {}),
     });
@@ -705,7 +721,6 @@ export function CodeEditor({
       rememberInitialCodeEditorScroll(view, scrollTo, anchor?.topLine ?? seed?.topLine ?? saved?.topLine ?? 1, topOffset);
     }
     viewRef.current = view;
-    syncLineEndings(view.state, value, lineStyle);
     publishSelectionStatus(view.state);
     // 同一文档另一个视图的修改:版本对齐(本视图的文档就是对方修改前的内容)→ 原样套用,不进本组撤销栈(本组撤销只撤本组的输入,
     // 已有历史按原始修改精确映射);光标 / 选区随之映射,恰在边上的插入并入(同 value 同步)。对不上 → 不套,由 value 同步处理。
@@ -786,7 +801,8 @@ export function CodeEditor({
     const cur = doc.sliceString(0, doc.length, eolRef.current);
     if (cur === value) {
       lastSyncedValueRef.current = value; // 实际相等但 ref 滞后:对齐,后续回声免 toString
-      mixedSourceRef.current = null; // 行尾已统一(如更改行尾序列直接改了内容):之后撤销不再回到混合原文
+      // 行尾已统一(如更改行尾序列直接改了内容):之后撤销不再回到混合原文
+      if (view.state.field(mixedLineEndingSource, false)) view.dispatch({ effects: setMixedLineEndingSource.of(null) });
       return;
     }
     const store = useEditorStore.getState();
@@ -814,7 +830,10 @@ export function CodeEditor({
       // 不是重载(别的视图对不上版本 / Markdown 编辑模式等别处的修改):同接收别组的原始修改,碰到重载改动的区段就清空
       clearIfReloadTouched(view, changes, apply);
     }
-    syncLineEndings(view.state, value, style);
+    const mixed = mixedSourceOf(view.state, value, style);
+    if (mixed !== null || view.state.field(mixedLineEndingSource, false)) {
+      view.dispatch({ effects: setMixedLineEndingSource.of(mixed) });
+    }
     lastSyncedValueRef.current = value; // doc 现反映 value(P6)
   }, [value, reloadEpoch, tabId, groupId]);
 

@@ -98,7 +98,8 @@ export const readImageInputSchema = z
 // 进程内存峰值、IPC 卡顿、超大临时文件(比 terminal.write 已有的 2MB cap 更不受控)。上限取
 // 64 MiB —— 这是**滥用/误操作 backstop**(32× terminal.write),远超任何现实编辑文件/拖放资产
 // (CodeMirror/Milkdown 编辑数 MB 已退化,不会到此),不破坏合法保存;真·大文件写入应另走流式/
-// 分块接口(follow-up)。超限 → safeHandle 的 zod 校验失败 → BAD_INPUT。
+// 分块接口(follow-up)。writeBinary 超限 → safeHandle 的 zod 校验失败 → BAD_INPUT;writeFile 超限 → handler 抛
+// FS_FILE_TOO_LARGE(见 writeFileHandler,编辑器提示「文件过大，无法保存」)。
 // E44:MAX_WRITE_BYTES 移到 shared/fs-limits(顶部 import),plugin-fs(E29)+ renderer scoped-app
 // (E44)复用同值防漂移。
 
@@ -107,9 +108,11 @@ export const writeFileInputSchema = z
     path: fsPath(),
     // 边界(E125):写盘字节上限按**编码后**的真实字节,由 writeFileHandler 判定(utf8 → UTF-8 字节;其它编码 → 编码结果,含 BOM),
     // 超限抛 FS_FILE_TOO_LARGE,不写。此前这里按 UTF-8 字节拒绝:GBK / UTF-16 的中日韩字 2 字节、UTF-8 3 字节,而读取上限按磁盘字节
-    // (read-file.ts MAX_READ_BYTES)—— 43–64 MiB 的这类文件能开不能存(第一百三十二轮 B 组)。schema 只按 code unit 数挡明显超限的
-    // 载荷:任何编码每个 UTF-16 code unit 至少编成 1 字节(代理对 = 2 个 code unit 编成 4 字节),超过它编码后必然超限。
-    content: z.string().max(MAX_WRITE_BYTES, { message: `content 超过上限 ${MAX_WRITE_BYTES} 字节` }),
+    // (read-file.ts MAX_READ_BYTES)—— 43–64 MiB 的这类文件能开不能存(第一百三十二轮 B 组)。code unit 数超限同样是「文件过大」:
+    // schema 不再 .max()(此前拦成 IPC_BAD_INPUT,界面提示「请求无效」,第一百三十三轮),由 handler 先按长度 O(1) 挡下(任何编码每个
+    // UTF-16 code unit 至少编成 1 字节,超过它编码后必然超限),不编码、不分配。schema 的上限挡不住内存:到这里载荷已经由 IPC 反序列化,
+    // 字符串长度另受 V8 上限约束。
+    content: z.string(),
     // 用户已确认覆盖写保护文件(FS_READONLY 后的「覆盖」):去掉写保护再写,见 atomicWriteFile。
     overwriteReadonly: z.boolean().optional(),
     // 按此编码(含其 BOM)写回;表示不了的字符 → FS_UNENCODABLE,不写。
@@ -247,6 +250,8 @@ export const guardedReadImageHandler = (
 // encoding(utf8 以外):先整段编码成字节(含 BOM),表示不了的字符 → FS_UNENCODABLE,文件不动;再走同一原地写路径。
 export const writeFileHandler = async (input: WriteFileInput): Promise<FsFileStat | undefined> => {
   const opts = { overwriteReadonly: input.overwriteReadonly === true };
+  // code unit 数已超:编码后必然超限(见 writeFileInputSchema.content),先挡,不编码整段
+  if (input.content.length > MAX_WRITE_BYTES) throw writeTooLargeError(input.path);
   if (input.encoding === undefined || input.encoding === 'utf8') {
     if (utf8BytesExceed(input.content, MAX_WRITE_BYTES)) throw writeTooLargeError(input.path);
     return saveEditorFile(input.path, input.content, opts);

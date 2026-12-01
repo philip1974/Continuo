@@ -183,11 +183,17 @@ describe('fs:read-file / fs:write-file 字节级往返', () => {
     const { MAX_WRITE_BYTES } = await import('../../../electron/shared/fs-limits');
     const gbkMax = '中'.repeat(MAX_WRITE_BYTES / 2);
     expect(writeFileInputSchema.safeParse({ path: '/x', content: gbkMax, encoding: 'gbk' }).success).toBe(true);
-    expect(writeFileInputSchema.safeParse({ path: '/x', content: 'x'.repeat(MAX_WRITE_BYTES + 1), encoding: 'gbk' }).success).toBe(
-      false,
-    );
     // UTF-8 写回:中文 3 字节,code unit 数未超但编码后超 → 主进程按字节拒绝(带错误码,不写)
     const f = await tempFile(bytes(0x61));
+    // 第一百三十三轮:code unit 数超限(纯 ASCII 超过 64 Mi 字符)此前被 schema 拦成 IPC_BAD_INPUT(提示「请求无效」);
+    // 同样是「文件过大」→ 由 handler 判定 FS_FILE_TOO_LARGE,不写(不编码整段:按长度先挡)
+    const asciiOver = 'x'.repeat(MAX_WRITE_BYTES + 1);
+    for (const encoding of [undefined, 'gbk', 'utf16le'] as const) {
+      const input = { path: f, content: asciiOver, ...(encoding && { encoding }) };
+      expect(writeFileInputSchema.safeParse(input).success).toBe(true);
+      expect(await codeOf(writeFileHandler(input))).toBe('FS_FILE_TOO_LARGE');
+    }
+    expect([...(await readBytes(f))]).toEqual([0x61]);
     const utf8Over = '中'.repeat(Math.floor(MAX_WRITE_BYTES / 3) + 1);
     expect(writeFileInputSchema.safeParse({ path: f, content: utf8Over }).success).toBe(true);
     expect(await codeOf(writeFileHandler({ path: f, content: utf8Over }))).toBe('FS_FILE_TOO_LARGE');

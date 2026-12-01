@@ -113,8 +113,9 @@ export function acceptEncodingPick(request: EncodingPickRequest, id: string): vo
   const tab = textTab(request.tabId);
   if (!tab) return;
   if (!tab.dirty) {
-    // 编码没变且没有未保存的修改 → 无事可做(VSCode isNewEncoding)
-    if (id === tabEncodingOf(tab)) return;
+    // 编码没变且没有未保存的修改 → 无事可做(VSCode isNewEncoding:与 preferredEncoding ?? contentEncoding 比,即含待写编码;
+    // 有待写编码时选磁盘编码 = 换编码,重读并丢弃待写编码)
+    if (id === saveEncodingOf(tab)) return;
     void runReopen(tab.id, id);
     return;
   }

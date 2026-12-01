@@ -3,7 +3,52 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
-import { EDITOR_UNSAVED_CHANGES_SELECTOR, openWorkspaceFile } from './helpers/editor';
+import { EDITOR_UNSAVED_CHANGES_SELECTOR, editorTab, openWorkspaceFile } from './helpers/editor';
+
+// 第一百三十三轮:混合换行原文此前只记在挂载的编辑器实例上 —— 改后切 tab 再切回,撤销回原样仍脏、⌘S 把整篇改写成统一行尾;
+// 撤销回原文后切走再切回,重做无效(缓存的撤销历史被丢弃)。VSCode model 不随编辑器切换销毁。
+test('混合换行:改后切 tab 再切回,撤销回原样不脏、⌘S 不改写磁盘;撤销回原文后切走再切回仍能重做', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  const original = 'a\r\nb\nc\r\n';
+  await writeFile(file, original);
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  const editor = window.locator('.cm-content').first();
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.press('End');
+  await window.keyboard.type('X');
+  const dirty = window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR);
+  await expect(dirty.first()).toBeVisible();
+
+  const switchAwayAndBack = async (): Promise<void> => {
+    await openWorkspaceFile(window, ['src', 'b.ts']);
+    await expect(editor).toContainText('export const b');
+    await editorTab(window, /^a\.ts/).click();
+    await expect(editor).not.toContainText('export const b');
+    await editor.focus();
+  };
+
+  await switchAwayAndBack();
+  await expect(editor).toContainText('aX');
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect(editor).not.toContainText('aX');
+  await expect(dirty).toHaveCount(0);
+  await window.keyboard.press('ControlOrMeta+s');
+  // 留出写盘时间:修复前这里会把整篇写成 CRLF
+  await window.waitForTimeout(800);
+  expect(await readFile(file, 'latin1')).toBe(original);
+
+  // 撤销回原文后切走再切回:重做回到修改
+  await window.keyboard.type('X');
+  await expect(dirty.first()).toBeVisible();
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect(dirty).toHaveCount(0);
+  await switchAwayAndBack();
+  await window.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(editor).toContainText('aX');
+  await expect(dirty.first()).toBeVisible();
+});
 
 for (const [name, original, edited] of [
   ['混合换行(CRLF 占多数)', 'a\r\nb\r\nc\nd\r\n', 'aX\r\nb\r\nc\r\nd\r\n'],

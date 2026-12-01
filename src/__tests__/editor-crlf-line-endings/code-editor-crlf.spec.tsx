@@ -17,6 +17,7 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { createTab, useEditorStore } from '../../stores/editor.store';
+import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
 
 const PATH = '/repo/src/a.ts';
 
@@ -38,7 +39,25 @@ function undo(view: EditorView) {
   expect(runScopeHandlers(view, ev, 'editor')).toBe(true);
 }
 
+/** 重做(非 mac:Ctrl+Y;mac:⇧⌘Z)。 */
+function redo(view: EditorView) {
+  const isMac = /Mac/.test(navigator.platform);
+  const ev = isMac
+    ? new KeyboardEvent('keydown', { key: 'z', metaKey: true, shiftKey: true })
+    : new KeyboardEvent('keydown', { key: 'y', ctrlKey: true });
+  expect(runScopeHandlers(view, ev, 'editor')).toBe(true);
+}
+
 const tab = () => useEditorStore.getState().tabs.find((t) => t.id === PATH)!;
+
+/** 切 tab 回来:同一 tab 按当前内容重挂(视图状态取自卸载时存下的缓存)。 */
+function remount() {
+  const onChange = (v: string) => useEditorStore.getState().updateContent(PATH, v);
+  render(<CodeEditor tabId={PATH} value={tab().content} fileName="a.ts" onChange={onChange} />);
+  const view = useEditorStore.getState().viewRefs.get(PATH) as EditorView;
+  expect(view).toBeTruthy();
+  return { view };
+}
 
 /** 模拟用户在第 1 行行尾打一个字符(进入撤销历史)。 */
 function typeAtEndOfFirstLine(view: EditorView, ch: string) {
@@ -50,6 +69,7 @@ beforeEach(() => {
   // jsdom 无 Range#getClientRects:卸载时视图状态快照量行高要用(同 editor-find-widget 等用例)
   Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
   useEditorStore.setState({ tabs: [], activeTabId: null });
+  clearEditorViewStates();
 });
 afterEach(() => {
   cleanup();
@@ -143,6 +163,56 @@ describe('CodeEditor · CRLF 文件保留换行风格', () => {
     typeAtEndOfFirstLine(view, 'X');
     undo(view);
     expect(tab().content).toBe('a\nb\nc\n');
+  });
+
+  // 第一百三十三轮:混合换行原文此前只记在挂载实例的 ref 上,且缓存的视图状态按「按行尾拼接 === value」比对(混合原文恒不等):
+  // 切 tab 重挂后撤销回原样仍脏、保存改写整篇;撤销回原文后切走再切回,撤销 / 重做历史整个丢掉。VSCode 的 model 不随编辑器切换销毁。
+  it('混合换行文件:改后切走再切回(重挂)→ 撤销回原样仍回传原文、不 dirty', () => {
+    const original = 'a\r\nb\nc\r\n';
+    const first = openAndRender(original);
+    typeAtEndOfFirstLine(first.view, 'X');
+    expect(tab().content).toBe('aX\r\nb\r\nc\r\n');
+    first.unmount();
+    const { view } = remount();
+    undo(view);
+    expect(tab().content).toBe(original);
+    expect(tab().dirty).toBe(false);
+  });
+
+  it('混合换行文件:撤销回原文后切走再切回 → 撤销 / 重做历史保留(重做回到修改)', () => {
+    const original = 'a\r\nb\nc\r\n';
+    const first = openAndRender(original);
+    typeAtEndOfFirstLine(first.view, 'X');
+    undo(first.view);
+    expect(tab().content).toBe(original);
+    first.unmount();
+    const { view } = remount();
+    redo(view);
+    expect(tab().content).toBe('aX\r\nb\r\nc\r\n');
+    undo(view);
+    expect(tab().content).toBe(original);
+    expect(tab().dirty).toBe(false);
+  });
+
+  it('混合换行文件:行尾已统一后切走再切回 → 撤销仍不回到混合原文', () => {
+    const { view: first, rerender, onChange, unmount } = openAndRender('a\r\nb\nc\r\n');
+    useEditorStore.getState().updateContent(PATH, 'a\r\nb\r\nc\r\n');
+    rerender(<CodeEditor tabId={PATH} value={'a\r\nb\r\nc\r\n'} fileName="a.ts" onChange={onChange} />);
+    typeAtEndOfFirstLine(first, 'X');
+    unmount();
+    const { view } = remount();
+    undo(view);
+    expect(tab().content).toBe('a\r\nb\r\nc\r\n');
+  });
+
+  it('混合换行文件:切走期间行尾被统一(没有挂着的视图,直接改内容)→ 切回后撤销不回到混合原文', () => {
+    const first = openAndRender('a\r\nb\nc\r\n');
+    first.unmount();
+    useEditorStore.getState().updateContent(PATH, 'a\r\nb\r\nc\r\n');
+    const { view } = remount();
+    typeAtEndOfFirstLine(view, 'X');
+    undo(view);
+    expect(tab().content).toBe('a\r\nb\r\nc\r\n');
   });
 
   it('外部重读把 LF 换成 CRLF(及反向)→ 换行风格跟随新内容', () => {
