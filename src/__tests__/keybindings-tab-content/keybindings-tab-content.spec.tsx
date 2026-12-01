@@ -15,6 +15,7 @@ import { coApp } from '../../plugins/co-app';
 import { CommandRegistry } from '../../plugins/registries/CommandRegistry';
 import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store';
 import { selectShadowedBindings } from '../../plugins/command-palette/useCommandHotkeys';
+import { getLocale, setLocale } from '@/i18n';
 
 beforeEach(() => {
   (coApp as { commands: CommandRegistry }).commands = new CommandRegistry();
@@ -1021,6 +1022,41 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     expect(text).not.toContain('不再响应');
     clickModalSave();
     expect(useKeybindingsStore.getState().overrides).toEqual({});
+  });
+
+  it('冲突列表里的命令保存前不响应、但本命令保存前也不响应(列表外的无条件用户绑定在响应)→ 不说「仍由本命令响应」,按写覆盖说明', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+j', when: 'editorTextFocus', fn: vi.fn() });
+    coApp.commands.register({ id: 'c', title: 'Ccmd', hotkey: 'mod+k', when: 'editorTextFocus', fn: vi.fn() });
+    coApp.commands.register({ id: 'u', title: 'Ucmd', fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { u: 'mod+k' } });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'k', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('Ccmd');
+    expect(text).not.toContain('保存后仍由本命令响应');
+    expect(text).toContain('保存后由本命令响应此快捷键（用户设置的快捷键优先于默认）');
+    clickModalSave();
+    expect(useKeybindingsStore.getState().overrides).toEqual({ u: 'mod+k', a: 'mod+k' });
+  });
+
+  it('多个条件只部分重叠的冲突命令(en):逐个加引号、用复数句式', () => {
+    const prev = getLocale();
+    setLocale('en');
+    try {
+      coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+k', when: 'editorTextFocus', fn: vi.fn() });
+      coApp.commands.register({ id: 'm', title: 'Mone', when: 'markdownEditorFocus', fn: vi.fn() });
+      coApp.commands.register({ id: 'n', title: 'Ntwo', when: 'inDebugMode', fn: vi.fn() });
+      useKeybindingsStore.setState({ overrides: { a: 'mod+j', m: 'mod+k', n: 'mod+k' } });
+      const { container } = render(<KeybindingsTabContent />);
+      fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+      pressInModal({ key: 'k', ctrlKey: true });
+      const text = document.querySelector('.wm-modal-content')!.textContent;
+      expect(text).toContain('but “Mone”, “Ntwo” only partly share');
+      expect(text).toContain('still respond to it in some contexts.');
+    } finally {
+      setLocale(prev);
+    }
   });
 
   it('无默认键的命令:未绑定时 Backspace 保存 → 不写;已加覆盖后 Backspace 保存 → 删覆盖', () => {

@@ -972,6 +972,8 @@ export const en = {
   'keybindings.modal.conflict_advice_unchanged': 'This command already responds to the combination, so saving changes nothing; the commands above do not respond to it.',
   'keybindings.modal.conflict_advice_still_self': 'After saving, this command still responds to the combination; the commands above do not respond to it.',
   'keybindings.modal.conflict_advice_partial': 'After saving, this command responds to the combination, but “{command}” only partly shares its conditions and still responds to it in some contexts.',
+  'keybindings.modal.conflict_advice_partial_other': 'After saving, this command responds to the combination, but {commands} only partly share its conditions and still respond to it in some contexts.',
+  'keybindings.modal.conflict_command_quoted': '“{command}”',
   'keybindings.modal.conflict_advice_still_other': 'You also set this combination for “{command}”, which takes precedence — it will keep responding after saving. Unbind it there first.',
   'keybindings.modal.conflict_advice_still_other_default': '“{command}” was registered earlier with this combination as its default — it will keep responding after saving. Unbind it there first.',
   'keybindings.modal.conflict_show_same': 'Show commands using this combination in the list',

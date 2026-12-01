@@ -942,6 +942,8 @@ export const zh: Record<TranslationKey, string> = {
   'keybindings.modal.conflict_advice_unchanged': '此快捷键已由本命令响应，保存不作更改；上述命令不响应它。',
   'keybindings.modal.conflict_advice_still_self': '保存后仍由本命令响应此快捷键；上述命令不响应它。',
   'keybindings.modal.conflict_advice_partial': '保存后由本命令响应此快捷键，但「{command}」与本命令的生效条件只部分重叠，在部分上下文中仍会响应它。',
+  'keybindings.modal.conflict_advice_partial_other': '保存后由本命令响应此快捷键，但{commands}与本命令的生效条件只部分重叠，在部分上下文中仍会响应它。',
+  'keybindings.modal.conflict_command_quoted': '「{command}」',
   'keybindings.modal.conflict_advice_still_other': '「{command}」的这个快捷键也是你设置的且优先，保存后仍由「{command}」响应；请先在那边解绑。',
   'keybindings.modal.conflict_advice_still_other_default': '「{command}」先注册且默认也绑定了这个快捷键，保存后仍由「{command}」响应；请先在那边解绑。',
   'keybindings.modal.conflict_show_same': '在列表中显示使用此快捷键的命令',

@@ -182,6 +182,8 @@ export interface SaveOutcome {
   readonly stillResponding: readonly CommandSpec[];
   /** 保存前是否有冲突命令(至少在部分上下文里)响应所录按键;没有 → 说明不能写「不再响应」。 */
   readonly conflictsRespondedBefore: boolean;
+  /** 保存前本命令是否(至少在部分上下文里)响应所录按键;不响应 → 不能写「仍由本命令响应」(保存前可能是列表外的命令在响应)。 */
+  readonly selfRespondedBefore: boolean;
 }
 
 /**
@@ -210,6 +212,7 @@ export function selectSaveOutcome(
     winner: after.get(commandId) ?? null,
     stillResponding: conflicts.filter((c) => after.get(c.id) === null),
     conflictsRespondedBefore: conflicts.some((c) => before.get(c.id) === null),
+    selfRespondedBefore: before.get(commandId) === null,
   };
 }
 
@@ -220,10 +223,17 @@ const SELF_WINS_ADVICE_KEYS: Readonly<Record<HotkeyEdit, string>> = {
   none: 'keybindings.modal.conflict_advice_unchanged',
 };
 
-/** 本命令保存后胜出时取哪条说明:仍有冲突命令在部分上下文响应 → partial;冲突命令保存前就不响应 → still_self(不写「不再」)。 */
+/**
+ * 本命令保存后胜出时取哪条说明:仍有冲突命令在部分上下文响应 → partial(多个命令用复数句式);
+ * 本命令保存前已响应、冲突命令保存前就不响应 → still_self(不写「不再」)。本命令保存前不响应时
+ *(冲突列表只收同为有 / 无条件的命令,保存前响应的可能是列表外命令)按保存分支说明。
+ */
 function selfWinsAdviceKey(outcome: SaveOutcome): string {
+  if (outcome.stillResponding.length > 1) return 'keybindings.modal.conflict_advice_partial_other';
   if (outcome.stillResponding.length > 0) return 'keybindings.modal.conflict_advice_partial';
-  if (outcome.edit !== 'none' && !outcome.conflictsRespondedBefore) return 'keybindings.modal.conflict_advice_still_self';
+  if (outcome.edit !== 'none' && outcome.selfRespondedBefore && !outcome.conflictsRespondedBefore) {
+    return 'keybindings.modal.conflict_advice_still_self';
+  }
   return SELF_WINS_ADVICE_KEYS[outcome.edit];
 }
 
@@ -507,6 +517,10 @@ function KeybindingCaptureModalBody({
               : saveOutcome &&
                 t(selfWinsAdviceKey(saveOutcome), {
                   command: saveOutcome.stillResponding.map((c) => tk(c.titleKey, c.title)).join(t('common.list_separator')),
+                  // 多个命令:逐个加引号再连接(单个命令的引号在文案模板里)
+                  commands: saveOutcome.stillResponding
+                    .map((c) => t('keybindings.modal.conflict_command_quoted', { command: tk(c.titleKey, c.title) }))
+                    .join(t('common.list_separator')),
                 })}
           </div>
         </div>
