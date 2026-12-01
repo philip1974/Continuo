@@ -113,6 +113,30 @@ describe('编辑器保存已有文件:原地写', () => {
       expect(await readdir(dir)).toEqual(['l.ts']);
     });
 
+    // 第一百二十一轮 A 组:相对目标里的 `..` 按链接所在目录的**真实**位置解析(同系统 / VSCode open(p,'w')),不按字面路径折叠。
+    it('链接所在目录经符号链接到达、目标是 ../x → 在真实位置新建,字面位置的同名普通文件字节不变', async () => {
+      const root = await tmp.make('continuo-inplace-');
+      await mkdir(join(root, 'other', 'deep', 'sub2'), { recursive: true });
+      await symlink(join(root, 'other', 'deep', 'sub2'), join(root, 'sub'));
+      await symlink('../t.ts', join(root, 'other', 'deep', 'sub2', 'f.ts'));
+      await writeFile(join(root, 't.ts'), 'UNRELATED ORIGINAL\n');
+      await atomicWriteFile(join(root, 'sub', 'f.ts'), 'edited');
+      expect(await readFile(join(root, 't.ts'), 'utf-8')).toBe('UNRELATED ORIGINAL\n');
+      expect(await readFile(join(root, 'other', 'deep', 't.ts'), 'utf-8')).toBe('edited');
+      expect(await readlink(join(root, 'other', 'deep', 'sub2', 'f.ts'))).toBe('../t.ts');
+      expect((await readdir(root)).sort()).toEqual(['other', 'sub', 't.ts']);
+    });
+
+    it('目标路径的中间目录不存在(missing/../../out.txt)→ 报 FS_NOT_FOUND,不写', async () => {
+      const root = await tmp.make('continuo-inplace-');
+      await mkdir(join(root, 'a', 'b'), { recursive: true });
+      await symlink('missing/../../out.txt', join(root, 'a', 'b', 'l'));
+      await expect(atomicWriteFile(join(root, 'a', 'b', 'l'), 'x')).rejects.toMatchObject({ code: 'FS_NOT_FOUND' });
+      expect(await readdir(join(root, 'a'))).toEqual(['b']);
+      expect(await readdir(join(root, 'a', 'b'))).toEqual(['l']);
+      expect(await readlink(join(root, 'a', 'b', 'l'))).toBe('missing/../../out.txt');
+    });
+
     it('循环链接 → 报错,链接不被替换', async () => {
       const dir = await tmp.make('continuo-inplace-');
       await symlink('b.ts', join(dir, 'a.ts'));

@@ -85,6 +85,32 @@ test('经符号链接打开的文件,目标被删后 ⌘S → 在目标处重建
   await expect(window.getByText(/保存失败|Failed to save|저장 실패/)).toHaveCount(0);
 });
 
+// 第一百二十一轮 A 组:断链目标 ../t.ts 此前按字面路径折叠 `..`,链接所在目录经符号链接到达时 ⌘S 静默覆盖工作区里无关的 t.ts。
+test('经符号链接目录打开的断链 ../t.ts,⌘S → 在真实位置新建,字面位置的无关文件字节不变', async ({ window, workspaceRoot }) => {
+  const deep = path.join(workspaceRoot, 'other', 'deep');
+  const target = path.join(deep, 't.ts');
+  const unrelated = path.join(workspaceRoot, 't.ts');
+  await mkdir(path.join(deep, 'sub2'), { recursive: true });
+  await symlink(path.join(deep, 'sub2'), path.join(workspaceRoot, 'sub'));
+  await symlink('../t.ts', path.join(deep, 'sub2', 'f.ts'));
+  await writeFile(target, 'export const t = 1;\n');
+  await writeFile(unrelated, 'UNRELATED ORIGINAL\n');
+
+  await openWorkspaceFile(window, ['sub', 'f.ts']);
+  const editor = window.locator('.cm-content').first();
+  await editor.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('// dangling');
+  await unlink(target);
+  const tab = editorTab(window, /f\.ts/);
+  await expect(tab).toContainText(DELETED, { timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+s');
+  await expect.poll(() => readFile(target, 'utf8').catch(() => ''), { timeout: 5_000 }).toContain('// dangling');
+  expect(await readFile(unrelated, 'utf8')).toBe('UNRELATED ORIGINAL\n');
+  expect(await readlink(path.join(deep, 'sub2', 'f.ts'))).toBe('../t.ts');
+  await expect(window.getByText(/保存失败|Failed to save|저장 실패/)).toHaveCount(0);
+});
+
 test('只读目录(555)里的可写文件可以保存', async ({ window, workspaceRoot }) => {
   const dir = path.join(workspaceRoot, 'src');
   const a = path.join(dir, 'a.ts');

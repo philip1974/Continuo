@@ -2,7 +2,7 @@ import { access, chmod, lstat, mkdir, open, readFile, readlink, realpath, rename
 import { execFile } from 'node:child_process';
 import { constants as fsConstants, type Stats, type StatsFs } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { fsError, mapNodeErrnoCode } from './path-utils';
 import { ERROR_CODES } from '../../../shared/error-codes';
@@ -67,7 +67,10 @@ function withPathLock<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
  * 非 symlink / 不存在(新建)→ 用原路径正常创建或替换。
  * 断链(目标不存在,realpath ENOENT)→ 沿链接(readlink;相对目标按链接所在目录解析,链式逐跳)找到最终不存在的目标路径,
  * 在那里新建,链接本身不动(VSCode diskFileSystemProvider.doWriteFile 以 'w' 打开路径,跟随链接在目标处新建;此前替换链接本身,
- * 链接变成普通文件、目标未重建)。目标所在目录不存在 → 之后的写入报 FS_NOT_FOUND(不建目录,同 VSCode);循环链接 → 抛错。
+ * 链接变成普通文件、目标未重建)。目标所在目录不存在 → FS_NOT_FOUND(不建目录,同 VSCode);循环链接 → 抛错。
+ * 相对目标里的 `..` 按**真实**目录解析(同内核):拼在 realpath(链接所在目录) 后原样交给 lstat / realpath,不用 resolve / join
+ * 字面折叠 —— 链接所在目录经符号链接到达时,字面折叠会落到无关位置并覆盖那里的文件(第一百二十一轮 A 组);
+ * 中间目录不存在(`missing/../x`)时内核报 ENOENT,字面折叠却照写。最终路径同样按真实父目录 + basename 求出(见 physicalPath)。
  */
 export async function resolveSymlinkTarget(filePath: string, hops = 0): Promise<string> {
   // 数据安全:lstat/realpath 的错误必须**只对 ENOENT 回退**,其它(EACCES/EIO 等)抛出。
@@ -77,10 +80,11 @@ export async function resolveSymlinkTarget(filePath: string, hops = 0): Promise<
   try {
     st = await lstat(filePath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return filePath; // 新建文件
-    throw err; // 无法确认:不盲目当普通文件写(可能覆盖/断链)
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; // 无法确认:不盲目当普通文件写(可能覆盖/断链)
+    // 新建文件;沿断链到这里的路径可能含未折叠的 `..` → 换成真实父目录 + basename(后续 tmp 路径用 join,会字面折叠)。
+    return hops === 0 ? filePath : physicalPath(filePath);
   }
-  if (!st.isSymbolicLink()) return filePath; // 普通文件
+  if (!st.isSymbolicLink()) return hops === 0 ? filePath : realpath(filePath); // 普通文件(沿链到达的同样去掉 `..`)
   try {
     return await realpath(filePath); // symlink → 写穿到 canonical target
   } catch (err) {
@@ -88,7 +92,23 @@ export async function resolveSymlinkTarget(filePath: string, hops = 0): Promise<
   }
   // 断链:下一跳(realpath 与外部改动竞争时仍可能成环 → 跳数上限同 macOS MAXSYMLINKS)
   if (hops >= MAX_SYMLINK_HOPS) throw Object.assign(new Error(`too many symbolic links: ${filePath}`), { code: 'ELOOP' });
-  return resolveSymlinkTarget(resolve(dirname(filePath), await readlink(filePath)), hops + 1);
+  const target = await readlink(filePath);
+  const next = isAbsolute(target) ? target : `${await realDir(dirname(filePath))}${sep}${target}`;
+  return resolveSymlinkTarget(next, hops + 1);
+}
+
+/** realpath(dir);不存在(含中间目录不存在)→ FS_NOT_FOUND(不建目录,同 VSCode)。 */
+async function realDir(dir: string): Promise<string> {
+  try {
+    return await realpath(dir);
+  } catch (err) {
+    throw fsError(mapNodeErrnoCode(err), `save target directory not found: ${dir}`);
+  }
+}
+
+/** 不存在的路径 → 真实父目录 + basename(dirname / basename 只切字符串,不折叠 `..`)。 */
+async function physicalPath(p: string): Promise<string> {
+  return join(await realDir(dirname(p)), basename(p));
 }
 
 const MAX_SYMLINK_HOPS = 32;

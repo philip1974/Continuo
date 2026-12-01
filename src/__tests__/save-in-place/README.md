@@ -20,6 +20,10 @@ VSCode 编辑器保存默认**原地写**已有文件(`open` 已有文件后写�
     链接本身不动(VSCode `doWriteFile` 以 `'w'` 打开路径,跟随链接在目标处新建)。目标所在目录也不存在 → `FS_NOT_FOUND`,
     不建目录、链接不变(同 VSCode;提示照常带「另存为… / 重试」);循环链接 → 报错,链接不变。
     修前:断链时用普通文件替换链接本身,目标不重建。
+  - 相对目标里的 `..` 按链接所在目录的**真实**位置解析(同内核 / VSCode `open(p,'w')`,第一百二十一轮 A 组):链接所在目录经
+    符号链接到达(`sub -> other/deep/sub2`,`sub2/f.ts -> ../t.ts`)时在 `other/deep/t.ts` 新建,工作区里字面位置的
+    `t.ts` 字节不变;目标路径的中间目录不存在(`missing/../../out.txt`)→ `FS_NOT_FOUND`,不写。
+    修前:按字面路径折叠 `..`,⌘S 静默覆盖无关文件;中间目录不存在照样写到折叠后的位置。
 - **新建文件 / 非普通文件** → 仍 tmp + rename(新建本就要目录写权限,也无元数据可保留;不会留下半截新文件)。
 - **写失败:要么原文件逐字节不变,要么明确告知并给出完整原内容副本**(比 VSCode 更严:VSCode 先截断再写,写到一半磁盘满会只剩半截):
   0. 改动任何字节前读出**完整**原内容作内存备份(原文件超过写入上限 64 MiB → 退回 tmp + rename),并预检可用空间
@@ -75,7 +79,7 @@ VSCode 编辑器保存默认**原地写**已有文件(`open` 已有文件后写�
 |---|---|
 | `electron/main/ipc/fs/atomic-write.ts` | `atomicWriteFile` 分流:已有普通文件 `writeInPlace`(空间预检 + 分步写 + 核对回滚 + 恢复副本),其它 `replaceViaTmp` |
 | `electron/main/ipc/fs.ipc.ts` | `writeFileHandler`:`FS_SAVE_ORIGINAL_DAMAGED` 的提示按当前语言带恢复副本路径;`configureSaveRecovery`(main 启动时设副本目录) |
-| `save-in-place.spec.ts` | 真实文件系统:硬链接 / 扩展属性 / 权限位 / 符号链接(含断链:相对 / 链式 / 目标目录不存在 / 循环)/ 只读目录 / 创建时间 / 回声身份 |
+| `save-in-place.spec.ts` | 真实文件系统:硬链接 / 扩展属性 / 权限位 / 符号链接(含断链:相对 / 链式 / 目标目录不存在 / 循环 / 经符号链接目录的 `../x` / 中间目录不存在)/ 只读目录 / 创建时间 / 回声身份 |
 | `save-in-place-failure.spec.ts` | 注入写失败:磁盘满时原文件完整、覆盖阶段失败回滚、可写不可读退回 rename |
 | `save-in-place-cow-no-space.spec.ts` | 可用空间预检(覆盖实测阈值,含 536 GB 卷;大卷余量上限 48 MiB);预检不过退回 tmp + rename(原文件块上 0 写入、权限位 / macOS 扩展属性保留;硬链接 / 属主不同 / tmp ENOSPC / rename 失败 / 只读目录 → FS_NO_SPACE 原文件不变);覆盖 / 截短后 fsync 报 ENOSPC、回滚 fsync 也失败但读回一致 → FS_NO_SPACE 不写副本;写不回 / 读不回 → 恢复副本 = 完整原内容;fs:write-file 提示带副本路径 |
 | `save-failure-notice.spec.tsx` | 磁盘空间不足的提示说明原文件未改动;同一文件反复保存失败只留一条(replaceKey);之后保存成功 / 还原 / 关闭 tab / 另存为(到别处、选回同一路径、目标路径本身有提示)→ 该文件的提示关闭,别的文件不受影响 |
