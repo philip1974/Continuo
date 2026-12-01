@@ -57,15 +57,19 @@ describe('debug:control · 用户接管(工具栏 / 按键)', () => {
   ] as const)('%s → service.%s(本窗口的 agent 会话也可接管,不经 agent 授权)', async (action, method) => {
     const service = makeService();
     registerDebugViewIpc(service as never);
-    await ipc(DEBUG_VIEW_CHANNELS.CONTROL).handler({ sessionId: 's1', action }, WIN);
-    expect(service[method]).toHaveBeenCalledWith('s1', ...(method === 'disconnect' ? [] : [{}]));
+    await ipc(DEBUG_VIEW_CHANNELS.CONTROL).handler({ sessionId: 's1', action, byUser: true }, WIN);
+    expect(service[method]).toHaveBeenCalledWith('s1', ...(method === 'disconnect' ? [] : [{ byUser: true }]));
   });
 
-  it('pause → service.pause', async () => {
+  it('pause → service.pause;来源(byUser)原样转给 service 供停下归因,缺省 = 非用户', async () => {
     const service = makeService();
     registerDebugViewIpc(service as never);
-    await ipc(DEBUG_VIEW_CHANNELS.CONTROL).handler({ sessionId: 's1', action: 'pause' }, WIN);
-    expect(service.pause).toHaveBeenCalledWith('s1');
+    await ipc(DEBUG_VIEW_CHANNELS.CONTROL).handler({ sessionId: 's1', action: 'pause', byUser: true }, WIN);
+    expect(service.pause).toHaveBeenCalledWith('s1', { byUser: true });
+    await ipc(DEBUG_VIEW_CHANNELS.CONTROL).handler({ sessionId: 's1', action: 'stepOver', byUser: false }, WIN);
+    await ipc(DEBUG_VIEW_CHANNELS.CONTROL).handler({ sessionId: 's1', action: 'continue' }, WIN);
+    expect(service.stepOver).toHaveBeenCalledWith('s1', { byUser: false });
+    expect(service.continue).toHaveBeenCalledWith('s1', { byUser: false });
   });
 
   it('别的窗口的会话 → DEBUG_SESSION_NOT_FOUND,不触达 service;未知动作被 schema 拒绝', async () => {

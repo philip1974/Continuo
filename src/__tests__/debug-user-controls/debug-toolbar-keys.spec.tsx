@@ -81,7 +81,7 @@ describe('调试工具栏', () => {
     expect(button(/^Continue$/).getAttribute('title')).toEqual('Continue (F5)');
     expect(button(/^Step Out$/).getAttribute('title')).toEqual(expect.stringMatching(/^Step Out \((⇧F11|Shift\+F11)\)$/));
     fireEvent.click(button(/^Step Over$/));
-    expect(h.control).toHaveBeenCalledWith({ sessionId: 's1', action: 'stepOver' });
+    expect(h.control).toHaveBeenCalledWith({ sessionId: 's1', action: 'stepOver', byUser: true });
   });
 
   it('运行中:继续换成暂停;单步不可用,停止可用', () => {
@@ -94,7 +94,7 @@ describe('调试工具栏', () => {
     expect(isDisabled(button(/^Step Into$/))).toBe(true);
     expect(isDisabled(button(/^Stop$/))).toBe(false);
     fireEvent.click(button(/^Pause$/));
-    expect(h.control).toHaveBeenCalledWith({ sessionId: 's1', action: 'pause' });
+    expect(h.control).toHaveBeenCalledWith({ sessionId: 's1', action: 'pause', byUser: true });
   });
 
   it('三语:按钮名称 / 命令标题本地化', () => {
@@ -154,7 +154,7 @@ describe('命令与默认键(VSCode debugCommands)', () => {
     expect(h.control).not.toHaveBeenCalled();
     seed('stopped');
     await run('workbench.action.debug.continue');
-    expect(h.control).toHaveBeenCalledWith({ sessionId: 's1', action: 'continue' });
+    expect(h.control).toHaveBeenCalledWith({ sessionId: 's1', action: 'continue', byUser: true });
     expect(DEBUG_COMMANDS.find((c) => c.action === 'stop')!.enabledIn).toEqual(['running', 'stopped']);
   });
 });

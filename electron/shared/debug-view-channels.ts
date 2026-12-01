@@ -112,6 +112,8 @@ export type DebugViewEvent =
       readonly label?: string;
       readonly stopSeq: number;
       readonly reason: string;
+      /** 引起这一停的(上一停之后最后发出的)操作是用户在本窗口界面上发出的(debug:control 带 byUser)。 */
+      readonly byUser?: true;
     }
   | {
       /** 会话已建立(launch 完成):面板 / 工具栏据此显示运行中的会话(此前要等第一个断点或停点才出现)。 */

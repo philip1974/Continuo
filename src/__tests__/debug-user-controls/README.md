@@ -69,13 +69,17 @@
 ## 3. 停下时自动定位
 
 - 每一停(经 `stopped` 事件实时到达的;subscribe 快照恢复的不算)等首帧位置到达后按**来源**处理:
-  - **用户自己的调试操作**引起的(本窗口调试工具栏 / F5 F6 F10 F11 ⇧F11 发出 继续 / 暂停 / 单步 后到达的第一停,
-    `lastLiveStop.byUser`;发出前按次登记,发送失败只撤销自己那次(连按两次 F10 第二次失败,第一次的停下仍算用户的),会话结束撤销):照 VSCode(`debug.focusEditorOnBreak` 默认 true,
+  - **用户自己的调试操作**引起的(`lastLiveStop.byUser`,取自 `stopped` 事件的 `byUser`):归因在 main —— `debug:control`
+    带来源(`byUser`:本窗口调试工具栏 / F5 F6 F10 F11 ⇧F11 为 true,插件执行的为 false;agent 经 MCP 的不带),DebugService
+    按发给 adapter 的顺序记下上一停之后发出的 继续 / 暂停 / 单步(发送前同步登记,失败的移除),呈现下一停时由**最后一次**定来源并清空,
+    会话结束随会话丢弃。由此:连按两次 F10 第二次失败 → 第一次的停下仍算用户的;用户 F5 后插件 / agent 再单步或暂停成功 →
+    这一停算它们的(插件这次失败则仍算用户的);停下先于失败应答 → 迟到的失败不改已发出的归因;第一停在渲染端处理前第二次 F10
+    已发出(按住自动重复 / 界面线程忙)→ main 在第一停之后才收到它,只归给第二停,两停都算用户的。照 VSCode(`debug.focusEditorOnBreak` 默认 true,
     `StackFrame.openInEditor` 在活动组打开)以预览方式在活动编辑器组打开该文件、该行滚到中间,**焦点进编辑器**;编辑器在另一窗口
     (调试视图在 popout 子窗时按 F10)→ 激活编辑器所在窗口;本应用没有任何窗口获焦(用户在别的应用里)→ 抢到前台激活主窗
     (VSCode `debug.focusWindowOnBreak` 默认 true,`FocusMode.Force`)。详见 `popout-picker` README 第 5 条。
   - 第三方插件执行的调试命令(`app.commands.execute('workbench.action.debug.stepOver')` 等,程序来源、在 `withoutWindowActivation`
-    里)不算用户操作:作废此前未兑现的用户登记(用户按 F5 后插件再暂停 → 这一停算插件的;插件这次发送失败则不作废),按下面「其它」处理
+    里)不算用户操作,按下面「其它」处理
   - **其它**(agent 经 MCP 驱动、插件执行调试命令、程序自己撞上断点):不抢焦点、不激活任何窗口(刻意差异:VSCode `focusWindowOnBreak` 不分来源),
     且**不换下 / 盖住焦点所在的面板或编辑器**(刻意差异:VSCode 的终端
     在独立面板区,打开停止位置盖不住它;这里终端与编辑器可在同一 dock 组):
@@ -85,7 +89,8 @@
       (`OpenFileOptions.requestFocus:false`:不换活动编辑器组、不激活 dock 面板、不计入用户激活代际)并把该行滚到中间;
       没有这样的组 → **不打开**(执行行装饰在已打开的视图里照常更新,调试视图照常显示调用栈)。
     - 打开期间焦点被挪到 body / 编辑器 → 还给原来的元素;原元素已被卸载、焦点落在 body → 交给活动编辑器,按键不落空。
-  - 已知局限:来源按「本窗口用户最近一次发出的操作之后的第一停」判定,用户按 F5 继续后 agent 再发 pause 造成的那一停会算作用户的。
+  - 已知局限:adapter 收到请求与发出停下的先后以 main 发送请求 / 收到停下的先后近似(请求已写出、adapter 却先停下再处理它时,
+    这次请求归给这一停;它若随后成功引起下一停,下一停不算用户的)。
 - 因断点停下(reason=breakpoint)时显示调试视图(VSCode `debug.openDebug` 默认 `openOnDebugBreak`):没有 → 在侧栏新建
   (不换活动组),有但被同组别的 tab 盖住 → 切到它(不激活该组)。非用户引起的停下:要切到 / 新建进的组正是焦点所在面板的组
   (如用户正在侧栏资源管理器里操作)→ 不做(`keepFocusedVisible`)。

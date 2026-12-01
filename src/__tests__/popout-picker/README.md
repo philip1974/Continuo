@@ -88,7 +88,8 @@ VSCode `debugSession.ts` `handleStop`(1357–1407,main 8a54d5ab):`!event.preserv
 - 打开后本应用没有任何窗口获焦(用户在别的应用里 / 应用被隐藏)→ `focusWindowOnBreak()` → `window:focus { mode: 'force' }`:
   main 照 VSCode `FocusMode.Force` 抢到前台并激活主窗(不是编辑器所在子窗,同 VSCode `mainWindow`);已有窗口获焦 → 不请求
 - 「用户操作」只算用户来源:第三方插件 `app.commands.execute('workbench.action.debug.stepOver')` 等(在 `withoutWindowActivation`
-  里,`debug.store` `control`)不登记,并作废此前未兑现的用户登记(下一停由插件引起)→ 按非用户停下处理(第 127 轮 A1 复审)
+  里,`debug.store` `control`)以 `byUser:false` 发给 main;main 按发送顺序把每一停归因到上一停之后最后发出的那次操作,
+  最后一次是插件的 → 停下事件不带 `byUser` → 按非用户停下处理(第 127 轮 A1 复审;归因见 `debug-user-controls` 第 3 条)
 - 刻意差异:agent 驱动 / 非用户操作引起的停下不激活、不强制激活任何窗口(VSCode `focusWindowOnBreak` 不分来源;Continuo 的调试会话
   多由 agent 驱动,沿用 `debug-user-controls` 第 3 条「非用户引起的停下不抢焦点」);Continuo 不读 DAP `preserveFocusHint`(原有)
 

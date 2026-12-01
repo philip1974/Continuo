@@ -60,17 +60,18 @@ export function registerDebugViewIpc(service: DebugService): void {
   // 不经 agent 授权弹窗;别的窗口的会话与不存在的会话同一错误(不可区分)。
   windowScopedHandle(DEBUG_VIEW_CHANNELS.CONTROL, debugControlInputSchema, async (input: DebugControlInput, win) => {
     requireOwnedDebugSession(input.sessionId, win);
+    const source = { byUser: input.byUser === true };
     switch (input.action) {
       case 'continue':
-        return service.continue(input.sessionId, {});
+        return service.continue(input.sessionId, source);
       case 'stepOver':
-        return service.stepOver(input.sessionId, {});
+        return service.stepOver(input.sessionId, source);
       case 'stepIn':
-        return service.stepIn(input.sessionId, {});
+        return service.stepIn(input.sessionId, source);
       case 'stepOut':
-        return service.stepOut(input.sessionId, {});
+        return service.stepOut(input.sessionId, source);
       case 'pause':
-        return service.pause(input.sessionId);
+        return service.pause(input.sessionId, source);
       case 'stop':
         return service.disconnect(input.sessionId);
     }

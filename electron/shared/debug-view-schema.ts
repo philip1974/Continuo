@@ -20,7 +20,8 @@ export const debugGetVariablesInputSchema = z
   .strict();
 
 export const debugControlInputSchema = z
-  .object({ sessionId: sessionIdSchema, action: z.enum(DEBUG_CONTROL_ACTIONS) })
+  // byUser:用户直接在界面上发出(程序来源 —— 插件执行调试命令 —— 为 false),由此引起的停下事件带 byUser
+  .object({ sessionId: sessionIdSchema, action: z.enum(DEBUG_CONTROL_ACTIONS), byUser: z.boolean().optional() })
   .strict();
 
 // file 是编辑器 tab 的绝对路径(main 不读它,只转给 adapter);enabled=false 删除该行(含 adapter 校正到该行的断点)。

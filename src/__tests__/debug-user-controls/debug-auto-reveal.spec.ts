@@ -187,7 +187,7 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
   it('F10 / 工具栏单步后的停下:打开停止位置并把焦点交给编辑器(不带 preserveFocus);调试视图照常显示(可换组内 tab)', async () => {
     const emit = start();
     void useDebugStore.getState().control('s1', 'stepOver');
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint', byUser: true });
     h.stacks[0]!(stack('/repo/app.js', 7));
     await flushMicrotasks();
     expect(h.openFileInEditor).toHaveBeenCalledWith('/repo/app.js', { line: 7 }, { preview: true }, { clampToDocument: true });
@@ -204,7 +204,7 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     });
     const emit = start();
     void useDebugStore.getState().control('s1', 'stepOver');
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step' });
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step', byUser: true });
     h.stacks[0]!(stack('/repo/app.js', 7));
     await flushMicrotasks();
     expect(suppressed).toBe(false);
@@ -216,7 +216,7 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     const emit = start();
     void useDebugStore.getState().control('s1', 'continue');
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint', byUser: true });
     h.stacks[0]!(stack('/repo/app.js', 7));
     await flushMicrotasks(10);
     expect(h.focusWindow).toHaveBeenCalledTimes(1);
@@ -226,7 +226,7 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     hasFocus.mockReturnValue(true);
     emit({ type: 'continued', sessionId: 's1' });
     void useDebugStore.getState().control('s1', 'stepOver');
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'step' });
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'step', byUser: true });
     h.stacks[1]!(stack('/repo/app.js', 8));
     await flushMicrotasks(10);
     expect(h.openFileInEditor).toHaveBeenCalledTimes(2);
@@ -261,77 +261,48 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     });
     const emit = start();
     withoutWindowActivation(() => void useDebugStore.getState().control('s1', 'stepOver'));
+    void useDebugStore.getState().control('s1', 'continue');
+    // 来源随操作发给 main(停下归因在 main,见 debug-service-user-controls 的「停下归因」各条)
+    expect(h.control.mock.calls).toEqual([
+      [{ sessionId: 's1', action: 'stepOver', byUser: false }],
+      [{ sessionId: 's1', action: 'continue', byUser: true }],
+    ]);
     emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step' });
     expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
     h.stacks[0]!(stack('/repo/app.js', 7));
     await flushMicrotasks(10);
     expect(suppressed).toBe(true);
     expect(h.focusWindow).not.toHaveBeenCalled();
-
-    // 用户继续、停下之前插件暂停 → 这一停是插件引起的
-    emit({ type: 'continued', sessionId: 's1' });
-    void useDebugStore.getState().control('s1', 'continue');
-    withoutWindowActivation(() => void useDebugStore.getState().control('s1', 'pause'));
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'pause' });
-    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
-    h.stacks[1]!(stack('/repo/app.js', 8));
-    await flushMicrotasks(10);
-    expect(h.focusWindow).not.toHaveBeenCalled();
   });
 
-  it('只算发出操作后的下一停;之后 agent 驱动的停下不再算用户的;发送失败不算', async () => {
+  // 第 128 / 129 轮:渲染端按「收到停下时还有哪些未兑现的登记」猜,发送失败 / 第一停处理前已发出的下一次都会猜错。
+  it('是否用户引起只看 main 随停下事件带回的 byUser,不按渲染端自己发过的操作推断', async () => {
     const emit = start();
-    void useDebugStore.getState().control('s1', 'pause');
+    await useDebugStore.getState().control('s1', 'pause');
     emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'pause' });
+    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
+    emit({ type: 'continued', sessionId: 's1' });
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'breakpoint', byUser: true });
     expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(true);
     emit({ type: 'continued', sessionId: 's1' });
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'step' });
-    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
-    h.control.mockResolvedValueOnce({ ok: false, code: 'X', message: 'x' } as never);
-    await useDebugStore.getState().control('s1', 'continue');
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 3, reason: 'breakpoint' });
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 3, reason: 'breakpoint', byUser: 'yes' });
     expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
   });
 
-  // 第 128 轮 A1 复审:登记曾是按会话 id 的 Set,一次发送失败会撤掉同会话另一次未兑现的登记;插件发送失败不恢复它作废的用户登记。
-  it('发送失败只撤销自己那次:连按两次 F10 第二次失败 → 第一次单步的停下仍算用户的', async () => {
+  // 第 129 轮 A2:第一次 F10 引起的第一停还没在渲染端处理,第二次 F10(按住自动重复 / 界面线程忙)已发出,main 在第一停之后才收到、
+  // 照常单步引起第二停。此前渲染端在第一停时清空全部登记 → 第二停不算用户的。
+  it('两次单步都成功、第一停处理前第二次已发出 → 两停都算用户的', async () => {
     const emit = start();
-    h.control
-      .mockResolvedValueOnce({ ok: true, data: {} })
-      .mockResolvedValueOnce({ ok: false, code: 'X', message: 'Unable to step next' } as never);
-    const first = useDebugStore.getState().control('s1', 'stepOver');
-    const second = useDebugStore.getState().control('s1', 'stepOver');
-    await Promise.all([first, second]);
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step' });
-    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(true);
-  });
-
-  it('插件操作发送失败不作废此前的用户登记:用户 F5 后插件单步失败 → 这一停仍算用户的', async () => {
-    const emit = start();
-    h.control
-      .mockResolvedValueOnce({ ok: true, data: {} })
-      .mockResolvedValueOnce({ ok: false, code: 'X', message: 'x' } as never);
-    const user = useDebugStore.getState().control('s1', 'continue');
-    let plugin: Promise<void> | undefined;
-    withoutWindowActivation(() => {
-      plugin = useDebugStore.getState().control('s1', 'stepOver');
-    });
-    await Promise.all([user, plugin]);
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
-    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(true);
-
-    // 插件操作成功仍盖掉此前的用户登记;停下先于失败应答到达时,迟到的失败不改已兑现的结果、不留下登记
+    await Promise.all([
+      useDebugStore.getState().control('s1', 'stepOver'),
+      useDebugStore.getState().control('s1', 'stepOver'),
+    ]);
     emit({ type: 'continued', sessionId: 's1' });
-    let failLate: (value: unknown) => void = () => undefined;
-    h.control.mockImplementationOnce(() => new Promise((resolve) => (failLate = resolve)) as never);
-    const late = useDebugStore.getState().control('s1', 'stepOver');
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'step' });
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step', byUser: true });
     expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(true);
-    failLate({ ok: false, code: 'X', message: 'x' });
-    await late;
     emit({ type: 'continued', sessionId: 's1' });
-    emit({ type: 'stopped', sessionId: 's1', stopSeq: 3, reason: 'breakpoint' });
-    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'step', byUser: true });
+    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(true);
   });
 });
 

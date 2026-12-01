@@ -266,6 +266,8 @@ interface BreakpointRecord {
   readonly ids: Map<DebugDapClientLike, number>;
 }
 
+type ResumeInput = { readonly threadId?: number; readonly byUser?: boolean };
+
 interface RuntimeDebugSession {
   readonly id: string;
   /** adapter 退出那一刻对其进程组的处理(teardown 等它结束,之后不再凭旧 pgid 动手)。 */
@@ -330,6 +332,11 @@ interface RuntimeDebugSession {
    * 其余在此排队;当前停点恢复后依次呈现 —— 否则后停的会把先停的顶掉,先停的那条连接再也没法被继续。
    */
   readonly queuedStops: Array<{ client: DebugDapClientLike; body: DapJson | undefined }>;
+  /**
+   * 上一停之后发给 adapter 的继续 / 单步 / 暂停(按发送顺序;失败的移除)。呈现下一停时最后一项 = 引起它的那次操作:
+   * 用户在界面上发出的 → 停下事件带 byUser(渲染端据此聚焦编辑器 / 激活窗口);agent / 程序来源的不带。呈现停下时清空。
+   */
+  readonly controlsSinceStop: Array<{ readonly byUser: boolean }>;
   /**
    * 本停内见过的 variablesReference → 其 indexedVariables(DAP:子项可分页)。js-debug 只对带
    * filter:'indexed' 的请求按 start/count 取,其余忽略分页从 0 回全部;据此决定怎么取一页。
@@ -1056,6 +1063,7 @@ export class DebugService {
       waiters: new Set(),
       childEnded: false,
       queuedStops: [],
+      controlsSinceStop: [],
       indexedChildCounts: new Map(),
       breakpoints: [],
       sourcePaths: new Map(),
@@ -1536,7 +1544,7 @@ export class DebugService {
    * 暂停运行中的会话(VSCode debug 工具栏「暂停」F6):对活动连接的线程发 DAP pause,停下后照常经 stopped 事件
    *(reason=pause)呈现。已停住 → 无操作;程序还没起跑 → 报错(没有可暂停的线程)。
    */
-  async pause(sessionId: string): Promise<{ paused: boolean }> {
+  async pause(sessionId: string, input: { readonly byUser?: boolean } = {}): Promise<{ paused: boolean }> {
     const runtime = this.requireRuntime(sessionId);
     const session = this.requireSession(sessionId);
     if (session.runtimeState === 'stopped') return { paused: false };
@@ -1544,8 +1552,30 @@ export class DebugService {
       throw codedError(ERROR_CODES.BAD_INPUT, 'debug session is not running');
     }
     const threadId = await this.resolveThreadId(sessionId);
-    await runtime.activeClient.sendRequest('pause', { threadId }, this.requestTimeoutMs);
+    await this.sendControl(runtime, input.byUser, () =>
+      runtime.activeClient.sendRequest('pause', { threadId }, this.requestTimeoutMs),
+    );
     return { paused: true };
+  }
+
+  /**
+   * 发出一次继续 / 单步 / 暂停(或起跑):发送前同步登记到 controlsSinceStop(停下事件可能先于应答到达),失败时撤销
+   * 自己这次(已被停下兑现的不受影响 —— 迟到的失败不改已发出的归因)。
+   */
+  private async sendControl<T>(
+    runtime: RuntimeDebugSession,
+    byUser: boolean | undefined,
+    send: () => Promise<T>,
+  ): Promise<T> {
+    const entry = { byUser: byUser === true };
+    runtime.controlsSinceStop.push(entry);
+    try {
+      return await send();
+    } catch (err) {
+      const index = runtime.controlsSinceStop.indexOf(entry);
+      if (index >= 0) runtime.controlsSinceStop.splice(index, 1);
+      throw err;
+    }
   }
 
   /**
@@ -1774,22 +1804,23 @@ export class DebugService {
     throw new Error('debug session has no active thread to resolve');
   }
 
+  /** byUser:用户在界面上发出(调试工具栏 / 按键,经 debug:control);agent(MCP)/ 程序来源不带。 */
   async continue(
     sessionId: string,
-    input: { readonly threadId?: number },
+    input: ResumeInput,
   ): Promise<{ continued: boolean; all_threads_continued?: boolean }> {
     return this.resume(sessionId, 'continue', input);
   }
 
-  async stepOver(sessionId: string, input: { readonly threadId?: number }) {
+  async stepOver(sessionId: string, input: ResumeInput) {
     return this.resume(sessionId, 'next', input);
   }
 
-  async stepIn(sessionId: string, input: { readonly threadId?: number }) {
+  async stepIn(sessionId: string, input: ResumeInput) {
     return this.resume(sessionId, 'stepIn', input);
   }
 
-  async stepOut(sessionId: string, input: { readonly threadId?: number }) {
+  async stepOut(sessionId: string, input: ResumeInput) {
     return this.resume(sessionId, 'stepOut', input);
   }
 
@@ -2073,13 +2104,13 @@ export class DebugService {
   private async resume(
     sessionId: string,
     command: 'continue' | 'next' | 'stepIn' | 'stepOut',
-    input: { readonly threadId?: number },
+    input: ResumeInput,
   ): Promise<{ continued: boolean; all_threads_continued?: boolean }> {
     const runtime = this.requireRuntime(sessionId);
     if (!runtime.launched) {
       // 程序还没起跑(launch 后未设断点就 continue / step):这一步就是「让它跑起来」。没有停住的线程可发
       // continue / step,起跑即返回;是否停住仍以随后的 wait_for_stop 为准。
-      await this.ensureProgramStarted(runtime);
+      await this.sendControl(runtime, input.byUser, () => this.ensureProgramStarted(runtime));
       if (runtime.currentStop === undefined) return { continued: true };
     }
     const threadId = await this.resolveThreadId(sessionId, input.threadId);
@@ -2090,7 +2121,9 @@ export class DebugService {
     // 续体被处理。那时停点已经换了(单步后的新停点,或接着呈现的排队停点),再清就会把新停点 / 该连接
     // 刚入队的停点抹掉 —— 只有停点仍是发请求时的那一个才由这里清。
     const stopAtSend = runtime.currentStop;
-    const response = await target.sendRequest(command, { threadId }, this.requestTimeoutMs);
+    const response = await this.sendControl(runtime, input.byUser, () =>
+      target.sendRequest(command, { threadId }, this.requestTimeoutMs),
+    );
     if (runtime.currentStop === stopAtSend) this.markContinued(sessionId, target);
     const allThreadsContinued = boolField(asRecord(response.body), 'allThreadsContinued');
     return {
@@ -2485,6 +2518,9 @@ export class DebugService {
         : {}),
     };
     runtime.currentStop = output;
+    // 归因:上一停之后最后发出的那次操作引起这一停(之后发出的属于下一停,不会被这一停清掉)。
+    const byUser = runtime.controlsSinceStop.at(-1)?.byUser === true;
+    runtime.controlsSinceStop.length = 0;
     debugSessions.update(sessionId, { runtimeState: 'stopped', stopSeq });
     this.emitSessionEvent(sessionId, {
       type: 'stopped',
@@ -2492,6 +2528,7 @@ export class DebugService {
       label: this.sessionLabel(sessionId, runtime),
       stopSeq,
       reason: output.reason,
+      ...(byUser ? { byUser: true } : {}),
     });
 
     for (const waiter of Array.from(runtime.waiters)) {

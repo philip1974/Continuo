@@ -98,8 +98,8 @@ type DebugState = {
     readonly stopSeq: number;
     readonly reason: string;
     /**
-     * 这一停由用户自己的调试操作引起(本窗口调试工具栏 / F5 F6 F10 F11 ⇧F11 发出 继续 / 暂停 / 单步 后到达的第一停);
-     * 否则(agent 经 MCP 驱动、程序自己撞上断点 …)为 false。停下时自动定位据此决定是否把焦点交给编辑器(见 debug-auto-reveal)。
+     * 这一停由用户自己的调试操作引起(main 归因:上一停之后最后发给 adapter 的是本窗口调试工具栏 / F5 F6 F10 F11 ⇧F11 发出的
+     * 继续 / 暂停 / 单步,stopped 事件带 byUser);否则(agent 经 MCP 驱动、插件执行调试命令、程序自己撞上断点 …)为 false。停下时自动定位据此决定是否把焦点交给编辑器(见 debug-auto-reveal)。
      */
     readonly byUser: boolean;
   } | null;
@@ -159,24 +159,6 @@ function emptySession(id: string): DebugSessionShadow {
 }
 
 let nextConsoleLineId = 1;
-
-/**
- * 每个会话已发出、还没等到下一停的 继续 / 暂停 / 单步(令牌 → 是否用户来源,按发出顺序)。下一停由最后一次发出的引起:
- * 最后一次是用户在本窗口发出的 → 记为用户引起(lastLiveStop.byUser);程序来源(插件)的盖掉此前的用户登记。发出前登记
- *(stopped 事件可能先于 control 的 IPC 应答到达),停下 / 会话结束时整体兑现清空,发送失败只撤销自己那次(不连带同会话别的登记)。
- * runtime only。
- */
-const pendingControls = new Map<string, Map<number, boolean>>();
-let nextControlToken = 1;
-
-/** 兑现会话未等到下一停的登记:最后一次发出的是用户来源 → true。 */
-function takeStopByUser(sessionId: string): boolean {
-  const pending = pendingControls.get(sessionId);
-  pendingControls.delete(sessionId);
-  let byUser = false;
-  for (const user of pending?.values() ?? []) byUser = user;
-  return byUser;
-}
 
 /**
  * 最近结束的会话(结束时可能还没有输出,没留下 endedConsole):结束后才到达的输出据此追加 / 建立保留的控制台 —— js-debug
@@ -346,7 +328,14 @@ function asDebugViewEvent(value: unknown): DebugViewEvent | DebugUserBreakpoints
       };
     case 'stopped':
       if (typeof raw.stopSeq !== 'number' || typeof raw.reason !== 'string') return null;
-      return { type: 'stopped', sessionId, ...label, stopSeq: raw.stopSeq, reason: raw.reason };
+      return {
+        type: 'stopped',
+        sessionId,
+        ...label,
+        stopSeq: raw.stopSeq,
+        reason: raw.reason,
+        ...(raw.byUser === true ? { byUser: true } : {}),
+      };
     case 'started':
       return { type: 'started', sessionId, ...label };
     case 'output':
@@ -613,7 +602,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
             sessionId: event.sessionId,
             stopSeq: event.stopSeq,
             reason: event.reason,
-            byUser: takeStopByUser(event.sessionId),
+            byUser: event.byUser === true,
           },
         };
       });
@@ -644,7 +633,6 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     }
 
     if (event.type === 'terminated') {
-      pendingControls.delete(event.sessionId);
       // VSCode debugService onDidEndAdapter:adapter 意外退出 → 错误通知「Debug adapter process has terminated unexpectedly」。
       if (event.adapterCrashed !== undefined) {
         notify.error(t('panels.debug.adapter_crashed', { detail: event.adapterCrashed }));
@@ -675,25 +663,12 @@ export const useDebugStore = create<DebugState>((set, get) => ({
   },
 
   control: async (sessionId, action) => {
-    // 程序来源(第三方插件执行调试命令,在 withoutWindowActivation 里)不算用户操作:其引起的停下不激活 / 不强制激活窗口;
-    // 盖掉此前未兑现的用户操作(下一停由它引起);发送失败只撤销自己这次的登记
-    const token = action === 'stop' ? undefined : nextControlToken++;
-    if (token !== undefined) {
-      const pending = pendingControls.get(sessionId) ?? new Map<number, boolean>();
-      pending.set(token, !isWindowActivationSuppressed());
-      pendingControls.set(sessionId, pending);
-    }
-    const revoke = (): void => {
-      if (token !== undefined) pendingControls.get(sessionId)?.delete(token);
-    };
+    // 程序来源(第三方插件执行调试命令,在 withoutWindowActivation 里)不算用户操作:其引起的停下不激活 / 不强制激活窗口。
+    // 哪一停由哪次操作引起由 main 按发给 adapter 的顺序归因,随 stopped 事件带回 byUser(见 DebugService.controlsSinceStop)
     try {
-      const result = await coApi.debug.control({ sessionId, action });
-      if (!result.ok) {
-        revoke();
-        notifyFailure(result);
-      }
+      const result = await coApi.debug.control({ sessionId, action, byUser: !isWindowActivationSuppressed() });
+      if (!result.ok) notifyFailure(result);
     } catch (err) {
-      revoke();
       notifyThrownError(err);
     }
   },
@@ -979,7 +954,6 @@ export function startDebugStoreSync(): void {
 }
 
 export function resetDebugStoreForTest(): void {
-  pendingControls.clear();
   lastEndedSession = null;
   unsubscribeDebugEvents?.();
   unsubscribeDebugEvents = null;

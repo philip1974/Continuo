@@ -21,6 +21,8 @@ class FakeClient implements DebugDapClientLike {
   readonly requests: Array<{ command: string; args: DapJson }> = [];
   /** setBreakpoints 响应里的行号校正(adapter 把断点挪到最近的可执行行)。 */
   adjustLine: (line: number) => number = (line) => line;
+  /** 返回 Promise 时该请求等它结算再应答(reject = adapter 报错)。 */
+  intercept: (command: string) => Promise<void> | undefined = () => undefined;
   private readonly handlers = new Map<string, Set<(event: DapEventMessage) => void>>();
   private seq = 1;
 
@@ -50,6 +52,7 @@ class FakeClient implements DebugDapClientLike {
   }
   async sendRequest(command: string, args: DapJson = {}): Promise<DapResponseMessage> {
     this.requests.push({ command, args });
+    await this.intercept(command);
     if (command === 'initialize') queueMicrotask(() => this.emit('initialized', {}));
     let body: DapJson = {};
     if (command === 'setBreakpoints') {
@@ -150,6 +153,103 @@ describe('暂停(VSCode F6)', () => {
     await runAndStop(service, sessionId, client);
     await expect(service.pause(sessionId)).resolves.toEqual({ paused: false });
     expect(client.commands()).not.toContain('pause');
+  });
+});
+
+// 用户来源的停下(渲染端据此聚焦编辑器 / 激活窗口):由 main 在发出停下事件时归因到「上一停之后最后发给 adapter 的那次操作」,
+// 不由渲染端按收到停下的时机猜。第 129 轮 A2:第一停在渲染端处理前第二次 F10 已发出,渲染端清空登记 → 第二停不算用户的。
+describe('停下归因到引起它的那次操作(stopped 事件 byUser)', () => {
+  const stops = (events: ReadonlyArray<{ event: DebugViewEvent }>) =>
+    events.flatMap(({ event }) => (event.type === 'stopped' ? [event] : []));
+  const lastStop = (events: ReadonlyArray<{ event: DebugViewEvent }>) => stops(events).at(-1)!;
+  const step = { reason: 'step', threadId: 0 };
+
+  it('第一停之后才收到的第二次单步 → 只归给第二停:两停都带 byUser(各自由一次用户单步引起)', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { sessionId, client } = await launch();
+    await runAndStop(service, sessionId, client);
+    expect(lastStop(sessionEvents)).not.toHaveProperty('byUser');
+    await service.stepOver(sessionId, { byUser: true });
+    client.emit('stopped', step);
+    await service.stepOver(sessionId, { byUser: true });
+    client.emit('stopped', step);
+    expect(stops(sessionEvents).slice(1)).toEqual([
+      expect.objectContaining({ stopSeq: 2, byUser: true }),
+      expect.objectContaining({ stopSeq: 3, byUser: true }),
+    ]);
+  });
+
+  it('停下前连发两次单步、第二次失败 → 这一停仍算用户的', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { sessionId, client } = await launch();
+    await runAndStop(service, sessionId, client);
+    let nexts = 0;
+    client.intercept = (command) =>
+      command === 'next' && ++nexts === 2 ? Promise.reject(new Error('Unable to step next')) : undefined;
+    const first = service.stepOver(sessionId, { byUser: true });
+    const second = service.stepOver(sessionId, { byUser: true });
+    await first;
+    await expect(second).rejects.toThrow('Unable to step next');
+    client.emit('stopped', step);
+    expect(lastStop(sessionEvents)).toMatchObject({ stopSeq: 2, byUser: true });
+  });
+
+  it('用户继续后程序来源(插件)单步失败 → 这一停仍算用户的;插件操作成功 → 盖掉用户的(不带 byUser)', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { sessionId, client } = await launch();
+    await runAndStop(service, sessionId, client);
+    client.intercept = (command) => (command === 'next' ? Promise.reject(new Error('not paused')) : undefined);
+    await service.continue(sessionId, { byUser: true });
+    await expect(service.stepOver(sessionId, { byUser: false })).rejects.toThrow('not paused');
+    client.emit('stopped', { reason: 'breakpoint', threadId: 0 });
+    expect(lastStop(sessionEvents)).toMatchObject({ stopSeq: 2, byUser: true });
+
+    client.intercept = () => undefined;
+    await service.continue(sessionId, { byUser: true });
+    await service.pause(sessionId, { byUser: false });
+    client.emit('stopped', { reason: 'pause', threadId: 0 });
+    expect(lastStop(sessionEvents)).toMatchObject({ stopSeq: 3 });
+    expect(lastStop(sessionEvents)).not.toHaveProperty('byUser');
+  });
+
+  it('停下先于失败应答 → 迟到的失败不改已发出的归因,也不留到下一停', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { sessionId, client } = await launch();
+    await runAndStop(service, sessionId, client);
+    let fail: (err: Error) => void = () => undefined;
+    client.intercept = (command) =>
+      command === 'next' ? new Promise<void>((_resolve, reject) => (fail = reject)) : undefined;
+    const pending = service.stepOver(sessionId, { byUser: true });
+    await vi.waitFor(() => expect(client.commands()).toContain('next'));
+    client.emit('continued', {});
+    client.emit('stopped', step);
+    expect(lastStop(sessionEvents)).toMatchObject({ stopSeq: 2, byUser: true });
+    fail(new Error('late failure'));
+    await expect(pending).rejects.toThrow('late failure');
+    client.emit('continued', {});
+    client.emit('stopped', { reason: 'breakpoint', threadId: 0 });
+    expect(lastStop(sessionEvents)).toMatchObject({ stopSeq: 3 });
+    expect(lastStop(sessionEvents)).not.toHaveProperty('byUser');
+  });
+
+  it('agent(MCP,不带 byUser)/ 程序来源发出的是停下前最后一次操作 → 不带 byUser;此后无操作的停下也不带', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { sessionId, client } = await launch();
+    await runAndStop(service, sessionId, client);
+    await service.continue(sessionId, { byUser: true });
+    await service.stepOver(sessionId, {}); // agent 在用户继续之后、停下之前单步
+    client.emit('stopped', step);
+    expect(lastStop(sessionEvents)).not.toHaveProperty('byUser');
+    await service.stepOver(sessionId, { byUser: false });
+    client.emit('stopped', step);
+    expect(lastStop(sessionEvents)).not.toHaveProperty('byUser');
+    await service.continue(sessionId, { byUser: true });
+    client.emit('stopped', { reason: 'breakpoint', threadId: 0 });
+    expect(lastStop(sessionEvents)).toMatchObject({ stopSeq: 4, byUser: true });
+    client.emit('continued', {});
+    client.emit('stopped', { reason: 'breakpoint', threadId: 0 });
+    expect(lastStop(sessionEvents)).toMatchObject({ stopSeq: 5 });
+    expect(lastStop(sessionEvents)).not.toHaveProperty('byUser');
   });
 });
 
