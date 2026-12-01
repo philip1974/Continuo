@@ -288,6 +288,22 @@ describe('树', () => {
     unmount();
     await waitFor(() => expect(retainedMarkdownParseKey()).toBeUndefined());
   });
+
+  it('大纲显示 B 时在后台关掉 A(或大纲收起时关掉),A 缓存的整篇文本与符号一起丢掉;B 的留着', async () => {
+    render(<OutlineSection />);
+    mountEditor('/w/bg-a.md', '# Bg A\n', 1);
+    await waitFor(() => expect(labels()).toEqual(['Bg A']));
+    mountEditor('/w/bg-b.md', '# Bg B\n', 1);
+    await waitFor(() => expect(labels()).toEqual(['Bg B']));
+    expect(cachedMarkdownOutline('# Bg A\n')).toBeDefined();
+    act(() => useEditorStore.getState().closeTab('/w/bg-a.md'));
+    expect(cachedMarkdownOutline('# Bg A\n')).toBeUndefined();
+    expect(cachedMarkdownOutline('# Bg B\n')).toBeDefined();
+
+    act(() => useOutlineStore.setState({ expanded: false }));
+    act(() => useEditorStore.getState().closeTab('/w/bg-b.md'));
+    expect(cachedMarkdownOutline('# Bg B\n')).toBeUndefined();
+  });
 });
 
 // VSCode outlinePane:换编辑器时按 `${outlineKind}/${uri}` 存旧文档的树状态(折叠 / 焦点)进 LRU(10)、换回时取回;每个编辑器新建一棵树,

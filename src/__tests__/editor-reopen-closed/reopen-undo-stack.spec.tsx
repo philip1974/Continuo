@@ -4,7 +4,8 @@
 // 内容作为可撤销的一步套回(VSCode DONT_SAVE → revert → updateModel),重开后 ⌘Z 找回。见同目录 README。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
-import type { EditorView } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
+import { foldedRanges, foldEffect } from '@codemirror/language';
 
 vi.mock('@/plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -135,6 +136,33 @@ describe('关闭后重新打开恢复撤销栈', () => {
       unmount();
       clearEditorViewStates();
     }
+  });
+
+  // 编辑器挂载时的扩展(更新监听等)闭包留着组件作用域 —— 挂载时的整篇文本、tab 的内容、最近上抛的文本:留存若带着它们,
+  // 实际占用是按文档估算的数倍。只留文档、选区、折叠与撤销历史,重开时换上新视图的扩展。
+  it('留存只带文档、选区、折叠与撤销历史,不带关闭时编辑器的扩展;重开后照常撤销', () => {
+    useEditorStore.setState({ tabs: [createTab(A, TEXT)], activeTabId: A, viewRefs: new Map() });
+    const { view, unmount } = mount(A, TEXT);
+    type(view, TEXT.length, 'line3\n');
+    view.dispatch({ selection: { anchor: 2 }, effects: foldEffect.of({ from: 3, to: 9 }) });
+    const saved = view.state.doc.toString();
+    useEditorStore.getState().closeTab(A);
+    unmount();
+
+    const kept = takeClosedCodeEditorState(A)!;
+    expect(kept.facet(EditorView.updateListener)).toHaveLength(0);
+    expect(kept.doc.toString()).toBe(saved);
+    expect(kept.selection.main.head).toBe(2);
+    expect(foldedRanges(kept).size).toBe(1);
+    expect(undoDepth(kept)).toBe(1);
+
+    stashClosedCodeEditorState(A, kept);
+    useEditorStore.setState({ tabs: [], activeTabId: null });
+    const { view: again } = reopen(saved);
+    expect(again.state.selection.main.head).toBe(2);
+    expect(foldedRanges(again.state).size).toBe(1);
+    expect(undo(again)).toBe(true);
+    expect(again.state.doc.toString()).toBe(TEXT);
   });
 
   it('没有撤销历史的不留;过大的文档不留;总量超上限淘汰最早关闭的', () => {

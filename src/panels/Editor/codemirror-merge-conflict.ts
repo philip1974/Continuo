@@ -417,7 +417,8 @@ export function mergeConflicts(opts: MergeConflictOptions): Extension {
     create: (state) => buildLenses(state, opts),
     update(value, tr) {
       const changed =
-        tr.state.field(mergeConflictField) !== tr.startState.field(mergeConflictField) ||
+        // 起始状态可能没有该 field(关闭时留存的撤销历史只带文档 / 选区 / 折叠 / 历史,重开时 reconfigure 加回来)
+        tr.state.field(mergeConflictField) !== tr.startState.field(mergeConflictField, false) ||
         tr.startState.readOnly !== tr.state.readOnly ||
         tr.effects.some((e) => e.is(refreshMerge));
       return changed ? buildLenses(tr.state, opts) : value.map(tr.changes);

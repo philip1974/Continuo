@@ -3,6 +3,8 @@
 // 结果按源码文本缓存(最近几份):同一文本在大纲与选择器之间、在切回 tab 时不重复解析。
 // BDD: src/__tests__/markdown-outline/
 
+import { useEditorStore } from '@/stores/editor.store';
+
 export interface MarkdownSymbol {
   /** VSCode 同:`## 标题`。 */
   readonly name: string;
@@ -63,6 +65,23 @@ const CACHE_SIZE = 4;
 /** 文本 → 结果与所属文档(同一文档只留最新一版:编辑中的旧版本整篇文本不堆在这里)。 */
 const cache = new Map<string, { readonly outline: MarkdownOutline; readonly documentKey: string | undefined }>();
 
+let watchingTabs = false;
+
+/**
+ * 带文档身份(路径)的条目:该文档已不在任何 tab(关活动 / 后台关 / 关闭其他 / 别组关,大纲展开或收起都一样)→ 连同整篇文本与
+ * 符号丢掉;还开着的留着(切回不重解析)。
+ */
+function watchClosedDocuments(): void {
+  if (watchingTabs) return;
+  watchingTabs = true;
+  useEditorStore.subscribe((s, prev) => {
+    if (s.tabs === prev.tabs) return;
+    for (const [text, entry] of cache) {
+      if (entry.documentKey !== undefined && !s.tabs.some((t) => t.filePath === entry.documentKey)) cache.delete(text);
+    }
+  });
+}
+
 /** 已解析过的同一文本 → 结果;否则 undefined(调用方据此决定是否显示「加载中」或沿用旧结果)。 */
 export function cachedMarkdownOutline(source: string): MarkdownOutline | undefined {
   const hit = cache.get(source);
@@ -82,14 +101,17 @@ export async function markdownOutlineOf(source: string, documentKey?: string): P
   if (hit !== undefined) return hit;
   const parser = await loadParser();
   const outline = parser.parseMarkdownSymbols(source, documentKey);
-  if (documentKey !== undefined) forgetMarkdownOutline(documentKey);
+  if (documentKey !== undefined) {
+    forgetMarkdownOutline(documentKey);
+    watchClosedDocuments();
+  }
   cache.set(source, { outline, documentKey });
   while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
   return outline;
 }
 
-/** 丢掉该文档的缓存结果(文档已关闭:整篇文本与符号不再留在缓存里)。 */
-export function forgetMarkdownOutline(documentKey: string): void {
+/** 丢掉该文档的缓存结果。 */
+function forgetMarkdownOutline(documentKey: string): void {
   for (const [text, entry] of cache) if (entry.documentKey === documentKey) cache.delete(text);
 }
 

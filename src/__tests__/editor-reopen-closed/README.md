@@ -52,7 +52,11 @@
    重做元素就按 URI 留下并记内容 SHA1,重新创建同 URI 的模型时 SHA1 相同 → 恢复撤销栈,不同 → 丢弃;留存总量上限
    `MAX_MEMORY_FOR_CLOSED_FILES_UNDO_STACK = 20MB`,超出淘汰最早关闭的;超过 10MB 的模型不留):
    - 文件的最后一个编辑器关闭(`closeTab` / `removeGroup` 入最近关闭栈的同一处;别的组还开着它则不算)且 CodeMirror 有撤销 / 重做
-     历史 → 按路径留下整个 `EditorState`(挂着的视图取当前状态,未挂着的取本组会话缓存)。
+     历史 → 按路径留下它的 `EditorState`(挂着的视图取当前状态,未挂着的取本组会话缓存),只带文档、选区、折叠与撤销历史:
+     关闭时编辑器的其余扩展(更新监听等)闭包留着组件作用域 —— 挂载时的整篇文本、tab 的内容、最近上抛的文本,带着它们实际
+     占用约为按文档估算的 1.5 倍(9 MB 文档留 3 份 9 MB 字符串);重开时换上新视图的扩展(VSCode 留存的同样只是撤销元素)。
+     实测(e2e,CDP `Runtime.getHeapUsage` + 主动 GC,8.8 MB `.md` 源码模式打一个字 ⌘S ⌘W,之后再渲染一次):堆增量 23.9 → 15.0 MB
+     (留下的只剩文档本身,估算 17.6 MB)。
    - 之后以任何方式重新打开该路径(⇧⌘T、资源管理器、⌘P…;VSCode 同,不限于 ⇧⌘T):CodeEditor 挂载时取出,磁盘内容与留存的文档
      相同 → 复用(⌘Z 可撤销关闭前的编辑,光标 / 折叠同关闭时),不同(外部修改)→ 丢弃。取出即移除。
    - 脏文件关闭时选「不保存」(关闭时 tab 仍脏;「保存」的在关闭前已不脏):VSCode `editorGroupView` 的 `ConfirmResult.DONT_SAVE`
@@ -75,11 +79,11 @@
 | `src/panels/Editor/reopen-closed-editor.ts` | 重新打开栈顶(目标组 / 跳过 / 读盘 / 视图状态回填 / 焦点) |
 | `src/panels/Editor/editor-commands.ts` | 命令 spec |
 | `src/panels/Terminal/terminal-hotkeys.ts` | 终端让出 `⇧⌘T`(仅带 Meta) |
-| `src/panels/Editor/editor-view-state-cache.ts` | 关闭文件的撤销历史留存(上限 / 淘汰 / 作废) |
+| `src/panels/Editor/editor-view-state-cache.ts` | 关闭文件的撤销历史留存(只留文档 / 选区 / 折叠 / 历史、上限 / 淘汰 / 作废) |
 | `src/panels/Editor/CodeEditor.tsx` | 挂载时取回留存、内容相同才复用 |
 
 ## 可执行规范
 
 - `reopen-closed-editor.spec.ts`
-- `reopen-undo-stack.spec.tsx`:第 7 条(恢复撤销栈 / 内容不同丢弃 / 「不保存」关闭后找回 / 作废 / 上限)
+- `reopen-undo-stack.spec.tsx`:第 7 条(恢复撤销栈 / 内容不同丢弃 / 「不保存」关闭后找回 / 只留文档·选区·折叠·历史 / 作废 / 上限)
 - `reopen-closed-editor-popout.spec.ts`:popout 子窗里 ⇧⌘T(子窗分发、回原组、落到子窗的组、子窗无编辑器组时新建)

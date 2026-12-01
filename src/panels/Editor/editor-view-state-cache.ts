@@ -20,15 +20,20 @@
 // 关闭时有撤销历史的 CodeMirror 状态另按路径留存,重新打开且内容未变时恢复撤销栈(见下「关闭文件的撤销历史」)。
 // 本模块不 import editor.store(store 反向调用这里)。
 
-import { isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
-import { ensureSyntaxTree, foldable, foldedRanges, foldEffect } from '@codemirror/language';
-import { Transaction, type ChangeSet, type EditorState, type StateEffect } from '@codemirror/state';
+import { historyField, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
+import { ensureSyntaxTree, foldable, foldedRanges, foldEffect, foldState } from '@codemirror/language';
+import { StateEffect, Transaction, type ChangeSet, type EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { EDITOR_VIEW_FOLDS_MAX } from '../../../electron/shared/explorer-persistence-schema';
 import { detectLineEnding } from './editor-encoding';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
-import { markReloadInUndoHistory, withoutHistoryIfReloadTouched, withoutUndoHistory } from './codemirror-undo-history';
+import {
+  historyCompartment,
+  markReloadInUndoHistory,
+  withoutHistoryIfReloadTouched,
+  withoutUndoHistory,
+} from './codemirror-undo-history';
 
 export const CODE_EDITOR_VIEW_STATE_LIMIT = 50;
 
@@ -453,7 +458,7 @@ export function dropEditorViewStatesOfGroups(isGone: (groupId: string) => boolea
 // ── 关闭文件的撤销历史(VSCode files.restoreUndoStack,默认开)──────────
 // VSCode ModelService:模型销毁(文件的最后一个编辑器关闭)时有撤销 / 重做元素就按 URI 留下(连同内容 SHA1),重新打开时内容
 // SHA1 相同 → 恢复撤销栈,不同 → 丢弃;留存总量上限 MAX_MEMORY_FOR_CLOSED_FILES_UNDO_STACK = 20MB(超出淘汰最早关闭的),
-// 超过 10MB 的模型不算 SHA1、不留。这里留整个 CodeMirror EditorState(文档 + 撤销历史 + 选区 / 折叠),重新打开时
+// 超过 10MB 的模型不算 SHA1、不留。这里留 CodeMirror EditorState(只带文档 + 撤销历史 + 选区 / 折叠),重新打开时
 // 「磁盘内容 = 留存的文档」才复用(CodeEditor restoreState 的同一比较),否则丢弃。按 tab id(= 路径)记;文件被删除 / 移走、
 // 切换工作区根时作废(editor.store 调用)。Markdown 编辑视图(Milkdown)的撤销历史跨实例不复用,不在此列。
 // BDD: src/__tests__/editor-reopen-closed/
@@ -484,8 +489,18 @@ export function stashClosedCodeEditorState(tabId: string, state: EditorState): v
     dropClosed(key);
   }
   if (closedCost + cost > CLOSED_UNDO_MEMORY_MAX) return;
-  closedStates.set(tabId, { state, cost });
+  closedStates.set(tabId, { state: withoutEditorExtensions(state), cost });
   closedCost += cost;
+}
+
+/**
+ * 只留文档、选区、折叠与撤销历史(historyCompartment 里的 history() 与重载区段):关闭时编辑器的其余扩展(更新监听等)闭包
+ * 留着组件作用域 —— 挂载时的整篇文本、tab 的内容、最近上抛的文本,留存若带着它们实际占用是按文档估算的数倍。重开时
+ * CodeEditor 换上新视图的扩展(reconfigure 保留两边都有的状态字段)。
+ */
+function withoutEditorExtensions(state: EditorState): EditorState {
+  const kept = historyCompartment.get(state) ?? historyField;
+  return state.update({ effects: StateEffect.reconfigure.of([historyCompartment.of(kept), foldState]) }).state;
 }
 
 /**

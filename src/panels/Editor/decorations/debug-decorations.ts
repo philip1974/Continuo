@@ -135,10 +135,11 @@ const debugGutterMarkersField = StateField.define<RangeSet<GutterMarker>>({
   update(value, transaction) {
     const lines = transaction.state.field(breakpointLinesField);
     const exec = transaction.state.field(execLineDecorationField).line;
+    // 起始状态可能没有这两个 field(关闭时留存的撤销历史只带文档 / 选区 / 折叠 / 历史,重开时 reconfigure 加回来)
     if (
       !transaction.docChanged &&
-      lines === transaction.startState.field(breakpointLinesField) &&
-      exec === transaction.startState.field(execLineDecorationField).line
+      lines === transaction.startState.field(breakpointLinesField, false) &&
+      exec === transaction.startState.field(execLineDecorationField, false)?.line
     ) {
       return value;
     }

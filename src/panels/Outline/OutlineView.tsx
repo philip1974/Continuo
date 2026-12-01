@@ -37,7 +37,6 @@ import { isImagePreviewPath } from '@/panels/Editor/editor-image';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import {
   cachedMarkdownOutline,
-  forgetMarkdownOutline,
   markdownOutlineOf,
   releaseMarkdownOutlineParse,
   type MarkdownOutline,
@@ -218,13 +217,10 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
     };
   }, [enabled, content, tabId, documentKey]);
   // 增量重解析为当前文档保留的语法树(约为文档的 20–90 倍)只在大纲展开且停在该文档时留着:收起 / 卸载 / 换文档或非 Markdown /
-  // 关 tab 即放下;tab 已关掉的文档连同缓存的整篇文本与符号一起丢掉(还开着的留着,切回不重解析)
+  // 关 tab 即放下(关掉的文档的结果缓存由 markdown-outline-model 按 tab 列表丢)
   useEffect(() => {
     if (!enabled || documentKey === null) return;
-    return () => {
-      void releaseMarkdownOutlineParse(documentKey);
-      if (!useEditorStore.getState().tabs.some((t) => t.filePath === documentKey)) forgetMarkdownOutline(documentKey);
-    };
+    return () => void releaseMarkdownOutlineParse(documentKey);
   }, [enabled, documentKey]);
 
   if (!markdown || tabId === null) return { groupId, data: { status: 'no-editor' } };
