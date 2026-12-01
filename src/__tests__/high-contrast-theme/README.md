@@ -69,7 +69,9 @@
   `#f38518` / `#f9a03f`)/ 1.64:1(hcLight `#006bbd` / `#0f4a85`);获焦时让给上面的 2px 焦点环
   (`tests/e2e/high-contrast-solid-fill-outline.spec.ts`:轮廓对其所落底色 ≥ 3:1、不被裁掉)
 - dock:tab 间 `--md-contrast-border` 分隔;活动组的活动 tab 1px solid、非活动组的活动 tab 1px dotted(VSCode 同);tab 键盘焦点
-  2px `--md-focus-ring`(dockview `::after` 加粗,内层 role=tab 的选中轮廓让位,不叠双层框)
+  2px `--md-focus-ring`(dockview `::after` 加粗,内层 role=tab 的选中轮廓让位,不叠双层框);拖放落点高亮(`.dv-drop-target-selection` /
+  `.dv-drop-target-anchor`)2px dashed `--md-contrast-active-border` 内嵌轮廓(VSCode `editorDropTarget.ts` `updateStyles`),填充
+  `--md-drop-background` = `editorGroup.dropBackground`:HC 深不铺底(hcDark null)、HC 浅 `#0F4A85` 50%(亮 / 暗仍主色 18%)
 - 输入框 / 分段控件 / 按钮 / 对话框 / 通知:`--md-contrast-border` 边框。ghost 文字按钮只在对话框(`.wm-modal-content`)与
   `role="toolbar"` 里画(那里它是次要动作按钮「取消 / 不保存 / 拒绝 / 放弃我的更改」,VSCode `button.secondaryBorder` =
   contrastBorder);列表项 / 标题栏式的 ghost(Welcome 动作、最近文件夹、Outline 标题、调用栈卡片)对应 VSCode 列表项 / 链接,

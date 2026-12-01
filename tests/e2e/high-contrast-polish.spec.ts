@@ -4,6 +4,7 @@
 //   3. Markdown 分隔线前景色、引用只一条前景色竖条
 //   4. dock tab 键盘焦点 2px、无内层重复轮廓
 //   5. 光标在调试执行行上:执行行淡底仍在
+//   6. dock 拖放落点高亮:2px dashed contrastActiveBorder 内嵌轮廓;HC 深不铺底、HC 浅 #0F4A85 50%
 // 截图放 HC_SHOTS_DIR(未设置则不截)。
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -255,4 +256,40 @@ test('HC:授权弹窗「拒绝」画 contrastBorder;光标在调试执行行上�
   expect(await css(exec, 'background-color')).toBe(execBg);
   expect(execBg).not.toBe('rgba(0, 0, 0, 0)');
   await shot(win.locator('.cm-editor').first(), 'hc-exec-line-cursor');
+});
+
+test('HC:dock 拖放落点高亮画 2px dashed contrastActiveBorder;HC 深不铺底、HC 浅 #0F4A85 50%', async () => {
+  test.setTimeout(90_000);
+  const { win, ws } = await launchHc({ 'a.ts': 'const a = 1;\n', 'b.ts': 'const b = 2;\n' });
+  await openTreeItem(win, /^a\.ts$/);
+  const content = win.locator('[data-editor-panel-root]').first();
+  await expect(content).toBeVisible({ timeout: 10_000 });
+  const row = win.locator(`[role=treeitem][title="${path.join(ws, 'b.ts')}"]`);
+  const selection = win.locator('.dv-drop-target-selection');
+
+  // 资源管理器的文件按住拖到编辑器组中央(不放下):dockview 显示落点高亮
+  const a = (await row.boundingBox())!;
+  const b = (await content.boundingBox())!;
+  await win.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await win.mouse.down();
+  await win.mouse.move(a.x + a.width / 2 + 6, a.y + a.height / 2 + 6, { steps: 3 });
+  await win.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 40, { steps: 10 });
+  await win.mouse.move(b.x + b.width / 2 + 1, b.y + b.height / 2 + 41, { steps: 2 });
+  await expect(selection).toBeVisible({ timeout: 5_000 });
+
+  expect(await css(selection, 'outline-style')).toBe('dashed');
+  expect(await css(selection, 'outline-width')).toBe('2px');
+  expect(await css(selection, 'outline-offset')).toBe('-2px');
+  expect(await css(selection, 'outline-color')).toBe(FOCUS);
+  expect(await css(selection, 'background-color')).toBe('rgba(0, 0, 0, 0)');
+  await shot(content, 'hc-dark-drop-target');
+
+  // 拖动中换到 HC 浅
+  await win.evaluate(() => globalThis.__continuoTest!.setSettingValue('general.theme', 'hcLight'));
+  await expect.poll(() => win.evaluate(() => document.documentElement.classList.contains('hc-light'))).toBe(true);
+  expect(await css(selection, 'outline-style')).toBe('dashed');
+  expect(await css(selection, 'outline-color')).toBe('rgb(0, 107, 189)');
+  expect(await css(selection, 'background-color')).toBe('rgba(15, 74, 133, 0.5)');
+  await shot(content, 'hc-light-drop-target');
+  await win.mouse.up();
 });

@@ -113,3 +113,27 @@ describe('HC:dock tab 键盘焦点', () => {
     expect(bodyOf('.dockview-theme-abyss .dv-tab:has(:focus-visible) [role="tab"]')).toMatch(/outline: none/);
   });
 });
+
+describe('HC:dock 放置高亮(VSCode editorDropTarget:2px dashed activeContrastBorder,offset -2px)', () => {
+  const read = (rel: string): string => readFileSync(resolve(__dirname, '../../styles', rel), 'utf-8');
+  /** theme.css 某主题块里 --md-drop-background 的值。 */
+  const dropBackground = (selector: string): string | undefined =>
+    read('theme.css')
+      .match(new RegExp(`(?:^|\\n)${selector.replace('.', '\\.')}\\s*\\{([\\s\\S]*?)\\n\\}`))?.[1]
+      ?.match(/--md-drop-background:\s*([^;]+);/)?.[1];
+  it('放置区(.dv-drop-target-selection / 容器式 .dv-drop-target-anchor)画 2px dashed contrastActiveBorder 内嵌轮廓', () => {
+    for (const sel of ['.dv-drop-target-selection', '.dv-drop-target-anchor']) {
+      const body = bodyOf(sel);
+      expect(body, sel).toMatch(/outline: 2px dashed var\(--md-contrast-active-border\)/);
+      expect(body, sel).toMatch(/outline-offset: -2px/);
+    }
+  });
+  it('填充 = --md-drop-background(editorGroup.dropBackground):HC 深无填充(hcDark null)、HC 浅 #0F4A85 50%;亮 / 暗主色 18% 不变', () => {
+    expect(read('dockview.css')).toMatch(/--dv-drag-over-background-color: var\(--md-drop-background\);/);
+    expect(dropBackground('.hc-black')).toBe('transparent');
+    expect(dropBackground('.hc-light')).toBe('rgba(15, 74, 133, 0.5)');
+    for (const sel of [':root', '.dark']) {
+      expect(dropBackground(sel), sel).toBe('color-mix(in srgb, var(--md-primary) 18%, transparent)');
+    }
+  });
+});

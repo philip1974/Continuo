@@ -128,6 +128,12 @@
 :root:is(.hc-black, .hc-light) [role="tab"] > .bg-accent {
   background-color: var(--md-contrast-active-border);
 }
+/* 放置高亮:2px dashed contrastActiveBorder 内嵌轮廓(VSCode editorDropTarget.ts updateStyles);填充见 theme.css --md-drop-background。 */
+:root:is(.hc-black, .hc-light) .dv-drop-target-selection,
+:root:is(.hc-black, .hc-light) .dv-drop-target-anchor {
+  outline: 2px dashed var(--md-contrast-active-border);
+  outline-offset: -2px;
+}
 
 /* ── 链接下划线(VSCode HC 主题链接一律下划线;textLink.foreground 已在 token)。 */
 :root:is(.hc-black, .hc-light) a[href],

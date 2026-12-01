@@ -46,7 +46,8 @@ describe('7-8 · dockview 主题桥接', () => {
   const css = readFileSync('src/styles/dockview.css', 'utf-8');
   const abyss = css.slice(css.indexOf('.dockview-theme-abyss {'), css.indexOf('}', css.indexOf('.dockview-theme-abyss {')));
   it('拖拽落点高亮等 abyss 字面色变量都改接 --md-* token', () => {
-    expect(abyss).toMatch(/--dv-drag-over-background-color:\s*color-mix\(in srgb, var\(--md-primary\)/);
+    // 落点高亮取 theme.css 的 --md-drop-background(亮 / 暗主色 18%,HC 两套按 VSCode editorGroup.dropBackground;见 high-contrast-theme)
+    expect(abyss).toMatch(/--dv-drag-over-background-color:\s*var\(--md-drop-background\)/);
     for (const v of ['--dv-icon-hover-background-color', '--dv-tabs-container-scrollbar-color', '--dv-floating-box-shadow', '--dv-floating-border']) {
       expect(abyss).toMatch(new RegExp(`${v}:[^;]*var\\(--(md|wm)-`));
     }
