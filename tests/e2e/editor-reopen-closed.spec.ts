@@ -79,6 +79,27 @@ test('⌘W 关掉中间的 tab → ⇧⌘T 回到原位置,焦点进入编辑器
   await expect(cm.locator('.cm-line').last()).toHaveText('Z');
 });
 
+test('右键关闭固定的 tab → ⇧⌘T 回到固定区原位置,仍固定(VSCode IRecentlyClosedEditor.sticky)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await openFile(win, /^a\.ts$/, 'export const a');
+  await openFile(win, /^b\.ts$/, 'export const b');
+  await openFile(win, /^c\.ts$/, 'export const c');
+  const tabOf = (name: RegExp) => group(win, 0).getByRole('tab', { name });
+  await tabOf(/b\.ts/).click({ button: 'right' });
+  await win.getByRole('menuitem', { name: /^(固定|Pin|고정)$/ }).click();
+  await expect.poll(() => tabTitles(group(win, 0))).toEqual(['b.ts', 'a.ts', 'c.ts']);
+  await expect(tabOf(/b\.ts/)).toHaveAttribute('data-pinned', 'true');
+  await tabOf(/b\.ts/).click({ button: 'right' });
+  await win.getByRole('menuitem', { name: /^(关闭|Close|닫기)$/ }).click();
+  await expect.poll(() => tabTitles(group(win, 0))).toEqual(['a.ts', 'c.ts']);
+
+  await group(win, 0).locator('.cm-content').click();
+  await win.keyboard.press(REOPEN);
+  await expect.poll(() => tabTitles(group(win, 0))).toEqual(['b.ts', 'a.ts', 'c.ts']);
+  await expect(tabOf(/b\.ts/)).toHaveAttribute('data-pinned', 'true');
+});
+
 test('拆分后关掉右组的文件 → 焦点在左组时 ⇧⌘T 回到右组', async () => {
   test.setTimeout(90_000);
   const win = await launch();

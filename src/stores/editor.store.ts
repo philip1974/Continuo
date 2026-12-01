@@ -1270,7 +1270,11 @@ function groupRemovalMoves(s: Pick<EditorState, 'tabs' | 'groups'>, g: EditorGro
  * 用户关闭组 groupId 里的 tab(按关闭顺序)→ 各入最近关闭栈:路径、组、关闭时在组内的位置(按逐个关闭推算)、视图状态摘要。
  * 插件经 SDK 打开的 tab 不记(同会话快照:路径受主进程内存记录保护,不按路径重新读)。BDD: src/__tests__/editor-reopen-closed/
  */
-function recordClosedEditors(s: Pick<EditorState, 'tabs' | 'groups'>, groupId: string, closing: readonly string[]): void {
+function recordClosedEditors(
+  s: Pick<EditorState, 'tabs' | 'groups'> & Partial<Pick<EditorState, 'stickyTabs'>>,
+  groupId: string,
+  closing: readonly string[],
+): void {
   const order = groupTabsOf(s, groupId).map((t) => t.id);
   for (const id of closing) {
     const index = order.indexOf(id);
@@ -1283,6 +1287,7 @@ function recordClosedEditors(s: Pick<EditorState, 'tabs' | 'groups'>, groupId: s
       path: tab.filePath,
       groupId,
       index,
+      ...(isTabSticky(s, groupId, id) && { sticky: true }),
       viewState: persistedEditorViewStateOf(id, liveEditorViewOf(id, groupId), groupId),
       ...(tab.encodingPinned === true && { encoding: tab.encoding ?? 'utf8' }),
     });

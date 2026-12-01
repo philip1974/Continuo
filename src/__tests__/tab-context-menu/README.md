@@ -22,6 +22,8 @@
 
 - 目标集合(`src/lib/tab-close-targets.ts`,按 tab 顺序):关闭 = 自己;关闭其他 = 除自己外全部;关闭右侧 = 自己右边的;
   关闭已保存 = 不脏的;全部关闭 = 全部。
+- 编辑器 tab 的「关闭其他」先把被右键的 tab、「关闭右侧」先把本组活动 tab 由预览转常驻(VSCode `closeOtherEditors` /
+  `closeEditorsToTheRight` 先 `pinEditor`;见 `src/__tests__/editor-preview-tab/`)。
 - **编辑器 tab**(`src/panels/Editor/tab-batch-close.ts` + `EditorPanel`):单个关闭与批量关闭同一路径。
   - 这批里**只有 1 个**仍脏的 tab:沿用「保存 / 不保存 / 取消」确认框(批量时先切到该 tab)。
   - **多于 1 个**:先弹**一个**合并确认框(VSCode `showSaveConfirm`):标题「是否要保存对以下 N 个文件的更改?」,逐行列出

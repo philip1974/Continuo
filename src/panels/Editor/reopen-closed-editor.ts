@@ -8,6 +8,7 @@ import {
   createTab,
   editorGroupIdsOf,
   getUserActivationGen,
+  groupStickyTabsOf,
   groupTabsOf,
   withEncoding,
   useEditorStore,
@@ -126,6 +127,13 @@ async function reopenEntry(entry: RecentlyClosedEditor, deps: EditorFileDeps, do
   store.getState().openTab(tab, latest ? where : { ...where, activate: false, requestFocus: false });
   // openTab 可能拒开(tab 数 / 路径长度上限)
   if (!groupTabsOf(store.getState(), groupId).some((t) => t.id === id)) return false;
+  // 关闭时固定 → 仍固定(VSCode doReopenLastClosedEditor 以 sticky 打开):原位置在目标组固定区内 → 插回该位置,
+  // 否则落在固定区末尾(VSCode 此时去掉 index)。openTab 已把它排在固定区之后。
+  if (entry.sticky === true) {
+    const s = store.getState();
+    if (entry.index < groupStickyTabsOf(s, groupId).length) s.moveTab(id, groupId, groupId, entry.index);
+    else s.pinEditor(id, groupId);
+  }
   if (latest) requestEditorFocus(id, groupId);
   return true;
 }

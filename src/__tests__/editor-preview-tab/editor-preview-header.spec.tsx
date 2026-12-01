@@ -7,6 +7,7 @@ import { createTab, groupPreviewTabIdOf, useEditorStore } from '../../stores/edi
 import { setLocale, t } from '../../i18n';
 import { coApp } from '../../plugins/co-app';
 import { EditorActionRegistry } from '../../plugins/registries/EditorActionRegistry';
+import { closeActiveGroupEditors } from '../../panels/Editor/editor-commands';
 
 const A = '/w/a.ts';
 const B = '/w/b.ts';
@@ -86,6 +87,52 @@ describe('预览 tab 右键「保持打开」(VSCode EditorTitleContext 3_previe
     // 菜单项在菜单关闭、焦点还原后才执行(Radix 在 setTimeout 里还原,见 TabContextMenu)
     await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBeUndefined();
+  });
+
+  // VSCode editorCommands:closeOtherEditors 关闭前 pinEditor(留下的编辑器);closeEditorsToTheRight 关闭前 pinEditor(组的活动编辑器)
+  const clickItem = async (key: string) => {
+    fireEvent.click(items().find((el) => labelOf(el) === t(key))!);
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+  };
+
+  it('预览 tab 右键「关闭其他」→ 留下的预览 tab 转常驻(确认框取消也不回退)', async () => {
+    const close = vi.fn();
+    render(<EditorHeader onCloseRequest={vi.fn()} onCloseTabsRequest={close} />);
+    fireEvent.contextMenu(tabEl(/^b\.ts，预览$/));
+    await clickItem('shell.tab.ctx.close_others');
+    expect(close).toHaveBeenCalledWith([A]);
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBeUndefined();
+  });
+
+  it('右键别的 tab「关闭右侧」→ 组的活动 tab(预览)转常驻;「关闭已保存」「全部关闭」不转', async () => {
+    const C = '/w/c.ts';
+    const D = '/w/d.ts';
+    act(() => {
+      const st = useEditorStore.getState();
+      st.openTab(createTab(C, ''));
+      st.openTab(createTab(D, ''));
+      st.switchTab(B, { groupId: 'editor' });
+    });
+    const close = vi.fn();
+    render(<EditorHeader onCloseRequest={vi.fn()} onCloseTabsRequest={close} />);
+    for (const key of ['shell.tab.ctx.close_saved', 'shell.tab.ctx.close_all']) {
+      fireEvent.contextMenu(tabEl(/^b\.ts，预览$/));
+      await clickItem(key);
+      expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBe(B);
+    }
+    fireEvent.contextMenu(tabEl('c.ts'));
+    await clickItem('shell.tab.ctx.close_right');
+    expect(close).toHaveBeenLastCalledWith([D]);
+    expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBeUndefined();
+  });
+
+  it('命令「关闭组中的其他编辑器」/「关闭右侧编辑器」同样先把活动的预览 tab 转常驻', () => {
+    for (const kind of ['others', 'right'] as const) {
+      act(() => useEditorStore.getState().restorePreviewTab('editor', B));
+      expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBe(B);
+      closeActiveGroupEditors(kind);
+      expect(groupPreviewTabIdOf(useEditorStore.getState(), 'editor')).toBeUndefined();
+    }
   });
 
   it('常驻 tab 右键没有「保持打开」', () => {

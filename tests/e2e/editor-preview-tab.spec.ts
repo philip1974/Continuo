@@ -101,6 +101,22 @@ test('双击 tab 固定;资源管理器双击文件常驻', async () => {
   await expect(tabs(main)).toHaveCount(3);
 });
 
+test('预览 tab 右键「关闭其他」→ 留下的它转常驻,再单击别的文件新增 tab 而不替换它', async () => {
+  const { main } = await launch();
+  await fileRow(main, 'a.ts').dblclick();
+  await expect(tabs(main)).toHaveCount(1, { timeout: 10_000 });
+  await clickFile(main, 'b.ts');
+  await expect(tabs(main)).toHaveCount(2);
+  expect(await isItalic(main, 'b.ts')).toBe(true);
+  await editorTab(main, 'b.ts').click({ button: 'right' });
+  await main.getByRole('menuitem', { name: /^(关闭其他|Close Others|기타 항목 닫기)$/ }).click();
+  await expect(tabs(main)).toHaveCount(1);
+  await expect.poll(() => isItalic(main, 'b.ts')).toBe(false);
+  await clickFile(main, 'c.md');
+  await expect(tabs(main)).toHaveCount(2);
+  await expect(tabs(main).filter({ hasText: 'b.ts' })).toHaveCount(1);
+});
+
 test('设置关闭(编辑器设置页)→ 单击也常驻,已有预览 tab 转常驻', async () => {
   const { main } = await launch();
   await clickFile(main, 'a.ts');

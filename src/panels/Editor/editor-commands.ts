@@ -562,6 +562,8 @@ export function closeActiveGroupEditors(kind: TabCloseKind): void {
   const s = useEditorStore.getState();
   const activeId = groupActiveTabIdOf(s, groupId);
   if (activeId === null) return;
+  // 留下的活动 tab 是预览 → 转常驻(VSCode closeOtherEditors / closeEditorsToTheRight 关闭前 pinEditor;BDD: src/__tests__/editor-preview-tab/)
+  if (kind === 'others' || kind === 'right') s.keepTab(activeId, groupId);
   const ids = tabCloseTargets(closeItemsOfGroup(groupId), activeId, kind);
   if (ids.length > 0) panelActions.get(groupId)?.closeTabs(ids);
 }

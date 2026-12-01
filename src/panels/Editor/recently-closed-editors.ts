@@ -17,6 +17,8 @@ export interface RecentlyClosedEditor {
   readonly groupId: string;
   /** 关闭时在组内的位置。 */
   readonly index: number;
+  /** 关闭时是否固定(VSCode IRecentlyClosedEditor.sticky);缺省 = 未固定。 */
+  readonly sticky?: boolean;
   /** 关闭前的视图状态摘要(与跨重启恢复同一形态);无 → undefined。 */
   readonly viewState: PersistedEditorViewState | undefined;
   /** 关闭前用户选定的编码(通过编码重新打开 / 保存);重新打开时按它读(否则 GBK 等文件自动识别打不开)。 */

@@ -417,7 +417,13 @@ export const EditorHeader = memo(function EditorHeader({
     (tab: TabChrome) => (): TabMenuEntry[] => {
       if (!onCloseTabsRequest) return [];
       const index = tabsChrome.findIndex((c) => c.id === tab.id);
-      const close = (kind: TabCloseKind) => () => onCloseTabsRequest(tabCloseTargets(tabsChrome, tab.id, kind));
+      const close = (kind: TabCloseKind) => () => {
+        // 留下的预览 tab 转常驻(VSCode closeOtherEditors 先 pinEditor 留下的编辑器、closeEditorsToTheRight 先 pinEditor 组的活动编辑器;
+        // 确认框取消也不回退)。BDD: src/__tests__/editor-preview-tab/
+        const keep = kind === 'others' ? tab.id : kind === 'right' ? groupActiveTabIdOf(useEditorStore.getState(), groupId) : null;
+        if (keep !== null) keepTab(keep, groupId);
+        onCloseTabsRequest(tabCloseTargets(tabsChrome, tab.id, kind));
+      };
       const copyFailed = t('panels.explorer.copy_path_failed');
       // 无标题文件没有磁盘路径:复制路径 / 在 Finder 中显示不可用(BDD: src/__tests__/editor-save-as/)
       const untitled = isUntitledPath(tab.filePath);

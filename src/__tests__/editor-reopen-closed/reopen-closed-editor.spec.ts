@@ -5,6 +5,8 @@ import {
   createTab,
   editorGroupIdsOf,
   groupActiveTabIdOf,
+  groupPreviewTabIdOf,
+  groupStickyTabsOf,
   groupTabsOf,
   useEditorStore,
   type EditorTab,
@@ -227,6 +229,60 @@ describe('关闭后重新打开(单组)', () => {
     expect(await pending).toBe(true);
     expect(ids()).toEqual([A, B, C]);
     expect(st().activeTabId).toBe(C);
+  });
+});
+
+describe('固定的 tab(VSCode IRecentlyClosedEditor.sticky)', () => {
+  const sticky = (): readonly string[] => groupStickyTabsOf(st(), 'editor');
+
+  it('关闭固定区末尾的 tab → 重新打开回到原位置,仍固定、常驻', async () => {
+    open(A);
+    open(B);
+    open(C);
+    st().pinEditor(A, 'editor');
+    st().pinEditor(B, 'editor');
+    st().closeTab(B);
+    expect(await reopenClosedEditor(diskOf([A, B, C]))).toBe(true);
+    expect(ids()).toEqual([A, B, C]);
+    expect(sticky()).toEqual([A, B]);
+    expect(groupPreviewTabIdOf(st(), 'editor')).toBeUndefined();
+  });
+
+  it('关闭固定区中间的 tab → 按原位置插回固定区', async () => {
+    open(A);
+    open(B);
+    open(C);
+    st().pinEditor(A, 'editor');
+    st().pinEditor(B, 'editor');
+    st().closeTab(A);
+    expect(await reopenClosedEditor(diskOf([A, B, C]))).toBe(true);
+    expect(ids()).toEqual([A, B, C]);
+    expect(sticky()).toEqual([A, B]);
+  });
+
+  it('原位置已不在固定区(其余已取消固定)→ 仍固定,落在固定区末尾(VSCode 去掉 index)', async () => {
+    open(A);
+    open(B);
+    open(C);
+    st().pinEditor(A, 'editor');
+    st().pinEditor(B, 'editor');
+    st().closeTab(B);
+    st().unpinEditor(A, 'editor');
+    expect(await reopenClosedEditor(diskOf([A, B, C]))).toBe(true);
+    expect(ids()).toEqual([B, A, C]);
+    expect(sticky()).toEqual([B]);
+  });
+
+  it('未固定的 tab 重新打开不固定(原位置落在固定区内 → 排在固定区之后)', async () => {
+    open(A);
+    open(B);
+    open(C);
+    st().closeTab(A);
+    st().pinEditor(B, 'editor');
+    st().pinEditor(C, 'editor');
+    expect(await reopenClosedEditor(diskOf([A, B, C]))).toBe(true);
+    expect(ids()).toEqual([B, C, A]);
+    expect(sticky()).toEqual([B, C]);
   });
 });
 
