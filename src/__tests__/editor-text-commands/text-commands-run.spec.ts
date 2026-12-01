@@ -167,6 +167,44 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(sel(v)).toEqual([[5, 5]]);
   });
 
+  it('在上方 / 下方添加光标按逻辑行平移整个选区(VSCode translateUp / translateDown:选区形状不变,按可见列,记住剩余列)', async () => {
+    // 有选区:平移锚点与光标两端(不是只在光标端建空光标)
+    const v = mount('/w/a.js', 'abcdef\nabcdef\nabcdef', 'editor', 8, 11); // 第 2 行 bcd
+    await run('editor.action.insertCursorAbove');
+    expect(sel(v)).toEqual([
+      [1, 4],
+      [8, 11],
+    ]);
+    expect(v.state.selection.main.from).toBe(8);
+    await run('editor.action.insertCursorBelow');
+    expect(sel(v)).toEqual([
+      [1, 4],
+      [8, 11],
+      [15, 18],
+    ]);
+    // 反向选区保持方向
+    const r = mount('/w/r.js', 'abcdef\nabcdef', 'editor', 11, 8);
+    await run('editor.action.insertCursorAbove');
+    expect(r.state.selection.ranges.map((x) => [x.anchor, x.head])).toEqual([
+      [4, 1],
+      [11, 8],
+    ]);
+    // 可见列:tab 按 tab stop、全角字符占 2 列;短行之后连按仍回到原来的列(VSCode leftoverVisibleColumns)
+    const w = mount('/w/w.js', 'abcdefgh\nab\n\tcd\n中文x\nabcdx', 'editor', 24); // 第 5 行 abcd|x
+    await run('editor.action.insertCursorAbove');
+    expect(w.state.selection.ranges.map((x) => x.head)).toEqual([18, 24]); // 中文|x
+    await run('editor.action.insertCursorAbove');
+    expect(w.state.selection.ranges.map((x) => x.head)).toEqual([13, 18, 24]); // \t|cd(tab 占 4 列)
+    await run('editor.action.insertCursorAbove');
+    expect(w.state.selection.ranges.map((x) => x.head)).toEqual([11, 13, 18, 24]); // ab|(短行)
+    await run('editor.action.insertCursorAbove');
+    expect(w.state.selection.ranges.map((x) => x.head)).toEqual([4, 11, 13, 18, 24]); // abcd|efgh
+    expect(w.state.selection.main.head).toBe(24);
+    // 第 1 行再加 → 没有新位置,不处理
+    await run('editor.action.insertCursorAbove');
+    expect(w.state.selection.ranges).toHaveLength(5);
+  });
+
   it('缩进 / 减少缩进', async () => {
     const v = mount('/w/a.js', 'a', 'editor', 1);
     await run('editor.action.indentLines');

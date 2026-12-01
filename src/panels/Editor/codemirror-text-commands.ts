@@ -7,10 +7,12 @@ import { EditorView, ViewPlugin, type Command, type Decoration } from '@codemirr
 import {
   EditorSelection,
   EditorState,
+  findClusterBreak,
   StateEffect,
   StateField,
   type Extension,
   type RangeSet,
+  type SelectionRange,
   type Transaction,
 } from '@codemirror/state';
 import {
@@ -49,6 +51,7 @@ import {
   unfoldCode,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
+import { isFullWidth } from './copy-html';
 import { cursorRedo, cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
 import {
   findNext,
@@ -136,29 +139,84 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
   return true;
 };
 
+/** 可见列的下一列(VSCode CursorColumns._nextVisibleColumn:tab 到下一个 tab stop,全角字符 / 表情占 2 列)。 */
+function nextVisibleColumn(codePoint: number, col: number, tabSize: number): number {
+  if (codePoint === 9) return col + tabSize - (col % tabSize);
+  return isFullWidth(codePoint) || isEmojiImprecise(codePoint) ? col + 2 : col + 1;
+}
+
+/** VSCode strings.isEmojiImprecise。 */
+function isEmojiImprecise(x: number): boolean {
+  return (
+    (x >= 0x1f1e6 && x <= 0x1f1ff) || x === 8986 || x === 8987 || x === 9200 || x === 9203 || (x >= 9728 && x <= 10175) ||
+    x === 11088 || x === 11093 || (x >= 127744 && x <= 128591) || (x >= 128640 && x <= 128764) ||
+    (x >= 128992 && x <= 129008) || (x >= 129280 && x <= 129535) || (x >= 129648 && x <= 129782)
+  );
+}
+
+/** 行内偏移 index 处的可见列(VSCode CursorColumns.visibleColumnFromColumn,按字形簇走)。 */
+function visibleColumnAt(text: string, index: number, tabSize: number): number {
+  let col = 0;
+  for (let i = 0; i < index; i = findClusterBreak(text, i)) col = nextVisibleColumn(text.codePointAt(i)!, col, tabSize);
+  return col;
+}
+
+/** 可见列 col 对应的行内偏移(VSCode CursorColumns.columnFromVisibleColumn:落在字形簇中间取较近的一侧)。 */
+function indexAtVisibleColumn(text: string, col: number, tabSize: number): number {
+  if (col <= 0) return 0;
+  let before = 0;
+  for (let i = 0; i < text.length; ) {
+    const next = findClusterBreak(text, i);
+    const after = nextVisibleColumn(text.codePointAt(i)!, before, tabSize);
+    if (after >= col) return after - col < col - before ? next : i;
+    before = after;
+    i = next;
+  }
+  return text.length;
+}
+
+/** 加光标后各选区端点的剩余可见列(VSCode leftoverVisibleColumns),按派发出去的选区对象记:之后任何选区变动即失效。 */
+const leftoverColumns = new WeakMap<EditorSelection, readonly (readonly [number, number])[]>();
+
 /**
- * 在上方 / 下方添加光标(⌥⌘↑ / ⌥⌘↓):同 CodeMirror addCursorAbove / addCursorBelow 找新光标位置,但主光标不变(VSCode
- * CursorMoveCommands.addCursorUp / addCursorDown 把新光标追加在后面,primary 仍是原光标 —— Esc 回到原光标、状态栏显示原光标位置),
- * 滚动跟随最上 / 最下的光标(VSCode revealTopMostCursor / revealBottomMostCursor)。
+ * 在上方 / 下方添加光标(⌥⌘↑ / ⌥⌘↓):VSCode CursorMoveCommands.addCursorUp / addCursorDown(insertCursorAbove / Below 默认
+ * logicalLine = true)—— 每个选区的锚点与光标各按逻辑行平移一行(MoveOperations.translateUp / translateDown → vertical:同一可见列,
+ * 短行记住剩余列,首 / 末行不动),选区形状不变;新选区追加在后面,primary 仍是原光标(Esc 回到原光标、状态栏显示原光标位置),
+ * 重合的选区合并;滚动跟随最上 / 最下的光标(revealTopMostCursor / revealBottomMostCursor)。
+ * Ported from microsoft/vscode src/vs/editor/common/cursor/cursorMoveCommands.ts(addCursorUp / addCursorDown)、
+ * cursorMoveOperations.ts(translateUp / translateDown / vertical)、src/vs/editor/common/core/cursorColumns.ts
+ *(visibleColumnFromColumn / columnFromVisibleColumn),MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
  */
 function addCursorVertically(view: EditorView, forward: boolean): boolean {
   const { state } = view;
-  const ranges = state.selection.ranges.slice();
-  for (const range of state.selection.ranges) {
-    const line = state.doc.lineAt(range.head);
-    if (forward ? line.to >= state.doc.length : line.from <= 0) continue;
-    for (let cur = range; ; ) {
-      const next = view.moveVertically(cur, forward);
-      if (next.head < line.from || next.head > line.to) {
-        if (!ranges.some((r) => r.head === next.head)) ranges.push(next);
-        break;
-      }
-      if (next.head === cur.head) break;
-      cur = next;
-    }
+  const { doc, tabSize } = state;
+  const prevLeftover = leftoverColumns.get(state.selection);
+  /** pos(剩余列 left)平移一行后的位置与剩余列。 */
+  const translate = (pos: number, left: number): readonly [number, number] => {
+    const line = doc.lineAt(pos);
+    const target = line.number + (forward ? 1 : -1);
+    if (target < 1 || target > doc.lines) return [pos, left];
+    const goal = visibleColumnAt(line.text, pos - line.from, tabSize) + left;
+    const to = doc.line(target);
+    const index = indexAtVisibleColumn(to.text, goal, tabSize);
+    return [to.from + index, goal - visibleColumnAt(to.text, index, tabSize)];
+  };
+  const candidates: { range: SelectionRange; left: readonly [number, number] }[] = [];
+  state.selection.ranges.forEach((range, i) => candidates.push({ range, left: prevLeftover?.[i] ?? [0, 0] }));
+  for (const { range, left } of candidates.slice()) {
+    const [anchor, anchorLeft] = translate(range.anchor, left[0]);
+    const [head, headLeft] = translate(range.head, left[1]);
+    candidates.push({ range: EditorSelection.range(anchor, head), left: [anchorLeft, headLeft] });
   }
-  if (ranges.length === state.selection.ranges.length) return false;
-  const selection = EditorSelection.create(ranges, state.selection.mainIndex);
+  const selection = EditorSelection.create(
+    candidates.map((c) => c.range),
+    state.selection.mainIndex,
+  );
+  if (selection.eq(state.selection)) return false;
+  leftoverColumns.set(
+    selection,
+    selection.ranges.map((r) => candidates.find((c) => c.range.anchor === r.anchor && c.range.head === r.head)?.left ?? [0, 0]),
+  );
   const edge = forward ? selection.ranges[selection.ranges.length - 1]! : selection.ranges[0]!;
   view.dispatch({ selection, effects: EditorView.scrollIntoView(edge.head), userEvent: 'select' });
   return true;

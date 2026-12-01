@@ -174,6 +174,32 @@ test('⌥⌘↓ / ⌥ 单击加光标后 Esc 回到原光标(主光标不变)', 
   await expect.poll(() => lines(win)).toEqual(['#%@one', '#two', 'three']);
 });
 
+test('有选区时 ⌥⌘↓:整个选区平移到下一行(VSCode translateDown),键入同时替换两处', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('Shift+ArrowRight');
+  await win.keyboard.press('Shift+ArrowRight');
+  await win.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await win.keyboard.type('X');
+  await expect.poll(() => lines(win)).toEqual(['Xe', 'Xo', 'three']);
+});
+
+test('行首是全角空格:⌘] 在它前面加缩进、不删它;⌘[ 不动它(VSCode 只认空格与 tab 为缩进)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.type('a');
+  await win.keyboard.press('Enter');
+  await win.keyboard.insertText('　中文');
+  await expect.poll(() => lines(win)).toEqual(['a', '　中文']);
+  const [indent, outdent] = process.platform === 'darwin' ? ['Meta+BracketRight', 'Meta+BracketLeft'] : ['Control+BracketRight', 'Control+BracketLeft'];
+  await win.keyboard.press(indent);
+  await expect.poll(async () => (await lines(win))[1]).toMatch(/^ {2,8}　中文$/);
+  await win.keyboard.press(outdent);
+  await win.keyboard.press(outdent);
+  await expect.poll(() => lines(win)).toEqual(['a', '　中文']);
+});
+
 test('先选中文字再 ⌘D:不区分大小写(按查找控件默认选项)', async () => {
   test.setTimeout(90_000);
   const win = await launch();

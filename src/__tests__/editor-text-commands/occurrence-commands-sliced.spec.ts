@@ -286,6 +286,51 @@ describe('小文档:与不分片的参照实现逐项相同', () => {
       expect(ranges(v)).toEqual([[4, 7]]);
     });
 
+    it('空光标 ⇧⌘L 之后接 ⌘D:仍是同一会话(整词 + 区分大小写),不加 Foo / foobar(VSCode selectAll 开会话)', () => {
+      const v = new EditorView({
+        state: EditorState.create({
+          doc: 'foo Foo foobar foo',
+          selection: EditorSelection.single(1),
+          extensions: [EditorState.allowMultipleSelections.of(true), search()],
+        }),
+        parent: document.body,
+      });
+      views.push(v);
+      selectHighlightsSliced(v, SYNC);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [15, 18],
+      ]);
+      selectNextOccurrenceSliced(v, SYNC);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [15, 18],
+      ]);
+    });
+
+    it('⌘D 选词后编辑器失焦 → 会话结束(VSCode onDidBlurEditorText),之后按查找控件选项', () => {
+      const v = withSearch(EditorSelection.single(1));
+      v.focus();
+      selectNextOccurrenceSliced(v, SYNC);
+      v.contentDOM.blur();
+      selectNextOccurrenceSliced(v, SYNC);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [4, 7],
+      ]);
+    });
+
+    it('⌘D 选词后编辑器保持焦点:会话不受影响(只认 Foo 整词)', () => {
+      const v = withSearch(EditorSelection.single(1));
+      v.focus();
+      selectNextOccurrenceSliced(v, SYNC);
+      selectNextOccurrenceSliced(v, SYNC);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [19, 22],
+      ]);
+    });
+
     it('⌘D 选词后用户改了选区(重新选中同一个词)→ 会话结束,按查找控件选项', () => {
       const v = withSearch(EditorSelection.single(1));
       selectNextOccurrenceSliced(v, SYNC);

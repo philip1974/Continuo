@@ -7,10 +7,11 @@
 // 重扫 / 作废。语义照抄 @codemirror/search(src/selection-match.ts 的 findNextOccurrence /
 // selectNextOccurrence、src/search.ts 的 selectSelectionMatches),区分大小写 / 整词按 VSCode(multicursor.ts
 // MultiCursorSession.create / getSelectionSearchOptions,selectedTextMatchMode 默认 findOptions):从空光标开始(⌘D 选中光标处
-// 单词起的这一串 ⌘D,以及空光标 ⇧⌘L)整词 + 区分大小写;从已有选区开始按查找控件的「区分大小写 / 全字匹配」(默认都关)。
+// 单词起的这一串 ⌘D,以及空光标 ⇧⌘L 与其后接着的 ⌘D)整词 + 区分大小写,编辑区失焦即结束;从已有选区开始按查找控件的
+// 「区分大小写 / 全字匹配」(默认都关)。
 // BDD: src/__tests__/editor-text-commands/
 
-import { EditorView, type Command, type ViewUpdate } from '@codemirror/view';
+import { EditorView, ViewPlugin, type Command, type ViewUpdate } from '@codemirror/view';
 import {
   CharCategory,
   EditorSelection,
@@ -52,8 +53,8 @@ interface MatchOptions {
 const WORD_SESSION: MatchOptions = { matchCase: true, wholeWord: true };
 
 /**
- * ⌘D 从空光标选中单词后留下的会话(VSCode MultiCursorSession,选区被别的操作改动 / 文档变化即结束):记下当时的文档与选区对象,
- * 之后的 ⌘D / ⇧⌘L 仍是同一个文档与选区对象(没有任何事务设过选区、改过文档)→ 仍按整词 + 区分大小写。按对象判断:
+ * ⌘D / ⇧⌘L 从空光标选中单词后留下的会话(VSCode MultiCursorSession,选区被别的操作改动 / 文档变化 / 编辑区失焦即结束):记下当时的
+ * 文档与选区对象,之后的 ⌘D / ⇧⌘L 仍是同一个文档与选区对象(没有任何事务设过选区、改过文档)→ 仍按整词 + 区分大小写。按对象判断:
  * 用户重新选中同一段文字也算改了选区(VSCode 同)。
  */
 const wordSessions = new WeakMap<EditorView, { doc: Text; selection: EditorSelection }>();
@@ -63,7 +64,20 @@ function inWordSession(view: EditorView): boolean {
   return s !== undefined && s.doc === view.state.doc && s.selection === view.state.selection;
 }
 
+/** 编辑区失焦结束会话(VSCode _beginSessionIfNeeded 里 onDidBlurEditorText → _endSession)。 */
+const sessionTracker = ViewPlugin.define(() => ({}), {
+  eventHandlers: {
+    blur(_e, view) {
+      wordSessions.delete(view);
+      return false;
+    },
+  },
+});
+
 function recordWordSession(view: EditorView): void {
+  if (!view.plugin(sessionTracker)) {
+    view.dispatch({ effects: StateEffect.appendConfig.of(sessionTracker) });
+  }
   wordSessions.set(view, { doc: view.state.doc, selection: view.state.selection });
 }
 
@@ -414,12 +428,17 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
       // 选区不是扫描认定的那个(用户事务本该已作废扫描;兜底)→ 不改写
       if (!view.state.selection.eq(selection)) return false;
       if (!ranges) {
-        if (word && target.to > target.from) view.dispatch({ selection: EditorSelection.single(target.from, target.to) });
+        if (word && target.to > target.from) {
+          view.dispatch({ selection: EditorSelection.single(target.from, target.to) });
+          recordWordSession(view);
+        }
         return false;
       }
       // 全字匹配开着、选区本身不在单词边界上且别处也没有 → 不改选区(VSCode 同:没有匹配不动)
       if (ranges.length === 0) return false;
       view.dispatch(view.state.update({ selection: EditorSelection.create(ranges, main), userEvent: 'select.search.matches' }));
+      // 整词 + 区分大小写的会话(空光标起 / 已在会话中)延续到之后的 ⌘D(VSCode selectAll 经 _beginSessionIfNeeded 开会话)
+      if (options === WORD_SESSION) recordWordSession(view);
       return true;
     },
     opts,

@@ -32,8 +32,8 @@ export interface CopyHtmlOptions {
   readonly useNbsp: boolean;
 }
 
-/** VSCode strings.isFullWidthCharacter(Tab 展开时按 2 列计)。 */
-function isFullWidth(code: number): boolean {
+/** VSCode strings.isFullWidthCharacter(Tab 展开时按 2 列计;加光标的可见列同样按 2 列计)。 */
+export function isFullWidth(code: number): boolean {
   return (code >= 0x2e80 && code <= 0xd7af) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xff01 && code <= 0xff5e);
 }
 

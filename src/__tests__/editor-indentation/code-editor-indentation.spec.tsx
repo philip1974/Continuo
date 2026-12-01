@@ -173,6 +173,40 @@ describe('⌘] / ⌘[ / 有选区 Tab 按 VSCode ShiftCommand(对齐 tab stop、
     expect(view.state.doc.toString()).toBe('    /**\n     * doc\n     */\nfoo();');
     run(view, outdentLines);
     expect(view.state.doc.toString()).toBe('/**\n * doc\n */\nfoo();');
+    // 单独一行续行(上一行仍在块注释里)同样把那一个空格当内容
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(2).to) });
+    run(view, indentLines);
+    expect(lineText(view, 2)).toBe('     * doc');
+  });
+
+  it('不在块注释里的 ` *` 行(乘法续行、解引用)不算续行:对齐到 tab stop(VSCode 上一行无回车规则 → 无多出的空格)', () => {
+    const view = open('/w/m.ts', 'const t = a\n   * b;\nlet q;\n   *p;');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(2).to) });
+    run(view, indentLines);
+    expect(lineText(view, 2)).toBe('    * b;');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(4).to) });
+    run(view, indentLines);
+    expect(lineText(view, 4)).toBe('    *p;');
+  });
+
+  it('行首的全角空格 / NBSP / U+FEFF 是内容不是缩进(VSCode firstNonWhitespaceIndex 只认空格与 tab):⌘] / Tab 不删,⌘[ / ⇧Tab 不动', () => {
+    const doc = 'a\n　中文\n x\n﻿y';
+    const view = open('/w/f.ts', doc);
+    for (const n of [2, 3, 4]) {
+      view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(n).to) });
+      run(view, outdentLines);
+    }
+    expect(view.state.doc.toString()).toBe(doc);
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(2).to) });
+    run(view, indentLines);
+    expect(lineText(view, 2)).toBe('    　中文');
+    view.dispatch({ selection: EditorSelection.single(view.state.doc.line(3).from, view.state.doc.length) });
+    key(view, 'Tab');
+    expect(lineText(view, 3)).toBe('     x');
+    expect(lineText(view, 4)).toBe('    ﻿y');
+    key(view, 'Tab', { shiftKey: true });
+    expect(lineText(view, 3)).toBe(' x');
+    expect(lineText(view, 4)).toBe('﻿y');
   });
 });
 

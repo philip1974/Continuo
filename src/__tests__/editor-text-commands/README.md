@@ -71,6 +71,10 @@
    - **缩进 / 减少缩进**(⌘] / ⌘[,Tab / ⇧Tab 同)按 VSCode ShiftCommand,见 `editor-indentation`。
    - **在上方 / 下方添加光标**(⌥⌘↑ / ⌥⌘↓):新光标追加在后,**主光标仍是原光标**(VSCode `addCursorUp` / `addCursorDown`)
      —— Esc 回到原光标、状态栏显示原光标位置;滚动跟随最上 / 最下的光标(VSCode revealTopMostCursor / revealBottomMostCursor)。
+     每个选区的锚点与光标**各平移一行**(VSCode `translateUp` / `translateDown`):有选区时新选区形状不变(第 2 行选中 `bc`
+     ⌥⌘↑ → 第 1 行同列也选中 `bc`),此前只在光标端建一个空光标。按**逻辑行**(VSCode insertCursorAbove / Below 默认
+     `logicalLine = true`;自动换行的长行不按视觉行走)、同一**可见列**(tab 到 tab stop,全角字符 / 表情占 2 列),短行记住剩余列
+     (连按穿过短行仍回到原列,VSCode leftoverVisibleColumns);首 / 末行不再加,重合的选区合并。
      ⌥ 单击添加光标同样不改主光标(见 `editor-mouse-multicursor`)。⌘D 加的匹配照旧(新匹配为主选区、滚到那里)。
    - **光标撤销 / 重做**(⌘U / cursorRedo;VSCode `cursorUndo.ts`):只还原光标 / 选区与当时的滚动位置,**从不改文字**。选区每变一次
      记下变化前的选区(与栈顶相同不重复记,最多 50 条,记新的清空重做栈);**文档一有修改两个栈都清空** —— 打字后 ⌘U 不做事。
@@ -79,7 +83,9 @@
      `editor.selectedTextMatchMode` 默认 `findOptions`):从**空光标**开始(⌘D 先选中光标处单词起的这一串 ⌘D,以及空光标 ⇧⌘L / ⌘F2)
      **整词 + 区分大小写**;从**已有选区**开始(用户选中的文字,含恰好是整词的选区)按**查找控件**的「区分大小写 / 全字匹配」
      (⌥⌘C / ⌥⌘W,默认都关:`Foo foo FOO` 选中 `Foo` ⌘D ×2 → 三个都选中)。⌘D 选词后选区被其它操作改过(哪怕重新选中同一个词)
-     或文档改过 → 会话结束,之后按查找控件选项。多选区文字比较同样按大小写选项。此前一律区分大小写、选区恰为整词时只认整词,
+     或文档改过 → 会话结束,之后按查找控件选项;编辑区失焦也结束会话(VSCode onDidBlurEditorText)。空光标 ⇧⌘L 同样开会话
+     (VSCode selectAll 经 `_beginSessionIfNeeded`):`foo Foo foobar foo` 光标在首个 foo ⇧⌘L → 两个 foo,再 ⌘D 不加 `Foo`。
+     多选区文字比较同样按大小写选项。此前一律区分大小写、选区恰为整词时只认整词,
      空光标 ⇧⌘L 不限整词(`foo` 会选中 `foobar` 里的 foo)。
      与 VSCode 的差异:查找控件开着且为正则时 VSCode 的 ⇧⌘L 改用查找框的正则搜索,这里仍按选区文字字面量搜索。
 
@@ -113,8 +119,9 @@
 - `text-commands-registry.spec.ts`:命令 id / 标题 / 默认键、命令面板可搜到、改键 / 解绑
 - `text-commands-dispatch.spec.ts`:`editorTextFocus` 分发(编辑器 / 终端 / 输入框 / Milkdown 代码块 / 组字)、⇧⌘Enter 区分、冲突不误报
 - `text-commands-run.spec.ts`:作用于活动编辑器组的视图、各命令效果(块注释光标、在上方插入行的缩进、光标撤销不改文字、
-  加光标不改主光标)、无编辑器静默、CodeMirror 键表去掉这些键;⌘D 经注册表走分片搜索
-- e2e `tests/e2e/editor-text-commands.spec.ts`:⌘U 打字后不撤字、⌥⌘↓ / ⌥ 单击加光标后 Esc 回原光标、选中 `Foo` ⌘D 不区分大小写
+  加光标不改主光标、加光标平移整个选区 / 按可见列 / 记住剩余列)、无编辑器静默、CodeMirror 键表去掉这些键;⌘D 经注册表走分片搜索
+- e2e `tests/e2e/editor-text-commands.spec.ts`:⌘U 打字后不撤字、⌥⌘↓ / ⌥ 单击加光标后 Esc 回原光标、有选区 ⌥⌘↓ 平移整个选区、
+  行首全角空格 ⌘] / ⌘[ 不删它、选中 `Foo` ⌘D 不区分大小写
 - `text-commands-fold.spec.ts`:折叠包住光标的最内层区域(嵌套 / 首末行 / 多光标 / 光标不藏)、展开占位行、全部折叠所有层级(展开外层内层仍折叠 / 不重复加 / 光标移到最外层折叠起点)与全部展开;选区两端各自不藏进折叠(全部折叠 / 折叠 / 直接加折叠的事务;anchor 或 head 在内、两端在不同折叠、多光标、端点在折叠边界不动、打字只改看得见的选区)(挂载后 `forceParsing` 解析完语法树再测:首次解析只有约 20ms 预算,高负载下 `foldable()` 为 null)
 - `text-commands-fold-large.spec.ts`:解析预算压到 2ms 模拟大文档:全部折叠分片续解析后一次折完、等待期间全部展开取消、等待期间视图销毁后用缓存的状态重挂接着折完(全部展开过的不再折);区域超过 5000 按层级截断(`limitFoldingRegions` 纯函数另测)
-- `occurrence-commands-sliced.spec.ts`:小文档与不分片的参照实现(CodeMirror 原命令的语义 + VSCode 大小写 / 整词选项,整篇一次搜)随机对照逐项相同(固定种子各 100 轮,参照实现直接在 `{ state, dispatch }` 上跑、分片版本复用一个视图;随机文档含大小写字母;另有手写的跨块边界 / 连按 ⌘D 用例);大小写 / 整词:选中后 ⌘D / ⇧⌘L 不区分大小写不限整词、查找控件选项生效、空光标起整词 + 区分大小写、会话被选区改动结束;大文档按键当下只扫一个时间片、之后扫完套用;⇧⌘L 空光标不先选词、扫描期间非用户的选区 / effect 不作废、用户点击 / Esc / ↓ / 输入 / 撤销作废(⌘D 同)、末尾追加接着扫、改到扫过部分重扫;⌘D 末尾追加照样找到、改到选区前作废
+- `occurrence-commands-sliced.spec.ts`:小文档与不分片的参照实现(CodeMirror 原命令的语义 + VSCode 大小写 / 整词选项,整篇一次搜)随机对照逐项相同(固定种子各 100 轮,参照实现直接在 `{ state, dispatch }` 上跑、分片版本复用一个视图;随机文档含大小写字母;另有手写的跨块边界 / 连按 ⌘D 用例);大小写 / 整词:选中后 ⌘D / ⇧⌘L 不区分大小写不限整词、查找控件选项生效、空光标起整词 + 区分大小写、会话被选区改动 / 失焦结束、空光标 ⇧⌘L 后接 ⌘D 仍在会话;大文档按键当下只扫一个时间片、之后扫完套用;⇧⌘L 空光标不先选词、扫描期间非用户的选区 / effect 不作废、用户点击 / Esc / ↓ / 输入 / 撤销作废(⌘D 同)、末尾追加接着扫、改到扫过部分重扫;⌘D 末尾追加照样找到、改到选区前作废
