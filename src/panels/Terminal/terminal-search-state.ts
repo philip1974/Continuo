@@ -150,6 +150,11 @@ export function applyTerminalSearchEffect(
   const incrementalTerm =
     action.type === 'setTerm' ? action.term : action.type === 'setOptions' ? state.term : '';
   if (addon && incrementalTerm.length > 0) {
+    // 只切选项:@xterm/addon-search 0.16.0 findNext / findPrevious 先写 lastSearchOptions 再判 shouldUpdateHighlighting,
+    // didOptionsChange 新比新恒为 false → 搜索词没变就不重建高亮,计数停在旧选项的结果上,且缓存词与搜索词相同时
+    // 从当前匹配移到上一个(非增量)。先清高亮连带清 addon 缓存词:下一次 find 按新选项重建全部高亮,并从当前选中处
+    // 增量重搜(xterm 选区不动,仍符合新选项的当前匹配原地保留)。上游 master / 0.17 beta 仍是同样顺序。
+    if (action.type === 'setOptions') addon.clearDecorations();
     const options = action.type === 'setOptions' ? action.options : state.options;
     const incremental: ISearchOptions = { ...toSearchAddonOptions(options), incremental: true };
     addon.findPrevious(incrementalTerm, incremental);

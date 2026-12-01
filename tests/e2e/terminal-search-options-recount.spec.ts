@@ -1,0 +1,48 @@
+// 终端查找切换区分大小写 / 全词后,匹配计数随选项重算(上游 addon-search 0.16.0 只改选项不重建高亮,Continuo 包装层规避)。
+// BDD: src/__tests__/terminal-search/(S5b)。走真实 PTY 与 shell。
+import { test, expect } from './fixtures/with-workspace';
+import { waitForTestHooks } from './helpers/app-ready';
+import { TERMINAL_INPUT, TERMINAL_PANEL_TAB } from './helpers/editor';
+
+const SEARCH_INPUT = /^(查找|Find|찾기)$/;
+const MOD_ALT = process.platform === 'darwin' ? 'Meta+Alt' : 'Alt';
+
+test('终端查找切换 Aa / 全词后计数随之变化,关掉后恢复', async ({ window }) => {
+  await waitForTestHooks(window);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  await expect(window.getByRole('tab', { name: TERMINAL_PANEL_TAB }).first()).toHaveAttribute('aria-selected', 'true', {
+    timeout: 15_000,
+  });
+  const termInput = window.getByRole('textbox', { name: TERMINAL_INPUT });
+  await expect(termInput).toBeVisible({ timeout: 15_000 });
+  await termInput.focus();
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? ''), { timeout: 15_000 })
+    .not.toBe('');
+  // 命令行本身用 '' 拆开字母,不含 foo,只有 60 行输出参与匹配。
+  await window.keyboard.type("for i in $(seq 1 60); do echo row-$i Fo''o fo''o FO''O; done; echo ui376-done");
+  await window.keyboard.press('Enter');
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? ''), { timeout: 15_000 })
+    .toMatch(/^ui376-done$/m);
+
+  await window.keyboard.press('ControlOrMeta+f');
+  const input = window.getByRole('textbox', { name: SEARCH_INPUT });
+  await expect(input).toBeFocused({ timeout: 5_000 });
+  await input.fill('foo');
+  const count = input.locator('xpath=..').getByRole('status');
+  await expect(count).toHaveText('180 / 180', { timeout: 5_000 });
+
+  // 当前匹配仍符合新选项时原地保留(增量),序号随之变化,只断言总数。
+  await window.keyboard.press(`${MOD_ALT}+c`);
+  await expect(count).toHaveText(/^\d+ \/ 60$/, { timeout: 5_000 });
+  await window.keyboard.press(`${MOD_ALT}+c`);
+  await expect(count).toHaveText(/^\d+ \/ 180$/, { timeout: 5_000 });
+
+  // `oo` 只在 60 行输出里出现(命令行的 Fo''o 已拆开);全词下无匹配。选项切换先 flush 防抖中的搜索词。
+  await input.fill('oo');
+  await window.keyboard.press(`${MOD_ALT}+w`);
+  await expect(count).not.toContainText('180', { timeout: 5_000 });
+  await window.keyboard.press(`${MOD_ALT}+w`);
+  await expect(count).toHaveText(/^\d+ \/ 180$/, { timeout: 5_000 });
+});
