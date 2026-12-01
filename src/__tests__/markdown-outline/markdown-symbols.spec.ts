@@ -2,9 +2,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { markdownLanguage } from '@codemirror/lang-markdown';
 import type { TreeFragment } from '@lezer/common';
-import { parseMarkdownSymbols } from '@/panels/Editor/markdown-symbols';
+import {
+  parseMarkdownSymbols,
+  releaseMarkdownParse,
+  retainedMarkdownParseKey,
+  RETAINED_PARSE_IDLE_MS,
+} from '@/panels/Editor/markdown-symbols';
 import { markdownHeadings } from '@/panels/Editor/markdown-fragment';
-import { symbolOrdinalAtLine, type MarkdownSymbol } from '@/panels/Editor/markdown-outline-model';
+import {
+  cachedMarkdownOutline,
+  markdownOutlineOf,
+  releaseMarkdownOutlineParse,
+  symbolOrdinalAtLine,
+  type MarkdownSymbol,
+} from '@/panels/Editor/markdown-outline-model';
 
 /** 树 → [名称, 行, 节末行, 子树] 便于比较。 */
 type Shape = [string, number, number, Shape[]?];
@@ -103,6 +114,8 @@ describe('标题符号', () => {
   });
 });
 
+const DOC_KEY = '/w/big.md';
+
 describe('编辑后增量重解析(大文档每次停顿不整篇重解析)', () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -119,9 +132,9 @@ describe('编辑后增量重解析(大文档每次停顿不整篇重解析)', ()
     const before = parts.join('\n');
     const mid = before.indexOf('## Section 1000');
     const after = before.slice(0, mid) + '# Inserted\n\n' + before.slice(mid);
-    parseMarkdownSymbols(before);
+    parseMarkdownSymbols(before, DOC_KEY);
     const spy = vi.spyOn(markdownLanguage.parser, 'parse');
-    const outline = parseMarkdownSymbols(after);
+    const outline = parseMarkdownSymbols(after, DOC_KEY);
     expect(spy).toHaveBeenCalledTimes(1);
     // 只有改动附近的少量字符重解析(其余都复用旧树)
     expect(reusedChars(spy)[0]).toBeGreaterThan(after.length - 2000);
@@ -131,9 +144,9 @@ describe('编辑后增量重解析(大文档每次停顿不整篇重解析)', ()
 
   it('改动影响前面块的边界(段落后接的表格分隔行被改坏 → 段落与下面几行连成 setext 标题):与整篇解析一致', () => {
     const filler = `${'filler words '.repeat(20)}\n\n`;
-    parseMarkdownSymbols(`${filler}para\nh1|h2\n|---|---|\n--\n`);
+    parseMarkdownSymbols(`${filler}para\nh1|h2\n|---|---|\n--\n`, DOC_KEY);
     const after = `${filler}para\nh1|h2\n|---|--x\n--\n`;
-    expect(parseMarkdownSymbols(after).flat.map((s) => [s.line, s.text])).toEqual([[3, 'para h1|h2 |---|--x']]);
+    expect(parseMarkdownSymbols(after, DOC_KEY).flat.map((s) => [s.line, s.text])).toEqual([[3, 'para h1|h2 |---|--x']]);
   });
 
   it('差分:随机编辑序列下,增量重解析的标题列表(行 / 级别 / 文字)与整篇重新解析一致', () => {
@@ -157,8 +170,78 @@ describe('编辑后增量重解析(大文档每次停顿不整篇重解析)', ()
       if (op === 0) doc = doc.slice(0, at) + pick() + doc.slice(at);
       else if (op === 1) doc = doc.slice(0, at) + doc.slice(at + 1 + rand(20));
       else doc = doc.slice(0, at) + pick() + doc.slice(at + 1 + rand(5));
-      const got = parseMarkdownSymbols(doc).flat.map((s): [number, number, string] => [s.line, s.level, s.text]);
+      const got = parseMarkdownSymbols(doc, DOC_KEY).flat.map((s): [number, number, string] => [s.line, s.level, s.text]);
       expect(got, `step ${step}`).toEqual(fresh(doc));
     }
+  });
+});
+
+// 语法树约为文档大小的 20–90 倍(9 MB 文档约 430 MB):只为当前文档保留一份,换文档 / 释放 / 空闲后放下,不常驻
+describe('保留的语法树(内存)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    releaseMarkdownParse();
+  });
+
+  /** 解析器每次调用传入的旧树片段数。 */
+  function fragmentCounts(spy: { mock: { calls: unknown[][] } }): number[] {
+    return spy.mock.calls.map(([, fragments]) => ((fragments as readonly TreeFragment[] | undefined) ?? []).length);
+  }
+
+  it('只为当前文档保留一份:换到另一篇文档时不拿上一篇的树做基础,上一篇的树不再保留', () => {
+    parseMarkdownSymbols('# A\n\nalpha\n', '/w/a.md');
+    expect(retainedMarkdownParseKey()).toBe('/w/a.md');
+    const spy = vi.spyOn(markdownLanguage.parser, 'parse');
+    parseMarkdownSymbols('# A\n\nalpha beta\n', '/w/b.md');
+    expect(fragmentCounts(spy)).toEqual([0]);
+    expect(retainedMarkdownParseKey()).toBe('/w/b.md');
+  });
+
+  it('没有文档身份的解析(如 `@` 选择器的一次性解析)不保留树,也不影响当前文档保留的树', () => {
+    parseMarkdownSymbols('# A\n', '/w/a.md');
+    parseMarkdownSymbols('# Other\n');
+    expect(retainedMarkdownParseKey()).toBe('/w/a.md');
+    releaseMarkdownParse();
+    parseMarkdownSymbols('# Other\n');
+    expect(retainedMarkdownParseKey()).toBeUndefined();
+  });
+
+  it('释放(大纲卸载 / 收起 / 换到非 Markdown / 关 tab):只放下该文档的树;之后的解析整篇重来', () => {
+    parseMarkdownSymbols('# A\n', '/w/a.md');
+    releaseMarkdownParse('/w/other.md');
+    expect(retainedMarkdownParseKey()).toBe('/w/a.md');
+    releaseMarkdownParse('/w/a.md');
+    expect(retainedMarkdownParseKey()).toBeUndefined();
+    const spy = vi.spyOn(markdownLanguage.parser, 'parse');
+    parseMarkdownSymbols('# A\nmore\n', '/w/a.md');
+    expect(fragmentCounts(spy)).toEqual([0]);
+  });
+
+  it('空闲一段时间(没有新的解析)后放下保留的树;期间每次解析重新计时', () => {
+    vi.useFakeTimers();
+    parseMarkdownSymbols('# A\n', '/w/a.md');
+    vi.advanceTimersByTime(RETAINED_PARSE_IDLE_MS - 1);
+    parseMarkdownSymbols('# A\nb\n', '/w/a.md');
+    vi.advanceTimersByTime(RETAINED_PARSE_IDLE_MS - 1);
+    expect(retainedMarkdownParseKey()).toBe('/w/a.md');
+    vi.advanceTimersByTime(1);
+    expect(retainedMarkdownParseKey()).toBeUndefined();
+  });
+
+  it('经按需加载入口:带文档身份解析才保留;releaseMarkdownOutlineParse 放下该文档的树', async () => {
+    await markdownOutlineOf('# via model\n', '/w/m.md');
+    expect(retainedMarkdownParseKey()).toBe('/w/m.md');
+    await releaseMarkdownOutlineParse('/w/m.md');
+    expect(retainedMarkdownParseKey()).toBeUndefined();
+  });
+
+  it('结果缓存每个文档只留最新一版文本(编辑中旧版本的整篇文本不堆在缓存里);其它文档的不受影响', async () => {
+    await markdownOutlineOf('# c v1\n', '/w/c.md');
+    await markdownOutlineOf('# d\n', '/w/d.md');
+    await markdownOutlineOf('# c v2\n', '/w/c.md');
+    expect(cachedMarkdownOutline('# c v1\n')).toBeUndefined();
+    expect(cachedMarkdownOutline('# c v2\n')?.flat[0]?.text).toBe('c v2');
+    expect(cachedMarkdownOutline('# d\n')?.flat[0]?.text).toBe('d');
   });
 });

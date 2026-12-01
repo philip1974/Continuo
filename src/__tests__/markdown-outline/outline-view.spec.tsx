@@ -20,6 +20,8 @@ import { focusOutlineView } from '@/panels/Outline/outline-commands';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { navigationHistoryExtension } from '@/panels/Editor/codemirror-navigation-history';
 import { navigationStack, resetNavigationHistory } from '@/panels/Editor/navigation-history';
+import { retainedMarkdownParseKey } from '@/panels/Editor/markdown-symbols';
+import { cachedMarkdownOutline } from '@/panels/Editor/markdown-outline-model';
 import {
   __resetMarkdownOutlineForTest,
   registerMarkdownOutline,
@@ -250,6 +252,41 @@ describe('树', () => {
     await waitFor(() => expect(labels()).toContain('Added'));
     mountEditor('/w/other.md', '# Other\n', 1);
     await waitFor(() => expect(labels()).toEqual(['Other']));
+  });
+
+  // 语法树约为文档的 20–90 倍:大纲只为活动文档保留一份,离开即放下(文本各不相同,避开结果缓存、确实走解析)
+  it('换文档 / 换到非 Markdown / 关 tab / 收起大纲 / 卸载后,不再保留上一篇的语法树', async () => {
+    const { unmount } = render(<OutlineSection />);
+    mountEditor('/w/mem-a.md', '# Mem A\n', 1);
+    await waitFor(() => expect(retainedMarkdownParseKey()).toBe('/w/mem-a.md'));
+    mountEditor('/w/mem-b.md', '# Mem B\n', 1);
+    await waitFor(() => expect(retainedMarkdownParseKey()).toBe('/w/mem-b.md'));
+    mountEditor('/w/x.ts', 'const x = 1;\n', 1);
+    await waitFor(() => expect(retainedMarkdownParseKey()).toBeUndefined());
+    // tab 还开着的文档:结果缓存留着(切回不重解析)
+    expect(cachedMarkdownOutline('# Mem A\n')).toBeDefined();
+
+    mountEditor('/w/mem-c.md', '# Mem C\n', 1);
+    await waitFor(() => expect(retainedMarkdownParseKey()).toBe('/w/mem-c.md'));
+    act(() => {
+      const s = useEditorStore.getState();
+      for (const t of [...s.tabs]) s.closeTab(t.id);
+    });
+    await waitFor(() => expect(retainedMarkdownParseKey()).toBeUndefined());
+    // 关掉的文档:缓存的整篇文本与符号也丢掉
+    expect(cachedMarkdownOutline('# Mem C\n')).toBeUndefined();
+
+    mountEditor('/w/mem-d.md', '# Mem D\n', 1);
+    await waitFor(() => expect(retainedMarkdownParseKey()).toBe('/w/mem-d.md'));
+    act(() => useOutlineStore.setState({ expanded: false }));
+    await waitFor(() => expect(retainedMarkdownParseKey()).toBeUndefined());
+    expect(cachedMarkdownOutline('# Mem D\n')).toBeDefined();
+
+    act(() => useOutlineStore.setState({ expanded: true }));
+    act(() => useEditorStore.getState().updateContent('/w/mem-d.md', '# Mem D2\n'));
+    await waitFor(() => expect(retainedMarkdownParseKey()).toBe('/w/mem-d.md'));
+    unmount();
+    await waitFor(() => expect(retainedMarkdownParseKey()).toBeUndefined());
   });
 });
 

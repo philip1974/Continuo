@@ -36,20 +36,53 @@ function lineCount(text: string): number {
   return n;
 }
 
-/** 上次解析的源码(下次增量重解析的基础:大纲在编辑中每次停顿都要重解析,大文档整篇重解析会冻结界面近 1 秒)。 */
-let lastParsed: ParsedMarkdown | undefined;
+/** 没有新的解析这么久后放下保留的语法树(之后第一次重解析整篇来过)。 */
+export const RETAINED_PARSE_IDLE_MS = 30_000;
 
-/** 源码文本 → 标题符号(树 + 文档顺序)。 */
-export function parseMarkdownSymbols(source: string): MarkdownOutline {
+/**
+ * 当前文档上次的解析结果(下次增量重解析的基础:大纲在编辑中每次停顿都要重解析,大文档整篇重解析会冻结界面近 1 秒)。
+ * 语法树约为文档大小的 20–90 倍(9 MB 文档约 430 MB),所以只为一个文档保留一份:换文档、释放(大纲收起 / 卸载 / 离开该文档)、
+ * 空闲 RETAINED_PARSE_IDLE_MS 后都放下。
+ */
+let retained: { readonly key: string; readonly parsed: ParsedMarkdown } | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** 放下保留的语法树(documentKey 给出时只在保留的正是该文档时放下)。 */
+export function releaseMarkdownParse(documentKey?: string): void {
+  if (documentKey !== undefined && retained?.key !== documentKey) return;
+  retained = undefined;
+  if (idleTimer !== undefined) clearTimeout(idleTimer);
+  idleTimer = undefined;
+}
+
+/** 当前保留着语法树的文档(测试观察用)。 */
+export function retainedMarkdownParseKey(): string | undefined {
+  return retained?.key;
+}
+
+/**
+ * 源码文本 → 标题符号(树 + 文档顺序)。documentKey = 文档身份(路径):给出时以该文档上次的结果增量重解析并保留这次的结果;
+ * 不给(一次性解析)则整篇解析、不保留。
+ */
+export function parseMarkdownSymbols(source: string, documentKey?: string): MarkdownOutline {
   if (!source.includes('#') && !source.includes('=') && !source.includes('-')) return EMPTY_OUTLINE;
-  lastParsed = parseMarkdownSource(source, lastParsed);
-  const flat: MutableSymbol[] = headingsOf(lastParsed, { keepEmpty: true }).map((h, ordinal) => {
+  let parsed: ParsedMarkdown;
+  if (documentKey === undefined) parsed = parseMarkdownSource(source);
+  else {
+    const previous = retained?.key === documentKey ? retained.parsed : undefined;
+    // 先放下保留的再解析:别的文档的树此后不再被引用(峰值不叠两棵),同一文档的经 previous 复用
+    releaseMarkdownParse();
+    parsed = parseMarkdownSource(source, previous);
+    retained = { key: documentKey, parsed };
+    idleTimer = setTimeout(releaseMarkdownParse, RETAINED_PARSE_IDLE_MS);
+  }
+  const flat: MutableSymbol[] = headingsOf(parsed, { keepEmpty: true }).map((h, ordinal) => {
     const text = h.text.replace(/\s+/g, ' ');
     return { name: `${'#'.repeat(h.level)} ${text}`, text, level: h.level, line: h.line, endLine: 0, ordinal, children: [] };
   });
   if (flat.length === 0) return EMPTY_OUTLINE;
   // 没有 \r 时行数就是解析时已算好的行首数(不再逐字符数一遍)
-  const lastLine = source.includes('\r') ? lineCount(source) : lastParsed.lineStarts.length;
+  const lastLine = source.includes('\r') ? lineCount(source) : parsed.lineStarts.length;
   const roots: MutableSymbol[] = [];
   const stack: MutableSymbol[] = [];
   for (const sym of flat) {

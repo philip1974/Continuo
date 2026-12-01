@@ -37,7 +37,9 @@ import { isImagePreviewPath } from '@/panels/Editor/editor-image';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import {
   cachedMarkdownOutline,
+  forgetMarkdownOutline,
   markdownOutlineOf,
+  releaseMarkdownOutlineParse,
   type MarkdownOutline,
 } from '@/panels/Editor/markdown-outline-model';
 import { onMarkdownOutlineHandlesChange } from '@/panels/Editor/markdown-outline-registry';
@@ -203,7 +205,7 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
     // 同一 tab 的编辑:防抖(期间沿用上次结果);换 tab:立即解析
     const delay = parsedTabRef.current === tabId ? OUTLINE_REPARSE_DEBOUNCE_MS : 0;
     const timer = setTimeout(() => {
-      markdownOutlineOf(content).then(
+      markdownOutlineOf(content, documentKey ?? undefined).then(
         (outline) => {
           if (!cancelled) setParsed({ tabId, outline });
         },
@@ -214,7 +216,16 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [enabled, content, tabId]);
+  }, [enabled, content, tabId, documentKey]);
+  // 增量重解析为当前文档保留的语法树(约为文档的 20–90 倍)只在大纲展开且停在该文档时留着:收起 / 卸载 / 换文档或非 Markdown /
+  // 关 tab 即放下;tab 已关掉的文档连同缓存的整篇文本与符号一起丢掉(还开着的留着,切回不重解析)
+  useEffect(() => {
+    if (!enabled || documentKey === null) return;
+    return () => {
+      void releaseMarkdownOutlineParse(documentKey);
+      if (!useEditorStore.getState().tabs.some((t) => t.filePath === documentKey)) forgetMarkdownOutline(documentKey);
+    };
+  }, [enabled, documentKey]);
 
   if (!markdown || tabId === null) return { groupId, data: { status: 'no-editor' } };
   const fileName = basename(tab.filePath);

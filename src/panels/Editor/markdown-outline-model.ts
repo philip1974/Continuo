@@ -46,24 +46,22 @@ export function symbolOrdinalAtLine(outline: MarkdownOutline, line: number): num
   return found;
 }
 
-type Parse = (source: string) => MarkdownOutline;
+type Parser = typeof import('./markdown-symbols');
 
-let parserModule: Promise<Parse> | null = null;
+let parserModule: Promise<Parser> | null = null;
 
-function loadParser(): Promise<Parse> {
-  parserModule ??= import('./markdown-symbols').then(
-    (m) => m.parseMarkdownSymbols,
-    (err: unknown) => {
-      parserModule = null; // 失败不缓存,下次再试
-      throw err;
-    },
-  );
+function loadParser(): Promise<Parser> {
+  parserModule ??= import('./markdown-symbols').catch((err: unknown) => {
+    parserModule = null; // 失败不缓存,下次再试
+    throw err;
+  });
   return parserModule;
 }
 
 /** 缓存的份数(大纲 + 选择器 + 切回的 tab)。 */
 const CACHE_SIZE = 4;
-const cache = new Map<string, MarkdownOutline>();
+/** 文本 → 结果与所属文档(同一文档只留最新一版:编辑中的旧版本整篇文本不堆在这里)。 */
+const cache = new Map<string, { readonly outline: MarkdownOutline; readonly documentKey: string | undefined }>();
 
 /** 已解析过的同一文本 → 结果;否则 undefined(调用方据此决定是否显示「加载中」或沿用旧结果)。 */
 export function cachedMarkdownOutline(source: string): MarkdownOutline | undefined {
@@ -72,16 +70,31 @@ export function cachedMarkdownOutline(source: string): MarkdownOutline | undefin
     cache.delete(source);
     cache.set(source, hit);
   }
-  return hit;
+  return hit?.outline;
 }
 
-/** 源码文本的标题符号(首次调用加载解析器)。 */
-export async function markdownOutlineOf(source: string): Promise<MarkdownOutline> {
+/**
+ * 源码文本的标题符号(首次调用加载解析器)。documentKey = 文档身份(路径):给出时按该文档增量重解析并保留语法树
+ * (直到 releaseMarkdownOutlineParse / 换文档 / 空闲),见 markdown-symbols。
+ */
+export async function markdownOutlineOf(source: string, documentKey?: string): Promise<MarkdownOutline> {
   const hit = cachedMarkdownOutline(source);
   if (hit !== undefined) return hit;
-  const parse = await loadParser();
-  const outline = parse(source);
-  cache.set(source, outline);
+  const parser = await loadParser();
+  const outline = parser.parseMarkdownSymbols(source, documentKey);
+  if (documentKey !== undefined) forgetMarkdownOutline(documentKey);
+  cache.set(source, { outline, documentKey });
   while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
   return outline;
+}
+
+/** 丢掉该文档的缓存结果(文档已关闭:整篇文本与符号不再留在缓存里)。 */
+export function forgetMarkdownOutline(documentKey: string): void {
+  for (const [text, entry] of cache) if (entry.documentKey === documentKey) cache.delete(text);
+}
+
+/** 放下为该文档保留的语法树(大纲收起 / 卸载 / 离开该文档;解析器未加载过则无事可做)。 */
+export async function releaseMarkdownOutlineParse(documentKey: string): Promise<void> {
+  const parser = await parserModule?.catch(() => null);
+  parser?.releaseMarkdownParse(documentKey);
 }
