@@ -13,7 +13,7 @@ import {
   type Platform,
 } from '@/plugins/command-palette/format-hotkey';
 import { defaultHotkeysOf, isValidHotkeyShape, type CommandSpec } from '@/plugins/registries/CommandRegistry';
-import { useT, useTWithFallback } from '@/i18n';
+import { getLocale, useT, useTWithFallback } from '@/i18n';
 import { resolveEffectiveHotkey, resolveEffectiveHotkeys } from './keybindings-store';
 import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 import { useStableCallback } from '@/lib/use-stable-callback';
@@ -228,6 +228,11 @@ const SELF_WINS_ADVICE_KEYS: Readonly<Record<HotkeyEdit, string>> = {
  * 本命令保存前已响应、冲突命令保存前就不响应 → still_self(不写「不再」)。本命令保存前不响应时
  *(冲突列表只收同为有 / 无条件的命令,保存前响应的可能是列表外命令)按保存分支说明。
  */
+/** 按界面语言把并列项连成「A 和 B」(同 MarketplaceTab updateCheckFailure 的 Intl.ListFormat conjunction)。 */
+function formatConjunction(items: readonly string[]): string {
+  return new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(items);
+}
+
 function selfWinsAdviceKey(outcome: SaveOutcome): string {
   if (outcome.stillResponding.length > 1) return 'keybindings.modal.conflict_advice_partial_other';
   if (outcome.stillResponding.length > 0) return 'keybindings.modal.conflict_advice_partial';
@@ -516,11 +521,13 @@ function KeybindingCaptureModalBody({
                 )
               : saveOutcome &&
                 t(selfWinsAdviceKey(saveOutcome), {
-                  command: saveOutcome.stillResponding.map((c) => tk(c.titleKey, c.title)).join(t('common.list_separator')),
-                  // 多个命令:逐个加引号再连接(单个命令的引号在文案模板里)
-                  commands: saveOutcome.stillResponding
-                    .map((c) => t('keybindings.modal.conflict_command_quoted', { command: tk(c.titleKey, c.title) }))
-                    .join(t('common.list_separator')),
+                  command: formatConjunction(saveOutcome.stillResponding.map((c) => tk(c.titleKey, c.title))),
+                  // 多个命令:逐个加引号再按界面语言连接(en “A” and “B” / “A”, “B”, and “C”;单个命令的引号在文案模板里)
+                  commands: formatConjunction(
+                    saveOutcome.stillResponding.map((c) =>
+                      t('keybindings.modal.conflict_command_quoted', { command: tk(c.titleKey, c.title) }),
+                    ),
+                  ),
                 })}
           </div>
         </div>

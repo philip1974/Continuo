@@ -1040,20 +1040,29 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     expect(useKeybindingsStore.getState().overrides).toEqual({ u: 'mod+k', a: 'mod+k' });
   });
 
-  it('多个条件只部分重叠的冲突命令(en):逐个加引号、用复数句式', () => {
+  // 第 128 轮 A1 复审:曾用 common.list_separator 连接 → en「“Mone”, “Ntwo” only partly share」缺连接词;改按界面语言 Intl.ListFormat conjunction。
+  it.each([
+    ['en', ['Mone', 'Ntwo'], 'but “Mone” and “Ntwo” only partly share'],
+    ['en', ['Mone', 'Ntwo', 'Pthree'], 'but “Mone”, “Ntwo”, and “Pthree” only partly share'],
+    ['zh', ['Mone', 'Ntwo'], '但「Mone」和「Ntwo」与本命令的生效条件只部分重叠'],
+  ] as const)('多个条件只部分重叠的冲突命令(%s):逐个加引号、按界面语言用连接词连接、用复数句式 %#', (locale, titles, expected) => {
     const prev = getLocale();
-    setLocale('en');
+    setLocale(locale);
     try {
       coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+k', when: 'editorTextFocus', fn: vi.fn() });
-      coApp.commands.register({ id: 'm', title: 'Mone', when: 'markdownEditorFocus', fn: vi.fn() });
-      coApp.commands.register({ id: 'n', title: 'Ntwo', when: 'inDebugMode', fn: vi.fn() });
-      useKeybindingsStore.setState({ overrides: { a: 'mod+j', m: 'mod+k', n: 'mod+k' } });
+      const whens = ['markdownEditorFocus', 'debugStopped', 'debugRunning'] as const;
+      const overrides: Record<string, string> = { a: 'mod+j' };
+      titles.forEach((title, i) => {
+        coApp.commands.register({ id: `c${i}`, title, when: whens[i], fn: vi.fn() });
+        overrides[`c${i}`] = 'mod+k';
+      });
+      useKeybindingsStore.setState({ overrides });
       const { container } = render(<KeybindingsTabContent />);
       fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
       pressInModal({ key: 'k', ctrlKey: true });
       const text = document.querySelector('.wm-modal-content')!.textContent;
-      expect(text).toContain('but “Mone”, “Ntwo” only partly share');
-      expect(text).toContain('still respond to it in some contexts.');
+      expect(text).toContain(expected);
+      if (locale === 'en') expect(text).toContain('still respond to it in some contexts.');
     } finally {
       setLocale(prev);
     }

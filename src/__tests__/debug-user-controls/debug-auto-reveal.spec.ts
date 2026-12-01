@@ -292,6 +292,47 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     emit({ type: 'stopped', sessionId: 's1', stopSeq: 3, reason: 'breakpoint' });
     expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
   });
+
+  // 第 128 轮 A1 复审:登记曾是按会话 id 的 Set,一次发送失败会撤掉同会话另一次未兑现的登记;插件发送失败不恢复它作废的用户登记。
+  it('发送失败只撤销自己那次:连按两次 F10 第二次失败 → 第一次单步的停下仍算用户的', async () => {
+    const emit = start();
+    h.control
+      .mockResolvedValueOnce({ ok: true, data: {} })
+      .mockResolvedValueOnce({ ok: false, code: 'X', message: 'Unable to step next' } as never);
+    const first = useDebugStore.getState().control('s1', 'stepOver');
+    const second = useDebugStore.getState().control('s1', 'stepOver');
+    await Promise.all([first, second]);
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step' });
+    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(true);
+  });
+
+  it('插件操作发送失败不作废此前的用户登记:用户 F5 后插件单步失败 → 这一停仍算用户的', async () => {
+    const emit = start();
+    h.control
+      .mockResolvedValueOnce({ ok: true, data: {} })
+      .mockResolvedValueOnce({ ok: false, code: 'X', message: 'x' } as never);
+    const user = useDebugStore.getState().control('s1', 'continue');
+    let plugin: Promise<void> | undefined;
+    withoutWindowActivation(() => {
+      plugin = useDebugStore.getState().control('s1', 'stepOver');
+    });
+    await Promise.all([user, plugin]);
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(true);
+
+    // 插件操作成功仍盖掉此前的用户登记;停下先于失败应答到达时,迟到的失败不改已兑现的结果、不留下登记
+    emit({ type: 'continued', sessionId: 's1' });
+    let failLate: (value: unknown) => void = () => undefined;
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (failLate = resolve)) as never);
+    const late = useDebugStore.getState().control('s1', 'stepOver');
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'step' });
+    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(true);
+    failLate({ ok: false, code: 'X', message: 'x' });
+    await late;
+    emit({ type: 'continued', sessionId: 's1' });
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 3, reason: 'breakpoint' });
+    expect(useDebugStore.getState().lastLiveStop?.byUser).toBe(false);
+  });
 });
 
 describe('agent 引起的停下不盖住用户焦点所在的面板 / 编辑器', () => {

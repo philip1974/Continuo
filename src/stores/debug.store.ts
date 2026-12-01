@@ -161,10 +161,22 @@ function emptySession(id: string): DebugSessionShadow {
 let nextConsoleLineId = 1;
 
 /**
- * 用户在本窗口发出了 继续 / 暂停 / 单步、还没等到下一停的会话:其下一停记为用户引起(lastLiveStop.byUser)。发出前登记
- *(stopped 事件可能先于 control 的 IPC 应答到达),发送失败 / 会话结束时撤销。runtime only。
+ * 每个会话已发出、还没等到下一停的 继续 / 暂停 / 单步(令牌 → 是否用户来源,按发出顺序)。下一停由最后一次发出的引起:
+ * 最后一次是用户在本窗口发出的 → 记为用户引起(lastLiveStop.byUser);程序来源(插件)的盖掉此前的用户登记。发出前登记
+ *(stopped 事件可能先于 control 的 IPC 应答到达),停下 / 会话结束时整体兑现清空,发送失败只撤销自己那次(不连带同会话别的登记)。
+ * runtime only。
  */
-const userDrivenSessions = new Set<string>();
+const pendingControls = new Map<string, Map<number, boolean>>();
+let nextControlToken = 1;
+
+/** 兑现会话未等到下一停的登记:最后一次发出的是用户来源 → true。 */
+function takeStopByUser(sessionId: string): boolean {
+  const pending = pendingControls.get(sessionId);
+  pendingControls.delete(sessionId);
+  let byUser = false;
+  for (const user of pending?.values() ?? []) byUser = user;
+  return byUser;
+}
 
 /**
  * 最近结束的会话(结束时可能还没有输出,没留下 endedConsole):结束后才到达的输出据此追加 / 建立保留的控制台 —— js-debug
@@ -601,7 +613,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
             sessionId: event.sessionId,
             stopSeq: event.stopSeq,
             reason: event.reason,
-            byUser: userDrivenSessions.delete(event.sessionId),
+            byUser: takeStopByUser(event.sessionId),
           },
         };
       });
@@ -632,7 +644,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     }
 
     if (event.type === 'terminated') {
-      userDrivenSessions.delete(event.sessionId);
+      pendingControls.delete(event.sessionId);
       // VSCode debugService onDidEndAdapter:adapter 意外退出 → 错误通知「Debug adapter process has terminated unexpectedly」。
       if (event.adapterCrashed !== undefined) {
         notify.error(t('panels.debug.adapter_crashed', { detail: event.adapterCrashed }));
@@ -664,19 +676,24 @@ export const useDebugStore = create<DebugState>((set, get) => ({
 
   control: async (sessionId, action) => {
     // 程序来源(第三方插件执行调试命令,在 withoutWindowActivation 里)不算用户操作:其引起的停下不激活 / 不强制激活窗口;
-    // 盖掉此前未兑现的用户操作(下一停由它引起)
-    const resumes = action !== 'stop';
-    const byUser = resumes && !isWindowActivationSuppressed();
-    if (byUser) userDrivenSessions.add(sessionId);
-    else if (resumes) userDrivenSessions.delete(sessionId);
+    // 盖掉此前未兑现的用户操作(下一停由它引起);发送失败只撤销自己这次的登记
+    const token = action === 'stop' ? undefined : nextControlToken++;
+    if (token !== undefined) {
+      const pending = pendingControls.get(sessionId) ?? new Map<number, boolean>();
+      pending.set(token, !isWindowActivationSuppressed());
+      pendingControls.set(sessionId, pending);
+    }
+    const revoke = (): void => {
+      if (token !== undefined) pendingControls.get(sessionId)?.delete(token);
+    };
     try {
       const result = await coApi.debug.control({ sessionId, action });
       if (!result.ok) {
-        if (byUser) userDrivenSessions.delete(sessionId);
+        revoke();
         notifyFailure(result);
       }
     } catch (err) {
-      if (byUser) userDrivenSessions.delete(sessionId);
+      revoke();
       notifyThrownError(err);
     }
   },
@@ -962,7 +979,7 @@ export function startDebugStoreSync(): void {
 }
 
 export function resetDebugStoreForTest(): void {
-  userDrivenSessions.clear();
+  pendingControls.clear();
   lastEndedSession = null;
   unsubscribeDebugEvents?.();
   unsubscribeDebugEvents = null;

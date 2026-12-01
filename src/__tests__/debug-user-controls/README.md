@@ -70,12 +70,12 @@
 
 - 每一停(经 `stopped` 事件实时到达的;subscribe 快照恢复的不算)等首帧位置到达后按**来源**处理:
   - **用户自己的调试操作**引起的(本窗口调试工具栏 / F5 F6 F10 F11 ⇧F11 发出 继续 / 暂停 / 单步 后到达的第一停,
-    `lastLiveStop.byUser`;发出前登记,发送失败 / 会话结束撤销):照 VSCode(`debug.focusEditorOnBreak` 默认 true,
+    `lastLiveStop.byUser`;发出前按次登记,发送失败只撤销自己那次(连按两次 F10 第二次失败,第一次的停下仍算用户的),会话结束撤销):照 VSCode(`debug.focusEditorOnBreak` 默认 true,
     `StackFrame.openInEditor` 在活动组打开)以预览方式在活动编辑器组打开该文件、该行滚到中间,**焦点进编辑器**;编辑器在另一窗口
     (调试视图在 popout 子窗时按 F10)→ 激活编辑器所在窗口;本应用没有任何窗口获焦(用户在别的应用里)→ 抢到前台激活主窗
     (VSCode `debug.focusWindowOnBreak` 默认 true,`FocusMode.Force`)。详见 `popout-picker` README 第 5 条。
   - 第三方插件执行的调试命令(`app.commands.execute('workbench.action.debug.stepOver')` 等,程序来源、在 `withoutWindowActivation`
-    里)不算用户操作:不登记,并作废此前未兑现的用户登记(用户按 F5 后插件再暂停 → 这一停算插件的),按下面「其它」处理
+    里)不算用户操作:作废此前未兑现的用户登记(用户按 F5 后插件再暂停 → 这一停算插件的;插件这次发送失败则不作废),按下面「其它」处理
   - **其它**(agent 经 MCP 驱动、插件执行调试命令、程序自己撞上断点):不抢焦点、不激活任何窗口(刻意差异:VSCode `focusWindowOnBreak` 不分来源),
     且**不换下 / 盖住焦点所在的面板或编辑器**(刻意差异:VSCode 的终端
     在独立面板区,打开停止位置盖不住它;这里终端与编辑器可在同一 dock 组):
