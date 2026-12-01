@@ -148,7 +148,10 @@ describe('⌘P `#`', () => {
     await waitFor(() => expect(optionTexts()[0]).toBe('## Topic 42notes/note-042.md'));
     fireEvent.keyDown(input(), { key: 'Enter' });
     await waitFor(() => expect(h.open).toHaveBeenCalled());
-    expect(h.open).toHaveBeenCalledWith('/w/notes/note-042.md', { line: 5 }, { preview: false }, { clampToDocument: true });
+    expect(h.open).toHaveBeenCalledWith('/w/notes/note-042.md', { line: 5 }, { preview: false }, {
+      clampToDocument: true,
+      focusIntent: expect.anything(),
+    });
     expect(useQuickOpenStore.getState().isOpen).toBe(false);
   });
 
@@ -158,13 +161,21 @@ describe('⌘P `#`', () => {
     await waitFor(() => expect(optionTexts()[0]).toBe('## 待办index.md'));
     fireEvent.keyDown(input(), { key: 'Enter', altKey: true });
     await waitFor(() => expect(h.open).toHaveBeenCalled());
-    expect(h.open).toHaveBeenLastCalledWith('/w/index.md', { line: 3 }, { preview: false, groupId: 'side-group' }, { clampToDocument: true });
+    expect(h.open).toHaveBeenLastCalledWith('/w/index.md', { line: 3 }, { preview: false, groupId: 'side-group' }, {
+      clampToDocument: true,
+      focusIntent: expect.anything(),
+    });
     cleanup();
     act(() => useQuickOpenStore.getState().openWith('#Note 41'));
     render(<QuickOpenModal />);
     await waitFor(() => expect(optionTexts()[0]).toBe('# Note 41notes/note-041.md'));
     fireEvent.click(screen.getAllByRole('option')[0]!);
-    await waitFor(() => expect(h.open).toHaveBeenLastCalledWith('/w/notes/note-041.md', { line: 1 }, { preview: false }, { clampToDocument: true }));
+    await waitFor(() =>
+      expect(h.open).toHaveBeenLastCalledWith('/w/notes/note-041.md', { line: 1 }, { preview: false }, {
+        clampToDocument: true,
+        focusIntent: expect.anything(),
+      }),
+    );
   });
 
   it('5. 无匹配 / 没有 Markdown →「没有匹配的工作区符号」', async () => {

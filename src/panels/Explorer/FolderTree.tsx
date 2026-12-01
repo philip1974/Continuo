@@ -92,7 +92,7 @@ import { ExplorerVisibleContext } from './visibility';
 import { useEditorFile } from '@/panels/Editor/useEditorFile';
 import { warmEditorEngineFor, type OpenFileOptions } from '@/panels/Editor/editor-file-actions';
 import { countDirtyTabsUnder, unsavedTabsReplacedByMoves, useEditorStore } from '@/stores/editor.store';
-import { focusActiveEditor } from '@/panels/Editor/editor-focus-registry';
+import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { forgetInExpanded, renameInExpanded, useExplorerStore } from '@/stores/explorer.store';
 import { coApi } from '@/lib/co-api';
@@ -1368,8 +1368,10 @@ export function FolderTree({ root }: { root: string }) {
         void openFilesToSide([path], { preview: !focusEditor, preserveFocus: !focusEditor });
         return;
       }
+      // 焦点意图在操作这一刻记(读盘期间用户移到别处的输入框 → 打开后不抢回;见 editor-focus-registry)
+      const focusIntent = focusEditor ? captureEditorFocusIntent() : null;
       void handleFileOpen(path, { preview: !focusEditor }).then((ok) => {
-        if (ok && focusEditor) focusActiveEditor();
+        if (ok) focusIntent?.focus();
       });
     },
     [handleFileOpen],
@@ -1386,8 +1388,9 @@ export function FolderTree({ root }: { root: string }) {
         handleRowFileOpen(path, focusEditor, true);
         return;
       }
+      const focusIntent = focusEditor ? captureEditorFocusIntent() : null;
       void clickOpen(path, focusEditor).then((ok) => {
-        if (ok && focusEditor) focusActiveEditor();
+        if (ok) focusIntent?.focus();
       });
     },
     [clickOpen, handleRowFileOpen],
@@ -1623,6 +1626,8 @@ export function FolderTree({ root }: { root: string }) {
   const submitCreate = async (name: string, trigger?: 'blur'): Promise<boolean> => {
     if (!creating) return true;
     const { type, parentDir, seq } = creating;
+    // 新建文件打开后聚焦编辑器的意图在提交这一刻记(创建 / 读盘期间焦点被移到别处的输入框 → 不抢回)
+    const focusIntent = type === 'file' ? captureEditorFocusIntent() : null;
     const action = type === 'dir' ? createNewDir : createNewFile;
     const r = await action(parentDir, name, mutateDeps, treeApi);
     if (!r.ok) {
@@ -1659,7 +1664,7 @@ export function FolderTree({ root }: { root: string }) {
     // 新建文件打开后焦点进编辑器,可接着输入(VSCode 同款;单击打开已有文件仍留在树里)
     if (type === 'file') {
       void handleFileOpen(r.newPath).then((ok) => {
-        if (ok) focusActiveEditor();
+        if (ok) focusIntent?.focus();
       });
     }
     return true;

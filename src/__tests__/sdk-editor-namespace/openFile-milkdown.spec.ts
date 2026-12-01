@@ -60,7 +60,7 @@ describe('app.editor.openFile markdown(Milkdown 定位 / 源码模式走 CodeMir
     const result = await coApp.editor.openFile('/work/readme.md', { line: 3, column: 2, length: 4 });
 
     expect(mockedScrollToLine).not.toHaveBeenCalled();
-    expect(mockedReveal).toHaveBeenCalledWith('/work/readme.md', { line: 3, column: 2, length: 4 });
+    expect(mockedReveal).toHaveBeenCalledWith('/work/readme.md', expect.objectContaining({ line: 3, column: 2, length: 4 }));
     expect(result).toEqual({ ok: true, lineApplied: true });
   });
 

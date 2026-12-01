@@ -14,11 +14,16 @@ vi.mock('@tanstack/react-virtual', () => ({
     scrollToIndex: () => {},
   }),
 }));
-const h = vi.hoisted(() => ({ result: { ok: true } as { ok: boolean; code?: string; message?: string } }));
+const h = vi.hoisted(() => ({
+  result: { ok: true } as { ok: boolean; code?: string; message?: string },
+  /** 读盘门闩:非 null 时打开等它放行 */
+  gate: null as Promise<void> | null,
+}));
 vi.mock('@/panels/Editor/editor-file-actions', async () => {
   const { useEditorStore, createTab } = await import('../../stores/editor.store');
   return {
     openFileByPath: vi.fn(async (path: string) => {
+      if (h.gate) await h.gate;
       if (!h.result.ok) return h.result;
       useEditorStore.getState().openTab(createTab(path, ''));
       return { ok: true, data: undefined };
@@ -63,6 +68,39 @@ describe('Quick Open 打开文件后焦点进编辑器', () => {
     fireEvent.keyDown(getByRole('combobox'), { key: 'Enter' });
     await waitFor(() => expect(useQuickOpenStore.getState().isOpen).toBe(false));
     await waitFor(() => expect(focus).toHaveBeenCalledTimes(1));
+  });
+
+  it('从终端打开 Quick Open(关闭后焦点还给终端输入区)→ 打开后照常聚焦编辑器', async () => {
+    const terminal = document.createElement('textarea');
+    document.body.appendChild(terminal);
+    terminal.focus();
+    const focus = vi.fn();
+    unregister = registerEditorFocus('/work/a.ts', focus);
+    const { getByRole } = render(<QuickOpenModal />);
+    fireEvent.keyDown(getByRole('combobox'), { key: 'Enter' });
+    await waitFor(() => expect(focus).toHaveBeenCalledTimes(1));
+    terminal.remove();
+  });
+
+  it('读盘期间焦点被用户移到别处的输入框(⇧⌘F 搜索框)→ 打开后不抢回', async () => {
+    let release!: () => void;
+    h.gate = new Promise((r) => (release = r));
+    const search = document.createElement('input');
+    document.body.appendChild(search);
+    const focus = vi.fn();
+    unregister = registerEditorFocus('/work/a.ts', focus);
+    const { getByRole } = render(<QuickOpenModal />);
+    fireEvent.keyDown(getByRole('combobox'), { key: 'Enter' });
+    await waitFor(() => expect(useQuickOpenStore.getState().isOpen).toBe(false));
+    search.focus();
+    release();
+    h.gate = null;
+    await waitFor(() => expect(useEditorStore.getState().activeTabId).toBe('/work/a.ts'));
+    await nextFrame();
+    await nextFrame();
+    expect(focus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(search);
+    search.remove();
   });
 
   it('打开失败 → 不请求聚焦', async () => {

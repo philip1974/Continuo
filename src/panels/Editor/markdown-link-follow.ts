@@ -19,7 +19,7 @@ import type { FileOpResult, OpenFileResult } from './editor-file-actions';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { revealInExplorerView } from '@/panels/Explorer/explorer-commands';
 import { basenameForChrome } from '@/lib/path-label';
-import { focusActiveEditor } from './editor-focus-registry';
+import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus-registry';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
@@ -65,7 +65,9 @@ export function followMarkdownFileLink(
   currentPath: string | null,
   openFile: OpenFile,
 ): Promise<boolean> {
-  return followMarkdownLink(target.absPath, target.fragment, currentPath, async () => {
+  // 焦点意图在点链接这一刻记(读盘期间用户移到别处的输入框 → 打开 / 定位后不抢回;见 editor-focus-registry)
+  const focusIntent = captureEditorFocusIntent();
+  return followMarkdownLink(target.absPath, target.fragment, currentPath, focusIntent, async () => {
     let opened: LinkOpen;
     try {
       opened = await openLinkedPath(target.absPath, openFile);
@@ -85,11 +87,11 @@ export function followMarkdownFileLink(
     const ok = await openFileOrNotify(() => Promise.resolve(result), basenameForChrome(path), undefined, (encoding) =>
       openFile(path, { encoding }).then((r) => {
         openedPath = openedPathOf(r, path);
-        if (r.ok) focusActiveEditor();
+        if (r.ok) focusIntent.focus();
         return r;
       }),
     );
-    if (ok) focusActiveEditor();
+    if (ok) focusIntent.focus();
     return ok ? openedPath : null;
   });
 }
@@ -102,6 +104,8 @@ export async function followMarkdownLink(
   absPath: string,
   fragment: string | undefined,
   currentPath: string | null,
+  /** 点链接那一刻记下的焦点意图(定位时据此决定是否聚焦)。 */
+  focusIntent: EditorFocusIntent,
   open: () => Promise<string | null>,
 ): Promise<boolean> {
   const sameDocument = currentPath !== null && pathEquals(absPath, currentPath);
@@ -114,13 +118,13 @@ export async function followMarkdownLink(
     const at = await fragmentTarget(absPath, fragment);
     if (!at) return false;
     recordNavigationOrigin();
-    return reveal(absPath, at);
+    return reveal(absPath, at, focusIntent);
   }
   recordNavigationOrigin();
   const opened = await open();
   if (opened === null) return false;
   const at = await fragmentTarget(opened, fragment);
-  return at ? reveal(opened, at) : false;
+  return at ? reveal(opened, at, focusIntent) : false;
 }
 
 /** 已打开标签里片段的目标位置:Markdown 先找标题;其它文件只认行号片段(VSCode 同)。解析器(lezer)动态加载。 */
@@ -131,8 +135,13 @@ async function fragmentTarget(absPath: string, fragment: string): Promise<{ line
   return resolveMarkdownFragment(tab.content, fragment, isMarkdownPath(tab.filePath));
 }
 
-async function reveal(absPath: string, at: { line: number; column?: number }): Promise<boolean> {
-  const r = await openFileInEditor(absPath, at.column === undefined ? { line: at.line } : { line: at.line, column: at.column });
+async function reveal(absPath: string, at: { line: number; column?: number }, focusIntent: EditorFocusIntent): Promise<boolean> {
+  const r = await openFileInEditor(
+    absPath,
+    at.column === undefined ? { line: at.line } : { line: at.line, column: at.column },
+    undefined,
+    { focusIntent },
+  );
   if (!r.ok || !r.lineApplied) return false;
   // Markdown 编辑 / 预览的定位不经 CodeMirror 选区:目标位置在这里记(源码模式由选区变化自动记)
   const s = useEditorStore.getState();

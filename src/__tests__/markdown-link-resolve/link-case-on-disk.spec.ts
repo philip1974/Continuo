@@ -10,7 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ reveal: vi.fn(async () => ({ ok: true, lineApplied: true })) }));
 vi.mock('@/plugins/co-app', () => ({ openFileInEditor: h.reveal }));
 // 打开后聚焦编辑器(下一帧)与本规范无关;node 环境没有 requestAnimationFrame
-vi.mock('@/panels/Editor/editor-focus-registry', () => ({ focusActiveEditor: vi.fn() }));
+vi.mock('@/panels/Editor/editor-focus-registry', () => ({
+  captureEditorFocusIntent: () => ({ focus: vi.fn(), shouldFocus: () => true }),
+}));
 import { pathOnDisk } from '../../../electron/main/ipc/fs/path-on-disk';
 import { readFileHandler, statHandler } from '../../../electron/main/ipc/fs.ipc';
 import { toFsReadFileResult, toFsStatResult } from '../../../electron/shared/fs-channels';
@@ -135,7 +137,7 @@ describe('打开文件的公共入口(openFileByPath)按磁盘上的拼写判重
     expect(useEditorStore.getState().tabs.map((t) => t.filePath)).toEqual(['/v/projects/alpha.md', '/v/index.md']);
     expect(useEditorStore.getState().activeTabId).toBe('/v/projects/alpha.md');
     // 片段在已开标签的内容里找到(第 3 行),按它的路径定位
-    expect(h.reveal).toHaveBeenCalledWith('/v/projects/alpha.md', { line: 3 });
+    expect(h.reveal).toHaveBeenCalledWith('/v/projects/alpha.md', { line: 3 }, undefined, expect.anything());
   });
 
   // 第八十四轮审计 A 组:已开 a.txt(有未保存修改),外部只改大小写成 A.txt,再按磁盘拼写 A.txt 打开 → 此前开出第二个标签

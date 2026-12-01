@@ -28,14 +28,14 @@ beforeEach(() => {
 describe('打开并定位:越界夹到文档范围', () => {
   it('Markdown 编辑 / 预览:行号越界 → 最后一个源码行;列越界 → 行尾', async () => {
     await openFileInEditor(MD, { line: 9999 }, { preview: false }, { clampToDocument: true });
-    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, { line: 4, column: undefined, length: undefined });
+    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, expect.objectContaining({ line: 4, column: undefined, length: undefined }));
     await openFileInEditor(MD, { line: 3, column: 99 }, { preview: false }, { clampToDocument: true });
-    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, { line: 3, column: 6, length: undefined });
+    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, expect.objectContaining({ line: 3, column: 6, length: undefined }));
   });
 
   it('插件 API editor.openFile 不夹取(越界原样交给定位,由其报 line-out-of-range)', async () => {
     await coApp.editor.openFile(MD, { line: 9999 });
-    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, { line: 9999, column: undefined, length: undefined });
+    expect(revealInMarkdown).toHaveBeenLastCalledWith(MD, expect.objectContaining({ line: 9999, column: undefined, length: undefined }));
   });
 
   it('源码文本按 \\n / \\r\\n / \\r 切行', () => {

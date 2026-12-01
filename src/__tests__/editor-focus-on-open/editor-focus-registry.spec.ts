@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 // 「打开后把焦点交给编辑器」请求的兑现时机(见同目录 README.md)。
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({ announcing: null as Document | null }));
+// 有焦点的窗口(popout 子窗获焦时是子窗文档)
+vi.mock('@/shell/dock/popout-documents', async (orig) => ({
+  ...(await orig<object>()),
+  getAnnouncingDocument: () => h.announcing ?? document,
+}));
+
 import {
+  captureEditorFocusIntent,
   registerEditorFocus,
   requestEditorFocus,
 } from '../../panels/Editor/editor-focus-registry';
@@ -122,14 +131,111 @@ describe('编辑器焦点请求', () => {
       expect(await settle('/k.ts', 'g1')).toHaveBeenCalledTimes(1);
     });
 
-    it('请求时的焦点元素随后被移除(Quick Open 关闭、把焦点还给打开前的输入框)→ 不算用户移走,照常聚焦', async () => {
-      const host = mount('<input aria-label="之前的输入框"><input aria-label="Quick Open">');
-      const [before, picker] = [...host.querySelectorAll('input')];
-      picker!.focus();
+    it('请求时焦点在对话框里、对话框随后关闭(命令面板关闭、Modal 把焦点还给打开前的输入框)→ 不算用户移走,照常聚焦', async () => {
+      const host = mount('<input aria-label="之前的输入框"><div class="wm-modal-content"><input aria-label="命令面板"></div>');
+      const before = host.querySelector<HTMLInputElement>('[aria-label="之前的输入框"]')!;
+      host.querySelector<HTMLInputElement>('[aria-label="命令面板"]')!.focus();
       requestEditorFocus('/l.ts');
-      picker!.remove();
-      before!.focus();
+      host.querySelector('.wm-modal-content')!.remove();
+      before.focus();
       expect(await settle('/l.ts')).toHaveBeenCalledTimes(1);
+    });
+
+    it('请求时的焦点元素(点链接所在的旧编辑器)随打开卸载后,焦点被用户移到别处的输入框 → 不抢', async () => {
+      const host = mount(
+        '<div data-editor-panel-root="" data-editor-group-id="g1"><div contenteditable="true" tabindex="-1"></div></div>' +
+          '<input aria-label="搜索">',
+      );
+      const old = host.querySelector<HTMLElement>('[contenteditable]')!;
+      old.focus();
+      requestEditorFocus('/n.ts', 'g1');
+      old.remove();
+      host.querySelector('input')!.focus();
+      expect(await settle('/n.ts', 'g1')).not.toHaveBeenCalled();
+    });
+  });
+
+  // 打开入口在用户操作那一刻(打开 / 读盘的 await 之前)记下焦点意图(VSCode doOpenEditor 在 await doSetInput 前 getActiveElement)
+  describe('captureEditorFocusIntent:操作那一刻记,打开 / 读盘之后兑现', () => {
+    function mount(html: string): HTMLElement {
+      const host = document.createElement('div');
+      host.innerHTML = html;
+      document.body.appendChild(host);
+      cleanups.push(() => host.remove());
+      return host;
+    }
+
+    it('读盘期间焦点被用户移到别处的输入框(⇧⌘F)→ 打开后 focus() 不抢回;shouldFocus 为 false', async () => {
+      const host = mount('<div role="tree" tabindex="0"></div><input aria-label="搜索">');
+      host.querySelector<HTMLElement>('[role=tree]')!.focus();
+      const intent = captureEditorFocusIntent();
+      // ……await 读盘期间
+      host.querySelector('input')!.focus();
+      expect(intent.shouldFocus('g1')).toBe(false);
+      const focus = vi.fn();
+      cleanups.push(registerEditorFocus('/o.ts', focus, 'g1'));
+      intent.focus('/o.ts', 'g1');
+      await nextFrame();
+      expect(focus).not.toHaveBeenCalled();
+    });
+
+    it('期间焦点没动 → 照常聚焦;shouldFocus 为 true', async () => {
+      const host = mount('<div role="tree" tabindex="0"></div>');
+      host.querySelector<HTMLElement>('[role=tree]')!.focus();
+      const intent = captureEditorFocusIntent();
+      expect(intent.shouldFocus('g1')).toBe(true);
+      const focus = vi.fn();
+      cleanups.push(registerEditorFocus('/p.ts', focus, 'g1'));
+      intent.focus('/p.ts', 'g1');
+      await nextFrame();
+      expect(focus).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // popout:请求时记主窗的焦点元素;打开时把目标组所在的子窗拉到前台,子窗里原先的焦点元素(如终端 textarea)成为活动元素
+  describe('目标编辑器组在 popout 子窗', () => {
+    afterEach(() => {
+      h.announcing = null;
+    });
+
+    function popout(html: string): Document {
+      const frame = document.createElement('iframe');
+      document.body.appendChild(frame);
+      cleanups.push(() => frame.remove());
+      const doc = frame.contentDocument!;
+      doc.body.innerHTML = html;
+      return doc;
+    }
+
+    it('子窗被程序拉到前台、其活动元素是子窗终端的输入区 → 不算用户移走,照常聚焦', async () => {
+      const row = document.createElement('div');
+      row.tabIndex = 0;
+      document.body.appendChild(row);
+      cleanups.push(() => row.remove());
+      row.focus();
+      const child = popout('<textarea aria-label="终端"></textarea><div data-editor-panel-root="" data-editor-group-id="g2"></div>');
+      const intent = captureEditorFocusIntent();
+      child.querySelector('textarea')!.focus();
+      h.announcing = child;
+      expect(intent.shouldFocus('g2')).toBe(true);
+      const focus = vi.fn();
+      cleanups.push(registerEditorFocus('/q.ts', focus, 'g2'));
+      intent.focus('/q.ts', 'g2');
+      await nextFrame();
+      expect(focus).toHaveBeenCalledTimes(1);
+    });
+
+    it('目标组在主窗,用户期间切到另一个子窗的输入框 → 不抢', () => {
+      const row = document.createElement('div');
+      row.tabIndex = 0;
+      document.body.appendChild(row);
+      cleanups.push(() => row.remove());
+      row.focus();
+      const child = popout('<textarea aria-label="终端"></textarea>');
+      const intent = captureEditorFocusIntent();
+      child.querySelector('textarea')!.focus();
+      h.announcing = child;
+      expect(intent.shouldFocus('g1')).toBe(false);
     });
   });
 

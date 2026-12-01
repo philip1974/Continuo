@@ -292,7 +292,7 @@ describe.skipIf(process.platform === 'win32')('用户已打开的文件,插件�
     const waitSpy = vi.spyOn(useEditorStore.getState(), 'waitForViewRef');
     h.revealInMarkdown.mockClear();
     expect(await plugin.editor.openFile(P, { line: 2 })).toEqual({ ok: true, lineApplied: true });
-    expect(h.revealInMarkdown).toHaveBeenCalledWith(useEditorStore.getState().tabs[0]!.id, { line: 2 });
+    expect(h.revealInMarkdown).toHaveBeenCalledWith(useEditorStore.getState().tabs[0]!.id, expect.objectContaining({ line: 2 }));
     expect(waitSpy).not.toHaveBeenCalled();
     waitSpy.mockRestore();
   });

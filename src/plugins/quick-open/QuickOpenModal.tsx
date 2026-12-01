@@ -21,6 +21,7 @@
 //   Continuo 无文件夹时没有编辑器历史,刻意改列最近的文件夹。BDD: src/__tests__/quick-open-modal/
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { Button, Input, Modal, Spinner, TruncateStart } from '@/design';
@@ -42,7 +43,7 @@ import { openFileByPath, type OpenFileOptions } from '@/panels/Editor/editor-fil
 import { preloadCodeEditorEngine } from '@/panels/Editor/editor-engine-loaders';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
-import { focusActiveEditor } from '@/panels/Editor/editor-focus-registry';
+import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import { normalizeSearchQuery } from '@/lib/search-query';
 import { useGotoLine } from './use-goto-line';
 import { useGotoSymbol } from './use-goto-symbol';
@@ -253,7 +254,10 @@ function QuickOpenBody() {
   const lineTarget = fileLine?.target;
   const openFile = useCallback(
     async (file: QuickOpenFile, at: GotoLineRequest | undefined = lineTarget, toSide = false) => {
-      close();
+      // 先同步关掉弹窗(Modal 卸载时把焦点还给打开前的元素),再记下焦点意图:同 VSCode Quick Input 先 hide 还焦点、再
+      // openEditor 记 activeElement。读盘期间用户把焦点移到别处的输入框(⇧⌘F)→ 打开后不抢回。
+      flushSync(close);
+      const focusIntent = captureEditorFocusIntent();
       // 在侧边打开(VSCode:⌥Enter,或常驻打开时 ⌘Enter / Ctrl+Enter → SIDE_GROUP):右边没有编辑器组就先拆出一个
       const side = toSide ? takeSideEditorGroup() : undefined;
       const pinned: OpenFileOptions = side === undefined ? PINNED : { ...PINNED, groupId: side };
@@ -263,16 +267,19 @@ function QuickOpenBody() {
       // 常驻打开(见 PINNED;已是预览 tab 的转常驻);行列越界夹到文档范围(VSCode 同;同 ⌃G 转到行)
       const open = at
         ? () =>
-            openFileInEditor(file.absPath, { line: at.line, ...(at.column ? { column: at.column } : {}) }, pinned, CLAMP)
+            openFileInEditor(file.absPath, { line: at.line, ...(at.column ? { column: at.column } : {}) }, pinned, {
+              ...CLAMP,
+              focusIntent,
+            })
         : () => openFileByPath(file.absPath, editorFileDeps, pinned);
       // 不是 UTF-8 → 弹编码选择器,选定后按该编码打开(行号定位不保留;BDD: src/__tests__/editor-text-encoding/)
       const openWithEncoding = (encoding: TextEncodingId) =>
         openFileByPath(file.absPath, editorFileDeps, { ...pinned, encoding }).then((r) => {
-          if (r.ok) focusActiveEditor();
+          if (r.ok) focusIntent.focus();
           return r;
         });
       if (await openFileOrNotify(open, file.name, undefined, openWithEncoding)) {
-        focusActiveEditor();
+        focusIntent.focus();
       }
     },
     [close, lineTarget],

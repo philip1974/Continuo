@@ -721,6 +721,7 @@
 
 - [`editor-focus-registry.spec.ts`](./editor-focus-on-open/editor-focus-registry.spec.ts)
 - [`markdown-link-focus.spec.ts`](./editor-focus-on-open/markdown-link-focus.spec.ts)
+- [`open-at-line-focus.spec.ts`](./editor-focus-on-open/open-at-line-focus.spec.ts)
 - [`quick-open-focus.spec.tsx`](./editor-focus-on-open/quick-open-focus.spec.tsx)
 
 ## [TS / JS 转到定义(F12 / ⌘ 单击 / ⌘ 悬停),接真实 TypeScript 语言服务](./editor-go-to-definition/README.md)

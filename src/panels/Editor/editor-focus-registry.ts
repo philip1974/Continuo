@@ -1,11 +1,13 @@
 // 「打开文件后把 DOM 焦点交给编辑器」(VSCode:Quick Open 回车、Explorer 新建文件后可直接打字)。
 // BDD: src/__tests__/editor-focus-on-open/
 //
-// 两个引擎(CodeEditor / MilkdownEditor)在视图就绪时按 tab 登记聚焦句柄;打开入口在打开成功后 requestEditorFocus。
-// 兑现放到下一帧:Quick Open 关闭时 Modal 把焦点还给打开前的元素(旧编辑器)、旧编辑器随 key 变化卸载,
+// 两个引擎(CodeEditor / MilkdownEditor)在视图就绪时按 tab 登记聚焦句柄。打开入口在用户操作那一刻(任何 await 打开 / 读盘
+// 之前)captureEditorFocusIntent() 记下当时的焦点元素,打开成功后 intent.focus();定位到行时按 intent.shouldFocus 决定是否聚焦
+//(VSCode doOpenEditor:await doSetInput 之前 getActiveElement(),之后 shouldRestoreFocus)。
+// 兑现放到下一帧:Quick Open 关闭时 Modal 把焦点还给打开前的元素、旧编辑器随 key 变化卸载,
 // 都在同一次提交里,须晚于它们。视图还没挂上(读盘 / 引擎 chunk 加载 / Milkdown 异步创建)时记为待兑现,
 // 该 tab 的视图登记时(同样下一帧)聚焦一次;超时作废,免得很久之后的重挂载抢焦点。
-// 等待期间用户把焦点移到了别的可输入元素(如视图挂载前按 ⇧⌘F 进搜索框)→ 不再抢回(shouldRestoreFocus)。
+// 期间用户把焦点移到了别的可输入元素(如读盘期间按 ⇧⌘F 进搜索框)→ 不再抢回(shouldRestoreFocus)。
 
 import { useEditorStore } from '@/stores/editor.store';
 import { getAnnouncingDocument } from '@/shell/dock/popout-documents';
@@ -15,12 +17,19 @@ const PENDING_TTL_MS = 5000;
 
 // 按「编辑器组 + tab」登记:同一文件在两个组各有一个视图(BDD: src/__tests__/editor-groups/)。
 const focusers = new Map<string, () => void>();
+
+/** 用户操作那一刻的焦点(VSCode doOpenEditor 的 activeElement)。 */
+interface Captured {
+  readonly expected: Element | null;
+  /** 当时焦点在对话框里(命令面板 / Quick Open):对话框随后关闭,焦点由 Modal 还给打开前的元素。 */
+  readonly inDialog: boolean;
+}
+
 interface Pending {
   readonly key: string;
   readonly groupId: string;
   readonly until: number;
-  /** 请求时的焦点元素(VSCode doOpenEditor 的 activeElement) */
-  readonly expected: Element | null;
+  readonly captured: Captured;
 }
 let pending: Pending | null = null;
 
@@ -45,26 +54,40 @@ function isEditableElement(el: Element): boolean {
   return ce !== null && ce.toLowerCase() !== 'false';
 }
 
+function isGroupRoot(el: Element | null, groupId: string): boolean {
+  return el?.getAttribute('data-editor-group-id') === groupId;
+}
+
+/** doc 里有没有编辑器组 groupId(组在 popout 子窗时它在子窗文档里)。 */
+function hasGroupRoot(doc: Document, groupId: string): boolean {
+  for (const el of doc.querySelectorAll('[data-editor-panel-root]')) if (isGroupRoot(el, groupId)) return true;
+  return false;
+}
+
 /**
- * 视图挂载后是否仍把焦点交给编辑器。Ported from `EditorPanes.shouldRestoreFocus`
+ * 此刻是否仍把焦点交给编辑器组 groupId。Ported from `EditorPanes.shouldRestoreFocus`
  *(microsoft/vscode `src/vs/workbench/browser/parts/editor/editorPanes.ts`,MIT):请求时无焦点 / 现在无焦点 / 仍是请求时
  * 的元素 / 现在的不是可输入元素 / 现在的在本编辑器组内 → 聚焦;否则(用户已在别处输入)不聚焦。
- * Continuo 补一条:请求时的元素已脱离文档 → 聚焦(Quick Open / 命令面板关闭、旧编辑器卸载时焦点被程序还给别的元素,
- * 不是用户移走的)。
+ * Continuo 补两条(焦点是程序移走的,不是用户):
+ * - 请求时焦点在对话框里、该元素已随对话框关闭脱离文档 → 聚焦(Modal 关闭时把焦点还给打开前的元素,如终端);
+ * - 现在的焦点在另一个窗口、且那是目标组所在的 popout 子窗 → 聚焦(打开时把目标组的窗口拉到前台,子窗里原先的焦点元素
+ *   如终端随之成为活动元素)。
  */
-function shouldRestoreFocus(expected: Element | null, groupId: string): boolean {
-  if (expected === null || !expected.isConnected) return true;
+function shouldRestoreFocus({ expected, inDialog }: Captured, groupId: string): boolean {
+  if (expected === null) return true;
+  if (inDialog && !expected.isConnected) return true;
   const active = activeElementNow();
   if (active === null || active === active.ownerDocument.body) return true;
   if (active === expected) return true;
   if (!isEditableElement(active)) return true;
-  return active.closest('[data-editor-panel-root]')?.getAttribute('data-editor-group-id') === groupId;
+  if (isGroupRoot(active.closest('[data-editor-panel-root]'), groupId)) return true;
+  return active.ownerDocument !== expected.ownerDocument && hasGroupRoot(active.ownerDocument, groupId);
 }
 
 function focusNextFrame(key: string, focus: () => void, req: Pending): void {
   requestAnimationFrame(() => {
     // 期间已卸载 / 被同 tab 的新视图取代 → 不聚焦旧的
-    if (focusers.get(key) === focus && shouldRestoreFocus(req.expected, req.groupId)) focus();
+    if (focusers.get(key) === focus && shouldRestoreFocus(req.captured, req.groupId)) focus();
   });
 }
 
@@ -86,26 +109,45 @@ export function registerEditorFocus(
   };
 }
 
-/**
- * 请求聚焦该 tab 在组 groupId(缺省活动组)里的编辑器:已就绪 → 下一帧聚焦;否则就绪时聚焦(期间焦点被用户移到别处的
- * 可输入元素 → 不聚焦,见 shouldRestoreFocus)。新请求取代旧请求。
- */
-export function requestEditorFocus(tabId: string, groupId: string = useEditorStore.getState().activeGroupId): void {
+function request(captured: Captured, tabId: string, groupId: string): void {
   const key = keyOf(tabId, groupId);
-  // 同 VSCode doOpenEditor:打开前记下当时的焦点元素,兑现时据此判断焦点是否已被移走
-  const req: Pending = { key, groupId, until: performance.now() + PENDING_TTL_MS, expected: activeElementNow() };
+  const req: Pending = { key, groupId, until: performance.now() + PENDING_TTL_MS, captured };
   pending = req;
   requestAnimationFrame(() => {
     if (pending !== req) return;
     const focus = focusers.get(key);
     if (focus === undefined) return;
     pending = null;
-    if (shouldRestoreFocus(req.expected, req.groupId)) focus();
+    if (shouldRestoreFocus(req.captured, req.groupId)) focus();
   });
 }
 
-/** 打开文件成功后调用:聚焦活动组的活动 tab 的编辑器。 */
-export function focusActiveEditor(): void {
-  const { activeTabId, activeGroupId } = useEditorStore.getState();
-  if (activeTabId !== null) requestEditorFocus(activeTabId, activeGroupId);
+/** 用户操作那一刻记下的「打开后聚焦编辑器」意图。 */
+export interface EditorFocusIntent {
+  /** 此刻是否仍应把焦点交给编辑器组 groupId(缺省活动组;定位到行时据此决定聚焦与否)。 */
+  shouldFocus(groupId?: string): boolean;
+  /**
+   * 请求聚焦该 tab(缺省活动组的活动 tab)在组 groupId(缺省活动组)里的编辑器:已就绪 → 下一帧聚焦;否则就绪时聚焦。
+   * 兑现时按 shouldFocus 判断。新请求取代旧请求。
+   */
+  focus(tabId?: string, groupId?: string): void;
+}
+
+/** 在用户操作那一刻(打开 / 读盘的任何 await 之前)调用。 */
+export function captureEditorFocusIntent(): EditorFocusIntent {
+  const expected = activeElementNow();
+  const captured: Captured = { expected, inDialog: expected?.closest('.wm-modal-content') != null };
+  return {
+    shouldFocus: (groupId = useEditorStore.getState().activeGroupId) => shouldRestoreFocus(captured, groupId),
+    focus(tabId, groupId) {
+      const s = useEditorStore.getState();
+      const id = tabId ?? s.activeTabId;
+      if (id !== null) request(captured, id, groupId ?? s.activeGroupId);
+    },
+  };
+}
+
+/** 同步入口(命令 / 按键当场打开):此刻捕获并请求聚焦该 tab 在组 groupId(缺省活动组)里的编辑器。 */
+export function requestEditorFocus(tabId: string, groupId: string = useEditorStore.getState().activeGroupId): void {
+  captureEditorFocusIntent().focus(tabId, groupId);
 }

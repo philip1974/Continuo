@@ -170,6 +170,34 @@ describe('FolderTree · Enter 打开 / 切换展开', () => {
     }
   });
 
+  it('Enter 后读盘期间焦点被用户移到别处的输入框(⇧⌘F 搜索框)→ 打开后不抢回(焦点意图在按键那一刻记)', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.mocked(h.openFileByPath!).mockImplementation(async (p: string) => {
+      await gate;
+      useEditorStore.setState({ activeTabId: p });
+      return { ok: true as const };
+    });
+    const search = document.createElement('input');
+    document.body.appendChild(search);
+    const focusEditor = vi.fn();
+    const unregister = registerEditorFocus('/work/beta.ts', focusEditor);
+    try {
+      key(row(container, '/work/beta.ts')!, { key: 'Enter', code: 'Enter' });
+      search.focus();
+      release();
+      await waitFor(() => expect(useEditorStore.getState().activeTabId).toBe('/work/beta.ts'));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(focusEditor).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(search);
+    } finally {
+      unregister();
+      search.remove();
+    }
+  });
+
   it('Enter 打开文件失败 → 焦点留在树里,不请求聚焦编辑器', async () => {
     const { container } = await mount();
     await focusRow(container, '/work/beta.ts');

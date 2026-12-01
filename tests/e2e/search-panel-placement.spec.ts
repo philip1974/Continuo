@@ -80,6 +80,95 @@ test('编辑器视图还没挂上就按 ⇧⌘F → 搜索框获焦后不被随�
   await expect(input).toBeFocused();
 });
 
+// 焦点意图在用户操作那一刻记(VSCode doOpenEditor 在 await doSetInput 前 getActiveElement;BDD: src/__tests__/editor-focus-on-open/):
+// 打开 / 读盘期间按 ⇧⌘F,搜索框获焦后,读盘完成 / 定位到行时不被编辑器抢回。
+
+/** 拖慢 name 的读盘 2s:包住主进程已注册的 fs:read-file invoke 处理(Electron ipcMain 内部表,仅本测试进程内生效)。 */
+async function slowRead(app: ElectronApplication, name: string): Promise<void> {
+  const wrapped = await app.evaluate(({ ipcMain }, file) => {
+    const table = (ipcMain as unknown as { _invokeHandlers?: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers;
+    const orig = table?.get('fs:read-file');
+    if (table === undefined || orig === undefined) return false;
+    table.set('fs:read-file', async (...args: unknown[]) => {
+      if (JSON.stringify(args.slice(1)).includes(file)) await new Promise((r) => setTimeout(r, 2000));
+      return orig(...args);
+    });
+    return true;
+  }, name);
+  expect(wrapped).toBe(true);
+}
+
+/** 拖慢 CodeEditor 引擎 chunk 2s(主进程拦 file: 请求,仅本测试进程内生效)。 */
+async function slowCodeEditorChunk(app: ElectronApplication): Promise<void> {
+  const hooked = await app.evaluate(({ protocol, net }) => {
+    protocol.handle('file', async (req) => {
+      if (/\/CodeEditor-[^/]*\.js$/.test(new URL(req.url).pathname)) await new Promise((r) => setTimeout(r, 2000));
+      return net.fetch(req, { bypassCustomProtocolHandlers: true });
+    });
+    return true;
+  });
+  expect(hooked).toBe(true);
+}
+
+/** 打开已发出(读盘 / chunk 加载中)时按 ⇧⌘F;编辑器内容出现(打开、定位都已完成)之后焦点仍在搜索框。 */
+async function pressSearchWhileOpeningThenExpectKept(main: Page, content: string): Promise<void> {
+  await main.waitForTimeout(300);
+  await main.keyboard.press('ControlOrMeta+Shift+KeyF');
+  const input = main.getByRole('textbox', { name: QUERY });
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(main.locator(EDITOR_CONTENT)).toContainText(content, { timeout: 15_000 });
+  await main.waitForTimeout(500);
+  await expect(input).toBeFocused();
+}
+
+test('读盘被拖慢:资源管理器双击文件后立即 ⇧⌘F → 读盘完成后焦点仍在搜索框', async () => {
+  test.setTimeout(90_000);
+  const { app, main } = await launch();
+  await slowRead(app, 'a.ts');
+  await openTreeItem(main, /^a\.ts$/);
+  await pressSearchWhileOpeningThenExpectKept(main, 'export const a');
+});
+
+test('读盘被拖慢:⌘P 回车打开后立即 ⇧⌘F → 读盘完成后焦点仍在搜索框', async () => {
+  test.setTimeout(90_000);
+  const { app, main } = await launch();
+  await slowRead(app, 'a.ts');
+  await main.keyboard.press('ControlOrMeta+p');
+  await main.keyboard.type('a.ts');
+  await expect(main.getByRole('option').first()).toContainText('a.ts', { timeout: 10_000 });
+  await main.keyboard.press('Enter');
+  await pressSearchWhileOpeningThenExpectKept(main, 'export const a');
+});
+
+test('引擎 chunk 被拖慢:⌘P `b.ts:1` 回车后立即 ⇧⌘F → 定位到行后焦点仍在搜索框', async () => {
+  test.setTimeout(90_000);
+  const { app, main } = await launch();
+  await slowCodeEditorChunk(app);
+  await main.keyboard.press('ControlOrMeta+p');
+  await main.keyboard.type('b.ts:1');
+  await expect(main.getByRole('option')).toHaveCount(1, { timeout: 10_000 });
+  await main.keyboard.press('Enter');
+  await pressSearchWhileOpeningThenExpectKept(main, 'const needle');
+});
+
+test('引擎 chunk 被拖慢:双击搜索结果后立即 ⇧⌘F → 定位到匹配后焦点仍在搜索框', async () => {
+  test.setTimeout(90_000);
+  const { app, main } = await launch();
+  await slowCodeEditorChunk(app);
+  await main.keyboard.press('ControlOrMeta+Shift+KeyF');
+  const input = main.getByRole('textbox', { name: QUERY });
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await input.fill('needle');
+  const tree = resultsTree(main);
+  await expect(tree.getByRole('treeitem')).toHaveCount(2, { timeout: 10_000 });
+  await tree.getByRole('treeitem').nth(1).dblclick();
+  await pressSearchWhileOpeningThenExpectKept(main, 'const needle');
+  // 打开照常完成:b.ts 是活动标签
+  await expect
+    .poll(() => main.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
+    .toMatch(/b\.ts$/);
+});
+
 test('单组:⇧⌘F 搜索放在编辑器左侧的独立组;点结果后文件在编辑器组打开,结果列表仍可见', async () => {
   test.setTimeout(90_000);
   const { main } = await launch();

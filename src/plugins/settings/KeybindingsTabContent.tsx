@@ -385,7 +385,8 @@ function sameHotkey(a: string | undefined, b: string | undefined, platform: Plat
 /**
  * 录键保存 / 删除快捷键(combo 空串 = 解绑)该怎么写:
  * - 'reset':已有用户覆盖且 combo 等于默认键(唯一默认键,或无默认键时解绑)→ 删覆盖,同「恢复默认」(同设置页「改回默认值即重置」)。
- *   多默认键命令录回主键不算:恢复默认会连附加默认键一起恢复,与只绑主键不等价;
+ *   多默认键命令录回主键不算:恢复默认会连附加默认键一起恢复,与只绑主键不等价;默认键已被另一命令的用户绑定占用也不算:
+ *   恢复默认后本命令落回默认层,被那条用户绑定压过(分发表用户层在前,见 buildCompiledBindings),生效命令会换成另一个;
  * - 'none':combo 等于当前生效键 → 不写(VSCode keybindingsEditor.updateKeybinding `currentKey !== key` 才编辑),不标「已修改」;
  * - 'set':写覆盖。
  */
@@ -394,9 +395,22 @@ export function hotkeyEditOf(
   combo: string,
   overrides: Readonly<Record<string, string>>,
   platform: Platform,
+  allCommands: readonly CommandSpec[],
 ): 'reset' | 'none' | 'set' {
   const defaults = defaultHotkeysOf(cmd);
-  if (Object.hasOwn(overrides, cmd.id) && defaults.length <= 1 && sameHotkey(combo, defaults[0], platform)) return 'reset';
+  if (
+    Object.hasOwn(overrides, cmd.id) &&
+    defaults.length <= 1 &&
+    sameHotkey(combo, defaults[0], platform) &&
+    !allCommands.some(
+      (c) =>
+        c.id !== cmd.id &&
+        Object.hasOwn(overrides, c.id) &&
+        resolveEffectiveHotkeys(c, overrides).some((h) => sameHotkey(h, combo, platform)),
+    )
+  ) {
+    return 'reset';
+  }
   return sameHotkey(combo, resolveEffectiveHotkey(cmd, overrides), platform) ? 'none' : 'set';
 }
 
@@ -487,7 +501,7 @@ export function KeybindingsTabContent() {
   // 录键保存 / 删除快捷键(combo 空串):与当前生效键相同不写,等于默认键即恢复默认(hotkeyEditOf)。
   const applyHotkey = (cmd: CommandSpec, combo: string) => {
     focusEditAfterChangeRef.current = cmd.id;
-    const edit = hotkeyEditOf(cmd, combo, useKeybindingsStore.getState().overrides, PLATFORM);
+    const edit = hotkeyEditOf(cmd, combo, useKeybindingsStore.getState().overrides, PLATFORM, allCommands);
     if (edit === 'reset') reset(cmd.id);
     else if (edit === 'set') setHotkey(cmd.id, combo);
   };

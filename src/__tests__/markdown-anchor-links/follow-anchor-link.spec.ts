@@ -217,7 +217,8 @@ describe('编辑 / 预览模式(Milkdown):经 markdown-reveal-registry 按源码
     registerMarkdownReveal(DOC_PATH, reveal, 'editor', () => at);
     const heading = lineOf(DOC, '## Section 50');
     expect(await click('#section-50')).toBe(true);
-    expect(reveal).toHaveBeenLastCalledWith({ line: heading });
+    // focus:定位那一刻按点链接时记下的焦点意图判断(见 editor-focus-on-open)
+    expect(reveal).toHaveBeenLastCalledWith(expect.objectContaining({ line: heading }));
     expect(entries()).toEqual(['doc.md@1', `doc.md@${heading}`]);
     await navigateBack();
     expect(reveal).toHaveBeenLastCalledWith({ line: 1 });

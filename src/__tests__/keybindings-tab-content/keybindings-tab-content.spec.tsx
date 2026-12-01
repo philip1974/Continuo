@@ -896,6 +896,20 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     expect((container.querySelector('button[aria-label*="恢复默认"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('有覆盖时录回默认键、但该键已被另一命令的用户绑定占用 → 写覆盖(恢复默认会落回默认层、被那条用户绑定压过)', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
+    coApp.commands.register({ id: 'b', title: 'B', hotkey: 'mod+b', fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { a: 'mod+x', b: 'mod+a' } });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'a', ctrlKey: true });
+    // 有冲突时 Enter 不保存,须显式点「保存」
+    fireEvent.click(
+      Array.from(document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button')).find((b) => b.textContent === '保存')!,
+    );
+    expect(useKeybindingsStore.getState().overrides).toEqual({ a: 'mod+a', b: 'mod+a' });
+  });
+
   it('无默认键的命令:未绑定时 Backspace 保存 → 不写;已加覆盖后 Backspace 保存 → 删覆盖', () => {
     coApp.commands.register({ id: 'plain', title: 'Plain', fn: vi.fn() });
     const { container } = render(<KeybindingsTabContent />);

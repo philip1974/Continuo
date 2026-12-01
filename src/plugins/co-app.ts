@@ -33,6 +33,7 @@ import {
 } from '@/panels/Editor/editor-tab-lookup';
 import { preloadCodeEditorEngine } from '@/panels/Editor/editor-engine-loaders';
 import { revealInMarkdown, type MarkdownRevealOutcome } from '@/panels/Editor/markdown-reveal-registry';
+import { captureEditorFocusIntent, type EditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import type { EditorView } from '@codemirror/view';
 import { isAbsolutePath } from '@/lib/path-cross';
 import { clampGotoLine, textGotoLineDoc, type GotoLineRequest } from './quick-open/goto-line';
@@ -104,6 +105,11 @@ export interface EditorRevealOptions {
    * BDD: src/__tests__/debug-user-controls/)。缺省 false:定位并聚焦。
    */
   readonly preserveFocus?: boolean;
+  /**
+   * 用户操作那一刻记下的焦点意图(调用前已有 await 的入口传入,如 Markdown `#L` 链接);缺省在调用时记。定位时焦点已被用户移到
+   * 别处的输入框 → 只定位不聚焦(VSCode doOpenEditor shouldRestoreFocus;BDD: src/__tests__/editor-focus-on-open/)。
+   */
+  readonly focusIntent?: EditorFocusIntent;
 }
 
 /**
@@ -123,7 +129,7 @@ export async function openFileInEditor(
     undefined,
     () => openFileByPath(path, editorFileDeps, openOpts),
     revealOpts?.clampToDocument === true,
-    revealOpts?.preserveFocus === true,
+    revealOpts?.preserveFocus === true ? null : revealOpts?.focusIntent,
   );
 }
 
@@ -158,8 +164,11 @@ async function openInEditor(
   open: () => Promise<FileOpResult | OpenFileResult>,
   /** 行列越界时夹到文档范围(见 EditorRevealOptions.clampToDocument)。 */
   clamp = false,
-  /** 定位后不聚焦编辑器(见 EditorRevealOptions.preserveFocus)。 */
-  preserveFocus = false,
+  /**
+   * 定位后是否聚焦:null = 不聚焦(EditorRevealOptions.preserveFocus);否则按焦点意图(缺省在这里、打开的 await 之前记)
+   * 判断 —— 打开 / 读盘期间焦点被用户移到别处的输入框 → 只定位不聚焦。
+   */
+  focusIntent: EditorFocusIntent | null = captureEditorFocusIntent(),
 ): Promise<EditorOpenResult> {
   let openResult;
   try {
@@ -208,7 +217,8 @@ async function openInEditor(
         line: at.line,
         column: at.column,
         length: opts.length,
-        ...(preserveFocus ? { focus: false } : {}),
+        // 视图就绪、定位那一刻才判断(读盘 / 挂载期间焦点可能被用户移走)
+        focus: focusIntent === null ? false : () => focusIntent.shouldFocus(state.activeGroupId),
       });
     } catch (err) {
       return { ok: false, code: 'EXCEPTION', message: errorMessage(err) };
@@ -250,9 +260,11 @@ async function openInEditor(
       return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
     }
     const at: GotoLineRequest = clamp ? clampGotoLine(target, view.state.doc) : target;
-    outcome = preserveFocus
-      ? scrollToLine(view, at.line, at.column, opts.length, { focus: false })
-      : scrollToLine(view, at.line, at.column, opts.length);
+    // 焦点意图判否(preserveFocus,或打开期间焦点被用户移到别处的输入框)→ 只定位不聚焦
+    outcome =
+      focusIntent !== null && focusIntent.shouldFocus(now.activeGroupId)
+        ? scrollToLine(view, at.line, at.column, opts.length)
+        : scrollToLine(view, at.line, at.column, opts.length, { focus: false });
   } catch (err) {
     return {
       ok: false,
