@@ -973,6 +973,56 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     expect(selectShadowedBindings(coApp.commands.getAll(), 'other', {}).get('b')?.id).toBe('a');
   });
 
+  it('多默认键命令录主键(不写):胜出方按所录按键判断 —— 附加键被别的命令压过不影响,说明不提那条命令', () => {
+    coApp.commands.register({ id: 'x', title: 'Xcmd', hotkey: 'mod+b', fn: vi.fn() });
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', secondaryHotkeys: ['mod+b'], fn: vi.fn() });
+    coApp.commands.register({ id: 'y', title: 'Ycmd', hotkey: 'mod+a', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'a', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('Ycmd');
+    expect(text).not.toContain('Xcmd');
+    expect(text).toContain('此快捷键已由本命令响应，保存不作更改；上述命令不响应它。');
+  });
+
+  it('冲突命令的条件只与本命令部分重叠(另一命令在 Markdown 编辑器里的用户绑定)→ 录回默认键时说明它在部分上下文中仍响应,不说「不再响应」', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+k', when: 'editorTextFocus', fn: vi.fn() });
+    coApp.commands.register({ id: 'm', title: 'Mcmd', hotkey: 'mod+m', when: 'markdownEditorFocus', fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { a: 'mod+j', m: 'mod+k' } });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'k', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('「Mcmd」与本命令的生效条件只部分重叠，在部分上下文中仍会响应它。');
+    expect(text).not.toContain('不再响应');
+  });
+
+  it('同键默认绑定条件只部分重叠、录到当前生效键(不写)→ 说明另一命令在部分上下文中仍响应,不说「不响应」', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+k', when: 'editorTextFocus', fn: vi.fn() });
+    coApp.commands.register({ id: 'm', title: 'Mcmd', hotkey: 'mod+k', when: 'markdownEditorFocus', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'k', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('「Mcmd」与本命令的生效条件只部分重叠，在部分上下文中仍会响应它。');
+    expect(text).not.toContain('上述命令不响应它');
+  });
+
+  it('本命令有一条等于默认键的多余覆盖时录回默认键(删覆盖)→ 冲突命令原来就不响应,说明不写「不再响应」', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
+    coApp.commands.register({ id: 'b', title: 'B', hotkey: 'mod+a', fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { a: 'mod+a' } });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'a', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('保存后仍由本命令响应此快捷键；上述命令不响应它。');
+    expect(text).not.toContain('不再响应');
+    clickModalSave();
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+  });
+
   it('无默认键的命令:未绑定时 Backspace 保存 → 不写;已加覆盖后 Backspace 保存 → 删覆盖', () => {
     coApp.commands.register({ id: 'plain', title: 'Plain', fn: vi.fn() });
     const { container } = render(<KeybindingsTabContent />);

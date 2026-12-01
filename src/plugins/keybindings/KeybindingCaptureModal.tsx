@@ -24,7 +24,7 @@ import {
   reservedPickerHotkeyOf,
   type ReservedPickerHotkey,
 } from '@/plugins/picker/use-picker-toggle-hotkey';
-import { selectShadowedBindings } from '@/plugins/command-palette/useCommandHotkeys';
+import { selectHotkeyWinners, selectShadowedBindings } from '@/plugins/command-palette/useCommandHotkeys';
 
 const PLATFORM = detectPlatform();
 const EMPTY_CONFLICTS: readonly CommandSpec[] = [];
@@ -174,23 +174,43 @@ export function hotkeyEditOf(
   return sameHotkey(combo, resolveEffectiveHotkey(cmd, overrides), platform) ? 'none' : 'set';
 }
 
+export interface SaveOutcome {
+  readonly edit: HotkeyEdit;
+  /** 保存后在本命令全部上下文里压过它、实际响应所录按键的命令;本命令(至少在部分上下文)响应 → null。 */
+  readonly winner: CommandSpec | null;
+  /** 保存后仍(在部分上下文里)响应所录按键的冲突命令:条件只与本命令部分重叠,本命令压不过。 */
+  readonly stillResponding: readonly CommandSpec[];
+  /** 保存前是否有冲突命令(至少在部分上下文里)响应所录按键;没有 → 说明不能写「不再响应」。 */
+  readonly conflictsRespondedBefore: boolean;
+}
+
 /**
- * 保存 captured 实际走的分支(hotkeyEditOf:恢复默认 / 不写 / 写覆盖),以及保存后仍压过本命令、实际响应该键的命令
- *(用户绑定优先于默认、同层先注册者优先 —— 与分发同一判定;本命令会胜出 → null)。不总按写覆盖口径预测。
+ * 保存 captured 实际走的分支(hotkeyEditOf:恢复默认 / 不写 / 写覆盖),以及保存前后各命令对「所录按键」的裁决
+ *(用户绑定优先于默认、同层先注册者优先、上下文条件按覆盖关系 —— 与分发同一判定,见 selectHotkeyWinners)。
+ * 只看所录按键:多键命令别的键落败与此无关。
  */
 export function selectSaveOutcome(
   allCommands: readonly CommandSpec[],
   commandId: string,
   captured: string,
   overrides: Readonly<Record<string, string>>,
-): { readonly edit: HotkeyEdit; readonly winner: CommandSpec | null } {
+  conflicts: readonly CommandSpec[],
+): SaveOutcome {
   const cmd = allCommands.find((c) => c.id === commandId);
   const edit = cmd ? hotkeyEditOf(cmd, captured, overrides, PLATFORM, allCommands) : 'set';
-  const winner =
-    selectShadowedBindings(allCommands, PLATFORM, overridesAfterHotkeyEdit(edit, commandId, captured, overrides)).get(
-      commandId,
-    ) ?? null;
-  return { edit, winner };
+  const after = selectHotkeyWinners(
+    allCommands,
+    PLATFORM,
+    overridesAfterHotkeyEdit(edit, commandId, captured, overrides),
+    captured,
+  );
+  const before = edit === 'none' ? after : selectHotkeyWinners(allCommands, PLATFORM, overrides, captured);
+  return {
+    edit,
+    winner: after.get(commandId) ?? null,
+    stillResponding: conflicts.filter((c) => after.get(c.id) === null),
+    conflictsRespondedBefore: conflicts.some((c) => before.get(c.id) === null),
+  };
 }
 
 /** 本命令保存后胜出时的冲突说明:写覆盖 → 用户设置优先;恢复默认 → 本命令先注册;不写 → 本来就由本命令响应。 */
@@ -199,6 +219,13 @@ const SELF_WINS_ADVICE_KEYS: Readonly<Record<HotkeyEdit, string>> = {
   reset: 'keybindings.modal.conflict_advice_reset',
   none: 'keybindings.modal.conflict_advice_unchanged',
 };
+
+/** 本命令保存后胜出时取哪条说明:仍有冲突命令在部分上下文响应 → partial;冲突命令保存前就不响应 → still_self(不写「不再」)。 */
+function selfWinsAdviceKey(outcome: SaveOutcome): string {
+  if (outcome.stillResponding.length > 0) return 'keybindings.modal.conflict_advice_partial';
+  if (outcome.edit !== 'none' && !outcome.conflictsRespondedBefore) return 'keybindings.modal.conflict_advice_still_self';
+  return SELF_WINS_ADVICE_KEYS[outcome.edit];
+}
 
 export type { ReservedPickerHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
 
@@ -347,7 +374,7 @@ function KeybindingCaptureModalBody({
   const saveOutcome = useMemo(
     () =>
       captured && conflicts.length > 0
-        ? selectSaveOutcome(allCommands, commandId, captured, overrides)
+        ? selectSaveOutcome(allCommands, commandId, captured, overrides, conflicts)
         : null,
     [captured, conflicts, allCommands, commandId, overrides],
   );
@@ -469,7 +496,7 @@ function KeybindingCaptureModalBody({
           </ul>
           <div className="mt-1 text-warning/80">
             {/* 胜出方有用户绑定 → 「也是你设置的且优先」;只是先注册的默认绑定(录到当前生效键、不写覆盖时)→ 「先注册」;
-                本命令胜出 → 按保存分支给理由(SELF_WINS_ADVICE_KEYS) */}
+                本命令胜出 → selfWinsAdviceKey(条件部分重叠的冲突命令仍响应 / 保存前就不响应 / 按保存分支给理由) */}
             {winnerAfterSave
               ? t(
                   Object.hasOwn(overrides, winnerAfterSave.id)
@@ -477,7 +504,10 @@ function KeybindingCaptureModalBody({
                     : 'keybindings.modal.conflict_advice_still_other_default',
                   { command: tk(winnerAfterSave.titleKey, winnerAfterSave.title) },
                 )
-              : t(SELF_WINS_ADVICE_KEYS[saveOutcome?.edit ?? 'set'])}
+              : saveOutcome &&
+                t(selfWinsAdviceKey(saveOutcome), {
+                  command: saveOutcome.stillResponding.map((c) => tk(c.titleKey, c.title)).join(t('common.list_separator')),
+                })}
           </div>
         </div>
       )}

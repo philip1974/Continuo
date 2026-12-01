@@ -322,6 +322,30 @@ export function selectShadowedBindings(
   return computeShadowed(commands, platform, overrides).any;
 }
 
+/**
+ * 只看一个按键(combo):绑了它的命令 id → 在该命令全部上下文里都压过它的命令(落败),或 null(至少在部分上下文里响应)。
+ * 与 computeShadowed 同一张表、同一判定;多键命令别的键落败不算。未绑定该键(或解绑 / 保留键)的命令不在结果里。
+ */
+export function selectHotkeyWinners(
+  commands: readonly CommandSpec[],
+  platform: Platform,
+  overrides: Readonly<Record<string, string>>,
+  combo: string,
+): ReadonlyMap<string, CommandSpec | null> {
+  const out = new Map<string, CommandSpec | null>();
+  const target = compileCombo(combo, platform);
+  if (!target) return out;
+  const key = signatureKey(target);
+  const earlier: CommandSpec[] = [];
+  for (const b of buildCompiledBindings(commands, platform, overrides)) {
+    if (signatureKey(b.sig) !== key) continue;
+    const winner = earlier.find((w) => whenCoveredBy(b.cmd.when, w.when));
+    if (winner === undefined) earlier.push(b.cmd);
+    if (!out.has(b.cmd.id)) out.set(b.cmd.id, winner === undefined || winner === b.cmd ? null : winner);
+  }
+  return out;
+}
+
 // isHotkeyShadowed 的缓存(tooltip / 菜单键位每次渲染都查):命令快照、平台、overrides 引用不变即复用。
 let cachedShadowed: {
   readonly commands: readonly CommandSpec[];
