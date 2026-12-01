@@ -1,8 +1,9 @@
 // 资源管理器键盘动作目标与树内查找筛选下的键盘导航(VSCode):
 //   - 选中多于一项时键盘删除作用于选中集,即使焦点留在刚 ⌘ 单击取消选中的项上(explorerView getContext(true))
 //   - 「筛选」模式下 ↓ / ⇧↓ 只在显示中的行间移动,被筛掉的行不进入选中(abstractTree FindFilter)
+//   - Shift+单击的锚点被外部删除 → 改用焦点项或被点行作锚点(listWidget changeSelection)
 // BDD: src/__tests__/explorer-tree/、src/__tests__/explorer-tree-find/
-import { stat } from 'node:fs/promises';
+import { stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
 import { confirmExplorerTrash, expandTreeItem, explorerTreeItem } from './helpers/explorer';
@@ -47,6 +48,23 @@ test('⌘ 单击取消选中焦点项后按删除键 → 删的是选中集(a.ts
     expect(await exists(path.join(workspaceRoot, 'src/b.ts'))).toBe(false);
   }).toPass({ timeout: 5_000 });
   expect(await exists(path.join(workspaceRoot, 'README.md'))).toBe(true);
+});
+
+test('⌘ 单击取消选中后锚点项被外部删除 → Shift+单击仍能选中(锚点改用焦点项或被点行,VSCode changeSelection)', async ({
+  window,
+  workspaceRoot,
+}) => {
+  await expandTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  const b = explorerTreeItem(window, /^b\.ts$/);
+  await a.click();
+  await a.click({ modifiers: ['ControlOrMeta'] });
+  await expect(a).toHaveAttribute('aria-selected', 'false');
+  await unlink(path.join(workspaceRoot, 'src/a.ts'));
+  await expect(window.getByRole('treeitem', { name: /^a\.ts$/ })).toHaveCount(0, { timeout: 10_000 });
+
+  await b.click({ modifiers: ['Shift'] });
+  await expect(b).toHaveAttribute('aria-selected', 'true');
 });
 
 test('筛选模式下 ↓ / ⇧↓ 不落到被筛掉的行,看不见的 b.ts 不被选中', async ({ window }) => {

@@ -17,7 +17,8 @@
 - 命中数:查找条内 `role=status` 显示并播报「N 个结果」/「无结果」。
 - 「筛选」开关(aria-pressed):隐藏不命中的行,命中项的祖先目录保留;无命中时树为空、查找条仍在(不显示「文件夹为空」)。
 - 移动:查找框里 ↑ / ↓ 移到上一个 / 下一个命中项(树焦点 + 选中,DOM 焦点留在框里);树里命中 > 1 时 ↑ / ↓ / Home / End
-  (含 ⇧↑ / ⇧↓ 扩选)只落在命中项上(VSCode shouldAllowFocus),到头不动。
+  (含 ⇧↑ / ⇧↓ 扩选)与 PageUp / PageDown 只落在命中项上(VSCode shouldAllowFocus / focusNextPage 的 focusNavigationFilter),
+  到头不动;筛选模式下也就不落到保留的祖先目录。
 - 筛选模式下不论命中数,键盘导航与扩选只在显示中的行间进行(VSCode FindFilter 把被筛掉的节点移出列表):↑ / ↓ / Home / End /
   PageUp / PageDown / ←(到父目录,祖先总是显示)不落到被筛掉的行;→ 在已展开目录上只在第一个子项显示时移过去(VSCode list.expand);
   ⇧↑ / ⇧↓ 按 VSCode expandMultiSelection(新焦点已选中 → 取消原焦点的选中,否则加选新焦点)。被筛掉的行不得进入选中:

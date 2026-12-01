@@ -50,6 +50,7 @@ import {
   neighborAfterRemoval,
   EXPLORER_FILE_TREE_ATTR,
   pageFocusTarget,
+  repairSelectionAnchor,
   selectOnly,
   TREE_FIND_HOTKEY,
   type TypeAheadState,
@@ -1242,6 +1243,9 @@ export function FolderTree({ root }: { root: string }) {
     (rows[index] as ItemInstance<FileEntry>).setFocused();
     virtualizer.scrollToIndex(index, { align: 'auto' });
   }, [findResult, findPattern, findFilter, rows, tree, virtualizer]);
+  // 查找有多个命中时焦点只落在命中项上(VSCode abstractTree focusNavigationFilter / shouldAllowFocus):↑ / ↓ / Home / End 与
+  // PageUp / PageDown 共用。筛选模式下 rows 已只剩显示中的行。
+  const focusOnlyMatches = (findResult?.matches.size ?? 0) >= 2;
   /**
    * 查找有命中时在命中项间移动(VSCode:查找打开、命中 > 1 时 ↑ / ↓ 只落在命中项上;Home / End 到首 / 末个命中)。
    * onlyMatches=false:在所有显示中的行(筛选模式下即命中项与其祖先)间移动。返回目标行;没有更多 → null。
@@ -1352,11 +1356,12 @@ export function FolderTree({ root }: { root: string }) {
 
   // 外部删除 / 改名(watcher 刷新、refreshParent):已从父目录列表消失的项移出选中集与 Shift 扩选锚点(VSCode Trait.onDidModelSplice);
   // 否则右键 / 拖动仍带着旧路径,同名重建后又自动显示为选中。焦点项消失由上面的焦点修正处理。绘制前修正,不闪出旧选中。
+  // 选中为空时也查锚点(⌘ 单击取消选中后锚点仍在);Shift+单击时另按显示中的行修正锚点(repairSelectionAnchor)。
   useLayoutEffect(() => {
     const selected = tree.getState().selectedItems ?? EMPTY_PATH_LIST;
-    if (selected.length === 0) return;
     const selection = tree.getDataRef<SelectionDataRef>().current;
     const anchor = selection.selectUpToAnchorId;
+    if (selected.length === 0 && anchor == null) return;
     const childrenIds = tree.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds ?? {};
     const gone = goneTreeIds(anchor ? [...selected, anchor] : selected, childrenIds, root);
     if (gone.size === 0) return;
@@ -2184,15 +2189,20 @@ export function FolderTree({ root }: { root: string }) {
     return null;
   };
   // PageDown / PageUp(VSCode list.focusPageDown / focusPageUp):按可视区算落点(pageFocusTarget),必要时滚一页,焦点 + 选中移过去。
+  // 可落的行与 ↑ / ↓ 相同:不落在读取失败行;查找命中 > 1 时只落在命中项上(VSCode focusNextPage 的 focusNavigationFilter)。
   const pageFocus = (direction: 1 | -1) => {
     const el = scrollRef.current;
     if (el === null) return;
+    const matches = focusOnlyMatches ? findResult?.matches : undefined;
     const target = pageFocusTarget(
       {
         sizes: rows.map((r) => (isDirLoadErrorRow(r) ? DIR_LOAD_ERROR_ROW_HEIGHT : FILE_ROW_HEIGHT)),
         scrollTop: el.scrollTop,
         viewportHeight: el.clientHeight,
-        isFocusable: (i) => !isDirLoadErrorRow(rows[i]),
+        isFocusable: (i) => {
+          const r = rows[i];
+          return r !== undefined && !isDirLoadErrorRow(r) && (matches === undefined || matches.has(r.getId()));
+        },
       },
       focusedRowId === null || focusedRowIndex < 0 ? undefined : focusedRowIndex,
       direction,
@@ -2406,14 +2416,20 @@ export function FolderTree({ root }: { root: string }) {
               // 只感知无名 tree。传本地化 treeLabel 给容器一个可访问名。
               {...tree.getContainerProps(tt('panels.explorer.tree_aria'))}
               {...{ [EXPLORER_FILE_TREE_ATTR]: '' }}
+              onClickCapture={(e) => {
+                // Shift+单击:库按锚点在 tree.getItems() 里的位置取范围,锚点不在显示中的行(外部删除 / 折叠 / 筛掉)会选空 →
+                // 先按 VSCode 规则换成焦点项或被点行(在行的 onClick 之前)
+                if (!e.shiftKey) return;
+                const id = findRenderedRowId(e.target);
+                if (id !== null) repairSelectionAnchor(tree, (x) => rowIndexOf(rows, x) >= 0, id);
+              }}
               onKeyDownCapture={(e) => {
                 // 查找有多个命中时 ↑ / ↓ / Home / End(含 ⇧↑ / ⇧↓ 扩选)只在命中项间移动(VSCode shouldAllowFocus);「筛选」模式下
                 // 不论命中数都只在显示中的行间移动(VSCode FindFilter 把被筛掉的节点移出列表)。在捕获阶段截住,不让 headless-tree
                 //(容器上的原生监听,按含被筛掉行的 tree.getItems() 移动 / 扩选)处理 —— 否则焦点落到看不见的行、扩选把它选进来。
                 if (!findOpen || findResult === null) return;
                 const filtered = findResult.kept !== null;
-                const onlyMatches = findResult.matches.size >= 2;
-                if (!filtered && !onlyMatches) return;
+                if (!filtered && !focusOnlyMatches) return;
                 if (e.altKey || e.ctrlKey || e.metaKey || tree.isRenamingItem() || tree.getState().dnd) return;
                 const el = e.target as HTMLElement;
                 if (el.tagName === 'INPUT' || el.closest?.('[role="treeitem"]') == null) return;
@@ -2434,7 +2450,7 @@ export function FolderTree({ root }: { root: string }) {
                 if (move === null || (e.shiftKey && (move === 'first' || move === 'last'))) return;
                 e.preventDefault();
                 e.stopPropagation();
-                const target = findMatchTarget(move, onlyMatches);
+                const target = findMatchTarget(move, focusOnlyMatches);
                 if (target === null) return;
                 if (!e.shiftKey) {
                   focusAndSelect(tree, target);

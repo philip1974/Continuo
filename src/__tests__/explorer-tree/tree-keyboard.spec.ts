@@ -10,6 +10,7 @@ import {
   handleTreeKeyDown,
   matchTreeKeyCommand,
   pageFocusTarget,
+  repairSelectionAnchor,
   selectAllTargets,
   type PageView,
   type TreeKeyContext,
@@ -277,6 +278,43 @@ describe('pageFocusTarget(PageDown / PageUp 落点)', () => {
     expect(pageFocusTarget(view(0, { isFocusable: (i) => i !== 4 }), 3, 1)).toEqual({ index: 9, scrollTop: 110 });
     expect(pageFocusTarget(view(220, { isFocusable: (i) => i !== 10 }), 14, -1)).toEqual({ index: 11, scrollTop: 220 });
     expect(pageFocusTarget({ sizes: [], scrollTop: 0, viewportHeight: 100, isFocusable: () => true }, undefined, 1)).toBeNull();
+  });
+
+  it('可聚焦行稀疏(查找命中 > 1 时只落命中项):不往回落到焦点之前,一直翻到下一个可聚焦行;之后再没有 → null', () => {
+    const sparse = (top: number) => view(top, { isFocusable: (i) => i === 1 || i === 13 });
+    // 焦点 1,可视区 [0, 5):第一页里焦点之后没有 → 翻两页落到 13(不回落到 1)
+    expect(pageFocusTarget(sparse(0), 1, 1)).toEqual({ index: 13, scrollTop: 220 });
+    expect(pageFocusTarget(sparse(220), 13, -1)).toEqual({ index: 1, scrollTop: 0 });
+    // 13 之后再没有可聚焦行 → 不动
+    expect(pageFocusTarget(sparse(220), 13, 1)).toBeNull();
+  });
+});
+
+// VSCode listWidget MouseController.changeSelection:锚点不在列表里 → 焦点,焦点也没有 → 被点行
+describe('repairSelectionAnchor(Shift+单击前修正锚点)', () => {
+  const fake = (anchor: string | null, focused: string | null) => {
+    const data: { selectUpToAnchorId?: string | null } = { selectUpToAnchorId: anchor };
+    const tree = { getDataRef: () => ({ current: data }), getState: () => ({ focusedItem: focused }) };
+    return { tree: tree as unknown as TreeInstance<FileEntry>, data };
+  };
+  const shown = (ids: string[]) => (id: string) => ids.includes(id);
+
+  it('锚点在显示中的行 → 不动', () => {
+    const { tree, data } = fake('/w/a', '/w/b');
+    repairSelectionAnchor(tree, shown(['/w/a', '/w/b', '/w/c']), '/w/c');
+    expect(data.selectUpToAnchorId).toBe('/w/a');
+  });
+
+  it('锚点不在显示中的行(或没有锚点)→ 焦点项;焦点项也不在 → 被点行', () => {
+    const a = fake('/w/gone', '/w/b');
+    repairSelectionAnchor(a.tree, shown(['/w/b', '/w/c']), '/w/c');
+    expect(a.data.selectUpToAnchorId).toBe('/w/b');
+    const b = fake(null, '/w/b');
+    repairSelectionAnchor(b.tree, shown(['/w/b', '/w/c']), '/w/c');
+    expect(b.data.selectUpToAnchorId).toBe('/w/b');
+    const c = fake('/w/x/hidden', '/w/x/hidden');
+    repairSelectionAnchor(c.tree, shown(['/w/b', '/w/c']), '/w/c');
+    expect(c.data.selectUpToAnchorId).toBe('/w/c');
   });
 });
 

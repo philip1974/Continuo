@@ -68,6 +68,8 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   库在每次行单击(含 ⌘ / Shift 多选单击)都调它
   - 多选(选中 > 1)且焦点在文件上:按下述「键盘动作目标」打开选中集里的全部文件(VSCode `openAndPassFocus` 用
     `getContext(true)` + `openEditors`:依次常驻打开到活动组,第一个成为活动编辑器并获焦;`openDroppedFiles`),选中不变。
+    获焦意图在按键那一刻(读盘之前)记下:读盘期间用户把焦点移到别处的输入框 → 打开后不抢回(同单选 Enter;
+    见 `explorer-drag-out/open-focus-intent.spec.ts`)。
     刻意差异:选中集里的文件夹不打开(VSCode 把文件夹也交给 openEditors)
 - 键盘动作目标(`focusedActionTargets`,VSCode explorerView `getContext(respectMultiSelection = true)`;Delete / 剪切 / 复制 /
   Enter / ⌃Enter 在侧边打开 / ⇧⌥F 在文件夹中查找 / 命令「复制路径」):选中 > 1 → 整个选中集(不论焦点项在不在其中:
@@ -77,7 +79,9 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - →(VSCode `list.expand`,when = 可展开 || 有子项):折叠的目录 → 展开;已展开且有子项 → 焦点到第一个子项;文件 / 已展开的空目录
   → 无动作(焦点、选中都不动;库默认 `expandOrDown` 会移到下一行,`tree-config` 覆盖该热键)
 - PageDown / PageUp(VSCode `list.focusPageDown` / `focusPageUp`,`listWidget.focusNextPage` / `focusPreviousPage`,`pageFocusTarget`):
-  焦点不在可视区末行(首个完整可见行)→ 先移到那里;已在 → 滚一整页再移到新一页的末行(首行);落点是读取失败行则就近找;
+  焦点不在可视区末行(首个完整可见行)→ 先移到那里;已在 → 滚一整页再移到新一页的末行(首行);落点是不可落的行则就近找
+  (不越过焦点;找不到就继续翻页,直到找到或滚不动)。可落的行与 ↑ / ↓ 相同:不落读取失败行;树内查找命中 > 1 时只落命中项
+  (VSCode `focusNavigationFilter`,见 `explorer-tree-find`)。刻意差异:VSCode 找不到可落行时落到该页末行(首行)本身;
   选中跟随;preventDefault(浏览器不再滚一次)。Shift+PageDown / PageUp 在 VSCode 无绑定 → 不处理
 - Delete(mac 另有 ⌘⌫):移到废纸篓,与右键「移到废纸篓」同一 `onTrash`;目标见上「键盘动作目标」;
   确认后焦点与选中移到下一项(没有则上一项;焦点项不在删除目标里时留在原处),取消则不动;按住不放的自动重复(`e.repeat`)不连删
@@ -205,4 +209,7 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 
 - 父目录刷新(watcher / `refreshParent`)后,已从各级父目录已加载列表里消失的项(及其子孙)移出选中集与 Shift 扩选锚点
   (VSCode abstractTree `Trait.onDidModelSplice`);同名重建后不再自动显示为选中,右键 / 拖动 / 键盘动作不带旧路径。
-  父目录未加载 / 正在重新读取时该级不判断。焦点项消失按上节修正,重建后不回到它
+  父目录未加载 / 正在重新读取时该级不判断。焦点项消失按上节修正,重建后不回到它。选中为空(⌘ 单击取消选中)时锚点同样剔除
+- Shift+单击前修正锚点(`repairSelectionAnchor`,VSCode `listWidget` `MouseController.changeSelection`:没有锚点 → 焦点,
+  没有焦点 → 被点行):锚点不在显示中的行(外部删除、所在目录被折叠 / 「全部折叠」、被筛掉)→ 改用焦点项,焦点项也不在显示中
+  → 被点行;不再按库的 -1 行号选空

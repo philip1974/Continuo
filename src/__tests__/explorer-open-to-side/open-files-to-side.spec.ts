@@ -13,9 +13,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/panels/Editor/editor-file-deps', () => ({
   editorFileDeps: { fs: { readFile: mocks.readFile, writeFile: vi.fn() } },
 }));
+// 打开开始时记下的焦点意图:其 focus(tabId, groupId) 即「请求聚焦编辑器」
 vi.mock('@/panels/Editor/editor-focus-registry', async (orig) => ({
   ...(await orig<typeof import('@/panels/Editor/editor-focus-registry')>()),
-  requestEditorFocus: mocks.requestEditorFocus,
+  captureEditorFocusIntent: () => ({ focus: mocks.requestEditorFocus, shouldFocus: () => true, activateWindow: () => {} }),
 }));
 
 import { openFilesToSide } from '@/shell/dock/explorer-editor-drop';

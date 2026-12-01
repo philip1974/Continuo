@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   editorFile: null as null | { openFileByPath: (p: string) => Promise<{ ok: true }> },
   settings: {} as Record<string, unknown>,
   openDroppedFiles: null as null | ((paths: readonly string[], groupId?: string) => Promise<void>),
+  header: null as null | { onCollapseAll: () => void },
 }));
 
 const entries: FileEntry[] = [
@@ -67,7 +68,13 @@ vi.mock('@/plugins/settings/values-store', async () => ({
   useSettingValue: (key: string, fallback: unknown) => (key in h.settings ? h.settings[key] : fallback),
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
-vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => null }));
+// 记下标题栏按钮的回调(「全部折叠」)
+vi.mock('../../panels/Explorer/ExplorerHeader', () => ({
+  ExplorerHeader: (p: { onCollapseAll: () => void }) => {
+    h.header = p;
+    return null;
+  },
+}));
 // 多选 Enter 依次打开多个文件(VSCode openEditors)走 openDroppedFiles:只记调用
 vi.mock('@/shell/dock/explorer-editor-drop', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../shell/dock/explorer-editor-drop')>()),
@@ -840,5 +847,52 @@ describe('FolderTree · 外部删除 / 改名后选中集剔除消失的项(VSCo
     } finally {
       fsTree.set('/work', entries);
     }
+  });
+
+  it('选中为空时扩选锚点被外部删除 → Shift+单击按焦点项(或被点行)作锚点范围选,不选空(VSCode changeSelection)', async () => {
+    vi.mocked(coApi.fs.onDirChanged).mockClear();
+    try {
+      const { container } = await mount();
+      await focusRow(container, '/work/charlie.ts');
+      // ⌘ / Ctrl 单击取消选中:选中为空,锚点仍是 charlie.ts
+      act(() => {
+        fireEvent.click(row(container, '/work/charlie.ts')!, { ctrlKey: true });
+      });
+      await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('aria-selected')).toBe('false'));
+      await externalChange(container, entries.filter((e) => e.name !== 'charlie.ts'), '/work/charlie.ts', false);
+      await waitFor(() => expect(container.querySelector('[role=treeitem][tabindex="0"]')).not.toBeNull());
+      const focused = container.querySelector('[role=treeitem][tabindex="0"]')!.getAttribute('title')!;
+      act(() => {
+        fireEvent.click(row(container, '/work/beta.ts')!, { shiftKey: true });
+      });
+      await waitFor(() => expect(row(container, '/work/beta.ts')!.getAttribute('aria-selected')).toBe('true'));
+      expect(row(container, focused)!.getAttribute('aria-selected')).toBe('true');
+    } finally {
+      fsTree.set('/work', entries);
+    }
+  });
+});
+
+describe('FolderTree · Shift+单击的锚点不在显示中的行(VSCode 折叠时把锚点移出列表)', () => {
+  it('锚点项因「全部折叠」不再显示 → Shift+单击以焦点项(折叠后修正到父目录 alpha)作锚点范围选,不选空', async () => {
+    const { container } = await mount();
+    act(() => {
+      fireEvent.click(row(container, '/work/alpha')!);
+    });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')).not.toBeNull());
+    await focusRow(container, '/work/alpha/inner.ts');
+    act(() => {
+      h.header!.onCollapseAll();
+    });
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')).toBeNull());
+    await waitFor(() => expect(row(container, '/work/alpha')!.getAttribute('tabindex')).toBe('0'));
+    act(() => {
+      fireEvent.click(row(container, '/work/beta.ts')!, { shiftKey: true });
+    });
+    await waitFor(() => expect(row(container, '/work/beta.ts')!.getAttribute('aria-selected')).toBe('true'));
+    const selected = Array.from(container.querySelectorAll('[role=treeitem][aria-selected="true"]')).map((el) =>
+      el.getAttribute('title'),
+    );
+    expect(selected).toEqual(['/work/alpha', '/work/beta.ts']);
   });
 });

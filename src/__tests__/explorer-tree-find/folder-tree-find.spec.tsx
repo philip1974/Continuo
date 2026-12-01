@@ -340,6 +340,40 @@ describe('在命中项间移动 / 打开 / 关闭', () => {
     await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/charlie.ts'));
   });
 
+  /** 可视高度设为 n 行(行高 28)、滚动到第 top 行。 */
+  function viewport(container: HTMLElement, n: number, top: number) {
+    const scroller = container.querySelector('[role="tree"]')!.parentElement!;
+    Object.defineProperty(scroller, 'clientHeight', { value: 28 * n, configurable: true });
+    scroller.scrollTop = 28 * top;
+  }
+
+  it('树里命中 > 1:PageDown 也只落在命中项上(VSCode focusNextPage 的 focusNavigationFilter)', async () => {
+    const { container } = await mount();
+    // 行:alpha、apple.md、inner.ts、delta、beta.ts、bravo.ts、charlie.ts、readme.md;「ts」命中 inner / beta / bravo / charlie
+    await openFind(container, '/work/alpha/apple.md', 'ts');
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/alpha/inner.ts'));
+    row(container, '/work/alpha/inner.ts')!.focus();
+    // 可视区 [inner.ts, delta]:可视区末行 delta 不命中 → 不落过去
+    viewport(container, 2, 2);
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'PageDown', code: 'PageDown' });
+    await waitFor(() => expect(focusedRowTitle(container)).not.toBe('/work/alpha/inner.ts'));
+    expect(focusedRowTitle(container)).toBe('/work/bravo.ts');
+  });
+
+  it('筛选模式命中 > 1:PageUp 不落到保留的祖先目录', async () => {
+    const { container } = await mount();
+    await openFind(container, '/work/alpha/apple.md', 'ts');
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    });
+    // 行:alpha(祖先)、inner.ts、beta.ts、bravo.ts、charlie.ts
+    await waitFor(() => expect(row(container, '/work/readme.md')).toBeNull());
+    await focusRow(container, '/work/beta.ts');
+    viewport(container, 3, 0);
+    key(row(container, '/work/beta.ts')!, { key: 'PageUp', code: 'PageUp' });
+    await waitFor(() => expect(focusedRowTitle(container)).toBe('/work/alpha/inner.ts'));
+  });
+
   it('查找框里 Enter:焦点所在的命中文件打开并把焦点交给编辑器(同树里 Enter)', async () => {
     const { container } = await mount();
     await openFind(container, '/work/readme.md', 'bt');

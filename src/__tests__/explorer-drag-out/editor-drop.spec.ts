@@ -17,7 +17,10 @@ vi.mock('@/panels/Editor/editor-file-deps', () => ({
   editorFileDeps: { fs: { readFile: mocks.readFile, writeFile: vi.fn() } },
 }));
 vi.mock('@/panels/Editor/editor-groups-actions', () => ({ splitEditor: mocks.splitEditor }));
-vi.mock('@/panels/Editor/editor-focus-registry', () => ({ requestEditorFocus: mocks.requestEditorFocus }));
+// 打开开始时记下的焦点意图:其 focus(tabId, groupId) 即「请求聚焦编辑器」(意图捕获时机见 open-focus-intent.spec)
+vi.mock('@/panels/Editor/editor-focus-registry', () => ({
+  captureEditorFocusIntent: () => ({ focus: mocks.requestEditorFocus, shouldFocus: () => true, activateWindow: () => {} }),
+}));
 vi.mock('@/notifications/notify', () => ({ notify: { error: mocks.notifyError, warn: vi.fn(), info: vi.fn() } }));
 
 import {

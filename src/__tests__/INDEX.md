@@ -1105,6 +1105,7 @@
 - [`drag-data.spec.ts`](./explorer-drag-out/drag-data.spec.ts)
 - [`editor-content-drop.spec.tsx`](./explorer-drag-out/editor-content-drop.spec.tsx)
 - [`editor-drop.spec.ts`](./explorer-drag-out/editor-drop.spec.ts)
+- [`open-focus-intent.spec.ts`](./explorer-drag-out/open-focus-intent.spec.ts)
 - [`tab-bar-drop.spec.tsx`](./explorer-drag-out/tab-bar-drop.spec.tsx)
 - [`terminal-drop.spec.tsx`](./explorer-drag-out/terminal-drop.spec.tsx)
 

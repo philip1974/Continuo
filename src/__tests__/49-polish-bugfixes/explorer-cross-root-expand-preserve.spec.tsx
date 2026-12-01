@@ -62,6 +62,7 @@ function fakeTree(config: TreeConfig<FileEntry>) {
       expandedItems: config.state?.expandedItems ?? [],
     }),
     getContainerProps: () => ({}),
+    getDataRef: () => ({ current: {} }),
     getItemInstance: () => ({
       invalidateChildrenIds: vi.fn(),
       startRenaming: vi.fn(),

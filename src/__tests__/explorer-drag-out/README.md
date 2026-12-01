@@ -29,6 +29,8 @@
    - 组内自己的 tab 栏(在 dock 面板内容顶部):tab 栏自己高亮整条(`bg-accent/20` + accent 内描边,同资源管理器放置行)并接收,放进该组,
      不当作内容区顶部边缘拆分(VSCode:拖到 tab 栏放进该组);经过它时 dockview 的内容区高亮撤掉;
    - 以**常驻**方式打开(已是该组预览 tab 的转常驻;已在别的组打开的也在目标组打开);多选按顺序全部打开,第一个成为活动编辑器并获焦;
+     获焦意图在打开开始那一刻(放下 / 多选 Enter,读盘之前)记下 —— 读盘期间用户把焦点移到别处的输入框 → 打开后不抢回
+     (VSCode `doOpenEditor` 在 await 之前取 activeElement);
    - 文件夹跳过(只拖文件夹 → 什么都不做);打不开的文件照常提示(同资源管理器单击打开)。
    组里显示的是终端 / 设置 / 插件面板时不接收;整个 dock 外缘不接收。dockview 自己的 tab / 组拖动、OS 文件拖放不走这里。
    编辑器组在 popout 子窗时同样可放(dockview 的放置监听随组进子窗)。
@@ -57,6 +59,7 @@
 
 - `drag-data.spec.ts`:拖动数据写入 / 读取 / 判定、file URL、树的 dragstart。
 - `editor-drop.spec.ts`:编辑器组的接收判定、落点 → 拆分方向、放下后的打开(常驻、多选、第一个激活、文件夹跳过、拆分)。
+- `open-focus-intent.spec.ts`:依次打开多个文件时获焦意图在打开开始那一刻记下(读盘期间焦点被移走 → 不抢回)。
 - `tab-bar-drop.spec.tsx`:拖到组内 tab 栏的高亮与打开。
 - `terminal-drop.spec.tsx`:拖到终端插入转义路径。
 - `editor-content-drop.spec.tsx`:拖到编辑器内容区不插入(代码 / Markdown 源码 / 编辑视图)、⇧ 放下插入、dockview 遇 ⇧ 不接收、放下后随即销毁编辑器不抛错。

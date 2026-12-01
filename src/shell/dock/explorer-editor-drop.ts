@@ -22,7 +22,7 @@ import { commandEditorGroupId, splitEditor, type SplitDirection } from '@/panels
 import { getDockApi } from './dock-api-ref';
 import { rightNeighborGroup } from './group-sizes';
 import { activateDockPanel } from './wrap-panel-close';
-import { requestEditorFocus } from '@/panels/Editor/editor-focus-registry';
+import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { basenamePreserveTrailing } from '@/panels/Explorer/path-utils';
 
@@ -91,6 +91,9 @@ export async function openDroppedFiles(
   opts: OpenInGroupOptions = {},
 ): Promise<void> {
   const preview = opts.preview ?? false;
+  // 焦点意图在打开开始那一刻(读盘之前)记:读盘期间用户移到别处的输入框 → 打开后不抢回(VSCode openEditors → doOpenEditor
+  // 在 await doSetInput 之前取 activeElement)。放下 / 多选 Enter / ⌃Enter 都是在用户操作里同步调用到这里。
+  const focusIntent = opts.preserveFocus === true ? null : captureEditorFocusIntent();
   const activeBefore = useEditorStore.getState().activeGroupId;
   let target = groupId;
   if (
@@ -114,11 +117,11 @@ export async function openDroppedFiles(
   if (first === null) return;
   const group = target ?? useEditorStore.getState().activeGroupId;
   useEditorStore.getState().switchTab(first, { groupId: group });
-  if (opts.preserveFocus === true) {
+  if (focusIntent === null) {
     restoreActiveEditorGroup(activeBefore);
     return;
   }
-  requestEditorFocus(first, group);
+  focusIntent.focus(first, group);
 }
 
 /** 活动编辑器组还给 groupId(store 与 dock 活动面板一起;不移动 DOM 焦点)。 */

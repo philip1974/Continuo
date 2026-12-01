@@ -22,6 +22,7 @@ vi.mock('@headless-tree/react', () => ({
     getItems: () => [],
     getState: () => ({ selectedItems: [], expandedItems: [], dnd: null }),
     getContainerProps: () => ({}),
+    getDataRef: () => ({ current: {} }),
     getItemInstance: () => ({ invalidateChildrenIds: vi.fn(), startRenaming: vi.fn() }),
     rebuildTree: vi.fn(),
     expandAll: vi.fn(),

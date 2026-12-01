@@ -164,8 +164,9 @@ export interface PageTarget {
  * PageDown / PageUp 的焦点落点与滚动位置,照 VSCode listWidget focusNextPage / focusPreviousPage:
  * - PageDown:焦点不在可视区末行(且在它之上 / 无焦点)→ 移到可视区末行;已在末行(或在可视区之下)→ 向下滚一整页,
  *   再移到新一页的末行。PageUp 对称(首个完整可见行,向上滚一整页)。
- * - 落点是不可聚焦行时就近找可聚焦行(PageDown 向上找、PageUp 向下找);找到的就是焦点本身 → 按「已在末行」继续翻页
- *  (VSCode 此时落到不可聚焦行;这里没有可聚焦的落点,翻页免得卡住)。滚不动且无新落点 → null(不动)。
+ * - 落点是不可聚焦行时就近找可聚焦行(PageDown 向上找、PageUp 向下找,不越过焦点:焦点在可视区里或之上 / 之下时);
+ *   找不到 → 按「已在末行」继续翻页,直到找到或滚不动(VSCode 此时落到不可聚焦行 —— 如查找命中 > 1 时不命中的行;这里不落,
+ *   翻页免得卡住或往回跳)。滚不动且无新落点 → null(不动)。
  */
 export function pageFocusTarget(view: PageView, focused: number | undefined, direction: 1 | -1): PageTarget | null {
   const { sizes, viewportHeight: height, isFocusable } = view;
@@ -190,17 +191,23 @@ export function pageFocusTarget(view: PageView, focused: number | undefined, dir
     }
     return lo;
   };
+  // 就近找可聚焦行时不越过的界(不含):翻页方向上焦点之后才算新落点
+  let bound: number | undefined;
   const findFocusable = (from: number, step: 1 | -1): number => {
-    for (let i = from; i >= 0 && i < count; i += step) if (isFocusable(i)) return i;
+    for (let i = from; i >= 0 && i < count; i += step) {
+      if (bound !== undefined && (step === -1 ? i <= bound : i >= bound)) return -1;
+      if (isFocusable(i)) return i;
+    }
     return -1;
   };
   let top = Math.min(Math.max(0, view.scrollTop), maxTop);
   let f = focused;
-  // VSCode 滚一页后清空焦点再递归一次:第二轮必定落点(或滚不动返回)
-  for (let round = 0; round < 2; round++) {
+  // VSCode 滚一页后清空焦点再递归一次;这里没有可聚焦的落点时一直翻到找到或滚不动
+  for (;;) {
     if (direction === 1) {
       let last = indexAt(top + height);
       last = last === 0 ? 0 : Math.min(last - 1, count - 1);
+      if (f !== undefined && f <= last) bound = f;
       if (f !== last && (f === undefined || last > f)) {
         const good = findFocusable(last, -1);
         if (good >= 0 && good !== f) return { index: good, scrollTop: top };
@@ -210,6 +217,7 @@ export function pageFocusTarget(view: PageView, focused: number | undefined, dir
       top = next;
     } else {
       const first = top === 0 ? indexAt(0) : Math.min(indexAt(top - 1) + 1, count - 1);
+      if (f !== undefined && f >= first) bound = f;
       if (f !== first && (f === undefined || f >= first)) {
         const good = findFocusable(first, 1);
         if (good >= 0 && good !== f) return { index: good, scrollTop: top };
@@ -220,7 +228,6 @@ export function pageFocusTarget(view: PageView, focused: number | undefined, dir
     }
     f = undefined;
   }
-  return null;
 }
 
 const NAVIGATION_KEYS: ReadonlySet<string> = new Set([
@@ -282,6 +289,23 @@ export function selectOnly(tree: TreeInstance<FileEntry>, id: string): void {
   tree.setSelectedItems([id]);
   // Shift+单击 / Shift+方向键的范围起点也跟到这里(同库单击的锚点语义)
   tree.getDataRef<SelectionDataRef>().current.selectUpToAnchorId = id;
+}
+
+/**
+ * Shift+单击范围选之前修正锚点(Ported from microsoft/vscode `src/vs/base/browser/ui/list/listWidget.ts`
+ * MouseController.changeSelection,MIT:没有锚点 → 用焦点,没有焦点 → 用被点行):锚点不在显示中的行(被外部删除、所在目录被折叠、
+ * 被筛掉 —— VSCode 的列表此时已把它移出锚点)→ 改用焦点项,焦点项也不在显示中就用被点行。不依赖「消失」检测是否完整。
+ */
+export function repairSelectionAnchor(
+  tree: TreeInstance<FileEntry>,
+  isShown: (id: string) => boolean,
+  clickedId: string,
+): void {
+  const selection = tree.getDataRef<SelectionDataRef>().current;
+  const anchor = selection.selectUpToAnchorId;
+  if (anchor != null && isShown(anchor)) return;
+  const focused = tree.getState().focusedItem;
+  selection.selectUpToAnchorId = focused != null && isShown(focused) ? focused : clickedId;
 }
 
 /** 焦点 + 选中都移到 item,并把 DOM 焦点移到该行(滚动到可见)。 */
