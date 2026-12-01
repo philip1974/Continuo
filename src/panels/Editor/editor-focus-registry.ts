@@ -11,7 +11,7 @@
 
 import { useEditorStore } from '@/stores/editor.store';
 import { getAnnouncingDocument, getPopoutDocuments } from '@/shell/dock/popout-documents';
-import { activateWindow, isWindowActivationSuppressed } from '@/shell/dock/main-window-focus';
+import { activateWindow, isWindowActivationSuppressed, raiseWindow } from '@/shell/dock/main-window-focus';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 
 const PENDING_TTL_MS = 5000;
@@ -24,7 +24,10 @@ interface Captured {
   readonly expected: Element | null;
   /** 当时焦点在对话框里(命令面板 / Quick Open):对话框随后关闭,焦点由 Modal 还给打开前的元素。 */
   readonly inDialog: boolean;
-  /** 用户发起(不在 withoutWindowActivation 里):聚焦时一并激活编辑器所在窗口;程序来源(插件 / 调试停下)只给 DOM 焦点。 */
+  /**
+   * 用户发起(不在 withoutWindowActivation 里):聚焦时一并激活编辑器所在窗口;程序来源(插件)只给 DOM 焦点,该窗口移到最上层
+   *(不改系统焦点窗口)。
+   */
   readonly activates: boolean;
 }
 
@@ -70,17 +73,18 @@ function hasGroupRoot(doc: Document, groupId: string): boolean {
 /**
  * 聚焦编辑器,并让编辑器组 groupId 所在窗口成为系统焦点窗口:从主窗把焦点交给 popout 子窗里的编辑器(双击资源管理器、Quick Open、
  * 大纲…)或反过来时,DOM 焦点到了那边,按键却仍落进原窗口(renderer 的 window.focus() 不激活原生窗口,见 main-window-focus)。
- * 程序来源的意图(captured.activates = false)只聚焦。
+ * 程序来源的意图(captured.activates = false)只把该窗口移到最上层(VSCode 扩展 showTextDocument → activateGroup → moveTop)。
  */
 function focusInWindow(focus: () => void, captured: Captured, groupId: string): void {
   focus();
-  if (captured.activates) activateGroupWindow(groupId);
+  activateGroupWindow(captured, groupId);
 }
 
-function activateGroupWindow(groupId: string): void {
+function activateGroupWindow(captured: Captured, groupId: string): void {
   if (typeof document === 'undefined') return; // 非 DOM 环境(同 activeElementNow)
   const doc = [document, ...getPopoutDocuments()].find((d) => hasGroupRoot(d, groupId));
-  activateWindow(doc?.defaultView);
+  if (captured.activates) activateWindow(doc?.defaultView);
+  else raiseWindow(doc?.defaultView);
 }
 
 /**
@@ -152,14 +156,15 @@ export interface EditorFocusIntent {
   focus(tabId?: string, groupId?: string): void;
   /**
    * 调用方已按 shouldFocus 把焦点交给组 groupId(缺省活动组)里的编辑器(打开并定位到行:CodeMirror scrollToLine / Milkdown
-   * 定位)之后调用:用户发起 → 激活该组所在窗口(同 focus 兑现时);程序来源(意图记于 withoutWindowActivation 里)→ 无操作。
+   * 定位)之后调用:用户发起 → 激活该组所在窗口(同 focus 兑现时);程序来源(意图记于 withoutWindowActivation 里)→ 只把该窗口
+   * 移到最上层(raiseWindow)。
    */
   activateWindow(groupId?: string): void;
 }
 
 /**
  * 在用户操作那一刻(打开 / 读盘的任何 await 之前)调用。在 withoutWindowActivation 里调用 = 程序来源(插件 editor.openFile、
- * 调试停下自动定位):之后聚焦编辑器时不激活其所在窗口。
+ * 执行宿主命令):之后聚焦编辑器时不激活其所在窗口,只把它移到最上层。
  */
 export function captureEditorFocusIntent(): EditorFocusIntent {
   const expected = activeElementNow();
@@ -171,7 +176,7 @@ export function captureEditorFocusIntent(): EditorFocusIntent {
   return {
     shouldFocus: (groupId = useEditorStore.getState().activeGroupId) => shouldRestoreFocus(captured, groupId),
     activateWindow(groupId = useEditorStore.getState().activeGroupId) {
-      if (captured.activates) activateGroupWindow(groupId);
+      activateGroupWindow(captured, groupId);
     },
     focus(tabId, groupId) {
       const s = useEditorStore.getState();

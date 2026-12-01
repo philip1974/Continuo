@@ -108,6 +108,7 @@ import {
   type WindowViewAction,
   type HelpAction,
   type WindowViewActionTarget,
+  type WindowFocusTarget,
   type ShowEditContextMenuPayload,
 } from '../shared/window-channels';
 import {
@@ -703,13 +704,14 @@ const api = {
     close: (): Promise<IpcResult<void>> => ipcRenderer.invoke(WINDOW_CHANNELS.CLOSE, {}),
     /**
      * 激活本窗口(主窗 renderer 把面板 / 选择器打开在主窗、而系统焦点在 popout 子窗时调用);target.popoutName → 激活本窗口打开的
-     * 那个 dockview popout 子窗(把焦点交给子窗里的编辑器 / 面板时调用)。
+     * 那个 dockview popout 子窗(把焦点交给子窗里的编辑器 / 面板时调用)。target.mode:moveTop 只移到最上层、force 抢到前台
+     *(见 WindowFocusMode)。
      */
-    focus: (target?: WindowViewActionTarget): Promise<IpcResult<void>> =>
-      ipcRenderer.invoke(
-        WINDOW_CHANNELS.FOCUS,
-        target?.popoutName === undefined ? {} : { popoutName: target.popoutName },
-      ),
+    focus: (target?: WindowFocusTarget): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke(WINDOW_CHANNELS.FOCUS, {
+        ...(target?.popoutName === undefined ? {} : { popoutName: target.popoutName }),
+        ...(target?.mode === undefined ? {} : { mode: target.mode }),
+      }),
     /**
      * 切换窗口的列表:各主窗口及其 popout 子窗(标题、所属主窗、是否当前窗口)。target.popoutName → 当前窗口是本窗口打开的那个子窗
      *(在子窗里触发)。

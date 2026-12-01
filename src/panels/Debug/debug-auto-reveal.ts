@@ -2,8 +2,10 @@
 // 停止位置,revealIfOpened;preserveFocus = !debug.focusEditorOnBreak(默认 true → 聚焦编辑器)。debug.openDebug 默认
 // openOnDebugBreak:因断点停下时打开调试视图)。每一停(经 stopped 事件实时到达的,subscribe 快照恢复的不算)等首帧位置到达后:
 // - **用户自己的调试操作**引起的停下(本窗口调试工具栏 / F5 F6 F10 F11 ⇧F11,见 lastLiveStop.byUser):照 VSCode,以预览方式
-//   在活动编辑器组打开该文件并把焦点交给编辑器。
-// - **其它**(agent 经 MCP 驱动 / 程序自己撞上断点):会话多由 agent 驱动、用户可能正在别处打字 —— 不抢焦点,且不得换下 / 盖住
+//   在活动编辑器组打开该文件并把焦点交给编辑器;编辑器在另一窗口(popout 子窗 / 主窗)时激活该窗口;本应用没有窗口获焦(用户在
+//   别的应用里)时强制激活主窗(VSCode debug.focusWindowOnBreak 默认 true,FocusMode.Force)。
+// - **其它**(agent 经 MCP 驱动 / 程序自己撞上断点):会话多由 agent 驱动、用户可能正在别处打字 —— 不抢焦点(也不激活 / 强制激活
+//   任何窗口,刻意差异:VSCode focusWindowOnBreak 不分来源),且不得换下 / 盖住
 //   焦点所在的面板或编辑器(刻意差异:VSCode 的终端在独立面板区,打开停止位置盖不住它;这里终端与编辑器可在同一 dock 组):
 //   - 在活动编辑器组打开不会盖住焦点所在面板 → 照旧打开(不抢焦点);
 //   - 会盖住(焦点就在活动编辑器组里,或焦点所在面板与它同在一个 dock 组)→ 改投另一个正在显示、且不与焦点面板同组的编辑器组,
@@ -18,7 +20,7 @@ import { isAbsolutePath } from '@/lib/path-cross';
 import { openFileInEditor } from '@/plugins/co-app';
 import { dockPanelContaining, revealPanelOfTypeWithoutFocus } from '@/shell/dock/dock-panel-actions';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
-import { withoutWindowActivation } from '@/shell/dock/main-window-focus';
+import { focusWindowOnBreak, withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import { DEBUG_PANEL_TYPE } from '@/shell/dock/side-panel';
 import { useDebugStore } from '@/stores/debug.store';
 import { editorGroupIdsOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
@@ -129,10 +131,18 @@ function onDebugStateChange(): void {
   if (live.reason === 'breakpoint') {
     revealPanelOfTypeWithoutFocus(DEBUG_PANEL_TYPE, live.byUser ? undefined : { keepFocusedVisible: true });
   }
-  // 停下后自动定位是程序来源:聚焦编辑器(byUser)也不把编辑器所在的另一个窗口拉到前台(见 withoutWindowActivation)
   if (isAbsolutePath(stopped.file)) {
     const { file, line } = stopped;
-    void withoutWindowActivation(() => revealStopLocation(file, line, live.byUser)).catch(() => undefined);
+    if (live.byUser) {
+      // 照 VSCode handleStop:focusStackFrame(聚焦编辑器、激活其编辑器组 → 编辑器在另一窗口时激活该窗口),之后
+      // debug.focusWindowOnBreak(本应用没有窗口获焦 → 强制激活主窗)
+      void revealStopLocation(file, line, true)
+        .then(focusWindowOnBreak)
+        .catch(() => undefined);
+    } else {
+      // agent 驱动的停下不抢焦点(见文件头),也不激活任何窗口
+      void withoutWindowActivation(() => revealStopLocation(file, line, false)).catch(() => undefined);
+    }
   }
 }
 

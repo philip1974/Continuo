@@ -1,11 +1,13 @@
 // BDD: popout-picker 第 2 / 3 条(main 侧)—— window:focus 激活发起方所在窗口(主窗 renderer 在 popout 子窗获焦时把面板 /
-// 选择器打开在主窗后调用);带 popoutName 激活发起方打开的那个子窗(把焦点交给子窗里的目标)。见同目录 README。
+// 选择器打开在主窗后调用);带 popoutName 激活发起方打开的那个子窗(把焦点交给子窗里的目标);第 4 / 5 条 mode:moveTop 只移到
+// 最上层、force 抢到前台。见同目录 README。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WINDOW_CHANNELS } from '../../../electron/shared/window-channels';
 import { registerWindowIpc } from '../../../electron/main/ipc/window.ipc';
 
 type InvokeHandler = (event: { sender: object; senderFrame: unknown }, raw: unknown) => Promise<unknown>;
 
+const { appFocus, appIsHidden } = vi.hoisted(() => ({ appFocus: vi.fn(), appIsHidden: vi.fn(() => false) }));
 const electronMock = vi.hoisted(() => ({
   handlers: new Map<string, InvokeHandler>(),
   senderToWindow: new Map<object, { id: number; focus: () => void }>(),
@@ -15,7 +17,7 @@ const electronMock = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({
-  app: { getPath: vi.fn(() => '/tmp'), on: vi.fn() },
+  app: { getPath: vi.fn(() => '/tmp'), on: vi.fn(), focus: appFocus, isHidden: appIsHidden },
   ipcMain: {
     handle: vi.fn((channel: string, handler: InvokeHandler) => {
       electronMock.handlers.set(channel, handler);
@@ -33,7 +35,7 @@ vi.mock('../../../electron/main/persistence', () => ({ allocateWindowSeq: vi.fn(
 
 const TRUSTED_FRAME = { url: 'file:///app/index.html' };
 const sender = {};
-const win = { id: 7, focus: vi.fn() };
+const win = { id: 7, focus: vi.fn(), moveTop: vi.fn(), show: vi.fn(), isMinimized: vi.fn(() => false), restore: vi.fn() };
 
 function invokeFocus(from: object = sender, raw: unknown = {}): Promise<unknown> {
   const handler = electronMock.handlers.get(WINDOW_CHANNELS.FOCUS);
@@ -72,6 +74,63 @@ describe('window:focus', () => {
     expect(await invokeFocus(sender, { popoutName: 'gone' })).toEqual({ ok: true, data: undefined });
     expect(child.focus).toHaveBeenCalledTimes(1);
     expect(win.focus).not.toHaveBeenCalled();
+  });
+
+  // VSCode hostService.moveTop → nativeHostMainService.moveWindowTop → BrowserWindow.moveTop(editorPart.activateGroup;
+  // 扩展 showTextDocument 打开到另一窗口的编辑器组同样走这里):只移到最上层,不改系统焦点窗口。
+  it('mode=moveTop → 只把目标窗口移到最上层(moveTop),不激活;带 popoutName 同样作用于该子窗', async () => {
+    const child = {
+      id: 8,
+      focus: vi.fn(),
+      moveTop: vi.fn(),
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => false, mainFrame: { name: 'popout-1' } },
+    };
+    electronMock.allWindows = [win, child];
+    electronMock.popoutOwner.set(child, win);
+    expect(await invokeFocus(sender, { mode: 'moveTop' })).toEqual({ ok: true, data: undefined });
+    expect(win.moveTop).toHaveBeenCalledTimes(1);
+    expect(await invokeFocus(sender, { popoutName: 'popout-1', mode: 'moveTop' })).toEqual({ ok: true, data: undefined });
+    expect(child.moveTop).toHaveBeenCalledTimes(1);
+    expect(win.focus).not.toHaveBeenCalled();
+    expect(child.focus).not.toHaveBeenCalled();
+    expect(appFocus).not.toHaveBeenCalled();
+  });
+
+  // VSCode debug.focusWindowOnBreak:hostService.focus(mainWindow, { mode: FocusMode.Force }) → CodeWindow.focus:macOS 上
+  // 应用被隐藏先 show,再 app.focus({ steal: true }),最后 doFocusWindow(最小化先还原,再 focus)。
+  it('mode=force → macOS 抢到前台(隐藏时先 show,app.focus steal),最小化先还原,再激活;其它平台只还原 + 激活', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' });
+      appIsHidden.mockReturnValueOnce(true);
+      win.isMinimized.mockReturnValueOnce(true);
+      expect(await invokeFocus(sender, { mode: 'force' })).toEqual({ ok: true, data: undefined });
+      expect(win.show).toHaveBeenCalledTimes(1);
+      expect(appFocus).toHaveBeenCalledWith({ steal: true });
+      expect(win.restore).toHaveBeenCalledTimes(1);
+      expect(win.focus).toHaveBeenCalledTimes(1);
+      expect(win.show.mock.invocationCallOrder[0]!).toBeLessThan(appFocus.mock.invocationCallOrder[0]!);
+      expect(appFocus.mock.invocationCallOrder[0]!).toBeLessThan(win.focus.mock.invocationCallOrder[0]!);
+
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      await invokeFocus(sender, { mode: 'force' });
+      expect(appFocus).toHaveBeenCalledTimes(1);
+      expect(win.show).toHaveBeenCalledTimes(1);
+      expect(win.focus).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
+  it('缺省方式不还原最小化、不抢前台(原有行为);未知 mode → 拒绝', async () => {
+    win.isMinimized.mockReturnValue(true);
+    await invokeFocus();
+    win.isMinimized.mockReturnValue(false);
+    expect(win.restore).not.toHaveBeenCalled();
+    expect(appFocus).not.toHaveBeenCalled();
+    expect(((await invokeFocus(sender, { mode: 'steal' })) as { ok: boolean }).ok).toBe(false);
+    expect(win.focus).toHaveBeenCalledTimes(1);
   });
 
   it('发起方不对应任何窗口 → NO_WINDOW;多余字段 → 拒绝', async () => {

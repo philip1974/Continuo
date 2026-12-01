@@ -202,6 +202,15 @@ export const POPOUT_NAME_MAX = 256;
 export interface WindowViewActionTarget {
   readonly popoutName?: string;
 }
+/**
+ * window:focus 的方式(缺省 = 激活该窗口):`moveTop` = 只移到最上层、系统焦点窗口不变(VSCode `hostService.moveTop`,
+ * 程序来源激活另一窗口的编辑器组时);`force` = 本应用不在前台也抢到前台(VSCode `FocusMode.Force`,`debug.focusWindowOnBreak`)。
+ */
+export const WINDOW_FOCUS_MODES = ['moveTop', 'force'] as const;
+export type WindowFocusMode = (typeof WINDOW_FOCUS_MODES)[number];
+export interface WindowFocusTarget extends WindowViewActionTarget {
+  readonly mode?: WindowFocusMode;
+}
 
 /** 只出现在代码编辑器右键菜单里的菜单命令(edit-context-menu:更改所有匹配项 / 格式化文档;命令面板同时在应用菜单里)。 */
 /** main 原生对话框里的按钮触发的 renderer 命令(不在菜单栏里):外链确认框「配置受信任的域 → 管理受信任的域」打开设置页。 */

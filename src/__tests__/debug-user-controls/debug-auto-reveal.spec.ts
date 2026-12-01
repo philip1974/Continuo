@@ -13,11 +13,13 @@ const h = vi.hoisted(() => ({
   openFileByPath: vi.fn(async () => ({ ok: true, data: undefined })),
   revealPanel: vi.fn(),
   control: vi.fn(async () => ({ ok: true, data: {} })),
+  focusWindow: vi.fn(async () => ({ ok: true, data: undefined })),
   dockApi: null as unknown,
 }));
 
 vi.mock('../../lib/co-api', () => ({
   coApi: {
+    window: { focus: h.focusWindow },
     debug: {
       onEvent: vi.fn((cb: (event: unknown) => void) => {
         h.events.push(cb);
@@ -87,6 +89,7 @@ afterEach(() => {
   h.dockApi = null;
   useEditorStore.setState({ groups: [{ id: 'editor', tabIds: [], activeTabId: null }], activeGroupId: 'editor' });
   document.body.replaceChildren();
+  vi.restoreAllMocks(); // document.hasFocus 的 spy
   vi.clearAllMocks();
 });
 
@@ -191,7 +194,9 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     expect(h.revealPanel).toHaveBeenCalledWith('debug', undefined);
   });
 
-  it('自动定位是程序来源:打开停止位置时不激活编辑器所在的另一个窗口(第 126 轮 A1;BDD popout-picker 第 4 条)', async () => {
+  // VSCode debugSession handleStop:focusStackFrame(preserveFocus = !focusEditorOnBreak = false)→ 打开编辑器、激活其编辑器组
+  //(editorPart.activateGroup → hostService.moveTop);Continuo 的用户入口激活 = 系统焦点给编辑器所在窗口(popout-picker 第 3 条)。
+  it('用户单步后的停下按用户来源打开:编辑器在另一窗口时激活该窗口(BDD popout-picker 第 5 条)', async () => {
     let suppressed: boolean | null = null;
     h.openFileInEditor.mockImplementationOnce(async () => {
       suppressed = isWindowActivationSuppressed();
@@ -202,8 +207,47 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step' });
     h.stacks[0]!(stack('/repo/app.js', 7));
     await flushMicrotasks();
+    expect(suppressed).toBe(false);
+  });
+
+  // VSCode debug.focusWindowOnBreak(默认 true):getActiveWindow().document.hasFocus() 为假(本应用没有任何窗口获焦)→
+  // hostService.focus(mainWindow, { mode: FocusMode.Force })。
+  it('用户引起的停下(单步 / 继续后命中断点)时本应用没有窗口获焦 → 强制激活主窗(mode=force);已有窗口获焦 → 不请求', async () => {
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const emit = start();
+    void useDebugStore.getState().control('s1', 'continue');
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    h.stacks[0]!(stack('/repo/app.js', 7));
+    await flushMicrotasks(10);
+    expect(h.focusWindow).toHaveBeenCalledTimes(1);
+    expect(h.focusWindow).toHaveBeenCalledWith({ mode: 'force' });
+    expect(h.focusWindow.mock.invocationCallOrder[0]!).toBeGreaterThan(h.openFileInEditor.mock.invocationCallOrder[0]!);
+
+    hasFocus.mockReturnValue(true);
+    emit({ type: 'continued', sessionId: 's1' });
+    void useDebugStore.getState().control('s1', 'stepOver');
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 2, reason: 'step' });
+    h.stacks[1]!(stack('/repo/app.js', 8));
+    await flushMicrotasks(10);
+    expect(h.openFileInEditor).toHaveBeenCalledTimes(2);
+    expect(h.focusWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('非用户引起的停下(agent 驱动)不抢窗口:应用不在前台也不激活,打开停止位置时不激活编辑器所在窗口(刻意差异)', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    let suppressed: boolean | null = null;
+    h.openFileInEditor.mockImplementationOnce(async () => {
+      suppressed = isWindowActivationSuppressed();
+      return { ok: true, lineApplied: true };
+    });
+    const emit = start();
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'breakpoint' });
+    h.stacks[0]!(stack('/repo/app.js', 7));
+    await flushMicrotasks(10);
+    expect(h.openFileInEditor).toHaveBeenCalledTimes(1);
     expect(suppressed).toBe(true);
     expect(isWindowActivationSuppressed()).toBe(false);
+    expect(h.focusWindow).not.toHaveBeenCalled();
   });
 
   it('只算发出操作后的下一停;之后 agent 驱动的停下不再算用户的;发送失败不算', async () => {

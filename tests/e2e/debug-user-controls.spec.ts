@@ -12,6 +12,7 @@ import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { explorerTreeItem, openTreeItem } from './helpers/explorer';
 import { DOCK_POPOUT, editorTab } from './helpers/editor';
+import { recordWindowFocusCalls } from './helpers/os-focus';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ADAPTER = path.join(REPO, 'scripts/debug-spike/.adapter/js-debug/src/dapDebugServer.js');
@@ -560,5 +561,74 @@ test('调试控制台在底部跟随时弹出到子窗 / 收回主窗 → 仍在
   await mcp.call('debug.continue', { session_id });
   await expect(win.getByRole('log')).toContainText('dbg line 349', { timeout: 15_000 });
   await expect.poll(async () => (await gap(win)).gap).toBe(0);
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+// BDD popout-picker 第 5 条 / 本目录 README 第 3 条:用户自己的调试操作引起的停下照 VSCode 切窗口 —— 编辑器在另一窗口时激活该窗口
+//(debugSession handleStop → focusStackFrame → activateGroup);本应用没有窗口获焦时强制激活主窗(debug.focusWindowOnBreak 默认 true,
+// FocusMode.Force)。agent 驱动的停下不激活任何窗口。
+test('调试视图在子窗、子窗获焦:F10 停下 → 主窗编辑器获焦并激活主窗;应用被隐藏时单步停下 → 抢到前台激活主窗;agent 停下不激活', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRAM);
+  const app = apps[apps.length - 1]!;
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('  const sum = a + b;');
+
+  // 调试视图弹出到子窗;关焦点模拟,系统焦点给子窗
+  await win
+    .getByRole('tab', { name: DEBUG_CONSOLE_TAB })
+    .locator('xpath=ancestor::*[contains(@class,"dv-groupview")]')
+    .getByRole('button', { name: DOCK_POPOUT })
+    .click();
+  await expect.poll(() => app.windows().length).toBeGreaterThan(1);
+  const child = app.windows().find((w) => w !== win)!;
+  await expect(child.getByRole('tab', { name: DEBUG_CONSOLE_TAB })).toBeVisible({ timeout: 10_000 });
+  for (const page of [win, child]) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  }
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('popout=1'))?.focus();
+  });
+  // 记录应用的窗口激活(BrowserWindow#focus)与抢前台(app.focus:只记录不执行,不从别的应用抢走系统焦点)
+  const calls = await recordWindowFocusCalls(app);
+  await app.evaluate(({ app: electronApp }) => {
+    const g = globalThis as unknown as { __e2eAppFocus?: unknown[] };
+    g.__e2eAppFocus = [];
+    electronApp.focus = (options?: unknown) => void g.__e2eAppFocus!.push(options ?? null);
+  });
+  const appFocusCalls = () => app.evaluate(() => (globalThis as unknown as { __e2eAppFocus: unknown[] }).__e2eAppFocus);
+  const mainCalls = async () => (await calls()).filter((url) => !url.includes('popout=1'));
+
+  // agent 单步停下:不激活任何窗口
+  await mcp.call('debug.step_over', { session_id });
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('  return sum;');
+  await win.waitForTimeout(500);
+  expect(await calls()).toEqual([]);
+  expect(await appFocusCalls()).toEqual([]);
+
+  // 1. 子窗里按 F10(用户单步)→ 停下:主窗编辑器获焦,主窗被激活
+  await child.keyboard.press('F10');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).not.toBe('  return sum;');
+  await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null), { timeout: 10_000 }).toBe(true);
+  await expect.poll(mainCalls, { timeout: 10_000 }).not.toEqual([]);
+
+  // 2. 应用被隐藏(用户切到别的应用)时用户单步 → 停下后抢到前台(macOS:先 show,再 app.focus({ steal: true }))并激活主窗
+  if (process.platform === 'darwin') {
+    const before = await execLineText(win);
+    await recordWindowFocusCalls(app);
+    await app.evaluate(() => void ((globalThis as unknown as { __e2eAppFocus: unknown[] }).__e2eAppFocus = []));
+    await app.evaluate(({ app: electronApp }) => electronApp.hide());
+    await expect.poll(() => app.evaluate(({ app: electronApp }) => electronApp.isHidden())).toBe(true);
+    await expect.poll(() => win.evaluate(() => document.hasFocus())).toBe(false);
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.debug.stepOver'));
+    await expect.poll(() => execLineText(win), { timeout: 15_000 }).not.toBe(before);
+    await expect.poll(appFocusCalls, { timeout: 10_000 }).toEqual([{ steal: true }]);
+    await expect.poll(mainCalls, { timeout: 10_000 }).not.toEqual([]);
+    expect(await app.evaluate(({ app: electronApp }) => electronApp.isHidden())).toBe(false);
+  }
   await mcp.call('debug.disconnect', { session_id });
 });

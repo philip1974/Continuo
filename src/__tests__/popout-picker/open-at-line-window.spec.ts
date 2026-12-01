@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // BDD: popout-picker 第 4 条 ——「打开并定位到行」把焦点交给另一窗口里的编辑器:用户入口(搜索结果双击 / Enter、搜索编辑器、
 // 终端 ⌘ 单击 file:line、调试面板点栈帧 / 断点、Markdown 链接、转到定义)同 editor-focus-registry 激活编辑器所在窗口;程序来源
-//(插件 app.editor.openFile 带行号)只定位 / 聚焦,不激活窗口。第 126 轮 A1 复审:定位到行时只 view.focus(),系统焦点留在原窗口。
+//(插件 app.editor.openFile 带行号)定位 / 聚焦,编辑器所在窗口只移到最上层(VSCode moveTop),不激活。第 126 轮 A1 复审:定位到行时
+// 只 view.focus(),系统焦点留在原窗口。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -103,7 +104,9 @@ describe('4. 打开并定位到行:用户入口激活编辑器所在窗口,程�
     expect(h.focusWindow).not.toHaveBeenCalled();
   });
 
-  it('插件 app.editor.openFile 带行号(经主进程校验读取 / 无权限存储两条路径)→ 定位并聚焦编辑器,但不激活子窗', async () => {
+  // VSCode 扩展 showTextDocument(preserveFocus 缺省 false)→ openEditor → editorPart.activateGroup → hostService.moveTop(编辑器组
+  // 所在窗口):只移到最上层,系统焦点窗口不变(主窗里正在打的字不落进子窗,第 126 轮 A1)。
+  it('插件 app.editor.openFile 带行号(经主进程校验读取 / 无权限存储两条路径)→ 定位并聚焦编辑器,子窗只移到最上层(moveTop),不激活', async () => {
     const perms = new InMemoryPermissionStore();
     await perms.grant('com.e2e.open', ['fs']);
     editorInPopout('/work/a.ts');
@@ -116,6 +119,7 @@ describe('4. 打开并定位到行:用户入口激活编辑器所在窗口,程�
     expect(await direct.editor.openFile('/work/a.ts', { line: 2 })).toEqual({ ok: true, lineApplied: true });
     // 照常聚焦(scrollToLine 未带 focus:false)
     expect(scrollToLine).toHaveBeenLastCalledWith(view, 2, undefined, undefined);
-    expect(h.focusWindow).not.toHaveBeenCalled();
+    expect(h.focusWindow).toHaveBeenCalledTimes(3);
+    for (const call of h.focusWindow.mock.calls as unknown[][]) expect(call).toEqual([{ popoutName: 'popout-1', mode: 'moveTop' }]);
   });
 });

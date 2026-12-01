@@ -384,12 +384,14 @@ test('插件 setTimeout 里 app.output.show()(输出面板在子窗,主窗获焦
   await focusMain(app);
   await expectOsFocus(app, () => focusedWindow(app), 'main');
   const calls = await recordWindowFocusCalls(app);
+  const moveTops = await recordMoveTopCalls(app);
   await win.evaluate(() => {
     setTimeout(() => (globalThis as unknown as { __e2eProbe: Probe }).__e2eProbe.show(), 0);
   });
   await expect(child.locator(`[data-output-channel="plugin:${PROBE}"]`)).toContainText('focus probe ready', { timeout: 10_000 });
   await win.waitForTimeout(500);
   expect(await calls()).toEqual([]);
+  expect(await moveTops()).toEqual([]); // 视图不动窗口(VSCode outputChannel.show → openView 不调 hostService)
   await expectOsFocus(app, () => focusedWindow(app), 'main', 2_000);
 
   // 对照:用户命令(同一面板、同一窗口状态)照旧激活子窗
@@ -397,7 +399,26 @@ test('插件 setTimeout 里 app.output.show()(输出面板在子窗,主窗获焦
   await expect.poll(async () => (await calls()).filter((url) => url.includes('popout=1')), { timeout: 10_000 }).not.toEqual([]);
 });
 
-test('插件 app.editor.openFile 带行号(编辑器在主窗,子窗获焦)→ 主窗编辑器定位并获 DOM 焦点,不激活主窗', async () => {
+/** 记录此后应用对窗口调用的 BrowserWindow#moveTop(窗口 URL),返回读取函数;照常执行。 */
+async function recordMoveTopCalls(app: ElectronApplication): Promise<() => Promise<string[]>> {
+  await app.evaluate(({ BrowserWindow }) => {
+    const g = globalThis as unknown as { __e2eMoveTop?: string[]; __e2eMoveTopHooked?: boolean };
+    g.__e2eMoveTop = [];
+    if (g.__e2eMoveTopHooked) return;
+    g.__e2eMoveTopHooked = true;
+    const proto = BrowserWindow.prototype as unknown as { moveTop: (this: Electron.BrowserWindow) => void };
+    const orig = proto.moveTop;
+    proto.moveTop = function (this: Electron.BrowserWindow) {
+      g.__e2eMoveTop?.push(this.webContents.getURL());
+      return orig.call(this);
+    };
+  });
+  return () => app.evaluate(() => (globalThis as unknown as { __e2eMoveTop?: string[] }).__e2eMoveTop ?? []);
+}
+
+// VSCode 扩展 showTextDocument → openEditor → editorPart.activateGroup → hostService.moveTop:编辑器所在窗口移到最上层,系统焦点
+// 窗口不变(BDD 第 4 条)。
+test('插件 app.editor.openFile 带行号(编辑器在主窗,子窗获焦)→ 主窗编辑器定位并获 DOM 焦点,主窗只移到最上层(moveTop),不激活', async () => {
   test.setTimeout(120_000);
   // 输出面板所在的组弹出到子窗(子窗里没有编辑器组:打开落在主窗的活动编辑器组,见 popout-open-target)
   const { app, win, child, ws } = await launchAndPopOut(
@@ -417,6 +438,7 @@ test('插件 app.editor.openFile 带行号(编辑器在主窗,子窗获焦)→ �
   await focusPopout(app);
   await expectOsFocus(app, () => focusedWindow(app), 'popout');
   const calls = await recordWindowFocusCalls(app);
+  const moveTops = await recordMoveTopCalls(app);
   const result = await win.evaluate(
     async ([dir, file]) => JSON.stringify(await (globalThis as unknown as { __e2eProbe: Probe }).__e2eProbe.open(dir!, file!, 2)),
     [ws, path.join(ws, 'probe-target.ts')],
@@ -424,8 +446,11 @@ test('插件 app.editor.openFile 带行号(编辑器在主窗,子窗获焦)→ �
   expect(JSON.parse(result)).toEqual({ ok: true, lineApplied: true });
   await expect(win.locator('.cm-activeLine')).toContainText('export const second');
   await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null)).toBe(true);
+  const isMain = (url: string) => !url.includes('popout=1');
+  await expect.poll(async () => (await moveTops()).map(isMain), { timeout: 10_000 }).toEqual([true]);
   await win.waitForTimeout(500);
   expect(await calls()).toEqual([]);
+  expect((await moveTops()).map(isMain)).toEqual([true]);
   await expectOsFocus(app, () => focusedWindow(app), 'popout', 2_000);
 });
 

@@ -17,6 +17,7 @@ vi.mock('@tanstack/react-virtual', () => ({
 import { runMenuCommand } from '@/shell/menu-commands';
 import { PickerModals } from '@/shell/PickerModals';
 import { markDockLayoutRestored, openOrFocusPanelNow, setDockApi, showEditorGroupPanel } from '@/shell/dock/dock-api-ref';
+import { withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import { registerEditorFocus, requestEditorFocus } from '@/panels/Editor/editor-focus-registry';
 import { revealSymbol } from '@/panels/Editor/markdown-symbol-navigation';
 import { EditorView } from '@codemirror/view';
@@ -388,5 +389,47 @@ describe('4. 程序来源(插件)显示面板 → 照常显示,不激活窗口',
     await coApp.commands.execute('workbench.view.output');
     expect(focusWindow).toHaveBeenCalledTimes(1);
     expect(focusWindow).toHaveBeenCalledWith();
+  });
+
+  // VSCode 扩展 showTextDocument / 执行打开编辑器的命令 → openEditor → editorPart.activateGroup → hostService.moveTop(编辑器组所在
+  // 窗口,只移到最上层、系统焦点窗口不变);视图(outputChannel.show / openView)不动窗口(上面几条)。
+  it('程序来源聚焦另一窗口里的编辑器(插件打开文件)→ 编辑器照常聚焦,其窗口只移到最上层(moveTop),不激活;两个方向都是', async () => {
+    const { win } = withPopout();
+    win.name = 'popout-1';
+    const mainHas = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const popoutHas = vi.spyOn(win.document, 'hasFocus').mockReturnValue(false);
+    const root = (doc: Document, groupId: string) => {
+      const el = doc.createElement('div');
+      el.setAttribute('data-editor-panel-root', '');
+      el.setAttribute('data-editor-group-id', groupId);
+      doc.body.appendChild(el);
+    };
+    root(win.document, 'g-popout');
+    root(document, 'g-main');
+
+    // 主窗获焦,插件打开的文件落进子窗组 → 子窗 moveTop
+    const popoutFocus = vi.fn();
+    const offPopout = registerEditorFocus('/a.ts', popoutFocus, 'g-popout');
+    withoutWindowActivation(() => requestEditorFocus('/a.ts', 'g-popout'));
+    await waitFor(() => expect(popoutFocus).toHaveBeenCalledTimes(1));
+    expect(focusWindow).toHaveBeenCalledTimes(1);
+    expect(focusWindow).toHaveBeenCalledWith({ popoutName: 'popout-1', mode: 'moveTop' });
+
+    // 子窗获焦,落进主窗组 → 主窗 moveTop
+    mainHas.mockReturnValue(false);
+    popoutHas.mockReturnValue(true);
+    const mainFocus = vi.fn();
+    const offMain = registerEditorFocus('/b.ts', mainFocus, 'g-main');
+    withoutWindowActivation(() => requestEditorFocus('/b.ts', 'g-main'));
+    await waitFor(() => expect(mainFocus).toHaveBeenCalledTimes(1));
+    expect(focusWindow).toHaveBeenCalledTimes(2);
+    expect(focusWindow).toHaveBeenLastCalledWith({ mode: 'moveTop' });
+
+    // 目标窗口本就获焦 → 不请求
+    withoutWindowActivation(() => requestEditorFocus('/a.ts', 'g-popout'));
+    await waitFor(() => expect(popoutFocus).toHaveBeenCalledTimes(2));
+    expect(focusWindow).toHaveBeenCalledTimes(2);
+    offPopout();
+    offMain();
   });
 });

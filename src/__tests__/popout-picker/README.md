@@ -46,21 +46,45 @@ renderer 的 `window.focus()` 不激活原生窗口(Electron 45):从主窗把焦
 
 ### 4. 只有用户发起才激活窗口;「打开并定位到行」同样激活(第 126 轮 A1 复审)
 
-VSCode:扩展调用(`outputChannel.show`、`showTextDocument`)不切原生窗口,`hostService.focus / moveTop` 只在用户发起的编辑器组
-激活路径;Continuo 约定插件 / agent 不抢窗口。此前插件 `setTimeout` 里 `app.output.show()`(输出面板在子窗)把子窗顶到前台,
+VSCode(源码对照 microsoft/vscode main 8a54d5ab):扩展调用 `outputChannel.show()` → `mainThreadOutputService.$reveal` →
+`outputService.showChannel` → `viewsService.openView`(`viewsService.ts` 302–319),视图路径不调 `hostService`,不动原生窗口;
+扩展 `showTextDocument`(`mainThreadEditors.ts` 242–260,preserveFocus 缺省 false)→ `openEditor` → `editorGroupView.doOpenEditor`
+`activateGroup = !preserveFocus`(1324)→ `editorPart.activateGroup` → `hostService.moveTop(编辑器组所在窗口)`(`editorPart.ts`
+452–461;`nativeHostService.moveTop` 只有一个窗口时不操作,168–174;main `BrowserWindow.moveTop()`,只调整层叠顺序、不改系统焦点
+窗口,Electron mac `orderWindowByShuffling`)。此前插件 `setTimeout` 里 `app.output.show()`(输出面板在子窗)把子窗顶到前台,
 主窗正在打的字落进子窗;而搜索结果双击等「打开并定位到行」只 `view.focus()`,系统焦点留在原窗口。
 
 - 程序来源在 `withoutWindowActivation(fn)`(`main-window-focus.ts`)里发起:期间 `activateWindow` / `focusMainWindowFromPopout`
-  不操作;面板照常显示、编辑器照常定位 / 聚焦(DOM 焦点不变),只是不切换原生窗口
+  不操作;面板照常显示、编辑器照常定位 / 聚焦(DOM 焦点不变),系统焦点窗口不变
   - 插件边界(`scoped-app`):`app.output.show()`、`app.dock.openPanel()`、`app.editor.openFile()`(含经主进程校验读取的
     `openVerifiedFile`)、第三方插件 `commands.execute` / `commands.get(..).fn()` 执行的命令
-  - 调试停下自动定位(`debug-auto-reveal`,含用户单步后的停下)
+  - agent 驱动的调试停下自动定位(`debug-auto-reveal`;用户调试操作引起的停下见第 5 条)
   - 布局恢复前排队的面板入口(`runWhenDockLayoutReady`)按排队时的来源执行
 - 编辑器焦点意图(`captureEditorFocusIntent`)在发起那一刻记下来源:用户发起的意图聚焦时激活编辑器组所在窗口
-  (`intent.focus()` 兑现时,及 `intent.activateWindow(groupId)`);程序来源的只聚焦
+  (`intent.focus()` 兑现时,及 `intent.activateWindow(groupId)`);程序来源的聚焦编辑器后,编辑器组所在窗口**只移到最上层**
+  (`raiseWindow` → `window:focus { mode: 'moveTop' }` → `BrowserWindow.moveTop()`;目标窗口已获焦 / 没有 popout 子窗 → 不操作):
+  插件打开的文件落在主窗而焦点在子窗 → 主窗移到子窗之上,按键仍进子窗;反方向同理
+- 面板 / 视图(`app.output.show()`、`app.dock.openPanel()`、执行打开面板的命令)→ 不移动、不激活任何窗口
 - 「打开并定位到行」(`co-app` `openInEditor`,CodeMirror `scrollToLine` / Milkdown 定位)判定聚焦 → `intent.activateWindow`:
   搜索结果双击 / Enter、搜索编辑器打开结果、终端 ⌘ 单击 file:line、调试面板点栈帧 / 断点、Markdown 链接、转到定义;
   只定位不聚焦(`preserveFocus`:搜索结果单击)→ 不激活
+
+### 5. 用户调试操作引起的停下:切到编辑器所在窗口;应用不在前台时抢到前台(用户 2026-12-01 决定改回 VSCode)
+
+VSCode `debugSession.ts` `handleStop`(1357–1407,main 8a54d5ab):`!event.preserveFocusHint && 有调用栈` 时
+`debugService.focusStackFrame(…, { preserveFocus: !debug.focusEditorOnBreak })`(默认 true → 聚焦编辑器;`debugService.ts` 1042–1046 →
+`StackFrame.openInEditor`,`debugModel.ts` 576–586 → `openEditor` → `activateGroup` → `moveTop`);随后 `debug.focusWindowOnBreak`
+(默认 true,`debug.contribution.ts` 621–625)且 `getActiveWindow().document.hasFocus()` 为假(本应用没有任何窗口获焦,`dom.ts`
+`getActiveDocument` 1175–1204)→ `hostService.focus(mainWindow, { mode: FocusMode.Force })`(`windowImpl.ts` 452–475:macOS 隐藏时先
+`show`,`app.focus({ steal: true })`,再 `doFocusWindow` 506–523 还原最小化 + focus)。不分停下原因(单步 / 断点 / 暂停 / 异常)。
+
+- 用户自己的调试操作引起的停下(`lastLiveStop.byUser`:本窗口调试工具栏 / F5 F6 F10 F11 ⇧F11 之后的第一停,含 F5 继续后命中断点)
+  不再包 `withoutWindowActivation`:按用户来源打开停止位置并聚焦编辑器 → 编辑器在另一窗口(调试视图在子窗、编辑器在主窗,或反过来)
+  时激活该窗口(同第 3 条;Continuo 把用户入口的 `activateGroup → moveTop` 统一映射为激活,见第 3 条)
+- 打开后本应用没有任何窗口获焦(用户在别的应用里 / 应用被隐藏)→ `focusWindowOnBreak()` → `window:focus { mode: 'force' }`:
+  main 照 VSCode `FocusMode.Force` 抢到前台并激活主窗(不是编辑器所在子窗,同 VSCode `mainWindow`);已有窗口获焦 → 不请求
+- 刻意差异:agent 驱动 / 非用户操作引起的停下不激活、不强制激活任何窗口(VSCode `focusWindowOnBreak` 不分来源;Continuo 的调试会话
+  多由 agent 驱动,沿用 `debug-user-controls` 第 3 条「非用户引起的停下不抢焦点」);Continuo 不读 DAP `preserveFocusHint`(原有)
 
 ## 模块
 
@@ -70,12 +94,12 @@ VSCode:扩展调用(`outputChannel.show`、`showTextDocument`)不切原生窗口
 | `src/plugins/picker/picker-window.tsx` | `PickerPortal`:按 `hostDocument` portal;子窗关闭 → 关闭 |
 | `src/plugins/picker/use-picker-toggle-hotkey.ts` | ⌘P / ⇧⌘P 在主窗与各 popout 子窗监听 |
 | `src/plugins/command-palette/useCommandHotkeys.ts` | `POPOUT_HOTKEY_COMMAND_IDS` 加转到行 / 打开最近 / 显示所有命令 |
-| `src/shell/dock/main-window-focus.ts` | `focusMainWindowFromPopout`、`activateWindow`、`withoutWindowActivation` |
+| `src/shell/dock/main-window-focus.ts` | `focusMainWindowFromPopout`、`activateWindow`、`withoutWindowActivation`、`raiseWindow`(moveTop)、`focusWindowOnBreak`(force) |
 | `src/panels/Editor/editor-focus-registry.ts` | 兑现编辑器聚焦时激活编辑器组所在窗口;意图记下来源(`activateWindow`) |
 | `src/plugins/co-app.ts` | 打开并定位到行聚焦时激活编辑器所在窗口(`open-at-line-window.spec.ts`) |
-| `src/plugins/scoped-app.ts` / `src/panels/Debug/debug-auto-reveal.ts` | 程序来源入口包 `withoutWindowActivation` |
+| `src/plugins/scoped-app.ts` / `src/panels/Debug/debug-auto-reveal.ts` | 程序来源入口包 `withoutWindowActivation`;用户调试操作引起的停下按用户来源 + `focusWindowOnBreak`(`debug-auto-reveal.spec.ts`) |
 | `src/panels/Editor/markdown-symbol-navigation.ts` / `markdown-outline-registry.ts` | 聚焦定位时激活编辑器所在窗口 |
-| `electron/main/ipc/window.ipc.ts` | `window:focus`(可带 `popoutName`) |
+| `electron/main/ipc/window.ipc.ts` | `window:focus`(可带 `popoutName`;`mode: 'moveTop'` 只移到最上层,`mode: 'force'` 抢到前台) |
 
 ## E2E
 

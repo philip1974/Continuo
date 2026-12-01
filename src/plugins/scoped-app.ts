@@ -741,7 +741,8 @@ function makeEditor(
         releasePluginOpenedPath(read.canonicalPath);
         return revokedResult;
       }
-      // 程序来源:定位后聚焦编辑器,但不把编辑器所在的窗口拉到前台(焦点意图在打开时记下,见 captureEditorFocusIntent)
+      // 程序来源:定位后聚焦编辑器,编辑器所在窗口只移到最上层、不激活(VSCode showTextDocument → moveTop;焦点意图在打开时记下,
+      // 见 captureEditorFocusIntent)
       return withoutWindowActivation(() => rawEditor.openVerifiedFile(read.canonicalPath, read.content, opts, path));
     },
   };
