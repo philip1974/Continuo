@@ -163,6 +163,23 @@ let nextConsoleLineId = 1;
  */
 const userDrivenSessions = new Set<string>();
 
+/**
+ * 最近结束的会话(结束时可能还没有输出,没留下 endedConsole):结束后才到达的输出据此追加 / 建立保留的控制台 —— js-debug
+ * 程序崩溃时 child 先 terminated,父连接随后才发异常栈(VSCode raw.onDidOutput 不看会话状态)。新会话开始时清掉。runtime only。
+ */
+let lastEndedSession: { readonly sessionId: string; readonly label?: string } | null = null;
+
+/** 结束后才到达的输出追加到保留的控制台(同一上限,保留最近的)。 */
+function appendEndedOutput(ended: DebugEndedConsole, entries: readonly DebugOutputEntry[]): DebugEndedConsole {
+  if (entries.length === 0) return ended;
+  const lines = [
+    ...ended.lines,
+    ...entries.map((entry) => ({ id: nextConsoleLineId++, category: entry.category, text: entry.output })),
+  ];
+  const overflow = lines.length - DEBUG_VIEW_OUTPUT_ENTRIES_MAX;
+  return { ...ended, lines: overflow > 0 ? lines.slice(overflow) : lines };
+}
+
 /** 追加控制台行并按上限保留最近的(截掉时记 consoleTruncated)。 */
 function appendConsole(
   session: DebugSessionShadow,
@@ -503,7 +520,8 @@ export const useDebugStore = create<DebugState>((set, get) => ({
         const current = getOrCreateSession(state.sessions, event.sessionId);
         const sessions = new Map(state.sessions);
         sessions.set(event.sessionId, { ...current, ...(event.label !== undefined ? { label: event.label } : {}) });
-        // 新会话开始:上一个会话留下的控制台不再显示(VSCode 同)。
+        // 新会话开始:上一个会话留下的控制台不再显示(VSCode 同),它迟到的输出也不再收。
+        lastEndedSession = null;
         return { sessions, endedConsole: null };
       });
       return;
@@ -512,7 +530,16 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     if (event.type === 'output') {
       set((state) => {
         const current = state.sessions.get(event.sessionId);
-        if (!current) return state;
+        if (!current) {
+          // 会话已结束:结束后才到达的输出(崩溃栈)追加到它保留的控制台;别的未知会话的输出不收。
+          const ended =
+            state.endedConsole?.sessionId === event.sessionId
+              ? state.endedConsole
+              : lastEndedSession?.sessionId === event.sessionId
+                ? { ...lastEndedSession, lines: [] }
+                : null;
+          return ended === null ? state : { endedConsole: appendEndedOutput(ended, event.entries) };
+        }
         const sessions = new Map(state.sessions);
         sessions.set(event.sessionId, appendOutputEntries(current, event.entries));
         return { sessions };
@@ -610,6 +637,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
       set((state) => {
         const ended = state.sessions.get(event.sessionId);
         if (!ended) return state;
+        lastEndedSession = { sessionId: ended.id, ...(ended.label !== undefined ? { label: ended.label } : {}) };
         const sessions = new Map(state.sessions);
         sessions.delete(event.sessionId);
         return {
@@ -925,6 +953,7 @@ export function startDebugStoreSync(): void {
 
 export function resetDebugStoreForTest(): void {
   userDrivenSessions.clear();
+  lastEndedSession = null;
   unsubscribeDebugEvents?.();
   unsubscribeDebugEvents = null;
   debugSyncGuard.begin(); // 作废在途的 subscribe 快照

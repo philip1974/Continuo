@@ -443,3 +443,69 @@ test('只改大小写的改名(app.js → App.js)→ 旧断点删除;在 App.js 
   expect(JSON.stringify(result)).not.toContain('"reason');
   expect(JSON.stringify(result)).toMatch(/error/i);
 });
+
+const CRASH_PROGRAM = [
+  'function add(a, b) {',
+  '  const sum = a + b;',
+  '  return sum;',
+  '}',
+  "console.log('hi2');",
+  'add(2, 3);',
+  "throw new Error('x2');",
+  '',
+].join('\n');
+const UNVERIFIED = /^(Unverified Breakpoint|未验证的断点|확인되지 않은 중단점)$/;
+const EVALUATE_INPUT = /^(Evaluate expression|表达式求值|식 평가)$/;
+const BREAKPOINTS_TAB = /^(Breakpoints|断点|중단점)$/;
+
+// BDD: src/__tests__/debug-user-controls/ README「2」、src/__tests__/51-debug-breakpoint-ui/ README「未验证的断点」。
+test('未验证断点:本地化提示 + gutter 灰色空心;求值失败显示适配器的错误文案;程序崩溃的异常栈进调试控制台', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(CRASH_PROGRAM);
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  // 从未加载的文件上的断点:整个会话都未验证(js-debug 父连接回未本地化的键 breakpoint.provisionalBreakpoint)
+  writeFileSync(path.join(ws, 'unused.js'), 'module.exports = 1;\n');
+  await openTreeItem(win, 'unused.js');
+  const unusedEditor = win.locator('.cm-editor', { has: win.locator('.cm-line', { hasText: 'module.exports = 1;' }) });
+  const unusedLine = unusedEditor.locator('.cm-line').first();
+  await expect(unusedLine).toBeVisible({ timeout: 10_000 });
+  const gutter = await unusedEditor.locator('.cm-breakpoint-gutter').boundingBox();
+  const lineBox = await unusedLine.boundingBox();
+  await win.mouse.click(gutter!.x + gutter!.width / 2, lineBox!.y + lineBox!.height / 2);
+  await expect(unusedEditor.locator('.cm-debug-breakpoint-marker')).toHaveCount(1);
+  // 没有会话:用户断点是实心红点
+  await expect(unusedEditor.locator('.cm-debug-breakpoint-unverified')).toHaveCount(0);
+
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  const stop = await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
+  expect(stop.reason).toBe('breakpoint');
+  // (焦点在 unused.js 编辑器里:agent 的停下不换下它,app.js 的执行行不一定可见,这里不查)
+
+  // 1. 断点页:未验证的断点显示本地化提示,不显示原始键
+  await win.getByRole('tab', { name: BREAKPOINTS_TAB }).click();
+  await expect(win.getByText(UNVERIFIED)).toHaveCount(1, { timeout: 15_000 });
+  await expect(win.getByText('breakpoint.provisionalBreakpoint')).toHaveCount(0);
+  // 2. gutter:unused.js 上的断点是灰色空心(读屏「未验证的断点」),app.js 命中的断点仍是实心
+  await editorTab(win, /unused\.js/).click();
+  const hollow = unusedEditor.locator('.cm-debug-breakpoint-unverified');
+  await expect(hollow).toHaveCount(1, { timeout: 15_000 });
+  await expect(hollow).toHaveAttribute('aria-label', UNVERIFIED);
+
+  // 3. 控制台求值失败:显示 adapter 的错误文案(body.error.format),不是「DAP request N failed」
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  const input = win.getByRole('textbox', { name: EVALUATE_INPUT });
+  await input.fill('nonexistent_var');
+  await input.press('Enter');
+  await expect(win.getByRole('log')).toContainText('nonexistent_var is not defined', { timeout: 15_000 });
+  await expect(win.getByRole('log')).not.toContainText('DAP request');
+
+  // 4. 继续 → 程序抛错崩溃:异常栈(child 结束之后才由父连接发出)也显示在保留的控制台里
+  await mcp.call('debug.continue', { session_id });
+  await expect(win.getByRole('log')).toContainText('Error: x2', { timeout: 15_000 });
+  await expect(win.getByRole('log')).toContainText('hi2');
+  await expect(win.getByText(/^(ended|已结束|종료됨)$/)).toBeVisible();
+  const out = await mcp.call<{ entries: Array<{ output: string }> }>('debug.read_output', { session_id });
+  expect(out.entries.map((e) => e.output).join('')).toContain('Error: x2');
+  await mcp.call('debug.disconnect', { session_id });
+});

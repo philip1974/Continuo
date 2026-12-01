@@ -533,6 +533,7 @@ export const en = {
   'panels.debug.load_more': 'Load more',
   'panels.debug.breakpoint.verified': 'verified',
   'panels.debug.breakpoint.pending': 'pending',
+  'panels.debug.breakpoint.unverified': 'Unverified Breakpoint',
   'panels.debug.tab.console': 'Debug Console',
   'panels.debug.toolbar_aria': 'Debug actions',
   'panels.debug.ended': 'ended',

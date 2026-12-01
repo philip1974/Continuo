@@ -217,6 +217,37 @@ describe('topic51 Op5 · DebugPanel', () => {
     expect(screen.getByText('verified')).toBeTruthy();
   });
 
+  // VSCode getBreakpointMessageAndIcon:未验证 → adapter 的提示,没有则「Unverified Breakpoint」(本地化)。
+  // js-debug 父连接回的是未本地化的键 `breakpoint.provisionalBreakpoint`:不原样显示。
+  it('未验证断点:显示 adapter 的提示;提示是消息键或没有提示 → 显示本地化的「未验证的断点」', () => {
+    useDebugStore.setState({
+      sessions: new Map([
+        [
+          's3',
+          {
+            id: 's3',
+            breakpoints: [
+              { file: '/repo/b.ts', line: 3, verified: false, message: 'breakpoint.provisionalBreakpoint' },
+              { file: '/repo/b.ts', line: 5, verified: false },
+              { file: '/repo/b.ts', line: 7, verified: false, message: 'Unbound breakpoint' },
+              { file: '/repo/b.ts', line: 9, verified: true },
+            ],
+            frames: [],
+            scopes: [],
+            variableRefs: new Map(),
+            lastStoppedOrder: 0,
+          },
+        ],
+      ]),
+    });
+    setLocale('zh');
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: t('panels.debug.tab.breakpoints') }));
+    expect(screen.queryByText('breakpoint.provisionalBreakpoint')).toBeNull();
+    expect(screen.getAllByText('未验证的断点')).toHaveLength(2);
+    expect(screen.getByText('Unbound breakpoint')).toBeTruthy();
+  });
+
   // 满页(next_start)→ 显示「加载更多」,点击把下一页追加到同一作用域下;末页后按钮消失。
   it('变量满页 → 显示 Load more,点击追加第二页', async () => {
     const getVariables = vi.mocked(coApi.debug.getVariables);

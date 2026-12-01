@@ -20,6 +20,15 @@
 - 打不开的栈帧(无源码 / 非绝对路径的内部伪路径,VSCode 调用栈给这类帧加 `.disabled` 弱化)不是按钮:非交互元素 + 斜体 + 名称
   fg-muted,不叠透明度(禁用按钮 opacity 0.5 曾把路径压到 2.34:1),完整「路径:行号」仍在 title(`debug-panel.spec.tsx`)。
 - `breakpoints-changed` 事件携带该 source(`file`)的完整断点集合(adapter 校正后的行号),`debug.store` 整组替换该文件的记录、其它文件保留:同文件多个断点同时显示,同一逻辑断点被重新校正到别的行时不留旧红点。
+- 未验证的断点(VSCode `getBreakpointMessageAndIcon`:调试进行中 && `!verified`):
+  - main 聚合各连接的回报时,都未验证也优先存活 child 的回报(VSCode 按聚焦的 child 会话显示;js-debug 父连接的提示是未本地化的键
+    `breakpoint.provisionalBreakpoint`),没有存活 child 的回报才用父连接的(`debug-service.spec.ts`)。
+  - Debug 面板「断点」页:显示 adapter 的提示;没有提示或提示形如 `a.b` 的消息键 → 显示本地化的「未验证的断点」
+    (`panels.debug.breakpoint.unverified`,VSCode `unverifiedBreakpoint` 的 zh / ko 语言包译文)(`debug-panel.spec.tsx`)。
+  - 编辑器 gutter:调试进行中未验证的断点画灰色空心圆(VSCode `debug-breakpoint-unverified`,`--md-debug-breakpoint-unverified`:
+    VSCode `debugIcon.breakpointUnverifiedForeground` #848484,light / hcLight 加深到 #767676 保证对 surface 阶梯 ≥ 3),
+    `title` / `aria-label`「未验证的断点」;任一会话在该行已验证即实心红点;没有会话时用户断点照常实心(`breakpoint-gutter.spec.tsx`)。
+    刻意简化:gutter 的提示固定为「未验证的断点」,不带 adapter 的逐条提示(VSCode 悬停显示该条提示)。
 - Debug 事件同步(`startDebugStoreSync`)在 renderer 启动入口(`main-app` 的 `init()`,首次渲染前)开始,不依赖 Debug 面板挂载;重复调用幂等(只订阅一次);Debug 面板自身不再调用。main 按 owner window 只把事件发给本窗口。
 - renderer 重载(Cmd+R)后恢复现有调试会话:`subscribe` 返回本窗口(按 owner window 过滤)会话的快照 —— 当前停点(stopSeq / reason;栈帧由 main 按当前停点的线程取)、按 source 的完整断点集合(每会话断点总数封顶 `DEBUG_VIEW_SNAPSHOT_BREAKPOINTS_MAX`,超限**最新优先**:文件按最后一次发事件先后排列,保留最近的;main 快照、renderer 事件累计 / 快照校验 / 快照与事件合并共用 `capGroupsNewestFirst`)。`debug.store` 据此初始化并拉取停点的栈帧 / 作用域,之后事件照常增量;快照送达前已收到事件的会话以事件为准(不改停点、只补缺的 source,补入的排在前,与 main 顺序一致),已结束的会话不复活。
 - 拉取失败不静默(`fetch-failure-feedback.spec.tsx`):停下后取栈 / 作用域失败(`ok:false` 或 reject)按错误码本地化提示,但仅当会话仍停在发起拉取的那一停(`stopSeq` 未变)—— continue 或进入下一停后迟到的旧失败不提示;用户点「加载作用域」取变量失败同样提示、按钮恢复可点;所有失败路径都不产生未处理 rejection。

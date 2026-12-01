@@ -41,6 +41,9 @@
    * 与断点红色区分开。执行箭头 VSCode 原值 #be8700 在 container-low 上只有 2.87:1(WCAG 1.4.11 要求图形 ≥ 3),同色相加深到
    * #a87700:对 surface 阶梯 3.86 / 3.60 / 3.41 / 3.23 / 3.06(BDD: src/__tests__/design-system/contrast.spec.ts)。 */
   --md-debug-breakpoint: #d32f2f;
+  /* 未验证断点空心圈:VSCode debugIcon.breakpointUnverifiedForeground #848484 在 light surface 阶梯上最低 2.89:1,
+   * 加深到 #767676(≥ 3.5,BDD: src/__tests__/design-system/contrast.spec.ts)。 */
+  --md-debug-breakpoint-unverified: #767676;
   --md-debug-exec-line: rgba(255, 255, 102, 0.45);
   --md-debug-exec-marker: #a87700;
 
@@ -135,6 +138,7 @@
 .dark {
   /* Debug 可视化 */
   --md-debug-breakpoint: #ff6b6b;
+  --md-debug-breakpoint-unverified: #848484; /* debugIcon.breakpointUnverifiedForeground */
   /* 执行行黄底:VSCode dark #ffff0033(20%)叠 surface 后 oneDark 变量名只有 3.26、注释 2.88;降到 10%:变量名 4.52、
    * 关键字 4.91、函数名 6.12、注释 5.23(gutter 黄箭头仍标出执行行)。 */
   --md-debug-exec-line: rgba(255, 255, 0, 0.1);
@@ -221,6 +225,7 @@
   /* debugIcon.breakpointForeground(三主题同值)/ breakpointCurrentStackframeForeground hcDark。执行行底比 VSCode
    * #ffff0033 淡(12%)、另由 high-contrast.css 加执行箭头色边框:行内语法色仍 ≥ 7。 */
   --md-debug-breakpoint: #e51400;
+  --md-debug-breakpoint-unverified: #848484;
   --md-debug-exec-line: rgba(255, 255, 0, 0.12);
   --md-debug-exec-marker: #ffcc00;
 
@@ -286,6 +291,7 @@
 
   /* 执行箭头:VSCode hcLight #BE8700 对白底仅 3.16、悬停底 2.68,加深 */
   --md-debug-breakpoint: #e51400;
+  --md-debug-breakpoint-unverified: #767676; /* 同 light(VSCode #848484 加深) */
   --md-debug-exec-line: rgba(255, 255, 102, 0.45); /* editor.stackFrameHighlightBackground hcLight #ffff6673 */
   --md-debug-exec-marker: #895503;
 
@@ -366,6 +372,7 @@
   --color-success: var(--md-success);
   --color-info: var(--md-info);
   --color-debug-breakpoint: var(--md-debug-breakpoint);
+  --color-debug-breakpoint-unverified: var(--md-debug-breakpoint-unverified);
   --color-debug-exec-line: var(--md-debug-exec-line);
   --color-debug-exec-marker: var(--md-debug-exec-marker);
   /* 评分星 text-rating(Continuo 自有 --md-rating,两主题各有取值) */

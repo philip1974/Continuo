@@ -526,6 +526,32 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
     ]);
   });
 
+  // 真实 js-debug:程序抛错崩溃时 child 先发 terminated,父连接随后才发崩溃的 stderr(异常栈)。VSCode raw.onDidOutput
+  // 不看会话状态,结束后到达的输出照样进控制台;会话拆除(teardown)后才不再推。
+  it('会话结束后才到达的输出(崩溃栈)仍合批推给 renderer;拆除后不再推', async () => {
+    const { service, sessionEvents, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    vi.useFakeTimers();
+    client.emit('terminated', {});
+    expect(sessionEvents.at(-1)?.event.type).toBe('terminated');
+    client.emit('output', { category: 'stderr', output: 'Error: x2\n    at main.js:1:7\n' });
+    vi.advanceTimersByTime(DEBUG_OUTPUT_FLUSH_MS);
+    expect(sessionEvents.at(-1)).toEqual({
+      win: 7,
+      event: {
+        type: 'output',
+        sessionId,
+        entries: [{ seq: 0, category: 'stderr', output: 'Error: x2\n    at main.js:1:7\n' }],
+      },
+    });
+    vi.useRealTimers();
+    await service.disconnect(sessionId);
+    const count = sessionEvents.length;
+    client.emit('output', { category: 'stderr', output: 'late\n' });
+    await new Promise((resolve) => setTimeout(resolve, DEBUG_OUTPUT_FLUSH_MS + 10));
+    expect(sessionEvents.length).toBe(count);
+  });
+
   it('subscribe 快照带最近的输出(重载后控制台不清空)', async () => {
     const { service, launch } = setup();
     const { sessionId, client } = await launch(7);

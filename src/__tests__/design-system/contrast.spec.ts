@@ -114,6 +114,9 @@ describe.each(['dark', 'light'] as const)('%s:图形与占位文字', (theme) =>
   it.each(SURFACES)('调试执行箭头(--md-debug-exec-marker)对 %s ≥ 3', (bg) => {
     expect(contrast(token(theme, '--md-debug-exec-marker'), token(theme, bg))).toBeGreaterThanOrEqual(3);
   });
+  it.each(SURFACES)('未验证断点空心圈(--md-debug-breakpoint-unverified)对 %s ≥ 3', (bg) => {
+    expect(contrast(token(theme, '--md-debug-breakpoint-unverified'), token(theme, bg))).toBeGreaterThanOrEqual(3);
+  });
 
   it('占位文字(design Input / 编辑器查找框)用 --md-fg-dim,对 surface / container-low / container ≥ 4.5', () => {
     expect(read('design/Input.css')).toMatch(/\.wm-input::placeholder\s*\{\s*color:\s*var\(--md-fg-dim\)/);

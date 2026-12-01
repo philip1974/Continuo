@@ -14,22 +14,30 @@ import { mapBreakpointLine, provideDebugDecorationsApplier } from './debug-decor
 
 export type DebugDecorationsState = {
   breakpointLines: readonly number[];
+  /** 其中调试进行中未验证的断点行(VSCode debug-breakpoint-unverified:灰色空心圆)。缺省 = 无。 */
+  unverifiedLines?: readonly number[];
   execLine: number | null;
 };
 
-const setBreakpointLinesEffect = StateEffect.define<readonly number[]>();
+type BreakpointLines = { readonly lines: readonly number[]; readonly unverified: readonly number[] };
+
+const NO_BREAKPOINTS: BreakpointLines = { lines: [], unverified: [] };
+
+const setBreakpointLinesEffect = StateEffect.define<BreakpointLines>();
 const setExecLineEffect = StateEffect.define<number | null>();
 
-type DebugGutterKind = 'breakpoint' | 'exec' | 'exec-on-breakpoint';
+type DebugGutterKind = 'breakpoint' | 'breakpoint-unverified' | 'exec' | 'exec-on-breakpoint';
 
 const MARKER_CLASS: Readonly<Record<DebugGutterKind, string>> = {
   breakpoint: 'cm-debug-breakpoint-marker',
+  'breakpoint-unverified': 'cm-debug-breakpoint-marker cm-debug-breakpoint-unverified',
   exec: 'cm-debug-exec-marker',
   'exec-on-breakpoint': 'cm-debug-exec-marker cm-debug-exec-on-breakpoint',
 };
 
 const MARKER_LABEL: Readonly<Record<DebugGutterKind, readonly [string, string]>> = {
   breakpoint: ['editor.debug_gutter.breakpoint', 'Breakpoint'],
+  'breakpoint-unverified': ['panels.debug.breakpoint.unverified', 'Unverified Breakpoint'],
   exec: ['editor.debug_gutter.exec', 'Current execution line'],
   'exec-on-breakpoint': ['editor.debug_gutter.exec_on_breakpoint', 'Breakpoint, current execution line'],
 };
@@ -62,6 +70,7 @@ class DebugGutterMarker extends GutterMarker {
 }
 
 const breakpointMarker = new DebugGutterMarker('breakpoint');
+const unverifiedBreakpointMarker = new DebugGutterMarker('breakpoint-unverified');
 const execMarker = new DebugGutterMarker('exec');
 const execOnBreakpointMarker = new DebugGutterMarker('exec-on-breakpoint');
 
@@ -72,17 +81,24 @@ function validLine(state: EditorView['state'], line: number | null): line is num
 /** 断点行 + 执行行 → gutter 标记(同一行两者都有时只放组合标记)。 */
 function createGutterMarkers(
   state: EditorView['state'],
-  breakpointLines: readonly number[],
+  breakpoints: BreakpointLines,
   execLine: number | null,
 ): RangeSet<GutterMarker> {
   const builder = new RangeSetBuilder<GutterMarker>();
   const exec = validLine(state, execLine) ? execLine : null;
-  const lines = new Set(breakpointLines.filter((line) => validLine(state, line)));
+  const lines = new Set(breakpoints.lines.filter((line) => validLine(state, line)));
+  const unverified = new Set(breakpoints.unverified);
   const all = Array.from(exec === null ? lines : new Set([...lines, exec])).sort((a, b) => a - b);
   for (const lineNumber of all) {
     const from = state.doc.line(lineNumber).from;
     const marker =
-      lineNumber !== exec ? breakpointMarker : lines.has(lineNumber) ? execOnBreakpointMarker : execMarker;
+      lineNumber !== exec
+        ? unverified.has(lineNumber)
+          ? unverifiedBreakpointMarker
+          : breakpointMarker
+        : lines.has(lineNumber)
+          ? execOnBreakpointMarker
+          : execMarker;
     builder.add(from, from, marker);
   }
   return builder.finish();
@@ -98,8 +114,8 @@ function createExecLineDecorations(state: EditorView['state'], lineNumber: numbe
 // CodeMirror 把旧装饰随文本映射:同一文档有多个视图(各编辑器组)时各自映射会与 store 脱节。断点随文本移动(VSCode
 // 断点装饰随编辑映射并回写断点)在 store 里做一次:发起编辑的视图经 moveBreakpointsWithEdit、磁盘重载经
 // debug-decoration-sync 按新旧内容差异,改完 store 再按新行号推回各视图(同一调用栈内,不留旧位置的一帧)。
-const breakpointLinesField = StateField.define<readonly number[]>({
-  create: () => [],
+const breakpointLinesField = StateField.define<BreakpointLines>({
+  create: () => NO_BREAKPOINTS,
   update(value, transaction) {
     let lines = value;
     for (const effect of transaction.effects) {
@@ -172,6 +188,12 @@ const debugDecorationsHostExtension: Extension = [
       backgroundColor: 'var(--color-debug-breakpoint)',
       verticalAlign: 'middle',
     },
+    // 调试进行中未验证的断点:灰色空心圆(VSCode codicon debug-breakpoint-unverified,debugIcon.breakpointUnverifiedForeground)。
+    '.cm-debug-breakpoint-marker.cm-debug-breakpoint-unverified': {
+      boxSizing: 'border-box',
+      backgroundColor: 'transparent',
+      border: '1.5px solid var(--color-debug-breakpoint-unverified)',
+    },
     // 执行行黄底(VSCode editor.stackFrameHighlightBackground)。选择器带 .cm-line 抬高优先级:光标在执行行上时
     // 编辑器主题的 .cm-activeLine 背景不得盖住它(否则看起来只是普通当前行)。
     '.cm-line.cm-debug-exec-line': {
@@ -209,6 +231,10 @@ const debugDecorationsHostExtension: Extension = [
     // Highlight 轮廓(底色交给系统,文字照常 CanvasText)。
     '@media (forced-colors: active)': {
       '.cm-debug-breakpoint-marker': { forcedColorAdjust: 'none', backgroundColor: 'CanvasText' },
+      '.cm-debug-breakpoint-marker.cm-debug-breakpoint-unverified': {
+        backgroundColor: 'transparent',
+        borderColor: 'CanvasText',
+      },
       '.cm-debug-exec-marker': { forcedColorAdjust: 'none', backgroundColor: 'Highlight' },
       '.cm-debug-exec-marker.cm-debug-exec-on-breakpoint::after': {
         forcedColorAdjust: 'none',
@@ -227,7 +253,7 @@ export function debugDecorationsExtension(): Extension {
 export function setDebugDecorations(view: EditorView, state: DebugDecorationsState): void {
   view.dispatch({
     effects: [
-      setBreakpointLinesEffect.of(state.breakpointLines),
+      setBreakpointLinesEffect.of({ lines: state.breakpointLines, unverified: state.unverifiedLines ?? [] }),
       setExecLineEffect.of(state.execLine),
     ],
   });

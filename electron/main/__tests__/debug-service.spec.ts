@@ -86,6 +86,8 @@ class FakeDapClient implements DebugDapClientLike {
   emptyBreakpointsResponse = false;
   /** 这些请求行回报 verified:false + message(模拟 adapter 暂不能绑定的断点)。 */
   unverifiedLines = new Set<number>();
+  /** 未验证回报的 message(真实 js-debug 父连接回未本地化的键 `breakpoint.provisionalBreakpoint`)。 */
+  unverifiedMessage = 'pending';
   /** 最近一次 setBreakpoints 响应各项的 id(真实 js-debug:每次响应重新编号,且按连接各自编号)。 */
   lastBreakpointIds: number[] = [];
   /** 下一个分配的断点 id(按连接各自编号)。 */
@@ -257,7 +259,7 @@ class FakeDapClient implements DebugDapClientLike {
           const line = this.adjustBreakpointLine(bp.line);
           const id = this.lastBreakpointIds[i]!;
           return this.unverifiedLines.has(bp.line)
-            ? { id, verified: false, line, message: 'pending' }
+            ? { id, verified: false, line, message: this.unverifiedMessage }
             : { id, verified: true, line };
         }),
       };
@@ -3156,6 +3158,43 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
       verified: false,
       line: 3,
       message: 'pending',
+    });
+  });
+
+  // 真实 js-debug:父连接回的未验证提示是未本地化的键(`breakpoint.provisionalBreakpoint`)。VSCode 按聚焦会话(child)的
+  // 数据显示:都未验证时取存活 child 的回报,没有存活 child 才用父连接的。
+  it('各连接都未验证 → 快照与返回值取存活 child 的回报(不取父连接的)', async () => {
+    const { service, parent } = makeFakeService();
+    const events: DebugViewEvent[] = [];
+    service.setEventSink({ emit: (_owner, event) => events.push(event) });
+    const { session_id: sessionId } = await service.launchSession(
+      { program: '/fixture.js', cwd: '/work' },
+      ctx,
+    );
+    parent.unverifiedLines.add(3);
+    parent.unverifiedMessage = 'breakpoint.provisionalBreakpoint';
+    parent.adjustBreakpointLine = (line) => line + 100;
+    // 还没有 child:只有父连接的回报。
+    expect(await service.setBreakpoints(sessionId, { file: '/a.js', line: 3 })).toEqual({
+      verified: false,
+      line: 103,
+      message: 'breakpoint.provisionalBreakpoint',
+    });
+    await parent.triggerStartDebugging({ type: 'pwa-node' });
+    const child = parent.children[0]!;
+    child.unverifiedLines.add(3);
+    child.unverifiedMessage = 'Unbound breakpoint';
+    expect(await service.setBreakpoints(sessionId, { file: '/a.js', line: 3 })).toEqual({
+      verified: false,
+      line: 3,
+      message: 'Unbound breakpoint',
+    });
+    expect(events.at(-1)).toEqual({
+      type: 'breakpoints-changed',
+      sessionId,
+      label: 'fixture.js',
+      file: '/a.js',
+      breakpoints: [{ file: '/a.js', line: 3, verified: false, message: 'Unbound breakpoint' }],
     });
   });
 

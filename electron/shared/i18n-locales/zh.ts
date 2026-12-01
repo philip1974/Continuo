@@ -517,6 +517,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.debug.load_more': '加载更多',
   'panels.debug.breakpoint.verified': '已验证',
   'panels.debug.breakpoint.pending': '待验证',
+  'panels.debug.breakpoint.unverified': '未验证的断点',
   'panels.debug.tab.console': '调试控制台',
   'panels.debug.toolbar_aria': '调试操作',
   'panels.debug.ended': '已结束',

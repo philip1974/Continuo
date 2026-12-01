@@ -1006,21 +1006,32 @@ function BreakpointsSection({ session }: { readonly session: DebugSessionShadow 
   }
   return (
     <div className="flex flex-col gap-2">
-      {rows.map((breakpoint) => (
-        <SourceRow
-          key={`${breakpoint.file}:${breakpoint.line}`}
-          {...(breakpoint.message ? { detail: breakpoint.message } : {})}
-          path={breakpoint.file}
-          line={breakpoint.line}
-          badge={
-            <Badge variant={breakpoint.verified ? 'success-soft' : 'warning-soft'}>
-              {breakpoint.verified
-                ? t('panels.debug.breakpoint.verified')
-                : t('panels.debug.breakpoint.pending')}
-            </Badge>
-          }
-        />
-      ))}
+      {rows.map((breakpoint) => {
+        // VSCode getBreakpointMessageAndIcon:未验证 → adapter 的提示,没有则「未验证的断点」。形如 `a.b` 的提示是 adapter
+        // 未本地化的键(js-debug 父连接回 `breakpoint.provisionalBreakpoint`),不显示。
+        const message = breakpoint.message && !isMessageKey(breakpoint.message) ? breakpoint.message : undefined;
+        const detail = message ?? (breakpoint.verified ? undefined : t('panels.debug.breakpoint.unverified'));
+        return (
+          <SourceRow
+            key={`${breakpoint.file}:${breakpoint.line}`}
+            {...(detail !== undefined ? { detail } : {})}
+            path={breakpoint.file}
+            line={breakpoint.line}
+            badge={
+              <Badge variant={breakpoint.verified ? 'success-soft' : 'warning-soft'}>
+                {breakpoint.verified
+                  ? t('panels.debug.breakpoint.verified')
+                  : t('panels.debug.breakpoint.pending')}
+              </Badge>
+            }
+          />
+        );
+      })}
     </div>
   );
+}
+
+/** adapter 回的提示是未本地化的消息键(点分标识符,如 `breakpoint.provisionalBreakpoint`),不是给人看的文案。 */
+function isMessageKey(message: string): boolean {
+  return /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)+$/.test(message);
 }

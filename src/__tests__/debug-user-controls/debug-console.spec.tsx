@@ -159,6 +159,39 @@ describe('调试控制台', () => {
     expect(useDebugStore.getState().endedConsole).toBeNull();
   });
 
+  // js-debug 崩溃:child 先 terminated,父连接随后才发异常栈。VSCode raw.onDidOutput 不看会话状态,栈照样进控制台。
+  it('会话结束后才到达的输出(崩溃栈)追加到保留的控制台;结束前没有输出也照样显示;新会话开始后不再收', () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1', label: 'app.js' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'hi2\n' }] });
+    emit({ type: 'terminated', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 1, category: 'stderr', output: 'Error: x2\n' }] });
+    openConsole();
+    expect(screen.getByText('ended')).toBeTruthy();
+    const lines = Array.from(screen.getByRole('log').querySelectorAll('[data-category]'));
+    expect(lines.map((el) => [el.getAttribute('data-category'), el.textContent])).toEqual([
+      ['stdout', 'hi2'],
+      ['stderr', 'Error: x2'],
+    ]);
+    cleanup();
+    // 结束前没有任何输出(没留下控制台)的会话:迟到的崩溃栈建立保留的控制台。
+    emit({ type: 'started', sessionId: 's2', label: 'silent.js' });
+    emit({ type: 'terminated', sessionId: 's2' });
+    expect(useDebugStore.getState().endedConsole).toBeNull();
+    emit({ type: 'output', sessionId: 's2', entries: [{ seq: 0, category: 'stderr', output: 'Error: x3\n' }] });
+    expect(useDebugStore.getState().endedConsole).toMatchObject({
+      sessionId: 's2',
+      label: 'silent.js',
+      lines: [{ category: 'stderr', text: 'Error: x3\n' }],
+    });
+    // 新会话开始后,旧会话迟到的输出不收;别的未知会话的输出也不收。
+    emit({ type: 'started', sessionId: 's3' });
+    emit({ type: 'output', sessionId: 's2', entries: [{ seq: 1, category: 'stderr', output: 'late\n' }] });
+    emit({ type: 'output', sessionId: 'ghost', entries: [{ seq: 0, category: 'stderr', output: 'x\n' }] });
+    expect(useDebugStore.getState().endedConsole).toBeNull();
+    expect(useDebugStore.getState().sessions.get('s3')?.console ?? []).toEqual([]);
+  });
+
   it('user-breakpoints-changed 整表替换;subscribe 快照恢复用户断点与最近输出', async () => {
     h.subscribeData = {
       sessions: [{ session_id: 's1', breakpointsBySource: [], output: [{ seq: 0, category: 'stdout', output: 'old\n' }] }],

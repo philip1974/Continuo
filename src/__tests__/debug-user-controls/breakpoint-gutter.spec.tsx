@@ -139,4 +139,39 @@ describe('断点 gutter 切换', () => {
     expect(view.dom.querySelector('.cm-debug-breakpoint-marker')!.getAttribute('aria-label')).toBe('Breakpoint');
     expect(view.dom.querySelectorAll('.cm-debug-exec-marker')).toHaveLength(1);
   });
+
+  // VSCode getBreakpointMessageAndIcon:调试进行中 && !verified → debug-breakpoint-unverified(灰色空心圆,
+  // debugIcon.breakpointUnverifiedForeground);没有调试会话时断点照常是实心红点。
+  it('调试进行中未验证的断点:灰色空心标记(读屏「未验证的断点」);任一会话已验证即实心;无会话时用户断点仍是实心', () => {
+    setLocale('zh');
+    stopSync = startDebugDecorationSync();
+    const view = createView('/repo/app.js');
+    const unverified = () =>
+      Array.from(view.dom.querySelectorAll('.cm-debug-breakpoint-unverified')).map((el) => el.getAttribute('aria-label'));
+    useDebugStore.setState({
+      sessions: new Map([
+        [
+          's1',
+          session([
+            { file: '/repo/app.js', line: 1, verified: false, message: 'breakpoint.provisionalBreakpoint' },
+            { file: '/repo/app.js', line: 2, verified: true },
+            { file: '/repo/app.js', line: 3, verified: false },
+          ]),
+        ],
+        [
+          's2',
+          { ...session([{ file: '/repo/app.js', line: 3, verified: true }]), id: 's2' },
+        ],
+      ]),
+    });
+    expect(markers(view)).toBe(3);
+    expect(unverified()).toEqual(['未验证的断点']);
+    const marker = view.dom.querySelector('.cm-debug-breakpoint-unverified') as HTMLElement;
+    expect(marker.title).toBe('未验证的断点');
+    // 会话结束:回到用户断点,不再区分
+    useDebugStore.setState({ sessions: new Map(), userBreakpoints: [{ file: '/repo/app.js', line: 1 }] });
+    expect(markers(view)).toBe(1);
+    expect(unverified()).toEqual([]);
+    setLocale('en');
+  });
 });

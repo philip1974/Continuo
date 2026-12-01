@@ -7,6 +7,7 @@ import net, { type Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { mergeSpawnEnv, stripInternalSecretEnv } from '../lib/child-spawn-hardening';
+import { asRecord } from '../../shared/as-record';
 import { errorMessage, toError } from '../../shared/error-message';
 import { createByteCappedBuffer } from '../lib/byte-capped-buffer';
 import { sleep, waitAtMost } from '../../shared/wait-at-most';
@@ -57,6 +58,25 @@ interface PendingRequest {
 }
 
 export type DapEventHandler = (event: DapEventMessage) => void;
+
+/**
+ * 失败响应的用户可见文案:优先 `body.error`(DAP Message)的 format,按 variables 代入 `{name}`;没有再用 message;
+ * 都没有才是「DAP request N failed」。js-debug 的求值失败只回 body.error(如 `Uncaught ReferenceError: x is not defined`)。
+ * Ported from microsoft/vscode `RawDebugSession.handleErrorResponse`
+ * (src/vs/workbench/contrib/debug/browser/rawDebugSession.ts)与 `formatPII`(excludePII=false;
+ * src/vs/workbench/contrib/debug/common/debugUtils.ts)。
+ */
+export function dapErrorResponseMessage(response: DapResponseMessage): string {
+  const error = asRecord(asRecord(response.body).error);
+  if (typeof error.format === 'string') {
+    const variables = asRecord(error.variables);
+    return error.format.replace(/{([^}]+)}/g, (match: string, group: string) => {
+      const value = Object.prototype.hasOwnProperty.call(variables, group) ? variables[group] : undefined;
+      return typeof value === 'string' ? value : match;
+    });
+  }
+  return response.message || `DAP request ${response.request_seq} failed`;
+}
 
 /** adapter 子进程的退出状态(ChildProcess 'exit' 的 code / signal)。 */
 export interface DapServerExit {
@@ -662,9 +682,7 @@ export class DapClient {
       if (!pending) return;
       this.pending.delete(message.request_seq);
       if (message.success === false) {
-        pending.reject(
-          new Error(message.message ?? `DAP request ${message.request_seq} failed`),
-        );
+        pending.reject(new Error(dapErrorResponseMessage(message)));
       } else {
         pending.resolve(message);
       }

@@ -53,6 +53,36 @@ function connected(client: DapClient): FakeSocket {
 }
 
 describe('sendRequest', () => {
+  // VSCode rawDebugSession.handleErrorResponse:错误文案优先 body.error.format(按 variables 代入 {name}),没有才用 message。
+  // js-debug 的求值失败只回 body.error(如 `Uncaught ReferenceError: nonexistent_var is not defined`)。
+  it('失败响应:文案取 body.error.format(代入 variables,未知占位保留),没有再取 message,都没有才是「DAP request N failed」', async () => {
+    const client = new DapClient({ adapterPath: '/nonexistent/adapter.js' });
+    connected(client);
+    const fail = (body: Record<string, unknown>): Promise<unknown> => {
+      const pending = client.sendRequest('evaluate', { expression: 'x' }, 1000);
+      const seq = Array.from(internals(client).pending.keys()).at(-1)!;
+      client.receiveMessage({ type: 'response', request_seq: seq, command: 'evaluate', success: false, ...body });
+      return pending;
+    };
+    await expect(
+      fail({
+        message: 'evaluate failed',
+        body: {
+          error: {
+            id: 9999,
+            format: 'Uncaught {kind}: {name} is not defined {missing}',
+            variables: { kind: 'ReferenceError', name: 'nonexistent_var' },
+          },
+        },
+      }),
+    ).rejects.toThrow(/^Uncaught ReferenceError: nonexistent_var is not defined \{missing\}$/);
+    await expect(fail({ body: { error: { id: 1, format: 'Uncaught ReferenceError: y is not defined' } } })).rejects.toThrow(
+      /^Uncaught ReferenceError: y is not defined$/,
+    );
+    await expect(fail({ message: 'cancelled' })).rejects.toThrow(/^cancelled$/);
+    await expect(fail({})).rejects.toThrow(/^DAP request \d+ failed$/);
+  });
+
   it('socket 未连接 → 返回的 Promise reject,不残留 pending,也不留下迟到的超时 rejection', async () => {
     process.on('unhandledRejection', onUnhandled);
     const client = new DapClient({ adapterPath: '/nonexistent/adapter.js' });

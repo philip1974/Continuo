@@ -53,6 +53,12 @@
     (VSCode `workbench.debug.panel.action.clearReplAction`:mac ⌘K when focusedView=REPL,其它平台无默认键)—— 就地处理并拦下,
     不落到全局分发表里的终端 ⌘K「清除终端」。刻意简化:该键不进命令注册表(不可改绑)。
   会话结束后保留该会话的控制台(标「已结束」),直到下一个会话开始。重载后 subscribe 快照带最近的输出。
+  - 结束后才到达的输出照样显示(VSCode `raw.onDidOutput` 不看会话状态):js-debug 程序抛错崩溃时 child 先 `terminated`,
+    父连接随后才发崩溃的 stderr(`Error: …` 与栈)。main 在会话拆除(disconnect / 关窗 / teardown)前继续推 `output`,
+    renderer 追加到保留的控制台;结束前没有任何输出的会话,迟到的输出同样建立保留的控制台。新会话开始后旧会话的输出不再收。
+  - 求值 / 其它 DAP 请求失败的文案照 VSCode `RawDebugSession.handleErrorResponse`:优先响应 `body.error.format`(按
+    `variables` 代入 `{name}`),没有再用 `message`,都没有才是「DAP request N failed」—— js-debug 求值失败只回 `body.error`,
+    如 `nonexistent_var` → `Uncaught ReferenceError: nonexistent_var is not defined`。MCP 工具的错误文案同一来源。
 - MCP 工具 `debug.read_output`(同其它 `debug.*`:须本调用方创建的会话、debug 授权域):`since_seq`(默认 0)起读,
   `max_bytes`(默认 64 KiB,上限 1 MiB;至少返回一条,单条超限截短)。返回 `entries[{seq, category, output}]`、`next_seq`、
   `truncated`(since_seq 之后有输出已被丢弃)、`has_more`。程序结束后、disconnect 之前仍可读。

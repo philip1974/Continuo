@@ -125,6 +125,24 @@ export function breakpointLinesForTab(
   return lines;
 }
 
+/**
+ * 其中调试进行中未验证的断点行(VSCode getBreakpointMessageAndIcon:调试进行中 && !verified → debug-breakpoint-unverified
+ * 灰色空心圆):任一会话在该行有已验证的断点就不算。没有会话时不区分(用户断点照常画实心红点)。
+ */
+export function unverifiedBreakpointLinesForTab(
+  state: Pick<ReturnType<typeof useDebugStore.getState>, 'sessions'>,
+  tab: EditorTab,
+): number[] {
+  const verified = new Set<number>();
+  const unverified = new Set<number>();
+  for (const session of state.sessions.values()) {
+    for (const breakpoint of session.breakpoints) {
+      if (tabMatchesDiskPath(tab, breakpoint.file)) (breakpoint.verified ? verified : unverified).add(breakpoint.line);
+    }
+  }
+  return Array.from(unverified).filter((line) => !verified.has(line));
+}
+
 function execLineForTab(
   session: DebugSessionShadow | undefined,
   tab: EditorTab,
@@ -146,19 +164,20 @@ const appliedSignatures = new WeakMap<EditorView, string>();
 function applyDecorations(
   view: EditorView,
   breakpointLines: readonly number[],
+  unverifiedLines: readonly number[],
   execLine: number | null,
 ): void {
   // 只看行号:文档变化时的重贴由 view 侧的 StateField 自己完成(见 debug-decorations)。
-  const signature = `${execLine ?? ''}|${breakpointLines.join(',')}`;
+  const signature = `${execLine ?? ''}|${breakpointLines.join(',')}|${unverifiedLines.join(',')}`;
   if (applyDebugDecorations === null || appliedSignatures.get(view) === signature) return;
   appliedSignatures.set(view, signature);
-  applyDebugDecorations(view, { breakpointLines, execLine });
+  applyDebugDecorations(view, { breakpointLines, unverifiedLines, execLine });
 }
 
 const NO_BREAKPOINT_LINES: readonly number[] = [];
 
 function clearView(view: EditorView): void {
-  applyDecorations(view, NO_BREAKPOINT_LINES, null);
+  applyDecorations(view, NO_BREAKPOINT_LINES, NO_BREAKPOINT_LINES, null);
 }
 
 function syncDebugDecorations(): void {
@@ -188,9 +207,10 @@ function syncDebugDecorations(): void {
     const markdown = tab === null || isMarkdownPath(tab.filePath);
     // 断点 / 帧路径通常是调用方拼写(main 已换回),但 agent 也可能直接用真实路径设断点:filePath / realPath 任一命中。
     const breakpointLines = markdown ? NO_BREAKPOINT_LINES : breakpointLinesForTab(debugState, tab);
+    const unverifiedLines = markdown ? NO_BREAKPOINT_LINES : unverifiedBreakpointLinesForTab(debugState, tab);
     const execLine = markdown ? null : execLineForTab(activeSession, tab);
     // 同一文件开在多个编辑器组:每组一个视图,都要装饰(viewRefs 只指向最近登记的那个)
-    for (const view of viewsOfTab(editorState, tabId)) applyDecorations(view, breakpointLines, execLine);
+    for (const view of viewsOfTab(editorState, tabId)) applyDecorations(view, breakpointLines, unverifiedLines, execLine);
   }
 }
 

@@ -518,6 +518,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.debug.load_more': '더 보기',
   'panels.debug.breakpoint.verified': '확인됨',
   'panels.debug.breakpoint.pending': '대기 중',
+  'panels.debug.breakpoint.unverified': '확인되지 않은 중단점',
   'panels.debug.tab.console': '디버그 콘솔',
   'panels.debug.toolbar_aria': '디버그 작업',
   'panels.debug.ended': '종료됨',

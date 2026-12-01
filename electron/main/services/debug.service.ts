@@ -663,7 +663,8 @@ function rememberBreakpointReports(
 
 /**
  * 断点对外的状态:任一存活连接 verified 即 verified(child 优先,取首个 —— 代码实际跑在 child 上),
- * 行取那条连接的校正行;都未 verified 时取父连接的回报,父连接没有则取首个存活 child 的。
+ * 行取那条连接的校正行;都未 verified 时同样 child 优先(VSCode 按聚焦的 child 会话的数据显示;js-debug 父连接的
+ * 提示是未本地化的键 `breakpoint.provisionalBreakpoint`),没有存活 child 的回报才取父连接的。
  * 已结束的 child(及握手失败被摘除的)不参与。
  */
 function aggregateReport(
@@ -674,11 +675,7 @@ function aggregateReport(
     const report = record.reportedBy.get(client);
     return report ? [report] : [];
   });
-  return (
-    reports.find((report) => report.verified) ??
-    record.reportedBy.get(runtime.parentClient) ??
-    reports[0]
-  );
+  return reports.find((report) => report.verified) ?? reports[0];
 }
 
 /** 清掉各断点记录与暂存事件里该连接的条目(child 结束 / 握手失败被回收时,不再留着对它的引用)。 */
@@ -2543,8 +2540,9 @@ export class DebugService {
 
   /**
    * DAP output 事件 → 环形缓冲(条数 / 字节双上限,丢最旧)+ 合批推给 renderer。telemetry 不是程序输出,不收;
-   * category 缺省按 DAP 规范为 console。去 ANSI、单条按字节上限截断。会话结束后到达的输出仍进缓冲(agent 可读),
-   * 不再推给 renderer(会话已移除)。
+   * category 缺省按 DAP 规范为 console。去 ANSI、单条按字节上限截断。会话结束(terminated)后到达的输出照样进缓冲并
+   * 推给 renderer(追加到保留的控制台):js-debug 程序崩溃时 child 先 terminated,父连接随后才发异常栈 —— VSCode
+   * raw.onDidOutput 同样不看会话状态。会话拆除(teardown 移除 runtime)后不再收。
    */
   private appendOutput(sessionId: string, bodyJson: DapJson | undefined): void {
     const runtime = this.runtimes.get(sessionId);
@@ -2566,7 +2564,6 @@ export class DebugService {
     ) {
       runtime.outputBytes -= utf8ByteLength(runtime.output.shift()!.output);
     }
-    if (runtime.endedMessage !== undefined) return;
     runtime.pendingOutput.push(entry);
     if (runtime.pendingOutput.length > DEBUG_VIEW_OUTPUT_ENTRIES_MAX) runtime.pendingOutput.shift();
     runtime.outputFlushTimer ??= setTimeout(() => this.flushOutput(sessionId), DEBUG_OUTPUT_FLUSH_MS);
