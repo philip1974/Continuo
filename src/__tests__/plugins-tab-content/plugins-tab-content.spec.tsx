@@ -1046,9 +1046,104 @@ describe('PluginsTabContent — Git URL 安装', () => {
       expect(body).toContain('v1.1.0');
       expect(container.textContent).not.toContain('若尚未出现在插件列表中');
       fireEvent.click(dialogButton('覆盖并更新')!);
-      await waitFor(() => expect(installFromGit).toHaveBeenLastCalledWith(URL, true));
+      // 覆盖安装带 expectedId:clone 出的已不是确认时的插件(仓库 HEAD 换成别的插件)→ main 拒,不覆盖别的插件。
+      await waitFor(() => expect(installFromGit).toHaveBeenLastCalledWith(URL, true, { expectedId: 'acme.tools' }));
       await waitFor(() => expect(container.textContent).toContain('已更新 Acme Tools v1.1.0 — 已重新加载'));
       expect((container.querySelector('input') as HTMLInputElement).value).toBe('');
+    });
+
+    // 确认那一刻按最新状态重新判断(对齐 VSCode ExtensionsWorkbenchService.installFromVSIX 执行时重取本地扩展):
+    // 弹框后插件被别处(市场卡片 / 另一次安装 / 卸载)改动,不能按弹框时的快照覆盖。
+    describe('确认时状态已变', () => {
+      let list: ReturnType<typeof plugin>[] = [];
+      const acme = (version: string, intent = true) =>
+        plugin({
+          id: 'acme.tools',
+          status: intent ? 'enabled' : 'disabled',
+          ...(intent ? { enabledIntent: true as const } : {}),
+          manifest: { id: 'acme.tools', name: 'Acme Tools', version } as never,
+        });
+      async function confirmAfter(change: () => void, installFromGit: ReturnType<typeof vi.fn>) {
+        list = [acme('1.0.0')];
+        getMgr.mockReturnValue({ listAll: () => list });
+        installPluginsApi(installFromGit);
+        const view = render(<PluginsTabContent />);
+        submit(view.container);
+        await waitFor(() => expect(dialogButton('覆盖并更新')).toBeDefined());
+        act(() => {
+          change();
+          notifyUserPluginListChanged();
+        });
+        fireEvent.click(dialogButton('覆盖并更新')!);
+        return view;
+      }
+
+      it('已被更新到更新的版本 → 不降级、不覆盖,明确提示', async () => {
+        const installFromGit = vi.fn().mockResolvedValue(EEXIST);
+        const { container } = await confirmAfter(() => (list = [acme('2.0.0')]), installFromGit);
+        await waitFor(() => expect(container.textContent).toContain('「Acme Tools」已安装更新的版本 v2.0.0'));
+        expect(installFromGit).toHaveBeenCalledTimes(1);
+        expect(container.textContent).not.toContain('已更新');
+      });
+
+      it('弹框时已装版本就比仓库新、确认时未变 → 用户看着两个版本号确认的,照常覆盖', async () => {
+        const installFromGit = vi
+          .fn()
+          .mockResolvedValueOnce(EEXIST)
+          .mockResolvedValueOnce({ ok: true, data: { id: 'acme.tools', name: 'Acme Tools', version: '1.1.0' } });
+        list = [acme('2.0.0')];
+        getMgr.mockReturnValue({ listAll: () => list });
+        installPluginsApi(installFromGit);
+        const { container } = render(<PluginsTabContent />);
+        submit(container);
+        await waitFor(() => expect(document.querySelector('.wm-modal-content')?.textContent).toContain('已安装 v2.0.0'));
+        fireEvent.click(dialogButton('覆盖并更新')!);
+        await waitFor(() => expect(installFromGit).toHaveBeenLastCalledWith(URL, true, { expectedId: 'acme.tools' }));
+        await waitFor(() => expect(container.textContent).toContain('已更新 Acme Tools v1.1.0'));
+      });
+
+      it('已被更新到与仓库相同的版本 → 提示已是最新,不覆盖', async () => {
+        const installFromGit = vi.fn().mockResolvedValue(EEXIST);
+        const { container } = await confirmAfter(() => (list = [acme('1.1.0')]), installFromGit);
+        await waitFor(() => expect(container.textContent).toContain('「Acme Tools」已是最新版本 v1.1.0'));
+        expect(installFromGit).toHaveBeenCalledTimes(1);
+      });
+
+      it('已变成另一个较旧版本 → 按新的已安装版本重新确认;再确认才覆盖,文案按此刻的启用意图', async () => {
+        const installFromGit = vi
+          .fn()
+          .mockResolvedValueOnce(EEXIST)
+          .mockResolvedValueOnce({ ok: true, data: { id: 'acme.tools', name: 'Acme Tools', version: '1.1.0' } });
+        const { container } = await confirmAfter(() => (list = [acme('1.0.5', false)]), installFromGit);
+        await waitFor(() => expect(document.querySelector('.wm-modal-content')?.textContent).toContain('已安装 v1.0.5'));
+        expect(installFromGit).toHaveBeenCalledTimes(1);
+        fireEvent.click(dialogButton('覆盖并更新')!);
+        await waitFor(() => expect(installFromGit).toHaveBeenLastCalledWith(URL, true, { expectedId: 'acme.tools' }));
+        await waitFor(() => expect(container.textContent).toContain('已更新 Acme Tools v1.1.0'));
+        expect(container.textContent).not.toContain('已重新加载');
+      });
+
+      it('已被卸载 → 不走覆盖,按全新安装处理', async () => {
+        const installFromGit = vi
+          .fn()
+          .mockResolvedValueOnce(EEXIST)
+          .mockResolvedValueOnce({ ok: true, data: { id: 'acme.tools', name: 'Acme Tools', version: '1.1.0' } });
+        const { container } = await confirmAfter(() => (list = []), installFromGit);
+        await waitFor(() => expect(installFromGit).toHaveBeenCalledTimes(2));
+        expect(installFromGit).toHaveBeenLastCalledWith(URL, false, { expectedId: 'acme.tools' });
+        await waitFor(() => expect(container.textContent).toContain('Acme Tools'));
+        expect(container.textContent).not.toContain('已更新');
+      });
+
+      it('仓库 HEAD 已换成另一个插件 → main 以 PLUGIN_ID_MISMATCH 拒,提示未覆盖', async () => {
+        const installFromGit = vi
+          .fn()
+          .mockResolvedValueOnce(EEXIST)
+          .mockResolvedValueOnce({ ok: false, code: 'PLUGIN_ID_MISMATCH', message: 'manifest id other 与期望 acme.tools 不一致' });
+        const { container } = await confirmAfter(() => {}, installFromGit);
+        await waitFor(() => expect(container.querySelector('[role=alert]')?.textContent).toContain('仓库中的插件已不是「Acme Tools」'));
+        expect(container.textContent).not.toContain('市场条目');
+      });
     });
 
     // 文案按启用意图(watcher 热重载据它重新激活),不按瞬时 status:失败但仍有启用意图的也会被重新加载;
@@ -1139,6 +1234,22 @@ describe('PluginsTabContent — Git URL 安装', () => {
       finish({ ok: true, data: { id: 'p', name: 'P', version: '0.1.0' } });
     });
     await waitFor(() => expect(again.container.textContent).toContain('已安装 P v0.1.0'));
+  });
+
+  it('失败消息保留:切走再回来仍显示,但不再以 alert 重复播报', async () => {
+    installPluginsApi(vi.fn().mockResolvedValue({ ok: false, code: 'CLONE_FAILED', message: 'nope' }));
+    const first = render(<PluginsTabContent />);
+    const input = first.container.querySelector('input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'https://github.com/x/p.git' } });
+    fireEvent.click(
+      Array.from(first.container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装')!,
+    );
+    await waitFor(() => expect(first.container.querySelector('[role=alert]')?.textContent).toContain('nope'));
+    first.unmount();
+
+    const again = render(<PluginsTabContent />);
+    expect(again.container.textContent).toContain('nope');
+    expect(again.container.querySelector('[role=alert]')).toBeNull();
   });
 
   // 内部错误码不进用户文案(code 已随 toast data-code / 日志带走):只显示本地化原因。

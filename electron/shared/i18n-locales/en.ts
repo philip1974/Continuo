@@ -1390,6 +1390,8 @@ export const en = {
   'plugins_tab.install.update_confirm_body': '“{name}” v{installed} is already installed. Overwrite and update to v{version}?',
   'plugins_tab.install.update_confirm': 'Overwrite and Update',
   'plugins_tab.install.up_to_date': '“{name}” is already up to date (v{version})',
+  'plugins_tab.install.newer_installed': '“{name}” v{installed} is already installed, newer than v{version} in the repository; not overwritten',
+  'plugins_tab.install.id_mismatch': 'The repository no longer contains “{name}”; nothing was overwritten',
   'plugins_tab.install.uninstall_fail': 'Uninstall failed: {message}',
   'plugins_tab.action.reload_tooltip': 'Reload this plugin (fetch latest code)',
   'plugins_tab.action.retry_enable_tooltip': 'Retry enable (permission denials will re-prompt)',

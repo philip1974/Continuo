@@ -1259,7 +1259,7 @@ describe('MarketplaceTab — Git URL 段装已在列表的插件(同插件页流
     expect(document.querySelector('.wm-modal-content')!.textContent).toContain('「Acme Tools」已安装 v1.0.0');
     expect(container.textContent).not.toContain('若尚未出现在插件列表中');
     fireEvent.click(dialogButton('覆盖并更新')!);
-    await waitFor(() => expect(installFromGit).toHaveBeenLastCalledWith(URL, true));
+    await waitFor(() => expect(installFromGit).toHaveBeenLastCalledWith(URL, true, { expectedId: 'acme.tools' }));
     await waitFor(() => expect(container.textContent).toContain('已更新 Acme Tools v1.1.0 — 已重新加载'));
     expect(input.value).toBe('');
   });

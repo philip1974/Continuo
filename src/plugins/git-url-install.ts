@@ -5,6 +5,7 @@ import { getUserPluginManager } from './PluginManager';
 import { installFromGitLocalized, repoNameFromGitUrl } from './install-from-git';
 import { recordPendingInstall } from './pending-installs-store';
 import { askUpdate, setInstallOpMsg } from './install-ops-store';
+import { isNewerVersion } from '@/marketplace/semver';
 
 export interface GitUrlInstallTexts {
   /** 全新安装成功:参数 name / version。 */
@@ -22,24 +23,46 @@ export async function runGitUrlInstall(slot: string, url: string, texts: GitUrlI
   // 覆盖更新后是否会重新激活:watcher 热重载按启用意图(enabledIntent)重激活 —— 启用中、或失败但仍有启用意图的都会;
   // 禁用的更新后仍不运行 → 文案不说「已重新加载」。
   let reactivates = false;
+  let expected: { readonly id: string; readonly name: string } | undefined;
   if (!r.ok && r.alreadyInstalled && r.existing) {
     // 已在盘上:main 带回仓库 manifest。该 id 已在本窗口列表(读 manager 最新列表)→ 对齐 VSCode「再次安装 = 覆盖 / 更新」:
     // 同版本提示已是最新;否则确认后覆盖安装(watcher 热重载,新增权限照常走授权确认)。不在列表(其它窗口装的)→ 下面的原提示。
     const existing = r.existing;
-    const listed = getUserPluginManager()?.listAll().find((p) => p.id === existing.id);
-    if (listed) {
-      if (listed.manifest.version === existing.version) {
+    expected = existing;
+    // 确认框可能隔很久才回答(会话级待确认,切页再回来才弹),其间插件可能被市场卡片更新 / 卸载:确认那一刻按最新列表
+    // 重新判断(对齐 VSCode ExtensionsWorkbenchService.installFromVSIX 执行时重取本地扩展),不按弹框时的快照覆盖。
+    let confirmed: string | undefined; // 用户已确认覆盖的已安装版本
+    for (;;) {
+      const listed = getUserPluginManager()?.listAll().find((p) => p.id === existing.id);
+      if (!listed) {
+        // 确认后已被卸载 → 不再是覆盖,按全新安装(仍校验仓库还是这个插件)。
+        if (confirmed !== undefined) r = await installFromGitLocalized(url, false, { expectedId: existing.id });
+        break;
+      }
+      const installed = listed.manifest.version;
+      if (installed === existing.version) {
         setInstallOpMsg(slot, {
           text: t('plugins_tab.install.up_to_date', { name: existing.name, version: existing.version }),
           isError: false,
         });
         return false;
       }
-      if (!(await askUpdate(slot, { name: existing.name, installed: listed.manifest.version, version: existing.version }))) {
+      if (confirmed === installed) {
+        // 文案按此刻(实际被覆盖的)插件的启用意图选。expectedId:clone 出的已不是这个插件(仓库 HEAD 换了)→ main 拒,不覆盖别的插件。
+        reactivates = listed.enabledIntent === true;
+        r = await installFromGitLocalized(url, true, { expectedId: existing.id });
+        break;
+      }
+      // 确认后已被更新到比仓库更新的版本 → 不降级,明确提示(弹框时就已是更新版本、用户看着两个版本号确认的照常覆盖)。
+      if (confirmed !== undefined && isNewerVersion(installed, existing.version)) {
+        setInstallOpMsg(slot, {
+          text: t('plugins_tab.install.newer_installed', { name: existing.name, installed, version: existing.version }),
+          isError: false,
+        });
         return false;
       }
-      reactivates = listed.enabledIntent === true;
-      r = await installFromGitLocalized(url, true);
+      if (!(await askUpdate(slot, { name: existing.name, installed, version: existing.version }))) return false;
+      confirmed = installed;
     }
   }
   if (!r.ok) {
@@ -52,7 +75,16 @@ export async function runGitUrlInstall(slot: string, url: string, texts: GitUrlI
             isError: false,
           }
         : // 内部错误码不进用户文案(code 已随 data-code / 日志带走),只显示本地化原因;不把 ✘ 拼进 alert 文本。
-          { text: t(texts.failureKey, { message: r.message }), isError: true },
+          {
+            text: t(texts.failureKey, {
+              // PLUGIN_ID_MISMATCH 的通用文案说「与市场条目不一致」,这里是「仓库已不是确认时的插件」。
+              message:
+                r.code === 'PLUGIN_ID_MISMATCH' && expected
+                  ? t('plugins_tab.install.id_mismatch', { name: expected.name })
+                  : r.message,
+            }),
+            isError: true,
+          },
     );
     return false;
   }

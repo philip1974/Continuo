@@ -49,14 +49,19 @@
 - ok=true → installMsg=「✔ 已安装 …」+ 记入会话级待重启 store(跨页共享,见 `pending-installs-store/`)+ gitUrl 清空
 - ok=false → installMsg=本地化原因(不带内部错误码 `[CODE]`;`BAD_URL` 附「仅支持 https:// 仓库地址」指引)
 - EEXIST(插件已在盘上,main 带回仓库 manifest 的 id / name / version)——对齐 VSCode「对已安装扩展再次安装 = 覆盖 / 更新」:
-  - 该 id 已在本窗口列表、版本不同 → ConfirmDialog「「{name}」已安装 v{旧},覆盖并更新到 v{新}?」;确认 → `installFromGit(url, true)`
+  - 该 id 已在本窗口列表、版本不同 → ConfirmDialog「「{name}」已安装 v{旧},覆盖并更新到 v{新}?」;确认 → `installFromGit(url, true, { expectedId: id })`
     覆盖(watcher 热重载,新增权限照常走授权确认),提示「已更新 …」并清空输入;取消 → 什么都不做
-    - 文案按覆盖前的启用意图(`PluginListItem.enabledIntent`,watcher 热重载据它重新激活,不看瞬时 status):有意图(启用中,或失败但仍有启用意图)→「已更新 {name} v{version} — 已重新加载」;无意图(禁用)→「已更新 {name} v{version}」,不说已重新加载
+    - 文案按覆盖前(确认那一刻)的启用意图(`PluginListItem.enabledIntent`,watcher 热重载据它重新激活,不看瞬时 status):有意图(启用中,或失败但仍有启用意图)→「已更新 {name} v{version} — 已重新加载」;无意图(禁用)→「已更新 {name} v{version}」,不说已重新加载
+    - 确认那一刻按最新列表重新判断(确认可能隔很久,其间插件被市场卡片更新 / 卸载;对齐 VSCode `installFromVSIX` 执行时重取本地扩展):
+      已装版本未变 → 覆盖;已变成与仓库同版本 →「已是最新」;已变成比仓库更新的版本 → 不降级,提示「「{name}」已安装更新的版本 v{x}(仓库中为 v{y}),未覆盖」;
+      变成另一个较旧版本 → 按新的已安装版本重新确认;已卸载 → 不再覆盖,按全新安装(`installFromGit(url, false, { expectedId })`)
+    - 仓库 HEAD 已换成别的插件 → main 以 `PLUGIN_ID_MISMATCH` 拒(不覆盖别的插件),提示「安装失败:仓库中的插件已不是「{name}」,未覆盖安装」
   - 已在列表且同版本 → 提示「「{name}」已是最新版本 v{版本}」(非错误,不弹确认)
   - 不在列表(其它窗口装的)→「{插件名} 已安装 — 若尚未出现在插件列表中…重启后加载」(用插件名而非仓库名)
 - 抛 → installMsg=「✘ ${err}」
 - 流程与市场底部 Git URL 段共用 `runGitUrlInstall`(`src/plugins/git-url-install.ts`);进行中状态、确认框与 installMsg 存在会话级
-  `src/plugins/install-ops-store.ts`(本段槽位):安装中切到别的设置页再回来 → 按钮仍「安装中…」、不能再次提交,完成后结果显示在回来后的页面
+  `src/plugins/install-ops-store.ts`(本段槽位):安装中切到别的设置页再回来 → 按钮仍「安装中…」、不能再次提交,完成后结果显示在回来后的页面;
+  已显示过的结果切走再回来仍显示,但不再以 live region 重复播报(见 `result-message/`)
 
 ### 操作按钮
 

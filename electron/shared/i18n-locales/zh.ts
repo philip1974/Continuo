@@ -1342,6 +1342,8 @@ export const zh: Record<TranslationKey, string> = {
   'plugins_tab.install.update_confirm_body': '「{name}」已安装 v{installed}，覆盖并更新到 v{version}？',
   'plugins_tab.install.update_confirm': '覆盖并更新',
   'plugins_tab.install.up_to_date': '「{name}」已是最新版本 v{version}',
+  'plugins_tab.install.newer_installed': '「{name}」已安装更新的版本 v{installed}（仓库中为 v{version}），未覆盖',
+  'plugins_tab.install.id_mismatch': '仓库中的插件已不是「{name}」，未覆盖安装',
   'plugins_tab.install.uninstall_fail': '卸载失败：{message}',
   'plugins_tab.action.reload_tooltip': '重新加载该插件（拉取最新代码）',
   'plugins_tab.action.retry_enable_tooltip': '重试启用（权限拒绝时会重弹授权）',

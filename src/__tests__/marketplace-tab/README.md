@@ -93,5 +93,6 @@ installFromGit(overwrite,不卸载)+ reload;ratings 显示评分。**
 - 见 GitUrlInstallSection(同 PluginsTabContent 内嵌但独立 component);成功同样记入待重启 store
   (跨页共享行为见 `pending-installs-store/`)
 - 与插件页同一流程(`src/plugins/git-url-install.ts` 的 `runGitUrlInstall`):EEXIST 且该 id 已在本窗口列表 → 版本不同弹确认
-  「「{name}」已安装 v{旧},覆盖并更新到 v{新}?」,确认后 overwrite 安装并提示「已更新 …」(按启用意图决定是否「已重新加载」)、清空输入;
+  「「{name}」已安装 v{旧},覆盖并更新到 v{新}?」,确认后 overwrite 安装(带 `expectedId`,仓库已换成别的插件则不覆盖)并提示「已更新 …」(按启用意图决定是否「已重新加载」)、清空输入;
+  确认那一刻按最新列表重新判断(弹框后在市场卡片已更新到更新版本 → 不降级并明确提示;详见 `plugins-tab-content/`);
   同版本提示「已是最新版本」;不在列表(其它窗口装的)才提示「已安装 — 重启后加载」(此前市场段一律提示重启后加载,无更新入口)

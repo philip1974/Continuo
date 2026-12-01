@@ -16,6 +16,7 @@ const NAME = 'E2E Fixture Alpha';
 const INDEX = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/marketplace-index.json'), 'utf8');
 const MANIFEST_URL = 'https://raw.githubusercontent.com/e2e-fixture/alpha-plugin/HEAD/manifest.json';
 const GIT_URL = 'https://github.com/e2e-fixture/alpha-plugin.git';
+const OLD_GIT_URL = 'https://github.com/e2e-fixture/alpha-plugin-old.git';
 
 const CHECK_UPDATES = /^(检查更新|Check for updates|업데이트 확인)$/;
 const UPDATE_TO =new RegExp(`^(更新到 v1\\.1\\.0|Update to v1\\.1\\.0|v1\\.1\\.0로 업데이트) — ${NAME}$`);
@@ -53,7 +54,7 @@ test.afterEach(() => {
 /** 远端 manifest 报 1.1.0;installFromGit 换成本地写盘(可设延迟、记调用)。其余外网请求仍记为被拦。 */
 async function stubRemote(app: ElectronApplication, delayMs: number): Promise<void> {
   await app.evaluate(
-    async ({ protocol, ipcMain, net }, { index, ud, id, name, main, manifestUrl, delayMs }) => {
+    async ({ protocol, ipcMain, net }, { index, ud, id, name, main, manifestUrl, delayMs, oldUrl }) => {
       const g = globalThis as unknown as {
         __continuoE2eBlockedRequests?: string[];
         __mioCalls?: { overwrite: boolean }[];
@@ -73,22 +74,49 @@ async function stubRemote(app: ElectronApplication, delayMs: number): Promise<vo
         return Response.error();
       });
       const fs = (process as unknown as { getBuiltinModule: (m: string) => typeof import('node:fs') }).getBuiltinModule('node:fs');
+      const h = globalThis as unknown as { __mioHolds?: Record<string, Promise<void>>; __mioLog?: unknown[] };
+      const log = (h.__mioLog = [] as unknown[]);
       ipcMain.removeHandler('plugins:install-from-git');
-      ipcMain.handle('plugins:install-from-git', async (_e, input: { overwrite?: boolean }) => {
-        calls.push({ overwrite: input.overwrite === true });
-        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
-        const dir = `${ud}/plugins/${id}`;
-        if (!input.overwrite && fs.existsSync(dir)) {
-          return { ok: false, code: 'EEXIST', message: 'exists', details: { id, name, version: '1.1.0' } };
-        }
-        fs.writeFileSync(`${dir}/manifest.json`, JSON.stringify({ id, name, version: '1.1.0' }));
-        fs.writeFileSync(`${dir}/main.js`, main);
-        return { ok: true, data: { id, name, version: '1.1.0' } };
-      });
+      ipcMain.handle(
+        'plugins:install-from-git',
+        async (_e, input: { url: string; overwrite?: boolean; expectedId?: string }) => {
+          calls.push({ overwrite: input.overwrite === true });
+          log.push({ url: input.url, overwrite: input.overwrite === true, expectedId: input.expectedId ?? null });
+          if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+          // 旧仓库(oldUrl)里是 1.0.5,其它(市场条目仓库)是 1.1.0。
+          const old = input.url === oldUrl;
+          await h.__mioHolds?.[old ? 'old' : 'other'];
+          const version = old ? '1.0.5' : '1.1.0';
+          const dir = `${ud}/plugins/${id}`;
+          if (!input.overwrite && fs.existsSync(dir)) {
+            return { ok: false, code: 'EEXIST', message: 'exists', details: { id, name, version } };
+          }
+          fs.writeFileSync(`${dir}/manifest.json`, JSON.stringify({ id, name, version }));
+          fs.writeFileSync(`${dir}/main.js`, main);
+          return { ok: true, data: { id, name, version } };
+        },
+      );
     },
-    { index: INDEX, ud, id: ID, name: NAME, main: mainJs('v2'), manifestUrl: MANIFEST_URL, delayMs },
+    { index: INDEX, ud, id: ID, name: NAME, main: mainJs('v2'), manifestUrl: MANIFEST_URL, delayMs, oldUrl: OLD_GIT_URL },
   );
 }
+
+/** 让 install-from-git 桩停住(old:旧仓库 OLD_GIT_URL;other:其它仓库),直到调用返回的 release。 */
+async function holdInstall(app: ElectronApplication, key: 'old' | 'other'): Promise<() => Promise<void>> {
+  await app.evaluate((_e, key) => {
+    const h = globalThis as unknown as { __mioHolds?: Record<string, Promise<void>>; __mioRelease?: Record<string, () => void> };
+    h.__mioHolds ??= {};
+    h.__mioRelease ??= {};
+    h.__mioHolds[key] = new Promise<void>((r) => (h.__mioRelease![key] = r));
+  }, key);
+  return () =>
+    app.evaluate((_e, key) => {
+      (globalThis as unknown as { __mioRelease: Record<string, () => void> }).__mioRelease[key]!();
+    }, key);
+}
+
+const installLog = (app: ElectronApplication) =>
+  app.evaluate(() => (globalThis as unknown as { __mioLog?: unknown[] }).__mioLog ?? []);
 
 async function launch(delayMs: number): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await launchContinuo(ud);
@@ -148,7 +176,47 @@ test('市场底部「从 Git URL 安装」装已在列表、版本不同的插�
     await expect(section).not.toContainText(RESTART_HINT);
     await expect(input).toHaveValue('');
     expect(await installCalls(app)).toEqual([{ overwrite: false }, { overwrite: true }]);
+    // 覆盖安装带 expectedId(仓库已换成别的插件时 main 拒,不覆盖别的插件)。
+    expect((await installLog(app)).at(-1)).toEqual({ url: GIT_URL, overwrite: true, expectedId: ID });
     await expect(win.locator('[data-alpha-sb="v2"]')).toHaveCount(1, { timeout: 20_000 });
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+const NEWER_INSTALLED = /(已安装更新的版本 v1\.1\.0|v1\.1\.0 is already installed, newer than v1\.0\.5|저장소의 v1\.0\.5보다 최신)/;
+
+test('插件页 Git URL 的覆盖确认待答期间在市场卡片把插件更新到更新版本:回来确认后不降级、明确提示', async () => {
+  test.setTimeout(90_000);
+  const { app, win } = await launch(0);
+  try {
+    await expect(win.locator('[data-alpha-sb="v1"]')).toHaveCount(1, { timeout: 20_000 });
+    const releaseOld = await holdInstall(app, 'old');
+    const releaseCard = await holdInstall(app, 'other');
+    await openSettingsTab(win, PLUGINS_TAB);
+    const input = win.getByPlaceholder('https://github.com/user/plugin.git');
+    await input.fill(OLD_GIT_URL);
+    await input.press('Enter');
+
+    // 旧仓库 clone 期间切到市场,用卡片把插件更新到 v1.1.0;卡片更新进行中旧仓库 clone 返回 →
+    // 此刻已安装仍是 v1.0.0,插件页记下待确认「v1.0.0 → v1.0.5」。
+    await navTab(win, MARKETPLACE_TAB);
+    await win.getByRole('button', { name: CHECK_UPDATES }).click({ timeout: 20_000 });
+    await win.getByRole('button', { name: UPDATE_TO }).click({ timeout: 20_000 });
+    await expect(win.getByRole('button', { name: UPDATING })).toBeVisible();
+    await releaseOld();
+    await releaseCard();
+    await expect(win.getByText(UPDATE_DONE)).toBeVisible({ timeout: 20_000 });
+
+    await navTab(win, PLUGINS_TAB);
+    const dialog = win.locator('.wm-modal-content');
+    await expect(dialog).toContainText('v1.0.0', { timeout: 10_000 });
+    await dialog.getByRole('button', { name: OVERWRITE }).click();
+    await expect(win.getByText(NEWER_INSTALLED)).toBeVisible({ timeout: 10_000 });
+    expect((await installLog(app)).filter((c) => (c as { url: string }).url === OLD_GIT_URL)).toEqual([
+      { url: OLD_GIT_URL, overwrite: false, expectedId: null },
+    ]);
+    expect(JSON.parse(readFileSync(path.join(ud, 'plugins', ID, 'manifest.json'), 'utf8')).version).toBe('1.1.0');
   } finally {
     await closeDiscardingUnsaved(app);
   }

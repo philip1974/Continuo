@@ -1354,6 +1354,8 @@ export const ko: Record<TranslationKey, string> = {
   'plugins_tab.install.update_confirm_body': "'{name}' v{installed}이(가) 이미 설치되어 있습니다. v{version}(으)로 덮어써서 업데이트할까요?",
   'plugins_tab.install.update_confirm': '덮어쓰고 업데이트',
   'plugins_tab.install.up_to_date': "'{name}'은(는) 이미 최신 버전입니다(v{version})",
+  'plugins_tab.install.newer_installed': "'{name}' v{installed}이(가) 저장소의 v{version}보다 최신 버전으로 설치되어 있어 덮어쓰지 않았습니다",
+  'plugins_tab.install.id_mismatch': "저장소의 플러그인이 더 이상 '{name}'이(가) 아니어서 덮어쓰지 않았습니다",
   'plugins_tab.install.uninstall_fail': '제거 실패: {message}',
   'plugins_tab.action.reload_tooltip': '이 플러그인 다시 로드 (최신 코드 가져오기)',
   'plugins_tab.action.retry_enable_tooltip': '활성화 재시도 (권한 거부 시 인증을 다시 요청)',
