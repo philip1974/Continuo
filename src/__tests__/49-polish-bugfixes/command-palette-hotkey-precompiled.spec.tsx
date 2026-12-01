@@ -61,7 +61,7 @@ describe('打磨 R28 — CommandPalette hotkey 预计算', () => {
       expect(out.map((d) => d.cmd.id)).toEqual(['a', 'b', 'c']);
       expect(out[0]?.hotkeyParts).toEqual(['Ctrl', 'A']);
       expect(out[1]?.hotkeyParts).toBe(out[2]?.hotkeyParts);
-      expect(out[1]?.matchSourceLower).toBe('tools b');
+      expect(out[1]?.matchSourceLower).toBe('tools: b');
       expect(mapSpy).not.toHaveBeenCalled();
     } finally {
       mapSpy.mockRestore();
@@ -104,15 +104,15 @@ describe('打磨 R28 — CommandPalette hotkey 预计算', () => {
     try {
       const out = buildDisplayCommands(commands, (_key, fallback) => fallback, 'other');
 
-      expect(out[0]?.matchSourceLower).toBe('file save');
-      expect(lowerSpy.mock.contexts.some((ctx) => String(ctx) === 'file save')).toBe(false);
+      expect(out[0]?.matchSourceLower).toBe('file: save');
+      expect(lowerSpy.mock.contexts.some((ctx) => String(ctx) === 'file: save')).toBe(false);
       expect(
         buildDisplayCommands(
           [{ id: 'b', title: 'Save', category: 'File', fn: vi.fn() }],
           (_key, fallback) => fallback,
           'other',
         )[0]?.matchSourceLower,
-      ).toBe('file save');
+      ).toBe('file: save');
     } finally {
       lowerSpy.mockRestore();
     }

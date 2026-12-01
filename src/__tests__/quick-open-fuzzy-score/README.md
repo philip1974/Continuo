@@ -27,4 +27,6 @@ VSCode ⌘P(anythingQuickAccess)用 `src/vs/base/common/fuzzyScorer.ts` 的 `pre
 
 VSCode 命令面板不用 fuzzyScorer,而是 `or(matchesBaseContiguousSubString, matchesWords)`(按词首匹配、查询里的空格匹配
 目标里的任意分隔符,不按空格拆段)。Continuo 命令面板的子序列匹配里空格同样匹配标题中的空格(`quick open` 命中
-「Quick Open」类命令),本轮不替换。
+「Quick Open」类命令),本轮不替换。匹配对象同 VSCode 是显示的 label「分类: 标题」(冒号也可输入);排序上 VSCode 过滤后
+不按分数,而是最近使用(`commandsHistory.peek`)优先、其余按 label —— Continuo 同样最近执行过的在前,其余保留子序列分数顺序
+(子序列匹配比 VSCode 按词匹配宽松,按分数排更稳妥,见 `command-palette`)。

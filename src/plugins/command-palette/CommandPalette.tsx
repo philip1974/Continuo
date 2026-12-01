@@ -4,8 +4,8 @@
 //
 // V2:
 // - CommandSpec 加 category 显示前缀(VSCode 同款 `Settings: Open`)
-// - fuzzy 同时匹配 category + title
-// - 空 query 时 recent(localStorage 持久化)5 条置顶,其余按 title 字母序
+// - fuzzy 匹配与显示一致的「category: title」
+// - 空 query 时 recent(localStorage 持久化)5 条置顶,其余按 title 字母序;有 query 时命中项里最近执行过的在前
 // - execute 后 record 进 recent
 // - 本地化界面同时按英文原名匹配(VSCode commandAlias),只命中英文时行尾显示英文名
 
@@ -54,9 +54,12 @@ export interface DisplayCommand {
   readonly keywordsLower?: string;
 }
 
-/** 匹配源原文(未小写):`分类 标题`,无分类时只有标题。打分(matchSourceLower)与行内高亮共用这一拼法。 */
+/**
+ * 匹配源原文(未小写):与行显示一致的 `分类: 标题`(VSCode commandsQuickAccess label `{0}: {1}`,别名同),无分类时只有标题 ——
+ * 照显示输入「Preferences: Open Settings」即可命中。打分(matchSourceLower)、英文别名与行内高亮共用这一拼法。
+ */
 function joinMatchSource(category: string, title: string): string {
-  return category ? `${category} ${title}` : title;
+  return category ? `${category}: ${title}` : title;
 }
 
 function matchSourceLower(d: DisplayCommand): string {
@@ -98,7 +101,7 @@ export function buildDisplayCommands(
       const enCategory = english(cmd.categoryKey, cmd.category ?? '');
       const enSource = joinMatchSource(enCategory, enTitle);
       if (enSource !== source) {
-        aliasLabel = enCategory ? `${enCategory}: ${enTitle}` : enTitle;
+        aliasLabel = enSource;
         aliasSourceLower = lowerIfNeeded(enSource);
       }
     }
@@ -144,9 +147,32 @@ function matchesKeywords(d: DisplayCommand, words: readonly string[]): boolean {
 }
 
 /**
- * 先按本地化文本 fuzzy,再对其余带英文原名的项按英文 fuzzy,英文命中排在本地化命中之后;最后是只靠搜索关键词命中的项。
+ * 最近执行过的命令提到前面(越近越前),其余保持原序;没有命中历史 → 原样返回入参。
+ * VSCode commandsQuickAccess 过滤后排序:`commandsHistory.peek` 有值的在前、计数大(更近)的在前。
  */
-export function searchDisplayCommands(items: readonly DisplayCommand[], query: string): CommandSearchResult {
+function recentFirst(items: readonly DisplayCommand[], recentIds: readonly string[]): readonly DisplayCommand[] {
+  if (recentIds.length === 0 || items.length < 2) return items;
+  let recent: { d: DisplayCommand; rank: number }[] | null = null;
+  for (const d of items) {
+    const rank = recentIds.indexOf(d.cmd.id);
+    if (rank >= 0) (recent ??= []).push({ d, rank });
+  }
+  if (recent === null) return items;
+  recent.sort((a, b) => a.rank - b.rank);
+  const out = recent.map((r) => r.d);
+  for (const d of items) if (!recentIds.includes(d.cmd.id)) out.push(d);
+  return out;
+}
+
+/**
+ * 先按本地化文本 fuzzy,再对其余带英文原名的项按英文 fuzzy,英文命中排在本地化命中之后;两者中最近执行过的(recentIds,最新在前)
+ * 提到最前(VSCode 同);最后是只靠搜索关键词命中的项(同 VSCode 的 tf-idf 相似命令,不受历史影响,总在最后)。
+ */
+export function searchDisplayCommands(
+  items: readonly DisplayCommand[],
+  query: string,
+  recentIds: readonly string[] = EMPTY_RECENT_COMMAND_IDS,
+): CommandSearchResult {
   const local = fuzzyFilter(items, query, matchSourceLower);
   let rest: DisplayCommand[] | null = null;
   let localSet: Set<DisplayCommand> | null = null;
@@ -167,9 +193,10 @@ export function searchDisplayCommands(items: readonly DisplayCommand[], query: s
       if (!matched.has(d)) (viaKeywords ??= []).push(d);
     }
   }
-  if (viaAlias.length === 0 && viaKeywords === null) return { matches: local, aliasHits: NO_ALIAS_HITS };
+  const labelHits = recentFirst(viaAlias.length === 0 ? local : [...local, ...viaAlias], recentIds);
+  if (viaAlias.length === 0 && viaKeywords === null) return { matches: labelHits, aliasHits: NO_ALIAS_HITS };
   return {
-    matches: [...local, ...viaAlias, ...(viaKeywords ?? [])],
+    matches: viaKeywords === null ? labelHits : [...labelHits, ...viaKeywords],
     aliasHits: viaAlias.length === 0 ? NO_ALIAS_HITS : new Set(viaAlias),
   };
 }
@@ -361,8 +388,8 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
 
   const { matches: filtered, aliasHits } = useMemo<CommandSearchResult>(() => {
     if (effectiveQuery) {
-      // 有 query → fuzzy 匹配 displayCategory + displayTitle(非英文界面再按英文原名)
-      return searchDisplayCommands(displayCommands, effectiveQuery);
+      // 有 query → fuzzy 匹配 displayCategory + displayTitle(非英文界面再按英文原名),最近执行过的在前
+      return searchDisplayCommands(displayCommands, effectiveQuery, recentIds);
     }
     // 空 query → recent 置顶 + 其余按 displayTitle 字母序
     return { matches: sortByRecent(displayCommands, recentIds), aliasHits: NO_ALIAS_HITS };
@@ -431,7 +458,7 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
               const idx = vRow.index;
               const d = filtered[idx]!;
               const alias = aliasHits.has(d) ? d.aliasLabel : undefined;
-              // 命中字符高亮(VSCode):匹配源是「分类 标题」,分类段 [0, n)、标题段从 n + 1 起。只靠英文原名命中的行
+              // 命中字符高亮(VSCode):匹配源是「分类: 标题」,分类连冒号段 [0, n + 1)、标题段从 n + 2 起。只靠英文原名命中的行
               // 显示的本地化文本里没有命中字符 → 不高亮(行尾英文名只说明为何命中)。只为可见行计算。
               const hl =
                 effectiveQuery && alias === undefined
@@ -441,7 +468,7 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
                       d.matchSourceLower,
                     )
                   : null;
-              const titleOffset = d.displayCategory ? d.displayCategory.length + 1 : 0;
+              const titleOffset = d.displayCategory ? d.displayCategory.length + 2 : 0;
               return (
                 <li
                   key={d.cmd.id}
@@ -452,7 +479,7 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
                 >
                   {d.displayCategory && (
                     <span className={`shrink-0 ${pickerRowSecondaryClassName(idx === selectedIndex)}`}>
-                      {highlightMatches(d.displayCategory, hl)}:
+                      {highlightMatches(`${d.displayCategory}:`, hl)}
                     </span>
                   )}
                   <span className="truncate">{highlightMatches(d.displayTitle, hl, titleOffset)}</span>

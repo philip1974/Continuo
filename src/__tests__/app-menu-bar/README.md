@@ -49,6 +49,9 @@
   文本编辑器(与命令面板一致),没有文本编辑器 → 静默(VSCode 菜单项同样不置灰,选简单方案;「查找」例外:Markdown 编辑 / 预览
   打开其查找条,见 `editor-find-keybindings`);`viaKey` 时焦点不在代码编辑器正文(查找类:代码编辑器内)→ 不执行(终端里按 ⌘/
   不去注释编辑器)
+- `viaKey` 时焦点在终端、命令是终端自己处理的键(`TERMINAL_KEPT_COMMAND_IDS`:后退 / 前进 ⌃- / ⌃⇧-、打开最近、自动换行…)→ 不执行:
+  xterm 没 preventDefault 的按键在 macOS 上仍会触发菜单 accelerator,而这些键约定留给 shell(VSCode 不在 `commandsToSkipShell` 的键
+  交给 xterm,见 `workbench-missing-commands` §5);鼠标点击照常执行
 - 任一窗口有 Modal 打开 / 焦点在菜单里 → 不执行(既有规则)
 
 ### 4. 「首选项:打开键盘快捷方式」(`open-keybindings.spec.ts`)

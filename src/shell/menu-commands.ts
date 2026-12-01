@@ -9,7 +9,8 @@ import { coApi } from '@/lib/co-api';
 import { tWithFallback } from '@/i18n';
 import { hasOpenModalIn } from '@/design/Modal';
 import { isInsideMenu } from '@/lib/menu-focus';
-import { whenHoldsInDocument } from '@/lib/editor-text-focus';
+import { isTerminalElement, whenHoldsInDocument } from '@/lib/editor-text-focus';
+import { TERMINAL_KEPT_COMMAND_IDS } from '@/panels/Terminal/terminal-hotkeys';
 import { runRegisteredCommand } from '@/lib/run-contributed-action';
 import type { CommandRegistry, CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { useRegistry } from '@/plugins/registries/useRegistry';
@@ -59,6 +60,9 @@ export function runMenuCommand(commands: CommandRegistry, payload: unknown): voi
   const spec = commands.get(payload.id);
   const doc = menuCommandDocument(payload.fromPopout);
   if (payload.viaKey && !whenHoldsInDocument(spec?.when, doc)) return;
+  // 终端获焦时终端自己的键(⌃- 后退 / ⌃⇧- 前进…,见 TERMINAL_KEPT_COMMAND_IDS)留给 shell:xterm 没 preventDefault 时 macOS 原生菜单
+  // 仍会按 accelerator 触发,这里不执行(VSCode 不在 commandsToSkipShell 的键交给 xterm,工作台命令不触发)
+  if (payload.viaKey && TERMINAL_KEPT_COMMAND_IDS.has(payload.id) && isTerminalElement(doc.activeElement)) return;
   const label = spec ? tWithFallback(spec.titleKey, spec.title) : payload.id;
   void runInCommandDocument(doc, () => runRegisteredCommand(commands, payload.id, label));
 }

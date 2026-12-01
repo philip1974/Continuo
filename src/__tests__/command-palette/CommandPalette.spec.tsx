@@ -23,6 +23,7 @@ import {
   CommandPalette,
 } from '../../plugins/command-palette/CommandPalette';
 import { useCommandPaletteStore } from '../../plugins/command-palette/store';
+import { useRecentCommandsStore } from '../../plugins/command-palette/recent';
 import { CommandRegistry } from '../../plugins/registries/CommandRegistry';
 
 beforeEach(() => {
@@ -303,6 +304,45 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     expect(li().textContent).toBe('Settings:Open');
   });
 
+  // VSCode commandsQuickAccess:label = `{0}: {1}`(分类: 标题),过滤对 label 做 —— 照显示的「分类: 标题」输入即可命中。
+  it('照显示输入「Settings: Open」/「Settings:」可搜到;冒号随分类高亮,标题命中位置不偏', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 's.open', title: 'Open', category: 'Settings', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const rows = () => document.querySelectorAll('.wm-modal-content li');
+    for (const q of ['Settings: Open', 'settings:', 'Settings Open']) {
+      act(() => useCommandPaletteStore.getState().setQuery(q));
+      expect(rows(), q).toHaveLength(1);
+    }
+    act(() => useCommandPaletteStore.getState().setQuery('Settings: Open'));
+    expect(Array.from(rows()[0]!.querySelectorAll('mark')).map((m) => m.textContent)).toEqual(['Settings:', 'Open']);
+    expect(rows()[0]!.textContent).toBe('Settings:Open');
+  });
+
+  // VSCode commandsQuickAccess 过滤后排序:命令历史(commandsHistory.peek)里的排在前、越近越前,其余在后。
+  it('有 query 时最近执行过的命令排在前(越近越前),其余照旧', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'open.file', title: 'Open File', fn: vi.fn() });
+    reg.register({ id: 'reopen.editor', title: 'Reopen Closed Editor', fn: vi.fn() });
+    reg.register({ id: 'open.recent', title: 'Open Recent', fn: vi.fn() });
+    useRecentCommandsStore.setState({
+      list: [
+        { id: 'open.recent', ts: 2 },
+        { id: 'reopen.editor', ts: 1 },
+      ],
+    });
+    try {
+      render(<CommandPalette commands={reg} />);
+      act(() => useCommandPaletteStore.getState().open());
+      act(() => useCommandPaletteStore.getState().setQuery('open'));
+      const titles = Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent);
+      expect(titles).toEqual(['Open Recent', 'Reopen Closed Editor', 'Open File']);
+    } finally {
+      useRecentCommandsStore.setState({ list: [] });
+    }
+  });
+
   it('subscribe registry → 后注册的命令立即出现在列表', () => {
     const reg = new CommandRegistry();
     render(<CommandPalette commands={reg} />);
@@ -392,6 +432,14 @@ describe('CommandPalette · 本地化界面可搜英文命令名', () => {
 
   it('zh:英文分类前缀也可搜(「file open」)', () => {
     expect(search('file open')).toHaveLength(1);
+  });
+
+  it('zh:照显示格式输入「文件: 打开」/ 英文原名「File: Open Folder」都可搜到', () => {
+    expect(search('文件: 打开')).toHaveLength(1);
+    cleanup();
+    const rows = search('File: Open Folder');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.querySelector('[data-command-alias]')?.textContent).toBe('File: Open Folder…');
   });
 
   it('zh:命中本地化文本时不显示英文名', () => {

@@ -53,4 +53,5 @@
 
 对齐 VSCode(终端获焦时,不在 commandsToSkipShell 里的键交给 xterm,不触发工作台命令):后退 / 前进(⌃- / ⌃⇧-,Win/Linux
 Alt+← / Alt+→)、打开最近(⌃R)、切换自动换行(⌥Z)胜出时,终端照常把按键交给 xterm 并截住冒泡(`isTerminalKeptHotkey`),全局分发
-不执行、焦点留在终端。带 ⌘ 的(改绑)键照常交给工作台。⌃⇧`(新建终端)、F1(显示所有命令)反之在 commandsToSkipShell 里 → 让出(§1)。
+不执行、焦点留在终端。macOS 原生菜单的 accelerator 也不执行它们(xterm 没 preventDefault 的键仍会触发菜单,见 `app-menu-bar` 第 3 条)。
+带 ⌘ 的(改绑)键照常交给工作台。⌃⇧`(新建终端)、F1(显示所有命令)反之在 commandsToSkipShell 里 → 让出(§1)。

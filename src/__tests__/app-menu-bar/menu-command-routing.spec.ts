@@ -47,6 +47,7 @@ import { coApp } from '@/plugins/co-app';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 import { codeEditorTextCommands } from '@/panels/Editor/codemirror-text-commands';
+import { TERMINAL_ATTR } from '@/lib/editor-text-focus';
 
 type FakeWin = InstanceType<typeof electronMock.FakeBrowserWindow>;
 
@@ -244,5 +245,48 @@ describe('renderer:编辑器命令从菜单执行', () => {
     menu('editor.action.startFindReplaceAction', false);
     await flush();
     expect((document.activeElement as HTMLInputElement).name).toBe('replace');
+  });
+});
+
+// macOS 上 renderer 没 preventDefault 的按键会触发菜单 accelerator(viaKey)。终端获焦时终端自己的键(⌃- 后退 / ⌃⇧- 前进…,
+// TERMINAL_KEPT_COMMAND_IDS)留给 shell(VSCode:不在 commandsToSkipShell 的键交给 xterm,工作台命令不触发),菜单不得再执行它们。
+describe('renderer:终端获焦时 accelerator 触发终端自己的键', () => {
+  let ran: string[];
+  let reg: CommandRegistry;
+  beforeEach(() => {
+    ran = [];
+    reg = new CommandRegistry();
+    for (const id of ['workbench.action.navigateBack', 'workbench.action.navigateForward', 'workbench.action.terminal.toggleTerminal']) {
+      reg.register({ id, title: id, fn: () => void ran.push(id) });
+    }
+  });
+  afterEach(() => {
+    cleanup();
+    document.body.innerHTML = '';
+  });
+  function focusTerminal(): void {
+    const host = document.body.appendChild(document.createElement('div'));
+    host.setAttribute(TERMINAL_ATTR, '');
+    host.appendChild(document.createElement('textarea')).focus();
+  }
+
+  it('viaKey + 焦点在终端 → 后退 / 前进不执行;其它菜单命令照常', async () => {
+    focusTerminal();
+    runMenuCommand(reg, { id: 'workbench.action.navigateBack', fromPopout: false, viaKey: true });
+    runMenuCommand(reg, { id: 'workbench.action.navigateForward', fromPopout: false, viaKey: true });
+    runMenuCommand(reg, { id: 'workbench.action.terminal.toggleTerminal', fromPopout: false, viaKey: true });
+    await flush();
+    expect(ran).toEqual(['workbench.action.terminal.toggleTerminal']);
+  });
+
+  it('鼠标点击(非 viaKey)或焦点不在终端 → 照常执行', async () => {
+    focusTerminal();
+    runMenuCommand(reg, { id: 'workbench.action.navigateBack', fromPopout: false, viaKey: false });
+    await flush();
+    (document.activeElement as HTMLElement).blur();
+    document.body.appendChild(document.createElement('input')).focus();
+    runMenuCommand(reg, { id: 'workbench.action.navigateForward', fromPopout: false, viaKey: true });
+    await flush();
+    expect(ran).toEqual(['workbench.action.navigateBack', 'workbench.action.navigateForward']);
   });
 });

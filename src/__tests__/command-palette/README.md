@@ -37,10 +37,14 @@
 
 - 用 design `Modal` + `Input size='sm'`
 - `commands` prop 来自 `app.commands.getAll()`(组件外订阅)
-- 按 fuzzy 排序后渲染列表
+- 匹配源与行显示一致:`分类: 标题`(VSCode commandsQuickAccess label `{0}: {1}`;无分类只有标题),照显示输入
+  「Preferences: Open Settings」/「Preferences:」/「首选项: 打开」都能命中;不带冒号的「Preferences Open」照样命中
+- 按 fuzzy 排序后渲染列表;命中项(本地化 / 英文原名)里最近执行过的(recent,最新在前)排在最前,其余保持 fuzzy 顺序
+  (VSCode 过滤后排序:`commandsHistory.peek` 有值的在前、越近越前);只靠搜索关键词命中的项不受历史影响,总在最后(同 VSCode
+  tf-idf 相似命令)
 - 当前选中行 `bg-hover text-fg`,其它 `text-fg-muted`
 - 点击 / Enter 执行当前命令 + close
-- 命中字符高亮(VSCode Quick Input highlights):有 query 时按匹配源「分类 标题」的命中下标,分类前缀与标题里的命中
+- 命中字符高亮(VSCode Quick Input highlights):有 query 时按匹配源「分类: 标题」的命中下标,分类前缀(含冒号)与标题里的命中
   字符各包 `<mark>`(`PICKER_MATCH_CLASS_NAME`:`text-list-highlight` 加粗、背景透明,对比度见 picker-shared,
   强制颜色下划线见 forced-colors-states);只为可见行计算;行文本不变(读屏名称连贯)。只靠英文原名命中的行
   不高亮(显示的本地化标题里没有命中字符;行尾英文名只说明为何命中)
@@ -50,7 +54,8 @@
 
 - 界面语言非 en 时,每条命令另算英文原名(en catalog 里 titleKey / categoryKey 的值;无 key 或 en 无此 key 用
   CommandSpec 的 title / category —— 约定它们是英文 fallback),与本地化文本不同才作别名
-- 搜索先按本地化「分类 标题」fuzzy,再对其余命令按英文「Category Title」fuzzy;英文命中排在本地化命中之后
+- 搜索先按本地化「分类: 标题」fuzzy,再对其余命令按英文「Category: Title」fuzzy(VSCode 别名同为 `${aliasCategory}: ${aliasLabel}`);
+  英文命中排在本地化命中之后(最近执行过的仍提到最前,见上)
 - 只靠英文命中的行,行尾以 picker 次要色(`pickerRowSecondaryClassName`:常态 text-fg-dim,选中 / 悬停 text-fg-muted,
   对比度见 picker-shared)显示 `Category: Title`;命中本地化文本或 en 界面不显示
 - 快捷键设置页搜索同理(`keybindings-tab-content`)
