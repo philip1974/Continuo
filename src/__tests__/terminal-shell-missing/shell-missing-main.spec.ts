@@ -4,14 +4,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeWindow } from '../migration-step1-pty-handover/fixtures';
 
 const smCreate = vi.hoisted(() => vi.fn());
+const smKill = vi.hoisted(() => vi.fn(async () => ({})));
+const shellCleanup = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock('@continuo-terminal/server-node', async () => ({
   ...(await vi.importActual<typeof import('@continuo-terminal/server-node')>('@continuo-terminal/server-node')),
-  SessionManager: vi.fn().mockImplementation(() => ({ create: smCreate, kill: vi.fn() })),
+  SessionManager: vi.fn().mockImplementation(() => ({ create: smCreate, kill: smKill })),
   prepareShellIntegrationEnv: vi.fn(async (_shell: string, env: Record<string, string | undefined>) => ({
     env,
     args: [],
-    cleanup: async () => {},
+    cleanup: shellCleanup,
   })),
 }));
 vi.mock('electron', () => ({ app: { getPath: vi.fn((key: string) => `/tmp/test-${key}`) }, BrowserWindow: {} }));
@@ -28,6 +30,42 @@ function coded(code: string, message: string): Error {
 beforeEach(() => {
   terminalService.__resetForTest();
   smCreate.mockReset();
+  smKill.mockClear();
+  shellCleanup.mockClear();
+});
+
+// sm.create 在 spawn 前 await(shell 校验)期间,强杀(撤销 agent 授权 → forceKill)已拆掉本层实例,sm.kill 对尚未登记的会话落空。
+describe('createTerminal — 创建在途时被强杀', () => {
+  async function startThenForceKill(id: string) {
+    let settle!: { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+    smCreate.mockImplementationOnce(() => new Promise((resolve, reject) => (settle = { resolve, reject })));
+    const creating = terminalService.createTerminal(id, makeWindow(3), '/bin/zsh', [], '/tmp').then(
+      () => null,
+      (e: unknown) => e,
+    );
+    await vi.waitFor(() => expect(smCreate).toHaveBeenCalled());
+    terminalService.forceKill(id);
+    await Promise.resolve();
+    smKill.mockClear();
+    return { creating, settle };
+  }
+
+  it('server-node 仍照常建出 PTY(无取消占位)→ 立即 SIGKILL 刚建的会话,以 TERMINAL_CREATE_CANCELLED 收场,不留实例', async () => {
+    const { creating, settle } = await startThenForceKill('t-race');
+    settle.resolve({ session_id: 't-race', pid: 1 });
+    expect(await creating).toMatchObject({ code: ERROR_CODES.TERMINAL_CREATE_CANCELLED });
+    expect(smKill).toHaveBeenCalledWith({ session_id: 't-race', signal: 'SIGKILL' });
+    expect(terminalService.has('t-race')).toBe(false);
+  });
+
+  it('server-node 以 SESSION_CREATE_CANCELLED 拒绝 → TERMINAL_CREATE_CANCELLED;shell integration 清理只做一次(强杀时已做)', async () => {
+    const { creating, settle } = await startThenForceKill('t-cancel');
+    expect(shellCleanup).toHaveBeenCalledTimes(1);
+    settle.reject(coded('SESSION_CREATE_CANCELLED', 'Session "t-cancel" was killed while being created'));
+    expect(await creating).toMatchObject({ code: ERROR_CODES.TERMINAL_CREATE_CANCELLED });
+    expect(shellCleanup).toHaveBeenCalledTimes(1);
+    expect(terminalService.has('t-cancel')).toBe(false);
+  });
 });
 
 describe('createTerminal — shell 可执行文件校验失败', () => {

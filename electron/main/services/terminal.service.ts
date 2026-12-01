@@ -180,6 +180,11 @@ function createRejectedQuittingError(): Error {
   return codedError(ERROR_CODES.TERMINAL_CREATE_CANCELLED, 'terminal create rejected: app is quitting');
 }
 
+/** 创建在途时会话被强杀(本层实例已拆除)。 */
+function createCancelledError(id: string): Error {
+  return codedError(ERROR_CODES.TERMINAL_CREATE_CANCELLED, `terminal create cancelled: ${id} was killed`);
+}
+
 // Test-only reset (P1-5 fix from design review v3)
 export function __resetForTest(): void {
   if (sessionManager) {
@@ -640,6 +645,9 @@ export async function createTerminal(
       name: shell,
     });
   } catch (err) {
+    // 创建在途时被强杀(forceKill / kill 宽限到期):本层实例已由 cleanupSessionLocal 拆除(含 shellCleanup),不再回滚,
+    // 也不删可能已换成的同 id 新实例;server-node 的取消(SESSION_CREATE_CANCELLED)等错误一律按取消收场。
+    if (instances.get(id) !== inst) throw createCancelledError(id);
     // PHASE 3: rollback all PHASE 1 state on sm.create failure.
     instances.delete(id);
     try {
@@ -659,6 +667,14 @@ export async function createTerminal(
       .kill({ session_id: id, signal: 'SIGKILL' })
       .catch(() => undefined); // 进程正在退出,忽略 kill race。
     throw createRejectedQuittingError();
+  }
+  // 同理,创建在途时被强杀(撤销 agent 授权 → forceKill 等):当时 sm.kill 对尚未登记的会话落空(server-node 无取消占位时
+  // PTY 照常建出)→ 现在补杀,不留孤儿 PTY。
+  if (instances.get(id) !== inst) {
+    await getSessionManager()
+      .kill({ session_id: id, signal: 'SIGKILL' })
+      .catch(() => undefined);
+    throw createCancelledError(id);
   }
 }
 

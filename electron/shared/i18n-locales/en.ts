@@ -1250,6 +1250,8 @@ export const en = {
   // errors.* topic-19 (4)
   'errors.terminal.cwd_unresolved': 'Open a folder first',
   'errors.terminal.cwd_missing': 'Directory does not exist or is not accessible: {path}',
+  // shell_not_found / shell_not_a_file: Ported from microsoft/vscode (terminalProcess.ts launchFail.executable*; zh / ko from the
+  // VS Code language packs), see LICENSE-3RD-PARTY.md.
   'errors.terminal.shell_not_found': 'Path to shell executable “{path}” does not exist',
   'errors.terminal.shell_not_a_file': 'Path to shell executable “{path}” is not a file or a symlink',
   'errors.terminal.create_failed': 'Failed to create terminal: {reason}',
