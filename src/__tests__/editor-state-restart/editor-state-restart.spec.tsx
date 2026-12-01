@@ -3,7 +3,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EditorSelection, EditorState, type SelectionRange } from '@codemirror/state';
+import { EditorSelection, EditorState, type Extension, type SelectionRange } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 
 vi.mock('@/plugins/settings/values-store', async () => ({
@@ -354,8 +354,8 @@ describe('恢复后的再对齐只在头几次行高变化里、且 scrollTop �
   });
 
   /** 只装恢复滚动处理的视图,按快照(第 50 行 + 偏移 7)还原;shift 模拟该行量出实际高度后的位移。 */
-  function restoredView() {
-    const state = EditorState.create({ doc: LINES, extensions: [restoredTopLineScrollHandler] });
+  function restoredView(before: readonly Extension[] = []) {
+    const state = EditorState.create({ doc: LINES, extensions: [...before, restoredTopLineScrollHandler] });
     const view = new EditorView({ state, parent: document.body });
     views.push(view);
     const target = restoredTopLineScroll(state, 50, 7);
@@ -373,11 +373,11 @@ describe('恢复后的再对齐只在头几次行高变化里、且 scrollTop �
     return { view, restored, setShift: (px: number) => (shift = px) };
   }
 
-  /** 视图报告一次行高变化(CodeMirror 量完一轮);返回「执行它排下的测量请求」的函数。 */
-  function reportHeightChange(view: EditorView): () => void {
+  /** 视图报告一次行高变化(CodeMirror 量完一轮;transactions 非空 = 带事务的更新);返回「执行它排下的测量请求」的函数。 */
+  function reportHeightChange(view: EditorView, transactions: readonly unknown[] = []): () => void {
     const requests: Measure[] = [];
     const spy = vi.spyOn(view, 'requestMeasure').mockImplementation((r) => void (r && requests.push(r as Measure)));
-    const update = { view, state: view.state, docChanged: false, selectionSet: false, transactions: [], heightChanged: true };
+    const update = { view, state: view.state, docChanged: false, selectionSet: false, transactions, heightChanged: true };
     for (const listener of view.state.facet(EditorView.updateListener)) listener(update as never);
     spy.mockRestore();
     return () => {
@@ -435,6 +435,41 @@ describe('恢复后的再对齐只在头几次行高变化里、且 scrollTop �
     // 之后即使回到原值附近也不恢复对齐
     setShift(5);
     expect(heightChanged(view)).toBe(4000);
+  });
+
+  it('CodeMirror 测量轮次里的锚定补偿(无事务、带行高变化,先于 scroll 事件)→ 接受补偿后的位置,照常再对齐', () => {
+    const { view, restored, setShift } = restoredView();
+    // 补偿把 scrollTop 平移了 3px,之后 DOM 里上方的占位又变了,该行实际移了 10px
+    view.scrollDOM.scrollTop = restored + 3;
+    setShift(10);
+    expect(heightChanged(view)).toBeCloseTo(restored + 10, 5);
+    // 补偿引发的 scroll 事件:scrollTop 仍是自己(再对齐后)写入的值,不停止
+    view.scrollDOM.dispatchEvent(new Event('scroll'));
+    setShift(12);
+    expect(heightChanged(view)).toBeCloseTo(restored + 12, 5);
+  });
+
+  it('scrollTop 变了且这次更新带事务(不是 CodeMirror 自己的测量轮次)→ 停止', () => {
+    const { view, restored, setShift } = restoredView();
+    view.scrollDOM.scrollTop = restored + 300;
+    setShift(10);
+    reportHeightChange(view, [{ scrollIntoView: false }])();
+    expect(view.scrollDOM.scrollTop).toBe(restored + 300);
+    expect(heightChanged(view)).toBe(restored + 300);
+  });
+
+  it('用户滚动时,排在前面的 scroll 观察器同步冲刷出一轮测量 → 仍先认出用户滚动,不当成锚定补偿拉回', () => {
+    // 模拟 CodeEditor 的 scroll 观察器(扩展顺序在前):同步读布局,冲刷出一轮带行高变化、无事务的测量更新
+    let flush: (() => void) | null = null;
+    const earlier = EditorView.domEventObservers({ scroll: () => flush?.() });
+    const { view, setShift } = restoredView([earlier]);
+    flush = () => void heightChanged(view);
+    setShift(5);
+    view.scrollDOM.scrollTop = 2345;
+    view.scrollDOM.dispatchEvent(new Event('scroll'));
+    expect(view.scrollDOM.scrollTop).toBe(2345);
+    flush = null;
+    expect(heightChanged(view)).toBe(2345);
   });
 
   it('用户滚动(scroll 事件时 scrollTop 不是自己写入的值)→ 之后不再对齐', () => {

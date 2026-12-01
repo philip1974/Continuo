@@ -1,7 +1,7 @@
 // Markdown 源码视图(CodeMirror)一侧的切模式锚点:卸载时记下顶部可见行与光标行,挂载时取用另一模式留下的锚点。
 // BDD: src/__tests__/markdown-mode-position/
 // 另含跨重启恢复的滚动(顶部可见行 + 行内偏移;BDD: src/__tests__/editor-state-restart/)。
-import { EditorSelection, type EditorState, type SelectionRange, type StateEffect } from '@codemirror/state';
+import { EditorSelection, Prec, type EditorState, type SelectionRange, type StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { MarkdownModeAnchor } from './editor-view-state-cache';
 
@@ -96,9 +96,9 @@ const stillOwnScroll = (view: EditorView, pin: Pin): boolean => Math.abs(view.sc
 /**
  * 只接手 restoredTopLineScroll 的目标(其它滚动请求照常;目标被文档修改映射成新对象后也退回普通的 y: 'start')。
  * 照 VSCode restoreViewState 只设一次 scrollTop;滚过去后视口附近的行陆续量出实际高度、上方未渲染行的估算占位随之变化,
- * 该行会微移,因此在之后最多 MAX_REALIGNS 次行高变化里按钉住的位置再对齐。写回前 scrollTop 必须仍等于上次自己写入的值;
- * 出现任何别的滚动(用户滚动、别的 scrollIntoView 目标、CodeMirror 锚定补偿)、选区 / 文档变化或带滚动的事务即永久停止 ——
- * 宁可差 1~2px 也不把用户的跳转拉回来。
+ * 该行会微移(自动换行的长段落里可达整屏),因此在之后最多 MAX_REALIGNS 次行高变化里按钉住的位置再对齐。写回前 scrollTop
+ * 必须仍等于上次自己写入的值,唯一例外是 CodeMirror 自己测量轮次里的锚定补偿(接受补偿后的值);出现任何别的滚动(用户滚动、
+ * 别的 scrollIntoView 目标)、选区 / 文档变化或带滚动的事务即永久停止 —— 宁可差 1~2px 也不把用户的跳转拉回来。
  */
 export const restoredTopLineScrollHandler = [
   EditorView.scrollHandler.of((view, range) => {
@@ -116,14 +116,21 @@ export const restoredTopLineScrollHandler = [
     const { view } = update;
     const pin = pins.get(view);
     if (!pin) return;
-    if (
-      update.docChanged ||
-      update.selectionSet ||
-      update.transactions.some((tr) => tr.scrollIntoView) ||
-      !stillOwnScroll(view, pin)
-    ) {
+    if (update.docChanged || update.selectionSet || update.transactions.some((tr) => tr.scrollIntoView)) {
       pins.delete(view);
-    } else if (update.heightChanged) {
+      return;
+    }
+    if (!stillOwnScroll(view, pin)) {
+      // CodeMirror 量出行高后的锚定补偿:发生在它自己的测量轮次里(无事务、带行高变化),早于对应的 scroll 事件;用户 / 别处的
+      // 滚动先经 scroll 事件(本观察器优先于其它 scroll 观察器)停止。补偿只按高度表平移,而还原后头几帧 DOM 里上方的占位
+      // 还会再变(实测整行几百像素),停在这里会错开到别的屏幕行 —— 接受补偿后的位置,照常再对齐。
+      if (update.heightChanged && update.transactions.length === 0) pin.written = view.scrollDOM.scrollTop;
+      else {
+        pins.delete(view);
+        return;
+      }
+    }
+    if (update.heightChanged) {
       if (pin.left-- <= 0) {
         pins.delete(view);
         return;
@@ -138,10 +145,13 @@ export const restoredTopLineScrollHandler = [
       });
     }
   }),
-  EditorView.domEventObservers({
-    scroll: (_e, view) => {
-      const pin = pins.get(view);
-      if (pin && !stillOwnScroll(view, pin)) pins.delete(view);
-    },
-  }),
+  // 最高优先级:先于 CodeEditor 的 scroll 观察器(它同步读布局,可能冲刷排着的测量、触发上面的补偿判断)认出用户滚动
+  Prec.highest(
+    EditorView.domEventObservers({
+      scroll: (_e, view) => {
+        const pin = pins.get(view);
+        if (pin && !stillOwnScroll(view, pin)) pins.delete(view);
+      },
+    }),
+  ),
 ];

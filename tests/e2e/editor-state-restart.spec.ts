@@ -6,6 +6,7 @@ import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { EDITOR_MODE_PREVIEW, editorModeButton, editorTab, openWorkspaceFile } from './helpers/editor';
+import { waitForTestHooks } from './helpers/app-ready';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
@@ -192,6 +193,79 @@ test('重启:光标与滚动位置、Markdown 预览模式、图片缩放都恢�
   }
 });
 
+// ── 自动换行的长段落:视口顶落在某段换行后的中间(行内偏移数百像素)────────────────
+/** 若干段长度不一的长段落(每段一行、约 4~9 千字符,前缀 `P<n>:` 唯一),段间空行(约 1MB)。 */
+const WRAPPED_MD =
+  Array.from({ length: 160 }, (_, i) => {
+    const words = 600 + ((i * 37) % 900);
+    return `P${i + 1}: ` + Array.from({ length: words }, (_, j) => `w${(i * 7 + j * 13) % 97}x${j % 9}`).join(' ');
+  }).join('\n\n') + '\n';
+
+/** 视口顶部第一行(底边在视口顶之下)的前缀与它的行顶相对视口顶的偏移(换行长行在视口顶之上时为负)。 */
+async function wrappedTopOf(win: Page): Promise<{ top: number; prefix: string; lineOffset: number }> {
+  return win.locator('.cm-scroller').evaluate(async (el) => {
+    for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    const box = el.getBoundingClientRect();
+    const first = [...el.querySelectorAll('.cm-line')].find((l) => l.getBoundingClientRect().bottom > box.top + 1);
+    return {
+      top: el.scrollTop,
+      prefix: /^P\d+:/.exec(first?.textContent ?? '')?.[0] ?? '',
+      lineOffset: first ? first.getBoundingClientRect().top - box.top : NaN,
+    };
+  });
+}
+
+test('重启:自动换行的 Markdown 源码滚到约 77%(视口顶在长段落中间)→ 原首段行顶到视口顶的偏移不变', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'continuo-state-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'wrapped.md'), WRAPPED_MD);
+    seedExplorerJson(ud, { root: ws });
+    const win1 = await launch(ud);
+    await waitForTestHooks(win1);
+    await win1.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.wordWrap', true));
+    await openWorkspaceFile(win1, ['wrapped.md']);
+    await expect(win1.locator('.cm-content.cm-lineWrapping')).toBeVisible();
+    // 滚到约 77%,再让视口顶落进一段长段落的中段(行顶在视口顶之上数百像素)。恢复后头几帧 CodeMirror 的锚定补偿与 DOM 里
+    // 上方占位的变化交替出现:修复前补偿一出现就停止再对齐,稳定后差 3~10px,有时错开到别的段落(报告中约 509px)
+    await win1.locator('.cm-scroller').evaluate(async (el) => {
+      el.scrollTop = Math.round(el.scrollHeight * 0.77);
+      for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    });
+    await win1.locator('.cm-scroller').evaluate(async (el) => {
+      const box = el.getBoundingClientRect();
+      const below = [...el.querySelectorAll('.cm-line')].filter((l) => l.getBoundingClientRect().top >= box.top);
+      const tall = below.reduce<Element | undefined>(
+        (a, b) => (!a || b.getBoundingClientRect().height > a.getBoundingClientRect().height ? b : a),
+        undefined,
+      );
+      const r = tall?.getBoundingClientRect();
+      if (r) el.scrollTop += Math.round(r.top - box.top + Math.min(r.height * 0.6, 700));
+      for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    });
+    const before = await wrappedTopOf(win1);
+    expect(before.prefix).not.toBe('');
+    expect(before.lineOffset).toBeLessThan(-100);
+    await closeDiscardingUnsaved(apps.pop()!);
+
+    const win2 = await launch(ud);
+    await expect(win2.locator('header').first()).toContainText('wrapped.md', { timeout: 15_000 });
+    await expect(win2.locator('.cm-line', { hasText: before.prefix }).first()).toBeVisible({ timeout: 10_000 });
+    const offset = await win2.locator('.cm-scroller').evaluate(async (el, prefix) => {
+      for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+      const line = [...el.querySelectorAll('.cm-line')].find((l) => (l.textContent ?? '').startsWith(`${prefix} `));
+      return line ? line.getBoundingClientRect().top - el.getBoundingClientRect().top : NaN;
+    }, before.prefix);
+    // 原首段仍是首可见行,且行顶到视口顶的偏移不变(视口顶落在同一屏幕行的同一位置)
+    expect((await wrappedTopOf(win2)).prefix).toBe(before.prefix);
+    expect(Math.abs(offset - before.lineOffset)).toBeLessThanOrEqual(2);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(ud, { recursive: true, force: true });
+  }
+});
+
 // ── 恢复后的跳转不被拉回(VSCode restoreViewState 只设一次 scrollTop,之后没有对齐循环)────────────────
 const JUMP_LINES = 3000;
 const PLAIN = Array.from({ length: JUMP_LINES }, (_, i) => `const v${i + 1} = ${i + 1};${i + 1 === 2900 ? ' // needle' : ''}`).join('\n') + '\n';
@@ -254,6 +328,8 @@ const RESTART_JUMPS: ReadonlyArray<{ name: string; file: string; jump: (win: Pag
     },
     target: 'const v2900 = 2900; // needle',
   },
+  // 守护用例(无鉴别力):在 ee80a7ee(无次数上限、不按自写值判断的再对齐)上同样通过(逐字输入与一次填入 `:2500` 都试过;
+  // 原因未查实,推测输入时的预览滚动先解除了再对齐)。只防将来回归,不证明 18126a49 的修复
   {
     name: '⌃G 转到行',
     file: 'plain.ts',
@@ -318,6 +394,145 @@ test('⇧⌘T 重开(经同一 seed 恢复)后 ⌘↓ 生效,不被拉回恢复�
     await win.locator('.cm-content').focus();
     await win.keyboard.press('ControlOrMeta+ArrowDown');
     await expectJumpedTo(win, /^$/, restored);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(ud, { recursive: true, force: true });
+  }
+});
+
+// ── 别的滚动目标(经 scrollHandler 的 scrollIntoView 效果)/ 打开到行的目标是尚未挂载的恢复 tab ────────────────
+
+/** 光标所在行完整落在视口内、文字匹配,离恢复位置 > 100px;0.6s 后仍如此(没被之后的再对齐拉回)。 */
+async function expectLandedAndStays(win: Page, text: string, restored: number): Promise<void> {
+  const fully = () =>
+    win.locator('.cm-scroller').evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const r = el.querySelector('.cm-activeLine')?.getBoundingClientRect();
+      return {
+        text: el.querySelector('.cm-activeLine')?.textContent ?? '',
+        inView: !!r && r.top >= box.top - 1 && r.bottom <= box.bottom + 1,
+        top: el.scrollTop,
+      };
+    });
+  await expect.poll(async () => (await fully()).inView, { timeout: 5_000 }).toBe(true);
+  await win.waitForTimeout(600);
+  const after = await fully();
+  expect(after).toMatchObject({ text, inView: true });
+  expect(Math.abs(after.top - restored)).toBeGreaterThan(100);
+}
+
+const OUTLINE = /^(大纲|Outline|개요)$/;
+const OUTLINE_FILTER = /^(筛选|Filter|필터)$/;
+const SEARCH_QUERY = /^(搜索|Search|검색)$/;
+const SEARCH_RESULTS = /^(搜索结果|Search results|검색 결과)$/;
+const OUTLINE_MD = Array.from({ length: 400 }, (_, i) => `## Section ${i + 1}\n\nbody ${i + 1}\n`).join('\n');
+
+test('重启后在 Markdown 源码里点大纲项:跳到该标题,不被拉回恢复位置', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'continuo-state-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'doc.md'), OUTLINE_MD);
+    seedExplorerJson(ud, { root: ws });
+    const win1 = await launch(ud);
+    await openWorkspaceFile(win1, ['doc.md']);
+    await expect(win1.locator('.cm-content')).toBeVisible();
+    expect(await scrollToMiddle(win1)).toBeGreaterThan(1000);
+    await closeDiscardingUnsaved(apps.pop()!);
+
+    const win2 = await launch(ud);
+    await expect(win2.locator('header').first()).toContainText('doc.md', { timeout: 15_000 });
+    const restored = await settledRestoredScroll(win2);
+    await win2.getByRole('button', { name: OUTLINE }).click();
+    const tree = win2.getByRole('tree', { name: OUTLINE });
+    await expect(tree).toBeVisible();
+    // 树虚拟化:过滤出该节再点
+    await win2.getByRole('textbox', { name: OUTLINE_FILTER }).fill('Section 390');
+    await tree.getByRole('treeitem', { name: 'Section 390', exact: true }).click();
+    await expectLandedAndStays(win2, '## Section 390', restored);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(ud, { recursive: true, force: true });
+  }
+});
+
+/**
+ * 上次会话 plain.ts 滚到中间、活动 tab 是 a.ts → 重启后 plain.ts 是尚未挂载的恢复 tab;open 把它打开到 2900 行。
+ * 返回上次会话 plain.ts 的 scrollTop(恢复位置)。
+ */
+async function restartWithUnmountedRestoredTab(ud: string, ws: string, extra: Record<string, string>): Promise<{ win: Page; restored: number }> {
+  writeFileSync(path.join(ws, 'plain.ts'), PLAIN);
+  for (const [name, text] of Object.entries(extra)) writeFileSync(path.join(ws, name), text);
+  seedExplorerJson(ud, { root: ws });
+  const win1 = await launch(ud);
+  await openWorkspaceFile(win1, ['plain.ts']);
+  await expect(win1.locator('.cm-content')).toBeVisible();
+  const restored = await scrollToMiddle(win1);
+  expect(restored).toBeGreaterThan(1000);
+  await openWorkspaceFile(win1, ['a.ts']);
+  await expect(win1.locator('header').first()).toContainText('a.ts');
+  await closeDiscardingUnsaved(apps.pop()!);
+  const win = await launch(ud);
+  await expect(win.locator('header').first()).toContainText('a.ts', { timeout: 15_000 });
+  await expect(win.locator('.cm-content')).toContainText(Object.values(extra)[0]!.split('\n')[0]!, { timeout: 10_000 });
+  return { win, restored };
+}
+
+test('重启后从搜索结果打开到行(目标是尚未挂载的恢复 tab):落在该行,不被拉回恢复位置', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'continuo-state-ws-'));
+  try {
+    const { win, restored } = await restartWithUnmountedRestoredTab(ud, ws, { 'a.ts': 'export const a = 1;\n' });
+    await waitForTestHooks(win);
+    await win.keyboard.press('ControlOrMeta+Shift+KeyF');
+    const input = win.getByRole('textbox', { name: SEARCH_QUERY });
+    await expect(input).toBeFocused({ timeout: 10_000 });
+    await input.fill('needle');
+    const match = win.getByRole('tree', { name: SEARCH_RESULTS }).getByRole('treeitem').nth(1);
+    await expect(match).toContainText('needle', { timeout: 10_000 });
+    await match.click();
+    await expect(win.locator('header').first()).toContainText('plain.ts', { timeout: 10_000 });
+    await expectLandedAndStays(win, 'const v2900 = 2900; // needle', restored);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(ud, { recursive: true, force: true });
+  }
+});
+
+test('重启后 F12 转到定义(跨文件,目标是尚未挂载的恢复 tab):落在声明行,不被拉回恢复位置', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'continuo-state-ws-'));
+  try {
+    // plain.ts 第 2900 行改成导出的函数声明
+    const lines = PLAIN.split('\n');
+    lines[2899] = 'export function target(): number { return 1; }';
+    const { win, restored } = await restartWithUnmountedRestoredTab(ud, ws, {
+      'a.ts': "import { target } from './plain';\nexport const a = target();\n",
+      'tsconfig.json': '{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler"}}',
+      'plain.ts': lines.join('\n'),
+    });
+    const at = await win.locator('.cm-content').evaluate((root) => {
+      const line = [...root.querySelectorAll('.cm-line')].find((l) => l.textContent!.includes('= target()'))!;
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      let skip = line.textContent!.indexOf('target()') + 2;
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (skip < n.textContent!.length) {
+          const range = document.createRange();
+          range.setStart(n, skip);
+          range.setEnd(n, skip + 1);
+          const r = range.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+        skip -= n.textContent!.length;
+      }
+      throw new Error('target() not rendered');
+    });
+    await win.mouse.click(at.x, at.y);
+    await win.keyboard.press('F12');
+    await expect(win.locator('header').first()).toContainText('plain.ts', { timeout: 30_000 });
+    await expectLandedAndStays(win, 'export function target(): number { return 1; }', restored);
   } finally {
     rmSync(ws, { recursive: true, force: true });
     rmSync(ud, { recursive: true, force: true });
