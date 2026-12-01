@@ -7,7 +7,7 @@ Explorer 普通单击打开已有文件时焦点留在树里(单击预览),不�
 
 | 文件 | 职责 |
 |---|---|
-| `src/panels/Editor/editor-focus-registry.ts` | 引擎按 tab 登记聚焦句柄;`captureEditorFocusIntent()` 在用户操作那一刻记焦点意图,`intent.focus()` / `intent.shouldFocus()` 兑现;`requestEditorFocus` = 当场捕获并请求 |
+| `src/panels/Editor/editor-focus-registry.ts` | 引擎按 tab 登记聚焦句柄;`captureEditorFocusIntent()` 在用户操作那一刻记焦点意图,`intent.focus()` / `intent.shouldFocus()` 兑现;`requestEditorFocus` = 当场捕获并请求;`focusMountedEditor` = 只聚焦当时已挂载的那个视图 |
 | `src/panels/Editor/CodeEditor.tsx` / `MilkdownEditor.tsx` | 视图就绪时登记(Milkdown 在 Crepe 异步创建完成时) |
 | `src/plugins/quick-open/QuickOpenModal.tsx` | 同步关弹窗(还焦点)后捕获意图,打开成功后 `intent.focus()` |
 | `src/panels/Explorer/FolderTree.tsx` / `FileRow.tsx` | 新建文件(提交时)、双击文件(click.detail ≥ 2)、键盘 Enter 时捕获意图,打开成功后 `intent.focus()` |
@@ -24,6 +24,10 @@ Explorer 普通单击打开已有文件时焦点留在树里(单击预览),不�
 - 视图尚未挂载(读盘、引擎 chunk 加载、Milkdown 异步创建)→ 该 tab 的视图登记时(下一帧)聚焦一次;兑现后
   之后的重挂载不再抢焦点;请求 5s 后作废
 - 只兑现给被请求的 tab;新请求取代旧请求;已注销的视图不被聚焦
+- 兑现前请求的 tab 被关掉(视图随之卸载)→ 请求作废:之后重新打开同一文件(资源管理器单击预览)不被旧请求抢焦点;tab 仍开着、
+  只是视图换了一个(Markdown 切换模式重挂载)→ 照常聚焦新视图(第 132 轮)
+- `focusMountedEditor`(确认框关闭后交还焦点):只针对请求时已挂载的那个视图实例,下一帧聚焦它;没有已挂载的视图 → 不请求
+  (并取代更早的请求);兑现前它卸载 / 被别的视图取代 / 有更新的请求 → 作废,不留给之后登记的视图
 - 等待视图挂载期间焦点被用户移走(VSCode `EditorPanes.shouldRestoreFocus`,
   `src/vs/workbench/browser/parts/editor/editorPanes.ts`):请求时记下焦点元素,视图登记时焦点已在**别处的可输入元素**
   (input / textarea / contenteditable,如双击文件后编辑器还没挂上就按 ⇧⌘F 进了搜索框)且不在本编辑器组内 → 不再抢回。

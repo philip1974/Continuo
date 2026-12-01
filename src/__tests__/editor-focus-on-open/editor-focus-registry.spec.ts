@@ -11,9 +11,11 @@ vi.mock('@/shell/dock/popout-documents', async (orig) => ({
 
 import {
   captureEditorFocusIntent,
+  focusMountedEditor,
   registerEditorFocus,
   requestEditorFocus,
 } from '../../panels/Editor/editor-focus-registry';
+import { createTab, useEditorStore } from '../../stores/editor.store';
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
 const cleanups: Array<() => void> = [];
@@ -55,6 +57,96 @@ describe('编辑器焦点请求', () => {
     await nextFrame();
     expect(c).not.toHaveBeenCalled();
     expect(d).toHaveBeenCalledTimes(1);
+  });
+
+  // 第 132 轮:请求时视图已挂载、兑现前 tab 被关掉(确认框「不保存」后关闭所有编辑器)→ 请求作废;此前它作为待兑现请求留到 5 秒,
+  // 期间资源管理器单击预览同一文件(VSCode preserveFocus)时焦点被抢进编辑器。
+  describe('请求的 tab 在兑现前被关掉', () => {
+    const R = '/r.ts';
+    afterEach(() => useEditorStore.setState({ tabs: [], activeTabId: null }));
+
+    it('视图随 tab 关闭卸载 → 请求作废,之后重新打开同一文件(新视图登记)不抢焦点', async () => {
+      useEditorStore.setState({ tabs: [createTab(R, 'x')], activeTabId: R });
+      const old = vi.fn();
+      const off = registerEditorFocus(R, old);
+      requestEditorFocus(R);
+      useEditorStore.setState({ tabs: [], activeTabId: null });
+      off();
+      await nextFrame();
+      expect(old).not.toHaveBeenCalled();
+
+      useEditorStore.setState({ tabs: [createTab(R, 'x')], activeTabId: R });
+      const reopened = vi.fn();
+      cleanups.push(registerEditorFocus(R, reopened));
+      await nextFrame();
+      expect(reopened).not.toHaveBeenCalled();
+    });
+
+    it('tab 仍开着、视图换了一个(Markdown 切换模式重挂载)→ 照常聚焦新视图', async () => {
+      useEditorStore.setState({ tabs: [createTab(R, 'x')], activeTabId: R });
+      const old = vi.fn();
+      const off = registerEditorFocus(R, old);
+      requestEditorFocus(R);
+      off();
+      await nextFrame();
+      const next = vi.fn();
+      cleanups.push(registerEditorFocus(R, next));
+      await nextFrame();
+      expect(old).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('focusMountedEditor:只聚焦此刻已挂载的那个视图实例(确认框关闭后交还焦点)', () => {
+    const M = '/m.ts';
+    afterEach(() => useEditorStore.setState({ tabs: [], activeTabId: null }));
+
+    it('视图仍在 → 下一帧聚焦它', async () => {
+      const view = vi.fn();
+      cleanups.push(registerEditorFocus(M, view));
+      focusMountedEditor(M);
+      await nextFrame();
+      expect(view).toHaveBeenCalledTimes(1);
+    });
+
+    it('兑现前该视图卸载(tab 仍开着)→ 作废,之后登记的视图不聚焦', async () => {
+      useEditorStore.setState({ tabs: [createTab(M, 'x')], activeTabId: M });
+      const view = vi.fn();
+      const off = registerEditorFocus(M, view);
+      focusMountedEditor(M);
+      off();
+      await nextFrame();
+      const later = vi.fn();
+      cleanups.push(registerEditorFocus(M, later));
+      await nextFrame();
+      expect(view).not.toHaveBeenCalled();
+      expect(later).not.toHaveBeenCalled();
+    });
+
+    it('请求时没有已挂载的视图 → 不请求(之后登记的视图不聚焦),并取代更早的待兑现请求', async () => {
+      requestEditorFocus('/older.ts');
+      focusMountedEditor(M);
+      await nextFrame();
+      const later = vi.fn();
+      const older = vi.fn();
+      cleanups.push(registerEditorFocus(M, later));
+      cleanups.push(registerEditorFocus('/older.ts', older));
+      await nextFrame();
+      expect(later).not.toHaveBeenCalled();
+      expect(older).not.toHaveBeenCalled();
+    });
+
+    it('更新的请求取代它', async () => {
+      const view = vi.fn();
+      const other = vi.fn();
+      cleanups.push(registerEditorFocus(M, view));
+      cleanups.push(registerEditorFocus('/other.ts', other));
+      focusMountedEditor(M);
+      requestEditorFocus('/other.ts');
+      await nextFrame();
+      expect(view).not.toHaveBeenCalled();
+      expect(other).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('视图挂载前焦点被用户移走(VSCode editorPanes shouldRestoreFocus)', () => {

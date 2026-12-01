@@ -375,7 +375,20 @@ function switchMarkdownMode(target: (current: EditorMode) => EditorMode): void {
 function activeGroupActions(): EditorPanelActions | undefined {
   const groupId = visibleCommandEditorGroupId();
   if (groupId === undefined) return undefined;
-  return panelActions.get(groupId) ?? panelActions.values().next().value;
+  return panelActions.get(groupId) ?? recentPanelActions();
+}
+
+/**
+ * 目标组面板未挂载 / 触发窗口没有编辑器组(只有终端的子窗)时的回退:最近使用的编辑器组(活动组,再按组 MRU)的面板,都未挂载才
+ * 取任一已挂载的。不按注册顺序取:否则可能落到任意一个子窗的组、弹框并激活那个窗口(第 132 轮;VSCode 作用于活动编辑器组)。
+ */
+function recentPanelActions(): EditorPanelActions | undefined {
+  const s = useEditorStore.getState();
+  for (const id of [s.activeGroupId, ...s.groupMru]) {
+    const actions = panelActions.get(id);
+    if (actions) return actions;
+  }
+  return panelActions.values().next().value;
 }
 
 /**
@@ -404,7 +417,7 @@ export async function saveActiveEditor(): Promise<void> {
 export async function saveActiveEditorAs(): Promise<void> {
   const diff = activeConflictDiff();
   if (diff) {
-    await (panelActions.get(diff.groupId) ?? panelActions.values().next().value)?.saveAs(diff.tabId);
+    await (panelActions.get(diff.groupId) ?? recentPanelActions())?.saveAs(diff.tabId);
     return;
   }
   await activeGroupActions()?.saveAs();
@@ -430,7 +443,7 @@ export async function saveAllEditors(): Promise<void> {
     }
     const s = useEditorStore.getState();
     const groupId = editorGroupIdsOf(s).find((g) => groupTabsOf(s, g).some((t) => t.id === tab.id));
-    const actions = (groupId !== undefined ? panelActions.get(groupId) : undefined) ?? panelActions.values().next().value;
+    const actions = (groupId !== undefined ? panelActions.get(groupId) : undefined) ?? recentPanelActions();
     if (!actions) return;
     const hidden = groupId !== undefined && getDockApi()?.getPanel(groupId)?.api.isVisible === false;
     if (await asSource(() => actions.saveTabForSaveAll(tab.id, !prompted && !hidden))) prompted = true;
@@ -714,7 +727,7 @@ export async function closeAllEditors(includeSticky: boolean): Promise<void> {
   const closing = [...new Set(plan.flatMap((p) => p.ids))].filter((id) => !remaining.has(id));
   if (closing.length === 0) return;
   const gid = commandEditorGroupId();
-  const actions = (gid === undefined ? undefined : panelActionsOf(gid)) ?? panelActions.values().next().value;
+  const actions = (gid === undefined ? undefined : panelActionsOf(gid)) ?? recentPanelActions();
   if (actions && !(await actions.confirmCloseDocs(closing))) return;
   closeEditorsConfirmed(plan);
 }

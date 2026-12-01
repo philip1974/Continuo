@@ -12,7 +12,9 @@ import { toggleActiveTerminalZoom } from '../../shell/dock/terminal-panel-zoom';
 import { dockCommandSpecs } from '../../shell/dock/dock-panel-actions';
 import {
   closeActiveGroupEditors,
+  closeAllEditors,
   editorCommandSpecs,
+  type EditorPanelActions,
   openAdjacentEditor,
   registerEditorPanelActions,
   registerMarkdownModeAction,
@@ -290,6 +292,50 @@ describe('同源:⇧⌘Enter 最大化终端作用于触发窗口的终端', () 
     expect(maximize).toHaveBeenCalledWith(term);
   });
 });
+
+// 第 132 轮:触发窗口没有编辑器组(只有终端)时,确认类动作的回退按最近使用的编辑器组,不按组面板的注册顺序(此前可能落到任意一个
+// 子窗的组、把它激活)。VSCode 作用于活动编辑器组。
+describe('触发窗口没有编辑器组 → 回退到最近使用的编辑器组', () => {
+  it('只有终端的窗口里「关闭所有编辑器」→ 合并确认在活动编辑器组的面板里,不是最先注册的组', async () => {
+    useEditorStore.setState({
+      tabs: [A, B].map((p) => createTab(p, `content ${p}`)),
+      groups: [
+        { id: 'editor', tabIds: [A], activeTabId: A },
+        { id: 'editor:2', tabIds: [B], activeTabId: B },
+      ],
+      activeGroupId: 'editor:2',
+      groupMru: ['editor:2', 'editor'],
+      activeTabId: B,
+      viewRefs: new Map(),
+    });
+    const api = createDock();
+    api.addPanel({ id: 'term', component: 'terminal', title: 'zsh' });
+    const first = fakePanelActions();
+    const recent = fakePanelActions();
+    const offFirst = registerEditorPanelActions(first, 'editor');
+    const offRecent = registerEditorPanelActions(recent, 'editor:2');
+    try {
+      await inMain(() => closeAllEditors(false));
+    } finally {
+      offFirst();
+      offRecent();
+    }
+    expect(first.confirmCloseDocs).not.toHaveBeenCalled();
+    expect(recent.confirmCloseDocs).toHaveBeenCalledTimes(1);
+  });
+});
+
+function fakePanelActions(): EditorPanelActions {
+  return {
+    save: vi.fn(async () => {}),
+    saveAs: vi.fn(async () => {}),
+    closeActiveTab: vi.fn(() => false),
+    closeTabs: vi.fn(),
+    confirmCloseDocs: vi.fn(async () => false),
+    saveTabForSaveAll: vi.fn(async () => false),
+    confirmRevertLosingUndo: vi.fn(async () => true),
+  };
+}
 
 describe('同源:「将组移到新窗口」作用于触发窗口的活动面板', () => {
   it('活动组在子窗、主窗命令面板执行 → 弹出主窗正显示的面板(此前因活动面板已在子窗而无反应)', () => {

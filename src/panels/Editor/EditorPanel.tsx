@@ -39,7 +39,7 @@ import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { activateWindow, isWindowActivationSuppressed, raiseWindow } from '@/shell/dock/main-window-focus';
-import { requestEditorFocus } from './editor-focus-registry';
+import { focusMountedEditor, requestEditorFocus } from './editor-focus-registry';
 import { EditorHeader, type TabChrome } from './EditorHeader';
 import { EditorWelcome } from './EditorWelcome';
 import { ImageViewer } from './ImageViewer';
@@ -149,7 +149,7 @@ const UNSAVED_LIST_MAX_NAMES = 10;
  * 原焦点随被挡住的面板一起看不见了(终端)→ 先移到本组面板根;确认框关闭(确认或取消)后 Modal 把焦点还给组根,此时再交给本组
  * 活动编辑器的文本区(无活动 tab → 留在组根),接着打字进编辑器(第 131 轮;VSCode 模态框关闭后焦点回活动编辑器)。
  * 组面板在另一个窗口(编辑器组都在 popout 子窗、从主窗关闭所有编辑器 / 全部保存)→ 确认框弹在那个窗口:用户发起 → 激活该窗口
- *(activateWindow);程序来源(插件执行命令,activatesRef 由动作入口记下)→ 只移到最上层(raiseWindow),同打开文件的窗口规则
+ *(activateWindow);程序来源(插件执行命令;activatesRef 由弹出确认框的那次入口记下,见 notePromptSource)→ 只移到最上层(raiseWindow),同打开文件的窗口规则
  *(第 131 轮;VSCode 对话框显示在获焦窗口上,Continuo 的确认框画在组面板里,改为把组所在窗口带到前台)。
  */
 function RevealGroupForPrompt({
@@ -171,8 +171,9 @@ function RevealGroupForPrompt({
       movedFocusRef.current = false;
       // 关闭后焦点已被别的流程移到组外(如关闭确认后焦点交给别的组)→ 不抢
       if (!root || !focusWithinOrLost(root.ownerDocument, root)) return;
+      // 只交给此刻挂着的那个编辑器:随确认(「不保存」/ 保存后关闭)被关掉 → 作废,不留给之后再打开的同一文件(第 132 轮)
       const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
-      if (tabId !== null) requestEditorFocus(tabId, groupId);
+      if (tabId !== null) focusMountedEditor(tabId, groupId);
       return;
     }
     const win = root?.ownerDocument.defaultView;
@@ -482,6 +483,19 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   };
   useEffect(() => () => revertCandidateRef.current?.resolve(false), []);
 
+  // 弹确认框的来源(RevealGroupForPrompt:确认框在别的窗口时激活还是只移到最上层)。每个可能弹确认框的入口在同步段记下
+  //(isWindowActivationSuppressed;异步流程的后续步骤沿用入口记下的):全局命令经 panelActions(bySource)、通知按钮(重试 / 另存为)、
+  // tab 栏关闭、模式切换控件 / 横幅 / markdown.switchTo*Mode。不记的入口会读到上一次动作留下的来源(第 132 轮:插件全部保存后用户点
+  //「重试」,覆盖确认所在窗口只被移到最上层)。
+  const promptActivatesRef = useRef(true);
+  const notePromptSource = useStableCallback(() => {
+    promptActivatesRef.current = !isWindowActivationSuppressed();
+  });
+  const fromToast = (run: () => Promise<unknown>): void => {
+    notePromptSource();
+    void run();
+  };
+
   // 另存为(⇧⌘S;无标题文件的保存同样走这里;BDD: src/__tests__/editor-save-as/):取消 → false,不提示;失败 → 「保存失败
   // <文件名>:<原因>」附「另存为…」(重新选位置)。返回保存到的路径(= tab 的新 id);未保存 → null。
   // 焦点:成功 → 新 id 的编辑器获焦(换 id 后视图重挂载,原生对话框关闭后焦点回不到已卸载的旧视图;视图状态随 retargetTab 迁移);
@@ -498,7 +512,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       notifySaveFailed(
         editorTabTitle(tab.filePath),
         r,
-        [{ label: translate('editor.save_as_action'), run: () => void saveAsTab(tabId) }],
+        [{ label: translate('editor.save_as_action'), run: () => fromToast(() => saveAsTab(tabId)) }],
         tab.filePath,
       );
     } catch (err) {
@@ -556,8 +570,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     (tabId: string, code: string, force: boolean): NotifyAction[] | undefined =>
       SAVE_FAILURE_ACTION_CODES.has(code)
         ? [
-            { label: translate('editor.save_as_action'), run: () => void saveAsTab(tabId) },
-            { label: translate('editor.retry_save'), run: () => void retrySave(tabId, force) },
+            { label: translate('editor.save_as_action'), run: () => fromToast(() => saveAsTab(tabId)) },
+            { label: translate('editor.retry_save'), run: () => fromToast(() => retrySave(tabId, force)) },
           ]
         : undefined,
   );
@@ -939,14 +953,12 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
 
   // 全局命令 workbench.action.files.save / closeActiveEditor(⌘S / ⌘W,焦点在面板外也生效)经此调用面板内同一实现
   //(覆盖确认 / 保存·不保存·取消 确认框状态在本组件)。BDD: src/__tests__/workbench-editor-commands/
-  // 动作入口(同步段)记下来源:随后弹出的确认框在别的窗口时据此决定激活还是只移到最上层(见 RevealGroupForPrompt)。
-  // 面板内自己的入口(点 tab ×、模式切换)都在本窗口里,窗口已获焦,与此无关。
-  const promptActivatesRef = useRef(true);
+  // 动作入口(同步段)记下来源:随后弹出的确认框在别的窗口时据此决定激活还是只移到最上层(见 notePromptSource)。
   useEffect(() => {
     const bySource =
       <A extends unknown[], R>(fn: (...args: A) => R) =>
       (...args: A): R => {
-        promptActivatesRef.current = !isWindowActivationSuppressed();
+        notePromptSource();
         return fn(...args);
       };
     return registerEditorPanelActions(
@@ -985,7 +997,16 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       },
       groupId,
     );
-  }, [handleSave, activePanelSaveAs, onTabCloseRequest, onTabsCloseRequest, saveTabForSaveAll, confirmRevertLosingUndo, confirmCloseDocs, groupId, isCloseWaiting]);
+  }, [handleSave, activePanelSaveAs, onTabCloseRequest, onTabsCloseRequest, saveTabForSaveAll, confirmRevertLosingUndo, confirmCloseDocs, groupId, isCloseWaiting, notePromptSource]);
+  // tab 栏的关闭入口同样记下来源(模式切换见 requestModeChange)
+  const closeTabFromUi = useStableCallback((tab: TabChrome) => {
+    notePromptSource();
+    onTabCloseRequest(tab);
+  });
+  const closeTabsFromUi = useStableCallback((ids: readonly string[]) => {
+    notePromptSource();
+    onTabsCloseRequest(ids);
+  });
 
   // 切模式;较大的 Markdown 切到编辑 / 预览:该 tab 记为已接受。渲染是同步长任务 → 先让「正在渲染」提示画出来(下一帧之后)
   // 再切,渲染期间画面停在提示上。
@@ -1022,6 +1043,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     !isTabMilkdownUnsafe(activeTab);
   const requestModeChange = useCallback(
     (next: EditorMode) => {
+      notePromptSource(); // 只由入口(控件 / 横幅 / 命令)同步调用
       // 按 store 里的当前内容取权威结论(防抖中的待确认结论当场解析并写回):刚打完字就切编辑模式也照样确认
       const id = activeTabIdForMode ?? null;
       if (next === 'edit' && id !== null && findEditorFileTabById(useEditorStore.getState().tabs, id) !== null) {
@@ -1037,7 +1059,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       }
       applyMode(next);
     },
-    [applyMode, activeTabIdForMode, confirmMilkdownUnsafe, unlockUnsafeSource],
+    [applyMode, activeTabIdForMode, confirmMilkdownUnsafe, unlockUnsafeSource, notePromptSource],
   );
   // 横幅里的「切换到编辑模式」:按钮随横幅消失,焦点交给切换后的编辑器(不掉到 body)
   const switchToEditFromBanner = useCallback(() => {
@@ -1177,7 +1199,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         openOsDroppedFiles(e.nativeEvent, groupId);
       }}
     >
-      <EditorHeader onCloseRequest={onTabCloseRequest} onCloseTabsRequest={onTabsCloseRequest} />
+      <EditorHeader onCloseRequest={closeTabFromUi} onCloseTabsRequest={closeTabsFromUi} />
       {activeIsMarkdown && (
         // markdown 模式切换:tab 行下方独立一行,居中。
         // 不加 border — 与上方 tab 行 / 下方编辑器无缝衔接,只靠 SegmentedControl

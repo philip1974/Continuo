@@ -11,6 +11,8 @@ import { setDockApi } from '@/shell/dock/dock-api-ref';
 import { runInCommandDocument } from '@/shell/dock/popout-documents';
 import { withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import { setLocale, t } from '@/i18n';
+import { notify } from '@/notifications/notify';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { createDock } from '../dock-terminal-vscode-focus/dock-fixtures';
 
@@ -62,7 +64,7 @@ vi.mock('@/lib/co-api', () => ({
   },
 }));
 vi.mock('@/notifications/notify', () => ({
-  notify: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), success: vi.fn() },
+  notify: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), success: vi.fn(), dismissKey: vi.fn() },
 }));
 
 const PATH = '/work/a.ts';
@@ -173,6 +175,49 @@ describe('被挡住的编辑器组的确认框', () => {
     });
     expect(useEditorStore.getState().tabs).toHaveLength(1);
     expect(document.activeElement?.closest('.cm-content')).not.toBeNull();
+  });
+
+  // 第 132 轮:关框后交还焦点的请求只针对关框那一刻挂着的那个编辑器;「不保存」随后关掉了它 → 请求作废。此前请求留到 5 秒,
+  // 期间资源管理器单击预览同一文件(VSCode preserveFocus,焦点留在树里)时焦点被抢进编辑器。
+  it('关闭所有编辑器点「不保存」→ 随后在资源管理器单击预览同一文件,焦点留在树里', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return 0;
+    });
+    const flushFrames = () => {
+      for (const cb of frames.splice(0)) cb(0);
+    };
+    await mountEditor();
+    terminalCoversEditor();
+    let done: Promise<void> | undefined;
+    await act(async () => {
+      done = closeAllEditors(false);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('dialog.unsaved_close.dont_save') }));
+      await done;
+    });
+    expect(useEditorStore.getState().tabs).toHaveLength(0);
+    // 资源管理器的树行获焦(单击)
+    const treeItem = document.createElement('div');
+    treeItem.setAttribute('role', 'treeitem');
+    treeItem.tabIndex = 0;
+    document.body.appendChild(treeItem);
+    treeItem.focus();
+    act(flushFrames);
+    // 以预览打开同一文件:新编辑器挂载、登记聚焦句柄
+    await act(async () => {
+      useEditorStore.setState({
+        tabs: [{ id: PATH, filePath: PATH, content: 'orig', originalContent: 'orig', dirty: false }],
+        activeTabId: PATH,
+      });
+    });
+    await screen.findByTestId('code-editor');
+    act(flushFrames);
+    act(flushFrames);
+    expect(document.activeElement).toBe(treeItem);
+    treeItem.remove();
   });
 
   it('不需要确认(磁盘未变)→ 照常写盘,终端仍在前台', async () => {
@@ -286,6 +331,29 @@ describe('确认框所在的编辑器组不在获焦窗口', () => {
     expect(screen.getByRole('alertdialog')).toBeTruthy();
     expect(mocks.focusWindow).toHaveBeenCalledTimes(1);
     expect(mocks.focusWindow).toHaveBeenCalledWith({ mode: 'moveTop' });
+  });
+
+  // 第 132 轮:来源按打开确认框的那次入口记,不沿用上一次动作留下的来源(此前插件全部保存记下「程序来源」后,用户点通知「重试」
+  // 弹出的覆盖确认只把窗口移到最上层)。
+  it('插件全部保存失败后,用户点通知的「重试」遇磁盘冲突 → 按用户来源激活确认框所在窗口', async () => {
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'orig' });
+    mocks.writeFile.mockResolvedValue({ ok: false, code: ERROR_CODES.FS_DENIED, message: 'denied' });
+    await mountEditor();
+    await act(async () => {
+      await withoutWindowActivation(() => runInCommandDocument(popoutDoc, () => saveAllEditors()));
+    });
+    const actions = vi.mocked(notify.error).mock.calls.at(-1)?.[1]?.actions ?? [];
+    const retry = actions.find((a) => a.label === t('editor.retry_save'));
+    expect(retry).toBeDefined();
+
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'theirs' });
+    mocks.focusWindow.mockClear();
+    await act(async () => {
+      retry!.run();
+    });
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+    expect(mocks.focusWindow).toHaveBeenCalledTimes(1);
+    expect(mocks.focusWindow).toHaveBeenCalledWith();
   });
 
   it('插件执行全部保存:冲突的是排在后面的文件(前面的保存 await 之后才轮到它)→ 仍按插件来源只移到最上层', async () => {

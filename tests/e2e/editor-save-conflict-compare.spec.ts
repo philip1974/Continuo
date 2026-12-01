@@ -271,3 +271,32 @@ test('终端挡住编辑器组时 ⌘S 遇冲突 → Esc 关掉覆盖确认框:�
   await expect(cm).toContainText('ZQX');
   expect(await readFile(file, 'utf8')).toBe(THEIRS);
 });
+
+// 第 132 轮:关框后交还焦点的请求只针对当时挂着的编辑器;「不保存」随后关掉了它 → 作废。此前请求留到 5 秒,紧接着在资源管理器
+// 单击(预览,VSCode preserveFocus)同一文件时焦点被抢进编辑器。
+test('终端挡住编辑器组时关闭所有编辑器 →「不保存」→ 立即单击资源管理器里的同一文件预览:焦点留在树里', async ({ window }) => {
+  test.setTimeout(60_000);
+  await dirtyATs(window);
+  await waitForTestHooks(window);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  const term = window.locator('.xterm').first();
+  await expect(term).toBeVisible({ timeout: 15_000 });
+  await term.click();
+
+  await window.evaluate(() => {
+    void globalThis.__continuoTest!.executeCommand('workbench.action.closeAllEditors');
+  });
+  const dialog = window.getByRole('dialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: /^(不保存|Don't Save|저장 안 함)$/ }).click();
+  await expect(dialog).toBeHidden();
+  const row = window.getByRole('treeitem', { name: /^a\.ts$/ }).first();
+  await row.click();
+  const cm = window.locator('.cm-content').first();
+  await expect(cm).toBeVisible({ timeout: 10_000 });
+  await expect(cm).not.toContainText('// mine');
+  // 编辑器已挂载、若有残留请求早已兑现(下一帧);再等几帧确认焦点没被抢走
+  await window.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  expect(await window.evaluate(() => document.activeElement?.closest('.cm-content') != null)).toBe(false);
+  expect(await window.evaluate(() => document.activeElement?.closest('[role="treeitem"]') != null)).toBe(true);
+});

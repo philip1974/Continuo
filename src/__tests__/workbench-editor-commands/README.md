@@ -63,14 +63,20 @@
      关闭编辑器组 / 关闭所有编辑器的「是否保存」、Markdown 编辑模式确认)→ 先把该组面板切到前台再弹,初始焦点进确认框;原焦点随
      被挡住的面板看不见了 → 确认框关闭(确认、取消或 Esc)后焦点进该组活动编辑器的文本区,接着打字落进文件;组里没有活动 tab →
      留在组面板根(第 130 轮:此前框弹在看不见的组里,⌥⌘S 提示「按 ⌘S 选择覆盖」后在终端按 ⌘S 毫无反应,切回编辑器才冒出过时的
-     确认框;第 131 轮:此前关框后焦点停在组面板根,打的字无去处。VSCode 模态框关闭后焦点回活动编辑器)。VSCode 的保存冲突是非模态
+     确认框;第 131 轮:此前关框后焦点停在组面板根,打的字无去处。VSCode 模态框关闭后焦点回活动编辑器)。交还焦点只针对关框那一刻
+     挂着的那个编辑器(`focusMountedEditor`):随确认被关掉(「不保存」/ 保存后关闭、关闭编辑器组)→ 作废,紧接着在资源管理器单击
+     预览同一文件时焦点留在树里(第 132 轮:此前请求留到 5 秒,焦点被抢进编辑器;VSCode 资源管理器单击 preserveFocus)。VSCode 的保存冲突是非模态
      通知(`textFileSaveErrorHandler.ts` `onSaveError`),不会藏起来;Continuo 沿用模态确认框,改为确保它看得见。全部保存在被挡住
      的组仍只提示(一次全部保存不为此切换面板),提示里的「按 ⌘S 选择覆盖」按上面的规则可完成;
    - **确认框所在的组在另一个窗口**:触发窗口没有编辑器组时「关闭所有编辑器」的确认落到别的窗口(编辑器组都在 popout 子窗)的组,
      全部保存遇冲突的文件也可能在别的窗口的组里 —— 确认框画在那个组面板里 → 用户发起时激活该窗口(`activateWindow`,同打开文件);
      程序来源(插件执行命令,`withoutWindowActivation`;异步命令在第一个 await 前记下来源)只把该窗口移到最上层(`raiseWindow`),
-     不抢系统焦点(第 131 轮:此前子窗不获焦,在主窗后面时完全看不到,流程挂起)。VSCode 对话框显示在获焦窗口上;Continuo 的
-     确认框画在组面板里,改为把组所在窗口带到前台;
+     不抢系统焦点(第 131 轮:此前子窗不获焦,在主窗后面时完全看不到,流程挂起)。来源按弹出这个确认框的那次入口记:全局命令
+     (面板动作)、保存失败通知的「重试」/「另存为…」、tab 栏关闭、模式切换控件 / 横幅 / `markdown.switchTo*Mode` 各自在同步段
+     记下,不沿用上一次动作留下的来源(第 132 轮:此前插件全部保存后用户点「重试」,覆盖确认所在窗口只被移到最上层)。
+     触发窗口没有编辑器组(只有终端的子窗)、或目标组面板未挂载时,确认类动作回退到最近使用的编辑器组(活动组,再按组 MRU),
+     不按组面板的注册顺序(第 132 轮:此前可能落到任意一个子窗的组并激活它;VSCode 作用于活动编辑器组)。VSCode 对话框显示在
+     获焦窗口上;Continuo 的确认框画在组面板里,改为把组所在窗口带到前台;
    - 同源:⇧⌘Enter 最大化终端、「将组移到新窗口」作用于触发窗口的活动面板(`activePanelInDocument`);⇧⌘T 在主窗里原组已不在
      时落在主窗的编辑器组(`src/__tests__/editor-reopen-closed/`)。
 9. **连按 ⌘W 每按一次关一个**(VSCode 关闭即时生效,下一个编辑器立即成为活动的;Continuo 关闭有 220ms 退出动画、终端关闭
@@ -104,7 +110,7 @@
 - `popout-hotkeys.spec.tsx`:popout 子窗按键分发(白名单、生效绑定、监听随子窗移除)
 - `close-active-rapid.spec.tsx`:连按 ⌘W 每按一次关一个(关闭动画 / 关闭守卫等待期间不吞键,确认框不连环关)
 - `popout-close-target.spec.tsx`:⌘W 只作用于按键所在窗口(子窗不关主窗、空子窗只关子窗、主窗不关子窗面板);子窗获焦 → 活动组
-- `popout-editor-group-target.spec.tsx`:第 8 条(主窗获焦 / 恢复落定改回主窗活动组;编辑器组类命令、⇧⌘Enter、移到新窗口按触发窗口)
-- `hidden-group-prompt.spec.tsx`:第 8 条「被挡住的组的确认框」「确认框所在的组在另一个窗口」(端到端:`tests/e2e/editor-save-conflict-compare.spec.ts`「终端挡住编辑器组时 ⌘S 遇冲突」两条、`tests/e2e/popout-open-file-target.spec.ts`「编辑器组都在子窗:主窗关闭所有编辑器」)
+- `popout-editor-group-target.spec.tsx`:第 8 条(主窗获焦 / 恢复落定改回主窗活动组;编辑器组类命令、⇧⌘Enter、移到新窗口按触发窗口;触发窗口没有编辑器组 → 回退到最近使用的组)
+- `hidden-group-prompt.spec.tsx`:第 8 条「被挡住的组的确认框」「确认框所在的组在另一个窗口」(端到端:`tests/e2e/editor-save-conflict-compare.spec.ts`「终端挡住编辑器组时 ⌘S 遇冲突」两条、「关闭所有编辑器 →「不保存」→ 立即单击资源管理器里的同一文件预览」、`tests/e2e/popout-open-file-target.spec.ts`「编辑器组都在子窗:主窗关闭所有编辑器」)
 - 端到端:`tests/e2e/popout-window-scope.spec.ts`(关掉 Playwright 焦点模拟、真实切换窗口)
 - 菜单项见 `dirty-close-confirm/close-confirm-flow.spec.ts`「File 菜单关闭窗口」;`window:close` 见 `window-close-ipc.spec.ts`
