@@ -9,6 +9,9 @@ import { useExternalSyncRootWatch } from '../../panels/Editor/useExternalSyncRoo
 import { useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { flushMicrotasks } from '../_helpers/async';
+import { makeChildDocument } from '../_helpers/child-document';
+import { trackPopoutDocuments } from '../../shell/dock/popout-documents';
+import type { DockviewApi } from 'dockview-react';
 
 const cleanTab = (p: string, content = 'old'): EditorTab => ({
   id: p,
@@ -193,6 +196,41 @@ describe('工作区外文件的外部修改同步', () => {
     });
     await flushMicrotasks(8);
     expect(content('/out/a.log')).toBe('A-missed');
+  });
+
+  it('popout 子窗获焦(从别的应用直接切回子窗,主窗收不到 focus)同样比对可见的工作区外文件', async () => {
+    const fs = installFs();
+    fs.seed('/out/a.log', 'A0');
+    useEditorStore.setState({ tabs: [cleanTab('/out/a.log', 'A0')], activeTabId: '/out/a.log' });
+    const child = makeChildDocument();
+    // dockview 只给出组的 location(popout → getWindow);trackPopoutDocuments 据此登记子窗文档
+    const group = {
+      api: { location: { type: 'popout', getWindow: () => child.win }, onDidLocationChange: () => ({ dispose: () => {} }) },
+    };
+    const noop = () => ({ dispose: () => {} });
+    const focusChild = () =>
+      act(() => {
+        child.win.dispatchEvent(new (child.win as Window & typeof globalThis).Event('focus'));
+      });
+    mount();
+    await flushMicrotasks(6);
+    // 挂载之后才弹出的子窗也跟上
+    const tracking = trackPopoutDocuments({ groups: [group], onDidAddGroup: noop, onDidRemoveGroup: noop } as unknown as DockviewApi);
+    try {
+      fs.disk.set('/out/a.log', { data: 'A-missed', mtimeMs: 99999 });
+      focusChild();
+      await flushMicrotasks(8);
+      expect(content('/out/a.log')).toBe('A-missed');
+      // 子窗关闭后不再监听它
+      tracking.dispose();
+      fs.disk.set('/out/a.log', { data: 'A-after-close', mtimeMs: 100000 });
+      focusChild();
+      await flushMicrotasks(8);
+      expect(content('/out/a.log')).toBe('A-missed');
+    } finally {
+      tracking.dispose();
+      child.dispose();
+    }
   });
 
   it.each([

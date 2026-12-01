@@ -16,7 +16,8 @@
   一个(引用计数),按窗口记账(关窗 / renderer reload 释放);同时最多 `MAX_FILE_WATCHERS`(32)个目录,超出拒绝(不驱逐已有的)。
   变化照常经 `fs:dir-changed` 广播(带文件名),由外部同步按原规则处理(自动重读 / 冲突处理不变)。
 - 不可见期间没有 watcher:打开时记下文件的 stat 指纹(mtime + size),再次可见时比对,变了就复查一次(干净 tab 重读、脏 tab 只查
-  是否还在);窗口获焦时对可见的这类文件同样比对(图片 tab 只靠这条)。未变不读盘。
+  是否还在);窗口获焦时对可见的这类文件同样比对(图片 tab 只靠这条)。未变不读盘。「窗口获焦」含 popout 子窗
+  (VSCode `hostService.onDidChangeFocus` 含辅助窗口):文件在子窗里时用户从别的应用直接切回子窗,主窗收不到 focus。
 - watch 被拒 / 失败(未登记、目录数已满等)的可见文件:窗口获焦或页面重新可见时再申请一次(已装上的不重复申请);tab 换路径
   (另存为 / 改名)即释放旧路径、申请新路径。
 
@@ -34,6 +35,6 @@
 | File | 覆盖 |
 |---|---|
 | `watch-file-main.spec.ts` | 只接受本窗口读过 / 写成功(另存为)的规范路径,写失败 / 别的窗口写的不算;非递归父目录 watcher + 带文件名广播;同目录引用计数;reload / 关窗释放;数量上限 |
-| `outside-workspace-watch.spec.tsx` | 工作区外 / 无文件夹时外部修改自动重读;工作区内 / 无标题 / 图片不 watch;不可见不 watch、切回补读、未变不读;获焦比对;watch 失败后获焦 / 重新可见重试 |
+| `outside-workspace-watch.spec.tsx` | 工作区外 / 无文件夹时外部修改自动重读;工作区内 / 无标题 / 图片不 watch;不可见不 watch、切回补读、未变不读;获焦比对(含 popout 子窗获焦,子窗关闭后不再监听);watch 失败后获焦 / 重新可见重试 |
 
 e2e:`tests/e2e/external-sync-outside-workspace.spec.ts`(真实 watcher:工作区外日志被追加约 1s 内显示;无文件夹同样;切回后内容已更新)。

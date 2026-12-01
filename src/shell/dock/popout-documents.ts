@@ -62,6 +62,35 @@ export function subscribePopoutDocuments(cb: () => void): () => void {
   };
 }
 
+/**
+ * 应用任一窗口(主窗与全部 popout 子窗)获得焦点时回调,popout 开 / 关时跟随。VSCode hostService.onDidChangeFocus 同样含辅助窗口
+ *(nativeHostService.onDidFocusMainOrAuxiliaryWindow):从别的应用直接切回 popout 子窗时主窗收不到 focus。返回注销函数。
+ */
+export function onAnyAppWindowFocus(listener: () => void): () => void {
+  const attached = new Set<Window>();
+  const sync = (): void => {
+    const wins = new Set<Window>([window]);
+    for (const doc of current) if (doc.defaultView) wins.add(doc.defaultView);
+    for (const win of attached) {
+      if (wins.has(win)) continue;
+      win.removeEventListener('focus', listener);
+      attached.delete(win);
+    }
+    for (const win of wins) {
+      if (attached.has(win)) continue;
+      win.addEventListener('focus', listener);
+      attached.add(win);
+    }
+  };
+  sync();
+  subscribers.add(sync);
+  return () => {
+    subscribers.delete(sync);
+    for (const win of attached) win.removeEventListener('focus', listener);
+    attached.clear();
+  };
+}
+
 export function trackPopoutDocuments(api: DockviewApi): { dispose: () => void } {
   const watched = new Map<Group, { dispose: () => void }>();
 

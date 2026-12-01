@@ -7,6 +7,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImageViewer } from '../../panels/Editor/ImageViewer';
 import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
+import { rebindEditorRoots } from '../../panels/Editor/editor-root-registry';
+import { makeChildDocument } from '../_helpers/child-document';
 import { t } from '../../i18n';
 import { en } from '../../../electron/shared/i18n-locales/en';
 import { zh } from '../../../electron/shared/i18n-locales/zh';
@@ -62,6 +64,46 @@ describe('图片预览缩放', () => {
     expect(viewer.style.cursor).toBe('zoom-out');
     fireEvent.keyUp(window, { key: 'Alt' });
     expect(viewer.style.cursor).toBe('zoom-in');
+  });
+
+  it('popout 子窗里按住 ⌥ 光标同样换缩小镜:按键跟视图所在的窗口,弹出 / 收回后随编辑器 root 重绑换窗口', async () => {
+    const { viewer } = await loaded();
+    const container = viewer.parentElement!.parentElement!;
+    const child = makeChildDocument();
+    const press = (win: Window, type: 'keydown' | 'keyup', altKey: boolean) => {
+      const Ctor = (win as Window & typeof globalThis).KeyboardEvent;
+      act(() => {
+        win.dispatchEvent(new Ctor(type, { key: 'Alt', altKey }));
+      });
+    };
+    try {
+      // 弹出:dockview 只把面板 DOM 移进子窗文档,不重挂;移动落定后 EditorPanel 调 rebindEditorRoots
+      child.host.appendChild(container);
+      act(() => rebindEditorRoots());
+      press(child.win, 'keydown', true);
+      expect(viewer.style.cursor).toBe('zoom-out');
+      press(child.win, 'keyup', false);
+      expect(viewer.style.cursor).toBe('zoom-in');
+      // 主窗的按键不影响子窗里的视图
+      press(window, 'keydown', true);
+      expect(viewer.style.cursor).toBe('zoom-in');
+      // 子窗失焦复位
+      press(child.win, 'keydown', true);
+      act(() => {
+        child.win.dispatchEvent(new (child.win as Window & typeof globalThis).Event('blur'));
+      });
+      expect(viewer.style.cursor).toBe('zoom-in');
+      // 收回主窗:按键回到主窗,子窗的不再算
+      document.body.appendChild(container);
+      act(() => rebindEditorRoots());
+      press(child.win, 'keydown', true);
+      expect(viewer.style.cursor).toBe('zoom-in');
+      press(window, 'keydown', true);
+      expect(viewer.style.cursor).toBe('zoom-out');
+      press(window, 'keyup', false);
+    } finally {
+      child.dispose();
+    }
   });
 
   it('焦点不在图片视图时,第一下点击只激活(聚焦)不缩放;之后的点击才缩放(VSCode imagePreview consumeClick)', async () => {

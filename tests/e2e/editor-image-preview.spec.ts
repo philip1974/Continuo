@@ -212,3 +212,26 @@ test('焦点不在图片视图时,第一下点击只激活(聚焦)不缩放,再�
   await img.click();
   await expect(info).toContainText('150%');
 });
+
+// 回归:编辑器组移到新窗口后,子窗里按住 ⌥ 光标仍是 zoom-in(监听挂在主窗 window 上,子窗按键收不到)。
+test('图片在 popout 子窗里按住 ⌥ → 光标换缩小镜,松开复原', async ({ electronApp, window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'z.png'), makePng(64, 48));
+  await openWorkspaceFile(window, ['z.png']);
+  await expect
+    .poll(() => window.locator('[data-image-viewer] img').evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 })
+    .toBe(64);
+
+  const before = electronApp.windows().length;
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.moveEditorGroupToNewWindow'));
+  await expect.poll(() => electronApp.windows().length, { timeout: 10_000 }).toBe(before + 1);
+  const popout = electronApp.windows().find((w) => w !== window)!;
+  const viewer = popout.locator('[data-image-viewer]');
+  await expect(viewer.locator('img')).toBeVisible({ timeout: 10_000 });
+  await expect(viewer).toHaveCSS('cursor', 'zoom-in');
+
+  await viewer.hover();
+  await popout.keyboard.down('Alt');
+  await expect(viewer).toHaveCSS('cursor', 'zoom-out');
+  await popout.keyboard.up('Alt');
+  await expect(viewer).toHaveCSS('cursor', 'zoom-in');
+});

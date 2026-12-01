@@ -27,6 +27,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { coApi } from '@/lib/co-api';
 import { emitWatchRestored } from '@/lib/fs-watch-restored';
+import { onAnyAppWindowFocus } from '@/shell/dock/popout-documents';
 import { isSameOrInsidePath } from '@/lib/path-cross';
 import { useFsWatcher, type FsWatchApi } from '@/panels/Explorer/hooks/useFsWatcher';
 import { editorGroupsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
@@ -150,10 +151,11 @@ function useOutsideWorkspaceFileWatch(root: string | null): void {
     const onVisibility = (): void => {
       if (document.visibilityState === 'visible') retryUninstalled();
     };
-    window.addEventListener('focus', onFocus);
+    // 获焦含 popout 子窗(可见的工作区外文件可能就在子窗里,从别的应用切回子窗时主窗收不到 focus)
+    const offFocus = onAnyAppWindowFocus(onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('focus', onFocus);
+      offFocus();
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [recheck, retryUninstalled]);

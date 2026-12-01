@@ -15,6 +15,7 @@ import { localizeErrorByCode } from '@/lib/localize-error';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { IMAGE_MAX_SCALE, IMAGE_MIN_SCALE, MAX_IMAGE_PREVIEW_BYTES } from '../../../electron/shared/image-preview';
 import { registerEditorFocus } from './editor-focus-registry';
+import { registerEditorRootRebind } from './editor-root-registry';
 import { useEditorGroupId } from './editor-group-context';
 import { imageViewStateOf, saveImageViewState } from './editor-view-state-cache';
 import { formatBinarySize } from './editor-image';
@@ -103,20 +104,31 @@ export function ImageViewer({ tabId, filePath }: ImageViewerProps) {
   scaleRef.current = scale;
   const pendingScrollRef = useRef(initialView);
   const anchorRef = useRef<ZoomAnchor | null>(null);
-  // 按住 ⌥ 时光标换缩小镜(VSCode 同:按键状态挂在 window 上,焦点不在视图里也跟随)
+  // 按住 ⌥ 时光标换缩小镜(VSCode 同:按键状态挂在视图所在的 window 上,焦点不在视图里也跟随)。
+  // popout 弹出 / 收回只移动 DOM、不重挂,代码仍跑在主窗:监听挂到视图当前所在文档的窗口,面板 location 变化后
+  // 随编辑器 root 重绑一起换窗口(BDD: src/__tests__/editor-popout-root/)。
   const [altHeld, setAltHeld] = useState(false);
+  const [hostWindow, setHostWindow] = useState<Window | null>(null);
   useEffect(() => {
+    const sync = () => setHostWindow(rootRef.current?.ownerDocument.defaultView ?? null);
+    sync();
+    return registerEditorRootRebind(sync);
+  }, []);
+  useEffect(() => {
+    if (!hostWindow) return;
     const sync = (e: KeyboardEvent) => setAltHeld(e.altKey);
     const reset = () => setAltHeld(false);
-    window.addEventListener('keydown', sync);
-    window.addEventListener('keyup', sync);
-    window.addEventListener('blur', reset);
+    hostWindow.addEventListener('keydown', sync);
+    hostWindow.addEventListener('keyup', sync);
+    hostWindow.addEventListener('blur', reset);
     return () => {
-      window.removeEventListener('keydown', sync);
-      window.removeEventListener('keyup', sync);
-      window.removeEventListener('blur', reset);
+      hostWindow.removeEventListener('keydown', sync);
+      hostWindow.removeEventListener('keyup', sync);
+      hostWindow.removeEventListener('blur', reset);
+      // 换窗口:旧窗口里按着的 ⌥ 收不到松开,不能带过去
+      setAltHeld(false);
     };
-  }, []);
+  }, [hostWindow]);
 
   /** 换到新比例;'fit' 之外先按适应时的实际显示比例起算(VSCode firstZoom)。point = 指针客户区坐标(缺省取视图中心)。 */
   const zoomTo = (next: (current: number) => Scale, point?: { readonly clientX: number; readonly clientY: number }) => {
