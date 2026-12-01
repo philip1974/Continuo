@@ -9,7 +9,7 @@
   弹窗「恢复默认」、弹窗里点冲突项(按该键过滤列表):同一兜底 —— 行还在 → 同行「编辑快捷键」按钮;按快捷键过滤时行随键变化
   被滤掉 → 搜索框(VSCode keybindingsEditor 改完 `this.focus()`:有当前条目选中它,否则聚焦搜索框)。
 - 卸载插件:确认并成功后 → 焦点移到原位置的下一行(没有则上一行)的「卸载」按钮,列表空了则移到「用户插件」标题;
-  同时经 live region(role=status)播报「已卸载 {name}」。
+  同时经常驻播报区(polite,见 `result-message`)播报「已卸载 {name}」。
 - 市场卡片「安装 / 更新」:进行中用 `aria-disabled`(不用原生 `disabled`,按钮保持可聚焦,焦点不丢),重复点击不会重复触发;
   安装成功后同一按钮变为「已安装」(同样 `aria-disabled`),焦点仍在它上面。design `Button` 为 `aria-disabled="true"`
   提供与 `:disabled` 相同的视觉(半透明、禁止光标、无 hover 态)。

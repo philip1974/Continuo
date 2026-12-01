@@ -42,7 +42,8 @@ import { fetchMarketplaceIndex, fetchPluginManifest } from '../../marketplace/fe
 import { useUpdateStore, type AvailableUpdate } from '../../marketplace/update-store';
 import { useReviewsStore } from '../../marketplace/reviews-store';
 import { _resetPendingInstallsForTest } from '../../plugins/pending-installs-store';
-import { _resetInstallOpsForTest } from '../../plugins/install-ops-store';
+import { _resetInstallOpsForTest, useInstallOps } from '../../plugins/install-ops-store';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 import type { PluginAggregateRating, Review } from '../../marketplace/reviews-types';
 import type { MarketplaceEntry } from '../../marketplace/types';
 
@@ -73,6 +74,7 @@ function installApi(installFromGit: ReturnType<typeof vi.fn>): void {
 }
 
 beforeEach(() => {
+  resetAnnouncer();
   _resetLmApiForTest();
   fetchIndexMock.mockReset();
   // 还原全局默认:远程 manifest 版本 0.0.0(各 test 默认不触发"有更新")
@@ -964,12 +966,11 @@ describe('MarketplaceTab — 安装按钮', () => {
     await waitFor(() => {
       expect(container.textContent).toContain('已安装 A v1.0.0');
     });
-    // a11y(A44):卡片安装成功结果须 live region(成功=role=status)主动播报。
-    const statuses = Array.from(container.querySelectorAll('[role=status]'));
-    const okStatus = statuses.find((s) => (s.textContent ?? '').includes('已安装 A'));
+    // a11y(A44):卡片安装成功结果须经常驻播报区 polite 主动播报(见 result-message)。
+    const okStatus = announcedTexts('polite').find((s) => s.includes('已安装 A'));
     expect(okStatus).toBeTruthy();
     // a11y(A87):成功 catalog 已去装饰 ✔,status 播报不含 check mark 噪声。
-    expect(okStatus!.textContent).not.toContain('✔');
+    expect(okStatus).not.toContain('✔');
   });
 
   it('install ok=false → 「安装失败:原因」,不带「[code]」', async () => {
@@ -993,11 +994,8 @@ describe('MarketplaceTab — 安装按钮', () => {
       expect(container.textContent).toContain('安装失败：auth required');
     });
     expect(container.textContent).not.toContain('CLONE_FAILED');
-    // a11y(A44):卡片安装失败结果须 live region(失败=role=alert)主动播报。
-    const alerts = Array.from(container.querySelectorAll('[role=alert]'));
-    expect(
-      alerts.some((a) => (a.textContent ?? '').includes('auth required')),
-    ).toBe(true);
+    // a11y(A44):卡片安装失败结果须经常驻播报区 assertive 主动播报(见 result-message)。
+    expect(announcedTexts('assertive').some((a) => a.includes('auth required'))).toBe(true);
   });
 
   // i18n(复查 P1,I1 同族):installFromGit 失败 message 是 main 硬编码中文,经 IPC
@@ -1051,12 +1049,10 @@ describe('MarketplaceTab — 安装按钮', () => {
     await waitFor(() => {
       expect(container.textContent).toContain('boom');
     });
-    // 失败提示在 role=alert,但文本不含装饰 ✘
-    const alert = Array.from(container.querySelectorAll('[role=alert]')).find((a) =>
-      (a.textContent ?? '').includes('boom'),
-    );
+    // 失败提示 assertive 播报,但文本不含装饰 ✘
+    const alert = announcedTexts('assertive').find((a) => a.includes('boom'));
     expect(alert).toBeTruthy();
-    expect(alert!.textContent).not.toContain('✘');
+    expect(alert).not.toContain('✘');
   });
 });
 
@@ -1167,17 +1163,19 @@ describe('MarketplaceTab — 更新按钮', () => {
     ['failed', false, false],
     ['disabled', false, false],
   ] as const)('更新已在列表、状态 %s、启用意图 %s 的插件 →「已重新加载」= %s', async (status, intent, reloaded) => {
-    updateFixture(
-      { status, ...(intent ? { enabledIntent: true } : {}) },
-      vi.fn().mockResolvedValue({ ok: true, data: { id: 'a', name: 'A', version: '2.0.0' } }),
-    );
+    const installFromGit = vi.fn().mockResolvedValue({ ok: true, data: { id: 'a', name: 'A', version: '2.0.0' } });
+    updateFixture({ status, ...(intent ? { enabledIntent: true } : {}) }, installFromGit);
     const { container } = render(<MarketplaceTab />);
     await waitFor(() => expect(container.textContent).toContain('更新到 v2.0.0'));
     fireEvent.click(updateButton(container)!);
-    const resultMsg = () =>
-      Array.from(container.querySelectorAll('[role=status]')).map((s) => s.textContent ?? '').find((s) => s.includes('A v2.0.0'));
-    await waitFor(() => expect(resultMsg()).toBeDefined());
-    const msg = resultMsg();
+    // 等本用例的更新做完(不在途留到下一个用例),取最后一条播报(即卡片当前的结果消息)
+    await waitFor(() => {
+      expect(installFromGit).toHaveBeenCalledTimes(1);
+      expect(useInstallOps.getState().busy.size).toBe(0);
+      expect(container.textContent).toContain('A v2.0.0');
+    });
+    const msg = announcedTexts('polite').at(-1);
+    expect(container.textContent).toContain(msg);
     expect(msg!.includes('已重新加载')).toBe(reloaded);
     if (!reloaded) expect(msg).toBe('已更新 A v2.0.0');
   });
@@ -1732,11 +1730,8 @@ describe('MarketplaceTab — Git URL 安装段', () => {
       expect(container.textContent).toContain('已安装 P v0.1.0');
     });
     expect(input.value).toBe('');
-    // a11y(A43):安装成功结果须 live region(成功=role=status/polite)主动播报。
-    const statuses = Array.from(container.querySelectorAll('[role=status]'));
-    expect(
-      statuses.some((s) => (s.textContent ?? '').includes('已安装 P')),
-    ).toBe(true);
+    // a11y(A43):安装成功结果须经常驻播报区 polite 主动播报(见 result-message)。
+    expect(announcedTexts('polite').some((s) => s.includes('已安装 P'))).toBe(true);
   });
 
   it('Git URL 安装返回 EEXIST → 提示已安装、重启后加载(非错误,名称取仓库名)', async () => {
@@ -1830,12 +1825,8 @@ describe('MarketplaceTab — Git URL 安装段', () => {
       expect(container.textContent).toContain('安装失败：oops');
     });
     expect(container.textContent).not.toContain('[X]');
-    // a11y(A43):安装失败结果须 live region(失败=role=alert/assertive)主动播报。
-    // 页面可能另有 alert(reviews 刷新失败),故定位含安装错误文本的那个。
-    const alerts = Array.from(container.querySelectorAll('[role=alert]'));
-    expect(alerts.some((a) => (a.textContent ?? '').includes('oops'))).toBe(
-      true,
-    );
+    // a11y(A43):安装失败结果须经常驻播报区 assertive 主动播报(见 result-message)。
+    expect(announcedTexts('assertive').some((a) => a.includes('oops'))).toBe(true);
   });
 
   // a11y(A85):Git URL 安装 catch 路径同样不拼 ✘。
@@ -1859,11 +1850,9 @@ describe('MarketplaceTab — Git URL 安装段', () => {
     await waitFor(() => {
       expect(container.textContent).toContain('disk full');
     });
-    const alert = Array.from(container.querySelectorAll('[role=alert]')).find((a) =>
-      (a.textContent ?? '').includes('disk full'),
-    );
+    const alert = announcedTexts('assertive').find((a) => a.includes('disk full'));
     expect(alert).toBeTruthy();
-    expect(alert!.textContent).not.toContain('✘');
+    expect(alert).not.toContain('✘');
   });
 });
 

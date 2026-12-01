@@ -16,4 +16,4 @@
   (`getAnnouncingDocument()`:有焦点的 popout 子窗,否则主窗)。
 - A5 区域被移出文档后再播报会重建。
 
-调用方:`unified-toast-notification` T25-T30、`51-debug-breakpoint-ui` 停点播报。
+调用方:`unified-toast-notification` T25-T30、`51-debug-breakpoint-ui` 停点播报、`result-message`(插件安装 / 更新等操作结果)。

@@ -61,7 +61,7 @@
 - 抛 → installMsg=「✘ ${err}」
 - 流程与市场底部 Git URL 段共用 `runGitUrlInstall`(`src/plugins/git-url-install.ts`);进行中状态、确认框与 installMsg 存在会话级
   `src/plugins/install-ops-store.ts`(本段槽位):安装中切到别的设置页再回来 → 按钮仍「安装中…」、不能再次提交,完成后结果显示在回来后的页面;
-  已显示过的结果切走再回来仍显示,但不再以 live region 重复播报(见 `result-message/`)
+  已显示过的结果切走再回来仍显示,但不再重复播报(结果静态显示、经常驻播报区播报,见 `result-message/`)
 
 ### 操作按钮
 

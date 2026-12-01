@@ -34,6 +34,7 @@ import { useUpdateStore } from '../../marketplace/update-store';
 import { useReviewsStore } from '../../marketplace/reviews-store';
 import { _resetPendingInstallsForTest } from '../../plugins/pending-installs-store';
 import { _resetInstallOpsForTest } from '../../plugins/install-ops-store';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 import { coApp } from '../../plugins/co-app';
 import { CommandRegistry } from '../../plugins/registries/CommandRegistry';
 import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store';
@@ -41,6 +42,7 @@ import type { PluginListItem } from '../../plugins/PluginManager';
 import type { SettingItemSpec } from '../../plugins/registries/SettingItemRegistry';
 
 beforeEach(() => {
+  resetAnnouncer();
   _resetLmApiForTest();
   _resetPendingInstallsForTest();
   _resetInstallOpsForTest();
@@ -268,14 +270,14 @@ describe('卸载插件 → 焦点到相邻行 + 成功播报', () => {
     });
   }
 
-  it('卸载中间一行 → 焦点到下一行的「卸载」+ role=status 播报「已卸载 …」', async () => {
+  it('卸载中间一行 → 焦点到下一行的「卸载」+ polite 播报「已卸载 …」', async () => {
     const { container } = setup(['a', 'b', 'c']);
     await uninstallVia(container, 'Name b');
     await waitFor(() =>
       expect(document.activeElement?.getAttribute('aria-label') ?? '').toMatch(/卸载.*Name c/),
     );
-    const statuses = Array.from(container.querySelectorAll('[role=status]')).map((s) => s.textContent);
-    expect(statuses.some((s) => s?.includes('已卸载 Name b'))).toBe(true);
+    // 结果经常驻播报区 polite 播报(见 result-message)
+    expect(announcedTexts('polite').some((s) => s.includes('已卸载 Name b'))).toBe(true);
   });
 
   it('卸载最后一行 → 焦点到上一行的「卸载」', async () => {

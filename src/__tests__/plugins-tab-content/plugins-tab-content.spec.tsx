@@ -47,6 +47,7 @@ import type { InvalidPluginItem, PluginListItem } from '../../plugins/PluginMana
 import { _resetPendingInstallsForTest } from '../../plugins/pending-installs-store';
 import { _resetInstallOpsForTest } from '../../plugins/install-ops-store';
 import { useSettingsStore } from '../../plugins/settings/store';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 
 const getPerm = getUserPermissionStore as unknown as ReturnType<typeof vi.fn>;
 
@@ -83,6 +84,7 @@ function installPluginsApi(installFromGit: ReturnType<typeof vi.fn>): void {
 }
 
 beforeEach(() => {
+  resetAnnouncer();
   _resetLmApiForTest();
   // 隔离 registries
   (coApp as { panels: PanelRegistry }).panels = new PanelRegistry();
@@ -783,11 +785,10 @@ describe('PluginsTabContent — 启用/禁用/重载', () => {
     await waitFor(() => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('enable'), expect.any(Error));
     });
-    // a11y(A47):生命周期操作失败须 live region(role=alert)反馈,不只 console.warn。
+    // a11y(A47):生命周期操作失败须显示并经常驻播报区 assertive 播报,不只 console.warn。
     await waitFor(() => {
-      const alert = container.querySelector('[role=alert]');
-      expect(alert).not.toBeNull();
-      expect(alert!.textContent).toContain('permission denied');
+      expect(container.textContent).toContain('permission denied');
+      expect(announcedTexts('assertive').some((a) => a.includes('permission denied'))).toBe(true);
     });
   });
 });
@@ -888,10 +889,8 @@ describe('PluginsTabContent — Git URL 安装', () => {
     expect(container.textContent).toContain('p.x');
     // gitUrl 清空
     expect(input.value).toBe('');
-    // a11y(A42):安装成功结果须在 live region(成功=role=status/polite)主动播报。
-    // A95 起新增 loading 用 role=status(idle 空)→ 同页多个 role=status,用 .some() 按文本定位。
-    const statuses = Array.from(container.querySelectorAll('[role=status]'));
-    expect(statuses.some((s) => (s.textContent ?? '').includes('已安装 Plugin X'))).toBe(true);
+    // a11y(A42):安装成功结果须经常驻播报区 polite 主动播报(见 result-message)。
+    expect(announcedTexts('polite').some((s) => s.includes('已安装 Plugin X'))).toBe(true);
   });
 
   // 落地(进入插件列表)即从待重启记录摘除(pending-installs-store 订阅列表变化执行 pruneLandedPendingMap):只过滤不摘除时,卸载后过滤重新成立,
@@ -1003,7 +1002,8 @@ describe('PluginsTabContent — Git URL 安装', () => {
     );
     await waitFor(() => expect(container.textContent).toContain('my-plugin 已安装 — 若尚未出现在插件列表中'));
     expect(container.textContent).not.toContain('文件已存在');
-    expect(container.querySelector('[role=alert]')?.textContent ?? '').not.toContain('my-plugin');
+    expect(announcedTexts('assertive').join('\n')).not.toContain('my-plugin');
+    expect(announcedTexts('polite').some((s) => s.includes('my-plugin 已安装'))).toBe(true);
   });
 
   // EEXIST 带回 manifest(details):用插件名而非仓库名;已在本窗口列表 → 版本不同弹「覆盖并更新」确认,同版本提示已是最新
@@ -1141,7 +1141,7 @@ describe('PluginsTabContent — Git URL 安装', () => {
           .mockResolvedValueOnce(EEXIST)
           .mockResolvedValueOnce({ ok: false, code: 'PLUGIN_ID_MISMATCH', message: 'manifest id other 与期望 acme.tools 不一致' });
         const { container } = await confirmAfter(() => {}, installFromGit);
-        await waitFor(() => expect(container.querySelector('[role=alert]')?.textContent).toContain('仓库中的插件已不是「Acme Tools」'));
+        await waitFor(() => expect(announcedTexts('assertive').join('\n')).toContain('仓库中的插件已不是「Acme Tools」'));
         expect(container.textContent).not.toContain('市场条目');
       });
     });
@@ -1191,6 +1191,8 @@ describe('PluginsTabContent — Git URL 安装', () => {
       await waitFor(() => expect(document.querySelector('.wm-modal-content')).toBeNull());
       expect(installFromGit).toHaveBeenCalledTimes(1);
       expect(container.querySelector('[role=alert]')).toBeNull();
+      expect(container.textContent).not.toMatch(/失败|未覆盖/);
+      expect(announcedTexts('assertive')).toEqual([]);
     });
 
     it('已在列表且同版本 → 提示已是最新,不弹确认', async () => {
@@ -1244,12 +1246,13 @@ describe('PluginsTabContent — Git URL 安装', () => {
     fireEvent.click(
       Array.from(first.container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装')!,
     );
-    await waitFor(() => expect(first.container.querySelector('[role=alert]')?.textContent).toContain('nope'));
+    await waitFor(() => expect(announcedTexts('assertive').filter((a) => a.includes('nope'))).toHaveLength(1));
     first.unmount();
 
     const again = render(<PluginsTabContent />);
     expect(again.container.textContent).toContain('nope');
     expect(again.container.querySelector('[role=alert]')).toBeNull();
+    expect(announcedTexts('assertive').filter((a) => a.includes('nope'))).toHaveLength(1);
   });
 
   // 内部错误码不进用户文案(code 已随 toast data-code / 日志带走):只显示本地化原因。
@@ -1275,10 +1278,8 @@ describe('PluginsTabContent — Git URL 安装', () => {
     });
     expect(container.textContent).not.toContain('CLONE_FAILED');
     expect(container.textContent).not.toContain('[');
-    // a11y(A42):安装失败结果须在 live region(失败=role=alert/assertive)主动播报。
-    const alert = container.querySelector('[role=alert]');
-    expect(alert).not.toBeNull();
-    expect(alert!.textContent).toContain('auth required');
+    // a11y(A42):安装失败结果须经常驻播报区 assertive 主动播报(见 result-message)。
+    expect(announcedTexts('assertive').some((a) => a.includes('auth required'))).toBe(true);
   });
 
   // i18n(复查 P1):installFromGit 各错误站点的 message 是硬编码中文,经 safeHandle

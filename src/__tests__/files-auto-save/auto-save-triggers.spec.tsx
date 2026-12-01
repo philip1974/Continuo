@@ -429,3 +429,30 @@ describe('失败提示去重:tab 变干净后重置', () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 });
+
+// 第一百三十五轮:FS_UNENCODABLE 的失败结果带尝试写入的编码(details.encoding),自动保存提示同 ⌘S 写出编码名。
+// 此前 notifyAutoSaveFailed 只取 code / message 重新拼失败描述,details 丢失 → 提示是不带编码的通用文案。
+describe('自动保存失败提示写出尝试写入的编码', () => {
+  const unencodable = { ok: false, code: 'FS_UNENCODABLE', message: 'x', details: { encoding: 'shiftjis' } };
+
+  it('活动 tab 计时保存 FS_UNENCODABLE → 提示含编码名', async () => {
+    useEditorStore.setState({ tabs: [tab('/w/a.txt', true)], activeTabId: '/w/a.txt' });
+    const warn = vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
+    const save = vi.fn<SaveTab>(async () => unencodable);
+    render(<Probe saveTab={save} opts={optsFor('/w/a.txt', settings({ mode: 'afterDelay', delayMs: 100 }))} />);
+    await settle(150);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain('Japanese (Shift JIS)');
+  });
+
+  it('后台 tab 窗口失焦保存 FS_UNENCODABLE → 提示含编码名', async () => {
+    useEditorStore.setState({ tabs: [tab('/w/a.ts', false), tab('/w/b.txt', true)], activeTabId: '/w/a.ts' });
+    const warn = vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
+    const save = vi.fn<SaveTab>(async () => unencodable);
+    render(<Probe saveTab={save} opts={optsFor('/w/a.ts', settings({ mode: 'onWindowChange' }))} />);
+    blurWindow();
+    await settle();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain('Japanese (Shift JIS)');
+  });
+});

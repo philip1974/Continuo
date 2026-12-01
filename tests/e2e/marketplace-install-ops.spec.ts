@@ -152,7 +152,8 @@ test('卡片更新进行中切到别的设置页再回来:仍显示更新中、�
     // aria-disabled 的按钮仍可聚焦 / 点击(重复点击由单飞闸门挡):绕过 Playwright 的「可用」检查真实点一次。
     await busy.click({ force: true });
 
-    await expect(win.getByText(UPDATE_DONE)).toBeVisible({ timeout: 20_000 });
+    // 界面上的结果消息(#root 内);同文本还经常驻播报区(视觉隐藏)播报一次
+    await expect(win.locator('#root').getByText(UPDATE_DONE)).toBeVisible({ timeout: 20_000 });
     expect(await installCalls(app)).toEqual([{ overwrite: true }]);
     await expect(win.locator('[data-alpha-sb="v2"]')).toHaveCount(1, { timeout: 20_000 });
   } finally {
@@ -206,13 +207,14 @@ test('插件页 Git URL 的覆盖确认待答期间在市场卡片把插件更�
     await expect(win.getByRole('button', { name: UPDATING })).toBeVisible();
     await releaseOld();
     await releaseCard();
-    await expect(win.getByText(UPDATE_DONE)).toBeVisible({ timeout: 20_000 });
+    // 界面上的结果消息(#root 内);同文本还经常驻播报区(视觉隐藏)播报一次
+    await expect(win.locator('#root').getByText(UPDATE_DONE)).toBeVisible({ timeout: 20_000 });
 
     await navTab(win, PLUGINS_TAB);
     const dialog = win.locator('.wm-modal-content');
     await expect(dialog).toContainText('v1.0.0', { timeout: 10_000 });
     await dialog.getByRole('button', { name: OVERWRITE }).click();
-    await expect(win.getByText(NEWER_INSTALLED)).toBeVisible({ timeout: 10_000 });
+    await expect(win.locator('#root').getByText(NEWER_INSTALLED)).toBeVisible({ timeout: 10_000 });
     expect((await installLog(app)).filter((c) => (c as { url: string }).url === OLD_GIT_URL)).toEqual([
       { url: OLD_GIT_URL, overwrite: false, expectedId: null },
     ]);

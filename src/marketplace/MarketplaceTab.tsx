@@ -297,7 +297,7 @@ export function MarketplaceTab() {
         // swap,失败保留旧版本;且保留 _enabled / _permissions,更新后无需重新授权。
         // entryInstallOptions:clone entry.branch(与更新检查读的 manifest 同源)+ main 校验 manifest.id。
         // i18n(复查 P1,I1 同族):失败(含 reject)按稳定 code 经 catalog 翻译,再套本地化外壳。
-        // a11y(A85,A84 同族):不把装饰性 ✘ 拼进 message —— 失败严重度由 isError+role=alert 表达。
+        // a11y(A85,A84 同族):不把装饰性 ✘ 拼进 message —— 失败严重度由 isError(ResultMessage assertive 播报)表达。
         const r = await installFromGitLocalized(entryToGitUrl(entry), isUpdate, entryInstallOptions(entry));
         // 全新安装撞 EEXIST:插件已在盘上但不在本窗口列表(别的窗口刚装、plugins:installed 广播尚未登记到本窗口,或登记
         // 没过准入;待重启记录不跨窗口)→ 如实说明已安装、重启后加载,不报「文件已存在」这类无从下手的错误。

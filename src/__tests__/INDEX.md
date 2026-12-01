@@ -2248,7 +2248,7 @@
 - [`restore-windows.spec.ts`](./restore-windows-on-launch/restore-windows.spec.ts)
 - [`startup-wiring.spec.ts`](./restore-windows-on-launch/startup-wiring.spec.ts)
 
-## [ResultMessage(带严重度的操作结果 live region)](./result-message/README.md)
+## [ResultMessage(带严重度的操作结果:静态显示 + 常驻播报区播报)](./result-message/README.md)
 
 - [`result-message.spec.tsx`](./result-message/result-message.spec.tsx)
 

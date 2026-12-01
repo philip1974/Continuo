@@ -60,14 +60,13 @@ export interface UseAutoSaveOptions {
  * 去重(ok→失败跃迁才提示)由调用方负责。
  */
 function notifyAutoSaveFailed(tabId: string, err: unknown): void {
-  const { code, message } = failureOf(err);
+  // 完整失败描述(含 details:FS_UNENCODABLE 的提示据 details.encoding 写出编码名,同 ⌘S)
+  const failure = failureOf(err);
+  const { code } = failure;
   // 带文件名(同显式保存失败「保存失败 <name>:<原因>」):后台失败时用户需知道是哪个文件。
   const filePath = findEditorFileTabById(useEditorStore.getState().tabs, tabId)?.filePath ?? tabId;
   // 磁盘冲突的说明里写着保存键:填当前生效绑定(改绑后跟随)。
-  const reason = saveFailureReason(
-    { code, message },
-    code === EDITOR_DISK_CHANGED ? { hotkey: saveHotkeyLabel() } : undefined,
-  );
+  const reason = saveFailureReason(failure, code === EDITOR_DISK_CHANGED ? { hotkey: saveHotkeyLabel() } : undefined);
   notify.warn(
     t('common.label_detail', {
       label: `${t('editor.autosave_failed')} ${basenameForChrome(filePath)}`,
