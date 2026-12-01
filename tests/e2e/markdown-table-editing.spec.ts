@@ -248,6 +248,32 @@ test('格内粘贴 HTML 表格按格覆盖、不拆表,光标在最后一格;⇧
 
 // 第九十一轮审计 B:选区从表格前的段落跨进表头后 Backspace,此前表头行剩 0 个格,保存时整表写回原文并提示「无法保存」、文件保持未保存,
 // 之后粘贴抛 `Called contentMatchAt on a node with invalid content`
+// 第一百三十五轮审计 B3
+test('列表项 / 引用里的表格 ⌥⌘Enter 加一行:保存后分隔行与未改的行原样,只多出新行', async ({ window, workspaceRoot }) => {
+  const docs: ReadonlyArray<readonly [string, string]> = [
+    ['nested-list.md', '- item\n\n  | Name | Value |\n  | --- | :-: |\n  | apple | 100 |\n  | banana | 200 |\n\n- other\n'],
+    ['nested-quote.md', '> |Name|Value|\n> |---|:-:|\n> |apple|100|\n> |banana|200|\n\ntail\n'],
+  ];
+  for (const [name, doc] of docs) {
+    const file = await openInEdit(window, workspaceRoot, name, doc);
+    await caretAtEnd(window, window.locator(`${PM} td`, { hasText: /^100$/ }));
+    await window.keyboard.press('ControlOrMeta+Alt+Enter');
+    await window.keyboard.type('NEW');
+    await expect.poll(() => tableRows(window)).toEqual([
+      ['Name', 'Value'],
+      ['apple', '100'],
+      ['', 'NEW'],
+      ['banana', '200'],
+    ]);
+    await save(window);
+    await expect(async () => {
+      const lines = (await readFile(file, 'utf8')).split('\n');
+      expect(lines.filter((l) => l.includes('NEW'))).toHaveLength(1);
+      expect(lines.filter((l) => !l.includes('NEW'))).toEqual(doc.split('\n'));
+    }).toPass({ timeout: 5_000 });
+  }
+});
+
 test('选区从段落跨进表头后 Backspace:表格行列与对齐不变,保存成功;之后粘贴无异常', async ({ window, workspaceRoot }) => {
   const errors: string[] = [];
   window.on('pageerror', (e) => errors.push(e.message));

@@ -543,6 +543,43 @@ describe('行列快捷键(B6)', () => {
     expect(c.crepe.getMarkdown()).toBe('# T\n\ntail\n\n| Name | Value |\n| --- | :-: |\n| appleX | 100 |\n| banana | 200 |\n');
   });
 
+  // 第一百三十五轮审计 B3:列表项 / 引用里的表格改动后整块走 remark,分隔行 `---` 变 `-`、未改的行被补空格
+  it.each([
+    [
+      '列表项里',
+      '- item\n\n  | Name | Value |\n  | --- | :-: |\n  | apple | 100 |\n  | banana | 200 |\n\n- other\n',
+    ],
+    ['引用里(不补空格的写法)', '> |Name|Value|\n> |---|:-:|\n> |apple|100|\n> |banana|200|\n\ntail\n'],
+    [
+      '引用里的列表项里(多层)',
+      '> - item\n>\n>   | Name | Value |\n>   | --- | :-: |\n>   | apple | 100 |\n>   | banana | 200 |\n',
+    ],
+    [
+      '有序列表项里的引用里(多层,列对齐的表格)',
+      '1. item\n\n   > | Name   | Value |\n   > | ------ | :---: |\n   > | apple  |  100  |\n   > | banana |  200  |\n',
+    ],
+  ])('%s的表格加一行:分隔行与未改的行原样,只多出新行', async (_name, md) => {
+    const { crepe, view } = await open(md);
+    caretAfter(view, '100');
+    press(view, { key: 'Enter', ctrlKey: true, altKey: true });
+    type(view, 'NEW');
+    const out = crepe.getMarkdown().split('\n');
+    const added = out.filter((l) => l.includes('NEW'));
+    expect(added).toHaveLength(1);
+    expect(out.filter((l) => !l.includes('NEW'))).toEqual(md.split('\n'));
+    // 新行紧跟在 apple 行之后
+    expect(out[out.indexOf(added[0]!) - 1]).toContain('apple');
+    expect(await reopenRows(crepe.getMarkdown())).toEqual(rows(view.state.doc));
+  });
+
+  it('列表项里的表格改一格:分隔行与未改的行原样', async () => {
+    const md = '- item\n\n  | Name | Value |\n  | --- | :-: |\n  | apple | 100 |\n  | banana | 200 |\n';
+    const { crepe, view } = await open(md);
+    caretAfter(view, 'apple');
+    type(view, 'X');
+    expect(crepe.getMarkdown()).toBe(md.replace('apple', 'appleX'));
+  });
+
   it('columnMap:列数相同按位置;插入 / 删除列按表头最长公共子序列', async () => {
     const { view } = await open('| a | b | c |\n| - | - | - |\n| 1 | 2 | 3 |\n\n| a | x | b | c |\n| - | - | - | - |\n| 1 | 9 | 2 | 3 |\n\n| a | c |\n| - | - |\n| 1 | 3 |\n');
     const [t3, t4, t2] = [view.state.doc.child(0), view.state.doc.child(1), view.state.doc.child(2)];

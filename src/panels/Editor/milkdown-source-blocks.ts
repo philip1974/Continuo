@@ -21,6 +21,7 @@
 //   缩进代码块变成紧跟列表 / 脚注定义 / 缩进代码块时(会并进前者)该代码块走 remark、写成围栏(围栏代码块原样)。原文最后一块是
 //   没闭合的围栏代码块且后面又有块时也不原样写(它会吞掉后面的内容);没闭合的 HTML 块(写不出闭合)后面又有块 → 写不出。
 //  - 嵌套更深的结构(列表项里的子列表、引用里的块)不再逐层原样:所在列表项 / 引用被改动时按风格推断重写(见 milkdown-markdown-style)。
+//    其中的表格例外:与原文块里的表格按顺序对上,同顶层表格按原文写法写(分隔行沿用、未改的行原样;见 nestedTableTexts)。
 //  - 行尾:原文件所有换行都是 CRLF → 输出统一成 CRLF;LF / 混合行尾(含只含 CR)不改行尾(未改的块原样)。CodeEditor 对混合换行
 //    按多数统一(VSCode),这里保持原样写回,见 sourceEol。
 
@@ -32,6 +33,7 @@ import {
   editorViewCtx,
   parserCtx,
   remarkCtx,
+  remarkStringifyOptionsCtx,
   serializerCtx,
 } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
@@ -568,6 +570,14 @@ function delimiterCells(
   });
 }
 
+/**
+ * 去掉一行开头的容器前缀(列表项的缩进、引用的 `>`,可多层)。只用于表格的续行:表格行 / 分隔行本身不以 `>` 开头
+ *(那样就是引用),行首空白在表格行里不算内容。
+ */
+function withoutContainerPrefix(line: string): string {
+  return line.replace(/^[ \t>]*/, '');
+}
+
 function trimmedWidth(line: string): number {
   return line.trim().length;
 }
@@ -604,7 +614,12 @@ function serializeTable(
       return m >= 0 && m < before.childCount && sameBlock(rows[j]!.child(c), before.child(m)) ? origCells[m]! : text;
     });
   });
-  const delimLine = level.gaps[1]!.split(/\r?\n/).find((l) => l.trim() !== '')?.trim();
+  // 列表项 / 引用里的表格:分隔行前有容器前缀(缩进、`>`),行区间(mdast 位置)本就不含
+  const delimLine = level.gaps[1]!
+    .split(/\r?\n/)
+    .map(withoutContainerPrefix)
+    .find((l) => l.trim() !== '')
+    ?.trim();
   if (!delimLine) return null;
   const origDelim = splitTableRow(delimLine);
   const header = origRows[0]!.trim();
@@ -849,8 +864,49 @@ function spliceText(source: string, cp: SourceBlock, node: PmNode, roundTrips: (
 
 interface ProcessorLike {
   data(key: 'settings'): Record<string, unknown> | undefined;
+  data(key: 'toMarkdownExtensions'): readonly ToMarkdownExtension[] | undefined;
   parse(markdown: string): unknown;
   runSync(tree: unknown, file?: string): unknown;
+}
+
+type NodeHandler = (node: unknown, parent: unknown, state: unknown, info: unknown) => string;
+
+interface ToMarkdownExtension {
+  readonly handlers?: Readonly<Record<string, unknown>>;
+  readonly extensions?: readonly ToMarkdownExtension[];
+}
+
+/** mdast-util-to-markdown 扩展(含嵌套)里生效的表格处理器(remark-gfm 的 gfmTableToMarkdown;同 configure:后者覆盖前者)。 */
+function tableHandlerOf(exts: readonly ToMarkdownExtension[] | undefined): NodeHandler | null {
+  let found: NodeHandler | null = null;
+  for (const ext of exts ?? []) {
+    found = tableHandlerOf(ext.extensions) ?? found;
+    const own = ext.handlers?.table;
+    if (typeof own === 'function') found = own as NodeHandler;
+  }
+  return found;
+}
+
+/** 各块里(不含块本身)的表格,按文档顺序;表格里不再找。 */
+function tablesIn(nodes: readonly PmNode[]): PmNode[] {
+  const out: PmNode[] = [];
+  for (const node of nodes) {
+    node.descendants((n) => {
+      if (n.type.name !== 'table') return true;
+      out.push(n);
+      return false;
+    });
+  }
+  return out;
+}
+
+/** mdast 块里(不含块本身)的表格,按文档顺序。 */
+function mdTablesIn(md: MdNode, out: MdNode[] = []): MdNode[] {
+  for (const child of md.children ?? []) {
+    if (child.type === 'table') out.push(child);
+    else mdTablesIn(child, out);
+  }
+  return out;
 }
 type Serializer = (doc: PmNode) => string;
 
@@ -1168,9 +1224,11 @@ function childrenOf(node: PmNode): PmNode[] {
  * 对应原文某列(`map`,见 columnMap)且对齐未变的格沿用原文那格,新列 `---`,其余照 remark(竖线 / 空格照 remark 写的这行)。
  * 原表格按列对齐(各行等宽)时列数变了不动(换格会破坏对齐;由 serializeTable 整表重排)。
  */
-function keepDelimiterLine(out: string, orig: string, map: readonly number[]): string {
+function keepDelimiterLine(out: string, source: string, map: readonly number[]): string {
   const lines = out.split('\n');
-  const origDelim = orig.split(/\r?\n/)[1]?.trimEnd();
+  // 列表项 / 引用里的表格:第二行起带容器前缀(缩进、`>`)
+  const orig = source.split(/\r?\n/).map((l, i) => (i === 0 ? l : withoutContainerPrefix(l))).join('\n');
+  const origDelim = orig.split('\n')[1]?.trimEnd();
   if (lines.length < 2 || !origDelim) return out;
   const mine = splitTableRow(lines[1]!);
   const a = mine.map(alignOf);
@@ -1231,6 +1289,55 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     return a.length === b.length && a.every((kid, i) => equivalentBlock(kid, b[i]!));
   };
   const roundTrips = (markdown: string, node: PmNode): boolean => roundTripsAll(markdown, [node]);
+  /**
+   * 按 remark 写若干块,其中(列表项 / 引用里的)表格换成 `tables` 里给的写法(第一百三十五轮审计 B3):临时换掉表格处理器,
+   * 按文档顺序逐张取;没给写法的表格照 remark。容器前缀(缩进、`>`)由列表项 / 引用的处理器加。处理器放在 remark-stringify
+   * 的选项(remarkStringifyOptionsCtx,同一对象;选项里的 handlers 整个盖过 settings 里的)。
+   */
+  const writeWithTables = (nodes: readonly PmNode[], tables: ReadonlyMap<PmNode, string> | null): string => {
+    if (!tables || tables.size === 0) return write(nodes);
+    const texts = tablesIn(nodes).map((table) => tables.get(table) ?? null);
+    if (texts.every((text) => text === null)) return write(nodes);
+    const options = ctx.get(remarkStringifyOptionsCtx) as { handlers?: Readonly<Record<string, unknown>> };
+    const saved = options.handlers;
+    const fallback = (saved?.table as NodeHandler | undefined) ?? tableHandlerOf(remark.data('toMarkdownExtensions'));
+    if (!fallback && texts.includes(null)) return write(nodes);
+    let next = 0;
+    const table: NodeHandler = (...args) => texts[next++] ?? fallback?.(...args) ?? '';
+    options.handlers = { ...saved, table };
+    try {
+      return write(nodes);
+    } finally {
+      if (saved === undefined) delete options.handlers;
+      else options.handlers = saved;
+    }
+  };
+  /**
+   * 列表项 / 引用里的表格按原文写法(分隔行沿用、未改的行原样;同顶层表格,见 writeBlock):与原文块 `cp` 里的表格按顺序对上
+   *(张数相同才对),逐张写成不带容器前缀的文字;写不出同样的表格(试解析不同)的不给,照 remark。没有表格 / 对不上 → null。
+   */
+  const nestedTableTexts = (node: PmNode, cp: SourceBlock): Map<PmNode, string> | null => {
+    const mine = tablesIn([node]);
+    if (mine.length === 0) return null;
+    const theirs = tablesIn([cp.node]);
+    const mds = mdTablesIn(cp.md);
+    if (theirs.length !== mine.length || mds.length !== mine.length) return null;
+    const out = new Map<PmNode, string>();
+    mine.forEach((table, i) => {
+      const orig = theirs[i]!;
+      const md = mds[i]!;
+      const from = md.position?.start.offset;
+      const to = md.position?.end.offset;
+      if (from === undefined || to === undefined || isIrregularTable(orig)) return;
+      const map = columnMap(orig, table);
+      const plain = keepDelimiterLine(write([table]), source.slice(from, to), map);
+      const level = pairLevel(orig, md, source, from, to);
+      const custom = level ? serializeTable(source, level, table, plain, map) : null;
+      const text = [custom, plain].find((t): t is string => t !== null && roundTrips(t, table));
+      if (text !== undefined) out.set(table, text);
+    });
+    return out;
+  };
   // 无序列表不用 avoid 里的符号:bullet 与 bulletOther(同段相邻列表交替用)都从其余符号里取,全文风格的符号优先
   const bulletsAvoiding = (avoid: ReadonlySet<string> | undefined): Readonly<Record<string, unknown>> => {
     if (!avoid || avoid.size === 0) return {};
@@ -1307,20 +1414,26 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     const isTable = node.type.name === 'table';
     // 表格:分隔行沿用原文(remark 写 `-`,原文 `---`;插入 / 删除列时未变的列逐列沿用,见 keepDelimiterLine)
     const map = isTable ? columnMap(cp.node, node) : [];
+    // 列表项 / 引用里的表格同样按原文写法(见 nestedTableTexts);按 remark 写的(bare)留作退路
+    let nested: ReadonlyMap<PmNode, string> | null = null;
     const writeOne = (): string =>
-      isTable ? keepDelimiterLine(write([node]), source.slice(cp.from, cp.to), map) : write([node]);
+      isTable ? keepDelimiterLine(write([node]), source.slice(cp.from, cp.to), map) : writeWithTables([node], nested);
+    const bare = (): string | null => (nested && nested.size > 0 ? write([node]) : null);
+    const distinct = (outs: ReadonlyArray<string | null>): string[] =>
+      outs.filter((out, i): out is string => out !== null && outs.indexOf(out) === i);
     // 按原文块写法:列表逐项 / 表格逐行沿用原文的写法(custom),与整块按块风格的写法(plain)
     const tried = withStyle(style, () => {
+      if (!isTable) nested = nestedTableTexts(node, cp);
       const plain = writeOne();
       const deep = isTable || isList(node);
-      if (!deep) return [plain];
+      if (!deep) return distinct([plain, bare()]);
       if (cp.children === undefined) cp.children = pairLevel(cp.node, cp.md, source, cp.from, cp.to);
       const level = cp.children;
-      if (!level) return [plain];
+      if (!level) return distinct([plain, bare()]);
       const custom = isTable
           ? serializeTable(source, level, node, plain, map)
-          : serializeList(cp, level, node, source, (list) => write([list]));
-      return custom !== null && custom !== plain ? [custom, plain] : [plain];
+          : serializeList(cp, level, node, source, (list) => writeWithTables([list], nested));
+      return distinct([custom, plain, bare()]);
     });
     const exact = tried.find((out) => roundTrips(out, node));
     if (exact !== undefined) return exact;
@@ -1334,9 +1447,10 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
       { ...SAFE_STYLE, continuoInlineCodeEol: 'keep' },
     ];
     for (const fallback of fallbacks) {
-      const out = withStyle(fallback, writeOne);
-      if (roundTrips(out, node)) return out;
-      tried.push(out);
+      for (const out of withStyle(fallback, () => distinct([writeOne(), bare()]))) {
+        if (roundTrips(out, node)) return out;
+        tried.push(out);
+      }
     }
     return tried.find((out) => equivalentAll(out, [node])) ?? null;
   }

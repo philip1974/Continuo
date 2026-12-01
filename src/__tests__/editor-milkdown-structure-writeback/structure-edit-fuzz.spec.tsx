@@ -59,6 +59,9 @@ const BLOCKS = [
   '> - ql\n> - ql2',
   '| h1 | h2 |\n|---|---|\n| a | b |\n| c | d |',
   '| L | C | R |\n|:--|:-:|--:|\n| 1 | 2 | 3 |',
+  // 列表项 / 引用里的表格(第一百三十五轮审计 B3:改动后分隔行与未改的行按原文写)
+  '- ti\n\n  | x | y |\n  | --- | :-: |\n  | 1 | 2 |\n- tn',
+  '> |q|r|\n> |---|--:|\n> |3|4|',
   '```py\nprint(1)\n```',
   '~~~\ntilde\n~~~',
   '    indented code',
@@ -92,6 +95,7 @@ const OPS: ReadonlyArray<readonly [string, Op]> = [
   ['A-Up', (v) => key(v, 'ArrowUp', { alt: true })],
   ['A-Down', (v) => key(v, 'ArrowDown', { alt: true })],
   ['M-Enter', (v) => key(v, 'Enter', { mod: true })],
+  ['M-A-Enter', (v) => key(v, 'Enter', { mod: true, alt: true })],
   ['undo', (v) => undo(v.state, v.dispatch)],
   ['redo', (v) => redo(v.state, v.dispatch)],
   [
