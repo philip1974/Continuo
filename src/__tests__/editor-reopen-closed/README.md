@@ -58,7 +58,8 @@
      实测(e2e,CDP `Runtime.getHeapUsage` + 主动 GC,8.8 MB `.md` 源码模式打一个字 ⌘S ⌘W,之后再渲染一次):堆增量 23.9 → 15.0 MB
      (留下的只剩文档本身,估算 17.6 MB)。
    - 之后以任何方式重新打开该路径(⇧⌘T、资源管理器、⌘P…;VSCode 同,不限于 ⇧⌘T):CodeEditor 挂载时取出,磁盘内容与留存的文档
-     相同 → 复用(⌘Z 可撤销关闭前的编辑,光标 / 折叠同关闭时),不同(外部修改)→ 丢弃。取出即移除。
+     相同 → 复用(⌘Z 可撤销关闭前的编辑,光标 / 折叠同关闭时,多光标照旧是多光标 —— 留存保留 `allowMultipleSelections`:换上新视图扩展的那次 reconfigure 按留存的
+     这项决定是否把选区收成单个),不同(外部修改)→ 丢弃。取出即移除。
    - 脏文件关闭时选「不保存」(关闭时 tab 仍脏;「保存」的在关闭前已不脏):VSCode `editorGroupView` 的 `ConfirmResult.DONT_SAVE`
      先 `editor.revert()`(`textFileEditorModel` 重新读盘 → `ModelService.updateModel`:前后 `pushStackElement`、以最小差异
      `pushEditOperations` 套进模型),再随模型销毁按上条留存。这里同理:留存前对该状态以最小差异的一步换回已保存内容(单独成组、
@@ -85,5 +86,5 @@
 ## 可执行规范
 
 - `reopen-closed-editor.spec.ts`
-- `reopen-undo-stack.spec.tsx`:第 7 条(恢复撤销栈 / 内容不同丢弃 / 「不保存」关闭后找回 / 只留文档·选区·折叠·历史 / 作废 / 上限)
+- `reopen-undo-stack.spec.tsx`:第 7 条(恢复撤销栈 / 内容不同丢弃 / 「不保存」关闭后找回 / 只留文档·选区·折叠·历史 / 多光标往返 / 作废 / 上限)
 - `reopen-closed-editor-popout.spec.ts`:popout 子窗里 ⇧⌘T(子窗分发、回原组、落到子窗的组、子窗无编辑器组时新建)

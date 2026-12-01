@@ -4,7 +4,7 @@ import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { TERMINAL_PANEL_TAB } from './helpers/editor';
 
-const SEARCH_INPUT = /^(搜索|Find|찾기)$/;
+const SEARCH_INPUT = /^(查找|Find|찾기)$/;
 
 test('窄终端分栏 ⌘F:输入框与关闭按钮在面板内可见', async ({ window, electronApp }) => {
   await waitForTestHooks(window);

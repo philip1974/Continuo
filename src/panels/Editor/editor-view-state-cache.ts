@@ -22,7 +22,7 @@
 
 import { historyField, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
 import { ensureSyntaxTree, foldable, foldedRanges, foldEffect, foldState } from '@codemirror/language';
-import { StateEffect, Transaction, type ChangeSet, type EditorState } from '@codemirror/state';
+import { EditorState, StateEffect, Transaction, type ChangeSet } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { EDITOR_VIEW_FOLDS_MAX } from '../../../electron/shared/explorer-persistence-schema';
@@ -496,11 +496,14 @@ export function stashClosedCodeEditorState(tabId: string, state: EditorState): v
 /**
  * 只留文档、选区、折叠与撤销历史(historyCompartment 里的 history() 与重载区段):关闭时编辑器的其余扩展(更新监听等)闭包
  * 留着组件作用域 —— 挂载时的整篇文本、tab 的内容、最近上抛的文本,留存若带着它们实际占用是按文档估算的数倍。重开时
- * CodeEditor 换上新视图的扩展(reconfigure 保留两边都有的状态字段)。
+ * CodeEditor 换上新视图的扩展(reconfigure 保留两边都有的状态字段)。allowMultipleSelections 照原样留:那次 reconfigure 事务
+ * 按起始状态(即留存)的这项决定是否把选区收成单个(@codemirror/state applyTransaction),不留则多光标重开只剩主光标。
+ * 起始状态的其余 facet 在只带 reconfigure 的事务里不起作用(lineSeparator 只管 changes,过滤器 / 扩展器不改选区与文档)。
  */
 function withoutEditorExtensions(state: EditorState): EditorState {
   const kept = historyCompartment.get(state) ?? historyField;
-  return state.update({ effects: StateEffect.reconfigure.of([historyCompartment.of(kept), foldState]) }).state;
+  const multi = EditorState.allowMultipleSelections.of(state.facet(EditorState.allowMultipleSelections));
+  return state.update({ effects: StateEffect.reconfigure.of([historyCompartment.of(kept), foldState, multi]) }).state;
 }
 
 /**

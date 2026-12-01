@@ -268,7 +268,7 @@ export const ko: Record<TranslationKey, string> = {
   'commands.terminal.split.title': '터미널 분할',
   'commands.terminal.run_selected_text.title': '활성 터미널에서 선택한 텍스트 실행',
   'commands.terminal.run_active_file.title': '활성 터미널에서 활성 파일 실행',
-  'commands.terminal.toggle.title': '터미널 전환',
+  'commands.terminal.toggle.title': '터미널 설정/해제',
   'commands.terminal.zoom.title': '터미널 확대/축소 전환',
   'commands.terminal.search.title': '터미널에서 찾기',
   'commands.terminal.clear.title': '터미널 지우기',

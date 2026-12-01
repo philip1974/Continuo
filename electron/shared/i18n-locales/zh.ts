@@ -972,7 +972,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.explorer.create.in_label': '在：{dir}',
 
   // panels.terminal.*
-  'panels.terminal.search.placeholder': '搜索',
+  'panels.terminal.search.placeholder': '查找',
   'panels.terminal.search.match_count': '{n} / {total}',
   'panels.terminal.search.no_match': '无匹配',
   'panels.terminal.search.match_total_one': '{count} 个匹配',

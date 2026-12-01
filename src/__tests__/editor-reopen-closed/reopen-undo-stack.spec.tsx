@@ -23,7 +23,7 @@ import {
   stashClosedCodeEditorState,
   takeClosedCodeEditorState,
 } from '../../panels/Editor/editor-view-state-cache';
-import { EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState } from '@codemirror/state';
 import { history, undoDepth } from '@codemirror/commands';
 
 const A = '/w/a.ts';
@@ -163,6 +163,23 @@ describe('关闭后重新打开恢复撤销栈', () => {
     expect(foldedRanges(again.state).size).toBe(1);
     expect(undo(again)).toBe(true);
     expect(again.state.doc.toString()).toBe(TEXT);
+  });
+
+  // 重开时把新视图的扩展换上去的那次事务,CodeMirror 按事务起始状态(留存)的 allowMultipleSelections 决定是否收成单个选区:
+  // 留存剥掉这项 → 关闭前的多光标重开后只剩主光标。
+  it('多光标关闭后重开仍是多光标(主光标不变)', () => {
+    useEditorStore.setState({ tabs: [createTab(A, TEXT)], activeTabId: A, viewRefs: new Map() });
+    const { view, unmount } = mount(A, TEXT);
+    type(view, TEXT.length, 'line3\n');
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(7), EditorSelection.cursor(13)], 1) });
+    expect(view.state.selection.ranges).toHaveLength(3);
+    const saved = view.state.doc.toString();
+    useEditorStore.getState().closeTab(A);
+    unmount();
+
+    const { view: again } = reopen(saved);
+    expect(again.state.selection.ranges.map((r) => r.head)).toEqual([1, 7, 13]);
+    expect(again.state.selection.mainIndex).toBe(1);
   });
 
   it('没有撤销历史的不留;过大的文档不留;总量超上限淘汰最早关闭的', () => {
