@@ -22,6 +22,7 @@ import {
 } from '@/plugins/command-palette/format-hotkey';
 import {
   getEffectiveHotkey,
+  resolveEffectiveHotkey,
   resolveEffectiveHotkeys,
   useKeybindingsStore,
 } from '@/plugins/keybindings/keybindings-store';
@@ -174,7 +175,9 @@ const QUERY_MODIFIERS: Readonly<Record<string, string>> = {
 /** mac 键帽的修饰键符号:可紧贴书写(⌘⇧P / ⌃Tab,与列表键帽一样不写 +),解析时逐个拆成修饰键段。 */
 const MODIFIER_SYMBOL_RE = /[⌘⌃⇧⌥]/g;
 const MODIFIER_SYMBOL_TEST_RE = /[⌘⌃⇧⌥]/;
-const HOTKEY_QUERY_SPLIT_RE = /\s*\+\s*/;
+// 段分隔:`+` 或空白(VSCode splitKeybindingWords 先按空格切词、再按 `+` 拆)。
+const HOTKEY_QUERY_SPLIT_RE = /\s*\+\s*|\s+/;
+const WHITESPACE_RE = /\s/;
 
 /** 列表键帽显示的主键符号 → 快捷键主键名(⌃⇥ 与 ctrl+tab 搜同一个键;VSCode 按键名 Tab 搜,这里键帽画的是 ⇥)。 */
 const QUERY_KEY_SYMBOLS: Readonly<Record<string, string>> = {
@@ -182,22 +185,27 @@ const QUERY_KEY_SYMBOLS: Readonly<Record<string, string>> = {
   '↑': 'arrowup', '↓': 'arrowdown', '←': 'arrowleft', '→': 'arrowright', '⇞': 'pageup', '⇟': 'pagedown',
 };
 
-/** 按快捷键搜索的查询:修饰键 + 主键;exact = 引号包住(修饰键集合须相同)。 */
+/**
+ * 按快捷键搜索的查询:修饰键 + 主键;exact = 引号包住(修饰键集合须相同);alsoText = 只用空格分隔的词(`cmd s`)——
+ * 同时按文本匹配(VSCode KeybindingItemMatches 按键与命令名匹配是「或」:`alt click` 照样命中名字里有这两个词的命令)。
+ */
 interface HotkeyQuery {
   readonly sig: HotkeySignature;
   readonly exact: boolean;
+  readonly alsoText: boolean;
 }
 
 /**
- * 查询是否「修饰键 … 主键」形态(对齐 VSCode 键盘快捷方式编辑器按 `+` 拆词、修饰键词与键位逐个比对):`+` 分隔的修饰键名
- *(cmd+shift+p)或紧贴的 mac 修饰键符号(⌘⇧P / ⇧⌘P / ⌃Tab)都认,修饰键按无序集合比较;末段是非空的非修饰键,
- * 主键可写键帽符号(⇥ / ↵ …)。是 → 返回运行时语义;否则 null(按文本搜索)。`"cmd+s"`(引号)= 精确搜索。
+ * 查询是否「修饰键 … 主键」形态(对齐 VSCode 键盘快捷方式编辑器 splitKeybindingWords 按空格 / `+` 拆词、修饰键词与键位逐个比对):
+ * `+` 或空格分隔的修饰键名(cmd+shift+p / cmd shift p)或紧贴的 mac 修饰键符号(⌘⇧P / ⇧⌘P / ⌃Tab)都认,修饰键按无序集合比较;
+ * 末段是非空的非修饰键,主键可写键帽符号(⇥ / ↵ …)。是 → 返回运行时语义;否则 null(按文本搜索)。`"cmd+s"`(引号)= 精确搜索。
  */
 export function parseHotkeyQuery(qLower: string, platform: Platform): HotkeyQuery | null {
   let text = qLower;
   const exact = text.length > 2 && text.startsWith('"') && text.endsWith('"');
   if (exact) text = text.slice(1, -1);
-  if (!text.includes('+') && !MODIFIER_SYMBOL_TEST_RE.test(text)) return null;
+  const alsoText = !text.includes('+') && !MODIFIER_SYMBOL_TEST_RE.test(text);
+  if (alsoText && !WHITESPACE_RE.test(text)) return null;
   const segments = text
     .replace(MODIFIER_SYMBOL_RE, '$&+')
     .trim()
@@ -214,7 +222,7 @@ export function parseHotkeyQuery(qLower: string, platform: Platform): HotkeyQuer
     combo += `${QUERY_MODIFIERS[seg]}+`;
   }
   const sig = hotkeySignature(combo + key, platform);
-  return sig === null ? null : { sig, exact };
+  return sig === null ? null : { sig, exact, alsoText };
 }
 
 /**
@@ -233,7 +241,8 @@ function sigMatchesQuery(sig: HotkeySignature | null | undefined, hq: HotkeyQuer
 }
 
 function matches(d: DisplayCommand, qLower: string, hq: HotkeyQuery | null): boolean {
-  return hq ? matchesHotkeyQuery(d, hq) : d.searchHaystack.includes(qLower);
+  if (hq === null) return d.searchHaystack.includes(qLower);
+  return matchesHotkeyQuery(d, hq) || (hq.alsoText && d.searchHaystack.includes(qLower));
 }
 
 export function selectVisibleKeybindingCommands(
@@ -367,6 +376,30 @@ export function keybindingCopyText(commandId: string, hotkey: string | undefined
   return JSON.stringify({ key, command: commandId }, null, '  ');
 }
 
+/** 两个快捷键(空串 / undefined = 未绑定)运行时语义是否相同。 */
+function sameHotkey(a: string | undefined, b: string | undefined, platform: Platform): boolean {
+  if (!a || !b) return !a && !b;
+  return canonicalHotkey(a, platform) === canonicalHotkey(b, platform);
+}
+
+/**
+ * 录键保存 / 删除快捷键(combo 空串 = 解绑)该怎么写:
+ * - 'reset':已有用户覆盖且 combo 等于默认键(唯一默认键,或无默认键时解绑)→ 删覆盖,同「恢复默认」(同设置页「改回默认值即重置」)。
+ *   多默认键命令录回主键不算:恢复默认会连附加默认键一起恢复,与只绑主键不等价;
+ * - 'none':combo 等于当前生效键 → 不写(VSCode keybindingsEditor.updateKeybinding `currentKey !== key` 才编辑),不标「已修改」;
+ * - 'set':写覆盖。
+ */
+export function hotkeyEditOf(
+  cmd: Pick<CommandSpec, 'id' | 'hotkey' | 'secondaryHotkeys'>,
+  combo: string,
+  overrides: Readonly<Record<string, string>>,
+  platform: Platform,
+): 'reset' | 'none' | 'set' {
+  const defaults = defaultHotkeysOf(cmd);
+  if (Object.hasOwn(overrides, cmd.id) && defaults.length <= 1 && sameHotkey(combo, defaults[0], platform)) return 'reset';
+  return sameHotkey(combo, resolveEffectiveHotkey(cmd, overrides), platform) ? 'none' : 'set';
+}
+
 export function hasCommandId(commands: readonly CommandSpec[], id: string): boolean {
   for (const command of commands) {
     if (command.id === id) return true;
@@ -423,15 +456,16 @@ export function KeybindingsTabContent() {
     setEditing(null),
   );
 
-  // 行内「恢复默认」后按钮变 disabled + invisible,焦点会掉到 body → 提交后移到同行的编辑按钮;该行被搜索过滤掉
-  //(按旧快捷键搜)或编辑按钮已禁用(focus() 无效,焦点仍落 body)时回到搜索框。
+  // 恢复默认 / 删除 / 更改快捷键后焦点会掉到 body(重置按钮变 disabled + invisible;按快捷键过滤时行随键变化被滤掉;
+  // 录键弹窗关闭还原的元素已卸载)→ 提交后移到同行的编辑按钮;该行被搜索过滤掉或编辑按钮已禁用(focus() 无效,
+  // 焦点仍落 body)时回到搜索框(VSCode keybindingsEditor 改完 this.focus():有当前条目选中它,否则聚焦搜索框)。
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const focusEditAfterResetRef = useRef<string | null>(null);
+  const focusEditAfterChangeRef = useRef<string | null>(null);
   useLayoutEffect(() => {
-    const id = focusEditAfterResetRef.current;
+    const id = focusEditAfterChangeRef.current;
     if (id === null) return;
-    focusEditAfterResetRef.current = null;
+    focusEditAfterChangeRef.current = null;
     for (const el of rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-keybinding-edit]') ?? []) {
       if (el.dataset['keybindingEdit'] === id && !el.disabled) {
         el.focus();
@@ -445,6 +479,18 @@ export function KeybindingsTabContent() {
   useEffect(() => {
     if (searchFocusRequested && useSettingsStore.getState().takeTabSearchFocus()) searchRef.current?.focus();
   }, [searchFocusRequested]);
+
+  const resetHotkey = (id: string) => {
+    focusEditAfterChangeRef.current = id;
+    reset(id);
+  };
+  // 录键保存 / 删除快捷键(combo 空串):与当前生效键相同不写,等于默认键即恢复默认(hotkeyEditOf)。
+  const applyHotkey = (cmd: CommandSpec, combo: string) => {
+    focusEditAfterChangeRef.current = cmd.id;
+    const edit = hotkeyEditOf(cmd, combo, useKeybindingsStore.getState().overrides, PLATFORM);
+    if (edit === 'reset') reset(cmd.id);
+    else if (edit === 'set') setHotkey(cmd.id, combo);
+  };
 
   // 行右键菜单(VSCode keybindingsEditor 同组同序):复制 / 复制命令 ID / 复制命令标题 ─ 更改快捷键…(未绑定时为「添加快捷键…」)
   // ─ 删除快捷键 / 重置快捷键 ─ 显示相同的快捷键。不适用的项置灰(VSCode 同):未绑定 → 删除 / 显示相同置灰;未覆盖 → 重置置灰;
@@ -466,15 +512,8 @@ export function KeybindingsTabContent() {
         disabled: d.fixed,
       },
       'separator',
-      { label: t('keybindings.ctx.remove'), onSelect: () => setHotkey(cmd.id, ''), disabled: !bound || d.fixed },
-      {
-        label: t('keybindings.ctx.reset'),
-        onSelect: () => {
-          focusEditAfterResetRef.current = cmd.id;
-          reset(cmd.id);
-        },
-        disabled: !d.isOverridden,
-      },
+      { label: t('keybindings.ctx.remove'), onSelect: () => applyHotkey(cmd, ''), disabled: !bound || d.fixed },
+      { label: t('keybindings.ctx.reset'), onSelect: () => resetHotkey(cmd.id), disabled: !d.isOverridden },
       'separator',
       {
         label: t('keybindings.ctx.show_same'),
@@ -581,8 +620,11 @@ export function KeybindingsTabContent() {
         allCommands={allCommands}
         overrides={overrides}
         onClose={() => setEditing(null)}
-        // 冲突项点击:按该快捷键过滤列表(VSCode「显示相同的键绑定」)。
-        onShowSameKeybindings={(combo) => setQuery(hotkeyFilterQuery(combo, PLATFORM))}
+        // 冲突项点击:按该快捷键过滤列表(VSCode「显示相同的键绑定」);被编辑的行多半不在结果里 → 焦点按同一兜底。
+        onShowSameKeybindings={(combo) => {
+          if (editing) focusEditAfterChangeRef.current = editing.id;
+          setQuery(hotkeyFilterQuery(combo, PLATFORM));
+        }}
         onSave={(combo) => {
           // race(R50):保存瞬间从当前 registry 复检命令仍存在(覆盖 effect 关闭弹窗前的同帧
           // 点击);已移除则关弹窗不写,防 override 写到不存在的命令。
@@ -591,7 +633,7 @@ export function KeybindingsTabContent() {
             setEditing(null);
             return;
           }
-          setHotkey(editing.id, combo);
+          applyHotkey(editing, combo);
         }}
         onResetToDefault={() => {
           if (!editing) return;
@@ -599,7 +641,7 @@ export function KeybindingsTabContent() {
             setEditing(null);
             return;
           }
-          reset(editing.id);
+          resetHotkey(editing.id);
         }}
       />
 
@@ -707,9 +749,7 @@ export function KeybindingsTabContent() {
                             command: d.displayTitle,
                           })}
                           onClick={() => {
-                            if (!isOverridden) return;
-                            focusEditAfterResetRef.current = cmd.id;
-                            reset(cmd.id);
+                            if (isOverridden) resetHotkey(cmd.id);
                           }}
                           // a11y(A12 同族):未覆盖时 disabled,避免键盘 Tab 到不可见无效按钮。
                           disabled={!isOverridden}

@@ -822,3 +822,108 @@ describe('KeybindingsTabContent — 录制按键搜索', () => {
     expect(input.value).toBe('');
   });
 });
+
+// VSCode keybindingsEditorModel.splitKeybindingWords:先按空格切词、再按 `+` 拆;KeybindingItemMatches 的按键匹配与命令名 / id
+// 文本匹配是「或」关系 —— `cmd s` 与 `cmd+s` 同样按快捷键搜索,命令名里本来就有这几个词的照样按文本命中。
+describe('KeybindingsTabContent — 空格分隔的快捷键搜索(对齐 VSCode splitKeybindingWords)', () => {
+  const tk = (_k: string | undefined, fallback: string): string => fallback;
+  const cmds = [
+    { id: 'save', title: 'Save', hotkey: 'mod+s', fn: vi.fn() },
+    { id: 'saveAs', title: 'Save As', hotkey: 'mod+shift+s', fn: vi.fn() },
+    { id: 'explorer', title: 'Show Explorer', hotkey: 'mod+shift+e', fn: vi.fn() },
+    { id: 'toggleSidebar', title: 'Toggle Side Bar', hotkey: 'mod+b', fn: vi.fn() },
+    { id: 'altClick', title: 'Toggle Alt Click Modifier', fn: vi.fn() },
+  ];
+  const ids = (list: readonly DisplayCommand[]): string[] => list.map((d) => d.cmd.id);
+
+  it('mac:`cmd s` ≡ `cmd+s`;`cmd shift s` / `cmd shift+s` 只命中 ⇧⌘S;引号 `"cmd s"` 精确', () => {
+    const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
+    expect(ids(selectVisibleKeybindingCommands(mac, 'cmd s', 'mac'))).toEqual(['save', 'saveAs']);
+    expect(ids(selectVisibleKeybindingCommands(mac, 'cmd  shift s', 'mac'))).toEqual(['saveAs']);
+    expect(ids(selectVisibleKeybindingCommands(mac, 'cmd shift+s', 'mac'))).toEqual(['saveAs']);
+    expect(ids(selectVisibleKeybindingCommands(mac, '"cmd s"', 'mac'))).toEqual(['save']);
+  });
+
+  it('非 mac:`ctrl s` 命中 Ctrl+S 与 Ctrl+Shift+S', () => {
+    const other = buildKeybindingDisplayCommands(cmds, tk, {}, 'other');
+    expect(ids(selectVisibleKeybindingCommands(other, 'ctrl s', 'other'))).toEqual(['save', 'saveAs']);
+  });
+
+  it('首词不是修饰键(`toggle side`)→ 仍按文本;各词都像修饰键 + 主键、命令名里也有(`alt click`)→ 两种都命中', () => {
+    const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
+    expect(ids(selectVisibleKeybindingCommands(mac, 'toggle side', 'mac'))).toEqual(['toggleSidebar']);
+    expect(ids(selectVisibleKeybindingCommands(mac, 'alt click', 'mac'))).toEqual(['altClick']);
+    expect(ids(selectVisibleKeybindingCommands(mac, 'cmd', 'mac'))).toEqual(['save', 'saveAs', 'explorer', 'toggleSidebar']);
+  });
+});
+
+// VSCode keybindingsEditor.updateKeybinding:`currentKey !== key` 才写;录到与当前生效键相同的组合 → 不改(不标「已修改」)。
+// 录到的组合等于默认键而当前有用户覆盖 → 等同「恢复默认」删覆盖(同设置页「改回默认值即重置」)。
+describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', () => {
+  function pressInModal(init: KeyboardEventInit) {
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    });
+  }
+  function recordAndSave(container: HTMLElement, id: string, init: KeyboardEventInit) {
+    fireEvent.click(container.querySelector(`[data-keybinding-edit="${id}"]`)!);
+    pressInModal(init);
+    pressInModal({ key: 'Enter' });
+    expect(document.querySelector('.wm-modal-content')).toBeNull();
+  }
+
+  it('录到当前生效键(默认键,无覆盖)→ 不写覆盖', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    recordAndSave(container, 'a', { key: 'a', ctrlKey: true });
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+  });
+
+  it('录到当前生效键(已有覆盖)→ 覆盖不变', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { a: 'mod+x' } });
+    const { container } = render(<KeybindingsTabContent />);
+    recordAndSave(container, 'a', { key: 'x', ctrlKey: true });
+    expect(useKeybindingsStore.getState().overrides).toEqual({ a: 'mod+x' });
+  });
+
+  it('有覆盖时录回默认键 → 删除覆盖(= 恢复默认),行上不再有可用的重置按钮', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+a', fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { a: 'mod+x' } });
+    const { container } = render(<KeybindingsTabContent />);
+    recordAndSave(container, 'a', { key: 'a', ctrlKey: true });
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+    expect((container.querySelector('button[aria-label*="恢复默认"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('无默认键的命令:未绑定时 Backspace 保存 → 不写;已加覆盖后 Backspace 保存 → 删覆盖', () => {
+    coApp.commands.register({ id: 'plain', title: 'Plain', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    recordAndSave(container, 'plain', { key: 'Backspace' });
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+    act(() => useKeybindingsStore.getState().setHotkey('plain', 'mod+k'));
+    recordAndSave(container, 'plain', { key: 'Backspace' });
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+  });
+
+  it('多默认键命令(主键 + 附加键)有覆盖时录回主键 → 写覆盖(恢复默认会连附加键一起恢复,两者不等价)', () => {
+    coApp.commands.register({ id: 'm', title: 'Multi', hotkey: 'mod+a', secondaryHotkeys: ['mod+y'], fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { m: 'mod+x' } });
+    const { container } = render(<KeybindingsTabContent />);
+    recordAndSave(container, 'm', { key: 'a', ctrlKey: true });
+    expect(useKeybindingsStore.getState().overrides).toEqual({ m: 'mod+a' });
+  });
+
+  it('右键「删除快捷键」对无默认键、已加覆盖的命令 → 删覆盖(不留「已修改」的空覆盖)', async () => {
+    coApp.commands.register({ id: 'plain', title: 'Plain', fn: vi.fn() });
+    useKeybindingsStore.setState({ overrides: { plain: 'mod+k' } });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.contextMenu(container.querySelector('[data-keybinding-row="plain"]')!);
+    const remove = Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).find((el) =>
+      el.textContent?.includes('删除快捷键'),
+    )!;
+    fireEvent.click(remove);
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+  });
+});

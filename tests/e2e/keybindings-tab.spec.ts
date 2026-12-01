@@ -3,6 +3,7 @@ import { test, expect } from './fixtures/electron-app';
 import { KEYBINDINGS_TAB, openSettingsTab } from './helpers/settings';
 import { COMMAND_LIST, COMMAND_SEARCH } from './helpers/palette';
 import { dispatchModKey } from './helpers/hotkeys';
+import { USER_KEYBINDINGS_FILE, readUserSettingsFile } from './helpers/user-settings-file';
 
 const KEYBINDINGS_TOTAL =
   /(共\s*\d+\s*个命令[,，]\d+\s*个已绑定|\d+\s*commands, \d+ bound|명령어\s*\d+개, \d+개 바인딩됨)/;
@@ -55,6 +56,33 @@ test('搜索过滤命令(只显匹配项)', async ({ window }) => {
 
   await search.fill('');
   await expect(window.locator('main li')).toHaveCount(initial);
+});
+
+// VSCode splitKeybindingWords:空格与 `+` 同为段分隔(BDD: src/__tests__/keybindings-tab-content/)。
+test('空格分隔的按键搜索(cmd b / ctrl b)与 cmd+b 同样按快捷键过滤', async ({ window }) => {
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const explorerRow = window.locator('[data-keybinding-row="explorer.toggleSidebar"]');
+  await expect(explorerRow).toBeVisible({ timeout: 10_000 });
+  const search = window.getByRole('textbox', { name: SEARCH_COMMANDS });
+  await search.fill(process.platform === 'darwin' ? 'cmd b' : 'ctrl b');
+  await expect(explorerRow).toBeVisible();
+  await expect(window.locator('[data-keybinding-row="settings.toggle"]')).toHaveCount(0);
+});
+
+// VSCode updateKeybinding:录到的组合与当前生效键相同不写(不标「已修改」、不写 user-keybindings.json)。
+test('录入与当前生效键相同的组合并保存 → 不写覆盖,重置按钮仍不可用', async ({ window, userDataDir }) => {
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const settingsRow = window.locator('[data-keybinding-row="settings.toggle"]');
+  await expect(settingsRow).toBeVisible({ timeout: 10_000 });
+  await settingsRow.locator('[data-keybinding-edit]').click();
+  const area = window.getByTestId('keybinding-capture-area');
+  await expect(area).toBeFocused();
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Comma' : 'Control+Comma');
+  await window.keyboard.press('Enter');
+  await expect(window.getByRole('dialog')).toHaveCount(0);
+  await expect(settingsRow.locator(RESET_DEFAULT_ARIA)).toBeDisabled();
+  await window.waitForTimeout(500);
+  expect(readUserSettingsFile(userDataDir, USER_KEYBINDINGS_FILE)?.['settings.toggle']).toBeUndefined();
 });
 
 // 保留键归属命令(src/__tests__/reserved-command-hotkeys):转到文件… 显示 ⌘P(Ctrl+P),标「保留键，不可更改」,编辑按钮禁用。

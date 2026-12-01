@@ -127,6 +127,117 @@ describe('快捷键「恢复默认」→ 焦点到同行编辑按钮', () => {
   });
 });
 
+// VSCode keybindingsEditor.removeKeybinding / defineKeybinding 改完后 this.focus():有当前条目选中它,否则聚焦搜索框。
+describe('快捷键删除 / 更改后 → 焦点到同行编辑按钮,行被过滤掉时回搜索框', () => {
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+  const press = (init: KeyboardEventInit) =>
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    });
+  function setup(query?: string) {
+    coApp.commands.register({ id: 'a', title: 'Alpha', hotkey: 'mod+a', fn: vi.fn() });
+    coApp.commands.register({ id: 'b', title: 'Beta', hotkey: 'mod+b', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    const search = container.querySelector('input') as HTMLInputElement;
+    if (query !== undefined) fireEvent.change(search, { target: { value: query } });
+    const editB = () => container.querySelector<HTMLButtonElement>('[data-keybinding-edit="b"]');
+    return { container, search, editB };
+  }
+  async function contextMenuSelect(container: HTMLElement, label: string) {
+    const row = container.querySelector<HTMLElement>('[data-keybinding-row="b"]')!;
+    row.focus();
+    fireEvent.contextMenu(row);
+    const item = Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).find((el) =>
+      el.textContent?.includes(label),
+    )!;
+    fireEvent.click(item);
+    await settle();
+    await settle();
+  }
+
+  it('按快捷键过滤时右键「删除快捷键」→ 行消失,焦点回搜索框', async () => {
+    const { container, search, editB } = setup('ctrl+b');
+    await contextMenuSelect(container, '删除快捷键');
+    expect(useKeybindingsStore.getState().overrides).toEqual({ b: '' });
+    expect(editB()).toBeNull();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('未过滤时右键「删除快捷键」→ 焦点到同行编辑按钮', async () => {
+    const { container, editB } = setup();
+    await contextMenuSelect(container, '删除快捷键');
+    expect(document.activeElement).toBe(editB());
+  });
+
+  it('按快捷键过滤时编辑按钮录新组合 Enter 保存 → 行消失,焦点回搜索框', () => {
+    const { search, editB } = setup('ctrl+b');
+    editB()!.focus();
+    fireEvent.click(editB()!);
+    press({ key: '9', ctrlKey: true, altKey: true });
+    press({ key: 'Enter' });
+    expect(useKeybindingsStore.getState().overrides).toEqual({ b: 'mod+alt+9' });
+    expect(editB()).toBeNull();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('按快捷键过滤时弹窗 Backspace 解绑后点「保存」→ 焦点回搜索框', () => {
+    const { search, editB } = setup('ctrl+b');
+    editB()!.focus();
+    fireEvent.click(editB()!);
+    press({ key: 'Backspace' });
+    const save = Array.from(document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button')).find(
+      (b) => b.textContent === '保存',
+    )!;
+    fireEvent.click(save);
+    expect(useKeybindingsStore.getState().overrides).toEqual({ b: '' });
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('按快捷键过滤时右键「更改快捷键…」录新组合保存 → 焦点回搜索框', async () => {
+    const { container, search } = setup('ctrl+b');
+    await contextMenuSelect(container, '更改快捷键');
+    expect(document.querySelector('.wm-modal-content')).not.toBeNull();
+    press({ key: '9', ctrlKey: true, altKey: true });
+    press({ key: 'Enter' });
+    expect(useKeybindingsStore.getState().overrides).toEqual({ b: 'mod+alt+9' });
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('按旧键过滤时弹窗「恢复默认」→ 行消失,焦点回搜索框', () => {
+    useKeybindingsStore.setState({ overrides: { b: 'mod+x' } });
+    const { search, editB } = setup('ctrl+x');
+    editB()!.focus();
+    fireEvent.click(editB()!);
+    const reset = Array.from(document.querySelectorAll<HTMLButtonElement>('.wm-modal-content button')).find(
+      (b) => b.textContent === '恢复默认',
+    )!;
+    fireEvent.click(reset);
+    expect(useKeybindingsStore.getState().overrides).toEqual({});
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('弹窗里点冲突项(按该键过滤列表)→ 被编辑的行已不在结果里,焦点回搜索框', () => {
+    const { search, editB } = setup();
+    editB()!.focus();
+    fireEvent.click(editB()!);
+    press({ key: 'a', ctrlKey: true });
+    const conflict = document.querySelector<HTMLButtonElement>('[data-keybinding-conflicts] button')!;
+    fireEvent.click(conflict);
+    expect(search.value).toBe('ctrl+a');
+    expect(editB()).toBeNull();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('未过滤时录新组合保存 → 焦点到同行编辑按钮', () => {
+    const { editB } = setup();
+    editB()!.focus();
+    fireEvent.click(editB()!);
+    press({ key: '9', ctrlKey: true, altKey: true });
+    press({ key: 'Enter' });
+    expect(document.activeElement).toBe(editB());
+  });
+});
+
 function plugin(id: string): PluginListItem {
   return { id, manifest: { id, name: `Name ${id}`, version: '1.0.0' } as never, status: 'disabled' } as PluginListItem;
 }

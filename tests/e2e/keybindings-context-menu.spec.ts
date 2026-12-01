@@ -65,6 +65,40 @@ test('行内编辑按钮聚焦时 Shift+F10 → 该行菜单;Esc → 焦点回�
   await expect(edit).toBeFocused();
 });
 
+// VSCode keybindingsEditor 改完 this.focus():有当前条目选中它,否则聚焦搜索框(BDD: src/__tests__/settings-focus-after-action/)。
+const SEARCH_COMMANDS = /^(搜索命令名|Search commands|명령어)/;
+const MAC = process.platform === 'darwin';
+
+test('按快捷键过滤时右键「删除快捷键」→ 行被滤掉,焦点回搜索框(不掉 body)', async ({ window }) => {
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const search = window.getByRole('textbox', { name: SEARCH_COMMANDS });
+  await search.fill(MAC ? 'cmd+b' : 'ctrl+b');
+  const explorerRow = row(window, 'explorer.toggleSidebar');
+  await expect(explorerRow).toBeVisible({ timeout: 10_000 });
+  await explorerRow.locator('span').first().click({ button: 'right' });
+  await window.getByRole('menu').getByRole('menuitem', { name: REMOVE }).click();
+  await expect(explorerRow).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
+test('按快捷键过滤时右键「更改快捷键…」录新组合 Enter 保存 → 行被滤掉,焦点回搜索框', async ({ window }) => {
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const search = window.getByRole('textbox', { name: SEARCH_COMMANDS });
+  await search.fill(MAC ? 'cmd+,' : 'ctrl+,');
+  const settingsRow = row(window, 'settings.toggle');
+  await expect(settingsRow).toBeVisible({ timeout: 10_000 });
+  await settingsRow.locator('span').first().click({ button: 'right' });
+  await window.getByRole('menu').getByRole('menuitem', { name: CHANGE }).click();
+  const area = window.getByTestId('keybinding-capture-area');
+  await expect(area).toBeFocused();
+  await window.keyboard.press(MAC ? 'Alt+Meta+9' : 'Control+Alt+9');
+  await expect(area).toContainText('9');
+  await window.keyboard.press('Enter');
+  await expect(window.getByRole('dialog')).toHaveCount(0);
+  await expect(settingsRow).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
 test('右键行后 Esc:焦点回到该行,行上画出键盘焦点环(focus-ring 轮廓)', async ({ window }) => {
   await openSettingsTab(window, KEYBINDINGS_TAB);
   const settingsRow = row(window, 'settings.toggle');

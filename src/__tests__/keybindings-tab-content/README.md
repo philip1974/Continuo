@@ -53,7 +53,10 @@
   末段是非空主键 → 按快捷键语义比对,不再做子串匹配(`cmd+s` 不再因是 `cmd+shift+e` 的前缀而误中 ⇧⌘E)
 - 主键精确相等(别名 / 上档符号同运行时归一);普通查询要求查询的修饰键都在绑定里(`cmd+s` 命中 ⌘S 与 ⇧⌘S),
   引号查询 `"cmd+s"` 要求修饰键集合完全相同(只命中 ⌘S)
-- 其余查询(含未写完的 `cmd+`)照旧文本搜索
+- 空格与 `+` 同为段分隔(VSCode splitKeybindingWords 先按空格切词再按 `+` 拆):`cmd s` ≡ `cmd+s`、`cmd shift s` /
+  `cmd shift+s` ≡ `cmd+shift+s`、`"cmd s"` 精确;非 mac `ctrl s`。只用空格分隔的查询同时按文本匹配(VSCode 按键与命令名匹配是
+  「或」):首词不是修饰键名的(`toggle side`)只按文本,`alt click` 照样命中名字里有这两个词的命令
+- 其余查询(含未写完的 `cmd+`、单个词 `cmd`)照旧文本搜索
 
 ### 搜索框 Esc(对齐 VSCode)
 
@@ -74,8 +77,13 @@
 ### 编辑
 
 - 点编辑按钮 → 设 editing,Modal 弹出
-- onSave(combo) → store.setHotkey(cmd.id, combo)
+- onSave(combo) → store.setHotkey(cmd.id, combo),但(`hotkeyEditOf`):
+  - combo 与当前生效键相同(运行时语义,含都未绑定)→ 不写,不标「已修改」(VSCode updateKeybinding `currentKey !== key` 才编辑)
+  - 已有用户覆盖且 combo 等于默认键(唯一默认键;无默认键时为解绑)→ 删覆盖 = 恢复默认(同设置页「改回默认值即重置」)。
+    刻意差异:多默认键命令(主键 + 附加键)录回主键仍写覆盖 —— 恢复默认会连附加键一起恢复,两者不等价
+- 右键「删除快捷键」= 以空串走同一判定(无默认键且已加覆盖 → 删覆盖)
 - onResetToDefault → store.reset(cmd.id)
+- 删除 / 保存 / 弹窗「恢复默认」/ 弹窗冲突项(按该键过滤)之后焦点:见 `settings-focus-after-action`(同行编辑按钮,行被过滤掉时回搜索框)
 
 ### hotkey 渲染
 
