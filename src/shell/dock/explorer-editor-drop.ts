@@ -122,7 +122,7 @@ export async function openDroppedFiles(
 }
 
 /** 活动编辑器组还给 groupId(store 与 dock 活动面板一起;不移动 DOM 焦点)。 */
-function restoreActiveEditorGroup(groupId: string): void {
+export function restoreActiveEditorGroup(groupId: string): void {
   const store = useEditorStore.getState();
   if (store.activeGroupId === groupId) return;
   const panel = getDockApi()?.getPanel(groupId);
@@ -157,12 +157,12 @@ function sideTarget(): { readonly groupId: string; readonly direction?: 'right' 
 /**
  * 「在侧边打开」的目标编辑器组 id(Quick Open ⌘Enter / 搜索结果 ⌃Enter 等自行打开的入口;规则同 openFilesToSide):右边没有
  * 编辑器组就先向右拆出新组。调用方把它作为 OpenFileOptions.groupId 打开(该组随之成为活动组)。dock 未就绪 / 没有源组 →
- * undefined(按普通方式在活动组打开)。
+ * undefined(按普通方式在活动组打开)。focus=false:拆出的新组不获焦(调用方打开后自行把活动组还回去,见 restoreActiveEditorGroup)。
  */
-export function takeSideEditorGroup(): string | undefined {
+export function takeSideEditorGroup(focus = true): string | undefined {
   const side = sideTarget();
   if (side === undefined || side.direction === undefined) return side?.groupId;
-  return splitEditor(side.direction, { groupId: side.groupId, tabId: null })
+  return splitEditor(side.direction, focus ? { groupId: side.groupId, tabId: null } : { groupId: side.groupId, tabId: null, focus: false })
     ? useEditorStore.getState().activeGroupId
     : side.groupId;
 }

@@ -300,6 +300,11 @@ const REGEX_SPECIALS = /[\\^$.*+?()[\]{}|/-]/g;
 /** 查询字面量要转义的字符(VSCode strings.escapeRegExpCharacters):`u` 模式下 `\-` 等多余转义是语法错误,不能多转。 */
 const LITERAL_SPECIALS = /[\\{}*+?|^$.[\]()]/g;
 
+/** 字面文本 → 匹配它本身的正则源(VSCode strings.escapeRegExpCharacters;同 searchRegExpSource 的字面量转义)。 */
+export function escapeSearchLiteral(text: string): string {
+  return text.replace(LITERAL_SPECIALS, '\\$&');
+}
+
 /**
  * 正则 flags:全局逐个命中 + `u`(VSCode strings.createRegExp 的 unicode,`\p{…}` / 码点语义,与编辑器查找框 `gmu` 同);
  * 不区分大小写加 i。`^` / `$` 按行:逐行匹配,整篇预检另加 `m`(matchSearchText)。
@@ -313,7 +318,7 @@ export function searchRegExpFlags(matchCase: boolean): string {
  * 非法正则由调用方 `new RegExp` 时抛出(renderer 先用 regexSyntaxError 拦下)。
  */
 export function searchRegExpSource(q: Pick<SearchQuery, 'pattern' | 'isRegex' | 'wholeWord'>): string {
-  let source = q.isRegex ? q.pattern : q.pattern.replace(LITERAL_SPECIALS, '\\$&');
+  let source = q.isRegex ? q.pattern : escapeSearchLiteral(q.pattern);
   if (q.wholeWord) {
     if (!/\B/.test(source.charAt(0))) source = `\\b${source}`;
     if (!/\B/.test(source.charAt(source.length - 1))) source = `${source}\\b`;
@@ -391,24 +396,72 @@ function splitGlobList(text: string): string[] {
   return parts;
 }
 
+/*---------------------------------------------------------------------------------------------
+ *  Ported from microsoft/vscode src/vs/workbench/services/search/common/queryBuilder.ts(parseSearchPaths 的
+ *  isSearchPath 判定与 `.ext` → `*.ext`;expandOneSearchPath 的绝对 / `../` 路径解析,改为锚定到唯一的工作区根)
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See https://github.com/microsoft/vscode/blob/main/LICENSE.txt
+ *--------------------------------------------------------------------------------------------*/
+/** 绝对路径(`/…`、`//…` UNC、`X:/…`;已统一成 `/`)。 */
+function isAbsoluteSearchPath(p: string): boolean {
+  return p.startsWith('/') || /^[a-z]:(?:\/|$)/i.test(p);
+}
+
+/** 解析 `.` / `..` 段、合并重复的 `/`(`/` 分隔;不越过开头的盘符 / 根)。 */
+function normalizeSearchPath(p: string): string {
+  const head = /^[a-z]:/i.exec(p)?.[0] ?? '';
+  const out: string[] = [];
+  for (const seg of p.slice(head.length).split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') out.pop();
+    else out.push(seg);
+  }
+  return `${head}/${out.join('/')}`;
+}
+
 /**
- * 「包含 / 排除的文件」输入 → 相对路径匹配器;空输入 → null(不过滤)。语义同 VSCode:`./` 开头相对工作区根,否则任意
- * 层级(前面补「任意多级目录」);匹配到目录时其下所有文件都算(后面补「目录下任意路径」)。分隔符统一 `/`,大小写不敏感。
+ * 搜索路径(VSCode queryBuilder.parseSearchPaths 的 isSearchPath:绝对路径,或 `.` / `..` / `./` / `../` 开头)→ 相对工作区根的
+ * 锚定模式;不在根下 → null(只搜工作区根,根外的路径什么也匹配不到)。不传 root 时(无工作区上下文)只认 `./` 开头。
  */
-export function compileGlobList(text: string): ((relPath: string) => boolean) | null {
+function searchPathToRootPattern(g: string, root: string | undefined): string | null {
+  if (root === undefined) return g.startsWith('./') ? g.slice(2) : null;
+  const base = normalizeSearchPath(root.replace(/\\/g, '/'));
+  const resolved = normalizeSearchPath(isAbsoluteSearchPath(g) ? g : `${base}/${g}`);
+  // 与 glob 匹配同口径不区分大小写
+  const b = base.toLowerCase();
+  const r = resolved.toLowerCase();
+  if (r === b) return '';
+  const prefix = b.endsWith('/') ? b : `${b}/`;
+  return r.startsWith(prefix) ? resolved.slice(prefix.length) : null;
+}
+
+/**
+ * 「包含 / 排除的文件」输入 → 相对路径匹配器;空输入 → null(不过滤)。语义同 VSCode(queryBuilder.parseSearchPaths):
+ * 搜索路径(`./` / `../` 开头或绝对路径)按工作区根解析、锚定在根下(根外的不匹配任何文件);其余在任意层级匹配(前面补「任意多级
+ * 目录」),以 `.` 开头的段是扩展名简写(`.ts` ≡ `*.ts`);匹配到目录时其下所有文件都算(后面补「目录下任意路径」)。分隔符统一 `/`,
+ * 大小写不敏感。root:工作区根(解析绝对路径与 `../`;缺省时这类路径不匹配任何文件)。
+ */
+export function compileGlobList(text: string, root?: string): ((relPath: string) => boolean) | null {
   const sources: string[] = [];
+  let any = false;
   // 模式与路径两侧都按 NFC 比(VSCode macOS 上文件名读出即 normalizeNFC):磁盘上 NFD 的韩文 / 带重音名与键入的 NFC 模式对得上。
   for (const raw of splitGlobList(text.normalize('NFC'))) {
     let g = raw.trim().replace(/\\/g, '/');
     if (g === '') continue;
-    if (g.startsWith('./')) g = g.slice(2);
-    else if (g.startsWith('/')) g = g.slice(1);
-    else if (!g.startsWith('**/')) g = `**/${g}`;
+    any = true;
+    if (isAbsoluteSearchPath(g) || /^\.\.?(?:\/|$)/.test(g)) {
+      const anchored = searchPathToRootPattern(g, root?.normalize('NFC'));
+      if (anchored === null) continue; // 根外:不匹配
+      g = anchored;
+    } else if (!g.startsWith('**/')) {
+      g = `**/${g.startsWith('.') ? `*${g}` : g}`;
+    }
     g = g.replace(/\/+$/, '');
     if (g === '' || g === '**') return () => true;
     sources.push(globSource(g));
   }
-  if (sources.length === 0) return null;
+  if (!any) return null;
+  if (sources.length === 0) return () => false;
   const re = new RegExp(`^(?:${sources.join('|')})(?:/.*)?$`, 'i');
   return (relPath) => re.test(relPath.normalize('NFC'));
 }
@@ -421,10 +474,14 @@ export function isSearchExcludedFile(relPath: string): boolean {
   return relPath.endsWith('.code-search');
 }
 
-/** 包含 + 排除 → 文件过滤器(排除优先;都空 → null)。 */
-export function compileSearchPathFilter(include: string, exclude: string): ((relPath: string) => boolean) | null {
-  const inc = compileGlobList(include);
-  const exc = compileGlobList(exclude);
+/** 包含 + 排除 → 文件过滤器(排除优先;都空 → null)。root:工作区根(见 compileGlobList)。 */
+export function compileSearchPathFilter(
+  include: string,
+  exclude: string,
+  root?: string,
+): ((relPath: string) => boolean) | null {
+  const inc = compileGlobList(include, root);
+  const exc = compileGlobList(exclude, root);
   if (!inc && !exc) return null;
   return (relPath) => (inc === null || inc(relPath)) && (exc === null || !exc(relPath));
 }

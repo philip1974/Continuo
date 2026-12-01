@@ -103,9 +103,14 @@ describe('搜索结果', () => {
     matches: [{ line: 3, column: 2, length: 4, preview: 'abc', previewStart: 0, previewLength: 1 }],
   } as unknown as SearchFileResult;
 
-  it('单击匹配行 → 以预览方式;双击 / Enter → 常驻', async () => {
-    await openSearchMatch(file, 0, true);
-    expect(h.openFileInEditor).toHaveBeenLastCalledWith('/work/beta.ts', { line: 3, column: 2, length: 4 }, { preview: true });
+  it('单击 / Space → 以预览方式、焦点留在结果树;双击 / Enter → 常驻', async () => {
+    await openSearchMatch(file, 0, { preview: true, preserveFocus: true });
+    expect(h.openFileInEditor).toHaveBeenLastCalledWith(
+      '/work/beta.ts',
+      { line: 3, column: 2, length: 4 },
+      { preview: true },
+      { preserveFocus: true },
+    );
     await openSearchMatch(file, 0);
     expect(h.openFileInEditor).toHaveBeenLastCalledWith('/work/beta.ts', { line: 3, column: 2, length: 4 }, { preview: false });
   });

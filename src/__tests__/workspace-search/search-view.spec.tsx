@@ -9,6 +9,13 @@ const h = vi.hoisted(() => ({
   cancel: vi.fn(async (_id: string) => ({ ok: true })),
   listener: null as ((e: unknown) => void) | null,
   openFile: vi.fn(async (_p: string, _o?: unknown) => ({ ok: true, lineApplied: true })),
+  takeSide: vi.fn((_focus?: boolean): string | undefined => 'side-group'),
+  restoreGroup: vi.fn((_groupId: string) => {}),
+}));
+vi.mock('@/shell/dock/explorer-editor-drop', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/shell/dock/explorer-editor-drop')>()),
+  takeSideEditorGroup: h.takeSide,
+  restoreActiveEditorGroup: h.restoreGroup,
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: {
@@ -43,6 +50,7 @@ import { SearchPanel } from '@/panels/Search/SearchPanel';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import {
   __resetSearchForTest,
+  dismissSearchResult,
   focusNextSearchResult,
   SEARCH_DEBOUNCE_MS,
   SEARCH_STALE_RETRY_MAX,
@@ -86,7 +94,8 @@ const match = (line: number, column: number, preview: string, start: number, len
 });
 const files: SearchFileResult[] = [
   { path: '/w/src/a.ts', relPath: 'src/a.ts', matches: [match(1, 7, 'const foo = 1', 6, 3), match(4, 1, 'foo()', 0, 3)] },
-  { path: '/w/b.md', relPath: 'b.md', matches: [match(2, 3, '# foo', 2, 3)] },
+  // 同一目录、已按结果次序(compareSearchPaths)排列
+  { path: '/w/src/b.md', relPath: 'src/b.md', matches: [match(2, 3, '# foo', 2, 3)] },
 ];
 
 describe('去抖与取消', () => {
@@ -437,10 +446,53 @@ describe('结果树与计数', () => {
     await act(async () => {
       fireEvent.click(items[4]!);
     });
-    // 单击以预览方式打开(BDD: src/__tests__/editor-preview-tab/)
-    expect(h.openFile).toHaveBeenCalledWith('/w/b.md', { line: 2, column: 3, length: 3 }, { preview: true });
+    // 单击以预览方式打开、焦点留在结果树(VSCode ResourceNavigator.onPointer preserveFocus;BDD: src/__tests__/editor-preview-tab/)
+    expect(h.openFile).toHaveBeenCalledWith('/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true }, { preserveFocus: true });
     fireEvent.click(items[0]!);
     expect(screen.getAllByRole('treeitem')).toHaveLength(3);
+  });
+
+  it('打开方式同 VSCode:单击 / Space 预览且焦点留在结果树,双击 / Enter 常驻并聚焦编辑器;⌘ / ⌃ / ⌥ 单击打开到侧边', async () => {
+    withResults();
+    const tree = screen.getByRole('tree');
+    const items = () => screen.getAllByRole('treeitem');
+    const at = { line: 1, column: 7, length: 3 };
+    // 双击:第一下预览(保留焦点),第二下(detail 2)常驻并聚焦
+    await act(async () => {
+      fireEvent.click(items()[1]!, { detail: 1 });
+      fireEvent.click(items()[1]!, { detail: 2 });
+    });
+    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: false });
+    // Space(VSCode list.toggleExpand → selectElement(retainCurrentFocus)):预览、焦点留在结果树
+    fireEvent.keyDown(queryBox(), { key: 'ArrowDown', ...MOD }); // 活动行仍是刚点的匹配行
+    await act(async () => {
+      fireEvent.keyDown(tree, { key: ' ' });
+    });
+    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true }, { preserveFocus: true });
+    // 文件行上 Space 仍是切换折叠
+    fireEvent.keyDown(tree, { key: 'ArrowUp' });
+    fireEvent.keyDown(tree, { key: ' ' });
+    expect(items()).toHaveLength(3);
+    fireEvent.keyDown(tree, { key: ' ' });
+    // ⌘ / ⌃ / ⌥ 单击(VSCode sideBySide):侧边组、预览、不夺焦点,活动编辑器组还原
+    for (const mod of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }]) {
+      h.takeSide.mockClear();
+      h.restoreGroup.mockClear();
+      await act(async () => {
+        fireEvent.click(items()[1]!, { detail: 1, ...mod });
+      });
+      expect(h.takeSide).toHaveBeenCalledWith(false);
+      expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true, groupId: 'side-group' }, { preserveFocus: true });
+      expect(h.restoreGroup).toHaveBeenCalledTimes(1);
+    }
+    // ⌘ 双击:侧边常驻并聚焦(活动组跟随到侧边组)
+    h.restoreGroup.mockClear();
+    await act(async () => {
+      fireEvent.click(items()[1]!, { detail: 2, metaKey: true });
+    });
+    expect(h.takeSide).toHaveBeenLastCalledWith(true);
+    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: false, groupId: 'side-group' });
+    expect(h.restoreGroup).not.toHaveBeenCalled();
   });
 
   it('F4(下一个结果):依次以预览方式打开各匹配(VSCode pinned=false),到末尾回到第一个', async () => {
@@ -448,14 +500,14 @@ describe('结果树与计数', () => {
     for (const expected of [
       ['/w/src/a.ts', { line: 1, column: 7, length: 3 }, { preview: true }],
       ['/w/src/a.ts', { line: 4, column: 1, length: 3 }, { preview: true }],
-      ['/w/b.md', { line: 2, column: 3, length: 3 }, { preview: true }],
+      ['/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true }],
       ['/w/src/a.ts', { line: 1, column: 7, length: 3 }, { preview: true }],
     ]) {
       await act(async () => focusNextSearchResult(1));
       expect(h.openFile).toHaveBeenLastCalledWith(...expected);
     }
     await act(async () => focusNextSearchResult(-1));
-    expect(h.openFile).toHaveBeenLastCalledWith('/w/b.md', { line: 2, column: 3, length: 3 }, { preview: true });
+    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true });
   });
 
   it('请求聚焦(⇧⌘F):焦点进查询框并全选;带入的选区文本替换查询', () => {
@@ -466,5 +518,47 @@ describe('结果树与计数', () => {
     expect((queryBox() as HTMLInputElement).value).toBe('picked');
     flush();
     expect(lastStart().query.pattern).toBe('picked');
+  });
+
+  // VSCode SearchView.updateTextFromSelection:正则模式下 escapeRegExpCharacters,带入的选区仍按字面匹配
+  it('正则模式下带入的选区按字面转义(字面模式原样)', () => {
+    render(<SearchPanel />);
+    act(() => useSearchStore.getState().requestFocus('a.b(c)*[d]{e}|^$\\+?-/'));
+    expect((queryBox() as HTMLInputElement).value).toBe('a.b(c)*[d]{e}|^$\\+?-/');
+    act(() => useSearchStore.getState().toggleOption('isRegex'));
+    act(() => useSearchStore.getState().requestFocus('a.b(c)*[d]{e}|^$\\+?-/'));
+    expect((queryBox() as HTMLInputElement).value).toBe('a\\.b\\(c\\)\\*\\[d\\]\\{e\\}\\|\\^\\$\\\\\\+\\?-/');
+    flush();
+    expect(new RegExp(lastStart().query.pattern, 'u').test('xa.b(c)*[d]{e}|^$\\+?-/y')).toBe(true);
+  });
+
+  // VSCode:无结果提示只在搜索完成时给出(onSearchComplete);结果之后被全部移除只更新计数(updateSearchResultCount)
+  it('结果被全部移除后显示 0 计数,不误报「未找到结果」及其入口', () => {
+    withResults();
+    for (const f of useSearchStore.getState().files) act(() => dismissSearchResult(f.path));
+    expect(screen.queryAllByRole('treeitem')).toHaveLength(0);
+    expect(screen.getByRole('status').textContent).toBe('0 个文件中有 0 个结果');
+    expect(screen.queryByRole('button', { name: '打开设置' })).toBeNull();
+    // 取消时已有结果、之后全部移除:同样只是计数 + 已取消
+    type('bar');
+    flush();
+    const { id } = lastStart();
+    emit({ searchId: id, kind: 'files', files });
+    act(() => useSearchStore.getState().cancelSearch());
+    for (const f of useSearchStore.getState().files) act(() => dismissSearchResult(f.path));
+    expect(screen.getByRole('status').textContent).toContain('0 个文件中有 0 个结果');
+    expect(screen.queryByRole('button', { name: '重新搜索' })).toBeNull();
+  });
+
+  // VSCode 结果树按 comparePaths 排序:后到的批次、内存结果都落在各自位置,不按到达先后堆在末尾
+  it('结果按相对路径排序:后到的批次插入到正确位置', () => {
+    render(<SearchPanel />);
+    type('foo');
+    flush();
+    const { id } = lastStart();
+    const one = (rel: string): SearchFileResult => ({ path: `/w/${rel}`, relPath: rel, matches: [match(1, 1, 'foo', 0, 3)] });
+    emit({ searchId: id, kind: 'files', files: [one('b/x.ts'), one('z.ts')] });
+    emit({ searchId: id, kind: 'files', files: [one('a/x.ts'), one('b/a.ts'), one('A.ts')] });
+    expect(useSearchStore.getState().files.map((f) => f.relPath)).toEqual(['A.ts', 'z.ts', 'a/x.ts', 'b/a.ts', 'b/x.ts']);
   });
 });

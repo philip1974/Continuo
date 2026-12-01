@@ -4,6 +4,7 @@
 // 只读 editor.store 的 state,不改它。BDD: src/__tests__/workspace-search/(search-open-editors.spec.ts)
 
 import { containmentFold, isSameOrInsidePath, stripRootPrefix } from '@/lib/path-cross';
+import { compareSearchPaths } from '../../../electron/shared/compare-file-names';
 import { LIST_DIR_DEFAULT_EXCLUDE, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 import { isImagePreviewPath } from '../../../electron/shared/image-preview';
 import { collectSearchEditorLines } from '../../../electron/shared/search-editor-lines';
@@ -55,7 +56,7 @@ export function searchOpenEditors(
   regex: RegExp,
 ): OpenEditorSearch {
   const fold = containmentFold();
-  const filter = compileSearchPathFilter(query.include, query.exclude);
+  const filter = compileSearchPathFilter(query.include, query.exclude, root);
   const excluded = query.disregardExcludeSettings === true ? DEFAULT_EXCLUDED_SEGMENTS : EXCLUDED_SEGMENTS;
   const files: SearchFileResult[] = [];
   const searched = new Set<string>();
@@ -88,6 +89,31 @@ export function searchOpenEditors(
     if (found.more && total >= SEARCH_MAX_RESULTS) limitHit = true;
   }
   return { files, resultCount: total, limitHit, searched };
+}
+
+/** 结果文件次序(VSCode search.sortOrder: default,同 main 引擎与搜索编辑器):按相对路径 compareSearchPaths。 */
+export function compareSearchFiles(a: SearchFileResult, b: SearchFileResult): number {
+  return compareSearchPaths(a.relPath, b.relPath);
+}
+
+/**
+ * 把一批结果按 compareSearchFiles 并入已排好序的列表(VSCode 结果树按比较器排序:内存结果与磁盘结果、先到与后到的批次都
+ * 落在各自的位置上,不按到达先后堆在末尾)。批次先自行排序(main 的排序与本进程的区域设置可能不同),再线性归并。
+ */
+export function mergeSortedSearchFiles(
+  sorted: readonly SearchFileResult[],
+  batch: readonly SearchFileResult[],
+): SearchFileResult[] {
+  const incoming = [...batch].sort(compareSearchFiles);
+  const out: SearchFileResult[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < sorted.length && j < incoming.length) {
+    out.push(compareSearchFiles(incoming[j]!, sorted[i]!) < 0 ? incoming[j++]! : sorted[i++]!);
+  }
+  while (i < sorted.length) out.push(sorted[i++]!);
+  while (j < incoming.length) out.push(incoming[j++]!);
+  return out;
 }
 
 /**

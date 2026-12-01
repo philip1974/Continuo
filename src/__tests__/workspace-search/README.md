@@ -8,7 +8,9 @@
 1. **入口**(`search-command.spec.ts`):命令 `workbench.action.findInFiles`「在文件中查找」(三语),默认键 `mod+shift+f`
    (mac ⇧⌘F,Windows / Linux Ctrl+Shift+F,同 VSCode),不与其它命令默认键冲突;出现在命令面板。执行 = 打开(或激活已有的)
    单例 dock 面板 `search`(落点见 1a),并把焦点交给查询框、全选已有内容。焦点在编辑器且有**单行**非空选区 → 选区文本带入查询框(VSCode `search.seedWithNearestWord` 关闭时
-   的默认:只带选区);多行选区 / 无选区 → 保留上次查询。面板也出现在 dock「⋯」菜单里(注册的面板类型)。
+   的默认:只带选区);多行选区 / 无选区 → 保留上次查询。「使用正则表达式」开着时带入的选区按字面转义(VSCode
+   `SearchView.updateTextFromSelection` → `escapeRegExpCharacters`,与字面量查询同一字符集),仍只匹配选中的那段文字;
+   新建搜索编辑器的入口不转义(VSCode 同)。面板也出现在 dock「⋯」菜单里(注册的面板类型)。
 1a. **面板落点**(`search-panel-placement.spec.ts`;VSCode:搜索是侧栏视图,`openView` 打开在它所在的视图容器 —— 默认侧栏,
    用户拖到别处后在那里;编辑器永远不进侧栏):
    - **新建**(没有 search 面板)→ 主窗 dock 网格**最左侧的独立组**(全高,相当于 VSCode 侧栏位置;多个编辑器组 / 其它组时
@@ -34,17 +36,24 @@
    正则模式下非法正则 → 不发起搜索,查询框 `aria-invalid`、提示「正则表达式无效」(`regexSyntaxError`,错误信息作 title)。
    查询长度截到 `MAX_SEARCH_QUERY_LEN`(`clampSearchQuery`)。
 3. **包含 / 排除的文件**(`search-query.spec.ts`):「切换搜索详细信息」按钮(`aria-expanded`)展开两个 glob 输入,逗号分隔;
-   语义同 VSCode:`./` 开头相对工作区根,否则在任意层级匹配(`src` ≡ `**/src` 与 `**/src/**`,`*.ts` ≡ `**/*.ts`);
-   支持 `*` `**` `?` `{a,b}` `[...]`;路径分隔符统一按 `/`、大小写不敏感。包含为空 = 全部;排除优先于包含。
+   语义同 VSCode(`queryBuilder.parseSearchPaths`):搜索路径 —— `./` / `../` 开头或绝对路径 —— 按工作区根解析、锚定在根下
+   (`./src`、`/abs/to/workspace/src`、`../<根目录名>/src` 等价;根外的路径不匹配任何文件:VSCode 会改搜那个目录,本视图只搜工作区根,
+   故包含根外路径 → 无结果,排除根外路径 → 不起作用);其余在任意层级匹配(`src` ≡ `**/src` 与 `**/src/**`,`*.ts` ≡ `**/*.ts`),
+   以 `.` 开头的是扩展名简写(`.ts` ≡ `*.ts`);支持 `*` `**` `?` `{a,b}` `[...]`;路径分隔符统一按 `/`、大小写不敏感。包含为空 =
+   全部;排除优先于包含。刻意差异:工作区内的绝对路径用作**排除**时同样生效(VSCode 只在它等于工作区根时生效,源码 TODO);`~` 不展开。
 4. **main 端搜索**(`search-engine.spec.ts` / `search-ipc.spec.ts`):
    - 范围:只搜**发送窗口**的工作区根(main 按发送方窗口的登记取根)。renderer 带上它当前的根,只用于比对:未登记 / 与登记
      根不符(换根时搜索早于 `window:notify-root` 到达,或从「未打开文件夹」首次打开)→ `SEARCH_START_STALE`,不搜 —— 否则会搜
      上一个文件夹,或一直报「工作区根目录错误」。renderer 收到 STALE 隔 `SEARCH_STALE_RETRY_MS` 用同一 searchId 重发(至多
      `SEARCH_STALE_RETRY_MAX` 次,用尽 → 工作区根目录错误),期间状态「正在搜索…」(与 git:status 的 STALE 同一约定)。
-   - 文件枚举复用 fs:list-dir 的 walker(不跟随符号链接、深度上限 `LIST_DIR_MAX_DEPTH`),排除表与 Quick Open 同一来源
+   - 文件枚举复用 fs:list-dir 的 walker(深度上限 `LIST_DIR_MAX_DEPTH`;**跟随符号链接** —— VSCode `search.followSymlinks`
+     默认开、ripgrep `--follow`:链接到的文件与目录照常搜,含指向工作区外的;结果路径是链接路径,不是真实路径;循环检测同 ripgrep
+     (walkdir `check_loop`):链接目标(realpath)已在遍历栈上 → 不下钻,互相指向的链接各走一圈后停住;刻意差异:目标是当前目录的真实
+     祖先(如指向 `/`)也直接不下钻(walkdir 会先把该祖先整棵走一遍),防一个链接把整个磁盘扫进来;悬空链接跳过。资源管理器 / Quick Open
+     的扫描不受影响),排除表与 Quick Open 同一来源
      (`SEARCH_DEFAULT_EXCLUDE` = VSCode `files.exclude` + `search.exclude` 默认:`.git` / `.svn` / `.hg` / `CVS` / `.DS_Store` /
      `Thumbs.db` / `node_modules` / `bower_components`;`dist` / `out` / `build` 等构建目录**不**硬排除,被跟踪的照常搜,生成物靠
-     `.gitignore`);符号链接、非普通文件(FIFO / 设备)、> 64 MiB(`SEARCH_MAX_FILE_BYTES` = 编辑器能打开的上限,按磁盘字节;VSCode /
+     `.gitignore`);非普通文件(FIFO / 设备)、> 64 MiB(`SEARCH_MAX_FILE_BYTES` = 编辑器能打开的上限,按磁盘字节;VSCode /
      ripgrep 无上限)、含 NUL 的文件(二进制)跳过。> 1 MiB(`SEARCH_WHOLE_READ_BYTES`)的文件按块流式读、只匹配完整行(半行并入
      下一块,行号接着数,命中数到每文件上限即停读),内存不随文件大小增长;编码 / 二进制判定同整读(开头 8 KiB 判二进制,后部出现 NUL
      或非法编码 → 整文件跳过)。编码(`search-bom-encoding.spec.ts`;
@@ -61,7 +70,11 @@
      base64,截后仍超 `SEARCH_PREVIEW_BEFORE_MAX`)按码点硬截到末 26 个字符;前文 + 命中 + 后文总长封顶 `SEARCH_PREVIEW_MAX`;
      截点不拆代理对)。零长度命中跳过。每文件最多 `SEARCH_MAX_RESULTS_PER_FILE`(1000)条(文件标记 `truncated`),
      总计最多 `SEARCH_MAX_RESULTS`(20000,= VSCode `search.maxResults` 默认)条(`limitHit`,停止搜索)。
-   - 流式分批:命中文件攒批推送(`SEARCH_BATCH_MS` / 文件数),大工作区先出的结果先显示;结果顺序稳定(按枚举顺序)。
+   - 流式分批:命中文件攒批推送(`SEARCH_BATCH_MS` / 文件数),大工作区先出的结果先显示。
+   - **结果次序**(VSCode `search.sortOrder: default` → `searchCompare.ts` 的 `comparePaths`):按相对路径逐级比较,同一目录下文件
+     先于子目录,目录段按小写码元、末段按文件名比较器 —— 同一目录的结果相邻,与搜索编辑器(`compareSearchPaths`,同一实现)一致。
+     引擎按此次序读文件与推送;视图把每批(及已打开编辑器的内存结果、编辑后插回的文件)按同一比较器归并到各自位置,不按到达先后
+     堆在末尾(此前 walker 的「每层目录优先 + 文件名」重排把同名文件排在一起、同一目录的结果被打散)。
    - 执行在 worker 线程(VSCode 把 ripgrep 放在独立进程):用户正则的灾难性回溯不卡主进程;取消 = 终止 worker。
    - IPC:`search:start`(searchId + 查询)、`search:cancel`、推送 `search:event`(`files` / `done` / `error`,带 searchId)。
      同一 webContents 新查询取消旧查询;窗口关闭 / 重载 → 取消。入参 zod `.strict()` 限长(pattern / glob / searchId)。
@@ -74,13 +87,18 @@
      匹配行 `treeitem`(`aria-level=2`;预览文本用 UI 比例字体(VSCode `.linematch` 不设等宽字体),一行放不下时先截后文、
      再从左侧截前文(省略号在左),命中词在默认侧栏宽度下始终可见(e2e `search-preview-visible`);命中用 `<mark>` 高亮 —— 复用 Quick Open 的 `PICKER_MATCH_CLASS_NAME`,
      `--md-list-highlight`,强制颜色下改下划线)。虚拟化渲染,`aria-activedescendant` 只指向已挂载行。
-   - 键盘:查询框 ⌘↓(Windows / Linux Ctrl+↓,VSCode `search.action.focusNextInputBox`)进入结果树(详情展开时依次经过包含 / 排除框,见 5b;↓ 是翻历史);树内 ↑ / ↓ 移动、Home / End、PageDown / PageUp(先到可视区末 / 首行,再按可视行数翻页,不循环;VSCode `list.focusPageDown/Up`,共用 `src/lib/list-page-nav.ts`)、→ 展开 / 进入首个匹配、← 折叠 / 回到文件行、Enter / Space
-     打开当前匹配(文件行:切换折叠);F4 / ⇧F4(面板内)下一个 / 上一个结果并以预览方式打开(VSCode pinned=false,见 editor-preview-tab)。打开 = `editor.openFile(path, { line, column, length })`
+   - 键盘:查询框 ⌘↓(Windows / Linux Ctrl+↓,VSCode `search.action.focusNextInputBox`)进入结果树(详情展开时依次经过包含 / 排除框,见 5b;↓ 是翻历史);树内 ↑ / ↓ 移动、Home / End、PageDown / PageUp(先到可视区末 / 首行,再按可视行数翻页,不循环;VSCode `list.focusPageDown/Up`,共用 `src/lib/list-page-nav.ts`)、→ 展开 / 进入首个匹配、← 折叠 / 回到文件行、Enter
+     常驻打开当前匹配并聚焦编辑器(VSCode `list.select`)、Space 以预览方式打开、焦点留在结果树(`list.toggleExpand` →
+     `selectElement(retainCurrentFocus)`)(文件行:两者都切换折叠);F4 / ⇧F4(面板内)下一个 / 上一个结果并以预览方式打开(VSCode pinned=false,见 editor-preview-tab)。打开 = `editor.openFile(path, { line, column, length })`
      (公共 API,打开失败统一提示):选中匹配范围(列 / 长度为 UTF-16,与 worker 同一单位);Markdown 编辑 / 预览模式同样定位并选中
-     (见 `search-open-markdown`)。单击匹配行打开;单击文件行切换折叠。
+     (见 `search-open-markdown`)。鼠标(VSCode `ResourceNavigator`):单击匹配行以预览方式打开、定位并选中,**焦点留在结果树**
+     (`onPointer` 的 `preserveFocus`,可连续点 / 用方向键继续浏览);双击常驻并聚焦编辑器(`onMouseDblClick`);⌘ / ⌃ / ⌥ 单击
+     同样方式打开到侧边编辑器组(`sideBySide`;单击时活动编辑器组不变,同资源管理器 ⌥ 单击);单击文件行切换折叠。
    - 状态行(`role=status`,`aria-live=polite`):搜索中「正在搜索…」/「{files} 个文件中有 {results} 个结果」(三语单复数)/
      「未找到结果」/ 截断提示「结果过多,只显示了一部分。请缩小搜索范围」/ 文件数上限提示 / 「已跳过 N 个超过 64 MiB 的文件」
-     (三语单复数)/ 失败原因(本地化)。文件数上限与跳过大文件的提示在「未找到结果」时同样显示。
+     (三语单复数)/ 失败原因(本地化)。文件数上限与跳过大文件的提示在「未找到结果」时同样显示。「未找到结果」只在搜索**结束时**
+     就没有结果时显示;结果之后被全部移除(右键移除、编辑到无匹配、文件删除)只显示「0 个文件中有 0 个结果」,不出排除项提示与入口
+     (VSCode 无结果消息只在 `onSearchComplete` 给出,之后 `updateSearchResultCount` 只更新计数)。
      未打开文件夹 → 不发起搜索;搜索视图一直显示「尚未打开文件夹。」+「打开文件夹」按钮(VSCode `SearchView.showSearchWithoutFolderMessage`:
      空工作台下视图创建即显示,不等先搜一次;按钮执行打开文件夹命令,用词同资源管理器。VSCode 无文件夹时只搜已打开的文件,Continuo 不搜。
      BDD: `search-no-folder.spec.tsx`)。
@@ -105,14 +123,14 @@
 6. **已打开编辑器的内存内容**(`search-open-editors.spec.tsx`,`search-engine.spec.ts` 同口径一节;VSCode
    `searchService.getLocalResults`):工作区根下已打开的文本编辑器(图片标签除外)按编辑器 store 里的当前内容匹配 —— 含未保存
    修改、不受 `SEARCH_MAX_FILE_BYTES` 限制;与 worker 同一匹配实现 `matchSearchText`(逐行、UTF-16 列号、正则 / 大小写 /
-   全词、每文件上限),同样受工作区排除表与包含 / 排除 glob 约束。发起搜索时即显示(排在磁盘结果前),main 推来的同一文件
+   全词、每文件上限),同样受工作区排除表与包含 / 排除 glob 约束。发起搜索时即显示(按结果次序与磁盘结果归并,见 4),main 推来的同一文件
    (相对路径按平台大小写策略比较)结果丢弃 —— 未保存修改删掉的命中不显示。内存 + 磁盘合并后总数仍最多 `SEARCH_MAX_RESULTS`
    (超出截断并标记 `limitHit`)。main 报告的跳过大文件中已打开的不计入提示。只读编辑器 store,不改它。
 6a. **结果随编辑更新**(`search-live-update.spec.ts`;VSCode `FileMatch.bindModel` / `updateMatchesForModel` /
    `FolderMatch.onFileChange`;第八十四轮审计 B:此前编辑后结果停在旧行列,点击跳错行):当前结果里出现过的文件都绑定;其已打开
    tab 的内容变化(输入、外部重载)→ 防抖 `SEARCH_LIVE_UPDATE_MS`(250ms,VSCode RunOnceScheduler)后按**结果所属的查询**(查询框改了
    但还没搜不影响)在最新内容上重算该文件(同 `matchSearchText`,每文件 / 总数上限),计数随之更新,点击跳到新行列。编辑到 0 个匹配 →
-   从列表移除(活动行 / 折叠修正)但仍绑定,改回有匹配时按原顺序插回;活动匹配行序号越界 → 该文件最后一个匹配。tab 新打开不重算
+   从列表移除(活动行 / 折叠修正)但仍绑定,改回有匹配时按结果次序插回原位置;活动匹配行序号越界 → 该文件最后一个匹配。tab 新打开不重算
    (VSCode bindModel 只订阅);防抖中关闭 tab → 用关闭前的最后内容重算(VSCode `onModelWillDispose`),之后**不回读磁盘**(VSCode 同:
    关闭时丢弃了未保存修改,结果仍是丢弃前的内容,重新搜索即更新)。不在结果里的文件编辑后不加入(VSCode 只有已有 FileMatch 绑定 model)。
    用户「移除」的单个匹配重算后不复活(VSCode `_removedTextMatches`),整个文件移除后解除绑定。新搜索 / 清除结果 → 旧绑定失效。
@@ -141,7 +159,7 @@
    - 焦点(VSCode `SearchView.cancelSearch(focus = true)` → `searchWidget.focus()`;「重新搜索」/「在所有文件中重新搜索」
      `triggerQueryChange({ preserveFocus: false })` → `searchWidget.focus(false)`):取消(按钮或结果树上 Esc)后焦点回查询框并全选;
      点「重新搜索」/「在所有文件中重新搜索」后焦点回查询框。被点的按钮随状态卸载,焦点不掉到 body。
-   - 无结果(`done` 且 0 个结果):有包含 / 排除条件 → 主句写明条件(「在「x」中未找到结果(已排除「y」)」等三种)+
+   - 无结果(`done` 时 0 个结果;之后被全部移除的不算,见 5 状态行):有包含 / 排除条件 → 主句写明条件(「在「x」中未找到结果(已排除「y」)」等三种)+
      「在所有文件中重新搜索」(清空包含 / 排除后立即重搜);否则「使用排除设置与忽略文件」开着 → 追加「查看设置中配置的排除项
      并检查 gitignore 文件」+「打开设置」(照抄 VSCode `onOpenSettings` 的查询
      `@id:files.exclude,search.exclude,search.useParentIgnoreFiles,search.useGlobalIgnoreFiles,search.useIgnoreFiles` 打开设置,

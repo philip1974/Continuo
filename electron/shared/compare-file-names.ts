@@ -40,3 +40,29 @@ export function compareFileExtensions(a: string, b: string): number {
   if (extA.length !== extB.length) return extA.length < extB.length ? -1 : 1;
   return compareFileNames(a, b);
 }
+
+/*---------------------------------------------------------------------------------------------
+ *  Ported from microsoft/vscode src/vs/base/common/comparers.ts(comparePaths / comparePathComponents)
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See https://github.com/microsoft/vscode/blob/main/LICENSE.txt
+ *--------------------------------------------------------------------------------------------*/
+/**
+ * 搜索结果文件的次序(VSCode search.sortOrder: default → searchCompare.ts comparePaths):`/` 分隔的相对路径逐级比较,同一目录下
+ * 文件先于子目录;目录段按小写码元,末段按 compareFileNames。在文件中查找(main 引擎与视图)与搜索编辑器共用。
+ */
+export function compareSearchPaths(one: string, other: string): number {
+  const oneParts = one.split('/');
+  const otherParts = other.split('/');
+  const lastOne = oneParts.length - 1;
+  const lastOther = otherParts.length - 1;
+  for (let i = 0; ; i++) {
+    const endOne = lastOne === i;
+    const endOther = lastOther === i;
+    if (endOne && endOther) return compareFileNames(oneParts[i]!, otherParts[i]!);
+    if (endOne) return -1;
+    if (endOther) return 1;
+    const a = oneParts[i]!.toLowerCase();
+    const b = otherParts[i]!.toLowerCase();
+    if (a !== b) return a < b ? -1 : 1;
+  }
+}

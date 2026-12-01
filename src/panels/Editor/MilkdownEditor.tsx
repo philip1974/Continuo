@@ -706,7 +706,7 @@ function CrepeEditor({
           /* 未就绪 / 已拆除 */
         }
       },
-      reveal: (scroller, { line, column, length }) => {
+      reveal: (scroller, { line, column, length, focus = true }) => {
         if (disposed) return null;
         let view: EditorView;
         let range: { from: number; to: number } | null;
@@ -718,8 +718,8 @@ function CrepeEditor({
           return null; // 未就绪 / 已拆除
         }
         if (!range) return 'out-of-range';
-        selectAndRevealMarkdownRange(view, scroller, range.from, range.to);
-        focusEditorView(view);
+        selectAndRevealMarkdownRange(view, scroller, range.from, range.to, !focus);
+        if (focus) focusEditorView(view);
         return 'applied';
       },
     };

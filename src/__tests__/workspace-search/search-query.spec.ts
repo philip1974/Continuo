@@ -70,6 +70,35 @@ describe('包含 / 排除的文件', () => {
     expect(m('*.js, docs')('a.JS')).toBe(true);
     expect(m('.\\src\\a.ts')('src/a.ts')).toBe(true);
   });
+  // VSCode queryBuilder.parseSearchPaths:非搜索路径的段以 `.` 开头 → 前补 `*`(".js" → "*.js")
+  it('以 . 开头的段是扩展名简写:.ts ≡ *.ts(任意层级);./ 与 ../ 不算', () => {
+    expect(m('.ts')('a.ts')).toBe(true);
+    expect(m('.ts')('x/y/a.ts')).toBe(true);
+    expect(m('.ts')('a.tsx')).toBe(false);
+    expect(m('.test.ts, .md')('src/a.test.ts')).toBe(true);
+    expect(m('.test.ts, .md')('src/a.ts')).toBe(false);
+    expect(m('.gitignore')('pkg/.gitignore')).toBe(true);
+    expect(m('./src')('pkg/src/a.ts')).toBe(false);
+  });
+  // VSCode:绝对路径与 ../ 开头是搜索路径,按工作区解析;本项目只搜工作区根 → 根内的锚定在根下,根外的不匹配任何文件
+  it('绝对路径 / ../ 开头:按工作区根解析(根内锚定,根外不匹配);未给根时不匹配', () => {
+    const r = (glob: string, root = '/w/proj') => compileGlobList(glob, root)!;
+    expect(r('/w/proj/src')('src/a.ts')).toBe(true);
+    expect(r('/w/proj/src')('pkg/src/a.ts')).toBe(false);
+    expect(r('/w/proj/src/**/*.md')('src/x/a.md')).toBe(true);
+    expect(r('/W/Proj/src/')('src/a.ts')).toBe(true);
+    expect(r('/w/proj')('anything/a.ts')).toBe(true);
+    expect(r('../proj/src')('src/a.ts')).toBe(true);
+    expect(r('/w/other/src')('src/a.ts')).toBe(false);
+    expect(r('../other, *.md')('a.md')).toBe(true);
+    expect(r('../other, *.md')('a.ts')).toBe(false);
+    expect(r('C:\\repo\\src', 'C:\\repo')('src/a.ts')).toBe(true);
+    expect(r('c:/repo/src/a.ts', 'C:\\repo')('src/a.ts')).toBe(true);
+    expect(m('/w/proj/src')('src/a.ts')).toBe(false);
+    // 排除:根外的不排除任何文件
+    expect(compileSearchPathFilter('', '/elsewhere', '/w/proj')!('a.ts')).toBe(true);
+    expect(compileSearchPathFilter('', '/w/proj/vendor', '/w/proj')!('vendor/x.js')).toBe(false);
+  });
   it('排除优先于包含', () => {
     const f = compileSearchPathFilter('src', '*.test.ts')!;
     expect(f('src/a.ts')).toBe(true);

@@ -97,8 +97,9 @@ describe('已打开编辑器在内存内容上搜索', () => {
     emit({ searchId: id, kind: 'files', files: [{ path: '/w/src/a.ts', relPath: 'src/a.ts', matches: [diskMatch(9, 1, 'foo-old')] }] });
     emit({ searchId: id, kind: 'files', files: [{ path: '/w/b.ts', relPath: 'b.ts', matches: [diskMatch(1, 1, 'foo()')] }] });
     emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: false });
-    expect(fileRows().map((r) => r.textContent)).toEqual([expect.stringContaining('a.ts'), expect.stringContaining('b.ts')]);
-    expect(matchRows().map((r) => r.textContent)).toEqual(['let foo = 2', 'foo()']);
+    // 内存结果与磁盘结果按同一次序排列(VSCode comparePaths:根下的 b.ts 在 src/ 之前),不按到达先后
+    expect(fileRows().map((r) => r.textContent)).toEqual([expect.stringContaining('b.ts'), expect.stringContaining('a.ts')]);
+    expect(matchRows().map((r) => r.textContent)).toEqual(['foo()', 'let foo = 2']);
     expect(screen.getByRole('status').textContent).toBe('2 个文件中有 2 个结果');
   });
 

@@ -1,6 +1,6 @@
 // 在文件中查找(⇧⌘F,src/__tests__/workspace-search):搜索出结果、点击跳转行列、正则 / 大小写、非法正则提示、
 // 包含 / 排除、新查询取代旧查询、编辑器选区带入。走真实 main 搜索 worker。
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
@@ -48,16 +48,88 @@ test('⇧⌘F 搜索出结果(按文件分组 + 计数),点击匹配行打开并
   await expect(tree.getByRole('treeitem').first()).toContainText('c.ts');
   await expect(tree.locator('mark').first()).toHaveText('needle');
 
+  // 单击(VSCode ResourceNavigator.onPointer preserveFocus):以预览方式打开并选中匹配,焦点留在结果树
   await tree.getByRole('treeitem').nth(1).click();
   await expect
     .poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
     .toMatch(/c\.ts$/);
+  await expect(window.locator('main .cm-selectionBackground').first()).toBeVisible({ timeout: 10_000 });
+  await window.waitForTimeout(300);
+  await expect(tree).toBeFocused();
+  // Space(list.toggleExpand → 保留焦点)同样:换到下一个匹配,焦点仍在结果树
+  await window.keyboard.press('ArrowDown');
+  await window.keyboard.press('Space');
+  await expect.poll(() => window.locator('main .cm-selectionBackground').count(), { timeout: 10_000 }).toBeGreaterThan(0);
+  await window.waitForTimeout(300);
+  await expect(tree).toBeFocused();
+  // Enter(list.select):常驻打开,焦点进编辑器并选中匹配范围(VSCode 同,不只放光标)
+  await window.keyboard.press('ArrowUp');
+  await window.keyboard.press('Enter');
   await expect.poll(() => caret(window), { timeout: 10_000 }).toBe('    const needle = 3;|10');
-  // 选中匹配范围(VSCode 同),不只放光标
   await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('needle');
 });
 
-test('Markdown 编辑模式:点击结果定位并选中匹配、焦点进编辑区、匹配滚入视图', async ({ window, workspaceRoot }) => {
+test('双击匹配行:常驻打开并聚焦编辑器', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'src', 'c.ts'), 'line1\n    const needle = 3;\n');
+  const input = await openSearch(window);
+  await input.fill('needle');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
+  await resultsTree(window).getByRole('treeitem').nth(1).dblclick();
+  await expect.poll(() => caret(window), { timeout: 10_000 }).toBe('    const needle = 3;|10');
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('needle');
+});
+
+// VSCode search.sortOrder: default(comparePaths):同一目录的结果相邻、同目录文件先于子目录,与搜索编辑器一致
+test('结果按路径逐级排序,同一目录的结果不被同名文件打散', async ({ window, workspaceRoot }) => {
+  for (const rel of ['p/x.md', 'q/x.md', 'p/y.md', 'p/sub/x.md', 'top.md']) {
+    mkdirSync(path.dirname(path.join(workspaceRoot, rel)), { recursive: true });
+    writeFileSync(path.join(workspaceRoot, rel), 'sortneedle\n');
+  }
+  const input = await openSearch(window);
+  await input.fill('sortneedle');
+  await expect(window.locator(STATUS)).toHaveText(summary(5, 5), { timeout: 10_000 });
+  const fileRows = resultsTree(window).locator('[role=treeitem][aria-level="1"]');
+  expect(await fileRows.evaluateAll((els) => els.map((e) => e.getAttribute('title')))).toEqual([
+    'top.md',
+    'p/x.md',
+    'p/y.md',
+    'p/sub/x.md',
+    'q/x.md',
+  ]);
+});
+
+// VSCode SearchView.updateTextFromSelection:正则模式下带入的选区按字面转义
+test('正则模式下编辑器选区带入查询框时按字面转义', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'rx.ts'), 'call(a.b)'); // 单行:全选即单行选区
+  const input = await openSearch(window);
+  await toggle(window, /^(使用正则表达式|Use Regular Expression|정규식 사용)$/).click();
+  await openWorkspaceFile(window, ['rx.ts']);
+  const line = window.locator('main .cm-content .cm-line').first();
+  await expect(line).toHaveText('call(a.b)', { timeout: 10_000 });
+  await line.click();
+  await window.keyboard.press('ControlOrMeta+A');
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toHaveValue('call\\(a\\.b\\)');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
+});
+
+// VSCode:无结果提示只在搜索完成时给出;结果之后被全部移除只更新计数
+test('结果被全部移除后只显示 0 计数,不提示「未找到结果」', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'gone.md'), 'dismissneedle\n');
+  const input = await openSearch(window);
+  await input.fill('dismissneedle');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
+  const fileRow = resultsTree(window).getByRole('treeitem').first();
+  await fileRow.click({ button: 'right' });
+  await window.getByRole('menu').getByRole('menuitem', { name: /^(移除|Dismiss|해제)$/ }).click();
+  await expect(resultsTree(window).getByRole('treeitem')).toHaveCount(0);
+  await expect(window.locator(STATUS)).toHaveText(summary(0, 0));
+  await expect(window.locator(STATUS)).not.toContainText(NO_RESULTS);
+  await expect(window.locator('[data-testid=search-panel]').getByRole('button', { name: /(打开设置|Open Settings|설정 열기)/ })).toHaveCount(0);
+});
+
+test('Markdown 编辑模式:单击结果定位并高亮匹配、焦点留在结果树;双击选中匹配、焦点进编辑区、匹配滚入视图', async ({ window, workspaceRoot }) => {
   const parts = ['# Long doc', ''];
   for (let i = 0; i < 80; i++) parts.push(`Paragraph ${i} ${i === 70 ? 'has the **zebra** word' : 'is filler text'}.`, '');
   writeFileSync(path.join(workspaceRoot, 'long.md'), parts.join('\n'));
@@ -69,7 +141,13 @@ test('Markdown 编辑模式:点击结果定位并选中匹配、焦点进编辑�
   const input = await openSearch(window);
   await input.fill('zebra');
   await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
+  // 单击:定位并用「当前匹配」高亮标出(不聚焦时 ProseMirror 不画 DOM 选区),焦点留在结果树
   await resultsTree(window).getByRole('treeitem').nth(1).click();
+  await expect(pm.locator('.co-find-match-current')).toHaveText('zebra', { timeout: 10_000 });
+  await window.waitForTimeout(300);
+  await expect(resultsTree(window)).toBeFocused();
+  // 双击:常驻打开,选中匹配、焦点进编辑区
+  await resultsTree(window).getByRole('treeitem').nth(1).dblclick();
   await expect.poll(() => window.evaluate(() => document.getSelection()?.toString()), { timeout: 10_000 }).toBe('zebra');
   await expect.poll(() => pm.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   const scroller = window.locator('main .milkdown').locator('xpath=ancestor::div[contains(@class,"overflow-auto")][1]');
@@ -206,7 +284,8 @@ test('带 BOM 的 UTF-16 LE / BE 与 UTF-8 BOM 文件也能搜到;点击结果�
     // 文件行之后的第一条匹配
     const rows = tree.getByRole('treeitem');
     const idx = await rows.evaluateAll((els, n) => els.findIndex((e) => e.getAttribute('aria-level') === '1' && e.textContent?.startsWith(n)), name);
-    await rows.nth(idx + 1).click();
+    // 双击:常驻打开并聚焦编辑器(单击焦点留在结果树,见首个用例)
+    await rows.nth(idx + 1).dblclick();
     await expect
       .poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId()), { timeout: 10_000 })
       .toMatch(new RegExp(`${name.replace('.', '\\.')}$`));

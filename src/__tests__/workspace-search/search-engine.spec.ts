@@ -97,18 +97,42 @@ describe('排除规则与跳过的文件', () => {
     expect([...summary.skippedLargePaths].sort()).toEqual([path.join(root, 'big-utf16.txt'), path.join(root, 'big.txt')].sort());
   });
 
-  it.skipIf(process.platform === 'win32')('符号链接与 FIFO 不搜(不跟随链接、不读非普通文件)', async () => {
+  // VSCode search.followSymlinks 默认开(ripgrep --follow):链接到的文件 / 目录照常搜(含指向工作区外的),结果路径是链接路径;
+  // FIFO 等非普通文件不读
+  it.skipIf(process.platform === 'win32')('跟随符号链接(文件 / 目录,含工作区外);结果用链接路径;FIFO 不读', async () => {
     write('real/a.txt', 'needle');
     const outside = mkdtempSync(path.join(tmpdir(), 'ws-search-out-'));
     try {
       writeFileSync(path.join(outside, 'secret.txt'), 'needle');
       symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'link.txt'));
       symlinkSync(outside, path.join(root, 'linkdir'));
+      symlinkSync(path.join(root, 'real'), path.join(root, 'alias'));
+      symlinkSync(path.join(root, 'missing'), path.join(root, 'dangling.txt'));
       execFileSync('mkfifo', [path.join(root, 'pipe')]);
-      expect((await search(query('needle'))).rel).toEqual(['real/a.txt']);
+      const r = await search(query('needle'));
+      expect(r.rel).toEqual(['alias/a.txt', 'link.txt', 'linkdir/secret.txt', 'real/a.txt']);
+      expect(r.files.find((f) => f.relPath === 'linkdir/secret.txt')!.path).toBe(path.join(root, 'linkdir', 'secret.txt'));
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+  });
+
+  // ripgrep --follow 的循环检测:链接目标是当前目录自身或其祖先 → 不下钻(不无限遍历)
+  it.skipIf(process.platform === 'win32')('链接回自身 / 祖先目录不会无限遍历:每个文件只经真实路径出现一次', async () => {
+    write('a/b/x.txt', 'needle');
+    symlinkSync(root, path.join(root, 'a', 'b', 'up'));
+    symlinkSync('.', path.join(root, 'a', 'self'));
+    symlinkSync('..', path.join(root, 'a', 'b', 'parent'));
+    expect((await search(query('needle'))).rel).toEqual(['a/b/x.txt']);
+  });
+
+  // walkdir check_loop:目标已在遍历栈上即停 —— 互相指向的两个链接各走一圈
+  it.skipIf(process.platform === 'win32')('互相指向的链接(a/l → b、b/l → a)各经一次后停住', async () => {
+    write('a/x.txt', 'needle');
+    write('b/y.txt', 'needle');
+    symlinkSync(path.join(root, 'b'), path.join(root, 'a', 'l'));
+    symlinkSync(path.join(root, 'a'), path.join(root, 'b', 'l'));
+    expect((await search(query('needle'))).rel).toEqual(['a/l/y.txt', 'a/x.txt', 'b/l/x.txt', 'b/y.txt']);
   });
 
   it('包含 / 排除的文件按相对路径过滤', async () => {
@@ -118,6 +142,27 @@ describe('排除规则与跳过的文件', () => {
     expect((await search(query('needle', { include: 'src' }))).rel).toEqual(['src/a.test.ts', 'src/a.ts']);
     expect((await search(query('needle', { include: 'src', exclude: '*.test.ts' }))).rel).toEqual(['src/a.ts']);
     expect((await search(query('needle', { exclude: './docs' }))).rel).toEqual(['src/a.test.ts', 'src/a.ts']);
+  });
+
+  // VSCode queryBuilder.parseSearchPaths:`.ts` ≡ `*.ts`;工作区内的绝对路径 / `../<根名>/…` 按根解析;根外的不匹配
+  it('包含 / 排除:扩展名简写与工作区内绝对路径', async () => {
+    write('src/a.ts', 'needle');
+    write('docs/a.md', 'needle');
+    expect((await search(query('needle', { include: '.ts' }))).rel).toEqual(['src/a.ts']);
+    expect((await search(query('needle', { exclude: '.md' }))).rel).toEqual(['src/a.ts']);
+    expect((await search(query('needle', { include: path.join(root, 'docs') }))).rel).toEqual(['docs/a.md']);
+    expect((await search(query('needle', { exclude: path.join(root, 'docs') }))).rel).toEqual(['src/a.ts']);
+    expect((await search(query('needle', { include: `../${path.basename(root)}/src` }))).rel).toEqual(['src/a.ts']);
+    expect((await search(query('needle', { include: path.join(tmpdir(), 'elsewhere') }))).rel).toEqual([]);
+  });
+});
+
+// VSCode search.sortOrder: default(searchCompare.ts → comparePaths):逐级、同一目录的文件先于子目录;同一目录的结果相邻
+describe('结果次序', () => {
+  it('按相对路径逐级排序,同一目录的结果不被同名文件打散,与搜索编辑器一致', async () => {
+    for (const rel of ['b/x.ts', 'a/y.ts', 'a/x.ts', 'z.ts', 'a/c/x.ts', 'b/a.ts', 'A.ts']) write(rel, 'needle');
+    const { files } = await search(query('needle'));
+    expect(files.map((f) => f.relPath)).toEqual(['A.ts', 'z.ts', 'a/x.ts', 'a/y.ts', 'a/c/x.ts', 'b/a.ts', 'b/x.ts']);
   });
 });
 

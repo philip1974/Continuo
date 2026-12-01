@@ -67,14 +67,15 @@ test('编辑已打开的结果文件后结果更新,点击跳到新位置', asyn
   await input.fill('liveneedle');
   await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
   const tree = resultsTree(window);
-  await tree.getByRole('treeitem').nth(1).click();
+  // 双击:常驻打开并聚焦编辑器(单击焦点留在结果树)
+  await tree.getByRole('treeitem').nth(1).dblclick();
   await expect.poll(() => caretLine(window), { timeout: 10_000 }).toBe('let liveneedle = 1;|liveneedle');
   // 在文件开头插入两行 + 再加一个匹配:结果防抖后按新内容重算
   await window.keyboard.press('ControlOrMeta+Home');
   await window.keyboard.type('liveneedle top\nnew line\n');
   await expect(window.locator(STATUS)).toHaveText(summary(1, 2), { timeout: 10_000 });
   await expect(tree.getByRole('treeitem').nth(2)).toContainText('let liveneedle = 1;');
-  await tree.getByRole('treeitem').nth(2).click();
+  await tree.getByRole('treeitem').nth(2).dblclick();
   await expect.poll(() => caretLine(window), { timeout: 10_000 }).toBe('let liveneedle = 1;|liveneedle');
   const lineNo = await window.evaluate(() => {
     const line = document.getSelection()?.anchorNode?.parentElement?.closest('.cm-line');

@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { compareSearchPaths } from '../../../electron/shared/compare-file-names';
 import {
-  compareSearchPaths,
   defaultSearchConfig,
   extractSearchQueryFromLines,
   FILE_LINE_REGEX,

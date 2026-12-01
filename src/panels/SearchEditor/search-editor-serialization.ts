@@ -6,7 +6,6 @@
  *  - src/vs/workbench/contrib/searchEditor/browser/searchEditor.ts(RESULT_LINE_REGEX / FILE_LINE_REGEX / findNextRange /
  *    findPrevRange)、searchEditorInput.ts(getName / suggestFileName)
  *  - extensions/search-result/src/extension.ts(parseSearchResults / provideDefinition 的位置换算、ELISION_REGEX)
- *  - src/vs/base/common/comparers.ts(comparePaths / comparePathComponents)
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See https://github.com/microsoft/vscode/blob/main/LICENSE.txt
  *--------------------------------------------------------------------------------------------*/
@@ -15,7 +14,7 @@
 // 这里写出的文件 VSCode 能打开,VSCode 存的文件这里能打开。另含结果文本 → 文件位置的换算(双击 / ⌘ 单击跳转)、
 // 命中高亮区间(按查询在命中行上重算)、F4 上 / 下一个命中、tab 标题与另存为建议文件名。纯函数。BDD: src/__tests__/search-editor/
 
-import { compareFileNames } from '../../../electron/shared/compare-file-names';
+import { compareSearchPaths } from '../../../electron/shared/compare-file-names';
 import { buildSearchRegExp } from '../../../electron/shared/workspace-search';
 import { isAbsolutePath, joinPath } from '@/lib/path-cross';
 import { searchEditorUntitledNumberOf } from '../../../electron/shared/untitled';
@@ -195,24 +194,6 @@ function matchesToSearchResultFormat(file: SearchEditorFileResult): string[] {
     text.push(`  ${String(lineNumber)}  ${line}`);
   }
   return text;
-}
-
-/** VSCode comparePaths(默认排序:逐级比较,同一目录下文件先于子目录;目录段按小写码元,末段按文件名比较器)。 */
-export function compareSearchPaths(one: string, other: string): number {
-  const oneParts = one.split('/');
-  const otherParts = other.split('/');
-  const lastOne = oneParts.length - 1;
-  const lastOther = otherParts.length - 1;
-  for (let i = 0; ; i++) {
-    const endOne = lastOne === i;
-    const endOther = lastOther === i;
-    if (endOne && endOther) return compareFileNames(oneParts[i]!, otherParts[i]!);
-    if (endOne) return -1;
-    if (endOther) return 1;
-    const a = oneParts[i]!.toLowerCase();
-    const b = otherParts[i]!.toLowerCase();
-    if (a !== b) return a < b ? -1 : 1;
-  }
 }
 
 /**

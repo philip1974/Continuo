@@ -1,6 +1,7 @@
 # 在文件中查找:打开 Markdown 结果在编辑 / 预览模式下定位并选中匹配
 
-VSCode:点搜索结果(Search 视图)打开文件,总是滚到匹配处并选中匹配范围、焦点进编辑器。修复前 Continuo 打开 Markdown 结果时,
+VSCode:点搜索结果(Search 视图)打开文件,总是滚到匹配处并选中匹配范围;单击 / Space 焦点留在结果树(`preserveFocus`,另加范围
+高亮),双击 / Enter 焦点进编辑器(见 `workspace-search` 第 5 条)。修复前 Continuo 打开 Markdown 结果时,
 Markdown 处于编辑 / 预览(Milkdown 富文本)模式则 `editor.openFile` 直接返回 `lineApplied: false, reason: 'milkdown-engine'`:
 文件开在顶部、焦点也不进编辑器(源码模式走 CodeMirror,本来就能定位)。
 
@@ -8,11 +9,13 @@ Markdown 处于编辑 / 预览(Milkdown 富文本)模式则 `editor.openFile` �
 
 - **打开即定位**:`editor.openFile(path, { line, column, length })` 打开的标签处于 Milkdown 模式 → 交给该标签在活动编辑器组里的
   Milkdown 视图:选中匹配、焦点进编辑区(只读预览聚焦预览区)、匹配在视口外则滚到视口中央(VSCode
-  `revealRangeInCenterIfOutsideViewport`)。结果:已定位 → `lineApplied: true`;行号超出源码 → `line-out-of-range`;
+  `revealRangeInCenterIfOutsideViewport`)。以 `preserveFocus` 打开(搜索结果单击 / Space;`open-preserve-focus.spec.ts`)→ 定位请求带
+  `focus: false`:同样选中并滚入视图,但不聚焦,焦点留在原处。结果:已定位 → `lineApplied: true`;行号超出源码 → `line-out-of-range`;
   期限(`MARKDOWN_REVEAL_TIMEOUT_MS`,5s)内视图未就绪 → `tab-not-mounted`。
-- **只读预览的可见高亮**:预览区 `contenteditable=false`,ProseMirror 不把选区画成 DOM 选区(看不到选中)。只读时另用 ⌘F 的
-  「当前匹配」装饰(`co-find-match co-find-match-current`)标出该范围;点击正文(mousedown)、文档变化、⌘F 设置查找词 / 跳转时清除。
-  编辑模式照常只靠选区(不叠加高亮)。选装饰而非「聚焦后 domAtPos + setBaseAndExtent 手动画 DOM 选区」:后者在只读内容里
+- **只读预览 / 不聚焦时的可见高亮**:预览区 `contenteditable=false`,以及编辑区不聚焦(`focus: false`)时,ProseMirror 不把选区画成
+  DOM 选区(看不到选中)。这两种情况另用 ⌘F 的「当前匹配」装饰(`co-find-match co-find-match-current`)标出该范围(后者即 VSCode
+  preserveFocus 打开时的 range highlight);点击正文(mousedown)、文档变化、⌘F 设置查找词 / 跳转时清除。聚焦的编辑模式照常只靠选区
+  (不叠加高亮)。选装饰而非「聚焦后 domAtPos + setBaseAndExtent 手动画 DOM 选区」:后者在只读内容里
   会被下一次聚焦 / 点击 / 选区同步覆盖,且与 ProseMirror 自己的 DOM 选区管理互相打架。
 - **视图尚未就绪**(刚打开:读盘、引擎 chunk 加载、Crepe 异步创建):请求记为待兑现,视图就绪时兑现;兑现排在就绪那一帧的
   滚动位置恢复(视图状态缓存 / 切模式锚点)之后,不被它覆盖。新请求取代未兑现的旧请求(F4 连续跳结果)。

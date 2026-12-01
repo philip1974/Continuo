@@ -204,7 +204,12 @@ async function openInEditor(
     // 按源码行定位:夹取也按标签的源码文本
     const at: GotoLineRequest = clamp ? clampGotoLine(target, textGotoLineDoc(activeTab.content)) : target;
     try {
-      outcome = await revealInMarkdown(viewKey, { line: at.line, column: at.column, length: opts.length });
+      outcome = await revealInMarkdown(viewKey, {
+        line: at.line,
+        column: at.column,
+        length: opts.length,
+        ...(preserveFocus ? { focus: false } : {}),
+      });
     } catch (err) {
       return { ok: false, code: 'EXCEPTION', message: errorMessage(err) };
     }

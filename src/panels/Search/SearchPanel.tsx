@@ -124,6 +124,7 @@ export function SearchPanel() {
       status: st.status,
       files: st.files,
       resultCount: st.resultCount,
+      emptyOnCompletion: st.emptyOnCompletion,
       limitHit: st.limitHit,
       filesLimitHit: st.filesLimitHit,
       skippedLarge: st.skippedLarge,
@@ -209,10 +210,16 @@ export function SearchPanel() {
     }
   };
 
-  // preview:匹配行单击以预览方式打开(双击的第二下 / Enter 常驻;BDD: src/__tests__/editor-preview-tab/)
-  const activate = (row: Row, preview = false) => {
-    if (row.kind === 'file') actions.toggleCollapsed(row.file.path);
-    else void openSearchMatch(row.file, row.index, preview);
+  // 打开匹配(VSCode ResourceNavigator / 列表命令):单击 / Space(list.toggleExpand → selectElement(retainCurrentFocus))以预览
+  // 方式、焦点留在结果树;双击的第二下 / Enter(list.select)常驻并聚焦编辑器;⌘ / ⌃ / ⌥ 单击(sideBySide)同样方式打开到侧边。
+  // 文件行:切换折叠。BDD: src/__tests__/workspace-search/、src/__tests__/editor-preview-tab/
+  const activate = (row: Row, how: { readonly keepFocus?: boolean; readonly side?: boolean } = {}) => {
+    if (row.kind === 'file') {
+      actions.toggleCollapsed(row.file.path);
+      return;
+    }
+    const opts = { preview: how.keepFocus === true, preserveFocus: how.keepFocus === true };
+    void (how.side === true ? openSearchMatchToSide(row.file, row.index, opts) : openSearchMatch(row.file, row.index, opts));
   };
 
   const onTreeKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -264,7 +271,7 @@ export function SearchPanel() {
         actions.setActiveKey(row.key);
         // 在侧边打开(VSCode search.action.openResultToSide:mac ⌃Enter、其它 Ctrl+Enter;只对匹配行)
         if (row.kind === 'match' && matchesHotkey(OPEN_TO_SIDE_HOTKEY, e.nativeEvent)) void openSearchMatchToSide(row.file, row.index);
-        else activate(row);
+        else activate(row, { keepFocus: e.key === ' ' });
         return;
     }
   };
@@ -673,7 +680,7 @@ export function SearchPanel() {
                   className={`${pickerRowClassName(selected)} min-w-0 pl-7`}
                   onClick={(e) => {
                     actions.setActiveKey(row.key);
-                    activate(row, e.detail < 2);
+                    activate(row, { keepFocus: e.detail < 2, side: e.ctrlKey || e.metaKey || e.altKey });
                   }}
                 >
                   {/* 预览用 UI 比例字体(VSCode .linematch 不设 font-family,继承工作台字体)。命中前文已按词边界截短
@@ -708,6 +715,8 @@ interface StatusInput {
   readonly useExcludesAndIgnoreFiles?: boolean;
   readonly files: readonly SearchFileResult[];
   readonly resultCount: number;
+  /** 搜索结束时没有任何结果(见 search-store);之后被全部移除的只显示 0 计数。 */
+  readonly emptyOnCompletion: boolean;
   readonly limitHit: boolean;
   readonly filesLimitHit: boolean;
   readonly skippedLarge: number;
@@ -728,7 +737,7 @@ const STATUS_ACTION_LABEL_KEY = {
  * 「在所有文件中重新搜索」;否则在使用排除设置与忽略文件时 →「打开设置」(关掉开关后已不受它们影响,不提示)。
  */
 export function searchStatusAction(s: StatusInput): StatusAction | null {
-  if (s.resultCount > 0) return null;
+  if (!s.emptyOnCompletion) return null;
   if (s.status === 'cancelled') return 'search-again';
   if (s.status !== 'done') return null;
   if ((s.include ?? '').trim() !== '' || (s.exclude ?? '').trim() !== '') return 'search-all';
@@ -759,9 +768,10 @@ export function searchStatusText(s: StatusInput, t: ReturnType<typeof useT>): st
   }
   if (s.status === 'searching' && s.resultCount === 0) return t('panels.search.searching');
   // 取消时还没有结果(VSCode searchCanceled);有结果 → 计数后注明已取消(结果不完整)。
-  if (s.status === 'cancelled' && s.resultCount === 0) return t('panels.search.cancelled_no_results');
+  // 结束时就没有结果才算「未找到 / 取消前未找到」;结果之后被全部移除 → 0 计数(VSCode updateSearchResultCount)
+  if (s.status === 'cancelled' && s.emptyOnCompletion) return t('panels.search.cancelled_no_results');
   const parts = [
-    s.status === 'done' && s.resultCount === 0
+    s.status === 'done' && s.emptyOnCompletion
       ? noResultsText(s, t)
       : t('panels.search.summary', {
           results: translateCount('panels.search.result_count', s.resultCount),

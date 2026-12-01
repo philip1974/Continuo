@@ -1,6 +1,6 @@
 // 工作区文本搜索引擎(在文件中查找,对齐 VSCode Search):在 worker 线程里运行(text-search.worker.ts),也可直接调用(单测)。
 // 枚举复用 fs:list-dir 的 walker 与 Quick Open 同一排除表(SEARCH_DEFAULT_EXCLUDE,VSCode files.exclude + search.exclude 默认;
-// 构建产物目录不硬排除),并遵从工作区内的 .gitignore / .ignore(VSCode search.useIgnoreFiles);逐文件有界读(≤ SEARCH_MAX_FILE_BYTES,
+// 构建产物目录不硬排除),跟随符号链接(VSCode search.followSymlinks 默认开;循环检测见 list-dir),并遵从工作区内的 .gitignore / .ignore(VSCode search.useIgnoreFiles);逐文件有界读(≤ SEARCH_MAX_FILE_BYTES,
 // 超过 SEARCH_WHOLE_READ_BYTES 的按块流式读、按完整行匹配;只读普通文件、含 NUL 视作二进制;带 BOM 的
 // UTF-8 / UTF-16 LE / BE 按 BOM 可逆解码、BOM 不计入列号(VSCode 默认 files.encoding=utf8 时 ripgrep 按 BOM 嗅探);
 // 无 BOM 的须是合法 UTF-8,GBK 等不猜编码、跳过),
@@ -10,6 +10,7 @@
 
 import path from 'node:path';
 import { scanDir } from '../ipc/fs/list-dir';
+import { compareSearchPaths } from '../../shared/compare-file-names';
 import type { FileHandle } from 'node:fs/promises';
 import { openForReadNonBlocking, readBytesCappedFromHandle } from '../lib/read-fh-capped';
 import { decodeTextFile, detectEncodingByBom } from '../lib/text-codec';
@@ -71,7 +72,7 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
   const maxFiles = opts.maxFiles ?? SEARCH_MAX_FILES;
   const limits = opts.fileLimits ?? DEFAULT_FILE_LIMITS;
   const regex = buildSearchRegExp(query); // 非法正则在此抛出
-  const filter = compileSearchPathFilter(query.include, query.exclude);
+  const filter = compileSearchPathFilter(query.include, query.exclude, root);
 
   const { entries, skippedDirs: skippedUnreadableDirs } = await scanDir(root, {
     maxDepth: LIST_DIR_MAX_DEPTH,
@@ -79,11 +80,13 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
     maxFiles,
     withStats: false,
     useIgnoreFiles: query.disregardIgnoreFiles !== true,
+    // VSCode search.followSymlinks 默认开(ripgrep --follow):链接到的目录 / 文件照常搜,结果路径用链接路径;循环由 walker 检测
+    followSymlinks: true,
   });
   const files: { abs: string; rel: string }[] = [];
   let enumerated = 0;
   for (const e of entries) {
-    if (e.isDirectory || e.isSymlink) continue; // 不跟随链接(同 Quick Open 递归扫描)
+    if (e.isDirectory) continue;
     enumerated += 1;
     // 显示 / 过滤 / 与已打开编辑器结果对齐用 NFC(见 searchRelPath);读文件仍用磁盘原样的 e.path。
     const rel = path.relative(root, e.path).split(path.sep).join('/').normalize('NFC');
@@ -91,6 +94,9 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
     if (filter === null || filter(rel)) files.push({ abs: e.path, rel });
   }
   const filesLimitHit = enumerated >= maxFiles;
+  // 结果次序同 VSCode search.sortOrder: default(comparePaths:逐级、同目录文件先于子目录),与搜索编辑器一致;walker 的输出
+  // 是每层「目录优先 + 文件名」重排过的,直接用会把同一目录的结果打散。
+  files.sort((a, b) => compareSearchPaths(a.rel, b.rel));
 
   let total = 0;
   let limitHit = false;

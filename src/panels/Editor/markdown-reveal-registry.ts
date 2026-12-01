@@ -17,6 +17,8 @@ export interface MarkdownRevealTarget {
   readonly column?: number;
   /** 选中长度(UTF-16);缺省只放光标。 */
   readonly length?: number;
+  /** false = 定位并选中但不聚焦编辑区(openEditor preserveFocus,如搜索结果单击);缺省聚焦。 */
+  readonly focus?: boolean;
 }
 
 /** 定位结果:applied = 已定位;out-of-range = 行号超出;not-mounted = 期限内视图未就绪 / 被新请求取代 / 已拆除。 */

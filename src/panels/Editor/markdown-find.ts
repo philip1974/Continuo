@@ -266,12 +266,18 @@ export function revealMarkdownFindMatch(view: EditorView, scroller: HTMLElement)
 
 /**
  * 选中 [from, to)(不进撤销历史),在视口外则滚到视口中央(打开在文件中查找的结果;VSCode 打开带选区的编辑器同)。
- * 只读视图(预览)里 ProseMirror 不把选区画成 DOM 选区 → 另用「当前匹配」装饰标出该范围,点击正文 / 文档变化 / 查找时清除。
- * BDD: src/__tests__/search-open-markdown/
+ * 只读视图(预览)里、以及不聚焦编辑区时(unfocused:搜索结果单击,VSCode preserveFocus 打开另加 range highlight),ProseMirror
+ * 不把选区画成 DOM 选区 → 另用「当前匹配」装饰标出该范围,点击正文 / 文档变化 / 查找时清除。BDD: src/__tests__/search-open-markdown/
  */
-export function selectAndRevealMarkdownRange(view: EditorView, scroller: HTMLElement, from: number, to: number): void {
+export function selectAndRevealMarkdownRange(
+  view: EditorView,
+  scroller: HTMLElement,
+  from: number,
+  to: number,
+  unfocused = false,
+): void {
   const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)).setMeta('addToHistory', false);
-  const reveal = !view.editable && from < to ? { from, to } : null;
+  const reveal = (!view.editable || unfocused) && from < to ? { from, to } : null;
   if (reveal || findKey.getState(view.state)?.revealed) tr.setMeta(findKey, { reveal } satisfies FindMeta);
   view.dispatch(tr);
   revealPosInCenterIfOutside(view, from, scroller);

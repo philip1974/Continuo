@@ -2347,6 +2347,7 @@
 ## [在文件中查找:打开 Markdown 结果在编辑 / 预览模式下定位并选中匹配](./search-open-markdown/README.md)
 
 - [`markdown-reveal.spec.tsx`](./search-open-markdown/markdown-reveal.spec.tsx)
+- [`open-preserve-focus.spec.ts`](./search-open-markdown/open-preserve-focus.spec.ts)
 
 ## [search-query-limit(E279)](./search-query-limit/README.md)
 

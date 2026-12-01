@@ -207,4 +207,26 @@ describe('打开并定位(markdown-reveal-registry → MilkdownEditor)', () => {
     });
     expect(edit.container.querySelectorAll('.co-find-match-current')).toHaveLength(0);
   });
+
+  // 搜索结果单击 / Space(VSCode preserveFocus):定位并选中,焦点留在原处;编辑模式不聚焦时 DOM 选区不画 → 同样用高亮标出
+  it('focus:false:选中匹配但不聚焦编辑区,匹配用「当前匹配」高亮标出', async () => {
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    try {
+      const { container } = render(<MilkdownEditor tabId={TAB} defaultValue={DOC} />);
+      const { view } = await mounted();
+      outside.focus();
+      await act(async () => {
+        expect(await revealInMarkdown(TAB, { line: 18, column: 6, length: 3, focus: false }, PRIMARY_EDITOR_GROUP_ID)).toBe('applied');
+      });
+      const { from, to } = view.state.selection;
+      expect(view.state.doc.textBetween(from, to)).toBe('foo');
+      expect(document.activeElement).toBe(outside);
+      const marks = container.querySelectorAll('.co-find-match-current');
+      expect(marks).toHaveLength(1);
+      expect(marks[0]!.closest('p')?.textContent).toBe('Last foo');
+    } finally {
+      outside.remove();
+    }
+  });
 });
