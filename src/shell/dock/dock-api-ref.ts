@@ -7,7 +7,12 @@ import type { AddPanelOptions, DockviewApi, IDockviewPanel } from 'dockview-reac
 import { activateDockPanel } from './wrap-panel-close';
 import { mainWindowAddPosition } from './group-mru';
 import { focusPanelContentWhenReady } from './panel-focus';
-import { activateWindow, focusMainWindowFromPopout } from './main-window-focus';
+import {
+  activateWindow,
+  focusMainWindowFromPopout,
+  isWindowActivationSuppressed,
+  withoutWindowActivation,
+} from './main-window-focus';
 import { notifyThrownError } from '@/notifications/notify-thrown-error';
 
 let apiRef: DockviewApi | null = null;
@@ -83,7 +88,8 @@ export function runWhenDockLayoutReady(fn: (api: DockviewApi) => void): void {
   const api = apiRef;
   if (!api) return;
   if (!layoutRestored) {
-    queuedOpens.push(fn);
+    // 程序来源(插件 output.show…)排队后执行时同样不激活窗口
+    queuedOpens.push(isWindowActivationSuppressed() ? (a) => withoutWindowActivation(() => fn(a)) : fn);
     return;
   }
   fn(api);
@@ -125,6 +131,7 @@ export function openOrFocusPanel(
  * 用户入口激活一个已存在的面板,并让它出现在用户眼前、接过键盘焦点:在 popout 子窗里 → 先聚焦子窗(dockview 只在活动组
  * 变化时 focus 子窗,子窗组本就是活动组时不会);随后把焦点交给面板内容(⌘, 重新激活后台 tab 里的设置 → 搜索框)。
  * VSCode:openView(id, focus=true) / 打开已在辅助窗口里的编辑器 → 在其所在窗口激活并聚焦。BDD: src/__tests__/open-panel-focus/
+ * 程序来源(插件 output.show / app.dock.openPanel,在 withoutWindowActivation 里)→ 照常激活面板,不切换原生窗口。
  */
 export function revealDockPanel(api: Pick<DockviewApi, 'activePanel'>, panel: IDockviewPanel): void {
   activateDockPanel(panel);
@@ -155,7 +162,8 @@ export function showEditorGroupPanel(panel: IDockviewPanel): void {
 /**
  * 用户入口新建面板并让它接过键盘焦点(内容挂载后,见 focusPanelContentWhenReady);返回新面板。
  * 只给用户发起的入口(⌘, / ⇧⌘F / dock「⋯」/ 查看:显示输出 / 插件 app.dock.openPanel)—— 后台 / agent 建面板
- *(DockReconciler 建终端、会话恢复)直接 api.addPanel,不抢焦点。BDD: src/__tests__/open-panel-focus/
+ *(DockReconciler 建终端、会话恢复)直接 api.addPanel,不抢焦点。插件入口在 withoutWindowActivation 里:不激活主窗。
+ * BDD: src/__tests__/open-panel-focus/
  */
 export function addPanelAndFocus(
   api: Pick<DockviewApi, 'addPanel' | 'activePanel'>,

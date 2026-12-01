@@ -69,6 +69,7 @@ function fakeDock(groups: readonly (readonly string[])[]): Record<string, HTMLEl
 }
 
 import { startDebugAutoReveal } from '../../panels/Debug/debug-auto-reveal';
+import { isWindowActivationSuppressed } from '../../shell/dock/main-window-focus';
 import { resetDebugStoreForTest, startDebugStoreSync, useDebugStore } from '../../stores/debug.store';
 import { useEditorStore } from '../../stores/editor.store';
 import { isSidePanelId, isSidePanelType, sidePanelAddPosition, SIDE_PANEL_POSITION } from '../../shell/dock/side-panel';
@@ -188,6 +189,21 @@ describe('用户自己的调试操作引起的停下(VSCode debug.focusEditorOnB
     await flushMicrotasks();
     expect(h.openFileInEditor).toHaveBeenCalledWith('/repo/app.js', { line: 7 }, { preview: true }, { clampToDocument: true });
     expect(h.revealPanel).toHaveBeenCalledWith('debug', undefined);
+  });
+
+  it('自动定位是程序来源:打开停止位置时不激活编辑器所在的另一个窗口(第 126 轮 A1;BDD popout-picker 第 4 条)', async () => {
+    let suppressed: boolean | null = null;
+    h.openFileInEditor.mockImplementationOnce(async () => {
+      suppressed = isWindowActivationSuppressed();
+      return { ok: true, lineApplied: true };
+    });
+    const emit = start();
+    void useDebugStore.getState().control('s1', 'stepOver');
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step' });
+    h.stacks[0]!(stack('/repo/app.js', 7));
+    await flushMicrotasks();
+    expect(suppressed).toBe(true);
+    expect(isWindowActivationSuppressed()).toBe(false);
   });
 
   it('只算发出操作后的下一停;之后 agent 驱动的停下不再算用户的;发送失败不算', async () => {

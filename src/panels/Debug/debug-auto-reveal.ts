@@ -18,6 +18,7 @@ import { isAbsolutePath } from '@/lib/path-cross';
 import { openFileInEditor } from '@/plugins/co-app';
 import { dockPanelContaining, revealPanelOfTypeWithoutFocus } from '@/shell/dock/dock-panel-actions';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
+import { withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import { DEBUG_PANEL_TYPE } from '@/shell/dock/side-panel';
 import { useDebugStore } from '@/stores/debug.store';
 import { editorGroupIdsOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
@@ -128,7 +129,11 @@ function onDebugStateChange(): void {
   if (live.reason === 'breakpoint') {
     revealPanelOfTypeWithoutFocus(DEBUG_PANEL_TYPE, live.byUser ? undefined : { keepFocusedVisible: true });
   }
-  if (isAbsolutePath(stopped.file)) void revealStopLocation(stopped.file, stopped.line, live.byUser).catch(() => undefined);
+  // 停下后自动定位是程序来源:聚焦编辑器(byUser)也不把编辑器所在的另一个窗口拉到前台(见 withoutWindowActivation)
+  if (isAbsolutePath(stopped.file)) {
+    const { file, line } = stopped;
+    void withoutWindowActivation(() => revealStopLocation(file, line, live.byUser)).catch(() => undefined);
+  }
 }
 
 /** renderer 启动时调用一次(幂等)。 */

@@ -4,13 +4,36 @@
 // 反方向同理(activateWindow):从主窗把焦点交给子窗里的编辑器 / 面板(打开文件落进子窗组、大纲定位、重新显示子窗里的面板)→
 // 经 main 激活该子窗(window:focus 带 popoutName;VSCode editorPart.activateGroup → hostService.moveTop、editorGroupView
 // hostService.focus 同样经主进程)。
+// 只在用户发起时激活窗口:程序来源(插件 output.show / dock.openPanel / editor.openFile / 执行宿主命令、调试停下自动定位)在
+// withoutWindowActivation 里发起,不切换窗口(VSCode 扩展调用不 moveTop;Continuo 约定插件 / agent 不抢窗口)。
 // BDD: src/__tests__/popout-picker/
 
 import { coApi } from '@/lib/co-api';
 import { getPopoutDocuments } from './popout-documents';
 
-/** 有 popout 子窗获焦时激活主窗;主窗本就获焦 / 没有子窗 → 无操作。 */
+let programmaticDepth = 0;
+
+/**
+ * 以「程序来源」同步运行 fn:期间(含 fn 同步部分里记下的编辑器焦点意图,见 captureEditorFocusIntent;布局恢复前排队的面板入口,
+ * 见 runWhenDockLayoutReady)不激活任何窗口 —— 面板 / 编辑器照常显示、DOM 焦点照旧,只是不把另一个窗口拉到前台。
+ */
+export function withoutWindowActivation<T>(fn: () => T): T {
+  programmaticDepth += 1;
+  try {
+    return fn();
+  } finally {
+    programmaticDepth -= 1;
+  }
+}
+
+/** 此刻是否在 withoutWindowActivation 里(程序来源)。 */
+export function isWindowActivationSuppressed(): boolean {
+  return programmaticDepth > 0;
+}
+
+/** 有 popout 子窗获焦时激活主窗;主窗本就获焦 / 没有子窗 / 程序来源 → 无操作。 */
 export function focusMainWindowFromPopout(): void {
+  if (programmaticDepth > 0) return;
   if (!getPopoutDocuments().some((doc) => doc.hasFocus())) return;
   // 激活失败只是焦点留在子窗(原状),不打扰用户
   coApi.window.focus().catch(() => undefined);
@@ -18,10 +41,10 @@ export function focusMainWindowFromPopout(): void {
 
 /**
  * 用户入口把焦点交给 win(主窗或某个 popout 子窗)里的目标时,让该窗口成为系统焦点窗口。该窗口已获焦、或本应用没有任何窗口
- * 获焦(用户在别的应用里,不抢)→ 无操作。只给用户入口用(遵循调用方已有的「是否聚焦」判断,如 shouldRestoreFocus)。
+ * 获焦(用户在别的应用里,不抢)/ 程序来源 → 无操作。只给用户入口用(遵循调用方已有的「是否聚焦」判断,如 shouldRestoreFocus)。
  */
 export function activateWindow(win: Window | null | undefined): void {
-  if (!win || win.document.hasFocus()) return;
+  if (programmaticDepth > 0 || !win || win.document.hasFocus()) return;
   if (win === window) {
     focusMainWindowFromPopout();
     return;

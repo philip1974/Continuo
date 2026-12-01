@@ -30,7 +30,7 @@ const UNKNOWN_ENCODING: FileOpResult = { ok: false, code: 'FS_UNKNOWN_ENCODING',
 
 beforeEach(() => {
   h.intentFocus.mockReset();
-  h.captureEditorFocusIntent.mockReset().mockImplementation(() => ({ focus: h.intentFocus, shouldFocus: () => true }));
+  h.captureEditorFocusIntent.mockReset().mockImplementation(() => ({ focus: h.intentFocus, shouldFocus: () => true, activateWindow: vi.fn() }));
   h.notifyError.mockReset();
   h.promptOpenWithEncoding.mockReset();
 });

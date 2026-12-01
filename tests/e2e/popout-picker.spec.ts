@@ -5,7 +5,7 @@
 // 2. ⇧⌘F(在文件中查找)→ 搜索面板在主窗打开并激活主窗,输入进搜索框(VSCode 同)
 // Playwright 默认焦点模拟让每个窗口 document.hasFocus() 都为 true → 关掉它,用 BrowserWindow.focus() 真正切换窗口。窗口有没有系统焦点
 // 走 expectOsFocus(应用不在前台时记未验证进汇总);「激活了 / 没激活哪个窗口」另记应用的 BrowserWindow#focus 调用(产品行为)。
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -14,6 +14,7 @@ import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
+import { waitForTestHooks } from './helpers/app-ready';
 import { expectOsFocus, isPageWindowFocused, recordWindowFocusCalls } from './helpers/os-focus';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
 
@@ -244,12 +245,15 @@ async function launchAndPopOut(
   open: string,
   locate: (win: Page) => ReturnType<Page['locator']>,
   prepare?: (win: Page) => Promise<unknown>,
-): Promise<{ app: ElectronApplication; win: Page; child: Page }> {
+  /** 启动前写 userData(如第三方插件)。 */
+  seed?: (ud: string, ws: string) => void,
+): Promise<{ app: ElectronApplication; win: Page; child: Page; ws: string }> {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui402-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'ui402-ws-'));
   dirs.push(ud, ws);
   for (const [name, text] of Object.entries(files)) writeFileSync(path.join(ws, name), text);
   seedExplorerJson(ud, { root: ws });
+  seed?.(ud, ws);
   const app = await launchContinuo(ud);
   apps.push(app);
   const win = await app.firstWindow();
@@ -264,7 +268,7 @@ async function launchAndPopOut(
   await child.waitForLoadState('domcontentloaded');
   await disableFocusEmulation(win);
   await disableFocusEmulation(child);
-  return { app, win, child };
+  return { app, win, child, ws };
 }
 
 const focusMain = (app: ElectronApplication): Promise<void> =>
@@ -326,5 +330,132 @@ test('子窗欢迎页「新建文本文件」→ 新文件开在主窗,主窗被
   await start.click();
   await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null), { timeout: 10_000 }).toBe(true);
   await expect.poll(async () => (await calls()).filter((url) => !url.includes('popout=1')), { timeout: 10_000 }).not.toEqual([]);
+  await expectOsFocus(app, () => focusedWindow(app), 'main');
+});
+
+// 第 126 轮 A1 复审(BDD 第 4 条):只有用户发起才激活窗口。插件(第三方,真实 PluginManager 加载)经 setTimeout 显示输出面板 /
+// 带行号打开文件 → 不把子窗顶到前台;搜索结果双击(用户)→ 激活编辑器所在窗口。
+const PROBE = 'com.e2e.focusprobe';
+const PROBE_MAIN = `const { Plugin } = globalThis.co;
+export default class FocusProbe extends Plugin {
+  onload() {
+    this.app.output.appendLine('focus probe ready');
+    globalThis.__e2eProbe = {
+      show: () => this.app.output.show(),
+      // 已持久化的 scope 在首次 requestScope 时水合,覆盖 → 静默授予(不弹窗)
+      open: async (dir, file, line) => {
+        if ((await this.app.fs.requestScope([{ path: dir, mode: 'r' }])) !== 'grant') return { ok: false, code: 'SCOPE' };
+        return this.app.editor.openFile(file, { line });
+      },
+    };
+  }
+}
+`;
+/** 第三方插件 PROBE:已授权 fs、可读工作区(授权记录直接写进 userData,省去两次授权弹窗)。 */
+function seedProbe(ud: string, ws: string): void {
+  const plugins = path.join(ud, 'plugins');
+  mkdirSync(path.join(plugins, PROBE), { recursive: true });
+  writeFileSync(
+    path.join(plugins, PROBE, 'manifest.json'),
+    JSON.stringify({ id: PROBE, name: 'Focus Probe', version: '1.0.0', permissions: ['fs'] }),
+  );
+  writeFileSync(path.join(plugins, PROBE, 'main.js'), PROBE_MAIN);
+  writeFileSync(path.join(plugins, '_enabled.json'), JSON.stringify([PROBE]));
+  writeFileSync(path.join(plugins, '_permissions.json'), JSON.stringify({ [PROBE]: [{ permission: 'fs', granted: true, decidedAt: 1 }] }));
+  writeFileSync(path.join(plugins, '_plugin-path-scopes.json'), JSON.stringify({ [PROBE]: [{ path: ws, mode: 'r' }] }));
+}
+type Probe = { show(): void; open(dir: string, file: string, line: number): Promise<{ ok: boolean; lineApplied?: boolean }> };
+const probe = (page: Page) => page.waitForFunction(() => (globalThis as { __e2eProbe?: unknown }).__e2eProbe !== undefined);
+
+test('插件 setTimeout 里 app.output.show()(输出面板在子窗,主窗获焦)→ 显示插件通道,不激活子窗;用户「显示输出」→ 激活', async () => {
+  test.setTimeout(120_000);
+  const { app, win, child } = await launchAndPopOut(
+    { 'main-file.ts': 'export const main = 1;\n' },
+    'main-file.ts',
+    (page) => page.locator('[data-output-channel-picker]'),
+    async (page) => {
+      await waitForTestHooks(page);
+      await page.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+    },
+    seedProbe,
+  );
+  await probe(win);
+  await expect(child.locator('[data-output-channel-picker]')).toBeVisible({ timeout: 10_000 });
+  await focusMain(app);
+  await expectOsFocus(app, () => focusedWindow(app), 'main');
+  const calls = await recordWindowFocusCalls(app);
+  await win.evaluate(() => {
+    setTimeout(() => (globalThis as unknown as { __e2eProbe: Probe }).__e2eProbe.show(), 0);
+  });
+  await expect(child.locator(`[data-output-channel="plugin:${PROBE}"]`)).toContainText('focus probe ready', { timeout: 10_000 });
+  await win.waitForTimeout(500);
+  expect(await calls()).toEqual([]);
+  await expectOsFocus(app, () => focusedWindow(app), 'main', 2_000);
+
+  // 对照:用户命令(同一面板、同一窗口状态)照旧激活子窗
+  await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+  await expect.poll(async () => (await calls()).filter((url) => url.includes('popout=1')), { timeout: 10_000 }).not.toEqual([]);
+});
+
+test('插件 app.editor.openFile 带行号(编辑器在主窗,子窗获焦)→ 主窗编辑器定位并获 DOM 焦点,不激活主窗', async () => {
+  test.setTimeout(120_000);
+  // 输出面板所在的组弹出到子窗(子窗里没有编辑器组:打开落在主窗的活动编辑器组,见 popout-open-target)
+  const { app, win, child, ws } = await launchAndPopOut(
+    { 'probe-target.ts': 'export const first = 1;\nexport const second = 2;\n' },
+    'probe-target.ts',
+    (page) => page.locator('[data-output-channel-picker]'),
+    async (page) => {
+      await waitForTestHooks(page);
+      await page.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+    },
+    seedProbe,
+  );
+  await probe(win);
+  await expect(child.locator('[data-output-channel-picker]')).toBeVisible({ timeout: 10_000 });
+  await expect(editorRoots(child)).toHaveCount(0);
+  await expect(editorRoots(win).locator('.cm-content')).toContainText('second', { timeout: 10_000 });
+  await focusPopout(app);
+  await expectOsFocus(app, () => focusedWindow(app), 'popout');
+  const calls = await recordWindowFocusCalls(app);
+  const result = await win.evaluate(
+    async ([dir, file]) => JSON.stringify(await (globalThis as unknown as { __e2eProbe: Probe }).__e2eProbe.open(dir!, file!, 2)),
+    [ws, path.join(ws, 'probe-target.ts')],
+  );
+  expect(JSON.parse(result)).toEqual({ ok: true, lineApplied: true });
+  await expect(win.locator('.cm-activeLine')).toContainText('export const second');
+  await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null)).toBe(true);
+  await win.waitForTimeout(500);
+  expect(await calls()).toEqual([]);
+  await expectOsFocus(app, () => focusedWindow(app), 'popout', 2_000);
+});
+
+test('搜索面板在子窗、子窗获焦:双击结果 → 主窗编辑器定位获焦,主窗被激活;单击(只定位)→ 不激活', async () => {
+  test.setTimeout(120_000);
+  const QUERY = /^(搜索|Search|검색)$/;
+  const { app, win, child } = await launchAndPopOut(
+    { 'main-file.ts': 'export const main = 1;\n', 'zz-needle.ts': 'const a = 0;\nexport const needle = 7;\n' },
+    'main-file.ts',
+    (page) => page.locator('[data-testid=search-panel]'),
+    async (page) => {
+      await waitForTestHooks(page);
+      await page.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.findInFiles'));
+    },
+  );
+  await child.getByRole('textbox', { name: QUERY }).fill('needle');
+  const rows = child.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ }).getByRole('treeitem');
+  await expect(rows).toHaveCount(2, { timeout: 15_000 });
+  await focusPopout(app);
+  await expectOsFocus(app, () => focusedWindow(app), 'popout');
+  const calls = await recordWindowFocusCalls(app);
+  const mainCalls = async () => (await calls()).filter((url) => !url.includes('popout=1'));
+
+  await rows.nth(1).click();
+  await expect(win.locator('.cm-activeLine')).toContainText('export const needle', { timeout: 10_000 });
+  await win.waitForTimeout(500);
+  expect(await mainCalls()).toEqual([]);
+
+  await rows.nth(1).dblclick();
+  await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null), { timeout: 10_000 }).toBe(true);
+  await expect.poll(mainCalls, { timeout: 10_000 }).not.toEqual([]);
   await expectOsFocus(app, () => focusedWindow(app), 'main');
 });

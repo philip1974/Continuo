@@ -217,8 +217,16 @@ async function openInEditor(
         line: at.line,
         column: at.column,
         length: opts.length,
-        // 视图就绪、定位那一刻才判断(读盘 / 挂载期间焦点可能被用户移走)
-        focus: focusIntent === null ? false : () => focusIntent.shouldFocus(state.activeGroupId),
+        // 视图就绪、定位那一刻才判断(读盘 / 挂载期间焦点可能被用户移走);判定聚焦(视图紧接着获焦)→ 用户发起时激活编辑器所在
+        // 窗口(搜索结果 / 链接 / 转到定义…打开到另一窗口的编辑器;程序来源不激活,见 EditorFocusIntent.activateWindow)
+        focus:
+          focusIntent === null
+            ? false
+            : () => {
+                const focus = focusIntent.shouldFocus(state.activeGroupId);
+                if (focus) focusIntent.activateWindow(state.activeGroupId);
+                return focus;
+              },
       });
     } catch (err) {
       return { ok: false, code: 'EXCEPTION', message: errorMessage(err) };
@@ -260,11 +268,14 @@ async function openInEditor(
       return { ok: true, lineApplied: false, reason: 'tab-not-mounted' };
     }
     const at: GotoLineRequest = clamp ? clampGotoLine(target, view.state.doc) : target;
-    // 焦点意图判否(preserveFocus,或打开期间焦点被用户移到别处的输入框)→ 只定位不聚焦
-    outcome =
-      focusIntent !== null && focusIntent.shouldFocus(now.activeGroupId)
-        ? scrollToLine(view, at.line, at.column, opts.length)
-        : scrollToLine(view, at.line, at.column, opts.length, { focus: false });
+    // 焦点意图判否(preserveFocus,或打开期间焦点被用户移到别处的输入框)→ 只定位不聚焦;聚焦 → 用户发起时同时激活编辑器所在
+    // 窗口(同上方 Milkdown 分支)
+    if (focusIntent !== null && focusIntent.shouldFocus(now.activeGroupId)) {
+      outcome = scrollToLine(view, at.line, at.column, opts.length);
+      if (outcome === 'applied') focusIntent.activateWindow(now.activeGroupId);
+    } else {
+      outcome = scrollToLine(view, at.line, at.column, opts.length, { focus: false });
+    }
   } catch (err) {
     return {
       ok: false,

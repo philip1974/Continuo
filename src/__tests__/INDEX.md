@@ -2142,6 +2142,7 @@
 
 ## [popout-picker(popout 子窗里打开选择器 / 主窗面板时,焦点与界面在同一窗口)](./popout-picker/README.md)
 
+- [`open-at-line-window.spec.ts`](./popout-picker/open-at-line-window.spec.ts)
 - [`popout-picker.spec.tsx`](./popout-picker/popout-picker.spec.tsx)
 - [`window-focus-ipc.spec.ts`](./popout-picker/window-focus-ipc.spec.ts)
 

@@ -25,6 +25,7 @@ import { reconcileTerminalPanels } from '@/shell/dock/DockReconciler';
 import { showExplorer } from '@/panels/Explorer/explorer-commands';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
+import { createScopedAppController } from '@/plugins/scoped-app';
 import { useCommandHotkeys } from '@/plugins/command-palette/useCommandHotkeys';
 import { useCommandPaletteHotkey } from '@/plugins/command-palette/useCommandPaletteHotkey';
 import { useQuickOpenHotkey } from '@/plugins/quick-open/useQuickOpenHotkey';
@@ -320,5 +321,72 @@ describe('3. 把焦点交给 popout 子窗里的目标 → 经 window:focus 激�
     expect(await revealSymbol(target, symbol, { focus: true, record: false })).toBe(true);
     expect(focusWindow).toHaveBeenCalledWith({ popoutName: 'popout-1' });
     view.destroy();
+  });
+});
+
+// 第 126 轮 A1 复审:插件 setTimeout 里 app.output.show(),输出面板在子窗 → 主窗正在打字时子窗被顶到前台。VSCode 扩展调用不切
+// 原生窗口(hostService.focus / moveTop 只在用户发起的编辑器组激活路径);Continuo 约定插件 / agent 不抢窗口。
+describe('4. 程序来源(插件)显示面板 → 照常显示,不激活窗口', () => {
+  /** 输出面板在子窗;主窗获焦。 */
+  function outputInPopout(): { api: DockviewApi; win: Window } {
+    const { api, win, popped } = withPopout();
+    api.addPanel({ id: 'output', component: 'output', title: 'Output', position: { referenceGroup: popped.group, direction: 'within' } });
+    win.name = 'popout-1';
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.spyOn(win.document, 'hasFocus').mockReturnValue(false);
+    vi.spyOn(win, 'focus').mockImplementation(() => undefined);
+    return { api, win };
+  }
+  const plugin = () => createScopedAppController(coApp, 'com.e2e.show', null, 'tok', [], 'Show').app;
+
+  it('插件 app.output.show() → 输出面板成为活动面板,不激活子窗;用户「显示输出」命令 → 激活子窗', async () => {
+    const { api } = outputInPopout();
+    api.getPanel('popped')!.api.setActive();
+    plugin().output.show();
+    await waitFor(() => expect(api.activePanel?.id).toBe('output'));
+    expect(focusWindow).not.toHaveBeenCalled();
+
+    api.getPanel('popped')!.api.setActive();
+    await coApp.commands.execute('workbench.view.output');
+    expect(focusWindow).toHaveBeenCalledWith({ popoutName: 'popout-1' });
+  });
+
+  it('插件 commands.execute / commands.get(..).fn() 执行「显示输出」、app.dock.openPanel(面板在子窗)→ 不激活子窗', async () => {
+    const { api, popped } = (() => {
+      const r = outputInPopout();
+      return { api: r.api, popped: r.api.getPanel('popped')! };
+    })();
+    const app = plugin();
+    await app.commands.execute('workbench.view.output');
+    popped.api.setActive();
+    await app.commands.get('workbench.view.output')!.fn();
+    expect(api.activePanel?.id).toBe('output');
+    const reg = app.panels.register({ type: 'com.e2e.show.panel', title: 'Pp', factory: () => null });
+    api.addPanel({ id: 'com.e2e.show.panel', component: 'com.e2e.show.panel', title: 'Pp', position: { referenceGroup: popped.group, direction: 'within' } });
+    popped.api.setActive();
+    app.dock.openPanel('com.e2e.show.panel');
+    expect(api.activePanel?.id).toBe('com.e2e.show.panel');
+    expect(focusWindow).not.toHaveBeenCalled();
+    reg.dispose();
+  });
+
+  it('插件在布局恢复前 show(排队)→ 恢复后执行时同样不激活;子窗获焦时显示主窗里的输出面板 → 不激活主窗', async () => {
+    const { api, win } = outputInPopout();
+    setDockApi(api, { layoutPending: true });
+    plugin().output.show();
+    markDockLayoutRestored(api);
+    await waitFor(() => expect(api.activePanel?.id).toBe('output'));
+    expect(focusWindow).not.toHaveBeenCalled();
+
+    // 输出面板移回主窗、焦点在子窗:插件 show 不把主窗拉到前台(用户命令照旧激活主窗,见第 2 条)
+    api.getPanel('output')!.api.moveTo({ group: api.getPanel('editor')!.group, position: 'center' });
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    vi.mocked(win.document.hasFocus).mockReturnValue(true);
+    plugin().output.show();
+    await Promise.resolve();
+    expect(focusWindow).not.toHaveBeenCalled();
+    await coApp.commands.execute('workbench.view.output');
+    expect(focusWindow).toHaveBeenCalledTimes(1);
+    expect(focusWindow).toHaveBeenCalledWith();
   });
 });

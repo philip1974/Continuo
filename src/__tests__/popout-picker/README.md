@@ -44,6 +44,24 @@ renderer 的 `window.focus()` 不激活原生窗口(Electron 45):从主窗把焦
   `showEditorGroupPanel`、大纲单击 / 选择器预览)→ 不激活(VSCode `preserveFocus` 打开同样不 moveTop)
 - main:`window:focus` 带 `popoutName` → 激活发起方打开的那个子窗;子窗正在关闭 / 已关 → 不操作
 
+### 4. 只有用户发起才激活窗口;「打开并定位到行」同样激活(第 126 轮 A1 复审)
+
+VSCode:扩展调用(`outputChannel.show`、`showTextDocument`)不切原生窗口,`hostService.focus / moveTop` 只在用户发起的编辑器组
+激活路径;Continuo 约定插件 / agent 不抢窗口。此前插件 `setTimeout` 里 `app.output.show()`(输出面板在子窗)把子窗顶到前台,
+主窗正在打的字落进子窗;而搜索结果双击等「打开并定位到行」只 `view.focus()`,系统焦点留在原窗口。
+
+- 程序来源在 `withoutWindowActivation(fn)`(`main-window-focus.ts`)里发起:期间 `activateWindow` / `focusMainWindowFromPopout`
+  不操作;面板照常显示、编辑器照常定位 / 聚焦(DOM 焦点不变),只是不切换原生窗口
+  - 插件边界(`scoped-app`):`app.output.show()`、`app.dock.openPanel()`、`app.editor.openFile()`(含经主进程校验读取的
+    `openVerifiedFile`)、第三方插件 `commands.execute` / `commands.get(..).fn()` 执行的命令
+  - 调试停下自动定位(`debug-auto-reveal`,含用户单步后的停下)
+  - 布局恢复前排队的面板入口(`runWhenDockLayoutReady`)按排队时的来源执行
+- 编辑器焦点意图(`captureEditorFocusIntent`)在发起那一刻记下来源:用户发起的意图聚焦时激活编辑器组所在窗口
+  (`intent.focus()` 兑现时,及 `intent.activateWindow(groupId)`);程序来源的只聚焦
+- 「打开并定位到行」(`co-app` `openInEditor`,CodeMirror `scrollToLine` / Milkdown 定位)判定聚焦 → `intent.activateWindow`:
+  搜索结果双击 / Enter、搜索编辑器打开结果、终端 ⌘ 单击 file:line、调试面板点栈帧 / 断点、Markdown 链接、转到定义;
+  只定位不聚焦(`preserveFocus`:搜索结果单击)→ 不激活
+
 ## 模块
 
 | 文件 | 职责 |
@@ -52,8 +70,10 @@ renderer 的 `window.focus()` 不激活原生窗口(Electron 45):从主窗把焦
 | `src/plugins/picker/picker-window.tsx` | `PickerPortal`:按 `hostDocument` portal;子窗关闭 → 关闭 |
 | `src/plugins/picker/use-picker-toggle-hotkey.ts` | ⌘P / ⇧⌘P 在主窗与各 popout 子窗监听 |
 | `src/plugins/command-palette/useCommandHotkeys.ts` | `POPOUT_HOTKEY_COMMAND_IDS` 加转到行 / 打开最近 / 显示所有命令 |
-| `src/shell/dock/main-window-focus.ts` | `focusMainWindowFromPopout`、`activateWindow` |
-| `src/panels/Editor/editor-focus-registry.ts` | 兑现编辑器聚焦时激活编辑器组所在窗口 |
+| `src/shell/dock/main-window-focus.ts` | `focusMainWindowFromPopout`、`activateWindow`、`withoutWindowActivation` |
+| `src/panels/Editor/editor-focus-registry.ts` | 兑现编辑器聚焦时激活编辑器组所在窗口;意图记下来源(`activateWindow`) |
+| `src/plugins/co-app.ts` | 打开并定位到行聚焦时激活编辑器所在窗口(`open-at-line-window.spec.ts`) |
+| `src/plugins/scoped-app.ts` / `src/panels/Debug/debug-auto-reveal.ts` | 程序来源入口包 `withoutWindowActivation` |
 | `src/panels/Editor/markdown-symbol-navigation.ts` / `markdown-outline-registry.ts` | 聚焦定位时激活编辑器所在窗口 |
 | `electron/main/ipc/window.ipc.ts` | `window:focus`(可带 `popoutName`) |
 

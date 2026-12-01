@@ -54,6 +54,7 @@ import {
 import { getCachedClipboard, getCachedFetch } from './sandbox-sweep';
 import { coApi } from '@/lib/co-api';
 import { joinPath } from '@/lib/path-cross';
+import { withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import {
   MAX_WRITE_BYTES,
   FS_PATH_MAX,
@@ -714,7 +715,7 @@ function makeEditor(
       if (!store) {
         // store=null(向后兼容 / 测试,见文件头):不做 scope 检查,直接转发。
         if (life.revoked) return revokedResult;
-        return rawEditor.openFile(path, opts);
+        return withoutWindowActivation(() => rawEditor.openFile(path, opts));
       }
 
       // 安全:不是「scope 探测通过 → 宿主受信通道按插件给的路径另读一次」—— 两步之间插件可并发 rename 换入指向
@@ -740,7 +741,8 @@ function makeEditor(
         releasePluginOpenedPath(read.canonicalPath);
         return revokedResult;
       }
-      return rawEditor.openVerifiedFile(read.canonicalPath, read.content, opts, path);
+      // 程序来源:定位后聚焦编辑器,但不把编辑器所在的窗口拉到前台(焦点意图在打开时记下,见 captureEditorFocusIntent)
+      return withoutWindowActivation(() => rawEditor.openVerifiedFile(read.canonicalPath, read.content, opts, path));
     },
   };
 }
@@ -765,7 +767,7 @@ function makeDock(pluginId: string, rawDock: CoDockApi, life: ScopedLifecycle): 
   return {
     openPanel(panelId) {
       assertLiveUi(pluginId, 'dock.openPanel', life);
-      rawDock.openPanel(panelId);
+      withoutWindowActivation(() => rawDock.openPanel(panelId));
     },
   };
 }
@@ -824,7 +826,9 @@ function makeOutput(
       assertLiveUi(pluginId, onShow, life);
       ensureOutputChannel(id, name, pluginId);
       setActiveOutputChannel(id);
-      void Promise.resolve(coApp.commands.get(SHOW_OUTPUT_COMMAND)?.fn()).catch((err: unknown) =>
+      // 程序来源:显示输出面板,不把它所在的窗口拉到前台(见 withoutWindowActivation)
+      const spec = coApp.commands.get(SHOW_OUTPUT_COMMAND);
+      void Promise.resolve(spec && withoutWindowActivation(() => spec.fn())).catch((err: unknown) =>
         console.warn('[scoped-app] show output failed', err),
       );
     },
@@ -1027,7 +1031,9 @@ function trackContributions<T extends object, K extends keyof T & string>(
       apply(target, thisArg, args) {
         assertLiveUi(pluginId, capability, life);
         beforeCall?.();
-        return Reflect.apply(target as (...a: unknown[]) => unknown, thisArg, args);
+        const run = () => Reflect.apply(target as (...a: unknown[]) => unknown, thisArg, args);
+        // beforeCall = 第三方插件经查询结果直接调用宿主命令的 fn:同 commands.execute,程序来源不激活窗口
+        return beforeCall === undefined ? run() : withoutWindowActivation(run);
       },
       construct(target, args, newTarget) {
         assertLiveUi(pluginId, capability, life);
@@ -1123,6 +1129,8 @@ function trackContributions<T extends object, K extends keyof T & string>(
               return Promise.reject(err);
             }
           }
+          // 第三方插件执行命令是程序来源:命令照常执行,不把另一个窗口拉到前台(见 withoutWindowActivation)
+          return withoutWindowActivation(() => call(prop, args));
         }
         return call(prop, args);
       };
