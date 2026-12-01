@@ -3,7 +3,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EditorSelection } from '@codemirror/state';
+import { EditorSelection, EditorState, type SelectionRange } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 
 vi.mock('@/plugins/settings/values-store', async () => ({
@@ -16,6 +16,7 @@ vi.mock('../../lib/co-api', () => ({ coApi: { fs: { readImage: mocks.readImage }
 
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { ImageViewer } from '../../panels/Editor/ImageViewer';
+import { restoredTopLineScroll, restoredTopLineScrollHandler } from '../../panels/Editor/codemirror-mode-anchor';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import {
@@ -340,6 +341,108 @@ describe('恢复:tab 恢复后按快照定位', () => {
   it('未切换过模式的旧快照 → 模式保持默认 source', () => {
     hydrateStores(snapWith({ openFilePaths: [], activePath: null }));
     expect(useEditorStore.getState().mode).toBe('source');
+  });
+});
+
+describe('恢复后的再对齐只在头几次行高变化里、且 scrollTop 仍是自己写入的值时进行(VSCode 只恢复一次)', () => {
+  const LINES = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n');
+  type Measure = NonNullable<Parameters<EditorView['requestMeasure']>[0]>;
+  let views: EditorView[] = [];
+  afterEach(() => {
+    for (const v of views) v.destroy();
+    views = [];
+  });
+
+  /** 只装恢复滚动处理的视图,按快照(第 50 行 + 偏移 7)还原;shift 模拟该行量出实际高度后的位移。 */
+  function restoredView() {
+    const state = EditorState.create({ doc: LINES, extensions: [restoredTopLineScrollHandler] });
+    const view = new EditorView({ state, parent: document.body });
+    views.push(view);
+    const target = restoredTopLineScroll(state, 50, 7);
+    const handled = view.state
+      .facet(EditorView.scrollHandler)
+      .some((h) => h(view, (target.value as { range: SelectionRange }).range, { x: 'nearest', y: 'start', xMargin: 5, yMargin: 5 }));
+    expect(handled).toBe(true);
+    const restored = view.scrollDOM.scrollTop;
+    let shift = 0;
+    const lineBlockAt = view.lineBlockAt.bind(view);
+    vi.spyOn(view, 'lineBlockAt').mockImplementation((pos) => {
+      const b = lineBlockAt(pos);
+      return Object.assign(Object.create(Object.getPrototypeOf(b)), b, { top: b.top + shift });
+    });
+    return { view, restored, setShift: (px: number) => (shift = px) };
+  }
+
+  /** 视图报告一次行高变化(CodeMirror 量完一轮);返回「执行它排下的测量请求」的函数。 */
+  function reportHeightChange(view: EditorView): () => void {
+    const requests: Measure[] = [];
+    const spy = vi.spyOn(view, 'requestMeasure').mockImplementation((r) => void (r && requests.push(r as Measure)));
+    const update = { view, state: view.state, docChanged: false, selectionSet: false, transactions: [], heightChanged: true };
+    for (const listener of view.state.facet(EditorView.updateListener)) listener(update as never);
+    spy.mockRestore();
+    return () => {
+      for (const r of requests) r.write?.(r.read(view), view);
+    };
+  }
+
+  /** 行高变化并立即执行排下的测量请求;返回执行后的 scrollTop。 */
+  function heightChanged(view: EditorView): number {
+    reportHeightChange(view)();
+    return view.scrollDOM.scrollTop;
+  }
+
+  it('还原后行高量出、该行微移 → 按首行 + 偏移再对齐;至多再对齐有限次', () => {
+    const { view, restored, setShift } = restoredView();
+    for (let i = 1; i <= 4; i++) {
+      setShift(i);
+      expect(heightChanged(view)).toBeCloseTo(restored + i, 5);
+    }
+    setShift(9);
+    expect(heightChanged(view)).toBeCloseTo(restored + 4, 5);
+  });
+
+  it.each([
+    ['选区跳转(⌘↓ / PageDown / 查找 / 转到行)', (v: EditorView) => v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true })],
+    ['只改选区', (v: EditorView) => v.dispatch({ selection: { anchor: 3 } })],
+    ['带 scrollIntoView 的事务', (v: EditorView) => v.dispatch({ scrollIntoView: true })],
+    ['文档修改', (v: EditorView) => v.dispatch({ changes: { from: 0, insert: 'x' } })],
+  ])('%s → 之后不再对齐', (_name, act) => {
+    const { view, restored, setShift } = restoredView();
+    act(view);
+    view.scrollDOM.scrollTop = restored;
+    setShift(3);
+    expect(heightChanged(view)).toBe(restored);
+  });
+
+  it('别的滚动目标(大纲 / 转到定义 / 调试停点的 scrollIntoView 效果)交给视图处理时 → 之后不再对齐', () => {
+    const { view, restored, setShift } = restoredView();
+    const other = EditorView.scrollIntoView(EditorSelection.cursor(9), { y: 'center' });
+    for (const h of view.state.facet(EditorView.scrollHandler)) {
+      h(view, (other.value as { range: SelectionRange }).range, { x: 'nearest', y: 'center', xMargin: 5, yMargin: 5 });
+    }
+    setShift(3);
+    expect(heightChanged(view)).toBe(restored);
+  });
+
+  it('scrollTop 被别人改过(跳转在 scroll 事件之前已排着对齐请求时)→ 写回前发现不是自己写入的值,停止且不拉回', () => {
+    const { view, setShift } = restoredView();
+    // 先排下对齐请求,再由别人滚动,最后才执行请求(CodeEditor 的 scroll 观察器同步读布局时会先冲刷排着的测量)
+    setShift(2);
+    const runQueued = reportHeightChange(view);
+    view.scrollDOM.scrollTop = 4000;
+    runQueued();
+    expect(view.scrollDOM.scrollTop).toBe(4000);
+    // 之后即使回到原值附近也不恢复对齐
+    setShift(5);
+    expect(heightChanged(view)).toBe(4000);
+  });
+
+  it('用户滚动(scroll 事件时 scrollTop 不是自己写入的值)→ 之后不再对齐', () => {
+    const { view, setShift } = restoredView();
+    view.scrollDOM.scrollTop = 1234;
+    view.scrollDOM.dispatchEvent(new Event('scroll'));
+    setShift(3);
+    expect(heightChanged(view)).toBe(1234);
   });
 });
 

@@ -9,6 +9,7 @@ import { EDITOR_MODE_PREVIEW, editorModeButton, editorTab, openWorkspaceFile } f
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
+import { QUICK_OPEN_SEARCH } from './helpers/palette';
 
 /** w×h 纯色不透明 RGB PNG。 */
 function solidPng(w: number, h: number): Buffer {
@@ -185,6 +186,138 @@ test('重启:光标与滚动位置、Markdown 预览模式、图片缩放都恢�
     await editorTab(win2, 'pic.png').click();
     await expect(win2.locator(`${IMAGE_VIEWER} img`)).toBeVisible({ timeout: 10_000 });
     await expect(zoomText(win2)).toContainText('150%');
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(ud, { recursive: true, force: true });
+  }
+});
+
+// ── 恢复后的跳转不被拉回(VSCode restoreViewState 只设一次 scrollTop,之后没有对齐循环)────────────────
+const JUMP_LINES = 3000;
+const PLAIN = Array.from({ length: JUMP_LINES }, (_, i) => `const v${i + 1} = ${i + 1};${i + 1 === 2900 ? ' // needle' : ''}`).join('\n') + '\n';
+const DOC_MD = Array.from({ length: JUMP_LINES / 2 }, (_, i) => `para ${i + 1}`).join('\n\n') + '\n';
+
+/** 活动编辑器滚到中间(视口顶不在行边界上),返回 scrollTop。 */
+async function scrollToMiddle(win: Page): Promise<number> {
+  return win.locator('.cm-scroller').evaluate(async (el) => {
+    el.scrollTop = Math.round(el.scrollHeight / 3) + 7;
+    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    return el.scrollTop;
+  });
+}
+
+/** 等恢复后的初始滚动应用(scrollTop > 0 且稳定几帧),返回此时的 scrollTop。 */
+async function settledRestoredScroll(win: Page): Promise<number> {
+  await expect.poll(() => win.locator('.cm-scroller').evaluate((el) => el.scrollTop), { timeout: 10_000 }).toBeGreaterThan(1000);
+  return win.locator('.cm-scroller').evaluate(async (el) => {
+    for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    return el.scrollTop;
+  });
+}
+
+/** 若干帧后光标所在行(活动行)的文字与它是否完整落在视口内;活动行没渲染(在视口外)→ 不在视口内。 */
+async function activeLineInView(win: Page): Promise<{ text: string; inView: boolean; top: number }> {
+  return win.locator('.cm-scroller').evaluate(async (el) => {
+    for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    const box = el.getBoundingClientRect();
+    const line = el.querySelector('.cm-activeLine');
+    const r = line?.getBoundingClientRect();
+    return {
+      text: line?.textContent ?? '',
+      // 按行中点判:CodeMirror 按估算高度滚到末行时可差几像素(与恢复无关);被拉回时活动行根本不在视口附近
+      inView: !!r && (r.top + r.bottom) / 2 > box.top && (r.top + r.bottom) / 2 < box.bottom,
+      top: el.scrollTop,
+    };
+  });
+}
+
+/** 光标所在行落在视口内、行文字匹配,且 scrollTop 离恢复位置足够远(没被拉回)。 */
+async function expectJumpedTo(win: Page, text: string | RegExp, restored: number): Promise<void> {
+  await expect.poll(async () => (await activeLineInView(win)).inView, { timeout: 5_000 }).toBe(true);
+  const after = await activeLineInView(win);
+  expect(after.text).toMatch(text);
+  expect(Math.abs(after.top - restored)).toBeGreaterThan(100);
+}
+
+const RESTART_JUMPS: ReadonlyArray<{ name: string; file: string; jump: (win: Page) => Promise<void>; target: string | RegExp }> = [
+  { name: '⌘↓', file: 'plain.ts', jump: (w) => w.keyboard.press('ControlOrMeta+ArrowDown'), target: /^$/ },
+  { name: 'Markdown 源码视图 ⌘↓', file: 'doc.md', jump: (w) => w.keyboard.press('ControlOrMeta+ArrowDown'), target: /^$/ },
+  { name: 'PageDown', file: 'plain.ts', jump: (w) => w.keyboard.press('PageDown'), target: /^const v\d+ = \d+;/ },
+  {
+    name: '⌘F 输入后回车',
+    file: 'plain.ts',
+    jump: async (w) => {
+      await w.keyboard.press('ControlOrMeta+KeyF');
+      await expect(w.locator('.cm-search [name="search"]')).toBeFocused();
+      await w.keyboard.type('needle');
+      await w.keyboard.press('Enter');
+    },
+    target: 'const v2900 = 2900; // needle',
+  },
+  {
+    name: '⌃G 转到行',
+    file: 'plain.ts',
+    jump: async (w) => {
+      await w.keyboard.press('Control+g');
+      await expect(w.getByRole('combobox', { name: QUICK_OPEN_SEARCH })).toHaveValue(':');
+      await w.keyboard.type('2500');
+      await w.keyboard.press('Enter');
+    },
+    target: 'const v2500 = 2500;',
+  },
+];
+
+for (const { name, file, jump, target } of RESTART_JUMPS) {
+  test(`重启后 ${name} 跳到目标,光标在视口内(不被拉回恢复位置)`, async () => {
+    test.setTimeout(90_000);
+    const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
+    const ws = mkdtempSync(path.join(tmpdir(), 'continuo-state-ws-'));
+    try {
+      writeFileSync(path.join(ws, file), file.endsWith('.md') ? DOC_MD : PLAIN);
+      seedExplorerJson(ud, { root: ws });
+      const win1 = await launch(ud);
+      await openWorkspaceFile(win1, [file]);
+      await expect(win1.locator('.cm-content')).toBeVisible();
+      expect(await scrollToMiddle(win1)).toBeGreaterThan(1000);
+      await closeDiscardingUnsaved(apps.pop()!);
+
+      const win2 = await launch(ud);
+      await expect(win2.locator('header').first()).toContainText(file, { timeout: 15_000 });
+      const restored = await settledRestoredScroll(win2);
+      // 聚焦不点击(点击本身会改选区)
+      await win2.locator('.cm-content').focus();
+      await jump(win2);
+      await expectJumpedTo(win2, target, restored);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(ud, { recursive: true, force: true });
+    }
+  });
+}
+
+test('⇧⌘T 重开(经同一 seed 恢复)后 ⌘↓ 生效,不被拉回恢复位置', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'continuo-state-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'a.ts'), 'export const a = 1;\n');
+    writeFileSync(path.join(ws, 'plain.ts'), PLAIN);
+    seedExplorerJson(ud, { root: ws });
+    const win = await launch(ud);
+    await openWorkspaceFile(win, ['a.ts']);
+    await openWorkspaceFile(win, ['plain.ts']);
+    await expect(win.locator('.cm-content')).toBeVisible();
+    expect(await scrollToMiddle(win)).toBeGreaterThan(1000);
+    await win.locator('.cm-content').focus();
+    await win.keyboard.press('ControlOrMeta+w');
+    await expect(editorTab(win, 'plain.ts')).toHaveCount(0);
+
+    await win.keyboard.press('ControlOrMeta+Shift+T');
+    await expect(win.locator('header').first()).toContainText('plain.ts', { timeout: 10_000 });
+    const restored = await settledRestoredScroll(win);
+    await win.locator('.cm-content').focus();
+    await win.keyboard.press('ControlOrMeta+ArrowDown');
+    await expectJumpedTo(win, /^$/, restored);
   } finally {
     rmSync(ws, { recursive: true, force: true });
     rmSync(ud, { recursive: true, force: true });

@@ -57,8 +57,13 @@ editor?: {
   + `topOffset`(VSCode `codeEditorWidget.restoreViewState` 按 firstPosition 行位置 + firstPositionDeltaTop 还原;由
   `codemirror-mode-anchor` 的 scrollHandler 接手,不走按字符矩形对齐、带 5px 边距的 `scrollIntoView(y: 'start')`)。
   未滚动过的文件(首行第 1 行、无偏移)scrollTop 为 0,不越过内容区 12px 上内边距;旧快照只有首行(无偏移)时该行行顶贴视口顶。
-  首行收进新文档范围(外部改短的文件不越界)。还原后视口附近的行陆续量出实际高度时按首行 + 偏移再对齐,直到用户滚动或文档被修改
-  (CodeMirror 的滚动锚定只补 > 1px 的单次变化)
+  首行收进新文档范围(外部改短的文件不越界)。
+- 还原只设一次 scrollTop(VSCode 恢复时按 firstPositionDeltaTop 算一次,之后没有对齐循环);视口附近的行随后量出实际高度时,
+  至多再对齐 4 次(只覆盖首次挂载后头几轮测量),且每次写回前 scrollTop 必须仍等于上次自己写入(读回)的值。以下任一出现即
+  **永久停止**,不再对齐:scrollTop 不是自己写入的值(用户滚动、CodeMirror 锚定补偿、别处直接改 scrollTop —— 包括 scroll
+  观察器同步读布局时先冲刷了排着的对齐请求)、选区变化、文档修改、带 scrollIntoView 的事务、别的滚动目标(⌘↓ / PageDown /
+  查找 / 转到行 / 大纲 / 转到定义 / 调试停点)。宁可差 1~2px 也不把用户的跳转拉回恢复位置(实测 3000 行文件误差 0.1~1.7px)。
+  ⇧⌘T 重开经 `seedPersistedEditorViewState` 走同一路径
 - Markdown 切模式锚点(`markdown-mode-position`)不变:仍按该行滚到视口顶
 - 之后切走再切回按本会话的状态(`editor-view-state`)
 
@@ -68,4 +73,5 @@ editor?: {
 
 ## 端到端
 - `tests/e2e/editor-state-restart.spec.ts`:重启后光标与滚动恢复、Markdown 模式恢复、图片缩放切 tab 保留;
-  未滚动的 Markdown(源码模式)重启后 scrollTop 仍为 0、滚到中间(视口顶不在行边界)的文件重启后原首行到视口顶的偏移误差 ≤ 1px
+  未滚动的 Markdown(源码模式)重启后 scrollTop 仍为 0、滚到中间(视口顶不在行边界)的文件重启后原首行到视口顶的偏移误差 ≤ 1px;
+  重启后 ⌘↓(含 Markdown 源码视图)、PageDown、⌘F 回车、⌃G 转到行各跳到目标且光标在视口内,⇧⌘T 重开后 ⌘↓ 生效(不被拉回)

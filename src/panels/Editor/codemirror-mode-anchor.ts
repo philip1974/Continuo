@@ -71,44 +71,77 @@ export function restoredTopLineScroll(state: EditorState, topLine: number, topOf
 interface Pin {
   readonly pos: number;
   readonly offset: number;
+  /** 上次自己写入后读回的 scrollTop;scrollTop 不再等于它 = 别人(用户 / 跳转 / CodeMirror 锚定)滚过了。 */
+  written: number;
+  /** 还剩几次行高变化可以再对齐。 */
+  left: number;
 }
 
-/** 已还原的视图 → 钉住的位置(该行行首 + 行内偏移);用户滚动 / 文档修改后解除。 */
+/** 还原后最多再对齐几次(只覆盖首次挂载后头几轮行高测量)。 */
+const MAX_REALIGNS = 4;
+
+/** 已还原、仍可再对齐的视图 → 钉住的位置(该行行首 + 行内偏移);一旦停止永不恢复。 */
 const pins = new WeakMap<EditorView, Pin>();
 
 const pinnedTop = (view: EditorView, pin: Pin): number => renderedLineTop(view, pin.pos) + pin.offset;
 
+const writeScrollTop = (view: EditorView, pin: Pin, top: number): void => {
+  view.scrollDOM.scrollTop = top;
+  pin.written = view.scrollDOM.scrollTop;
+};
+
+/** scrollTop 仍是自己上次写入的值(读回值,亚像素取整不算变化)。 */
+const stillOwnScroll = (view: EditorView, pin: Pin): boolean => Math.abs(view.scrollDOM.scrollTop - pin.written) < 0.5;
+
 /**
  * 只接手 restoredTopLineScroll 的目标(其它滚动请求照常;目标被文档修改映射成新对象后也退回普通的 y: 'start')。
- * 滚过去后视口附近的行陆续量出实际高度、上方未渲染行的估算占位随之变化,该行会微移(CodeMirror 的滚动锚定只补 > 1px 的
- * 单次变化,多次小变化会累积):还原后高度每变一次就按钉住的位置再对齐,直到用户滚动或文档被修改。
+ * 照 VSCode restoreViewState 只设一次 scrollTop;滚过去后视口附近的行陆续量出实际高度、上方未渲染行的估算占位随之变化,
+ * 该行会微移,因此在之后最多 MAX_REALIGNS 次行高变化里按钉住的位置再对齐。写回前 scrollTop 必须仍等于上次自己写入的值;
+ * 出现任何别的滚动(用户滚动、别的 scrollIntoView 目标、CodeMirror 锚定补偿)、选区 / 文档变化或带滚动的事务即永久停止 ——
+ * 宁可差 1~2px 也不把用户的跳转拉回来。
  */
 export const restoredTopLineScrollHandler = [
   EditorView.scrollHandler.of((view, range) => {
-    if (!restoredOffsets.has(range)) return false;
-    const pin = { pos: range.head, offset: restoredOffsets.get(range) ?? (range.head === 0 ? 0 : view.documentPadding.top) };
+    if (!restoredOffsets.has(range)) {
+      pins.delete(view);
+      return false;
+    }
+    const offset = restoredOffsets.get(range) ?? (range.head === 0 ? 0 : view.documentPadding.top);
+    const pin: Pin = { pos: range.head, offset, written: 0, left: MAX_REALIGNS };
     pins.set(view, pin);
-    view.scrollDOM.scrollTop = pinnedTop(view, pin);
+    writeScrollTop(view, pin, pinnedTop(view, pin));
     return true;
   }),
   EditorView.updateListener.of((update) => {
-    const pin = pins.get(update.view);
+    const { view } = update;
+    const pin = pins.get(view);
     if (!pin) return;
-    if (update.docChanged) pins.delete(update.view);
-    else if (update.heightChanged) {
-      update.view.requestMeasure({
+    if (
+      update.docChanged ||
+      update.selectionSet ||
+      update.transactions.some((tr) => tr.scrollIntoView) ||
+      !stillOwnScroll(view, pin)
+    ) {
+      pins.delete(view);
+    } else if (update.heightChanged) {
+      if (pin.left-- <= 0) {
+        pins.delete(view);
+        return;
+      }
+      view.requestMeasure({
         read: (v) => pinnedTop(v, pin),
         write: (top, v) => {
-          if (pins.get(v) === pin && Math.abs(v.scrollDOM.scrollTop - top) > 0.25) v.scrollDOM.scrollTop = top;
+          if (pins.get(v) !== pin) return;
+          if (!stillOwnScroll(v, pin)) pins.delete(v);
+          else if (Math.abs(v.scrollDOM.scrollTop - top) > 0.25) writeScrollTop(v, pin, top);
         },
       });
     }
   }),
-  // 离钉住位置超过 1px 的滚动 = 用户滚动(自己的对齐与 CodeMirror 的锚定补偿都落在钉住位置附近)
   EditorView.domEventObservers({
     scroll: (_e, view) => {
       const pin = pins.get(view);
-      if (pin && Math.abs(view.scrollDOM.scrollTop - pinnedTop(view, pin)) > 1) pins.delete(view);
+      if (pin && !stillOwnScroll(view, pin)) pins.delete(view);
     },
   }),
 ];
