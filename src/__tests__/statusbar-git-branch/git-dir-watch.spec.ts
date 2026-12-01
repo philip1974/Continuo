@@ -121,7 +121,7 @@ describe('git:status 结果 → 监听', () => {
     const reg = { ensure: vi.fn(), release: vi.fn() };
     let result: GitRepoSnapshot | null | typeof GIT_STATUS_STALE = snap;
     let alive = true;
-    const handle = watchGitDirOnStatus(async () => result, reg, () => alive);
+    const handle = watchGitDirOnStatus(async () => result, reg, () => alive, () => '/w/sub');
     const out = await handle({ id: 7 }, '/w/sub');
     expect(out).toEqual({ root: '/w/sub', entries: [], head: null });
     expect(out !== null && 'gitDir' in out).toBe(false);
@@ -137,6 +137,53 @@ describe('git:status 结果 → 监听', () => {
     reg.ensure.mockClear();
     await handle({ id: 7 }, '/w/sub');
     expect(reg.ensure).not.toHaveBeenCalled();
+  });
+
+  /** 可手动放行的查询:按调用顺序排队。 */
+  function deferredHandle() {
+    const pending: { root: string; resolve: (r: GitRepoSnapshot | null) => void }[] = [];
+    const handle = (_win: { readonly id: number }, root: string) =>
+      new Promise<GitRepoSnapshot | null>((resolve) => pending.push({ root, resolve }));
+    return { pending, handle };
+  }
+
+  it('旧根查询在途期间换根(A → B/sub):旧根迟到的成功 / 失败都不动监听,结果照常返回', async () => {
+    const reg = { ensure: vi.fn(), release: vi.fn() };
+    let root = '/a';
+    const d = deferredHandle();
+    const handle = watchGitDirOnStatus(d.handle, reg, () => true, () => root);
+    const slowOk = handle({ id: 7 }, '/a');
+    const slowFail = handle({ id: 8 }, '/a');
+    root = '/w/sub';
+    const fresh = handle({ id: 7 }, '/w/sub');
+    d.pending[2]!.resolve(snap);
+    await fresh;
+    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git']]);
+    d.pending[0]!.resolve({ root: '/a', entries: [], head: null, gitDir: '/a/.git' });
+    d.pending[1]!.resolve(null);
+    expect(await slowOk).toEqual({ root: '/a', entries: [], head: null });
+    expect(await slowFail).toBeNull();
+    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git']]);
+    expect(reg.release).not.toHaveBeenCalled();
+  });
+
+  it('同根先后两次查询(A → B → A 重建数据源):先发的迟到结果不动监听,只认最近一次', async () => {
+    const reg = { ensure: vi.fn(), release: vi.fn() };
+    const d = deferredHandle();
+    const handle = watchGitDirOnStatus(d.handle, reg, () => true, () => '/w/sub');
+    const older = handle({ id: 7 }, '/w/sub');
+    const newer = handle({ id: 7 }, '/w/sub');
+    d.pending[1]!.resolve(snap);
+    await newer;
+    d.pending[0]!.resolve(null);
+    expect(await older).toBeNull();
+    expect(reg.ensure.mock.calls).toEqual([[7, '/w/.git']]);
+    expect(reg.release).not.toHaveBeenCalled();
+    // 之后的查询照常生效
+    const next = handle({ id: 7 }, '/w/sub');
+    d.pending[2]!.resolve(null);
+    await next;
+    expect(reg.release).toHaveBeenCalledWith(7);
   });
 });
 

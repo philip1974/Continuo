@@ -43,21 +43,30 @@ export function gateGitByWorkspaceTrust<R>(
 /**
  * 查询结果 → 本窗口的 git 目录监听:快照 → ensure(gitDir);null(非仓库 / 受限模式 / 失败)→ release;STALE 不动。
  * 查询期间窗口已关(isAlive=false)→ 不再挂。发给 renderer 的快照去掉 gitDir。
+ * 监听按窗口只有一份:查询期间本窗口换了根(旧根慢查询迟到),或之后又发起了同根的更新查询 → 结果照常返回,不动监听
+ *(否则会换回旧仓库 / 释放掉新根的监听)。
  */
 export function watchGitDirOnStatus(
   handle: GitHandler<GitRepoSnapshot | null | GitStatusStale>,
   registry: Pick<GitDirWatchRegistry, 'ensure' | 'release'>,
   isAlive: (windowId: number) => boolean,
+  getRoot: (windowId: number) => string | null,
 ): GitHandler {
+  /** 每窗口最近一次「发起时根即登记根」的查询;只有它的结果能动监听。 */
+  const latest = new Map<number, object>();
   return async (win, expectedRoot) => {
+    const token = {};
+    if (getRoot(win.id) === expectedRoot) latest.set(win.id, token);
     const r = await handle(win, expectedRoot);
+    const current = latest.get(win.id) === token && getRoot(win.id) === expectedRoot;
+    if (current) latest.delete(win.id);
     if (r === null) {
-      registry.release(win.id);
+      if (current) registry.release(win.id);
       return null;
     }
     if ('stale' in r) return r;
     const { gitDir, ...snapshot } = r;
-    if (isAlive(win.id)) registry.ensure(win.id, gitDir);
+    if (current && isAlive(win.id)) registry.ensure(win.id, gitDir);
     return snapshot;
   };
 }
@@ -100,6 +109,7 @@ export function registerGitIpc(): void {
       const win = BrowserWindow.fromId(windowId);
       return win !== null && !win.isDestroyed();
     },
+    getWorkspaceRoot,
   );
   safeHandleWithWindow(GIT_CHANNELS.STATUS, StatusInput, (input, win) => handle(win, input.root), ERROR_CODES.NO_WINDOW);
 }
