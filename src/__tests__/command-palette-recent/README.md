@@ -1,7 +1,7 @@
 # command-palette-recent(命令面板最近执行)
 
 行为契约:**记录用户在 CommandPalette 执行过的 commands**,空 query 时
-最近 5 个置顶显示(VSCode 同款 "Recently used" 段);有 query 时命中项里在 recent 列表中的(最新在前)排在其余命中之前
+最近 5 个置顶显示(VSCode 同款 "Recently used" 段);有 query 时命中项里在 recent 列表中且真命中(连续子串 / 按词首,非宽松子序列)的(最新在前)排在其余命中之前
 (VSCode `commandsQuickAccess` 过滤后按 `commandsHistory.peek` 排序,见 `command-palette`)。
 
 ## 模块

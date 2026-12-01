@@ -343,6 +343,39 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     }
   });
 
+  // VSCode commandsQuickAccess WORD_FILTER = or(matchesBaseContiguousSubString, matchesWords):历史排序只作用于这样的真命中。
+  // 只靠宽松子序列凑出来的弱命中(save → a(dd) c(ursor) …)即使最近执行过也不提前,仍按分数排在强命中之后。
+  it('有 query 时最近执行过但只是子序列弱命中的命令不提前;强命中的最近命令照样提前', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'cursor.above', title: 'Add Cursor Above', fn: vi.fn() });
+    reg.register({ id: 'line.above', title: 'Insert Line Above', fn: vi.fn() });
+    reg.register({ id: 'file.save', title: 'Save', category: 'File', fn: vi.fn() });
+    reg.register({ id: 'file.saveAs', title: 'Save As…', category: 'File', fn: vi.fn() });
+    reg.register({ id: 'file.saveAll', title: 'Save All', category: 'File', fn: vi.fn() });
+    const titles = () => Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent);
+    try {
+      useRecentCommandsStore.setState({ list: [{ id: 'cursor.above', ts: 2 }, { id: 'line.above', ts: 1 }] });
+      render(<CommandPalette commands={reg} />);
+      act(() => useCommandPaletteStore.getState().open());
+      act(() => useCommandPaletteStore.getState().setQuery('save'));
+      const list = titles();
+      expect(list.slice(0, 3).sort()).toEqual(['File:Save', 'File:Save All', 'File:Save As…']);
+      expect(list.slice(3).sort()).toEqual(['Add Cursor Above', 'Insert Line Above']);
+
+      // 最近执行过且强命中(按词:「f s a」→ File: Save All;连续子串:「save all」)的仍排最前
+      act(() => useCommandPaletteStore.getState().close());
+      useRecentCommandsStore.setState({ list: [{ id: 'cursor.above', ts: 3 }, { id: 'file.saveAll', ts: 2 }] });
+      for (const q of ['save', 'f s a', 'fsa']) {
+        act(() => useCommandPaletteStore.getState().open());
+        act(() => useCommandPaletteStore.getState().setQuery(q));
+        expect(titles()[0], q).toBe('File:Save All');
+        act(() => useCommandPaletteStore.getState().close());
+      }
+    } finally {
+      useRecentCommandsStore.setState({ list: [] });
+    }
+  });
+
   it('subscribe registry → 后注册的命令立即出现在列表', () => {
     const reg = new CommandRegistry();
     render(<CommandPalette commands={reg} />);

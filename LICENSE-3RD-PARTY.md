@@ -46,6 +46,7 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 
 - `src/panels/Editor/unicode-ambiguous-data.ts` — confusable-character data from `src/vs/base/common/strings.ts` (`AmbiguousCharacters.ambiguousCharacterData`); all language sets except the `qps-ploc` pseudo-locale.
 - `src/lib/fuzzy-scorer.ts` — ported from `src/vs/base/common/fuzzyScorer.ts`, with `matchesPrefix` (`filters.ts`) and `compareAnything` / `compareByPrefix` (`comparers.ts`).
+- `src/plugins/command-palette/word-filter.ts` — `matchesWords` (with `canMatchWords` / `nextWord` / `isWordSeparator` / `charactersMatch`) and `matchesBaseContiguousSubString` ported from `src/vs/base/common/filters.ts`, combined as `WORD_FILTER` in `src/vs/platform/quickinput/browser/commandsQuickAccess.ts`.
 - `electron/shared/compare-file-names.ts` — `compareFileExtensions` ported from `compareFileExtensionsDefault` / `extractExtension` / `compareAndDisambiguateByLength` (`src/vs/base/common/comparers.ts`).
 - `src/panels/Explorer/explorer-sort.ts` — Explorer sort orders (`explorer.sortOrder`) ported from `FileSorter.compare` (`src/vs/workbench/contrib/files/browser/views/explorerViewer.ts`).
 - `src/panels/Explorer/tree-keyboard.ts` — `selectAllTargets` ported from the tree branch of `list.selectAll` (`src/vs/workbench/browser/actions/listCommands.ts`).

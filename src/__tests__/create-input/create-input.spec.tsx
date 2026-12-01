@@ -342,11 +342,21 @@ describe('CreateInput — 挂载即聚焦(VSCode InlineEditInputBox 构造时同
   // rAF 永不自动触发 = 下一帧还没到:按钮 / 键盘打开后紧跟的按键须已进输入框,不先落到树上
   function holdFrames() {
     const frames: FrameRequestCallback[] = [];
+    const noop: FrameRequestCallback = () => {};
     const spy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       frames.push(cb);
       return frames.length;
     });
-    return { frames, restore: () => spy.mockRestore() };
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      if (frames[id - 1]) frames[id - 1] = noop;
+    });
+    return {
+      frames,
+      restore: () => {
+        spy.mockRestore();
+        cancelSpy.mockRestore();
+      },
+    };
   }
 
   it('从按钮 / 树行打开 → 挂载时同步聚焦输入框,不等下一帧', () => {
@@ -371,13 +381,44 @@ describe('CreateInput — 挂载即聚焦(VSCode InlineEditInputBox 构造时同
     try {
       const { input } = setup();
       expect(document.activeElement).toBe(item);
+      // 菜单关闭后把焦点还给触发的树行(Radix focus restore)—— 下一帧仍要把焦点拿到输入框
+      const row = document.body.appendChild(document.createElement('div'));
+      row.tabIndex = 0;
+      row.focus();
       act(() => {
         for (const cb of raf.frames.splice(0)) cb(0);
       });
       expect(document.activeElement).toBe(input);
+      row.remove();
     } finally {
       raf.restore();
       menu.remove();
+    }
+  });
+
+  // 挂载时焦点已丢失(body)→ 延到下一帧聚焦;下一帧之前用户已点进输入框又把焦点移走(点别处)→ 下一帧不再抢回焦点,
+  // 失焦照常结算(否则输入框把焦点抢回,失焦判定见焦点在输入条里 → 既不提交也不放弃)。
+  it('下一帧之前输入框已获焦又失焦(用户点了别处)→ 下一帧不抢回焦点,失焦照常提交', async () => {
+    const raf = holdFrames();
+    (document.activeElement as HTMLElement | null)?.blur();
+    const other = document.body.appendChild(document.createElement('button'));
+    try {
+      const { input, onSubmit } = setup();
+      expect(document.activeElement).toBe(document.body);
+      act(() => input.focus());
+      fireEvent.change(input, { target: { value: 'late.ts' } });
+      act(() => other.focus());
+      act(() => {
+        for (const cb of raf.frames.splice(0)) cb(0);
+      });
+      expect(document.activeElement).toBe(other);
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(onSubmit).toHaveBeenCalledWith('late.ts', 'blur');
+    } finally {
+      raf.restore();
+      other.remove();
     }
   });
 });

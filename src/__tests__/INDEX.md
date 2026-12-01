@@ -408,6 +408,7 @@
 - [`fuzzy.spec.ts`](./command-palette/fuzzy.spec.ts)
 - [`hotkey.spec.tsx`](./command-palette/hotkey.spec.tsx)
 - [`store.spec.ts`](./command-palette/store.spec.ts)
+- [`word-filter.spec.ts`](./command-palette/word-filter.spec.ts)
 
 ## [command-palette-recent(命令面板最近执行)](./command-palette-recent/README.md)
 

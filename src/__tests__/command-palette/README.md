@@ -8,6 +8,7 @@
 | 文件 | 职责 |
 |---|---|
 | `src/plugins/command-palette/fuzzy.ts` | 纯函数:`fuzzyScore` / `fuzzyFilter` |
+| `src/plugins/command-palette/word-filter.ts` | 纯函数:`matchesWordFilter`(连续子串 / 按词首;决定最近命令能否提前) |
 | `src/plugins/command-palette/store.ts` | Zustand store:isOpen / query / selectedIndex |
 | `src/plugins/command-palette/CommandPalette.tsx` | UI 组件,挂在 App 顶层 |
 | `src/plugins/command-palette/useCommandPaletteHotkey.ts` | ⌘P 全局 hook |
@@ -42,6 +43,10 @@
 - 按 fuzzy 排序后渲染列表;命中项(本地化 / 英文原名)里最近执行过的(recent,最新在前)排在最前,其余保持 fuzzy 顺序
   (VSCode 过滤后排序:`commandsHistory.peek` 有值的在前、越近越前);只靠搜索关键词命中的项不受历史影响,总在最后(同 VSCode
   tf-idf 相似命令)
+- 提前只给真命中:本地化或英文原名匹配源是 query 的连续子串,或按词首命中(「gp」/「pul」→ Git: Pull,「fsa」→ File: Save All;
+  `word-filter.ts` 的 `matchesWordFilter`,移植 VSCode WORD_FILTER = `or(matchesBaseContiguousSubString, matchesWords)`)。
+  只是宽松子序列凑出来的弱命中(「save」→ **A**dd Cursor … **ve** **e**)即使最近执行过也不提前,仍按 fuzzy 分数排在后面
+  (VSCode 根本不显示这类项)
 - 当前选中行 `bg-hover text-fg`,其它 `text-fg-muted`
 - 点击 / Enter 执行当前命令 + close
 - 命中字符高亮(VSCode Quick Input highlights):有 query 时按匹配源「分类: 标题」的命中下标,分类前缀(含冒号)与标题里的命中

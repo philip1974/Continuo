@@ -17,6 +17,7 @@ import { useRegistry } from '../registries/useRegistry';
 import { isCommandAvailable, type CommandRegistry, type CommandSpec } from '../registries/CommandRegistry';
 import { useCommandPaletteStore } from './store';
 import { fuzzyFilter, fuzzyMatchIndices } from './fuzzy';
+import { matchesWordFilter } from './word-filter';
 import { highlightMatches } from '../picker/highlight-matches';
 import { useRecentCommandsStore, type RecentEntry } from './recent';
 import { formatHotkeyParts, detectPlatform, type Platform } from './format-hotkey';
@@ -146,21 +147,35 @@ function matchesKeywords(d: DisplayCommand, words: readonly string[]): boolean {
   return true;
 }
 
+/** 本地化或英文原名匹配源是否真命中(连续子串 / 按词首;VSCode WORD_FILTER),而非只是宽松子序列凑出来的。 */
+function isWordHit(d: DisplayCommand, qLower: string): boolean {
+  return (
+    matchesWordFilter(qLower, d.matchSourceLower) ||
+    (d.aliasSourceLower !== undefined && matchesWordFilter(qLower, d.aliasSourceLower))
+  );
+}
+
 /**
- * 最近执行过的命令提到前面(越近越前),其余保持原序;没有命中历史 → 原样返回入参。
- * VSCode commandsQuickAccess 过滤后排序:`commandsHistory.peek` 有值的在前、计数大(更近)的在前。
+ * 最近执行过且真命中的命令提到前面(越近越前),其余保持原序;没有这样的项 → 原样返回入参。
+ * VSCode commandsQuickAccess 过滤后排序:`commandsHistory.peek` 有值的在前、计数大(更近)的在前 —— 但它只留 WORD_FILTER
+ * 命中的项;这里过滤用宽松子序列,只靠子序列弱命中的最近命令不提前(否则「save」会把 Add Cursor Above 顶到 File: Save 前)。
  */
-function recentFirst(items: readonly DisplayCommand[], recentIds: readonly string[]): readonly DisplayCommand[] {
+function recentFirst(
+  items: readonly DisplayCommand[],
+  recentIds: readonly string[],
+  qLower: string,
+): readonly DisplayCommand[] {
   if (recentIds.length === 0 || items.length < 2) return items;
   let recent: { d: DisplayCommand; rank: number }[] | null = null;
   for (const d of items) {
     const rank = recentIds.indexOf(d.cmd.id);
-    if (rank >= 0) (recent ??= []).push({ d, rank });
+    if (rank >= 0 && isWordHit(d, qLower)) (recent ??= []).push({ d, rank });
   }
   if (recent === null) return items;
   recent.sort((a, b) => a.rank - b.rank);
-  const out = recent.map((r) => r.d);
-  for (const d of items) if (!recentIds.includes(d.cmd.id)) out.push(d);
+  const promoted = new Set(recent.map((r) => r.d));
+  const out = [...promoted];
+  for (const d of items) if (!promoted.has(d)) out.push(d);
   return out;
 }
 
@@ -193,7 +208,11 @@ export function searchDisplayCommands(
       if (!matched.has(d)) (viaKeywords ??= []).push(d);
     }
   }
-  const labelHits = recentFirst(viaAlias.length === 0 ? local : [...local, ...viaAlias], recentIds);
+  const labelHits = recentFirst(
+    viaAlias.length === 0 ? local : [...local, ...viaAlias],
+    recentIds,
+    lowerIfNeeded(trimmedQuery),
+  );
   if (viaAlias.length === 0 && viaKeywords === null) return { matches: labelHits, aliasHits: NO_ALIAS_HITS };
   return {
     matches: viaKeywords === null ? labelHits : [...labelHits, ...viaKeywords],
