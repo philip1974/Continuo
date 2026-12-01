@@ -154,4 +154,28 @@ describe('情况已不再成立 → 该文件的保存失败提示关闭', () =>
     });
     expect(messages()).toEqual([expect.stringContaining('g.txt')]);
   });
+
+  // tab 不换 id(选回原路径 = 普通保存),没有 tab 关闭可依赖 —— 靠 saveTabAs 成功出口显式关
+  it('另存为选回同一路径成功 → 该文件的提示关闭', async () => {
+    const deps = {
+      showSaveDialog: vi.fn(async () => ({ ok: true as const, data: F })),
+      writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
+    };
+    await act(async () => {
+      expect(await saveTabAs(F, deps)).toEqual({ ok: true, data: F });
+    });
+    expect(messages()).toEqual([expect.stringContaining('g.txt')]);
+  });
+
+  // 目标路径开着的 tab 被另存为的 tab 顶替(retargetTab),目标路径仍有 tab —— 它旧的提示同样已不成立
+  it('另存为到一个本身有保存失败提示的路径 → 目标路径的提示也关闭', async () => {
+    const deps = {
+      showSaveDialog: vi.fn(async () => ({ ok: true as const, data: G })),
+      writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
+    };
+    await act(async () => {
+      expect(await saveTabAs(F, deps)).toEqual({ ok: true, data: G });
+    });
+    expect(messages()).toEqual([]);
+  });
 });
