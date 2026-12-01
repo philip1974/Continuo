@@ -22,6 +22,7 @@ import type { DropTargetEntry } from './drop-handlers';
 import { FileIcon } from './file-icon';
 import { renameStemEnd, type RenameInputError } from './path-utils';
 import { finishRenamingOnBlur, renameErrorFor } from './tree-config';
+import { isRowControlTarget } from './tree-keyboard';
 import { GIT_KIND_LABEL_KEY, GIT_KIND_TEXT_CLASS } from './git-decorations';
 import type { GitStatusKind } from '../../../electron/shared/git-status';
 
@@ -326,7 +327,8 @@ export const FileRow = memo(function FileRow({
         if (e.button === 0 && !e.ctrlKey && !isDir && !isRenaming) onFileIntent?.(data.path);
       }}
       onClick={(e) => {
-        // 上游 selectionFeature 用 mousedown,onClick 不冲突
+        // 重命名输入框里的单击 / 双击 / Shift+单击是编辑文字:不折叠展开、不改焦点 / 选中(VSCode onViewPointer 遇可编辑元素直接返回)
+        if (isRowControlTarget(e.target)) return;
         const upstream = (item.getProps() as { onClick?: (e: React.MouseEvent) => void })
           .onClick;
         upstream?.(e);
@@ -416,6 +418,9 @@ export const FileRow = memo(function FileRow({
             if (tree.getState().renamingItem !== item.getId()) return;
             finishRenamingOnBlur(tree);
           }}
+          // 右键是输入框的原生编辑菜单(剪切 / 复制 / 粘贴):不冒泡到行 —— 否则打开资源管理器菜单、把焦点移到本行
+          // (VSCode explorerView.onContextMenu 遇可编辑元素直接返回)。不 preventDefault,原生菜单照常出现。
+          onContextMenu={(e) => e.stopPropagation()}
           className="w-full"
           spellCheck={false}
           autoComplete="off"

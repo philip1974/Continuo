@@ -49,7 +49,9 @@ import {
   goneTreeIds,
   neighborAfterRemoval,
   EXPLORER_FILE_TREE_ATTR,
+  isRowControlTarget,
   pageFocusTarget,
+  rangeSelectionOnClick,
   repairSelectionAnchor,
   selectOnly,
   TREE_FIND_HOTKEY,
@@ -432,6 +434,8 @@ export function FolderTree({ root }: { root: string }) {
   // handleDropCapture 记录(库清 dnd 状态后再调 onDrop,回调参数里的 target 可能是窗口外的父目录 / 不渲染的 root)。
   const suppressDropScrollRef = useRef(false);
   const dropRowIdRef = useRef<string | null>(null);
+  // Shift+单击后的选中集:捕获阶段按单击前的选中算好,冒泡阶段(行 onClick 里库的 selectUpTo 之后)覆盖上去
+  const pendingRangeSelectionRef = useRef<string[] | null>(null);
   // 本次树内 drop 是否复制(isCopyDragEvent):容器捕获阶段的 handleDropCapture 记下,早于行 / 容器的 drop 回调读取。
   const dropCopyRef = useRef(false);
   const suppressNextDropScroll = useCallback(() => {
@@ -2417,11 +2421,27 @@ export function FolderTree({ root }: { root: string }) {
               {...tree.getContainerProps(tt('panels.explorer.tree_aria'))}
               {...{ [EXPLORER_FILE_TREE_ATTR]: '' }}
               onClickCapture={(e) => {
-                // Shift+单击:库按锚点在 tree.getItems() 里的位置取范围,锚点不在显示中的行(外部删除 / 折叠 / 筛掉)会选空 →
-                // 先按 VSCode 规则换成焦点项或被点行(在行的 onClick 之前)
-                if (!e.shiftKey) return;
+                // Shift+单击(含 ⌘⇧ 单击):库的 selectUpTo 按 tree.getItems()(含被筛掉的行)取范围、不带 ⌘ 时丢掉其它已选项,
+                // 锚点不在显示中的行(外部删除 / 折叠 / 筛掉)还会选空 → 先按 VSCode 规则修正锚点,再照 VSCode changeSelection
+                // 在显示中的行里算新选中(冒泡阶段覆盖库的结果)。重命名输入框里的点击不归树(isRowControlTarget)。
+                pendingRangeSelectionRef.current = null;
+                if (!e.shiftKey || isRowControlTarget(e.target)) return;
                 const id = findRenderedRowId(e.target);
-                if (id !== null) repairSelectionAnchor(tree, (x) => rowIndexOf(rows, x) >= 0, id);
+                if (id === null) return;
+                repairSelectionAnchor(tree, (x) => rowIndexOf(rows, x) >= 0, id);
+                const anchor = tree.getDataRef<SelectionDataRef>().current.selectUpToAnchorId ?? id;
+                pendingRangeSelectionRef.current = rangeSelectionOnClick(
+                  rows.map((r) => (isDirLoadErrorRow(r) ? null : r.getId())),
+                  tree.getState().selectedItems,
+                  anchor,
+                  id,
+                );
+              }}
+              onClick={() => {
+                const pending = pendingRangeSelectionRef.current;
+                if (pending === null) return;
+                pendingRangeSelectionRef.current = null;
+                tree.setSelectedItems(pending);
               }}
               onKeyDownCapture={(e) => {
                 // 查找有多个命中时 ↑ / ↓ / Home / End(含 ⇧↑ / ⇧↓ 扩选)只在命中项间移动(VSCode shouldAllowFocus);「筛选」模式下

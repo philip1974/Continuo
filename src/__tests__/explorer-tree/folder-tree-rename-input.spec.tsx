@@ -155,6 +155,61 @@ describe('FolderTree · F2 预选主名', () => {
   });
 });
 
+// VSCode listWidget / abstractTree onViewPointer、explorerView.onContextMenu:目标是可编辑元素 → 树不处理
+describe('FolderTree · 重命名输入框里的点击 / 右键不归树', () => {
+  /** 展开 alpha → 单击 inner.ts → ↑ 把焦点移到 alpha → F2。 */
+  async function renameExpandedFolder(container: HTMLElement): Promise<HTMLInputElement> {
+    await waitFor(() => expect(row(container, '/work/alpha/inner.ts')).not.toBeNull());
+    await focusRow(container, '/work/alpha/inner.ts');
+    key(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    keyUp(row(container, '/work/alpha/inner.ts')!, { key: 'ArrowUp', code: 'ArrowUp' });
+    // 等库的 updateDomFocus(定时器轮询)把 DOM 焦点移到 alpha,免得它在输入框出现后才到、把焦点抢走(失焦提交)
+    await waitFor(() => expect(document.activeElement).toBe(row(container, '/work/alpha')));
+    key(row(container, '/work/alpha')!, { key: 'F2', code: 'F2' });
+    keyUp(row(container, '/work/alpha')!, { key: 'F2', code: 'F2' });
+    const input = await waitFor(() => {
+      const el = container.querySelector('input');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    return input;
+  }
+
+  it('单击 / 双击 / ⌘(Ctrl)单击 / Shift+单击输入框 → 文件夹不折叠,选中与焦点不变', async () => {
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/alpha']) });
+    const { container } = await mount();
+    const input = await renameExpandedFolder(container);
+    const selectedPaths = () =>
+      [...container.querySelectorAll('[role="treeitem"][aria-selected="true"]')].map((el) => el.getAttribute('title'));
+    const before = selectedPaths();
+    for (const init of [{}, { detail: 2 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      act(() => {
+        fireEvent.click(input, init);
+      });
+      expect(row(container, '/work/alpha')!.getAttribute('aria-expanded')).toBe('true');
+      expect(row(container, '/work/alpha/inner.ts')).not.toBeNull();
+      expect(selectedPaths()).toEqual(before);
+      expect(row(container, '/work/alpha')!.getAttribute('tabindex')).toBe('0');
+      expect(container.querySelector('input')).toBe(input);
+    }
+  });
+
+  it('右键输入框 → 不打开资源管理器菜单(留给输入框的原生编辑菜单),仍在重命名', async () => {
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/alpha']) });
+    const { container } = await mount();
+    const input = await renameExpandedFolder(container);
+    const contextMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    act(() => {
+      input.dispatchEvent(contextMenu);
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(contextMenu.defaultPrevented).toBe(false);
+    expect(container.querySelector('input')).toBe(input);
+  });
+});
+
 describe('FolderTree · 重命名失焦提交', () => {
   it('改名后失焦 → 按输入值重命名', async () => {
     const { container } = await mount();

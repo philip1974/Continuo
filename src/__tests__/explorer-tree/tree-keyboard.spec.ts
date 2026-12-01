@@ -8,8 +8,10 @@ import {
   focusFallbackIndex,
   goneTreeIds,
   handleTreeKeyDown,
+  isRowControlTarget,
   matchTreeKeyCommand,
   pageFocusTarget,
+  rangeSelectionOnClick,
   repairSelectionAnchor,
   selectAllTargets,
   type PageView,
@@ -288,6 +290,29 @@ describe('pageFocusTarget(PageDown / PageUp 落点)', () => {
     // 13 之后再没有可聚焦行 → 不动
     expect(pageFocusTarget(sparse(220), 13, 1)).toBeNull();
   });
+
+  it('一路找不到可落行:每行最多检查常数次(只扫新进入视口的行,不重扫前面几页)', () => {
+    const n = 6000;
+    for (const [scrollTop, focused, direction] of [
+      [0, 1, 1],
+      [0, undefined, 1],
+      [(n - 5) * 22, n - 2, -1],
+      [(n - 5) * 22, undefined, -1],
+    ] as const) {
+      let calls = 0;
+      const v: PageView = {
+        sizes: Array.from({ length: n }, () => 22),
+        scrollTop,
+        viewportHeight: 110,
+        isFocusable: (i) => {
+          calls++;
+          return i === focused;
+        },
+      };
+      expect(pageFocusTarget(v, focused, direction)).toBeNull();
+      expect(calls).toBeLessThanOrEqual(2 * n);
+    }
+  });
 });
 
 // VSCode listWidget MouseController.changeSelection:锚点不在列表里 → 焦点,焦点也没有 → 被点行
@@ -315,6 +340,49 @@ describe('repairSelectionAnchor(Shift+单击前修正锚点)', () => {
     const c = fake('/w/x/hidden', '/w/x/hidden');
     repairSelectionAnchor(c.tree, shown(['/w/b', '/w/c']), '/w/c');
     expect(c.data.selectUpToAnchorId).toBe('/w/c');
+  });
+});
+
+// VSCode listWidget MouseController.changeSelection 范围分支(Shift / ⌘⇧ 单击同一规则)
+describe('rangeSelectionOnClick(Shift+单击后的选中集)', () => {
+  const ids = ['s', 'a', 'b', 'r', 'x', 'y'];
+
+  it('范围 ∪ 原选中里锚点所在连续段以外的项', () => {
+    // 选中 a、r(锚点 r)→ Shift 点 b:范围 [b, r] ∪ {a}
+    expect(rangeSelectionOnClick(ids, ['a', 'r'], 'r', 'b')).toEqual(['a', 'b', 'r']);
+    // 选中 a、b、r、y(锚点 a,连续段 a..r)→ Shift 点 s:范围 [s, a] ∪ {y}(连续段 a..r 被范围替换)
+    expect(rangeSelectionOnClick(ids, ['a', 'b', 'r', 'y'], 'a', 's')).toEqual(['s', 'a', 'y']);
+  });
+
+  it('锚点不在原选中(⌘ 单击取消了它):连续段仍从锚点算起,相邻的已选项一并被替换', () => {
+    // 选中 b、y,锚点 a(未选)→ 连续段 a..b;Shift 点 x → 范围 [a, x] ∪ {y}
+    expect(rangeSelectionOnClick(ids, ['b', 'y'], 'a', 'x')).toEqual(['a', 'b', 'r', 'x', 'y']);
+    // Shift 点 s → 范围 [s, a] ∪ {y}(b 在锚点连续段里,被替换掉)
+    expect(rangeSelectionOnClick(ids, ['b', 'y'], 'a', 's')).toEqual(['s', 'a', 'y']);
+  });
+
+  it('不可选的行(null)不进选中;不在显示中的已选项丢弃;锚点不在显示中 → 以被点行为锚点', () => {
+    expect(rangeSelectionOnClick(['a', null, 'b', 'c'], ['a'], 'a', 'c')).toEqual(['a', 'b', 'c']);
+    expect(rangeSelectionOnClick(ids, ['hidden', 'y'], 'gone', 'b')).toEqual(['b', 'y']);
+  });
+});
+
+describe('isRowControlTarget(行内可编辑元素 / 按钮上的指针事件不归树)', () => {
+  it('input / textarea / contenteditable / 按钮及其子元素 → true;行本身与普通文字 → false', () => {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'treeitem');
+    const input = document.createElement('input');
+    const span = document.createElement('span');
+    const button = document.createElement('button');
+    const icon = document.createElement('span');
+    button.appendChild(icon);
+    row.append(input, span, button);
+    expect(isRowControlTarget(input)).toBe(true);
+    expect(isRowControlTarget(document.createElement('textarea'))).toBe(true);
+    expect(isRowControlTarget(icon)).toBe(true);
+    expect(isRowControlTarget(row)).toBe(false);
+    expect(isRowControlTarget(span)).toBe(false);
+    expect(isRowControlTarget(null)).toBe(false);
   });
 });
 

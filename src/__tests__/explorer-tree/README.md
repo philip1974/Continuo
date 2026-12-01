@@ -81,7 +81,8 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - PageDown / PageUp(VSCode `list.focusPageDown` / `focusPageUp`,`listWidget.focusNextPage` / `focusPreviousPage`,`pageFocusTarget`):
   焦点不在可视区末行(首个完整可见行)→ 先移到那里;已在 → 滚一整页再移到新一页的末行(首行);落点是不可落的行则就近找
   (不越过焦点;找不到就继续翻页,直到找到或滚不动)。可落的行与 ↑ / ↓ 相同:不落读取失败行;树内查找命中 > 1 时只落命中项
-  (VSCode `focusNavigationFilter`,见 `explorer-tree-find`)。刻意差异:VSCode 找不到可落行时落到该页末行(首行)本身;
+  (VSCode `focusNavigationFilter`,见 `explorer-tree-find`)。刻意差异:VSCode 找不到可落行时落到该页末行(首行)本身。
+  一路翻页时只检查新进入视口的行(已确认没有落点的行不重扫),每行最多检查常数次(整体 O(N),`tree-keyboard.spec.ts` 计次);
   选中跟随;preventDefault(浏览器不再滚一次)。Shift+PageDown / PageUp 在 VSCode 无绑定 → 不处理
 - Delete(mac 另有 ⌘⌫):移到废纸篓,与右键「移到废纸篓」同一 `onTrash`;目标见上「键盘动作目标」;
   确认后焦点与选中移到下一项(没有则上一项;焦点项不在删除目标里时留在原处),取消则不动;按住不放的自动重复(`e.repeat`)不连删
@@ -121,6 +122,12 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 ## 修饰键单击(`folder-tree-click-modifiers.spec.tsx`)
 
 - 普通单击文件 → 打开;⌘ / Ctrl / Shift + 单击文件只改选中(selectionFeature 的多选语义),不打开(VSCode 同款)
+- Shift+单击(含 ⌘⇧ 单击)的选中集(`tree-keyboard.rangeSelectionOnClick`,VSCode `listWidget` `MouseController.changeSelection`):
+  锚点到被点行的范围 ∪ 原选中里「锚点所在连续段」(原选中 ∪ {锚点} 中含锚点、行号相连的一段)以外的已选项;只在显示中的行里取
+  (筛选模式下被筛掉的行不进范围;不在显示中的已选项丢弃)。如单击 a.ts → ⌘ 单击 README.md → Shift+单击 b.ts → a.ts、b.ts、
+  README.md 都选中(库的 `selectUpTo` 不带 ⌘ 时只留范围、按含被筛掉行的 `tree.getItems()` 取范围,树容器在冒泡阶段覆盖它的结果)
+- 行内可编辑元素(重命名输入框)或按钮上的单击 / 双击 / ⌘ / Shift 单击不归树(`tree-keyboard.isRowControlTarget`,VSCode
+  `listWidget` / `abstractTree` `onViewPointer` 遇 `isEditableElement` / `isButton` 直接返回):不折叠展开、不改焦点 / 选中 / 锚点、不打开
 
 ## 行内重命名(`folder-tree-rename-input.spec.tsx`,VSCode 同款)
 
@@ -128,6 +135,9 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   (`path-utils.renameStemEnd`);预选只在输入框挂载时做一次,键入不会把光标打回
 - 失焦 = 提交(库默认失焦是放弃);提交不把焦点拉回树(用户点到编辑器等处,焦点留在那里)
 - Esc 放弃,其后的失焦不提交;Enter 提交只发一次重命名
+- 输入框里单击 / 双击 / ⌘ / Shift 单击是编辑文字:文件夹不折叠展开,焦点 / 选中不变,仍在重命名(见上「修饰键单击」)。
+  右键是输入框的原生编辑菜单(剪切 / 复制 / 粘贴):不冒泡到行,不打开资源管理器菜单、不移焦点(VSCode `explorerView.onContextMenu`
+  遇可编辑元素直接返回);不 preventDefault,原生菜单照常出现
 - Enter 提交成功 → 焦点与选中留在改名后的新项(VSCode);旧 id 随父目录刷新消失,不用库 `completeRenaming` 的
   `updateDomFocus`(它轮询 500ms 等旧项挂载,超时把焦点打回首项),改为 `tree-config.commitRenaming` + 聚焦原项,
   新项出现时再经「新建后定位」同一机制(`pendingReveal`)移过去;失败(如同名冲突)→ 焦点留在原项。

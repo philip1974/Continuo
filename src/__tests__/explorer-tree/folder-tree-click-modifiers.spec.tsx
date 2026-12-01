@@ -120,3 +120,39 @@ describe('FolderTree · 修饰键单击只改选中不打开', () => {
     expect(h.openFileByPath).toHaveBeenCalledTimes(1);
   });
 });
+
+// VSCode listWidget MouseController.changeSelection:范围 ∪ 原选中里锚点所在连续段以外的项
+describe('FolderTree · Shift+单击保留锚点连续段以外的已选项', () => {
+  const selected = (container: HTMLElement) =>
+    [...container.querySelectorAll('[role="treeitem"][aria-selected="true"]')].map((el) => el.getAttribute('title'));
+
+  it('单击 beta → Ctrl 单击 charlie(锚点)→ Shift+单击 bravo → beta、bravo、charlie 都选中', async () => {
+    const { container } = await mount();
+    act(() => {
+      fireEvent.click(row(container, '/work/beta.ts')!);
+    });
+    act(() => {
+      fireEvent.click(row(container, '/work/charlie.ts')!, { ctrlKey: true });
+    });
+    act(() => {
+      fireEvent.click(row(container, '/work/bravo.ts')!, { shiftKey: true });
+    });
+    await waitFor(() => expect(selected(container)).toEqual(['/work/beta.ts', '/work/bravo.ts', '/work/charlie.ts']));
+    expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('锚点所在连续段被范围替换:单击 beta → Shift+单击 charlie → Shift+单击 bravo → 只剩 beta、bravo', async () => {
+    const { container } = await mount();
+    act(() => {
+      fireEvent.click(row(container, '/work/beta.ts')!);
+    });
+    act(() => {
+      fireEvent.click(row(container, '/work/charlie.ts')!, { shiftKey: true });
+    });
+    await waitFor(() => expect(selected(container)).toEqual(['/work/beta.ts', '/work/bravo.ts', '/work/charlie.ts']));
+    act(() => {
+      fireEvent.click(row(container, '/work/bravo.ts')!, { shiftKey: true });
+    });
+    await waitFor(() => expect(selected(container)).toEqual(['/work/beta.ts', '/work/bravo.ts']));
+  });
+});

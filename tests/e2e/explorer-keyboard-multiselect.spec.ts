@@ -2,6 +2,8 @@
 //   - 选中多于一项时键盘删除作用于选中集,即使焦点留在刚 ⌘ 单击取消选中的项上(explorerView getContext(true))
 //   - 「筛选」模式下 ↓ / ⇧↓ 只在显示中的行间移动,被筛掉的行不进入选中(abstractTree FindFilter)
 //   - Shift+单击的锚点被外部删除 → 改用焦点项或被点行作锚点(listWidget changeSelection)
+//   - Shift+单击保留锚点所在连续段以外的已选项(listWidget changeSelection)
+//   - 文件夹重命名输入框里的单击 / ⌘ 单击 / Shift+单击不折叠文件夹、不改选中(listWidget / abstractTree onViewPointer)
 // BDD: src/__tests__/explorer-tree/、src/__tests__/explorer-tree-find/
 import { stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -65,6 +67,51 @@ test('⌘ 单击取消选中后锚点项被外部删除 → Shift+单击仍能�
 
   await b.click({ modifiers: ['Shift'] });
   await expect(b).toHaveAttribute('aria-selected', 'true');
+});
+
+test('单击 a.ts → ⌘ 单击 README.md → Shift+单击 b.ts → a.ts、b.ts、README.md 都选中(VSCode changeSelection)', async ({
+  window,
+}) => {
+  await expandTreeItem(window, /^src$/);
+  const src = explorerTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  const b = explorerTreeItem(window, /^b\.ts$/);
+  const readme = explorerTreeItem(window, /^README\.md$/);
+  await a.click();
+  await readme.click({ modifiers: ['ControlOrMeta'] });
+  await expect(readme).toHaveAttribute('aria-selected', 'true');
+  await b.click({ modifiers: ['Shift'] });
+  await expect(b).toBeFocused();
+  await expect(a).toHaveAttribute('aria-selected', 'true');
+  await expect(b).toHaveAttribute('aria-selected', 'true');
+  await expect(readme).toHaveAttribute('aria-selected', 'true');
+  await expect(src).toHaveAttribute('aria-selected', 'false');
+});
+
+test('文件夹重命名框里单击 / ⌘ 单击 / Shift+单击 → 文件夹不折叠,选中不变,仍在重命名', async ({ window }) => {
+  await expandTreeItem(window, /^src$/);
+  const src = explorerTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  await expect(a).toBeVisible({ timeout: 10_000 });
+  await a.click();
+  await expect(a).toBeFocused();
+  await window.keyboard.press('ArrowUp');
+  await expect(src).toBeFocused();
+  await window.keyboard.press('F2');
+  const input = window.locator('[role=treeitem] input');
+  await expect(input).toBeFocused({ timeout: 5_000 });
+
+  for (const modifiers of [[], ['ControlOrMeta'], ['Shift']] as const) {
+    await input.click({ modifiers: [...modifiers] });
+    await window.waitForTimeout(100);
+    await expect(src).toHaveAttribute('aria-expanded', 'true');
+    await expect(a).toBeVisible();
+    await expect(src).toHaveAttribute('aria-selected', 'true');
+    await expect(a).toHaveAttribute('aria-selected', 'false');
+    await expect(input).toBeFocused();
+  }
+  await input.press('Escape');
+  await expect(input).toBeHidden();
 });
 
 test('筛选模式下 ↓ / ⇧↓ 不落到被筛掉的行,看不见的 b.ts 不被选中', async ({ window }) => {

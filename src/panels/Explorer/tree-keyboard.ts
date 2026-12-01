@@ -211,6 +211,8 @@ export function pageFocusTarget(view: PageView, focused: number | undefined, dir
       if (f !== last && (f === undefined || last > f)) {
         const good = findFocusable(last, -1);
         if (good >= 0 && good !== f) return { index: good, scrollTop: top };
+        // (bound, last] 已确认没有落点:下一页只扫新进入视口的行(否则每页重扫前面几页,整体 O(N²))
+        bound = last;
       }
       const next = Math.min(top + height, maxTop);
       if (next === top) return null;
@@ -221,6 +223,7 @@ export function pageFocusTarget(view: PageView, focused: number | undefined, dir
       if (f !== first && (f === undefined || f >= first)) {
         const good = findFocusable(first, 1);
         if (good >= 0 && good !== f) return { index: good, scrollTop: top };
+        bound = first;
       }
       const next = Math.max(0, top - height);
       if (next === top) return null;
@@ -306,6 +309,57 @@ export function repairSelectionAnchor(
   if (anchor != null && isShown(anchor)) return;
   const focused = tree.getState().focusedItem;
   selection.selectUpToAnchorId = focused != null && isShown(focused) ? focused : clickedId;
+}
+
+/**
+ * Shift+单击(含 ⌘⇧ 单击)后的选中集(Ported from microsoft/vscode `src/vs/base/browser/ui/list/listWidget.ts`
+ * MouseController.changeSelection 的范围分支与 getContiguousRangeContaining,MIT):锚点到被点行的范围,并上原选中里
+ * 「锚点所在连续段」以外的已选项 —— 连续段 = 原选中 ∪ {锚点} 里含锚点、下标相连的一段(VSCode
+ * `disjunction(rangeSelection, relativeComplement(selection, contiguousRange))`;其 relativeComplement 在原选中耗尽后会补上
+ * 连续段的剩余项,那只可能是不在原选中的锚点本身,已在范围里,结果相同)。
+ * ids:显示中的行(下标即 VSCode 列表下标),不可选的行(读取失败行)为 null;不在其中的已选项丢弃(VSCode 列表只含显示中的节点)。
+ * 锚点不在显示中的行时调用方先 repairSelectionAnchor;仍找不到则以被点行为锚点。结果按显示顺序。
+ */
+export function rangeSelectionOnClick(
+  ids: readonly (string | null)[],
+  selection: readonly string[],
+  anchorId: string,
+  clickedId: string,
+): string[] {
+  const indexOf = new Map<string, number>();
+  ids.forEach((id, i) => {
+    if (id !== null) indexOf.set(id, i);
+  });
+  const focus = indexOf.get(clickedId);
+  if (focus === undefined) return [...selection];
+  const anchor = indexOf.get(anchorId) ?? focus;
+  const selected = new Set<number>();
+  for (const id of selection) {
+    const i = indexOf.get(id);
+    if (i !== undefined) selected.add(i);
+  }
+  let lo = anchor;
+  let hi = anchor;
+  while (selected.has(lo - 1)) lo--;
+  while (selected.has(hi + 1)) hi++;
+  const min = Math.min(anchor, focus);
+  const max = Math.max(anchor, focus);
+  const result: string[] = [];
+  ids.forEach((id, i) => {
+    if (id !== null && ((i >= min && i <= max) || (selected.has(i) && (i < lo || i > hi)))) result.push(id);
+  });
+  return result;
+}
+
+/**
+ * 指针事件落在行内的可编辑元素(重命名输入框)或按钮上:树不处理(不改焦点 / 选中 / 锚点 / 折叠,不打开)。
+ * 同 VSCode listWidget MouseController.onViewPointer / onDoubleClick / onContextMenu(isEditableElement)与
+ * abstractTree TreeNodeListMouseController.onViewPointer(isButton)。
+ */
+export function isRowControlTarget(target: EventTarget | null): boolean {
+  if (isEditableTarget(target)) return true;
+  const el = target as Element | null;
+  return !!el && typeof el.closest === 'function' && el.closest('button') !== null;
 }
 
 /** 焦点 + 选中都移到 item,并把 DOM 焦点移到该行(滚动到可见)。 */
