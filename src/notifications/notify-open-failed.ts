@@ -85,6 +85,8 @@ export function dismissSaveFailureNotice(filePath: string): void {
  */
 export function saveFailureReason(failure: Failure, params?: Parameters<typeof localizeErrorByCode>[2]): string {
   if (failure.code === ERROR_CODES.FS_NO_SPACE) return t('editor.save_no_space_unchanged');
+  // 编码后的内容超过写入上限(errors.FS_FILE_TOO_LARGE 是打开语境「无法打开」)
+  if (failure.code === ERROR_CODES.FS_FILE_TOO_LARGE) return t('editor.save_too_large');
   // 保存前读盘比对时磁盘内容已被外部改成按当前编码解不了码的内容(GBK / 所选编码不可逆 / 二进制):这几个码的通用文案是打开语境
   //(「请选择编码后打开」),保存时换成保存语境 —— 磁盘上的版本没被覆盖。
   if (

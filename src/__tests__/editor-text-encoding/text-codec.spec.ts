@@ -176,6 +176,24 @@ describe('fs:read-file / fs:write-file 字节级往返', () => {
     expect(writeFileInputSchema.safeParse({ path: f, content: '', encoding: 'ebcdic' }).success).toBe(false);
   });
 
+  // 第一百三十二轮 B 组:读取上限按磁盘字节(64 MiB),写入此前按 UTF-8 字节 —— GBK / UTF-16 的中日韩字 2 字节、UTF-8 3 字节,
+  // 43–64 MiB 的这类文件能开不能存。写入改为按编码后的字节数判定(schema 只按 code unit 数挡明显超限:任何编码每个 code unit 至少 1 字节)。
+  it('写入上限按编码后的字节:GBK 64 MiB 的中文可保存(UTF-8 字节超限也不拒);编码后超限 → FS_FILE_TOO_LARGE,文件不动', async () => {
+    const { writeFileHandler, writeFileInputSchema } = await import('../../../electron/main/ipc/fs.ipc');
+    const { MAX_WRITE_BYTES } = await import('../../../electron/shared/fs-limits');
+    const gbkMax = '中'.repeat(MAX_WRITE_BYTES / 2);
+    expect(writeFileInputSchema.safeParse({ path: '/x', content: gbkMax, encoding: 'gbk' }).success).toBe(true);
+    expect(writeFileInputSchema.safeParse({ path: '/x', content: 'x'.repeat(MAX_WRITE_BYTES + 1), encoding: 'gbk' }).success).toBe(
+      false,
+    );
+    // UTF-8 写回:中文 3 字节,code unit 数未超但编码后超 → 主进程按字节拒绝(带错误码,不写)
+    const f = await tempFile(bytes(0x61));
+    const utf8Over = '中'.repeat(Math.floor(MAX_WRITE_BYTES / 3) + 1);
+    expect(writeFileInputSchema.safeParse({ path: f, content: utf8Over }).success).toBe(true);
+    expect(await codeOf(writeFileHandler({ path: f, content: utf8Over }))).toBe('FS_FILE_TOO_LARGE');
+    expect([...(await readBytes(f))]).toEqual([0x61]);
+  });
+
   it('二进制文件仍拒绝打开(FS_NOT_UTF8)', async () => {
     const { readFileHandler } = await import('../../../electron/main/ipc/fs.ipc');
     expect(await codeOf(readFileHandler({ path: await tempFile(bytes(0x00, 0x01, 0x00, 0x00, 0x7f, 0x45)) }))).toBe(

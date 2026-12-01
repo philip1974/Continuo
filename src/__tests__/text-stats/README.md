@@ -7,7 +7,7 @@ StatusBar 实时显示当前 active editor tab 的统计,源自这些函数。
 
 | 文件 | 职责 |
 |---|---|
-| `src/lib/text-stats.ts` | `computeTextStats(s)` → `{ lines, words, chars }` 单遍纯函数 |
+| `src/lib/text-stats.ts` | `computeTextStats(s)` → `{ lines, words, chars }` 单遍纯函数;`startTextScan(s)` 同一遍扫描可分段推进(另给出按多数的行尾),大文件状态栏在空闲时分片用(见 `statusbar-large-file-stats/`) |
 
 ## 关键行为
 

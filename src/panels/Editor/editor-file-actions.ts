@@ -36,7 +36,7 @@ import {
 import { isImagePreviewPath } from './editor-image';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { isEditorPreviewEnabled } from './editor-preview';
-import { readEncodingOf, readOptionsForTab, tabEncodingOf } from './editor-encoding';
+import { readEncodingOf, readOptionsForTab, saveEncodingOf, tabEncodingOf } from './editor-encoding';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import type { UnsavedEditsKind } from './milkdown-source-blocks';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
@@ -459,8 +459,9 @@ async function saveFileNow(
   // 快照本次写盘的内容。markSaved 用它判定写盘 await 期间是否发生并发编辑:
   // 若 store 里 content 已领先此快照,保留 dirty 不被静默清掉。
   const savedContent = tab.content;
-  // 按磁盘编码(含 BOM)写回;「通过编码保存」用所选编码。utf8 不带 encoding(写入载荷与改动前一致)。
-  const encoding = opts?.encoding ?? tabEncodingOf(tab);
+  // 按磁盘编码(含 BOM)写回;「通过编码保存」用所选编码(含之前选了、等覆盖确认的 pendingEncoding)。utf8 不带 encoding(写入载荷与改动前一致)。
+  const encoding = opts?.encoding ?? saveEncodingOf(tab);
+  const encodingChosen = opts?.encoding !== undefined || tab.pendingEncoding !== undefined;
   const writeOpts = {
     ...(opts?.overwriteReadonly === true && { overwriteReadonly: true }),
     ...(encoding !== 'utf8' && { encoding }),
@@ -479,7 +480,7 @@ async function saveFileNow(
   // dir-changed 回声(免整文件重读)。
   const savedGen = recordSavedDiskStat(tab.filePath, r.data);
   store.getState().markSaved(tabId, savedContent, savedGen);
-  if (opts?.encoding !== undefined) store.getState().setEncoding(tabId, opts.encoding);
+  if (encodingChosen) store.getState().setEncoding(tabId, encoding);
   dismissSaveFailureNotice(tab.filePath);
   return { ok: true, data: undefined };
 }

@@ -7,6 +7,7 @@
 
 // 单词切分用 JS 正则 \s 的码点集合(共享 isEcmaWhitespaceCode);不含 CJK / 全角标点的文本与旧 split(/\s+/) 逐字节等价。
 import { isEcmaWhitespaceCode } from '../../electron/shared/ecma-whitespace';
+import { majorityEol } from './majority-eol';
 
 export interface TextStats {
   readonly lines: number;
@@ -68,49 +69,83 @@ function wordCharKind(cp: number): number {
  *   孤立 \r / \n 各计 1;其余按 UTF-16 code unit(s.length 口径)。
  */
 export function computeTextStats(s: string): TextStats {
+  if (s.length === 0) return EMPTY_TEXT_STATS;
+  return startTextScan(s).step(s.length)!.stats;
+}
+
+/** 统计 + 行尾(状态栏行尾项,口径同 editor-encoding lineEndingStyle:CR 类换行超过一半为 CRLF)。 */
+export interface TextScanResult {
+  readonly stats: TextStats;
+  readonly eol: '\r\n' | '\n';
+}
+
+/** 可分段推进的统计(大文件在空闲时分片算,见 src/shell/large-text-scan.ts)。 */
+export interface TextScan {
+  /** 再扫至多 maxUnits 个 UTF-16 code unit;扫完返回结果(之后再调用返回同一结果),否则 null。 */
+  step(maxUnits: number): TextScanResult | null;
+}
+
+/** 与 computeTextStats 同一遍扫描,可分段推进(分段边界落在代理对 / \r\n 中间也与一次扫完逐项相同)。 */
+export function startTextScan(s: string): TextScan {
   const len = s.length;
-  if (len === 0) return EMPTY_TEXT_STATS;
+  let i = 0;
   let lines = 1; // 至少 1 行;尾部换行算下一行起点(空行)
   let crlf = 0; // \r\n 对数:每对在编辑器里只占 1 个字符
+  let cr = 0; // 孤立 \r
   let words = 0;
   let inWord = false;
-  for (let i = 0; i < len; i++) {
-    const c = s.charCodeAt(i);
-    // \n;或不跟 \n 的 \r(\r\n 由其中的 \n 计)
-    if (c === 0x0a) lines++;
-    else if (c === 0x0d) {
-      if (s.charCodeAt(i + 1) === 0x0a) crlf++;
-      else lines++;
-    }
-    // 快路径:U+2010 以下(ASCII / 拉丁 / 西里尔等)只看空白,与旧口径逐字节相同,大文件不多付分类成本
-    if (c < 0x2010) {
-      if (isEcmaWhitespaceCode(c)) inWord = false;
-      else if (!inWord) {
-        words++;
-        inWord = true;
+  let result: TextScanResult | null = len === 0 ? { stats: EMPTY_TEXT_STATS, eol: '\n' } : null;
+  return {
+    step(maxUnits) {
+      if (result) return result;
+      const end = Math.min(len, i + maxUnits);
+      for (; i < end; i++) {
+        const c = s.charCodeAt(i);
+        // \n;或不跟 \n 的 \r(\r\n 由其中的 \n 计)
+        if (c === 0x0a) lines++;
+        else if (c === 0x0d) {
+          if (s.charCodeAt(i + 1) === 0x0a) crlf++;
+          else {
+            lines++;
+            cr++;
+          }
+        }
+        // 快路径:U+2010 以下(ASCII / 拉丁 / 西里尔等)只看空白,与旧口径逐字节相同,大文件不多付分类成本
+        if (c < 0x2010) {
+          if (isEcmaWhitespaceCode(c)) inWord = false;
+          else if (!inWord) {
+            words++;
+            inWord = true;
+          }
+          continue;
+        }
+        let cp = c;
+        // 代理对:扩展 B 起的表意字 / 假名补充在辅助平面,按完整码点分类,低位码元一并跳过(一字只计一次)
+        if (c >= 0xd800 && c <= 0xdbff) {
+          const lo = s.charCodeAt(i + 1);
+          if (lo >= 0xdc00 && lo <= 0xdfff) {
+            cp = (c - 0xd800) * 0x400 + (lo - 0xdc00) + 0x10000;
+            i++;
+          }
+        }
+        const kind = wordCharKind(cp);
+        if (kind === CJK) {
+          words++;
+          inWord = false;
+        } else if (kind === SEPARATOR) {
+          inWord = false;
+        } else if (kind === WORD && !inWord) {
+          words++;
+          inWord = true;
+        }
+        // NEUTRAL:不起新词,在词里照常连着
       }
-      continue;
-    }
-    let cp = c;
-    // 代理对:扩展 B 起的表意字 / 假名补充在辅助平面,按完整码点分类,低位码元一并跳过(一字只计一次)
-    if (c >= 0xd800 && c <= 0xdbff) {
-      const lo = s.charCodeAt(i + 1);
-      if (lo >= 0xdc00 && lo <= 0xdfff) {
-        cp = (c - 0xd800) * 0x400 + (lo - 0xdc00) + 0x10000;
-        i++;
-      }
-    }
-    const kind = wordCharKind(cp);
-    if (kind === CJK) {
-      words++;
-      inWord = false;
-    } else if (kind === SEPARATOR) {
-      inWord = false;
-    } else if (kind === WORD && !inWord) {
-      words++;
-      inWord = true;
-    }
-    // NEUTRAL:不起新词,在词里照常连着
-  }
-  return { lines, words, chars: len - crlf };
+      if (i < len) return null;
+      result = {
+        stats: { lines, words, chars: len - crlf },
+        eol: majorityEol(lines - 1 - crlf - cr, crlf, cr),
+      };
+      return result;
+    },
+  };
 }

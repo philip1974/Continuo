@@ -47,6 +47,8 @@ function typeAtEndOfFirstLine(view: EditorView, ch: string) {
 }
 
 beforeEach(() => {
+  // jsdom 无 Range#getClientRects:卸载时视图状态快照量行高要用(同 editor-find-widget 等用例)
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
   useEditorStore.setState({ tabs: [], activeTabId: null });
 });
 afterEach(() => {
@@ -98,10 +100,49 @@ describe('CodeEditor · CRLF 文件保留换行风格', () => {
     expect(tab().dirty).toBe(false);
   });
 
-  it('混合换行文件维持既有行为(编辑后统一为 LF)', () => {
+  it('混合换行文件:编辑后按多数统一(CR 类换行不超过一半 → LF;VSCode PieceTreeTextBufferBuilder._getEOL)', () => {
     const { view } = openAndRender('a\r\nb\nc');
     typeAtEndOfFirstLine(view, 'X');
     expect(tab().content).toBe('aX\nb\nc');
+  });
+
+  it('混合换行文件:CR 类换行超过一半 → 编辑后统一为 CRLF', () => {
+    const { view } = openAndRender('a\r\nb\r\nc\nd');
+    typeAtEndOfFirstLine(view, 'X');
+    expect(tab().content).toBe('aX\r\nb\r\nc\r\nd');
+  });
+
+  it('混合换行文件:改后撤销回原样 → 回传原文、不再 dirty(不会把磁盘改写成统一行尾)', () => {
+    for (const original of ['a\r\nb\nc\r\n', 'a\r\nb\r\nc\nd']) {
+      useEditorStore.setState({ tabs: [], activeTabId: null });
+      cleanup();
+      const { view } = openAndRender(original);
+      typeAtEndOfFirstLine(view, 'X');
+      expect(tab().dirty).toBe(true);
+      undo(view);
+      expect(tab().content).toBe(original);
+      expect(tab().dirty).toBe(false);
+    }
+  });
+
+  it('只含 CR 的文件:编辑后统一为 CRLF(VSCode 无 CR 行尾,CR 归 CRLF 一类);撤销回原样 → 原文、不 dirty', () => {
+    const { view } = openAndRender('a\rb\rc');
+    expect(view.state.doc.lines).toBe(3);
+    typeAtEndOfFirstLine(view, 'X');
+    expect(tab().content).toBe('aX\r\nb\r\nc');
+    undo(view);
+    expect(tab().content).toBe('a\rb\rc');
+    expect(tab().dirty).toBe(false);
+  });
+
+  it('混合换行文件:更改行尾后撤销回原样 → 原文;不撤销则写统一行尾', () => {
+    const { view, rerender, onChange } = openAndRender('a\r\nb\nc\r\n');
+    // 外部把内容统一成 LF(如更改行尾序列直接改内容):文档行不变,之后撤销不得把原混合原文带回来
+    useEditorStore.getState().updateContent(PATH, 'a\nb\nc\n');
+    rerender(<CodeEditor tabId={PATH} value={'a\nb\nc\n'} fileName="a.ts" onChange={onChange} />);
+    typeAtEndOfFirstLine(view, 'X');
+    undo(view);
+    expect(tab().content).toBe('a\nb\nc\n');
   });
 
   it('外部重读把 LF 换成 CRLF(及反向)→ 换行风格跟随新内容', () => {

@@ -175,6 +175,7 @@ export const zh: Record<TranslationKey, string> = {
   'errors.AWAIT_STOP_HOOK_ALREADY_PENDING':
     '该会话已有待处理的 await_stop_hook 请求。',
   'errors.BAD_INPUT': '输入无效',
+  'errors.IPC_BAD_INPUT': '请求无效',
   'errors.BAD_MAIN': '插件主文件错误',
   'errors.BAD_MANIFEST': '插件清单错误',
   'errors.PLUGIN_MANIFEST_CHANGED': '插件在加载期间已被更新，请重试',
@@ -758,6 +759,7 @@ export const zh: Record<TranslationKey, string> = {
   'editor.autosave_paused_deleted': '自动保存已暂停：磁盘上已找不到 {name}。修改仍保留在编辑器中，按 {hotkey} 可重新保存。',
   'editor.save_failed': '保存失败',
   'editor.save_no_space_unchanged': '磁盘空间不足，磁盘上的原文件未改动',
+  'editor.save_too_large': '文件过大，无法保存',
   'editor.save_disk_undecodable': '磁盘上的文件已被修改，无法再按当前编码读取，未覆盖磁盘上的版本',
   // Markdown 粘贴 / 拖入图片(editor-media-drop)
   'editor.media.save_document_first': '请先保存文件再添加图片。',

@@ -10,8 +10,8 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/panels/Editor/editor-encoding.ts` | `detectLineEnding`(CodeEditor 再导出;状态栏行尾项同口径):全部换行是 CRLF 才判为 CRLF |
-| `src/panels/Editor/CodeEditor.tsx` | emit 全文用 `doc.sliceString(0, len, eol)` 按文件风格拼接;外部重读按新内容重定风格 |
+| `src/panels/Editor/editor-encoding.ts` | `lineEndingStyle` / `detectLineEnding`(CodeEditor 再导出;状态栏行尾项同口径):照 VSCode `PieceTreeTextBufferBuilder._getEOL`,CR 类换行(CRLF + 孤立 CR)超过全部换行一半 → CRLF,否则 LF;`mixed` = 按该行尾拼接还原不了原文 |
+| `src/panels/Editor/CodeEditor.tsx` | emit 全文用 `doc.sliceString(0, len, eol)` 按文件风格拼接;混合换行原文:文档回到加载时的各行且行尾未改 → emit 原文本身;外部重读按新内容重定风格 |
 
 ## 关键行为
 
@@ -19,7 +19,12 @@
 - 改后撤销回原样 → 全文与原文逐字节相等 → 不 dirty。
 - 回车、粘贴 / 拖放 LF 多行文本 → 正常分行,落盘统一为 CRLF。
 - LF 文件:行为不变。
-- 混合换行(CRLF 与 LF / 孤立 CR 并存):维持既有行为,编辑后统一为 LF(任何单一风格都还原不了原文)。
+- 混合换行(CRLF 与 LF / 孤立 CR 并存):按多数统一(同 VSCode:CR 类换行超过一半 → CRLF,否则 LF,各半为 LF),编辑后整篇写成该
+  行尾;状态栏行尾项显示它。改后撤销回原样(含更改行尾序列后撤销)→ 回传的全文就是读盘原文,不 dirty、不改写磁盘(VSCode 加载时统一、
+  撤销回加载版本不算脏;第一百三十二轮 B 组)。行尾已被统一(更改行尾序列直接改了内容)之后,撤销不再回到混合原文。
+- 只含 CR 的文件(老 Mac 换行):VSCode 没有 CR 行尾、读入时统一成 CRLF;这里同样判为 CRLF,编辑后写成 CRLF,撤销回原样仍是原文、不脏。
+- 刻意差异:VSCode 加载即在内存里统一行尾(未编辑直接保存也写统一后的内容);这里不编辑不改写,只在编辑后统一。Markdown 编辑模式
+  (Milkdown)对混合 / 只含 CR 的文件仍按原样写回未改的块(见下)。
 - 外部重读(reload)改变换行风格 → 跟随新内容;仅换行风格不同、行内容相同 → 不整篇替换文档。
 - 外部重读的光标 clamp 按文档坐标(CRLF 在文档里占 1 位),不越界抛错。
 
@@ -30,5 +35,7 @@
 
 ## Markdown 编辑模式
 
-Milkdown(Markdown 编辑模式)同样保留:CRLF 的 `.md` 在编辑模式编辑保存后仍是 CRLF(同一 `detectLineEnding` 口径),
-见 `editor-milkdown-roundtrip-verbatim/`。
+Milkdown(Markdown 编辑模式)同样保留:CRLF 的 `.md` 在编辑模式编辑保存后仍是 CRLF;混合 / 只含 CR 的 `.md` 不改行尾(未改的块
+原样,`milkdown-source-blocks` 的 `sourceEol`:全部换行是 CRLF 才写 CRLF),见 `editor-milkdown-roundtrip-verbatim/`。
+
+e2e:`tests/e2e/mixed-line-endings-undo.spec.ts`(混合 / 只含 CR:撤销回原样不脏、⌘S 磁盘不变;编辑后保存按多数统一)。

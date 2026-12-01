@@ -36,7 +36,10 @@
   除编辑处外字节不变。
 - 文本含该编码表示不了的字符(如以 GBK 保存 emoji)→ `FS_UNENCODABLE`,**不写**,原文件不变,提示(VSCode / iconv 会
   静默写成 `?`)。
-- 编码后的字节仍受 64 MiB 写入上限约束;写入走原地写路径(硬链接 / 扩展属性 / 权限不变)。
+- 写入上限按**编码后**的字节(与读取上限同为 64 MiB 磁盘字节,能打开的都能原样保存):GBK / UTF-16 的中日韩文件此前按 UTF-8
+  字节判(2 字节 → 3 字节),43–64 MiB 的这类文件能开不能存(第一百三十二轮 B 组)。超限 → `FS_FILE_TOO_LARGE`,不写,提示「文件过大，
+  无法保存」。IPC schema 只按 code unit 数(≤ 64 Mi)挡明显超限的载荷;入参校验失败(`IPC_BAD_INPUT`)按 `errors.IPC_BAD_INPUT`
+  本地化,不显示 zod 原文。写入走原地写路径(硬链接 / 扩展属性 / 权限不变)。
 
 ### 编辑器
 - tab 记住磁盘编码;用户「通过编码重新打开 / 保存」选定的编码记为 `encodingPinned`(VSCode preferredEncoding):之后外部
@@ -47,7 +50,12 @@
   时按该编码解码,外部去掉 BOM 读出的编码不变,不报冲突(保存按选定编码写回 BOM)。
 - 更改文件编码:第一步「通过编码重新打开 / 通过编码保存」,第二步选编码(重新打开不列 UTF-8 with BOM)。
   - 重新打开:脏 tab 先确认「放弃更改并重新打开」;同编码且不脏 → 无操作。
-  - 保存:成功后 tab 改为该编码;失败 tab 编码不变。
+  - 保存:成功后 tab 改为该编码;失败 tab 编码不变 —— 写保护(`FS_READONLY`)/ 磁盘已被外部修改(`EDITOR_DISK_CHANGED`)除外:照
+    VSCode `setEncodingInternal(Encode)`(先 `updatePreferredEncoding` 并置脏再保存),所选编码记为 tab 的待写编码 `pendingEncoding`
+    并置脏,交给所在编辑器组面板走与 ⌘S 相同的保存流程(写保护 / 冲突覆盖确认框);覆盖、之后的 ⌘S / 自动保存 / 另存为都按所选编码写,
+    写成后成为 tab 的编码(选定)。状态栏 / 编码选择器显示待写编码(VSCode `getEncoding()`)。保存前比对仍按磁盘编码读。还原 / 通过编码
+    重新打开丢弃待写编码;输入后撤销回原样不再脏(同 VSCode),待写编码保留到下次保存。此前只弹提示,之后 ⌘S 覆盖写回旧编码(第一百
+    三十二轮 B 组)。待写编码不跨重启(runtime only)。表示不了的字符(`FS_UNENCODABLE`)仍只提示、编码不变(VSCode 静默写成 `?`)。
 - 更改行尾序列:LF / CRLF,整篇换行统一改写,tab 变脏,保存写回。
   - 进撤销栈、自成一步(VSCode `TextModel.pushEOL` → `EditStack.pushEOL`;`eol-undo.spec.tsx`,第九十八轮审计 B 组):CRLF 文件输入
     `Q` → 改 LF → ⌘Z 恢复 CRLF 且 `Q` 保留 → 再 ⌘Z 撤 `Q`(回到保存时的内容即不脏);⇧⌘Z 依次重做;改完紧接着输入不与之合并。

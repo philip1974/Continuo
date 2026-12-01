@@ -187,10 +187,23 @@ export interface EditorTab {
    */
   readonly encodingPinned?: boolean;
   /**
+   * 「通过编码保存」选了编码但还没写成(写保护 / 磁盘已被外部修改,等覆盖确认):之后的保存(覆盖、⌘S、自动保存、另存为)按它写,
+   * 写成后成为 encoding(选定)。VSCode setEncodingInternal(Encode) 先 updatePreferredEncoding 并置脏再保存。读盘(保存前比对等)仍按
+   * encoding。还原 / 重新打开时丢弃。runtime only。BDD: src/__tests__/editor-text-encoding/
+   */
+  readonly pendingEncoding?: TextEncodingId;
+  /**
    * svg 磁盘内容变了的计数(外部修改 / 获焦复查发现,脏 tab 也算):预览按 key 重新读图(VSCode imagePreviewEditor 监视文件、
    * 与文本脏状态无关)。干净 tab 的外部修改走 reloadEpoch。runtime only。BDD: src/__tests__/svg-preview/
    */
   readonly imageEpoch?: number;
+}
+
+/** 去掉「通过编码保存」待写的编码(无则原样返回)。 */
+function withoutPendingEncoding(tab: EditorTab): EditorTab {
+  if (tab.pendingEncoding === undefined) return tab;
+  const { pendingEncoding: _p, ...rest } = tab;
+  return rest;
 }
 
 /** 读盘结果里的编码写进 tab(utf8 = 缺省,不留字段);pinned 缺省保留原值。未变则原样返回(保持对象 identity)。 */
@@ -909,8 +922,10 @@ type EditorState = {
       readonly pinEncoding?: boolean;
     },
   ) => void;
-  /** 「通过编码保存」成功后:tab 的磁盘编码改为 encoding 并记为用户选定(encodingPinned)。 */
+  /** 「通过编码保存」成功后:tab 的磁盘编码改为 encoding 并记为用户选定(encodingPinned);清掉 pendingEncoding。 */
   setEncoding: (tabId: string, encoding: TextEncodingId) => void;
+  /** 「通过编码保存」没能写成(等覆盖确认):记下 pendingEncoding 并置脏(VSCode updatePreferredEncoding + setDirty(true))。 */
+  setPendingEncoding: (tabId: string, encoding: TextEncodingId) => void;
   /**
    * 存在性结果:文件重新出现 → false;true 只标记脏 tab(自动保存读盘发现已不存在;外部删除确认走 markPathsDeleted)。
    * 值不变为 no-op。
@@ -1015,6 +1030,7 @@ function tabChromeChanged(prev: EditorTab, next: EditorTab): boolean {
     !!prev.orphaned !== !!next.orphaned ||
     prev.encoding !== next.encoding ||
     !!prev.encodingPinned !== !!next.encodingPinned ||
+    prev.pendingEncoding !== next.pendingEncoding ||
     // 未保存的搜索编辑器:tab 标题随内容里的查询变(「搜索: 查询词」,见 editorTabTitle)
     (prev.content !== next.content &&
       searchEditorUntitledNumberOf(next.filePath) !== null &&
@@ -2084,7 +2100,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const cur = s.tabs[idx]!;
       // dirty:保留用户改动,不覆盖(还原除外)
       if (cur.dirty && !discard) return s;
-      const linked = withRealPath(cur, realPath);
+      // 还原 / 重新打开 = 放弃未保存的修改,「通过编码保存」待写的编码一并放弃(VSCode revert 后不再脏)
+      const linked = discard ? withoutPendingEncoding(withRealPath(cur, realPath)) : withRealPath(cur, realPath);
       const base =
         opts?.encoding === undefined
           ? linked
@@ -2126,8 +2143,17 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const idx = findEditorTabIndexById(s.tabs, tabId);
       if (idx < 0) return s;
       const cur = s.tabs[idx]!;
-      const next = withEncoding(cur, encoding, true);
+      const next = withEncoding(withoutPendingEncoding(cur), encoding, true);
       return next === cur ? s : replaceTabBumpingChrome(s, idx, next);
+    }),
+
+  setPendingEncoding: (tabId, encoding) =>
+    set((s) => {
+      const idx = findEditorTabIndexById(s.tabs, tabId);
+      if (idx < 0) return s;
+      const cur = s.tabs[idx]!;
+      if (cur.pendingEncoding === encoding && cur.dirty) return s;
+      return replaceTabBumpingChrome(s, idx, withDirtyGen(cur, { ...cur, pendingEncoding: encoding, dirty: true }));
     }),
 
   setOrphaned: (tabId, orphaned) =>

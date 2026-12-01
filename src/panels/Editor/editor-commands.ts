@@ -450,6 +450,21 @@ export async function saveAllEditors(): Promise<void> {
   }
 }
 
+/**
+ * 按显式保存的同一流程保存一个文件 tab(交给它所在编辑器组的面板:磁盘已被外部修改 / 写保护 → 覆盖确认框,其它失败按 code 提示)。
+ * 组面板被挡住 → 确认类失败也只提示(同全部保存)。没有编辑器组面板 → false(调用方自己提示)。
+ */
+export async function saveTabWithPrompts(tabId: string): Promise<boolean> {
+  const asSource = callerSource();
+  const s = useEditorStore.getState();
+  const groupId = editorGroupIdsOf(s).find((g) => groupTabsOf(s, g).some((t) => t.id === tabId));
+  const actions = (groupId !== undefined ? panelActions.get(groupId) : undefined) ?? panelActions.values().next().value;
+  if (!actions) return false;
+  const hidden = groupId !== undefined && getDockApi()?.getPanel(groupId)?.api.isVisible === false;
+  await asSource(() => actions.saveTabForSaveAll(tabId, !hidden));
+  return true;
+}
+
 /** 切换自动换行:翻转设置 editor.wordWrap(所有代码编辑器随之 reconfigure;设置页同一开关)。 */
 export function toggleWordWrap(): void {
   const on = (getStoredSettingValue(EDITOR_WORD_WRAP.id) ?? EDITOR_WORD_WRAP.default) === true;

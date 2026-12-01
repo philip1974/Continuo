@@ -32,7 +32,8 @@ import { createLatestGuard } from '@/lib/latest-wins';
 import { useCopyMcpConfig } from './use-copy-mcp-config';
 import { showsImagePreview } from '@/panels/Editor/editor-image';
 import { useActiveNonEditorPanel, useMainWindowEditorGroupId } from '@/shell/dock/main-window-active-panel';
-import { encodingLabelShort, lineEndingOf } from '@/panels/Editor/editor-encoding';
+import { encodingLabelShort, lineEndingOf, saveEncodingOf, type LineEnding } from '@/panels/Editor/editor-encoding';
+import { isLargeText, useLargeTextScan } from './large-text-scan';
 import { openChangeEncoding, openChangeEol } from '@/plugins/editor-encoding/encoding-actions';
 import { openIndentationPicker } from '@/plugins/editor-encoding/indentation-actions';
 import { useTabIndentation } from '@/panels/Editor/editor-indentation';
@@ -221,6 +222,7 @@ async function fetchGlobalAgentTerminalCount(): Promise<number | null> {
  * perf:内容每键都变,统计 O(N) 全文扫描对 useDeferredValue 后的内容计算 —— 高优先级渲染沿用旧值先提交,
  * 统计在随后可中断的低优先级渲染里更新(允许延后一帧,最终值不变)。独立 memo 子组件:延后渲染只重跑本组件,
  * 父级 StatusBar(含插件 status item 的 render())每键仍只渲染一次。
+ * 大文件(isLargeText)不在渲染里扫描:输入停顿后在空闲时分片统计(large-text-scan;BDD: src/__tests__/statusbar-large-file-stats/)。
  */
 const EditorStats = memo(function EditorStats({
   tabId,
@@ -234,10 +236,15 @@ const EditorStats = memo(function EditorStats({
   const deferredContent = useDeferredValue(content);
   // 只对同一 tab 内的编辑延后;切换 tab 时延后值仍属上一个文件 → 直接用当前内容,不闪旧文件统计。
   const statsContent = deferredTabId === tabId ? deferredContent : content;
-  const stats = useMemo(
-    () => (statsContent === undefined ? null : computeTextStats(statsContent)),
+  const syncStats = useMemo(
+    () => (statsContent === undefined || isLargeText(statsContent) ? null : computeTextStats(statsContent)),
     [statsContent],
   );
+  // 大文件:输入停顿后在空闲时分片统计,期间显示上一次的结果;还没有结果 → 不显示(见 large-text-scan)
+  const largeScan = useLargeTextScan(tabId, content);
+  const large = isLargeText(content);
+  const stats = large ? (largeScan?.stats ?? null) : syncStats;
+  if (large && stats === null) return null;
   // 窄宽(状态栏容器 < 2xl)最先隐藏:次要信息,VSCode 空间不够时整项隐藏而不是折行。
   return (
     <span className="whitespace-nowrap px-1.5 @max-2xl:hidden">
@@ -268,7 +275,16 @@ const EditorEncodingItems = memo(function EditorEncodingItems({
   const deferredTabId = useDeferredValue(tabId);
   const deferredContent = useDeferredValue(content);
   const eolContent = deferredTabId === tabId ? deferredContent : content;
-  const eol = useMemo(() => lineEndingOf(eolContent), [eolContent]);
+  const syncEol = useMemo(() => (isLargeText(eolContent) ? null : lineEndingOf(eolContent)), [eolContent]);
+  // 大文件的行尾与统计同一次空闲分片扫描得出(见 large-text-scan);还没有结果 → 不显示行尾项
+  const largeScan = useLargeTextScan(tabId, content);
+  const eol: LineEnding | null = isLargeText(content)
+    ? largeScan === null
+      ? null
+      : largeScan.eol === '\r\n'
+        ? 'CRLF'
+        : 'LF'
+    : syncEol;
   // native button:同 MCP 按钮(24px 状态栏内的行内文本按钮,design Button 最小高度超出状态栏);颜色走语义 token。
   // 可访问名称 = 可见文字(UTF-8 / LF),动作说明在 title(VSCode tooltip「选择编码」/「选择行尾序列」)。
   // 状态栏容器 < lg 时隐藏(在统计之后、文件名之前让位)。
@@ -284,15 +300,17 @@ const EditorEncodingItems = memo(function EditorEncodingItems({
       >
         {encodingLabelShort(encoding)}
       </button>
-      <button
-        type="button"
-        data-statusbar-eol=""
-        title={t('statusbar.eol.tooltip')}
-        onClick={() => openChangeEol(tabId)}
-        className={itemClass}
-      >
-        {eol}
-      </button>
+      {eol !== null && (
+        <button
+          type="button"
+          data-statusbar-eol=""
+          title={t('statusbar.eol.tooltip')}
+          onClick={() => openChangeEol(tabId)}
+          className={itemClass}
+        >
+          {eol}
+        </button>
+      )}
     </>
   );
 });
@@ -460,7 +478,8 @@ export function StatusBar() {
           activeFilePath: found?.filePath ?? null,
           activeDirty: found?.dirty ?? false,
           activeContent: found?.content,
-          activeEncoding: found?.encoding ?? 'utf8',
+          // 「通过编码保存」等覆盖确认时显示所选编码(VSCode getEncoding() = preferredEncoding)
+          activeEncoding: found ? saveEncodingOf(found) : 'utf8',
           // Markdown 编辑 / 预览(Milkdown)不涉及缩进:不显示缩进项(mode 在同一 store,随之重算)
           activeMilkdown: found ? s.mode !== 'source' && usesMilkdownEngine(found.filePath, found) : false,
           // 显示图片预览(位图;svg 未「以源文本重新打开」时):不显示文本类状态项

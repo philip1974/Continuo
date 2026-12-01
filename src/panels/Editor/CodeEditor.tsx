@@ -19,7 +19,7 @@ import { emmetExtension } from './codemirror-emmet';
 import { lineEndingChangedTo, lineEndingUndo } from './codemirror-line-ending';
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
-import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension, type Text } from '@codemirror/state';
 import { keymap, scrollPastEnd, type ViewUpdate } from '@codemirror/view';
 import { isolateHistory } from '@codemirror/commands';
 import { indentLines, outdentLines } from './codemirror-shift-command';
@@ -101,7 +101,7 @@ import {
 import { navigationHistoryExtension } from './codemirror-navigation-history';
 import { markdownLinkClickExtension } from './codemirror-markdown-links';
 import { lastSeparatorIndex } from '@/lib/path-cross';
-import { detectLineEnding } from './editor-encoding';
+import { lineEndingStyle } from './editor-encoding';
 import { codeMirrorMediaDrop } from './codemirror-media-drop';
 import { ensureTabIndentation, indentUnitText, useTabIndentation, type IndentOptions } from './editor-indentation';
 import { clearEditorSelectionStatus, selectionStatusOf, setEditorSelectionStatus } from './editor-selection-status';
@@ -515,6 +515,16 @@ export function CodeEditor({
   const lastSyncedValueRef = useRef(value);
   // 当前文件换行风格(创建时 / 外部重读时按内容判定);emit 全文用它拼接行。
   const eolRef = useRef<'\r\n' | '\n'>('\n');
+  // 混合换行(含只含 CR)的原文:VSCode 加载时统一成多数行尾、撤销回到加载版本不算脏。文档回到这份行内容、且行尾仍是当时的多数
+  // 行尾 → emit 原文本身(与 originalContent 逐字节相等,不脏、不改写磁盘);否则按行尾拼接(编辑后统一)。BDD:
+  // src/__tests__/editor-crlf-line-endings/
+  const mixedSourceRef = useRef<{ readonly doc: Text; readonly value: string; readonly eol: string } | null>(null);
+  /** 按外部内容 v 定行尾,并记下 / 清掉混合换行原文(state 的文档是 v 的各行时才记)。 */
+  const syncLineEndings = (state: EditorState, v: string, style = lineEndingStyle(v)): void => {
+    eolRef.current = style.eol;
+    mixedSourceRef.current =
+      style.mixed && state.doc.eq(state.toText(v)) ? { doc: state.doc, value: v, eol: style.eol } : null;
+  };
   const { resolved } = useTheme();
   // 所在编辑器组:聚焦句柄按组登记(同一文件可在两个组各有一个视图)。挂载时取定(组面板不变)。
   const groupId = useEditorGroupId();
@@ -558,7 +568,8 @@ export function CodeEditor({
     appliedThemeRef.current = resolved;
     appliedLocaleRef.current = locale;
     appliedLabelRef.current = editorContentLabel(fileName, groupNumber);
-    eolRef.current = detectLineEnding(value);
+    const lineStyle = lineEndingStyle(value);
+    eolRef.current = lineStyle.eol;
     appliedWrapRef.current = latestWrapRef.current;
     appliedScrollBeyondRef.current = latestScrollBeyondRef.current;
     appliedGuidesRef.current = latestGuidesRef.current;
@@ -624,7 +635,11 @@ export function CodeEditor({
           onChangeRef.current
         ) {
           const doc = update.state.doc;
-          const next = doc.sliceString(0, doc.length, eolRef.current);
+          const mixed = mixedSourceRef.current;
+          const next =
+            mixed !== null && mixed.eol === eolRef.current && doc.eq(mixed.doc)
+              ? mixed.value
+              : doc.sliceString(0, doc.length, eolRef.current);
           const prev = lastSyncedValueRef.current;
           // doc 现反映 next;记下来,value-sync effect 据此跳过本地回声(P6)。
           lastSyncedValueRef.current = next;
@@ -690,6 +705,7 @@ export function CodeEditor({
       rememberInitialCodeEditorScroll(view, scrollTo, anchor?.topLine ?? seed?.topLine ?? saved?.topLine ?? 1, topOffset);
     }
     viewRef.current = view;
+    syncLineEndings(view.state, value, lineStyle);
     publishSelectionStatus(view.state);
     // 同一文档另一个视图的修改:版本对齐(本视图的文档就是对方修改前的内容)→ 原样套用,不进本组撤销栈(本组撤销只撤本组的输入,
     // 已有历史按原始修改精确映射);光标 / 选区随之映射,恰在边上的插入并入(同 value 同步)。对不上 → 不套,由 value 同步处理。
@@ -764,11 +780,13 @@ export function CodeEditor({
     if (value === lastSyncedValueRef.current) return;
     // 外部内容可能换了换行风格:先按新内容定风格,再比较。仅风格不同(行内容相同)时
     // 下面相等分支直接对齐,不整篇替换(后续 emit 按新风格拼接)。
-    eolRef.current = detectLineEnding(value);
+    const style = lineEndingStyle(value);
+    eolRef.current = style.eol;
     const doc = view.state.doc;
     const cur = doc.sliceString(0, doc.length, eolRef.current);
     if (cur === value) {
       lastSyncedValueRef.current = value; // 实际相等但 ref 滞后:对齐,后续回声免 toString
+      mixedSourceRef.current = null; // 行尾已统一(如更改行尾序列直接改了内容):之后撤销不再回到混合原文
       return;
     }
     const store = useEditorStore.getState();
@@ -796,6 +814,7 @@ export function CodeEditor({
       // 不是重载(别的视图对不上版本 / Markdown 编辑模式等别处的修改):同接收别组的原始修改,碰到重载改动的区段就清空
       clearIfReloadTouched(view, changes, apply);
     }
+    syncLineEndings(view.state, value, style);
     lastSyncedValueRef.current = value; // doc 现反映 value(P6)
   }, [value, reloadEpoch, tabId, groupId]);
 

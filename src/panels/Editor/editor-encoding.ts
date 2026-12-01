@@ -1,12 +1,21 @@
 // 编辑器 tab 的编码 / 行尾(对齐 VSCode 状态栏编码 / 行尾项与 changeEncoding / changeEOL)。纯函数,store / 状态栏 / 命令共用。
 // BDD: src/__tests__/editor-text-encoding/
 import type { EditorTab } from '@/stores/editor.store';
+import { majorityEol } from '@/lib/majority-eol';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
 import { TEXT_ENCODINGS, type TextEncodingId } from '../../../electron/shared/text-encoding';
 
 /** tab 的磁盘编码(缺省 utf8)。 */
 export function tabEncodingOf(tab: Pick<EditorTab, 'encoding'>): TextEncodingId {
   return tab.encoding ?? 'utf8';
+}
+
+/**
+ * 保存按哪个编码写:「通过编码保存」选了但还没写成的编码(pendingEncoding,等覆盖确认)优先,否则磁盘编码。状态栏 / 编码选择器显示它
+ *(VSCode getEncoding() = preferredEncoding ?? contentEncoding)。读盘仍按 tabEncodingOf / readOptionsForTab。
+ */
+export function saveEncodingOf(tab: Pick<EditorTab, 'encoding' | 'pendingEncoding'>): TextEncodingId {
+  return tab.pendingEncoding ?? tabEncodingOf(tab);
 }
 
 /** 读盘结果所用编码(缺省 utf8)。 */
@@ -32,16 +41,29 @@ export function encodingLabelShort(id: TextEncodingId): string {
 export type LineEnding = 'LF' | 'CRLF';
 
 /**
- * 文件行尾(与 CodeEditor 回写拼接同口径:所有换行都是 CRLF 才算 CRLF,否则 LF —— LF / 混合 / 无换行;混合文件编辑后统一为 LF)。
+ * 文件行尾与它是否统一(CodeEditor 回写拼接、状态栏行尾项同口径)。照 VSCode PieceTreeTextBufferBuilder._getEOL:CR 类换行(孤立 CR +
+ * CRLF)超过全部换行的一半 → CRLF,否则 LF(无换行 / 各半也是 LF);VSCode 没有 CR 行尾,只含 CR 的文件是 CRLF。
+ * mixed = 按 eol 拼接还原不了原文(VSCode 加载时把这类文件统一成 eol,即 `create` 里 normalizeEOL 的条件)。
+ * 两遍原生 indexOf,循环次数 = 换行数。
  */
-export function detectLineEnding(text: string): '\r\n' | '\n' {
+export function lineEndingStyle(text: string): { readonly eol: '\r\n' | '\n'; readonly mixed: boolean } {
+  let lf = 0;
   let crlf = 0;
+  let cr = 0;
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) {
-    if (text.charCodeAt(i - 1) !== 13) return '\n';
-    crlf++;
+    if (i > 0 && text.charCodeAt(i - 1) === 13) crlf++;
+    else lf++;
   }
-  // 还有孤立 \r(老 Mac 换行)也算混合
-  return crlf > 0 && !/\r(?!\n)/.test(text) ? '\r\n' : '\n';
+  for (let i = text.indexOf('\r'); i >= 0; i = text.indexOf('\r', i + 1)) {
+    if (text.charCodeAt(i + 1) !== 10) cr++;
+  }
+  const eol = majorityEol(lf, crlf, cr);
+  return { eol, mixed: eol === '\r\n' ? lf + cr > 0 : cr + crlf > 0 };
+}
+
+/** 文件行尾(见 lineEndingStyle):混合换行按多数,编辑后统一为它。 */
+export function detectLineEnding(text: string): '\r\n' | '\n' {
+  return lineEndingStyle(text).eol;
 }
 
 export function lineEndingOf(text: string): LineEnding {

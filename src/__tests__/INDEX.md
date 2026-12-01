@@ -2491,6 +2491,10 @@
 
 - [`statusbar-hit-area.spec.tsx`](./statusbar-item-hit-area/statusbar-hit-area.spec.tsx)
 
+## [statusbar-large-file-stats(大文件的状态栏统计 / 行尾不卡输入)](./statusbar-large-file-stats/README.md)
+
+- [`large-file-stats.spec.tsx`](./statusbar-large-file-stats/large-file-stats.spec.tsx)
+
 ## [statusbar-stats-plural(状态栏行 / 词 / 字符统计的单复数)](./statusbar-stats-plural/README.md)
 
 - [`statusbar-stats-plural.spec.tsx`](./statusbar-stats-plural/statusbar-stats-plural.spec.tsx)

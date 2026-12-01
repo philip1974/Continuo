@@ -176,6 +176,7 @@ export const ko: Record<TranslationKey, string> = {
   'errors.AWAIT_STOP_HOOK_ALREADY_PENDING':
     '이 세션에는 이미 대기 중인 await_stop_hook 요청이 있습니다.',
   'errors.BAD_INPUT': '잘못된 입력',
+  'errors.IPC_BAD_INPUT': '잘못된 요청',
   'errors.BAD_MAIN': '잘못된 플러그인 main 파일',
   'errors.BAD_MANIFEST': '잘못된 플러그인 매니페스트',
   'errors.PLUGIN_MANIFEST_CHANGED': '로드 중 플러그인이 업데이트되었습니다. 다시 시도하세요',
@@ -762,6 +763,7 @@ export const ko: Record<TranslationKey, string> = {
   'editor.autosave_paused_deleted': '자동 저장 일시 중지: 디스크에서 {name} 파일을 찾을 수 없습니다. 변경 내용은 편집기에 남아 있으며 {hotkey}로 다시 저장할 수 있습니다.',
   'editor.save_failed': '저장 실패',
   'editor.save_no_space_unchanged': '디스크 공간이 부족합니다. 디스크의 원본 파일은 변경되지 않았습니다',
+  'editor.save_too_large': '파일이 너무 커서 저장할 수 없습니다',
   'editor.save_disk_undecodable':
     '디스크의 파일이 변경되어 현재 인코딩으로 더 이상 읽을 수 없습니다. 디스크의 파일을 덮어쓰지 않았습니다',
   // Markdown 粘贴 / 拖入图片(editor-media-drop)

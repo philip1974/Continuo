@@ -21,7 +21,7 @@ import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { recordSavedDiskStat } from './saved-disk-stat';
 import { retargetNavigationHistory } from './navigation-history';
 import { isUntitledPath, suggestedUntitledFileName } from './untitled';
-import { tabEncodingOf } from './editor-encoding';
+import { saveEncodingOf } from './editor-encoding';
 import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
@@ -79,8 +79,8 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   const tab = findEditorFileTabById(store.getState().tabs, tabId);
   if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
   const content = tab.content;
-  // utf8 不带 encoding(写入载荷与普通保存同口径,见 saveFileNow)
-  const encoding = tabEncodingOf(tab);
+  // utf8 不带 encoding(写入载荷与普通保存同口径,见 saveFileNow);「通过编码保存」等覆盖确认的编码优先
+  const encoding = saveEncodingOf(tab);
   let w: IpcResult<FsFileStat | undefined>;
   try {
     w = await (encoding === 'utf8' ? deps.writeFile(picked, content) : deps.writeFile(picked, content, { encoding }));
@@ -98,6 +98,7 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   }
   const savedGen = recordSavedDiskStat(target, w.data);
   store.getState().markSaved(target, content, savedGen);
+  if (tab.pendingEncoding !== undefined) store.getState().setEncoding(target, encoding);
   // 原文件的保存失败提示随之失效(其「另存为… / 重试」指向的 tab 已换到新路径)
   dismissSaveFailureNotice(before.filePath);
   dismissSaveFailureNotice(target);

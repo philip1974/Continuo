@@ -13,7 +13,12 @@ import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { isolateHistory } from '@codemirror/commands';
 import { liveEditorViewOf, reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
 import { lineEndingChange } from '@/panels/Editor/codemirror-line-ending';
-import { activeGroupTab, saveHotkeyLabel, showsImagePreviewInCommandGroup } from '@/panels/Editor/editor-commands';
+import {
+  activeGroupTab,
+  saveHotkeyLabel,
+  saveTabWithPrompts,
+  showsImagePreviewInCommandGroup,
+} from '@/panels/Editor/editor-commands';
 import { EDITOR_DISK_CHANGED, reopenWithEncoding, saveFile } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
@@ -23,6 +28,7 @@ import {
   convertLineEndings,
   detectLineEnding,
   lineEndingOf,
+  saveEncodingOf,
   tabEncodingOf,
   type LineEnding,
 } from '@/panels/Editor/editor-encoding';
@@ -53,7 +59,7 @@ export function openChangeEncoding(tabId?: string): void {
     return;
   }
   const request = { kind: 'save', tabId: tab.id } as const;
-  show(request, encodingPickItems(request, { encoding: tabEncodingOf(tab) }).selectedIndex);
+  show(request, encodingPickItems(request, { encoding: saveEncodingOf(tab) }).selectedIndex);
 }
 
 /** 直接进入「通过编码重新打开」的编码选择(外部改成解不了码的内容后的提示按钮;无文本 tab → 无操作)。 */
@@ -85,7 +91,7 @@ export function acceptEncodingPick(request: EncodingPickRequest, id: string): vo
     const tab = textTab(request.tabId);
     if (!tab) return store.close();
     const next = { kind: id, tabId: tab.id } as const;
-    store.show(next, encodingPickItems(next, { encoding: tabEncodingOf(tab) }).selectedIndex);
+    store.show(next, encodingPickItems(next, { encoding: saveEncodingOf(tab) }).selectedIndex);
     return;
   }
   store.close();
@@ -135,6 +141,14 @@ async function saveWithEncoding(tabId: string, encoding: TextEncodingId): Promis
   }
   const r = await saveFile(tabId, editorFileDeps, { encoding });
   if (r.ok) return;
+  // 写保护 / 磁盘已被外部修改:照 VSCode setEncodingInternal(Encode)—— 先把所选编码记为 tab 的编码(待写)并置脏,再走与 ⌘S 相同的
+  // 保存与覆盖确认流程;覆盖、之后的 ⌘S / 自动保存 / 另存为都按所选编码写(此前只弹提示,之后 ⌘S 覆盖写回旧编码)。
+  if (r.code === ERROR_CODES.FS_READONLY || r.code === EDITOR_DISK_CHANGED) {
+    if (findEditorFileTabById(useEditorStore.getState().tabs, tabId)) {
+      useEditorStore.getState().setPendingEncoding(tabId, encoding);
+      if (await saveTabWithPrompts(tabId)) return;
+    }
+  }
   const name = editorTabTitle(tab.filePath);
   if (r.code === ERROR_CODES.FS_UNENCODABLE) {
     notify.error(

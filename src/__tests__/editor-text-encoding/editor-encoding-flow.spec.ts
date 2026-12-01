@@ -20,6 +20,7 @@ import { acceptEncodingPick, changeLineEnding } from '../../plugins/editor-encod
 import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
 import { openFileOrNotify } from '../../notifications/notify-open-failed';
 import { notify } from '../../notifications/notify';
+import { registerEditorPanelActions, type EditorPanelActions } from '../../panels/Editor/editor-commands';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
 type ReadOpts = { readonly encoding?: TextEncodingId } | undefined;
@@ -198,7 +199,14 @@ describe('更改行尾序列', () => {
   it('行尾判定与整篇转换', () => {
     expect(lineEndingOf('a\r\nb\r\n')).toBe('CRLF');
     expect(lineEndingOf('a\nb')).toBe('LF');
-    expect(lineEndingOf('a\r\nb\n')).toBe('LF'); // 混合按 LF(编辑后统一为 LF)
+    // 混合按多数(VSCode PieceTreeTextBufferBuilder._getEOL:CR 类 = CR + CRLF,超过全部换行一半才是 CRLF;各半 → LF)
+    expect(lineEndingOf('a\r\nb\n')).toBe('LF');
+    expect(lineEndingOf('a\r\nb\r\nc\n')).toBe('CRLF');
+    expect(lineEndingOf('a\rb\r\nc\n')).toBe('CRLF');
+    expect(lineEndingOf('a\rb\nc\n')).toBe('LF');
+    // 只含 CR(VSCode 没有 CR 行尾):CRLF
+    expect(lineEndingOf('a\rb\rc')).toBe('CRLF');
+    expect(lineEndingOf('abc')).toBe('LF');
     expect(convertLineEndings('a\nb\r\nc\rd', 'CRLF')).toBe('a\r\nb\r\nc\r\nd');
     expect(convertLineEndings('a\r\nb\r\n', 'LF')).toBe('a\nb\n');
   });
@@ -255,6 +263,53 @@ describe('编码 / 行尾选择器', () => {
     expect(err.mock.calls[0]![1]).toEqual({ code: 'FS_UNENCODABLE' });
     expect(disk.get('/w/a.txt')).toMatchObject({ text: 'hi😀', encoding: 'utf8' });
     expect(tabOf('/w/a.txt').encoding).toBeUndefined();
+  });
+});
+
+// 第一百三十二轮 B 组:「通过编码保存」遇写保护此前只弹提示,之后 ⌘S 覆盖写回旧编码。VSCode setEncodingInternal(Encode):
+// updatePreferredEncoding + setDirty(true) 后保存,写保护给带 Overwrite 的保存错误,覆盖按新编码写。
+describe('通过编码保存遇写保护 / 磁盘已被修改', () => {
+  it.each(['FS_READONLY', 'EDITOR_DISK_CHANGED'] as const)(
+    '%s → 所选编码记为待写并置脏、交给编辑器组面板的保存流程(覆盖确认);之后的保存按所选编码写,写成后成为 tab 的编码',
+    async (code) => {
+      disk.set('/w/a.txt', { text: 'hi', encoding: 'utf8', autoDetectable: true });
+      await openFileByPath('/w/a.txt', deps);
+      const realWrite = fs.writeFile.getMockImplementation()!;
+      fs.writeFile.mockImplementationOnce(async () => ({ ok: false as const, code, message: 'x' }));
+      if (code === 'EDITOR_DISK_CHANGED') fs.writeFile.mockImplementationOnce(realWrite);
+      const saveTabForSaveAll = vi.fn(async () => true);
+      const unregister = registerEditorPanelActions({ saveTabForSaveAll } as unknown as EditorPanelActions);
+      const err = vi.spyOn(notify, 'error').mockImplementation(() => {});
+      try {
+        acceptEncodingPick({ kind: 'save', tabId: '/w/a.txt' }, 'utf16le');
+        await vi.waitFor(() => expect(saveTabForSaveAll).toHaveBeenCalledWith('/w/a.txt', true));
+      } finally {
+        unregister();
+      }
+      expect(err).not.toHaveBeenCalled();
+      expect(tabOf('/w/a.txt')).toMatchObject({ pendingEncoding: 'utf16le', dirty: true, content: 'hi' });
+      expect(tabOf('/w/a.txt').encoding).toBeUndefined(); // 磁盘编码不变(保存前比对仍按它读)
+
+      // 覆盖确认 / ⌘S:按所选编码写
+      fs.writeFile.mockClear();
+      expect((await saveFile('/w/a.txt', deps, { force: true, overwriteReadonly: true })).ok).toBe(true);
+      expect(fs.writeFile).toHaveBeenLastCalledWith('/w/a.txt', 'hi', { overwriteReadonly: true, encoding: 'utf16le' });
+      expect(tabOf('/w/a.txt')).toMatchObject({ encoding: 'utf16le', encodingPinned: true, dirty: false });
+      expect(tabOf('/w/a.txt').pendingEncoding).toBeUndefined();
+    },
+  );
+
+  it('待写的编码在还原时丢弃(不再脏,之后按磁盘编码保存)', async () => {
+    disk.set('/w/a.txt', { text: 'hi', encoding: 'utf8', autoDetectable: true });
+    await openFileByPath('/w/a.txt', deps);
+    useEditorStore.getState().setPendingEncoding('/w/a.txt', 'gbk');
+    expect(tabOf('/w/a.txt')).toMatchObject({ pendingEncoding: 'gbk', dirty: true });
+    expect((await revertFile('/w/a.txt', deps)).ok).toBe(true);
+    expect(tabOf('/w/a.txt').pendingEncoding).toBeUndefined();
+    expect(tabOf('/w/a.txt').dirty).toBe(false);
+    fs.writeFile.mockClear();
+    expect((await saveFile('/w/a.txt', deps)).ok).toBe(true);
+    expect(fs.writeFile).toHaveBeenLastCalledWith('/w/a.txt', 'hi');
   });
 });
 

@@ -21,7 +21,8 @@
 //   缩进代码块变成紧跟列表 / 脚注定义 / 缩进代码块时(会并进前者)该代码块走 remark、写成围栏(围栏代码块原样)。原文最后一块是
 //   没闭合的围栏代码块且后面又有块时也不原样写(它会吞掉后面的内容);没闭合的 HTML 块(写不出闭合)后面又有块 → 写不出。
 //  - 嵌套更深的结构(列表项里的子列表、引用里的块)不再逐层原样:所在列表项 / 引用被改动时按风格推断重写(见 milkdown-markdown-style)。
-//  - 行尾:原文件所有换行都是 CRLF(与 CodeEditor 同口径,detectLineEnding)→ 输出统一成 CRLF。
+//  - 行尾:原文件所有换行都是 CRLF → 输出统一成 CRLF;LF / 混合行尾(含只含 CR)不改行尾(未改的块原样)。CodeEditor 对混合换行
+//    按多数统一(VSCode),这里保持原样写回,见 sourceEol。
 
 import type { Crepe } from '@milkdown/crepe';
 import {
@@ -38,7 +39,13 @@ import { Fragment, type Mark, type Node as PmNode, type Schema } from '@milkdown
 import { Plugin, type Transaction } from '@milkdown/kit/prose/state';
 import { Mapping, ReplaceStep } from '@milkdown/kit/prose/transform';
 import { $prose, $remark } from '@milkdown/kit/utils';
-import { convertLineEndings, detectLineEnding } from './editor-encoding';
+import { convertLineEndings, lineEndingStyle } from './editor-encoding';
+
+/** 输出行尾:全部换行都是 CRLF 才是 CRLF(混合 / 只含 CR → LF,未改的块原样带着各自的换行)。 */
+function sourceEol(text: string): '\r\n' | '\n' {
+  const style = lineEndingStyle(text);
+  return style.eol === '\r\n' && !style.mixed ? '\r\n' : '\n';
+}
 import {
   blockOnlyHtml,
   htmlBlockInParagraph,
@@ -1554,7 +1561,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
   const editor = crepe.editor;
   let captured: MdNode | null = null;
   let bound: Bound | null = null;
-  let eol = detectLineEnding(source);
+  let eol = sourceEol(source);
   let ctxRef: Ctx | null = null; // 插件装上即有(解析器在 ParserReady 后可用)
   let lossy: UnsavedEditsKind | null = null; // 最近一次序列化有被改动的块写不出来(写回了原文 / 照写)
   let ready: Ctx | null = null; // 挂载时的原文块已建好
@@ -1725,7 +1732,7 @@ export function configureSourceBlocks(crepe: Crepe, source: string): MarkdownSou
     lossy: () => lossy !== null,
     lossyKind: () => lossy,
     resync: (markdown) => {
-      eol = detectLineEnding(markdown);
+      eol = sourceEol(markdown);
       const ctx = ready;
       if (!ctx) return;
       try {

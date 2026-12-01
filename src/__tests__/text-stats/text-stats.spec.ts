@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { EditorState } from '@codemirror/state';
-import { computeTextStats } from '../../lib/text-stats';
+import { computeTextStats, startTextScan } from '../../lib/text-stats';
+import { lineEndingStyle } from '../../panels/Editor/editor-encoding';
 
 const lineCount = (s: string): number => computeTextStats(s).lines;
 const wordCount = (s: string): number => computeTextStats(s).words;
@@ -174,5 +175,37 @@ describe('大文件性能(每次输入都在状态栏全文扫描)', () => {
     expect(a.words).toBe(8 * 80_000);
     expect(b.words).toBe((14 + 1 + 2) * 120_000);
     expect(ms).toBeLessThan(1000);
+  });
+});
+
+// 第一百三十二轮 B 组:大文件的状态栏统计在空闲时分片扫描(src/shell/large-text-scan.ts),分片结果须与一次扫完逐项相同,
+// 行尾与 editor-encoding 的 lineEndingStyle 同口径(按多数)。
+describe('startTextScan:分片扫描', () => {
+  const samples = [
+    '',
+    'a',
+    'a\r\nb\r\nc\nd',
+    'a\rb\rc',
+    'a\r\nb\n',
+    '用React写🌍组件 \r\n𠀀𠀁 x\r',
+    'don’t stop　今天\n\n',
+    '\r\n'.repeat(5) + '\n',
+  ];
+  it('任意分片大小(含落在代理对 / \\r\\n 中间)与 computeTextStats 逐项相同;行尾按多数', () => {
+    for (const s of samples) {
+      for (const size of [1, 2, 3, 5, 1000]) {
+        const scan = startTextScan(s);
+        let r = scan.step(size);
+        let steps = 1;
+        while (r === null) {
+          r = scan.step(size);
+          steps++;
+          expect(steps).toBeLessThan(s.length + 3);
+        }
+        expect(r.stats, `${JSON.stringify(s)} / ${size}`).toEqual(computeTextStats(s));
+        expect(r.eol, `${JSON.stringify(s)} / ${size}`).toBe(lineEndingStyle(s).eol);
+        expect(scan.step(size)).toBe(r);
+      }
+    }
   });
 });

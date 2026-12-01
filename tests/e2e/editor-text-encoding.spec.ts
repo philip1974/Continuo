@@ -1,6 +1,6 @@
 // 非 UTF-8 编码:UTF-16 LE / BE 带 BOM 打开编辑保存字节级正确;GBK 文件打开时选编码、保存字节正确;表示不了的字符提示且文件
 // 不变;状态栏显示编码 / 行尾,切换行尾、通过编码保存写回正确字节。BDD: src/__tests__/editor-text-encoding/
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import iconv from 'iconv-lite';
@@ -146,4 +146,32 @@ test('CRLF 文件输入 Q → 改 LF → ⌘Z 恢复 CRLF 且 Q 保留(保存写
   await window.keyboard.press('ControlOrMeta+z');
   await expect(editor).not.toContainText('Q');
   await expect(eolItem(window)).toHaveText('CRLF');
+});
+
+// 第一百三十二轮 B 组:「通过编码保存」遇写保护此前只弹提示,之后 ⌘S → 覆盖写回旧编码(VSCode 先记下所选编码,覆盖按它写)
+test('写保护文件「通过编码保存」UTF-16 LE → 覆盖确认框;取消后 ⌘S 再确认覆盖 → 按 UTF-16 LE 写回', async ({
+  window,
+  workspaceRoot,
+}) => {
+  test.skip(process.platform === 'win32', 'chmod 444 在 Windows 只映射只读属性');
+  const file = path.join(workspaceRoot, 'lf.txt');
+  await openWorkspaceFile(window, ['lf.txt']);
+  await expect(encodingItem(window)).toHaveText('UTF-8');
+  chmodSync(file, 0o444);
+  await encodingItem(window).click();
+  await pick(window, 'save').click();
+  await pick(window, 'utf16le').click();
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog.getByText(/^(File Is Read-Only|文件是只读的|읽기 전용 파일)$/)).toBeVisible({ timeout: 5_000 });
+  await expect(encodingItem(window)).toHaveText('UTF-16 LE');
+  await dialog.getByRole('button', { name: /^(Cancel|取消|취소)$/ }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(readFileSync(file, 'utf8')).toBe('one\ntwo\n');
+
+  await window.locator('.cm-content').first().click();
+  await window.keyboard.press('ControlOrMeta+s');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: /^(Overwrite|覆盖|덮어쓰기)$/ }).click();
+  await expect.poll(() => bytesOf(file), { timeout: 5_000 }).toEqual([...LE_BOM, ...utf16le('one\ntwo\n')]);
+  await expect(encodingItem(window)).toHaveText('UTF-16 LE');
 });

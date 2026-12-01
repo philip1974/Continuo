@@ -187,6 +187,8 @@ export const en = {
   'errors.AWAIT_STOP_HOOK_ALREADY_PENDING':
     'Another await_stop_hook is already pending for this session.',
   'errors.BAD_INPUT': 'Bad input',
+  // IPC 入参校验失败(safeHandle 的 zod 校验,IPC_ERR.BAD_INPUT):原文是给开发者看的 zod 消息,不直接展示
+  'errors.IPC_BAD_INPUT': 'Invalid request',
   'errors.BAD_MAIN': 'Bad plugin main file',
   'errors.BAD_MANIFEST': 'Bad plugin manifest',
   'errors.PLUGIN_MANIFEST_CHANGED': 'Plugin was updated while loading; please retry',
@@ -777,6 +779,7 @@ export const en = {
   'editor.autosave_paused_deleted': 'Auto-save paused: {name} no longer exists on disk. Your changes are kept in the editor; press {hotkey} to save it again.',
   'editor.save_failed': 'Failed to save',
   'editor.save_no_space_unchanged': 'Not enough disk space. The file on disk was not changed',
+  'editor.save_too_large': 'File is too large to save',
   'editor.save_disk_undecodable':
     'The file on disk was changed and can no longer be read as text with the current encoding. It was not overwritten',
   // Markdown 粘贴 / 拖入图片(editor-media-drop)

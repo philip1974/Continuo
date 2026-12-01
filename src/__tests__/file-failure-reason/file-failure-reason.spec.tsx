@@ -94,6 +94,55 @@ describe('显式保存失败提示带文件名', () => {
   });
 });
 
+describe('保存失败的原因不泄漏主进程原文(第一百三十二轮 B 组)', () => {
+  it('IPC 入参校验失败(IPC_BAD_INPUT,zod 原文是中文)→ 按当前语言显示,不显示原文', async () => {
+    const zodText = 'content 超过上限 67108864 字节';
+    for (const locale of ['en', 'zh', 'ko'] as const) {
+      expect(LOCALE_DICTS[locale]['errors.IPC_BAD_INPUT'], locale).toBeTruthy();
+    }
+    setLocale('ko');
+    const path = '/work/gbk.txt';
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'orig' });
+    mocks.writeFile.mockResolvedValue({ ok: false, code: 'IPC_BAD_INPUT', message: zodText });
+    useEditorStore.setState({
+      tabs: [{ id: path, filePath: path, content: 'mine', originalContent: 'orig', dirty: true }],
+      activeTabId: path,
+      mode: 'source',
+    });
+    render(<EditorPanel />);
+    const editor = await screen.findByTestId('code-editor');
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 's', ...MOD });
+    });
+    expect(mocks.error).toHaveBeenCalledTimes(1);
+    const text = String(mocks.error.mock.calls[0]?.[0]);
+    expect(text).not.toContain('超过上限');
+    expect(text).toContain(LOCALE_DICTS.ko['errors.IPC_BAD_INPUT']);
+  });
+
+  it('保存时内容超过写入上限(FS_FILE_TOO_LARGE)→ 「无法保存」,不说「无法打开」', async () => {
+    const path = '/work/big.txt';
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'orig' });
+    mocks.writeFile.mockResolvedValue({ ok: false, code: 'FS_FILE_TOO_LARGE', message: 'content 超过上限 67108864 字节: /work/big.txt' });
+    useEditorStore.setState({
+      tabs: [{ id: path, filePath: path, content: 'mine', originalContent: 'orig', dirty: true }],
+      activeTabId: path,
+      mode: 'source',
+    });
+    render(<EditorPanel />);
+    const editor = await screen.findByTestId('code-editor');
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 's', ...MOD });
+    });
+    expect(mocks.error.mock.calls[0]?.[0]).toBe(
+      t('common.label_detail', { label: `${t('editor.save_failed')} big.txt`, detail: t('editor.save_too_large') }),
+    );
+    for (const locale of ['en', 'zh', 'ko'] as const) {
+      expect(LOCALE_DICTS[locale]['editor.save_too_large'], locale).toBeTruthy();
+    }
+  });
+});
+
 function Probe({ saveTab }: { saveTab: (id: string, o?: unknown) => Promise<unknown> }) {
   useAutoSave(saveTab, { enabled: true, delayMs: 50 });
   return null;

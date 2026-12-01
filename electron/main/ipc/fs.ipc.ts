@@ -105,11 +105,11 @@ export const readImageInputSchema = z
 export const writeFileInputSchema = z
   .object({
     path: fsPath(),
-    // 边界(E125):按真实 UTF-8 字节校验(非 .max()=UTF-16 code unit 数)。含 CJK/emoji 的字符串
-    // 在 content.length ≤ 64MiB 时真实字节可达数倍,绕过写盘 backstop → 超大临时文件/fsync 放大。
-    content: z.string().refine((c) => !utf8BytesExceed(c, MAX_WRITE_BYTES), {
-      message: `content 超过上限 ${MAX_WRITE_BYTES} 字节`,
-    }),
+    // 边界(E125):写盘字节上限按**编码后**的真实字节,由 writeFileHandler 判定(utf8 → UTF-8 字节;其它编码 → 编码结果,含 BOM),
+    // 超限抛 FS_FILE_TOO_LARGE,不写。此前这里按 UTF-8 字节拒绝:GBK / UTF-16 的中日韩字 2 字节、UTF-8 3 字节,而读取上限按磁盘字节
+    // (read-file.ts MAX_READ_BYTES)—— 43–64 MiB 的这类文件能开不能存(第一百三十二轮 B 组)。schema 只按 code unit 数挡明显超限的
+    // 载荷:任何编码每个 UTF-16 code unit 至少编成 1 字节(代理对 = 2 个 code unit 编成 4 字节),超过它编码后必然超限。
+    content: z.string().max(MAX_WRITE_BYTES, { message: `content 超过上限 ${MAX_WRITE_BYTES} 字节` }),
     // 用户已确认覆盖写保护文件(FS_READONLY 后的「覆盖」):去掉写保护再写,见 atomicWriteFile。
     overwriteReadonly: z.boolean().optional(),
     // 按此编码(含其 BOM)写回;表示不了的字符 → FS_UNENCODABLE,不写。
@@ -247,7 +247,10 @@ export const guardedReadImageHandler = (
 // encoding(utf8 以外):先整段编码成字节(含 BOM),表示不了的字符 → FS_UNENCODABLE,文件不动;再走同一原地写路径。
 export const writeFileHandler = async (input: WriteFileInput): Promise<FsFileStat | undefined> => {
   const opts = { overwriteReadonly: input.overwriteReadonly === true };
-  if (input.encoding === undefined || input.encoding === 'utf8') return saveEditorFile(input.path, input.content, opts);
+  if (input.encoding === undefined || input.encoding === 'utf8') {
+    if (utf8BytesExceed(input.content, MAX_WRITE_BYTES)) throw writeTooLargeError(input.path);
+    return saveEditorFile(input.path, input.content, opts);
+  }
   const encoded = encodeTextFile(input.content, input.encoding);
   if (!encoded.ok) {
     throw fsError(
@@ -255,11 +258,14 @@ export const writeFileHandler = async (input: WriteFileInput): Promise<FsFileSta
       `content has characters not representable in ${input.encoding} (U+${(encoded.unencodable.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}): ${input.path}`,
     );
   }
-  if (encoded.bytes.length > MAX_WRITE_BYTES) {
-    throw fsError(ERROR_CODES.FS_FILE_TOO_LARGE, `content 超过上限 ${MAX_WRITE_BYTES} 字节: ${input.path}`);
-  }
+  if (encoded.bytes.length > MAX_WRITE_BYTES) throw writeTooLargeError(input.path);
   return saveEditorFile(input.path, encoded.bytes, opts);
 };
+
+/** 编码后的内容超过写入上限(与读取上限同为 64 MiB 磁盘字节:能打开的都能原样保存)。renderer 按 code 显示「文件过大，无法保存」。 */
+function writeTooLargeError(filePath: string): Error {
+  return fsError(ERROR_CODES.FS_FILE_TOO_LARGE, `content exceeds ${MAX_WRITE_BYTES} bytes when encoded: ${filePath}`);
+}
 
 /**
  * 编辑器保存写盘。原地写失败且没能还原原文件(FS_SAVE_ORIGINAL_DAMAGED)时把提示换成当前语言的完整说明(含恢复副本路径):
