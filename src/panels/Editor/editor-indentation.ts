@@ -39,14 +39,17 @@ function boolSetting(id: string, fallback: boolean): boolean {
 }
 
 /**
- * 语言默认(VSCode 内置扩展 configurationDefaults):Makefile(extensions/make)与 Go(extensions/go)`editor.insertSpaces: false`。
- * 语言识别同 VSCode:makefile = Makefile / makefile / GNUmakefile / OCamlMakefile、.mk / .mak;go = .go。
+ * 语言默认(VSCode 内置扩展 configurationDefaults):Makefile(extensions/make)与 Go(extensions/go)`editor.insertSpaces: false`;
+ * YAML(extensions/yaml,`[yaml]` 与 `[dockercompose]`)`editor.tabSize: 2` + `editor.insertSpaces: true`。
+ * 语言识别同 VSCode:makefile = Makefile / makefile / GNUmakefile / OCamlMakefile、.mk / .mak;go = .go;yaml 按 Continuo 着色认的
+ * .yaml / .yml(compose.yml 等 dockercompose 文件也在其中)。
  */
-export function languageInsertSpacesDefault(filePath: string): boolean | undefined {
+export function languageIndentDefaults(filePath: string): Partial<IndentOptions> {
   const base = filePath.slice(lastSeparatorIndex(filePath) + 1);
-  if (/^(?:makefile|gnumakefile|ocamlmakefile)$/i.test(base) || /\.(?:mk|mak)$/i.test(base)) return false;
-  if (/\.go$/i.test(base)) return false;
-  return undefined;
+  if (/^(?:makefile|gnumakefile|ocamlmakefile)$/i.test(base) || /\.(?:mk|mak)$/i.test(base)) return { insertSpaces: false };
+  if (/\.go$/i.test(base)) return { insertSpaces: false };
+  if (/\.ya?ml$/i.test(base)) return { tabSize: 2, insertSpaces: true };
+  return {};
 }
 
 /** 三个缩进设置的值(editor.tabSize / editor.insertSpaces / editor.detectIndentation)。 */
@@ -65,14 +68,15 @@ export function readIndentSettings(): IndentSettings {
   };
 }
 
-/** 文档创建时的缩进默认(VSCode getCreationOptions):设置值,语言默认覆盖 insertSpaces。 */
+/** 文档创建时的缩进默认(VSCode getCreationOptions):设置值,语言默认覆盖 tabSize / insertSpaces。 */
 export function creationIndentOptions(
   filePath: string,
   settings: IndentSettings = readIndentSettings(),
 ): IndentOptions & { readonly detectIndentation: boolean } {
+  const lang = languageIndentDefaults(filePath);
   return {
-    tabSize: clampTabSize(settings.tabSize, EDITOR_TAB_SIZE.default),
-    insertSpaces: languageInsertSpacesDefault(filePath) ?? settings.insertSpaces,
+    tabSize: lang.tabSize ?? clampTabSize(settings.tabSize, EDITOR_TAB_SIZE.default),
+    insertSpaces: lang.insertSpaces ?? settings.insertSpaces,
     detectIndentation: settings.detectIndentation,
   };
 }

@@ -6,6 +6,7 @@ Tab / ⇧Tab、⌘] / ⌘[ 都按它;状态栏显示并可更改;命令面板可
 
 对照 VSCode `src/vs/editor/common/model/indentationGuesser.ts`(guessIndentation)、`textModelDefaults.ts`(tabSize 4 / insertSpaces
 true / detectIndentation true)、`extensions/make` / `extensions/go` 的 `configurationDefaults`(`editor.insertSpaces: false`)、
+`extensions/yaml` 的 `configurationDefaults`(`editor.tabSize: 2`、`editor.insertSpaces: true`)、
 `editor/contrib/indentation/browser/indentation.ts`(IndentUsingSpaces / IndentUsingTabs / DetectIndentation / IndentationToSpaces /
 IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏缩进项与 showIndentationPicker)。
 
@@ -25,7 +26,8 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
 
 ### 确定缩进(打开文档时一次,VSCode TextModel 创建时同)
 - 默认值:`editor.tabSize`(默认 4,1..100)、`editor.insertSpaces`(默认开);Makefile(Makefile / makefile / GNUmakefile /
-  OCamlMakefile、`.mk` / `.mak`)与 Go(`.go`)的 insertSpaces 默认关(语言默认高于全局设置,同 VSCode)。
+  OCamlMakefile、`.mk` / `.mak`)与 Go(`.go`)的 insertSpaces 默认关;YAML(`.yaml` / `.yml`,含 compose.yml 一类)默认
+  tabSize 2 + insertSpaces 开(`extensions/yaml` 的 `[yaml]` / `[dockercompose]`)。语言默认高于全局设置,同 VSCode。
 - `editor.detectIndentation` 开(默认):按内容推断(VSCode 算法):有 tab 缩进的行多于纯空格缩进行 → 用 tab(宽度取默认值);
   反之用空格,宽度取相邻行缩进差出现最多的(候选 2,4,6,8,3,5,7;2 的次数 ≥ 4 的 2/3 时取 2;疑似对齐的续行不计);两者相等(含
   空文件 / 无缩进)→ 默认值。只看前 10000 行。关 → 直接用默认值。
@@ -55,6 +57,8 @@ Spaces」、`editor.action.indentationToTabs`「Convert Indentation to Tabs」;�
 
 ## 与 VSCode 的差异 / 范围外
 - 缩进宽度与 tab 显示宽度不分开(无 `editor.indentSize`、无「更改制表符显示大小」);选择器不列「删除尾随空格」、无分组标题。
-- 语言级设置(`"[python]": {...}`)不支持,只内置 Makefile / Go 的默认。
+- 语言级设置(`"[python]": {...}`)不支持,只内置 Makefile / Go / YAML 的默认(VSCode 内置扩展里改缩进的 configurationDefaults
+  只有这几个,另有 prompt-basics 的 `.prompt.md` 等 —— Continuo 按 Markdown 处理,不单列)。YAML 只认 Continuo 着色认得的
+  `.yaml` / `.yml`;VSCode 另认的 `.eyaml` / `.cff` / `.winget` 等与首行 `#cloud-config` 不计。
 - `.editorconfig` 不读(VSCode 本身也需要扩展)。
 - Tab 键沿用 CodeMirror indentWithTab(整行缩进一级),不是 VSCode 的「光标处插到下一个 tab stop」。

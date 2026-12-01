@@ -51,15 +51,21 @@ export function watchGitDirOnStatus(
   registry: Pick<GitDirWatchRegistry, 'ensure' | 'release'>,
   isAlive: (windowId: number) => boolean,
   getRoot: (windowId: number) => string | null,
+  /** 每窗口最近一次「发起时根即登记根」的查询;只有它的结果能动监听。查询结束(含抛错 / 根已变 / 窗口已关)即删(参数仅供测试观察)。 */
+  latest: Map<number, object> = new Map(),
 ): GitHandler {
-  /** 每窗口最近一次「发起时根即登记根」的查询;只有它的结果能动监听。 */
-  const latest = new Map<number, object>();
   return async (win, expectedRoot) => {
     const token = {};
     if (getRoot(win.id) === expectedRoot) latest.set(win.id, token);
-    const r = await handle(win, expectedRoot);
-    const current = latest.get(win.id) === token && getRoot(win.id) === expectedRoot;
-    if (current) latest.delete(win.id);
+    let mine = false;
+    let r: GitRepoSnapshot | null | GitStatusStale;
+    try {
+      r = await handle(win, expectedRoot);
+    } finally {
+      mine = latest.get(win.id) === token;
+      if (mine) latest.delete(win.id);
+    }
+    const current = mine && getRoot(win.id) === expectedRoot;
     if (r === null) {
       if (current) registry.release(win.id);
       return null;

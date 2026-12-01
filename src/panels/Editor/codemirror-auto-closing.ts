@@ -1,0 +1,106 @@
+// 自动闭合 / 包裹选区对齐 VSCode(editor.autoClosingBrackets / editor.autoSurround 默认 languageDefined):
+// - autoCloseBefore:光标后是这些字符(或空白 / 行尾)时输入左括号才补右括号。CodeMirror closeBrackets 的 `before` 默认
+//   `)]}:;>`,`f(|, b)` / `a|.b` / `x|= 1` 输入左括号不补;这里按文件语言给出 VSCode 的集合,并入当前生效的 closeBrackets 配置
+//  (语言包 / 语言配置给的括号表照旧)。
+// - 包裹选区:有选区时输入 surroundingPairs 里的左侧字符 → 两侧包上、选区留在原文字上(多光标各自包,一步撤销)。closeBrackets
+//   一张表同时决定闭合与包裹,VSCode 两张表分开(Markdown 选中文字输入 `*` / `_` / `` ` `` 要包裹,但 `"` 不自动闭合)。
+//   不包裹的情形(选区全是空白、在单个引号上输入引号、字符不在表里)若 closeBrackets 会去包裹 → 按普通输入替换选区。
+// Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// src/vs/editor/common/cursor/cursorTypeEditOperations.ts(SurroundSelectionOperation)、
+// src/vs/editor/common/languages/supports/characterPair.ts(DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_BRACKETS)。
+// BDD: src/__tests__/editor-auto-closing/
+
+import { EditorSelection, EditorState, Facet, Prec, type Extension, type SelectionRange } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { isolateHistory } from '@codemirror/commands';
+import { DEFAULT_AUTO_CLOSE_BEFORE } from './vscode-language-config';
+
+/** languageData 键:当前语言的 surroundingPairs(codemirror-language-config 按语言给)。 */
+export const SURROUNDING_PAIRS = 'surroundingPairs';
+
+/** 当前文件语言的 autoCloseBefore(随语言配置进语言 Compartment;未给 = VSCode 默认)。 */
+export const autoCloseBefore = Facet.define<string, string>({ combine: (values) => values[0] ?? DEFAULT_AUTO_CLOSE_BEFORE });
+
+type LanguageData = { readonly [name: string]: unknown };
+type LanguageDataProvider = (state: EditorState, pos: number, side: 0 | 1 | -1) => readonly LanguageData[];
+
+const hasOwn = (o: object, key: string): boolean => Object.prototype.hasOwnProperty.call(o, key);
+
+/** closeBrackets 取第一个提供者的整份配置:取其余提供者里第一份,补上 before(只在查 closeBrackets 时才算)。 */
+const closeBracketsWithBefore: LanguageDataProvider = (state, pos, side) => [
+  {
+    get closeBrackets() {
+      let base: object | undefined;
+      for (const provider of state.facet(EditorState.languageData)) {
+        if (provider === closeBracketsWithBefore) continue;
+        const found = provider(state, pos, side).find((data) => hasOwn(data, 'closeBrackets'));
+        if (found) {
+          base = found.closeBrackets as object | undefined;
+          break;
+        }
+      }
+      return { ...base, before: state.facet(autoCloseBefore) };
+    },
+  },
+];
+
+/** @codemirror/autocomplete closeBrackets 的缺省括号表与右侧字符(closing)。 */
+const DEFAULT_BRACKETS: readonly string[] = ['(', '[', '{', "'", '"'];
+const DEFINED_CLOSING = '()[]{}<>«»»«［］｛｝';
+function closingOf(ch: string): string {
+  const i = DEFINED_CLOSING.indexOf(ch);
+  return i >= 0 && i % 2 === 0 ? DEFINED_CLOSING[i + 1]! : ch;
+}
+
+function closeBracketTokens(state: EditorState, pos: number): readonly string[] {
+  const conf = state.languageDataAt<{ brackets?: readonly string[] }>('closeBrackets', pos)[0];
+  return conf?.brackets ?? DEFAULT_BRACKETS;
+}
+
+/** 当前语言的 surroundingPairs;没配置的语言 = 其自动闭合表(VSCode 未写 surroundingPairs 时取 autoClosingPairs)。 */
+function surroundingPairs(state: EditorState, pos: number): readonly (readonly [string, string])[] {
+  const own = state.languageDataAt<readonly (readonly [string, string])[]>(SURROUNDING_PAIRS, pos)[0];
+  if (own) return own;
+  return closeBracketTokens(state, pos)
+    .filter((t) => t.length === 1)
+    .map((t) => [t, closingOf(t)] as const);
+}
+
+const isQuote = (ch: string): boolean => ch === "'" || ch === '"' || ch === '`';
+
+/** VSCode _isSurroundSelectionType 对单个选区的判断:不全是空格 / tab;在单个引号上输入引号不包裹。 */
+function canSurround(state: EditorState, range: SelectionRange, ch: string): boolean {
+  const text = state.sliceDoc(range.from, range.to);
+  if (!/[^ \t\r\n]/.test(text)) return false;
+  return !(isQuote(ch) && text.length === 1 && isQuote(text));
+}
+
+const surroundInput = EditorView.inputHandler.of((view, from, to, text) => {
+  const { state } = view;
+  if (view.composing || view.compositionStarted || state.readOnly) return false;
+  const main = state.selection.main;
+  if (from !== main.from || to !== main.to || state.selection.ranges.some((r) => r.empty)) return false;
+  const pair = surroundingPairs(state, main.head).find(([open]) => open === text);
+  if (pair && state.selection.ranges.every((r) => canSurround(state, r, text))) {
+    const [open, close] = pair;
+    const changes = state.changeByRange((r) => ({
+      changes: [
+        { from: r.from, insert: open },
+        { from: r.to, insert: close },
+      ],
+      range: EditorSelection.range(r.anchor + open.length, r.head + open.length),
+    }));
+    // VSCode 包裹前后各断一次撤销(shouldPushStackElementBefore / After)
+    view.dispatch(state.update(changes, { scrollIntoView: true, userEvent: 'input.type', annotations: isolateHistory.of('full') }));
+    return true;
+  }
+  if (!closeBracketTokens(state, main.head).includes(text)) return false;
+  view.dispatch(state.update(state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.type' }));
+  return true;
+});
+
+/** CodeEditor 常驻:autoCloseBefore 并入 closeBrackets 配置 + 包裹选区(先于 closeBrackets 的输入处理)。 */
+export const autoClosing: Extension = [
+  Prec.highest(EditorState.languageData.of(closeBracketsWithBefore)),
+  Prec.high(surroundInput),
+];

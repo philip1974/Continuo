@@ -102,9 +102,12 @@ const MILKDOWN_PATCHED_INCLUDE = [
   'src/__tests__/editor-milkdown-roundtrip-safety/milkdown-roundtrip-safety.spec.ts',
 ];
 
-// 需要 @codemirror/autocomplete 构建期补丁(closeBrackets 多光标记录)的规范。同理整组 inline:basicSetup(codemirror 包)与
-// 各 @codemirror/* 都 import autocomplete,只 inline 它会与 Node 原生加载的那份各持一份实例。
-const CODEMIRROR_PATCHED_INCLUDE = ['src/__tests__/editor-close-brackets-multicursor/**/*.spec.ts'];
+// 需要 @codemirror/autocomplete 构建期补丁(closeBrackets 多光标记录 / 退格只成对删自动补上的)的规范。同理整组 inline:
+// basicSetup(codemirror 包)与各 @codemirror/* 都 import autocomplete,只 inline 它会与 Node 原生加载的那份各持一份实例。
+const CODEMIRROR_PATCHED_INCLUDE = [
+  'src/__tests__/editor-close-brackets-multicursor/**/*.spec.ts',
+  'src/__tests__/editor-auto-closing/**/*.spec.ts',
+];
 
 export default defineWorkspace([
   {

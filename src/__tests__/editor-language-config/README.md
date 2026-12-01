@@ -35,7 +35,8 @@
 5. **回车缩进**:YAML(与 Dockerfile)光标前的文本匹配 VSCode `increaseIndentPattern`(以 `:` / `-` 结尾,或末尾有未闭合的 `{` / `(`)
    → 下一行多缩一级(`a:` 回车 → `  `);其它情况照旧。
 6. **自动闭合**:VSCode `autoClosingPairs` 没有单引号的语言不再自动补 `'`:Rust(生命周期 `<'a>` / `&'a`)、F#、properties、bat;
-   其余语言不变。
+   Markdown 按 markdown-basics 只闭合 `{} [] () <>`(`"` `'` 不闭合);其余语言不变。包裹选区(surroundingPairs)、光标后字符
+  (autoCloseBefore)与退格成对删除见 `src/__tests__/editor-auto-closing/`。
 
 ## 刻意差异
 

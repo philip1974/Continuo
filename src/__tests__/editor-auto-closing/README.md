@@ -1,0 +1,65 @@
+# editor-auto-closing(退格成对删除 / 有选区时包裹 / 光标后字符决定是否闭合)
+
+对齐 VSCode 三个默认:`editor.autoClosingDelete: auto`、`editor.autoSurround: languageDefined`、`editor.autoClosingBrackets:
+languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(CodeMirror)都适用。
+
+参考:
+- `src/vs/editor/common/cursor/cursorDeleteOperations.ts` `isAutoClosingPairDelete`:光标须落在 `autoClosedCharacters`(编辑器
+  自动补上的右括号 / 引号)起点才成对删除;任一光标不满足 → 全部按普通退格。
+- `src/vs/editor/common/cursor/cursorTypeEditOperations.ts` `SurroundSelectionOperation`:所有选区非空、不全是空格 / tab、不是在单个
+  引号上输入引号 → 按 `surroundingPairs` 包裹;各语言 `extensions/*/language-configuration.json` 的 `surroundingPairs`(未写 =
+  `autoClosingPairs`)。
+- `src/vs/editor/common/languages/supports/characterPair.ts`:autoCloseBefore 默认(括号用)`'"` + `` ` `` + `;:.,=}])>` + 空白;
+  JS / TS `;:.,=}])>` + `` ` `` + 空白;LaTeX `;:.,={}])>\` + `` ` `` + 空白 + `$`。
+
+## 现象(第一百一十八轮审计 B 组)
+
+1. `foo(|)`(文件里本来就有)退格 → `foo`;`""`、Markdown `[](x)`、Python 同。应只删左边那个。
+2. Markdown 选中文字输入 `*` `_` `` ` `` 替换了选区;`"` `'` 被自动闭合、`<` 不闭合;JS / TS 选中输入 `<` 替换选区。
+3. 光标后是 `,` `.` `=` 时输入左括号不补右括号(CodeMirror 默认 `before` 是 `)]}:;>`)。
+
+## 根因
+
+- `@codemirror/autocomplete` 的 `deleteBracketPair`(basicSetup 的 `closeBracketsKeymap`)只看光标两侧是否成对,不看是否自动补上。
+- closeBrackets 一张表同时决定自动闭合与包裹;Markdown 没有覆盖,落到 CodeMirror 缺省 `( [ { ' "`。
+- closeBrackets 的 `before` 未按 VSCode 给。
+
+## 修复
+
+- `scripts/vite-codemirror-close-brackets.ts`(沿用 closeBrackets 多光标补丁的构建期 transform + 锚点守护):`deleteBracketPair` 加
+  上「光标后的字符在 bracketState 记录里」(上游 `closedBracketAt`)。
+- `src/panels/Editor/codemirror-auto-closing.ts`(basicSetup 常驻):
+  - closeBrackets 配置并入 `before`(当前文件语言的 autoCloseBefore;语言包 / 语言配置给的括号表照旧);
+  - 输入处理器先于 closeBrackets:选区全非空且字符在当前语言 surroundingPairs 里 → 包裹(选区留在原文字上、一步撤销、多光标
+    各自包;输入法组字中不处理);不包裹而 closeBrackets 会包的(空白选区、单个引号上输入引号、字符不在表里)→ 按普通输入替换。
+- `vscode-language-config.ts`:Markdown 的 closeBrackets = `( [ { <`;各语言 surroundingPairs 表与 JS / TS / LaTeX 的 autoCloseBefore。
+
+## 行为(`auto-closing.spec.ts`,真实 `codeEditorBasicSetup` + 语言)
+
+### 退格
+- 文件里本来就有的 `foo(|)` / `x = "|"` / Markdown `see [|](x)` / Python `f(|)` → 只删左边。
+- 刚输入 `(` / `"` 自动补上 → 退格成对删。
+- 多光标:都是自动补上的 → 各自成对删;有一处不是 → 全部只删左边。
+- 自动补上后光标移到别的行再回来 → 只删左边。
+
+### 包裹
+- Markdown:选中输入 `*` `_` `` ` `` `~` `$` `"` `'` `<` `(` → 两侧包上,选区仍是原文字(可连续包多层)。
+- JS / TS:`<` 包裹,`` ` `` 照旧。
+- 多光标各自包裹,⌘Z 一步撤回。
+- 选区全是空白 / 在单个 `"` 上输入 `'` / Rust 选中输入 `'`(表里没有)→ 替换选区;纯文本(无 VSCode 语言)按自动闭合表包裹。
+
+### 自动闭合
+- Markdown:`"` `'` 不自动闭合,`<` 自动闭合。
+- JS:`f(|, b)` 输入 `(`、`a|.b` 输入 `[`、`x|= 1` 输入 `(` → 补右括号;`|abc` 输入 `(` 不补。
+- `foo|"x"` 输入 `(`:JS 不补(其 autoCloseBefore 无引号),Python 补(默认集合含引号)。
+- Python 三引号照旧。
+
+e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、Markdown 包裹 / 不闭合引号、光标后是逗号时闭合)。
+
+## 与 VSCode 的差异
+
+- 自动补上的记录沿用 closeBrackets 补丁的「按光标所在行保留」:光标在同一行内移出括号再移回,仍算自动补上(VSCode 光标离开
+  左右括号之间即失效);换行(Enter 把右括号挤到下一行)后两边都失效。
+- autoCloseBefore / surroundingPairs 按整篇文件的语言取(VSCode 按光标处的嵌入语言;如 Markdown 代码块里的 JS 用 Markdown 的表)。
+- `notIn`(Markdown `<>` 在字符串里不闭合)不移植;引号的自动闭合仍按 CodeMirror 的判断(光标后不是单词字符),不用 autoCloseBefore。
+- 包裹不登记为「自动补上」(VSCode 同),但 CodeMirror 自己包裹括号时会登记 —— 现统一由本处理器包裹,行为同 VSCode。

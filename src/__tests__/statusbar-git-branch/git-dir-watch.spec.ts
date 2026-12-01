@@ -185,6 +185,40 @@ describe('git:status 结果 → 监听', () => {
     await next;
     expect(reg.release).toHaveBeenCalledWith(7);
   });
+
+  it('查询抛错 / 结束时根已变 / 窗口已关:「最近一次查询」记录照样清掉,不随窗口累积', async () => {
+    const reg = { ensure: vi.fn(), release: vi.fn() };
+    const latest = new Map<number, object>();
+    let root = '/w/sub';
+    let alive = true;
+    const failing = watchGitDirOnStatus(
+      async () => {
+        throw new Error('boom');
+      },
+      reg,
+      () => alive,
+      () => root,
+      latest,
+    );
+    await expect(failing({ id: 7 }, '/w/sub')).rejects.toThrow('boom');
+    expect(latest.size).toBe(0);
+
+    const d = deferredHandle();
+    const handle = watchGitDirOnStatus(d.handle, reg, () => alive, () => root, latest);
+    const moved = handle({ id: 8 }, '/w/sub');
+    expect([...latest.keys()]).toEqual([8]); // 在途期间记着
+    root = '/other';
+    d.pending[0]!.resolve(snap);
+    await moved;
+    expect(latest.size).toBe(0);
+    root = '/w/sub';
+    const closed = handle({ id: 9 }, '/w/sub');
+    alive = false;
+    d.pending[1]!.resolve(snap);
+    await closed;
+    expect(latest.size).toBe(0);
+    expect(reg.ensure).not.toHaveBeenCalled();
+  });
 });
 
 function hasGit(): boolean {

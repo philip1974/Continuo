@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { GUESS_INDENTATION_MAX_LINES, guessIndentation } from '../../panels/Editor/indentation-guesser';
 import {
   creationIndentOptions,
-  languageInsertSpacesDefault,
+  languageIndentDefaults,
   resolveIndentation,
 } from '../../panels/Editor/editor-indentation';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
@@ -68,12 +68,23 @@ describe('设置与语言默认', () => {
 
   it('Makefile / Go 默认用 tab(高于全局 insertSpaces)', () => {
     for (const p of ['/w/Makefile', '/w/makefile', '/w/GNUmakefile', '/w/x.mk', '/w/x.mak', '/w/main.go']) {
-      expect(languageInsertSpacesDefault(p), p).toBe(false);
+      expect(languageIndentDefaults(p), p).toEqual({ insertSpaces: false });
       expect(resolveIndentation(p, ''), p).toEqual({ tabSize: 4, insertSpaces: false });
     }
-    expect(languageInsertSpacesDefault('/w/a.py')).toBeUndefined();
+    expect(languageIndentDefaults('/w/a.py')).toEqual({});
     // 内容是空格缩进 → 按内容(检测开着)
     expect(resolveIndentation('/w/Makefile', 'a:\n    b\n')).toEqual({ tabSize: 4, insertSpaces: true });
+  });
+
+  it('YAML 默认 2 空格(VSCode extensions/yaml configurationDefaults;高于全局 tabSize / insertSpaces)', () => {
+    for (const p of ['/w/a.yaml', '/w/.github/workflows/ci.yml', '/w/A.YML', '/w/compose.yml']) {
+      expect(resolveIndentation(p, ''), p).toEqual({ tabSize: 2, insertSpaces: true });
+    }
+    useSettingsValuesStore.setState({ values: { 'editor.tabSize': 8, 'editor.insertSpaces': false } });
+    expect(creationIndentOptions('/w/a.yml')).toEqual({ tabSize: 2, insertSpaces: true, detectIndentation: true });
+    expect(creationIndentOptions('/w/a.py')).toEqual({ tabSize: 8, insertSpaces: false, detectIndentation: true });
+    // 检测开着:内容是 4 空格缩进 → 按内容
+    expect(resolveIndentation('/w/a.yaml', 'a:\n    b: 1\n')).toEqual({ tabSize: 4, insertSpaces: true });
   });
 
   it('关闭检测 → 直接用设置;tabSize 越界收进 1..100', () => {

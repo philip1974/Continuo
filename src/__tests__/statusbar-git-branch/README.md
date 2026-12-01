@@ -33,7 +33,8 @@
   一次操作连写多个文件合并成一次推送(100ms)。工作区是仓库子目录(`.git` 在根外)、Linux 上非递归 fs watch 且 `.git` 不展开时,
   commit / checkout / stash 只改 git 目录也能刷新(此前只有获焦或工作区内文件变化才刷新,Continuo 自带终端里执行不触发获焦)。
   同一窗口换仓库换监听;非仓库 / 受限模式(status 回 null)/ 关窗释放;只认本窗口最近一次、且返回时根未变的查询 —— 换根后旧根
-  慢查询迟到的成功 / 失败(以及同根更早发出的查询)不把监听换回旧仓库或释放掉;建立失败 / 失效静默降级为其余刷新来源,下次 status 成功再挂
+  慢查询迟到的成功 / 失败(以及同根更早发出的查询)不把监听换回旧仓库或释放掉;建立失败 / 失效静默降级为其余刷新来源,下次 status 成功再挂;
+  「最近一次查询」的记录在查询结束时清掉(含抛错 / 返回时根已变 / 窗口已关),不随窗口累积
   (`git-dir-watch.spec.ts`,含真实仓库:子目录工作区 commit -am / checkout -b 各触发推送)
 - 可访问性:aria-label / title 三语「Git branch: main」/「Git 分支：main」/「Git 분기: main」,detached「Git commit (detached HEAD): …」;
   照 VSCode 状态栏项 `role=button`(VSCode 无命令的项也是),接入状态栏 roving 工具栏(方向键 / Home / End 可达);图标 `aria-hidden`

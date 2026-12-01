@@ -1,5 +1,6 @@
 // VSCode 语言配置(vscode-language-config)接到 CodeMirror:
-// - 注释符 / 自动闭合括号:按文件语言覆盖语言包的 commentTokens / closeBrackets(languageData,优先级高于语言包);
+// - 注释符 / 自动闭合括号:按文件语言覆盖语言包的 commentTokens / closeBrackets(languageData,优先级高于语言包);包裹选区的
+//   字符对(surroundingPairs)与自动闭合的「光标后字符」(autoCloseBefore)交给 codemirror-auto-closing;
 // - 折叠:`#region` 一类标记成对折叠(与语法树折叠共存);语言没有语法树折叠(旧式模式 / 纯文本)时按缩进折叠 —— VSCode 无
 //   折叠提供程序时同样用缩进 + 标记(indentRangeProvider);
 // - YAML / Dockerfile:回车时光标前的文本匹配 increaseIndentPattern → 下一行多缩一级。
@@ -10,6 +11,7 @@
 import { EditorState, Facet, Prec, type Extension, type Line, type Text } from '@codemirror/state';
 import { foldService, getIndentUnit, indentService, language, StreamLanguage } from '@codemirror/language';
 import { vscodeLanguageConfig, type FoldingRules } from './vscode-language-config';
+import { autoCloseBefore, SURROUNDING_PAIRS } from './codemirror-auto-closing';
 
 /** 当前文件语言的折叠规则(随语言配置进语言 Compartment;未给 = 无标记、非 offSide)。 */
 const foldingRules = Facet.define<FoldingRules, FoldingRules>({ combine: (values) => values[0] ?? {} });
@@ -100,8 +102,10 @@ export function languageConfigExtension(id: string | undefined): Extension {
   const data: Record<string, unknown> = {};
   if (cfg?.comments) data.commentTokens = cfg.comments;
   if (cfg?.closeBrackets) data.closeBrackets = cfg.closeBrackets;
+  if (cfg?.surroundingPairs) data[SURROUNDING_PAIRS] = cfg.surroundingPairs;
   // 语言包的 languageData 取第一个提供者的值:高优先级排在语言包之前
   if (Object.keys(data).length > 0) parts.push(Prec.high(EditorState.languageData.of(() => [data])));
+  if (cfg?.autoCloseBefore) parts.push(autoCloseBefore.of(cfg.autoCloseBefore));
   if (cfg?.increaseIndent) parts.push(increaseIndentService(cfg.increaseIndent));
   const ext = parts.length > 0 ? parts : EMPTY;
   cache.set(id, ext);

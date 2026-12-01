@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+// BDD: editor-auto-closing / 退格只成对删自动补上的括号、有选区时按语言包裹、光标后字符决定是否自动闭合(对齐 VSCode)。
+// 跑在 vitest 的 codemirror-patched project(@codemirror/* inline,经构建期补丁 scripts/vite-codemirror-close-brackets.ts)。
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
+import { EditorView, runScopeHandlers } from '@codemirror/view';
+import { undo } from '@codemirror/commands';
+import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
+import { languageDescriptionFor, loadedLanguage, pickLanguage } from '../../panels/Editor/CodeEditor';
+import { patchCloseBracketsState } from '../../../scripts/vite-codemirror-close-brackets';
+
+let view: EditorView | null = null;
+beforeAll(() => {
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList; // jsdom 无此方法(CodeMirror 测量要用)
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+});
+afterEach(() => {
+  view?.destroy();
+  view = null;
+});
+
+async function languageFor(file: string): Promise<Extension> {
+  const desc = languageDescriptionFor(file);
+  return desc ? loadedLanguage(file, await desc.load()) : pickLanguage(file);
+}
+
+/** `|` 标光标、`[` `]` 之外用 `«` `»` 标选区(可多个)。 */
+async function open(file: string, marked: string): Promise<EditorView> {
+  const ranges: { anchor: number; head: number }[] = [];
+  let doc = '';
+  let start = -1;
+  for (const ch of marked) {
+    if (ch === '|') ranges.push({ anchor: doc.length, head: doc.length });
+    else if (ch === '«') start = doc.length;
+    else if (ch === '»') ranges.push({ anchor: start, head: doc.length });
+    else doc += ch;
+  }
+  view?.destroy();
+  view = new EditorView({
+    state: EditorState.create({
+      doc,
+      selection: EditorSelection.create(ranges.map((r) => EditorSelection.range(r.anchor, r.head))),
+      extensions: [codeEditorBasicSetup, await languageFor(file), EditorState.allowMultipleSelections.of(true)],
+    }),
+    parent: document.body,
+  });
+  return view;
+}
+
+/** 键入(走输入处理器,同真实键入)。 */
+function type(v: EditorView, text: string): void {
+  for (const ch of text) {
+    const { from, to } = v.state.selection.main;
+    const typed = () => v.state.update(v.state.replaceSelection(ch), { userEvent: 'input.type' });
+    if (!v.state.facet(EditorView.inputHandler).some((h) => h(v, from, to, ch, typed))) v.dispatch(typed());
+  }
+}
+
+/** 按键走编辑器键表(同真实按键)。 */
+function press(v: EditorView, key: string): void {
+  runScopeHandlers(v, new KeyboardEvent('keydown', { key }), 'editor');
+}
+
+/** 文档 + 选区标记(光标 `|`,选区 `«…»`)。 */
+function show(v: EditorView): string {
+  let out = v.state.doc.toString();
+  for (const r of [...v.state.selection.ranges].sort((a, b) => b.from - a.from)) {
+    out = r.empty ? `${out.slice(0, r.head)}|${out.slice(r.head)}` : `${out.slice(0, r.from)}«${out.slice(r.from, r.to)}»${out.slice(r.to)}`;
+  }
+  return out;
+}
+
+describe('退格:只成对删除自动补上的括号 / 引号(VSCode editor.autoClosingDelete: auto)', () => {
+  it('文件里本来就有的成对括号 / 引号:只删左边那个', async () => {
+    for (const [file, doc, want] of [
+      ['a.js', 'foo(|)', 'foo|)'],
+      ['a.js', 'x = "|"', 'x = |"'],
+      ['a.md', 'see [|](x)', 'see |](x)'],
+      ['a.py', 'f(|)', 'f|)'],
+    ] as const) {
+      const v = await open(file, doc);
+      press(v, 'Backspace');
+      expect(show(v), `${file} ${doc}`).toBe(want);
+    }
+  });
+
+  it('刚自动补上的:成对删除', async () => {
+    const v = await open('a.js', 'foo|');
+    type(v, '(');
+    expect(show(v)).toBe('foo(|)');
+    press(v, 'Backspace');
+    expect(show(v)).toBe('foo|');
+    type(v, '"');
+    press(v, 'Backspace');
+    expect(show(v)).toBe('foo|');
+  });
+
+  it('多光标:都是自动补上的 → 各自成对删;有一处不是 → 都只删左边(VSCode 全部满足才成对删)', async () => {
+    const v = await open('a.js', 'a|\nb|');
+    type(v, '(');
+    press(v, 'Backspace');
+    expect(show(v)).toBe('a|\nb|');
+    const w = await open('a.js', 'a|\nb()');
+    type(w, '(');
+    w.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(2), EditorSelection.cursor(6)]) });
+    expect(show(w)).toBe('a(|)\nb(|)');
+    press(w, 'Backspace');
+    expect(show(w)).toBe('a|)\nb|)');
+  });
+
+  it('光标离开所在行再回来:不再成对删(VSCode 光标离开自动闭合的范围即失效)', async () => {
+    const v = await open('a.js', 'foo|\nbar');
+    type(v, '(');
+    v.dispatch({ selection: { anchor: v.state.doc.length } });
+    v.dispatch({ selection: { anchor: 4 } });
+    press(v, 'Backspace');
+    expect(show(v)).toBe('foo|)\nbar');
+  });
+});
+
+describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语言 surroundingPairs)', () => {
+  it('Markdown:* _ ` ~ $ " \' < ( 都包裹,选区留在原文字上', async () => {
+    for (const ch of ['*', '_', '`', '~', '$', '"', "'"]) {
+      const v = await open('a.md', 'make «bold» now');
+      type(v, ch);
+      expect(show(v), ch).toBe(`make ${ch}«bold»${ch} now`);
+    }
+    const v = await open('a.md', 'make «bold» now');
+    type(v, '<');
+    expect(show(v)).toBe('make <«bold»> now');
+    type(v, '(');
+    expect(show(v)).toBe('make <(«bold»)> now');
+  });
+
+  it('JS / TS:< 也包裹;` 照旧', async () => {
+    for (const file of ['a.js', 'a.ts']) {
+      const v = await open(file, '«abc»');
+      type(v, '<');
+      expect(show(v), file).toBe('<«abc»>');
+      type(v, '`');
+      expect(show(v), file).toBe('<`«abc»`>');
+    }
+  });
+
+  it('多光标各自包裹,一步撤销', async () => {
+    const v = await open('a.md', '«a» «b»');
+    type(v, '*');
+    expect(show(v)).toBe('*«a»* *«b»*');
+    undo(v);
+    expect(v.state.doc.toString()).toBe('a b');
+  });
+
+  it('不包裹:选区全是空白、在单个引号上输入引号、字符不在该语言表里 → 替换选区', async () => {
+    let v = await open('a.js', 'a«  »b');
+    type(v, '(');
+    expect(show(v)).toBe('a(|b');
+    v = await open('a.js', 'x = «"»');
+    type(v, "'");
+    expect(show(v)).toBe("x = '|");
+    // Rust 的 surroundingPairs 没有单引号(closeBrackets 也没有)
+    v = await open('a.rs', '«abc»');
+    type(v, "'");
+    expect(show(v)).toBe("'|");
+    // 纯文本:未配置语言 = 自动闭合表(CodeMirror 缺省 ( [ { ' ")
+    v = await open('a.txt', '«abc»');
+    type(v, '"');
+    expect(show(v)).toBe('"«abc»"');
+  });
+});
+
+describe('Markdown 自动闭合表(markdown-basics autoClosingPairs:{} [] () <>)', () => {
+  it('" \' 不自动闭合;< 自动闭合', async () => {
+    let v = await open('a.md', 'say |');
+    type(v, '"hi');
+    expect(show(v)).toBe('say "hi|');
+    v = await open('a.md', 'say |');
+    type(v, "'hi");
+    expect(show(v)).toBe("say 'hi|");
+    v = await open('a.md', 'x |');
+    type(v, '<');
+    expect(show(v)).toBe('x <|>');
+  });
+});
+
+describe('光标后字符决定是否自动闭合括号(VSCode autoCloseBefore)', () => {
+  it('光标后是 , . = 时也补右括号', async () => {
+    for (const [doc, ch, want] of [
+      ['f(|, b)', '(', 'f((|), b)'],
+      ['a|.b', '[', 'a[|].b'],
+      ['x|= 1', '(', 'x(|)= 1'],
+    ] as const) {
+      const v = await open('a.js', doc);
+      type(v, ch);
+      expect(show(v), doc).toBe(want);
+    }
+  });
+
+  it('光标后是字母照旧不补', async () => {
+    const v = await open('a.js', '|abc');
+    type(v, '(');
+    expect(show(v)).toBe('(|abc');
+  });
+
+  it('引号:JS / TS 不在集合里(其 autoCloseBefore 无引号),其它语言默认集合有', async () => {
+    let v = await open('a.js', 'foo|"x"');
+    type(v, '(');
+    expect(show(v)).toBe('foo(|"x"');
+    v = await open('a.py', 'foo|"x"');
+    type(v, '(');
+    expect(show(v)).toBe('foo(|)"x"');
+  });
+
+  it('语言包自己的括号表照旧(Python 三引号 / 前缀)', async () => {
+    const v = await open('a.py', 'x = |');
+    type(v, '"""');
+    expect(show(v)).toBe('x = """|"""');
+  });
+});
+
+describe('补丁接线', () => {
+  it('deleteBracketPair 锚点对不上直接报错', () => {
+    const onlyState =
+      'let line = tr.state.doc.lineAt(tr.selection.main.head);\n value = value.update({ filter: from => from >= line.from && from <= line.to });';
+    expect(() => patchCloseBracketsState(onlyState)).toThrow(/deleteBracketPair 锚点命中 0 次/);
+  });
+});

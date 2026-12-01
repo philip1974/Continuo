@@ -1,13 +1,14 @@
 /*---------------------------------------------------------------------------------------------
  *  Ported from microsoft/vscode extensions/*\/package.json(contributes.languages 的 extensions / filenames /
  *  filenamePatterns / firstLine)与 extensions/*\/language-configuration.json(comments / folding / autoClosingPairs /
- *  indentationRules);按路径 / 首行选语言的规则移植自 src/vs/editor/common/services/languagesAssociations.ts
+ *  surroundingPairs / autoCloseBefore / indentationRules);按路径 / 首行选语言的规则移植自 src/vs/editor/common/services/languagesAssociations.ts
  *  (getAssociationByPath / getAssociationByFirstline)与 languagesRegistry.ts(firstLine 正则补 `^`)。
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See https://github.com/microsoft/vscode/blob/main/LICENSE.txt
  *--------------------------------------------------------------------------------------------*/
 // VSCode 内置语言配置里 Continuo 用得上的那部分数据(按 VSCode 语言 id 索引)。只收 CodeMirror 语言包缺的 / 与 VSCode 不一致的:
-// 注释符、自动闭合括号(去掉 VSCode 没有的单引号)、折叠标记(#region)与 offSide、YAML / Dockerfile 回车缩进。
+// 注释符、自动闭合括号(去掉 VSCode 没有的单引号)、包裹选区的字符对、自动闭合的「光标后字符」、折叠标记(#region)与 offSide、
+// YAML / Dockerfile 回车缩进。
 // BDD: src/__tests__/editor-language-config/
 
 /** 折叠规则(VSCode FoldingRules):markers = `#region` 一类的成对标记;offSide = 缩进折叠时块尾空行归下一块。 */
@@ -23,6 +24,10 @@ export interface VscodeLanguageConfig {
   readonly comments?: { readonly line?: string; readonly block?: { readonly open: string; readonly close: string } };
   /** 覆盖语言包的 closeBrackets(自动闭合)。 */
   readonly closeBrackets?: { readonly brackets: readonly string[]; readonly stringPrefixes?: readonly string[] };
+  /** surroundingPairs(有选区时输入左侧字符 → 包裹选区;只收单字符的左侧,VSCode 按键入的一个字符查表)。 */
+  readonly surroundingPairs?: readonly (readonly [open: string, close: string])[];
+  /** autoCloseBefore(光标后是这些字符 / 空白 / 行尾时才自动闭合括号;空白由 CodeMirror 自己判断,这里不列)。 */
+  readonly autoCloseBefore?: string;
   /** indentationRules.increaseIndentPattern:回车时光标前的文本匹配 → 下一行多缩一级。 */
   readonly increaseIndent?: RegExp;
 }
@@ -101,6 +106,71 @@ const CLOSE_BRACKETS: Readonly<Record<string, VscodeLanguageConfig['closeBracket
   fsharp: { brackets: ['(', '[', '{', '"'] },
   properties: { brackets: ['(', '[', '{', '"'] },
   bat: { brackets: ['(', '[', '{', '"'] },
+  // markdown-basics:{} [] () <>(无引号;`<>` 的 notIn string 不移植,Markdown 语法树没有字符串)
+  markdown: { brackets: ['(', '[', '{', '<'] },
+};
+
+/** `'() [] $'` → [['(', ')'], ['[', ']'], ['$', '']](两个字符 = 左右;一个字符 = 右侧为空,VSCode JS 的 `["$", ""]`)。 */
+const pairs = (spec: string): readonly (readonly [string, string])[] =>
+  spec.split(' ').map((p) => [p[0]!, p.slice(1)] as const);
+
+const BRACES_QUOTES = pairs(`{} [] () "" ''`);
+const BRACES_QUOTES_TICK = pairs('{} [] () "" \'\' ``');
+
+/**
+ * surroundingPairs(各语言 language-configuration.json;没写的 = 其 autoClosingPairs,如 json / ignore / makefile)。只收单字符
+ * 左侧(`${` 一类多字符的键入一个字符永远对不上)。不在表里的语言(无 VSCode 语言 id 的纯文本等)按 closeBrackets 的括号表。
+ */
+const SURROUNDING_PAIRS: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
+  bat: pairs('{} [] () %% ""'),
+  clojure: pairs('{} [] () ""'),
+  coffeescript: BRACES_QUOTES,
+  cpp: pairs(`{} [] () "" '' <>`),
+  csharp: pairs(`{} [] () <> '' ""`),
+  css: BRACES_QUOTES,
+  less: BRACES_QUOTES,
+  scss: BRACES_QUOTES,
+  dockerfile: BRACES_QUOTES,
+  dotenv: BRACES_QUOTES,
+  fsharp: BRACES_QUOTES,
+  groovy: BRACES_QUOTES,
+  ini: BRACES_QUOTES,
+  properties: BRACES_QUOTES,
+  lua: BRACES_QUOTES,
+  powershell: BRACES_QUOTES,
+  yaml: BRACES_QUOTES,
+  jade: BRACES_QUOTES,
+  makefile: BRACES_QUOTES,
+  go: BRACES_QUOTES_TICK,
+  perl: BRACES_QUOTES_TICK,
+  php: BRACES_QUOTES_TICK,
+  python: BRACES_QUOTES_TICK,
+  ruby: BRACES_QUOTES_TICK,
+  shellscript: BRACES_QUOTES_TICK,
+  sql: BRACES_QUOTES_TICK,
+  json: BRACES_QUOTES_TICK,
+  ignore: BRACES_QUOTES_TICK,
+  html: pairs(`'' "" {} [] () <>`),
+  xml: pairs(`'' "" {} [] () <>`),
+  java: pairs(`{} [] () "" '' <>`),
+  javascript: pairs('$ {} [] () \'\' "" `` <>'),
+  typescript: pairs('$ {} [] () \'\' "" `` <>'),
+  julia: pairs('{} [] () "" ``'),
+  latex: pairs('{} [] () "" \'\' `\' $$'),
+  markdown: pairs('() [] `` __ ** {} \'\' "" <> ~~ $$'),
+  rust: pairs('{} [] () "" <>'),
+  vb: pairs('{} [] () "" <>'),
+};
+
+/**
+ * autoCloseBefore(括号用;光标后是其中字符才自动闭合)。默认 = CharacterPairSupport.DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_BRACKETS
+ *(src/vs/editor/common/languages/supports/characterPair.ts)。空白(空格 / tab / 换行)CodeMirror 本就放行,不列。
+ */
+export const DEFAULT_AUTO_CLOSE_BEFORE = '\'"`;:.,=}])>';
+const AUTO_CLOSE_BEFORE: Readonly<Record<string, string>> = {
+  javascript: ';:.,=}])>`',
+  typescript: ';:.,=}])>`',
+  latex: ';:.,={}])>\\`$',
 };
 
 /**
@@ -110,11 +180,20 @@ const CLOSE_BRACKETS: Readonly<Record<string, VscodeLanguageConfig['closeBracket
 const YAML_INCREASE_INDENT = /^\s*.*(:|-) ?(&amp;\w+)?(\{[^}"']*|\([^)"']*)?$/;
 
 const CONFIGS = new Map<string, VscodeLanguageConfig>();
-for (const id of new Set([...Object.keys(FOLDING), ...Object.keys(COMMENTS), ...Object.keys(CLOSE_BRACKETS), 'yaml', 'dockerfile'])) {
+for (const id of new Set([
+  ...Object.keys(FOLDING),
+  ...Object.keys(COMMENTS),
+  ...Object.keys(CLOSE_BRACKETS),
+  ...Object.keys(SURROUNDING_PAIRS),
+  'yaml',
+  'dockerfile',
+])) {
   CONFIGS.set(id, {
     folding: FOLDING[id],
     comments: COMMENTS[id],
     closeBrackets: CLOSE_BRACKETS[id],
+    surroundingPairs: SURROUNDING_PAIRS[id],
+    autoCloseBefore: AUTO_CLOSE_BEFORE[id],
     increaseIndent: id === 'yaml' || id === 'dockerfile' ? YAML_INCREASE_INDENT : undefined,
   });
 }

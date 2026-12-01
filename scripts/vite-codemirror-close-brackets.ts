@@ -6,21 +6,38 @@ import type { Plugin } from 'vite';
 // 而是再插一个(两行行尾各一光标输入 `"x";` → `"x";"`)。VSCode autoClosingOvertype 按每个光标各自判断。构建期修补产物:
 // 记录保留所有光标所在行(Ported from @codemirror/autocomplete src/closebrackets.ts,MIT,© Marijn Haverbeke)。
 // 见 src/__tests__/editor-close-brackets-multicursor/README.md。
+// 另一处:deleteBracketPair(Backspace)只要光标夹在一对括号 / 引号中间就成对删除,连文件里本来就有的 `foo(|)` 也删成 `foo`。
+// VSCode editor.autoClosingDelete 默认 auto(cursorDeleteOperations.ts isAutoClosingPairDelete):只删编辑器自动补上的那对 →
+// 加上「光标后的字符在 bracketState 记录里」(上游 closedBracketAt)。见 src/__tests__/editor-auto-closing/README.md。
 // 升级 @codemirror/autocomplete 后锚点对不上直接报错:先看上游是否已修(修了就删本插件),没修再按新产物调整锚点。
 
-const ANCHOR =
-  /let line = tr\.state\.doc\.lineAt\(tr\.selection\.main\.head\);\s*value = value\.update\(\{ filter: from => from >= line\.from && from <= line\.to \}\);/;
-
-const REPLACEMENT =
-  'let lines = tr.selection.ranges.map(r => tr.state.doc.lineAt(r.head));\n' +
-  '            value = value.update({ filter: from => lines.some(line => from >= line.from && from <= line.to) });';
+const PATCHES: readonly { readonly name: string; readonly anchor: RegExp; readonly replacement: string }[] = [
+  {
+    name: 'bracketState',
+    anchor:
+      /let line = tr\.state\.doc\.lineAt\(tr\.selection\.main\.head\);\s*value = value\.update\(\{ filter: from => from >= line\.from && from <= line\.to \}\);/,
+    replacement:
+      'let lines = tr.selection.ranges.map(r => tr.state.doc.lineAt(r.head));\n' +
+      '            value = value.update({ filter: from => lines.some(line => from >= line.from && from <= line.to) });',
+  },
+  {
+    name: 'deleteBracketPair',
+    anchor: /if \(token == before && nextChar\(state\.doc, range\.head\) == closing\(codePointAt\(token, 0\)\)\)/,
+    replacement:
+      'if (token == before && nextChar(state.doc, range.head) == closing(codePointAt(token, 0)) && closedBracketAt(state, range.head))',
+  },
+];
 
 export function patchCloseBracketsState(code: string): string {
-  const hits = code.match(new RegExp(ANCHOR.source, 'g'))?.length ?? 0;
-  if (hits !== 1) {
-    throw new Error(`[codemirror-close-brackets] @codemirror/autocomplete 产物里 bracketState 锚点命中 ${hits} 次(应为 1),补丁需重新评估`);
+  let out = code;
+  for (const p of PATCHES) {
+    const hits = out.match(new RegExp(p.anchor.source, 'g'))?.length ?? 0;
+    if (hits !== 1) {
+      throw new Error(`[codemirror-close-brackets] @codemirror/autocomplete 产物里 ${p.name} 锚点命中 ${hits} 次(应为 1),补丁需重新评估`);
+    }
+    out = out.replace(p.anchor, p.replacement);
   }
-  return code.replace(ANCHOR, REPLACEMENT);
+  return out;
 }
 
 // renderer 与 vitest 解析 `@codemirror/autocomplete` 都走 exports 的 import 入口(dist/index.js)。

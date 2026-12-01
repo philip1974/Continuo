@@ -28,6 +28,7 @@ import { lineNumberSelect } from './codemirror-line-number-select';
 import { unicodeHighlight } from './codemirror-unicode-highlight';
 import { editorClipboard } from './codemirror-clipboard';
 import { markerAndIndentFolding } from './codemirror-language-config';
+import { autoClosing } from './codemirror-auto-closing';
 import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { editorContentLang } from '@/i18n/system-language';
 import {
@@ -134,6 +135,8 @@ function buildBasicSetup(): Extension {
   out.push(bracketPairColorization(booleanSetting(EDITOR_BRACKET_PAIR_COLORIZATION.id)));
   out.push(colorDecorators(booleanSetting(EDITOR_COLOR_DECORATORS.id)));
   out.push(completionUndoStops);
+  // 自动闭合的「光标后字符」与有选区时包裹(VSCode autoCloseBefore / surroundingPairs;BDD: src/__tests__/editor-auto-closing/)
+  out.push(autoClosing);
   return out;
 }
 

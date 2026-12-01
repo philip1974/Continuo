@@ -639,6 +639,10 @@
 
 - [`editor-action.spec.ts`](./editor-action/editor-action.spec.ts)
 
+## [editor-auto-closing(退格成对删除 / 有选区时包裹 / 光标后字符决定是否闭合)](./editor-auto-closing/README.md)
+
+- [`auto-closing.spec.ts`](./editor-auto-closing/auto-closing.spec.ts)
+
 ## [括号对着色(editor.bracketPairColorization.enabled)](./editor-bracket-colorization/README.md)
 
 - [`bracket-colorization.spec.tsx`](./editor-bracket-colorization/bracket-colorization.spec.tsx)
