@@ -37,6 +37,13 @@ import type { Plugin } from 'vite';
 //    同一行上新开的容器之后仍按「打断段落」判 —— 段落后一行 `> -` / `- 2. x` 里引用 / 列表项开头的空项、起始号非 1 的子列表被读成
 //    段落(`- item\n  > -\n  > - inner`)。容器开了之后其后的内容是它的首块,不打断段落。Ported from micromark/micromark#253
 //   (MIT,修 micromark/micromark#252,尚未合并 / 发版)。
+// 8. popout 子窗(第一百三十五轮审计 B 组;见 src/__tests__/milkdown-crepe-overlays/README.md):上游把浮层的全局监听挂在主窗的
+//    `window` / `document` 上,编辑器移到子窗后收不到子窗的事件。改为用到时挂在编辑器 / 句柄所在的窗口(`ownerDocument`),
+//    编辑器在主窗与子窗间移动后下一次打开 / 拖动即挂到新窗口:Crepe 斜杠菜单的 keydown(菜单打开时)、代码块语言选择器的
+//    「点外面关闭」(选择器打开时)与列表 Enter 读的焦点元素、表格行 / 列拖放的 dragover / dragend / drop(拖动开始时)、链接气泡
+//    的「点外面关闭」(编辑时)。
+// 9. Crepe 斜杠菜单(同上 B4 / B5):每次打开、每次过滤后高亮回到第一项(上游只在越界时重置,再次打开直接回车执行上次的项);
+//    「分隔线」插入后光标放在分隔线后的空段(没有则新建;上游落进下一块开头,Typora / Notion 停在分隔线后)。
 // 曾回移的上游修复随 Milkdown 7.23.1 发版已删:列表转有序按绝对位置改项(Milkdown/milkdown#2524)、列表项挂载后只把选区还原到
 // 挂载时的文档上(#2522)、新开标记延续更远的在外(#2537,链接里部分文字加粗时链接不拆)。
 // 升级 Milkdown / micromark 后锚点对不上直接报错:先看上游是否已修(修了就删对应补丁),没修再按新产物调整锚点。
@@ -108,6 +115,108 @@ const CREPE_SLASH_REWRITES: readonly Rewrite[] = [
     /const onKeydown = \(e\) => \{\s*const \{ size, groups \} = groupInfo\.value;/,
     'const onKeydown = (e) => {\n      if (e.isComposing || e.keyCode === 229) return;\n      const { size, groups } = groupInfo.value;',
   ],
+  [
+    '斜杠菜单 keydown 挂在编辑器所在窗口(popout 子窗)',
+    /watchEffect\(\(\) => \{\s*const isShown = show\.value;\s*if \(isShown\) \{\s*window\.addEventListener\("keydown", onKeydown, \{ capture: true \}\);\s*\} else \{\s*window\.removeEventListener\("keydown", onKeydown, \{ capture: true \}\);\s*\}\s*\}\);\s*onUnmounted\(\(\) => \{\s*window\.removeEventListener\("keydown", onKeydown, \{ capture: true \}\);\s*\}\);/,
+    `let continuoKeyWin = null;
+    const continuoUnbindKeys = () => {
+      continuoKeyWin?.removeEventListener("keydown", onKeydown, { capture: true });
+      continuoKeyWin = null;
+    };
+    watchEffect(() => {
+      const isShown = show.value;
+      continuoUnbindKeys();
+      if (!isShown) return;
+      try {
+        continuoKeyWin = ctx.get(editorViewCtx).dom.ownerDocument.defaultView ?? window;
+      } catch {
+        continuoKeyWin = window;
+      }
+      continuoKeyWin.addEventListener("keydown", onKeydown, { capture: true });
+    });
+    onUnmounted(continuoUnbindKeys);`,
+  ],
+  [
+    '斜杠菜单每次打开 / 过滤后高亮回到第一项',
+    /if \(size === 0 && show\.value\) hide\(\);\s*else if \(hoverIndex\.value >= size\) hoverIndex\.value = 0;/,
+    `if (size === 0 && show.value) hide();
+      else {
+        hoverIndex.value = 0;
+        const continuoScroll = host.value?.querySelector(".menu-groups");
+        if (continuoScroll) continuoScroll.scrollTop = 0;
+      }`,
+  ],
+  [
+    '分隔线:插入后光标放在其后的空段(没有则新建)',
+    /const hr = hrSchema\.type\(ctx2\);\s*commands\.call\(clearTextInCurrentBlockCommand\.key\);\s*commands\.call\(addBlockTypeCommand\.key, \{\s*nodeType: hr\s*\}\);/,
+    `const hr = hrSchema.type(ctx2);
+          commands.call(clearTextInCurrentBlockCommand.key);
+          const view = ctx2.get(editorViewCtx);
+          const { state } = view;
+          let tr;
+          try {
+            tr = state.tr.replaceSelectionWith(hr.create());
+          } catch {
+            commands.call(addBlockTypeCommand.key, { nodeType: hr });
+            return;
+          }
+          const after = tr.mapping.map(state.selection.to, 1);
+          const $after = tr.doc.resolve(after);
+          if ($after.nodeBefore?.type === hr) {
+            const paragraph = paragraphSchema.type(ctx2);
+            const next = $after.nodeAfter;
+            const emptyNext = next?.type === paragraph && next.content.size === 0;
+            if (emptyNext || $after.parent.canReplaceWith($after.index(), $after.index(), paragraph)) {
+              if (!emptyNext) tr.insert(after, paragraph.create());
+              tr.setSelection(TextSelection.create(tr.doc, after + 1));
+            }
+          }
+          view.dispatch(tr.scrollIntoView());`,
+  ],
+];
+
+const CODE_BLOCK_REWRITES: readonly Rewrite[] = [
+  [
+    '语言选择器点外面关闭:监听挂在编辑器所在窗口(popout 子窗),打开时才挂',
+    /onMounted\(\(\) => \{\s*window\.addEventListener\("click", clickHandler\);\s*\}\);\s*onUnmounted\(\(\) => \{\s*window\.removeEventListener\("click", clickHandler\);\s*\}\);/,
+    `let continuoClickWin = null;
+    const continuoUnbindClick = () => {
+      continuoClickWin?.removeEventListener("click", clickHandler);
+      continuoClickWin = null;
+    };
+    watch(showPicker, (shown) => {
+      continuoUnbindClick();
+      if (!shown) return;
+      continuoClickWin = triggerRef.value?.ownerDocument?.defaultView ?? window;
+      continuoClickWin.addEventListener("click", clickHandler);
+    });
+    onUnmounted(continuoUnbindClick);`,
+  ],
+  [
+    '语言列表 Enter:按事件所在文档的焦点元素(popout 子窗)',
+    /if \(e\.key === "Enter"\) \{\s*const active = document\.activeElement;/,
+    'if (e.key === "Enter") {\n              const active = (e.target?.ownerDocument ?? document).activeElement;',
+  ],
+];
+
+const LINK_TOOLTIP_OUTSIDE_REWRITES: readonly Rewrite[] = [
+  [
+    '链接气泡点外面关闭:监听挂在编辑器所在文档(popout 子窗)',
+    /__privateAdd\$1\(this, _startOutsideClickListener, \(\) => \{\s*document\.addEventListener\("pointerdown", __privateGet\$1\(this, _onOutsidePointerDown\), true\);\s*\}\);\s*__privateAdd\$1\(this, _stopOutsideClickListener, \(\) => \{\s*document\.removeEventListener\(\s*"pointerdown",\s*__privateGet\$1\(this, _onOutsidePointerDown\),\s*true\s*\);\s*\}\);/,
+    `__privateAdd$1(this, _startOutsideClickListener, () => {
+      __privateGet$1(this, _stopOutsideClickListener).call(this);
+      let doc = document;
+      try {
+        doc = this.ctx.get(editorViewCtx).dom.ownerDocument ?? document;
+      } catch {}
+      this.continuoOutsideDoc = doc;
+      doc.addEventListener("pointerdown", __privateGet$1(this, _onOutsidePointerDown), true);
+    });
+    __privateAdd$1(this, _stopOutsideClickListener, () => {
+      (this.continuoOutsideDoc ?? document).removeEventListener("pointerdown", __privateGet$1(this, _onOutsidePointerDown), true);
+      this.continuoOutsideDoc = null;
+    });`,
+  ],
 ];
 
 const KEYBOARD_CLICK = (handler: string): string => `onClick: (e) => { if (e.detail === 0) (${handler})(e); }`;
@@ -129,6 +238,38 @@ const TABLE_BLOCK_REWRITES: readonly Rewrite[] = [
     /h\("button", \{ type: "button", onClick: (onAdd(?:Row|Col)), class: "add-button" \}, \/\* @__PURE__ \*\/ h\(Icon, \{ icon: config\.renderButton\("(\w+)"\) \}\)\)/g,
     'h("button", { type: "button", "aria-label": config.continuoButtonLabel?.("$2"), title: config.continuoButtonLabel?.("$2"), onClick: $1, class: "add-button" }, /* @__PURE__ */ h(Icon, { icon: config.renderButton("$2") }))',
     2,
+  ],
+  [
+    '行 / 列拖放:dragover / dragend / drop 挂在句柄所在窗口(popout 子窗),拖动开始时挂',
+    /onMounted\(\(\) => \{\s*window\.addEventListener\("dragover", onDragOver\);\s*window\.addEventListener\("dragend", onDragEnd\);\s*window\.addEventListener\("drop", onDrop\);\s*\}\);\s*onUnmounted\(\(\) => \{\s*window\.removeEventListener\("dragover", onDragOver\);\s*window\.removeEventListener\("dragend", onDragEnd\);\s*window\.removeEventListener\("drop", onDrop\);\s*\}\);\s*return \{\s*dragRow,\s*dragCol\s*\};/,
+    `let continuoDragWin = null;
+  const continuoUnbindDrag = () => {
+    if (!continuoDragWin) return;
+    continuoDragWin.removeEventListener("dragover", onDragOver);
+    continuoDragWin.removeEventListener("dragend", onDragEnd);
+    continuoDragWin.removeEventListener("drop", onDrop);
+    continuoDragWin = null;
+  };
+  const continuoBindDrag = (e) => {
+    const win = e.target?.ownerDocument?.defaultView ?? window;
+    if (win === continuoDragWin) return;
+    continuoUnbindDrag();
+    continuoDragWin = win;
+    win.addEventListener("dragover", onDragOver);
+    win.addEventListener("dragend", onDragEnd);
+    win.addEventListener("drop", onDrop);
+  };
+  onUnmounted(continuoUnbindDrag);
+  return {
+    dragRow: (e) => {
+      continuoBindDrag(e);
+      dragRow(e);
+    },
+    dragCol: (e) => {
+      continuoBindDrag(e);
+      dragCol(e);
+    }
+  };`,
   ],
   [
     '列 / 行句柄:role=button + aria-label',
@@ -201,6 +342,14 @@ export function patchCrepeSlashMenuKeydown(code: string): string {
   return applyRewrites(code, '@milkdown/crepe slash menu', CREPE_SLASH_REWRITES);
 }
 
+export function patchCodeBlockPicker(code: string): string {
+  return applyRewrites(code, '@milkdown/components code-block', CODE_BLOCK_REWRITES);
+}
+
+export function patchLinkTooltipOutside(code: string): string {
+  return applyRewrites(code, '@milkdown/components link-tooltip', LINK_TOOLTIP_OUTSIDE_REWRITES);
+}
+
 export function patchTableBlock(code: string): string {
   return applyRewrites(code, '@milkdown/components table-block', TABLE_BLOCK_REWRITES);
 }
@@ -214,21 +363,23 @@ const PRESET_COMMONMARK_BUNDLE =/[\\/]@milkdown[\\/]preset-commonmark[\\/]lib[\\
 const LINK_TOOLTIP_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]link-tooltip[\\/]index\.js$/;
 const TABLE_BLOCK_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]table-block[\\/]index\.js$/;
 const LIST_ITEM_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]list-item-block[\\/]index\.js$/;
+const CODE_BLOCK_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]code-block[\\/]index\.js$/;
 // `@milkdown/crepe` 主入口(内联了 block-edit)与子路径入口 `feature/block-edit` 各有一份斜杠菜单。
 const CREPE_SLASH_BUNDLE = /[\\/]@milkdown[\\/]crepe[\\/]lib[\\/]esm[\\/](?:feature[\\/]block-edit[\\/])?index\.js$/;
 // 默认产物与 `development` 条件下的 dev 产物(vite dev 解析到它)各一份。
 const MICROMARK_DOCUMENT = /[\\/]micromark[\\/](?:dev[\\/])?lib[\\/]initialize[\\/]document\.js$/;
 const PATCHED_BUNDLE = new RegExp(
-  `${PRESET_COMMONMARK_BUNDLE.source}|${LINK_TOOLTIP_BUNDLE.source}|${CREPE_SLASH_BUNDLE.source}|${TABLE_BLOCK_BUNDLE.source}|${LIST_ITEM_BUNDLE.source}|${MICROMARK_DOCUMENT.source}`,
+  `${PRESET_COMMONMARK_BUNDLE.source}|${LINK_TOOLTIP_BUNDLE.source}|${CREPE_SLASH_BUNDLE.source}|${TABLE_BLOCK_BUNDLE.source}|${LIST_ITEM_BUNDLE.source}|${CODE_BLOCK_BUNDLE.source}|${MICROMARK_DOCUMENT.source}`,
 );
 
 function patchBundle(code: string, id: string): string | null {
   if (PRESET_COMMONMARK_BUNDLE.test(id)) return patchSyncListOrder(patchSanitizeLinkHref(code));
   if (MICROMARK_DOCUMENT.test(id)) return patchMicromarkDocument(code);
-  if (LINK_TOOLTIP_BUNDLE.test(id)) return patchLinkTooltipConfirm(code);
+  if (LINK_TOOLTIP_BUNDLE.test(id)) return patchLinkTooltipOutside(patchLinkTooltipConfirm(code));
   if (CREPE_SLASH_BUNDLE.test(id)) return patchCrepeSlashMenuKeydown(code);
   if (TABLE_BLOCK_BUNDLE.test(id)) return patchTableBlock(code);
   if (LIST_ITEM_BUNDLE.test(id)) return patchListItemBlock(code);
+  if (CODE_BLOCK_BUNDLE.test(id)) return patchCodeBlockPicker(code);
   return null;
 }
 
