@@ -11,7 +11,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { explorerTreeItem, openTreeItem } from './helpers/explorer';
-import { editorTab } from './helpers/editor';
+import { DOCK_POPOUT, editorTab } from './helpers/editor';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ADAPTER = path.join(REPO, 'scripts/debug-spike/.adapter/js-debug/src/dapDebugServer.js');
@@ -507,5 +507,58 @@ test('未验证断点:本地化提示 + gutter 灰色空心;求值失败显示�
   await expect(win.getByText(/^(ended|已结束|종료됨)$/)).toBeVisible();
   const out = await mcp.call<{ entries: Array<{ output: string }> }>('debug.read_output', { session_id });
   expect(out.entries.map((e) => e.output).join('')).toContain('Error: x2');
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+// 第 125 轮 B 组审计:调试视图弹出到 popout 子窗 / 关子窗收回后,scrollTop 归零的 scroll 事件让控制台不再跟随新输出(同输出面板)。
+const SCROLL_PROGRAM = [
+  "for (let i = 0; i < 300; i++) console.log('dbg line ' + i);",
+  'const mid = 1;',
+  "for (let i = 300; i < 350; i++) console.log('dbg line ' + i);",
+  'setTimeout(() => {}, 60000);',
+  '',
+].join('\n');
+
+test('调试控制台在底部跟随时弹出到子窗 / 收回主窗 → 仍在底部,继续运行后的输出照常跟随', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(SCROLL_PROGRAM);
+  const app = apps[apps.length - 1]!;
+  await clickGutterAt(win, 1, 'const mid = 1;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  await expect(win.getByRole('log')).toContainText('dbg line 299', { timeout: 15_000 });
+  const gap = (page: Page) =>
+    page.getByRole('log').evaluate((el) => {
+      const max = el.scrollHeight - el.clientHeight;
+      return { max, gap: Math.max(0, Math.round(max - el.scrollTop)) }; // scrollTop 可能带小数(-0 归 0)
+    });
+  await expect.poll(async () => (await gap(win)).gap).toBe(0);
+  expect((await gap(win)).max).toBeGreaterThan(0);
+
+  await win
+    .getByRole('log')
+    .locator('xpath=ancestor::*[contains(@class,"dv-groupview")]')
+    .getByRole('button', { name: DOCK_POPOUT })
+    .click();
+  await expect.poll(() => app.windows().length).toBeGreaterThan(1);
+  const child = app.windows().find((w) => w !== win)!;
+  await expect(child.getByRole('log')).toBeVisible({ timeout: 10_000 });
+  await child.waitForTimeout(300);
+  expect((await gap(child)).gap).toBe(0);
+  await app.evaluate(({ BrowserWindow }) => {
+    const [main, ...rest] = BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id);
+    for (const w of rest) w.close();
+    main?.focus();
+  });
+  await expect.poll(() => app.windows().length).toBe(1);
+  await expect(win.getByRole('log')).toBeVisible();
+  await win.waitForTimeout(300);
+  expect((await gap(win)).gap).toBe(0);
+
+  await mcp.call('debug.continue', { session_id });
+  await expect(win.getByRole('log')).toContainText('dbg line 349', { timeout: 15_000 });
+  await expect.poll(async () => (await gap(win)).gap).toBe(0);
   await mcp.call('debug.disconnect', { session_id });
 });

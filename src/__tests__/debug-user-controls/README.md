@@ -44,15 +44,18 @@
 - 调试视图「调试控制台」页:显示最近 1000 行(更早的提示未显示),stdout 常规色、stderr / 求值失败错误色、console 类别警告色,
   且不只靠颜色:每行左侧 2px 竖条位,stderr / error 实线、console / important 虚线、stdout 透明占位(色觉差异 / 强制颜色下可辨;
   VSCode REPL 只靠颜色,刻意增强);
-  新输出到达时若已在底部则跟随。底部输入框 Enter 求值(DAP evaluate context=repl,停住时在首帧求值),输入与结果追加到控制台。
+  新输出到达时若已在底部则跟随;是否跟随只按用户滚动改(同输出面板,见 plugin-output-channel):弹出到 popout 子窗 / 收回主窗时
+  scrollTop 归零的 scroll 事件不算,跟随中 → 回到底部(e2e:弹出 / 收回后仍在底部,继续运行后的输出照常跟随)。底部输入框 Enter 求值(DAP evaluate context=repl,停住时在首帧求值),输入与结果追加到控制台。
   - REPL(VSCode Debug Console):输入框 ↑ / ↓ 翻输入历史(VSCode `navigateHistory`:↑ 上一条、到最早一条停住;↓ 下一条、过了最新
     一条清空;本次启动内各会话共用、最近 100 条、连续重复只记一次;读屏播报取出的内容)。
   - 求值结果是对象(evaluate 回 `variables_reference > 0`)→ 结果行是可展开的树节点(同变量树:点击 / Enter / → 展开,子变量经
     `debug:getVariables` 懒加载,同一停内缓存)。reference 只在求值时的那一停有效:继续运行 / 下一停后该行退回纯文本。
   - 控制台工具栏「清除控制台」按钮(清当前会话的控制台,会话已结束时清保留的那份);mac 上焦点在控制台里时 ⌘K 同样清除
     (VSCode `workbench.debug.panel.action.clearReplAction`:mac ⌘K when focusedView=REPL,其它平台无默认键)—— 就地处理并拦下,
-    不落到全局分发表里的终端 ⌘K「清除终端」。刻意简化:该键不进命令注册表(不可改绑)。
-  会话结束后保留该会话的控制台(标「已结束」),直到下一个会话开始。重载后 subscribe 快照带最近的输出。
+    不落到全局分发表里的终端 ⌘K「清除终端」。刻意简化:该键不进命令注册表(不可改绑)。清除后焦点交给求值输入框(VSCode
+    `repl.ts` clearRepl 最后 `replInput.focus()`;按钮随清除禁用,焦点不能留在它上面落到 body);会话已结束、没有输入框 → 输出区。
+  会话结束后保留该会话的控制台(标「已结束」),直到下一个会话开始;运行中已有的「更早的输出未显示」提示随之保留(结束后才到达的
+  输出使其超出上限同样提示),清除后去掉。重载后 subscribe 快照带最近的输出。
   - 结束后才到达的输出照样显示(VSCode `raw.onDidOutput` 不看会话状态):js-debug 程序抛错崩溃时 child 先 `terminated`,
     父连接随后才发崩溃的 stderr(`Error: …` 与栈)。main 在会话拆除(disconnect / 关窗 / teardown)前继续推 `output`,
     renderer 追加到保留的控制台;结束前没有任何输出的会话,迟到的输出同样建立保留的控制台。新会话开始后旧会话的输出不再收。

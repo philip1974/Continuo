@@ -124,6 +124,63 @@ describe('调试控制台', () => {
     expect(consoleLines).toHaveLength(DEBUG_VIEW_OUTPUT_ENTRIES_MAX);
     openConsole();
     expect(screen.getByText('Earlier output is not shown')).toBeTruthy();
+    // 会话结束后保留的控制台仍提示更早的未显示;清除后提示随之消失
+    emit({ type: 'terminated', sessionId: 's1' });
+    expect(screen.getByText('ended')).toBeTruthy();
+    expect(screen.getByText('Earlier output is not shown')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Console' }));
+    expect(screen.queryByText('Earlier output is not shown')).toBeNull();
+  });
+
+  // 同输出面板:面板弹出到 popout 子窗 / 收回主窗时浏览器把 scrollTop 归零,随之而来的 scroll 事件不是用户滚动,不能让控制台不再跟随。
+  it('没有用户滚动输入的 scroll 事件(DOM 搬家 / 重新显示)不改跟随;用户上滚后不跟随、滚回底部恢复', () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'a\n' }] });
+    openConsole();
+    const log = screen.getByRole('log');
+    let height = 500;
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+    Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 100 });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 1, category: 'stdout', output: 'b\n' }] });
+    expect(log.scrollTop).toBe(500);
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(true);
+
+    log.scrollTop = 0; // 搬家后归零
+    fireEvent.scroll(log);
+    expect(log.scrollTop).toBe(500); // 跟随中:回到底部
+    height = 700;
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 2, category: 'stdout', output: 'c\n' }] });
+    expect(log.scrollTop).toBe(700);
+
+    // 用户向上滚轮 → 不再跟随
+    fireEvent.wheel(log, { deltaY: -120 });
+    log.scrollTop = 200;
+    fireEvent.scroll(log);
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+    height = 900;
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 3, category: 'stdout', output: 'd\n' }] });
+    expect(log.scrollTop).toBe(200);
+    // 用户滚回底部 → 恢复跟随
+    fireEvent.wheel(log, { deltaY: 120 });
+    log.scrollTop = 800;
+    fireEvent.scroll(log);
+    expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(true);
+  });
+
+  it('会话结束后才到达的输出使保留的控制台超出上限 → 同样提示更早的未显示', () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'first' }] });
+    emit({ type: 'terminated', sessionId: 's1' });
+    const entries = Array.from({ length: DEBUG_VIEW_OUTPUT_ENTRIES_MAX }, (_, i) => ({
+      seq: i + 1,
+      category: 'stderr',
+      output: `late ${i}`,
+    }));
+    emit({ type: 'output', sessionId: 's1', entries });
+    openConsole();
+    expect(screen.getByText('Earlier output is not shown')).toBeTruthy();
   });
 
   it('输入表达式 Enter 求值:输入与结果追加到控制台;停住时带首帧 id', async () => {
@@ -285,7 +342,24 @@ describe('调试控制台 REPL(VSCode Debug Console)', () => {
     emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'done\n' }] });
     emit({ type: 'terminated', sessionId: 's1' });
     openConsole();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear Console' }));
+    const clear = screen.getByRole('button', { name: 'Clear Console' });
+    clear.focus();
+    fireEvent.click(clear);
     expect(useDebugStore.getState().endedConsole!.lines).toEqual([]);
+    // 按钮随之禁用:焦点交给控制台输出区(结束的会话没有输入框),不落到 body
+    expect(document.activeElement).toBe(screen.getByRole('log'));
+  });
+
+  // VSCode repl.ts clearRepl 最后 replInput.focus():清除后按钮禁用,焦点若留在它上面会落到 body。
+  it('「清除控制台」后焦点交给求值输入框(按钮与 ⌘K 一致)', () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'hello\n' }] });
+    openConsole();
+    const clear = screen.getByRole('button', { name: 'Clear Console' });
+    clear.focus();
+    fireEvent.click(clear);
+    expect(clear).toHaveProperty('disabled', true);
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Evaluate expression' }));
   });
 });

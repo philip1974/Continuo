@@ -57,6 +57,8 @@ export interface DebugEndedConsole {
   readonly sessionId: string;
   readonly label?: string;
   readonly lines: readonly DebugConsoleLine[];
+  /** 更早的输出已被丢弃(同会话运行中的 consoleTruncated;清除后去掉)。 */
+  readonly truncated?: boolean;
 }
 
 export interface DebugSessionShadow {
@@ -177,7 +179,7 @@ function appendEndedOutput(ended: DebugEndedConsole, entries: readonly DebugOutp
     ...entries.map((entry) => ({ id: nextConsoleLineId++, category: entry.category, text: entry.output })),
   ];
   const overflow = lines.length - DEBUG_VIEW_OUTPUT_ENTRIES_MAX;
-  return { ...ended, lines: overflow > 0 ? lines.slice(overflow) : lines };
+  return overflow > 0 ? { ...ended, lines: lines.slice(overflow), truncated: true } : { ...ended, lines };
 }
 
 /** 追加控制台行并按上限保留最近的(截掉时记 consoleTruncated)。 */
@@ -650,6 +652,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
                   sessionId: ended.id,
                   ...(ended.label !== undefined ? { label: ended.label } : {}),
                   lines: ended.console,
+                  ...(ended.consoleTruncated === true ? { truncated: true } : {}),
                 },
               }
             : {}),
@@ -766,7 +769,9 @@ export const useDebugStore = create<DebugState>((set, get) => ({
   clearConsole: (sessionId) =>
     set((state) => {
       if (sessionId === null) {
-        return state.endedConsole === null ? state : { endedConsole: { ...state.endedConsole, lines: [] } };
+        if (state.endedConsole === null) return state;
+        const { truncated: _truncated, ...rest } = state.endedConsole;
+        return { endedConsole: { ...rest, lines: [] } };
       }
       const current = state.sessions.get(sessionId);
       if (!current) return state;

@@ -1,7 +1,17 @@
-import { memo, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type WheelEvent } from 'react';
+import {
+  memo,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  type WheelEvent,
+} from 'react';
 import { Button, EmptyState, IconButton, MenuItem } from '@/design';
 import { useT } from '@/i18n';
 import { DropdownMenu } from '@/lib/dropdown-menu';
+import { createUserScrollIntent } from '@/lib/user-scroll-intent';
 import { ChevronDownIcon, ClearAllIcon, LockIcon } from '@/lib/ui-icons';
 import {
   clearOutputChannel,
@@ -19,11 +29,6 @@ const LOCKED_ICON = <LockIcon size={14} locked />;
 const UNLOCKED_ICON = <LockIcon size={14} locked={false} />;
 /** 离底部不超过这么多像素算「在底部」(智能滚动:滚回底部即恢复自动滚动)。 */
 const BOTTOM_SLACK_PX = 4;
-/**
- * 用户滚动输入(滚轮 / 按键 / 指针 / 非补偿引起的 scroll 事件)之后这么久内不做丢行补偿:补偿要设 scrollTop,会打断
- * Chromium 的滚轮 / 键盘平滑滚动动画;高频写入时用户就再也滚不到底部解锁。
- */
-const USER_SCROLL_SETTLE_MS = 250;
 /** 让视图往上滚的按键(滚动区聚焦时):按下即锁定自动滚动。 */
 const UP_SCROLL_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'PageUp', 'Home']);
 /**
@@ -144,8 +149,11 @@ export function Output() {
    *(VSCode 锁定后同)。浏览器自带的 scroll anchoring 关掉(overflow-anchor: none),只由这里补偿,免得两边叠加。
    */
   const referenceRef = useRef<ScrollReference | null>(null);
-  /** 最近一次用户滚动输入的时刻(见 USER_SCROLL_SETTLE_MS)。 */
-  const userScrollAt = useRef(Number.NEGATIVE_INFINITY);
+  /**
+   * 用户滚动输入(滚轮 / 按键 / 指针及其接力的 scroll 事件,见 user-scroll-intent)。期间不做丢行补偿:补偿要设 scrollTop,会打断
+   * Chromium 的滚轮 / 键盘平滑滚动动画,高频写入时用户就再也滚不到底部解锁。也只有用户滚动才改锁(VSCode 只认显式光标移动)。
+   */
+  const [intent] = useState(createUserScrollIntent);
   /** 补偿设下的 scrollTop:它的 scroll 事件回声不算用户滚动。 */
   const compensatedTop = useRef<number | null>(null);
   const activeChannelId = active?.id ?? null;
@@ -161,7 +169,7 @@ export function Output() {
     }
     const ref = referenceRef.current;
     // 用户正在滚动 / 已滚到底部(下一个 scroll 事件据此解锁)→ 不补偿。
-    const userScrolling = performance.now() - userScrollAt.current < USER_SCROLL_SETTLE_MS;
+    const userScrolling = intent.recent();
     const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight <= BOTTOM_SLACK_PX;
     if (!userScrolling && !atBottom && ref !== null && ref.channelId === activeChannelId && snapshot.firstLine > ref.firstLine) {
       const survivor = ref.lines.find((r) => r.line >= snapshot.firstLine);
@@ -173,15 +181,25 @@ export function Output() {
     }
     const lastLine = snapshot.firstLine + snapshot.lines.length - 1;
     referenceRef.current = captureReference(body, activeChannelId, snapshot.firstLine, lastLine);
-  }, [snapshot.version, snapshot.firstLine, snapshot.lines.length, autoScroll, activeChannelId]);
+  }, [snapshot.version, snapshot.firstLine, snapshot.lines.length, autoScroll, activeChannelId, intent]);
 
   const onScroll = () => {
     const body = bodyRef.current;
     if (!body) return;
     // 程序滚到底的回声:不据此改锁(用户刚滚轮上滚锁定时,同帧排队的这个回声仍停在底部,不能把锁解掉)。
     if (programmaticTop.current !== null && body.scrollTop === programmaticTop.current) return;
-    if (compensatedTop.current === null || body.scrollTop !== compensatedTop.current) userScrollAt.current = performance.now();
+    const compensated = compensatedTop.current !== null && body.scrollTop === compensatedTop.current;
     compensatedTop.current = null;
+    if (compensated) return;
+    if (!intent.isUserScroll()) {
+      // 不是用户滚动(弹出到 popout 子窗 / 收回主窗、同组切回时 scrollTop 归零或被写回):不改锁;未锁定 → 回到底部
+      //(锁定时的位置由 keepScrollWhileHidden 写回)。
+      if (autoScroll) {
+        body.scrollTop = body.scrollHeight;
+        programmaticTop.current = body.scrollTop;
+      }
+      return;
+    }
     const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight <= BOTTOM_SLACK_PX;
     setOutputAutoScroll(atBottom);
   };
@@ -190,14 +208,14 @@ export function Output() {
   // scroll 事件里根本看不到「离开底部」。往上滚的输入 → 立即锁定(保留回声标记:同帧排队的回声停在底部,不能把锁解掉);
   // 其余滚动输入 → 清掉回声标记,之后的 scroll 事件按位置判定(滚回底部即解锁)。
   const lockOrRelease = (up: boolean, target: HTMLElement) => {
-    userScrollAt.current = performance.now();
+    intent.input();
     if (up && target.scrollTop > 0) setOutputAutoScroll(false);
     else programmaticTop.current = null;
   };
   const onWheel = (e: WheelEvent<HTMLDivElement>) => lockOrRelease(e.deltaY < 0, e.currentTarget);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => lockOrRelease(UP_SCROLL_KEYS.has(e.key), e.currentTarget);
-  const onPointerDown = () => {
-    userScrollAt.current = performance.now();
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    intent.pointerDown(e.currentTarget.ownerDocument);
     programmaticTop.current = null;
   };
 
@@ -278,6 +296,8 @@ export function Output() {
         role="document"
         aria-label={active.name}
         data-output-channel={active.id}
+        // 未锁定:重新显示 / 弹出到子窗 / 收回主窗后回到底部(keepScrollWhileHidden;锁定时写回原位置)
+        data-keep-scroll-bottom={autoScroll ? '' : undefined}
         className="relative min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
       >
         {/* key = 通道:块按「绝对行号区间」判等,不同通道的同号区间内容不同,切换通道时整体重建。 */}

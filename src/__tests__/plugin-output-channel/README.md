@@ -42,11 +42,16 @@
 - 智能滚动在高频写入时同样成立(每 2ms 写 20 行):向上滚轮 / 滚动区聚焦时按 ↑ / PageUp / Home → 立即锁定(看输入事件,不等
   scroll 事件 —— Chromium 的滚轮 / 键盘滚动是动画,下一次写入的程序滚动会取消它);程序滚到底的 scroll 回声不改锁(同帧排在
   上滚之后的回声不能把锁解掉);向下滚轮 / 拖滚动条等其余滚动输入之后,scroll 事件按位置判定(滚回底部即解锁)。
+- 只有用户滚动才改锁(VSCode `outputView.ts` 只认 `CursorChangeReason.Explicit` 的光标移动;`src/lib/user-scroll-intent.ts`:
+  滚轮 / 按键 / 指针按下到抬起之后 250ms 内的 scroll 事件,后续 scroll 事件接力)。面板弹出到 popout 子窗 / 关子窗收回主窗、
+  同组切走再切回时浏览器把 scrollTop 归零或由 keepScrollWhileHidden 写回,随之的 scroll 事件不改锁:未锁定 → 回到底部
+  (输出区未锁定时标 `data-keep-scroll-bottom`,keepScrollWhileHidden 重新显示 / 搬家后写回到底部);锁定 → 停在原位置
+  (BDD: dock-panel-switch-keep-view;e2e `tests/e2e/output-popout-scroll.spec.ts`)。
 - 锁定滚动后,满 10,000 行的通道每次写入都丢最早的行:正在看的行保持在视口原位(VSCode 锁定后内容不动 —— 它的输出是编辑器
   模型,删头部行时视图保持在原行上)。通道快照带绝对行号(`firstLine` = 累计丢弃的行数,丢掉 / 清除的行号不复用),面板按绝对行号
   分块渲染(每块 100 行,只有首块 / 末块随写入变化,其余块 DOM 不动)、每行一个元素;提交后按参照行(视口顶部那行,它已被丢掉
   则用最后一个完整行)的新旧 offsetTop 之差补偿 scrollTop —— 即丢掉的行的实际高度,含折行的长行;正看着的最早几行本身被丢了 →
   停在剩下的最早一行。关闭浏览器自带 scroll anchoring(`overflow-anchor: none`),免得两边叠加。未锁定照常滚到底。
-  用户正在滚动(滚轮 / 按键 / 指针 / 非补偿引起的 scroll 事件之后 250ms 内)或已在底部时不补偿:补偿设 scrollTop 会打断
+  用户正在滚动(同上的用户滚动窗口内)或已在底部时不补偿:补偿设 scrollTop 会打断
   Chromium 的平滑滚动动画,高频写入时就再也滚不到底部解锁;停手后从当时的视图继续锚定。
 - 无效插件目录被删除 / 改名(不再是无效行且未登记成插件)→ 宿主为它建的默认通道一并移除(同卸载);修好登记成插件的沿用同一通道。

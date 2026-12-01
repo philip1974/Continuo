@@ -284,6 +284,35 @@ describe('输出面板', () => {
     expect(body.scrollTop).toBe(900);
   });
 
+  // VSCode outputView.ts 只有显式光标移动(CursorChangeReason.Explicit)才改 scrollLock。面板弹出到 popout 子窗 / 收回主窗、
+  // 同组切走再切回时浏览器把 scrollTop 归零(或 keepScrollWhileHidden 写回),随之而来的 scroll 事件不是用户滚动。
+  it('智能滚动:没有用户滚动输入的 scroll 事件(DOM 搬家 / 重新显示)不改锁;未锁定时回到底部', () => {
+    ensureOutputChannel('a', 'Alpha', null);
+    const view = render(<Output />);
+    const body = view.container.querySelector<HTMLElement>('[data-output-channel]')!;
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => 500 });
+    Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 100 });
+    const lockButton = () => view.getByRole('button', { name: /Turn Auto Scrolling (On|Off)/ });
+    act(() => appendToOutputChannel('a', 'x\n'));
+    expect(body.scrollTop).toBe(500);
+    expect(body.hasAttribute('data-keep-scroll-bottom')).toBe(true);
+
+    body.scrollTop = 0; // 弹出 / 收回后视图归零
+    fireEvent.scroll(body);
+    expect(lockButton().getAttribute('aria-pressed')).toBe('false');
+    expect(body.scrollTop).toBe(500);
+
+    // 锁定时:同样不改锁(位置由 keepScrollWhileHidden 写回)
+    fireEvent.click(lockButton());
+    expect(body.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+    body.scrollTop = 0;
+    fireEvent.scroll(body);
+    expect(lockButton().getAttribute('aria-pressed')).toBe('true');
+    body.scrollTop = 400;
+    fireEvent.scroll(body); // 写回到底部附近也不解锁
+    expect(lockButton().getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('智能滚动:滚动区聚焦时按 ↑ / PageUp / Home 即锁定', () => {
     ensureOutputChannel('a', 'Alpha', null);
     const view = render(<Output />);

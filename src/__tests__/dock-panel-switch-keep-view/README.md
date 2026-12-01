@@ -17,7 +17,8 @@ VSCode:同一编辑器组里在编辑器 / 面板之间切换,回来时视口原
 
 | 文件 | 职责 |
 |---|---|
-| `src/shell/dock/keep-scroll-while-hidden.ts` | 面板根上捕获阶段记录各滚动容器最近一次位置;重新可见(dockview 插回 DOM 后同步派发)时写回 |
+| `src/shell/dock/keep-scroll-while-hidden.ts` | 面板根上捕获阶段记录各滚动容器最近一次位置;重新可见(dockview 插回 DOM 后同步派发)/ location 变化(popout 弹出 / 收回)时写回 |
+| `src/lib/user-scroll-intent.ts` | 区分用户滚动与搬家 / 重新显示引起的滚动(输出面板、调试控制台只按用户滚动改「是否跟随」) |
 | `src/shell/dock/panel-components.tsx` | 每个 dock 面板(终端除外)挂上述记录 / 恢复 |
 | `src/shell/motion/SharedTab.tsx` | 标题是普通 span,active ↔ inactive 保持同一 DOM 节点 |
 
@@ -29,6 +30,9 @@ VSCode:同一编辑器组里在编辑器 / 面板之间切换,回来时视口原
   别的面板 → 切回 → `scrollTop / scrollLeft` 恢复为切走前的值
 - 隐藏期间、已脱离文档的元素派发的滚动事件(读到的是归零后的值)不记录
 - 已从面板里移除的元素(切文件 tab / 切模式后卸载的旧编辑器)不再恢复、不再持有
+- 弹出到 popout 子窗 / 关子窗收回主窗(dockview 把组 DOM 搬到另一文档,滚动同样归零,且不一定派发 scroll 事件):
+  面板 location 变化、搬家落定后(microtask,同 EditorPanel 重绑 root)同样写回
+- 标了 `data-keep-scroll-bottom` 的容器(正在跟随底部的输出面板 / 调试控制台)写回到底部,不论是否记过位置(隐藏期间内容可能已增长)
 - 终端面板不挂:xterm 自管视口,隐藏期间仍有输出,写回旧值会与之冲突
 - 不把 renderer 改成 `always`:dockview 对隐藏的 always 面板用 `display:none`,滚动同样丢失,且所有面板常驻布局
 

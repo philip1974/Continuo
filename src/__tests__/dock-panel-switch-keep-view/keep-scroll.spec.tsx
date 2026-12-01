@@ -171,4 +171,46 @@ describe('keepScrollWhileHidden', () => {
     f.fire(true);
     expect(a.scrollTop).toBe(0);
   });
+
+  function fakeLocationApi() {
+    const f = fakeApi();
+    let cb: (() => void) | null = null;
+    const api = {
+      ...f.api,
+      onDidLocationChange: (fn: () => void) => {
+        cb = fn;
+        return { dispose: () => (cb = null) };
+      },
+    };
+    return { ...f, api, move: () => cb?.() };
+  }
+
+  it('弹出到 popout 子窗 / 收回主窗(location 变化,内容 DOM 搬到另一文档)→ 搬家落定后恢复滚动位置', async () => {
+    const { root, a } = mount();
+    const f = fakeLocationApi();
+    keepScrollWhileHidden(root, f.api);
+    scrollTo(a, 500);
+    resetLikeDetach(a); // 搬家后浏览器把 scrollTop 归零(不一定派发 scroll 事件)
+    f.move();
+    await Promise.resolve();
+    expect(a.scrollTop).toBe(500);
+  });
+
+  it('标了 data-keep-scroll-bottom 的容器(跟随底部的输出区)重新显示 / 搬家后回到底部(隐藏期间内容增长也是)', async () => {
+    const { root, a } = mount();
+    let height = 800;
+    Object.defineProperty(a, 'scrollHeight', { configurable: true, get: () => height });
+    a.setAttribute('data-keep-scroll-bottom', '');
+    const f = fakeLocationApi();
+    keepScrollWhileHidden(root, f.api);
+    scrollTo(a, 0); // 记下时内容还不够一屏
+    f.fire(false);
+    height = 2000;
+    f.fire(true);
+    expect(a.scrollTop).toBe(2000);
+    resetLikeDetach(a);
+    f.move();
+    await Promise.resolve();
+    expect(a.scrollTop).toBe(2000);
+  });
 });

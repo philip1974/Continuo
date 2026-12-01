@@ -6,10 +6,14 @@
 // 设置页等所有原生滚动容器都一样)。卸下发生在 dockview 派发隐藏事件之前,隐藏时已读不到滚动值,故平时在面板根上
 // 以捕获阶段记下各滚动容器最近一次的位置,重新可见时(dockview 插回 DOM 后同步派发)写回。
 // 不改 renderer 为 'always':它对隐藏面板用 display:none,滚动位置同样丢失,且所有面板常驻布局。
+// 弹出到 popout 子窗 / 收回主窗(dockview 把组 DOM 搬到另一文档,同样归零,且不一定派发 scroll 事件)同理:location 变化、
+// 搬家落定后(同 EditorPanel 的 microtask)写回。
+// 标了 data-keep-scroll-bottom 的容器(正在跟随底部的输出面板 / 调试控制台)写回到底部:隐藏期间内容可能已增长。
 
 export interface PanelVisibilitySource {
   readonly isVisible: boolean;
   onDidVisibilityChange(cb: (event: { readonly isVisible: boolean }) => void): { dispose(): void };
+  onDidLocationChange?(cb: () => void): { dispose(): void };
 }
 
 interface ScrollPosition {
@@ -32,9 +36,7 @@ export function keepScrollWhileHidden(root: HTMLElement, api: PanelVisibilitySou
     positions.set(el, { top: el.scrollTop, left: el.scrollLeft });
   };
   root.addEventListener('scroll', onScroll, { capture: true, passive: true });
-  const sub = api.onDidVisibilityChange(({ isVisible }) => {
-    visible = isVisible;
-    if (!isVisible) return;
+  const restore = (): void => {
     for (const [el, pos] of positions) {
       if (!root.contains(el)) {
         positions.delete(el);
@@ -43,9 +45,23 @@ export function keepScrollWhileHidden(root: HTMLElement, api: PanelVisibilitySou
       if (el.scrollTop !== pos.top) el.scrollTop = pos.top;
       if (el.scrollLeft !== pos.left) el.scrollLeft = pos.left;
     }
+    // 跟随底部的容器(不论是否记过位置:内容此前可能不满一屏、没有滚动过)
+    for (const el of root.querySelectorAll('[data-keep-scroll-bottom]')) el.scrollTop = el.scrollHeight;
+  };
+  const sub = api.onDidVisibilityChange(({ isVisible }) => {
+    visible = isVisible;
+    if (isVisible) restore();
   });
+  let disposed = false;
+  const locationSub = api.onDidLocationChange?.(() =>
+    queueMicrotask(() => {
+      if (!disposed && visible && root.isConnected) restore();
+    }),
+  );
   return () => {
+    disposed = true;
     root.removeEventListener('scroll', onScroll, { capture: true });
     sub.dispose();
+    locationSub?.dispose();
   };
 }

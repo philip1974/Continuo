@@ -35,6 +35,7 @@ import { tWithFallback } from '@/i18n';
 import { DEBUG_COMMANDS, displayedDebugState, runDebugAction, type DebugCommandDef } from './debug-commands';
 import { useLocale, useT } from '@/i18n';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
+import { createUserScrollIntent } from '@/lib/user-scroll-intent';
 import { useCopyMcpConfig } from '@/shell/use-copy-mcp-config';
 import { coApp } from '@/plugins/co-app';
 import { basename, dirname, isAbsolutePath } from '@/lib/path-cross';
@@ -144,7 +145,7 @@ export function DebugPanel() {
             <ConsoleSection
               sessionId={session?.id ?? null}
               lines={session ? (session.console ?? EMPTY_CONSOLE) : endedConsole!.lines}
-              truncated={session ? session.consoleTruncated === true : false}
+              truncated={session ? session.consoleTruncated === true : endedConsole!.truncated === true}
               stopSeq={session?.stopped?.stopSeq}
             />
           ) : session ? (
@@ -308,16 +309,27 @@ function ConsoleSection({
   // 历史游标:consoleHistory.length = 不在历史里(正在输入新内容)。
   const historyIndexRef = useRef(consoleHistory.length);
   const logRef = useRef<HTMLDivElement>(null);
+  // 是否跟随底部。只按用户滚动改(见 user-scroll-intent):弹出到 popout 子窗 / 收回主窗时 scrollTop 归零的 scroll 事件不算。
+  // 跟随时标 data-keep-scroll-bottom,重新显示 / 搬家后由 keepScrollWhileHidden 写回到底部。
   const stickRef = useRef(true);
+  const [stick, setStickState] = useState(true);
+  const [intent] = useState(createUserScrollIntent);
+  const setStick = (next: boolean): void => {
+    stickRef.current = next;
+    setStickState(next);
+  };
   useEffect(() => {
     const el = logRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [lines]);
   const clearLabel = t('panels.debug.console.clear');
   const clearHotkey = detectPlatform() === 'mac' ? formatHotkey(CONSOLE_CLEAR_HOTKEY, 'mac') : undefined;
+  const inputRef = useRef<HTMLInputElement>(null);
   const clear = () => {
-    stickRef.current = true;
+    setStick(true);
     clearConsole(sessionId);
+    // VSCode repl.ts clearRepl 最后 replInput.focus():「清除」按钮随之禁用,焦点留在它上面会落到 body。结束的会话没有输入框 → 输出区。
+    (inputRef.current ?? logRef.current)?.focus({ preventScroll: true });
   };
   // VSCode navigateHistory:↑ = 上一条(已在最早一条则停在它),↓ = 下一条(过了最新一条则清空);读屏播报取出的内容。
   const navigateHistory = (previous: boolean): boolean => {
@@ -358,9 +370,17 @@ function ConsoleSection({
         aria-label={t('panels.debug.console.log_aria')}
         tabIndex={0}
         className="min-h-0 flex-1 rounded border border-line bg-panel-soft p-2 font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-focus-ring"
+        data-keep-scroll-bottom={stick ? '' : undefined}
+        onWheel={() => intent.input()}
+        onKeyDown={() => intent.input()}
+        onPointerDown={(e) => intent.pointerDown(e.currentTarget.ownerDocument)}
         onScroll={(e) => {
           const el = e.currentTarget;
-          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+          if (!intent.isUserScroll()) {
+            if (stickRef.current) el.scrollTop = el.scrollHeight;
+            return;
+          }
+          setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 8);
         }}
       >
         {truncated && <div className="text-fg-dim">{t('panels.debug.console.truncated')}</div>}
@@ -398,6 +418,7 @@ function ConsoleSection({
       </ScrollArea>
       {sessionId !== null && (
         <Input
+          ref={inputRef}
           size="sm"
           variant="mono"
           value={expression}
@@ -417,7 +438,7 @@ function ConsoleSection({
             setExpression('');
             rememberConsoleInput(text);
             historyIndexRef.current = consoleHistory.length;
-            stickRef.current = true;
+            setStick(true);
             void evaluate(sessionId, text);
           }}
         />
