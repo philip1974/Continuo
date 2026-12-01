@@ -7,6 +7,7 @@
 // 本模块静态引入 lezer 解析器:调用方(markdown-link-follow)动态加载。
 
 import { markdownLanguage } from '@codemirror/lang-markdown';
+import { TreeFragment } from '@lezer/common';
 import { createSlugBuilder } from './markdown-heading-slug';
 
 export interface MarkdownHeading {
@@ -33,6 +34,14 @@ const SKIP = new Set([
   'Image', // 图片渲染成原子节点,不含文字
   'HTMLTag', // 行内 HTML 同上
 ]);
+
+/** 标题节点 → 级别(ATXHeading1–6、SetextHeading1–2)。 */
+const HEADING_LEVEL = new Map<string, number>(
+  [1, 2, 3, 4, 5, 6].flatMap((n) => [[`ATXHeading${n}`, n] as const, [`SetextHeading${n}`, n] as const]),
+);
+
+/** 能包含标题的块(其余块里不会有标题,收集时不下钻:大文档少走全部行内节点)。 */
+const HEADING_CONTAINERS = new Set(['Document', 'Blockquote', 'BulletList', 'OrderedList', 'ListItem']);
 
 const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -75,9 +84,13 @@ export interface ParsedMarkdown {
   readonly lineStarts: readonly number[];
 }
 
-export function parseMarkdownSource(source: string): ParsedMarkdown {
+/**
+ * previous = 同一文档上次的解析结果(大纲编辑中重解析):按两份文本的公共前缀 / 后缀得出改动范围,复用旧树未改动的部分
+ * (lezer 增量解析,同 CodeMirror 编辑时的做法;结果与整篇重新解析一致),大文档每次只重读改动附近。
+ */
+export function parseMarkdownSource(source: string, previous?: ParsedMarkdown): ParsedMarkdown {
   const text = blankFrontmatter(source);
-  const tree = markdownLanguage.parser.parse(text);
+  const tree = markdownLanguage.parser.parse(text, previous ? reusableFragments(previous, text) : undefined);
   const lineStarts = [0];
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1);
   const lineAt = (pos: number): number => {
@@ -93,6 +106,37 @@ export function parseMarkdownSource(source: string): ParsedMarkdown {
   return { text, tree, lineAt, lineStarts };
 }
 
+/** 旧树里仍可复用的片段:新旧文本的差异视为一处替换(公共前缀之后、公共后缀之前)。 */
+function reusableFragments(previous: ParsedMarkdown, text: string): readonly TreeFragment[] {
+  const old = previous.text;
+  const max = Math.min(old.length, text.length);
+  let common = 0;
+  // 先按块比较(整段字符串比较比逐字符快得多),再逐字符
+  while (common + 4096 <= max && old.slice(common, common + 4096) === text.slice(common, common + 4096)) common += 4096;
+  while (common < max && old.charCodeAt(common) === text.charCodeAt(common)) common++;
+  let endOld = old.length;
+  let endNew = text.length;
+  while (
+    endOld - 4096 >= common &&
+    endNew - 4096 >= common &&
+    old.slice(endOld - 4096, endOld) === text.slice(endNew - 4096, endNew)
+  ) {
+    endOld -= 4096;
+    endNew -= 4096;
+  }
+  while (endOld > common && endNew > common && old.charCodeAt(endOld - 1) === text.charCodeAt(endNew - 1)) {
+    endOld--;
+    endNew--;
+  }
+  // 从改动所在顶层块的前一个块起重解析:前一个块在哪结束可能取决于后两行(段落后接 GFM 表格:下一行是否表格头要看再下一行的
+  // 分隔行),超出 lezer 自身留的一行余量;只按改动位置切片会把它原样复用,与整篇解析不一致
+  const block = previous.tree.topNode.childBefore(common);
+  const start = Math.min(common, (block?.prevSibling ?? block)?.from ?? 0);
+  return TreeFragment.applyChanges(TreeFragment.addTree(previous.tree), [
+    { fromA: start, toA: endOld, fromB: start, toB: endNew },
+  ]);
+}
+
 /** 已解析源码里的标题(同 markdownHeadings)。 */
 export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?: boolean }): MarkdownHeading[] {
   const { text, tree, lineAt } = parsed;
@@ -100,7 +144,8 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
   const out: MarkdownHeading[] = [];
   tree.iterate({
     enter: (node) => {
-      if (!/^(?:ATX|Setext)Heading[1-6]$/.test(node.name)) return true;
+      const level = HEADING_LEVEL.get(node.name);
+      if (level === undefined) return HEADING_CONTAINERS.has(node.name);
       // 标题范围内的文字:跳过标记节点;转义只留被转义的字符;实体解码;URL 只在自动链接里算文字
       let raw = '';
       let pos = node.from;
@@ -112,8 +157,7 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
         // 标题本身(按名称判:空标题 `##` 的标记与标题同范围,不能当成标题本身下钻,否则标记被算成文字)
         if (child.name === node.name && child.from === node.from && child.to === node.to) return true;
         const name = child.name;
-        const parent = child.node.parent?.name;
-        if (SKIP.has(name) || (name === 'URL' && parent !== 'Autolink')) {
+        if (SKIP.has(name) || (name === 'URL' && child.node.parent?.name !== 'Autolink')) {
           take(child.from);
           pos = Math.max(pos, child.to);
           return false;
@@ -135,7 +179,6 @@ export function headingsOf(parsed: ParsedMarkdown, opts?: { readonly keepEmpty?:
       take(node.to);
       // setext 多行:续行行首缩进不算文字
       const plain = raw.replace(/[ \t]*\r?\n[ \t]*/g, '\n').trim();
-      const level = Number(node.name[node.name.length - 1]);
       if (plain !== '') out.push({ line: lineAt(node.from), text: plain, slug: slugOf(plain), level });
       else if (opts?.keepEmpty) out.push({ line: lineAt(node.from), text: '', slug: '', level });
       return false;

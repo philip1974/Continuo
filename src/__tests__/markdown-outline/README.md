@@ -12,6 +12,12 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    - 某行所在的节 = 不晚于该行的最后一个标题(第一个标题之前 → 无);
    - 解析器按需加载(不进启动包),结果按文本缓存(大纲与选择器共用);1 万行 / 1000 个标题解析在几十毫秒内;
      大纲在编辑时防抖 150ms 重解析(期间沿用上次结果),换 tab 立即解析。
+   - **大文档:编辑后增量重解析**(同 CodeMirror 编辑时的 lezer 增量解析):记住上次解析的文本与语法树,新文本按公共前缀 / 后缀
+     得出改动范围,从改动所在顶层块的**前一个块**起重解析、其余复用旧树(前一个块的边界可能取决于后两行 —— 段落后接 GFM 表格,
+     超出 lezer 自身留的一行余量);收集标题时只下钻能包含标题的块(文档 / 引用 / 列表 / 列表项)。结果与整篇重新解析一致
+     (随机编辑序列差分测试)。实测 9.2 MB(约 3.4 万节)大纲展开时每次停顿后主线程长任务约 1.1 s → 约 100 ms(收起大纲时
+     编辑器自身约 70 ms);源码 / 编辑 / 预览三种模式共用这条路径(大纲按 tab 的 Markdown 文本解析)。VSCode 的大纲在语言服务
+     进程里算,不占界面线程,这里在界面线程上靠增量把单次耗时压到与编辑器自身同一量级。
 2. **命令**:`workbench.action.gotoSymbol`,三语标题「转到编辑器中的符号…」,默认键 `mod+shift+o`(mac ⇧⌘O,其它 Ctrl+Shift+O),
    经命令注册表接入快捷键页(可改键 / 解绑)、命令面板、菜单「转到 → 转到编辑器中的符号…」;执行 → 打开 Quick Open 并预填 `@`
    (命令面板开着则关掉);popout 子窗里按键 → 选择器画在该子窗,目标是该子窗的编辑器组。
@@ -72,7 +78,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 
 ## 规范
 
-- `markdown-symbols.spec.ts`:标题解析(第 1 条)
+- `markdown-symbols.spec.ts`:标题解析、大文档增量重解析与差分(第 1 条)
 - `goto-symbol-command.spec.ts`:命令、键位、菜单、popout 分发(第 2 条)
 - `goto-symbol-quick-open.spec.tsx`:`@` 模式(源码 / 编辑 / 预览;第 3 条)
 - `outline-handle.spec.ts`:Milkdown 视图句柄(当前节 / 定位 / 快照;第 3、4 条)

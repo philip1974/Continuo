@@ -1,5 +1,7 @@
 // BDD: markdown-outline 第 1 条 —— Markdown 标题符号解析(ATX / setext、嵌套、节范围、纯文本名称、忽略代码块与 frontmatter)。见同目录 README。
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { markdownLanguage } from '@codemirror/lang-markdown';
+import type { TreeFragment } from '@lezer/common';
 import { parseMarkdownSymbols } from '@/panels/Editor/markdown-symbols';
 import { markdownHeadings } from '@/panels/Editor/markdown-fragment';
 import { symbolOrdinalAtLine, type MarkdownSymbol } from '@/panels/Editor/markdown-outline-model';
@@ -98,5 +100,65 @@ describe('标题符号', () => {
     const ms = performance.now() - t0;
     expect(outline.flat).toHaveLength(1000);
     expect(ms).toBeLessThan(500);
+  });
+});
+
+describe('编辑后增量重解析(大文档每次停顿不整篇重解析)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** 解析器每次调用复用的旧树范围(字符数)。 */
+  function reusedChars(spy: { mock: { calls: unknown[][] } }): number[] {
+    return spy.mock.calls.map(([, fragments]) =>
+      ((fragments as readonly TreeFragment[] | undefined) ?? []).reduce((n, f) => n + (f.to - f.from), 0),
+    );
+  }
+
+  it('同一文档局部编辑后重解析:解析器复用上次的语法树,只重读改动附近(未改动部分不重解析)', () => {
+    const parts: string[] = [];
+    for (let i = 0; i < 2000; i++) parts.push(`## Section ${i}\n\nSome *text* [link](x) here.\n\n- item\n`);
+    const before = parts.join('\n');
+    const mid = before.indexOf('## Section 1000');
+    const after = before.slice(0, mid) + '# Inserted\n\n' + before.slice(mid);
+    parseMarkdownSymbols(before);
+    const spy = vi.spyOn(markdownLanguage.parser, 'parse');
+    const outline = parseMarkdownSymbols(after);
+    expect(spy).toHaveBeenCalledTimes(1);
+    // 只有改动附近的少量字符重解析(其余都复用旧树)
+    expect(reusedChars(spy)[0]).toBeGreaterThan(after.length - 2000);
+    expect(outline.flat).toHaveLength(2001);
+    expect(outline.flat[1000]!.name).toBe('# Inserted');
+  });
+
+  it('改动影响前面块的边界(段落后接的表格分隔行被改坏 → 段落与下面几行连成 setext 标题):与整篇解析一致', () => {
+    const filler = `${'filler words '.repeat(20)}\n\n`;
+    parseMarkdownSymbols(`${filler}para\nh1|h2\n|---|---|\n--\n`);
+    const after = `${filler}para\nh1|h2\n|---|--x\n--\n`;
+    expect(parseMarkdownSymbols(after).flat.map((s) => [s.line, s.text])).toEqual([[3, 'para h1|h2 |---|--x']]);
+  });
+
+  it('差分:随机编辑序列下,增量重解析的标题列表(行 / 级别 / 文字)与整篇重新解析一致', () => {
+    let seed = 20261201;
+    const rand = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed % n;
+    };
+    const snippets = [
+      '# H1\n', '## H2 *em*\n', '### `code` h\n', 'Setext\n', '======\n', '------\n', 'para text\n', '\n', '> # quoted\n',
+      '- ## in list\n', '- item\n', '  continued\n', '```\n', '# in fence\n', '    # indented code\n', '---\n', 'title: x\n',
+      '[ref]: http://x\n', '| a | b |\n', '|---|---|\n', '<div>\n', '</div>\n', '\r\n', '#', '=', '-', '`', '>', ' ', 'x',
+    ];
+    const pick = (): string => snippets[rand(snippets.length)]!;
+    const fresh = (s: string): [number, number, string][] =>
+      markdownHeadings(s, { keepEmpty: true }).map((h) => [h.line, h.level, h.text.replace(/\s+/g, ' ')]);
+    let doc = Array.from({ length: 200 }, pick).join('');
+    for (let step = 0; step < 400; step++) {
+      const at = rand(doc.length + 1);
+      const op = rand(3);
+      if (op === 0) doc = doc.slice(0, at) + pick() + doc.slice(at);
+      else if (op === 1) doc = doc.slice(0, at) + doc.slice(at + 1 + rand(20));
+      else doc = doc.slice(0, at) + pick() + doc.slice(at + 1 + rand(5));
+      const got = parseMarkdownSymbols(doc).flat.map((s): [number, number, string] => [s.line, s.level, s.text]);
+      expect(got, `step ${step}`).toEqual(fresh(doc));
+    }
   });
 });

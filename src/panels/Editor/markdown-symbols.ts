@@ -9,7 +9,7 @@
 // 本模块经 markdown-fragment 静态引入 lezer 解析器:调用方经 markdown-outline-model 的 markdownOutlineOf 动态加载,不进启动包。
 // BDD: src/__tests__/markdown-outline/
 
-import { markdownHeadings } from './markdown-fragment';
+import { headingsOf, parseMarkdownSource, type ParsedMarkdown } from './markdown-fragment';
 import { EMPTY_OUTLINE, type MarkdownOutline } from './markdown-outline-model';
 
 interface MutableSymbol {
@@ -36,15 +36,20 @@ function lineCount(text: string): number {
   return n;
 }
 
+/** 上次解析的源码(下次增量重解析的基础:大纲在编辑中每次停顿都要重解析,大文档整篇重解析会冻结界面近 1 秒)。 */
+let lastParsed: ParsedMarkdown | undefined;
+
 /** 源码文本 → 标题符号(树 + 文档顺序)。 */
 export function parseMarkdownSymbols(source: string): MarkdownOutline {
   if (!source.includes('#') && !source.includes('=') && !source.includes('-')) return EMPTY_OUTLINE;
-  const flat: MutableSymbol[] = markdownHeadings(source, { keepEmpty: true }).map((h, ordinal) => {
+  lastParsed = parseMarkdownSource(source, lastParsed);
+  const flat: MutableSymbol[] = headingsOf(lastParsed, { keepEmpty: true }).map((h, ordinal) => {
     const text = h.text.replace(/\s+/g, ' ');
     return { name: `${'#'.repeat(h.level)} ${text}`, text, level: h.level, line: h.line, endLine: 0, ordinal, children: [] };
   });
   if (flat.length === 0) return EMPTY_OUTLINE;
-  const lastLine = lineCount(source);
+  // 没有 \r 时行数就是解析时已算好的行首数(不再逐字符数一遍)
+  const lastLine = source.includes('\r') ? lineCount(source) : lastParsed.lineStarts.length;
   const roots: MutableSymbol[] = [];
   const stack: MutableSymbol[] = [];
   for (const sym of flat) {
