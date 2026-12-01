@@ -91,27 +91,30 @@ function useTitle(api: DockviewPanelApi): string {
   return title;
 }
 
-// topic-22 follow-up: iTerm2 风 maximize 指示。订阅全局 onDidMaximizedGroupChange,
-// 仅当事件中的 group 与本 tab 所属 group 相同时同步本地状态(其它 group max/exit
-// 不影响)。初值用 api.group.api.isMaximized() 同步取。
+// topic-22 follow-up: iTerm2 风 maximize 指示:本 tab 当前所在的组是否最大化(VSCode:最大化状态只属于实际最大化的组)。
+// 任一组最大化变化、或面板挪到别的组时都按**当前**所在组重新读 isMaximized()。面板挪组(弹出到子窗 / 拖到别组)时
+// dockview 复用本组件不重挂载,且先挪面板、再对旧组派发「退出最大化」—— 只比对事件组会把该事件丢掉,子窗 tab 一直留着
+// 退出缩放按钮。BDD: src/__tests__/22-pane-zoom-toggle/
 function useIsThisGroupMaximized(
   api: DockviewPanelApi,
   containerApi: DockviewApi,
 ): boolean {
-  const [maxed, setMaxed] = useState<boolean>(() => {
+  const read = useCallback((): boolean => {
     try {
       return api.group.api.isMaximized();
     } catch {
       return false;
     }
-  });
+  }, [api]);
+  const [maxed, setMaxed] = useState<boolean>(read);
   useEffect(() => {
-    const d = containerApi.onDidMaximizedGroupChange((evt) => {
-      if (evt.group !== api.group) return;
-      setMaxed(evt.isMaximized);
-    });
-    return () => d.dispose();
-  }, [api, containerApi]);
+    const sync = () => setMaxed(read());
+    sync();
+    const subs = [containerApi.onDidMaximizedGroupChange(sync), api.onDidGroupChange(sync)];
+    return () => {
+      for (const d of subs) d.dispose();
+    };
+  }, [api, containerApi, read]);
   return maxed;
 }
 

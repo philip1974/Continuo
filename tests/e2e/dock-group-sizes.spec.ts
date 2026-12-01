@@ -5,6 +5,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { openTreeItem } from './helpers/explorer';
+import { DOCK_POPOUT } from './helpers/editor';
 
 const MAXIMIZE = /^(最大化组|Maximize Group|그룹 최대화)$/;
 const UNMAXIMIZE = /^(取消最大化组|Unmaximize Group|그룹 최대화 해제)$/;
@@ -85,6 +86,26 @@ test('tab 右键「最大化组」→ 只剩该组;再右键「取消最大化�
   await window.getByRole('menuitem', { name: UNMAXIMIZE }).click();
   await expect.poll(async () => (await widths(window)).terminal).toBeGreaterThan(100);
   await expect(window.getByTestId('tab-maximize-indicator')).toHaveCount(0);
+});
+
+// 第 126 轮:从最大化的组弹出面板到子窗 → 主窗退出最大化,子窗 tab 也不再留着「退出缩放」按钮(tab 组件随面板挪组复用,
+// 此前只认事件组 === 当前组,旧组的退出事件被丢弃)。VSCode:最大化状态只属于实际最大化的组。
+test('最大化组后把它弹出到子窗 → 主窗与子窗的 tab 都不再显示退出缩放按钮', async ({ electronApp, window }) => {
+  await ready(window);
+  await editorTab(window).click({ button: 'right' });
+  await window.getByRole('menuitem', { name: MAXIMIZE }).click();
+  await expect(window.getByTestId('tab-maximize-indicator')).toBeVisible();
+
+  await editorTab(window)
+    .locator('xpath=ancestor::*[contains(@class,"dv-groupview")]')
+    .getByRole('button', { name: DOCK_POPOUT })
+    .click();
+  await expect.poll(() => electronApp.windows().length).toBeGreaterThan(1);
+  const child = electronApp.windows().find((w) => w !== window)!;
+  await expect(child.locator('[data-testid=popout-host]')).toBeVisible({ timeout: 10_000 });
+  await expect(editorTab(child)).toBeVisible({ timeout: 10_000 });
+  await expect(window.getByTestId('tab-maximize-indicator')).toHaveCount(0);
+  await expect(child.getByTestId('tab-maximize-indicator')).toHaveCount(0);
 });
 
 test('双击编辑器文件 tab(常驻)→ 展开该编辑器组;再双击 → 等分', async ({ window }) => {

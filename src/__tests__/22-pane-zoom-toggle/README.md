@@ -52,6 +52,12 @@ group 区**。再次触发或切 tab 时复原。PTY / scrollback / 各类 id �
 - isMaximized=**true** 时**不**调 focus(避免进 zoom 时二次 focus,P2-1 v2)
 - dispose 后 focus 返回 false、openSearch no-op,均不 throw(P1-2 v2 stale-safe)
 
+### Tab 退出缩放指示(`tab-maximize-indicator.spec.tsx`)
+
+- tab 上的「退出缩放」按钮 / Escape 退出缩放只在**本 tab 当前所在的组**处于最大化时生效(VSCode:最大化状态只属于实际最大化的组)
+- 任一组最大化变化、或面板挪到别的组(弹出到子窗 / 拖到别组;dockview 复用 tab 组件不重挂载)时按当前所在组重新求值:
+  从最大化的组弹出面板后,主窗退出最大化,子窗 tab 也不再显示该按钮(e2e:`tests/e2e/dock-group-sizes.spec.ts`)
+
 ### Layout 序列化(T7b,P1-2 v1 修正方向)
 
 `sanitizePersistedDockLayout(snapshotWithTerminal)` — read-time sanitizer
