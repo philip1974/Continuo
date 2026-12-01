@@ -5,10 +5,14 @@
 //(点击 / 方向键 / 输入 / 删除 / 撤销 / 拖放 / Esc)作废扫描 —— VSCode 这两条命令是同步的,扫完前用户什么都做不了,结果不会落在用户
 // 之后的操作上;非用户事务(外部追加、后台解析、光标跟随)只看文档变化:改动在已扫过的部分之后(日志追加)→ 接着扫,否则按命令
 // 重扫 / 作废。语义照抄 @codemirror/search(src/selection-match.ts 的 findNextOccurrence /
-// selectNextOccurrence、src/search.ts 的 selectSelectionMatches)。BDD: src/__tests__/editor-text-commands/
+// selectNextOccurrence、src/search.ts 的 selectSelectionMatches),区分大小写 / 整词按 VSCode(multicursor.ts
+// MultiCursorSession.create / getSelectionSearchOptions,selectedTextMatchMode 默认 findOptions):从空光标开始(⌘D 选中光标处
+// 单词起的这一串 ⌘D,以及空光标 ⇧⌘L)整词 + 区分大小写;从已有选区开始按查找控件的「区分大小写 / 全字匹配」(默认都关)。
+// BDD: src/__tests__/editor-text-commands/
 
 import { EditorView, type Command, type ViewUpdate } from '@codemirror/view';
 import {
+  CharCategory,
   EditorSelection,
   StateEffect,
   type ChangeSet,
@@ -17,7 +21,7 @@ import {
   type SelectionRange,
   type Text,
 } from '@codemirror/state';
-import { SearchCursor, selectNextOccurrence } from '@codemirror/search';
+import { getSearchQuery, SearchCursor, selectNextOccurrence } from '@codemirror/search';
 
 /** 每个时间片(与 ⌘F 计数的 SCAN_SLICE_MS 一致)。 */
 const SLICE_MS = 8;
@@ -38,6 +42,59 @@ interface Match {
   readonly to: number;
 }
 
+/** 匹配选项(VSCode MultiCursorSession 的 matchCase / wholeWord)。 */
+interface MatchOptions {
+  readonly matchCase: boolean;
+  readonly wholeWord: boolean;
+}
+
+/** 从空光标开始的那串 ⌘D(VSCode isDisconnectedFromFindController):整词 + 区分大小写。 */
+const WORD_SESSION: MatchOptions = { matchCase: true, wholeWord: true };
+
+/**
+ * ⌘D 从空光标选中单词后留下的会话(VSCode MultiCursorSession,选区被别的操作改动 / 文档变化即结束):记下当时的文档与选区对象,
+ * 之后的 ⌘D / ⇧⌘L 仍是同一个文档与选区对象(没有任何事务设过选区、改过文档)→ 仍按整词 + 区分大小写。按对象判断:
+ * 用户重新选中同一段文字也算改了选区(VSCode 同)。
+ */
+const wordSessions = new WeakMap<EditorView, { doc: Text; selection: EditorSelection }>();
+
+function inWordSession(view: EditorView): boolean {
+  const s = wordSessions.get(view);
+  return s !== undefined && s.doc === view.state.doc && s.selection === view.state.selection;
+}
+
+function recordWordSession(view: EditorView): void {
+  wordSessions.set(view, { doc: view.state.doc, selection: view.state.selection });
+}
+
+/** 从已有选区开始:会话中 → 整词 + 区分大小写;否则按查找控件的选项(VSCode getSelectionSearchOptions,findOptions)。 */
+function selectionMatchOptions(view: EditorView): MatchOptions {
+  if (inWordSession(view)) return WORD_SESSION;
+  const q = getSearchQuery(view.state);
+  return { matchCase: q.caseSensitive, wholeWord: q.wholeWord };
+}
+
+const lowerCase = (s: string): string => s.toLowerCase();
+
+/** pos 前 / 后一个字符(按码点)。 */
+const charBefore = (state: EditorState, pos: number): string => Array.from(state.sliceDoc(Math.max(0, pos - 2), pos)).pop() ?? '';
+const charAfter = (state: EditorState, pos: number): string => Array.from(state.sliceDoc(pos, pos + 2))[0] ?? '';
+
+/**
+ * [from, to) 两端都在单词边界上(同 @codemirror/search 的 stringWordTest:端点外侧或内侧的字符不是单词字符)。自己按文档取两侧字符:
+ * stringWordTest 只看 SearchCursor 缓冲区,匹配正好在搜索范围起点时把前一个字符当成不存在 —— 分块扫描的块起点会误判。
+ */
+function wordBoundaryTest(state: EditorState): (from: number, to: number) => boolean {
+  const cat = state.charCategorizer(state.selection.main.head);
+  const word = (ch: string) => ch !== '' && cat(ch) === CharCategory.Word;
+  return (from, to) =>
+    (!word(charBefore(state, from)) || !word(charAfter(state, from))) &&
+    (!word(charAfter(state, to)) || !word(charBefore(state, to)));
+}
+
+/** 按 matchCase 比较的文本(VSCode modelRangesContainSameText)。 */
+const comparable = (text: string, o: MatchOptions): string => (o.matchCase ? text : text.toLowerCase());
+
 /** changes 里最靠前的改动起点(旧文档坐标);没有改动 → Infinity。 */
 function firstChangedPos(changes: ChangeSet): number {
   let min = Number.POSITIVE_INFINITY;
@@ -48,8 +105,8 @@ function firstChangedPos(changes: ChangeSet): number {
 }
 
 /**
- * [from, to] 内文本 text 的匹配,按位置升序、不重叠 —— 与 `new SearchCursor(doc, text, from, to)` 逐个 next() 的序列相同,但按块推进,
- * 可在块之间停下。
+ * [from, to] 内文本 text 的匹配,按位置升序、不重叠 —— 与 `new SearchCursor(doc, text, from, to, normalize, test)` 逐个 next()
+ * 的序列相同(大小写 / 整词按 options),但按块推进,可在块之间停下。整词判断看匹配两侧的文档字符(在块外也看得到)。
  */
 class SlicedMatches {
   private pos: number;
@@ -59,6 +116,7 @@ class SlicedMatches {
   constructor(
     private state: EditorState,
     private readonly text: string,
+    private readonly options: MatchOptions,
     from: number,
     private to: number,
     private readonly chunk: number,
@@ -100,7 +158,15 @@ class SlicedMatches {
     const end = Math.min(this.to, start + this.chunk);
     const last = end >= this.to;
     const cursorTo = last ? this.to : Math.min(this.to, end + this.text.length * 2);
-    const cursor = new SearchCursor(this.state.doc, this.text, start, cursorTo);
+    const { matchCase, wholeWord } = this.options;
+    const cursor = new SearchCursor(
+      this.state.doc,
+      this.text,
+      start,
+      cursorTo,
+      matchCase ? undefined : lowerCase,
+      wholeWord ? wordBoundaryTest(this.state) : undefined,
+    );
     for (cursor.next(); !cursor.done; cursor.next()) {
       const { from, to } = cursor.value;
       if (!last && from >= end) break;
@@ -228,26 +294,18 @@ function runSliced<T>(
 }
 
 /**
- * 最后一个选区之后的下一个匹配,到尾绕回开头(不越过最后一个选区的起点);绕回后跳过已选中的;选区恰是一个完整单词时只认整词匹配。
- * 同 @codemirror/search findNextOccurrence。文档变化:改动全在最后一个选区之后 → 两段各自迁移(到尾那段延伸到新末尾,绕回后
- * 仍先扫它新增的部分 —— 新内容里的匹配排在绕回之前);改动在选区或其之前 → 作废(选区是这条命令的输入)。
+ * 最后一个选区之后的下一个匹配,到尾绕回开头(不越过最后一个选区的起点);绕回后跳过已选中的。同 @codemirror/search
+ * findNextOccurrence,大小写 / 整词按 options(CodeMirror 原命令:区分大小写,选区恰是一个完整单词时只认整词)。文档变化:改动全在
+ * 最后一个选区之后 → 两段各自迁移(到尾那段延伸到新末尾,绕回后仍先扫它新增的部分 —— 新内容里的匹配排在绕回之前);改动在选区
+ * 或其之前 → 作废(选区是这条命令的输入)。
  */
-function nextOccurrenceScan(state0: EditorState, text: string, chunk: number): Scan<Match | null> {
+function nextOccurrenceScan(state0: EditorState, text: string, options: MatchOptions, chunk: number): Scan<Match | null> {
   let state = state0;
-  const { main, ranges } = state.selection;
+  const { ranges } = state.selection;
   const lastRange = ranges[ranges.length - 1]!;
-  const word = state.wordAt(main.head);
-  const fullWord = word !== null && word.from === main.from && word.to === main.to;
-  const forward = new SlicedMatches(state, text, lastRange.to, state.doc.length, chunk);
+  const forward = new SlicedMatches(state, text, options, lastRange.to, state.doc.length, chunk);
   let wrapped: SlicedMatches | null = null;
-  const accept = (m: Match, cycled: boolean): boolean => {
-    if (cycled && ranges.some((r) => r.from === m.from)) return false;
-    if (fullWord) {
-      const w = state.wordAt(m.from);
-      if (!w || w.from !== m.from || w.to !== m.to) return false;
-    }
-    return true;
-  };
+  const accept = (m: Match, cycled: boolean): boolean => !(cycled && ranges.some((r) => r.from === m.from));
   return {
     step(deadline, now) {
       for (;;) {
@@ -257,7 +315,7 @@ function nextOccurrenceScan(state0: EditorState, text: string, chunk: number): S
           if (accept(f, false)) return f;
           continue;
         }
-        wrapped ??= new SlicedMatches(state, text, 0, Math.max(0, lastRange.from - 1), chunk);
+        wrapped ??= new SlicedMatches(state, text, options, 0, Math.max(0, lastRange.from - 1), chunk);
         const m = wrapped.next(deadline, now);
         if (m === undefined) return undefined;
         if (m === null) return null;
@@ -274,17 +332,27 @@ function nextOccurrenceScan(state0: EditorState, text: string, chunk: number): S
   };
 }
 
-/** ⌘D:选区为空 → 选中光标处单词(不搜索);否则把下一个匹配加为选区并滚到那里。同 @codemirror/search selectNextOccurrence。 */
+/**
+ * ⌘D:选区为空 → 选中光标处单词(不搜索;单个空光标时开始整词 + 区分大小写的会话);否则把下一个匹配加为选区并滚到那里。
+ * 同 @codemirror/search selectNextOccurrence,大小写 / 整词见文件头。
+ */
 export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceScanOptions = {}): boolean {
   const { state } = view;
   const { ranges } = state.selection;
-  if (ranges.some((r) => r.from === r.to)) return selectNextOccurrence(view);
+  if (ranges.some((r) => r.from === r.to)) {
+    const done = selectNextOccurrence(view);
+    if (done && ranges.length === 1) recordWordSession(view);
+    return done;
+  }
+  const options = selectionMatchOptions(view);
+  const session = options === WORD_SESSION;
   const text = state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
-  if (ranges.some((r) => state.sliceDoc(r.from, r.to) !== text)) return false;
+  const key = comparable(text, options);
+  if (ranges.some((r) => comparable(state.sliceDoc(r.from, r.to), options) !== key)) return false;
   return runSliced(
     view,
     'next',
-    nextOccurrenceScan(state, text, opts.chunk ?? CHUNK),
+    nextOccurrenceScan(state, text, options, opts.chunk ?? CHUNK),
     (m, selection) => {
       if (!m) return false;
       // 扫描期间用户改了选区 → 不再往(已不存在的)旧选区上加
@@ -295,6 +363,7 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
           effects: EditorView.scrollIntoView(m.to),
         }),
       );
+      if (session) recordWordSession(view);
       return true;
     },
     opts,
@@ -310,8 +379,10 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
 function selectAllMatches(view: EditorView, from: number, to: number, word: boolean, opts: OccurrenceScanOptions): boolean {
   const chunk = opts.chunk ?? CHUNK;
   const text = view.state.sliceDoc(from, to);
+  // 空光标取的单词 → 整词 + 区分大小写;已有选区 → 会话 / 查找控件选项(见文件头)
+  const options = word ? WORD_SESSION : selectionMatchOptions(view);
   let target = { from, to };
-  let matches = new SlicedMatches(view.state, text, 0, view.state.doc.length, chunk);
+  let matches = new SlicedMatches(view.state, text, options, 0, view.state.doc.length, chunk);
   let found: SelectionRange[] = [];
   let main = 0;
   const scan: Scan<SelectionRange[] | null> = {
@@ -328,7 +399,7 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
     remap(changes, state) {
       target = { from: changes.mapPos(target.from, 1), to: changes.mapPos(target.to, -1) };
       if (!matches.remap(changes, state)) {
-        matches = new SlicedMatches(state, text, 0, state.doc.length, chunk);
+        matches = new SlicedMatches(state, text, options, 0, state.doc.length, chunk);
         found = [];
         main = 0;
       }
@@ -346,6 +417,8 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
         if (word && target.to > target.from) view.dispatch({ selection: EditorSelection.single(target.from, target.to) });
         return false;
       }
+      // 全字匹配开着、选区本身不在单词边界上且别处也没有 → 不改选区(VSCode 同:没有匹配不动)
+      if (ranges.length === 0) return false;
       view.dispatch(view.state.update({ selection: EditorSelection.create(ranges, main), userEvent: 'select.search.matches' }));
       return true;
     },
@@ -362,8 +435,9 @@ export function selectSelectionMatchesSliced(view: EditorView, opts: OccurrenceS
 }
 
 /**
- * 选择所有匹配:空选区取光标处单词(VSCode 同;CodeMirror 的 selectSelectionMatches 要求已有选区)。结果同「selectNextOccurrence
- * 选词 + selectSelectionMatches」,但不先派发选词事务:直接用单词范围开始扫描(大文档里扫描转入后台时,选区已是这个词)。
+ * 选择所有匹配:空选区取光标处单词(VSCode 同;CodeMirror 的 selectSelectionMatches 要求已有选区),整词 + 区分大小写匹配
+ *(VSCode 空光标会话;CodeMirror「选词 + selectSelectionMatches」不限整词)。不先派发选词事务:直接用单词范围开始扫描(大文档里
+ * 扫描转入后台时,选区已是这个词)。
  */
 export function selectHighlightsSliced(view: EditorView, opts: OccurrenceScanOptions = {}): boolean {
   const { selection } = view.state;

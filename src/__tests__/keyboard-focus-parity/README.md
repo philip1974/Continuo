@@ -9,7 +9,7 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 
 | 文件 | 职责 |
 |---|---|
-| `src/panels/Editor/CodeEditor.tsx` | `keymap.of([indentWithTab])`:Tab / ⇧Tab 缩进;Esc 后 Tab 交给浏览器移出焦点(CodeMirror 内建 tab focus mode) |
+| `src/panels/Editor/CodeEditor.tsx` | Tab / ⇧Tab 键表(`indentLines` / `outdentLines`,VSCode ShiftCommand,见 `editor-indentation`):Tab / ⇧Tab 缩进;Esc 后 Tab 交给浏览器移出焦点(CodeMirror 内建 tab focus mode) |
 | `src/shell/dock/HeaderActions.tsx` | 弹出到独立窗口成功 → `focusDockPanelSoon` 把焦点交给子窗里的面板内容 |
 | `src/shell/dock/group-mru.ts` | 被移除组的活动面板仍在(随组挪进 popout / 别的组)→ 只激活该面板,不回落到同窗别的面板 |
 | `src/design/TabNav.tsx` | 关闭按钮 pointerdown / mousedown 不抢焦点 |
@@ -30,7 +30,7 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 
 ### 1. 代码编辑器 Tab(`code-editor-tab.spec.tsx`)
 
-- Tab 缩进当前行 / 选区(indentMore),⇧Tab 反缩进(indentLess),焦点留在编辑器
+- Tab 缩进当前行 / 选区,⇧Tab 反缩进(`indentLines` / `outdentLines`),焦点留在编辑器
 - 按 Esc 后紧接着 Tab:编辑器不处理(浏览器默认把焦点移到下一个控件);⌃M(mac ⇧⌥M)切换常驻 Tab 移动焦点模式
 - Markdown「编辑」模式(Milkdown / Crepe)保持 Crepe 默认:列表项 Tab 缩进 / ⇧Tab 反缩进,代码块内 Tab 缩进,
   普通段落 Tab 不处理(焦点移出)—— 与 VSCode 的纯文本 Markdown 编辑器不同,属富文本编辑器惯例

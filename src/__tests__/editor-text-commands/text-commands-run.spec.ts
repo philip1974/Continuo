@@ -6,6 +6,7 @@ import { cleanup, renderHook } from '@testing-library/react';
 import { EditorView, keymap } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { foldedRanges, forceParsing } from '@codemirror/language';
+import { simplifySelection } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -95,15 +96,75 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(sel(v)).toEqual([[0, 0]]);
   });
 
-  it('在下方 / 上方插入行(保持缩进,光标落在新行)', async () => {
+  it('在下方 / 上方插入行(光标落在新行;上方 = 在上一行行尾回车,缩进按上一行算)', async () => {
     const v = mount('/w/a.js', 'x\n  yy', 'editor', 5); // 光标在 yy 中间
     await run('editor.action.insertLineBefore');
-    expect(text(v)).toBe('x\n  \n  yy');
-    expect(sel(v)).toEqual([[4, 4]]);
+    expect(text(v)).toBe('x\n\n  yy');
+    expect(sel(v)).toEqual([[2, 2]]);
     v.dispatch({ selection: EditorSelection.cursor(0) });
     await run('editor.action.insertLineAfter');
-    expect(text(v)).toBe('x\n\n  \n  yy');
+    expect(text(v)).toBe('x\n\n\n  yy');
     expect(sel(v)).toEqual([[2, 2]]);
+  });
+
+  it('在上方插入行(VSCode lineInsertBefore):`}` 行上方缩进到块内;第 1 行上方插无缩进空行', async () => {
+    // 测试视图的缩进单位是 CodeMirror 默认 2 空格
+    const v = mount('/w/a.js', 'function f() {\n  foo();\n}', 'editor', 24); // 光标在 `}` 行
+    await run('editor.action.insertLineBefore');
+    expect(text(v)).toBe('function f() {\n  foo();\n  \n}');
+    expect(sel(v)).toEqual([[26, 26]]);
+    const w = mount('/w/b.js', '    a\nb', 'editor', 5); // 第 1 行行尾
+    await run('editor.action.insertLineBefore');
+    expect(text(w)).toBe('\n    a\nb');
+    expect(sel(w)).toEqual([[0, 0]]);
+  });
+
+  it('切换块注释:空光标加注释后光标在两个空格之间(VSCode blockCommentCommand);有选区照旧包住选区', async () => {
+    const v = mount('/w/a.js', 'foo bar', 'editor', 1);
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('f/*  */oo bar');
+    expect(sel(v)).toEqual([[4, 4]]);
+    await run('editor.action.blockComment'); // 再按一次去掉
+    expect(text(v)).toBe('foo bar');
+    expect(sel(v)).toEqual([[1, 1]]);
+    v.dispatch({ selection: EditorSelection.single(4, 7) });
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('foo /* bar */');
+  });
+
+  it('光标撤销(⌘U)只还原光标、不撤文字;改过文字后不做事(VSCode cursorUndo)', async () => {
+    const v = mount('/w/a.js', 'one\ntwo\nthree', 'editor', 0);
+    v.dispatch({ selection: EditorSelection.cursor(7), userEvent: 'select' }); // two 行末
+    v.dispatch({ changes: { from: 7, insert: 'XY' }, selection: EditorSelection.cursor(9), userEvent: 'input.type' });
+    await run('cursorUndo');
+    expect(text(v)).toBe('one\ntwoXY\nthree');
+    expect(sel(v)).toEqual([[9, 9]]);
+    v.dispatch({ selection: EditorSelection.cursor(2), userEvent: 'select' });
+    v.dispatch({ selection: EditorSelection.single(10, 12), userEvent: 'select' });
+    await run('cursorUndo');
+    expect(sel(v)).toEqual([[2, 2]]);
+    await run('cursorUndo');
+    expect(sel(v)).toEqual([[9, 9]]);
+    await run('cursorUndo'); // 栈到底(再往前是文字修改)
+    expect(sel(v)).toEqual([[9, 9]]);
+    expect(text(v)).toBe('one\ntwoXY\nthree');
+    await run('cursorRedo');
+    expect(sel(v)).toEqual([[2, 2]]);
+    await run('cursorRedo');
+    expect(sel(v)).toEqual([[10, 12]]);
+  });
+
+  it('在上方 / 下方添加光标:主光标仍是原光标(Esc 回到它)', async () => {
+    // jsdom 无布局:新光标落在哪一列不可测(e2e 测),只看个数与主光标
+    const v = mount('/w/a.js', 'aaa\nbbb\nccc', 'editor', 5); // b 行第 1 列
+    await run('editor.action.insertCursorBelow');
+    expect(sel(v)).toHaveLength(2);
+    expect(v.state.selection.main.head).toBe(5);
+    await run('editor.action.insertCursorAbove');
+    expect(sel(v)).toHaveLength(3);
+    expect(v.state.selection.main.head).toBe(5);
+    simplifySelection(v);
+    expect(sel(v)).toEqual([[5, 5]]);
   });
 
   it('缩进 / 减少缩进', async () => {

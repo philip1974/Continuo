@@ -1,0 +1,100 @@
+// 缩进 / 减少缩进(⌘] / ⌘[,Tab / ⇧Tab):VSCode ShiftCommand(useTabStops 默认开)。CodeMirror 的 indentMore / indentLess 每行
+// 固定加 / 减一级:不对齐 tab stop(3 空格 ⌘] → 7、6 空格 ⌘[ → 2)、多行选区里的空行也加缩进。
+// Ported from microsoft/vscode src/vs/editor/common/commands/shiftCommand.ts(ShiftCommand.shiftIndent / unshiftIndent /
+// getEditOperations / computeCursorState)与 src/vs/editor/common/core/cursorColumns.ts(next / prev tab stop),MIT License,
+// © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+// 与 VSCode 的差异:错位行(内容起点不在 tab stop 上)按 getEnterAction 判断「多出的空格是否属于上一行回车规则追加的前缀」——
+// 这里只认块注释续行(以 `*` 开头、语言块注释为 `/*`):VSCode 内置语言的 onEnterRules 在 `/**` / ` * ` 后都追加一个空格,
+// 照此把一个空格当内容;其余错位行对齐到 tab stop(VSCode 无回车规则时同)。
+// BDD: src/__tests__/editor-indentation/、src/__tests__/editor-text-commands/
+
+import { EditorSelection, countColumn, type ChangeSpec, type EditorState, type Line } from '@codemirror/state';
+import { getIndentUnit, indentUnit } from '@codemirror/language';
+import type { Command } from '@codemirror/view';
+
+/** 下一个 tab stop(0 起的可见列;VSCode CursorColumns.nextRenderTabStop / nextIndentTabStop)。 */
+const nextTabStop = (col: number, size: number): number => col + size - (col % size);
+/** 上一个 tab stop(VSCode CursorColumns.prevRenderTabStop / prevIndentTabStop)。 */
+const prevTabStop = (col: number, size: number): number => Math.max(0, col - 1 - ((col - 1) % size));
+
+interface ShiftOptions {
+  readonly tabSize: number;
+  readonly indentSize: number;
+  readonly insertSpaces: boolean;
+}
+
+/** 内容起点可见列为 contentCol 的行缩进一级 / 减一级后的缩进文本(VSCode ShiftCommand.shiftIndent / unshiftIndent)。 */
+function shiftedIndent(contentCol: number, opts: ShiftOptions, unshift: boolean): string {
+  if (opts.insertSpaces) {
+    const stop = unshift ? prevTabStop(contentCol, opts.indentSize) : nextTabStop(contentCol, opts.indentSize);
+    return ' '.repeat(stop);
+  }
+  const stop = unshift ? prevTabStop(contentCol, opts.tabSize) : nextTabStop(contentCol, opts.tabSize);
+  return '\t'.repeat(stop / opts.tabSize);
+}
+
+/** 错位行里属于内容的前导空格数(见文件头「与 VSCode 的差异」)。 */
+function contentSpaces(state: EditorState, line: Line, indentEnd: number, contentCol: number, indentSize: number): number {
+  if (line.number === 1 || contentCol % indentSize === 0) return 0;
+  if (line.text.charCodeAt(indentEnd) !== 42 /* * */ || line.text.charCodeAt(indentEnd - 1) !== 32 /* 空格 */) return 0;
+  const tokens = state.languageDataAt<{ block?: { open: string } }>('commentTokens', line.from)[0];
+  return tokens?.block?.open === '/*' ? 1 : 0;
+}
+
+function shiftLines(state: EditorState, unshift: boolean) {
+  const unit = state.facet(indentUnit);
+  const opts: ShiftOptions = { tabSize: state.tabSize, indentSize: getIndentUnit(state), insertSpaces: !unit.includes('\t') };
+  let atLine = -1;
+  return state.changeByRange((range) => {
+    const { doc } = state;
+    const startLine = doc.lineAt(range.from);
+    let endLine = doc.lineAt(range.to);
+    // 选区止于下一行行首 → 不含那一行(VSCode endColumn === 1)
+    if (endLine.number !== startLine.number && range.to === endLine.from) endLine = doc.line(endLine.number - 1);
+    const indentEmptyLines = startLine.number === endLine.number;
+    const changes: ChangeSpec[] = [];
+    // 空光标落在只含空白的行:光标放到新缩进末尾(VSCode _useLastEditRangeForCursorEndPosition)
+    let cursorAtEditEnd = range.empty && /^\s*$/.test(startLine.text);
+    let lastEditEnd = -1;
+    let startStaysPut = false;
+    for (let n = startLine.number; n <= endLine.number; n++) {
+      if (n <= atLine) continue;
+      atLine = n;
+      const line = doc.line(n);
+      const text = line.text;
+      let indentEnd = /^\s*/.exec(text)![0].length;
+      if (unshift && indentEnd === 0) continue;
+      if (!indentEmptyLines && !unshift && text.length === 0) continue;
+      const contentCol = countColumn(text.slice(0, indentEnd), state.tabSize);
+      indentEnd -= contentSpaces(state, line, indentEnd, contentCol, opts.indentSize);
+      if (unshift && indentEnd === 0) continue;
+      const desired = shiftedIndent(countColumn(text.slice(0, indentEnd), state.tabSize), opts, unshift);
+      changes.push({ from: line.from, to: line.from + indentEnd, insert: desired });
+      lastEditEnd = line.from + indentEnd;
+      if (n === startLine.number && !range.empty) startStaysPut = range.from - line.from <= indentEnd;
+    }
+    if (lastEditEnd < 0) cursorAtEditEnd = false;
+    const changeSet = state.changes(changes);
+    if (cursorAtEditEnd) return { changes, range: EditorSelection.cursor(changeSet.mapPos(lastEditEnd, 1)) };
+    if (range.empty) return { changes, range: EditorSelection.cursor(changeSet.mapPos(range.head, 1)) };
+    // 非空选区两端随编辑扩展(VSCode AlwaysGrowsWhenTypingAtEdges);起点原在缩进里 → 起点列保持不动(_selectionStartColumnStaysPut)
+    let from = changeSet.mapPos(range.from, -1);
+    const to = changeSet.mapPos(range.to, 1);
+    if (startStaysPut) from = Math.min(from, changeSet.mapPos(startLine.from, -1) + (range.from - startLine.from));
+    return { changes, range: range.anchor <= range.head ? EditorSelection.range(from, to) : EditorSelection.range(to, from) };
+  });
+}
+
+/** 缩进(⌘] / Tab):各选中行加到下一个 tab stop;多行选区跳过空行。 */
+export const indentLines: Command = ({ state, dispatch }) => {
+  if (state.readOnly) return false;
+  dispatch(state.update(shiftLines(state, false), { userEvent: 'input.indent' }));
+  return true;
+};
+
+/** 减少缩进(⌘[ / ⇧Tab):各选中行退到上一个 tab stop。 */
+export const outdentLines: Command = ({ state, dispatch }) => {
+  if (state.readOnly) return false;
+  dispatch(state.update(shiftLines(state, true), { userEvent: 'delete.dedent' }));
+  return true;
+};

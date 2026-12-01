@@ -21,7 +21,8 @@ import { codeEditorTextCommands } from './codemirror-text-commands';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
 import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension } from '@codemirror/state';
 import { keymap, scrollPastEnd, type ViewUpdate } from '@codemirror/view';
-import { indentWithTab, isolateHistory } from '@codemirror/commands';
+import { isolateHistory } from '@codemirror/commands';
+import { indentLines, outdentLines } from './codemirror-shift-command';
 import { javascript } from '@codemirror/lang-javascript';
 import { json, jsonLanguage } from '@codemirror/lang-json';
 import { css } from '@codemirror/lang-css';
@@ -575,10 +576,11 @@ export function CodeEditor({
       // 文本编辑命令(⌘/ 切换注释、⌥↑ 上移行、⌘L 选中行 …)经命令注册表分发:登记实现 + CodeEditor 标记(editorTextFocus)。
       // BDD: src/__tests__/editor-text-commands/
       codeEditorTextCommands(),
-      // Tab 缩进 / ⇧Tab 反缩进(VSCode 同)。键盘用户逃逸:Esc 后紧接着 Tab(2 秒内)交给浏览器移出焦点,
+      // Tab 缩进 / ⇧Tab 反缩进(VSCode 有选区时同走 ShiftCommand:对齐 tab stop、多行选区跳过空行;无选区时整行缩进是已登记差异)。
+      // 键盘用户逃逸:Esc 后紧接着 Tab(2 秒内)交给浏览器移出焦点,
       // ⌃M(mac ⇧⌥M,basicSetup 的 toggleTabFocusMode)切换常驻模式 —— CodeMirror 内建,对应 VSCode ⌃M。
-      // BDD: src/__tests__/keyboard-focus-parity/
-      keymap.of([indentWithTab]),
+      // BDD: src/__tests__/keyboard-focus-parity/、src/__tests__/editor-indentation/
+      keymap.of([{ key: 'Tab', run: indentLines, shift: outdentLines }]),
       // ⌘F 面板补强(对齐 VSCode 查找控件):匹配计数 / 无结果、⌥⌘C/W/R 切换选项、↑↓ 历史。查找 / 替换 / 查找下一个·上一个的
       // 键经命令注册表分发(可改键)。BDD: src/__tests__/editor-find-widget/、src/__tests__/editor-find-keybindings/
       codeEditorFind,

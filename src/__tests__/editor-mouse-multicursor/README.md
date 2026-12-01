@@ -4,7 +4,8 @@
 会清掉其它光标(被当成单点列选择)。VSCode `editor.multiCursorModifier` 默认 `alt`,与之相反。
 
 1. **⌥ 单击添加光标**(Windows / Linux Alt 单击):在单击处新增一个光标,保留已有光标 / 选区;⌥ 拖动添加一段新选区
-   (VSCode `_createCursor` / `_lastCursorMoveToSelect`)。只按 ⌥,同时按 ⇧ / ⌘ / Ctrl 时不算。
+   (VSCode `_createCursor` / `_lastCursorMoveToSelect`)。只按 ⌥,同时按 ⇧ / ⌘ / Ctrl 时不算。新光标追加在后,**主光标仍是
+   原光标**(VSCode 同:Esc 回到原光标、状态栏显示原光标位置;CodeMirror 把新加的设为主选区)。
 2. **⌘ / Ctrl 单击不添加光标**:普通单击(移动光标);留给打开链接 —— Markdown 源码模式里 ⌘ 单击链接跳转(`markdown-anchor-links`)
    不受影响(VSCode 中 ⌘ 单击 = 转到定义 / 打开链接)。
 3. **列选择 = ⇧⌥ 拖动**(Windows / Linux Shift+Alt 拖动,VSCode multiCursorModifier=alt 时的列选择);只按 ⌥ 拖动不再是列选择。
@@ -14,4 +15,5 @@
 
 ## 规范
 
-- `multicursor-modifier.spec.ts`:单击添加选区 / 列选择的修饰键判定、十字光标不出现、Markdown 链接 ⌘ 单击仍跳转
+- `multicursor-modifier.spec.ts`:单击添加选区 / 列选择的修饰键判定、⌥ 单击加光标不改主光标、十字光标不出现、Markdown 链接 ⌘ 单击仍跳转
+- e2e `tests/e2e/editor-text-commands.spec.ts`:⌥ 单击加光标后 Esc 回到原光标

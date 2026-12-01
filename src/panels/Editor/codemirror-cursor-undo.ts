@@ -1,0 +1,74 @@
+// 光标撤销 / 重做(⌘U cursorUndo / cursorRedo):只还原光标与选区(及当时的滚动位置),从不改文字。CodeMirror 的 undoSelection
+// 走撤销历史:栈顶是文档修改时连文字一起撤掉(打字后按 ⌘U 撤掉刚打的字)。
+// Ported from microsoft/vscode src/vs/editor/contrib/cursorUndo/browser/cursorUndo.ts(CursorUndoRedoController),MIT License,
+// © Microsoft Corporation(见 LICENSE-3RD-PARTY.md):选区每变一次记下变化前的选区(与栈顶相同不重复记、最多 50 条、记新的清空
+// 重做栈);文档内容一变两个栈都清空 —— 打字后 ⌘U 不做事。栈跟着视图(VSCode 跟着编辑器、换 model 清空;切 tab 重挂视图同样清空)。
+// BDD: src/__tests__/editor-text-commands/
+
+import { Annotation, type EditorSelection } from '@codemirror/state';
+import { ViewPlugin, type Command, type EditorView, type ViewUpdate } from '@codemirror/view';
+
+interface StackElement {
+  readonly selection: EditorSelection;
+  readonly scrollTop: number;
+  readonly scrollLeft: number;
+}
+
+const MAX_STACK = 50;
+/** 光标撤销 / 重做自己派发的事务:不记进栈。 */
+const cursorUndoRedo = Annotation.define<true>();
+
+class CursorUndoStacks {
+  undo: StackElement[] = [];
+  redo: StackElement[] = [];
+
+  constructor(private readonly view: EditorView) {}
+
+  update(u: ViewUpdate): void {
+    for (const tr of u.transactions) {
+      if (tr.docChanged) {
+        this.undo = [];
+        this.redo = [];
+        continue;
+      }
+      if (!tr.selection || tr.annotation(cursorUndoRedo) || tr.selection.eq(tr.startState.selection)) continue;
+      const prev = tr.startState.selection;
+      const top = this.undo[this.undo.length - 1];
+      if (top && top.selection.eq(prev)) continue;
+      this.undo.push(this.snapshot(prev));
+      this.redo = [];
+      if (this.undo.length > MAX_STACK) this.undo.shift();
+    }
+  }
+
+  snapshot(selection: EditorSelection): StackElement {
+    const { scrollTop, scrollLeft } = this.view.scrollDOM;
+    return { selection, scrollTop, scrollLeft };
+  }
+
+  apply(from: StackElement[], to: StackElement[]): boolean {
+    const element = from.pop();
+    if (!element) return false;
+    to.push(this.snapshot(this.view.state.selection));
+    this.view.dispatch({ selection: element.selection, annotations: cursorUndoRedo.of(true), userEvent: 'select' });
+    this.view.scrollDOM.scrollTop = element.scrollTop;
+    this.view.scrollDOM.scrollLeft = element.scrollLeft;
+    return true;
+  }
+}
+
+export const cursorUndoStacks = ViewPlugin.fromClass(CursorUndoStacks);
+
+/** 光标撤销:栈空(含刚改过文字)时不做事。 */
+export const cursorUndo: Command = (view) => {
+  const stacks = view.plugin(cursorUndoStacks);
+  if (!stacks) return false;
+  return stacks.apply(stacks.undo, stacks.redo);
+};
+
+/** 光标重做。 */
+export const cursorRedo: Command = (view) => {
+  const stacks = view.plugin(cursorUndoStacks);
+  if (!stacks) return false;
+  return stacks.apply(stacks.redo, stacks.undo);
+};

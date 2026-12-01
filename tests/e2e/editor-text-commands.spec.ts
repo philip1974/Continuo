@@ -138,3 +138,51 @@ test('命令面板执行「切换行注释」:注释当前行,焦点回到编辑
   await win.keyboard.type('!');
   await expect.poll(() => lines(win)).toEqual(['// one!', 'two', 'three']);
 });
+
+test('⌘U 光标撤销:打字后不撤文字;只把光标退回上一个位置', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ArrowDown');
+  await win.keyboard.press('End');
+  await win.keyboard.type('XY');
+  await win.keyboard.press('ControlOrMeta+u');
+  await win.keyboard.type('Q');
+  await expect.poll(() => lines(win)).toEqual(['one', 'twoXYQ', 'three']);
+  // 移动光标后 ⌘U 回到移动前的位置
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press('ControlOrMeta+u');
+  await win.keyboard.type('Z');
+  await expect.poll(() => lines(win)).toEqual(['one', 'twoXYQZ', 'three']);
+});
+
+test('⌥⌘↓ / ⌥ 单击加光标后 Esc 回到原光标(主光标不变)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  // 键入后可能弹出补全,Esc 先关补全:按两次(第二次单光标时 no-op)
+  await win.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await win.keyboard.type('#');
+  await expect.poll(() => lines(win)).toEqual(['#one', '#two', 'three']);
+  await win.keyboard.press('Escape');
+  await win.keyboard.press('Escape');
+  await win.keyboard.type('%');
+  await expect.poll(() => lines(win)).toEqual(['#%one', '#two', 'three']);
+  // ⌥ 单击 three 行添加光标,Esc 后仍在 one 行
+  await win.locator('.cm-content .cm-line').nth(2).click({ modifiers: ['Alt'] });
+  await expect(win.locator('.cm-content').first().locator('xpath=..').locator('.cm-cursor')).toHaveCount(2);
+  await win.keyboard.press('Escape');
+  await win.keyboard.type('@');
+  await expect.poll(() => lines(win)).toEqual(['#%@one', '#two', 'three']);
+});
+
+test('先选中文字再 ⌘D:不区分大小写(按查找控件默认选项)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.type('Foo foo FOO');
+  await win.keyboard.press('Home');
+  for (let i = 0; i < 3; i++) await win.keyboard.press('Shift+ArrowRight');
+  await win.keyboard.press('ControlOrMeta+d');
+  await win.keyboard.press('ControlOrMeta+d');
+  await win.keyboard.type('X');
+  await expect.poll(() => lines(win)).toEqual(['X X X']);
+});

@@ -11,8 +11,8 @@ import { CodeEditor, languageDescriptionFor } from '../../panels/Editor/CodeEdit
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { installIndentationSync, setTabIndentation, useIndentationStore } from '../../panels/Editor/editor-indentation';
-// ⌘] / ⌘[(editor.action.indentLines / outdentLines)的实现即 indentMore / indentLess(codemirror-text-commands RUNNERS)
-import { indentMore } from '@codemirror/commands';
+// ⌘] / ⌘[(editor.action.indentLines / outdentLines)的实现(codemirror-text-commands RUNNERS;Tab / ⇧Tab 同)
+import { indentLines, outdentLines } from '../../panels/Editor/codemirror-shift-command';
 
 function open(path: string, content: string) {
   useEditorStore.getState().openTab(createTab(path, content));
@@ -105,11 +105,74 @@ describe('Tab / ⌘] 按文档缩进', () => {
     const view = open('/w/d.ts', 'a\n    b\nc');
     cursorAtEndOfLine(view, 3);
     act(() => {
-      indentMore(view);
+      indentLines(view);
     });
     expect(lineText(view, 3)).toBe('    c');
     key(view, 'Tab', { shiftKey: true });
     expect(lineText(view, 3)).toBe('c');
+  });
+});
+
+describe('⌘] / ⌘[ / 有选区 Tab 按 VSCode ShiftCommand(对齐 tab stop、多行选区跳过空行)', () => {
+  const run = (view: EditorView, cmd: (v: EditorView) => boolean) => act(() => void cmd(view));
+  // 不按内容推断:用默认 4 空格(Go 默认 tab)
+  beforeEach(() => useSettingsValuesStore.setState({ values: { 'editor.detectIndentation': false } }));
+
+  it('对齐到 tab stop:3 空格 ⌘] → 4,6 空格 ⌘[ → 4,tab + 2 空格 ⌘[ → 4 空格', () => {
+    const view = open('/w/s.ts', 'a\n    b\n   x\n      y\n\t  z');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(3).to) });
+    run(view, indentLines);
+    expect(lineText(view, 3)).toBe('    x');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(4).to) });
+    run(view, outdentLines);
+    expect(lineText(view, 4)).toBe('    y');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(5).to) });
+    run(view, outdentLines);
+    expect(lineText(view, 5)).toBe('    z');
+  });
+
+  it('tab 缩进文档:⌘[ 去掉一个 tab,⌘] 加到下一个 tab stop', () => {
+    const view = open('/w/t.go', 'a\n\t\tb\n\t c');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(2).to) });
+    run(view, outdentLines);
+    expect(lineText(view, 2)).toBe('\tb');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(3).to) });
+    run(view, indentLines);
+    expect(lineText(view, 3)).toBe('\t\tc');
+  });
+
+  it('多行选区:空行不加缩进(⌘A ⌘]、有选区 Tab 同);全选的起点不动(仍选中整篇)', () => {
+    const view = open('/w/u.ts', 'a\n\nb');
+    view.dispatch({ selection: EditorSelection.single(0, view.state.doc.length) });
+    run(view, indentLines);
+    expect(view.state.doc.toString()).toBe('    a\n\n    b');
+    expect(view.state.selection.main.from).toBe(0);
+    expect(view.state.selection.main.to).toBe(view.state.doc.length);
+    key(view, 'Tab');
+    expect(view.state.doc.toString()).toBe('        a\n\n        b');
+    key(view, 'Tab', { shiftKey: true });
+    expect(view.state.doc.toString()).toBe('    a\n\n    b');
+  });
+
+  it('单个空行 / 只含空白的行:照样缩进,光标落到新缩进末尾', () => {
+    const view = open('/w/v.ts', 'a\n\n  \nb');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(2).from) });
+    run(view, indentLines);
+    expect(lineText(view, 2)).toBe('    ');
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(2).to);
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(3).from) });
+    run(view, indentLines);
+    expect(lineText(view, 3)).toBe('    ');
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(3).to);
+  });
+
+  it('块注释续行(` * `)多出的一个空格当内容:整块缩进后星号仍对齐', () => {
+    const view = open('/w/w.ts', '/**\n * doc\n */\nfoo();');
+    view.dispatch({ selection: EditorSelection.single(0, view.state.doc.line(3).to) });
+    run(view, indentLines);
+    expect(view.state.doc.toString()).toBe('    /**\n     * doc\n     */\nfoo();');
+    run(view, outdentLines);
+    expect(view.state.doc.toString()).toBe('/**\n * doc\n */\nfoo();');
   });
 });
 

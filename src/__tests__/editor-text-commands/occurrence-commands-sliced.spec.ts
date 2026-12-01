@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorSelection, EditorState, StateEffect, type Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { cursorLineDown, history, simplifySelection, undo } from '@codemirror/commands';
-import { selectNextOccurrence, selectSelectionMatches } from '@codemirror/search';
+import { search, SearchQuery, selectNextOccurrence, selectSelectionMatches, setSearchQuery } from '@codemirror/search';
 import {
   selectHighlightsSliced,
   selectNextOccurrenceSliced,
@@ -43,7 +43,7 @@ function rng(seed: number) {
 }
 
 function randomDoc(rand: () => number): string {
-  const words = ['ab', 'abc', 'b', 'ab ab', 'x', '\n', ' ', 'bab', 'a\nb', 'é', '😀'];
+  const words = ['ab', 'abc', 'b', 'ab ab', 'x', '\n', ' ', 'bab', 'a\nb', 'é', '😀', 'AB', 'Ab', 'É'];
   let out = '';
   const n = 5 + Math.floor(rand() * 60);
   for (let i = 0; i < n; i++) out += words[Math.floor(rand() * words.length)];
@@ -84,6 +84,50 @@ function runOriginal(doc: string, sel: EditorSelection, ...cmds: StateCommand[])
   for (const cmd of cmds) result = cmd(target);
   return { result, selection: JSON.stringify(state.selection.toJSON()) };
 }
+/**
+ * 参照实现(不分片,整篇一次搜):语义同 CodeMirror findNextOccurrence / selectSelectionMatches,大小写 / 整词按 VSCode(从已有
+ * 选区开始:查找控件选项,默认不区分大小写、不限整词;空光标取的单词:整词 + 区分大小写)。
+ */
+interface RefOptions {
+  readonly caseSensitive: boolean;
+  readonly wholeWord: boolean;
+}
+const FIND_DEFAULTS: RefOptions = { caseSensitive: false, wholeWord: false };
+const WORD: RefOptions = { caseSensitive: true, wholeWord: true };
+function allMatches(state: EditorState, text: string, o: RefOptions, from: number, to: number): { from: number; to: number }[] {
+  const cursor = new SearchQuery({ search: text, literal: true, ...o }).getCursor(state, from, to);
+  const out: { from: number; to: number }[] = [];
+  for (let r = cursor.next(); !r.done; r = cursor.next()) out.push(r.value);
+  return out;
+}
+const refNextOccurrence =
+  (o: RefOptions): StateCommand =>
+  ({ state, dispatch }) => {
+    const { ranges } = state.selection;
+    if (ranges.some((r) => r.empty)) return selectNextOccurrence({ state, dispatch });
+    const norm = (s: string) => (o.caseSensitive ? s : s.toLowerCase());
+    const text = state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
+    if (ranges.some((r) => norm(state.sliceDoc(r.from, r.to)) !== norm(text))) return false;
+    const last = ranges[ranges.length - 1]!;
+    const m =
+      allMatches(state, text, o, last.to, state.doc.length)[0] ??
+      allMatches(state, text, o, 0, Math.max(0, last.from - 1)).find((v) => !ranges.some((r) => r.from === v.from));
+    if (!m) return false;
+    dispatch(state.update({ selection: state.selection.addRange(EditorSelection.range(m.from, m.to), false) }));
+    return true;
+  };
+const refSelectAll =
+  (o: RefOptions): StateCommand =>
+  ({ state, dispatch }) => {
+    const sel = state.selection;
+    if (sel.ranges.length > 1 || sel.main.empty) return false;
+    const ms = allMatches(state, state.sliceDoc(sel.main.from, sel.main.to), o, 0, state.doc.length);
+    if (ms.length > 1001 || ms.length === 0) return false;
+    const main = Math.max(0, ms.findIndex((m) => m.from === sel.main.from));
+    dispatch(state.update({ selection: EditorSelection.create(ms.map((m) => EditorSelection.range(m.from, m.to)), main) }));
+    return true;
+  };
+
 function sharedView(): (doc: string, sel: EditorSelection) => EditorView {
   const view = viewOf('', EditorSelection.single(0));
   return (doc, sel) => {
@@ -106,21 +150,21 @@ const BOUNDARY_CASES: ReadonlyArray<readonly [string, EditorSelection]> = [
   ['b ab bab ab b', EditorSelection.create([EditorSelection.range(2, 4), EditorSelection.range(9, 11)], 1)],
 ];
 
-describe('小文档:与 CodeMirror 原命令逐项相同', () => {
-  it('手写跨块边界:⌘D / ⇧⌘L / selectHighlights 与原命令相同', () => {
+describe('小文档:与不分片的参照实现逐项相同', () => {
+  it('手写跨块边界:⌘D / ⇧⌘L / selectHighlights 与参照实现相同', () => {
     const fresh = sharedView();
     for (const [doc, sel] of BOUNDARY_CASES) {
       const label = `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`;
       for (let k = 0; k < 4; k++) {
         // 连按:⌘D 连续多次(每次在上一次的结果上)
-        const ref = runOriginal(doc, sel, ...Array<StateCommand>(k + 1).fill(selectNextOccurrence));
+        const ref = runOriginal(doc, sel, ...Array<StateCommand>(k + 1).fill(refNextOccurrence(FIND_DEFAULTS)));
         const b = fresh(doc, sel);
         let rb = false;
         for (let i = 0; i <= k; i++) rb = selectNextOccurrenceSliced(b, SYNC);
         expect(rb, `⌘D×${k + 1} ${label}`).toBe(ref.result);
         expect(snapshot(b), `⌘D×${k + 1} ${label}`).toBe(ref.selection);
       }
-      const all = runOriginal(doc, sel, selectSelectionMatches);
+      const all = runOriginal(doc, sel, refSelectAll(FIND_DEFAULTS));
       const b = fresh(doc, sel);
       expect(selectSelectionMatchesSliced(b, SYNC), label).toBe(all.result);
       expect(snapshot(b), label).toBe(all.selection);
@@ -133,7 +177,7 @@ describe('小文档:与 CodeMirror 原命令逐项相同', () => {
     for (let i = 0; i < RANDOM_ROUNDS; i++) {
       const doc = randomDoc(rand);
       const sel = randomSelection(rand, doc.length);
-      const ref = runOriginal(doc, sel, selectNextOccurrence);
+      const ref = runOriginal(doc, sel, refNextOccurrence(FIND_DEFAULTS));
       const b = fresh(doc, sel);
       const rb = selectNextOccurrenceSliced(b, SYNC);
       expect(rb, `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`).toBe(ref.result);
@@ -147,25 +191,28 @@ describe('小文档:与 CodeMirror 原命令逐项相同', () => {
     for (let i = 0; i < RANDOM_ROUNDS; i++) {
       const doc = randomDoc(rand);
       const sel = randomSelection(rand, doc.length);
-      const ref = runOriginal(doc, sel, selectSelectionMatches);
+      const ref = runOriginal(doc, sel, refSelectAll(FIND_DEFAULTS));
       const b = fresh(doc, sel);
       expect(selectSelectionMatchesSliced(b, SYNC), `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`).toBe(ref.result);
       expect(snapshot(b)).toBe(ref.selection);
     }
   }, 20_000);
 
-  it('⇧⌘L / ⌘F2(selectHighlights):随机文档 × 随机选区(含单个空光标)= 原命令「选词 + selectSelectionMatches」', () => {
+  it('⇧⌘L / ⌘F2(selectHighlights):随机文档 × 随机选区(含单个空光标)= 「选词 + 整词区分大小写选全部」/ 按查找选项选全部', () => {
     const rand = rng(23);
     const fresh = sharedView();
     for (let i = 0; i < RANDOM_ROUNDS; i++) {
       const doc = randomDoc(rand);
       const sel = rand() < 0.5 ? EditorSelection.single(Math.floor(rand() * (doc.length + 1))) : randomSelection(rand, doc.length);
       const cmds: StateCommand[] =
-        sel.ranges.length === 1 && sel.main.empty ? [selectNextOccurrence, selectSelectionMatches] : [selectSelectionMatches];
+        sel.ranges.length === 1 && sel.main.empty
+          ? [selectNextOccurrence, refSelectAll(WORD)]
+          : [refSelectAll(FIND_DEFAULTS)];
       const ref = runOriginal(doc, sel, ...cmds);
       const b = fresh(doc, sel);
-      expect(selectHighlightsSliced(b, SYNC), `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`).toBe(ref.result);
-      expect(snapshot(b)).toBe(ref.selection);
+      const label = `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`;
+      expect(selectHighlightsSliced(b, SYNC), label).toBe(ref.result);
+      expect(snapshot(b), label).toBe(ref.selection);
     }
   }, 20_000);
 
@@ -176,6 +223,80 @@ describe('小文档:与 CodeMirror 原命令逐项相同', () => {
     selectNextOccurrence(a);
     expect(selectHighlightsSliced(b, SYNC)).toBe(selectSelectionMatches(a));
     expect(snapshot(b)).toBe(snapshot(a));
+  });
+
+  describe('大小写 / 整词(VSCode MultiCursorSession:空光标起整词 + 区分大小写,已有选区按查找控件选项)', () => {
+    const DOC = 'Foo foo FOO foobar Foo';
+    const withSearch = (sel: EditorSelection): EditorView => {
+      const view = new EditorView({
+        state: EditorState.create({ doc: DOC, selection: sel, extensions: [EditorState.allowMultipleSelections.of(true), search()] }),
+        parent: document.body,
+      });
+      views.push(view);
+      return view;
+    };
+    const ranges = (v: EditorView) => v.state.selection.ranges.map((r) => [r.from, r.to]);
+
+    it('先选中 Foo 再 ⌘D ×3:不区分大小写、不限整词(foo / FOO / foobar 里的 foo 依次加入)', () => {
+      const v = withSearch(EditorSelection.single(0, 3));
+      for (let i = 0; i < 3; i++) selectNextOccurrenceSliced(v, SYNC);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [4, 7],
+        [8, 11],
+        [12, 15],
+      ]);
+    });
+
+    it('先选中 Foo 再 ⇧⌘L:选中全部(不区分大小写、不限整词),主选区仍是原选区', () => {
+      const v = withSearch(EditorSelection.single(0, 3));
+      expect(selectHighlightsSliced(v, SYNC)).toBe(true);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [4, 7],
+        [8, 11],
+        [12, 15],
+        [19, 22],
+      ]);
+      expect(v.state.selection.mainIndex).toBe(0);
+    });
+
+    it('查找控件开了区分大小写 + 全字匹配 → 按它(只认 Foo 整词)', () => {
+      const v = withSearch(EditorSelection.single(0, 3));
+      v.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: 'x', caseSensitive: true, wholeWord: true })) });
+      selectNextOccurrenceSliced(v, SYNC);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [19, 22],
+      ]);
+    });
+
+    it('空光标 ⌘D 选词起的那串 ⌘D:整词 + 区分大小写', () => {
+      const v = withSearch(EditorSelection.single(1));
+      for (let i = 0; i < 3; i++) selectNextOccurrenceSliced(v, SYNC);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [19, 22],
+      ]);
+    });
+
+    it('空光标 ⇧⌘L:整词 + 区分大小写(foobar 里的 foo 不选)', () => {
+      const v = withSearch(EditorSelection.single(5));
+      selectHighlightsSliced(v, SYNC);
+      expect(ranges(v)).toEqual([[4, 7]]);
+    });
+
+    it('⌘D 选词后用户改了选区(重新选中同一个词)→ 会话结束,按查找控件选项', () => {
+      const v = withSearch(EditorSelection.single(1));
+      selectNextOccurrenceSliced(v, SYNC);
+      v.dispatch({ selection: EditorSelection.single(3, 0) });
+      v.dispatch({ selection: EditorSelection.single(0, 3) });
+      selectNextOccurrenceSliced(v, SYNC);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [4, 7],
+      ]);
+    });
   });
 
   it('超过 1000 个匹配 → 都不做(同原命令)', () => {

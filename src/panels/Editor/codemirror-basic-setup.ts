@@ -18,7 +18,7 @@
 // src/__tests__/editor-find-keybindings/、src/__tests__/editor-line-number-select/
 
 import { basicSetup } from 'codemirror';
-import { EditorState, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, rectangularSelection, type KeyBinding } from '@codemirror/view';
 import { gotoLine } from '@codemirror/search';
 import { cursorSyntaxLeft, cursorSyntaxRight, historyField, isolateHistory } from '@codemirror/commands';
@@ -72,9 +72,34 @@ function bindingsOf(ext: Extension): readonly KeyBinding[] {
 const addsSelectionRange = (e: MouseEvent): boolean => e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey;
 const isColumnSelectDrag = (e: MouseEvent): boolean => e.button === 0 && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey;
 
+/** 当前这次指针选择是否 ⌥ 单击 / 拖动添加选区(mousedown 时记下;同一时刻只有一次指针选择)。 */
+let pointerAddsRange = false;
+
+/**
+ * ⌥ 单击 / 拖动添加的光标排在后面,主光标仍是原来的(VSCode CursorsController 新光标追加、primary 不变:Esc 回到原光标、
+ * 状态栏显示原光标位置)。CodeMirror 的 addRange 把新选区设为主选区 → 这次指针选择的事务里原主选区仍在 → 改回它为主选区。
+ */
+export const keepPrimaryOnPointerAdd: Extension = [
+  EditorView.domEventHandlers({
+    mousedown(e) {
+      pointerAddsRange = e.button === 0 && addsSelectionRange(e);
+      return false;
+    },
+  }),
+  EditorState.transactionFilter.of((tr) => {
+    if (!pointerAddsRange || !tr.selection || !tr.isUserEvent('select.pointer')) return tr;
+    const prevMain = tr.startState.selection.main;
+    const { ranges, mainIndex } = tr.selection;
+    const index = ranges.findIndex((r) => r.anchor === prevMain.anchor && r.head === prevMain.head);
+    if (index < 0 || index === mainIndex) return tr;
+    return [tr, { selection: EditorSelection.create(ranges, index), sequential: true }];
+  }),
+];
+
 const multiCursorMouse: Extension = [
   EditorView.clickAddsSelectionRange.of(addsSelectionRange),
   rectangularSelection({ eventFilter: isColumnSelectDrag }),
+  keepPrimaryOnPointerAdd,
 ];
 
 /** 是否 basicSetup 的列选择(rectangularSelection:唯一提供 mouseSelectionStyle 的元素)。 */

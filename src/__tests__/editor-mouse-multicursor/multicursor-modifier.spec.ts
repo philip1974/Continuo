@@ -2,7 +2,8 @@
 // BDD: editor-mouse-multicursor —— ⌥ 单击添加光标、⌘ / Ctrl 单击不加、⇧⌥ 拖动列选择、无十字光标。见同目录 README。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EditorView } from '@codemirror/view';
-import { EditorState, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
+import { simplifySelection } from '@codemirror/commands';
 import { basicSetup } from 'codemirror';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 
@@ -59,6 +60,26 @@ describe('多光标修饰键 = ⌥(VSCode multiCursorModifier 默认 alt)', () =
   it('对照:CodeMirror 原 basicSetup 是 ⌥ 列选择(本规范有鉴别力)', () => {
     const v = mount(basicSetup);
     expect(startsColumnSelect(v, mouse({ altKey: true }))).toBe(true);
+  });
+
+  it('⌥ 单击添加的光标排在后面,主光标仍是原光标(Esc 回到它;VSCode 新光标追加、primary 不变)', () => {
+    const v = mount(codeEditorBasicSetup);
+    // jsdom 无布局,CodeMirror 自己的按下处理算出的位置不可靠:按下打在另一个编辑器上(只为记下「这次指针选择按着 ⌥」——
+    // 同一时刻只有一次指针选择),v 的选区由 select.pointer 事务模拟(CodeMirror 鼠标添加选区 = startSel.addRange,新选区为主)
+    const other = mount(codeEditorBasicSetup);
+    const pressOther = (altKey: boolean) =>
+      other.contentDOM.dispatchEvent(new MouseEvent('mousedown', { button: 0, altKey, bubbles: true }));
+    v.dispatch({ selection: EditorSelection.cursor(1) });
+    pressOther(true);
+    v.dispatch({ selection: v.state.selection.addRange(EditorSelection.cursor(5)), userEvent: 'select.pointer' });
+    expect(v.state.selection.ranges.map((r) => r.head)).toEqual([1, 5]);
+    expect(v.state.selection.main.head).toBe(1);
+    simplifySelection(v);
+    expect(v.state.selection.ranges.map((r) => r.head)).toEqual([1]);
+    // 普通单击(不按 ⌥)不受影响
+    pressOther(false);
+    v.dispatch({ selection: v.state.selection.addRange(EditorSelection.cursor(6)), userEvent: 'select.pointer' });
+    expect(v.state.selection.main.head).toBe(6);
   });
 
   it('按住 ⌥ 不显示十字光标(CodeMirror 列选择提示,VSCode 没有)', () => {

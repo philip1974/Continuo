@@ -34,8 +34,16 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
 - 之后编辑不重新推断;同一文档在多个编辑器组共享一份;关闭 / 改名后重开重新推断(不跨重启保存,VSCode 同)。
 
 ### 编辑
-- 回车自动缩进、Tab / ⇧Tab(indentWithTab)、⌘] / ⌘[ 一级 = 缩进宽度个空格,或一个 tab;tab 宽度 = 缩进宽度。
+- 回车自动缩进、Tab / ⇧Tab、⌘] / ⌘[ 一级 = 缩进宽度个空格,或一个 tab;tab 宽度 = 缩进宽度。
 - 4 空格 Python 行尾冒号回车 → 新行缩进 4 格;tab 缩进 Python 回车 → 插 tab(不混空格);Makefile 规则下 Tab → 插 tab。
+- **⌘] / ⌘[ 与 Tab / ⇧Tab 按 VSCode ShiftCommand**(`src/vs/editor/common/commands/shiftCommand.ts`,useTabStops 默认开;
+  移植在 `src/panels/Editor/codemirror-shift-command.ts`):
+  - 对齐 tab stop:缩进 = 内容起点所在列的下一个 / 上一个 tab stop(缩进 4:3 空格 ⌘] → 4、6 空格 ⌘[ → 4、`\t  x` ⌘[ → 4 空格;
+    tab 缩进文档 `\t x` ⌘] → 两个 tab)。此前每行固定加 / 减一级(3 → 7、6 → 2)。
+  - 多行选区里的**空行不加缩进**(`a⏎⏎b` 全选 ⌘] → `    a⏎⏎    b`);光标 / 选区只在一行时空行照样缩进。只含空白的行照样缩进。
+  - 空光标在只含空白的行上:光标落到新缩进末尾。有选区时起点原在缩进里 → 起点列不动(全选后仍选中整篇)。
+  - 块注释续行(` * ` 开头、语言块注释为 `/*`)多出的一个空格当内容,整块缩进后星号仍对齐 —— VSCode 按语言 onEnterRules
+    判断,这里只认块注释续行(VSCode 内置语言在 `/**` / ` * ` 后都追加一个空格);其余错位行对齐到 tab stop。
 
 ### 状态栏
 - 活动文本 tab:用空格「Spaces: 4 / 空格：4 / 공백: 4」,用 tab「Tab Size: 4 / 制表符长度：4 / 탭 크기: 4」(zh 按本仓库
@@ -61,4 +69,5 @@ Spaces」、`editor.action.indentationToTabs`「Convert Indentation to Tabs」;�
   只有这几个,另有 prompt-basics 的 `.prompt.md` 等 —— Continuo 按 Markdown 处理,不单列)。YAML 只认 Continuo 着色认得的
   `.yaml` / `.yml`;VSCode 另认的 `.eyaml` / `.cff` / `.winget` 等与首行 `#cloud-config` 不计。
 - `.editorconfig` 不读(VSCode 本身也需要扩展)。
-- Tab 键沿用 CodeMirror indentWithTab(整行缩进一级),不是 VSCode 的「光标处插到下一个 tab stop」。
+- Tab 键无选区 / 单行部分选区时也整行缩进(走上面的 ShiftCommand,对齐 tab stop),不是 VSCode 的「光标处插到下一个 tab stop /
+  替换选区」;多行选区与 VSCode 相同。
