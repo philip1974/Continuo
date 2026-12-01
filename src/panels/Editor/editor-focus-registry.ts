@@ -10,7 +10,8 @@
 // 期间用户把焦点移到了别的可输入元素(如读盘期间按 ⇧⌘F 进搜索框)→ 不再抢回(shouldRestoreFocus)。
 
 import { useEditorStore } from '@/stores/editor.store';
-import { getAnnouncingDocument } from '@/shell/dock/popout-documents';
+import { getAnnouncingDocument, getPopoutDocuments } from '@/shell/dock/popout-documents';
+import { activateWindow } from '@/shell/dock/main-window-focus';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 
 const PENDING_TTL_MS = 5000;
@@ -65,6 +66,16 @@ function hasGroupRoot(doc: Document, groupId: string): boolean {
 }
 
 /**
+ * 聚焦编辑器,并让编辑器组 groupId 所在窗口成为系统焦点窗口:从主窗把焦点交给 popout 子窗里的编辑器(双击资源管理器、Quick Open、
+ * 大纲…)或反过来时,DOM 焦点到了那边,按键却仍落进原窗口(renderer 的 window.focus() 不激活原生窗口,见 main-window-focus)。
+ */
+function focusInWindow(focus: () => void, groupId: string): void {
+  focus();
+  const doc = [document, ...getPopoutDocuments()].find((d) => hasGroupRoot(d, groupId));
+  activateWindow(doc?.defaultView);
+}
+
+/**
  * 此刻是否仍把焦点交给编辑器组 groupId。Ported from `EditorPanes.shouldRestoreFocus`
  *(microsoft/vscode `src/vs/workbench/browser/parts/editor/editorPanes.ts`,MIT):请求时无焦点 / 现在无焦点 / 仍是请求时
  * 的元素 / 现在的不是可输入元素 / 现在的在本编辑器组内 → 聚焦;否则(用户已在别处输入)不聚焦。
@@ -87,7 +98,7 @@ function shouldRestoreFocus({ expected, inDialog }: Captured, groupId: string): 
 function focusNextFrame(key: string, focus: () => void, req: Pending): void {
   requestAnimationFrame(() => {
     // 期间已卸载 / 被同 tab 的新视图取代 → 不聚焦旧的
-    if (focusers.get(key) === focus && shouldRestoreFocus(req.captured, req.groupId)) focus();
+    if (focusers.get(key) === focus && shouldRestoreFocus(req.captured, req.groupId)) focusInWindow(focus, req.groupId);
   });
 }
 
@@ -118,7 +129,7 @@ function request(captured: Captured, tabId: string, groupId: string): void {
     const focus = focusers.get(key);
     if (focus === undefined) return;
     pending = null;
-    if (shouldRestoreFocus(req.captured, req.groupId)) focus();
+    if (shouldRestoreFocus(req.captured, req.groupId)) focusInWindow(focus, req.groupId);
   });
 }
 

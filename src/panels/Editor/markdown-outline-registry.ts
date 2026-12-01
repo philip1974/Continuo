@@ -5,6 +5,8 @@
 // 本模块在启动路径上(侧栏大纲、Quick Open),不得静态 import Milkdown:ProseMirror 视图按结构化类型使用。
 // BDD: src/__tests__/markdown-outline/
 
+import { activateWindow } from '@/shell/dock/main-window-focus';
+
 export interface MarkdownOutlineRevealOptions {
   /** 聚焦编辑器(选择器预览 / 大纲单击不聚焦)。 */
   readonly focus: boolean;
@@ -184,7 +186,11 @@ export function createPmOutlineHandle(
       }
       const el = elementAt(view, pos);
       if (el) revealInCenterIfOutside(el, scroller);
-      if (focus) view.focus();
+      if (focus) {
+        view.focus();
+        // 编辑器在另一窗口(大纲在主窗、编辑器在 popout 子窗)→ 激活那个窗口(见 main-window-focus)
+        activateWindow(view.dom.ownerDocument.defaultView);
+      }
       return true;
     },
     snapshot() {

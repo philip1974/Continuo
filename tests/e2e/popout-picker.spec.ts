@@ -235,3 +235,96 @@ test('子窗获焦时 ⇧⌘F(菜单 编辑 → 在文件中查找):搜索面板
   await expect.poll(() => win.evaluate(() => (document.activeElement as HTMLInputElement).value)).toBe('needle');
   await expect(childCm).not.toContainText('needle');
 });
+
+// 第 125 轮 B 组审计:从主窗把焦点交给子窗里的编辑器时只做了 DOM 聚焦(renderer 的 window.focus() 不激活原生窗口),系统焦点
+// 留在主窗、按键落进大纲 / 资源管理器。BDD 第 3 条。
+/** 工作区放 files,启动后双击打开 open(再执行 prepare);把 locate(win) 所在的 dock 组弹出到子窗,关两窗的焦点模拟。 */
+async function launchAndPopOut(
+  files: Readonly<Record<string, string>>,
+  open: string,
+  locate: (win: Page) => ReturnType<Page['locator']>,
+  prepare?: (win: Page) => Promise<unknown>,
+): Promise<{ app: ElectronApplication; win: Page; child: Page }> {
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui402-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui402-ws-'));
+  dirs.push(ud, ws);
+  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(ws, name), text);
+  seedExplorerJson(ud, { root: ws });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  await openTreeItem(win, open);
+  await expect(editorRoots(win).first().locator('.cm-content')).toBeVisible({ timeout: 10_000 });
+  await prepare?.(win);
+  await expect(locate(win)).toBeVisible({ timeout: 10_000 });
+  await locate(win).locator('xpath=ancestor::*[contains(@class,"dv-groupview")]').getByRole('button', { name: DOCK_POPOUT }).click();
+  await expect.poll(() => app.windows().length, { timeout: 15_000 }).toBeGreaterThan(1);
+  const child = app.windows().find((w) => w !== win)!;
+  await child.waitForLoadState('domcontentloaded');
+  await disableFocusEmulation(win);
+  await disableFocusEmulation(child);
+  return { app, win, child };
+}
+
+const focusMain = (app: ElectronApplication): Promise<void> =>
+  app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('popout=1'))?.focus();
+  });
+
+test('主窗获焦时大纲双击子窗编辑器里的标题 → 光标到标题并激活子窗;单击只定位不激活', async () => {
+  test.setTimeout(120_000);
+  // 唯一的编辑器组弹出到子窗:主窗大纲显示子窗编辑器的标题
+  const { app, win, child } = await launchAndPopOut(
+    { 'yak-notes.md': '# Yak\n\n## Section 1\n\none\n\n## Section 2\n\ntwo\n' },
+    'yak-notes.md',
+    (page) => editorRoots(page).first(),
+  );
+  const OUTLINE = /^(大纲|Outline|개요)$/;
+  const popoutFocusCalls = async (calls: () => Promise<string[]>) => (await calls()).filter((url) => url.includes('popout=1'));
+  await expect(editorRoots(child).locator('.cm-content')).toContainText('Section 2', { timeout: 10_000 });
+
+  await focusMain(app);
+  await expectOsFocus(app, () => focusedWindow(app), 'main');
+  const calls = await recordWindowFocusCalls(app);
+  const header = win.getByRole('button', { name: OUTLINE });
+  if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
+  const tree = win.getByRole('tree', { name: OUTLINE });
+  const item = (name: string) => tree.getByRole('treeitem', { name, exact: true });
+  await expect(item('Section 2')).toBeVisible({ timeout: 10_000 });
+
+  // 单击:只定位(焦点留在大纲),不激活子窗
+  await item('Section 1').click();
+  await expect(child.locator('.cm-activeLine')).toContainText('## Section 1');
+  await win.waitForTimeout(300);
+  expect(await popoutFocusCalls(calls)).toEqual([]);
+
+  // 双击:子窗编辑器光标到该标题并获焦,子窗成为系统焦点窗口
+  await item('Section 2').dblclick();
+  await expect(child.locator('.cm-activeLine')).toContainText('## Section 2');
+  await expect.poll(() => child.evaluate(() => document.activeElement?.closest('.cm-editor') != null)).toBe(true);
+  await expect.poll(() => popoutFocusCalls(calls), { timeout: 10_000 }).not.toEqual([]);
+  await expectOsFocus(app, () => focusedWindow(app), 'popout');
+});
+
+// 第 125 轮 B 组审计问题 4:子窗里欢迎页「新建文本文件」按 popout-open-target 落在主窗(已登记),此前子窗无反应、键盘无处可去。
+test('子窗欢迎页「新建文本文件」→ 新文件开在主窗,主窗被激活且新编辑器获焦', async () => {
+  test.setTimeout(120_000);
+  const NEW_TEXT_FILE = /^(新建文本文件|New Text File|새 텍스트 파일)/; // 名称后带快捷键
+  // 欢迎页所在的组弹出到子窗
+  const { app, win, child } = await launchAndPopOut(
+    { 'main-file.ts': 'export const main = 1;\n' },
+    'main-file.ts',
+    (page) => page.locator('[data-welcome-page]'),
+    (page) => page.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.openWalkthrough')),
+  );
+  const start = child.getByRole('button', { name: NEW_TEXT_FILE });
+  await expect(start).toBeVisible({ timeout: 10_000 });
+  await focusPopout(app);
+  await expectOsFocus(app, () => focusedWindow(app), 'popout');
+  const calls = await recordWindowFocusCalls(app);
+  await start.click();
+  await expect.poll(() => win.evaluate(() => document.activeElement?.closest('.cm-editor') != null), { timeout: 10_000 }).toBe(true);
+  await expect.poll(async () => (await calls()).filter((url) => !url.includes('popout=1')), { timeout: 10_000 }).not.toEqual([]);
+  await expectOsFocus(app, () => focusedWindow(app), 'main');
+});

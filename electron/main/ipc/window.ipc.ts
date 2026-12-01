@@ -259,7 +259,8 @@ const ShowEditContextMenuInput = z
 const SetRepresentedFilenameInput = z
   .object({ path: z.string().max(PATH_STR_MAX), popoutName: z.string().min(1).max(POPOUT_NAME_MAX).optional() })
   .strict();
-const FocusInput = z.object({}).strict();
+// popoutName 同 VIEW_ACTION:激活发起方打开的那个 popout 子窗。
+const FocusInput = z.object({ popoutName: z.string().min(1).max(POPOUT_NAME_MAX).optional() }).strict();
 const IsFullScreenInput = z.object({}).strict();
 const RelaunchInput = z.object({}).strict();
 // popoutName:命令在 dockview popout 子窗里触发(renderer 的命令窗口是子窗)→ 作用于发起方打开的、以此为 window.open 名的子窗。
@@ -405,11 +406,14 @@ export function registerWindowIpc(deps: WindowIpcDeps): void {
     if (!win) throw codedError(ERROR_CODES.NO_WINDOW, 'no browser window');
     return win.isFullScreen();
   });
-  // 激活发起方所在窗口(主窗 renderer 把面板 / 选择器打开在主窗、而系统焦点在 popout 子窗时 → 焦点随之进主窗)。
-  safeHandleWithCtx(WINDOW_CHANNELS.FOCUS, FocusInput, (_input, { event }) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win) throw codedError(ERROR_CODES.NO_WINDOW, 'no browser window');
-    win.focus();
+  // 激活发起方所在窗口(主窗 renderer 把面板 / 选择器打开在主窗、而系统焦点在 popout 子窗时 → 焦点随之进主窗);带 popoutName →
+  // 发起方打开的那个子窗(把焦点交给子窗里的编辑器 / 面板;VSCode editorPart.activateGroup → hostService.moveTop 同经主进程)。
+  // 子窗正在关闭 / 已关 → 不操作。
+  safeHandleWithCtx(WINDOW_CHANNELS.FOCUS, FocusInput, (input, { event }) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (!owner) throw codedError(ERROR_CODES.NO_WINDOW, 'no browser window');
+    const win = input.popoutName === undefined ? owner : ownedPopoutWindow(owner, input.popoutName);
+    win?.focus();
   });
   // 切换窗口(workbench.action.switchWindow):列出各主窗及其 popout 子窗;当前窗口 = 发起方(带 popoutName → 发起方的那个子窗,
   // 子窗界面跑在主窗 renderer,IPC 发起方总是主窗)。

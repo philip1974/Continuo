@@ -701,8 +701,15 @@ const api = {
       subscribeIpc(WINDOW_CHANNELS.POPOUT_STATE, (_event, payload: unknown) => cb(payload)),
     /** 关闭本窗口(经 main win.close(),走关窗脏确认)。⌘W 已无可关的编辑器 / 面板时调用(对齐 VSCode)。 */
     close: (): Promise<IpcResult<void>> => ipcRenderer.invoke(WINDOW_CHANNELS.CLOSE, {}),
-    /** 激活本窗口(主窗 renderer 把面板 / 选择器打开在主窗、而系统焦点在 popout 子窗时调用)。 */
-    focus: (): Promise<IpcResult<void>> => ipcRenderer.invoke(WINDOW_CHANNELS.FOCUS, {}),
+    /**
+     * 激活本窗口(主窗 renderer 把面板 / 选择器打开在主窗、而系统焦点在 popout 子窗时调用);target.popoutName → 激活本窗口打开的
+     * 那个 dockview popout 子窗(把焦点交给子窗里的编辑器 / 面板时调用)。
+     */
+    focus: (target?: WindowViewActionTarget): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke(
+        WINDOW_CHANNELS.FOCUS,
+        target?.popoutName === undefined ? {} : { popoutName: target.popoutName },
+      ),
     /**
      * 切换窗口的列表:各主窗口及其 popout 子窗(标题、所属主窗、是否当前窗口)。target.popoutName → 当前窗口是本窗口打开的那个子窗
      *(在子窗里触发)。

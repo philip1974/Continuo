@@ -7,7 +7,7 @@ import type { AddPanelOptions, DockviewApi, IDockviewPanel } from 'dockview-reac
 import { activateDockPanel } from './wrap-panel-close';
 import { mainWindowAddPosition } from './group-mru';
 import { focusPanelContentWhenReady } from './panel-focus';
-import { focusMainWindowFromPopout } from './main-window-focus';
+import { activateWindow, focusMainWindowFromPopout } from './main-window-focus';
 import { notifyThrownError } from '@/notifications/notify-thrown-error';
 
 let apiRef: DockviewApi | null = null;
@@ -129,7 +129,11 @@ export function openOrFocusPanel(
 export function revealDockPanel(api: Pick<DockviewApi, 'activePanel'>, panel: IDockviewPanel): void {
   activateDockPanel(panel);
   const location = panel.api.location;
-  if (location?.type === 'popout') location.getWindow().focus();
+  if (location?.type === 'popout') {
+    location.getWindow().focus();
+    // renderer 的 window.focus() 不激活原生窗口 → 经 main 激活该子窗(见 main-window-focus)
+    activateWindow(location.getWindow());
+  }
   // 在主窗而系统焦点在某个 popout 子窗(从子窗触发 ⌘, / ⇧⌘F…)→ 激活主窗(VSCode 同,见 main-window-focus)
   else focusMainWindowFromPopout();
   focusPanelContentWhenReady(panel, () => api.activePanel === panel);
@@ -138,7 +142,9 @@ export function revealDockPanel(api: Pick<DockviewApi, 'activePanel'>, panel: ID
 /**
  * 用户打开 / 切换文件后显示其编辑器组面板(DockShell 消费 editorFocusPulse):激活面板;面板在 popout 子窗 → 聚焦该子窗,键盘随之
  * 过去(dockview 只在活动组变化时 focus 子窗;此前文件落进子窗而焦点留在主窗,接着打字进了主窗)。不把焦点交给面板内容:资源管理器
- * 单击以预览方式打开时焦点留在树里,编辑器获焦由打开方决定(requestEditorFocus)。BDD: src/__tests__/popout-open-target/
+ * 单击以预览方式打开时焦点留在树里,编辑器获焦由打开方决定(requestEditorFocus)。renderer 的 window.focus() 不激活原生窗口:
+ * 子窗由编辑器获焦时经 main 激活(editor-focus-registry → activateWindow;VSCode preserveFocus 打开也不 moveTop)。
+ * BDD: src/__tests__/popout-open-target/、src/__tests__/popout-picker/
  */
 export function showEditorGroupPanel(panel: IDockviewPanel): void {
   activateDockPanel(panel);

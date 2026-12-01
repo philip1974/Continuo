@@ -9,6 +9,7 @@
 import type { EditorView } from '@codemirror/view';
 import type { EditorSelection, StateEffect } from '@codemirror/state';
 import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
+import { activateWindow } from '@/shell/dock/main-window-focus';
 import { isMarkdownPath } from './editor-path-utils';
 import { isImagePreviewPath } from './editor-image';
 import { findEditorFileTabById } from './editor-tab-lookup';
@@ -141,6 +142,10 @@ export async function revealSymbol(target: SymbolTarget, symbol: MarkdownSymbol,
   } else {
     withoutNavigationRecording(apply);
   }
-  if (opts.focus) view.focus();
+  if (opts.focus) {
+    view.focus();
+    // 编辑器在另一窗口(大纲在主窗、编辑器在 popout 子窗)→ 激活那个窗口,接着的按键才进编辑器(见 main-window-focus)
+    activateWindow(view.dom.ownerDocument.defaultView);
+  }
   return true;
 }

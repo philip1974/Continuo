@@ -1,6 +1,9 @@
 // 用户入口把面板 / 选择器打开在主窗、而系统焦点在 dockview popout 子窗(从子窗经菜单 / 命令面板 / 热键触发 ⇧⌘F、⌘,、新终端…)
 // → 激活主窗,焦点与打开的东西在同一窗口(VSCode:辅助窗口里 ⇧⌘F 打开主窗的搜索视图并聚焦主窗)。不激活的话面板内容在主窗
 // 拿到 DOM 焦点,接着输入的字却进了子窗的编辑器 / 终端。renderer 的 window.focus() 无用户激活时不激活窗口,经 main(window:focus)。
+// 反方向同理(activateWindow):从主窗把焦点交给子窗里的编辑器 / 面板(打开文件落进子窗组、大纲定位、重新显示子窗里的面板)→
+// 经 main 激活该子窗(window:focus 带 popoutName;VSCode editorPart.activateGroup → hostService.moveTop、editorGroupView
+// hostService.focus 同样经主进程)。
 // BDD: src/__tests__/popout-picker/
 
 import { coApi } from '@/lib/co-api';
@@ -11,4 +14,20 @@ export function focusMainWindowFromPopout(): void {
   if (!getPopoutDocuments().some((doc) => doc.hasFocus())) return;
   // 激活失败只是焦点留在子窗(原状),不打扰用户
   coApi.window.focus().catch(() => undefined);
+}
+
+/**
+ * 用户入口把焦点交给 win(主窗或某个 popout 子窗)里的目标时,让该窗口成为系统焦点窗口。该窗口已获焦、或本应用没有任何窗口
+ * 获焦(用户在别的应用里,不抢)→ 无操作。只给用户入口用(遵循调用方已有的「是否聚焦」判断,如 shouldRestoreFocus)。
+ */
+export function activateWindow(win: Window | null | undefined): void {
+  if (!win || win.document.hasFocus()) return;
+  if (win === window) {
+    focusMainWindowFromPopout();
+    return;
+  }
+  const popouts = getPopoutDocuments();
+  if (!popouts.includes(win.document) || win.name === '') return;
+  if (!document.hasFocus() && !popouts.some((doc) => doc.hasFocus())) return;
+  coApi.window.focus({ popoutName: win.name }).catch(() => undefined);
 }

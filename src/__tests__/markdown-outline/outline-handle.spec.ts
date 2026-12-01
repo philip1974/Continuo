@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 // BDD: markdown-outline 第 3 / 4 条 —— Milkdown(编辑 / 预览)视图的大纲句柄:按标题序号读当前节 / 定位 / 快照恢复;句柄登记。见同目录 README。
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({ activateWindow: vi.fn() }));
+vi.mock('@/shell/dock/main-window-focus', () => ({ activateWindow: h.activateWindow }));
+
 import {
   __resetMarkdownOutlineForTest,
   createPmOutlineHandle,
@@ -90,6 +94,7 @@ function setup(opts: { readonly head?: number; readonly tops?: Record<number, nu
 afterEach(() => {
   document.body.innerHTML = '';
   __resetMarkdownOutlineForTest();
+  h.activateWindow.mockClear();
 });
 
 describe('Milkdown 视图的大纲句柄', () => {
@@ -129,6 +134,17 @@ describe('Milkdown 视图的大纲句柄', () => {
     expect(scroller.scrollTop).toBe(0);
     expect(view.focus).toHaveBeenCalledTimes(1);
     expect(handle.revealHeading(9, { focus: false })).toBe(false);
+  });
+
+  // 第 125 轮 B 组审计:大纲在主窗、编辑器在 popout 子窗时只 view.focus(),系统焦点留在主窗,按键落进大纲。
+  it('聚焦定位同时激活编辑器所在窗口(popout 子窗:经 main);不聚焦的定位不激活', () => {
+    const { asView, scroller, view } = setup();
+    const handle = createPmOutlineHandle(() => asView, () => scroller, false);
+    handle.revealHeading(1, { focus: false });
+    expect(h.activateWindow).not.toHaveBeenCalled();
+    handle.revealHeading(1, { focus: true });
+    expect(h.activateWindow).toHaveBeenCalledTimes(1);
+    expect(h.activateWindow).toHaveBeenCalledWith(view.dom.ownerDocument.defaultView);
   });
 
   it('预览定位只滚动、不改选区', () => {

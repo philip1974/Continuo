@@ -30,6 +30,20 @@
 - 选择器画在主窗而焦点在子窗(未标明触发窗口的入口)→ 同样激活主窗
 - main:`window:focus` 激活发起方所在窗口;发起方不对应窗口 → `NO_WINDOW`
 
+### 3. 把焦点交给 popout 子窗里的目标:激活该子窗(第 125 轮 B 组审计)
+
+renderer 的 `window.focus()` 不激活原生窗口(Electron 45):从主窗把焦点交给子窗里的编辑器 / 面板时,DOM 焦点到了子窗,系统焦点
+却留在主窗,接着按的键落进主窗(大纲双击后按键落进大纲)。VSCode `editorPart.activateGroup` → `hostService.moveTop`、
+`editorGroupView` → `hostService.focus(getWindow(...))` 都经主进程。
+
+- 共用 `activateWindow(win)`(`main-window-focus.ts`):目标窗口已获焦、或本应用没有任何窗口获焦(用户在别的应用里)→ 不操作;
+  目标是主窗 → 同第 2 条;目标是子窗 → `window:focus { popoutName }`
+- 入口:重新显示已在子窗里的面板(`revealDockPanel`)、编辑器获焦(`editor-focus-registry` 兑现聚焦时:双击 / Enter 打开文件、
+  Quick Open、新建文件等落进子窗组或反过来从子窗落到主窗)、大纲 / 转到符号聚焦定位(`revealSymbol`、Milkdown `revealHeading`)
+- 是否聚焦仍由入口原有判断决定(`captureEditorFocusIntent` / `shouldRestoreFocus`):只显示不聚焦(资源管理器单击预览、
+  `showEditorGroupPanel`、大纲单击 / 选择器预览)→ 不激活(VSCode `preserveFocus` 打开同样不 moveTop)
+- main:`window:focus` 带 `popoutName` → 激活发起方打开的那个子窗;子窗正在关闭 / 已关 → 不操作
+
 ## 模块
 
 | 文件 | 职责 |
@@ -38,8 +52,10 @@
 | `src/plugins/picker/picker-window.tsx` | `PickerPortal`:按 `hostDocument` portal;子窗关闭 → 关闭 |
 | `src/plugins/picker/use-picker-toggle-hotkey.ts` | ⌘P / ⇧⌘P 在主窗与各 popout 子窗监听 |
 | `src/plugins/command-palette/useCommandHotkeys.ts` | `POPOUT_HOTKEY_COMMAND_IDS` 加转到行 / 打开最近 / 显示所有命令 |
-| `src/shell/dock/main-window-focus.ts` | `focusMainWindowFromPopout` |
-| `electron/main/ipc/window.ipc.ts` | `window:focus` |
+| `src/shell/dock/main-window-focus.ts` | `focusMainWindowFromPopout`、`activateWindow` |
+| `src/panels/Editor/editor-focus-registry.ts` | 兑现编辑器聚焦时激活编辑器组所在窗口 |
+| `src/panels/Editor/markdown-symbol-navigation.ts` / `markdown-outline-registry.ts` | 聚焦定位时激活编辑器所在窗口 |
+| `electron/main/ipc/window.ipc.ts` | `window:focus`(可带 `popoutName`) |
 
 ## E2E
 

@@ -16,7 +16,10 @@ vi.mock('@tanstack/react-virtual', () => ({
 
 import { runMenuCommand } from '@/shell/menu-commands';
 import { PickerModals } from '@/shell/PickerModals';
-import { markDockLayoutRestored, openOrFocusPanelNow, setDockApi } from '@/shell/dock/dock-api-ref';
+import { markDockLayoutRestored, openOrFocusPanelNow, setDockApi, showEditorGroupPanel } from '@/shell/dock/dock-api-ref';
+import { registerEditorFocus, requestEditorFocus } from '@/panels/Editor/editor-focus-registry';
+import { revealSymbol } from '@/panels/Editor/markdown-symbol-navigation';
+import { EditorView } from '@codemirror/view';
 import { trackPopoutDocuments } from '@/shell/dock/popout-documents';
 import { reconcileTerminalPanels } from '@/shell/dock/DockReconciler';
 import { showExplorer } from '@/panels/Explorer/explorer-commands';
@@ -255,5 +258,67 @@ describe('2. 在主窗打开面板 / 视图而焦点在子窗 → 激活主窗',
     menu('workbench.action.quickOpen', false);
     await waitFor(() => expect(dialogIn(document)).not.toBeNull());
     expect(focusWindow).toHaveBeenCalledTimes(1);
+  });
+});
+
+// 第 125 轮 B 组审计:renderer 的 window.focus() 不激活原生窗口(Electron 45),子窗里的目标拿到 DOM 焦点而系统焦点留在主窗,
+// 接着按的键落进主窗。VSCode editorPart.activateGroup → hostService.moveTop / editorGroupView hostService.focus 都经主进程。
+describe('3. 把焦点交给 popout 子窗里的目标 → 经 window:focus 激活该子窗', () => {
+  /** 主窗获焦、子窗未获焦(用户在主窗操作)。 */
+  function mainFocused(win: Window): void {
+    win.name = 'popout-1';
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.spyOn(win.document, 'hasFocus').mockReturnValue(false);
+  }
+
+  it('重新显示已在子窗里的面板(⌘, / 显示输出…)→ 激活该子窗', () => {
+    const { api, win } = withPopout();
+    mainFocused(win);
+    openOrFocusPanelNow(api, 'popped', 'plugin', 'P');
+    expect(focusWindow).toHaveBeenCalledTimes(1);
+    expect(focusWindow).toHaveBeenCalledWith({ popoutName: 'popout-1' });
+  });
+
+  it('子窗已获焦 / 本应用没有任何窗口获焦(用户在别的应用里)→ 不请求', () => {
+    const { api, win } = withPopout();
+    win.name = 'popout-1';
+    const mainHas = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const popoutHas = vi.spyOn(win.document, 'hasFocus').mockReturnValue(true);
+    openOrFocusPanelNow(api, 'popped', 'plugin', 'P');
+    popoutHas.mockReturnValue(false);
+    mainHas.mockReturnValue(false);
+    openOrFocusPanelNow(api, 'popped', 'plugin', 'P');
+    expect(focusWindow).not.toHaveBeenCalled();
+  });
+
+  it('打开文件把焦点交给子窗里的编辑器组(双击资源管理器 / Quick Open …)→ 聚焦编辑器并激活子窗;只显示不聚焦(单击预览)→ 不激活', async () => {
+    const { win, popped } = withPopout();
+    mainFocused(win);
+    const root = win.document.createElement('div');
+    root.setAttribute('data-editor-panel-root', '');
+    root.setAttribute('data-editor-group-id', 'g-popout');
+    win.document.body.appendChild(root);
+    showEditorGroupPanel(popped);
+    expect(focusWindow).not.toHaveBeenCalled();
+
+    const focus = vi.fn();
+    const off = registerEditorFocus('/a.md', focus, 'g-popout');
+    requestEditorFocus('/a.md', 'g-popout');
+    await waitFor(() => expect(focus).toHaveBeenCalledTimes(1));
+    expect(focusWindow).toHaveBeenCalledWith({ popoutName: 'popout-1' });
+    off();
+  });
+
+  it('大纲双击 / Enter 定位到子窗里编辑器的标题(focus)→ 激活子窗;只定位不聚焦 → 不激活', async () => {
+    const { win } = withPopout();
+    mainFocused(win);
+    const view = new EditorView({ doc: '# A\n\n## B\n', parent: win.document.body });
+    const target = { kind: 'codemirror' as const, view, groupId: 'g-popout', tabId: '/a.md', filePath: '/a.md', content: '' };
+    const symbol = { name: 'B', level: 2, line: 3, ordinal: 1 } as never;
+    expect(await revealSymbol(target, symbol, { focus: false, record: false })).toBe(true);
+    expect(focusWindow).not.toHaveBeenCalled();
+    expect(await revealSymbol(target, symbol, { focus: true, record: false })).toBe(true);
+    expect(focusWindow).toHaveBeenCalledWith({ popoutName: 'popout-1' });
+    view.destroy();
   });
 });

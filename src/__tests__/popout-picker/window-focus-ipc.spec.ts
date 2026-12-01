@@ -1,5 +1,5 @@
-// BDD: popout-picker 第 2 条(main 侧)—— window:focus 激活发起方所在窗口(主窗 renderer 在 popout 子窗获焦时把面板 /
-// 选择器打开在主窗后调用)。见同目录 README。
+// BDD: popout-picker 第 2 / 3 条(main 侧)—— window:focus 激活发起方所在窗口(主窗 renderer 在 popout 子窗获焦时把面板 /
+// 选择器打开在主窗后调用);带 popoutName 激活发起方打开的那个子窗(把焦点交给子窗里的目标)。见同目录 README。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WINDOW_CHANNELS } from '../../../electron/shared/window-channels';
 import { registerWindowIpc } from '../../../electron/main/ipc/window.ipc';
@@ -9,6 +9,9 @@ type InvokeHandler = (event: { sender: object; senderFrame: unknown }, raw: unkn
 const electronMock = vi.hoisted(() => ({
   handlers: new Map<string, InvokeHandler>(),
   senderToWindow: new Map<object, { id: number; focus: () => void }>(),
+  allWindows: [] as unknown[],
+  /** popout 子窗 → 打开它的主窗(menuCommandTargetWindow 的语义) */
+  popoutOwner: new Map<unknown, unknown>(),
 }));
 
 vi.mock('electron', () => ({
@@ -20,8 +23,11 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: {
     fromWebContents: vi.fn((sender: object) => electronMock.senderToWindow.get(sender) ?? null),
-    getAllWindows: vi.fn(() => []),
+    getAllWindows: vi.fn(() => electronMock.allWindows),
   },
+}));
+vi.mock('../../../electron/main/lib/menu-command', () => ({
+  menuCommandTargetWindow: (w: unknown) => electronMock.popoutOwner.get(w) ?? w,
 }));
 vi.mock('../../../electron/main/persistence', () => ({ allocateWindowSeq: vi.fn() }));
 
@@ -40,6 +46,8 @@ beforeEach(() => {
   electronMock.handlers.clear();
   electronMock.senderToWindow.clear();
   electronMock.senderToWindow.set(sender, win);
+  electronMock.allWindows = [win];
+  electronMock.popoutOwner.clear();
   registerWindowIpc({ createMainWindow: vi.fn(), relaunchApp: vi.fn(), reloadWindow: vi.fn(), rebuildAppMenu: vi.fn(), runHelpAction: vi.fn() });
 });
 
@@ -47,6 +55,23 @@ describe('window:focus', () => {
   it('激活发起方所在窗口', async () => {
     expect(await invokeFocus()).toEqual({ ok: true, data: undefined });
     expect(win.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('带 popoutName → 激活发起方打开的那个 popout 子窗(不激活主窗);没有该子窗(正在关闭)→ 不操作', async () => {
+    const child = {
+      id: 8,
+      focus: vi.fn(),
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => false, mainFrame: { name: 'popout-1' } },
+    };
+    electronMock.allWindows = [win, child];
+    electronMock.popoutOwner.set(child, win);
+    expect(await invokeFocus(sender, { popoutName: 'popout-1' })).toEqual({ ok: true, data: undefined });
+    expect(child.focus).toHaveBeenCalledTimes(1);
+    expect(win.focus).not.toHaveBeenCalled();
+    expect(await invokeFocus(sender, { popoutName: 'gone' })).toEqual({ ok: true, data: undefined });
+    expect(child.focus).toHaveBeenCalledTimes(1);
+    expect(win.focus).not.toHaveBeenCalled();
   });
 
   it('发起方不对应任何窗口 → NO_WINDOW;多余字段 → 拒绝', async () => {
