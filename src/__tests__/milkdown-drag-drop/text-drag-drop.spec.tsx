@@ -1,0 +1,207 @@
+// @vitest-environment jsdom
+// BDD: milkdown-drag-drop —— Markdown 编辑视图(真实 Crepe,经 MilkdownEditor 挂载)里拖动选中文字插在放下处,整块拖动仍按块间指示线。
+// 见同目录 README.md。jsdom 没有布局:放下处由 posAtCoords 桩给出(ProseMirror 默认 drop 用它),指示线的块间候选全在 (0, 0)。
+import React from 'react';
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Crepe as CrepeType } from '@milkdown/crepe';
+import { dropIndicatorState } from '@milkdown/kit/plugin/cursor';
+import { NodeSelection, TextSelection } from '@milkdown/kit/prose/state';
+import type { EditorView } from '@milkdown/kit/prose/view';
+
+const mocks = vi.hoisted(() => ({ instances: [] as CrepeType[] }));
+vi.mock('@milkdown/crepe', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('@milkdown/crepe')>();
+  class RecordingCrepe extends mod.Crepe {
+    constructor(...args: ConstructorParameters<typeof mod.Crepe>) {
+      super(...args);
+      mocks.instances.push(this);
+    }
+  }
+  return { ...mod, Crepe: RecordingCrepe };
+});
+vi.mock('@/plugins/settings/values-store', async () => ({
+  ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
+  useSettingValue: <T,>(_id: string, fallback: T) => fallback,
+}));
+
+import { MilkdownEditor } from '@/panels/Editor/MilkdownEditor';
+
+const MD = 'First para with **bold** word.\n\nSecond para here.\n\n- item one\n- item two\n';
+
+beforeAll(() => {
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  // jsdom 没有 DragEvent(Crepe 上传器的 handleDrop 判 instanceof)
+  globalThis.DragEvent ??= class extends MouseEvent {} as typeof DragEvent;
+});
+
+afterEach(() => {
+  cleanup();
+  mocks.instances.length = 0;
+});
+
+async function flush(ms = 0): Promise<void> {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, ms));
+  });
+}
+
+async function mountAt(index: number, markdown = MD): Promise<{ crepe: CrepeType; view: EditorView }> {
+  for (let i = 0; i < 100; i++) {
+    const crepe = mocks.instances[index];
+    try {
+      const view = crepe?.editor.ctx.get<EditorView, 'editorView'>('editorView');
+      if (crepe && view?.state) {
+        await flush();
+        expect(crepe.getMarkdown()).toBe(markdown);
+        return { crepe, view };
+      }
+    } catch {
+      /* 尚未就绪 */
+    }
+    await flush(10);
+  }
+  throw new Error('Crepe 未挂载');
+}
+
+async function mountOne(): Promise<{ crepe: CrepeType; view: EditorView }> {
+  render(<MilkdownEditor tabId="/w/a.md" fileName="/w/a.md" defaultValue={MD} />);
+  return mountAt(0);
+}
+
+function range(view: EditorView, needle: string): { from: number; to: number } {
+  let found: { from: number; to: number } | null = null;
+  view.state.doc.descendants((node, p) => {
+    if (!found && node.isText && node.text!.includes(needle)) {
+      const from = p + node.text!.indexOf(needle);
+      found = { from, to: from + needle.length };
+    }
+  });
+  if (!found) throw new Error(`找不到 ${needle}`);
+  return found;
+}
+
+function blockPos(view: EditorView, text: string): number {
+  let pos = -1;
+  view.state.doc.forEach((node, offset) => {
+    if (pos < 0 && node.textContent === text) pos = offset;
+  });
+  if (pos < 0) throw new Error(`找不到块 ${text}`);
+  return pos;
+}
+
+type Dragging = { slice: ReturnType<EditorView['state']['selection']['content']>; move: boolean; node?: NodeSelection };
+
+/** 编辑器里开始拖动:选中文字(ProseMirror dragstart 的 view.dragging,无 node)。 */
+function startTextDrag(view: EditorView, needle: string): void {
+  const { from, to } = range(view, needle);
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+  (view as unknown as { dragging: Dragging }).dragging = { slice: view.state.selection.content(), move: true };
+}
+
+/** 块手柄拖动整块(@milkdown/plugin-block:view.dragging 带被拖块的 NodeSelection)。 */
+function startBlockDrag(view: EditorView, text: string): void {
+  const node = NodeSelection.create(view.state.doc, blockPos(view, text));
+  (view as unknown as { dragging: Dragging }).dragging = { slice: node.content(), move: true, node };
+}
+
+function dragEvent(type: string, x: number, data: Record<string, string> = {}): Event {
+  const e = new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 1 });
+  Object.defineProperty(e, 'dataTransfer', {
+    value: { types: Object.keys(data), files: [], getData: (t: string) => data[t] ?? '', dropEffect: 'move' },
+  });
+  return e;
+}
+
+/** 在 pos 处放下(posAtCoords 桩 = 放下处)。 */
+async function dropAt(view: EditorView, pos: number, data?: Record<string, string>): Promise<Event> {
+  view.posAtCoords = () => ({ pos, inside: -1, affinity: 0 });
+  const e = dragEvent('drop', 7, data);
+  await act(async () => {
+    view.dom.dispatchEvent(e);
+  });
+  return e;
+}
+
+/** 拖到某处时是否显示块间指示线(dropIndicatorState 非空 = 显示)。x 每次不同:上游按坐标缓存。 */
+async function indicatorShownOnDragover(crepe: CrepeType, view: EditorView, x: number): Promise<boolean> {
+  await act(async () => {
+    view.dom.dispatchEvent(dragEvent('dragover', x));
+  });
+  return crepe.editor.ctx.get(dropIndicatorState.key) !== null;
+}
+
+describe('拖动选中文字:插在放下处(ProseMirror 默认落点),不跳到块与块之间', () => {
+  it('选中段落里的粗体词拖到另一段文字中间:插在放下处,原处删除,列表仍紧凑', async () => {
+    const { crepe, view } = await mountOne();
+    startTextDrag(view, 'bold');
+    const e = await dropAt(view, range(view, 'here').to);
+    expect(e.defaultPrevented).toBe(true);
+    expect(crepe.getMarkdown()).toBe('First para with  word.\n\nSecond para here**bold**.\n\n- item one\n- item two\n');
+  });
+
+  it('拖到列表项文字里:插进该项,不新开列表项、不把列表变松散', async () => {
+    const { crepe, view } = await mountOne();
+    startTextDrag(view, 'bold');
+    await dropAt(view, range(view, 'item').to);
+    expect(crepe.getMarkdown()).toBe('First para with  word.\n\nSecond para here.\n\n- item**bold** one\n- item two\n');
+  });
+
+  it('一次撤销还原拖放前的文档', async () => {
+    const { crepe, view } = await mountOne();
+    startTextDrag(view, 'bold');
+    await dropAt(view, range(view, 'here').to);
+    const { undo } = await import('@milkdown/kit/prose/history');
+    expect(undo(view.state, view.dispatch)).toBe(true);
+    expect(crepe.getMarkdown()).toBe(MD);
+  });
+
+  it('拖动文字经过编辑器时不显示块间指示线(落点不在块与块之间,不画误导的线)', async () => {
+    const { crepe, view } = await mountOne();
+    startTextDrag(view, 'bold');
+    expect(await indicatorShownOnDragover(crepe, view, 11)).toBe(false);
+  });
+
+  it('从别的编辑器(另一个组的 Markdown 编辑视图)拖来的文字:同样插在放下处', async () => {
+    render(
+      <>
+        <MilkdownEditor tabId="/w/a.md" fileName="/w/a.md" defaultValue={MD} />
+        <MilkdownEditor tabId="/w/b.md" fileName="/w/b.md" defaultValue={MD} />
+      </>,
+    );
+    const a = await mountAt(0);
+    const b = await mountAt(1);
+    startTextDrag(a.view, 'bold');
+    expect(await indicatorShownOnDragover(b.crepe, b.view, 12)).toBe(false);
+    await dropAt(b.view, range(b.view, 'here').to, { 'text/html': '<strong>bold</strong>', 'text/plain': 'bold' });
+    expect(b.crepe.getMarkdown()).toBe('First para with **bold** word.\n\nSecond para here**bold**.\n\n- item one\n- item two\n');
+  });
+});
+
+describe('整块拖动(块手柄):仍按块间指示线落到块与块之间', () => {
+  it('拖动时显示指示线;放下后整块移到块间,文字中的落点不拆开别的块', async () => {
+    const { crepe, view } = await mountOne();
+    startBlockDrag(view, 'Second para here.');
+    expect(await indicatorShownOnDragover(crepe, view, 13)).toBe(true);
+    const e = await dropAt(view, range(view, 'bold').from);
+    expect(e.defaultPrevented).toBe(true);
+    const md = crepe.getMarkdown();
+    expect(md.split('\n\n').filter((b) => b === 'Second para here.')).toHaveLength(1);
+    expect(md).toContain('First para with **bold** word.');
+    expect(md).toContain('- item one\n- item two\n');
+  });
+
+  it('从别的编辑器用块手柄拖来的整块:目标编辑器同样显示指示线', async () => {
+    render(
+      <>
+        <MilkdownEditor tabId="/w/a.md" fileName="/w/a.md" defaultValue={MD} />
+        <MilkdownEditor tabId="/w/b.md" fileName="/w/b.md" defaultValue={MD} />
+      </>,
+    );
+    const a = await mountAt(0);
+    const b = await mountAt(1);
+    startBlockDrag(a.view, 'Second para here.');
+    expect(await indicatorShownOnDragover(b.crepe, b.view, 14)).toBe(true);
+  });
+});

@@ -1,0 +1,105 @@
+// Markdown 编辑模式拖动选中文字插在放下处(第一〇六轮审计 B 组;见 src/__tests__/milkdown-drag-drop/README.md):
+//  1. 双击选中粗体词拖到另一段文字后:插在放下处,拖动中不显示块间指示线;保存后紧凑列表不变;一次撤销还原;
+//  2. 列表项文字拖到标题末尾:插进标题,不在文件开头新开列表。
+// 拖放用合成的 DragEvent(真实布局下 ProseMirror 按 clientX / Y 求落点),不碰系统剪贴板。
+import { readFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { Page } from '@playwright/test';
+import { test, expect } from './fixtures/with-workspace';
+import { EDITOR_MODE_EDIT, editorModeButton, openWorkspaceFile } from './helpers/editor';
+
+const PM = 'main .milkdown .ProseMirror';
+const MD = '# Title\n\nFirst para with **bold** word.\n\nSecond para here.\n\n- item one\n- item two\n';
+
+async function openInEdit(window: Page, workspaceRoot: string): Promise<string> {
+  const file = path.join(workspaceRoot, 'drag.md');
+  writeFileSync(file, MD);
+  await openWorkspaceFile(window, ['drag.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await expect(window.locator(PM)).toBeVisible({ timeout: 10_000 });
+  return file;
+}
+
+/** 文字在视口里的矩形(编辑区里第一个含它的文本节点)。 */
+async function wordBox(window: Page, word: string): Promise<{ x: number; y: number; w: number; h: number }> {
+  return window.evaluate(
+    ({ pm, word }) => {
+      const root = document.querySelector(pm)!;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = n.textContent!.indexOf(word);
+        if (i < 0) continue;
+        const r = document.createRange();
+        r.setStart(n, i);
+        r.setEnd(n, i + word.length);
+        const b = r.getBoundingClientRect();
+        return { x: b.x, y: b.y, w: b.width, h: b.height };
+      }
+      throw new Error(`not found ${word}`);
+    },
+    { pm: PM, word },
+  );
+}
+
+/** 双击选中 word,拖到 target 文字之后放下;返回拖到放下处时块间指示线是否显示。 */
+async function dragWordAfter(window: Page, word: string, target: string): Promise<boolean> {
+  const wb = await wordBox(window, word);
+  await window.mouse.dblclick(wb.x + wb.w / 2, wb.y + wb.h / 2);
+  await expect.poll(() => window.evaluate(() => document.getSelection()!.toString())).toBe(word);
+  const tb = await wordBox(window, target);
+  const from = { x: wb.x + wb.w / 2, y: wb.y + wb.h / 2 };
+  const to = { x: tb.x + tb.w + 1, y: tb.y + tb.h / 2 };
+  const startEl = await window.evaluateHandle(({ x, y }) => document.elementFromPoint(x, y)!, from);
+  await startEl.evaluate((el, { from, to }) => {
+    const dt = new DataTransfer();
+    const opts = (p: { x: number; y: number }): DragEventInit => ({ dataTransfer: dt, bubbles: true, cancelable: true, clientX: p.x, clientY: p.y });
+    el.dispatchEvent(new DragEvent('dragstart', opts(from)));
+    const tgt = document.elementFromPoint(to.x, to.y)!;
+    tgt.dispatchEvent(new DragEvent('dragenter', opts(to)));
+    tgt.dispatchEvent(new DragEvent('dragover', opts(to)));
+    (window as unknown as { __tgt: Element; __dt: DataTransfer }).__tgt = tgt;
+    (window as unknown as { __tgt: Element; __dt: DataTransfer }).__dt = dt;
+  }, { from, to });
+  const indicator = await window.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('.milkdown-drop-indicator');
+    return !!el && getComputedStyle(el).display !== 'none';
+  });
+  await startEl.evaluate((el, to) => {
+    const w = window as unknown as { __tgt: Element; __dt: DataTransfer };
+    const opts: DragEventInit = { dataTransfer: w.__dt, bubbles: true, cancelable: true, clientX: to.x, clientY: to.y };
+    w.__tgt.dispatchEvent(new DragEvent('drop', opts));
+    el.dispatchEvent(new DragEvent('dragend', opts));
+  }, to);
+  return indicator;
+}
+
+async function save(window: Page): Promise<void> {
+  await window.keyboard.press('ControlOrMeta+KeyS');
+}
+
+test('拖动选中的粗体词到另一段文字后:插在放下处、不显示块间线;保存后列表仍紧凑;一次撤销还原', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot);
+  expect(await dragWordAfter(window, 'bold', 'here')).toBe(false);
+  await expect(window.locator(`${PM} p`, { hasText: 'Second para' })).toHaveText('Second para herebold.');
+  await expect(window.locator(`${PM} li`)).toHaveCount(2);
+  await save(window);
+  await expect
+    .poll(() => readFile(file, 'utf8'))
+    .toBe('# Title\n\nFirst para with  word.\n\nSecond para here**bold**.\n\n- item one\n- item two\n');
+
+  await window.keyboard.press('ControlOrMeta+KeyZ');
+  await expect(window.locator(`${PM} p`, { hasText: 'First para' })).toHaveText('First para with bold word.');
+  await save(window);
+  await expect.poll(() => readFile(file, 'utf8')).toBe(MD);
+});
+
+test('列表项文字拖到标题末尾:插进标题,不在文件开头新开列表', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot);
+  expect(await dragWordAfter(window, 'two', 'Title')).toBe(false);
+  await expect(window.locator(`${PM} h1`)).toHaveText('Titletwo');
+  await save(window);
+  await expect
+    .poll(() => readFile(file, 'utf8'))
+    .toBe('# Titletwo\n\nFirst para with **bold** word.\n\nSecond para here.\n\n- item one\n- item\n');
+});

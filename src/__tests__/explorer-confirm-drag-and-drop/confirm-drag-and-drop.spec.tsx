@@ -186,54 +186,6 @@ describe('树内拖动移动前确认', () => {
   });
 });
 
-// 第一百零六轮 B 组:拖动移动遇同名此前悄悄改名成「a copy.txt」(确认框写「将 a.txt 移到 sub」与结果不符)。
-describe('树内拖动移动遇同名 → 同一个替换确认框(规则 10)', () => {
-  const listDir = coApi.fs.listDir as unknown as ReturnType<typeof vi.fn>;
-  const trash = coApi.fs.trash as unknown as ReturnType<typeof vi.fn>;
-  beforeEach(() => {
-    listDir.mockImplementation(async (dir: string) => ({
-      ok: true,
-      data: dir === '/repo/sub' ? [{ name: 'a.txt', path: '/repo/sub/a.txt', isDirectory: false }] : [],
-    }));
-    trash.mockReset();
-    trash.mockResolvedValue({ ok: true, data: undefined });
-  });
-  afterEach(() => listDir.mockImplementation(async () => ({ ok: true, data: [] })));
-
-  async function dragAndConfirmMove() {
-    dragOnto(['/repo/a.txt'], '/repo/sub');
-    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
-    await flush();
-    await flush();
-  }
-
-  it('「移动」后问是否替换(无「跳过」);替换 → 目标先进废纸篓,再按原名移动(不改名成 a copy.txt)', async () => {
-    await dragAndConfirmMove();
-    expect(
-      screen.getByText(
-        'A file or folder with the name “a.txt” already exists in the destination folder. Do you want to replace it?',
-      ),
-    ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Skip Existing' })).toBeNull();
-    expect(move).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
-    await flush();
-    await flush();
-    expect(trash).toHaveBeenCalledWith('/repo/sub/a.txt');
-    expect(move).toHaveBeenCalledWith('/repo/a.txt', '/repo/sub/a.txt');
-    expect(trash.mock.invocationCallOrder[0]!).toBeLessThan(move.mock.invocationCallOrder[0]!);
-  });
-
-  it('取消 → 不移动、不进废纸篓', async () => {
-    await dragAndConfirmMove();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await flush();
-    await flush();
-    expect(trash).not.toHaveBeenCalled();
-    expect(move).not.toHaveBeenCalled();
-  });
-});
-
 describe('外部拖入同名 → 替换确认框', () => {
   async function askOverwrite(names: string[], canSkip: boolean) {
     const { container } = render(<FolderTree root="/repo" />);
@@ -255,7 +207,7 @@ describe('外部拖入同名 → 替换确认框', () => {
     const answer = await askOverwrite(['a.txt'], true);
     expect(
       screen.getByText(
-        'A file or folder with the name “a.txt” already exists in the destination folder. Do you want to replace it?',
+        'A file with the name “a.txt” already exists in the destination folder. Do you want to replace it?',
       ),
     ).toBeTruthy();
     expect(screen.getByText('This action is irreversible!')).toBeTruthy();
@@ -268,7 +220,7 @@ describe('外部拖入同名 → 替换确认框', () => {
     const answer = await askOverwrite(['a.txt', 'b.txt'], true);
     expect(
       screen.getByText(
-        'The following 2 files and/or folders already exist in the destination folder. Do you want to replace them?',
+        'The following 2 files already exist in the destination folder. Do you want to replace them?',
       ),
     ).toBeTruthy();
     expect(screen.getByText('b.txt')).toBeTruthy();

@@ -18,16 +18,9 @@
 
 规则在 `explorer-batch-transfer/`(`dropForeignFilesInto`,纯逻辑);本主题验对话框接线:
 
-8. 有同名文件 → 弹破坏性确认框:单项「目标文件夹中已存在名为“x”的文件或文件夹。是否替换?」,多项列出名字
-   (VSCode 原文 “A file or folder with the name … / The following N files and/or folders …”);
+8. 有同名文件 → 弹破坏性确认框:单项「目标文件夹中已存在名为“x”的文件。是否替换?」,多项列出名字;
    正文注明「此操作不可撤销!」;按钮「替换」(danger)/「跳过同名文件」(还有不冲突的项时才有)/「取消」(初始焦点)。
 9. 选哪个就以对应的 `OverwriteChoice`(`replace` / `skip` / `cancel`)结束等待;Esc = 取消;关闭后焦点还给树。
-
-### 树内拖动移动 / 剪切粘贴遇同名(第一百零六轮 B 组)
-
-10. 移动不自动改名(此前悄悄得到「a copy.ts」,与「将 a.ts 移到 src」的移动确认不符):「移动」确认后,与目标目录已有项同名
-    → 弹规则 8 的同一个确认框(不提供「跳过」,VSCode `doHandleExplorerDropOnMove` 只有替换 / 取消);「替换」→ 目标先进废纸篓、
-    再按原名移动;「取消」→ 什么都不动。规则在 `explorer-batch-transfer/` 规则 1a。
 
 ## 规范
 

@@ -1728,6 +1728,10 @@
 - [`no-dangling-import.spec.ts`](./migration-step2-buffer-merge/no-dangling-import.spec.ts)
 - [`replay-completeness.spec.ts`](./migration-step2-buffer-merge/replay-completeness.spec.ts)
 
+## [milkdown-drag-drop](./milkdown-drag-drop/README.md)
+
+- [`text-drag-drop.spec.tsx`](./milkdown-drag-drop/text-drag-drop.spec.tsx)
+
 ## [milkdown-list-integrity](./milkdown-list-integrity/README.md)
 
 - [`list-integrity.spec.tsx`](./milkdown-list-integrity/list-integrity.spec.tsx)

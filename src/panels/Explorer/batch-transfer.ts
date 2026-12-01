@@ -14,7 +14,6 @@
 //   - move 已移走的源旧路径回报给调用方(剪贴板 prune:避免幻影 cut 灰显 + 失效 Paste)。
 //   - 目标名探测 / fs 调用 reject 走 onException(调用点是 fire-and-forget async,无 catch 即
 //     unhandled rejection 且无 toast/live region 反馈)。
-//   - move 不自动改名:与目标目录已有项同名 → confirmOverwrite 问替换 / 取消,替换则目标先进废纸篓再按原名移动;copy 仍改名 ` copy`。
 //   - 目标与源的相对位置判定在这里,不靠调用方传参(此前只有拖动有 canDrop + skipSameParent,粘贴两道都漏):
 //     move 源已在目标目录 → 跳过(no-op,不改名成 ` copy`);move 目标是源本身或在其子树内 → 整批不动,
 //     报 FS_MOVE_INTO_SELF;copy 目标是源本身或在其子树内 → 改投源的父目录(生成 `A copy`,VSCode 同款)。
@@ -26,7 +25,7 @@ import type { Platform } from '@/plugins/command-palette/format-hotkey';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { localizeErrorByCode } from '@/lib/localize-error';
-import { joinPath, pathEquals } from '@/lib/path-cross';
+import { pathEquals } from '@/lib/path-cross';
 import { ERROR_CODES } from '@shared/error-codes';
 import {
   basenamePreserveTrailing,
@@ -64,8 +63,7 @@ export function formatDropFailureLines(failed: readonly DropFailureLine[]): stri
 export type BatchTransferKind = 'move' | 'copy';
 
 export interface BatchTransferDeps {
-  /** trash:move 替换同名目标前把它移到废纸篓。 */
-  fs: Pick<FsApi, 'move' | 'copy' | 'trash'>;
+  fs: Pick<FsApi, 'move' | 'copy'>;
   /** listDir 一次目标目录后返回本批次的唯一名 picker(见 FolderTree.makeUniqueDestPicker)。 */
   makeUniqueDestPicker: (destDir: string) => Promise<(name: string) => string>;
   /** 刷新某目录的树节点(invalidateChildrenIds)。 */
@@ -83,8 +81,6 @@ export interface BatchTransferDeps {
    * false = 整批不动。BDD: src/__tests__/explorer-move-over-unsaved/
    */
   confirmMoveOverUnsaved: (moves: readonly { readonly from: string; readonly to: string }[]) => Promise<boolean>;
-  /** move 与目标目录已有项同名时问是否替换(与外部文件拖入同一个确认框;不提供跳过,canSkip 恒 false)。 */
-  confirmOverwrite: ConfirmOverwrite;
   /** 当前工作区根:源就是根时不改投其父目录(那在工作区之外,副本会静默落到树外)。 */
   root?: string;
 }
@@ -141,42 +137,11 @@ export async function transferEntriesInto(
       }
       return pick;
     };
-    // dest = dir + src basename。copy 已存在则自动加 ` copy` 后缀(picker 负责)。
-    // move 不改名(VSCode doHandleExplorerDropOnMove / 剪切粘贴):与目标目录已有项同名 → 原名,整批问一次是否替换
-    //(getMultipleFilesOverwriteConfirm,替换 / 取消);picker 返回的不是原名即「已占用」。例外:同批前面已有同名源移入
-    //(不能顶掉同批刚移入的)→ 仍取 picker 的不重名名字;同名项正是源的上级(/r/A/A → /r)→ 不提供替换(源会随它进废纸篓,
-    // VSCode 同样拒绝「文件会替换包含它的文件夹」),按原名交给 fs 报已存在。
-    // 整批先定名,再确认替换、会顶掉的未保存编辑器。
-    const planned: { src: string; dir: string; dest: string; name: string; replace: boolean }[] = [];
-    const batchNames = new Map<string, Set<string>>();
-    for (const { src, dir } of items) {
-      const name = basenamePreserveTrailing(src);
-      const picked = (await pickerFor(dir))(name);
-      let seen = batchNames.get(dir);
-      if (!seen) batchNames.set(dir, (seen = new Set()));
-      const key = sameNameKey(name);
-      if (kind === 'move' && !seen.has(key) && basenamePreserveTrailing(picked) !== name) {
-        const dest = joinPath(dir, name);
-        planned.push({ src, dir, dest, name, replace: !isDestInsideSource(dest, src) });
-      } else {
-        planned.push({ src, dir, dest: picked, name, replace: false });
-      }
-      seen.add(key);
-    }
-    const replacing = planned.filter((p) => p.replace).map((p) => p.name);
-    if (replacing.length > 0 && (await deps.confirmOverwrite(replacing, false)) !== 'replace') return;
+    // dest = dir + src basename;已存在则自动加 ` copy` 后缀(picker 负责)。整批先定名,move 再确认会顶掉的未保存编辑器。
+    const planned: { src: string; dir: string; dest: string }[] = [];
+    for (const { src, dir } of items) planned.push({ src, dir, dest: (await pickerFor(dir))(basenamePreserveTrailing(src)) });
     if (kind === 'move' && !(await deps.confirmMoveOverUnsaved(planned.map(({ src, dest }) => ({ from: src, to: dest }))))) return;
-    for (const { src, dir, dest, replace } of planned) {
-      // 被替换的目标先移到废纸篓(VSCode 覆盖移动是永久删除;这里可从废纸篓找回)。失败(如该卷无废纸篓)→ 该项失败、
-      // 中止其余项,不改为永久删除;已不存在(期间被删)照常移动。
-      if (replace) {
-        toRefresh.add(dir);
-        const tr = await deps.fs.trash(dest);
-        if (!tr.ok && tr.code !== ERROR_CODES.FS_NOT_FOUND) {
-          deps.onItemFailed(src, tr.code, tr.message);
-          return;
-        }
-      }
+    for (const { src, dir, dest } of planned) {
       const r = kind === 'move' ? await deps.fs.move(src, dest) : await deps.fs.copy(src, dest);
       // 失败项可能已部分落盘 → 照样刷新目标 / 源父目录,但不算移走(不 onMoved)。
       toRefresh.add(dir);

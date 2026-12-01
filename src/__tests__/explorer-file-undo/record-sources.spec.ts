@@ -16,7 +16,6 @@ describe('transferEntriesInto · onCopied', () => {
         copy: vi.fn(async (src: string) =>
           src === '/ws/b' ? { ok: false as const, code: 'FS_IO', message: 'x' } : OK,
         ),
-        trash: vi.fn(async () => OK),
       },
       makeUniqueDestPicker: async (dir) => (name) => `${dir}/${name}`,
       refreshDir: vi.fn(),
@@ -25,7 +24,6 @@ describe('transferEntriesInto · onCopied', () => {
       onItemFailed: vi.fn(),
       onException: vi.fn(),
       confirmMoveOverUnsaved: vi.fn(async () => true),
-      confirmOverwrite: vi.fn(async () => 'cancel' as const),
     });
     expect(onCopied.mock.calls).toEqual([['/ws/a', '/ws/d/a']]);
   });
