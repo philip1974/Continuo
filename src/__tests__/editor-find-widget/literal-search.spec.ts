@@ -15,7 +15,15 @@ import {
   SearchQuery,
   setSearchQuery,
 } from '@codemirror/search';
-import { LiteralSearchQuery, escapeRegExpCharacters, literalCursor } from '../../panels/Editor/literal-search';
+import { codeFolding, foldEffect } from '@codemirror/language';
+import {
+  LiteralSearchQuery,
+  escapeRegExpCharacters,
+  literalCursor,
+  literalHighlightRanges,
+  literalSearchHighlighter,
+} from '../../panels/Editor/literal-search';
+import { codeMirrorFind } from '../../panels/Editor/codemirror-find';
 
 const vscode = (doc: string, text: string, caseSensitive: boolean): number[][] =>
   [...doc.matchAll(new RegExp(escapeRegExpCharacters(text), caseSensitive ? 'gu' : 'giu'))].map((m) => [
@@ -181,13 +189,66 @@ describe('literalCursor 的边界情形', () => {
   it('高亮:可见范围之前起始的长匹配(查找词 > 250 字)也高亮', () => {
     const search = 'x'.repeat(300);
     const state = EditorState.create({ doc: `${search}${'y'.repeat(1000)}` });
-    const impl = (new LiteralSearchQuery({ search }) as unknown as { create(): Highlighter }).create();
-    const found: number[][] = [];
-    impl.highlight(state, 280, 600, (from, to) => found.push([from, to]));
-    expect(found).toEqual([[0, 300]]);
+    const found = literalHighlightRanges(state, new LiteralSearchQuery({ search }), [{ from: 280, to: 600 }]);
+    expect(found.map((r) => [r.from, r.to])).toEqual([[0, 300]]);
+  });
+
+  it('高亮:查找词超过 500 字、两段可见范围的扫描余量相交时,结果仍按起点有序且互不重叠(各段扫描窗口不相交)', () => {
+    const line = 'a'.repeat(99);
+    const doc = Array.from({ length: 60 }, () => line).join('\n');
+    const state = EditorState.create({ doc });
+    const search = `${line}\n`.repeat(10);
+    // 间隙 600 ∈ [500, 2000):@codemirror/search 的合并规则(间隙 < 500)不合并,余量 1000 的两段窗口相交
+    const found = literalHighlightRanges(state, new LiteralSearchQuery({ search }), [
+      { from: 0, to: 2099 },
+      { from: 2699, to: 3599 },
+    ]);
+    expect(found.length).toBeGreaterThan(0);
+    for (let i = 1; i < found.length; i++) expect(found[i]!.from).toBeGreaterThanOrEqual(found[i - 1]!.to);
+    for (const r of found) expect(doc.slice(r.from, r.to)).toBe(search);
   });
 });
 
-interface Highlighter {
-  highlight(state: EditorState, from: number, to: number, add: (from: number, to: number) => void): void;
-}
+describe('查找高亮(真实 EditorView + 折叠):长查找词不让高亮插件崩溃', () => {
+  it('60 行相同文本折叠中段,查 1000 字的非正则查找词:无异常,高亮与正则等价查询一致且无嵌套', () => {
+    const line = 'a'.repeat(99);
+    const doc = Array.from({ length: 60 }, () => line).join('\n');
+    const errors: unknown[] = [];
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [codeFolding(), codeMirrorFind, EditorView.exceptionSink.of((e) => errors.push(e))],
+      }),
+      parent: document.body,
+    });
+    views.push(view);
+    const d = view.state.doc;
+    view.dispatch({ effects: foldEffect.of({ from: d.line(21).to, to: d.line(27).to }) });
+    const ranges = view.visibleRanges;
+    expect(ranges.length).toBe(2);
+    const gap = ranges[1]!.from - ranges[0]!.to;
+    expect(gap).toBeGreaterThanOrEqual(500);
+    expect(gap).toBeLessThan(2000);
+    openSearchPanel(view);
+    const search = `${line}\n`.repeat(10);
+    const marks = () => [...view.contentDOM.querySelectorAll('.cm-searchMatch')];
+    view.dispatch({ effects: setSearchQuery.of(new LiteralSearchQuery({ search })) });
+    expect(errors).toEqual([]);
+    // 两段合并扫描(窗口 [0, 3599 + 1000]):与整篇查找的匹配一致(含跨折叠的 [2000, 3000]),每个匹配只画一次
+    const deco: number[][] = [];
+    view.plugin(literalSearchHighlighter)!.decorations.between(0, d.length, (from, to) => void deco.push([from, to]));
+    expect(deco).toEqual([
+      [0, 1000],
+      [1000, 2000],
+      [2000, 3000],
+      [3000, 4000],
+    ]);
+    expect(deco).toEqual(cursorRanges(literalCursor(d, search, false, 0, d.length)).slice(0, 4));
+    expect(marks().length).toBeGreaterThan(0);
+    expect(marks().some((el) => el.parentElement?.closest('.cm-searchMatch'))).toBe(false);
+    // 正则模式仍由 @codemirror/search 画(余量 250),同样不出错
+    view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: escapeRegExpCharacters(search), regexp: true })) });
+    expect(marks().length).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+});

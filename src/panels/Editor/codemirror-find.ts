@@ -57,7 +57,7 @@ import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { editorFindHistory, formatFindCount, type FindCountState } from './find-widget-model';
 import { MatchScan } from './find-match-scan';
 import { buildReplaceStringWithCasePreserved } from './find-preserve-case';
-import { LiteralSearchQuery, escapeRegExpCharacters } from './literal-search';
+import { LiteralSearchQuery, escapeRegExpCharacters, literalSearchHighlighter } from './literal-search';
 
 type ToggleField = 'caseSensitive' | 'wholeWord' | 'regexp';
 
@@ -1178,6 +1178,8 @@ const findWidgetCore: Extension = [
   // literal:非正则查询按字面量(默认面板 commit 丢掉的 literal 由 findScopeSync 补回);scrollToMatch:CodeMirror 自己的
   // findNext / findPrevious 也按视口外居中滚动
   search({ literal: true, scrollToMatch: (range, view) => revealMatch(view, range) }),
+  // 非正则查询的查找高亮(searchHighlighter 的固定合并余量配不上长查找词的扫描余量,见 literal-search)
+  literalSearchHighlighter,
   keymap.of([
     { key: 'Alt-c', mac: 'Mod-Alt-c', run: toggleSearchOption('caseSensitive'), scope: 'editor search-panel' },
     { key: 'Alt-w', mac: 'Mod-Alt-w', run: toggleSearchOption('wholeWord'), scope: 'editor search-panel' },

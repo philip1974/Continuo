@@ -18,8 +18,9 @@
 //(见 LICENSE-3RD-PARTY.md)。
 // BDD: src/__tests__/editor-find-widget/、src/__tests__/editor-text-commands/、src/__tests__/editor-occurrences-highlight/
 
-import { CharCategory, EditorState, type Text } from '@codemirror/state';
-import { SearchQuery } from '@codemirror/search';
+import { CharCategory, EditorState, RangeSetBuilder, type Text } from '@codemirror/state';
+import { getSearchQuery, SearchQuery, searchPanelOpen } from '@codemirror/search';
+import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 
 /** 正则元字符转义(VSCode strings.escapeRegExpCharacters:`u` 模式下 `\-` 等多余转义是语法错误,不能多转)。 */
 export const escapeRegExpCharacters = (text: string): string => text.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&');
@@ -247,12 +248,69 @@ class LiteralQuery {
     return ranges;
   }
 
-  highlight(state: EditorState, from: number, to: number, add: (from: number, to: number) => void): void {
-    const margin = Math.max(HIGHLIGHT_MARGIN, this.spec.search.length);
-    const cursor = queryCursor(this.spec, state, Math.max(0, from - margin), Math.min(to + margin, state.doc.length));
-    while (!cursor.next().done) add(cursor.value.from, cursor.value.to);
-  }
+  /**
+   * @codemirror/search 的 searchHighlighter 按固定余量 250 合并可见范围(间隙 < 500 才合并)、各段写入同一 builder;余量大于 250
+   * 时相邻两段的扫描窗口相交,写入乱序即抛错、插件被停用。非正则查询的高亮改由 literalSearchHighlighter 画(按实际余量合并)。
+   */
+  highlight(): void {}
 }
+
+/**
+ * 非正则查询要高亮的匹配:同 @codemirror/search searchHighlighter(Ported from codemirror/search src/search.ts,见文件头),
+ * 但余量取 max(250, 查找词长)(起点在可见范围之前的长匹配也扫到),且间隙小于两倍余量的可见范围合并成一段 —— 各段扫描窗口
+ * 互不相交,结果按起点有序、互不重叠。
+ */
+export function literalHighlightRanges(
+  state: EditorState,
+  query: LiteralSearchQuery,
+  visible: readonly { from: number; to: number }[],
+): Range[] {
+  const margin = Math.max(HIGHLIGHT_MARGIN, query.search.length);
+  const out: Range[] = [];
+  for (let i = 0; i < visible.length; i++) {
+    const { from } = visible[i]!;
+    let { to } = visible[i]!;
+    while (i < visible.length - 1 && to > visible[i + 1]!.from - 2 * margin) to = visible[++i]!.to;
+    const cursor = queryCursor(query, state, Math.max(0, from - margin), Math.min(to + margin, state.doc.length));
+    while (!cursor.next().done) out.push(cursor.value);
+  }
+  return out;
+}
+
+const matchMark = Decoration.mark({ class: 'cm-searchMatch' });
+const selectedMatchMark = Decoration.mark({ class: 'cm-searchMatch cm-searchMatch-selected' });
+
+/** 非正则查询的查找高亮(取代 searchHighlighter 对 LiteralSearchQuery 的绘制;更新时机同它)。 */
+export const literalSearchHighlighter = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(readonly view: EditorView) {
+      this.decorations = this.build();
+    }
+    update(u: ViewUpdate): void {
+      if (
+        u.docChanged ||
+        u.selectionSet ||
+        u.viewportChanged ||
+        getSearchQuery(u.state) !== getSearchQuery(u.startState) ||
+        searchPanelOpen(u.state) !== searchPanelOpen(u.startState)
+      )
+        this.decorations = this.build();
+    }
+    build(): DecorationSet {
+      const { state } = this.view;
+      const query = getSearchQuery(state);
+      if (!(query instanceof LiteralSearchQuery) || !query.valid || !searchPanelOpen(state)) return Decoration.none;
+      const builder = new RangeSetBuilder<Decoration>();
+      for (const { from, to } of literalHighlightRanges(state, query, this.view.visibleRanges)) {
+        const selected = state.selection.ranges.some((r) => r.from === from && r.to === to);
+        builder.add(from, to, selected ? selectedMatchMark : matchMark);
+      }
+      return builder.finish();
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
 
 /**
  * 非正则查询(查询一律 literal):字段 / 复选框 / eq 同普通 SearchQuery(regexp 为 false),匹配按 VSCode 语义(见文件头)。
