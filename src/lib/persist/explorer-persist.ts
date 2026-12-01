@@ -374,6 +374,9 @@ function toViewStateEntry(path: string, v: PersistedEditorViewState, group?: str
   if (sel && Number.isFinite(sel.anchor) && Number.isFinite(sel.head)) {
     out.selection = { anchor: viewInt(sel.anchor, 0), head: viewInt(sel.head, 0) };
     if (v.topLine !== undefined && Number.isFinite(v.topLine)) out.topLine = viewInt(v.topLine, 1);
+    if (out.topLine !== undefined && v.topOffset !== undefined && Number.isFinite(v.topOffset) && v.topOffset > 0) {
+      out.topOffset = viewScroll(v.topOffset);
+    }
     const folds = (v.folds ?? [])
       .filter((f) => Number.isFinite(f.from) && Number.isFinite(f.to))
       .slice(0, EDITOR_VIEW_FOLDS_MAX)

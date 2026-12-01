@@ -3,6 +3,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 
 vi.mock('@/plugins/settings/values-store', async () => ({
@@ -121,7 +122,7 @@ describe('磁盘契约:editor 段的视图状态与 Markdown 模式(读≡写同
       activePath: '/w/a.ts',
       mode: 'preview',
       viewStates: [
-        { path: '/w/a.ts', selection: { anchor: 3, head: 5 }, topLine: 2 },
+        { path: '/w/a.ts', selection: { anchor: 3, head: 5 }, topLine: 2, topOffset: 20.5 },
         { path: '/w/b.md', scrollTop: 120.5 },
         { path: '/w/c.png', image: { scale: 2, scrollLeft: 10, scrollTop: 20 } },
         { path: '/w/d.png', image: { scale: 'fit', scrollLeft: 0, scrollTop: 0 } },
@@ -135,6 +136,7 @@ describe('磁盘契约:editor 段的视图状态与 Markdown 模式(读≡写同
     ['非整数偏移', { path: '/w/a', selection: { anchor: 1.5, head: 0 } }],
     ['首行 0', { path: '/w/a', topLine: 0 }],
     ['负滚动', { path: '/w/a', scrollTop: -1 }],
+    ['负行内偏移', { path: '/w/a', topLine: 2, topOffset: -1 }],
     ['缩放越界', { path: '/w/a', image: { scale: 100, scrollLeft: 0, scrollTop: 0 } }],
     ['未知字段', { path: '/w/a', cursor: 1 }],
   ])('畸形条目(%s)读写都拒', (_name, entry) => {
@@ -186,6 +188,19 @@ describe('写快照:打开中的 tab 的视图状态 + 非默认模式', () => {
     expect(entry.topLine).toBeGreaterThan(40);
   });
 
+  it('滚动后 → 另记视口顶在顶部可见行行块里的偏移(topOffset,px);未滚动(偏移 0)不写', () => {
+    const long = Array.from({ length: 200 }, (_, i) => `line${i + 1}`).join('\n');
+    useEditorStore.setState({ tabs: [createTab('/w/long.ts', long)], activeTabId: '/w/long.ts' });
+    const { view } = mountCode('/w/long.ts', long);
+    expect(snapshotFromStores().windows[0]!.editor!.viewStates![0]!.topOffset).toBeUndefined();
+    view.scrollDOM.scrollTop = view.defaultLineHeight * 50 + 3;
+    const entry = snapshotFromStores().windows[0]!.editor!.viewStates![0]!;
+    const top = view.lineBlockAt(view.state.doc.line(entry.topLine!).from).top;
+    expect(entry.topOffset).toBeCloseTo(view.scrollDOM.scrollTop - top, 5);
+    expect(entry.topOffset).toBeGreaterThan(0);
+    expect(ExplorerWritableSnapshotSchema.safeParse(snapshotFromStores()).success).toBe(true);
+  });
+
   it('无任何视图状态 / 模式为默认 source → 不写这两个字段(旧形态不变)', () => {
     useEditorStore.setState({ tabs: [createTab('/w/a.ts', TEXT)], activeTabId: '/w/a.ts' });
     expect(snapshotFromStores().windows[0]!.editor).toEqual({ openFilePaths: ['/w/a.ts'], activePath: '/w/a.ts' });
@@ -224,37 +239,65 @@ describe('写快照:打开中的 tab 的视图状态 + 非默认模式', () => {
   });
 });
 
+/**
+ * 挂载时给出的初始滚动目标 → 交给视图的 scrollHandler(jsdom 无布局,CodeMirror 不会自己应用初始滚动),返回处理后的
+ * scrollTop;没有 handler 接手(按字符矩形对齐的普通 scrollIntoView)→ null。
+ */
+function applyInitialScroll(view: EditorView, spy: { mock: { calls: unknown[][] } }): number | null {
+  for (const [target] of spy.mock.calls) {
+    if (typeof target === 'number') continue;
+    for (const handle of view.state.facet(EditorView.scrollHandler)) {
+      if (handle(view, target as never, { x: 'nearest', y: 'start', xMargin: 5, yMargin: 5 })) return view.scrollDOM.scrollTop;
+    }
+  }
+  return null;
+}
+
+async function mountSeeded(viewState: Record<string, unknown>, text = TEXT) {
+  const spy = vi.spyOn(EditorView, 'scrollIntoView');
+  await hydrateEditorTabs(
+    snapWith({
+      openFilePaths: ['/w/a.ts'],
+      activePath: '/w/a.ts',
+      viewStates: [{ path: '/w/a.ts', selection: { anchor: 0, head: 0 }, ...viewState }],
+    }),
+    fsOf({ '/w/a.ts': text }),
+  );
+  const { view } = mountCode('/w/a.ts', text);
+  return { view, applyScroll: () => applyInitialScroll(view, spy) };
+}
+
 describe('恢复:tab 恢复后按快照定位', () => {
-  it('CodeMirror:首次挂载用快照的选区,并把快照的首行滚到视口顶', async () => {
-    const spy = vi.spyOn(EditorView, 'scrollIntoView');
-    await hydrateEditorTabs(
-      snapWith({
-        openFilePaths: ['/w/a.ts'],
-        activePath: '/w/a.ts',
-        viewStates: [{ path: '/w/a.ts', selection: { anchor: 6, head: 8 }, topLine: 4 }],
-      }),
-      fsOf({ '/w/a.ts': TEXT }),
-    );
-    const { view } = mountCode('/w/a.ts', TEXT);
+  it('CodeMirror:首次挂载用快照的选区,滚动还原为「首行行块顶 + 行内偏移」(VSCode firstPosition + firstPositionDeltaTop)', async () => {
+    const { view, applyScroll } = await mountSeeded({ selection: { anchor: 6, head: 8 }, topLine: 4, topOffset: 7 });
     expect(view.state.selection.main.anchor).toBe(6);
     expect(view.state.selection.main.head).toBe(8);
-    expect(spy).toHaveBeenCalledWith(view.state.doc.line(4).from, { y: 'start' });
+    expect(applyScroll()).toBeCloseTo(view.lineBlockAt(view.state.doc.line(4).from).top + 7, 5);
+  });
+
+  it('首行为第 1 行、无行内偏移(未滚动过)→ scrollTop 0(不越过内容区上内边距);别的滚动请求不接手', async () => {
+    const { view, applyScroll } = await mountSeeded({ topLine: 1 });
+    view.scrollDOM.scrollTop = 50;
+    expect(applyScroll()).toBe(0);
+    expect(applyInitialScroll(view, { mock: { calls: [[EditorSelection.cursor(0)]] } })).toBeNull();
+  });
+
+  it('恢复的滚动尚未应用(视图还没有高度)时再写快照 → 原样写回首行与行内偏移', async () => {
+    await mountSeeded({ topLine: 4, topOffset: 7 });
+    const entry = snapshotFromStores().windows[0]!.editor!.viewStates![0]!;
+    expect(entry).toMatchObject({ topLine: 4, topOffset: 7 });
+  });
+
+  it('旧快照(只有首行、无偏移)且首行不是第 1 行 → 该行行顶贴视口顶', async () => {
+    const { view, applyScroll } = await mountSeeded({ topLine: 4 });
+    expect(applyScroll()).toBeCloseTo(view.lineBlockAt(view.state.doc.line(4).from).top + view.documentPadding.top, 5);
   });
 
   it('文件在外部变短 → 选区与首行收进新文档范围(不越界抛错)', async () => {
-    const spy = vi.spyOn(EditorView, 'scrollIntoView');
-    await hydrateEditorTabs(
-      snapWith({
-        openFilePaths: ['/w/a.ts'],
-        activePath: '/w/a.ts',
-        viewStates: [{ path: '/w/a.ts', selection: { anchor: 900, head: 1000 }, topLine: 400 }],
-      }),
-      fsOf({ '/w/a.ts': 'ab' }),
-    );
-    const { view } = mountCode('/w/a.ts', 'ab');
+    const { view, applyScroll } = await mountSeeded({ selection: { anchor: 900, head: 1000 }, topLine: 400, topOffset: 9 }, 'ab');
     expect(view.state.selection.main.anchor).toBe(2);
     expect(view.state.selection.main.head).toBe(2);
-    expect(spy).toHaveBeenCalledWith(0, { y: 'start' });
+    expect(applyScroll()).toBeCloseTo(view.lineBlockAt(0).top + 9, 5);
   });
 
   it('快照状态只用于首次挂载:之后切走再切回按本次会话的状态', async () => {

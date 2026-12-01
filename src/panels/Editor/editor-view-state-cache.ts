@@ -26,6 +26,7 @@ import { EditorState, StateEffect, Transaction, type ChangeSet } from '@codemirr
 import type { EditorView } from '@codemirror/view';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { EDITOR_VIEW_FOLDS_MAX } from '../../../electron/shared/explorer-persistence-schema';
+import { renderedLineTop } from './codemirror-mode-anchor';
 import { detectLineEnding } from './editor-encoding';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
 import {
@@ -43,6 +44,8 @@ export interface CodeEditorViewState {
   readonly scroll: StateEffect<unknown>;
   /** 顶部可见行(1 起;跨重启摘要用)。 */
   readonly topLine: number;
+  /** 视口顶在顶部可见行里的偏移(px;跨重启摘要用,见 PersistedCodeViewState.topOffset)。 */
+  readonly topOffset?: number;
   /**
    * 文档对应的内容(按文件换行风格拼接;即视图卸载时 store 的 content):同一文档别的视图的修改据此判断能否原样套进缓存状态
    *(applyChangesToCachedCodeEditorStates)。未知 → 首次用到时按文档比较;null = 已对不上(重挂时按内容处理)。
@@ -61,6 +64,11 @@ export interface PersistedCodeViewState {
   readonly anchor: number;
   readonly head: number;
   readonly topLine: number;
+  /**
+   * 视口顶在 topLine 行里的偏移(px,= scrollTop − 该行行顶,行顶不含内容区上内边距;VSCode 视图状态的 firstPositionDeltaTop)。
+   * 缺省(旧快照 / 偏移 0)见 codemirror-mode-anchor 的 restoredTopLineScroll。
+   */
+  readonly topOffset?: number;
   readonly folds?: readonly FoldRange[];
 }
 
@@ -75,6 +83,7 @@ export interface ImageViewState {
 export interface PersistedEditorViewState {
   readonly selection?: { readonly anchor: number; readonly head: number };
   readonly topLine?: number;
+  readonly topOffset?: number;
   readonly folds?: readonly FoldRange[];
   readonly scrollTop?: number;
   readonly image?: ImageViewState;
@@ -153,6 +162,7 @@ function touch<V>(map: Map<string, V>, key: string, value: V): void {
 interface ScrollMemo {
   readonly scroll: StateEffect<unknown>;
   readonly topLine: number;
+  readonly topOffset?: number;
 }
 
 // 每个 CodeMirror 视图最近一次「已布局」时的滚动位置。视图未布局(所在面板隐藏 / 尚未显示,scrollDOM 高 0)时
@@ -162,10 +172,13 @@ const lastLaidOutScroll = new WeakMap<EditorView, ScrollMemo>();
 
 function liveScroll(view: EditorView): ScrollMemo {
   const { doc } = view.state;
-  // 顶部可见行:滚过的内容高度(scrollTop 扣掉内容区上内边距)处的行;按已有高度信息算,不触发布局测量
-  const height = Math.max(0, view.scrollDOM.scrollTop - view.documentPadding.top);
-  const from = view.lineBlockAtHeight(height).from;
-  return { scroll: view.scrollSnapshot(), topLine: doc.lineAt(Math.min(Math.max(0, from), doc.length)).number };
+  // 顶部可见行:滚过的内容高度(scrollTop 扣掉内容区上内边距)处的行;按已有高度信息算
+  const { scrollTop } = view.scrollDOM;
+  const height = Math.max(0, scrollTop - view.documentPadding.top);
+  const line = doc.lineAt(Math.min(Math.max(0, view.lineBlockAtHeight(height).from), doc.length));
+  // 视口顶在该行里的偏移(scrollTop − 行顶;该行已渲染时按 DOM 实际位置;恢复见 restoredTopLineScroll)。0 不记
+  const topOffset = scrollTop - renderedLineTop(view, line.from);
+  return { scroll: view.scrollSnapshot(), topLine: line.number, ...(topOffset > 0 ? { topOffset } : null) };
 }
 
 function isLaidOut(view: EditorView): boolean {
@@ -173,8 +186,13 @@ function isLaidOut(view: EditorView): boolean {
 }
 
 /** 视图创建时带了初始滚动(恢复的位置):在它真正应用(视图有高度)之前,快照按它记。 */
-export function rememberInitialCodeEditorScroll(view: EditorView, scroll: StateEffect<unknown>, topLine: number): void {
-  lastLaidOutScroll.set(view, { scroll, topLine });
+export function rememberInitialCodeEditorScroll(
+  view: EditorView,
+  scroll: StateEffect<unknown>,
+  topLine: number,
+  topOffset?: number,
+): void {
+  lastLaidOutScroll.set(view, { scroll, topLine, ...(topOffset === undefined ? null : { topOffset }) });
 }
 
 /** 视图滚动了(scroll 事件):已布局时记下位置,供之后视图被隐藏时的快照使用。 */
@@ -373,6 +391,7 @@ export function seedPersistedEditorViewState(tabId: string, entry: PersistedEdit
     codeSeeds.set(key, {
       ...entry.selection,
       topLine: entry.topLine ?? 1,
+      ...(entry.topOffset === undefined ? null : { topOffset: entry.topOffset }),
       ...(entry.folds === undefined ? null : { folds: entry.folds }),
     });
   }
@@ -395,7 +414,13 @@ export function persistedEditorViewStateOf(
   if (cached) {
     const { anchor, head } = cached.state.selection.main;
     const folds = foldsOf(cached.state);
-    code = { anchor, head, topLine: cached.topLine, ...(folds ? { folds } : null) };
+    code = {
+      anchor,
+      head,
+      topLine: cached.topLine,
+      ...(cached.topOffset === undefined ? null : { topOffset: cached.topOffset }),
+      ...(folds ? { folds } : null),
+    };
   }
   const scrollTop = markdownScrollTopOf(tabId, groupId);
   const image = imageViewStateOf(tabId, groupId);
@@ -405,6 +430,7 @@ export function persistedEditorViewStateOf(
       ? {
           selection: { anchor: code.anchor, head: code.head },
           topLine: code.topLine,
+          ...(code.topOffset === undefined ? null : { topOffset: code.topOffset }),
           ...(code.folds && code.folds.length > 0 ? { folds: code.folds } : null),
         }
       : null),

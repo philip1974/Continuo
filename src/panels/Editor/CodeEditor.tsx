@@ -91,7 +91,12 @@ import {
 } from './editor-view-state-cache';
 import { registerEditorFocus } from './editor-focus-registry';
 import { useEditorGroupId } from './editor-group-context';
-import { applySourceModeAnchor, sourceModeAnchor } from './codemirror-mode-anchor';
+import {
+  applySourceModeAnchor,
+  restoredTopLineScroll,
+  restoredTopLineScrollHandler,
+  sourceModeAnchor,
+} from './codemirror-mode-anchor';
 import { navigationHistoryExtension } from './codemirror-navigation-history';
 import { markdownLinkClickExtension } from './codemirror-markdown-links';
 import { lastSeparatorIndex } from '@/lib/path-cross';
@@ -643,6 +648,8 @@ export function CodeEditor({
         },
       }),
       CODE_EDITOR_LAYOUT_THEME,
+      // 跨重启首次挂载的滚动按「首行行顶 + 行内偏移」还原(BDD: src/__tests__/editor-state-restart/)
+      restoredTopLineScrollHandler,
     ];
 
     // 视图状态按「本组 + 该 tab」取(同一文件在两个组各自一份;BDD: src/__tests__/editor-view-state-groups/),依次:
@@ -666,16 +673,20 @@ export function CodeEditor({
         : restoreState(saved, own === undefined, value, extensions);
     const pendingLanguage = forceLanguage ? null : languageDescriptionFor(fileName, firstLine);
     if (seed?.folds && pendingLanguage && !pendingLanguage.support) pendingFoldsRef.current = seed.folds;
-    const seeded = seed && !anchor ? applySourceModeAnchor(restored, { mode: 'edit', topLine: seed.topLine }) : null;
-    const anchored = anchor ? applySourceModeAnchor(restored, anchor) : seeded;
-    const scrollTo = anchored?.scrollTo ?? saved?.scroll;
+    const anchored = anchor ? applySourceModeAnchor(restored, anchor) : null;
+    // 跨重启:还原到保存时的视觉位置(首行行顶 + 行内偏移;未滚动过的文件 scrollTop 0)
+    const seededScroll = seed && !anchor ? restoredTopLineScroll(restored, seed.topLine, seed.topOffset) : undefined;
+    const scrollTo = anchored?.scrollTo ?? seededScroll ?? saved?.scroll;
     const view = new EditorView({
       state: anchored?.state ?? restored,
       parent: containerRef.current,
       ...(scrollTo ? { scrollTo } : {}),
     });
     // 初始滚动要等视图有高度才应用;在那之前(所在面板隐藏 / 尚未显示)的快照按它记,不记成「滚在顶部」
-    if (scrollTo) rememberInitialCodeEditorScroll(view, scrollTo, anchor?.topLine ?? seed?.topLine ?? saved?.topLine ?? 1);
+    if (scrollTo) {
+      const topOffset = anchor ? undefined : seed ? seed.topOffset : saved?.topOffset;
+      rememberInitialCodeEditorScroll(view, scrollTo, anchor?.topLine ?? seed?.topLine ?? saved?.topLine ?? 1, topOffset);
+    }
     viewRef.current = view;
     publishSelectionStatus(view.state);
     // 同一文档另一个视图的修改:版本对齐(本视图的文档就是对方修改前的内容)→ 原样套用,不进本组撤销栈(本组撤销只撤本组的输入,

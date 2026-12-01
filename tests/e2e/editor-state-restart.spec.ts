@@ -81,6 +81,64 @@ test('图片缩放:放大后切到别的 tab 再切回 → 比例保留', async 
   }
 });
 
+/** 等几帧(让 CodeMirror 应用初始滚动)后读活动编辑器的 scrollTop 与视口顶部第一行(行顶相对视口顶的偏移)。 */
+async function codeScrollOf(win: Page): Promise<{ top: number; line: string; lineOffset: number }> {
+  return win.locator('.cm-scroller').evaluate(async (el) => {
+    for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    const box = el.getBoundingClientRect();
+    const first = [...el.querySelectorAll('.cm-line')].find((l) => l.getBoundingClientRect().bottom > box.top);
+    return {
+      top: el.scrollTop,
+      line: first?.textContent ?? '',
+      lineOffset: first ? first.getBoundingClientRect().top - box.top : NaN,
+    };
+  });
+}
+
+test('重启:未滚动的文件 scrollTop 仍为 0;滚到中间(行内带偏移)的文件首行与偏移不变', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'continuo-state-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'long.ts'), LONG);
+    writeFileSync(path.join(ws, 'notes.md'), Array.from({ length: 120 }, (_, i) => `para ${i + 1}`).join('\n\n') + '\n');
+    seedExplorerJson(ud, { root: ws });
+
+    const win1 = await launch(ud);
+    // Markdown(默认源码模式)只打开、不滚动
+    await openWorkspaceFile(win1, ['notes.md']);
+    await expect(win1.locator('.cm-content')).toBeVisible();
+    expect((await codeScrollOf(win1)).top).toBe(0);
+    // 长文件滚到中间、视口顶不在行边界上
+    await openWorkspaceFile(win1, ['long.ts']);
+    await expect(win1.locator('.cm-content')).toBeVisible();
+    await win1.locator('.cm-scroller').evaluate((el) => {
+      el.scrollTop = 777;
+    });
+    const before = await codeScrollOf(win1);
+    expect(before.top).toBeGreaterThan(700);
+    await closeDiscardingUnsaved(apps.pop()!);
+
+    const win2 = await launch(ud);
+    await expect(win2.locator('header').first()).toContainText('long.ts', { timeout: 15_000 });
+    await expect(win2.locator('.cm-line', { hasText: before.line })).toBeVisible({ timeout: 10_000 });
+    // 比视觉位置(原首行的行顶到视口顶的偏移);scrollTop 本身不比:视口上方未渲染的行按估算高度占位,两次会话可差几像素
+    const offset = await win2.locator('.cm-scroller').evaluate(async (el, text) => {
+      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+      const line = [...el.querySelectorAll('.cm-line')].find((l) => l.textContent === text);
+      return line ? line.getBoundingClientRect().top - el.getBoundingClientRect().top : NaN;
+    }, before.line);
+    expect(Math.abs(offset - before.lineOffset)).toBeLessThanOrEqual(1);
+
+    await editorTab(win2, 'notes.md').click();
+    await expect(win2.locator('.cm-line', { hasText: /^para 1$/ })).toBeVisible({ timeout: 10_000 });
+    expect((await codeScrollOf(win2)).top).toBe(0);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(ud, { recursive: true, force: true });
+  }
+});
+
 test('重启:光标与滚动位置、Markdown 预览模式、图片缩放都恢复', async () => {
   test.setTimeout(90_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));

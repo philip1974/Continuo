@@ -77,6 +77,11 @@ const EditorViewStateEntrySchema = z
     selection: z.object({ anchor: viewInt(0), head: viewInt(0) }).strict().optional(),
     /** CodeMirror 顶部可见行(1 起)。 */
     topLine: viewInt(1).optional(),
+    /**
+     * CodeMirror 视口顶在顶部可见行里的偏移(px,= scrollTop − 该行行顶;VSCode 视图状态的 firstPositionDeltaTop)。
+     * 0 时不写;缺省(旧快照)= 第 1 行按 0、其余行按行顶贴视口顶。
+     */
+    topOffset: viewScroll().optional(),
     /** CodeMirror 折叠区域(文档偏移;恢复时只折叠仍可原样折叠的)。 */
     folds: z
       .array(z.object({ from: viewInt(0), to: viewInt(0) }).strict())
