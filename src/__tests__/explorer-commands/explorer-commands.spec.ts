@@ -89,7 +89,7 @@ describe('关闭文件夹后的焦点', () => {
     document.querySelector('[data-tree]')!.remove();
     const btn = document.createElement('button');
     btn.setAttribute('data-open-folder', '');
-    document.querySelector('[data-workbench-part="sidebar"]')!.append(btn);
+    document.querySelector('[data-workbench-part="sidebar"]')!.prepend(btn); // 资源管理器内容在拖拽条之前
   };
 
   it('焦点在被卸载的文件树里 → 下一帧交给空态「打开文件夹」', () => {
@@ -99,6 +99,19 @@ describe('关闭文件夹后的焦点', () => {
     void coApp.commands.get('workbench.action.closeFolder')!.fn();
     expect(useWorkspaceStore.getState().root).toBeNull();
     swapToEmptyState();
+    flushFrames();
+    expect(document.activeElement).toBe(document.querySelector('[data-open-folder]'));
+  });
+
+  // 从命令面板执行(焦点在文件树行上打开面板):面板关闭时要还原的树行已卸载,祖先回退落到侧栏调宽拖拽条(侧栏里仍有的
+  // [tabindex="0"])→ 下一帧焦点在侧栏里 → 同样交给空态「打开文件夹」,←/→ 不会改侧栏宽度
+  it('命令面板关闭把焦点还原到侧栏调宽拖拽条 → 下一帧交给空态「打开文件夹」', () => {
+    document.body.innerHTML =
+      '<aside data-workbench-part="sidebar"><div data-tree><div role="treeitem" tabindex="0">row</div></div><div role="separator" tabindex="0"></div></aside><div data-workbench-part="dock"><textarea></textarea></div>';
+    document.querySelector<HTMLElement>('[role="treeitem"]')!.focus();
+    void coApp.commands.get('workbench.action.closeFolder')!.fn();
+    swapToEmptyState();
+    document.querySelector<HTMLElement>('[role="separator"]')!.focus(); // 弹窗焦点还原的祖先回退
     flushFrames();
     expect(document.activeElement).toBe(document.querySelector('[data-open-folder]'));
   });

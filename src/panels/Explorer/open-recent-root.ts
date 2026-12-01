@@ -3,7 +3,7 @@ import { workspaceRootSelectionGuard } from '@/lib/workspace-root-guard';
 import { focusWindowIfWorkspaceOpen } from '@/lib/focus-workspace-window';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
-import { WORKBENCH_PART_ATTR } from '@/shell/focus-parts';
+import { focusWorkbenchPart, WORKBENCH_PART_ATTR } from '@/shell/focus-parts';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { requestExplorer } from './explorer-requests';
 
@@ -28,7 +28,7 @@ export async function openRecentRootOrNotify(
   setRoot: (p: string) => void,
   /** 目录已不存在时调用(代替 toast;调用方询问是否从列表删除)。缺省则照常 toast。 */
   onMissing?: (p: string) => void,
-  /** 侧栏外的入口(欢迎页)所在容器:切换时焦点仍在它里面,同样交给新文件树(见 focusTreeAfterRootSwitch)。 */
+  /** 侧栏外的入口(欢迎页)所在容器:切换后焦点仍在它里面,同样交给新文件树(见 handOffFocusAfterRootChange)。 */
   focusOrigin?: Element | null,
 ): Promise<void> {
   const isLatest = workspaceRootSelectionGuard.begin();
@@ -71,7 +71,7 @@ export async function openRecentRootInNewWindow(path: string, onMissing?: (p: st
 
 /**
  * 已确认可打开的目录 → 切到它(最近打开 / 拖入文件夹共用):已在别的窗口打开 → 那个窗口已被聚焦,本窗口(含焦点)不变
- *(VSCode 同);期间有更新的选择 → 作废;否则 setRoot 并把焦点交给新 root 的文件树(focusTreeAfterRootSwitch)。
+ *(VSCode 同);期间有更新的选择 → 作废;否则 setRoot 并把焦点交给新 root 的文件树(handOffFocusAfterRootChange)。
  */
 export async function switchToCheckedRoot(
   path: string,
@@ -82,22 +82,29 @@ export async function switchToCheckedRoot(
   if (await focusWindowIfWorkspaceOpen(path)) return;
   if (!isLatest()) return;
   setRoot(path);
-  focusTreeAfterRootSwitch(document, focusOrigin);
+  handOffFocusAfterRootChange(focusOrigin);
 }
 
 /**
- * 本窗口切换 root 之后:焦点仍在侧栏里或已丢失(触发它的「更多操作」/ 空态最近项随 root 变化卸载,焦点会掉到 body)→
- * 交给新 root 的文件树(VSCode:切换文件夹后焦点在资源管理器;同「打开文件夹」的 focusTree 请求,树加载完再给)。焦点已被
- * 用户移到别处(编辑器 / 终端)→ 不抢(focusWithinOrLost)。最近打开 / 拖入文件夹共用。
- * focusOrigin = 侧栏外的触发入口所在容器(欢迎页「最近」):焦点仍在它里面同样交出 —— 此时 React 尚未提交,被点的入口还挂着,
- * 随后当前文件夹被滤出列表、入口卸载,焦点才掉到 body(同欢迎页「打开文件夹…」,打开后焦点在新文件树)。
- * BDD: src/__tests__/explorer-commands/(§4)、src/__tests__/welcome-page/
+ * 本窗口切换 / 关闭 root 之后的焦点接手(最近打开 / 拖入文件夹 / 关闭文件夹共用)。等到下一帧再判断:此时 React 已提交、随 root
+ * 变化的入口(「更多操作」/ 空态或欢迎页的最近项 / 文件树行)已卸载、关闭弹窗(命令面板 / 打开最近)的焦点还原也已完成。焦点已丢失
+ *(body)、在侧栏里(含弹窗还原到已卸载树行的祖先、落到侧栏调宽拖拽条)或仍在触发入口所在容器 focusOrigin(欢迎页)里 → 交出:
+ * 有 root → 新 root 的文件树(VSCode:切换文件夹后焦点在资源管理器;focusTree 请求,树加载完再给);无 root(关闭文件夹)→ 侧栏
+ * 空态「打开文件夹」(同显示资源管理器无工作区的落点)。焦点已在别处(编辑器 / 终端,或弹窗还原到的侧栏外元素)→ 不抢。
+ * 入口在 popout 子窗(欢迎页弹出):判断子窗自己的焦点,焦点不跨窗(文件树在主窗)—— 子窗焦点丢失时落到入口所在容器(欢迎页根)。
+ * BDD: src/__tests__/explorer-commands/(§4)、src/__tests__/welcome-page/、src/__tests__/open-recent/
  */
-export function focusTreeAfterRootSwitch(doc: Document = document, focusOrigin?: Element | null): void {
-  const root = useWorkspaceStore.getState().root;
-  if (root === null) return;
-  const sidebar = doc.querySelector(`[${WORKBENCH_PART_ATTR}="sidebar"]`);
-  if (focusWithinOrLost(doc, sidebar) || focusOrigin?.contains(doc.activeElement) === true) {
-    requestExplorer({ kind: 'focusTree', root });
-  }
+export function handOffFocusAfterRootChange(focusOrigin?: Element | null): void {
+  const doc = focusOrigin?.ownerDocument ?? document;
+  (doc.defaultView ?? window).requestAnimationFrame(() => {
+    if (doc !== document) {
+      if (focusWithinOrLost(doc, null) && focusOrigin?.isConnected === true) (focusOrigin as HTMLElement).focus();
+      return;
+    }
+    const sidebar = doc.querySelector(`[${WORKBENCH_PART_ATTR}="sidebar"]`);
+    if (!focusWithinOrLost(doc, sidebar) && focusOrigin?.contains(doc.activeElement) !== true) return;
+    const root = useWorkspaceStore.getState().root;
+    if (root === null) focusWorkbenchPart('sidebar', doc);
+    else requestExplorer({ kind: 'focusTree', root });
+  });
 }

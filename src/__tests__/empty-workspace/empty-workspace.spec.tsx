@@ -6,6 +6,7 @@ import {
   captureLmApi,
 } from '../../lib/co-api';
 import { EmptyWorkspace } from '../../panels/Explorer/EmptyWorkspace';
+import { captureFocusReturn, focusReturnTarget } from '../../design/focus-return';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useEditorStore } from '../../stores/editor.store';
 import { notify } from '../../notifications/notify';
@@ -361,5 +362,26 @@ describe('EmptyWorkspace', () => {
     expect(cls).toContain('overflow-y-auto');
     expect(cls).toContain('justify-center-safe');
     expect(cls).not.toContain('justify-center');
+  });
+
+  // 弹窗关闭时打开前的焦点元素已卸载(如无工作区、焦点在大纲上用命令面板关掉编辑器,大纲树卸载)→ Modal 沿祖先链取侧栏里第一个
+  // [tabindex="0"] 作还原落点:须是空态「打开文件夹」,不越过空态落到其后的侧栏调宽拖拽条(←/→ 会改侧栏宽度)
+  it('弹窗焦点还原的祖先回退落在「打开文件夹」,不落到侧栏调宽拖拽条', () => {
+    installFs(vi.fn());
+    const { container } = render(
+      <aside>
+        <div>
+          <EmptyWorkspace />
+        </div>
+        <div data-outline>
+          <div role="tree" tabIndex={0} />
+        </div>
+        <div role="separator" tabIndex={0} />
+      </aside>,
+    );
+    const outline = container.querySelector<HTMLElement>('[role="tree"]')!;
+    const ret = captureFocusReturn(outline)!;
+    outline.remove();
+    expect(focusReturnTarget(ret)).toBe(container.querySelector('[data-open-folder]'));
   });
 });

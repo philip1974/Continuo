@@ -48,8 +48,10 @@
 - 「最近」:`recentRoots` 里除当前文件夹外的文件夹(名称 + 父路径,可访问名「名称，父路径」);单击在本窗口打开(目录已不存在 →
   询问是否从列表删除),⌘ / Ctrl 单击在新窗口打开(VSCode forceNewWindow);「更多…」执行 `workbench.action.openRecent`(带其快捷键)。
   在本窗口打开后焦点交给新 root 的文件树(同「打开文件夹…」;被点的入口随当前文件夹被滤出列表而卸载,此前焦点掉到 body):
-  切换时焦点仍在欢迎页里才交,等待探测期间被移到欢迎页外 → 不抢(`openRecentRootOrNotify` 的 focusOrigin;
-  `welcome-page.spec.tsx`、`explorer-mutate/open-recent-root.spec.ts`,真机 `tests/e2e/open-recent-focus-tree.spec.ts`)。
+  切换后下一帧焦点仍在欢迎页里或已丢失才交,等待探测期间被移到欢迎页外 → 不抢(`openRecentRootOrNotify` 的 focusOrigin;
+  经「打开最近」picker / Quick Open 打开、picker 关闭把焦点还给了被滤掉的同一项时同样交出)。欢迎页在 popout 子窗:焦点不跨窗
+  (文件树在主窗,不抢主窗焦点),子窗焦点丢失时落到欢迎页根(tabIndex=-1),不落子窗 body
+  (`welcome-page.spec.tsx`、`explorer-mutate/open-recent-root.spec.ts`,真机 `tests/e2e/open-recent-focus-tree.spec.ts`)。
   没有可列的 → 提示「没有最近打开的文件夹」,不显示「更多…」。
 - 「Agent 终端与 MCP」:两句说明 +「复制 MCP 配置」(与状态栏同一动作与反馈,结果由 live region 播报)+「文档」(执行帮助命令
   `workbench.action.openDocumentationUrl`,链接由 main 的帮助链接校验后打开;命令未注册则不列)。

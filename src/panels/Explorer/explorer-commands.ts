@@ -23,7 +23,7 @@ import { FOCUS_SIDEBAR_COMMAND, focusWorkbenchPart, WORKBENCH_PART_ATTR } from '
 import { selectWorkspaceFolder } from './hooks/useSelectWorkspaceFolder';
 import { requestExplorer } from './explorer-requests';
 import { cancelPendingWorkspaceRootSelection } from '@/lib/workspace-root-guard';
-import { focusWithinOrLost } from '@/design/focus-within-or-lost';
+import { handOffFocusAfterRootChange } from './open-recent-root';
 import { detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
 import { useQuickOpenStore } from '@/plugins/quick-open/store';
 import { useCommandPaletteStore } from '@/plugins/command-palette/store';
@@ -96,18 +96,16 @@ export function toggleSidebarVisibility(doc: Document = document): void {
 }
 
 /**
- * 关闭文件夹(标题栏菜单与命令共用):回到未打开工作区。文件树(含菜单的焦点还原目标「更多操作」)随之卸载 → 下一帧(React
- * 提交后)焦点已丢失才交给侧栏空态(「打开文件夹」,同显示资源管理器无工作区时的落点),不落 body;焦点在别处(编辑器、命令面板
- * 还原到的元素)不抢。
+ * 关闭文件夹(标题栏菜单与命令共用):回到未打开工作区。文件树(含菜单 / 命令面板的焦点还原目标)随之卸载 → 下一帧焦点已丢失或
+ * 在侧栏里(命令面板还原到已卸载树行的祖先时会落到调宽拖拽条)才交给侧栏空态(「打开文件夹」),不落 body;焦点在别处(编辑器
+ * 等)不抢 —— 同切换 root 的 handOffFocusAfterRootChange。
  */
 export function closeWorkspaceFolder(): void {
   // race(R28):关闭文件夹是同步 root 变更,须先作废所有在途异步 root 选择,否则
   // 迟到的 open/drop/recent resolve 仍会 setRoot(oldPath) 撤销关闭、持久化写错 root。
   cancelPendingWorkspaceRootSelection();
   useWorkspaceStore.getState().setRoot(null);
-  requestAnimationFrame(() => {
-    if (focusWithinOrLost(document, null)) focusWorkbenchPart('sidebar');
-  });
+  handOffFocusAfterRootChange();
 }
 
 /** 有工作区才把折叠 / 刷新请求发给文件树。 */

@@ -54,6 +54,9 @@ export function EmptyWorkspace() {
         onClick={open}
         disabled={busy}
         data-open-folder
+        // 显式 tabindex=0:弹窗关闭时焦点还原的祖先回退(design/focus-return)取侧栏里第一个 [tabindex="0"] 作落点 —— 空态没有
+        // 它时(如无工作区、焦点在大纲上用命令面板关掉编辑器,大纲树卸载)会越过空态落到侧栏调宽拖拽条
+        tabIndex={0}
         // a11y(A96,A93 同族):打开系统目录选择器进行中标 aria-busy(忙碌语义)。
         aria-busy={busy}
       >

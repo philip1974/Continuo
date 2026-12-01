@@ -402,7 +402,10 @@ describe('欢迎页 · 最近', () => {
       item.focus();
       fireEvent.click(item);
       await waitFor(() => expect(useWorkspaceStore.getState().root).toBe('/home/u/gamma'));
-      expect(handled).toContainEqual(expect.objectContaining({ kind: 'focusTree', root: '/home/u/gamma' }));
+      // 下一帧(入口卸载后)判断并交出
+      await waitFor(() =>
+        expect(handled).toContainEqual(expect.objectContaining({ kind: 'focusTree', root: '/home/u/gamma' })),
+      );
     } finally {
       off();
     }

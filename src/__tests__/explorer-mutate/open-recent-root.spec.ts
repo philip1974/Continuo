@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // a11y(A147):openRecentRootOrNotify —— 点最近目录前 listDir 校验,失效则 notify.error 不切 root。
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const listDir = vi.fn();
 vi.mock('@/lib/co-api', () => ({
@@ -23,7 +23,7 @@ vi.mock('@/panels/Explorer/explorer-requests', () => ({
   requestExplorer: (...a: unknown[]) => requestExplorer(...a),
 }));
 
-import { focusTreeAfterRootSwitch, openRecentRootOrNotify } from '../../panels/Explorer/open-recent-root';
+import { handOffFocusAfterRootChange, openRecentRootOrNotify } from '../../panels/Explorer/open-recent-root';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 
 beforeEach(() => {
@@ -118,8 +118,22 @@ describe('openRecentRootOrNotify (A147)', () => {
 
 // VSCode:从「最近打开」切换文件夹后焦点在资源管理器。触发按钮(标题栏「更多操作」/ 空态的最近项)随 root 变化卸载,
 // 此前焦点落到 body 并一直停在那里。切换后把焦点交给新 root 的文件树(同「打开文件夹」的 focusTree 请求),但只在焦点
-// 仍在侧栏里或已丢失时(focusWithinOrLost:等待探测期间用户把焦点移到编辑器等别处 → 不抢)。
+// 仍在侧栏里或已丢失时(focusWithinOrLost:等待探测期间用户把焦点移到编辑器等别处 → 不抢)。判断在下一帧(React 提交、
+// 入口卸载、弹窗焦点还原之后)做。
 describe('切换后焦点交给新 root 的文件树', () => {
+  let frames: FrameRequestCallback[] = [];
+  beforeEach(() => {
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const flushFrames = (): void => frames.splice(0).forEach((cb) => cb(0));
+  const openAndFlush = async (...args: Parameters<typeof openRecentRootOrNotify>): Promise<void> => {
+    await openRecentRootOrNotify(...args);
+    flushFrames();
+  };
   function mount(): { sidebarButton: HTMLButtonElement; editor: HTMLTextAreaElement } {
     document.body.innerHTML =
       '<div data-workbench-part="sidebar"><button>more</button></div><div data-workbench-part="dock"><textarea></textarea></div>';
@@ -134,6 +148,8 @@ describe('切换后焦点交给新 root 的文件树', () => {
     mount().sidebarButton.focus();
     listDir.mockResolvedValue({ ok: true, data: [] });
     await openRecentRootOrNotify('/proj-a', setRootInStore);
+    expect(requestExplorer).not.toHaveBeenCalled(); // 等到下一帧
+    flushFrames();
     expect(requestExplorer).toHaveBeenCalledWith({ kind: 'focusTree', root: '/proj-a' });
   });
 
@@ -141,8 +157,46 @@ describe('切换后焦点交给新 root 的文件树', () => {
     mount();
     (document.activeElement as HTMLElement | null)?.blur();
     listDir.mockResolvedValue({ ok: true, data: [] });
-    await openRecentRootOrNotify('/proj-b', setRootInStore);
+    await openAndFlush('/proj-b', setRootInStore);
     expect(requestExplorer).toHaveBeenCalledWith({ kind: 'focusTree', root: '/proj-b' });
+  });
+
+  // 「打开最近」弹窗 / Quick Open 的最近文件夹(不传 focusOrigin):弹窗关闭时焦点还给了欢迎页的同一项(还挂着),setRoot 后
+  // 它被滤出列表卸载 → 下一帧焦点已丢失 → 交给新文件树(此前同步判断时焦点在侧栏外,不交,随后掉到 body)
+  it('切换时焦点在侧栏外、随后所在入口卸载(焦点丢失)→ 下一帧请求 focusTree', async () => {
+    document.body.innerHTML =
+      '<div data-workbench-part="sidebar"></div><div data-welcome-page><button data-recent>ws2</button></div>';
+    const item = document.querySelector<HTMLElement>('[data-recent]')!;
+    item.focus();
+    listDir.mockResolvedValue({ ok: true, data: [] });
+    await openRecentRootOrNotify('/proj-ws2', setRootInStore);
+    item.remove(); // React 提交:当前文件夹被滤出列表
+    flushFrames();
+    expect(requestExplorer).toHaveBeenCalledWith({ kind: 'focusTree', root: '/proj-ws2' });
+  });
+
+  // 欢迎页在 popout 子窗:焦点不跨窗(文件树在主窗,不请求 focusTree),子窗焦点丢失时落到欢迎页根(tabIndex=-1),不留在 body
+  it('入口在 popout 子窗:不请求 focusTree,子窗焦点落到 focusOrigin(欢迎页根),不落 body', async () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const popoutWin = frame.contentWindow!;
+    const popoutFrames: FrameRequestCallback[] = [];
+    Object.defineProperty(popoutWin, 'requestAnimationFrame', {
+      configurable: true,
+      value: (cb: FrameRequestCallback) => popoutFrames.push(cb),
+    });
+    const doc = frame.contentDocument!;
+    doc.body.innerHTML = '<div data-welcome-page tabindex="-1"><button data-recent>ws2</button></div>';
+    const welcome = doc.querySelector<HTMLElement>('[data-welcome-page]')!;
+    const item = doc.querySelector<HTMLElement>('[data-recent]')!;
+    item.focus();
+    listDir.mockResolvedValue({ ok: true, data: [] });
+    await openRecentRootOrNotify('/proj-pop', setRootInStore, undefined, welcome);
+    item.remove();
+    flushFrames();
+    popoutFrames.splice(0).forEach((cb) => cb(0));
+    expect(doc.activeElement).toBe(welcome);
+    expect(requestExplorer).not.toHaveBeenCalled();
   });
 
   it('等待探测期间焦点被移到编辑器 → 不抢焦点', async () => {
@@ -151,7 +205,7 @@ describe('切换后焦点交给新 root 的文件树', () => {
       editor.focus();
       return { ok: true, data: [] };
     });
-    await openRecentRootOrNotify('/proj-c', setRootInStore);
+    await openAndFlush('/proj-c', setRootInStore);
     expect(useWorkspaceStore.getState().root).toBe('/proj-c');
     expect(requestExplorer).not.toHaveBeenCalled();
   });
@@ -160,9 +214,9 @@ describe('切换后焦点交给新 root 的文件树', () => {
     mount().sidebarButton.focus();
     listDir.mockResolvedValue({ ok: true, data: [] });
     focusOther.mockResolvedValue(true);
-    await openRecentRootOrNotify('/elsewhere', setRootInStore);
+    await openAndFlush('/elsewhere', setRootInStore);
     listDir.mockResolvedValue({ ok: false, code: 'FS_DENIED', message: 'denied' });
-    await openRecentRootOrNotify('/locked', setRootInStore);
+    await openAndFlush('/locked', setRootInStore);
     expect(requestExplorer).not.toHaveBeenCalled();
   });
 
@@ -174,19 +228,21 @@ describe('切换后焦点交给新 root 的文件树', () => {
     const welcome = document.querySelector<HTMLElement>('[data-welcome-page]')!;
     document.querySelector('button')!.focus();
     listDir.mockResolvedValue({ ok: true, data: [] });
-    await openRecentRootOrNotify('/proj-w', setRootInStore, undefined, welcome);
+    await openAndFlush('/proj-w', setRootInStore, undefined, welcome);
     expect(requestExplorer).toHaveBeenCalledWith({ kind: 'focusTree', root: '/proj-w' });
 
     requestExplorer.mockReset();
     document.querySelector('textarea')!.focus();
-    await openRecentRootOrNotify('/proj-w2', setRootInStore, undefined, welcome);
+    await openAndFlush('/proj-w2', setRootInStore, undefined, welcome);
     expect(requestExplorer).not.toHaveBeenCalled();
   });
 
-  it('focusTreeAfterRootSwitch:没有 root(关闭文件夹)→ 不请求', () => {
-    mount();
+  it('handOffFocusAfterRootChange:没有 root(关闭文件夹)→ 不请求 focusTree,焦点交给侧栏(空态)', () => {
+    const { sidebarButton } = mount();
     useWorkspaceStore.getState().setRoot(null);
-    focusTreeAfterRootSwitch();
+    handOffFocusAfterRootChange();
+    flushFrames();
     expect(requestExplorer).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(sidebarButton);
   });
 });
