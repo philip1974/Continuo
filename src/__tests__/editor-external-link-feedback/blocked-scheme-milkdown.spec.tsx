@@ -6,6 +6,8 @@ import React from 'react';
 import { act, cleanup, createEvent, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Crepe as CrepeType } from '@milkdown/crepe';
+import type { Plugin } from '@milkdown/kit/prose/state';
+import type { EditorView } from '@milkdown/kit/prose/view';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 
 const mocks = vi.hoisted(() => ({ instances: [] as CrepeType[] }));
@@ -67,7 +69,11 @@ async function setup(readonly: boolean) {
   await waitMounted();
   const link = (text: string) =>
     [...container.querySelectorAll('.ProseMirror a')].find((a) => a.textContent === text) as HTMLElement;
-  return { onLinkClick, link };
+  return { onLinkClick, link, container };
+}
+
+function editorView() {
+  return mocks.instances.at(-1)!.editor.ctx.get<EditorView, 'editorView'>('editorView');
 }
 
 function click(target: Element, init?: MouseEventInit): boolean {
@@ -96,6 +102,47 @@ describe('编辑 / 预览模式点危险 scheme 链接:交出原地址(由 Edito
     expect(onLinkClick).toHaveBeenLastCalledWith(LINKS.file);
     expect(click(link('data'), { ctrlKey: true })).toBe(true);
     expect(onLinkClick).toHaveBeenLastCalledWith(LINKS.data);
+  });
+
+  it('编辑:链接气泡里显示的地址(a.link-display,DOM href 为空)普通点击 → onLinkClick 收到原地址', async () => {
+    const { onLinkClick, container } = await setup(false);
+    const view = editorView();
+    // 气泡由悬停链接触发(jsdom 无布局,posAtCoords 不可用):直接调预览气泡(tooltipFactory('LINK_PREVIEW'))插件视图的 show,
+    // 参数同上游 mousemove 处理。插件视图按 directPlugins + state.plugins 里带 spec.view 的顺序创建(prosemirror-view)。
+    const pm = view as unknown as { directPlugins: Plugin[]; pluginViews: { show(...a: unknown[]): void }[] };
+    const withView = [...pm.directPlugins, ...view.state.plugins].filter((p) => p.spec.view);
+    const tooltip = pm.pluginViews[withView.findIndex((p) => (p as unknown as { key: string }).key.startsWith('LINK_PREVIEW_TOOLTIP$'))];
+    let from = -1;
+    view.state.doc.descendants((node, pos) => {
+      if (from < 0 && node.text === 'js') from = pos;
+    });
+    const mark = view.state.doc.nodeAt(from)!.marks.find((m) => m.type.name === 'link')!;
+    await act(async () => {
+      tooltip!.show(mark, from, from + 2, new DOMRect());
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const display = container.querySelector('.milkdown-link-preview a.link-display') as HTMLElement;
+    expect(display.textContent).toBe(LINKS.js);
+    expect(display.getAttribute('href') ?? '').toBe('');
+    expect(click(display)).toBe(true);
+    expect(onLinkClick).toHaveBeenCalledExactlyOnceWith(LINKS.js);
+  });
+
+  it('编辑:光标在危险链接文字里按 ⌘ / Ctrl+Enter → onLinkClick 收到原地址', async () => {
+    const { onLinkClick, link } = await setup(false);
+    const pm = document.querySelector('.ProseMirror') as HTMLElement;
+    // 选区变化时虚拟光标插件量光标矩形(jsdom 无布局)
+    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+    for (const [text, init] of [
+      ['vb', { metaKey: true }],
+      ['file', { ctrlKey: true }],
+    ] as const) {
+      document.getSelection()!.collapse(link(text).firstChild, 1);
+      fireEvent.keyDown(pm, { key: 'Enter', ...init });
+      expect(onLinkClick).toHaveBeenLastCalledWith(LINKS[text]);
+    }
+    expect(onLinkClick).toHaveBeenCalledTimes(2);
   });
 
   it('普通链接照旧取 DOM href', async () => {

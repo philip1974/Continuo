@@ -368,7 +368,6 @@ interface MarkdownPositionHandle {
   reveal(scroller: HTMLElement, target: MarkdownRevealTarget): 'applied' | 'out-of-range' | null;
 }
 
-/** 编辑器视图就绪(Crepe 异步创建完成)时回调,带聚焦与定位句柄,以及取 ProseMirror 视图(查找用;已拆除 → null)。 */
 /**
  * 链接的原地址(DOM href 被清空时用):正文里的 <a> → 所在位置的 link mark 的 href;链接气泡里显示的地址(.link-display)
  * → 它的文字(= mark 原地址,同「复制链接」)。取不到 → null。
@@ -384,7 +383,8 @@ function sourceLinkHref(a: Element, view: EditorView | null): string | null {
   }
 }
 
-type OnEditorReady = (focus: () => void, position: MarkdownPositionHandle, getView: () => EditorView | null) => void;
+/** 编辑器视图就绪(Crepe 异步创建完成)时回调,带聚焦与定位句柄,以及取 ProseMirror 视图(查找用;已拆除 → null)。 */
+type OnEditorReady =(focus: () => void, position: MarkdownPositionHandle, getView: () => EditorView | null) => void;
 
 /** 切换界面语言重挂前记下的编辑状态(选区按 ProseMirror 位置;同一份内容重建的文档结构相同)。 */
 interface RelocaleSnapshot {

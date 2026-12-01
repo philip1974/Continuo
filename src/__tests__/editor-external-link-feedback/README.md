@@ -24,5 +24,5 @@
 | File | 覆盖 |
 |---|---|
 | `external-link-feedback.spec.tsx` | EditorPanel:外链 / 本地文件失败 → error;不安全 scheme → warn(去重);空链接不提示 |
-| `blocked-scheme-milkdown.spec.tsx` | 真实 Crepe + 补丁(`milkdown-patched` project):危险 scheme 链接 DOM href 为空,点击交出原地址、吞掉默认导航 |
+| `blocked-scheme-milkdown.spec.tsx` | 真实 Crepe + 补丁(`milkdown-patched` project):危险 scheme 链接 DOM href 为空,点击(含链接气泡里的地址、⌘ / Ctrl+Enter)交出原地址、吞掉默认导航 |
 | `tests/e2e/markdown-link-targets.spec.ts` | 真实 Electron:编辑 / 预览模式点 `javascript:` / `file:` 链接弹出提示,不打开 |
