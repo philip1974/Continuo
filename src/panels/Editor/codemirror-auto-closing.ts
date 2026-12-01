@@ -5,6 +5,7 @@
 // - 包裹选区:有选区时输入 surroundingPairs 里的左侧字符 → 两侧包上、选区留在原文字上(多光标各自包,一步撤销)。closeBrackets
 //   一张表同时决定闭合与包裹,VSCode 两张表分开(Markdown 选中文字输入 `*` / `_` / `` ` `` 要包裹,但 `"` 不自动闭合)。
 //   不包裹的情形(选区全是空白、在单个引号上输入引号、字符不在表里)若 closeBrackets 会去包裹 → 按普通输入替换选区。
+//   多光标有的有选区、有的为空:VSCode 既不包裹也不闭合 → 同样按普通输入(closeBrackets 会包裹非空的、闭合空的)。
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // src/vs/editor/common/cursor/cursorTypeEditOperations.ts(SurroundSelectionOperation)、
 // src/vs/editor/common/languages/supports/characterPair.ts(DEFAULT_AUTOCLOSE_BEFORE_LANGUAGE_DEFINED_BRACKETS)。
@@ -79,8 +80,9 @@ const surroundInput = EditorView.inputHandler.of((view, from, to, text) => {
   const { state } = view;
   if (view.composing || view.compositionStarted || state.readOnly) return false;
   const main = state.selection.main;
-  if (from !== main.from || to !== main.to || state.selection.ranges.some((r) => r.empty)) return false;
-  const pair = surroundingPairs(state, main.head).find(([open]) => open === text);
+  if (from !== main.from || to !== main.to || state.selection.ranges.every((r) => r.empty)) return false;
+  // 部分选区为空:VSCode 既不包裹(_isSurroundSelectionType)也不闭合(getAutoClosingPair)→ 落到下方按普通输入
+  const pair = !state.selection.ranges.some((r) => r.empty) && surroundingPairs(state, main.head).find(([open]) => open === text);
   if (pair && state.selection.ranges.every((r) => canSurround(state, r, text))) {
     const [open, close] = pair;
     const changes = state.changeByRange((r) => ({

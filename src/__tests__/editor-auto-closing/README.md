@@ -31,7 +31,8 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - `src/panels/Editor/codemirror-auto-closing.ts`(basicSetup 常驻):
   - closeBrackets 配置并入 `before`(当前文件语言的 autoCloseBefore;语言包 / 语言配置给的括号表照旧);
   - 输入处理器先于 closeBrackets:选区全非空且字符在当前语言 surroundingPairs 里 → 包裹(选区留在原文字上、一步撤销、多光标
-    各自包;输入法组字中不处理);不包裹而 closeBrackets 会包的(空白选区、单个引号上输入引号、字符不在表里)→ 按普通输入替换。
+    各自包;输入法组字中不处理);不包裹而 closeBrackets 会包的(空白选区、单个引号上输入引号、字符不在表里、多光标部分为空)
+    → 按普通输入替换。
 - `vscode-language-config.ts`:Markdown 的 closeBrackets = `( [ { <`;各语言 surroundingPairs 表与 JS / TS / LaTeX 的 autoCloseBefore。
 
 ## 行为(`auto-closing.spec.ts`,真实 `codeEditorBasicSetup` + 语言)
@@ -47,6 +48,9 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - JS / TS:`<` 包裹,`` ` `` 照旧。
 - 多光标各自包裹,⌘Z 一步撤回。
 - 选区全是空白 / 在单个 `"` 上输入 `'` / Rust 选中输入 `'`(表里没有)→ 替换选区;纯文本(无 VSCode 语言)按自动闭合表包裹。
+- 多光标有的有选区、有的为空(`«abc» x|`)输入 `(` `[` `"`(JS)/ `[` `(`(Markdown)→ 既不包裹也不闭合,按普通输入
+  `(| x(|`(VSCode `getAutoClosingPair` 任一选区非空即不闭合、`_isSurroundSelectionType` 任一选区为空即不包裹;第一百一十九轮
+  审计 A 组);不登记为自动补上(退格不成对删)、一步撤销。
 
 ### 自动闭合
 - Markdown:`"` `'` 不自动闭合,`<` 自动闭合。
@@ -54,7 +58,7 @@ languageDefined`(autoCloseBefore)。代码编辑器与 Markdown 源码模式(Cod
 - `foo|"x"` 输入 `(`:JS 不补(其 autoCloseBefore 无引号),Python 补(默认集合含引号)。
 - Python 三引号照旧。
 
-e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、Markdown 包裹 / 不闭合引号、光标后是逗号时闭合)。
+e2e:`e2e/editor-auto-closing.spec.ts`(真实按键:退格、Markdown 包裹 / 不闭合引号、多光标部分有选区时按普通输入、光标后是逗号时闭合)。
 
 ## 与 VSCode 的差异
 

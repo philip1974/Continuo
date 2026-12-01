@@ -166,6 +166,30 @@ describe('有选区时包裹(VSCode editor.autoSurround: languageDefined,按语�
     type(v, '"');
     expect(show(v)).toBe('"«abc»"');
   });
+
+  it('多光标有的有选区、有的为空:既不包裹也不自动闭合,按普通输入(VSCode)', async () => {
+    for (const [file, ch] of [
+      ['q.js', '('],
+      ['q.js', '['],
+      ['q.js', '"'],
+      ['q.md', '['],
+      ['q.md', '('],
+    ] as const) {
+      const v = await open(file, '«abc» x|');
+      type(v, ch);
+      expect(show(v), `${file} ${ch}`).toBe(`${ch}| x${ch}|`);
+    }
+    // 没登记为自动补上:退格不成对删文件里本来的右括号;一步撤销
+    const v = await open('q.js', '«ab» |)');
+    type(v, '(');
+    expect(show(v)).toBe('(| (|)');
+    press(v, 'Backspace');
+    expect(show(v)).toBe('| |)');
+    const w = await open('q.js', '«ab» |)');
+    type(w, '(');
+    undo(w);
+    expect(w.state.doc.toString()).toBe('ab )');
+  });
 });
 
 describe('Markdown 自动闭合表(markdown-basics autoClosingPairs:{} [] () <>)', () => {
