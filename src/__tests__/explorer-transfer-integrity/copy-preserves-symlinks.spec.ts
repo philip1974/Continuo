@@ -1,0 +1,102 @@
+// 复制 / 跨盘移动文件夹时符号链接原样保留(对齐 VSCode `Promises.copy(..., { preserveSymlinks: true })` + `doCopySymlink`)。
+//
+// 根因:copyEntry / moveEntry 的 EXDEV 回退调 fs.cp 未传 verbatimSymlinks —— Node 默认把相对链接改写成指向「源」里
+// 对应位置的绝对路径:复制 proj 得到的 `proj copy/cfg` 指向 `proj/v2/config`,编辑副本悄悄改掉原件;跨盘移动随后删源,
+// 链接全部悬空。修:verbatimSymlinks 原样复制链接文本;绝对目标落在被复制文件夹内的链接改指到副本内对应位置
+//(VSCode doCopySymlink 的特例),跨盘移动沿用同一复制(与同盘 rename 一样保留链接,而不是 VSCode 的解引用复制)。
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm as realRm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, rename: vi.fn(actual.rename) };
+});
+
+const fsp = await import('node:fs/promises');
+const { copyEntry, moveEntry } = await import('../../../electron/main/ipc/fs/move-copy');
+
+let ws: string;
+let proj: string;
+beforeEach(async () => {
+  ws = await realpath(await mkdtemp(join(tmpdir(), 'continuo-cp-links-')));
+  proj = join(ws, 'proj');
+  await mkdir(join(proj, 'v2'), { recursive: true });
+  await writeFile(join(proj, 'v2', 'config'), 'ORIGINAL');
+  await symlink('v2', join(proj, 'current'));
+  await symlink('v2/config', join(proj, 'cfg'));
+});
+afterEach(async () => {
+  vi.mocked(fsp.rename).mockReset();
+  await realRm(ws, { recursive: true, force: true });
+});
+
+function exdev(): NodeJS.ErrnoException {
+  return Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
+}
+
+describe('copyEntry — 符号链接原样保留', () => {
+  it('复制文件夹:相对链接文本不变,编辑副本不影响原件', async () => {
+    const copy = join(ws, 'proj copy');
+    await copyEntry(proj, copy);
+
+    expect(await readlink(join(copy, 'current'))).toBe('v2');
+    expect(await readlink(join(copy, 'cfg'))).toBe('v2/config');
+    await writeFile(join(copy, 'cfg'), 'EDITED');
+    expect(await readFile(join(copy, 'v2', 'config'), 'utf8')).toBe('EDITED');
+    expect(await readFile(join(proj, 'v2', 'config'), 'utf8')).toBe('ORIGINAL');
+  });
+
+  it('绝对目标在被复制文件夹内 → 改指到副本内对应位置', async () => {
+    await symlink(join(proj, 'v2', 'config'), join(proj, 'abs'));
+    await symlink(proj, join(proj, 'self'));
+    const copy = join(ws, 'proj copy');
+    await copyEntry(proj, copy);
+
+    expect(await readlink(join(copy, 'abs'))).toBe(join(copy, 'v2', 'config'));
+    expect(await readlink(join(copy, 'self'))).toBe(copy);
+    await writeFile(join(copy, 'abs'), 'EDITED');
+    expect(await readFile(join(proj, 'v2', 'config'), 'utf8')).toBe('ORIGINAL');
+  });
+
+  it('绝对目标在被复制文件夹外 / 悬空链接 → 原样保留', async () => {
+    const outside = join(ws, 'shared.txt');
+    await writeFile(outside, 'SHARED');
+    await symlink(outside, join(proj, 'out'));
+    await symlink('missing', join(proj, 'dangling'));
+    const copy = join(ws, 'proj copy');
+    await copyEntry(proj, copy);
+
+    expect(await readlink(join(copy, 'out'))).toBe(outside);
+    expect(await readlink(join(copy, 'dangling'))).toBe('missing');
+  });
+
+  it('单独复制一个链接 → 复制链接本身,目标文本原样', async () => {
+    const dest = join(ws, 'cfg-link');
+    await copyEntry(join(proj, 'cfg'), dest);
+    expect((await lstat(dest)).isSymbolicLink()).toBe(true);
+    expect(await readlink(dest)).toBe('v2/config');
+  });
+
+  it('目标已存在 → FS_EEXIST(防覆盖不因保留链接而失效)', async () => {
+    await mkdir(join(ws, 'proj copy'));
+    await expect(copyEntry(proj, join(ws, 'proj copy'))).rejects.toMatchObject({ code: 'FS_EEXIST' });
+  });
+});
+
+describe('moveEntry — 跨盘(EXDEV)回退保留链接', () => {
+  it('移动后相对链接仍可用、内容在新位置,源已删除', async () => {
+    await symlink(join(proj, 'v2'), join(proj, 'abs'));
+    vi.mocked(fsp.rename).mockRejectedValueOnce(exdev());
+    const dest = join(ws, 'moved');
+    await moveEntry(proj, dest);
+
+    expect(await readlink(join(dest, 'current'))).toBe('v2');
+    expect(await readlink(join(dest, 'cfg'))).toBe('v2/config');
+    expect(await readlink(join(dest, 'abs'))).toBe(join(dest, 'v2'));
+    expect(await readFile(join(dest, 'cfg'), 'utf8')).toBe('ORIGINAL');
+    expect(await readFile(join(dest, 'abs', 'config'), 'utf8')).toBe('ORIGINAL');
+    await expect(lstat(proj)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+});

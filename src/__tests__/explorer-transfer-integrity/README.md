@@ -1,6 +1,6 @@
 # explorer-transfer-integrity(Explorer 批量移动/复制/删除/改名的完整性)
 
-独立审计对 Explorer 报告的 4 个缺陷的行为契约。
+独立审计对 Explorer 报告的缺陷的行为契约。
 
 ## 行为契约
 
@@ -21,3 +21,8 @@
 4. **唯一目标名按平台大小写口径**(`dest-picker-case-insensitive.spec.ts`):`makeNamePicker` 按 NFC + 平台大小写口径
    (`sameNameKey`:macOS / Windows 折叠大小写;Linux 大小写敏感不折叠,同 `isCaseSensitiveFsRuntime`)比较已存在名与同批已分配名;
    返回的实际文件名保持原大小写。Linux 上只差大小写不算同名:移动不弹替换框、外部拖入不列为冲突。
+5. **复制 / 跨盘移动保留符号链接**(`copy-preserves-symlinks.spec.ts`;e2e `copy-paste-folder-recursive.spec.ts`):
+   `copyEntry`(粘贴 / 拖动复制 / 重做复制)复制链接本身,链接文本原样(相对链接仍是相对的,编辑副本经链接只改副本、
+   不改原件;悬空链接 / 指向文件夹外的绝对链接原样;单独复制一个链接同样原样)。绝对目标落在被复制文件夹内的链接改指到
+   副本内对应位置(VSCode `pfs.ts` `doCopySymlink`)。`moveEntry` 跨盘(EXDEV)回退走同一复制:移动后相对链接与内容仍可用、
+   源内绝对链接改指到新位置 —— 与同盘 rename 结果一致(刻意不同于 VSCode 跨盘时的解引用复制)。防覆盖(FS_EEXIST)不变。
