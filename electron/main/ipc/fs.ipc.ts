@@ -200,8 +200,8 @@ export const scanFilesHandler = async (input: ListDirInput): Promise<FsScanFiles
   scanDir(input.path, input.options);
 // fs:read-file 是编辑器打开 / 外部同步 / 会话恢复 / 保存前比对的文本读取入口 → requireUtf8:非法 UTF-8
 // 拒绝(FS_NOT_UTF8),防 U+FFFD 替换后保存写回损坏原文件(独立审计)。插件 fs readFile 不经此处。
-// leaf 为 symlink 时随结果带 realPath(见 FsReadFileData):与保存写穿复用 resolveSymlinkTarget;解析失败 /
-// 断链(返回原路径)/ 超长 → 不带,不影响读取结果。
+// leaf 为 symlink 时随结果带 realPath(见 FsReadFileData):与保存写穿复用 resolveSymlinkTarget(读已成功 → 不是断链);
+// 解析失败 / 超长 → 不带,不影响读取结果。
 // encoding:按编码解码(BOM / UTF-16 / 用户指定,见 read-file);结果的 encoding 只在不是 utf8 时带(旧形态不变)。
 // pathOnDisk:打开拼写与磁盘上的拼写只差大小写 / Unicode 规范化形式时带磁盘上的拼写(macOS;不解开符号链接,见 path-on-disk)——
 // 编辑器按它判「已开过」并作为新标签的路径(BDD: src/__tests__/markdown-link-resolve/)。workspaceRoot = 发送窗口的工作区根:

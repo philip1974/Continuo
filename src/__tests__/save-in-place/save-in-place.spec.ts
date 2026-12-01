@@ -1,7 +1,7 @@
 // BDD: 编辑器保存覆盖已有文件 → 原地写(同一 inode),硬链接 / 扩展属性 / 权限位 / 符号链接 / 创建时间保持;
 // 只读目录里的可写文件可保存。行为见同目录 README。被测:electron/main/ipc/fs/atomic-write.ts atomicWriteFile。
 import { execFileSync } from 'node:child_process';
-import { chmod, link, lstat, readFile, readdir, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, readFile, readdir, readlink, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { atomicWriteFile } from '../../../electron/main/ipc/fs/atomic-write';
@@ -80,6 +80,48 @@ describe('编辑器保存已有文件:原地写', () => {
     expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
     expect(await readFile(target, 'utf-8')).toBe('edited');
     expect((await stat(target)).ino).toBe(ino);
+  });
+
+  // 第一百二十轮 B 组:断链(目标被删)此前用普通文件替换链接本身,目标不重建。VSCode doWriteFile 以 'w' 打开路径,跟随链接在目标处新建。
+  describe.skipIf(!posix)('断链(目标不存在):在目标处新建,链接保持原样', () => {
+    it('相对链接 → 按链接所在目录解析,在目标处新建;链接仍指向原相对目标', async () => {
+      const dir = await tmp.make('continuo-inplace-');
+      await mkdir(join(dir, 'real'));
+      await symlink('real/t.ts', join(dir, 'l.ts'));
+      await atomicWriteFile(join(dir, 'l.ts'), 'edited');
+      expect((await lstat(join(dir, 'l.ts'))).isSymbolicLink()).toBe(true);
+      expect(await readlink(join(dir, 'l.ts'))).toBe('real/t.ts');
+      expect(await readFile(join(dir, 'real', 't.ts'), 'utf-8')).toBe('edited');
+    });
+
+    it('链式断链(a → b → 不存在的目标)→ 沿链在最终目标处新建,两个链接都不变', async () => {
+      const dir = await tmp.make('continuo-inplace-');
+      await mkdir(join(dir, 'real'));
+      await symlink(join(dir, 'real', 't.ts'), join(dir, 'b.ts'));
+      await symlink('b.ts', join(dir, 'a.ts'));
+      await atomicWriteFile(join(dir, 'a.ts'), 'chained');
+      expect(await readlink(join(dir, 'a.ts'))).toBe('b.ts');
+      expect(await readlink(join(dir, 'b.ts'))).toBe(join(dir, 'real', 't.ts'));
+      expect(await readFile(join(dir, 'real', 't.ts'), 'utf-8')).toBe('chained');
+    });
+
+    it('目标所在目录也不存在 → 报 FS_NOT_FOUND,链接不被替换,不建目录', async () => {
+      const dir = await tmp.make('continuo-inplace-');
+      await symlink('gone/t.ts', join(dir, 'l.ts'));
+      await expect(atomicWriteFile(join(dir, 'l.ts'), 'x')).rejects.toMatchObject({ code: 'FS_NOT_FOUND' });
+      expect(await readlink(join(dir, 'l.ts'))).toBe('gone/t.ts');
+      expect(await readdir(dir)).toEqual(['l.ts']);
+    });
+
+    it('循环链接 → 报错,链接不被替换', async () => {
+      const dir = await tmp.make('continuo-inplace-');
+      await symlink('b.ts', join(dir, 'a.ts'));
+      await symlink('a.ts', join(dir, 'b.ts'));
+      await expect(atomicWriteFile(join(dir, 'a.ts'), 'x')).rejects.toBeTruthy();
+      expect(await readlink(join(dir, 'a.ts'))).toBe('b.ts');
+      expect(await readlink(join(dir, 'b.ts'))).toBe('a.ts');
+      expect((await readdir(dir)).sort()).toEqual(['a.ts', 'b.ts']);
+    });
   });
 
   it.skipIf(!posix || isRoot)('只读目录(555)里的可写文件(644)可以保存', async () => {

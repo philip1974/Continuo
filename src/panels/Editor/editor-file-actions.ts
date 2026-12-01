@@ -407,7 +407,7 @@ async function checkDiskBeforeSave(
   const fastPathEligible = fs.stat !== undefined && rec !== undefined && !Number.isInteger(rec.mtimeMs);
   const own = fastPathEligible ? ownSaveStatCheck(filePath, savedGen, (p) => fs.stat!(p)) : null;
   if (own && (await own)) return null;
-  let r: IpcResult<string>;
+  let r: FsReadFileResult;
   try {
     // 按 tab 选定的编码读(否则 GBK 等文件自动识别必失败 → 保存永远被拦)
     const readOpts = readOptionsForTab(tab);
@@ -418,7 +418,9 @@ async function checkDiskBeforeSave(
     return errorCodeOf(err) === ERROR_CODES.FS_NOT_FOUND && recreateMissing ? null : exception(err);
   }
   if (!r.ok) return r;
-  if (r.data === originalContent) return null;
+  // 文字与编码(含 BOM)都没变才放行:只改编码 / BOM 的外部修改(文字相同)照样是外部版本,按 tab 原编码写回会把它悄悄改回
+  // (VSCode validateWriteFile 比的是磁盘字节)。
+  if (r.data === originalContent && readEncodingOf(r) === tabEncodingOf(tab)) return null;
   return {
     ok: false,
     code: EDITOR_DISK_CHANGED,

@@ -41,6 +41,10 @@
 ### 编辑器
 - tab 记住磁盘编码;用户「通过编码重新打开 / 保存」选定的编码记为 `encodingPinned`(VSCode preferredEncoding):之后外部
   同步、还原、保存前比对、冲突比较的读盘都按它解码;未选定 → 每次自动识别。会话内记住(含 ⇧⌘T 重新打开),并跨重启(见下)。
+- 保存前比对(`checkDiskBeforeSave`,⌘S / 自动保存 / 关闭时保存 / Markdown 编辑模式写回同一入口)比**文字与编码**:外部只改编码 / BOM
+  (加 / 去 UTF-8 BOM、转 UTF-16 LE 等,文字不变)同样报 `EDITOR_DISK_CHANGED`,不按 tab 原编码悄悄写回(第一百二十轮 B 组;
+  VSCode `validateWriteFile` 比磁盘字节)。刻意差异 / 残留:用户选定了带 BOM 的编码(`encodingPinned`,如通过编码保存为 UTF-8 with BOM)
+  时按该编码解码,外部去掉 BOM 读出的编码不变,不报冲突(保存按选定编码写回 BOM)。
 - 更改文件编码:第一步「通过编码重新打开 / 通过编码保存」,第二步选编码(重新打开不列 UTF-8 with BOM)。
   - 重新打开:脏 tab 先确认「放弃更改并重新打开」;同编码且不脏 → 无操作。
   - 保存:成功后 tab 改为该编码;失败 tab 编码不变。

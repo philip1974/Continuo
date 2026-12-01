@@ -100,6 +100,38 @@ describe('tab 记住磁盘编码,保存按它写回', () => {
     expect((await revertFile('/w/g.txt', deps)).ok).toBe(true);
     expect(tabOf('/w/g.txt')).toMatchObject({ content: '中文改', dirty: false, encoding: 'gbk', encodingPinned: true });
   });
+
+  // 第一百二十轮 B 组:保存前比对此前只比解码后的文字 —— 外部只加 / 去 BOM、转 UTF-16(文字不变)时 ⌘S 不提示,
+  // 按 tab 原编码写回,把外部改的编码悄悄改回。VSCode validateWriteFile 比磁盘字节(mtime 变新且大小变 → FILE_MODIFIED_SINCE)。
+  it.each([
+    ['UTF-8 → UTF-8 with BOM', 'utf8', 'utf8bom'],
+    ['UTF-8 → UTF-16 LE', 'utf8', 'utf16le'],
+    ['UTF-8 with BOM → UTF-8(去掉 BOM)', 'utf8bom', 'utf8'],
+  ] as const)('脏 tab 的文件被外部只改编码(%s,文字不变)→ 保存报 EDITOR_DISK_CHANGED,不写', async (_n, from, to) => {
+    disk.set('/w/e.ts', { text: 'const a = 1;\n', encoding: from, autoDetectable: true });
+    await openFileByPath('/w/e.ts', deps);
+    useEditorStore.getState().updateContent('/w/e.ts', '//x\nconst a = 1;\n');
+    disk.set('/w/e.ts', { text: 'const a = 1;\n', encoding: to, autoDetectable: true });
+    fs.writeFile.mockClear();
+    expect(await saveFile('/w/e.ts', deps)).toMatchObject({ ok: false, code: 'EDITOR_DISK_CHANGED' });
+    expect(fs.writeFile).not.toHaveBeenCalled();
+    expect(tabOf('/w/e.ts').dirty).toBe(true);
+    expect(disk.get('/w/e.ts')).toMatchObject({ encoding: to });
+    // 用户确认覆盖(force)→ 按 tab 的编码写回
+    expect((await saveFile('/w/e.ts', deps, { force: true })).ok).toBe(true);
+    expect(disk.get('/w/e.ts')).toMatchObject({ text: '//x\nconst a = 1;\n', encoding: from });
+  });
+
+  it('编码与文字都没变 → 照常保存(UTF-16 LE / 选定 GBK 都不误报)', async () => {
+    disk.set('/w/u.txt', { text: 'u', encoding: 'utf16le', autoDetectable: true });
+    disk.set('/w/g.txt', { text: '中', encoding: 'gbk', autoDetectable: false });
+    await openFileByPath('/w/u.txt', deps);
+    await openFileByPath('/w/g.txt', deps, { encoding: 'gbk' });
+    useEditorStore.getState().updateContent('/w/u.txt', 'u2');
+    useEditorStore.getState().updateContent('/w/g.txt', '中2');
+    expect((await saveFile('/w/u.txt', deps)).ok).toBe(true);
+    expect((await saveFile('/w/g.txt', deps)).ok).toBe(true);
+  });
 });
 
 describe('通过编码保存 / 重新打开', () => {

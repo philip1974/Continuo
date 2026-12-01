@@ -2,12 +2,14 @@
 // 只读目录(555)里的可写文件可保存;小卷写满时保存失败、原文件完整;APFS 克隆文件(写时复制)磁盘将满时保存失败、原文件逐字节不变。
 // BDD: src/__tests__/save-in-place/
 import { execFileSync } from 'node:child_process';
-import { chmod, link, lstat, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { openWorkspaceFile } from './helpers/editor';
+import { editorTab, openWorkspaceFile } from './helpers/editor';
+
+const DELETED = /[(（](Deleted|已删除|삭제됨)[)）]/;
 
 test.skip(process.platform !== 'darwin', 'xattr / hdiutil 仅 macOS;其它平台由单测覆盖');
 
@@ -54,6 +56,33 @@ test('符号链接:保存写到目标,链接仍是链接', async ({ window, work
   await expect.poll(() => readFile(target, 'utf8'), { timeout: 5_000 }).toContain('via-link');
   expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
   expect((await stat(target)).ino).toBe(ino);
+});
+
+// 第一百二十轮 B 组:断链(目标被外部删除)⌘S 此前把链接本身换成普通文件、目标不重建;VSCode 跟随链接在目标处新建。
+test('经符号链接打开的文件,目标被删后 ⌘S → 在目标处重建,链接仍是链接', async ({ window, workspaceRoot }) => {
+  const real = path.join(workspaceRoot, 'real');
+  const target = path.join(real, 't.ts');
+  const linkPath = path.join(workspaceRoot, 'l.ts');
+  await mkdir(real);
+  await writeFile(target, 'export const t = 1;\n');
+  await symlink('real/t.ts', linkPath);
+
+  await openWorkspaceFile(window, ['l.ts']);
+  const editor = window.locator('.cm-content').first();
+  await editor.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('// dangling');
+  await unlink(target);
+  // 目标被删:tab 保留并显示「(已删除)」(外部同步按链接目标匹配)
+  const tab = editorTab(window, /l\.ts/);
+  await expect(tab).toContainText(DELETED, { timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+s');
+  await expect.poll(() => readFile(target, 'utf8').catch(() => ''), { timeout: 5_000 }).toContain('// dangling');
+  expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+  expect(await readlink(linkPath)).toBe('real/t.ts');
+  expect((await lstat(target)).isFile()).toBe(true);
+  await expect(tab).not.toContainText(DELETED);
+  await expect(window.getByText(/保存失败|Failed to save|저장 실패/)).toHaveCount(0);
 });
 
 test('只读目录(555)里的可写文件可以保存', async ({ window, workspaceRoot }) => {

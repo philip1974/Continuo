@@ -1,8 +1,8 @@
-import { access, chmod, lstat, mkdir, open, readFile, realpath, rename, rm, stat, statfs } from 'node:fs/promises';
+import { access, chmod, lstat, mkdir, open, readFile, readlink, realpath, rename, rm, stat, statfs } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { constants as fsConstants, type Stats, type StatsFs } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { fsError, mapNodeErrnoCode } from './path-utils';
 import { ERROR_CODES } from '../../../shared/error-codes';
@@ -64,9 +64,12 @@ function withPathLock<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
  * 文件**替换链接本身**:链接断成普通文件、target 未更新,用户编辑落在断链副本里
  * (读/写语义不对称,数据安全复查 P1)。与 plugin-fs 的 rm/lstat/rename「实体
  * 操作不跟随 symlink」相反:内容读/写应对称跟随到目标。
- * 非 symlink / 不存在(新建)/ 断链(realpath 失败)→ 用原路径正常创建或替换。
+ * 非 symlink / 不存在(新建)→ 用原路径正常创建或替换。
+ * 断链(目标不存在,realpath ENOENT)→ 沿链接(readlink;相对目标按链接所在目录解析,链式逐跳)找到最终不存在的目标路径,
+ * 在那里新建,链接本身不动(VSCode diskFileSystemProvider.doWriteFile 以 'w' 打开路径,跟随链接在目标处新建;此前替换链接本身,
+ * 链接变成普通文件、目标未重建)。目标所在目录不存在 → 之后的写入报 FS_NOT_FOUND(不建目录,同 VSCode);循环链接 → 抛错。
  */
-export async function resolveSymlinkTarget(filePath: string): Promise<string> {
+export async function resolveSymlinkTarget(filePath: string, hops = 0): Promise<string> {
   // 数据安全:lstat/realpath 的错误必须**只对 ENOENT 回退**,其它(EACCES/EIO 等)抛出。
   // catch-all 会把「无法确认状态」当新建/断链 → 回退原路径后 rename 用普通文件替换 symlink
   // 本身(断链、读写不对称),重现已修过的损坏(P1,#11 的连带缺口)。
@@ -81,10 +84,14 @@ export async function resolveSymlinkTarget(filePath: string): Promise<string> {
   try {
     return await realpath(filePath); // symlink → 写穿到 canonical target
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return filePath; // 断链:替换链接(既有语义)
-    throw err; // 无法确认目标:不 fail-open 断链
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; // 无法确认目标(含循环 ELOOP):不 fail-open 断链
   }
+  // 断链:下一跳(realpath 与外部改动竞争时仍可能成环 → 跳数上限同 macOS MAXSYMLINKS)
+  if (hops >= MAX_SYMLINK_HOPS) throw Object.assign(new Error(`too many symbolic links: ${filePath}`), { code: 'ELOOP' });
+  return resolveSymlinkTarget(resolve(dirname(filePath), await readlink(filePath)), hops + 1);
 }
+
+const MAX_SYMLINK_HOPS = 32;
 
 export interface AtomicWriteFileOptions {
   /**

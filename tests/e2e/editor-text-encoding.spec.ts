@@ -27,6 +27,7 @@ test.use({
     writeFileSync(path.join(root, 'gbk.txt'), iconv.encode('中文内容\n', 'gbk'));
     writeFileSync(path.join(root, 'lf.txt'), 'one\ntwo\n');
     writeFileSync(path.join(root, 'crlf.txt'), 'a\r\nb\r\nc\r\n');
+    writeFileSync(path.join(root, 'plain.ts'), 'const a = 1;\n');
     await use(root);
     rmSync(root, { recursive: true, force: true });
   },
@@ -82,6 +83,26 @@ test('GBK:打开时弹编码选择器,选 GBK 后打开;保存字节正确;emoji
   await appendAndSave(window, '😀');
   await expect(window.getByText(/cannot represent|无法表示|표현할 수 없는/).first()).toBeVisible({ timeout: 5_000 });
   expect(bytesOf(gbk)).toEqual(before);
+});
+
+// 第一百二十轮 B 组:外部只改编码 / BOM(文字不变)此前 ⌘S 不提示,按 tab 原编码写回把 BOM 去掉
+test('脏 tab 的文件被外部加 UTF-8 BOM(文字不变)→ ⌘S 弹冲突确认,取消后磁盘字节不变', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'plain.ts');
+  await openWorkspaceFile(window, ['plain.ts']);
+  await expect(encodingItem(window)).toHaveText('UTF-8');
+  const editor = window.locator('.cm-content').first();
+  await editor.click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.insertText('//x\n');
+  const withBom = [0xef, 0xbb, 0xbf, ...Buffer.from('const a = 1;\n')];
+  writeFileSync(file, Buffer.from(withBom));
+  await window.keyboard.press('ControlOrMeta+s');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: /^(取消|Cancel|취소)$/ }).click();
+  await expect(dialog).toBeHidden();
+  expect(bytesOf(file)).toEqual(withBom);
+  await expect(editor).toContainText('//x');
 });
 
 test('切换行尾 LF → CRLF 写回;通过编码保存为 UTF-16 LE 写回 BOM', async ({ window, workspaceRoot }) => {
