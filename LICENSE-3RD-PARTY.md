@@ -57,6 +57,7 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `src/__tests__/search-editor/fixtures/vscode-ts36031.code-search` — sample Search Editor file copied from `.vscode/searches/ts36031.code-search`.
 - `src/panels/Editor/find-preserve-case.ts` — `buildReplaceStringWithCasePreserved` (find / replace "Preserve Case") ported from `src/vs/base/common/search.ts`, with `containsUppercaseCharacter` from `src/vs/base/common/strings.ts`.
 - `electron/main/menu-mnemonic.ts` — `mnemonicMenuLabel` ported from `src/vs/base/common/labels.ts`.
+- `src/panels/Editor/editor-focus-registry.ts` — `shouldRestoreFocus` (whether an opened editor still takes focus after the user moved it elsewhere) ported from `EditorPanes.shouldRestoreFocus` (`src/vs/workbench/browser/parts/editor/editorPanes.ts`), with `isEditableElement` from `src/vs/base/browser/dom.ts`.
 - `electron/main/ipc/fs/move-copy.ts` — `copyTree` symlink handling (copy links as-is; relocate absolute targets inside the copied folder) ported from `copy` / `doCopySymlink` (`src/vs/base/node/pfs.ts`).
 - `electron/main/services/dap-client.ts` — `dapErrorResponseMessage` (DAP error response text) ported from `RawDebugSession.handleErrorResponse` (`src/vs/workbench/contrib/debug/browser/rawDebugSession.ts`) and `formatPII` (`src/vs/workbench/contrib/debug/common/debugUtils.ts`).
 - `src/plugins/quick-open/goto-line.ts` — `FILE_LINE_PATTERN` copied from `LINE_COLON_PATTERN` (`extractRangeFromFilter`, `src/vs/workbench/contrib/search/common/search.ts`).

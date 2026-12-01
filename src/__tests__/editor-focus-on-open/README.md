@@ -22,6 +22,14 @@ Explorer 普通单击打开已有文件时焦点留在树里(单击预览),不�
 - 视图尚未挂载(读盘、引擎 chunk 加载、Milkdown 异步创建)→ 该 tab 的视图登记时(下一帧)聚焦一次;兑现后
   之后的重挂载不再抢焦点;请求 5s 后作废
 - 只兑现给被请求的 tab;新请求取代旧请求;已注销的视图不被聚焦
+- 等待视图挂载期间焦点被用户移走(VSCode `EditorPanes.shouldRestoreFocus`,
+  `src/vs/workbench/browser/parts/editor/editorPanes.ts`):请求时记下焦点元素,视图登记时焦点已在**别处的可输入元素**
+  (input / textarea / contenteditable,如双击文件后编辑器还没挂上就按 ⇧⌘F 进了搜索框)且不在本编辑器组内 → 不再抢回。
+  其余情况照常聚焦:请求时无焦点、焦点丢到 body、仍是请求时的元素、移到的不是可输入元素(按钮 / 树行)、移到本编辑器组内
+  - 与 VSCode 的差异:请求时的焦点元素随后已脱离文档 → 照常聚焦(Quick Open / 命令面板关闭时 Modal 把焦点还给打开前的
+    输入框、旧编辑器随模式切换卸载 —— 焦点是程序还回去的,不是用户移走的);可输入元素含 contenteditable(CodeMirror /
+    Milkdown 编辑区,对应 VSCode 的 textarea / EditContext)
+  - 视图已就绪(下一帧聚焦)同样判断:主线程繁忙时这一帧里也可能先处理了用户的按键
 
 ### Quick Open(`quick-open-focus.spec.tsx`)
 
@@ -52,4 +60,5 @@ VSCode 编辑器内 ⌘ / Ctrl+点击链接经 `openDocumentLink` 打开,焦点�
 
 - `tests/e2e/quick-open-focus-editor.spec.ts`:Quick Open 打开文件后直接键入,文字进入编辑器
 - `tests/e2e/focus-after-close.spec.ts`:Explorer 双击文件后直接键入,文字进入编辑器
+- `tests/e2e/search-panel-placement.spec.ts`:编辑器视图挂载被人为拖慢时,双击文件后立即 ⇧⌘F,搜索框获焦后不被编辑器抢回
 - `tests/e2e/explorer-keyboard-create-rename.spec.ts`:Explorer 键盘 Enter 打开后直接键入进编辑器;重命名 Enter 后焦点在新项;新建 Esc 后焦点回树

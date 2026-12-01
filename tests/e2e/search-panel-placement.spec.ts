@@ -9,6 +9,7 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { waitForTestHooks } from './helpers/app-ready';
 import { openWorkspaceFile } from './helpers/editor';
+import { openTreeItem } from './helpers/explorer';
 import { SETTINGS } from './helpers/settings';
 
 const SEARCH_PANEL = '[data-testid=search-panel]';
@@ -43,11 +44,46 @@ async function launch(): Promise<{ app: ElectronApplication; main: Page }> {
 }
 
 const groupOf = (main: Page, inner: string) => main.locator('.dv-groupview').filter({ has: main.locator(inner) });
+const EDITOR_CONTENT = '[data-editor-panel-root] .cm-content';
+
+// 双击打开文件后焦点进编辑器(BDD: src/__tests__/editor-focus-on-open/);等它落定再按 ⇧⌘F,不与「视图挂载后聚焦」赛跑。
+async function openFileAndWaitEditorFocus(main: Page, name: string): Promise<void> {
+  await openWorkspaceFile(main, [name]);
+  await expect(main.locator(EDITOR_CONTENT)).toBeFocused({ timeout: 10_000 });
+}
+
+// 编辑器视图挂载前按 ⇧⌘F:视图挂上后不把焦点从搜索框抢回(VSCode editorPanes shouldRestoreFocus)。人为拖慢 CodeEditor
+// chunk 的加载(主进程拦 file: 请求,仅本测试进程内生效),让「打开请求已发出、视图未登记」的窗口稳定出现。
+test('编辑器视图还没挂上就按 ⇧⌘F → 搜索框获焦后不被随后挂上的编辑器抢回', async () => {
+  test.setTimeout(90_000);
+  const { app, main } = await launch();
+  const hooked = await app.evaluate(({ protocol, net }) => {
+    protocol.handle('file', async (req) => {
+      if (/\/CodeEditor-[^/]*\.js$/.test(new URL(req.url).pathname)) await new Promise((r) => setTimeout(r, 2000));
+      return net.fetch(req, { bypassCustomProtocolHandlers: true });
+    });
+    return true;
+  });
+  expect(hooked).toBe(true);
+  await openTreeItem(main, /^a\.ts$/);
+  // tab 已打开(双击第二下的打开随后完成并发出聚焦请求),再稍等让请求确实先于 ⇧⌘F 发出 —— 本用例覆盖的是
+  // 「请求已发出、视图未挂上」这段窗口;CodeEditor chunk 被拖慢 2s,视图此时仍未挂上
+  await expect(main.locator('header').first()).toContainText('a.ts', { timeout: 10_000 });
+  await main.waitForTimeout(300);
+  await main.keyboard.press('ControlOrMeta+Shift+KeyF');
+  const input = main.getByRole('textbox', { name: QUERY });
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(main.locator(EDITOR_CONTENT)).toHaveCount(0);
+  // 拖慢的 chunk 到了、视图挂上(并登记聚焦)之后,焦点仍在搜索框
+  await expect(main.locator(EDITOR_CONTENT)).toContainText('export const a', { timeout: 15_000 });
+  await main.waitForTimeout(300);
+  await expect(input).toBeFocused();
+});
 
 test('单组:⇧⌘F 搜索放在编辑器左侧的独立组;点结果后文件在编辑器组打开,结果列表仍可见', async () => {
   test.setTimeout(90_000);
   const { main } = await launch();
-  await openWorkspaceFile(main, ['a.ts']);
+  await openFileAndWaitEditorFocus(main, 'a.ts');
   await main.keyboard.press('ControlOrMeta+Shift+KeyF');
   const input = main.getByRole('textbox', { name: QUERY });
   await expect(input).toBeFocused({ timeout: 10_000 });
@@ -74,7 +110,7 @@ test('单组:⇧⌘F 搜索放在编辑器左侧的独立组;点结果后文件�
 test('用户把搜索拖进编辑器组 → 重启后仍在编辑器组,再按 ⇧⌘F 只聚焦不挪回左侧', async () => {
   test.setTimeout(120_000);
   let { app, main } = await launch();
-  await openWorkspaceFile(main, ['a.ts']);
+  await openFileAndWaitEditorFocus(main, 'a.ts');
   await main.keyboard.press('ControlOrMeta+Shift+KeyF');
   await expect(main.getByRole('textbox', { name: QUERY })).toBeFocused({ timeout: 10_000 });
   await expect(main.locator('.dv-groupview')).toHaveCount(2);
@@ -105,7 +141,7 @@ test('主窗只剩搜索组时打开文件 → 搜索组仍约 280 宽;窗口变
   test.setTimeout(120_000);
   const { app, main } = await launch();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1400, 900));
-  await openWorkspaceFile(main, ['a.ts']);
+  await openFileAndWaitEditorFocus(main, 'a.ts');
   await main.keyboard.press('ControlOrMeta+Shift+KeyF');
   await expect(main.getByRole('textbox', { name: QUERY })).toBeFocused({ timeout: 10_000 });
   const searchWidth = async () => (await groupOf(main, SEARCH_PANEL).boundingBox())!.width;
