@@ -24,10 +24,15 @@ export const EXPLORER_COPY_RELATIVE_PATH =
 export const EXPLORER_MORE_ACTIONS = /^(更多操作|More actions|추가 작업)$/;
 /** dock 组头「打开视图…」菜单按钮(VSCode workbench.action.openView 同名)。 */
 export const DOCK_OPEN_VIEW = /^(打开视图…|Open View…|뷰 열기…)$/;
-export const EXPLORER_HIDE = /^(隐藏资源管理器|Hide Explorer|탐색기 숨기기)$/;
-export const EXPLORER_SHOW = /^(显示资源管理器|Show Explorer|탐색기 표시)$/;
-export const EXPLORER_TOGGLE =
-  /^(显示资源管理器|隐藏资源管理器|Show Explorer|Hide Explorer|탐색기 표시|탐색기 숨기기)$/;
+/** 活动栏「资源管理器」按钮的可访问名称(固定;侧栏开 / 关只在 aria-pressed,BDD: src/__tests__/screen-reader-structure/)。 */
+export const EXPLORER_TOGGLE = /^(资源管理器|Explorer|탐색기)$/;
+/** getByRole('button', EXPLORER_HIDE):侧栏开着时的资源管理器按钮(点了隐藏)。 */
+export const EXPLORER_HIDE = { name: EXPLORER_TOGGLE, pressed: true } as const;
+/**
+ * getByRole('button', EXPLORER_SHOW):侧栏关着时的资源管理器按钮(点了显示)。Playwright 把没有 aria-pressed 的按钮也算
+ * pressed=false:设置页开着时(导航里有同名「资源管理器」分类按钮)须限定在活动栏 `[data-workbench-part="activitybar"]` 里找。
+ */
+export const EXPLORER_SHOW = { name: EXPLORER_TOGGLE, pressed: false } as const;
 export const SIDEBAR_HIDDEN_TEXT = /(侧栏已隐藏|Sidebar hidden|사이드바 숨김)/;
 const SIDEBAR_RESIZE = /^(拖拽改变宽度|Drag to resize|드래그하여 너비 조절)$/;
 export const EXPLORER_OPEN_IN_TERMINAL =
@@ -36,7 +41,7 @@ export const EXPLORER_NEW_FILE_PLACEHOLDER = /^(新建文件名…|New file name
 export const EXPLORER_NEW_FOLDER_PLACEHOLDER = /^(新建文件夹名…|New folder name…|새 폴더 이름…)$/;
 
 export function explorerSidebar(window: Page): Locator {
-  return window.locator('main aside').nth(1);
+  return window.locator('aside[data-workbench-part="sidebar"]');
 }
 
 function sidebarResizeHandle(window: Page): Locator {

@@ -59,6 +59,8 @@ export interface PickerOptionProps {
   readonly id: string;
   readonly role: 'option';
   readonly 'aria-selected': boolean;
+  readonly 'aria-setsize': number;
+  readonly 'aria-posinset': number;
   readonly style: React.CSSProperties;
 }
 
@@ -156,6 +158,10 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
       id: `${idPrefix}-option-${row.index}`,
       role: 'option',
       'aria-selected': row.index === selectedIndex,
+      // 虚拟列表只挂载可视窗口内的 option,读屏按 DOM 数出的「第几项 / 共几项」是错的 → 显式给总数与序号
+      //(VSCode listWidget ListAccessibilityProvider:aria-setsize = 列表长度、aria-posinset = index + 1)。
+      'aria-setsize': count,
+      'aria-posinset': row.index + 1,
       style: {
         position: 'absolute',
         top: 0,

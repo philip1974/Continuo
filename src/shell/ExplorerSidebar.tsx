@@ -58,7 +58,9 @@ export function ExplorerSidebar() {
 
   return (
     // data-workbench-part:F6 / ⇧F6 区域切换的「侧栏」区域(src/shell/focus-parts.ts);hidden 时跳过。
+    // role=none:不作 complementary 地标(VSCode workbench.ts 侧栏 part role=none,减少读屏啰嗦;地标只有 dock 区的 main)。
     <aside
+      role="none"
       data-workbench-part="sidebar"
       hidden={!open}
       className="relative flex shrink-0 flex-col border-r border-line bg-canvas"

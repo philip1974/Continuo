@@ -9,7 +9,10 @@ import { EditorView } from '@codemirror/view';
 import { t, type TranslationKey } from '@/i18n';
 import { editorTabTitle } from './untitled';
 
-/** CodeMirror 原文 → catalog key。键集覆盖 @codemirror/search 的全部 phrase(BDD 从已安装包源码核对)+ 折叠提示。 */
+/**
+ * CodeMirror 原文 → catalog key。键集覆盖 @codemirror/search / autocomplete / commands / view / language / lint 的全部 phrase
+ *(BDD 从已安装包源码核对)+ merge 里本项目会显示的一项(其余合并控件未启用)。
+ */
 export const CODEMIRROR_PHRASE_KEYS: Readonly<Record<string, TranslationKey>> = {
   // @codemirror/search:查找 / 替换面板
   Find: 'editor.cm.find',
@@ -39,6 +42,17 @@ export const CODEMIRROR_PHRASE_KEYS: Readonly<Record<string, TranslationKey>> = 
   'Folded lines': 'editor.cm.folded_lines',
   'Unfolded lines': 'editor.cm.unfolded_lines',
   to: 'editor.cm.to',
+  // @codemirror/autocomplete:补全列表(role=listbox)的可访问名称
+  Completions: 'editor.cm.completions',
+  // @codemirror/commands:删除选区的读屏播报
+  'Selection deleted': 'editor.cm.selection_deleted',
+  // @codemirror/view:控制字符占位的悬浮提示 / 可访问描述
+  'Control character': 'editor.cm.control_character',
+  // @codemirror/lint:诊断面板(basicSetup 的 ⇧⌘M / Ctrl+Shift+M 打开)
+  Diagnostics: 'editor.cm.diagnostics',
+  'No diagnostics': 'editor.cm.no_diagnostics',
+  // @codemirror/merge:内联差异里超长删除块的「另有 N 行」展开按钮(保存冲突差异窄布局)
+  '$ more lines': 'editor.cm.more_lines',
 };
 
 /** 按当前界面语言生成 CodeMirror phrases 扩展。 */

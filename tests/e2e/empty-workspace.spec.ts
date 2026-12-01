@@ -8,7 +8,7 @@ import {
 
 test('Explorer 显示「打开文件夹」按钮 + 「未打开文件夹」标签', async ({ window }) => {
   // ExplorerSidebar 内容 = <Explorer /> 在无 root 时是 EmptyWorkspace
-  const explorerArea = window.locator('main aside').nth(1);
+  const explorerArea = window.locator('aside').nth(1);
   await expect(explorerArea).toBeVisible();
   await expect(explorerArea).toContainText(EXPLORER_NO_FOLDER_OPEN_TEXT);
 

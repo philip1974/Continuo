@@ -2271,6 +2271,16 @@
 - [`sandbox-sweep.spec.ts`](./scoped-app/sandbox-sweep.spec.ts)
 - [`scoped-app.spec.ts`](./scoped-app/scoped-app.spec.ts)
 
+## [读屏结构语义(列表位置 / 只读控件 / 活动栏名称 / dock tab 条 / 地标)](./screen-reader-structure/README.md)
+
+- [`activity-bar-name.spec.tsx`](./screen-reader-structure/activity-bar-name.spec.tsx)
+- [`dock-tablist-children.spec.tsx`](./screen-reader-structure/dock-tablist-children.spec.tsx)
+- [`landmarks.spec.tsx`](./screen-reader-structure/landmarks.spec.tsx)
+- [`picker-option-position.spec.tsx`](./screen-reader-structure/picker-option-position.spec.tsx)
+- [`readonly-table-controls.spec.ts`](./screen-reader-structure/readonly-table-controls.spec.ts)
+- [`search-tree-position.spec.tsx`](./screen-reader-structure/search-tree-position.spec.tsx)
+- [`sidebar-not-landmark.spec.tsx`](./screen-reader-structure/sidebar-not-landmark.spec.tsx)
+
 ## [屏幕录制模式(VSCode「开发人员: 切换屏幕录制模式」)](./screencast-mode/README.md)
 
 - [`screencast-mode.spec.tsx`](./screencast-mode/screencast-mode.spec.tsx)

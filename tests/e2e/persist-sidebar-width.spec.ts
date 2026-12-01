@@ -35,7 +35,7 @@ test('explorer.json 的 layoutUi.sidebarWidth → aside style.width', async () =
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
-    const sidebar = win.locator('main aside').nth(1);
+    const sidebar = win.locator('aside').nth(1);
     await expect(sidebar).toBeVisible();
     // hydrate 是 fire-and-forget,等 store setState 触发重渲
     await expect
@@ -77,7 +77,7 @@ test('explorer.json 的 layoutUi.sidebarOpen=false → aside 不渲染', async (
     await win.waitForLoadState('domcontentloaded');
 
     // 只剩 IconSidebar(48px),没有 ExplorerSidebar
-    await expect.poll(async () => win.locator('main aside').count()).toBe(1);
+    await expect.poll(async () => win.locator('aside').count()).toBe(1);
     // StatusBar 出现 sidebar hidden 提示.
     await expect(win.locator('footer')).toContainText(SIDEBAR_HIDDEN_TEXT);
 

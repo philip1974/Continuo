@@ -13,7 +13,7 @@ test('点「刷新」 → Explorer 立即反映外部新文件', async ({
   await writeFile(path.join(workspaceRoot, 'manual.md'), '# manual\n');
 
   // hover header 让工具条 group-hover 浮现
-  const aside = window.locator('main aside').nth(1);
+  const aside = window.locator('aside').nth(1);
   await aside.locator('div.group').first().hover();
   const refreshBtn = aside.getByRole('button', { name: EXPLORER_REFRESH });
   await expect(refreshBtn).toBeVisible({ timeout: 5_000 });

@@ -25,7 +25,7 @@ test('点 ⋯ → 打开最近 → ws2 → root 切到 ws2', async () => {
     const wsName1 = path.basename(ws1);
     const wsName2 = path.basename(ws2);
     await expect(
-      win.locator('main aside').nth(1).getByText(wsName1).first(),
+      win.locator('aside').nth(1).getByText(wsName1).first(),
     ).toBeVisible({ timeout: 10_000 });
 
     await explorerMoreActionsButton(win).click();
@@ -36,7 +36,7 @@ test('点 ⋯ → 打开最近 → ws2 → root 切到 ws2', async () => {
 
     // 切到 ws2 → 显 ws2 文件
     await expect(
-      win.locator('main aside').nth(1).getByText(wsName2).first(),
+      win.locator('aside').nth(1).getByText(wsName2).first(),
     ).toBeVisible({ timeout: 10_000 });
     await expect(win.locator('text=CHANGELOG.md')).toBeVisible();
 

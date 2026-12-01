@@ -155,10 +155,18 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
   // role=tab 的 roving。去掉 tabindex(鼠标仍可点):tab 条只剩活动 tab 一个停靠点(VSCode 同);外层也不再可聚焦,
   // tablist 下可聚焦的只有 role=tab(axe aria-required-children:tablist 里不能有可聚焦的非 tab 元素)。面板挪到别的组时
   // dockview 新建外层 tab、复用本组件的 DOM(不重挂载)→ 组变化后再设一次。BDD: src/__tests__/keyboard-focus-parity/
+  // 同理,外层 .dv-tab(draggable)与 dockview-react 的 .dv-react-part 包裹层没有 role,Chromium 把它们暴露成 group,
+  // tablist 的直接子节点就不是 tab(读屏不报「第几个标签,共几个」)→ 设 role=none 让 AX 树成为 tablist > tab
+  //(VSCode tabsTitleControl:tab 元素直接是 tablist 的子节点)。只改语义,不动拖拽 / 点击(事件仍挂在外层)。
   useEffect(() => {
     const leaveTabOrder = (): void => {
-      const outer = rootRef.current?.closest<HTMLElement>('.dv-tab');
+      const root = rootRef.current;
+      const outer = root?.closest<HTMLElement>('.dv-tab');
       if (outer?.hasAttribute('tabindex')) outer.removeAttribute('tabindex');
+      const part = root?.parentElement;
+      for (const wrapper of [outer, part?.classList.contains('dv-react-part') ? part : null]) {
+        if (wrapper && wrapper.getAttribute('role') !== 'none') wrapper.setAttribute('role', 'none');
+      }
     };
     leaveTabOrder();
     let disposed = false;

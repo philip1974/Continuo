@@ -750,6 +750,12 @@ export const en = {
   'editor.cm.folded_lines': 'Folded lines',
   'editor.cm.unfolded_lines': 'Unfolded lines',
   'editor.cm.to': 'to',
+  'editor.cm.completions': 'Completions',
+  'editor.cm.selection_deleted': 'Selection deleted',
+  'editor.cm.control_character': 'Control character',
+  'editor.cm.diagnostics': 'Diagnostics',
+  'editor.cm.no_diagnostics': 'No diagnostics',
+  'editor.cm.more_lines': '$ more lines',
   // Editor find widget match count / no results (src/panels/Editor/find-widget-model.ts; VSCode findWidget)
   'editor.find.match_count': '{n} / {total}',
   'editor.find.match_total_one': '{count} match',
@@ -1410,6 +1416,7 @@ export const en = {
 
   // shell aria/labels (6)
   'shell.aria.drag_resize': 'Drag to resize',
+  'shell.iconbar.explorer': 'Explorer',
   'shell.iconbar.hide_explorer': 'Hide Explorer',
   'shell.iconbar.show_explorer': 'Show Explorer',
   'shell.iconbar.settings': 'Settings',

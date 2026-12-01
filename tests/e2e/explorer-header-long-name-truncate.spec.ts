@@ -21,7 +21,7 @@ test('长 workspace 名 → ExplorerHeader 标题 class 含 truncate', async () 
     await win.waitForLoadState('domcontentloaded');
 
     // ExplorerHeader 标题 span:title=root(完整路径),文本为 basename
-    const aside = win.locator('main aside').nth(1);
+    const aside = win.locator('aside').nth(1);
     const titleSpan = aside.getByTitle(ws, { exact: true });
     await expect(titleSpan).toBeVisible({ timeout: 10_000 });
     await expect(titleSpan).toHaveText(path.basename(ws));

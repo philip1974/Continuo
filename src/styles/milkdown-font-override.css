@@ -64,6 +64,11 @@
 .milkdown .milkdown-table-block .table-wrapper {
   overflow-x: auto;
 }
+/* 只读预览不能改表格:Crepe 的行列句柄(选中 / 拖动 / 对齐 / 删除)与「添加行 / 添加列」按钮只是 opacity 0,Tab 仍会停在
+ * 这些无作用的按钮上、读屏也念出来 → 不显示(display none 同时移出 Tab 顺序与无障碍树;同下方只读隐藏语言按钮)。 */
+.milkdown .ProseMirror[contenteditable='false'] .milkdown-table-block .handle {
+  display: none;
+}
 
 .milkdown .ProseMirror p {
   font-size: 1em;

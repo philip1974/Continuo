@@ -42,7 +42,7 @@ test('打开 ws1/a.ts → 切到 ws2 → a.ts tab 自动关闭(EditorWelcome)', 
     // 切到 ws2 后:Explorer aside 显示 ws2 名(workspace 切换成功),ws1 下的 a.ts tab 被关闭 → EditorWelcome
     const ws2Basename = path.basename(ws2);
     await expect(
-      win.locator('main aside').nth(1).getByText(ws2Basename).first(),
+      win.locator('aside').nth(1).getByText(ws2Basename).first(),
     ).toBeVisible({ timeout: 10_000 });
     await expect(win.getByText(EDITOR_NO_FILE_OPEN).first()).toBeVisible({ timeout: 10_000 });
 

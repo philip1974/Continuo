@@ -28,7 +28,7 @@ test('recentRoots 中的旧 root → ExplorerHeader ⋯ 「打开最近」列表
     // 等 ExplorerHeader 渲染(workspace 名出现)
     const wsName1 = path.basename(ws1);
     await expect(
-      win.locator('main aside').nth(1).getByText(wsName1).first(),
+      win.locator('aside').nth(1).getByText(wsName1).first(),
     ).toBeVisible({ timeout: 10_000 });
 
     // 点 ⋯ 打开菜单

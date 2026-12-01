@@ -8,7 +8,7 @@ import {
 } from './helpers/explorer';
 
 test('header 新建文件夹 → ESC → 不创', async ({ window, workspaceRoot }) => {
-  const aside = window.locator('main aside').nth(1);
+  const aside = window.locator('aside').nth(1);
   await aside.locator('div.group').first().hover();
 
   await aside.getByRole('button', { name: EXPLORER_NEW_FOLDER }).click();

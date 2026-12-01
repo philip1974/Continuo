@@ -83,14 +83,21 @@ const SEARCH_EXCLUDE_SETTINGS_QUERY =
 const PRE_STYLE = { whiteSpace: 'pre' } as const;
 
 type Row =
-  | { readonly kind: 'file'; readonly key: SearchRowKey; readonly file: SearchFileResult; readonly collapsed: boolean }
+  | {
+      readonly kind: 'file';
+      readonly key: SearchRowKey;
+      readonly file: SearchFileResult;
+      readonly collapsed: boolean;
+      /** 第几个文件(0 起;读屏「第几项 / 共几项」)。 */
+      readonly fileIndex: number;
+    }
   | { readonly kind: 'match'; readonly key: SearchRowKey; readonly file: SearchFileResult; readonly index: number };
 
 function buildRows(files: readonly SearchFileResult[], collapsed: ReadonlySet<string>): Row[] {
   const rows: Row[] = [];
-  for (const file of files) {
+  for (const [fileIndex, file] of files.entries()) {
     const isCollapsed = collapsed.has(file.path);
-    rows.push({ kind: 'file', key: file.path, file, collapsed: isCollapsed });
+    rows.push({ kind: 'file', key: file.path, file, collapsed: isCollapsed, fileIndex });
     if (isCollapsed) continue;
     for (let i = 0; i < file.matches.length; i += 1) rows.push({ kind: 'match', key: matchRowKey(file.path, i), file, index: i });
   }
@@ -611,6 +618,10 @@ export function SearchPanel() {
                     data-row-index={item.index}
                     role="treeitem"
                     aria-level={1}
+                    // 虚拟树只挂载可视窗口内的行 → 显式给同级总数与序号(VSCode AbstractTree:aria-setsize = 父节点
+                    // visibleChildrenCount,aria-posinset = visibleChildIndex + 1;文件行的同级 = 全部结果文件)
+                    aria-setsize={s.files.length}
+                    aria-posinset={row.fileIndex + 1}
                     aria-expanded={!row.collapsed}
                     aria-selected={selected}
                     aria-label={t('panels.search.file_aria', { path: row.file.relPath, results: translateCount('panels.search.result_count', count) })}
@@ -652,6 +663,9 @@ export function SearchPanel() {
                   data-row-index={item.index}
                   role="treeitem"
                   aria-level={2}
+                  // 匹配行的同级 = 所在文件的全部匹配(折叠的文件不渲染其匹配行)
+                  aria-setsize={row.file.matches.length}
+                  aria-posinset={row.index + 1}
                   aria-selected={selected}
                   aria-label={t('panels.search.match_aria', { line: m.line, column: m.column, text: m.preview })}
                   title={m.preview}

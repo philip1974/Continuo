@@ -73,7 +73,7 @@ test('复现 a:ws2 窗口开着 w1.ts、侧栏隐藏 → 关掉窗口 → 再打
   const first = await openFolderInNewWindow(app, ws2);
   const seq = new URL(first.url()).searchParams.get('windowSeq');
   await openWorkspaceFile(first, ['w1.ts']);
-  await first.getByRole('button', { name: EXPLORER_HIDE }).click();
+  await first.getByRole('button', EXPLORER_HIDE).click();
   await expect
     .poll(() => {
       const w = readDisk(ud)?.windows.find((x) => String(x.windowSeq) === seq);
@@ -97,7 +97,7 @@ test('复现 a:ws2 窗口开着 w1.ts、侧栏隐藏 → 关掉窗口 → 再打
   const reopened = await openFolderInNewWindow(app, ws2);
   expect(new URL(reopened.url()).searchParams.get('windowSeq')).not.toBe(seq);
   await expect(editorTab(reopened, 'w1.ts')).toBeVisible({ timeout: 15_000 });
-  await expect(reopened.getByRole('button', { name: EXPLORER_SHOW })).toBeVisible();
+  await expect(reopened.getByRole('button', EXPLORER_SHOW)).toBeVisible();
 });
 
 // VSCode:辅助窗口随工作区恢复。快照带 dock 布局(含 popout 组),重开该文件夹时子窗随布局恢复。

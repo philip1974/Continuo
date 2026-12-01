@@ -115,7 +115,8 @@ test('设置关闭(编辑器设置页)→ 单击也常驻,已有预览 tab 转�
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await expect.poll(() => main.evaluate(() => globalThis.__continuoTest!.getSettingValue('workbench.editor.enablePreview'))).toBe(false);
   await main.getByRole('button', { name: CLOSE_SETTINGS }).click();
-  await main.getByRole('button', { name: EXPLORER_SHOW }).click(); // 设置页打开时侧栏收起
+  // 设置页打开时侧栏收起;限定活动栏(设置页导航里也有同名「资源管理器」分类按钮)
+  await main.locator('[data-workbench-part="activitybar"]').getByRole('button', EXPLORER_SHOW).click();
   await clickFile(main, 'b.ts');
   await expect(tabs(main)).toHaveCount(2);
   expect(await isItalic(main, 'a.ts')).toBe(false);

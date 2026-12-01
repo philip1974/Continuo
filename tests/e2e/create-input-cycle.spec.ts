@@ -5,7 +5,7 @@ const NEW_FILE = /^(新建文件|New file|새 파일)$/;
 const NEW_FILE_NAME = /^(新建文件名…|New file name…|새 파일 이름…)$/;
 
 test('header 新建文件 → ESC → 重开 → input 再现', async ({ window }) => {
-  const aside = window.locator('main aside').nth(1);
+  const aside = window.locator('aside').nth(1);
   const newFileBtn = aside.getByRole('button', { name: NEW_FILE });
 
   for (let i = 0; i < 3; i++) {

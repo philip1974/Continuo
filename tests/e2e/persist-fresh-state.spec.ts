@@ -25,7 +25,7 @@ test('fresh userData(无 explorer.json)→ EmptyWorkspace + 默认值不抛', as
       timeout: 10_000,
     });
     // sidebar 默认 open + width 280
-    const sidebar = win.locator('main aside').nth(1);
+    const sidebar = win.locator('aside').nth(1);
     await expect(sidebar).toBeVisible();
     expect(
       await sidebar.evaluate((el: HTMLElement) => el.style.width),

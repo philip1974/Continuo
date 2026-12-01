@@ -14,7 +14,7 @@ test('拖拽 sidebar → width 写盘 + 重启复原', async () => {
     const win1 = await app1.firstWindow();
     await win1.waitForLoadState('domcontentloaded');
 
-    const sidebar = win1.locator('main aside').nth(1);
+    const sidebar = win1.locator('aside').nth(1);
     await expect(sidebar).toBeVisible();
     // 拖右移 50px,新 width = 280 + 50 = 330
     await dragSidebarResize(win1, 50);
@@ -36,7 +36,7 @@ test('拖拽 sidebar → width 写盘 + 重启复原', async () => {
     const app2 = await launchContinuo(ud);
     const win2 = await app2.firstWindow();
     await win2.waitForLoadState('domcontentloaded');
-    const sidebar2 = win2.locator('main aside').nth(1);
+    const sidebar2 = win2.locator('aside').nth(1);
     await expect(sidebar2).toBeVisible();
     await expect
       .poll(async () => sidebar2.evaluate((el: HTMLElement) => el.style.width))

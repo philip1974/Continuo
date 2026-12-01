@@ -99,7 +99,7 @@ test('活动栏「运行和调试」打开调试视图、「搜索」打开搜�
   const { win } = await launch();
   const cdp = await win.context().newCDPSession(win);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-  const activityBar = win.locator('main aside').first();
+  const activityBar = win.locator('aside').first();
   const runDebug = activityBar.getByRole('button', { name: RUN_DEBUG });
   const searchButton = activityBar.getByRole('button', { name: SEARCH_BUTTON });
   await expect(runDebug).toHaveAttribute('aria-pressed', 'false');

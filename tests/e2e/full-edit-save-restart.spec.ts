@@ -49,7 +49,7 @@ test('编辑 a.ts + Cmd+S + 关 → 重启同 ud + ws → 磁盘新值在', asyn
 
     // workspace 还原
     const wsName = path.basename(ws);
-    await expect(win2.locator('main aside').nth(1).getByText(wsName).first()).toBeVisible({
+    await expect(win2.locator('aside').nth(1).getByText(wsName).first()).toBeVisible({
       timeout: 10_000,
     });
 

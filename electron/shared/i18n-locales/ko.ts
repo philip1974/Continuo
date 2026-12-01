@@ -735,6 +735,12 @@ export const ko: Record<TranslationKey, string> = {
   'editor.cm.folded_lines': '접은 줄',
   'editor.cm.unfolded_lines': '펼친 줄',
   'editor.cm.to': '~',
+  'editor.cm.completions': '제안',
+  'editor.cm.selection_deleted': '선택 영역을 삭제했습니다',
+  'editor.cm.control_character': '제어 문자',
+  'editor.cm.diagnostics': '진단',
+  'editor.cm.no_diagnostics': '진단 없음',
+  'editor.cm.more_lines': '$줄 더 있음',
   // 편집기 찾기 위젯 일치 개수 / 결과 없음 (src/panels/Editor/find-widget-model.ts)
   'editor.find.match_count': '{n} / {total}',
   'editor.find.match_total_one': '{count}개 일치',
@@ -1375,6 +1381,7 @@ export const ko: Record<TranslationKey, string> = {
 
   // shell aria/labels
   'shell.aria.drag_resize': '드래그하여 너비 조절',
+  'shell.iconbar.explorer': '탐색기',
   'shell.iconbar.hide_explorer': '탐색기 숨기기',
   'shell.iconbar.show_explorer': '탐색기 표시',
   'shell.iconbar.settings': '설정',

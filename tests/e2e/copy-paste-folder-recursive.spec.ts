@@ -18,7 +18,7 @@ test('copy src + paste 同目录 → src copy 出现 + 含 a.ts/b.ts', async ({
   await window.getByRole('menuitem', { name: COPY }).click();
 
   // paste 到根:右键 FolderTree 滚动区底部空白(target=null,createParent=root)
-  const aside = window.locator('main aside').nth(1);
+  const aside = window.locator('aside').nth(1);
   const scroll = aside.locator('.overflow-auto.bg-canvas').first();
   const box = await scroll.boundingBox();
   if (!box) throw new Error('scroll box null');

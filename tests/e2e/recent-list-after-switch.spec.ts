@@ -31,7 +31,7 @@ test('ws1 → 切 ws2 → ⋯ 「打开最近」 含 ws1', async () => {
 
     // 等切换 + recent 重排
     await expect(
-      win.locator('main aside').nth(1).getByText(ws2Name).first(),
+      win.locator('aside').nth(1).getByText(ws2Name).first(),
     ).toBeVisible({ timeout: 10_000 });
 
     // 再开 ⋯ → 含 ws1

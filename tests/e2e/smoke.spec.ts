@@ -13,7 +13,7 @@ test('app 启动后渲染基本 shell 框架', async ({ window }) => {
   const iconSidebar = window.locator('aside').first();
   await expect(iconSidebar).toBeVisible();
 
-  // Explorer 切换按钮(按三语可访问名定位:zh 文案已译为「显示 / 隐藏资源管理器」,不再含英文 Explorer)
+  // Explorer 切换按钮(按三语可访问名定位:名称固定「资源管理器 / Explorer / 탐색기」,开关状态在 aria-pressed)
   await expect(iconSidebar.getByRole('button', { name: EXPLORER_TOGGLE })).toHaveCount(1);
 
   // 底部 StatusBar(footer)

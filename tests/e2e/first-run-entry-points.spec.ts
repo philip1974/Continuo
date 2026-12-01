@@ -195,7 +195,7 @@ test('双击打不开的二进制文件:「打开失败」只提示一次(不再
   const ws = tempDir('fre-ws-');
   writeFileSync(path.join(ws, 'data.bin'), Buffer.from([0, 1, 2, 0, 255, 254, 0, 0, 7]));
   const { win } = await launch((ud) => seedExplorerJson(ud, { root: ws }));
-  const row = win.locator('main aside').nth(1).getByText('data.bin', { exact: true });
+  const row = win.locator('aside').nth(1).getByText('data.bin', { exact: true });
   await expect(row).toBeVisible({ timeout: 15_000 });
   await row.dblclick();
   const toast = win.locator('.toast').filter({ has: win.locator('.toast__message', { hasText: OPEN_FAILED }) });
@@ -237,5 +237,5 @@ test('无文件夹:搜索视图显示「打开文件夹」按钮;快速打开列
   await expect(option).toBeVisible();
   await expect(option).toContainText(/(最近打开的文件夹|recent folders|최근 폴더)/);
   await quickOpenInput(win).press('Enter');
-  await expect(win.locator('main aside').nth(1).getByText('hello.md', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(win.locator('aside').nth(1).getByText('hello.md', { exact: true })).toBeVisible({ timeout: 15_000 });
 });

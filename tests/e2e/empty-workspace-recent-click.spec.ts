@@ -47,7 +47,7 @@ test('explorer.json: root=null + recentRoots=[ws] → 点击 ws 项 → 切 Fold
     const window = await app.firstWindow();
     await window.waitForLoadState('domcontentloaded');
 
-    const explorerArea = window.locator('main aside').nth(1);
+    const explorerArea = window.locator('aside').nth(1);
     await expect(explorerArea).toContainText(EXPLORER_NO_FOLDER_OPEN_TEXT);
     await expect(explorerArea).toContainText(EXPLORER_RECENT_TEXT);
 
@@ -90,7 +90,7 @@ test('最近打开:点已不存在的目录 → 询问后从列表删除;× 删�
   try {
     const window = await app.firstWindow();
     await window.waitForLoadState('domcontentloaded');
-    const explorerArea = window.locator('main aside').nth(1);
+    const explorerArea = window.locator('aside').nth(1);
     const list = explorerArea.getByRole('list');
     await expect(list.getByRole('listitem')).toHaveCount(2, { timeout: 10_000 });
 

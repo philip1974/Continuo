@@ -731,6 +731,12 @@ export const zh: Record<TranslationKey, string> = {
   'editor.cm.folded_lines': '已折叠行',
   'editor.cm.unfolded_lines': '已展开行',
   'editor.cm.to': '至',
+  'editor.cm.completions': '建议',
+  'editor.cm.selection_deleted': '已删除所选内容',
+  'editor.cm.control_character': '控制字符',
+  'editor.cm.diagnostics': '诊断',
+  'editor.cm.no_diagnostics': '没有诊断信息',
+  'editor.cm.more_lines': '另有 $ 行',
   // 编辑器查找控件匹配计数 / 无结果(src/panels/Editor/find-widget-model.ts;对齐 VSCode findWidget)
   'editor.find.match_count': '{n} / {total}',
   'editor.find.match_total_one': '{count} 个匹配',
@@ -1364,6 +1370,7 @@ export const zh: Record<TranslationKey, string> = {
 
   // shell aria/labels
   'shell.aria.drag_resize': '拖拽改变宽度',
+  'shell.iconbar.explorer': '资源管理器',
   'shell.iconbar.hide_explorer': '隐藏资源管理器',
   'shell.iconbar.show_explorer': '显示资源管理器',
   'shell.iconbar.settings': '设置',

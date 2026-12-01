@@ -164,6 +164,9 @@ describe('usePickerList', () => {
     const options = getAllByRole('option');
     expect(options.map((o) => o.id)).toEqual(['demo-option-0', 'demo-option-1', 'demo-option-2']);
     expect(options.map((o) => o.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
+    // 只挂载 3 行,总数仍是 10(VSCode listWidget aria-setsize / aria-posinset)
+    expect(options.map((o) => o.getAttribute('aria-setsize'))).toEqual(['10', '10', '10']);
+    expect(options.map((o) => o.getAttribute('aria-posinset'))).toEqual(['1', '2', '3']);
     expect(options[1]!.style.transform).toBe('translateY(20px)');
     expect(options[1]!.style.position).toBe('absolute');
   });

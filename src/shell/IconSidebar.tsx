@@ -125,11 +125,13 @@ export function IconSidebar() {
   const asideRef = useRef<HTMLElement>(null);
   useRovingTabStops(asideRef, visible);
 
-  const explorerLabel = sidebarOpen ? t('shell.iconbar.hide_explorer') : t('shell.iconbar.show_explorer');
+  // 可访问名称固定「资源管理器」,开 / 关只走状态(aria-pressed),不随状态改名 —— 否则读屏念「隐藏资源管理器,已按下」双重表达
+  //(VSCode compositeBarActions updateChecked:名称不变,状态走 aria-expanded / aria-selected)。悬浮提示仍说明点了做什么。
+  const explorerTooltip = sidebarOpen ? t('shell.iconbar.hide_explorer') : t('shell.iconbar.show_explorer');
   const explorerItem: IconBarItemConfig = {
     id: 'explorer',
-    label: explorerLabel,
-    tooltip: withHotkey(explorerLabel, toggleSidebarHotkey),
+    label: t('shell.iconbar.explorer'),
+    tooltip: withHotkey(explorerTooltip, toggleSidebarHotkey),
     node: EXPLORER_ICON,
     onClick: toggleSidebar,
     active: sidebarOpen,

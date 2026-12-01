@@ -20,7 +20,7 @@ test('空 workspace → 渲染 workspace name + 没有 treeitem', async () => {
     // ExplorerHeader 显 workspace name
     const wsName = path.basename(ws);
     await expect(
-      win.locator('main aside').nth(1).getByText(wsName).first(),
+      win.locator('aside').nth(1).getByText(wsName).first(),
     ).toBeVisible({ timeout: 10_000 });
 
     // Tree 0 个 treeitem(空 root):「此文件夹为空」只在根目录读取成功后显示(读取中显示「加载中」);

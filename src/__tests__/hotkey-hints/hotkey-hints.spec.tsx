@@ -91,7 +91,7 @@ describe('活动栏 tooltip', () => {
   it('隐藏资源管理器 (Ctrl+B) / 设置 (Ctrl+,);可访问名称仍是纯名称;改键后跟随', () => {
     useLayoutUiStore.setState({ sidebarOpen: true });
     render(<IconSidebar />);
-    const explorer = screen.getByRole('button', { name: t('shell.iconbar.hide_explorer') });
+    const explorer = screen.getByRole('button', { name: t('shell.iconbar.explorer') });
     expect(explorer.getAttribute('title')).toBe(`${t('shell.iconbar.hide_explorer')} (Ctrl+B)`);
     const settings = screen.getByRole('button', { name: t('shell.iconbar.settings') });
     expect(settings.getAttribute('title')).toBe(`${t('shell.iconbar.settings')} (Ctrl+,)`);

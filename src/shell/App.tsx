@@ -182,13 +182,15 @@ function MainApp() {
       <ZoomLevelFromSettings />
       <div className="flex h-dvh w-dvw flex-col bg-canvas text-fg">
         <TitleBar />
-        <main className="flex min-h-0 flex-1">
+        {/* main 地标只给 dock 区(编辑器所在;VSCode workbench.ts 只有编辑器 part 是 role=main,活动栏 / 侧栏 role=none),
+            活动栏与侧栏不嵌在 main 里。Continuo 的编辑器与终端 / 搜索等面板共用同一个 dock,无法只框出编辑器组 → 整个 dock 区。 */}
+        <div className="flex min-h-0 flex-1">
           <IconSidebar />
           <ExplorerSidebar />
-          <div className="min-w-0 flex-1">
+          <main className="min-w-0 flex-1">
             <DockShell onLayoutReady={onLayoutReady} />
-          </div>
-        </main>
+          </main>
+        </div>
         <StatusBar />
       </div>
       <PickerModals commands={coApp.commands} />

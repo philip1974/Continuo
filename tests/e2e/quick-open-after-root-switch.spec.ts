@@ -32,7 +32,7 @@ test('切 root → Cmd+P 列新 workspace 文件', async () => {
 
     // 切 root → ws2
     await win
-      .locator('main aside')
+      .locator('aside')
       .nth(1)
       .getByRole('button', { name: EXPLORER_MORE_ACTIONS })
       .click();

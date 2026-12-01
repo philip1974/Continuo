@@ -10,8 +10,8 @@ import {
 test('右键空白 → 菜单含「新建文件/新建文件夹」+ 不含「重命名/移到废纸篓」', async ({
   window,
 }) => {
-  // FolderTree scroll 区:`main aside .nth(1)` 内的滚动 div(items 已渲染)
-  const aside = window.locator('main aside').nth(1);
+  // FolderTree scroll 区:`aside .nth(1)` 内的滚动 div(items 已渲染)
+  const aside = window.locator('aside').nth(1);
   await expect(aside.locator('text=README.md').first()).toBeVisible();
 
   // 取 scroll 区底部空白点(高度足够 README/src 之外)

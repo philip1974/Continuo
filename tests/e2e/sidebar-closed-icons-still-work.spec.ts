@@ -5,11 +5,11 @@ import { EXPLORER_HIDE, EXPLORER_SHOW } from './helpers/explorer';
 import { SETTINGS, SETTINGS_NAV } from './helpers/settings';
 
 async function ensureExplorerSidebarClosed(window: Page): Promise<void> {
-  const sidebars = window.locator('main aside');
-  const hide = window.getByRole('button', { name: EXPLORER_HIDE });
+  const sidebars = window.locator('aside');
+  const hide = window.getByRole('button', EXPLORER_HIDE);
   await expect(hide).toBeVisible({ timeout: 10_000 });
   await hide.click();
-  await expect(window.getByRole('button', { name: EXPLORER_SHOW })).toBeVisible({
+  await expect(window.getByRole('button', EXPLORER_SHOW)).toBeVisible({
     timeout: 5_000,
   });
   await expect(sidebars).toHaveCount(1, { timeout: 5_000 });

@@ -21,8 +21,8 @@ test('点 Explorer 关闭 sidebar → 关 → 重启 → sidebar 仍关', async 
     const win1 = await app1.firstWindow();
     await win1.waitForLoadState('domcontentloaded');
 
-    // 默认 sidebar 开 → 「隐藏资源管理器」按钮可见
-    await win1.getByRole('button', { name: EXPLORER_HIDE }).click();
+    // 默认 sidebar 开 → 「资源管理器」按钮按下态
+    await win1.getByRole('button', EXPLORER_HIDE).click();
     // 等 explorer-persist debounce 写盘
     await win1.waitForTimeout(500);
     await app1.close();
@@ -32,9 +32,9 @@ test('点 Explorer 关闭 sidebar → 关 → 重启 → sidebar 仍关', async 
     const win2 = await app2.firstWindow();
     await win2.waitForLoadState('domcontentloaded');
 
-    // sidebar 关 → IconSidebar 显 show label + StatusBar 显 hidden hint.
+    // sidebar 关 → IconSidebar 资源管理器未按下 + StatusBar 显 hidden hint.
     await expect(
-      win2.getByRole('button', { name: EXPLORER_SHOW }),
+      win2.getByRole('button', EXPLORER_SHOW),
     ).toBeVisible();
     await expect(win2.locator('footer')).toContainText(SIDEBAR_HIDDEN_TEXT);
 

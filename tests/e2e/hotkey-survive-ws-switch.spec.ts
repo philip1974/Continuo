@@ -42,7 +42,7 @@ test('override settings.toggle=mod+shift+y + 切 ws → 新 hotkey 仍触发', a
       .getByRole('menuitem', { name: ws2Name, exact: false })
       .click();
     // 确认 root 真的切到 ws2(否则后面「状态不变」的断言恒过)
-    await expect(win.locator('main aside').nth(1).getByText(ws2Name).first()).toBeVisible({
+    await expect(win.locator('aside').nth(1).getByText(ws2Name).first()).toBeVisible({
       timeout: 10_000,
     });
 

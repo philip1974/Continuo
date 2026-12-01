@@ -11,7 +11,7 @@ test('header「新建文件」按钮 → 输入 root.txt → 落到根目录', a
   window,
   workspaceRoot,
 }) => {
-  const aside = window.locator('main aside').nth(1);
+  const aside = window.locator('aside').nth(1);
   await aside.locator('div.group').first().hover();
 
   const newFileBtn = aside.getByRole('button', { name: EXPLORER_NEW_FILE });

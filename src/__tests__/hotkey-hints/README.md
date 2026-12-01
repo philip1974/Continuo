@@ -7,7 +7,8 @@
 
 - **活动栏**:「隐藏 / 显示资源管理器 (⌘B)」(`explorer.toggleSidebar`)、「搜索 (⇧⌘F)」、「运行和调试 (⇧⌘D)」(见
   `entry-discoverability`)、「设置 (⌘,)」(`settings.toggle`)。只改悬停 tooltip,
-  可访问名称仍是纯名称(design `NavRailButton` 的 `tooltip`)。改键后立即跟随(订阅快捷键 override 与命令注册表)。
+  可访问名称仍是纯名称(design `NavRailButton` 的 `tooltip`;资源管理器的名称固定「资源管理器」,不随开关改名,见
+  `screen-reader-structure`)。改键后立即跟随(订阅快捷键 override 与命令注册表)。
 - **编辑器 tab 右键菜单**:「关闭」右侧 ⌘W(`workbench.action.closeActiveEditor`)、「向右拆分」右侧 ⌘\
   (`workbench.action.splitEditor`);菜单打开时取生效绑定。
 - **资源管理器右键菜单**:剪切 ⌘X、复制 ⌘C、粘贴 ⌘V、重命名 F2、移到废纸篓 ⌘⌫(Windows / Linux Del);与树内按键同一来源

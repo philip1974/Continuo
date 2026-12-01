@@ -18,7 +18,7 @@ const NEW_FOLDER_COMMAND = /(新建文件夹…|New Folder…|새 폴더…)/;
 async function setup(window: Page) {
   const cdp = await window.context().newCDPSession(window);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-  const aside = window.locator('main aside').nth(1);
+  const aside = window.locator('aside').nth(1);
   await aside.locator('div.group').first().hover();
   const button = (name: RegExp) => aside.getByRole('button', { name });
   await expect(button(EXPLORER_NEW_FILE)).toBeVisible({ timeout: 10_000 });

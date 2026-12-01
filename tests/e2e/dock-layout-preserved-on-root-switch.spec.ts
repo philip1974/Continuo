@@ -44,7 +44,7 @@ test('打开 Output → 切 root → Output panel 仍在', async () => {
 
     // 先确认 root 真的切到 ws2(Explorer 显示 ws2 名),再确认 Output panel 仍在
     await expect(
-      win.locator('main aside').nth(1).getByText(wsName2).first(),
+      win.locator('aside').nth(1).getByText(wsName2).first(),
     ).toBeVisible({ timeout: 10_000 });
     await expect(win.getByText(OUTPUT_EMPTY)).toBeVisible({
       timeout: 5_000,

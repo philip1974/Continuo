@@ -71,7 +71,7 @@ describe('活动栏:资源管理器 / 搜索 / 运行和调试(VSCode 活动栏�
     render(<IconSidebar />);
     const names = screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent);
     expect(names).toEqual([
-      t('shell.iconbar.hide_explorer'),
+      t('shell.iconbar.explorer'),
       t('shell.iconbar.search'),
       t('shell.iconbar.run_debug'),
       t('shell.iconbar.settings'),

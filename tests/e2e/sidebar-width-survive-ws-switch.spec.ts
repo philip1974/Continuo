@@ -33,7 +33,7 @@ test('sidebarWidth=400 hydrate + 切 ws → 仍 400px', async () => {
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
-    const sidebar = win.locator('main aside').nth(1);
+    const sidebar = win.locator('aside').nth(1);
     await expect(sidebar).toBeVisible({ timeout: 10_000 });
     await expect
       .poll(() => sidebar.evaluate((el: HTMLElement) => el.style.width), { timeout: 5_000 })
@@ -47,7 +47,7 @@ test('sidebarWidth=400 hydrate + 切 ws → 仍 400px', async () => {
       .getByRole('menuitem', { name: ws2Name, exact: false })
       .click();
     // 确认 root 真的切到 ws2(否则后面「状态不变」的断言恒过)
-    await expect(win.locator('main aside').nth(1).getByText(ws2Name).first()).toBeVisible({
+    await expect(win.locator('aside').nth(1).getByText(ws2Name).first()).toBeVisible({
       timeout: 10_000,
     });
 

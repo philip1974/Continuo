@@ -27,7 +27,7 @@ test('explorer.json 缺 layoutUi → sidebarOpen=true + width=280(默认)', asyn
     await waitForAppReady(win);
     await expect(explorerTreeItem(win, /^README\.md$/)).toBeVisible({ timeout: 10_000 });
     // sidebar 默认 open + width 280
-    const sidebar = win.locator('main aside').nth(1);
+    const sidebar = win.locator('aside').nth(1);
     await expect(sidebar).toBeVisible();
     await expect
       .poll(async () =>

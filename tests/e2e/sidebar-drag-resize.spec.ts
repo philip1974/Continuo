@@ -7,7 +7,7 @@ import { dragSidebarResize } from './helpers/explorer';
 test('拖拽 4px 拖拽条向右 → sidebar width 增大 + StatusBar 视觉无变(纯 store)', async ({
   window,
 }) => {
-  const sidebar = window.locator('main aside').nth(1);
+  const sidebar = window.locator('aside').nth(1);
   await expect(sidebar).toBeVisible();
   // 初始 width 280
   const initial = await sidebar.evaluate((el: HTMLElement) => el.style.width);

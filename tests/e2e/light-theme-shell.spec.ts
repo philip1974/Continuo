@@ -33,7 +33,7 @@ test('light 主题下:TitleBar / IconSidebar / StatusBar 都可见', async ({
   await window.waitForTimeout(300);
 
   await expect(window.locator('header').first()).toBeVisible();
-  await expect(window.locator('main aside').first()).toBeVisible();
+  await expect(window.locator('aside').first()).toBeVisible();
   await expect(window.locator('footer')).toBeVisible();
 
   // Settings 齿轮按钮仍可点

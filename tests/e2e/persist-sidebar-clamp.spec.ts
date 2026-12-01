@@ -34,7 +34,7 @@ async function setupAndCheck(
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
-    const sidebar = win.locator('main aside').nth(1);
+    const sidebar = win.locator('aside').nth(1);
     await expect(sidebar).toBeVisible();
     await expect
       .poll(async () =>
