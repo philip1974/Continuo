@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { clearRecentRootsFromMain, registerIpc } from './ipc';
 import { syncSystemRecentDocuments } from './services/mac-recent-documents';
 import { handleDockActivate } from './lib/dock-activate';
+import { createQuitWindowOpenGate } from './lib/quit-window-open-gate';
 import { queueWindowCommand } from './lib/pending-window-commands';
 import { confirmTerminalsOnExit, type ExitTerminal } from './lib/terminal-exit-confirm';
 import { parseTerminalConfirmOnExit, TERMINAL_CONFIRM_ON_EXIT_ID } from '../shared/terminal-confirm-on-exit';
@@ -48,7 +49,14 @@ import {
   writeExplorerFile,
 } from './persistence';
 import { EXPLORER_FILE_NAME, type PersistedWindowState } from '../shared/explorer-persistence-schema';
-import { fitRectToDisplays, newWindowBounds, popoutWindowBounds, reapplyWindowBounds, type Rect } from './lib/window-state';
+import {
+  fitRectToDisplays,
+  fullScreenSeqsToDemote,
+  newWindowBounds,
+  popoutWindowBounds,
+  reapplyWindowBounds,
+  type Rect,
+} from './lib/window-state';
 import { takePopoutRestoreSlot } from './services/popout-restore-focus.service';
 import {
   isStartupRestoreInFlight,
@@ -236,6 +244,8 @@ function touchMainWindowFocus(seq: number): void {
  * openWindowSeqs(VSCode:退出时开着的窗口全部恢复,运行期关掉的不恢复)。
  */
 let quitCommitted = false;
+/** 退出流程中的开新主窗口请求:确认阶段排到「取消退出」后,退出确定后丢弃(见 lib/quit-window-open-gate)。 */
+const windowOpenGate = createQuitWindowOpenGate();
 /**
  * 正在关闭(已 clearWindow 退出活跃集、但自身 lastClosedAt 尚未落盘)的 seq → 引用计数。
  * 多窗近同时关闭时,先拿到 explorer mutex 的那个执行 LRU,不能把另一个仍在关闭中的窗口段当最旧摘掉
@@ -364,6 +374,26 @@ function confirmDirtyClose(
     state,
     choice: askDirtyClose(state, getMainT(), (opts) => dialog.showMessageBox(win, opts)),
   };
+}
+
+/**
+ * 退出时逐窗确认的顺序:获焦的主窗口(popout 子窗获焦算它的主窗口,见 touchMainWindowFocus)先问,其余按原顺序。
+ * 应用不在前台(无获焦窗口)时保持原顺序。
+ */
+function focusedWindowFirst(targets: readonly BrowserWindow[]): BrowserWindow[] {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (!focused) return [...targets];
+  const seq = getWindowSeq(focused.id) ?? mainWindowFocusOrder.at(-1);
+  const lead = targets.find((w) => getWindowSeq(w.id) === seq);
+  return lead ? [lead, ...targets.filter((w) => w !== lead)] : [...targets];
+}
+
+/** 退出确认框挂到该窗口前先把它显示到最前并获焦(用户主动退出,属用户来源的激活)。 */
+function revealForPrompt(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
 }
 
 /**
@@ -816,10 +846,13 @@ ipcMain.on(AGENT_AUTH_CHANNELS.READY, (event: IpcMainEvent) => {
 
 // windowSeq → 最近一次已知窗口几何:启动时从 explorer.json 读入,关窗 / 退出时更新并落盘(windowState 段)。
 const knownWindowStates = new Map<number, PersistedWindowState>();
+// windowSeq → 记几何时窗口所在显示器 id(不落盘;退出保存时按显示器限制全屏窗口数,见 persistWindowStates)。
+const knownWindowDisplays = new Map<number, number>();
 
 /** 记下窗口当前几何(普通矩形 + 最大化 / 全屏)。关窗流程里已隐藏的窗口状态不可信 → 跳过(最小化的照记)。 */
 function captureWindowState(seq: number, win: BrowserWindow): void {
   if (win.isDestroyed() || (!win.isVisible() && !win.isMinimized())) return;
+  knownWindowDisplays.set(seq, screen.getDisplayMatching(win.getBounds()).id);
   const b = win.getNormalBounds();
   knownWindowStates.set(seq, {
     bounds: { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) },
@@ -858,6 +891,19 @@ function initialWindowPlacement(seq: number): { bounds: Rect; isMaximized: boole
  */
 export async function persistWindowStates(seqs: readonly number[], openSeqs: readonly number[]): Promise<void> {
   const explorerFile = path.join(app.getPath('userData'), EXPLORER_FILE_NAME);
+  // macOS 同一显示器一次只能恢复一个原生全屏窗口(VSCode saveWindowsState):最后活动的窗口(openSeqs 末尾)优先,
+  // 每块显示器其余的全屏窗口记为普通。
+  if (process.platform === 'darwin') {
+    const candidates = seqs.map((seq) => ({
+      seq,
+      display: knownWindowDisplays.get(seq),
+      isFullScreen: knownWindowStates.get(seq)?.isFullScreen === true,
+    }));
+    for (const seq of fullScreenSeqsToDemote(candidates, openSeqs.at(-1) ?? null)) {
+      const state = knownWindowStates.get(seq);
+      if (state) knownWindowStates.set(seq, { ...state, isFullScreen: false });
+    }
+  }
   try {
     await withExplorerFileMutex(async () => {
       const payload = (await loadExplorer(explorerFile)) ?? defaultExplorerV3();
@@ -901,8 +947,9 @@ export function createMainWindow(opts: CreateMainWindowOpts) {
   // 同 VSCode CodeWindow.applyState:多显示器(macOS / Windows)时先再设一次 bounds(目标屏分辨率大于主屏时构造参数
   // 不一定按目标屏生效,VSCode #74872 / #146499),再恢复最大化 / 全屏(普通矩形已按保存值设好,还原后回到它)。
   reapplyWindowBounds(win, placement.bounds, displayEnv());
-  if (placement.isMaximized) win.maximize();
-  if (placement.isFullScreen) win.setFullScreen(true);
+  // 最大化 / 全屏二选一(VSCode WindowMode)。全屏:重启时多个窗口相继建出,macOS 在别的窗口进出全屏空间的过渡期间会
+  // 忽略 setFullScreen → 同 popout 子窗,没进入就隔 1s 重试,最多 3 次。
+  applyPopoutWindowMode(win, placement.isFullScreen ? 'fullscreen' : placement.isMaximized ? 'maximized' : undefined);
 
   const seq = opts.windowSeq;
   setWindowSeq(win.id, seq);
@@ -1093,7 +1140,20 @@ async function isDirectory(p: string): Promise<boolean> {
  * seq 的历史持久化段),不给则是空白新窗。菜单 / Dock 菜单 / argv / open-file / 冷启动多目录共用。
  */
 function openWorkspaceWindow(workspace?: string): Promise<void> {
-  return openWorkspaceWindowWith(createMainWindow, workspace);
+  return openWorkspaceWindowWith(createRuntimeMainWindow, workspace);
+}
+
+/**
+ * 运行期开新主窗口的唯一出口(菜单 / Dock 菜单 / Dock 点击 / open-file / second-instance / renderer 新建窗口 / 冷启动多目录):
+ * 退出流程进行中不建窗 —— 新窗口不在 before-quit 取的窗口快照里,最后 app.quit() 关它时 close 被关窗 flush 拦下,
+ * Electron 取消退出而 MCP host / PTY 已清理,应用停在没有窗口的半退出状态。确认阶段排到「取消退出」后再建,
+ * 退出确定后丢弃。onCreated:建出后对新窗口做的事(排队菜单命令)。
+ */
+function createRuntimeMainWindow(opts: CreateMainWindowOpts, onCreated?: (win: BrowserWindow) => void): void {
+  windowOpenGate.run(() => {
+    const win = createMainWindow(opts);
+    onCreated?.(win);
+  });
 }
 
 /**
@@ -1125,11 +1185,7 @@ function hasOpenMainWindow(): boolean {
 
 /** 开一个空白新窗口,布局就绪后在其中执行菜单命令(macOS 关光窗口后的 新建文本文件 / 打开最近,见 pending-window-commands)。 */
 function openWindowThenRun(id: MenuCommandId): Promise<void> {
-  return openWorkspaceWindowWith((opts) => {
-    const win = createMainWindow(opts);
-    queueWindowCommand(win.id, id);
-    return win;
-  });
+  return openWorkspaceWindowWith((opts) => createRuntimeMainWindow(opts, (win) => queueWindowCommand(win.id, id)));
 }
 
 /**
@@ -1718,7 +1774,7 @@ app.whenReady().then(async () => {
   // 编辑器原地保存失败且无法还原原文件时的恢复副本目录(<userData>/save-recovery)。
   configureSaveRecovery(app.getPath('userData'));
   registerIpc({
-    createMainWindow,
+    createMainWindow: createRuntimeMainWindow,
     relaunchApp,
     reloadWindow: (win) => void reloadMainWindow(win, false),
     rebuildAppMenu,
@@ -1755,7 +1811,8 @@ app.whenReady().then(async () => {
   if (startup.mode === 'dock') {
     // 第一个 dir 作主窗 workspace,覆盖持久化的 windows[0].workspace.root(该文件夹有会话快照 → 按快照建段、非 fresh,
     // 原 seq 0 段先存为它自己文件夹的快照;同 openWorkspaceWindowWith)
-    createMainWindow(await workspaceWindowOpts(0, startup.dirs[0]!));
+    // 建窗前 await:期间可能已开始退出 → 同运行期开窗经退出闸。
+    createRuntimeMainWindow(await workspaceWindowOpts(0, startup.dirs[0]!));
     if (startup.dirs.length > 1) {
       void runWindowOpen(async () => {
         for (let i = 1; i < startup.dirs.length; i += 1) {
@@ -1766,8 +1823,8 @@ app.whenReady().then(async () => {
   } else {
     // 正常启动:先同步开首窗(无记录 = 主窗 seq 0;workspace 由 renderer 从 explorer.json 段恢复),
     // 再异步恢复上次退出时开着的其余主窗口(设置项「启动时恢复所有窗口」,默认开),最后焦点给上次最后活动的窗口。
-    // 恢复期间可被退出 / 全部关窗取消(见 startupRestoreCancelled),取消后不再建恢复窗。
-    createMainWindow({ windowSeq: startupData ? pickPrimaryWindowSeq(startupData) : 0 });
+    // 恢复期间可被退出 / 全部关窗取消(见 startupRestoreCancelled),取消后不再建恢复窗。首窗同样经退出闸(启动的 await 期间可能已开始退出)。
+    createRuntimeMainWindow({ windowSeq: startupData ? pickPrimaryWindowSeq(startupData) : 0 });
     let restoredCount = 0;
     restoreStartupWindows(
       () => explorerAtStartup,
@@ -1844,6 +1901,7 @@ app.on('before-quit', async (event) => {
   }
   // action === 'run':首次 quit,跑清理。
   event.preventDefault();
+  windowOpenGate.quitStarted();
   // e2e 诊断:逐阶段记录退出耗时(teardown 超时时定位卡在哪一步);仅 CONTINUO_E2E 下输出。
   const quitStart = Date.now();
   const quitTrace = (stage: string): void => {
@@ -1855,14 +1913,21 @@ app.on('before-quit', async (event) => {
     Promise.resolve(p).finally(() => quitTrace(`${stage} done`));
   quitTrace('start');
   const targets: BrowserWindow[] = [];
+  // 按下退出时的窗口活动顺序(确认框前会把窗口逐个提到前面获焦,不能让它改变「最后活动的窗口」)。
+  const focusOrderAtQuit = [...mainWindowFocusOrder];
   // 本轮接管的在途单窗关闭流程的复位函数;退出中止时立即调用(显示窗口 + 释放关窗守卫)。
   const takenOver: Array<() => void> = [];
   // 已回答确认框(保存 / 不保存)而被隐藏的窗口;退出中止时恢复显示。
   const answered: BrowserWindow[] = [];
-  const abortQuit = (show: readonly BrowserWindow[]): void => {
+  // show:需要用户处理的窗口(保存失败 / 仍有未保存改动),显示并获焦。cancelledIn:用户在其确认框里按了「取消」的窗口,
+  // 焦点留给它(已回答的窗口用 showInactive 恢复;show 会把焦点抢到那些窗口上)。
+  const abortQuit = (show: readonly BrowserWindow[], cancelledIn?: BrowserWindow): void => {
     for (const release of takenOver) release();
-    for (const w of [...answered, ...show]) if (!w.isDestroyed()) w.show();
+    for (const w of answered) if (!w.isDestroyed() && !show.includes(w)) w.showInactive();
+    for (const w of show) if (!w.isDestroyed()) w.show();
+    if (cancelledIn && !cancelledIn.isDestroyed()) cancelledIn.focus();
     quitGuard.cancel(); // 复位:下次 Cmd+Q 重新确认,不卡在「在途」
+    windowOpenGate.quitCancelled(); // 确认期间排队的开窗请求照常打开
   };
   for (const w of BrowserWindow.getAllWindows()) {
     if (w.isDestroyed() || flushedOnQuit.has(w.id)) continue;
@@ -1889,16 +1954,19 @@ app.on('before-quit', async (event) => {
     abortQuit([]);
     return;
   }
-  // 脏文件确认:逐窗(一次一个框)问「保存 / 不保存 / 取消」,任一取消 → 中止整个退出。
+  // 脏文件确认:逐窗(一次一个框)问「保存 / 不保存 / 取消」,任一取消 → 中止整个退出。获焦窗口先问,弹框前把该窗口
+  // 提到前面并获焦(macOS sheet 挂在被遮住的窗口上时看不见;VSCode 各窗口并行 unload,获焦窗口的框立刻可见)。
   // 无脏窗口时不进任何 await,flush 与之前一样同步发出。
   const modes = new Map<number, FlushMode>();
   const accepted = new Map<number, DirtyState>();
-  for (const w of targets) {
+  for (const w of focusedWindowFirst(targets)) {
+    if (!needsDirtyConfirm(dirtyStates.get(w.id))) continue;
+    revealForPrompt(w);
     const confirm = confirmDirtyClose(w);
     if (!confirm) continue;
     const choice = await confirm.choice;
     if (choice === 'cancel') {
-      abortQuit([]);
+      abortQuit([], w);
       return;
     }
     modes.set(w.id, choice === 'save' ? 'save' : 'discard');
@@ -1946,6 +2014,7 @@ app.on('before-quit', async (event) => {
   }
   for (const w of targets) flushedOnQuit.add(w.id);
   quitCommitted = true;
+  windowOpenGate.quitCommitted(); // 退出已确定:此后的开窗请求丢弃(不再有窗口快照外的新窗口拦住 app.quit)
   // 退出确定:各主窗几何随下方清理并行落盘,app.quit 前等齐(VSCode 退出时保存窗口状态)。
   const targetSeqs: number[] = [];
   for (const w of targets) {
@@ -1970,7 +2039,7 @@ app.on('before-quit', async (event) => {
   quitTrace('cleanup begin');
   // 插件 shell 子进程(一次性 exec / 流式)是 detached 进程组,不随 IDE 退出终止;立即强杀整树并等待。
   await Promise.allSettled([
-    traced('window-state', persistWindowStates(targetSeqs, orderByRecentFocus(targetSeqs, mainWindowFocusOrder))),
+    traced('window-state', persistWindowStates(targetSeqs, orderByRecentFocus(targetSeqs, focusOrderAtQuit))),
     traced('terminal', termService.cleanupAll()),
     traced('debug', debugService.cleanupAll('before-quit')),
     traced('shell-exec', cleanupAllShellExecs()),

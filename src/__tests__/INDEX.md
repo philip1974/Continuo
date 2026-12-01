@@ -2868,6 +2868,7 @@
 
 ## [窗口位置 / 尺寸 / 焦点的重启恢复](./window-state-restore/README.md)
 
+- [`fullscreen-restore.spec.ts`](./window-state-restore/fullscreen-restore.spec.ts)
 - [`multi-display-bounds.spec.ts`](./window-state-restore/multi-display-bounds.spec.ts)
 - [`popout-restore-focus.spec.ts`](./window-state-restore/popout-restore-focus.spec.ts)
 - [`popout-restore-position.spec.ts`](./window-state-restore/popout-restore-position.spec.ts)

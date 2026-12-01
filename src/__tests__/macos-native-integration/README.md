@@ -8,6 +8,8 @@
 - `activate` 且没有可见窗口 → 开一个**新的空白窗口**,与 Dock 菜单 / 文件菜单「新建窗口」同一路径(`runWindowOpen(openWorkspaceWindow)`,
   分配新 windowSeq)。此前写死 `createMainWindow({ windowSeq: 0 })`,重开编号 0 的旧窗口段(旧工作区)。
 - 有可见窗口 / 退出已确定 → 不开。VSCode `app.ts`:`if (!hasVisibleWindows) openEmptyWindow({ context: OpenContext.DOCK })`。
+- 退出确认 / 清理期间的 Dock 点击、Dock 菜单、`open-file` 同样经退出闸:确认阶段排到「取消退出」后,退出确定后丢弃
+  (见 `dirty-close-confirm/` README「退出期间开新窗口」)。
 - 重启恢复上次窗口走启动路径(`restoreStartupWindows`),不受影响;新窗口的 seq 随退出写进 `openWindowSeqs`。
 
 ## 2. 无窗口时的应用菜单(`electron/main/app-menu.ts`,仅 macOS)

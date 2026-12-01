@@ -150,6 +150,36 @@ interface WindowBoundsTarget {
   getContentBounds(): Rect;
 }
 
+export interface FullScreenCandidate {
+  readonly seq: number;
+  /** 所在显示器 id(screen.getDisplayMatching)。 */
+  readonly display: number | undefined;
+  readonly isFullScreen: boolean;
+}
+
+/**
+ * 退出保存窗口状态时应改记为非全屏的窗口(调用方只在 macOS 用)。macOS 同一显示器上一次只能恢复一个原生全屏窗口
+ *(electron/electron#34367):最后活动的窗口总按全屏保存;其余窗口按顺序,每块显示器只保留第一个全屏窗口(该屏已有
+ * 最后活动的全屏窗口则一个不留)。
+ * Ported from microsoft/vscode `WindowsStateHandler.saveWindowsState`(src/vs/platform/windows/electron-main/windowsStateHandler.ts,
+ * MIT,© Microsoft Corporation);Continuo 不用 simple fullscreen,省去其例外。
+ */
+export function fullScreenSeqsToDemote(
+  windows: readonly FullScreenCandidate[],
+  lastActiveSeq: number | null,
+): Set<number> {
+  const displaysWithFullScreen = new Set<number | undefined>();
+  const lastActive = windows.find((w) => w.seq === lastActiveSeq);
+  if (lastActive?.isFullScreen) displaysWithFullScreen.add(lastActive.display);
+  const demote = new Set<number>();
+  for (const w of windows) {
+    if (!w.isFullScreen || w.seq === lastActiveSeq) continue;
+    if (displaysWithFullScreen.has(w.display)) demote.add(w.seq);
+    else displaysWithFullScreen.add(w.display);
+  }
+  return demote;
+}
+
 /**
  * VSCode `applyState`(issue #74872 / #146499):macOS / Windows 多显示器时,目标屏分辨率比主屏大,BrowserWindow 构造参数给的
  * bounds 不一定按目标屏生效(尺寸 / 位置偏),建窗后再 `setBounds` 一次。单屏 / Linux 不做(VSCode 同)。

@@ -22,8 +22,8 @@
 ## 流程
 
 - **退出**(`before-quit`):脏确认 / flush 全部通过后置 `quitCommitted`,`persistWindowStates` 把开着的主窗口按最近活动排序
-  (`orderByRecentFocus`;主窗 `focus` 与其 popout 子窗 `focus` 都记为该主窗活动)写进 `openWindowSeqs`;没有开着的主窗口时
-  保留运行期维护的列表。
+  (`orderByRecentFocus`;主窗 `focus` 与其 popout 子窗 `focus` 都记为该主窗活动;取按下退出时的顺序,脏确认框前把窗口提到
+  前面获焦不改变它)写进 `openWindowSeqs`;没有开着的主窗口时保留运行期维护的列表。
 - **运行期关窗**(主窗 `closed`,非退出):`updateOpenWindowSeqsOnUserClose` —— 还有别的主窗口开着 → 移出;是最后一个 → 只留它。
   是否退出关窗与剩余窗口在关窗当刻同步取(写盘在文件锁里异步执行)。
 - **启动**(restore 模式;命令行 / Dock 拖入目录的 dock 模式不变):`pickPrimaryWindowSeq` 同步建首窗(无记录 → 0;只恢复一个 →

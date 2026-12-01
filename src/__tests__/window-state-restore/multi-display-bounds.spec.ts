@@ -62,8 +62,7 @@ describe('多显示器建窗后再设一次 bounds', () => {
     const create = src.slice(src.indexOf('export function createMainWindow('));
     const reapply = create.indexOf('reapplyWindowBounds(win, placement.bounds, displayEnv());');
     expect(reapply).toBeGreaterThan(-1);
-    expect(reapply).toBeLessThan(create.indexOf('if (placement.isMaximized) win.maximize();'));
-    expect(reapply).toBeLessThan(create.indexOf('if (placement.isFullScreen) win.setFullScreen(true);'));
+    expect(reapply).toBeLessThan(create.indexOf('applyPopoutWindowMode(win, placement.isFullScreen'));
     expect(src).toMatch(/function displayEnv\(\)[^]*?displayCount: screen\.getAllDisplays\(\)\.length/);
 
     const created = src.slice(src.indexOf("contents.on('did-create-window'"));

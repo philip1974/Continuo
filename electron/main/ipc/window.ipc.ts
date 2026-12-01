@@ -74,11 +74,12 @@ export { ROOT_MAX };
  * index → ipc → ipc/window.ipc → index 的循环导入(index 是带大量启动副作用的入口模块)。
  */
 export interface WindowIpcDeps {
+  /** 建主窗(index.ts createRuntimeMainWindow:退出流程进行中不立即建,见 lib/quit-window-open-gate)。 */
   readonly createMainWindow: (opts: {
     windowSeq: number;
     workspace?: string;
     fresh?: boolean;
-  }) => { readonly id: number };
+  }) => void;
   /** 重启应用:走正常退出流程(脏文件确认等),退出确定发生后再 relaunch(见 index.ts relaunchApp)。 */
   readonly relaunchApp: () => void;
   /** 重新加载窗口:与应用菜单 View → Reload(⌘R)同一的脏确认 + flush(见 index.ts reloadMainWindow)。 */

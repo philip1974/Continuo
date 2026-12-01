@@ -526,6 +526,32 @@ describe('window close layout flush', () => {
     expect(again.maximize).toHaveBeenCalledTimes(1);
   });
 
+  it('windowState:全屏关窗后同 seq 再建窗恢复全屏;全屏请求被忽略(macOS 全屏过渡期)时隔 1s 重试,最多 3 次', async () => {
+    const win = createMockMainWindow(14);
+    win.isFullScreen.mockReturnValue(true);
+    win.close();
+    ack(win);
+    await vi.waitFor(async () => {
+      const payload = await loadExplorer(path.join(dir, 'explorer.json'));
+      expect(payload?.windows.find((w) => w.windowSeq === 14)?.windowState?.isFullScreen).toBe(true);
+    });
+
+    vi.useFakeTimers();
+    const again = createMockMainWindow(14);
+    expect(again.setFullScreen).toHaveBeenCalledTimes(1);
+    expect(again.maximize).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(again.setFullScreen).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(again.setFullScreen).toHaveBeenCalledTimes(3);
+
+    // 进入了全屏(enter-full-screen)→ 不再重试
+    const third = createMockMainWindow(14);
+    third.emit('enter-full-screen');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(third.setFullScreen).toHaveBeenCalledTimes(1);
+  });
+
   it('windowState:新窗口(无保存值)默认 1280×800 在显示器工作区居中,与已开窗口错开', () => {
     const first = createMockMainWindow(12);
     expect(first.options).toMatchObject({ x: 320, y: 140, width: 1280, height: 800 });

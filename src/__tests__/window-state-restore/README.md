@@ -14,7 +14,13 @@
 - 建窗时(VSCode `validateWindowState` 思路):保存的矩形与某个显示器**工作区**的交集在两个方向都 ≥ 128px(窗口本身更小则取
   窗口尺寸)才采用 —— 取交集最大的那块显示器,尺寸收进其工作区、位置平移进其工作区(标题栏总可达);没有显示器满足(拔掉了
   外接屏 / 分辨率变了)→ 弃用保存值,按新窗口处理。最大化 / 全屏在建窗后立即恢复(同 VSCode `CodeWindow` 构造里
-  `maximize()` / `setFullScreen(true)`)。
+  `maximize()` / `setFullScreen(true)`;二者取一,全屏优先,同 VSCode `WindowMode`)。全屏没进入(macOS 在别的窗口进出全屏
+  空间的过渡期间忽略请求,重启时多个窗口相继建出)→ 与 popout 同一函数(`applyPopoutWindowMode`)隔 1s 重试,最多 3 次,
+  期间进入过全屏 / 最大化即停(`fullscreen-restore.spec.ts`、`close-flush.spec.ts`)。
+- 多个全屏主窗口(`fullscreen-restore.spec.ts`;VSCode `windowsStateHandler.saveWindowsState`,electron#34367:macOS 同一
+  显示器一次只能恢复一个原生全屏窗口):⌘Q 退出保存时(仅 macOS)最后活动的窗口总记为全屏;其余窗口按窗口顺序,每块显示器
+  只有第一个(该屏已有最后活动的全屏窗口则没有)记为全屏,其余记普通。显示器取记几何时窗口所在显示器
+  (`screen.getDisplayMatching(getBounds())`,不落盘)。单个窗口关闭时照原样记。
 - 新窗口(⇧⌘N / 无保存值,VSCode `getNewWindowState`):默认 1280×800(不超过工作区),在鼠标所在显示器居中;再按
   VSCode `ensureNoOverlap` 错开 —— 只要有已开窗口与它同 x 或同 y,就各 +10px,直到不重合。
 

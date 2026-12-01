@@ -54,6 +54,7 @@ const electronMock = vi.hoisted(() => {
     readonly setMenu = vi.fn();
     readonly hide = vi.fn();
     readonly show = vi.fn();
+    readonly showInactive = vi.fn();
     readonly setDocumentEdited = vi.fn();
     readonly isDestroyed = vi.fn(() => this.destroyed);
     readonly isMinimized = vi.fn(() => false);
@@ -233,7 +234,7 @@ vi.mock('../../../electron/main/services/plugin-shell-stream.service', async (im
   cleanupAllShellStreams: vi.fn(async () => undefined),
 }));
 
-const { app } = await import('electron');
+const { app, BrowserWindow } = await import('electron');
 const termService = await import('../../../electron/main/services/terminal.service');
 const shellService = await import('../../../electron/main/services/shell.service');
 const shellStream = await import('../../../electron/main/services/plugin-shell-stream.service');
@@ -289,6 +290,13 @@ function requestIdOf(win: MockWin, index: number): number {
   const req = flushRequests(win)[index] as { requestId?: unknown } | undefined;
   if (typeof req?.requestId !== 'number') throw new Error(`missing requestId #${index}`);
   return req.requestId;
+}
+
+/** macOS open-file(拖文件夹到 Dock 图标 / 系统最近项):在新窗口打开该文件夹。 */
+function openFile(p: string): void {
+  const h = electronMock.appHandlers.get('open-file')?.[0];
+  if (!h) throw new Error('missing open-file handler');
+  h({ preventDefault() {} }, p);
 }
 
 /** 合法脏态上报(计数由 id 列表推出;main 按 id 身份比较已接受范围)。 */
@@ -941,7 +949,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
   // 终审 P1:A 选「不保存」后 B 的确认框仍打开时,用户回到 A 继续编辑同一已脏文件 —— 身份不变(dirtyGen 只在
   // clean→dirty 递增)被全局最终检查视为已接受 → 新增内容静默丢失。冻结方案:回答确认框后立即隐藏该窗口直到退出完成;
   // 退出中止时恢复显示。
-  it('多窗退出:A 回答「不保存」后立即隐藏;B 取消 → 退出中止,A 重新显示', async () => {
+  it('多窗退出:A 回答「不保存」后立即隐藏;B 取消 → 退出中止,A 不抢焦点地重新显示,焦点留在 B', async () => {
     const a = createReadyWindow(27);
     const b = createReadyWindow(28);
     reportDirty(a, ds(['/w/a.ts']));
@@ -960,7 +968,10 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
 
     answerB({ response: 2 }); // B:取消
     await done;
-    expect(a.show).toHaveBeenCalled();
+    // 已回答的 A 用 showInactive 恢复(show 会把焦点从按「取消」的 B 抢走);焦点交还 B
+    expect(a.showInactive).toHaveBeenCalledTimes(1);
+    expect(a.show).not.toHaveBeenCalled();
+    expect(b.focus.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(a.showInactive.mock.invocationCallOrder[0]!);
     expect(app.quit).not.toHaveBeenCalled();
     a.destroyed = true;
     b.destroyed = true;
@@ -1215,8 +1226,9 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     expect(app.quit).not.toHaveBeenCalled();
     expect(termService.cleanupAll).not.toHaveBeenCalled();
     expect(a.show).toHaveBeenCalled();
-    // B 未被判为超出范围:只因回答确认框后被冻结隐藏而恢复显示一次(被判超出会再显示一次)
-    expect(b.show).toHaveBeenCalledTimes(1);
+    // B 未被判为超出范围:只因回答确认框后被冻结隐藏而不抢焦点地恢复一次(被判超出会 show 获焦)
+    expect(b.showInactive).toHaveBeenCalledTimes(1);
+    expect(b.show).not.toHaveBeenCalled();
     a.destroyed = true;
     b.destroyed = true;
   });
@@ -1307,6 +1319,64 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     b.destroyed = true;
   });
 
+  // 第 134 轮:退出流程中新开的窗口不在 before-quit 的窗口快照里,最后 app.quit() 关它时 close 被关窗 flush 拦下 →
+  // Electron 取消退出,应用停在没有窗口的半退出状态。确认阶段的开窗请求排到「取消退出」后。
+  it('退出确认期间收到开文件夹请求(open-file)→ 不立即开窗;取消退出后照常打开', async () => {
+    const a = createReadyWindow(80);
+    reportDirty(a, ds(['/w/a.ts']));
+    let answer!: (r: { response: number }) => void;
+    electronMock.showMessageBox.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    const ws = await fs.mkdtemp(path.join(dir, 'ws-'));
+
+    const { done } = beforeQuit();
+    await flushMicrotasks(10);
+    const before = electronMock.windows.length;
+    openFile(ws);
+    // 开窗前先分配 windowSeq(写 explorer.json);分配落盘后再给建窗留出时间
+    await vi.waitFor(async () => {
+      const payload = JSON.parse(await fs.readFile(path.join(dir, 'explorer.json'), 'utf8')) as { nextWindowSeq?: number };
+      expect(payload.nextWindowSeq).toEqual(expect.any(Number));
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(electronMock.windows.length).toBe(before);
+
+    answer({ response: 2 }); // 取消退出
+    await done;
+    await vi.waitFor(() => expect(electronMock.windows.length).toBe(before + 1));
+    const opened = electronMock.windows.at(-1)!;
+    expect(opened.loadFile.mock.calls[0]?.[1]).toMatchObject({ query: { workspace: ws } });
+    a.destroyed = true;
+    opened.destroyed = true;
+  });
+
+  it('多窗退出:获焦窗口先问;每个确认框弹出前把所在窗口提到前面并获焦', async () => {
+    const a = createReadyWindow(81);
+    const b = createReadyWindow(82);
+    reportDirty(a, ds(['/w/a.ts']));
+    reportDirty(b, ds(['/w/b.ts']));
+    vi.mocked(BrowserWindow.getFocusedWindow).mockReturnValue(b as never);
+    try {
+      electronMock.showMessageBox
+        .mockResolvedValueOnce({ response: 1 }) // B(获焦):不保存
+        .mockResolvedValueOnce({ response: 2 }); // A:取消
+      await beforeQuit().done;
+      const boxes = electronMock.showMessageBox.mock;
+      expect(boxes.calls.map((c) => c[0])).toEqual([b, a]);
+      // A 的框弹出前 A 已获焦(macOS sheet 不改窗口层级,挂在被遮住的窗口上看不见)
+      expect(a.focus.mock.invocationCallOrder[0]!).toBeLessThan(boxes.invocationCallOrder[1]!);
+      expect(a.focus.mock.invocationCallOrder[0]!).toBeGreaterThan(boxes.invocationCallOrder[0]!);
+      // A 取消:已回答的 B 不抢焦点地恢复,焦点留在 A
+      expect(b.showInactive).toHaveBeenCalledTimes(1);
+      expect(b.show).not.toHaveBeenCalled();
+      expect(a.focus.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(b.showInactive.mock.invocationCallOrder[0]!);
+      expect(app.quit).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(BrowserWindow.getFocusedWindow).mockReturnValue(null);
+    }
+    a.destroyed = true;
+    b.destroyed = true;
+  });
+
   it('逐窗确认后按各自选择 flush,全部完成再退出', async () => {
     const a = createReadyWindow(23);
     const b = createReadyWindow(24);
@@ -1345,6 +1415,15 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     expect(shellService.cleanupAllShellExecs).toHaveBeenCalledTimes(1);
     expect(shellStream.cleanupAllShellStreams).toHaveBeenCalledTimes(1);
     expect(app.quit).not.toHaveBeenCalled();
+    // 第 134 轮:退出已确定(清理在途)时的开文件夹请求丢弃,不开出 before-quit 快照之外、会拦住 app.quit 的新窗口
+    const windowsBefore = electronMock.windows.length;
+    const warn = vi.spyOn(console, 'warn');
+    openFile(await fs.mkdtemp(path.join(dir, 'ws-')));
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith('[window-open] quitting, window open request dropped'),
+    );
+    expect(electronMock.windows.length).toBe(windowsBefore);
+    warn.mockRestore();
     releaseShell();
     await done;
     expect(termService.cleanupAll).toHaveBeenCalledTimes(1);
