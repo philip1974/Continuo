@@ -46,10 +46,8 @@ test('替换一次一处并选中下一处;替换结果仍匹配也继续前进;
       const count = win.locator('.cm-search .cm-search-count');
       const replaceButton = win.locator('.cm-search button[name="replace"]');
 
-      // 替换按钮:第一次只选中第一个匹配,之后每按一次替换一处
+      // 替换按钮:输入查找词时已选中第一个匹配(VSCode findOnType),每按一次替换一处并选中下一处
       await openWith(win, 'food.txt', 'food', 'MEAL');
-      await replaceButton.click();
-      expect(await lines(win)).toEqual(['food a', 'food b', 'food c', '']);
       await expect(count).toHaveText('1 / 3');
       await replaceButton.click();
       expect(await lines(win)).toEqual(['MEAL a', 'food b', 'food c', '']);
@@ -67,13 +65,16 @@ test('替换一次一处并选中下一处;替换结果仍匹配也继续前进;
       // 正则 ^:查找框回车逐行前进(修前停在 1 / 4),到尾绕回
       await openWith(win, 'lines.txt', '^', '> ', true);
       await win.locator('.cm-search [name="search"]').click();
-      await expect(count).toHaveText('1 / 4');
+      // 输入 ^ 时从起点(文档开头)跳:恰在起点的空匹配跳过,选中第 2 行行首(VSCode _moveToNextMatch)
+      await expect(count).toHaveText('2 / 4');
       const seen: string[] = [];
       for (let i = 0; i < 4; i++) {
         await win.keyboard.press('Enter');
         seen.push((await count.textContent()) ?? '');
       }
-      expect(seen).toEqual(['2 / 4', '3 / 4', '4 / 4', '1 / 4']);
+      expect(seen).toEqual(['3 / 4', '4 / 4', '1 / 4', '2 / 4']);
+      await win.keyboard.press('Shift+Enter');
+      await expect(count).toHaveText('1 / 4');
       await win.keyboard.press('Shift+Enter');
       await expect(count).toHaveText('4 / 4');
 

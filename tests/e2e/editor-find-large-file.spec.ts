@@ -82,7 +82,8 @@ test('10 万行文件:查找条开着时输入查询 / 正文打字 / 回车下�
       await startFrameMonitor(win);
       for (const ch of NEEDLE) await win.keyboard.type(ch, { delay: 30 });
       const typing = await maxFrameGap(win);
-      await expect(count).toHaveText(/^\D*\b1\b\D*$/, { timeout: 10_000 });
+      // 数完后选中这个匹配(VSCode findOnType;大文档等计数分片扫完再跳,不在按键里整篇搜索)
+      await expect(count).toHaveText('1 / 1', { timeout: 10_000 });
 
       // 2. 回车查找下一个(计数已完整:用已数到的匹配跳转)
       await startFrameMonitor(win);
@@ -141,7 +142,7 @@ test('8 万行日志:选中只出现一次的词后 ⌘D / ⇧⌘L 每键 < 150m
       await win.keyboard.press('ControlOrMeta+KeyF');
       await win.keyboard.type(NEEDLE);
       const count = win.locator('.cm-search .cm-search-count');
-      await expect(count).toHaveText(/^\D*\b1\b\D*$/, { timeout: 10_000 });
+      await expect(count).toHaveText('1 / 1', { timeout: 10_000 });
       await win.keyboard.press('Enter');
       await win.keyboard.press('Escape');
       // 状态栏选区项:多个选区时显示「N 个选区」

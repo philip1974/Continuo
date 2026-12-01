@@ -44,10 +44,8 @@ test('查找:计数「当前 / 总数」、无结果标红并播报、⌥⌘F �
       const count = win.locator('.cm-search .cm-search-count');
       await expect(count).toHaveAttribute('role', 'status');
 
-      // 计数:输入后总数,回车跳到光标后第一个匹配 →「n / 154」,再回车 n+1
+      // 计数:输入即选中光标后第一个匹配(VSCode findOnType)→「n / 154」,回车 n+1
       await win.keyboard.type('foo');
-      await expect(count).toHaveText(/^154\D/);
-      await win.keyboard.press('Enter');
       await expect(count).toHaveText(/^\d+ \/ 154$/);
       const n = Number((await count.textContent())!.split(' ')[0]);
       await win.keyboard.press('Enter');

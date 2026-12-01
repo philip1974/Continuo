@@ -15,6 +15,21 @@
   的匹配随编辑移动(当前序号照常),约 100ms 无编辑后(VSCode `_updateDecorationsScheduler` 同为 100ms)重数,数完再换。小文档
   一个分片就扫完,行为同前(当场更新)。分片结果与整篇一个 cursor 扫出的匹配序列一致(块边界:正则 / 全字匹配按行对齐,跨块
   匹配靠块尾重叠区接住;例外:跨行正则 + 全字匹配时 CodeMirror 自身在第一个不满足全字的匹配处就停,分片会数得更全)。
+- **输入即提交**(VSCode findInput 在 input 事件即更新查找状态):查找框 / 替换框在 `input` 事件提交查询 —— 菜单 / 右键粘贴、
+  剪切、删除、拖入文字、`insertText`、输入法鼠标选词、表情 / 听写等不触发按键的输入同样生效(默认面板只在 keyup / change 时提交)。
+  输入法组字中(compositionstart → compositionend)不提交(input 与 keyup 都不提交),compositionend 后提交。替换 / 全部替换 /
+  回车 / 按钮执行前先读取框里的当前值,不会写入旧文本。
+- **非正则按字面量**(VSCode `TextModelSearch` 非正则先 `escapeRegExpCharacters`;`findModel._getReplacePattern` 非正则为
+  `ReplacePattern.fromStaticValue`):查找框里的 `\n` / `\t` / `\\` 是普通字符(`C:\temp` 能查到,`\n` 不匹配换行);⌘F 带入
+  含反斜杠的选区原样显示(不加倍);非正则替换文本原样插入。正则模式下替换文本仍解析 `\n` / `\t` / `\\`(及 CodeMirror 的 `\r`)。
+- **输入时跳到匹配**(VSCode `editor.find.findOnType` / `cursorMoveOnType` 默认开):查找词变化(输入、粘贴、↑ / ↓ 历史)时选中
+  起点之后的第一个匹配(到尾绕回;恰在起点的空匹配跳过),视口外时滚到视口中央(VSCode `revealRangeInCenterIfOutsideViewport`;
+  回车 / ⌘G 跳转同样)。起点 = 打开面板 / 再次「查找」时的光标(VSCode `FindDecorations.startPosition`),此后只随用户移动光标
+  (键盘 / 鼠标)与文档修改更新 —— 回车跳到别处后继续输入仍从起点找。空查找词 / 无匹配 / 组字中不移动;替换框输入不移动;
+  切换选项不移动。Esc 关闭后选区留在匹配处。
+- **面板关着时查找下一个 / 上一个**(VSCode `MatchFindAction`:控件未开先 `start`,`FindStartFocusAction.NoFocusChange`):
+  ⌘G / ⇧⌘G / F3 先显示查找面板(焦点留在原处,不进查找框;查找词为空时按 'single' 带入选区 / 光标处单词,否则保留原查找词),
+  再跳到下一个 / 上一个。面板开着但没落到新匹配(查找词为空等)时同样先带入再跳。查找词为空 / 非法正则时不动、不抢焦点。
 - **查找下一个 / 上一个用已数到的匹配**:计数已完整(未封顶、查询与文档未变)时,查找框回车 / ⇧回车、面板「下一个 / 上一个」
   按钮、`editor.action.nextMatchFindAction` / `previousMatchFindAction`(⌘G / ⇧⌘G / F3)直接跳到已数到的匹配(从选区往后 / 往前,
   到头绕回;读屏播报与滚动同 CodeMirror),不再整篇重新搜索;计数未完成 / 封顶 1000+ 时搜索(文本查询沿用 CodeMirror 的
@@ -25,7 +40,7 @@
 - **替换一次一步**(VSCode `findModel.replace()`):面板「替换」按钮与替换框回车 —— 选区恰是起点不早于选区起点的第一个匹配 →
   替换它并选中替换结尾之后的下一个匹配;否则只选中那个匹配(第一次按 = 选中)。替换结果仍匹配(不区分大小写 `id`→`ID`)也从替换
   结尾之后继续,不卡在同一处;`^` 替换为 `> ` 一次一行。一次替换一个撤销步;正则 `$1` / `$&` / `$$`、`\n` / `\t` 转义同
-  CodeMirror;计数分片期间同样一次一步。「全部替换」不保留大小写时仍是 CodeMirror 的 replaceAll(`^` 每行一次)。
+  CodeMirror(只在正则模式);计数分片期间同样一次一步。「全部替换」逐个匹配算替换文本、一个撤销步(`^` 每行一次)。
 - **⌘F 带入查找词**(VSCode `editor.find.seedSearchStringFromSelection` 默认 `always`,`getSelectionSearchString` 的 single
   模式):焦点不在查找框时打开查找面板 —— 主选区为空 → 带入光标处单词(光标挨着单词即可,词首 / 词尾都算);单行非空选区 → 带入
   选中文本;跨行选区或不挨着单词 → 不带入,保留原查找词。正则模式下带入的文本转义元字符(`escapeRegExpCharacters`)。焦点已在
@@ -87,6 +102,8 @@
 - `find-replace-step.spec.tsx`(替换一次一步、空匹配逐个前进)
 - `find-seed-scope-case.spec.tsx`(⌘F 带入单词、在选区中查找、保留大小写、⌥Enter / ⇧⌘L / ⌘⌥Enter)
 - `find-preserve-case.spec.ts`(保留大小写改写规则)
+- `find-input-commit.spec.tsx`(input 事件即提交、组字中不提交、非正则字面量、输入时跳到匹配、面板关着时 ⌘G)
+- e2e:`tests/e2e/editor-find-input-commit.spec.ts`(菜单粘贴 / insertText、组字、`\n` / `C:\temp` / `\t` 字面量、⌘G 重新显示面板)
 - e2e:`tests/e2e/editor-find-seed-scope-case.spec.ts`(mac 键位:⌘F 带入单词、⌥⌘L、保留大小写、⌥Enter、⌘⌥Enter、查找框 ⇧⌘L)
 - e2e:`tests/e2e/editor-find-large-file.spec.ts`(10 万行文件开查找条输入 / 编辑 / 回车的每键耗时)
 - e2e:`tests/e2e/editor-find-replace-step.spec.ts`(替换一次一处、替换结果仍匹配继续前进、`^` 回车逐行、全部替换 `^`)

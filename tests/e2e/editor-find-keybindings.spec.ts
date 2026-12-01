@@ -61,10 +61,11 @@ test('⌘F 打开查找面板;面板里再按 ⌘F 全选查找词;⌘G(F3)在�
   await win.keyboard.press('ControlOrMeta+f');
   await expect(searchField(win)).toBeFocused();
   expect(await searchField(win).evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 3]);
+  // 输入查找词时已选中第一行的 foo(VSCode findOnType),两次查找下一个到第三行
   await win.keyboard.press(FIND_NEXT);
   await win.keyboard.press(FIND_NEXT);
   await win.keyboard.press('Escape');
-  await expect(activeLine(win)).toHaveText('bar foo');
+  await expect(activeLine(win)).toHaveText('baz foo');
 });
 
 test('复现:「查找」改到 ⇧⌘G、切换侧栏绑到 ⌘F → 编辑器里 ⌘F 切换侧栏(不打开查找),⇧⌘G 打开查找面板', async () => {

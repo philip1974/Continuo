@@ -74,13 +74,13 @@ test('⌘F 带入单词;⌥⌘L 在选区中查找 / 全部替换只改选区;�
       await win.keyboard.press('ArrowDown');
       await win.keyboard.press('Shift+ArrowDown');
       await win.keyboard.press('Shift+ArrowDown');
+      // 先开在选区中查找再输入:输入查找词会把选区移到匹配上(VSCode findOnType)
       await win.keyboard.press('ControlOrMeta+Alt+KeyF');
       await search.click();
-      await win.keyboard.press('ControlOrMeta+KeyA');
-      await win.keyboard.type('foo');
-      await expect(count).toHaveText(/4/);
       await win.keyboard.press(IN_SELECTION_KEY);
       await expect(win.locator('.cm-search input[name="inSelection"]')).toBeChecked();
+      await win.keyboard.press('ControlOrMeta+KeyA');
+      await win.keyboard.type('foo');
       await expect(count).toHaveText(/2/);
       await expect(win.locator('.cm-line.cm-findScope')).toHaveCount(2);
       await replace.click();
