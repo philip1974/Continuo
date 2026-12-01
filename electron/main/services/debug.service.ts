@@ -1461,9 +1461,16 @@ export class DebugService {
     }
     if (candidates.size === 0) return;
     const missing = new Set<string>();
+    // 变化的目录每个事件最多读一次,各候选断点共用。
+    let entries: Promise<readonly string[] | null> | undefined;
+    const listDir = (): Promise<readonly string[] | null> => {
+      const read = this.workspace.readdir;
+      entries ??= read ? read(dir).catch(() => null) : Promise.resolve(null);
+      return entries;
+    };
     await Promise.all(
       [...candidates].map(async (file) => {
-        if (await this.fileIsGone(file, dir)) missing.add(file);
+        if (await this.fileIsGone(file, dir, files, listDir)) missing.add(file);
       }),
     );
     for (const [ownerWindowId, list] of [...this.userBreakpoints]) {
@@ -1482,11 +1489,18 @@ export class DebugService {
 
   /**
    * 文件已不存在(ENOENT / ENOTDIR);其它错误(无权限等)不算。
-   * 大小写不敏感的文件系统(macOS / Windows 默认)上只改大小写的改名(`app.js` → `App.js`)后旧拼写仍能 realpath:再看变化的目录 dir
-   * 里 file 所在的那一项是否还按这个拼写存在(Unicode 规范化形式不同不算),不在 → 与普通改名一样算旧路径已不在(VSCode 改名
-   * 产生旧 URI 的 DELETED;否则断点留在旧拼写上:编辑器按新拼写看不见、删不掉,运行时仍会停)。读不了目录 → 不判定。
+   * 大小写不敏感的文件系统(macOS / Windows 默认)上只改大小写的改名(`app.js` → `App.js`)后旧拼写仍能 realpath。只有事件的文件名
+   * 里**同时**有 file 在 dir 下那一项的原拼写和只差大小写的另一拼写(改名报出旧名与新名;macOS FSEvents 实测同批报两者)时才再看
+   * 目录项:原拼写已不在 → 与普通改名一样算旧路径已不在(VSCode 改名产生旧 URI 的 DELETED;否则断点留在旧拼写上:编辑器按新拼写
+   * 看不见、删不掉,运行时仍会停)。断点拼写本来就和磁盘大小写不同(堆栈帧 / 终端链接打开的路径)时,目录级事件(files 缺省)、
+   * 保存、经该拼写原子写都不是改名证据 → 保留。Unicode 规范化形式不同不算不同拼写;读不了目录 → 不判定。
    */
-  private async fileIsGone(file: string, dir: string): Promise<boolean> {
+  private async fileIsGone(
+    file: string,
+    dir: string,
+    files: readonly string[] | undefined,
+    listDir: () => Promise<readonly string[] | null>,
+  ): Promise<boolean> {
     try {
       await this.workspace.realpath(file);
     } catch (err) {
@@ -1494,15 +1508,15 @@ export class DebugService {
       return code === 'ENOENT' || code === 'ENOTDIR';
     }
     const name = firstSegmentUnder(dir, file);
-    if (name === null || !this.workspace.readdir) return false;
-    let entries: readonly string[];
-    try {
-      entries = await this.workspace.readdir(dir);
-    } catch {
-      return false;
-    }
+    if (name === null || files === undefined) return false;
     const spelled = name.normalize('NFC');
-    return !entries.some((entry) => entry === name || entry.normalize('NFC') === spelled);
+    const same = (entry: string): boolean => entry === name || entry.normalize('NFC') === spelled;
+    const folded = spelled.toLowerCase();
+    const caseRenamed =
+      files.some(same) && files.some((f) => !same(f) && f.normalize('NFC').toLowerCase() === folded);
+    if (!caseRenamed) return false;
+    const entries = await listDir();
+    return entries !== null && !entries.some(same);
   }
 
   private sendModifiedSource(sessionId: string, source: string): Promise<void> {

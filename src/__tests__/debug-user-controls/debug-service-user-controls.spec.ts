@@ -377,6 +377,39 @@ describe('文件删除 / 改名(VSCode onFileChanges 对 DELETED 删除断点)',
     expect(service.userBreakpointSnapshot(7).some((bp) => bp.line === 2)).toBe(false);
   });
 
+  it('断点拼写本来就和磁盘大小写不同(堆栈帧 / 终端链接打开的 src/app.js,磁盘是 App.js):目录级事件 / 保存 / 经该拼写原子写都不删', async () => {
+    const { service, windowEvents } = setup(
+      async (p) => p,
+      async (dir) => (dir === '/repo/src' ? ['App.js', 'other.js'] : ['src']),
+    );
+    await service.setUserBreakpoint(7, { file: '/repo/src/app.js', line: 2, enabled: true });
+    windowEvents.length = 0;
+    await service.onFilesChanged('/repo/src'); // 同刻 > DIR_CHANGED_FILES_MAX 项 / 平台不给 filename
+    await service.onFilesChanged('/repo'); // 根目录事件
+    await service.onFilesChanged('/repo/src', ['App.js']); // 按磁盘拼写保存(macOS FSEvents 报磁盘拼写)
+    await service.onFilesChanged('/repo/src', ['.tmp1', 'app.js']); // 经小写路径原子写(临时文件 + rename,FSEvents 报写入方拼写)
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/src/app.js', line: 2 }]);
+    expect(windowEvents).toEqual([]);
+  });
+
+  it('同一事件里多个候选断点只读一次变化的目录', async () => {
+    let reads = 0;
+    const { service } = setup(
+      async (p) => p,
+      async () => {
+        reads += 1;
+        return ['App.js', 'Lib', 'b.js'];
+      },
+    );
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 1, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/lib/x.js', line: 2, enabled: true });
+    await service.setUserBreakpoint(8, { file: '/repo/lib/y.js', line: 3, enabled: true });
+    await service.onFilesChanged('/repo', ['app.js', 'App.js', 'lib', 'Lib', 'b.js']);
+    expect(reads).toBe(1);
+    expect(service.userBreakpointSnapshot(7)).toEqual([]);
+    expect(service.userBreakpointSnapshot(8)).toEqual([]);
+  });
+
   it('文件还在(保存 / 内容变化)不删', async () => {
     const { service, windowEvents } = setup(realpath);
     await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 3, enabled: true });
