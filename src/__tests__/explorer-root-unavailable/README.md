@@ -14,7 +14,7 @@ macOS FSEvents 的根事件与卷实际状态不同步:卸载事件可能早于�
 - 资源管理器(`useRootPresenceRefresh`):
   - 收到本根的 `fs:root-presence-changed` → 先 `listDir(根)` 探测:读得到 → 整树刷新(根 + 已展开目录);
     读不到 → 只刷新根 → 根读取失败的内联提示(原因 + 重试)取代过期列表。别的根的事件不处理。
-  - 根处于读取失败状态时每 `ROOT_UNAVAILABLE_RECHECK_MS` 一次 + 窗口获得焦点时探测根,读得到即整树刷新(不依赖挂回事件)。
+  - 根处于读取失败状态时每 `ROOT_UNAVAILABLE_RECHECK_MS` 一次 + 窗口(主窗或任一 popout 子窗)获得焦点时探测根,读得到即整树刷新(不依赖挂回事件)。
     根正常时不轮询。
 - **卷挂在固定目录上**(`hdiutil attach -mountpoint <已有目录>`、NFS / SMB / sshfs 挂在用户目录下):卸载后挂载点目录还在(空目录),
   「根存在」不变,只有根目录的 dev / ino 变;卸载 / 挂回实测没有任何 fs 事件。main 每次检查根(根事件当下 / 延迟复查 / 窗口获焦 /

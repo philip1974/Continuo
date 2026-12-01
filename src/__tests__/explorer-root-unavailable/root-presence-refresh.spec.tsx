@@ -15,7 +15,9 @@ import {
   useRootPresenceRefresh,
 } from '../../panels/Explorer/hooks/useRootPresenceRefresh';
 
-let presence: (path: string) => void = () => {};
+import { openPopoutWindow } from '../_helpers/popout-window';
+
+let presence:(path: string) => void = () => {};
 const OK = { ok: true, data: [] };
 const GONE = { ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' };
 
@@ -105,6 +107,19 @@ describe('根读取失败期间低频复查', () => {
     });
     await flush();
     expect(refreshAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('popout 子窗获得焦点(主窗收不到 focus)→ 同样立即复查', async () => {
+    fsMock.listDir.mockResolvedValue(OK);
+    const popout = openPopoutWindow();
+    try {
+      const { refreshAll } = setup(true);
+      act(() => popout.focus());
+      await flush();
+      expect(refreshAll).toHaveBeenCalledTimes(1);
+    } finally {
+      popout.dispose();
+    }
   });
 
   it('根正常 → 不轮询;恢复正常后停止轮询', async () => {

@@ -392,6 +392,24 @@ describe('文件删除 / 改名(VSCode onFileChanges 对 DELETED 删除断点)',
     expect(windowEvents).toEqual([]);
   });
 
+  it('事件同时报两种拼写但目录里原拼写仍在(大小写敏感卷上 app.js 与 App.js 并存)/ 读不了目录 → 都不删', async () => {
+    let readable = true;
+    const { service, windowEvents } = setup(
+      async (p) => p,
+      async () => {
+        if (!readable) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+        return ['app.js', 'App.js'];
+      },
+    );
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });
+    windowEvents.length = 0;
+    await service.onFilesChanged('/repo', ['app.js', 'App.js']); // 新建 App.js 与 app.js 并存
+    readable = false;
+    await service.onFilesChanged('/repo', ['app.js', 'App.js']);
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 2 }]);
+    expect(windowEvents).toEqual([]);
+  });
+
   it('同一事件里多个候选断点只读一次变化的目录', async () => {
     let reads = 0;
     const { service } = setup(

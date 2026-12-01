@@ -4,6 +4,7 @@ import { debounce, type DebouncedFn } from '@/lib/debounce';
 import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
 import { useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceTrustStore } from '@/stores/workspace-trust.store';
+import { onAnyAppWindowFocus } from '@/shell/dock/popout-documents';
 import { buildGitDecorationIndex, type GitDecorationIndex } from '../git-decorations';
 import type { GitHead } from '../../../../electron/shared/git-status';
 
@@ -148,7 +149,9 @@ function createSource(root: string): Source {
       if (s.state !== prev.state && s.state !== null && s.state.root !== null && pathEquals(s.state.root, root)) refresh();
     }),
   );
-  window.addEventListener('focus', refresh);
+  // 获焦含 popout 子窗(VSCode git 的 window.onDidChangeWindowState 来自 hostService.onDidChangeFocus,含辅助窗口):
+  // 从别的应用直接切回子窗时主窗收不到 focus。
+  unsubs.push(onAnyAppWindowFocus(refresh));
   const source: Source = {
     root,
     consumers: new Set(),
@@ -162,7 +165,6 @@ function createSource(root: string): Source {
       clearTimeout(staleTimer);
       refresh.cancel();
       for (const u of unsubs) u();
-      window.removeEventListener('focus', refresh);
     },
   };
   return source;

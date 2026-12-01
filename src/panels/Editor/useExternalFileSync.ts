@@ -20,6 +20,7 @@ import { isUntitledPath } from '../../../electron/shared/untitled';
 import { useEffect } from 'react';
 import { coApi } from '@/lib/co-api';
 import { onWatchRestored } from '@/lib/fs-watch-restored';
+import { onAnyAppWindowFocus } from '@/shell/dock/popout-documents';
 import { useEditorStore, type EditorTab } from '@/stores/editor.store';
 import {
   basename,
@@ -402,7 +403,8 @@ export function useExternalFileSync(): void {
       });
     };
     const recheckTimer = setInterval(recheckOrphaned, ORPHANED_RECHECK_MS);
-    window.addEventListener('focus', recheckOrphaned);
+    // 获焦含 popout 子窗(已删除 tab 可能就在子窗里,从别的应用切回子窗时主窗收不到 focus)
+    const offFocus = onAnyAppWindowFocus(recheckOrphaned);
     const unsubRestored = onWatchRestored(reloadSubtree);
     // 工作区根自身被改名 / 删除(根下文件名匹配不到 tab)/ 之后恢复:复查根下全部 tab。
     const unsubRootPresence = coApi.fs.onRootPresenceChanged(reloadSubtree);
@@ -410,7 +412,7 @@ export function useExternalFileSync(): void {
       cancelled = true; // race(R79):失效在途 readFile 的迟到 settle
       unsubNotices();
       clearInterval(recheckTimer);
-      window.removeEventListener('focus', recheckOrphaned);
+      offFocus();
       unsub();
       unsubRestored();
       unsubRootPresence();

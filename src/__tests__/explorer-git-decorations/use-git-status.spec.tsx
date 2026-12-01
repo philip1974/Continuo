@@ -29,6 +29,7 @@ import {
 } from '../../panels/Explorer/hooks/useGitStatus';
 import { gitDecorationOf } from '../../panels/Explorer/git-decorations';
 import { useEditorStore } from '../../stores/editor.store';
+import { openPopoutWindow } from '../_helpers/popout-window';
 
 const snap = (root: string, entries: GitStatusSnapshot['entries']) => ({ ok: true as const, data: { root, entries } });
 const dirChanged = (p: string, changeOnly = false) => {
@@ -169,6 +170,23 @@ describe('刷新时机', () => {
     window.dispatchEvent(new Event('focus'));
     await act(async () => vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS + 10));
     expect(h.status).toHaveBeenCalledTimes(2);
+  });
+
+  it('popout 子窗获焦(从别的应用直接切回子窗,主窗收不到 focus)→ 同样刷新;子窗关闭后不再监听', async () => {
+    const popout = openPopoutWindow();
+    try {
+      renderHook(() => useGitStatus('/w', true, true));
+      await flush();
+      act(() => popout.focus());
+      await act(async () => vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS + 10));
+      expect(h.status).toHaveBeenCalledTimes(2);
+      popout.close();
+      act(() => popout.focus());
+      await act(async () => vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS + 10));
+      expect(h.status).toHaveBeenCalledTimes(2);
+    } finally {
+      popout.dispose();
+    }
   });
 
   it('编辑器保存(已落盘内容变化)→ 刷新', async () => {

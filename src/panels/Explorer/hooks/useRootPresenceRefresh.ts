@@ -9,6 +9,7 @@
 import { useEffect, useRef } from 'react';
 import { coApi } from '@/lib/co-api';
 import { pathEquals } from '@/lib/path-cross';
+import { onAnyAppWindowFocus } from '@/shell/dock/popout-documents';
 
 export const ROOT_UNAVAILABLE_RECHECK_MS = 5000;
 
@@ -60,11 +61,12 @@ export function useRootPresenceRefresh(
       });
     };
     const timer = setInterval(recheck, ROOT_UNAVAILABLE_RECHECK_MS);
-    window.addEventListener('focus', recheck);
+    // 获焦含 popout 子窗(从别的应用直接切回子窗时主窗收不到 focus)
+    const offFocus = onAnyAppWindowFocus(recheck);
     return () => {
       cancelled = true;
       clearInterval(timer);
-      window.removeEventListener('focus', recheck);
+      offFocus();
     };
   }, [root, rootFailed]);
 }

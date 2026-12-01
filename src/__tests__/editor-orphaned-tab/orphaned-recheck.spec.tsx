@@ -16,6 +16,7 @@ vi.mock('@/lib/co-api', () => ({ coApi: { fs: fsMock } }));
 vi.mock('@/lib/fs-watch-restored', () => ({ onWatchRestored: () => () => {} }));
 
 import { ORPHANED_RECHECK_MS, useExternalFileSync } from '../../panels/Editor/useExternalFileSync';
+import { openPopoutWindow } from '../_helpers/popout-window';
 
 const NOT_FOUND = { ok: false, code: 'FS_NOT_FOUND', message: 'ENOENT' };
 const STAT_OK = { ok: true, data: { mtimeMs: 1.5, size: 4, ino: 1 } };
@@ -78,6 +79,21 @@ describe('已删除 tab 低频复查', () => {
     await flush();
     expect(find('/v/README.md')?.orphaned).toBeFalsy();
     expect(find('/v/b.md')?.orphaned).toBeFalsy();
+  });
+
+  it('popout 子窗获得焦点(已删除 tab 可能就在子窗里,主窗收不到 focus)→ 同样立即复查', async () => {
+    fsMock.stat.mockResolvedValue(STAT_OK);
+    fsMock.readFile.mockResolvedValue({ ok: true, data: 'disk' });
+    const popout = openPopoutWindow();
+    try {
+      renderHook(() => useExternalFileSync());
+      act(() => popout.focus());
+      await flush();
+      expect(find('/v/README.md')?.orphaned).toBeFalsy();
+      expect(find('/v/b.md')?.orphaned).toBeFalsy();
+    } finally {
+      popout.dispose();
+    }
   });
 
   it('没有已删除 tab → 周期到了也不发任何 IPC', async () => {
