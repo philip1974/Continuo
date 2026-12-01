@@ -55,8 +55,25 @@ function measure(window: Page, horizontal: boolean): Promise<Timing> {
   }, horizontal);
 }
 
+const OPS = { scroll: 20, cursor: 200, type: 100 } as const;
+// 每次操作多出的耗时:滚动一步(两帧)< 8ms、移动光标 / 输入一次 < 3ms(远小于一帧 16ms,按住方向键 / 连续输入不掉帧)
+const BUDGET = { scroll: 8, cursor: 3, type: 3 } as const;
+const KEYS = ['scroll', 'cursor', 'type'] as const;
+// 先测 2 轮;有一项超预算再补测,最多 5 轮。高负载下单次测量可整体偏移数百 ms(第 124 轮批内见过 min.js 输入
+// on=2679ms / off=2139ms,即 5.4ms/次;同文件单独重跑三次为 −3.0~−0.4ms/次),只测两轮取最小值会把这种偶发偏移当成回归。
+const MIN_ROUNDS = 2;
+const MAX_ROUNDS = 5;
+
+function median(xs: readonly number[]): number {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+}
+
 /**
- * 打开 file,在同一视图里交替把设置 id 设成 on / off 各测两轮(先预热一轮),取各项最小值比较每次操作多出的耗时。
+ * 打开 file,在同一视图里交替把设置 id 设成 on / off 成对测量(先预热一轮),按每轮 on − off 的差值取中位数,
+ * 比较每次操作多出的耗时(同一轮里 on / off 相邻,负载缓慢漂移在差值里抵消;中位数不受单轮尖峰影响)。
+ * 鉴别力:预算不变;真实回归(如每次输入都重扫整行)在每一轮都超出预算,补测后中位数仍超出,照样失败。
  * 结果打到日志与用例注释。
  */
 export async function compareSettingCost(
@@ -73,24 +90,26 @@ export async function compareSettingCost(
   await waitForTestHooks(window);
   const set = (v: string | boolean) =>
     window.evaluate(([key, value]) => globalThis.__continuoTest!.setSettingValue(key as string, value as string | boolean), [id, v] as const);
-  // 预热一轮,再交替测两轮取最小值(降低偶发卡顿的影响)
+  // 预热一轮,再成对交替测量
   await measure(window, horizontal);
   const on: Timing[] = [];
   const off: Timing[] = [];
-  for (let round = 0; round < 2; round++) {
+  const extraPerOp = (k: keyof Timing) => median(on.map((x, i) => x[k] - off[i]![k])) / OPS[k];
+  const withinBudget = () => KEYS.every((k) => extraPerOp(k) < BUDGET[k]);
+  while (on.length < MAX_ROUNDS && (on.length < MIN_ROUNDS || !withinBudget())) {
     await set(onValue);
     on.push(await measure(window, horizontal));
     await set(offValue);
     off.push(await measure(window, horizontal));
   }
-  const best = (xs: Timing[], k: keyof Timing) => Math.min(...xs.map((x) => x[k]));
-  const report = (['scroll', 'cursor', 'type'] as const).map((k) => `${k} on=${best(on, k).toFixed(1)}ms off=${best(off, k).toFixed(1)}ms`);
-  console.log(`[perf ${id}] ${file}: ${report.join(' | ')}`);
-  test.info().annotations.push({ type: 'perf', description: `${id} ${file}: ${report.join(' | ')}` });
-  // 每次操作多出的耗时:滚动一步(两帧)< 8ms、移动光标 / 输入一次 < 3ms(远小于一帧 16ms,按住方向键 / 连续输入不掉帧)
-  const ops = { scroll: 20, cursor: 200, type: 100 } as const;
-  const budget = { scroll: 8, cursor: 3, type: 3 } as const;
-  for (const k of ['scroll', 'cursor', 'type'] as const) {
-    expect((best(on, k) - best(off, k)) / ops[k], `${file} ${k} 每次多出的耗时(ms)`).toBeLessThan(budget[k]);
+  const med = (xs: Timing[], k: keyof Timing) => median(xs.map((x) => x[k]));
+  const report = KEYS.map(
+    (k) => `${k} on=${med(on, k).toFixed(1)}ms off=${med(off, k).toFixed(1)}ms extra=${extraPerOp(k).toFixed(2)}ms/op`,
+  );
+  const line = `${file} (${on.length} rounds): ${report.join(' | ')}`;
+  console.log(`[perf ${id}] ${line}`);
+  test.info().annotations.push({ type: 'perf', description: `${id} ${line}` });
+  for (const k of KEYS) {
+    expect(extraPerOp(k), `${file} ${k} 每次多出的耗时(ms,${on.length} 轮差值中位数)`).toBeLessThan(BUDGET[k]);
   }
 }

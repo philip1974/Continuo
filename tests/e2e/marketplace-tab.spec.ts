@@ -1,7 +1,7 @@
 // 商店 SettingTab:loading / error / 列表渲染.
 //
-// 该 tab 启动时调 fetchMarketplaceIndex(GitHub raw),离线 / 网络受限时会 error.
-// 我们只验证 tab 可点开,UI 处于三个有效态之一(loading / ok / error).
+// 该 tab 启动时调 fetchMarketplaceIndex(GitHub raw);e2e 里由网络桩返回本地夹具(helpers/network-stub.ts),不联网.
+// 首个用例只验证 tab 可点开,UI 处于三个有效态之一(loading / ok / error).
 import { test, expect } from './fixtures/electron-app';
 import {
   MARKETPLACE_GIT_URL_INSTALL,
@@ -56,17 +56,8 @@ test('商店底部 Git URL 安装段 — 输入空 → 按钮 disabled', async (
   await expect(marketplaceTab).toBeVisible({ timeout: 10_000 });
   await marketplaceTab.click();
 
-  // 等索引加载成功且非空(最多 15s)— error / 空索引态会提前返回、不渲染 GitUrlInstall,此时跳过.
-  const okText = await window
-    .getByText(MARKETPLACE_INDEX_NONEMPTY, { exact: false })
-    .first()
-    .waitFor({ timeout: 15_000 })
-    .then(() => true)
-    .catch(() => false);
-
-  if (!okText) {
-    test.skip(true, '索引未加载成功(可能离线),跳过 Git URL 安装段断言');
-  }
+  // 索引由 e2e 网络桩返回本地夹具(helpers/network-stub.ts),必定加载成功且非空 — error / 空索引态不渲染 GitUrlInstall.
+  await expect(window.getByText(MARKETPLACE_INDEX_NONEMPTY).first()).toBeVisible({ timeout: 15_000 });
 
   await expect(
     window.getByText(MARKETPLACE_GIT_URL_INSTALL).first(),

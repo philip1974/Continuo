@@ -90,10 +90,18 @@ test('光标滚出视口时 ⇧F10:先把光标滚进来,菜单弹在光标附�
   // 造一个长文档,光标留在最后一行,再把视口滚到顶部(光标滚出视口)
   for (let i = 0; i < 80; i += 1) await window.keyboard.press('Enter');
   await window.keyboard.type('// caret');
-  await window.evaluate(() => {
-    document.querySelector('.cm-scroller')!.scrollTop = 0;
-  });
-  await expect.poll(() => window.evaluate(() => document.querySelector('.cm-scroller')!.scrollTop)).toBe(0);
+  // 输入后 CodeMirror 在后续测量帧里还会把光标滚进视口(延迟 scrollIntoView),会把刚设的 0 拉回:每次轮询都设 0,
+  // 等两帧再读,直到滚动位置停在 0
+  await expect
+    .poll(() =>
+      window.evaluate(async () => {
+        const scroller = document.querySelector('.cm-scroller')!;
+        scroller.scrollTop = 0;
+        await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        return scroller.scrollTop;
+      }),
+    )
+    .toBe(0);
   await window.keyboard.press('Shift+F10');
   await expect.poll(async () => (await popups(electronApp)).length).toBe(1);
   const [popup] = await popups(electronApp);

@@ -131,7 +131,17 @@ async function runFromPalette(win: Page, query: string, title: RegExp): Promise<
   const input = commandPaletteInput(win);
   await expect(input).toBeVisible();
   await input.fill(query);
-  await expect(win.getByRole('listbox', { name: COMMAND_LIST }).getByRole('option').first()).toContainText(title);
+  // 有查询时最近用过的命令排在前面(「Fold All」首项可能是刚用过的「Unfold All」,刻意行为):按标题找到目标项,
+  // 用方向键移过去再回车(与用户键盘操作同一路径),不假定它是首项。
+  const options = win.getByRole('listbox', { name: COMMAND_LIST }).getByRole('option');
+  await expect(options.filter({ hasText: title }).first()).toBeVisible();
+  const index = await options.evaluateAll(
+    (els, src) => els.findIndex((el) => new RegExp(src).test((el.textContent ?? '').trim())),
+    title.source,
+  );
+  expect(index).toBeGreaterThanOrEqual(0);
+  for (let i = 0; i < index; i++) await win.keyboard.press('ArrowDown');
+  await expect(options.nth(index)).toHaveAttribute('aria-selected', 'true');
   await win.keyboard.press('Enter');
   await expect(input).toBeHidden();
 }

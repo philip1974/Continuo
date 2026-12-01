@@ -3,6 +3,7 @@
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { TERMINAL_INPUT, TERMINAL_PANEL_TAB } from './helpers/editor';
+import { anyLocale } from './helpers/i18n';
 
 const SEARCH_INPUT = /^(查找|Find|찾기)$/;
 const MOD_ALT = process.platform === 'darwin' ? 'Meta+Alt' : 'Alt';
@@ -40,9 +41,11 @@ test('终端查找切换 Aa / 全词后计数随之变化,关掉后恢复', asyn
   await expect(count).toHaveText(/^\d+ \/ 180$/, { timeout: 5_000 });
 
   // `oo` 只在 60 行输出里出现(命令行的 Fo''o 已拆开);全词下无匹配。选项切换先 flush 防抖中的搜索词。
+  // 先确认 `oo` 本身的计数已出(180),再切全词断言「无匹配」文案 —— 不用「不含 180」:计数暂空 / 过渡态也会满足。
   await input.fill('oo');
+  await expect(count).toHaveText(/^\d+ \/ 180$/, { timeout: 5_000 });
   await window.keyboard.press(`${MOD_ALT}+w`);
-  await expect(count).not.toContainText('180', { timeout: 5_000 });
+  await expect(count).toHaveText(anyLocale('panels.terminal.search.no_match', { exact: true }), { timeout: 5_000 });
   await window.keyboard.press(`${MOD_ALT}+w`);
   await expect(count).toHaveText(/^\d+ \/ 180$/, { timeout: 5_000 });
 });

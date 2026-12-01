@@ -1,0 +1,18 @@
+[
+  {
+    "id": "e2e.fixture-alpha",
+    "name": "E2E Fixture Alpha",
+    "author": "e2e",
+    "repo": "e2e-fixture/alpha-plugin",
+    "description": "Local e2e fixture entry (served by tests/e2e/helpers/network-stub.ts, never fetched from GitHub).",
+    "tags": ["git", "productivity"]
+  },
+  {
+    "id": "e2e.fixture-beta",
+    "name": "E2E Fixture Beta",
+    "author": "e2e",
+    "repo": "e2e-fixture/beta-plugin",
+    "description": "Local e2e fixture entry.",
+    "tags": ["theme"]
+  }
+]

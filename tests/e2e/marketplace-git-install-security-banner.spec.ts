@@ -22,15 +22,8 @@ test('Marketplace ok 态 → GitUrl 段显安全风险提示 banner', async ({
   await expect(marketplaceTab).toBeVisible({ timeout: 10_000 });
   await marketplaceTab.click();
 
-  const okText = await window
-    .getByText(MARKETPLACE_INDEX_NONEMPTY)
-    .first()
-    .waitFor({ timeout: 15_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!okText) {
-    test.skip(true, '索引未加载');
-  }
+  // 索引是 e2e 网络桩返回的本地夹具(helpers/network-stub.ts),必定加载成功且非空
+  await expect(window.getByText(MARKETPLACE_INDEX_NONEMPTY).first()).toBeVisible({ timeout: 15_000 });
 
   await expect(window.getByText(MARKETPLACE_GIT_URL_WARNING)).toBeVisible();
 });

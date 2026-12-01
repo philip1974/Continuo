@@ -120,7 +120,10 @@ test('主窗放大 → popout 子窗与新窗口同一级别;重启后保持', a
 
   // 子窗里按缩小:所有窗口一起变
   const child = a.windows().find((w) => w.url().includes('popout=1'))!;
-  await child.locator('#dv-popout-window').click();
+  // 点子窗左上角(组头栏)让子窗文档拿到焦点:中心在缩放级别 2 时落到空组欢迎内容的「转到文件 ⌘P」上,会打开快速打开,
+  // ⌘- 被对话框拦下。按键前断言子窗没有打开的对话框。
+  await child.locator('#dv-popout-window').click({ position: { x: 4, y: 4 } });
+  await expect(child.getByRole('dialog')).toHaveCount(0);
   await child.keyboard.press('ControlOrMeta+Minus');
   await expect.poll(() => zoomLevels(a)).toEqual([
     [false, 1],

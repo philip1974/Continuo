@@ -1,5 +1,5 @@
 // Marketplace 加载完成 + allTags > 0 → 显「热门标签」prefix.
-// 离线 / 索引加载失败或为空 → 跳过;索引非空时无条件断言标签行.
+// 索引由 e2e 网络桩返回本地夹具(tests/e2e/fixtures/marketplace-index.json),不联网.
 import { test, expect } from './fixtures/electron-app';
 import {
   MARKETPLACE_INDEX_NONEMPTY,
@@ -22,17 +22,9 @@ test('Marketplace ok 态 → 显「热门标签」prefix', async ({ window }) =>
   await expect(marketplaceTab).toBeVisible({ timeout: 10_000 });
   await marketplaceTab.click();
 
-  // 等索引加载成功且非空(空索引不渲染标签行)
-  const okText = await window
-    .getByText(MARKETPLACE_INDEX_NONEMPTY)
-    .first()
-    .waitFor({ timeout: 15_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!okText) {
-    test.skip(true, '索引未加载(可能离线)');
-  }
+  // 等索引加载成功且非空(空索引不渲染标签行);索引是 e2e 网络桩返回的本地夹具,必定加载成功
+  await expect(window.getByText(MARKETPLACE_INDEX_NONEMPTY).first()).toBeVisible({ timeout: 15_000 });
 
-  // 「热门标签」prefix 应出现(正式索引条目都带 tags)
+  // 「热门标签」prefix 应出现(夹具条目都带 tags)
   await expect(window.getByText(MARKETPLACE_POPULAR_TAGS).first()).toBeVisible();
 });

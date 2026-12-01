@@ -4,11 +4,12 @@ import { _electron as electron } from '@playwright/test';
 import type { ElectronApplication } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { blockedRequests, installNetworkStub } from './network-stub';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const MAIN_ENTRY = path.join(REPO_ROOT, 'out/main/index.js');
 
-export function launchContinuo(
+export async function launchContinuo(
   userDataDir: string,
   opts: {
     readonly timeout?: number;
@@ -20,7 +21,7 @@ export function launchContinuo(
     readonly mainEntry?: string;
   } = {},
 ): Promise<ElectronApplication> {
-  return electron.launch({
+  const app = await electron.launch({
     args: [opts.mainEntry ?? MAIN_ENTRY,`--user-data-dir=${userDataDir}`, ...(opts.args ?? [])],
     // ELECTRON_DISABLE_GPU:让 CI / headless 更稳,本地无副作用;CONTINUO_E2E:main 与 preload 据此启用
     // e2e 行为 / testing helpers。
@@ -28,7 +29,26 @@ export function launchContinuo(
     // opts.env 设 CONTINUO_E2E_WORKSPACE_TRUST=1 打开真实行为。
     // CONTINUO_E2E_SKIP_WELCOME:启动时不自动打开欢迎页(VSCode --skip-welcome)—— 既有用例假定首启是空编辑区;欢迎页专项 e2e
     // 经 opts.env 设为 '0' 走真实行为。
-    env: { ...process.env, ELECTRON_DISABLE_GPU: '1', CONTINUO_E2E: '1', CONTINUO_E2E_SKIP_WELCOME: '1', ...opts.env },
+    // CONTINUO_MARKETPLACE_GITHUB_TOKEN 清空:开发者 shell 里设了评分令牌时,不让 e2e 以其身份请求 GitHub。
+    env: {
+      ...process.env,
+      ELECTRON_DISABLE_GPU: '1',
+      CONTINUO_E2E: '1',
+      CONTINUO_E2E_SKIP_WELCOME: '1',
+      CONTINUO_MARKETPLACE_GITHUB_TOKEN: '',
+      ...opts.env,
+    },
     ...(opts.timeout === undefined ? {} : { timeout: opts.timeout }),
   });
+  // 测试不发真实网络请求:插件市场索引走本地夹具,外网请求一律失败并在关闭时让用例失败(见 network-stub.ts)
+  await installNetworkStub(app);
+  const close = app.close.bind(app);
+  app.close = async () => {
+    const blocked = await blockedRequests(app);
+    await close();
+    if (blocked.length > 0) {
+      throw new Error(`e2e 期间应用向外网发了请求(已拦下;请在 tests/e2e/helpers/network-stub.ts 桩掉或改用例):\n${blocked.join('\n')}`);
+    }
+  };
+  return app;
 }
