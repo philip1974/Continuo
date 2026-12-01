@@ -52,7 +52,11 @@
   (`switchToCheckedRoot` → `focusTreeAfterRootSwitch`;此前触发按钮随 root 变化卸载,焦点落到 body 并一直停在那里)。
   只在焦点仍在侧栏里或已丢失时交(focusWithinOrLost:等待探测期间用户把焦点移到编辑器 / 终端 → 不抢);该文件夹已在别的
   窗口打开(聚焦那个窗口)/ 探测失败 → 本窗口焦点不动;树加载完之前用户又把焦点移走(如立刻再开菜单)→ 落点时不抢(`explorer-tree/README.md`)(`explorer-mutate/open-recent-root.spec.ts`,真机
-  `tests/e2e/open-recent-focus-tree.spec.ts`)
+  `tests/e2e/open-recent-focus-tree.spec.ts`)。欢迎页「最近」(编辑区,不在侧栏)同样交:焦点仍在欢迎页里即算(focusOrigin,
+  见 `welcome-page/README.md`)
+- 关闭文件夹(标题栏「更多操作」菜单 / 命令 `workbench.action.closeFolder`):文件树(含菜单的焦点还原目标)卸载 → 下一帧焦点已
+  丢失才交给侧栏空态的「打开文件夹」(同第 3 条无工作区的落点),不落 body;焦点在编辑器等别处(命令面板关闭后还原到的元素)→
+  不抢。刻意差异:VSCode 关闭文件夹是重载窗口(`explorer-commands.spec.ts`,真机 `tests/e2e/open-recent-focus-tree.spec.ts`)
 
 ### 5. 应用菜单「文件 → 打开文件夹… ⌘O」(`menu-open-folder.spec.ts`、`dirty-close-confirm/close-confirm-flow.spec.ts`)
 

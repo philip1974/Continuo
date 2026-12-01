@@ -166,6 +166,23 @@ describe('切换后焦点交给新 root 的文件树', () => {
     expect(requestExplorer).not.toHaveBeenCalled();
   });
 
+  // 欢迎页「最近」(在编辑区,不在侧栏):焦点仍在触发入口所在的欢迎页里 → 同样交给新文件树(入口随后被滤掉卸载,
+  // 不交焦点会掉到 body);焦点被移到欢迎页之外 → 不抢。
+  it('焦点仍在 focusOrigin(欢迎页)里 → 请求 focusTree;已移到别处 → 不请求', async () => {
+    document.body.innerHTML =
+      '<div data-workbench-part="sidebar"></div><div data-welcome-page><button>recent</button></div><textarea></textarea>';
+    const welcome = document.querySelector<HTMLElement>('[data-welcome-page]')!;
+    document.querySelector('button')!.focus();
+    listDir.mockResolvedValue({ ok: true, data: [] });
+    await openRecentRootOrNotify('/proj-w', setRootInStore, undefined, welcome);
+    expect(requestExplorer).toHaveBeenCalledWith({ kind: 'focusTree', root: '/proj-w' });
+
+    requestExplorer.mockReset();
+    document.querySelector('textarea')!.focus();
+    await openRecentRootOrNotify('/proj-w2', setRootInStore, undefined, welcome);
+    expect(requestExplorer).not.toHaveBeenCalled();
+  });
+
   it('focusTreeAfterRootSwitch:没有 root(关闭文件夹)→ 不请求', () => {
     mount();
     useWorkspaceStore.getState().setRoot(null);

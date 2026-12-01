@@ -4,7 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { explorerMoreActionsButton, explorerSidebar } from './helpers/explorer';
+import {
+  EXPLORER_CLOSE_FOLDER,
+  EXPLORER_OPEN_FOLDER,
+  explorerMoreActionsButton,
+  explorerSidebar,
+} from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
@@ -72,4 +77,77 @@ test('键盘:更多操作 → 方向键选最近目录 → 回车,焦点落在�
       return a?.getAttribute('role') === 'treeitem' ? (a.textContent ?? '') : null;
     }),
   ).toContain('three.txt');
+});
+
+/** 启动(真实欢迎页)并让 :focus / activeElement 不依赖窗口真实获焦。 */
+async function launchFocused(ud: string, env: Record<string, string> = {}): Promise<{ app: ElectronApplication; win: Page }> {
+  const app = await launchContinuo(ud, { env });
+  apps.push(app);
+  const win = await app.firstWindow();
+  await waitForAppReady(win);
+  const cdp = await win.context().newCDPSession(win);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.focus());
+  return { app, win };
+}
+
+// 欢迎页「最近」在编辑区(不在侧栏):打开后当前文件夹被滤出列表、被点的入口卸载 —— 焦点须交给新 root 的文件树(同「打开
+// 文件夹…」),此前掉到 body。BDD: src/__tests__/welcome-page/
+for (const how of ['click', 'Enter'] as const) {
+  test(`欢迎页「最近」${how} 打开文件夹后,焦点落在新 root 的文件树并保持`, async () => {
+    test.setTimeout(90_000);
+    const ud = tempDir('ui359-ud-');
+    const ws1 = tempDir('ui359-ws1-');
+    const ws2 = tempDir('ui359-ws2-');
+    writeFileSync(path.join(ws1, 'one.txt'), '1\n');
+    writeFileSync(path.join(ws2, 'two.txt'), '2\n');
+    seedExplorerJson(ud, { root: ws1, recentRoots: [ws1, ws2] });
+    const { win } = await launchFocused(ud, { CONTINUO_E2E_SKIP_WELCOME: '0' });
+    const item = win.locator(`[data-welcome-page] [data-welcome-recent][title="${ws2}"]`);
+    await expect(item).toBeVisible({ timeout: 15_000 });
+    if (how === 'click') await item.click();
+    else {
+      await item.focus();
+      await win.keyboard.press('Enter');
+    }
+    await expect(explorerSidebar(win)).toContainText('two.txt', { timeout: 10_000 });
+    await expect.poll(() => focusWhere(win), { timeout: 10_000 }).toBe('tree');
+    await win.waitForTimeout(800);
+    expect(await focusWhere(win)).toBe('tree');
+  });
+}
+
+// 关闭文件夹:文件树(含菜单焦点还原目标「更多操作」)卸载 → 焦点交给侧栏空态「打开文件夹」(此前掉到 body,键入丢失);
+// 接着 Enter 打开文件夹(对话框桩)→ 焦点进新文件树。BDD: src/__tests__/explorer-commands/
+test('键盘:更多操作 → 关闭文件夹,焦点落在空态「打开文件夹」;Enter 打开文件夹后进新文件树', async () => {
+  test.setTimeout(90_000);
+  const ud = tempDir('ui359-ud-');
+  const ws1 = tempDir('ui359-ws1-');
+  const ws2 = tempDir('ui359-ws2-');
+  writeFileSync(path.join(ws1, 'one.txt'), '1\n');
+  writeFileSync(path.join(ws2, 'two.txt'), '2\n');
+  seedExplorerJson(ud, { root: ws1, recentRoots: [ws1] });
+  const { app, win } = await launchFocused(ud);
+  await expect(explorerSidebar(win)).toContainText('one.txt', { timeout: 15_000 });
+
+  await explorerMoreActionsButton(win).focus();
+  await win.keyboard.press('Enter');
+  const closeItem = win.getByRole('menu').getByRole('menuitem', { name: EXPLORER_CLOSE_FOLDER });
+  await expect(closeItem).toBeVisible();
+  await closeItem.focus();
+  await win.keyboard.press('Enter');
+
+  const openFolder = explorerSidebar(win).getByRole('button', { name: EXPLORER_OPEN_FOLDER });
+  await expect(openFolder).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => win.evaluate(() => document.activeElement?.hasAttribute('data-open-folder') ?? false)).toBe(true);
+  await win.waitForTimeout(500);
+  expect(await win.evaluate(() => document.activeElement?.hasAttribute('data-open-folder') ?? false)).toBe(true);
+
+  // 不弹真实对话框:桩 dialog.showOpenDialog 返回 ws2
+  await app.evaluate(({ dialog }, picked) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [picked] })) as typeof dialog.showOpenDialog;
+  }, ws2);
+  await win.keyboard.press('Enter');
+  await expect(explorerSidebar(win)).toContainText('two.txt', { timeout: 10_000 });
+  await expect.poll(() => focusWhere(win), { timeout: 10_000 }).toBe('tree');
 });

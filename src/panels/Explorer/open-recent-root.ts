@@ -28,6 +28,8 @@ export async function openRecentRootOrNotify(
   setRoot: (p: string) => void,
   /** 目录已不存在时调用(代替 toast;调用方询问是否从列表删除)。缺省则照常 toast。 */
   onMissing?: (p: string) => void,
+  /** 侧栏外的入口(欢迎页)所在容器:切换时焦点仍在它里面,同样交给新文件树(见 focusTreeAfterRootSwitch)。 */
+  focusOrigin?: Element | null,
 ): Promise<void> {
   const isLatest = workspaceRootSelectionGuard.begin();
   try {
@@ -40,7 +42,7 @@ export async function openRecentRootOrNotify(
       else notifyFailure(r);
       return;
     }
-    await switchToCheckedRoot(path, isLatest, setRoot);
+    await switchToCheckedRoot(path, isLatest, setRoot, focusOrigin);
   } catch (err) {
     if (!isLatest()) return;
     notifyThrownError(err);
@@ -75,22 +77,27 @@ export async function switchToCheckedRoot(
   path: string,
   isLatest: () => boolean,
   setRoot: (p: string) => void,
+  focusOrigin?: Element | null,
 ): Promise<void> {
   if (await focusWindowIfWorkspaceOpen(path)) return;
   if (!isLatest()) return;
   setRoot(path);
-  focusTreeAfterRootSwitch();
+  focusTreeAfterRootSwitch(document, focusOrigin);
 }
 
 /**
  * 本窗口切换 root 之后:焦点仍在侧栏里或已丢失(触发它的「更多操作」/ 空态最近项随 root 变化卸载,焦点会掉到 body)→
  * 交给新 root 的文件树(VSCode:切换文件夹后焦点在资源管理器;同「打开文件夹」的 focusTree 请求,树加载完再给)。焦点已被
  * 用户移到别处(编辑器 / 终端)→ 不抢(focusWithinOrLost)。最近打开 / 拖入文件夹共用。
- * BDD: src/__tests__/explorer-commands/(§4)
+ * focusOrigin = 侧栏外的触发入口所在容器(欢迎页「最近」):焦点仍在它里面同样交出 —— 此时 React 尚未提交,被点的入口还挂着,
+ * 随后当前文件夹被滤出列表、入口卸载,焦点才掉到 body(同欢迎页「打开文件夹…」,打开后焦点在新文件树)。
+ * BDD: src/__tests__/explorer-commands/(§4)、src/__tests__/welcome-page/
  */
-export function focusTreeAfterRootSwitch(doc: Document = document): void {
+export function focusTreeAfterRootSwitch(doc: Document = document, focusOrigin?: Element | null): void {
   const root = useWorkspaceStore.getState().root;
   if (root === null) return;
   const sidebar = doc.querySelector(`[${WORKBENCH_PART_ATTR}="sidebar"]`);
-  if (focusWithinOrLost(doc, sidebar)) requestExplorer({ kind: 'focusTree', root });
+  if (focusWithinOrLost(doc, sidebar) || focusOrigin?.contains(doc.activeElement) === true) {
+    requestExplorer({ kind: 'focusTree', root });
+  }
 }

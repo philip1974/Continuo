@@ -350,4 +350,16 @@ describe('EmptyWorkspace', () => {
     });
     release({ ok: false });
   });
+
+  // 很矮的窗口(400×270):内容高于可用高度时不能居中溢出到上方(标题栏)/ 下方(大纲)之外 —— 自身可纵向滚动,
+  // 居中用 safe 对齐(放不下时退回顶端对齐)。jsdom 无布局,真实尺寸见 e2e empty-workspace-short-window.spec.ts。
+  it('空态根可纵向滚动,居中为 safe 对齐(放不下时从顶端开始)', () => {
+    installFs(vi.fn());
+    useWorkspaceStore.setState({ root: null, recentRoots: ['/a/x', '/b/y'] });
+    const { container } = render(<EmptyWorkspace />);
+    const cls = (container.firstElementChild as HTMLElement).className.split(/\s+/);
+    expect(cls).toContain('overflow-y-auto');
+    expect(cls).toContain('justify-center-safe');
+    expect(cls).not.toContain('justify-center');
+  });
 });

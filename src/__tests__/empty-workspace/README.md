@@ -37,3 +37,9 @@
 - ok=true + data 非空 → setRoot(data)
 - ok=false 或 data 空 → 不调 setRoot
 - busy 期间(异步未结束)按钮 disabled,文案变「打开中…」
+
+### 很矮的窗口
+
+- 内容高于可用高度(如 400×270 窗口)时空态自身纵向滚动,居中用 safe 对齐(放不下时从顶端开始):不溢出到标题栏、不被下方
+  「大纲」盖住;Tab 到被挤到下方的最近项时它滚入可见区域(同 EditorWelcome / dock 空态的小空间适配)
+  (`empty-workspace.spec.tsx`,真机 `tests/e2e/empty-workspace-short-window.spec.ts`)

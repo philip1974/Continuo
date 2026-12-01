@@ -102,7 +102,8 @@ export function WelcomePage(): ReactNode {
   const openRecent = (e: MouseEvent, path: string): void => {
     // VSCode:⌘ / Ctrl 单击在新窗口打开(forceNewWindow: e.ctrlKey || e.metaKey)
     if (e.metaKey || e.ctrlKey) void openRecentRootInNewWindow(path, missingPrompt.onMissing);
-    else void openRecentRootOrNotify(path, setRoot, missingPrompt.onMissing);
+    // 打开后焦点交给新文件树(被点的入口随当前文件夹被滤出而卸载;同「打开文件夹…」)
+    else void openRecentRootOrNotify(path, setRoot, missingPrompt.onMissing, e.currentTarget.closest('[data-welcome-page]'));
   };
   const setShowOnStartup = (on: boolean): void => {
     // 等于默认值时删掉覆盖(设置页不显示「已修改」),同 workbench-layout 的布局设置

@@ -3,7 +3,9 @@
 // workbench.action.files.openFolder / workbench.view.explorer)。见同目录 README 第 1、2 条。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useLayoutUiStore } from '@/stores/layout-ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { coApp } from '@/plugins/co-app';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { canonicalHotkey, type Platform } from '@/plugins/command-palette/format-hotkey';
@@ -64,6 +66,52 @@ describe('默认键不冲突', () => {
     for (const hotkey of [OPEN_FOLDER_COMMAND.hotkey, SHOW_EXPLORER_COMMAND.hotkey]) {
       expect(others).not.toContain(canonicalHotkey(hotkey, platform));
     }
+  });
+});
+
+// 关闭文件夹(标题栏菜单 / 命令 workbench.action.closeFolder):文件树(含菜单的焦点还原目标「更多操作」)随之卸载 →
+// 焦点丢失时交给侧栏空态(「打开文件夹」,同显示资源管理器无工作区时的落点);焦点在别处(编辑器 / 命令面板还原到的元素)→ 不抢。
+describe('关闭文件夹后的焦点', () => {
+  let frames: FrameRequestCallback[] = [];
+  beforeEach(() => {
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    useLayoutUiStore.setState({ sidebarOpen: true });
+    useWorkspaceStore.getState().setRoot('/ws-close');
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+  });
+  const flushFrames = (): void => frames.splice(0).forEach((cb) => cb(0));
+  /** 模拟 React 提交:关闭后文件树卸载、空态挂载。 */
+  const swapToEmptyState = (): void => {
+    document.querySelector('[data-tree]')!.remove();
+    const btn = document.createElement('button');
+    btn.setAttribute('data-open-folder', '');
+    document.querySelector('[data-workbench-part="sidebar"]')!.append(btn);
+  };
+
+  it('焦点在被卸载的文件树里 → 下一帧交给空态「打开文件夹」', () => {
+    document.body.innerHTML =
+      '<aside data-workbench-part="sidebar"><div data-tree><button data-more>more</button></div></aside><div data-workbench-part="dock"><textarea></textarea></div>';
+    document.querySelector<HTMLElement>('[data-more]')!.focus();
+    void coApp.commands.get('workbench.action.closeFolder')!.fn();
+    expect(useWorkspaceStore.getState().root).toBeNull();
+    swapToEmptyState();
+    flushFrames();
+    expect(document.activeElement).toBe(document.querySelector('[data-open-folder]'));
+  });
+
+  it('焦点在编辑器(侧栏外)→ 不抢', () => {
+    document.body.innerHTML =
+      '<aside data-workbench-part="sidebar"><div data-tree></div></aside><div data-workbench-part="dock"><textarea></textarea></div>';
+    const editor = document.querySelector('textarea')!;
+    editor.focus();
+    void coApp.commands.get('workbench.action.closeFolder')!.fn();
+    swapToEmptyState();
+    flushFrames();
+    expect(document.activeElement).toBe(editor);
   });
 });
 

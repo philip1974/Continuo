@@ -42,7 +42,8 @@ export function EmptyWorkspace() {
   return (
     <div
       ref={rootRef}
-      className="flex h-full w-full flex-col items-center justify-center gap-4 p-6 text-center text-sm text-fg-muted"
+      // 很矮的窗口:内容放不下时 safe 居中退回顶端、自身纵向滚动(不溢出到标题栏 / 被下方大纲盖住;Tab 到的项随之滚入视图)
+      className="flex h-full w-full flex-col items-center justify-center-safe gap-4 overflow-y-auto p-6 text-center text-sm text-fg-muted"
     >
       <div className="text-xs uppercase tracking-wider text-fg-dim">
         {t('panels.explorer.empty.no_folder')}

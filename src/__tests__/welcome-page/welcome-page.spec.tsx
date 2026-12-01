@@ -25,6 +25,7 @@ import {
   type StartupEditorInput,
 } from '../../panels/Welcome/startup-editor';
 import { OPEN_DOCUMENTATION_COMMAND_ID, OPEN_FILE_COMMAND_ID, WelcomePage } from '../../panels/Welcome/WelcomePage';
+import { onExplorerRequest } from '../../panels/Explorer/explorer-requests';
 
 const STARTUP_EDITOR = 'workbench.startupEditor';
 
@@ -377,6 +378,34 @@ describe('欢迎页 · 最近', () => {
     expect(items[0]!.getAttribute('aria-label')).toContain('/home/u');
     fireEvent.click(items[0]!);
     await waitFor(() => expect(listDir).toHaveBeenCalledWith('/home/u/alpha', { withStats: false }));
+  });
+
+  // 打开后当前文件夹被滤出列表、被点的入口卸载:焦点须交给新 root 的文件树(同「打开文件夹…」),不掉到 body
+  it('单击 / Enter 打开最近文件夹后,把焦点交给新 root 的文件树(focusTree 请求)', async () => {
+    const listDir = vi.fn().mockResolvedValue({ ok: true, data: [] });
+    const focusWorkspaceWindow = vi.fn().mockResolvedValue({ ok: true, data: false });
+    Object.defineProperty(window, 'api', {
+      value: { fs: { listDir }, window: { focusWorkspaceWindow } },
+      writable: true,
+      configurable: true,
+    });
+    captureLmApi();
+    const handled: unknown[] = [];
+    const off = onExplorerRequest((r) => {
+      handled.push(r);
+      return true;
+    });
+    try {
+      useWorkspaceStore.setState({ root: null, recentRoots: ['/home/u/gamma'] });
+      const { container } = render(<WelcomePage />);
+      const item = container.querySelector<HTMLElement>('[data-welcome-recent]')!;
+      item.focus();
+      fireEvent.click(item);
+      await waitFor(() => expect(useWorkspaceStore.getState().root).toBe('/home/u/gamma'));
+      expect(handled).toContainEqual(expect.objectContaining({ kind: 'focusTree', root: '/home/u/gamma' }));
+    } finally {
+      off();
+    }
   });
 
   it('「更多…」执行打开最近的文件夹命令(带快捷键);没有最近文件夹 → 提示,无「更多…」', () => {
