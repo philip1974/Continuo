@@ -8,7 +8,8 @@
 // selectNextOccurrence、src/search.ts 的 selectSelectionMatches),区分大小写 / 整词按 VSCode(multicursor.ts
 // MultiCursorSession.create / getSelectionSearchOptions,selectedTextMatchMode 默认 findOptions):从空光标开始(⌘D 选中光标处
 // 单词起的这一串 ⌘D,以及空光标 ⇧⌘L 与其后接着的 ⌘D)整词 + 区分大小写,编辑区失焦即结束;从已有选区开始按查找控件的
-// 「区分大小写 / 全字匹配」(默认都关)。
+// 「区分大小写 / 全字匹配」(默认都关)。匹配本身按 VSCode TextModel.findNextMatch / findMatches(转义后的 `u` 正则,不区分大小写
+// 加 `i`;按原文、不做 NFKD,见 literal-search),不用 CodeMirror 的 SearchCursor(NFKD + 逐字符 toLowerCase)。
 // BDD: src/__tests__/editor-text-commands/
 
 import { EditorView, ViewPlugin, type Command, type ViewUpdate } from '@codemirror/view';
@@ -22,7 +23,8 @@ import {
   type SelectionRange,
   type Text,
 } from '@codemirror/state';
-import { getSearchQuery, SearchCursor, selectNextOccurrence } from '@codemirror/search';
+import { getSearchQuery, selectNextOccurrence } from '@codemirror/search';
+import { literalCursor } from './literal-search';
 
 /** 每个时间片(与 ⌘F 计数的 SCAN_SLICE_MS 一致)。 */
 const SLICE_MS = 8;
@@ -88,15 +90,13 @@ function selectionMatchOptions(view: EditorView): MatchOptions {
   return { matchCase: q.caseSensitive, wholeWord: q.wholeWord };
 }
 
-const lowerCase = (s: string): string => s.toLowerCase();
-
 /** pos 前 / 后一个字符(按码点)。 */
 const charBefore = (state: EditorState, pos: number): string => Array.from(state.sliceDoc(Math.max(0, pos - 2), pos)).pop() ?? '';
 const charAfter = (state: EditorState, pos: number): string => Array.from(state.sliceDoc(pos, pos + 2))[0] ?? '';
 
 /**
  * [from, to) 两端都在单词边界上(同 @codemirror/search 的 stringWordTest:端点外侧或内侧的字符不是单词字符)。自己按文档取两侧字符:
- * stringWordTest 只看 SearchCursor 缓冲区,匹配正好在搜索范围起点时把前一个字符当成不存在 —— 分块扫描的块起点会误判。
+ * cursor 只看自己的缓冲区(当前行截到搜索范围终点),匹配正好在搜索范围起点 / 终点时把外侧字符当成不存在 —— 分块扫描的块边界会误判。
  */
 function wordBoundaryTest(state: EditorState): (from: number, to: number) => boolean {
   const cat = state.charCategorizer(state.selection.main.head);
@@ -106,7 +106,7 @@ function wordBoundaryTest(state: EditorState): (from: number, to: number) => boo
     (!word(charAfter(state, to)) || !word(charBefore(state, to)));
 }
 
-/** 按 matchCase 比较的文本(VSCode modelRangesContainSameText)。 */
+/** 各选区文本是否相同时按 matchCase 比较的文本(VSCode modelRangesContainSameText 同样整段 toLowerCase)。 */
 const comparable = (text: string, o: MatchOptions): string => (o.matchCase ? text : text.toLowerCase());
 
 /** changes 里最靠前的改动起点(旧文档坐标);没有改动 → Infinity。 */
@@ -119,7 +119,7 @@ function firstChangedPos(changes: ChangeSet): number {
 }
 
 /**
- * [from, to] 内文本 text 的匹配,按位置升序、不重叠 —— 与 `new SearchCursor(doc, text, from, to, normalize, test)` 逐个 next()
+ * [from, to] 内文本 text 的匹配,按位置升序、不重叠 —— 与 `literalCursor(doc, text, matchCase, from, to, test)` 逐个 next()
  * 的序列相同(大小写 / 整词按 options),但按块推进,可在块之间停下。整词判断看匹配两侧的文档字符(在块外也看得到)。
  */
 class SlicedMatches {
@@ -165,21 +165,16 @@ class SlicedMatches {
     return true;
   }
 
-  // 一块 [start, end):cursor 范围向后多延伸,接住起点在块内、终点越过块尾的匹配;起点 >= end 的留给下一块。匹配可能比 text 长
-  //(SearchCursor 按码点比较:text 以半个代理对结尾时匹配到整个字符),延伸取 text 长度的两倍。
+  // 一块 [start, end):cursor 范围向后多延伸,接住起点在块内、终点越过块尾的匹配;起点 >= end 的留给下一块。延伸取 text 长度的
+  // 两倍(大小写折叠逐码点比较,匹配与 text 等长;留余量)。
   private scanChunk(): void {
     const start = Math.max(this.pos, this.lastTo);
     const end = Math.min(this.to, start + this.chunk);
     const last = end >= this.to;
     const cursorTo = last ? this.to : Math.min(this.to, end + this.text.length * 2);
-    const { wholeWord } = this.options;
-    const { doc } = this.state;
-    const key = comparable(this.text, this.options);
-    const word = wholeWord ? wordBoundaryTest(this.state) : null;
-    // 只认原文与选中文本相同的匹配(VSCode 按原文匹配;SearchCursor 按 NFKD 比较,`e` 会匹配 `é` 的一部分,见 codemirror-find queryTest)
-    const test = (from: number, to: number): boolean =>
-      comparable(doc.sliceString(from, to), this.options) === key && (!word || word(from, to));
-    const cursor = new SearchCursor(doc, this.text, start, cursorTo, this.options.matchCase ? undefined : lowerCase, test);
+    const word = this.options.wholeWord ? wordBoundaryTest(this.state) : undefined;
+    // VSCode 匹配语义(按原文、`u` 正则、不区分大小写加 `i`,见 literal-search)
+    const cursor = literalCursor(this.state.doc, this.text, this.options.matchCase, start, cursorTo, word);
     for (cursor.next(); !cursor.done; cursor.next()) {
       const { from, to } = cursor.value;
       if (!last && from >= end) break;

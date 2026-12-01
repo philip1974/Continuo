@@ -3,12 +3,15 @@
 // singleFile,无语言服务时按文本兜底)。见同目录 README。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
-import { EditorSelection } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
+import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { basicSetup } from 'codemirror';
 
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
+import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
+import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { useIndentationStore } from '../../panels/Editor/editor-indentation';
@@ -107,6 +110,45 @@ describe('光标处单词的其它出现处', () => {
     act(() => useSettingsValuesStore.getState().setValue(EDITOR_OCCURRENCES_HIGHLIGHT.id, 'singleFile'));
     expect(highlighted(view)).toHaveLength(3);
     expect(view.state.selection.main.head).toBe(at);
+  });
+
+  it('按原文匹配,不做 Unicode 规范化(VSCode wordHighlighter / selectionHighlighter 经 model.findMatches):光标在 cafe 不高亮 café;选中 e 不高亮 é', () => {
+    const src = 'e café cafe ΟΔΟΣ\n';
+    const view = open('/w/u.ts', src);
+    cursor(view, src.indexOf('cafe') + 1);
+    expect(highlighted(view)).toEqual([{ text: 'cafe', main: true }]);
+    act(() => view.dispatch({ selection: EditorSelection.single(0, 1) }));
+    expect(highlighted(view).map((h) => h.text)).toEqual(['e']);
+    expect(view.contentDOM.querySelector('.cm-selectionMatch')?.parentElement?.textContent).toContain('cafe');
+    // 选区高亮区分大小写(同 CodeMirror 原行为):选中 Σ 不高亮 σ / ς
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'Σ σ ς Σ\n' } }));
+    act(() => view.dispatch({ selection: EditorSelection.single(0, 1) }));
+    expect(highlighted(view).map((h) => h.text)).toEqual(['Σ']);
+  });
+
+  it('Markdown 代码块(Crepe 的 basicSetup)与搜索编辑器的结果视图同样按原文:选中 e 不高亮 é', () => {
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: 'e café e\n',
+        selection: EditorSelection.single(0, 1),
+        extensions: [basicSetup, markdownCodeBlockTheme],
+      }),
+      parent: document.body,
+    });
+    try {
+      expect(highlighted(view).map((h) => h.text)).toEqual(['e']);
+    } finally {
+      view.destroy();
+    }
+    const results = new EditorView({
+      state: EditorState.create({ doc: 'e café e\n', selection: EditorSelection.single(0, 1), extensions: [codeEditorBasicSetup] }),
+      parent: document.body,
+    });
+    try {
+      expect(highlighted(results).map((h) => h.text)).toEqual(['e']);
+    } finally {
+      results.destroy();
+    }
   });
 
   it('设置项:editor.occurrencesHighlight,下拉 off / singleFile,默认 singleFile,编辑器 → 外观;三语文案', () => {

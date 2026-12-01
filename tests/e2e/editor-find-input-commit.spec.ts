@@ -128,6 +128,32 @@ test('按原文匹配(不做 Unicode 规范化):查 e 不匹配 é、查 か 不
   await expect.poll(() => lines(window)).toEqual(['', 'café X', 'Xが X', '']);
 });
 
+test('不区分大小写按 Unicode 大小写折叠(VSCode /…/giu):大写希腊词能查到自身、σ 匹配词尾 ς;⌥Enter / ⌘D 同', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'greek.ts'), '\nΟΔΟΣ οδος ΚΟΣΜΟΣ\nſ s\n');
+  await openAtStart(window, 'greek.ts');
+  await window.keyboard.press('Meta+KeyF');
+  await window.keyboard.type('ΟΔΟΣ');
+  await expect(count(window)).toHaveText('1 / 2');
+  await window.keyboard.press('Meta+KeyA');
+  await window.keyboard.type('κοσ');
+  await expect(count(window)).toHaveText('1 / 1');
+  await window.keyboard.press('Meta+KeyA');
+  await window.keyboard.type('σ');
+  // ΟΔΟΣ 的 Σ、οδος 的 ς、ΚΟΣΜΟΣ 的两个 Σ
+  await expect(count(window)).toHaveText(/^\d \/ 4$/);
+  await window.keyboard.press('Alt+Enter');
+  await expect.poll(async () => (await cmSelection(content(window))).ranges).toBe(4);
+
+  // 编辑区:选中 ΟΔΟΣ(第 2 行开头 4 个字)⌘D → 加出 οδος
+  await window.keyboard.press('Escape');
+  await content(window).click();
+  await window.keyboard.press('Meta+ArrowUp');
+  await window.keyboard.press('ArrowDown');
+  for (let i = 0; i < 4; i++) await window.keyboard.press('Shift+ArrowRight');
+  await window.keyboard.press('Meta+KeyD');
+  await expect.poll(async () => (await cmSelection(content(window))).ranges).toBe(2);
+});
+
 test('面板关着时 ⌘G:重新显示面板并跳到下一个,焦点留在编辑区;从未查过时带入光标处单词', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'next.ts'), '\ntop 1\ntop 2\ntop 3\n');
   writeFileSync(path.join(workspaceRoot, 'word.ts'), 'word x\nfoo word\n');

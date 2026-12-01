@@ -8,7 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { editorFindHistory } from '../../panels/Editor/find-widget-model';
-import { openReplacePanel, replaceAllMatches } from '../../panels/Editor/codemirror-find';
+import {
+  findNextMatch,
+  openReplacePanel,
+  replaceAllMatches,
+  selectAllMatches as selectAllMatchesFind,
+  toggleFindInSelection,
+  toggleSearchOption,
+} from '../../panels/Editor/codemirror-find';
 import {
   selectNextOccurrenceSliced,
   selectSelectionMatchesSliced,
@@ -117,7 +124,99 @@ describe('查找按原文匹配,不做 Unicode 规范化(VSCode TextModelSearch)
   });
 });
 
+// VSCode TextModelSearch(textModelSearch.ts parseSearchRequest):非正则同样 createRegExp(escape(查找词), { unicode: true }),
+// 不区分大小写即 /…/giu —— 按 Unicode 简单大小写折叠逐字比较(Σ / σ / ς 互相匹配,ſ ~ s,µ ~ μ,ϐ ~ β,ϑ ~ θ),不按整段
+// toLowerCase(Σ 在词尾变 ς 的上下文规则);土耳其 İ / ı 与 i 互不匹配,ß 只匹配 ß / ẞ(不展开成 ss)。
+const vscodeMatches = (text: string, search: string, caseSensitive = false): number[][] =>
+  [...text.matchAll(new RegExp(search.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&'), caseSensitive ? 'gu' : 'giu'))].map((m) => [
+    m.index,
+    m.index + m[0].length,
+  ]);
+
+describe('不区分大小写按 Unicode 大小写折叠(VSCode /…/giu),不按整段 toLowerCase', () => {
+  it.each([
+    ['ΚΟΣΜΟΣ\n', 'κοσ', 1],
+    ['ΟΔΟΣ\n', 'ΟΔΟΣ', 1],
+    ['ΟΔΟΣ\n', 'οδος', 1],
+    ['ς σ Σ\n', 'σ', 3],
+    ['ς σ Σ\n', 'ς', 3],
+    ['ſ s S\n', 's', 3],
+    ['µ μ Μ\n', 'μ', 3],
+    ['ϐ β Β\n', 'β', 3],
+    ['ϑ θ Θ\n', 'θ', 3],
+    ['İ i I ı\n', 'i', 2],
+    ['İ i I ı\n', 'ı', 1],
+    ['İ i I ı\n', 'İ', 1],
+    ['ß ẞ ss SS\n', 'ß', 2],
+    ['straße STRASSE\n', 'STRASSE', 1],
+    ['café e é\n', 'e', 1],
+    ['かが か\n', 'か', 2],
+  ])('%j 查 %j:%i 个匹配(计数 / 高亮 / ⌥Enter / 全部替换一致)', async (text, search, total) => {
+    const expected = vscodeMatches(text, search);
+    expect(expected).toHaveLength(total);
+    const view = await withQuery(text, search);
+    expect(countText(view)).toBe(`1 / ${total}`);
+    expect(view.dom.querySelectorAll('.cm-searchMatch')).toHaveLength(total);
+    act(() => void selectAllMatchesFind(view));
+    expect(ranges(view)).toEqual(expected);
+    act(() => void replaceAllMatches(view));
+    let replaced = text;
+    for (const [from, to] of [...expected].reverse()) replaced = replaced.slice(0, from) + 'X' + replaced.slice(to);
+    expect(doc(view)).toBe(replaced);
+  });
+
+  it('区分大小写:ΟΔΟΣ 只匹配原样的 ΟΔΟΣ(/…/gu)', async () => {
+    const view = await withQuery('ΟΔΟΣ οδος οδοσ\n', 'ΟΔΟΣ');
+    act(() => void toggleSearchOption('caseSensitive')(view));
+    expect(countText(view)).toBe('1 / 1');
+  });
+
+  it('全字匹配 / 在选区中查找 / 回车同样按折叠匹配', async () => {
+    const view = await withQuery('ΟΔΟΣ ΟΔΟΣΣ οδος\nΟΔΟΣ\n', 'οδος');
+    expect(countText(view)).toBe('1 / 4');
+    act(() => void toggleSearchOption('wholeWord')(view));
+    expect(countText(view)).toBe('1 / 3');
+    act(() => void findNextMatch(view));
+    expect(ranges(view)).toEqual([[11, 15]]);
+    // 范围 = 第 1 行(选区止于第 2 行行首退回上一行):ΟΔΟΣ 与 οδος 两处
+    act(() => view.dispatch({ selection: { anchor: 0, head: 16 } }));
+    act(() => void toggleFindInSelection(view));
+    expect(countText(view)).toBe('2 个匹配');
+  });
+
+  it('单个替换:ς 查 σ,逐个替换不跳过词尾 ς', async () => {
+    const view = await withQuery('οδος σ\n', 'σ');
+    expect(ranges(view)).toEqual([[3, 4]]);
+    clickReplace(view);
+    expect(doc(view)).toBe('οδοX σ\n');
+    expect(ranges(view)).toEqual([[5, 6]]);
+  });
+});
+
 describe('⌘D / ⇧⌘L 同样按原文匹配(VSCode MultiCursorSession 经 TextModel.findNextMatch)', () => {
+  it('不区分大小写按折叠:选中 κοσ ⇧⌘L 选中 ΚΟΣ(ΚΟΣΜΟΣ 里);选中 ΟΔΟΣ ⌘D 加第二处', async () => {
+    const view = await mount('κοσ ΚΟΣΜΟΣ\n');
+    act(() => view.dispatch({ selection: { anchor: 0, head: 3 } }));
+    act(() => void selectSelectionMatchesSliced(view));
+    expect(ranges(view)).toEqual([
+      [0, 3],
+      [4, 7],
+    ]);
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'ΟΔΟΣ ΟΔΟΣ ſ s\n' } }));
+    act(() => view.dispatch({ selection: { anchor: 0, head: 4 } }));
+    act(() => void selectNextOccurrenceSliced(view));
+    expect(ranges(view)).toEqual([
+      [0, 4],
+      [5, 9],
+    ]);
+    act(() => view.dispatch({ selection: { anchor: 10, head: 11 } }));
+    act(() => void selectNextOccurrenceSliced(view));
+    expect(ranges(view)).toEqual([
+      [10, 11],
+      [12, 13],
+    ]);
+  });
+
   it('选中 e:⌘D 跳过 é 加下一个 e;⇧⌘L 只选独立的 e', async () => {
     const view = await mount('e café e\n');
     act(() => view.dispatch({ selection: { anchor: 0, head: 1 } }));

@@ -325,12 +325,20 @@ export const revealHiddenSelections: Extension = EditorState.transactionFilter.o
   if (!tr.selection || tr.effects.some((e) => e.is(foldEffect))) return tr;
   const folded = foldedRanges(tr.state);
   if (folded.size === 0) return tr;
+  // 一次遍历起点所跨范围内的折叠(每个折叠只访问一次,无需去重),二分判断折叠内是否有起点:大量选区 × 大量折叠时不按平方
+  //(逐个起点 between 每次都要走一遍折叠集的分块,再在已收集的折叠里线性查重)
+  const anchors = tr.newSelection.ranges.map((r) => r.anchor).sort((a, b) => a - b);
   const reveal: { from: number; to: number }[] = [];
-  for (const { anchor } of tr.newSelection.ranges) {
-    folded.between(anchor, anchor, (from, to) => {
-      if (from < anchor && anchor < to && !reveal.some((r) => r.from === from && r.to === to)) reveal.push({ from, to });
-    });
-  }
+  folded.between(anchors[0]!, anchors[anchors.length - 1]!, (from, to) => {
+    let lo = 0;
+    let hi = anchors.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (anchors[mid]! <= from) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo < anchors.length && anchors[lo]! < to) reveal.push({ from, to });
+  });
   return reveal.length === 0 ? tr : [tr, { effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
 });
 

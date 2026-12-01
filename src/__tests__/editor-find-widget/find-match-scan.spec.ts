@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { SearchQuery } from '@codemirror/search';
 import { MatchScan } from '../../panels/Editor/find-match-scan';
+import { LiteralSearchQuery } from '../../panels/Editor/literal-search';
 
 function reference(state: EditorState, q: SearchQuery, limit: number): { ranges: number[]; capped: boolean } {
   const ranges: number[] = [];
@@ -68,6 +69,27 @@ describe('MatchScan:分片结果与整篇 cursor 一致', () => {
       const ctx = JSON.stringify({ doc, search: q.search, regexp, cs: q.caseSensitive, ww: q.wholeWord, chunk, limit });
       expect(scan.ranges, ctx).toEqual(expected.ranges);
       expect(scan.capped, ctx).toBe(expected.capped);
+    }
+  });
+
+  it('查找面板的非正则查询(LiteralSearchQuery:转义后的 `u` 正则)× 希腊文 / ſ / 变音符号 × 小块:分片结果同整篇 cursor', () => {
+    const rand = rng(20261202);
+    const alphabet = ['Σ', 'σ', 'ς', 'ΟΔΟΣ', 'ſ', 's', 'S', 'é', 'e', ' ', '\n', 'µ', 'μ', '😀', 'ß', 'ss'];
+    const searches = ['σ', 'ς', 'οδος', 'ΟΔΟΣ', 's', 'ſ', 'μ', 'e', 'é', 'ss', 'ß', 'σ s', 'Σ\nσ'];
+    for (let round = 0; round < 1500; round++) {
+      let doc = '';
+      const len = Math.floor(rand() * 300);
+      while (doc.length < len) doc += alphabet[Math.floor(rand() * alphabet.length)];
+      const state = EditorState.create({ doc });
+      const q = new LiteralSearchQuery({
+        search: searches[Math.floor(rand() * searches.length)]!,
+        caseSensitive: rand() < 0.3,
+        wholeWord: rand() < 0.3,
+      });
+      const chunk = 1 + Math.floor(rand() * 40);
+      const expected = reference(state, q, 1000);
+      const ctx = JSON.stringify({ doc, search: q.search, cs: q.caseSensitive, ww: q.wholeWord, chunk });
+      expect(scanAll(state, q, 1000, chunk).ranges, ctx).toEqual(expected.ranges);
     }
   });
 

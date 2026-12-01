@@ -46,13 +46,25 @@ function contentSpaces(state: EditorState, line: Line, indentEnd: number, conten
   if (indentEnd + 1 < text.length && !/[ \t/]/.test(text[indentEnd + 1]!)) return 0;
   const tokens = state.languageDataAt<{ block?: { open: string } }>('commentTokens', line.from)[0];
   if (tokens?.block?.open !== '/*') return 0;
-  // 注释节点名大小写不敏感:Lezer 语法是 BlockComment / Comment,旧式模式(StreamLanguage)是小写的 comment。行首的 `*` 落在注释里
-  // 即上一行已开始的块注释(`/*` 注释不会从 `*` 开始):Lezer 的块注释节点跨行(起点在上一行或更早);StreamLanguage 按行出记号,
-  // 多行块注释每行各一个 comment 记号,起点就在本行的 `*`,不能拿「起点在本行之前」判断
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(line.from + indentEnd, 1); node; node = node.parent) {
-    if (/comment/i.test(node.name)) return 1;
-  }
-  return 0;
+  // 注释节点名大小写不敏感:Lezer 语法是 BlockComment / Comment,旧式模式(StreamLanguage)是小写的 comment。Lezer 的块注释节点
+  // 跨行:起点在本行之前即上一行已开始的块注释。StreamLanguage 按行出记号,多行块注释每行各一个 comment 记号,起点就在本行的 `*`;
+  // 这种记号也可能是从本行 `*` 开始的单行注释(SAS 行首 `*` 注释语句,legacy sas 整行标 comment)—— 再要求上一行行尾仍在未闭合
+  // 的注释记号里(以 `*/` 结尾的已闭合)
+  const tree = syntaxTree(state);
+  const comment = commentAt(tree.resolveInner(line.from + indentEnd, 1));
+  if (!comment) return 0;
+  if (comment.from < line.from) return 1;
+  const prev = state.doc.line(line.number - 1);
+  const prevEnd = prev.from + prev.text.trimEnd().length;
+  if (prevEnd === prev.from) return 0;
+  const open = commentAt(tree.resolveInner(prevEnd, -1));
+  return open && open.to >= prevEnd && !state.sliceDoc(open.from, prevEnd).endsWith('*/') ? 1 : 0;
+}
+
+/** node 或其祖先里的注释节点。 */
+function commentAt(node: SyntaxNode | null): SyntaxNode | null {
+  for (; node; node = node.parent) if (/comment/i.test(node.name)) return node;
+  return null;
 }
 
 /** 行首缩进的长度:只认空格与 tab(VSCode strings.firstNonWhitespaceIndex;全角空格 / NBSP / U+FEFF 是内容)。 */

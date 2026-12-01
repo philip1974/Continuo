@@ -204,6 +204,15 @@ describe('大文档计数不阻塞按键(VSCode findModel:装饰延迟更新、�
   const FILLER = 'INFO 2026-11-27 worker heartbeat ok\n'.repeat(6400);
   const BIG = `needle at start\n${FILLER}needle at end\n`;
 
+  /**
+   * 光标放到文末空行再打开查找(不带入光标处的 needle):查询在 withSlowClock 里的输入时才变,计数从那里开始(文本查询按正则扫,
+   * 真实时钟下 23 万字符一个分片就扫完)。
+   */
+  function openFromEnd(view: EditorView): void {
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.length } }));
+    openFind(view);
+  }
+
   /** 让每次 performance.now() 前进 5ms:按键里的计数只来得及扫一个分片(模拟 10 万行文档上扫不完)。 */
   function withSlowClock(fn: () => void): void {
     let now = 0;
@@ -218,7 +227,7 @@ describe('大文档计数不阻塞按键(VSCode findModel:装饰延迟更新、�
   it('按键里只扫一个分片:期间显示已数到的「N+」(一个没数到为「…」,不标红),之后在后台数完显示准确计数', async () => {
     switchLocale('zh');
     const view = await mount(BIG);
-    openFind(view);
+    openFromEnd(view);
     withSlowClock(() => typeQuery(view, 'needle'));
     expect(countEl(view).textContent).toBe(t('editor.find.match_total_other', { count: '1+' }));
     await vi.waitFor(() => expect(countEl(view).textContent).toBe(t('editor.find.match_total_other', { count: 2 })));
@@ -267,7 +276,7 @@ describe('大文档计数不阻塞按键(VSCode findModel:装饰延迟更新、�
   it('大文档编辑时沿用随编辑移动的旧计数(不在按键里重数),约 100ms 后重数为准确值', async () => {
     switchLocale('zh');
     const view = await mount(BIG);
-    openFind(view);
+    openFromEnd(view);
     withSlowClock(() => typeQuery(view, 'needle'));
     await vi.waitFor(() => expect(countEl(view).textContent).toBe(t('editor.find.match_total_other', { count: 2 })));
     act(() => view.dispatch({ selection: { anchor: 0, head: 6 } }));

@@ -3,7 +3,7 @@
 // 扫不完的分片排到后续宏任务:用户操作(点击 / 方向键 / 输入 / 撤销 / Esc)作废扫描;非用户事务只看文档变化(末尾追加接着扫、
 // 改到扫过的部分重扫),其选区 / effect 事务不作废 ⇧⌘L。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EditorSelection, EditorState, StateEffect, type Transaction } from '@codemirror/state';
+import { CharCategory, EditorSelection, EditorState, StateEffect, type Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { cursorLineDown, history, simplifySelection, undo } from '@codemirror/commands';
 import { search, SearchQuery, selectNextOccurrence, selectSelectionMatches, setSearchQuery } from '@codemirror/search';
@@ -43,7 +43,7 @@ function rng(seed: number) {
 }
 
 function randomDoc(rand: () => number): string {
-  const words = ['ab', 'abc', 'b', 'ab ab', 'x', '\n', ' ', 'bab', 'a\nb', 'é', '😀', 'AB', 'Ab', 'É'];
+  const words = ['ab', 'abc', 'b', 'ab ab', 'x', '\n', ' ', 'bab', 'a\nb', 'é', '😀', 'AB', 'Ab', 'É', 'Σ', 'σ', 'ς', 'ſ', 's'];
   let out = '';
   const n = 5 + Math.floor(rand() * 60);
   for (let i = 0; i < n; i++) out += words[Math.floor(rand() * words.length)];
@@ -95,12 +95,20 @@ interface RefOptions {
 const FIND_DEFAULTS: RefOptions = { caseSensitive: false, wholeWord: false };
 const WORD: RefOptions = { caseSensitive: true, wholeWord: true };
 function allMatches(state: EditorState, text: string, o: RefOptions, from: number, to: number): { from: number; to: number }[] {
-  // 只认原文与选中文本相同的匹配(VSCode 不做 Unicode 规范化;SearchCursor 按 NFKD 比较,`é` 选中时会匹配 `É` 拆出的部分等)
-  const norm = (s: string) => (o.caseSensitive ? s : s.toLowerCase());
-  const test = (m: string) => norm(m) === norm(text);
-  const cursor = new SearchQuery({ search: text, literal: true, ...o, test }).getCursor(state, from, to);
+  // VSCode TextModelSearch:非正则同样 createRegExp(escape(text), { unicode: true }),不区分大小写加 i —— 按原文匹配(不做 NFKD),
+  // 大小写按 Unicode 简单折叠(Σ / σ / ς、ſ / s 互相匹配);不重叠,被整词判断拒掉的匹配之后接着找
+  const re = new RegExp(text.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&'), o.caseSensitive ? 'gu' : 'giu');
+  const cat = state.charCategorizer(state.selection.main.head);
+  const isWord = (ch: string) => ch !== '' && cat(ch) === CharCategory.Word;
+  const before = (p: number) => Array.from(state.sliceDoc(Math.max(0, p - 2), p)).pop() ?? '';
+  const after = (p: number) => Array.from(state.sliceDoc(p, p + 2))[0] ?? '';
   const out: { from: number; to: number }[] = [];
-  for (let r = cursor.next(); !r.done; r = cursor.next()) out.push(r.value);
+  for (const m of state.sliceDoc(from, to).matchAll(re)) {
+    const f = from + m.index;
+    const t = f + m[0].length;
+    if (o.wholeWord && !((!isWord(before(f)) || !isWord(after(f))) && (!isWord(after(t)) || !isWord(before(t))))) continue;
+    out.push({ from: f, to: t });
+  }
   return out;
 }
 const refNextOccurrence =

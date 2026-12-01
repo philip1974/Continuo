@@ -5,8 +5,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, renderHook } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
-import { EditorSelection, EditorState } from '@codemirror/state';
-import { foldEffect, foldedRanges, forceParsing } from '@codemirror/language';
+import { EditorSelection, EditorState, type Text } from '@codemirror/state';
+import { codeFolding, foldEffect, foldState, foldedRanges, forceParsing, unfoldEffect } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -14,7 +14,7 @@ import { useCommandHotkeys } from '@/plugins/command-palette/useCommandHotkeys';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
-import { codeEditorTextCommands } from '@/panels/Editor/codemirror-text-commands';
+import { codeEditorTextCommands, revealHiddenSelections } from '@/panels/Editor/codemirror-text-commands';
 
 const SRC = [
   'function a() {', // 1
@@ -289,6 +289,43 @@ describe('任何选区的起点落进折叠内容 → 展开包住它的折叠(V
     expect(folds(v)).toHaveLength(3);
     v.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(at(10, 1)), EditorSelection.range(at(3, 4), at(3, 7))], 0) });
     expect(folds(v)).toEqual([[7, 9]]);
+  });
+
+  it('大量折叠同时展开不按平方:1 万个折叠 × 2 万个选区(含嵌套折叠)一次事务,每个折叠只展开一次', () => {
+    const n = 10000;
+    const text = Array.from({ length: n }, (_, i) => `f${i}() {\n  if (a) {\n    b;\n  }\n}`).join('\n');
+    const lineFrom = (doc: Text, k: number) => doc.line(k).from;
+    const plain = EditorState.create({ doc: text });
+    const outer: number[][] = [];
+    const inner: number[][] = [];
+    for (let i = 0; i < n; i++) {
+      outer.push([plain.doc.line(5 * i + 1).to, lineFrom(plain.doc, 5 * i + 5)]);
+      // 每隔一个函数另折叠其内层 if 块(嵌套)
+      if (i % 2 === 0) inner.push([plain.doc.line(5 * i + 2).to, lineFrom(plain.doc, 5 * i + 4) + 2]);
+    }
+    // 经 foldState 的 JSON 直接建出折叠(逐个 foldEffect 建 1 万个折叠本身就要数秒)
+    const state = EditorState.fromJSON(
+      { doc: text, selection: { ranges: [{ anchor: 0, head: 0 }], main: 0 }, fold: [...outer, ...inner].sort((a, b) => a[0]! - b[0]!).flat() },
+      { extensions: [codeFolding(), revealHiddenSelections, EditorState.allowMultipleSelections.of(true)] },
+      { fold: foldState },
+    );
+    expect(foldedRanges(state).size).toBe(outer.length + inner.length);
+    // 每个函数两个光标:一个在 if 行(只在外层折叠里),一个在 b; 行(内外两层折叠里)
+    const cursors = [];
+    for (let i = 0; i < n; i++) {
+      cursors.push(EditorSelection.cursor(lineFrom(state.doc, 5 * i + 2) + 2), EditorSelection.cursor(lineFrom(state.doc, 5 * i + 3) + 4));
+    }
+    const selection = EditorSelection.create(cursors, cursors.length - 1);
+    const t0 = performance.now();
+    const tr = state.update({ selection });
+    const elapsed = performance.now() - t0;
+    const unfolded = tr.effects.filter((e) => e.is(unfoldEffect)).map((e) => [e.value.from, e.value.to]);
+    // 主光标(最后一个)所在的两层折叠由 CodeMirror foldState 自己展开(tr.state 里已不在),其余每个折叠各展开一次
+    const last = (n - 1) % 2 === 0 ? 2 : 1;
+    const expected = [...outer, ...inner].sort((a, b) => a[0]! - b[0]!).slice(0, -last);
+    expect(unfolded.sort((a, b) => a[0]! - b[0]!)).toEqual(expected);
+    // 修前逐个起点 between(每次走一遍折叠集的分块)+ 在已收集的折叠里线性查重:本机约 10 秒;修后约 10ms
+    expect(elapsed).toBeLessThan(1000);
   });
 
   it('只有 head 在折叠里(起点看得见)→ 不展开(VSCode 只看 selectionStart)', () => {

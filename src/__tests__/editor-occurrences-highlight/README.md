@@ -7,15 +7,20 @@
 
 1. **默认开**:光标在词上(含紧挨词尾)、无选区 → 该词在可见范围内的每个出现处(含光标处,`cm-selectionMatch-main`)高亮;
    区分大小写、按单词边界(`food` / `Foo` / `foo_bar` 不算 `foo`)。光标不在词上 → 不高亮。多光标不高亮。
-2. 实现为 CodeMirror `highlightSelectionMatches({ highlightWordAroundCursor: true })`:与 basicSetup 里已有的「有选区时高亮相同文本」
-   是同一个插件(配置按「或」合并),选区高亮行为不变;颜色同 `.cm-selectionMatch`(`--md-primary` 14%,token)。只扫可见范围,
-   可见范围内超过 100 处不高亮(CodeMirror 默认 maxMatches),大文件不随行数变慢。
+2. 实现为 `selectionMatchHighlight({ highlightWordAroundCursor: true })`(`codemirror-selection-match.ts`,移植自 CodeMirror
+   `highlightSelectionMatches`):与 `codeEditorBasicSetup` 里的「有选区时高亮相同文本」是同一个插件(basicSetup 的 CodeMirror 原版
+   换成它,配置按「或」合并);颜色同 `.cm-selectionMatch`(`--md-primary` 14%,token)。只扫可见范围,可见范围内超过 100 处不高亮
+   (CodeMirror 默认 maxMatches),大文件不随行数变慢。
+   **按原文匹配**(第 133 轮;VSCode `SelectionHighlighter` / `TextualDocumentHighlightProvider` 都经 `model.findMatches`):候选
+   改用与 ⌘F 相同的转义 `u` 正则(`literal-search`,区分大小写),不再用 NFKD 比较的 SearchCursor —— `e café cafe` 选中 `e` 不高亮
+   `é`,光标在 `cafe` 不高亮 `café`。Markdown 代码块(Crepe 自带 basicSetup,去不掉其高亮)关掉 CodeMirror 那份(`maxMatches: 0`)
+   换上同一个;搜索编辑器的结果视图经 `codeEditorBasicSetup` 同样生效。
 3. Markdown 源码模式同样生效(VSCode 文本兜底对所有语言)。
 4. **设置 `editor.occurrencesHighlight`**(编辑器 → 外观,下拉 `off` / `singleFile`,默认 `singleFile`;VSCode 另有实验性的
    `multiFile` 跨文件高亮,不提供)。`off` 只关光标处单词高亮,有选区时的相同文本高亮照旧(那是 VSCode 的另一项
    `editor.selectionHighlight`)。改设置即时生效。
 
-**改设置即时生效**(第五十四轮审计 A2):`highlightSelectionMatches` 只在选区 / 文档 / 视口变化时重算,单换配置不重算;
+**改设置即时生效**(第五十四轮审计 A2):高亮插件(同 CodeMirror `highlightSelectionMatches`)只在选区 / 文档 / 视口变化时重算,单换配置不重算;
 重配置的同一次 dispatch 带上原选区触发重算(选区不变,光标 / 滚动不动)。关掉后已有高亮立即消失,打开后立即出现。
 
 ## 模块
@@ -23,11 +28,12 @@
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Editor/codemirror-editor-guides.ts` | `wordOccurrencesHighlight`、`editorGuides(opts)` |
+| `src/panels/Editor/codemirror-selection-match.ts` | `selectionMatchHighlight`(按原文匹配的选区 / 单词高亮)、basicSetup 里原版的识别与替换 |
 | `src/panels/Editor/CodeEditor.tsx` | 挂载与热切 |
 | `src/plugins/settings/core-setting-specs.ts` / `src/core-plugins/EditorTabPlugin.ts` | `EDITOR_OCCURRENCES_HIGHLIGHT` 定义与注册 |
 
 ## 规范
 
 - `occurrences-highlight.spec.tsx`:默认开(含光标处、区分大小写、全词)、词尾 / 非词位置、多光标、Markdown 源码模式、设置 off
-  只关单词高亮 / 改回恢复、设置项与三语
+  只关单词高亮 / 改回恢复、设置项与三语、按原文匹配(选中 e 不高亮 é、光标在 cafe 不高亮 café;Markdown 代码块 / 搜索编辑器结果视图同)
 - e2e `tests/e2e/editor-occurrences-highlight.spec.ts`:真实点击词内 → 其它出现处有高亮底色

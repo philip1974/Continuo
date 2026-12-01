@@ -195,6 +195,22 @@ describe('⌘] / ⌘[ / 有选区 Tab 按 VSCode ShiftCommand(对齐 tab stop、
     }
   });
 
+  it('SAS 行首 `*` 注释语句(legacy sas 整行标 comment,非块注释续行)不算续行:对齐到 tab stop;SAS 的 /* */ 块注释续行照认', async () => {
+    await languageDescriptionFor('a.sas')!.load();
+    const view = open('/w/a.sas', 'data a;\n  x = 1;\nrun;\n   * a star comment;\n/*\n * doc\n */\n * after;');
+    forceParsing(view, view.state.doc.length, 5000);
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(4).to) });
+    run(view, indentLines);
+    expect(lineText(view, 4)).toBe('    * a star comment;');
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(6).to) });
+    run(view, indentLines);
+    expect(lineText(view, 6)).toBe('     * doc');
+    // 上一行的块注释已在行尾闭合(` */`)→ 下一行的 ` *` 不是续行
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(8).to) });
+    run(view, indentLines);
+    expect(lineText(view, 8)).toBe('    * after;');
+  });
+
   it('不在块注释里的 ` *` 行(乘法续行、解引用)不算续行:对齐到 tab stop(VSCode 上一行无回车规则 → 无多出的空格)', () => {
     const view = open('/w/m.ts', 'const t = a\n   * b;\nlet q;\n   *p;');
     view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(2).to) });

@@ -24,9 +24,16 @@
   含反斜杠的选区原样显示(不加倍);非正则替换文本原样插入。正则模式下替换文本仍解析 `\n` / `\t` / `\\`(及 CodeMirror 的 `\r`)。
 - **按原文匹配,不做 Unicode 规范化**(VSCode `TextModelSearch` 按原文匹配;与 CodeMirror 默认不同,照 VSCode):`e` 不匹配 `é`、
   `n` 不匹配 `ñ`、`u` 不匹配 `ü`、`か` 不匹配 `が`、`A` 不匹配全角 `Ａ`,预组合 `é` 与 `e` + U+0301 互不匹配;`e` 匹配
-  `e` + U+0301 里的 `e`(VSCode 同)。不区分大小写时按 `toLowerCase` 比(`É` 匹配 `é`)。计数 / 高亮 / 回车 / ⌘G / 替换 / 全部替换 /
-  ⌥Enter / ⇧⌘L 与 ⌘D / 编辑区 ⇧⌘L(occurrence)一致。以前 @codemirror/search 的 SearchCursor 按 NFKD 比较,全部替换 `café e`
-  查 `e` 会得到 `cafX X`(整个 é 被替换)。实现:非正则查询带一个只认原文相同的 `test`(全部替换另跳过 `precise: false` 的匹配兜底)。
+  `e` + U+0301 里的 `e`(VSCode 同)。计数 / 高亮 / 回车 / ⌘G / 替换 / 全部替换 /
+  ⌥Enter / ⇧⌘L 与 ⌘D / 编辑区 ⇧⌘L(occurrence)、选区 / 光标处单词高亮一致。以前 @codemirror/search 的 SearchCursor 按 NFKD 比较,
+  全部替换 `café e` 查 `e` 会得到 `cafX X`(整个 é 被替换)。
+- **不区分大小写按 Unicode 大小写折叠**(VSCode `textModelSearch.ts` `parseSearchRequest`:非正则同样
+  `createRegExp(escape(查找词), { unicode: true })`,不区分大小写即 `/…/giu`、区分 `/…/gu`;正则模式本就带 `u`,不变):逐字按
+  简单大小写折叠比较 —— `ΚΟΣΜΟΣ` 查 `κοσ`、`ΟΔΟΣ` 查 `ΟΔΟΣ` / `οδος`、`ς` 查 `σ`、`ſ` 查 `s`、`µ` 查 `μ`、`ϐ` 查 `β`、`ϑ` 查 `θ`
+  都能找到;土耳其 `İ` / `ı` 与 `i` 互不匹配,`ß` 只匹配 `ß` / `ẞ`(不展开成 `ss`),同 VSCode。此前 SearchCursor 把查找词整段
+  `toLowerCase`(词尾 Σ 变 ς)、文档逐字符小写,大写希腊词连自身都找不到;`ſ` / `µ` / `ϐ` 等兼容字符也找不到。
+  实现:非正则查询是 `LiteralSearchQuery`(`literal-search.ts`;字段 / 复选框同普通查询,匹配走转义后的 `u` 正则,
+  @codemirror/search 内部的高亮 / findNext / 替换经同一实现,替换文本仍按字面量);全字匹配、在选区中查找、分片计数照旧。
 - **输入时跳到匹配**(VSCode `editor.find.findOnType` / `cursorMoveOnType` 默认开):查找词变化(输入、粘贴、↑ / ↓ 历史)时选中
   起点之后的第一个匹配(到尾绕回;恰在起点的空匹配跳过),匹配本身在视口外时滚到视口中央(VSCode
   `revealRangeInCenterIfOutsideViewport`,按匹配范围判断:自动换行的长段落里已可见的匹配不滚;回车 / ⌘G / 替换后选中下一个同样)。
@@ -96,6 +103,7 @@
 |---|---|
 | `src/panels/Editor/find-widget-model.ts` | 引擎无关的纯逻辑:`FindHistory` / 窗口共享 `editorFindHistory`、`formatFindCount`、`FIND_MATCH_LIMIT` |
 | `src/panels/Editor/codemirror-find.ts` | `codeEditorFind` / `codeMirrorFind` 扩展:默认面板上追加计数(分片 / 防抖)、aria-invalid、↑↓ 历史、用已数到的匹配跳转(`findNextMatch` / `findPreviousMatch`)、空匹配前进、替换一次一步;选项切换键位(`codeMirrorFind` 另带替换键) |
+| `src/panels/Editor/literal-search.ts` | 非正则匹配语义(VSCode `/…/giu`):`escapeRegExpCharacters`、`literalCursor`、`LiteralSearchQuery` |
 | `src/panels/Editor/find-preserve-case.ts` | `buildReplaceStringWithCasePreserved`(移植自 VSCode `src/vs/base/common/search.ts`) |
 | `src/panels/Editor/find-match-scan.ts` | `MatchScan`:按时间预算分块扫描匹配,结果同整篇 cursor |
 | `src/panels/Editor/codemirror-text-commands.ts` | 查找下一个 / 上一个命令接 `findNextMatch` / `findPreviousMatch` |
@@ -106,12 +114,16 @@
 
 - `editor-find-widget.spec.tsx`
 - `find-widget-model.spec.ts`
-- `find-match-scan.spec.ts`(分片 vs 整篇 cursor 的随机对照)
+- `find-match-scan.spec.ts`(分片 vs 整篇 cursor 的随机对照,含 `LiteralSearchQuery` × 希腊文 / ſ / 变音符号)
 - `find-replace-step.spec.tsx`(替换一次一步、空匹配逐个前进)
 - `find-seed-scope-case.spec.tsx`(⌘F 带入单词、在选区中查找、保留大小写、⌥Enter / ⇧⌘L / ⌘⌥Enter)
 - `find-preserve-case.spec.ts`(保留大小写改写规则)
 - `find-input-commit.spec.tsx`(input 事件即提交、组字中不提交、非正则字面量、输入时跳到匹配、替换后的起点、大文档待跳转作废、面板关着时 ⌘G)
-- `find-exact-match.spec.tsx`(按原文匹配:é / かが / ñ / ü / 全角 / 组合字符;计数、替换、全部替换、⌘D、⇧⌘L)
+- `find-exact-match.spec.tsx`(按原文匹配:é / かが / ñ / ü / 全角 / 组合字符;不区分大小写按折叠:Σ / ς / ſ / µ / ϐ / ϑ / İ / ı / ß;
+  计数、高亮、替换、全部替换、⌥Enter、全字、在选区中查找、⌘D、⇧⌘L)
+- `literal-search.spec.ts`(`literalCursor` / `LiteralSearchQuery` 与 VSCode `/…/giu`、`/…/gu` 逐项相同;放进查找状态后
+  getSearchQuery 仍是非正则、findNext 同语义、替换文本按字面量)
+- e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含不区分大小写的希腊文(`ΟΔΟΣ` 查 `ΟΔΟΣ` / `οδος` 计数与 ⌥Enter)
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts` 另含按原文匹配的全部替换(`café e`、`かが`)
 - e2e:`tests/e2e/editor-find-input-commit.spec.ts`(菜单粘贴 / insertText、组字、`\n` / `C:\temp` / `\t` 字面量、⌘G 重新显示面板)
 - e2e:`tests/e2e/editor-find-seed-scope-case.spec.ts`(mac 键位:⌘F 带入单词、⌥⌘L、保留大小写、⌥Enter、⌘⌥Enter、查找框 ⇧⌘L)

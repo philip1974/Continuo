@@ -39,6 +39,7 @@ import {
 import { bracketPairColorization } from './codemirror-bracket-colorization';
 import { colorDecorators } from './codemirror-color-decorators';
 import { historyCompartment, undoHistoryExtension } from './codemirror-undo-history';
+import { isCodeMirrorSelectionMatch, selectionMatchHighlight } from './codemirror-selection-match';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -119,6 +120,11 @@ function buildBasicSetup(): Extension {
     const ext = parts[i]!;
     if (isHistory(ext)) {
       out.push(historyCompartment.of(undoHistoryExtension(ext)));
+      continue;
+    }
+    // 选区高亮换成按原文匹配的同款(CodeMirror 的按 NFKD:选中 e 会高亮 é;BDD: src/__tests__/editor-occurrences-highlight/)
+    if (isCodeMirrorSelectionMatch(ext)) {
+      out.push(selectionMatchHighlight());
       continue;
     }
     if (isRectangularSelection(ext)) {

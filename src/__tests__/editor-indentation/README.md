@@ -46,7 +46,9 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
     当内容,整块缩进后星号仍对齐 —— VSCode 按上一行的 onEnterRules 判断,这里只认块注释续行(VSCode 内置语言在 `/**` / ` * `
     后都追加一个空格);其余错位行对齐到 tab stop:不在块注释里的 `const t = a⏎   * b;`、`   *p;` ⌘] → 4 空格(此前 5)。
     旧式语法模式(StreamLanguage:Kotlin / C# / Swift / Scala / Dart / Groovy …)同样认:其注释记号名是小写 `comment`、多行块注释
-    按行各出一个记号(起点在本行的 `*`),行首 `*` 落在注释记号里即续行。
+    按行各出一个记号(起点在本行的 `*`),行首 `*` 落在注释记号里、且上一行行尾仍在未闭合的注释记号里(不以 `*/` 结尾)即续行 ——
+    SAS 行首 `*` 注释语句(legacy sas 把行首 `*` 起头的整行标 `comment`)不算:`run;⏎   * a star comment;` ⌘] → 4 空格(此前 5)。
+    局限:连续几行 SAS `*` 注释语句时,后一行的上一行行尾也在注释记号里,仍按续行处理(StreamLanguage 不暴露块注释状态)。
   - 缩进只认**空格与 tab**(VSCode `strings.firstNonWhitespaceIndex`):行首的全角空格 / NBSP / U+FEFF 是内容 ——
     `　中文` ⌘] / Tab → `    　中文`,⌘[ / ⇧Tab 不动。此前按 JS `\s` 把它们当缩进删掉(改掉用户文字)。
 
