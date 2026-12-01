@@ -17,8 +17,9 @@ import { t } from '@/i18n';
 import { basename } from '@/lib/path-cross';
 import { basenameForChrome } from '@/lib/path-label';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
-import { notifySaveFailed } from '@/notifications/notify-open-failed';
-import { revertFile, saveFile, type EditorFileDeps } from './editor-file-actions';
+import { notifySaveFailed, trackSaveFailureNotice } from '@/notifications/notify-open-failed';
+import { notify } from '@/notifications/notify';
+import { EDITOR_DISK_CHANGED, revertFile, saveFile, type EditorFileDeps, type FileOpResult } from './editor-file-actions';
 import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
@@ -155,6 +156,35 @@ export async function resolveConflict(
     revealOriginalEditor(api, tabId, groupId);
   }
   return true;
+}
+
+/**
+ * 在差异 tab 里保存(⌘S / 菜单「保存」/ 命令面板 / 全部保存;VSCode 差异编辑器保存的是修改侧 = 你的版本):保存 tabId 文档。
+ * 磁盘仍是外部版本(EDITOR_DISK_CHANGED)→ 不弹覆盖确认框(它在被差异 tab 挡住的编辑器组里,看不见),改提示用差异工具栏的动作解决
+ *(VSCode textFileSaveErrorHandler:从冲突编辑器保存时再次显示 conflictEditorHelp);其它失败按 code 提示。提示按文件只留一条,
+ * 保存成功 / 还原 / tab 关闭后关掉(trackSaveFailureNotice)。
+ */
+export async function saveConflictDiffDocument(tabId: string, deps: EditorFileDeps = editorFileDeps): Promise<void> {
+  const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
+  if (!tab) return;
+  let r: FileOpResult;
+  try {
+    flushEditorWriteBacks([tabId]);
+    r = await saveFile(tabId, deps);
+  } catch (err) {
+    notifyThrownError(err);
+    return;
+  }
+  if (r.ok) return;
+  const name = basenameForChrome(tab.filePath);
+  if (r.code !== EDITOR_DISK_CHANGED) {
+    notifySaveFailed(name, r, undefined, tab.filePath);
+    return;
+  }
+  notify.error(
+    t('common.label_detail', { label: `${t('editor.save_failed')} ${name}`, detail: t('panels.editor.conflict_diff.save_help') }),
+    { code: r.code, replaceKey: trackSaveFailureNotice(tab.filePath) },
+  );
 }
 
 /** 触发命令的窗口里的活动差异 tab;不是差异 tab → null。 */

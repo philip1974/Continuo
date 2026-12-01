@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import {
+  DOCK_POPOUT,
   EDITOR_MODE_SOURCE,
   EDITOR_UNSAVED_CHANGES_SELECTOR,
   editorModeButton,
@@ -116,4 +117,100 @@ test('Markdown 冲突 → 比较(按源码文本);磁盘再次变化 → 左侧�
   await expect(async () => {
     expect(await readFile(file, 'utf8')).toContain('**mine**');
   }).toPass({ timeout: 5_000 });
+});
+
+// 第 129 轮 B 组:差异 tab 里的 ⌘S 作用于差异比较的文档(VSCode 差异编辑器保存修改侧),不保存被挡住的编辑器组的活动文件,
+// 冲突提示出现在看得见的地方(toast),不在被挡住的组里弹出过时的确认框。BDD: src/__tests__/editor-save-conflict-compare/ 契约 7
+const SAVE_HELP = /请使用上方工具栏中的操作|Use the actions in the toolbar above|위쪽 도구 모음의 작업을/;
+const diffDockTab = (window: Page) => window.locator('.dv-tab', { hasText: '↔' }).first();
+
+test('打开 b.ts 改脏后回到差异 tab 输入 → ⌘S:不写 b.ts,a.ts 不覆盖,toast 提示用工具栏解决;接受后写入差异里的输入', async ({
+  window,
+  workspaceRoot,
+}) => {
+  await waitForTestHooks(window);
+  await window.evaluate(() => {
+    globalThis.__continuoTest!.setSettingValue('autoSave.delayMs', 60_000);
+  });
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  const fileB = path.join(workspaceRoot, 'src/b.ts');
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, THEIRS);
+
+  // 打开 b.ts 改脏(编辑器组活动 tab = b.ts)
+  await window.locator('[role=treeitem]', { hasText: 'b.ts' }).first().dblclick();
+  const cmB = window.locator('.cm-content', { hasText: 'export const b' }).first();
+  await expect(cmB).toBeVisible({ timeout: 10_000 });
+  await cmB.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('// b-edit\n');
+
+  await diffDockTab(window).click();
+  await mineSide(window).click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('// diff-edit\n');
+  await window.keyboard.press('ControlOrMeta+s');
+
+  await expect(window.locator('.toast').filter({ hasText: SAVE_HELP })).toBeVisible({ timeout: 5_000 });
+  await expect(window.getByRole('alertdialog')).toHaveCount(0);
+  await expect(diffPanel(window)).toBeVisible();
+  expect(await readFile(fileB, 'utf8')).toBe('export const b = 2;\n');
+  expect(await readFile(file, 'utf8')).toBe(THEIRS);
+
+  await diffPanel(window).getByRole('button', { name: ACCEPT }).click();
+  await expect(async () => {
+    const disk = await readFile(file, 'utf8');
+    expect(disk).toContain('// mine');
+    expect(disk).toContain('// diff-edit');
+  }).toPass({ timeout: 5_000 });
+  expect(await readFile(fileB, 'utf8')).toBe('export const b = 2;\n');
+});
+
+test('差异 tab 输入 → ⌘S 有提示;之后点回编辑器 dock tab 不会冒出过时的冲突确认框', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, THEIRS);
+  await mineSide(window).click();
+  await window.keyboard.type('X');
+  await window.keyboard.press('ControlOrMeta+s');
+  await expect(window.locator('.toast').filter({ hasText: SAVE_HELP })).toBeVisible({ timeout: 5_000 });
+  await expect(window.getByRole('alertdialog')).toHaveCount(0);
+
+  await window.locator('.dv-tab').filter({ hasNotText: '↔' }).first().click();
+  await expect(window.locator('.cm-content').first()).toContainText('// mine');
+  await window.waitForTimeout(500); // 给过时确认框出现的机会(修复前切回即弹出)
+  await expect(window.getByRole('alertdialog')).toHaveCount(0);
+  expect(await readFile(file, 'utf8')).toBe(THEIRS);
+});
+
+test('popout 子窗里的差异 tab ⌘S:保存差异比较的文档(磁盘已不再冲突 → 写入你的版本)', async ({
+  window,
+  electronApp,
+  workspaceRoot,
+}) => {
+  test.setTimeout(90_000);
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, THEIRS);
+  const popoutBtn = window.getByRole('button', { name: DOCK_POPOUT }).first();
+  await expect(popoutBtn).toBeEnabled({ timeout: 10_000 });
+  await popoutBtn.click();
+  await expect.poll(() => electronApp.windows().length, { timeout: 10_000 }).toBe(2);
+  const child = electronApp.windows().find((w) => w !== window)!;
+  await child.waitForLoadState('domcontentloaded');
+  await expect(mineSide(child)).toBeVisible({ timeout: 10_000 });
+
+  // 外部把磁盘改回打开时的内容:不再冲突,⌘S 直接写入你的版本
+  await writeFile(file, 'export const a = 1;\n');
+  await child.bringToFront();
+  await mineSide(child).click();
+  await child.keyboard.press('ControlOrMeta+End');
+  await child.keyboard.type('// popout-edit\n');
+  await child.keyboard.press('ControlOrMeta+s');
+  await expect(async () => {
+    const disk = await readFile(file, 'utf8');
+    expect(disk).toContain('// mine');
+    expect(disk).toContain('// popout-edit');
+  }).toPass({ timeout: 5_000 });
+  expect(await readFile(path.join(workspaceRoot, 'src/b.ts'), 'utf8')).toBe('export const b = 2;\n');
 });

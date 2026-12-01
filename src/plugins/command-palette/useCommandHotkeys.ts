@@ -22,11 +22,14 @@ import { isImeComposing } from '@/design/ime';
 /**
  * dockview popout 子窗里也经热键分发的命令:只作用于按键所在子窗的活动面板(分发时经 runInCommandDocument 标明按键所在窗口,
  * 命令据 getCommandDocument 判断;全局 activePanel 不一定在该子窗 —— 点标题栏 / ⌘` 切到子窗不改活动组),不在主窗画东西。mac 上 ⌘W 此前由应用菜单 role:'close' 关掉聚焦的子窗,改为 closeActiveEditor 后须在子窗分发。
- * 保存与下一个 / 上一个编辑器由编辑器面板自己的按键处理覆盖(popout 内同样生效,且只作用于本编辑器 —— 放进这里时
- * 编辑器不在该子窗会切到主窗编辑器、子窗里看不到变化),不在此列。id 与 editor-commands 一致(规范守护)。
+ * 下一个 / 上一个编辑器由编辑器面板自己的按键处理覆盖(popout 内同样生效,且只作用于本编辑器),不在此列。焦点在编辑器面板里时
+ * 保存同样由面板就地处理(截住冒泡,不到这里)。id 与 editor-commands 一致(规范守护)。
  */
 export const POPOUT_HOTKEY_COMMAND_IDS: ReadonlySet<string> = new Set([
   'workbench.action.closeActiveEditor',
+  // ⌘S 焦点不在编辑器面板里(冲突比较差异 tab、终端…):作用于该子窗 —— 差异 tab 保存它比较的文档,否则该子窗可见的编辑器组
+  //(子窗没有编辑器组 / 组被挡住 → no-op,见 saveActiveEditor)。BDD: src/__tests__/editor-save-conflict-compare/
+  'workbench.action.files.save',
   // ⇧⌘T:子窗里触发时重开落在该子窗(见 reopen-closed-editor targetOf),不画到主窗
   'workbench.action.reopenClosedEditor',
   // ⌘N:新建的无标题文件落在该子窗的编辑器组(commandEditorGroupId;BDD: src/__tests__/editor-save-as/)。另存为(⇧⌘S)由编辑器

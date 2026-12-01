@@ -462,10 +462,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     if (groupActiveTabIdOf(useEditorStore.getState(), groupId) === tabId) requestEditorFocus(tabId, groupId);
   });
 
-  // 另存为本组的活动文件 tab(无 → 无操作)。
-  const activePanelSaveAs = useStableCallback(async (): Promise<void> => {
+  // 另存为本组的活动文件 tab(给 tabId → 该文档,冲突比较差异 tab 里的另存为;无 → 无操作)。
+  const activePanelSaveAs = useStableCallback(async (tabId?: string): Promise<void> => {
     const s = useEditorStore.getState();
-    const id = groupActiveTabIdOf(s, groupId);
+    const id = tabId ?? groupActiveTabIdOf(s, groupId);
     if (id !== null && findEditorFileTabById(s.tabs, id)) await saveAsTab(id);
   });
 

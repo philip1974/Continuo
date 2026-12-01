@@ -1025,6 +1025,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.editor.conflict_diff.position_line': '第 {n} 处差异，共 {total} 处，第 {line} 行',
   'panels.editor.conflict_diff.read_failed': '无法读取磁盘上的文件：{reason}',
   'panels.editor.conflict_diff.too_large': '文件过大，无法比较。仍可接受你的版本或使用磁盘上的版本。',
+  'panels.editor.conflict_diff.save_help': '文件已在磁盘上被修改。请使用上方工具栏中的操作放弃你的更改，或用你的更改覆盖文件内容。',
   'panels.editor.revert_lose_undo_title': '要还原「{name}」吗？',
   'panels.editor.revert_lose_undo_body': '磁盘上的版本只能以源码模式显示。未保存的更改将被丢弃，且无法撤销。',
   'panels.editor.revert_lose_undo_confirm': '还原',

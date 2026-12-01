@@ -58,6 +58,8 @@ describe('popout 子窗按键分发(只限作用于活动面板的命令)', () =
   it('白名单:关闭编辑器、重新打开已关闭的编辑器、⌃Tab / ⌃⇧Tab、⌃` 切换终端、后退 / 前进、切换自动换行、放大 / 缩小 / 重置缩放(都只作用于该子窗或不画在主窗;下一个 / 上一个编辑器由编辑器面板自己处理,编辑器不在该子窗时不切主窗编辑器)', () => {
     expect([...POPOUT_HOTKEY_COMMAND_IDS]).toEqual([
       CLOSE_ACTIVE_EDITOR_COMMAND.id,
+      // ⌘S 焦点不在编辑器面板(冲突比较差异 tab / 终端)时作用于该子窗(editor-save-conflict-compare);编辑器面板里由面板就地处理
+      SAVE_COMMAND.id,
       REOPEN_CLOSED_EDITOR_COMMAND.id,
       // ⌘N 新建的无标题文件落在该子窗的编辑器组(editor-save-as)
       'workbench.action.files.newUntitledFile',
@@ -119,15 +121,16 @@ describe('popout 子窗按键分发(只限作用于活动面板的命令)', () =
     tracker.dispose();
   });
 
-  it('其它命令(保存 / 新终端…)在 popout 子窗不经全局分发(效果画在主窗会抢焦点;保存由编辑器面板自己处理)', async () => {
+  it('其它命令(新终端…)在 popout 子窗不经全局分发(效果画在主窗会抢焦点);保存经子窗分发(作用于该子窗,见 saveActiveEditor)', async () => {
     const popDoc = popoutDocument();
     const tracker = trackAsPopout(popDoc);
     const { reg, save, newTerminal } = registry();
     renderHook(() => useCommandHotkeys(reg));
-    const ev = press(popDoc.body, { key: 's', ctrlKey: true });
-    press(popDoc.body, { key: 't', ctrlKey: true });
+    const saveEv = press(popDoc.body, { key: 's', ctrlKey: true });
+    const ev = press(popDoc.body, { key: 't', ctrlKey: true });
     await act(async () => { await Promise.resolve(); });
-    expect(save).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(saveEv.defaultPrevented).toBe(true);
     expect(newTerminal).not.toHaveBeenCalled();
     expect(ev.defaultPrevented).toBe(false);
     tracker.dispose();

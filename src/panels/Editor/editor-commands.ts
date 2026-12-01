@@ -25,7 +25,9 @@
 //   copyRelativeFilePath / revealFileInOS、markdown.switchTo*Mode:tab 右键 / 模式切换的同一动作,作用于活动编辑器组的活动 tab
 //   (BDD: src/__tests__/command-discoverability/)。
 // 编辑器组类命令(保存 / 还原 / 拆分 / 组内关闭 / 复制路径 / 模式切换 / 相邻编辑器)作用于触发它的窗口的编辑器组
-// (commandEditorGroupId;VSCode 同),不看全局活动编辑器组 —— 从子窗切回主窗时它可能仍在子窗。
+// (commandEditorGroupId;VSCode 同),不看全局活动编辑器组 —— 从子窗切回主窗时它可能仍在子窗。作用于活动文件 / 会弹确认框的
+// (保存 / 另存为 / 还原 / 组内关闭 / 复制路径 / 编码 / 模式切换)在该组被设置页、冲突比较页等编辑器区面板挡住时 no-op
+//(visibleCommandEditorGroupId);活动面板是冲突比较差异 tab 时保存 / 另存为 / 全部保存 / 还原作用于它比较的文档。
 // 保存与「关当前 tab」依赖 EditorPanel 内的确认框状态(覆盖确认 / 保存·不保存·取消),由面板挂载时注册实现;
 // 本模块只依赖 store / dock api,不静态引入编辑器引擎(EditorPlugin 在启动路径上 import 本模块)。
 // BDD: src/__tests__/workbench-editor-commands/
@@ -86,6 +88,7 @@ import { coApi } from '@/lib/co-api';
 import { notifyFailure } from '@/notifications/notify-thrown-error';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { revertFile } from './editor-file-actions';
+import { activeConflictDiff, resolveConflict, saveConflictDiffDocument } from './conflict-compare';
 import { isUntitledPath, newUntitledFile } from './untitled';
 import { reopenClosedEditor } from './reopen-closed-editor';
 import { KEEP_EDITOR_COMMAND_ID, keepActiveEditor } from './editor-preview';
@@ -292,8 +295,8 @@ export function saveHotkeyLabel(platform: Platform = detectPlatform()): string {
 export interface EditorPanelActions {
   /** 显式保存当前活动 tab(磁盘已被外部修改 → 弹覆盖确认;其它失败按 code 提示)。 */
   readonly save: () => Promise<void>;
-  /** 另存为当前活动 tab(无活动 tab → 无操作)。 */
-  readonly saveAs: () => Promise<void>;
+  /** 另存为当前活动 tab(给 tabId → 该文档,如冲突比较差异 tab 里的另存为;无此 tab → 无操作)。 */
+  readonly saveAs: (tabId?: string) => Promise<void>;
   /** 按 tab × 同一路径关闭当前活动 tab;无活动 tab → false。 */
   readonly closeActiveTab: () => boolean;
   /** 按 tab 右键「关闭其他 / 右侧 / 已保存 / 全部」同一路径关闭这些 tab(脏 tab 弹确认)。 */
@@ -356,7 +359,7 @@ function toggleMarkdownPreview(): void {
  * 切到编辑弹出 unsafe 确认框时它在打开时拉回焦点,不受此影响。BDD: src/__tests__/workbench-vscode-default-keys/
  */
 function switchMarkdownMode(target: (current: EditorMode) => EditorMode): void {
-  const groupId = commandEditorGroupId();
+  const groupId = visibleCommandEditorGroupId();
   const action = groupId === undefined ? undefined : markdownModeActions.get(groupId);
   const tab = activeGroupTab();
   if (!action || !tab || !isMarkdownPath(tab.filePath)) return;
@@ -364,20 +367,37 @@ function switchMarkdownMode(target: (current: EditorMode) => EditorMode): void {
   requestEditorFocus(tab.id, groupId);
 }
 
-/** 触发窗口的编辑器组面板的动作(该组面板未挂载 → 任一已挂载的组面板;该窗口没有编辑器组 → undefined)。 */
+/**
+ * 触发窗口的编辑器组面板的动作(该组面板未挂载 → 任一已挂载的组面板;该窗口没有编辑器组、或该组被设置页 / 冲突比较页等编辑器区
+ * 面板挡住 → undefined,见 visibleCommandEditorGroupId:不对用户看不见的文件动手,面板的确认框也画在被挡住的组里、看不见)。
+ */
 function activeGroupActions(): EditorPanelActions | undefined {
-  const groupId = commandEditorGroupId();
+  const groupId = visibleCommandEditorGroupId();
   if (groupId === undefined) return undefined;
   return panelActions.get(groupId) ?? panelActions.values().next().value;
 }
 
-/** 保存活动编辑器组的活动文件 tab(编辑器面板未挂载 → no-op)。 */
+/**
+ * 保存(⌘S / 菜单 / 命令面板):触发窗口的活动面板是保存冲突差异 tab → 保存它比较的文档(VSCode 差异编辑器保存修改侧;冲突提示
+ * 不弹进被挡住的编辑器组,见 saveConflictDiffDocument);否则保存可见编辑器组的活动文件 tab(编辑器面板未挂载 / 组被挡住 → no-op)。
+ * BDD: src/__tests__/editor-save-conflict-compare/
+ */
 export async function saveActiveEditor(): Promise<void> {
+  const diff = activeConflictDiff();
+  if (diff) {
+    await saveConflictDiffDocument(diff.tabId);
+    return;
+  }
   await activeGroupActions()?.save();
 }
 
-/** 另存为活动编辑器组的活动文件 tab(编辑器面板未挂载 → no-op)。 */
+/** 另存为:活动面板是差异 tab → 另存为它比较的文档(经原编辑器组面板);否则同 saveActiveEditor 的组规则。 */
 export async function saveActiveEditorAs(): Promise<void> {
+  const diff = activeConflictDiff();
+  if (diff) {
+    await (panelActions.get(diff.groupId) ?? panelActions.values().next().value)?.saveAs(diff.tabId);
+    return;
+  }
   await activeGroupActions()?.saveAs();
 }
 
@@ -385,17 +405,25 @@ export async function saveActiveEditorAs(): Promise<void> {
  * 全部保存(VSCode saveAll):所有编辑器组里的脏文件 tab 逐个保存(先把编辑器里尚未上抛的输入写回 store;图片 tab 只读不算)。
  * 每个 tab 交给它所在编辑器组的面板(覆盖确认框在那个面板里);一次全部保存最多弹一个确认框,其余确认类失败只提示。
  * 有内容的无标题文件逐个弹另存为对话框(VSCode 同);已删除的文件按 ⌘S 同一约定重建。
+ * 确认框只弹在看得见的组面板里:组面板被同 dock 组的别的面板挡住 → 确认类失败也只提示(否则框开在看不见的面板里,切回时才突然出现);
+ * 触发时活动面板是保存冲突差异 tab → 它比较的文档按差异 tab 里的保存处理(同 saveActiveEditor)。
  */
 export async function saveAllEditors(): Promise<void> {
+  const diff = activeConflictDiff();
   flushEditorWriteBacks(useEditorStore.getState().tabs.map((t) => t.id));
   const dirty = useEditorStore.getState().tabs.filter((t) => t.dirty && !isImagePreviewPath(t.filePath));
   let prompted = false;
   for (const tab of dirty) {
+    if (tab.id === diff?.tabId) {
+      await saveConflictDiffDocument(tab.id);
+      continue;
+    }
     const s = useEditorStore.getState();
     const groupId = editorGroupIdsOf(s).find((g) => groupTabsOf(s, g).some((t) => t.id === tab.id));
     const actions = (groupId !== undefined ? panelActions.get(groupId) : undefined) ?? panelActions.values().next().value;
     if (!actions) return;
-    if (await actions.saveTabForSaveAll(tab.id, !prompted)) prompted = true;
+    const hidden = groupId !== undefined && getDockApi()?.getPanel(groupId)?.api.isVisible === false;
+    if (await actions.saveTabForSaveAll(tab.id, !prompted && !hidden)) prompted = true;
   }
 }
 
@@ -408,8 +436,15 @@ export function toggleWordWrap(): void {
 /**
  * 还原触发窗口的编辑器组的活动文件 tab 为磁盘内容(无活动 tab → no-op;读盘失败按 code 提示,tab 不变)。还原可撤销;唯一
  * 不可撤销的情况(脏、且磁盘版本只能以源码模式显示)先经该组面板确认(破坏性,初始焦点在取消)。
+ * 活动面板是保存冲突差异 tab → 还原它比较的文档(VSCode 还原差异编辑器的修改侧),同差异工具栏「使用磁盘版本」:成功后关闭差异 tab、
+ * 回到原 tab。编辑器组被设置页等挡住 → no-op(activeGroupTab)。
  */
 export async function revertActiveEditor(): Promise<void> {
+  const diff = activeConflictDiff();
+  if (diff) {
+    await resolveConflict(diff.tabId, diff.groupId, 'revert');
+    return;
+  }
   const tab = activeGroupTab();
   if (!tab) return;
   const actions = activeGroupActions();
@@ -497,9 +532,12 @@ function closePanelOrActiveTab(active: IDockviewPanel): void {
   active.api.close();
 }
 
-/** 触发窗口的编辑器组(commandEditorGroupId)的活动文件 tab(无 → null)。 */
+/**
+ * 触发窗口的编辑器组的活动文件 tab(无 → null)。该组被设置页 / 冲突比较页等编辑器区面板挡住 → null(visibleCommandEditorGroupId:
+ * 复制路径 / 编码 / 缩进 / 还原 / 模式切换等不作用于看不见的文件)。
+ */
 export function activeGroupTab(): EditorTab | null {
-  const groupId = commandEditorGroupId();
+  const groupId = visibleCommandEditorGroupId();
   if (groupId === undefined) return null;
   const s = useEditorStore.getState();
   return findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, groupId));
@@ -537,12 +575,9 @@ function activeSvgShownAsText(asText: boolean): boolean {
  */
 export const FIND_ALL_FILE_REFERENCES_COMMAND_ID = 'markdown.findAllFileReferences';
 
-/** 触发窗口编辑器组的活动 tab 的文件路径(没有 → null)。 */
+/** 触发窗口编辑器组的活动 tab 的文件路径(没有 / 组被挡住 → null,见 activeGroupTab)。 */
 function activeEditorFilePath(): string | null {
-  const groupId = commandEditorGroupId();
-  if (groupId === undefined) return null;
-  const s = useEditorStore.getState();
-  return findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, groupId))?.filePath ?? null;
+  return activeGroupTab()?.filePath ?? null;
 }
 
 export function reopenSvgAs(asText: boolean, target?: { readonly tabId: string; readonly groupId: string }): void {
@@ -555,9 +590,12 @@ export function reopenSvgAs(asText: boolean, target?: { readonly tabId: string; 
   requestEditorFocus(tab.id, groupId);
 }
 
-/** 触发窗口的编辑器组内,以活动 tab 为目标做 tab 右键的关闭类动作(无活动 tab / 组面板未挂载 → no-op)。 */
+/**
+ * 触发窗口的编辑器组内,以活动 tab 为目标做 tab 右键的关闭类动作(无活动 tab / 组面板未挂载 / 组被设置页等挡住 → no-op:
+ * 不关看不见的 tab,脏 tab 的确认框也画在被挡住的组里)。
+ */
 export function closeActiveGroupEditors(kind: TabCloseKind): void {
-  const groupId = commandEditorGroupId();
+  const groupId = visibleCommandEditorGroupId();
   if (groupId === undefined) return;
   const s = useEditorStore.getState();
   const activeId = groupActiveTabIdOf(s, groupId);
@@ -630,8 +668,9 @@ export function editorGroupCloseGuard(groupId: string): boolean | Promise<boolea
 /**
  * 关闭编辑器组(VSCode workbench.action.closeEditorsAndGroup,命令面板「关闭编辑器组」):关闭组内全部编辑器(含固定的),组变空后关闭;
  * 只在本组打开的脏文档先确认(同 dock tab ×);取消 → 不动。唯一的组 → 只关闭其编辑器(组保留,同 VSCode)。
+ * 缺省组被设置页等挡住 → no-op(同 closeActiveGroupEditors)。
  */
-export async function closeEditorGroup(groupId: string | undefined = commandEditorGroupId()): Promise<void> {
+export async function closeEditorGroup(groupId: string | undefined = visibleCommandEditorGroupId()): Promise<void> {
   if (groupId === undefined) return;
   const ids = groupTabsOf(useEditorStore.getState(), groupId).map((t) => t.id);
   if (ids.length === 0) {

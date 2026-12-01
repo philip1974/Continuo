@@ -41,12 +41,25 @@
 5. 原 tab 关闭(含改名:tab id 随路径变)→ 差异 tab 自动关闭。
 6. 不持久化:写盘的 dock 布局剥离 `conflict-diff` 面板(同终端),重启不恢复(VSCode 的冲突比较内容来自一次性的冲突状态,
    这里不尝试恢复)。
+7. 差异 tab 是触发窗口的活动面板时,保存类命令作用于它比较的文档(VSCode 差异编辑器就是编辑器,保存修改侧),不作用于被它挡住的
+   编辑器组的活动文件(第 129 轮 B 组:此前 ⌘S 写了组里另一个活动文件 / 把冲突确认框弹在看不见的组里,切回时才冒出来):
+   - 保存(⌘S、菜单「保存」、命令面板;popout 子窗里同样分发 `workbench.action.files.save`)→ 保存该文档。磁盘仍是外部版本 →
+     不写盘、不弹覆盖确认框,error toast「保存失败 {name}：文件已在磁盘上被修改。请使用上方工具栏中的操作…」(三语,
+     `panels.editor.conflict_diff.save_help`;VSCode textFileSaveErrorHandler 从冲突编辑器保存时再次显示 conflictEditorHelp),
+     按文件只留一条、保存成功 / 还原 / tab 关闭后关掉;磁盘已不冲突 → 照常写入,差异 tab 保留;其它失败按 code 提示。
+   - 另存为 → 经原编辑器组面板另存该文档;全部保存 → 该文档同上处理,其余脏文件照常保存;还原 → 同「使用磁盘版本」。
+   - 编辑器组被差异 tab / 设置页等编辑器区面板挡住时,作用于活动文件的命令(保存 / 另存为 / 还原 / 组内关闭 / 关闭编辑器组 /
+     复制路径 / 在资源管理器中显示 / 编码 / 缩进 / Markdown 模式切换)不动被挡住组里的文件(no-op,同 visibleCommandEditorGroupId);
+     全部保存仍保存所有脏文件,但被挡住的组不弹确认框(确认类失败只提示)。
 
 ## 与 VSCode 的差异
 
 - VSCode 冲突提示是通知(Compare / Overwrite),Continuo 沿用模态确认框,多一个「比较」按钮;「放弃更改并重新加载」保留。
 - VSCode 两个动作只在差异编辑器标题栏;这里另进命令面板。
 - 差异 tab 是 dock 面板(与「编辑器」面板并列的 dock tab),不是编辑器组内的文件 tab。
+- 差异 tab 里保存遇磁盘冲突:VSCode 是可「不再显示」的通知(附 Learn More),这里是 error toast、无按钮。差异 tab 里的还原同
+  「使用磁盘版本」会关闭差异 tab(VSCode 还原后差异编辑器留着、两侧相同)。复制路径 / 编码等命令在差异 tab 里 no-op
+  (VSCode 作用于修改侧)。
 
 ## Modules
 
@@ -64,5 +77,6 @@
 | `conflict-diff-panel.spec.tsx` | 契约 3 |
 | `conflict-diff-persistence.spec.ts` | 契约 2(标题随语言)、6 |
 | `conflict-diff-model.spec.ts` | 纯逻辑单元(TDD) |
-| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较 |
+| `conflict-diff-save.spec.ts` | 契约 7 |
+| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7) |
 | `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢 |

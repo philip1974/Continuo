@@ -1058,6 +1058,8 @@ export const en = {
   'panels.editor.conflict_diff.position_line': 'Difference {n} of {total}, line {line}',
   'panels.editor.conflict_diff.read_failed': 'Could not read the file on disk: {reason}',
   'panels.editor.conflict_diff.too_large': 'This file is too large to compare. You can still accept your version or use the version on disk.',
+  'panels.editor.conflict_diff.save_help':
+    'The file was changed on disk. Use the actions in the toolbar above to either discard your changes or overwrite the file contents with your changes.',
   'panels.editor.revert_lose_undo_title': 'Revert {name}?',
   'panels.editor.revert_lose_undo_body': 'The version on disk can only be shown in Source mode. Your unsaved changes will be discarded and this can’t be undone.',
   'panels.editor.revert_lose_undo_confirm': 'Revert',

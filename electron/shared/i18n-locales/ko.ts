@@ -1033,6 +1033,8 @@ export const ko: Record<TranslationKey, string> = {
   'panels.editor.conflict_diff.position_line': '차이 {n}/{total}, {line}행',
   'panels.editor.conflict_diff.read_failed': '디스크의 파일을 읽을 수 없습니다: {reason}',
   'panels.editor.conflict_diff.too_large': '파일이 너무 커서 비교할 수 없습니다. 내 버전을 적용하거나 디스크의 버전을 사용할 수는 있습니다.',
+  'panels.editor.conflict_diff.save_help':
+    '디스크의 파일이 변경되었습니다. 위쪽 도구 모음의 작업을 사용하여 변경 내용을 취소하거나 내 변경 내용으로 파일 내용을 덮어쓰세요.',
   'panels.editor.revert_lose_undo_title': '{name}을(를) 되돌리시겠습니까?',
   'panels.editor.revert_lose_undo_body': '디스크의 버전은 소스 모드로만 표시할 수 있습니다. 저장하지 않은 변경 내용이 삭제되며 실행 취소할 수 없습니다.',
   'panels.editor.revert_lose_undo_confirm': '되돌리기',
