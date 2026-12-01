@@ -6,12 +6,14 @@
 // 4. 成功 → 原 tab 换到新路径(retargetTab:不留两个 tab,各组同位置,视图状态 / 撤销历史随迁;已开着的目标 tab 关闭),
 //    基线 = 写入的内容(写盘期间继续输入仍脏),导航历史里的旧条目改指新路径。原文件不动。
 //    编码沿用 tab 当前的(UTF-16 LE / BE / UTF-8 BOM 带 BOM,GBK 等按该编码;行尾就在内容里,原样写),新路径的 tab 保留这个编码;
-//    文本含该编码表示不了的字符 → FS_UNENCODABLE,不写、tab 不变(同普通保存)。
+//    文本含该编码表示不了的字符 → FS_UNENCODABLE,不写、tab 不变;选的是原路径且用的是「通过编码保存」待写的编码 → 丢弃待写编码
+//    (同普通保存)。
 // 选同一路径 = 普通保存(跳过磁盘比对)。取消 → data: null,什么都不改。失败 → 原样返回,tab 不变。
 // 同一 tab 的另存为与保存共用 saveFile 的串行链之外的单飞闸:对话框开着时再按 ⇧⌘S 不叠第二个对话框。
 // BDD: src/__tests__/editor-save-as/
 import type { IpcResult } from '@/lib/fs/types';
 import type { FsFileStat } from '../../../electron/shared/fs-channels';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
 import { joinPath, pathEquals } from '@/lib/path-cross';
 import { useEditorStore } from '@/stores/editor.store';
@@ -21,7 +23,7 @@ import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { recordSavedDiskStat } from './saved-disk-stat';
 import { retargetNavigationHistory } from './navigation-history';
 import { isUntitledPath, suggestedUntitledFileName } from './untitled';
-import { saveEncodingOf } from './editor-encoding';
+import { saveEncodingOf, withUnencodableEncoding } from './editor-encoding';
 import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
@@ -87,11 +89,18 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   } catch (err) {
     return failure(err);
   }
-  if (!w.ok) return w;
+  // 选的就是原路径(大小写不敏感平台上大小写不同也算)→ 原 tab 不换 id
+  const samePath = !isUntitledPath(tabId) && pathEquals(tabId, picked);
+  if (!w.ok) {
+    if (w.code !== ERROR_CODES.FS_UNENCODABLE) return w;
+    // 同普通保存(saveFileNow):原路径上待写编码表示不了内容 → 丢弃它,否则之后 ⌘S / 自动保存一直按它写、反复失败;
+    // 失败结果带上尝试写入的编码(提示写出它)
+    if (samePath && tab.pendingEncoding !== undefined) store.getState().dropPendingEncoding(tabId);
+    return withUnencodableEncoding(w, encoding);
+  }
   // 写盘期间 tab 被关 → 文件已写好,不再建 tab(VSCode 同:关掉的编辑器不复活)
   if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: picked };
-  // 选的就是原路径(大小写不敏感平台上大小写不同也算)→ 原 tab 不换 id
-  const target = !isUntitledPath(tabId) && pathEquals(tabId, picked) ? tabId : picked;
+  const target = samePath ? tabId : picked;
   if (target !== tabId) {
     retargetNavigationHistory(tabId, target);
     store.getState().retargetTab(tabId, target);

@@ -11,7 +11,9 @@ export type Eol = '\r\n' | '\n';
 /**
  * 混合换行(含只含 CR)的原文:VSCode 加载时统一成多数行尾、撤销回到加载版本不算脏。文档回到这份行内容(doc)、且行尾仍是当时的
  * 多数行尾(eol)→ CodeEditor emit 原文本身(value,与 originalContent 逐字节相等,不脏、不改写磁盘);否则按行尾拼接(编辑后统一)。
- * 记在编辑器状态里(而非挂载实例):随视图状态缓存跨切 tab / 重挂、移组、关闭后重开保留(VSCode model 不随编辑器切换销毁)。
+ * 记在编辑器状态里(而非挂载实例):随视图状态缓存跨切 tab / 重挂、移组保留(VSCode model 不随编辑器切换销毁)。关闭时留存的状态
+ * 不带它(只留文档 / 选区 / 折叠 / 撤销历史,见 editor-view-state-cache 的 withoutEditorExtensions):重开时 value 是混合原文且就是
+ * 文档各行才按它重新记下。外部重载(挂着的视图与后台缓存的状态)清掉它:撤销重载回到统一行尾的旧行(VSCode 重载是一步编辑)。
  * BDD: src/__tests__/editor-crlf-line-endings/
  */
 export interface MixedLineEndingSource {

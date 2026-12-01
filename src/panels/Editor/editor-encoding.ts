@@ -3,7 +3,13 @@
 import type { EditorTab } from '@/stores/editor.store';
 import { majorityEol } from '@/lib/majority-eol';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
+import type { IpcFail } from '../../../electron/shared/ipc-result';
 import { TEXT_ENCODINGS, type TextEncodingId } from '../../../electron/shared/text-encoding';
+
+/** 保存遇 FS_UNENCODABLE:失败结果带上尝试写入的编码(details.encoding),提示据此写出编码名(见 saveFailureReason)。 */
+export function withUnencodableEncoding(r: IpcFail, encoding: TextEncodingId): IpcFail {
+  return { ...r, details: { ...r.details, encoding } };
+}
 
 /** tab 的磁盘编码(缺省 utf8)。 */
 export function tabEncodingOf(tab: Pick<EditorTab, 'encoding'>): TextEncodingId {

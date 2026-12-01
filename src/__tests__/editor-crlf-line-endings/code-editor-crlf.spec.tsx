@@ -6,7 +6,7 @@
 // 撤销回原样仍 dirty、关窗弹未保存、保存把整文件改成 LF。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import { runScopeHandlers, type EditorView } from '@codemirror/view';
 
 vi.mock('@/plugins/settings/values-store', async () => ({
@@ -211,6 +211,34 @@ describe('CodeEditor · CRLF 文件保留换行风格', () => {
     useEditorStore.getState().updateContent(PATH, 'a\r\nb\r\nc\r\n');
     const { view } = remount();
     typeAtEndOfFirstLine(view, 'X');
+    undo(view);
+    expect(tab().content).toBe('a\r\nb\r\nc\r\n');
+  });
+
+  // 第一百三十四轮:外部重载是一步编辑(VSCode ModelService.updateModel),撤销重载回到的是统一行尾的旧行,不是加载时的混合原文。
+  // 挂着的视图重载时清掉了原文记录;后台 tab 缓存的状态此前留着它,切回后撤销重载写回旧的混合原文 —— 两条路径须一致。
+  it('混合换行文件:外部重载后撤销重载 → 按统一行尾回传(挂着 / 后台 tab 两条路径一致,不写回旧的混合原文)', () => {
+    const original = 'a\r\nb\nc\r\n';
+    const reloaded = 'x\r\ny\r\nz\r\n';
+    // 挂着:视图随 reloadEpoch 套用重载
+    const mounted = openAndRender(original);
+    act(() => useEditorStore.getState().reloadFromDisk(PATH, reloaded));
+    mounted.rerender(
+      <CodeEditor tabId={PATH} value={reloaded} reloadEpoch={tab().reloadEpoch} fileName="a.ts" onChange={mounted.onChange} />,
+    );
+    undo(mounted.view);
+    expect(tab().content).toBe('a\r\nb\r\nc\r\n');
+    cleanup();
+
+    // 后台:切到别的 tab 后被重载,缓存的状态就地套用;切回撤销
+    useEditorStore.setState({ tabs: [], activeTabId: null });
+    clearEditorViewStates();
+    const first = openAndRender(original);
+    first.unmount();
+    useEditorStore.getState().openTab(createTab('/repo/src/b.ts', 'b'));
+    act(() => useEditorStore.getState().reloadFromDisk(PATH, reloaded));
+    const { view } = remount();
+    expect(tab().content).toBe(reloaded);
     undo(view);
     expect(tab().content).toBe('a\r\nb\r\nc\r\n');
   });

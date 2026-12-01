@@ -7,7 +7,7 @@ import { notify, type NotifyAction } from './notify';
 import { promptOpenWithEncoding } from '@/plugins/editor-encoding/store';
 import { useEditorStore } from '@/stores/editor.store';
 import { ERROR_CODES } from '../../electron/shared/error-codes';
-import type { TextEncodingId } from '../../electron/shared/text-encoding';
+import { isTextEncodingId, TEXT_ENCODINGS, type TextEncodingId } from '../../electron/shared/text-encoding';
 
 /** `「打开失败」 <name>：<按 code 本地化的原因>`(冒号随语言),toast 附 code。调用方已自行 console 记录时传 mirror:false。 */
 export function notifyOpenFailed(
@@ -95,6 +95,11 @@ export function saveFailureReason(failure: Failure, params?: Parameters<typeof l
     failure.code === ERROR_CODES.FS_NOT_UTF8
   ) {
     return t('editor.save_disk_undecodable');
+  }
+  // 表示不了的字符:写出实际尝试写入的编码(「通过编码保存」/ 待写编码丢弃后状态栏已回到磁盘编码,通用文案读起来像磁盘编码表示不了)
+  const encoding = failure.details?.encoding;
+  if (failure.code === ERROR_CODES.FS_UNENCODABLE && isTextEncodingId(encoding)) {
+    return t('encoding_picker.unencodable', { encoding: TEXT_ENCODINGS[encoding].labelLong });
   }
   return localizeErrorByCode(failure.code, failure.message, params);
 }

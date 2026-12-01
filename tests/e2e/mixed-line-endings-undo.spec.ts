@@ -50,6 +50,28 @@ test('混合换行:改后切 tab 再切回,撤销回原样不脏、⌘S 不改�
   await expect(dirty.first()).toBeVisible();
 });
 
+// 第一百三十四轮:后台 tab 被外部重载后切回,撤销重载此前写回加载时的混合原文(挂着时同操作得统一行尾)。VSCode 重载是一步编辑
+//(ModelService.updateModel),撤销回来是统一行尾的旧行。
+test('混合换行:后台 tab 被外部重载后切回,撤销重载按统一行尾(同挂着时),不写回旧的混合原文', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await writeFile(file, 'a\r\nb\nc\r\n');
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  const editor = window.locator('.cm-content').first();
+  await expect(editor).toContainText('a');
+  await openWorkspaceFile(window, ['src', 'b.ts']);
+  await expect(editor).toContainText('export const b');
+  await writeFile(file, 'x\r\ny\r\nz\r\n');
+  // 等后台 tab 重载落地(切回时已是新内容)
+  await window.waitForTimeout(1500);
+  await editorTab(window, /^a\.ts/).click();
+  await expect(editor).toContainText('xyz');
+  await editor.focus();
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect(editor).toContainText('abc');
+  await window.keyboard.press('ControlOrMeta+s');
+  await expect.poll(() => readFile(file, 'latin1'), { timeout: 5_000 }).toBe('a\r\nb\r\nc\r\n');
+});
+
 for (const [name, original, edited] of [
   ['混合换行(CRLF 占多数)', 'a\r\nb\r\nc\nd\r\n', 'aX\r\nb\r\nc\r\nd\r\n'],
   ['只含 CR', 'a\rb\rc', 'aX\r\nb\r\nc'],

@@ -26,6 +26,7 @@ import { EditorState, StateEffect, Transaction, type ChangeSet } from '@codemirr
 import type { EditorView } from '@codemirror/view';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { EDITOR_VIEW_FOLDS_MAX } from '../../../electron/shared/explorer-persistence-schema';
+import { mixedLineEndingSource, setMixedLineEndingSource } from './codemirror-line-ending';
 import { renderedLineTop } from './codemirror-mode-anchor';
 import { lineEndingStyle } from './editor-encoding';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
@@ -322,7 +323,8 @@ export function applyChangesToCachedCodeEditorStates(
  * 磁盘重载 / 还原把文档换成 next:各组缓存着的状态(该组此刻没挂这个文档的视图,如文件在后台 tab)就地以细粒度差异套用,不重建 ——
  * recordGroupId 组的那份进撤销栈、自成一组并记下栈里有重载(切回后 ⌘Z 找回重载前的内容,更早的撤销历史保留;VSCode 后台编辑器的
  * model 同样就地 updateModel,撤销栈不丢),其余组的不进撤销栈并清空撤销历史(与挂着的视图同口径:一次重载只进一个组的撤销栈,
- * 见 editor-groups)。BDD: src/__tests__/editor-groups/
+ * 见 editor-groups)。混合换行原文记录随之清掉(同挂着的视图:撤销重载回到的是统一行尾的旧行,不是加载时的原文,VSCode 重载是
+ * 一步编辑;重挂时 value 若是混合原文再按它重新记下)。BDD: src/__tests__/editor-groups/、src/__tests__/editor-crlf-line-endings/
  */
 export function reloadCachedCodeEditorStates(tabId: string, next: string, recordGroupId: string | null): void {
   for (const [key, entry] of codeStates) {
@@ -340,6 +342,7 @@ export function reloadCachedCodeEditorStates(tabId: string, next: string, record
         ...(record ? { effects: markReloadInUndoHistory(changes) } : null),
       }).state;
     }
+    if (s.field(mixedLineEndingSource, false)) s = s.update({ effects: setMixedLineEndingSource.of(null) }).state;
     codeStates.set(key, { ...entry, state: record ? s : withoutUndoHistory(s), synced: next });
   }
 }

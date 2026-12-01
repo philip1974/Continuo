@@ -33,7 +33,7 @@ import {
   type LineEnding,
 } from '@/panels/Editor/editor-encoding';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
-import { isTextEncodingId, TEXT_ENCODINGS, type TextEncodingId } from '../../../electron/shared/text-encoding';
+import { isTextEncodingId, type TextEncodingId } from '../../../electron/shared/text-encoding';
 import { encodingPickItems } from './encoding-picks';
 import { showEncodingPicker as show, useEncodingPickerStore, type EncodingPickRequest } from './store';
 import { acceptIndentationPick } from './indentation-actions';
@@ -151,16 +151,7 @@ async function saveWithEncoding(tabId: string, encoding: TextEncodingId): Promis
     }
   }
   const name = editorTabTitle(tab.filePath);
-  if (r.code === ERROR_CODES.FS_UNENCODABLE) {
-    notify.error(
-      t('common.label_detail', {
-        label: `${t('editor.save_failed')} ${name}`,
-        detail: t('encoding_picker.unencodable', { encoding: TEXT_ENCODINGS[encoding].labelLong }),
-      }),
-      { code: r.code },
-    );
-    return;
-  }
+  // 表示不了的字符(FS_UNENCODABLE)走下面的通用保存失败提示:失败结果带着所选编码,提示写出它(见 saveFailureReason)
   if (r.code === EDITOR_DISK_CHANGED) {
     notify.error(
       t('common.label_detail', {

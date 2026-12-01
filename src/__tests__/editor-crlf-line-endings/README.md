@@ -13,7 +13,7 @@
 | `src/panels/Editor/editor-encoding.ts` | `lineEndingStyle` / `detectLineEnding`(CodeEditor 再导出;状态栏行尾项同口径):照 VSCode `PieceTreeTextBufferBuilder._getEOL`,CR 类换行(CRLF + 孤立 CR)超过全部换行一半 → CRLF,否则 LF;`mixed` = 按该行尾拼接还原不了原文 |
 | `src/panels/Editor/CodeEditor.tsx` | emit 全文用 `doc.sliceString(0, len, eol)` 按文件风格拼接;混合换行原文:文档回到加载时的各行且行尾未改 → emit 原文本身;外部重读按新内容重定风格 |
 | `src/panels/Editor/codemirror-line-ending.ts` | `mixedLineEndingSource` 状态字段:混合换行原文(行内容 / 原文 / 多数行尾)存在 EditorState 里 |
-| `src/panels/Editor/editor-view-state-cache.ts` | `stateDocIs`:缓存状态是否就是 value 的各行(混合换行按行比,单一行尾按拼接比) |
+| `src/panels/Editor/editor-view-state-cache.ts` | `stateDocIs`:缓存状态是否就是 value 的各行(混合换行按行比,单一行尾按拼接比);`reloadCachedCodeEditorStates`:后台重载清掉原文记录 |
 
 ## 关键行为
 
@@ -27,7 +27,11 @@
 - 混合换行原文记在编辑器状态里(`codemirror-line-ending` 的 `mixedLineEndingSource` 状态字段),随视图状态缓存跨切 tab / 重挂保留
   (VSCode model 不随编辑器切换销毁):改后切走再切回,撤销回原样仍是原文、不脏;撤销回原文后切走再切回,撤销 / 重做历史保留(缓存
   状态按行比对混合原文,`stateDocIs`);切走期间行尾被统一 → 切回后撤销不回到混合原文(第一百三十三轮;此前原文只记在挂载实例上,
-  重挂后撤销回原样仍脏、⌘S 改写整篇,撤销回原文后切走再切回则历史整个丢掉)。
+  重挂后撤销回原样仍脏、⌘S 改写整篇,撤销回原文后切走再切回则历史整个丢掉)。关闭时留存的状态不带原文记录(只留文档 / 选区 / 折叠 /
+  撤销历史),重开时磁盘内容是混合原文且就是文档各行才重新记下。
+- 外部重载(挂着的视图与后台 tab 缓存的状态同口径)清掉原文记录:「撤销回原样交回原文」只适用于加载以来未被外部重载的情况 ——
+  撤销重载回到的是统一行尾的旧行(VSCode `ModelService.updateModel` 重载是一步编辑)。此前后台 tab 的缓存状态留着原文记录,切回撤销
+  重载写回旧的混合原文,与挂着时(统一行尾)不一致(第一百三十四轮)。
 - 只含 CR 的文件(老 Mac 换行):VSCode 没有 CR 行尾、读入时统一成 CRLF;这里同样判为 CRLF,编辑后写成 CRLF,撤销回原样仍是原文、不脏。
 - 刻意差异:VSCode 加载即在内存里统一行尾(未编辑直接保存也写统一后的内容);这里不编辑不改写,只在编辑后统一。Markdown 编辑模式
   (Milkdown)对混合 / 只含 CR 的文件仍按原样写回未改的块(见下)。
@@ -44,4 +48,5 @@
 Milkdown(Markdown 编辑模式)同样保留:CRLF 的 `.md` 在编辑模式编辑保存后仍是 CRLF;混合 / 只含 CR 的 `.md` 不改行尾(未改的块
 原样,`milkdown-source-blocks` 的 `sourceEol`:全部换行是 CRLF 才写 CRLF),见 `editor-milkdown-roundtrip-verbatim/`。
 
-e2e:`tests/e2e/mixed-line-endings-undo.spec.ts`(混合 / 只含 CR:撤销回原样不脏、⌘S 磁盘不变;编辑后保存按多数统一)。
+e2e:`tests/e2e/mixed-line-endings-undo.spec.ts`(混合 / 只含 CR:撤销回原样不脏、⌘S 磁盘不变;编辑后保存按多数统一;后台 tab 被外部
+重载后切回撤销重载按统一行尾)。

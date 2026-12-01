@@ -167,6 +167,18 @@ describe('另存为沿用 tab 的编码(BDD: editor-text-encoding)', () => {
     expect(await saveTabAs(A, d)).toMatchObject({ ok: false, code: 'FS_UNENCODABLE' });
     expect(get(A)).toMatchObject({ encoding: 'gbk', dirty: true });
   });
+
+  // 第一百三十四轮:选同一路径 = 普通保存,待写编码表示不了内容时同 ⌘S 丢弃它(否则之后 ⌘S / 自动保存一直按它写、反复失败)
+  it('选同一路径、待写编码(pendingEncoding)表示不了内容 → 丢弃待写编码(同普通保存);另存到别的路径不丢', async () => {
+    const unencodable = async () => ({ ok: false as const, code: 'FS_UNENCODABLE', message: 'x' });
+    useEditorStore.setState({ tabs: [{ ...tab(A, '😀', '😀'), pendingEncoding: 'gbk', dirty: true }], activeTabId: A });
+    expect(await saveTabAs(A, deps(B, unencodable))).toMatchObject({ ok: false, code: 'FS_UNENCODABLE' });
+    expect(get(A)).toMatchObject({ pendingEncoding: 'gbk', dirty: true });
+
+    expect(await saveTabAs(A, deps(A, unencodable))).toMatchObject({ ok: false, code: 'FS_UNENCODABLE' });
+    expect(get(A)?.pendingEncoding).toBeUndefined();
+    expect(get(A)?.dirty).toBe(false);
+  });
 });
 
 describe('另存为后导航历史', () => {

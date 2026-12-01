@@ -18,7 +18,9 @@ import { toFsReadFileResult, type FsReadFileResult } from '../../../electron/sha
 import { encodingPickItems } from '../../plugins/editor-encoding/encoding-picks';
 import { acceptEncodingPick, changeLineEnding } from '../../plugins/editor-encoding/encoding-actions';
 import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
-import { openFileOrNotify } from '../../notifications/notify-open-failed';
+import { notifySaveFailed, openFileOrNotify, saveFailureReason } from '../../notifications/notify-open-failed';
+import { failureOf } from '../../lib/failure-of';
+import { saveTabAs } from '../../panels/Editor/save-as';
 import { notify } from '../../notifications/notify';
 import { registerEditorPanelActions, type EditorPanelActions } from '../../panels/Editor/editor-commands';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
@@ -260,7 +262,8 @@ describe('编码 / 行尾选择器', () => {
     acceptEncodingPick({ kind: 'save', tabId: '/w/a.txt' }, 'gbk');
     await vi.waitFor(() => expect(err).toHaveBeenCalled());
     expect(err.mock.calls[0]![0]).toContain('Simplified Chinese (GBK)');
-    expect(err.mock.calls[0]![1]).toEqual({ code: 'FS_UNENCODABLE' });
+    // 同其它保存失败提示:同一文件只留最新一条(replaceKey)
+    expect(err.mock.calls[0]![1]).toEqual({ code: 'FS_UNENCODABLE', replaceKey: 'editor.save-failed:/w/a.txt' });
     expect(disk.get('/w/a.txt')).toMatchObject({ text: 'hi😀', encoding: 'utf8' });
     expect(tabOf('/w/a.txt').encoding).toBeUndefined();
   });
@@ -320,6 +323,11 @@ describe('通过编码保存遇写保护 / 磁盘已被修改', () => {
       unregister();
     }
     expect(overwrite).toMatchObject({ ok: false, code: 'FS_UNENCODABLE' });
+    // 第一百三十四轮:待写编码已丢弃、状态栏回到磁盘编码 —— 保存失败提示须写出实际尝试写入的编码,否则读起来像磁盘编码表示不了
+    const err = vi.mocked(notify.error);
+    err.mockClear();
+    notifySaveFailed('a.txt', overwrite as Extract<typeof overwrite, { ok: false }>, undefined, '/w/a.txt');
+    expect(err.mock.calls[0]![0]).toContain('Simplified Chinese (GBK)');
     expect(tabOf('/w/a.txt').pendingEncoding).toBeUndefined();
     expect(tabOf('/w/a.txt')).toMatchObject({ dirty: false, content: 'hi😀' });
     expect(tabOf('/w/a.txt').encoding).toBeUndefined();
@@ -355,6 +363,29 @@ describe('通过编码保存遇写保护 / 磁盘已被修改', () => {
     fs.writeFile.mockClear();
     expect((await saveFile('/w/a.txt', deps)).ok).toBe(true);
     expect(fs.writeFile).toHaveBeenLastCalledWith('/w/a.txt', 'hi');
+  });
+
+  // 第一百三十四轮:FS_UNENCODABLE 的提示各入口统一写出实际尝试写入的编码(复用「通过编码保存」的「无法用 {encoding} 表示」文案)
+  it('FS_UNENCODABLE:⌘S / 另存为 / 自动保存的失败结果带上尝试写入的编码,提示写出它;未带编码时回退通用文案', async () => {
+    disk.set('/w/g.txt', { text: '中文', encoding: 'gbk', autoDetectable: true });
+    await openFileByPath('/w/g.txt', deps);
+    useEditorStore.getState().updateContent('/w/g.txt', '中文😀');
+    const saved = await saveFile('/w/g.txt', deps);
+    expect(saved).toMatchObject({ ok: false, code: 'FS_UNENCODABLE', details: { encoding: 'gbk' } });
+    const failure = saved as Extract<typeof saved, { ok: false }>;
+    expect(saveFailureReason(failure)).toContain('Simplified Chinese (GBK)');
+    // 自动保存:失败结果经 failureOf 转成提示用的失败描述,编码随之保留
+    expect(saveFailureReason(failureOf(failure))).toContain('Simplified Chinese (GBK)');
+
+    const asResult = await saveTabAs('/w/g.txt', {
+      showSaveDialog: async () => ({ ok: true, data: '/w/h.txt' }),
+      writeFile: fs.writeFile,
+    });
+    expect(asResult).toMatchObject({ ok: false, code: 'FS_UNENCODABLE', details: { encoding: 'gbk' } });
+
+    const generic = saveFailureReason({ code: 'FS_UNENCODABLE', message: 'x' });
+    expect(generic).not.toContain('GBK');
+    expect(generic.length).toBeGreaterThan(0);
   });
 });
 

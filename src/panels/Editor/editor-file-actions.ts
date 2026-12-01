@@ -36,7 +36,7 @@ import {
 import { isImagePreviewPath } from './editor-image';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { isEditorPreviewEnabled } from './editor-preview';
-import { readEncodingOf, readOptionsForTab, saveEncodingOf, tabEncodingOf } from './editor-encoding';
+import { readEncodingOf, readOptionsForTab, saveEncodingOf, tabEncodingOf, withUnencodableEncoding } from './editor-encoding';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import type { UnsavedEditsKind } from './milkdown-source-blocks';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
@@ -477,10 +477,10 @@ async function saveFileNow(
   if (!r.ok) {
     // 待写编码(「通过编码保存」遇磁盘已被修改时在渲染端比对阶段就记下,未经主进程的可编码检查)表示不了内容 → 丢弃它:表示不了的字符
     // 只提示、编码不变(登记差异);否则之后 ⌘S / 自动保存一直按它写、反复失败。BDD: src/__tests__/editor-text-encoding/
-    if (r.code === ERROR_CODES.FS_UNENCODABLE && opts?.encoding === undefined && tab.pendingEncoding !== undefined) {
-      store.getState().dropPendingEncoding(tabId);
-    }
-    return r;
+    if (r.code !== ERROR_CODES.FS_UNENCODABLE) return r;
+    if (opts?.encoding === undefined && tab.pendingEncoding !== undefined) store.getState().dropPendingEncoding(tabId);
+    // 带上尝试写入的编码:提示写出它(待写编码已丢弃时状态栏回到磁盘编码,见 saveFailureReason)
+    return withUnencodableEncoding(r, encoding);
   }
 
   // 性能:记录写入内容的 { mtimeMs, size, ino } + 保存代际(同写到 tab.savedGen),外部同步据此识别本次保存的
