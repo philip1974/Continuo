@@ -195,7 +195,7 @@ test('终端右键菜单开着时从 Finder 拖到终端 → 插进终端,不在
 
 // 资源管理器右键菜单(Radix 模态菜单)开着时 body pointer-events:none:修前拖到树的文件夹行,事件只落到 <html>,树收不到,
 // 落到窗口级 drop —— 文件在编辑器打开、文件夹直接换掉工作区。拖入一进窗口应关闭菜单,落到文件夹行照常复制进该文件夹。
-test('资源管理器右键菜单开着时从 Finder 拖到树的文件夹行 → 复制进该文件夹,不在编辑器打开', async ({ window, workspaceRoot }) => {
+test('资源管理器右键菜单开着时从 Finder 拖到树的文件夹行 → 复制进该文件夹,不走窗口级 drop 打开外部原文件', async ({ window, workspaceRoot }) => {
   const rowOf = (p: string) => window.locator(`[role=treeitem][title="${p}"]`);
   const srcRow = rowOf(path.join(workspaceRoot, 'src'));
   const readmeRow = rowOf(path.join(workspaceRoot, 'README.md'));
@@ -212,7 +212,9 @@ test('资源管理器右键菜单开着时从 Finder 拖到树的文件夹行 �
   await expect.poll(() => (existsSync(copied) ? readFileSync(copied, 'utf8') : ''), { timeout: 10_000 }).toBe('NOTES FILE CONTENT\n');
   await expect(menu).toBeHidden();
   await expect(readmeRow).toBeVisible(); // 工作区没换
-  expect(await window.locator('[data-editor-panel-root] [role=tab][title$="notes.txt"]').count()).toBe(0);
+  // 只导入一个文件 → 打开的是复制进 src 的那份(VSCode explorer.autoOpenDroppedFile),不是窗口级 drop 打开的外部原文件
+  await expect(window.locator(`[data-editor-panel-root] [role=tab][title="${copied}"]`)).toHaveCount(1);
+  expect(await window.locator('[data-editor-panel-root] [role=tab][title$="notes.txt"]').count()).toBe(1);
 });
 
 // 第 140 轮:拖入关闭菜单不派发合成 Esc —— 修前合成 Esc 经 portal 冒泡到树容器 onKeyDown,查找条开着时被一起关掉。

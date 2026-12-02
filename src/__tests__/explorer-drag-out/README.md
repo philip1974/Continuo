@@ -17,7 +17,7 @@
 
 ## 行为
 
-1. **拖动数据**(dragstart,`@/lib/explorer-drag`):被拖的项 = 按下的行在选中集里 → 整个选中集,否则只有它(同树内拖动)。写入
+1. **拖动数据**(dragstart,`@/lib/explorer-drag`):被拖的项 = 按下的行在选中集里 → 整个选中集,否则只有它(同树内拖动;拖动开始不改选中,见 `explorer-dropzone/`「拖动状态」)。写入
    - `application/x-continuo-paths`:`[{ path, isDirectory }]` JSON(应用内接收端优先读它);
    - `text/uri-list`:每项的 `file://` URL(CRLF 分隔;空格 / `#` 等编码,Windows 盘符 `file:///C:/…`,UNC `file://server/share`);
    - `text/plain`:绝对路径,换行分隔。

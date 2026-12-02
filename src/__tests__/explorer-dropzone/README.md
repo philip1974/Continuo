@@ -73,6 +73,17 @@
   之后落到文件夹行照常复制进该文件夹,不再落到窗口级 drop(修前:文件在编辑器打开、文件夹直接换掉工作区)。
   e2e `tests/e2e/os-file-drop.spec.ts`「资源管理器右键菜单开着时从 Finder 拖到树的文件夹行」
 
+### 拖动状态(第 163 轮;`stale-drag-state.spec.tsx`,jsdom + 真实 headless-tree;e2e `tests/e2e/explorer-drag-state.spec.ts`)
+对齐 VSCode `explorerViewer.ts` FileDragAndDrop(Finder 拖入一律按本次 DataTransfer 走外部导入)与 `listWidget.ts`(拖动开始不改选中)。
+实现:`tree-config.ts` `explorerDragStateFeature`。
+- 拖动途中源行被虚拟列表卸载(滚走)后取消 / 放到树外:headless-tree 只在 window `dragend` 清 `dnd.draggedItems`,而 dragend
+  发给已脱离文档的源行、不冒泡到 window → 修前状态残留,下一次 Finder 拖到文件夹弹「将 X 移到 Y」(关掉确认则静默移动旧文件)。
+  现在:(a) dragstart 时在源行元素上直接挂 `dragend`(脱离文档也收得到),window 捕获阶段 `dragend` 照清,window 捕获阶段 `drop`
+  (落在树外 / 编辑区等)在本轮各 drop 处理读完后清;(b) dragenter / dragover / drop 带 `Files` 而无本树拖动标记
+  (`application/x-continuo-paths`)→ 外部导入,残留的 draggedItems 作废(行 / 树容器的处理在库之前作废,window 捕获阶段兜住面板自身)。
+- 拖动开始不改选中(`draggedItemOverwritesSelection: false`):拖未选中的行 → 只拖它本身、原选中集不变;拖选中集里的行 → 拖整个选中集。
+  修前库在 dragstart `setSelectedItems([item])`,取消拖动后多选丢失。
+
 ## 不在本主题验证
 
 - React DnD 事件实际触发(留 E2E 手动)

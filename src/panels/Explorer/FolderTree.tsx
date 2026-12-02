@@ -379,6 +379,9 @@ export function selectDraggedItemPaths(
   return paths;
 }
 
+// Finder 拖入只导入了一个文件 → 常驻打开并聚焦(VSCode explorer.autoOpenDroppedFile,见 dropForeignFilesInto)。
+const openImportedFile = (path: string): void => void openDroppedFiles([path], undefined);
+
 export function buildSelectedPathSet(
   selectedItems: readonly string[] | undefined,
 ): ReadonlySet<string> {
@@ -1139,7 +1142,15 @@ export function FolderTree({ root }: { root: string }) {
         // 外部 OS 文件 drop 到具体 row → 走与容器 onDrop 同一套 performDrop
         onDropForeign: (dataTransfer, destDir) => {
           suppressNextDropScroll();
-          void dropForeignFilesInto(dataTransfer.items, destDir, coApi.fs, refreshParent, confirmOverwrite, recordDropped);
+          void dropForeignFilesInto(
+            dataTransfer.items,
+            destDir,
+            coApi.fs,
+            refreshParent,
+            confirmOverwrite,
+            recordDropped,
+            openImportedFile,
+          );
         },
         showHidden: () => showHiddenRef.current,
         sortOrder: () => sortOrderRef.current,
@@ -2464,7 +2475,15 @@ export function FolderTree({ root }: { root: string }) {
     // 拖拽态已在 handleDropCapture 复位;落点取其复位前存下的值(读后清空)
     const target = foreignDropTargetRef.current ?? resolveDropTarget(hoverTarget, root);
     foreignDropTargetRef.current = null;
-    await dropForeignFilesInto(e.dataTransfer.items, target, coApi.fs, refreshParent, confirmOverwrite, recordDropped);
+    await dropForeignFilesInto(
+      e.dataTransfer.items,
+      target,
+      coApi.fs,
+      refreshParent,
+      confirmOverwrite,
+      recordDropped,
+      openImportedFile,
+    );
   };
 
   // 查找框按键:↑ / ↓ 在命中项间移动树焦点 + 选中(DOM 焦点留在框里);Enter 打开焦点所在的命中项(文件同树里 Enter:打开并

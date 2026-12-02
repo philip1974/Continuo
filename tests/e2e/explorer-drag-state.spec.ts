@@ -1,0 +1,113 @@
+// 资源管理器树内拖动状态(BDD: src/__tests__/explorer-dropzone/ 「拖动状态」):
+//   - 拖动途中源行被虚拟列表卸载后取消 → 下一次 Finder 拖入仍是外部导入(写入目标目录、单个文件常驻打开),不弹「移动」;
+//   - 拖动开始不改选中(VSCode):拖未选中的行再取消,原多选不变。
+// 树内拖动用真实鼠标;Finder 拖入在渲染进程构造带 File 的 DataTransfer 派发(真实 Finder 拖放 Playwright 驱动不了)。
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import type { Locator, Page } from '@playwright/test';
+import { test, expect } from './fixtures/with-workspace';
+import { EDITOR_TABS } from './helpers/editor';
+import { expandTreeItem } from './helpers/explorer';
+
+const MULTI_KEY = process.platform === 'darwin' ? 'Meta' : 'Control';
+const rowOf = (window: Page, p: string) => window.locator(`[role=treeitem][title="${p}"]`);
+const exists = (p: string): Promise<boolean> =>
+  stat(p)
+    .then(() => true)
+    .catch(() => false);
+const selectedRows = (window: Page) =>
+  window
+    .locator('[role=treeitem][aria-selected="true"]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute('title')));
+
+/** 真实鼠标在 from 上按下并拖出一段(拖动开始),返回起点。 */
+async function startDrag(window: Page, from: Locator): Promise<void> {
+  const a = (await from.boundingBox())!;
+  await window.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await window.mouse.down();
+  for (let i = 1; i <= 6; i += 1) await window.mouse.move(a.x + a.width / 2 + i * 3, a.y + a.height / 2 + i * 2);
+}
+
+/** 拖到状态栏(不接受放下)松手 = 取消。 */
+async function cancelDragOverStatusBar(window: Page): Promise<void> {
+  const bar = (await window.locator('[data-workbench-part="statusbar"]').first().boundingBox())!;
+  for (let i = 1; i <= 6; i += 1) await window.mouse.move(bar.x + 40 + i * 4, bar.y + bar.height / 2);
+  await window.mouse.up();
+}
+
+async function dropForeignFileOn(window: Page, title: string, name: string, content: string): Promise<void> {
+  await window.evaluate(
+    ({ title, name, content }) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([content], name));
+      const row = document.querySelector(`[role=treeitem][title="${title}"]`)!;
+      for (const type of ['dragenter', 'dragover', 'drop']) {
+        row.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+      }
+    },
+    { title, name, content },
+  );
+}
+
+test('拖动途中源行被虚拟列表卸载后取消,下一次 Finder 拖入仍按外部导入(不弹「移动」、不动旧文件,单个文件常驻打开)', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const big = path.join(workspaceRoot, 'big');
+  const aaa = path.join(workspaceRoot, 'aaa');
+  mkdirSync(big);
+  mkdirSync(aaa);
+  for (let i = 0; i < 150; i += 1) writeFileSync(path.join(big, `f${String(i).padStart(3, '0')}.txt`), `${i}\n`);
+  const f000 = path.join(big, 'f000.txt');
+
+  await expect(rowOf(window, aaa)).toBeVisible({ timeout: 10_000 });
+  await expandTreeItem(window, 'big');
+  await expect(rowOf(window, f000)).toBeVisible({ timeout: 10_000 });
+
+  await startDrag(window, rowOf(window, f000));
+  // 拖动途中滚到底:源行被虚拟列表卸载
+  await window.evaluate(() => {
+    let el: HTMLElement | null = document.querySelector('[role=tree]');
+    while (el !== null && el.scrollHeight <= el.clientHeight) el = el.parentElement;
+    if (el !== null) el.scrollTop = el.scrollHeight;
+  });
+  await expect(rowOf(window, f000)).toHaveCount(0);
+  await cancelDragOverStatusBar(window);
+
+  // 滚回顶,从 Finder 拖一个文件到 aaa
+  await window.evaluate(() => {
+    let el: HTMLElement | null = document.querySelector('[role=tree]');
+    while (el !== null && el.scrollHeight <= el.clientHeight) el = el.parentElement;
+    if (el !== null) el.scrollTop = 0;
+  });
+  await expect(rowOf(window, aaa)).toBeVisible();
+  await dropForeignFileOn(window, aaa, 'dropped.txt', 'from finder');
+
+  await expect.poll(() => exists(path.join(aaa, 'dropped.txt')), { timeout: 10_000 }).toBe(true);
+  expect(await readFile(path.join(aaa, 'dropped.txt'), 'utf8')).toBe('from finder');
+  await expect(window.getByRole('dialog')).toHaveCount(0);
+  expect(await exists(f000)).toBe(true);
+  expect(await exists(path.join(aaa, 'f000.txt'))).toBe(false);
+  // 单个文件导入 → 常驻打开(VSCode explorer.autoOpenDroppedFile)
+  const tabs = window.locator('[data-editor-panel-root]').first().getByRole('tablist', { name: EDITOR_TABS });
+  await expect(tabs.getByRole('tab', { name: /^dropped\.txt/ })).toHaveAttribute('title', path.join(aaa, 'dropped.txt'));
+});
+
+test('拖动开始不改选中:选中 a、再多选 b,拖未选中的 README 后取消 → 选中仍是 a、b', async ({ window, workspaceRoot }) => {
+  const readme = path.join(workspaceRoot, 'README.md');
+  const a = path.join(workspaceRoot, 'src', 'a.ts');
+  const b = path.join(workspaceRoot, 'src', 'b.ts');
+  await expect(rowOf(window, readme)).toBeVisible({ timeout: 10_000 });
+  await expandTreeItem(window, 'src');
+  await expect(rowOf(window, a)).toBeVisible();
+
+  await rowOf(window, a).click();
+  await rowOf(window, b).click({ modifiers: [MULTI_KEY] });
+  await expect.poll(() => selectedRows(window)).toEqual([a, b]);
+
+  await startDrag(window, rowOf(window, readme));
+  await cancelDragOverStatusBar(window);
+  await expect(window.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() => selectedRows(window)).toEqual([a, b]);
+});

@@ -12,7 +12,7 @@ import {
 } from './path-utils';
 import { hasFiles } from '@/lib/window-drop'; // 边界(E225,E224 兄弟):共享早停 hasFiles 替代 types.includes('Files')
 import { splitPathSegments, stripRootPrefix } from '@/lib/path-cross';
-import { setExplorerDragData } from '@/lib/explorer-drag';
+import { hasExplorerDrag, setExplorerDragData } from '@/lib/explorer-drag';
 import { isImeComposing } from '@/design/ime';
 import {
   asyncDataLoaderFeature,
@@ -284,8 +284,8 @@ export const skipSymlinkExpandAllFeature: FeatureImplementation<FileEntry> = {
 
 /**
  * 拖出树(到编辑器组 / 终端 / 应用外):dragstart 时写入被拖各项的路径(见 @/lib/explorer-drag;BDD:
- * src/__tests__/explorer-drag-out/)。被拖的项与库 onDragStart 同口径:按下的行在选中集里 → 整个选中集,否则只有它
- * (draggedItemOverwritesSelection 缺省 true)。库的 createForeignDragObject 只能写一种格式,这里包一层库的 onDragStart。
+ * src/__tests__/explorer-drag-out/)。被拖的项与 explorerDragStateFeature 同口径:按下的行在选中集里 → 整个选中集,
+ * 否则只有它。库的 createForeignDragObject 只能写一种格式,这里包一层库的 onDragStart。
  */
 export const explorerDragOutFeature: FeatureImplementation<FileEntry> = {
   key: 'explorer-drag-out',
@@ -308,6 +308,113 @@ export const explorerDragOutFeature: FeatureImplementation<FileEntry> = {
             e.dataTransfer,
             items.map((it) => ({ path: it.getId(), isDirectory: it.isFolder() })),
           );
+        },
+      };
+    },
+  },
+};
+
+/** 本次拖动是外部 OS 文件(Finder 等):带 Files 且没有本树拖动标记(树内拖动只写 EXPLORER_DRAG_MIME 等,不写 Files)。 */
+export function isForeignFileDrag(dataTransfer: DataTransfer | null | undefined): boolean {
+  return dataTransfer != null && hasFiles(dataTransfer) && !hasExplorerDrag(dataTransfer);
+}
+
+interface DragStateDataRef {
+  dragStateListenersOff?: () => void;
+}
+
+/** 清掉树内拖动的残留(draggedItems 等);没有在拖的项时不动库为 Finder 拖入记的落点。 */
+function clearStaleDrag(tree: TreeInstance<FileEntry>): void {
+  if (tree.getState().dnd?.draggedItems) tree.applySubStateUpdate('dnd', null);
+}
+
+/**
+ * 树内拖动状态的生命周期(BDD:src/__tests__/explorer-dropzone/ 的「拖动状态」一节)。
+ *
+ * 库只在 window 的 dragend 清 dnd.draggedItems:拖动途中源行被虚拟列表卸载后,dragend 发给已脱离文档的节点、不冒泡到
+ * window → draggedItems 残留,下一次 Finder 拖入被库当成树内拖动(弹「将 X 移到 Y」/ 关掉确认后静默移动旧文件)。
+ * VSCode 的 Finder 拖入一律走外部导入(explorerViewer.ts FileDragAndDrop.drop:按本次 DataTransfer 判定来源)。两层:
+ *   (a) 结束即清:dragstart 时在源行元素上直接挂 dragend(脱离文档也收得到);window 捕获阶段 dragend 照清;
+ *       window 捕获阶段 drop(拖到树外 / 编辑区等)在本轮各 drop 处理读完后清。
+ *   (b) 按本次 DataTransfer 判定:dragenter / dragover / drop 带 Files 而无本树拖动标记 → 外部导入,残留 draggedItems 作废
+ *       (行与容器的处理在库之前作废;window 捕获阶段兜住面板容器自己的 drop 处理)。
+ *
+ * 拖动开始不改选中(VSCode:拖未选中项只拖该项,选中不变):draggedItemOverwritesSelection 关掉后,库对未选中的行会把
+ * 原选中集当成被拖项 → 这里改回只拖该行本身;按下的行在选中集里仍拖整个选中集。
+ */
+export const explorerDragStateFeature: FeatureImplementation<FileEntry> = {
+  key: 'explorer-drag-state',
+  deps: ['drag-and-drop'],
+  onTreeMount: (tree) => {
+    const clear = () => clearStaleDrag(tree);
+    const onDrop = (e: DragEvent) => {
+      if (isForeignFileDrag(e.dataTransfer)) clear();
+      // 树内拖动的 drop:行 / 容器 / 面板的处理在本轮同步读 draggedItems,读完再清(落在树外时没人清)。
+      else setTimeout(clear, 0);
+    };
+    const onForeignOver = (e: DragEvent) => {
+      if (isForeignFileDrag(e.dataTransfer)) clear();
+    };
+    window.addEventListener('dragend', clear, true);
+    window.addEventListener('drop', onDrop, true);
+    window.addEventListener('dragenter', onForeignOver, true);
+    window.addEventListener('dragover', onForeignOver, true);
+    tree.getDataRef<DragStateDataRef>().current.dragStateListenersOff = () => {
+      window.removeEventListener('dragend', clear, true);
+      window.removeEventListener('drop', onDrop, true);
+      window.removeEventListener('dragenter', onForeignOver, true);
+      window.removeEventListener('dragover', onForeignOver, true);
+    };
+  },
+  onTreeUnmount: (tree) => {
+    const ref = tree.getDataRef<DragStateDataRef>().current;
+    ref.dragStateListenersOff?.();
+    ref.dragStateListenersOff = undefined;
+  },
+  treeInstance: {
+    getContainerProps: ({ tree, prev }, treeLabel) => {
+      const props = prev?.(treeLabel) ?? {};
+      const onDrop = props.onDrop as ((e: DragEvent) => unknown) | undefined;
+      return {
+        ...props,
+        onDrop: (e: DragEvent) => {
+          if (isForeignFileDrag(e.dataTransfer)) clearStaleDrag(tree);
+          return onDrop?.(e);
+        },
+      };
+    },
+  },
+  itemInstance: {
+    getProps: ({ tree, prev }) => {
+      const props = prev?.() ?? {};
+      const onDragOver = props.onDragOver as ((e: DragEvent) => unknown) | undefined;
+      const onDrop = props.onDrop as ((e: DragEvent) => unknown) | undefined;
+      return {
+        ...props,
+        onDragOver: (e: DragEvent) => {
+          if (isForeignFileDrag(e.dataTransfer)) clearStaleDrag(tree);
+          return onDragOver?.(e);
+        },
+        onDrop: (e: DragEvent) => {
+          if (isForeignFileDrag(e.dataTransfer)) clearStaleDrag(tree);
+          return onDrop?.(e);
+        },
+      };
+    },
+    getDragHandleProps: ({ tree, item, prev }) => {
+      const props = prev?.() ?? {};
+      const onDragStart = props.onDragStart as ((e: DragEvent) => void) | undefined;
+      return {
+        ...props,
+        onDragStart: (e: DragEvent) => {
+          onDragStart?.(e);
+          const dragged = tree.getState().dnd?.draggedItems;
+          if (!dragged) return; // 库拒绝了这次拖动
+          if (!item.isSelected()) {
+            tree.applySubStateUpdate('dnd', (state) => ({ ...state, draggedItems: [item] }));
+          }
+          const source = e.currentTarget as EventTarget | null;
+          source?.addEventListener('dragend', () => clearStaleDrag(tree), { once: true });
         },
       };
     },
@@ -342,6 +449,8 @@ export function createTreeConfig(
     // hover 折叠的文件夹达到此阈值时自动展开,方便拖到深层子目录
     // (VSCode 同款)。headless-tree 默认 800ms,我们调到 500ms 更跟手。
     openOnDropDelay: 500,
+    // 拖动开始不改选中(VSCode);被拖的项由 explorerDragStateFeature 校正为「未选中的行只拖它本身」。
+    draggedItemOverwritesSelection: false,
     canDrop: (items, target) => {
       const destDir = resolveDest(target);
       for (const it of items) {
@@ -434,6 +543,7 @@ export function createTreeConfig(
       skipSymlinkExpandAllFeature, // 须在 expandAllFeature 之后:覆盖 item.expandAll
       dragAndDropFeature, // 内部多选 move + 外部文件 drop on row
       explorerDragOutFeature, // 须在 dragAndDropFeature 之后:包一层它的 onDragStart,写入拖出数据
+      explorerDragStateFeature, // 须在 dragAndDropFeature 之后:包住它的 drop / dragstart,清理与校正拖动状态
     ],
   };
 

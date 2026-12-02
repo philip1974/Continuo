@@ -223,6 +223,8 @@ export type ConfirmOverwrite = (names: readonly string[], canSkip: boolean) => P
  * 目标目录读不到 → 无法判断是否会覆盖,整批不写(fail-closed)。
  * onCreated:写入的全是新文件(无同名,或选了「跳过」)时回报写入路径(撤销栈记录);选「替换」不回报 ——
  * 被替换的原文件无法恢复,撤销只会删掉新文件。
+ * openFile:按同名选择过滤后只导入一项、且是文件并写入成功 → 打开它(VSCode ExternalFileImport:explorer.autoOpenDroppedFile
+ * 默认开,resourcesFiltered.length === 1 且不是文件夹 → openEditor pinned,不 preserveFocus);文件夹或多项不打开。
  */
 export async function dropForeignFilesInto(
   items: DataTransferItemList,
@@ -231,6 +233,7 @@ export async function dropForeignFilesInto(
   refreshDir: (dir: string) => void,
   confirmOverwrite: ConfirmOverwrite,
   onCreated?: (paths: string[]) => void,
+  openFile?: (path: string) => void,
 ): Promise<void> {
   try {
     const { files, skippedDirs } = partitionDropItems(items);
@@ -265,6 +268,8 @@ export async function dropForeignFilesInto(
     const r = await performDrop(toWrite, destDir, fs);
     refreshDir(destDir);
     if (!replacing && r.written.length > 0) onCreated?.([...new Set(r.written)]);
+    const imported = toWrite.length + skippedDirs.length + folderFailures.length;
+    if (imported === 1 && r.written.length === 1) openFile?.(r.written[0]!);
     if (skippedDirs.length > 0) {
       notify.error(t('errors.folder.skipped_dirs', { count: skippedDirs.length }));
     }

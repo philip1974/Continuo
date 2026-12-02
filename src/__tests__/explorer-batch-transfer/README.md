@@ -56,6 +56,10 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
    - 与已有文件夹同名 → 不提供替换(文件替换不了文件夹),该项直接归失败 `FS_EEXIST`,其余照写。
    - 目标目录读不到 → 无法判断是否覆盖,整批不写并提示(fail-closed)。
    - 对话框接线见 `explorer-confirm-drag-and-drop/`。
+7b. 自动打开(第 163 轮;VSCode `fileImportExport.ts` ExternalFileImport:`explorer.autoOpenDroppedFile` 默认开,
+   `resourcesFiltered.length === 1` 且不是文件夹 → `openEditor({ pinned: true })`,不 preserveFocus;`drop-overwrite-confirm.spec.ts`):
+   按同名选择过滤后只导入一项、是文件且写入成功(含「替换」)→ 常驻打开并聚焦编辑器;多项 / 含文件夹 / 取消 / 写入失败 → 不打开。
+   FolderTree 两个外部 drop 入口传 `openDroppedFiles([path])`。刻意差异:无 `explorer.autoOpenDroppedFile` 设置项(恒按默认开)。
 
 ### 接线守卫
 

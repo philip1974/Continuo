@@ -12,12 +12,12 @@ import {
   type OverwriteChoice,
 } from '../../panels/Explorer/batch-transfer';
 
-function itemsOf(names: string[]): DataTransferItemList {
+function itemsOf(names: string[], dirs: readonly string[] = []): DataTransferItemList {
   const arr = names.map((name) => ({
     kind: 'file',
     type: '',
     getAsFile: () => new File([new Uint8Array([1])], name),
-    webkitGetAsEntry: () => ({ isDirectory: false, name }),
+    webkitGetAsEntry: () => ({ isDirectory: dirs.includes(name), name }),
   }));
   return Object.assign(arr, { length: arr.length }) as unknown as DataTransferItemList;
 }
@@ -125,5 +125,42 @@ describe('dropForeignFilesInto · 同名确认', () => {
     expect(fs.writeBinary).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
     expect(h.notifyError).toHaveBeenCalledTimes(1);
+  });
+});
+
+// VSCode ExternalFileImport:explorer.autoOpenDroppedFile(默认开)—— 过滤后只导入一项且是文件 → 常驻打开。
+describe('dropForeignFilesInto · 只导入一个文件时打开它', () => {
+  it('单个文件写入成功 → 打开该文件', async () => {
+    const fs = makeFs([]);
+    const open = vi.fn();
+    await dropForeignFilesInto(itemsOf(['a.txt']), '/work', fs, vi.fn(), async () => 'cancel', undefined, open);
+    expect(open.mock.calls).toEqual([['/work/a.txt']]);
+  });
+
+  it('单个文件替换同名后 → 同样打开', async () => {
+    const fs = makeFs([entry('a.txt')]);
+    const open = vi.fn();
+    await dropForeignFilesInto(itemsOf(['a.txt']), '/work', fs, vi.fn(), async () => 'replace', undefined, open);
+    expect(open.mock.calls).toEqual([['/work/a.txt']]);
+  });
+
+  it('多个文件 / 文件 + 文件夹 / 只有文件夹 → 不打开', async () => {
+    const open = vi.fn();
+    await dropForeignFilesInto(itemsOf(['a.txt', 'b.txt']), '/work', makeFs([]), vi.fn(), async () => 'cancel', undefined, open);
+    await dropForeignFilesInto(itemsOf(['a.txt', 'dir'], ['dir']), '/work', makeFs([]), vi.fn(), async () => 'cancel', undefined, open);
+    await dropForeignFilesInto(itemsOf(['dir'], ['dir']), '/work', makeFs([]), vi.fn(), async () => 'cancel', undefined, open);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('同名「跳过」后只剩一个文件 → 打开它;取消 / 写入失败 → 不打开', async () => {
+    const open = vi.fn();
+    await dropForeignFilesInto(itemsOf(['a.txt', 'b.txt']), '/work', makeFs([entry('a.txt')]), vi.fn(), async () => 'skip', undefined, open);
+    expect(open.mock.calls).toEqual([['/work/b.txt']]);
+    open.mockClear();
+    await dropForeignFilesInto(itemsOf(['a.txt']), '/work', makeFs([entry('a.txt')]), vi.fn(), async () => 'cancel', undefined, open);
+    const failing = makeFs([]);
+    failing.writeBinary.mockImplementation(async () => ({ ok: false, code: 'FS_DENIED', message: 'denied' }) as never);
+    await dropForeignFilesInto(itemsOf(['a.txt']), '/work', failing, vi.fn(), async () => 'cancel', undefined, open);
+    expect(open).not.toHaveBeenCalled();
   });
 });
