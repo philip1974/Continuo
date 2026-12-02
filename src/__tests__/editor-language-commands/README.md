@@ -33,8 +33,20 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
    detected in the workspace.」。
 4. **触发建议**:⌃Space / ⌘I(mac 另有 ⌥Esc)打开补全列表(CodeMirror 补全)。⌘I 不再是「扩展到父语法节点」。⌃Space 同时仍在
    CodeMirror 补全自带的键表里(同一命令,补全扩展的键表随补全开关,不单独拆;改键 / 解绑只影响 ⌘I / ⌥Esc)。
-5. **扩展 / 收缩选区**(VSCode smartSelect):扩展到包住选区的上一层语法节点;收缩退回上一次扩展前的选区(可连续退回);期间光标
-   / 选区被别的操作改变或文档被编辑 → 扩展历史作废,收缩无效果(VSCode 同)。CodeMirror 自带的「按语法选择」(mac ⌃⇧← / ⌃⇧→,
+5. **扩展 / 收缩选区**(VSCode smartSelect):第一次扩展时按光标位置算出由小到大的候选序列,扩展 / 收缩在序列里前后移动(收缩
+   可连续退回到最初的选区);期间光标 / 选区被别的操作改变或文档被编辑 → 序列作废,收缩无效果(VSCode 同)。候选照 VSCode
+   `provideSelectionRanges` 合并:
+   - 单词(总有):子词(camelCase / snake_case / kebab-case 的一段,`editor.smartSelect.selectSubwords` 默认开)→ 单词(VSCode
+     默认 wordDefinition)→ 全是空白的行 → 整个文档。第一步总是(子)单词:字符串 `'hel|lo world'` 先选 `hello`,注释里先选单词;
+   - 括号:包住光标的每对 `()` `[]` `{}` 先选内部、再连括号(`foo(barBaz, qux)` 依次 `bar` → `barBaz` → `barBaz, qux` →
+     `(barBaz, qux)`);多行括号再加「括号所在行首个非空白起 / 行首起」;字符串 / 注释里的括号不算(光标在同一个字符串 / 注释里
+     照算)。纯文本(无语言)也能扩展(单词 → 括号 → 整个文档);
+   - 语法树(代替各语言的选区提供者):包住光标的语法节点,字符串节点另加引号内部;标点 / 关键字等记号只在光标严格在其内部时算;
+   - 候选只取逐层严格包含的;跨行时补「去首尾空白的整行 / 整行」两级(`selectLeadingAndTrailingWhitespace` 默认开);只取包含
+     整个当前选区的候选。
+   刻意差异:单词按 VSCode 默认 wordDefinition(各语言自己的 wordPattern 未移植);括号只认 `()` `[]` `{}`;层级随 CodeMirror 语法
+   树(VSCode 由 TS 等语言服务给),有语言时也加括号候选(VSCode 只在无语言提供者时加)。
+   CodeMirror 自带的「按语法选择」(mac ⌃⇧← / ⌃⇧→,
    其它 ⇧Alt+← / ⇧Alt+→)从键表去掉,这些键归扩展 / 收缩;「按语法跳」(mac ⌃← / ⌃→)保留(见 `editor-navigation-history`)。
 
 ## 模块
@@ -43,10 +55,12 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
 |---|---|
 | `src/panels/Editor/editor-text-commands.ts` | 命令表(id / 标题 / 默认键 / 附加默认键) |
 | `src/panels/Editor/codemirror-language-commands.ts` | 各命令的 CodeMirror 实现、提示 |
+| `src/panels/Editor/codemirror-smart-select.ts` | 扩展 / 收缩选区的候选序列(移植 VSCode smartSelect / wordSelections / bracketSelections) |
 | `src/panels/Editor/json-format.ts` | 只改空白的 JSON 格式化(纯函数) |
 | `src/panels/Editor/codemirror-basic-setup.ts` | 键表去掉 ⌘I / F8 / 按语法选择 |
 
 ## 规范
 
 - `json-format.spec.ts`:格式化输出、字面量 / 注释保留、缩进单位、文末换行、尾逗号保留、语法错误
-- `language-commands.spec.ts`:命令键位(含附加默认键)、格式化在编辑器上的效果与撤销、各提示、键表去掉的键、扩展 / 收缩选区
+- `language-commands.spec.ts`:命令键位(含附加默认键)、格式化在编辑器上的效果与撤销、各提示、键表去掉的键、扩展 / 收缩选区(语法节点、字符串里先单词再引号内部、注释里先单词、子词 → 括号内部 → 连括号、
+  纯文本)

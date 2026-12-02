@@ -8,19 +8,20 @@
 // - 触发建议(⌃Space / ⌘I):CodeMirror 补全的 startCompletion(⌃Space 同时仍在补全扩展自带的键表里,同一命令)。
 //   这两个 CodeMirror 命令按键从 basicSetup 键表里取(@codemirror/lint 不是本项目的直接依赖;autocomplete 后来为 Emmet 片段成了直接依赖,
 //   这里仍沿用取法)。
-// - 扩展 / 收缩选区(VSCode smartSelect,mac ⌃⇧⌘→ / ⌃⇧⌘←):扩展到父语法节点;收缩退回上一次扩展前的选区(中间有别的
-//   选区变化 / 编辑 → 历史作废,同 VSCode)。
+// - 扩展 / 收缩选区(VSCode smartSelect,mac ⌃⇧⌘→ / ⌃⇧⌘←):第一次扩展时按光标算出候选序列(子词 → 单词 → 字符串内部 /
+//   括号内部 → 连括号 / 语法父节点 …,见 codemirror-smart-select),之后扩展 / 收缩在序列里前后移动(中间有别的选区变化 /
+//   编辑 → 序列作废,同 VSCode)。
 // BDD: src/__tests__/editor-language-commands/
 
 import { basicSetup } from 'codemirror';
 import { keymap, type Command, type EditorView } from '@codemirror/view';
-import { Annotation, EditorState, StateField, type EditorSelection, type Extension } from '@codemirror/state';
+import { Annotation, EditorSelection, EditorState, StateField, type Extension, type SelectionRange } from '@codemirror/state';
 import { indentUnit, language } from '@codemirror/language';
-import { selectParentSyntax } from '@codemirror/commands';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { formatJson } from './json-format';
 import { revealDefinitionWithService } from './codemirror-go-to-definition';
+import { moveInChain, selectionChain } from './codemirror-smart-select';
 
 /** 语言名(VSCode languageId 的近似):Markdown 源码模式的 frontmatter 包装语言按 markdown;纯文本 plaintext。 */
 export function languageIdOf(view: EditorView): string {
@@ -105,39 +106,46 @@ export const nextProblem: Command = (view) => {
 
 // ---- 扩展 / 收缩选区 ----
 
-const smartSelectStep = Annotation.define<'expand' | 'shrink'>();
+/** 各选区的扩展链与当前位置(VSCode SmartSelectController._state)。 */
+interface SmartSelectState {
+  readonly chains: readonly (readonly SelectionRange[])[];
+  readonly index: readonly number[];
+}
 
-/** 扩展前的选区栈(最近一次在末尾);其它选区变化 / 文档修改 → 清空。 */
-const smartSelectHistory = StateField.define<readonly EditorSelection[]>({
-  create: () => [],
-  update(stack, tr) {
+const smartSelectStep = Annotation.define<SmartSelectState>();
+
+/** 扩展 / 收缩期间的状态;其它选区变化 / 文档修改 → 作废(VSCode 监听光标变化丢弃 _state)。 */
+const smartSelectState = StateField.define<SmartSelectState | null>({
+  create: () => null,
+  update(value, tr) {
     const step = tr.annotation(smartSelectStep);
-    if (step === 'expand') return [...stack, tr.startState.selection];
-    if (step === 'shrink') return stack.slice(0, -1);
-    return tr.docChanged || tr.selection ? [] : stack;
+    if (step) return step;
+    return tr.docChanged || tr.selection ? null : value;
   },
 });
 
-export const expandSelection: Command = (view) => {
-  let next: EditorSelection | undefined;
-  selectParentSyntax({ state: view.state, dispatch: (tr) => (next = tr.newSelection) });
-  if (!next || next.eq(view.state.selection)) return false;
+function runSmartSelect(view: EditorView, forward: boolean): boolean {
+  const { state } = view;
+  const current =
+    state.field(smartSelectState, false) ??
+    ({ chains: state.selection.ranges.map((r) => selectionChain(state, r)), index: state.selection.ranges.map(() => 0) } as const);
+  const index = current.chains.map((chain, i) => moveInChain(chain, current.index[i]!, forward));
+  const selection = EditorSelection.create(
+    current.chains.map((chain, i) => chain[index[i]!]!),
+    Math.min(state.selection.mainIndex, current.chains.length - 1),
+  );
+  if (selection.eq(state.selection)) return false;
   view.dispatch({
-    selection: next,
-    annotations: smartSelectStep.of('expand'),
+    selection,
+    annotations: smartSelectStep.of({ chains: current.chains, index }),
     scrollIntoView: true,
     userEvent: 'select',
   });
   return true;
-};
+}
 
-export const shrinkSelection: Command = (view) => {
-  const stack = view.state.field(smartSelectHistory, false);
-  const prev = stack?.[stack.length - 1];
-  if (!prev) return false;
-  view.dispatch({ selection: prev, annotations: smartSelectStep.of('shrink'), scrollIntoView: true, userEvent: 'select' });
-  return true;
-};
+export const expandSelection: Command = (view) => runSmartSelect(view, true);
+export const shrinkSelection: Command = (view) => runSmartSelect(view, false);
 
-/** CodeEditor 的扩展:收缩选区用的扩展历史。 */
-export const languageCommandsExtension: Extension = smartSelectHistory;
+/** CodeEditor 的扩展:扩展 / 收缩选区的状态。 */
+export const languageCommandsExtension: Extension = smartSelectState;

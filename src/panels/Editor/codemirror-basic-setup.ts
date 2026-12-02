@@ -9,6 +9,8 @@
 //   解绑,按键经全局分发(when: editorTextFocus)执行;键表里留着就会抢先执行、改键无效。查找 ⌘F、查找下一个 / 上一个
 //   ⌘G / ⇧⌘G / F3 / ⇧F3 同样去掉(when: editorFocus,查找面板里也经注册表;Windows / Linux 的 Ctrl+G 归转到行,
 //   查找下一个是 F3,见 editor-text-commands)。Esc 关闭查找面板留在键表。
+// - 按组移动 / 选择 / 删除(mac ⌥← / ⌥→ / ⌥⌫ / ⌥⌦,其它 Ctrl+…)→ 换成 VSCode 按词的同名键命令(codemirror-word-operations;
+//   BDD: src/__tests__/editor-word-navigation/)。
 // - 鼠标多光标修饰键对齐 VSCode(editor.multiCursorModifier 默认 alt):⌥ 单击添加光标(⌥ 拖动添加一段选区),⌘ / Ctrl 单击不再
 //   加光标(留给打开链接);列选择改为 ⇧⌥ 拖动(CodeMirror 默认 ⌥ 拖动,会把 ⌥ 单击当成单点列选择、清掉其它光标);去掉按住 ⌥
 //   显示十字光标(那是 CodeMirror 列选择的提示,VSCode 没有)。BDD: src/__tests__/editor-mouse-multicursor/
@@ -41,6 +43,7 @@ import { colorDecorators } from './codemirror-color-decorators';
 import { historyCompartment, undoHistoryExtension } from './codemirror-undo-history';
 import { undoStops } from './codemirror-undo-stops';
 import { isCodeMirrorSelectionMatch, selectionMatchHighlight } from './codemirror-selection-match';
+import { withVscodeWordCommands } from './codemirror-word-operations';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -138,7 +141,9 @@ function buildBasicSetup(): Extension {
     const bindings = bindingsOf(ext);
     out.push(
       bindings.some((b) => b.run === gotoLine)
-        ? keymap.of(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings))))
+        ? keymap.of(
+            withVscodeWordCommands(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings)))),
+          )
         : ext,
     );
   }

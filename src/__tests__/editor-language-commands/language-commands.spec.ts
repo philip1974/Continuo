@@ -244,6 +244,49 @@ describe('扩展 / 收缩选区', () => {
     expect(sel(v)).toEqual([2, 2]);
   });
 
+  /** 连续扩展 n 次,记下每次选中的文字。 */
+  async function expandSteps(v: EditorView, n: number): Promise<string[]> {
+    const out: string[] = [];
+    for (let i = 0; i < n; i++) {
+      await run('editor.action.smartSelect.expand');
+      out.push(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to));
+    }
+    return out;
+  }
+
+  it('字符串里:先单词,再引号内部,再连引号(VSCode 单词提供者总在)', async () => {
+    const doc = "const s = 'hello world';";
+    const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('lo world'));
+    expect(await expandSteps(v, 3)).toEqual(['hello', 'hello world', "'hello world'"]);
+  });
+
+  it('注释里:先单词,不直接选整行注释', async () => {
+    const doc = 'let a = 1; // hello world';
+    const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('llo'));
+    expect(await expandSteps(v, 2)).toEqual(['hello', '// hello world']);
+  });
+
+  it('括号:子词 → 单词 → 括号内部 → 连括号;收缩逐级退回', async () => {
+    const doc = 'foo(barBaz, qux);';
+    const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('rBaz'));
+    expect(await expandSteps(v, 4)).toEqual(['bar', 'barBaz', 'barBaz, qux', '(barBaz, qux)']);
+    await run('editor.action.smartSelect.shrink');
+    await run('editor.action.smartSelect.shrink');
+    expect(sel(v)).toEqual([4, 10]);
+  });
+
+  it('字符串里的括号不参与配对', async () => {
+    const doc = 'g(")", xy);';
+    const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('y'));
+    expect(await expandSteps(v, 3)).toEqual(['xy', '")", xy', '(")", xy)']);
+  });
+
+  it('纯文本(无语言)也能扩展:单词 → 括号内部 → 连括号 → 整个文档', async () => {
+    const doc = 'see (foo bar) now';
+    const v = mount('/w/a.txt', doc, [], doc.indexOf('oo'));
+    expect(await expandSteps(v, 5)).toEqual(['foo', 'foo bar', '(foo bar)', doc, doc]);
+  });
+
   it('期间选区被别的操作改变 → 收缩无效果', async () => {
     const v = mount('/w/a.js', 'f(a + b);', [javascript()], 2);
     await run('editor.action.smartSelect.expand');
