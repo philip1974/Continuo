@@ -81,6 +81,12 @@
   现在:(a) dragstart 时在源行元素上直接挂 `dragend`(脱离文档也收得到),window 捕获阶段 `dragend` 照清,window 捕获阶段 `drop`
   (落在树外 / 编辑区等)在本轮各 drop 处理读完后清;(b) dragenter / dragover / drop 带 `Files` 而无本树拖动标记
   (`application/x-continuo-paths`)→ 外部导入,残留的 draggedItems 作废(行 / 树容器的处理在库之前作废,window 捕获阶段兜住面板自身)。
+- Finder 拖动经过树、没在树上放下(拖出窗口 / 放到树外或树的空白处 / Esc 取消):库只在行 dragover 写 `dnd` 落点,离开行只清成
+  `{}`(对象仍非空)、放到空白处(根)也不清,而库的 ↑ / ↓、`tree-keyboard.ts` 的选中跟随 / PageUp / PageDown、查找模式截住方向键
+  都以 `dnd` 非空判断「拖动中」→ 修前之后方向键 / PageDown 全部失效。现在 window 捕获阶段数 dragenter / dragleave(同 VSCode
+  `DragAndDropObserver` 计数),归零或 drop / dragend 后等库的行 dragleave 收尾(150ms),仍无拖动进行中、无树内被拖项 → `dnd` 清成
+  null;拖动仍在窗口里(移到另一行)不清落点。e2e `tests/e2e/explorer-foreign-drag-keyboard.spec.ts`。
+  已知:只数主窗口 `window` 的事件(与上面各 window 监听同口径),资源管理器在弹出窗口里时不覆盖。
 - 拖动开始不改选中(`draggedItemOverwritesSelection: false`):拖未选中的行 → 只拖它本身、原选中集不变;拖选中集里的行 → 拖整个选中集。
   修前库在 dragstart `setSelectedItems([item])`,取消拖动后多选丢失。
 

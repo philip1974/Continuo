@@ -186,6 +186,91 @@ describe('FolderTree · 树内拖动结束后不留残留状态', () => {
   });
 });
 
+describe('FolderTree · Finder 拖动经过树但没在树上放下 → 键盘导航照常', () => {
+  // 库对 Finder 拖动只在行 dragover 写 dnd(落点),离开行只清落点、对象仍非空;而库的 ↑ / ↓ 与 tree-keyboard 的选中跟随 /
+  // PageUp / PageDown 都以 dnd 非空判断「拖动中」→ 修前拖出窗口 / 放到别处 / Esc 取消后方向键失效。
+  const focusedTitle = (container: HTMLElement) =>
+    container.querySelector('[role=treeitem][tabindex="0"]')?.getAttribute('title');
+  const finderOver = (el: Element, dataTransfer: object) =>
+    act(() => {
+      fireEvent.dragEnter(el, { dataTransfer });
+      fireEvent.dragOver(el, { dataTransfer });
+    });
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 250)));
+  const pressDown = async (container: HTMLElement) => {
+    const f0 = row(container, '/work/f0.ts');
+    act(() => {
+      fireEvent.click(f0);
+    });
+    act(() => {
+      fireEvent.keyDown(f0, { key: 'ArrowDown', code: 'ArrowDown' });
+    });
+    await waitFor(() => expect(focusedTitle(container)).toBe('/work/f1.ts'));
+    expect(selected(container)).toEqual(['/work/f1.ts']);
+  };
+
+  it('拖出窗口(行 dragleave 之后不再有 drop / dragend)→ ↓ 移动焦点、选中跟随', async () => {
+    const { container } = await mount();
+    const dt = finderDT();
+    finderOver(row(container, '/work/f0.ts'), dt);
+    act(() => {
+      fireEvent.dragLeave(row(container, '/work/f0.ts'), { dataTransfer: dt });
+    });
+    await settle();
+    await pressDown(container);
+  });
+
+  it('拖到树外放下 → ↓ 照常', async () => {
+    const { container } = await mount();
+    const dt = finderDT();
+    finderOver(row(container, '/work/f0.ts'), dt);
+    const outside = document.createElement('div');
+    document.body.appendChild(outside);
+    try {
+      act(() => {
+        fireEvent.dragLeave(row(container, '/work/f0.ts'), { dataTransfer: dt });
+        fireEvent.dragEnter(outside, { dataTransfer: dt });
+        fireEvent.dragOver(outside, { dataTransfer: dt });
+        fireEvent.drop(outside, { dataTransfer: dt });
+      });
+      await settle();
+      await pressDown(container);
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('移到树的空白处放下(落点为根)→ ↓ 照常', async () => {
+    const { container } = await mount();
+    const dt = finderDT();
+    finderOver(row(container, '/work/f0.ts'), dt);
+    const tree = container.querySelector('[role="tree"]')!;
+    await act(async () => {
+      fireEvent.dragLeave(row(container, '/work/f0.ts'), { dataTransfer: dt });
+      fireEvent.dragOver(tree, { dataTransfer: dt });
+      fireEvent.drop(tree, { dataTransfer: dt });
+    });
+    await settle();
+    expect(h.dropInto).toHaveBeenCalledTimes(1);
+    await pressDown(container);
+  });
+
+  it('拖动还在窗口里(移到另一行)时不清落点', async () => {
+    const { container } = await mount();
+    const dt = finderDT();
+    finderOver(row(container, '/work/f0.ts'), dt);
+    act(() => {
+      fireEvent.dragEnter(row(container, '/work/dir'), { dataTransfer: dt });
+      fireEvent.dragLeave(row(container, '/work/f0.ts'), { dataTransfer: dt });
+      fireEvent.dragOver(row(container, '/work/dir'), { dataTransfer: dt });
+    });
+    await settle();
+    await dropOn(row(container, '/work/dir'), dt);
+    expect(h.dropInto).toHaveBeenCalledTimes(1);
+    expect(h.dropInto.mock.calls[0]![1]).toBe('/work/dir');
+  });
+});
+
 describe('FolderTree · 拖动开始不改选中', () => {
   it('选中 f0、Ctrl 选 f1,拖未选中的 f2 → 选中仍是 f0 / f1,被拖的只有 f2', async () => {
     const { container } = await mount();

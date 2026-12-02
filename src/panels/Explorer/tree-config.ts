@@ -328,6 +328,9 @@ function clearStaleDrag(tree: TreeInstance<FileEntry>): void {
   if (tree.getState().dnd?.draggedItems) tree.applySubStateUpdate('dnd', null);
 }
 
+/** 库的行 dragleave 在 100ms 后才把落点清成 `{}`(对象仍非空);Finder 拖动收尾晚于它清。 */
+const FOREIGN_DRAG_SETTLE_MS = 150;
+
 /**
  * 树内拖动状态的生命周期(BDD:src/__tests__/explorer-dropzone/ 的「拖动状态」一节)。
  *
@@ -341,29 +344,61 @@ function clearStaleDrag(tree: TreeInstance<FileEntry>): void {
  *
  * 拖动开始不改选中(VSCode:拖未选中项只拖该项,选中不变):draggedItemOverwritesSelection 关掉后,库对未选中的行会把
  * 原选中集当成被拖项 → 这里改回只拖该行本身;按下的行在选中集里仍拖整个选中集。
+ *
+ * Finder 拖动经过树的收尾:库只在行 dragover 写 dnd 落点,离开行只把落点清成 `{}`、放到树的空白处(根)也不清,而库的 ↑ / ↓、
+ * tree-keyboard 的选中跟随 / PageUp / PageDown、查找模式截住方向键都以 dnd 非空判断「拖动中」→ 拖出窗口 / 放到别处 / Esc 取消
+ * 后键盘导航失效。window 捕获阶段数 dragenter / dragleave(同 VSCode DragAndDropObserver 的计数):归零(离开窗口、Esc 取消)
+ * 或 drop / dragend 后,等库的行 dragleave 收尾,仍没有拖动进行中且没有树内被拖项 → 把 dnd 清成 null。
  */
 export const explorerDragStateFeature: FeatureImplementation<FileEntry> = {
   key: 'explorer-drag-state',
   deps: ['drag-and-drop'],
   onTreeMount: (tree) => {
     const clear = () => clearStaleDrag(tree);
+    let depth = 0;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    const settleForeign = () => {
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        const dnd = tree.getState().dnd;
+        if (depth === 0 && dnd && !dnd.draggedItems) tree.applySubStateUpdate('dnd', null);
+      }, FOREIGN_DRAG_SETTLE_MS);
+    };
+    const onDragEnd = () => {
+      depth = 0;
+      clear();
+      settleForeign();
+    };
     const onDrop = (e: DragEvent) => {
+      depth = 0;
       if (isForeignFileDrag(e.dataTransfer)) clear();
       // 树内拖动的 drop:行 / 容器 / 面板的处理在本轮同步读 draggedItems,读完再清(落在树外时没人清)。
       else setTimeout(clear, 0);
+      settleForeign();
     };
     const onForeignOver = (e: DragEvent) => {
       if (isForeignFileDrag(e.dataTransfer)) clear();
     };
-    window.addEventListener('dragend', clear, true);
+    const onDragEnter = (e: DragEvent) => {
+      depth += 1;
+      onForeignOver(e);
+    };
+    const onDragLeave = () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) settleForeign();
+    };
+    window.addEventListener('dragend', onDragEnd, true);
     window.addEventListener('drop', onDrop, true);
-    window.addEventListener('dragenter', onForeignOver, true);
+    window.addEventListener('dragenter', onDragEnter, true);
     window.addEventListener('dragover', onForeignOver, true);
+    window.addEventListener('dragleave', onDragLeave, true);
     tree.getDataRef<DragStateDataRef>().current.dragStateListenersOff = () => {
-      window.removeEventListener('dragend', clear, true);
+      clearTimeout(settleTimer);
+      window.removeEventListener('dragend', onDragEnd, true);
       window.removeEventListener('drop', onDrop, true);
-      window.removeEventListener('dragenter', onForeignOver, true);
+      window.removeEventListener('dragenter', onDragEnter, true);
       window.removeEventListener('dragover', onForeignOver, true);
+      window.removeEventListener('dragleave', onDragLeave, true);
     };
   },
   onTreeUnmount: (tree) => {
