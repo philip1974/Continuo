@@ -1320,6 +1320,53 @@ describe('有序列表增删项 / 缩进后编号连续(第一百六十一轮 B 
     expect(save(o).out).toBe(want);
   });
 
+  // 第一百六十二轮 A1:编号变宽 / 变窄后内容列跟着变,原文按旧内容列缩进的续行(第二段、围栏代码块、子列表)须同步增减行首
+  // 对齐空格,否则脱离该项、读回结构不同 → 整表 remark 重写(未改项丢转义、续行缩进变样)
+  it.each([
+    [
+      '9→10:续行段落(审计复现,未改项 `b\\_c` 逐字)',
+      '1. alpha\n2. b\\_c *a* and _b_\n3. c\n4. d\n5. e\n6. f\n7. g\n8. h\n9. last\n\n   second para\n',
+      '1. alpha\n2. new\n3. b\\_c *a* and _b_\n4. c\n5. d\n6. e\n7. f\n8. g\n9. h\n10. last\n\n    second para\n',
+    ],
+    [
+      '9→10:围栏代码块',
+      '8. alpha\n9. b\\_c\n   ```js\n   x  =  1\n   ```\n',
+      '8. alpha\n9. new\n10. b\\_c\n    ```js\n    x  =  1\n    ```\n',
+    ],
+    [
+      '9→10:嵌套子列表',
+      '8. alpha\n9. b\\_c\n   * sub _s_\n     more\n',
+      '8. alpha\n9. new\n10. b\\_c\n    * sub _s_\n      more\n',
+    ],
+    ['99→100:续行段落', '98. alpha\n99. b\\_c\n\n    para\n', '98. alpha\n99. new\n100. b\\_c\n\n     para\n'],
+    [
+      '99→100:围栏代码块',
+      '98. alpha\n99. b\\_c\n    ~~~\n    code\n    ~~~\n',
+      '98. alpha\n99. new\n100. b\\_c\n     ~~~\n     code\n     ~~~\n',
+    ],
+    ['99→100:嵌套子列表', '98. alpha\n99. b\\_c\n    1) sub\n', '98. alpha\n99. new\n100. b\\_c\n     1) sub\n'],
+    ['列表整体缩进 2 格 9→10:续行段落', '  8. alpha\n  9. b\\_c\n\n     para\n', '  8. alpha\n9. new\n10. b\\_c\n\n    para\n'],
+    ['首行空的项 9→10','8. alpha\n9.\n   para\n', '8. alpha\n9. new\n10.\n    para\n'],
+    [
+      '对不齐(续行用制表符缩进)→ 不重排编号,未改的项逐字(宁可编号重复也不整表重写)',
+      '98. alpha\n99. b\\_c\n\n\tpara\n',
+      '98. alpha\n99. new\n99. b\\_c\n\n\tpara\n',
+    ],
+  ])('%s:alpha 末尾回车输入 new', async (_label, doc, want) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'alpha', true));
+    key(o.view, 'Enter');
+    typeText(o.view, 'new');
+    expect(save(o).out).toBe(want);
+  });
+
+  it('删项 10→9(编号变窄):续行段落减少对齐空格', async () => {
+    const o = await open('8. alpha\n9. beta\n10. gamma\n\n    para\n');
+    setSel(o.view, posOf(o.view, 'alpha', true), posOf(o.view, 'beta', true));
+    key(o.view, 'Backspace');
+    expect(save(o).out).toBe('8. alpha\n9. gamma\n\n   para\n');
+  });
+
   it('删掉中间项 → 后面的项顺次前移', async () => {
     const o = await open('1. alpha\n2. beta\n3. gamma\n');
     setSel(o.view, posOf(o.view, 'alpha', true), posOf(o.view, 'beta', true));

@@ -672,13 +672,40 @@ function serializeTable(
 /** 有序列表项原文开头的编号(`12.` / `3)` 的数字部分)。 */
 const ORDERED_ITEM_NUMBER = /^([ \t]*)(\d+)(?=[.)])/;
 
-/** 被改动的列表:未改的项原样(顺序编号的列表只按位置改编号),改动的项按原列表的符号 / 编号单独写。拼不出 / 没有能原样的项 → null。 */
+/**
+ * 有序项原文 `text`(原文里所在行编号前占 `column` 个字符,写出后占 `outColumn` 个)把编号换成 `n`:只换数字;编号位数或项的起始列
+ * 变了,内容列随之变,按旧内容列缩进的续行(第二段、围栏代码、子列表……)在 `column` 处同步增减行首对齐空格(第一百六十二轮 A1),
+ * 项内原文不动。没缩进到旧内容列的行(空行、懒续行、用制表符缩进的行)不动 —— 对不齐时读回不同,由调用方退回不重排编号的写法。
+ */
+function renumberItem(text: string, column: number, outColumn: number, n: number): string {
+  const m = /^([ \t]*)(\d+)[.)]( *)(.?)/.exec(text)!;
+  const delta = outColumn - column + String(n).length - m[2]!.length;
+  const head = text.replace(ORDERED_ITEM_NUMBER, `$1${n}`);
+  if (delta === 0) return head;
+  // 旧内容列:编号 + 分隔符 + 其后空格(没有内容 / 5 格及以上 → 1 格,CommonMark 列表项规则)
+  const spaces = m[3]!.length;
+  const pad = spaces === 0 || spaces >= 5 || /^[\r\n]?$/.test(m[4]!) ? 1 : spaces;
+  const width = m[1]!.length + m[2]!.length + 1 + pad;
+  const lines = head.split('\n');
+  for (let k = 1; k < lines.length; k += 1) {
+    const line = lines[k]!;
+    if (line.trim() === '' || !/^ *$/.test(line.slice(column, column + width)) || line.length < column + width) continue;
+    lines[k] = line.slice(0, column) + (delta > 0 ? ' '.repeat(delta) : '') + line.slice(column + Math.max(0, -delta));
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 被改动的列表:未改的项原样(顺序编号的列表只按位置改编号,`renumber` 为 false 时不改),改动的项按原列表的符号 / 编号单独写。
+ * 拼不出 / 没有能原样的项 → null。
+ */
 function serializeList(
   cp: SourceBlock,
   level: SourceLevel,
   node: PmNode,
   source: string,
   writeItem: (list: PmNode) => string,
+  allowRenumber: boolean,
 ): string | null {
   const items = blockChildren(node);
   const orig = matchLevel(level, items);
@@ -690,7 +717,7 @@ function serializeList(
   const origText = level.blocks.map((b) => source.slice(b.from, b.to));
   // 原文编号顺序递增(n, n+1, …):增删项 / 缩进后未改的项也按位置重排编号(只换数字,项内原文不动),否则编号重复或跳号
   const numbers = origText.map((t) => Number(ORDERED_ITEM_NUMBER.exec(t)?.[2] ?? NaN));
-  const renumber = ordered && increment && numbers.every((n, k) => n === numbers[0]! + k);
+  const renumber = allowRenumber && ordered && increment && numbers.every((n, k) => n === numbers[0]! + k);
   let out = '';
   items.forEach((item, j) => {
     if (j > 0) {
@@ -700,7 +727,11 @@ function serializeList(
     }
     const i = orig[j]!;
     if (i >= 0) {
-      out += renumber ? origText[i]!.replace(ORDERED_ITEM_NUMBER, `$1${start + j}`) : origText[i]!;
+      // 项在原文 / 写出后所在行的起始列(列表块本身从 cp.from 起;项前的缩进算在项间空白里,可能没写出)
+      const column = (at: number): number => at - source.lastIndexOf('\n', at - 1) - 1;
+      const nl = out.lastIndexOf('\n');
+      const outColumn = nl < 0 ? column(cp.from) + out.length : out.length - nl - 1;
+      out += renumber ? renumberItem(origText[i]!, column(level.blocks[i]!.from), outColumn, start + j) : origText[i]!;
       return;
     }
     const attrs = ordered ? { ...node.attrs, order: increment ? start + j : start } : node.attrs;
@@ -1445,10 +1476,11 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
       if (cp.children === undefined) cp.children = pairLevel(cp.node, cp.md, source, cp.from, cp.to);
       const level = cp.children;
       if (!level) return distinct([plain, bare()]);
-      const custom = isTable
-          ? serializeTable(source, level, node, plain, map)
-          : serializeList(cp, level, node, source, (list) => writeWithTables([list], nested));
-      return distinct([custom, plain, bare()]);
+      if (isTable) return distinct([serializeTable(source, level, node, plain, map), plain, bare()]);
+      const list = (renumber: boolean): string | null =>
+        serializeList(cp, level, node, source, (l) => writeWithTables([l], nested), renumber);
+      // 重排编号的写法读回不同(续行对不齐新内容列)→ 不重排编号的原文:宁可编号重复也不整表 remark 重写(第一百六十二轮 A1)
+      return distinct([list(true), list(false), plain, bare()]);
     });
     const exact = tried.find((out) => roundTrips(out, node));
     if (exact !== undefined) return exact;

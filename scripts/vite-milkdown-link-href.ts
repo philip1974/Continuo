@@ -45,8 +45,10 @@ import type { Plugin } from 'vite';
 // 9. Crepe 斜杠菜单(同上 B4 / B5):每次打开、每次过滤后高亮回到第一项(上游只在越界时重置,再次打开直接回车执行上次的项);
 //    「分隔线」插入后光标放在分隔线后的空段(没有则新建;上游落进下一块开头,Typora / Notion 停在分隔线后)。
 // 10. 输入规则 `---` / `*** ` / `___ `(preset-commonmark insertHrInputRule,第一百六十一轮审计 B 组 1):同 9,转换后光标放在
-//    分隔线后的空段(没有则新建,引用 / 列表项里建在容器内;段里光标后还有文字时停在那段开头)。上游替换后不安放光标:落进下一块
-//    开头或文末成节点选区,接着打字改了下一块 / 吞掉分隔线。见 src/__tests__/editor-milkdown-structure-writeback/README.md。
+//    分隔线后的空段(没有则新建,引用 / 列表项里建在容器内;段落 / 标题里光标后还有文字时停在那块开头,不另建空段)。上游替换后
+//    不安放光标:落进下一块开头或文末成节点选区,接着打字改了下一块 / 吞掉分隔线。分隔线放不进该文本块所在的容器(表格单元格:
+//    上游的替换把整张表拆开、把分隔线放到表外,事务被表格插件否决,吞掉第三个 `-`)时规则不匹配,字符照常输入(第一百六十二轮 A1)。
+//    见 src/__tests__/editor-milkdown-structure-writeback/README.md。
 // 曾回移的上游修复随 Milkdown 7.23.1 发版已删:列表转有序按绝对位置改项(Milkdown/milkdown#2524)、列表项挂载后只把选区还原到
 // 挂载时的文档上(#2522)、新开标记延续更远的在外(#2537,链接里部分文字加粗时链接不拆)。
 // 升级 Milkdown / micromark 后锚点对不上直接报错:先看上游是否已修(修了就删对应补丁),没修再按新产物调整锚点。
@@ -88,16 +90,17 @@ const HR_INPUT_RULE_REWRITES: readonly Rewrite[] = [
 	if (!match[0]) return tr;
 	const hr = hrSchema.type(ctx);
 	const hasTail = end < state.doc.resolve(end).end();
+	const depth = state.doc.resolve(start).depth - 1;
 	tr.replaceWith(start - 1, end, hr.create());
 	let after = -1;
 	tr.doc.nodesBetween(tr.mapping.map(start - 1, -1), tr.mapping.map(end, 1), (node, pos) => {
-		if (node.type === hr) after = pos + node.nodeSize;
+		if (node.type === hr && tr.doc.resolve(pos).depth === depth) after = pos + node.nodeSize;
 	});
-	if (after < 0) return tr;
+	if (after < 0) return null;
 	const $after = tr.doc.resolve(after);
 	const paragraph = paragraphSchema.type(ctx);
 	const next = $after.nodeAfter;
-	const reuse = next?.type === paragraph && (next.content.size === 0 || hasTail);
+	const reuse = next?.isTextblock === true && (hasTail || (next.type === paragraph && next.content.size === 0));
 	if (reuse || $after.parent.canReplaceWith($after.index(), $after.index(), paragraph)) {
 		if (!reuse) tr.insert(after, paragraph.create());
 		tr.setSelection(TextSelection.create(tr.doc, after + 1));

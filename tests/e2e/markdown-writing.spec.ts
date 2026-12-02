@@ -373,6 +373,18 @@ test('有序列表中间回车插项 → 保存后编号连续(第一百六十�
   }).toPass({ timeout: 5_000 });
 });
 
+test('有序列表插项编号 9→10 → 续行段落随之对齐,未改项逐字(第一百六十二轮 A1)', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'ol-wide.md', '8. alpha\n9. b\\_c\n\n   para\n');
+  await window.locator(PM).getByText('alpha').click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('new');
+  await save(window);
+  await expect(async () => {
+    expect(await readFile(file, 'utf8')).toBe('8. alpha\n9. new\n10. b\\_c\n\n    para\n');
+  }).toPass({ timeout: 5_000 });
+});
+
 test('表格最后一格 Tab → 新起一行并进入其首格', async ({ window, workspaceRoot }) => {
   const file = await openInEdit(window, workspaceRoot, 'table.md', '| a | b |\n| - | - |\n| c | d |\n');
   await window.locator(`${PM} td`).filter({ hasText: /^d$/ }).click();

@@ -87,6 +87,36 @@ describe('输入规则转分隔线后光标在其后的空段(第一百六十一
     expect(o.crepe.getMarkdown()).toMatch(new RegExp(`^First\\.\\n\\n${HR}\\n\\nQrest\\n\\nSecond\\.\\n$`));
   });
 
+  // 第一百六十二轮 A1 #2:下一块是标题等非段落文本块时也一样,光标在该块开头,不另建空段
+  it.each([
+    ['标题', 'First.\n\n# Head\n\nSecond.\n', 'Head', 'heading', `^First\\.\\n\\n${HR}\\n\\n# QHead\\n\\nSecond\\.\\n$`],
+    ['引用里的标题', '> q1\n>\n> ## Head\n', 'Head', 'heading', `^> q1\\n>\\n> ${HR}\\n>\\n> ## QHead\\n$`],
+    ['列表项里的段落', '- a\n- rest\n', 'rest', 'paragraph', `^([-*+]) a\\n\\1 ${HR}\\n {2}Qrest\\n$`],
+  ])('%s开头输入 `---` → 光标在该块开头,不另建空段', async (_label, doc, word, type, want) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, word));
+    typeText(o.view, '---');
+    const { $from } = o.view.state.selection;
+    // 光标在原块开头、紧挨分隔线(之间没有多建的空段)。列表项里分隔线前的空段是 list_item 内容规则(首个子块须是段落)补的,上游即如此
+    expect($from.parent.type.name, o.view.state.doc.toString()).toBe(type);
+    expect($from.parent.textContent).toBe(word);
+    expect($from.parentOffset).toBe(0);
+    expect(o.view.state.doc.resolve($from.before()).nodeBefore?.type.name).toBe('hr');
+    typeText(o.view, 'Q');
+    expect(o.crepe.getMarkdown()).toMatch(new RegExp(want));
+  });
+
+  // 第一百六十二轮 A1 #3:分隔线放不进当前位置(表格单元格)→ 输入规则不匹配,字符照常输入
+  it('表格单元格里输入 `---` → 三个 `-` 都照常输入,不吞字', async () => {
+    const o = await open('| a | b |\n| --- | --- |\n| x | y |\n');
+    setSel(o.view, posOf(o.view, 'x'));
+    typeText(o.view, '---');
+    const cell = o.view.state.selection.$from.parent;
+    expect(cell.textContent, o.view.state.doc.toString()).toBe('---x');
+    expect(o.view.state.selection.$from.parentOffset).toBe(3);
+    expect(o.crepe.getMarkdown()).toContain('---x');
+  });
+
   it('列表项里(项内回车新建的项)→ 分隔线与新空段都在该项里,不改下一项', async () => {
     const o = await open('- a\n- c\n');
     setSel(o.view, posOf(o.view, 'a', true));
