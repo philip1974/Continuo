@@ -51,6 +51,12 @@ entryToGitUrl / entryToManifestUrl 把 entry.repo + branch 拼成可用 URL。**
 - 响应体不是 JSON,或 id / name / version 不合规(缺字段、非 semver、超长)→ 抛稳定码 `MARKETPLACE_RESPONSE_INVALID`
   (按 `errors.MARKETPLACE_RESPONSE_INVALID` 本地化,不显示 SyntaxError 等英文原文;索引响应不是 JSON 同样)
 
+### 评分拉取(main `fetchReviewNodes`)
+
+- 同口径:fetch reject / HTTP 非 2xx → `MARKETPLACE_NETWORK`,响应体不是 JSON → `MARKETPLACE_RESPONSE_INVALID`(原错误在
+  `cause`,safeHandle 记日志);无缓存时「刷新评分失败:…」按 `errors.<CODE>` 三语本地化,不显示 `HTTP 503` / SyntaxError
+  英文原文(`49-polish-bugfixes/security-marketplace-token-main.spec.ts`)。GraphQL `errors` 仍带服务端原文(`GraphQL: …`)。
+
 ### 点赞数 / 计数判定(`isReviewCount`)
 
 - 「非负安全整数」判定在 `electron/shared/marketplace-review-limits.ts` 单一来源:main `toNode` 截断、renderer

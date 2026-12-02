@@ -166,6 +166,9 @@ let nextConsoleLineId = 1;
  */
 let lastEndedSession: { readonly sessionId: string; readonly label?: string } | null = null;
 
+/** 快照里单条输出 / 控制台单行的字符上限。 */
+const DEBUG_OUTPUT_TEXT_MAX = 64 * 1024;
+
 /** 控制台里用户求值的行(输入 / 结果 / 失败):程序输出不往它们后面拼接。 */
 const EVALUATION_CATEGORIES: ReadonlySet<string> = new Set(['input', 'result', 'error']);
 
@@ -174,11 +177,13 @@ const EVALUATION_CATEGORIES: ReadonlySet<string> = new Set(['input', 'result', '
  * Ported from microsoft/vscode src/vs/workbench/contrib/debug/common/replModel.ts(appendOutputToRepl 的不完整行拼接):上一行同类别
  * 且不以换行结尾 → 接在它后面(process.stdout.write 分段写同一行,跨事件同样)。拼好后按换行拆成一行一条(VSCode 一个元素里的多行在
  * 视图里同样分行显示),空行单独成行。
+ * 刻意差异:VSCode 拼接不设单行上限;这里一行超过 DEBUG_OUTPUT_TEXT_MAX 只保留尾部、行首加「…」(`\r` 进度条 / 打点输出永不换行时
+ * 总量仍有界,不然单行无限变长、每次输出都重排整行)。只拆新到的输出(已有的未完成行里没有换行),拼接代价与行长无关。
  */
 function appendOutputLines(lines: readonly DebugConsoleLine[], entries: readonly DebugOutputEntry[]): DebugConsoleLine[] {
   const out = lines.slice();
   for (const entry of entries) {
-    let text = entry.output;
+    const pieces = entry.output.split(/(?<=\n)/);
     let id: number | undefined;
     const last = out[out.length - 1];
     if (
@@ -189,15 +194,24 @@ function appendOutputLines(lines: readonly DebugConsoleLine[], entries: readonly
       !last.text.endsWith('\n')
     ) {
       out.pop();
-      text = last.text + text;
+      pieces[0] = last.text + pieces[0]!;
       id = last.id;
     }
-    for (const piece of text.split(/(?<=\n)/)) {
-      out.push({ id: id ?? nextConsoleLineId++, category: entry.category, text: piece });
+    for (const piece of pieces) {
+      out.push({ id: id ?? nextConsoleLineId++, category: entry.category, text: keepLineTail(piece) });
       id = undefined;
     }
   }
   return out;
+}
+
+/** 单行超过上限 → 只留尾部(行首「…」);不从代理对中间切开。 */
+function keepLineTail(text: string): string {
+  if (text.length <= DEBUG_OUTPUT_TEXT_MAX) return text;
+  let start = text.length - (DEBUG_OUTPUT_TEXT_MAX - 1);
+  const code = text.charCodeAt(start);
+  if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+  return `…${text.slice(start)}`;
 }
 
 /** 结束后才到达的输出追加到保留的控制台(同一上限,保留最近的)。 */
@@ -234,8 +248,6 @@ function appendOutputEntries(session: DebugSessionShadow, entries: readonly Debu
   const next = capConsole(session, appendOutputLines(session.console ?? [], entries));
   return { ...next, lastOutputSeq: entries[entries.length - 1]!.seq, ...(gap ? { consoleTruncated: true } : {}) };
 }
-
-const DEBUG_OUTPUT_TEXT_MAX = 64 * 1024;
 
 function asOutputEntries(value: unknown): DebugOutputEntry[] {
   if (!Array.isArray(value)) return [];

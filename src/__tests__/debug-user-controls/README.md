@@ -50,7 +50,8 @@
     新输出接在它后面,跨 output 事件同样(`process.stdout.write('AA')` 再 `'BB\n'` 显示为一行 `AABB`);拼好后按换行拆成一行一条,
     一次多行的输出照样分行、计入 1000 行上限。空行(`console.log('')`)占一行高(放 `<br>`,复制跨空行保留换行)。只在 renderer 的
     store 拼接:main 环形缓冲与 agent 的 `debug.read_output` 仍是逐个原始事件。刻意差异:不移植 VSCode 的 `collapseIdenticalLines`
-    (相同行合并计数)。
+    (相同行合并计数);拼接后单行超过 64K 字符只保留尾部、行首加 `…`(VSCode 不设单行上限;`\r` 进度条 / 打点输出永不换行时
+    单行不无限变长,界面不卡),截断后的行照样接上后续输出,拼接代价与行长无关(只拆新到的输出)。
   - 输出区不是 live region(`role="log"` 显式 `aria-live="off"`):VSCode 调试控制台的程序输出 / 求值结果都不由读屏自动播报(只在翻
     输入历史时 `aria.status`,同上)。
   - 焦点在输出区时 ⌘A(其它平台 Ctrl+A)只选中输出区内容(不选中整个页面,VSCode 同);求值输入框里照常只全选输入框文本。

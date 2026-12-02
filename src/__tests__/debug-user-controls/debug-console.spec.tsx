@@ -169,6 +169,38 @@ describe('调试控制台', () => {
     expect(useDebugStore.getState().sessions.get('s1')!.consoleTruncated).toBe(true);
   });
 
+  // 刻意差异(VSCode 不设单行上限):`\r` 进度条 / 打点输出永不换行时单行不无限变长(总量有界,界面不卡)。
+  it('拼接后单行超过上限只保留尾部(行首 …),截断后继续拼接;拼接代价与行长无关', () => {
+    const MAX = 64 * 1024; // debug.store DEBUG_OUTPUT_TEXT_MAX
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    const chunk = 'x'.repeat(499) + '\r';
+    const t0 = performance.now();
+    for (let i = 0; i < 3000; i++) {
+      emit({ type: 'output', sessionId: 's1', entries: [{ seq: i, category: 'stdout', output: chunk }] });
+    }
+    const elapsed = performance.now() - t0;
+    let lines = useDebugStore.getState().sessions.get('s1')!.console!;
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.text).toHaveLength(MAX);
+    expect(lines[0]!.text.startsWith('…x')).toBe(true);
+    expect(lines[0]!.text.endsWith(chunk)).toBe(true);
+    // 150 万字符逐段拼接:旧实现每段都重拆整行(平方级,数秒以上)
+    expect(elapsed).toBeLessThan(1500);
+    // 截断后的行照样接上后续输出、换行后另起一行
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 3000, category: 'stdout', output: 'END\nnext' }] });
+    lines = useDebugStore.getState().sessions.get('s1')!.console!;
+    expect(lines.map((l) => l.text.length)).toEqual([MAX, 4]);
+    expect(lines[0]!.text.endsWith(`${chunk}END\n`)).toBe(true);
+    expect(lines[0]!.text.startsWith('…')).toBe(true);
+    expect(lines[1]!.text).toBe('next');
+    // 不从代理对中间切开
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 3001, category: 'stdout', output: '😀'.repeat(MAX) }] });
+    const tail = useDebugStore.getState().sessions.get('s1')!.console!.at(-1)!.text;
+    expect(tail.length).toBeLessThanOrEqual(MAX);
+    expect(tail.slice(1)).toBe('😀'.repeat((tail.length - 1) / 2));
+  });
+
   it('会话结束后才到达的输出同样拼接不完整行', () => {
     startDebugStoreSync();
     emit({ type: 'started', sessionId: 's1' });

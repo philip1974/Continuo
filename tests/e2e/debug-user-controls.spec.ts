@@ -617,6 +617,55 @@ test('调试控制台拼接不完整行(分段写的同一行显示为一行)、
   await mcp.call('debug.disconnect', { session_id });
 });
 
+// 第 160 轮审计:`\r` 进度条永不换行 → 拼接后单行无限变长(25 秒 142 万字符,帧数跌到十分之一)。单行超过 64K 只保留尾部。
+const PROGRESS_PROGRAM = [
+  'const pad = "x".repeat(1000);',
+  'let n = 0;',
+  'const tick = () => {',
+  '  const stop = 1;',
+  '  const timer = setInterval(() => process.stdout.write(`${pad} ${n++}\\r`), 2);',
+  '  setTimeout(() => { clearInterval(timer); process.stdout.write("done\\n"); }, 6000);',
+  '};',
+  'tick();',
+  'setTimeout(() => {}, 60000);',
+  '',
+].join('\n');
+
+test('调试控制台:`\\r` 进度条输出数秒后单行长度有界(行首 …),界面不卡', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRESS_PROGRAM);
+  await clickGutterAt(win, 3, '  const stop = 1;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  const log = win.getByRole('log');
+  await mcp.call('debug.continue', { session_id });
+  await expect(log.locator('[data-category="stdout"]').first()).toContainText('xxx', { timeout: 15_000 });
+  // 输出持续期间 4 秒内的帧数(正常约 240;修复前单行到百万字符级,每批输出重排整行)
+  const frames = await win.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let count = 0;
+        const end = performance.now() + 4000;
+        const step = (now: number) => {
+          count += 1;
+          if (now < end) requestAnimationFrame(step);
+          else resolve(count);
+        };
+        requestAnimationFrame(step);
+      }),
+  );
+  expect(frames).toBeGreaterThan(120);
+  await expect(log).toContainText('done', { timeout: 15_000 });
+  const texts = await log.locator('[data-category="stdout"]').allTextContents();
+  expect(texts).toHaveLength(1);
+  expect(texts[0]!.length).toBeLessThanOrEqual(64 * 1024);
+  expect(texts[0]!.startsWith('…x')).toBe(true);
+  expect(texts[0]!.endsWith('done')).toBe(true);
+  await mcp.call('debug.disconnect', { session_id });
+});
+
 // BDD popout-picker 第 5 条 / 本目录 README 第 3 条:用户自己的调试操作引起的停下照 VSCode 切窗口 —— 编辑器在另一窗口时激活该窗口
 //(debugSession handleStop → focusStackFrame → activateGroup);本应用没有窗口获焦时强制激活主窗(debug.focusWindowOnBreak 默认 true,
 // FocusMode.Force)。agent 驱动的停下不激活任何窗口。

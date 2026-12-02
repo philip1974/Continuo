@@ -122,7 +122,25 @@ describe('安全 S4 — marketplace token 在 main(不内联 renderer)', () => {
   it('HTTP 非 2xx / GraphQL errors → 抛(safeHandle 包成 IpcFail,renderer 退守 cache)', async () => {
     vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 503 }));
-    await expect(fetchReviewNodes()).rejects.toThrow(/HTTP 503/);
+    // 稳定码(「刷新评分失败」按 errors.<CODE> 本地化),状态码留在 cause
+    const err = await fetchReviewNodes().then(() => null, (e: unknown) => e as Error);
+    expect(err?.message).toBe('MARKETPLACE_NETWORK');
+    expect(String(err?.cause)).toMatch(/HTTP 503/);
+  });
+
+  // 55762fc5 兄弟入口:评分接口失败不把 fetch / JSON.parse 的英文原文透给界面(同 src/marketplace/fetcher.ts)。
+  it('网络失败 → MARKETPLACE_NETWORK;响应不是 JSON → MARKETPLACE_RESPONSE_INVALID(原错误在 cause)', async () => {
+    vi.stubEnv('CONTINUO_MARKETPLACE_GITHUB_TOKEN', 'ghp_secret');
+    const offline = new TypeError('fetch failed');
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(offline);
+    const netErr = await fetchReviewNodes().then(() => null, (e: unknown) => e as Error);
+    expect(netErr?.message).toBe('MARKETPLACE_NETWORK');
+    expect(netErr?.cause).toBe(offline);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('<html>portal</html>', { status: 200 }));
+    const jsonErr = await fetchReviewNodes().then(() => null, (e: unknown) => e as Error);
+    expect(jsonErr?.message).toBe('MARKETPLACE_RESPONSE_INVALID');
+    expect(jsonErr?.cause).toBeInstanceOf(SyntaxError);
   });
 
   it('renderer 源码 guard:reviews-fetcher 不再含 VITE_GITHUB_TOKEN / 直连 api.github.com', () => {

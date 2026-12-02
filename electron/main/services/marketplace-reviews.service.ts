@@ -129,19 +129,26 @@ export async function fetchReviewNodes(): Promise<FetchReviewsResult> {
   let after: string | null = null;
   let pages = 0;
   while (pages++ < MAX_PAGES) {
-    const r = await fetch(GRAPHQL_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-      },
-      body: JSON.stringify({
-        query: QUERY,
-        variables: { owner: OWNER, name: NAME, first: PAGE_SIZE, after },
-      }),
-    });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    // 网络 / HTTP 非 2xx / 非 JSON 抛稳定码(同 src/marketplace/fetcher.ts),「刷新评分失败」按 errors.<CODE> 本地化,
+    // 不把 fetch / SyntaxError 英文原文透给用户;原错误放 cause(safeHandle 记日志)。
+    let r: Response;
+    try {
+      r = await fetch(GRAPHQL_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+        },
+        body: JSON.stringify({
+          query: QUERY,
+          variables: { owner: OWNER, name: NAME, first: PAGE_SIZE, after },
+        }),
+      });
+    } catch (err) {
+      throw new Error('MARKETPLACE_NETWORK', { cause: err });
+    }
+    if (!r.ok) throw new Error('MARKETPLACE_NETWORK', { cause: new Error(`HTTP ${r.status}`) });
     // 边界(E57+E65+E124):响应体上限。Content-Length 仅 best-effort 预检(可缺省/伪造/chunked
     // 时为 0 放行),不能作权威闸。E124:改用流式按**真实字节**累计硬截断(旧 `await r.text()` 在
     // 检查前就把整个 body 读入内存,且 text.length 是 char 数非字节 → 多字节 UTF-8 绕过上限),
@@ -154,7 +161,12 @@ export async function fetchReviewNodes(): Promise<FetchReviewsResult> {
     // 边界(E166,E165 兄弟/顶层形态):JSON.parse 结果直接当 GraphqlResp 用,但合法 JSON 顶层可为
     // null / 字符串 / 数组 / 数字 —— `json.errors`(尤其 `null.errors`)在属性访问处抛 TypeError →
     // 拉取走异常降级而非可控 code。parse 后先校验顶层是非 null 非数组对象,否则抛稳定错误。
-    const parsedTop: unknown = JSON.parse(text);
+    let parsedTop: unknown;
+    try {
+      parsedTop = JSON.parse(text);
+    } catch (err) {
+      throw new Error('MARKETPLACE_RESPONSE_INVALID', { cause: err });
+    }
     if (
       parsedTop === null ||
       typeof parsedTop !== 'object' ||
