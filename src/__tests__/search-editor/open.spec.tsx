@@ -28,6 +28,7 @@ import { isSearchEditorTabPath, parseSerializedSearchEditor, serializeSearchEdit
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { LOCALE_DICTS } from '../../../electron/shared/i18n-interpolate';
+import { runInCommandDocument } from '@/shell/dock/popout-documents';
 
 const st = () => useEditorStore.getState();
 const cmd = (id: string) => coApp.commands.getAll().find((c) => c.id === id);
@@ -82,6 +83,34 @@ describe('命令', () => {
     expect(openNewSearchEditor()).toBe('untitled:Search-2');
     // 查询为空 → 不在挂载后自动搜索
     expect(takeInitialSearch(id)).toBe(false);
+  });
+
+  // 选区取触发命令的窗口(popout 子窗触发 → 子窗编辑器选区,不读主窗编辑器选区;VSCode 取获焦窗口的活动编辑器)。第 151 轮
+  it('新建:命令文档是 popout 子窗 → 查询取子窗编辑器选区,不取主窗', async () => {
+    const focusSelection = (doc: Document, text: string, from: number, to: number) => {
+      const editor = doc.createElement('div');
+      editor.className = 'cm-editor';
+      const content = doc.createElement('div');
+      content.contentEditable = 'true';
+      content.tabIndex = 0;
+      content.textContent = text;
+      editor.append(content);
+      doc.body.append(editor);
+      content.focus();
+      const range = doc.createRange();
+      range.setStart(content.firstChild!, from);
+      range.setEnd(content.firstChild!, to);
+      doc.getSelection()!.removeAllRanges();
+      doc.getSelection()!.addRange(range);
+    };
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const child = frame.contentDocument!;
+    focusSelection(child, 'const childword = 1', 6, 15);
+    focusSelection(document, 'const mainword = 1', 6, 14);
+    await runInCommandDocument(child, () => cmd('search.action.openNewEditor')!.fn());
+    expect(configOf(st().activeTabId!).query).toBe('childword');
+    document.body.innerHTML = '';
   });
 
   it('上下文行数默认取设置 search.searchEditor.defaultNumberOfContextLines(默认 1)', () => {

@@ -508,8 +508,9 @@ export function SearchPanel() {
               size="xs"
               aria-label={t('panels.search.new_search_editor')}
               title={t('panels.search.new_search_editor')}
-              onClick={() => {
-                const seed = editorSelectionSeed();
+              onClick={(e) => {
+                // 选区按按钮所在窗口的焦点取(popout 子窗里的搜索视图不读主窗)
+                const seed = editorSelectionSeed(e.currentTarget.ownerDocument);
                 openNewSearchEditor({ ...searchViewOptions(useSearchStore.getState()), ...(seed === undefined ? {} : { query: seed }) });
               }}
               className="shrink-0"

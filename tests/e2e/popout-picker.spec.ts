@@ -276,6 +276,40 @@ const focusMain = (app: ElectronApplication): Promise<void> =>
     BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('popout=1'))?.focus();
   });
 
+// 第 151 轮:⇧⌘F 带入的内容取触发它的窗口(VSCode 取获焦窗口的活动编辑器)。此前从子窗触发仍读主窗残留焦点所在的查找框:
+// 带入主窗查找词并打开正则。
+test('子窗获焦时 ⇧⌘F:带入子窗编辑器选区,不带入主窗查找框的查找词与正则选项', async () => {
+  test.setTimeout(120_000);
+  const { app, win, child } = await setup();
+  await focusMain(app);
+  await editorRoots(win).first().locator('.cm-content').click();
+  await win.keyboard.press('ControlOrMeta+KeyF');
+  const find = win.locator('.cm-search [name="search"]');
+  await expect(find).toBeFocused();
+  await win.keyboard.type('mainword');
+  await win.keyboard.press(mac ? 'Meta+Alt+KeyR' : 'Alt+KeyR');
+  await win.keyboard.press('ControlOrMeta+A');
+  await expect(find).toBeFocused();
+
+  await focusPopout(app);
+  const childCm = editorRoots(child).locator('.cm-content');
+  await childCm.locator('.cm-line').first().click();
+  // 「export const child = 2;」:行首后选中第 3 个单词 child
+  await child.keyboard.press(mac ? 'Meta+ArrowLeft' : 'Home');
+  for (let i = 0; i < 3; i++) await child.keyboard.press(mac ? 'Alt+ArrowRight' : 'Control+ArrowRight');
+  await child.keyboard.press(mac ? 'Alt+Shift+ArrowLeft' : 'Control+Shift+ArrowLeft');
+  await expect.poll(() => child.evaluate(() => document.getSelection()?.toString())).toBe('child');
+
+  await clickMenuInPopout(app, EDIT, 'workbench.action.findInFiles', true);
+  const panel = win.locator('[data-testid=search-panel]');
+  const input = panel.getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
+  await expect(input).toHaveValue('child', { timeout: 10_000 });
+  await expect(panel.getByRole('button', { name: /^(使用正则表达式|Use Regular Expression|정규식 사용)$/ })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+});
+
 test('主窗获焦时大纲双击子窗编辑器里的标题 → 光标到标题并激活子窗;单击只定位不激活', async () => {
   test.setTimeout(120_000);
   // 唯一的编辑器组弹出到子窗:主窗大纲显示子窗编辑器的标题

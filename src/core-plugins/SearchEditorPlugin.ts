@@ -5,6 +5,7 @@
 import { Plugin } from '@/plugins/Plugin';
 import { editorSelectionSeed } from '@/panels/Search/editor-selection-seed';
 import { useSearchStore } from '@/panels/Search/search-store';
+import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { openNewSearchEditor, openSearchResultsInEditor } from '@/panels/SearchEditor/search-editor-open';
 
 export const OPEN_NEW_SEARCH_EDITOR_COMMAND_ID = 'search.action.openNewEditor';
@@ -19,7 +20,8 @@ export default class SearchEditorPlugin extends Plugin {
       category: 'Search Editor',
       categoryKey: 'commands.search_editor.category',
       fn: () => {
-        const seed = editorSelectionSeed();
+        // 选区取触发命令的窗口(popout 子窗触发 → 该子窗的焦点,不读主窗)
+        const seed = editorSelectionSeed(getCommandDocument());
         openNewSearchEditor(seed === undefined ? {} : { query: seed });
       },
     });

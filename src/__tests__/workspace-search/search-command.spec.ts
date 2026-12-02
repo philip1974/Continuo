@@ -23,6 +23,7 @@ import { SIDEBAR_DEFAULT_WIDTH } from '@/stores/layout-ui.store';
 import { TerminalSearchBar } from '@/panels/Terminal/TerminalSearchBar';
 import { codeEditorFind } from '@/panels/Editor/codemirror-find';
 import type { SearchApi } from '@/panels/Terminal/useTerminal';
+import { runInCommandDocument } from '@/shell/dock/popout-documents';
 
 const FIND_IN_FILES = 'workbench.action.findInFiles';
 
@@ -209,6 +210,40 @@ describe('命令「在文件中查找」', () => {
     await cmd(FIND_IN_FILES)!.fn();
     expect(useSearchStore.getState()).toMatchObject({ pattern: 'foo.a', isRegex: true, matchCase: true, wholeWord: false });
     unmount();
+  });
+
+  // VSCode 取获焦窗口的活动编辑器(dom.getActiveWindow):popout 子窗经菜单 / 按键触发(runInCommandDocument 标明子窗文档)→ 带入
+  // 子窗编辑器选区,不读主窗残留焦点所在的查找框、不改搜索视图的选项。第 151 轮
+  it('命令文档是 popout 子窗 → 取子窗编辑器选区;主窗查找框的查找词与选项不带入', async () => {
+    const view = codeMirrorWithFindPanel();
+    view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: 'mainword', regexp: true })) });
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const child = frame.contentDocument!;
+    const editor = child.createElement('div');
+    editor.className = 'cm-editor';
+    const content = child.createElement('div');
+    content.contentEditable = 'true';
+    content.tabIndex = 0;
+    content.textContent = 'const childword = 1';
+    editor.append(content);
+    child.body.append(editor);
+    content.focus();
+    const range = child.createRange();
+    range.setStart(content.firstChild!, 6);
+    range.setEnd(content.firstChild!, 15);
+    child.getSelection()!.removeAllRanges();
+    child.getSelection()!.addRange(range);
+    const input = findField(view, 'search');
+    input.value = 'mainword';
+    input.focus();
+    input.select();
+    expect(document.activeElement).toBe(input);
+    expect(child.activeElement).toBe(content);
+    useSearchStore.getState().setPattern('old');
+    await runInCommandDocument(child, () => cmd(FIND_IN_FILES)!.fn());
+    expect(useSearchStore.getState()).toMatchObject({ pattern: 'childword', isRegex: false });
+    view.destroy();
   });
 
   it('多行选区 / 无选区 / 焦点不在编辑器 → 保留上次查询', async () => {

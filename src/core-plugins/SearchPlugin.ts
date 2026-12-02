@@ -9,6 +9,7 @@ import { openOrFocusPanel } from '@/shell/dock/dock-api-ref';
 import { SEARCH_PANEL_ID, SIDE_PANEL_INITIAL_WIDTH, SIDE_PANEL_POSITION } from '@/shell/dock/side-panel';
 import { focusNextSearchResult, useSearchStore } from '@/panels/Search/search-store';
 import { findInFilesSeed } from '@/panels/Search/editor-selection-seed';
+import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { activeSearchEditorHandle } from '@/panels/SearchEditor/search-editor-open';
 
 const searchPanel = preloadableLazy(() =>
@@ -35,8 +36,9 @@ export default class SearchPlugin extends Plugin {
       categoryKey: 'commands.search.category',
       hotkey: 'mod+shift+f',
       fn: () => {
-        // 先取选区 / 查找控件的查找词:打开面板会把焦点移到查询框
-        useSearchStore.getState().requestFocus(findInFilesSeed());
+        // 先取选区 / 查找控件的查找词:打开面板会把焦点移到查询框。取触发命令的窗口(popout 子窗的菜单 / 按键 → 该子窗,
+        // VSCode 取获焦窗口的活动编辑器),不读主窗残留的焦点与查找框。
+        useSearchStore.getState().requestFocus(findInFilesSeed(getCommandDocument()));
         openOrFocusPanel(
           SEARCH_PANEL_TYPE,
           SEARCH_PANEL_TYPE,

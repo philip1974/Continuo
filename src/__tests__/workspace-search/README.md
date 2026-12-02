@@ -17,6 +17,9 @@
    留下的匹配文字):查找框里只有光标(`search.seedWithNearestWord` 默认关)或查找词为空 → 不带入、保留上次查询;查找框里有
    选中文字(如 ⌘A)→ 带入查找控件的查找词(不转义)并同步区分大小写 / 全字匹配 / 正则三个开关。替换框不算查找框(VSCode
    `isFindInputFocused` 只认查找框)→ 照常取编辑器选区;新建搜索编辑器只取编辑器选区(VSCode `openNewSearchEditor` 同)。
+   以上「焦点」都按**触发命令的窗口**判断(第 151 轮;`getCommandDocument`,VSCode 取获焦窗口的活动编辑器 /
+   `dom.getActiveWindow()`):popout 子窗获焦时经菜单 / 按键触发 → 带入子窗编辑器选区,不读主窗残留焦点所在的查找框、不改
+   搜索视图的三个开关;新建搜索编辑器命令同,视图标题栏「打开新的搜索编辑器」按钮按按钮所在窗口。e2e:`popout-picker.spec.ts`。
    面板也出现在 dock「⋯」菜单里(注册的面板类型)。
 1a. **面板落点**(`search-panel-placement.spec.ts`;VSCode:搜索是侧栏视图,`openView` 打开在它所在的视图容器 —— 默认侧栏,
    用户拖到别处后在那里;编辑器永远不进侧栏):
