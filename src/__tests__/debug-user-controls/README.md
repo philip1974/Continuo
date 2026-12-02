@@ -89,6 +89,9 @@
       (`OpenFileOptions.requestFocus:false`:不换活动编辑器组、不激活 dock 面板、不计入用户激活代际)并把该行滚到中间;
       没有这样的组 → **不打开**(执行行装饰在已打开的视图里照常更新,调试视图照常显示调用栈)。
     - 打开期间焦点被挪到 body / 编辑器 → 还给原来的元素;原元素已被卸载、焦点落在 body → 交给活动编辑器,按键不落空。
+    - 「焦点」取**获焦窗口**(主窗或 popout 子窗,VSCode `dom.getActiveDocument`;都不获焦 → 主窗)的焦点元素,下面调试视图的
+      `keepFocusedVisible` 同。用户在子窗编辑器里打字时主窗 `activeElement` 只是残留(常为 body),按它判断会把停止位置打开进子窗
+      正在打字的组并把焦点交给它(e2e:子窗 lib.js 打字中 agent 单步停下 → lib.js 不被换下、继续打字进 lib.js)。
   - 已知局限:adapter 收到请求与发出停下的先后以 main 发送请求 / 收到停下的先后近似(请求已写出、adapter 却先停下再处理它时,
     这次请求归给这一停;它若随后成功引起下一停,下一停不算用户的)。
 - 因断点停下(reason=breakpoint)时显示调试视图(VSCode `debug.openDebug` 默认 `openOnDebugBreak`):没有 → 在侧栏新建

@@ -632,3 +632,44 @@ test('调试视图在子窗、子窗获焦:F10 停下 → 主窗编辑器获焦�
   }
   await mcp.call('debug.disconnect', { session_id });
 });
+
+// 本目录 README 第 2 条:agent 停下「不盖住焦点所在的面板」按获焦窗口(主窗或 popout 子窗)的焦点判断。此前只读主窗 document.activeElement:
+// 用户在子窗编辑器里打字时主窗焦点残留在 body → 判为「焦点不在任何面板」→ 停止位置以预览打开进子窗正在打字的组,还把焦点交给它,
+// 后续按键落进停止位置文件。
+test('子窗编辑器里打字时 agent 单步停下:停止位置不盖住子窗正在打字的编辑器,焦点与输入留在原处', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRAM);
+  const app = apps[apps.length - 1]!;
+  writeFileSync(path.join(ws, 'lib.js'), '// lib');
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('  const sum = a + b;');
+
+  // lib.js 打开进同一编辑器组,把该组移到新窗口;在子窗的 lib.js 里打字(子窗获焦,主窗焦点在 body)
+  await openTreeItem(win, 'lib.js');
+  await expect(win.locator('.cm-line').first()).toHaveText('// lib');
+  await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.moveEditorGroupToNewWindow'));
+  await expect.poll(() => app.windows().length, { timeout: 15_000 }).toBe(2);
+  const child = app.windows().find((w) => w !== win)!;
+  await child.waitForLoadState('domcontentloaded');
+  await expect(child.locator('.cm-line').first()).toHaveText('// lib', { timeout: 10_000 });
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('popout=1'))?.focus();
+  });
+  await child.locator('.cm-content').first().click();
+  await child.keyboard.press('End');
+  await child.keyboard.type(' a');
+  await expect(child.locator('.cm-line').first()).toHaveText('// lib a');
+  expect(await win.evaluate(() => document.activeElement === document.body)).toBe(true);
+
+  // agent 单步停下:子窗的 lib.js 不被换下,焦点留在 lib.js,继续打字进 lib.js
+  await mcp.call('debug.step_over', { session_id });
+  await mcp.call('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
+  await win.waitForTimeout(800);
+  expect(await focusInfo(child)).toBe('editor:// lib a');
+  await child.keyboard.type('b');
+  await expect(child.locator('.cm-line').first()).toHaveText('// lib ab');
+  await mcp.call('debug.disconnect', { session_id });
+});

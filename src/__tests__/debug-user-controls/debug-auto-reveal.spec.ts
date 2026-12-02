@@ -72,6 +72,7 @@ function fakeDock(groups: readonly (readonly string[])[]): Record<string, HTMLEl
 
 import { startDebugAutoReveal } from '../../panels/Debug/debug-auto-reveal';
 import { isWindowActivationSuppressed, withoutWindowActivation } from '../../shell/dock/main-window-focus';
+import { trackPopoutDocuments } from '../../shell/dock/popout-documents';
 import { resetDebugStoreForTest, startDebugStoreSync, useDebugStore } from '../../stores/debug.store';
 import { useEditorStore } from '../../stores/editor.store';
 import { isSidePanelId, isSidePanelType, sidePanelAddPosition, SIDE_PANEL_POSITION } from '../../shell/dock/side-panel';
@@ -369,6 +370,41 @@ describe('agent 引起的停下不盖住用户焦点所在的面板 / 编辑器'
       { preview: true },
       { clampToDocument: true, preserveFocus: true },
     );
+  });
+
+  it('用户在 popout 子窗的活动编辑器组里打字(主窗焦点残留在 body):按获焦窗口判断 → 不打开,焦点与输入留在子窗', async () => {
+    const el = fakeDock([['editor'], ['terminal-1']]);
+    // 活动编辑器组的面板内容挪进子窗文档(dockview popout 把组 DOM 移进子窗)
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const childDoc = frame.contentDocument!;
+    childDoc.body.append(childDoc.adoptNode(el.editor!));
+    const popouts = trackPopoutDocuments({
+      groups: [
+        {
+          api: {
+            location: { type: 'popout', getWindow: () => frame.contentWindow },
+            onDidLocationChange: () => ({ dispose: () => undefined }),
+          },
+        },
+      ],
+      onDidAddGroup: () => ({ dispose: () => undefined }),
+      onDidRemoveGroup: () => ({ dispose: () => undefined }),
+    } as never);
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    vi.spyOn(childDoc, 'hasFocus').mockReturnValue(true);
+    const typing = el.editor!.querySelector('textarea')!;
+    typing.focus();
+    expect(childDoc.activeElement).toBe(typing);
+    (document.activeElement as HTMLElement | null)?.blur();
+    const emit = start();
+    emit({ type: 'stopped', sessionId: 's1', stopSeq: 1, reason: 'step' });
+    h.stacks[0]!(stack('/repo/app.js', 3));
+    await flushMicrotasks();
+    popouts.dispose();
+    expect(h.openFileInEditor).not.toHaveBeenCalled();
+    expect(h.openFileByPath).not.toHaveBeenCalled();
+    expect(childDoc.activeElement).toBe(typing);
   });
 
   it('焦点仍丢到了 body(原元素被卸载)→ 交给停止位置的编辑器,不让按键落空', async () => {

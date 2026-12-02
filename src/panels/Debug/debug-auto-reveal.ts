@@ -11,6 +11,7 @@
 //   - 会盖住(焦点就在活动编辑器组里,或焦点所在面板与它同在一个 dock 组)→ 改投另一个正在显示、且不与焦点面板同组的编辑器组,
 //     后台打开(不换活动编辑器组、不激活 dock 面板);没有这样的组 → 不打开(执行行装饰与调试视图照常更新)。
 //   - 焦点仍丢到了 body(原元素被卸载)→ 交给停止位置的编辑器,不让按键落空。
+//   - 「焦点」指获焦窗口(主窗或 popout 子窗)的焦点元素,不是主窗残留的 activeElement。
 // - 因断点停下(reason=breakpoint)时显示调试视图:没有 → 在侧栏新建(不换活动组),有但被同组别的 tab 盖住 → 切到它;
 //   非用户引起的停下同样不盖住焦点所在面板。
 // - 多次快速停下只定位最新一停:旧停的栈帧到达时已不是当前停点即跳过;打开文件的先后由编辑器的用户激活代际收敛。
@@ -21,6 +22,7 @@ import { openFileInEditor } from '@/plugins/co-app';
 import { dockPanelContaining, revealPanelOfTypeWithoutFocus } from '@/shell/dock/dock-panel-actions';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { focusWindowOnBreak, withoutWindowActivation } from '@/shell/dock/main-window-focus';
+import { getAnnouncingDocument } from '@/shell/dock/popout-documents';
 import { DEBUG_PANEL_TYPE } from '@/shell/dock/side-panel';
 import { useDebugStore } from '@/stores/debug.store';
 import { editorGroupIdsOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
@@ -80,9 +82,8 @@ async function revealInBackgroundGroup(file: string, line: number, groupId: stri
   scrollToLine(view, Math.min(Math.max(line, 1), view.state.doc.lines), undefined, undefined, { focus: false });
 }
 
-/** 焦点丢到 body(原元素被卸载)→ 交给活动编辑器(停止位置),不让按键落空。 */
-function focusActiveEditorIfLost(): void {
-  const doc = document;
+/** doc 里焦点丢到 body(原元素被卸载)→ 交给活动编辑器(停止位置),不让按键落空。 */
+function focusActiveEditorIfLost(doc: Document): void {
   if (doc.activeElement !== null && doc.activeElement !== doc.body) return;
   const editor = useEditorStore.getState();
   const id = editor.activeTabId;
@@ -96,7 +97,8 @@ async function revealStopLocation(file: string, line: number, byUser: boolean): 
     await openFileInEditor(file, { line }, { preview: true }, { clampToDocument: true });
     return;
   }
-  const doc = document;
+  // 焦点按获焦窗口(主窗或 popout 子窗;VSCode dom.getActiveDocument)判断:用户在子窗里打字时主窗的 activeElement 只是残留。
+  const doc = getAnnouncingDocument();
   const before = doc.activeElement as HTMLElement | null;
   const target = agentStopTarget(before);
   if (target.kind === 'none') return;
@@ -111,7 +113,7 @@ async function revealStopLocation(file: string, line: number, byUser: boolean): 
     if (after === null || after === doc.body || after.closest('.cm-editor') !== null) before.focus({ preventScroll: true });
     return;
   }
-  focusActiveEditorIfLost();
+  focusActiveEditorIfLost(doc);
 }
 
 function onDebugStateChange(): void {

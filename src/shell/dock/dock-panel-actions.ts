@@ -12,7 +12,7 @@ import { notify } from '@/notifications/notify';
 import { t, tWithFallback } from '@/i18n';
 import { addPanelAndFocus, getDockApi, revealDockPanel, runWhenDockLayoutReady } from './dock-api-ref';
 import { activePanelInDocument, mainWindowAddPosition } from './group-mru';
-import { getCommandDocument } from './popout-documents';
+import { getAnnouncingDocument, getCommandDocument } from './popout-documents';
 import { focusDockPanelSoon } from './panel-focus';
 import { resetDockLayout } from './layout.default';
 import { isSidePanelType, sidePanelAddPosition, SIDE_PANEL_INITIAL_WIDTH } from './side-panel';
@@ -113,7 +113,9 @@ export function dockPanelContaining(
  */
 export function revealPanelOfTypeWithoutFocus(type: string, opts?: { readonly keepFocusedVisible?: boolean }): void {
   runWhenDockLayoutReady((api) => {
-    const focused = opts?.keepFocusedVisible === true ? dockPanelContaining(api, document.activeElement) : undefined;
+    // 焦点按获焦窗口(主窗或 popout 子窗)判断,不读主窗残留的 activeElement
+    const focused =
+      opts?.keepFocusedVisible === true ? dockPanelContaining(api, getAnnouncingDocument().activeElement) : undefined;
     const existing = api.panels.find((p) => p.view.contentComponent === type);
     if (existing) {
       if (existing.group.activePanel === existing) return;

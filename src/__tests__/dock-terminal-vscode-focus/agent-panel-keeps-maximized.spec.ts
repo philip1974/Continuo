@@ -15,6 +15,7 @@ vi.mock('@/plugins/co-app', () => ({
 import { reconcileTerminalPanels, __resetReconcilerForTest } from '@/shell/dock/DockReconciler';
 import { revealPanelOfTypeWithoutFocus } from '@/shell/dock/dock-panel-actions';
 import { setDockApi } from '@/shell/dock/dock-api-ref';
+import { trackPopoutDocuments } from '@/shell/dock/popout-documents';
 import { isRestoringMaximizedGroup } from '@/shell/dock/wrap-panel-close';
 import { makeSession } from '../dock-reconciler-windowid-filter/fixtures';
 
@@ -145,6 +146,46 @@ describe('停下时自动打开调试视图', () => {
     expect(api.getPanel('debug')).toBeTruthy();
     expect(maximizedPanelIds(api)).toEqual(['editor']);
     expect(api.activePanel?.id).toBe('editor');
+  });
+
+  it('agent 引起的停下:焦点在 popout 子窗里与调试视图同组的面板(主窗焦点残留在 body)→ 按获焦窗口判断,不切到调试视图', () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const childDoc = frame.contentDocument!;
+    const content = (doc: Document) => {
+      const element = doc.createElement('div');
+      element.append(doc.createElement('textarea'));
+      doc.body.append(element);
+      return { element };
+    };
+    const openPanel = vi.fn();
+    const group = { activePanel: undefined as unknown, model: { openPanel } };
+    const typingPanel = { group, view: { contentComponent: 'editor', content: content(childDoc) } };
+    const debugPanel = { group, view: { contentComponent: 'debug', content: content(childDoc) } };
+    group.activePanel = typingPanel;
+    const popouts = trackPopoutDocuments({
+      groups: [
+        {
+          api: {
+            location: { type: 'popout', getWindow: () => frame.contentWindow },
+            onDidLocationChange: () => ({ dispose: () => undefined }),
+          },
+        },
+      ],
+      onDidAddGroup: () => ({ dispose: () => undefined }),
+      onDidRemoveGroup: () => ({ dispose: () => undefined }),
+    } as never);
+    setDockApi({ panels: [typingPanel, debugPanel] } as never);
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    vi.spyOn(childDoc, 'hasFocus').mockReturnValue(true);
+    typingPanel.view.content.element.querySelector('textarea')!.focus();
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    revealPanelOfTypeWithoutFocus('debug', { keepFocusedVisible: true });
+    popouts.dispose();
+    frame.remove();
+
+    expect(openPanel).not.toHaveBeenCalled();
   });
 
   it('用户自己的调试操作引起的停下:行为不变(调试视图新建后退出最大化,可见)', () => {
