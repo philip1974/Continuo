@@ -16,7 +16,7 @@ vi.mock('../../lib/co-api', () => ({ coApi: { fs: { readImage: mocks.readImage }
 
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { ImageViewer } from '../../panels/Editor/ImageViewer';
-import { restoredTopLineScroll, restoredTopLineScrollHandler } from '../../panels/Editor/codemirror-mode-anchor';
+import { renderedLineTop, restoredTopLineScroll, restoredTopLineScrollHandler } from '../../panels/Editor/codemirror-mode-anchor';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import {
@@ -470,6 +470,49 @@ describe('恢复后的再对齐只在头几次行高变化里、且 scrollTop �
     expect(view.scrollDOM.scrollTop).toBe(2345);
     flush = null;
     expect(heightChanged(view)).toBe(2345);
+  });
+
+  it('祖先带 CSS 缩放(面板进场动画 scale 0.98→1)时按布局像素算行顶:屏幕距离除以缩放,不把缩小后的距离当成文档距离', () => {
+    const view = new EditorView({ state: EditorState.create({ doc: LINES }), parent: document.body });
+    views.push(view);
+    const scroller = view.scrollDOM;
+    const line = view.contentDOM.querySelector('.cm-line')!;
+    vi.spyOn(view, 'domAtPos').mockReturnValue({ node: line, offset: 0 });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 });
+    Object.defineProperty(scroller, 'offsetHeight', { configurable: true, value: 600 });
+    scroller.scrollTop = 5000;
+    const pad = view.documentPadding.top;
+    // 该行行顶在视口顶之上 400 布局像素;缩放 s 时屏幕上的距离与滚动容器高度都乘 s
+    const at = (s: number, height = 600 * s) => {
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ x: 0, y: 100, width: 800, height }));
+      vi.spyOn(line, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ x: 0, y: 100 - 400 * s, width: 800, height: 18 * s }));
+      return renderedLineTop(view, 0);
+    };
+    expect(at(1)).toBeCloseTo(5000 - 400 - pad, 5);
+    expect(at(0.98)).toBeCloseTo(5000 - 400 - pad, 5);
+    expect(at(0.997)).toBeCloseTo(5000 - 400 - pad, 5);
+    // 未缩放、只是 offsetHeight 取整(差不到 1px)→ 不当成缩放
+    expect(at(1, 600.4)).toBeCloseTo(5000 - 400 - pad, 5);
+  });
+
+  it('面板进场动画缩放期间(滚动容器矩形高 ≠ offsetHeight)的行高变化不占再对齐次数;动画结束后照常至多再对齐有限次', () => {
+    const { view, restored, setShift } = restoredView();
+    const scroller = view.scrollDOM;
+    Object.defineProperty(scroller, 'offsetHeight', { configurable: true, value: 600 });
+    const rect = vi.spyOn(scroller, 'getBoundingClientRect');
+    rect.mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 800, height: 588 }));
+    // 动画每帧 CodeMirror 都量一轮(缩放变了,高度表随之微变),比次数上限多得多
+    for (let i = 1; i <= 10; i++) {
+      setShift(i);
+      expect(heightChanged(view)).toBeCloseTo(restored + i, 5);
+    }
+    rect.mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 800, height: 600 }));
+    for (let i = 11; i <= 14; i++) {
+      setShift(i);
+      expect(heightChanged(view)).toBeCloseTo(restored + i, 5);
+    }
+    setShift(20);
+    expect(heightChanged(view)).toBeCloseTo(restored + 14, 5);
   });
 
   it('用户滚动(scroll 事件时 scrollTop 不是自己写入的值)→ 之后不再对齐', () => {
