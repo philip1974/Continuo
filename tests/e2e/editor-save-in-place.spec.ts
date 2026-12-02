@@ -168,7 +168,7 @@ test.describe('小卷写满', () => {
     );
     await window.locator('.cm-content').first().click();
     await window.keyboard.press('ControlOrMeta+s');
-    await expect(window.getByText(/(磁盘空间不足|Not enough disk space|디스크 공간이 부족)/).first()).toBeVisible({ timeout: 10_000 });
+    await expect(window.locator('.toast').filter({ hasText: /(磁盘空间不足|Not enough disk space|디스크 공간이 부족)/ })).toBeVisible({ timeout: 10_000 });
     expect((await readFile(big)).equals(before)).toBe(true);
   });
 });
@@ -231,7 +231,7 @@ test.describe('APFS 克隆文件(写时复制)磁盘将满', () => {
       );
       await window.locator('.cm-content').first().click();
       await window.keyboard.press('ControlOrMeta+s');
-      await expect(window.getByText(/(磁盘空间不足|Not enough disk space|디스크 공간이 부족)/).first()).toBeVisible({ timeout: 10_000 });
+      await expect(window.locator('.toast').filter({ hasText: /(磁盘空间不足|Not enough disk space|디스크 공간이 부족)/ })).toBeVisible({ timeout: 10_000 });
       const after = await readFile(f);
       expect(after.length).toBe(before.length);
       expect(after.includes(0)).toBe(false);

@@ -78,7 +78,7 @@ test('状态栏项渲染抛错:主窗其余照常、该项为错误图标、弹�
     await expect(footer.getByTitle(RENDER_ERROR)).toBeVisible({ timeout: 15_000 });
     await expect(win.locator('aside').first()).toBeVisible();
     await expect(win.locator('[data-statusbar] button').first()).toBeVisible();
-    await expect(win.getByText(FAILURE_TOAST).first()).toBeVisible();
+    await expect(win.locator('.toast').filter({ hasText: FAILURE_TOAST }).first()).toBeVisible();
     await closeDiscardingUnsaved(app);
 
     ({ app, win } = await launch(ud));
@@ -141,7 +141,7 @@ test('启用后立即渲染出错:启用状态已持久化;错误块「重载」
     await expect.poll(() => readEnabledIds(ud)).toContain(PLUGIN_ID);
     // 插件页行与失败通知同样反映渲染出错(激活期间上报的渲染出错不被随后的 enabled 覆盖)
     await expect(win.locator('[data-plugins-section="user"] [data-code="RENDER_FAILED"]')).toBeVisible();
-    await expect(win.getByText(FAILURE_TOAST).filter({ hasText: RENDER_ERROR_REASON }).first()).toBeVisible();
+    await expect(win.locator('.toast').filter({ hasText: FAILURE_TOAST }).filter({ hasText: RENDER_ERROR_REASON }).first()).toBeVisible();
     // 「启用」与「禁用」是同一个切换按钮:点后变成「禁用」并保留焦点(不掉到 body)
     await expect(win.getByRole('button', { name: DISABLE_ROW })).toBeFocused();
 

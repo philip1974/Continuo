@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { explorerTreeItem } from './helpers/explorer';
 import { openWorkspaceFile } from './helpers/editor';
+import { anyLocale } from './helpers/i18n';
 
 const utf16le = (s: string) => Buffer.from(s, 'utf16le');
 const utf16be = (s: string) => {
@@ -81,7 +82,11 @@ test('GBK:打开时弹编码选择器,选 GBK 后打开;保存字节正确;emoji
 
   const before = bytesOf(gbk);
   await appendAndSave(window, '😀');
-  await expect(window.getByText(/cannot represent|无法表示|표현할 수 없는/).first()).toBeVisible({ timeout: 5_000 });
+  // 文案取自 catalog(此前手写的英文片段 cannot represent 与英文文案 cannot be represented 不符,英文界面必败);限定可见 toast
+  //(常驻播报区也有同一句,1×1 视觉隐藏但 Playwright 视为可见 —— 不限定时 toast 不出现也会因匹配到播报区而通过)
+  await expect(window.locator('.toast').filter({ hasText: anyLocale('encoding_picker.unencodable') })).toBeVisible({
+    timeout: 5_000,
+  });
   expect(bytesOf(gbk)).toEqual(before);
 });
 

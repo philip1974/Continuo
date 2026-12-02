@@ -164,7 +164,7 @@ test('`bin.dat:1`(二进制)→ 提示按界面语言的「二进制或非 UTF-8
   await win.keyboard.type('bin.dat:1');
   await expect(win.getByRole('option')).toHaveCount(1);
   await win.keyboard.press('Enter');
-  await expect(win.getByText(/(文件是二进制或非 UTF-8 编码|File is binary or not UTF-8|바이너리이거나 UTF-8)/).first()).toBeVisible({
+  await expect(win.locator('.toast').filter({ hasText: /(文件是二进制或非 UTF-8 编码|File is binary or not UTF-8|바이너리이거나 UTF-8)/ })).toBeVisible({
     timeout: 10_000,
   });
   await expect(win.getByText(/file is binary:/)).toHaveCount(0);

@@ -106,7 +106,7 @@ test('GBK 与无 BOM 的 UTF-16 LE tab 重启后按原编码恢复;文件换了�
   ({ app, win } = await launch(ud));
   await expect(editorTab(win, 'u16.txt')).toBeVisible({ timeout: 15_000 });
   await expect(editorTab(win, 'gbk.txt')).toHaveCount(0);
-  await expect(win.getByText(/(恢复失败|Failed to restore|복원 실패) gbk\.txt/).first()).toBeVisible({ timeout: 10_000 });
+  await expect(win.locator('.toast').filter({ hasText: /(恢复失败|Failed to restore|복원 실패) gbk\.txt/ })).toBeVisible({ timeout: 10_000 });
   await win.getByRole('button', { name: /^(通过编码重新打开|Reopen with Encoding|인코딩하여 다시 열기)$/ }).click();
   await expect(pick(win, 'shiftjis')).toBeVisible({ timeout: 10_000 });
   await pick(win, 'shiftjis').click();
