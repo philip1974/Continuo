@@ -57,6 +57,8 @@ import { createTerminalFileLinkProvider, type TerminalFileLinkDeps } from '@/pan
 import { terminalFileLinkHoverHint, useTerminal } from '@/panels/Terminal/useTerminal';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { setLocale } from '@/i18n';
+import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
+import { acceptEncodingPick } from '@/plugins/editor-encoding/encoding-actions';
 
 function Host() {
   const { containerRef } = useTerminal('term-f');
@@ -75,6 +77,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  useEncodingPickerStore.getState().close();
   useTerminalStore.setState({ sessions: [] });
   if (platform) Object.defineProperty(Navigator.prototype, 'platform', platform);
   setLocale('en');
@@ -96,6 +99,23 @@ describe('useTerminal 文件链接接线', () => {
     expect(open).toHaveBeenCalledWith('/w/src/a.ts', { line: 2, column: 5 });
     deps.open('/w/b.md', undefined, undefined, new MouseEvent('click', { metaKey: true }));
     expect(open).toHaveBeenLastCalledWith('/w/b.md', undefined);
+    open.mockReset();
+  });
+  it('目标不是 UTF-8 → 编码选择器;选定后按该编码重开同一行列,焦点意图不变(BDD: editor-text-encoding)', async () => {
+    const open = h.openFileInEditor
+      .mockResolvedValueOnce({ ok: false, code: 'FS_UNKNOWN_ENCODING', message: 'x' })
+      .mockResolvedValue({ ok: true, lineApplied: true });
+    const deps = mountDeps();
+    deps.open('/w/src/gbk.ts', 4, 6, new MouseEvent('click', { metaKey: true }));
+    await vi.waitFor(() => expect(useEncodingPickerStore.getState().request).toMatchObject({ kind: 'open', name: 'gbk.ts' }));
+    acceptEncodingPick(useEncodingPickerStore.getState().request!, 'gbk');
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    expect(open.mock.calls[1]).toEqual([
+      '/w/src/gbk.ts',
+      { line: 4, column: 6 },
+      { encoding: 'gbk' },
+      { focusIntent: expect.objectContaining({ focus: expect.any(Function) }) },
+    ]);
     open.mockReset();
   });
   it('悬停提示「⌘+单击打开文件」,离开移除', () => {

@@ -41,6 +41,8 @@ import { SearchEditor, SEARCH_EDITOR_DEBOUNCE_MS } from '@/panels/SearchEditor/S
 import { activeSearchEditorHandle } from '@/panels/SearchEditor/search-editor-open';
 import { parseSerializedSearchEditor, serializeSearchEditor } from '@/panels/SearchEditor/search-editor-serialization';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
+import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
+import { acceptEncodingPick } from '@/plugins/editor-encoding/encoding-actions';
 
 const UNTITLED = 'untitled:Search-1';
 const st = () => useEditorStore.getState();
@@ -107,6 +109,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   h.listeners.clear();
+  useEncodingPickerStore.getState().close();
   useSettingsValuesStore.setState({ values: {} } as never);
   useWorkspaceStore.setState({ root: null });
 });
@@ -277,6 +280,22 @@ describe('结果交互', () => {
       { preview: false, groupId: PRIMARY_EDITOR_GROUP_ID },
       { clampToDocument: true },
     );
+  });
+
+  it('目标不是 UTF-8 → 编码选择器;选定后按该编码重开:同一行列、同一组、行列夹取与焦点意图不变(BDD: editor-text-encoding)', async () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    at(RESULTS.indexOf('foo'));
+    h.openFile.mockResolvedValueOnce({ ok: false, code: 'FS_UNKNOWN_ENCODING', message: 'x' } as never);
+    fireEvent.dblClick(document.querySelector('.cm-content')!);
+    await vi.waitFor(() => expect(useEncodingPickerStore.getState().request).toMatchObject({ kind: 'open', name: 'a.txt' }));
+    acceptEncodingPick(useEncodingPickerStore.getState().request!, 'gbk');
+    await vi.waitFor(() => expect(h.openFile).toHaveBeenCalledTimes(2));
+    expect(h.openFile.mock.calls[1]).toEqual([
+      '/w/a.txt',
+      { line: 2, column: 5 },
+      { preview: false, groupId: PRIMARY_EDITOR_GROUP_ID, encoding: 'gbk' },
+      { clampToDocument: true, focusIntent: expect.objectContaining({ focus: expect.any(Function) }) },
+    ]);
   });
 
   it('设置 openLocationToSide → 侧边组;selectWord → 不跳转', () => {

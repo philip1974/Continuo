@@ -35,6 +35,8 @@ import { DebugPanel, RUNNING_ANNOUNCE_DELAY_MS } from '../../panels/Debug/DebugP
 import { prepareAnnouncer } from '../../lib/announce';
 import { resetDebugStoreForTest, useDebugStore } from '../../stores/debug.store';
 import { setLocale } from '../../i18n';
+import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
+import { acceptEncodingPick } from '../../plugins/editor-encoding/encoding-actions';
 
 const page = (variables: Array<{ name: string; value: string; variables_reference?: number }>) => ({
   ok: true,
@@ -117,6 +119,23 @@ describe('点栈帧 / 断点 → 打开源码并定位到行', () => {
     fireEvent.click(screen.getByRole('button', { name: /inner/ }));
     await waitFor(() => expect(h.notifyError).toHaveBeenCalledTimes(1));
     expect(h.notifyError.mock.calls[0]![1]).toMatchObject({ code: 'FS_NOT_FOUND' });
+  });
+
+  it('源码不是 UTF-8 → 编码选择器;选定后按该编码重开同一行,焦点意图不变(BDD: editor-text-encoding)', async () => {
+    h.openFile.mockResolvedValueOnce({ ok: false, code: 'FS_UNKNOWN_ENCODING', message: 'x' });
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('button', { name: /outer/ }));
+    await waitFor(() => expect(useEncodingPickerStore.getState().request).toMatchObject({ kind: 'open', name: 'c.ts' }));
+    acceptEncodingPick(useEncodingPickerStore.getState().request!, 'gbk');
+    await waitFor(() => expect(h.openFile).toHaveBeenCalledTimes(2));
+    expect(h.openFile.mock.calls[1]).toEqual([
+      '/repo/c.ts',
+      { line: 40 },
+      { encoding: 'gbk' },
+      { focusIntent: expect.objectContaining({ focus: expect.any(Function) }) },
+    ]);
+    expect(h.notifyError).not.toHaveBeenCalled();
+    useEncodingPickerStore.getState().close();
   });
 
   it('栈帧无源码路径 → 不可点(不调用 openFile)', () => {

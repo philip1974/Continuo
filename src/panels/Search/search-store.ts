@@ -660,6 +660,8 @@ export interface SearchMatchOpenOptions {
   readonly preserveFocus?: boolean;
   /** 打开到该编辑器组(在侧边打开,见 openSearchMatchToSide)。 */
   readonly groupId?: string;
+  /** 文件不是 UTF-8、在编码选择器里选定后按该编码重开结束时调用(见 openFileInEditorOrNotify;openSearchMatchToSide 用)。 */
+  readonly afterEncodingReopen?: () => void;
 }
 
 /** 打开某个匹配并选中它(失败统一提示;列 / 长度均为 UTF-16,与编辑器同一单位)。 */
@@ -674,6 +676,7 @@ export function openSearchMatch(file: SearchFileResult, index: number, opts: Sea
   return openFileInEditorOrNotify(
     opts.preserveFocus === true ? [file.path, at, openOpts, { preserveFocus: true }] : [file.path, at, openOpts],
     name,
+    opts.afterEncodingReopen,
   );
 }
 
@@ -691,8 +694,14 @@ export async function openSearchMatchToSide(
   const preserveFocus = opts.preserveFocus === true;
   const activeBefore = useEditorStore.getState().activeGroupId;
   const groupId = takeSideEditorGroup(!preserveFocus);
-  const ok = await openSearchMatch(file, index, { ...opts, ...(groupId === undefined ? {} : { groupId }) });
-  if (preserveFocus) restoreActiveEditorGroup(activeBefore);
+  // 不是 UTF-8:弹编码选择器时这里已先还回;选定后按编码重开到侧边组又会激活它 → 重开结束再还一次
+  const restore = preserveFocus ? () => restoreActiveEditorGroup(activeBefore) : undefined;
+  const ok = await openSearchMatch(file, index, {
+    ...opts,
+    ...(groupId === undefined ? {} : { groupId }),
+    ...(restore === undefined ? {} : { afterEncodingReopen: restore }),
+  });
+  restore?.();
   return ok;
 }
 

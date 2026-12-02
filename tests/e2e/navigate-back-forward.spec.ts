@@ -10,6 +10,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { QUICK_OPEN_SEARCH } from './helpers/palette';
+import { editorTab, editorTabItem } from './helpers/editor';
 
 const apps: Awaited<ReturnType<typeof launchContinuo>>[] = [];
 const dirs: string[] = [];
@@ -31,6 +32,8 @@ async function launch(): Promise<Page> {
   writeFileSync(path.join(ws, 'big.ts'), LINES.join('\n'));
   writeFileSync(path.join(ws, 'other.ts'), 'export const other = 1;\n');
   writeFileSync(path.join(ws, 'third.ts'), 'export const third = 3;\n');
+  writeFileSync(path.join(ws, 'lat.txt'), Buffer.from('ligne un\nligne deux caf\xe9\n', 'latin1'));
+  writeFileSync(path.join(ws, 'utf.txt'), 'plain utf8\n');
   seedExplorerJson(ud, { root: ws });
   const app = await launchContinuo(ud);
   apps.push(app);
@@ -127,4 +130,62 @@ test('后退后再打开别的文件 → 前进部分清掉', async () => {
   await win.waitForTimeout(300);
   await expect(win.locator('.cm-content')).toContainText('const line1 = 1;');
   await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
+});
+
+const encodingPick = (win: Page, id: string) => win.locator(`.wm-modal-content [data-encoding-pick="${id}"]`);
+const OPEN_FAILED = /(打开失败|Failed to open|열기 실패)/;
+
+/** ⌘P 打开当前活动的文件 name(已打开 → 切过去)后 ⌘W 关掉它。 */
+async function closeFile(win: Page, name: string): Promise<void> {
+  await quickOpen(win, name);
+  await expect(editorTab(win, name)).toHaveAttribute('aria-selected', 'true');
+  await win.keyboard.press('ControlOrMeta+w');
+  await expect(editorTab(win, name)).toHaveCount(0);
+}
+
+// 回到已关闭的非 UTF-8 文件(BDD: src/__tests__/editor-navigation-history/):打开时选过的编码随导航记录保留(VSCode 导航记录的
+// EditorInput 带 preferredEncoding),按它重开;没有记录(打开时还是 UTF-8)→ 同资源管理器打开:弹编码选择器。此前两种都只弹
+// 不带文件名的「打开失败」提示。
+test('⌘P `lat.txt:2` 选 Windows 1252 → 换文件 → 关掉 lat.txt → ⌃- 按 Windows 1252 重开并回到第 2 行,不弹选择器', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+p');
+  await win.keyboard.type('lat.txt:2');
+  await expect(win.getByRole('option')).toHaveCount(1);
+  await win.keyboard.press('Enter');
+  await expect(encodingPick(win, 'windows1252')).toBeVisible({ timeout: 10_000 });
+  await encodingPick(win, 'windows1252').click();
+  await expect(win.locator('.cm-activeLine')).toHaveText('ligne deux café', { timeout: 10_000 });
+  await quickOpen(win, 'other.ts');
+  // 点后台 tab 的 ×(活动编辑器仍是 other.ts,栈:… lat.txt@2, other.ts)
+  const latTab = editorTabItem(win, 'lat.txt');
+  await latTab.hover();
+  await latTab.locator('.wm-tab-nav-item__close').click();
+  await expect(editorTab(win, 'lat.txt')).toHaveCount(0);
+  await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
+
+  await win.keyboard.press(BACK);
+  await expect(win.locator('.cm-activeLine')).toHaveText('ligne deux café', { timeout: 10_000 });
+  await expect(win.locator('footer [data-statusbar-encoding]')).toHaveText('Windows 1252');
+  await expect(encodingPick(win, 'windows1252')).toHaveCount(0);
+  await expect(win.getByText(OPEN_FAILED)).toHaveCount(0);
+});
+
+test('关闭时还是 UTF-8、之后被改成 Latin-1 的文件 → ⌃- 弹编码选择器(带文件名),选定后按该编码打开', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  const ws = dirs.at(-1)!;
+  await quickOpen(win, 'utf.txt');
+  await expect(win.locator('.cm-content')).toContainText('plain utf8');
+  await quickOpen(win, 'other.ts');
+  await closeFile(win, 'utf.txt');
+  writeFileSync(path.join(ws, 'utf.txt'), Buffer.from('d\xe9j\xe0 latin\n', 'latin1'));
+
+  await win.keyboard.press(BACK);
+  await expect(encodingPick(win, 'windows1252')).toBeVisible({ timeout: 10_000 });
+  await expect(win.locator('.wm-modal-content input')).toHaveAttribute('placeholder', /utf\.txt/);
+  await expect(win.getByText(OPEN_FAILED)).toHaveCount(0);
+  await encodingPick(win, 'windows1252').click();
+  await expect(win.locator('.cm-content')).toContainText('déjà latin', { timeout: 10_000 });
+  await expect(win.locator('footer [data-statusbar-encoding]')).toHaveText('Windows 1252');
 });

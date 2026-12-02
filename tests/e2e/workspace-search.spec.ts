@@ -373,3 +373,23 @@ test('带 BOM 的 UTF-16 LE / BE 与 UTF-8 BOM 文件也能搜到;点击结果�
     await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('bomNeedle');
   }
 });
+
+// ⌥ 单击(VSCode sideBySide + preserveFocus):侧边打开、活动编辑器组不变。文件搜索后被外部改成 Latin-1(未打开的结果不实时移除)→
+// 打开时弹编码选择器;选定后按编码重开到侧边组 —— 此前重开把侧边组设为活动组且不再还原。BDD: src/__tests__/editor-text-encoding/
+test('⌥ 单击结果在侧边打开非 UTF-8 文件:选编码后侧边组打开它,活动编辑器仍是原来的', async ({ window, workspaceRoot }) => {
+  const lat = path.join(workspaceRoot, 'src', 'lat.txt');
+  writeFileSync(lat, 'alpha\nzqxLatin cafe\n');
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  await expect.poll(() => window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId())).toMatch(/a\.ts$/);
+  const input = await openSearch(window);
+  await input.fill('zqxLatin');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
+  writeFileSync(lat, Buffer.from('alpha\nzqxLatin caf\xe9\n', 'latin1'));
+  await resultsTree(window).getByRole('treeitem').nth(1).click({ modifiers: ['Alt'] });
+  const pick = window.locator('.wm-modal-content [data-encoding-pick="windows1252"]');
+  await expect(pick).toBeVisible({ timeout: 10_000 });
+  await pick.click();
+  await expect(window.locator('.cm-content').filter({ hasText: 'zqxLatin café' })).toBeVisible({ timeout: 10_000 });
+  await window.waitForTimeout(500);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId())).toMatch(/a\.ts$/);
+});

@@ -5,18 +5,17 @@ import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { cursorSyntaxLeft, cursorSyntaxRight, defaultKeymap, selectSyntaxLeft, selectSyntaxRight } from '@codemirror/commands';
 
-const mocks = vi.hoisted(() => ({ readFile: vi.fn(), notifyFailure: vi.fn() }));
+const mocks = vi.hoisted(() => ({ readFile: vi.fn() }));
 vi.mock('../../panels/Editor/editor-file-deps', () => ({
   editorFileDeps: { fs: { readFile: mocks.readFile, writeFile: vi.fn() } },
-}));
-vi.mock('../../notifications/notify-thrown-error', async (orig) => ({
-  ...(await orig<object>()),
-  notifyFailure: mocks.notifyFailure,
 }));
 
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
-import { createTab, groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
+import { createTab, groupActiveTabIdOf, useEditorStore, withEncoding } from '@/stores/editor.store';
+import { notify } from '@/notifications/notify';
+import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
+import { acceptEncodingPick } from '@/plugins/editor-encoding/encoding-actions';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { editorCommandSpecs } from '@/panels/Editor/editor-commands';
 import {
@@ -74,7 +73,8 @@ afterAll(() => shutdownCorePlugins());
 beforeEach(() => {
   Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
   mocks.readFile.mockReset();
-  mocks.notifyFailure.mockReset();
+  vi.restoreAllMocks();
+  useEncodingPickerStore.getState().close();
   useWorkspaceStore.setState({ root: null });
   useEditorStore.setState({
     tabs: [],
@@ -329,11 +329,48 @@ describe('执行后退 / 前进', () => {
 
     open(C);
     st().closeTab(A);
-    // 栈:A, B, A, C;此刻活动 C。后退到 A(已关、读不到)
+    // 栈:A, B, A, C;此刻活动 C。后退到 A(已关、读不到)→ 「打开失败 a.ts：<原因>」(提示带文件名)
+    const err = vi.spyOn(notify, 'error').mockImplementation(() => {});
     mocks.readFile.mockResolvedValueOnce({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' });
     await navigateBack();
-    expect(mocks.notifyFailure).toHaveBeenCalled();
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(String(err.mock.calls[0]![0])).toContain('a.ts');
     expect(active()).toBe(C);
+  });
+
+  it('已关闭的文件关闭前选定过编码(Latin-1 等)→ 按该编码重新读(VSCode 导航记录带 preferredEncoding)', async () => {
+    st().openTab(withEncoding(createTab(A, DOC), 'windows1252', true));
+    open(B);
+    st().closeTab(A);
+    mocks.readFile.mockResolvedValueOnce({ ok: true, data: DOC, encoding: 'windows1252' });
+    await navigateBack();
+    expect(mocks.readFile).toHaveBeenCalledWith(A, { encoding: 'windows1252' });
+    expect(active()).toBe(A);
+    expect(st().tabs.find((t) => t.id === A)).toMatchObject({ encoding: 'windows1252', encodingPinned: true });
+    expect(useEncodingPickerStore.getState().isOpen).toBe(false);
+  });
+
+  it('已关闭的文件无编码记录且不是 UTF-8 → 编码选择器(不只提示);选定后按该编码打开,仍算执行中(不新记、不截前进部分)', async () => {
+    const err = vi.spyOn(notify, 'error').mockImplementation(() => {});
+    open(A);
+    navigationStack().notify({ groupId: 'editor', path: A, selection: { line: 30, column: 1, startLine: 30 } });
+    open(B);
+    st().closeTab(A);
+    expect(entries()).toEqual([`${A}@30`, B]);
+    mocks.readFile.mockResolvedValueOnce({ ok: false, code: 'FS_UNKNOWN_ENCODING', message: 'not utf-8' });
+    await navigateBack();
+    expect(err).not.toHaveBeenCalled();
+    const req = useEncodingPickerStore.getState().request;
+    expect(req).toMatchObject({ kind: 'open', name: 'a.ts' });
+    mocks.readFile.mockResolvedValueOnce({ ok: true, data: DOC, encoding: 'gbk' });
+    acceptEncodingPick(req!, 'gbk');
+    await vi.waitFor(() => expect(active()).toBe(A));
+    expect(mocks.readFile).toHaveBeenLastCalledWith(A, { encoding: 'gbk' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(entries()).toEqual([`${A}@30`, B]);
+    expect(navigationStack().index).toBe(0);
+    await navigateForward();
+    expect(active()).toBe(B);
   });
 
   it('原编辑器组已不在 → 在触发窗口的编辑器组打开', async () => {

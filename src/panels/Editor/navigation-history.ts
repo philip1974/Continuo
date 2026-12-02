@@ -30,7 +30,9 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { isSameOrInsidePath } from '@/lib/path-cross';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
-import { notifyFailure } from '@/notifications/notify-thrown-error';
+import { openFileOrNotify } from '@/notifications/notify-open-failed';
+import { basenamePreserveTrailing } from '@/panels/Explorer/path-utils';
+import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { commandEditorGroupId } from './editor-groups-actions';
 import { editorGroupForOpen } from './editor-open-group';
 import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus-registry';
@@ -63,6 +65,11 @@ let navigating = 0;
 let suppressed = 0;
 /** replacingNavigationEntry 嵌套计数。 */
 let replacing = 0;
+/**
+ * 关闭时用户选定了编码(encodingPinned:通过编码重新打开 / 保存、打开非 UTF-8 时在选择器里选的)的文件 → 该编码。后退 / 前进回到已关闭的
+ * 文件时按它读(VSCode 导航记录持有的 EditorInput 带 preferredEncoding;否则 GBK / Latin-1 等文件自动识别打不开)。只记栈里有条目的路径。
+ */
+let closedEncodings = new Map<string, TextEncodingId>();
 
 /** 导航栈(只读;规范与调试用)。 */
 export function navigationStack(): EditorNavigationStack {
@@ -72,11 +79,13 @@ export function navigationStack(): EditorNavigationStack {
 /** 清空后退 / 前进栈(「清除编辑器历史记录」,VSCode HistoryService.clear → clearEditorNavigationStacks);执行中的导航照常完成。 */
 export function clearNavigationHistory(): void {
   stack = new EditorNavigationStack();
+  closedEncodings = new Map();
 }
 
 /** 清空(规范用)。 */
 export function resetNavigationHistory(): void {
   stack = new EditorNavigationStack();
+  closedEncodings = new Map();
   navigating = 0;
   suppressed = 0;
   replacing = 0;
@@ -166,8 +175,29 @@ export function recordNavigationOrigin(): void {
 
 type StoreState = ReturnType<typeof useEditorStore.getState>;
 
+/** 关掉的 tab:选定了编码且栈里有它 → 记下编码;没选定 → 清掉旧记录(之后按自动识别打开过)。栈里已没有的路径一并丢弃。 */
+function recordClosedEncodings(tabs: StoreState['tabs'], prevTabs: StoreState['tabs']): void {
+  let changed = false;
+  for (const tab of prevTabs) {
+    const pinned = tab.encodingPinned === true;
+    if (!pinned && !closedEncodings.has(tab.id)) continue;
+    if (tabs.some((t) => t.id === tab.id)) continue;
+    if (pinned) closedEncodings.set(tab.id, tab.encoding ?? 'utf8');
+    else closedEncodings.delete(tab.id);
+    changed = true;
+  }
+  if (changed) pruneClosedEncodings();
+}
+
+function pruneClosedEncodings(): void {
+  if (closedEncodings.size === 0) return;
+  const kept = new Set(stack.entries.map((e) => e.path));
+  for (const path of closedEncodings.keys()) if (!kept.has(path)) closedEncodings.delete(path);
+}
+
 /** 活动编辑器变了且是用户动作(见文件头)→ 记一条(带该视图当前光标,未挂载 → 只记文件)。 */
 function onEditorStoreChange(s: StoreState, prev: StoreState): void {
+  if (s.tabs !== prev.tabs) recordClosedEncodings(s.tabs, prev.tabs);
   if (s.activeGroupId === prev.activeGroupId && s.activeTabId === prev.activeTabId) return;
   const tabId = s.activeTabId;
   if (tabId === null) return;
@@ -188,13 +218,19 @@ function onEditorStoreChange(s: StoreState, prev: StoreState): void {
 export function installNavigationHistory(): () => void {
   const offStore = useEditorStore.subscribe(onEditorStoreChange);
   const offPath = onEditorPathChange((change) => {
-    if (change.kind === 'moved') stack.move(change.oldPath, change.newPath);
-    else stack.remove((p) => change.paths.some((removed) => isSameOrInsidePath(removed, p)));
+    if (change.kind === 'moved') {
+      stack.move(change.oldPath, change.newPath);
+      const moved = [...closedEncodings].filter(([p]) => isSameOrInsidePath(change.oldPath, p));
+      for (const [p] of moved) closedEncodings.delete(p);
+      for (const [p, enc] of moved) closedEncodings.set(change.newPath + p.slice(change.oldPath.length), enc);
+    } else stack.remove((p) => change.paths.some((removed) => isSameOrInsidePath(removed, p)));
+    pruneClosedEncodings();
   });
   const offRoot = useWorkspaceStore.subscribe((s, prev) => {
     if (s.root === prev.root) return;
     const root = s.root;
     stack.remove((p) => root === null || !isSameOrInsidePath(root, p));
+    pruneClosedEncodings();
   });
   return () => {
     offStore();
@@ -251,14 +287,43 @@ async function openLocation(
     return; // 已关闭的无标题文件没有可重新打开的内容(不按「路径」读盘报错)
   } else {
     s.setActiveGroup(groupId);
-    // 显式指定组:openFileByPath 不再按触发窗口改投(原组可以在别的窗口,VSCode 后退 / 前进回到原组)
-    const r = await openFileByPath(loc.path, editorFileDeps, { groupId });
-    if (!r.ok) {
-      notifyFailure(r);
-      return;
-    }
-    openedPath = r.path;
+    // 显式指定组:openFileByPath 不再按触发窗口改投(原组可以在别的窗口,VSCode 后退 / 前进回到原组)。关闭时选定过编码 → 按它读。
+    // 失败处理同资源管理器打开:不是 UTF-8 → 编码选择器,选定后按该编码打开并恢复该条的位置(仍算执行中:不新记条目、不截前进部分);
+    // 其它失败「打开失败 <文件名>：<原因>」。BDD: src/__tests__/editor-navigation-history/
+    const encoding = closedEncodings.get(loc.path);
+    let opened = null as string | null;
+    const ok = await openFileOrNotify(
+      async () => {
+        const r = await openFileByPath(loc.path, editorFileDeps, encoding === undefined ? { groupId } : { groupId, encoding });
+        if (r.ok) opened = r.path;
+        return r;
+      },
+      basenamePreserveTrailing(loc.path),
+      undefined,
+      async (picked) => {
+        navigating++;
+        try {
+          const r = await openFileByPath(loc.path, editorFileDeps, { groupId, encoding: picked });
+          if (r.ok) await revealLocation(loc, groupId, r.path, focusIntent);
+          return r;
+        } finally {
+          navigating--;
+        }
+      },
+    );
+    if (!ok || opened === null) return;
+    openedPath = opened;
   }
+  await revealLocation(loc, groupId, openedPath, focusIntent);
+}
+
+/** 打开后:恢复该条的光标并按焦点意图聚焦。读盘期间用户已切到别处 → 不动。 */
+async function revealLocation(
+  loc: NavigationLocation,
+  groupId: string,
+  openedPath: string,
+  focusIntent: EditorFocusIntent,
+): Promise<void> {
   const after = useEditorStore.getState();
   const tab = findEditorFileTabByPath(after.tabs, openedPath);
   // 读盘期间用户已切到别处(openFileByPath 只在后台加入)→ 不抢焦点 / 光标

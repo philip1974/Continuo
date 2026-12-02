@@ -30,7 +30,12 @@
    HistoryService)。两条命令在 popout 子窗里也分发。
 5. **执行后退 / 前进**:
    - 打开 / 激活该条的文件:原编辑器组还在 → 在原组;否则在触发窗口的编辑器组(`commandEditorGroupId`)。文件没开着 → 读盘打开;
-     读不到 → 按 code 提示。
+     读不到 → 「打开失败 <文件名>：<按 code 的原因>」(同资源管理器打开,`openFileOrNotify`;此前不带文件名)。
+   - **非 UTF-8 文件**(第一百五十五轮):关闭时用户选定过编码(`encodingPinned`:⌘P / 资源管理器打开时在选择器里选的、通过编码
+     重新打开 / 保存)→ 记下编码(只记栈里还有条目的路径;随移动改写、随删除 / 换根 / 清除历史丢弃;之后以自动识别再打开又关掉 →
+     记录清掉),回到它时按该编码读,不弹选择器(VSCode 导航记录持有的 EditorInput 带 `preferredEncoding`;⇧⌘T 同理见
+     `editor-reopen-closed`)。没有记录且不是 UTF-8(`FS_UNKNOWN_ENCODING`,如关闭后被外部改成 Latin-1)→ 弹编码选择器,选定后按
+     该编码打开并恢复该条的光标与焦点;这次重开仍算执行中(不新记条目、不截前进部分)。此前两种都只弹不带文件名的提示、无选择器。
    - 有光标 → 移到该行列(越界不动)并居中(scrollToLine),编辑器获焦;Markdown 编辑 / 预览模式按源码行经 markdown-reveal-registry
      定位;只记文件的 → 只激活并聚焦。焦点意图(含来源)在命令入口、第一个 await 之前记下:第三方插件执行后退 / 前进而目标编辑器
      在另一窗口 → 该窗口只移到最上层、不激活(用户执行照旧激活,见 `popout-picker` README 第 4 条)。
@@ -57,7 +62,9 @@
 
 - `navigation-stack.spec.ts`:栈语义(阈值、替换、上限、截断、删除 / 移动合并)
 - `navigation-history.spec.ts`:命令注册与键位、终端不让出、popout 分发、换编辑器 / 跳远 / ⌃Tab 记录、后退前进执行、
-  路径变更、工作区切换、CodeMirror Alt+← 去冲突
+  路径变更、工作区切换、CodeMirror Alt+← 去冲突、回到已关闭的非 UTF-8 文件(按记下的编码 / 编码选择器)、读不到提示带文件名
+- e2e `tests/e2e/navigate-back-forward.spec.ts`:⌘P `lat.txt:2` 选 Windows 1252 → 换文件 → 关掉 → ⌃- 按该编码回到第 2 行;
+  关闭后被改成 Latin-1 → ⌃- 弹编码选择器
 - `navigation-goto-line.spec.tsx`:转到行的预览 / 取消不记,Enter 记原位置 → 目标
 - `navigation-popout.spec.tsx`:原组已不在 → 触发窗口(主窗 / popout 子窗)的编辑器组
 - `navigation-open-at-line.spec.ts`:打开到第 N 行(editor.openFile / 搜索结果)、⇧⌘T、后退到未打开的文件 —— 只记一条

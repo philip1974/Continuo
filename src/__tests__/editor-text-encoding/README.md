@@ -32,7 +32,12 @@
   `FS_NOT_UTF8` / `FS_FILE_TOO_LARGE` → 「打开失败 <文件名>：<按界面语言的原因>」。宿主入口 `openFileInEditor` 保留宿主错误码
   (`HostEditorOpenResult`),用户入口经 `openFileInEditorOrNotify`(`src/plugins/open-file-in-editor-or-notify.ts`)。此前
   `openFileInEditor` 按插件 SDK 契约把这三个码都收窄成 `EXCEPTION`:不弹选择器,toast 露主进程英文原文(「file is binary: /…」)。
-  插件 API `editor.openFile` 仍按 SDK 契约收窄(`mapFsCodeToEditorCode`,`INVALID_PATH` 原样)。调试停下自动打开停止位置
+  插件 API `editor.openFile` 仍按 SDK 契约收窄(`mapFsCodeToEditorCode`,`INVALID_PATH` 原样)。
+  按编码重开与这次打开**同一行列、同一组、同一焦点去向**(`preserveFocus`,或用户操作时记下的焦点意图),只多 `encoding`
+  (`open-at-line-encoding-reopen.spec.ts`;终端链接 / 调试 / 搜索编辑器入口在各自目录的规范里各有一条,第一百五十五轮补)。搜索结果
+  ⌘ / ⌃ / ⌥ 单击侧边打开(焦点留结果树,活动编辑器组不变)遇非 UTF-8:弹选择器时已把活动组还回;选定后按编码重开到侧边组会再激活它 →
+  `openFileInEditorOrNotify` 的 `afterEncodingReopen` 在重开结束后再还一次(VSCode sideBySide + preserveFocus 不激活侧边组;
+  此前选完编码后活动组变成侧边组)。⌃Enter 侧边常驻、搜索编辑器侧边打开、⌘P ⌥Enter 都是侧边组获焦,本就以侧边组为活动组(同 VSCode)。调试停下自动打开停止位置
   (`debug-auto-reveal`)失败仍静默(非用户主动打开)。
   `files.autoGuessEncoding`(VSCode 默认关)不实现:不猜编码。
 - 指定编码(通过编码重新打开):按该编码解码;指定 UTF-8 而文件带 UTF-8 BOM → `utf8bom`(VSCode 同)。
