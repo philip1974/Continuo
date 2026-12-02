@@ -115,6 +115,18 @@ macOS/Win 根目录 recursive watcher 对任意深度变更都上报其所在目
 - 已知局限:`mv` 覆盖时被替换目录里**更深层**已加载的同名子目录(如 `src/lib/sub` 新旧都有)不随之重读(没有点名它的事件);
   Linux 上被替换目录自身的旧 inotify watcher 不会转到新目录(既有行为,未改)
 
+## 已加载的目录被删除 / 移走(`folder-tree-dir-removed.spec.tsx`,e2e `explorer-watch-dir-removed.spec.ts`)
+
+已加载(展开中,或展开后折叠)的目录被删除 / 移走 / 换成同名文件(外部 `mv`、`rmdir`、`rm -rf`、`git checkout` / `git clean -fd`,
+或资源管理器内移到废纸篓):父目录事件点名它、它自己的 watcher、其下子项的事件都会触发对它的刷新,`listDir` 读到「找不到 / 不是目录」。
+此前走 invalidate → loader 再读失败 → 弹「无法读取 X:找不到文件」toast(已折叠)/ assertive 播报 + 错误行(展开中)。
+
+- watcher / 刷新触发的读取遇 `FS_NOT_FOUND` / `FS_NOT_DIRECTORY`(根目录除外,见 explorer-root-unavailable)→ 静默作废该路径及其下的
+  子项缓存、展开状态、读取失败记录与在途刷新,并刷新其父目录;不 toast、不播报、无错误行
+- 资源管理器内移到废纸篓 / 永久删除(`onPathsRemoved`)同改名 / 移动一样作废被删路径的缓存子项 → 之后点名它的事件不再读取它
+- 其它读取失败(拒绝访问等)与用户展开 / 重试时的读取失败照常经 loader 报告(错误行 + 播报 / 限流 toast)
+- 参考 VSCode `explorerService` onDidFilesChange:DELETED 只从父节点摘除(或刷新父节点),不重新解析已删除的目录、不报错
+
 ## 侧栏隐藏期间延后刷新(perf,`folder-tree-hidden-defer.spec.tsx`)
 
 - ExplorerSidebar 关闭时文件树保活(隐藏),watcher 不卸载;`ExplorerVisibleContext=false` 期间

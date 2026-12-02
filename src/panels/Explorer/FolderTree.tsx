@@ -763,14 +763,6 @@ export function FolderTree({ root }: { root: string }) {
     batch.pathOps.push(op);
     if (batch.latest) batch.latest = op(batch.latest) ?? batch.latest;
   }, []);
-  const onPathsRemoved = useCallback(
-    (paths: string[]) => {
-      cleanupAfterPathsRemoved(paths);
-      applyBatchPathOp((expanded) => forgetInExpanded(expanded, paths));
-    },
-    [applyBatchPathOp],
-  );
-
   // 每目录刷新代际:同目录并发刷新只应用最后发起的那次 listDir(迟到的旧结果不覆盖新结果);
   // 卸载时清空 → 在途结果全部作废。编号取组件级单调序号(不按目录从 1 重新计数):完成后会删掉该目录
   // 的登记,若按 `旧值 + 1` 取号,删号后新发起的刷新会与仍在途的更早请求撞号 → 旧快照被应用、新结果被丢。
@@ -780,59 +772,9 @@ export function FolderTree({ root }: { root: string }) {
     const gens = refreshGenRef.current;
     return () => gens.clear();
   }, []);
-  const refreshParent = useCallback((parentPath: string) => {
-    const t = treeRef.current;
-    // perf:子项从未加载过的非 root 目录跳过(见 isUnloadedNonRootDir);root 永远刷新。
-    if (t === null || isUnloadedNonRootDir(t, parentPath)) return;
-    const invalidate = (): void => {
-      try {
-        void t.getItemInstance(parentPath).invalidateChildrenIds();
-      } catch {
-        t.rebuildTree();
-      }
-    };
-    // perf:原子保存(本应用 / 外部编辑器写 tmp 再 rename)只产生 rename 事件,但目录列表不变。listDir
-    // 便宜,贵的是 headless-tree 整树 rebuild → 先 listDir 与缓存子项比较(sameTreeChildren),相同则
-    // 什么都不做;不同则直接用这次结果写缓存并 rebuild 一次(同 asyncDataLoader 的 loadChildrenIds,
-    // 不二次 listDir)。listDir 失败 / 缓存已失效 → 走原 invalidate 路径(原语义)。
-    const gens = refreshGenRef.current;
-    const gen = ++refreshSeqRef.current;
-    gens.set(parentPath, gen);
-    void (async () => {
-      let entries: readonly FileEntry[] | null = null;
-      try {
-        const r = await coApi.fs.listDir(parentPath);
-        if (r.ok) entries = r.data;
-      } catch {
-        // 落到 invalidate(原路径自带失败告警)
-      }
-      if (gens.get(parentPath) !== gen) return; // 已被更新的刷新取代,或已卸载
-      gens.delete(parentPath);
-      // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
-      if (entries !== null) {
-        if (parentPath === root) setRootLoad(ROOT_LOADED);
-        else setDirErrors((prev) => updateDirErrors(prev, parentPath, null));
-      }
-      if (entries !== null) entries = prepareTreeEntries(entries, showHiddenRef.current, sortOrderRef.current);
-      const data = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
-      const cachedIds = data.childrenIds?.[parentPath];
-      // 缓存缺失 = 该目录被别处 invalidate、正在重新加载 → 原路径会复用那次在途加载。
-      if (entries === null || cachedIds === undefined) {
-        invalidate();
-        return;
-      }
-      if (sameTreeChildren(cachedIds, data.itemData, entries)) return;
-      const children = buildTreeChildrenWithData(entries);
-      for (const c of children) data.itemData[c.id] = c.data;
-      try {
-        t.getItemInstance(parentPath).updateCachedChildrenIds(children.map((c) => c.id));
-      } catch {
-        t.rebuildTree();
-      }
-    })();
-  }, [root]);
 
-  // 路径上原来的项已不在了(同名目标被替换进了废纸篓,见 batch-transfer refreshReplaced;或移走 / 被移入的项顶替,见 onPathMoved):
+  // 路径上原来的项已不在了(同名目标被替换进了废纸篓,见 batch-transfer refreshReplaced;或移走 / 被移入的项顶替,见 onPathMoved;
+  // 或已删除,见 onPathsRemoved 与 refreshParent 读到「找不到 / 不是目录」):
   // 照 VSCode MOVE(换成新节点,未解析)作废该路径及其下已缓存的子项与读取失败记录,在途的旧刷新一并作废(不让之前读到的列表迟到覆盖)。
   // collapse:同时把该路径及其下移出展开集合 —— 那里现在可能是文件或已不存在,不能 listDir(此前用文件替换已展开的文件夹会读到
   //「不是目录」并播报);移入的项若原本展开,随后由 renameInExpanded 带过来。
@@ -863,6 +805,82 @@ export function FolderTree({ root }: { root: string }) {
     [applyBatchPathOp],
   );
   const forgetLoadedSubtree = useCallback((path: string) => forgetPathItems(path, true), [forgetPathItems]);
+
+  const onPathsRemoved = useCallback(
+    (paths: string[]) => {
+      cleanupAfterPathsRemoved(paths);
+      applyBatchPathOp((expanded) => forgetInExpanded(expanded, paths));
+      // 同 onPathMoved:已删路径下的缓存子项作废(之后点名它的 watcher 事件不再去读已不存在的目录)
+      for (const p of paths) forgetPathItems(p, false);
+    },
+    [applyBatchPathOp, forgetPathItems],
+  );
+
+  // refreshParent 读到目录已不在时刷新其父目录(自身递归经 ref,引用稳定)
+  const refreshParentRef = useRef<(path: string) => void>(() => {});
+  const refreshParent = useCallback((parentPath: string) => {
+    const t = treeRef.current;
+    // perf:子项从未加载过的非 root 目录跳过(见 isUnloadedNonRootDir);root 永远刷新。
+    if (t === null || isUnloadedNonRootDir(t, parentPath)) return;
+    const invalidate = (): void => {
+      try {
+        void t.getItemInstance(parentPath).invalidateChildrenIds();
+      } catch {
+        t.rebuildTree();
+      }
+    };
+    // perf:原子保存(本应用 / 外部编辑器写 tmp 再 rename)只产生 rename 事件,但目录列表不变。listDir
+    // 便宜,贵的是 headless-tree 整树 rebuild → 先 listDir 与缓存子项比较(sameTreeChildren),相同则
+    // 什么都不做;不同则直接用这次结果写缓存并 rebuild 一次(同 asyncDataLoader 的 loadChildrenIds,
+    // 不二次 listDir)。listDir 失败 / 缓存已失效 → 走原 invalidate 路径(原语义)。
+    const gens = refreshGenRef.current;
+    const gen = ++refreshSeqRef.current;
+    gens.set(parentPath, gen);
+    void (async () => {
+      let entries: readonly FileEntry[] | null = null;
+      let failCode: string | undefined;
+      try {
+        const r = await coApi.fs.listDir(parentPath);
+        if (r.ok) entries = r.data;
+        else failCode = r.code;
+      } catch {
+        // 落到 invalidate(原路径自带失败告警)
+      }
+      if (gens.get(parentPath) !== gen) return; // 已被更新的刷新取代,或已卸载
+      gens.delete(parentPath);
+      // 已加载的目录被删除 / 移走 / 换成文件(watcher 点名它、它自己或其下子项的事件触发的刷新):照 VSCode explorerService
+      // DELETED 只从父节点摘除、不重新解析 —— 静默作废该路径(缓存、展开状态、错误记录)并刷新父目录;不走 invalidate → loader
+      // 再读失败 → toast / 播报 / 错误行。根目录不在由 useRootPresenceRefresh 处理;用户展开 / 重试的读取失败经 loader 照常报告。
+      if (parentPath !== root && (failCode === ERROR_CODES.FS_NOT_FOUND || failCode === ERROR_CODES.FS_NOT_DIRECTORY)) {
+        forgetPathItems(parentPath, true);
+        refreshParentRef.current(dirname(parentPath));
+        return;
+      }
+      // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
+      if (entries !== null) {
+        if (parentPath === root) setRootLoad(ROOT_LOADED);
+        else setDirErrors((prev) => updateDirErrors(prev, parentPath, null));
+      }
+      if (entries !== null) entries = prepareTreeEntries(entries, showHiddenRef.current, sortOrderRef.current);
+      const data = t.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current;
+      const cachedIds = data.childrenIds?.[parentPath];
+      // 缓存缺失 = 该目录被别处 invalidate、正在重新加载 → 原路径会复用那次在途加载。
+      if (entries === null || cachedIds === undefined) {
+        invalidate();
+        return;
+      }
+      if (sameTreeChildren(cachedIds, data.itemData, entries)) return;
+      const children = buildTreeChildrenWithData(entries);
+      for (const c of children) data.itemData[c.id] = c.data;
+      try {
+        t.getItemInstance(parentPath).updateCachedChildrenIds(children.map((c) => c.id));
+      } catch {
+        t.rebuildTree();
+      }
+    })();
+  }, [root, forgetPathItems]);
+  refreshParentRef.current = refreshParent;
+
   const onPathMoved = useCallback(
     (oldPath: string, newPath: string) => {
       // 目标路径上若曾有别的项(先移走、改名或替换进废纸篓),它的展开状态与缓存子项不属于移入的项(VSCode MOVE 换成移入的节点);
