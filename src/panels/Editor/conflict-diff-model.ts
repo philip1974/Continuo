@@ -65,6 +65,14 @@ export const CONFLICT_DIFF_INLINE_BREAKPOINT = 900;
 /** 左右并排(MergeView)/ 单栏内联(unifiedMergeView)。 */
 export type ConflictDiffLayout = 'split' | 'unified';
 
+/**
+ * 并排两侧行号 gutter 共用的宽度占位文本:两侧较长文档行数的位数个「9」(CodeMirror 行号 gutter 自己的占位同样是「位数个 9」)。
+ * 两侧 gutter 都按它撑宽 → 宽度相同 → 文本区等宽,同一未改动长行两侧折行数相同(@codemirror/merge 只在差异块边界对齐)。
+ */
+export function lineNumberSpacerFor(linesA: number, linesB: number): string {
+  return '9'.repeat(String(Math.max(linesA, linesB, 1)).length);
+}
+
 /** 按差异区宽度选布局;宽度未知(0:尚未布局 / 所在 dock tab 隐藏)→ 保持当前布局。 */
 export function conflictDiffLayoutFor(width: number, current: ConflictDiffLayout): ConflictDiffLayout {
   if (!(width > 0)) return current;

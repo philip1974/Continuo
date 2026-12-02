@@ -421,3 +421,76 @@ test('冲突比较两侧跟随 editor.lineHeight / editor.lineNumbers / editor.w
   await window.evaluate(() => globalThis.__continuoTest!.executeCommand('editor.action.fontZoomReset'));
   await expect.poll(async () => (await sides()).map((s) => s.lineHeight)).toEqual([40, 40]);
 });
+
+// 第 155 轮 A1:@codemirror/merge 只在差异块边界对齐两侧(不逐行对齐)。此前左侧多 1px 分隔线、两侧行号位数不同(1101 行 vs 302 行)
+// → 文本区宽度不同,同一未改动长行两侧折行数不同,高度差一路累积到下一处差异。现两侧文本区等宽 → 同内容同折行,逐行对齐。
+test('并排 + 自动换行:两侧行号位数不同,未改动的折行长行两侧逐行顶端对齐(文本区等宽)', async ({ window, workspaceRoot }) => {
+  test.setTimeout(90_000);
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  // 长度错开(48–59 个 x)让若干行恰好落在折行边界附近
+  const shared = Array.from({ length: 300 }, (_, i) => `/* ${i} */ ${'x'.repeat(48 + (i % 12))}`).join('\n') + '\n';
+  await writeFile(file, shared);
+  await waitForTestHooks(window);
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.wordWrap', true));
+  await dirtyATs(window); // 你的版本 302 行(三位行号)
+  await conflictThenCompare(window, file, shared + Array.from({ length: 800 }, (_, i) => `t${i}`).join('\n') + '\n'); // 磁盘 1101 行
+  const panel = diffPanel(window);
+  await expect(panel.locator('.cm-mergeView')).toHaveCount(1);
+  await expect(diskSide(window)).toContainText('/* 0 */');
+  /** 两侧文本区 / gutter 宽度,以及两侧都渲染出来的同一未改动行(按「/* i *\/」认)的顶端差的最大值。 */
+  const measure = () =>
+    panel.locator('.cm-mergeView').evaluate((root) => {
+      const [a, b] = [...root.querySelectorAll<HTMLElement>('.cm-editor')];
+      const tops = (el: HTMLElement) => {
+        const m = new Map<string, number>();
+        for (const line of el.querySelectorAll<HTMLElement>('.cm-line')) {
+          const key = /^\/\* (\d+) \*\//.exec(line.textContent ?? '')?.[1];
+          if (key !== undefined) m.set(key, line.getBoundingClientRect().top);
+        }
+        return m;
+      };
+      const ta = tops(a!);
+      const tb = tops(b!);
+      let common = 0;
+      let maxDelta = 0;
+      for (const [k, top] of ta) {
+        const other = tb.get(k);
+        if (other === undefined) continue;
+        common++;
+        maxDelta = Math.max(maxDelta, Math.abs(top - other));
+      }
+      const w = (el: HTMLElement, sel: string) => el.querySelector<HTMLElement>(sel)!.getBoundingClientRect().width;
+      return {
+        wraps: [a!, b!].every((el) => el.querySelector('.cm-content')!.classList.contains('cm-lineWrapping')),
+        contentWidths: [w(a!, '.cm-content'), w(b!, '.cm-content')],
+        gutterWidths: [w(a!, '.cm-gutters'), w(b!, '.cm-gutters')],
+        common,
+        maxDelta,
+      };
+    });
+  const aligned = async () => {
+    const m = await measure();
+    return (
+      m.wraps &&
+      m.common >= 10 &&
+      m.maxDelta < 0.5 &&
+      Math.abs(m.contentWidths[0]! - m.contentWidths[1]!) < 0.01 &&
+      Math.abs(m.gutterWidths[0]! - m.gutterWidths[1]!) < 0.01
+    );
+  };
+  await expect.poll(aligned).toBe(true);
+  // 往下滚到未改动区中后段(此前错位一路累积),仍逐行对齐
+  await panel.locator('.cm-mergeView').evaluate((root) => {
+    root.scrollTop = root.scrollHeight / 4;
+  });
+  await expect.poll(aligned).toBe(true);
+  // 各种宽度:窗口变窄(仍并排)后同样对齐
+  const size = window.viewportSize();
+  if (size) {
+    for (const width of [size.width - 37, size.width - 91]) {
+      await window.setViewportSize({ width, height: size.height });
+      if ((await panel.locator('.cm-mergeView').count()) === 0) break;
+      await expect.poll(aligned).toBe(true);
+    }
+  }
+});

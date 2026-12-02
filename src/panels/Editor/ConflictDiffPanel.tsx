@@ -9,7 +9,8 @@
 // - 接受我的版本 / 使用磁盘版本(见 conflict-compare resolveConflict)。
 // - 两侧合计过大(CONFLICT_DIFF_MAX_CHARS)不计算差异,只显示提示;差异计算另有单次超时。
 // - 两侧跟随 editor.wordWrap / editor.lineNumbers / editor.lineHeight / 字号与字体缩放(VSCode diffEditor.wordWrap 默认 inherit),
-//   设置变化即时 reconfigure(editor-line-layout)。
+//   设置变化即时 reconfigure(editor-line-layout)。并排两侧文本区等宽(行号 gutter 共用占位、分隔线不占文本区):merge 只在
+//   差异块边界对齐,换行时同一未改动长行两侧须折成同样行数才逐行对齐。
 // Markdown 按源码文本比较(markdown 高亮)。BDD: src/__tests__/editor-save-conflict-compare/
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -69,6 +70,7 @@ import {
   conflictDiffLayoutFor,
   dirChangeTouchesFile,
   isConflictDiffTooLarge,
+  lineNumberSpacerFor,
   type ConflictDiffLayout,
 } from './conflict-diff-model';
 
@@ -160,7 +162,24 @@ const indicator = (mask: string) => ({
 
 // 静态主题都是模块级常量:EditorView.theme 每次调用生成新 StyleModule 且不卸载,放进挂载路径会每打开一次累积规则
 //(BDD: src/__tests__/long-session-accumulation/)。
-const diffLayoutTheme = EditorView.theme({ '&': { fontSize: 'inherit' }, '.cm-gutters': { border: 'none' } });
+/** 并排时两侧行号 gutter 共用的宽度占位(写在 .cm-mergeView 上的 CSS 字符串,见 lineNumberSpacerFor)。 */
+const LINE_NUMBER_SPACER_VAR = '--conflict-diff-line-number-spacer';
+
+const diffLayoutTheme = EditorView.theme({
+  '&': { fontSize: 'inherit' },
+  '.cm-gutters': { border: 'none' },
+  // 行号 gutter 末尾一个不可见、零高的占位,文本 = 两侧共用的「位数个 9」,内边距同行号元素(CodeMirror 基础主题 0 3px 0 5px):
+  // 两侧 gutter 宽度都取它(各自的占位位数 ≤ 它)→ 文本区等宽、未改动行两侧折行一致。未设变量(内联)→ 不生成。
+  '.cm-lineNumbers::after': {
+    content: `var(${LINE_NUMBER_SPACER_VAR}, none)`,
+    display: 'block',
+    height: '0',
+    overflow: 'hidden',
+    visibility: 'hidden',
+    padding: '0 3px 0 5px',
+    whiteSpace: 'nowrap',
+  },
+});
 
 /** 差异配色:取 git 装饰 token(已在亮 / 暗两套主题里给值),整行淡底 + 行内较深底;gutter 淡底 + 「−」/「+」指示符。 */
 const diffTheme = EditorView.theme({
@@ -185,8 +204,8 @@ const diffTheme = EditorView.theme({
   // 单栏内联:磁盘版本被删 / 改掉的行(只读块)与其中的行内差异,配色同左侧
   '.cm-deletedChunk': { backgroundColor: 'color-mix(in srgb, var(--md-git-deleted) 12%, transparent)' },
   '.cm-deletedChunk .cm-deletedText': { background: 'color-mix(in srgb, var(--md-git-deleted) 34%, transparent)' },
-  // 两侧之间的分隔线
-  '&.cm-merge-a': { borderRight: '1px solid var(--md-outline-variant)' },
+  // 两侧之间的分隔线画在左侧外层(.cm-mergeViewEditor,见 MergeHost 容器类名),不画在编辑器上:flex-basis 0 的两栏按外框分配
+  // 剩余空间,边框画在编辑器里会让左侧文本区窄 1px、同一长行两侧折行不同
   '.cm-content': { padding: '8px 0' },
   // 强制颜色(高对比度):底色被抹掉,行内差异改画轮廓仍可辨;gutter 保住指示符(forced-color-adjust: none + 系统色:
   // Canvas 底上 CanvasText 的「−」/「+」)
@@ -361,6 +380,18 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     const selection = prev && prev.main.head <= initialDoc.length && prev.main.anchor <= initialDoc.length ? prev : undefined;
     let views: DiffViews;
     if (layout === 'split') {
+      // 两侧行号 gutter 共用宽度占位(任一侧行数变化即更新):文本区等宽,未改动的折行长行两侧逐行对齐
+      let split: MergeView | null = null;
+      const syncLineNumberSpacer = (): void => {
+        if (!split) return;
+        const spacer = JSON.stringify(lineNumberSpacerFor(split.a.state.doc.lines, split.b.state.doc.lines));
+        if (split.dom.style.getPropertyValue(LINE_NUMBER_SPACER_VAR) !== spacer) {
+          split.dom.style.setProperty(LINE_NUMBER_SPACER_VAR, spacer);
+        }
+      };
+      const spacerListener = EditorView.updateListener.of((u: ViewUpdate) => {
+        if (u.docChanged) syncLineNumberSpacer();
+      });
       const mv = new MergeView({
         a: {
           doc: diskText,
@@ -372,9 +403,10 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
             EditorView.updateListener.of((u: ViewUpdate) => {
               if (u.docChanged || u.selectionSet) report(u.view, 'a');
             }),
+            spacerListener,
           ],
         },
-        b: { doc: initialDoc, ...(selection ? { selection } : {}), extensions: mineExtensions },
+        b: { doc: initialDoc, ...(selection ? { selection } : {}), extensions: [...mineExtensions, spacerListener] },
         parent: host,
         highlightChanges: true,
         gutter: true,
@@ -382,6 +414,8 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       });
       // 两侧在同一个滚动容器(.cm-mergeView,overflow-y: auto)里:MergeView 用占位对齐两侧行,一起滚动
       mv.dom.style.height = '100%';
+      split = mv;
+      syncLineNumberSpacer();
       views = { a: mv.a, b: mv.b, dom: mv.dom, destroy: () => mv.destroy() };
     } else {
       // 单栏内联:磁盘版本被删 / 改掉的行以只读块显示在你的版本上方;不要逐块接受 / 拒绝按钮(动作在工具栏,同并排布局)
@@ -537,7 +571,8 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     <div
       ref={hostRef}
       data-conflict-diff-editors=""
-      className="h-full w-full overflow-hidden bg-canvas"
+      // 并排两栏间的分隔线画在左栏外层:两栏 flex-basis 0 按外框分配剩余空间,边框不占文本区(见 diffTheme 注释)
+      className="h-full w-full overflow-hidden bg-canvas [&_.cm-mergeViewEditor:first-child]:border-r [&_.cm-mergeViewEditor:first-child]:border-line"
       style={fontStyle}
     />
   );

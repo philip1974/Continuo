@@ -138,3 +138,50 @@ describe.each([
     }
   });
 });
+
+// 第 155 轮 A1:@codemirror/merge 只在差异块边界对齐两侧;两侧文本区宽度不同(左侧编辑器里 1px 分隔线、两侧行号位数不同)→
+// 自动换行时同一未改动长行两侧折行数不同、错位累积。两侧文本区须等宽(真实布局的逐行对齐见 e2e editor-save-conflict-compare)。
+describe('并排:两侧文本区等宽(未改动行两侧折行一致)', () => {
+  const lines = (n: number, tag: string) => Array.from({ length: n - 1 }, (_, i) => `${tag}${i}`).join('\n') + '\n';
+  const cssText = () => [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n').replace(/\s+/g, ' ');
+  const mergeView = () => document.querySelector<HTMLElement>('[data-conflict-diff-editors] .cm-mergeView')!;
+  const spacer = () => mergeView().style.getPropertyValue('--conflict-diff-line-number-spacer');
+
+  it('两侧行号 gutter 用同一占位(较长一侧的位数),任一侧行数跨位数即更新', async () => {
+    mocks.readFile.mockResolvedValue({ ok: true, data: lines(101, 'd') });
+    useEditorStore.setState({
+      tabs: [{ id: PATH, filePath: PATH, content: lines(32, 'm'), originalContent: 'orig', dirty: true }],
+      activeTabId: PATH,
+    });
+    width = 1200;
+    renderPanel();
+    await flush();
+    expect(spacer()).toBe('"999"');
+    // 行号 gutter 末尾的占位读这个变量、内边距同行号元素(CodeMirror 基础主题 0 3px 0 5px)
+    expect(cssText()).toMatch(
+      /\.cm-lineNumbers::after \{[^}]*content: var\(--conflict-diff-line-number-spacer, none\);[^}]*padding: 0 3px 0 5px;/,
+    );
+    // 「你的版本」长到四位数行 → 占位随之变宽
+    const [, b] = editors();
+    act(() => viewOf(b!).dispatch({ changes: { from: 0, insert: lines(1000, 'n') } }));
+    expect(spacer()).toBe('"9999"');
+  });
+
+  it('分隔线画在左栏外层(不占文本区),不画在左侧编辑器上', async () => {
+    width = 1200;
+    renderPanel();
+    await flush();
+    expect(cssText()).not.toMatch(/cm-merge-a\s*\{[^}]*border-right/);
+    expect(document.querySelector('[data-conflict-diff-editors]')!.className).toContain(
+      '[&_.cm-mergeViewEditor:first-child]:border-r',
+    );
+  });
+
+  it('内联:不设占位(单栏无需对齐)', async () => {
+    width = 600;
+    renderPanel();
+    await flush();
+    expect(document.querySelector('[data-conflict-diff-editors] .cm-mergeView')).toBeNull();
+    expect(editors()[0]!.closest('[data-conflict-diff-editors]')!.querySelector('[style*="--conflict-diff"]')).toBeNull();
+  });
+});

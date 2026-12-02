@@ -7,6 +7,7 @@ import {
   conflictDiffLayoutFor,
   dirChangeTouchesFile,
   isConflictDiffTooLarge,
+  lineNumberSpacerFor,
 } from '@/panels/Editor/conflict-diff-model';
 
 describe('isConflictDiffTooLarge', () => {
@@ -60,5 +61,15 @@ describe('conflictDiffLayoutFor(VSCode useInlineViewWhenSpaceIsLimited,width <= 
     expect(conflictDiffLayoutFor(0, 'split')).toBe('split');
     expect(conflictDiffLayoutFor(0, 'unified')).toBe('unified');
     expect(conflictDiffLayoutFor(Number.NaN, 'unified')).toBe('unified');
+  });
+});
+
+describe('lineNumberSpacerFor(并排两侧行号 gutter 共用宽度占位)', () => {
+  it('取两侧较长文档行数的位数个 9,与哪一侧较长无关', () => {
+    expect(lineNumberSpacerFor(1101, 302)).toBe('9999');
+    expect(lineNumberSpacerFor(302, 1101)).toBe('9999');
+    expect(lineNumberSpacerFor(99, 9)).toBe('99');
+    expect(lineNumberSpacerFor(100, 1)).toBe('999');
+    expect(lineNumberSpacerFor(1, 1)).toBe('9');
   });
 });

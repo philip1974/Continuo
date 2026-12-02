@@ -39,6 +39,12 @@
      生效)、`editor.lineNumbers`(关 → 只隐藏行号,变更 gutter 照常)、`editor.lineHeight`(与代码编辑器同一来源
      `--wm-editor-line-height`,字体缩放时一并放大)、字号与字体族;设置运行时变化即时 reconfigure,不重建视图
      (共享片段 `editor-line-layout.ts`)。
+   - 并排两侧文本区等宽,自动换行时未改动的长行两侧折行一致、逐行顶端对齐(第 155 轮 A1:@codemirror/merge 只在差异块边界 /
+     文档末尾插垫高块,不逐行对齐;此前左侧编辑器里 1px 分隔线、两侧行号位数不同使文本区宽度不同,折行数不同的高度差一路累积到
+     下一处差异):两侧行号 gutter 末尾放同一个不可见占位(两侧较长文档行数的位数个「9」,`lineNumberSpacerFor`,任一侧行数
+     跨位数即更新)→ gutter 等宽;分隔线画在左栏外层 `.cm-mergeViewEditor`(两栏 flex-basis 0 按外框分配剩余空间,边框不占
+     文本区)。同宽、同字体、同文本 ⇒ 同折行。(偏离:VSCode `diffEditorViewZones` 在差异外按逐行高度差插对齐块;这里让两侧
+     折行本身一致,不另插块。)
    - 两侧合计超过 `CONFLICT_DIFF_MAX_CHARS` → 不计算差异,显示提示;接受 / 使用磁盘版本仍可用。差异计算另有单次超时上限。
 4. 动作(工具栏按钮 + 命令面板命令 `workbench.files.action.acceptLocalChanges` / `workbench.files.action.revertLocalChanges`,
    「文件」分类、无默认键、三语标题;命令作用于触发窗口的活动差异 tab,活动面板不是差异 tab → 什么也不做):
