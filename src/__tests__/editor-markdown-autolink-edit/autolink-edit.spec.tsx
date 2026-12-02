@@ -176,6 +176,51 @@ for (const verbatim of [true, false]) {
       expect(links(b.view)).toEqual([['https://a.com/p', 'https://b.com']]);
     });
 
+    // 第 136 轮审计 A1:同一块(或改动波及的相邻块)里有同地址的裸链接时,`[文字](地址)` 的链接 mark 与它相同 —— 是不是自动链接按
+    // 这个链接自己的文字判定,不能按 mark 相等借用裸链接的认定(此前链接被去掉,保存成 `see tXt and …`,不报告写不出)
+    it('同地址裸链接旁的 `[文字](地址)` 改文字 → 链接仍在、地址不动', async () => {
+      const { crepe, view } = await open('see [tt](https://e.com/p) and https://e.com/p\n', verbatim);
+      typeAfter(view, 't', 'X');
+      expect(links(view)).toEqual([
+        ['tXt', 'https://e.com/p'],
+        ['https://e.com/p', 'https://e.com/p'],
+      ]);
+      expect(crepe.getMarkdown()).toBe('see [tXt](https://e.com/p) and https://e.com/p\n');
+    });
+
+    // 打开即改的路径:Crepe 的标题 id 同步(syncHeadingIdPlugin)打开时对标题 setNodeMarkup(只改块属性的结构性 ReplaceAroundStep),
+    // 跟随把它当成编辑、波及下一段的裸链接 → 按 mark 相等误认标题链接。只改块属性 / 包裹的结构性步骤不算编辑文字,不触发跟随
+    it('标题里的 `[文字](地址)`、下一段是同地址裸链接 → 打开不改文档;别处编辑后保存标题链接仍在', async () => {
+      const md = '## [t](https://e.com/p)\n\nhttps://e.com/p\n\nother\n';
+      const { crepe, view } = await open(md, verbatim);
+      expect(links(view)).toEqual([
+        ['t', 'https://e.com/p'],
+        ['https://e.com/p', 'https://e.com/p'],
+      ]);
+      typeAfter(view, 'other', '!');
+      expect(crepe.getMarkdown()).toBe('## [t](https://e.com/p)\n\nhttps://e.com/p\n\nother!\n');
+    });
+
+    it('去掉链接的网址所在段改成标题 / 包进引用(只改块属性 / 包裹)→ 不补回链接', async () => {
+      for (const make of ['heading', 'blockquote'] as const) {
+        // 网址在块首(结构性步骤的映射区间在块的两端)
+        const { view } = await open('a@example.com mail\n', verbatim);
+        const link = view.state.schema.marks.link!;
+        view.dispatch(view.state.tr.removeMark(0, view.state.doc.content.size, link));
+        expect(links(view)).toEqual([]);
+        const end = view.state.doc.firstChild!.nodeSize;
+        const tr =
+          make === 'heading'
+            ? view.state.tr.setNodeMarkup(0, view.state.schema.nodes.heading!, { level: 1 })
+            : view.state.tr.wrap(view.state.doc.resolve(1).blockRange(view.state.doc.resolve(end - 1))!, [
+                { type: view.state.schema.nodes.blockquote! },
+              ]);
+        view.dispatch(tr);
+        expect(view.state.doc.firstChild!.type.name).toBe(make);
+        expect(links(view), make).toEqual([]);
+      }
+    });
+
     it('撤销 → 文字与地址一起回到原样', async () => {
       const { crepe, view } = await open(PARA, verbatim);
       typeAfter(view, 'https://example.com', '/p');

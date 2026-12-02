@@ -554,9 +554,10 @@ describe('行列快捷键(B6)', () => {
       '引用里的列表项里(多层)',
       '> - item\n>\n>   | Name | Value |\n>   | --- | :-: |\n>   | apple | 100 |\n>   | banana | 200 |\n',
     ],
+    // 分隔行不补空格:remark 写成 `| ------ | :---: |`(列对齐且分隔行补空格的写法与 remark 输出逐字相同,修复前也原样,不能鉴别)
     [
-      '有序列表项里的引用里(多层,列对齐的表格)',
-      '1. item\n\n   > | Name   | Value |\n   > | ------ | :---: |\n   > | apple  |  100  |\n   > | banana |  200  |\n',
+      '有序列表项里的引用里(多层,列对齐的表格、分隔行不补空格)',
+      '1. item\n\n   > | Name   | Value |\n   > |--------|:-----:|\n   > | apple  |  100  |\n   > | banana |  200  |\n',
     ],
   ])('%s的表格加一行:分隔行与未改的行原样,只多出新行', async (_name, md) => {
     const { crepe, view } = await open(md);
@@ -572,12 +573,21 @@ describe('行列快捷键(B6)', () => {
     expect(await reopenRows(crepe.getMarkdown())).toEqual(rows(view.state.doc));
   });
 
-  it('列表项里的表格改一格:分隔行与未改的行原样', async () => {
+  // 改一格是就地改原文(只差打的字,修复前即原样 —— 这一步只是守护);改两格 / 改出要转义的 `|` 就地改不了、整项重写,
+  // 修复前分隔行 `---` 被 remark 写成 `-`
+  it('列表项里的表格改格(改两格 / 打出 `|`,整项重写):分隔行与未改的行原样', async () => {
     const md = '- item\n\n  | Name | Value |\n  | --- | :-: |\n  | apple | 100 |\n  | banana | 200 |\n';
-    const { crepe, view } = await open(md);
-    caretAfter(view, 'apple');
-    type(view, 'X');
-    expect(crepe.getMarkdown()).toBe(md.replace('apple', 'appleX'));
+    const a = await open(md);
+    caretAfter(a.view, 'apple');
+    type(a.view, 'X');
+    expect(a.crepe.getMarkdown()).toBe(md.replace('apple', 'appleX'));
+    caretAfter(a.view, '200');
+    type(a.view, '0');
+    expect(a.crepe.getMarkdown()).toBe(md.replace('apple', 'appleX').replace('200', '2000'));
+    const b = await open(md);
+    caretAfter(b.view, 'apple');
+    type(b.view, 'a|b');
+    expect(b.crepe.getMarkdown()).toBe(md.replace('apple', 'applea\\|b'));
   });
 
   it('columnMap:列数相同按位置;插入 / 删除列按表头最长公共子序列', async () => {

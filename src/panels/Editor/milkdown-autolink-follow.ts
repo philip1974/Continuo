@@ -8,7 +8,8 @@
 //    地址 = 这部分(www. 补 http://,邮箱补 mailto:),其余去掉链接;GFM 不计入链接的结尾标点照常是文字,再往后打字链接随之延长。
 //    开头不再合法 / 前一个字符使它不再是链接(在链接前紧挨着打了字母、删掉了前面的空格)→ 去掉链接
 //  - 其它协议(`<ftp://…>` 之类)按 CommonMark 自动链接:取到空白为止,仍是「协议:…」形状 → 地址 = 文字,否则去掉链接
-//  - 文字 ≠ 地址的链接(`[文字](地址)`)不动
+//  - 文字 ≠ 地址的链接(`[文字](地址)`)不动 —— 按这段链接自己的文字判定(编辑前位置映射过来),同地址裸链接的 mark 与它相同,不按 mark 认
+//  - 只改块属性 / 包裹的结构性步骤(打开时的标题 id 同步、setNodeMarkup、wrap / lift)不算编辑
 //  - 编辑碰到的普通文字词(不含链接、不在代码 / 代码块里)按 GFM 认作链接 → 补链接(新打的网址 / www. / 邮箱、`https//…` 补上 `:`;
 //    粘贴的纯文本同理)。与保存后重新打开 / GitHub / VSCode 纯文本一致;否则序列化按 GFM 转义成 `https\://…` / `www\.…` / `a\@…`。
 //    补链接与触发它的那次输入同一步撤销;只去掉链接(只改 mark)不算编辑文字,不补回 —— 但 Markdown 里裸写的网址本就是链接,
@@ -19,7 +20,7 @@
 
 import { Mark, type MarkType, type Node as PmNode } from '@milkdown/kit/prose/model';
 import type { EditorState, Transaction } from '@milkdown/kit/prose/state';
-import { Mapping } from '@milkdown/kit/prose/transform';
+import { Mapping, ReplaceAroundStep } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
 
 interface Run {
@@ -206,14 +207,23 @@ function delimiterBetween(prev: readonly Mark[], next: readonly Mark[], link: Ma
 
 /** 编辑前的一个自动链接(文字 = 地址)。literal:恰是 GFM 会认出的那一段(裸链接),否则只有 `<url>` 才成立。 */
 interface OldAutolink {
-  readonly mark: Mark;
   readonly gfm: boolean;
   readonly literal: boolean;
 }
 
-/** 编辑前、改动所在文本块里的自动链接。 */
-function oldAutolinks(doc: PmNode, ranges: readonly [number, number][], type: MarkType, parse: ParseMarkdown): OldAutolink[] {
-  const out: OldAutolink[] = [];
+/** 编辑前的一段链接(编辑前文档里的位置);auto:是自动链接时的认定,`[文字](地址)` → null。 */
+interface OldLink {
+  readonly from: number;
+  readonly to: number;
+  readonly mark: Mark;
+  readonly auto: OldAutolink | null;
+}
+
+/**
+ * 编辑前、改动所在文本块里的链接段(含 `[文字](地址)`:同地址的文字链接与裸链接 mark 相同,只能按位置区分 —— 第 136 轮审计 A1)。
+ */
+function oldLinks(doc: PmNode, ranges: readonly [number, number][], type: MarkType, parse: ParseMarkdown): OldLink[] {
+  const out: OldLink[] = [];
   const seen = new Set<number>();
   for (const [a, b] of ranges) {
     doc.nodesBetween(Math.max(0, a - 1), Math.min(doc.content.size, b + 1), (block, pos) => {
@@ -222,7 +232,10 @@ function oldAutolinks(doc: PmNode, ranges: readonly [number, number][], type: Ma
       seen.add(pos);
       let words: Word[] | null = null;
       for (const run of linkRuns(block, pos + 1, type)) {
-        if (!isAutolink(run.text, run.mark.attrs.href as string, run.mark.attrs.title)) continue;
+        if (!isAutolink(run.text, run.mark.attrs.href as string, run.mark.attrs.title)) {
+          out.push({ from: run.from, to: run.to, mark: run.mark, auto: null });
+          continue;
+        }
         const gfm = isGfmShaped(run.text);
         words ??= wordsIn(block, pos + 1, type);
         const word = words.find((w) => w.from <= run.from && run.to <= w.to);
@@ -233,7 +246,7 @@ function oldAutolinks(doc: PmNode, ranges: readonly [number, number][], type: Ma
           (gfmLiteralLinks(parse, word.before, word.text) ?? []).some(
             (l) => word.from + l.from === run.from && l.length === run.text.length && l.href === run.mark.attrs.href,
           );
-        out.push({ mark: run.mark, gfm, literal });
+        out.push({ from: run.from, to: run.to, mark: run.mark, auto: { gfm, literal } });
       }
       return false;
     });
@@ -275,14 +288,25 @@ export function followEditedAutolinks(
   if (!trs.some((tr) => tr.docChanged)) return null;
   const mapping = new Mapping();
   for (const tr of trs) mapping.appendMapping(tr.mapping);
-  // 改动在编辑前 / 编辑后文档里的区间
+  // 改动在编辑前 / 编辑后文档里的区间。只改块属性 / 包裹的结构性步骤(setNodeMarkup、wrap、lift:structure 的 ReplaceAroundStep)
+  // 不改文字,不算编辑 —— 打开时 Crepe 的标题 id 同步(syncHeadingIdPlugin)就是这种事务,不能借此改动链接(第 136 轮审计 A1)
+  const steps = trs.flatMap((tr) => tr.steps);
   const ranges: [number, number][] = [];
   mapping.maps.forEach((map, i) => {
+    const step = steps[i];
+    // structure 不在类型声明里(prosemirror-transform 内部字段),从公开的 toJSON 取;ReplaceAroundStep 的切片只是包裹节点,很小
+    if (step instanceof ReplaceAroundStep && step.toJSON().structure === true) return;
     const back = mapping.slice(0, i).invert();
     map.forEach((from, to) => ranges.push([back.map(from, -1), back.map(to, 1)]));
   });
-  const autos = oldAutolinks(oldState.doc, ranges, type, parse);
-  const infoOf = (mark: Mark): OldAutolink | undefined => autos.find((o) => o.mark.eq(mark));
+  if (ranges.length === 0) return null;
+  const olds = oldLinks(oldState.doc, ranges, type, parse);
+  // 编辑后的一段链接在编辑前的认定:与之重叠(编辑前的位置映射过来)的同一 mark 的链接段都是自动链接时才算;
+  // 碰到 `[文字](地址)`(同地址时 mark 相同)→ 不算(不能按 mark 相等借用别处裸链接的认定)
+  const infoOf = (run: { readonly from: number; readonly to: number; readonly mark: Mark }): OldAutolink | undefined => {
+    const hit = olds.filter((o) => o.mark.eq(run.mark) && mapping.map(o.from, -1) < run.to && run.from < mapping.map(o.to, 1));
+    return hit.length > 0 && hit.every((o) => o.auto) ? hit[0]!.auto! : undefined;
+  };
   const doc = newState.doc;
   let out: Transaction | null = null;
   const tr = (): Transaction => (out ??= newState.tr);
@@ -295,11 +319,11 @@ export function followEditedAutolinks(
       if (block.type.spec.code || done.has(`b${pos}`)) return false;
       done.add(`b${pos}`);
       const start = pos + 1;
-      const runs = linkRuns(block, start, type).filter((r) => infoOf(r.mark) !== undefined);
+      const runs = linkRuns(block, start, type).filter((r) => infoOf(r) !== undefined);
       const touched = (from: number, to: number): boolean => from <= nb && to >= na;
       for (const run of runs) {
         if (!touched(run.from, run.to)) continue;
-        const info = infoOf(run.mark)!;
+        const info = infoOf(run)!;
         if (info.literal) {
           // 链接中间打了空格:空白不带链接(两边的词下面各自认定)
           for (const m of run.text.matchAll(/\s+/gu)) tr().removeMark(run.from + m.index, run.from + m.index + m[0].length, type);
@@ -321,9 +345,9 @@ export function followEditedAutolinks(
           for (const l of found) tr().addMark(word.from + l.from, word.from + l.from + l.length, type.create({ href: l.href }));
           continue;
         }
-        if (!inWord.every((r) => infoOf(r.mark)!.literal)) continue;
+        if (!inWord.every((r) => infoOf(r)!.literal)) continue;
         // 词里还有别的链接(`[文字](地址)`)→ 不动
-        if (linkRuns(block, start, type).some((r) => r.from < word.to && r.to > word.from && !infoOf(r.mark))) continue;
+        if (linkRuns(block, start, type).some((r) => r.from < word.to && r.to > word.from && !infoOf(r))) continue;
         const current = inWord.map((r) => {
           const from = Math.max(r.from, word.from);
           return { from: from - word.from, length: Math.min(r.to, word.to) - from, href: r.mark.attrs.href as string };
