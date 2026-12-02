@@ -11,7 +11,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, cleanup, act } from '@testing-library/react';
+
+const announceMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/announce', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/announce')>()),
+  announce: announceMock,
+}));
+
 import {
+  SETTINGS_SEARCH_ANNOUNCE_DELAY_MS,
   SettingsPanel,
   buildSearchableSettingItems,
   buildSettingSearchHaystack,
@@ -533,10 +541,73 @@ describe('SettingsPanel · 搜索模式', () => {
     fireEvent.change(input, { target: { value: '主题' } });
     expect(container.textContent).toMatch(/匹配\s*1\s*项/);
     expect(container.querySelector('nav')!.className).toContain('opacity-40');
-    // a11y(A54):搜索结果摘要须在 live region(role=status)播报匹配数量/无结果。
-    const status = container.querySelector('[role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toMatch(/匹配/);
+  });
+
+  // a11y(A54):匹配数量 / 无结果经常驻播报区播报(VSCode renderResultCountMessages → aria.status)。计数行随搜索结果区
+  // 挂载,自身做 live region 时与内容同一次提交出现,从空查询开始搜索的第一次结果读屏不播报。
+  it('a11y · 结果计数经常驻播报区播报:从空查询开始的第一次也播,输入停下后才播一次,计数行本身不是 live region', () => {
+    vi.useFakeTimers();
+    try {
+      announceMock.mockClear();
+      const { container } = render(
+        <SettingsPanel registry={makeReg()} itemRegistry={makeItemReg()} />,
+      );
+      const input = container.querySelector('input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '主' } });
+      fireEvent.change(input, { target: { value: '主题' } });
+      expect(announceMock).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(SETTINGS_SEARCH_ANNOUNCE_DELAY_MS));
+      expect(announceMock).toHaveBeenCalledTimes(1);
+      expect(announceMock.mock.calls[0]![0]).toMatch(/匹配\s*1\s*项/);
+      expect(container.querySelector('[role=status], [aria-live]')).toBeNull();
+
+      fireEvent.change(input, { target: { value: 'zzz_no_match' } });
+      act(() => vi.advanceTimersByTime(SETTINGS_SEARCH_ANNOUNCE_DELAY_MS));
+      expect(announceMock).toHaveBeenCalledTimes(2);
+      expect(announceMock.mock.calls[1]![0]).toContain('未找到匹配');
+
+      // 离开搜索:待播的计数作废
+      fireEvent.change(input, { target: { value: '主题' } });
+      fireEvent.change(input, { target: { value: '' } });
+      act(() => vi.advanceTimersByTime(SETTINGS_SEARCH_ANNOUNCE_DELAY_MS));
+      expect(announceMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // VSCode settingsEditor2:目录切换分类后 settingsTree.scrollTop = 0;输入触发的搜索完成后(onDidFinishSearch)同样归零。
+  it('切换分类、查询改变(进入 / 换词 / 离开搜索)后内容区回到顶部;同一查询内结果刷新不归零', () => {
+    const itemReg = makeItemReg();
+    const { container } = render(<SettingsPanel registry={makeReg()} itemRegistry={itemReg} />);
+    const content = container.querySelector('nav')!.nextElementSibling as HTMLElement;
+    const input = container.querySelector('input') as HTMLInputElement;
+    const navBtns = () => container.querySelectorAll('nav button');
+
+    content.scrollTop = 500;
+    fireEvent.click(navBtns()[1]!);
+    expect(content.scrollTop).toBe(0);
+
+    // 点当前分类:不算切换
+    content.scrollTop = 300;
+    fireEvent.click(navBtns()[1]!);
+    expect(content.scrollTop).toBe(300);
+
+    fireEvent.change(input, { target: { value: 'a' } });
+    expect(content.scrollTop).toBe(0);
+    content.scrollTop = 200;
+    fireEvent.change(input, { target: { value: 'a ' } }); // 规范化后查询不变
+    expect(content.scrollTop).toBe(200);
+    act(() => {
+      itemReg.register({ id: 'plugins.late.a', title: 'Late A', type: 'boolean', default: false, category: 'pluginland' });
+    });
+    expect(content.scrollTop).toBe(200);
+    fireEvent.change(input, { target: { value: 'ab' } });
+    expect(content.scrollTop).toBe(0);
+
+    content.scrollTop = 200;
+    fireEvent.change(input, { target: { value: '' } });
+    expect(content.scrollTop).toBe(0);
   });
 
   it('match 命中 title / description / id', () => {

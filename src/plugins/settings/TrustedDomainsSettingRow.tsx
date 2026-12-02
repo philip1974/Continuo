@@ -2,8 +2,9 @@
 // 值在 main(外链确认在 main 判定,确认框里的「信任 <域名>」由 main 写入):挂载时读,订阅 main 的变更广播,增删经 IPC 整体替换。
 // BDD: src/__tests__/external-link-trusted-domains/
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button, IconButton, Input } from '@/design';
+import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { useT } from '@/i18n';
 import { coApi } from '@/lib/co-api';
 import { CloseIcon } from '@/lib/ui-icons';
@@ -65,6 +66,29 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
     }
   };
 
+  // 移除后该项(连同焦点所在的移除按钮)消失 → 焦点移到原位置的下一项(没有则上一项)的移除按钮,用户项清空则移到添加输入框
+  //(APG:焦点移到逻辑最近元素;VSCode settingsWidgets renderList 重绘后把焦点交给选中行)。等该项真正离开列表(写回应答
+  // 与 main 广播谁先到都行)再移;焦点已被移到列表外(如开始在输入框打字)则不抢。
+  const listRef = useRef<HTMLUListElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [focusAfterRemove, setFocusAfterRemove] = useState<{ domain: string; index: number } | null>(null);
+  useEffect(() => {
+    if (focusAfterRemove === null || user.includes(focusAfterRemove.domain)) return;
+    setFocusAfterRemove(null);
+    const list = listRef.current;
+    if (list === null || !focusWithinOrLost(list.ownerDocument, list)) return;
+    const buttons = list.querySelectorAll<HTMLElement>('[data-trusted-domain-remove]');
+    const next = buttons.length > 0 ? buttons[Math.min(focusAfterRemove.index, buttons.length - 1)] : null;
+    (next ?? inputRef.current)?.focus();
+  }, [focusAfterRemove, user]);
+
+  const remove = (domain: string, index: number) => {
+    setFocusAfterRemove({ domain, index });
+    void save(user.filter((x) => x !== domain)).then((ok) => {
+      if (!ok) setFocusAfterRemove(null);
+    });
+  };
+
   const add = (e: FormEvent) => {
     e.preventDefault();
     const value = draft.trim();
@@ -98,21 +122,22 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
               {t('settings.trusted_domains.not_saved')}
             </div>
           )}
-          <ul aria-labelledby={titleId} className="flex flex-col gap-1">
+          <ul ref={listRef} aria-labelledby={titleId} className="flex flex-col gap-1">
             {defaults.map((d) => (
               <li key={`default:${d}`} className="flex min-h-6 items-center gap-2 text-xs text-fg-muted">
                 <code className="min-w-0 flex-1 break-all font-mono">{d}</code>
                 <Badge size="xs">{t('settings.trusted_domains.default_badge')}</Badge>
               </li>
             ))}
-            {user.map((d) => (
+            {user.map((d, i) => (
               <li key={`user:${d}`} className="flex min-h-6 items-center gap-2 text-xs text-fg">
                 <code className="min-w-0 flex-1 break-all font-mono">{d}</code>
                 <IconButton
                   size="xs"
                   title={t('settings.trusted_domains.remove', { domain: d })}
                   aria-label={t('settings.trusted_domains.remove', { domain: d })}
-                  onClick={() => void save(user.filter((x) => x !== d))}
+                  data-trusted-domain-remove=""
+                  onClick={() => remove(d, i)}
                 >
                   <CloseIcon size={12} />
                 </IconButton>
@@ -124,6 +149,7 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
           </ul>
           <form className="flex min-w-0 items-center gap-2" onSubmit={add}>
             <Input
+              ref={inputRef}
               type="text"
               size="sm"
               aria-label={t('settings.trusted_domains.input_label')}

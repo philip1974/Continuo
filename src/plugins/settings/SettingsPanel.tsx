@@ -6,8 +6,9 @@
 //
 // BDD: src/__tests__/settings-panel/
 
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconButton, Input, MenuItem } from '@/design';
+import { announce } from '@/lib/announce';
 import { DropdownMenu } from '@/lib/dropdown-menu';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { isImeComposing } from '@/design/ime';
@@ -54,6 +55,8 @@ const SETTINGS_TAB_INITIAL_CLASS_NAME =
 /** 右侧内容区:窄面板时缩小内边距。 */
 export const SETTINGS_CONTENT_CLASS_NAME =
   'min-w-0 flex-1 overflow-y-auto px-4 py-4 text-xs text-fg-muted @2xl/settings:px-8 @2xl/settings:py-6';
+/** 搜索结果计数在输入停下多久后播报(VSCode settingsEditor2 SEARCH_DEBOUNCE)。 */
+export const SETTINGS_SEARCH_ANNOUNCE_DELAY_MS = 200;
 const SETTINGS_TAB_BUTTON_ACTIVE_CLASS_NAME = `${SETTINGS_TAB_BUTTON_BASE_CLASS_NAME} border-accent bg-hover text-fg`;
 const SETTINGS_TAB_BUTTON_INACTIVE_CLASS_NAME = `${SETTINGS_TAB_BUTTON_BASE_CLASS_NAME} border-transparent text-fg-muted hover:bg-hover/50`;
 
@@ -325,6 +328,15 @@ export function SettingsPanel({
   // 搜索模式仅由 query 判定(打磨 R49):普通浏览设置 tab 时不订阅 itemRegistry、
   // 不构建搜索 haystack —— 这些都搬进仅搜索模式才挂载的 SettingsSearchResults。
   const inSearch = trimmed.length > 0;
+  // 各分类与搜索结果共用一个滚动容器:切换分类、查询改变(含进入 / 离开搜索)后内容区回到顶部,否则保留上一页的
+  // scrollTop、新页开头被遮住(VSCode settingsEditor2:目录切换分类后 settingsTree.scrollTop = 0,onDidFinishSearch
+  // 在输入触发的搜索后同样归零)。同一查询内结果刷新(注册表 / 语言变化、改值)不归零 —— VSCode 设置值变化走
+  // onConfigUpdate,不归零。
+  const contentRef = useRef<HTMLDivElement>(null);
+  const contentKey = inSearch ? `search:${trimmed}` : `tab:${active?.id ?? ''}`;
+  useLayoutEffect(() => {
+    if (contentRef.current !== null) contentRef.current.scrollTop = 0;
+  }, [contentKey]);
 
   return (
     <div className="@container/settings flex h-full flex-col bg-canvas">
@@ -433,7 +445,7 @@ export function SettingsPanel({
             ))
           )}
         </nav>
-        <div className={SETTINGS_CONTENT_CLASS_NAME}>
+        <div ref={contentRef} className={SETTINGS_CONTENT_CLASS_NAME}>
           {inSearch ? (
             <SettingsSearchResults itemRegistry={itemRegistry} trimmed={trimmed} />
           ) : active ? (
@@ -492,15 +504,28 @@ function SettingsSearchResults({
   }, [trimmed, searchable]);
   const nameOf = usePluginNameOf();
   const matchedBuckets = useMemo(() => groupSearchResults(matched, nameOf), [matched, nameOf]);
+  const countText =
+    matched.length === 0
+      ? t('settings.panel.no_match', { q: trimmed })
+      : t('settings.panel.matched', { count: matched.length, q: trimmed });
+
+  // a11y(A54,A53 同族):焦点在搜索框时须播报匹配数量 / 无结果。本组件进入搜索模式才挂载,计数行若自身是 live region,
+  // 会与内容同一次提交出现,从空查询开始搜索的第一次结果多数读屏不播报(MDN Live regions)→ 经常驻播报区 announce
+  //(VSCode renderResultCountMessages 每次 aria.status(resultString))。按 VSCode SEARCH_DEBOUNCE(200ms)在输入停下后
+  // 播报一次,不逐键念;结果重新计算(查询 / 注册表 / 语言变化)才播,改值不播。
+  const countRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      announce(countText, { doc: countRef.current?.ownerDocument });
+    }, SETTINGS_SEARCH_ANNOUNCE_DELAY_MS);
+    return () => clearTimeout(timer);
+    // matched:同一文本的重新计算(如注册表变化)也照 VSCode 再播一次。
+  }, [countText, matched]);
 
   return (
     <div>
-      {/* a11y(A54,A53 同族):搜索结果计数/无匹配随输入变化,焦点在搜索框时须 live region
-          (role=status/polite)播报匹配数量/无结果。 */}
-      <div className="mb-3 text-fg-dim" role="status">
-        {matched.length === 0
-          ? t('settings.panel.no_match', { q: trimmed })
-          : t('settings.panel.matched', { count: matched.length, q: trimmed })}
+      <div ref={countRef} className="mb-3 text-fg-dim">
+        {countText}
       </div>
       {matchedBuckets.map((bucket) => (
         <section key={bucket.key} className="first:mt-0 [&:not(:first-child)]:mt-10">

@@ -39,6 +39,14 @@
   只参与搜索:中文「字体大小」找到标题为「字号」的编辑器 / 终端字号
 - `@modified`(VSCode parseQuery 的 MODIFIED_SETTING_TAG):只列已修改(有 override)的设置项,可单独用,也可与词、`@id:` 组合;
   按查询变化那一刻的已修改集合过滤 —— 在结果里重置某项后该行不立即消失(VSCode 同:只刷新该行,不重新过滤),改查询后才按新集合
+- 内容区滚动(各分类与搜索结果共用一个滚动容器):切换分类、查询改变(进入搜索 / 换词 / 离开搜索)后回到顶部(VSCode
+  settingsEditor2:目录切换分类后 `settingsTree.scrollTop = 0`,输入触发的搜索完成后 `onDidFinishSearch` 同样归零);
+  点当前分类、规范化后查询不变、同一查询内结果刷新(插件注册设置项、改值)不归零(VSCode 改值走 onConfigUpdate,不归零)。
+  刻意差异:离开搜索也归零(VSCode 离开搜索回到整棵设置树,不显式归零;Continuo 回到当前分类页,同切换分类)
+- 结果计数(「匹配 N 项」/「未找到匹配」)静态显示,经常驻播报区(`src/lib/announce.ts`,见 `live-announcer`)polite 播报:
+  计数行本身不是 live region(它随搜索结果区挂载,与内容同次提交出现,从空查询开始的第一次结果读屏不播报)。照 VSCode
+  `SEARCH_DEBOUNCE`(200ms)在输入停下后播一次,离开搜索时待播作废;结果重新计算(查询 / 注册表 / 语言变化)才播。
+  刻意差异:改值不播(VSCode renderTree 每次 config 更新都 `aria.status` 计数,Continuo 改值不重算结果,不重复播报)
 - 带查询打开(`requestSearchQuery` / `openSettingsWithQuery`,VSCode `openSettings({ query })` + `focusSearch`):面板挂载时或
   已打开时收到请求 → 取走查询(只用一次)、填进搜索框并聚焦
 

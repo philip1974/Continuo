@@ -46,6 +46,8 @@
 ### 设置页(`trusted-domains-settings.spec.tsx`)
 
 - 通用页「受信任的域」(`workbench.trustedDomains`,可搜索、`@id:` 定位):默认项只读;用户项可移除;输入框 + 「添加」
+- 移除后焦点(见 `settings-focus-after-action`):原位置下一项(没有则上一项)的移除按钮,用户项清空则到添加输入框;写回期间
+  焦点已移到列表外不抢,写回失败焦点留在原按钮
 - 值在 main(不进设置值 store),经 IPC 读写;确认框里「信任 <域名>」等别处的变更经广播实时出现
 - 命令「首选项: 管理受信任的域」(`workbench.action.manageTrustedDomain`,VSCode 同 id)打开设置并以 `@id:workbench.trustedDomains` 过滤
 

@@ -69,6 +69,52 @@ describe('设置页「受信任的域」', () => {
     expect(await screen.findByText(t('settings.trusted_domains.empty'))).toBeTruthy();
   });
 
+  // a11y(settings-focus-after-action):被移除项连同获焦的移除按钮消失 → 焦点不掉到 body,移到下一项 / 上一项的移除按钮,
+  // 用户项清空则移到添加输入框(VSCode settingsWidgets renderList 重绘后焦点交给选中行)。
+  it('移除后焦点:下一项的移除按钮 → 没有下一项时上一项 → 清空后添加输入框', async () => {
+    h.user = ['https://a.test', 'https://b.test', 'https://c.test'];
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://a.test');
+    const removeOf = (d: string) =>
+      screen.getByRole('button', { name: t('settings.trusted_domains.remove', { domain: d }) });
+
+    removeOf('https://b.test').focus();
+    fireEvent.click(removeOf('https://b.test'));
+    await waitFor(() => expect(screen.queryByText('https://b.test')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(removeOf('https://c.test')));
+
+    fireEvent.click(removeOf('https://c.test'));
+    await waitFor(() => expect(screen.queryByText('https://c.test')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(removeOf('https://a.test')));
+
+    fireEvent.click(removeOf('https://a.test'));
+    await screen.findByText(t('settings.trusted_domains.empty'));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: t('settings.trusted_domains.input_label') })),
+    );
+  });
+
+  it('移除写回期间焦点已移到列表外(如输入框)→ 不抢焦点;写回失败 → 焦点留在原按钮', async () => {
+    h.user = ['https://a.test', 'https://b.test'];
+    let resolve: (v: unknown) => void = () => {};
+    h.set.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://a.test');
+    const input = screen.getByRole('textbox', { name: t('settings.trusted_domains.input_label') });
+    fireEvent.click(screen.getByRole('button', { name: t('settings.trusted_domains.remove', { domain: 'https://a.test' }) }));
+    input.focus();
+    await act(async () => resolve({ ok: true, data: ['https://b.test'] }));
+    expect(screen.queryByText('https://a.test')).toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    h.set.mockImplementationOnce(async () => ({ ok: false, error: { code: 'X', message: 'x' } }));
+    const removeB = screen.getByRole('button', { name: t('settings.trusted_domains.remove', { domain: 'https://b.test' }) });
+    removeB.focus();
+    fireEvent.click(removeB);
+    await waitFor(() => expect(h.set).toHaveBeenCalledTimes(2));
+    expect(document.activeElement).toBe(removeB);
+  });
+
   it('main 广播的变更(确认框里「信任 <域名>」)实时出现', async () => {
     render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
     await screen.findByText('https://saved.test');
