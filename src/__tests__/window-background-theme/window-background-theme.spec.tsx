@@ -37,11 +37,17 @@ import {
   currentWindowBackgroundColor,
   registerWindowIpc,
 } from '../../../electron/main/ipc/window.ipc';
+import { flushWindowThemeForTest } from '../../../electron/main/services/window-theme.service';
 import { ThemeProvider, useTheme } from '@/theme';
 import { WindowBackgroundSync } from '@/theme/WindowBackgroundSync';
 
 h.userData = mkdtempSync(join(tmpdir(), 'continuo-wbt-'));
-afterAll(() => rmSync(h.userData, { recursive: true, force: true }));
+afterAll(async () => {
+  // notify-theme 的持久化是后台串行写(不随 handler 返回而完成):先等写完再删目录,否则在途写盘撞上已删目录 →
+  // console.warn('[window-theme] persist failed') 落在环境销毁后 → vitest EnvironmentTeardownError、退出码 1。
+  await flushWindowThemeForTest();
+  rmSync(h.userData, { recursive: true, force: true });
+});
 
 const read = (rel: string): string => readFileSync(resolve(__dirname, '../../..', rel), 'utf-8');
 const surface = (css: string, sel: ':root' | '.dark'): string => {
