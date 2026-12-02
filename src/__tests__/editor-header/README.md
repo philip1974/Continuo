@@ -82,3 +82,6 @@
   自身尺寸不变、只有内容宽变)时(ResizeObserver 同时观察 tab 栏与每个 tab,tab 增删时换观察集合;渐隐同此更新;VSCode
   标签重绘后 layout → doLayoutTabsNonWrapping 按 scrollWidth 变化滚入。`tests/e2e/editor-tab-overflow-width-change.spec.ts`),
   按 tab 与 tab 栏的可视矩形直接设 tab 栏 `scrollLeft` —— 在左侧外左缘贴齐、在右侧外右缘贴齐、已可见不动。不用 `scrollIntoView`(会连带滚动 dock 等外层容器,且尺寸变化后不再校正)
+- 标签栏隐藏(`workbench.editor.showTabs` = none)再显示:tab 栏是新挂的 DOM、tab 列表没变 —— 滚入与渐隐绑在实际挂载的
+  tab 栏元素上(外层容器以回调 ref 存进 state 作 effect 依赖,同 `useRovingTabStops`):重新挂上即滚入激活 tab(含隐藏期间
+  ⌃Tab / 快速打开切过去的)、渐隐按新 tab 栏的滚动与尺寸更新(VSCode 重建标签控件后 layout 滚入)

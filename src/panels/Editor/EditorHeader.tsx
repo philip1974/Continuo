@@ -8,7 +8,7 @@
 //   - markdown 模式切换(Edit/Source/Preview)已搬到 EditorPanel 内的模式切换行(SegmentedControl)
 //     —— tab 行下方独立一行,与编辑器同宽,视觉上更干净。
 
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type WheelEvent } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type WheelEvent } from 'react';
 import {
   getEffectiveMode,
   groupActiveTabIdOf,
@@ -146,10 +146,13 @@ function observeTabBarSizes(list: HTMLElement, onResize: () => void): (() => voi
   return () => ro.disconnect();
 }
 
-function useTabOverflowFades(wrapper: RefObject<HTMLDivElement | null>, tabsKey: unknown) {
+/**
+ * tab 栏外层容器以 state 持有(回调 ref):标签栏隐藏(showTabs = none)再显示时 tab 栏是新挂的 DOM 而 tab 列表没变,
+ * 依赖里放元素本身,滚入与渐隐才会绑到新挂的 tab 栏(同 useRovingTabStops)。
+ */
+function useTabOverflowFades(host: HTMLDivElement | null, tabsKey: unknown) {
   const [fades, setFades] = useState({ start: false, end: false });
   useEffect(() => {
-    const host = wrapper.current;
     const list = host?.querySelector<HTMLElement>('[role=tablist]');
     if (!host || !list) return;
     const update = (): void => {
@@ -165,7 +168,7 @@ function useTabOverflowFades(wrapper: RefObject<HTMLDivElement | null>, tabsKey:
       host.removeEventListener('scroll', update, true);
       stopObserving?.();
     };
-  }, [wrapper, tabsKey]);
+  }, [host, tabsKey]);
   return fades;
 }
 
@@ -193,18 +196,18 @@ function revealActiveTab(list: HTMLElement): void {
 
 /**
  * 激活 tab 变化(切换 / 新开 / 关闭后落到别的 tab)、tab 栏尺寸变化(窗口 / 面板缩放)以及 tab 宽度变化(git 装饰、语言切换)
- * 时把激活 tab 滚入可见区(已完全可见不动)。
+ * 时把激活 tab 滚入可见区(已完全可见不动);tab 栏重新挂上(标签栏隐藏后再显示)时同样滚入(VSCode 重建标签控件后 layout 滚入)。
  */
-function useRevealActiveTab(wrapper: RefObject<HTMLDivElement | null>, activeTabId: string | null, tabsKey: unknown) {
+function useRevealActiveTab(host: HTMLDivElement | null, activeTabId: string | null, tabsKey: unknown) {
   useLayoutEffect(() => {
-    const list = wrapper.current?.querySelector<HTMLElement>('[role=tablist]');
+    const list = host?.querySelector<HTMLElement>('[role=tablist]');
     if (list) revealActiveTab(list);
-  }, [wrapper, activeTabId, tabsKey]);
+  }, [host, activeTabId, tabsKey]);
   useEffect(() => {
-    const list = wrapper.current?.querySelector<HTMLElement>('[role=tablist]');
+    const list = host?.querySelector<HTMLElement>('[role=tablist]');
     if (!list) return;
     return observeTabBarSizes(list, () => revealActiveTab(list));
-  }, [wrapper, tabsKey]);
+  }, [host, tabsKey]);
 }
 
 const TAB_BAR_DROP_CLASS_NAME = 'bg-accent/20 ring-1 ring-inset ring-accent/60';
@@ -422,9 +425,9 @@ export const EditorHeader = memo(function EditorHeader({
   const focusEditorContent = useCallback(() => focusEditorContentNextFrame(headerRef.current), []);
   // 同名文件 tab 的区分后缀(VSCode:重名时文件名后弱化显示最短区分父路径)。
   const descriptions = useMemo(() => tabLabelDescriptions(tabsChrome.map((c) => c.filePath)), [tabsChrome]);
-  const tabsWrapperRef = useRef<HTMLDivElement>(null);
-  const fades = useTabOverflowFades(tabsWrapperRef, tabsChrome);
-  useRevealActiveTab(tabsWrapperRef, activeTabId, tabsChrome);
+  const [tabsWrapper, setTabsWrapper] = useState<HTMLDivElement | null>(null);
+  const fades = useTabOverflowFades(tabsWrapper, tabsChrome);
+  useRevealActiveTab(tabsWrapper, activeTabId, tabsChrome);
 
   // tab 右键菜单(VSCode 编辑器标签右键):关闭类 + 复制路径 / 复制相对路径 + 在系统文件管理器中显示。打开时才构建。
   // BDD: src/__tests__/tab-context-menu/
@@ -570,7 +573,7 @@ export const EditorHeader = memo(function EditorHeader({
     >
       {/* 溢出:tab 栏横向滚动(不显示滚动条,竖向滚轮也可滚),两侧渐隐遮罩提示还有被遮住的 tab。 */}
       <div
-        ref={tabsWrapperRef}
+        ref={setTabsWrapper}
         className="relative flex min-w-0 flex-1"
         onWheel={scrollTabsOnWheel}
         // 双击空白处 → 在本组新建无标题文件(VSCode 同;BDD: src/__tests__/editor-tabbar-new-untitled/)

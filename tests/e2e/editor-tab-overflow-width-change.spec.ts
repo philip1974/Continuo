@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { EDITOR_TABS } from './helpers/editor';
 import { explorerTreeItem, openTreeItem } from './helpers/explorer';
+import { openQuickOpen, quickOpenInput } from './helpers/palette';
 
 const NAMES = Array.from({ length: 14 }, (_, i) => `overflow-file-${String(i + 1).padStart(2, '0')}.ts`);
 
@@ -52,15 +53,31 @@ function tabBarState(window: Page): Promise<TabBarState> {
     });
 }
 
-test('14 个 tab 溢出,外部修改后 tab 出现 M 变宽:激活 tab 仍完全可见,渐隐按新内容宽更新', async ({ window, workspaceRoot }) => {
-  test.setTimeout(120_000);
+const nameRe = (name: string) => name.replace(/\./g, '\\.');
+
+/** 建 git 仓库、按顺序打开 14 个文件(最后一个激活),返回编辑器 tab 栏。 */
+async function openOverflowTabs(window: Page, workspaceRoot: string) {
   for (const name of NAMES) writeFileSync(path.join(workspaceRoot, name), `export const v = 0;\n`);
   initRepo(workspaceRoot);
   await expect(explorerTreeItem(window, /^README\.md$/)).toBeVisible({ timeout: 10_000 });
-  for (const name of NAMES) await openTreeItem(window, new RegExp(`^${name.replace(/\./g, '\\.')}$`));
+  for (const name of NAMES) await openTreeItem(window, new RegExp(`^${nameRe(name)}$`));
   const tabs = window.getByRole('tablist', { name: EDITOR_TABS });
   await expect(tabs.getByRole('tab')).toHaveCount(NAMES.length, { timeout: 10_000 });
-  await expect(tabs.getByRole('tab', { selected: true })).toHaveText(new RegExp(`^${NAMES.at(-1)!.replace(/\./g, '\\.')}`));
+  await expect(tabs.getByRole('tab', { selected: true })).toHaveText(new RegExp(`^${nameRe(NAMES.at(-1)!)}`));
+  return tabs;
+}
+
+/** 外部修改全部文件 → 每个 tab 出现 M(变宽,tab 栏自身尺寸不变)。 */
+async function modifyAllExternally(window: Page, workspaceRoot: string, widthBefore: number): Promise<void> {
+  for (const name of NAMES) writeFileSync(path.join(workspaceRoot, name), `export const v = 1;\n`);
+  const tabs = window.getByRole('tablist', { name: EDITOR_TABS });
+  await expect(tabs.locator('[data-git-letter]')).toHaveCount(NAMES.length, { timeout: 15_000 });
+  await expect.poll(async () => (await tabBarState(window)).scrollWidth, { timeout: 5_000 }).toBeGreaterThan(widthBefore);
+}
+
+test('14 个 tab 溢出,外部修改后 tab 出现 M 变宽:激活 tab 仍完全可见,渐隐按新内容宽更新', async ({ window, workspaceRoot }) => {
+  test.setTimeout(120_000);
+  const tabs = await openOverflowTabs(window, workspaceRoot);
 
   // 前提:溢出,激活的最后一个 tab 完全可见(已滚到底:右侧无渐隐、左侧有)
   await expect.poll(async () => (await tabBarState(window)).activeFullyVisible, { timeout: 5_000 }).toBe(true);
@@ -69,10 +86,7 @@ test('14 个 tab 溢出,外部修改后 tab 出现 M 变宽:激活 tab 仍完全
   expect(before.fadeEndShown).toBe(false);
   expect(before.fadeStartShown).toBe(true);
 
-  // 外部修改全部文件 → 每个 tab 出现 M(变宽),tab 栏自身尺寸不变
-  for (const name of NAMES) writeFileSync(path.join(workspaceRoot, name), `export const v = 1;\n`);
-  await expect(tabs.locator('[data-git-letter]')).toHaveCount(NAMES.length, { timeout: 15_000 });
-  await expect.poll(async () => (await tabBarState(window)).scrollWidth, { timeout: 5_000 }).toBeGreaterThan(before.scrollWidth);
+  await modifyAllExternally(window, workspaceRoot, before.scrollWidth);
   expect((await tabBarState(window)).clientWidth).toBe(before.clientWidth);
 
   await expect.poll(async () => (await tabBarState(window)).activeFullyVisible, { timeout: 5_000 }).toBe(true);
@@ -87,4 +101,43 @@ test('14 个 tab 溢出,外部修改后 tab 出现 M 变宽:激活 tab 仍完全
     list.scrollLeft = 0;
   });
   await expect.poll(async () => (await tabBarState(window)).fadeEndShown, { timeout: 5_000 }).toBe(true);
+});
+
+// 标签栏隐藏再显示:tab 栏是新挂的 DOM、tab 列表没变。滚入与渐隐要绑到新挂的 tab 栏 —— 隐藏期间快速打开切过去的 tab
+// 显示后滚入;之后 git 字母出现 tab 变宽,激活 tab 仍完全可见、渐隐随之更新。
+test('隐藏标签栏期间切到最后一个 tab,再显示:滚入可见;之后 tab 变宽仍滚入、渐隐随之更新', async ({ window, workspaceRoot }) => {
+  test.setTimeout(120_000);
+  const tabs = await openOverflowTabs(window, workspaceRoot);
+  // 切到第一个 tab:tab 栏滚到最左
+  await tabs.getByRole('tab', { name: new RegExp(`^${nameRe(NAMES[0]!)}`) }).click();
+  await expect.poll(async () => (await tabBarState(window)).scrollLeft, { timeout: 5_000 }).toBe(0);
+
+  const run = (id: string) => window.evaluate((cmd) => globalThis.__continuoTest!.executeCommand(cmd), id);
+  await run('workbench.action.hideEditorTabs');
+  await expect(tabs).toHaveCount(0, { timeout: 5_000 });
+  // 隐藏期间用快速打开切到最后一个文件
+  const last = NAMES.at(-1)!;
+  await openQuickOpen(window);
+  await quickOpenInput(window).fill(last);
+  await expect(window.locator(`.wm-modal-content li[title="${last}"]`)).toHaveCount(1, { timeout: 15_000 });
+  await window.keyboard.press('Enter');
+  await expect(quickOpenInput(window)).toBeHidden({ timeout: 5_000 });
+
+  await run('workbench.action.showMultipleEditorTabs');
+  await expect(tabs.getByRole('tab', { selected: true })).toHaveText(new RegExp(`^${nameRe(last)}`), { timeout: 5_000 });
+  await expect.poll(async () => (await tabBarState(window)).activeFullyVisible, { timeout: 5_000 }).toBe(true);
+  const shown = await tabBarState(window);
+  expect(shown.fadeStartShown).toBe(true);
+  expect(shown.fadeEndShown).toBe(false);
+
+  // 外部修改全部文件 → tab 变宽:激活 tab 仍完全可见
+  await modifyAllExternally(window, workspaceRoot, shown.scrollWidth);
+  await expect.poll(async () => (await tabBarState(window)).activeFullyVisible, { timeout: 5_000 }).toBe(true);
+
+  // 滚到最左:渐隐跟随新 tab 栏的滚动
+  await tabs.evaluate((list) => {
+    list.scrollLeft = 0;
+  });
+  await expect.poll(async () => (await tabBarState(window)).fadeEndShown, { timeout: 5_000 }).toBe(true);
+  expect((await tabBarState(window)).fadeStartShown).toBe(false);
 });
