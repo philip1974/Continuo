@@ -40,12 +40,17 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
      默认 wordDefinition)→ 全是空白的行 → 整个文档。第一步总是(子)单词:字符串 `'hel|lo world'` 先选 `hello`,注释里先选单词;
    - 括号:包住光标的每对 `()` `[]` `{}` 先选内部、再连括号(`foo(barBaz, qux)` 依次 `bar` → `barBaz` → `barBaz, qux` →
      `(barBaz, qux)`);多行括号再加「括号所在行首个非空白起 / 行首起」(左括号独占一行且与上一行首个非空白同列时从上一行起,
-     上一行只有一个字符也算);字符串 / 注释里的括号一律不算,光标所在的字符串 / 注释也一样(`log("see (de|tails", x)` 依次
-     `details` → `see (details` → `"see (details"` → `"see (details", x`);Shell / Ruby 等旧式模式的字符串 / 注释同样认得;模板 /
-     格式化字符串的插值(`${…}`)是代码,其中括号照常配对。纯文本(无语言)也能扩展(单词 → 括号 → 整个文档);多光标第一次扩展
-     共享一次括号扫描(22 万字符、1000 个光标不卡);
-   - 语法树(代替各语言的选区提供者):包住光标的语法节点,字符串类节点(含 JSON 键、HTML 属性值)另加引号内部;标点 / 关键字等
-     记号只在光标严格在其内部时算;
+     上一行只有一个字符也算);非代码区间里的括号一律不算(VSCode `ignoreBracketsInToken`:String / Comment / RegEx),光标所在的
+     也一样(`log("see (de|tails", x)` 依次 `details` → `see (details` → `"see (details"` → `"see (details", x`)。非代码区间 =
+     字符串、注释、正则(`f(/\)/, x|y)` 照常有「括号内部」)、带引号的键(JSON 键 `{"f(": 1, "g)": 2}`、YAML 带引号的键:VSCode
+     键的作用域含 string)、Markdown 行内代码(`` a (b `)` c|d) `` 依次 `cd` → `` b `)` cd `` → `` (b `)` cd) ``;VSCode
+     `markup.inline.raw.string`);按语法节点实例判断(高亮规则看上下文:YAML 带引号的标量作键是 propertyName、作值是 string,
+     与先打开哪个文档无关);Shell / Ruby 等旧式模式同样认得;模板 / 格式化字符串的插值(`${…}`)是代码,其中括号照常配对。
+     转到括号(`editor-text-commands`)与旧式模式括号着色共用同一判定(`codemirror-non-code.ts`)。纯文本(无语言)也能扩展
+     (单词 → 括号 → 整个文档);多光标第一次扩展共享一次括号扫描(22 万字符、1000 个光标不卡);
+   - 语法树(代替各语言的选区提供者):包住光标的语法节点,字符串类节点(高亮标签 string、名称含 String,或首尾同一引号且带非正文
+     高亮标签的叶子记号,如 JSON 键、YAML 带引号的键;HTML 属性值是 string)另加引号内部;首尾碰巧是引号的普通文字(Markdown
+     段落、HTML 正文 `'Tis said and 'twas'`)没有这一级(VSCode 同);标点 / 关键字等记号只在光标严格在其内部时算;
    - 候选只取逐层严格包含的;跨行时补「去首尾空白的整行 / 整行」两级(`selectLeadingAndTrailingWhitespace` 默认开);只取包含
      整个当前选区的候选。
    刻意差异:单词按 VSCode 默认 wordDefinition(各语言自己的 wordPattern 未移植);括号只认 `()` `[]` `{}`;层级随 CodeMirror 语法
@@ -60,6 +65,7 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
 | `src/panels/Editor/editor-text-commands.ts` | 命令表(id / 标题 / 默认键 / 附加默认键) |
 | `src/panels/Editor/codemirror-language-commands.ts` | 各命令的 CodeMirror 实现、提示 |
 | `src/panels/Editor/codemirror-smart-select.ts` | 扩展 / 收缩选区的候选序列(移植 VSCode smartSelect / wordSelections / bracketSelections) |
+| `src/panels/Editor/codemirror-non-code.ts` | 非代码区间 / 字符串类节点判定(扩展选区、转到括号、旧式模式括号着色共用) |
 | `src/panels/Editor/json-format.ts` | 只改空白的 JSON 格式化(纯函数) |
 | `src/panels/Editor/codemirror-basic-setup.ts` | 键表去掉 ⌘I / F8 / 按语法选择 |
 
@@ -67,5 +73,7 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
 
 - `json-format.spec.ts`:格式化输出、字面量 / 注释保留、缩进单位、文末换行、尾逗号保留、语法错误
 - `language-commands.spec.ts`:命令键位(含附加默认键)、格式化在编辑器上的效果与撤销、各提示、键表去掉的键、扩展 / 收缩选区(语法节点、字符串里先单词再引号内部、注释里先单词、子词 → 括号内部 → 连括号、
-  字符串 / 注释里的括号不配对(含光标所在字符串、旧式模式 Shell、模板插值照常配对)、JSON 键 / HTML 属性值的引号内部、上一行单字符时
+  字符串 / 注释里的括号不配对(含光标所在字符串、旧式模式 Shell、模板插值照常配对)、正则 / JSON 带引号的键 / Markdown 行内代码里的括号
+  不配对、YAML 带引号的键与值(同一进程先后两个文档,与打开顺序无关)、JSON 键 / HTML 属性值的引号内部、首尾是引号的普通文字没有
+  引号内部、上一行单字符时
   「从上一行起」一级、多光标共享扫描的耗时、纯文本)

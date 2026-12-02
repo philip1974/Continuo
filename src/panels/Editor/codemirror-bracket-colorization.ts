@@ -17,8 +17,8 @@
 //   子树;长的重复列表被 Lezer 平衡成匿名分块,范围外的分块整块跳过 —— 括号记号是重复列表两端的定界符),之后只扫兄弟记号直到可视
 //   范围内的左括号都找到右括号。CodeMirror 只往可视范围后解析一段:延伸到已解析末尾的节点里
 //   没配上的左括号按层级着色(右括号可能还在未解析的部分),不当成配不上。
-// - 旧式模式(StreamLanguage,语法树是扁平记号:C# / Kotlin / Swift / Ruby / Shell …):从文档开头按字符扫,跳过高亮标签为字符串 /
-//   注释 / 正则的记号里的括号;文档超过 STREAM_SCAN_LIMIT 字符时不着色(没有树结构,整篇扫描代价随文档长度增长)。
+// - 旧式模式(StreamLanguage,语法树是扁平记号:C# / Kotlin / Swift / Ruby / Shell …):从文档开头按字符扫,跳过非代码记号
+//  (高亮标签为字符串 / 注释 / 正则等,见 codemirror-non-code)里的括号;文档超过 STREAM_SCAN_LIMIT 字符时不着色(没有树结构,整篇扫描代价随文档长度增长)。
 // - 颜色取 --md-bracket-1..3 / --md-bracket-unexpected(theme.css,四套主题都给值;值取 VSCode 默认,亮色 / 高对比度按对比度加深)。
 //
 // 刻意差异:不提供 editor.bracketPairColorization.independentColorPoolPerBracketType(默认关,只做默认行为);旧式模式超长文档不着色;
@@ -30,8 +30,7 @@
 import { StreamLanguage, language, syntaxTree } from '@codemirror/language';
 import { RangeSetBuilder, StateEffect, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { getStyleTags, tags } from '@lezer/highlight';
-import type { SyntaxNodeRef } from '@lezer/common';
+import { isNonCodeNode } from './codemirror-non-code';
 
 /** 一个要着色的括号(from..to,模板字符串的 `${` 为两个字符):level 是嵌套层级(0 起),null = 配不上对。 */
 export interface ColoredBracket {
@@ -154,21 +153,6 @@ function walkChildren(state: EditorState, c: Cursor, pairs: Pairing, from: numbe
   return more;
 }
 
-/**
- * 节点类型是否字符串 / 注释 / 正则(按高亮标签判断,旧式模式的记号同样适用;VSCode 同样按 token 类型排除这三类)。按类型缓存。
- * 转到括号(codemirror-text-commands)也用它跳过这些地方的括号。
- */
-const nonCodeTypes = new WeakMap<object, boolean>();
-export function isNonCodeToken(token: SyntaxNodeRef): boolean {
-  let v = nonCodeTypes.get(token.type);
-  if (v === undefined) {
-    const style = getStyleTags(token);
-    v = !!style && style.tags.some((tag) => tag.set.some((t) => t === tags.string || t === tags.comment || t === tags.regexp));
-    nonCodeTypes.set(token.type, v);
-  }
-  return v;
-}
-
 function collectPlain(state: EditorState, tree: Tree, from: number, to: number, out: Out): void {
   const pairs = new Pairing(0, out);
   // 旧式模式的树是扁平记号:与字符扫描同步前进,找当前字符所在的记号
@@ -184,7 +168,7 @@ function collectPlain(state: EditorState, tree: Tree, from: number, to: number, 
       const at = pos + i;
       if (at >= to && pairs.pendingVisible === 0) return;
       while (hasToken && token.to <= at) hasToken = token.nextSibling();
-      if (hasToken && token.from <= at && isNonCodeToken(token)) continue;
+      if (hasToken && token.from <= at && isNonCodeNode(state.doc, token)) continue;
       pairs.add(ch, at, at >= from && at < to);
     }
     pos += text.length;

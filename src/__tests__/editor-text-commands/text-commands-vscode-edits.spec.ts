@@ -9,6 +9,9 @@ import { StreamLanguage, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
+import { json } from '@codemirror/lang-json';
+import { yaml } from '@codemirror/lang-yaml';
+import { markdown } from '@codemirror/lang-markdown';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
@@ -219,6 +222,44 @@ describe('转到括号(⇧⌘\\;VSCode jumpToBracket):落在另一个括号的�
     const v = mount('f(")" a) # )', [cur(2)], mini, '/w/a.x');
     await run('editor.action.jumpToBracket');
     expect(sel(v)).toEqual([[7, 7]]);
+  });
+
+  it('高亮规则看上下文时按节点实例判断:YAML 先遇到带引号的键,值里的括号仍不算(同一进程先后两个文档)', async () => {
+    const a = '"k": 1\nv: "("\nx: 1\nw: ")"';
+    const va = mount(a, [cur(a.indexOf('x: 1') + 3)], yaml(), '/w/a.yaml');
+    await run('editor.action.jumpToBracket');
+    const b = 'v: "("\nx: 1\nw: ")"';
+    const vb = mount(b, [cur(b.indexOf('x: 1') + 3)], yaml(), '/w/b.yaml');
+    await run('editor.action.jumpToBracket');
+    expect(sel(va)).toEqual([[a.indexOf('x: 1') + 3, a.indexOf('x: 1') + 3]]); // 没有代码括号 → 原地
+    expect(sel(vb)).toEqual([[b.indexOf('x: 1') + 3, b.indexOf('x: 1') + 3]]);
+  });
+
+  it('JSON 带引号的键、Markdown 行内代码里的括号不算', async () => {
+    const j = '{"f(": 1, "g)": 2}';
+    const v = mount(j, [cur(j.indexOf('1') + 1)], json(), '/w/a.json');
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[j.length - 1, j.length - 1]]);
+    const m = 'a (b `)` cd) e';
+    const w = mount(m, [cur(m.indexOf('cd') + 1)], markdown(), '/w/a.md');
+    await run('editor.action.jumpToBracket');
+    expect(sel(w)).toEqual([[m.indexOf(') e'), m.indexOf(') e')]]);
+  });
+
+  it('不同类括号交错 `x( [ ) ]`:照 VSCode 括号 AST(右括号闭合外层同类左括号,中间的 [ 未闭合)贴着 [ 时跳到 )', async () => {
+    const doc = 'x( [ ) ]';
+    const v = mount(doc, [cur(doc.indexOf('['))]);
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[doc.indexOf(')'), doc.indexOf(')')]]);
+  });
+
+  it(`高亮规则看上下文的语言也不卡:10 万字符 YAML(带引号的键与值、含括号)转到括号 < ${BRACKET_CPU_BUDGET_MS}ms`, () => {
+    const line = '"k(": "v)"\n';
+    const doc = line.repeat(Math.ceil(100_000 / line.length));
+    jumpToBracket(mount(doc, [cur(doc.length >> 2)], yaml(), '/w/warm.yaml')); // 预热(首次调用含 JIT 编译,冷启动约 40ms)
+    const v = mount(doc, [cur(doc.length >> 1)], yaml(), '/w/big.yaml');
+    expect(cpuMs(() => jumpToBracket(v))).toBeLessThan(BRACKET_CPU_BUDGET_MS);
+    expect(sel(v)).toEqual([[doc.length >> 1, doc.length >> 1]]);
   });
 
   it(`大文件最坏情况不卡:10 万字符未配对的左括号 < ${BRACKET_CPU_BUDGET_MS}ms`, () => {

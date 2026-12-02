@@ -7,6 +7,8 @@ import { indentUnit, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { html } from '@codemirror/lang-html';
+import { yaml } from '@codemirror/lang-yaml';
+import { markdown } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { cpuMsAsync } from '../_helpers/cpu-time';
 import { selectParentSyntax, selectSyntaxLeft, selectSyntaxRight, undo } from '@codemirror/commands';
@@ -310,6 +312,48 @@ describe('扩展 / 收缩选区', () => {
     const htmlDoc = '<a title="hello world">x</a>';
     const h = mount('/w/a.html', htmlDoc, [html()], htmlDoc.indexOf('llo'));
     expect(await expandSteps(h, 3)).toEqual(['hello', 'hello world', '"hello world"']);
+  });
+
+  it('高亮规则看上下文时按节点实例判断(YAML 带引号的键是 propertyName、值是 string):先打开键带引号的文档也不配对值里的括号', async () => {
+    // 同一进程先后打开两个 YAML:第一个文档里第一个带引号的标量是键;两个文档里字符串值中的 ( ) 都不参与配对
+    const a = '"k": 1\nv: "("\nx: 1\nw: ")"';
+    const va = mount('/w/a.yaml', a, [yaml()], a.indexOf('x: 1') + 3);
+    const stepsA = await expandSteps(va, 6);
+    const b = 'v: "("\nx: 1\nw: ")"';
+    const vb = mount('/w/b.yaml', b, [yaml()], b.indexOf('x: 1') + 3);
+    const stepsB = await expandSteps(vb, 6);
+    expect(stepsA).toEqual(['1', 'x: 1', a, a, a, a]);
+    expect(stepsB).toEqual(['1', 'x: 1', b, b, b, b]);
+  });
+
+  it('正则里的括号不参与配对(VSCode ignoreBracketsInToken 含 RegEx)', async () => {
+    const doc = 'f(/\\)/, xy);';
+    const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('y'));
+    expect(await expandSteps(v, 3)).toEqual(['xy', '/\\)/, xy', '(/\\)/, xy)']);
+    const doc2 = 'g(a, /[(]/, xy);';
+    const w = mount('/w/b.js', doc2, [javascript()], doc2.indexOf('y'));
+    expect(await expandSteps(w, 3)).toEqual(['xy', 'a, /[(]/, xy', '(a, /[(]/, xy)']);
+  });
+
+  it('JSON 键(带引号)里的括号不参与配对(VSCode 键的作用域含 string)', async () => {
+    const doc = '{"f(": 1, "g)": 2}';
+    const v = mount('/w/a.json', doc, [json()], doc.indexOf('1') + 1);
+    expect(await expandSteps(v, 4)).toEqual(['1', '"f(": 1', '"f(": 1, "g)": 2', doc]);
+  });
+
+  it('首尾恰好是引号的普通文字(Markdown 段落、HTML 正文)没有「引号内部」一级', async () => {
+    const md = "'Tis said and 'twas'";
+    const m = mount('/w/a.md', md, [markdown()], md.indexOf('aid'));
+    expect(await expandSteps(m, 2)).toEqual(['said', md]);
+    const htmlDoc = "<p>'Tis said and 'twas'</p>";
+    const h = mount('/w/a.html', htmlDoc, [html()], htmlDoc.indexOf('aid'));
+    expect(await expandSteps(h, 2)).toEqual(['said', "'Tis said and 'twas'"]);
+  });
+
+  it('Markdown 行内代码里的括号不参与配对(VSCode markup.inline.raw.string)', async () => {
+    const doc = 'a (b `)` cd) e';
+    const v = mount('/w/a.md', doc, [markdown()], doc.indexOf('cd') + 1);
+    expect(await expandSteps(v, 3)).toEqual(['cd', 'b `)` cd', '(b `)` cd)']);
   });
 
   it('左括号独占一行、上一行只有一个非空白字符且与它同列 → 照 VSCode 加「从上一行起」一级', async () => {

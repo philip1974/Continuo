@@ -2,9 +2,10 @@
 // - 单词提供者(总有,editor.smartSelect.selectSubwords 默认开):子词(camelCase / snake_case / kebab-case 的一段)→ 单词
 //  (VSCode 默认 wordDefinition DEFAULT_WORD_REGEXP)→ 全是空白的行 → 整个文档;
 // - 括号提供者(VSCode 无语言提供者时才加;这里总加,语言提供者的「括号内部」由它补上):包住光标的每对 () [] {} 先内部、再连括号;
-//   多行括号再加「括号所在行行首非空白起 / 行首起」两级(左括号单独一行时取上一行);字符串 / 注释里的括号一律不算(含光标所在的;
-//   按高亮标签 string / comment 认,旧式模式也认得;模板 / 格式化字符串的插值是代码);多光标共享一次扫描;
-// - 语言提供者(CodeMirror 语法树):包住光标的语法节点;字符串类节点与记号(JSON 键、HTML 属性值等)首尾同为引号时另加引号内部。
+//   多行括号再加「括号所在行行首非空白起 / 行首起」两级(左括号单独一行时取上一行);非代码区间(字符串 / 注释 / 正则 / 带引号的
+//   键 / Markdown 行内代码,见 codemirror-non-code;旧式模式也认得;模板 / 格式化字符串的插值是代码)里的括号一律不算(含光标
+//   所在的);多光标共享一次扫描;
+// - 语言提供者(CodeMirror 语法树):包住光标的语法节点;字符串类节点(含 JSON 键、HTML 属性值)首尾同为引号时另加引号内部。
 //   叶子节点(标点 / 关键字 / 字符串 / 注释等记号)只在光标严格在其内部时算(光标贴在 `(` 后不选中 `(`)。
 // 全部候选只留包含光标的,按起点降序、终点升序排好后只取逐层严格包含的;跨行时补「去首尾空白的整行 / 整行」两级
 //(editor.smartSelect.selectLeadingAndTrailingWhitespace 默认开)。扩展从当前选区出发,只取包含整个选区的候选。
@@ -18,9 +19,9 @@
 
 import { EditorSelection, type EditorState, type SelectionRange, type Text } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
-import type { NodeType, SyntaxNode, SyntaxNodeRef, TreeCursor } from '@lezer/common';
-import { getStyleTags, tags, type Tag } from '@lezer/highlight';
+import type { SyntaxNode } from '@lezer/common';
 import { USUAL_WORD_SEPARATORS } from './codemirror-word-operations';
+import { isStringLikeNode, nonCodeRanges } from './codemirror-non-code';
 
 interface Span {
   from: number;
@@ -80,62 +81,6 @@ function wordRanges(doc: Text, pos: number, out: Span[]): void {
   out.push({ from: 0, to: doc.length });
 }
 
-/** 节点类型是否带某个高亮标签(含子标签:lineComment 属 comment,special(string) 属 string)。按类型缓存。 */
-function tagCache(tag: Tag): (node: SyntaxNodeRef) => boolean {
-  const cache = new WeakMap<NodeType, boolean>();
-  return (node) => {
-    let v = cache.get(node.type);
-    if (v === undefined) {
-      const style = getStyleTags(node);
-      v = !!style && style.tags.some((t) => t.set.includes(tag));
-      cache.set(node.type, v);
-    }
-    return v;
-  };
-}
-const hasStringTag = tagCache(tags.string);
-const hasCommentTag = tagCache(tags.comment);
-/** 字符串类节点:高亮标签 string(旧式模式的记号名是小写 `string`,只能按标签认)或名称含 String。 */
-const isStringNode = (n: SyntaxNodeRef): boolean => hasStringTag(n) || /String/.test(n.name);
-const isNonCode = (n: SyntaxNodeRef): boolean => isStringNode(n) || hasCommentTag(n) || /Comment/.test(n.name);
-
-function hasChildren(c: TreeCursor): boolean {
-  if (!c.firstChild()) return false;
-  c.parent();
-  return true;
-}
-
-/** [from, to) 内字符串 / 注释占的区间(按起点有序、不重叠);其中有子结构的子节点(模板 / 格式化字符串的插值)是代码,不算。 */
-function nonCodeSpans(state: EditorState, from: number, to: number): Span[] {
-  const out: Span[] = [];
-  const visit = (c: TreeCursor): void => {
-    if (!c.firstChild()) return;
-    do {
-      if (c.to <= from) continue;
-      if (c.from >= to) break;
-      if (!isNonCode(c)) {
-        visit(c);
-        continue;
-      }
-      let at = c.from;
-      const end = c.to;
-      if (c.firstChild()) {
-        do {
-          if (!hasChildren(c)) continue;
-          if (c.from > at) out.push({ from: at, to: c.from });
-          visit(c);
-          at = c.to;
-        } while (c.nextSibling());
-        c.parent();
-      }
-      if (end > at) out.push({ from: at, to: end });
-    } while (c.nextSibling());
-    c.parent();
-  };
-  visit(syntaxTree(state).cursor());
-  return out;
-}
-
 /** 括号扫描的最大距离(VSCode 按耗时限制,这里按字符数)。 */
 const MAX_BRACKET_SCAN = 100_000;
 const OPEN_OF: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{' };
@@ -178,7 +123,7 @@ function enclosingBrackets(state: EditorState, positions: readonly number[]): Ma
 }
 
 function scanBrackets(state: EditorState, from: number, to: number, cursors: readonly number[], result: Map<number, Span[]>): void {
-  const nonCode = nonCodeSpans(state, from, to);
+  const nonCode = nonCodeRanges(state, from, to);
   const stacks: Record<string, Opener | null> = { '(': null, '[': null, '{': null };
   const match = new Map<number, number>();
   const snapshots: [number, (Opener | null)[]][] = [];
@@ -193,8 +138,8 @@ function scanBrackets(state: EditorState, from: number, to: number, cursors: rea
     const isOpen = OPENING.includes(ch);
     const open = isOpen ? ch : OPEN_OF[ch];
     if (open === undefined) continue;
-    while (s < nonCode.length && nonCode[s]!.to <= at) s++;
-    if (s < nonCode.length && nonCode[s]!.from <= at) continue;
+    while (s < nonCode.length && nonCode[s + 1]! <= at) s += 2;
+    if (s < nonCode.length && nonCode[s]! <= at) continue;
     const top = stacks[open] ?? null;
     if (isOpen) stacks[open] = { at, next: top };
     else if (top) {
@@ -246,7 +191,10 @@ function addBracketLeading(doc: Text, bracket: Span, out: Span[]): void {
 
 const QUOTES = `'"\``;
 
-/** 语法树节点(语言提供者的替代):包住 pos 的各层节点;字符串类节点 / 记号(JSON 键、HTML 属性值等)首尾同为引号时另加引号内部。 */
+/**
+ * 语法树节点(语言提供者的替代):包住 pos 的各层节点;字符串类节点(含 JSON 键、HTML 属性值,见 codemirror-non-code;
+ * 不含首尾碰巧是引号的普通文字)首尾同为引号时另加引号内部。
+ */
 function syntaxRanges(state: EditorState, pos: number, out: Span[]): void {
   const tree = syntaxTree(state);
   for (const side of [-1, 1] as const) {
@@ -254,7 +202,7 @@ function syntaxRanges(state: EditorState, pos: number, out: Span[]): void {
       const leaf = n.firstChild === null;
       if (leaf && !(n.from < pos && pos < n.to)) continue;
       out.push({ from: n.from, to: n.to });
-      if ((leaf || isStringNode(n)) && n.to - n.from >= 2) {
+      if (n.to - n.from >= 2 && isStringLikeNode(state.doc, n)) {
         const open = state.sliceDoc(n.from, n.from + 1);
         if (QUOTES.includes(open) && state.sliceDoc(n.to - 1, n.to) === open) out.push({ from: n.from + 1, to: n.to - 1 });
       }

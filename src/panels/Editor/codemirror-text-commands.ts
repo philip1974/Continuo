@@ -49,14 +49,12 @@ import {
   IndentContext,
   indentString,
   language,
-  syntaxTree,
   unfoldAll,
   unfoldCode,
   unfoldEffect,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
-import { isNonCodeToken } from './codemirror-bracket-colorization';
-import { IterMode, type SyntaxNode, type TreeCursor } from '@lezer/common';
+import { nonCodeRanges } from './codemirror-non-code';
 import { isFullWidth } from './copy-html';
 import { cursorRedo, cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
 import {
@@ -229,61 +227,7 @@ const BRACKET_SCAN_LIMIT = 100_000;
 const OPEN_BRACKETS = '([{';
 const CLOSE_BRACKETS = ')]}';
 
-/**
- * [from, to) 里字符串 / 注释 / 正则占的区间(按起点升序、互不重叠)。这类节点里的非叶子子节点(模板字符串的 `${}`、f-string 的
- * `{}` 等)是代码,从区间里挖掉;叶子子节点(转义等)仍算在内。一次遍历语法树(旧式模式是扁平记号,同样适用)。
- */
-function nonCodeRanges(state: EditorState, from: number, to: number): number[] {
-  const out: [number, number][] = [];
-  const typeIsNonCode = new Map<object, boolean>();
-  const isNonCode = (c: TreeCursor): boolean => {
-    let v = typeIsNonCode.get(c.type);
-    if (v === undefined) typeIsNonCode.set(c.type, (v = isNonCodeToken(c)));
-    return v;
-  };
-  const holes: SyntaxNode[] = []; // 字符串 / 注释里的代码子树,另行遍历
-  // 字符串 / 注释节点:除去非叶子子节点的部分记为区间,非叶子子节点留待遍历
-  const addNonCode = (c: TreeCursor): void => {
-    let gap = c.from;
-    const end = c.to;
-    if (c.firstChild()) {
-      do {
-        if (!c.firstChild()) continue;
-        c.parent();
-        if (gap < c.from) out.push([gap, c.from]);
-        gap = c.to;
-        holes.push(c.node);
-      } while (c.nextSibling());
-      c.parent();
-    }
-    if (gap < end) out.push([gap, end]);
-  };
-  // 先序遍历 root 的子树(含匿名分块:窗口外的分块整块跳过),遇字符串 / 注释节点不再往下
-  const walk = (c: TreeCursor): void => {
-    for (let depth = 0; ; ) {
-      let descend = c.to >= from && c.from <= to;
-      if (descend && isNonCode(c)) {
-        addNonCode(c);
-        descend = false;
-      }
-      if (descend && c.firstChild()) {
-        depth++;
-        continue;
-      }
-      for (;;) {
-        if (depth === 0) return;
-        if (c.nextSibling()) break;
-        c.parent();
-        depth--;
-      }
-    }
-  };
-  walk(syntaxTree(state).cursor(IterMode.IncludeAnonymous));
-  while (holes.length > 0) walk(holes.pop()!.cursor(IterMode.IncludeAnonymous));
-  return out.sort((a, b) => a[0] - b[0]).flat();
-}
-
-/** [from, to) 里不在字符串 / 注释 / 正则中的括号:位置与字符(升序)。 */
+/** [from, to) 里不在非代码区间(字符串 / 注释 / 正则等,见 codemirror-non-code)中的括号:位置与字符(升序)。 */
 function codeBrackets(state: EditorState, from: number, to: number): { at: number[]; ch: string[] } {
   const skip = nonCodeRanges(state, from, to);
   const at: number[] = [];
