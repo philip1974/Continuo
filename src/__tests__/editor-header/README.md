@@ -68,7 +68,8 @@
 - 未保存 tab 的 ● 与 ✕ 是同一个控件:关闭按钮未悬停时画 ●,鼠标移到关闭按钮上换 ✕(悬停 tab 其它位置仍是 ●);固定 tab
   显示图钉 + ●(VSCode 为一个 pinned-dirty 图标)
 - 关闭按钮常显只给活动编辑器组的活动 tab(及未保存 tab);非活动编辑器组的活动 / 未保存 tab、悬停的 tab 显示为 0.5 不透明;
-  其它 tab 悬停才显示;tab 有键盘焦点时显示(键盘用 Delete / ⌘W 关闭)。高对比度下各组都不变暗。
+  其它 tab 悬停才显示;tab 有键盘焦点时显示(键盘用 Delete / ⌘W 关闭)。高对比度下各组都不变暗。「活动编辑器组」按窗口判定
+  (主窗与各 popout 子窗各有自己的活动组,见 `editor-groups/` README「每窗口活动组」;e2e `popout-editor-group-unfocused.spec.ts`)。
   `tests/e2e/editor-tab-actions.spec.ts`
 
 ### tab 栏溢出

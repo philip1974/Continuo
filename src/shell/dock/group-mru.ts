@@ -22,7 +22,7 @@ import { isSidePanelGroup } from './side-panel';
 type Group = DockviewApi['groups'][number];
 
 /** 组所在窗口:popout 组各占一个子窗;grid / floating 同在主窗。 */
-const windowKeyOf = (group: Pick<IDockviewGroupPanel, 'id' | 'api'>): string => (group.api.location.type === 'popout' ? `popout:${group.id}` : 'main');
+export const windowKeyOf = (group: Pick<IDockviewGroupPanel, 'id' | 'api'>): string => (group.api.location.type === 'popout' ? `popout:${group.id}` : 'main');
 
 // 每个 dock api 的组 MRU(trackGroupMru 期间有效),供 mostRecentMainWindowPanel 查询。
 const mruByApi = new WeakMap<DockviewApi, readonly string[]>();

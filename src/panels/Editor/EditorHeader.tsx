@@ -25,6 +25,7 @@ import { useEditorGroupNumber } from './editor-group-number';
 import { moveEditor, splitEditor } from './editor-groups-actions';
 import { useEditorTabBarDrop } from '@/shell/dock/explorer-editor-drop';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
+import { useIsWindowActiveEditorGroup } from '@/shell/dock/editor-group-windows';
 import { groupSizeMenuEntries, toggleExpandGroup } from '@/shell/dock/group-sizes';
 import { osVariantKey, useT } from '@/i18n';
 import { runContributedAction } from '@/lib/run-contributed-action';
@@ -373,8 +374,9 @@ export const EditorHeader = memo(function EditorHeader({
     [chromeVersion, groupId],
   );
   const activeTabId = useEditorStore((s) => groupActiveTabIdOf(s, groupId));
-  // 本组不是活动编辑器组 → 活动 tab 用 unfocused 样式(VSCode tab.unfocusedActive*;单组时恒为活动组)
-  const unfocused = useEditorStore((s) => s.activeGroupId !== groupId);
+  // 本组不是本窗口的活动编辑器组 → 活动 tab 用 unfocused 样式(VSCode tab.unfocusedActive*;单组时恒为活动组)。按窗口判定:
+  // 子窗获焦时主窗自己的活动组不变暗(VSCode 各窗口 EditorPart 各自的 activeGroup)。BDD: src/__tests__/editor-groups/
+  const unfocused = !useIsWindowActiveEditorGroup(groupId);
   // 多个编辑器组时 tab 列表名称带组号(与编辑区名称、dock 标题同一来源;VSCode「…, Editor Group N」)。
   const groupNumber = useEditorGroupNumber(groupId);
   const storeSwitchTab = useEditorStore((s) => s.switchTab);

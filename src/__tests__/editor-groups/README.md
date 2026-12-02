@@ -135,7 +135,8 @@
 | F6 / 面板聚焦 | 每个组面板都有 `data-editor-panel-root`;e2e 定位多组时取活动组 |
 | 启动后聚焦活动编辑器 | 活动面板是任一编辑器组即可 |
 | popout | 编辑器组面板可弹出(面板 id 不变,组随之);在 popout 组里拆分 → 新组作为同一 dock 组里的另一个面板(popout 组不能再分栏);⌘1/⌘2/⌘3 只在主窗分发,只数主窗(grid / floating)里的组,不够时以主窗最后一组为参照新建 —— 子窗里的组既不计入也不作参照 |
-| tab 栏样式 | 非活动组的活动 tab 用 design `TabNav` 的 `unfocused`:保留选中底色、去掉强调下划线、文字 fg-muted(VSCode `tab.unfocusedActive*`);活动组判定 = `activeGroupId` |
+| tab 栏样式 | 非活动组的活动 tab 用 design `TabNav` 的 `unfocused`:保留选中底色、去掉强调下划线、文字 fg-muted(VSCode `tab.unfocusedActive*`);活动组按**窗口**判定(见下「每窗口活动组」),下划线 / 文字变暗 / 关闭按钮透明度 / 高对比轮廓都随 `data-unfocused` 一起按窗口 |
+| 每窗口活动组 | 主窗与各 popout 子窗各有自己的活动编辑器组 = 组 MRU(`[activeGroupId, ...groupMru]`)里属于该窗口的第一个(`windowActiveEditorGroupIdOf`,`shell/dock/editor-group-windows.ts`;组所在窗口取 dock 组的 `windowKeyOf`,弹出 / 收回 / 拖到子窗 / 恢复布局后重算)。只用于 tab 栏视觉:子窗获焦(全局活动组在子窗)时主窗自己的活动组仍不 unfocused,点回主窗子窗的组同样不变暗(VSCode 主窗与辅助窗口的 EditorPart 各自维护 `_activeGroup`,`.editor-group-container.active` 按窗口)。全局 `activeGroupId`(命令目标、打开落点等)语义不变;所有组同窗(或 dock 未就绪)时即全局活动组 |
 | 单例面板去重 | `editor:N` 不当成旧版多开的重复编辑器面板关闭 |
 | dock 面板标题 | 「编辑器 N」的 N = 该组在所在窗口里的**空间位置**(与 ⌘1/⌘2/⌘3、重置布局、读屏组号同一来源 `editorGroupNumbers`,见下「组的空间顺序」),第一位为「编辑器」不带号;**不是组 id 的号码**(`nextEditorGroupId` 复用最小空号)—— 对齐 VSCode EditorGroupView「Group N」按 GRID_APPEARANCE 位置、增删 / 换位后重新编号。主窗(grid / floating)一起编号;popout 子窗里的组按各自子窗的 tab 顺序编号(⌘N 不在子窗分发,VSCode 辅助窗口也各自从 Group 1 起)。组增删 / 拖动换位 / 移入移出 popout(含重启恢复的子窗挂上与关闭 —— dockview 此时不保证发布局事件,另订阅各编辑器组面板的 `onDidLocationChange`)/ 恢复布局 / 切 locale 时重算(`panels.editor.title_numbered`,`useDockLocaleSync`)。用途:popout / 浮动组里拆分、拖进同一 dock 组时多个编辑器组面板叠成同组 tab 可区分(`i18n-strings-r2/dock-locale-sync.spec.tsx`,e2e `editor-split.spec.ts`、`editor-group-order.spec.ts`) |
 | 读屏名称 | 所在窗口有多个编辑器组时编辑区名称「<文件名>，编辑器组 N」(VSCode「<name>, Editor Group N」),N 同 dock 标题;单组不变(见 `src/__tests__/editor-accessible-name/`) |
@@ -156,6 +157,8 @@
 | `editor-groups-store.spec.ts` | 组模型:拆分、组内打开 / 切换 / 关闭、关空组、共享文档、删除 / 改名、移除组、恢复布局 |
 | `editor-groups-persist.spec.ts` | 会话快照按组写出、旧格式读为单组、按组恢复 |
 | `editor-groups-panel.spec.tsx` | 两个组面板各自渲染自己的 tab;一处编辑另一处同步;撤销按组独立(同步不进撤销栈、重载进);组内关闭;tab 右键向右拆分 |
+| `window-active-group.spec.tsx` | 每窗口活动组:窗口内组 MRU 的第一个;组在子窗时两窗各自的活动组都不 unfocused;收回主窗 / 再弹出后重新判定;全在主窗时同全局活动组 |
+| `tests/e2e/popout-editor-group-unfocused.spec.ts` | 真实应用:⌘\ 拆组 → 移到新窗口 → 点子窗 / 点回主窗,两窗的活动组 tab 栏都无 `data-unfocused`、活动 tab 关闭按钮不透明;高对比下两窗活动 tab 都 solid |
 | `editor-groups-milkdown-sync.spec.tsx` | 真实 Crepe:另一组的编辑增量套进本组 Milkdown —— 不重挂载、光标映射、撤销只撤本组输入、不回抛;预览同样增量套用;重载只进活动组撤销栈、另一组历史清空 |
 | `editor-groups-reload-undo.spec.tsx` | 重载 / 还原只进一个组的撤销栈(`reloadUndoGroupOf`)、其余组清空历史;两组各 ⌘Z 不重复插入;两组在同一行尾各加一行后 ⌘Z 不拼坏行;撤重载后别组的输入留在原处;后台 tab 被外部修改后切回可撤(只记一处);拆分 / 新进入别的组不带走撤销历史;重载插回删掉的内容后别组删了又撤回不重复插入;重载落点有歧义(`ab` → `abab`、复制一行、`[a][b]` → `[a][c][b]`)时别组删掉一份后撤重载不删原有文字,别组改别处时撤重载与更早历史照常;移动 tab(`moveTab` / 移动编辑器命令 / 后台 tab / 关组移过去)撤销历史与光标随之过去,拆分 / 目标组已有时不带 |
 | `editor-groups-undo-fuzz.spec.tsx`、`editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx`、`editor-groups-undo-fuzz-ambiguous-word.spec.tsx` | 随机操作 fuzz(见上「不变量」;三种 token 写法各一个文件) |

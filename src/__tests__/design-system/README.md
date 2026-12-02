@@ -92,7 +92,7 @@
 
 ### TabNav unfocused(`components.spec.tsx`)
 
-- `TabNav unfocused`(所在窗格不是活动的,如非活动编辑器组)→ tablist 标 `data-unfocused="true"`;其活动 tab 保留选中底色、
+- `TabNav unfocused`(所在窗格不是活动的,如不是本窗口活动编辑器组的组)→ tablist 标 `data-unfocused="true"`;其活动 tab 保留选中底色、
   去掉强调下划线、文字用 `--md-on-surface-variant`(VSCode `tab.unfocusedActiveForeground` / `unfocusedActiveBorder`);
   只用语义 token,亮 / 暗同一规则
 

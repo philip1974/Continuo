@@ -70,7 +70,8 @@
   (`tests/e2e/high-contrast-solid-fill-outline.spec.ts`:轮廓对其所落底色 ≥ 3:1、不被裁掉)
 - 编辑器文件 tab(design TabNav):活动编辑器组的活动 tab 1px solid、其它编辑器组(`data-unfocused`)的活动 tab 1px dashed,与焦点
   在不在编辑器无关(焦点在另一 dock 组的终端时仍 solid);关闭 / 未保存动作各组都不变暗(VSCode `multiEditorTabsControl.ts`
-  activeContrastBorder 规则;`tests/e2e/high-contrast-polish.spec.ts`)
+  activeContrastBorder 规则;`tests/e2e/high-contrast-polish.spec.ts`)。活动编辑器组按窗口判定:popout 子窗获焦时主窗自己的活动组
+  仍 solid(`tests/e2e/popout-editor-group-unfocused.spec.ts`)
 - dock:tab 间 `--md-contrast-border` 分隔;活动组的活动 tab 1px solid、非活动组的活动 tab 1px dotted(只限 `.dv-tab` 内的 dock tab,
   不命中编辑器面板里的文件 tab);tab 键盘焦点
   2px `--md-focus-ring`(dockview `::after` 加粗,内层 role=tab 的选中轮廓让位,不叠双层框);拖放落点高亮(`.dv-drop-target-selection` /

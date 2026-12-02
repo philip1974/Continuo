@@ -752,6 +752,7 @@
 - [`editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx`](./editor-groups/editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx)
 - [`editor-groups-undo-fuzz-ambiguous-word.spec.tsx`](./editor-groups/editor-groups-undo-fuzz-ambiguous-word.spec.tsx)
 - [`editor-groups-undo-fuzz.spec.tsx`](./editor-groups/editor-groups-undo-fuzz.spec.tsx)
+- [`window-active-group.spec.tsx`](./editor-groups/window-active-group.spec.tsx)
 
 ## [EditorHeader(单行 Header,tabs + mode 切换)](./editor-header/README.md)
 
