@@ -155,7 +155,8 @@ describe('入口', () => {
     fireEvent.click(clearButton());
     expect(useWorkspaceStore.getState().recentRoots).toEqual([]);
     act(() => useOpenRecentStore.getState().open());
-    expect(screen.getByRole('status').textContent).toBe(en['open_recent.empty']);
+    expect(screen.getAllByText(en['open_recent.empty'])).toHaveLength(2); // 可见空态 + 常驻结果计数
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe(en['open_recent.empty']);
   });
 
   it('文件菜单命令:clearRecentFiles 在 MENU_COMMAND_IDS(菜单点击经 sendMenuCommand 执行)', () => {

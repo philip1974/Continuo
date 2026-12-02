@@ -28,6 +28,18 @@ DOM 输出与收口前逐属性一致。
    listbox 在滚动内容里下移 4px → virtualizer 以 `scrollPaddingEnd` 4px 对齐行底,滚入的行完整可见(此前 ↓ / PageDown 滚入的行底被裁 4px)。
 8. option:`id` / `role=option` / `aria-selected` / 绝对定位样式由 `getOptionProps(row)` 给出。
 
+### 规则(PickerVisibleCount,常驻结果计数)
+
+14. 所有用 `usePickerList` 的选择器(命令面板 / Quick Open / 打开最近 / 切换窗口 / 主题 / 界面语言 / 编码 / 定义·引用)在搜索框所在的
+    常驻容器里渲染 `src/plugins/picker/picker-visible-count.tsx`:视觉隐藏、`aria-live=polite`、`aria-atomic=true`,随弹窗挂载即存在
+    (先于首个结果),文字为「N 个结果」(`picker.visible_count_one/_other`,translateCount),结果数变化只改文字(同一节点),
+    文字不变不重复播报、不防抖。对照 VSCode quickInputController `.quick-input-visible-count` + CountBadge「{0} Results」
+    (list.onChangedVisibleCount 即时更新)。各弹窗的空态 / 无匹配 / 扫描中 / 截断提示只静态显示,不再自带 `role=status`
+    (与内容同一次提交出现的 live region 多数读屏不播,同 ResultMessage / 设置搜索 / 快捷键页)。
+    **刻意差异**(同 45e3633a 快捷键页):无结果时计数区读可见空态文案(`emptyText`)而非「0 个结果」——VSCode 把这类提示做成列表项
+    随活动项读出,Continuo 是列表外文字;加载中(切换窗口列表未取到)`emptyText=''` 不读;Quick Open 扫描失败由既有 `role=alert`
+    播报、计数区为空;截断 / 跳过目录提示不单独播报(VSCode 无)。不走 `src/lib/announce.ts`(那是一次性播报;此处是 VSCode 同款常驻区)。
+
 ### 规则(usePickerToggleHotkey)
 
 10. 两个 picker 互斥:按 ⌘P 打开 Quick Open 前关掉命令面板,按 ⌘⇧P 打开命令面板前关掉 Quick Open

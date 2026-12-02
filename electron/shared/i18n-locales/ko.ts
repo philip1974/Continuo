@@ -1378,6 +1378,8 @@ export const ko: Record<TranslationKey, string> = {
   'command_palette.list_aria': '명령어 목록',
   'command_palette.empty': '사용 가능한 명령어 없음',
   'command_palette.no_match': '일치하는 명령어 없음',
+  'picker.visible_count_one': '결과 {count}개',
+  'picker.visible_count_other': '결과 {count}개',
 
   // keybindings.*
   'keybindings.default_group': '기타',

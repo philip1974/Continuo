@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
+import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { Button, Input, Modal, Spinner, TruncateStart } from '@/design';
 import { QUICK_OPEN_MAX_FILES, useQuickOpenStore, type QuickOpenFile } from './store';
 import { walkWorkspaceFiles } from './walk-files';
@@ -241,12 +242,12 @@ function QuickOpenBody() {
     void runRegisteredCommand(coApp.commands, OPEN_FOLDER_COMMAND.id, openFolderLabel);
   };
   // 候选扫描到上限被截断:有结果与无匹配时都提示(第二十四轮:旧实现只在有结果时提示,截断导致的「无匹配」看不出原因)。
-  // a11y(A65,A56 同族):动态出现的信息,焦点锁在搜索框时 SR 也须获知搜索范围不完整 → role=status(polite 中性提示)。
   // 读不了的子目录(无权限 / 路径超长):已跳过,其余文件照常可搜(VSCode / ripgrep 同);一条计数提示,不逐个刷屏。
+  // 只静态显示(与结果同次出现,自带 role=status 多数读屏不播;VSCode 无此提示,读屏只播常驻结果计数)。
   const liveSkippedDirs = resultsRoot === root ? skippedDirs : 0;
   const limitHint =
     liveResults.length >= QUICK_OPEN_MAX_FILES || liveSkippedDirs > 0 ? (
-      <div role="status" className="px-3 py-1 text-center text-2xs text-fg-dim">
+      <div className="px-3 py-1 text-center text-2xs text-fg-dim">
         {liveResults.length >= QUICK_OPEN_MAX_FILES && (
           <div>{t('quick_open.limit_hint', { max: QUICK_OPEN_MAX_FILES })}</div>
         )}
@@ -296,17 +297,36 @@ function QuickOpenBody() {
   const gotoLine = useGotoLine(query, close);
   const gotoSymbol = useGotoSymbol(query, selectedIndex, close);
   const wsSymbol = useGotoWorkspaceSymbol(query, root, liveResults, !loading && resultsRoot === root);
+  const visibleCount = gotoLine.active
+    ? gotoLine.canAccept
+      ? 1
+      : 0
+    : gotoSymbol.active
+      ? gotoSymbol.items.length
+      : wsSymbol.active
+        ? wsSymbol.items.length
+        : (recentFolders ?? filtered).length;
+  // 无结果时常驻计数读的可见提示(与下方各空态分支一致;扫描失败由 role=alert 播报,计数区不读)。
+  const emptyText = gotoLine.active
+    ? gotoLine.message
+    : gotoSymbol.active
+      ? gotoSymbol.message
+      : wsSymbol.active
+        ? wsSymbol.loading
+          ? t('quick_open.scanning')
+          : wsSymbol.message
+        : recentFolders !== null
+          ? t('quick_open.no_workspace')
+          : loading && liveResults.length === 0
+            ? t('quick_open.scanning')
+            : scanFailed && liveResults.length === 0
+              ? ''
+              : liveResults.length === 0
+                ? t('quick_open.empty')
+                : t('quick_open.no_match');
   const { scrollRef, virtualItems, comboboxProps, listboxProps, getOptionProps } = usePickerList({
     idPrefix: 'quick-open',
-    count: gotoLine.active
-      ? gotoLine.canAccept
-        ? 1
-        : 0
-      : gotoSymbol.active
-        ? gotoSymbol.items.length
-        : wsSymbol.active
-          ? wsSymbol.items.length
-          : (recentFolders ?? filtered).length,
+    count: visibleCount,
     selectedIndex,
     rowHeight: 28, // li: py-1.5 text-xs ≈ 28px
     overscan: 12,
@@ -352,6 +372,8 @@ function QuickOpenBody() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        {/* 读屏经常驻结果计数获知结果变化;下方空态 / 无匹配 / 扫描中提示只静态显示(与内容同次出现的 live region 多数读屏不播) */}
+        <PickerVisibleCount count={visibleCount} emptyText={emptyText} />
       </div>
       <div ref={scrollRef} className="max-h-[min(420px,calc(100vh-8rem))] overflow-y-auto py-1">
         {gotoLine.active ? (
@@ -369,8 +391,8 @@ function QuickOpenBody() {
               ))}
             </ul>
           ) : (
-            // 无可跳转目标(只有 `:` / 没有文本编辑器):提示文字,焦点在输入框时读屏同样播报
-            <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
+            // 无可跳转目标(只有 `:` / 没有文本编辑器):提示文字
+            <div className="px-3 py-4 text-center text-xs text-fg-dim">
               {gotoLine.message}
             </div>
           )
@@ -407,8 +429,8 @@ function QuickOpenBody() {
               })}
             </ul>
           ) : (
-            // 无编辑器 / 不提供符号 / 无符号 / 无匹配(VSCode 同款提示);焦点在输入框时读屏同样播报
-            <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
+            // 无编辑器 / 不提供符号 / 无符号 / 无匹配(VSCode 同款提示)
+            <div className="px-3 py-4 text-center text-xs text-fg-dim">
               {gotoSymbol.message}
             </div>
           )
@@ -442,12 +464,12 @@ function QuickOpenBody() {
               })}
             </ul>
           ) : wsSymbol.loading ? (
-            <div role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-dim">
+            <div className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-dim">
               <Spinner size="sm" aria-hidden />
               <span>{t('quick_open.scanning')}</span>
             </div>
           ) : (
-            <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
+            <div className="px-3 py-4 text-center text-xs text-fg-dim">
               {wsSymbol.message}
             </div>
           )
@@ -487,22 +509,16 @@ function QuickOpenBody() {
             })}
           </ul>
         ) : !root ? (
-          // a11y(A69,A56 同族):弹窗打开焦点自动落搜索框,无 workspace 空态须 role=status,
-          // 否则 SR 用户不被告知"当前无法搜索文件"及原因。下一步:打开文件夹(按钮在 status 之外,播报只读提示)。
+          // 未打开文件夹且无最近文件夹:提示 + 下一步「打开文件夹」(Tab 可达;读屏经常驻结果计数读同一句)。
           <div className="flex flex-col items-center gap-2 px-3 py-4 text-center text-xs text-fg-dim">
-            <div role="status">{t('quick_open.no_workspace')}</div>
+            <div>{t('quick_open.no_workspace')}</div>
             <Button size="sm" variant="outlined" onClick={openFolder} data-open-folder>
               {openFolderLabel}
             </Button>
           </div>
         ) : loading && liveResults.length === 0 ? (
-          // a11y(A102,A93 同族):扫描中态须 role=status 播报「正在扫描」具体语义,Spinner 自带
-          // 泛化 role=status+aria-label="Loading" → 给 Spinner aria-hidden 抑制,避免双 status
-          // 且只听到泛化 loading。
-          <div
-            role="status"
-            className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-dim"
-          >
+          // 扫描中:只静态显示(VSCode 扫描中只有进度条);Spinner 自带泛化 role=status → aria-hidden 抑制。
+          <div className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-dim">
             <Spinner size="sm" aria-hidden />
             <span>{t('quick_open.scanning')}</span>
           </div>
@@ -519,9 +535,8 @@ function QuickOpenBody() {
             </Button>
           </div>
         ) : filtered.length === 0 ? (
-          // a11y(A56,CommandPalette 兄弟):焦点锁搜索框,输入致结果空时须 live region 播报无匹配。
           <>
-            <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
+            <div className="px-3 py-4 text-center text-xs text-fg-dim">
               {liveResults.length === 0 ? t('quick_open.empty') : t('quick_open.no_match')}
             </div>
             {limitHint}

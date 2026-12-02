@@ -83,7 +83,7 @@ test('⌘P:有不可读目录与超长路径 → 仍列出文件,并提示跳过
     const modal = window.locator('.wm-modal-content');
     await expect(modal.locator('li', { hasText: 'a.ts' })).toBeVisible({ timeout: 15_000 });
     await expect(modal.locator('li', { hasText: 'README.md' })).toBeVisible();
-    await expect(modal.locator('[role=status]')).toContainText(SKIPPED);
+    await expect(modal).toContainText(SKIPPED);
     await expect(modal).not.toContainText(/扫描工作区文件失败|Failed to scan workspace files/);
   } finally {
     restore();

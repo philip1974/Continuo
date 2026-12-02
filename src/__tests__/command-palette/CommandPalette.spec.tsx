@@ -187,10 +187,11 @@ describe('CommandPalette UI', () => {
     expect(
       document.querySelector('.wm-modal-content')!.textContent,
     ).toContain('无匹配');
-    // a11y(A56):空态须在 live region(role=status)播报「无匹配」,焦点在搜索框时也能听到。
-    const status = document.querySelector('.wm-modal-content [role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toContain('无匹配');
+    // a11y:空态文字只静态显示(与内容同次出现的 role=status 多数读屏不播);「无匹配」经打开即常驻的结果计数区播报。
+    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
+    const live = document.querySelector('.wm-modal-content [data-picker-visible-count]');
+    expect(live?.getAttribute('aria-live')).toBe('polite');
+    expect(live?.textContent).toBe('无匹配命令');
     // a11y(A100):无结果时 combobox 仍是展开态(弹层可见显示空态),aria-expanded 须保持 true,
     // 不能随结果数变 false(否则与可见状态矛盾);aria-activedescendant 此时移除。
     const input = document.querySelector(

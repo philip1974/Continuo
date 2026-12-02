@@ -14,6 +14,7 @@ import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import type { TsLocation } from '../../../electron/shared/ts-language';
 import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
+import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { fuzzyFilter } from '../command-palette/fuzzy';
 import { useDefinitionPickerStore } from './store';
 
@@ -80,6 +81,9 @@ function DefinitionPickerBody() {
       if (item) accept(item.loc);
     },
   });
+  const emptyText = loading
+    ? t('definition_picker.references.searching')
+    : t(list.kind === 'references' ? 'definition_picker.references.no_match' : 'definition_picker.no_match');
 
   return (
     <div className="flex flex-col">
@@ -97,16 +101,17 @@ function DefinitionPickerBody() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <PickerVisibleCount count={loading ? 0 : filtered.length} emptyText={emptyText} />
       </div>
       <div ref={scrollRef} className="max-h-[min(420px,calc(100vh-8rem))] overflow-y-auto py-1">
         {loading ? (
-          <div role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-dim">
+          <div className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-dim">
             <Spinner size="sm" aria-hidden />
-            <span>{t('definition_picker.references.searching')}</span>
+            <span>{emptyText}</span>
           </div>
         ) : filtered.length === 0 ? (
-          <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
-            {t(list.kind === 'references' ? 'definition_picker.references.no_match' : 'definition_picker.no_match')}
+          <div className="px-3 py-4 text-center text-xs text-fg-dim">
+            {emptyText}
           </div>
         ) : (
           <ul

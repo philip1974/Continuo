@@ -126,7 +126,7 @@ describe('⌘P `#`', () => {
     h.gate = new Promise((r) => (release = r));
     act(() => useQuickOpenStore.getState().openWith('#'));
     render(<QuickOpenModal />);
-    expect(await screen.findByText('扫描中…')).toBeTruthy();
+    expect(await screen.findAllByText('扫描中…')).toHaveLength(2); // 可见提示 + 常驻结果计数区
     await act(async () => release());
     await waitFor(() => expect(optionTexts()).toHaveLength(6));
     expect(optionTexts()).toEqual([
@@ -184,13 +184,13 @@ describe('⌘P `#`', () => {
   it('5. 无匹配 / 没有 Markdown →「没有匹配的工作区符号」', async () => {
     act(() => useQuickOpenStore.getState().openWith('#zzzz'));
     render(<QuickOpenModal />);
-    expect(await screen.findByText('没有匹配的工作区符号')).toBeTruthy();
+    expect(await screen.findAllByText('没有匹配的工作区符号')).toHaveLength(2); // 可见提示 + 常驻结果计数区
     cleanup();
     h.docs = { '/w/src/app.ts': 'x' };
     useQuickOpenStore.setState({ results: [], resultsRoot: null });
     act(() => useQuickOpenStore.getState().openWith('#'));
     render(<QuickOpenModal />);
-    expect(await screen.findByText('没有匹配的工作区符号')).toBeTruthy();
+    expect(await screen.findAllByText('没有匹配的工作区符号')).toHaveLength(2); // 可见提示 + 常驻结果计数区
   });
 
   it('删掉 `#` 回到文件列表', async () => {

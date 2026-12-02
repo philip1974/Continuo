@@ -34,6 +34,7 @@ import { useCommandPaletteHotkey } from '../../plugins/command-palette/useComman
 import { useQuickOpenHotkey } from '../../plugins/quick-open/useQuickOpenHotkey';
 import { MAX_SEARCH_QUERY_LEN } from '../../lib/search-query';
 import { pageNavTarget } from '../../lib/list-page-nav';
+import { setLocale } from '../../i18n';
 
 afterEach(() => cleanup());
 
@@ -376,6 +377,72 @@ describe('接线守卫:两个 picker 走共享实现', () => {
       expect(src).not.toContain('aria-activedescendant=');
     },
   );
+});
+
+// 规则 14:常驻 polite 结果计数(VSCode quickInputController visibleCountContainer aria-live=polite、aria-atomic,
+// list.onChangedVisibleCount → CountBadge「{0} Results」)。空态 / 无匹配 / 扫描中提示只静态显示,不再自带 role=status。
+describe('PickerVisibleCount:常驻结果计数', () => {
+  const PICKER_MODULES = [
+    'command-palette/CommandPalette.tsx',
+    'editor-encoding/EncodingPickerModal.tsx',
+    'locale-picker/LocalePickerModal.tsx',
+    'open-recent/OpenRecentModal.tsx',
+    'switch-window/SwitchWindowModal.tsx',
+    'theme-picker/ThemePickerModal.tsx',
+    'definition-picker/DefinitionPickerModal.tsx',
+    'quick-open/QuickOpenModal.tsx',
+  ];
+  const read = (rel: string): string => readFileSync(join(__dirname, '..', '..', 'plugins', rel), 'utf-8');
+
+  beforeEach(() => setLocale('en'));
+
+  it('首个结果前就挂着 polite 计数区;结果数变化只改文字、同一节点', async () => {
+    const { PickerVisibleCount } = await import('../../plugins/picker/picker-visible-count');
+    const { container, rerender } = render(<PickerVisibleCount count={0} />);
+    const region = container.querySelector('[aria-live]') as HTMLElement;
+    expect(region).not.toBeNull();
+    expect(region.getAttribute('aria-live')).toBe('polite');
+    expect(region.getAttribute('aria-atomic')).toBe('true');
+    expect(region.textContent).toBe('0 results');
+    rerender(<PickerVisibleCount count={3} />);
+    expect(container.querySelector('[aria-live]')).toBe(region);
+    expect(region.textContent).toBe('3 results');
+    rerender(<PickerVisibleCount count={1} />);
+    expect(region.textContent).toBe('1 result');
+    // 视觉隐藏(VSCode .quick-input-visible-count 移出视口)
+    expect(region.style.position).toBe('absolute');
+    expect(region.style.width).toBe('1px');
+  });
+
+  it('无结果时读可见空态文案(给了 emptyText);\'\' 表示加载中不读;有结果仍读计数', async () => {
+    const { PickerVisibleCount } = await import('../../plugins/picker/picker-visible-count');
+    const { container, rerender } = render(<PickerVisibleCount count={0} emptyText="" />);
+    const region = container.querySelector('[data-picker-visible-count]') as HTMLElement;
+    expect(region.textContent).toBe('');
+    rerender(<PickerVisibleCount count={2} emptyText="No matching files" />);
+    expect(region.textContent).toBe('2 results');
+    rerender(<PickerVisibleCount count={0} emptyText="No matching files" />);
+    expect(region.textContent).toBe('No matching files');
+    expect(container.querySelector('[data-picker-visible-count]')).toBe(region);
+  });
+
+  it.each(PICKER_MODULES)('%s 常驻渲染 PickerVisibleCount,空态提示不带 role=status', (rel) => {
+    const src = read(rel);
+    expect(src).toContain('usePickerList({');
+    // 挂在搜索框所在的常驻容器里(不在随结果切换的分支内)
+    expect(src).toMatch(/onChange=\{\(e\) => setQuery\(e\.target\.value\)\}\s*\/>\s*(\{\/\*[^]*?\*\/\}\s*)?<PickerVisibleCount count=\{/);
+    expect(src).not.toContain('role="status"');
+  });
+
+  it('所有用 usePickerList 的模块都在上表', async () => {
+    const { readdirSync } = await import('node:fs');
+    const root = join(__dirname, '..', '..', 'plugins');
+    const users = (readdirSync(root, { recursive: true }) as string[])
+      .filter((f) => f.endsWith('.tsx') && read(f).includes('usePickerList({'))
+      .map((f) => f.split('\\').join('/'))
+      .sort();
+    expect(users).toEqual([...PICKER_MODULES].sort());
+  });
 });
 
 // 选中行样式(两个 picker 共用 pickerRowClassName):弹窗内容区背景是 --md-surface-container-high(= bg-hover),

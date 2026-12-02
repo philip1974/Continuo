@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// BDD: workspace-scan-unreadable / Quick Open:扫描结果带跳过的目录数 → 列表照常,下方 role=status 提示
+// BDD: workspace-scan-unreadable / Quick Open:扫描结果带跳过的目录数 → 列表照常,下方静态提示
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 
@@ -50,15 +50,16 @@ describe('walkWorkspaceFiles', () => {
 });
 
 describe('QuickOpenModal', () => {
-  it('有不可读目录 → 列表照常,并提示「已跳过 N 个无法读取的目录」(role=status)', async () => {
+  it('有不可读目录 → 列表照常,并静态提示「已跳过 N 个无法读取的目录」', async () => {
     const scanFiles = vi.fn().mockResolvedValue({ ok: true, data: { entries: [entry('/proj/a.ts')], skippedDirs: 2 } });
     installFs(scanFiles);
     useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
     useQuickOpenStore.setState({ isOpen: true });
     render(<QuickOpenModal />);
     await waitFor(() => expect(document.querySelectorAll('ul li')).toHaveLength(1));
-    const status = document.querySelector('.wm-modal-content [role=status]');
-    expect(status?.textContent).toBe('已跳过 2 个无法读取的目录');
+    expect(document.querySelector('.wm-modal-content')?.textContent).toContain('已跳过 2 个无法读取的目录');
+    // 与结果同次出现,不带 role=status(多数读屏不播);读屏经常驻结果计数获知结果
+    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
     expect(scanFiles).toHaveBeenCalledWith('/proj', expect.objectContaining({ withStats: false }));
   });
 
@@ -68,6 +69,6 @@ describe('QuickOpenModal', () => {
     useQuickOpenStore.setState({ isOpen: true });
     render(<QuickOpenModal />);
     await waitFor(() => expect(document.querySelectorAll('ul li')).toHaveLength(1));
-    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
+    expect(document.querySelector('.wm-modal-content')?.textContent).not.toContain('已跳过');
   });
 });

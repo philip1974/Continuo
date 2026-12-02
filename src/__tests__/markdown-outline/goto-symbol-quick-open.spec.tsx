@@ -174,7 +174,7 @@ describe('提示(VSCode 同款)', () => {
   it('没有编辑器 → 先打开文本编辑器;Enter 无动作', () => {
     openGotoSymbol();
     render(<QuickOpenModal />);
-    expect(screen.getByRole('status').textContent).toBe('若要转到符号，请先打开包含符号信息的文本编辑器。');
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('若要转到符号，请先打开包含符号信息的文本编辑器。');
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(useQuickOpenStore.getState().isOpen).toBe(true);
   });
@@ -183,20 +183,20 @@ describe('提示(VSCode 同款)', () => {
     mountEditor('/w/a.ts', 'const a = 1;\n# not md\n', 1);
     openGotoSymbol();
     render(<QuickOpenModal />);
-    expect(screen.getByRole('status').textContent).toBe('活动文本编辑器不提供符号信息。');
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('活动文本编辑器不提供符号信息。');
   });
 
   it('没有标题 → 没有编辑器符号;无匹配 → 没有匹配的编辑器符号', async () => {
     mountEditor('/w/plain.md', 'just text\n', 1);
     openGotoSymbol();
     render(<QuickOpenModal />);
-    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('没有编辑器符号'));
+    await waitFor(() => expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('没有编辑器符号'));
     cleanup();
     mountEditor();
     openGotoSymbol();
     render(<QuickOpenModal />);
     type('@zzz');
-    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('没有匹配的编辑器符号'));
+    await waitFor(() => expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('没有匹配的编辑器符号'));
   });
 });
 

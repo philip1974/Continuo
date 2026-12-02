@@ -126,7 +126,7 @@ describe('选择器', () => {
   it('没有匹配 → 提示', async () => {
     await openPicker();
     fireEvent.change(input(), { target: { value: 'zzzz' } });
-    expect(screen.getByRole('status').textContent).toBe(en['switch_window.no_match']);
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe(en['switch_window.no_match']);
   });
 
   it('选的是当前窗口 → 只关闭,不请求聚焦', async () => {

@@ -15,5 +15,9 @@ test('Cmd+P fill a → fill ab → fill abc → 列表反映 abc', async ({ wind
   await input.fill('abc'); // 不存在
   // 列表收敛到 'abc' 的过滤结果:无匹配项,显示「无匹配文件」
   await expect(window.locator('.wm-modal-content li')).toHaveCount(0, { timeout: 5_000 });
-  await expect(window.getByText(/^(无匹配文件|No matching files|일치하는 파일 없음)$/)).toBeVisible();
+  // 可见空态(DOM 顺序在常驻结果计数区之后,计数区读同一句)
+  await expect(window.getByText(/^(无匹配文件|No matching files|일치하는 파일 없음)$/).last()).toBeVisible();
+  await expect(window.locator('.wm-modal-content [data-picker-visible-count]')).toHaveText(
+    /^(无匹配文件|No matching files|일치하는 파일 없음)$/,
+  );
 });

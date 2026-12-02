@@ -128,7 +128,7 @@ test('⌘P 里键入 `@` → 符号模式;非 Markdown → 不提供符号信息
   await openWorkspaceFile(window, ['src', 'a.ts']);
   await window.locator('.cm-content').click();
   await window.keyboard.press('ControlOrMeta+Shift+O');
-  await expect(dialog(window).getByRole('status')).toHaveText(NO_PROVIDER);
+  await expect(dialog(window).locator('[data-picker-visible-count]')).toHaveText(NO_PROVIDER);
   await window.keyboard.press('Escape');
 });
 

@@ -153,6 +153,6 @@ describe('Quick Pick', () => {
     useWorkspaceStore.setState({ recentRoots: ['/p/current'] });
     act(() => useOpenRecentStore.getState().open());
     render(<OpenRecentModal />);
-    expect(screen.getByRole('status').textContent).toBe(en['open_recent.empty']);
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe(en['open_recent.empty']);
   });
 });

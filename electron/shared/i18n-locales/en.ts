@@ -1416,6 +1416,9 @@ export const en = {
   'command_palette.list_aria': 'Command list',
   'command_palette.empty': 'No commands available',
   'command_palette.no_match': 'No matching command',
+  // Quick-pick visible result count: screen-reader only (VSCode quickInput.visibleCount "{0} Results").
+  'picker.visible_count_one': '{count} result',
+  'picker.visible_count_other': '{count} results',
 
   // keybindings.* tab content (10)
   'keybindings.default_group': 'Other',

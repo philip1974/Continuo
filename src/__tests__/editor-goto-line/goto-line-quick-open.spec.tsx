@@ -77,7 +77,7 @@ describe('Quick Open `:` 模式', () => {
     openGotoLine();
     render(<QuickOpenModal />);
     expect(input().value).toBe(':');
-    expect(screen.getByRole('status').textContent).toBe(
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe(
       '当前行：1，字符：4。键入要导航到的行号（介于 1 和 50 之间）。',
     );
     expect(cursorLine(v)).toBe(1);
@@ -143,7 +143,7 @@ describe('Quick Open `:` 模式', () => {
     openGotoLine();
     render(<QuickOpenModal />);
     type(':5');
-    expect(screen.getByRole('status').textContent).toBe('请先打开文本编辑器，然后再转到行。');
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('请先打开文本编辑器，然后再转到行。');
     expect(screen.queryByRole('option')).toBeNull();
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(useQuickOpenStore.getState().isOpen).toBe(true);

@@ -155,7 +155,7 @@ describe('4–5. 结果列表', () => {
     act(() => {
       done = findFileReferences('/w/projects/alpha.md');
     });
-    expect(await screen.findByText('Finding file references…')).toBeTruthy();
+    expect(await screen.findAllByText('Finding file references…')).toHaveLength(2); // 可见提示 + 常驻结果计数区
     expect(placeholder()).toBe('References to “alpha.md”');
     await act(async () => {
       release();

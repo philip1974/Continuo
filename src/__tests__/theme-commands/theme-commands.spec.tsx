@@ -169,7 +169,7 @@ describe('颜色主题选择器', () => {
     expect(options().map((o) => o.getAttribute('data-theme-mode'))).toEqual(['light', 'hcLight']);
     expect(isDark()).toBe(false);
     fireEvent.change(input(), { target: { value: 'zzz' } });
-    expect(screen.getByRole('status').textContent).toBe(zh['theme_picker.no_match']);
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe(zh['theme_picker.no_match']);
     expect(isDark()).toBe(true);
   });
 

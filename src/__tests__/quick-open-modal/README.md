@@ -20,7 +20,10 @@ openFileByPath + close(⌘Enter / ⌥Enter 在侧边打开,见 `open-to-side-fro
 ### 渲染态
 
 - isOpen=false → Modal 不渲染
-- isOpen=true + root=null,无最近文件夹 → 「尚未打开文件夹。」(role=status)+「打开文件夹」按钮
+- isOpen=true + root=null,无最近文件夹 → 「尚未打开文件夹。」+「打开文件夹」按钮
+- 读屏:搜索框旁常驻 polite 结果计数区(`PickerVisibleCount`,见 picker-shared 规则 14):打开即在、扫描结果到达 / 过滤后读
+  「N 个结果」,无结果时读当前可见提示(扫描中 / 尚未打开文件夹 / 工作区无文件 / 无匹配文件 / 转到行·符号提示;扫描失败由
+  role=alert 播报,计数区为空);各空态 / 扫描中 / 截断 / 跳过目录提示只静态显示,不带 role=status
 
 ### 未打开文件夹(`quick-open-no-folder.spec.tsx`)
 
@@ -32,7 +35,7 @@ openFileByPath + close(⌘Enter / ⌥Enter 在侧边打开,见 `open-to-side-fro
 - walk 完成 + results=[] → 「工作区无文件」
 - query 过滤后空 + results 非空 → 「无匹配文件」
 - 有结果 → ul + li 列出
-- results.length ≥ `QUICK_OPEN_MAX_FILES` → 截断提示(`role=status`,三语带上限数):有结果时在列表下方,**无匹配时也显示**
+- results.length ≥ `QUICK_OPEN_MAX_FILES` → 截断提示(静态,三语带上限数;刻意差异:读屏不单独播报,VSCode 无此提示):有结果时在列表下方,**无匹配时也显示**
   (第二十四轮:旧实现只在有结果时提示,截断造成的「无匹配文件」看不出原因);未截断的无匹配只显示「无匹配文件」
 
 ### 结果行

@@ -12,6 +12,7 @@
 import { useCallback, useMemo } from 'react';
 import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
+import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { Input, KeyCap, Modal } from '@/design';
 import { useRegistry } from '../registries/useRegistry';
 import { isCommandAvailable, type CommandRegistry, type CommandSpec } from '../registries/CommandRegistry';
@@ -444,6 +445,7 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
       if (d) execute(d);
     },
   });
+  const emptyText = allCommands.length === 0 ? t('command_palette.empty') : t('command_palette.no_match');
 
   return (
     <div className="flex flex-col">
@@ -461,13 +463,13 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <PickerVisibleCount count={filtered.length} emptyText={emptyText} />
       </div>
       <div ref={scrollRef} className="max-h-[min(360px,calc(100vh-8rem))] overflow-y-auto py-1">
         {filtered.length === 0 ? (
-          // a11y(A56,A53-A55 同族):焦点锁在搜索框,输入致结果空时须 live region(role=status)
-          // 播报「无匹配」,否则 AT 用户不知已无结果。
-          <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
-            {allCommands.length === 0 ? t('command_palette.empty') : t('command_palette.no_match')}
+          // 只静态显示;读屏经上方常驻结果计数播报(与内容同次出现的 live region 多数读屏不播)。
+          <div className="px-3 py-4 text-center text-xs text-fg-dim">
+            {emptyText}
           </div>
         ) : (
           <ul

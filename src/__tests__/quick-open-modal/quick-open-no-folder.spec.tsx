@@ -72,7 +72,7 @@ describe('快速打开 · 未打开文件夹', () => {
       useWorkspaceStore.setState({ recentRoots: [] });
       render(<QuickOpenModal />);
       expect(options()).toHaveLength(0);
-      expect(screen.getByRole('status').textContent).toBe('尚未打开文件夹。');
+      expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('尚未打开文件夹。');
       fireEvent.click(screen.getByRole('button', { name: '打开文件夹' }));
       expect(fn).toHaveBeenCalledTimes(1);
       expect(useQuickOpenStore.getState().isOpen).toBe(false);

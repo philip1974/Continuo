@@ -121,7 +121,7 @@ describe('选择器', () => {
     expect(options().map((o) => o.getAttribute('data-locale'))).toEqual(['ko']);
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'zzzz' } });
     expect(options()).toHaveLength(0);
-    expect(screen.getByRole('status').textContent).toBe('没有匹配的语言');
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('没有匹配的语言');
   });
 
   it('界面是英文时当前项是 English', () => {

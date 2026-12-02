@@ -44,6 +44,10 @@ import { walkWorkspaceFiles } from '../../plugins/quick-open/walk-files';
 
 const walkMock = walkWorkspaceFiles as unknown as ReturnType<typeof vi.fn>;
 
+/** 常驻结果计数区(读屏经它获知结果变化;空态提示只静态显示)。 */
+const liveCount = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>('.wm-modal-content [data-picker-visible-count]');
+
 function file(name: string, relPath?: string): QuickOpenFile {
   const rp = relPath ?? name;
   return {
@@ -144,14 +148,36 @@ describe('QuickOpenModal — 渲染态', () => {
     );
   });
 
-  // a11y(A69,A56 同族):无 workspace 空态须 live region,弹窗打开焦点落搜索框时 SR 能播报。
-  it('a11y · 无 workspace 空态在 role=status', () => {
+  // a11y:无 workspace 空态只静态显示;常驻结果计数区读同一句(不再有与内容同次出现的 role=status)。
+  it('a11y · 无 workspace 空态经常驻结果计数区读出', () => {
     installFs();
     useQuickOpenStore.setState({ isOpen: true });
     render(<QuickOpenModal />);
-    const status = document.querySelector('.wm-modal-content [role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toContain('尚未打开文件夹。');
+    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
+    expect(liveCount()?.textContent).toBe('尚未打开文件夹。');
+  });
+
+  // VSCode quickInputController:visibleCount 常驻 aria-live=polite,结果变化时更新「{0} Results」。
+  it('a11y · 常驻结果计数区在扫描结果到达前就在,结果到达 / 过滤后只改文字', async () => {
+    installFs();
+    let resolveWalk!: (v: unknown) => void;
+    walkMock.mockReturnValue(new Promise((r) => (resolveWalk = r)));
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true });
+    render(<QuickOpenModal />);
+    const region = liveCount();
+    expect(region).not.toBeNull();
+    expect(region!.getAttribute('aria-live')).toBe('polite');
+    expect(region!.getAttribute('aria-atomic')).toBe('true');
+    expect(region!.textContent).toBe('扫描中…');
+    await act(async () => resolveWalk({ ok: true, data: [file('a.ts'), file('b.ts'), file('ab.ts')] }));
+    await waitFor(() => expect(region!.textContent).toBe('3 个结果'));
+    const input = document.querySelector('.wm-modal-content input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'b' } });
+    await waitFor(() => expect(region!.textContent).toBe('2 个结果'));
+    fireEvent.change(input, { target: { value: 'zzz' } });
+    await waitFor(() => expect(region!.textContent).toBe('无匹配文件'));
+    expect(liveCount()).toBe(region);
   });
 
   // a11y(A2,A1 同族):搜索框须有稳定可访问名(aria-label),placeholder 含快捷键不适合,
@@ -182,20 +208,18 @@ describe('QuickOpenModal — 渲染态', () => {
     );
   });
 
-  // a11y(A102,A93 同族):扫描中态须 role=status 播报「扫描中」具体语义(非 Spinner 泛化 Loading)。
-  it('a11y · 扫描中 → role=status 含「扫描中」且 Spinner 对 AT 隐藏', () => {
+  // a11y:扫描中提示只静态显示、计数区读「扫描中」;Spinner 对 AT 隐藏(抑制泛化 Loading 的 role=status)。
+  it('a11y · 扫描中 → 计数区读「扫描中」,无 role=status,Spinner 对 AT 隐藏', () => {
     installFs();
     walkMock.mockReturnValue(new Promise(() => {}));
     useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
     useQuickOpenStore.setState({ isOpen: true });
     render(<QuickOpenModal />);
-    const statuses = Array.from(
-      document.querySelectorAll('.wm-modal-content [role=status]'),
-    );
-    const scanning = statuses.find((s) => (s.textContent ?? '').includes('扫描中'));
-    expect(scanning).toBeTruthy();
-    // Spinner 标 aria-hidden(抑制泛化 Loading,避免与扫描 status 双重播报)
-    expect(scanning!.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    // 唯一的 role=status 是 Spinner 自带的,已 aria-hidden
+    const statuses = [...document.querySelectorAll('.wm-modal-content [role=status]')];
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]!.getAttribute('aria-hidden')).toBe('true');
+    expect(liveCount()?.textContent).toBe('扫描中…');
   });
 
   it('walk 完成 + results=[] → 「工作区无文件」', async () => {
@@ -307,8 +331,8 @@ describe('QuickOpenModal — 渲染态', () => {
     expect(row.title).toBe('README.md');
   });
 
-  // a11y(A65,A56 同族):候选达上限截断的提示是动态出现的信息,焦点锁搜索框时 SR 须能播报。
-  it('a11y · 候选达上限截断时 limit_hint 在 role=status', async () => {
+  // 候选达上限截断的提示静态显示在列表下方(VSCode 无此提示;读屏经常驻计数获知结果数)。
+  it('候选达上限截断时显示 limit_hint(不带 role=status),计数区读结果数', async () => {
     installFs();
     const many = Array.from({ length: QUICK_OPEN_MAX_FILES }, (_, i) =>
       file(`f${i}.ts`, `src/f${i}.ts`),
@@ -321,10 +345,9 @@ describe('QuickOpenModal — 渲染态', () => {
     await waitFor(() => {
       expect(document.querySelectorAll('ul li').length).toBeGreaterThan(0);
     });
-    // filtered.length>0 时唯一的 role=status 即截断提示
-    const status = document.querySelector('.wm-modal-content [role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toContain(`只搜索了前 ${QUICK_OPEN_MAX_FILES} 个文件`);
+    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
+    expect(document.querySelector('.wm-modal-content')!.textContent).toContain(`只搜索了前 ${QUICK_OPEN_MAX_FILES} 个文件`);
+    expect(liveCount()?.textContent).toBe(`${document.querySelectorAll('ul li').length} 个结果`);
   });
 
   // 第二十四轮:截断导致的「无匹配」须同样提示截断,否则用户以为文件不存在。
@@ -340,9 +363,8 @@ describe('QuickOpenModal — 渲染态', () => {
     await waitFor(() => {
       expect(document.querySelector('.wm-modal-content')!.textContent).toContain('无匹配文件');
     });
-    const statuses = [...document.querySelectorAll('.wm-modal-content [role=status]')].map((el) => el.textContent);
-    expect(statuses).toContain('无匹配文件');
-    expect(statuses.some((t) => t?.includes(`只搜索了前 ${QUICK_OPEN_MAX_FILES} 个文件`))).toBe(true);
+    expect(document.querySelector('.wm-modal-content')!.textContent).toContain(`只搜索了前 ${QUICK_OPEN_MAX_FILES} 个文件`);
+    expect(liveCount()?.textContent).toBe('无匹配文件');
   });
 
   it('未截断时无匹配 → 只显示「无匹配文件」,不显示截断提示', async () => {
@@ -354,7 +376,8 @@ describe('QuickOpenModal — 渲染态', () => {
     await waitFor(() => {
       expect(document.querySelector('.wm-modal-content')!.textContent).toContain('无匹配文件');
     });
-    expect(document.querySelectorAll('.wm-modal-content [role=status]').length).toBe(1);
+    expect(document.querySelector('.wm-modal-content')!.textContent).not.toContain('只搜索了前');
+    expect(liveCount()?.textContent).toBe('无匹配文件');
   });
 });
 
@@ -467,10 +490,9 @@ describe('QuickOpenModal — 搜索过滤', () => {
         document.querySelector('.wm-modal-content')!.textContent,
       ).toContain('无匹配文件');
     });
-    // a11y(A56,CommandPalette 兄弟):空态须在 live region(role=status)播报无匹配。
-    const status = document.querySelector('.wm-modal-content [role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toContain('无匹配文件');
+    // a11y:无匹配经常驻结果计数区播报(空态行不带 role=status)。
+    expect(document.querySelector('.wm-modal-content [role=status]')).toBeNull();
+    expect(liveCount()?.textContent).toBe('无匹配文件');
     // a11y(A100,CommandPalette 同模式):无结果时 combobox aria-expanded 仍 true(弹层可见),
     // aria-activedescendant 移除。
     expect(input.getAttribute('aria-expanded')).toBe('true');

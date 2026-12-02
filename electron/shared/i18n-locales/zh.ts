@@ -1366,6 +1366,8 @@ export const zh: Record<TranslationKey, string> = {
   'command_palette.list_aria': '命令列表',
   'command_palette.empty': '暂无可用命令',
   'command_palette.no_match': '无匹配命令',
+  'picker.visible_count_one': '{count} 个结果',
+  'picker.visible_count_other': '{count} 个结果',
 
   // keybindings.*
   'keybindings.default_group': '其他',

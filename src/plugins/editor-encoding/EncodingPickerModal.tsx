@@ -15,6 +15,7 @@ import { lineEndingOf, saveEncodingOf } from '@/panels/Editor/editor-encoding';
 import { creationIndentOptions, useTabIndentation } from '@/panels/Editor/editor-indentation';
 import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
+import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { fuzzyFilter } from '../command-palette/fuzzy';
 import { encodingPickItems } from './encoding-picks';
 import { acceptEncodingPick, runReopen } from './encoding-actions';
@@ -141,10 +142,11 @@ function EncodingPickerBody({ request }: { readonly request: EncodingPickRequest
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <PickerVisibleCount count={filtered.length} emptyText={t('encoding_picker.no_match')} />
       </div>
       <div ref={scrollRef} className="max-h-[min(420px,calc(100vh-8rem))] overflow-y-auto py-1">
         {filtered.length === 0 ? (
-          <div role="status" className="px-3 py-4 text-center text-xs text-fg-dim">
+          <div className="px-3 py-4 text-center text-xs text-fg-dim">
             {t('encoding_picker.no_match')}
           </div>
         ) : (
