@@ -86,6 +86,32 @@ describe('TitleBar', () => {
     expect(container.textContent).toContain('a.ts ●');
   });
 
+  it('悬停提示:磁盘文件 = 完整路径;无标题文件 / 未保存搜索编辑器 = 显示名(不露内部标识 untitled:…);无 active = root', () => {
+    useWorkspaceStore.setState({ root: '/Users/foo/myapp' });
+    const tab = (id: string) => ({ id, filePath: id, content: '', originalContent: '', dirty: false });
+    useEditorStore.setState({
+      tabs: [tab('/Users/foo/myapp/a.ts'), tab('untitled:Untitled-1'), tab('untitled:Search-2')],
+      activeTabId: '/Users/foo/myapp/a.ts',
+      chromeVersion: 1,
+    });
+    const { container, rerender } = render(<TitleBar />);
+    const title = () => container.querySelector('[data-title-text]')!.getAttribute('title');
+    expect(title()).toBe('/Users/foo/myapp/a.ts');
+
+    useEditorStore.setState({ activeTabId: 'untitled:Untitled-1', chromeVersion: 2 });
+    rerender(<TitleBar />);
+    expect(title()).toBe('无标题-1');
+
+    useEditorStore.setState({ activeTabId: 'untitled:Search-2', chromeVersion: 3 });
+    rerender(<TitleBar />);
+    expect(title()).not.toContain('untitled:');
+    expect(title()).toBe(container.querySelector('[data-title-text]')!.firstChild!.textContent);
+
+    useEditorStore.setState({ tabs: [], activeTabId: null, chromeVersion: 4 });
+    rerender(<TitleBar />);
+    expect(title()).toBe('/Users/foo/myapp');
+  });
+
   // a11y(A40,A35/A37 同族):dirty ● 仅视觉(aria-hidden),未保存语义须给 AT 视觉隐藏真实文本。
   it('a11y · dirty → AT 可读「未保存」文本 + ● aria-hidden;clean → 无', () => {
     // chromeVersion 是 TitleBar useMemo 的失效键,须随 dirty 翻转 bump 才重算。

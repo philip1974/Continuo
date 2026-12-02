@@ -4,7 +4,6 @@
 // 见同目录 README 第 8 条。
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { createPortal } from 'react-dom';
-import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DockviewComponent, type DockviewApi } from 'dockview-react';
 import { _resetLmApiForTest, captureLmApi } from '@/lib/co-api';
@@ -17,6 +16,9 @@ import { handleRovingKeyDown, useRovingTabStops } from '@/lib/roving-toolbar';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
+import { WORKBENCH_STATUS_BAR_VISIBLE } from '@/plugins/settings/core-setting-specs';
+import { useWorkspaceTrustStore } from '@/stores/workspace-trust.store';
+import { useAgentAuthStore } from '@/stores/agent-auth.store';
 
 const el = (x: string) => document.querySelector<HTMLElement>(`[data-x="${x}"]`)!;
 const stops = (root: Element) => [...root.querySelectorAll('button')].filter((b) => b.getAttribute('tabindex') !== '-1');
@@ -149,6 +151,32 @@ describe('状态栏键盘(真实 StatusBar)', () => {
     expect(footer.querySelectorAll('button').length).toBe(2);
     expect(stops(footer).length).toBe(1);
   });
+
+  it('状态栏隐藏、挂载时无安全项 → 之后出现的精简状态栏(受限模式 + agent 授权)同样一个停靠点、方向键可移动', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    act(() => useSettingsValuesStore.getState().setValue(WORKBENCH_STATUS_BAR_VISIBLE.id, false));
+    const { container } = render(<StatusBar />);
+    expect(container.querySelector('footer')).toBeNull();
+    try {
+      act(() => {
+        useWorkspaceTrustStore.setState({ state: { root: '/w', trusted: false } });
+        useAgentAuthStore.setState({ sessionGranted: true });
+      });
+      const footer = container.querySelector<HTMLElement>('footer[data-statusbar-minimal]')!;
+      const items = [...footer.querySelectorAll('button')];
+      expect(items.length).toBe(2);
+      expect(stops(footer)).toEqual([items[0]]);
+      items[0]!.focus();
+      fireEvent.keyDown(items[0]!, { key: 'ArrowRight' });
+      expect(document.activeElement).toBe(items[1]);
+      expect(stops(footer)).toEqual([items[1]]);
+    } finally {
+      act(() => {
+        useWorkspaceTrustStore.setState({ state: { root: '/w', trusted: true } });
+        useAgentAuthStore.setState({ sessionGranted: false });
+      });
+    }
+  });
 });
 
 describe('活动栏键盘(真实 IconSidebar)', () => {
@@ -174,8 +202,7 @@ describe('活动栏键盘(真实 IconSidebar)', () => {
 describe('roving 只管区域 DOM 里的按键', () => {
   it('经 portal 冒泡上来的按键(区域里打开的弹窗)不移动焦点', () => {
     function Bar() {
-      const ref = useRef<HTMLDivElement>(null);
-      useRovingTabStops(ref);
+      const ref = useRovingTabStops();
       return (
         <div ref={ref} onKeyDown={(e) => void handleRovingKeyDown(e, 'horizontal')}>
           <button data-x="a">a</button>
@@ -228,8 +255,7 @@ describe('没有布局盒的项(窄窗口下容器查询隐藏的状态栏项)�
   });
 
   function Bar({ gone }: { gone: string[] }) {
-    const ref = useRef<HTMLElement>(null);
-    useRovingTabStops(ref);
+    const ref = useRovingTabStops();
     return (
       <footer ref={ref} data-workbench-part="statusbar" onKeyDown={(e) => void handleRovingKeyDown(e, 'horizontal')}>
         {['a', 'b', 'c', 'd'].map((x) => (

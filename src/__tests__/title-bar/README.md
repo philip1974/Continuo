@@ -20,6 +20,9 @@
 - 仅有 active.filePath → basename(filePath)
 - active 与 root 都有 → `${file}  ·  ${ws}`
 - active.dirty=true → 文件名后追加 ' ●'
+- 悬停提示(`title`):磁盘文件 → 完整路径;无标题文件 / 未保存搜索编辑器 → 显示名(「无标题-1」/「搜索: …」,不露内部标识
+  `untitled:Untitled-N` / `untitled:Search-N`;与状态栏文件名项共用 `editorPathTooltip`,同 tab 悬停);无 active → root 路径
+  (`title-bar.spec.tsx`;e2e `tests/e2e/title-bar-tooltip.spec.ts`)
 
 ## 界面缩放(macOS)
 

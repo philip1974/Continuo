@@ -59,7 +59,8 @@
 
 全部规则限定 `:root:is(.hc-black, .hc-light)`,未分层(压过 design 的 components 层 / utilities):
 
-- 选中 / 当前 / 按下 / 菜单高亮 / design `data-active`:1px solid `--md-contrast-active-border`(内嵌);悬停 1px dashed;
+- 选中 / 当前 / 按下 / 菜单高亮 / design `data-active`:1px solid `--md-contrast-active-border`(内嵌);悬停 1px dashed
+  (无动作的 `role=button` 标 `data-disabled` 的不画,如状态栏分支项 —— VSCode 状态栏 `a:hover:not(.disabled)`);
   键盘焦点 2px solid `--md-focus-ring`(内嵌);实心填充控件(design `Button` / `Switch`、原生复选框 / 单选框、实心强调色
   底的原生按钮如市场选中标签)的焦点环画在外侧 `outline-offset: 2px`(VSCode `.monaco-text-button:focus` /
   `input[type="checkbox"]:focus` 同为 2px):focusBorder 叠在 primary 填充上只有 1.24:1(hcDark)/ 1.64:1(hcLight),

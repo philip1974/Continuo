@@ -38,6 +38,9 @@
   (`git-dir-watch.spec.ts`,含真实仓库:子目录工作区 commit -am / checkout -b 各触发推送)
 - 可访问性:aria-label / title 三语「Git branch: main」/「Git 分支：main」/「Git 분기: main」,detached「Git commit (detached HEAD): …」;
   照 VSCode 状态栏项 `role=button`(VSCode 无命令的项也是),接入状态栏 roving 工具栏(方向键 / Home / End 可达);图标 `aria-hidden`
+- 无动作不给可点击反馈:标 `data-disabled`(VSCode `statusbarItem.ts` 无命令项挂 `.disabled`,`statusbarpart.css` `a.disabled` →
+  `cursor: default`,悬停底色与 HC 虚线框只给 `a:hover:not(.disabled)`)→ 箭头光标、HC 悬停不画虚线框;仍是 `role=button`、仍在
+  roving 里(不用 `aria-disabled`:VSCode 不标,且会被 roving 排除)
 - 窄窗口:最长 240px 截断,状态栏容器 < sm 时隐藏
 
 ## 刻意差异
@@ -52,6 +55,6 @@
 
 - `git-head-service.spec.ts`:分支头解析(全部形态)、`--branch` 参数、detached 补 SHA、真实仓库(无提交 / 克隆空仓库 / 切分支 / detached /
   变基中:merge 与 apply 后端、链接的 worktree、从 detached 开始 / 非仓库)
-- `statusbar-git-branch.spec.tsx`:显示 / detached / 变基中(三语)/ 不显示 / 刷新后更新(含进入 / 结束变基)/ 三语 / roving
+- `statusbar-git-branch.spec.tsx`:显示 / detached / 变基中(三语)/ 不显示 / 刷新后更新(含进入 / 结束变基)/ 三语 / 无动作不命中手形与 HC 悬停框 / roving
 - `git-dir-watch.spec.ts`:git 目录监听(合并推送、过滤、换仓库 / 释放 / 失败降级、status 结果 → 挂 / 放、真实仓库子目录工作区)
 - e2e:`tests/e2e/statusbar-git-branch.spec.ts`

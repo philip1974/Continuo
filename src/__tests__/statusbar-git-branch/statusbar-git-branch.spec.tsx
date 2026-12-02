@@ -2,6 +2,8 @@
 // BDD: statusbar-git-branch / 状态栏左侧只读分支项:分支名 / detached 短 SHA / 非仓库不显示 / 刷新后更新 / 三语 aria-label / roving 可达
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
@@ -159,6 +161,53 @@ describe('刷新', () => {
     expect(item(container)!.textContent).toBe('dev (Rebasing)');
     await refresh({ name: 'dev', detached: false });
     expect(item(container)!.textContent).toBe('dev');
+  });
+});
+
+describe('无动作:不给可点击反馈(VSCode statusbarpart.css:无命令项 a.disabled → cursor: default,悬停底色 / HC 虚线仅 :not(.disabled))', () => {
+  const styles = (rel: string) => readFileSync(resolve(__dirname, '../../styles', rel), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
+  /** 顶层逗号分割(括号内的逗号不算)。 */
+  const split = (list: string): string[] => {
+    const out: string[] = [];
+    let depth = 0;
+    let cur = '';
+    for (const ch of list) {
+      if (ch === '(') depth++;
+      if (ch === ')') depth--;
+      if (ch === ',' && depth === 0) {
+        out.push(cur.trim());
+        cur = '';
+      } else cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  const rules = (css: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1]!.trim(), body: m[2]! }));
+  /** theme.css 基础层给手形光标的选择器。 */
+  const pointerSelectors = () => rules(styles('theme.css')).filter((r) => /cursor:\s*pointer/.test(r.body)).flatMap((r) => split(r.sel));
+  /** high-contrast.css 悬停虚线框规则里的元素选择器(去掉 HC 根前缀与 :hover,jsdom 不模拟悬停)。 */
+  const hcHoverSelectors = () =>
+    rules(styles('high-contrast.css'))
+      .filter((r) => r.sel.includes(':where(:hover)') && /outline:\s*1px dashed/.test(r.body))
+      .map((r) => r.sel.replace(/^:root:is\(\.hc-black, \.hc-light\)\s*/, '').replace(':where(:hover)', '').replace(/\s+/g, ' '));
+  const matchesAny = (el: Element, sels: string[]) => sels.some((s) => el.matches(s));
+
+  it('分支项标记 data-disabled:不命中手形光标与 HC 悬停虚线框;仍是 role=button、仍在 roving 里', async () => {
+    h.status.mockResolvedValue(snap('/w', { name: 'main', detached: false }));
+    const { container } = render(<StatusBar />);
+    await flush();
+    const el = item(container)!;
+    expect(el.hasAttribute('data-disabled')).toBe(true);
+    expect(el.getAttribute('role')).toBe('button');
+    expect(el.hasAttribute('tabindex')).toBe(true);
+    expect(pointerSelectors().length).toBeGreaterThan(0);
+    expect(hcHoverSelectors().length).toBeGreaterThan(0);
+    expect(matchesAny(el, pointerSelectors())).toBe(false);
+    expect(matchesAny(el, hcHoverSelectors())).toBe(false);
+    // 有动作的状态栏按钮照常命中(对照)
+    const button = container.querySelector('footer button')!;
+    expect(matchesAny(button, pointerSelectors())).toBe(true);
+    expect(matchesAny(button, hcHoverSelectors())).toBe(true);
   });
 });
 

@@ -8,7 +8,7 @@ import { test, expect } from '@playwright/test';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
-import { waitForAppReady } from './helpers/app-ready';
+import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
 
 function gitIn(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.email=e2e@example.invalid', '-c', 'user.name=e2e', '-c', 'commit.gpgsign=false', ...args], {
@@ -175,6 +175,48 @@ test('变基中:分支名 + (Rebasing);中止后恢复', async () => {
     await expect(item).toHaveAttribute('aria-label', /topic( \(Rebasing\)|（变基中）| \(리베이스 중\))$/);
     gitIn(repo, 'rebase', '--abort');
     await expect(item).toHaveText('topic', { timeout: 5_000 });
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+// 第 144 轮 B 组:分支项无点击动作却是手形光标、HC 下悬停画虚线框(VSCode statusbarpart.css:无命令项 a.disabled → cursor: default,
+// 悬停反馈只给 a:hover:not(.disabled))。有动作的状态栏按钮(复制 MCP 配置)照常手形 / 悬停虚线框(对照)。
+test('分支项无动作:箭头光标、HC 悬停不画虚线框;有动作的状态栏按钮照常', async () => {
+  test.setTimeout(90_000);
+  const ud = temp('ui486-sgb-ud-');
+  const repo = temp('ui486-sgb-');
+  writeFileSync(path.join(repo, 'a.ts'), 'a\n');
+  gitIn(repo, 'init', '-q', '-b', 'main');
+  gitIn(repo, 'add', '.');
+  gitIn(repo, 'commit', '-q', '-m', 'init');
+  seedExplorerJson(ud, { root: repo });
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForAppReady(win);
+    await waitForTestHooks(win);
+    const item = win.locator('footer [data-statusbar-git-branch]');
+    await expect(item).toHaveText('main', { timeout: 10_000 });
+    // 对照项只悬停、不点击(不写系统剪贴板)
+    const action = win.locator('footer[data-statusbar]').getByRole('button', { name: /^(Copy MCP config|复制 MCP 配置|MCP 설정 복사)$/ });
+    const style = (l: typeof item) =>
+      l.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { cursor: s.cursor, outline: s.outlineStyle === 'none' ? 'none' : `${s.outlineStyle} ${s.outlineWidth}` };
+      });
+    expect((await style(item)).cursor).toBe('default');
+    expect((await style(action)).cursor).toBe('pointer');
+
+    await win.evaluate(() => globalThis.__continuoTest!.setSettingValue('general.theme', 'hcDark'));
+    await expect.poll(() => win.evaluate(() => document.documentElement.classList.contains('hc-black'))).toBe(true);
+    // 先悬停对照按钮确认悬停态已生效(poll:鼠标事件与样式重算异步),再移到分支项
+    await action.hover();
+    await expect.poll(async () => (await style(action)).outline).toBe('dashed 1px');
+    await item.hover();
+    await expect.poll(() => item.evaluate((el) => el.matches(':hover'))).toBe(true);
+    expect((await style(item)).outline).toBe('none');
+    expect((await style(action)).outline).toBe('none');
   } finally {
     await closeDiscardingUnsaved(app);
   }

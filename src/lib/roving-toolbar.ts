@@ -6,7 +6,7 @@
 // 状态栏:←/↑ 上一项、→/↓ 下一项(VSCode workbench.statusBar.focusPrevious / focusNext);活动栏(纵向 ActionBar):↑ / ↓。
 // BDD: src/__tests__/keyboard-focus-parity/
 
-import { useLayoutEffect, type KeyboardEvent, type RefObject } from 'react';
+import { useLayoutEffect, useState, type KeyboardEvent } from 'react';
 import { indexOfElement, nextRovingIndex, type RovingMove } from '@/design/roving-index';
 
 export type RovingOrientation = 'horizontal' | 'vertical';
@@ -63,10 +63,13 @@ export function handleRovingKeyDown(e: KeyboardEvent<HTMLElement>, orientation: 
   return true;
 }
 
-/** 挂载 / 项增减时对账停靠点,焦点进入某项时它成为停靠点。rootKey 变化 = 根元素换了(重新挂监听)。 */
-export function useRovingTabStops(ref: RefObject<HTMLElement | null>, rootKey?: unknown): void {
+/**
+ * 挂载 / 项增减时对账停靠点,焦点进入某项时它成为停靠点。返回 callback ref:区域根元素挂上 / 换掉 / 卸下时重新挂监听 —— 区域按
+ * 条件渲染(如隐藏的状态栏在受限模式 / agent 授权出现后才挂精简状态栏)时,根元素出现与否不一定伴随别的依赖变化。
+ */
+export function useRovingTabStops(): (el: HTMLElement | null) => void {
+  const [root, setRoot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const root = ref.current;
     if (!root) return;
     syncRovingTabStops(root);
     const resync = (): void => syncRovingTabStops(root, root.ownerDocument.activeElement);
@@ -83,5 +86,6 @@ export function useRovingTabStops(ref: RefObject<HTMLElement | null>, rootKey?: 
       resizeObserver?.disconnect();
       root.removeEventListener('focusin', onFocusIn);
     };
-  }, [ref, rootKey]);
+  }, [root]);
+  return setRoot;
 }

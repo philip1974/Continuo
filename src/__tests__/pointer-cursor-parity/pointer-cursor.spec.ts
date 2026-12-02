@@ -11,7 +11,8 @@ function basePointerSelectors(): string[] {
   for (const layer of css.matchAll(/@layer\s+base\s*\{((?:[^{}]*\{[^}]*\})*[^{}]*)\}/g)) {
     for (const rule of layer[1]!.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
       if (!/cursor:\s*pointer/.test(rule[2]!)) continue;
-      out.push(...rule[1]!.replace(/\/\*[\s\S]*?\*\//g, '').split(',').map((s) => s.replace(/\s+/g, '')));
+      // 顶层逗号分割(:not(a, b) 括号内的逗号不算)
+      out.push(...rule[1]!.replace(/\/\*[\s\S]*?\*\//g, '').split(/,(?![^(]*\))/).map((s) => s.replace(/\s+/g, '')));
     }
   }
   return out;
@@ -21,7 +22,8 @@ describe('可点击控件手形光标', () => {
   it('基础层给可用的按钮与 role=button 设 cursor: pointer', () => {
     const selectors = basePointerSelectors();
     expect(selectors).toContain('button:not(:disabled)');
-    expect(selectors).toContain('[role="button"]:not([aria-disabled="true"])');
+    // 无动作的 role=button(data-disabled,如状态栏分支项)不给手形(VSCode 状态栏无命令项 a.disabled → cursor: default)
+    expect(selectors).toContain('[role="button"]:not([aria-disabled="true"],[data-disabled])');
   });
 
   it('不命中文本输入 / 可编辑区域', () => {

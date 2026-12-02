@@ -22,7 +22,7 @@ import { useT } from '@/i18n';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { basenameForChrome } from '@/lib/path-label';
-import { editorTabTitle } from '@/panels/Editor/untitled';
+import { editorPathTooltip, editorTabTitle } from '@/panels/Editor/untitled';
 import { useActiveNonEditorPanel, useMainWindowEditorGroupId } from '@/shell/dock/main-window-active-panel';
 import { formatWindowTitle, representedFilenameOf } from '@/shell/window-title';
 
@@ -192,7 +192,7 @@ export function TitleBar() {
           标题的 contextmenu 与捕获阶段 ⌘+mousedown 弹 TitleBarTitleContext)。没有代理文件时 main 不弹。 */}
       <span
         className={`truncate ${titlePad}`}
-        title={filePath ?? root ?? undefined}
+        title={filePath !== null ? editorPathTooltip(filePath) : (root ?? undefined)}
         data-title-text=""
         onMouseDownCapture={(e) => {
           if (!e.metaKey || e.button !== 0) return;

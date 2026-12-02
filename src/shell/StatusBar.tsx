@@ -3,7 +3,7 @@
 // 右:active editor tab 文件名 + dirty + 行 / 词 / 字符 + 光标位置 + 缩进 + 编码 / 行尾。
 // 可点击项占满栏高、左右留白、悬停有底色(VSCode .statusbar-item:点击区域即整格;STATUS_ITEM_BUTTON_CLASS)。
 
-import { memo, useDeferredValue, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useDeferredValue, useMemo, useState, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { useRegistry } from '@/plugins/registries/useRegistry';
@@ -25,7 +25,7 @@ import type { StatusBarItemSpec } from '@/plugins/registries/StatusBarRegistry';
 import { PluginRenderBoundary } from '@/plugins/PluginRenderBoundary';
 import { useT, t as translate, translateCount } from '@/i18n';
 import { basenameForChrome } from '@/lib/path-label';
-import { editorTabTitle, isUntitledPath } from '@/panels/Editor/untitled';
+import { editorPathTooltip, editorTabTitle } from '@/panels/Editor/untitled';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { codedError, errorCodeOf } from '../../electron/shared/error-message';
 import { createLatestGuard } from '@/lib/latest-wins';
@@ -397,6 +397,9 @@ function GitBranchItem({ root }: { readonly root: string }) {
   return (
     <span
       role="button"
+      // 无动作:不给手形光标 / HC 悬停虚线框(VSCode 无命令的状态栏项挂 .disabled,cursor: default、悬停反馈只给 :not(.disabled));
+      // 不用 aria-disabled —— VSCode 不标,且 roving 会把它排除出方向键导航(theme.css / high-contrast.css 认 data-disabled)
+      data-disabled=""
       data-statusbar-git-branch=""
       aria-label={label}
       title={label}
@@ -451,8 +454,8 @@ export function StatusBar() {
   const restricted = useWorkspaceRestricted();
   // 键盘:roving tabindex(整栏一个 Tab 停靠点),←/↑ / →/↓ / Home / End 在项之间移动(VSCode workbench.statusBar.focusPrevious /
   // focusNext / focusFirst / focusLast),Esc 把焦点还给活动编辑器(workbench.statusBar.clearFocus)。BDD: keyboard-focus-parity
-  const footerRef = useRef<HTMLElement>(null);
-  useRovingTabStops(footerRef, visible);
+  // callback ref:完整 / 精简两种 footer 的挂上、切换、卸下都重挂(隐藏且挂载时无安全项 → 之后才出现的精简状态栏 visible 不变)
+  const footerRef = useRovingTabStops();
   const onFooterKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
     if (handleRovingKeyDown(e, 'horizontal')) return;
     if (e.key !== 'Escape' || e.defaultPrevented || !(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
@@ -568,7 +571,7 @@ export function StatusBar() {
         data-statusbar-minimal=""
         ref={footerRef}
         onKeyDown={onFooterKeyDown}
-        className="flex h-statusbar shrink-0 items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim select-none"
+        className="flex h-statusbar shrink-0 cursor-default items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim select-none"
       >
         <div className="flex min-w-0 items-center gap-0.5 self-stretch overflow-hidden">{restrictedItem}</div>
         <div className="flex min-w-0 items-center gap-0.5 self-stretch overflow-hidden">{revokeButton}</div>
@@ -587,7 +590,9 @@ export function StatusBar() {
       onKeyDown={onFooterKeyDown}
       // 对齐 VSCode:状态栏项从不折行(条目 whitespace-nowrap / truncate),两组 min-w-0 可收缩、溢出裁掉;@container 供
       // 窄宽按优先级隐藏(先隐藏统计,再把 MCP 按钮缩成图标)。组 self-stretch,项占满栏高;按钮焦点环内嵌(focus-visible:-outline-offset-1),overflow-hidden 不裁掉它。
-      className="@container flex h-statusbar shrink-0 items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim select-none"
+      // cursor-default:非按钮项(工作区名、统计、无动作的分支项)是箭头而非文字光标(VSCode statusbarpart.css `.part.statusbar { cursor: default }`);
+      // 由子项继承,基础层直接作用在按钮上的 cursor: pointer 照常胜出
+      className="@container flex h-statusbar shrink-0 cursor-default items-center justify-between gap-3 border-t border-line bg-panel px-1.5 text-2xs text-fg-dim select-none"
     >
       <div className="flex min-w-0 items-center gap-0.5 self-stretch overflow-hidden">
         {/* 工作区信任:未受信任时最左侧显示「受限模式」(VSCode status.workspaceTrust 位于左侧最前),点击打开管理。 */}
@@ -634,7 +639,7 @@ export function StatusBar() {
         {revokeButton}
         {activeFilePath !== null && !editorHidden ? (
           <>
-            <span className="truncate max-w-[280px] px-1.5" title={isUntitledPath(activeFilePath) ? editorTabTitle(activeFilePath) : activeFilePath}>
+            <span className="truncate max-w-[280px] px-1.5" title={editorPathTooltip(activeFilePath)}>
               {editorTabTitle(activeFilePath)}
               {activeDirty && (
                 <>

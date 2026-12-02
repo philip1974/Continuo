@@ -8,7 +8,7 @@ import { basenameForChrome } from '@/lib/path-label';
 import { createTab, groupTabsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { requestEditorFocus } from './editor-focus-registry';
 import { editorGroupForOpen } from './editor-open-group';
-import { searchEditorUntitledNumberOf, untitledNumberOf, untitledPath } from '../../../electron/shared/untitled';
+import { isUntitledPath, searchEditorUntitledNumberOf, untitledNumberOf, untitledPath } from '../../../electron/shared/untitled';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import {
   isSearchEditorFilePath,
@@ -62,6 +62,14 @@ export function editorTabTitle(filePath: string): string {
   }
   // 文件名里的双向控制 / 零宽字符可见化(tab、标题栏、状态栏、确认框与提示都经这里取名)
   return revealInvisibleChars(basenameForChrome(filePath));
+}
+
+/**
+ * 标题栏 / 状态栏里文件名的悬停提示:磁盘文件 → 完整路径;无标题文件 / 未保存搜索编辑器没有路径 → 显示名(同 editorTabTitle,
+ * 不露内部标识 `untitled:…`;VSCode 无标题编辑器的 getTitle 也只给名字)。
+ */
+export function editorPathTooltip(filePath: string): string {
+  return isUntitledPath(filePath) ? editorTabTitle(filePath) : filePath;
 }
 
 /** 首行推断名字的最大长度(VSCode UntitledTextEditorModel.FIRST_LINE_NAME_MAX_LENGTH)。 */

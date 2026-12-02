@@ -20,7 +20,6 @@ import { useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { SEARCH_PANEL_ID } from '@/shell/dock/side-panel';
 import { closeVisiblePanelOfType, usePanelTypeVisible } from '@/shell/dock/visible-panel-type';
 import { useActivityBarVisible } from './workbench-layout';
-import { useRef } from 'react';
 import { handleRovingKeyDown, useRovingTabStops } from '@/lib/roving-toolbar';
 
 interface IconBarItemConfig {
@@ -125,8 +124,7 @@ export function IconSidebar() {
   const searchVisible = usePanelTypeVisible(SEARCH_PANEL_ID);
   const debugVisible = usePanelTypeVisible(DEBUG_PANEL_TYPE);
   const visible = useActivityBarVisible();
-  const asideRef = useRef<HTMLElement>(null);
-  useRovingTabStops(asideRef, visible);
+  const asideRef = useRovingTabStops();
 
   // 可访问名称固定「资源管理器」,开 / 关只走状态(aria-pressed),不随状态改名 —— 否则读屏念「隐藏资源管理器,已按下」双重表达
   //(VSCode compositeBarActions updateChecked:名称不变,状态走 aria-expanded / aria-selected)。悬浮提示仍说明点了做什么。

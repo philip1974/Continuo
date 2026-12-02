@@ -88,7 +88,9 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 ### 8. 状态栏 / 活动栏键盘(`statusbar-activitybar-keyboard.spec.tsx`)
 
 - 活动栏 aside 标 `data-workbench-part="activitybar"`、`role="toolbar"` + `aria-orientation="vertical"`,参与 F6 循环(见第 6 条)
-- 两者都是 roving tabindex:整栏只有一个 Tab 停靠点(初始第一项,之后跟随焦点),项增减后仍只有一个
+- 两者都是 roving tabindex:整栏只有一个 Tab 停靠点(初始第一项,之后跟随焦点),项增减后仍只有一个。`useRovingTabStops()` 返回
+  callback ref,区域根元素挂上 / 换掉时重挂:状态栏隐藏且挂载时无安全项、之后受限模式 / agent 授权才出现的精简状态栏同样只有一个
+  停靠点、方向键可移动(此前按 `visible` 重挂,精简状态栏出现时 `visible` 不变 → 每项都是独立 Tab 停靠点、方向键无效)
 - 状态栏:←/↑ 上一项、→/↓ 下一项(循环),Home / End 首 / 末(VSCode `workbench.statusBar.focusPrevious` / `focusNext` / `focusFirst` /
   `focusLast`);Esc 把焦点还给活动编辑器(`workbench.statusBar.clearFocus`)
 - 活动栏(VSCode 纵向 ActionBar):↑ / ↓ 循环、Home / End;←/→ 不动
