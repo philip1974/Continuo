@@ -3,6 +3,7 @@
 import type { EditorTab } from '@/stores/editor.store';
 import { majorityEol } from '@/lib/majority-eol';
 import type { FsReadFileResult } from '../../../electron/shared/fs-channels';
+import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import type { IpcFail } from '../../../electron/shared/ipc-result';
 import { TEXT_ENCODINGS, type TextEncodingId } from '../../../electron/shared/text-encoding';
 
@@ -23,6 +24,13 @@ export function tabEncodingOf(tab: Pick<EditorTab, 'encoding'>): TextEncodingId 
 export function saveEncodingOf(tab: Pick<EditorTab, 'encoding' | 'pendingEncoding'>): TextEncodingId {
   return tab.pendingEncoding ?? tabEncodingOf(tab);
 }
+
+/** 读盘失败码中表示「磁盘内容按当前编码解不了码」的(不是 UTF-8 / 所选编码不可逆 / 二进制):外部同步提示、保存前比对视为磁盘已变。 */
+export const UNDECODABLE_READ_CODES: ReadonlySet<string> = new Set([
+  ERROR_CODES.FS_UNKNOWN_ENCODING,
+  ERROR_CODES.FS_DECODE_FAILED,
+  ERROR_CODES.FS_NOT_UTF8,
+]);
 
 /** 读盘结果所用编码(缺省 utf8)。 */
 export function readEncodingOf(r: Extract<FsReadFileResult, { ok: true }>): TextEncodingId {

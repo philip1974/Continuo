@@ -73,6 +73,44 @@ describe('fs:copy overwrite(图片 tab 另存为)', () => {
     },
   );
 
+  // 第 167 轮:拒绝访问出在读原文件时(目标可写)也删了目标 → 第二次复制仍失败,目标丢失。
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '原文件读不了、目标可写 → 报拒绝访问,目标不删、内容不变',
+    async () => {
+      const d = await tmpDirs.make('continuo-saveas-img-');
+      const src = join(d, 'q.png');
+      const dst = join(d, 'keep.png');
+      await writeFile(src, PNG);
+      await writeFile(dst, 'IMPORTANT');
+      await chmod(src, 0o000);
+      try {
+        await expect(copyEntry(src, dst, { overwrite: true })).rejects.toMatchObject({ code: 'FS_DENIED' });
+        expect(await readFile(dst, 'utf8')).toBe('IMPORTANT');
+      } finally {
+        await chmod(src, 0o644);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '原文件读不了、目标也只读 → 报拒绝访问,目标不删、内容不变',
+    async () => {
+      const d = await tmpDirs.make('continuo-saveas-img-');
+      const src = join(d, 'q.png');
+      const dst = join(d, 'ro.png');
+      await writeFile(src, PNG);
+      await writeFile(dst, 'IMPORTANT');
+      await chmod(src, 0o000);
+      await chmod(dst, 0o444);
+      try {
+        await expect(copyEntry(src, dst, { overwrite: true })).rejects.toMatchObject({ code: 'FS_DENIED' });
+        expect(await readFile(dst, 'utf8')).toBe('IMPORTANT');
+      } finally {
+        await chmod(src, 0o644);
+      }
+    },
+  );
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     '目标是指向只读文件的符号链接 → 写穿口径不删链接,照常报拒绝访问,链接与其目标都不变',
     async () => {

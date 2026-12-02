@@ -36,7 +36,14 @@ import {
 import { holdsImageFingerprint, isImagePreviewPath } from './editor-image';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { isEditorPreviewEnabled } from './editor-preview';
-import { readEncodingOf, readOptionsForTab, saveEncodingOf, tabEncodingOf, withUnencodableEncoding } from './editor-encoding';
+import {
+  UNDECODABLE_READ_CODES,
+  readEncodingOf,
+  readOptionsForTab,
+  saveEncodingOf,
+  tabEncodingOf,
+  withUnencodableEncoding,
+} from './editor-encoding';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import type { UnsavedEditsKind } from './milkdown-source-blocks';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
@@ -417,10 +424,12 @@ async function checkDiskBeforeSave(
     // reject 或畸形结果(读 .ok 抛错):带 FS_NOT_FOUND 的 reject 同样视为不存在,其它中止。
     return errorCodeOf(err) === ERROR_CODES.FS_NOT_FOUND && recreateMissing ? null : exception(err);
   }
-  if (!r.ok) return r;
+  // 磁盘内容按 tab 编码解不了码(二进制 / 编码不符):已不是 tab 加载 / 保存时的内容 → 同「磁盘已变」由用户确认覆盖
+  //(VSCode 按 etag 判磁盘较新,不解码磁盘内容;此前原样返回读错误,⌘S 不弹确认、永远存不了)。
+  if (!r.ok && !UNDECODABLE_READ_CODES.has(r.code)) return r;
   // 文字与编码(含 BOM)都没变才放行:只改编码 / BOM 的外部修改(文字相同)照样是外部版本,按 tab 原编码写回会把它悄悄改回
   // (VSCode validateWriteFile 比的是磁盘字节)。
-  if (r.data === originalContent && readEncodingOf(r) === tabEncodingOf(tab)) return null;
+  if (r.ok && r.data === originalContent && readEncodingOf(r) === tabEncodingOf(tab)) return null;
   return {
     ok: false,
     code: EDITOR_DISK_CHANGED,

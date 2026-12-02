@@ -676,6 +676,9 @@
 - 复审修订:只有明确「不存在」(`FS_NOT_FOUND`,main readFile 对 ENOENT 的映射;resolve 或 reject 带该 code)
   才照常写(允许重建);其它读错误(FS_DENIED / FS_IO / bridge reject)无法确认磁盘状态 → 中止保存、
   保留 dirty、返回该错误(autosave 走失败通知,Cmd+S 走既有失败提示)。
+- 第 167 轮:读盘按 tab 编码解不了码(`FS_NOT_UTF8` 二进制 / `FS_UNKNOWN_ENCODING` / `FS_DECODE_FAILED`,如图片另存为覆盖到
+  已开的脏文本 tab)= 磁盘已不是 tab 加载 / 保存时的内容 → 同样返回 `EDITOR_DISK_CHANGED`,由确认框覆盖 / 比较 / 放弃(VSCode 按
+  etag 判磁盘较新,不解码磁盘内容;此前原样返回读错误,⌘S 不弹确认、永远存不了)。
 
 ### P2-BM allocateWindowSeq 安全但落后的计数分配重复 seq — `dock-layout-per-window-seq/window-seq-allocate.spec.ts`
 - nextWindowSeq 为安全整数但 ≤ 现存最大 windowSeq 时原样分配 → 与现存段重复(E4 只处理不安全整数)。

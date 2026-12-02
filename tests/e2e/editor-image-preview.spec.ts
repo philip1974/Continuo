@@ -380,7 +380,8 @@ test('图片 tab 另存为:只读目标先删再复制;到 .txt 显示二进制�
   };
   await openWorkspaceFile(window, ['q.png']);
   await saveAsFromImage();
-  await expect.poll(async () => (await readFile(ro)).equals(png), { timeout: 10_000 }).toBe(true);
+  // 删目标与再复制之间轮询可能读到不存在(ENOENT 会直接让 poll 失败),按「还没好」处理
+  await expect.poll(() => (existsSync(ro) ? readFile(ro).then((b) => b.equals(png), () => false) : false), { timeout: 10_000 }).toBe(true);
   await expect(window.getByRole('img', { name: /^ro\.png/ })).toBeVisible();
 
   await saveAsFromImage();
@@ -396,6 +397,15 @@ test('图片 tab 另存为:只读目标先删再复制;到 .txt 显示二进制�
   await expect(editorTab(window, /^d\.txt/)).toBeVisible();
   await expect(cm).toContainText('unsaved-edit', { timeout: 10_000 });
   await expect(viewer).toHaveCount(0);
+
+  // 第 167 轮:磁盘现在是二进制,⌘S 读盘比对按文本解不了码 → 此前直接报读错误、不弹确认,永远存不了。按「磁盘已变」确认,覆盖写入文本。
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+s');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: /^(覆盖|Overwrite|덮어쓰기)$/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => readFile(d, 'utf8'), { timeout: 10_000 }).toBe('disk\nunsaved-edit');
 });
 
 // 第 165 轮:改名改变查看器类型。此前图片 tab 改成 .txt 把指纹当可编辑文本显示;脏文本 tab 改成 .png 显示加载出错、改动存不了。

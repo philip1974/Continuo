@@ -273,6 +273,55 @@ describe('图片 tab 另存为 = 按字节复制原文件', () => {
     expect(get(D)).toMatchObject({ content: 'unsaved edit', dirty: true });
   });
 
+  // 第 167 轮:此前保留目标 tab 时仍把目标在所有组的固定 / 「按源文本显示」/ 组内最近使用记录当作被顶掉的删掉。VSCode replaceEditors
+  // 只替换源编辑器所在组,其它组里的目标编辑器不动。
+  it('多编辑器组:目标 tab 在其它组的固定、按源文本显示、组内最近使用记录保留;图片 tab 的记录去掉', async () => {
+    const D = '/work/d.svg';
+    useEditorStore.setState({
+      tabs: [createTab(P, FP), tab(D, '<svg>edit</svg>', '<svg/>'), tab('/work/c.ts', 'c')],
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: [P, '/work/c.ts'], activeTabId: P },
+        { id: 'editor:2', tabIds: [D, '/work/c.ts'], activeTabId: '/work/c.ts' },
+      ],
+      activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+      activeTabId: P,
+      stickyTabs: new Map([
+        [PRIMARY_EDITOR_GROUP_ID, [P]],
+        ['editor:2', [D]],
+      ]),
+      svgTextTabs: new Map([['editor:2', [D]]]),
+      tabMru: new Map([
+        [PRIMARY_EDITOR_GROUP_ID, [P, '/work/c.ts']],
+        ['editor:2', ['/work/c.ts', D]],
+      ]),
+    });
+    await saveTabAs(P, deps(D));
+    const s = useEditorStore.getState();
+    expect(s.groups.map((g) => g.tabIds)).toEqual([[D, '/work/c.ts'], [D, '/work/c.ts']]);
+    expect(s.stickyTabs?.get('editor:2')).toEqual([D]);
+    expect(s.stickyTabs?.get(PRIMARY_EDITOR_GROUP_ID) ?? []).not.toContain(P);
+    expect(s.svgTextTabs?.get('editor:2')).toEqual([D]);
+    expect(s.tabMru?.get('editor:2')).toEqual(['/work/c.ts', D]);
+    expect(s.tabMru?.get(PRIMARY_EDITOR_GROUP_ID)).toEqual([D, '/work/c.ts']);
+  });
+
+  it('同一组:目标 tab 换到图片 tab 的位置,它在本组的固定、按源文本显示记录保留,组内最近使用取图片 tab 的位置', async () => {
+    const D = '/work/d.svg';
+    useEditorStore.setState({
+      tabs: [tab(D, '<svg>edit</svg>', '<svg/>'), createTab(P, FP)],
+      activeTabId: P,
+      stickyTabs: new Map([[PRIMARY_EDITOR_GROUP_ID, [D]]]),
+      svgTextTabs: new Map([[PRIMARY_EDITOR_GROUP_ID, [D]]]),
+      tabMru: new Map([[PRIMARY_EDITOR_GROUP_ID, [P, D]]]),
+    });
+    await saveTabAs(P, deps(D));
+    const s = useEditorStore.getState();
+    expect(ids()).toEqual([D]);
+    expect(s.stickyTabs?.get(PRIMARY_EDITOR_GROUP_ID)).toEqual([D]);
+    expect(s.svgTextTabs?.get(PRIMARY_EDITOR_GROUP_ID)).toEqual([D]);
+    expect(s.tabMru?.get(PRIMARY_EDITOR_GROUP_ID)).toEqual([D]);
+  });
+
   it('另存为非位图扩展名:按文本读到 → 换成文本 tab;读不成(二进制)→ 仍是图片视图(内容类别标记为 image)', async () => {
     const T = '/work/q.txt';
     const d = deps(T, undefined, async () => ({ ok: false, code: 'FS_NOT_UTF8', message: 'bin' }));

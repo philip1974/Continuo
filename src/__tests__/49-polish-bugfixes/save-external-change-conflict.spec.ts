@@ -91,6 +91,23 @@ describe('saveFile — 外部修改冲突检测', () => {
     expect(tab()?.dirty).toBe(true);
   });
 
+  // 第 167 轮:图片另存为覆盖到已开的脏文本 tab 后,磁盘是二进制,读盘 FS_NOT_UTF8 → 此前原样返回该错误,确认框不弹、⌘S 永远存不了。
+  // 磁盘内容按 tab 编码解不了码 = 已不是 tab 加载 / 保存时的内容(VSCode 按 etag 判磁盘较新,不解码磁盘内容)。
+  it.each(['FS_NOT_UTF8', 'FS_UNKNOWN_ENCODING', 'FS_DECODE_FAILED'])(
+    '读盘 %s(磁盘改成二进制 / 按当前编码解不了码)→ EDITOR_DISK_CHANGED,不写盘,保持 dirty;确认覆盖后写入文本',
+    async (code) => {
+      const { deps, writeFile } = setup(
+        vi.fn(async (): Promise<IpcResult<string>> => ({ ok: false, code, message: 'binary' })),
+      );
+      const r = await saveFile('/x/a.md', deps);
+      expect(r).toMatchObject({ ok: false, code: 'EDITOR_DISK_CHANGED' });
+      expect(writeFile).not.toHaveBeenCalled();
+      expect(tab()?.dirty).toBe(true);
+      expect((await saveFile('/x/a.md', deps, { force: true })).ok).toBe(true);
+      expect(writeFile).toHaveBeenCalledWith('/x/a.md', 'mine');
+    },
+  );
+
   it('读盘 reject(无 code / 非 FS_NOT_FOUND)→ 中止保存,返回错误,保持 dirty', async () => {
     const { deps, writeFile } = setup(
       vi.fn(async (): Promise<IpcResult<string>> => {

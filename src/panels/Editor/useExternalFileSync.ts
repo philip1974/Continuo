@@ -35,7 +35,7 @@ import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { ownSaveStatCheck } from './saved-disk-stat';
 import { holdsImageFingerprint, readEditorFile } from './editor-image';
-import { readEncodingOf, readOptionsForTab } from './editor-encoding';
+import { UNDECODABLE_READ_CODES, readEncodingOf, readOptionsForTab } from './editor-encoding';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { MAX_WRITE_BYTES } from '../../../electron/shared/fs-limits';
@@ -68,13 +68,8 @@ const isTooLarge = (r: ReadResult): boolean => r !== null && !r.ok && r.code ===
 export const tooLargeNotifyKey = (path: string): string => `external-sync-too-large:${path}`;
 
 /** 外部改成按当前编码解不了码的内容(不是 UTF-8 / 所选编码不可逆)或二进制。 */
-const UNDECODABLE_CODES: ReadonlySet<string> = new Set([
-  ERROR_CODES.FS_UNKNOWN_ENCODING,
-  ERROR_CODES.FS_DECODE_FAILED,
-  ERROR_CODES.FS_NOT_UTF8,
-]);
 const undecodableCode = (r: ReadResult): string | null =>
-  r !== null && !r.ok && r.code !== undefined && UNDECODABLE_CODES.has(r.code) ? r.code : null;
+  r !== null && !r.ok && r.code !== undefined && UNDECODABLE_READ_CODES.has(r.code) ? r.code : null;
 
 /** 「外部改成解不了码的内容、仍显示之前的内容」通知的合并键(每个文件只留一条)。 */
 export const undecodableNotifyKey = (path: string): string => `external-sync-undecodable:${path}`;
