@@ -15,6 +15,7 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 import { dispatchModKey } from './helpers/hotkeys';
 import { commandPaletteInput, COMMAND_LIST } from './helpers/palette';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
+import { formatHotkey } from '../../src/plugins/command-palette/format-hotkey';
 
 const DEBUG_TAB = /^(调试|Debug|디버그)$/;
 const RUN_DEBUG = /^(运行和调试|Run and Debug|실행 및 디버그)$/;
@@ -24,6 +25,10 @@ const FILTER_SETTINGS = /^(筛选设置|Filter Settings|설정 필터)$/;
 const FILTER_MODIFIED = /^(已修改|Modified|수정됨)$/;
 const SEARCH_SETTINGS = /^(搜索设置|Search settings|설정 검색)/;
 const OPEN_KEYBINDINGS = /(打开键盘快捷方式|Open Keyboard Shortcuts|바로 가기 키 열기)/;
+// 「侧栏已隐藏」提示的键位 = 点击所执行的 workbench.view.explorer 的默认键位(src/panels/Explorer/explorer-commands.ts
+// SHOW_EXPLORER_COMMAND;第 138 轮 A1,不是 ⌘B),按应用同一格式化函数与平台显示(mac ⇧⌘E,其它 Ctrl+Shift+E)
+const SHOW_EXPLORER_HOTKEY = 'mod+shift+e';
+const SHOW_EXPLORER_HOTKEY_TEXT = formatHotkey(SHOW_EXPLORER_HOTKEY, process.platform === 'darwin' ? 'mac' : 'other');
 
 const apps: ElectronApplication[] = [];
 const dirs: string[] = [];
@@ -119,7 +124,7 @@ test('活动栏「运行和调试」打开调试视图、「搜索」打开搜�
   await dispatchModKey(win, 'b');
   const hidden = win.locator('footer').getByRole('button', { name: SIDEBAR_HIDDEN });
   await expect(hidden).toBeVisible({ timeout: 10_000 });
-  await expect(hidden).toHaveAttribute('title', /\((⌘B|Ctrl\+B)\)$/);
+  await expect(hidden).toHaveAttribute('title', new RegExp(`^(显示侧栏|Show Sidebar|사이드바 표시) \\(${SHOW_EXPLORER_HOTKEY_TEXT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)$`));
   await hidden.click();
   await expect(hidden).toHaveCount(0);
   await expect(win.getByRole('treeitem', { name: /^main-file\.ts$/ })).toBeVisible();
