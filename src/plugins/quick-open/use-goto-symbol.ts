@@ -3,8 +3,9 @@
 //   markdown-symbol-navigation);没有文本编辑器 / 不是 Markdown(本项目无语言服务)/ 没有标题 / 无匹配 → VSCode 同款提示;
 // - `@` 后的文字模糊过滤(按标题文字;同分按文档顺序);空查询按文档顺序、初始选中光标所在的节;
 // - `@:` 按类别分组(Markdown 标题只有「字符串」一类,首行标「字符串 (N)」;`@` 首行标「符号 (N)」);
-// - 移动选中项 → 编辑器跟随预览(居中,焦点留在输入框);Enter 跳转、焦点交给编辑器并记入导航历史;
-//   Esc 取消 / 删掉 `@` 离开该模式 → 回到打开前的光标与滚动位置。
+// - 移动选中项 → 编辑器跟随预览(标题居中;源码模式整节高亮;光标不动 —— 不进折叠区、不展开折叠的节;焦点留在输入框);
+//   Enter 跳转(光标到标题开头、居中)、焦点交给编辑器并记入导航历史;
+//   Esc 取消 / 删掉 `@` 离开该模式 → 回到打开前的滚动位置,清掉高亮。
 // BDD: src/__tests__/markdown-outline/
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -12,6 +13,7 @@ import { translateCount, useT } from '@/i18n';
 import { normalizeSearchQuery } from '@/lib/search-query';
 import { commandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
 import {
+  clearSymbolPreview,
   currentSymbolOrdinal,
   resolveSymbolTarget,
   revealSymbol,
@@ -90,6 +92,7 @@ export function useGotoSymbol(query: string, selectedIndex: number, close: () =>
     snapshotRef.current = snapshot;
     return () => {
       snapshotRef.current = null;
+      clearSymbolPreview(target);
       if (!acceptedRef.current) snapshot.restore();
     };
   }, [target]);
@@ -152,7 +155,7 @@ export function useGotoSymbol(query: string, selectedIndex: number, close: () =>
     // 初始选中项不预览(编辑器已在该节);键入过滤 / 移动后照常预览
     if (!selected || (selected === initial.symbol && !filter)) return;
     initial.symbol = undefined;
-    void revealSymbol(target, selected, { focus: false, record: false });
+    void revealSymbol(target, selected, { focus: false, record: false, select: 'none', reveal: 'center' });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随目标 / 符号 / 选中项 / 过滤词变化
   }, [target, outline, selected, filter]);
 
@@ -164,7 +167,7 @@ export function useGotoSymbol(query: string, selectedIndex: number, close: () =>
     close();
     // Modal 关闭时把焦点还给打开前的元素(可能不是编辑器,如从命令面板执行)→ 下一帧再定位并交给编辑器
     requestAnimationFrame(() => {
-      void revealSymbol(target, symbol, { focus: true, record: true, ...(before ? { before } : {}) });
+      void revealSymbol(target, symbol, { focus: true, record: true, select: 'start', reveal: 'center', ...(before ? { before } : {}) });
     });
   };
 

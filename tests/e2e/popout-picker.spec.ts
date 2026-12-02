@@ -310,7 +310,7 @@ test('子窗获焦时 ⇧⌘F:带入子窗编辑器选区,不带入主窗查找�
   );
 });
 
-test('主窗获焦时大纲双击子窗编辑器里的标题 → 光标到标题并激活子窗;单击只定位不激活', async () => {
+test('主窗获焦时大纲双击子窗编辑器里的标题 → 选中该节并激活子窗;单击只定位不激活', async () => {
   test.setTimeout(120_000);
   // 唯一的编辑器组弹出到子窗:主窗大纲显示子窗编辑器的标题
   const { app, win, child } = await launchAndPopOut(
@@ -337,10 +337,10 @@ test('主窗获焦时大纲双击子窗编辑器里的标题 → 光标到标题
   await win.waitForTimeout(300);
   expect(await popoutFocusCalls(calls)).toEqual([]);
 
-  // 双击:子窗编辑器光标到该标题并获焦,子窗成为系统焦点窗口
+  // 双击:子窗编辑器选中该节(VSCode documentSymbolsOutline.reveal(select) 选中 symbol.range)并获焦,子窗成为系统焦点窗口
   await item('Section 2').dblclick();
-  await expect(child.locator('.cm-activeLine')).toContainText('## Section 2');
   await expect.poll(() => child.evaluate(() => document.activeElement?.closest('.cm-editor') != null)).toBe(true);
+  await expect.poll(() => child.evaluate(() => document.getSelection()?.toString() ?? '')).toMatch(/^## Section 2\s+two/);
   await expect.poll(() => popoutFocusCalls(calls), { timeout: 10_000 }).not.toEqual([]);
   await expectOsFocus(app, () => focusedWindow(app), 'popout');
 });

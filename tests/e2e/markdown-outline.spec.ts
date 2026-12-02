@@ -58,7 +58,10 @@ async function openDoc(window: Page, workspaceRoot: string): Promise<void> {
   await expect(window.locator('.cm-content')).toContainText('Section 1', { timeout: 10_000 });
 }
 
-test('源码模式:⇧⌘O 过滤 → 预览、焦点留在输入框;Esc 回原位;Enter 跳转聚焦编辑器;后退回原处', async ({ window, workspaceRoot }) => {
+test('源码模式:⇧⌘O 过滤 → 预览(整节高亮、光标不动)、焦点留在输入框;Esc 回原位;Enter 跳转聚焦编辑器;后退回原处', async ({
+  window,
+  workspaceRoot,
+}) => {
   await openDoc(window, workspaceRoot);
   await window.locator('.cm-content').click();
   await window.keyboard.press('ControlOrMeta+Home');
@@ -72,10 +75,15 @@ test('源码模式:⇧⌘O 过滤 → 预览、焦点留在输入框;Esc 回原�
 
   await window.keyboard.type('Section 40');
   await expect(options(window).first()).toContainText('## Section 40');
-  await expect.poll(() => activeLine(window)).toBe('## Section 40'); // 预览
+  // 预览(VSCode revealRangeInCenter + rangeHighlight):整节高亮且滚进视口,光标不动
+  const highlighted = window.locator('main .cm-line.cm-rangeHighlight');
+  await expect(highlighted.first()).toHaveText('## Section 40');
+  await expect.poll(() => inViewport(highlighted.first())).toBe(true);
+  expect(await activeLine(window)).toBe('# Title');
   expect(await pickerInput(window).evaluate((el) => el === document.activeElement)).toBe(true);
   await window.keyboard.press('Escape');
   await expect(dialog(window)).toHaveCount(0);
+  await expect(highlighted).toHaveCount(0);
   await expect.poll(() => activeLine(window)).toBe('# Title'); // 恢复
 
   await window.keyboard.press('ControlOrMeta+Shift+O');
@@ -87,6 +95,29 @@ test('源码模式:⇧⌘O 过滤 → 预览、焦点留在输入框;Esc 回原�
   await expect.poll(() => window.evaluate(() => document.activeElement?.closest('.cm-editor') != null)).toBe(true);
   await window.keyboard.press(BACK);
   await expect.poll(() => activeLine(window)).toBe('# Title');
+});
+
+// 第 160 轮 B1:此前预览把光标移进折叠区 → 折叠被展开,Esc 后不折回
+test('源码模式:⇧⌘O 预览折叠里的节 → 折叠不展开;Esc 后折叠仍在', async ({ window, workspaceRoot }) => {
+  await openDoc(window, workspaceRoot);
+  await window.locator('.cm-content').click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.press(isMac ? 'Meta+Alt+BracketLeft' : 'Control+Shift+BracketLeft'); // 折叠「# Title」整节
+  const placeholder = window.locator('main .cm-foldPlaceholder');
+  await expect(placeholder).toHaveCount(1);
+
+  await window.keyboard.press('ControlOrMeta+Shift+O');
+  await window.keyboard.type('Section 40');
+  await expect(options(window).first()).toContainText('## Section 40');
+  await window.keyboard.press('ArrowDown');
+  await window.keyboard.press('ArrowUp'); // 来回移动选中项:每次都预览
+  await window.waitForTimeout(300); // 预览是异步的(定位模块按需加载):等它落地再看折叠
+  await expect(placeholder).toHaveCount(1);
+  expect(await activeLine(window)).toMatch(/^# Title/); // 折叠行的文字后跟占位符「…」
+  await window.keyboard.press('Escape');
+  await expect(dialog(window)).toHaveCount(0);
+  await expect(placeholder).toHaveCount(1);
+  expect(await activeLine(window)).toMatch(/^# Title/);
 });
 
 test('编辑 / 预览模式:⇧⌘O → Enter 跳到标题(滚进视口;编辑模式光标在标题里)', async ({ window, workspaceRoot }) => {
@@ -232,6 +263,72 @@ test('大纲视图:折叠 / 过滤词按文档分别记(VSCode _treeStates)—�
   await expect(install).toHaveAttribute('aria-expanded', 'false');
   await expect(tree.getByRole('treeitem', { name: 'Mac', exact: true })).toHaveCount(0);
   await expect(filter).toHaveValue('');
+});
+
+async function openNestedDoc(window: Page, workspaceRoot: string) {
+  writeFileSync(path.join(workspaceRoot, 'nested.md'), '# Proj\n\n## Install\n\n### Mac\n\nx\n\n## Usage\n\ny\n');
+  await openWorkspaceFile(window, ['nested.md']);
+  await expect(window.locator('.cm-content')).toContainText('Mac', { timeout: 10_000 });
+  const header = window.getByRole('button', { name: OUTLINE });
+  if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  return { tree, node: (name: string) => tree.getByRole('treeitem', { name, exact: true }) };
+}
+
+// 第 160 轮 B2:VSCode 过滤开始时存视图状态并展开全部,过滤期间折叠当场生效,清空时恢复过滤前状态
+test('大纲过滤期间折叠当场可见;清空过滤回到过滤前的折叠状态', async ({ window, workspaceRoot }) => {
+  const { node } = await openNestedDoc(window, workspaceRoot);
+  await expect(node('Install')).toHaveAttribute('aria-expanded', 'true');
+  const filter = window.getByRole('textbox', { name: FILTER });
+  await filter.fill('a'); // Install / Mac / Usage 命中
+  await expect(node('Mac')).toBeVisible();
+  await node('Install').locator('span').first().click(); // 箭头:折叠
+  await expect(node('Install')).toHaveAttribute('aria-expanded', 'false');
+  await expect(node('Mac')).toHaveCount(0);
+  await filter.fill('');
+  await expect(node('Install')).toHaveAttribute('aria-expanded', 'true'); // 过滤前是展开的
+  await expect(node('Mac')).toBeVisible();
+});
+
+// 第 160 轮 B3:VSCode revealActiveElement → tree.reveal(item, 0.5) 展开祖先并选中
+test('大纲跟随光标:光标进入折叠的节里 → 展开上级并选中该节', async ({ window, workspaceRoot }) => {
+  const { node } = await openNestedDoc(window, workspaceRoot);
+  await node('Install').locator('span').first().click();
+  await expect(node('Install')).toHaveAttribute('aria-expanded', 'false');
+  await window.locator('main .cm-line', { hasText: '### Mac' }).click();
+  await expect(node('Install')).toHaveAttribute('aria-expanded', 'true');
+  await expect(node('Mac')).toHaveAttribute('aria-selected', 'true');
+});
+
+// 第 160 轮 B4:大纲 reveal = NearTopIfOutsideViewport(视口内不滚,视口外滚到靠上);`@` 才居中
+test('大纲单击:标题在视口内不滚动;视口外滚到靠上', async ({ window, workspaceRoot }) => {
+  await openDoc(window, workspaceRoot);
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree).toBeVisible();
+  const scroller = window.locator('main .cm-scroller').first();
+  const filter = window.getByRole('textbox', { name: FILTER });
+  await filter.fill('Section 5');
+  const visibleHeading = window.locator('main .cm-line', { hasText: /^## Section 5$/ });
+  expect(await inViewport(visibleHeading)).toBe(true);
+  const before = await scroller.evaluate((el) => el.scrollTop);
+  await tree.getByRole('treeitem', { name: 'Section 5', exact: true }).click();
+  await expect.poll(() => activeLine(window)).toBe('## Section 5');
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(before);
+
+  await filter.fill('Section 45');
+  await tree.getByRole('treeitem', { name: 'Section 45', exact: true }).click();
+  await expect.poll(() => activeLine(window)).toBe('## Section 45');
+  const heading = window.locator('main .cm-line', { hasText: /^## Section 45$/ });
+  // 靠上:标题顶到视口顶的距离 = max(5 行, 视口 20%),远小于居中时的半个视口
+  await expect
+    .poll(() =>
+      heading.evaluate((el) => {
+        const sc = el.closest('.cm-scroller')!.getBoundingClientRect();
+        return (el.getBoundingClientRect().top - sc.top) / sc.height;
+      }),
+    )
+    .toBeLessThan(0.35);
 });
 
 test('popout 子窗里 ⇧⌘O:选择器画在子窗,Enter 跳转子窗的编辑器', async () => {

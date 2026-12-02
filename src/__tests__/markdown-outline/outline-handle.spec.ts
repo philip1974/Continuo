@@ -56,7 +56,13 @@ function setup(opts: { readonly head?: number; readonly tops?: Record<number, nu
     el.getBoundingClientRect = () => ({ top, bottom: top + 20, height: 20, left: 0, right: 0, width: 0, x: 0, y: 0, toJSON: () => ({}) });
     els.set(Number(pos), el);
   }
-  const Selection = { near: (r: { pos: number }) => ({ head: r.pos, constructor: Selection }) };
+  const Selection: {
+    near(r: { pos: number }): { head: number; anchor?: number; constructor: unknown };
+    between(a: { pos: number }, b: { pos: number }): { head: number; anchor?: number; constructor: unknown };
+  } = {
+    near: (r) => ({ head: r.pos, constructor: Selection }),
+    between: (a, b) => ({ anchor: a.pos, head: b.pos, constructor: Selection }),
+  };
   const state = { doc: fakeDoc(NODES), selection: { head: opts.head ?? 0, constructor: Selection } as { head: number; constructor: typeof Selection } };
   const view = {
     get state() {
@@ -120,36 +126,66 @@ describe('Milkdown 视图的大纲句柄', () => {
     expect(createPmOutlineHandle(() => top.asView, () => top.scroller, true).currentHeading()).toBe(-1);
   });
 
-  it('定位:编辑模式光标落到标题开头;在视口外 → 滚到中央;focus 决定是否聚焦;没有该标题 → false', () => {
+  const AT_START = { select: 'start', reveal: 'center' } as const;
+
+  it('定位:编辑模式光标落到标题开头;focus 决定是否聚焦;没有该标题 → false', () => {
     const { view, asView, scroller, state } = setup();
     const handle = createPmOutlineHandle(() => asView, () => scroller, false);
     scroller.scrollTop = 0;
-    expect(handle.revealHeading(2, { focus: false })).toBe(true);
+    expect(handle.revealHeading(2, { focus: false, ...AT_START })).toBe(true);
     expect(state.selection.head).toBe(51);
     expect(view.dispatch.mock.calls[0]![0].meta['addToHistory']).toBe(false);
-    expect(scroller.scrollTop).toBe(600 - 200 + 10); // 标题中线对到视口中线
     expect(view.focus).not.toHaveBeenCalled();
-    scroller.scrollTop = 0;
-    expect(handle.revealHeading(0, { focus: true })).toBe(true); // 已在视口内:不滚
-    expect(scroller.scrollTop).toBe(0);
+    expect(handle.revealHeading(0, { focus: true, ...AT_START })).toBe(true);
     expect(view.focus).toHaveBeenCalledTimes(1);
-    expect(handle.revealHeading(9, { focus: false })).toBe(false);
+    expect(handle.revealHeading(9, { focus: false, ...AT_START })).toBe(false);
+  });
+
+  // 第 160 轮 B4:`@` = VSCode revealRangeInCenter(看得见也居中);大纲 = NearTopIfOutsideViewport(视口内不滚,外面滚到靠上:
+  // 上方留 max(5 行, 视口 20%))。视口 100–300(高 200),标题高 20。
+  it('滚动方式:center 总把标题居中(视口内也居中);nearTopIfOutside 视口内不滚、视口外滚到靠上', () => {
+    const { asView, scroller } = setup();
+    const handle = createPmOutlineHandle(() => asView, () => scroller, false);
+    scroller.scrollTop = 0;
+    handle.revealHeading(1, { focus: false, select: 'start', reveal: 'center' }); // 250–270,已在视口内
+    expect(scroller.scrollTop).toBe(250 - 200 + 10);
+    scroller.scrollTop = 0;
+    handle.revealHeading(2, { focus: false, select: 'start', reveal: 'center' }); // 600–620
+    expect(scroller.scrollTop).toBe(600 - 200 + 10);
+
+    scroller.scrollTop = 0;
+    handle.revealHeading(1, { focus: false, select: 'start', reveal: 'nearTopIfOutside' });
+    expect(scroller.scrollTop).toBe(0);
+    handle.revealHeading(2, { focus: false, select: 'start', reveal: 'nearTopIfOutside' });
+    expect(scroller.scrollTop).toBe(600 - 100 - 5 * 20); // 内容坐标 500,上方留 5 行
+  });
+
+  // 第 160 轮 B1:VSCode 选择器预览只滚动 + 高亮,不移光标
+  it('select none(选择器预览):只滚动、不改选区;section(大纲双击):选中整节(到下一个同级或更高级标题之前)', () => {
+    const { view, asView, scroller, state } = setup({ head: 12 });
+    const handle = createPmOutlineHandle(() => asView, () => scroller, false);
+    scroller.scrollTop = 0;
+    expect(handle.revealHeading(2, { focus: false, select: 'none', reveal: 'center' })).toBe(true);
+    expect(view.dispatch).not.toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(410);
+    handle.revealHeading(0, { focus: true, select: 'section', reveal: 'nearTopIfOutside' });
+    expect(state.selection).toMatchObject({ anchor: 1, head: 21 });
   });
 
   // 第 125 轮 B 组审计:大纲在主窗、编辑器在 popout 子窗时只 view.focus(),系统焦点留在主窗,按键落进大纲。
   it('聚焦定位同时激活编辑器所在窗口(popout 子窗:经 main);不聚焦的定位不激活', () => {
     const { asView, scroller, view } = setup();
     const handle = createPmOutlineHandle(() => asView, () => scroller, false);
-    handle.revealHeading(1, { focus: false });
+    handle.revealHeading(1, { focus: false, ...AT_START });
     expect(h.activateWindow).not.toHaveBeenCalled();
-    handle.revealHeading(1, { focus: true });
+    handle.revealHeading(1, { focus: true, ...AT_START });
     expect(h.activateWindow).toHaveBeenCalledTimes(1);
     expect(h.activateWindow).toHaveBeenCalledWith(view.dom.ownerDocument.defaultView);
   });
 
-  it('预览定位只滚动、不改选区', () => {
+  it('预览模式(只读)定位只滚动、不改选区', () => {
     const { view, asView, scroller } = setup();
-    expect(createPmOutlineHandle(() => asView, () => scroller, true).revealHeading(2, { focus: false })).toBe(true);
+    expect(createPmOutlineHandle(() => asView, () => scroller, true).revealHeading(2, { focus: false, ...AT_START })).toBe(true);
     expect(view.dispatch).not.toHaveBeenCalled();
   });
 
@@ -158,14 +194,14 @@ describe('Milkdown 视图的大纲句柄', () => {
     const handle = createPmOutlineHandle(() => asView, () => scroller, false);
     scroller.scrollTop = 30;
     const restore = handle.snapshot();
-    handle.revealHeading(2, { focus: false });
+    handle.revealHeading(2, { focus: false, ...AT_START });
     scroller.scrollTop = 500;
     restore();
     expect(state.selection.head).toBe(12);
     expect(scroller.scrollTop).toBe(30);
 
     const restore2 = handle.snapshot();
-    handle.revealHeading(2, { focus: false });
+    handle.revealHeading(2, { focus: false, ...AT_START });
     state.doc = fakeDoc(NODES); // 外部同步换了文档
     view.dispatch.mockClear();
     scroller.scrollTop = 500;
@@ -174,7 +210,7 @@ describe('Milkdown 视图的大纲句柄', () => {
     expect(scroller.scrollTop).toBe(30);
 
     expect(createPmOutlineHandle(() => null, () => scroller, false).currentHeading()).toBeNull();
-    expect(createPmOutlineHandle(() => null, () => scroller, false).revealHeading(0, { focus: true })).toBe(false);
+    expect(createPmOutlineHandle(() => null, () => scroller, false).revealHeading(0, { focus: true, ...AT_START })).toBe(false);
   });
 });
 

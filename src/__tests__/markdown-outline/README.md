@@ -50,18 +50,28 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      按标题序号经 `markdown-outline-registry` 的视图句柄);
    - 列表 = 标题(文档顺序;每行 `## 名称` + 上级标题名;首行右侧「符号（N）」;`@:` 首行「字符串（N）」—— Markdown 标题只有一类);
      `@` 后的文字模糊过滤标题文字(命中字符高亮;同分按文档顺序);
-   - 空查询:初始选中光标所在的节,编辑器不动;**移动选中项 → 编辑器跟随预览**(居中,焦点留在输入框,不记导航);
-   - **Enter / 单击** → 关闭、定位到标题(源码 / 编辑:光标到标题开头),焦点交给编辑器;源码模式记导航历史「原位置 → 标题」
-     (后退回到原处);Milkdown 视图只记文件(既有行为:导航栈不记 Milkdown 光标);
-   - **Esc** / 删掉 `@` → 回到打开前的光标与滚动位置;
+   - 空查询:初始选中光标所在的节,编辑器不动;**移动选中项 → 编辑器跟随预览**(标题居中,焦点留在输入框,不记导航)。
+     预览**不移动光标**(VSCode `gotoSymbolQuickAccess` onDidChangeActive 只 `revealRangeInCenter` + `rangeHighlight` 整行装饰):
+     源码模式整节(标题行到节末)加 `.cm-rangeHighlight` 整行淡底(只给视口内的行加;HC 下 1px dotted contrastActiveBorder,
+     强制颜色下 dotted CanvasText),光标不进折叠区 → 折叠的节不会被展开;选择器关闭(Esc / Enter / 删掉 `@`)即清掉高亮,
+     模块加载中才落地的预览作废(第 160 轮 B1);
+   - **Enter / 单击** → 关闭、定位到标题(源码 / 编辑:光标到标题开头),**总是居中**(VSCode gotoLocation 的
+     `revealRangeInCenter`,标题看得见也居中;源码与 Milkdown 两种模式一致,第 160 轮 B4),焦点交给编辑器;源码模式记导航历史
+     「原位置 → 标题」(后退回到原处);Milkdown 视图只记文件(既有行为:导航栈不记 Milkdown 光标);
+   - **Esc** / 删掉 `@` → 回到打开前的光标与滚动位置(预览未动光标 / 折叠,视图原样);
    - 提示(VSCode 同款):没有文本编辑器「若要转到符号，请先打开包含符号信息的文本编辑器。」;非 Markdown(本项目无语言服务)
      「活动文本编辑器不提供符号信息。」;没有标题「没有编辑器符号」;无匹配「没有匹配的编辑器符号」。
 4. **大纲视图**(侧栏文件树下方的分区,标题栏点击展开 / 折叠,默认折叠;展开状态、跟随光标、排序跨重启保留):
    - 跟随活动编辑器组的活动 tab;Markdown → 标题树;其它 / 无编辑器 →「活动编辑器无法提供大纲信息。」;没有标题 →
      “在文档「x.md」中找不到符号”;过滤无匹配 →「没有匹配的符号」;
-   - **当前节**:源码 / 编辑按光标、预览按视口顶部;加粗标出;开「跟随光标」(默认)时活动行跟随它 —— 节被折叠时落在最近的
-     可见祖先(VSCode 同:不为此展开);
-   - **单击** → 编辑器定位到该标题,焦点留在大纲;**双击 / Enter** → 定位并聚焦编辑器;**空格** → 定位不移焦点;展开 / 折叠只认箭头;
+   - **当前节**:源码 / 编辑按光标、预览按视口顶部;加粗标出;开「跟随光标」(默认)时活动行跟随它(VSCode `outlinePane`
+     revealActiveElement → `tree.reveal(item, 0.5)`:`expandTo` 逐级展开折叠的上级并选中当前节;当前节不在可见区时滚到中央,
+     看得见不滚;被过滤掉的落在最近的可见祖先)。只在光标 / 当前节、大纲内容变化与打开「跟随光标」时跟随:手动折叠当前节的上级
+     不会被立刻展开回来(第 160 轮 B3);
+   - **单击** → 编辑器光标到标题开头,焦点留在大纲;**Enter** → 同上并聚焦编辑器;**双击** → 选中整节(标题行到节末;VSCode
+     `documentSymbolsOutline.reveal(select)` 选中 `symbol.range`)并聚焦编辑器;**空格** → 定位不移焦点;展开 / 折叠只认箭头。
+     滚动照 VSCode 大纲的 `NearTopIfOutsideViewport`:目标在视口内不滚,否则滚到靠上(上方留 max(5 行, 视口 20%),目标比视口高时
+     顶对齐;`reveal-near-top.ts`);源码与 Milkdown 两种模式一致(此前源码模式总是居中、Milkdown 视口外居中,第 160 轮 B4);
    - **键盘**(同搜索结果树):↑↓ / Home / End / PageUp / PageDown 移动,→ 展开(已展开 → 第一个子项),← 折叠(已折叠 / 叶子 →
      上级);过滤框里 ↓ 进树,Esc 清空过滤;
    - **读屏**:`role=tree`(名称「大纲」)+ `aria-activedescendant`;`treeitem` 带 `aria-level` / `aria-expanded`(有子项时)/
@@ -70,7 +80,11 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      播报区(`src/lib/announce.ts`)assertive 播一次「没有匹配的符号」(VSCode 树内查找无结果 InputBox.showMessage → aria.alert,
      同一消息继续输入不重播);
    - 标题栏:「全部折叠」;「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按标题
-     文字自然序);过滤框:模糊匹配标题文字,保留命中项的上级并展开全部(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
+     文字自然序);过滤框:模糊匹配标题文字,保留命中项的上级(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
+   - **过滤期间的树状态**(VSCode `outlinePane`:过滤开始时 `tree.getViewState()` 存下并 `expandAll()`,清空时
+     `setInput(input, viewState)` 恢复):开始过滤时全部展开;过滤期间 ← / 点箭头 / 全部折叠 / 跟随光标作用于这份临时状态,
+     **当场可见**;清空过滤(Esc / 删光)回到过滤前的折叠与活动行(过滤期间的折叠不带回);过滤中换文档记的是过滤前的状态
+     (第 160 轮 B2,此前过滤时强制展开、折叠操作写进持久状态,看不到效果、清空后那一节却被折叠);
    - 侧栏隐藏(保活)时不解析、不监听。
    - **树状态按文档分别记**(VSCode `outlinePane._treeStates`:`LRUCache(10)`,键 `${outlineKind}/${uri}`,换编辑器时
      `_captureViewState` 存、新树 `setInput` 时取回):折叠的节与活动行属于当前文档,换到别的文档时存下、换回时恢复,最多记最近
@@ -86,6 +100,9 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 - 大纲与文件树的高度比例固定(展开时约 2:3),不可拖拽调整。
 - Milkdown(编辑 / 预览)视图的光标不进后退 / 前进导航栈(既有行为),从大纲 / `@` 跳转在这两种模式只记文件。
 - 代码文件没有语言服务,`@` 显示「不提供符号信息」,大纲显示「无法提供大纲信息」。
+- `@` 预览在 Milkdown(编辑 / 预览)视图只滚动居中,不画整节高亮(ProseMirror 视图未接装饰;源码模式有高亮);预览不画概览标尺
+  (VSCode 另有 overviewRulerRangeHighlight,本项目编辑器无概览标尺)。
+- 大纲双击在 Milkdown 视图「视口外才滚到靠上」只按标题元素计算(VSCode 按整节选区框);源码模式按整节。
 
 ## 模块
 
@@ -94,7 +111,9 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 | `src/panels/Editor/markdown-symbols.ts` | 标题(`markdown-fragment` 的 `markdownHeadings`,加 `level` / `keepEmpty`)→ 符号树(按需加载) |
 | `src/panels/Editor/markdown-outline-model.ts` | 符号类型、按行找节、加载与缓存 |
 | `src/panels/Editor/markdown-outline-registry.ts` | Milkdown 视图的大纲句柄(按标题序号定位 / 当前节 / 快照) |
-| `src/panels/Editor/markdown-symbol-navigation.ts` | 符号目标解析、当前节、定位(预览 / 确认 + 导航历史)、取消恢复 |
+| `src/panels/Editor/markdown-symbol-navigation.ts` | 符号目标解析、当前节、定位(预览 / 确认 + 导航历史)、取消恢复、清预览高亮 |
+| `src/panels/Editor/codemirror-symbol-reveal.ts` | 源码模式定位:预览(居中 + 整节 `.cm-rangeHighlight`,不移光标)/ 确认(光标到标题或选中整节,居中或视口外靠上) |
+| `src/panels/Editor/reveal-near-top.ts` | NearTopIfOutsideViewport 的目标滚动位置(移植 VSCode),滚动 / 选择方式的类型 |
 | `src/plugins/quick-open/use-goto-symbol.ts` | `@` 模式:过滤、分组标签、初始选中、预览、Enter、Esc、提示 |
 | `src/plugins/quick-open/QuickOpenModal.tsx` | `@` 模式列表 / 提示 |
 | `src/panels/Editor/editor-commands.ts` | `GOTO_SYMBOL_COMMAND` / `openGotoSymbol` |

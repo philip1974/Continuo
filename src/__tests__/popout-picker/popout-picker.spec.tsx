@@ -326,10 +326,11 @@ describe('3. 把焦点交给 popout 子窗里的目标 → 经 window:focus 激�
     mainFocused(win);
     const view = new EditorView({ doc: '# A\n\n## B\n', parent: win.document.body });
     const target = { kind: 'codemirror' as const, view, groupId: 'g-popout', tabId: '/a.md', filePath: '/a.md', content: '' };
-    const symbol = { name: 'B', level: 2, line: 3, ordinal: 1 } as never;
-    expect(await revealSymbol(target, symbol, { focus: false, record: false })).toBe(true);
+    const symbol = { name: 'B', level: 2, line: 3, endLine: 3, ordinal: 1 } as never;
+    const outline = { select: 'start', reveal: 'nearTopIfOutside' } as const;
+    expect(await revealSymbol(target, symbol, { focus: false, record: false, ...outline })).toBe(true);
     expect(focusWindow).not.toHaveBeenCalled();
-    expect(await revealSymbol(target, symbol, { focus: true, record: false })).toBe(true);
+    expect(await revealSymbol(target, symbol, { focus: true, record: false, ...outline })).toBe(true);
     expect(focusWindow).toHaveBeenCalledWith({ popoutName: 'popout-1' });
     view.destroy();
   });

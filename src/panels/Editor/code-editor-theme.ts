@@ -28,6 +28,8 @@ const SEARCH_CURRENT = 'color-mix(in srgb, var(--md-primary) 28%, transparent)';
 const ACTIVE_LINE = 'var(--md-state-hover)';
 /** 在选区中查找的范围底色(VSCode editor.findRangeHighlightBackground)。 */
 const FIND_SCOPE = 'color-mix(in srgb, var(--md-on-surface) 8%, transparent)';
+/** 转到符号预览的整节底色(VSCode editor.rangeHighlightBackground:暗色 #ffffff0b 一类的淡底)。 */
+const RANGE_HIGHLIGHT = 'color-mix(in srgb, var(--md-on-surface) 6%, transparent)';
 /** 当前行底色的画出条件:非高对比度、所有选区为空、非 cm-noActiveLine(全在 :where 里,不抬优先级)。 */
 const ACTIVE_LINE_GATE = ':where(:root:not(.hc-black):not(.hc-light)) &:where(:not(.cm-selectionNotEmpty):not(.cm-noActiveLine))';
 /** 整行覆盖层:单色渐变画在 background-color 之上,与基底类整行装饰的底色叠加(见 chromeTheme 当前行注释)。 */
@@ -60,6 +62,7 @@ function chromeTheme(dark: boolean): Extension {
       '.cm-activeLine': { backgroundColor: 'transparent' },
       [`${ACTIVE_LINE_GATE} .cm-activeLine`]: { backgroundImage: layer(ACTIVE_LINE) },
       [`${ACTIVE_LINE_GATE} .cm-activeLine.cm-findScope`]: { backgroundImage: `${layer(FIND_SCOPE)}, ${layer(ACTIVE_LINE)}` },
+      [`${ACTIVE_LINE_GATE} .cm-activeLine.cm-rangeHighlight`]: { backgroundImage: `${layer(RANGE_HIGHLIGHT)}, ${layer(ACTIVE_LINE)}` },
       // 行号 / 折叠栏不参与文字选择(VSCode 同):在正文里拖选经过 gutter、或在行号上拖动选行时,行号数字不会被选中 / 复制
       '.cm-gutters': {
         backgroundColor: 'var(--md-surface)',
@@ -91,6 +94,8 @@ function chromeTheme(dark: boolean): Extension {
       // 在选区中查找的范围(codemirror-find 按整行加 .cm-findScope;VSCode editor.findRangeHighlightBackground:灰色半透明底)。
       // 覆盖层:画在冲突块 / 差异行 / 执行行底色之上(见上方当前行注释)
       '.cm-findScope': { backgroundImage: layer(FIND_SCOPE) },
+      // 转到符号(⇧⌘O / `@`)预览的整节(codemirror-symbol-reveal 按整行加 .cm-rangeHighlight;同为覆盖层)
+      '.cm-rangeHighlight': { backgroundImage: layer(RANGE_HIGHLIGHT) },
       // 强制颜色(Windows 高对比度):底色被抹成 Canvas、轮廓改 CanvasText,当前匹配与其它匹配、选区都不可辨。
       // 对齐 VSCode 高对比度主题:当前匹配 2px Highlight 实线(contrastActiveBorder),其它匹配 1px CanvasText 虚线,
       // 选区画 Highlight 轮廓(不改底色:选区层在文字下方,Highlight 底 + CanvasText 字在部分高对比度主题下对比不足)。
@@ -100,6 +105,7 @@ function chromeTheme(dark: boolean): Extension {
         '.cm-selectionBackground': { outline: '1px solid Highlight', outlineOffset: '-1px' },
         // 查找范围底色被抹掉 → 画虚线框(同 VSCode HC 的 findRangeHighlightBorder 思路)
         '.cm-findScope': { outline: '1px dotted CanvasText', outlineOffset: '-1px' },
+        '.cm-rangeHighlight': { outline: '1px dotted CanvasText', outlineOffset: '-1px' },
         // 与选区相同的文本 / 光标处单词的其它出现处(VSCode HC editor.selectionHighlightBorder = contrastActiveBorder,
         // hc 主题 border-style: dotted)与匹配括号(editorBracketMatch.border = contrastBorder,实线):底色被抹掉后改画轮廓。
         '.cm-selectionMatch': { outline: '1px dotted CanvasText', outlineOffset: '-1px' },

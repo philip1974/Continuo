@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
+import { codeFolding, foldEffect, foldedRanges } from '@codemirror/language';
 
 vi.mock('../../plugins/quick-open/walk-files', () => ({
   walkWorkspaceFiles: vi.fn(() => new Promise(() => {})),
@@ -30,6 +31,7 @@ import {
   registerMarkdownOutline,
   type MarkdownOutlineHandle,
 } from '../../panels/Editor/markdown-outline-registry';
+import { rangeHighlightOf } from '../../panels/Editor/codemirror-symbol-reveal';
 
 const MD = '/w/notes.md';
 const DOC = [
@@ -47,7 +49,7 @@ const DOC = [
 ].join('\n');
 const views: EditorView[] = [];
 
-function mountEditor(path = MD, doc = DOC, cursorLine = 4): EditorView {
+function mountEditor(path = MD, doc = DOC, cursorLine = 4, extra: Extension = []): EditorView {
   const parent = document.createElement('div');
   document.body.appendChild(parent);
   const state = EditorState.create({ doc });
@@ -55,7 +57,7 @@ function mountEditor(path = MD, doc = DOC, cursorLine = 4): EditorView {
     state: EditorState.create({
       doc,
       selection: EditorSelection.cursor(state.doc.line(cursorLine).from + 1),
-      extensions: navigationHistoryExtension(path, 'editor'),
+      extensions: [navigationHistoryExtension(path, 'editor'), extra],
     }),
     parent,
   });
@@ -120,21 +122,54 @@ describe('源码模式(CodeMirror)', () => {
     await waitFor(() => expect(optionTexts()[0]).toBe('# Intro字符串（5）'));
   });
 
-  it('过滤 → 首个命中预览(光标到标题、焦点留在输入框);↓ 跟随;Esc → 光标回原处', async () => {
+  // VSCode gotoSymbolQuickAccess onDidChangeActive:revealRangeInCenter + rangeHighlight(整节),不移光标;关闭时 clearDecorations
+  it('过滤 → 首个命中预览(整节高亮、光标不动、焦点留在输入框);↓ 跟随;Esc → 高亮清掉、光标仍在原处', async () => {
     const v = mountEditor();
+    const section = (from: number, to: number) => ({ from: v.state.doc.line(from).from, to: v.state.doc.line(to).to });
     openGotoSymbol();
     render(<QuickOpenModal />);
     await waitFor(() => expect(optionTexts()).toHaveLength(5));
     input().focus();
     type('@s');
     await waitFor(() => expect(optionTexts().map((t) => t.split('#').filter(Boolean)[0]?.trim())).toEqual(['Setup', 'Gamma rays', 'Usage']));
-    await waitFor(() => expect(cursorLine(v)).toBe(3));
+    await waitFor(() => expect(rangeHighlightOf(v)).toEqual(section(3, 5)));
+    expect(cursorLine(v)).toBe(4);
     expect(document.activeElement).toBe(input());
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
-    await waitFor(() => expect(cursorLine(v)).toBe(6));
+    await waitFor(() => expect(rangeHighlightOf(v)).toEqual(section(6, 7)));
+    expect(v.dom.querySelectorAll('.cm-rangeHighlight').length).toBeGreaterThan(0);
+    expect(cursorLine(v)).toBe(4);
     act(() => useQuickOpenStore.getState().close());
+    expect(rangeHighlightOf(v)).toBeNull();
     expect(cursorLine(v)).toBe(4);
     expect(navigationStack().entries).toHaveLength(0); // 预览与恢复不记导航
+  });
+
+  // 第 160 轮 B1:此前预览把光标移进折叠区 → 折叠被展开,Esc 只还原选区 / 滚动,节保持展开
+  it('预览折叠里的节:折叠不被展开;Esc 后折叠原样', async () => {
+    const v = mountEditor(MD, DOC, 1, codeFolding());
+    act(() => v.dispatch({ effects: foldEffect.of({ from: v.state.doc.line(2).to, to: v.state.doc.line(7).to }) }));
+    expect(foldedRanges(v.state).size).toBe(1);
+    openGotoSymbol();
+    render(<QuickOpenModal />);
+    type('@gam');
+    await waitFor(() => expect(rangeHighlightOf(v)).not.toBeNull());
+    expect(foldedRanges(v.state).size).toBe(1);
+    expect(cursorLine(v)).toBe(1);
+    act(() => useQuickOpenStore.getState().close());
+    expect(foldedRanges(v.state).size).toBe(1);
+    expect(cursorLine(v)).toBe(1);
+  });
+
+  it('预览中模块还没落地就关闭 → 不留下高亮', async () => {
+    const v = mountEditor();
+    openGotoSymbol();
+    render(<QuickOpenModal />);
+    type('@gam');
+    act(() => useQuickOpenStore.getState().close());
+    await nextFrame();
+    await nextFrame();
+    expect(rangeHighlightOf(v)).toBeNull();
   });
 
   it('Enter → 关闭、光标到标题并聚焦编辑器;记导航「原位置 → 标题」', async () => {
@@ -151,13 +186,14 @@ describe('源码模式(CodeMirror)', () => {
     expect(navigationStack().entries.map((e) => e.selection?.line)).toEqual([4, 29]);
   });
 
-  it('删掉 `@` 回到文件搜索 → 光标回原处', async () => {
+  it('删掉 `@` 回到文件搜索 → 高亮清掉、光标仍在原处', async () => {
     const v = mountEditor();
     openGotoSymbol();
     render(<QuickOpenModal />);
     type('@gam');
-    await waitFor(() => expect(cursorLine(v)).toBe(6));
+    await waitFor(() => expect(rangeHighlightOf(v)).not.toBeNull());
     type('gam');
+    expect(rangeHighlightOf(v)).toBeNull();
     expect(cursorLine(v)).toBe(4);
   });
 
@@ -212,7 +248,7 @@ describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
   }
 
   for (const mode of ['edit', 'preview'] as const) {
-    it(`${mode}:初始选中当前节;移动 → 按标题序号预览(不聚焦);Esc → 恢复快照`, async () => {
+    it(`${mode}:初始选中当前节;移动 → 按标题序号预览(不聚焦、不移光标、居中);Esc → 恢复快照`, async () => {
       useEditorStore.setState({ mode });
       useEditorStore.getState().openTab(createTab(MD, DOC));
       const { handle, restore } = fakeHandle(2);
@@ -222,13 +258,16 @@ describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
       await waitFor(() => expect(selectedOption()).toBe('## Gamma rays# Intro'));
       expect(handle.revealHeading).not.toHaveBeenCalled();
       fireEvent.keyDown(input(), { key: 'ArrowDown' });
-      await waitFor(() => expect(handle.revealHeading).toHaveBeenLastCalledWith(3, { focus: false }));
+      await waitFor(() =>
+        expect(handle.revealHeading).toHaveBeenLastCalledWith(3, { focus: false, select: 'none', reveal: 'center' }),
+      );
       act(() => useQuickOpenStore.getState().close());
       expect(restore).toHaveBeenCalledTimes(1);
     });
   }
 
-  it('Enter → 定位并聚焦(下一帧),不恢复快照', async () => {
+  // 第 160 轮 B4:`@` 确认 = VSCode gotoLocation(revealRangeInCenter,看得见也居中)
+  it('Enter → 光标到标题开头、居中并聚焦(下一帧),不恢复快照', async () => {
     useEditorStore.setState({ mode: 'edit' });
     useEditorStore.getState().openTab(createTab(MD, DOC));
     const { handle, restore } = fakeHandle(0);
@@ -239,7 +278,7 @@ describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
     await waitFor(() => expect(optionTexts()).toHaveLength(1));
     fireEvent.keyDown(input(), { key: 'Enter' });
     await nextFrame();
-    expect(handle.revealHeading).toHaveBeenLastCalledWith(1, { focus: true });
+    expect(handle.revealHeading).toHaveBeenLastCalledWith(1, { focus: true, select: 'start', reveal: 'center' });
     expect(restore).not.toHaveBeenCalled();
   });
 });

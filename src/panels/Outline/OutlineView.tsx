@@ -1,9 +1,12 @@
 // 侧栏「大纲」视图(对齐 VSCode outline 视图:资源管理器视图容器里文件树下方的可折叠分区)。
 // - 数据:活动编辑器组的活动 tab;Markdown → 标题树(按源码文本解析,编辑时防抖重解析,同一文本走缓存);其它 → 空状态。
-// - 当前节:光标(源码 / 编辑)或视口顶部(预览)所在的节;开「跟随光标」时活动行跟随它(被折叠时落在最近的可见祖先,不自动展开)。
+// - 当前节:光标(源码 / 编辑)或视口顶部(预览)所在的节;开「跟随光标」时活动行跟随它(VSCode revealActiveElement:展开折叠的上级、
+//   选中它,不在可见区时滚到中央;过滤掉的落在最近的可见祖先)。
+// - 过滤期间折叠 / 展开 / 全部折叠作用于临时状态(开始时全部展开),清空过滤回到过滤前的折叠与活动行(见 outline-store filtering)。
 // - 树:role=tree + aria-activedescendant(焦点在树容器上),treeitem 带 aria-level / aria-expanded / aria-selected /
 //   aria-posinset / aria-setsize;键盘同搜索结果树(↑↓ / Home / End / PageUp / PageDown / ← → / Enter / 空格),虚拟化。
-// - 单击:编辑器定位到该标题(焦点留在大纲);双击 / Enter:定位并把焦点交给编辑器;空格:定位不移焦点。都记进导航历史。
+// - 单击:编辑器定位到该标题(焦点留在大纲);双击:选中整节并把焦点交给编辑器;Enter:定位并把焦点交给编辑器;空格:定位不移焦点。
+//   都记进导航历史;标题在视口内不滚,否则滚到靠上(VSCode NearTopIfOutsideViewport)。
 // - 标题栏:展开 / 折叠分区;全部折叠;「⋯」里 跟随光标、排序依据(位置 / 名称)。过滤框:模糊匹配标题文字,保留命中项的上级。
 // BDD: src/__tests__/markdown-outline/
 
@@ -44,7 +47,7 @@ import {
 } from '@/panels/Editor/markdown-outline-model';
 import { onMarkdownOutlineHandlesChange } from '@/panels/Editor/markdown-outline-registry';
 import { currentSymbolOrdinal, resolveSymbolTarget, revealSymbol } from '@/panels/Editor/markdown-symbol-navigation';
-import { buildOutlineRows, outlineKeyAction, rowIndexOfOrdinal, type OutlineRow } from './outline-model';
+import { ancestorIdsOfOrdinal, buildOutlineRows, outlineKeyAction, rowIndexOfOrdinal, type OutlineRow } from './outline-model';
 import { useOutlineStore } from './outline-store';
 
 const ROW_HEIGHT = 22;
@@ -291,7 +294,8 @@ function OutlineBody({ id }: { readonly id: string }) {
   const { groupId, data } = useActiveOutline(visible);
   const outline = data.status === 'ready' ? data.outline : null;
   const filter = useOutlineStore((s) => s.filter);
-  const collapsed = useOutlineStore((s) => s.collapsed);
+  // 过滤期间用过滤的临时折叠状态(见 outline-store filtering)
+  const collapsed = useOutlineStore((s) => s.filtering?.collapsed ?? s.collapsed);
   const sortBy = useOutlineStore((s) => s.sortBy);
   const followCursor = useOutlineStore((s) => s.followCursor);
   const activeId = useOutlineStore((s) => s.activeId);
@@ -318,21 +322,51 @@ function OutlineBody({ id }: { readonly id: string }) {
   const currentRow = rowIndexOfOrdinal(model, current);
   const activeIndex = activeId === null ? -1 : (model.indexOf.get(activeId) ?? -1);
 
-  // 跟随光标:当前节变了 → 活动行跟到它(或其可见祖先)
-  const followRowId = currentRow >= 0 ? rows[currentRow]!.id : null;
-  useEffect(() => {
-    if (followCursor && followRowId !== null) useOutlineStore.getState().setActiveId(followRowId);
-  }, [followCursor, followRowId]);
-
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => treeRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 12,
   });
+  /** 跟随光标选中、等新行渲染后再滚动的行 id(活动行随之变化时不按「最近边」滚,由下方跟随的滚动处理)。 */
+  const followScrollRef = useRef<string | null>(null);
   useEffect(() => {
-    if (activeIndex >= 0) virtualizer.scrollToIndex(activeIndex);
+    if (activeIndex < 0 || followScrollRef.current === activeId) return;
+    virtualizer.scrollToIndex(activeIndex);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随活动行位置变化;activeId 只用于识别跟随的滚动
   }, [activeIndex, virtualizer]);
+
+  // 跟随光标(VSCode outlinePane revealActiveElement,在大纲内容 / 光标变化与打开「跟随光标」时):展开当前节的上级(tree.reveal →
+  // expandTo),选中它;不在可见区时滚到中央(reveal(item, 0.5));过滤掉的落在最近的可见祖先。手动折叠当前节所在的上级不会立刻被
+  // 展开回来(只在光标 / 大纲变化时跟随)。展开与选中同步完成(按展开后的状态现算行:之后的按键不被迟到的选中覆盖);
+  // 滚动要等新行渲染 → 下一次渲染再做。
+  const [followTick, setFollowTick] = useState(0);
+  useEffect(() => {
+    if (!followCursor || current < 0 || !outline) return;
+    const store = useOutlineStore.getState();
+    store.expandIds(ancestorIdsOfOrdinal(model, current)); // 行 id / 上级关系与折叠、过滤无关
+    const s = useOutlineStore.getState();
+    const next = buildOutlineRows(outline.roots, { collapsed: s.filtering?.collapsed ?? s.collapsed, filter: s.filter.trim(), sortBy });
+    const at = rowIndexOfOrdinal(next, current);
+    if (at < 0) return;
+    followScrollRef.current = next.rows[at]!.id;
+    s.setActiveId(followScrollRef.current);
+    setFollowTick((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在光标 / 大纲变化与打开「跟随光标」时跟随(VSCode 同),不随折叠 / 排序
+  }, [followCursor, current, outline]);
+  const handledFollowRef = useRef(followTick);
+  useEffect(() => {
+    if (handledFollowRef.current === followTick) return;
+    handledFollowRef.current = followTick;
+    const id = followScrollRef.current;
+    followScrollRef.current = null;
+    const at = id === null ? undefined : model.indexOf.get(id);
+    if (at === undefined) return;
+    const el = treeRef.current;
+    const top = at * ROW_HEIGHT;
+    const visible = el !== null && top + ROW_HEIGHT > el.scrollTop && top < el.scrollTop + el.clientHeight;
+    if (!visible) virtualizer.scrollToIndex(at, { align: 'center' });
+  }, [followTick, model, virtualizer]);
   const virtualItems = virtualizer.getVirtualItems();
   const rowDomId = (i: number) => `${idPrefix}-row-${i}`;
   const activeRendered = activeIndex >= 0 && isVirtualIndexRendered(virtualItems, activeIndex);
@@ -354,9 +388,10 @@ function OutlineBody({ id }: { readonly id: string }) {
     } else filterRef.current?.focus();
   }, [focusRequest, loading, failed, rows, activeIndex]);
 
-  const open = (row: OutlineRow, focus: boolean): void => {
+  // VSCode documentSymbolsOutline.reveal:光标到标题开头(双击 = 选中整节 symbol.range),NearTopIfOutsideViewport
+  const open = (row: OutlineRow, focus: boolean, select: 'start' | 'section' = 'start'): void => {
     useOutlineStore.getState().setActiveId(row.id);
-    void revealSymbol(resolveSymbolTarget(groupId), row.symbol, { focus, record: true });
+    void revealSymbol(resolveSymbolTarget(groupId), row.symbol, { focus, record: true, select, reveal: 'nearTopIfOutside' });
   };
 
   const onTreeKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
@@ -470,7 +505,7 @@ function OutlineBody({ id }: { readonly id: string }) {
                     paddingLeft: 4 + (row.level - 1) * INDENT_PX,
                   }}
                   className={`${pickerRowClassName(selected)} min-w-0 !gap-1`}
-                  onClick={(e) => open(row, e.detail >= 2)}
+                  onClick={(e) => (e.detail >= 2 ? open(row, true, 'section') : open(row, false))}
                 >
                   <span
                     aria-hidden="true"

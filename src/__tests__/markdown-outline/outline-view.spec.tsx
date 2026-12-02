@@ -6,11 +6,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
 
+const virt = vi.hoisted(() => ({ scrollToIndex: vi.fn() }));
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 22,
     getVirtualItems: () => Array.from({ length: count }, (_, i) => ({ index: i, start: i * 22, size: 22, key: i })),
-    scrollToIndex: vi.fn(),
+    scrollToIndex: virt.scrollToIndex,
   }),
 }));
 
@@ -163,14 +164,19 @@ describe('树', () => {
     expect(selectedLabel()).toBe('Usage');
   });
 
-  it('折叠的节:当前节落在可见祖先', async () => {
+  // 第 160 轮 B3:VSCode revealActiveElement → tree.reveal(item, 0.5) → expandTo 展开祖先并选中;不在可见区时滚到中央
+  it('折叠的节:光标进入其中的节 → 展开上级、选中该节、滚到中央;手动折叠不会被立刻展开回来', async () => {
     const v = mountEditor();
     render(<OutlineSection />);
-    await waitFor(() => expect(items()).toHaveLength(4));
+    await waitFor(() => expect(selectedLabel()).toBe('Setup'));
     fireEvent.click(item('Intro').querySelector('span')!); // 箭头
-    expect(labels()).toEqual(['Intro', 'Usage']);
+    expect(labels()).toEqual(['Intro', 'Usage']); // 折叠当前节的上级:不立刻展开回来
+    virt.scrollToIndex.mockClear();
     await moveCursor(v, 6);
-    await waitFor(() => expect(selectedLabel()).toBe('Intro'));
+    await waitFor(() => expect(selectedLabel()).toBe('Gamma rays'));
+    expect(labels()).toHaveLength(4);
+    expect(useOutlineStore.getState().collapsed.size).toBe(0);
+    expect(virt.scrollToIndex).toHaveBeenCalledWith(2, { align: 'center' }); // jsdom 无布局 → 视为不在可见区
   });
 
   it('单击 → 编辑器定位到该标题、焦点留在大纲;记导航', async () => {
@@ -179,8 +185,20 @@ describe('树', () => {
     await waitFor(() => expect(items()).toHaveLength(4));
     fireEvent.click(item('Usage'), { detail: 1 });
     await waitFor(() => expect(cursorLine(v)).toBe(27));
+    expect(v.state.selection.main.empty).toBe(true);
     expect(v.hasFocus).toBe(false);
     expect(navigationStack().entries.map((e) => e.selection?.line)).toEqual([4, 27]);
+  });
+
+  // VSCode documentSymbolsOutline.reveal(select = 双击):选中 symbol.range(Markdown = 整节)并把焦点交给编辑器
+  it('双击 → 选中整节、聚焦编辑器', async () => {
+    const v = mountEditor();
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    fireEvent.click(item('Setup'), { detail: 2 });
+    await waitFor(() => expect(v.state.selection.main.from).toBe(v.state.doc.line(3).from));
+    expect(v.state.selection.main.to).toBe(v.state.doc.line(4).to); // 节 = 第 3–4 行
+    expect(v.hasFocus).toBe(true);
   });
 
   it('键盘:↓ 移动活动行(aria-activedescendant);← 折叠 / → 展开;Enter 定位并聚焦编辑器;空格定位不移焦点', async () => {
@@ -230,6 +248,36 @@ describe('树', () => {
     expect(announcedTexts('assertive')).toEqual(['没有匹配的符号', '没有匹配的符号']);
   });
 
+  // 第 160 轮 B2:VSCode outlinePane 过滤开始时 getViewState() + expandAll(),过滤期间折叠当场生效,清空时 setInput(viewState) 恢复
+  it('过滤:开始时全部展开;过滤期间 ← / 箭头 / 全部折叠当场可见;清空过滤回到过滤前的折叠与活动行', async () => {
+    useOutlineStore.setState({ followCursor: false });
+    mountEditor(MD, DOC, 1);
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    fireEvent.click(item('Usage'), { detail: 1 }); // 过滤前的活动行
+    fireEvent.click(item('Intro').querySelector('span')!); // 过滤前:折叠 Intro
+    expect(labels()).toEqual(['Intro', 'Usage']);
+    const box = screen.getByRole('textbox', { name: '筛选' });
+    fireEvent.change(box, { target: { value: 's' } }); // Setup / Gamma rays / Usage 命中,Intro 作为上级保留
+    expect(labels()).toEqual(['Intro', 'Setup', 'Gamma rays', 'Usage']); // 全部展开
+
+    const tree = screen.getByRole('tree');
+    fireEvent.click(item('Intro'), { detail: 1 });
+    fireEvent.keyDown(tree, { key: 'ArrowLeft' }); // ← 折叠
+    expect(labels()).toEqual(['Intro', 'Usage']);
+    expect(item('Intro').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(item('Intro').querySelector('span')!); // 箭头展开
+    expect(labels()).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: '全部折叠' }));
+    expect(labels()).toEqual(['Intro', 'Usage']);
+    fireEvent.click(item('Intro').querySelector('span')!);
+    expect(labels()).toHaveLength(4);
+
+    fireEvent.keyDown(box, { key: 'Escape' }); // 清空
+    expect(labels()).toEqual(['Intro', 'Usage']); // 过滤前的折叠(过滤期间展开 Intro 不影响)
+    expect(selectedLabel()).toBe('Usage');
+  });
+
   it('排序依据(menuitemradio):按名称 → 同级按标题文字排', async () => {
     mountEditor();
     render(<OutlineSection />);
@@ -248,7 +296,7 @@ describe('树', () => {
   it('全部折叠', async () => {
     mountEditor();
     render(<OutlineSection />);
-    await waitFor(() => expect(items()).toHaveLength(4));
+    await waitFor(() => expect(selectedLabel()).toBe('Setup')); // 先等跟随光标的首次定位
     fireEvent.click(screen.getByRole('button', { name: '全部折叠' }));
     expect(labels()).toEqual(['Intro', 'Usage']);
   });
@@ -390,7 +438,7 @@ describe('树状态按文档分别记', () => {
 });
 
 describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
-  it('当前节按视图句柄;单击按标题序号定位(不聚焦)', async () => {
+  it('当前节按视图句柄;单击按标题序号定位(不聚焦,视口外才滚到靠上);双击选中整节并聚焦', async () => {
     useEditorStore.setState({ mode: 'preview' });
     useEditorStore.getState().openTab(createTab(MD, DOC));
     const handle: MarkdownOutlineHandle = {
@@ -406,6 +454,12 @@ describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
     await frame();
     await waitFor(() => expect(currentLabel()).toBe('Gamma rays'));
     fireEvent.click(item('Usage'), { detail: 1 });
-    await waitFor(() => expect(handle.revealHeading).toHaveBeenCalledWith(3, { focus: false }));
+    await waitFor(() =>
+      expect(handle.revealHeading).toHaveBeenCalledWith(3, { focus: false, select: 'start', reveal: 'nearTopIfOutside' }),
+    );
+    fireEvent.click(item('Setup'), { detail: 2 });
+    await waitFor(() =>
+      expect(handle.revealHeading).toHaveBeenLastCalledWith(1, { focus: true, select: 'section', reveal: 'nearTopIfOutside' }),
+    );
   });
 });

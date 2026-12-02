@@ -1,7 +1,7 @@
 // BDD: markdown-outline 第 4 条 —— 大纲行模型(折叠 / 过滤 / 排序 / 稳定 id)、跟随光标落点、树键盘。见同目录 README。
 import { describe, expect, it } from 'vitest';
 import { parseMarkdownSymbols } from '@/panels/Editor/markdown-symbols';
-import { buildOutlineRows, outlineKeyAction, rowIndexOfOrdinal } from '@/panels/Outline/outline-model';
+import { ancestorIdsOfOrdinal, buildOutlineRows, outlineKeyAction, rowIndexOfOrdinal } from '@/panels/Outline/outline-model';
 
 const SRC = ['# Zeta', '## beta', '### gamma', '## Alpha', '# Delta', '## beta'].join('\n');
 const outline = parseMarkdownSymbols(SRC);
@@ -45,13 +45,20 @@ describe('可见行', () => {
     expect(names(rows)).toEqual(['1:Delta', '2:beta', '1:Zeta', '2:Alpha', '2:beta', '3:gamma']);
   });
 
-  it('过滤:只留命中项及其上级,忽略折叠;命中下标标在标题文字上', () => {
-    const zeta = buildOutlineRows(outline.roots, { collapsed: NONE, filter: '', sortBy: 'position' }).rows[0]!.id;
-    const { rows } = buildOutlineRows(outline.roots, { collapsed: new Set([zeta]), filter: 'gam', sortBy: 'position' });
+  it('过滤:只留命中项及其上级;命中下标标在标题文字上', () => {
+    const { rows } = buildOutlineRows(outline.roots, { collapsed: NONE, filter: 'gam', sortBy: 'position' });
     expect(names(rows)).toEqual(['1:Zeta', '2:beta', '3:gamma']);
     expect(rows.map((r) => r.matches)).toEqual([null, null, [0, 1, 2]]);
     expect(rows[1]!.hasChildren && rows[1]!.expanded).toBe(true);
     expect(buildOutlineRows(outline.roots, { collapsed: NONE, filter: 'zzz', sortBy: 'position' }).rows).toEqual([]);
+  });
+
+  // 第 160 轮 B2:VSCode 过滤期间照常折叠(过滤开始时展开全部是调用方传入的临时状态,见 outline-store filtering)
+  it('过滤:按传入的折叠状态折叠(过滤期间的折叠当场可见)', () => {
+    const zeta = buildOutlineRows(outline.roots, { collapsed: NONE, filter: '', sortBy: 'position' }).rows[0]!.id;
+    const { rows } = buildOutlineRows(outline.roots, { collapsed: new Set([zeta]), filter: 'gam', sortBy: 'position' });
+    expect(names(rows)).toEqual(['1:Zeta']);
+    expect(rows[0]!.hasChildren && !rows[0]!.expanded).toBe(true);
   });
 
   it('过滤:标题含小写化改变长度的 İ 仍命中并按原文下标高亮(此前命中但取不到下标 → 被滤掉)', () => {
@@ -69,6 +76,13 @@ describe('跟随光标', () => {
     const collapsed = buildOutlineRows(outline.roots, { collapsed: new Set([open.rows[0]!.id]), filter: '', sortBy: 'position' });
     expect(rowIndexOfOrdinal(collapsed, 2)).toBe(0); // gamma 折叠在 Zeta 下
     expect(rowIndexOfOrdinal(open, -1)).toBe(-1);
+  });
+
+  it('当前节的上级(由近到远,跟随光标据此展开);顶层 / 无 → 空', () => {
+    const open = buildOutlineRows(outline.roots, { collapsed: NONE, filter: '', sortBy: 'position' });
+    expect(ancestorIdsOfOrdinal(open, 2)).toEqual([open.rows[1]!.id, open.rows[0]!.id]); // gamma → beta → Zeta
+    expect(ancestorIdsOfOrdinal(open, 0)).toEqual([]);
+    expect(ancestorIdsOfOrdinal(open, -1)).toEqual([]);
   });
 });
 

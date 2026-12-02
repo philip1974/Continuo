@@ -34,9 +34,15 @@ function readPrefs(): OutlinePrefs {
 interface OutlineState extends OutlinePrefs {
   /** 大纲当前显示的文档(文件路径;null = 活动编辑器没有大纲)。下面的折叠 / 过滤 / 活动行属于它。 */
   readonly documentKey: string | null;
-  /** 折叠的节(行 id,见 outline-model)。 */
+  /** 折叠的节(行 id,见 outline-model)。过滤期间不动它(见 filtering)。 */
   readonly collapsed: ReadonlySet<string>;
   readonly filter: string;
+  /**
+   * 过滤期间的临时树状态(VSCode outlinePane:过滤开始时 `tree.getViewState()` 存下并 `expandAll()`,清空过滤时
+   * `setInput(input, viewState)` 恢复):collapsed = 过滤期间的折叠(开始时全部展开,折叠 / 展开 / 全部折叠 / 跟随光标都作用于它);
+   * savedActiveId = 过滤前的活动行(清空时恢复)。不在过滤 → null。
+   */
+  readonly filtering: { readonly collapsed: ReadonlySet<string>; readonly savedActiveId: string | null } | null;
   /** 键盘活动行(行 id);null = 无。 */
   readonly activeId: string | null;
   /**
@@ -61,11 +67,14 @@ interface OutlineState extends OutlinePrefs {
   setFollowCursor: (follow: boolean) => void;
   setSortBy: (sortBy: OutlineSortBy) => void;
   setFilter: (filter: string) => void;
+  /** 折叠 / 展开一节(过滤期间作用于临时状态)。 */
   setCollapsed: (id: string, collapsed: boolean) => void;
+  /** 展开这些节(跟随光标展开当前节的上级;过滤期间作用于临时状态)。 */
+  expandIds: (ids: readonly string[]) => void;
   /** 递增:请求全部折叠(大纲正文按当前符号树兑现)。 */
   readonly collapseAllRequest: number;
   requestCollapseAll: () => void;
-  /** 全部折叠:ids = 所有有子项的行。 */
+  /** 全部折叠:ids = 所有有子项的行(过滤期间作用于临时状态)。 */
   collapseAll: (ids: readonly string[]) => void;
   setActiveId: (id: string | null) => void;
   requestFocus: () => void;
@@ -100,22 +109,34 @@ function takeViewState(key: string): OutlineDocumentViewState | undefined {
   return state;
 }
 
+/** 把新的折叠集合写回当前生效的那一份(过滤期间 = 临时状态)。 */
+function withCollapsed(s: OutlineState, update: (cur: ReadonlySet<string>) => ReadonlySet<string>): Partial<OutlineState> | OutlineState {
+  const cur = s.filtering ? s.filtering.collapsed : s.collapsed;
+  const next = update(cur);
+  if (next === cur) return s;
+  return s.filtering ? { filtering: { ...s.filtering, collapsed: next } } : { collapsed: next };
+}
+
 export const useOutlineStore = create<OutlineState>((set, get) => ({
   ...readPrefs(),
   documentKey: null,
   collapsed: EMPTY_SET,
   filter: '',
+  filtering: null,
   activeId: null,
   switchDocument: (key) => {
     const s = get();
     if (s.documentKey === key) return;
-    if (s.documentKey !== null) rememberViewState(s.documentKey, { collapsed: s.collapsed, activeId: s.activeId });
+    // 过滤中换文档:记过滤前的状态(过滤的临时状态随过滤词一起丢)
+    const activeId = s.filtering ? s.filtering.savedActiveId : s.activeId;
+    if (s.documentKey !== null) rememberViewState(s.documentKey, { collapsed: s.collapsed, activeId });
     const restored = key === null ? undefined : takeViewState(key);
     set({
       documentKey: key,
       collapsed: restored?.collapsed ?? EMPTY_SET,
       activeId: restored?.activeId ?? null,
       filter: '',
+      filtering: null,
     });
   },
   focusRequest: 0,
@@ -139,16 +160,36 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
     set({ sortBy });
     persist(get());
   },
-  setFilter: (filter) => set((s) => (s.filter === filter ? s : { filter: clampSearchQuery(filter) })),
-  setCollapsed: (id, collapsed) =>
+  setFilter: (filter) =>
     set((s) => {
-      if (s.collapsed.has(id) === collapsed) return s;
-      const next = new Set(s.collapsed);
-      if (collapsed) next.add(id);
-      else next.delete(id);
-      return { collapsed: next };
+      if (s.filter === filter) return s;
+      const next = clampSearchQuery(filter);
+      const on = next.trim() !== '';
+      // 开始过滤:存下过滤前的活动行,临时状态全部展开;清空:回到过滤前的折叠(本就未动)与活动行
+      if (on && !s.filtering) return { filter: next, filtering: { collapsed: EMPTY_SET, savedActiveId: s.activeId } };
+      if (!on && s.filtering) return { filter: next, filtering: null, activeId: s.filtering.savedActiveId };
+      return { filter: next };
     }),
-  collapseAll: (ids) => set({ collapsed: new Set(ids) }),
+  setCollapsed: (id, collapsed) =>
+    set((s) =>
+      withCollapsed(s, (cur) => {
+        if (cur.has(id) === collapsed) return cur;
+        const next = new Set(cur);
+        if (collapsed) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    ),
+  expandIds: (ids) =>
+    set((s) =>
+      withCollapsed(s, (cur) => {
+        if (!ids.some((id) => cur.has(id))) return cur;
+        const next = new Set(cur);
+        for (const id of ids) next.delete(id);
+        return next;
+      }),
+    ),
+  collapseAll: (ids) => set((s) => withCollapsed(s, () => new Set(ids))),
   setActiveId: (activeId) => set((s) => (s.activeId === activeId ? s : { activeId })),
   requestFocus: () => {
     set((s) => ({ expanded: true, focusRequest: s.focusRequest + 1 }));
@@ -169,6 +210,7 @@ export function __resetOutlineStoreForTest(): void {
     documentKey: null,
     collapsed: EMPTY_SET,
     filter: '',
+    filtering: null,
     activeId: null,
     focusRequest: 0,
     focusHandled: 0,

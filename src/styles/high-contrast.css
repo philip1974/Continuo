@@ -221,6 +221,12 @@
   outline: 1px solid color-mix(in srgb, var(--md-contrast-active-border) 40%, transparent);
   outline-offset: -1px;
 }
+/* 转到符号预览的整节(editor.rangeHighlightBorder = contrastActiveBorder,HC 下 dotted;HC 无底色)。 */
+:root:is(.hc-black, .hc-light) .cm-editor .cm-line.cm-rangeHighlight {
+  background-image: none;
+  outline: 1px dotted var(--md-contrast-active-border);
+  outline-offset: -1px;
+}
 /* 出现处高亮(editor.selectionHighlightBorder = contrastActiveBorder):1px dotted,无底色。 */
 :root:is(.hc-black, .hc-light) .cm-editor .cm-selectionMatch {
   background-color: transparent;

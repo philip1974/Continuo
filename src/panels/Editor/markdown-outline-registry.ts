@@ -6,16 +6,21 @@
 // BDD: src/__tests__/markdown-outline/
 
 import { activateWindow } from '@/shell/dock/main-window-focus';
+import { nearTopIfOutsideScrollTop, type SymbolRevealType, type SymbolSelectType } from './reveal-near-top';
 
 export interface MarkdownOutlineRevealOptions {
   /** 聚焦编辑器(选择器预览 / 大纲单击不聚焦)。 */
   readonly focus: boolean;
+  /** 编辑模式光标怎么放(见 SymbolSelectType;预览模式只读,从不移光标)。 */
+  readonly select: SymbolSelectType;
+  /** 滚动方式(见 SymbolRevealType)。 */
+  readonly reveal: SymbolRevealType;
 }
 
 export interface MarkdownOutlineHandle {
   /** 光标(编辑)/ 视口顶部(预览)所在的节:第几个标题;在第一个标题之前 → -1;未就绪 → null。 */
   currentHeading(): number | null;
-  /** 定位到第 ordinal 个标题:不在视口内 → 滚到视口中央;编辑模式光标落到标题开头。没有该标题 / 未就绪 → false。 */
+  /** 定位到第 ordinal 个标题(滚动 / 光标见 opts)。没有该标题 / 未就绪 → false。 */
   revealHeading(ordinal: number, opts: MarkdownOutlineRevealOptions): boolean;
   /** 记下当前滚动位置与选区;返回恢复函数(选择器取消时回到原位置)。 */
   snapshot(): () => void;
@@ -68,13 +73,20 @@ export function __resetMarkdownOutlineForTest(): void {
 interface PmNodeLike {
   readonly type: { readonly name: string };
   readonly isTextblock: boolean;
+  /** heading 的 level。 */
+  readonly attrs?: { readonly level?: unknown };
+  readonly content?: { readonly size: number };
   descendants(f: (node: PmNodeLike, pos: number) => boolean | void): void;
   resolve(pos: number): unknown;
 }
 
 interface PmSelectionLike {
   readonly head: number;
-  readonly constructor: { near(pos: unknown): PmSelectionLike };
+  /** Selection.near(静态);near 的结果是 TextSelection 时其构造器另有 between(静态)。 */
+  readonly constructor: {
+    near(pos: unknown): PmSelectionLike;
+    between?(anchor: unknown, head: unknown): PmSelectionLike;
+  };
 }
 
 interface PmTransactionLike {
@@ -138,11 +150,36 @@ function headingAtViewportTop(view: PmOutlineView, positions: readonly number[],
   return found;
 }
 
-function revealInCenterIfOutside(el: HTMLElement, scroller: HTMLElement): void {
+/** 第 ordinal 个标题的节末(下一个级别 ≤ 它的标题之前;没有 → 文末)。 */
+function sectionEnd(doc: PmNodeLike, ordinal: number): number {
+  const headings: { pos: number; level: number }[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'heading') {
+      headings.push({ pos, level: Number(node.attrs?.level) || 1 });
+      return false;
+    }
+    return !node.isTextblock;
+  });
+  const level = headings[ordinal]?.level ?? 1;
+  for (let i = ordinal + 1; i < headings.length; i++) if (headings[i]!.level <= level) return headings[i]!.pos;
+  return doc.content?.size ?? headings[ordinal]?.pos ?? 0;
+}
+
+/** Quick Open `@`:标题居中(VSCode revealRangeInCenter,看得见也居中)。 */
+function revealInCenter(el: HTMLElement, scroller: HTMLElement): void {
   const rect = el.getBoundingClientRect();
   const box = scroller.getBoundingClientRect();
-  if (rect.top >= box.top && rect.bottom <= box.bottom) return;
   scroller.scrollTop += rect.top - (box.top + box.height / 2) + rect.height / 2;
+}
+
+/** 大纲:标题在视口内不滚,否则滚到靠上(VSCode NearTopIfOutsideViewport,见 reveal-near-top)。 */
+function revealNearTopIfOutside(el: HTMLElement, scroller: HTMLElement): void {
+  const rect = el.getBoundingClientRect();
+  const box = scroller.getBoundingClientRect();
+  const offset = scroller.scrollTop - box.top; // 视口坐标 → 滚动内容坐标
+  const lineHeight = Number.parseFloat(getComputedStyle(el).lineHeight) || rect.height;
+  const top = nearTopIfOutsideScrollTop(scroller.scrollTop, box.height, rect.top + offset, rect.bottom + offset, lineHeight);
+  if (top !== null) scroller.scrollTop = top;
 }
 
 /**
@@ -173,19 +210,21 @@ export function createPmOutlineHandle(
         ? headingAtViewportTop(v.view, positions, v.scroller)
         : lastAtOrBefore(positions, v.view.state.selection.head);
     },
-    revealHeading(ordinal, { focus }) {
+    revealHeading(ordinal, { focus, select, reveal }) {
       const v = live();
       if (!v) return false;
       const { view, scroller } = v;
-      const pos = headingPositions(view.state.doc)[ordinal];
+      const { doc } = view.state;
+      const pos = headingPositions(doc)[ordinal];
       if (pos === undefined) return false;
-      if (!readonly) {
-        const { selection } = view.state;
-        const near = selection.constructor.near(view.state.doc.resolve(pos + 1));
-        view.dispatch(view.state.tr.setSelection(near).setMeta('addToHistory', false));
+      if (!readonly && select !== 'none') {
+        let next = view.state.selection.constructor.near(doc.resolve(pos + 1));
+        const between = next.constructor.between;
+        if (select === 'section' && between) next = between.call(next.constructor, doc.resolve(pos + 1), doc.resolve(sectionEnd(doc, ordinal)));
+        view.dispatch(view.state.tr.setSelection(next).setMeta('addToHistory', false));
       }
       const el = elementAt(view, pos);
-      if (el) revealInCenterIfOutside(el, scroller);
+      if (el) (reveal === 'center' ? revealInCenter : revealNearTopIfOutside)(el, scroller);
       if (focus) {
         view.focus();
         // 编辑器在另一窗口(大纲在主窗、编辑器在 popout 子窗)→ 激活那个窗口(见 main-window-focus)

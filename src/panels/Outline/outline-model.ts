@@ -62,7 +62,8 @@ const byName = (a: MarkdownSymbol, b: MarkdownSymbol): number =>
   a.text.localeCompare(b.text, undefined, { sensitivity: 'base', numeric: true }) || a.ordinal - b.ordinal;
 
 /**
- * 可见行:过滤非空时只留命中项及其祖先、并忽略折叠(VSCode 过滤模式展开全部);排序按同级排(按名称 = 标题文字自然序)。
+ * 可见行:过滤非空时只留命中项及其祖先;折叠按 collapsed(过滤期间调用方传过滤用的临时折叠状态 —— VSCode 过滤开始时展开全部、
+ * 过滤期间照常折叠 / 展开,见 outline-store filtering);排序按同级排(按名称 = 标题文字自然序)。
  */
 export function buildOutlineRows(roots: readonly MarkdownSymbol[], opts: OutlineRowsOptions): OutlineRows {
   const filter = opts.filter;
@@ -102,7 +103,7 @@ export function buildOutlineRows(roots: readonly MarkdownSymbol[], opts: Outline
       parentOf.set(id, parentId);
       const isShown = visible && (!filter || keep.has(sym));
       const hasChildren = filter ? sym.children.some((c) => keep.has(c)) : sym.children.length > 0;
-      const expanded = hasChildren && (filter !== '' || !opts.collapsed.has(id));
+      const expanded = hasChildren && !opts.collapsed.has(id);
       if (isShown) {
         pos++;
         indexOf.set(id, rows.length);
@@ -126,8 +127,8 @@ export function buildOutlineRows(roots: readonly MarkdownSymbol[], opts: Outline
 }
 
 /**
- * 跟随光标:当前节(符号序号)所在的可见行下标 —— 该符号被折叠 / 过滤掉时取最近的可见祖先(VSCode revealActiveElement 同:
- * 不为此展开折叠的节)。没有 → -1。
+ * 当前节(符号序号)所在的可见行下标 —— 该符号被折叠 / 过滤掉时取最近的可见祖先(跟随光标先展开它的上级,见 ancestorIdsOfOrdinal;
+ * 过滤掉的仍落在可见祖先,同 VSCode revealActiveElement「STILL not visible -> try parent」)。没有 → -1。
  */
 export function rowIndexOfOrdinal(model: OutlineRows, ordinal: number): number {
   if (ordinal < 0) return -1;
@@ -138,6 +139,14 @@ export function rowIndexOfOrdinal(model: OutlineRows, ordinal: number): number {
     id = model.parentOf.get(id);
   }
   return -1;
+}
+
+/** 符号的全部上级的行 id(由近到远;跟随光标展开用,VSCode tree.reveal → expandTo)。 */
+export function ancestorIdsOfOrdinal(model: OutlineRows, ordinal: number): string[] {
+  const out: string[] = [];
+  const self = model.idOfOrdinal.get(ordinal);
+  for (let id = self === undefined ? null : (model.parentOf.get(self) ?? null); id !== null; id = model.parentOf.get(id) ?? null) out.push(id);
+  return out;
 }
 
 /** 键盘动作(VSCode 树 / 同资源管理器与搜索结果树):返回新的活动行 / 折叠切换 / 打开。 */

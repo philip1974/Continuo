@@ -1,9 +1,10 @@
 // 「编辑器里的 Markdown 标题符号」的目标解析与定位(转到符号 ⇧⌘O / Quick Open `@` 与侧栏大纲共用):
-// - 源码模式(CodeMirror):按源码行 —— 光标所在行 → 当前节;定位 = scrollToLine(光标到标题行首并居中);
-// - 编辑 / 预览(Milkdown):按标题序号(markdown-outline-registry 的视图句柄)。
+// - 源码模式(CodeMirror):按源码行 —— 光标所在行 → 当前节;定位见 codemirror-symbol-reveal(选择器预览只滚动居中 + 整节高亮、
+//   不移光标;确认跳转光标到标题开头并居中;大纲光标到标题开头 / 双击选中整节,视口外才滚到靠上);
+// - 编辑 / 预览(Milkdown):按标题序号(markdown-outline-registry 的视图句柄;滚动方式同上,预览不移光标、无高亮)。
 // 导航记录(后退 / 前进):确认跳转时记「原位置 → 标题」(同转到行);预览与取消恢复不记。Milkdown 视图的光标不进导航栈
 //(既有行为:导航栈只记 CodeMirror 光标,Markdown 编辑 / 预览只记文件)。
-// 本模块在启动路径上(Quick Open / 侧栏):scrollToLine 动态 import,不静态引入编辑引擎。
+// 本模块在启动路径上(Quick Open / 侧栏):CodeMirror 定位模块动态 import,不静态引入编辑引擎。
 // BDD: src/__tests__/markdown-outline/
 
 import type { EditorView } from '@codemirror/view';
@@ -16,8 +17,31 @@ import { findEditorFileTabById } from './editor-tab-lookup';
 import { navigationSelectionOf, notifyEditorSelection, withoutNavigationRecording } from './navigation-history';
 import { markdownOutlineHandleOf, type MarkdownOutlineHandle } from './markdown-outline-registry';
 import { symbolOrdinalAtLine, type MarkdownOutline, type MarkdownSymbol } from './markdown-outline-model';
+import type { SymbolRevealType, SymbolSelectType } from './reveal-near-top';
 
 type ScrollToLine = typeof import('./scrollToLine').scrollToLine;
+type SymbolRevealModule = typeof import('./codemirror-symbol-reveal');
+
+let symbolRevealModule: Promise<SymbolRevealModule> | null = null;
+/** 已加载的 CodeMirror 定位模块(同步清高亮用;未加载 → 也就没有高亮)。 */
+let loadedSymbolReveal: SymbolRevealModule | null = null;
+
+function loadSymbolReveal(): Promise<SymbolRevealModule> {
+  symbolRevealModule ??= import('./codemirror-symbol-reveal').then(
+    (m) => {
+      loadedSymbolReveal = m;
+      return m;
+    },
+    (err: unknown) => {
+      symbolRevealModule = null;
+      throw err;
+    },
+  );
+  return symbolRevealModule;
+}
+
+/** 视图 → 预览代数:选择器关闭时加一,之后才落地的预览(模块加载中)作废。 */
+const previewEpoch = new WeakMap<EditorView, number>();
 
 let scrollToLineModule: Promise<ScrollToLine> | null = null;
 
@@ -121,21 +145,39 @@ export interface RevealSymbolOptions {
    */
   readonly record: boolean;
   readonly before?: EditorSelection;
+  /** none = 选择器预览(光标不动;源码模式标题居中 + 整节高亮,选择器关闭时 clearSymbolPreview 清掉)。 */
+  readonly select: SymbolSelectType;
+  readonly reveal: SymbolRevealType;
 }
 
-/** 定位到符号(异步:CodeMirror 的 scrollToLine 按需加载)。返回是否已定位。 */
+/** 选择器关闭:清掉源码模式的预览高亮,作废还没落地的预览。 */
+export function clearSymbolPreview(target: SymbolTarget): void {
+  if (target.kind !== 'codemirror') return;
+  const { view } = target;
+  previewEpoch.set(view, (previewEpoch.get(view) ?? 0) + 1);
+  if (loadedSymbolReveal && view.dom.isConnected) loadedSymbolReveal.clearSymbolHighlight(view);
+}
+
+/** 定位到符号(异步:CodeMirror 的定位模块按需加载)。返回是否已定位。 */
 export async function revealSymbol(target: SymbolTarget, symbol: MarkdownSymbol, opts: RevealSymbolOptions): Promise<boolean> {
-  if (target.kind === 'milkdown') return target.handle.revealHeading(symbol.ordinal, { focus: opts.focus });
+  const { select, reveal } = opts;
+  if (target.kind === 'milkdown') return target.handle.revealHeading(symbol.ordinal, { focus: opts.focus, select, reveal });
   if (target.kind !== 'codemirror') return false;
   const { view } = target;
-  let scrollToLine: ScrollToLine;
+  const epoch = previewEpoch.get(view) ?? 0;
+  let mod: SymbolRevealModule;
   try {
-    scrollToLine = await loadScrollToLine();
+    mod = await loadSymbolReveal();
   } catch {
     return false;
   }
   if (!view.dom.isConnected || symbol.line > view.state.doc.lines) return false;
-  const apply = () => scrollToLine(view, symbol.line, undefined, undefined, { focus: false });
+  if (select === 'none') {
+    if ((previewEpoch.get(view) ?? 0) !== epoch) return false; // 选择器已关闭
+    mod.previewSymbolSection(view, symbol.line, symbol.endLine);
+    return true;
+  }
+  const apply = () => mod.revealSymbolSection(view, symbol.line, symbol.endLine, { select, reveal });
   if (opts.record) {
     notifyEditorSelection(target.groupId, target.tabId, navigationSelectionOf(view.state.doc, opts.before ?? view.state.selection));
     apply();
