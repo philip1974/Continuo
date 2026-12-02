@@ -84,13 +84,14 @@ describe('49 第八 session · dock-api-ref 聚焦取消 pending close', () => {
     const added = { id: 'terminal-1', api: { id: 'terminal-1', setActive: vi.fn() } };
     const api = {
       activePanel: prev,
+      groups: [],
       addPanel: vi.fn(() => added),
       getPanel: (id: string) => (id === 'editor' ? prev : undefined),
     } as unknown as DockviewApi;
     expect(addPanelKeepingActive(api, { id: 'terminal-1', component: 'terminal' })).toBe(added);
     expect(prev.api.setActive).toHaveBeenCalledTimes(1);
 
-    const none = { activePanel: undefined, addPanel: vi.fn(() => added), getPanel: vi.fn() } as unknown as DockviewApi;
+    const none = { activePanel: undefined, groups: [], addPanel: vi.fn(() => added), getPanel: vi.fn() } as unknown as DockviewApi;
     addPanelKeepingActive(none, { id: 'terminal-1', component: 'terminal' });
     expect(none.getPanel).not.toHaveBeenCalled();
   });

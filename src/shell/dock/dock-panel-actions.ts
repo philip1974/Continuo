@@ -128,7 +128,8 @@ export function revealPanelOfTypeWithoutFocus(type: string, opts?: { readonly ke
       return;
     }
     try {
-      addPanelKeepingActive(api, options);
+      // agent 引起的停下不退出用户的最大化(调试视图落在被藏起的组里);用户自己的调试操作引起的停下照旧(退出最大化,调试视图可见)。
+      addPanelKeepingActive(api, options, { keepMaximized: opts?.keepFocusedVisible === true });
     } catch (err) {
       console.warn('[dock] add panel failed', err);
     }

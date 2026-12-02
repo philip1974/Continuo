@@ -51,3 +51,11 @@ agentLabel、debug.launch 的 program / cwd)与调用方绑定的 MCP token(`Mcp
 (已「本次启动期间允许」的域,不论说明如何都直接放行)。ingress 守卫 `isAgentAuthRequestPayload` 只收已知字段的不超长字符串。
 
 T19 撤销计数(`countAgentTerminalSessions`)与撤销终止的集合只含**仍在运行**的 agent 终端;已退出的不终止、不删除。
+
+T20 授权弹窗让用户看得到(第 139 轮,`attention.spec.ts`):目标窗口仍只取所属主窗(T-routing 不变,子窗不收请求、不能批准)。
+请求**开始显示**时(排队的轮到显示时才算)经注入的 `AgentAuthAttention`(`agent-auth-attention.ts`,`main/index.ts` 用
+`setAgentAuthAttention` 注入;未注入 → 不做):系统焦点在该主窗自己的 popout 子窗(主窗被子窗盖住)→ 主窗 `moveTop`(只调层叠,
+不 `focus`,agent 不抢键盘焦点;同插件来源确认框落在别的窗口时 moveTop 的约定);主窗未获焦 → `flashFrame(true)`(macOS Dock
+弹跳 / Windows 任务栏闪烁),请求结算时 `flashFrame(false)`。焦点在别的主窗 / 别的应用 → 不动层叠、只闪烁。无应答超时到期时
+窗口最小化 / 隐藏(`hidden`:用户看不到弹窗)→ 不记超时冷却(agent 可立即再请求);窗口可见 → 照旧冷却。renderer 侧子窗提示条见
+`agent-auth-prompt`「popout 提示条」。

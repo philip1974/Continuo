@@ -49,3 +49,10 @@
    元素已卸载 —— 向右分屏会把原组 DOM 挪进新 split 容器、作为 tab 加入会先藏起原面板内容)且原元素仍在文档里,把焦点
    还给它:用户在编辑器里连续打字时 agent 新建终端,后续按键仍进编辑器(VSCode 扩展 `createTerminal` 不 `show` 时不打断
    输入)。焦点原本就在 body、或已被移到别处(不是丢失)→ 不动。
+9. **程序 / agent 加面板不退出用户的最大化**(`agent-panel-keeps-maximized.spec.ts`;e2e `agent-keeps-maximized.spec.ts`):
+   dockview 向 grid 加组与激活非最大化组都会退出最大化。`addPanelKeepingActive` 加入前记下最大化的组,加入并还原活动面板后在
+   同一同步段里重新最大化(不出帧,无可见闪烁;新面板落在被藏起的组里,用户退出最大化后可见、可用)。期间
+   `isRestoringMaximizedGroup()` 为 true,DockShell 的「退出最大化后焦点拉回终端」不响应这次暂时的退出。覆盖:agent 新建终端
+   (编辑器组最大化 / 用户 ⇧⌘Enter 放大自己的终端)、非用户意图补建编辑器面板、agent 引起的调试停下自动打开调试视图
+   (VSCode 扩展 `createTerminal` 不 `show` 时不动布局、`openOnDebugBreak` 只在侧栏打开视图)。用户自己的调试操作引起的停下
+   传 `keepMaximized: false`,行为不变(退出最大化,调试视图可见)。

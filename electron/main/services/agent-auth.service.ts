@@ -65,6 +65,8 @@ interface PendingAuth {
   shownAt: number | null;
   /** 排队中 = 排队兜底上限(到点按取消结算);显示中 = 无应答超时(到点按超时结算)。 */
   timer: ReturnType<typeof setTimeout>;
+  /** 开始显示时的「让用户看得到」(AgentAuthAttention.show)返回的停止函数;结算时调。 */
+  stopAttention: (() => void) | null;
   readonly settle: (decision: AgentAuthDecision, cause: SettleCause) => void;
 }
 const pending = new Map<string, PendingAuth>();
@@ -168,9 +170,26 @@ function markDisplayed(windowId: number): void {
       entry.timer = setTimeout(() => {
         if (pending.delete(requestId)) entry.settle('denied', 'timeout');
       }, PROMPT_TIMEOUT_MS);
+      const win = attention ? BrowserWindow.fromId(windowId) : null;
+      if (attention && win && !win.isDestroyed()) entry.stopAttention = attention.show(win);
     }
     return;
   }
+}
+
+/**
+ * 授权弹窗「让用户看得到」(实现见 agent-auth-attention.ts,main/index.ts 注入;未注入 → 不做):弹窗只在所属主窗(安全边界不变),
+ * 开始显示时主窗被它自己的 popout 子窗盖住 → moveTop、未获焦 → flashFrame;`hidden`:无应答超时时窗口最小化 / 隐藏 → 用户
+ * 看不到弹窗,不记超时冷却。
+ */
+export interface AgentAuthAttention {
+  readonly show: (win: BrowserWindow) => () => void;
+  readonly hidden: (win: BrowserWindow) => boolean;
+}
+let attention: AgentAuthAttention | null = null;
+
+export function setAgentAuthAttention(next: AgentAuthAttention | null): void {
+  attention = next;
 }
 
 const authSubject = (windowId: number, external: boolean): string =>
@@ -275,6 +294,8 @@ export async function requestAgentAuth(
   return new Promise<AgentAuthDecision>((resolve) => {
     const settle = (decision: AgentAuthDecision, cause: SettleCause): void => {
       clearTimeout(entry.timer);
+      entry.stopAttention?.();
+      entry.stopAttention = null;
       const granted = cause === 'answer' && decision === 'session';
       throttle.endPrompt(subject);
       if (cause === 'answer') {
@@ -282,7 +303,9 @@ export async function requestAgentAuth(
       } else if (
         cause === 'timeout' &&
         entry.shownAt !== null &&
-        Date.now() - entry.shownAt >= MIN_SHOWN_FOR_TIMEOUT_COOLDOWN_MS
+        Date.now() - entry.shownAt >= MIN_SHOWN_FOR_TIMEOUT_COOLDOWN_MS &&
+        // 到期时窗口最小化 / 隐藏:用户看不到弹窗,谈不上不应答 / 占屏,不记超时冷却
+        !(attention !== null && !win.isDestroyed() && attention.hidden(win))
       ) {
         throttle.noteTimeout(subject);
       }
@@ -300,7 +323,7 @@ export async function requestAgentAuth(
     const queueTimer = setTimeout(() => {
       if (pending.delete(requestId)) settle('denied', 'cancelled');
     }, QUEUE_MAX_MS);
-    const entry: PendingAuth = { windowId: win.id, shownAt: null, timer: queueTimer, settle };
+    const entry: PendingAuth = { windowId: win.id, shownAt: null, timer: queueTimer, stopAttention: null, settle };
     pending.set(requestId, entry);
     markDisplayed(win.id);
     const details = displayDetailsOf(info);
@@ -419,6 +442,7 @@ export function _resetPendingForTest(): void {
   sessionGrants.clear();
   rendererNotReady.clear();
   controllerTeardown = null;
+  attention = null;
 }
 
 // 边界(E229)测试用:未决授权上限常量。

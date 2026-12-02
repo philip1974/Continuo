@@ -1147,6 +1147,8 @@ export const zh: Record<TranslationKey, string> = {
   'permissions.agent.hint_debug':
     '授权后，持有 MCP 令牌的 agent 可以在调试器下启动工作区内的程序、设置断点、单步执行、读取变量和执行表达式。执行表达式等同于以你的用户权限运行任意代码（包括执行系统命令），请只授权给你信任的 agent。仅本次启动有效。',
   'permissions.agent.respond_failed': '发送授权决定失败，请重试。',
+  'permissions.agent.popout_hint': 'Agent 正在请求授权，请在主窗口中确认。',
+  'permissions.agent.popout_hint_focus': '转到主窗口',
   'permissions.fs_scope.respond_failed': '发送文件访问决定失败，请重试。',
   'permissions.agent.body': 'Agent 通过 MCP 请求{action}。',
   'permissions.agent.body_external': '外部 agent 通过 MCP 请求{action}。',

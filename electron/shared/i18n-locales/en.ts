@@ -1186,6 +1186,9 @@ export const en = {
   'permissions.agent.hint_debug':
     'Once granted, agents holding the MCP token can launch workspace programs under the debugger, set breakpoints, step, read variables and evaluate expressions. Evaluating expressions is equivalent to running arbitrary code with your user permissions (including system commands), so only grant this to agents you trust. Valid only for this launch.',
   'permissions.agent.respond_failed': 'Failed to send your authorization decision. Please try again.',
+  // Non-modal bar in popout windows while the authorization prompt is shown in the main window (popouts cannot answer it).
+  'permissions.agent.popout_hint': 'An agent is requesting authorization. Respond in the main window.',
+  'permissions.agent.popout_hint_focus': 'Go to Main Window',
   // a11y(A126):error feedback when relaying the fs-scope grant/deny decision to main fails.
   'permissions.fs_scope.respond_failed': 'Failed to send your file-access decision. Please try again.',
   'permissions.agent.body': 'Agent requests via MCP to {action}.',

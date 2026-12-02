@@ -23,7 +23,7 @@ import { trackPopoutRestore, whenPopoutRestoreSettled } from './popout-restore-s
 import { makeJsonSafe } from '../../../electron/shared/make-json-safe';
 import { useDockReconciler } from './DockReconciler';
 import { useDockLocaleSync } from './useDockLocaleSync';
-import { wrapPanelClose, addPanelKeepingActive } from './wrap-panel-close';
+import { wrapPanelClose, addPanelKeepingActive, isRestoringMaximizedGroup } from './wrap-panel-close';
 import { editorGroupPanelAddPosition, trackEditorGroups } from './editor-groups-dock-sync';
 import { trackExplorerEditorDrop } from './explorer-editor-drop';
 import { trackSashReset } from './group-sizes';
@@ -380,7 +380,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
         // 所以必须显式调 focusTerminalPanel。用 event.group.activePanel
         // (design review v1 P1-3) 不重读全局 activePanel,避免 exit 期间被改写。
         event.api.onDidMaximizedGroupChange((evt) => {
-          if (evt.isMaximized) return;
+          // 程序 / agent 加面板时暂时退出、随即恢复的最大化(addPanelKeepingActive)不是用户退出,不动焦点。
+          if (evt.isMaximized || isRestoringMaximizedGroup()) return;
           const panel = evt.group.activePanel;
           if (!panel) return;
           if (panel.view.contentComponent !== TERMINAL_PANEL_TYPE) return;

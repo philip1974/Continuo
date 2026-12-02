@@ -68,3 +68,13 @@
 - 挂载时注册 coApi.agentAuth.onRevoked;任一窗口撤销成功后 main 广播 `agent-auth:revoked`
 - 收到 → `store.applyMainRevoked()`:清全部域(窗口级终端 / debug / 插件工具 + 外部客户端终端 / debug)的 session 授权、epoch+1、取消残留弹窗(不 respond)
 - 卸载时 unsub
+
+### popout 提示条(第 139 轮,`popout-hint.spec.tsx`)
+
+- 授权弹窗只在请求所属的主窗显示(popout 子窗不挂弹窗、不能批准,安全边界不变);agent 终端弹出到子窗后子窗会盖住主窗中央的弹窗
+- 弹窗显示期间(store `pending` 非空)在本窗口的**每个** popout 子窗里显示非模态提示条(`role=status`,`data-agent-auth-popout-hint`):
+  `permissions.agent.popout_hint`(三语)+ 唯一按钮「转到主窗口」(`permissions.agent.popout_hint_focus`)
+- 点按钮 = 用户来源 → `coApi.window.focus()`(不带 popoutName)激活主窗;提示条里没有批准 / 拒绝控件
+- 请求结算(应答 / 取消 / 撤销)后消失;主窗文档里不显示;没有子窗不渲染
+- main 侧另在开始显示时 moveTop / flashFrame 主窗,见 `agent-auth-service` T20
+- 刻意差异:VSCode 扩展的模态对话框出在当前活动窗口;Continuo 为安全只在所属主窗应答

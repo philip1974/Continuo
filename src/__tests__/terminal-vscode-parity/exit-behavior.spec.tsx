@@ -118,6 +118,7 @@ function fakeDock() {
   const panels = new Map<string, { id: string; api: { id: string; title: string; close: ReturnType<typeof vi.fn>; setTitle: ReturnType<typeof vi.fn>; setActive: ReturnType<typeof vi.fn> } }>();
   const api = {
     panels: [] as unknown[],
+    groups: [] as unknown[],
     getPanel: (id: string) => panels.get(id),
     addPanel: (o: { id: string; title: string }) => {
       const p = { id: o.id, api: { id: o.id, title: o.title, close: vi.fn(), setTitle: vi.fn((t: string) => { p.api.title = t; }), setActive: vi.fn() } };

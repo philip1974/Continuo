@@ -203,6 +203,7 @@
 ## [AgentAuthPrompt(Agent MCP 授权弹窗)](./agent-auth-prompt/README.md)
 
 - [`agent-auth-prompt.spec.tsx`](./agent-auth-prompt/agent-auth-prompt.spec.tsx)
+- [`popout-hint.spec.tsx`](./agent-auth-prompt/popout-hint.spec.tsx)
 
 ## [agent-auth-prompt-throttle(agent 授权弹窗被拒后有冷却,不能循环弹窗诱导误点)](./agent-auth-prompt-throttle/README.md)
 
@@ -223,6 +224,7 @@
 ## [agent-auth-service](./agent-auth-service/README.md)
 
 - [`agent-auth-service.spec.ts`](./agent-auth-service/agent-auth-service.spec.ts)
+- [`attention.spec.ts`](./agent-auth-service/attention.spec.ts)
 - [`caller-terminal.spec.ts`](./agent-auth-service/caller-terminal.spec.ts)
 
 ## [agent-create-as-new-panel](./agent-create-as-new-panel/README.md)
@@ -608,6 +610,7 @@
 ## [dock / 终端的焦点与组行为对齐 VSCode](./dock-terminal-vscode-focus/README.md)
 
 - [`active-tab-visible.spec.ts`](./dock-terminal-vscode-focus/active-tab-visible.spec.ts)
+- [`agent-panel-keeps-maximized.spec.ts`](./dock-terminal-vscode-focus/agent-panel-keeps-maximized.spec.ts)
 - [`agent-terminal-group.spec.ts`](./dock-terminal-vscode-focus/agent-terminal-group.spec.ts)
 - [`agent-terminal-keeps-focus.spec.ts`](./dock-terminal-vscode-focus/agent-terminal-keeps-focus.spec.ts)
 - [`group-mru.spec.ts`](./dock-terminal-vscode-focus/group-mru.spec.ts)

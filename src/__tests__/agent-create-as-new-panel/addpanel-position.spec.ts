@@ -30,6 +30,7 @@ function makeApi() {
   const api = {
     activePanel: undefined as ReturnType<typeof makePanel> | undefined,
     getPanel: vi.fn((id: string) => panels[id]),
+    groups: [],
     addPanel: vi.fn((opts: { id: string }) => {
       const panel = makePanel(opts.id);
       panels[opts.id] = panel;
@@ -167,6 +168,7 @@ describe('agent create as new dockview panel', () => {
     const api = {
       activePanel: undefined as unknown,
       getPanel: vi.fn((id: string) => panels[id]),
+      groups: [],
       addPanel: vi.fn((opts: { id: string }) => {
         const p = {
           id: opts.id,
@@ -223,6 +225,7 @@ describe('agent create as new dockview panel', () => {
     const api = {
       activePanel: undefined as unknown,
       getPanel: vi.fn((id: string) => panels[id]),
+      groups: [],
       addPanel: vi.fn((opts: { id: string }) => {
         const p = {
           id: opts.id,

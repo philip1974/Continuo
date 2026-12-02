@@ -61,6 +61,7 @@ function makeApi() {
   const api = {
     activePanel: undefined as Panel | undefined,
     getPanel: vi.fn((id: string) => panels[id]),
+    groups: [],
     addPanel: vi.fn((opts: { id: string }) => {
       const p: Panel = {
         id: opts.id,

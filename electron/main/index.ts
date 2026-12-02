@@ -131,9 +131,11 @@ import {
   watchAgentAuthRenderer,
   cancelAllAgentAuth,
   requestAgentAuth,
+  setAgentAuthAttention,
   setAgentAuthControllerTeardown,
   setMcpHostRef,
 } from './services/agent-auth.service';
+import { agentAuthAttention } from './services/agent-auth-attention';
 import { DebugService } from './services/debug.service';
 import { createMcpRevokerWiring, type McpRevokerWiring } from './services/mcp-revoker-wiring';
 import * as debugSessions from './services/debug-sessions.service';
@@ -1568,6 +1570,8 @@ async function startMcpHost(): Promise<void> {
     );
     // 给 agent-auth service 注入 host 引用,撤销时 rotate token。
     setMcpHostRef(mcpHost);
+    // 授权弹窗开始显示时让用户看得到(主窗被自己的 popout 子窗盖住 → moveTop、未获焦 → flashFrame)。
+    setAgentAuthAttention(agentAuthAttention);
     setMcpRevokers(revokerWiring.revokers(mcpHost));
     setAgentAuthControllerTeardown({
       // 含在途 launch 的调用方:会话尚未登记,只列已登记会话的话撤销时漏掉它们(见 DebugService.listControllerTokens)。

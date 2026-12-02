@@ -87,6 +87,7 @@ describe('EXIT 动画期间会话重新可见 → 撤销 reconciler 关闭', () 
   function makeApi() {
     const panels: Record<string, FakePanel> = {};
     const api = {
+      groups: [],
       addPanel: vi.fn((o: { id: string; params: unknown }) => {
         const p: FakePanel = {
           id: o.id,

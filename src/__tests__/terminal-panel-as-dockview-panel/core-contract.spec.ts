@@ -33,6 +33,7 @@ function makePanel(id: string) {
 function makeApi(existing: Record<string, ReturnType<typeof makePanel>> = {}) {
   const panels = { ...existing };
   return {
+    groups: [],
     addPanel: vi.fn((opts: { id: string }) => {
       const panel = makePanel(opts.id);
       panels[opts.id] = panel;

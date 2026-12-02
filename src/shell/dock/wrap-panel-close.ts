@@ -239,16 +239,39 @@ export async function closePanelsInOrder(panels: readonly IDockviewPanel[]): Pro
  * 作为 tab 加入会先把原面板内容藏起 —— 两者都让焦点元素失焦落到 body,用户正在编辑器里打的字全丢。加入前记下各文档
  *(主窗 + 原活动组所在的 popout 子窗)的焦点元素,加入并还原激活后,焦点已丢(body / 无 / 已卸载)而原元素仍在文档里 →
  * 还给它;焦点已在别处(不是丢失)不动。
+ *
+ * 也不退出用户的最大化(`keepMaximized`,默认 true;VSCode 扩展 createTerminal 不 show 时不动布局):dockview 向 grid 加组
+ *(addView)与激活非最大化组(doSetGroupAndPanelActive)都会退出最大化 → 加入前记下最大化的组,加入并还原激活后在同一同步段里
+ * 重新最大化(中间不出帧,无可见闪烁);期间 isRestoringMaximizedGroup() 为 true,DockShell 不把这次暂时的退出当成用户退出。
+ * 新面板落在被藏起的组里,用户退出最大化后可见。用户来源的入口(用户调试操作引起的停下)传 false,行为不变。
  */
-export function addPanelKeepingActive(api: DockviewApi, options: AddPanelOptions): IDockviewPanel {
+export function addPanelKeepingActive(
+  api: DockviewApi,
+  options: AddPanelOptions,
+  opts?: { readonly keepMaximized?: boolean },
+): IDockviewPanel {
   const previousActivePanelId = api.activePanel?.api.id ?? null;
   const focused = focusedElementsBefore(api);
-  const panel = api.addPanel(options);
-  if (previousActivePanelId && previousActivePanelId !== panel.api.id) {
-    api.getPanel(previousActivePanelId)?.api.setActive();
+  const maximized = opts?.keepMaximized === false ? undefined : api.groups.find((g) => g.api.isMaximized());
+  if (maximized) restoringMaximizedDepth += 1;
+  try {
+    const panel = api.addPanel(options);
+    if (previousActivePanelId && previousActivePanelId !== panel.api.id) {
+      api.getPanel(previousActivePanelId)?.api.setActive();
+    }
+    if (maximized && !maximized.api.isMaximized() && api.groups.includes(maximized)) maximized.api.maximize();
+    restoreLostFocus(focused);
+    return panel;
+  } finally {
+    if (maximized) restoringMaximizedDepth -= 1;
   }
-  restoreLostFocus(focused);
-  return panel;
+}
+
+let restoringMaximizedDepth = 0;
+
+/** 此刻是否在 addPanelKeepingActive 加面板、随即恢复最大化的同步段里(其间的「退出最大化」事件是暂时的)。 */
+export function isRestoringMaximizedGroup(): boolean {
+  return restoringMaximizedDepth > 0;
 }
 
 function focusedElementsBefore(api: DockviewApi): Map<Document, HTMLElement> {
