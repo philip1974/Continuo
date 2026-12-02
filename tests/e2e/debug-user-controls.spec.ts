@@ -564,6 +564,59 @@ test('调试控制台在底部跟随时弹出到子窗 / 收回主窗 → 仍在
   await mcp.call('debug.disconnect', { session_id });
 });
 
+// 第 159 轮 B 组审计:调试控制台每个 DAP output 事件一行,process.stdout.write 分段写的同一行被拆成多行;空行不可见;⌘A 选中整个页面。
+// VSCode replModel.ts appendOutputToRepl:上一条同类别且不以换行结尾 → 拼接。
+const PARTIAL_PROGRAM = [
+  'const w = (s) => process.stdout.write(s);',
+  "w('AA');",
+  "setTimeout(() => w('BB\\n'), 150);",
+  "setTimeout(() => w('.'), 300);",
+  "setTimeout(() => w('.'), 450);",
+  "setTimeout(() => w('.'), 600);",
+  "setTimeout(() => { w('\\n'); console.log(''); console.log('end'); }, 750);",
+  'setTimeout(() => {',
+  '  const done = 1;',
+  '}, 1200);',
+  'setTimeout(() => {}, 60000);',
+  '',
+].join('\n');
+
+test('调试控制台拼接不完整行(分段写的同一行显示为一行)、空行可见;焦点在输出区时 ⌘A 只选中输出内容', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PARTIAL_PROGRAM);
+  await clickGutterAt(win, 8, '  const done = 1;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  const log = win.getByRole('log');
+  await expect(log).toContainText('end', { timeout: 15_000 });
+  const stdout = log.locator('[data-category="stdout"]');
+  await expect(stdout).toHaveText(['AABB', '...', '', 'end']);
+  // 空行占一行高
+  expect((await stdout.nth(2).boundingBox())!.height).toBeGreaterThan(8);
+  // agent 侧 debug.read_output 仍是原始事件(不拼接)
+  const out = await mcp.call<{ entries: Array<{ category: string; output: string }> }>('debug.read_output', { session_id });
+  expect(out.entries.filter((e) => e.category === 'stdout').map((e) => e.output).join('')).toBe('AABB\n...\n\nend\n');
+
+  await stdout.first().click();
+  await win.keyboard.press('ControlOrMeta+a');
+  const selection = await log.evaluate((el) => {
+    const s = el.ownerDocument.getSelection()!;
+    const range = s.rangeCount > 0 ? s.getRangeAt(0) : null;
+    return { inside: range !== null && el.contains(range.commonAncestorContainer), text: s.toString() };
+  });
+  expect(selection.inside).toBe(true);
+  expect(selection.text).toContain('AABB');
+  expect(selection.text).toContain('end');
+  // 求值输入框里 ⌘A 照常只选中输入框文本
+  const input = win.getByRole('textbox', { name: EVALUATE_INPUT });
+  await input.fill('1 + 2');
+  await input.press('ControlOrMeta+a');
+  expect(await input.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 5]);
+  await mcp.call('debug.disconnect', { session_id });
+});
+
 // BDD popout-picker 第 5 条 / 本目录 README 第 3 条:用户自己的调试操作引起的停下照 VSCode 切窗口 —— 编辑器在另一窗口时激活该窗口
 //(debugSession handleStop → focusStackFrame → activateGroup);本应用没有窗口获焦时强制激活主窗(debug.focusWindowOnBreak 默认 true,
 // FocusMode.Force)。agent 驱动的停下不激活任何窗口。

@@ -44,6 +44,7 @@ import { DebugPanel, resetDebugConsoleHistoryForTest } from '../../panels/Debug/
 import { resetDebugStoreForTest, startDebugStoreSync, useDebugStore } from '../../stores/debug.store';
 import { setLocale } from '../../i18n';
 import { flushMicrotasks } from '../_helpers/async';
+import { detectPlatform } from '../../plugins/command-palette/format-hotkey';
 
 const emit = (event: DebugViewEvent | Record<string, unknown>) => act(() => h.events[0]!(event));
 
@@ -109,6 +110,99 @@ describe('调试控制台', () => {
     expect(out).not.toContain('border-dashed');
   });
 
+  // VSCode replModel.ts appendOutputToRepl:上一条同类别且不以换行结尾 → 拼接(process.stdout.write 分段写同一行)。
+  it('不完整行拼接:同类别上一行未换行 → 接在后面(跨事件同样);类别不同不拼;一次多行按换行拆行,空行可见', () => {
+    setLocale('en');
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({
+      type: 'output',
+      sessionId: 's1',
+      entries: [
+        { seq: 0, category: 'stdout', output: 'AA' },
+        { seq: 1, category: 'stdout', output: 'BB\n' },
+        { seq: 2, category: 'stdout', output: '.' },
+        { seq: 3, category: 'stdout', output: '.' },
+      ],
+    });
+    emit({
+      type: 'output',
+      sessionId: 's1',
+      entries: [
+        { seq: 4, category: 'stdout', output: '.' },
+        { seq: 5, category: 'stdout', output: '\n' },
+        { seq: 6, category: 'stdout', output: 'half' },
+        { seq: 7, category: 'stderr', output: 'err\n' },
+        { seq: 8, category: 'stdout', output: 'x\n\ny\r\nz' },
+      ],
+    });
+    openConsole();
+    const lines = Array.from(screen.getByRole('log').querySelectorAll<HTMLElement>('[data-category]'));
+    expect(lines.map((el) => [el.getAttribute('data-category'), el.textContent])).toEqual([
+      ['stdout', 'AABB'],
+      ['stdout', '...'],
+      ['stdout', 'half'],
+      ['stderr', 'err'],
+      ['stdout', 'x'],
+      ['stdout', ''],
+      ['stdout', 'y'],
+      ['stdout', 'z'],
+    ]);
+    // 空行占一行高(console.log(''))且选中 / 复制时保留换行
+    expect(lines[5]!.className).toMatch(/min-h-\[1lh\]/);
+    expect(lines[5]!.innerHTML).toBe('<br>');
+    // 未换行的末行之后的输出继续接上
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 9, category: 'stdout', output: 'z\n' }] });
+    const last = Array.from(screen.getByRole('log').querySelectorAll('[data-category]')).at(-1)!;
+    expect(last.textContent).toBe('zz');
+  });
+
+  it('一次输出拆出的行同样计入上限(只保留最近的,提示更早的未显示)', () => {
+    setLocale('en');
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    const text = Array.from({ length: DEBUG_VIEW_OUTPUT_ENTRIES_MAX + 3 }, (_, i) => `l${i}\n`).join('');
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: text }] });
+    const consoleLines = useDebugStore.getState().sessions.get('s1')!.console!;
+    expect(consoleLines).toHaveLength(DEBUG_VIEW_OUTPUT_ENTRIES_MAX);
+    expect(consoleLines[0]!.text).toBe('l3\n');
+    expect(useDebugStore.getState().sessions.get('s1')!.consoleTruncated).toBe(true);
+  });
+
+  it('会话结束后才到达的输出同样拼接不完整行', () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stderr', output: 'Error: ' }] });
+    emit({ type: 'terminated', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 1, category: 'stderr', output: 'boom\n    at x\n' }] });
+    expect(useDebugStore.getState().endedConsole!.lines.map((l) => l.text)).toEqual(['Error: boom\n', '    at x\n']);
+  });
+
+  // VSCode REPL 不是 live region:程序输出不该被读屏逐条播报(role="log" 隐含 aria-live=polite)。
+  it('输出区不是 live region(aria-live=off)', () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    openConsole();
+    expect(screen.getByRole('log').getAttribute('aria-live')).toBe('off');
+  });
+
+  it('焦点在输出区时 ⌘A / Ctrl+A 只选中输出内容;求值输入框里照常全选输入框文本', () => {
+    const mac = detectPlatform() === 'mac';
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'one\ntwo\n' }] });
+    openConsole();
+    const log = screen.getByRole('log');
+    log.focus();
+    const notPrevented = fireEvent.keyDown(log, { key: 'a', metaKey: mac, ctrlKey: !mac });
+    expect(notPrevented).toBe(false);
+    const range = document.getSelection()!.getRangeAt(0);
+    expect(log.contains(range.commonAncestorContainer)).toBe(true);
+    expect(range.toString()).toBe('onetwo');
+    const input = screen.getByRole('textbox', { name: 'Evaluate expression' });
+    expect(fireEvent.keyDown(input, { key: 'a', metaKey: mac, ctrlKey: !mac })).toBe(true);
+  });
+
   it('只保留最近 DEBUG_VIEW_OUTPUT_ENTRIES_MAX 行,并提示更早的未显示;未知会话的 output 不建会话', () => {
     startDebugStoreSync();
     emit({ type: 'output', sessionId: 'ghost', entries: [{ seq: 0, category: 'stdout', output: 'x' }] });
@@ -117,7 +211,7 @@ describe('调试控制台', () => {
     const entries = Array.from({ length: DEBUG_VIEW_OUTPUT_ENTRIES_MAX + 5 }, (_, i) => ({
       seq: i,
       category: 'stdout',
-      output: `line ${i}`,
+      output: `line ${i}\n`,
     }));
     emit({ type: 'output', sessionId: 's1', entries });
     const consoleLines = useDebugStore.getState().sessions.get('s1')!.console!;
@@ -176,7 +270,7 @@ describe('调试控制台', () => {
     const entries = Array.from({ length: DEBUG_VIEW_OUTPUT_ENTRIES_MAX }, (_, i) => ({
       seq: i + 1,
       category: 'stderr',
-      output: `late ${i}`,
+      output: `late ${i}\n`,
     }));
     emit({ type: 'output', sessionId: 's1', entries });
     openConsole();

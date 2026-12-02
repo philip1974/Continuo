@@ -166,13 +166,44 @@ let nextConsoleLineId = 1;
  */
 let lastEndedSession: { readonly sessionId: string; readonly label?: string } | null = null;
 
+/** 控制台里用户求值的行(输入 / 结果 / 失败):程序输出不往它们后面拼接。 */
+const EVALUATION_CATEGORIES: ReadonlySet<string> = new Set(['input', 'result', 'error']);
+
+/**
+ * 把程序输出追加成控制台行(行文本保留结尾换行;不以换行结尾 = 未完成的行)。
+ * Ported from microsoft/vscode src/vs/workbench/contrib/debug/common/replModel.ts(appendOutputToRepl 的不完整行拼接):上一行同类别
+ * 且不以换行结尾 → 接在它后面(process.stdout.write 分段写同一行,跨事件同样)。拼好后按换行拆成一行一条(VSCode 一个元素里的多行在
+ * 视图里同样分行显示),空行单独成行。
+ */
+function appendOutputLines(lines: readonly DebugConsoleLine[], entries: readonly DebugOutputEntry[]): DebugConsoleLine[] {
+  const out = lines.slice();
+  for (const entry of entries) {
+    let text = entry.output;
+    let id: number | undefined;
+    const last = out[out.length - 1];
+    if (
+      last !== undefined &&
+      last.category === entry.category &&
+      !EVALUATION_CATEGORIES.has(last.category) &&
+      last.variablesReference === undefined &&
+      !last.text.endsWith('\n')
+    ) {
+      out.pop();
+      text = last.text + text;
+      id = last.id;
+    }
+    for (const piece of text.split(/(?<=\n)/)) {
+      out.push({ id: id ?? nextConsoleLineId++, category: entry.category, text: piece });
+      id = undefined;
+    }
+  }
+  return out;
+}
+
 /** 结束后才到达的输出追加到保留的控制台(同一上限,保留最近的)。 */
 function appendEndedOutput(ended: DebugEndedConsole, entries: readonly DebugOutputEntry[]): DebugEndedConsole {
   if (entries.length === 0) return ended;
-  const lines = [
-    ...ended.lines,
-    ...entries.map((entry) => ({ id: nextConsoleLineId++, category: entry.category, text: entry.output })),
-  ];
+  const lines = appendOutputLines(ended.lines, entries);
   const overflow = lines.length - DEBUG_VIEW_OUTPUT_ENTRIES_MAX;
   return overflow > 0 ? { ...ended, lines: lines.slice(overflow), truncated: true } : { ...ended, lines };
 }
@@ -183,8 +214,10 @@ function appendConsole(
   lines: readonly Omit<DebugConsoleLine, 'id'>[],
 ): DebugSessionShadow {
   if (lines.length === 0) return session;
-  const added = lines.map((line) => ({ ...line, id: nextConsoleLineId++ }));
-  const all = [...(session.console ?? []), ...added];
+  return capConsole(session, [...(session.console ?? []), ...lines.map((line) => ({ ...line, id: nextConsoleLineId++ }))]);
+}
+
+function capConsole(session: DebugSessionShadow, all: readonly DebugConsoleLine[]): DebugSessionShadow {
   const overflow = all.length - DEBUG_VIEW_OUTPUT_ENTRIES_MAX;
   return {
     ...session,
@@ -198,10 +231,7 @@ function appendOutputEntries(session: DebugSessionShadow, entries: readonly Debu
   const first = entries[0];
   if (first === undefined) return session;
   const gap = first.seq > (session.lastOutputSeq ?? -1) + 1;
-  const next = appendConsole(
-    session,
-    entries.map((entry) => ({ category: entry.category, text: entry.output })),
-  );
+  const next = capConsole(session, appendOutputLines(session.console ?? [], entries));
   return { ...next, lastOutputSeq: entries[entries.length - 1]!.seq, ...(gap ? { consoleTruncated: true } : {}) };
 }
 

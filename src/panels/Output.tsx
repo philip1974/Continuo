@@ -12,6 +12,7 @@ import { Button, EmptyState, IconButton, MenuItem } from '@/design';
 import { useT } from '@/i18n';
 import { DropdownMenu } from '@/lib/dropdown-menu';
 import { createUserScrollIntent } from '@/lib/user-scroll-intent';
+import { selectAllWithin } from '@/lib/select-all-within';
 import { ChevronDownIcon, ClearAllIcon, LockIcon } from '@/lib/ui-icons';
 import {
   clearOutputChannel,
@@ -213,7 +214,10 @@ export function Output() {
     else programmaticTop.current = null;
   };
   const onWheel = (e: WheelEvent<HTMLDivElement>) => lockOrRelease(e.deltaY < 0, e.currentTarget);
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => lockOrRelease(UP_SCROLL_KEYS.has(e.key), e.currentTarget);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (selectAllWithin(e, e.currentTarget.firstElementChild)) return;
+    lockOrRelease(UP_SCROLL_KEYS.has(e.key), e.currentTarget);
+  };
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     intent.pointerDown(e.currentTarget.ownerDocument);
     programmaticTop.current = null;
@@ -295,10 +299,13 @@ export function Output() {
         onKeyDown={onKeyDown}
         role="document"
         aria-label={active.name}
+        // 滚动区自身可获焦:鼠标点进文字后焦点落在这里(不落到外层根),↑ / PageUp / Home 原生键盘滚动与 onKeyDown 锁定、⌘A 才生效
+        //(VSCode 输出视图点击后编辑器获焦)。
+        tabIndex={0}
         data-output-channel={active.id}
         // 未锁定:重新显示 / 弹出到子窗 / 收回主窗后回到底部(keepScrollWhileHidden;锁定时写回原位置)
         data-keep-scroll-bottom={autoScroll ? '' : undefined}
-        className="relative min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
+        className="relative min-h-0 flex-1 overflow-auto [overflow-anchor:none] outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring"
       >
         {/* key = 通道:块按「绝对行号区间」判等,不同通道的同号区间内容不同,切换通道时整体重建。 */}
         <div key={active.id} className="whitespace-pre-wrap break-words px-3 py-2 font-mono text-xs text-fg">

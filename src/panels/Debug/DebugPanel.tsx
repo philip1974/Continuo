@@ -37,6 +37,7 @@ import { DEBUG_COMMANDS, displayedDebugState, runDebugAction, type DebugCommandD
 import { useLocale, useT } from '@/i18n';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { createUserScrollIntent } from '@/lib/user-scroll-intent';
+import { selectAllWithin } from '@/lib/select-all-within';
 import { useCopyMcpConfig } from '@/shell/use-copy-mcp-config';
 import { coApp } from '@/plugins/co-app';
 import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
@@ -379,12 +380,16 @@ function ConsoleSection({
       <ScrollArea
         ref={logRef}
         role="log"
+        // role="log" 隐含 aria-live=polite:程序输出会被读屏逐条播报。VSCode 调试控制台不是 live region(只在翻输入历史时 aria.status)。
+        aria-live="off"
         aria-label={t('panels.debug.console.log_aria')}
         tabIndex={0}
         className="min-h-0 flex-1 rounded border border-line bg-panel-soft p-2 font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-focus-ring"
         data-keep-scroll-bottom={stick ? '' : undefined}
         onWheel={() => intent.input()}
-        onKeyDown={() => intent.input()}
+        onKeyDown={(e) => {
+          if (!selectAllWithin(e, e.currentTarget)) intent.input();
+        }}
         onPointerDown={(e) => intent.pointerDown(e.currentTarget.ownerDocument)}
         onScroll={(e) => {
           const el = e.currentTarget;
@@ -420,9 +425,10 @@ function ConsoleSection({
               <div
                 key={line.id}
                 data-category={line.category}
-                className={`min-w-0 whitespace-pre-wrap break-all border-l-2 pl-1.5 ${CONSOLE_LINE_CLASS[line.category] ?? CONSOLE_LINE_DEFAULT_CLASS}`}
+                className={`min-h-[1lh] min-w-0 whitespace-pre-wrap break-all border-l-2 pl-1.5 ${CONSOLE_LINE_CLASS[line.category] ?? CONSOLE_LINE_DEFAULT_CLASS}`}
               >
-                {line.category === 'input' ? `› ${line.text}` : line.text.replace(/\n$/, '')}
+                {/* 空行(console.log(''))放 <br>:占一行高,选中 / 复制跨空行时保留换行(同输出面板)。 */}
+                {line.category === 'input' ? `› ${line.text}` : line.text.replace(/\r?\n$/, '') || <br />}
               </div>
             ),
           )

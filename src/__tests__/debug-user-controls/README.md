@@ -46,6 +46,14 @@
   VSCode REPL 只靠颜色,刻意增强);
   新输出到达时若已在底部则跟随;是否跟随只按用户滚动改(同输出面板,见 plugin-output-channel):弹出到 popout 子窗 / 收回主窗时
   scrollTop 归零的 scroll 事件不算,跟随中 → 回到底部(e2e:弹出 / 收回后仍在底部,继续运行后的输出照常跟随)。底部输入框 Enter 求值(DAP evaluate context=repl,停住时在首帧求值),输入与结果追加到控制台。
+  - 不完整行拼接(VSCode `replModel.ts` `appendOutputToRepl`):上一行同类别且不以换行结尾(求值的输入 / 结果 / 失败行除外)→
+    新输出接在它后面,跨 output 事件同样(`process.stdout.write('AA')` 再 `'BB\n'` 显示为一行 `AABB`);拼好后按换行拆成一行一条,
+    一次多行的输出照样分行、计入 1000 行上限。空行(`console.log('')`)占一行高(放 `<br>`,复制跨空行保留换行)。只在 renderer 的
+    store 拼接:main 环形缓冲与 agent 的 `debug.read_output` 仍是逐个原始事件。刻意差异:不移植 VSCode 的 `collapseIdenticalLines`
+    (相同行合并计数)。
+  - 输出区不是 live region(`role="log"` 显式 `aria-live="off"`):VSCode 调试控制台的程序输出 / 求值结果都不由读屏自动播报(只在翻
+    输入历史时 `aria.status`,同上)。
+  - 焦点在输出区时 ⌘A(其它平台 Ctrl+A)只选中输出区内容(不选中整个页面,VSCode 同);求值输入框里照常只全选输入框文本。
   - REPL(VSCode Debug Console):输入框 ↑ / ↓ 翻输入历史(VSCode `navigateHistory`:↑ 上一条、到最早一条停住;↓ 下一条、过了最新
     一条清空;本次启动内各会话共用、最近 100 条、连续重复只记一次;读屏播报取出的内容)。
   - 求值结果是对象(evaluate 回 `variables_reference > 0`)→ 结果行是可展开的树节点(同变量树:点击 / Enter / → 展开,子变量经

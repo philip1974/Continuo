@@ -32,6 +32,7 @@ import { Plugin } from '../../plugins/Plugin';
 import { PluginManager, setUserPluginManager, type PluginDirInfo } from '../../plugins/PluginManager';
 import { installPluginErrorCapture, logPluginErrorFromStack } from '../../plugins/output/plugin-error-capture';
 import { Output } from '../../panels/Output';
+import { detectPlatform } from '../../plugins/command-palette/format-hotkey';
 
 beforeEach(() => {
   setLocale('en');
@@ -323,6 +324,33 @@ describe('输出面板', () => {
     fireEvent.keyDown(body, { key: 'PageUp' });
     fireEvent.scroll(body);
     expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  // 外层根(tabIndex=-1)之内滚动区本身可获焦:鼠标点进文字后焦点落在滚动区,↑ / PageUp / Home 的原生键盘滚动与上面的锁定才生效
+  // (此前焦点落到外层根,按键到不了滚动区)。VSCode 输出视图点击后编辑器获焦。
+  it('滚动区可获焦(鼠标点进文字后焦点落在它上面,不落到外层根)', () => {
+    ensureOutputChannel('a', 'Alpha', null);
+    appendToOutputChannel('a', 'x\n');
+    const view = render(<Output />);
+    const body = view.container.querySelector<HTMLElement>('[data-output-channel]')!;
+    expect(body.tabIndex).toBe(0);
+    body.focus();
+    expect(document.activeElement).toBe(body);
+  });
+
+  it('焦点在输出区时 ⌘A / Ctrl+A 只选中输出内容(不选中整个页面)', () => {
+    const mac = detectPlatform() === 'mac';
+    ensureOutputChannel('a', 'Alpha', null);
+    appendToOutputChannel('a', 'one\ntwo\n');
+    const view = render(<Output />);
+    const body = view.container.querySelector<HTMLElement>('[data-output-channel]')!;
+    body.focus();
+    expect(fireEvent.keyDown(body, { key: 'a', metaKey: mac, ctrlKey: !mac })).toBe(false);
+    const range = document.getSelection()!.getRangeAt(0);
+    expect(body.contains(range.commonAncestorContainer)).toBe(true);
+    expect(range.toString()).toBe('onetwo');
+    // 其它组合键不拦
+    expect(fireEvent.keyDown(body, { key: 'a' })).toBe(true);
   });
 
   // 满 1 万行后每次写入都丢最早的行:锁定时正在看的行保持在视口里原位(VSCode 锁定后内容不动),按丢掉的行的实际高度补偿,
