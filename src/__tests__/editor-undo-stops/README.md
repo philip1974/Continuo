@@ -15,7 +15,20 @@ CodeMirror 的 `history()` 把 500ms 内相邻的 `input.type` / `delete.*` 事�
 
 ## 行为(`undo-stops.spec.ts`,真实 `codeEditorBasicSetup`,行命令经命令注册表)
 
-编辑类型:输入(`input.type*`,含输入法组字)/ 向左删(退格,含有选区时的删除 `delete.selection`)/ 向右删(Delete)/ 其它。
+编辑类型:输入(`input.type*`,含输入法组字;回车)/ 向左删(退格,含有选区时退格)/ 向右删(Delete、⌥⌦ 等,含有选区时按
+Delete)/ 其它。
+
+- 回车(`insertNewlineAndIndent`、Markdown 源码模式列表续行 `insertNewlineContinueMarkup` 等记作 `input` 且插入换行的事务)
+  算输入,且总在之前断开(VSCode `EnterOperation`:`TypingOther`,`shouldPushStackElementBefore: true, After: false`):
+  `abc` 回车接着打 `def` → ⌘Z 一次撤掉回车与 `def`(剩 `abc`),再 ⌘Z 撤 `abc`;连按两次回车各自一步。第 151 轮修:回车曾归
+  「其它」前后断开,`abc⏎def` ⌘Z 只撤 `def`、剩个空行。
+- 输入左括号 / 引号时自动补了右侧(插入的文字里光标落在中间)同样算输入、总在之前断开(VSCode
+  `AutoClosingOpenCharTypeOperation`):打 `f` 再输入 `(` 自动闭合接着打 `x` → ⌘Z 撤掉 `(x)`,再 ⌘Z 撤 `f`。
+- 同记作 `input` 的插入 tab(`insertTab`)与 Tab 缩进(`input.indent`)、⌘Enter / ⇧⌘Enter 插入行(`input.insertline`)仍算其它
+  (VSCode `Tab` / `lineInsertAfter` 前后 `pushUndoStop`)。
+- 有选区时退格与 Delete 在 CodeMirror 都记作 `delete.selection`:键表里的向右删除命令(Delete、⌥⌦、⌘⌦、⌃D、⌃K)包成「向右删」
+  (`asDeleteRight`,`codemirror-basic-setup` 的 `withForwardDeleteKind`),删选区算向右删(VSCode `deleteRight`),退格删选区算
+  向左删。第 151 轮修:此前一律算向左删,选中后 Delete 再退格被合成一步。
 
 1. 输入、向左删、向右删两两之间断开:打 `abc` 退格 ⌘Z → `abc`,再 ⌘Z → 空;退格后打字 ⌘Z 只撤打的字;退格两次再 Delete →
    ⌘Z 先撤 Delete,再撤两次退格(连续退格合成一步)。
@@ -27,17 +40,21 @@ CodeMirror 的 `history()` 把 500ms 内相邻的 `input.type` / `delete.*` 事�
 5. 撤销 / 重做、不进撤销历史的事务(别的编辑器组同步来的修改等)不加断点,撤销 / 重做后的下一次编辑视为「其它之后」(VSCode 内容
    变化即把上一编辑类型复位为 Other)。
 
-e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复打的字、打字后马上 ⇧⌘K ⌘Z 只恢复行。
+e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复打的字、打字后马上 ⇧⌘K ⌘Z 只恢复行、回车后接着打字 ⌘Z
+一次撤掉回车与打的字。
 
 ## 与 VSCode 的刻意差异
 
 - 不区分空格输入(VSCode 的 TypingFirstSpace / TypingConsecutiveSpace:在单词后打空格处断开,`abc def` ⌘Z 先撤 ` def`);
   同类连续输入仍按 CodeMirror 的 500ms 合并(VSCode 不按时间,直到类型变化 / 光标移动才断开)。
 - 按单词删除(⌥⌫ / ⌥⌦)与按字符删除同为向左 / 向右删、可合并(VSCode 按单词删除前后都压撤销点)。
+- 输入右括号触发的自动缩进调整(CodeMirror indentOnInput 并进同一事务)之后不另断开(VSCode 调整缩进的输入
+  `shouldPushStackElementAfter: true`)。
+- ⌘⌦ / ⌃K 无选区时仍按向右删(VSCode `deleteAllRight` 是其它编辑,前后断开)。
 
 ## 模块
 
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Editor/codemirror-undo-stops.ts` | 记上一次进历史的编辑类型,按类型变化 / 跨行删除给事务加 `isolateHistory` |
-| `src/panels/Editor/codemirror-basic-setup.ts` | 把它放进 CodeEditor 的 basicSetup(Markdown 源码模式同) |
+| `src/panels/Editor/codemirror-basic-setup.ts` | 把它放进 CodeEditor 的 basicSetup(Markdown 源码模式同);键表里的向右删除命令包成 `asDeleteRight` |

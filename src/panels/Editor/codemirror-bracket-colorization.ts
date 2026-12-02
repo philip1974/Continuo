@@ -31,6 +31,7 @@ import { StreamLanguage, language, syntaxTree } from '@codemirror/language';
 import { RangeSetBuilder, StateEffect, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { getStyleTags, tags } from '@lezer/highlight';
+import type { SyntaxNodeRef } from '@lezer/common';
 
 /** 一个要着色的括号(from..to,模板字符串的 `${` 为两个字符):level 是嵌套层级(0 起),null = 配不上对。 */
 export interface ColoredBracket {
@@ -153,9 +154,12 @@ function walkChildren(state: EditorState, c: Cursor, pairs: Pairing, from: numbe
   return more;
 }
 
-/** 记号类型是否字符串 / 注释 / 正则(旧式模式按高亮标签判断;VSCode 同样按 token 类型排除这三类)。按类型缓存。 */
+/**
+ * 节点类型是否字符串 / 注释 / 正则(按高亮标签判断,旧式模式的记号同样适用;VSCode 同样按 token 类型排除这三类)。按类型缓存。
+ * 转到括号(codemirror-text-commands)也用它跳过这些地方的括号。
+ */
 const nonCodeTypes = new WeakMap<object, boolean>();
-function isNonCodeToken(token: Cursor): boolean {
+export function isNonCodeToken(token: SyntaxNodeRef): boolean {
   let v = nonCodeTypes.get(token.type);
   if (v === undefined) {
     const style = getStyleTags(token);

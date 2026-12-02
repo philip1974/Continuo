@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { cleanup } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState, type Extension, type SelectionRange } from '@codemirror/state';
-import { forceParsing } from '@codemirror/language';
+import { StreamLanguage, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
@@ -14,7 +14,11 @@ import { coApp } from '@/plugins/co-app';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
-import { codeEditorTextCommands } from '@/panels/Editor/codemirror-text-commands';
+import { codeEditorTextCommands, jumpToBracket } from '@/panels/Editor/codemirror-text-commands';
+import { cpuMs } from '../_helpers/cpu-time';
+
+/** 10 万字符里转到括号一次的 CPU 时间上限。 */
+const BRACKET_CPU_BUDGET_MS = 50;
 
 const views: { tabId: string; view: EditorView }[] = [];
 
@@ -180,6 +184,50 @@ describe('转到括号(⇧⌘\\;VSCode jumpToBracket):落在另一个括号的�
     const m = mount('(a)\n[b]', [cur(0), cur(4)], javascript(), '/w/c.js');
     await run('editor.action.jumpToBracket');
     expect(sel(m)).toEqual([[2, 2], [6, 6]]);
+  });
+
+  it('字符串 / 注释里的括号不算(VSCode 括号对按 token 排除):贴着字符串里的括号按不贴着处理', async () => {
+    // x = "(" + y + ")"; 光标在第一个字符串的 ( 之后 → 不跳到另一个字符串的 ),也没有外层括号 → 其后第一个代码括号:没有 → 原地
+    const v = mount('x = "(" + y + ")";', [cur(6)]);
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[6, 6]]);
+    // 外层括号配对跳过字符串里的右括号:f(")", |a) → f(")", a|)
+    const w = mount('f(")", a)', [cur(6)], javascript(), '/w/b.js');
+    await run('editor.action.jumpToBracket');
+    expect(sel(w)).toEqual([[8, 8]]);
+    // 其后第一个括号跳过注释里的:g(); // (⏎(y) 在 ; 后 → 第二行的 (
+    const c = mount('g(); // (\n(y)', [cur(4)], javascript(), '/w/c.js');
+    await run('editor.action.jumpToBracket');
+    expect(sel(c)).toEqual([[10, 10]]);
+  });
+
+  it('模板字符串 ${} 里的代码括号照常配对', async () => {
+    const v = mount('`a ${f(x)} (`', [cur(6)]);
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[8, 8]]);
+  });
+
+  it('旧式模式(StreamLanguage)按高亮标签跳过字符串 / 注释里的括号', async () => {
+    const mini = StreamLanguage.define({
+      token(stream) {
+        if (stream.match(/^"[^"]*"/)) return 'string';
+        if (stream.match(/^#.*/)) return 'comment';
+        stream.next();
+        return null;
+      },
+    });
+    const v = mount('f(")" a) # )', [cur(2)], mini, '/w/a.x');
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[7, 7]]);
+  });
+
+  it(`大文件最坏情况不卡:10 万字符未配对的左括号 < ${BRACKET_CPU_BUDGET_MS}ms`, () => {
+    const v = mount('(a'.repeat(50_000), [cur(100_000)]);
+    const w = mount('(a'.repeat(50_000), [cur(50_001)], javascript(), '/w/b.js');
+    expect(cpuMs(() => jumpToBracket(v))).toBeLessThan(BRACKET_CPU_BUDGET_MS);
+    expect(cpuMs(() => jumpToBracket(w))).toBeLessThan(BRACKET_CPU_BUDGET_MS);
+    expect(sel(v)).toEqual([[100_000, 100_000]]);
+    expect(sel(w)).toEqual([[50_002, 50_002]]); // 其后第一个括号(未配对的左括号)
   });
 });
 

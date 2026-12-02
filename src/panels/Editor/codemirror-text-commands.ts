@@ -49,12 +49,14 @@ import {
   IndentContext,
   indentString,
   language,
-  matchBrackets,
+  syntaxTree,
   unfoldAll,
   unfoldCode,
   unfoldEffect,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
+import { isNonCodeToken } from './codemirror-bracket-colorization';
+import { IterMode, type SyntaxNode, type TreeCursor } from '@lezer/common';
 import { isFullWidth } from './copy-html';
 import { cursorRedo, cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
 import {
@@ -107,7 +109,8 @@ export const insertLineBefore: Command = (view) => {
           range: EditorSelection.cursor(prev.to + state.lineBreak.length + indent.length),
         };
       }),
-      { scrollIntoView: true, userEvent: 'input' },
+      // 不记作 input:那是回车(codemirror-undo-stops 按输入合并),插入行是其它编辑(VSCode 前后 pushUndoStop)
+      { scrollIntoView: true, userEvent: 'input.insertline' },
     ),
   );
   return true;
@@ -135,7 +138,7 @@ export const insertLineAfter: Command = (view) => {
           range: EditorSelection.cursor(line.to + state.lineBreak.length + indent.length),
         };
       }),
-      { scrollIntoView: true, userEvent: 'input' },
+      { scrollIntoView: true, userEvent: 'input.insertline' },
     ),
   );
   return true;
@@ -226,42 +229,126 @@ const BRACKET_SCAN_LIMIT = 100_000;
 const OPEN_BRACKETS = '([{';
 const CLOSE_BRACKETS = ')]}';
 
-type BracketPair = { open: { from: number; to: number }; close: { from: number; to: number } };
-
-/** 从 p 开始的那个括号(左括号向后、右括号向前找配对;matchBrackets 只认扫描方向上的括号)配成的一对;不是括号 / 没配上 → null。 */
-function pairAt(state: EditorState, p: number): BracketPair | null {
-  if (p < 0 || p >= state.doc.length) return null;
-  const ch = state.doc.sliceString(p, p + 1);
-  const opening = OPEN_BRACKETS.includes(ch);
-  if (!opening && !CLOSE_BRACKETS.includes(ch)) return null;
-  const m = opening ? matchBrackets(state, p, 1) : matchBrackets(state, p + 1, -1);
-  if (!m || !m.matched || !m.end || m.start.from !== p) return null;
-  return opening ? { open: m.start, close: m.end } : { open: m.end, close: m.start };
+/**
+ * [from, to) 里字符串 / 注释 / 正则占的区间(按起点升序、互不重叠)。这类节点里的非叶子子节点(模板字符串的 `${}`、f-string 的
+ * `{}` 等)是代码,从区间里挖掉;叶子子节点(转义等)仍算在内。一次遍历语法树(旧式模式是扁平记号,同样适用)。
+ */
+function nonCodeRanges(state: EditorState, from: number, to: number): number[] {
+  const out: [number, number][] = [];
+  const typeIsNonCode = new Map<object, boolean>();
+  const isNonCode = (c: TreeCursor): boolean => {
+    let v = typeIsNonCode.get(c.type);
+    if (v === undefined) typeIsNonCode.set(c.type, (v = isNonCodeToken(c)));
+    return v;
+  };
+  const holes: SyntaxNode[] = []; // 字符串 / 注释里的代码子树,另行遍历
+  // 字符串 / 注释节点:除去非叶子子节点的部分记为区间,非叶子子节点留待遍历
+  const addNonCode = (c: TreeCursor): void => {
+    let gap = c.from;
+    const end = c.to;
+    if (c.firstChild()) {
+      do {
+        if (!c.firstChild()) continue;
+        c.parent();
+        if (gap < c.from) out.push([gap, c.from]);
+        gap = c.to;
+        holes.push(c.node);
+      } while (c.nextSibling());
+      c.parent();
+    }
+    if (gap < end) out.push([gap, end]);
+  };
+  // 先序遍历 root 的子树(含匿名分块:窗口外的分块整块跳过),遇字符串 / 注释节点不再往下
+  const walk = (c: TreeCursor): void => {
+    for (let depth = 0; ; ) {
+      let descend = c.to >= from && c.from <= to;
+      if (descend && isNonCode(c)) {
+        addNonCode(c);
+        descend = false;
+      }
+      if (descend && c.firstChild()) {
+        depth++;
+        continue;
+      }
+      for (;;) {
+        if (depth === 0) return;
+        if (c.nextSibling()) break;
+        c.parent();
+        depth--;
+      }
+    }
+  };
+  walk(syntaxTree(state).cursor(IterMode.IncludeAnonymous));
+  while (holes.length > 0) walk(holes.pop()!.cursor(IterMode.IncludeAnonymous));
+  return out.sort((a, b) => a[0] - b[0]).flat();
 }
 
+/** [from, to) 里不在字符串 / 注释 / 正则中的括号:位置与字符(升序)。 */
+function codeBrackets(state: EditorState, from: number, to: number): { at: number[]; ch: string[] } {
+  const skip = nonCodeRanges(state, from, to);
+  const at: number[] = [];
+  const ch: string[] = [];
+  let r = 0;
+  let p = from;
+  for (const iter = state.doc.iterRange(from, to); !iter.next().done; ) {
+    const text = iter.value;
+    for (let i = 0; i < text.length; i++, p++) {
+      const c = text[i]!;
+      if (c !== '(' && c !== ')' && c !== '[' && c !== ']' && c !== '{' && c !== '}') continue;
+      while (r < skip.length && skip[r + 1]! <= p) r += 2;
+      if (r < skip.length && skip[r]! <= p) continue;
+      at.push(p);
+      ch.push(c);
+    }
+  }
+  return { at, ch };
+}
+
+/**
+ * 转到括号的落点(一次线性扫描 pos 前后各 BRACKET_SCAN_LIMIT 字符内的代码括号,用栈配对:右括号配栈里最近的同类左括号,其上
+ * 没配上的左括号作废;找不到同类左括号的右括号不配对)。
+ */
 function bracketJumpTarget(state: EditorState, pos: number): number | null {
-  // 贴着的括号:右侧(起点在 pos)优先(VSCode matchBracket 的 findLastMaxBy 按括号起点取最大)
-  const touching = pairAt(state, pos) ?? pairAt(state, pos - 1);
-  if (touching) {
-    const { open, close } = touching;
-    return close.from <= pos && pos <= close.to ? open.from : close.from;
-  }
-  // 包住 pos 的最内层括号对:向前扫,遇右括号跳过它配对的整段,遇到配对的右括号在 pos 之后的左括号即是
   const { doc } = state;
-  const stop = Math.max(0, pos - BRACKET_SCAN_LIMIT);
-  for (let p = pos - 1; p >= stop; p--) {
-    const pair = pairAt(state, p);
-    if (!pair) continue;
-    if (pair.close.from === p) p = pair.open.from;
-    else if (pair.close.from >= pos) return pair.close.from;
+  const { at, ch } = codeBrackets(state, Math.max(0, pos - BRACKET_SCAN_LIMIT), Math.min(doc.length, pos + BRACKET_SCAN_LIMIT));
+  const stack: number[] = []; // 未配对左括号在 at 里的下标
+  const openCount = [0, 0, 0];
+  let touchingAt = -1; // 贴着的括号(右侧起点在 pos 优先,其次左侧)配到的另一个括号
+  let touchingRight = false;
+  let enclosingOpen = -1;
+  let enclosingClose = -1;
+  for (let i = 0; i < at.length; i++) {
+    const kind = CLOSE_BRACKETS.indexOf(ch[i]!);
+    if (kind < 0) {
+      stack.push(i);
+      openCount[OPEN_BRACKETS.indexOf(ch[i]!)]!++;
+      continue;
+    }
+    if (openCount[kind] === 0) continue;
+    let j: number;
+    do {
+      j = stack.pop()!;
+      openCount[OPEN_BRACKETS.indexOf(ch[j]!)]!--;
+    } while (ch[j] !== OPEN_BRACKETS[kind]);
+    const o = at[j]!;
+    const c = at[i]!;
+    // 贴着的括号:右侧(起点在 pos)优先(VSCode matchBracket 的 findLastMaxBy 按括号起点取最大);落在另一个括号的起点
+    if (o === pos || c === pos) {
+      touchingAt = o === pos ? c : o;
+      touchingRight = true;
+    } else if (!touchingRight && (o === pos - 1 || c === pos - 1)) {
+      touchingAt = o === pos - 1 ? c : o;
+    }
+    // 包住 pos 的最内层括号对 = 左括号在 pos 前、右括号不在 pos 前的对里左括号最靠后的
+    if (o < pos && c >= pos && o > enclosingOpen) {
+      enclosingOpen = o;
+      enclosingClose = c;
+    }
   }
+  if (touchingAt >= 0) return touchingAt;
+  if (enclosingClose >= 0) return enclosingClose;
   // 其后第一个括号(VSCode findNextBracket 不论是否配对)
-  const end = Math.min(doc.length, pos + BRACKET_SCAN_LIMIT);
-  for (let p = pos; p < end; p++) {
-    const ch = doc.sliceString(p, p + 1);
-    if (OPEN_BRACKETS.includes(ch) ? matchBrackets(state, p, 1) : CLOSE_BRACKETS.includes(ch) && matchBrackets(state, p + 1, -1)) return p;
-  }
-  return null;
+  return at.find((p) => p >= pos) ?? null;
 }
 
 /** 块注释加在空处(插入 `/*  *\/` 整段,两个空格之间是空内容)时,光标该落的位置:开始符号 + 空格之后。 */

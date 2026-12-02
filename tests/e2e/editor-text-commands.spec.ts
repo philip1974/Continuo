@@ -260,3 +260,19 @@ test('撤销按编辑类型断开:打字后马上退格 ⌘Z 恢复打的字;打
   await win.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => lines(win)).toEqual(['Xone', 'two', 'three']);
 });
+
+test('回车后接着打字:⌘Z 一次撤掉回车与打的字(VSCode EnterOperation 之前断开、之后合并)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.type('abc');
+  await win.keyboard.press('Escape'); // 收起可能弹出的补全,回车不接受补全
+  await win.keyboard.press('End');
+  await win.keyboard.press('Enter');
+  await win.keyboard.type('def');
+  await win.keyboard.press('Escape');
+  await expect.poll(() => lines(win)).toEqual(['abcone', 'def', 'two', 'three']);
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lines(win)).toEqual(['abcone', 'two', 'three']);
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lines(win)).toEqual(['one', 'two', 'three']);
+});

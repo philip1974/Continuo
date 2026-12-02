@@ -3,36 +3,85 @@
 // CodeMirror 的 history() 把 500ms 内相邻的 `input.type` 与 `delete.*` 事务(以及不带 userEvent 的事务)合成一步,而且只看本次事务
 // 是否可合并、不看上一步是什么:打 `abc` 马上退格 ⌘Z → `abc` 整个消失;打 `X` 马上 ⇧⌘K(delete.line)再 ⌘Z → 行回来但 `X` 也被撤;
 // ⌘Enter 后马上打字会并进插入行那一步。VSCode 按编辑类型断开:输入 ↔ 向左删 ↔ 向右删之间、跨行删除之前压撤销点,其它编辑
-// (行命令 / 注释 / 缩进 / 粘贴 …)前后都压撤销点。这里只加断点(isolateHistory),同类连续编辑仍按 CodeMirror 的 500ms 规则合并。
-// Ported from microsoft/vscode src/vs/editor/common/cursor/cursorTypeEditOperations.ts(shouldPushStackElementBetween)、
+// (行命令 / 注释 / 缩进 / 粘贴 …)前后都压撤销点;回车与自动闭合算输入但总在之前压撤销点。这里只加断点(isolateHistory),同类
+// 连续编辑仍按 CodeMirror 的 500ms 规则合并。
+// Ported from microsoft/vscode src/vs/editor/common/cursor/cursorTypeEditOperations.ts(shouldPushStackElementBetween、
+// EnterOperation / AutoClosingOpenCharTypeOperation 的 TypingOther + shouldPushStackElementBefore)、
 // cursorDeleteOperations.ts(deleteLeft / deleteRight 的 shouldPushStackElementBefore),MIT License,© Microsoft Corporation
 // (见 LICENSE-3RD-PARTY.md)。
 
-import { EditorState, StateField, Transaction, type Extension } from '@codemirror/state';
+import { Annotation, EditorState, StateField, Transaction, type Extension } from '@codemirror/state';
 import { isolateHistory } from '@codemirror/commands';
+import type { Command } from '@codemirror/view';
 
 /** 编辑类型(VSCode EditOperationType 的子集:输入不区分空格,见 README 刻意差异)。 */
 type EditKind = 'typing' | 'deleteLeft' | 'deleteRight' | 'other';
 
-/** 进撤销历史的改动事务的编辑类型;不进历史(addToHistory: false)/ 不改文档 / 撤销重做 → null。 */
-function editKindOf(tr: Transaction): EditKind | null {
+/** 正在执行的向右删除命令层数(asDeleteRight 包装;命令同步派发事务,期间的 delete.selection 算向右删)。 */
+let deletingRight = 0;
+
+/**
+ * 把向右删除命令(Delete / ⌥⌦ …)标成向右删:CodeMirror 有选区时退格与 Delete 都记作 delete.selection,VSCode deleteRight
+ * 删选区属 DeletingRight。
+ */
+export function asDeleteRight(command: Command): Command {
+  return (view) => {
+    deletingRight++;
+    try {
+      return command(view);
+    } finally {
+      deletingRight--;
+    }
+  };
+}
+
+/** 这次事务插入的文字里有没有换行。 */
+function insertsLineBreak(tr: Transaction): boolean {
+  let found = false;
+  tr.changes.iterChanges((_fa, _ta, _fb, _tb, text) => {
+    if (!found && text.lines > 1) found = true;
+  });
+  return found;
+}
+
+/** 输入时自动补了右括号 / 引号(插入的文字里光标落在中间:CodeMirror closeBrackets 插入 `()` 光标在两者之间)。 */
+function autoClosesPair(tr: Transaction): boolean {
+  let found = false;
+  tr.changes.iterChanges((_fa, _ta, fromB, toB) => {
+    if (!found && toB - fromB > 1) found = tr.newSelection.ranges.some((r) => r.empty && r.head > fromB && r.head < toB);
+  });
+  return found;
+}
+
+type EditInfo = { kind: EditKind; stopBefore: boolean };
+
+/** 进撤销历史的改动事务的编辑类型(及是否总在之前断开);不进历史(addToHistory: false)/ 不改文档 / 撤销重做 → null。 */
+function editInfoOf(tr: Transaction): EditInfo | null {
   if (!tr.docChanged || tr.annotation(Transaction.addToHistory) === false) return null;
   const event = tr.annotation(Transaction.userEvent);
   if (event !== undefined && /^(undo|redo)($|\.)/.test(event)) return null;
-  if (event === undefined) return 'other';
-  if (/^input\.type($|\.)/.test(event)) return 'typing';
-  // 有选区时退格 / Delete(CodeMirror 记作 delete.selection)按向左删(VSCode deleteLeft 删选区同为 DeletingLeft)
-  if (/^delete\.(backward|selection)($|\.)/.test(event)) return 'deleteLeft';
-  if (/^delete\.forward($|\.)/.test(event)) return 'deleteRight';
-  return 'other';
+  if (event === undefined) return { kind: 'other', stopBefore: true };
+  // 输入;自动闭合的左括号 / 引号总在之前断开(VSCode AutoClosingOpenCharTypeOperation:TypingOther,shouldPushStackElementBefore)
+  if (/^input\.type($|\.)/.test(event)) return { kind: 'typing', stopBefore: autoClosesPair(tr) };
+  // 回车(insertNewlineAndIndent / Markdown 续行等记作 input 且插入换行):VSCode EnterOperation 为 TypingOther,之前断开、之后的
+  // 输入与之合并。同记作 input 的插入 tab(insertTab)仍算其它(VSCode Tab 前后 pushUndoStop)
+  if (event === 'input' && insertsLineBreak(tr)) return { kind: 'typing', stopBefore: true };
+  if (/^delete\.backward($|\.)/.test(event)) return { kind: 'deleteLeft', stopBefore: false };
+  if (/^delete\.forward($|\.)/.test(event)) return { kind: 'deleteRight', stopBefore: false };
+  // 有选区时的删除(delete.selection):向右删除命令(asDeleteRight)删的算向右删,退格删的算向左删(VSCode deleteRight / deleteLeft)
+  if (/^delete\.selection($|\.)/.test(event)) return { kind: deletingRight > 0 ? 'deleteRight' : 'deleteLeft', stopBefore: false };
+  return { kind: 'other', stopBefore: true };
 }
+
+/** 事务的编辑类型(transactionExtender 算好记在事务上,lastEditKind 读它,不再重算)。 */
+const editKindAnnotation = Annotation.define<EditKind>();
 
 /** 上一次进撤销历史的改动的编辑类型(撤销 / 重做后为 other:VSCode 模型内容变化即把 prevEditOperationType 复位为 Other)。 */
 const lastEditKind = StateField.define<EditKind>({
   create: () => 'other',
   update(value, tr) {
     if (!tr.docChanged) return value;
-    return editKindOf(tr) ?? 'other';
+    return tr.annotation(editKindAnnotation) ?? 'other';
   },
 });
 
@@ -46,13 +95,14 @@ function deletesLineBreak(tr: Transaction): boolean {
 }
 
 const undoStopsByEditKind = EditorState.transactionExtender.of((tr) => {
-  const kind = editKindOf(tr);
-  if (kind === null) return null;
+  const info = editInfoOf(tr);
+  if (info === null) return null;
+  const { kind } = info;
   // 其它编辑(行命令、注释、缩进、不带 userEvent 的程序修改 …)前后都断开(VSCode executeEdits 前后 pushUndoStop)
-  if (kind === 'other') return { annotations: isolateHistory.of('full') };
+  if (kind === 'other') return { annotations: [editKindAnnotation.of(kind), isolateHistory.of('full')] };
   const prev = tr.startState.field(lastEditKind, false) ?? 'other';
-  const stopBefore = prev !== kind || (kind !== 'typing' && deletesLineBreak(tr));
-  return stopBefore ? { annotations: isolateHistory.of('before') } : null;
+  const stopBefore = info.stopBefore || prev !== kind || (kind !== 'typing' && deletesLineBreak(tr));
+  return { annotations: stopBefore ? [editKindAnnotation.of(kind), isolateHistory.of('before')] : editKindAnnotation.of(kind) };
 });
 
 export const undoStops: Extension = [lastEditKind, undoStopsByEditKind];

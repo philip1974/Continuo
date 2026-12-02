@@ -21,9 +21,18 @@
 
 import { basicSetup } from 'codemirror';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
-import { EditorView, keymap, rectangularSelection, type KeyBinding } from '@codemirror/view';
+import { EditorView, keymap, rectangularSelection, type Command, type KeyBinding } from '@codemirror/view';
 import { gotoLine } from '@codemirror/search';
-import { cursorSyntaxLeft, cursorSyntaxRight, historyField, isolateHistory } from '@codemirror/commands';
+import {
+  cursorSyntaxLeft,
+  cursorSyntaxRight,
+  deleteCharForward,
+  deleteGroupForward,
+  deleteLineBoundaryForward,
+  deleteToLineEnd,
+  historyField,
+  isolateHistory,
+} from '@codemirror/commands';
 import { pickedCompletion } from '@codemirror/autocomplete';
 import { ROUTED_KEYMAP_COMMANDS } from './codemirror-text-commands';
 import { lineNumberSelect } from './codemirror-line-number-select';
@@ -41,9 +50,9 @@ import {
 import { bracketPairColorization } from './codemirror-bracket-colorization';
 import { colorDecorators } from './codemirror-color-decorators';
 import { historyCompartment, undoHistoryExtension } from './codemirror-undo-history';
-import { undoStops } from './codemirror-undo-stops';
+import { asDeleteRight, undoStops } from './codemirror-undo-stops';
 import { isCodeMirrorSelectionMatch, selectionMatchHighlight } from './codemirror-selection-match';
-import { withVscodeWordCommands } from './codemirror-word-operations';
+import { deleteWordRight, withVscodeWordCommands } from './codemirror-word-operations';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -62,6 +71,24 @@ export function withoutAltArrowSyntaxKeys(bindings: readonly KeyBinding[]): KeyB
     out.push(b);
   }
   return out;
+}
+
+const FORWARD_DELETE_COMMANDS: ReadonlySet<Command> = new Set([
+  deleteCharForward,
+  deleteGroupForward,
+  deleteWordRight,
+  deleteLineBoundaryForward,
+  deleteToLineEnd,
+]);
+
+/** 向右删除命令标成向右删(有选区时 Delete 删选区按 VSCode deleteRight 断撤销;BDD: src/__tests__/editor-undo-stops/)(纯函数)。 */
+export function withForwardDeleteKind(bindings: readonly KeyBinding[]): KeyBinding[] {
+  return bindings.map((b) => {
+    const run = b.run && FORWARD_DELETE_COMMANDS.has(b.run) ? asDeleteRight(b.run) : undefined;
+    const shift = b.shift && FORWARD_DELETE_COMMANDS.has(b.shift) ? asDeleteRight(b.shift) : undefined;
+    if (!run && !shift) return b;
+    return { ...b, ...(run ? { run } : {}), ...(shift ? { shift } : {}) };
+  });
 }
 
 /** 去掉改由命令注册表分发的命令的键(纯函数)。 */
@@ -142,7 +169,9 @@ function buildBasicSetup(): Extension {
     out.push(
       bindings.some((b) => b.run === gotoLine)
         ? keymap.of(
-            withVscodeWordCommands(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings)))),
+            withForwardDeleteKind(
+              withVscodeWordCommands(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings)))),
+            ),
           )
         : ext,
     );
