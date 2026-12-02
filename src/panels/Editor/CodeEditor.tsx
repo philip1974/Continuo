@@ -107,6 +107,7 @@ import {
   restoredTopLineScrollHandler,
   sourceModeAnchor,
 } from './codemirror-mode-anchor';
+import { revealRecheck } from './codemirror-reveal-recheck';
 import { navigationHistoryExtension } from './codemirror-navigation-history';
 import { markdownLinkClickExtension } from './codemirror-markdown-links';
 import { lastSeparatorIndex } from '@/lib/path-cross';
@@ -688,6 +689,8 @@ export function CodeEditor({
       CODE_EDITOR_LAYOUT_THEME,
       // 跨重启首次挂载的滚动按「首行行顶 + 行内偏移」还原(BDD: src/__tests__/editor-state-restart/)
       restoredTopLineScrollHandler,
+      // 跳到未渲染区域后下一帧复查光标是否在视口内(估算高度在跳转途中被重估时补滚;BDD 同上)
+      revealRecheck,
       // 换行 / 字体 / 行高变化前后视口顶部那一视觉行不动(BDD: src/__tests__/editor-word-wrap-viewport/)
       stableViewport,
     ];

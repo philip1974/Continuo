@@ -1,0 +1,73 @@
+// 跳到未渲染区域的选区跳转(⌘↓ / ⌘↑ / PageDown / 转到行 / 查找…,带 scrollIntoView 的事务)之后,下一帧复查主光标是否
+// 完整落在视口内,不在就补滚到最近的一边(VSCode revealPosition 按精确行高一次滚到位;CodeMirror 按估算高度)。
+// BDD: src/__tests__/editor-state-restart/
+//
+// CodeMirror 的高度表把视口外的行整段估成间隙,间隙高度按估算当时量到的行高记下,之后行高再变也只在间隙被拆开时重估。编辑器
+// 面板挂载时有进场动画(shell/motion/PanelMount,祖先 scale 0.98→1),CodeMirror 把 ±0.5% 内的缩放当 1、行高变化不到 0.3px
+// 不整表重建,动画结束后间隙仍按缩小时的行高估算(每行少约 0.1px)。跳到远处时途中的大间隙被拆开重估,与跳转的
+// scrollIntoView 落在同一轮测量里,目标在滚动之后又被挤动:重启恢复到文件深处后 ⌘↓,末行停在视口下沿之外约 10px
+//(负载下更常见:动画里测量的帧更少,停在离 1 更远的缩放)。
+import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { layoutScaleY } from './codemirror-stable-viewport';
+
+/** 同 CodeMirror scrollIntoView 的默认 yMargin。 */
+const MARGIN = 5;
+
+/** 视图所在窗口(popout 子窗的编辑器用子窗的动画帧)。 */
+const winOf = (view: EditorView): Window => view.dom.ownerDocument.defaultView ?? window;
+
+class RevealRecheck {
+  /** 上一次更新后的渲染范围(跳转目标在它之内 → 行高都已量过,不用复查)。 */
+  private rendered: { from: number; to: number };
+  private frame = -1;
+
+  constructor(private readonly view: EditorView) {
+    this.rendered = view.viewport;
+  }
+
+  update(update: ViewUpdate): void {
+    const { from, to } = this.rendered;
+    this.rendered = update.view.viewport;
+    if (!update.transactions.some((tr) => tr.scrollIntoView)) return;
+    const { state } = update;
+    const head = state.selection.main.head;
+    if (head >= from && head <= to) return;
+    // 本次跳转的滚动在接下来那轮测量的末尾执行:先排一个空请求随那轮测量走,写阶段再约下一帧量
+    this.view.requestMeasure({
+      key: this,
+      read: () => null,
+      write: (_r, v) => {
+        if (this.frame >= 0) winOf(v).cancelAnimationFrame(this.frame);
+        this.frame = winOf(v).requestAnimationFrame(() => {
+          this.frame = -1;
+          if (v.state.selection.main.head === head && v.state.doc === state.doc) this.recheck(head);
+        });
+      },
+    });
+  }
+
+  private recheck(head: number): void {
+    this.view.requestMeasure({
+      key: this,
+      read: (v) => {
+        const rect = v.coordsAtPos(head);
+        const box = v.scrollDOM.getBoundingClientRect();
+        if (!rect) return 0;
+        const over = rect.bottom - (box.bottom - MARGIN);
+        const under = box.top + MARGIN - rect.top;
+        // 屏幕距离 → scrollTop 的布局像素(进场动画缩放中同样成立)
+        const scale = layoutScaleY(v.scrollDOM, box);
+        return under > 0 ? -under / scale : over > 0 ? over / scale : 0;
+      },
+      write: (delta, v) => {
+        if (delta !== 0) v.scrollDOM.scrollTop += delta;
+      },
+    });
+  }
+
+  destroy(): void {
+    if (this.frame >= 0) winOf(this.view).cancelAnimationFrame(this.frame);
+  }
+}
+
+export const revealRecheck = ViewPlugin.fromClass(RevealRecheck);

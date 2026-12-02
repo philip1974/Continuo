@@ -17,6 +17,7 @@ vi.mock('../../lib/co-api', () => ({ coApi: { fs: { readImage: mocks.readImage }
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { ImageViewer } from '../../panels/Editor/ImageViewer';
 import { renderedLineTop, restoredTopLineScroll, restoredTopLineScrollHandler } from '../../panels/Editor/codemirror-mode-anchor';
+import { revealRecheck } from '../../panels/Editor/codemirror-reveal-recheck';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import {
@@ -521,6 +522,92 @@ describe('恢复后的再对齐只在头几次行高变化里、且 scrollTop �
     view.scrollDOM.dispatchEvent(new Event('scroll'));
     setShift(3);
     expect(heightChanged(view)).toBe(1234);
+  });
+});
+
+describe('跳到未渲染区域后复查光标是否在视口内(间隙高度在跳转途中被重估时补滚;VSCode revealPosition 一次滚到位)', () => {
+  type Measure = NonNullable<Parameters<EditorView['requestMeasure']>[0]>;
+  const DOC = Array.from({ length: 20000 }, (_, i) => `line ${i + 1}`).join('\n');
+  let views: EditorView[] = [];
+  afterEach(() => {
+    for (const v of views) v.destroy();
+    views = [];
+  });
+
+  /**
+   * 只装复查扩展的视图;接管测量请求与动画帧(jsdom 无布局),滚动容器屏幕上 y = 100、高 600(缩放 s 时乘 s)。
+   * cursorTop:主光标矩形顶相对滚动容器顶的屏幕距离(高 15)。返回「跑完排着的测量与动画帧」的函数。
+   */
+  function jumpView(s = 1) {
+    const view = new EditorView({ state: EditorState.create({ doc: DOC, extensions: [revealRecheck] }), parent: document.body });
+    views.push(view);
+    let requests: Measure[] = [];
+    let frames: FrameRequestCallback[] = [];
+    vi.spyOn(view, 'requestMeasure').mockImplementation((r) => void (r?.read && requests.push(r as Measure)));
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => (frames.push(cb), frames.length));
+    Object.defineProperty(view.scrollDOM, 'offsetHeight', { configurable: true, value: 600 });
+    vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ x: 0, y: 100, width: 800, height: 600 * s }));
+    let cursorTop = 0;
+    vi.spyOn(view, 'coordsAtPos').mockImplementation(() => ({ top: 100 + cursorTop, bottom: 100 + cursorTop + 15 * s, left: 0, right: 0 }));
+    view.scrollDOM.scrollTop = 1000;
+    const flush = () => {
+      for (let i = 0; i < 4 && (requests.length || frames.length); i++) {
+        const [rs, fs] = [requests, frames];
+        [requests, frames] = [[], []];
+        for (const r of rs) r.write?.(r.read(view), view);
+        for (const f of fs) f(0);
+      }
+    };
+    return { view, flush, setCursorTop: (px: number) => (cursorTop = px), pending: () => requests.length + frames.length };
+  }
+
+  const toEnd = (v: EditorView) => v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true });
+
+  it('⌘↓ 跳到文件末尾,CodeMirror 滚完后末行仍在视口下沿之外 → 下一帧补滚到最近一边(留 5px 边距)', () => {
+    const { view, flush, setCursorTop } = jumpView();
+    toEnd(view);
+    setCursorTop(590); // 底 605,超出视口(600)5px,再加 5px 边距
+    flush();
+    expect(view.scrollDOM.scrollTop).toBe(1010);
+  });
+
+  it('跳完已在视口内 → 不动滚动;光标在视口上沿之外 → 往上补滚', () => {
+    const inView = jumpView();
+    toEnd(inView.view);
+    inView.setCursorTop(300);
+    inView.flush();
+    expect(inView.view.scrollDOM.scrollTop).toBe(1000);
+
+    const above = jumpView();
+    above.view.dispatch({ selection: { anchor: above.view.state.doc.length - 3 }, scrollIntoView: true });
+    above.setCursorTop(-20);
+    above.flush();
+    expect(above.view.scrollDOM.scrollTop).toBe(975);
+  });
+
+  it('面板进场动画缩放中(屏幕上缩小到 s)→ 屏幕上的超出量除以 s 换成 scrollTop 的布局像素', () => {
+    const { view, flush, setCursorTop } = jumpView(0.98);
+    toEnd(view);
+    // 视口屏幕高 588;光标底 = 592.8 + 14.7,超出(588 − 5 边距)24.5 屏幕像素 = 25 布局像素
+    setCursorTop(592.8);
+    flush();
+    expect(view.scrollDOM.scrollTop).toBeCloseTo(1025, 5);
+  });
+
+  it('复查前光标又动了(用户已在别处操作)→ 不补滚', () => {
+    const { view, flush, setCursorTop } = jumpView();
+    toEnd(view);
+    view.dispatch({ selection: { anchor: 5 } });
+    setCursorTop(590);
+    flush();
+    expect(view.scrollDOM.scrollTop).toBe(1000);
+  });
+
+  it('目标在已渲染的范围内(打字、近处移动:行高都已量过)→ 不复查', () => {
+    const { view, pending } = jumpView();
+    view.dispatch({ selection: { anchor: 3 }, scrollIntoView: true });
+    view.dispatch({ changes: { from: 3, insert: 'x' }, scrollIntoView: true });
+    expect(pending()).toBe(0);
   });
 });
 
