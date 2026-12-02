@@ -61,6 +61,9 @@ test('register e2e.X (mod+shift+t) → 编辑 settings.toggle → 按 t → 警�
   await expect(dialog).toContainText(KEYBINDING_CONFLICT_WARNING, {
     timeout: 5_000,
   });
+  // 警告只静态显示(不带 live 属性),经模态内的常驻播报区 assertive 播报(VSCode printExisting → aria.alert)
+  await expect(dialog.locator('[data-keybinding-conflict-warning]')).not.toHaveAttribute('role', /.*/);
+  await expect(dialog.locator('[data-live-announcer] [aria-live="assertive"]')).toContainText(KEYBINDING_CONFLICT_WARNING);
 });
 
 // 冲突项是按钮:点击关弹窗,列表按该快捷键过滤(VSCode「显示相同的键绑定」)。

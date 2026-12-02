@@ -18,6 +18,7 @@ import { isImeComposing } from '@/design/ime';
 import { useT } from '@/i18n';
 import { t as translate, translateCount } from '@/i18n/translate';
 import { announce } from '@/lib/announce';
+import { useAnnounceText } from '@/lib/use-announce-text';
 import { matchFindOptionHotkey, type FindOption } from '@/lib/find-options';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
 import { basename, isMacRuntime } from '@/lib/path-cross';
@@ -467,6 +468,13 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
           : null;
   // VSCode toggleRunAgainMessage:有查询而结果为空(新打开的、或存的文件没有结果)→「运行搜索」
   const showRunSearch = message === null && !searching && parsed.text === '' && form.query !== '';
+  // a11y:错误行与内容同次出现(外层容器条件渲染,自身作 live region 多数读屏不播)→ 只静态显示,经常驻播报区 assertive
+  // 播一次(VSCode 正则无效:InputBox 校验消息 showMessage → aria.alert;同一消息不重播)。每次搜索失败(新状态)再播。
+  useAnnounceText(message, {
+    politeness: 'assertive',
+    docRef: queryRef,
+    trigger: status.kind === 'error' ? status : undefined,
+  });
   const detailsId = `${idPrefix}-details`;
 
   return (
@@ -581,9 +589,7 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
         )}
         {(message !== null || showRunSearch) && (
           <div className={`min-h-4 break-words text-xs ${message !== null ? 'text-error' : 'text-fg-dim'}`}>
-            <span role="status" aria-live="polite">
-              {message}
-            </span>
+            <span data-search-editor-message="">{message}</span>
             {showRunSearch && (
               // native:行内文字链接(VSCode「Run Search」链接),design Button 的内边距 / 底色不适用;复用语义 token(同搜索视图状态行)。
               <button

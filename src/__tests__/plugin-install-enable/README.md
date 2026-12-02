@@ -19,7 +19,7 @@
   决定则不再弹)或下次启动时激活;无权限 / 已全部决定 → 照常激活。发起窗口授权后 main 广播 `plugins:permissions-changed`,
   只登记的窗口跟进:`_enabled.json` 仍记启用、无停用意图、已无未决定权限 → 直接激活(不弹窗;授权被拒则与发起窗口一样落 failed);
   仍有未决定的 → 继续等待;别处已禁用 → 不激活。等待期间插件页该行显示「已在其他窗口安装,等待该窗口授权后自动加载;也可点
-  「启用」在本窗口授权并加载」(三语,`role=status`),本窗口尝试激活 / 禁用后消失(`cross-window-grant-follow.spec.tsx`)。
+  「启用」在本窗口授权并加载」(三语;插件当前状态的静态说明,不带 role / aria-live),本窗口尝试激活 / 禁用后消失(`cross-window-grant-follow.spec.tsx`)。
 - `recordPendingInstall`(设置页 Git 安装、市场卡片、市场底部 Git URL 三个入口共用)在记待重启行的同时发起 `adoptInstalled`;
   插件进列表即摘除待重启行。热激活失败(如准入不过)时待重启行保留。
 - 待重启行带「立即重启」按钮 → `coApi.window.relaunchApp()` → main 走**与 ⌘Q 相同的退出流程**(各窗口脏文件确认、flush、清理),

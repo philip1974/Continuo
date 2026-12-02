@@ -15,5 +15,9 @@
 - A4 `doc` 选项指定写进哪个文档(默认主窗);每次播报只写一个文档,读屏不重复。选哪个窗口由调用方决定
   (`getAnnouncingDocument()`:有焦点的 popout 子窗,否则主窗)。
 - A5 区域被移出文档后再播报会重建。
+- A7 `useAnnounceText(text, { politeness, docRef, trigger })`(`src/lib/use-announce-text.ts`):条件渲染的提示文字(空态、操作结果、
+  错误行、冲突警告等)与内容同一次提交出现时,自身作 live region(`role=status` / `aria-live`)多数读屏不播(live region 须先于
+  内容存在)→ 可见提示只静态显示,经本播报区播一次。文本变成新的非空值时播;`null` / 空串不播;同一文本不重播;`trigger`
+  变化(如每次新的检查 / 录键)而文本非空时再播;写进 `docRef` 所在文档(popout 子窗)。
 
 调用方:`unified-toast-notification` T25-T30、`51-debug-breakpoint-ui` 停点播报、`result-message`(插件安装 / 更新等操作结果)。

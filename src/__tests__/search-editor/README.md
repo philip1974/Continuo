@@ -43,7 +43,9 @@
      `.code-search` 文件搜索后结果变了即为已修改,关闭照常确认,⌘S 存回;作为普通文件 tab 随会话恢复。
    - F4 / ⇧F4:活动编辑器是搜索编辑器时在其结果间跳转(选中命中、读屏播报「Matched … at … in file …」),否则照旧作用于搜索视图。
 6. **视图**(`view.spec.tsx`):查询框 + Aa / ab / .*(⌥⌘C/W/R)、上下文行开关(`aria-pressed`,⌥⌘L / Alt+L)与行数框(改为非 0 即打开开关;
-   ⌥= / ⌥- 增减)、「切换搜索详细信息」展开包含 / 排除;输入去抖 300ms 搜索、Enter 立即、改选项 / 上下文行立即;非法正则不搜并标红;
+   ⌥= / ⌥- 增减)、「切换搜索详细信息」展开包含 / 排除;输入去抖 300ms 搜索、Enter 立即、改选项 / 上下文行立即;非法正则不搜并标红;错误行(非法正则 /
+   无工作区 / 搜索失败)只静态显示(不带 role / aria-live —— 外层条件渲染,与内容同次出现的 live region 多数读屏不播),消息变化时
+   经常驻播报区(`src/lib/announce.ts`)assertive 播一次(VSCode InputBox 校验消息 → aria.alert;同一消息不重播,每次搜索失败再播);
    搜索完成才写入结果(期间又改了输入 → 丢弃)。双击结果按 `search.searchEditor.doubleClickBehaviour`(默认 goToLocation:在本组打开
    并定位;openLocationToSide:侧边;selectWord:只选词),⌘ / Ctrl 单击同转到位置;结果里 Esc → 查询框。有查询而结果为空时显示
    「运行搜索」。读屏:查询区各控件有名称,结果区名为「搜索编辑器结果」,搜索中 `aria-busy`。

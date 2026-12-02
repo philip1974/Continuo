@@ -17,6 +17,7 @@ import { getLocale, useT, useTWithFallback } from '@/i18n';
 import { resolveEffectiveHotkey, resolveEffectiveHotkeys } from './keybindings-store';
 import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 import { useStableCallback } from '@/lib/use-stable-callback';
+import { useAnnounceText } from '@/lib/use-announce-text';
 import { renderTemplate } from '@/lib/render-template';
 import { whenOverlaps } from '@/lib/editor-text-focus';
 import {
@@ -394,6 +395,38 @@ function KeybindingCaptureModalBody({
     [captured, conflicts, allCommands, commandId, overrides],
   );
   const winnerAfterSave = saveOutcome?.winner ?? null;
+  // 胜出方有用户绑定 → 「也是你设置的且优先」;只是先注册的默认绑定(录到当前生效键、不写覆盖时)→ 「先注册」;
+  // 本命令胜出 → selfWinsAdviceKey(条件部分重叠的冲突命令仍响应 / 保存前就不响应 / 按保存分支给理由)
+  const conflictAdvice = winnerAfterSave
+    ? t(
+        Object.hasOwn(overrides, winnerAfterSave.id)
+          ? 'keybindings.modal.conflict_advice_still_other'
+          : 'keybindings.modal.conflict_advice_still_other_default',
+        { command: tk(winnerAfterSave.titleKey, winnerAfterSave.title) },
+      )
+    : saveOutcome
+      ? t(selfWinsAdviceKey(saveOutcome), {
+          command: formatConjunction(saveOutcome.stillResponding.map((c) => tk(c.titleKey, c.title))),
+          // 多个命令:逐个加引号再按界面语言连接(en “A” and “B” / “A”, “B”, and “C”;单个命令的引号在文案模板里)
+          commands: formatConjunction(
+            saveOutcome.stillResponding.map((c) =>
+              t('keybindings.modal.conflict_command_quoted', { command: tk(c.titleKey, c.title) }),
+            ),
+          ),
+        })
+      : '';
+  // a11y:冲突警告与内容同次出现(自身作 live region 多数读屏不播)→ 只静态显示,每次录到有冲突的组合经常驻播报区 assertive
+  // 播一次(VSCode DefineKeybindingWidget.printExisting:aria.alert「N 个现有命令具有此键绑定」)。弹窗内的播报写进模态里的区域。
+  useAnnounceText(
+    conflicts.length > 0
+      ? [
+          t('keybindings.modal.conflict_title'),
+          formatConjunction(conflicts.map((c) => tk(c.titleKey, c.title))),
+          conflictAdvice,
+        ].join(' ')
+      : null,
+    { politeness: 'assertive', docRef: statusRef, trigger: captured },
+  );
 
   // 保留键(保存被禁用)与冲突(会让出 / 抢走别的命令的键)时 Enter 不保存 —— 冲突须用户看过警告后显式点「保存」(提示行同步改写)。
   acceptFromEnterRef.current = () => {
@@ -478,15 +511,14 @@ function KeybindingCaptureModalBody({
       )}
 
       {conflicts.length > 0 && (
-        // a11y(A52,A41 同族):捕获后动态出现的冲突警告须 live region,否则焦点在弹窗内的 AT
-        // 用户听不到冲突、可能保存一个已冲突的快捷键。冲突是可覆盖的警告 → polite(role=status)。
+        // 只静态显示;读屏播报见上方 useAnnounceText(捕获后才出现,自身作 live region 多数读屏不播)。
         <div
-          role="status"
+          data-keybinding-conflict-warning=""
           className="mt-2 rounded border border-warning/40 bg-warning/10 p-2 text-[11px] text-warning"
         >
           <div className="font-medium">
             {/* a11y(A89,A84 同族):conflict_title catalog 已去 ⚠️,视觉警告 emoji 在 JSX 用
-                aria-hidden 单独渲染,不混进 role=status 播报。 */}
+                aria-hidden 单独渲染,读屏不读成符号名。 */}
             <span aria-hidden="true">⚠️</span> {t('keybindings.modal.conflict_title')}
           </div>
           <ul data-keybinding-conflicts className="mt-1 space-y-0.5">
@@ -509,27 +541,7 @@ function KeybindingCaptureModalBody({
               </li>
             ))}
           </ul>
-          <div className="mt-1 text-warning/80">
-            {/* 胜出方有用户绑定 → 「也是你设置的且优先」;只是先注册的默认绑定(录到当前生效键、不写覆盖时)→ 「先注册」;
-                本命令胜出 → selfWinsAdviceKey(条件部分重叠的冲突命令仍响应 / 保存前就不响应 / 按保存分支给理由) */}
-            {winnerAfterSave
-              ? t(
-                  Object.hasOwn(overrides, winnerAfterSave.id)
-                    ? 'keybindings.modal.conflict_advice_still_other'
-                    : 'keybindings.modal.conflict_advice_still_other_default',
-                  { command: tk(winnerAfterSave.titleKey, winnerAfterSave.title) },
-                )
-              : saveOutcome &&
-                t(selfWinsAdviceKey(saveOutcome), {
-                  command: formatConjunction(saveOutcome.stillResponding.map((c) => tk(c.titleKey, c.title))),
-                  // 多个命令:逐个加引号再按界面语言连接(en “A” and “B” / “A”, “B”, and “C”;单个命令的引号在文案模板里)
-                  commands: formatConjunction(
-                    saveOutcome.stillResponding.map((c) =>
-                      t('keybindings.modal.conflict_command_quoted', { command: tk(c.titleKey, c.title) }),
-                    ),
-                  ),
-                })}
-          </div>
+          <div className="mt-1 text-warning/80">{conflictAdvice}</div>
         </div>
       )}
 

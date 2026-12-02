@@ -502,16 +502,17 @@ function UserPluginsSection() {
                   </div>
                 )}
                 {p.warning && (
-                  // a11y(A68):部分授权等警告异步出现 → role=status(可覆盖警告=polite)。
-                  <div role="status" className="mt-1 text-2xs text-warning">
-                    {/* a11y(A84,A73 同族装饰符号):⚠ 是纯视觉装饰,严重度由 role/文本表达 →
-                        aria-hidden,否则混进 live region 播报成"warning sign …"噪声。 */}
+                  // 部分授权等警告是插件当前状态的静态说明(VSCode 扩展列表的状态 / 警告同样不作 live region);随行一起出现的
+                  // role=status 多数读屏也不播,故不加。
+                  <div data-plugin-warning="" className="mt-1 text-2xs text-warning">
+                    {/* a11y(A84,A73 同族装饰符号):⚠ 是纯视觉装饰,严重度由文本表达 →
+                        aria-hidden,否则读成"warning sign …"噪声。 */}
                     <span aria-hidden="true">⚠</span> {t(p.warning.code, p.warning.params)}
                   </div>
                 )}
                 {p.awaitingGrantElsewhere && (
                   // 别的窗口装的、授权弹窗在那个窗口:这里的「启用」不是「被禁用了」,说明为何未加载与两条出路。
-                  <div role="status" className="mt-1 text-2xs text-fg-muted">
+                  <div className="mt-1 text-2xs text-fg-muted">
                     {t('plugins_tab.user.awaiting_grant_elsewhere')}
                   </div>
                 )}

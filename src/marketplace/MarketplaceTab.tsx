@@ -25,6 +25,7 @@ import { useUserPluginList } from '@/plugins/use-user-plugin-list';
 import { GitUrlInstallForm } from '@/plugins/GitUrlInstallForm';
 import { MARKETPLACE_REPO_SLUG } from '../../electron/shared/marketplace-channels';
 import { ResultMessage, type ResultMsg } from '@/lib/result-message';
+import { useAnnounceText } from '@/lib/use-announce-text';
 import { installFromGitLocalized } from '@/plugins/install-from-git';
 import { runGitUrlInstall } from '@/plugins/git-url-install';
 import { runInstallOp, setInstallOpMsg, useInstallOps, type InstallOpKind } from '@/plugins/install-ops-store';
@@ -150,8 +151,8 @@ function indexFetchHint(err: unknown): 'network' | 'generic' | null {
 }
 
 /**
- * 「检查更新」没检查完整时的提示:要检查的插件全部没拉到(或索引都没拿到)→ 「检查更新失败」(role=alert,错误色);只有一部分
- * 没拉到 → 「部分插件未能检查更新(插件名…)」(role=status:其余插件已检查)。
+ * 「检查更新」没检查完整时的提示:要检查的插件全部没拉到(或索引都没拿到)→ 「检查更新失败」(alert:assertive 播报,错误色);只有一部分
+ * 没拉到 → 「部分插件未能检查更新(插件名…)」(polite 播报:其余插件已检查)。
  */
 function updateCheckFailure(result: RefreshResult): { readonly alert: boolean; readonly text: string } {
   const message = localizeMarketplaceError(result.error);
@@ -246,6 +247,17 @@ export function MarketplaceTab() {
   const updateCheckResult = updateCheck.kind === 'done' ? updateCheck.result : null;
   // 文案随界面语言(useT 订阅语言变化后重渲,这里每次渲染现算)
   const updateCheckFailureInfo = updateCheckResult?.ok === false ? updateCheckFailure(updateCheckResult) : null;
+  const updateCheckNote =
+    updateCheckFailureInfo ?? (updateCheckResult?.ok === true && updates.length === 0 ? { alert: false, text: t('marketplace.updates_none') } : null);
+  // a11y:检查结果提示与内容同一次提交出现,自身作 live region 多数读屏不播 → 只静态显示,每次检查完成经常驻播报区播一次
+  //(VSCode checkForUpdates:已是最新 → dialogService.info;失败 → 通知,notificationsAlerts 经 aria.alert 播报)。
+  // 失败 assertive,其余 polite。
+  const announceRootRef = useRef<HTMLDivElement>(null);
+  useAnnounceText(updateCheckNote?.text ?? null, {
+    politeness: updateCheckNote?.alert === true ? 'assertive' : 'polite',
+    docRef: announceRootRef,
+    trigger: updateCheck,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -373,6 +385,19 @@ export function MarketplaceTab() {
     () => applyFilter(entries, { query, selectedTags }),
     [entries, query, selectedTags],
   );
+  // a11y:空市场 / 「未配置令牌」提示与内容同一次提交出现,自身作 live region 多数读屏不播 → 只静态显示,出现时经常驻播报区
+  // 播一次。空市场照 VSCode extensionsViews updateBody(「No extensions found.」等消息 aria.alert);未配置令牌是用户点
+  // 「刷新评分」的中性结果 → polite。
+  useAnnounceText(
+    state.kind === 'ok' && state.entries.length === 0
+      ? `${t('marketplace.empty_index_prefix')} ${MARKETPLACE_REPO_SLUG}`
+      : null,
+    { politeness: 'assertive', docRef: announceRootRef },
+  );
+  useAnnounceText(
+    reviewsUnavailable && reviewsRefreshClicked && !reviewsLoading ? t('marketplace.reviews.unavailable') : null,
+    { docRef: announceRootRef },
+  );
 
   // 「从 Git URL 安装」不依赖市场索引:加载中 / 失败(断网)/ 空索引时同样渲染(VSCode:离线仍可从 VSIX 安装)。
   if (state.kind === 'loading') {
@@ -424,10 +449,9 @@ export function MarketplaceTab() {
 
   if (state.entries.length === 0) {
     return withGitUrlSection(
-      // a11y(A67,A56/A66 同族):索引加载成功但为空是一个异步加载结果,焦点停在原控件时 SR 用户
-      // 不会获知"市场为空" → role=status(polite 中性空态结果)。失败态用 alert(A66),空态用 status。
+      // 只静态显示;读屏播报见上方 useAnnounceText(空态与内容同次出现,自身作 live region 多数读屏不播)。
       <div
-        role="status"
+        ref={announceRootRef}
         className="rounded border border-dashed border-line bg-panel-soft/40 px-3 py-6 text-center text-xs text-fg-dim"
       >
         {t('marketplace.empty_index_prefix')}
@@ -444,7 +468,7 @@ export function MarketplaceTab() {
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={announceRootRef} className="flex flex-col gap-3">
       <div className="space-y-2">
         <Input
           ref={searchInputRef}
@@ -528,13 +552,10 @@ export function MarketplaceTab() {
         </span>
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 text-2xs text-fg-dim">
-        {updateCheckResult?.ok === true && updates.length === 0 && (
-          <span role="status">{t('marketplace.updates_none')}</span>
-        )}
-        {updateCheckFailureInfo && (
-          // a11y:检查失败须 role=alert(焦点仍在按钮上,AT 要主动播报);只有部分插件没检查到是提示,用 status。
-          <span role={updateCheckFailureInfo.alert ? 'alert' : 'status'} className={updateCheckFailureInfo.alert ? 'text-error' : undefined}>
-            {updateCheckFailureInfo.text}
+        {updateCheckNote && (
+          // 只静态显示;读屏播报见 updateCheckNote 的 useAnnounceText(失败 assertive,其余 polite)。
+          <span data-update-check-note="" className={updateCheckNote.alert ? 'text-error' : undefined}>
+            {updateCheckNote.text}
           </span>
         )}
         {/* native button:与上方「刷新评分」同款紧凑文本按钮(design Button 尺寸不适用);颜色走语义 token。 */}
@@ -564,8 +585,8 @@ export function MarketplaceTab() {
       )}
       {reviewsViaToken && <div className="text-2xs text-fg-dim">{t('marketplace.reviews.via_token')}</div>}
       {reviewsUnavailable && reviewsRefreshClicked && !reviewsLoading && (
-        // 未配置 token 是正常状态:中性提示(非 alert、非错误色),仅在用户主动刷新后出现。
-        <div className="text-2xs text-fg-dim" role="status">
+        // 未配置 token 是正常状态:中性提示(非 alert、非错误色),仅在用户主动刷新后出现;读屏播报见上方 useAnnounceText。
+        <div className="text-2xs text-fg-dim">
           {t('marketplace.reviews.unavailable')}
         </div>
       )}

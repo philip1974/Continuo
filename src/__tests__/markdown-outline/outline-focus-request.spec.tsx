@@ -125,7 +125,7 @@ describe('「聚焦到大纲视图」请求的兑现与作废', () => {
     a.focus();
     act(() => focusOutlineView());
     await settle(false);
-    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('活动编辑器无法提供大纲信息。'));
+    await waitFor(() => expect(document.querySelector('[data-outline-empty]')?.textContent).toBe('活动编辑器无法提供大纲信息。'));
     await waitFor(() => expect(requestSettled()).toBe(true));
     expect(a.hasFocus).toBe(true);
     expect(screen.getByRole('region', { name: '大纲' }).hasAttribute('tabindex')).toBe(false);

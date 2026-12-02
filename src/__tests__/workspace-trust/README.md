@@ -37,6 +37,7 @@
 - `<userData>/workspace-trust.json`:`{version:1, trusted:[...], prompted:[...]}`,主进程侧用户数据(不进工作区);各上限
   1000 条(超出丢最早)。损坏 / 超大 → 隔离留证(`.corrupt`)后从空表开始(fail-closed,什么都不信任);读失败(权限 / IO)→
   本次启动内存生效、不写盘(不用空表覆盖原文件),询问对话框与管理对话框写明「本次修改只在退出 Continuo 前有效，不会保存。」
+  (管理对话框里这行是本次启动的静态状态说明,不带 role / aria-live)
 - 比较前 realpath(符号链接 / `..` 指向同一目录算同一个;失败用原值);macOS / Windows 再按 NFC + 小写比较,Linux 区分大小写。
 - 继承:已信任条目等于当前文件夹或是其上级 → 受信任(VSCode `isEqualOrParent`);前缀相同的兄弟目录不算。
 - 刻意差异:经符号链接打开并信任上级时,VSCode 只记上级(其比较不解析 realpath,链接路径天然在上级之下);Continuo 按 realpath

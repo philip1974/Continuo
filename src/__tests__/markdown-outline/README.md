@@ -65,7 +65,10 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    - **键盘**(同搜索结果树):↑↓ / Home / End / PageUp / PageDown 移动,→ 展开(已展开 → 第一个子项),← 折叠(已折叠 / 叶子 →
      上级);过滤框里 ↓ 进树,Esc 清空过滤;
    - **读屏**:`role=tree`(名称「大纲」)+ `aria-activedescendant`;`treeitem` 带 `aria-level` / `aria-expanded`(有子项时)/
-     `aria-selected` / `aria-posinset` / `aria-setsize`,可访问名称为标题文字;空状态 `role=status`;
+     `aria-selected` / `aria-posinset` / `aria-setsize`,可访问名称为标题文字;空状态只静态显示(不带 role / aria-live:
+     与内容同次出现的 live region 多数读屏不播;无编辑器 / 无符号同 VSCode outlinePane `_showMessage` 不播报);过滤到无匹配时经常驻
+     播报区(`src/lib/announce.ts`)assertive 播一次「没有匹配的符号」(VSCode 树内查找无结果 InputBox.showMessage → aria.alert,
+     同一消息继续输入不重播);
    - 标题栏:「全部折叠」;「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按标题
      文字自然序);过滤框:模糊匹配标题文字,保留命中项的上级并展开全部(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
    - 侧栏隐藏(保活)时不解析、不监听。

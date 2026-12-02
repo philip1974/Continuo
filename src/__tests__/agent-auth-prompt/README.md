@@ -72,8 +72,10 @@
 ### popout 提示条(第 139 轮,`popout-hint.spec.tsx`)
 
 - 授权弹窗只在请求所属的主窗显示(popout 子窗不挂弹窗、不能批准,安全边界不变);agent 终端弹出到子窗后子窗会盖住主窗中央的弹窗
-- 弹窗显示期间(store `pending` 非空)在本窗口的**每个** popout 子窗里显示非模态提示条(`role=status`,`data-agent-auth-popout-hint`):
+- 弹窗显示期间(store `pending` 非空)在本窗口的**每个** popout 子窗里显示非模态提示条(`data-agent-auth-popout-hint`):
   `permissions.agent.popout_hint`(三语)+ 唯一按钮「转到主窗口」(`permissions.agent.popout_hint_focus`)
+- 读屏:提示条只静态显示(不带 role / aria-live —— 与内容同次出现的 live region 多数读屏不播),出现时经该子窗的常驻播报区
+  (`src/lib/announce.ts`,polite)播一次
 - 点按钮 = 用户来源 → `coApi.window.focus()`(不带 popoutName)激活主窗(主窗最小化时 main 先还原再激活,见 `popout-picker`
   第 2 条;e2e `agent-keeps-maximized.spec.ts`);提示条里没有批准 / 拒绝控件
 - 请求结算(应答 / 取消 / 撤销)后消失;主窗文档里不显示;没有子窗不渲染

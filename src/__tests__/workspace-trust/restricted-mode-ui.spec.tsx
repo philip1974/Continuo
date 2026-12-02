@@ -155,7 +155,9 @@ describe('管理工作区信任', () => {
     view.unmount();
     h.getInfo.mockResolvedValue({ ok: true, data: info({ persistBlocked: true }) });
     render(<WorkspaceTrustModal />);
-    expect((await screen.findByText(zh['workspace_trust.not_saved'])).getAttribute('role')).toBe('status');
+    // 本次启动的静态状态:静态说明,不带 live 属性(与对话框内容同次出现的 live region 多数读屏也不播)
+    const note = await screen.findByText(zh['workspace_trust.not_saved']);
+    expect(note.matches('[role], [aria-live]')).toBe(false);
   });
 });
 

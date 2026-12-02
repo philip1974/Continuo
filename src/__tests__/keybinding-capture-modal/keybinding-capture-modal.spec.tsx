@@ -24,11 +24,18 @@ import {
 import type { CommandSpec } from '../../plugins/registries/CommandRegistry';
 import { getLocale, notifyLocaleChange, setLocale } from '../../i18n';
 
+const announceMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/announce', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/announce')>()),
+  announce: announceMock,
+}));
+
 const getEffSpy = getEffectiveHotkey as unknown as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   useKeybindingsStore.setState({ overrides: {} });
   getEffSpy.mockClear();
+  announceMock.mockClear();
 });
 
 afterEach(() => cleanup());
@@ -138,21 +145,34 @@ describe('KeybindingCaptureModal — 显示态', () => {
     expect(modal.textContent).toMatch(/X/i);
   });
 
-  // a11y(A52,A41 同族):捕获后动态出现的冲突警告须 live region(role=status/polite),否则焦点
-  // 在弹窗内的屏幕阅读器用户听不到冲突,可能保存已冲突的快捷键。
-  it('a11y · 捕获到冲突组合 → 警告在 role=status live region', () => {
+  // a11y:捕获后才出现的冲突警告自身作 live region 与内容同次出现,多数读屏不播 → 只静态显示,每次录到有冲突的组合经常驻
+  // 播报区 assertive 播一次(VSCode DefineKeybindingWidget.printExisting → aria.alert)。
+  it('a11y · 捕获到冲突组合 → 警告静态显示,经常驻播报区 assertive 播报(每次新录到的冲突组合各播一次)', () => {
     const props = defaultProps({
       commandId: 'cmd.a',
       allCommands: [
         { id: 'cmd.b', title: 'Other Command', hotkey: 'mod+x', fn: vi.fn() },
+        { id: 'cmd.c', title: 'Third Command', hotkey: 'mod+y', fn: vi.fn() },
       ] as readonly CommandSpec[],
     });
     render(<KeybindingCaptureModal {...props} />);
+    expect(announceMock).not.toHaveBeenCalled();
     dispatchKey({ key: 'x', ctrlKey: true }); // → 'mod+x' 与 cmd.b 冲突
-    // A61 起捕获结果框本身也是 role=status → 同页两个 live region,用 .some() 按文本定位冲突警告。
-    const statuses = Array.from(document.querySelectorAll('.wm-modal-content [role=status]'));
-    const conflict = statuses.find((s) => s.textContent?.includes('Other Command'));
-    expect(conflict).toBeTruthy();
+    const conflict = document.querySelector('.wm-modal-content [data-keybinding-conflict-warning]');
+    expect(conflict?.textContent).toContain('Other Command');
+    expect(conflict!.matches('[role], [aria-live]')).toBe(false);
+    expect(announceMock).toHaveBeenCalledTimes(1);
+    const [text, options] = announceMock.mock.calls[0]! as [string, { politeness: string; doc: Document }];
+    expect(text).toContain('此组合已绑定到其它命令');
+    expect(text).toContain('Other Command');
+    // 播报含与可见警告相同的处理说明
+    expect(text).toContain(conflict!.lastElementChild!.textContent);
+    expect(options).toMatchObject({ politeness: 'assertive', doc: document });
+    dispatchKey({ key: 'z', ctrlKey: true }); // 无冲突 → 不播
+    expect(announceMock).toHaveBeenCalledTimes(1);
+    dispatchKey({ key: 'y', ctrlKey: true }); // 另一冲突组合 → 再播
+    expect(announceMock).toHaveBeenCalledTimes(2);
+    expect(announceMock.mock.calls[1]![0]).toContain('Third Command');
     // a11y(A89):conflict_title catalog 已去 ⚠️;视觉 emoji 在 aria-hidden span 内。
     const warnEmoji = conflict!.querySelector('span[aria-hidden="true"]');
     expect(warnEmoji).not.toBeNull();

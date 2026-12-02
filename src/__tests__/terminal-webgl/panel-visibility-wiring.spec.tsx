@@ -9,6 +9,7 @@ const hoisted = vi.hoisted(() => ({
   reattachWindow: vi.fn(),
   calls: [] as string[],
   options: null as null | { isVisible?: () => boolean },
+  isReady: true,
 }));
 
 vi.mock('../../panels/Terminal/useTerminal', () => ({
@@ -16,7 +17,7 @@ vi.mock('../../panels/Terminal/useTerminal', () => ({
     hoisted.options = options;
     return {
       containerRef: { current: null },
-      isReady: true,
+      isReady: hoisted.isReady,
       fit: vi.fn(),
       requestFit: vi.fn(),
       focus: vi.fn(),
@@ -46,11 +47,13 @@ vi.mock('../../panels/Terminal/TerminalSearchBar', () => ({
 
 import { TerminalPanelView } from '../../panels/Terminal/TerminalPanelView';
 import { useTerminalStore } from '../../stores/terminal.store';
+import { t } from '../../i18n';
 
 beforeEach(() => {
   hoisted.setRendererVisible.mockReset();
   hoisted.reattachWindow.mockReset();
   hoisted.calls = [];
+  hoisted.isReady = true;
   hoisted.setRendererVisible.mockImplementation(() => void hoisted.calls.push('renderer'));
   hoisted.reattachWindow.mockImplementation(() => void hoisted.calls.push('reattach'));
   useTerminalStore.setState({
@@ -110,5 +113,29 @@ describe('终端面板显隐 → WebGL 渲染器', () => {
     expect(hoisted.setRendererVisible).not.toHaveBeenCalled();
     // 隐藏时也换窗口(DPR / 行列按所在窗口算,重新可见前就对)
     expect(hoisted.reattachWindow).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('启动遮罩', () => {
+  it('「正在启动 shell」遮罩与面板同次出现:不作 live region(VSCode 新建终端也不播报启动中),Spinner 不读', () => {
+    hoisted.isReady = false;
+    const api = {
+      id: 'panel-1',
+      title: 't1',
+      isVisible: true,
+      isActive: false,
+      close: vi.fn(),
+      setTitle: vi.fn(),
+      onDidActiveChange: () => ({ dispose: vi.fn() }),
+      onDidDimensionsChange: () => ({ dispose: vi.fn() }),
+      onDidVisibilityChange: () => ({ dispose: vi.fn() }),
+      onDidLocationChange: () => ({ dispose: vi.fn() }),
+    };
+    const { container } = render(
+      <TerminalPanelView {...({ api, params: { sessionId: 't1' } } as unknown as Parameters<typeof TerminalPanelView>[0])} />,
+    );
+    expect(container.textContent).toContain(t('panels.terminal.starting_shell'));
+    // Spinner 自带 role=status,但 aria-hidden(读屏不可见)
+    expect(container.querySelector('[role=status]:not([aria-hidden="true"]), [aria-live]')).toBeNull();
   });
 });

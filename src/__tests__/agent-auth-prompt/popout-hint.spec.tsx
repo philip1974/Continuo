@@ -17,6 +17,12 @@ vi.mock('../../shell/dock/popout-documents', () => ({
   },
 }));
 
+const announceMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/announce', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/announce')>()),
+  announce: announceMock,
+}));
+
 import { AgentAuthPopoutHint } from '../../shell/AgentAuthPopoutHint';
 
 const focus = vi.fn(() => Promise.resolve({ ok: true }));
@@ -31,6 +37,7 @@ beforeEach(() => {
   setLocale('zh');
   h.docs = [];
   focus.mockClear();
+  announceMock.mockClear();
 });
 
 afterEach(() => {
@@ -51,17 +58,23 @@ function popoutDoc(): Document {
 const hintIn = (doc: Document): HTMLElement | null => doc.querySelector('[data-agent-auth-popout-hint]');
 
 describe('授权弹窗显示期间 popout 子窗里的提示条', () => {
-  it('有待应答的授权请求 → 每个子窗显示「请在主窗口中确认」提示条(非模态 status),主窗文档里没有', () => {
+  it('有待应答的授权请求 → 每个子窗显示「请在主窗口中确认」提示条(非模态),经该子窗常驻播报区播一次,主窗文档里没有', () => {
     render(<AgentAuthPopoutHint />);
     const a = popoutDoc();
     const b = popoutDoc();
     expect(hintIn(a)).toBeNull();
+    expect(announceMock).not.toHaveBeenCalled();
 
     act(() => void useAgentAuthStore.getState().ensure({ requestId: 'r1', method: 'terminal.create_session' }));
 
+    // 提示条与内容同次出现,自身作 live region 多数读屏不播 → 经各子窗的常驻播报区(announce)播报,提示条不带 live 属性
+    expect(announceMock.mock.calls).toEqual([
+      ['Agent 正在请求授权，请在主窗口中确认。', { politeness: 'polite', doc: a }],
+      ['Agent 正在请求授权，请在主窗口中确认。', { politeness: 'polite', doc: b }],
+    ]);
     for (const doc of [a, b]) {
       const hint = hintIn(doc)!;
-      expect(hint.getAttribute('role')).toBe('status');
+      expect(hint.matches('[role], [aria-live]')).toBe(false);
       expect(hint.textContent).toContain('Agent 正在请求授权，请在主窗口中确认。');
       // 子窗不得直接批准:只有「转到主窗口」一个按钮
       expect([...hint.querySelectorAll('button')].map((x) => x.textContent)).toEqual(['转到主窗口']);

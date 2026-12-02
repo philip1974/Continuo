@@ -129,7 +129,9 @@ describe('设置页「受信任的域」', () => {
     view.unmount();
     h.persistBlocked = true;
     render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
-    expect((await screen.findByText(t('settings.trusted_domains.not_saved'))).getAttribute('role')).toBe('status');
+    // 挂载时读到的本会话静态状态:静态说明,不带 live 属性(随行一起出现的 live region 多数读屏也不播)
+    const note = await screen.findByText(t('settings.trusted_domains.not_saved'));
+    expect(note.matches('[role], [aria-live]')).toBe(false);
   });
 });
 

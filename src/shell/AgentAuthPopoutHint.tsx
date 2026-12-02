@@ -4,10 +4,11 @@
 //(agent-auth-attention.ts)。VSCode:扩展的模态对话框出在当前活动窗口(Continuo 为安全只在所属主窗,见上)。
 // BDD: src/__tests__/agent-auth-prompt/(popout 提示条)
 
-import { useSyncExternalStore, type ReactNode } from 'react';
+import { useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/design';
 import { coApi } from '@/lib/co-api';
+import { useAnnounceText } from '@/lib/use-announce-text';
 import { useT } from '@/i18n';
 import { useAgentAuthStore } from '@/stores/agent-auth.store';
 import { getPopoutDocuments, subscribePopoutDocuments } from './dock/popout-documents';
@@ -21,9 +22,13 @@ export function AgentAuthPopoutHint(): ReactNode {
 
 function HintBar(): ReactNode {
   const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  // a11y:提示条随请求出现,自身作 live region 与内容同次出现多数读屏不播 → 只静态显示,出现时经该子窗的常驻播报区播一次
+  //(VSCode 的授权对话框出在当前窗口、获焦即读;这里子窗只有提示条)。
+  useAnnounceText(t('permissions.agent.popout_hint'), { docRef: ref });
   return (
     <div
-      role="status"
+      ref={ref}
       data-agent-auth-popout-hint=""
       className="fixed left-1/2 top-2 z-toast flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded border border-line bg-panel px-3 py-1.5 text-xs text-fg shadow-lg"
     >

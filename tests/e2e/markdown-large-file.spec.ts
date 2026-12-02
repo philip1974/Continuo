@@ -43,21 +43,23 @@ test('编辑模式下打开较大 Markdown → 源码 + 提示;小文件仍是�
   await expect(window.locator('main .cm-content')).toBeVisible({ timeout: 10_000 });
   // 「正在渲染」只在点击后到 Milkdown 同步长渲染结束之间存在,渲染占住界面线程 → Playwright 轮询要到渲染结束才执行,
   // 直接 toBeVisible 必然错过。点击前在页面里装 MutationObserver,记录提示出现过。
+  // 同时记录读屏播报:提示条只静态显示,「正在渲染」经常驻播报区(body 下的 [data-live-announcer])播一次。
   await window.evaluate((source) => {
     const re = new RegExp(source);
-    const w = window as unknown as { __sawRenderingLarge?: boolean };
+    const w = window as unknown as { __sawRenderingLarge?: boolean; __announcedRenderingLarge?: boolean };
     w.__sawRenderingLarge = false;
+    w.__announcedRenderingLarge = false;
     const main = document.querySelector('main')!;
     const mo = new MutationObserver(() => {
-      for (const el of main.querySelectorAll('[role="status"]')) {
-        if (re.test(el.textContent ?? '')) {
-          w.__sawRenderingLarge = true;
-          mo.disconnect();
-          return;
-        }
+      for (const el of main.querySelectorAll('[data-milkdown-large-rendering]')) {
+        if (re.test(el.textContent ?? '')) w.__sawRenderingLarge = true;
       }
+      for (const el of document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *')) {
+        if (re.test(el.textContent ?? '')) w.__announcedRenderingLarge = true;
+      }
+      if (w.__sawRenderingLarge && w.__announcedRenderingLarge) mo.disconnect();
     });
-    mo.observe(main, { subtree: true, childList: true, characterData: true });
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
   }, RENDERING.source);
   await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
   const pm = window.locator('main .milkdown .ProseMirror');
@@ -65,6 +67,9 @@ test('编辑模式下打开较大 Markdown → 源码 + 提示;小文件仍是�
   await expect(pm.locator('h1')).toHaveText('Big doc');
   expect(
     await window.evaluate(() => (window as unknown as { __sawRenderingLarge?: boolean }).__sawRenderingLarge),
+  ).toBe(true);
+  expect(
+    await window.evaluate(() => (window as unknown as { __announcedRenderingLarge?: boolean }).__announcedRenderingLarge),
   ).toBe(true);
   await expect(window.locator('main').getByText(RENDERING)).toHaveCount(0, { timeout: 10_000 });
   await expect(window.locator('main').getByText(LARGE_BANNER)).toHaveCount(0);

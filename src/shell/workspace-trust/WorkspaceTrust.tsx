@@ -165,7 +165,8 @@ function WorkspaceTrustModalBody() {
       {info === null ? null : (
         <>
           {info.persistBlocked ? (
-            <p role="status" data-trust-not-saved="" className="mb-2 text-xs text-warning">
+            // 本次启动读盘失败的静态状态(不是操作结果):静态说明,不作 live region(与内容同次出现的 live region 也不播)。
+            <p data-trust-not-saved="" className="mb-2 text-xs text-warning">
               {t('workspace_trust.not_saved')}
             </p>
           ) : null}

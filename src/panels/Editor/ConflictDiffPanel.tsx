@@ -27,6 +27,7 @@ import { useLocale, useT } from '@/i18n/react';
 import { t, translateCount } from '@/i18n';
 import { coApi } from '@/lib/co-api';
 import { announce } from '@/lib/announce';
+import { useAnnounceText } from '@/lib/use-announce-text';
 import { usePanelHostWindow, type PanelLocationApi } from '@/shell/dock/panel-host-window';
 import { basename, isSameOrInsidePath } from '@/lib/path-cross';
 import { onWatchRestored } from '@/lib/fs-watch-restored';
@@ -567,6 +568,14 @@ export function ConflictDiffPanel({ params, api }: ConflictDiffPanelProps) {
     void resolveConflict(tabId, groupId, choice).finally(() => setBusy(false));
   };
 
+  // a11y:读取失败 / 过大提示与内容同次出现(自身作 live region 多数读屏不播)→ 只静态显示,出现时经常驻播报区播一次。
+  // 比较由用户打开:VSCode 用户来源打开编辑器失败弹对话框(editorPanes.doShowError),读失败按错误 assertive;过大是
+  // 本面板的结果说明 → polite。同一原因的重读不重播。
+  const readFailedText =
+    disk.kind === 'error' ? tr('panels.editor.conflict_diff.read_failed', { reason: localizeErrorByCode(disk.code, disk.message) }) : null;
+  useAnnounceText(readFailedText, { politeness: 'assertive', docRef: bodyRef });
+  useAnnounceText(tooLarge ? tr('panels.editor.conflict_diff.too_large') : null, { docRef: bodyRef });
+
   if (filePath === null) return null; // 原 tab 已关闭:面板随即关闭(conflict-compare 自动关闭)
   const name = basename(filePath);
   const status =
@@ -626,14 +635,14 @@ export function ConflictDiffPanel({ params, api }: ConflictDiffPanelProps) {
           </>
         )}
       </div>
-      {disk.kind === 'error' && (
-        <div role="status" className="bg-panel-soft px-4 py-2 text-xs text-fg-muted">
-          {tr('panels.editor.conflict_diff.read_failed', { reason: localizeErrorByCode(disk.code, disk.message) })}
+      {readFailedText !== null && (
+        <div data-conflict-diff-read-failed="" className="bg-panel-soft px-4 py-2 text-xs text-fg-muted">
+          {readFailedText}
         </div>
       )}
       <div ref={bodyRef} className="min-h-0 flex-1" data-conflict-diff-body="">
         {tooLarge ? (
-          <div role="status" className="p-4 text-sm text-fg-muted">
+          <div data-conflict-diff-too-large="" className="p-4 text-sm text-fg-muted">
             {tr('panels.editor.conflict_diff.too_large')}
           </div>
         ) : (

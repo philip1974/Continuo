@@ -187,11 +187,22 @@ describe('磁盘再次变化 → 左侧更新', () => {
     expect(docOf('b')).toBe(MINE);
   });
 
-  it('读磁盘失败 → 提示原因', async () => {
+  it('读磁盘失败 → 提示原因;经常驻播报区 assertive 播一次,同一原因的重读不重播', async () => {
     mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' });
     renderPanel();
     await flush();
-    expect(screen.getByRole('status').textContent).toContain('无法读取磁盘上的文件');
+    const note = document.querySelector('[data-conflict-diff-read-failed]')!;
+    expect(note.textContent).toContain('无法读取磁盘上的文件');
+    // 提示与内容同次出现,自身作 live region 多数读屏不播 → 只静态显示
+    expect(note.closest('[role], [aria-live]')).toBeNull();
+    const failedCalls = () => mocks.announce.mock.calls.filter((c) => String(c[0]).includes('无法读取磁盘上的文件'));
+    expect(failedCalls()).toEqual([[note.textContent, expect.objectContaining({ politeness: 'assertive', doc: document })]]);
+    await act(async () => {
+      for (const l of [...mocks.dirListeners]) l('/work', ['conflict.txt']);
+    });
+    await flush();
+    expect(mocks.readFile).toHaveBeenCalledTimes(2);
+    expect(failedCalls()).toHaveLength(1);
   });
 });
 
@@ -256,6 +267,11 @@ describe('Markdown 与大文件', () => {
     await flush();
     expect(document.querySelector('.cm-mergeView')).toBeNull();
     expect(screen.getByText(t('panels.editor.conflict_diff.too_large'))).toBeTruthy();
+    // 提示只静态显示,经常驻播报区 polite 播一次(与内容同次出现的 live region 多数读屏不播)
+    expect(screen.getByText(t('panels.editor.conflict_diff.too_large')).closest('[role], [aria-live]')).toBeNull();
+    expect(mocks.announce.mock.calls.filter((c) => c[0] === t('panels.editor.conflict_diff.too_large'))).toEqual([
+      [t('panels.editor.conflict_diff.too_large'), expect.objectContaining({ politeness: 'polite', doc: document })],
+    ]);
     expect((screen.getByRole('button', { name: t('panels.editor.conflict_diff.accept') }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

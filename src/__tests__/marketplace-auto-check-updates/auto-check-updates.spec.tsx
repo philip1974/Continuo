@@ -10,6 +10,11 @@ vi.mock('../../marketplace/fetcher', () => ({
   fetchPluginManifest: vi.fn(),
 }));
 vi.mock('../../marketplace/reviews-fetcher', () => ({ fetchAllReviews: vi.fn(async () => new Map()) }));
+const announceMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/announce', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/announce')>()),
+  announce: announceMock,
+}));
 const installedPlugins = vi.hoisted(() => ({ ids: ['a'] as string[] }));
 vi.mock('../../plugins/PluginManager', async () => {
   const { asSubscribableManager } = await import('../plugins-tab-content/fake-user-plugin-manager');
@@ -112,6 +117,14 @@ describe('插件市场页', () => {
 
 describe('「检查更新」三态:有更新 / 已是最新 / 检查失败(VSCode checkForUpdates 拉取失败即报错)', () => {
   const NETWORK_TEXT = () => t('errors.MARKETPLACE_NETWORK');
+  beforeEach(() => announceMock.mockClear());
+  // 结果提示只静态显示(不带 live 属性:与内容同次出现的 live region 多数读屏不播),经常驻播报区播一次:失败 assertive,其余 polite。
+  const noteOf = (container: HTMLElement): HTMLElement => {
+    const note = container.querySelector<HTMLElement>('[data-update-check-note]')!;
+    expect(note.matches('[role], [aria-live]')).toBe(false);
+    return note;
+  };
+  const announcedOf = (text: string) => announceMock.mock.calls.filter((c) => c[0] === text).map((c) => (c[1] as { politeness: string }).politeness);
 
   async function renderAndCheck() {
     setAutoCheck(false); // 不让挂载时的自动检查干扰计数
@@ -123,12 +136,13 @@ describe('「检查更新」三态:有更新 / 已是最新 / 检查失败(VSCod
     return view;
   }
 
-  it('断网:manifest 拉取失败 → 不显示「已是最新」,显示检查失败(role=alert,本地化「无法连接插件市场」)', async () => {
+  it('断网:manifest 拉取失败 → 不显示「已是最新」,显示检查失败(assertive 播报,本地化「无法连接插件市场」)', async () => {
     manifestMock.mockRejectedValue(new Error('MARKETPLACE_NETWORK'));
-    const { container, getByRole } = await renderAndCheck();
+    const { container } = await renderAndCheck();
     expect(container.textContent).not.toContain(t('marketplace.updates_none'));
-    const alert = getByRole('alert');
-    expect(alert.textContent).toBe(t('marketplace.updates_failed', { message: NETWORK_TEXT() }));
+    const text = t('marketplace.updates_failed', { message: NETWORK_TEXT() });
+    expect(noteOf(container).textContent).toBe(text);
+    expect(announcedOf(text)).toEqual(['assertive']);
   });
 
   it('索引回落缓存(拉不到最新索引)→ 同样显示检查失败,不说已是最新', async () => {
@@ -140,21 +154,24 @@ describe('「检查更新」三态:有更新 / 已是最新 / 检查失败(VSCod
       return [ENTRY];
     });
     fireEvent.click(view.getByRole('button', { name: t('marketplace.check_updates') }));
-    await waitFor(() => expect(view.getByRole('alert').textContent).toContain(NETWORK_TEXT()));
+    await waitFor(() => expect(noteOf(view.container).textContent).toContain(NETWORK_TEXT()));
     expect(view.container.textContent).not.toContain(t('marketplace.updates_none'));
+    expect(announcedOf(noteOf(view.container).textContent!)).toEqual(['assertive']);
   });
 
   // 第七十三轮审计 A5:全部失败也说「部分」且 role=status;HTTP 500 说成网络问题且标点重叠(「…再试。：HTTP 500」);不列插件名
-  it('全部失败但已知有更新(沿用上次远端版本)→ 显示「更新」,提示是「检查更新失败」(role=alert),不说「部分」', async () => {
+  it('全部失败但已知有更新(沿用上次远端版本)→ 显示「更新」,提示是「检查更新失败」(assertive),不说「部分」', async () => {
     useUpdateStore.setState({ remoteVersions: new Map([['a', '2.0.0']]) });
     manifestMock.mockRejectedValue(new Error('MARKETPLACE_NETWORK'));
-    const { container, getByRole } = await renderAndCheck();
+    const { container } = await renderAndCheck();
     expect(container.textContent).toContain(t('marketplace.update_to', { version: '2.0.0' }));
-    expect(getByRole('alert').textContent).toBe(t('marketplace.updates_failed', { message: NETWORK_TEXT() }));
+    const text = t('marketplace.updates_failed', { message: NETWORK_TEXT() });
+    expect(noteOf(container).textContent).toBe(text);
+    expect(announcedOf(text)).toEqual(['assertive']);
     expect(container.textContent).not.toContain(t('marketplace.updates_none'));
   });
 
-  it('只有部分插件没拉到 → 「部分插件未能检查更新」列出插件名(role=status,非 alert);HTTP 错误不说成网络问题', async () => {
+  it('只有部分插件没拉到 → 「部分插件未能检查更新」列出插件名(polite 播报,非 assertive);HTTP 错误不说成网络问题', async () => {
     installedPlugins.ids = ['a', 'b', 'c'];
     act(() => notifyUserPluginListChanged()); // 假 manager 按代际缓存 listAll
     indexMock.mockResolvedValue(['a', 'b', 'c'].map((id) => ({ ...ENTRY, id, name: `Plugin ${id.toUpperCase()}`, repo: `me/${id}` })));
@@ -170,9 +187,11 @@ describe('「检查更新」三态:有更新 / 已是最新 / 检查失败(VSCod
     await act(() => flushMicrotasks(10));
     const http = t('marketplace.error_http', { status: 500 });
     expect(http).not.toContain(NETWORK_TEXT());
-    const status = view.getAllByRole('status').find((el) => el.textContent?.includes('Plugin B'));
-    expect(status?.textContent).toBe(t('marketplace.updates_partial_failed', { names: 'Plugin B and Plugin C', message: http }));
-    expect(view.queryByRole('alert')).toBeNull();
+    const text = t('marketplace.updates_partial_failed', { names: 'Plugin B and Plugin C', message: http });
+    const note = noteOf(view.container);
+    expect(note.textContent).toBe(text);
+    expect(note.classList.contains('text-error')).toBe(false);
+    expect(announcedOf(text)).toEqual(['polite']);
   });
 
   it('全部是 HTTP 错误 → 「检查更新失败:插件市场返回错误(HTTP 500)」,句末标点不重叠(三语)', async () => {
@@ -181,18 +200,23 @@ describe('「检查更新」三态:有更新 / 已是最新 / 检查失败(VSCod
       setLocale(locale);
       cleanup();
       manifestMock.mockClear();
-      const { getByRole } = await renderAndCheck();
-      const text = getByRole('alert').textContent!;
+      const { container } = await renderAndCheck();
+      const text = noteOf(container).textContent!;
       expect(text).toBe(t('marketplace.updates_failed', { message: t('marketplace.error_http', { status: 500 }) }));
       expect(text).toContain('HTTP 500');
       expect(text).not.toMatch(/[.。]\s*[:：]/);
     }
   });
 
-  it('检查完整且没有新版本 → 已是最新,无失败提示', async () => {
-    const { container, queryByRole } = await renderAndCheck();
-    expect(container.textContent).toContain(t('marketplace.updates_none'));
-    expect(queryByRole('alert')).toBeNull();
+  it('检查完整且没有新版本 → 已是最新(polite 播报),无失败提示;再检查一次再播', async () => {
+    const view = await renderAndCheck();
+    expect(noteOf(view.container).textContent).toBe(t('marketplace.updates_none'));
+    expect(view.queryByRole('alert')).toBeNull();
+    expect(announcedOf(t('marketplace.updates_none'))).toEqual(['polite']);
+    fireEvent.click(view.getByRole('button', { name: t('marketplace.check_updates') }));
+    await waitFor(() => expect(manifestMock).toHaveBeenCalledTimes(2));
+    await act(() => flushMicrotasks(10));
+    expect(announcedOf(t('marketplace.updates_none'))).toEqual(['polite', 'polite']);
   });
 
   it('文案三语齐全', () => {

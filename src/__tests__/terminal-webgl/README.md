@@ -35,6 +35,7 @@
 ## Specs
 
 - `terminal-webgl.spec.ts`
-- `panel-visibility-wiring.spec.tsx`
+- `panel-visibility-wiring.spec.tsx`(另含:「正在启动 shell」遮罩与面板同次出现,不作 live region —— 与内容同次出现的
+  live region 多数读屏不播,VSCode 新建终端也不播报启动中)
 - e2e:`tests/e2e/terminal-webgl-many.spec.ts`(20 个终端时可见终端保持 WebGL、切 tab 耗时)
 - e2e:`tests/e2e/terminal-webgl-switch-frames.spec.ts`(22 个终端切回让出过的终端,screencast 逐帧无空白帧)

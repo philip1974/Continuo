@@ -44,6 +44,7 @@ import { useReviewsStore } from '../../marketplace/reviews-store';
 import { _resetPendingInstallsForTest } from '../../plugins/pending-installs-store';
 import { _resetInstallOpsForTest, useInstallOps } from '../../plugins/install-ops-store';
 import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
+import { MARKETPLACE_REPO_SLUG } from '../../../electron/shared/marketplace-channels';
 import type { PluginAggregateRating, Review } from '../../marketplace/reviews-types';
 import type { MarketplaceEntry } from '../../marketplace/types';
 
@@ -338,16 +339,17 @@ describe('MarketplaceTab — load 状态', () => {
     });
   });
 
-  // a11y(A67,A56/A66 同族):加载成功但为空也是异步结果,焦点在原控件时须 role=status 播报。
-  it('a11y · 索引为空 → 空态在 role=status', async () => {
+  // a11y:加载成功但为空也是异步结果,焦点在原控件时须播报。空态与内容同次出现,自身作 live region 多数读屏不播 → 只静态显示,
+  // 经常驻播报区 assertive 播一次(VSCode extensionsViews updateBody:消息 aria.alert)。
+  it('a11y · 索引为空 → 空态静态显示,经常驻播报区 assertive 播报', async () => {
     fetchIndexMock.mockResolvedValue([]);
     installApi(vi.fn());
     const { container } = render(<MarketplaceTab />);
-    await waitFor(() => {
-      const status = container.querySelector('[role=status]');
-      expect(status).not.toBeNull();
-      expect(status!.textContent).toContain('暂无插件');
-    });
+    await waitFor(() => expect(container.textContent).toContain('暂无插件'));
+    const empty = Array.from(container.querySelectorAll('div')).find((d) => d.firstChild?.textContent === t('marketplace.empty_index_prefix'))!;
+    expect(empty.closest('[role], [aria-live]')).toBeNull();
+    expect(empty.querySelector('[role], [aria-live]')).toBeNull();
+    expect(announcedTexts('assertive')).toEqual([`${t('marketplace.empty_index_prefix')} ${MARKETPLACE_REPO_SLUG}`]);
   });
 });
 
@@ -1954,7 +1956,7 @@ describe('MarketplaceTab — 未配置 GitHub token 时评分静默降级', () =
     expect(container.querySelector('[role=alert]')).toBeNull();
   });
 
-  it('手动点「刷新评分」后 unavailable → 中性提示(role=status、非错误色),无 alert', async () => {
+  it('手动点「刷新评分」后 unavailable → 中性提示(非错误色,经常驻播报区 polite 播报),无 alert', async () => {
     installApi(vi.fn());
     fetchIndexMock.mockResolvedValue([entry({ id: 'a', name: 'A' })]);
     getMgr.mockReturnValue({ listAll: () => [] });
@@ -1967,11 +1969,12 @@ describe('MarketplaceTab — 未配置 GitHub token 时评分静默降级', () =
     fireEvent.click(getByRole('button', { name: '刷新评分' }));
     await waitFor(() => expect(container.textContent).toContain('评分暂不可用'));
     expect(refresh).toHaveBeenCalledWith(true);
-    const hint = Array.from(container.querySelectorAll('[role=status]')).find((el) =>
-      el.textContent?.includes('评分暂不可用'),
-    )!;
+    const hint = Array.from(container.querySelectorAll('div')).find((el) => el.textContent === t('marketplace.reviews.unavailable'))!;
     expect(hint.className).toContain('text-fg-dim');
     expect(hint.className).not.toContain('text-error');
+    // 提示与内容同次出现,自身作 live region 多数读屏不播 → 只静态显示,经常驻播报区播一次
+    expect(hint.matches('[role], [aria-live]')).toBe(false);
+    expect(announcedTexts('polite')).toEqual([t('marketplace.reviews.unavailable')]);
     expect(container.querySelector('[role=alert]')).toBeNull();
   });
 });

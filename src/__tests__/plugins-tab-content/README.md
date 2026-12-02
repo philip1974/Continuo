@@ -40,7 +40,8 @@
 - 「启用 / 禁用」是同一个按钮(固定槽位,只换文字 / 动作 / 样式):点后状态切换,焦点仍在该按钮上(对齐 VSCode 扩展页),
   不掉到 body;failed 行的「启用」重试成功后随状态消失 → 焦点交给同一行的切换按钮。焦点已被用户移到别处则不抢
 - manifest.permissions 非空 + permStore 存在 → 显「权限」按钮
-- error / warning 文案显示
+- error / warning 文案显示;warning(部分授权等)与「等待其他窗口授权」是插件当前状态的静态说明,不带 role / aria-live
+  (VSCode 扩展列表的状态 / 警告不作 live region;随行一起出现的 live region 多数读屏也不播)
 
 ### Git URL 安装
 

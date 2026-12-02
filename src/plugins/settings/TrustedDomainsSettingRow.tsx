@@ -118,7 +118,8 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
         </div>
         <div className="flex w-80 min-w-0 max-w-full shrink-0 flex-col gap-2">
           {persistBlocked && (
-            <div role="status" data-trusted-domains-not-saved="" className="text-xs text-warning">
+            // 读盘失败是挂载时读到的本会话静态状态(不是操作结果):静态说明,不作 live region(与内容同次出现的 live region 也不播)。
+            <div data-trusted-domains-not-saved="" className="text-xs text-warning">
               {t('settings.trusted_domains.not_saved')}
             </div>
           )}

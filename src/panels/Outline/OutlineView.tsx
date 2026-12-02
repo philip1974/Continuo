@@ -23,6 +23,7 @@ import { Button, IconButton, Input, MenuItem } from '@/design';
 import { isImeComposing } from '@/design/ime';
 import { useT } from '@/i18n';
 import { DropdownMenu } from '@/lib/dropdown-menu';
+import { useAnnounceText } from '@/lib/use-announce-text';
 import { ChevronDownIcon, MoreActionsIcon } from '@/lib/ui-icons';
 import { measurePageNavGeometry, pageNavTarget } from '@/lib/list-page-nav';
 import { highlightMatches } from '@/plugins/picker/highlight-matches';
@@ -398,6 +399,12 @@ function OutlineBody({ id }: { readonly id: string }) {
   else if (data.status === 'ready' && data.outline.flat.length === 0)
     empty = t('panels.outline.no_symbols', { name: data.fileName });
   else if (data.status === 'ready' && rows.length === 0) empty = t('panels.outline.no_match');
+  // a11y:过滤到无匹配时焦点在过滤框,经常驻播报区 assertive 播一次(VSCode 大纲的树内查找无结果:InputBox.showMessage →
+  // aria.alert「No results found.」,同一消息不重播)。无编辑器 / 无符号是静态说明,VSCode outlinePane _showMessage 不播报。
+  useAnnounceText(data.status === 'ready' && data.outline.flat.length > 0 && rows.length === 0 ? empty : null, {
+    politeness: 'assertive',
+    docRef: filterRef,
+  });
 
   const hasSymbols = data.status === 'ready' && data.outline.flat.length > 0;
   return (
@@ -416,8 +423,8 @@ function OutlineBody({ id }: { readonly id: string }) {
         </div>
       )}
       {empty !== null ? (
-        // 空状态(VSCode 同款文案):role=status,切换编辑器时读屏同样获知
-        <div role="status" className="px-3 py-2 text-xs text-fg-dim">
+        // 空状态(VSCode 同款文案):只静态显示,与内容同次出现的 live region 多数读屏不播;无匹配的播报见上方 useAnnounceText。
+        <div data-outline-empty="" className="px-3 py-2 text-xs text-fg-dim">
           {empty}
         </div>
       ) : (

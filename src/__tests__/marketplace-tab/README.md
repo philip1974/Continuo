@@ -26,7 +26,8 @@ installFromGit(overwrite,不卸载)+ reload;ratings 显示评分。**
   暂不可达,请稍后再试」(`marketplace.index_fetch_hint_network`);服务器回了 HTTP 错误(错误行「插件市场返回错误(HTTP 500),
   请稍后重试」已说了,服务器也连得上)→ 不显示提示(第七十四轮审计 A4);其它失败仍显示通用 `marketplace.index_fetch_hint`
 - 评分 / 评价计数按单复数(en:(1 review) / (2 reviews)、1 like / 3 likes;见 i18n-count-plural)
-- 拉到空数组 → 「暂无插件」+ 索引仓库链接
+- 拉到空数组 → 「暂无插件」+ 索引仓库链接;空态只静态显示(不带 role / aria-live —— 与内容同次出现的 live region 多数读屏
+  不播),经常驻播报区(`src/lib/announce.ts`)assertive 播一次(VSCode extensionsViews updateBody:消息 aria.alert)
 
 ### 列表渲染 + 计数
 
@@ -82,7 +83,8 @@ installFromGit(overwrite,不卸载)+ reload;ratings 显示评分。**
 
 - 刷新失败(error 非空)→ 错误文案 `role=alert`
 - 未配置 GitHub token(store `unavailable`)是正常状态:默认静默不显示任何提示(对齐 VSCode 市场无鉴权时不报错);
-  仅当用户手动点过「刷新评分」才显示一行中性提示(`role=status`、`text-fg-dim`,三语 `marketplace.reviews.unavailable`)
+  仅当用户手动点过「刷新评分」才显示一行中性提示(`text-fg-dim`,三语 `marketplace.reviews.unavailable`;只静态显示,
+  出现时经常驻播报区 polite 播一次)
 
 ### Git URL section
 

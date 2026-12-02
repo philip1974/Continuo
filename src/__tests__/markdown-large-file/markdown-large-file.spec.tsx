@@ -12,6 +12,7 @@ import {
 } from '../../stores/editor.store';
 import { EditorPanel } from '../../panels/Editor/EditorPanel';
 import { t } from '../../i18n';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 
 vi.mock('../../panels/Editor/CodeEditor', () => ({
   CodeEditor: () => <div data-testid="code-editor" />,
@@ -111,12 +112,18 @@ describe('编辑区', () => {
   });
 
   it('手动切到预览:先显示「正在渲染」,随后按预览渲染、提示消失;窗口级模式随用户选择', async () => {
+    resetAnnouncer();
     const { container } = render(<EditorPanel />);
     await flushLazyEditors();
+    // 提示条只静态显示(与内容同次出现的 live region 多数读屏不播)
+    expect(container.querySelector('[data-milkdown-large-banner]')!.matches('[role], [aria-live]')).toBe(false);
     act(() => {
       fireEvent.click(screen.getByRole('radio', { name: t('panels.editor.mode.preview') }));
     });
     expect(container.textContent).toContain(t('panels.editor.milkdownLarge.rendering'));
+    expect(container.querySelector('[data-milkdown-large-rendering]')!.matches('[role], [aria-live]')).toBe(false);
+    // 「正在渲染」经常驻播报区 polite 播一次(渲染开始前)
+    expect(announcedTexts('polite')).toEqual([t('panels.editor.milkdownLarge.rendering')]);
     await waitFor(() => expect(screen.getByTestId('milkdown-editor').getAttribute('data-readonly')).toBe('true'));
     await waitFor(() => expect(container.textContent).not.toContain(t('panels.editor.milkdownLarge.rendering')));
     expect(container.textContent).not.toContain(t('panels.editor.milkdownLarge.banner'));

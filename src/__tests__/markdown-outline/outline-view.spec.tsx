@@ -15,6 +15,7 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 
 import { OutlineSection } from '@/panels/Outline/OutlineView';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 import { __resetOutlineStoreForTest, OUTLINE_VIEW_STATES_MAX, useOutlineStore } from '@/panels/Outline/outline-store';
 import { focusOutlineView } from '@/panels/Outline/outline-commands';
 import { createTab, useEditorStore } from '@/stores/editor.store';
@@ -66,6 +67,13 @@ const labels = () => items().map((i) => i.getAttribute('aria-label'));
 const selectedLabel = () => items().find((i) => i.getAttribute('aria-selected') === 'true')?.getAttribute('aria-label');
 const currentLabel = () => items().find((i) => i.hasAttribute('data-current'))?.getAttribute('aria-label');
 const item = (label: string) => items().find((i) => i.getAttribute('aria-label') === label)!;
+// 空状态只静态显示(VSCode outlinePane _showMessage 同样不作 live region):不带 role / aria-live
+const emptyText = (): string | null => {
+  const el = document.querySelector('[data-outline-empty]');
+  if (el === null) return null;
+  expect(el.matches('[role], [aria-live]')).toBe(false);
+  return el.textContent;
+};
 const frame = () => act(async () => new Promise((r) => requestAnimationFrame(() => r(undefined))));
 
 function moveCursor(v: EditorView, line: number): Promise<void> {
@@ -104,21 +112,23 @@ describe('分区与空状态', () => {
     render(<OutlineSection />);
     const header = screen.getByRole('button', { name: '大纲' });
     expect(header.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(emptyText()).toBeNull();
     fireEvent.click(header);
     expect(header.getAttribute('aria-expanded')).toBe('true');
     expect(useOutlineStore.getState().expanded).toBe(true);
-    expect(screen.getByRole('status').textContent).toBe('活动编辑器无法提供大纲信息。');
+    expect(emptyText()).toBe('活动编辑器无法提供大纲信息。');
   });
 
-  it('非 Markdown → 无法提供大纲信息;没有标题 → 在文档「x」中找不到符号', async () => {
+  it('非 Markdown → 无法提供大纲信息;没有标题 → 在文档「x」中找不到符号(静态说明,不播报)', async () => {
+    resetAnnouncer();
     mountEditor('/w/a.ts', 'const a = 1;\n', 1);
     render(<OutlineSection />);
-    expect(screen.getByRole('status').textContent).toBe('活动编辑器无法提供大纲信息。');
+    expect(emptyText()).toBe('活动编辑器无法提供大纲信息。');
     cleanup();
     mountEditor('/w/plain.md', 'just text\n', 1);
     render(<OutlineSection />);
-    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('在文档「plain.md」中找不到符号'));
+    await waitFor(() => expect(emptyText()).toBe('在文档「plain.md」中找不到符号'));
+    expect([...announcedTexts('polite'), ...announcedTexts('assertive')]).toEqual([]);
   });
 });
 
@@ -198,7 +208,8 @@ describe('树', () => {
     expect(v.hasFocus).toBe(true);
   });
 
-  it('过滤:只留命中项及其上级;无匹配 → 没有匹配的符号;过滤框 Esc 清空', async () => {
+  it('过滤:只留命中项及其上级;无匹配 → 没有匹配的符号(经常驻播报区 assertive 播一次);过滤框 Esc 清空', async () => {
+    resetAnnouncer();
     mountEditor();
     render(<OutlineSection />);
     await waitFor(() => expect(items()).toHaveLength(4));
@@ -206,10 +217,17 @@ describe('树', () => {
     fireEvent.change(box, { target: { value: 'gam' } });
     expect(labels()).toEqual(['Intro', 'Gamma rays']);
     expect(within(item('Gamma rays')).getByText('Gam').tagName).toBe('MARK');
+    expect(announcedTexts('assertive')).toEqual([]);
     fireEvent.change(box, { target: { value: 'zzz' } });
-    expect(screen.getByRole('status').textContent).toBe('没有匹配的符号');
+    expect(emptyText()).toBe('没有匹配的符号');
+    // VSCode 树内查找无结果 InputBox.showMessage → aria.alert;同一消息继续输入不重播
+    expect(announcedTexts('assertive')).toEqual(['没有匹配的符号']);
+    fireEvent.change(box, { target: { value: 'zzzz' } });
+    expect(announcedTexts('assertive')).toEqual(['没有匹配的符号']);
     fireEvent.keyDown(box, { key: 'Escape' });
     expect(labels()).toHaveLength(4);
+    fireEvent.change(box, { target: { value: 'qqq' } });
+    expect(announcedTexts('assertive')).toEqual(['没有匹配的符号', '没有匹配的符号']);
   });
 
   it('排序依据(menuitemradio):按名称 → 同级按标题文字排', async () => {

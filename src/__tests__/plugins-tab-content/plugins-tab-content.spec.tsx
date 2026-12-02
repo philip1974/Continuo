@@ -485,8 +485,9 @@ describe('PluginsTabContent — 第三方插件:列表渲染', () => {
     expect(alert!.textContent).toContain('kaput');
   });
 
-  // a11y(A68):插件运行时 warning(部分授权等)异步出现 → role=status(可覆盖警告=polite)。
-  it('a11y · 插件 warning → 在 role=status', () => {
+  // a11y:部分授权等 warning 是插件当前状态的静态说明(VSCode 扩展列表的状态 / 警告不作 live region),随行一起出现的
+  // role=status 多数读屏也不播 → 不带 live 属性。
+  it('a11y · 插件 warning → 静态说明,不带 live 属性', () => {
     installPluginsApi(vi.fn());
     const fakeMgr: FakeManager = {
       listAll: () => [
@@ -502,10 +503,10 @@ describe('PluginsTabContent — 第三方插件:列表渲染', () => {
     };
     getMgr.mockReturnValue(fakeMgr);
     const { container } = render(<PluginsTabContent />);
-    const statuses = Array.from(container.querySelectorAll('[role=status]'));
-    const warn = statuses.find((s) => s.textContent?.includes('部分授权'));
-    expect(warn).toBeTruthy();
-    // a11y(A84):⚠ 装饰符号须在 aria-hidden span 内,不混进 live region 播报。
+    const warn = container.querySelector('[data-plugin-warning]');
+    expect(warn?.textContent).toContain('部分授权');
+    expect(warn!.matches('[role], [aria-live]')).toBe(false);
+    // a11y(A84):⚠ 装饰符号须在 aria-hidden span 内,读屏不读成符号名。
     const warnSign = warn!.querySelector('span[aria-hidden="true"]');
     expect(warnSign).not.toBeNull();
     expect(warnSign!.textContent).toContain('⚠');

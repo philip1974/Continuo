@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // BDD:全局读屏播报(VSCode aria.alert / aria.status;节点队列参考 react-aria LiveAnnouncer)。见同目录 README A1-A5。
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useRef } from 'react';
 import { cleanup, render } from '@testing-library/react';
+import { useAnnounceText } from '@/lib/use-announce-text';
 import {
   ANNOUNCE_CLEAR_MS,
   ANNOUNCE_MAX_NODES,
@@ -133,6 +135,41 @@ describe('全局读屏播报 announce()', () => {
     rerender(<Modal visible={false}>b</Modal>);
     vi.advanceTimersByTime(ANNOUNCE_REHOME_CHECK_MS);
     expect(spokenIn(bodyRegion(), 'assertive')).toContain('lost-2');
+  });
+});
+
+// 条件渲染的提示文字:提示元素与内容同次出现时自身作 live region 多数读屏不播 → 只静态显示,经常驻播报区播一次。
+describe('useAnnounceText()', () => {
+  function Note({ text, trigger, politeness }: { text: string | null; trigger?: unknown; politeness?: 'polite' | 'assertive' }) {
+    const ref = useRef<HTMLDivElement>(null);
+    useAnnounceText(text, { docRef: ref, trigger, politeness });
+    return <div ref={ref}>{text}</div>;
+  }
+
+  it('A7 文本变成新的非空值时播一次;null / 空串不播;同一文本不重播;trigger 变化而文本非空时再播', () => {
+    prepareAnnouncer(document);
+    const { rerender } = render(<Note text={null} />);
+    expect(spokenIn(document, 'polite')).toEqual([]);
+    rerender(<Note text="" />);
+    expect(spokenIn(document, 'polite')).toEqual([]);
+    rerender(<Note text="no match" />);
+    expect(spokenIn(document, 'polite')).toEqual(['no match']);
+    rerender(<Note text="no match" />);
+    expect(spokenIn(document, 'polite')).toEqual(['no match']);
+    rerender(<Note text="no match" trigger={1} />);
+    expect(spokenIn(document, 'polite')).toEqual(['no match', 'no match']);
+    rerender(<Note text={null} trigger={2} />);
+    rerender(<Note text="failed" trigger={2} politeness="assertive" />);
+    expect(spokenIn(document, 'assertive')).toEqual(['failed']);
+  });
+
+  it('A7b 写进提示元素所在的文档(popout 子窗)', () => {
+    const child = document.implementation.createHTMLDocument('popout');
+    prepareAnnouncer(child);
+    prepareAnnouncer(document);
+    render(<Note text="in popout" />, { container: child.body.appendChild(child.createElement('div')) });
+    expect(spokenIn(child, 'polite')).toEqual(['in popout']);
+    expect(spokenIn(document, 'polite')).toEqual([]);
   });
 });
 

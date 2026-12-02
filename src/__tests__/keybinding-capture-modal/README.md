@@ -54,6 +54,9 @@ Backspace=unbind('');无修饰 Enter=保存已录组合;其它键 → 完整组�
 - 比较前两侧都经 canonicalHotkey 归一到运行时语义:修饰键顺序无关、去重、option≡alt、
   mod 按平台映射(mac≡cmd / 其它≡ctrl)、主键别名归一 → `shift+mod+enter` 与 `mod+shift+enter` 判冲突
 - 显示「⚠️ 此组合已绑定到其它命令」
+- 读屏:警告只静态显示(不带 role / aria-live —— 录到后才出现,与内容同次出现的 live region 多数读屏不播);每次录到有冲突的
+  组合经常驻播报区(`src/lib/announce.ts`,弹窗打开时写进模态内的区域)assertive 播一次「标题 + 冲突命令 + 保存后谁响应的说明」
+  (VSCode `DefineKeybindingWidget.printExisting` → aria.alert「N 个现有命令具有此键绑定」);无冲突的组合不播
 
 ### Quick Open / 命令面板保留键
 

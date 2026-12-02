@@ -263,12 +263,9 @@ function TerminalPanelContent({
         createPortal(<TerminalRenameDialog sessionId={sessionId} onClose={closeRename} />, portalHost)}
       {!isReady && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-canvas/70 backdrop-blur-[2px]">
-          {/* a11y(A103,A102 同族):启动 overlay 具体文本须 role=status 播报,Spinner aria-hidden
-              抑制泛化 Loading。 */}
-          <div
-            role="status"
-            className="flex items-center gap-2 text-xs text-fg-dim"
-          >
+          {/* 启动 overlay 与终端面板同次出现:不作 live region(与内容同次出现的 live region 多数读屏不播;VSCode 新建终端
+              也不播报启动中)。Spinner aria-hidden,不读泛化 Loading。 */}
+          <div className="flex items-center gap-2 text-xs text-fg-dim">
             <Spinner size="sm" aria-hidden />
             <span>{t('panels.terminal.starting_shell')}</span>
           </div>

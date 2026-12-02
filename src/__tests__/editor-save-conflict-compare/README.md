@@ -23,6 +23,8 @@
      (VSCode compareEditor.nextChange / previousChange)循环跳转,跳转后读屏播报「第 n 处差异，共 m 处，第 L 行」,无差异播报「没有差异」。
    - 读屏名称:两侧文本区「{name}（在磁盘上，只读），编辑器」/「{name}（你的版本），编辑器」;工具栏 role=toolbar 有名称。
    - 磁盘再次变化(fs:dir-changed 命中该文件,或 watcher 恢复覆盖它)→ 重读,左侧更新;读失败 → 提示原因,左侧为空。
+     读失败与「文件过大,无法比较」提示只静态显示(不带 role / aria-live —— 与内容同次出现的 live region 多数读屏不播),出现时经
+     常驻播报区(`src/lib/announce.ts`)播一次:读失败 assertive(VSCode 用户打开编辑器失败弹对话框)、过大 polite;同一原因的重读不重播。
    - 窄宽改单栏内联(VSCode `diffEditor.useInlineViewWhenSpaceIsLimited` 默认开,`renderSideBySideInlineBreakpoint` 900):差异区宽
      ≤ `CONFLICT_DIFF_INLINE_BREAKPOINT`(900)→ 单个可编辑编辑器 = 你的版本,磁盘版本被删 / 改掉的行以只读块显示在上方
      (@codemirror/merge `unifiedMergeView`,无逐块接受 / 拒绝按钮);宽度跨过阈值时随之切换(宽度为 0 = 隐藏 / 未布局 → 不切换)。

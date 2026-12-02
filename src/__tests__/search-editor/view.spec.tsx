@@ -171,6 +171,29 @@ describe('搜索', () => {
     act(() => vi.advanceTimersByTime(SEARCH_EDITOR_DEBOUNCE_MS));
     expect(h.start.mock.calls.map((c) => (c[1] as SearchQuery).pattern)).toEqual(['foo']);
     expect(queryBox().getAttribute('aria-invalid')).toBe('true');
+    // 错误行只静态显示(外层条件渲染,与内容同次出现的 live region 多数读屏不播),经常驻播报区 assertive 播一次
+    //(VSCode InputBox 校验消息 → aria.alert);继续输入仍非法、消息不变不重播
+    const message = document.querySelector('[data-search-editor-message]')!;
+    expect(message.textContent).toBe('Invalid regular expression');
+    expect(message.closest('[role], [aria-live]')).toBeNull();
+    expect(h.announce.mock.calls).toEqual([['Invalid regular expression', { politeness: 'assertive', doc: document }]]);
+    fireEvent.change(queryBox(), { target: { value: '((' } });
+    expect(h.announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('搜索失败 → 错误行显示原因并经常驻播报区 assertive 播报;再次失败(同一原因)再播', async () => {
+    mount(UNTITLED, serializeSearchEditor({ query: 'foo' }, ''));
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    await emit({ searchId: lastStart().id, kind: 'error', code: 'EXCEPTION', message: 'boom' });
+    const text = document.querySelector('[data-search-editor-message]')!.textContent!;
+    expect(text).toContain('boom');
+    expect(h.announce.mock.calls).toEqual([[text, { politeness: 'assertive', doc: document }]]);
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    await emit({ searchId: lastStart().id, kind: 'error', code: 'EXCEPTION', message: 'boom' });
+    expect(h.announce.mock.calls).toEqual([
+      [text, { politeness: 'assertive', doc: document }],
+      [text, { politeness: 'assertive', doc: document }],
+    ]);
   });
 
   it('上下文行:开关 aria-pressed、行数改为非 0 即打开;⌥= / ⌥- 增减;都立即重搜', () => {

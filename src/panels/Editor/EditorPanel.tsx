@@ -33,6 +33,7 @@ import { t as translate, translateCount, useLocale, type TranslationKey } from '
 import { isMarkdownPath } from './editor-path-utils';
 import { basename } from '@/lib/path-cross';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
+import { announce } from '@/lib/announce';
 import { isInsideMenu } from '@/lib/menu-focus';
 import { Button, SegmentedControl, type SegmentedControlOption } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
@@ -1010,6 +1011,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         return;
       }
       setRenderingLarge(id);
+      // 提示条与内容同次出现(自身作 live region 多数读屏不播)→ 经常驻播报区播一次;渲染前先播,渲染期间主线程被占用。
+      announce(translate('panels.editor.milkdownLarge.rendering'), { doc: rootRef.current?.ownerDocument });
       requestAnimationFrame(() =>
         setTimeout(() => {
           acceptLargeMilkdown(id);
@@ -1210,11 +1213,13 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         </div>
       )}
       {renderingLarge !== null && renderingLarge === activeTabId ? (
-        <div role="status" className="bg-panel-soft px-4 py-2 text-xs text-fg-muted">
+        // 只静态显示;读屏播报在 applyMode(经常驻播报区)。
+        <div data-milkdown-large-rendering="" className="bg-panel-soft px-4 py-2 text-xs text-fg-muted">
           {translate('panels.editor.milkdownLarge.rendering')}
         </div>
       ) : forcedLarge ? (
-        <div role="status" className="bg-panel-soft px-4 py-2 text-xs text-fg-muted">
+        // 打开 / 切到较大文件时的静态说明(同下方 unsafe 提示条,不作 live region)。
+        <div data-milkdown-large-banner="" className="bg-panel-soft px-4 py-2 text-xs text-fg-muted">
           {translate('panels.editor.milkdownLarge.banner')}
         </div>
       ) : (

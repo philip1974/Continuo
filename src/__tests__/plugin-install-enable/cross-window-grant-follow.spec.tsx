@@ -151,12 +151,13 @@ describe('B 跟进 A 的授权', () => {
 });
 
 describe('B 插件页提示', () => {
-  it('等待其他窗口授权的行显示说明(role=status),激活后消失', async () => {
+  it('等待其他窗口授权的行显示说明(静态说明,不带 live 属性),激活后消失', async () => {
     const { b, adoptA, grantInA } = await installedElsewhere();
     setUserPluginManager(b);
     render(<PluginsTabContent />);
     expect(screen.getByText(zh['plugins_tab.user.awaiting_grant_elsewhere'])).toBeTruthy();
-    expect(screen.getByText(zh['plugins_tab.user.awaiting_grant_elsewhere']).closest('[role="status"]')).not.toBeNull();
+    // 插件当前状态的说明,随行一起出现:不作 live region(与内容同次出现的 live region 多数读屏也不播)
+    expect(screen.getByText(zh['plugins_tab.user.awaiting_grant_elsewhere']).closest('[role], [aria-live]')).toBeNull();
 
     grantInA(['network']);
     await adoptA;
