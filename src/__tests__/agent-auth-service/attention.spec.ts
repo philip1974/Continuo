@@ -138,6 +138,24 @@ describe('T20 授权弹窗让用户看得到(main 侧)', () => {
     expect(main.flashFrame).toHaveBeenLastCalledWith(true);
   });
 
+  // 第 140 轮:主窗最小化时 moveTop 无效(macOS 不可见窗口不参与层叠),且 agent 不该把它还原到前台 → 只闪烁(Dock 图标弹跳)。
+  it('焦点在子窗但主窗已最小化 → 只闪烁,不 moveTop、不还原、不 focus', () => {
+    const main = makeWin(1, { minimized: true });
+    const child = makeWin(2, { popout: true });
+    const restore = vi.fn();
+    Object.assign(main, { restore });
+    h.windows = [main, child];
+    h.ownerOf.set(child, main);
+    h.focused = child;
+    setAgentAuthAttention(agentAuthAttention);
+
+    void requestAgentAuth({ method: 'terminal.create_session', ownerWindowId: 1 });
+    expect(main.flashFrame).toHaveBeenLastCalledWith(true);
+    expect(main.moveTop).not.toHaveBeenCalled();
+    expect(restore).not.toHaveBeenCalled();
+    expect(main.focus).not.toHaveBeenCalled();
+  });
+
   it('排在别的请求后面的请求轮到显示时才提示', async () => {
     const main = makeWin(1);
     h.windows = [main];

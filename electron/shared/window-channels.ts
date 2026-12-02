@@ -203,7 +203,7 @@ export interface WindowViewActionTarget {
   readonly popoutName?: string;
 }
 /**
- * window:focus 的方式(缺省 = 激活该窗口):`moveTop` = 只移到最上层、系统焦点窗口不变(VSCode `hostService.moveTop`,
+ * window:focus 的方式(缺省 = 激活该窗口,最小化的先还原,VSCode `FocusMode.Transfer`):`moveTop` = 只移到最上层、系统焦点窗口不变(VSCode `hostService.moveTop`,
  * 程序来源激活另一窗口的编辑器组时);`force` = 本应用不在前台也抢到前台(VSCode `FocusMode.Force`,`debug.focusWindowOnBreak`)。
  */
 export const WINDOW_FOCUS_MODES = ['moveTop', 'force'] as const;

@@ -5,7 +5,7 @@
 // 2. ⇧⌘F(在文件中查找)→ 搜索面板在主窗打开并激活主窗,输入进搜索框(VSCode 同)
 // Playwright 默认焦点模拟让每个窗口 document.hasFocus() 都为 true → 关掉它,用 BrowserWindow.focus() 真正切换窗口。窗口有没有系统焦点
 // 走 expectOsFocus(应用不在前台时记未验证进汇总);「激活了 / 没激活哪个窗口」另记应用的 BrowserWindow#focus 调用(产品行为)。
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -363,7 +363,9 @@ function seedProbe(ud: string, ws: string): void {
   writeFileSync(path.join(plugins, PROBE, 'main.js'), PROBE_MAIN);
   writeFileSync(path.join(plugins, '_enabled.json'), JSON.stringify([PROBE]));
   writeFileSync(path.join(plugins, '_permissions.json'), JSON.stringify({ [PROBE]: [{ permission: 'fs', granted: true, decidedAt: 1 }] }));
-  writeFileSync(path.join(plugins, '_plugin-path-scopes.json'), JSON.stringify({ [PROBE]: [{ path: ws, mode: 'r' }] }));
+  // 持久化的 scope 是 canonical 路径(产品只写 realpath 后的路径);tmpdir() 经符号链接(macOS /var → /private/var、/tmp →
+  // /private/tmp)时直接写 ws 水合后不覆盖请求的 canonical 路径 → 弹授权框,open() 一直挂到用例超时。
+  writeFileSync(path.join(plugins, '_plugin-path-scopes.json'), JSON.stringify({ [PROBE]: [{ path: realpathSync(ws), mode: 'r' }] }));
 }
 type Probe = { show(): void; exec(id: string): Promise<void>; open(dir: string, file: string, line: number): Promise<{ ok: boolean; lineApplied?: boolean }> };
 const probe = (page: Page) => page.waitForFunction(() => (globalThis as { __e2eProbe?: unknown }).__e2eProbe !== undefined);

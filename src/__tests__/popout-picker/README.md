@@ -29,6 +29,9 @@
 - 落在子窗(子窗「⋯」菜单新建 / 面板本就在子窗)或主窗本就获焦 → 不请求
 - 选择器画在主窗而焦点在子窗(未标明触发窗口的入口)→ 同样激活主窗
 - main:`window:focus` 激活发起方所在窗口;发起方不对应窗口 → `NO_WINDOW`
+- main:缺省方式(用户来源,程序来源经 `withoutWindowActivation` 不会到这里)遇最小化窗口先 `restore()` 再 `focus()`(第 140 轮;
+  VSCode `FocusMode.Transfer` → `doFocusWindow`,`windowImpl.ts`;macOS 对最小化窗口单独 `focus()` 无效);不抢前台(不
+  `app.focus`);`moveTop` 不还原
 
 ### 3. 把焦点交给 popout 子窗里的目标:激活该子窗(第 125 轮 B 组审计)
 
@@ -106,7 +109,7 @@ VSCode `debugSession.ts` `handleStop`(1357–1407,main 8a54d5ab):`!event.preserv
 | `src/plugins/co-app.ts` | 打开并定位到行聚焦时激活编辑器所在窗口(`open-at-line-window.spec.ts`) |
 | `src/plugins/scoped-app.ts` / `src/panels/Debug/debug-auto-reveal.ts` | 程序来源入口包 `withoutWindowActivation`;用户调试操作引起的停下按用户来源 + `focusWindowOnBreak`(`debug-auto-reveal.spec.ts`) |
 | `src/panels/Editor/markdown-symbol-navigation.ts` / `markdown-outline-registry.ts` | 聚焦定位时激活编辑器所在窗口 |
-| `electron/main/ipc/window.ipc.ts` | `window:focus`(可带 `popoutName`;`mode: 'moveTop'` 只移到最上层,`mode: 'force'` 抢到前台) |
+| `electron/main/ipc/window.ipc.ts` | `window:focus`(可带 `popoutName`;缺省 / `force` 最小化先还原;`mode: 'moveTop'` 只移到最上层,`mode: 'force'` 抢到前台) |
 
 ## E2E
 

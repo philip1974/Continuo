@@ -436,15 +436,15 @@ export function registerWindowIpc(deps: WindowIpcDeps): void {
       win.moveTop();
       return;
     }
-    if (input.mode === 'force') {
-      // Ported from VSCode `CodeWindow.focus({ mode: FocusMode.Force })` + `doFocusWindow`
-      //(microsoft/vscode src/vs/platform/windows/electron-main/windowImpl.ts,MIT)
-      if (process.platform === 'darwin') {
-        if (app.isHidden()) win.show(); // 隐藏的应用不理会窗口 focus,取消隐藏时会去聚焦上次的活动窗口
-        app.focus({ steal: true });
-      }
-      if (win.isMinimized()) win.restore();
+    // Ported from VSCode `CodeWindow.focus({ mode: FocusMode.Force | FocusMode.Transfer })` + `doFocusWindow`
+    //(microsoft/vscode src/vs/platform/windows/electron-main/windowImpl.ts,MIT)
+    if (input.mode === 'force' && process.platform === 'darwin') {
+      if (app.isHidden()) win.show(); // 隐藏的应用不理会窗口 focus,取消隐藏时会去聚焦上次的活动窗口
+      app.focus({ steal: true });
     }
+    // 缺省(Transfer)与 force 都先还原最小化:macOS 上对最小化窗口 focus() 不起作用(NativeWindowMac::Focus 对不可见窗口直接返回)。
+    // 缺省方式只由用户入口触发(程序来源经 withoutWindowActivation 不激活,见 src/shell/dock/main-window-focus.ts)。
+    if (win.isMinimized()) win.restore();
     win.focus();
   });
   // 切换窗口(workbench.action.switchWindow):列出各主窗及其 popout 子窗;当前窗口 = 发起方(带 popoutName → 发起方的那个子窗,

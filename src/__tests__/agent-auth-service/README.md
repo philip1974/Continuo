@@ -56,6 +56,7 @@ T20 授权弹窗让用户看得到(第 139 轮,`attention.spec.ts`):目标窗口
 请求**开始显示**时(排队的轮到显示时才算)经注入的 `AgentAuthAttention`(`agent-auth-attention.ts`,`main/index.ts` 用
 `setAgentAuthAttention` 注入;未注入 → 不做):系统焦点在该主窗自己的 popout 子窗(主窗被子窗盖住)→ 主窗 `moveTop`(只调层叠,
 不 `focus`,agent 不抢键盘焦点;同插件来源确认框落在别的窗口时 moveTop 的约定);主窗未获焦 → `flashFrame(true)`(macOS Dock
-弹跳 / Windows 任务栏闪烁),请求结算时 `flashFrame(false)`。焦点在别的主窗 / 别的应用 → 不动层叠、只闪烁。无应答超时到期时
+弹跳 / Windows 任务栏闪烁),请求结算时 `flashFrame(false)`。焦点在别的主窗 / 别的应用 → 不动层叠、只闪烁。主窗最小化 / 不可见
+(`hidden`)→ 不 `moveTop`(无效)也不还原(agent 不抢),只闪烁;用户点子窗提示条「转到主窗口」才还原(第 140 轮)。无应答超时到期时
 窗口最小化 / 隐藏(`hidden`:用户看不到弹窗)→ 不记超时冷却(agent 可立即再请求);窗口可见 → 照旧冷却。renderer 侧子窗提示条见
 `agent-auth-prompt`「popout 提示条」。

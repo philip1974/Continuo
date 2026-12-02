@@ -181,13 +181,14 @@ test('编辑器组最大化时 agent debug.launch 撞断点 → 调试视图在�
   await mcp.call('debug.disconnect', { session_id });
 });
 
-test('agent 终端在子窗、子窗获焦时 agent 请求授权 → 主窗 moveTop + 闪烁,子窗提示条「转到主窗口」激活主窗;子窗不能批准', async () => {
-  test.setTimeout(90_000);
-  const { app, win, ws, mcp } = await openWorkspace();
+/** agent 终端所在组弹出到子窗,关两窗焦点模拟并让子窗获焦;返回子窗页与子窗是否真拿到系统焦点。 */
+async function agentTerminalInPopout(
+  app: ElectronApplication,
+  win: Page,
+  mcp: McpClient,
+): Promise<{ child: Page; childFocused: boolean }> {
   await run(win, 'terminal.new');
   const a0 = await agentTerminal(win, mcp, true);
-
-  // agent 终端所在组弹出到子窗
   await dockTab(win, `terminal-${a0}`).click();
   await dockTab(win, `terminal-${a0}`)
     .locator('xpath=ancestor::*[contains(@class,"dv-groupview")]')
@@ -207,6 +208,13 @@ test('agent 终端在子窗、子窗获焦时 agent 请求授权 → 主窗 move
   const childFocused = await app
     .evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('popout=1') ?? false)
     .catch(() => false);
+  return { child, childFocused };
+}
+
+test('agent 终端在子窗、子窗获焦时 agent 请求授权 → 主窗 moveTop + 闪烁,子窗提示条「转到主窗口」激活主窗;子窗不能批准', async () => {
+  test.setTimeout(90_000);
+  const { app, win, ws, mcp } = await openWorkspace();
+  const { child, childFocused } = await agentTerminalInPopout(app, win, mcp);
   // 记录层叠 / 闪烁(不执行:不打扰本机桌面)与窗口激活
   await app.evaluate(({ BrowserWindow }) => {
     const g = globalThis as unknown as { __e2eAttention: string[] };
@@ -256,4 +264,57 @@ test('agent 终端在子窗、子窗获焦时 agent 请求授权 → 主窗 move
   expect(await launched).not.toBe('granted');
   await expect(hint).toHaveCount(0);
   await expect.poll(attention).toContain('flash:false:main');
+});
+
+// 第 140 轮:主窗最小化时 macOS 上 focus() 无效(NativeWindowMac::Focus 对不可见窗口直接返回),「转到主窗口」须先 restore(VSCode
+// doFocusWindow);授权弹窗开始显示时 agent 不还原 / 不 moveTop 最小化的主窗,只闪烁。最小化用 isMinimized 桩模拟,
+// restore / focus / moveTop / flashFrame 只记录不执行(不打扰本机桌面)。
+test('主窗最小化、子窗获焦时 agent 请求授权 → 只闪烁;子窗「转到主窗口」→ 主窗先 restore 再 focus', async () => {
+  test.setTimeout(90_000);
+  const { app, win, ws, mcp } = await openWorkspace();
+  const { child, childFocused } = await agentTerminalInPopout(app, win, mcp);
+  await app.evaluate(({ BrowserWindow }) => {
+    const g = globalThis as unknown as { __e2eWin: string[]; __e2eWinOrig: Record<string, unknown> };
+    g.__e2eWin = [];
+    const proto = BrowserWindow.prototype as unknown as Record<string, unknown>;
+    g.__e2eWinOrig = Object.fromEntries(['isMinimized', 'restore', 'focus', 'moveTop', 'flashFrame'].map((k) => [k, proto[k]]));
+    const kind = (w: Electron.BrowserWindow) => (w.webContents.getURL().includes('popout=1') ? 'popout' : 'main');
+    const origIsMinimized = g.__e2eWinOrig.isMinimized as (this: Electron.BrowserWindow) => boolean;
+    proto.isMinimized = function (this: Electron.BrowserWindow) {
+      return kind(this) === 'main' ? true : origIsMinimized.call(this);
+    };
+    for (const name of ['restore', 'focus', 'moveTop'] as const) {
+      proto[name] = function (this: Electron.BrowserWindow) {
+        g.__e2eWin.push(`${name}:${kind(this)}`);
+      };
+    }
+    proto.flashFrame = function (this: Electron.BrowserWindow, flag: boolean) {
+      g.__e2eWin.push(`flash:${String(flag)}:${kind(this)}`);
+    };
+  });
+  const calls = () => app.evaluate(() => (globalThis as unknown as { __e2eWin: string[] }).__e2eWin);
+  try {
+    const launched = mcp.call('debug.launch', { program: path.join(ws, 'app.js') }).then(
+      () => 'granted',
+      (err: unknown) => String(err),
+    );
+    await expect(win.getByRole('button', { name: DENY })).toBeVisible({ timeout: 15_000 });
+    const hint = child.locator('[data-agent-auth-popout-hint]');
+    await expect(hint).toBeVisible();
+    if (!childFocused) markFocusUnverified('应用拿不到系统焦点(别的应用在前台),未验证子窗获焦时不 moveTop 最小化的主窗');
+    await expect.poll(calls).toEqual(['flash:true:main']);
+
+    // 用户点「转到主窗口」→ 主窗先还原再激活
+    await hint.getByRole('button', { name: POPOUT_HINT_FOCUS }).click();
+    await expect.poll(async () => (await calls()).slice(1)).toEqual(['restore:main', 'focus:main']);
+
+    await answerPrompt(win, DENY);
+    expect(await launched).not.toBe('granted');
+    await expect.poll(calls).toContain('flash:false:main');
+  } finally {
+    await app.evaluate(({ BrowserWindow }) => {
+      const g = globalThis as unknown as { __e2eWinOrig: Record<string, unknown> };
+      Object.assign(BrowserWindow.prototype, g.__e2eWinOrig);
+    });
+  }
 });

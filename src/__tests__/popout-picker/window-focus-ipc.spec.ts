@@ -63,6 +63,7 @@ describe('window:focus', () => {
     const child = {
       id: 8,
       focus: vi.fn(),
+      isMinimized: () => false,
       isDestroyed: () => false,
       webContents: { isDestroyed: () => false, mainFrame: { name: 'popout-1' } },
     };
@@ -123,14 +124,30 @@ describe('window:focus', () => {
     }
   });
 
-  it('缺省方式不还原最小化、不抢前台(原有行为);未知 mode → 拒绝', async () => {
+  // VSCode FocusMode.Transfer(缺省)→ doFocusWindow:最小化先 restore 再 focus(macOS NativeWindowMac::Focus 对不可见 /
+  // 最小化窗口直接返回,不还原就激活不了 —— 第 140 轮:主窗最小化时子窗「转到主窗口」无效)。不抢前台(不 app.focus)。
+  it('缺省方式:最小化先还原再激活,不抢前台;未最小化不还原;未知 mode → 拒绝', async () => {
     win.isMinimized.mockReturnValue(true);
     await invokeFocus();
     win.isMinimized.mockReturnValue(false);
-    expect(win.restore).not.toHaveBeenCalled();
-    expect(appFocus).not.toHaveBeenCalled();
-    expect(((await invokeFocus(sender, { mode: 'steal' })) as { ok: boolean }).ok).toBe(false);
+    expect(win.restore).toHaveBeenCalledTimes(1);
     expect(win.focus).toHaveBeenCalledTimes(1);
+    expect(win.restore.mock.invocationCallOrder[0]!).toBeLessThan(win.focus.mock.invocationCallOrder[0]!);
+    expect(appFocus).not.toHaveBeenCalled();
+    await invokeFocus();
+    expect(win.restore).toHaveBeenCalledTimes(1);
+    expect(win.focus).toHaveBeenCalledTimes(2);
+    expect(((await invokeFocus(sender, { mode: 'steal' })) as { ok: boolean }).ok).toBe(false);
+    expect(win.focus).toHaveBeenCalledTimes(2);
+  });
+
+  it('mode=moveTop 遇最小化窗口不还原(只调层叠顺序)', async () => {
+    win.isMinimized.mockReturnValue(true);
+    await invokeFocus(sender, { mode: 'moveTop' });
+    win.isMinimized.mockReturnValue(false);
+    expect(win.restore).not.toHaveBeenCalled();
+    expect(win.focus).not.toHaveBeenCalled();
+    expect(win.moveTop).toHaveBeenCalledTimes(1);
   });
 
   it('发起方不对应任何窗口 → NO_WINDOW;多余字段 → 拒绝', async () => {
