@@ -1504,6 +1504,29 @@ describe('整体缩进(1–3 格)的块改动后照原缩进写(第一百六十�
     expect(save(o).out).toBe('- a\n\n~~~~js {1,3} title="app.js"\ny\n  z\n~~~~\n\nIntro\n');
   });
 
+  // 第一百六十六轮 A1:内容行用 tab 缩进 —— 开栏缩进 N 时按列去掉至多 N 列(tab 按 4 列制表位展开,去掉一部分剩下的列读成空格)
+  it.each([
+    ['列表宿主,tab 行', '- a\n\nIntro\n\n  ```py\n\tx\n  ```\n', '- a\n\n```py\n  x\n```\n\nIntro\n'],
+    ['列表宿主,空格 + tab 行', '- a\n\nIntro\n\n  ```py\n \tx\n  ```\n', '- a\n\n```py\n  x\n```\n\nIntro\n'],
+    ['脚注定义宿主', 'T[^1]\n\n[^1]: n\n\nIntro\n\n  ```py\n\tx\n  ```\n', 'T[^1]\n\n[^1]: n\n\n```py\n  x\n```\n\nIntro\n'],
+    ['公式块', '- a\n\nIntro\n\n  $$\n\tx\n  $$\n', '- a\n\n$$\n  x\n$$\n\nIntro\n'],
+  ])('tab 缩进内容行的缩进围栏移到列表 / 脚注定义后(%s):按列去掉块前缩进,读回内容不变', async (_l, doc, want) => {
+    const o = await open(doc);
+    const code = o.view.state.doc.child(doc.startsWith('T') ? 3 : 2);
+    expect(code.textContent).toBe('  x');
+    moveBlock(o, doc.startsWith('T') ? 3 : 2, doc.startsWith('T') ? 2 : 1);
+    const { out } = save(o);
+    expect(out).toBe(want);
+    expect(o.blocks.lossy()).toBe(false);
+    expect(equivalentBlock(o.parse(out), o.view.state.doc)).toBe(true);
+  });
+
+  it('tab 部分去掉后其余空白原样:` \\t\\tx` 去 2 列 → 两个空格 + 原 tab', async () => {
+    const o = await open('- a\n\nIntro\n\n  ```\n \t\tx\n  ```\n');
+    moveBlock(o, 2, 1);
+    expect(save(o).out).toBe('- a\n\n```\n  \tx\n```\n\nIntro\n');
+  });
+
   it('缩进的 HTML 块移到列表后:缩进是 HTML 原文的一部分,怎么写都会并进列表项 → 报告写不出、写回原文', async () => {
     const doc = '- a\n\nIntro\n\n  <div>\n    <b>in</b>\n  </div>\n';
     const o = await open(doc);

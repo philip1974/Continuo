@@ -276,6 +276,8 @@ interface Serializers {
   run(nodes: readonly PmNode[], avoid?: ReadonlySet<string>, fenceFirst?: boolean, afterList?: boolean): string | null;
   /** 代码块走 remark 会写成缩进代码块(全文风格是缩进代码、没有语言):紧跟在列表后会并进列表项。 */
   indented(node: PmNode): boolean;
+  /** `markdown` 单独解析回来与 `node` 写法相同(试解析)。 */
+  fits(markdown: string, node: PmNode): boolean;
   /** 一个被改动的块,按其原文块的写法(无末尾换行);怎么写都与当前块不等价 → null(已报告,由调用方写回原文)。 */
   one(node: PmNode, counterpart: SourceBlock): string | null;
   /**
@@ -318,11 +320,22 @@ function serializeRun(
 }
 
 /**
- * 整体缩进 `n` 格的围栏代码块(原文,首行不含块前缩进)从 0 列写:其余各行去掉至多 `n` 个前导空格。CommonMark 4.5:内容行本就
- * 去掉至多开栏缩进的空格、闭合围栏可缩进 0–3 格 → 读回内容不变,info 串 / 围栏写法原样。
+ * 整体缩进 `n` 格的围栏代码块(原文,首行不含块前缩进)从 0 列写:其余各行按列去掉至多 `n` 列行首空白。CommonMark 4.5:内容行本就
+ * 去掉至多开栏缩进的列数、闭合围栏可缩进 0–3 格 → 读回内容不变,info 串 / 围栏写法原样(调用方仍试解析,见 assemble 的 merges)。
  */
 function dedent(text: string, n: number): string {
-  return n === 0 ? text : text.replace(new RegExp(`\\n {1,${n}}`, 'g'), '\n');
+  if (n === 0) return text;
+  // 按列去(第一百六十六轮 A1):tab 按 4 列制表位展开(CommonMark 2.2),只去掉一部分时剩下的列 micromark 按空格读进内容 → 写成空格
+  return text.replace(/\n([ \t]*)/g, (_m, ws: string) => {
+    let col = 0;
+    let i = 0;
+    for (; i < ws.length && col < n; i += 1) {
+      const next = ws[i] === '\t' ? col + 4 - (col % 4) : col + 1;
+      if (next > n) return `\n${' '.repeat(next - n)}${ws.slice(i + 1)}`;
+      col = next;
+    }
+    return `\n${ws.slice(i)}`;
+  });
 }
 
 /**
@@ -408,6 +421,10 @@ function assemble(
       return 'indent';
     }
     if (right.type.name === 'code_block') {
+      // 原样写的围栏紧跟列表 / 脚注定义(去掉块前缩进,见 dedent):试解析与当前块不同 → 走 remark(安全网,第一百六十六轮 A1)
+      if (b >= 0 && swallowsIndented && !indentedCode(right, b) && !ser.fits(dedent(sourceOf(b), leadOf(b).length), right)) {
+        return 'indent';
+      }
       const swallows = swallowsIndented || indentedCode(left, a);
       return swallows && indentedCode(right, b) ? 'fence' : false;
     }
@@ -1498,7 +1515,8 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     // `$$` 公式块不是代码块写法
     indented: (node) =>
       codeMathKey(node) === 'code' && writesIndentedCode(node.textContent, node.attrs.language, remark.data('settings') ?? {}),
-    one: (node, cp) => {
+    fits: roundTrips,
+    one:(node, cp) => {
       const out = anyMarkOrder(node.type.schema, () => writeBlock(node, cp));
       if (out !== null) return out;
       // 被改动的块怎么写都与编辑器里不等价(如表格行被拆断 / 并错、列表结构变了):由调用方写回原文(见 assemble)—— 编辑器里的

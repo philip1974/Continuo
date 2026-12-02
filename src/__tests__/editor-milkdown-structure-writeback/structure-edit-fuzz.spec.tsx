@@ -76,6 +76,9 @@ const BLOCKS = [
   // 带 meta / ~~~~ 的缩进围栏(第一百六十五轮 A1 #1:接在列表 / 脚注定义后原地未动时逐字,移走后去掉块前缩进原样写)
   '  ```js {1,3} title="app.js"\n  const x = 1;\n  ```',
   ' ~~~~ js title=x\n x\n ~~~~',
+  // 内容行用 tab / 空格 + tab 缩进(第一百六十六轮 A1:移到列表后按列去掉块前缩进,tab 被切开的部分写成空格)
+  '  ```py\n\tx = 1\n \ty\n  ```',
+  '  $$\n\ta\n \tb\n  $$',
   'Math $x^2$ inline',
   '$$\na = b\n$$',
   'Bare https://exam$ple.com/path. link and `$x` code',
@@ -213,7 +216,24 @@ describe('编辑序列模糊测试', () => {
           if (node.type.name === 'code_block' && /^ {4}/.test(slice) && swallowed) return;
           // 整体缩进的围栏代码移到列表 / 脚注定义之后:去掉块前缩进原样写(第一百六十五轮 A1 #1)
           const lead = /^ *$/.exec(doc.slice(doc.lastIndexOf('\n', p.start.offset - 1) + 1, p.start.offset))?.[0].length ?? 0;
-          const dedented = lead > 0 ? slice.replace(new RegExp(`\\n {1,${lead}}`, 'g'), '\n') : slice;
+          // 按列去(第一百六十六轮 A1):行首空白展开成各列(tab 到下一个 4 的倍数),去掉前 lead 列;落在被切开的 tab 里的列写成空格
+          const dedented = slice
+            .split('\n')
+            .map((line, j) => {
+              if (j === 0) return line;
+              const ws = /^[ \t]*/.exec(line)![0];
+              const cols: string[] = [];
+              for (const ch of ws) {
+                const width = ch === '\t' ? 4 - (cols.length % 4) : 1;
+                cols.push(...Array.from({ length: width }, (_x, w) => (ch === '\t' ? (w === 0 ? '\t' : '') : ' ')));
+              }
+              const kept = cols.slice(lead);
+              // 被切开的 tab:保留下来的头几列不是 tab 起点 → 每列一个空格
+              const cut = kept.findIndex((c) => c !== '');
+              const head = (cut < 0 ? kept : kept.slice(0, cut)).map(() => ' ').join('');
+              return head + (cut < 0 ? '' : kept.slice(cut).join('')) + line.slice(ws.length);
+            })
+            .join('\n');
           const moved = node.type.name === 'code_block' && swallowed && out.includes(dedented);
           expect(moved || out.includes(slice), `未触及的块被改写:${JSON.stringify(slice)}\n${label}`).toBe(true);
         });
@@ -1259,6 +1279,9 @@ const INDENTED_FENCES = [
   'L$$\nLa =\nL  b\nL$$',
   'L```mermaid\nLgraph TD\nL  A-->B\nL```',
   'L```py\nLa\n\nLb   \nL```',
+  // tab / 空格 + tab 缩进的内容行(第一百六十六轮 A1)
+  'L```py\n\tx\nL\ty\n \tz\nL```',
+  'L$$\n\ta\n \tb\nL$$',
 ];
 const TAILS = ['', '\n\nAfter para', '\n\n- other list'];
 
