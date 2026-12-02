@@ -28,10 +28,14 @@ const fakeWin = {
 vi.mock('electron', () => ({
   app: { getPath: () => m.userData, on: vi.fn() },
   ipcMain: { handle: (ch: string, h: InvokeHandler) => m.handlers.set(ch, h), on: vi.fn() },
-  BrowserWindow: { fromWebContents: () => fakeWin, fromId: () => fakeWin },
+  BrowserWindow: { fromWebContents: () => fakeWin, fromId: (id: number) => (id === popWin.id ? popWin : fakeWin) },
   dialog: { showMessageBox: m.showMessageBox },
 }));
 vi.mock('../../../electron/main/index', () => ({ createMainWindow: vi.fn() }));
+const popWin = { id: 8, isDestroyed: () => false };
+vi.mock('../../../electron/main/lib/popout-window', () => ({
+  ownedPopoutWindow: (owner: unknown, name: string) => (owner === fakeWin && name === 'popout-1' ? popWin : null),
+}));
 
 const TRUSTED_FRAME = { url: 'file:///app/index.html' };
 const sender = {};
@@ -119,6 +123,22 @@ describe('workspace-trust IPC', () => {
     expect(await invoke(WORKSPACE_TRUST_CHANNELS.REQUEST_TRUST, undefined, untrusted)).toMatchObject({ ok: false });
     expect(await invoke(WORKSPACE_TRUST_CHANNELS.REMOVE_FOLDER, { path: ws }, untrusted)).toMatchObject({ ok: false });
     expect(m.showMessageBox).toHaveBeenCalledTimes(2);
+  });
+
+  it('管理对话框画在 popout 子窗时请求信任带 popoutName → 原生对话框挂在发起方打开的那个子窗上;不归发起方 / 畸形 → 挂主窗 / 被拒', async () => {
+    await register();
+    m.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false });
+    await invoke(WINDOW_CHANNELS.NOTIFY_ROOT, { root: ws });
+    await settled(2);
+    expect(await invoke(WORKSPACE_TRUST_CHANNELS.REQUEST_TRUST, { popoutName: 'popout-1' })).toEqual({ ok: true, data: false });
+    expect(m.showMessageBox.mock.calls.at(-1)![0]).toBe(popWin);
+    expect(await invoke(WORKSPACE_TRUST_CHANNELS.REQUEST_TRUST, { popoutName: 'other' })).toEqual({ ok: true, data: false });
+    expect(m.showMessageBox.mock.calls.at(-1)![0]).toBe(fakeWin);
+    expect(m.showMessageBox).toHaveBeenCalledTimes(3);
+    for (const bad of [{ popoutName: '' }, { popoutName: 'popout-1', trusted: true }, { popoutName: 'x'.repeat(300) }]) {
+      expect(await invoke(WORKSPACE_TRUST_CHANNELS.REQUEST_TRUST, bad)).toMatchObject({ ok: false });
+    }
+    expect(m.showMessageBox).toHaveBeenCalledTimes(3);
   });
 
   it('用户在原生对话框里选「信任」并勾上级 → 记上级(realpath 后)、推受信任;重启后读回', async () => {

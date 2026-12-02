@@ -11,15 +11,11 @@ import type { WorkspaceTrustState } from '../../electron/shared/workspace-trust'
 interface WorkspaceTrustStore {
   /** main 最近推送的状态;null = 尚未收到(启动中)。 */
   readonly state: WorkspaceTrustState | null;
-  /** 管理工作区信任对话框是否打开。 */
-  readonly manageOpen: boolean;
-  readonly setManageOpen: (open: boolean) => void;
 }
 
-export const useWorkspaceTrustStore = create<WorkspaceTrustStore>((set) => ({
+// 管理工作区信任对话框的开关在 shell/workspace-trust(useManageWorkspaceTrustStore:画在触发它的窗口)
+export const useWorkspaceTrustStore = create<WorkspaceTrustStore>(() => ({
   state: null,
-  manageOpen: false,
-  setManageOpen: (open) => set({ manageOpen: open }),
 }));
 
 /** root 是否已知处于受限模式(main 推来的状态针对的就是这个根,且未受信任)。尚未收到 / 别的根 → false。 */

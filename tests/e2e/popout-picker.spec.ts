@@ -17,6 +17,9 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 import { waitForTestHooks } from './helpers/app-ready';
 import { expectOsFocus, isPageWindowFocused, markFocusUnverified, recordWindowFocusCalls } from './helpers/os-focus';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
+import { en } from '../../electron/shared/i18n-locales/en';
+import { ko } from '../../electron/shared/i18n-locales/ko';
+import { zh } from '../../electron/shared/i18n-locales/zh';
 
 const apps: ElectronApplication[] = [];
 const dirs: string[] = [];
@@ -197,6 +200,30 @@ test('子窗获焦时经菜单打开 转到文件 / 命令面板 / 转到行 / �
   await child.keyboard.press('Escape');
   await expect(dialog(child)).toHaveCount(0);
   await expect(dialog(win)).toHaveCount(0);
+});
+
+// 第 168 轮 B 组审计:子窗获焦时执行「管理工作区信任」,对话框此前固定画在主窗(焦点留在子窗,子窗里 Esc 关不掉)
+test('子窗获焦时执行「管理工作区信任」:对话框画在子窗、焦点在其中、子窗仍获焦,Esc 在子窗关闭', async () => {
+  test.setTimeout(120_000);
+  const { app, win, child, focusCalls } = await setup();
+  const childCm = editorRoots(child).locator('.cm-content');
+  // 子窗里经命令面板执行(面板画在子窗,执行的命令以子窗为命令窗口)
+  const lang = await win.evaluate(() => document.documentElement.lang);
+  const catalog = lang.startsWith('zh') ? zh : lang.startsWith('ko') ? ko : en;
+  await clickMenuInPopout(app, VIEW, 'workbench.action.showCommands');
+  await expectPickerInPopout(app, win, child, focusCalls);
+  await child.keyboard.type(catalog['commands.workspaces.manage_trust.title']);
+  await expect(dialog(child).getByText(catalog['commands.workspaces.manage_trust.title']).first()).toBeVisible();
+  await child.keyboard.press('Enter');
+  await expect(dialog(child).getByText(catalog['workspace_trust.manage.folders_title'])).toBeVisible({ timeout: 10_000 });
+  await expect(dialog(win)).toHaveCount(0);
+  await expect.poll(() => child.evaluate(() => document.activeElement?.closest('[role="dialog"]') != null)).toBe(true);
+  await expectPopoutStillFocused(app, focusCalls);
+  await child.keyboard.press('Escape');
+  await expect(dialog(child)).toHaveCount(0);
+  await expect(dialog(win)).toHaveCount(0);
+  await expect.poll(() => child.evaluate(() => document.activeElement?.closest('.cm-editor') != null)).toBe(true);
+  await expect(childCm).toContainText('export const child');
 });
 
 test('子窗里按 ⌘P / ⇧⌘P / ⌃G:选择器画在子窗;同一窗口再按 ⌘P 关闭', async () => {

@@ -20,6 +20,8 @@
   子窗为命令文档,转到行目标 = 该子窗编辑器组,Quick Open 打开到该子窗的活动组)
 - 已在另一窗口开着时再按开关键 → 移到按键所在窗口(不关闭);在同一窗口再按 → 关闭
 - 选择器所在子窗关闭 → 选择器关闭(不退回主窗)
+- 同一做法的对话框(第 168 轮):清除历史的确认框、管理工作区信任对话框(`workbench.trust.manage`;在子窗里按「信任」,原生信任
+  对话框挂在该子窗上,见 `workspace-trust`)
 
 ### 2. 在主窗打开的面板 / 视图:激活主窗
 
@@ -120,6 +122,8 @@ VSCode `debugSession.ts` `handleStop`(1357–1407,main 8a54d5ab):`!event.preserv
 | `src/plugins/co-app.ts` | 打开并定位到行聚焦时激活编辑器所在窗口(`open-at-line-window.spec.ts`) |
 | `src/plugins/scoped-app.ts` / `src/panels/Debug/debug-auto-reveal.ts` | 程序来源入口包 `withoutWindowActivation`;用户调试操作引起的停下按用户来源 + `focusWindowOnBreak`(`debug-auto-reveal.spec.ts`) |
 | `src/panels/Editor/markdown-symbol-navigation.ts` / `markdown-outline-registry.ts` | 聚焦定位时激活编辑器所在窗口 |
+| `src/shell/workspace-trust/WorkspaceTrust.tsx` | `useManageWorkspaceTrustStore`(picker 切片)经 `PickerPortal` 画在触发窗口 |
+| `electron/main/lib/popout-window.ts` | `ownedPopoutWindow`:按 `popoutName` 认发起方打开的子窗(window.ipc / workspace-trust.ipc 共用) |
 | `electron/main/ipc/window.ipc.ts` | `window:focus`(可带 `popoutName`;缺省 / `force` 最小化先还原;`mode: 'moveTop'` 只移到最上层,`mode: 'force'` 抢到前台) |
 
 ## E2E

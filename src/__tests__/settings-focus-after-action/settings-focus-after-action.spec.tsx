@@ -337,4 +337,12 @@ describe('市场卡片安装:aria-disabled 保持可聚焦,防重复触发', () 
       expect(m[0]).toContain('[aria-disabled="true"]');
     }
   });
+
+  it('design IconButton:aria-disabled 与 :disabled 同一视觉,hover 不变色(工作区信任「删除路径」进行中)', () => {
+    const css = readFileSync(join(process.cwd(), 'src/design/IconButton.css'), 'utf8');
+    expect(css).toMatch(/\.wm-icon-button:disabled,\s*\.wm-icon-button\[aria-disabled="true"\]\s*\{[^}]*opacity:\s*0\.35/);
+    const hovers = [...css.matchAll(/:hover:not\(([^)]*)\)/g)];
+    expect(hovers.length).toBeGreaterThan(0);
+    for (const m of hovers) expect(m[0]).toContain('[aria-disabled="true"]');
+  });
 });

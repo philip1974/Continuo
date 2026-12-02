@@ -53,6 +53,14 @@
   被禁用功能;未受信任 →「信任」(请 main 弹同一原生对话框,由用户决定);只因本文件夹条目受信任 →「不信任」(移除该条目);
   经上级受信任 → 说明「此文件夹通过以下受信任文件夹中的加粗条目得到信任。」(VSCode `canSetWorkspaceTrust`);已信任文件夹列表
   (覆盖当前文件夹的条目加粗)每项可「删除路径」。main 推送新状态后对话框重取信息。
+- 对话框画在触发它的窗口(popout 子窗里经命令面板打开 → 画在子窗,见 `popout-picker` 第 1 条);在子窗里按「信任」→ 原生信任
+  对话框挂在该子窗上(`REQUEST_TRUST` 可带 `{ popoutName }`,只决定挂在哪个窗口;main 按发起方打开的子窗认,找不到挂发起方窗口;
+  其它字段仍被拒。VSCode 对话框同样出在活动窗口)。
+- 操作后焦点(第 168 轮;VSCode `workspaceTrustEditor.ts` `render` / `WorkspaceTrustedUrisTable.delete`):进行中按钮用
+  `aria-disabled`(不用原生 `disabled`,焦点不丢;重复点击忽略)。「信任」/「不信任」后焦点在同一位置切换后的按钮上(VSCode 两个按钮
+  分在两栏,原按钮不在了聚焦 header —— 刻意差异:Continuo 只有一个操作位,切换后的按钮就在原处);操作位不在了(经上级受信任)→
+  对话框标题。「删除路径」该行消失后 → 原位置的下一行的删除按钮,没有则上一行,列表空了则「已信任的文件夹」标题(VSCode 删除即移焦点,
+  Continuo 等条目真正离开列表再移,同 `settings-focus-after-action` 受信任的域);其间焦点已被移到别处则不抢;删除失败焦点不动。
 
 ### 受限模式下的能力
 
@@ -70,6 +78,8 @@
 - `workspace-trust-ipc.spec.ts`:通道清单(无置信任通道)、notify-root 触发原生对话框、伪造入参 / 不受信任帧被拒、userData 持久化
   与重启读回、符号链接夹具下的上级路径、读失败提示、损坏隔离、E2E 默认开关
 - `git-gate.spec.ts`:受限模式 exec 探针零调用、信任后即时运行、状态未求出时不抢跑
-- `restricted-mode-ui.spec.tsx`:状态栏项、点击打开管理、命令、信任 / 不信任 / 删除、加粗继承条目、授权弹窗提示、git 刷新
+- `restricted-mode-ui.spec.tsx`:状态栏项、点击打开管理、命令、信任 / 不信任 / 删除、加粗继承条目、授权弹窗提示、git 刷新、
+  操作后焦点
+- popout 子窗里打开 / 原生对话框挂靠窗口:`popout-picker/popout-picker.spec.tsx`、`workspace-trust-ipc.spec.ts`
 - e2e `tests/e2e/workspace-trust.spec.ts`:打开新文件夹弹窗 → 不信任 → 状态栏受限、git 探针未运行 → 管理里信任 → 状态栏项消失、
   git 装饰出现;重启保留;已信任上级下的子文件夹不再询问

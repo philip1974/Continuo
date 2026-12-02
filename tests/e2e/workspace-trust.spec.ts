@@ -15,10 +15,14 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
+import { en } from '../../electron/shared/i18n-locales/en';
+import { ko } from '../../electron/shared/i18n-locales/ko';
+import { zh } from '../../electron/shared/i18n-locales/zh';
 
 // 状态栏项的可访问名 = VSCode ariaLabel「受限模式：某些功能已禁用…」(以可见文字开头)
 const RESTRICTED = /^(受限模式|Restricted Mode|제한 모드)/;
 const TRUST_BUTTON = /^(信任|Trust|신뢰)$/;
+const DONT_TRUST_BUTTON = new RegExp(`^(${[zh, en, ko].map((c) => c['workspace_trust.manage.dont_trust']).join('|')})$`);
 const TRUST_MESSAGE = /(是否信任此文件夹中的文件的作者|Do you trust the authors of the files in this folder|이 폴더에 있는 파일의 작성자를 신뢰합니까)/;
 
 interface TrustCall {
@@ -183,6 +187,60 @@ test('打开新文件夹 → 不信任:受限模式、不跑 git → 管理里�
   await expect(restrictedItem(second.win)).toHaveCount(0);
   const saved = JSON.parse(readFileSync(path.join(ud, 'workspace-trust.json'), 'utf8')) as { trusted: string[] };
   expect(saved.trusted).toEqual([repo]);
+});
+
+// 第 168 轮 B 组审计:按「信任」「不信任」「删除路径」后焦点掉到 body(进行中原生 disabled 让获焦按钮失焦,删除的行连同按钮消失)
+test('管理工作区信任:键盘按「信任」/「不信任」/「删除路径」后焦点留在对话框里的对应位置', async () => {
+  test.setTimeout(120_000);
+  const { base, env } = makeBase();
+  const repo = path.join(base, 'repo');
+  const p1 = path.join(base, 'p1');
+  const p2 = path.join(base, 'p2');
+  for (const d of [repo, p1, p2]) {
+    mkdirSync(d);
+    writeFileSync(path.join(d, 'file.txt'), 'x\n');
+  }
+  const ud = path.join(base, 'ud');
+  mkdirSync(ud);
+  // repo 问过且不信任(打开时不再询问);已信任 p1、p2
+  writeFileSync(path.join(ud, 'workspace-trust.json'), JSON.stringify({ version: 1, trusted: [p1, p2], prompted: [repo] }));
+
+  const { app, win } = await launch(ud, env);
+  await stubTrustDialog(app);
+  await openFolder(app, win, repo);
+  await expect(restrictedItem(win)).toBeVisible({ timeout: 10_000 });
+  expect(await trustCalls(app)).toHaveLength(0);
+
+  await setTrustAnswer(app, 0, false);
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.trust.manage'))).toBe(true);
+  const modal = win.getByRole('dialog');
+  const active = () =>
+    win.evaluate(() => {
+      const el = document.activeElement;
+      return el === null || el === document.body ? 'body' : `${el.tagName}:${el.getAttribute('aria-label') ?? el.textContent ?? ''}`;
+    });
+
+  const trust = modal.getByRole('button', { name: TRUST_BUTTON });
+  await trust.focus();
+  await win.keyboard.press('Enter');
+  await expect.poll(async () => (await trustCalls(app)).length).toBe(1);
+  const dontTrust = modal.getByRole('button', { name: DONT_TRUST_BUTTON });
+  await expect(dontTrust).toBeVisible({ timeout: 10_000 });
+  await expect(dontTrust).toBeFocused();
+
+  await win.keyboard.press('Enter');
+  await expect(modal.getByRole('button', { name: TRUST_BUTTON })).toBeFocused({ timeout: 10_000 });
+  await expect(restrictedItem(win)).toBeVisible({ timeout: 10_000 });
+
+  const remove = (dir: string) => modal.getByRole('button', { name: new RegExp(`${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) });
+  await remove(p1).focus();
+  await win.keyboard.press('Enter');
+  await expect(modal.getByText(p1, { exact: true })).toHaveCount(0, { timeout: 10_000 });
+  await expect(remove(p2)).toBeFocused();
+  await win.keyboard.press('Enter');
+  await expect(modal.getByText(p2, { exact: true })).toHaveCount(0, { timeout: 10_000 });
+  await expect(modal.getByRole('heading', { level: 3 })).toBeFocused();
+  expect(await active()).not.toBe('body');
 });
 
 test('勾选「信任上级文件夹」→ 上级下的其它子文件夹不再询问;上级之外照常询问', async () => {

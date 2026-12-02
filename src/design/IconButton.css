@@ -19,7 +19,7 @@
 .wm-icon-button[data-size="sm"] { width: 24px; height: 24px; font-size: 13px; line-height: 1; }
 .wm-icon-button[data-size="md"] { width: 32px; height: 32px; font-size: 15px; line-height: 1; }
 
-.wm-icon-button:hover:not(:disabled) {
+.wm-icon-button:hover:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--md-state-hover);
   color: var(--md-on-surface);
 }
@@ -37,7 +37,9 @@
   outline-offset: 2px;
 }
 
-.wm-icon-button:disabled {
+/* aria-disabled="true":不可用但仍可聚焦(进行中的操作按钮,焦点不丢),视觉与 :disabled 一致;点击由调用方忽略(同 Button)。 */
+.wm-icon-button:disabled,
+.wm-icon-button[aria-disabled="true"] {
   opacity: 0.35;
   cursor: not-allowed;
 }

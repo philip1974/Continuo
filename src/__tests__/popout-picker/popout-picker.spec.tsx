@@ -45,6 +45,7 @@ import { navigationStack, resetNavigationHistory } from '@/panels/Editor/navigat
 import { reopenClosedEditor } from '@/panels/Editor/reopen-closed-editor';
 import { clearRecentlyClosedEditors, pushRecentlyClosedEditor } from '@/panels/Editor/recently-closed-editors';
 import type { EditorFileDeps } from '@/panels/Editor/editor-file-actions';
+import { MANAGE_WORKSPACE_TRUST_COMMAND_ID, useManageWorkspaceTrustStore } from '@/shell/workspace-trust/WorkspaceTrust';
 
 class NoopResizeObserver {
   observe() {}
@@ -97,7 +98,7 @@ beforeEach(() => {
   focusWindow.mockClear();
   _resetLmApiForTest();
   vi.stubGlobal('api', { window: { focus: focusWindow, setMenuKeybindings: vi.fn(async () => ({ ok: true })) } });
-  for (const store of [useQuickOpenStore, useCommandPaletteStore, useOpenRecentStore]) store.getState().close();
+  for (const store of [useQuickOpenStore, useCommandPaletteStore, useOpenRecentStore, useManageWorkspaceTrustStore]) store.getState().close();
 });
 
 afterEach(() => {
@@ -188,6 +189,41 @@ describe('1. 选择器画在触发它的窗口', () => {
     await waitFor(() => expect(dialogIn(win.document)).not.toBeNull());
     expect(dialogIn(document)).toBeNull();
     expect(useQuickOpenStore.getState().isOpen).toBe(true);
+  });
+
+  // 第 168 轮 B 组审计:此前对话框固定挂在主窗,焦点留在子窗
+  it('子窗获焦时执行「管理工作区信任」→ 对话框画在子窗(焦点在其中);「信任」的原生对话框挂在该子窗;Esc 在子窗关闭', async () => {
+    const { win } = withPopout();
+    win.name = 'popout-trust';
+    vi.spyOn(win.document, 'hasFocus').mockReturnValue(true);
+    const requestTrust = vi.fn(async (_input?: unknown) => ({ ok: true, data: false }));
+    const trustInfo = { root: '/w', trusted: false, trustedBy: [], canUntrust: false, folders: [], persistBlocked: false };
+    vi.stubGlobal('api', {
+      window: { focus: focusWindow, setMenuKeybindings: vi.fn(async () => ({ ok: true })) },
+      workspaceTrust: { getInfo: vi.fn(async () => ({ ok: true, data: trustInfo })), requestTrust, removeFolder: vi.fn() },
+    });
+    _resetLmApiForTest();
+    render(<Harness />);
+    await act(async () => {
+      await coApp.commands.execute(MANAGE_WORKSPACE_TRUST_COMMAND_ID);
+    });
+    const dialog = await waitFor(() => {
+      const d = dialogIn(win.document);
+      expect(d).not.toBeNull();
+      return d!;
+    });
+    expect(dialogIn(document)).toBeNull();
+    expect(dialog.contains(win.document.activeElement)).toBe(true);
+    expect(focusWindow).not.toHaveBeenCalled();
+    const trust = await waitFor(() => {
+      const b = [...dialog.querySelectorAll('button')].find((x) => x.textContent === '信任');
+      expect(b).toBeDefined();
+      return b!;
+    });
+    fireEvent.click(trust);
+    await waitFor(() => expect(requestTrust).toHaveBeenCalledWith({ popoutName: 'popout-trust' }));
+    fireEvent.keyDown(win.document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(dialogIn(win.document)).toBeNull());
   });
 
   it('选择器所在子窗关闭 → 选择器关闭(不退回主窗)', async () => {

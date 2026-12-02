@@ -34,6 +34,7 @@ import {
   UntrustedWorkspaceNote,
   WorkspaceTrustModal,
   manageWorkspaceTrustCommandSpec,
+  useManageWorkspaceTrustStore,
 } from '../../shell/workspace-trust/WorkspaceTrust';
 import { startWorkspaceTrustSync, useWorkspaceTrustStore } from '../../stores/workspace-trust.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
@@ -43,6 +44,7 @@ import { zh } from '../../../electron/shared/i18n-locales/zh';
 
 const ROOT = '/work/proj';
 const push = (s: WorkspaceTrustState) => act(() => h.onChanged!(s));
+const openManage = () => useManageWorkspaceTrustStore.getState().open();
 const info = (over: Partial<WorkspaceTrustInfo> = {}): WorkspaceTrustInfo => ({
   root: ROOT,
   trusted: false,
@@ -56,7 +58,8 @@ const info = (over: Partial<WorkspaceTrustInfo> = {}): WorkspaceTrustInfo => ({
 beforeEach(() => {
   startWorkspaceTrustSync();
   useWorkspaceStore.setState({ root: ROOT });
-  useWorkspaceTrustStore.setState({ state: null, manageOpen: false });
+  useWorkspaceTrustStore.setState({ state: null });
+  useManageWorkspaceTrustStore.getState().close();
   h.getInfo.mockResolvedValue({ ok: true, data: info() });
   h.requestTrust.mockResolvedValue({ ok: true, data: false });
   h.removeFolder.mockResolvedValue({ ok: true, data: undefined });
@@ -105,11 +108,11 @@ describe('管理工作区信任', () => {
       categoryKey: 'commands.workspaces.category',
     });
     void spec.fn();
-    expect(useWorkspaceTrustStore.getState().manageOpen).toBe(true);
+    expect(useManageWorkspaceTrustStore.getState().isOpen).toBe(true);
   });
 
   it('未受信任:「信任」只调用 requestTrust(由 main 弹原生对话框决定),不调用任何置信任的接口;结果推来后界面更新', async () => {
-    useWorkspaceTrustStore.setState({ manageOpen: true });
+    openManage();
     render(<WorkspaceTrustModal />);
     const trustButton = await screen.findByRole('button', { name: zh['workspace_trust.manage.trust'] });
     h.requestTrust.mockResolvedValueOnce({ ok: true, data: true });
@@ -127,7 +130,7 @@ describe('管理工作区信任', () => {
       ok: true,
       data: info({ trusted: true, trustedBy: [ROOT], canUntrust: true, folders: ['/a', ROOT] }),
     });
-    useWorkspaceTrustStore.setState({ manageOpen: true });
+    openManage();
     const view = render(<WorkspaceTrustModal />);
     fireEvent.click(await screen.findByRole('button', { name: zh['workspace_trust.manage.dont_trust'] }));
     await waitFor(() => expect(h.removeFolder).toHaveBeenCalledWith(ROOT));
@@ -139,8 +142,8 @@ describe('管理工作区信任', () => {
       ok: true,
       data: info({ trusted: true, trustedBy: ['/work'], canUntrust: false, folders: ['/work'] }),
     });
-    useWorkspaceTrustStore.setState({ manageOpen: false });
-    useWorkspaceTrustStore.setState({ manageOpen: true });
+    useManageWorkspaceTrustStore.getState().close();
+    openManage();
     render(<WorkspaceTrustModal />);
     expect(await screen.findByText(zh['workspace_trust.manage.trusted_via'])).toBeTruthy();
     expect(screen.queryByRole('button', { name: zh['workspace_trust.manage.dont_trust'] })).toBeNull();
@@ -148,7 +151,7 @@ describe('管理工作区信任', () => {
   });
 
   it('信任设置读盘失败(main 报 persistBlocked)→ 对话框写明「本次修改不会保存」;正常时不显示', async () => {
-    useWorkspaceTrustStore.setState({ manageOpen: true });
+    openManage();
     const view = render(<WorkspaceTrustModal />);
     await screen.findByRole('button', { name: zh['workspace_trust.manage.trust'] });
     expect(screen.queryByText(zh['workspace_trust.not_saved'])).toBeNull();
@@ -158,6 +161,110 @@ describe('管理工作区信任', () => {
     // 本次启动的静态状态:静态说明,不带 live 属性(与对话框内容同次出现的 live region 多数读屏也不播)
     const note = await screen.findByText(zh['workspace_trust.not_saved']);
     expect(note.matches('[role], [aria-live]')).toBe(false);
+  });
+});
+
+// 第 168 轮 B 组审计:按「不信任」「信任」「删除路径」后焦点掉到 body(进行中原生 disabled 让获焦按钮失焦,删除的行连同按钮消失)。
+// VSCode workspaceTrustEditor:按钮执行中不可用但焦点不丢,重画后聚焦原操作按钮(不在了聚焦 header);删除条目后焦点到下一行,
+// 没有则上一行。
+describe('操作后焦点不掉到 body', () => {
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void;
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+  const removeButton = (folder: string) =>
+    screen.getByRole('button', { name: `${zh['workspace_trust.manage.remove']}：${folder}` });
+
+  it('「信任」进行中:按钮 aria-disabled 但不用原生 disabled、保持焦点、重复点击不再请求;信任后焦点在同一位置的「不信任」上', async () => {
+    openManage();
+    render(<WorkspaceTrustModal />);
+    const trustButton = await screen.findByRole('button', { name: zh['workspace_trust.manage.trust'] });
+    const pending = deferred<{ ok: true; data: boolean }>();
+    h.requestTrust.mockReturnValueOnce(pending.promise);
+    trustButton.focus();
+    fireEvent.click(trustButton);
+    await waitFor(() => expect(trustButton.getAttribute('aria-disabled')).toBe('true'));
+    expect((trustButton as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(trustButton);
+    fireEvent.click(trustButton);
+    expect(h.requestTrust).toHaveBeenCalledTimes(1);
+
+    h.getInfo.mockResolvedValue({ ok: true, data: info({ trusted: true, trustedBy: [ROOT], canUntrust: true, folders: [ROOT] }) });
+    await act(async () => pending.resolve({ ok: true, data: true }));
+    const dontTrust = await screen.findByRole('button', { name: zh['workspace_trust.manage.dont_trust'] });
+    await waitFor(() => expect(dontTrust.getAttribute('aria-disabled')).toBeNull());
+    expect(document.activeElement).toBe(dontTrust);
+
+    // 「不信任」→ 焦点在「信任」上
+    h.getInfo.mockResolvedValue({ ok: true, data: info() });
+    fireEvent.click(dontTrust);
+    const again = await screen.findByRole('button', { name: zh['workspace_trust.manage.trust'] });
+    await waitFor(() => expect(again.getAttribute('aria-disabled')).toBeNull());
+    expect(document.activeElement).toBe(again);
+  });
+
+  it('信任后操作按钮不在了(经上级受信任,不能单独不信任)→ 焦点到对话框标题', async () => {
+    openManage();
+    render(<WorkspaceTrustModal />);
+    const trustButton = await screen.findByRole('button', { name: zh['workspace_trust.manage.trust'] });
+    h.requestTrust.mockResolvedValueOnce({ ok: true, data: true });
+    h.getInfo.mockResolvedValue({ ok: true, data: info({ trusted: true, trustedBy: ['/work'], canUntrust: false, folders: ['/work'] }) });
+    trustButton.focus();
+    fireEvent.click(trustButton);
+    await screen.findByText(zh['workspace_trust.manage.trusted_via']);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2 })));
+  });
+
+  it('删除路径 → 焦点到原位置的下一行的删除按钮,没有则上一行,列表空了则到「已信任的文件夹」标题', async () => {
+    let folders = ['/a', '/b', '/c'];
+    h.getInfo.mockImplementation(async () => ({ ok: true, data: info({ folders }) }));
+    h.removeFolder.mockImplementation(async (f: string) => {
+      folders = folders.filter((x) => x !== f);
+      return { ok: true, data: undefined };
+    });
+    openManage();
+    render(<WorkspaceTrustModal />);
+    const removeAndExpect = async (folder: string, expected: () => HTMLElement) => {
+      const button = removeButton(folder);
+      button.focus();
+      fireEvent.click(button);
+      await waitFor(() => expect(screen.queryByText(folder)).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(expected()));
+    };
+    await screen.findByText('/b');
+    await removeAndExpect('/b', () => removeButton('/c'));
+    await removeAndExpect('/c', () => removeButton('/a'));
+    await removeAndExpect('/a', () => screen.getByRole('heading', { level: 3, name: zh['workspace_trust.manage.folders_title'] }));
+  });
+
+  it('删除进行中焦点已被移到别处 → 不抢;删除失败(条目仍在)→ 焦点留在删除按钮', async () => {
+    let folders = ['/a', '/b'];
+    h.getInfo.mockImplementation(async () => ({ ok: true, data: info({ folders }) }));
+    const pending = deferred<{ ok: true; data: undefined }>();
+    h.removeFolder.mockReturnValueOnce(pending.promise);
+    openManage();
+    render(<WorkspaceTrustModal />);
+    await screen.findByText('/a');
+    const button = removeButton('/a');
+    button.focus();
+    fireEvent.click(button);
+    const close = screen.getByRole('button', { name: zh['workspace_trust.manage.close'] });
+    close.focus();
+    folders = ['/b'];
+    await act(async () => pending.resolve({ ok: true, data: undefined }));
+    await waitFor(() => expect(screen.queryByText('/a')).toBeNull());
+    expect(document.activeElement).toBe(close);
+
+    h.removeFolder.mockResolvedValueOnce({ ok: false, code: 'X', message: 'nope' });
+    const b = removeButton('/b');
+    b.focus();
+    fireEvent.click(b);
+    await waitFor(() => expect(h.removeFolder).toHaveBeenCalledWith('/b'));
+    await waitFor(() => expect(b.getAttribute('aria-disabled')).toBeNull());
+    expect(document.activeElement).toBe(b);
   });
 });
 

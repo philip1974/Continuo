@@ -21,7 +21,6 @@ import { PermissionPrompt } from '@/plugins/permissions/PermissionPrompt';
 import { PluginFailureNotifier } from '@/plugins/PluginFailureNotifier';
 import { AgentAuthPrompt } from './AgentAuthPrompt';
 import { AgentAuthPopoutHint } from './AgentAuthPopoutHint';
-import { WorkspaceTrustModal } from './workspace-trust/WorkspaceTrust';
 import { coApp } from '@/plugins/co-app';
 import { coApi } from '@/lib/co-api';
 import { isPopoutWindow } from '@/lib/popout-mode';
@@ -134,7 +133,6 @@ function MainApp() {
       <AgentAuthPrompt />
       {/* 授权弹窗显示期间,popout 子窗里提示到主窗口应答(子窗不能批准) */}
       <AgentAuthPopoutHint />
-      <WorkspaceTrustModal />
       {/* 插件激活 / 渲染失败主动 error 通知(BDD: plugin-failure-notify) */}
       <PluginFailureNotifier />
       {/* 开发人员: 切换屏幕录制模式(BDD: src/__tests__/screencast-mode/) */}

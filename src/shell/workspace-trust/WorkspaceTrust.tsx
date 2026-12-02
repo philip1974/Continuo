@@ -5,8 +5,10 @@
 // 「信任」只请 main 弹原生信任对话框(由用户在原生对话框里决定),renderer 没有直接置信任的入口;「不信任」/ 删除条目只收紧。
 // BDD: src/__tests__/workspace-trust/
 
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { create } from 'zustand';
 import { Button, IconButton, Modal } from '@/design';
+import { createPickerSlice, type PickerSlice } from '@/plugins/picker/picker-slice';
 import { useT, t as translate } from '@/i18n';
 import { coApi } from '@/lib/co-api';
 import { createLatestGuard } from '@/lib/latest-wins';
@@ -50,8 +52,16 @@ export function useWorkspaceRestricted(): boolean {
 
 export const MANAGE_WORKSPACE_TRUST_COMMAND_ID = 'workbench.trust.manage';
 
+/**
+ * 管理工作区信任对话框的开关与所在窗口:画在触发它的窗口(popout 子窗里经命令面板 / 热键打开 → 画在子窗;同选择器、清除历史
+ * 确认框,picker 切片的 hostDocument + PickerPortal)。BDD: src/__tests__/popout-picker/
+ */
+export const useManageWorkspaceTrustStore = create<PickerSlice>((set) =>
+  createPickerSlice(set as Parameters<typeof createPickerSlice>[0]),
+);
+
 export function openManageWorkspaceTrust(): void {
-  useWorkspaceTrustStore.getState().setManageOpen(true);
+  useManageWorkspaceTrustStore.getState().open();
 }
 
 /** 命令面板「工作区: 管理工作区信任」(VSCode workbench.trust.manage)。 */
@@ -108,10 +118,24 @@ export function UntrustedWorkspaceNote() {
   );
 }
 
-/** 管理工作区信任对话框(manageOpen 时挂载)。 */
+/** 管理工作区信任对话框(打开时挂载;App 顶层经 PickerPortal 画在触发它的窗口)。 */
 export function WorkspaceTrustModal() {
-  const open = useWorkspaceTrustStore((s) => s.manageOpen);
+  const open = useManageWorkspaceTrustStore((s) => s.isOpen);
   return open ? <WorkspaceTrustModalBody /> : null;
+}
+
+/**
+ * 操作完成后焦点交还到哪里(VSCode workspaceTrustEditor.render:重画后聚焦原操作按钮,不在了聚焦 header;
+ * WorkspaceTrustedUrisTable.delete:删除条目后焦点到下一行,没有则上一行)。origin = 被按下的按钮。
+ */
+type PendingFocus =
+  | { readonly kind: 'action'; readonly origin: HTMLElement }
+  | { readonly kind: 'remove'; readonly origin: HTMLElement; readonly index: number };
+
+/** 按钮所在的 popout 子窗名(原生信任对话框挂在那个子窗上);在主窗 → undefined。 */
+function popoutNameOf(el: HTMLElement): string | undefined {
+  const view = el.ownerDocument.defaultView;
+  return view === null || view === window || view.name === '' ? undefined : view.name;
 }
 
 function WorkspaceTrustModalBody() {
@@ -121,8 +145,14 @@ function WorkspaceTrustModalBody() {
   const state = useWorkspaceTrustStore((s) => s.state);
   const [info, setInfo] = useState<WorkspaceTrustInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const pendingFocus = useRef<PendingFocus | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const actionRowRef = useRef<HTMLDivElement>(null);
+  const foldersTitleRef = useRef<HTMLHeadingElement>(null);
+  const foldersListRef = useRef<HTMLUListElement>(null);
   const [guard] = useState(createLatestGuard);
-  const close = useCallback(() => useWorkspaceTrustStore.getState().setManageOpen(false), []);
+  const close = useCallback(() => useManageWorkspaceTrustStore.getState().close(), []);
 
   const reload = useCallback(async () => {
     const isLatest = guard.begin();
@@ -140,7 +170,14 @@ function WorkspaceTrustModalBody() {
     void reload();
   }, [reload, state]);
 
-  const act = async (run: () => Promise<{ ok: boolean; code?: string; message?: string }>): Promise<void> => {
+  // 进行中按钮用 aria-disabled(不用原生 disabled):被按下的按钮保持可聚焦,焦点不掉到 body;重复点击在这里忽略
+  const act = async (
+    focus: PendingFocus,
+    run: () => Promise<{ ok: boolean; code?: string; message?: string }>,
+  ): Promise<void> => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    pendingFocus.current = focus;
     setBusy(true);
     try {
       const r = await run();
@@ -148,15 +185,44 @@ function WorkspaceTrustModalBody() {
     } catch (err) {
       notifyThrownError(err);
     } finally {
-      setBusy(false);
+      // 先重取再结束 busy:下面的焦点交还看到的是操作后的列表
       await reload();
+      busyRef.current = false;
+      setBusy(false);
     }
   };
+
+  // 被按下的按钮随重画消失(删除的那一行 / 信任状态变化后操作按钮不在了)→ 焦点交给最近的位置;按钮还在(操作没生效,或「信任」
+  // 与「不信任」互换时 React 复用同一个按钮)→ 焦点本就在它上面,操作结束即放下。焦点已被移到别处(不在 body)→ 不抢。
+  useLayoutEffect(() => {
+    const p = pendingFocus.current;
+    if (p === null) return;
+    if (p.origin.isConnected) {
+      if (!busy) pendingFocus.current = null;
+      return;
+    }
+    pendingFocus.current = null;
+    const doc = p.origin.ownerDocument;
+    const active = doc.activeElement;
+    if (active !== null && active !== doc.body) return;
+    let target: HTMLElement | null | undefined;
+    if (p.kind === 'action') {
+      target = actionRowRef.current?.querySelector('button') ?? titleRef.current;
+    } else {
+      const buttons = foldersListRef.current?.querySelectorAll<HTMLElement>('button');
+      target = buttons?.[p.index] ?? buttons?.[p.index - 1] ?? foldersTitleRef.current;
+    }
+    target?.focus();
+  }, [info, busy]);
+
+  const onRemove = (e: MouseEvent<HTMLElement>, folder: string, index: number) =>
+    void act({ kind: 'remove', origin: e.currentTarget, index }, () => coApi.workspaceTrust.removeFolder(folder));
 
   const trustedBy = new Set(info?.trustedBy ?? []);
   return (
     <Modal visible onClose={close} size="md" aria-labelledby={titleId} aria-describedby={descriptionId}>
-      <h2 id={titleId} className="mb-1 flex items-center gap-1.5 text-sm font-medium text-fg">
+      {/* tabIndex=-1:操作后原操作按钮不在了(经上级受信任,不能再单独不信任)时焦点的落点(VSCode 聚焦 header)。 */}
+      <h2 ref={titleRef} id={titleId} tabIndex={-1} className="mb-1 flex items-center gap-1.5 text-sm font-medium text-fg outline-none">
         <span className="text-warning">
           <ShieldIcon size={14} />
         </span>
@@ -201,32 +267,54 @@ function WorkspaceTrustModalBody() {
             )}
           </div>
           {info.root !== null && (!info.trusted || info.canUntrust) ? (
-            <div className="mb-4 flex justify-start">
+            <div ref={actionRowRef} className="mb-4 flex justify-start">
               {info.trusted ? (
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={busy}
-                  onClick={() => void act(() => coApi.workspaceTrust.removeFolder(info.trustedBy[0]!))}
+                  aria-disabled={busy || undefined}
+                  onClick={(e) => {
+                    const folder = info.trustedBy[0]!;
+                    void act({ kind: 'action', origin: e.currentTarget }, () => coApi.workspaceTrust.removeFolder(folder));
+                  }}
                 >
                   {t('workspace_trust.manage.dont_trust')}
                 </Button>
               ) : (
-                <Button size="sm" variant="primary" disabled={busy} onClick={() => void act(() => coApi.workspaceTrust.requestTrust())}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  aria-disabled={busy || undefined}
+                  onClick={(e) => {
+                    const popoutName = popoutNameOf(e.currentTarget);
+                    void act({ kind: 'action', origin: e.currentTarget }, () =>
+                      popoutName === undefined
+                        ? coApi.workspaceTrust.requestTrust()
+                        : coApi.workspaceTrust.requestTrust({ popoutName }),
+                    );
+                  }}
+                >
                   {t('workspace_trust.manage.trust')}
                 </Button>
               )}
             </div>
           ) : null}
-          <h3 className="mb-1 text-xs font-medium text-fg">{t('workspace_trust.manage.folders_title')}</h3>
+          {/* tabIndex=-1:删掉最后一个已信任文件夹后焦点的落点(程序化聚焦,不进 Tab 序)。 */}
+          <h3 ref={foldersTitleRef} tabIndex={-1} className="mb-1 text-xs font-medium text-fg outline-none">
+            {t('workspace_trust.manage.folders_title')}
+          </h3>
           <p className="mb-2 text-xs text-fg-muted">
             {info.folders.length > 0
               ? t('workspace_trust.manage.folders_description')
               : t('workspace_trust.manage.folders_empty')}
           </p>
           {info.folders.length > 0 ? (
-            <ul className="mb-3 max-h-60 overflow-auto rounded border border-line" aria-label={t('workspace_trust.manage.folders_title')}>
-              {info.folders.map((folder) => (
+            <ul
+              ref={foldersListRef}
+              className="mb-3 max-h-60 overflow-auto rounded border border-line"
+              aria-label={t('workspace_trust.manage.folders_title')}
+            >
+              {info.folders.map((folder, index) => (
                 <li
                   key={folder}
                   data-trusted-folder={folder}
@@ -237,10 +325,10 @@ function WorkspaceTrustModalBody() {
                   </span>
                   <IconButton
                     size="xs"
-                    disabled={busy}
+                    aria-disabled={busy || undefined}
                     title={t('workspace_trust.manage.remove')}
                     aria-label={t('common.label_detail', { label: t('workspace_trust.manage.remove'), detail: folder })}
-                    onClick={() => void act(() => coApi.workspaceTrust.removeFolder(folder))}
+                    onClick={(e) => onRemove(e, folder, index)}
                   >
                     ×
                   </IconButton>

@@ -29,3 +29,4 @@
 | `src/plugins/settings/TrustedDomainsSettingRow.tsx` | 移除受信任的域后焦点 |
 | `src/marketplace/MarketplaceTab.tsx` | 卡片按钮 aria-disabled |
 | `src/design/Button.css` | aria-disabled 视觉 |
+| `src/design/IconButton.css` | aria-disabled 视觉(同 Button;用于管理工作区信任「删除路径」,焦点规则见 `workspace-trust`) |

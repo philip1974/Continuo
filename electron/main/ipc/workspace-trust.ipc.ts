@@ -15,6 +15,8 @@ import { atomicWriteJson } from '../lib/atomic-write';
 import { readFileCappedFd } from '../lib/read-fh-capped';
 import { quarantineCorruptFile } from '../lib/corrupt-snapshot';
 import { trySend } from '../lib/try-send';
+import { ownedPopoutWindow } from '../lib/popout-window';
+import { POPOUT_NAME_MAX } from '../../shared/window-channels';
 import { getMainT } from '../i18n';
 import { ERROR_CODES } from '../../shared/error-codes';
 import { ROOT_MAX } from '../../shared/window-create-schema';
@@ -102,6 +104,8 @@ export function getWorkspaceTrust(): WorkspaceTrustService | null {
 }
 
 const RemoveFolderInput = z.object({ path: z.string().min(1).max(ROOT_MAX) });
+// 只有「对话框挂在哪个窗口」;不接受任何别的字段(塞 { trusted: true } 被拒),结果仍只来自用户在原生对话框里的点击
+const RequestTrustInput = z.object({ popoutName: z.string().min(1).max(POPOUT_NAME_MAX) }).strict().optional();
 
 export function registerWorkspaceTrustIpc(): void {
   const file = path.join(app.getPath('userData'), WORKSPACE_TRUST_FILE_NAME);
@@ -122,8 +126,12 @@ export function registerWorkspaceTrustIpc(): void {
   safeHandleWithWindow(WORKSPACE_TRUST_CHANNELS.GET_INFO, NoInput, (_input, win) => svc.getInfo(win.id), ERROR_CODES.NO_WINDOW);
   safeHandleWithWindow(
     WORKSPACE_TRUST_CHANNELS.REQUEST_TRUST,
-    NoInput,
-    (_input, win) => svc.requestTrust(win.id),
+    RequestTrustInput,
+    // 管理对话框画在 popout 子窗(从子窗打开)→ 原生对话框挂在发起方打开的那个子窗上;找不到(已关 / 不归发起方)→ 发起方窗口
+    (input, win) => {
+      const dialogWin = input?.popoutName === undefined ? win : (ownedPopoutWindow(win, input.popoutName) ?? win);
+      return svc.requestTrust(win.id, dialogWin.id);
+    },
     ERROR_CODES.NO_WINDOW,
   );
   safeHandle(WORKSPACE_TRUST_CHANNELS.REMOVE_FOLDER, RemoveFolderInput, (input) => svc.removeFolder(input.path));

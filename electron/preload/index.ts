@@ -257,7 +257,9 @@ const api = {
    */
   workspaceTrust: {
     getInfo: (): Promise<IpcResult<WorkspaceTrustInfo>> => ipcRenderer.invoke(WORKSPACE_TRUST_CHANNELS.GET_INFO),
-    requestTrust: (): Promise<IpcResult<boolean>> => ipcRenderer.invoke(WORKSPACE_TRUST_CHANNELS.REQUEST_TRUST),
+    /** popoutName:原生对话框挂在本窗口打开的哪个 popout 子窗上(管理对话框画在那里);缺省 = 本窗口。 */
+    requestTrust: (input?: { readonly popoutName: string }): Promise<IpcResult<boolean>> =>
+      ipcRenderer.invoke(WORKSPACE_TRUST_CHANNELS.REQUEST_TRUST, input),
     removeFolder: (path: string): Promise<IpcResult<void>> =>
       ipcRenderer.invoke(WORKSPACE_TRUST_CHANNELS.REMOVE_FOLDER, { path }),
     onChanged: (cb: (state: WorkspaceTrustState) => void): (() => void) =>

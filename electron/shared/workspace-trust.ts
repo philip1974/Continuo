@@ -9,7 +9,10 @@ export const WORKSPACE_TRUST_CHANNELS = {
   CHANGED: 'workspace-trust:changed',
   /** renderer → main(invoke):管理界面要的信息(当前文件夹状态 + 已信任文件夹列表)。 */
   GET_INFO: 'workspace-trust:get-info',
-  /** renderer → main(invoke):为本窗口当前文件夹弹信任对话框(main 原生对话框,用户决定);返回之后是否受信任。 */
+  /**
+   * renderer → main(invoke,可选 `{ popoutName }` = 对话框挂在发起方的哪个 popout 子窗):为本窗口当前文件夹弹信任对话框
+   *(main 原生对话框,用户决定);返回之后是否受信任。
+   */
   REQUEST_TRUST: 'workspace-trust:request-trust',
   /** renderer → main(invoke,`{ path }`):从已信任列表移除一项(只收紧,不放宽)。 */
   REMOVE_FOLDER: 'workspace-trust:remove-folder',

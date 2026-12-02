@@ -186,8 +186,10 @@ describe('workspace-trust 服务', () => {
     await flush();
     expect(await svc.requestTrust(1)).toBe(false);
     expect(last(1)?.trusted).toBe(false);
-    expect(await svc.requestTrust(1)).toBe(true);
+    expect(await svc.requestTrust(1, 9)).toBe(true);
     expect(prompts).toHaveLength(3);
+    // 对话框挂在指定窗口(管理对话框所在的 popout 子窗);缺省 = 本窗口
+    expect(prompts.map((p) => p.windowId)).toEqual([1, 1, 9]);
     expect(last(1)?.trusted).toBe(true);
     // 已受信任时不再弹
     expect(await svc.requestTrust(1)).toBe(true);

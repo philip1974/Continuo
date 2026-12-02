@@ -53,6 +53,7 @@ import { setMenuChecked } from '../menu-checked';
 import { getWindowTheme, setWindowTheme } from '../services/window-theme.service';
 import { setWindowZoomLevel } from '../services/window-zoom.service';
 import { menuCommandTargetWindow } from '../lib/menu-command';
+import { ownedPopoutWindow } from '../lib/popout-window';
 import { getWorkspaceTrust } from './workspace-trust.ipc';
 import { syncSystemRecentDocuments } from '../services/mac-recent-documents';
 import { dropWindowCommand, takeWindowCommand } from '../lib/pending-window-commands';
@@ -291,18 +292,6 @@ const SetMenuKeybindingsInput = z
   .strict();
 // 勾选项的勾选状态:键只限勾选项 id。
 const SetMenuCheckedInput = z.object({ checked: z.partialRecord(z.enum(MENU_CHECKBOX_IDS), z.boolean()) }).strict();
-
-/**
- * owner(主窗)打开的、window.open 名为 name 的 dockview popout 子窗;没有 / 不归 owner → null。popout 子窗界面跑在主窗
- * renderer,其 IPC 的 sender 是主窗,子窗只能按名字认(dockview 每个 popout 组的名字唯一)。
- */
-function ownedPopoutWindow(owner: BrowserWindow, name: string): BrowserWindow | null {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win === owner || win.isDestroyed() || win.webContents.isDestroyed()) continue;
-    if (win.webContents.mainFrame.name === name && menuCommandTargetWindow(win) === owner) return win;
-  }
-  return null;
-}
 
 function applyWindowViewAction(win: BrowserWindow, action: WindowViewAction, reload: (win: BrowserWindow) => void): void {
   switch (action) {

@@ -24,6 +24,7 @@ import {
 } from '../../shared/workspace-trust';
 
 export interface TrustPromptRequest {
+  /** 对话框挂在哪个窗口。 */
   readonly windowId: number;
   /** 窗口上报的根(对话框里显示)。 */
   readonly root: string;
@@ -60,8 +61,11 @@ export interface WorkspaceTrustService {
   /** 窗口当前根(须等于 expectedRoot)是否受信任;状态未求出时等它求出。根不符 / 未登记 → false。 */
   isWindowTrusted(windowId: number, expectedRoot: string): Promise<boolean>;
   getInfo(windowId: number): Promise<WorkspaceTrustInfo>;
-  /** 为窗口当前文件夹弹信任对话框(已受信任则不弹);返回之后是否受信任。 */
-  requestTrust(windowId: number): Promise<boolean>;
+  /**
+   * 为窗口当前文件夹弹信任对话框(已受信任则不弹);返回之后是否受信任。dialogWindowId:对话框挂在哪个窗口(管理对话框画在
+   * popout 子窗时 = 该子窗,VSCode 对话框同样出在活动窗口);缺省 = windowId。同一文件夹已有对话框在问 → 等它,不另弹。
+   */
+  requestTrust(windowId: number, dialogWindowId?: number): Promise<boolean>;
   /** 从已信任列表移除一项(按同一路径语义匹配)。 */
   removeFolder(folder: string): Promise<void>;
 }
@@ -135,7 +139,7 @@ export function createWorkspaceTrustService(deps: WorkspaceTrustDeps): Workspace
   };
 
   /** 弹信任对话框(同一文件夹单飞)并记录结果。 */
-  const runPrompt = (windowId: number, root: string, c: string): Promise<void> => {
+  const runPrompt = (dialogWindowId: number, root: string, c: string): Promise<void> => {
     const key = fold(c);
     const pending = prompts.get(key);
     if (pending) return pending;
@@ -144,7 +148,12 @@ export function createWorkspaceTrustService(deps: WorkspaceTrustDeps): Workspace
     const run = (async () => {
       let answer: TrustPromptAnswer;
       try {
-        answer = await deps.prompt({ windowId, root, parent: hasParent ? parent : null, persistBlocked: persistDisabled });
+        answer = await deps.prompt({
+          windowId: dialogWindowId,
+          root,
+          parent: hasParent ? parent : null,
+          persistBlocked: persistDisabled,
+        });
       } catch (err) {
         warn('[workspace-trust] prompt failed', err);
         answer = null;
@@ -210,11 +219,11 @@ export function createWorkspaceTrustService(deps: WorkspaceTrustDeps): Workspace
         persistBlocked,
       };
     },
-    async requestTrust(windowId) {
+    async requestTrust(windowId, dialogWindowId = windowId) {
       const entry = entryFor(windowId);
       if (!entry) return true;
       const c = await entry.canonical;
-      if (!isTrusted(c)) await runPrompt(windowId, entry.root, c);
+      if (!isTrusted(c)) await runPrompt(dialogWindowId, entry.root, c);
       return isTrusted(c);
     },
     async removeFolder(folder) {
