@@ -68,6 +68,11 @@
 - 刻意差异:拖回原父文件夹(非复制)仍显示落点反馈、松手不动(VSCode 不显示反馈)—— `tree-config.ts` canDrop 刻意放行此情况
   (拦掉会让库的 `getDragTarget` 递归把落点解析成上一级目录),高亮与 canDrop 一致
 
+### 右键菜单开着时从 Finder 拖到树(第 139 轮 A2)
+- 资源管理器 / 终端 / tab 等 Radix 右键菜单开着时拖入:进入窗口即关闭菜单(`os-file-drop/menu-open-drag.spec.tsx`),
+  之后落到文件夹行照常复制进该文件夹,不再落到窗口级 drop(修前:文件在编辑器打开、文件夹直接换掉工作区)。
+  e2e `tests/e2e/os-file-drop.spec.ts`「资源管理器右键菜单开着时从 Finder 拖到树的文件夹行」
+
 ## 不在本主题验证
 
 - React DnD 事件实际触发(留 E2E 手动)

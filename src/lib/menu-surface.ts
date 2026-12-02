@@ -14,6 +14,24 @@ export const MENU_SURFACE_CLASS_NAME =
  */
 export const CONTEXT_MENU_CONTENT_CLASS_NAME = `min-w-[180px] max-h-[var(--radix-context-menu-content-available-height)] ${MENU_SURFACE_CLASS_NAME}`;
 
+/**
+ * Radix ContextMenu.Content 的 ref:菜单开着时外部拖入(Finder 等)进入该文档即关闭菜单(在菜单上派发 Esc,同按 Esc 关闭,
+ * 焦点还原照旧)。Radix 模态菜单令 body pointer-events:none,拖放命中只剩 <html>,树 / 编辑器 / 终端都收不到 dragover / drop,
+ * 落到窗口级 drop(文件在编辑器打开、文件夹换掉工作区);关掉后 body 指针事件恢复,之后的 dragover / drop 落到实际元素。
+ * VSCode macOS 右键菜单是原生模态菜单,开始外部拖入之前菜单已关闭。菜单开着时应用内无法开始拖动,dragenter 只会来自外部。
+ * 监听挂在菜单所在文档(popout 子窗的菜单画在子窗),菜单卸载即移除(React 19 ref 清理)。BDD: src/__tests__/os-file-drop/
+ */
+export function dismissMenuOnDragEnter(content: HTMLElement | null): (() => void) | undefined {
+  if (content === null) return undefined;
+  const doc = content.ownerDocument;
+  const onDragEnter = () => {
+    const KeyboardEventCtor = doc.defaultView?.KeyboardEvent ?? KeyboardEvent;
+    content.dispatchEvent(new KeyboardEventCtor('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  };
+  doc.addEventListener('dragenter', onDragEnter, { capture: true, once: true });
+  return () => doc.removeEventListener('dragenter', onDragEnter, { capture: true });
+}
+
 /** 菜单离视口底边至少留的距离(px)。 */
 export const MENU_VIEWPORT_MARGIN = 4;
 

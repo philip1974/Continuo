@@ -10,7 +10,7 @@ import { useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { MenuItem } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { dispatchContextMenuAt, isContextMenuKey } from './context-menu-key';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME } from './menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, dismissMenuOnDragEnter } from './menu-surface';
 
 export type TabMenuEntry =
   | {
@@ -81,6 +81,7 @@ export function TabContextMenu({
       {open && (
         <Menu.Portal container={portalHost}>
           <Menu.Content
+            ref={dismissMenuOnDragEnter}
             className={CONTEXT_MENU_CONTENT_CLASS_NAME}
             collisionPadding={8}
             onCloseAutoFocus={(e) => {

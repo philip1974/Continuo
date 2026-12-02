@@ -58,24 +58,6 @@ function pointInRect(
   );
 }
 
-/**
- * 该点最上层的元素。Radix 模态菜单(终端右键菜单等)打开时给 body 内联 pointer-events:none,命中只剩 <html>
- * (菜单内容自带 auto 仍可中)—— 此时临时去掉 body 的这条内联样式再命中一次、同步还原(不出帧,菜单不受影响),
- * 得到菜单之外实际在最上层的元素:拖到终端照常接管,浮动组盖着时仍让给浮动组。
- */
-function topElementAt(doc: Document, x: number, y: number): Element | null {
-  const hit = doc.elementFromPoint(x, y);
-  const body = doc.body;
-  if (body === null || (hit !== null && hit !== doc.documentElement) || body.style.pointerEvents !== 'none') return hit;
-  const priority = body.style.getPropertyPriority('pointer-events');
-  body.style.removeProperty('pointer-events');
-  try {
-    return doc.elementFromPoint(x, y);
-  } finally {
-    body.style.setProperty('pointer-events', 'none', priority);
-  }
-}
-
 export function useTerminalDragDrop({
   sessionId,
   focus,
@@ -102,8 +84,9 @@ export function useTerminalDragDrop({
       if (!pointInRect(e.clientX, e.clientY, dropZone.getBoundingClientRect())) return false;
       // 该点最上层的元素须属于本终端:浮动编辑器组等盖在终端上时让给上层(VSCode 终端拖放控制器只挂在
       // 终端容器上,只收落在终端自身 DOM 上的事件)。xterm canvas 是终端后代照常接管(topic-24);
-      // dockview 拖放指示层 pointer-events:none 不参与命中。popout 子窗按所在文档命中。
-      const hit = topElementAt(dropZone.ownerDocument, e.clientX, e.clientY);
+      // dockview 拖放指示层 pointer-events:none 不参与命中。popout 子窗按所在文档命中。右键菜单开着时外部拖入一进窗口
+      // 菜单即关闭(menu-surface dismissMenuOnDragEnter),body 指针事件恢复,这里照常命中。
+      const hit = dropZone.ownerDocument.elementFromPoint(e.clientX, e.clientY);
       return hit !== null && dropZone.contains(hit);
     };
 

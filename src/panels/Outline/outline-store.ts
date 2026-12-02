@@ -53,10 +53,10 @@ interface OutlineState extends OutlinePrefs {
    */
   readonly focusHandled: number;
   /**
-   * 结束尚未兑现的聚焦请求(VSCode outlinePane.focus() 是一次性的):返回是否有待兑现的请求。收起大纲、隐藏侧栏时作废
-   *(之后再展开 / 显示 / 解析完都不抢焦点);解析结束 / 失败 / 换文档时由大纲正文取走并兑现。
+   * 结束尚未兑现的聚焦请求(VSCode outlinePane.focus() 是一次性的):收起大纲、隐藏侧栏、换文档、解析失败时作废(之后再展开 /
+   * 显示 / 解析完都不抢焦点);解析完时由大纲正文兑现前调用。
    */
-  takeFocusRequest: () => boolean;
+  cancelFocusRequest: () => void;
   setExpanded: (expanded: boolean) => void;
   setFollowCursor: (follow: boolean) => void;
   setSortBy: (sortBy: OutlineSortBy) => void;
@@ -120,17 +120,12 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
   },
   focusRequest: 0,
   focusHandled: 0,
-  takeFocusRequest: () => {
-    const s = get();
-    if (s.focusHandled === s.focusRequest) return false;
-    set({ focusHandled: s.focusRequest });
-    return true;
-  },
+  cancelFocusRequest: () => set((s) => (s.focusHandled === s.focusRequest ? s : { focusHandled: s.focusRequest })),
   collapseAllRequest: 0,
   requestCollapseAll: () => set((s) => ({ collapseAllRequest: s.collapseAllRequest + 1 })),
   setExpanded: (expanded) => {
     if (get().expanded === expanded) return;
-    if (!expanded) get().takeFocusRequest();
+    if (!expanded) get().cancelFocusRequest();
     set({ expanded });
     persist(get());
   },
@@ -163,7 +158,7 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
 
 // 侧栏隐藏(⌘B 等)→ 作废尚未兑现的聚焦请求:之后显示侧栏不抢焦点(侧栏不保活时大纲随之卸载,所以在这里而非组件里监听)
 useLayoutUiStore.subscribe((s, prev) => {
-  if (prev.sidebarOpen && !s.sidebarOpen) useOutlineStore.getState().takeFocusRequest();
+  if (prev.sidebarOpen && !s.sidebarOpen) useOutlineStore.getState().cancelFocusRequest();
 });
 
 /** 测试用:恢复默认(不读 localStorage)。 */

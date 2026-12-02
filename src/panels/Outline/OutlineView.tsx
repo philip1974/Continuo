@@ -8,7 +8,6 @@
 // BDD: src/__tests__/markdown-outline/
 
 import {
-  useCallback,
   useContext,
   useEffect,
   useId,
@@ -18,7 +17,6 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent,
-  type RefObject,
 } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button, IconButton, Input, MenuItem } from '@/design';
@@ -67,19 +65,14 @@ export function OutlineSection() {
   const t = useT();
   const expanded = useOutlineStore((s) => s.expanded);
   const bodyId = useId();
-  const rootRef = useRef<HTMLElement>(null);
   return (
-    // 分区本身可经脚本聚焦(tabIndex=-1,不进 Tab 序):「聚焦到大纲视图」遇解析失败 / 解析中换文档时的落点
-    //(VSCode outlinePane.focus → ViewPane.focus → element.focus())
     <section
-      ref={rootRef}
-      tabIndex={-1}
       aria-label={t('panels.outline.title')}
       data-testid="outline-view"
-      className={`${expanded ? 'flex min-h-24 basis-2/5 flex-col' : 'shrink-0'} border-t border-line outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring`}
+      className={expanded ? 'flex min-h-24 basis-2/5 flex-col border-t border-line' : 'shrink-0 border-t border-line'}
     >
       <OutlineHeader bodyId={bodyId} />
-      {expanded && <OutlineBody id={bodyId} rootRef={rootRef} />}
+      {expanded && <OutlineBody id={bodyId} />}
     </section>
   );
 }
@@ -186,10 +179,7 @@ type OutlineData =
   | { readonly status: 'ready'; readonly fileName: string; readonly outline: MarkdownOutline };
 
 /** 活动编辑器组的活动 tab 的标题树(enabled = 侧栏可见;不可见时不解析)。 */
-function useActiveOutline(
-  enabled: boolean,
-  focusRoot: () => void,
-): { readonly groupId: string; readonly data: OutlineData } {
+function useActiveOutline(enabled: boolean): { readonly groupId: string; readonly data: OutlineData } {
   const groupId = useEditorStore((s) => s.activeGroupId);
   const tab = useEditorStore((s) => {
     const id = groupActiveTabIdOf(s, s.activeGroupId);
@@ -200,19 +190,16 @@ function useActiveOutline(
   const tabId = markdown ? tab.id : null;
   // 折叠 / 活动行按文档分别记、过滤词换文档清空(VSCode outlinePane _treeStates)。layout:在绘制前换好,不闪一帧旧文档的折叠
   const documentKey = markdown ? tab.filePath : null;
-  // 挂载期间换文档 → 尚未兑现的聚焦请求就此兑现、焦点落大纲分区本身(VSCode 换编辑器时取消旧大纲,focus() 等的那个 promise
-  // 照样 resolve,旧树已销毁 → 只有 ViewPane.focus;新文档解析完不再抢焦点)。挂载时的首次对齐不算换
+  // 挂载期间换文档 → 作废尚未兑现的聚焦请求、焦点不动(VSCode 换编辑器时取消旧大纲,focus() 等的那个 promise 照样 resolve,
+  // 但旧树已销毁 → `_tree?.domFocus()` 无目标;`super.focus()` 对无 tabindex 的 `.pane` 无效;新文档解析完不再抢焦点)。
+  // 挂载时的首次对齐不算换
   const shownKeyRef = useRef<string | null | undefined>(undefined);
   useLayoutEffect(() => {
-    if (
-      shownKeyRef.current !== undefined &&
-      shownKeyRef.current !== documentKey &&
-      useOutlineStore.getState().takeFocusRequest()
-    )
-      focusRoot();
+    if (shownKeyRef.current !== undefined && shownKeyRef.current !== documentKey)
+      useOutlineStore.getState().cancelFocusRequest();
     shownKeyRef.current = documentKey;
     useOutlineStore.getState().switchDocument(documentKey);
-  }, [documentKey, focusRoot]);
+  }, [documentKey]);
   /** outline 为 null = 该 tab 解析失败。 */
   const [parsed, setParsed] = useState<{ readonly tabId: string; readonly outline: MarkdownOutline | null } | null>(null);
   const parsedTabRef = useRef<string | null>(null);
@@ -297,11 +284,10 @@ function useCurrentOrdinal(enabled: boolean, groupId: string, outline: MarkdownO
   return ordinal;
 }
 
-function OutlineBody({ id, rootRef }: { readonly id: string; readonly rootRef: RefObject<HTMLElement | null> }) {
+function OutlineBody({ id }: { readonly id: string }) {
   const t = useT();
   const visible = useContext(ExplorerVisibleContext);
-  const focusRoot = useCallback(() => rootRef.current?.focus(), [rootRef]);
-  const { groupId, data } = useActiveOutline(visible, focusRoot);
+  const { groupId, data } = useActiveOutline(visible);
   const outline = data.status === 'ready' ? data.outline : null;
   const filter = useOutlineStore((s) => s.filter);
   const collapsed = useOutlineStore((s) => s.collapsed);
@@ -352,19 +338,20 @@ function OutlineBody({ id, rootRef }: { readonly id: string; readonly rootRef: R
 
   // 「聚焦到大纲视图」:有行 → 树;否则过滤框。兑现尚未兑现的请求(含大纲收起 / 侧栏隐藏时发出、随展开挂载的),
   // 解析中先等本次解析的结果(不设超时:大文档首次解析可达数秒);已兑现 / 已作废的(手动收起再展开、重挂载、隐藏侧栏)不再聚焦。
-  // 解析失败 → 焦点落大纲分区本身(VSCode outlinePane.focus():`_editorControlChangePromise.then(() => { super.focus();
-  // this._tree?.domFocus(); })` —— 建不出大纲时没有树,只有 ViewPane.focus 让面板元素获焦)。
+  // 解析失败 / 无大纲(非 Markdown 或没有标题:既无树也无过滤框)→ 请求作废、焦点不动(VSCode outlinePane.focus():
+  // `_editorControlChangePromise.then(() => { super.focus(); this._tree?.domFocus(); })` —— 建不出大纲时 `_tree` 为 undefined,
+  // 无符号时树 display:none;`super.focus()` = ViewPane.focus → `.pane` 元素 focus(),它没有 tabindex,不获焦)。
   const loading = data.status === 'loading';
   const failed = data.status === 'error';
   useEffect(() => {
     if (loading || focusRequest === useOutlineStore.getState().focusHandled) return;
-    useOutlineStore.getState().takeFocusRequest();
-    if (!failed && rows.length > 0) {
+    useOutlineStore.getState().cancelFocusRequest();
+    if (failed) return;
+    if (rows.length > 0) {
       if (activeIndex < 0) useOutlineStore.getState().setActiveId(rows[0]!.id);
       treeRef.current?.focus();
-    } else if (!failed && filterRef.current) filterRef.current.focus();
-    else focusRoot(); // 失败 / 无大纲(非 Markdown 或没有标题:既无树也无过滤框)
-  }, [focusRequest, loading, failed, rows, activeIndex, focusRoot]);
+    } else filterRef.current?.focus();
+  }, [focusRequest, loading, failed, rows, activeIndex]);
 
   const open = (row: OutlineRow, focus: boolean): void => {
     useOutlineStore.getState().setActiveId(row.id);

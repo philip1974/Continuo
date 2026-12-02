@@ -1799,6 +1799,7 @@
 ## [os-file-drop(从 Finder / 桌面拖入磁盘文件:打开,⇧ 才插入)](./os-file-drop/README.md)
 
 - [`editor-os-drop.spec.tsx`](./os-file-drop/editor-os-drop.spec.tsx)
+- [`menu-open-drag.spec.tsx`](./os-file-drop/menu-open-drag.spec.tsx)
 - [`window-os-drop.spec.ts`](./os-file-drop/window-os-drop.spec.ts)
 
 ## [path-cross](./path-cross/)

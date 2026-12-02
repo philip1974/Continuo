@@ -10,7 +10,7 @@ import * as Menu from '@radix-ui/react-context-menu';
 import { useRef, useState, type ReactNode } from 'react';
 import { MenuItem } from '@/design';
 import { useT } from '@/i18n';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME } from '@/lib/menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, dismissMenuOnDragEnter } from '@/lib/menu-surface';
 import { useRegisteredCommandHotkeyText } from '@/lib/hotkey-label';
 import { coApp } from '@/plugins/co-app';
 import {
@@ -112,6 +112,7 @@ export function TerminalContextMenu({
       </Menu.Trigger>
       <Menu.Portal container={portalHost}>
         <Menu.Content
+          ref={dismissMenuOnDragEnter}
           className={CONTEXT_MENU_CONTENT_CLASS_NAME}
           collisionPadding={8}
           onCloseAutoFocus={(e) => {

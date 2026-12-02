@@ -5,7 +5,7 @@ import { ExplorerVisibleContext } from './visibility';
 import { createMenuFocusRestore, type MenuFocusRestore } from './menu-close-focus';
 import type { FileEntry } from '@/lib/fs/types';
 import { osVariantKey, useT } from '@/i18n';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME } from '@/lib/menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, dismissMenuOnDragEnter } from '@/lib/menu-surface';
 import {
   filterVisible,
   isExplorerContextMenuItemVisible,
@@ -262,6 +262,7 @@ function ContextMenuContent({
   return (
     <Menu.Portal>
       <Menu.Content
+        ref={dismissMenuOnDragEnter}
         className={CONTEXT_MENU_CONTENT_CLASS_NAME}
         collisionPadding={8}
         // a11y(A27):默认保留 Radix 关闭后焦点还原(Esc / 普通项关闭 → 焦点回触发行,键盘可用)。

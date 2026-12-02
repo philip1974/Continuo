@@ -1,7 +1,7 @@
 // 从 Finder 拖磁盘文件进来(BDD: src/__tests__/os-file-drop/):不按 ⇧ → 打开被拖文件、当前文档不变(修前:代码编辑器 / Markdown 源码
 // 把文件**内容**插到文档开头,编辑视图 / png / 编辑区以外什么都不发生);⇧ → 插入路径 / 链接。
 // 真实 Finder 拖放 Playwright 驱动不了:<input type=file> 取得带磁盘路径的 File,构造 DataTransfer 派发 drop(同 markdown-image-paste)。
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
@@ -48,7 +48,10 @@ const activeTabName = (window: Page) =>
     .then((t) => t?.split(/[\\/]/).pop());
 
 /** 模拟从 Finder 把 files(磁盘路径)拖到 target 上放下。 */
-/** opts.at:放在这个页面坐标上(事件派发给该点最上层的元素,同真实拖放),不给则放在 target 左上附近。 */
+/**
+ * opts.at:放在这个页面坐标上(事件派发给该点最上层的元素,同真实拖放:先 dragenter,隔两帧重新命中再 dragover / drop ——
+ * 右键菜单开着时 dragenter 关闭菜单、body 指针事件恢复后才命中实际元素),不给则放在 target 左上附近。
+ */
 async function finderDrop(
   window: Page,
   target: Locator,
@@ -66,13 +69,19 @@ async function finderDrop(
   await window.locator('#e2e-finder-drop').setInputFiles(files);
   const box = (await target.boundingBox())!;
   await target.evaluate(
-    (el, at) => {
+    async (el, at) => {
       const input = document.getElementById('e2e-finder-drop') as HTMLInputElement;
       const dt = new DataTransfer();
       for (const f of Array.from(input.files!)) dt.items.add(f);
       input.remove();
       const init = { dataTransfer: dt, clientX: at.x, clientY: at.y, shiftKey: at.shiftKey, bubbles: true, cancelable: true };
-      const hit = at.hitTest ? (document.elementFromPoint(at.x, at.y) ?? el) : el;
+      let hit: Element = el;
+      if (at.hitTest) {
+        (document.elementFromPoint(at.x, at.y) ?? el).dispatchEvent(new DragEvent('dragenter', init));
+        for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+        hit = document.elementFromPoint(at.x, at.y) ?? el;
+        hit.dispatchEvent(new DragEvent('dragenter', init));
+      }
       hit.dispatchEvent(new DragEvent('dragover', init));
       hit.dispatchEvent(new DragEvent('drop', init));
     },
@@ -178,11 +187,32 @@ test('终端右键菜单开着时从 Finder 拖到终端 → 插进终端,不在
   const notes = path.join(outside, 'notes.txt');
   await finderDrop(window, host, [notes], { at });
   await expect.poll(async () => (await terminalText()).replace(/\n/g, ''), { timeout: 10_000 }).toContain(notes);
-  // 切回编辑器(与终端同 dock 组):没有打开 notes.txt
-  await window.keyboard.press('Escape');
+  // 拖入一进窗口菜单即关闭(同 VSCode 原生菜单);切回编辑器(与终端同 dock 组):没有打开 notes.txt
   await expect(menu).toBeHidden();
   await window.locator('.dv-tab').filter({ hasText: /^(编辑器|Editor|편집기)$/ }).click();
   await expect.poll(() => tabNames(window)).toEqual(['README.md']);
+});
+
+// 资源管理器右键菜单(Radix 模态菜单)开着时 body pointer-events:none:修前拖到树的文件夹行,事件只落到 <html>,树收不到,
+// 落到窗口级 drop —— 文件在编辑器打开、文件夹直接换掉工作区。拖入一进窗口应关闭菜单,落到文件夹行照常复制进该文件夹。
+test('资源管理器右键菜单开着时从 Finder 拖到树的文件夹行 → 复制进该文件夹,不在编辑器打开', async ({ window, workspaceRoot }) => {
+  const rowOf = (p: string) => window.locator(`[role=treeitem][title="${p}"]`);
+  const srcRow = rowOf(path.join(workspaceRoot, 'src'));
+  const readmeRow = rowOf(path.join(workspaceRoot, 'README.md'));
+  await expect(readmeRow).toBeVisible({ timeout: 10_000 });
+  await readmeRow.click({ button: 'right', position: { x: 30, y: 5 } });
+  const menu = window.getByRole('menu');
+  await expect(menu).toBeVisible();
+  expect(await window.evaluate(() => document.body.style.pointerEvents)).toBe('none');
+  const [s, m] = [(await srcRow.boundingBox())!, (await menu.boundingBox())!];
+  const at = { x: s.x + 30, y: s.y + s.height / 2 };
+  expect(at.x < m.x || at.x > m.x + m.width || at.y < m.y || at.y > m.y + m.height).toBe(true); // 落点不在菜单上
+  await finderDrop(window, srcRow, [path.join(outside, 'notes.txt')], { at });
+  const copied = path.join(workspaceRoot, 'src', 'notes.txt');
+  await expect.poll(() => (existsSync(copied) ? readFileSync(copied, 'utf8') : ''), { timeout: 10_000 }).toBe('NOTES FILE CONTENT\n');
+  await expect(menu).toBeHidden();
+  await expect(readmeRow).toBeVisible(); // 工作区没换
+  expect(await window.locator('[data-editor-panel-root] [role=tab][title$="notes.txt"]').count()).toBe(0);
 });
 
 test('拖到编辑区以外(状态栏)→ 在编辑器里打开全部文件', async ({ window }) => {
