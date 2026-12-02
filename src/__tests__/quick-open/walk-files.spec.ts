@@ -342,6 +342,64 @@ describe('walkWorkspaceFiles · 跟随符号链接(真实 listDir)', () => {
       await rm(outside, { recursive: true, force: true });
     }
   });
+
+  // 第 142 轮:候选达上限时,链接目录不能挤掉工作区自己的文件 —— 整棵真实树先扫完,再进入经链接到达的子树。
+  // 夹具:base/ws 是工作区,base/ext/deep 有 30 个文件,ws/aaa、ws/zzz 链到 ext/deep(名字排在真实目录前后)。
+  const withLinkFixture = async (
+    build: (ws: string, ext: string) => Promise<void>,
+    check: (relPaths: readonly string[]) => void,
+  ): Promise<void> => {
+    const base = await mkdtemp(path.join(tmpdir(), 'qo-link-cap-'));
+    try {
+      const ws = path.join(base, 'ws');
+      const ext = path.join(base, 'ext', 'deep');
+      await mkdir(ws, { recursive: true });
+      await mkdir(ext, { recursive: true });
+      for (let i = 0; i < 30; i++) await writeFile(path.join(ext, `e${String(i).padStart(2, '0')}.txt`), '');
+      await build(ws, ext);
+      const r = await walkWorkspaceFiles({ rootPath: ws, listDir: ipcListDir, maxFiles: 20 });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      check(r.data.map((f) => f.relPath));
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  };
+
+  it('达到上限时工作区自身文件全部在候选内,链接目录只用剩余名额', async () => {
+    await withLinkFixture(
+      async (ws, ext) => {
+        await mkdir(path.join(ws, 'src'));
+        for (let i = 0; i < 5; i++) await writeFile(path.join(ws, 'src', `real${i}.ts`), '');
+        await symlink(ext, path.join(ws, 'aaa'));
+        await symlink(ext, path.join(ws, 'zzz'));
+      },
+      (rel) => {
+        expect(rel).toHaveLength(20);
+        for (let i = 0; i < 5; i++) expect(rel).toContain(`src/real${i}.ts`);
+        expect(rel.filter((p) => p.startsWith('aaa/') || p.startsWith('zzz/'))).toHaveLength(15);
+      },
+    );
+  });
+
+  // 只在同层把真实目录排在链接前不够:p、q 各有链接与深层文件,先下钻的那个目录里的链接会挤掉另一个目录的深层文件
+  it('深层真实目录的文件不被其他目录里更浅的链接目录挤掉', async () => {
+    await withLinkFixture(
+      async (ws, ext) => {
+        await symlink(ext, path.join(ws, 'aaa'));
+        for (const d of ['p', 'q']) {
+          await mkdir(path.join(ws, d, 'x', 'y'), { recursive: true });
+          await writeFile(path.join(ws, d, 'x', 'y', `${d}-deep.ts`), '');
+          await symlink(ext, path.join(ws, d, 'lnk'));
+        }
+      },
+      (rel) => {
+        expect(rel).toHaveLength(20);
+        expect(rel).toContain('p/x/y/p-deep.ts');
+        expect(rel).toContain('q/x/y/q-deep.ts');
+      },
+    );
+  });
 });
 
 // 缺陷复现(截图审计):workspace 有 8 层目录下的长文件名 .ts,Quick Open 搜「ts」只出浅层 a.ts / b.ts。

@@ -59,7 +59,7 @@ export interface ListDirOptions {
   /**
    * 递归扫描时跟随符号链接(VSCode search.followSymlinks 默认开 —— ripgrep `--follow`):链接到目录的照常下钻、链接到文件的按文件
    * 计入;条目路径保持链接路径(ripgrep 同)。循环检测同 ripgrep(walkdir check_loop):链接目标(realpath)已在遍历栈上 → 不下钻;
-   * 悬空 / 读不了目标的链接不列出。缺省 false(资源管理器逐层列目录不受影响;Quick Open 与在文件中查找传 true)。
+   * 悬空 / 读不了目标的链接不列出。maxFiles 名额先给工作区自身(不经链接到达)的文件:整棵真实树扫完再下钻链接目录。缺省 false(资源管理器逐层列目录不受影响;Quick Open 与在文件中查找传 true)。
    */
   readonly followSymlinks?: boolean;
 }
@@ -131,7 +131,7 @@ export async function scanDir(
   // 共享文件计数:达到 maxFiles 即停止遍历/递归。maxFiles=Infinity(默认)时
   // 守卫永不触发,walk 行为与历史逐字节一致。
   const follow = opts.followSymlinks === true && maxDepth > 1;
-  const state: WalkState = { fileCount: 0, totalCount: 0, skippedDirs: 0, follow };
+  const state: WalkState = { fileCount: 0, totalCount: 0, skippedDirs: 0, follow, deferredLinks: [] };
   // 跟随链接时的循环检测基准:根的真实路径(根本身可能经链接打开,如 macOS /tmp)
   let realStack: readonly string[] | null = null;
   if (follow) realStack = [await realpath(dirPath).catch(() => path.resolve(dirPath))];
@@ -147,7 +147,29 @@ export async function scanDir(
     opts.useIgnoreFiles === true && maxDepth > 1 ? NO_IGNORE_LAYERS : null,
     realStack,
   );
+  // 跟随链接的第二阶段:工作区自身(不经链接到达)的整棵树扫完后,才按发现顺序下钻链接目录,只用剩余的 maxFiles 名额 ——
+  // 否则 maxFiles 截断时,链接到的大目录(如链到外部依赖 / 数据集)会挤掉工作区自己的文件(第 142 轮)。链接子树内部的链接照常
+  // 就地下钻(不再延后)。walk 的输出整体按「目录优先 + 文件名」排序,追加后重排,次序口径不变。
+  if (state.deferredLinks.length > 0) {
+    for (const d of state.deferredLinks) {
+      if (state.fileCount >= maxFiles) break;
+      const children = await walkSubdir(d.full, true, d.depth, maxDepth, exclude, withStats, maxFiles, maxTotalEntries, state, d.layers, d.realStack, true);
+      if (children === null) continue;
+      for (let i = 0; i < children.length; i++) entries[entries.length] = children[i]!;
+    }
+    sortDirsFirst(entries);
+  }
   return { entries, skippedDirs: state.skippedDirs };
+}
+
+/** 延后到第二阶段下钻的链接目录(followSymlinks 时,工作区自身树中遇到的链接目录)。 */
+interface DeferredLink {
+  readonly full: string;
+  /** 链接所在目录的深度。 */
+  readonly depth: number;
+  readonly layers: readonly IgnoreLayer[] | null;
+  /** 链接所在目录的遍历栈(真实路径)。 */
+  readonly realStack: readonly string[] | null;
 }
 
 interface WalkState {
@@ -156,6 +178,8 @@ interface WalkState {
   skippedDirs: number;
   /** 跟随符号链接(ListDirOptions.followSymlinks,仅递归扫描)。 */
   readonly follow: boolean;
+  /** 工作区自身树中遇到、延后下钻的链接目录(见 scanDir 第二阶段)。 */
+  readonly deferredLinks: DeferredLink[];
 }
 
 
@@ -330,6 +354,8 @@ async function walk(
   ignoreLayers: readonly IgnoreLayer[] | null,
   /** 跟随符号链接时,遍历栈上各目录(根 … 本目录)的真实路径(循环检测);不跟随 → null。 */
   realStack: readonly string[] | null = null,
+  /** 本目录经链接到达(在链接子树内):其下的链接目录就地下钻,不再延后。 */
+  inLinkSubtree = false,
 ): Promise<FileEntry[]> {
   if (state.fileCount >= maxFiles) return []; // cap 后进入的子树:不 opendir/lstat
   const out: FileEntry[] = [];
@@ -412,7 +438,7 @@ async function walk(
       }
 
       // 递归:目录、未达深度、且不是 symlink(不跟随链接:递归扫描的链接目录不展开,防循环;followSymlinks 时链接目录也下钻,
-      // 循环检测见下方 subdirs)。先记下,本层读完再下钻。
+      // 循环检测见 walkSubdir;工作区自身树中的链接目录延后到 scanDir 第二阶段)。先记下,本层读完再下钻。
       if (isDirectory && depth < maxDepth && (!isSymlink || state.follow)) subdirs[subdirs.length] = { full, isSymlink };
     }
   };
@@ -461,44 +487,69 @@ async function walk(
 
   for (const { full: sub, isSymlink: viaLink } of subdirs) {
     if (state.fileCount >= maxFiles) break;
-    // 跟随链接的循环检测(ripgrep / walkdir check_loop 同口径):链接目标(realpath)已在遍历栈上(当前目录自身或经由的祖先)
-    // → 不下钻;互相指向的链接(a/l → b、b/l → a)也在第二圈停住。另外链接目标是当前目录的真实祖先(如指向 `/`)也不下钻:
-    // walkdir 会先把该祖先整棵走一遍才在回到栈上目录时停住,这里直接跳过(防一个链接把整个磁盘扫进来)。
-    // 非链接子目录的真实路径 = 当前真实路径 + 名字(免逐个 realpath)。
-    let subStack: readonly string[] | null = null;
-    if (realStack !== null) {
-      let subReal: string;
-      if (viaLink) {
-        try {
-          subReal = await realpath(sub);
-        } catch {
-          continue; // 列出后目标被删 / 改:跳过
-        }
-        if (realStack.includes(subReal) || isAncestorDir(subReal, realStack[realStack.length - 1]!)) continue;
-      } else {
-        subReal = path.join(realStack[realStack.length - 1]!, path.basename(sub));
-      }
-      subStack = [...realStack, subReal];
-    }
-    // 子目录读不了(无权限 / 路径超长 / I/O 错误…)只跳过该子树并计数,不让整次递归扫描失败(VSCode / ripgrep 同)。
-    // 计数回滚到进入前:被丢弃子树里已计入的文件 / 条目不占 maxFiles 与总条目名额。总条目超限照旧整体抛(滥用 backstop)。
-    const before = { fileCount: state.fileCount, totalCount: state.totalCount, skippedDirs: state.skippedDirs };
-    let children: FileEntry[];
-    try {
-      children = await walk(sub, depth + 1, maxDepth, exclude, withStats, maxFiles, maxTotalEntries, state, layers, subStack);
-    } catch (err) {
-      if (isFsDirTooLarge(err)) throw err;
-      state.fileCount = before.fileCount;
-      state.totalCount = before.totalCount;
-      state.skippedDirs = before.skippedDirs + 1;
+    if (viaLink && !inLinkSubtree) {
+      state.deferredLinks.push({ full: sub, depth, layers, realStack });
       continue;
     }
+    const children = await walkSubdir(sub, viaLink, depth, maxDepth, exclude, withStats, maxFiles, maxTotalEntries, state, layers, realStack, inLinkSubtree || viaLink);
+    if (children === null) continue;
     for (let i = 0; i < children.length; i++) {
       out[out.length] = children[i]!;
     }
   }
 
   return sortDirsFirst(out);
+}
+
+/** 下钻一个子目录;因环被跳过或读不了 → null。 */
+async function walkSubdir(
+  sub: string,
+  viaLink: boolean,
+  /** 子目录所在目录的深度。 */
+  depth: number,
+  maxDepth: number,
+  exclude: ReadonlySet<string>,
+  withStats: boolean,
+  maxFiles: number,
+  maxTotalEntries: number,
+  state: WalkState,
+  layers: readonly IgnoreLayer[] | null,
+  /** 子目录所在目录的遍历栈(真实路径)。 */
+  realStack: readonly string[] | null,
+  inLinkSubtree: boolean,
+): Promise<FileEntry[] | null> {
+  // 跟随链接的循环检测(ripgrep / walkdir check_loop 同口径):链接目标(realpath)已在遍历栈上(当前目录自身或经由的祖先)
+  // → 不下钻;互相指向的链接(a/l → b、b/l → a)也在第二圈停住。另外链接目标是当前目录的真实祖先(如指向 `/`)也不下钻:
+  // walkdir 会先把该祖先整棵走一遍才在回到栈上目录时停住,这里直接跳过(防一个链接把整个磁盘扫进来)。
+  // 非链接子目录的真实路径 = 当前真实路径 + 名字(免逐个 realpath)。
+  let subStack: readonly string[] | null = null;
+  if (realStack !== null) {
+    let subReal: string;
+    if (viaLink) {
+      try {
+        subReal = await realpath(sub);
+      } catch {
+        return null; // 列出后目标被删 / 改:跳过
+      }
+      if (realStack.includes(subReal) || isAncestorDir(subReal, realStack[realStack.length - 1]!)) return null;
+    } else {
+      subReal = path.join(realStack[realStack.length - 1]!, path.basename(sub));
+    }
+    subStack = [...realStack, subReal];
+  }
+  // 子目录读不了(无权限 / 路径超长 / I/O 错误…)只跳过该子树并计数,不让整次递归扫描失败(VSCode / ripgrep 同)。
+  // 计数回滚到进入前:被丢弃子树里已计入的文件 / 条目不占 maxFiles 与总条目名额。总条目超限照旧整体抛(滥用 backstop)。
+  // (walk 只在读本层时抛,此时尚未下钻、未记下延后链接;更深子目录的失败由各自的 walkSubdir 接住。)
+  const before = { fileCount: state.fileCount, totalCount: state.totalCount, skippedDirs: state.skippedDirs };
+  try {
+    return await walk(sub, depth + 1, maxDepth, exclude, withStats, maxFiles, maxTotalEntries, state, layers, subStack, inLinkSubtree);
+  } catch (err) {
+    if (isFsDirTooLarge(err)) throw err;
+    state.fileCount = before.fileCount;
+    state.totalCount = before.totalCount;
+    state.skippedDirs = before.skippedDirs + 1;
+    return null;
+  }
 }
 
 export function sortDirsFirst(entries: FileEntry[]): FileEntry[] {

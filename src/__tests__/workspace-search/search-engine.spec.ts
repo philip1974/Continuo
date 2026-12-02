@@ -135,6 +135,22 @@ describe('排除规则与跳过的文件', () => {
     expect((await search(query('needle'))).rel).toEqual(['a/l/y.txt', 'a/x.txt', 'b/l/x.txt', 'b/y.txt']);
   });
 
+  // 第 142 轮:文件数上限时先搜完工作区自己的文件,链接到的目录只占剩余名额
+  it.skipIf(process.platform === 'win32')('文件数上限:经链接到达的文件不挤掉工作区自身的文件', async () => {
+    const outside = mkdtempSync(path.join(tmpdir(), 'ws-search-out-'));
+    try {
+      for (let i = 0; i < 10; i += 1) writeFileSync(path.join(outside, `f${i}.txt`), 'needle');
+      write('src/deep/real.txt', 'needle');
+      symlinkSync(outside, path.join(root, 'aaa'));
+      const { rel, summary } = await search(query('needle'), { maxFiles: 5 });
+      expect(summary.filesLimitHit).toBe(true);
+      expect(rel).toHaveLength(5);
+      expect(rel).toContain('src/deep/real.txt');
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it('包含 / 排除的文件按相对路径过滤', async () => {
     write('src/a.ts', 'needle');
     write('src/a.test.ts', 'needle');

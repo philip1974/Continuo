@@ -49,7 +49,8 @@
    - 文件枚举复用 fs:list-dir 的 walker(深度上限 `LIST_DIR_MAX_DEPTH`;**跟随符号链接** —— VSCode `search.followSymlinks`
      默认开、ripgrep `--follow`:链接到的文件与目录照常搜,含指向工作区外的;结果路径是链接路径,不是真实路径;循环检测同 ripgrep
      (walkdir `check_loop`):链接目标(realpath)已在遍历栈上 → 不下钻,互相指向的链接各走一圈后停住;刻意差异:目标是当前目录的真实
-     祖先(如指向 `/`)也直接不下钻(walkdir 会先把该祖先整棵走一遍),防一个链接把整个磁盘扫进来;悬空链接跳过。资源管理器 / Quick Open
+     祖先(如指向 `/`)也直接不下钻(walkdir 会先把该祖先整棵走一遍),防一个链接把整个磁盘扫进来;悬空链接跳过;文件数上限
+     (`SEARCH_MAX_FILES`)先给工作区自身的文件:整棵真实树枚举完再下钻链接目录,只用剩余名额(同 Quick Open,见 quick-open README)。资源管理器 / Quick Open
      的扫描不受影响),排除表与 Quick Open 同一来源
      (`SEARCH_DEFAULT_EXCLUDE` = VSCode `files.exclude` + `search.exclude` 默认:`.git` / `.svn` / `.hg` / `CVS` / `.DS_Store` /
      `Thumbs.db` / `node_modules` / `bower_components`;`dist` / `out` / `build` 等构建目录**不**硬排除,被跟踪的照常搜,生成物靠

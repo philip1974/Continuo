@@ -56,6 +56,10 @@
   同一 list-dir 实现):链接目录下钻、其下文件按链接路径列出(链接目录本身按目录不列);链接到文件的照常列为文件;悬空 / 读不了目标的
   链接不列;环检测(链接目标已在遍历栈上或是当前目录的真实祖先 → 不下钻)、maxFiles 与总条目上限沿用(walk-files.spec.ts
   「跟随符号链接」,入参经 fs:scan-files schema;e2e `quick-open-symlinks.spec.ts`)
+  - 候选名额先给工作区自身(不经链接到达)的文件:整棵真实树扫完,再按发现顺序下钻其中的链接目录,只用剩余名额(链接子树内的链接
+    就地下钻)—— 经链接可达的文件再多也不会挤掉工作区自己的文件(含更深层的)。只在同层把真实目录排在链接前不够:先下钻的真实目录里的
+    链接仍会挤掉其后真实目录的深层文件。VSCode 的 ripgrep 不预扫候选、无此问题。到上限的提示沿用「只搜索了前 N 个文件」
+    (walk-files.spec.ts「达到上限时工作区自身文件全部在候选内」「深层真实目录的文件不被…挤掉」;e2e 链接扇出约 10 万个路径)
 - `relPathLower` 用 `toLowerSameLength`(与 relPath 逐码元对齐,'İ' → 'i'),打分 / 高亮按原串下标读取(见 quick-open-fuzzy-score)
 - slice(0, maxFiles)防卡死;截断时 Modal 显示「只搜索了前 N 个文件」(有结果与无匹配都显示,见 quick-open-modal)
 - listDir 失败 → 返 `{ ok: false, code, message }`
