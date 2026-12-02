@@ -271,7 +271,7 @@ describe('作用于活动编辑器组的活动文本编辑器', () => {
     expect(foldedRanges(v.state).size).toBe(0);
     v.dispatch({ selection: EditorSelection.cursor(13) }); // `{` 前
     await run('editor.action.jumpToBracket');
-    expect(v.state.selection.main.head).toBe(28); // 匹配的 `}` 之后
+    expect(v.state.selection.main.head).toBe(27); // 匹配的 `}` 起点(VSCode jumpToBracket)
   });
 
   it('多个编辑器组:作用于活动组的视图,不动另一组', async () => {

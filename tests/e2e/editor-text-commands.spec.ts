@@ -230,3 +230,33 @@ test('先选中文字再 ⌘D:不区分大小写(按查找控件默认选项)', 
   await win.keyboard.type('X');
   await expect.poll(() => lines(win)).toEqual(['X X X']);
 });
+
+test('⌘Enter 从空行选到下一行中间:在光标端那一行下方插入,不删选中的正文(VSCode lineInsertAfter)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('Enter');
+  await win.keyboard.press('ArrowUp'); // 光标在新的空行
+  await win.keyboard.press('Shift+ArrowDown');
+  await win.keyboard.press('Shift+ArrowRight');
+  await win.keyboard.press('Shift+ArrowRight');
+  await win.keyboard.press('ControlOrMeta+Enter');
+  await win.keyboard.type('Q');
+  await expect.poll(() => lines(win)).toEqual(['', 'one', 'Q', 'two', 'three']);
+});
+
+test('撤销按编辑类型断开:打字后马上退格 ⌘Z 恢复打的字;打字后马上 ⇧⌘K ⌘Z 只恢复行', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.type('abc');
+  await win.keyboard.press('Backspace');
+  await expect.poll(() => lines(win)).toEqual(['abone', 'two', 'three']);
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lines(win)).toEqual(['abcone', 'two', 'three']);
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lines(win)).toEqual(['one', 'two', 'three']);
+  await win.keyboard.type('X');
+  await win.keyboard.press('ControlOrMeta+Shift+k');
+  await expect.poll(() => lines(win)).toEqual(['two', 'three']);
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lines(win)).toEqual(['Xone', 'two', 'three']);
+});

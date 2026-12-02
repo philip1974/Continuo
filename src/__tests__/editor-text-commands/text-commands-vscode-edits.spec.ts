@@ -1,0 +1,220 @@
+// @vitest-environment jsdom
+// BDD: editor-text-commands 第 6 条 —— 在下方插入行(⌘Enter)不删正文、删除行(⇧⌘K)保留原列、转到括号(⇧⌘\)落点、只有块注释的语言里
+// 切换行注释(⌘/)的光标落点,均照 VSCode。经命令注册表在真实 EditorView(codeEditorBasicSetup)上执行。见同目录 README。
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup } from '@testing-library/react';
+import { EditorView } from '@codemirror/view';
+import { EditorSelection, EditorState, type Extension, type SelectionRange } from '@codemirror/state';
+import { forceParsing } from '@codemirror/language';
+import { javascript } from '@codemirror/lang-javascript';
+import { css } from '@codemirror/lang-css';
+import { html } from '@codemirror/lang-html';
+import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
+import { coApp } from '@/plugins/co-app';
+import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
+import { createTab, useEditorStore } from '@/stores/editor.store';
+import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
+import { codeEditorTextCommands } from '@/panels/Editor/codemirror-text-commands';
+
+const views: { tabId: string; view: EditorView }[] = [];
+
+function mount(doc: string, ranges: readonly SelectionRange[], lang: Extension = javascript(), tabId = '/w/a.js'): EditorView {
+  const parent = document.createElement('div');
+  document.body.appendChild(parent);
+  const view = new EditorView({
+    state: EditorState.create({
+      doc,
+      selection: EditorSelection.create(ranges),
+      extensions: [codeEditorBasicSetup, codeEditorTextCommands(), lang, EditorState.allowMultipleSelections.of(true)],
+    }),
+    parent,
+  });
+  forceParsing(view, view.state.doc.length, 5000);
+  useEditorStore.getState().openTab(createTab(tabId, doc), { groupId: 'editor' });
+  useEditorStore.getState().registerView(tabId, view, 'editor');
+  views.push({ tabId, view });
+  return view;
+}
+
+const cur = (pos: number): SelectionRange => EditorSelection.cursor(pos);
+const range = (anchor: number, head: number): SelectionRange => EditorSelection.range(anchor, head);
+const run = (id: string): Promise<void> => coApp.commands.execute(id);
+const text = (v: EditorView): string => v.state.doc.toString();
+const sel = (v: EditorView): readonly [number, number][] => v.state.selection.ranges.map((r) => [r.anchor, r.head]);
+
+beforeAll(() => bootCorePlugins());
+afterAll(() => shutdownCorePlugins());
+
+beforeEach(() => {
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  useKeybindingsStore.setState({ overrides: {} });
+  useEditorStore.setState({
+    tabs: [],
+    activeTabId: null,
+    groups: [{ id: 'editor', tabIds: [], activeTabId: null }],
+    activeGroupId: 'editor',
+    viewRefs: new Map(),
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  for (const { tabId, view } of views.splice(0)) {
+    useEditorStore.getState().unregisterView(tabId, view);
+    view.destroy();
+  }
+  document.body.innerHTML = '';
+});
+
+describe('在下方插入行(⌘Enter;VSCode lineInsertAfter):在光标端所在行行尾回车,不删内容', () => {
+  it('从空行选到下一行中间:在光标端那一行(foo 行)下方插入,foo 不被删', async () => {
+    const v = mount('\nfoo();\nbar();', [range(0, 3)]); // 光标在空行,⇧↓ ⇧→ ⇧→
+    await run('editor.action.insertLineAfter');
+    expect(text(v)).toBe('\nfoo();\n\nbar();');
+    expect(sel(v)).toEqual([[8, 8]]);
+  });
+
+  it('首行只有空白、选区到末行行首:不把整段替换掉,只在末行下方插一行', async () => {
+    const v = mount('    \nfoo();\nbar();', [range(2, 12)]);
+    await run('editor.action.insertLineAfter');
+    expect(text(v)).toBe('    \nfoo();\nbar();\n');
+    expect(sel(v)).toEqual([[19, 19]]);
+  });
+
+  it('反向选区按光标端(起点所在行)插入;多光标各自插入', async () => {
+    const v = mount('a\nb\nc', [range(4, 0)]);
+    await run('editor.action.insertLineAfter');
+    expect(text(v)).toBe('a\n\nb\nc');
+    expect(sel(v)).toEqual([[2, 2]]);
+    const w = mount('a\nb\nc', [cur(1), cur(4)], javascript(), '/w/b.js');
+    await run('editor.action.insertLineAfter');
+    expect(text(w)).toBe('a\n\nb\nc\n');
+    expect(sel(w)).toEqual([[2, 2], [7, 7]]);
+  });
+
+  it('新行缩进按语言规则(块内缩进)', async () => {
+    const v = mount('function f() {\n  foo();\n}', [cur(3)]);
+    await run('editor.action.insertLineAfter');
+    expect(text(v)).toBe('function f() {\n  \n  foo();\n}');
+    expect(sel(v)).toEqual([[17, 17]]);
+  });
+});
+
+describe('删除行(⇧⌘K;VSCode DeleteLinesAction):光标保留原来的列', () => {
+  it('删最后一行:光标落到上一行同一列(不是行尾)', async () => {
+    const v = mount('abcdef\nxy', [cur(8)]); // x|y
+    await run('editor.action.deleteLines');
+    expect(text(v)).toBe('abcdef');
+    expect(sel(v)).toEqual([[1, 1]]);
+  });
+
+  it('删中间行:光标落在下一行同一列;列超出行长取行尾', async () => {
+    const v = mount('aaaa\nbbbb\ncccc', [cur(8)]);
+    await run('editor.action.deleteLines');
+    expect(text(v)).toBe('aaaa\ncccc');
+    expect(sel(v)).toEqual([[8, 8]]);
+    const w = mount('aaaa\nbbbbbb\nc', [cur(11)], javascript(), '/w/b.js');
+    await run('editor.action.deleteLines');
+    expect(text(w)).toBe('aaaa\nc');
+    expect(sel(w)).toEqual([[6, 6]]);
+  });
+
+  it('多光标:各删所在行,光标按删除后的行号各保留列', async () => {
+    const v = mount('l1\nl2\nl3\nl4\nl5', [cur(4), cur(11)]);
+    await run('editor.action.deleteLines');
+    expect(text(v)).toBe('l1\nl3\nl5');
+    expect(sel(v)).toEqual([[4, 4], [8, 8]]);
+  });
+
+  it('跨行选区删所跨各行(止于下一行行首不含该行),光标取光标端的列;空文档不动', async () => {
+    const v = mount('abc\ndef\nghi', [range(1, 6)]);
+    await run('editor.action.deleteLines');
+    expect(text(v)).toBe('ghi');
+    expect(sel(v)).toEqual([[2, 2]]);
+    const w = mount('a\nb\nc', [range(0, 2)], javascript(), '/w/b.js');
+    await run('editor.action.deleteLines');
+    expect(text(w)).toBe('b\nc');
+    const e = mount('', [cur(0)], javascript(), '/w/c.js');
+    await run('editor.action.deleteLines');
+    expect(text(e)).toBe('');
+  });
+});
+
+describe('转到括号(⇧⌘\\;VSCode jumpToBracket):落在另一个括号的起点,不贴着括号时跳到外层右括号', () => {
+  it('贴着左括号 → 右括号起点;贴着右括号 → 左括号起点', async () => {
+    const v = mount('f(a, b)', [cur(1)]);
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[6, 6]]); // f(a, b|)
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[1, 1]]); // f|(a, b)
+    v.dispatch({ selection: EditorSelection.cursor(7) }); // f(a, b)|
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[1, 1]]);
+  });
+
+  it('空括号对 `(|)` → 左括号起点;多行块 `{` 前 → `}` 前', async () => {
+    const v = mount('()', [cur(1)]);
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[0, 0]]);
+    const w = mount('function f() {\n  return 1;\n}\n', [cur(13)], javascript(), '/w/b.js');
+    await run('editor.action.jumpToBracket');
+    expect(sel(w)).toEqual([[27, 27]]);
+  });
+
+  it('不贴着括号:跳到包住它的最内层右括号起点(跳过中间配好对的括号)', async () => {
+    const v = mount('{ x; }', [cur(3)]); // { x|; }
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[5, 5]]);
+    const w = mount('{ (a) [b] x }', [cur(11)], javascript(), '/w/b.js');
+    await run('editor.action.jumpToBracket');
+    expect(sel(w)).toEqual([[12, 12]]);
+  });
+
+  it('不在任何括号里:跳到其后第一个括号;没有括号 → 选区收成起点处的光标;多光标各自跳', async () => {
+    const v = mount('a b (c)', [cur(0)]);
+    await run('editor.action.jumpToBracket');
+    expect(sel(v)).toEqual([[4, 4]]);
+    const w = mount('abc def', [range(1, 5)], javascript(), '/w/b.js');
+    await run('editor.action.jumpToBracket');
+    expect(sel(w)).toEqual([[1, 1]]);
+    const m = mount('(a)\n[b]', [cur(0), cur(4)], javascript(), '/w/c.js');
+    await run('editor.action.jumpToBracket');
+    expect(sel(m)).toEqual([[2, 2], [6, 6]]);
+  });
+});
+
+describe('切换行注释(⌘/)在只有块注释的语言里:光标落在「开始符号 + 空格」之后(VSCode _executeBlockComment)', () => {
+  it('CSS 行首光标:`|a {}` → `/* |a {} */`;再按一次去掉,光标回行首', async () => {
+    const v = mount('a {}', [cur(0)], css(), '/w/a.css');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('/* a {} */');
+    expect(sel(v)).toEqual([[3, 3]]);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('a {}');
+    expect(sel(v)).toEqual([[0, 0]]);
+  });
+
+  it('CSS 行尾光标留在结束符号前;空行落在两个空格之间', async () => {
+    const v = mount('a {}', [cur(4)], css(), '/w/a.css');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('/* a {} */');
+    expect(sel(v)).toEqual([[7, 7]]);
+    const e = mount('', [cur(0)], css(), '/w/b.css');
+    await run('editor.action.commentLine');
+    expect(text(e)).toBe('/*  */');
+    expect(sel(e)).toEqual([[3, 3]]);
+  });
+
+  it('HTML 空行:`<!-- | -->`', async () => {
+    const v = mount('', [cur(0)], html(), '/w/a.html');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('<!--  -->');
+    expect(sel(v)).toEqual([[5, 5]]);
+  });
+
+  it('有行注释的语言照旧用行注释', async () => {
+    const v = mount('let a = 1;', [cur(0)]);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('// let a = 1;');
+  });
+});

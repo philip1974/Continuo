@@ -73,6 +73,23 @@
    - **在上方插入行**(⇧⌘Enter;VSCode `cursorTypeEditOperations.lineInsertBefore`):第 1 行 → 在行首插一个无缩进的空行;
      其余行 → 等于在上一行行尾回车,新行缩进按语言规则算(与回车自动缩进同一算法,算不出时沿用上一行缩进)——
      `function f() {⏎    foo();⏎}` 光标在 `}` 行 → 新行缩进 4 格。此前沿用光标所在行的缩进(`}` 行上方落在第 0 列)。
+   - **在下方插入行**(⌘Enter;VSCode `cursorTypeEditOperations.lineInsertAfter`):每个选区在**光标端**所在行(反向选区即起点
+     所在行)的行尾回车,新行缩进按语言规则,光标落到新行;**不删任何内容**。此前用 CodeMirror 的 insertBlankLine:回车点改到选区
+     末行行尾,却按选区首行判断「光标前全是空白」把起点提到首行行首,选中的正文被整段替换掉(空行 ⇧↓ ⇧→ ⇧→ ⌘Enter 删掉
+     `foo();`;`    ⏎foo();⏎bar();` 选 2→12 只剩一个换行)。Markdown 源码模式同一命令。
+   - **删除行**(⇧⌘K;VSCode `DeleteLinesAction`):各选区所跨的行(选区止于下一行行首不含该行;相邻 / 重叠的合并)整行删掉,
+     光标留在删除处那一行的**原来的列**(按字符数,超出行长取行尾):删末行 `abcdef⏎x|y` → `a|bcdef`(此前落到上一行行尾);
+     多光标按删除后的行号各自保留列。文档为空不动。
+   - **转到括号**(⇧⌘\;VSCode `BracketMatchingController.jumpToBracket`):每个选区取起点 —— 贴着一对括号(左右都贴着取右边那个)
+     → 落在**另一个括号的起点**(`f|(a, b)` → `f(a, b|)`;`f(a, b|)` / `f(a, b)|` → `f|(a`;`(|)` → `|()`);不贴着括号 →
+     包住它的最内层括号对的右括号起点(`{ x|; }` → `{ x; |}`);不在任何括号里 → 其后第一个括号的起点;都没有 → 收成起点处的光标。
+     此前 CodeMirror 的 cursorMatchingBracket 落在括号外侧(`f(a, b)|`)且不贴着括号时不动。括号是否配对按 CodeMirror 语法树 /
+     同类 token(字符串、注释里的括号与外面的不配对);向前 / 向后找最多扫 10 万字符(VSCode 有时间上限)。
+   - **切换行注释**(⌘/)在只有块注释的语言(CSS / HTML 等)按行加块注释时,空光标落点照 VSCode
+     `LineCommentCommand._executeBlockComment` / `computeCursorState`:光标正好在开始符号插入处(行首 / 缩进后)→ 落到「开始符号 +
+     空格」之后(`|a {}` → `/* |a {} */`);在行尾 → 留在结束符号前(`/* a {}| */`);空行 / 只有空白的行 → 两个空格之间
+     (`/* | */`、`<!-- | -->`)。此前光标都留在插入的符号之前。有选区照旧(选区不含加上的符号);有行注释的语言不变。
+     与 VSCode 的差异:只有空白的行光标不在行尾时 VSCode 也把光标右移「开始符号 + 1」列(落进符号中间),这里不移。
    - **缩进 / 减少缩进**(⌘] / ⌘[,Tab / ⇧Tab 同)按 VSCode ShiftCommand,见 `editor-indentation`。
    - **在上方 / 下方添加光标**(⌥⌘↑ / ⌥⌘↓):新光标追加在后,**主光标仍是原光标**(VSCode `addCursorUp` / `addCursorDown`)
      —— Esc 回到原光标、状态栏显示原光标位置;滚动跟随最上 / 最下的光标(VSCode revealTopMostCursor / revealBottomMostCursor)。
@@ -133,7 +150,11 @@
 - `text-commands-dispatch.spec.ts`:`editorTextFocus` 分发(编辑器 / 终端 / 输入框 / Milkdown 代码块 / 组字)、⇧⌘Enter 区分、冲突不误报
 - `text-commands-run.spec.ts`:作用于活动编辑器组的视图、各命令效果(块注释光标、在上方插入行的缩进、光标撤销不改文字、
   加光标不改主光标、加光标平移整个选区 / 按可见列 / 记住剩余列)、无编辑器静默、CodeMirror 键表去掉这些键;⌘D 经注册表走分片搜索
-- e2e `tests/e2e/editor-text-commands.spec.ts`:⌘U 打字后不撤字、⌥⌘↓ / ⌥ 单击加光标后 Esc 回原光标、有选区 ⌥⌘↓ 平移整个选区、
+- `text-commands-vscode-edits.spec.ts`:在下方插入行(选区跨行不删正文、反向选区 / 多光标、块内缩进)、删除行保留原列(末行 /
+  中间行 / 列超出 / 多光标 / 跨行选区 / 空文档)、转到括号(贴着左 / 右括号、空括号对、外层右括号、其后第一个括号、无括号收成光标、
+  多光标)、CSS / HTML 切换行注释的光标落点(行首 / 行尾 / 空行 / 再按去掉)
+- e2e `tests/e2e/editor-text-commands.spec.ts`:⌘Enter 从空行选到下一行中间不删正文、打字后马上退格 / ⇧⌘K 的撤销粒度
+  (见 `editor-undo-stops`)、⌘U 打字后不撤字、⌥⌘↓ / ⌥ 单击加光标后 Esc 回原光标、有选区 ⌥⌘↓ 平移整个选区、
   行首全角空格 ⌘] / ⌘[ 不删它、选中 `Foo` ⌘D 不区分大小写、⌥⌘↓ 把光标加进折叠区即展开(键入落在看得见的行)
 - `text-commands-fold.spec.ts`:折叠包住光标的最内层区域(嵌套 / 首末行 / 多光标 / 光标不藏)、展开占位行、全部折叠所有层级(展开外层内层仍折叠 / 不重复加 / 光标移到最外层折叠起点)与全部展开;选区两端各自不藏进折叠(全部折叠 / 折叠 / 直接加折叠的事务;anchor 或 head 在内、两端在不同折叠、多光标、端点在折叠边界不动、打字只改看得见的选区);任何选区起点落进折叠即展开(⌥⌘↓、非主选区展开所有层级、只有 head 在内不展开、1 万折叠 × 2 万选区一次事务不按平方)(挂载后 `forceParsing` 解析完语法树再测:首次解析只有约 20ms 预算,高负载下 `foldable()` 为 null)
 - `text-commands-fold-large.spec.ts`:解析预算压到 2ms 模拟大文档:全部折叠分片续解析后一次折完、等待期间全部展开取消、等待期间视图销毁后用缓存的状态重挂接着折完(全部展开过的不再折);区域超过 5000 按层级截断(`limitFoldingRegions` 纯函数另测)

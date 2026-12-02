@@ -39,6 +39,7 @@ import {
 import { bracketPairColorization } from './codemirror-bracket-colorization';
 import { colorDecorators } from './codemirror-color-decorators';
 import { historyCompartment, undoHistoryExtension } from './codemirror-undo-history';
+import { undoStops } from './codemirror-undo-stops';
 import { isCodeMirrorSelectionMatch, selectionMatchHighlight } from './codemirror-selection-match';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
@@ -166,6 +167,8 @@ function buildBasicSetup(): Extension {
   out.push(bracketPairColorization(booleanSetting(EDITOR_BRACKET_PAIR_COLORIZATION.id)));
   out.push(colorDecorators(booleanSetting(EDITOR_COLOR_DECORATORS.id)));
   out.push(completionUndoStops);
+  // 撤销断点按编辑类型:输入 / 删除不合成一步,行命令等其它编辑各自一步(VSCode;BDD: src/__tests__/editor-undo-stops/)
+  out.push(undoStops);
   // 自动闭合的「光标后字符」与有选区时包裹(VSCode autoCloseBefore / surroundingPairs;BDD: src/__tests__/editor-auto-closing/)
   out.push(autoClosing);
   return out;

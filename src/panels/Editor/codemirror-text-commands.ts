@@ -13,6 +13,7 @@ import {
   type Extension,
   type RangeSet,
   type SelectionRange,
+  type StateCommand,
   type Transaction,
 } from '@codemirror/state';
 import {
@@ -31,6 +32,7 @@ import {
   selectLine,
   selectParentSyntax,
   toggleBlockComment,
+  toggleBlockCommentByLine,
   toggleComment,
   undoSelection,
 } from '@codemirror/commands';
@@ -47,6 +49,7 @@ import {
   IndentContext,
   indentString,
   language,
+  matchBrackets,
   unfoldAll,
   unfoldCode,
   unfoldEffect,
@@ -111,21 +114,182 @@ export const insertLineBefore: Command = (view) => {
 };
 
 /**
+ * 在每个光标所在行的下方插入一行,光标落到新行(VSCode cursorTypeEditOperations.lineInsertAfter:在选区光标端(positionLineNumber,
+ * 反向选区即起点所在行)那一行的行尾回车,不删任何内容;新行缩进按语言规则算,算不出时沿用该行缩进)。CodeMirror 的 insertBlankLine
+ * 改到选区末行行尾回车,却按选区首行判断「光标前全是空白」把起点提到首行行首,替换掉中间整段正文。
+ * Ported from microsoft/vscode src/vs/editor/common/cursor/cursorTypeEditOperations.ts(lineInsertAfter),MIT License,
+ * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const insertLineAfter: Command = (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  view.dispatch(
+    state.update(
+      state.changeByRange((range) => {
+        const line = state.doc.lineAt(range.head);
+        const cx = new IndentContext(state, { simulateBreak: line.to, simulateDoubleBreak: false });
+        const computed = getIndentation(cx, line.to);
+        const indent = computed === null ? /^[ \t]*/.exec(line.text)![0] : indentString(state, computed);
+        return {
+          changes: { from: line.to, insert: state.lineBreak + indent },
+          range: EditorSelection.cursor(line.to + state.lineBreak.length + indent.length),
+        };
+      }),
+      { scrollIntoView: true, userEvent: 'input' },
+    ),
+  );
+  return true;
+};
+
+/**
+ * 删除行(⇧⌘K;VSCode DeleteLinesAction):各选区所在行(选区止于下一行行首时不含该行)合并相邻 / 重叠的,整行删掉(连同其后换行;
+ * 末行连同其前换行),光标留在删除处那一行、**原来的列**(VSCode op.positionColumn,超出行长取行尾)。CodeMirror 的 deleteLine
+ * 按视觉位置上下移动:删末行时光标落到上一行行尾。文档为空不动。
+ * Ported from microsoft/vscode src/vs/editor/contrib/linesOperations/browser/linesOperations.ts(DeleteLinesAction),MIT License,
+ * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const deleteLines: Command = (view) => {
+  const { state } = view;
+  const { doc } = state;
+  if (state.readOnly) return false;
+  if (doc.length === 0) return true;
+  const ops = state.selection.ranges
+    .map((r) => {
+      const start = doc.lineAt(r.from).number;
+      const endLine = doc.lineAt(r.to);
+      return {
+        start,
+        end: start < endLine.number && r.to === endLine.from ? endLine.number - 1 : endLine.number,
+        column: r.head - doc.lineAt(r.head).from,
+      };
+    })
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: (typeof ops)[number][] = [];
+  for (const op of ops) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.end + 1 >= op.start) prev.end = Math.max(prev.end, op.end);
+    else merged.push({ ...op });
+  }
+  const changes: { from: number; to: number }[] = [];
+  const cursors: { line: number; column: number }[] = [];
+  let linesDeleted = 0;
+  for (const op of merged) {
+    let from = doc.line(op.start).from;
+    let to = doc.line(op.end).to;
+    let cursorLine = op.start;
+    if (op.end < doc.lines) to = doc.line(op.end + 1).from;
+    else if (op.start > 1) {
+      cursorLine = op.start - 1;
+      from = doc.line(cursorLine).to;
+    }
+    changes.push({ from, to });
+    cursors.push({ line: cursorLine - linesDeleted, column: op.column });
+    linesDeleted += op.end - op.start + 1;
+  }
+  const changeSet = state.changes(changes);
+  const newDoc = changeSet.apply(doc);
+  const ranges = cursors.map(({ line, column }) => {
+    const target = newDoc.line(Math.min(Math.max(line, 1), newDoc.lines));
+    return EditorSelection.cursor(target.from + Math.min(column, target.length));
+  });
+  view.dispatch({
+    changes: changeSet,
+    selection: EditorSelection.create(ranges),
+    scrollIntoView: true,
+    userEvent: 'delete.line',
+  });
+  return true;
+};
+
+/**
+ * 转到括号(⇧⌘\;VSCode BracketMatchingController.jumpToBracket):每个选区取起点 ——
+ * 贴着一对括号(紧挨着左侧或右侧;两边都是括号时取右边那个)→ 跳到另一个括号的**起点**(`f|(a, b)` → `f(a, b|)`,
+ * `f(a, b|)` → `f|(a`;`(|)` 贴着右括号 → 左括号起点);不贴着括号 → 包住它的最内层括号对的右括号起点(`{ x|; }` → `{ x; |}`);
+ * 也没有 → 其后第一个括号的起点;都没有 → 收成起点处的光标。CodeMirror 的 cursorMatchingBracket 只认贴着的括号且落在括号另一侧。
+ * Ported from microsoft/vscode src/vs/editor/contrib/bracketMatching/browser/bracketMatching.ts(jumpToBracket)、
+ * src/vs/editor/common/model/bracketPairsTextModelPart/bracketPairsImpl.ts(matchBracket / findEnclosingBrackets / findNextBracket),
+ * MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const jumpToBracket: Command = (view) => {
+  const { state } = view;
+  const ranges = state.selection.ranges.map((r) => EditorSelection.cursor(bracketJumpTarget(state, r.from) ?? r.from));
+  view.dispatch({
+    selection: EditorSelection.create(ranges, state.selection.mainIndex),
+    scrollIntoView: true,
+    userEvent: 'select',
+  });
+  return true;
+};
+
+/** 向前找外层括号 / 向后找下一个括号的扫描上限(字符数;VSCode 这两步有时间上限)。 */
+const BRACKET_SCAN_LIMIT = 100_000;
+const OPEN_BRACKETS = '([{';
+const CLOSE_BRACKETS = ')]}';
+
+type BracketPair = { open: { from: number; to: number }; close: { from: number; to: number } };
+
+/** 从 p 开始的那个括号(左括号向后、右括号向前找配对;matchBrackets 只认扫描方向上的括号)配成的一对;不是括号 / 没配上 → null。 */
+function pairAt(state: EditorState, p: number): BracketPair | null {
+  if (p < 0 || p >= state.doc.length) return null;
+  const ch = state.doc.sliceString(p, p + 1);
+  const opening = OPEN_BRACKETS.includes(ch);
+  if (!opening && !CLOSE_BRACKETS.includes(ch)) return null;
+  const m = opening ? matchBrackets(state, p, 1) : matchBrackets(state, p + 1, -1);
+  if (!m || !m.matched || !m.end || m.start.from !== p) return null;
+  return opening ? { open: m.start, close: m.end } : { open: m.end, close: m.start };
+}
+
+function bracketJumpTarget(state: EditorState, pos: number): number | null {
+  // 贴着的括号:右侧(起点在 pos)优先(VSCode matchBracket 的 findLastMaxBy 按括号起点取最大)
+  const touching = pairAt(state, pos) ?? pairAt(state, pos - 1);
+  if (touching) {
+    const { open, close } = touching;
+    return close.from <= pos && pos <= close.to ? open.from : close.from;
+  }
+  // 包住 pos 的最内层括号对:向前扫,遇右括号跳过它配对的整段,遇到配对的右括号在 pos 之后的左括号即是
+  const { doc } = state;
+  const stop = Math.max(0, pos - BRACKET_SCAN_LIMIT);
+  for (let p = pos - 1; p >= stop; p--) {
+    const pair = pairAt(state, p);
+    if (!pair) continue;
+    if (pair.close.from === p) p = pair.open.from;
+    else if (pair.close.from >= pos) return pair.close.from;
+  }
+  // 其后第一个括号(VSCode findNextBracket 不论是否配对)
+  const end = Math.min(doc.length, pos + BRACKET_SCAN_LIMIT);
+  for (let p = pos; p < end; p++) {
+    const ch = doc.sliceString(p, p + 1);
+    if (OPEN_BRACKETS.includes(ch) ? matchBrackets(state, p, 1) : CLOSE_BRACKETS.includes(ch) && matchBrackets(state, p + 1, -1)) return p;
+  }
+  return null;
+}
+
+/** 块注释加在空处(插入 `/*  *\/` 整段,两个空格之间是空内容)时,光标该落的位置:开始符号 + 空格之后。 */
+function emptyBlockCommentCursors(tr: Transaction): Map<number, number> {
+  const inserted = new Map<number, number>();
+  tr.changes.iterChanges((fromA, toA, fromB, _toB, text) => {
+    if (fromA !== toA) return;
+    const m = /^(\S+) {2}(\S+)$/.exec(text.toString());
+    if (m) inserted.set(fromA, fromB + m[1]!.length + 1);
+  });
+  return inserted;
+}
+
+/** 跑一个 StateCommand,截下它要派发的事务(不派发)。 */
+function captureTransaction(state: EditorState, command: StateCommand): Transaction | null {
+  let tr: Transaction | null = null;
+  if (!command({ state, dispatch: (t) => void (tr = t) })) return null;
+  return tr;
+}
+
+/**
  * 切换块注释(⇧⌥A):CodeMirror toggleBlockComment,空光标加注释时光标放到 `/*  *\/` 两个空格之间(VSCode
  * BlockCommentCommand.computeCursorState:`f|oo` → `f/* | *\/oo`;CodeMirror 把光标留在注释前)。
  */
 export const toggleBlockCommentAtCursor: Command = (view) => {
-  let tr: Transaction | null = null;
-  if (!toggleBlockComment({ state: view.state, dispatch: (t) => void (tr = t) })) return false;
-  const done = tr as Transaction | null;
+  const done = captureTransaction(view.state, toggleBlockComment);
   if (!done) return false;
-  const inserted = new Map<number, number>();
-  done.changes.iterChanges((fromA, toA, fromB, _toB, text) => {
-    if (fromA !== toA) return;
-    const s = text.toString();
-    const m = /^(\S+) {2}(\S+)$/.exec(s);
-    if (m) inserted.set(fromA, fromB + m[1]!.length + 1);
-  });
+  const inserted = emptyBlockCommentCursors(done);
   const selection =
     inserted.size === 0
       ? undefined
@@ -137,6 +301,33 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
         view.state.selection.mainIndex,
       );
   view.dispatch({ changes: done.changes, selection });
+  return true;
+};
+
+/**
+ * 切换行注释(⌘/):有行注释的语言 → CodeMirror toggleComment;只有块注释的语言(CSS / HTML …)→ 按行加 / 去块注释,空光标的落点
+ * 照 VSCode LineCommentCommand._executeBlockComment / computeCursorState:光标正好在插入开始符号处(行首)→ 落到「开始符号 + 空格」
+ * 之后(`|a {}` → `/* |a {} *\/`);在行尾 → 留在结束符号前;空行 / 只有空白的行(插入整段 `/*  *\/`)→ 落在两个空格之间
+ * (`|` → `/* | *\/`、HTML `<!-- | -->`)。CodeMirror 把光标留在插入的符号之前。
+ * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/lineCommentCommand.ts(_executeBlockComment / computeCursorState),
+ * MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const toggleLineComment: Command = (view) => {
+  const { state } = view;
+  const at = state.doc.lineAt(state.selection.main.from).from;
+  const config = state.languageDataAt<{ line?: string; block?: { open: string; close: string } }>('commentTokens', at, 1)[0] ?? {};
+  if (config.line || !config.block) return toggleComment(view);
+  const done = captureTransaction(state, toggleBlockCommentByLine);
+  if (!done) return false;
+  const emptyLine = emptyBlockCommentCursors(done);
+  const ranges = state.selection.ranges.map((r) => {
+    if (!r.empty) return r.map(done.changes);
+    const between = emptyLine.get(r.head);
+    if (between !== undefined) return EditorSelection.cursor(between);
+    // VSCode trackSelection:空光标在行尾 → 插在此处的文字落在光标后;否则光标随插入后移
+    return r.map(done.changes, r.head === state.doc.lineAt(r.head).to ? -1 : 1);
+  });
+  view.dispatch({ changes: done.changes, selection: EditorSelection.create(ranges, state.selection.mainIndex) });
   return true;
 };
 
@@ -489,14 +680,14 @@ export const unfoldAllLevels: Command = (view) => {
 };
 
 const RUNNERS: Readonly<Record<string, Command>> = {
-  'editor.action.commentLine': toggleComment,
+  'editor.action.commentLine': toggleLineComment,
   'editor.action.blockComment': toggleBlockCommentAtCursor,
   'editor.action.moveLinesUpAction': moveLineUp,
   'editor.action.moveLinesDownAction': moveLineDown,
   'editor.action.copyLinesUpAction': copyLineUp,
   'editor.action.copyLinesDownAction': copyLineDown,
-  'editor.action.deleteLines': deleteLine,
-  'editor.action.insertLineAfter': insertBlankLine,
+  'editor.action.deleteLines': deleteLines,
+  'editor.action.insertLineAfter': insertLineAfter,
   'editor.action.insertLineBefore': insertLineBefore,
   // VSCode ShiftCommand:对齐 tab stop、多行选区跳过空行(Tab / ⇧Tab 同,见 CodeEditor)
   'editor.action.indentLines': indentLines,
@@ -514,7 +705,7 @@ const RUNNERS: Readonly<Record<string, Command>> = {
   'editor.foldAll': foldAllLevels,
   // 全部展开:CodeMirror 的 unfoldAll 去掉所有折叠(各层级;VSCode setCollapseStateLevelsDown(model, false) 同)
   'editor.unfoldAll': unfoldAllLevels,
-  'editor.action.jumpToBracket': cursorMatchingBracket,
+  'editor.action.jumpToBracket': jumpToBracket,
   // 只撤销 / 重做光标,文字一变栈即清空(codemirror-cursor-undo;CodeMirror 的 undoSelection 会连文字一起撤)
   cursorUndo,
   // VSCode cursorRedo 无默认键:CodeMirror 的 ⇧⌘U(mac)/ Alt+U 让出(⇧⌘U 归「显示输出」)
@@ -540,7 +731,8 @@ const RUNNERS: Readonly<Record<string, Command>> = {
 };
 
 /**
- * basicSetup 键表里改由注册表分发的命令(其键从键表去掉):toggleBlockComment / indentMore / indentLess / addCursorAbove /
+ * basicSetup 键表里改由注册表分发的命令(其键从键表去掉):toggleComment / toggleBlockComment / deleteLine / insertBlankLine /
+ * cursorMatchingBracket / indentMore / indentLess / addCursorAbove /
  * addCursorBelow / undoSelection / redoSelection 由按 VSCode 语义改写的版本取代(见 RUNNERS),selectNextOccurrence / selectSelectionMatches 由分片的
  * addSelectionToNextFindMatch / selectHighlights 取代,selectLine / foldCode / foldAll(⌃⌥[)/ unfoldAll(⌃⌥])由
  * expandLineSelection / foldEnclosing / foldAllLevels / unfoldAllLevels 取代,openSearchPanel(⌘F)由 openFindPanel 取代,findNext / findPrevious(⌘G / F3)由
@@ -549,7 +741,11 @@ const RUNNERS: Readonly<Record<string, Command>> = {
  */
 export const ROUTED_KEYMAP_COMMANDS: ReadonlySet<Command> = new Set([
   ...Object.values(RUNNERS),
+  toggleComment,
   toggleBlockComment,
+  deleteLine,
+  insertBlankLine,
+  cursorMatchingBracket,
   indentMore,
   indentLess,
   addCursorAbove,
