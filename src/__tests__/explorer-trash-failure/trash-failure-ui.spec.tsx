@@ -231,6 +231,9 @@ describe('有未保存修改的文件:移到废纸篓失败 → 永久删除', (
     });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(isAutoSaveHeld('/work/a.txt')).toBe(false);
+    // 第 145 轮:不弹框也要告知没删掉(同批其它失败码一样走移到废纸篓失败 toast),否则用户以为已删除。
+    expect(h.notifyError).toHaveBeenCalledTimes(1);
+    expect(h.notifyError.mock.calls[0]![0]).toContain('a.txt');
   });
 
   it('取消永久删除 → 自动保存恢复,仍脏照常保存', async () => {

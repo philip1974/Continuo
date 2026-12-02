@@ -71,8 +71,8 @@ export interface BatchTransferDeps {
   /** 刷新某目录的树节点(invalidateChildrenIds)。 */
   refreshDir: (dir: string) => void;
   /**
-   * 同名目标被替换(进了废纸篓)的路径:其下已缓存的子树须重新读取 —— 同一路径换成了另一个目录,目标目录的列表不变,
-   * refreshDir(dir) 看不出;watcher 对被替换目录自身的事件也不可靠(会被合并成「仅内容变化」)。
+   * 同名目标已进废纸篓的路径(在移入之前调用):原来那一项的展开状态与已缓存的子树作废 —— 目标目录的列表不变,refreshDir(dir)
+   * 看不出;移入的可能是文件、移动也可能失败,不能再读它。移入成功后 onMoved 会把移入项的展开状态带过来。
    */
   refreshReplaced: (path: string) => void;
   /** move 成功一项:调用方做「路径已移走」清理(editor tab / 展开集合 / 剪贴板,见 path-gone-cleanup)。 */
@@ -118,8 +118,6 @@ export async function transferEntriesInto(
 ): Promise<void> {
   // 结束时要刷新的目录:实际写入的目标目录(粘贴到源自身时改投其父目录)+ move 的源父目录。
   const toRefresh = new Set<string>();
-  // 同名目标已进废纸篓的路径(见 refreshReplaced)。
-  const replaced: string[] = [];
   try {
     // 对齐 VSCode(explorer paste):目标就是源本身 → 改投源的父目录(copy 生成 `A copy`;move 于是落回原父目录 → no-op)。
     // 先剔后代再判同父跳过:祖先因已在目标目录被跳过时,其后代也不该被单独移出来。
@@ -185,7 +183,8 @@ export async function transferEntriesInto(
           deps.onItemFailed(src, tr.code, tr.message);
           return;
         }
-        replaced.push(dest);
+        // 在移入之前交出去:移入成功后由 onMoved 把移入项的展开状态带到这里,不能再被作废。
+        deps.refreshReplaced(dest);
       }
       const r = kind === 'move' ? await deps.fs.move(src, dest) : await deps.fs.copy(src, dest);
       // 失败项可能已部分落盘 → 照样刷新目标 / 源父目录,但不算移走(不 onMoved)。
@@ -202,7 +201,6 @@ export async function transferEntriesInto(
     deps.onException(err);
   } finally {
     for (const d of toRefresh) deps.refreshDir(d);
-    for (const p of replaced) deps.refreshReplaced(p);
   }
 }
 

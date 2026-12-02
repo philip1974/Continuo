@@ -134,6 +134,69 @@ describe('useFsWatcher', () => {
     expect(onChange).toHaveBeenCalledWith('/a');
   });
 
+  // 外部替换已展开目录(`rm -rf src/lib && mkdir src/lib`、`mv lib2 src/lib`、git checkout):事件落在父目录、带被替换目录的名字,
+  // 父目录列表不变;macOS 对被替换目录自身的事件还会被合并成 changeOnly。事件点名的子项若是已加载子项的目录 → 重读该目录,
+  // 不论 changeOnly;点名的是文件 / 未加载的目录 → 不额外刷新(文件的 changeOnly 仍丢弃)。
+  it('事件点名已加载的子目录 → 该子目录也刷新(changeOnly 亦然);点名文件 / 未加载目录不刷新', () => {
+    let dirCb: ((p: string, files?: readonly string[], changeOnly?: boolean) => void) | null =
+      null;
+    installFs({
+      watchDir: vi.fn().mockResolvedValue({ ok: true }),
+      unwatchDir: vi.fn().mockResolvedValue({ ok: true }),
+      onDirChanged: (cb) => {
+        dirCb = cb;
+        return () => {};
+      },
+    });
+
+    const loaded = new Set(['/ws/src', '/ws/src/lib']);
+    const onChange = vi.fn();
+    renderHook(() =>
+      useFsWatcher(new Set(), onChange, '/ws', undefined, (p) => loaded.has(p)),
+    );
+
+    // 仅内容变化:点名的是文件 / 未加载的目录 → 不刷新
+    dirCb!('/ws/src/lib', ['a.ts'], true);
+    dirCb!('/ws/src', ['other'], true);
+    vi.advanceTimersByTime(200);
+    expect(onChange).not.toHaveBeenCalled();
+
+    // 仅内容变化:点名已加载的子目录 → 只刷新该子目录(父目录列表不变,不刷)
+    dirCb!('/ws/src', ['lib'], true);
+    vi.advanceTimersByTime(200);
+    expect(onChange.mock.calls).toEqual([['/ws/src/lib']]);
+
+    // 结构变化:父目录照常刷新,点名的已加载子目录一并刷新
+    onChange.mockClear();
+    dirCb!('/ws/src', ['lib', 'b.ts'], false);
+    vi.advanceTimersByTime(200);
+    expect(onChange.mock.calls.map((c) => c[0]).sort()).toEqual(['/ws/src', '/ws/src/lib']);
+
+    // 文件名未知(目录级)→ 只刷新该目录本身
+    onChange.mockClear();
+    dirCb!('/ws/src');
+    vi.advanceTimersByTime(200);
+    expect(onChange.mock.calls).toEqual([['/ws/src']]);
+  });
+
+  it('不传 isLoadedDir → 行为不变(changeOnly 丢弃,不按子项名刷新)', () => {
+    let dirCb: ((p: string, files?: readonly string[], changeOnly?: boolean) => void) | null =
+      null;
+    installFs({
+      watchDir: vi.fn().mockResolvedValue({ ok: true }),
+      unwatchDir: vi.fn().mockResolvedValue({ ok: true }),
+      onDirChanged: (cb) => {
+        dirCb = cb;
+        return () => {};
+      },
+    });
+    const onChange = vi.fn();
+    renderHook(() => useFsWatcher(new Set(), onChange, '/ws'));
+    dirCb!('/ws/src', ['lib'], true);
+    vi.advanceTimersByTime(200);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   // 持续事件(每 50ms 一次结构变化)下纯 trailing debounce 永不触发;maxWait 保证至多每 1s 刷新一次。
   it('持续 dir-changed → 至多每 1000ms 刷新一次(不再永不触发)', () => {
     let dirCb: ((p: string) => void) | null = null;

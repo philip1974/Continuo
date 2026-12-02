@@ -92,9 +92,19 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
 
 ### 替换同名文件夹后的树刷新(`batch-transfer.spec.ts`、`paste-select-open.spec.tsx`;e2e `tests/e2e/explorer-move-conflict.spec.ts`)
 
-13. 替换(规则 1a)后目标目录的列表不变(仍是 `lib`),只刷新目标目录看不出同一路径已换成另一个目录。被替换(已进废纸篓,或
-    `FS_NOT_FOUND`)的路径在结束时、规则 4 的刷新之后交给 `refreshReplaced(path)`(移动失败同样调用);FolderTree 据此作废该路径及其下
-    已缓存的子项(同 headless-tree `invalidateChildrenIds` 的删缓存)并重建,显示着的目录由 loader 按需重读,已不存在的子目录不再
-    显示、不读、不报读取失败;同路径在途的旧刷新一并作废。第 144 轮:此前只靠 watcher —— macOS FSEvents 会把被替换目录自身的
-    事件合并成「仅内容变化」(changeOnly,渲染进程丢弃),Linux inotify 跟着旧 inode 进了废纸篓 → 约 10% 的替换后已展开的
-    `src/lib` 一直显示原子项。VSCode 资源管理器同样按自身操作(`onDidRunOperation`)更新模型,不只等文件监视。
+13. 替换(规则 1a)后目标目录的列表不变(仍是 `lib`),只刷新目标目录看不出同一路径已换成另一个目录。被替换的目标进了废纸篓
+    (或 `FS_NOT_FOUND`)后、**移入之前**交给 `refreshReplaced(path)`(第 145 轮改;移动随后失败也已交出)。FolderTree 照 VSCode
+    `explorerService` MOVE(被替换的节点换成移入的节点,未解析)作废该路径的项:该路径及其下移出展开集合、读取失败记录清掉、同路径
+    在途的旧刷新作废;已缓存的子项在下一次提交后(树已拿到新的展开集合)删掉并重建,只有仍展开的目录由 loader 重读。移入成功后
+    `onMoved` 把移入项自己的展开状态带过来(规则 14):移入原本折叠的文件夹 → 替换后折叠;原本展开 → 仍展开并读移入的内容。
+    - 第 145 轮(4d7d44e1 引入):此前作废后按旧展开集合立即重建 → 用文件替换已展开的同名文件夹时对已变成文件的路径 listDir,
+      读屏 assertive 区播报假的「无法读取 x:不是目录」、`dirErrors` 留旧记录;移动失败、目标已不存在时同样误读。现不读。
+    - 第 144 轮:此前只靠 watcher(见 explorer-watch「外部替换已加载的目录」)。VSCode 资源管理器同样按自身操作(`onDidRunOperation`)
+      更新模型,不只等文件监视。
+
+### 同一路径换成另一项(`paste-select-open.spec.tsx`;e2e `tests/e2e/explorer-same-path-replaced.spec.ts`)
+
+14. 移动 / 改名 / 撤销重做移动成功后(都经 FolderTree `onPathMoved`;树内拖放移动同走 `transferEntriesInto`;外部 / 跨窗口拖入走 `dropForeignFilesInto`,只写文件、不替换文件夹):目标路径上曾有的项
+    (先被移走 / 改名 / 替换掉的)的展开状态、已缓存子项与读取失败记录作废,旧路径下的缓存也作废,再把源的展开状态改写到目标
+    (`renameInExpanded`)。只改大小写的改名(`pathEquals`)是同一项,不折叠。第 145 轮:此前只刷新父目录,父目录列表不变时同一路径
+    换成另一个文件夹(展开 A、C,A 改名 B、C 改名 A)约 1/12 仍显示原 A 的子项,只能等 watcher;VSCode 节点随 MOVE 移动,结果确定。

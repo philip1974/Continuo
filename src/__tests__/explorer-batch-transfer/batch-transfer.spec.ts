@@ -237,11 +237,12 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
 
   // 第 144 轮:替换同名文件夹后目标目录的列表不变(仍是 lib),只刷新目标目录看不出内容换了;watcher 对被替换目录自身的事件
   // 可能被合并成「仅内容变化」而丢掉(Linux 的 inotify 还跟着旧 inode 进了废纸篓)→ 树一直显示原子项。由操作本身负责刷新。
-  it('替换 → 结束时刷新被替换的路径(其下已缓存的子树),在目标目录与源父目录的刷新之后', async () => {
+  // 第 145 轮:在移入之前交出被替换的路径(移入成功后 onMoved 把移入项的展开状态带过来,不能再被作废)。
+  it('替换 → 被替换的目标进废纸篓后、移入之前交出该路径(refreshReplaced)', async () => {
     const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/src': ['lib'] }), overwrite: 'replace' });
     await transferEntriesInto('move', ['/lib', '/b.ts'], '/src', deps);
     expect(spies.refreshReplaced.mock.calls).toEqual([['/src/lib']]);
-    expect(events.at(-1)).toBe('refreshReplaced:/src/lib');
+    expect(events.indexOf('refreshReplaced:/src/lib')).toBeLessThan(events.indexOf('moved:/lib->/src/lib'));
   });
 
   it('替换:目标已进废纸篓但移动失败 → 同样刷新被替换的路径(树不留已不存在的原子项)', async () => {

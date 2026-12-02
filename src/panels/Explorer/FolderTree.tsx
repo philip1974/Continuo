@@ -763,13 +763,6 @@ export function FolderTree({ root }: { root: string }) {
     batch.pathOps.push(op);
     if (batch.latest) batch.latest = op(batch.latest) ?? batch.latest;
   }, []);
-  const onPathMoved = useCallback(
-    (oldPath: string, newPath: string) => {
-      cleanupAfterPathMoved(oldPath, newPath);
-      applyBatchPathOp((paths) => renameInExpanded(paths, oldPath, newPath));
-    },
-    [applyBatchPathOp],
-  );
   const onPathsRemoved = useCallback(
     (paths: string[]) => {
       cleanupAfterPathsRemoved(paths);
@@ -839,22 +832,48 @@ export function FolderTree({ root }: { root: string }) {
     })();
   }, [root]);
 
-  // 同名目标被替换(见 batch-transfer refreshReplaced):该路径及其下已缓存的子项全部作废,显示着的目录由 loader 按需重新读取
-  //(同 asyncDataLoader invalidateChildrenIds 的删缓存);已不存在的子目录不再显示,不读、不报读取失败。在途的旧刷新一并作废,
-  // 不让替换前读到的列表迟到覆盖。
-  const forgetLoadedSubtree = useCallback((path: string) => {
-    const t = treeRef.current;
-    const cached = t?.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds;
-    if (t === null || cached === undefined) return;
-    let changed = false;
-    for (const dir of Object.keys(cached)) {
-      if (!isSameOrInsidePath(path, dir)) continue;
-      delete cached[dir];
-      refreshGenRef.current.delete(dir);
-      changed = true;
-    }
-    if (changed) t.rebuildTree();
-  }, []);
+  // 路径上原来的项已不在了(同名目标被替换进了废纸篓,见 batch-transfer refreshReplaced;或移走 / 被移入的项顶替,见 onPathMoved):
+  // 照 VSCode MOVE(换成新节点,未解析)作废该路径及其下已缓存的子项与读取失败记录,在途的旧刷新一并作废(不让之前读到的列表迟到覆盖)。
+  // collapse:同时把该路径及其下移出展开集合 —— 那里现在可能是文件或已不存在,不能 listDir(此前用文件替换已展开的文件夹会读到
+  //「不是目录」并播报);移入的项若原本展开,随后由 renameInExpanded 带过来。
+  // 删缓存与重建放到下一次提交之后(forgetCommit effect):那时树已拿到新的展开集合,只读仍展开的目录;提前重建会按旧展开集合去读。
+  const pendingForgetRef = useRef<string[]>([]);
+  const [forgetSeq, setForgetSeq] = useState(0);
+  const forgetPathItems = useCallback(
+    (path: string, collapse: boolean) => {
+      if (collapse) {
+        useExplorerStore.getState().forgetExpanded([path]);
+        applyBatchPathOp((expanded) => forgetInExpanded(expanded, [path]));
+      }
+      for (const dir of refreshGenRef.current.keys()) {
+        if (isSameOrInsidePath(path, dir)) refreshGenRef.current.delete(dir);
+      }
+      setDirErrors((prev) => {
+        let next: Map<string, DirLoadFailure> | null = null;
+        for (const dir of prev.keys()) {
+          if (!isSameOrInsidePath(path, dir)) continue;
+          next ??= new Map(prev);
+          next.delete(dir);
+        }
+        return next ?? prev;
+      });
+      pendingForgetRef.current.push(path);
+      setForgetSeq((n) => n + 1);
+    },
+    [applyBatchPathOp],
+  );
+  const forgetLoadedSubtree = useCallback((path: string) => forgetPathItems(path, true), [forgetPathItems]);
+  const onPathMoved = useCallback(
+    (oldPath: string, newPath: string) => {
+      // 目标路径上若曾有别的项(先移走、改名或替换进废纸篓),它的展开状态与缓存子项不属于移入的项(VSCode MOVE 换成移入的节点);
+      // 旧路径下的缓存也已作废。只改大小写的改名是同一项,不折叠。
+      if (!pathEquals(oldPath, newPath)) forgetPathItems(newPath, true);
+      forgetPathItems(oldPath, false);
+      cleanupAfterPathMoved(oldPath, newPath);
+      applyBatchPathOp((paths) => renameInExpanded(paths, oldPath, newPath));
+    },
+    [applyBatchPathOp, forgetPathItems],
+  );
 
   // 为「单批移动/复制到同一 destDir」建一个唯一名 picker:listDir 一次拿现有
   // basename 集合,之后每次 pick 纯本地匹配(打磨 R20→R21:批量循环原先逐项
@@ -1179,6 +1198,28 @@ export function FolderTree({ root }: { root: string }) {
   const gitColors = useSettingValue(EXPLORER_DECORATIONS_COLORS.id, EXPLORER_DECORATIONS_COLORS.default);
   const gitBadges = useSettingValue(EXPLORER_DECORATIONS_BADGES.id, EXPLORER_DECORATIONS_BADGES.default);
   const gitIndex = useGitStatus(root, gitColors || gitBadges, visible);
+  // forgetPathItems 登记的路径:提交后(树已拿到新的展开集合)删掉其下缓存并重建,仍展开的目录由 loader 重新读取。
+  useEffect(() => {
+    const pending = pendingForgetRef.current;
+    if (pending.length === 0) return;
+    pendingForgetRef.current = [];
+    const t = treeRef.current;
+    const cached = t?.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds;
+    if (!t || cached === undefined) return;
+    let changed = false;
+    for (const dir of Object.keys(cached)) {
+      if (!pending.some((p) => isSameOrInsidePath(p, dir))) continue;
+      delete cached[dir];
+      changed = true;
+    }
+    if (changed) t.rebuildTree();
+  }, [forgetSeq]);
+  // 外部整个替换已加载的目录时事件只落在父目录、点名该目录(见 useFsWatcher isLoadedDir):已加载子项的目录才重读。
+  const isLoadedTreeDir = useCallback(
+    (p: string): boolean =>
+      treeRef.current?.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds?.[p] !== undefined,
+    [],
+  );
   useFsWatcher(
     expandedPaths,
     (changedPath) => {
@@ -1191,6 +1232,8 @@ export function FolderTree({ root }: { root: string }) {
       refreshParent(changedPath);
     },
     root,
+    undefined,
+    isLoadedTreeDir,
   );
   useEffect(() => {
     if (!visible) return;
@@ -1562,10 +1605,11 @@ export function FolderTree({ root }: { root: string }) {
           if (!result.ok) {
             // 卷不支持废纸篓等(FS_TRASH_FAILED):询问是否永久删除(VSCode deleteFiles:trashFailed → Delete Permanently);
             // 权限 / 只读卷等原因永久删除同样会失败 → 只给本地化原因(不带原始 errno 串与完整路径)。
+            // 文件树已卸载(换根 / 关闭文件夹)→ 不弹永久删除框(见 openPermanentDeleteConfirm),同其它失败码只 toast 告知未删掉。
             const offerPermanent: string[] = [];
             for (const f of result.failures) {
               console.warn('[explorer] trash failed', f.path, f.code, f.message);
-              if (f.code === ERROR_CODES.FS_TRASH_FAILED) offerPermanent.push(f.path);
+              if (f.code === ERROR_CODES.FS_TRASH_FAILED && mountedRef.current) offerPermanent.push(f.path);
               else notifyRemoveFailure('errors.folder.trash_failed', f);
             }
             // 永久删除框接着暂停这些路径的自动保存(在 finally 释放在途暂停之前取得,中间不放开)。

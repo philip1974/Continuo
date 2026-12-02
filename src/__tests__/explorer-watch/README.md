@@ -98,6 +98,23 @@ macOS/Win 根目录 recursive watcher 对任意深度变更都上报其所在目
 被删 id,`getFocusedItem` 对其返回现建实例,而本树未配 `createLoadingItemData` → 清掉 itemData 后
 `isItemFolder` 读 `null.isDirectory` 抛错;保留缓存是这些陈旧引用安全的前提。
 
+## 外部替换已加载的目录(`folder-tree-dir-replaced.spec.tsx`,e2e `explorer-watch-dir-replace.spec.ts`)
+
+外部工具在磁盘上整个换掉一个已展开的目录(`rm -rf src/lib && mkdir src/lib && …`、`mv lib2 src/lib` 覆盖、
+`git checkout` 切分支使目录整体换掉):watcher 事件落在**父目录**、文件名是被替换的目录(父目录列表不变,
+`refreshParent` 比对后什么都不做);`mv` 覆盖时被替换目录下没有任何子项事件;macOS 对被替换目录自身的事件还会被合并成
+「仅内容变化」(changeOnly)。此前该目录子项缓存永不刷新,一直显示旧子项。
+
+- dir-changed 点名的子项(`path/name`)是**已加载子项的目录**(`childrenIds` 有缓存,展开中或已折叠)→ 重读该目录,
+  不论 changeOnly(经同一 100ms debounce 与 `refreshParent`,列表不变不 rebuild)
+- 点名文件的 changeOnly 仍丢弃(文件内容变化不重读目录);点名从未加载的目录不读;文件名未知(目录级事件)只刷新该目录本身
+- 参考 VSCode `explorerService` onFileChangesScheduler / `doesFileEventAffect`:已解析目录(或其子项)被删除即刷新(VSCode
+  整树 refresh,这里只重读被点名的目录)
+- Linux inotify 每个展开目录一个非递归 watcher:父目录的 watcher 同样收到点名被替换目录的 IN_DELETE / IN_CREATE,按名字
+  失效即可,不需要比对 inode
+- 已知局限:`mv` 覆盖时被替换目录里**更深层**已加载的同名子目录(如 `src/lib/sub` 新旧都有)不随之重读(没有点名它的事件);
+  Linux 上被替换目录自身的旧 inotify watcher 不会转到新目录(既有行为,未改)
+
 ## 侧栏隐藏期间延后刷新(perf,`folder-tree-hidden-defer.spec.tsx`)
 
 - ExplorerSidebar 关闭时文件树保活(隐藏),watcher 不卸载;`ExplorerVisibleContext=false` 期间

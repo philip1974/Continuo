@@ -95,6 +95,7 @@ vi.mock('@/plugins/editor-encoding/store', async (importOriginal) => ({
 }));
 
 import { notify } from '@/notifications/notify';
+import { coApi } from '@/lib/co-api';
 import { useEditorStore } from '../../stores/editor.store';
 import { useExplorerClipboardStore } from '../../panels/Explorer/clipboard-store';
 import { FolderTree } from '../../panels/Explorer/FolderTree';
@@ -230,19 +231,11 @@ describe('粘贴单个打不成文本的文件', () => {
 
 // 第 144 轮:替换同名文件夹后目标目录列表不变(仍是 lib),树此前只刷新目标目录 → 已展开的 sub/lib 一直显示原子项
 //(e2e 里只有 watcher 碰巧报到 sub/lib 才刷新,约 10% 不报)。
-describe('剪切文件夹替换已展开的同名文件夹', () => {
-  it('替换后同名文件夹下显示移入的内容,不残留原子项', async () => {
-    h.dirs.get('/work')!.push('lib');
-    h.dirs.set('/work/lib', ['new.txt']);
-    h.dirs.get('/work/sub')!.push('lib');
-    h.dirs.set('/work/sub/lib', ['old.txt']);
-    h.folders.add('/work/lib');
-    h.folders.add('/work/sub/lib');
-    useExplorerStore.setState({ expandedPaths: new Set(['/work/sub', '/work/sub/lib']) });
-    const { container } = render(<FolderTree root="/work" />);
-    await waitFor(() => expect(row(container, '/work/sub/lib/old.txt')).not.toBeNull());
-    useExplorerClipboardStore.setState({ kind: 'cut', paths: ['/work/lib'] });
-    // 单击 sub 会把它收起(sub/lib 仍在展开集合、子项缓存仍在),粘贴后按粘贴结果展开回来(同 e2e)
+describe('剪切替换已展开的同名文件夹', () => {
+  const listedCount = (p: string) => vi.mocked(coApi.fs.listDir).mock.calls.filter((c) => c[0] === p).length;
+  // 剪切 src 粘贴到 /work/sub 并选「替换」(单击 sub 会把它收起,粘贴后按粘贴结果展开回来,同 e2e)。
+  async function cutReplaceInto(container: HTMLElement, src: string): Promise<void> {
+    useExplorerClipboardStore.setState({ kind: 'cut', paths: [src] });
     act(() => {
       fireEvent.click(row(container, '/work/sub')!);
     });
@@ -254,7 +247,109 @@ describe('剪切文件夹替换已展开的同名文件夹', () => {
     act(() => {
       fireEvent.click(within(dialog).getByRole('button', { name: /^(替换|Replace|바꾸기)$/ }));
     });
+  }
+  beforeEach(() => {
+    h.dirs.get('/work/sub')!.push('lib');
+    h.dirs.set('/work/sub/lib', ['old.txt']);
+    h.folders.add('/work/sub/lib');
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/sub', '/work/sub/lib']) });
+  });
+
+  // 第 145 轮:照 VSCode MOVE(被替换的节点换成移入的节点):展开状态跟着移入的项走 —— 移入的文件夹原本折叠 → 替换后折叠,
+  // 展开后是移入的内容,不残留原子项。
+  it('移入折叠的文件夹 → 替换后折叠,不残留原子项;展开显示移入的内容', async () => {
+    h.dirs.get('/work')!.push('lib');
+    h.dirs.set('/work/lib', ['new.txt']);
+    h.folders.add('/work/lib');
+    const { container } = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(row(container, '/work/sub/lib/old.txt')).not.toBeNull());
+    await cutReplaceInto(container, '/work/lib');
+    await waitFor(() => expect(row(container, '/work/sub/lib/old.txt')).toBeNull());
+    await waitFor(() => expect(row(container, '/work/sub/lib')).not.toBeNull());
+    expect(row(container, '/work/sub/lib')!.getAttribute('aria-expanded')).toBe('false');
+    act(() => {
+      fireEvent.click(row(container, '/work/sub/lib')!);
+    });
     await waitFor(() => expect(row(container, '/work/sub/lib/new.txt')).not.toBeNull());
     expect(row(container, '/work/sub/lib/old.txt')).toBeNull();
+  });
+
+  it('移入展开着的文件夹 → 替换后仍展开,显示移入的内容', async () => {
+    h.dirs.get('/work')!.push('lib');
+    h.dirs.set('/work/lib', ['new.txt']);
+    h.folders.add('/work/lib');
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/sub', '/work/sub/lib', '/work/lib']) });
+    const { container } = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(row(container, '/work/lib/new.txt')).not.toBeNull());
+    await cutReplaceInto(container, '/work/lib');
+    await waitFor(() => expect(row(container, '/work/sub/lib/new.txt')).not.toBeNull());
+    expect(row(container, '/work/sub/lib/old.txt')).toBeNull();
+  });
+
+  // 第 145 轮(4d7d44e1 引入):用文件替换已展开的同名文件夹 → 不再对已变成文件的路径 listDir(此前读屏播报假的「无法读取 lib:不是目录」)。
+  it('用文件替换已展开的同名文件夹 → 不读该路径,不留读取失败', async () => {
+    h.dirs.get('/work')!.push('lib');
+    const { container } = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(row(container, '/work/sub/lib/old.txt')).not.toBeNull());
+    const before = listedCount('/work/sub/lib');
+    await cutReplaceInto(container, '/work/lib');
+    await waitFor(() => expect(row(container, '/work/sub/lib/old.txt')).toBeNull());
+    await waitFor(() => expect(row(container, '/work/sub/lib')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(listedCount('/work/sub/lib')).toBe(before);
+    expect(row(container, '/work/sub/lib')!.hasAttribute('aria-expanded')).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('被替换的文件夹已进废纸篓但移动失败 → 不读已不存在的路径', async () => {
+    h.dirs.get('/work')!.push('lib');
+    h.dirs.set('/work/lib', ['new.txt']);
+    h.folders.add('/work/lib');
+    vi.mocked(coApi.fs.move).mockResolvedValueOnce({ ok: false, code: 'FS_IO', message: 'x' } as never);
+    const { container } = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(row(container, '/work/sub/lib/old.txt')).not.toBeNull());
+    const before = listedCount('/work/sub/lib');
+    await cutReplaceInto(container, '/work/lib');
+    await waitFor(() => expect(row(container, '/work/sub/lib')).toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(listedCount('/work/sub/lib')).toBe(before);
+  });
+});
+
+// 第 145 轮:同一路径换成另一个文件夹(先把 A 移走,再把另一个 A 移进来)→ 显示移入的内容,不残留原 A 的缓存子项
+//(VSCode 节点随 MOVE 移动,结果确定;此前只刷新父目录、父目录列表不变,只能靠 watcher)。改名 / 撤销重做移动同走 onPathMoved。
+describe('同一路径换成另一个文件夹', () => {
+  it('剪切 /work/A 到 sub,再把展开着的 /work/dir/A 剪切到 /work → /work/A 下是移入的内容', async () => {
+    h.dirs.get('/work')!.push('A');
+    h.dirs.set('/work/A', ['a1.txt']);
+    h.dirs.get('/work/dir')!.push('A');
+    h.dirs.set('/work/dir/A', ['c1.txt']);
+    h.folders.add('/work/A');
+    h.folders.add('/work/dir/A');
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/A', '/work/dir', '/work/dir/A']) });
+    const { container } = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(row(container, '/work/A/a1.txt')).not.toBeNull());
+    await waitFor(() => expect(row(container, '/work/dir/A/c1.txt')).not.toBeNull());
+    // 1) /work/A → /work/sub/A
+    useExplorerClipboardStore.setState({ kind: 'cut', paths: ['/work/A'] });
+    act(() => {
+      fireEvent.click(row(container, '/work/sub')!);
+    });
+    await waitFor(() => expect(row(container, '/work/sub')!.getAttribute('tabindex')).toBe('0'));
+    act(() => {
+      fireEvent.keyDown(row(container, '/work/sub')!, { key: 'v', code: 'KeyV', metaKey: true });
+    });
+    await waitFor(() => expect(row(container, '/work/A')).toBeNull());
+    // 2) /work/dir/A → /work/A
+    useExplorerClipboardStore.setState({ kind: 'cut', paths: ['/work/dir/A'] });
+    act(() => {
+      fireEvent.click(row(container, '/work/b.txt')!);
+    });
+    await waitFor(() => expect(row(container, '/work/b.txt')!.getAttribute('tabindex')).toBe('0'));
+    act(() => {
+      fireEvent.keyDown(row(container, '/work/b.txt')!, { key: 'v', code: 'KeyV', metaKey: true });
+    });
+    await waitFor(() => expect(row(container, '/work/A/c1.txt')).not.toBeNull());
+    expect(row(container, '/work/A/a1.txt')).toBeNull();
   });
 });

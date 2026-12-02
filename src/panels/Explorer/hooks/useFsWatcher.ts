@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { coApi } from '@/lib/co-api';
 import { emitWatchRestored } from '@/lib/fs-watch-restored';
-import { isSameOrInsidePath } from '@/lib/path-cross';
+import { isSameOrInsidePath, joinPath } from '@/lib/path-cross';
 import { diffSets, makeDebouncePerPath } from '../fs-watch-helpers';
 
 const DEBOUNCE_MS = 100;
@@ -35,7 +35,7 @@ function bumpGen(watchGen: Map<string, number>, p: string): number {
  *   新展开的 path → fs.watchDir(path)
  *   折叠的 path  → fs.unwatchDir(path)
  * 订阅 fs:dir-changed 事件,debounce 100ms(持续事件下至多每 1s 一次)后调 onChange(path);
- * changeOnly(仅内容变化,目录列表不变)事件不触发刷新。
+ * changeOnly(仅内容变化,目录列表不变)事件不刷新该目录本身(点名已加载子目录的除外,见 isLoadedDir)。
  *
  * 参数 onChange 通常 = (path) => tree.getItemInstance(path)?.invalidateChildrenIds()
  *
@@ -47,6 +47,9 @@ function bumpGen(watchGen: Map<string, number>, p: string): number {
  *
  * api(可选):装 / 拆 watcher 的 IPC,缺省 fs:watch / fs:unwatch。fs:watch-lost 只认已装的 path,与之无关的不受影响。
  *
+ * isLoadedDir(可选):路径是不是树里已加载子项的目录。传入后,事件点名的子项(path/name)是已加载目录时也对它调 onChange,
+ * 不论 changeOnly —— 外部替换整个目录时事件只落在父目录(见订阅处)。
+ *
  * 返回 retryUninstalled(引用稳定):对仍期望、但没装上(安装失败 / 被拒)且不在 watch-lost 退避中的 path 再申请一次 ——
  * 失败后 expandedPaths 不变时 diff 不会重试,调用方在合适时机(如窗口获焦)调用。
  */
@@ -55,7 +58,10 @@ export function useFsWatcher(
   onChange: (path: string) => void,
   root?: string,
   api: FsWatchApi = DIR_WATCH_API,
+  isLoadedDir?: (path: string) => boolean,
 ): () => void {
+  const isLoadedDirRef = useRef(isLoadedDir);
+  isLoadedDirRef.current = isLoadedDir;
   const prevPathsRef = useRef<Set<string>>(new Set());
   // race(R37):每个 path 的 watch 尝试代际。watchDir 失败撤销记账(R14)若无代际校验:旧 expand /a
   // 在途时 collapse 再 re-expand /a,第二次 watch 成功后,第一次迟到的 ok:false/reject 会无条件
@@ -161,11 +167,21 @@ export function useFsWatcher(
       DEBOUNCE_MS,
       DEBOUNCE_MAX_WAIT_MS,
     );
-    const unsub = coApi.fs.onDirChanged((path, _files, changeOnly) => {
-      // 性能:仅内容变化(无新建/删除/改名)→ 目录列表不变,不必整目录 listDir。
-      if (changeOnly === true) return;
+    const unsub = coApi.fs.onDirChanged((path, files, changeOnly) => {
       const r = rootRef.current;
       if (r !== undefined && !isSameOrInsidePath(r, path)) return;
+      // 事件点名的子项本身是已加载子项的目录 → 它可能整个被换掉了(外部 `rm -rf d && mkdir d`、`mv d2 d`、git checkout):
+      // 父目录列表不变,refreshParent 看不出;macOS 对被替换目录自身的事件还会被合并成 changeOnly。不论 changeOnly 都重读它
+      //(同 VSCode explorerService:已解析目录被删除即刷新;只对已加载目录,点名文件不算)。
+      const isLoaded = isLoadedDirRef.current;
+      if (isLoaded !== undefined && files !== undefined) {
+        for (const name of files) {
+          const child = joinPath(path, name);
+          if (isLoaded(child)) debounced(child);
+        }
+      }
+      // 性能:仅内容变化(无新建/删除/改名)→ 目录列表不变,不必整目录 listDir。
+      if (changeOnly === true) return;
       debounced(path);
     });
     return () => {
