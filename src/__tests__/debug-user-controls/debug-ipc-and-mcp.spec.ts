@@ -128,16 +128,23 @@ describe('MCP debug.read_output', () => {
     return { tool: all.find((t) => t.name === MCP_TOOL_DEBUG_READ_OUTPUT)!, readOutput };
   }
 
-  it('注册为 debug.read_output;since_seq / since_offset / max_bytes 缺省 0 / 0 / 64 KiB,max_bytes 上限 1 MiB', async () => {
+  // 第 163 轮 A1 #4:since_offset 没有缺省值 —— 不传(不认识分段续读的旧调用方)时服务端按旧方式截短越过,不会原地死循环
+  it('注册为 debug.read_output;since_seq / max_bytes 缺省 0 / 64 KiB(上限 1 MiB),since_offset 可选、无缺省', async () => {
     const { tool, readOutput } = tools();
     expect(tool.jsonSchema).toMatchObject({
-      properties: { since_seq: { default: 0 }, since_offset: { default: 0 }, max_bytes: { default: 65536, maximum: 1048576 } },
+      properties: { since_seq: { default: 0 }, since_offset: { minimum: 0 }, max_bytes: { default: 65536, maximum: 1048576 } },
       required: ['session_id'],
       additionalProperties: false,
     });
+    expect((tool.jsonSchema as { properties: { since_offset: object } }).properties.since_offset).not.toHaveProperty('default');
     const input = tool.inputSchema.parse({ session_id: 's1' });
     await tool.run(input, { ownerWindowId: WIN.id, callerSubject: 'agent-me' });
-    expect(readOutput).toHaveBeenCalledWith('s1', { sinceSeq: 0, sinceOffset: 0, maxBytes: 65536 });
+    expect(readOutput).toHaveBeenCalledWith('s1', { sinceSeq: 0, maxBytes: 65536 });
+    await tool.run(tool.inputSchema.parse({ session_id: 's1', since_offset: 0 }), {
+      ownerWindowId: WIN.id,
+      callerSubject: 'agent-me',
+    });
+    expect(readOutput).toHaveBeenLastCalledWith('s1', { sinceSeq: 0, sinceOffset: 0, maxBytes: 65536 });
     await tool.run(tool.inputSchema.parse({ session_id: 's1', since_seq: 4, since_offset: 9, max_bytes: 9 }), {
       ownerWindowId: WIN.id,
       callerSubject: 'agent-me',

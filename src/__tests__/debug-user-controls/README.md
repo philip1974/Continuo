@@ -81,10 +81,14 @@
     如 `nonexistent_var` → `Uncaught ReferenceError: nonexistent_var is not defined`。MCP 工具的错误文案同一来源。
 - MCP 工具 `debug.read_output`(同其它 `debug.*`:须本调用方创建的会话、debug 授权域):`since_seq`(默认 0)起读,
   `max_bytes`(默认 64 KiB,上限 1 MiB;至少返回一条)。返回 `entries[{seq, category, output}]`、`next_seq`、
-  `truncated`(since_seq 之后有输出已被丢弃)、`has_more`。首条单独超过 `max_bytes` 时只返回它的前 `max_bytes` 字节
-  (不切开字符,至少一个字符),`next_seq` 留在这一条、另给 `next_offset`(UTF-8 字节)、`has_more=true`;下次把 `next_offset`
-  作为 `since_offset`(默认 0)传回,从剩余处接着读,各段拼回原条内容。第 162 轮 A2 #1:此前截短后直接越过该条,剩余部分永远读不到、
-  `has_more` 可能为 false。`since_offset` 只作用于 `since_seq` 那一条;已读完该条的偏移跳过该条。程序结束后、disconnect 之前仍可读。
+  `truncated`(since_seq 之后有输出已被丢弃)、`has_more`。首条单独超过 `max_bytes` 且调用方传了 `since_offset`(首次传 0)时
+  只返回它的前 `max_bytes` 字节(不切开字符,至少一个字符),没读完时 `next_seq` 留在这一条、另给 `next_offset`(UTF-8 字节)、
+  `has_more=true`;下次把 `next_offset` 作为 `since_offset` 传回,从剩余处接着读,各段拼回原条内容;恰好读到该条末尾时不再给
+  `next_offset`、`next_seq` 前进到下一条、`has_more` 按缓冲实际(第 163 轮 A1 #3:此前兜底取一个字符恰好取完时仍给指向末尾的
+  `next_offset` 与 `has_more=true`)。第 162 轮 A2 #1:此前截短后直接越过该条,剩余部分永远读不到、`has_more` 可能为 false。
+  `since_offset` 没有缺省值:不传(不认识分段续读的旧调用方)时,超限的首条截短到 `max_bytes` 并以 `…` 结尾、`next_seq` 越过该条
+  (第 163 轮 A1 #4:此前 `next_seq` 停在同一条,只按 `next_seq` 续读的旧调用方原地死循环)。`since_offset` 只作用于 `since_seq`
+  那一条;已读完该条的偏移跳过该条。程序结束后、disconnect 之前仍可读。
 
 ## 3. 停下时自动定位
 

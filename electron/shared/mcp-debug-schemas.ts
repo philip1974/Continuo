@@ -294,8 +294,10 @@ export const debugReadOutputInputSchema = z
       .default(0)
       .describe('Incremental cursor: pass next_seq from the previous read. Default 0 (from the oldest retained entry).'),
     since_offset: nonNegativeIntSchema
-      .default(0)
-      .describe('UTF-8 byte offset into the since_seq entry: pass next_offset from the previous read when it was set. Default 0.'),
+      .optional()
+      .describe(
+        'UTF-8 byte offset into the since_seq entry: pass next_offset from the previous read when it was set (0 when it was not). Passing it (including 0) enables reading an oversized first entry in parts; when omitted, an oversized first entry is cut, ends with "…", and next_seq moves past it.',
+      ),
     max_bytes: z
       .number()
       .int()

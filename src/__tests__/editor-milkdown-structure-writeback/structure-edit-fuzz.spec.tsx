@@ -53,6 +53,11 @@ const BLOCKS = [
   '- loose\n\n- list',
   '- parent\n  - child\n  - child2\n- after',
   '1. a\n   1. nested\n2. b',
+  // 有序列表跨位数(9→10、99→100)带续行 / 围栏 / 引用 / 子列表(第一百六十二、一百六十三轮:重排编号同步续行缩进)
+  '8. eight\n9. nine\n\n   para\n\n   ```\n   x\n      \n   ```',
+  '98. a98\n99. a99\n    > q\n    1) sub',
+  '  9. ind\n  10. ten\n\n      more',
+  '> 9. q9\n> 10. q10',
   '- item\n\n  ```js\n  x = 1\n  ```\n- next',
   '> quote line\n> more',
   '> outer\n> > inner',
@@ -1146,4 +1151,84 @@ describe('任意两种块变成相邻', () => {
       await closeAll();
     }
   });
+});
+
+// 第一百六十三轮 A1 #5:有序列表(起始号使增删项后编号跨位数:9→10、99→100、10→9)随机插 / 删项,保存后编号连续、未改的项逐字
+// (只换编号、按旧内容列缩进的续行同步增减对齐空格)。只用能对齐的夹具(续行用空格缩进到内容列;制表符等对不齐的退回不重排
+// 编号的原文,是刻意差异,见 README)。
+describe('有序列表增删项:编号连续、未改的项逐字(跨位数)', () => {
+  // 项的身份 `iN`;`W` 换成该项内容列宽的空格
+  const BODIES = [
+    (id: string) => `${id} b\\_c *a*`,
+    (id: string) => `${id}\n\nW para _x_`,
+    (id: string) => `${id}\nW\`\`\`js\nWx  =  1\nW   \n\nW\`\`\``,
+    (id: string) => `${id}\nW> quote *q*\nW> more`,
+    (id: string) => `${id}\nW- sub _s_\nW  more`,
+    (id: string) => `${id}\n\nW    indented\nW      \nW    code`,
+  ];
+  const BOUNDARIES = [10, 11, 100, 101];
+  const width = (n: number): number => String(n).length + 2;
+
+  it.each([1, 2])('种子 %i', async (seed) => {
+    const rounds = Number(process.env.FUZZ_N ?? 30);
+    const from = Number(process.env.FUZZ_FROM ?? 0);
+    for (let round = from; round < from + rounds; round += 1) {
+      const r = rng(Math.imul(seed, 7919) + round);
+      for (let w = 0; w < 8; w += 1) r(); // 相邻种子的头几个数几乎相同
+      const count = 2 + Math.floor(r() * 3);
+      // 起始号让编号位数的分界(10 / 100)落在列表里或紧挨着:增删项后未改的项跨位数
+      const start = Math.max(1, BOUNDARIES[Math.floor(r() * BOUNDARIES.length)]! - 1 - Math.floor(r() * count));
+      const loose = r() < 0.5;
+      const items = Array.from({ length: count }, (_, k) => {
+        const n = start + k;
+        const body = BODIES[Math.floor(r() * BODIES.length)]!(`i${k}`).replace(/^W/gm, ' '.repeat(width(n)));
+        return { id: `i${k}`, text: `${n}. ${body}` };
+      });
+      const doc = items.map((i) => i.text).join(loose ? '\n\n' : '\n') + '\n';
+      const o = await open(doc);
+      const steps: string[] = [];
+      // 随机插 / 删一到两项(直接改文档:回车 / 退格在多块的项里会拆动未改的项)
+      for (let k = 1 + Math.floor(r() * 2); k > 0; k -= 1) {
+        const cur = o.view.state.doc.firstChild!;
+        const at = Math.floor(r() * cur.childCount);
+        let pos = 1;
+        for (let c = 0; c < at; c += 1) pos += cur.child(c).nodeSize;
+        const item = cur.child(at);
+        if (r() < 0.5 && cur.childCount > 1) {
+          steps.push(`del ${at}`);
+          o.view.dispatch(o.view.state.tr.delete(pos, pos + item.nodeSize));
+        } else {
+          const schema = o.view.state.schema;
+          const fresh = item.type.create(item.attrs, schema.nodes.paragraph!.create(null, schema.text(`nw${k}`)));
+          const after = r() < 0.5;
+          steps.push(`ins ${after ? 'after' : 'before'} ${at}`);
+          o.view.dispatch(o.view.state.tr.insert(after ? pos + item.nodeSize : pos, fresh));
+        }
+      }
+      const out = o.crepe.getMarkdown();
+      const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}`;
+      expect(o.blocks.lossy(), `报告写不出\n${label}`).toBe(false);
+      expect(equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
+      const remark = o.crepe.editor.ctx.get<{ parse(s: string): unknown }, 'remark'>('remark');
+      type Pos = { start: { offset: number }; end: { offset: number } };
+      const tree = remark.parse(out) as { children: Array<{ type: string; children?: Array<{ position: Pos }> }> };
+      expect(tree.children.map((c) => c.type), label).toEqual(['list']);
+      const outItems = tree.children[0]!.children!.map((c) => out.slice(c.position.start.offset, c.position.end.offset));
+      const numbers = outItems.map((t) => Number(/^(\d+)/.exec(t)![1]));
+      expect(numbers, `编号不连续\n${label}`).toEqual(numbers.map((_, k) => numbers[0]! + k));
+      for (const [k, text] of outItems.entries()) {
+        const orig = items.find((i) => new RegExp(`^\\d+\\. ${i.id}(?!\\d)`).test(text));
+        if (!orig) continue; // 新插的项
+        const [o0, ...oRest] = orig.text.split('\n');
+        const [t0, ...tRest] = text.split('\n');
+        const [ow, tw] = [width(Number(/^\d+/.exec(o0!)![0])), width(numbers[k]!)];
+        expect(t0, `未改项首行变了\n${label}`).toBe(o0!.replace(/^\d+/, String(numbers[k])));
+        expect(
+          tRest.map((l) => (l.length >= tw ? l.slice(tw) : l)),
+          `未改项续行变了(去掉内容列对齐后应逐字)\n${label}`,
+        ).toEqual(oRest.map((l) => (l.length >= ow ? l.slice(ow) : l)));
+      }
+      await closeAll();
+    }
+  }, 600_000);
 });

@@ -675,7 +675,9 @@ const ORDERED_ITEM_NUMBER = /^([ \t]*)(\d+)(?=[.)])/;
 /**
  * 有序项原文 `text`(原文里所在行编号前占 `column` 个字符,写出后占 `outColumn` 个)把编号换成 `n`:只换数字;编号位数或项的起始列
  * 变了,内容列随之变,按旧内容列缩进的续行(第二段、围栏代码、子列表……)在 `column` 处同步增减行首对齐空格(第一百六十二轮 A1),
- * 项内原文不动。没缩进到旧内容列的行(空行、懒续行、用制表符缩进的行)不动 —— 对不齐时读回不同,由调用方退回不重排编号的写法。
+ * 项内原文不动。只有空白的行同样处理:长度达到旧内容列的,超出部分属于代码块内容(围栏 / 缩进代码里的空白行),须同步(第一百
+ * 六十三轮 A1);更短的(空行)不动。没缩进到旧内容列的行(懒续行、用制表符缩进的行)不动 —— 对不齐时读回不同,由调用方退回
+ * 不重排编号的写法。
  */
 function renumberItem(text: string, column: number, outColumn: number, n: number): string {
   const m = /^([ \t]*)(\d+)[.)]( *)(.?)/.exec(text)!;
@@ -689,7 +691,7 @@ function renumberItem(text: string, column: number, outColumn: number, n: number
   const lines = head.split('\n');
   for (let k = 1; k < lines.length; k += 1) {
     const line = lines[k]!;
-    if (line.trim() === '' || !/^ *$/.test(line.slice(column, column + width)) || line.length < column + width) continue;
+    if (line.length < column + width || !/^ *$/.test(line.slice(column, column + width))) continue;
     lines[k] = line.slice(0, column) + (delta > 0 ? ' '.repeat(delta) : '') + line.slice(column + Math.max(0, -delta));
   }
   return lines.join('\n');
@@ -719,23 +721,31 @@ function serializeList(
   const numbers = origText.map((t) => Number(ORDERED_ITEM_NUMBER.exec(t)?.[2] ?? NaN));
   const renumber = allowRenumber && ordered && increment && numbers.every((n, k) => n === numbers[0]! + k);
   let out = '';
+  // 原文某处所在行在它之前的缩进(顶层列表项可缩进 0–3 格;只认纯空格)
+  const indentAt = (from: number): string => {
+    const lead = source.slice(source.lastIndexOf('\n', from - 1) + 1, from);
+    return /^ *$/.test(lead) ? lead : '';
+  };
+  // 改动的项按列表首项的缩进写(第一百六十三轮 A1 #2:此前从行首写,整体缩进的列表里新项后面的未改项 `  - b` 会成为新项的子项)
+  const listIndent = indentAt(cp.from);
   items.forEach((item, j) => {
+    const b = orig[j]!;
     if (j > 0) {
       const a = orig[j - 1]!;
-      const b = orig[j]!;
-      out += a >= 0 && b === a + 1 ? level.gaps[b]! : between;
+      // 不与前一项原文相邻:项间空白统一写,项前缩进照原文(未改项)/ 列表首项(改动的项)—— 此前被去掉,未改的行变了样
+      out += a >= 0 && b === a + 1 ? level.gaps[b]! : between + (b >= 0 ? indentAt(level.blocks[b]!.from) : listIndent);
     }
-    const i = orig[j]!;
-    if (i >= 0) {
-      // 项在原文 / 写出后所在行的起始列(列表块本身从 cp.from 起;项前的缩进算在项间空白里,可能没写出)
+    if (b >= 0) {
+      // 项在原文 / 写出后所在行的起始列(列表块本身从 cp.from 起;项前的缩进算在项间空白里)
       const column = (at: number): number => at - source.lastIndexOf('\n', at - 1) - 1;
       const nl = out.lastIndexOf('\n');
       const outColumn = nl < 0 ? column(cp.from) + out.length : out.length - nl - 1;
-      out += renumber ? renumberItem(origText[i]!, column(level.blocks[i]!.from), outColumn, start + j) : origText[i]!;
+      out += renumber ? renumberItem(origText[b]!, column(level.blocks[b]!.from), outColumn, start + j) : origText[b]!;
       return;
     }
     const attrs = ordered ? { ...node.attrs, order: increment ? start + j : start } : node.attrs;
-    out += writeItem(node.type.create(attrs, [item]));
+    // 写出的项从 0 列起算:续行(非空)同样加列表缩进
+    out += writeItem(node.type.create(attrs, [item])).replace(/\n(?=[^\n])/g, `\n${listIndent}`);
   });
   return out;
 }
@@ -1482,7 +1492,10 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
       // 重排编号的写法读回不同(续行对不齐新内容列)→ 不重排编号的原文:宁可编号重复也不整表 remark 重写(第一百六十二轮 A1)
       return distinct([list(true), list(false), plain, bare()]);
     });
-    const exact = tried.find((out) => roundTrips(out, node));
+    // 写出的块接在原文块前的缩进之后(列表可整体缩进 0–3 格):带上它读回,`  - a\n  - b` 单独解析时第二项会成为子项
+    const lead = isList(node) ? /^ *$/.exec(source.slice(source.lastIndexOf('\n', cp.from - 1) + 1, cp.from))?.[0] ?? '' : '';
+    const fits = (out: string): boolean => roundTrips(lead + out, node);
+    const exact = tried.find(fits);
     if (exact !== undefined) return exact;
     // 安全网:按原文写法(块风格推断、裸链接、`$` 不转义……)写出的块解析回来与当前块不同 → 依次退回:同写法但保留行内代码里的
     // 换行、全文风格的 remark 默认写法、保守写法(`<url>`、`$` 与反引号一律转义;再加保留换行);都不完全相同 → 取第一个与当前块
@@ -1495,11 +1508,11 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     ];
     for (const fallback of fallbacks) {
       for (const out of withStyle(fallback, () => distinct([writeOne(), bare()]))) {
-        if (roundTrips(out, node)) return out;
+        if (fits(out)) return out;
         tried.push(out);
       }
     }
-    return tried.find((out) => equivalentAll(out, [node])) ?? null;
+    return tried.find((out) => equivalentAll(lead + out, [node])) ?? null;
   }
 }
 

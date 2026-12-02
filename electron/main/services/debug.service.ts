@@ -111,7 +111,7 @@ export const DEBUG_OUTPUT_FLUSH_MS = 50;
 
 export interface ReadOutputInput {
   readonly sinceSeq: number;
-  /** 跳过 sinceSeq 那一条的前若干 UTF-8 字节(上次 next_offset);缺省 0。 */
+  /** 跳过 sinceSeq 那一条的前若干 UTF-8 字节(上次 next_offset)。给了(含 0)才分段续读超限的首条,缺省 → 截短越过。 */
   readonly sinceOffset?: number;
   readonly maxBytes: number;
 }
@@ -1585,8 +1585,9 @@ export class DebugService {
 
   /**
    * debug.read_output:since_seq 起(含)的已缓冲输出,按 maxBytes 截(至少返回一条)。since_offset 跳过 since_seq 那一条的
-   * 前若干 UTF-8 字节。首条单独超限时只返回它的前 maxBytes 字节(至少一个字符),next_seq 留在这一条、next_offset 指向剩余处
-   * (此前截短后直接跳过该条,剩余内容永远读不到)。truncated = since_seq 之后有输出已被环形缓冲丢弃。
+   * 前若干 UTF-8 字节。首条单独超限时:给了 sinceOffset(含 0)→ 只返回它的前 maxBytes 字节(至少一个字符),没读完时
+   * next_seq 留在这一条、next_offset 指向剩余处,读到末尾则照常前进;没给(旧调用方)→ 截短加 …、越过该条(第 163 轮 A1:
+   * 否则 next_seq 原地不动、旧调用方死循环)。truncated = since_seq 之后有输出已被环形缓冲丢弃。
    */
   readOutput(sessionId: string, input: ReadOutputInput): ReadOutputResult {
     const runtime = this.requireRuntime(sessionId);
@@ -1613,12 +1614,19 @@ export class DebugService {
       }
       const size = utf8ByteLength(text);
       if (bytes + size > input.maxBytes) {
-        if (entries.length === 0) {
-          let part = truncateUtf8(text, input.maxBytes).value;
-          if (part === '') part = String.fromCodePoint(text.codePointAt(0)!); // 至少一个字符,保证前进
-          entries.push({ ...entry, output: part });
-          nextOffset = skipped + utf8ByteLength(part);
+        if (entries.length > 0) break;
+        if (input.sinceOffset === undefined) {
+          // 不传 since_offset 的调用方(不认识分段续读):截短并以 … 标出,越过该条(否则 next_seq 停在原地,旧调用方死循环)
+          const marked = truncateUtf8(text, Math.max(0, input.maxBytes - utf8ByteLength('…'))).value + '…';
+          entries.push({ ...entry, output: marked });
+          index += 1;
+          break;
         }
+        let part = truncateUtf8(text, input.maxBytes).value;
+        if (part === '') part = String.fromCodePoint(text.codePointAt(0)!); // 至少一个字符,保证前进
+        entries.push({ ...entry, output: part });
+        if (part.length < text.length) nextOffset = skipped + utf8ByteLength(part);
+        else index += 1; // 恰好读到该条末尾:不再给 next_offset,next_seq 前进到下一条
         break;
       }
       bytes += size;

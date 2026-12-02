@@ -629,7 +629,7 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
       truncated: false,
       has_more: true,
     });
-    const part = service.readOutput(sessionId, { sinceSeq: first.next_seq, maxBytes: 2 });
+    const part = service.readOutput(sessionId, { sinceSeq: first.next_seq, sinceOffset: 0, maxBytes: 2 });
     expect(part).toEqual({
       entries: [{ seq: 2, category: 'stdout', output: 'cc' }],
       next_seq: 2,
@@ -666,18 +666,67 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
     client.emit('output', { category: 'stdout', output: 'next entry is longer' });
     for (const maxBytes of [1, 2, 3, 5, 7]) {
       let seq = 0;
-      let offset: number | undefined;
+      let offset: number | undefined = 0;
       let got = '';
       for (let guard = 0; guard < 200 && seq === 0; guard += 1) {
         const r = service.readOutput(sessionId, { sinceSeq: seq, sinceOffset: offset, maxBytes });
         for (const e of r.entries) if (e.seq === 0) got += e.output;
         expect(r.has_more).toBe(true);
         seq = r.next_seq;
-        offset = r.next_offset;
+        offset = r.next_offset ?? 0;
       }
       expect(got).toBe(text);
       expect(seq).toBe(1);
     }
+  });
+
+  // 第 163 轮 A1 #3:兜底「至少一个字符」恰好取到该条剩余全部时,此前仍给 next_offset(指向末尾)与 has_more=true
+  it('read_output 分段续读恰好读到该条末尾:next_seq 前进、不给 next_offset,has_more 按缓冲实际', async () => {
+    const { service, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    client.emit('output', { category: 'stdout', output: 'a😀' });
+    const head = service.readOutput(sessionId, { sinceSeq: 0, sinceOffset: 0, maxBytes: 2 });
+    expect(head).toEqual({
+      entries: [{ seq: 0, category: 'stdout', output: 'a' }],
+      next_seq: 0,
+      next_offset: 1,
+      truncated: false,
+      has_more: true,
+    });
+    expect(service.readOutput(sessionId, { sinceSeq: 0, sinceOffset: head.next_offset, maxBytes: 2 })).toEqual({
+      entries: [{ seq: 0, category: 'stdout', output: '😀' }],
+      next_seq: 1,
+      truncated: false,
+      has_more: false,
+    });
+    client.emit('output', { category: 'stdout', output: 'z' });
+    expect(service.readOutput(sessionId, { sinceSeq: 0, sinceOffset: 1, maxBytes: 2 })).toMatchObject({
+      next_seq: 1,
+      has_more: true,
+    });
+  });
+
+  // 第 163 轮 A1 #4:不认识 since_offset 的旧调用方只按 next_seq 续读;首条超限时此前 next_seq 停在原地 → 死循环
+  it('read_output 不传 since_offset:超限首条截短、末尾加 …,next_seq 越过该条(旧调用方不死循环)', async () => {
+    const { service, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    for (const text of ['cccccccc', 'dd']) client.emit('output', { category: 'stdout', output: text });
+    expect(service.readOutput(sessionId, { sinceSeq: 0, maxBytes: 5 })).toEqual({
+      entries: [{ seq: 0, category: 'stdout', output: 'cc…' }],
+      next_seq: 1,
+      truncated: false,
+      has_more: true,
+    });
+    let seq = 0;
+    const got: string[] = [];
+    for (let guard = 0; guard < 10; guard += 1) {
+      const r = service.readOutput(sessionId, { sinceSeq: seq, maxBytes: 5 });
+      got.push(...r.entries.map((e) => e.output));
+      seq = r.next_seq;
+      if (!r.has_more) break;
+    }
+    expect(got).toEqual(['cc…', 'dd']);
+    expect(seq).toBe(2);
   });
 
   it('超过条数上限丢最旧:从被丢弃的位置读 → truncated', async () => {

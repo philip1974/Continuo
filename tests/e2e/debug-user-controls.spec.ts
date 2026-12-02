@@ -703,23 +703,29 @@ test('调试控制台:超过 16 KiB 的单条输出按行截断(截短处标 …
   const out = await mcp.call<ReadOut>('debug.read_output', { session_id });
   const joined = out.entries.map((e) => e.output).join('');
   expect(joined).toMatch(/…B+\nTHIRD\nA+…\nSECOND\nend\n/);
-  // max_bytes 小于单条:分段读完该条(next_offset → since_offset),拼回同一内容(第 162 轮 A2 #1:此前剩余部分永远读不到)
+  // max_bytes 小于单条:传 since_offset(首次 0)分段读完该条(next_offset → since_offset),拼回同一内容(第 162 轮 A2 #1:
+  // 此前剩余部分永远读不到);读完后不再给 next_offset(第 163 轮 A1 #3)
   const big = out.entries.find((e) => e.output.startsWith('…B'))!;
-  let cursor: { seq: number; offset?: number } = { seq: big.seq };
+  let cursor: { seq: number; offset: number } = { seq: big.seq, offset: 0 };
   let pieces = '';
   for (let guard = 0; guard < 20 && cursor.seq === big.seq; guard += 1) {
     const page = await mcp.call<ReadOut>('debug.read_output', {
       session_id,
       since_seq: cursor.seq,
-      ...(cursor.offset !== undefined ? { since_offset: cursor.offset } : {}),
+      since_offset: cursor.offset,
       max_bytes: 4096,
     });
     expect(page.has_more).toBe(true);
     pieces += page.entries.filter((e) => e.seq === big.seq).map((e) => e.output).join('');
-    cursor = { seq: page.next_seq, offset: page.next_offset };
+    cursor = { seq: page.next_seq, offset: page.next_offset ?? 0 };
   }
   expect(cursor.seq).toBe(big.seq + 1);
   expect(pieces).toBe(big.output);
+  // 不传 since_offset(旧调用方):截短以 … 结尾并越过该条,不原地重复(第 163 轮 A1 #4)
+  const legacy = await mcp.call<ReadOut>('debug.read_output', { session_id, since_seq: big.seq, max_bytes: 4096 });
+  expect(legacy.next_seq).toBe(big.seq + 1);
+  expect(legacy.next_offset).toBeUndefined();
+  expect(legacy.entries[0]!.output).toMatch(/^…B+…$/);
   await mcp.call('debug.disconnect', { session_id });
 });
 

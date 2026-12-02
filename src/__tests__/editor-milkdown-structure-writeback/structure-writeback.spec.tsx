@@ -1345,7 +1345,23 @@ describe('有序列表增删项 / 缩进后编号连续(第一百六十一轮 B 
       '98. alpha\n99. new\n100. b\\_c\n     ~~~\n     code\n     ~~~\n',
     ],
     ['99→100:嵌套子列表', '98. alpha\n99. b\\_c\n    1) sub\n', '98. alpha\n99. new\n100. b\\_c\n     1) sub\n'],
-    ['列表整体缩进 2 格 9→10:续行段落', '  8. alpha\n  9. b\\_c\n\n     para\n', '  8. alpha\n9. new\n10. b\\_c\n\n    para\n'],
+    // 第一百六十三轮 A1 #2:此前写成 `9. new\n10. b\_c`(未改项的项前缩进被去掉)
+    [
+      '列表整体缩进 2 格 9→10:续行段落(未改项与新项都照列表缩进)',
+      '  8. alpha\n  9. b\\_c\n\n     para\n',
+      '  8. alpha\n  9. new\n  10. b\\_c\n\n      para\n',
+    ],
+    // 第一百六十三轮 A1 #1:代码块里只有空白的行(达到旧内容列的部分以外是代码内容)同样同步;短于内容列的空白行不动
+    [
+      '9→10:围栏代码里有只含空白的行',
+      '8. alpha\n9. b\\_c\n\n   ```\n   x\n      \n  \n   y\n   ```\n',
+      '8. alpha\n9. new\n10. b\\_c\n\n    ```\n    x\n       \n  \n    y\n    ```\n',
+    ],
+    [
+      '9→10:缩进代码里有只含空白的行',
+      '8. alpha\n9. b\\_c\n\n       x\n         \n       y\n',
+      '8. alpha\n9. new\n10. b\\_c\n\n        x\n          \n        y\n',
+    ],
     ['首行空的项 9→10','8. alpha\n9.\n   para\n', '8. alpha\n9. new\n10.\n    para\n'],
     [
       '对不齐(续行用制表符缩进)→ 不重排编号,未改的项逐字(宁可编号重复也不整表重写)',
@@ -1365,6 +1381,22 @@ describe('有序列表增删项 / 缩进后编号连续(第一百六十一轮 B 
     setSel(o.view, posOf(o.view, 'alpha', true), posOf(o.view, 'beta', true));
     key(o.view, 'Backspace');
     expect(save(o).out).toBe('8. alpha\n9. gamma\n\n   para\n');
+  });
+
+  it('删项 10→9:围栏代码里只含空白的行同步减少对齐空格(第一百六十三轮 A1 #1)', async () => {
+    const o = await open('8. alpha\n9. beta\n10. gamma\n\n    ```\n    x\n       \n    y\n    ```\n');
+    setSel(o.view, posOf(o.view, 'alpha', true), posOf(o.view, 'beta', true));
+    key(o.view, 'Backspace');
+    expect(save(o).out).toBe('8. alpha\n9. gamma\n\n   ```\n   x\n      \n   y\n   ```\n');
+  });
+
+  it('整体缩进 2 格的无序列表插项:新项照列表缩进,后面未改的项逐字(第一百六十三轮 A1 #2)', async () => {
+    // 新项若从行首写,`  - beta` 缩进达到新项内容列 2 → 成为新项的子项
+    const o = await open('  - alpha\n  - b\\_c\n');
+    setSel(o.view, posOf(o.view, 'alpha', true));
+    key(o.view, 'Enter');
+    typeText(o.view, 'new');
+    expect(save(o).out).toBe('  - alpha\n  - new\n  - b\\_c\n');
   });
 
   it('删掉中间项 → 后面的项顺次前移', async () => {
