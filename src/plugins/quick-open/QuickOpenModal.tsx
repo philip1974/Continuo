@@ -6,8 +6,8 @@
 //   query 变 → filterQuickOpenFiles(results):VSCode 文件打分(文件名优先、空格拆段,见 quick-open-filter)→ 渲染列表
 //   Enter → openFileByPath(absPath) + close();⌘Enter / ⌥Enter(Windows / Linux Ctrl+Enter / Alt+Enter)→ 在侧边打开
 //   (VSCode anythingQuickAccess SIDE_GROUP;`文件:行` 同样跳行)。BDD: src/__tests__/open-to-side-from-pickers/
-//   最近打开(VSCode 编辑器历史):空查询时本工作区最近打开的文件排最前、首行标「最近打开」;有查询时同分优先。
-//   BDD: src/__tests__/quick-open-recent/
+//   最近打开(VSCode 编辑器历史):空查询时本工作区最近打开的文件(含工作区外的文件、打开着的 tab 与无标题编辑器)排最前、
+//   首行标「最近打开」;有查询时同分优先。BDD: src/__tests__/quick-open-recent/
 //   转到行 / 列:查询以 `:` 开头(⌃G 预填)→ 列表换成唯一一行「转到第 N 行」/ 提示,Enter 跳转(见 use-goto-line)。
 //   BDD: src/__tests__/editor-goto-line/
 //   文件名:行号(`long.ts:200`、`a.ts:3:5`、`a.ts(3,5)`,VSCode 同):剥掉末尾行列再匹配文件,打开后跳到该行(居中)。
@@ -16,9 +16,9 @@
 //   选中项跟随预览、Enter 跳转(见 use-goto-symbol)。BDD: src/__tests__/markdown-outline/
 //   转到工作区中的符号:查询以 `#` 开头(命令「转到工作区中的符号…」预填)→ 列表换成工作区所有 Markdown 的标题,Enter 打开并跳到
 //   该行(见 use-goto-workspace-symbol)。BDD: src/__tests__/markdown-workspace-symbols/
-//   未打开文件夹:没有文件可列,改列最近打开的文件夹(可输入过滤,Enter / 单击打开,同「打开最近」);一个都没有 / 都不匹配 →
-//  「尚未打开文件夹」+「打开文件夹」按钮,不留死胡同。VSCode 空窗口的 ⌘P 只列本窗口的编辑器历史,否则「没有匹配的结果」;
-//   Continuo 无文件夹时没有编辑器历史,刻意改列最近的文件夹。BDD: src/__tests__/quick-open-modal/
+//   未打开文件夹:同 VSCode 空窗口只列本窗口的编辑器历史(打开文件 / 拖入的文件、打开着的无标题编辑器);历史为空或都不匹配时
+//   (VSCode 为「没有匹配的结果」)改列最近打开的文件夹(可输入过滤,Enter / 单击打开,同「打开最近」);再没有 / 都不匹配 →
+//  「尚未打开文件夹」+「打开文件夹」按钮,不留死胡同。BDD: src/__tests__/quick-open-modal/
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -28,7 +28,8 @@ import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { Button, Input, Modal, Spinner, TruncateStart } from '@/design';
 import { QUICK_OPEN_MAX_FILES, useQuickOpenStore, type QuickOpenFile } from './store';
 import { walkWorkspaceFiles } from './walk-files';
-import { orderByRecent, recentFilesFor } from './recent-files';
+import { editorHistoryFile, orderByRecent, recentFilesFor } from './recent-files';
+import { useEditorStore } from '@/stores/editor.store';
 import { fuzzyMatchIndices } from '../command-palette/fuzzy';
 import { filterQuickOpenFiles } from './quick-open-filter';
 import { matchesToIndices, type ItemScore } from '@/lib/fuzzy-scorer';
@@ -211,25 +212,36 @@ function QuickOpenBody() {
   // 性能 P16:打分用预计算的 relPathLower(scan 时一次),不每按键对全部候选(≤ QUICK_OPEN_MAX_FILES)重 lowercasing。
   // race(R2):只信任归属当前 root 的 results;effect 异步清理前的一帧也不展示旧 root 结果。
   const liveResults = useMemo(
-    () => (resultsRoot === root ? results : EMPTY_RESULTS),
+    () => (root !== null && resultsRoot === root ? results : EMPTY_RESULTS),
     [resultsRoot, root, results],
   );
   // `文件:行[:列]` → 按剥掉行列的部分匹配文件,打开时跳到该行
   const fileLine = useMemo(() => parseFileLineQuery(query), [query]);
   const effectiveQuery = normalizeSearchQuery(fileLine?.filter ?? query);
-  // 最近打开:打开面板时读一次(面板打开期间不会再打开文件)。已删除的文件不在扫描结果里,orderByRecent 自然略去。
-  const recentPaths = useMemo(() => (root ? recentFilesFor(root) : []), [root]);
-  const ordered = useMemo(() => orderByRecent(liveResults, recentPaths), [liveResults, recentPaths]);
+  // 编辑器历史(VSCode getEditorHistoryPicks):最近打开的记录 + 当前打开的 tab(会话恢复的不在记录里,接在后面),含工作区外的
+  // 文件与打开着的无标题编辑器;打开面板时读一次(面板打开期间不会再打开文件)。不在扫描结果里的按 editorHistoryFile 合成
+  //(工作区内已删除的略去)。
+  const history = useMemo(() => {
+    const open = new Set(useEditorStore.getState().tabs.map((tab) => tab.filePath));
+    const recent = recentFilesFor(root);
+    const known = new Set(recent);
+    return { paths: [...recent, ...[...open].filter((p) => !known.has(p))], open };
+  }, [root]);
+  const ordered = useMemo(
+    () => orderByRecent(liveResults, history.paths, (p) => editorHistoryFile(p, root, history.open)),
+    [liveResults, history, root],
+  );
   const { files: filtered, scores } = useMemo(
     () => filterQuickOpenFiles(ordered.items, ordered.recentCount, effectiveQuery),
     [ordered, effectiveQuery],
   );
   const recentCount = effectiveQuery ? 0 : ordered.recentCount;
   const recentLabel = t('quick_open.recently_opened');
-  // 未打开文件夹:列最近打开的文件夹(有文件夹时 null)
+  // 未打开文件夹且编辑器历史无(匹配)项:列最近打开的文件夹(否则 null)
   const recentFolders = useMemo(
-    () => (root ? null : fuzzyFilter(openRecentItems(recentRoots, null), effectiveQuery, (i) => i.lower)),
-    [root, recentRoots, effectiveQuery],
+    () =>
+      root || filtered.length > 0 ? null : fuzzyFilter(openRecentItems(recentRoots, null), effectiveQuery, (i) => i.lower),
+    [root, filtered, recentRoots, effectiveQuery],
   );
   // 目录已不存在 → 照常提示(不带「从列表删除」询问:询问框须在关闭后的外层常驻,会让关闭态的 shell 订阅 i18n,见打磨 R33)
   const openRecentFolder = (path: string): void => {
@@ -254,6 +266,16 @@ function QuickOpenBody() {
         {liveSkippedDirs > 0 && <div>{translateCount('quick_open.skipped_unreadable', liveSkippedDirs)}</div>}
       </div>
     ) : null;
+  // 扫描失败:与"空 workspace"区分 + 给重试入口,不让失败静默伪装成空(列出编辑器历史时附在列表下方)。
+  // a11y(A45,A41 同族):异步插入的扫描失败提示须 role=alert,焦点在搜索框时也能播报。
+  const scanFailedAlert = (
+    <div role="alert" className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-fg-dim">
+      <span>{t('quick_open.scan_failed')}</span>
+      <Button size="sm" variant="ghost" onClick={() => setReloadToken((n) => n + 1)}>
+        {t('quick_open.retry')}
+      </Button>
+    </div>
+  );
 
   // 虚拟化列表(打磨 R25):filtered 仍是逻辑全集(最多 QUICK_OPEN_MAX_FILES),但只渲染可视行,
   // DOM 节点只有几十。复用项目已有 @tanstack/react-virtual(同
@@ -321,7 +343,7 @@ function QuickOpenBody() {
             ? t('quick_open.scanning')
             : scanFailed && liveResults.length === 0
               ? ''
-              : liveResults.length === 0
+              : ordered.items.length === 0
                 ? t('quick_open.empty')
                 : t('quick_open.no_match');
   const { scrollRef, virtualItems, comboboxProps, listboxProps, getOptionProps } = usePickerList({
@@ -508,36 +530,27 @@ function QuickOpenBody() {
               );
             })}
           </ul>
-        ) : !root ? (
-          // 未打开文件夹且无最近文件夹:提示 + 下一步「打开文件夹」(Tab 可达;读屏经常驻结果计数读同一句)。
+        ) : recentFolders !== null ? (
+          // 未打开文件夹且无编辑器历史 / 最近文件夹(或都不匹配):提示 + 下一步「打开文件夹」(Tab 可达;读屏经常驻结果计数读同一句)。
           <div className="flex flex-col items-center gap-2 px-3 py-4 text-center text-xs text-fg-dim">
             <div>{t('quick_open.no_workspace')}</div>
             <Button size="sm" variant="outlined" onClick={openFolder} data-open-folder>
               {openFolderLabel}
             </Button>
           </div>
-        ) : loading && liveResults.length === 0 ? (
+        ) : loading && liveResults.length === 0 && filtered.length === 0 ? (
           // 扫描中:只静态显示(VSCode 扫描中只有进度条);Spinner 自带泛化 role=status → aria-hidden 抑制。
+          // 编辑器历史里有匹配项时照常先列出(VSCode 历史为 fast picks,文件结果随后到)。
           <div className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-fg-dim">
             <Spinner size="sm" aria-hidden />
             <span>{t('quick_open.scanning')}</span>
           </div>
-        ) : scanFailed && liveResults.length === 0 ? (
-          // 扫描失败:与"空 workspace"区分 + 给重试入口,不让失败静默伪装成空。
-          // a11y(A45,A41 同族):异步插入的扫描失败提示须 role=alert,焦点在搜索框时也能播报。
-          <div
-            role="alert"
-            className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-fg-dim"
-          >
-            <span>{t('quick_open.scan_failed')}</span>
-            <Button size="sm" variant="ghost" onClick={() => setReloadToken((n) => n + 1)}>
-              {t('quick_open.retry')}
-            </Button>
-          </div>
+        ) : scanFailed && liveResults.length === 0 && filtered.length === 0 ? (
+          scanFailedAlert
         ) : filtered.length === 0 ? (
           <>
             <div className="px-3 py-4 text-center text-xs text-fg-dim">
-              {liveResults.length === 0 ? t('quick_open.empty') : t('quick_open.no_match')}
+              {ordered.items.length === 0 ? t('quick_open.empty') : t('quick_open.no_match')}
             </div>
             {limitHint}
           </>
@@ -550,7 +563,8 @@ function QuickOpenBody() {
               {virtualItems.map((vRow) => {
                 const idx = vRow.index;
                 const f = filtered[idx]!;
-                const dir = dirname(f.relPath);
+                // 无标题 tab 的显示名可能含 `/`(搜索编辑器「搜索: a/b」),不是路径 → 无目录栏
+                const dir = f.relPath === f.name ? '' : dirname(f.relPath);
                 const hl = matchHighlights(scores.get(f));
                 return (
                   <li
@@ -589,6 +603,7 @@ function QuickOpenBody() {
                 );
               })}
             </ul>
+            {scanFailed && liveResults.length === 0 && scanFailedAlert}
             {limitHint}
           </>
         )}

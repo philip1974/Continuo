@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// BDD:未打开文件夹时的快速打开(⌘P)不是死胡同 —— 列出最近打开的文件夹(可过滤,选中即打开);一个都没有 / 都不匹配 →
-//「尚未打开文件夹。」+「打开文件夹」按钮。见同目录 README。
+// BDD:未打开文件夹时的快速打开(⌘P)列本窗口的编辑器历史(VSCode 空窗口);没有 / 都不匹配时不是死胡同 —— 列出最近打开的
+// 文件夹(可过滤,选中即打开);一个都没有 / 都不匹配 →「尚未打开文件夹。」+「打开文件夹」按钮。见同目录 README。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -23,6 +23,8 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import { coApp } from '../../plugins/co-app';
 import { OPEN_FOLDER_COMMAND } from '../../panels/Explorer/explorer-commands';
 import { notifyLocaleChange, setLocale } from '@/i18n';
+import { createTab, useEditorStore } from '../../stores/editor.store';
+import { clearRecentFiles } from '../../plugins/quick-open/recent-files';
 
 const input = () => screen.getByRole('combobox');
 const options = () => screen.queryAllByRole('option');
@@ -86,6 +88,33 @@ describe('快速打开 · 未打开文件夹', () => {
     fireEvent.change(input(), { target: { value: 'zzzz' } });
     expect(options()).toHaveLength(0);
     expect(screen.getByRole('button', { name: '打开文件夹' })).toBeTruthy();
+  });
+
+  it('有打开的编辑器(打开文件 / 拖入)→ 列编辑器历史而非最近的文件夹,可搜到(VSCode 空窗口 ⌘P)', () => {
+    useEditorStore.getState().openTab(createTab('/notes/zqxnote.txt', ''));
+    try {
+      render(<QuickOpenModal />);
+      expect(options().map((o) => o.getAttribute('title'))).toEqual(['/notes/zqxnote.txt']);
+      expect(document.querySelector('[data-recent-folder]')).toBeNull();
+      fireEvent.change(input(), { target: { value: 'zqx' } });
+      expect(options().map((o) => o.getAttribute('title'))).toEqual(['/notes/zqxnote.txt']);
+      expect(screen.queryByText('尚未打开文件夹。')).toBeNull();
+    } finally {
+      useEditorStore.setState({ tabs: [], activeTabId: null });
+      clearRecentFiles();
+    }
+  });
+
+  it('编辑器历史都不匹配查询 → 回到最近的文件夹 / 打开文件夹入口', () => {
+    useEditorStore.getState().openTab(createTab('/notes/zqxnote.txt', ''));
+    try {
+      render(<QuickOpenModal />);
+      fireEvent.change(input(), { target: { value: 'alp' } });
+      expect(options().map((o) => o.getAttribute('title'))).toEqual(['/home/me/alpha']);
+    } finally {
+      useEditorStore.setState({ tabs: [], activeTabId: null });
+      clearRecentFiles();
+    }
   });
 
   it('打开了文件夹 → 不列最近的文件夹', () => {

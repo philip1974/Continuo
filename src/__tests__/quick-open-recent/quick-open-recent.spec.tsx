@@ -15,6 +15,7 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 
 import {
+  clearRecentFiles,
   MAX_RECENT_FILES,
   MAX_RECENT_FILE_ROOTS,
   RECENT_FILES_STORAGE_KEY,
@@ -55,6 +56,7 @@ const rowNames = () => rows().map((r) => r.querySelector('span')!.textContent);
 
 beforeEach(() => {
   localStorage.clear();
+  clearRecentFiles();
   walkMock.mockReset();
   useQuickOpenStore.setState({ isOpen: false, query: '', selectedIndex: 0, results: [], resultsRoot: null, loading: false, scanFailed: false });
   useWorkspaceStore.setState({ root: null, recentRoots: [] });
@@ -99,7 +101,7 @@ describe('记录:按工作区记最近打开的文件', () => {
     spy.mockRestore();
   });
 
-  it('用户打开 / 切换到文件即记录;会话恢复(不请求焦点)不记录;工作区外的文件不记录', () => {
+  it('用户打开 / 切换到文件即记录;会话恢复(不请求焦点)不记录;工作区外的文件同样记录(VSCode 编辑器历史);无标题不记', () => {
     useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
     const ed = useEditorStore.getState();
     ed.openTab(createTab('/proj/restored.ts', ''), { requestFocus: false });
@@ -107,7 +109,14 @@ describe('记录:按工作区记最近打开的文件', () => {
     ed.openTab(createTab('/proj/b.ts', ''));
     ed.switchTab('/proj/a.ts');
     ed.openTab(createTab('/elsewhere/x.ts', ''));
-    expect(recentFilesFor('/proj')).toEqual(['/proj/a.ts', '/proj/b.ts']);
+    ed.openTab(createTab('untitled:Untitled-1', ''));
+    expect(recentFilesFor('/proj')).toEqual(['/elsewhere/x.ts', '/proj/a.ts', '/proj/b.ts']);
+  });
+
+  it('未打开文件夹:本窗口会话内记(不持久化,VSCode 空窗口的历史只属于该窗口)', () => {
+    useEditorStore.getState().openTab(createTab('/elsewhere/n.txt', ''));
+    expect(recentFilesFor(null)).toEqual(['/elsewhere/n.txt']);
+    expect(localStorage.getItem(RECENT_FILES_STORAGE_KEY) ?? '').not.toContain('/elsewhere/n.txt');
   });
 });
 
@@ -136,6 +145,17 @@ describe('改名 / 移动 / 删除后最近记录跟随(VSCode HistoryService.mo
     await openModal([file('a.ts'), file('b2.ts')]);
     expect(rowNames()).toEqual(['b2.ts', 'a.ts']);
     expect(rows()[0]!.textContent).toContain(t('quick_open.recently_opened'));
+  });
+
+  it('工作区外的文件改名 / 删除同样跟随(含未打开文件夹时的会话记录)', () => {
+    recordRecentFile('/proj', '/out/a.txt');
+    useEditorStore.getState().openTab(createTab('/out/n.txt', ''));
+    useEditorStore.getState().renamePath('/out', '/moved');
+    expect(recentFilesFor('/proj')).toEqual(['/moved/a.txt']);
+    expect(recentFilesFor(null)).toEqual(['/moved/n.txt']);
+    useEditorStore.getState().removePaths(['/moved']);
+    expect(recentFilesFor('/proj')).toEqual([]);
+    expect(recentFilesFor(null)).toEqual([]);
   });
 
   it('移到已在列表里的路径 → 去重,保留靠前的一条', () => {
@@ -189,6 +209,59 @@ describe('Quick Open 列表', () => {
     });
     expect(rows().map((r) => r.getAttribute('title'))).toEqual(['y/util.ts', 'x/util.ts']);
     expect(document.body.textContent).not.toContain(t('quick_open.recently_opened'));
+  });
+
+  it('工作区外的最近文件也列出(VSCode getEditorHistoryPicks):行描述为所在目录的绝对路径,title 为完整路径;可搜到并高亮', async () => {
+    recordRecentFile('/proj', '/notes/zqxnote.txt');
+    walkMock.mockResolvedValue({ ok: true, data: [file('a.ts')] });
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true });
+    render(<QuickOpenModal />);
+    await waitFor(() => expect(rowNames()).toEqual(['zqxnote.txt', 'a.ts']));
+    expect(rows()[0]!.getAttribute('title')).toBe('/notes/zqxnote.txt');
+    expect(rows()[0]!.textContent).toContain('/notes');
+    expect(rows()[0]!.textContent).toContain(t('quick_open.recently_opened'));
+    act(() => {
+      fireEvent.change(document.querySelector('.wm-modal-content input')!, { target: { value: 'zqx' } });
+    });
+    expect(rowNames()).toEqual(['zqxnote.txt']);
+    expect(rows()[0]!.querySelector('mark')?.textContent).toBe('zqx');
+  });
+
+  it('打开着但不在记录里的 tab(会话恢复)也列出:工作区外文件、扫描前的工作区内文件、无标题(按显示名)', async () => {
+    const ed = useEditorStore.getState();
+    ed.openTab(createTab('/out/restored.md', ''), { requestFocus: false });
+    ed.openTab(createTab('untitled:Untitled-2', ''), { requestFocus: false });
+    walkMock.mockResolvedValue({ ok: true, data: [file('a.ts')] });
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true });
+    render(<QuickOpenModal />);
+    await waitFor(() => expect(rowNames()).toEqual(['restored.md', t('editor.untitled_name', { n: 2 }), 'a.ts']));
+    // Enter 选无标题 → 切到该 tab
+    act(() => {
+      fireEvent.change(document.querySelector('.wm-modal-content input')!, { target: { value: t('editor.untitled_name', { n: 2 }) } });
+    });
+    fireEvent.keyDown(document.querySelector('.wm-modal-content input')!, { key: 'Enter' });
+    await waitFor(() => expect(useEditorStore.getState().activeTabId).toBe('untitled:Untitled-2'));
+  });
+
+  it('扫描失败:编辑器历史照列,失败提示附在列表下方', async () => {
+    recordRecentFile('/proj', '/notes/zqxnote.txt');
+    walkMock.mockResolvedValue({ ok: false, code: 'FS_IO', message: 'boom' });
+    useWorkspaceStore.setState({ root: '/proj', recentRoots: [] });
+    useQuickOpenStore.setState({ isOpen: true });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    render(<QuickOpenModal />);
+    await waitFor(() => expect(document.querySelector('[role=alert]')).not.toBeNull());
+    expect(rowNames()).toEqual(['zqxnote.txt']);
+    warn.mockRestore();
+  });
+
+  it('工作区内既不在扫描结果里也没打开的最近文件(已删除)仍不显示;已在扫描结果里的不重复', async () => {
+    useEditorStore.getState().openTab(createTab('/proj/a.ts', ''));
+    recordRecentFile('/proj', '/proj/gone.ts');
+    await openModal([file('a.ts'), file('b.ts')]);
+    expect(rowNames()).toEqual(['a.ts', 'b.ts']);
   });
 
   it('「最近打开」三语齐全', () => {
