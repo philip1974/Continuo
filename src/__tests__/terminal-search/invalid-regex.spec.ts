@@ -170,8 +170,8 @@ describe('S11 正则模式非法正则 → 无匹配,搜索框继续可用', () 
     expect(addon.findNext).not.toHaveBeenCalled();
     expect(addon.findPrevious).not.toHaveBeenCalled();
     expect(addon.clearDecorations).toHaveBeenCalled();
-    // 之前合法搜索 findNext 选中的匹配(xterm selection)也要清,否则仍高亮选中
-    expect(hoisted.clearSelection).toHaveBeenCalled();
+    // xterm 选区不动(VSCode:addon 高亮阶段 RegExp 先抛,不走到清选区;⌘F 用选区预填的非法正则也不清掉用户的选区)
+    expect(hoisted.clearSelection).not.toHaveBeenCalled();
 
     // 改回合法正则 → 照常搜索
     typeTerm('fo+');

@@ -15,6 +15,7 @@ import {
   runTerminalZoomFromKey,
 } from '../../panels/Terminal/terminal-hotkeys';
 import { coApp } from '../../plugins/co-app';
+import { TERMINAL_ATTR } from '../../lib/editor-text-focus';
 
 function makeKey(init: Partial<KeyboardEventInit> & { type?: string; isComposing?: boolean }) {
   const type = init.type ?? 'keydown';
@@ -31,6 +32,15 @@ function makeKey(init: Partial<KeyboardEventInit> & { type?: string; isComposing
   if (init.key !== undefined) {
     Object.defineProperty(ev, 'key', { value: init.key });
   }
+  return ev;
+}
+
+/** 在终端容器(TERMINAL_ATTR)里派发,定下 event.target(搜索键 when: terminalViewFocus 看按键目标)。 */
+function inTerminal(ev: KeyboardEvent): KeyboardEvent {
+  const host = document.body.appendChild(document.createElement('div'));
+  host.setAttribute(TERMINAL_ATTR, '');
+  host.dispatchEvent(ev);
+  host.remove();
   return ev;
 }
 
@@ -122,10 +132,11 @@ describe('终端让出热键按生效绑定(含用户改绑 / 解绑)', () => {
     ).toBe(false);
   });
   it('搜索:默认 Ctrl+F(非 mac)让出;解绑后 Ctrl+F 进 shell', () => {
-    expect(isTerminalSearchHotkey(f({ key: 'f', ctrlKey: true }), 'other', {})).toBe(true);
-    expect(isTerminalSearchHotkey(f({ key: 'f', ctrlKey: true }), 'other', { 'terminal.search.toggle': '' })).toBe(false);
-    expect(isTerminalSearchHotkey(f({ key: 'f', metaKey: true }), 'mac', {})).toBe(true);
-    expect(isTerminalSearchHotkey(f({ key: 'f', metaKey: true, shiftKey: true }), 'mac', {})).toBe(false);
+    const tf = (init: KeyboardEventInit) => inTerminal(f(init));
+    expect(isTerminalSearchHotkey(tf({ key: 'f', ctrlKey: true }), 'other', {})).toBe(true);
+    expect(isTerminalSearchHotkey(tf({ key: 'f', ctrlKey: true }), 'other', { 'terminal.search.toggle': '' })).toBe(false);
+    expect(isTerminalSearchHotkey(tf({ key: 'f', metaKey: true }), 'mac', {})).toBe(true);
+    expect(isTerminalSearchHotkey(tf({ key: 'f', metaKey: true, shiftKey: true }), 'mac', {})).toBe(false);
   });
 });
 
@@ -150,12 +161,14 @@ describe('runTerminalZoomFromKey', () => {
 // 否则搜索条与 Quick Open 一键两动作,或缩放截住冒泡使 Quick Open 打不开(与设置页「未生效」标注相反)。
 describe('终端热键 · 保留键上的绑定不让出', () => {
   it('search / zoom 改绑到 mod+p / mod+shift+p → 不命中', () => {
-    const p = makeKey({ key: 'p', metaKey: true });
+    const p = inTerminal(makeKey({ key: 'p', metaKey: true }));
     const sp = makeKey({ key: 'p', metaKey: true, shiftKey: true });
     expect(isTerminalSearchHotkey(p, 'mac', { 'terminal.search.toggle': 'mod+p' })).toBe(false);
     expect(isTerminalZoomHotkey(sp, 'mac', { 'terminal.zoom.toggle': 'mod+shift+p' })).toBe(false);
     // 对照:改绑到非保留键照常命中。
-    expect(isTerminalSearchHotkey(makeKey({ key: 'k', metaKey: true }), 'mac', { 'terminal.search.toggle': 'mod+k' })).toBe(true);
+    expect(
+      isTerminalSearchHotkey(inTerminal(makeKey({ key: 'k', metaKey: true })), 'mac', { 'terminal.search.toggle': 'mod+k' }),
+    ).toBe(true);
   });
 });
 

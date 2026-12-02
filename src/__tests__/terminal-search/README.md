@@ -8,7 +8,8 @@ BDD coverage for issue #38: integrated terminal search with xterm search addon w
 
 - S1 `Cmd/Ctrl+F` opens search for the active terminal without writing `f` / `^F` to the PTY.
 - S1b 搜索条已打开时再次 open(`Cmd/Ctrl+F` / 命令面板):`focusRequest` 递增,输入框重新获得焦点并全选已有搜索词(VSCode 行为),不让后续输入与回车落进 shell(`search-bar.spec.tsx` / `search-debounce.spec.ts` S14)。
-- S1c 打开查找条(`Cmd/Ctrl+F` / 命令面板)时终端有单行选区 → 选区文字作查找词并立即高亮(`findPrevious` 增量,不等防抖),输入框全选该词(VSCode `TerminalFindWidget.reveal()`:`hasSelection() && !selection.includes('\n')`);多行选区 / 无选区 → 不预填,查找条已打开时保留原查找词(关闭会清空查找词,见 S6)(`find-visible-keys.spec.tsx`)。
+- S1c 打开查找条(`Cmd/Ctrl+F` / 命令面板)时终端有单行选区 → 选区文字作查找词并立即高亮(`findPrevious` 增量,不等防抖),输入框全选该词(VSCode `TerminalFindWidget.reveal()`:`hasSelection() && !selection.includes('\n')`);多行选区 / 无选区 → 不预填,查找条已打开时保留原查找词(关闭会清空查找词,见 S6)(`find-visible-keys.spec.tsx`)。正则模式下预填的选区不是合法正则 → 照常预填并显示「正则表达式无效」,终端选区保留(见 S11)。
+- S1d `Cmd/Ctrl+F`(`terminal.search.toggle`)的键只在焦点在终端面板里时分发:终端正文或其查找条(`when: terminalViewFocus`,终端面板根带 `data-co-terminal-view`;VSCode `workbench.action.terminal.focusFind` 的 `when: or(terminalFindFocus, terminalFocusInAny)`)。活动面板是终端、焦点在资源管理器树 / 搜索视图输入框 / 设置页等处时 ⌘F 不打开终端查找、不抢焦点、不预填选区,按键落到该处原有处理(编辑器里仍是编辑器查找;其它地方无操作)。焦点在查找条的输入框 / 按钮上时 ⌘F 照常重新聚焦并全选查找框;命令面板执行不受限,作用于活动终端;popout 子窗同样按按键所在子窗的终端面板判定(`find-focus-when.spec.ts`、`find-focus-view-attr.spec.tsx`;e2e `tests/e2e/terminal-find-focus-when.spec.ts`)。
 - S2 Typing a query calls `findNext` with decorations and updates match count from `onDidChangeResults`.
 - S2b `SearchAddon` 以显式 `highlightLimit = TERMINAL_SEARCH_HIGHLIGHT_LIMIT`(1000)构造,结果收集到上限即停:计数达上限时总数显示「1000+」;当前匹配不在已收集结果内(`resultIndex = -1`)时只显示总数(`match_total`),不显示「0 / 1000」。
 - S2c 输入搜索词 / 切换选项时从底部(最近输出)向上增量搜索(VSCode `TerminalFindWidget._onInputChanged`:`findPrevious` + `incremental: true`),先落最近的匹配,视口不被拉到回滚区顶部;当前匹配仍符合新词时原地保留。兄弟包 `applyTerminalSearchEffect` 用 `findNext`(从顶部往下),在 Continuo 包装层(`terminal-search-state.ts`)覆盖这两种动作,不改兄弟仓库(`incremental-from-bottom.spec.tsx`)。
@@ -29,7 +30,7 @@ BDD coverage for issue #38: integrated terminal search with xterm search addon w
   `terminal.search.toggle` (rebound → new key; unbound → Ctrl/Cmd+F reaches the shell).
 - S9 Late `onDidChangeResults` events after unmount are ignored.
 - S10 Search command scopes to the active terminal panel and does not open hidden or non-terminal panels.
-- S11 正则模式下非法正则(`[` / `(` / `\`)不抛错:调用侧预校验,不交给 SearchAddon,清高亮并把结果置为「无匹配」,搜索条照常可用;改回合法正则后照常搜索;之前合法搜索留下的 xterm 选中(selection)一并清除(`invalid-regex.spec.ts`)。搜索条的计数区不显示「无匹配」而是「正则表达式无效」(`editor.find.invalid_regex`,错误色),输入框 `aria-invalid`,`new RegExp` 抛出的错误信息作输入框与计数区的 `title`(悬停可见,也是输入框的可访问描述;VSCode 查找框弹出正则错误)(`search-bar.spec.tsx` S16)。
+- S11 正则模式下非法正则(`[` / `(` / `\`)不抛错:调用侧预校验,不交给 SearchAddon,清高亮并把结果置为「无匹配」,搜索条照常可用;改回合法正则后照常搜索;xterm 选区不动(之前合法搜索选中的匹配 / ⌘F 预填用的用户选区都保留,同 VSCode:带高亮装饰的 `findPrevious` / `findNext` 先在 `_highlightAllMatches` 里 `RegExp` 抛错,走不到清选区)(`invalid-regex.spec.ts`)。搜索条的计数区不显示「无匹配」而是「正则表达式无效」(`editor.find.invalid_regex`,错误色),输入框 `aria-invalid`,`new RegExp` 抛出的错误信息作输入框与计数区的 `title`(悬停可见,也是输入框的可访问描述;VSCode 查找框弹出正则错误)(`search-bar.spec.tsx` S16)。
 - S12 输入搜索词的 `findNext`(同步扫描整段 scrollback)防抖 `TERMINAL_SEARCH_DEBOUNCE_MS`(100ms):输入框状态立即更新,停顿后只按最终词搜一次;Enter/上下跳转/选项切换/失焦先 flush 再执行;关闭/清空/卸载/切 session 取消挂起搜索(`search-debounce.spec.ts`)。
 - S13 搜索高亮装饰色运行时取自主题 token(`--md-primary-container` / `--md-primary` / `--md-on-primary-container`,light / dark 各有值,经共享 `readThemeTokens` 读取);token 读不到或非 `#RRGGBB` 时用暗色兜底色。主题(resolved)切换后清掉旧高亮,下一次搜索按新主题取色(`theme-decorations.spec.ts`)。
 - S15 窄分栏(对齐 VSCode 查找框 reduced / collapsed-find-widget):搜索条宽度封顶在终端面板内(`max-w-[calc(100%-1rem)]`),输入框随之收窄(保底 `min-w-16`)始终可见,不再整体右对齐溢出后被 dockview `.dv-view{overflow:clip}` 把输入框裁掉;面板 < 24rem 时匹配计数转 `sr-only`(live region 仍播报),< 20rem 时隐藏选项组与上 / 下一个,只剩输入框 + 关闭。容器查询以终端面板根节点 `@container/terminal` 为准(`search-bar.spec.tsx` S15;真机 e2e `tests/e2e/terminal-search-narrow.spec.ts`)。
@@ -51,3 +52,4 @@ BDD coverage for issue #38: integrated terminal search with xterm search addon w
 - [ ] Click close -> search bar closes, decorations clear, terminal focus returns.
 - [ ] Pop out a terminal panel -> Cmd/Ctrl+F still opens search in the popout without PTY leakage.
 - [ ] With editor active, press Cmd/Ctrl+F -> terminal search does not open for a hidden or inactive terminal.
+- [ ] Terminal active, focus the Explorer tree, press Cmd/Ctrl+F -> terminal search does not open; focus stays in the tree.

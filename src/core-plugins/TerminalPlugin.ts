@@ -80,6 +80,8 @@ export default class TerminalPlugin extends Plugin {
       category: 'Terminal',
       categoryKey: 'commands.terminal.category',
       hotkey: TERMINAL_SEARCH_COMMAND.hotkey,
+      // 键只在终端面板(正文 / 查找条)获焦时分发(VSCode focusFind when);命令面板执行不受限
+      when: TERMINAL_SEARCH_COMMAND.when,
       fn: () => {
         // 作用于触发窗口的活动面板(主窗按键 / 命令面板时活动组可能仍在 popout 子窗)
         const api = getDockApi();

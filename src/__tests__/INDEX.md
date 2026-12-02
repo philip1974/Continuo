@@ -2681,6 +2681,8 @@
 ## [terminal-search](./terminal-search/README.md)
 
 - [`byte-identical.spec.ts`](./terminal-search/byte-identical.spec.ts)
+- [`find-focus-view-attr.spec.tsx`](./terminal-search/find-focus-view-attr.spec.tsx)
+- [`find-focus-when.spec.ts`](./terminal-search/find-focus-when.spec.ts)
 - [`find-visible-keys.spec.tsx`](./terminal-search/find-visible-keys.spec.tsx)
 - [`incremental-from-bottom.spec.tsx`](./terminal-search/incremental-from-bottom.spec.tsx)
 - [`invalid-regex.spec.ts`](./terminal-search/invalid-regex.spec.ts)

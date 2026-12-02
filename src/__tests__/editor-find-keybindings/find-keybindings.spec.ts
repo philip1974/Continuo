@@ -19,6 +19,7 @@ import { codeEditorTextCommands } from '@/panels/Editor/codemirror-text-commands
 import { codeEditorFind, openReplacePanel } from '@/panels/Editor/codemirror-find';
 import { markdownCodeBlockTheme } from '@/panels/Editor/code-editor-theme';
 import { editorTextCommandSpecs } from '@/panels/Editor/editor-text-commands';
+import { TERMINAL_ATTR } from '@/lib/editor-text-focus';
 
 const views: EditorView[] = [];
 const DOC = 'foo\nbar foo\nbaz foo\n';
@@ -115,6 +116,7 @@ describe('命令表与上下文条件', () => {
     }
     const term = document.createElement('div');
     term.className = 'xterm';
+    term.setAttribute(TERMINAL_ATTR, '');
     const ta = document.body.appendChild(term).appendChild(document.createElement('textarea'));
     expect(winningCommandFor(press(ta, { key: 'f', code: 'KeyF', metaKey: true }), all, 'mac', {})?.id).toBe('terminal.search.toggle');
   });

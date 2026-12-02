@@ -12,6 +12,8 @@
 //  (provideTerminalSplitActive),本模块不依赖 dock。
 // - `terminalTextSelectedFocus`:terminalFocus 且该终端有选区(VSCode `terminalTextSelected && terminalFocus`,终端复制命令用它):
 //   没有选区时不成立,Windows 的 Ctrl+C 照常发 ^C 给 shell。终端容器有选区时带 TERMINAL_SELECTION_ATTR。BDD: src/__tests__/win-linux-parity/
+// - `terminalViewFocus`:按键落在终端面板里 —— 终端正文或其查找条(VSCode `terminalFindFocus || terminalFocusInAny`,⌘F 打开终端查找
+//   用它):资源管理器、搜索视图、设置页等处不成立。终端面板根(TerminalPanelView)带 TERMINAL_VIEW_ATTR。BDD: src/__tests__/terminal-search/
 // - `markdownEditorFocus`:editorFocus 且是 Markdown 文档(VSCode `editorFocus && resourceLangId == markdown`,切换预览 ⇧⌘V 用它):
 //   Markdown 编辑 / 预览(Milkdown 外层),或源码模式的 CodeEditor(语言为 Markdown 时 .cm-editor 另带 MARKDOWN_SOURCE_ATTR)。
 //   其它文件的编辑器里不成立(Windows / Linux 的 Ctrl+Shift+V 照常粘贴)。BDD: src/__tests__/workbench-vscode-default-keys/
@@ -37,6 +39,8 @@ export const TERMINAL_ATTR = 'data-co-terminal';
 export const TERMINAL_ALT_BUFFER_ATTR = 'data-co-terminal-alt-buffer';
 /** 终端有选区时容器上另带的标记属性(terminalTextSelectedFocus 用)。 */
 export const TERMINAL_SELECTION_ATTR = 'data-co-terminal-selection';
+/** 终端面板根(TerminalPanelView:终端正文 + 查找条)上的标记属性(terminalViewFocus 用)。 */
+export const TERMINAL_VIEW_ATTR = 'data-co-terminal-view';
 
 /** 命令的上下文条件(CommandSpec.when)。 */
 export type CommandWhen =
@@ -47,6 +51,7 @@ export type CommandWhen =
   | 'terminalNormalBufferFocus'
   | 'terminalSplitFocus'
   | 'terminalTextSelectedFocus'
+  | 'terminalViewFocus'
   | 'inDebugMode'
   | 'debugStopped'
   | 'debugRunning'
@@ -57,6 +62,7 @@ const TERMINAL_WHENS: ReadonlySet<unknown> = new Set<CommandWhen>([
   'terminalNormalBufferFocus',
   'terminalSplitFocus',
   'terminalTextSelectedFocus',
+  'terminalViewFocus',
 ]);
 const DEBUG_WHENS: ReadonlySet<unknown> = new Set<CommandWhen>(['inDebugMode', 'debugStopped', 'debugRunning']);
 const EDITOR_WHENS: ReadonlySet<unknown> = new Set<CommandWhen>(['editorTextFocus', 'editorFocus', 'markdownEditorFocus']);
@@ -105,7 +111,8 @@ export function provideTerminalSplitActive(probe: (doc: Document) => boolean): v
 /**
  * 条件 a 成立处 b 是否必然成立(a 的上下文被 b 完全覆盖):b 无条件、两者相同,或 a = editorTextFocus / markdownEditorFocus 而
  * b = editorFocus(正文 / Markdown 编辑器是编辑器的一部分),或 a = terminalNormalBufferFocus / terminalSplitFocus / terminalTextSelectedFocus 而
- * b = terminalFocus(主缓冲 / 有分屏 / 有选区是终端的一种状态),或 a 是终端类而 b = !editorFocus(终端在编辑器之外)。
+ * b = terminalFocus(主缓冲 / 有分屏 / 有选区是终端的一种状态),或 a 是终端类而 b = terminalViewFocus(终端正文在终端面板里),
+ * 或 a 是终端类而 b = !editorFocus(终端在编辑器之外)。
  * 分发表里前面的绑定 b 在后面同键绑定 a 的全部上下文里都胜出时,a 算冲突落败。
  */
 export function whenCoveredBy(a: CommandWhen | undefined, b: CommandWhen | undefined): boolean {
@@ -114,6 +121,7 @@ export function whenCoveredBy(a: CommandWhen | undefined, b: CommandWhen | undef
     a === b ||
     ((a === 'editorTextFocus' || a === 'markdownEditorFocus') && b === 'editorFocus') ||
     ((a === 'terminalNormalBufferFocus' || a === 'terminalSplitFocus' || a === 'terminalTextSelectedFocus') && b === 'terminalFocus') ||
+    (TERMINAL_WHENS.has(a) && b === 'terminalViewFocus') ||
     ((a === 'debugStopped' || a === 'debugRunning') && b === 'inDebugMode') ||
     (TERMINAL_WHENS.has(a) && b === NOT_EDITOR)
   );
@@ -160,6 +168,7 @@ function holdsFor(when: CommandWhen, el: Element | null): boolean {
   if (when === 'debugStopped') return debugState() === 'stopped';
   if (when === 'debugRunning') return debugState() === 'running';
   if (when === 'terminalFocus') return isTerminalElement(el);
+  if (when === 'terminalViewFocus') return isTerminalElement(el) || el?.closest?.(`[${TERMINAL_VIEW_ATTR}]`) != null;
   if (when === 'terminalSplitFocus') return isTerminalElement(el) && terminalSplitActive(el!.ownerDocument);
   if (when === 'terminalNormalBufferFocus') return isTerminalNormalBufferElement(el);
   if (when === 'terminalTextSelectedFocus') return el?.closest?.(`[${TERMINAL_ATTR}]`)?.hasAttribute(TERMINAL_SELECTION_ATTR) === true;

@@ -77,6 +77,7 @@ vi.mock('@/plugins/settings/values-store', async () => ({
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
 import { useTerminal } from '../../panels/Terminal/useTerminal';
+import { TERMINAL_ATTR } from '../../lib/editor-text-focus';
 
 let latestSearchApi: ReturnType<typeof useTerminal>['searchApi'] | undefined;
 
@@ -118,9 +119,12 @@ afterEach(() => {
 });
 
 function searchHotkeyEvent(): KeyboardEvent {
-  // 非 mac(jsdom navigator.platform='')→ Ctrl+F;无 alt/shift/meta。
+  // 非 mac(jsdom navigator.platform='')→ Ctrl+F;无 alt/shift/meta。目标在终端容器(TERMINAL_ATTR)里:搜索键 when terminalViewFocus。
+  const host = document.createElement('div');
+  host.setAttribute(TERMINAL_ATTR, '');
   return {
     type: 'keydown',
+    target: host,
     key: 'f',
     ctrlKey: true,
     metaKey: false,

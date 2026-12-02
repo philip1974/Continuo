@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   keyHandler: undefined as ((e: KeyboardEvent) => boolean) | undefined,
   input: vi.fn(),
   selection: '',
+  clearSelection: vi.fn(),
   resultsHandler: undefined as ((e: { resultIndex: number; resultCount: number }) => void) | undefined,
   addon: undefined as
     | { findNext: ReturnType<typeof vi.fn>; findPrevious: ReturnType<typeof vi.fn>; clearDecorations: ReturnType<typeof vi.fn> }
@@ -33,7 +34,7 @@ vi.mock('@xterm/xterm', () => ({
       input: h.input,
       hasSelection: () => h.selection.length > 0,
       getSelection: () => h.selection,
-      clearSelection: vi.fn(),
+      clearSelection: h.clearSelection,
       onData: vi.fn(() => ({ dispose: vi.fn() })),
       onTitleChange: vi.fn(() => ({ dispose: vi.fn() })),
       registerLinkProvider: vi.fn(() => ({ dispose: vi.fn() })),
@@ -85,6 +86,7 @@ vi.mock('@/plugins/settings/values-store', async () => ({
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
 import { useTerminal } from '@/panels/Terminal/useTerminal';
+import { TERMINAL_ATTR } from '@/lib/editor-text-focus';
 
 let api: ReturnType<typeof useTerminal>['searchApi'] | undefined;
 
@@ -177,8 +179,13 @@ describe('S5c 查找条开着、焦点在终端正文:⌥⌘C / ⌥⌘W / ⌥⌘
 });
 
 describe('S1c ⌘F 用单行选区预填查找词(VSCode TerminalFindWidget.reveal)', () => {
+  // ⌘F 的 when(terminalViewFocus)看按键目标:先在 xterm 容器(TERMINAL_ATTR)里派发,定下 event.target,再交给 xterm 键处理
   async function cmdF(): Promise<void> {
-    press({ key: 'f', code: 'KeyF', metaKey: true });
+    const event = key({ key: 'f', code: 'KeyF', metaKey: true });
+    document.querySelector(`[${TERMINAL_ATTR}]`)!.dispatchEvent(event);
+    act(() => {
+      h.keyHandler!(event);
+    });
     await act(async () => {
       await Promise.resolve();
     });
@@ -211,5 +218,20 @@ describe('S1c ⌘F 用单行选区预填查找词(VSCode TerminalFindWidget.reve
     h.selection = '';
     await cmdF();
     expect(api!.term).toBe('kept');
+  });
+  it('正则模式下选区不是合法正则 → 照常预填、显示正则无效,不清终端选区(VSCode 非法正则不动选区)', async () => {
+    // 查找条开着、已切到正则(关闭会重置选项),回到终端选中文字再按 ⌘F
+    render(createElement(Host));
+    act(() => api!.open());
+    act(() => api!.setOptions({ ...api!.options, regex: true }));
+    h.addon!.findPrevious.mockClear();
+    h.clearSelection.mockClear();
+    h.selection = 'a(b';
+    await cmdF();
+    expect(api!.isOpen).toBe(true);
+    expect(api!.term).toBe('a(b');
+    expect(api!.result).toEqual({ index: -1, count: 0 });
+    expect(h.addon!.findPrevious).not.toHaveBeenCalled();
+    expect(h.clearSelection).not.toHaveBeenCalled();
   });
 });

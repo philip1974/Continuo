@@ -35,7 +35,11 @@ import {
 export const TOGGLE_FULL_SCREEN_COMMAND_ID = 'workbench.action.toggleFullScreen';
 
 export const TERMINAL_ZOOM_COMMAND = { id: 'terminal.zoom.toggle', hotkey: 'shift+mod+enter' } as const;
-export const TERMINAL_SEARCH_COMMAND = { id: 'terminal.search.toggle', hotkey: 'mod+f' } as const;
+/**
+ * 在终端中查找(VSCode workbench.action.terminal.focusFind,when `terminalFindFocus || terminalFocusInAny`):键只在焦点在终端面板里
+ *(终端正文或其查找条)时分发 —— 资源管理器 / 搜索视图 / 设置页等处按 ⌘F 不打开终端查找、不抢焦点;命令面板执行不受限,作用于活动终端。
+ */
+export const TERMINAL_SEARCH_COMMAND = { id: 'terminal.search.toggle', hotkey: 'mod+f', when: 'terminalViewFocus' } as const;
 /** terminal.clear;hotkey 是 mac 默认键,其它平台默认不绑(见 terminalClearDefaultHotkey)。 */
 export const TERMINAL_CLEAR_COMMAND = { id: 'terminal.clear', hotkey: 'mod+k' } as const;
 // 工作台命令(由其它模块注册):终端须让出其按键,否则 mac 上 ⌘W / ⌘S 被 xterm 吞。hotkey 是与注册方约定的默认键,

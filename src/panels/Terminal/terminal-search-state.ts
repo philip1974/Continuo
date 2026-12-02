@@ -126,22 +126,20 @@ function searchesInvalidRegex(
   }
 }
 
-// 本地 API(addon, state, action, term?)：内部注入当前主题的装饰色(包版第 4 参是 decorations,本地第 4 参是可选的 term,
-// 用于清 selection)；与包同名版本通过 `as packageApply` 别名隔离
+// 本地 API(addon, state, action):内部注入当前主题的装饰色(包版第 4 参是 decorations);与包同名版本通过
+// `as packageApply` 别名隔离
 // 返回 false = 搜索词是非法正则、未交给 addon:xterm SearchEngine 内直接 RegExp(term) 无 try/catch,
 // 非法正则(`[` / `(` / `\`)会抛 SyntaxError 穿透事件处理器,且 addon 记下的搜索选项会让其
 // 输出触发的防抖重搜在 setTimeout 里再抛。这里预校验并清高亮(连带清 addon 缓存词),
-// 调用方据此把结果置为「无匹配」。clearDecorations 不清 xterm selection(之前合法搜索 findNext
-// 选中的匹配仍高亮选中)→ 传入 term 时一并 clearSelection。
+// 调用方据此把结果置为「无匹配」。xterm 选区不动(同 VSCode:带高亮装饰的 findPrevious / findNext 先在
+// _highlightAllMatches 里 RegExp 抛错,走不到清选区;⌘F 用选区预填的非法正则也就不会清掉用户的选区)。
 export function applyTerminalSearchEffect(
   addon: SearchAddonLike | null,
   state: TerminalSearchState,
   action: TerminalSearchAction,
-  term?: { clearSelection(): void } | null,
 ): boolean {
   if (searchesInvalidRegex(state, action)) {
     addon?.clearDecorations();
-    term?.clearSelection();
     return false;
   }
   // 输入搜索词 / 切换选项(VSCode TerminalFindWidget._onInputChanged:findPrevious + incremental):从底部(最近输出)

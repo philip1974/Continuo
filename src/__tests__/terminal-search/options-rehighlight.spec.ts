@@ -39,7 +39,7 @@ async function setup() {
   addon.onDidChangeResults((r) => results.push(r));
   let state: TerminalSearchState = INITIAL_TERMINAL_SEARCH_STATE;
   const dispatch = (action: TerminalSearchAction) => {
-    applyTerminalSearchEffect(addon, state, action, term);
+    applyTerminalSearchEffect(addon, state, action);
     state = terminalSearchReducer(state, action);
   };
   const lastCount = () => results.at(-1)?.resultCount;

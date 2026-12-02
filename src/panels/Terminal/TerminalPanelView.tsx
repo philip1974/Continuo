@@ -240,6 +240,8 @@ function TerminalPanelContent({
     <div
       ref={dropZoneRef}
       data-terminal-drop-zone={sessionId}
+      // TERMINAL_VIEW_ATTR(when terminalViewFocus,⌘F 打开终端查找用):终端正文与查找条都在本节点内
+      data-co-terminal-view=""
       // @container/terminal:搜索条按面板宽度收窄(TerminalSearchBar 容器查询)。
       className="@container/terminal relative h-full w-full bg-canvas"
     >
