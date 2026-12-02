@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   runCommand: vi.fn(),
   setPendingFocus: vi.fn(),
   preloadChunk: vi.fn(),
+  expectQuiet: vi.fn(),
 }));
 
 vi.mock('@/lib/co-api', () => ({
@@ -33,9 +34,11 @@ vi.mock('@/stores/workspace.store', () => ({
 }));
 vi.mock('@/shell/dock/DockReconciler', () => ({
   setPendingFocus: mocks.setPendingFocus,
+  expectTerminalWithoutWindowActivation: mocks.expectQuiet,
 }));
 
 import { createUserTerminal } from '@/shell/dock/create-user-terminal';
+import { withoutWindowActivation } from '@/shell/dock/main-window-focus';
 import { t } from '@/i18n';
 
 beforeEach(() => {
@@ -267,5 +270,57 @@ describe('createUserTerminal — 共用创建流程', () => {
 
     expect(id).toBeNull();
     expect(mocks.setPendingFocus).not.toHaveBeenCalled();
+  });
+});
+
+// 第 141 轮 A1:程序来源(插件执行命令)的新终端不激活窗口。来源在调用的同步段记下(withoutWindowActivation 只覆盖同步段),
+// create 前登记到 DockReconciler、落定后交出 id;用户来源不登记。见 popout-picker 第 4 条。
+describe('createUserTerminal — 程序来源不激活窗口', () => {
+  const settle = vi.fn();
+  beforeEach(() => {
+    settle.mockReset();
+    mocks.expectQuiet.mockReset();
+    mocks.expectQuiet.mockReturnValue(settle);
+    mocks.getState.mockReturnValue({ root: '/repo' });
+  });
+
+  it('在 withoutWindowActivation 里调用(其后 await 才 create)→ create 前登记,应答后以新 id 落定;仍 setPendingFocus', async () => {
+    mocks.create.mockImplementation(async () => {
+      expect(mocks.expectQuiet).toHaveBeenCalledTimes(1);
+      expect(settle).not.toHaveBeenCalled();
+      return { ok: true, data: { id: 'term-p' } };
+    });
+    expect(await withoutWindowActivation(() => createUserTerminal())).toBe('term-p');
+    expect(settle).toHaveBeenCalledWith('term-p');
+    expect(mocks.setPendingFocus).toHaveBeenCalledWith('term-p');
+  });
+
+  it('显式 activateWindow:false(入口在 await 之后才调用,如拆分终端)→ 登记;失败 / reject → 以 null 落定', async () => {
+    mocks.create.mockResolvedValueOnce({ ok: false, code: 'EXCEPTION', message: 'x' });
+    await createUserTerminal({ activateWindow: false });
+    expect(settle).toHaveBeenLastCalledWith(null);
+    mocks.create.mockRejectedValueOnce(new Error('ipc down'));
+    await createUserTerminal({ activateWindow: false });
+    expect(settle).toHaveBeenCalledTimes(2);
+    expect(settle).toHaveBeenLastCalledWith(null);
+  });
+
+  it('用户来源 → 不登记', async () => {
+    mocks.create.mockResolvedValue({ ok: true, data: { id: 'term-u' } });
+    await createUserTerminal();
+    expect(mocks.expectQuiet).not.toHaveBeenCalled();
+  });
+
+  it('无工作区先选文件夹再新建:沿用入口记下的来源(选定后已不在 withoutWindowActivation 里)', async () => {
+    mocks.getState.mockReturnValue({ root: null });
+    mocks.create
+      .mockResolvedValueOnce({ ok: false, code: 'TERMINAL_CWD_UNRESOLVED' })
+      .mockResolvedValueOnce({ ok: true, data: { id: 'term-after' } });
+    mocks.runCommand.mockImplementation(async () => {
+      mocks.getState.mockReturnValue({ root: '/picked' });
+    });
+    expect(await withoutWindowActivation(() => createUserTerminal())).toBe('term-after');
+    expect(mocks.expectQuiet).toHaveBeenCalledTimes(2);
+    expect(settle).toHaveBeenLastCalledWith('term-after');
   });
 });

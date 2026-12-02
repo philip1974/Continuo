@@ -15,7 +15,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { waitForTestHooks } from './helpers/app-ready';
-import { expectOsFocus, isPageWindowFocused, recordWindowFocusCalls } from './helpers/os-focus';
+import { expectOsFocus, isPageWindowFocused, markFocusUnverified, recordWindowFocusCalls } from './helpers/os-focus';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
 
 const apps: ElectronApplication[] = [];
@@ -540,4 +540,83 @@ test('插件 commands.execute 后退(上一位置在子窗编辑器,主窗获焦
   await expect.poll(popoutEditorFocused, { timeout: 10_000 }).toBe(true);
   await expect.poll(async () => (await calls()).filter(isPopout), { timeout: 10_000 }).not.toEqual([]);
   await expectOsFocus(app, () => focusedWindow(app), 'popout');
+});
+
+// 第 141 轮 A1(BDD 第 4 条):插件执行「新建终端」/「运行活动文件」(无运行中终端时新建),create 应答与会话推送都在 await 之后,
+// 新终端加入时已不在 withoutWindowActivation 里 → 此前按用户来源激活主窗(主窗最小化时 restore + focus,抢走子窗焦点)。
+// 主窗最小化用 isMinimized 桩模拟,restore / focus / moveTop 只记录不执行(不打扰本机桌面)。
+test('主窗最小化、子窗获焦:插件 setTimeout 执行运行活动文件 / 新建终端 → 新终端在主窗获焦,不还原不激活主窗;用户按键新建 → 还原并激活', async () => {
+  test.setTimeout(150_000);
+  const { app, win, child } = await launchAndPopOut(
+    { 'main-file.ts': 'export const main = 1;\n', 'child-file.txt': 'not a script\n' },
+    'main-file.ts',
+    (page) => editorRoots(page).nth(1),
+    async (page) => {
+      await editorRoots(page).first().locator('.cm-content').click();
+      await page.keyboard.press('ControlOrMeta+Backslash');
+      await expect(editorRoots(page)).toHaveCount(2, { timeout: 10_000 });
+      await openTreeItem(page, /^child-file\.txt$/);
+      await expect(editorRoots(page).nth(1).locator('.cm-content')).toContainText('not a script', { timeout: 10_000 });
+    },
+    seedProbe,
+  );
+  await probe(win);
+  await expect(editorRoots(child).locator('.cm-content')).toContainText('not a script', { timeout: 10_000 });
+  const terminalTabs = win.locator('[role=tab][data-panel-id^="terminal-"]');
+  await expect(terminalTabs).toHaveCount(0);
+  await focusPopout(app);
+  const popoutFocused = await expectOsFocus(app, () => focusedWindow(app), 'popout');
+  await editorRoots(child).locator('.cm-content').click();
+  await app.evaluate(({ BrowserWindow }) => {
+    const g = globalThis as unknown as { __e2eWin: string[]; __e2eWinOrig: Record<string, unknown> };
+    g.__e2eWin = [];
+    const proto = BrowserWindow.prototype as unknown as Record<string, unknown>;
+    g.__e2eWinOrig = Object.fromEntries(['isMinimized', 'restore', 'focus', 'moveTop'].map((k) => [k, proto[k]]));
+    const kind = (w: Electron.BrowserWindow) => (w.webContents.getURL().includes('popout=1') ? 'popout' : 'main');
+    const origIsMinimized = g.__e2eWinOrig.isMinimized as (this: Electron.BrowserWindow) => boolean;
+    proto.isMinimized = function (this: Electron.BrowserWindow) {
+      return kind(this) === 'main' ? true : origIsMinimized.call(this);
+    };
+    for (const name of ['restore', 'focus', 'moveTop'] as const) {
+      proto[name] = function (this: Electron.BrowserWindow) {
+        // canAppTakeOsFocus 的探测窗口不加载页面(URL 为空),照常执行、不计入
+        if (this.webContents.getURL() === '') return (g.__e2eWinOrig[name] as (this: Electron.BrowserWindow) => void).call(this);
+        g.__e2eWin.push(`${name}:${kind(this)}`);
+      };
+    }
+  });
+  const calls = () => app.evaluate(() => (globalThis as unknown as { __e2eWin: string[] }).__e2eWin);
+  const xtermFocusedInMain = () => win.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') ?? false);
+  try {
+    // 插件运行活动文件(子窗编辑器里的 child-file.txt;没有终端 → 新建)
+    await win.evaluate(() => {
+      setTimeout(() => void (globalThis as unknown as { __e2eProbe: Probe }).__e2eProbe.exec('workbench.action.terminal.runActiveFile'), 0);
+    });
+    await expect(terminalTabs).toHaveCount(1, { timeout: 15_000 });
+    await expect.poll(xtermFocusedInMain, { timeout: 10_000 }).toBe(true);
+    // 插件新建终端
+    await win.evaluate(() => {
+      setTimeout(() => void (globalThis as unknown as { __e2eProbe: Probe }).__e2eProbe.exec('terminal.new'), 0);
+    });
+    await expect(terminalTabs).toHaveCount(2, { timeout: 15_000 });
+    await win.waitForTimeout(500);
+    expect(await calls()).toEqual([]);
+
+    // 对照:用户在子窗按新建终端的键(菜单 accelerator,同一窗口状态)→ 主窗先还原再激活。只在子窗此刻仍有系统焦点时可验证
+    //(期间别的应用抢走前台 → 用户路径同样不激活)
+    if (!popoutFocused || !(await expectOsFocus(app, () => focusedWindow(app), 'popout', 2_000))) {
+      markFocusUnverified('应用拿不到系统焦点(别的应用在前台),未验证用户新建终端激活主窗(插件路径的无调用断言因此也无鉴别力)');
+      return;
+    }
+    const items = await snapshot(app);
+    const top = items.findIndex((m) => (m.submenu ?? []).some((s) => s.id === 'terminal.new'));
+    await clickMenuInPopout(app, top, 'terminal.new', true);
+    await expect(terminalTabs).toHaveCount(3, { timeout: 15_000 });
+    await expect.poll(calls, { timeout: 10_000 }).toEqual(['restore:main', 'focus:main']);
+  } finally {
+    await app.evaluate(({ BrowserWindow }) => {
+      const g = globalThis as unknown as { __e2eWinOrig: Record<string, unknown> };
+      Object.assign(BrowserWindow.prototype, g.__e2eWinOrig);
+    });
+  }
 });

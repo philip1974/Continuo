@@ -167,7 +167,8 @@ describe('落点与 cwd', () => {
   it('session 推送晚于 RPC 返回:新终端在父终端组右侧的新组;cwd = 父终端当前目录', async () => {
     const { api, push } = setup();
     await splitTerminalPanel('terminal-a');
-    expect(createUserTerminal).toHaveBeenCalledWith({ cwd: '/repo/sub' });
+    // activateWindow:入口同步段记下的来源(用户 → true;插件执行见 popout-picker 第 4 条)
+    expect(createUserTerminal).toHaveBeenCalledWith({ cwd: '/repo/sub', activateWindow: true });
     push(makeSession('b', { createdAt: 3 }));
     expect(gridColumns(api)).toEqual([['terminal-a'], ['terminal-b'], ['terminal-c']]);
   });
@@ -199,7 +200,7 @@ describe('落点与 cwd', () => {
     const cwd = stubMainCwd(async () => ({ ok: true, data: { cwd: '/repo/sub/deeper' } }));
     await splitTerminalPanel('terminal-a');
     expect(cwd).toHaveBeenCalledWith('a');
-    expect(createUserTerminal).toHaveBeenCalledWith({ cwd: '/repo/sub/deeper' });
+    expect(createUserTerminal).toHaveBeenCalledWith({ cwd: '/repo/sub/deeper', activateWindow: true });
     push(makeSession('b', { createdAt: 3 }));
   });
 
@@ -207,12 +208,12 @@ describe('落点与 cwd', () => {
     const { push } = setup();
     stubMainCwd(async () => ({ ok: true, data: { cwd: null } }));
     await splitTerminalPanel('terminal-a');
-    expect(createUserTerminal).toHaveBeenLastCalledWith({});
+    expect(createUserTerminal).toHaveBeenLastCalledWith({ activateWindow: true });
     stubMainCwd(async () => {
       throw new Error('ipc down');
     });
     await splitTerminalPanel('terminal-a');
-    expect(createUserTerminal).toHaveBeenLastCalledWith({ cwd: '/repo/sub' });
+    expect(createUserTerminal).toHaveBeenLastCalledWith({ cwd: '/repo/sub', activateWindow: true });
     push(makeSession('b', { createdAt: 3 }));
   });
 
@@ -220,7 +221,7 @@ describe('落点与 cwd', () => {
     const { push } = setup();
     useTerminalStore.setState({ sessions: [makeSession('a', { cwd: '' }), makeSession('c', { createdAt: 2 })] });
     await splitTerminalPanel('terminal-a');
-    expect(createUserTerminal).toHaveBeenCalledWith({});
+    expect(createUserTerminal).toHaveBeenCalledWith({ activateWindow: true });
     push(makeSession('b', { createdAt: 3 }));
   });
 
@@ -239,7 +240,7 @@ describe('落点与 cwd', () => {
     api.getPanel('terminal-a')!.api.setActive();
     h.onCreate = () => push(makeSession('b', { createdAt: 3 }));
     await coApp.commands.execute(SPLIT);
-    expect(createUserTerminal).toHaveBeenCalledWith({ cwd: '/repo/sub' });
+    expect(createUserTerminal).toHaveBeenCalledWith({ cwd: '/repo/sub', activateWindow: true });
     expect(gridColumns(api)).toEqual([['terminal-a'], ['terminal-b'], ['terminal-c']]);
     expect(api.activePanel?.id).toBe('terminal-b');
   });

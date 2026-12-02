@@ -14,7 +14,8 @@ import {
 import { preloadTerminalPanelChunk } from '@/lib/terminal-chunk-warmup';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { t } from '@/i18n';
-import { setPendingFocus } from './DockReconciler';
+import { expectTerminalWithoutWindowActivation, setPendingFocus } from './DockReconciler';
+import { isWindowActivationSuppressed } from './main-window-focus';
 import { errorCodeOf } from '../../../electron/shared/error-message';
 import { localizeErrorByCode, localizeThrown } from '@/lib/localize-error';
 import { coApp } from '@/plugins/co-app';
@@ -59,14 +60,23 @@ function createFailureReason(code: string | undefined, message: string | undefin
  *  4. 失败 → 返 null。无工作区(未传 cwd 的 CWD_UNRESOLVED)不是错误:直接调起「打开文件夹」命令并等它完成(保留用户
  *     意图):选定文件夹 → 在新 root 重新走本流程新建终端;取消 → notify.info「请先打开一个文件夹」(notify 不能撤掉,
  *     故不先弹,免得选定后提示还挂着;Continuo 刻意不回退主目录)。其余失败 notify.error。
- *  5. 成功 → setPendingFocus(让 SessionsSync/DockReconciler 聚焦新建 panel),返 id。
+ *  5. 成功 → setPendingFocus(让 SessionsSync/DockReconciler 聚焦新建 panel),返 id。程序来源(activateWindow false,插件执行
+ *     命令)的新终端同样加入并获焦,只是不激活窗口(BDD: src/__tests__/popout-picker/ 第 4 条)。
  *
  * UI 收尾(关闭菜单等)由调用方自理。
  */
 
 export async function createUserTerminal(
-  opts: { readonly cwd?: string } = {},
+  opts: {
+    readonly cwd?: string;
+    /**
+     * 新终端加入时可否激活窗口(见 DockReconciler expectTerminalWithoutWindowActivation)。缺省 = 本次调用同步段的来源:在
+     * withoutWindowActivation 里(第三方插件执行命令)→ false。入口在 await 之后才调本函数的(拆分终端)须在自己的同步段记下再传入。
+     */
+    readonly activateWindow?: boolean;
+  } = {},
 ): Promise<string | null> {
+  const activateWindow = opts.activateWindow ?? !isWindowActivationSuppressed();
   // 性能(Phase-5 终端新建加载):用户点了「新建终端」= 明确 intent。立即 fire-and-forget
   // 预取 6MB+ xterm 面板 chunk,使其下载/解析与下面的 root 恢复等待 + IPC create + PTY
   // spawn + shell 启动**并行**;否则首个终端要等 session push 后 React.lazy 才开始拉
@@ -81,12 +91,21 @@ export async function createUserTerminal(
   // 不 await/catch → 用户点「新建终端」无反馈、菜单不关。reject 也走 create_failed notify。
   try {
     const cwd = opts.cwd ?? workspaceRoot;
-    const r = await coApi.terminal.create({
-      originHint: 'user',
-      ...(cwd !== undefined ? { cwd } : {}),
-      ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
-      env: { COLORFGBG: terminalColorFgBg() },
-    });
+    // 程序来源:会话推送可能早于 create 应答 → 先登记,落定后交出 id
+    const settleQuiet = activateWindow ? null : expectTerminalWithoutWindowActivation();
+    let createdId: string | null = null;
+    let r: Awaited<ReturnType<typeof coApi.terminal.create>>;
+    try {
+      r = await coApi.terminal.create({
+        originHint: 'user',
+        ...(cwd !== undefined ? { cwd } : {}),
+        ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+        env: { COLORFGBG: terminalColorFgBg() },
+      });
+      if (r.ok) createdId = r.data?.id ?? null;
+    } finally {
+      settleQuiet?.(createdId);
+    }
     if (!r.ok) {
       // 退出闸(终审 P1):退出清理开始后 main 以 CANCELLED 拒绝新建;窗口已隐藏,静默即可(同下方 catch)。
       if (r.code === ERROR_CODES.TERMINAL_CREATE_CANCELLED) return null;
@@ -100,7 +119,7 @@ export async function createUserTerminal(
         // 对话框(与 ⌘O / 资源管理器「打开文件夹」同一命令)并等它完成。BDD: src/__tests__/create-user-terminal/
         await runRegisteredCommand(coApp.commands, OPEN_FOLDER_COMMAND.id, t('commands.file.open_folder.title'));
         // 选定了文件夹 → 在新 root 新建(此时 root 已有值,不会再走到这里)
-        if (useWorkspaceStore.getState().root) return await createUserTerminal(opts);
+        if (useWorkspaceStore.getState().root) return await createUserTerminal({ ...opts, activateWindow });
         // 取消(或对话框已被别处占用):不建终端,说明原因
         notify.info(t('errors.terminal.cwd_unresolved'), { code: r.code });
         return null;

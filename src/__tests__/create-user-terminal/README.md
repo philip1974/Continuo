@@ -8,7 +8,7 @@ HeaderActions 注释也明写「同 TerminalPlugin.terminal.new」=平行实现�
 抽到 `src/shell/dock/create-user-terminal.ts` 单一来源,入口只调 `createUserTerminal(opts?)`(命令面板 / Dock header
 新建、Explorer「在终端中打开」传 `{ cwd: 所选目录, env }`),各自负责 UI 收尾(HeaderActions 自己 `setOpen(false)`)。行为保持。
 
-## 行为契约 — `createUserTerminal(opts: { cwd?, env? } = {}): Promise<string | null>`
+## 行为契约 — `createUserTerminal(opts: { cwd?, activateWindow? } = {}): Promise<string | null>`
 
 - 先 `await waitForWorkspaceRootRestored()`(冷启动竞态:root=null → TERMINAL_CWD_UNRESOLVED,R10;只需 root 已恢复,不等编辑器 tab 恢复读盘,见 `startup-critical-path`)
 - 读 `useWorkspaceStore.getState().root` 作 workspaceRoot;`cwd = opts.cwd ?? workspaceRoot` →
@@ -25,6 +25,10 @@ HeaderActions 注释也明写「同 TerminalPlugin.terminal.new」=平行实现�
   错误码不进正文(unified-toast T12),只随 `{ code }` 进 toast 的 title / data-code;未收录的 code 原因回退原文 / code)+ 返回 `null`,不 focus
 - `TERMINAL_CREATE_CANCELLED`(用户关 tab 取消 / 退出闸拒绝)→ 无论 `{ok:false}` 还是 reject 都静默返回 `null`,不 notify
 - 成功有 id → `setPendingFocus(id)` + 返回 id;成功无 id → 返回 `null`,不 focus
+- `activateWindow`(第 141 轮 A1):缺省取调用同步段的来源(在 `withoutWindowActivation` 里 = 插件执行命令 → `false`);入口在 await 之后
+  才调用的(拆分终端)自己在同步段记下再传入。`false` → create 前 `expectTerminalWithoutWindowActivation()` 登记、create 落定后以新 id
+  (失败 / reject 为 `null`)交回;新终端照常获焦,只是不激活窗口。无工作区选定文件夹后重走本流程时沿用入口记下的来源。见
+  `popout-picker` 第 4 条
 
 > 端到端:命令面板路径见 `49-polish-bugfixes/terminal-new-waits-hydration`,
 > 双入口失败反馈见 `window-workspace-roots-map/renderer-fail-feedback`。

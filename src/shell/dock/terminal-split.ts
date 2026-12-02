@@ -13,6 +13,7 @@ import { getIndexedTerminalSessionById, useTerminalStore } from '@/stores/termin
 import { createUserTerminal } from './create-user-terminal';
 import { getDockApi } from './dock-api-ref';
 import { expectSplitTerminal } from './DockReconciler';
+import { isWindowActivationSuppressed } from './main-window-focus';
 import { getCommandDocument } from './popout-documents';
 import { currentTerminalInWindow } from './terminal-focus-cycle';
 import { sessionIdFromPanel } from './terminal-panel-id';
@@ -22,11 +23,13 @@ export async function splitTerminalPanel(panelId: string): Promise<string | null
   const panel = getDockApi()?.getPanel(panelId);
   const sessionId = panel ? sessionIdFromPanel(panel) : null;
   if (!panel || sessionId === null) return null;
+  // 来源在第一个 await 之前记下(插件执行 → 新终端不激活窗口,见 createUserTerminal activateWindow)
+  const activateWindow = !isWindowActivationSuppressed();
   const settle = expectSplitTerminal(panel.id);
   let id: string | null = null;
   try {
     const cwd = await inheritedCwd(sessionId);
-    id = await createUserTerminal(cwd ? { cwd } : {});
+    id = await createUserTerminal(cwd ? { cwd, activateWindow } : { activateWindow });
   } finally {
     settle(id);
   }

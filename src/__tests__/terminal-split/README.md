@@ -23,7 +23,8 @@ Continuo 的终端是 dock 面板(1 PTY = 1 面板),「窗格」= 窗口里显�
    (VSCode `terminalProcess.ts` getCwd:macOS `lsof`(这里 execFile `/usr/sbin/lsof -a -d cwd -p <pid> -Fn`,2s 超时)、Linux
    `/proc/<pid>/cwd`,须是存在的绝对目录);再取不到(Windows / lsof 失败 / 目录已删)→ 其初始目录(VSCode 回退 initialCwd);
    IPC 失败 → 会话 cwd;都没有 → 工作区根(同新建终端)。查询期间父终端被关 → 按不存在处理。
-6. **焦点进入新终端**(同新建终端:pendingFocus 激活其面板)。右键菜单拆分失败(新建被拒 / 无工作区时取消选文件夹)→ 焦点还给
+6. **焦点进入新终端**(同新建终端:pendingFocus 激活其面板)。插件执行拆分(程序来源,入口在读 cwd 的 await 之前记下)→ 新终端
+   照常获焦,不激活窗口(见 `popout-picker` 第 4 条)。右键菜单拆分失败(新建被拒 / 无工作区时取消选文件夹)→ 焦点还给
    父终端,不掉到 body;失败前焦点已去了别处则不抢(`terminal-vscode-parity/context-menu.spec.tsx`)。
 7. **入口**:「终端」菜单「新建终端」之后的「拆分终端」(显示键位);终端右键菜单首项「拆分终端」(显示键位),与复制等编辑项
    之间有分隔线;命令面板。

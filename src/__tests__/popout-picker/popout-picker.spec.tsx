@@ -22,7 +22,12 @@ import { registerEditorFocus, requestEditorFocus } from '@/panels/Editor/editor-
 import { revealSymbol } from '@/panels/Editor/markdown-symbol-navigation';
 import { EditorView } from '@codemirror/view';
 import { trackPopoutDocuments } from '@/shell/dock/popout-documents';
-import { reconcileTerminalPanels } from '@/shell/dock/DockReconciler';
+import { __resetReconcilerForTest, reconcileTerminalPanels } from '@/shell/dock/DockReconciler';
+import { splitTerminalPanel } from '@/shell/dock/terminal-split';
+import { panelIdFor } from '@/shell/dock/terminal-panel-id';
+import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import type { TerminalSession } from '@/stores/terminal.store';
 import { showExplorer } from '@/panels/Explorer/explorer-commands';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -532,6 +537,72 @@ describe('4. 程序来源(插件)显示面板 → 照常显示,不激活窗口',
       await waitFor(() => expect(focusC).toHaveBeenCalledTimes(2));
       expect(focusWindow).toHaveBeenCalledWith(userActivated);
       for (const off of offs) off();
+    });
+  });
+
+  // 第 141 轮 A1:插件执行「新建终端」等,create 应答与会话推送都在 await 之后,新终端加入时已不在 withoutWindowActivation 里,
+  // 按用户来源激活了主窗(主窗最小化时还原并抢焦点)。来源在命令入口同步段记下,随创建带到 DockReconciler。
+  // VSCode 扩展 createTerminal / terminal.show 不调 hostService.focus。
+  describe('插件执行的终端命令:新终端在主窗照常加入并获焦,不激活主窗;用户执行 → 激活主窗', () => {
+    beforeEach(() => __resetReconcilerForTest());
+    afterEach(() => __resetReconcilerForTest());
+    /** 第 n 个新终端的会话 id(与本文件其它用例的 id 不重:reconciler 只为首次出现的会话兜底聚焦)。 */
+    const idOf = (n: number) => `pt${n}`;
+
+    /** 子窗获焦;第 n 次 create 应答 idOf(n),会话推送早于(push-first)/ 晚于(reply-first)应答到达。 */
+    function terminalsFromPopout(order: 'push-first' | 'reply-first'): { api: DockviewApi } {
+      const { api, win } = withPopout();
+      vi.spyOn(win.document, 'hasFocus').mockReturnValue(true);
+      useWorkspaceStore.setState({ root: '/w', rootRestored: true });
+      let sessions: TerminalSession[] = [];
+      let created = 0;
+      const push = (id: string, createdAt: number) => {
+        const next = [...sessions, { id, title: 'zsh', cwd: '/w', originHint: 'user', createdAt, exitCode: null, ownerWindowId: 1 } as TerminalSession];
+        reconcileTerminalPanels(api, { previousSessions: sessions, nextSessions: next });
+        sessions = next;
+      };
+      const create = vi.fn(async () => {
+        created += 1;
+        const n = created;
+        if (order === 'push-first') push(idOf(n), n);
+        else setTimeout(() => push(idOf(n), n), 0);
+        return { ok: true, data: { id: idOf(n) } };
+      });
+      vi.stubGlobal('api', {
+        window: { focus: focusWindow, setMenuKeybindings: vi.fn(async () => ({ ok: true })) },
+        terminal: { create, cwd: vi.fn(async () => ({ ok: true, data: { cwd: '/w' } })) },
+      });
+      _resetLmApiForTest();
+      return { api };
+    }
+    /** 第 n 个新终端加入主窗并成为活动面板。 */
+    const activeTerminal = async (api: DockviewApi, n: number) => {
+      await waitFor(() => expect(api.activePanel?.id).toBe(panelIdFor(idOf(n))));
+      expect(api.activePanel!.api.location.type).not.toBe('popout');
+    };
+
+    it.each(['push-first', 'reply-first'] as const)('插件 commands.execute 新建终端(%s)→ 新终端获焦,不激活主窗;用户执行 → 激活', async (order) => {
+      const { api } = terminalsFromPopout(order);
+      await plugin().commands.execute('terminal.new');
+      await activeTerminal(api, 1);
+      expect(focusWindow).not.toHaveBeenCalled();
+
+      await coApp.commands.execute('terminal.new');
+      await activeTerminal(api, 2);
+      expect(focusWindow).toHaveBeenCalledTimes(1);
+      expect(focusWindow).toHaveBeenCalledWith();
+    });
+
+    it('插件拆分主窗里的终端(读父终端目录的 await 之后才新建)→ 新终端获焦,不激活主窗;用户拆分 → 激活', async () => {
+      const { api } = terminalsFromPopout('push-first');
+      api.addPanel({ id: 'terminal-p', component: TERMINAL_PANEL_TYPE, title: 'zsh', params: { sessionId: 'p' }, position: { referencePanel: 'editor', direction: 'within' } });
+      await withoutWindowActivation(() => splitTerminalPanel('terminal-p'));
+      await activeTerminal(api, 1);
+      expect(focusWindow).not.toHaveBeenCalled();
+
+      await splitTerminalPanel('terminal-p');
+      await activeTerminal(api, 2);
+      expect(focusWindow).toHaveBeenCalledTimes(1);
     });
   });
 });

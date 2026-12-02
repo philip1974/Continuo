@@ -90,6 +90,8 @@ export function __resetReconcilerForTest(): void {
   everAddedSessionIds.clear();
   splitNext = null;
   splitBySession = null;
+  quietNext = null;
+  quietBySession = null;
   pendingFocusSessionId = null;
   if (pendingFocusTimer) {
     clearTimeout(pendingFocusTimer);
@@ -148,6 +150,34 @@ function takeSplitPlacement(session: TerminalSession, isFirstAppearance: boolean
   const placement = splitNext;
   splitNext = null;
   return placement;
+}
+
+// 程序来源(第三方插件 commands.execute 执行新建 / 拆分 / 运行到终端 / 切换终端)新建的 user 终端:面板照常加入并获焦,不激活窗口
+//(VSCode 扩展 createTerminal / terminal.show 不调 hostService.focus,见 popout-picker 第 4 条)。来源在命令入口同步段记下
+//(withoutWindowActivation 只覆盖同步段),session 推送在 await 之后才到;认领方式同拆分:create resolve 前挂在 quietNext 上,由下一个
+// 首次出现的 user 终端认领;resolve 后未被认领 → 按 id 记下。与用户新建并发且推送乱序时可能认领错(同拆分,已知局限)。
+let quietNext: object | null = null;
+let quietBySession: string | null = null;
+
+/** 登记「下一个新建的 user 终端不激活窗口」;返回的函数在 create 落定后调用(sessionId:新终端 id,失败 null)。 */
+export function expectTerminalWithoutWindowActivation(): (sessionId: string | null) => void {
+  const token = {};
+  quietNext = token;
+  return (sessionId) => {
+    if (quietNext !== token) return; // 已被认领(或被更新的登记取代)
+    quietNext = null;
+    if (sessionId !== null) quietBySession = sessionId;
+  };
+}
+
+function takeQuietTerminal(session: TerminalSession, isFirstAppearance: boolean): boolean {
+  if (quietBySession === session.id) {
+    quietBySession = null;
+    return true;
+  }
+  if (quietNext === null || session.originHint !== 'user' || !isFirstAppearance) return false;
+  quietNext = null;
+  return true;
 }
 
 /** 拆分出的终端的落点:父终端在主窗 grid → 右侧新组(太窄放不下 → 加进父终端的组);在 popout / 浮动组 → 加进父终端的组。 */
@@ -221,6 +251,7 @@ export function reconcileTerminalPanels(
       }
 
       const isFirstAppearance = !everAddedSessionIds.has(session.id);
+      const activatesWindow = !takeQuietTerminal(session, isFirstAppearance);
       const position =
         splitPosition(api, takeSplitPlacement(session, isFirstAppearance)) ??
         agentGroupPosition(api, session) ??
@@ -268,8 +299,8 @@ export function reconcileTerminalPanels(
         if (shouldFocus) {
           panel = api.addPanel(options);
           panel.api.setActive();
-          // 用户新建的终端落在主窗而系统焦点在 popout 子窗(子窗里经菜单 / 命令面板新建终端)→ 激活主窗
-          if (panel.api.location.type !== 'popout') focusMainWindowFromPopout();
+          // 用户新建的终端落在主窗而系统焦点在 popout 子窗(子窗里经菜单 / 命令面板新建终端)→ 激活主窗;程序来源不激活
+          if (activatesWindow && panel.api.location.type !== 'popout') focusMainWindowFromPopout();
         } else {
           panel = addPanelKeepingActive(api, options);
         }
