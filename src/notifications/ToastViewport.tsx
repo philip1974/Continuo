@@ -22,6 +22,7 @@ import {
   getPopoutDocuments,
   subscribePopoutDocuments,
 } from '@/shell/dock/popout-documents';
+import { popoutDocumentKey } from '@/shell/dock/popout-document-key';
 import './ToastViewport.css';
 
 /** 可见区 = 列表末尾 MAX_VISIBLE_NOTIFICATIONS 条(最新的,保持列表顺序);未超上限时复用原数组。 */
@@ -126,20 +127,6 @@ interface ToastViewportContentProps {
   readonly resume: (id: string) => void;
 }
 
-// portal key 须按文档稳定:用数组下标时收回前面的 popout,后一个子窗的 key 会变 → React 卸载重挂该窗全部 toast
-// (悬停 / 焦点丢失、live region 重插可能重读)。
-const portalKeys = new WeakMap<Document, string>();
-let nextPortalKey = 0;
-function portalKeyOf(doc: Document): string {
-  let key = portalKeys.get(doc);
-  if (key === undefined) {
-    nextPortalKey += 1;
-    key = `popout-${String(nextPortalKey)}`;
-    portalKeys.set(doc, key);
-  }
-  return key;
-}
-
 function ToastViewportWindows({
   popoutDocs,
   ...props
@@ -150,7 +137,8 @@ function ToastViewportWindows({
     <>
       <ToastViewportContent {...props} />
       {popoutDocs.map((doc) =>
-        createPortal(<ToastViewportContent {...props} />, doc.body, portalKeyOf(doc)),
+        // portal key 按文档稳定:用数组下标时收回前面的 popout,后一个子窗的全部 toast 会卸载重挂(悬停 / 焦点丢失、重读)
+        createPortal(<ToastViewportContent {...props} />, doc.body, popoutDocumentKey(doc)),
       )}
     </>
   );

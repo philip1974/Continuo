@@ -20,6 +20,7 @@ import {
   SCREENCAST_KEYBOARD_OVERLAY_TIMEOUT,
   SCREENCAST_VERTICAL_OFFSET,
 } from '@/plugins/settings/core-setting-specs';
+import { popoutDocumentKey } from '@/shell/dock/popout-document-key';
 import { getPopoutDocuments, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { recordScreencastPress, setScreencastMouse, useScreencastStore } from './screencast-store';
 import { describeScreencastKey } from './screencast-keys';
@@ -137,21 +138,8 @@ export default function ScreencastOverlay(): ReactNode {
     <>
       <OverlayIn doc={document} />
       {popoutDocs.map((doc) => (
-        <OverlayIn key={docKey(doc)} doc={doc} />
+        <OverlayIn key={popoutDocumentKey(doc)} doc={doc} />
       ))}
     </>
   );
-}
-
-// popout 文档的稳定 key(收回前面的子窗时,后面子窗的浮层不重挂)
-const docKeys = new WeakMap<Document, string>();
-let nextDocKey = 0;
-function docKey(doc: Document): string {
-  let key = docKeys.get(doc);
-  if (key === undefined) {
-    nextDocKey += 1;
-    key = `popout-${String(nextDocKey)}`;
-    docKeys.set(doc, key);
-  }
-  return key;
 }

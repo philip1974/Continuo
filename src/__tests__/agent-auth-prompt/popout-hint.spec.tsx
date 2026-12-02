@@ -92,6 +92,26 @@ describe('授权弹窗显示期间 popout 子窗里的提示条', () => {
     expect(focus.mock.calls[0]).toEqual([]);
   });
 
+  it('收回排在前面的子窗:其余子窗的提示条不重挂(节点不变 → 不再播报、按钮上的焦点不丢)', () => {
+    render(<AgentAuthPopoutHint />);
+    const a = popoutDoc();
+    const b = popoutDoc();
+    act(() => void useAgentAuthStore.getState().ensure({ requestId: 'r1', method: 'terminal.create_session' }));
+    const before = hintIn(b)!;
+    const button = before.querySelector('button');
+    announceMock.mockClear();
+
+    h.docs = [b];
+    act(() => {
+      for (const cb of h.subs) cb();
+    });
+
+    expect(hintIn(a)).toBeNull();
+    expect(hintIn(b)).toBe(before);
+    expect(before.querySelector('button')).toBe(button);
+    expect(announceMock).not.toHaveBeenCalled();
+  });
+
   it('请求结算(应答 / 取消)后提示条消失;没有子窗时不渲染', () => {
     render(<AgentAuthPopoutHint />);
     act(() => void useAgentAuthStore.getState().ensure({ requestId: 'r1', method: 'terminal.create_session' }));

@@ -74,3 +74,34 @@ test('编辑模式下打开较大 Markdown → 源码 + 提示;小文件仍是�
   await expect(window.locator('main').getByText(RENDERING)).toHaveCount(0, { timeout: 10_000 });
   await expect(window.locator('main').getByText(LARGE_BANNER)).toHaveCount(0);
 });
+
+test('同时不安全的较大 Markdown 经「仍然切换」进编辑:「正在渲染」播报早于 ProseMirror 出现', async ({ window, workspaceRoot }) => {
+  test.setTimeout(90_000);
+  const parts = ['---', 'id: demo', '---', '# Big doc', ''];
+  for (let i = 0; i < 2500; i++) parts.push(`Paragraph ${i} with **bold** and \`code\` filler text here.`, '');
+  writeFileSync(path.join(workspaceRoot, 'unsafe-big.md'), parts.join('\n'));
+
+  await openWorkspaceFile(window, ['unsafe-big.md']);
+  await expect(window.locator('main .cm-content')).toBeVisible({ timeout: 10_000 });
+  // 记录播报节点插入与 ProseMirror 出现的先后(渲染是同步长任务,Playwright 轮询看不到中间状态)
+  await window.evaluate((source) => {
+    const re = new RegExp(source);
+    const w = window as unknown as { __order?: string[] };
+    w.__order = [];
+    const mo = new MutationObserver(() => {
+      const order = w.__order!;
+      if (!order.includes('announce')) {
+        for (const el of document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *')) {
+          if (re.test(el.textContent ?? '')) order.push('announce');
+        }
+      }
+      if (!order.includes('pm') && document.querySelector('main .milkdown .ProseMirror')) order.push('pm');
+      if (order.length === 2) mo.disconnect();
+    });
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+  }, RENDERING.source);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await window.getByRole('dialog').getByRole('button', { name: /(仍然切换|Switch anyway|그래도 전환)/ }).click();
+  await expect(window.locator('main .milkdown .ProseMirror')).toHaveAttribute('contenteditable', 'true', { timeout: 30_000 });
+  await expect.poll(() => window.evaluate(() => (window as unknown as { __order?: string[] }).__order)).toEqual(['announce', 'pm']);
+});

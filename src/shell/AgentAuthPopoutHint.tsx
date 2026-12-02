@@ -11,13 +11,15 @@ import { coApi } from '@/lib/co-api';
 import { useAnnounceText } from '@/lib/use-announce-text';
 import { useT } from '@/i18n';
 import { useAgentAuthStore } from '@/stores/agent-auth.store';
+import { popoutDocumentKey } from './dock/popout-document-key';
 import { getPopoutDocuments, subscribePopoutDocuments } from './dock/popout-documents';
 
 export function AgentAuthPopoutHint(): ReactNode {
   const pending = useAgentAuthStore((s) => s.pending !== null);
   const docs = useSyncExternalStore(subscribePopoutDocuments, getPopoutDocuments);
   if (!pending || docs.length === 0) return null;
-  return docs.map((doc, i) => createPortal(<HintBar />, doc.body, `agent-auth-popout-hint-${String(i)}`));
+  // key 按子窗文档稳定分配:收回排在前面的子窗时,其余子窗的提示条不重挂(不重复播报、不丢焦点)
+  return docs.map((doc) => createPortal(<HintBar />, doc.body, popoutDocumentKey(doc)));
 }
 
 function HintBar(): ReactNode {

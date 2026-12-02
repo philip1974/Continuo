@@ -131,4 +131,25 @@ describe('编辑区', () => {
     expect(tab(BIG)?.milkdownLargeAccepted).toBe(true);
     expect(tab(BIG2)?.milkdownLargeAccepted).toBeUndefined();
   });
+
+  it('同时不安全:「仍然切换」后确认框先关,「正在渲染」当场播进根部常驻播报区(不进确认框里新建、要等待的区域)', async () => {
+    const UNSAFE_BIG = '/w/unsafe-big.md';
+    st().openTab(createTab(UNSAFE_BIG, `---\nid: demo\n---\n${big}`));
+    resetAnnouncer();
+    render(<EditorPanel />);
+    await flushLazyEditors();
+    act(() => {
+      fireEvent.click(screen.getByRole('radio', { name: t('panels.editor.mode.edit') }));
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: t('panels.editor.milkdownUnsafe.switchAnyway') }));
+    });
+    // 渲染在下一帧之后才开始:此刻播报已在根部区域(确认框已关),不是排在确认框里新建区域的等待队列中
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const nodes = Array.from(document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *'));
+    expect(nodes.map((n) => n.textContent)).toEqual([t('panels.editor.milkdownLarge.rendering')]);
+    expect(nodes[0]!.closest('[data-live-announcer]')!.parentElement).toBe(document.body);
+    await waitFor(() => expect(screen.getByTestId('milkdown-editor').getAttribute('data-readonly')).toBe('false'));
+    expect(tab(UNSAFE_BIG)?.milkdownLargeAccepted).toBe(true);
+  });
 });

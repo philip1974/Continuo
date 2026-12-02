@@ -9,6 +9,7 @@
 //   activeTab 为 null → Welcome
 
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import type { DockviewPanelApi } from 'dockview-react';
 import {
   editorGroupIdsOf,
@@ -1076,8 +1077,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   }, [activeTabId]);
   const confirmUnsafeEdit = useCallback(() => {
     if (activeTabId !== null) acceptUnsafeEdit(activeTabId);
+    // 先同步关掉确认框再切模式:较大文件的「正在渲染」播报要写进根部已就绪的播报区。确认框还开着时会写进框里新建的区域
+    //(等 ANNOUNCE_PRIME_MS),计时器被随后的同步长渲染压住,渲染结束才播。
+    flushSync(() => setUnsafeEditConfirmOpen(false));
     applyMode('edit');
-    setUnsafeEditConfirmOpen(false);
   }, [acceptUnsafeEdit, activeTabId, applyMode]);
 
   // svg 在本组按源文本 / 图片预览显示(按组记:拆分后各组各自切换,见 EditorSvgTextTabs)

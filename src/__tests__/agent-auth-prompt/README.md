@@ -79,5 +79,7 @@
 - 点按钮 = 用户来源 → `coApi.window.focus()`(不带 popoutName)激活主窗(主窗最小化时 main 先还原再激活,见 `popout-picker`
   第 2 条;e2e `agent-keeps-maximized.spec.ts`);提示条里没有批准 / 拒绝控件
 - 请求结算(应答 / 取消 / 撤销)后消失;主窗文档里不显示;没有子窗不渲染
+- 收回排在前面的子窗:其余子窗的提示条不重挂(portal key 按子窗文档稳定分配 `popout-document-key.ts`,不按列表下标)→
+  不重复播报、按钮上的焦点不丢(第 150 轮)
 - main 侧另在开始显示时 moveTop / flashFrame 主窗,见 `agent-auth-service` T20
 - 刻意差异:VSCode 扩展的模态对话框出在当前活动窗口;Continuo 为安全只在所属主窗应答
