@@ -14,6 +14,12 @@
    夹取规则 `clampGotoLine`;Markdown 按源码行)。插件 API `editor.openFile` 不夹取,越界仍报 `line-out-of-range`。
 4. **导航历史**:只记一条(目标位置),后退一次即回到来处(程序化定位,见 `editor-navigation-history` 第 2 条)。
 5. 不带行列的查询照旧:打开文件,不改光标位置(恢复上次的视图状态)。
+6. **编辑器历史里的无标题编辑器**(`untitled:…`,见 `quick-open-recent`):带行列(`无标题-2:3`;Enter / 点击 / ⌘Enter / ⌥Enter
+   侧边打开)→ 切到(或在侧边组打开)该 tab 并定位,越界同样夹取 —— VSCode 同:历史里的 untitled 编辑器带 selection 打开。
+   `untitled:` 不是磁盘路径,经 `openUntitledInEditor`,不进 `openFileInEditor`(插件 API 契约只收绝对路径)。
+   **刻意差异**:未保存的搜索编辑器(`untitled:Search-N`)带行列只切换、不定位(Continuo 搜索编辑器没有可定位的文本视图,⌃G 同样
+   不支持;VSCode 会在其文本里定位)。弹窗打开期间该 tab 已被关掉 → 「打开失败 …：找不到文件」(不读盘)。
+7. `INVALID_PATH`(插件 API / 转到定义等收到非绝对路径)的原因按界面语言显示(`errors.INVALID_PATH`,三语),不再露英文原文。
 
 ## 模块
 
@@ -21,7 +27,7 @@
 |---|---|
 | `src/plugins/quick-open/goto-line.ts` | `parseFileLineQuery`:剥出文件查询与行列;`clampGotoLine` / `textGotoLineDoc`:夹取 |
 | `src/plugins/quick-open/QuickOpenModal.tsx` | 按剥掉后的查询匹配;带行列时经 `openFileInEditor(…, { clampToDocument: true })` 打开并定位 |
-| `src/plugins/co-app.ts` | `openFileInEditor` 的 `clampToDocument`:CodeMirror 按视图文档、Markdown 按标签源码夹取 |
+| `src/plugins/co-app.ts` | `openFileInEditor` 的 `clampToDocument`:CodeMirror 按视图文档、Markdown 按标签源码夹取;`openUntitledInEditor`:已开无标题 tab 切换并定位 |
 
 ## 规范
 

@@ -51,7 +51,8 @@ import { useGotoLine } from './use-goto-line';
 import { useGotoSymbol } from './use-goto-symbol';
 import { useGotoWorkspaceSymbol, workspaceSymbolNameQuery } from './use-goto-workspace-symbol';
 import { parseFileLineQuery, type GotoLineRequest } from './goto-line';
-import { openFileInEditor, type EditorRevealOptions } from '@/plugins/co-app';
+import { openFileInEditor, openUntitledInEditor, type EditorRevealOptions } from '@/plugins/co-app';
+import { isUntitledPath } from '../../../electron/shared/untitled';
 import { takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
 import { matchesHotkey } from '../command-palette/useCommandHotkeys';
 import { fuzzyFilter } from '../command-palette/fuzzy';
@@ -294,9 +295,11 @@ function QuickOpenBody() {
       // 成功 → 焦点进编辑器(VSCode:回车后可直接打字;否则弹窗还焦点给的旧编辑器随即卸载,焦点掉到 body)。
       // 带行号:与搜索结果同一条「打开并定位」(居中;Markdown 编辑 / 预览按源码行),导航记录只记目标一条。
       // 常驻打开(见 PINNED;已是预览 tab 的转常驻);行列越界夹到文档范围(VSCode 同;同 ⌃G 转到行)
+      // 编辑器历史里的无标题编辑器(`untitled:…`,不是磁盘路径)→ 切到该 tab 再定位(见 openUntitledInEditor)
+      const openAt = isUntitledPath(file.absPath) ? openUntitledInEditor : openFileInEditor;
       const open = at
         ? () =>
-            openFileInEditor(file.absPath, { line: at.line, ...(at.column ? { column: at.column } : {}) }, pinned, {
+            openAt(file.absPath, { line: at.line, ...(at.column ? { column: at.column } : {}) }, pinned, {
               ...CLAMP,
               focusIntent,
             })

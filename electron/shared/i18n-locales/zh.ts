@@ -192,6 +192,7 @@ export const zh: Record<TranslationKey, string> = {
   'errors.GIT_SPAWN_FAILED': '无法启动 git',
   'errors.GIT_TIMEOUT': 'Git 命令超时。若 git 配置将 https 改写为 ssh，请确认 ssh 主机密钥已信任且无需交互口令',
   'errors.INVALID_ID': 'ID 无效',
+  'errors.INVALID_PATH': '路径必须是绝对路径',
   'errors.MARKETPLACE_INDEX_INVALID': '远程索引不是合法数组',
   'errors.MARKETPLACE_RESPONSE_TOO_LARGE': '插件市场响应过大',
   'errors.MARKETPLACE_RESPONSE_INVALID': '插件市场响应格式不正确',

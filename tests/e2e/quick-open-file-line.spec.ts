@@ -71,6 +71,58 @@ test('`long.ts(120,7)`:跳到第 120 行第 7 列', async () => {
   await expect(win.locator('.cm-activeLine')).toHaveText('const Xline120 = 120;');
 });
 
+/** ⌘N 新建无标题-1 并输入 u1…u6,再切回 a.ts;返回按界面语言的显示名。 */
+async function untitledInHistory(win: Page): Promise<string> {
+  await win.keyboard.press('ControlOrMeta+n');
+  await expect
+    .poll(() => win.evaluate(() => document.activeElement?.closest('.cm-content')?.getAttribute('aria-label') ?? ''))
+    .toMatch(/^(Untitled-1|无标题-1|제목 없음-1)/);
+  await win.keyboard.type('u1\nu2\nu3\nu4\nu5\nu6');
+  await openTreeItem(win, /^a\.ts$/);
+  await expect(win.locator('.cm-content')).toContainText('const a = 1;');
+  const lang = await win.evaluate(() => document.documentElement.lang);
+  return lang.startsWith('zh') ? '无标题-1' : lang.startsWith('ko') ? '제목 없음-1' : 'Untitled-1';
+}
+
+/** 焦点所在编辑器的文件名(可访问名称逗号前的部分,后面是「编辑器 / 编辑器组 N」)与光标所在行的文本。 */
+const focusedEditorLine = (win: Page) =>
+  win.evaluate(() => {
+    const editor = document.activeElement?.closest('.cm-editor');
+    const label = editor?.querySelector('.cm-content')?.getAttribute('aria-label') ?? '';
+    return `${label.split(',')[0]}|${editor?.querySelector('.cm-activeLine')?.textContent ?? ''}`;
+  });
+
+test('编辑器历史里的无标题编辑器 `无标题-1:3` → 切到该 tab 并跳到第 3 行(焦点在它);越界夹到末行;不报「打开失败」', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  const name = await untitledInHistory(win);
+  const input = win.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
+  for (const [query, line] of [[`${name}:3`, 'u3'], [`${name}:99`, 'u6']] as const) {
+    await win.keyboard.press('ControlOrMeta+p');
+    await expect(input).toBeVisible();
+    await win.keyboard.type(query);
+    await expect(win.getByRole('option')).toHaveCount(1);
+    await win.keyboard.press('Enter');
+    await expect(input).toBeHidden();
+    await expect.poll(() => focusedEditorLine(win), { timeout: 10_000 }).toBe(`${name}|${line}`);
+    await openTreeItem(win, /^a\.ts$/);
+    await expect(win.locator('.cm-content')).toContainText('const a = 1;');
+  }
+  await expect(win.getByText(/(打开失败|Failed to open|열기 실패)/)).toHaveCount(0);
+});
+
+test('⌥Enter 带行号在侧边打开无标题编辑器 → 侧边组里定位到该行', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  const name = await untitledInHistory(win);
+  await win.keyboard.press('ControlOrMeta+p');
+  await win.keyboard.type(`${name}:2`);
+  await expect(win.getByRole('option')).toHaveCount(1);
+  await win.keyboard.press('Alt+Enter');
+  await expect.poll(() => focusedEditorLine(win), { timeout: 10_000 }).toBe(`${name}|u2`);
+  await expect(win.locator('.cm-editor')).toHaveCount(2);
+});
+
 test('行号越界 `long.ts:9999`(共 400 行)→ 夹到最后一行(VSCode 同;同 ⌃G 转到行)', async () => {
   test.setTimeout(90_000);
   const win = await launch();

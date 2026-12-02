@@ -207,6 +207,7 @@ export const en = {
   'errors.GIT_TIMEOUT':
     'Git command timed out. If your git config rewrites https to ssh, make sure the ssh host key is already trusted and no interactive passphrase is required',
   'errors.INVALID_ID': 'Invalid id',
+  'errors.INVALID_PATH': 'Path must be absolute',
   'errors.MARKETPLACE_INDEX_INVALID': 'Remote index is not a valid array',
   'errors.MARKETPLACE_RESPONSE_TOO_LARGE': 'Marketplace response is too large',
   'errors.MARKETPLACE_RESPONSE_INVALID': 'Marketplace response is malformed',

@@ -194,6 +194,7 @@ export const ko: Record<TranslationKey, string> = {
   'errors.GIT_TIMEOUT':
     'Git 명령 시간이 초과되었습니다. git 설정이 https를 ssh로 바꾸는 경우 ssh 호스트 키가 이미 신뢰되어 있고 대화형 암호가 필요 없는지 확인하세요',
   'errors.INVALID_ID': '잘못된 ID',
+  'errors.INVALID_PATH': '경로는 절대 경로여야 합니다',
   'errors.MARKETPLACE_INDEX_INVALID': '원격 인덱스가 올바른 배열이 아닙니다',
   'errors.MARKETPLACE_RESPONSE_TOO_LARGE': '마켓플레이스 응답이 너무 큽니다',
   'errors.MARKETPLACE_RESPONSE_INVALID': '마켓플레이스 응답 형식이 올바르지 않습니다',

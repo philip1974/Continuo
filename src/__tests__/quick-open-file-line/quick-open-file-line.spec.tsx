@@ -37,6 +37,9 @@ import {
   resetNavigationHistory,
 } from '@/panels/Editor/navigation-history';
 import { navigationHistoryExtension } from '@/panels/Editor/codemirror-navigation-history';
+import { notify } from '@/notifications/notify';
+import { setLocale, t } from '@/i18n';
+import { localizeErrorByCode } from '@/lib/localize-error';
 
 describe('解析 `文件:行` 查询(VSCode extractRangeFromFilter)', () => {
   it.each([
@@ -57,6 +60,21 @@ describe('解析 `文件:行` 查询(VSCode extractRangeFromFilter)', () => {
 
   it('不带行列 / 转到行模式(`:` 开头)/ 剥掉后为空 → null', () => {
     for (const q of ['long.ts', 'long', ':200', '(5)', '', 'a:b']) expect(parseFileLineQuery(q), q).toBeNull();
+  });
+});
+
+describe('INVALID_PATH(插件 API / 转到定义等收到非绝对路径)的原因按界面语言显示', () => {
+  it.each([
+    ['en', 'Path must be absolute'],
+    ['zh', '路径必须是绝对路径'],
+    ['ko', '경로는 절대 경로여야 합니다'],
+  ] as const)('%s', (locale, text) => {
+    setLocale(locale);
+    try {
+      expect(localizeErrorByCode('INVALID_PATH', 'path must be absolute')).toBe(text);
+    } finally {
+      setLocale('en');
+    }
   });
 });
 
@@ -107,6 +125,20 @@ async function quickOpen(query: string): Promise<HTMLInputElement> {
   fireEvent.change(input, { target: { value: query } });
   return input;
 }
+const U = 'untitled:Untitled-2';
+const S = 'untitled:Search-1';
+/** 另开一个无标题 tab(进编辑器历史)再切回 a.ts,然后 ⌘P 输入 query。 */
+async function quickOpenWithUntitled(query: string, untitled = U): Promise<HTMLInputElement> {
+  act(() => st().openTab(createTab(untitled, DOC)));
+  act(() => st().switchTab(A));
+  await waitFor(() => expect(views.has(A)).toBe(true));
+  useQuickOpenStore.setState({ isOpen: true });
+  render(<QuickOpenModal />);
+  await waitFor(() => expect(document.querySelectorAll('[role=option]').length).toBe(3));
+  const input = document.querySelector<HTMLInputElement>('input')!;
+  fireEvent.change(input, { target: { value: query } });
+  return input;
+}
 const rowNames = () => Array.from(document.querySelectorAll('[role=option]')).map((r) => r.querySelector('span')!.textContent);
 
 let uninstall: () => void = () => {};
@@ -146,6 +178,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   stopAutoMount();
   cleanup();
   await Promise.resolve();
@@ -192,6 +225,32 @@ describe('⌘P 输入 `文件:行`', () => {
     await waitFor(() => expect(views.get(B) && cursorLine(views.get(B)!)).toBe(3));
     const view = views.get(B)!;
     expect(view.state.selection.main.head).toBe(view.state.doc.line(3).to);
+  });
+
+  it('无标题编辑器(编辑器历史里的 `untitled:` 项)`无标题-2:300` → 切到该 tab 并跳到第 300 行,不报「打开失败」', async () => {
+    const error = vi.spyOn(notify, 'error');
+    const input = await quickOpenWithUntitled(`${t('editor.untitled_name', { n: 2 })}:300`);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(views.get(U) && cursorLine(views.get(U)!)).toBe(300));
+    expect(st().activeTabId).toBe(U);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('无标题编辑器行号越界 → 夹到最后一行(同文件)', async () => {
+    const input = await quickOpenWithUntitled(`${t('editor.untitled_name', { n: 2 })}:9999`);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(views.get(U) && cursorLine(views.get(U)!)).toBe(400));
+  });
+
+  it('未保存的搜索编辑器(`untitled:Search-N`)带行号 → 只切换(没有可定位的文本视图),不报错', async () => {
+    const error = vi.spyOn(notify, 'error');
+    const input = await quickOpenWithUntitled(`${t('search_editor.title')}:300`, S);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(st().activeTabId).toBe(S));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('不带行列:照旧打开文件,不改光标位置', async () => {

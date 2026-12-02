@@ -36,6 +36,7 @@ import { revealInMarkdown, type MarkdownRevealOutcome } from '@/panels/Editor/ma
 import { captureEditorFocusIntent, type EditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import type { EditorView } from '@codemirror/view';
 import { isAbsolutePath } from '@/lib/path-cross';
+import { isUntitledPath, searchEditorUntitledNumberOf } from '../../electron/shared/untitled';
 import { clampGotoLine, textGotoLineDoc, type GotoLineRequest } from './quick-open/goto-line';
 import { useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
 import { errorMessage } from '../../electron/shared/error-message';
@@ -128,6 +129,35 @@ export async function openFileInEditor(
     opts,
     undefined,
     () => openFileByPath(path, editorFileDeps, openOpts),
+    revealOpts?.clampToDocument === true,
+    revealOpts?.preserveFocus === true ? null : revealOpts?.focusIntent,
+  );
+}
+
+/** 无标题项在弹窗打开期间已被关掉(不在任何 tab 里;没有磁盘文件可读)。 */
+const untitledClosedResult = { ok: false, code: 'FS_NOT_FOUND', message: 'untitled editor is closed' } as const;
+
+/**
+ * 打开着的无标题编辑器(⌘P 编辑器历史里的 `untitled:` 项)切过去并定位,行列越界按 revealOpts 夹取 —— VSCode 同:历史里的
+ * untitled 编辑器带 selection 打开(QuickAccess openAnything → openEditor(input, { selection }))。`untitled:` 不是磁盘路径,
+ * 不经 openFileInEditor(插件 API 契约只收绝对路径,否则 INVALID_PATH)。未保存的搜索编辑器没有可定位的文本视图(⌃G 同样不支持)
+ * → 只切换、不带行列。已不在任何 tab 里 → FS_NOT_FOUND(不读盘)。BDD: src/__tests__/quick-open-file-line/
+ */
+export async function openUntitledInEditor(
+  path: string,
+  opts: EditorOpenOptions | undefined,
+  openOpts?: OpenFileOptions,
+  revealOpts?: EditorRevealOptions,
+): Promise<EditorOpenResult> {
+  if (!isUntitledPath(path)) return invalidPathResult;
+  return openInEditor(
+    path,
+    searchEditorUntitledNumberOf(path) === null ? opts : undefined,
+    undefined,
+    async () =>
+      findEditorFileTabByPath(useEditorStore.getState().tabs, path) === null
+        ? untitledClosedResult
+        : openFileByPath(path, editorFileDeps, openOpts),
     revealOpts?.clampToDocument === true,
     revealOpts?.preserveFocus === true ? null : revealOpts?.focusIntent,
   );
