@@ -4,7 +4,7 @@
 // `window-fullscreen` 建窗后 applyState)。dockview 只把子窗当时的 screenX/Y + innerWidth/Height 存进 popoutGroups[].position,
 // 最大化 / 全屏时存下的就是铺满屏幕的尺寸、也不记状态 → 重启成铺满屏幕的普通窗口,原尺寸丢失。
 //
-// - main 在子窗 maximize / unmaximize / enter-full-screen / leave-full-screen / resize / move 时把子窗名、状态、普通矩形
+// - main 在子窗 maximize / unmaximize / enter-full-screen / leave-full-screen / resize / move / show 时把子窗名、状态、普通矩形
 //  (getNormalBounds() 换算成 dockview 的 position:窗口左上角 + 内容尺寸)推给打开它的主窗 renderer。
 // - renderer 写布局时:非普通状态的子窗 position 改用普通矩形,并在该 popout 组上标 `windowMode`。
 // - layout:write 把 `windowMode` 从布局里摘出来,存窗口段的 main 独占字段 `popoutWindowModes`(新增字段 → 旁挂
@@ -163,7 +163,10 @@ interface Rect {
 }
 
 export interface PopoutChildWindow {
-  on(event: 'maximize' | 'unmaximize' | 'enter-full-screen' | 'leave-full-screen' | 'resize' | 'move', listener: () => void): unknown;
+  on(
+    event: 'maximize' | 'unmaximize' | 'enter-full-screen' | 'leave-full-screen' | 'resize' | 'move' | 'show',
+    listener: () => void,
+  ): unknown;
   isDestroyed(): boolean;
   isVisible(): boolean;
   isMaximized(): boolean;
@@ -206,7 +209,8 @@ export function forwardPopoutWindowState(child: PopoutChildWindow, opener: Popou
     opener.send(WINDOW_CHANNELS.POPOUT_STATE, { name: child.webContents.mainFrame.name, state });
   };
   measureFrame();
-  for (const event of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'resize', 'move'] as const) {
+  // 'show':重启恢复的子窗以 show:false 建出,订阅时那次推送被跳过;showInactive 后补推,renderer 才有 DIP 矩形可写(第 145 轮)。
+  for (const event of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'resize', 'move', 'show'] as const) {
     child.on(event, send);
   }
   send();

@@ -10,6 +10,7 @@ import { DOCK_POPOUT, openWorkspaceFile } from './helpers/editor';
 import { SETTINGS } from './helpers/settings';
 import { readPersistedExplorer } from './helpers/persisted-explorer';
 import { expectOsFocus } from './helpers/os-focus';
+import { waitForTestHooks } from './helpers/app-ready';
 
 interface Rect {
   x: number;
@@ -156,6 +157,62 @@ test('popout 子窗位置 / 尺寸重启两次不漂移;恢复出来的子窗不
     expect(p.focused).toBe(false);
     await expectOsFocus(a, async () => (await mainWindowState(a)).focused);
   }
+});
+
+// 第 145 轮 B 组:缩放级别非 0 时 dockview 存子窗 innerWidth / innerHeight(CSS px),恢复时当 DIP 开窗 → 每次重启按缩放倍率
+// 缩小(zoomLevel 2:640×480 → 444×333 → 308×231);新弹出的子窗也按组的 CSS px 开、面积缩小。修后存 / 恢复 / 新弹出统一 DIP
+//(VSCode 辅助窗口按主进程 getBounds() 记)。BDD: src/__tests__/window-state-restore/popout-window-mode.spec.ts、popout-restore-position.spec.ts
+test('缩放级别 2:新弹出的子窗按组的实际大小开;子窗尺寸重启两次不缩小', async () => {
+  test.setTimeout(150_000);
+  let { app: a, main } = await launch();
+  await waitForTestHooks(main);
+  await main.evaluate(() => globalThis.__continuoTest!.setSettingValue('window.zoomLevel', 2));
+  const zoomOf = (x: ElectronApplication) =>
+    x.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor());
+  await expect.poll(() => zoomOf(a), { timeout: 10_000 }).toBeCloseTo(1.44, 2);
+  // 弹出前该组在主窗里的大小(CSS px)× 缩放倍率 = 子窗内容尺寸(DIP)
+  const popoutButton = main.getByRole('button', { name: DOCK_POPOUT }).first();
+  const groupCss = await popoutButton.evaluate((el) => {
+    const r = el.closest('.dv-groupview')!.getBoundingClientRect();
+    return { width: r.width, height: r.height };
+  });
+  await popoutButton.click();
+  await expect.poll(() => a.windows().length, { timeout: 10_000 }).toBe(2);
+  const childContent = () =>
+    a.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('popout=1'));
+      return w ? w.getContentBounds() : null;
+    });
+  await expect.poll(childContent, { timeout: 10_000 }).not.toBeNull();
+  const opened = (await childContent())!;
+  // 子窗最小 400×270 —— 组本身更小时被夹住,不据此判
+  expect(Math.abs(opened.width - Math.max(400, Math.round(groupCss.width * 1.44)))).toBeLessThanOrEqual(2);
+  expect(Math.abs(opened.height - Math.max(270, Math.round(groupCss.height * 1.44)))).toBeLessThanOrEqual(2);
+
+  const content = await a.evaluate(({ BrowserWindow, screen }) => {
+    const wa = screen.getPrimaryDisplay().workArea;
+    const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('popout=1'))!;
+    w.setContentBounds({ x: wa.x + 300, y: wa.y + 120, width: 640, height: 480 });
+    return w.getContentBounds();
+  });
+  const persistedSize = () => {
+    const persisted = readPersistedExplorer(userData) as {
+      windows?: Array<{ windowSeq: number; layout?: { popoutGroups?: Array<{ position?: { width?: number; height?: number } }> } }>;
+    };
+    const pos = persisted.windows?.find((w) => w.windowSeq === 0)?.layout?.popoutGroups?.[0]?.position;
+    return pos ? { width: pos.width, height: pos.height } : null;
+  };
+  await expect.poll(persistedSize, { timeout: 10_000 }).toEqual({ width: content.width, height: content.height });
+
+  for (let restart = 0; restart < 2; restart += 1) {
+    await quit(a);
+    ({ app: a, main } = await launch());
+    await expect.poll(() => zoomOf(a), { timeout: 10_000 }).toBeCloseTo(1.44, 2);
+    await expect.poll(async () => (await childContent())?.width, { timeout: 15_000 }).toBe(content.width);
+    expect((await childContent())!.height).toBe(content.height);
+  }
+  // 恢复出来没动过的子窗(显示后才有 main 推来的矩形)再落盘也仍是 DIP
+  expect(persistedSize()).toEqual({ width: content.width, height: content.height });
 });
 
 // 只移动、不改尺寸(没有 resize 事件兜底):popout 位置靠 main 推送的子窗 move 得知(不再每帧轮询),移动后位置照常落盘、

@@ -517,3 +517,13 @@
     background: transparent;
   }
 }
+
+/* 原生控件(未勾选复选框、取色器等)按当前主题明暗绘制:`.dark` 含高对比深色(hc-black 与 .dark 同挂),其余(light / hc-light)
+ * 为 light。popout 子窗共用样式表与 <html> 主题 class。放文件末尾:token 规范按第一个 :root / .dark 块解析色板。
+ * BDD:src/__tests__/design-system/(style-contracts「主题根 color-scheme」) */
+:root {
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+}

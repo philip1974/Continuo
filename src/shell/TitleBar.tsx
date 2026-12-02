@@ -15,6 +15,7 @@ import {
   type RefObject,
 } from 'react';
 import { coApi } from '@/lib/co-api';
+import { currentZoomFactor } from '@/lib/zoom-factor';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -31,14 +32,6 @@ function subscribeResize(onChange: () => void): () => void {
   window.addEventListener('resize', onChange);
   return () => window.removeEventListener('resize', onChange);
 }
-function readZoomFactor(): number {
-  try {
-    const factor = coApi.window.getZoomFactor();
-    return Number.isFinite(factor) && factor > 0 ? factor : 1;
-  } catch {
-    return 1; // 无 preload(测试 / 非 Electron)
-  }
-}
 const noSubscribe = (): (() => void) => () => {};
 const unitZoom = (): number => 1;
 
@@ -49,7 +42,7 @@ const unitZoom = (): number => 1;
  */
 function useTitleBarCounterZoom(): number | undefined {
   const mac = detectPlatform() === 'mac';
-  const factor = useSyncExternalStore(mac ? subscribeResize : noSubscribe, mac ? readZoomFactor : unitZoom);
+  const factor = useSyncExternalStore(mac ? subscribeResize : noSubscribe, mac ? currentZoomFactor : unitZoom);
   return factor === 1 ? undefined : 1 / factor;
 }
 

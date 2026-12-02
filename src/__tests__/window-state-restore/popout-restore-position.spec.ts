@@ -2,7 +2,9 @@
 // 主窗原点(window.screenX + box.left);fromJSON 前换算成相对主窗原点,加回后即原值。② 子窗 url 换成当前构建的 popout url:
 // 存盘的绝对 url 在应用路径变化后会被主进程拒绝(popout 被并回主窗)。见同目录 README 第 2 条。
 import { describe, expect, it } from 'vitest';
-import { popoutsForRestore } from '@/shell/dock/popout-restore-position';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { newPopoutPosition, popoutsForRestore } from '@/shell/dock/popout-restore-position';
 
 const grid = { root: { type: 'branch', data: [] }, width: 1, height: 1, orientation: 'HORIZONTAL' };
 const URL_NOW = 'file:///Applications/Continuo.app/Contents/Resources/app.asar/out/renderer/index.html?popout=1';
@@ -59,5 +61,24 @@ describe('popoutsForRestore', () => {
     expect(popoutsForRestore(noPopout, 10, 10, URL_NOW)).toBe(noPopout);
     const malformed = { grid, panels: {}, popoutGroups: [null, 3] };
     expect(popoutsForRestore(malformed, 10, 10, URL_NOW)).toEqual(malformed);
+  });
+});
+
+// 第 145 轮:新弹出的子窗 dockview 用组元素 getBoundingClientRect()(CSS px)当 window.open 的位置偏移与尺寸,主进程按 DIP 建窗
+// → 缩放非 0 时子窗按缩放倍率缩小、位置偏向主窗原点。弹出时把组矩形按缩放倍率换成 DIP 传给 addPopoutGroup。
+describe('newPopoutPosition', () => {
+  it('组矩形(相对主窗视口,CSS px)按缩放倍率换成 DIP 并取整;倍率 1 / 非法 → undefined(交给 dockview 默认)', () => {
+    const rect = { left: 50, top: 100, width: 444, height: 333 };
+    expect(newPopoutPosition(rect, 1.44)).toEqual({ left: 72, top: 144, width: 639, height: 480 });
+    expect(newPopoutPosition(rect, 0.5)).toEqual({ left: 25, top: 50, width: 222, height: 167 });
+    expect(newPopoutPosition(rect, 1)).toBeUndefined();
+    expect(newPopoutPosition(rect, Number.NaN)).toBeUndefined();
+    expect(newPopoutPosition(rect, 0)).toBeUndefined();
+  });
+
+  it('接线:popoutPanel 按组元素矩形与当前缩放倍率传 position', () => {
+    const src = readFileSync(join(process.cwd(), 'src/shell/dock/dock-panel-actions.ts'), 'utf8');
+    expect(src).toMatch(/const zoom = currentZoomFactor\(\);/);
+    expect(src).toMatch(/position: zoom === 1 \? undefined : newPopoutPosition\(panel\.group\.element\.getBoundingClientRect\(\), zoom\)/);
   });
 });

@@ -18,6 +18,7 @@ import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
 import { stripTerminalPanelsFromLayout } from './strip-terminal-layout';
 import { popoutsForRestore } from './popout-restore-position';
 import { popoutUrlFor } from '@/lib/popout-mode';
+import { currentZoomFactor } from '@/lib/zoom-factor';
 import { onPopoutWindowStateChange, withPopoutWindowStates } from './popout-window-state';
 import { trackPopoutRestore, whenPopoutRestoreSettled } from './popout-restore-settle';
 import { makeJsonSafe } from '../../../electron/shared/make-json-safe';
@@ -156,8 +157,9 @@ async function writeDockLayoutSnapshot(
     // 数据;读端 sanitize 仍是兜底防线,处理历史 explorer.json 与竞态)。仅含终端(无非终端
     // panel)→ strip 返 null,此时写无 grid 的空布局(payload = {version:1}),终端绝不进持久化;
     // 读端 sanitize 对无 grid 布局返 null → 静默走默认布局(与此前读端剥离后的恢复行为一致)。
-    // 最大化 / 全屏的 popout 存普通矩形 + 状态(dockview 存的是铺满屏幕的尺寸),见 popout-window-state。
-    const raw = withPopoutWindowStates(api.toJSON(), api);
+    // popout 存 DIP 矩形(dockview 存的宽高是 CSS px,缩放非 0 时每次重启缩小);最大化 / 全屏存普通矩形 + 状态
+    //(dockview 存的是铺满屏幕的尺寸),见 popout-window-state。
+    const raw = withPopoutWindowStates(api.toJSON(), api, currentZoomFactor());
     const cleaned = (stripTerminalPanelsFromLayout(raw) ?? {}) as unknown;
     // dockview toJSON 在某些瞬时状态会产出非有限 size 等非 JSON-safe 值,写端 assertJsonValue(E119)
     // 会整份拒写(BAD_INPUT)→ 布局永远无法落盘。写盘前清洗成 JSON-safe(剔除非有限数/undefined,

@@ -22,6 +22,24 @@ function isPosition(v: unknown): v is PopoutPosition {
 }
 
 /**
+ * 新弹出子窗的 addPopoutGroup position:dockview 默认取组元素 getBoundingClientRect()(相对主窗视口,CSS px)当
+ * `window.screenX + left` 与宽高交给 window.open,主进程按 DIP 建窗 → 缩放非 0 时子窗按缩放倍率缩小、位置偏向主窗原点
+ *(第 145 轮)。按缩放倍率换成 DIP(取整);倍率 1 / 非法 → undefined(dockview 默认即正确)。
+ */
+export function newPopoutPosition(
+  rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
+  zoomFactor: number,
+): { left: number; top: number; width: number; height: number } | undefined {
+  if (zoomFactor === 1 || !(zoomFactor > 0) || !Number.isFinite(zoomFactor)) return undefined;
+  return {
+    left: Math.round(rect.left * zoomFactor),
+    top: Math.round(rect.top * zoomFactor),
+    width: Math.round(rect.width * zoomFactor),
+    height: Math.round(rect.height * zoomFactor),
+  };
+}
+
+/**
  * 返回恢复用的布局副本:popout 位置换算成相对 (originX, originY),每个 popout 组的 url 换成 popoutUrl;
  * 没有 popout 组时原样返回。
  */

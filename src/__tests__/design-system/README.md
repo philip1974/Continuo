@@ -64,6 +64,15 @@
   `outline-none` 而不补 `focus-visible:outline-*`
 - `Input`:`aria-invalid="true"`(设置页数值越界、新建文件名非法等)→ `--md-error` 描边,聚焦时保持错误色
   (VSCode inputValidation.errorBorder);规则在 `:focus` / variant 之后,同特异性时后者胜
+- `Input type="number"` 不画原生 spin 按钮(`appearance: textfield` + `::-webkit-inner/outer-spin-button` `appearance: none`;
+  第 145 轮,原生按钮按系统控件绘制不随主题,暗色下是白底按钮)。同 VSCode `settingsEditor2.css` / `searchEditor.css` 隐藏设置页
+  数值项与搜索编辑器上下文行数框的 spin 按钮;↑ / ↓ 键仍增减。
+- **主题根 `color-scheme`**(第 145 轮):`theme.css` 末尾 `:root { color-scheme: light }`、`:root.dark { color-scheme: dark }`
+  (高对比深色与 `.dark` 同挂 → dark,高对比浅色 → light)。此前全应用无声明,原生控件(未勾选复选框 —— 设置页权限勾选、移动确认
+  「不再询问」;取色器等)在暗色 / 高对比深色下按浅色绘制。popout 子窗共用样式表与 `<html>` 主题 class。放文件末尾:token 规范
+  按第一个 `:root` / `.dark` 块解析色板。已核对 light / dark / hcDark / hcLight 下编辑器、Markdown、设置页、终端、popout 子窗
+  同一次运行里强制 `normal` 与本声明的截图逐像素一致(只差光标闪烁);应用内无 iframe / webview。e2e:`tests/e2e/theme.spec.ts`
+  「原生控件按主题明暗绘制」。design 层无 Checkbox 组件,原生勾选框保留(不新建)。
 - 有不透明底色的控件 hover 用 MD3 state layer 叠加(`background-image` 叠 `--md-state-hover`),不把底色换成半透明
 - `SegmentedControl`:轨道 1px `outline-variant` 描边;选中项 `secondary-container` 底 + `on-secondary-container` 字 +
   1px `primary` 描边(指示对轨道 ≥ 3:1);未选中项同宽透明描边,切换不抖动;窄容器时轨道不超出容器(`max-width: 100%`),

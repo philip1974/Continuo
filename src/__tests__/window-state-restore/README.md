@@ -58,6 +58,16 @@
     位置尺寸相同的子窗只最大化其一,重启后不会套到另一个上。认领到 → 以普通矩形建窗,`did-create-window` 里先订阅状态推送(量窗框)、`showInactive`,
     再 `maximize()` / `setFullScreen(true)`(macOS 在别的窗口进出全屏空间的过渡期间会忽略全屏请求 —— 没进入就隔 1s 重试,
     最多 3 次)。还原后回到普通尺寸。用户主动弹出的子窗不套用。
+- **popout 尺寸统一用 DIP**(第 145 轮;`popout-window-mode.spec.ts`、`popout-restore-position.spec.ts`;VSCode 辅助窗口
+  `createState()` 按主进程 `getBounds()` 记):dockview 存的宽高是子窗 `innerWidth / innerHeight`(CSS px,缩放级别非 0 时被
+  缩放倍率除掉),恢复时主进程按 DIP 建窗 → 每次重启按倍率缩小(zoomLevel 2:640×480 → 444×333 → 308×231)。
+  - 写布局时普通状态的子窗也用 main 推来的普通矩形(DIP);main 在子窗 `show` 时也推一次(恢复的子窗以 show:false 建出,
+    订阅时那次推送被「隐藏不推」跳过,不动它就一直没有状态)。还没收到状态的子窗把宽高按当前缩放倍率(所有窗口统一)换回 DIP。
+    普通 → 普通的推送不单独标脏(移动 / 改尺寸 dockview 自己触发布局变更)。
+  - 新弹出:`popoutPanel` 把组元素矩形(相对主窗视口,CSS px)按缩放倍率换成 DIP 作为 `addPopoutGroup` 的 position(倍率 1
+    交给 dockview 默认)。
+  - 旧数据(按 CSS px 存的)无法得知当时倍率 → 原样恢复,之后按 DIP 存,不再继续缩小。
+  - e2e:`tests/e2e/window-state-restart.spec.ts`「缩放级别 2」。
 - popout 恢复在途时不写残缺布局(`popout-restore-settle.spec.ts`):dockview `fromJSON` 把 popout 组逐个延时开窗、等子窗
   load 后才挂上,此前 `toJSON` 既不在 grid 也不在 `popoutGroups` 里。布局快照写盘(⌘Q / 关窗 flush、自动保存)先等恢复落定
   —— 登记的 popout 全部挂上、开窗失败(dockview 已收回主窗)或限时 5s(远小于关窗 flush 回执上限)—— 再 `toJSON`;

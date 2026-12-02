@@ -59,6 +59,26 @@ describe('Input 样式契约', () => {
     expect(invalidAt).toBeGreaterThan(INPUT.indexOf('.wm-input[data-variant="dark"]'));
     expect(invalidAt).toBeGreaterThan(INPUT.indexOf('.wm-input:focus'));
   });
+
+  // 第 145 轮:数字框(设置页数值项、搜索编辑器上下文行数)的原生 spin 按钮按系统浅色绘制,暗色 / 高对比深色下是白底按钮。
+  // VSCode settingsEditor2.css / searchEditor.css 隐藏这两处的 spin 按钮(↑ / ↓ 键仍可增减)。
+  it('type=number 隐藏原生 spin 按钮(同 VSCode 设置页 / 搜索编辑器)', () => {
+    expect(ruleBody(INPUT, '.wm-input[type="number"]::-webkit-inner-spin-button')).toMatch(/-webkit-appearance:\s*none/);
+    expect(ruleBody(INPUT, '.wm-input[type="number"]::-webkit-outer-spin-button')).toMatch(/-webkit-appearance:\s*none/);
+    expect(ruleBody(INPUT, '.wm-input[type="number"]')).toMatch(/appearance:\s*textfield/);
+  });
+});
+
+// 第 145 轮:全应用没有 color-scheme 声明 → 原生控件(未勾选的复选框、数字框 spin 按钮、滚动条角、取色器等)在暗色 / 高对比深色
+// 下仍按浅色绘制(亮白方块)。主题根按明暗声明 color-scheme:`.dark`(含 hc-black)= dark,其余(light / hc-light)= light。
+// popout 子窗共用同一份样式表与 <html> 主题 class,一并生效。
+describe('主题根 color-scheme', () => {
+  const THEME = css('src/styles/theme.css');
+
+  it(':root 为 light,:root.dark 为 dark(高对比深色与 .dark 同挂;高对比浅色不挂 .dark)', () => {
+    expect(ruleBody(THEME, ':root')).toMatch(/color-scheme:\s*light;/);
+    expect(ruleBody(THEME, ':root.dark')).toMatch(/color-scheme:\s*dark;/);
+  });
 });
 
 describe('SegmentedControl 样式契约', () => {

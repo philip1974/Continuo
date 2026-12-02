@@ -157,6 +157,22 @@ describe('main:子窗状态推送(最大化 / 全屏 / 普通矩形)', () => {
     expect(opener.send).toHaveBeenCalledTimes(1);
   });
 
+  // 第 145 轮:恢复出来的子窗以 show:false 建出,订阅时那一次推送被「隐藏不推」跳过;之后不动它就一直没有状态,写布局只能用
+  // dockview 的 innerWidth / innerHeight(CSS px,缩放非 0 时被缩放除掉)→ 每次重启按缩放倍率缩小。showInactive 后补推一次。
+  it('隐藏建出的子窗显示后补推一次普通状态(DIP 内容尺寸)', () => {
+    const child = fakeChild();
+    child.st.visible = false;
+    const opener = { isDestroyed: () => false, send: vi.fn() };
+    forwardPopoutWindowState(child, opener);
+    expect(opener.send).not.toHaveBeenCalled();
+    child.st.visible = true;
+    child.emit('show');
+    expect(opener.send.mock.calls.at(-1)).toEqual([
+      WINDOW_CHANNELS.POPOUT_STATE,
+      { name: 'dv-1-2', state: { mode: 'normal', bounds: NORMAL } },
+    ]);
+  });
+
   it('接线:did-create-window 先订阅(普通状态下量窗框)再套用认领到的状态;恢复开窗时按 features 认领', () => {
     const src = read('electron/main/index.ts');
     const created = src.slice(src.indexOf("contents.on('did-create-window'"));
@@ -284,7 +300,7 @@ describe('renderer:写布局时最大化 / 全屏的子窗存普通矩形 + 状�
     expect(withPopoutWindowStates(l, api({ '2': 'dv-1-2', '5': 'dv-1-5' }))).toBe(l);
 
     pushState!({ name: 'dv-1-5', state: { mode: 'normal', bounds: { left: 9, top: 9, width: 9, height: 9 } } });
-    expect(changed).not.toHaveBeenCalled(); // 普通 → 普通:dockview 自己记位置
+    expect(changed).not.toHaveBeenCalled(); // 普通 → 普通:不单独标脏(移动 / 改尺寸 dockview 自己会触发布局变更)
     pushState!({ name: 'dv-1-2', state: { mode: 'maximized', bounds: NORMAL } });
     expect(changed).toHaveBeenCalledTimes(1);
     pushState!({ name: 'dv-1-2', state: { mode: 'bogus', bounds: NORMAL } }); // 畸形推送丢弃
@@ -294,19 +310,48 @@ describe('renderer:写布局时最大化 / 全屏的子窗存普通矩形 + 状�
       grid: {},
       popoutGroups: [
         { data: { id: '2' }, position: NORMAL, windowMode: 'maximized' },
-        { data: { id: '5' }, position: { left: 1, top: 2, width: 3, height: 4 } },
+        // 普通状态也用 main 推来的矩形(DIP),不用 dockview 的 innerWidth / innerHeight(CSS px)
+        { data: { id: '5' }, position: { left: 9, top: 9, width: 9, height: 9 } },
       ],
     });
 
     pushState!({ name: 'dv-1-2', state: { mode: 'normal', bounds: NORMAL } });
     expect(changed).toHaveBeenCalledTimes(2); // 还原也要重写(去掉 windowMode)
-    expect(withPopoutWindowStates(dockLayout(), api({ '2': 'dv-1-2' }))).toEqual(dockLayout());
+    expect(withPopoutWindowStates(dockLayout(), api({ '2': 'dv-1-2' }))).toEqual({
+      grid: {},
+      popoutGroups: [
+        { data: { id: '2' }, position: NORMAL },
+        { data: { id: '5' }, position: { left: 1, top: 2, width: 3, height: 4 } },
+      ],
+    });
     off();
+  });
+
+  // 第 145 轮:缩放级别非 0 时 dockview 存的宽高是子窗 innerWidth / innerHeight(CSS px = DIP / 缩放倍率),恢复时 window.open
+  // 当 DIP 用 → 每次重启按倍率缩小(zoomLevel 2:640×480 → 444×333 → 308×231)。VSCode 辅助窗口按主进程 getBounds()(DIP)记。
+  it('缩放非 0:普通状态的子窗存 main 推来的 DIP 矩形;还没有状态的子窗把 CSS px 宽高按缩放倍率换回 DIP', () => {
+    stop = installPopoutWindowStateTracking();
+    const css = { left: 300, top: 120, width: 444, height: 333 };
+    const layout = () => ({ grid: {}, popoutGroups: [{ data: { id: '2' }, position: css }] });
+    // 还没收到状态:按缩放倍率换算(位置本来就是屏幕坐标 DIP,不动),取整
+    expect(withPopoutWindowStates(layout(), api({ '2': 'dv-1-2' }), 1.44)).toEqual({
+      grid: {},
+      popoutGroups: [{ data: { id: '2' }, position: { left: 300, top: 120, width: 639, height: 480 } }],
+    });
+    // 倍率 1 → 原对象
+    const same = layout();
+    expect(withPopoutWindowStates(same, api({ '2': 'dv-1-2' }), 1)).toBe(same);
+    // 收到 main 推来的普通状态:直接用它
+    pushState!({ name: 'dv-1-2', state: { mode: 'normal', bounds: NORMAL } });
+    expect(withPopoutWindowStates(layout(), api({ '2': 'dv-1-2' }), 1.44)).toEqual({
+      grid: {},
+      popoutGroups: [{ data: { id: '2' }, position: NORMAL }],
+    });
   });
 
   it('接线:写盘的快照经 withPopoutWindowStates;状态变化标脏并防抖落盘;主窗启动装上订阅', () => {
     const src = read('src/shell/dock/DockShell.tsx');
-    expect(src).toMatch(/const raw = withPopoutWindowStates\(api\.toJSON\(\), api\)/);
+    expect(src).toMatch(/const raw = withPopoutWindowStates\(api\.toJSON\(\), api, currentZoomFactor\(\)\)/);
     expect(src).toMatch(/onPopoutWindowStateChange\(\(\) => \{\s*layoutVersions\.set\(event\.api,[^;]+;\s*persist\(\);/);
     expect(read('src/main-app.ts')).toMatch(/installPopoutWindowStateTracking\(\);/);
   });

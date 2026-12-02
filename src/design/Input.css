@@ -24,6 +24,11 @@
 .wm-input::placeholder { color: var(--md-fg-dim); }
 .wm-input:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* 数字框不画原生 spin 按钮(按系统控件绘制,不随主题;VSCode settingsEditor2.css / searchEditor.css 同样隐藏),↑ / ↓ 键仍增减。 */
+.wm-input[type="number"] { appearance: textfield; }
+.wm-input[type="number"]::-webkit-inner-spin-button,
+.wm-input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
 .wm-input[data-variant="mono"] { font-family: var(--wm-font-mono); font-size: var(--wm-text-md); }
 .wm-input[data-variant="dark"] {
   background-color: var(--wm-terminal-input-bg);

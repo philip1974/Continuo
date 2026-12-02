@@ -4,6 +4,8 @@
 
 import type { DockviewApi, IDockviewPanel } from 'dockview-react';
 import { popoutUrlFor } from '@/lib/popout-mode';
+import { currentZoomFactor } from '@/lib/zoom-factor';
+import { newPopoutPosition } from './popout-restore-position';
 import { coApp } from '@/plugins/co-app';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { notify } from '@/notifications/notify';
@@ -38,9 +40,12 @@ export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
     console.warn('[dock] popout failed', err);
     notify.error(t('shell.dock.popout_failed'));
   };
+  const zoom = currentZoomFactor();
   void api
     .addPopoutGroup(panel, {
       popoutUrl: popoutUrlFor(window.location.href),
+      // 缩放非 0:组矩形(CSS px)换成 DIP,否则子窗按缩放倍率缩小(见 newPopoutPosition);倍率 1 交给 dockview 默认
+      position: zoom === 1 ? undefined : newPopoutPosition(panel.group.element.getBoundingClientRect(), zoom),
     })
     .then((opened) => {
       if (opened === false) {
