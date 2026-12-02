@@ -9,13 +9,19 @@ import { copyEntry } from '../../../electron/main/ipc/fs/move-copy';
 import { setupTempDirs } from '../_helpers/tmp-dir';
 
 // copyFile 包一层 spy(行为照旧):「目标就是原文件 → 不复制」要能与 macOS copyFile 自身对同一文件不动区分开。
-const copySpy = vi.hoisted(() => ({ calls: [] as string[][] }));
+// failNext:下一次 copyFile 以该错误码失败(模拟 Windows CopyFileW 对隐藏 / ACL 拒写的目标失败,而 access(W_OK) 只看只读属性)。
+const copySpy = vi.hoisted(() => ({ calls: [] as string[][], failNext: null as string | null }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...actual,
     copyFile: (...args: Parameters<typeof actual.copyFile>) => {
       copySpy.calls.push([String(args[0]), String(args[1])]);
+      const code = copySpy.failNext;
+      if (code !== null) {
+        copySpy.failNext = null;
+        return Promise.reject(Object.assign(new Error(code), { code }));
+      }
       return actual.copyFile(...args);
     },
   };
@@ -26,6 +32,7 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2
 
 beforeEach(() => {
   copySpy.calls.length = 0;
+  copySpy.failNext = null;
 });
 
 describe('fs:copy overwrite(图片 tab 另存为)', () => {
@@ -91,6 +98,19 @@ describe('fs:copy overwrite(图片 tab 另存为)', () => {
       }
     },
   );
+
+  // 第 168 轮:删目标前曾用 access(dest, W_OK) 判目标可写;Windows 上它只看只读属性,隐藏属性 / ACL 拒写的已有目标被判可写 → 报拒绝访问。
+  it('原文件可读、目标「看起来可写」但复制拒绝访问(Windows 隐藏 / ACL)→ 删掉目标再复制,成功', async () => {
+    const d = await tmpDirs.make('continuo-saveas-img-');
+    const src = join(d, 'q.png');
+    const dst = join(d, 'hidden.png');
+    await writeFile(src, PNG);
+    await writeFile(dst, 'OLD-IMAGE');
+    copySpy.failNext = 'EPERM';
+    await copyEntry(src, dst, { overwrite: true });
+    expect(Buffer.compare(await readFile(dst), PNG)).toBe(0);
+    expect(copySpy.calls).toHaveLength(2);
+  });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     '原文件读不了、目标也只读 → 报拒绝访问,目标不删、内容不变',

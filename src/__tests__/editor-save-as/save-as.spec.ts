@@ -305,7 +305,7 @@ describe('图片 tab 另存为 = 按字节复制原文件', () => {
     expect(s.tabMru?.get(PRIMARY_EDITOR_GROUP_ID)).toEqual([D, '/work/c.ts']);
   });
 
-  it('同一组:目标 tab 换到图片 tab 的位置,它在本组的固定、按源文本显示记录保留,组内最近使用取图片 tab 的位置', async () => {
+  it('同一组:目标 tab 换到图片 tab 的位置,按源文本显示记录保留,组内最近使用取图片 tab 的位置;固定状态取图片 tab 位置的', async () => {
     const D = '/work/d.svg';
     useEditorStore.setState({
       tabs: [tab(D, '<svg>edit</svg>', '<svg/>'), createTab(P, FP)],
@@ -317,9 +317,47 @@ describe('图片 tab 另存为 = 按字节复制原文件', () => {
     await saveTabAs(P, deps(D));
     const s = useEditorStore.getState();
     expect(ids()).toEqual([D]);
-    expect(s.stickyTabs?.get(PRIMARY_EDITOR_GROUP_ID)).toEqual([D]);
+    // 第 168 轮:图片 tab 不固定 → 目标移到非固定位置即解除固定(VSCode moveEditor 移出固定区 sticky--)
+    expect(s.stickyTabs?.get(PRIMARY_EDITOR_GROUP_ID) ?? []).toEqual([]);
     expect(s.svgTextTabs?.get(PRIMARY_EDITOR_GROUP_ID)).toEqual([D]);
     expect(s.tabMru?.get(PRIMARY_EDITOR_GROUP_ID)).toEqual([D]);
+  });
+
+  // 第 168 轮:此前只删图片 tab 的固定记录,目标留在原固定状态,固定区不再是 tab 列表的前缀(依赖方:重新打开已关闭、固定相关命令、
+  // tab 栏)。VSCode replaceEditors 在图片编辑器的 index 打开替换者:继承该位置的固定状态(makeSticky = isSticky(index)),
+  // 已打开的目标移出固定区即解除固定。
+  describe('保留脏目标时图片 tab 所在组的固定区仍是前缀', () => {
+    const S = '/work/s.ts';
+    const D = '/work/d.txt';
+    const run = async (tabIds: string[], sticky: string[]) => {
+      const all: Record<string, EditorTab> = { [P]: createTab(P, FP), [S]: tab(S, 's'), [D]: tab(D, 'unsaved edit', 'disk') };
+      useEditorStore.setState({
+        tabs: tabIds.map((id) => all[id]!),
+        activeTabId: P,
+        stickyTabs: new Map([[PRIMARY_EDITOR_GROUP_ID, sticky]]),
+      });
+      await saveTabAs(P, deps(D));
+      const s = useEditorStore.getState();
+      const st = s.stickyTabs?.get(PRIMARY_EDITOR_GROUP_ID) ?? [];
+      // 前缀不变式(EditorStickyTabs)
+      expect(ids().slice(0, st.length)).toEqual(st);
+      return st;
+    };
+
+    it('图片 tab 固定、目标不固定 → 目标继承图片 tab 的位置与固定', async () => {
+      expect(await run([P, S, D], [P, S])).toEqual([D, S]);
+      expect(ids()).toEqual([D, S]);
+    });
+
+    it('目标固定、图片 tab 不固定 → 目标换到非固定位置,解除固定', async () => {
+      expect(await run([D, S, P], [D])).toEqual([]);
+      expect(ids()).toEqual([S, D]);
+    });
+
+    it('两者都固定 → 目标在图片 tab 的位置仍固定', async () => {
+      expect(await run([D, P, S], [D, P])).toEqual([D]);
+      expect(ids()).toEqual([D, S]);
+    });
   });
 
   it('另存为非位图扩展名:按文本读到 → 换成文本 tab;读不成(二进制)→ 仍是图片视图(内容类别标记为 image)', async () => {

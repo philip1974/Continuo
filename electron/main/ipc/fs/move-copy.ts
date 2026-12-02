@@ -6,8 +6,7 @@
 // dest 含目标 basename(parentDir/<name>);调用方负责 parent 存在性 +
 // 重名处理(本层不自动改名,EEXIST 直返 FS_EEXIST)。
 
-import { constants } from 'node:fs';
-import { access, copyFile, cp, lstat, readlink, rename, rm, stat, symlink } from 'node:fs/promises';
+import { copyFile, cp, lstat, open, readlink, rename, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ERROR_CODES } from '../../../shared/error-codes';
 import { lowerIfNeeded } from '../../../shared/lower-if-needed';
@@ -126,7 +125,7 @@ export async function moveEntry(
  * 按字节把文件 src 复制到 dest,dest 已存在则覆盖(编辑器「另存为」图片等只读查看器 tab:覆盖已由保存对话框确认)。
  * dest 是符号链接 → 写穿到链接目标(同编辑器保存,copyFile 跟随链接;链接目标只读照常报错);src 与 dest 是同一个文件(同 dev + ino,
  * 如经链接 / 大小写不同的拼写)→ 不动(不依赖 copyFile 自身对同一文件的处理)。dest 是普通文件但打不开写(只读,EACCES / EPERM)
- * → 删掉再复制(目录可写即成功);删前确认原文件可读、目标确实不可写,原文件读不了时不删目标(否则目标丢失)。
+ * → 删掉再复制(目录可写即成功);删前确认原文件打得开读,原文件读不了时不删目标(否则目标丢失)。
  *
  * Ported from microsoft/vscode src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewSaveAs.ts(`saveMediaFileAs`:
  * `fileService.copy(resource, target, true)`,目标即原文件时不复制;fileService.doMoveCopy 覆盖时先 `del(target)` 再复制)。
@@ -143,9 +142,9 @@ async function copyFileReplacing(srcPath: string, destPath: string): Promise<voi
       const code = (err as NodeJS.ErrnoException).code;
       if (dest === null || (code !== 'EACCES' && code !== 'EPERM')) throw err;
       if (!(await lstat(destPath)).isFile()) throw err;
-      // 只在拒绝访问出在目标(打不开写)时才删:原文件读不了 → 再复制也失败,删了就丢掉目标。
-      await access(srcPath, constants.R_OK);
-      if (await access(destPath, constants.W_OK).then(() => true, () => false)) throw err;
+      // 只在拒绝访问出在目标时才删:先真打开原文件读(Windows 上 access(R_OK) 不看 ACL),读不了 → 再复制也失败,删了就丢掉目标。
+      // 不再用 access(dest, W_OK) 判目标可写:Windows 上它只看只读属性,隐藏属性 / ACL 拒写的目标会被误判可写而不删。
+      await (await open(srcPath, 'r')).close();
       await rm(destPath);
       await copyFile(srcPath, destPath);
     }

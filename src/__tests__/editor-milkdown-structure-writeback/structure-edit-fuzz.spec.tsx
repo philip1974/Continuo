@@ -154,6 +154,30 @@ function leafIds(doc: PmNode, idOf: (text: string) => string | undefined): strin
 
 const isList = (n: PmNode | undefined): boolean => n?.type.name === 'bullet_list' || n?.type.name === 'ordered_list';
 
+/**
+ * 整体缩进 lead 列的围栏原文(首行不含块前缩进)移到列表 / 脚注定义之后的期望写法(第一百六十五轮 A1 #1)。与实现独立按列算
+ *(第一百六十六轮 A1):除首行外各行行首空白展开成各列(tab 到下一个 4 的倍数),去掉前 lead 列;落在被切开的 tab 里的列写成空格。
+ */
+function dedentCols(slice: string, lead: number): string {
+  return slice
+    .split('\n')
+    .map((line, j) => {
+      if (j === 0) return line;
+      const ws = /^[ \t]*/.exec(line)![0];
+      const cols: string[] = [];
+      for (const ch of ws) {
+        const width = ch === '\t' ? 4 - (cols.length % 4) : 1;
+        cols.push(...Array.from({ length: width }, (_x, w) => (ch === '\t' ? (w === 0 ? '\t' : '') : ' ')));
+      }
+      const kept = cols.slice(lead);
+      // 被切开的 tab:保留下来的头几列不是 tab 起点 → 每列一个空格
+      const cut = kept.findIndex((c) => c !== '');
+      const head = (cut < 0 ? kept : kept.slice(0, cut)).map(() => ' ').join('');
+      return head + (cut < 0 ? '' : kept.slice(cut).join('')) + line.slice(ws.length);
+    })
+    .join('\n');
+}
+
 describe('编辑序列模糊测试', () => {
   it('随机文档 × 随机结构编辑序列:读回等价或报告写不出、未触及的块逐字节不变、再保存不变', async () => {
     const rounds = Number(process.env.FUZZ_N ?? 40);
@@ -216,25 +240,7 @@ describe('编辑序列模糊测试', () => {
           if (node.type.name === 'code_block' && /^ {4}/.test(slice) && swallowed) return;
           // 整体缩进的围栏代码移到列表 / 脚注定义之后:去掉块前缩进原样写(第一百六十五轮 A1 #1)
           const lead = /^ *$/.exec(doc.slice(doc.lastIndexOf('\n', p.start.offset - 1) + 1, p.start.offset))?.[0].length ?? 0;
-          // 按列去(第一百六十六轮 A1):行首空白展开成各列(tab 到下一个 4 的倍数),去掉前 lead 列;落在被切开的 tab 里的列写成空格
-          const dedented = slice
-            .split('\n')
-            .map((line, j) => {
-              if (j === 0) return line;
-              const ws = /^[ \t]*/.exec(line)![0];
-              const cols: string[] = [];
-              for (const ch of ws) {
-                const width = ch === '\t' ? 4 - (cols.length % 4) : 1;
-                cols.push(...Array.from({ length: width }, (_x, w) => (ch === '\t' ? (w === 0 ? '\t' : '') : ' ')));
-              }
-              const kept = cols.slice(lead);
-              // 被切开的 tab:保留下来的头几列不是 tab 起点 → 每列一个空格
-              const cut = kept.findIndex((c) => c !== '');
-              const head = (cut < 0 ? kept : kept.slice(0, cut)).map(() => ' ').join('');
-              return head + (cut < 0 ? '' : kept.slice(cut).join('')) + line.slice(ws.length);
-            })
-            .join('\n');
-          const moved = node.type.name === 'code_block' && swallowed && out.includes(dedented);
+          const moved = node.type.name === 'code_block' && swallowed && out.includes(dedentCols(slice, lead));
           expect(moved || out.includes(slice), `未触及的块被改写:${JSON.stringify(slice)}\n${label}`).toBe(true);
         });
       }
@@ -1330,5 +1336,34 @@ describe('列表 / 脚注定义后紧接缩进围栏,只编辑列表:未改块�
       expect(out.endsWith(rest), `列表之后的未改块被改写\n${label}`).toBe(true);
       await closeAll();
     }
+  }, 600_000);
+});
+
+// 第一百六十八轮 A1 #3:主模糊测试默认轮数里很难出现「带 tab 内容行的缩进围栏移到列表后」(此前要 FUZZ_FROM=400 才碰到),
+// 这里确定性地遍历:宿主 × 缩进围栏 × 块前缩进,删掉夹在中间的段落让围栏紧跟宿主 → 读回等价、不报告写不出,围栏按列去掉块前缩进
+// 原样写(dedentCols,与实现独立计算)。
+describe('缩进围栏移到列表 / 脚注定义后(删掉夹在中间的段落)', () => {
+  it('各宿主 × 各缩进围栏(含 tab / 空格 + tab 内容行)× 块前缩进 1–3:读回等价、不报告写不出,围栏按列去掉块前缩进原样写', async () => {
+    let checked = 0;
+    for (const host of HOSTS) {
+      for (const fence of INDENTED_FENCES) {
+        for (let lead = 1; lead < Math.min(4, host.col); lead += 1) {
+          const body = fence.replace(/^L/gm, ' '.repeat(lead));
+          const doc = `${host.doc}\n\nMIDDLE\n\n${body}\n`;
+          const o = await open(doc);
+          o.view.state.doc.forEach((node, pos) => {
+            if (node.textContent === 'MIDDLE') o.view.dispatch(o.view.state.tr.delete(pos, pos + node.nodeSize));
+          });
+          const out = o.crepe.getMarkdown();
+          const label = `lead=${lead}\nIN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}`;
+          expect(o.blocks.lossy(), `报告写不出\n${label}`).toBe(false);
+          expect(equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
+          expect(out.endsWith(`\n\n${dedentCols(body.slice(lead), lead)}\n`), `围栏没有按列去掉块前缩进原样写\n${label}`).toBe(true);
+          checked += 1;
+          await closeAll();
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(HOSTS.length * INDENTED_FENCES.length);
   }, 600_000);
 });

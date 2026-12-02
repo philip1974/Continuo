@@ -2111,12 +2111,20 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         else tabMru.set(gid, ids.filter((id) => id !== newPath).map((id) => (id === oldId ? newPath : id)));
       }
       if (keep !== undefined) {
-        // 目标 tab 本身留下:只去掉图片 tab 的固定 / 按源文本显示记录,目标在各组的记录不动(不当作被顶掉)
+        // 目标 tab 本身留下:只去掉图片 tab 的按源文本显示记录,目标在各组的记录不动(不当作被顶掉)
         const dropOld: MovedTabIdMap = (_gid, id) => (id === oldId ? null : id);
+        // 固定:图片 tab 所在组里目标占图片 tab 的位置并继承它的固定状态,目标原位置的固定记录去掉(移出固定区即解除),
+        // 固定区仍是前缀;其它组不动(同 VSCode editorGroupView.replaceEditors 在原 index 打开替换者:editorGroupModel.openEditor
+        // makeSticky = isSticky(options.index),已打开的编辑器 moveEditor 移出固定区即 sticky--)。
+        const imageGroups = new Set(materializedGroups(s).filter((g) => g.tabIds.includes(oldId)).map((g) => g.id));
+        const inherit: MovedTabIdMap = (gid, id) => {
+          if (!imageGroups.has(gid)) return id === oldId ? null : id;
+          return id === oldId ? newPath : id === newPath ? null : id;
+        };
         return {
           ...base,
           tabMru,
-          stickyTabs: remapGroupIdLists(s.stickyTabs ?? EMPTY_STICKY_TABS, dropOld),
+          stickyTabs: remapGroupIdLists(s.stickyTabs ?? EMPTY_STICKY_TABS, inherit),
           svgTextTabs: remapGroupIdLists(s.svgTextTabs ?? EMPTY_SVG_TEXT_TABS, dropOld),
         };
       }
