@@ -2,6 +2,7 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
+import { editorTab } from './helpers/editor';
 
 const COPY = /^(复制|Copy|복사)$/;
 const PASTE = /^(粘贴|Paste|붙여넣기)$/;
@@ -62,4 +63,41 @@ test('复制 a.ts → 粘贴到 src 自身 → 生成 copy 后缀副本', async 
     .then(() => true)
     .catch(() => false);
   expect(orig).toBe(true);
+});
+
+// 第 143 轮:照 VSCode pasteFileHandler —— 粘贴后展开父目录、选中第一个粘贴结果;只粘贴了一个文件 → 常驻打开、焦点留在树。
+test('复制 README.md → 右键折叠的 src → 粘贴:src 展开,src/README.md 选中并获焦,以常驻方式打开', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const pasted = path.join(workspaceRoot, 'src', 'README.md');
+  await window.locator('text=README.md').first().click({ button: 'right' });
+  await window.getByRole('menuitem', { name: COPY }).click();
+  await window.locator('text=src').first().click({ button: 'right' });
+  await window.getByRole('menuitem', { name: PASTE }).click();
+
+  const pastedRow = window.locator(`[role=treeitem][title="${pasted}"]`);
+  await expect(pastedRow).toBeVisible({ timeout: 10_000 });
+  await expect(pastedRow).toHaveAttribute('aria-selected', 'true');
+  await expect(pastedRow).toBeFocused();
+  const tab = editorTab(window, /README\.md/);
+  await expect(tab).toBeVisible({ timeout: 10_000 });
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(tab.locator('[data-preview="true"]')).toHaveCount(0);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId())).toBe(pasted);
+  // 焦点没有进编辑器
+  await expect(pastedRow).toBeFocused();
+});
+
+test('剪切 README.md → 右键折叠的 src → 粘贴:src 展开,移入的 src/README.md 选中并打开', async ({ window, workspaceRoot }) => {
+  const moved = path.join(workspaceRoot, 'src', 'README.md');
+  await window.locator('text=README.md').first().click({ button: 'right' });
+  await window.getByRole('menuitem', { name: /^(剪切|Cut|잘라내기)$/ }).click();
+  await window.locator('text=src').first().click({ button: 'right' });
+  await window.getByRole('menuitem', { name: PASTE }).click();
+  const movedRow = window.locator(`[role=treeitem][title="${moved}"]`);
+  await expect(movedRow).toBeVisible({ timeout: 10_000 });
+  await expect(movedRow).toHaveAttribute('aria-selected', 'true');
+  await expect(editorTab(window, /README\.md/)).toBeVisible({ timeout: 10_000 });
+  expect(await window.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId())).toBe(moved);
 });

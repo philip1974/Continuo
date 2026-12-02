@@ -1,6 +1,6 @@
 // 删除有未保存修改的 .md(Explorer 删除 / 外部删除):tab 保留并显示「(已删除)」+ 删除线,自动保存延迟过后文件也不被写回;
 // 手动保存(⌘S)按路径重建文件(VSCode 同款)。单元规范见 src/__tests__/editor-orphaned-tab/。
-import { stat, unlink } from 'node:fs/promises';
+import { readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
@@ -9,6 +9,7 @@ import { editorTab } from './helpers/editor';
 
 const DELETED = /[(（](Deleted|已删除|삭제됨)[)）]/;
 const UNSAVED_WARNING = /(unsaved changes|未保存的更改|저장되지 않은 변경 내용)/;
+const DELETE_PERMANENTLY = /^(永久删除|Delete Permanently|영구적으로 삭제)$/;
 
 const exists = (p: string): Promise<boolean> =>
   stat(p)
@@ -74,6 +75,42 @@ test('Explorer 删除编辑过的 .md:确认框停留超过自动保存延迟再
   await expect(tab).toContainText(DELETED, { timeout: 5_000 });
   await expect(tab.locator('.line-through')).toHaveText('README.md');
   await expect(async () => expect(await exists(file)).toBe(false)).toPass({ timeout: 5_000 });
+  await window.waitForTimeout(3_000);
+  expect(await exists(file)).toBe(false);
+  await expect(tab).toContainText(DELETED);
+});
+
+// 第 143 轮:移到废纸篓失败转「改为永久删除」时,此前在途暂停先释放、永久删除框开着不暂停 → 自动保存把修改写盘、● 消失,
+// 确认后文件连同已不脏的 tab 一起没了。E2E 模式的废纸篓是 <userData>/e2e-trash,建成普通文件即让移到废纸篓失败。
+test('Explorer 删除编辑过的 .md 但移到废纸篓失败:永久删除框有未保存警告、停留期间不写盘;确认后 tab 保留并显示已删除', async ({
+  window,
+  workspaceRoot,
+  userDataDir,
+}) => {
+  const file = path.join(workspaceRoot, 'README.md');
+  const before = await readFile(file, 'utf8');
+  await writeFile(path.join(userDataDir, 'e2e-trash'), 'not a directory');
+  await openReadmeAndEdit(window);
+  await window
+    .locator('[role=treeitem]')
+    .filter({ hasText: /^README\.md$/ })
+    .first()
+    .click({ button: 'right' });
+  await window.getByRole('menuitem', { name: EXPLORER_TRASH }).click();
+  const first = window.getByRole('alertdialog');
+  await expect(first).toContainText(UNSAVED_WARNING);
+  await first.getByRole('button', { name: EXPLORER_TRASH }).click();
+
+  const permanent = window.getByRole('alertdialog').filter({ has: window.getByRole('button', { name: DELETE_PERMANENTLY }) });
+  await expect(permanent).toBeVisible({ timeout: 5_000 });
+  await expect(permanent).toContainText(UNSAVED_WARNING);
+  await window.waitForTimeout(3_000); // > 自动保存延迟(2s)
+  expect(await readFile(file, 'utf8')).toBe(before);
+  await permanent.getByRole('button', { name: DELETE_PERMANENTLY }).click();
+
+  const tab = editorTab(window, /README\.md/);
+  await expect(async () => expect(await exists(file)).toBe(false)).toPass({ timeout: 5_000 });
+  await expect(tab).toContainText(DELETED, { timeout: 5_000 });
   await window.waitForTimeout(3_000);
   expect(await exists(file)).toBe(false);
   await expect(tab).toContainText(DELETED);

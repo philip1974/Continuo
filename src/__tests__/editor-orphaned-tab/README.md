@@ -33,6 +33,7 @@
 - **手动保存**(⌘S / 关闭时选「保存」):照常写盘(VSCode 同样重新创建文件),成功后清除 orphaned。所在目录也已删除时保存失败(atomic-write 不建父目录),提示找不到文件。
 - **Explorer 删除确认**:删除涉及有未保存修改的 tab → 确认框追加未保存警告(按数量用单 / 复数句式:只删这一个脏文件 →「该文件有未保存的更改…其编辑器」;多项 / 文件夹里只有 1 个脏 →「其中 1 个文件…其编辑器」;2 个及以上 →「其中 N 个文件…它们的编辑器」);此时即使关掉了「删除前确认」设置也照样确认(VSCode 的未保存警告不受 `explorer.confirmDelete` 控制)。无未保存 tab 时行为不变。
   - 确认框打开期间、以及确认后移到废纸篓在途期间,被删路径(含子路径)下 tab 的自动保存暂停(`autosave-hold.ts`,同关闭脏 tab 的确认框开着时暂停):确认框停留超过自动保存延迟再确认,脏 tab 仍保留并标记已删除,修改不写回磁盘 —— 与框内文案一致;取消则恢复,仍脏照常保存。
+  - 移到废纸篓失败转「改为永久删除」确认框(`explorer-trash-failure`):暂停一直持有到永久删除完成或取消(两框之间不放开),永久删除框也显示未保存警告;确认后脏 tab 同样保留并标记已删除。
 - **重启**:`orphaned` 是 runtime only;会话快照只有路径,重启时读不到的文件 tab 不恢复(VSCode 会恢复并显示已删除;这里没有可显示的内容,干净 tab 的内容就是已删除的磁盘内容)。
 - **⇧⌘T**:外部删除不再关闭 tab,不涉及最近关闭栈;用户关闭已删除的 tab 照常入栈。
 - 与 VSCode 的差异:VSCode 从 Explorer 删除时会先丢弃(soft revert)未保存修改并关闭编辑器;本项目保留编辑器与修改(只标记已删除),数据更安全,警告文案按此说明。
@@ -52,5 +53,5 @@
 | `src/panels/Editor/EditorHeader.tsx` | 删除线 +「(已删除)」 |
 | `src/panels/Explorer/FolderTree.tsx` | 删除确认框的未保存警告;确认框打开 / 删除在途时 hold 被删路径的自动保存 |
 | `orphaned-recheck.spec.tsx` / `autosave-paused-notice.spec.tsx` / `orphaned-store.spec.ts` / `orphaned-panel.spec.tsx` / `orphaned-external-sync.spec.tsx` / `orphaned-external-clean.spec.tsx` / `orphaned-root-gone.spec.tsx` / `root-presence-main.spec.ts` / `orphaned-trash-confirm.spec.tsx` | 上述契约 |
-| `tests/e2e/editor-orphaned-tab.spec.ts` | 真实 Electron:编辑 .md 后删除 → tab 显示已删除、过了自动保存延迟文件也不被写回;删除紧贴自动保存到点前也不写回;确认框停留超过自动保存延迟再确认,tab 仍保留并标记已删除 |
+| `tests/e2e/editor-orphaned-tab.spec.ts` | 真实 Electron:编辑 .md 后删除 → tab 显示已删除、过了自动保存延迟文件也不被写回;删除紧贴自动保存到点前也不写回;确认框停留超过自动保存延迟再确认,tab 仍保留并标记已删除;移到废纸篓失败(`<userData>/e2e-trash` 建成普通文件)→ 永久删除框有未保存警告、停留期间不写盘,确认后 tab 保留并显示已删除 |
 | `tests/e2e/external-delete-keep-tab.spec.ts` | 真实 Electron:git checkout 式外部删除 → 干净 tab 保留并显示已删除,切回后标记清除;工作区根改名 → 打开的 tab 显示已删除,改回后清除;应用内保存后 mv 走再 mv 回 / 根改名改回,保存过的 tab 同样清除 |

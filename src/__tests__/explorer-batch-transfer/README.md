@@ -74,3 +74,11 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
     往别的目录的移动 / 粘贴立即开始。
 11. 某项失败的提示只写源的名字(`basenamePreserveTrailing`),不写绝对路径:「无法粘贴「a.txt」：{本地化原因}」/「无法移动…」/
     「无法复制…」(三语;VSCode 文件操作错误同样只给名字)。
+
+### 粘贴后的定位与打开(`paste-select-open.spec.tsx`;e2e `tests/e2e/cut-copy-paste.spec.ts`)
+
+12. 照 VSCode `fileActions.ts` `pasteFileHandler`(复制与剪切同):粘贴有成功项 → 逐级展开第一个结果的父目录,选中它、设为树焦点项并滚动入视野
+    (`explorerService.select(firstTarget)`;同新建 / 撤销后的定位机制,DOM 焦点已在树外不拉回);只粘贴了一个文件(源不是文件夹)→
+    以常驻方式打开,焦点留在树(`openEditor({ pinned: true, preserveFocus: true })`)。多项 / 文件夹只选中第一个结果、不打开;
+    全部失败 / 剪切粘贴回原目录(no-op)/ 替换确认取消 → 不定位。源是否文件夹按粘贴时树里已加载的项判断(未加载按文件)。
+    刻意差异:VSCode `explorer.autoReveal` 关闭时只选中不滚动;这里总是滚动入视野(与新建后定位同一机制)。

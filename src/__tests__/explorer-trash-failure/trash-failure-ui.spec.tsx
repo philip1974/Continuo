@@ -54,9 +54,10 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => null }));
 
 import { coApi } from '@/lib/co-api';
-import { setLocale } from '@/i18n';
+import { setLocale, t } from '@/i18n';
 import { useEditorStore } from '../../stores/editor.store';
 import { FolderTree } from '../../panels/Explorer/FolderTree';
+import { useAutoSave } from '../../panels/Editor/useAutoSave';
 
 const row = (container: HTMLElement, p: string) => container.querySelector(`[title="${p}"]`) as HTMLElement | null;
 
@@ -136,5 +137,85 @@ describe('非权限类失败(卷不支持废纸篓等)', () => {
     await waitFor(() => expect(coApi.fs.deletePermanently).toHaveBeenCalledWith('/work/a.txt'));
     await waitFor(() => expect(h.notifyError).toHaveBeenCalled());
     expect(h.notifyError.mock.calls[0]![0]).toBe('永久删除「a.txt」失败：拒绝访问');
+  });
+});
+
+// 第 143 轮:删除确认框承诺「未保存修改保留在编辑器、不写回磁盘」;移到废纸篓失败转永久删除时,此前在途暂停先释放、
+// 永久删除框开着不暂停 → 自动保存把修改写盘,tab 变干净,确认后文件连同 tab 一起没了。
+describe('有未保存修改的文件:移到废纸篓失败 → 永久删除', () => {
+  /** 编辑器的自动保存(活动 tab = 脏的 a.txt);保存 = 写盘并标记为干净。 */
+  function AutoSaveProbe({ saveTab }: { saveTab: (tabId: string) => Promise<unknown> }) {
+    useAutoSave(saveTab, { enabled: true, delayMs: 1000 });
+    return null;
+  }
+  const saveToDisk = vi.fn(async (tabId: string) => {
+    useEditorStore.setState((s) => ({
+      tabs: s.tabs.map((tab) => (tab.id === tabId ? { ...tab, originalContent: tab.content, dirty: false } : tab)),
+    }));
+    return { ok: true };
+  });
+
+  beforeEach(() => {
+    vi.mocked(coApi.fs.trash).mockResolvedValue({ ok: false, code: 'FS_TRASH_FAILED', message: 'trash failed' });
+    saveToDisk.mockClear();
+    h.settings = { 'explorer.confirmDelete': false };
+    useEditorStore.setState({
+      tabs: [{ id: '/work/a.txt', filePath: '/work/a.txt', content: 'mine', originalContent: 'orig', dirty: true }],
+      activeTabId: '/work/a.txt',
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    useEditorStore.setState({ tabs: [], activeTabId: null });
+  });
+
+  async function reachPermanentDialog(): Promise<HTMLElement> {
+    await deleteRow('/work/a.txt');
+    // 第一框(未保存警告)→ 移到废纸篓
+    const first = await screen.findByRole('alertdialog');
+    act(() => {
+      fireEvent.click(within(first).getByRole('button', { name: '移到废纸篓' }));
+    });
+    await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain('是否改为永久删除'));
+    return screen.getByRole('alertdialog');
+  }
+
+  it('永久删除框同样显示未保存警告', async () => {
+    const dialog = await reachPermanentDialog();
+    expect(dialog.textContent).toContain(t('panels.explorer.trash_confirm.unsaved_single'));
+  });
+
+  it('永久删除框停 3 秒(超过自动保存延迟)→ 期间不自动保存;确认后 tab 保留、仍脏并标记已删除', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<AutoSaveProbe saveTab={saveToDisk} />);
+    const dialog = await reachPermanentDialog();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(saveToDisk).not.toHaveBeenCalled();
+    act(() => {
+      fireEvent.click(within(dialog).getByRole('button', { name: '永久删除' }));
+    });
+    await waitFor(() => expect(coApi.fs.deletePermanently).toHaveBeenCalledWith('/work/a.txt'));
+    await waitFor(() =>
+      expect(useEditorStore.getState().tabs[0]).toMatchObject({ id: '/work/a.txt', dirty: true, orphaned: true }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(saveToDisk).not.toHaveBeenCalled();
+  });
+
+  it('取消永久删除 → 自动保存恢复,仍脏照常保存', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<AutoSaveProbe saveTab={saveToDisk} />);
+    const dialog = await reachPermanentDialog();
+    act(() => {
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(saveToDisk).toHaveBeenCalledWith('/work/a.txt', { recreateMissing: false });
   });
 });

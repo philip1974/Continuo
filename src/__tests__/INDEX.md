@@ -1067,6 +1067,7 @@
 
 - [`batch-transfer.spec.ts`](./explorer-batch-transfer/batch-transfer.spec.ts)
 - [`drop-overwrite-confirm.spec.ts`](./explorer-batch-transfer/drop-overwrite-confirm.spec.ts)
+- [`paste-select-open.spec.tsx`](./explorer-batch-transfer/paste-select-open.spec.tsx)
 - [`transfer-progress.spec.tsx`](./explorer-batch-transfer/transfer-progress.spec.tsx)
 
 ## [资源管理器入口命令(VSCode 对齐)](./explorer-commands/README.md)

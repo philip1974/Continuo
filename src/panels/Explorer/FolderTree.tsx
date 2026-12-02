@@ -190,6 +190,12 @@ interface TrashConfirmState {
   unsaved: number;
 }
 
+/** 移到废纸篓失败后待确认的永久删除;unsaved 同 TrashConfirmState。 */
+interface PermanentDeleteConfirmState {
+  paths: string[];
+  unsaved: number;
+}
+
 /** 待确认的拖动移动(VSCode explorer.confirmDragAndDrop)。srcs 原样交给漏斗;names 是实际会移动的项。 */
 interface MoveConfirmState {
   srcs: string[];
@@ -476,7 +482,22 @@ export function FolderTree({ root }: { root: string }) {
   confirmDeleteRef.current = confirmDelete;
   const [trashConfirm, setTrashConfirm] = useState<TrashConfirmState | null>(null);
   // 移到废纸篓失败(非权限原因,如卷不支持废纸篓)待确认的永久删除(VSCode trashFailed → Delete Permanently)。
-  const [permanentDeleteConfirm, setPermanentDeleteConfirm] = useState<string[] | null>(null);
+  const [permanentDeleteConfirm, setPermanentDeleteConfirm] = useState<PermanentDeleteConfirmState | null>(null);
+  // 永久删除框打开期间暂停被删路径的自动保存:由 runTrash 在释放「删除在途」暂停之前同步取得(中间不留空档,
+  // 否则恢复的自动保存计时会在框开着时把未保存修改写盘,确认后文件连同已不脏的 tab 一起被删掉),关框时释放。
+  const permanentDeleteHoldRef = useRef<(() => void) | null>(null);
+  const openPermanentDeleteConfirm = useCallback((paths: string[]) => {
+    const release = holdAutoSave(paths);
+    permanentDeleteHoldRef.current?.();
+    permanentDeleteHoldRef.current = release;
+    setPermanentDeleteConfirm({ paths, unsaved: countDirtyTabsUnder(useEditorStore.getState().tabs, paths) });
+  }, []);
+  const closePermanentDeleteConfirm = useCallback(() => {
+    setPermanentDeleteConfirm(null);
+    permanentDeleteHoldRef.current?.();
+    permanentDeleteHoldRef.current = null;
+  }, []);
+  useEffect(() => () => permanentDeleteHoldRef.current?.(), []);
   const confirmDragAndDrop = useSettingValue(
     EXPLORER_CONFIRM_DRAG_AND_DROP.id,
     EXPLORER_CONFIRM_DRAG_AND_DROP.default,
@@ -1458,34 +1479,37 @@ export function FolderTree({ root }: { root: string }) {
       // 在途期间暂停被删文件的自动保存(确认框关闭到删除完成之间同样不写盘,见 autosave-hold.ts)。
       const releaseAutoSave = holdAutoSave(paths);
       void trackBusy((async () => {
-        // 走规范的 mutate-actions.removeItems(遍历全部项、收集所有失败、刷新所有
-        // 成功项父目录),而非内联首失早退 —— 旧实现一旦某项 trash 失败就 return,
-        // 静默跳过其余选中项(多选删除时后续项既不删也不报错)。removeItems 是
-        // 纯 fs+tree helper(已测,且本为唯一生产 trash 路径却从未被调用)。见第七 session
-        // R6 完整性批判。「路径已删除」清理(editor tab / 展开集合 / 剪贴板)只对 result.removed 做,在
-        // trashItemsAndCleanup 一处完成(已测)。
-        // 删除前读回内容供 ⌘Z 原位重建(VSCode DeleteOperation;过大 / 读不了的不重建,见 file-undo.ts captureForUndo)。
-        const result = await captureForUndo(coApi.fs, paths)
-          .then(async (backup) => {
+        try {
+          // 走规范的 mutate-actions.removeItems(遍历全部项、收集所有失败、刷新所有
+          // 成功项父目录),而非内联首失早退 —— 旧实现一旦某项 trash 失败就 return,
+          // 静默跳过其余选中项(多选删除时后续项既不删也不报错)。removeItems 是
+          // 纯 fs+tree helper(已测,且本为唯一生产 trash 路径却从未被调用)。见第七 session
+          // R6 完整性批判。「路径已删除」清理(editor tab / 展开集合 / 剪贴板)只对 result.removed 做,在
+          // trashItemsAndCleanup 一处完成(已测)。
+          // 删除前读回内容供 ⌘Z 原位重建(VSCode DeleteOperation;过大 / 读不了的不重建,见 file-undo.ts captureForUndo)。
+          const result = await captureForUndo(coApi.fs, paths).then(async (backup) => {
             const r = await trashItemsAndCleanup(paths, mutateDeps, treeApi, onPathsRemoved);
             recordFileOp(root, deleteOpFor(backup, r.removed));
             return r;
-          })
-          .finally(releaseAutoSave);
-        if (!result.ok) {
-          // 卷不支持废纸篓等(FS_TRASH_FAILED):询问是否永久删除(VSCode deleteFiles:trashFailed → Delete Permanently);
-          // 权限 / 只读卷等原因永久删除同样会失败 → 只给本地化原因(不带原始 errno 串与完整路径)。
-          const offerPermanent: string[] = [];
-          for (const f of result.failures) {
-            console.warn('[explorer] trash failed', f.path, f.code, f.message);
-            if (f.code === ERROR_CODES.FS_TRASH_FAILED) offerPermanent.push(f.path);
-            else notifyRemoveFailure('errors.folder.trash_failed', f);
+          });
+          if (!result.ok) {
+            // 卷不支持废纸篓等(FS_TRASH_FAILED):询问是否永久删除(VSCode deleteFiles:trashFailed → Delete Permanently);
+            // 权限 / 只读卷等原因永久删除同样会失败 → 只给本地化原因(不带原始 errno 串与完整路径)。
+            const offerPermanent: string[] = [];
+            for (const f of result.failures) {
+              console.warn('[explorer] trash failed', f.path, f.code, f.message);
+              if (f.code === ERROR_CODES.FS_TRASH_FAILED) offerPermanent.push(f.path);
+              else notifyRemoveFailure('errors.folder.trash_failed', f);
+            }
+            // 永久删除框接着暂停这些路径的自动保存(在 finally 释放在途暂停之前取得,中间不放开)。
+            if (offerPermanent.length > 0) openPermanentDeleteConfirm(offerPermanent);
           }
-          if (offerPermanent.length > 0) setPermanentDeleteConfirm(offerPermanent);
+        } finally {
+          releaseAutoSave();
         }
       })());
     },
-    [mutateDeps, onPathsRemoved, root, trackBusy, treeApi],
+    [mutateDeps, onPathsRemoved, openPermanentDeleteConfirm, root, trackBusy, treeApi],
   );
 
   // 永久删除(确认框里明确选择后):同样先读回内容入 ⌘Z 栈(VSCode 跳过废纸篓的删除同样可撤销)。
@@ -1601,16 +1625,26 @@ export function FolderTree({ root }: { root: string }) {
         if (!kind || paths.length === 0) return;
         // cut = move(部分成功只从剪贴板剪走已移走的,未移项留供重试);copy 不动源。
         // 粘贴回原目录 / 粘贴进自身或子目录的处理在 transferEntriesInto 内(与拖动同一判定)。
+        // 源是不是文件夹在粘贴这一刻按树里已加载的项判断(剪切移走后源项不再可查)。
+        const folders = new Set(paths.filter(isTreeFolder));
         void runBatchTransfer(
           kind === 'cut' ? 'move' : 'copy',
           paths,
           destDir,
           `paste(${kind})`,
           'errors.folder.paste_failed',
-        );
+        ).then((pairs) => {
+          // 照 VSCode pasteFileHandler:展开父目录、选中并显示第一个粘贴结果(explorerService.select);只粘贴了一个文件 →
+          // 常驻打开且焦点不离开树(openEditor pinned + preserveFocus)。
+          const first = pairs[0];
+          if (first === undefined) return;
+          expandAncestors(first.to);
+          setPendingReveal({ path: first.to, focusRow: true, inputSeq: treeInputSeqRef.current });
+          if (pairs.length === 1 && !folders.has(first.from)) void handleFileOpen(first.to, { preview: false });
+        });
       },
     }),
-    [focusNeighborOf, isTreeFolder, root, runBatchTransfer, runTrash, startCreating, tt],
+    [expandAncestors, focusNeighborOf, handleFileOpen, isTreeFolder, root, runBatchTransfer, runTrash, startCreating, tt],
   );
 
   // 撤销 / 重做文件操作(键盘 mod+Z / mod+shift+Z 与命令 explorer.undo / explorer.redo 共用,见 file-undo.ts)。
@@ -1956,7 +1990,10 @@ export function FolderTree({ root }: { root: string }) {
   // 「This action is irreversible!」+ 主按钮 Delete Permanently)。不可撤销:默认焦点在「取消」,回车不直接删除。
   const renderPermanentDeleteConfirm = () => {
     // 同移到废纸篓的确认:只数 / 列最外层项
-    const paths = permanentDeleteConfirm ? outermostPaths(permanentDeleteConfirm) : EMPTY_PATH_LIST;
+    const paths = permanentDeleteConfirm ? outermostPaths(permanentDeleteConfirm.paths) : EMPTY_PATH_LIST;
+    const singleFile =
+      paths.length === 1 &&
+      tree.getDataRef<AsyncDataLoaderDataRef<FileEntry>>().current.itemData?.[paths[0]!]?.isDirectory !== true;
     const title =
       paths.length === 1
         ? tt(osVariantKey('panels.explorer.delete_permanently.single'), { name: basenamePreserveTrailing(paths[0]!) })
@@ -1968,6 +2005,10 @@ export function FolderTree({ root }: { root: string }) {
         description={
           <>
             {paths.length > 1 && <ConfirmNameList names={paths.map(basenamePreserveTrailing)} />}
+            {/* 同删除确认框的未保存警告:永久删除后脏 tab 同样保留并标记已删除(onPathsRemoved 同一清理),不写盘 */}
+            {permanentDeleteConfirm !== null && permanentDeleteConfirm.unsaved > 0 && (
+              <p className="mb-2 text-fg">{unsavedWarning(permanentDeleteConfirm.unsaved, singleFile)}</p>
+            )}
             <p className="text-fg">{tt(osVariantKey('panels.explorer.delete_permanently.detail'))}</p>
           </>
         }
@@ -1975,14 +2016,15 @@ export function FolderTree({ root }: { root: string }) {
         destructive
         defaultAction="cancel"
         onCancel={() => {
-          setPermanentDeleteConfirm(null);
+          closePermanentDeleteConfirm();
           tree.updateDomFocus();
         }}
         onConfirm={() => {
           const pending = permanentDeleteConfirm;
-          setPermanentDeleteConfirm(null);
+          // runPermanentDelete 先取得自己的在途暂停,再释放框的暂停
+          if (pending !== null) runPermanentDelete(pending.paths);
+          closePermanentDeleteConfirm();
           tree.updateDomFocus();
-          if (pending !== null) runPermanentDelete(pending);
         }}
       />
     );
