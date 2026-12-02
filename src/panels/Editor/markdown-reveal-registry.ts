@@ -96,6 +96,14 @@ export function markdownViewLine(tabId: string, groupId: string): number | null 
 }
 
 /**
+ * 该 tab 在组 groupId 里有未兑现(待兑现或已排定)的定位请求。切 tab 回来的阅读位置守住(markdown-scroll-hold)据此让位:
+ * 定位优先,不被恢复拉回(VSCode Markdown 预览打开时以定位行为初始行,preview-src/index.ts)。
+ */
+export function hasPendingMarkdownReveal(tabId: string, groupId: string): boolean {
+  return latest !== null && latest.key === keyOf(tabId, groupId);
+}
+
+/**
  * 请求该 tab 在组 groupId(缺省活动组)里的 Markdown 视图定位到 target:已就绪 → 下一帧定位;否则就绪时定位;
  * 期限(MARKDOWN_REVEAL_TIMEOUT_MS)内未就绪 → not-mounted。新请求取代未兑现的旧请求(旧请求得到 not-mounted)。
  */

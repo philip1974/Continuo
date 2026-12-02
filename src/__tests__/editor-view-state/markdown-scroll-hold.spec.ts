@@ -3,24 +3,45 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { holdScrollAnchor, MARKDOWN_SCROLL_HOLD_MS } from '../../panels/Editor/markdown-scroll-hold';
 
-let observers: Array<{ cb: () => void; targets: Element[]; disconnected: boolean }> = [];
+interface Observed {
+  cb: () => void;
+  targets: Element[];
+  disconnected: boolean;
+  /** observe 后尚未发出的首次回调(浏览器在下一次布局后总会发,不论尺寸是否变化)。 */
+  initialPending: boolean;
+}
+let observers: Observed[] = [];
 
 class FakeResizeObserver {
-  private readonly entry: { cb: () => void; targets: Element[]; disconnected: boolean };
+  private readonly entry: Observed;
   constructor(cb: () => void) {
-    this.entry = { cb, targets: [], disconnected: false };
+    this.entry = { cb, targets: [], disconnected: false, initialPending: false };
     observers.push(this.entry);
   }
   observe(el: Element) {
     this.entry.targets.push(el);
+    this.entry.initialPending = true;
   }
   disconnect() {
     this.entry.disconnected = true;
   }
 }
 
+const live = () => observers.filter((o) => !o.disconnected);
+/** 下一帧布局(尺寸没变):只发 observe 后的首次回调,同浏览器。 */
+const layout = () =>
+  live()
+    .filter((o) => o.initialPending)
+    .forEach((o) => {
+      o.initialPending = false;
+      o.cb();
+    });
 /** 内容高度变了(图片加载完):触发所有未断开的观察者。 */
-const resize = () => observers.filter((o) => !o.disconnected).forEach((o) => o.cb());
+const resize = () =>
+  live().forEach((o) => {
+    o.initialPending = false;
+    o.cb();
+  });
 
 let scroller: HTMLElement;
 /** 锚点行当前相对期望位置的偏差(模拟:锚点内容在 contentShift 处,期望 scrollTop = contentShift)。 */
@@ -82,6 +103,40 @@ describe('holdScrollAnchor', () => {
     anchorAt = 700;
     resize();
     expect(scroller.scrollTop).toBe(2000);
+  });
+
+  it('恢复同帧程序定位(打开并定位)写了 scrollTop,ResizeObserver 首次回调先于 scroll 事件到达 → 不拉回,停止守住', () => {
+    scroller.scrollTop = 300;
+    anchorAt = 300;
+    holdScrollAnchor(scroller, deviation);
+    scroller.scrollTop = 1700; // 定位(下一帧 rAF)写入,其 scroll 事件要到下一帧才发
+    layout();
+    expect(scroller.scrollTop).toBe(1700);
+    scroller.dispatchEvent(new Event('scroll'));
+    anchorAt = 600;
+    resize();
+    expect(scroller.scrollTop).toBe(1700);
+    expect(observers.every((o) => o.disconnected)).toBe(true);
+  });
+
+  it('内容尺寸变化与程序定位同帧(scroll 事件未到)→ 不按旧锚点拉回', () => {
+    scroller.scrollTop = 300;
+    anchorAt = 300;
+    holdScrollAnchor(scroller, deviation);
+    layout();
+    scroller.scrollTop = 1700;
+    anchorAt = 500; // 同帧图片加载完
+    resize();
+    expect(scroller.scrollTop).toBe(1700);
+  });
+
+  it('首次回调时没人动过 scrollTop → 照常对齐(observe 前内容已撑开)', () => {
+    scroller.scrollTop = 300;
+    anchorAt = 300;
+    holdScrollAnchor(scroller, deviation);
+    anchorAt = 450;
+    layout();
+    expect(scroller.scrollTop).toBe(450);
   });
 
   it('浏览器滚动锚定改了 scrollTop 但仍在锚点上 → 继续守住', () => {

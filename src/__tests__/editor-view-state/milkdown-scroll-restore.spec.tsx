@@ -8,7 +8,9 @@ const h = vi.hoisted(() => ({
   mounted: [] as Array<() => void>,
   focus: null as null | ((...args: unknown[]) => void),
   root: null as HTMLElement | null,
+  hold: vi.fn((..._args: unknown[]) => () => {}),
 }));
+vi.mock('../../panels/Editor/markdown-scroll-hold', () => ({ holdScrollAnchor: (...args: unknown[]) => h.hold(...args) }));
 
 vi.mock('@milkdown/crepe', () => ({
   CrepeFeature: {},
@@ -45,7 +47,14 @@ vi.mock('../../plugins/settings/values-store', async () => ({
 
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { createTab, useEditorStore } from '../../stores/editor.store';
-import { clearEditorViewStates, markdownScrollTopOf } from '../../panels/Editor/editor-view-state-cache';
+import {
+  clearEditorViewStates,
+  markdownScrollTopOf,
+  saveMarkdownModeAnchor,
+  saveMarkdownScrollTop,
+} from '../../panels/Editor/editor-view-state-cache';
+import { revealInMarkdown } from '../../panels/Editor/markdown-reveal-registry';
+import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { requestEditorFocus } from '../../panels/Editor/editor-focus-registry';
 import { focusContentTarget } from '../../lib/content-focus-target';
 
@@ -138,6 +147,24 @@ describe('Milkdown 视图重挂载恢复滚动位置', () => {
     second.scroller.scrollTop = 700;
     fireEvent.scroll(second.scroller);
     expect(markdownScrollTopOf('/w/a.md')).toBe(700);
+  });
+
+  it('切 tab 回来(同模式锚点)→ 像素恢复后按锚点守住;同时有待兑现的打开并定位 → 不守住(定位优先,不被拉回)', async () => {
+    const back = async (pendingReveal: boolean) => {
+      saveMarkdownScrollTop('/w/a.md', 300);
+      saveMarkdownModeAnchor('/w/a.md', { mode: 'edit', topLine: 5, topOffset: 4 });
+      const reveal = pendingReveal ? revealInMarkdown('/w/a.md', { line: 70 }, PRIMARY_EDITOR_GROUP_ID) : null;
+      const a = mount('/w/a.md');
+      a.ready();
+      await nextFrame();
+      await reveal;
+      a.unmount();
+    };
+    await back(false);
+    expect(h.hold).toHaveBeenCalledTimes(1);
+    h.hold.mockClear();
+    await back(true);
+    expect(h.hold).not.toHaveBeenCalled();
   });
 
   it('编辑器就绪后可接收「聚焦该 tab」请求(就绪前发出的请求在就绪时兑现)', async () => {

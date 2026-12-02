@@ -40,7 +40,7 @@ import {
 import { registerEditorWriteBack } from './editor-writeback-registry';
 import { registerEditorRootRebind } from './editor-root-registry';
 import { registerEditorFocus } from './editor-focus-registry';
-import { registerMarkdownReveal, type MarkdownRevealTarget } from './markdown-reveal-registry';
+import { hasPendingMarkdownReveal, registerMarkdownReveal, type MarkdownRevealTarget } from './markdown-reveal-registry';
 import { createPmOutlineHandle, registerMarkdownOutline, type PmOutlineView } from './markdown-outline-registry';
 import { pmSelectionTextForTerminal, registerMarkdownSelectionText } from './markdown-selection-registry';
 import { installGithubHeadingIds } from './markdown-heading-id';
@@ -1215,7 +1215,8 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
           requestAnimationFrame(() => {
             if (el.scrollTop !== top) el.scrollTop = top;
             restoringScrollRef.current = false;
-            if (sameModeAnchor) {
+            // 有待兑现的「打开并定位」(搜索结果 / other.md#标题 / 后退·前进等,排在下一帧)→ 不守住:定位优先
+            if (sameModeAnchor && !hasPendingMarkdownReveal(tabId, groupId)) {
               const { topLine, topOffset } = sameModeAnchor;
               stopScrollHoldRef.current?.();
               stopScrollHoldRef.current = holdScrollAnchor(el, () => {
