@@ -13,8 +13,12 @@ import { focusWorkbenchPart } from '@/shell/focus-parts';
 
 export const FOCUS_NOTIFICATION_TOAST_COMMAND_ID = 'notifications.focusToasts';
 
+/** 窗口太矮放不下而隐藏的 toast(display: none,不卸载;见 ToastViewport layoutToastViewport),不参与键盘导航。 */
+export const TOAST_OVERFLOW_ATTR = 'data-overflow-hidden';
+const SHOWN_TOAST = `.toast:not([${TOAST_OVERFLOW_ATTR}])`;
+
 function toastsIn(root: ParentNode): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>('.toast-viewport > .toast')];
+  return [...root.querySelectorAll<HTMLElement>(`.toast-viewport > ${SHOWN_TOAST}`)];
 }
 
 function focusToast(toast: HTMLElement | undefined): boolean {
@@ -33,7 +37,7 @@ export function focusNotificationToast(doc: Document = getCommandDocument()): bo
 export function handleToastListKeyDown(e: KeyboardEvent<HTMLElement>): void {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home' && e.key !== 'End') return;
-  const toasts = [...e.currentTarget.querySelectorAll<HTMLElement>(':scope > .toast')];
+  const toasts = [...e.currentTarget.querySelectorAll<HTMLElement>(`:scope > ${SHOWN_TOAST}`)];
   const idx = toasts.findIndex((t) => t.contains(e.target as Node));
   if (idx < 0) return;
   const n = toasts.length;

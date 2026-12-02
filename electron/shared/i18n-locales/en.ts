@@ -1213,6 +1213,10 @@ export const en = {
 
   // statusbar.* (8)
   // notifications (toast)
+  'notifications.announce_error': 'Error: {message}',
+  'notifications.announce_info': 'Info: {message}',
+  'notifications.announce_success': 'Success: {message}',
+  'notifications.announce_warning': 'Warning: {message}',
   'notifications.dismiss': 'Dismiss',
   'notifications.repeat_announce': '{message} ({count} times)',
   'notifications.viewport_label': 'Notifications',

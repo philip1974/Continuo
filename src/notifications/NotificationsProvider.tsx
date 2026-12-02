@@ -18,7 +18,11 @@ import { filterKeepingIdentity } from '@/lib/filter-keeping-identity';
 import { hasOpenModal, subscribeOpenModals } from '@/design';
 import { t } from '@/i18n';
 import { announce } from '@/lib/announce';
-import { getAnnouncingDocument } from '@/shell/dock/popout-documents';
+import {
+  anyAppWindowHasFocus,
+  getAnnouncingDocument,
+  onAnyAppWindowFocus,
+} from '@/shell/dock/popout-documents';
 
 // ─── auto-dismiss 配置 ─────────────────────
 const DISMISS_MS: Record<NotificationLevel, number> = {
@@ -123,7 +127,19 @@ interface DismissTimer {
   dueAt: number;
   remaining: number;
   pauses: number;
+  /** 整段时长(DISMISS_MS[level]):到时应用不在前台,等重新获焦后从头再计这么长。 */
+  duration: number;
+  /** 到时应用不在前台、正在等任一窗口获焦(注销函数);等待期间不计时。 */
+  offFocus: (() => void) | null;
 }
+
+/** 读屏播报文字:等级前缀 + 正文(VSCode notificationsAlerts doTriggerAriaAlert)。 */
+const ANNOUNCE_KEYS = {
+  error: 'notifications.announce_error',
+  warning: 'notifications.announce_warning',
+  info: 'notifications.announce_info',
+  success: 'notifications.announce_success',
+} as const satisfies Record<NotificationLevel, string>;
 
 const noop = (): void => {
   /* noop */
@@ -173,6 +189,8 @@ export function NotificationsProvider({
     const t = timersRef.current.get(id);
     if (t !== undefined) {
       if (t.handle !== null) clearTimeout(t.handle);
+      t.offFocus?.();
+      t.offFocus = null;
       timersRef.current.delete(id);
     }
   }, []);
@@ -196,9 +214,22 @@ export function NotificationsProvider({
   );
 
   const startDismissTimer = useCallback(
-    (id: string, timer: DismissTimer) => {
+    function start(id: string, timer: DismissTimer): void {
       timer.dueAt = Date.now() + timer.remaining;
       timer.handle = setTimeout(() => {
+        timer.handle = null;
+        // Ported from VSCode src/vs/workbench/browser/parts/notifications/notificationsToasts.ts
+        // (purgeNotification / hideAfterTimeout,MIT):到时应用没有窗口在前台 → 不消失,等任一窗口(主窗或 popout
+        // 子窗)重新获焦后再从头计一整段(用户不在时出现的通知回来还看得到;获焦瞬间不会立刻消失)。
+        if (!anyAppWindowHasFocus()) {
+          timer.remaining = timer.duration;
+          timer.offFocus = onAnyAppWindowFocus(() => {
+            timer.offFocus?.();
+            timer.offFocus = null;
+            if (timersRef.current.get(id) === timer && timer.pauses === 0) start(id, timer);
+          });
+          return;
+        }
         timersRef.current.delete(id);
         notificationsRef.current = removeNotificationById(
           notificationsRef.current,
@@ -214,15 +245,20 @@ export function NotificationsProvider({
     (id: string, level: NotificationLevel) => {
       const existing = timersRef.current.get(id);
       if (existing?.handle != null) clearTimeout(existing.handle);
+      existing?.offFocus?.();
       // 新计时在模态打开期间创建 → 带上模态那一次暂停(模态关闭时与已有计时一同 resume)。
       const timer: DismissTimer = existing ?? {
         handle: null,
         dueAt: 0,
         remaining: 0,
         pauses: modalPausedRef.current ? 1 : 0,
+        duration: 0,
+        offFocus: null,
       };
       timer.handle = null;
-      timer.remaining = DISMISS_MS[level];
+      timer.offFocus = null;
+      timer.duration = DISMISS_MS[level];
+      timer.remaining = timer.duration;
       timersRef.current.set(id, timer);
       // 暂停中(悬停 / 焦点在内)只刷新余量,等 resume 再起计时。
       if (timer.pauses === 0) startDismissTimer(id, timer);
@@ -245,7 +281,8 @@ export function NotificationsProvider({
       const timer = timersRef.current.get(id);
       if (timer === undefined || timer.pauses === 0) return;
       timer.pauses -= 1;
-      if (timer.pauses === 0 && timer.handle === null) startDismissTimer(id, timer);
+      // 正在等应用重新获焦(到时不在前台)→ 继续等,获焦时再起计时。
+      if (timer.pauses === 0 && timer.handle === null && timer.offFocus === null) startDismissTimer(id, timer);
     },
     [startDismissTimer],
   );
@@ -320,9 +357,11 @@ export function NotificationsProvider({
         return;
       }
 
-      // a11y:新通知创建时即播报正文(之后被挤掉又重新显示不再播)。error → assertive,其余 polite。
+      // a11y:新通知创建时即播报「等级: 正文」(之后被挤掉又重新显示不再播)。error → assertive,其余 polite。
+      // 等级前缀照 VSCode notificationsAlerts(Error / Warning / Info: {0});VSCode 没有 success 等级,这里给它自己的
+      //「成功」前缀(与 toast 的 ✓ 图标对应,不把成功念成「信息」)。
       // 写进全局播报区(src/lib/announce):同 tick 多条都保留,模态框打开时写进模态里。
-      announce(message, {
+      announce(t(ANNOUNCE_KEYS[level], { message }), {
         politeness: level === 'error' ? 'assertive' : 'polite',
         doc: getAnnouncingDocument(),
       });
@@ -377,6 +416,7 @@ export function NotificationsProvider({
     return () => {
       for (const t of timers.values()) {
         if (t.handle !== null) clearTimeout(t.handle);
+        t.offFocus?.();
       }
       timers.clear();
       for (const r of repeats.values()) clearTimeout(r.handle);

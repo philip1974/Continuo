@@ -46,4 +46,21 @@ describe('unified-toast-notification: Toast token usage', () => {
     expect(rule).toMatch(/max-width:\s*min\(420px,\s*calc\(100vw - 24px\)\)/);
     expect(read('src/notifications/ToastViewport.css')).toMatch(/right:\s*12px/);
   });
+
+  it('T11d .toast min-width 也受视口约束(缩放后的最小窗口不伸出左缘):min(280px, calc(100vw - 24px))', () => {
+    const rule = /\.toast\s*\{([^}]*)\}/.exec(read('src/notifications/Toast.css'))?.[1] ?? '';
+    expect(rule).toMatch(/min-width:\s*min\(280px,\s*calc\(100vw - 24px\)\)/);
+    expect(rule).not.toMatch(/min-width:\s*280px/);
+  });
+
+  it('T32 单条 toast 高不过 --toast-max-height,正文区拉伸后滚动(× 与按钮行留在 toast 里)', () => {
+    const css = read('src/notifications/Toast.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = (sel: string) => new RegExp(`${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+    expect(rule('.toast')).toMatch(/max-height:\s*var\(--toast-max-height/);
+    expect(rule('.toast__body')).toMatch(/overflow-y:\s*auto/);
+    expect(rule('.toast__body')).toMatch(/min-height:\s*0/);
+    expect(rule('.toast__body')).toMatch(/align-self:\s*stretch/);
+    expect(rule('.toast__main')).toMatch(/min-height:\s*0/);
+    expect(read('src/notifications/ToastViewport.css')).toMatch(/\.toast\[data-overflow-hidden\]\s*\{\s*display:\s*none/);
+  });
 });

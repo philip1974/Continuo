@@ -33,6 +33,11 @@ export function getAnnouncingDocument(): Document {
   return document;
 }
 
+/** 应用有没有窗口拿着系统焦点(主窗或任一 popout 子窗;VSCode hostService.hasFocus 同样含辅助窗口)。 */
+export function anyAppWindowHasFocus(): boolean {
+  return document.hasFocus() || current.some((doc) => doc.hasFocus());
+}
+
 // 全局热键分发期间按键所在的文档(见 runInCommandDocument)。
 let dispatchingDocument: Document | null = null;
 

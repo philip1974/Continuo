@@ -1184,6 +1184,10 @@ export const ko: Record<TranslationKey, string> = {
 
   // statusbar.*
   // notifications (toast)
+  'notifications.announce_error': '오류: {message}',
+  'notifications.announce_info': '정보: {message}',
+  'notifications.announce_success': '성공: {message}',
+  'notifications.announce_warning': '경고: {message}',
   'notifications.dismiss': '닫기',
   'notifications.repeat_announce': '{message}({count}회째)',
   'notifications.viewport_label': '알림',

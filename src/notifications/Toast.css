@@ -14,9 +14,12 @@
   color: var(--md-on-surface);
   font-size: 13px;
   line-height: 1.4;
-  min-width: 280px;
-  /* 窄窗口左右各留 12px(右边距见 ToastViewport.css),不贴窗口左边。 */
+  /* 窄窗口左右各留 12px(右边距见 ToastViewport.css),不贴窗口左边;最小宽度同样不超过可用宽度(缩放后的最小窗口里
+   * 280px 会压过 max-width 伸出左缘;VSCode 宽度 ≤ 工作台宽 − 16,无最小宽度)。 */
+  min-width: min(280px, calc(100vw - 24px));
   max-width: min(420px, calc(100vw - 24px));
+  /* 窗口矮时单条 toast 不高过可用高度(--toast-max-height 由 ToastViewport 按窗口量出),正文在 toast 内滚动,× 始终可点。 */
+  max-height: var(--toast-max-height, none);
   /* 浮层阴影统一 --wm-shadow-popover(design-tokens.css 两主题各有取值) */
   box-shadow: var(--wm-shadow-popover);
 }
@@ -60,6 +63,10 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
+  /* 高过 toast 的 max-height 时正文在这里滚动(拉伸到 toast 被限制后的高度;图标、× 与操作按钮不随之滚走)。 */
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* 长路径 / 长文件名(无空格)任意处折行,不撑破 toast(VSCode 通知 word-wrap: break-word)。用 overflow-wrap 而不设
@@ -76,10 +83,13 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  align-self: stretch;
+  min-height: 0;
 }
 
-/* 操作按钮行(保存失败的「另存为… / 重试」等)。 */
+/* 操作按钮行(保存失败的「另存为… / 重试」等)。正文过长时只正文滚动,按钮行留在 toast 里。 */
 .toast__actions {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;

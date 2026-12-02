@@ -11,6 +11,9 @@ import {
   useNotify,
 } from '@/notifications/NotificationsProvider';
 import { notify } from '@/notifications/notify';
+import { stubAppWindowFocus } from '../_helpers/app-window-focus';
+
+const appFocus = stubAppWindowFocus();
 
 interface ProbeState {
   readonly count: number;
@@ -158,6 +161,64 @@ describe('unified-toast-notification: NotificationsProvider', () => {
       vi.advanceTimersByTime(3);
     });
     expect(latest?.count).toBe(0);
+  });
+
+  it('T31 到时应用不在前台 → 不消失;任一窗口重新获焦后从头再计一整段(VSCode hostService.hasFocus)', () => {
+    vi.useFakeTimers();
+    renderProvider();
+    act(() => notify.info('while away'));
+    appFocus.blur();
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(latest?.messages).toEqual(['while away']);
+    appFocus.focus();
+    act(() => vi.advanceTimersByTime(4_999));
+    expect(latest?.messages).toEqual(['while away']);
+    act(() => vi.advanceTimersByTime(1));
+    expect(latest?.count).toBe(0);
+  });
+
+  it('T31b 在前台时到时照常消失;获焦前被悬停暂停 → 获焦后仍等暂停结束才计时', () => {
+    vi.useFakeTimers();
+    renderSlimProvider();
+    act(() => notify.error('err'));
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(slimApi?.notifications).toHaveLength(0);
+
+    act(() => notify.warn('later'));
+    appFocus.blur();
+    act(() => vi.advanceTimersByTime(5_000));
+    const id = slimApi!.notifications[0]!.id;
+    act(() => slimApi!.pause(id));
+    appFocus.focus();
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(slimApi?.notifications).toHaveLength(1);
+    act(() => slimApi!.resume(id));
+    act(() => vi.advanceTimersByTime(4_999));
+    expect(slimApi?.notifications).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(slimApi?.notifications).toHaveLength(0);
+  });
+
+  it('T31c 等获焦期间同内容再次通知(合并)→ 重新计时,不再等焦点;卸载时撤掉焦点监听', () => {
+    vi.useFakeTimers();
+    const { unmount } = renderProvider();
+    act(() => notify.info('dup'));
+    appFocus.blur();
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(latest?.count).toBe(1);
+    const remove = vi.spyOn(window, 'removeEventListener');
+    act(() => notify.info('dup'));
+    expect(remove).toHaveBeenCalledWith('focus', expect.any(Function));
+    appFocus.focus();
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(latest?.count).toBe(0);
+
+    act(() => notify.info('again'));
+    appFocus.blur();
+    act(() => vi.advanceTimersByTime(5_000));
+    remove.mockClear();
+    unmount();
+    expect(remove).toHaveBeenCalledWith('focus', expect.any(Function));
   });
 
   // VSCode 通知同款:相同内容(同 level + 同 message)不再堆出多条 —— 只要还在列表里(显示中或排队中)就合并为一条、

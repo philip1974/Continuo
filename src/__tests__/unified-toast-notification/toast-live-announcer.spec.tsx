@@ -34,6 +34,9 @@ const region = (politeness: 'polite' | 'assertive', root: ParentNode = document)
 /** 区域里现存的播报节点文本(按插入顺序)。 */
 const spoken = (politeness: 'polite' | 'assertive', root: ParentNode = document): string[] =>
   [...region(politeness, root).children].map((el) => el.textContent ?? '');
+/** 新通知的播报文字:等级前缀 + 正文(VSCode notificationsAlerts「Error: {0}」等)。 */
+const said = (level: 'error' | 'warning' | 'info' | 'success', message: string): string =>
+  t(`notifications.announce_${level}`, { message });
 
 describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () => {
   it('T25 主窗常驻 polite / assertive 两个视觉隐藏的 live region(无通知时也在,只读新增);toast 元素本身不是 live region', () => {
@@ -56,12 +59,17 @@ describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () =
     }
   });
 
-  it('T26 新通知创建时即播报正文:error → assertive,其余 → polite;不含 ×N / 关闭按钮文字', () => {
+  it('T26 新通知创建时即播报「等级: 正文」:error → assertive,其余 → polite;不含 ×N / 关闭按钮文字 / 错误码', () => {
     renderApp();
     act(() => notify.info('saved'));
-    expect(spoken('polite')).toEqual(['saved']);
+    expect(spoken('polite')).toEqual(['信息：saved']);
     act(() => notify.error('save failed', { code: 'E_SAVE' }));
-    expect(spoken('assertive')).toEqual(['save failed']);
+    expect(spoken('assertive')).toEqual(['错误：save failed']);
+    act(() => {
+      notify.warn('low disk');
+      notify.success('done');
+    });
+    expect(spoken('polite')).toEqual(['信息：saved', '警告：low disk', '成功：done']);
     expect(region('assertive').textContent).not.toContain(t('notifications.dismiss'));
     expect(region('assertive').textContent).not.toContain('E_SAVE');
   });
@@ -75,27 +83,28 @@ describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () =
     });
     act(() => notify.warn('w4'));
     const shown = () => [...document.querySelectorAll('.toast')].map((el) => el.querySelector('.toast__message')?.textContent);
+    const all = ['w1', 'w2', 'w3', 'w4'].map((m) => said('warning', m));
     expect(shown()).toEqual(['w2', 'w3', 'w4']);
-    expect(spoken('polite')).toEqual(['w1', 'w2', 'w3', 'w4']);
+    expect(spoken('polite')).toEqual(all);
 
     // 关掉最新的 → 被挤掉的 w1 重新显示,不产生新的播报节点
     const toasts = document.querySelectorAll<HTMLElement>('.toast');
     fireEvent.click(toasts[toasts.length - 1]!.querySelector('.toast__dismiss')!);
     expect(shown()).toEqual(['w1', 'w2', 'w3']);
-    expect(spoken('polite')).toEqual(['w1', 'w2', 'w3', 'w4']);
+    expect(spoken('polite')).toEqual(all);
   });
 
   it('T27 合并只以 polite 播一次简短的「正文 + 次数」(含 error、含被挤到后面的);不整条带 ×N 重读', () => {
     vi.useFakeTimers();
     renderApp();
     act(() => notify.error('dup'));
-    expect(spoken('assertive')).toEqual(['dup']);
+    expect(spoken('assertive')).toEqual([said('error', 'dup')]);
     act(() => notify.error('dup'));
     act(() => vi.advanceTimersByTime(REPEAT_ANNOUNCE_THROTTLE_MS));
     expect(spoken('polite')).toEqual([t('notifications.repeat_announce', { message: 'dup', count: 2 })]);
     expect(region('polite').textContent).not.toContain('×');
     // assertive 里没有再插入 dup
-    expect(spoken('assertive')).toEqual(['dup']);
+    expect(spoken('assertive')).toEqual([said('error', 'dup')]);
 
     act(() => {
       notify.info('a');
@@ -115,9 +124,9 @@ describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () =
       act(() => notify.info('flood'));
       act(() => vi.advanceTimersByTime(200));
     }
-    expect(spoken('polite')).toEqual(['flood']);
+    expect(spoken('polite')).toEqual([said('info', 'flood')]);
     act(() => vi.advanceTimersByTime(REPEAT_ANNOUNCE_THROTTLE_MS));
-    expect(spoken('polite')).toEqual(['flood', t('notifications.repeat_announce', { message: 'flood', count: 4 })]);
+    expect(spoken('polite')).toEqual([said('info', 'flood'), t('notifications.repeat_announce', { message: 'flood', count: 4 })]);
     // 节流窗口过后再合并 → 新的一轮
     act(() => notify.info('flood'));
     act(() => vi.advanceTimersByTime(REPEAT_ANNOUNCE_THROTTLE_MS));
@@ -128,11 +137,11 @@ describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () =
     renderApp();
     act(() => notify.info('again'));
     const first = region('polite').lastElementChild;
-    expect(first?.textContent).toBe('again');
+    expect(first?.textContent).toBe(said('info', 'again'));
     fireEvent.click(document.querySelector('.toast__dismiss')!);
     act(() => notify.info('again'));
     const second = region('polite').lastElementChild;
-    expect(second?.textContent).toBe('again');
+    expect(second?.textContent).toBe(said('info', 'again'));
     expect(second).not.toBe(first);
   });
 
@@ -143,8 +152,8 @@ describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () =
       notify.error('broken');
       notify.success('two');
     });
-    expect(spoken('polite')).toEqual(['one', 'two']);
-    expect(spoken('assertive')).toEqual(['broken']);
+    expect(spoken('polite')).toEqual([said('info', 'one'), said('success', 'two')]);
+    expect(spoken('assertive')).toEqual([said('error', 'broken')]);
   });
 
   it('T30 模态框打开时(aria-modal 屏蔽框外节点)toast 播报写进顶层模态里的 live region;关闭后回到根部', () => {
@@ -154,7 +163,7 @@ describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () =
     act(() => vi.advanceTimersByTime(ANNOUNCE_PRIME_MS));
     const dialog = document.querySelector('[data-testid="dlg"]')!;
     const rootPair = [...document.body.children].find((el) => el.matches('[data-live-announcer]'))!;
-    expect(spoken('assertive', dialog)).toEqual(['while modal']);
+    expect(spoken('assertive', dialog)).toEqual([said('error', 'while modal')]);
     expect(spoken('assertive', rootPair)).toEqual([]);
     rerender(
       <NotificationsProvider>
@@ -162,6 +171,6 @@ describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () =
       </NotificationsProvider>,
     );
     act(() => notify.error('after modal'));
-    expect(spoken('assertive', rootPair)).toEqual(['after modal']);
+    expect(spoken('assertive', rootPair)).toEqual([said('error', 'after modal')]);
   });
 });

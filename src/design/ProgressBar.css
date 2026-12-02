@@ -21,6 +21,15 @@
   animation: wm-progress-slide var(--wm-duration-progress) linear infinite;
 }
 
+/* 强制颜色:扫动段只靠底色(会被抹成 Canvas,看不见),改 Highlight(VSCode 高对比度 progressBar.background 用
+ * contrastBorder 色)。BDD:src/__tests__/forced-colors-states/ */
+@media (forced-colors: active) {
+  .wm-progress-bit {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+}
+
 /* 减弱动效:不扫动,整条静止显示(仍看得出「正在进行」)。 */
 @media (prefers-reduced-motion: reduce) {
   .wm-progress-bit {

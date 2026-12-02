@@ -11,8 +11,10 @@ import {
   selectVisibleNotifications,
 } from '@/notifications/ToastViewport';
 import { notify } from '@/notifications/notify';
+import { stubAppWindowFocus } from '../_helpers/app-window-focus';
 
 afterEach(() => cleanup());
+stubAppWindowFocus();
 
 describe('unified-toast-notification: DOM rendering', () => {
   // a11y(A114):toast 容器须 role=region + 命名,使 aria-label 生效形成可导航通知区域。

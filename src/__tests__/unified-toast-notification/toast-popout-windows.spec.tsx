@@ -7,6 +7,7 @@ import { NotificationsProvider } from '@/notifications/NotificationsProvider';
 import { ToastViewport } from '@/notifications/ToastViewport';
 import { notify } from '@/notifications/notify';
 import { trackPopoutDocuments } from '@/shell/dock/popout-documents';
+import { t } from '@/i18n';
 import { makeChildDocument, type ChildDocument } from '../_helpers/child-document';
 
 type Listener = () => void;
@@ -62,6 +63,7 @@ afterEach(() => {
   tracker?.dispose();
   tracker = null;
   child.dispose();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   for (const el of document.querySelectorAll('[data-live-announcer]')) el.remove();
 });
@@ -133,6 +135,32 @@ describe('popout 子窗显示 toast', () => {
     expect(mainToasts()).toHaveLength(0);
   });
 
+  it('T31d 到时主窗不在前台但 popout 子窗有焦点 → 照常消失;都不在前台时等子窗获焦后从头计时', () => {
+    vi.useFakeTimers();
+    const dock = fakeDock();
+    dock.addGroup(popout());
+    tracker = trackPopoutDocuments(dock.api);
+    renderApp();
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const childFocus = vi.spyOn(child.doc, 'hasFocus').mockReturnValue(true);
+    act(() => notify.info('in popout'));
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(mainToasts()).toHaveLength(0);
+
+    childFocus.mockReturnValue(false);
+    act(() => notify.info('away'));
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(mainToasts()).toHaveLength(1);
+    childFocus.mockReturnValue(true);
+    act(() => {
+      child.win.dispatchEvent(new (child.win as Window & typeof globalThis).FocusEvent('focus'));
+    });
+    act(() => vi.advanceTimersByTime(4_999));
+    expect(mainToasts()).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(mainToasts()).toHaveLength(0);
+  });
+
   it('T19 每个窗口都有常驻 live region,但每次播报只写进一个窗口(首次出现时有焦点的子窗,否则主窗),读屏不重复播报', () => {
     const dock = fakeDock();
     dock.addGroup(popout());
@@ -146,13 +174,14 @@ describe('popout 子窗显示 toast', () => {
     act(() => notify.error('first'));
     expect(document.querySelectorAll('.toast[aria-live], .toast[role]')).toHaveLength(0);
     expect(child.doc.querySelectorAll('.toast[aria-live], .toast[role]')).toHaveLength(0);
-    expect(spokenIn(document)).toEqual(['first']);
+    const first = t('notifications.announce_error', { message: 'first' });
+    expect(spokenIn(document)).toEqual([first]);
     expect(spokenIn(child.doc)).toEqual([]);
 
     vi.spyOn(child.doc, 'hasFocus').mockReturnValue(true);
     vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     act(() => notify.error('second'));
-    expect(spokenIn(child.doc)).toEqual(['second']);
-    expect(spokenIn(document)).toEqual(['first']); // 主窗没有再插入
+    expect(spokenIn(child.doc)).toEqual([t('notifications.announce_error', { message: 'second' })]);
+    expect(spokenIn(document)).toEqual([first]); // 主窗没有再插入
   });
 });

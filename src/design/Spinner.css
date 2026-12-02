@@ -12,5 +12,15 @@
   animation: wm-spin var(--wm-duration-spin) linear infinite;
 }
 
+/* 强制颜色:轨道与头部的描边都会被抹成同一个 CanvasText,转动的整圈看不出在转。头部改 Highlight、轨道 GrayText。
+ * BDD:src/__tests__/forced-colors-states/ */
+@media (forced-colors: active) {
+  .wm-spinner {
+    forced-color-adjust: none;
+    border-color: GrayText;
+    border-top-color: Highlight;
+  }
+}
+
 .wm-spinner[data-size="sm"] { width: 12px; height: 12px; }
 .wm-spinner[data-size="lg"] { width: 24px; height: 24px; border-width: 3px; }

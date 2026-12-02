@@ -1172,6 +1172,10 @@ export const zh: Record<TranslationKey, string> = {
 
   // statusbar.*
   // notifications (toast)
+  'notifications.announce_error': '错误：{message}',
+  'notifications.announce_info': '信息：{message}',
+  'notifications.announce_success': '成功：{message}',
+  'notifications.announce_warning': '警告：{message}',
   'notifications.dismiss': '关闭',
   'notifications.repeat_announce': '{message}（第 {count} 次）',
   'notifications.viewport_label': '通知',

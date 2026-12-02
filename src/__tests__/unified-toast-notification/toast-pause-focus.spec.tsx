@@ -5,7 +5,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { NotificationsProvider } from '@/notifications/NotificationsProvider';
 import { ToastViewport } from '@/notifications/ToastViewport';
 import { notify } from '@/notifications/notify';
+import { stubAppWindowFocus } from '../_helpers/app-window-focus';
 
+stubAppWindowFocus();
 beforeEach(() => {
   vi.useFakeTimers();
 });

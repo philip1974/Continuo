@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationsProvider } from '@/notifications/NotificationsProvider';
 import { ToastViewport } from '@/notifications/ToastViewport';
 import type { NotifyAction } from '@/notifications/notify';
+import { stubAppWindowFocus } from '../_helpers/app-window-focus';
 
 describe('通知按钮', () => {
+  stubAppWindowFocus();
   afterEach(() => {
     cleanup();
     vi.useRealTimers();

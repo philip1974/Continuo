@@ -4,8 +4,13 @@
 // 子窗只能这样看到)。toast 本身不是 live region;读屏播报由 NotificationsProvider 写进全局播报区(src/lib/announce),
 // 此处只为主窗与每个 popout 子窗预先建好那一对常驻 live region。
 
-import { handleToastListKeyDown, trackToastEntryFocus } from './focus-toast';
-import { useEffect, useSyncExternalStore } from 'react';
+import {
+  TOAST_OVERFLOW_ATTR,
+  handleToastListKeyDown,
+  restoreFocusFromToast,
+  trackToastEntryFocus,
+} from './focus-toast';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { MAX_VISIBLE_NOTIFICATIONS, useNotify } from './NotificationsProvider';
@@ -28,6 +33,64 @@ export function selectVisibleNotifications<T>(
   const visible = new Array<T>(MAX_VISIBLE_NOTIFICATIONS);
   for (let i = 0; i < MAX_VISIBLE_NOTIFICATIONS; i++) visible[i] = notifications[start + i]!;
   return visible;
+}
+
+/** toast 与窗口上沿(或 macOS 应用内标题栏)之间至少留的距离,同视口的右 / 下边距。 */
+export const TOAST_EDGE_GAP = 12;
+/** toast 之间的间距(ToastViewport.css `.toast-viewport` gap)。 */
+const TOAST_GAP = 8;
+
+/**
+ * 按高度决定哪些 toast 显示。heights 从**最新**到最旧;返回同序的是否显示。
+ * Ported from VSCode src/vs/workbench/browser/parts/notifications/notificationsToasts.ts `layoutContainer`(MIT):
+ * 只有一条时可用全部高度,多条时一共只给 0.618 倍(一摞通知不顶到窗口上沿),放不下的隐藏。
+ * 差异:toast 间距计入;最新一条总是显示(它的 max-height 就是可用高度,正文过长在 toast 内滚动,见 Toast.css),
+ * VSCode 最新一条超高时也隐藏(其正文已截到 1000 字符)。
+ */
+export function fitToasts(heights: readonly number[], available: number, gap: number = TOAST_GAP): boolean[] {
+  let singleToastHeightToGive = available;
+  let multipleToastsHeightToGive = Math.round(available * 0.618);
+  let visibleToasts = 0;
+  return heights.map((height, i) => {
+    const used = height + (i > 0 ? gap : 0);
+    singleToastHeightToGive -= used;
+    multipleToastsHeightToGive -= used;
+    const makeVisible =
+      visibleToasts < MAX_VISIBLE_NOTIFICATIONS &&
+      (visibleToasts === 0 ? i === 0 || singleToastHeightToGive >= 0 : multipleToastsHeightToGive >= 0);
+    if (makeVisible) visibleToasts++;
+    return makeVisible;
+  });
+}
+
+/**
+ * 视口里 toast 可用的高度 = 视口底边到窗口上沿(主窗 macOS 有应用内标题栏时到标题栏底边)再留 TOAST_EDGE_GAP
+ *(VSCode computeMaxDimensions:工作台高减状态栏 / 标题栏 / 上下边距);写进 --toast-max-height(单条 toast 的上限),
+ * 再按 fitToasts 隐藏放不下的旧 toast。
+ */
+export function layoutToastViewport(viewport: HTMLElement): void {
+  const doc = viewport.ownerDocument;
+  const top = (doc.querySelector('[data-titlebar]')?.getBoundingClientRect().bottom ?? 0) + TOAST_EDGE_GAP;
+  const available = Math.floor(viewport.getBoundingClientRect().bottom - top);
+  const toasts = [...viewport.querySelectorAll<HTMLElement>(':scope > .toast')].reverse();
+  // 量高度前先全部显示(display: none 量不到);同一次同步布局内完成,不会闪
+  for (const toast of toasts) toast.removeAttribute(TOAST_OVERFLOW_ATTR);
+  // 没有布局信息(未挂到可见窗口)→ 不限制
+  if (available <= 0) {
+    viewport.style.removeProperty('--toast-max-height');
+    return;
+  }
+  viewport.style.setProperty('--toast-max-height', `${String(available)}px`);
+  const shown = fitToasts(
+    toasts.map((toast) => toast.getBoundingClientRect().height),
+    available,
+  );
+  toasts.forEach((toast, i) => {
+    if (shown[i]) return;
+    // 焦点在要隐藏的 toast 里 → 先还回进入通知之前的位置(不让焦点掉到 body)
+    if (toast.contains(doc.activeElement)) restoreFocusFromToast(toast);
+    toast.setAttribute(TOAST_OVERFLOW_ATTR, '');
+  });
 }
 
 export function ToastViewport(): ReactNode {
@@ -102,8 +165,20 @@ function ToastViewportContent({
   const t = useT();
   const visible = selectVisibleNotifications(notifications);
   const dismissLabel = t('notifications.dismiss');
+  const viewportRef = useRef<HTMLDivElement>(null);
+  // 窗口矮时只显示放得下的(VSCode notificationsToasts.layout):通知变化与本窗口尺寸变化时重排。
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    const win = viewport?.ownerDocument.defaultView;
+    if (!viewport || !win) return;
+    const layout = (): void => layoutToastViewport(viewport);
+    layout();
+    win.addEventListener('resize', layout);
+    return () => win.removeEventListener('resize', layout);
+  }, [visible]);
   return (
     <div
+      ref={viewportRef}
       // a11y(A113 同族):aria-label 须挂有语义 role 才能形成可导航区域 → role="region"
       // 让 toast 容器成为命名「通知」landmark/region,SR 可按区域回看通知栈(此前 label 挂
       // 无 role div 无效)。

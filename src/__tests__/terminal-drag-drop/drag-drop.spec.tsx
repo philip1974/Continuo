@@ -35,6 +35,8 @@ vi.mock('@/lib/co-api', () => ({
 vi.mock('@/i18n', () => ({
   useT: () => (key: string, params?: { count?: number }) =>
     params?.count === undefined ? key : `${key}:${params.count}`,
+  // NotificationsProvider 播报新通知时取等级前缀文案
+  t: (key: string) => key,
 }));
 
 type TestDataTransfer = DataTransfer & {

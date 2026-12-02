@@ -148,6 +148,8 @@ export function TitleBar() {
 
   return (
     <header
+      // 通知 toast 的可用高度量到标题栏底边为止(ToastViewport layoutToastViewport)
+      data-titlebar=""
       style={counterZoom === undefined ? undefined : { zoom: counterZoom }}
       className="flex h-9 shrink-0 items-center justify-center border-b border-line bg-panel/40 text-xs text-fg-muted select-none [-webkit-app-region:drag]">
       {/* ⌘ 点击 / 右键标题 → 代理文件的逐级路径菜单(原生菜单,点一级在 Finder 中显示;VSCode browserTitlebarPart:mac 上

@@ -80,6 +80,33 @@ test('强制颜色:设置开关开 / 关轨道底色不同,滑块与轨道可区
   expect(off.thumb).not.toBe(off.track);
 });
 
+test('强制颜色:不确定进度条扫动段为 Highlight(不与 Canvas 背景同色);Spinner 头部与轨道颜色不同', async ({ window }) => {
+  await window.emulateMedia({ forcedColors: 'active' });
+  const colors = await window.evaluate(() => {
+    const host = document.createElement('div');
+    host.innerHTML =
+      '<div class="wm-progress" style="width:100px"><div class="wm-progress-bit"></div></div>' +
+      '<div class="wm-spinner"></div>' +
+      '<div class="probe" style="forced-color-adjust:none;background-color:Highlight"></div>';
+    document.body.append(host);
+    const bit = getComputedStyle(host.querySelector('.wm-progress-bit')!);
+    const spinner = getComputedStyle(host.querySelector('.wm-spinner')!);
+    const out = {
+      bit: bit.backgroundColor,
+      canvas: getComputedStyle(document.body).backgroundColor,
+      highlight: getComputedStyle(host.querySelector('.probe')!).backgroundColor,
+      head: spinner.borderTopColor,
+      track: spinner.borderRightColor,
+    };
+    host.remove();
+    return out;
+  });
+  expect(colors.bit).toBe(colors.highlight);
+  expect(colors.bit).not.toBe(colors.canvas);
+  expect(colors.head).toBe(colors.highlight);
+  expect(colors.head).not.toBe(colors.track);
+});
+
 test('正常模式:命令面板选中项不画强制颜色轮廓(规则只在 forced-colors 内)', async ({ window }) => {
   await window.emulateMedia({ forcedColors: 'none' });
   await openCommandPalette(window);

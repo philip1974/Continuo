@@ -161,6 +161,16 @@ describe('强制颜色:design 组件专有部件', () => {
     expect(dot).toMatch(/background-color:\s*CanvasText/);
   });
 
+  it('ProgressBar 扫动段 Highlight(只靠底色,否则抹成 Canvas 看不见);Spinner 头部 Highlight、轨道 GrayText(否则整圈同色看不出转动)', () => {
+    const bit = bodyOf(forcedBlock(css('src/design/ProgressBar.css')), '.wm-progress-bit');
+    expect(bit).toMatch(/forced-color-adjust:\s*none/);
+    expect(bit).toMatch(/background-color:\s*Highlight/);
+    const spinner = bodyOf(forcedBlock(css('src/design/Spinner.css')), '.wm-spinner');
+    expect(spinner).toMatch(/forced-color-adjust:\s*none/);
+    expect(spinner).toMatch(/border-color:\s*GrayText/);
+    expect(spinner).toMatch(/border-top-color:\s*Highlight/);
+  });
+
   it('MenuItem:原生聚焦 2px Highlight 实线,悬停 1px Highlight 虚线', () => {
     const FC = forcedBlock(css('src/design/MenuItem.css'));
     expect(bodyOf(FC, '.wm-menu-item:focus-visible:not(:disabled)')).toMatch(/outline:\s*2px solid Highlight/);
