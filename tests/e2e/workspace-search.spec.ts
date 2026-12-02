@@ -114,6 +114,54 @@ test('正则模式下编辑器选区带入查询框时按字面转义', async ({
   await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
 });
 
+// VSCode SearchView.updateTextFromFindWidget(第 150 轮):焦点在编辑器查找框时不带入边输入边跳转留下的编辑器选区;查找框里
+// 只有光标 → 不带入;有选中文字 → 带入查找词(不转义)并同步区分大小写 / 全字匹配 / 正则
+test('焦点在代码编辑器查找框:只有光标不带入;全选后带入查找词与正则选项,不带入编辑器里的匹配文字', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'fw.ts'), 'const QZXBAR = 1;\nconst x = qzxBAR;\n');
+  await openWorkspaceFile(window, ['fw.ts']);
+  const line = window.locator('main .cm-content .cm-line').nth(2);
+  await expect(window.locator('main .cm-content .cm-line').first()).toHaveText('const QZXBAR = 1;', { timeout: 10_000 });
+  await line.click(); // 末尾空行:⌘F 不带入单词
+  await window.keyboard.press('ControlOrMeta+KeyF');
+  const find = window.locator('main .cm-search [name="search"]');
+  await expect(find).toBeFocused();
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+KeyR' : 'Alt+KeyR');
+  await window.keyboard.type('qzx.a');
+  await expect.poll(() => window.evaluate(() => document.querySelector('main .cm-selectionBackground') !== null)).toBe(true);
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  const input = window.getByRole('textbox', { name: QUERY });
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toHaveValue('');
+  const regex = toggle(window, /^(使用正则表达式|Use Regular Expression|정규식 사용)$/);
+  await expect(regex).toHaveAttribute('aria-pressed', 'false');
+
+  await find.click();
+  await window.keyboard.press('ControlOrMeta+A');
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toHaveValue('qzx.a');
+  await expect(regex).toHaveAttribute('aria-pressed', 'true');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 2), { timeout: 10_000 });
+});
+
+test('焦点在 Markdown 查找条的查找框:全选后 ⇧⌘F 带入查找词(不带入编辑器里的匹配文字)', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'fw.md'), '# Doc\n\nThe MDNEEDLE word and mdneedle again.\n');
+  await openWorkspaceFile(window, ['fw.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror');
+  await expect(pm.locator('h1')).toHaveText('Doc', { timeout: 10_000 });
+  await pm.locator('h1').click();
+  await window.keyboard.press('ControlOrMeta+KeyF');
+  const find = window.getByRole('textbox', { name: /^(查找|Find|찾기)$/ });
+  await expect(find).toBeFocused();
+  await window.keyboard.type('mdneed');
+  await window.keyboard.press('ControlOrMeta+A');
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  const input = window.getByRole('textbox', { name: QUERY });
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toHaveValue('mdneed');
+});
+
 // VSCode:无结果提示只在搜索完成时给出;结果之后被全部移除只更新计数
 test('结果被全部移除后只显示 0 计数,不提示「未找到结果」', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'gone.md'), 'dismissneedle\n');

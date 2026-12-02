@@ -54,7 +54,7 @@ import { t } from '@/i18n';
 import { FIND_OPTION_GLYPHS, FIND_OPTIONS, FIND_OPTIONS_GROUP_KEY, findOptionTooltip, type FindOption } from '@/lib/find-options';
 import { hotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
-import { editorFindHistory, formatFindCount, type FindCountState } from './find-widget-model';
+import { editorFindHistory, formatFindCount, registerFindWidgetInput, type FindCountState } from './find-widget-model';
 import { MatchScan } from './find-match-scan';
 import { buildReplaceStringWithCasePreserved } from './find-preserve-case';
 import { LiteralSearchQuery, escapeRegExpCharacters, literalSearchHighlighter } from './literal-search';
@@ -766,6 +766,9 @@ class FindWidget {
   private scan: MatchScan | null = null;
   private sliceTimer: ReturnType<typeof setTimeout> | undefined;
   private rescanTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 查找历史:条目全窗口共享,↑ / ↓ 导航位置本查找框独立(VSCode 每个 HistoryInputBox 自己的 HistoryNavigator)。 */
+  private readonly history = editorFindHistory.forInput();
+  private unregisterInput: (() => void) | null = null;
 
   constructor(private readonly view: EditorView) {
     this.sync(true);
@@ -1034,15 +1037,24 @@ class FindWidget {
     panel.addEventListener('compositionstart', this.onCompositionStart);
     panel.addEventListener('compositionend', this.onCompositionEnd);
     this.input?.addEventListener('keydown', this.onKeyDown);
+    // 焦点在查找框时 ⇧⌘F 带入查找词与选项(VSCode SearchView.updateTextFromFindWidget,见 panels/Search/editor-selection-seed)
+    this.unregisterInput = this.input
+      ? registerFindWidgetInput(this.input, () => {
+          const q = getSearchQuery(this.view.state);
+          return { search: q.search, matchCase: q.caseSensitive, wholeWord: q.wholeWord, isRegex: q.regexp };
+        })
+      : null;
     this.composing = false;
     this.resetStart();
-    editorFindHistory.resetCursor();
+    this.history.resetCursor();
   }
 
   private detach(): void {
     if (!this.panel) return;
     // 关闭面板时查找框里的词也进历史(VSCode 同)
-    if (this.input) editorFindHistory.add(this.input.value);
+    if (this.input) this.history.add(this.input.value);
+    this.unregisterInput?.();
+    this.unregisterInput = null;
     this.panel.removeEventListener('keydown', this.onPanelKeyDownCapture, true);
     this.panel.removeEventListener('keyup', this.onPanelKeyUpCapture, true);
     this.panel.removeEventListener('click', this.onPanelClickCapture, true);
@@ -1067,7 +1079,7 @@ class FindWidget {
   private readonly onInput = (event: Event): void => {
     const target = event.target;
     if (target !== this.input && target !== this.replaceInput) return;
-    if (target === this.input) editorFindHistory.resetCursor();
+    if (target === this.input) this.history.resetCursor();
     if (this.composing || (event as InputEvent).isComposing) return;
     this.commit(target === this.input);
   };
@@ -1134,7 +1146,7 @@ class FindWidget {
     const input = this.input;
     if (!input) return;
     if (event.key === 'Enter') {
-      editorFindHistory.add(input.value);
+      this.history.add(input.value);
       // 计数已完整:用已数到的匹配跳转,不再让默认面板的 findNext 重新整篇搜索(罕见词在大文档上一次 ~0.5s);空匹配前进见 stepMatch
       event.preventDefault();
       event.stopPropagation();
@@ -1143,7 +1155,7 @@ class FindWidget {
     }
     if (event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
-    const term = event.key === 'ArrowUp' ? editorFindHistory.previous(input.value) : editorFindHistory.next();
+    const term = event.key === 'ArrowUp' ? this.history.previous(input.value) : this.history.next();
     if (term === undefined) return;
     // 同输入:提交并从起点跳到第一个匹配(VSCode 历史翻页经 inputBox.onDidChange,同 findOnType)
     input.value = term;

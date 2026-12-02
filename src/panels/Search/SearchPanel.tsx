@@ -237,8 +237,10 @@ export function SearchPanel() {
       return;
     }
     if (rows.length === 0) return;
+    // 无活动行(指针获焦不设默认行):↑ / ↓ / Home / End / 翻页从第一行起算(VSCode list.focusNext / focusPrevious 无焦点项时聚焦
+    // 第一项);→ / ← / Enter / Space 消费按键但不作用于任何行(list.expand / collapse / select / toggleExpand 无焦点项时不做事)
     const cur = activeIndex < 0 ? 0 : activeIndex;
-    const row = rows[cur]!;
+    const row = activeIndex < 0 ? undefined : rows[activeIndex];
     const go = (i: number) => {
       e.preventDefault();
       actions.setActiveKey(rows[Math.max(0, Math.min(rows.length - 1, i))]!.key);
@@ -261,19 +263,22 @@ export function SearchPanel() {
         return go(pageNavTarget(dir, activeIndex, rows.length, measurePageNavGeometry(el, el.firstElementChild as HTMLElement | null, ROW_HEIGHT)));
       }
       case 'ArrowRight':
-        if (row.kind !== 'file') return;
+        if (row?.kind === 'match') return;
         e.preventDefault();
+        if (!row) return;
         if (row.collapsed) actions.toggleCollapsed(row.file.path, false);
         else go(cur + 1);
         return;
       case 'ArrowLeft':
         e.preventDefault();
+        if (!row) return;
         if (row.kind === 'match') actions.setActiveKey(row.file.path);
         else actions.toggleCollapsed(row.file.path, true);
         return;
       case 'Enter':
       case ' ':
         e.preventDefault();
+        if (!row) return;
         actions.setActiveKey(row.key);
         // 在侧边打开(VSCode search.action.openResultToSide:mac ⌃Enter、其它 Ctrl+Enter;只对匹配行)
         if (row.kind === 'match' && matchesHotkey(OPEN_TO_SIDE_HOTKEY, e.nativeEvent)) void openSearchMatchToSide(row.file, row.index);

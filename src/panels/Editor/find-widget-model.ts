@@ -13,64 +13,113 @@ export const FIND_HISTORY_LIMIT = 50;
 /**
  * 查找词历史(VSCode HistoryNavigator 语义):去重(再次加入移到最新)、最多 50 条;↑ 先把当前输入记入再往前翻,
  * 到最旧停住;↓ 往回,越过最新回到空输入。
+ *
+ * 条目可被多个输入框共享(forInput),导航位置按实例独立(VSCode 每个 HistoryInputBox 自己的 HistoryNavigator):
+ * 导航位置记成「本框翻到的那条」而不是下标,别的输入框记入 / 挪动条目不会让它指到别的词。
  */
 export class FindHistory {
-  private items: string[] = [];
-  /** 导航位置;items.length = 未在导航中。 */
-  private cursor = 0;
+  /** 本输入框翻到的条目;undefined = 未在导航中。 */
+  private current: string | undefined;
 
-  constructor(private readonly limit = FIND_HISTORY_LIMIT) {}
+  constructor(
+    private readonly limit = FIND_HISTORY_LIMIT,
+    private readonly shared: { readonly items: string[] } = { items: [] },
+  ) {}
+
+  /** 共享同一份条目、导航位置独立的历史(每个输入框一个)。 */
+  forInput(): FindHistory {
+    return new FindHistory(this.limit, this.shared);
+  }
 
   entries(): readonly string[] {
-    return this.items;
+    return this.shared.items;
+  }
+
+  /** 本框翻到的条目的下标;不在导航中(或那条已被移除)→ -1。 */
+  private cursorIndex(): number {
+    return this.current === undefined ? -1 : this.shared.items.indexOf(this.current);
   }
 
   /**
-   * 记入历史(去重后放到最新,导航复位)。值等于当前导航到的条目时不记入、导航位置保持(VSCode HistoryInputBox.addToHistory
+   * 记入历史(去重后放到最新,导航复位)。值等于本框当前导航到的条目时不记入、导航位置保持(VSCode HistoryInputBox.addToHistory
    * 的 `value !== getCurrentValue()`):翻到旧词后按 Enter / 延迟记入 / 关闭查找框,下一次 ↑ 仍从这条往更早翻。
    */
   add(term: string): void {
     if (!term) return;
-    if (this.cursor < this.items.length && this.items[this.cursor] === term) return;
-    const i = this.items.indexOf(term);
-    if (i >= 0) this.items.splice(i, 1);
-    this.items.push(term);
-    if (this.items.length > this.limit) this.items.splice(0, this.items.length - this.limit);
-    this.cursor = this.items.length;
+    if (term === this.current && this.cursorIndex() >= 0) return;
+    const items = this.shared.items;
+    const i = items.indexOf(term);
+    if (i >= 0) items.splice(i, 1);
+    items.push(term);
+    if (items.length > this.limit) items.splice(0, items.length - this.limit);
+    this.current = undefined;
   }
 
   /** 输入框被用户改动 / 重新打开:下次 ↑ 从最新开始。 */
   resetCursor(): void {
-    this.cursor = this.items.length;
+    this.current = undefined;
   }
 
   clear(): void {
-    this.items = [];
-    this.cursor = 0;
+    this.shared.items.length = 0;
+    this.current = undefined;
   }
 
   /** ↑:更早的一条;没有更早的返回 undefined(输入框不变)。 */
-  previous(current: string): string | undefined {
-    if (this.cursor >= this.items.length) {
-      this.add(current);
-      const at = current ? this.items.indexOf(current) : -1;
-      this.cursor = at >= 0 ? at : this.items.length;
+  previous(value: string): string | undefined {
+    let at = this.cursorIndex();
+    if (at < 0) {
+      this.add(value);
+      at = value ? this.shared.items.indexOf(value) : -1;
+      if (at < 0) at = this.shared.items.length;
+      this.current = this.shared.items[at];
     }
-    if (this.cursor <= 0) return undefined;
-    this.cursor -= 1;
-    return this.items[this.cursor];
+    if (at <= 0) return undefined;
+    this.current = this.shared.items[at - 1];
+    return this.current;
   }
 
   /** ↓:更新的一条;越过最新返回 ''(清空);已在末尾返回 undefined。 */
   next(): string | undefined {
-    if (this.cursor >= this.items.length) return undefined;
-    this.cursor += 1;
-    return this.cursor < this.items.length ? this.items[this.cursor] : '';
+    const at = this.cursorIndex();
+    if (at < 0) return undefined;
+    this.current = this.shared.items[at + 1];
+    return this.current ?? '';
   }
 }
 
-/** 本窗口所有编辑器共享的查找历史(renderer 每窗一份模块实例,不落盘;VSCode 同为工作台内共享)。 */
+/**
+ * 本窗口所有编辑器共享的查找历史(renderer 每窗一份模块实例,不落盘;VSCode 同为工作台内共享)。各查找框经 forInput()
+ * 取自己的导航位置,不直接在它上面翻历史。
+ */
 export const editorFindHistory = new FindHistory();
+
+/** 编辑器查找控件当前的查找词与选项。 */
+export interface FindWidgetQuery {
+  readonly search: string;
+  readonly matchCase: boolean;
+  readonly wholeWord: boolean;
+  readonly isRegex: boolean;
+}
+
+/** 编辑器查找控件的查找框 → 读它当前查找词与选项的函数(CodeMirror 查找面板、Markdown 查找条挂载时登记)。 */
+const findWidgetInputs = new WeakMap<Element, () => FindWidgetQuery>();
+
+/**
+ * 登记编辑器查找控件的查找框:焦点在这里时 ⇧⌘F 从查找控件带入查找词与选项(VSCode SearchView.updateTextFromFindWidget,
+ * 见 panels/Search/editor-selection-seed)。返回注销函数。
+ */
+export function registerFindWidgetInput(input: Element, query: () => FindWidgetQuery): () => void {
+  findWidgetInputs.set(input, query);
+  return () => {
+    if (findWidgetInputs.get(input) === query) findWidgetInputs.delete(input);
+  };
+}
+
+/** el 是已登记的编辑器查找框 → 它当前的查找词与选项;否则 undefined。 */
+export function findWidgetQueryOf(el: Element): FindWidgetQuery | undefined {
+  return findWidgetInputs.get(el)?.();
+}
 
 export interface FindCountState {
   /** 查找词为空:不显示计数也不标红。 */

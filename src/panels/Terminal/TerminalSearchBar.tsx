@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { IconButton, Input } from '@/design';
 import { translateCount, useT } from '@/i18n';
 import { clampSearchQuery, regexSyntaxError } from '@/lib/search-query';
@@ -6,7 +6,7 @@ import { matchFindOptionHotkey } from '@/lib/find-options';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
 import { isImeComposing } from '@/design/ime';
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from '@/lib/ui-icons';
-import type { FindHistory } from '@/panels/Editor/find-widget-model';
+import { registerFindWidgetInput, type FindHistory } from '@/panels/Editor/find-widget-model';
 import type { SearchApi } from './useTerminal';
 import {
   TERMINAL_SEARCH_HIGHLIGHT_LIMIT,
@@ -31,6 +31,11 @@ interface TerminalSearchBarProps {
    * 向上落在最近的匹配,Enter 继续往更早处找,不绕回缓冲顶部)。缺省 false:Enter 向下(编辑器查找)。
    */
   readonly enterFindsPrevious?: boolean;
+  /**
+   * 编辑器查找条(Markdown 查找):焦点在查找框时 ⇧⌘F 从这里带入查找词与选项(VSCode SearchView.updateTextFromFindWidget,
+   * 见 panels/Search/editor-selection-seed)。缺省 false —— 终端查找不带入(VSCode 同)。
+   */
+  readonly seedsFindInFiles?: boolean;
 }
 
 // 上一个 / 下一个 / 关闭用 SVG 图标(此前是 ASCII「^ v x」,字形大小 / 基线与 Aa / ab / .* 不齐)。模块级预创建。
@@ -67,9 +72,12 @@ export function TerminalSearchBar({
   onClose,
   formatResult,
   label,
-  history,
+  history: sharedHistory,
   enterFindsPrevious = false,
+  seedsFindInFiles = false,
 }: TerminalSearchBarProps) {
+  // 条目与传入的历史共享,↑ / ↓ 导航位置本查找条独立(VSCode 每个 HistoryInputBox 自己的 HistoryNavigator)
+  const history = useMemo(() => sharedHistory?.forInput(), [sharedHistory]);
   const t = useT();
   const inputRef = useRef<HTMLInputElement>(null);
   const result = searchApi.result;
@@ -106,6 +114,18 @@ export function TerminalSearchBar({
     history.resetCursor();
     return () => history.add(termRef.current);
   }, [history]);
+  const optionsRef = useRef(searchApi.options);
+  optionsRef.current = searchApi.options;
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!seedsFindInFiles || !el) return;
+    return registerFindWidgetInput(el, () => ({
+      search: termRef.current,
+      matchCase: optionsRef.current.caseSensitive,
+      wholeWord: optionsRef.current.wholeWord,
+      isRegex: optionsRef.current.regex,
+    }));
+  }, [seedsFindInFiles]);
 
   // 非法正则(VSCode 查找框弹出正则错误):计数区提示「正则表达式无效」,错误信息作 title(悬停可见,也是输入框的
   // 可访问描述)。按不带 flag 的语法校验 —— 终端(xterm SearchAddon)与 Markdown 查找(buildFindRegExp)最终都按它编译。

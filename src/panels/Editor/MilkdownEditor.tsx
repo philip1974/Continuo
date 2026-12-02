@@ -1394,6 +1394,8 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
           // 与代码编辑器查找面板一致:标签「查找」、↑ / ↓ 翻共享的查找历史
           label={t('editor.cm.find')}
           history={editorFindHistory}
+          // 焦点在查找框时 ⇧⌘F 带入查找词与选项(同代码编辑器查找面板,VSCode updateTextFromFindWidget)
+          seedsFindInFiles
         />
       )}
     </div>

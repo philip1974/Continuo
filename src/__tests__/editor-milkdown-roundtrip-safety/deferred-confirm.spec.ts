@@ -51,15 +51,19 @@ describe('deferred irregular-table confirmation', { timeout: 30_000 }, () => {
     expect(tab().milkdownUnsafePending).toBeUndefined(); // 打开时当场解析
     expect(getEffectiveMode(tab())).toBe('edit');
     // 每键只做快判:4 空格嵌套大纲 + 候选表格,整篇解析约 0.3s / 次(审计实测 HEAD 每键 0.55s)。
-    // 用整篇解析的记忆(peekIrregularGfmTable)判定输入时没有解析,不用墙钟(全量并发下墙钟阈值偶发超出)。
+    // 用整篇解析的记忆(peekIrregularGfmTable)判定输入时没有解析;每键快判本身的耗时另量 CPU 时间(见 cpuMs,全量并发下
+    // 墙钟偶发超出):20 键共 < 150ms,平方级快判 / 绕过记忆的整篇解析都会超出。
     const outline = '- Topic\n    - sub point\n\n'.repeat(3_500) + REGULAR;
     type(outline);
     let last = outline;
-    for (let n = 1; n <= 20; n += 1) {
-      last = `${'x'.repeat(n)}${outline}`;
-      type(last);
-      expect(peekIrregularGfmTable(last)).toBeUndefined();
-    }
+    const ms = cpuMs(() => {
+      for (let n = 1; n <= 20; n += 1) {
+        last = `${'x'.repeat(n)}${outline}`;
+        type(last);
+        expect(peekIrregularGfmTable(last)).toBeUndefined();
+      }
+    });
+    expect(ms).toBeLessThan(150);
     expect(tab().milkdownUnsafePending).toBe(true);
     await settle();
     expect(peekIrregularGfmTable(last)).toBe(false); // 停止输入后才解析,且只解析当前文本

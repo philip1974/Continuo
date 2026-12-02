@@ -20,7 +20,7 @@ import { onEditorPathChange, useEditorStore } from '@/stores/editor.store';
 import { isSameOrInsidePath } from '@/lib/path-cross';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { mergeDiskBatch, mergeSortedSearchFiles, searchOpenEditors, searchOverrideKey, searchRelPath } from './open-editor-search';
-import { FindHistory } from '@/panels/Editor/find-widget-model';
+import { FindHistory, type FindWidgetQuery } from '@/panels/Editor/find-widget-model';
 import {
   buildSearchRegExp,
   escapeSearchLiteral,
@@ -129,8 +129,11 @@ interface SearchState {
   cancelSearch(): void;
   /** 清空包含 / 排除后立即重搜(VSCode「在所有文件中重新搜索」)。 */
   searchInAllFiles(): void;
-  /** 聚焦查询框;seed 非空 → 替换查询(编辑器单行选区)。 */
-  requestFocus(seed?: string): void;
+  /**
+   * 聚焦查询框;seed 非空 → 替换查询:字符串 = 编辑器单行选区(正则模式下转义);FindWidgetQuery = 编辑器查找控件的查找词
+   *(不转义,并同步区分大小写 / 全字匹配 / 正则,VSCode updateTextFromFindWidget)。
+   */
+  requestFocus(seed?: string | FindWidgetQuery): void;
   /** 全部折叠 / 展开(VSCode search.action.collapseSearchResults / expandSearchResults)。 */
   collapseAll(): void;
   expandAll(): void;
@@ -235,6 +238,11 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   },
   requestFocus: (seed) => {
     set((s) => ({ focusRequest: s.focusRequest + 1 }));
+    if (typeof seed === 'object') {
+      set({ matchCase: seed.matchCase, wholeWord: seed.wholeWord, isRegex: seed.isRegex });
+      get().setPattern(seed.search);
+      return;
+    }
     // 正则模式下带入的选区按字面转义(VSCode SearchView.updateTextFromSelection → escapeRegExpCharacters)
     if (seed) get().setPattern(get().isRegex ? escapeSearchLiteral(seed) : seed);
   },

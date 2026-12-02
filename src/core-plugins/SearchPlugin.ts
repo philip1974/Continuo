@@ -8,7 +8,7 @@ import { lazyPanel, preloadableLazy } from '@/lib/lazy-panel';
 import { openOrFocusPanel } from '@/shell/dock/dock-api-ref';
 import { SEARCH_PANEL_ID, SIDE_PANEL_INITIAL_WIDTH, SIDE_PANEL_POSITION } from '@/shell/dock/side-panel';
 import { focusNextSearchResult, useSearchStore } from '@/panels/Search/search-store';
-import { editorSelectionSeed } from '@/panels/Search/editor-selection-seed';
+import { findInFilesSeed } from '@/panels/Search/editor-selection-seed';
 import { activeSearchEditorHandle } from '@/panels/SearchEditor/search-editor-open';
 
 const searchPanel = preloadableLazy(() =>
@@ -35,8 +35,8 @@ export default class SearchPlugin extends Plugin {
       categoryKey: 'commands.search.category',
       hotkey: 'mod+shift+f',
       fn: () => {
-        // 先取选区:打开面板会把焦点移到查询框
-        useSearchStore.getState().requestFocus(editorSelectionSeed());
+        // 先取选区 / 查找控件的查找词:打开面板会把焦点移到查询框
+        useSearchStore.getState().requestFocus(findInFilesSeed());
         openOrFocusPanel(
           SEARCH_PANEL_TYPE,
           SEARCH_PANEL_TYPE,

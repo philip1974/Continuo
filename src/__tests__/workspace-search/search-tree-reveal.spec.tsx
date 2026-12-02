@@ -106,6 +106,39 @@ describe('指针获焦不跳回顶部(第 149 轮 1)', () => {
     expect(useSearchStore.getState().activeKey).toBe(matchRowKey('/w/a.ts', 2));
   });
 
+  // VSCode listCommands:list.select(selectElement)/ list.toggleExpand / list.expand / list.collapse 在没有焦点项时什么都不做;
+  // list.focusNext / focusPrevious / focusFirst / focusLast 无焦点项时聚焦第一项(↑ 也是第一项)/ 最后一项
+  it('指针获焦后无活动行:Enter / Space / → / ← 不作用于第一行、不滚动;↓ / ↑ 聚焦第一行,End 最后一行', () => {
+    render(<SearchPanel />);
+    search([file('a.ts', [1, 2]), file('b.ts', [1])]);
+    const pointerFocus = () => {
+      act(() => useSearchStore.setState({ activeKey: null }));
+      fireEvent.mouseDown(rows().at(-1)!);
+      act(() => tree().focus());
+      expect(useSearchStore.getState().activeKey).toBeNull();
+      h.scrollToIndex.mockClear();
+      h.openFile.mockClear();
+    };
+    for (const k of ['Enter', ' ', 'ArrowRight', 'ArrowLeft']) {
+      pointerFocus();
+      const ev = fireEvent.keyDown(tree(), { key: k });
+      expect(ev).toBe(false); // 键已消费(不滚动 / 不翻页),但不作用于任何行
+      expect(useSearchStore.getState().collapsed.size).toBe(0);
+      expect(useSearchStore.getState().activeKey).toBeNull();
+      expect(h.openFile).not.toHaveBeenCalled();
+      expect(h.scrollToIndex).not.toHaveBeenCalled();
+    }
+    pointerFocus();
+    fireEvent.keyDown(tree(), { key: 'ArrowDown' });
+    expect(useSearchStore.getState().activeKey).toBe('/w/a.ts');
+    pointerFocus();
+    fireEvent.keyDown(tree(), { key: 'ArrowUp' });
+    expect(useSearchStore.getState().activeKey).toBe('/w/a.ts');
+    pointerFocus();
+    fireEvent.keyDown(tree(), { key: 'End' });
+    expect(useSearchStore.getState().activeKey).toBe(matchRowKey('/w/b.ts', 0));
+  });
+
   it('键盘获焦(Tab / ⌘↓)无活动行时仍选中第一行(VSCode selectTreeIfNotSelected)', () => {
     render(<SearchPanel />);
     search([file('a.ts', [1, 2])]);

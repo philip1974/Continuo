@@ -441,6 +441,21 @@ describe('S16 非法正则 / 标签 / 历史 / 恢复显示', () => {
     expect(plain.setTerm).not.toHaveBeenCalled();
   });
 
+  // VSCode 每个 HistoryInputBox 自己的 HistoryNavigator:条目共享,翻历史位置按查找条独立
+  it('history:两个查找条共享条目、导航位置独立 —— A 条翻到旧词时 B 条回车记入同一个词照常挪到最新', () => {
+    const history = new FindHistory();
+    for (const w of ['a1', 'b1', 'c1']) history.add(w);
+    const apiA = makeApi({ term: '' });
+    const apiB = makeApi({ term: 'b1' });
+    const a = render(<TerminalSearchBar searchApi={apiA} onClose={vi.fn()} history={history} label="A" />);
+    const b = render(<TerminalSearchBar searchApi={apiB} onClose={vi.fn()} history={history} label="B" />);
+    fireEvent.keyDown(a.getByLabelText('A'), { key: 'ArrowUp' });
+    fireEvent.keyDown(a.getByLabelText('A'), { key: 'ArrowUp' });
+    expect(apiA.setTerm).toHaveBeenLastCalledWith('b1'); // A 停在 b1
+    fireEvent.keyDown(b.getByLabelText('B'), { key: 'Enter' });
+    expect(history.entries()).toEqual(['a1', 'c1', 'b1']);
+  });
+
   it('history:查找条卸载(关闭)时当前词也记入', () => {
     const history = new FindHistory();
     const { unmount } = render(<TerminalSearchBar searchApi={makeApi({ term: 'gamma' })} onClose={vi.fn()} history={history} />);

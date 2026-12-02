@@ -65,6 +65,30 @@ describe('FindHistory', () => {
     expect(h.entries()).toEqual(['a', 'b', 'c', 'z']);
     expect(h.previous('z')).toBe('c');
   });
+
+  // VSCode 每个 HistoryInputBox 有自己的 HistoryNavigator,addToHistory 只与本框的 getCurrentValue 比较:条目共享,导航游标按
+  // 输入框各自独立(多个编辑器的查找面板 / Markdown 查找条)
+  it('forInput:条目共享、导航游标各输入框独立;A 框翻历史不吞掉 B 框的记入', () => {
+    const shared = new FindHistory();
+    const a = shared.forInput();
+    const b = shared.forInput();
+    for (const w of ['a', 'b', 'c']) a.add(w);
+    expect(b.entries()).toEqual(['a', 'b', 'c']);
+    expect(a.previous('')).toBe('c');
+    expect(a.previous('c')).toBe('b'); // A 停在 b
+    b.add('b'); // B 框回车记入 b:不是 B 自己的导航项 → 挪到最新
+    expect(shared.entries()).toEqual(['a', 'c', 'b']);
+    // B 的导航从最新开始,不受 A 的位置影响
+    expect(b.previous('')).toBe('b');
+    expect(b.previous('b')).toBe('c');
+    // A 仍按自己的位置(停在 b)继续往更早翻
+    expect(a.previous('b')).toBe('c');
+    expect(a.previous('c')).toBe('a');
+    expect(a.next()).toBe('c');
+    // resetCursor 只影响本框
+    a.resetCursor();
+    expect(b.previous('c')).toBe('a');
+  });
 });
 
 describe('formatFindCount', () => {

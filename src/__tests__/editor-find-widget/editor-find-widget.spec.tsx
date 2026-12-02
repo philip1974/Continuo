@@ -376,6 +376,25 @@ describe('查找历史(查找框 ↑ / ↓,按窗口共享)', () => {
     expect(field(b, 'search').value).toBe('foo42');
   });
 
+  // VSCode 每个查找框(HistoryInputBox)自己的 HistoryNavigator:addToHistory 只与本框当前翻到的词比较
+  it('条目共享、翻历史位置按查找框独立:A 框翻到旧词时,B 框回车记入同一个词照常挪到最新', async () => {
+    for (const w of ['a1', 'b1', 'c1']) editorFindHistory.add(w);
+    const b = await mount('b1\n', { fileName: 'b.ts' });
+    openFind(b);
+    typeQuery(b, 'b1');
+    const a = await mount(FOO_154, { fileName: 'a.ts' });
+    act(() => a.dispatch({ selection: { anchor: a.state.doc.length } })); // 光标在末尾空行:查找框不带入单词
+    openFind(a);
+    pressInSearch(a, { key: 'ArrowUp', keyCode: 38 });
+    pressInSearch(a, { key: 'ArrowUp', keyCode: 38 });
+    expect(field(a, 'search').value).toBe('b1'); // A 停在 b1
+    pressInSearch(b, ENTER);
+    expect(editorFindHistory.entries().at(-1)).toBe('b1');
+    // A 仍从自己的位置往更早翻
+    pressInSearch(a, { key: 'ArrowUp', keyCode: 38 });
+    expect(field(a, 'search').value).toBe('c1');
+  });
+
   it('关闭面板时查找框里的词也进历史', async () => {
     const view = await mount(FOO_154);
     openFind(view);

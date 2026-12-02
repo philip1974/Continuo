@@ -12,7 +12,12 @@
    `getSelectionTextFromEditor` 从 model 取):不可见字符原样带入(不是显示占位 `•`),选区跨折叠按实际行数判断(折叠行的
    显示文字 `…` 不带入,跨多行 → 不带入);Milkdown 正文(富文本,无对应文本 model)取聚焦时的 DOM 选区文字。「使用正则表达式」开着时带入的选区按字面转义(VSCode
    `SearchView.updateTextFromSelection` → `escapeRegExpCharacters`,与字面量查询同一字符集),仍只匹配选中的那段文字;
-   新建搜索编辑器的入口不转义(VSCode 同)。面板也出现在 dock「⋯」菜单里(注册的面板类型)。
+   新建搜索编辑器的入口不转义(VSCode 同)。焦点在编辑器查找控件的**查找框**(CodeMirror 查找面板 / Markdown 查找条;第 150 轮,
+   VSCode `SearchView.updateTextFromFindWidgetOrSelection` → `updateTextFromFindWidget`)时不取编辑器选区(那是边输入边跳转
+   留下的匹配文字):查找框里只有光标(`search.seedWithNearestWord` 默认关)或查找词为空 → 不带入、保留上次查询;查找框里有
+   选中文字(如 ⌘A)→ 带入查找控件的查找词(不转义)并同步区分大小写 / 全字匹配 / 正则三个开关。替换框不算查找框(VSCode
+   `isFindInputFocused` 只认查找框)→ 照常取编辑器选区;新建搜索编辑器只取编辑器选区(VSCode `openNewSearchEditor` 同)。
+   面板也出现在 dock「⋯」菜单里(注册的面板类型)。
 1a. **面板落点**(`search-panel-placement.spec.ts`;VSCode:搜索是侧栏视图,`openView` 打开在它所在的视图容器 —— 默认侧栏,
    用户拖到别处后在那里;编辑器永远不进侧栏):
    - **新建**(没有 search 面板)→ 主窗 dock 网格**最左侧的独立组**(全高,相当于 VSCode 侧栏位置;多个编辑器组 / 其它组时
@@ -102,7 +107,10 @@
    - 滚动(`search-tree-reveal.spec.tsx`,e2e `search-tree-scroll`;第 149 轮):活动行只在用户导航(键盘、F4 / ⇧F4、单击 /
      右键的行)与面板挂载时滚入视图;结果模型变化(编辑后实时重算、流式结果插到前面、移除)使活动行序号移动时**不滚动**,用户
      滚开的位置保持(VSCode 只在用户导航时 reveal)。指针按下(左键 / 右键)引起的获焦不设默认活动行 —— 单击 / 右键作用于
-     指针下的行,树不跳回顶部;键盘获焦(Tab / ⌘↓)没有活动行时选中第一行。
+     指针下的行,树不跳回顶部;键盘获焦(Tab / ⌘↓)没有活动行时选中第一行。指针获焦后没有活动行时(第 150 轮):Enter /
+     Space / → / ← 消费按键但不作用于任何行(不折叠 / 打开屏幕外的第一行、不滚动;VSCode `list.select` / `toggleExpand` /
+     `expand` / `collapse` 无焦点项时不做事);↑ / ↓ / Home 聚焦第一行、End 最后一行(VSCode `focusNext` / `focusPrevious`
+     无焦点项时从第一项起)。
    - 状态行(`role=status`,`aria-live=polite`):搜索中「正在搜索…」/「{files} 个文件中有 {results} 个结果」(三语单复数)/
      「未找到结果」/ 截断提示「结果过多,只显示了一部分。请缩小搜索范围」/ 文件数上限提示 / 「已跳过 N 个超过 64 MiB 的文件」
      (三语单复数)/ 失败原因(本地化)。文件数上限与跳过大文件的提示在「未找到结果」时同样显示。「未找到结果」只在搜索**结束时**

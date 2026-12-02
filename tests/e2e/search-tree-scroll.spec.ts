@@ -69,6 +69,32 @@ test('新搜索后滚到底右键最后一个匹配:不跳回顶部,菜单作用
   await expect(last).toHaveAttribute('aria-selected', 'true');
 });
 
+// VSCode list.select / toggleExpand / expand / collapse 在没有焦点项时什么都不做(第 150 轮)
+test('滚到中部拖动获焦后按 Space / Enter / ← / →:无活动行,不折叠屏幕外的第一个文件、不跳回顶部', async ({ window, workspaceRoot }) => {
+  seedFiles(workspaceRoot);
+  const { tree } = await searchNeedle(window);
+  await tree.hover();
+  await window.mouse.wheel(0, 1500);
+  await expect.poll(() => scrollTop(tree)).toBeGreaterThan(1000);
+  const top = await scrollTop(tree);
+  const box = (await tree.boundingBox())!;
+  // 拖动(按下与松开在不同行):不触发行的单击,只让结果树获焦
+  await window.mouse.move(box.x + 60, box.y + 40);
+  await window.mouse.down();
+  await window.mouse.move(box.x + 60, box.y + 120, { steps: 4 });
+  await window.mouse.up();
+  await expect(tree).toBeFocused();
+  for (const key of ['Space', 'Enter', 'ArrowLeft', 'ArrowRight']) await window.keyboard.press(key);
+  await window.waitForTimeout(300);
+  expect(Math.abs((await scrollTop(tree)) - top)).toBeLessThan(30);
+  await expect(tree.locator('[aria-selected="true"]')).toHaveCount(0);
+  await tree.hover();
+  await window.mouse.wheel(0, -10_000);
+  await expect.poll(() => scrollTop(tree)).toBe(0);
+  await expect(tree.getByRole('treeitem', { name: /f00\.txt/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(window.locator('main .cm-editor')).toHaveCount(0); // 没有打开任何匹配
+});
+
 test('编辑活动行上方的结果文件:滚开的结果树不被拉回活动行', async ({ window, workspaceRoot }) => {
   seedFiles(workspaceRoot);
   await openWorkspaceFile(window, ['f00.txt']);

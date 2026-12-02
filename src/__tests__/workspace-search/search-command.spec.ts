@@ -5,6 +5,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { EditorState } from '@codemirror/state';
 import { EditorView, highlightSpecialChars } from '@codemirror/view';
+import { SearchQuery, openSearchPanel, setSearchQuery } from '@codemirror/search';
+import { createElement } from 'react';
+import { cleanup, render } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({ openOrFocusPanel: vi.fn() }));
 vi.mock('@/shell/dock/dock-api-ref', async (orig) => ({
@@ -17,11 +20,15 @@ import { coApp } from '@/plugins/co-app';
 import { isCommandAvailable } from '@/plugins/registries/CommandRegistry';
 import { __resetSearchForTest, useSearchStore } from '@/panels/Search/search-store';
 import { SIDEBAR_DEFAULT_WIDTH } from '@/stores/layout-ui.store';
+import { TerminalSearchBar } from '@/panels/Terminal/TerminalSearchBar';
+import { codeEditorFind } from '@/panels/Editor/codemirror-find';
+import type { SearchApi } from '@/panels/Terminal/useTerminal';
 
 const FIND_IN_FILES = 'workbench.action.findInFiles';
 
 beforeEach(() => bootCorePlugins());
 afterEach(async () => {
+  cleanup();
   await shutdownCorePlugins();
   __resetSearchForTest();
   document.body.innerHTML = '';
@@ -118,6 +125,90 @@ describe('命令「在文件中查找」', () => {
     await cmd(FIND_IN_FILES)!.fn();
     expect(useSearchStore.getState().pattern).toBe('old');
     multi.destroy();
+  });
+
+  // VSCode SearchView.updateTextFromFindWidgetOrSelection:焦点在编辑器查找控件的查找框 → updateTextFromFindWidget:
+  // 查找框里没有选中文字(只有光标)→ 不带入;否则带入查找控件的查找词(不转义)并同步区分大小写 / 全字匹配 / 正则。
+  // 替换框不算(isFindInputFocused 只认查找框)→ 照常取编辑器选区。第 150 轮
+  function codeMirrorWithFindPanel(): EditorView {
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: 'const FOOBAR = 1;\nconst x = fooBAR;',
+        selection: { anchor: 6, head: 9 }, // 边输入边跳转留下的选区「FOO」
+        extensions: [codeEditorFind],
+      }),
+      parent: document.body,
+    });
+    openSearchPanel(view);
+    view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: 'foo.a', regexp: true })) });
+    return view;
+  }
+  const findField = (view: EditorView, name: 'search' | 'replace') =>
+    view.dom.querySelector<HTMLInputElement>(`.cm-search input[name="${name}"]`)!;
+
+  it('焦点在 CodeMirror 查找框且有选中文字 → 带入查找词并同步三个选项;只有光标 → 保留上次查询', async () => {
+    useSearchStore.getState().setPattern('old');
+    useSearchStore.getState().toggleOption('wholeWord');
+    const view = codeMirrorWithFindPanel();
+    const input = findField(view, 'search');
+    input.value = 'foo.a';
+    input.focus();
+    input.setSelectionRange(5, 5);
+    await cmd(FIND_IN_FILES)!.fn();
+    expect(useSearchStore.getState()).toMatchObject({ pattern: 'old', isRegex: false, wholeWord: true });
+    input.focus();
+    input.select();
+    await cmd(FIND_IN_FILES)!.fn();
+    expect(useSearchStore.getState()).toMatchObject({ pattern: 'foo.a', isRegex: true, matchCase: false, wholeWord: false });
+    // 非正则查找词在正则模式下也不转义:选项随查找控件改为非正则
+    view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: 'a.b', caseSensitive: true, wholeWord: true })) });
+    input.focus();
+    input.select();
+    await cmd(FIND_IN_FILES)!.fn();
+    expect(useSearchStore.getState()).toMatchObject({ pattern: 'a.b', isRegex: false, matchCase: true, wholeWord: true });
+    view.destroy();
+  });
+
+  it('焦点在 CodeMirror 替换框 → 照常带入编辑器选区(VSCode isFindInputFocused 只认查找框)', async () => {
+    useSearchStore.getState().setPattern('old');
+    const view = codeMirrorWithFindPanel();
+    const replace = findField(view, 'replace');
+    replace.value = 'r';
+    replace.focus();
+    replace.select();
+    await cmd(FIND_IN_FILES)!.fn();
+    expect(useSearchStore.getState().pattern).toBe('FOO');
+    view.destroy();
+  });
+
+  it('焦点在 Markdown 查找条的查找框:同 CodeMirror 查找框(有选中文字带入查找词与选项,只有光标不带入)', async () => {
+    useSearchStore.getState().setPattern('old');
+    const api: SearchApi = {
+      isOpen: true,
+      term: 'foo.a',
+      options: { regex: true, caseSensitive: true, wholeWord: false },
+      result: { index: -1, count: 0 },
+      focusRequest: 1,
+      open: vi.fn(),
+      close: vi.fn(),
+      next: vi.fn(),
+      prev: vi.fn(),
+      setTerm: vi.fn(),
+      setOptions: vi.fn(),
+      clearActiveDecoration: vi.fn(),
+    };
+    const { getByLabelText, unmount } = render(
+      createElement(TerminalSearchBar, { searchApi: api, onClose: vi.fn(), label: 'Find', seedsFindInFiles: true }),
+    );
+    const input = getByLabelText('Find') as HTMLInputElement;
+    input.focus();
+    input.setSelectionRange(5, 5);
+    await cmd(FIND_IN_FILES)!.fn();
+    expect(useSearchStore.getState().pattern).toBe('old');
+    input.select();
+    await cmd(FIND_IN_FILES)!.fn();
+    expect(useSearchStore.getState()).toMatchObject({ pattern: 'foo.a', isRegex: true, matchCase: true, wholeWord: false });
+    unmount();
   });
 
   it('多行选区 / 无选区 / 焦点不在编辑器 → 保留上次查询', async () => {
