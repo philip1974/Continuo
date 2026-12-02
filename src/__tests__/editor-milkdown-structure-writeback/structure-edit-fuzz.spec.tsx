@@ -1100,4 +1100,47 @@ describe('任意两种块变成相邻', () => {
     }
     expect(checked).toBeGreaterThan(PAIR_BLOCKS.length ** 2 * 0.9);
   }, 600_000);
+
+  // 第一百三十六轮:选中夹在中间那段的文字按 ⇧Enter(换成硬换行)→ 只含硬换行的段落写出来什么都没有,两侧的块照样相邻。
+  // 此前不当它是空段落:同符号的两个列表原样拼接并成一个列表(缩进代码块并进列表项),且没报告写不出
+  it('夹在中间的段落换成只含硬换行(选中文字 ⇧Enter)后保存:读回的顶层块与编辑器里一致(不算只含硬换行的段落),不报告写不出', async () => {
+    let checked = 0;
+    for (const a of PAIR_BLOCKS) {
+      for (const b of PAIR_BLOCKS) {
+        const doc = `${a}\n\nMIDDLE\n\n${b}\n`;
+        if (isMilkdownUnsafe(doc)) continue;
+        const o = await open(doc);
+        o.view.state.doc.forEach((node, pos) => {
+          if (node.textContent === 'MIDDLE') setSel(o.view, pos + 1, pos + node.nodeSize - 1);
+        });
+        key(o.view, 'Enter', { shift: true });
+        const out = o.crepe.getMarkdown();
+        const label = `${JSON.stringify(a)} + ${JSON.stringify(b)}\nOUT: ${JSON.stringify(out)}`;
+        expect(o.blocks.lossy(), `报告写不出\n${label}`).toBe(false);
+        const back = o.parse(out);
+        expect(flowKids(topBlocks(back)).map((n) => n.type.name), `读回的顶层块变了\n${label}`).toEqual(
+          flowKids(topBlocks(o.view.state.doc)).map((n) => n.type.name),
+        );
+        expect(equivalentBlock(back, o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
+        checked += 1;
+        await closeAll();
+      }
+    }
+    expect(checked).toBeGreaterThan(PAIR_BLOCKS.length ** 2 * 0.9);
+  }, 600_000);
+
+  it('引用 / 列表项里两个列表之间的段落换成只含硬换行后保存:两个列表不并成一个,不报告写不出', async () => {
+    for (const doc of ['> - a\n>\n> MIDDLE\n>\n> - b\n', '- x\n\n  - a\n\n  MIDDLE\n\n  - b\n', '> 1. a\n>\n> MIDDLE\n>\n> 2. b\n']) {
+      const o = await open(doc);
+      o.view.state.doc.descendants((node, pos) => {
+        if (node.type.name === 'paragraph' && node.textContent === 'MIDDLE') setSel(o.view, pos + 1, pos + node.nodeSize - 1);
+      });
+      key(o.view, 'Enter', { shift: true });
+      const out = o.crepe.getMarkdown();
+      const label = `IN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}`;
+      expect(o.blocks.lossy(), `报告写不出\n${label}`).toBe(false);
+      expect(equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
+      await closeAll();
+    }
+  });
 });

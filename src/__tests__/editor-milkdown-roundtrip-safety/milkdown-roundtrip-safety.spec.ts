@@ -320,8 +320,11 @@ describe('isMilkdownUnsafe', () => {
       if (expected) expect(quickMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)}`).not.toBe(false);
       expect(isMilkdownUnsafe(doc), `round ${round}: ${JSON.stringify(doc)}`).toBe(expected);
     }
-    expect(irregular).toBeGreaterThan(rounds * 0.02);
-    expect(mathMatters).toBeGreaterThan(rounds * 0.002);
+    // 生成器覆盖面(比例)只在轮数够多时有统计意义:FUZZ_N 小(如 150)时不规整表格只有几个,按比例判会随种子误报(第一百三十六轮)
+    if (rounds >= 1000) {
+      expect(irregular).toBeGreaterThan(rounds * 0.02);
+      expect(mathMatters).toBeGreaterThan(rounds * 0.002);
+    }
   }, 60_000);
 
   it('does not flag empty or broken wiki-link delimiters', () => {

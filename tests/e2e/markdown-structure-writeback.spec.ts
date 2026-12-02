@@ -729,6 +729,18 @@ async function selectBetween(window: Page, from: string, to: string, toEnd: bool
   await expect.poll(() => window.evaluate(() => document.getSelection()?.toString() ?? '')).toContain(from);
 }
 
+// 第一百三十六轮:两个列表之间那段的文字选中按 Shift+Enter(段落只剩硬换行,写出来什么都没有)→ 此前两个列表原样拼接,
+// 重新打开并成一个列表(没报告写不出)
+test('选中两个列表之间那段的文字按 Shift+Enter → ⌘S:后一个列表换符号,重新打开仍是两个列表', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'hardbreak-between-lists.md', '- a\n\nmid\n\n- b\n');
+  await selectBetween(window, 'mid', 'mid', true);
+  await window.keyboard.press('Shift+Enter');
+  await saved(window, file, '- a\n\n* b\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeHidden({ timeout: 5_000 });
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  await expect(window.locator(`${PM} > ul`)).toHaveCount(2);
+});
+
 // 第九十六轮审计 B 组 1:选区末端落在软换行上加粗(软换行带上标记)→ 此前整段写不出,磁盘不变、一直脏
 test('选中一行到下一行开头 ⌘B → ⌘S:换行写在加粗外,照常保存', async ({ window, workspaceRoot }) => {
   const file = await openInEdit(window, workspaceRoot, 'soft-bold.md', 'Soft\nwrapped line\nthird\n\nOther para.\n');

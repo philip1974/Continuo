@@ -106,9 +106,17 @@ const COMPATIBLE: Readonly<Record<string, readonly string[]>> = {
   tableRow: ['table_header_row', 'table_row'],
 };
 
-/** 空段落:序列化时丢弃(见 milkdown-markdown-style),不算块。 */
+/**
+ * 空段落:序列化时丢弃(见 milkdown-markdown-style),不算块。只含硬换行的段落(选中段落文字按 ⇧Enter)同样写不出任何内容
+ *(段首 / 段末硬换行不写),也不算块:否则它两侧的块看似不相邻,同符号的两个列表原样拼接并成一个(第一百三十六轮)。
+ */
 function isEmptyParagraph(node: PmNode): boolean {
-  return node.type.name === 'paragraph' && node.childCount === 0;
+  if (node.type.name !== 'paragraph') return false;
+  let empty = true;
+  node.forEach((child) => {
+    if (child.type.name !== 'hardbreak') empty = false;
+  });
+  return empty;
 }
 
 function blockChildren(node: PmNode): PmNode[] {
