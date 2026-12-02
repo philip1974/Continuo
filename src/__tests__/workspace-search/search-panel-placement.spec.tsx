@@ -11,6 +11,7 @@ import { markDockLayoutRestored, openOrFocusPanel, setDockApi } from '@/shell/do
 import { mainWindowAddPosition, trackGroupMru } from '@/shell/dock/group-mru';
 import { __resetSidePanelWidthMemoryForTest, keepSidePanelWidth, SIDE_PANEL_MIN_WIDTH } from '@/shell/dock/side-panel-width';
 import { closeVisiblePanelOfType } from '@/shell/dock/visible-panel-type';
+import { findInFolders } from '@/panels/Search/find-in-folder';
 import { SEARCH_PANEL_ID } from '@/shell/dock/side-panel';
 import { HeaderActions } from '@/shell/dock/HeaderActions';
 import { resetDockLayout } from '@/shell/dock/layout.default';
@@ -261,5 +262,69 @@ describe('搜索组保持自身宽度', () => {
     await findInFiles();
     await settle();
     expect(width(api)).toBe(560 - 220);
+  });
+
+  // 第 171 轮 A1-2:搜索关着时执行「重置布局」不清记住的宽 → 再打开仍是重置前的宽(搜索开着时重置回 280)。
+  // VSCode 重置布局把侧栏宽回到默认 → 重置清掉记住的宽。
+  it('侧栏组关着时重置布局 → 再打开回到侧栏默认宽', async () => {
+    const { api } = dockWith('editor');
+    await findInFiles();
+    await settle();
+    search(api)!.group.api.setSize({ width: 450 });
+    await settle();
+    closeVisiblePanelOfType(SEARCH_PANEL_ID);
+    await vi.waitFor(() => expect(search(api)).toBeUndefined());
+    await settle();
+    resetDockLayout(api);
+    await settle();
+    await findInFiles();
+    await settle();
+    expect(width(api)).toBe(SIDEBAR_DEFAULT_WIDTH);
+  });
+});
+
+// 第 171 轮 A1-3:搜索与调试同为侧栏视图(VSCode 侧栏一次显示一个视图容器)。调试侧栏组已开时 ⇧⌘F / 在文件夹中查找 / 「⋯」菜单
+// 新建搜索 → 作为 tab 加进该组(与调试打开时加入已有搜索组对称),不另起一列侧栏组。
+describe('已有调试侧栏组:新建搜索加入该组', () => {
+  const withDebug = () => {
+    const ctx = dockWith('editor');
+    ctx.api.addPanel({ id: 'debug-1', component: 'debug', title: 'debug', position: { direction: 'left' } });
+    ctx.api.getPanel('editor')!.api.setActive();
+    return ctx;
+  };
+
+  it('⇧⌘F → [[debug-1, search], [editor]],搜索为该组活动面板', async () => {
+    const { api } = withDebug();
+    await findInFiles();
+    expect(gridLeaves(api)).toEqual([['debug-1', 'search'], ['editor']]);
+    expect(search(api)!.group.activePanel).toBe(search(api));
+  });
+
+  it('在文件夹中查找 → 同样加入调试组', async () => {
+    const { api } = withDebug();
+    findInFolders('/w', ['/w/src']);
+    await vi.waitFor(() => expect(search(api)).toBeDefined());
+    expect(gridLeaves(api)).toEqual([['debug-1', 'search'], ['editor']]);
+  });
+
+  it('组右上「⋯」菜单 → 搜索:同样加入调试组', async () => {
+    const { api } = withDebug();
+    const group = api.getPanel('editor')!.group as IDockviewGroupPanel;
+    render(<HeaderActions {...({ containerApi: api, group, activePanel: group.activePanel } as unknown as Parameters<typeof HeaderActions>[0])} />);
+    fireEvent.click(screen.getByRole('button', { name: t('shell.dock.open_view') }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('menuitem', { name: /^(搜索|Search|검색)/ }));
+    });
+    expect(gridLeaves(api)).toEqual([['debug-1', 'search'], ['editor']]);
+  });
+
+  it('重置布局 → 搜索与调试回到最左侧同一个侧栏组', async () => {
+    const { api } = withDebug();
+    await findInFiles();
+    search(api)!.api.moveTo({ group: api.getPanel('editor')!.group, position: 'right' });
+    resetDockLayout(api);
+    expect(gridLeaves(api)).toHaveLength(2);
+    expect(gridLeaves(api)[1]).toEqual(['editor']);
+    expect([...gridLeaves(api)[0]!].sort()).toEqual(['debug-1', 'search']);
   });
 });

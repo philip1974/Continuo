@@ -225,9 +225,10 @@ export function IconSidebar() {
       onKeyDown={(e) => void handleRovingKeyDown(e, 'vertical')}
       className="flex w-12 shrink-0 flex-col items-center justify-between border-r border-line bg-panel py-2">
       {/* 矮窗口里图标多时上半部分纵向滚动(隐藏滚动条;roving 聚焦时浏览器滚入视图),图标不被压扁,底部设置区始终可见
-          (VSCode 活动栏底部全局操作始终可见;上半部分溢出的「…」菜单未做)。滚动容器会裁剪:占满栏宽、上下各借 4px 内边距
-          (-my-1 py-1,位置不变),给按钮外 4px 的焦点描边留出空间。 */}
-      <div className="-my-1 flex min-h-0 w-full flex-col items-center gap-1 overflow-y-auto py-1 [scrollbar-width:none] [&>*]:shrink-0">
+          (VSCode 活动栏底部全局操作始终可见;上半部分溢出的「…」菜单未做)。滚动容器会裁剪:占满栏宽、上下各留 4px 内边距给按钮外 4px 的焦点描边;
+          上方向栏的 py-2 借 4px(-mt-1,图标位置不变),下方再空出 4px(mb-1)—— 溢出时裁剪框不伸进底部设置区,滚到底时
+          最后一个图标与齿轮之间仍有间距(正常高度下 justify-between 的余白吸收它,位置不变)。 */}
+      <div className="-mt-1 mb-1 flex min-h-0 w-full flex-col items-center gap-1 overflow-y-auto py-1 [scrollbar-width:none] [&>*]:shrink-0">
         {renderItem(explorerItem)}
         {renderItem(searchItem)}
         {renderItem(debugItem)}

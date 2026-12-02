@@ -9,17 +9,16 @@ import { SearchQuery, openSearchPanel, setSearchQuery } from '@codemirror/search
 import { createElement } from 'react';
 import { cleanup, render } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ openOrFocusPanel: vi.fn() }));
+const h = vi.hoisted(() => ({ openOrFocusSidePanel: vi.fn() }));
 vi.mock('@/shell/dock/dock-api-ref', async (orig) => ({
   ...(await orig<typeof import('@/shell/dock/dock-api-ref')>()),
-  openOrFocusPanel: h.openOrFocusPanel,
+  openOrFocusSidePanel: h.openOrFocusSidePanel,
 }));
 
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
 import { isCommandAvailable } from '@/plugins/registries/CommandRegistry';
 import { __resetSearchForTest, useSearchStore } from '@/panels/Search/search-store';
-import { SIDEBAR_DEFAULT_WIDTH } from '@/stores/layout-ui.store';
 import { TerminalSearchBar } from '@/panels/Terminal/TerminalSearchBar';
 import { codeEditorFind } from '@/panels/Editor/codemirror-find';
 import type { SearchApi } from '@/panels/Terminal/useTerminal';
@@ -58,17 +57,10 @@ describe('命令「在文件中查找」', () => {
     expect(menu).not.toMatch(/accelerator: '(Shift\+CmdOrCtrl|CmdOrCtrl\+Shift)\+F'/);
   });
 
-  it('执行:打开 / 激活单例 search 面板(新建落在主窗网格最左侧、侧栏默认宽,见 1a)并请求聚焦查询框', async () => {
+  it('执行:打开 / 激活单例 search 面板(新建落在侧栏组 / 主窗网格最左侧,见 1a)并请求聚焦查询框', async () => {
     const before = useSearchStore.getState().focusRequest;
     await cmd(FIND_IN_FILES)!.fn();
-    expect(h.openOrFocusPanel).toHaveBeenCalledWith(
-      'search',
-      'search',
-      'Search',
-      'panels.search.title',
-      { direction: 'left' },
-      SIDEBAR_DEFAULT_WIDTH,
-    );
+    expect(h.openOrFocusSidePanel).toHaveBeenCalledWith('search', 'Search', 'panels.search.title');
     expect(useSearchStore.getState().focusRequest).toBe(before + 1);
   });
 

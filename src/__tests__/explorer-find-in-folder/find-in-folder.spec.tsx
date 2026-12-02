@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ItemInstance, TreeInstance } from '@headless-tree/core';
 
-const h = vi.hoisted(() => ({ openOrFocusPanel: vi.fn() }));
+const h = vi.hoisted(() => ({ openOrFocusSidePanel: vi.fn() }));
 vi.mock('@/shell/dock/dock-api-ref', async (orig) => ({
   ...(await orig<typeof import('@/shell/dock/dock-api-ref')>()),
-  openOrFocusPanel: h.openOrFocusPanel,
+  openOrFocusSidePanel: h.openOrFocusSidePanel,
 }));
 
 import { ContextMenu, type ContextMenuActions } from '@/panels/Explorer/ContextMenu';
@@ -63,7 +63,7 @@ function openMenu(target: FileEntry | null, actions: ContextMenuActions, selecte
 beforeEach(() => {
   setLocale('en');
   __resetSearchForTest();
-  h.openOrFocusPanel.mockClear();
+  h.openOrFocusSidePanel.mockClear();
 });
 afterEach(() => cleanup());
 
@@ -95,7 +95,8 @@ describe('findInFolders:打开搜索视图', () => {
     expect(s.include).toBe('./src, ./docs');
     expect(s.detailsOpen).toBe(true);
     expect(s.focusRequest).toBe(before + 1);
-    expect(h.openOrFocusPanel).toHaveBeenCalledWith('search', 'search', 'Search', 'panels.search.title', { direction: 'left' }, 280);
+    // 落点同 ⇧⌘F(侧栏落点:加入已有侧栏组,否则最左侧;几何见 workspace-search/search-panel-placement)
+    expect(h.openOrFocusSidePanel).toHaveBeenCalledWith('search', 'Search', 'panels.search.title');
   });
 
   it('只有根 → 清空「要包含的文件」,不展开详细信息', () => {
@@ -103,7 +104,7 @@ describe('findInFolders:打开搜索视图', () => {
     findInFolders('/work', ['/work']);
     expect(useSearchStore.getState().include).toBe('');
     expect(useSearchStore.getState().detailsOpen).toBe(false);
-    expect(h.openOrFocusPanel).toHaveBeenCalled();
+    expect(h.openOrFocusSidePanel).toHaveBeenCalled();
   });
 });
 

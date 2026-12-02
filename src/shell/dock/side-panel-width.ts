@@ -32,9 +32,12 @@ export function sidePanelInitialWidth(api: Pick<DockviewApi, 'width'> | null): n
   return Math.max(SIDE_PANEL_MIN_WIDTH, Math.min(closedSideWidth, width - SIDE_PANEL_EDITOR_MIN_WIDTH));
 }
 
-export function __resetSidePanelWidthMemoryForTest(): void {
+/** 忘掉记住的侧栏宽(「重置布局」:VSCode 重置把侧栏宽回到默认,之后再新建侧栏组用默认宽)。 */
+export function forgetClosedSidePanelWidth(): void {
   closedSideWidth = undefined;
 }
+
+export const __resetSidePanelWidthMemoryForTest = forgetClosedSidePanelWidth;
 
 function isSideColumn(api: DockviewApi, group: IDockviewGroupPanel): boolean {
   return (

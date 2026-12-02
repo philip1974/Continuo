@@ -6,6 +6,8 @@
 import type { AddPanelOptions, DockviewApi, IDockviewPanel } from 'dockview-react';
 import { activateDockPanel } from './wrap-panel-close';
 import { mainWindowAddPosition } from './group-mru';
+import { sidePanelAddPosition } from './side-panel';
+import { sidePanelInitialWidth } from './side-panel-width';
 import { focusPanelContentWhenReady } from './panel-focus';
 import {
   activateWindow,
@@ -125,6 +127,21 @@ export function openOrFocusPanel(
   runWhenDockLayoutReady((api) => {
     openOrFocusPanelNow(api, id, component, title, titleKey, position, initialWidth);
   });
+}
+
+/**
+ * 侧栏型单例面板(搜索)打开 / 聚焦:已存在只聚焦不挪动;新建落点同调试(sidePanelAddPosition)—— 已有侧栏组 → 作为 tab
+ * 加进去(VSCode 侧栏一次显示一个视图),否则主窗网格最左侧、初始宽 sidePanelInitialWidth。BDD: src/__tests__/workspace-search/(1a)
+ */
+export function openOrFocusSidePanelNow(api: DockviewApi, id: string, title: string, titleKey?: string): void {
+  const position = sidePanelAddPosition(api);
+  const initialWidth = 'referenceGroup' in position ? undefined : sidePanelInitialWidth(api);
+  openOrFocusPanelNow(api, id, id, title, titleKey, position, initialWidth);
+}
+
+/** openOrFocusSidePanelNow,dock 布局就绪后执行(同 openOrFocusPanel)。 */
+export function openOrFocusSidePanel(id: string, title: string, titleKey?: string): void {
+  runWhenDockLayoutReady((api) => openOrFocusSidePanelNow(api, id, title, titleKey));
 }
 
 /**

@@ -6,6 +6,7 @@ import { mainEditorGroupOrder } from './editor-group-order';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { focusPanelContent, focusPanelContentWhenReady } from './panel-focus';
 import { isSidePanelId, SIDE_PANEL_INITIAL_WIDTH } from './side-panel';
+import { forgetClosedSidePanelWidth } from './side-panel-width';
 
 // Explorer 固定在左侧 sidebar(App.tsx 内的 ExplorerSidebar),不参与 Dockview。
 // 默认布局极简(VSCode 风):只 Editor 占主区。
@@ -47,6 +48,8 @@ export function applyDefaultLayout(
  */
 export function resetDockLayout(api: DockviewApi): void {
   const activeGroupId = useEditorStore.getState().activeGroupId;
+  // 侧栏宽回到默认(VSCode 重置侧栏宽):包括侧栏组此刻关着时记住的宽(BDD: workspace-search 1a)
+  forgetClosedSidePanelWidth();
   if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
   const withPanels = api.groups.filter((g) => g.panels.length > 0);
   if (withPanels.length === 0) {
@@ -83,10 +86,17 @@ export function resetDockLayout(api: DockviewApi): void {
   }
   // 编辑器面板已关 → 建在落点组(各面板移动时不换活动组,活动组可能已随清空被移除)
   applyDefaultLayout(api, main, activeGroupId);
-  // 侧栏面板(搜索)单独成组放回最左侧(VSCode 重置把视图放回侧栏;BDD: workspace-search 1a)。此时 main 是网格最左的组。
+  // 侧栏面板(搜索、调试)一起放回最左侧的同一个侧栏组(VSCode 重置把视图放回侧栏,侧栏是一个 part;BDD: workspace-search 1a)。
+  // 此时 main 是网格最左的组。
+  let side: DockviewGroupPanel | undefined;
   for (const panel of api.panels.filter((p) => isSidePanelId(p.id))) {
+    if (side) {
+      panel.api.moveTo({ group: side, position: 'center', skipSetActive: true });
+      continue;
+    }
     panel.api.moveTo({ group: main, position: 'left', skipSetActive: true });
-    panel.group.api.setSize({ width: SIDE_PANEL_INITIAL_WIDTH });
+    side = panel.group;
+    side.api.setSize({ width: SIDE_PANEL_INITIAL_WIDTH });
   }
   // 微任务里看焦点:等触发处收尾(如命令面板关闭后把焦点还给打开前的元素)。
   queueMicrotask(() => restoreActiveEditorGroupFocus(api, activeGroupId));

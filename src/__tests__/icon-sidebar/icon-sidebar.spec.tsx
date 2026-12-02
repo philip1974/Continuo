@@ -290,6 +290,15 @@ describe('IconSidebar — 矮窗口溢出', () => {
     expect(bottom.querySelector('button[title="设置"]')).not.toBeNull();
     expect(bottom.className.split(' ')).toContain('shrink-0');
   });
+
+  // 第 171 轮 A1-1:-my-1 让溢出时的裁剪框向下伸进齿轮 4px、滚到底时最后图标贴着齿轮 → 只向上借 4px,下方留 4px 外边距
+  //(几何由 e2e window-min-size-layout 验证)
+  it('滚动区只向上借 4px(-mt-1),下方留 4px 外边距(mb-1),不用负的下外边距', () => {
+    const { container } = render(<IconSidebar />);
+    const classes = container.querySelector('aside')!.firstElementChild!.className.split(' ');
+    expect(classes).toEqual(expect.arrayContaining(['-mt-1', 'mb-1', 'py-1']));
+    expect(classes.some((c) => c === '-my-1' || c === '-mb-1')).toBe(false);
+  });
 });
 
 describe('IconSidebar — 无账户 chip', () => {
