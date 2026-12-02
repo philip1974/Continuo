@@ -603,6 +603,20 @@ describe('跳到未渲染区域后复查光标是否在视口内(间隙高度在
     expect(view.scrollDOM.scrollTop).toBe(1000);
   });
 
+  it.each(['wheel', 'pointerdown', 'touchstart'])('跳转后复查前用户自己滚动(%s)→ 不补滚,不把用户拉回;下一次跳转照常复查', (type) => {
+    const { view, flush, setCursorTop } = jumpView();
+    toEnd(view);
+    view.scrollDOM.dispatchEvent(new Event(type, { bubbles: true }));
+    setCursorTop(590);
+    flush();
+    expect(view.scrollDOM.scrollTop).toBe(1000);
+
+    view.dispatch({ selection: { anchor: 0 }, scrollIntoView: true });
+    setCursorTop(-20);
+    flush();
+    expect(view.scrollDOM.scrollTop).toBe(975);
+  });
+
   it('目标在已渲染的范围内(打字、近处移动:行高都已量过)→ 不复查', () => {
     const { view, pending } = jumpView();
     view.dispatch({ selection: { anchor: 3 }, scrollIntoView: true });

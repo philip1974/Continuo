@@ -1,5 +1,7 @@
-// 跳到未渲染区域的选区跳转(⌘↓ / ⌘↑ / PageDown / 转到行 / 查找…,带 scrollIntoView 的事务)之后,下一帧复查主光标是否
-// 完整落在视口内,不在就补滚到最近的一边(VSCode revealPosition 按精确行高一次滚到位;CodeMirror 按估算高度)。
+// 带 scrollIntoView 标志的事务(⌘↓ / ⌘↑ / PageDown / 撤销重做 / 查找面板里的 ⇧⌘L 等)把光标跳到未渲染区域之后,下一帧复查主光标是否
+// 完整落在视口内,不在就补滚到最近的一边(VSCode revealPosition 按精确行高一次滚到位;CodeMirror 按估算高度)。只发
+// EditorView.scrollIntoView 效果的跳转(转到行、查找、冲突导航、⌘D 等)不经此复查。跳转之后用户自己滚动(滚轮 /
+// 指针按下,含拖动滚动条 / 触摸)即不补滚,不把用户拉回(同 markdown-scroll-hold 的「用户操作即停」)。
 // BDD: src/__tests__/editor-state-restart/
 //
 // CodeMirror 的高度表把视口外的行整段估成间隙,间隙高度按估算当时量到的行高记下,之后行高再变也只在间隙被拆开时重估。编辑器
@@ -12,6 +14,8 @@ import { layoutScaleY } from './codemirror-stable-viewport';
 
 /** 同 CodeMirror scrollIntoView 的默认 yMargin。 */
 const MARGIN = 5;
+/** 用户自己滚动的输入(pointerdown 在滚动容器上即含拖动滚动条)。 */
+const USER_EVENTS = ['wheel', 'pointerdown', 'touchstart'] as const;
 
 /** 视图所在窗口(popout 子窗的编辑器用子窗的动画帧)。 */
 const winOf = (view: EditorView): Window => view.dom.ownerDocument.defaultView ?? window;
@@ -20,18 +24,27 @@ class RevealRecheck {
   /** 上一次更新后的渲染范围(跳转目标在它之内 → 行高都已量过,不用复查)。 */
   private rendered: { from: number; to: number };
   private frame = -1;
+  /** 最近一次跳转之后用户自己滚动过(滚轮 / 指针按下 / 触摸)。 */
+  private userScrolled = false;
+  private readonly onUserScroll = (): void => {
+    this.userScrolled = true;
+  };
 
   constructor(private readonly view: EditorView) {
     this.rendered = view.viewport;
+    // 挂在滚动容器上(捕获):滚动条与行号栏不在 contentDOM 内
+    for (const type of USER_EVENTS) view.scrollDOM.addEventListener(type, this.onUserScroll, { capture: true, passive: true });
   }
 
   update(update: ViewUpdate): void {
     const { from, to } = this.rendered;
     this.rendered = update.view.viewport;
+    // 只认事务的 scrollIntoView 标志;只带 EditorView.scrollIntoView 效果的跳转(转到行 / 查找等)不复查
     if (!update.transactions.some((tr) => tr.scrollIntoView)) return;
     const { state } = update;
     const head = state.selection.main.head;
     if (head >= from && head <= to) return;
+    this.userScrolled = false;
     // 本次跳转的滚动在接下来那轮测量的末尾执行:先排一个空请求随那轮测量走,写阶段再约下一帧量
     this.view.requestMeasure({
       key: this,
@@ -40,7 +53,7 @@ class RevealRecheck {
         if (this.frame >= 0) winOf(v).cancelAnimationFrame(this.frame);
         this.frame = winOf(v).requestAnimationFrame(() => {
           this.frame = -1;
-          if (v.state.selection.main.head === head && v.state.doc === state.doc) this.recheck(head);
+          if (!this.userScrolled && v.state.selection.main.head === head && v.state.doc === state.doc) this.recheck(head);
         });
       },
     });
@@ -60,13 +73,14 @@ class RevealRecheck {
         return under > 0 ? -under / scale : over > 0 ? over / scale : 0;
       },
       write: (delta, v) => {
-        if (delta !== 0) v.scrollDOM.scrollTop += delta;
+        if (delta !== 0 && !this.userScrolled) v.scrollDOM.scrollTop += delta;
       },
     });
   }
 
   destroy(): void {
     if (this.frame >= 0) winOf(this.view).cancelAnimationFrame(this.frame);
+    for (const type of USER_EVENTS) this.view.scrollDOM.removeEventListener(type, this.onUserScroll, true);
   }
 }
 
