@@ -51,8 +51,9 @@ import {
   markdownScrollTopOf,
   saveMarkdownModeAnchor,
   saveMarkdownScrollTop,
-  takeMarkdownModeAnchor,
+  takeMarkdownAnchor,
 } from './editor-view-state-cache';
+import { holdScrollAnchor } from './markdown-scroll-hold';
 import {
   parseMarkdownTree,
   posForSourceLine,
@@ -369,10 +370,12 @@ function replaceDocMinimal(view: PmSyncView, next: PmSyncDoc, history: ExternalH
  * `scroller` = 滚动容器(外层 wrapper)。
  */
 interface MarkdownPositionHandle {
-  /** 顶部可见的源码行与光标所在行(只读预览无光标)。 */
-  anchor(scroller: HTMLElement): { topLine: number; cursorLine?: number } | null;
+  /** 顶部可见的源码行、视口顶边在该行之下的像素与光标所在行(只读预览无光标)。 */
+  anchor(scroller: HTMLElement): { topLine: number; topOffset?: number; cursorLine?: number } | null;
   /** 把源码行滚到滚动容器顶边。 */
   scrollToLine(scroller: HTMLElement, line: number): void;
+  /** 滚动容器顶边在源码行位置之下多少像素(量不到 → null)。 */
+  lineOffset(scroller: HTMLElement, line: number): number | null;
   /** 光标移到源码行对应的块(只读预览忽略)。 */
   setCursorLine(line: number): void;
   /**
@@ -664,22 +667,35 @@ function CrepeEditor({
 
     // 定位:用 Milkdown 自己的 remark 处理器把当前内容解析成带行号的 mdast,与文档同步下钻(见 markdown-position-map)。
     // 当前内容 = 最近一次上抛 / 挂载时的内容(文档未变时),否则序列化当前文档 —— 与随后回写进 store 的一致。
+    // 文档 / 基准 / 上抛内容都未变时复用上次的解析结果(切 tab 回来守住阅读位置时每次内容尺寸变化都要量,见 markdown-scroll-hold)
+    let positionMemo: { doc: PmDoc; baseDoc: PmDoc | null; lastEmitted: string; tree: MdNode; markdown: string } | null = null;
     const positionContext = (): { view: PmPositionView; tree: MdNode; markdown: string } => {
       const ctx = crepe.editor.ctx;
       const view = ctx.get<PmPositionView, 'editorView'>('editorView');
       const doc = view.state.doc;
+      const memo = positionMemo;
+      if (memo && memo.doc === doc && memo.baseDoc === baseDoc && memo.lastEmitted === lastEmitted) {
+        return { view, tree: memo.tree, markdown: memo.markdown };
+      }
       const markdown =
         baseDoc === null || doc === baseDoc ? lastEmitted : ctx.get<(d: PmDoc) => string, 'serializer'>('serializer')(doc);
-      return { view, tree: parseMarkdownTree(ctx.get<RemarkLike, 'remark'>('remark'), markdown), markdown };
+      const tree = parseMarkdownTree(ctx.get<RemarkLike, 'remark'>('remark'), markdown);
+      positionMemo = { doc, baseDoc, lastEmitted, tree, markdown };
+      return { view, tree, markdown };
     };
     const position: MarkdownPositionHandle = {
       anchor: (scroller) => {
         try {
           const { view, tree } = positionContext();
           const doc = view.state.doc;
-          const topLine = topVisibleSourceLine(doc, tree, view, scroller.getBoundingClientRect().top);
+          const top = scroller.getBoundingClientRect().top;
+          const topLine = topVisibleSourceLine(doc, tree, view, top);
           if (topLine === null) return null;
-          return readonly ? { topLine } : { topLine, cursorLine: sourceLineAtPos(doc, tree, view.state.selection.head) };
+          const y = viewportYOfSourceLine(doc, tree, view, topLine);
+          const offset = y === null ? null : { topOffset: top - y };
+          return readonly
+            ? { topLine, ...offset }
+            : { topLine, ...offset, cursorLine: sourceLineAtPos(doc, tree, view.state.selection.head) };
         } catch {
           return null; // 未就绪 / 已拆除
         }
@@ -691,6 +707,15 @@ function CrepeEditor({
           if (y !== null) scroller.scrollTop += y - scroller.getBoundingClientRect().top;
         } catch {
           /* 未就绪 / 已拆除 */
+        }
+      },
+      lineOffset: (scroller, line) => {
+        try {
+          const { view, tree } = positionContext();
+          const y = viewportYOfSourceLine(view.state.doc, tree, view, line);
+          return y === null ? null : scroller.getBoundingClientRect().top - y;
+        } catch {
+          return null; // 未就绪 / 已拆除
         }
       },
       setCursorLine: (line) => {
@@ -1131,6 +1156,8 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
     };
   }, []);
   const restoringScrollRef = useRef(false);
+  const stopScrollHoldRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopScrollHoldRef.current?.(), []);
   const groupId = useEditorGroupId();
   // 查找 / 查找下一个·上一个(按键、菜单「编辑 → 查找」、命令面板)转到这里(BDD: src/__tests__/editor-find-keybindings/)
   useEffect(() => {
@@ -1165,7 +1192,10 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
         setMarkdownFindQuery(view, { term: findTermRef.current, ...findOptionsRef.current }, { select: false });
       }
       const el = wrapperRef.current;
-      const anchor = takeMarkdownModeAnchor(tabId, viewMode, groupId);
+      const saved = takeMarkdownAnchor(tabId, groupId);
+      const anchor = saved?.mode !== viewMode ? saved : undefined;
+      // 同模式留下的锚点(切 tab 回来):像素 scrollTop 恢复后按它守住(本地图片异步读入,恢复时尚无高度,见 markdown-scroll-hold)
+      const sameModeAnchor = saved?.mode === viewMode && saved.topOffset !== undefined ? saved : undefined;
       // 恢复期间(到下一帧补齐为止)的滚动是中间值(内容尚未撑开被夹小等),不记进缓存,免得覆盖要恢复的值
       if (el && anchor) {
         restoringScrollRef.current = true;
@@ -1185,6 +1215,14 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
           requestAnimationFrame(() => {
             if (el.scrollTop !== top) el.scrollTop = top;
             restoringScrollRef.current = false;
+            if (sameModeAnchor) {
+              const { topLine, topOffset } = sameModeAnchor;
+              stopScrollHoldRef.current?.();
+              stopScrollHoldRef.current = holdScrollAnchor(el, () => {
+                const offset = position.lineOffset(el, topLine);
+                return offset === null || topOffset === undefined ? null : topOffset - offset;
+              });
+            }
           });
         }
       }

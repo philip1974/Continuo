@@ -16,6 +16,7 @@ import {
   renameEditorViewStates,
   retainEditorViewStates,
   saveMarkdownModeAnchor,
+  takeMarkdownAnchor,
   takeMarkdownModeAnchor,
 } from '../../panels/Editor/editor-view-state-cache';
 import { parseMarkdownTree, sourceLineAtPos, type PmNode, type RemarkLike } from '../../panels/Editor/markdown-position-map';
@@ -105,6 +106,12 @@ describe('锚点存取(editor-view-state-cache)', () => {
     expect(takeMarkdownModeAnchor(TAB, 'preview')).toBeUndefined();
   });
 
+  it('takeMarkdownAnchor 不论模式取出(Milkdown 同模式切回按它守住阅读位置),取一次即清', () => {
+    saveMarkdownModeAnchor(TAB, { mode: 'edit', topLine: 12, topOffset: 30 });
+    expect(takeMarkdownAnchor(TAB)).toEqual({ mode: 'edit', topLine: 12, topOffset: 30 });
+    expect(takeMarkdownAnchor(TAB)).toBeUndefined();
+  });
+
   it('重命名跟随新 id;关闭 tab 丢弃', () => {
     saveMarkdownModeAnchor(TAB, { mode: 'edit', topLine: 7 });
     renameEditorViewStates([[TAB, '/w/x.md']], () => []);
@@ -171,11 +178,12 @@ describe('编辑 / 预览视图(Milkdown)', () => {
     const near = view.state.selection.constructor.near(view.state.doc.resolve(posForSourceLine(view.state.doc, tree, 6)!));
     view.dispatch(view.state.tr.setSelection(near));
     edit.unmount();
-    expect(takeMarkdownModeAnchor(TAB, 'source')).toEqual({ mode: 'edit', topLine: 1, cursorLine: 6 });
+    // topOffset:视口顶边在顶部可见行之下的像素(同模式切回时守住阅读位置用,见 editor-view-state)
+    expect(takeMarkdownModeAnchor(TAB, 'source')).toEqual({ mode: 'edit', topLine: 1, topOffset: 0, cursorLine: 6 });
 
     render(<MilkdownEditor tabId={TAB} fileName={TAB} readonly defaultValue={DOC} />);
     await waitCrepe();
     cleanup();
-    expect(takeMarkdownModeAnchor(TAB, 'source')).toEqual({ mode: 'preview', topLine: 1 });
+    expect(takeMarkdownModeAnchor(TAB, 'source')).toEqual({ mode: 'preview', topLine: 1, topOffset: 0 });
   });
 });

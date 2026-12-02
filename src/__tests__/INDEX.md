@@ -1024,6 +1024,7 @@
 ## [编辑器视图状态按 tab 保留(VSCode 对齐)](./editor-view-state/README.md)
 
 - [`code-editor-view-state.spec.tsx`](./editor-view-state/code-editor-view-state.spec.tsx)
+- [`markdown-scroll-hold.spec.ts`](./editor-view-state/markdown-scroll-hold.spec.ts)
 - [`milkdown-scroll-restore.spec.tsx`](./editor-view-state/milkdown-scroll-restore.spec.tsx)
 
 ## [编辑器视图状态按「编辑器组 + 文件」保存(含折叠区域)](./editor-view-state-groups/README.md)
@@ -1606,6 +1607,7 @@
 
 ## [markdown-editor-style](./markdown-editor-style/README.md)
 
+- [`code-block-active-line.spec.ts`](./markdown-editor-style/code-block-active-line.spec.ts)
 - [`floating-viewport-clamp.spec.tsx`](./markdown-editor-style/floating-viewport-clamp.spec.tsx)
 - [`milkdown-style-override.spec.ts`](./markdown-editor-style/milkdown-style-override.spec.ts)
 - [`wrapper-font-size-var.spec.tsx`](./markdown-editor-style/wrapper-font-size-var.spec.tsx)

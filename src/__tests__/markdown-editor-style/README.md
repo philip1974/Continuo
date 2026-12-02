@@ -19,6 +19,11 @@
   复制按钮保留。
 - 小号次要文字(斜杠菜单分组标题 h6、代码块预览标签如 mermaid「预览」)用 `--md-on-surface-variant`,不用 Crepe 的 on-surface 混 40%
   透明(亮色 4.27:1、高对比度浅色 4.03:1,< 4.5):四主题对 surface-container-low / container / container-high 文本 ≥ 4.5,高对比度 ≥ 7。
+- 代码块的「当前行」(底色 / 当前行号色;高对比度为边框)只在该代码块获焦且可编辑时画:编辑时失焦的代码块不画(否则每块第 1 行
+  都带底),只读预览不画(VSCode Markdown 预览没有当前行)。条件经编辑器根的 `cm-noActiveLine` 类(`code-editor-theme.ts`
+  的 `codeBlockActiveLineGate`)表达,浅 / 深主题与 `high-contrast.css` 共用;普通代码编辑器失焦照画(VSCode
+  `editor.renderLineHighlightOnlyWhenFocus` 默认 false)。
+- 公式原文(KaTeX 未加载 / 排队补渲时)与 KaTeX 错误原文用代码字体 `--wm-editor-font-family`(缺省 `--wm-font-mono`),跟随 `editor.fontFamily`。
 - 列表序号 / 圆点 / 勾选框盒高度与行高按段落同一公式(1.5em 行高 + 上下 4px)随字号计算,任意字号下与首行文字对齐(Crepe 固定 32px 只在 16px 时对齐)。
 
 ## Modules
@@ -36,4 +41,5 @@
 | `milkdown-style-override.spec.ts` | 覆写 CSS 的声明契约(变量接 token、字号继承、内边距 clamp / 手柄下限、表格 auto 布局、列表序号盒随字号、小号次要文字四主题对比度) |
 | `floating-viewport-clamp.spec.tsx` | 斜杠菜单夹回视口中间件(放得下不动 / 右越界左移 / 超宽贴左)、接入 BlockEdit.slashMenu、浮层 max-width 兜底 |
 | `wrapper-font-size-var.spec.tsx` | 外层容器同时写入字号与 `--crepe-base-font-size` |
-| `tests/e2e/markdown-editor-style.spec.ts` | 真实 Electron 计算样式:字体、字号随设置(含代码块占位层)、窄宽内边距与块手柄位置、表头不断词、有序列表序号与首行文字同一行(10 / 28px) |
+| `code-block-active-line.spec.ts` | 代码块当前行条件:失焦 / 只读带 `cm-noActiveLine`,获焦可编辑不带;普通代码编辑器主题不带 |
+| `tests/e2e/markdown-editor-style.spec.ts` | 真实 Electron 计算样式:字体、字号随设置(含代码块占位层)、窄宽内边距与块手柄位置、表头不断词、有序列表序号与首行文字同一行(10 / 28px)、代码块当前行(浅 / 深:失焦 / 预览透明、获焦画、Source 失焦照画) |

@@ -89,7 +89,7 @@
 - 链接下划线(`a[href]`、Milkdown 正文链接)
 - CodeMirror:当前行无底色、`--md-contrast-active-border` 边框(代码编辑器失焦也画:VSCode
   `editor.renderLineHighlightOnlyWhenFocus` 默认 false;Milkdown 内嵌代码块只在可编辑且该代码块获焦时画,只读预览不画 ——
-  VSCode Markdown 预览没有当前行;光标在调试执行行上时执行行淡底不被当前行的透明底盖掉);行号 = 前景,当前行号 = contrast-active;选区淡底 + 边框;
+  VSCode Markdown 预览没有当前行;条件与浅 / 深主题共用编辑器根的 `cm-noActiveLine` 类,当前行号色同此条件;光标在调试执行行上时执行行淡底不被当前行的透明底盖掉);行号 = 前景,当前行号 = contrast-active;选区淡底 + 边框;
   查找匹配 dashed / 当前匹配 2px solid;出现处高亮 dotted;括号匹配 contrast-border 边框;调试执行行边框;冲突比较
   diff 用边框代替色块(VSCode `diffEditor.inserted/removedTextBorder`)
 - Milkdown:代码块 / 表格边框、查找匹配同编辑器;引用只一条前景色竖条(Crepe `blockquote::before` 改色,VSCode

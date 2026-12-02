@@ -173,10 +173,10 @@
 /* 当前行:无底色,contrastActiveBorder 边框(editor.lineHighlightBorder hcDark #f38518 / hcLight contrastBorder)。
  * - 代码编辑器 / Markdown Source / 冲突比较:失焦也画(VSCode editor.renderLineHighlightOnlyWhenFocus 默认 false);
  * - Milkdown 内嵌代码块(每个代码块一个 CodeMirror,都有自己的「当前行」):编辑时只在该代码块获焦时画,否则每个代码块
- *   第 1 行都带框;只读预览不画(VSCode Markdown 预览没有当前行)。
+ *   第 1 行都带框;只读预览不画(VSCode Markdown 预览没有当前行)。条件与浅 / 深主题共用:不画时编辑器根带 cm-noActiveLine
+ *  (code-editor-theme.ts 的 codeBlockActiveLineGate)。
  * - 调试执行行保留自己的淡底(不被这里的透明底盖掉),边框由下面的执行行规则画。 */
-:root:is(.hc-black, .hc-light) .cm-editor:not(.milkdown .cm-editor) .cm-activeLine,
-:root:is(.hc-black, .hc-light) .milkdown .ProseMirror:not([contenteditable="false"]) .cm-editor.cm-focused .cm-activeLine {
+:root:is(.hc-black, .hc-light) .cm-editor:not(.cm-noActiveLine) .cm-activeLine {
   outline: 1px solid var(--md-contrast-active-border);
   outline-offset: -1px;
 }
@@ -189,6 +189,8 @@
 }
 :root:is(.hc-black, .hc-light) .cm-editor .cm-activeLineGutter {
   background-color: transparent;
+}
+:root:is(.hc-black, .hc-light) .cm-editor:not(.cm-noActiveLine) .cm-activeLineGutter {
   color: var(--md-contrast-active-border);
 }
 /* 选区:淡底(theme.css 的 HC --md-editor-selection)+ contrastActiveBorder 边框。 */

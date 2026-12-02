@@ -14,6 +14,8 @@ VSCode:Markdown 预览与编辑器按源码行同步滚动(预览元素带 `data
   代码块内精确到行)。只读预览不动光标。
 - **同模式重挂不取用**(切 tab 回来、外部修改重载):仍按各视图自己的状态恢复(CodeMirror 的 EditorState + 滚动快照、
   Milkdown 的 scrollTop,见 `editor-view-state`)。锚点优先于另一模式自己缓存的像素滚动位置(它是用户最近看的位置)。
+  例外:Milkdown 同模式切回时在像素恢复之后,按自己留下的锚点(Milkdown 记录时另带视口顶在该行之下的像素 `topOffset`,
+  `takeMarkdownAnchor` 不论模式取出)守住阅读位置,图片等异步内容撑开高度时再对齐(见 `editor-view-state`)。
 - 非 Markdown 文件的代码编辑器不记也不取。
 - Milkdown 列表项节点视图在挂载后的下一帧恢复它记下的选区,故编辑模式的光标在下一帧设置(否则被改回文档开头)。
 
@@ -36,7 +38,7 @@ markdown 解析成带行号的 mdast,与 ProseMirror 文档按「同层第 i 个
 |---|---|
 | `src/panels/Editor/markdown-position-map.ts` | mdast ↔ ProseMirror 同步下钻:源码行 ↔ 位置、顶部可见行、源码行的视口 y |
 | `src/panels/Editor/codemirror-mode-anchor.ts` | 源码视图的锚点记录(`lineBlockAtHeight`)与应用(`scrollIntoView(y:start)` + 光标) |
-| `src/panels/Editor/editor-view-state-cache.ts` | 锚点存取(`saveMarkdownModeAnchor` / `takeMarkdownModeAnchor`)、重命名迁移、关闭丢弃 |
+| `src/panels/Editor/editor-view-state-cache.ts` | 锚点存取(`saveMarkdownModeAnchor` / `takeMarkdownModeAnchor` / `takeMarkdownAnchor`)、重命名迁移、关闭丢弃 |
 | `src/panels/Editor/CodeEditor.tsx` | Markdown 源码视图挂载取用、卸载记录 |
 | `src/panels/Editor/MilkdownEditor.tsx` | 定位句柄(就绪回调带出);就绪取用、卸载记录 |
 

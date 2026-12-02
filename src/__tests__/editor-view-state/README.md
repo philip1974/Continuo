@@ -9,7 +9,8 @@ Continuo 的编辑器按 tab 卸载 / 重挂(EditorPanel 的 key),视图状态�
 |---|---|
 | `src/panels/Editor/editor-view-state-cache.ts` | 按「编辑器组 + tab id」存 CodeMirror 视图状态 / Markdown 滚动位置 / 切模式锚点(同一文件在两个组各一份,见 `editor-view-state-groups`);LRU 上限 50;重命名迁移、关闭删除、组关闭删除 |
 | `src/panels/Editor/CodeEditor.tsx` | 卸载(layout 清理,DOM 尚在)存 `EditorState` + `scrollSnapshot()`;挂载时取回 |
-| `src/panels/Editor/MilkdownEditor.tsx` | 滚动时记 scrollTop;编辑器就绪后恢复 |
+| `src/panels/Editor/MilkdownEditor.tsx` | 滚动时记 scrollTop;编辑器就绪后恢复;切 tab 回来按源码行锚点守住 |
+| `src/panels/Editor/markdown-scroll-hold.ts` | 按锚点守住阅读位置(内容尺寸变化再对齐,用户操作 / 外来滚动 / 超时即停) |
 | `src/stores/editor.store.ts` | `renamePath` 迁移到新 id;tab 增删改名(chromeVersion 变)后丢弃已不存在 tab 的状态 |
 
 ## 行为
@@ -32,6 +33,12 @@ Continuo 的编辑器按 tab 卸载 / 重挂(EditorPanel 的 key),视图状态�
 
 - 滚动位置按 tab 记下,重挂(切 tab、Edit ↔ Preview)且编辑器就绪后恢复(外部修改重载 / 还原就地套用,不重挂);
   节点视图下一帧才撑开高度时再补一次;恢复期间(到补齐为止)的滚动是中间值,不记进缓存
+- 切 tab 回来(同模式重挂)另按卸载时记下的源码行锚点(顶部可见行 + 视口顶在该行之下的像素 `topOffset`)守住阅读位置
+  (`markdown-scroll-hold.spec.ts`):本地图片经 IPC 异步读入,恢复那一刻尚无高度,像素 scrollTop 会落到后面的节。像素恢复后
+  按锚点对齐一次,之后内容尺寸变化(图片加载完)时再对齐,直到用户操作(滚轮 / 指针按下 / 按键 / 触摸)、外来滚动(不是自己写的值
+  且偏离锚点:打开并定位 / 大纲跳转等;浏览器滚动锚定仍在锚点上不算)或 3 秒超时即停 —— 不把用户拉回。偏差 ≤ 1px 不写
+  (纯文字文档仍精确停在原像素)。VSCode Markdown 预览同样按源码行恢复、等图片加载完再对齐(`preview-src/index.ts`
+  doAfterImagesLoaded)。刻意差异:跨重启仍只按像素 scrollTop 恢复(会话快照不存锚点);Continuo 不等全部图片,按尺寸变化逐次对齐
 - 就绪时把 `view.focus()` 登记为可编辑区的聚焦方式:点 tab / dock tab、重启恢复聚焦不把恢复的视口拉回光标处
   (见 `focus-keeps-scroll`)
 - 各 tab 互不影响;重命名后跟随新 id
@@ -47,3 +54,4 @@ Continuo 的编辑器按 tab 卸载 / 重挂(EditorPanel 的 key),视图状态�
 ## 端到端
 
 - `tests/e2e/codemirror-state-keep.spec.ts`:改 a.ts → 切 b.ts → 切回 a.ts,内容保留且 ⌘Z 仍能撤销、光标位置保留
+- `tests/e2e/markdown-edit-scroll-restore.spec.ts`:编辑 / 预览模式切 tab 再切回保持滚动;每节一张本地图片时切回后图片加载完仍在原来那一节

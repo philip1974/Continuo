@@ -59,14 +59,16 @@ describe('HC:CodeMirror 当前行', () => {
       }
     }
   });
-  it('普通编辑器失焦也画当前行边框;Milkdown 内嵌代码块只在可编辑且获焦时画', () => {
-    expect(bodyOf('.cm-editor:not(.milkdown .cm-editor) .cm-activeLine')).toMatch(
+  it('当前行边框 / 当前行号色按与浅 / 深主题共用的 cm-noActiveLine 条件(Milkdown 代码块失焦 / 只读预览时带该类)', () => {
+    expect(bodyOf('.cm-editor:not(.cm-noActiveLine) .cm-activeLine')).toMatch(
       /outline: 1px solid var\(--md-contrast-active-border\)/,
     );
-    expect(bodyOf('.milkdown .ProseMirror:not([contenteditable="false"]) .cm-editor.cm-focused .cm-activeLine')).toMatch(
-      /outline: 1px solid var\(--md-contrast-active-border\)/,
+    expect(bodyOf('.cm-editor:not(.cm-noActiveLine) .cm-activeLineGutter')).toMatch(
+      /color: var\(--md-contrast-active-border\)/,
     );
     expect(bodyOf('.cm-editor .cm-activeLine')).toBe('');
+    // 没有 HC 单独的一份 Milkdown 条件
+    for (const r of RULES) for (const s of r.selectors) expect(s.includes('.milkdown') && s.includes('.cm-activeLine'), s).toBe(false);
   });
 });
 

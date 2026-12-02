@@ -30,6 +30,13 @@ describe('Milkdown 样式覆写', () => {
     expect(root).toMatch(/--crepe-shadow-2:\s*var\(--wm-shadow-popover\)/);
   });
 
+  it('公式原文(待渲染)与 KaTeX 错误原文同代码字体跟随 editor.fontFamily,不用 Tailwind 默认 --font-mono', () => {
+    expect(css).not.toMatch(/--font-mono\b/);
+    const code = /font-family:\s*var\(--wm-editor-font-family, var\(--wm-font-mono\)\)/;
+    expect(block(".milkdown .ProseMirror span[data-type='math_inline'].continuo-math-pending,\n.milkdown .continuo-math-pending")).toMatch(code);
+    expect(block('.milkdown .katex-error')).toMatch(code);
+  });
+
   it('字号继承外层容器(editor.fontSize),不被 Crepe 的 --crepe-base-font-size 写死', () => {
     expect(block('.milkdown')).toMatch(/(^|[\s;])font-size:\s*inherit/);
   });

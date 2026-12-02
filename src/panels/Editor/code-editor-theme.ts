@@ -255,6 +255,20 @@ export function codeEditorTheme(resolved: ResolvedTheme): Extension {
 }
 
 /**
+ * Markdown 代码块(每个代码块一个 CodeMirror,各有自己的「当前行」):只在该代码块获焦且可编辑时画当前行(底色 / 当前行号色;
+ * 高对比度下的边框同,见 high-contrast.css),否则每个代码块的第 1 行都带当前行底;只读预览不画(VSCode Markdown 预览没有当前行)。
+ * 条件经编辑器根上的 cm-noActiveLine 类表达(焦点变化 / 只读切换都会重算编辑器属性),主题与 high-contrast.css 共用这一个条件。
+ * 普通代码编辑器不挂本扩展:失焦也画(VSCode editor.renderLineHighlightOnlyWhenFocus 默认 false)。
+ */
+const codeBlockActiveLineGate: Extension = [
+  EditorView.editorAttributes.of((view) => (!view.hasFocus || view.state.readOnly ? { class: 'cm-noActiveLine' } : null)),
+  EditorView.theme({
+    '&.cm-noActiveLine .cm-activeLine, &.cm-noActiveLine .cm-activeLineGutter': { backgroundColor: 'transparent' },
+    '&.cm-noActiveLine .cm-activeLineGutter': { color: 'inherit' },
+  }),
+];
+
+/**
  * Markdown 编辑模式(Crepe)代码块的 CodeMirror 主题。Crepe 不传 theme 时默认 oneDark,亮色主题下仍是深色配色。
  * 同一套 token 外观(光标 / 选区 / 当前行 / 面板)+ --md-syntax-* 语法色 —— 全部随 <html class="dark"> 变色,与 resolved
  * 无关,故亮 / 暗共用这一个扩展,切主题不必重挂编辑器。不声明 dark:内建样式的亮 / 暗变体都被上面的 token 规则覆盖。
@@ -269,6 +283,7 @@ export const markdownCodeBlockTheme: Extension = [
     '.cm-gutters': { backgroundColor: 'var(--crepe-color-surface)' },
   }),
   LIGHT,
+  codeBlockActiveLineGate,
   codeMirrorFind,
   // Crepe 自带的 basicSetup 里的选区高亮按 NFKD 匹配:换成按原文匹配的同款(同 CodeEditor 的 codeEditorBasicSetup)
   replaceBasicSetupSelectionMatch,

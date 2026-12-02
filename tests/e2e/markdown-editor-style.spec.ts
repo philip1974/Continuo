@@ -217,3 +217,51 @@ for (const theme of ['dark', 'light', 'hcDark', 'hcLight'] as const) {
     if (shots) await window.screenshot({ path: path.join(shots, `codeblock-${theme}.png`) });
   });
 }
+
+// 第 142 轮 B 组 1:代码块的「当前行」底色只在该代码块获焦且可编辑时画(失焦的代码块不再每块第 1 行都带底;只读预览不画 ——
+// VSCode Markdown 预览无当前行);普通代码编辑器(此处 Source 模式)失焦照常画。高对比度同一条件(见 high-contrast-theme.spec)。
+for (const theme of ['dark', 'light'] as const) {
+  test(`${theme}:Markdown 代码块当前行只在获焦的编辑中代码块画;预览不画;代码编辑器失焦照画`, async ({ window, workspaceRoot }) => {
+    await waitForTestHooks(window);
+    await window.evaluate((v) => globalThis.__continuoTest!.setSettingValue('general.theme', v), theme);
+    writeFileSync(path.join(workspaceRoot, 'blocks.md'), '# T\n\nBody text.\n\n```js\nconst a = 1;\nconst b = 2;\n```\n\n```js\nconst c = 3;\n```\n');
+    await openWorkspaceFile(window, ['blocks.md']);
+    await editorModeButton(window, EDITOR_MODE_EDIT).click();
+    const blocks = window.locator('main .milkdown .ProseMirror .milkdown-code-block');
+    await expect(blocks.locator('.cm-editor')).toHaveCount(2, { timeout: 10_000 });
+    await window.mouse.move(0, 0);
+    /** 各代码块当前行(及当前行号)的底色。 */
+    const activeBgs = () =>
+      blocks.evaluateAll((els) =>
+        els.map((el) => {
+          const line = el.querySelector('.cm-activeLine');
+          const gutter = el.querySelector('.cm-activeLineGutter');
+          return [line ? getComputedStyle(line).backgroundColor : null, gutter ? getComputedStyle(gutter).backgroundColor : null];
+        }),
+      );
+    const NONE = 'rgba(0, 0, 0, 0)';
+
+    await window.locator('main .milkdown .ProseMirror p', { hasText: 'Body text.' }).click();
+    await expect.poll(activeBgs).toEqual([[NONE, NONE], [NONE, NONE]]);
+
+    await blocks.nth(0).locator('.cm-content').click();
+    await expect(blocks.nth(0).locator('.cm-editor')).toHaveClass(/\bcm-focused\b/);
+    await expect.poll(async () => (await activeBgs())[0]![0]).not.toBe(NONE);
+    expect((await activeBgs())[1]).toEqual([NONE, NONE]);
+
+    await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+    await expect(editorModeButton(window, EDITOR_MODE_PREVIEW)).toHaveAttribute('aria-checked', 'true');
+    await expect(blocks.locator('.cm-editor')).toHaveCount(2, { timeout: 10_000 });
+    await blocks.nth(0).locator('.cm-content').click();
+    await window.mouse.move(0, 0);
+    await expect.poll(activeBgs).toEqual([[NONE, NONE], [NONE, NONE]]);
+
+    // 普通代码编辑器(Markdown Source):失焦仍画当前行(VSCode renderLineHighlightOnlyWhenFocus 默认 false)
+    await editorModeButton(window, EDITOR_MODE_SOURCE).click();
+    const source = window.locator('main .cm-editor').first();
+    await expect(source.locator('.cm-activeLine')).toHaveCount(1, { timeout: 10_000 });
+    await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(source).not.toHaveClass(/\bcm-focused\b/);
+    expect(await source.locator('.cm-activeLine').evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(NONE);
+  });
+}

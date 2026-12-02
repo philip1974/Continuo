@@ -99,6 +99,8 @@ export interface MarkdownModeAnchor {
   readonly topLine: number;
   /** 光标所在源码行(1 起;只读预览无光标)。 */
   readonly cursorLine?: number;
+  /** 视口顶边在 topLine 位置之下多少像素(Milkdown 同模式重挂按它守住阅读位置;换模式不用)。 */
+  readonly topOffset?: number;
 }
 
 const codeStates = new Map<string, CodeEditorViewState>();
@@ -359,15 +361,24 @@ export function saveMarkdownModeAnchor(tabId: string, anchor: MarkdownModeAnchor
   touch(modeAnchors, keyOf(groupId, tabId), anchor);
 }
 
+/**
+ * 取出并移除本组该 tab 的锚点(不论模式)。Milkdown 用:另一模式留下的 → 按源码行交接;同模式留下的(切 tab 回来)→ 先按
+ * 像素 scrollTop 恢复,再按它守住阅读位置(图片等异步撑开高度时,见 markdown-scroll-hold)。
+ */
+export function takeMarkdownAnchor(tabId: string, groupId = PRIMARY_EDITOR_GROUP_ID): MarkdownModeAnchor | undefined {
+  const key = keyOf(groupId, tabId);
+  const anchor = modeAnchors.get(key);
+  modeAnchors.delete(key);
+  return anchor;
+}
+
 /** 取出并移除;锚点来自另一模式才返回(同模式重挂按该视图自己的状态恢复)。 */
 export function takeMarkdownModeAnchor(
   tabId: string,
   mode: MarkdownViewMode,
   groupId = PRIMARY_EDITOR_GROUP_ID,
 ): MarkdownModeAnchor | undefined {
-  const key = keyOf(groupId, tabId);
-  const anchor = modeAnchors.get(key);
-  modeAnchors.delete(key);
+  const anchor = takeMarkdownAnchor(tabId, groupId);
   return anchor !== undefined && anchor.mode !== mode ? anchor : undefined;
 }
 
