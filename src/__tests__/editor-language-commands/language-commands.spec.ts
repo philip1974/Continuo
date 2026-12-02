@@ -2,7 +2,9 @@
 // BDD: editor-language-commands —— 格式化 / 重命名 / 转到定义 / 快速修复 / 下一个问题 / 触发建议 / 扩展·收缩选区。见同目录 README。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView, keymap } from '@codemirror/view';
-import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, Text, type Extension } from '@codemirror/state';
+import { NodeSet, NodeType, Tree } from '@lezer/common';
+import { styleTags, tags } from '@lezer/highlight';
 import { indentUnit, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
@@ -21,6 +23,7 @@ import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 import { codeEditorTextCommands } from '@/panels/Editor/codemirror-text-commands';
 import { nextDiagnosticCommand, startCompletionCommand } from '@/panels/Editor/codemirror-language-commands';
 import { editorTextCommandSpecs } from '@/panels/Editor/editor-text-commands';
+import { isNonCodeNode, isStringLikeNode } from '@/panels/Editor/codemirror-non-code';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { en } from '@shared/i18n-locales/en';
@@ -324,6 +327,40 @@ describe('扩展 / 收缩选区', () => {
     const stepsB = await expandSteps(vb, 6);
     expect(stepsA).toEqual(['1', 'x: 1', a, a, a, a]);
     expect(stepsB).toEqual(['1', 'x: 1', b, b, b, b]);
+  });
+
+  it('先见过带引号的键,未闭合的带引号值仍是字符串:其中的括号不参与配对(结论不沿用同类型节点在键上下文的)', async () => {
+    // 键 / 值都是 QuotedLiteral,键按 propertyName 规则只因「首尾同引号」才算非代码;未闭合的值没有这条兜底,只能靠它自己的
+    // string 规则 —— 若按节点类型缓存键上下文的结论,值里的 `)` 会和前面的 `(` 配对
+    const a = '"k": 1';
+    const va = mount('/w/a.yaml', a, [yaml()], 1);
+    expect(await expandSteps(va, 2)).toEqual(['k', '"k"']);
+    const b = 'f: (\ng: 1\nv: "a)';
+    const vb = mount('/w/b.yaml', b, [yaml()], b.indexOf('g: 1') + 3);
+    expect(await expandSteps(vb, 4)).toEqual(['1', 'g: 1', b, b]);
+  });
+
+  it('非代码判定按节点实例的高亮规则,不按节点类型缓存:同类型节点作键 / 作值,两种先后顺序结论都各自正确', () => {
+    // 合成语法:Lit 作键(Key/Lit)是 propertyName(记号,首尾同引号 → 非代码、字符串类),作值是 content(正文 → 代码)。
+    // 每种顺序用新的节点类型与规则对象,先见到哪种上下文都不能影响另一种
+    const doc = Text.of(['"(a" "(a"']);
+    const judge = (keyFirst: boolean): boolean[][] => {
+      const types = ['Doc', 'Key', 'Lit'].map((name, id) => NodeType.define({ id, name, top: id === 0 }));
+      const nodeSet = new NodeSet(types).extend(styleTags({ 'Key/Lit': tags.propertyName, Lit: tags.content }));
+      // 后序缓冲:[类型, 起, 止, 子树大小 × 4]
+      const buffer = keyFirst ? [2, 0, 4, 4, 1, 0, 4, 8, 2, 5, 9, 4] : [2, 0, 4, 4, 2, 5, 9, 4, 1, 5, 9, 8];
+      const tree = Tree.build({ buffer, nodeSet, topID: 0, length: doc.length });
+      const out: boolean[][] = [];
+      tree.iterate({
+        enter: (n) => {
+          if (n.name === 'Lit') out.push([n.from === (keyFirst ? 0 : 5), isNonCodeNode(doc, n), isStringLikeNode(doc, n)]);
+        },
+      });
+      return out;
+    };
+    // [是否作键, 非代码, 字符串类]
+    expect(judge(true)).toEqual([[true, true, true], [false, false, false]]);
+    expect(judge(false)).toEqual([[false, false, false], [true, true, true]]);
   });
 
   it('正则里的括号不参与配对(VSCode ignoreBracketsInToken 含 RegEx)', async () => {
