@@ -36,7 +36,8 @@
    编辑器组在 popout 子窗时同样可放(dockview 的放置监听随组进子窗)。
 3. **拖到终端**:插入 shell 转义后的绝对路径(含文件夹),多个以空格分隔、末尾一个空格,不回车,终端获焦 —— 与 Finder 拖入同一套转义
    (按会话 shell family)、上限与提示(见 `terminal-drag-drop`);读自定义 MIME,不经 `getPathForFile`。popout 子窗里的终端同样(既有
-   ownerDocument 捕获阶段监听)。
+   ownerDocument 捕获阶段监听)。只有该点最上层的元素属于终端时才由终端接收:编辑器组浮动盖在终端上时,落在浮动组上 = 拖到
+   编辑器组(行为 2),不插进下面的终端(VSCode `TerminalInstanceDragAndDropController` 挂在终端容器上;见 `terminal-drag-drop` S20)。
 4. 树内拖动移动、Finder 拖入树 / 终端、dock tab 拖动行为不变。
 5. **拖到编辑器内容区不改当前文档**(VSCode:拖到编辑器 = 打开;`editor.dropIntoEditor` 要按住 ⇧ 才插入):
    - 代码文件、Markdown 源码视图(CodeMirror)、Markdown 编辑视图(ProseMirror,含其中的代码块)都拦下按 `text/plain` 插入路径的默认行为,
@@ -64,4 +65,4 @@
 - `terminal-drop.spec.tsx`:拖到终端插入转义路径。
 - `editor-content-drop.spec.tsx`:拖到编辑器内容区不插入(代码 / Markdown 源码 / 编辑视图)、⇧ 放下插入、dockview 遇 ⇧ 不接收、放下后随即销毁编辑器不抛错。
 - e2e:`tests/e2e/explorer-drag-out.spec.ts`(真实应用里树 → 编辑器打开、→ 编辑器边缘拆分、→ 终端插入;拖到 md / ts 内容区中央与边缘
-  不改当前文档;⇧ 放下插入链接)。
+  不改当前文档;⇧ 放下插入链接;编辑器组浮在终端上 → 在浮动组打开、不插进终端)。

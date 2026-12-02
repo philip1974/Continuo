@@ -1116,6 +1116,7 @@
 ## [explorer-dropzone (M-Explorer Step 5d)](./explorer-dropzone/README.md)
 
 - [`drop-handlers.spec.ts`](./explorer-dropzone/drop-handlers.spec.ts)
+- [`drop-target-highlight.spec.tsx`](./explorer-dropzone/drop-target-highlight.spec.tsx)
 - [`drop-write-no-follow.spec.ts`](./explorer-dropzone/drop-write-no-follow.spec.ts)
 - [`folder-tree-row-drop-overlay.spec.tsx`](./explorer-dropzone/folder-tree-row-drop-overlay.spec.tsx)
 

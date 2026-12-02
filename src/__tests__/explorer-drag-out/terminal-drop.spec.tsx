@@ -66,6 +66,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  delete (document as { elementFromPoint?: unknown }).elementFromPoint;
   vi.restoreAllMocks();
   useTerminalStore.setState({ sessions: [] });
 });
@@ -79,6 +80,12 @@ function renderTerm() {
   );
   const el = view.getByTestId('term');
   vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(RECT);
+  // 布局模拟(jsdom 不实现 elementFromPoint):终端 rect 内最上层是终端本身,其外是 body。
+  Object.defineProperty(document, 'elementFromPoint', {
+    configurable: true,
+    value: (x: number, y: number) =>
+      x >= RECT.left && x < RECT.right && y >= RECT.top && y < RECT.bottom ? el : document.body,
+  });
   return { el, focus };
 }
 

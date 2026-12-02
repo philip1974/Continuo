@@ -55,6 +55,15 @@
 - 拖过目录行后在空白处松手 → 落点为 DropOverlay 显示的该目录(非 root);捕获阶段复位 hoverTarget 前先存落点,
   冒泡阶段读存值 —— 真实浏览器两阶段监听之间有 microtask checkpoint,测试用 at-target flushSync 模拟
 
+### `drop-target-highlight.spec.tsx`(jsdom + 真实 headless-tree;e2e `tests/e2e/explorer-drop-target-highlight.spec.ts`)
+落点高亮跟随实际落点(VSCode `explorerViewer.ts` `FileDragAndDrop.onDragOver`:文件目标 `TreeDragOverBubble.Up` 到父文件夹,
+文件夹目标 bubble Down → 反馈画在落点文件夹行及其可见子项整块;落点是根 → 整个列表)。修前经过文件行只高亮该文件行。
+- Finder 拖入经过子目录里的文件 / 经过文件夹 → 该文件夹行 + 其可见子项高亮
+- Finder 拖入经过根下的文件 → 不单独高亮行(落点是根,整面板 DropOverlay 表示)
+- 树内拖动经过子目录里的文件 → 父文件夹块高亮;经过根下的文件 → 整个列表高亮(同行的落点样式:`bg-accent/30` + 内嵌 `ring-accent/60`,
+  高对比主题下靠轮廓可见;VSCode HC 的 `list.dropBackground` 为 null),不单独高亮该文件行
+- 刻意差异:树内拖动经过空白处(落点同样是根)不加整树高亮(维持原样,只修经过行时的反馈)
+
 ## 不在本主题验证
 
 - React DnD 事件实际触发(留 E2E 手动)

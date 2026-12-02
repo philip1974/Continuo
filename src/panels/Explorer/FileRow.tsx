@@ -47,8 +47,6 @@ export interface FileRowState {
   /** aria-posinset / aria-setsize(getProps 产出,兄弟增删时变化)。 */
   posInSet: number;
   setSize: number;
-  /** headless-tree 内部 drag 的 hover 落点。 */
-  isDraggingOver: boolean;
 }
 
 /**
@@ -74,7 +72,6 @@ export function readFileRowState(
     level: meta.level,
     posInSet: meta.posInSet,
     setSize: meta.setSize,
-    isDraggingOver: item.isDraggingOver(),
   };
 }
 
@@ -91,8 +88,8 @@ interface FileRowProps extends FileRowState {
   contextActions: ContextMenuActions;
   /** dnd:鼠标拖入此行时回报本 entry,供 FolderTree 计算落点. */
   onHoverDropTarget?: (target: DropTargetEntry | null) => void;
-  /** dnd:此行是当前 hover 落点时高亮. */
-  isDropHover?: boolean;
+  /** dnd:此行属于当前落点块(落点文件夹行及其可见子项,FolderTree 算)时高亮. */
+  isDropTarget?: boolean;
   /**
    * 单击 / 双击文件触发(目录的展开仍由 headless-tree mousedown 接管)。focusEditor:双击(click.detail ≥ 2)——
    * VSCode 单击预览、焦点留在树里;双击打开后焦点交给编辑器。toSide:按住 ⌥(Alt)单击 = 在侧边打开(VSCode 列表多选键为
@@ -131,7 +128,8 @@ const ROW_HEIGHT = 28;
 // (设计系统焦点色 --md-focus-ring;内嵌避免被滚动容器裁掉)。树焦点行另有左侧 accent 指示(isFocused)。
 const FILE_ROW_BASE_CLASS_NAME =
   'flex items-center gap-1 text-xs select-none border-l-2 outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring';
-const FILE_ROW_DROP_CLASS_NAME =
+/** 拖放落点高亮(行;落点是根时 FolderTree 把它加在整个列表上)。 */
+export const FILE_ROW_DROP_CLASS_NAME =
   'bg-accent/30 text-fg ring-1 ring-inset ring-accent/60';
 const FILE_ROW_SELECTED_CLASS_NAME = 'bg-hover text-fg';
 const FILE_ROW_IDLE_CLASS_NAME = 'text-fg-muted hover:bg-panel-soft';
@@ -262,12 +260,11 @@ export const FileRow = memo(function FileRow({
   isRenaming,
   renamingValue,
   level,
-  isDraggingOver: isInternalDropOver,
   getSelectedPaths,
   rootPath,
   contextActions,
   onHoverDropTarget,
-  isDropHover = false,
+  isDropTarget = false,
   onFileOpen,
   onFileIntent,
   decorators,
@@ -286,8 +283,6 @@ export const FileRow = memo(function FileRow({
   const isCutMarked = useExplorerClipboardStore(
     (s) => s.kind === 'cut' && clipboardPathSet(s.paths).has(data.path),
   );
-  // headless-tree 内部 drag 时,drop 目标行高亮(isDraggingOver):drag preview 可能遮挡视线,
-  // 没有这个 hover 反馈用户看不清要 drop 到哪。
   // 右键菜单用的选中快照:contextmenu 事件(鼠标右键 / 键盘菜单键)里读取;与 Radix 打开菜单的 setState
   // 同批提交,菜单内容首帧即用到最新选中。
   const [menuSelectedPaths, setMenuSelectedPaths] = useState<ReadonlySet<string>>(getSelectedPaths);
@@ -372,7 +367,7 @@ export const FileRow = memo(function FileRow({
       className={fileRowClassName({
         isFocused,
         isSelected,
-        isDropTarget: isDropHover || isInternalDropOver,
+        isDropTarget,
         isCutMarked,
       })}
       title={rowTitle(data, decoration?.tooltip, gitLabel)}

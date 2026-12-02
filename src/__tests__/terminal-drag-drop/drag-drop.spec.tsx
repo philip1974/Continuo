@@ -207,6 +207,29 @@ function stubRect(element: Element, rect: DOMRect = DEFAULT_RECT): void {
   vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(rect);
 }
 
+// 布局模拟(jsdom 不实现 elementFromPoint):按打桩的 rect 返回该点最上层元素 ——
+// covers(浮在上面的层,如浮动编辑器组 / 终端里的 xterm canvas)在上,终端拖放区在下,都不中 → body。
+const covers: Element[] = [];
+function rectHas(el: Element, x: number, y: number): boolean {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+}
+const originalElementFromPoint = Object.getOwnPropertyDescriptor(Document.prototype, 'elementFromPoint');
+function uninstallHitTest(): void {
+  if (originalElementFromPoint) Object.defineProperty(Document.prototype, 'elementFromPoint', originalElementFromPoint);
+  else delete (Document.prototype as { elementFromPoint?: unknown }).elementFromPoint;
+}
+function installHitTest(): void {
+  Object.defineProperty(Document.prototype, 'elementFromPoint', {
+    configurable: true,
+    writable: true,
+    value: (x: number, y: number): Element | null => {
+      const stack = [...covers, ...Array.from(document.querySelectorAll('[data-terminal-drop-zone]'))];
+      return stack.find((el) => el.isConnected && rectHas(el, x, y)) ?? document.body;
+    },
+  });
+}
+
 function addBubbleSentinels(): {
   readonly hits: string[];
   readonly cleanup: () => void;
@@ -270,10 +293,14 @@ beforeEach(() => {
   useTerminalStore.setState({
     sessions: [makeSession()],
   });
+  installHitTest();
 });
 
 afterEach(() => {
   cleanup();
+  for (const el of covers) el.remove();
+  covers.length = 0;
+  uninstallHitTest();
   vi.restoreAllMocks();
   notifications = [];
   useTerminalStore.setState({
@@ -559,6 +586,40 @@ describe('terminal-drag-drop BDD', () => {
 
     expect(mocks.write).toHaveBeenCalledTimes(1);
     expect(mocks.write).toHaveBeenCalledWith('term-a', '/Users/me/a.txt ');
+  });
+
+  // 浮动编辑器组等盖在终端上:该点最上层元素不属于终端 → 不接管(不 preventDefault、不拦截冒泡、不写入),
+  // 让下面真正的落点(浮动组)处理。VSCode 终端拖放控制器只挂在终端容器上,只收落在终端自身 DOM 上的事件。
+  it('S20 终端 bbox 内但被别的层盖住(浮动组)→ 不写入、不拦截,事件照常冒泡', async () => {
+    renderHost();
+    const floating = document.createElement('div');
+    document.body.append(floating);
+    stubRect(floating);
+    covers.push(floating);
+    const f = file('a.ts');
+
+    const event = await drop(floating, [f], ['/w/src/a.ts']);
+
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(event.dragover.defaultPrevented).toBe(false);
+    expect(event.dropped.defaultPrevented).toBe(false);
+    expect(event.sentinelHits).toEqual(['document:dragover', 'window:dragover', 'document:drop', 'window:drop']);
+  });
+
+  // topic-24:最上层是终端的后代(xterm canvas)时照常接管。
+  it('S21 最上层是终端的后代(xterm canvas)→ 照常接管并写入', async () => {
+    const { dropZone } = renderHost();
+    const canvas = document.createElement('canvas');
+    dropZone.append(canvas);
+    stubRect(canvas);
+    covers.push(canvas);
+    const f = file('a.ts');
+
+    const event = await drop(canvas, [f], ['/w/src/a.ts']);
+
+    expect(mocks.write).toHaveBeenCalledWith('term-1', '/w/src/a.ts ');
+    expect(event.dropped.defaultPrevented).toBe(true);
+    expect(event.sentinelHits).toEqual([]);
   });
 
   // race(R85):drop 的 async 任务(getPathForFile→write→focus)在 await 后不复查 disposed。

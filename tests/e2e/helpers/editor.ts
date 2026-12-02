@@ -76,6 +76,37 @@ export async function openWorkspaceFile(
   });
 }
 
+/**
+ * 新建终端(与编辑器同 dock 组),再 ⇧ 按编辑器的 dock tab 把编辑器组浮动出来盖在终端上。
+ * 返回浮动编辑器组与终端的重叠区中心(页面坐标),拖放落在这里 = 落在浮动组上、坐标也在终端范围内。
+ */
+export async function floatEditorOverTerminal(window: Page): Promise<{ x: number; y: number }> {
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  await expect(window.getByRole('textbox', { name: TERMINAL_INPUT })).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(() => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? ''), { timeout: 15_000 })
+    .not.toBe('');
+  const dockTab = window.locator('.dv-tab').filter({ hasText: /^(编辑器|Editor|편집기)$/ });
+  const tabBox = (await dockTab.boundingBox())!;
+  await window.mouse.move(tabBox.x + tabBox.width / 2, tabBox.y + tabBox.height / 2);
+  await window.keyboard.down('Shift');
+  await window.mouse.down();
+  await window.mouse.up();
+  await window.keyboard.up('Shift');
+  const floating = window.locator('.dv-resize-container [data-editor-panel-root]');
+  await expect(floating).toHaveCount(1);
+  const host = window.locator('[data-testid=terminal-panel-view-xterm-host]');
+  await expect(host).toBeVisible();
+  const [f, t] = [(await floating.boundingBox())!, (await host.boundingBox())!];
+  const left = Math.max(f.x, t.x);
+  const right = Math.min(f.x + f.width, t.x + t.width);
+  const top = Math.max(f.y + 40, t.y); // 避开浮动组的 tab 栏
+  const bottom = Math.min(f.y + f.height, t.y + t.height);
+  expect(right - left).toBeGreaterThan(40);
+  expect(bottom - top).toBeGreaterThan(40);
+  return { x: (left + right) / 2, y: (top + bottom) / 2 };
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

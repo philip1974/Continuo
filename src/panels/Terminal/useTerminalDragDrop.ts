@@ -81,7 +81,12 @@ export function useTerminalDragDrop({
       if (!hasFiles(e.dataTransfer) && !hasExplorerDrag(e.dataTransfer)) return false;
       const dropZone = ref.current;
       if (dropZone === null) return false;
-      return pointInRect(e.clientX, e.clientY, dropZone.getBoundingClientRect());
+      if (!pointInRect(e.clientX, e.clientY, dropZone.getBoundingClientRect())) return false;
+      // 该点最上层的元素须属于本终端:浮动编辑器组等盖在终端上时让给上层(VSCode 终端拖放控制器只挂在
+      // 终端容器上,只收落在终端自身 DOM 上的事件)。xterm canvas 是终端后代照常接管(topic-24);
+      // dockview 拖放指示层 pointer-events:none 不参与命中。popout 子窗按所在文档命中。
+      const hit = dropZone.ownerDocument.elementFromPoint(e.clientX, e.clientY);
+      return hit !== null && dropZone.contains(hit);
     };
 
     // dragenter / dragover 同一处理:接管本终端的文件拖拽(否则浏览器默认拒绝 drop)。

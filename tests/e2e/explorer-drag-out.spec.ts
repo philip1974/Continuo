@@ -14,6 +14,7 @@ import {
   TERMINAL_INPUT,
   TERMINAL_PANEL_TAB,
   editorModeButton,
+  floatEditorOverTerminal,
 } from './helpers/editor';
 import { expandTreeItem, openTreeItem } from './helpers/explorer';
 
@@ -129,6 +130,34 @@ test('拖到终端 → 插入转义后的绝对路径(多选空格分隔),不回
   await window.waitForTimeout(500);
   expect(await flat()).not.toMatch(/permission denied|command not found/i);
   await expect(window.getByRole('textbox', { name: TERMINAL_INPUT })).toBeFocused();
+});
+
+// 编辑器组浮动盖在终端上:落点是最上层的浮动组(VSCode 终端拖放控制器只收落在终端自身 DOM 上的事件),
+// 修前终端的文档级捕获监听只按坐标判断,把路径插进了下面的终端、浮动组没打开文件。
+test('编辑器组浮在终端上 → 拖到浮动组在浮动组打开,不插进下面的终端', async ({ window, workspaceRoot }) => {
+  const a = path.join(workspaceRoot, 'src/a.ts');
+  await expect(rowOf(window, path.join(workspaceRoot, 'README.md'))).toBeVisible({ timeout: 10_000 });
+  await openTreeItem(window, 'README.md');
+  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md']);
+  await expandTreeItem(window, 'src');
+  await expect(rowOf(window, a)).toBeVisible();
+  await waitForTestHooks(window);
+  const at = await floatEditorOverTerminal(window);
+
+  const floating = window.locator('.dv-resize-container [data-editor-panel-root]');
+  const box = (await floating.boundingBox())!;
+  await rowOf(window, a).dragTo(floating, { targetPosition: { x: at.x - box.x, y: at.y - box.y } });
+  await expect
+    .poll(() =>
+      floating
+        .getByRole('tablist', { name: EDITOR_TABS })
+        .getByRole('tab')
+        .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop())),
+    )
+    .toEqual(['README.md', 'a.ts']);
+  await window.waitForTimeout(300);
+  const flat = (await window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '')).replace(/\n/g, '');
+  expect(flat).not.toContain(a);
 });
 
 test('拖到编辑器内容区(md 源码 / 编辑视图、ts;中央与边缘)只打开,不改当前文档;⇧ 放下插入链接 / 路径', async ({

@@ -6,7 +6,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { EDITOR_MODE_EDIT, EDITOR_MODE_SOURCE, EDITOR_TABS, editorModeButton, openWorkspaceFile } from './helpers/editor';
+import {
+  EDITOR_MODE_EDIT,
+  EDITOR_MODE_SOURCE,
+  EDITOR_TABS,
+  editorModeButton,
+  floatEditorOverTerminal,
+  openWorkspaceFile,
+} from './helpers/editor';
+import { waitForTestHooks } from './helpers/app-ready';
 
 const PNG = Buffer.from(
   '89504e470d0a1a0a0000000d4948445200000001000000010806000000' + '1f15c4890000000d49444154789c6360f8cfc0000003010100c9fe92ef0000000049454e44ae426082',
@@ -40,7 +48,13 @@ const activeTabName = (window: Page) =>
     .then((t) => t?.split(/[\\/]/).pop());
 
 /** 模拟从 Finder 把 files(磁盘路径)拖到 target 上放下。 */
-async function finderDrop(window: Page, target: Locator, files: string[], opts: { shiftKey?: boolean } = {}): Promise<void> {
+/** opts.at:放在这个页面坐标上(事件派发给该点最上层的元素,同真实拖放),不给则放在 target 左上附近。 */
+async function finderDrop(
+  window: Page,
+  target: Locator,
+  files: string[],
+  opts: { shiftKey?: boolean; at?: { x: number; y: number } } = {},
+): Promise<void> {
   await window.evaluate(() => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -58,10 +72,13 @@ async function finderDrop(window: Page, target: Locator, files: string[], opts: 
       for (const f of Array.from(input.files!)) dt.items.add(f);
       input.remove();
       const init = { dataTransfer: dt, clientX: at.x, clientY: at.y, shiftKey: at.shiftKey, bubbles: true, cancelable: true };
-      el.dispatchEvent(new DragEvent('dragover', init));
-      el.dispatchEvent(new DragEvent('drop', init));
+      const hit = at.hitTest ? (document.elementFromPoint(at.x, at.y) ?? el) : el;
+      hit.dispatchEvent(new DragEvent('dragover', init));
+      hit.dispatchEvent(new DragEvent('drop', init));
     },
-    { x: box.x + Math.min(40, box.width / 2), y: box.y + Math.min(20, box.height / 2), shiftKey: opts.shiftKey ?? false },
+    opts.at
+      ? { ...opts.at, shiftKey: opts.shiftKey ?? false, hitTest: true }
+      : { x: box.x + Math.min(40, box.width / 2), y: box.y + Math.min(20, box.height / 2), shiftKey: opts.shiftKey ?? false, hitTest: false },
   );
 }
 
@@ -126,6 +143,19 @@ test('Markdown 源码 / 编辑视图:拖入 txt → 打开、文档不变;源码
   const rel = path.relative(workspaceRoot, path.join(outside, 'notes.txt')).split(path.sep).join('/');
   await expect(window.locator('main .cm-content').first()).toContainText(`[text](${rel})`);
   await expect.poll(() => activeTabName(window)).toBe('README.md');
+});
+
+// 编辑器组浮动盖在终端上:落点是最上层的浮动组,不是下面的终端(VSCode 终端只收落在终端自身 DOM 上的拖放)。
+test('编辑器组浮在终端上 → 拖到浮动组在浮动组打开,不插进下面的终端', async ({ window }) => {
+  await openWorkspaceFile(window, ['README.md']);
+  await waitForTestHooks(window);
+  const at = await floatEditorOverTerminal(window);
+  const notes = path.join(outside, 'notes.txt');
+  await finderDrop(window, groups(window).first(), [notes], { at });
+  await expect.poll(() => tabNames(window)).toEqual(['README.md', 'notes.txt']);
+  await window.waitForTimeout(300);
+  const flat = (await window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '')).replace(/\n/g, '');
+  expect(flat).not.toContain(notes);
 });
 
 test('拖到编辑区以外(状态栏)→ 在编辑器里打开全部文件', async ({ window }) => {

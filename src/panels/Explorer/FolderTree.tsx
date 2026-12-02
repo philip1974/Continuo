@@ -59,7 +59,7 @@ import {
 } from './tree-keyboard';
 import { computeTreeFind, nextMatchIndex, TREE_FIND_DEBOUNCE_MS } from './tree-find';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
-import { FILE_ROW_HEIGHT, FileRow, readFileRowState } from './FileRow';
+import { FILE_ROW_DROP_CLASS_NAME, FILE_ROW_HEIGHT, FileRow, readFileRowState } from './FileRow';
 import {
   DIR_LOAD_ERROR_ROW_HEIGHT,
   DirLoadErrorRow,
@@ -2139,6 +2139,20 @@ export function FolderTree({ root }: { root: string }) {
 
   // ── Drop 上传(Step 5d) ───────────────────────────────────────
   const dropTargetDir = resolveDropTarget(hoverTarget, root);
+  // 落点高亮跟随实际落点(VSCode explorerViewer.ts FileDragAndDrop.onDragOver:文件目标 bubble Up 到父文件夹,
+  // 文件夹 bubble Down → 反馈画在落点文件夹行及其可见子项整块;落点是根 → 整个列表)。Finder 拖入按 hoverTarget
+  // (与 DropOverlay 文字同源;根由整面板 DropOverlay 表示),树内拖动按库的 dragTarget(onDrop 同经 resolveDest 归一)。
+  const internalDnd = tree.getState().dnd;
+  const internalDragTarget =
+    internalDnd?.draggedItems && internalDnd.draggedItems.length > 0 ? internalDnd.dragTarget : undefined;
+  const dropDestDir = dragActive
+    ? dropTargetDir
+    : internalDragTarget
+      ? resolveDropTarget({ path: internalDragTarget.item.getId(), isDirectory: internalDragTarget.item.isFolder() }, root)
+      : null;
+  const dropDestIsRoot = dropDestDir !== null && pathEquals(dropDestDir, root);
+  const isRowInDropDest = (path: string) =>
+    dropDestDir !== null && !dropDestIsRoot && isSameOrInsidePath(dropDestDir, path);
 
   const handleDragEnter = (e: React.DragEvent) => {
     if (!hasFiles(e.dataTransfer)) return;
@@ -2404,7 +2418,8 @@ export function FolderTree({ root }: { root: string }) {
       >
         <div
           ref={scrollRef}
-          className="min-h-0 flex-1 overflow-auto bg-canvas"
+          // 树内拖动落点是根 → 整个列表高亮(Finder 拖入由整面板 DropOverlay 表示)。
+          className={`min-h-0 flex-1 overflow-auto ${!dragActive && dropDestIsRoot ? FILE_ROW_DROP_CLASS_NAME : 'bg-canvas'}`}
           onClickCapture={bumpTreeInputSeq}
           onContextMenuCapture={bumpTreeInputSeq}
           onKeyDownCapture={bumpTreeInputSeq}
@@ -2561,7 +2576,7 @@ export function FolderTree({ root }: { root: string }) {
                     rootPath={root}
                     contextActions={contextActions}
                     onHoverDropTarget={reportHoverTarget}
-                    isDropHover={dragActive && hoverTarget?.path === item.getId()}
+                    isDropTarget={isRowInDropDest(item.getId())}
                     onFileOpen={handleRowClickOpen}
                     onFileIntent={warmEditorEngineFor}
                     decorators={decorators}
