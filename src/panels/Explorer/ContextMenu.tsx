@@ -1,11 +1,11 @@
 import * as Menu from '@radix-ui/react-context-menu';
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MenuItem, type MenuItemVariant } from '@/design';
 import { ExplorerVisibleContext } from './visibility';
 import { createMenuFocusRestore, type MenuFocusRestore } from './menu-close-focus';
 import type { FileEntry } from '@/lib/fs/types';
 import { osVariantKey, useT } from '@/i18n';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME, dismissMenuOnDragEnter } from '@/lib/menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissMenuOnDragEnter } from '@/lib/menu-surface';
 import {
   filterVisible,
   isExplorerContextMenuItemVisible,
@@ -182,10 +182,14 @@ export function ContextMenu({
   const [open, setOpen] = useState(false);
   // a11y(A27):默认保留 Radix 关闭后焦点还原;仅「新建/重命名」(会打开自聚焦输入框)一次性跳过。
   const focusRestore = useRef(createMenuFocusRestore()).current;
+  // 侧栏隐藏 / 外部拖入时只卸载内容(Radix 内部 open 留作 true)→ 触发区 data-state 按本组件的 open。
+  const close = useCallback(() => setOpen(false), []);
 
   return (
     <Menu.Root onOpenChange={setOpen}>
-      <Menu.Trigger asChild>{children}</Menu.Trigger>
+      <Menu.Trigger data-state={open ? 'open' : 'closed'} asChild>
+        {children}
+      </Menu.Trigger>
       {open && (
         <ContextMenuContent
           target={target}
@@ -195,7 +199,7 @@ export function ContextMenu({
           hasClipboard={hasClipboard}
           pluginItems={pluginItems}
           focusRestore={focusRestore}
-          onHidden={() => setOpen(false)}
+          onClose={close}
         />
       )}
     </Menu.Root>
@@ -204,8 +208,8 @@ export function ContextMenu({
 
 interface ContextMenuContentProps extends Omit<ContextMenuProps, 'children'> {
   readonly focusRestore: MenuFocusRestore;
-  /** 侧栏保活隐藏时调用:卸载菜单内容(见 ContextMenuContent 内注释)。 */
-  readonly onHidden: () => void;
+  /** 侧栏保活隐藏 / 外部拖入进入窗口时调用:卸载菜单内容(见 ContextMenuContent 内注释)。稳定引用。 */
+  readonly onClose: () => void;
 }
 
 function ContextMenuContent({
@@ -216,9 +220,10 @@ function ContextMenuContent({
   hasClipboard,
   pluginItems,
   focusRestore,
-  onHidden,
+  onClose,
 }: ContextMenuContentProps) {
   const t = useT();
+  const dismissOnDragEnter = useDismissMenuOnDragEnter(onClose);
   // 交互回归修复:侧栏关闭改为保活隐藏(aside hidden)后,菜单 Portal 在 body 上不随隐藏消失 →
   // 悬浮可操作看不见的树,且 Radix 模态菜单令 body pointer-events:none 残留。隐藏即卸载内容
   //(DismissableLayer 卸载即还原 body 样式);layout effect 在绘制前生效,隐藏帧不会画出菜单。
@@ -226,8 +231,8 @@ function ContextMenuContent({
   // open,其内部 open 仍为 true 无副作用:下次右键照常回调 onOpenChange(true) 重新打开。
   const visible = useContext(ExplorerVisibleContext);
   useLayoutEffect(() => {
-    if (!visible) onHidden();
-  }, [visible, onHidden]);
+    if (!visible) onClose();
+  }, [visible, onClose]);
   const isFolder = target !== null && target.isDirectory;
   const isBlank = target === null;
 
@@ -262,7 +267,7 @@ function ContextMenuContent({
   return (
     <Menu.Portal>
       <Menu.Content
-        ref={dismissMenuOnDragEnter}
+        ref={dismissOnDragEnter}
         className={CONTEXT_MENU_CONTENT_CLASS_NAME}
         collisionPadding={8}
         // a11y(A27):默认保留 Radix 关闭后焦点还原(Esc / 普通项关闭 → 焦点回触发行,键盘可用)。

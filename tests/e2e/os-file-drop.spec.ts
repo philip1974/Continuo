@@ -215,6 +215,38 @@ test('资源管理器右键菜单开着时从 Finder 拖到树的文件夹行 �
   expect(await window.locator('[data-editor-panel-root] [role=tab][title$="notes.txt"]').count()).toBe(0);
 });
 
+// 第 140 轮:拖入关闭菜单不派发合成 Esc —— 修前合成 Esc 经 portal 冒泡到树容器 onKeyDown,查找条开着时被一起关掉。
+test('资源管理器查找条开着、右键菜单开着时从 Finder 拖到文件夹行 → 菜单关闭,查找条与查找词保留', async ({ window, workspaceRoot }) => {
+  const FIND_INPUT = /^(键入以搜索|键入以筛选|Type to search|Type to filter|검색할 내용 입력|필터링할 내용 입력)$/;
+  const rowOf = (p: string) => window.locator(`[role=treeitem][title="${p}"]`);
+  const srcRow = rowOf(path.join(workspaceRoot, 'src'));
+  const readmeRow = rowOf(path.join(workspaceRoot, 'README.md'));
+  await expect(readmeRow).toBeVisible({ timeout: 10_000 });
+  await readmeRow.click();
+  await window.keyboard.press('ControlOrMeta+Alt+KeyF');
+  // 按 placeholder 找:模态菜单开着时 Radix 给菜单以外的元素加 aria-hidden,getByRole 找不到
+  const input = window.getByPlaceholder(FIND_INPUT);
+  await expect(input).toBeFocused({ timeout: 5_000 });
+  await input.pressSequentially('read');
+  await expect(readmeRow.locator('mark')).not.toHaveCount(0, { timeout: 5_000 });
+
+  await readmeRow.click({ button: 'right', position: { x: 30, y: 5 } });
+  const menu = window.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await expect(input).toBeVisible();
+  const [s, m] = [(await srcRow.boundingBox())!, (await menu.boundingBox())!];
+  const at = { x: s.x + 30, y: s.y + s.height / 2 };
+  expect(at.x < m.x || at.x > m.x + m.width || at.y < m.y || at.y > m.y + m.height).toBe(true); // 落点不在菜单上
+  await finderDrop(window, srcRow, [path.join(outside, 'notes.txt')], { at });
+  await expect(menu).toBeHidden();
+  await expect(input).toBeVisible();
+  await expect(input).toHaveValue('read');
+  await expect(readmeRow.locator('mark')).not.toHaveCount(0);
+  // 查找条没被关掉、树没有上移:落点仍是 src 行,照常复制进去
+  const copied = path.join(workspaceRoot, 'src', 'notes.txt');
+  await expect.poll(() => (existsSync(copied) ? readFileSync(copied, 'utf8') : ''), { timeout: 10_000 }).toBe('NOTES FILE CONTENT\n');
+});
+
 test('拖到编辑区以外(状态栏)→ 在编辑器里打开全部文件', async ({ window }) => {
   await openWorkspaceFile(window, ['src', 'a.ts']);
   const statusBar = window.locator('footer[data-statusbar]');

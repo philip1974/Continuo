@@ -4,6 +4,8 @@
 // 层级 z-modal(高于 toast 的 --z-toast):菜单盖在通知之上(VSCode 同),右下角 toast 不挡菜单项。菜单 portal 到 body 末尾,
 // 在对话框里打开的菜单与对话框同层、DOM 序在后,仍在对话框之上。BDD: src/__tests__/unified-toast-notification/(T23)
 
+import { useCallback } from 'react';
+
 /** 浮层外观 + 层级 + 纵向滚动(不含最小宽 / 最大高:各菜单自定)。 */
 export const MENU_SURFACE_CLASS_NAME =
   'z-modal overflow-x-hidden overflow-y-auto overscroll-contain rounded-md border border-line bg-panel py-1 shadow-popover outline-none';
@@ -15,21 +17,29 @@ export const MENU_SURFACE_CLASS_NAME =
 export const CONTEXT_MENU_CONTENT_CLASS_NAME = `min-w-[180px] max-h-[var(--radix-context-menu-content-available-height)] ${MENU_SURFACE_CLASS_NAME}`;
 
 /**
- * Radix ContextMenu.Content 的 ref:菜单开着时外部拖入(Finder 等)进入该文档即关闭菜单(在菜单上派发 Esc,同按 Esc 关闭,
- * 焦点还原照旧)。Radix 模态菜单令 body pointer-events:none,拖放命中只剩 <html>,树 / 编辑器 / 终端都收不到 dragover / drop,
+ * 返回 Radix ContextMenu.Content 的 ref:菜单开着时外部拖入(Finder 等)进入该文档即调用 close 关闭菜单。
+ * Radix 模态菜单令 body pointer-events:none,拖放命中只剩 <html>,树 / 编辑器 / 终端都收不到 dragover / drop,
  * 落到窗口级 drop(文件在编辑器打开、文件夹换掉工作区);关掉后 body 指针事件恢复,之后的 dragover / drop 落到实际元素。
  * VSCode macOS 右键菜单是原生模态菜单,开始外部拖入之前菜单已关闭。菜单开着时应用内无法开始拖动,dragenter 只会来自外部。
+ *
+ * close 须稳定(useCallback),做法:调用方自己的 open 状态置 false、不再渲染 Portal / Content(Radix ContextMenu.Root 不支持
+ * 受控 open,其内部 open 留作 true,下次右键照常回调 onOpenChange(true);触发区 data-state 由调用方按自己的 open 覆盖)。
+ * 内容卸载走与按 Esc 关闭相同的路径(DismissableLayer 卸载还原 body 样式,FocusScope 卸载调 onCloseAutoFocus 还原焦点)。
+ * 不派发合成 Esc:合成 keydown 会经 portal 冒泡到 React 祖先(资源管理器树容器 Esc 关掉查找条、记一次用户按键),
+ * window 捕获阶段的录屏浮层也会显示一次 Escape。
  * 监听挂在菜单所在文档(popout 子窗的菜单画在子窗),菜单卸载即移除(React 19 ref 清理)。BDD: src/__tests__/os-file-drop/
  */
-export function dismissMenuOnDragEnter(content: HTMLElement | null): (() => void) | undefined {
-  if (content === null) return undefined;
-  const doc = content.ownerDocument;
-  const onDragEnter = () => {
-    const KeyboardEventCtor = doc.defaultView?.KeyboardEvent ?? KeyboardEvent;
-    content.dispatchEvent(new KeyboardEventCtor('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  };
-  doc.addEventListener('dragenter', onDragEnter, { capture: true, once: true });
-  return () => doc.removeEventListener('dragenter', onDragEnter, { capture: true });
+export function useDismissMenuOnDragEnter(close: () => void): (content: HTMLElement | null) => (() => void) | undefined {
+  return useCallback(
+    (content: HTMLElement | null) => {
+      if (content === null) return undefined;
+      const doc = content.ownerDocument;
+      const onDragEnter = () => close();
+      doc.addEventListener('dragenter', onDragEnter, { capture: true, once: true });
+      return () => doc.removeEventListener('dragenter', onDragEnter, { capture: true });
+    },
+    [close],
+  );
 }
 
 /** 菜单离视口底边至少留的距离(px)。 */

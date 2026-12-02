@@ -6,11 +6,11 @@
 // BDD: src/__tests__/list-context-menus/
 
 import * as Menu from '@radix-ui/react-context-menu';
-import { useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { MenuItem } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { dispatchContextMenuAt, isContextMenuKey } from './context-menu-key';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME, dismissMenuOnDragEnter } from './menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissMenuOnDragEnter } from './menu-surface';
 
 export type TabMenuEntry =
   | {
@@ -62,9 +62,13 @@ export function TabContextMenu({
   const skipFocusRestoreRef = useRef(false);
   const pendingActionRef = useRef<(() => void) | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  // 外部拖入关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open
+  //(设置项行的「更多操作」按钮靠 group-data-[state=open] 显示)。
+  const dismissOnDragEnter = useDismissMenuOnDragEnter(useCallback(() => setOpen(false), []));
   return (
     <Menu.Root onOpenChange={setOpen}>
       <Menu.Trigger
+        data-state={open ? 'open' : 'closed'}
         asChild
         onContextMenu={(e) => {
           // 记下打开前的焦点(右键按下 / Shift+F10 时在 tab 上),按触发区所在文档取 —— popout 子窗里全局 document 是主窗。
@@ -81,7 +85,7 @@ export function TabContextMenu({
       {open && (
         <Menu.Portal container={portalHost}>
           <Menu.Content
-            ref={dismissMenuOnDragEnter}
+            ref={dismissOnDragEnter}
             className={CONTEXT_MENU_CONTENT_CLASS_NAME}
             collisionPadding={8}
             onCloseAutoFocus={(e) => {

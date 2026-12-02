@@ -7,10 +7,10 @@
 // BDD: src/__tests__/terminal-vscode-parity/
 
 import * as Menu from '@radix-ui/react-context-menu';
-import { useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { MenuItem } from '@/design';
 import { useT } from '@/i18n';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME, dismissMenuOnDragEnter } from '@/lib/menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissMenuOnDragEnter } from '@/lib/menu-surface';
 import { useRegisteredCommandHotkeyText } from '@/lib/hotkey-label';
 import { coApp } from '@/plugins/co-app';
 import {
@@ -85,13 +85,18 @@ export function TerminalContextMenu({
   // 打开时取一次:选区(mac 右键按下即选词,早于 contextmenu)与 portal 目标文档(popout 子窗的终端菜单画在子窗)。
   const [hasSelection, setHasSelection] = useState(false);
   const [portalHost, setPortalHost] = useState<HTMLElement | undefined>(undefined);
+  // 外部拖入关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open。
+  const [open, setOpen] = useState(false);
+  const dismissOnDragEnter = useDismissMenuOnDragEnter(useCallback(() => setOpen(false), []));
   return (
     <Menu.Root
-      onOpenChange={(open) => {
-        if (open) setHasSelection(actions.hasSelection());
+      onOpenChange={(next) => {
+        if (next) setHasSelection(actions.hasSelection());
+        setOpen(next);
       }}
     >
       <Menu.Trigger
+        data-state={open ? 'open' : 'closed'}
         asChild
         onContextMenu={(e) => {
           if (isTerminalRightClickCopyPaste(e)) {
@@ -110,48 +115,50 @@ export function TerminalContextMenu({
       >
         {children}
       </Menu.Trigger>
-      <Menu.Portal container={portalHost}>
-        <Menu.Content
-          ref={dismissMenuOnDragEnter}
-          className={CONTEXT_MENU_CONTENT_CLASS_NAME}
-          collisionPadding={8}
-          onCloseAutoFocus={(e) => {
-            e.preventDefault();
-            if (keepFocusAwayRef.current) keepFocusAwayRef.current = false;
-            else actions.focus();
-          }}
-        >
-          <Item
-            onSelect={() => {
-              keepFocusAwayRef.current = true;
-              // 拆分失败(新建被拒 / 无工作区时取消选文件夹…):没有新终端接焦点 → 还给本终端,不掉到 body;
-              // 期间焦点已去了别处(用户点了别的地方 / 弹出的对话框)则不抢。
-              const doc = portalHost?.ownerDocument ?? document;
-              const refocus = () => {
-                if (!doc.activeElement || doc.activeElement === doc.body) actions.focus();
-              };
-              onSplit().then((id) => {
-                if (id === null) refocus();
-              }, refocus);
+      {open && (
+        <Menu.Portal container={portalHost}>
+          <Menu.Content
+            ref={dismissOnDragEnter}
+            className={CONTEXT_MENU_CONTENT_CLASS_NAME}
+            collisionPadding={8}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              if (keepFocusAwayRef.current) keepFocusAwayRef.current = false;
+              else actions.focus();
             }}
-            shortcut={splitShortcut}
           >
-            {t('commands.terminal.split.title')}
-          </Item>
-          <Menu.Separator className="my-1 h-px bg-line" />
-          <Item onSelect={actions.copy} disabled={!hasSelection} shortcut={copyShortcut}>
-            {t('panels.terminal.ctx.copy')}
-          </Item>
-          <Item onSelect={actions.paste} shortcut={pasteShortcut}>
-            {t('panels.terminal.ctx.paste')}
-          </Item>
-          <Item onSelect={actions.selectAll}>{t('panels.terminal.ctx.select_all')}</Item>
-          <Menu.Separator className="my-1 h-px bg-line" />
-          <Item onSelect={actions.clear} shortcut={clearShortcut}>
-            {t('commands.terminal.clear.title')}
-          </Item>
-        </Menu.Content>
-      </Menu.Portal>
+            <Item
+              onSelect={() => {
+                keepFocusAwayRef.current = true;
+                // 拆分失败(新建被拒 / 无工作区时取消选文件夹…):没有新终端接焦点 → 还给本终端,不掉到 body;
+                // 期间焦点已去了别处(用户点了别的地方 / 弹出的对话框)则不抢。
+                const doc = portalHost?.ownerDocument ?? document;
+                const refocus = () => {
+                  if (!doc.activeElement || doc.activeElement === doc.body) actions.focus();
+                };
+                onSplit().then((id) => {
+                  if (id === null) refocus();
+                }, refocus);
+              }}
+              shortcut={splitShortcut}
+            >
+              {t('commands.terminal.split.title')}
+            </Item>
+            <Menu.Separator className="my-1 h-px bg-line" />
+            <Item onSelect={actions.copy} disabled={!hasSelection} shortcut={copyShortcut}>
+              {t('panels.terminal.ctx.copy')}
+            </Item>
+            <Item onSelect={actions.paste} shortcut={pasteShortcut}>
+              {t('panels.terminal.ctx.paste')}
+            </Item>
+            <Item onSelect={actions.selectAll}>{t('panels.terminal.ctx.select_all')}</Item>
+            <Menu.Separator className="my-1 h-px bg-line" />
+            <Item onSelect={actions.clear} shortcut={clearShortcut}>
+              {t('commands.terminal.clear.title')}
+            </Item>
+          </Menu.Content>
+        </Menu.Portal>
+      )}
     </Menu.Root>
   );
 }

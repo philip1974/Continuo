@@ -26,12 +26,19 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
   最上层元素属于自己的拖放,见 `terminal-drag-drop` S20;e2e `os-file-drop.spec.ts`)。
 - **右键菜单开着时拖入**(第 139 轮 A2):资源管理器 / 终端 / tab 与列表行的 Radix 右键菜单是模态的,开着时 body 内联
   `pointer-events:none`,拖放命中只剩 `<html>` —— 树、编辑器、终端的拖放处理都收不到,落到窗口级 drop(文件在活动组打开,
-  **文件夹直接换掉工作区**)。外部拖入一进入菜单所在文档(`dragenter`)即关闭菜单(在菜单上派发 Esc,焦点还原同按 Esc),
+  **文件夹直接换掉工作区**)。外部拖入一进入菜单所在文档(`dragenter`)即关闭菜单(焦点还原同按 Esc),
   body 指针事件恢复,之后的 dragover / drop 按正常落点处理:拖到树的文件夹行 → 复制进该文件夹;拖到终端 → 插入路径;
   编辑器 / 编辑区以外 → 照上表。VSCode macOS 右键菜单是原生模态菜单,开始外部拖入之前菜单已关闭。菜单开着时应用内无法开始
   拖动(body 不接收指针),所以 `dragenter` 只会来自外部,不按类型过滤(Finder 文件、其它应用拖来的文本同样关闭)。
-  实现:`src/lib/menu-surface.ts` `dismissMenuOnDragEnter`(各 `ContextMenu.Content` 的 ref,菜单卸载即移除监听)。
-  规范 `menu-open-drag.spec.tsx`;e2e `os-file-drop.spec.ts`(终端右键菜单开着拖到终端、资源管理器右键菜单开着拖到树的文件夹行)。
+  - 关闭**不派发任何键盘事件**(第 140 轮):修前在菜单上派发合成 Esc,经 portal 冒泡到 React 祖先 —— 资源管理器查找条开着时
+    树容器的 Esc 处理把查找条一起关掉、树把它记成一次用户按键,录屏模式的按键浮层(window 捕获阶段)显示一次 Escape。
+    现在直接卸载菜单内容:各菜单组件自己的 `open` 置 false、不再渲染 `Portal` / `Content`(Radix `ContextMenu.Root` 不支持
+    受控 `open`,其内部 open 留作 true,下次右键照常回调 `onOpenChange(true)` 打开;资源管理器侧栏隐藏时本就如此)。
+    卸载走与按 Esc 相同的路径:DismissableLayer 卸载还原 body 样式,FocusScope 卸载调 `onCloseAutoFocus` 还原焦点。
+    触发区的 `data-state` 按组件自己的 `open` 覆盖,拖入关闭后回到 `closed`(设置项行的「更多操作」按钮靠它显示)。
+  实现:`src/lib/menu-surface.ts` `useDismissMenuOnDragEnter(close)`(返回各 `ContextMenu.Content` 的 ref,菜单卸载即移除监听)。
+  规范 `menu-open-drag.spec.tsx`;e2e `os-file-drop.spec.ts`(终端右键菜单开着拖到终端、资源管理器右键菜单开着拖到树的文件夹行、
+  查找条开着时同样拖入 → 查找条与查找词保留)。
 - 工作区外的文件按现有模型打开(编辑器读文件不限工作区,同资源管理器 / 最近打开)。
 - 资源管理器内部拖动(`explorer-drag-out`)、终端拖入(`terminal-drag-drop`)、资源管理器文件树接收拖入(复制进目录)不变。
 - 一次拖放谁处理:编辑器内容先收到事件,插入了哪些文件就「认领」哪些(`claimDroppedFiles`);编辑器面板(`data-editor-group-id`
@@ -49,8 +56,8 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
 | `src/panels/Editor/milkdown-media-drop.ts` | Milkdown:非图片文件拦下;⇧ 插入链接;图片交给 Crepe 上传器 |
 | `src/panels/Editor/EditorPanel.tsx` | 根元素 `data-editor-group-id` + `onDragOver` / `onDrop` → `openOsDroppedFiles(…, groupId)` |
 | `src/shell/App.tsx` | 窗口级 drop:有文件夹 → 打开为工作区(不变);否则在活动编辑器组打开未认领的文件(文件 / 文件夹无法同步判定时先按目录探测) |
-| `src/lib/menu-surface.ts` | `dismissMenuOnDragEnter`:右键菜单开着时外部拖入进入文档即关闭菜单 |
+| `src/lib/menu-surface.ts` | `useDismissMenuOnDragEnter`:右键菜单开着时外部拖入进入文档即关闭菜单(卸载内容,不派发键盘事件) |
 | `editor-os-drop.spec.tsx` | CodeMirror(代码 / Markdown 源码)、Milkdown 编辑视图、只读、文件夹 |
-| `menu-open-drag.spec.tsx` | 右键菜单开着时 dragenter → 菜单关闭、body 指针事件恢复;各 `ContextMenu.Content` 都挂上(源码守护) |
+| `menu-open-drag.spec.tsx` | 右键菜单开着时 dragenter → 菜单关闭、body 指针事件恢复、不产生键盘事件、data-state 回 closed 且可再打开;关闭即移除监听;各 `ContextMenu.Content` 都挂上(源码守护) |
 | `window-os-drop.spec.ts` | 打开未认领文件、认领跳过、文件夹不当文件打开 |
 | `tests/e2e/os-file-drop.spec.ts` | 真实 Electron:txt / png / 多文件拖进代码编辑器、md 源码 / 编辑视图、编辑区外 → 打开且当前文档不变;⇧ 插入 |
