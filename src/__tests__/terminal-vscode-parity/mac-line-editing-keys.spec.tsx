@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// BDD: terminal-vscode-parity / 10 mac 行内编辑键 ⌘← / ⌘→ / ⌘⌫ / ⌥← / ⌥→(VSCode registerSendSequenceKeybinding mac 默认)
+// BDD: terminal-vscode-parity / 10 行内编辑键 ⌘← / ⌘→ / ⌘⌫ / ⌥← / ⌥→ / ⌥⌫ / ⌥⌦ 等(VSCode registerSendSequenceKeybinding 默认绑定)
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { createElement } from 'react';
@@ -70,8 +70,41 @@ describe('按键 → 控制序列(仅 mac)', () => {
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true, altKey: true }), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true }, 'keyup'), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', metaKey: true, isComposing: true }), 'mac')).toBeNull();
-    expect(terminalSendSequenceForKey(key({ key: 'Backspace', altKey: true }), 'mac')).toBeNull();
+    expect(terminalSendSequenceForKey(key({ key: 'Backspace', altKey: true, shiftKey: true }), 'mac')).toBeNull();
+    expect(terminalSendSequenceForKey(key({ key: 'Backspace', ctrlKey: true }), 'mac')).toBeNull();
+    expect(terminalSendSequenceForKey(key({ key: 'Delete', ctrlKey: true }), 'mac')).toBeNull();
     expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft' }), 'mac')).toBeNull();
+  });
+});
+
+// VSCode terminal.sendSequence.contribution.ts 的其余默认 sendSequence 绑定(第 147 轮:此前只移植了 ⌘← / ⌘→ / ⌘⌫ / ⌥← / ⌥→,
+// ⌥⌦ 由 xterm 发 `ESC[3;3~`,shell 打出 `~`)。
+describe('其余默认 sendSequence 绑定(VSCode terminal.sendSequence.contribution)', () => {
+  it('mac:⌥⌦ = ESC d(删到词尾)、⌥⌫ = ^W(删前一个词)', () => {
+    expect(terminalSendSequenceForKey(key({ key: 'Delete', code: 'Delete', altKey: true }), 'mac')).toBe('\x1bd');
+    expect(terminalSendSequenceForKey(key({ key: 'Backspace', code: 'Backspace', altKey: true }), 'mac')).toBe('\x17');
+  });
+  it('Windows / Linux:Ctrl+Delete = ESC d、Ctrl+Backspace = ^W', () => {
+    expect(terminalSendSequenceForKey(key({ key: 'Delete', code: 'Delete', ctrlKey: true }), 'other')).toBe('\x1bd');
+    expect(terminalSendSequenceForKey(key({ key: 'Backspace', code: 'Backspace', ctrlKey: true }), 'other')).toBe('\x17');
+    // mac 专属的映射不在其它平台生效
+    expect(terminalSendSequenceForKey(key({ key: 'Delete', altKey: true }), 'other')).toBeNull();
+    expect(terminalSendSequenceForKey(key({ key: 'Backspace', altKey: true }), 'other')).toBeNull();
+  });
+  it('⌥↑ / ⌥↓(各平台)= ESC[1;5A / ESC[1;5B;Windows / Linux ⌥→ / ⌥← = ESC[1;5C / ESC[1;5D', () => {
+    for (const p of ['mac', 'other'] as const) {
+      expect(terminalSendSequenceForKey(key({ key: 'ArrowUp', altKey: true }), p)).toBe('\x1b[1;5A');
+      expect(terminalSendSequenceForKey(key({ key: 'ArrowDown', altKey: true }), p)).toBe('\x1b[1;5B');
+    }
+    expect(terminalSendSequenceForKey(key({ key: 'ArrowRight', altKey: true }), 'other')).toBe('\x1b[1;5C');
+    expect(terminalSendSequenceForKey(key({ key: 'ArrowLeft', altKey: true }), 'other')).toBe('\x1b[1;5D');
+  });
+  it('⌃⇧2 = NUL、⌃⇧6 = RS(各平台,按物理键)', () => {
+    for (const p of ['mac', 'other'] as const) {
+      expect(terminalSendSequenceForKey(key({ key: '@', code: 'Digit2', ctrlKey: true, shiftKey: true }), p)).toBe('\x00');
+      expect(terminalSendSequenceForKey(key({ key: '^', code: 'Digit6', ctrlKey: true, shiftKey: true }), p)).toBe('\x1e');
+    }
+    expect(terminalSendSequenceForKey(key({ key: '2', code: 'Digit2', ctrlKey: true }), 'mac')).toBeNull();
   });
 });
 
@@ -113,8 +146,16 @@ describe('useTerminal 接线(mac)', () => {
   });
   it('用户把 ⌘← 绑给终端让出的命令(清屏)→ 让出给命令,不发序列', () => {
     useKeybindingsStore.setState({ overrides: { 'terminal.clear': 'mod+left' } });
-    render(createElement(Host));
-    expect(h.keyHandler!(key({ key: 'ArrowLeft', metaKey: true }))).toBe(false);
+    const { container } = render(createElement(Host));
+    // 按键落在终端容器里(清屏 when: terminalFocus;真实 xterm 的事件 target 是容器内的输入框)
+    const e = key({ key: 'ArrowLeft', metaKey: true });
+    container.firstElementChild!.dispatchEvent(e);
+    expect(h.keyHandler!(e)).toBe(false);
     expect(h.input).not.toHaveBeenCalled();
+  });
+  it('⌥⌦ 经 term.input 发 ESC d,不交给 xterm(此前 xterm 发 ESC[3;3~,命令行插入 `~`)', () => {
+    render(createElement(Host));
+    expect(h.keyHandler!(key({ key: 'Delete', code: 'Delete', altKey: true }))).toBe(false);
+    expect(h.input).toHaveBeenCalledWith('\x1bd', true);
   });
 });

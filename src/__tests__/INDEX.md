@@ -2681,6 +2681,7 @@
 ## [terminal-search](./terminal-search/README.md)
 
 - [`byte-identical.spec.ts`](./terminal-search/byte-identical.spec.ts)
+- [`find-visible-keys.spec.tsx`](./terminal-search/find-visible-keys.spec.tsx)
 - [`incremental-from-bottom.spec.tsx`](./terminal-search/incremental-from-bottom.spec.tsx)
 - [`invalid-regex.spec.ts`](./terminal-search/invalid-regex.spec.ts)
 - [`keymap.spec.ts`](./terminal-search/keymap.spec.ts)
@@ -2734,6 +2735,7 @@
 
 ## [终端与 dock tab 交互对齐 VSCode 集成终端](./terminal-vscode-parity/README.md)
 
+- [`clear-terminal-focus.spec.ts`](./terminal-vscode-parity/clear-terminal-focus.spec.ts)
 - [`confirm-on-kill.spec.tsx`](./terminal-vscode-parity/confirm-on-kill.spec.tsx)
 - [`context-menu.spec.tsx`](./terminal-vscode-parity/context-menu.spec.tsx)
 - [`dock-tab-chrome.spec.tsx`](./terminal-vscode-parity/dock-tab-chrome.spec.tsx)

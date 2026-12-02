@@ -10,6 +10,7 @@ import {
   terminalYieldedCommandId,
 } from '../../panels/Terminal/terminal-hotkeys';
 import { coApp } from '../../plugins/co-app';
+import { TERMINAL_ATTR } from '../../lib/editor-text-focus';
 import { buildCompiledBindings } from '../../plugins/command-palette/useCommandHotkeys';
 import {
   __resetTerminalPanelHandlesForTest,
@@ -17,8 +18,14 @@ import {
   registerTerminalPanelHandles,
 } from '../../panels/Terminal/terminal-panel-handles';
 
-const key = (init: KeyboardEventInit, type = 'keydown') =>
-  new KeyboardEvent(type, { cancelable: true, bubbles: true, ...init });
+// 让出判定只发生在 xterm 键处理里:按键落在终端容器内(terminal.clear 的 when: terminalFocus 据 target 判定)。
+const terminalHost = document.createElement('div');
+terminalHost.setAttribute(TERMINAL_ATTR, '');
+const key = (init: KeyboardEventInit, type = 'keydown') => {
+  const e = new KeyboardEvent(type, { cancelable: true, bubbles: true, ...init });
+  terminalHost.dispatchEvent(e);
+  return e;
+};
 const noRegistry = { getAll: () => [] };
 const specs = (list: ReadonlyArray<{ id: string; hotkey?: string }>) => ({
   getAll: () => list.map((c) => ({ ...c, title: c.id, fn: () => {} })),

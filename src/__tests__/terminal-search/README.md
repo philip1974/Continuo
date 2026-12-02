@@ -8,6 +8,7 @@ BDD coverage for issue #38: integrated terminal search with xterm search addon w
 
 - S1 `Cmd/Ctrl+F` opens search for the active terminal without writing `f` / `^F` to the PTY.
 - S1b 搜索条已打开时再次 open(`Cmd/Ctrl+F` / 命令面板):`focusRequest` 递增,输入框重新获得焦点并全选已有搜索词(VSCode 行为),不让后续输入与回车落进 shell(`search-bar.spec.tsx` / `search-debounce.spec.ts` S14)。
+- S1c 打开查找条(`Cmd/Ctrl+F` / 命令面板)时终端有单行选区 → 选区文字作查找词并立即高亮(`findPrevious` 增量,不等防抖),输入框全选该词(VSCode `TerminalFindWidget.reveal()`:`hasSelection() && !selection.includes('\n')`);多行选区 / 无选区 → 不预填,查找条已打开时保留原查找词(关闭会清空查找词,见 S6)(`find-visible-keys.spec.tsx`)。
 - S2 Typing a query calls `findNext` with decorations and updates match count from `onDidChangeResults`.
 - S2b `SearchAddon` 以显式 `highlightLimit = TERMINAL_SEARCH_HIGHLIGHT_LIMIT`(1000)构造,结果收集到上限即停:计数达上限时总数显示「1000+」;当前匹配不在已收集结果内(`resultIndex = -1`)时只显示总数(`match_total`),不显示「0 / 1000」。
 - S2c 输入搜索词 / 切换选项时从底部(最近输出)向上增量搜索(VSCode `TerminalFindWidget._onInputChanged`:`findPrevious` + `incremental: true`),先落最近的匹配,视口不被拉到回滚区顶部;当前匹配仍符合新词时原地保留。兄弟包 `applyTerminalSearchEffect` 用 `findNext`(从顶部往下),在 Continuo 包装层(`terminal-search-state.ts`)覆盖这两种动作,不改兄弟仓库(`incremental-from-bottom.spec.tsx`)。
@@ -17,8 +18,10 @@ BDD coverage for issue #38: integrated terminal search with xterm search addon w
 - S4b IME 组合中(`isComposing` / `keyCode 229`)的 Enter / Escape 不跳转、不关闭(属于输入法)。
 - S5 Regex / case-sensitive / whole-word toggles re-run search with updated options.
 - S5b 搜索词不变、只切换区分大小写 / 全词 / 正则时,匹配计数与高亮按新选项重建(`60 / 60` ↔ `180 / 180`),不停在旧选项的结果上;当前匹配仍符合新选项时原地保留(增量),不跳到上一个;之后有新输出时 addon 的自动重搜沿用新选项。上游 `@xterm/addon-search` 0.16.0(master / 0.17 beta 同)`findNext` / `findPrevious` 先写 `lastSearchOptions` 再判 `shouldUpdateHighlighting`,`didOptionsChange` 新比新恒为 false;Continuo 包装层 `applyTerminalSearchEffect` 在 `setOptions` 时先 `clearDecorations()`(清缓存词,不动 xterm 选区)规避。与 VSCode 的差异:VSCode `TerminalFindWidget` 切换选项同样直接 `findPrevious`(依赖同一 addon),按源码同受此缺陷影响,Continuo 不跟随(`options-rehighlight.spec.ts` 真实 xterm + SearchAddon;e2e `tests/e2e/terminal-search-options-recount.spec.ts`)。
+- S5c 查找条开着、焦点在终端正文(xterm)时 ⌥⌘C / ⌥⌘W / ⌥⌘R(Windows / Linux Alt+C / W / R)同样切换区分大小写 / 全词 / 正则(VSCode `ToggleFind*` 的 `when` 只是 `findVisible`,不要求焦点在查找框;在 commandsToSkipShell 里):不交给 xterm / shell,截住冒泡 —— ⌥⌘C 不再落到全局「复制路径」(`copyFilePath`,`when: !editorFocus`)覆盖剪贴板。VSCode 两者同为 WorkbenchContrib 权重,解析器按命令 id 排序、后者胜出:`workbench.action.terminal.toggleFindCaseSensitive` 排在 `copyFilePath` 之后 → 查找选项胜出,Continuo 同。查找条关着时 ⌥⌘C 照常归复制路径(`find-visible-keys.spec.tsx`;e2e `tests/e2e/terminal-find-visible-keys.spec.ts`)。
 - S6 Escape or close hides the search bar, clears decorations, clears query, resets result state, and refocuses the terminal.
 - S6b Escape 挂在搜索条根节点:焦点在选项(`.*` / `Aa` / `W`)或跳转(上一个 / 下一个)按钮上时同样关闭并把焦点还给终端;输入框内的 Escape 只关闭一次。
+- S6d 查找条开着、焦点在终端正文(xterm)时 Esc / ⇧Esc 同样关闭查找条并清高亮,不发给 shell(VSCode `FindHide`:`Escape` + `Shift+Escape`,`when: focusInAny && findVisible`,在 commandsToSkipShell 里);带 ⌃ / ⌥ / ⌘ 的 Esc、输入法组合中的 Esc 照常交给 xterm;查找条关着时 Esc 照常发给 shell(`find-visible-keys.spec.tsx`;e2e 同上,`cat -v` 核对 shell 未收到 ESC)。
 - S6c 上一个 / 下一个 / 关闭按钮是 design `IconButton` + `@/lib/ui-icons` 的 `ChevronUpIcon` / `ChevronDownIcon` / `CloseIcon`(16×16 stroke SVG,`aria-hidden`),不再用 ASCII「^ v x」(字形大小 / 基线与 `.*` / `Aa` / `W` 不齐);可访问名由 `aria-label` 提供(`search-bar.spec.tsx`)。
 - S7 Input blur clears only the active decoration, leaving match highlights intact.
 - S8 `isSearchHotkey` recognizes exact platform `mod+f` only. The terminal itself intercepts via

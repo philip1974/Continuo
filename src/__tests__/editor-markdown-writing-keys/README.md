@@ -5,7 +5,8 @@
 ## 背景(第四十七轮审计 B7 / B9)
 
 - 选中 "documentation" 粘贴 `https://example.com/docs` → 选中文字被替换成 `<https://example.com/docs>`(源码模式则正确生成
-  `[documentation](url)`);⌘K 无反应(mac 上落到全局「清除终端」,活动面板不是终端时 no-op)。
+  `[documentation](url)`);⌘K 无反应(mac 上当时落到全局「清除终端」,活动面板不是终端时 no-op;第 147 轮起「清除终端」只在终端获焦时
+  由按键触发)。
 - 表格最后一格按 Tab:Crepe 的缩进插件(size 4)接住表格导航没处理的 Tab,在格内插 4 个空格。
 
 参照:VSCode `markdown.editor.pasteUrlAsFormattedLink`;Typora / Obsidian 的 ⌘K;VSCode / Typora / Notion 表格末格 Tab 新起一行。
@@ -18,7 +19,8 @@
 - ⌘K(Windows / Linux:Ctrl+K)→ 打开 Crepe 链接编辑框:光标在链接文字内部或选区整个落在链接里 → 编辑该链接(框里是原地址,
   范围是整个链接);否则给选区加链接(没有选区 → 确认后插入地址本身作链接文字)。确认后光标在链接末尾,接着输入不并进链接
   (第四十八轮审计 A6:此前选区停在链接文字上,一打字就替换掉链接文字)。按键由编辑器处理(preventDefault),
-  全局快捷键让行;焦点不在 Markdown 编辑区(如终端)时 ⌘K 仍是「清除终端」。
+  全局快捷键让行;焦点在终端里时 ⌘K 仍是「清除终端」。焦点在其它地方(资源管理器、代码编辑器等)时 ⌘K 不清屏:「清除终端」只在
+  终端获焦时由按键触发(第 147 轮,同 VSCode `when: terminalFocus`,见 `terminal-vscode-parity` 第 2 条)。
 - 表格里 Tab → 下一格(选中格内文字);最后一格 → 表格末尾加一行(对齐方式随表头列)并进入其首格。⇧Tab → 上一格;首格 → 不动。
   表格外的 Tab:列表项里缩进;无法缩进处不插空格(第七十二轮审计 B3,见 `milkdown-list-keys`)。表格外的 ⇧Tab 对称:列表项里反缩进,
   其余位置不动且按键被吞掉,焦点不离开编辑区(第七十三轮审计 A6;离开编辑区用 F6 / ⇧F6,VSCode focusNextPart 同)。表格里的回车 / 粘贴 / 行列快捷键

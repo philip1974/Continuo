@@ -298,6 +298,8 @@ export function terminalScrollDefaultHotkeys(
 /**
  * terminal.clear 的默认键:同 VSCode workbench.action.terminal.clear(primary: 0, mac: Cmd+K)只 mac 有 ⌘K;
  * Windows / Linux 不设默认键 —— Ctrl+K 是 shell(readline)的「删到行尾」,须照常进 shell。
+ * 键只在终端获焦时分发(when: TERMINAL_FOCUS_WHEN,同 VSCode TerminalContextKeys.focus):焦点在资源管理器 / 终端查找框等处
+ * 按 ⌘K 不清屏;命令面板执行不受限,作用于活动终端。
  */
 export function terminalClearDefaultHotkey(platform: Platform): string | undefined {
   return platform === 'mac' ? TERMINAL_CLEAR_COMMAND.hotkey : undefined;
@@ -363,7 +365,7 @@ function terminalDefaults(platform: Platform, os: TerminalOs): readonly DefaultC
   return [
     TERMINAL_ZOOM_COMMAND,
     TERMINAL_SEARCH_COMMAND,
-    { id: TERMINAL_CLEAR_COMMAND.id, hotkey: terminalClearDefaultHotkey(platform) },
+    { id: TERMINAL_CLEAR_COMMAND.id, hotkey: terminalClearDefaultHotkey(platform), when: TERMINAL_FOCUS_WHEN },
     WORKBENCH_CLOSE_ACTIVE_EDITOR_COMMAND,
     WORKBENCH_SAVE_COMMAND,
     WORKBENCH_SAVE_AS_COMMAND,
@@ -491,27 +493,72 @@ export function runTerminalCommandFromKey(event: KeyboardEvent, id: string): voi
   runRegisteredCommand(coApp.commands, id, tWithFallback(live.titleKey, live.title));
 }
 
+/** 默认 sendSequence 绑定:恰好这些修饰键 + 键(方向键 / 退格 / 删除按 e.key,数字按物理键 e.code)→ 发给 shell 的文本。 */
+interface SendSequenceBinding {
+  readonly mods: 'meta' | 'alt' | 'ctrl' | 'ctrl+shift';
+  readonly key: string;
+  readonly text: string;
+}
+
+// Ported from microsoft/vscode src/vs/workbench/contrib/terminalContrib/sendSequence/browser/terminal.sendSequence.contribution.ts
+// (registerSendSequenceKeybinding 默认绑定,when 均为 terminalFocus;KeyMod.CtrlCmd 在 mac 是 ⌘、其它平台是 Ctrl,WinCtrl 各平台是 Ctrl)。
+// 未移植:按 shell 类型(PowerShell / cmd.exe)或 win32InputMode 生效的绑定(不检测 shell 类型)、辅助功能模式下 Ctrl+Alt+R → ^R
+//(无「运行最近命令」)、Ctrl+Alt+G → ^G(为让出 VSCode「转到最近目录」的 Ctrl+G 而设,Continuo 无此命令,Ctrl+G 本就进 shell)。
+const SEND_SEQUENCE_COMMON: readonly SendSequenceBinding[] = [
+  // ⌥↑ / ⌥↓ → Ctrl+↑ / Ctrl+↓ 的序列(VSCode #190629:多数终端的 ⌥ 方向键即按词移动)
+  { mods: 'alt', key: 'ArrowUp', text: '\x1b[1;5A' },
+  { mods: 'alt', key: 'ArrowDown', text: '\x1b[1;5B' },
+  // NUL(Ctrl+Shift+2)/ RS(Ctrl+Shift+6)
+  { mods: 'ctrl+shift', key: 'Digit2', text: '\x00' },
+  { mods: 'ctrl+shift', key: 'Digit6', text: '\x1e' },
+];
+const SEND_SEQUENCE_BINDINGS: Readonly<Record<Platform, readonly SendSequenceBinding[]>> = {
+  mac: [
+    ...SEND_SEQUENCE_COMMON,
+    // ⌥← / ⌥→ = ESC b / ESC f(按单词移动):xterm 6 已去掉 mac 上把 ⌥← 改写成 ESC b 的特例,改发 `ESC[1;3D`,
+    // zsh / bash 默认 emacs 键表不认(打出 `;3D`)。
+    { mods: 'alt', key: 'ArrowRight', text: '\x1bf' },
+    { mods: 'alt', key: 'ArrowLeft', text: '\x1bb' },
+    // ⌥⌫ = ^W(删前一个词)、⌥⌦ = ESC d(删到词尾;xterm 默认发 `ESC[3;3~`,shell 打出 `~`)
+    { mods: 'alt', key: 'Backspace', text: '\x17' },
+    { mods: 'alt', key: 'Delete', text: '\x1bd' },
+    // ⌘⌫ = ^U(删到行首)、⌘← = ^A(行首)、⌘→ = ^E(行尾):xterm 对带 ⌘ 的方向键什么都不发、⌘⌫ 只发 DEL。
+    { mods: 'meta', key: 'Backspace', text: '\x15' },
+    { mods: 'meta', key: 'ArrowLeft', text: '\x01' },
+    { mods: 'meta', key: 'ArrowRight', text: '\x05' },
+  ],
+  other: [
+    ...SEND_SEQUENCE_COMMON,
+    { mods: 'alt', key: 'ArrowRight', text: '\x1b[1;5C' },
+    { mods: 'alt', key: 'ArrowLeft', text: '\x1b[1;5D' },
+    // Ctrl+Backspace = ^W(删前一个词)、Ctrl+Delete = ESC d(删到词尾)
+    { mods: 'ctrl', key: 'Backspace', text: '\x17' },
+    { mods: 'ctrl', key: 'Delete', text: '\x1bd' },
+  ],
+};
+
+function sendSequenceMods(event: KeyboardEvent): SendSequenceBinding['mods'] | null {
+  const { metaKey: m, altKey: a, ctrlKey: c, shiftKey: s } = event;
+  if (m && !a && !c && !s) return 'meta';
+  if (a && !m && !c && !s) return 'alt';
+  if (c && !m && !a && !s) return 'ctrl';
+  if (c && s && !m && !a) return 'ctrl+shift';
+  return null;
+}
+
 /**
- * mac 行内编辑键 → 发给 shell 的控制序列(VSCode terminal.contribution 的 registerSendSequenceKeybinding mac 默认绑定):
- * ⌘← = ^A(行首)、⌘→ = ^E(行尾)、⌘⌫ = ^U(删到行首)。xterm 对带 ⌘ 的方向键什么都不发、⌘⌫ 只发 DEL。
- * ⌥← / ⌥→ = ESC b / ESC f(按单词移动):xterm 6 已去掉 mac 上把 ⌥← 改写成 ESC b 的特例,改发 `ESC[1;3D`,
- * zsh / bash 默认 emacs 键表不认(打出 `;3D`)。仅 mac、仅 keydown、恰好该修饰键;其它平台 / 组合 → null(交给 xterm)。
+ * 行内编辑等按键 → 发给 shell 的控制序列(VSCode 默认 sendSequence 绑定,见 SEND_SEQUENCE_BINDINGS)。仅 keydown、恰好该修饰键;
+ * 输入法组合中 / 其它组合 → null(交给 xterm)。
  */
 export function terminalSendSequenceForKey(
   event: KeyboardEvent,
   platform: Platform = detectPlatform(),
 ): string | null {
-  if (platform !== 'mac' || event.type !== 'keydown' || event.isComposing) return null;
-  if (event.shiftKey || event.ctrlKey) return null;
-  if (event.metaKey && !event.altKey) {
-    if (event.key === 'ArrowLeft') return '\x01';
-    if (event.key === 'ArrowRight') return '\x05';
-    if (event.key === 'Backspace') return '\x15';
-    return null;
-  }
-  if (event.altKey && !event.metaKey) {
-    if (event.key === 'ArrowLeft') return '\x1bb';
-    if (event.key === 'ArrowRight') return '\x1bf';
+  if (event.type !== 'keydown' || event.isComposing) return null;
+  const mods = sendSequenceMods(event);
+  if (mods === null) return null;
+  for (const b of SEND_SEQUENCE_BINDINGS[platform]) {
+    if (b.mods === mods && (b.key.startsWith('Digit') ? event.code : event.key) === b.key) return b.text;
   }
   return null;
 }

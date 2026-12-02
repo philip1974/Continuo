@@ -30,6 +30,7 @@ import { terminalFontZoomCommandSpecs } from '@/panels/Terminal/terminal-font-zo
 import {
   TERMINAL_CLEAR_COMMAND,
   TERMINAL_CLIPBOARD_COMMANDS,
+  TERMINAL_FOCUS_WHEN,
   TERMINAL_NEW_COMMAND,
   TERMINAL_SCROLL_COMMANDS,
   TERMINAL_SCROLL_WHEN,
@@ -88,7 +89,7 @@ export default class TerminalPlugin extends Plugin {
       },
     });
     // VSCode workbench.action.terminal.clear(mac ⌘K;Win/Linux 无默认键,Ctrl+K 留给 shell):清空活动终端的屏幕与
-    // 滚动缓冲;活动面板不是终端 → no-op。
+    // 滚动缓冲;活动面板不是终端 → no-op。键只在终端获焦时分发(when terminalFocus),命令面板执行不受限。
     this.addCommand({
       id: TERMINAL_CLEAR_COMMAND.id,
       title: 'Clear Terminal',
@@ -96,6 +97,7 @@ export default class TerminalPlugin extends Plugin {
       category: 'Terminal',
       categoryKey: 'commands.terminal.category',
       hotkey: terminalClearDefaultHotkey(detectPlatform()),
+      when: TERMINAL_FOCUS_WHEN,
       fn: () => {
         const api = getDockApi();
         const active = api && activePanelInDocument(api, getCommandDocument());

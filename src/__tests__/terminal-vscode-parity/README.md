@@ -19,6 +19,9 @@
    `workbench.action.terminal.clear`),经 terminal-panel-handles 的 `clear` 句柄执行;活动面板不是终端 → no-op。
    默认键同 VSCode(`primary: 0, mac: Cmd+K`):**仅 mac ⌘K**;Windows / Linux 不设默认键,Ctrl+K 照常进 shell
    (readline 删到行尾),全局分发也不再拦 Ctrl+K;用户自行绑定后按绑定让出。
+   **键只在终端获焦时分发**(第 147 轮;VSCode `when: TerminalContextKeys.focus`,即 xterm 获焦):焦点在资源管理器树、终端查找框
+   等处按 ⌘K 不清屏(此前无 `when`,活动面板是终端时在哪按都清屏);命令面板执行不受限,仍作用于活动终端
+   (`clear-terminal-focus.spec.ts`;e2e `tests/e2e/terminal-find-visible-keys.spec.ts`)。
 3. **进程退出**(VSCode `TerminalInstance._onProcessExit`):
    - 用户终端退出码 0 → 自动关闭面板(静默,VSCode 默认行为);
    - 非 0(或 agent 会话任意退出码)→ 终端内写一行「终端进程已终止,退出代码: N」与「按任意键关闭终端」
@@ -46,3 +49,10 @@
     默认发 `ESC[1;3D`,zsh / bash 默认键表不认,会打出 `;3D`)。只在 mac、恰好该修饰键时生效,经 `term.input` 走 onData
     同一写入路径(进程退出后不发);排在「让出给工作台命令」之后:用户把这些键绑给终端让出的命令时仍让出。xterm 对带 ⌘
     的方向键什么都不发、⌘⌫ 只发 DEL(`mac-line-editing-keys.spec.tsx`)。
+    其余默认 sendSequence 绑定一并移植(第 147 轮,VSCode `terminal.sendSequence.contribution.ts`;此前 mac ⌥⌦ 由 xterm 发
+    `ESC[3;3~`,命令行插入 `~`):mac ⌥⌫ = `^W`(删前一个词)、⌥⌦ = `ESC d`(删到词尾);Windows / Linux Ctrl+Backspace = `^W`、
+    Ctrl+Delete = `ESC d`、Alt+→ / Alt+← = `ESC[1;5C` / `ESC[1;5D`;各平台 ⌥↑ / ⌥↓ = `ESC[1;5A` / `ESC[1;5B`、⌃⇧2 = NUL、
+    ⌃⇧6 = RS(按物理键)。未移植:按 shell 类型(PowerShell / cmd.exe)或 win32InputMode 生效的绑定、辅助功能模式的
+    Ctrl+Alt+R → `^R`、Ctrl+Alt+G → `^G`(VSCode 为让出自己的「转到最近目录」Ctrl+G 而设,Continuo 无此命令)。
+    刻意差异:Windows / Linux 有终端分屏时 Alt+→ / Alt+← 仍归下一个 / 上一个窗格(让出判定在前;VSCode 两者同权重、按命令 id
+    排序 sendSequence 胜出)。

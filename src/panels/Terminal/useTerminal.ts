@@ -87,6 +87,8 @@ import { watchDevicePixelRatio } from '@/lib/device-pixel-ratio';
 import { shouldAutoCloseExitedSession } from '@/shell/dock/terminal-panel-id';
 import { detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
 import { hasOpenModalIn } from '@/design/Modal';
+import { clampSearchQuery } from '@/lib/search-query';
+import { matchFindOptionHotkey } from '@/lib/find-options';
 
 
 export interface SearchApi {
@@ -580,6 +582,7 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
   // dispatches fire before React commits.
   // xterm key handler(在下方 init effect 内注册)调用搜索入口用;入口本身在更后面声明。
   const dispatchSearchActionRef = useRef<((action: TerminalSearchAction) => void) | null>(null);
+  const openSearchRef = useRef<(() => void) | null>(null);
   const searchStateRef = useRef<TerminalSearchState>(
     INITIAL_TERMINAL_SEARCH_STATE,
   );
@@ -744,10 +747,26 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
           // 其它异步回调(readHistory/safeWrite/resize)一致。
           // 必须走 dispatchSearchAction(唯一入口:同步更新 searchStateRef + state)。此前这里直接
           // setSearchState(reducer(open)),ref 仍停在「关闭」→ 下一次 dispatch 以 ref 为基底把刚打开的
-          // 搜索条关掉。经 ref 取最新回调:本 effect 先于 dispatchSearchAction 声明。
-          if (!teardownDone) dispatchSearchActionRef.current?.({ type: 'open' });
+          // 搜索条关掉。经 ref 取最新回调:本 effect 先于 openSearch 声明。
+          if (!teardownDone) openSearchRef.current?.();
         });
         return false;
+      }
+      // 查找条开着(VSCode findVisible):终端正文里 Esc / ⇧Esc 关闭查找条(FindHide),⌥⌘C / ⌥⌘W / ⌥⌘R(Windows / Linux
+      // Alt+C / W / R)切换查找选项(ToggleFind*)。都在 VSCode commandsToSkipShell 默认列表里 → 不交给 xterm / shell,截住冒泡:
+      // ⌥⌘C 不再落到全局「复制路径」(VSCode 两者同权重,按命令 id 排序 toggleFindCaseSensitive 在 copyFilePath 之后而胜出)。
+      if (event.type === 'keydown' && !event.isComposing && searchStateRef.current.isOpen) {
+        const option = matchFindOptionHotkey(event);
+        const hide = event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.metaKey;
+        if (option || hide) {
+          event.preventDefault();
+          event.stopPropagation();
+          const { options } = searchStateRef.current;
+          dispatchSearchActionRef.current?.(
+            option ? { type: 'setOptions', options: { ...options, [option]: !options[option] } } : { type: 'close' },
+          );
+          return false;
+        }
       }
       // topic-22: 缩放热键(生效绑定,默认 shift+mod+enter,按平台)让 xterm 不发 \r,由终端直接执行
       // terminal.zoom.toggle 并截住冒泡(runTerminalZoomFromKey)。pending 不污染(命中即 return false 跳过)。
@@ -1399,9 +1418,17 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
   );
   dispatchSearchActionRef.current = dispatchSearchAction;
 
+  // VSCode TerminalFindWidget.reveal():终端有单行选区 → 作初始查找词并立即高亮(findPrevious 增量,不等防抖);
+  // 多行选区 / 无选区 → 查找框保留原有词。测试桩可能不带 hasSelection → 可选链。
   const openSearch = useCallback(() => {
+    const term = termRef.current;
+    const selection = term?.hasSelection?.() ? term.getSelection() : '';
     dispatchSearchAction({ type: 'open' });
-  }, [dispatchSearchAction]);
+    if (selection.length === 0 || selection.includes('\n')) return;
+    cancelTimer(pendingSearchTimerRef);
+    runSearchAction({ type: 'setTerm', term: clampSearchQuery(selection) });
+  }, [dispatchSearchAction, runSearchAction]);
+  openSearchRef.current = openSearch;
 
   const closeSearch = useCallback(() => {
     dispatchSearchAction({ type: 'close' });
