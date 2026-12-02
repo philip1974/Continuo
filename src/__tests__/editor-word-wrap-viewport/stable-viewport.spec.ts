@@ -3,7 +3,7 @@
 // jsdom 无布局:真实 EditorView + 打桩几何(滚动位置 / 行块 / 坐标);真实渲染下的端到端见 tests/e2e/editor-word-wrap-viewport.spec.ts。
 import { EditorSelection, EditorState, type SelectionRange } from '@codemirror/state';
 import { BlockType, EditorView } from '@codemirror/view';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   captureStableViewport,
   recoverStableViewport,
@@ -28,12 +28,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mount(wrap: boolean): EditorView {
+function mount(wrap: boolean, doc = DOC): EditorView {
   const parent = document.createElement('div');
   document.body.appendChild(parent);
   const view = new EditorView({
     parent,
-    state: EditorState.create({ doc: DOC, extensions: [stableViewport, wrap ? EditorView.lineWrapping : []] }),
+    state: EditorState.create({ doc, extensions: [stableViewport, wrap ? EditorView.lineWrapping : []] }),
   });
   views.push(view);
   return view;
@@ -136,15 +136,114 @@ describe('恢复视口顶部', () => {
     const g = stubGeometry(view, { h: 100 });
     const l = long(view);
     vi.spyOn(view, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 3000) as never);
-    // 更新阶段不许读坐标:第一步只用高度表。l.from + 1250 在行内第 13 个视觉行(行顶比逻辑行行顶低 12 × 20 = 240)
+    // 更新阶段不许读坐标:第一步只用高度表 + 行内按字符比例估计(1250 / 6000 × 3000 = 625)。l.from + 1250 在行内第 13 个
+    // 视觉行(行顶比逻辑行行顶低 12 × 20 = 240)
     const coords = stubWrappedCoords(view, l.from, 0, 1);
     const measure = vi.spyOn(view, 'requestMeasure').mockImplementation(() => {});
     recoverStableViewport(view, { pos: l.from + 1250, delta: 10 });
     expect(coords).not.toHaveBeenCalled();
-    expect(g.scrollTop()).toBe(610);
+    expect(l.to - l.from).toBe(6000);
+    expect(g.scrollTop()).toBe(600 + 625 + 10);
     const req = measure.mock.calls[0]![0] as { read(v: EditorView): number; write(d: number, v: EditorView): void };
     req.write(req.read(view), view);
     expect(g.scrollTop()).toBe(600 + 240 + 10);
+  });
+});
+
+// 第 157 轮:CodeMirror 只渲染超长折行(2 万字符以上)视口附近约 1 万字符,其余换成按字符比例估计高度的占位块(LineGap)。
+// 模型:第 31 行 8 万字符,真实排版每 100 字符一个 20px 视觉行(共 16000px),高度表估计 17600px;已渲染片段 = 视口顶对应字符
+// (按估计比例)前后 1 万字符(开头取整到 100),前后占位块高 = 17600 × 字符比例;占位里的位置只有占位块的坐标(同 LineGapWidget)。
+describe('超长折行的行内占位(LineGap)', () => {
+  const LEN = 80_000;
+  const EST = 17_600;
+  const BLOCK_TOP = 600;
+  const LONG_DOC = [...Array.from({ length: 30 }, (_, i) => `l${i + 1}`), 'x'.repeat(LEN), 'tail'].join('\n');
+  // 超长行让 CodeMirror 在 jsdom 里量文字尺寸(Range 几何 API jsdom 没有)
+  beforeEach(() => {
+    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  });
+
+  /** 挂载后先让 CodeMirror 首轮测量(jsdom 的 IntersectionObserver 桩在微任务里触发)跑完,之后不再测量(几何全由桩给)。 */
+  async function mountLong(): Promise<EditorView> {
+    const view = mount(true, LONG_DOC);
+    await new Promise((r) => setTimeout(r, 0));
+    // measure 是 CodeMirror 内部方法(类型上不公开)
+    vi.spyOn(view as unknown as { measure: () => void }, 'measure').mockImplementation(() => {});
+    // 首轮测量量出的内容区上内边距不计(与其它用例同口径:视口顶高度 = scrollTop)
+    Object.defineProperty(view, 'documentPadding', { configurable: true, get: () => ({ top: 0, bottom: 0 }) });
+    return view;
+  }
+
+  function stubLongLine(view: EditorView, g: { scrollTop(): number }) {
+    const l = view.state.doc.line(31);
+    const b = block(l.from, l.to, BLOCK_TOP, EST);
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue(b as never);
+    vi.spyOn(view, 'lineBlockAtHeight').mockReturnValue(b as never);
+    // 片段边界与原有占位差不到 5000 字符时沿用(同 CodeMirror ensureLineGaps 按 halfMargin 复用占位)
+    let cur: { from: number; to: number } | null = null;
+    const seg = () => {
+      const c = ((g.scrollTop() - BLOCK_TOP) / EST) * LEN;
+      const next = {
+        from: Math.max(0, Math.floor((c - 10_000) / 100) * 100),
+        to: Math.min(LEN, Math.ceil(c + 10_000)),
+      };
+      if (!cur || Math.abs(cur.from - next.from) >= 5000 || Math.abs(cur.to - next.to) >= 5000) cur = next;
+      return cur;
+    };
+    // 滚动容器顶 y = 100 对应高度坐标 scrollTop
+    const lineTop = () => 100 + BLOCK_TOP - g.scrollTop();
+    Object.defineProperty(view, 'visibleRanges', {
+      configurable: true,
+      get: () => {
+        const s = seg();
+        const doc = view.state.doc.length;
+        return [
+          ...(s.from > 0 ? [{ from: 0, to: l.from }, { from: l.from + s.from, to: l.from + s.to }] : [{ from: 0, to: l.from + s.to }]),
+          ...(s.to < LEN ? [{ from: l.to, to: doc }] : []),
+        ];
+      },
+    });
+    const lineEl = view.contentDOM.appendChild(document.createElement('div'));
+    lineEl.className = 'cm-line';
+    vi.spyOn(lineEl, 'getBoundingClientRect').mockImplementation(() => ({ top: lineTop() }) as DOMRect);
+    vi.spyOn(view, 'domAtPos').mockReturnValue({ node: lineEl, offset: 0 });
+    vi.spyOn(view, 'coordsAtPos').mockImplementation((pos: number) => {
+      const s = seg();
+      const p = pos - l.from;
+      const lead = (EST * s.from) / LEN;
+      const top = lineTop();
+      if (p < s.from) return { top, bottom: top + lead, left: 0, right: 0 };
+      const rows = Math.floor((Math.min(p, s.to) - s.from) / 100);
+      if (p >= s.to && s.to < LEN) {
+        const t = top + lead + Math.ceil((s.to - s.from) / 100) * 20;
+        return { top: t, bottom: t + (EST * (LEN - s.to)) / LEN, left: 0, right: 0 };
+      }
+      return { top: top + lead + rows * 20 + 3, bottom: top + lead + rows * 20 + 17, left: 0, right: 0 };
+    });
+    return l;
+  }
+
+  it('记下:视口顶部在行内占位块之后的片段里 → 该视觉行开头 + 相对其实际行顶的偏移(不在「行顶 + 整数个行高」的格上)', async () => {
+    const view = await mountLong();
+    const g = stubGeometry(view, { h: 13_620 });
+    const l = stubLongLine(view, g);
+    // 片段从第 49100 个字符开始,前面占位 17600 × 49100 / 80000 = 10802px;视口顶相对行顶 13020 → 片段第 110 个视觉行
+    //(行顶 10802 + 2200 = 13002)之下 18px,该视觉行从第 60100 个字符开始
+    expect(captureStableViewport(view)).toEqual({ pos: l.from + 60_100, delta: 18 });
+  });
+
+  it('恢复:先按字符比例估计滚到行内目标附近(让它渲染出来,不落进占位),测量阶段再按实际坐标对齐', async () => {
+    const view = await mountLong();
+    const g = stubGeometry(view, { h: 300 });
+    const l = stubLongLine(view, g);
+    const measure = vi.spyOn(view, 'requestMeasure').mockImplementation(() => {});
+    recoverStableViewport(view, { pos: l.from + 60_000, delta: 7 });
+    expect(g.scrollTop()).toBe(BLOCK_TOP + EST * 0.75 + 7);
+    const req = measure.mock.calls[0]![0] as { read(v: EditorView): number; write(d: number, v: EditorView): void };
+    req.write(req.read(view), view);
+    // 该视觉行行顶在视口顶之上 7px(滚动容器顶 y = 100;字符矩形在行框内 3px 处)
+    expect(view.coordsAtPos(l.from + 60_000)!.top - 3).toBe(100 - 7);
   });
 });
 

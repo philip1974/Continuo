@@ -4,7 +4,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
-import { getOriginalDoc } from '@codemirror/merge';
+import { getOriginalDoc, MergeView } from '@codemirror/merge';
 import { useEditorStore } from '@/stores/editor.store';
 import {
   ConflictDiffPanel,
@@ -303,6 +303,39 @@ describe('工具栏动作', () => {
     const { container } = renderPanel('/work/none.txt');
     await flush();
     expect(container.textContent).toBe('');
+  });
+});
+
+describe('并排对齐占位随行高 / 视口变化重算', () => {
+  // @codemirror/merge 6.13.0:一侧视口变化时同步重算占位,但已排着一帧(非文档事务排的 mustMeasure = false)时跳过、那一帧到了
+  // 也不测 —— 大跨度滚动后视口顶同步占位停在旧视口(两侧错开约千像素)。面板在行高 / 视口变化后让那一帧必测。
+  it('非文档事务把两侧视口滚进未改动大段 → 下一帧 MergeView 重算占位', async () => {
+    const lines = Array.from({ length: 3000 }, (_, i) => `line ${i}`).join('\n');
+    mocks.readFile.mockResolvedValue({ ok: true, data: `${lines}\nA\n` });
+    setTab(PATH, `${lines}\nB\n`);
+    renderPanel();
+    await flush();
+    const frame = () =>
+      act(async () => {
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      });
+    await frame();
+    await frame();
+    const measure = vi.spyOn(MergeView.prototype as unknown as { measure: () => void }, 'measure');
+    try {
+      act(() => {
+        for (const s of ['a', 'b'] as const) {
+          const v = viewOf(s);
+          v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.line(2000).from, { y: 'start' }) });
+        }
+      });
+      expect(viewOf('a').viewport.from).toBeGreaterThan(1000);
+      await frame();
+      await frame();
+      expect(measure).toHaveBeenCalled();
+    } finally {
+      measure.mockRestore();
+    }
   });
 });
 

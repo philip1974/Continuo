@@ -54,59 +54,121 @@ export function captureStableViewport(view: EditorView): StableViewport | null {
   const block = view.lineBlockAtHeight(h);
   if (!isWrappedBlock(view, block)) return { pos: block.from, delta: h - block.top };
   const lh = view.defaultLineHeight;
-  const top = block.top + Math.max(0, Math.floor((h - block.top) / lh)) * lh;
-  return { pos: visualLineStart(view, block, top - block.top), delta: h - top };
+  const pos = visualLineStart(view, block, h - block.top);
+  // 该视觉行的行顶按渲染坐标(超长行占位块之后、长段折行累积下来的视觉行不一定在「行顶 + 整数个行高」的格上);
+  // 没有坐标 → 按格估计
+  const off = offsetInBlock(view, block, pos);
+  const top = block.top + (off ?? Math.max(0, Math.floor((h - block.top) / lh)) * lh);
+  return { pos, delta: h - top };
+}
+
+interface Segment {
+  readonly from: number;
+  readonly to: number;
 }
 
 /**
- * 包含 pos 的视觉行行顶相对其逻辑行(第一视觉行)行顶的距离;pos 处无渲染坐标 → null。按同一行块内的屏幕坐标差算(不经
- * documentTop:屏幕到行块的距离含祖先缩放,见 viewportTopHeight)。读坐标。
+ * 行块内的已渲染片段(visibleRanges 截到行块内,按文档顺序)。CodeMirror 只渲染超长折行(2 万字符以上)视口附近约 1 万
+ * 字符,行内其余部分换成按字符比例估计高度的占位块(LineGap,LG.MarginWrap);占位里的位置只有占位块边沿的坐标。片段终点
+ * 紧挨占位时取不到其后字符的坐标,不算在片段内(行尾除外)。
+ */
+function renderedSegments(view: EditorView, block: BlockInfo): Segment[] {
+  const out: Segment[] = [];
+  for (const r of view.visibleRanges) {
+    const from = Math.max(r.from, block.from);
+    const to = Math.min(r.to, block.to);
+    if (from < to || (from === to && to === block.to)) out.push({ from, to });
+  }
+  return out;
+}
+
+/** 片段内可取坐标的位置。 */
+function inSegment(block: BlockInfo, seg: Segment, pos: number): boolean {
+  return seg.from <= pos && (pos < seg.to || (pos === seg.to && seg.to === block.to));
+}
+
+/** 行块(逻辑行)行顶的屏幕 y:取该行的 .cm-line 元素(行首在占位里时也有)。 */
+function lineTopOnScreen(view: EditorView, block: BlockInfo): number | null {
+  const { node } = view.domAtPos(block.from);
+  const el = (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest('.cm-line');
+  return el && view.contentDOM.contains(el) ? el.getBoundingClientRect().top : null;
+}
+
+/**
+ * 包含 pos 的视觉行行顶相对其逻辑行(第一视觉行)行顶的距离;pos 没渲染(在超长行的占位里)→ null。按同一行块内的屏幕
+ * 坐标差算(不经 documentTop:屏幕到行块的距离含祖先缩放,见 viewportTopHeight):相对 pos 所在已渲染片段开头字符的矩形中线;
+ * 片段从行首开始即为结果,否则(前面是占位块)再加片段第一视觉行行顶(开头字符中线 − 半行高)到 .cm-line 行顶的距离。读坐标。
  */
 function offsetInBlock(view: EditorView, block: BlockInfo, pos: number): number | null {
-  const first = view.coordsAtPos(block.from, 1);
+  const seg = renderedSegments(view, block).find((s) => inSegment(block, s, pos));
+  if (!seg) return null;
+  const first = view.coordsAtPos(seg.from, 1);
   const rect = view.coordsAtPos(pos, 1);
   if (!first || !rect) return null;
-  const lh = view.defaultLineHeight;
-  return Math.max(0, Math.floor(screenToHeight(view, (rect.top + rect.bottom) / 2 - first.top) / lh)) * lh;
+  const firstMid = (first.top + first.bottom) / 2;
+  const inSeg = Math.max(0, screenToHeight(view, (rect.top + rect.bottom) / 2 - firstMid));
+  if (seg.from === block.from) return inSeg;
+  const lineTop = lineTopOnScreen(view, block);
+  if (lineTop === null) return null;
+  return Math.max(0, screenToHeight(view, firstMid - lineTop) - view.defaultLineHeight / 2) + inSeg;
 }
 
 /**
- * 行块内行顶在 offset(相对行块顶)处的视觉行开头的位置:二分找第一个所在视觉行不在它之上的位置。不用 posAtCoords:它先按
- *「屏幕 y − documentTop」在高度表里找行块,祖先缩放时会落到别的行块。读坐标。
+ * 行块内包含 offset(相对行块顶)处的视觉行开头的位置:在已渲染片段里二分找第一个所在视觉行不整个在它之上的位置(取第一个
+ * 末尾够到该处的片段;都够不到取最后一个)。不用 posAtCoords:它先按「屏幕 y − documentTop」在高度表里找行块,祖先缩放时会
+ * 落到别的行块。读坐标。
  */
 function visualLineStart(view: EditorView, block: BlockInfo, offset: number): number {
-  let lo = block.from;
-  let hi = block.to;
+  const above = (pos: number): boolean | null => {
+    const off = offsetInBlock(view, block, pos);
+    // 亚像素误差:视觉行底边在 offset 之下不到 1px 也算在它之上
+    return off === null ? null : off + view.defaultLineHeight <= offset + 1;
+  };
+  let seg: Segment | undefined;
+  for (const s of renderedSegments(view, block)) {
+    seg = s;
+    if (above(s.to === block.to ? s.to : s.to - 1) === false) break;
+  }
+  if (!seg) return block.from;
+  let lo = seg.from;
+  let hi = seg.to;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    const off = offsetInBlock(view, block, mid);
-    if (off === null) return block.from;
-    if (off < offset - view.defaultLineHeight / 2) lo = mid + 1;
+    const a = above(mid);
+    if (a === null) return seg.from;
+    if (a) lo = mid + 1;
     else hi = mid;
   }
   return lo;
 }
 
-/** 包含 pos 的视觉行行顶相对其逻辑行行顶的距离(按当前布局;须在测量阶段读,读坐标)。 */
-function visualLineOffset(view: EditorView, pos: number): number {
+/** 包含 pos 的视觉行行顶相对其逻辑行行顶的距离(按当前布局;须在测量阶段读,读坐标);pos 没渲染 → null。 */
+function visualLineOffset(view: EditorView, pos: number): number | null {
   const block = view.lineBlockAt(pos);
   if (!isWrappedBlock(view, block)) return 0;
-  return offsetInBlock(view, block, pos) ?? 0;
+  return offsetInBlock(view, block, pos);
 }
 
 /**
  * 在当前(新)布局里把包含 sv.pos 的视觉行放回视口顶部,再加原偏移。scrollHandler 在 CodeMirror 的更新阶段调用(不许读
- * 坐标):先按高度表把该逻辑行行顶 + 偏移对到顶部(该行随之渲染),折行时再在下一轮测量里按坐标下移到所在视觉行。
+ * 坐标):先按高度表把该逻辑行行顶 + 行内按字符比例估计的偏移(同 CodeMirror 给超长行占位块定高的估计,让目标位置落在
+ * 视口附近的已渲染部分,不落进占位)+ 原偏移对到顶部,折行时再在下一轮测量里按坐标对到所在视觉行(仍没渲染则保持估计)。
  */
 export function recoverStableViewport(view: EditorView, sv: StableViewport): void {
   const pos = Math.min(sv.pos, view.state.doc.length);
+  const block = view.lineBlockAt(pos);
+  const wrapped = isWrappedBlock(view, block);
+  const estimate = wrapped && block.to > block.from ? (block.height * (pos - block.from)) / (block.to - block.from) : 0;
   // 高度坐标的差 / scaleY = scrollTop 的差
-  view.scrollDOM.scrollTop += (view.lineBlockAt(pos).top + sv.delta - viewportTopHeight(view)) / view.scaleY;
-  if (!isWrappedBlock(view, view.lineBlockAt(pos))) return;
+  view.scrollDOM.scrollTop += (block.top + estimate + sv.delta - viewportTopHeight(view)) / view.scaleY;
+  if (!wrapped) return;
   view.requestMeasure({
-    read: (v) => (v.lineBlockAt(pos).top + visualLineOffset(v, pos) + sv.delta - viewportTopHeight(v)) / v.scaleY,
+    read: (v) => {
+      const off = visualLineOffset(v, pos);
+      return off === null ? null : (v.lineBlockAt(pos).top + off + sv.delta - viewportTopHeight(v)) / v.scaleY;
+    },
     write: (diff, v) => {
-      if (Math.abs(diff) >= 0.5) v.scrollDOM.scrollTop += diff;
+      if (diff !== null && Math.abs(diff) >= 0.5) v.scrollDOM.scrollTop += diff;
     },
   });
 }

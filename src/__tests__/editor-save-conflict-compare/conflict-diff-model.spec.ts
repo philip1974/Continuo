@@ -2,6 +2,7 @@
 // TDD:保存冲突差异视图的纯逻辑(jsdom 只为构造一个真实 MergeView 核对私有方法)。见同目录 README。
 import { describe, expect, it, vi } from 'vitest';
 import { MergeView } from '@codemirror/merge';
+import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 import {
   CONFLICT_DIFF_INLINE_BREAKPOINT,
   CONFLICT_DIFF_MAX_CHARS,
@@ -99,10 +100,62 @@ describe('remeasureMergeOnLayoutChange(行高 / 视口变化后 MergeView 下一
     expect(() => remeasureMergeOnLayoutChange({ heightChanged: true, viewportChanged: true }, {})).not.toThrow();
   });
 
-  it('真实 MergeView 仍有该私有方法(升级 @codemirror/merge 时此处先失败,核对上游是否已修跳过测量的问题)', () => {
-    const mv = new MergeView({ a: { doc: 'a\n' }, b: { doc: 'b\n' } });
+  // 上游行为守护(升级 @codemirror/merge 时此处先失败:核对上游是否已修跳过测量的问题、私有方法是否仍按 mustMeasure 生效)。
+  // 左侧行 5 前有一个只在左侧的块级部件(估计高 200px,jsdom 不量 DOM、高度表用估计值):视口深入未改动大段后,视口顶的同步
+  // 占位应在右侧补上这 200px —— 只有 MergeView 重算占位(updateSpacers)才会出现。
+  it('真实 MergeView:已排着一帧(非文档事务)时视口变化被跳过,那一帧也不测;scheduleMeasure(true) 让那一帧必测', async () => {
+    const extra = new (class extends WidgetType {
+      toDOM(): HTMLElement {
+        return document.createElement('div');
+      }
+      get estimatedHeight(): number {
+        return 200;
+      }
+    })();
+    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+    const lines = Array.from({ length: 3000 }, (_, i) => `line ${i}`).join('\n');
+    const mv = new MergeView({
+      a: {
+        doc: `${lines}\nA`,
+        extensions: EditorView.decorations.of(
+          Decoration.set(Decoration.widget({ widget: extra, block: true, side: -1 }).range(30)),
+        ),
+      },
+      b: { doc: `${lines}\nB` },
+      parent: document.body,
+    });
+    const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    /** 右侧在文档中间(视口顶同步处)的占位高度;没有为 0。 */
+    const midSpacerB = (): number => {
+      let h = 0;
+      for (const el of mv.b.contentDOM.querySelectorAll<HTMLElement>('.cm-mergeSpacer')) {
+        const pos = mv.b.posAtDOM(el);
+        if (pos > 0 && pos < mv.b.state.doc.length - 1) h += parseFloat(el.style.height);
+      }
+      return h;
+    };
+    const scrollBoth = (line: number) => {
+      for (const v of [mv.a, mv.b]) {
+        v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.line(line).from, { y: 'start' }) });
+      }
+    };
     try {
-      expect(typeof (mv as unknown as { scheduleMeasure?: unknown }).scheduleMeasure).toBe('function');
+      await frame();
+      await frame();
+      expect(midSpacerB()).toBe(0);
+      // 非文档事务(此处滚动目标本身)排一帧 mustMeasure = false;同一更新里的视口变化被 MergeView 跳过
+      scrollBoth(2000);
+      expect(mv.a.viewport.from).toBeGreaterThan(1000);
+      await frame();
+      await frame();
+      expect(midSpacerB()).toBe(0);
+      scrollBoth(2500);
+      (mv as unknown as { scheduleMeasure: (must: boolean) => void }).scheduleMeasure(true);
+      await frame();
+      await frame();
+      // 补上左侧部件高度(jsdom 的估计行高另有一行之差,不细究)
+      expect(midSpacerB()).toBeGreaterThanOrEqual(200);
     } finally {
       mv.destroy();
     }
