@@ -177,13 +177,11 @@
  *  (code-editor-theme.ts 的 codeBlockActiveLineGate)。
  * - 任一选区非空时不画(VSCode currentLineHighlight _shouldRenderInContent;编辑器根带 cm-selectionNotEmpty,见
  *   code-editor-theme.ts),当前行号色不受选区影响;
- * - 调试执行行保留自己的淡底(不被这里的透明底盖掉),边框由下面的执行行规则画。 */
+ * - 当前行底色本就不在 HC 下画(code-editor-theme.ts 的当前行底色规则排除 .hc-black / .hc-light),这里不再刷透明底:
+ *   光标行上的整行装饰(查找范围、调试执行行淡底等)照旧显示,执行行边框由下面的执行行规则画。 */
 :root:is(.hc-black, .hc-light) .cm-editor:not(.cm-noActiveLine):not(.cm-selectionNotEmpty) .cm-activeLine {
   outline: 1px solid var(--md-contrast-active-border);
   outline-offset: -1px;
-}
-:root:is(.hc-black, .hc-light) .cm-editor .cm-activeLine:not(.cm-debug-exec-line) {
-  background-color: transparent;
 }
 /* 行号 = 前景(editorLineNumber.foreground hcDark 白 / hcLight #292929),当前行号 = contrastActiveBorder。 */
 :root:is(.hc-black, .hc-light) .cm-editor .cm-gutters {

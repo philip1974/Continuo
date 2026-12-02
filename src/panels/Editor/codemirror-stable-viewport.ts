@@ -85,6 +85,18 @@ export function trackedStableViewport(view: EditorView): StableViewport | null {
   return tracked.get(view) ?? null;
 }
 
+/** 切换换行等改变折行布局的重配:当场记下视口顶部,与重配同一事务派发恢复(视图须挂 stableViewport)。 */
+export function reconfigureKeepingViewport(view: EditorView, reconfigure: StateEffect<unknown>): void {
+  const sv = captureStableViewport(view);
+  view.dispatch({ effects: sv ? [reconfigure, stableViewportEffect(sv)] : reconfigure });
+}
+
+/** 字体 / 字号 / 行高已经 CSS 生效(DOM 已按新字体排版):按最近一次滚动后记下的顶部恢复。 */
+export function restoreTrackedViewport(view: EditorView): void {
+  const sv = trackedStableViewport(view);
+  if (sv) view.dispatch({ effects: stableViewportEffect(sv) });
+}
+
 const trackKey = {};
 
 export const stableViewport: Extension = [

@@ -466,13 +466,15 @@ function buildLenses(state: EditorState, opts: MergeConflictOptions): Decoration
  * 颜色:--md-merge-*(theme.css,四套主题都给值;VSCode merge.* 默认,亮 / 暗按对比度调低内容行透明度,高对比度不铺底只画
  * merge.border)。标记行文字用正文色(VSCode color: editor.foreground),行尾说明用次要文字色(descriptionForeground)。
  */
+// 底色选择器带 .cm-line 抬高优先级(同调试执行行):光标所在行的冲突底色不被编辑器主题的当前行底色盖掉
+//(baseTheme 排在主题之前,同优先级时主题赢;VSCode 冲突装饰与当前行是两层,冲突色一直可见)。
 const mergeConflictTheme = EditorView.baseTheme({
-  '.cm-merge-current-header': { backgroundColor: 'var(--md-merge-current-header)' },
-  '.cm-merge-current-content': { backgroundColor: 'var(--md-merge-current-content)' },
-  '.cm-merge-incoming-header': { backgroundColor: 'var(--md-merge-incoming-header)' },
-  '.cm-merge-incoming-content': { backgroundColor: 'var(--md-merge-incoming-content)' },
-  '.cm-merge-common-header': { backgroundColor: 'var(--md-merge-common-header)' },
-  '.cm-merge-common-content': { backgroundColor: 'var(--md-merge-common-content)' },
+  '.cm-line.cm-merge-current-header': { backgroundColor: 'var(--md-merge-current-header)' },
+  '.cm-line.cm-merge-current-content': { backgroundColor: 'var(--md-merge-current-content)' },
+  '.cm-line.cm-merge-incoming-header': { backgroundColor: 'var(--md-merge-incoming-header)' },
+  '.cm-line.cm-merge-incoming-content': { backgroundColor: 'var(--md-merge-incoming-content)' },
+  '.cm-line.cm-merge-common-header': { backgroundColor: 'var(--md-merge-common-header)' },
+  '.cm-line.cm-merge-common-content': { backgroundColor: 'var(--md-merge-common-content)' },
   '.cm-merge-header': { outline: '1px solid var(--md-merge-border)', outlineOffset: '-1px' },
   '.cm-merge-header, .cm-merge-header *': { color: 'var(--md-on-surface)' },
   '.cm-merge-header .cm-merge-header-label': { color: 'var(--md-on-surface-variant)' },

@@ -13,6 +13,10 @@ test.use({
   workspaceRoot: async ({}, use) => {
     const root = mkdtempSync(path.join(tmpdir(), 'ui527-cl-ws-'));
     writeFileSync(path.join(root, 'c.ts'), 'function f() {\n  return 1;\n}\nconst x = 2;\n');
+    writeFileSync(
+      path.join(root, 'm.ts'),
+      'const a = 0;\n<<<<<<< HEAD\nconst mine = 1;\nconst mine2 = 2;\n=======\nconst theirs = 1;\n>>>>>>> feature\nconst z = 3;\n',
+    );
     await use(root);
     rmSync(root, { recursive: true, force: true });
   },
@@ -67,4 +71,45 @@ test('有非空选区时不画当前行底色,行号栏不画底色;折叠标记
   await window.waitForTimeout(700);
   expect(await markerOpacity(window, 1)).toBe('1');
   await expect(window.locator('.cm-foldGutter .cm-gutterElement.cm-foldClosed')).toHaveCount(1);
+});
+
+// 选区非空时只是不画当前行这一层,光标行上的其它整行底色照旧(VSCode 当前行是独立一层;第 155 轮:曾被刷成透明)。
+test('有选区时光标行上的查找范围底色照旧(在选区中查找)', async ({ window }) => {
+  await openWorkspaceFile(window, ['c.ts']);
+  await expect(window.locator('.cm-content').first()).toContainText('return 1');
+  // 选中第 1–2 行(光标停在第 2 行),打开查找并开「在选区中查找」
+  await window.locator('.cm-line').nth(0).click();
+  await window.keyboard.press('Home');
+  await window.keyboard.press('Shift+ArrowDown');
+  await window.keyboard.press('Shift+End');
+  await window.keyboard.press('ControlOrMeta+KeyF');
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+KeyL' : 'Alt+KeyL');
+  await expect(window.locator('.cm-line.cm-findScope')).toHaveCount(2);
+  await expect(window.locator('.cm-editor').first()).toHaveClass(/cm-selectionNotEmpty/);
+  const scopeBg = await css(window, '.cm-line.cm-findScope:not(.cm-activeLine)', 'background-color');
+  expect(scopeBg).not.toBe(TRANSPARENT);
+  expect(await css(window, '.cm-line.cm-findScope.cm-activeLine', 'background-color')).toBe(scopeBg);
+});
+
+test('光标行上的合并冲突块底色照旧(无选区 / 有选区)', async ({ window }) => {
+  await openWorkspaceFile(window, ['m.ts']);
+  await expect(window.locator('.cm-merge-current-content')).toHaveCount(2);
+  const contentBg = await css(window, '.cm-merge-current-content', 'background-color');
+  const headerBg = await css(window, '.cm-merge-current-header', 'background-color');
+  expect(contentBg).not.toBe(TRANSPARENT);
+  // 在「const mine = 1;」里选中一段
+  await window.locator('.cm-line', { hasText: 'const mine = 1;' }).click();
+  // 无选区:冲突色同样不被当前行底色盖掉(冲突装饰与当前行在 VSCode 是两层)
+  await expect(window.locator('.cm-editor').first()).not.toHaveClass(/cm-selectionNotEmpty/);
+  await expect(window.locator('.cm-activeLine')).toHaveText('const mine = 1;');
+  expect(await css(window, '.cm-activeLine', 'background-color')).toBe(contentBg);
+  await window.keyboard.press('Home');
+  await window.keyboard.press('Shift+End');
+  await expect(window.locator('.cm-editor').first()).toHaveClass(/cm-selectionNotEmpty/);
+  await expect(window.locator('.cm-activeLine')).toHaveText('const mine = 1;');
+  expect(await css(window, '.cm-activeLine', 'background-color')).toBe(contentBg);
+  // 选区跨到标记行(光标停在 <<<<<<< 行):标记行底色同样保留
+  await window.keyboard.press('Shift+ArrowUp');
+  await expect(window.locator('.cm-activeLine')).toHaveText(/<<<<<<< HEAD/);
+  expect(await css(window, '.cm-activeLine', 'background-color')).toBe(headerBg);
 });

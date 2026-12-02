@@ -13,7 +13,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { EditorView } from 'codemirror';
 import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
-import { captureStableViewport, stableViewport, stableViewportEffect, trackedStableViewport } from './codemirror-stable-viewport';
+import { reconfigureKeepingViewport, restoreTrackedViewport, stableViewport } from './codemirror-stable-viewport';
 import { clearIfReloadTouched, clearUndoHistory, markReloadInUndoHistory, withoutUndoHistory } from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
 import { emmetExtension } from './codemirror-emmet';
@@ -81,9 +81,11 @@ import {
   applyChangesToCachedCodeEditorStates,
   fallbackCodeEditorSeed,
   markEditorViewStateChanged,
+  noteCodeEditorLayout,
   noteCodeEditorScroll,
   otherGroupCodeEditorViewState,
   rememberInitialCodeEditorScroll,
+  restoredCodeEditorScroll,
   restorableFoldEffects,
   saveCodeEditorViewState,
   saveMarkdownModeAnchor,
@@ -492,6 +494,8 @@ export function CodeEditor({
   const latestWrapRef = useRef(wordWrap);
   latestWrapRef.current = wordWrap;
   const appliedWrapRef = useRef(wordWrap);
+  // 折行布局键(换行 / 字体 / 字号 / 行高;字体 hook 之后赋值):重挂时与视图状态记下时的比较,不同则按视觉行恢复滚动
+  const layoutKeyRef = useRef('');
   // 滚动超过最后一行(设置 editor.scrollBeyondLastLine,默认开;CodeMirror scrollPastEnd):变化时 reconfigure。
   // BDD: src/__tests__/editor-scroll-beyond-last-line/
   const scrollPastEndCompartment = useRef(new Compartment());
@@ -712,16 +716,28 @@ export function CodeEditor({
     const anchored = anchor ? applySourceModeAnchor(restored, anchor) : null;
     // 跨重启:还原到保存时的视觉位置(首行行顶 + 行内偏移;未滚动过的文件 scrollTop 0)
     const seededScroll = seed && !anchor ? restoredTopLineScroll(restored, seed.topLine, seed.topOffset) : undefined;
-    const scrollTo = anchored?.scrollTo ?? seededScroll ?? saved?.scroll;
+    // 本会话的视图状态:卸载期间折行布局变了(切了换行 / 改了字体)→ 按记下时顶部那一视觉行恢复,否则像素快照
+    //(BDD: src/__tests__/editor-word-wrap-viewport/)
+    const scrollTo = anchored?.scrollTo ?? seededScroll ?? (saved ? restoredCodeEditorScroll(saved, layoutKeyRef.current) : undefined);
     const view = new EditorView({
       state: withMountedMixedSource(anchored?.state ?? restored, value, lineStyle),
       parent: containerRef.current,
       ...(scrollTo ? { scrollTo } : {}),
     });
+    noteCodeEditorLayout(view, layoutKeyRef.current);
     // 初始滚动要等视图有高度才应用;在那之前(所在面板隐藏 / 尚未显示)的快照按它记,不记成「滚在顶部」
     if (scrollTo) {
       const topOffset = anchor ? undefined : seed ? seed.topOffset : saved?.topOffset;
-      rememberInitialCodeEditorScroll(view, scrollTo, anchor?.topLine ?? seed?.topLine ?? saved?.topLine ?? 1, topOffset);
+      const topLine = anchor?.topLine ?? seed?.topLine ?? saved?.topLine ?? 1;
+      // 恢复本会话状态时记原像素快照 + 视觉行位置 + 当时的布局(再次重挂时仍按布局重新选)
+      const { stable, layout } = anchor || seed ? {} : (saved ?? {});
+      rememberInitialCodeEditorScroll(view, {
+        scroll: anchor || seed || !saved ? scrollTo : saved.scroll,
+        topLine,
+        ...(topOffset === undefined ? null : { topOffset }),
+        ...(stable ? { stable } : null),
+        ...(layout === undefined ? null : { layout }),
+      });
     }
     viewRef.current = view;
     publishSelectionStatus(view.state);
@@ -904,6 +920,12 @@ export function CodeEditor({
   useEditorMouseWheelZoom(containerRef);
   const fontFamily = useSettingValue(EDITOR_FONT_FAMILY.id, EDITOR_FONT_FAMILY.default);
   const lineHeight = useSettingValue(EDITOR_LINE_HEIGHT.id, EDITOR_LINE_HEIGHT.default);
+  const layoutKey = JSON.stringify([wordWrap, fontFamily, lineHeight, fontSize]);
+  layoutKeyRef.current = layoutKey;
+  // 之后记下的滚动位置带上当前折行布局(先于下面换行 / 字体的重配,BDD: src/__tests__/editor-word-wrap-viewport/)
+  useEffect(() => {
+    if (viewRef.current) noteCodeEditorLayout(viewRef.current, layoutKey);
+  }, [layoutKey]);
 
   // 字体族 / 行高 / 字号变了 → 让 CodeMirror 重新量行高与字符宽(样式经 CSS 变量变化,CodeMirror 自己不一定察觉,
   // 不重量则光标 / 选区 / 点击定位按旧行高算)
@@ -914,9 +936,8 @@ export function CodeEditor({
     if (!view) return;
     const applied = appliedFontRef.current;
     appliedFontRef.current = { fontFamily, lineHeight, fontSize };
-    const sv = trackedStableViewport(view);
-    if (sv && (applied.fontFamily !== fontFamily || applied.lineHeight !== lineHeight || applied.fontSize !== fontSize)) {
-      view.dispatch({ effects: stableViewportEffect(sv) });
+    if (applied.fontFamily !== fontFamily || applied.lineHeight !== lineHeight || applied.fontSize !== fontSize) {
+      restoreTrackedViewport(view);
     }
     view.requestMeasure();
   }, [fontFamily, lineHeight, fontSize]);
@@ -927,9 +948,7 @@ export function CodeEditor({
     appliedWrapRef.current = wordWrap;
     // 视口顶部落在长折行中间时,关 / 开换行后该位置所在的视觉行仍在顶部(VSCode _captureStableViewport / recoverViewportStart;
     // BDD: src/__tests__/editor-word-wrap-viewport/)
-    const sv = captureStableViewport(view);
-    const reconfigure = wrapCompartment.current.reconfigure(editorWordWrap(wordWrap));
-    view.dispatch({ effects: sv ? [reconfigure, stableViewportEffect(sv)] : reconfigure });
+    reconfigureKeepingViewport(view, wrapCompartment.current.reconfigure(editorWordWrap(wordWrap)));
   }, [wordWrap]);
 
   useEffect(() => {

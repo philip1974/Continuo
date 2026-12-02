@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // 当前行高亮与折叠控件(对齐 VSCode 默认:renderLineHighlight 'line'、showFoldingControls 'mouseover')。见同目录 README.md。
 // 真实计算样式见 tests/e2e/editor-current-line-fold-controls.spec.ts。
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { basicSetup } from 'codemirror';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -9,6 +11,7 @@ import { javascript } from '@codemirror/lang-javascript';
 import { afterEach, describe, expect, it } from 'vitest';
 import { codeEditorTheme, markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { foldClosedGutterClass } from '../../panels/Editor/codemirror-fold-controls';
+import { mergeConflicts } from '../../panels/Editor/codemirror-merge-conflict';
 
 const views: EditorView[] = [];
 afterEach(() => {
@@ -65,17 +68,107 @@ describe('当前行:所有选区为空时才画内容区底色(VSCode currentLin
     });
   }
 
-  it('样式:带 cm-selectionNotEmpty 时当前行底透明(调试执行行除外);行号栏当前行不画底色、只换行号色', () => {
+  it('样式:当前行底色只在不带 cm-selectionNotEmpty / cm-noActiveLine、非高对比度时画;行号栏当前行不画底色、只换行号色', () => {
     mount(codeEditorTheme('dark'));
     const css = injectedCss();
-    expect(css).toMatch(/\.cm-selectionNotEmpty \.cm-activeLine:not\(\.cm-debug-exec-line\)\s*\{\s*background-color: transparent/);
+    expect(css).toMatch(
+      /:where\(:root:not\(\.hc-black\):not\(\.hc-light\)\) \S+:where\(:not\(\.cm-selectionNotEmpty\):not\(\.cm-noActiveLine\)\) \.cm-activeLine\s*\{\s*background-color: var\(--md-state-hover\)/,
+    );
+    // 不再靠「有选区时把当前行刷成透明」实现(那会连同行上的查找范围 / 合并冲突等整行底色一起刷掉)
+    expect(css).not.toMatch(/\.cm-selectionNotEmpty[^{]*\.cm-activeLine[^{]*\{\s*background-color: transparent/);
+    // 条件不成立时只是盖掉 CodeMirror 基础主题的默认当前行底色(同优先级,不压整行装饰)
+    expect(css).toMatch(/\S+ \.cm-activeLine\s*\{\s*background-color: transparent/);
     const gutter = /\.cm-activeLineGutter\s*\{([^}]*)\}/g;
     const bodies = [...css.matchAll(gutter)].map((m) => m[1]!).filter((b) => b.includes('--md-on-surface-variant'));
     expect(bodies.length).toBeGreaterThan(0); // 亮 / 暗各注入一份
     for (const b of bodies) expect(b).toMatch(/background-color: transparent/);
     expect(css).not.toMatch(/\.cm-activeLineGutter\s*\{[^}]*--md-state-hover/);
   });
+
+  it('当前行的底色规则(含高对比度样式表)优先级都不高于整行装饰 .cm-findScope:光标行上的查找范围 / 合并冲突 / 比较差异底色不被盖掉', () => {
+    mount(codeEditorTheme('dark'));
+    mount(markdownCodeBlockTheme);
+    const hc = readFileSync(resolve(__dirname, '../../styles/high-contrast.css'), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rules = [...`${injectedCss()}\n${hc}`.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap((m) =>
+      splitTopLevel(m[1]!).map((selector) => ({ selector, body: m[2]! })),
+    );
+    const findScope = rules.find((r) => /\s\.cm-findScope$/.test(r.selector) && /background-color/.test(r.body));
+    expect(findScope).toBeDefined();
+    const limit = specificity(findScope!.selector);
+    const activeLineBg = rules.filter((r) => /\.cm-activeLine(?![\w-])[^\s>+~]*$/.test(r.selector) && /background-color/.test(r.body));
+    expect(activeLineBg.length).toBeGreaterThan(0);
+    for (const r of activeLineBg) {
+      // 调试执行行自带更高优先级的底色(.cm-line.cm-debug-exec-line),本身就要压过当前行
+      if (r.selector.includes('cm-debug-exec-line') && !r.selector.includes(':not(.cm-debug-exec-line)')) continue;
+      expect(compare(specificity(r.selector), limit), r.selector).toBeLessThanOrEqual(0);
+    }
+  });
+
+  it('合并冲突块底色(baseTheme,排在编辑器主题之前)优先级高于所有当前行底色规则:光标行的冲突底色有无选区都照旧', () => {
+    mount([codeEditorTheme('dark'), mergeConflicts({ decorators: () => true, codeLens: () => false })]);
+    const rules = [...injectedCss().matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap((m) =>
+      splitTopLevel(m[1]!).map((selector) => ({ selector, body: m[2]! })),
+    );
+    const merge = rules.filter((r) => /\.cm-merge-(current|incoming|common)-(content|header)$/.test(r.selector) && /background-color/.test(r.body));
+    expect(merge).toHaveLength(6);
+    const activeLine = rules.filter((r) => /\.cm-activeLine$/.test(r.selector) && /background-color/.test(r.body));
+    expect(activeLine.length).toBeGreaterThan(0);
+    for (const m of merge) {
+      for (const a of activeLine) expect(compare(specificity(m.selector), specificity(a.selector)), `${m.selector} vs ${a.selector}`).toBeGreaterThan(0);
+    }
+  });
 });
+
+/** 顶层逗号分割(括号内的逗号不算)。 */
+function splitTopLevel(list: string): string[] {
+  let depth = 0;
+  let cur = '';
+  const parts: string[] = [];
+  for (const ch of list) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) {
+      parts.push(cur.trim().replace(/\s+/g, ' '));
+      cur = '';
+    } else cur += ch;
+  }
+  parts.push(cur.trim().replace(/\s+/g, ' '));
+  return parts.filter((p) => p && !p.startsWith('@'));
+}
+
+type Spec = [number, number, number];
+const compare = (a: Spec, b: Spec) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+/** CSS 选择器优先级(够用的子集:id / 类 / 属性 / 伪类 / 类型;:where 为 0,:is / :not 取参数里最大的)。 */
+function specificity(sel: string): Spec {
+  const out: Spec = [0, 0, 0];
+  let i = 0;
+  while (i < sel.length) {
+    const fn = /^:(where|is|not)\(/.exec(sel.slice(i));
+    if (fn) {
+      let depth = 1;
+      let j = i + fn[0].length;
+      for (; j < sel.length && depth > 0; j++) {
+        if (sel[j] === '(') depth++;
+        if (sel[j] === ')') depth--;
+      }
+      const inner = sel.slice(i + fn[0].length, j - 1);
+      if (fn[1] !== 'where') {
+        const max = splitTopLevel(inner).map(specificity).sort(compare).pop() ?? [0, 0, 0];
+        for (const k of [0, 1, 2] as const) out[k] += max[k];
+      }
+      i = j;
+      continue;
+    }
+    // 类名含 CodeMirror 主题作用域类(如 .ͼ1,非 ASCII)
+    const tok = /^(#[\w-]+|\.[^\s.#:[>+~(),]+|\[[^\]]*\]|::?[\w-]+|[a-zA-Z][\w-]*|.)/.exec(sel.slice(i))![0];
+    if (tok.startsWith('#')) out[0]++;
+    else if (tok.startsWith('.') || tok.startsWith('[') || (tok.startsWith(':') && !tok.startsWith('::'))) out[1]++;
+    else if (tok.startsWith('::') || /^[a-zA-Z]/.test(tok)) out[2]++;
+    i += tok.length;
+  }
+  return out;
+}
 
 describe('折叠控件:展开态只在鼠标停在行号栏时显示,已折叠的一直显示(VSCode showFoldingControls 默认 mouseover)', () => {
   const foldMarkerOf = (view: EditorView, line: number) =>

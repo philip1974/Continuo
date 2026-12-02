@@ -39,10 +39,17 @@ function chromeTheme(dark: boolean): Extension {
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--md-on-surface)' },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
         { backgroundColor: SELECTION },
-      // 当前行底色只在所有选区都为空时画(VSCode currentLineHighlight _shouldRenderInContent;条件见 activeLineSelectionGate)。
-      // 调试执行行保留自己的底色(debug-decorations)。
-      '.cm-activeLine': { backgroundColor: 'var(--md-state-hover)' },
-      '&.cm-selectionNotEmpty .cm-activeLine:not(.cm-debug-exec-line)': { backgroundColor: 'transparent' },
+      // 当前行底色只在所有选区都为空时画(VSCode currentLineHighlight _shouldRenderInContent;条件见 activeLineSelectionGate),
+      // Markdown 代码块另须获焦且可编辑(cm-noActiveLine,见 codeBlockActiveLineGate);高对比度不画底色、改画边框(high-contrast.css)。
+      // 条件只决定画不画,不靠「有选区时刷成透明」:条件全包在 :where() 里,优先级同 .ͼN .cm-activeLine(0,2,0),
+      // 光标行上的整行装饰(查找范围 .cm-findScope、合并冲突块、比较视图差异行;调试执行行)照旧盖在当前行底色之上 ——
+      // VSCode 当前行是独立的一层,选区非空时只是这一层不画,其它整行装饰不受影响。
+      // (选择器里不能写 `:not(.a, .b)`:style-mod 按逗号拆选择器)
+      // 条件不成立时盖掉 CodeMirror 基础主题的默认当前行底色(#cceeff44 / #99eeff33),同优先级。
+      '.cm-activeLine': { backgroundColor: 'transparent' },
+      ':where(:root:not(.hc-black):not(.hc-light)) &:where(:not(.cm-selectionNotEmpty):not(.cm-noActiveLine)) .cm-activeLine': {
+        backgroundColor: 'var(--md-state-hover)',
+      },
       // 行号 / 折叠栏不参与文字选择(VSCode 同):在正文里拖选经过 gutter、或在行号上拖动选行时,行号数字不会被选中 / 复制
       '.cm-gutters': {
         backgroundColor: 'var(--md-surface)',
@@ -287,10 +294,8 @@ export function codeEditorTheme(resolved: ResolvedTheme): Extension {
  */
 const codeBlockActiveLineGate: Extension = [
   EditorView.editorAttributes.of((view) => (!view.hasFocus || view.state.readOnly ? { class: 'cm-noActiveLine' } : null)),
-  EditorView.theme({
-    '&.cm-noActiveLine .cm-activeLine': { backgroundColor: 'transparent' },
-    '&.cm-noActiveLine .cm-activeLineGutter': { color: 'inherit' },
-  }),
+  // 当前行底色的条件已含 cm-noActiveLine(chromeTheme);这里只管当前行号色
+  EditorView.theme({ '&.cm-noActiveLine .cm-activeLineGutter': { color: 'inherit' } }),
 ];
 
 /**

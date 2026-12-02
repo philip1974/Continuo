@@ -2,7 +2,8 @@
 // 重命名 / 切模式不丢)。BDD: src/__tests__/editor-view-state/、src/__tests__/editor-view-state-groups/
 //
 // 编辑器按 tab 卸载 / 重挂(EditorPanel 的 key),视图状态在卸载时存这里、重挂时取回:
-//   - CodeMirror:整个 EditorState(文档 + 选区 + 撤销历史 / 折叠 state field)+ 滚动快照(scrollSnapshot)
+//   - CodeMirror:整个 EditorState(文档 + 选区 + 撤销历史 / 折叠 state field)+ 滚动快照(scrollSnapshot;另记视口顶部
+//     视觉行位置与折行布局,重挂时布局变了按视觉行恢复,见 restoredCodeEditorScroll)
 //   - Milkdown:只存滚动位置(撤销历史在 ProseMirror 插件 state 里,跨 Crepe 实例重建不复用)
 //   - Markdown 切模式锚点:视图卸载时记下顶部可见的源码行与光标所在行(带模式);另一模式的视图挂载时取用一次,
 //     滚到同一位置(VSCode:Markdown 预览与源码按行同步)。同模式重挂(切 tab 回来 / 外部修改重载)不取用,
@@ -28,6 +29,7 @@ import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-i
 import { EDITOR_VIEW_FOLDS_MAX } from '../../../electron/shared/explorer-persistence-schema';
 import { mixedLineEndingSource, setMixedLineEndingSource } from './codemirror-line-ending';
 import { renderedLineTop } from './codemirror-mode-anchor';
+import { captureStableViewport, stableViewportEffect, type StableViewport } from './codemirror-stable-viewport';
 import { lineEndingStyle } from './editor-encoding';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
 import {
@@ -47,6 +49,13 @@ export interface CodeEditorViewState {
   readonly topLine: number;
   /** 视口顶在顶部可见行里的偏移(px;跨重启摘要用,见 PersistedCodeViewState.topOffset)。 */
   readonly topOffset?: number;
+  /**
+   * 视口顶部所在视觉行开头的文档位置 + 顶部相对该视觉行行顶的偏移(VSCode saveViewState 的 firstPosition / firstPositionDeltaTop);
+   * 滚在最顶时无。与 layout 一起用:重挂时折行布局变了(未挂载期间切了换行 / 改了字体)按它恢复,见 restoredCodeEditorScroll。
+   */
+  readonly stable?: StableViewport;
+  /** 记下滚动位置时的折行布局(noteCodeEditorLayout 给的键;未知时无)。 */
+  readonly layout?: string;
   /**
    * 文档对应的内容(按文件换行风格拼接;即视图卸载时 store 的 content):同一文档别的视图的修改据此判断能否原样套进缓存状态
    *(applyChangesToCachedCodeEditorStates)。未知 → 首次用到时按文档比较;null = 已对不上(重挂时按内容处理)。
@@ -162,10 +171,23 @@ function touch<V>(map: Map<string, V>, key: string, value: V): void {
 
 // ── 滚动快照 ─────────────────────────────────────────────
 
-interface ScrollMemo {
-  readonly scroll: StateEffect<unknown>;
-  readonly topLine: number;
-  readonly topOffset?: number;
+type ScrollMemo = Pick<CodeEditorViewState, 'scroll' | 'topLine' | 'topOffset' | 'stable' | 'layout'>;
+
+// 每个 CodeMirror 视图当前的折行布局键(换行开关 / 字体 / 字号 / 行高,CodeEditor 挂载与变化时给)。
+const layouts = new WeakMap<EditorView, string>();
+
+/** 视图的折行布局(影响长行折成几个视觉行的参数)变了 / 初次确定:之后记下的滚动位置带上它。 */
+export function noteCodeEditorLayout(view: EditorView, layout: string): void {
+  layouts.set(view, layout);
+}
+
+/**
+ * 重挂时的滚动恢复效果。折行布局与记下时相同 → 像素快照(scrollSnapshot,行为同前);不同(tab 未挂载期间切了换行 / 改了字体,
+ * 长行折成的视觉行数变了,「逻辑行行顶 + 像素偏移」会落到别处)→ 把记下时顶部那一视觉行放回顶部(VSCode restoreViewState 按
+ * firstPosition + firstPositionDeltaTop,与 codemirror-stable-viewport 同一套恢复)。BDD: src/__tests__/editor-word-wrap-viewport/
+ */
+export function restoredCodeEditorScroll(saved: ScrollMemo, layout: string): StateEffect<unknown> {
+  return saved.stable && saved.layout !== undefined && saved.layout !== layout ? stableViewportEffect(saved.stable) : saved.scroll;
 }
 
 // 每个 CodeMirror 视图最近一次「已布局」时的滚动位置。视图未布局(所在面板隐藏 / 尚未显示,scrollDOM 高 0)时
@@ -181,21 +203,27 @@ function liveScroll(view: EditorView): ScrollMemo {
   const line = doc.lineAt(Math.min(Math.max(0, view.lineBlockAtHeight(height).from), doc.length));
   // 视口顶在该行里的偏移(scrollTop − 行顶;该行已渲染时按 DOM 实际位置;恢复见 restoredTopLineScroll)。0 不记
   const topOffset = scrollTop - renderedLineTop(view, line.from);
-  return { scroll: view.scrollSnapshot(), topLine: line.number, ...(topOffset > 0 ? { topOffset } : null) };
+  const stable = captureStableViewport(view);
+  const layout = layouts.get(view);
+  return {
+    scroll: view.scrollSnapshot(),
+    topLine: line.number,
+    ...(topOffset > 0 ? { topOffset } : null),
+    ...(stable ? { stable } : null),
+    ...(layout === undefined ? null : { layout }),
+  };
 }
 
 function isLaidOut(view: EditorView): boolean {
   return view.scrollDOM.clientHeight > 0;
 }
 
-/** 视图创建时带了初始滚动(恢复的位置):在它真正应用(视图有高度)之前,快照按它记。 */
-export function rememberInitialCodeEditorScroll(
-  view: EditorView,
-  scroll: StateEffect<unknown>,
-  topLine: number,
-  topOffset?: number,
-): void {
-  lastLaidOutScroll.set(view, { scroll, topLine, ...(topOffset === undefined ? null : { topOffset }) });
+/**
+ * 视图创建时带了初始滚动(恢复的位置):在它真正应用(视图有高度)之前,快照按它记。memo.scroll 记原像素快照(不是按布局选出的
+ * 恢复效果),连同 stable / layout:再次重挂时仍按那时的布局重新选。
+ */
+export function rememberInitialCodeEditorScroll(view: EditorView, memo: ScrollMemo): void {
+  lastLaidOutScroll.set(view, memo);
 }
 
 /** 视图滚动了(scroll 事件):已布局时记下位置,供之后视图被隐藏时的快照使用。 */

@@ -22,6 +22,10 @@
   `markdownCodeBlockTheme` 以最高优先级把两者设回 `--crepe-color-surface`(e2e `markdown-editor-style.spec.ts` 四套主题计算样式核对)。
 - 当前行(VSCode `editor.renderLineHighlight` 默认 `'line'`,`currentLineHighlight.ts`):内容区当前行底色只在**所有选区都为空**时画
   (`_shouldRenderInContent`;任一选区非空时编辑器根带 `cm-selectionNotEmpty`,高对比度下的当前行边框同样不画,调试执行行底色不受影响);
+  条件只决定画不画当前行这一层,不把当前行刷成透明:底色规则的条件全在 `:where()` 里,优先级与整行装饰同级,光标行上的
+  查找范围(`.cm-findScope`)、合并冲突块(`.cm-merge-*-content / header`)、比较视图差异行、调试执行行底色在有无选区时都照旧
+  (VSCode 当前行是独立一层;第 155 轮:曾用 0,4,0 的透明规则把它们一并刷掉)。高对比度下当前行不画底色(规则本身排除
+  `.hc-black / .hc-light`),high-contrast.css 不再另刷透明底;
   行号栏不画当前行底色,只把光标所在行号换成高亮色(有选区时照旧)。代码编辑器、Markdown 源码与 Markdown 代码块一致
   (代码块另按获焦 / 只读,见 markdown-editor-style)。
 - 折叠控件(VSCode `editor.showFoldingControls` 默认 `'mouseover'`,folding.css):展开态的折叠标记平时透明,鼠标停在行号栏
@@ -37,12 +41,12 @@
 | `src/panels/Editor/code-editor-theme.ts` | token 化的编辑器外观 + 亮 / 暗语法高亮;`markdownCodeBlockTheme` 供 Crepe 代码块 |
 | `src/panels/Editor/CodeEditor.tsx` | 按主题热切 `codeEditorTheme`;Markdown 用 `yamlFrontmatter({ content: markdown() })` |
 | `src/panels/Editor/codemirror-fold-controls.ts` | 已折叠行的 gutter 元素加 `cm-foldClosed`(折叠控件常显) |
-| `src/styles/high-contrast.css` | 高对比度当前行边框同样要求所有选区为空 |
+| `src/styles/high-contrast.css` | 高对比度当前行边框同样要求所有选区为空(不另刷透明底) |
 
 ## Specs
 
 | File | 覆盖 |
 |---|---|
 | `code-editor-theme.spec.tsx` | frontmatter 解析树、注入样式取 token、dark facet、亮色标题无下划线、`--md-syntax-*` 两主题对偶 + ≥ 4.5 + 无字面 hex + 亮暗同一 HighlightStyle;Markdown 代码块主题同 HighlightStyle、不声明 dark、语法色对 `--crepe-color-surface`(surface-container)四套主题 ≥ 4.5、编辑区 / gutter 计算底色 = `var(--crepe-color-surface)` |
-| `current-line-fold-controls.spec.ts` | 选区非空(含多光标之一)→ `cm-selectionNotEmpty`,三种编辑器一致、当前行号照旧;当前行底透明规则与行号栏无底色;折叠行 `cm-foldClosed` 随折叠 / 展开 / 编辑更新,大量嵌套折叠一次倒序加入(全部折叠)时逐行标出;折叠标记透明 / 悬停或已折叠显示 / 减少动态效果规则 |
-| `tests/e2e/editor-current-line-fold-controls.spec.ts` | 真实计算样式:选中文字后当前行底透明、清除后恢复;行号栏无底色;折叠标记悬停行号栏才显示,已折叠的常显 |
+| `current-line-fold-controls.spec.ts` | 选区非空(含多光标之一)→ `cm-selectionNotEmpty`,三种编辑器一致、当前行号照旧;当前行底色只在无选区 / 非 cm-noActiveLine / 非 HC 时画、行号栏无底色;当前行底色规则(含 high-contrast.css)优先级不高于 `.cm-findScope`、低于合并冲突块底色;折叠行 `cm-foldClosed` 随折叠 / 展开 / 编辑更新,大量嵌套折叠一次倒序加入(全部折叠)时逐行标出;折叠标记透明 / 悬停或已折叠显示 / 减少动态效果规则 |
+| `tests/e2e/editor-current-line-fold-controls.spec.ts` | 真实计算样式:选中文字后当前行底透明、清除后恢复;有选区时光标行上的查找范围(在选区中查找)/ 合并冲突内容行与标记行底色照旧;行号栏无底色;折叠标记悬停行号栏才显示,已折叠的常显 |

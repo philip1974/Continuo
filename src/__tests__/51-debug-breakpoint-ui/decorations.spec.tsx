@@ -156,6 +156,21 @@ describe('topic51 Phase3 Op1/Op2 · debug decorations', () => {
   });
 
   it('执行行背景的选择器优先级高于编辑器主题的当前行(.cm-activeLine)背景', () => {
+    /** 去掉 :where(…)(优先级 0;当前行底色的条件包在里面,见 code-editor-theme)。 */
+    const withoutWhere = (sel: string): string => {
+      let out = sel;
+      for (let i = out.indexOf(':where('); i >= 0; i = out.indexOf(':where(')) {
+        let depth = 0;
+        let j = i + ':where'.length;
+        do {
+          if (out[j] === '(') depth++;
+          if (out[j] === ')') depth--;
+          j++;
+        } while (depth > 0 && j < out.length);
+        out = out.slice(0, i) + out.slice(j);
+      }
+      return out;
+    };
     render(<CodeEditor tabId="t1" value="one\ntwo\nthree\n" fileName="a.ts" />);
     const view = views.get('t1') as EditorView;
     setDebugDecorations(view, { breakpointLines: [], execLine: 1 });
@@ -168,7 +183,7 @@ describe('topic51 Phase3 Op1/Op2 · debug decorations', () => {
           .filter((r): r is CSSStyleRule => r instanceof CSSStyleRule && r.style.backgroundColor !== '')
           .flatMap((r) => r.selectorText.split(','))
           .filter((sel) => sel.includes(cls) && line.matches(sel.trim()))
-          .map((sel) => (sel.match(/\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+/g) ?? []).length),
+          .map((sel) => (withoutWhere(sel).match(/\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+/g) ?? []).length),
       );
     expect(bgSpecificity('cm-debug-exec-line')).toBeGreaterThan(bgSpecificity('cm-activeLine'));
   });

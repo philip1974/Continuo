@@ -44,6 +44,7 @@ import { codeMirrorContentLabel, codeMirrorPhrases } from '../Editor/codemirror-
 import { registerEditorFocus } from '../Editor/editor-focus-registry';
 import { useEditorGroupId } from '../Editor/editor-group-context';
 import { editorWordWrap } from '../Editor/codemirror-wrapping-indent';
+import { reconfigureKeepingViewport, restoreTrackedViewport, stableViewport } from '../Editor/codemirror-stable-viewport';
 import { EDITOR_LINE_LAYOUT_THEME, editorLineNumbersAttrs } from '../Editor/editor-line-layout';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from '../Editor/editor-font-zoom';
 import { isUntitledPath } from '../../../electron/shared/untitled';
@@ -369,6 +370,7 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
           EDITOR_LINE_LAYOUT_THEME,
           editorLineNumbersAttrs(false),
           wrapCompartment.current.of(editorWordWrap(wordWrapRef.current)),
+          stableViewport,
           codeMirrorPhrases(),
           codeMirrorContentLabel(translate('search_editor.results_label')),
           decoCompartment.current.of(EditorView.decorations.of(decorationsOf(textRef.current, rangesRef.current))),
@@ -422,13 +424,26 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
     viewRef.current?.dispatch({ effects: themeCompartment.current.reconfigure(codeEditorTheme(resolved)) });
   }, [resolved]);
 
+  // 换行 / 字体 / 字号 / 行高变化前后视口顶部那一视觉行不动(同 CodeEditor;BDD: src/__tests__/editor-word-wrap-viewport/)
+  const appliedWrapRef = useRef(wordWrap);
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: wrapCompartment.current.reconfigure(editorWordWrap(wordWrap)) });
+    const view = viewRef.current;
+    if (!view || appliedWrapRef.current === wordWrap) return;
+    appliedWrapRef.current = wordWrap;
+    reconfigureKeepingViewport(view, wrapCompartment.current.reconfigure(editorWordWrap(wordWrap)));
   }, [wordWrap]);
 
   // 字体族 / 行高 / 字号经 CSS 变量变化,CodeMirror 不一定察觉 → 重新量(同 CodeEditor)
+  const appliedFontRef = useRef({ fontSize, fontFamily, lineHeight });
   useEffect(() => {
-    viewRef.current?.requestMeasure();
+    const view = viewRef.current;
+    if (!view) return;
+    const applied = appliedFontRef.current;
+    appliedFontRef.current = { fontSize, fontFamily, lineHeight };
+    if (applied.fontSize !== fontSize || applied.fontFamily !== fontFamily || applied.lineHeight !== lineHeight) {
+      restoreTrackedViewport(view);
+    }
+    view.requestMeasure();
   }, [fontSize, fontFamily, lineHeight]);
 
   // 结果文本 / 高亮随 tab 内容更新

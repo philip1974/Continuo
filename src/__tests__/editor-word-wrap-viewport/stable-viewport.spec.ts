@@ -10,6 +10,11 @@ import {
   stableViewport,
   stableViewportEffect,
 } from '../../panels/Editor/codemirror-stable-viewport';
+import {
+  noteCodeEditorLayout,
+  restoredCodeEditorScroll,
+  snapshotCodeEditorView,
+} from '../../panels/Editor/editor-view-state-cache';
 
 const LONG = 'x '.repeat(3000);
 const DOC = [...Array.from({ length: 30 }, (_, i) => `l${i + 1}`), LONG, ...Array.from({ length: 120 }, (_, i) => `a${i + 32}`)].join('\n');
@@ -134,5 +139,56 @@ describe('经 scrollIntoView 效果在新布局稳定后执行', () => {
     const effect = stableViewportEffect({ pos: l.from + 600, delta: 10 });
     expect(handlers(view).some((h) => h(view, rangeOf(effect), opts))).toBe(true);
     expect(g.scrollTop()).toBe(610);
+  });
+});
+
+describe('tab 未挂载期间折行布局变了:切回时按视口顶部视觉行恢复(VSCode saveViewState 的 firstPosition + firstPositionDeltaTop)', () => {
+  const handlers = (view: EditorView) => view.state.facet(EditorView.scrollHandler);
+  const rangeOf = (effect: unknown) => (effect as { value: { range: SelectionRange } }).value.range;
+  const opts = { x: 'nearest', y: 'start', xMargin: 0, yMargin: 0 } as const;
+
+  function snapshotAtLongLineMiddle(layout: string) {
+    const view = mount(true);
+    stubGeometry(view, { h: 530 });
+    Object.defineProperty(view.scrollDOM, 'clientHeight', { configurable: true, get: () => 400 });
+    const l = long(view);
+    vi.spyOn(view, 'lineBlockAtHeight').mockReturnValue(block(l.from, l.to, 400, 2000) as never);
+    vi.spyOn(view, 'posAtCoords').mockReturnValue(l.from + 600);
+    noteCodeEditorLayout(view, layout);
+    return { entry: snapshotCodeEditorView(view), l };
+  }
+
+  it('卸载时的快照另记视口顶部视觉行开头的位置 + 偏移,以及当时的折行布局', () => {
+    const { entry, l } = snapshotAtLongLineMiddle('wrap-on');
+    expect(entry.stable).toEqual({ pos: l.from + 600, delta: 10 });
+    expect(entry.layout).toBe('wrap-on');
+  });
+
+  it('切回时布局与保存时相同 → 用原像素快照(行为不变)', () => {
+    const { entry } = snapshotAtLongLineMiddle('wrap-on');
+    expect(restoredCodeEditorScroll(entry, 'wrap-on')).toBe(entry.scroll);
+  });
+
+  it('布局不同(如期间关了换行)→ 恢复效果由稳定视口认领:该视觉行所在逻辑行行顶 + 偏移对齐顶部', () => {
+    const { entry, l } = snapshotAtLongLineMiddle('wrap-on');
+    const effect = restoredCodeEditorScroll(entry, 'wrap-off');
+    expect(effect).not.toBe(entry.scroll);
+    const next = mount(false);
+    const g = stubGeometry(next, { h: 9000 });
+    vi.spyOn(next, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 20) as never);
+    expect(handlers(next).some((h) => h(next, rangeOf(effect), opts))).toBe(true);
+    expect(g.scrollTop()).toBe(610);
+  });
+
+  it('没记下视口顶部(滚在最顶)或不知道当时的布局 → 用原像素快照', () => {
+    const view = mount(true);
+    stubGeometry(view, { h: 0 });
+    Object.defineProperty(view.scrollDOM, 'clientHeight', { configurable: true, get: () => 400 });
+    noteCodeEditorLayout(view, 'wrap-on');
+    const top = snapshotCodeEditorView(view);
+    expect(restoredCodeEditorScroll(top, 'wrap-off')).toBe(top.scroll);
+    const { entry } = snapshotAtLongLineMiddle('wrap-on');
+    const unknown = { ...entry, layout: undefined };
+    expect(restoredCodeEditorScroll(unknown, 'wrap-off')).toBe(entry.scroll);
   });
 });

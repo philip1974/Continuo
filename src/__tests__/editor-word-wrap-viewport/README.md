@@ -14,17 +14,25 @@
 - 换行切换当场按当前布局记;字体 / 字号 / 行高经 CSS 生效,到编辑器响应时 DOM 已按新字体排版,用最近一次滚动后记下的顶部
   (随编辑映射)。恢复经 scrollIntoView 效果 + scrollHandler,在新布局量完、视口稳定后执行,只认领自己发出的滚动目标;
   目标被文档修改映射后退回普通的 `y: 'start'`。
+- 变化时该 tab 没挂载(同组切到了别的文件):卸载时的视图状态除像素滚动快照外另记视口顶部视觉行开头的位置 + 偏移,以及
+  当时的折行布局(换行开关 / 字体 / 字号 / 行高);切回时布局不同 → 按记下的视觉行恢复(VSCode `saveViewState` 的
+  `firstPosition` + `firstPositionDeltaTop`),布局相同 → 照旧像素快照。之前:长行中间切走、关换行、切回,顶部从第 31 行
+  变成第 54 行(第 155 轮)。窗口 / 编辑区宽度不算布局参数(同上文「窗口宽度变化重折行」的刻意差异)。跨重启摘要与
+  Markdown 切模式锚点不经此路径。
+- 搜索编辑器的结果区同样:切换换行、改字体 / 字号 / 行高前后顶部视觉行不动。
 
 ## Modules
 
 | File | Role |
 |---|---|
-| `src/panels/Editor/codemirror-stable-viewport.ts` | 记下 / 恢复视口顶部(移植 VSCode StableViewport)、滚动后记录、scrollHandler |
-| `src/panels/Editor/CodeEditor.tsx` | 切换换行时随重配派发恢复效果;字体 / 字号 / 行高变化时用记录的顶部恢复 |
+| `src/panels/Editor/codemirror-stable-viewport.ts` | 记下 / 恢复视口顶部(移植 VSCode StableViewport)、滚动后记录、scrollHandler;`reconfigureKeepingViewport` / `restoreTrackedViewport` |
+| `src/panels/Editor/CodeEditor.tsx` | 切换换行时随重配派发恢复效果;字体 / 字号 / 行高变化时用记录的顶部恢复;挂载时按布局键选恢复方式 |
+| `src/panels/Editor/editor-view-state-cache.ts` | 视图状态另记视觉行位置与布局键(`noteCodeEditorLayout`),`restoredCodeEditorScroll` 按布局选恢复效果 |
+| `src/panels/SearchEditor/SearchEditor.tsx` | 结果区挂 stableViewport,换行 / 字体变化同 CodeEditor |
 
 ## Specs
 
 | File | 覆盖 |
 |---|---|
-| `stable-viewport.spec.ts` | 最顶不记;长折行中间记视觉行开头 + 偏移;不折行记行首;关换行按行顶 + 偏移恢复(不是保持 scrollTop);开换行按新坐标的视觉行恢复;scrollHandler 只认领自己发出的目标 |
-| `tests/e2e/editor-word-wrap-viewport.spec.ts` | 真实渲染:长行中间关换行后第 31 行仍在顶部;再开换行仍是第 31 行;换行时改字号,原顶部文字所在视觉行仍在顶部 |
+| `stable-viewport.spec.ts` | 最顶不记;长折行中间记视觉行开头 + 偏移;不折行记行首;关换行按行顶 + 偏移恢复(不是保持 scrollTop);开换行按新坐标的视觉行恢复;scrollHandler 只认领自己发出的目标;卸载快照记视觉行位置与布局,切回时布局同 → 像素快照、不同 → 稳定视口认领、无记录 → 像素快照 |
+| `tests/e2e/editor-word-wrap-viewport.spec.ts` | 真实渲染:长行中间关换行后第 31 行仍在顶部;再开换行仍是第 31 行;换行时改字号,原顶部文字所在视觉行仍在顶部;长行中间切到别的文件、关换行再切回,第 31 行仍在顶部;布局不变时切走切回 scrollTop 不变 |

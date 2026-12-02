@@ -50,12 +50,10 @@ describe('HC:对话框 / 工具栏里的 ghost 文字按钮画 contrastBorder(VS
 });
 
 describe('HC:CodeMirror 当前行', () => {
-  it('当前行透明底不作用于调试执行行(执行行淡底保留)', () => {
-    expect(bodyOf('.cm-editor .cm-activeLine:not(.cm-debug-exec-line)')).toMatch(/background-color: transparent/);
-    // 不存在会盖住执行行底色的无条件透明底
+  it('不给当前行刷透明底(当前行底色规则本身排除 HC,见 code-editor-theme):光标行上的执行行 / 查找范围等整行底色保留', () => {
     for (const r of RULES) {
-      if (/background-color: transparent/.test(r.body)) {
-        for (const s of r.selectors) expect(s.endsWith('.cm-activeLine'), s).toBe(false);
+      if (/background/.test(r.body)) {
+        for (const s of r.selectors) expect(/\.cm-activeLine(?![\w-])/.test(s), s).toBe(false);
       }
     }
   });

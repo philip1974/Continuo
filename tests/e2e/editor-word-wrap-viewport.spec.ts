@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { openWorkspaceFile } from './helpers/editor';
+import { editorTabItem, openWorkspaceFile } from './helpers/editor';
 import { waitForTestHooks } from './helpers/app-ready';
 
 const LONG = Array.from({ length: 1000 }, (_, i) => `w${String(i).padStart(3, '0')}`).join(' '); // 约 5000 字符
@@ -21,6 +21,7 @@ test.use({
   workspaceRoot: async ({}, use) => {
     const root = mkdtempSync(path.join(tmpdir(), 'ui527-wv-ws-'));
     writeFileSync(path.join(root, 'v.txt'), SRC);
+    writeFileSync(path.join(root, 'other.txt'), 'other file\n');
     await use(root);
     rmSync(root, { recursive: true, force: true });
   },
@@ -119,4 +120,45 @@ test('顶部落在长折行中间:关换行后该行仍在顶部;换行时改字
   await window.waitForTimeout(300);
   expect((await top(window)).line).toBe(31);
   expect(Math.abs(await offsetOf(window, mid.pos + 5))).toBeLessThan(lh);
+});
+
+// 第 155 轮:换行切换时该 tab 没挂载(同组切到了别的文件),切回后按像素快照恢复 → 顶部跳到第 54 行。
+// VSCode saveViewState 存 firstPosition + firstPositionDeltaTop,恢复时按新布局落到同一视觉行。
+test('长折行中间切到别的文件、关换行再切回:第 31 行仍在顶部', async ({ window }) => {
+  await openWorkspaceFile(window, ['v.txt']);
+  await expect(window.locator('.cm-content').first()).toContainText('short 1');
+  await waitForTestHooks(window);
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.wordWrap', true));
+  await expect(window.locator('.cm-content').first()).toHaveClass(/cm-lineWrapping/);
+  await scrollIntoLongLine(window);
+  await window.waitForTimeout(300);
+
+  // 同组打开另一个文件(v.txt 的编辑器卸载),此时关换行
+  await openWorkspaceFile(window, ['other.txt']);
+  await expect(window.locator('.cm-content').first()).toContainText('other file');
+  await expect(editorTabItem(window, 'v.txt')).toBeVisible();
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.wordWrap', false));
+  await expect(window.locator('.cm-content').first()).not.toHaveClass(/cm-lineWrapping/);
+
+  // 切回:第 31 行行顶贴视口顶
+  await editorTabItem(window, 'v.txt').click();
+  await expect(window.locator('.cm-content').first()).toContainText('short');
+  await expect(window.locator('.cm-content').first()).not.toHaveClass(/cm-lineWrapping/);
+  await expect.poll(async () => (await top(window)).line).toBe(31);
+  await window.waitForTimeout(300);
+  expect((await top(window)).line).toBe(31);
+  expect(Math.abs(await offsetOf(window, SRC.indexOf(LONG)))).toBeLessThan(await lineHeight(window));
+
+  // 布局不变时照旧按像素快照:滚到第 40 行附近,切走切回,scrollTop 不变
+  await window.locator('.cm-content').first().evaluate((content) => {
+    const view = (content as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+    view.scrollDOM.scrollTop = view.lineBlockAt(view.state.doc.line(40).from).top + 7;
+  });
+  await window.waitForTimeout(300);
+  const still = await top(window);
+  await editorTabItem(window, 'other.txt').click();
+  await expect(window.locator('.cm-content').first()).toContainText('other file');
+  await editorTabItem(window, 'v.txt').click();
+  await expect(window.locator('.cm-content').first()).toContainText('short');
+  await expect.poll(async () => Math.round((await top(window)).scrollTop)).toBe(Math.round(still.scrollTop));
 });
