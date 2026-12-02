@@ -181,8 +181,12 @@ const diffLayoutTheme = EditorView.theme({
   },
 });
 
-/** 差异配色:取 git 装饰 token(已在亮 / 暗两套主题里给值),整行淡底 + 行内较深底;gutter 淡底 + 「−」/「+」指示符。 */
-const diffTheme = EditorView.theme({
+/**
+ * 差异配色:取 git 装饰 token(已在亮 / 暗两套主题里给值),整行淡底 + 行内较深底;gutter 淡底 + 「−」/「+」指示符。
+ * 差异行是整行装饰的「基底」层(background-color,优先级 0,3,0 高于编辑器主题盖默认当前行色的透明底);当前行 / 查找范围
+ * 用 background-image 叠在上面,两层都可见(见 code-editor-theme)。导出供样式规范测试。
+ */
+export const conflictDiffTheme = EditorView.theme({
   '&.cm-merge-a .cm-changedLine': { backgroundColor: 'color-mix(in srgb, var(--md-git-deleted) 12%, transparent)' },
   '&.cm-merge-b .cm-changedLine': { backgroundColor: 'color-mix(in srgb, var(--md-git-added) 12%, transparent)' },
   '&.cm-merge-a .cm-changedText': { background: 'color-mix(in srgb, var(--md-git-deleted) 34%, transparent)' },
@@ -350,7 +354,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       phrasesCompartment.current.of(codeMirrorPhrases()),
       wrapCompartment.current.of(editorWordWrap(wordWrapRef.current)),
       lineNumbersCompartment.current.of(editorLineNumbersAttrs(lineNumbersRef.current)),
-      diffTheme,
+      conflictDiffTheme,
       diffLayoutTheme,
       EDITOR_LINE_LAYOUT_THEME,
       EditorView.domEventHandlers({
@@ -571,7 +575,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     <div
       ref={hostRef}
       data-conflict-diff-editors=""
-      // 并排两栏间的分隔线画在左栏外层:两栏 flex-basis 0 按外框分配剩余空间,边框不占文本区(见 diffTheme 注释)
+      // 并排两栏间的分隔线画在左栏外层:两栏 flex-basis 0 按外框分配剩余空间,边框不占文本区(见 conflictDiffTheme 注释)
       className="h-full w-full overflow-hidden bg-canvas [&_.cm-mergeViewEditor:first-child]:border-r [&_.cm-mergeViewEditor:first-child]:border-line"
       style={fontStyle}
     />

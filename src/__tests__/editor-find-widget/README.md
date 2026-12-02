@@ -74,7 +74,8 @@
 - **在选区中查找**(VSCode `toggleFindInSelection`,mac ⌥⌘L,Windows / Linux Alt+L;查找框后「全部」按钮之后的 ≡ toggle):开启时
   范围取当前各个非空选区(多选区各成一段);跨行选区止于下一行行首的退回上一行行尾,再扩成整行,单行选区只限定选中部分;没有
   非空选区开不了。范围按整行显示淡灰底(`.cm-findScope`,VSCode `editor.findRangeHighlightBackground`;HC 改 contrastActiveBorder
-  40% 边框),随编辑移动。计数 / 高亮 / 回车 / ⌘G / 替换 / 全部替换 / 选中所有匹配都只看范围内的匹配(经查询的 `test`);改查找词、
+  40% 边框),随编辑移动。淡灰底是 background-image 覆盖层,叠在合并冲突块 / 差异行 / 调试执行行底色之上,两种颜色都可见
+  (见 code-editor-theme)。计数 / 高亮 / 回车 / ⌘G / 替换 / 全部替换 / 选中所有匹配都只看范围内的匹配(经查询的 `test`);改查找词、
   切选项后仍限定。再按关闭;关闭面板(Esc / ×)清掉范围,重新打开查全文。`editor.find.autoFindInSelection` 取 VSCode 默认 never
   (⌘F 不自动开启)。
 - **保留大小写**(VSCode `togglePreserveCase`,mac ⌥⌘P,Windows / Linux Alt+P;替换框后的 AB toggle,只读文档无):替换 / 全部替换

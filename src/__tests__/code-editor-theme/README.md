@@ -22,10 +22,15 @@
   `markdownCodeBlockTheme` 以最高优先级把两者设回 `--crepe-color-surface`(e2e `markdown-editor-style.spec.ts` 四套主题计算样式核对)。
 - 当前行(VSCode `editor.renderLineHighlight` 默认 `'line'`,`currentLineHighlight.ts`):内容区当前行底色只在**所有选区都为空**时画
   (`_shouldRenderInContent`;任一选区非空时编辑器根带 `cm-selectionNotEmpty`,高对比度下的当前行边框同样不画,调试执行行底色不受影响);
-  条件只决定画不画当前行这一层,不把当前行刷成透明:底色规则的条件全在 `:where()` 里,优先级与整行装饰同级,光标行上的
-  查找范围(`.cm-findScope`)、合并冲突块(`.cm-merge-*-content / header`)、比较视图差异行、调试执行行底色在有无选区时都照旧
-  (VSCode 当前行是独立一层;第 155 轮:曾用 0,4,0 的透明规则把它们一并刷掉)。高对比度下当前行不画底色(规则本身排除
-  `.hc-black / .hc-light`),high-contrast.css 不再另刷透明底;
+  条件只决定画不画当前行这一层,不把当前行刷成透明(条件全在 `:where()` 里;第 155 轮:曾用 0,4,0 的透明规则把光标行上的
+  其它整行底色一并刷掉)。高对比度下当前行不画底色(规则本身排除 `.hc-black / .hc-light`),high-contrast.css 不另刷透明底;
+- 整行装饰分两层(VSCode 当前行与各整行装饰各画一层半透明块,叠加后都可见):**基底**类 —— 合并冲突块
+  (`.cm-merge-*-content / header`)、比较视图差异行(`.cm-changedLine`)、调试执行行 —— 用 `background-color`(选择器 ≥ 0,3,0,
+  高于编辑器主题盖 CodeMirror 默认当前行色的 `.cm-activeLine { background-color: transparent }`);**覆盖层**类 —— 当前行、在选区中
+  查找的范围(`.cm-findScope`)—— 只用 `background-image` 单色渐变,画在底色之上;两者同在一行时组合规则一次画两层(查找范围在上)。
+  所以冲突块里的查找范围、光标所在的冲突 / 差异 / 执行行,两种颜色都可见(第 156 轮:冲突底色抬到 `.cm-line` 优先级后曾把查找
+  范围底色整个盖掉)。高对比度下查找范围去掉渐变(`background-image: none`)只画边框,不动底色;强制颜色下渐变被系统移除
+  (css-color-adjust),查找范围改画 CanvasText 虚线框;
   行号栏不画当前行底色,只把光标所在行号换成高亮色(有选区时照旧)。代码编辑器、Markdown 源码与 Markdown 代码块一致
   (代码块另按获焦 / 只读,见 markdown-editor-style)。
 - 折叠控件(VSCode `editor.showFoldingControls` 默认 `'mouseover'`,folding.css):展开态的折叠标记平时透明,鼠标停在行号栏
@@ -48,5 +53,5 @@
 | File | 覆盖 |
 |---|---|
 | `code-editor-theme.spec.tsx` | frontmatter 解析树、注入样式取 token、dark facet、亮色标题无下划线、`--md-syntax-*` 两主题对偶 + ≥ 4.5 + 无字面 hex + 亮暗同一 HighlightStyle;Markdown 代码块主题同 HighlightStyle、不声明 dark、语法色对 `--crepe-color-surface`(surface-container)四套主题 ≥ 4.5、编辑区 / gutter 计算底色 = `var(--crepe-color-surface)` |
-| `current-line-fold-controls.spec.ts` | 选区非空(含多光标之一)→ `cm-selectionNotEmpty`,三种编辑器一致、当前行号照旧;当前行底色只在无选区 / 非 cm-noActiveLine / 非 HC 时画、行号栏无底色;当前行底色规则(含 high-contrast.css)优先级不高于 `.cm-findScope`、低于合并冲突块底色;折叠行 `cm-foldClosed` 随折叠 / 展开 / 编辑更新,大量嵌套折叠一次倒序加入(全部折叠)时逐行标出;折叠标记透明 / 悬停或已折叠显示 / 减少动态效果规则 |
-| `tests/e2e/editor-current-line-fold-controls.spec.ts` | 真实计算样式:选中文字后当前行底透明、清除后恢复;有选区时光标行上的查找范围(在选区中查找)/ 合并冲突内容行与标记行底色照旧;行号栏无底色;折叠标记悬停行号栏才显示,已折叠的常显 |
+| `current-line-fold-controls.spec.ts` | 选区非空(含多光标之一)→ `cm-selectionNotEmpty`,三种编辑器一致、当前行号照旧;当前行底色只在无选区 / 非 cm-noActiveLine / 非 HC 时画、行号栏无底色;整行装饰两层:覆盖层(当前行 / 查找范围,含 high-contrast.css)只用 background-image、组合规则查找范围在上,基底(合并冲突 / 差异行 / 调试执行行)只用 background-color 且优先级高于覆盖层上所有 background-color 规则(冲突 × 查找范围、冲突 × 当前行、差异行 × 当前行、执行行 × 当前行等);折叠行 `cm-foldClosed` 随折叠 / 展开 / 编辑更新,大量嵌套折叠一次倒序加入(全部折叠)时逐行标出;折叠标记透明 / 悬停或已折叠显示 / 减少动态效果规则 |
+| `tests/e2e/editor-current-line-fold-controls.spec.ts` | 真实计算样式:选中文字后当前行底透明、清除后恢复;有选区时光标行上的查找范围(在选区中查找)/ 合并冲突内容行与标记行底色照旧;冲突块里在选区中查找:冲突底色(background-color)与范围底色(background-image)同时在,光标收回范围内时再叠当前行(两层渐变),强制颜色下范围画虚线框;行号栏无底色;折叠标记悬停行号栏才显示,已折叠的常显(每次读数前重新悬停并断言悬停态、关过渡,不受真实鼠标事件与 0.5s 渐变影响) |

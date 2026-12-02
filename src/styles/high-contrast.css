@@ -208,9 +208,11 @@
   background-color: transparent;
   outline: 2px solid var(--md-contrast-active-border);
 }
-/* 在选区中查找的范围(editor.findRangeHighlightBorder = transparent(contrastActiveBorder, 0.4),HC 无底色)。 */
+/* 在选区中查找的范围(editor.findRangeHighlightBorder = transparent(contrastActiveBorder, 0.4),HC 无底色)。
+ * 范围底色是 background-image 覆盖层(code-editor-theme.ts),这里只去掉它,不动 background-color:光标所在的
+ * 调试执行行等基底类整行装饰的底色照旧。 */
 :root:is(.hc-black, .hc-light) .cm-editor .cm-line.cm-findScope {
-  background-color: transparent;
+  background-image: none;
   outline: 1px solid color-mix(in srgb, var(--md-contrast-active-border) 40%, transparent);
   outline-offset: -1px;
 }

@@ -24,6 +24,14 @@ import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window
 const SELECTION = 'var(--md-editor-selection)';
 /** 查找的当前匹配:主色 28%(与 Markdown 编辑器的当前匹配同色,见 milkdown-font-override.css)。 */
 const SEARCH_CURRENT = 'color-mix(in srgb, var(--md-primary) 28%, transparent)';
+/** 当前行底色(VSCode editor.lineHighlightBackground)。 */
+const ACTIVE_LINE = 'var(--md-state-hover)';
+/** 在选区中查找的范围底色(VSCode editor.findRangeHighlightBackground)。 */
+const FIND_SCOPE = 'color-mix(in srgb, var(--md-on-surface) 8%, transparent)';
+/** 当前行底色的画出条件:非高对比度、所有选区为空、非 cm-noActiveLine(全在 :where 里,不抬优先级)。 */
+const ACTIVE_LINE_GATE = ':where(:root:not(.hc-black):not(.hc-light)) &:where(:not(.cm-selectionNotEmpty):not(.cm-noActiveLine))';
+/** 整行覆盖层:单色渐变画在 background-color 之上,与基底类整行装饰的底色叠加(见 chromeTheme 当前行注释)。 */
+const layer = (color: string) => `linear-gradient(${color}, ${color})`;
 
 /** 编辑器外观(亮 / 暗共用,全部走 token)。`dark` 只影响 CodeMirror 内建样式选亮 / 暗变体。 */
 function chromeTheme(dark: boolean): Extension {
@@ -41,15 +49,17 @@ function chromeTheme(dark: boolean): Extension {
         { backgroundColor: SELECTION },
       // 当前行底色只在所有选区都为空时画(VSCode currentLineHighlight _shouldRenderInContent;条件见 activeLineSelectionGate),
       // Markdown 代码块另须获焦且可编辑(cm-noActiveLine,见 codeBlockActiveLineGate);高对比度不画底色、改画边框(high-contrast.css)。
-      // 条件只决定画不画,不靠「有选区时刷成透明」:条件全包在 :where() 里,优先级同 .ͼN .cm-activeLine(0,2,0),
-      // 光标行上的整行装饰(查找范围 .cm-findScope、合并冲突块、比较视图差异行;调试执行行)照旧盖在当前行底色之上 ——
-      // VSCode 当前行是独立的一层,选区非空时只是这一层不画,其它整行装饰不受影响。
+      // 条件只决定画不画,不靠「有选区时刷成透明」(条件全包在 :where() 里)。
       // (选择器里不能写 `:not(.a, .b)`:style-mod 按逗号拆选择器)
-      // 条件不成立时盖掉 CodeMirror 基础主题的默认当前行底色(#cceeff44 / #99eeff33),同优先级。
+      // 整行装饰分两层(VSCode 当前行、各整行装饰各画一层半透明块,叠加后都可见):基底类(合并冲突块、比较视图差异行、
+      // 调试执行行)用 background-color;覆盖层类(当前行、在选区中查找的范围)用 background-image 的单色渐变,画在
+      // background-color 之上 —— 同一行上两种颜色都可见,不再「只剩优先级高的一种」。当前行与查找范围同在一行时由组合规则
+      // 一次画两层(查找范围在上:VSCode 装饰层在当前行层之上)。强制颜色模式下渐变被移除(css-color-adjust),当前行本就
+      // 不画,查找范围另画虚线框(见下方 @media)。
+      // 盖掉 CodeMirror 基础主题的默认当前行底色(#cceeff44 / #99eeff33,同优先级 0,2,0);基底类选择器均 ≥ 0,3,0,不被它刷掉。
       '.cm-activeLine': { backgroundColor: 'transparent' },
-      ':where(:root:not(.hc-black):not(.hc-light)) &:where(:not(.cm-selectionNotEmpty):not(.cm-noActiveLine)) .cm-activeLine': {
-        backgroundColor: 'var(--md-state-hover)',
-      },
+      [`${ACTIVE_LINE_GATE} .cm-activeLine`]: { backgroundImage: layer(ACTIVE_LINE) },
+      [`${ACTIVE_LINE_GATE} .cm-activeLine.cm-findScope`]: { backgroundImage: `${layer(FIND_SCOPE)}, ${layer(ACTIVE_LINE)}` },
       // 行号 / 折叠栏不参与文字选择(VSCode 同):在正文里拖选经过 gutter、或在行号上拖动选行时,行号数字不会被选中 / 复制
       '.cm-gutters': {
         backgroundColor: 'var(--md-surface)',
@@ -78,8 +88,9 @@ function chromeTheme(dark: boolean): Extension {
         outline: '1px solid color-mix(in srgb, var(--md-warning) 60%, transparent)',
       },
       '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: SEARCH_CURRENT },
-      // 在选区中查找的范围(codemirror-find 按整行加 .cm-findScope;VSCode editor.findRangeHighlightBackground:灰色半透明底)
-      '.cm-findScope': { backgroundColor: 'color-mix(in srgb, var(--md-on-surface) 8%, transparent)' },
+      // 在选区中查找的范围(codemirror-find 按整行加 .cm-findScope;VSCode editor.findRangeHighlightBackground:灰色半透明底)。
+      // 覆盖层:画在冲突块 / 差异行 / 执行行底色之上(见上方当前行注释)
+      '.cm-findScope': { backgroundImage: layer(FIND_SCOPE) },
       // 强制颜色(Windows 高对比度):底色被抹成 Canvas、轮廓改 CanvasText,当前匹配与其它匹配、选区都不可辨。
       // 对齐 VSCode 高对比度主题:当前匹配 2px Highlight 实线(contrastActiveBorder),其它匹配 1px CanvasText 虚线,
       // 选区画 Highlight 轮廓(不改底色:选区层在文字下方,Highlight 底 + CanvasText 字在部分高对比度主题下对比不足)。

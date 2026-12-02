@@ -194,8 +194,9 @@ const debugDecorationsHostExtension: Extension = [
       backgroundColor: 'transparent',
       border: '1.5px solid var(--color-debug-breakpoint-unverified)',
     },
-    // 执行行黄底(VSCode editor.stackFrameHighlightBackground)。选择器带 .cm-line 抬高优先级:光标在执行行上时
-    // 编辑器主题的 .cm-activeLine 背景不得盖住它(否则看起来只是普通当前行)。
+    // 执行行黄底(VSCode editor.stackFrameHighlightBackground):整行装饰的「基底」层(background-color),当前行 /
+    // 查找范围的覆盖层(background-image,见 code-editor-theme)叠在其上。选择器带 .cm-line 抬高优先级:光标在执行行上时
+    // 编辑器主题盖默认当前行色的透明底不得刷掉它(否则看起来只是普通当前行)。
     '.cm-line.cm-debug-exec-line': {
       backgroundColor: 'var(--color-debug-exec-line)',
     },

@@ -466,8 +466,10 @@ function buildLenses(state: EditorState, opts: MergeConflictOptions): Decoration
  * 颜色:--md-merge-*(theme.css,四套主题都给值;VSCode merge.* 默认,亮 / 暗按对比度调低内容行透明度,高对比度不铺底只画
  * merge.border)。标记行文字用正文色(VSCode color: editor.foreground),行尾说明用次要文字色(descriptionForeground)。
  */
-// 底色选择器带 .cm-line 抬高优先级(同调试执行行):光标所在行的冲突底色不被编辑器主题的当前行底色盖掉
-//(baseTheme 排在主题之前,同优先级时主题赢;VSCode 冲突装饰与当前行是两层,冲突色一直可见)。
+// 冲突底色是整行装饰的「基底」层(background-color);当前行与「在选区中查找」的范围是覆盖层(background-image,
+// 见 code-editor-theme),叠在冲突色之上,两层都可见(VSCode 各画一层)。选择器带 .cm-line 抬高优先级(同调试执行行):
+// 编辑器主题盖 CodeMirror 默认当前行色的 `.cm-activeLine { background-color: transparent }` 不刷掉光标行的冲突色
+//(baseTheme 排在主题之前,同优先级时主题赢)。
 const mergeConflictTheme = EditorView.baseTheme({
   '.cm-line.cm-merge-current-header': { backgroundColor: 'var(--md-merge-current-header)' },
   '.cm-line.cm-merge-current-content': { backgroundColor: 'var(--md-merge-current-content)' },

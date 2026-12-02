@@ -33,8 +33,9 @@
 
 ### 装饰(`merge-conflict-view.spec.ts`,VSCode `mergeDecorator`)
 - 整行底色:当前标记行 / 内容、传入内容 / 标记行、共同祖先标记行 / 内容;分隔线只画边框;标记行文字用正文色,行尾说明
-  「(Current Change)」/「(Incoming Change)」(三语)用次要文字色;光标所在行(有无选区)的冲突底色不被当前行底色盖掉
-  (底色选择器带 `.cm-line`,优先级高于编辑器主题的当前行规则;见 code-editor-theme、e2e `editor-current-line-fold-controls.spec.ts`)
+  「(Current Change)」/「(Incoming Change)」(三语)用次要文字色;冲突底色是整行装饰的基底层(background-color,选择器带
+  `.cm-line`),当前行与「在选区中查找」的范围是叠在其上的 background-image 覆盖层:光标所在行(有无选区)、冲突块里的查找范围,
+  冲突色与覆盖层颜色都可见(见 code-editor-theme、e2e `editor-current-line-fold-controls.spec.ts`)
 - `merge-conflict.decorators.enabled` 关 → 着色消失(CodeLens 不受影响);全部解决 → 装饰与 CodeLens 都消失
 - 与括号着色、出现处高亮、折叠共存
 

@@ -12,6 +12,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { codeEditorTheme, markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { foldClosedGutterClass } from '../../panels/Editor/codemirror-fold-controls';
 import { mergeConflicts } from '../../panels/Editor/codemirror-merge-conflict';
+import { debugDecorationsExtension } from '../../panels/Editor/decorations/debug-decorations';
+import { conflictDiffTheme } from '../../panels/Editor/ConflictDiffPanel';
 
 const views: EditorView[] = [];
 afterEach(() => {
@@ -72,7 +74,7 @@ describe('当前行:所有选区为空时才画内容区底色(VSCode currentLin
     mount(codeEditorTheme('dark'));
     const css = injectedCss();
     expect(css).toMatch(
-      /:where\(:root:not\(\.hc-black\):not\(\.hc-light\)\) \S+:where\(:not\(\.cm-selectionNotEmpty\):not\(\.cm-noActiveLine\)\) \.cm-activeLine\s*\{\s*background-color: var\(--md-state-hover\)/,
+      /:where\(:root:not\(\.hc-black\):not\(\.hc-light\)\) \S+:where\(:not\(\.cm-selectionNotEmpty\):not\(\.cm-noActiveLine\)\) \.cm-activeLine\s*\{\s*background-image: linear-gradient\(var\(--md-state-hover\), var\(--md-state-hover\)\)/,
     );
     // 不再靠「有选区时把当前行刷成透明」实现(那会连同行上的查找范围 / 合并冲突等整行底色一起刷掉)
     expect(css).not.toMatch(/\.cm-selectionNotEmpty[^{]*\.cm-activeLine[^{]*\{\s*background-color: transparent/);
@@ -85,38 +87,78 @@ describe('当前行:所有选区为空时才画内容区底色(VSCode currentLin
     expect(css).not.toMatch(/\.cm-activeLineGutter\s*\{[^}]*--md-state-hover/);
   });
 
-  it('当前行的底色规则(含高对比度样式表)优先级都不高于整行装饰 .cm-findScope:光标行上的查找范围 / 合并冲突 / 比较差异底色不被盖掉', () => {
-    mount(codeEditorTheme('dark'));
+});
+
+/**
+ * 同一行上的多种整行装饰(VSCode 各画一层半透明块,叠加后都可见):基底类(合并冲突块、比较视图差异行、调试执行行)用
+ * background-color;覆盖层类(当前行、在选区中查找的范围)用 background-image 的单色渐变,画在 background-color 之上,
+ * 互不覆盖。当前行与查找范围同在一行时由组合规则一次画两层。
+ */
+describe('整行装饰分两层:基底 background-color + 覆盖层 background-image,同一行两种颜色都可见', () => {
+  /** 当前主题 + 合并冲突 + 调试装饰 + 比较视图差异配色注入的规则,加上 high-contrast.css。 */
+  function allRules(): { selector: string; body: string }[] {
+    mount([
+      codeEditorTheme('dark'),
+      mergeConflicts({ decorators: () => true, codeLens: () => false }),
+      debugDecorationsExtension(),
+      conflictDiffTheme,
+    ]);
     mount(markdownCodeBlockTheme);
     const hc = readFileSync(resolve(__dirname, '../../styles/high-contrast.css'), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
-    const rules = [...`${injectedCss()}\n${hc}`.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap((m) =>
+    return [...`${injectedCss()}\n${hc}`.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap((m) =>
       splitTopLevel(m[1]!).map((selector) => ({ selector, body: m[2]! })),
     );
-    const findScope = rules.find((r) => /\s\.cm-findScope$/.test(r.selector) && /background-color/.test(r.body));
-    expect(findScope).toBeDefined();
-    const limit = specificity(findScope!.selector);
-    const activeLineBg = rules.filter((r) => /\.cm-activeLine(?![\w-])[^\s>+~]*$/.test(r.selector) && /background-color/.test(r.body));
-    expect(activeLineBg.length).toBeGreaterThan(0);
-    for (const r of activeLineBg) {
-      // 调试执行行自带更高优先级的底色(.cm-line.cm-debug-exec-line),本身就要压过当前行
-      if (r.selector.includes('cm-debug-exec-line') && !r.selector.includes(':not(.cm-debug-exec-line)')) continue;
-      expect(compare(specificity(r.selector), limit), r.selector).toBeLessThanOrEqual(0);
+  }
+  /** 选择器的最后一个复合选择器(作用在哪个元素上)含某类。 */
+  const targets = (selector: string, cls: string) => new RegExp(`\\.${cls}(?![\\w-])[^\\s>+~]*$`).test(selector);
+  const OVERLAYS = ['cm-activeLine', 'cm-findScope'];
+  const BASES: [string, RegExp][] = [
+    ['合并冲突块', /\.cm-merge-(current|incoming|common)-(content|header)$/],
+    ['比较视图差异行', /\.cm-changedLine$/],
+    ['调试执行行', /\.cm-debug-exec-line$/],
+  ];
+  const SHORTHAND = /(^|[;{\s])background\s*:/;
+
+  it('覆盖层(当前行 / 查找范围)只用 background-image 画色;唯一的 background-color 是盖掉 CodeMirror 默认当前行底色的 transparent', () => {
+    const rules = allRules();
+    // CodeMirror 基础主题自带的默认当前行色(#cceeff44 / #99eeff33)由编辑器主题同优先级的 transparent 盖掉,不算
+    const overlay = rules.filter((r) => OVERLAYS.some((c) => targets(r.selector, c)) && !/#cceeff44|#99eeff33/.test(r.body));
+    for (const r of overlay) {
+      expect(r.body, r.selector).not.toMatch(SHORTHAND);
+      const bg = /background-color:\s*([^;]+)/.exec(r.body);
+      if (bg) expect(bg[1]!.trim(), r.selector).toBe('transparent');
     }
+    // 查找范围不设 background-color(否则与基底类争同一个属性,冲突块里只能剩一种颜色)
+    for (const r of overlay.filter((x) => targets(x.selector, 'cm-findScope'))) expect(r.body, r.selector).not.toMatch(/background-color/);
+    const image = (body: string) => /background-image:\s*([^;]+)/.exec(body)?.[1]!.trim();
+    const scope = overlay.find((r) => /\s\.cm-findScope$/.test(r.selector) && /background-image/.test(r.body));
+    expect(image(scope!.body)).toMatch(/^linear-gradient\(/);
+    // 当前行与查找范围同一行:组合规则两层都画,查找范围在上(VSCode 装饰层在当前行层之上)
+    const both = overlay.find((r) => /\.cm-activeLine\.cm-findScope$/.test(r.selector));
+    expect(image(both!.body)).toBe(`${image(scope!.body)}, linear-gradient(var(--md-state-hover), var(--md-state-hover))`);
+    // 组合规则与当前行底色同一个条件(无选区 / 非 cm-noActiveLine / 非 HC)
+    expect(both!.selector).toMatch(/^:where\(:root:not\(\.hc-black\):not\(\.hc-light\)\) \S+:where\(:not\(\.cm-selectionNotEmpty\):not\(\.cm-noActiveLine\)\) /);
   });
 
-  it('合并冲突块底色(baseTheme,排在编辑器主题之前)优先级高于所有当前行底色规则:光标行的冲突底色有无选区都照旧', () => {
-    mount([codeEditorTheme('dark'), mergeConflicts({ decorators: () => true, codeLens: () => false })]);
-    const rules = [...injectedCss().matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap((m) =>
-      splitTopLevel(m[1]!).map((selector) => ({ selector, body: m[2]! })),
-    );
-    const merge = rules.filter((r) => /\.cm-merge-(current|incoming|common)-(content|header)$/.test(r.selector) && /background-color/.test(r.body));
-    expect(merge).toHaveLength(6);
-    const activeLine = rules.filter((r) => /\.cm-activeLine$/.test(r.selector) && /background-color/.test(r.body));
-    expect(activeLine.length).toBeGreaterThan(0);
-    for (const m of merge) {
-      for (const a of activeLine) expect(compare(specificity(m.selector), specificity(a.selector)), `${m.selector} vs ${a.selector}`).toBeGreaterThan(0);
+  for (const [name, base] of BASES) {
+    for (const overlay of OVERLAYS) {
+      it(`${name} × ${overlay === 'cm-activeLine' ? '当前行' : '查找范围'}:基底用 background-color,且优先级高于覆盖层上任何 background-color 规则`, () => {
+        const rules = allRules();
+        const bases = rules.filter((r) => base.test(r.selector) && /background-color/.test(r.body));
+        expect(bases.length).toBeGreaterThan(0);
+        for (const b of bases) {
+          expect(b.body, b.selector).not.toMatch(/background-image/);
+          expect(b.body, b.selector).not.toMatch(SHORTHAND);
+        }
+        const overlayBg = rules.filter((r) => targets(r.selector, overlay) && /background-color/.test(r.body));
+        for (const b of bases) {
+          for (const o of overlayBg) {
+            expect(compare(specificity(b.selector), specificity(o.selector)), `${b.selector} vs ${o.selector}`).toBeGreaterThan(0);
+          }
+        }
+      });
     }
-  });
+  }
 });
 
 /** 顶层逗号分割(括号内的逗号不算)。 */
