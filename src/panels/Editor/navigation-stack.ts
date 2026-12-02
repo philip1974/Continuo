@@ -83,6 +83,20 @@ export class EditorNavigationStack {
   }
 
   /**
+   * 当前位置是 loc 的编辑器且只记了文件 → 补上 loc 的光标(栈里对应的这条同样只记文件时一并补上;与前一条成了同一位置 → 合并)。
+   * 离开编辑器时用:VSCode 换编辑器即记下新编辑器的选区,这里换过来时视图可能尚未挂载。
+   */
+  fillCurrentSelection(loc: NavigationLocation): void {
+    const cur = this.current;
+    if (!loc.selection || !cur || cur.selection || !sameEditor(cur, loc)) return;
+    this.current = loc;
+    const entry = this.stack[this.position];
+    if (!entry || entry.selection || !sameEditor(entry, loc)) return;
+    this.stack[this.position] = loc;
+    this.flatten();
+  }
+
+  /**
    * 当前这条原位换成 loc(⌃Tab 连按途经的编辑器不各记一条:只留最后落到的)。与前一条成了同一位置 → 合并。栈空 → 同 notify。
    */
   replaceCurrent(loc: NavigationLocation): void {

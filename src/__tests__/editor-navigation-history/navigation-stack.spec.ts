@@ -22,6 +22,20 @@ describe('换编辑器', () => {
     expect(s.index).toBe(1);
   });
 
+  it('离开时补光标:当前这条只记了文件 → 补上;已有光标 / 不是同一编辑器 / 不带光标 → 不动', () => {
+    const s = new EditorNavigationStack();
+    s.notify(at('/a', 5));
+    s.notify(at('/b'));
+    s.fillCurrentSelection(at('/a', 30));
+    s.fillCurrentSelection(at('/b'));
+    expect(lines(s)).toEqual(['/a@5', '/b']);
+    s.fillCurrentSelection(at('/b', 7));
+    expect(lines(s)).toEqual(['/a@5', '/b@7']);
+    s.fillCurrentSelection(at('/b', 40));
+    expect(lines(s)).toEqual(['/a@5', '/b@7']);
+    expect(s.currentLocation?.selection?.line).toBe(7);
+  });
+
   it('不同编辑器组里的同一文件是不同的编辑器', () => {
     const s = new EditorNavigationStack();
     s.notify(at('/a', 1, 'editor'));

@@ -13,6 +13,10 @@
      ⌃Tab、tab 点击、点进另一个编辑器组、关掉当前 tab 后相邻 tab 接替 —— 都经 editor.store 的活动 tab 变化统一记录;
      会话恢复(requestFocus:false 的程序化打开)不记。⌃Tab 按住修饰键连按只记最后落到的编辑器(途经的不留记录;VSCode
      在选择器里浏览不打开编辑器)。
+   - **离开时补光标**:这条带换过来时该视图的光标(VSCode 记 `editorPane.getSelection()`,视图状态已恢复);
+     ⌘P 等切回后台 tab 时视图在活动 tab 变化之后才挂载、按缓存恢复光标不产生选区变化 → 这条只记了文件。离开该编辑器(换走 /
+     关掉,关掉时视图此刻仍登记着)且当前这条仍只记文件 → 按视图此刻的光标补上(Markdown 编辑 / 预览照旧只记文件;执行后退 /
+     前进期间不补)。此前切回后台 tab 后不动光标直接 ⌘W,⌃- 重新打开落在第 1 行。
    - **同一文件里跳远**:活动编辑器的光标(取选区起止中较小的行)相对当前位置移动 **≥ 10 行**(VSCode
      TEXT_EDITOR_SELECTION_THRESHOLD)→ 新记一条:转到行(⌃G / Quick Open `:N` 的 Enter)、查找跳转、搜索结果点击、
      鼠标点远处都是这条路径。
@@ -60,10 +64,11 @@
 
 ## 规范
 
-- `navigation-stack.spec.ts`:栈语义(阈值、替换、上限、截断、删除 / 移动合并)
-- `navigation-history.spec.ts`:命令注册与键位、终端不让出、popout 分发、换编辑器 / 跳远 / ⌃Tab 记录、后退前进执行、
+- `navigation-stack.spec.ts`:栈语义(阈值、替换、上限、截断、删除 / 移动合并、离开时补光标)
+- `navigation-history.spec.ts`:命令注册与键位、终端不让出、popout 分发、换编辑器 / 跳远 / ⌃Tab 记录、离开 / 关掉时补光标、后退前进执行、
   路径变更、工作区切换、CodeMirror Alt+← 去冲突、回到已关闭的非 UTF-8 文件(按记下的编码 / 编码选择器)、读不到提示带文件名
-- e2e `tests/e2e/navigate-back-forward.spec.ts`:⌘P `lat.txt:2` 选 Windows 1252 → 换文件 → 关掉 → ⌃- 按该编码回到第 2 行;
+- e2e `tests/e2e/navigate-back-forward.spec.ts`:⌘P 切回后台 tab(第 120 行)直接 ⌘W → ⌃- 重新打开回到第 120 行;
+  ⌘P `lat.txt:2` 选 Windows 1252 → 换文件 → 关掉 → ⌃- 按该编码回到第 2 行;
   关闭后被改成 Latin-1 → ⌃- 弹编码选择器
 - `navigation-goto-line.spec.tsx`:转到行的预览 / 取消不记,Enter 记原位置 → 目标
 - `navigation-popout.spec.tsx`:原组已不在 → 触发窗口(主窗 / popout 子窗)的编辑器组

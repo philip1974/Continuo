@@ -91,6 +91,26 @@ test('⌘P 换文件后 ⌃- 回到原文件的原光标,⌃⇧- 再前进;编�
   await expect(win.locator('.cm-content')).toBeFocused();
 });
 
+// VSCode 换编辑器时记下新活动编辑器当前的选区(EditorPane.getSelection,视图状态已恢复):⌘P 切回后台 tab 后不动光标就关掉,
+// ⌃- 回到它仍是原来的光标(此前只记文件 → 重新打开落在第 1 行)
+test('⌘P 切回后台 tab(光标在第 120 行)后直接 ⌘W 关掉 → ⌃- 重新打开并回到第 120 行', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await gotoLine(win, 120);
+  await quickOpen(win, 'other.ts');
+  await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
+  await quickOpen(win, 'big.ts');
+  await expect(win.locator('.cm-activeLine')).toHaveText('const line120 = 120;');
+  await win.keyboard.press('ControlOrMeta+w');
+  await expect(editorTab(win, 'big.ts')).toHaveCount(0);
+  await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
+
+  await win.keyboard.press(BACK);
+  await expect(editorTab(win, 'big.ts')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+  await expect(win.locator('.cm-activeLine')).toHaveText('const line120 = 120;');
+  await expect(win.locator('.cm-content')).toBeFocused();
+});
+
 test('⌃G 跳远后 ⌃- 回到原行,⌃⇧- 回到跳转目标;小幅移动不记', async () => {
   test.setTimeout(90_000);
   const win = await launch();

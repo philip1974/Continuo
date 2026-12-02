@@ -217,6 +217,22 @@ describe('换编辑器时记录', () => {
     expect(entries()).toEqual([A, B, C, A]);
   });
 
+  it('换过来时视图尚未挂载(只记了文件)、没动光标就离开 / 关掉 → 这条补上离开时的光标(VSCode 换编辑器即记下其选区)', () => {
+    open(A);
+    open(B);
+    st().switchTab(A); // ⌘P 切回后台 tab:活动 tab 先变,视图随后才挂载(按缓存恢复光标,不产生选区变化)
+    mountView(A, 120);
+    expect(entries()).toEqual([A, B, A]);
+    st().switchTab(B);
+    expect(entries()).toEqual([A, B, `${A}@120`, B]);
+
+    open(C);
+    mountView(C, 30);
+    st().closeTab(C); // 关掉当前 tab:视图此刻仍登记着 → 先补上光标,再记接替的编辑器
+    expect(entries().slice(0, 5)).toEqual([A, B, `${A}@120`, B, `${C}@30`]);
+    expect(entries()).toHaveLength(6);
+  });
+
   it('会话恢复(requestFocus:false 的程序化打开)不记', () => {
     st().openTab(createTab(A, DOC), { requestFocus: false });
     st().openTab(createTab(B, DOC), { requestFocus: false });

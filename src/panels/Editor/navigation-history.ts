@@ -195,6 +195,18 @@ function pruneClosedEncodings(): void {
   for (const path of closedEncodings.keys()) if (!kept.has(path)) closedEncodings.delete(path);
 }
 
+/**
+ * 离开的编辑器(换走 / 关掉;此刻视图仍登记着):当前这条只记了文件 → 按视图此刻的光标补上。VSCode 换编辑器即记下新编辑器的选区
+ *(视图状态已恢复);这里 ⌘P 等切回后台 tab 时视图在活动 tab 变化之后才挂载、按缓存恢复光标不产生选区变化,不补则之后关掉再后退
+ * 只能落在第 1 行。Markdown 编辑 / 预览只记文件(同换编辑器时)。
+ */
+function fillDepartingSelection(prev: StoreState, groupId: string, tabId: string): void {
+  const tab = groupTabsOf(prev, groupId).find((t) => t.id === tabId);
+  if (!tab || usesMilkdownEngine(tab.filePath, tab)) return;
+  const view = liveEditorViewOf(tabId, groupId);
+  if (view) stack.fillCurrentSelection({ groupId, path: tabId, selection: navigationSelectionOf(view.state.doc, view.state.selection) });
+}
+
 /** 活动编辑器变了且是用户动作(见文件头)→ 记一条(带该视图当前光标,未挂载 → 只记文件)。 */
 function onEditorStoreChange(s: StoreState, prev: StoreState): void {
   if (s.tabs !== prev.tabs) recordClosedEncodings(s.tabs, prev.tabs);
@@ -204,6 +216,7 @@ function onEditorStoreChange(s: StoreState, prev: StoreState): void {
   const prevGone =
     prev.activeTabId !== null && !groupTabsOf(s, s.activeGroupId).some((t) => t.id === prev.activeTabId);
   if (s.editorFocusPulse === prev.editorFocusPulse && s.activeGroupId === prev.activeGroupId && !prevGone) return;
+  if (navigating === 0 && prev.activeTabId !== null) fillDepartingSelection(prev, prev.activeGroupId, prev.activeTabId);
   const view = liveEditorViewOf(tabId, s.activeGroupId);
   const loc: NavigationLocation = {
     groupId: s.activeGroupId,
