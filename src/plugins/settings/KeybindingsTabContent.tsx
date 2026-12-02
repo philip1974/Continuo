@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSettingsStore } from '@/plugins/settings/store';
 import { Badge, IconButton, Input, KeyCap } from '@/design';
+import { announce } from '@/lib/announce';
 import { clampSearchQuery, normalizeSearchQuery } from '@/lib/search-query';
 import { coApp } from '@/plugins/co-app';
 import { useRegistry } from '../registries/useRegistry';
@@ -27,7 +28,7 @@ import {
 } from '@/plugins/keybindings/keybindings-store';
 import { KeybindingCaptureModal, eventToCombo, hotkeyEditOf } from '@/plugins/keybindings/KeybindingCaptureModal';
 import { ownValue } from '@shared/own-value';
-import { useT, useTWithFallback, useLocale, englishWithFallback } from '@/i18n';
+import { useT, useTWithFallback, useLocale, englishWithFallback, translateCount } from '@/i18n';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { groupKeepingOrder } from '@/lib/group-keeping-order';
 import { ResetIcon } from '@/lib/ui-icons';
@@ -52,6 +53,8 @@ const KEYBINDING_ROW_BORDER_CLASS_NAME = `${KEYBINDING_ROW_CLASS_NAME} border-t 
 export const KEYBINDING_TITLE_CLASS_NAME = 'min-w-0 flex-[1_1_6rem] truncate text-sm text-fg';
 // id 徽标保留原大小写(命令 id 区分大小写,大写化会误导照抄),靠 Badge 浅底 + <code> 等宽与标题区分。
 export const KEYBINDING_ID_BADGE_CLASS_NAME = 'min-w-0 max-w-[40%] @max-md:hidden';
+/** 过滤结果在输入停下多久后播报(VSCode keybindingsEditor delayedFiltering 300ms)。 */
+export const KEYBINDINGS_SEARCH_ANNOUNCE_DELAY_MS = 300;
 const EDIT_HOTKEY_ICON = (
   <svg
     viewBox="0 0 16 16"
@@ -412,6 +415,14 @@ export function KeybindingsTabContent() {
     return groupByCategory(filtered, t('keybindings.default_group'));
   }, [displayCommands, query, t]);
 
+  const emptyText = displayCommands.length === 0 ? t('keybindings.no_commands') : t('keybindings.no_match');
+  // a11y:焦点在搜索框时须播报过滤结果。空态行与列表互换、与内容同一次提交出现,自身作 live region 多数读屏不播
+  //(MDN Live regions)→ 经常驻播报区 announce(VSCode keybindingsEditor renderKeybindingsEntries:每次过滤
+  // accessibilityService.alert「显示 N 个键绑定」+ 常驻 aria-live=assertive 元素;输入经 delayedFiltering 300ms)。
+  // 打开时与查询变化后停下 300ms 播一次;无结果时播可见空态文案。刻意差异:只改快捷键而结果文案不变时不播(VSCode 重绘即播)。
+  const visibleCount = buckets.reduce((n, b) => n + b.items.length, 0);
+  const resultAnnouncement = visibleCount === 0 ? emptyText : translateCount('keybindings.showing', visibleCount);
+
   const boundCount = useMemo(() => countBoundCommands(displayCommands), [displayCommands]);
   // 冲突落败行(与全局热键分发同一张表判定:用户绑定优先于默认,同层先注册者优先)→ 实际响应该键的命令。
   const shadowed = useMemo(
@@ -436,6 +447,12 @@ export function KeybindingsTabContent() {
   // 焦点仍落 body)时回到搜索框(VSCode keybindingsEditor 改完 this.focus():有当前条目选中它,否则聚焦搜索框)。
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      announce(resultAnnouncement, { politeness: 'assertive', doc: rootRef.current?.ownerDocument });
+    }, KEYBINDINGS_SEARCH_ANNOUNCE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [query, resultAnnouncement]);
   const focusEditAfterChangeRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     const id = focusEditAfterChangeRef.current;
@@ -621,12 +638,9 @@ export function KeybindingsTabContent() {
       />
 
       {buckets.length === 0 ? (
-        // a11y(A57,A54/A56 同族):焦点锁搜索框,输入致空时须 live region(role=status)播报无匹配。
-        <div
-          role="status"
-          className="rounded-md border border-dashed border-line bg-panel-soft/40 px-4 py-8 text-center text-xs text-fg-dim"
-        >
-          {displayCommands.length === 0 ? t('keybindings.no_commands') : t('keybindings.no_match')}
+        // 只静态显示;读屏播报见上方 resultAnnouncement(经常驻播报区)。
+        <div className="rounded-md border border-dashed border-line bg-panel-soft/40 px-4 py-8 text-center text-xs text-fg-dim">
+          {emptyText}
         </div>
       ) : (
         <div className="space-y-8">

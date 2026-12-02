@@ -1389,6 +1389,8 @@ export const ko: Record<TranslationKey, string> = {
   'keybindings.palette_hint': '또는 {keys}로 명령어 팔레트에서 검색·실행',
   'keybindings.no_commands': '명령어가 없습니다',
   'keybindings.no_match': '일치하는 명령어 없음',
+  'keybindings.showing_one': '명령어 {count}개 표시',
+  'keybindings.showing_other': '명령어 {count}개 표시',
   'keybindings.unbound': '바인딩 없음',
   'keybindings.reserved_inactive': '빠른 열기 / 명령 팔레트 예약 키와 충돌하여 적용되지 않음',
   'keybindings.reserved_fixed': '예약된 키, 변경할 수 없음',

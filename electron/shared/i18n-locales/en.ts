@@ -1427,6 +1427,9 @@ export const en = {
   'keybindings.palette_hint': 'or press {keys} to run them from the Command Palette',
   'keybindings.no_commands': 'No commands',
   'keybindings.no_match': 'No matching command',
+  // Screen-reader-only announcement after filtering (VSCode keybindingsEditor "Showing {0} Keybindings …").
+  'keybindings.showing_one': 'Showing {count} command',
+  'keybindings.showing_other': 'Showing {count} commands',
   'keybindings.unbound': 'Unbound',
   'keybindings.reserved_inactive': 'Reserved by Quick Open / Command Palette — not active',
   'keybindings.reserved_fixed': 'Reserved — cannot be changed',

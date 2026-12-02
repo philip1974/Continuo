@@ -53,6 +53,11 @@ test('搜索过滤命令(只显匹配项)', async ({ window }) => {
   const search = window.getByRole('textbox', { name: SEARCH_COMMANDS });
   await search.fill('zzz_no_match_xx');
   await expect(window.getByText(NO_MATCHING_COMMAND)).toBeVisible();
+  // a11y:可见空态不是 live region;经常驻播报区 assertive 播报(VSCode keybindingsEditor alert)。
+  await expect(window.getByText(NO_MATCHING_COMMAND)).not.toHaveAttribute('role', /./);
+  await expect(
+    window.locator('[data-live-announcer] [aria-live="assertive"] > div').filter({ hasText: NO_MATCHING_COMMAND }),
+  ).toHaveCount(1);
 
   await search.fill('');
   await expect(window.locator('main li')).toHaveCount(initial);

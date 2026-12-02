@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, cleanup, act } from '@testing-library/react';
 import {
+  KEYBINDINGS_SEARCH_ANNOUNCE_DELAY_MS,
   KeybindingsTabContent,
   buildCommandSearchHaystack,
   buildKeybindingDisplayCommands,
@@ -16,6 +17,12 @@ import { CommandRegistry } from '../../plugins/registries/CommandRegistry';
 import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store';
 import { selectShadowedBindings } from '../../plugins/command-palette/useCommandHotkeys';
 import { getLocale, setLocale } from '@/i18n';
+
+const announceMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/announce', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/announce')>()),
+  announce: announceMock,
+}));
 
 beforeEach(() => {
   (coApp as { commands: CommandRegistry }).commands = new CommandRegistry();
@@ -358,10 +365,8 @@ describe('KeybindingsTabContent — 搜索', () => {
     const input = container.querySelector('input') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'zzz' } });
     expect(container.textContent).toContain('无匹配命令');
-    // a11y(A57):空态须在 live region(role=status)播报无匹配,焦点在搜索框时也能听到。
-    const status = container.querySelector('[role=status]');
-    expect(status).not.toBeNull();
-    expect(status!.textContent).toContain('无匹配命令');
+    // 播报经常驻播报区(见「搜索结果播报」),可见空态本身不是 live region:与内容同次出现的 live region 多数读屏不播。
+    expect(container.querySelector('[role=status], [role=alert], [aria-live]')).toBeNull();
   });
 
   it('搜索文本含平台格式化后的快捷键:非 mac 可搜 ctrl+t / Ctrl;mac 可搜 ⌘ / cmd', () => {
@@ -613,6 +618,80 @@ describe('KeybindingsTabContent — 计数', () => {
     expect(caps.className).toContain('inline-flex');
     expect(caps.className).toContain('whitespace-nowrap');
     expect(caps.querySelectorAll('.wm-keycap').length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+// a11y:VSCode keybindingsEditor renderKeybindingsEntries 每次过滤(输入经 delayedFiltering 300ms)都
+// accessibilityService.alert(「显示 N 个…」),并写进常驻 aria-live=assertive 元素。这里经 src/lib/announce.ts 常驻播报区播报。
+describe('KeybindingsTabContent — 搜索结果播报(对齐 VSCode keybindingsEditor)', () => {
+  beforeEach(() => {
+    announceMock.mockClear();
+    vi.useFakeTimers();
+    coApp.commands.register({ id: 'file.save', title: 'Save File', hotkey: 'mod+s', fn: vi.fn() });
+    coApp.commands.register({ id: 'file.saveAll', title: 'Save All', fn: vi.fn() });
+    coApp.commands.register({ id: 'file.open', title: 'Open File', hotkey: 'mod+o', fn: vi.fn() });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const typeQuery = (container: HTMLElement, value: string) => {
+    fireEvent.change(container.querySelector('input') as HTMLInputElement, { target: { value } });
+  };
+  const settle = () => act(() => vi.advanceTimersByTime(KEYBINDINGS_SEARCH_ANNOUNCE_DELAY_MS));
+
+  it('打开时播报显示的命令数(assertive)', () => {
+    render(<KeybindingsTabContent />);
+    expect(announceMock).not.toHaveBeenCalled();
+    settle();
+    expect(announceMock).toHaveBeenCalledTimes(1);
+    expect(announceMock.mock.calls[0]![0]).toBe('显示 3 个命令');
+    expect(announceMock.mock.calls[0]![1]).toMatchObject({ politeness: 'assertive', doc: document });
+  });
+
+  it('输入停下 300ms 后只播一次最终结果;结果数相同但查询变了也再播', () => {
+    const { container } = render(<KeybindingsTabContent />);
+    settle();
+    announceMock.mockClear();
+    typeQuery(container, 's');
+    act(() => vi.advanceTimersByTime(KEYBINDINGS_SEARCH_ANNOUNCE_DELAY_MS - 1));
+    typeQuery(container, 'sa');
+    act(() => vi.advanceTimersByTime(KEYBINDINGS_SEARCH_ANNOUNCE_DELAY_MS - 1));
+    typeQuery(container, 'sav');
+    expect(announceMock).not.toHaveBeenCalled();
+    settle();
+    expect(announceMock).toHaveBeenCalledTimes(1);
+    expect(announceMock.mock.calls[0]![0]).toBe('显示 2 个命令');
+    typeQuery(container, 'save');
+    settle();
+    expect(announceMock).toHaveBeenCalledTimes(2);
+    expect(announceMock.mock.calls[1]![0]).toBe('显示 2 个命令');
+  });
+
+  it('无匹配 → 播报可见的「无匹配命令」,可见行不带 live 属性', () => {
+    const { container } = render(<KeybindingsTabContent />);
+    settle();
+    announceMock.mockClear();
+    typeQuery(container, 'zzz');
+    expect(container.textContent).toContain('无匹配命令');
+    expect(container.querySelector('[role=status], [role=alert], [aria-live]')).toBeNull();
+    settle();
+    expect(announceMock).toHaveBeenCalledTimes(1);
+    expect(announceMock.mock.calls[0]![0]).toBe('无匹配命令');
+  });
+
+  it('改快捷键而显示结果不变时不播(刻意差异:VSCode 重绘即播)', () => {
+    render(<KeybindingsTabContent />);
+    settle();
+    announceMock.mockClear();
+    act(() => useKeybindingsStore.setState({ overrides: { 'file.open': 'mod+shift+o' } }));
+    settle();
+    expect(announceMock).not.toHaveBeenCalled();
+  });
+
+  it('卸载后不再播报待播的结果', () => {
+    const { unmount } = render(<KeybindingsTabContent />);
+    unmount();
+    settle();
+    expect(announceMock).not.toHaveBeenCalled();
   });
 });
 

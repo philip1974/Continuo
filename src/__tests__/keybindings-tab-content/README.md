@@ -67,6 +67,16 @@
 
 - 命令数=0 → 「暂无命令」
 - query 过滤后空 → 「无匹配命令」
+- 空态行只静态显示,不带 role=status / aria-live(与内容同一次提交出现的 live region 多数读屏不播)
+
+### 搜索结果播报(对齐 VSCode keybindingsEditor)
+
+- VSCode `renderKeybindingsEntries` 每次过滤(输入经 `delayedFiltering` 300ms)`accessibilityService.alert`「显示 N 个键绑定」,
+  并写进常驻 `aria-live=assertive` 元素
+- 这里经 `src/lib/announce.ts` 常驻播报区 assertive 播报:打开时、查询变化后停下 300ms(`KEYBINDINGS_SEARCH_ANNOUNCE_DELAY_MS`)
+  播一次「显示 N 个命令」;无结果时播可见空态文案(「无匹配命令」/「暂无命令」,VSCode 播「显示 0 个…」);结果数相同但查询变了也再播
+- 刻意差异:只改快捷键 / 注册表变化而播报文案不变时不播(VSCode 重绘即播,同 settings-panel 搜索计数「改值不播」);
+  文案不带「按字母顺序 / 按优先级」(无排序切换)
 
 ### override 显示
 

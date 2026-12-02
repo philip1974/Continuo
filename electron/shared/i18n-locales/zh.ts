@@ -1377,6 +1377,8 @@ export const zh: Record<TranslationKey, string> = {
   'keybindings.palette_hint': '也可用 {keys} 在命令面板中搜索执行',
   'keybindings.no_commands': '暂无命令',
   'keybindings.no_match': '无匹配命令',
+  'keybindings.showing_one': '显示 {count} 个命令',
+  'keybindings.showing_other': '显示 {count} 个命令',
   'keybindings.unbound': '未绑定',
   'keybindings.reserved_inactive': '与快速打开 / 命令面板保留键冲突，未生效',
   'keybindings.reserved_fixed': '保留键，不可更改',
