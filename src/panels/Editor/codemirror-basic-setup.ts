@@ -34,6 +34,8 @@ import {
   isolateHistory,
 } from '@codemirror/commands';
 import { pickedCompletion } from '@codemirror/autocomplete';
+import { bracketMatching } from '@codemirror/language';
+import { bracketMatchingHighlight } from './codemirror-bracket-matching';
 import { ROUTED_KEYMAP_COMMANDS } from './codemirror-text-commands';
 import { lineNumberSelect } from './codemirror-line-number-select';
 import { unicodeHighlight } from './codemirror-unicode-highlight';
@@ -139,6 +141,12 @@ function isRectangularSelection(ext: Extension): boolean {
   return EditorState.create({ extensions: ext }).facet(EditorView.mouseSelectionStyle).length > 0;
 }
 
+// basicSetup 的 bracketMatching():[配置, 模块常量(插件 + 主题)],按后者的同一性认出。
+const CM_BRACKET_MATCHING_UNIQUE = (bracketMatching() as readonly Extension[])[1];
+function isCodeMirrorBracketMatching(ext: Extension): boolean {
+  return Array.isArray(ext) && ext.length === 2 && ext[1] === CM_BRACKET_MATCHING_UNIQUE;
+}
+
 // basicSetup 的撤销历史(history())放在 historyCompartment 里,以便清空(codemirror-undo-history)。
 function isHistory(ext: Extension): boolean {
   return EditorState.create({ extensions: ext }).field(historyField, false) !== undefined;
@@ -151,6 +159,11 @@ function buildBasicSetup(): Extension {
     const ext = parts[i]!;
     if (isHistory(ext)) {
       out.push(historyCompartment.of(undoHistoryExtension(ext)));
+      continue;
+    }
+    // 括号匹配高亮换成线性时间的同款(CodeMirror 的向左找配对在长列表里平方级;BDD: src/__tests__/editor-bracket-matching/)
+    if (isCodeMirrorBracketMatching(ext)) {
+      out.push(bracketMatchingHighlight);
       continue;
     }
     // 选区高亮换成按原文匹配的同款(CodeMirror 的按 NFKD:选中 e 会高亮 é;BDD: src/__tests__/editor-occurrences-highlight/)

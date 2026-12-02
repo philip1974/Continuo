@@ -650,6 +650,10 @@
 
 - [`bracket-colorization.spec.tsx`](./editor-bracket-colorization/bracket-colorization.spec.tsx)
 
+## [括号匹配高亮(editor.matchBrackets)](./editor-bracket-matching/README.md)
+
+- [`bracket-matching.spec.ts`](./editor-bracket-matching/bracket-matching.spec.ts)
+
 ## [编辑器剪贴板(复制 / 剪切 / 粘贴,对齐 VSCode)](./editor-clipboard/README.md)
 
 - [`clipboard-copy-html.spec.ts`](./editor-clipboard/clipboard-copy-html.spec.ts)
