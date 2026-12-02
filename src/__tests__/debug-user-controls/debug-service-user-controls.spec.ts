@@ -586,7 +586,7 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
     client.emit('output', { category: 'stdout', output: many });
     const [b, a, m] = service.readOutput(sessionId, { sinceSeq: 0, maxBytes: 1 << 20 }).entries.map((e) => e.output);
     for (const out of [b!, a!, m!]) expect(new TextEncoder().encode(out).length).toBeLessThanOrEqual(16 * 1024);
-    expect(b).toMatch(/^B+…\n$/);
+    expect(b).toMatch(/^…B+\n$/); // 只有一行:留结尾(同下面的进度条)
     expect(a).toMatch(/^A+…\nSECOND\n$/);
     const lines = m!.split(/(?<=\n)/);
     expect(lines[0]).toBe('line 0\n');
@@ -595,7 +595,27 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
     expect(lines.every((l) => l === '…\n' || /^line \d+\n$/.test(l))).toBe(true);
   });
 
-  it('read_output:since_seq 增量读、max_bytes 截断(至少一条,单条超限截短)、has_more', async () => {
+  // 第 162 轮 A2 #2:`\r` 进度条整段(无换行)超 16 KiB 时此前留开头 —— 看不到最新进度,与 renderer 拼接后只留尾部相反
+  it('单条超过 16 KiB 时末行(含无换行的 `\\r` 进度条)留结尾、行首标「…」;前面的行仍留开头', async () => {
+    const { service, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    const progress = Array.from({ length: 12_000 }, (_, i) => `\r${String(i).padStart(7, '0')}`).join(''); // 96 KB
+    client.emit('output', { category: 'stdout', output: progress });
+    client.emit('output', { category: 'stdout', output: `${'H'.repeat(20_000)}\n${progress}` });
+    client.emit('output', { category: 'stdout', output: `进度😀${progress}\n` });
+    const [p, hp, cjk] = service.readOutput(sessionId, { sinceSeq: 0, maxBytes: 1 << 20 }).entries.map((e) => e.output);
+    for (const out of [p!, hp!, cjk!]) expect(new TextEncoder().encode(out).length).toBeLessThanOrEqual(16 * 1024);
+    expect(p!.startsWith('…')).toBe(true);
+    expect(p!.endsWith('\r0011999')).toBe(true);
+    expect(new TextEncoder().encode(p!).length).toBeGreaterThan(16 * 1024 - 8);
+    expect(hp).toMatch(/^H+…\n…[\r\d]+$/);
+    expect(hp!.endsWith('\r0011999')).toBe(true);
+    expect(cjk!.startsWith('…')).toBe(true);
+    expect(cjk!.endsWith('\r0011999\n')).toBe(true);
+  });
+
+  // 第 162 轮 A2 #1:首条单独超限时此前只给开头并跳过该条(next_seq 越过、has_more 可能 false),剩余内容永远读不到
+  it('read_output:since_seq 增量读、max_bytes 截断(至少一条)、has_more;首条超限分段读,next_offset / since_offset 续读剩余', async () => {
     const { service, launch } = setup();
     const { sessionId, client } = await launch(7);
     for (const text of ['aaaa', 'bbbb', 'cccc']) client.emit('output', { category: 'stdout', output: text });
@@ -609,10 +629,24 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
       truncated: false,
       has_more: true,
     });
-    expect(service.readOutput(sessionId, { sinceSeq: first.next_seq, maxBytes: 2 })).toEqual({
+    const part = service.readOutput(sessionId, { sinceSeq: first.next_seq, maxBytes: 2 });
+    expect(part).toEqual({
+      entries: [{ seq: 2, category: 'stdout', output: 'cc' }],
+      next_seq: 2,
+      next_offset: 2,
+      truncated: false,
+      has_more: true,
+    });
+    expect(service.readOutput(sessionId, { sinceSeq: part.next_seq, sinceOffset: part.next_offset, maxBytes: 100 })).toEqual({
       entries: [{ seq: 2, category: 'stdout', output: 'cc' }],
       next_seq: 3,
       truncated: false,
+      has_more: false,
+    });
+    // 读完一条的偏移(过期游标)→ 跳过该条,不重读
+    expect(service.readOutput(sessionId, { sinceSeq: 2, sinceOffset: 4, maxBytes: 100 })).toMatchObject({
+      entries: [],
+      next_seq: 3,
       has_more: false,
     });
     // 读到末尾:没有新输出时 next_seq 不动
@@ -622,6 +656,28 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
       truncated: false,
       has_more: false,
     });
+  });
+
+  it('read_output 分段续读多字节输出:拼回原文、不切开字符;max_bytes 小于一个字符时仍前进一个字符', async () => {
+    const { service, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    const text = 'a中😀é\nb'.repeat(5);
+    client.emit('output', { category: 'stdout', output: text });
+    client.emit('output', { category: 'stdout', output: 'next entry is longer' });
+    for (const maxBytes of [1, 2, 3, 5, 7]) {
+      let seq = 0;
+      let offset: number | undefined;
+      let got = '';
+      for (let guard = 0; guard < 200 && seq === 0; guard += 1) {
+        const r = service.readOutput(sessionId, { sinceSeq: seq, sinceOffset: offset, maxBytes });
+        for (const e of r.entries) if (e.seq === 0) got += e.output;
+        expect(r.has_more).toBe(true);
+        seq = r.next_seq;
+        offset = r.next_offset;
+      }
+      expect(got).toBe(text);
+      expect(seq).toBe(1);
+    }
   });
 
   it('超过条数上限丢最旧:从被丢弃的位置读 → truncated', async () => {

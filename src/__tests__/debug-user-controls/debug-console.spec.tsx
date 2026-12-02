@@ -213,7 +213,7 @@ describe('调试控制台', () => {
     emit({ type: 'output', sessionId: 's1', entries: [{ seq: 2, category: 'stdout', output: second }] });
     const texts = useDebugStore.getState().sessions.get('s1')!.console!.map((l) => l.text);
     expect(texts).toHaveLength(4);
-    expect(texts[0]).toMatch(/^B+…\n$/);
+    expect(texts[0]).toMatch(/^…B+\n$/);
     expect(texts[1]).toBe('THIRD\n');
     expect(texts[2]).toMatch(/^A+…\n$/);
     expect(texts[3]).toBe('SECOND\n');

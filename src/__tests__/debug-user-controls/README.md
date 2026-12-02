@@ -40,7 +40,9 @@
 ## 2. 调试控制台
 
 - main 订阅 DAP `output` 事件(telemetry 不收,category 缺省 console),去 ANSI、单条超过 16 KiB 按行截断
-  (`electron/shared/debug-output-truncate.ts`:每行结尾换行都保留,被截短的行留开头、换行前加 `…`;先从尾部收行、再从头部收,
+  (`electron/shared/debug-output-truncate.ts`:每行结尾换行都保留;末行(含整条只有一行,如无换行的 `\r` 进度条)被截短时
+  留结尾、行首加 `…`(最新进度在结尾,与 renderer 64K 单行保留尾部同向;第 162 轮 A2 #2:此前留开头,看不到最新进度),
+  其余被截短的行留开头、换行前加 `…`;先从尾部收行、再从头部收,
   中间放不下的行以一行 `…` 标出,不静默丢行;VSCode 不设单条上限,刻意差异),按会话写入环形缓冲
   (10000 条 / 2 MiB,丢最旧;seq 从 0 递增不回退),每 50ms 合批推 `output` 事件(会话结束 / 拆除前先推完)。
   agent 的 `debug.read_output` 看到同样的截断结果(工具说明写明标记)。第 161 轮 A1:此前只留开头 16 KiB —— 结尾换行丢失,
@@ -78,8 +80,11 @@
     `variables` 代入 `{name}`),没有再用 `message`,都没有才是「DAP request N failed」—— js-debug 求值失败只回 `body.error`,
     如 `nonexistent_var` → `Uncaught ReferenceError: nonexistent_var is not defined`。MCP 工具的错误文案同一来源。
 - MCP 工具 `debug.read_output`(同其它 `debug.*`:须本调用方创建的会话、debug 授权域):`since_seq`(默认 0)起读,
-  `max_bytes`(默认 64 KiB,上限 1 MiB;至少返回一条,单条超限截短)。返回 `entries[{seq, category, output}]`、`next_seq`、
-  `truncated`(since_seq 之后有输出已被丢弃)、`has_more`。程序结束后、disconnect 之前仍可读。
+  `max_bytes`(默认 64 KiB,上限 1 MiB;至少返回一条)。返回 `entries[{seq, category, output}]`、`next_seq`、
+  `truncated`(since_seq 之后有输出已被丢弃)、`has_more`。首条单独超过 `max_bytes` 时只返回它的前 `max_bytes` 字节
+  (不切开字符,至少一个字符),`next_seq` 留在这一条、另给 `next_offset`(UTF-8 字节)、`has_more=true`;下次把 `next_offset`
+  作为 `since_offset`(默认 0)传回,从剩余处接着读,各段拼回原条内容。第 162 轮 A2 #1:此前截短后直接越过该条,剩余部分永远读不到、
+  `has_more` 可能为 false。`since_offset` 只作用于 `since_seq` 那一条;已读完该条的偏移跳过该条。程序结束后、disconnect 之前仍可读。
 
 ## 3. 停下时自动定位
 

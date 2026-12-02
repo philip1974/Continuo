@@ -111,12 +111,16 @@ export const DEBUG_OUTPUT_FLUSH_MS = 50;
 
 export interface ReadOutputInput {
   readonly sinceSeq: number;
+  /** 跳过 sinceSeq 那一条的前若干 UTF-8 字节(上次 next_offset);缺省 0。 */
+  readonly sinceOffset?: number;
   readonly maxBytes: number;
 }
 
 export interface ReadOutputResult {
   readonly entries: readonly DebugOutputEntry[];
   readonly next_seq: number;
+  /** 只在 next_seq 那一条只读了一部分时出现:下次作为 since_offset 传回。 */
+  readonly next_offset?: number;
   /** since_seq 之前(含)有输出已被环形缓冲丢弃。 */
   readonly truncated: boolean;
   /** 字节上限截住了,后面还有已缓冲的输出。 */
@@ -1580,8 +1584,9 @@ export class DebugService {
   }
 
   /**
-   * debug.read_output:since_seq 起(含)的已缓冲输出,按 maxBytes 截(至少返回一条;单条超限时截短该条)。
-   * next_seq 接着读;truncated = since_seq 之后有输出已被环形缓冲丢弃。
+   * debug.read_output:since_seq 起(含)的已缓冲输出,按 maxBytes 截(至少返回一条)。since_offset 跳过 since_seq 那一条的
+   * 前若干 UTF-8 字节。首条单独超限时只返回它的前 maxBytes 字节(至少一个字符),next_seq 留在这一条、next_offset 指向剩余处
+   * (此前截短后直接跳过该条,剩余内容永远读不到)。truncated = since_seq 之后有输出已被环形缓冲丢弃。
    */
   readOutput(sessionId: string, input: ReadOutputInput): ReadOutputResult {
     const runtime = this.requireRuntime(sessionId);
@@ -1589,25 +1594,43 @@ export class DebugService {
     const truncated = input.sinceSeq < firstSeq;
     const entries: DebugOutputEntry[] = [];
     let bytes = 0;
+    let resumeSeq = Math.max(input.sinceSeq, firstSeq);
+    let nextOffset: number | undefined;
     let index = runtime.output.findIndex((entry) => entry.seq >= input.sinceSeq);
     if (index < 0) index = runtime.output.length;
     for (; index < runtime.output.length; index += 1) {
       const entry = runtime.output[index]!;
-      const size = utf8ByteLength(entry.output);
+      let skipped = 0;
+      let text = entry.output;
+      if (entry.seq === input.sinceSeq && (input.sinceOffset ?? 0) > 0) {
+        const prefix = truncateUtf8(text, input.sinceOffset!).value; // 落在字符中间时退到字符边界
+        skipped = utf8ByteLength(prefix);
+        text = text.slice(prefix.length);
+        if (text === '') {
+          resumeSeq = entry.seq + 1; // 这一条已读完
+          continue;
+        }
+      }
+      const size = utf8ByteLength(text);
       if (bytes + size > input.maxBytes) {
         if (entries.length === 0) {
-          entries.push({ ...entry, output: truncateUtf8(entry.output, input.maxBytes).value });
-          index += 1;
+          let part = truncateUtf8(text, input.maxBytes).value;
+          if (part === '') part = String.fromCodePoint(text.codePointAt(0)!); // 至少一个字符,保证前进
+          entries.push({ ...entry, output: part });
+          nextOffset = skipped + utf8ByteLength(part);
         }
         break;
       }
       bytes += size;
-      entries.push(entry);
+      entries.push(skipped > 0 ? { ...entry, output: text } : entry);
     }
     const last = entries[entries.length - 1];
+    if (nextOffset !== undefined) {
+      return { entries, next_seq: last!.seq, next_offset: nextOffset, truncated, has_more: true };
+    }
     return {
       entries,
-      next_seq: last !== undefined ? last.seq + 1 : Math.max(input.sinceSeq, firstSeq),
+      next_seq: last !== undefined ? last.seq + 1 : resumeSeq,
       truncated,
       has_more: index < runtime.output.length,
     };

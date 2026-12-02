@@ -293,13 +293,18 @@ export const debugReadOutputInputSchema = z
     since_seq: nonNegativeIntSchema
       .default(0)
       .describe('Incremental cursor: pass next_seq from the previous read. Default 0 (from the oldest retained entry).'),
+    since_offset: nonNegativeIntSchema
+      .default(0)
+      .describe('UTF-8 byte offset into the since_seq entry: pass next_offset from the previous read when it was set. Default 0.'),
     max_bytes: z
       .number()
       .int()
       .min(1)
       .max(DEBUG_READ_OUTPUT_BYTES_MAX)
       .default(DEBUG_READ_OUTPUT_BYTES_DEFAULT)
-      .describe('Upper bound on the total output text returned (UTF-8 bytes); at least one entry is returned when available.'),
+      .describe(
+        'Upper bound on the total output text returned (UTF-8 bytes); at least one entry is returned when available. A first entry over the bound is returned in part (at least one character) with next_offset set.',
+      ),
   })
   .strict();
 
@@ -315,6 +320,7 @@ export const debugReadOutputOutputSchema = z
         .strict(),
     ),
     next_seq: nonNegativeIntSchema,
+    next_offset: positiveIntSchema.optional(),
     truncated: z.boolean(),
     has_more: z.boolean(),
   })

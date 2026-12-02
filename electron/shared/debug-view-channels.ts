@@ -35,7 +35,7 @@ export type DebugControlAction = (typeof DEBUG_CONTROL_ACTIONS)[number];
 /**
  * 被调试程序的输出(DAP output 事件;telemetry 类别不收)。category 缺省按 DAP 规范为 console。
  * output 已去除 ANSI 转义、单条按 DEBUG_OUTPUT_ENTRY_BYTES_MAX 按行截断(truncateDebugOutput:保留每行结尾换行,
- * 被截短的行在换行前加「…」,中间省略的行以一行「…」标出);seq 为会话内递增序号(read_output 的游标)。
+ * 末行被截短时留结尾、行首加「…」,其余被截短的行在换行前加「…」,中间省略的行以一行「…」标出);seq 为会话内递增序号(read_output 的游标)。
  */
 export interface DebugOutputEntry {
   readonly seq: number;

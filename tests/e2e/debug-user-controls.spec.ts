@@ -679,7 +679,7 @@ const LONG_OUTPUT_PROGRAM = [
   '',
 ].join('\n');
 
-test('调试控制台:超过 16 KiB 的单条输出按行截断(行尾 …),下一条另起一行,同一条里后面的行不丢', async () => {
+test('调试控制台:超过 16 KiB 的单条输出按行截断(截短处标 …),下一条另起一行,同一条里后面的行不丢;read_output 分段续读', async () => {
   test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
   test.setTimeout(120_000);
   const { win, ws, ud } = await openWorkspaceWith(LONG_OUTPUT_PROGRAM);
@@ -692,16 +692,34 @@ test('调试控制台:超过 16 KiB 的单条输出按行截断(行尾 …),下�
   await expect(log).toContainText('end', { timeout: 15_000 });
   const texts = (await log.locator('[data-category]').allTextContents())
     .map((t) => t.trimEnd())
-    .filter((t) => /^(B|A|THIRD|SECOND|end)/.test(t));
+    .filter((t) => /^(…B|A|THIRD|SECOND|end)/.test(t));
   expect(texts).toHaveLength(5);
-  expect(texts[0]).toMatch(/^B+…$/);
+  expect(texts[0]).toMatch(/^…B+$/); // 只有一行(末行):留结尾、行首 …(第 162 轮 A2 #2)
   expect(texts[1]).toBe('THIRD');
   expect(texts[2]).toMatch(/^A+…$/);
   expect(texts.slice(3)).toEqual(['SECOND', 'end']);
   // agent 侧 debug.read_output:同样按行截断、保留换行
-  const out = await mcp.call<{ entries: Array<{ output: string }> }>('debug.read_output', { session_id });
+  type ReadOut = { entries: Array<{ seq: number; output: string }>; next_seq: number; next_offset?: number; has_more: boolean };
+  const out = await mcp.call<ReadOut>('debug.read_output', { session_id });
   const joined = out.entries.map((e) => e.output).join('');
-  expect(joined).toMatch(/B+…\nTHIRD\nA+…\nSECOND\nend\n/);
+  expect(joined).toMatch(/…B+\nTHIRD\nA+…\nSECOND\nend\n/);
+  // max_bytes 小于单条:分段读完该条(next_offset → since_offset),拼回同一内容(第 162 轮 A2 #1:此前剩余部分永远读不到)
+  const big = out.entries.find((e) => e.output.startsWith('…B'))!;
+  let cursor: { seq: number; offset?: number } = { seq: big.seq };
+  let pieces = '';
+  for (let guard = 0; guard < 20 && cursor.seq === big.seq; guard += 1) {
+    const page = await mcp.call<ReadOut>('debug.read_output', {
+      session_id,
+      since_seq: cursor.seq,
+      ...(cursor.offset !== undefined ? { since_offset: cursor.offset } : {}),
+      max_bytes: 4096,
+    });
+    expect(page.has_more).toBe(true);
+    pieces += page.entries.filter((e) => e.seq === big.seq).map((e) => e.output).join('');
+    cursor = { seq: page.next_seq, offset: page.next_offset };
+  }
+  expect(cursor.seq).toBe(big.seq + 1);
+  expect(pieces).toBe(big.output);
   await mcp.call('debug.disconnect', { session_id });
 });
 

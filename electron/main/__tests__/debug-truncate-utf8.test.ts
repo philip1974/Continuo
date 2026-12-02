@@ -57,7 +57,7 @@ describe('truncateUtf8', () => {
 describe('truncateDebugOutput', () => {
   const bytes = (s: string): number => Buffer.byteLength(s, 'utf8');
 
-  it('未超限原样返回;超限时结果 ≤ 上限、首尾行在、行结构保留(每行要么原样、要么原行开头 + …,省略处一行 …)', () => {
+  it('未超限原样返回;超限时结果 ≤ 上限、首尾行在、行结构保留(每行要么原样、要么原行开头 + …,末行可为 … + 原行结尾,省略处一行 …)', () => {
     let seed = 7;
     const rand = (n: number): number => {
       seed = (seed * 1103515245 + 12345) % 2 ** 31;
@@ -87,17 +87,26 @@ describe('truncateDebugOutput', () => {
           if (i < cursor) return false;
           if (orig === line) return true;
           const nl = orig.endsWith('\n') ? '\n' : '';
+          const body = line.slice(0, line.length - nl.length);
+          if (i === lines.length - 1 && line.startsWith('…') && line.endsWith(nl)) {
+            return orig.endsWith(body.slice(1) + nl); // 末行:… + 原行结尾
+          }
           return line.endsWith(`…${nl}`) && orig.startsWith(line.slice(0, line.length - 1 - nl.length));
         });
         expect(idx).toBeGreaterThanOrEqual(0);
+        if (idx === lines.length - 1 && out.length > 0) expect(outLines.at(-1)).toBe(line); // 末行只能在最后
         cursor = idx + 1;
       }
+      expect(out).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/); // 不切开代理对
     }
   });
 
-  it('单行超长:留开头 + … + 原有换行;多行时后面的短行保留', () => {
-    expect(truncateDebugOutput(`${'B'.repeat(100)}\n`, 20)).toBe(`${'B'.repeat(16)}…\n`);
-    expect(truncateDebugOutput('B'.repeat(100), 20)).toBe(`${'B'.repeat(17)}…`);
+  it('末行(含只有一行)超长:… + 留结尾 + 原有换行;前面的行超长留开头 + …,后面的短行保留', () => {
+    expect(truncateDebugOutput(`${'B'.repeat(100)}\n`, 20)).toBe(`…${'B'.repeat(16)}\n`);
+    expect(truncateDebugOutput('B'.repeat(100), 20)).toBe(`…${'B'.repeat(17)}`);
+    expect(truncateDebugOutput(`${'x'.repeat(50)}\r50%\r100%`, 12)).toBe('…\r50%\r100%'); // 进度条留最新
+    expect(truncateDebugOutput(`ab${'😀'.repeat(10)}`, 12)).toBe(`…${'😀'.repeat(2)}`); // 不切开代理对
     expect(truncateDebugOutput(`${'A'.repeat(100)}\nSECOND\n`, 30)).toBe(`${'A'.repeat(19)}…\nSECOND\n`);
+    expect(truncateDebugOutput(`HEAD\n${'T'.repeat(100)}`, 30)).toBe(`HEAD\n…${'T'.repeat(12)}`);
   });
 });

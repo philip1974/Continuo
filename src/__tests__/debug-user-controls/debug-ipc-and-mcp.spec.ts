@@ -128,17 +128,23 @@ describe('MCP debug.read_output', () => {
     return { tool: all.find((t) => t.name === MCP_TOOL_DEBUG_READ_OUTPUT)!, readOutput };
   }
 
-  it('注册为 debug.read_output;since_seq / max_bytes 缺省 0 / 64 KiB,max_bytes 上限 1 MiB', async () => {
+  it('注册为 debug.read_output;since_seq / since_offset / max_bytes 缺省 0 / 0 / 64 KiB,max_bytes 上限 1 MiB', async () => {
     const { tool, readOutput } = tools();
     expect(tool.jsonSchema).toMatchObject({
-      properties: { since_seq: { default: 0 }, max_bytes: { default: 65536, maximum: 1048576 } },
+      properties: { since_seq: { default: 0 }, since_offset: { default: 0 }, max_bytes: { default: 65536, maximum: 1048576 } },
       required: ['session_id'],
       additionalProperties: false,
     });
     const input = tool.inputSchema.parse({ session_id: 's1' });
     await tool.run(input, { ownerWindowId: WIN.id, callerSubject: 'agent-me' });
-    expect(readOutput).toHaveBeenCalledWith('s1', { sinceSeq: 0, maxBytes: 65536 });
+    expect(readOutput).toHaveBeenCalledWith('s1', { sinceSeq: 0, sinceOffset: 0, maxBytes: 65536 });
+    await tool.run(tool.inputSchema.parse({ session_id: 's1', since_seq: 4, since_offset: 9, max_bytes: 9 }), {
+      ownerWindowId: WIN.id,
+      callerSubject: 'agent-me',
+    });
+    expect(readOutput).toHaveBeenLastCalledWith('s1', { sinceSeq: 4, sinceOffset: 9, maxBytes: 9 });
     expect(tool.description).toMatch(/untrusted/);
+    expect(tool.description).toMatch(/next_offset as since_offset/);
   });
 
   it('只能读本调用方创建的会话(别的调用方 / 别的窗口被拒)', async () => {
