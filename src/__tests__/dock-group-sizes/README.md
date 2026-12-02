@@ -29,13 +29,16 @@
 3. **tab 右键菜单末尾「最大化组」**(dock tab 与编辑器 tab 都有;三语 `shell.tab.ctx.maximize_group`):最大化该组(dockview
    原生 `maximizeGroup`,同 ⇧⌘Enter 终端缩放);已最大化时该项为「取消最大化组」(`unmaximize_group`)→ 还原。组不在主窗网格里 /
    网格里只有它一个组 → 不列。
+4. **组最小高 70**(第 170 轮 B5;VSCode 编辑器组 `DEFAULT_EDITOR_MIN_DIMENSIONS.height` = 70,组头 35 + 一行内容;Continuo 组头 36):
+   dockview 默认 100,最小窗口(dock 区约 210 高)纵向三组放不下、第三组几乎看不见。所有组(已有、新建、从布局恢复)经
+   `trackGroupMinimumHeight` 设组约束 `minimumHeight: 70`(dockview 无全局组约束选项)。e2e `window-min-size-layout`
 
 ## 实现
 
 | 文件 | 职责 |
 |---|---|
 | `src/shell/dock/group-sizes.ts` | `distributeSashSizes` / `trackSashReset`(网格根元素上的 dblclick 委托)/ `isGroupExpanded` / `toggleExpandGroup` / `canMaximizeGroup` / `toggleMaximizeGroup` / `groupSizeMenuEntries`。dockview 6 无公开 API:经 `api.component.gridview` 的 BranchNode(`children` + `splitview`)调 `distributeViewSizes` / `resizeChild`,再按拖动分隔条结束同一路径(`_onDidChange`)通知布局变化;内部结构不符 → 静默不动 |
-| `src/shell/dock/DockShell.tsx` | onReady 注册 `trackSashReset` |
+| `src/shell/dock/DockShell.tsx` | onReady 注册 `trackSashReset` / `trackGroupMinimumHeight` |
 | `src/shell/motion/SharedTab.tsx` | dock tab 双击 + 右键菜单项 |
 | `src/panels/Editor/EditorHeader.tsx` | 编辑器常驻 tab 双击 + 右键菜单项 |
 

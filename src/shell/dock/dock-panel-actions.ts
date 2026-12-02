@@ -15,7 +15,8 @@ import { activePanelInDocument, mainWindowAddPosition } from './group-mru';
 import { getAnnouncingDocument, getCommandDocument } from './popout-documents';
 import { focusDockPanelSoon } from './panel-focus';
 import { resetDockLayout } from './layout.default';
-import { isSidePanelType, sidePanelAddPosition, SIDE_PANEL_INITIAL_WIDTH } from './side-panel';
+import { isSidePanelType, sidePanelAddPosition } from './side-panel';
+import { sidePanelInitialWidth } from './side-panel-width';
 import { addPanelKeepingActive } from './wrap-panel-close';
 
 let panelCounter = 0;
@@ -91,7 +92,7 @@ function newPanelOptions(api: DockviewApi, type: string): Parameters<DockviewApi
     component: type,
     title: tWithFallback(spec.titleKey, spec.title),
     ...(position ? { position } : {}),
-    ...(side && !('referenceGroup' in (position ?? {})) ? { initialWidth: SIDE_PANEL_INITIAL_WIDTH } : {}),
+    ...(side && !('referenceGroup' in (position ?? {})) ? { initialWidth: sidePanelInitialWidth(api) } : {}),
     ...(spec.titleKey ? { params: { titleKey: spec.titleKey } } : {}),
   };
 }

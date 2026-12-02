@@ -5,10 +5,12 @@
 //  - 恢复:容器宽变了(窗口缩放、资源管理器侧栏开关)或组增删(在它右侧新建组)后,宽 = clamp(记下的宽, 170, 容器宽 − 220)
 //  - 只管主窗网格里全高的侧栏组(侧栏位置);独占整行(主窗只剩它)、隐藏(其它组最大化)时不记也不恢复
 //  - 侧栏组最小宽 170(组约束;不再是侧栏组时恢复 dockview 默认)
+//  - 记住:侧栏组被关掉(活动栏收起、关掉最后一个侧栏面板)时记下它的宽(会话内),再新建侧栏组用它(sidePanelInitialWidth)——
+//    VSCode 收起侧栏再展开保持宽度(侧栏是一个 part,各视图共用其宽)
 // BDD: src/__tests__/workspace-search/(1a)
 
 import type { DockviewApi, IDockviewGroupPanel } from 'dockview-react';
-import { isSidePanelGroup } from './side-panel';
+import { isSidePanelGroup, SIDE_PANEL_INITIAL_WIDTH } from './side-panel';
 
 /** 侧栏组最小宽(VSCode 侧栏 minimumWidth 170)。 */
 export const SIDE_PANEL_MIN_WIDTH = 170;
@@ -16,6 +18,23 @@ export const SIDE_PANEL_MIN_WIDTH = 170;
 export const SIDE_PANEL_EDITOR_MIN_WIDTH = 220;
 /** dockview 组的默认最小宽(MINIMUM_DOCKVIEW_GROUP_PANEL_WIDTH)。 */
 const DOCKVIEW_GROUP_MIN_WIDTH = 100;
+
+/** 本会话里最近被关掉的侧栏组的宽(用户设的宽,不是窗口窄时夹到的宽);未关过 → undefined。 */
+let closedSideWidth: number | undefined;
+
+/**
+ * 新建侧栏组的初始宽:关过侧栏组 → 关掉前的宽,夹到 [170, dock 宽 − 220](dock 未就绪不夹);否则侧栏默认宽。
+ */
+export function sidePanelInitialWidth(api: Pick<DockviewApi, 'width'> | null): number {
+  if (closedSideWidth === undefined) return SIDE_PANEL_INITIAL_WIDTH;
+  const width = api?.width ?? 0;
+  if (width <= 0) return closedSideWidth;
+  return Math.max(SIDE_PANEL_MIN_WIDTH, Math.min(closedSideWidth, width - SIDE_PANEL_EDITOR_MIN_WIDTH));
+}
+
+export function __resetSidePanelWidthMemoryForTest(): void {
+  closedSideWidth = undefined;
+}
 
 function isSideColumn(api: DockviewApi, group: IDockviewGroupPanel): boolean {
   return (
@@ -101,6 +120,8 @@ export function keepSidePanelWidth(api: DockviewApi): { dispose: () => void } {
       schedule();
     }),
     api.onDidRemoveGroup((group) => {
+      const kept = pinned.get(group.id);
+      if (kept !== undefined) closedSideWidth = kept;
       perGroup.get(group.id)?.dispose();
       perGroup.delete(group.id);
       schedule();

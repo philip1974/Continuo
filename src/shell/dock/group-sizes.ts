@@ -181,6 +181,45 @@ export function toggleMaximizeGroup(api: DockviewApi, group: DockviewGroupPanel)
   api.maximizeGroup(panel);
 }
 
+/**
+ * 组最小高:VSCode 编辑器组 DEFAULT_EDITOR_MIN_DIMENSIONS.height = 70(组头 35 + 一行内容;Continuo 组头 36,仍留一行)。
+ * dockview 默认 100:最小窗口(dock 区约 210 高)纵向三组放不下,第三组几乎看不见。
+ */
+export const GROUP_MIN_HEIGHT = 70;
+
+/** 所有组(已有的、之后新建 / 从布局恢复的)最小高设为 GROUP_MIN_HEIGHT(dockview 无全局组约束选项,逐组设约束)。 */
+export function trackGroupMinimumHeight(api: DockviewApi): { dispose: () => void } {
+  const done = new WeakSet<object>();
+  let relayout = false;
+  let disposed = false;
+  const apply = (): void => {
+    let changed = false;
+    for (const group of api.groups) {
+      if (done.has(group)) continue;
+      done.add(group);
+      group.api.setConstraints({ minimumHeight: GROUP_MIN_HEIGHT });
+      changed = true;
+    }
+    // dockview 改约束不重排:新组按默认 100 摆放后(如 70 高的组再向下拆分),同尺寸强制重排一次才按 70 收回溢出。
+    // 等这一轮增删组 / 布局完成(微任务)后再排。
+    if (!changed || relayout) return;
+    relayout = true;
+    queueMicrotask(() => {
+      relayout = false;
+      if (!disposed && api.width > 0 && api.height > 0) api.layout(api.width, api.height, true);
+    });
+  };
+  apply();
+  // 从布局恢复(fromJSON)/ 移动面板拆出的组(dockview 移动期间不派发 onDidAddGroup)在随后的布局变化里补上
+  const subs = [api.onDidAddGroup(apply), api.onDidLayoutChange(apply)];
+  return {
+    dispose: () => {
+      disposed = true;
+      subs.forEach((s) => s.dispose());
+    },
+  };
+}
+
 /** 双击组之间的分隔条 → 等分(挂在网格根元素上的事件委托)。 */
 export function trackSashReset(api: DockviewApi): { dispose: () => void } {
   const el = gridElement(api);

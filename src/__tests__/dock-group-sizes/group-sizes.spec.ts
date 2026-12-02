@@ -10,7 +10,9 @@ import { DockviewComponent, type DockviewApi } from 'dockview-react';
 import {
   canMaximizeGroup,
   distributeSashSizes,
+  GROUP_MIN_HEIGHT,
   isGroupExpanded,
+  trackGroupMinimumHeight,
   toggleExpandGroup,
   toggleMaximizeGroup,
   trackSashReset,
@@ -168,5 +170,54 @@ describe('最大化组 / 取消最大化组', () => {
     const { api } = threeColumns();
     api.addPanel({ id: 'f', component: 'x', title: 'F', floating: true });
     expect(canMaximizeGroup(api, groupOf(api, 'f'))).toBe(false);
+  });
+});
+
+// 第 170 轮 B5:dockview 组默认最小高 100,最小窗口(dock 区约 210 高)纵向三组时 3×100 > 210,第三组几乎看不见。
+// VSCode 编辑器组最小高 DEFAULT_EDITOR_MIN_DIMENSIONS.height = 70(组头 35 + 一行内容);Continuo 组头 36,70 仍留一行。
+describe('组最小高 70(VSCode DEFAULT_EDITOR_MIN_DIMENSIONS)', () => {
+  it('已有组与之后新建的组最小高都是 70;210 高纵向三组都放得下', () => {
+    const { api, dock } = createDock();
+    api.addPanel({ id: 'a', component: 'x', title: 'A' });
+    const tracker = trackGroupMinimumHeight(api);
+    api.addPanel({ id: 'b', component: 'x', title: 'B', position: { referencePanel: 'a', direction: 'below' } });
+    api.addPanel({ id: 'c', component: 'x', title: 'C', position: { referencePanel: 'b', direction: 'below' } });
+    dock.layout(800, 210);
+    const heights = ['a', 'b', 'c'].map((id) => groupOf(api, id).api.height);
+    for (const id of ['a', 'b', 'c']) expect(groupOf(api, id).minimumHeight, id).toBe(GROUP_MIN_HEIGHT);
+    expect(GROUP_MIN_HEIGHT).toBe(70);
+    for (const h of heights) expect(h).toBeGreaterThanOrEqual(70);
+    expect(heights.reduce((s, h) => s + h, 0)).toBe(210);
+    tracker.dispose();
+  });
+
+  it('从布局恢复(fromJSON)的组最小高也是 70', async () => {
+    const source = createDock();
+    source.api.addPanel({ id: 'a', component: 'x', title: 'A' });
+    source.api.addPanel({ id: 'b', component: 'x', title: 'B', position: { referencePanel: 'a', direction: 'below' } });
+    source.dock.layout(800, 400);
+    const json = source.api.toJSON();
+    const { api, dock } = createDock();
+    dock.layout(800, 400);
+    const tracker = trackGroupMinimumHeight(api);
+    api.fromJSON(json);
+    await new Promise((r) => setTimeout(r, 0));
+    for (const id of ['a', 'b']) expect(groupOf(api, id).minimumHeight, id).toBe(GROUP_MIN_HEIGHT);
+    tracker.dispose();
+  });
+
+  it('已是 210 高时逐个向下拆分(新组按默认 100 摆放)→ 重排后三组都放得下', async () => {
+    const { api, dock } = createDock();
+    api.addPanel({ id: 'a', component: 'x', title: 'A' });
+    const tracker = trackGroupMinimumHeight(api);
+    dock.layout(800, 210);
+    api.addPanel({ id: 'b', component: 'x', title: 'B', position: { referencePanel: 'a', direction: 'below' } });
+    await new Promise((r) => setTimeout(r, 0));
+    api.addPanel({ id: 'c', component: 'x', title: 'C', position: { referencePanel: 'b', direction: 'below' } });
+    await new Promise((r) => setTimeout(r, 0));
+    const heights = ['a', 'b', 'c'].map((id) => groupOf(api, id).api.height);
+    for (const h of heights) expect(h).toBeGreaterThanOrEqual(GROUP_MIN_HEIGHT);
+    expect(heights.reduce((s, h) => s + h, 0)).toBe(210);
+    tracker.dispose();
   });
 });

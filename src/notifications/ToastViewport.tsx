@@ -18,6 +18,7 @@ import { Toast } from './Toast';
 import type { Notification } from './types';
 import { useT } from '@/i18n';
 import { prepareAnnouncer } from '@/lib/announce';
+import { observeLayout } from '@/lib/observe-layout';
 import {
   getPopoutDocuments,
   subscribePopoutDocuments,
@@ -162,30 +163,14 @@ function ToastViewportContent({
     if (!viewport || !win) return;
     const layout = (): void => layoutToastViewport(viewport);
     layout();
-    win.addEventListener('resize', layout);
     // 不改窗口尺寸的布局变化同样改变可用高度或 toast 高度(VSCode 订阅 layoutService.onDidLayoutMainContainer):状态栏显示 /
     // 隐藏(视口底边移动 → 可用范围元素伸缩)、标题栏高度、toast 内容变化(切换语言后正文 / 按钮折行 → 视口尺寸)。
-    // 重排写 --toast-max-height / 隐藏旧 toast 又会改尺寸:合并到下一帧再排,不在回调里同步重排(ResizeObserver 循环);
-    // 结果不变时尺寸不再变,不会反复触发。各窗口用自己的 ResizeObserver(popout 子窗的节点由子窗观察)。
-    let frame = 0;
-    const observer =
-      typeof win.ResizeObserver === 'function'
-        ? new win.ResizeObserver(() => {
-            if (frame !== 0) return;
-            frame = win.requestAnimationFrame(() => {
-              frame = 0;
-              layout();
-            });
-          })
-        : undefined;
-    for (const el of [viewport, extentRef.current, viewport.ownerDocument.querySelector('[data-titlebar]')]) {
-      if (el) observer?.observe(el);
-    }
-    return () => {
-      win.removeEventListener('resize', layout);
-      observer?.disconnect();
-      if (frame !== 0) win.cancelAnimationFrame(frame);
-    };
+    // 重排写 --toast-max-height / 隐藏旧 toast 又会改尺寸:observeLayout 合并到下一帧再排。
+    return observeLayout(
+      win,
+      [viewport, extentRef.current, viewport.ownerDocument.querySelector('[data-titlebar]')],
+      layout,
+    );
   }, [visible]);
   return (
     <div

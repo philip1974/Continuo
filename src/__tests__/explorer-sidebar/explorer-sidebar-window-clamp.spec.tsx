@@ -106,6 +106,56 @@ describe('侧栏宽度受窗口宽约束', () => {
   });
 });
 
+// 第 170 轮 B1:可用宽只在窗口 resize 时重量 → 显示 / 隐藏活动栏(侧栏左边缘移动、窗口宽不变)后上限不变,侧栏仍按旧可用宽,
+// 最右编辑器组被挤出窗口。侧栏左边缘移动时右侧 dock 区随之伸缩 → ResizeObserver 观察到即重量(VSCode 布局服务统一重排)。
+describe('不改窗口宽的布局变化(活动栏显隐)后重算可用宽', () => {
+  it('侧栏左边缘右移 48(显示活动栏)→ ResizeObserver 通知后显示宽与 aria-valuemax 按新可用宽', () => {
+    const observers: { cb: () => void; targets: Element[] }[] = [];
+    class FakeResizeObserver {
+      targets: Element[] = [];
+      constructor(readonly cb: () => void) {
+        observers.push(this);
+      }
+      observe(el: Element) {
+        this.targets.push(el);
+      }
+      disconnect() {
+        this.targets = [];
+      }
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+    try {
+      useLayoutUiStore.setState({ sidebarWidth: 480 });
+      const { container } = render(
+        <div>
+          <ExplorerSidebar />
+          <main />
+        </div>,
+      );
+      setWindowWidth(650);
+      const aside = container.querySelector('aside')!;
+      const sep = container.querySelector('[role=separator]')!;
+      expect(aside.style.width).toBe(`${650 - EDITOR_MIN_WIDTH}px`);
+      // 侧栏右侧的 dock 区在被观察之列(活动栏显隐时它随之伸缩)
+      const main = container.querySelector('main')!;
+      expect(observers.some((o) => o.targets.includes(main))).toBe(true);
+
+      vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue({ left: 48 } as DOMRect);
+      act(() => {
+        for (const o of observers) if (o.targets.length > 0) o.cb();
+      });
+      expect(aside.style.width).toBe(`${650 - 48 - EDITOR_MIN_WIDTH}px`);
+      expect(sep.getAttribute('aria-valuemax')).toBe(String(650 - 48 - EDITOR_MIN_WIDTH));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 /** 假 dock api:只有 minimumWidth 与布局事件(网格最小宽 = 各组最小宽之和,由测试设定)。 */
 function fakeDock(minimumWidth: number) {
   const listeners = new Set<() => void>();
@@ -133,27 +183,31 @@ function fakeDock(minimumWidth: number) {
 }
 
 describe('侧栏让位按 dock 网格实际最小宽度(多组并排)', () => {
-  it('sidebarMaxWidthFor:扣掉 max(EDITOR_MIN_WIDTH, dock 最小宽);sidebarFitsBesideDock 只看 dock 实际最小宽', () => {
+  // 第 170 轮 B4:此前扣 max(220, dock 最小宽) —— 搜索组 170 + 编辑组 100 = 270 > 220,编辑区只保证 100,侧栏不让位。
+  // VSCode 侧栏 LayoutPriority.Low:编辑区先缩到 220 再缩两侧 → 扣「一个编辑组 220 + 其它组的最小宽」= dock 最小宽 + (220 − 100)。
+  it('sidebarMaxWidthFor:扣掉 dock 最小宽 + (EDITOR_MIN_WIDTH − 组默认最小宽 100)(至少 EDITOR_MIN_WIDTH);sidebarFitsBesideDock 只看 dock 实际最小宽', () => {
     expect(sidebarMaxWidthFor(600, 100)).toBe(600 - EDITOR_MIN_WIDTH);
-    expect(sidebarMaxWidthFor(900, 470)).toBe(900 - 470);
+    // 搜索组 170 + 编辑组:编辑组至少 220
+    expect(sidebarMaxWidthFor(700, 270)).toBe(700 - 170 - EDITOR_MIN_WIDTH);
+    expect(sidebarMaxWidthFor(900, 470)).toBe(900 - 470 - (EDITOR_MIN_WIDTH - 100));
     expect(sidebarMaxWidthFor(600, 470)).toBe(SIDEBAR_MIN_WIDTH);
     expect(sidebarFitsBesideDock(352, 100)).toBe(true);
     expect(sidebarFitsBesideDock(352, 152)).toBe(true);
     expect(sidebarFitsBesideDock(352, 200)).toBe(false);
   });
 
-  it('三组并排(最小宽 300)+ 窗口 700:侧栏显示宽 = 可用宽 − 300,保存值不变', () => {
+  it('三组并排(最小宽 300)+ 窗口 900:侧栏显示宽 = 可用宽 − 300 − 120(一个编辑组留 220),保存值不变', () => {
     const dock = fakeDock(300);
     act(() => setDockApi(dock.api));
     useLayoutUiStore.setState({ sidebarWidth: 480 });
     const { container } = render(<ExplorerSidebar />);
-    setWindowWidth(700);
+    setWindowWidth(900);
     const aside = container.querySelector('aside')!;
-    expect(aside.style.width).toBe(`${700 - 300}px`);
+    expect(aside.style.width).toBe(`${900 - 300 - 120}px`);
     // 再加一组(最小宽 450)→ 侧栏随之让位
     dock.setMin(450);
-    expect(aside.style.width).toBe(`${700 - 450}px`);
-    expect(container.querySelector('[role=separator]')!.getAttribute('aria-valuemax')).toBe(String(700 - 450));
+    expect(aside.style.width).toBe(`${900 - 450 - 120}px`);
+    expect(container.querySelector('[role=separator]')!.getAttribute('aria-valuemax')).toBe(String(900 - 450 - 120));
     expect(useLayoutUiStore.getState().sidebarWidth).toBe(480);
   });
 

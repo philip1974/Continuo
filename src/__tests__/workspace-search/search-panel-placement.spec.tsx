@@ -9,7 +9,9 @@ import { coApp } from '@/plugins/co-app';
 import { __resetSearchForTest } from '@/panels/Search/search-store';
 import { markDockLayoutRestored, openOrFocusPanel, setDockApi } from '@/shell/dock/dock-api-ref';
 import { mainWindowAddPosition, trackGroupMru } from '@/shell/dock/group-mru';
-import { keepSidePanelWidth, SIDE_PANEL_MIN_WIDTH } from '@/shell/dock/side-panel-width';
+import { __resetSidePanelWidthMemoryForTest, keepSidePanelWidth, SIDE_PANEL_MIN_WIDTH } from '@/shell/dock/side-panel-width';
+import { closeVisiblePanelOfType } from '@/shell/dock/visible-panel-type';
+import { SEARCH_PANEL_ID } from '@/shell/dock/side-panel';
 import { HeaderActions } from '@/shell/dock/HeaderActions';
 import { resetDockLayout } from '@/shell/dock/layout.default';
 import { toggleSettingsPanel } from '@/lib/toggle-settings-panel';
@@ -31,6 +33,7 @@ afterEach(async () => {
   mru = null;
   widths?.dispose();
   widths = null;
+  __resetSidePanelWidthMemoryForTest();
   setDockApi(null);
   await shutdownCorePlugins();
   __resetSearchForTest();
@@ -232,5 +235,31 @@ describe('搜索组保持自身宽度', () => {
     api.addPanel({ id: 'editor:2', component: 'editor', title: 'editor:2', position: { referenceGroup: api.getPanel('editor')!.group, direction: 'right' } });
     await settle();
     expect(width(api)).toBe(360);
+  });
+
+  // 第 170 轮 B3:活动栏收起(关掉侧栏组)再展开按初始宽 280 新建,丢了用户拖的宽。VSCode 收起侧栏再展开保持宽度
+  //(侧栏是一个 part,各视图共用其宽)→ 关掉侧栏组时记下它的宽(会话内),再新建侧栏组用它,夹到 [170, 容器宽 − 220]。
+  it('活动栏收起再展开 / 关掉再打开:侧栏组回到收起前的宽;窗口变窄时夹到编辑区留 220', async () => {
+    const { dock, api } = dockWith('editor');
+    await findInFiles();
+    await settle();
+    search(api)!.group.api.setSize({ width: 400 });
+    await settle();
+    closeVisiblePanelOfType(SEARCH_PANEL_ID);
+    await vi.waitFor(() => expect(search(api)).toBeUndefined());
+    await settle();
+    api.getPanel('editor')!.api.setActive();
+    await findInFiles();
+    await settle();
+    expect(width(api)).toBe(400);
+
+    search(api)!.api.close();
+    await vi.waitFor(() => expect(search(api)).toBeUndefined());
+    await settle();
+    dock.layout(560, 800);
+    await settle();
+    await findInFiles();
+    await settle();
+    expect(width(api)).toBe(560 - 220);
   });
 });

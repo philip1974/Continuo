@@ -5,8 +5,9 @@
 
 import { Plugin } from '@/plugins/Plugin';
 import { lazyPanel, preloadableLazy } from '@/lib/lazy-panel';
-import { openOrFocusPanel } from '@/shell/dock/dock-api-ref';
-import { SEARCH_PANEL_ID, SIDE_PANEL_INITIAL_WIDTH, SIDE_PANEL_POSITION } from '@/shell/dock/side-panel';
+import { getDockApi, openOrFocusPanel } from '@/shell/dock/dock-api-ref';
+import { SEARCH_PANEL_ID, SIDE_PANEL_POSITION } from '@/shell/dock/side-panel';
+import { sidePanelInitialWidth } from '@/shell/dock/side-panel-width';
 import { focusNextSearchResult, useSearchStore } from '@/panels/Search/search-store';
 import { findInFilesSeed } from '@/panels/Search/editor-selection-seed';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
@@ -45,7 +46,7 @@ export default class SearchPlugin extends Plugin {
           'Search',
           'panels.search.title',
           SIDE_PANEL_POSITION,
-          SIDE_PANEL_INITIAL_WIDTH,
+          sidePanelInitialWidth(getDockApi()),
         );
       },
     });

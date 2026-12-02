@@ -272,6 +272,26 @@ describe('IconSidebar — updateCount 角标', () => {
   });
 });
 
+// 第 170 轮 B2:矮窗口里 ribbon 图标多时,上半部分(flex-col justify-between 无溢出处理)把底部「设置」齿轮推出窗口 / 压到状态栏下。
+// VSCode 活动栏底部全局操作始终可见(上半部分溢出收进「…」)—— 这里不加溢出菜单:上半部分可纵向滚动(隐藏滚动条,
+// 键盘 roving 聚焦时浏览器滚入视图),图标不被压扁,底部设置区不收缩。
+describe('IconSidebar — 矮窗口溢出', () => {
+  it('上半部分 min-h-0 + 纵向滚动(隐藏滚动条)、图标不收缩;底部设置区不收缩', () => {
+    for (const id of ['a', 'b', 'c']) {
+      coApp.ribbon.register({ id: `plugin.${id}`, title: id, icon: <span>{id}</span>, onClick: vi.fn() });
+    }
+    const { container } = render(<IconSidebar />);
+    const aside = container.querySelector('aside')!;
+    const [top, bottom] = [aside.firstElementChild!, aside.lastElementChild!];
+    expect(top.querySelector('button[title="a"]')).not.toBeNull();
+    expect(top.className.split(' ')).toEqual(
+      expect.arrayContaining(['min-h-0', 'overflow-y-auto', '[scrollbar-width:none]', '[&>*]:shrink-0']),
+    );
+    expect(bottom.querySelector('button[title="设置"]')).not.toBeNull();
+    expect(bottom.className.split(' ')).toContain('shrink-0');
+  });
+});
+
 describe('IconSidebar — 无账户 chip', () => {
   it('产品无账户体系:底部不渲染虚构的账户头像 / 订阅档位,只有 Settings', () => {
     const { container } = render(<IconSidebar />);

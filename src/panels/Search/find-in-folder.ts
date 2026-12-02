@@ -3,8 +3,9 @@
 // BDD: src/__tests__/explorer-find-in-folder/
 
 import { isSameOrInsidePath, stripRootPrefix } from '@/lib/path-cross';
-import { openOrFocusPanel } from '@/shell/dock/dock-api-ref';
-import { SEARCH_PANEL_ID, SIDE_PANEL_INITIAL_WIDTH, SIDE_PANEL_POSITION } from '@/shell/dock/side-panel';
+import { getDockApi, openOrFocusPanel } from '@/shell/dock/dock-api-ref';
+import { SEARCH_PANEL_ID, SIDE_PANEL_POSITION } from '@/shell/dock/side-panel';
+import { sidePanelInitialWidth } from '@/shell/dock/side-panel-width';
 import { useSearchStore } from './search-store';
 
 /** glob 元字符按字面匹配(VSCode escapeGlobPattern:`?` `*` `[` `]` 各包进字符类)。 */
@@ -45,6 +46,6 @@ export function findInFolders(root: string, folders: readonly string[]): void {
     'Search',
     'panels.search.title',
     SIDE_PANEL_POSITION,
-    SIDE_PANEL_INITIAL_WIDTH,
+    sidePanelInitialWidth(getDockApi()),
   );
 }

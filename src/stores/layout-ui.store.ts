@@ -13,17 +13,19 @@ export const SIDEBAR_DEFAULT_WIDTH = 280;
  * (workbench editor.ts DEFAULT_EDITOR_MIN_DIMENSIONS.width = 220)。
  */
 export const EDITOR_MIN_WIDTH = 220;
+/** dockview 组的默认最小宽(MINIMUM_DOCKVIEW_GROUP_PANEL_WIDTH);编辑组按它计入 dock 网格最小宽。 */
+const DOCK_GROUP_MIN_WIDTH = 100;
 
 /**
- * 侧栏在给定可用宽度(侧栏左边缘到窗口右边缘)下的有效上限:扣掉编辑区最小宽度 —— EDITOR_MIN_WIDTH 与 dock 网格实际
- * 最小宽度(dockMinWidth,dockview minimumWidth:多组并排时是各组最小宽之和)取大 —— 夹在 [MIN, MAX]。
+ * 侧栏在给定可用宽度(侧栏左边缘到窗口右边缘)下的有效上限:给 dock 区留「一个编辑组至少 EDITOR_MIN_WIDTH + 其它组的最小宽」——
+ * dock 网格实际最小宽度(dockMinWidth,dockview minimumWidth:多组并排时是各组最小宽之和,编辑组按 100 计)补上编辑组
+ * 100 → 220 的差,至少 EDITOR_MIN_WIDTH(dock 未就绪为 0)—— 夹在 [MIN, MAX]。VSCode 侧栏 LayoutPriority.Low:窗口变窄时编辑区
+ * 先缩到 220,之后才缩侧栏;此前取 max(220, dockMinWidth),搜索组 170 + 编辑组 100 = 270 > 220 时编辑区只保 100,侧栏不让位。
  * 窗口窄到连侧栏最小宽都放不下时取 MIN(侧栏不再继续缩)。只约束显示与拖拽,不改保存的 sidebarWidth。
  */
 export function sidebarMaxWidthFor(available: number, dockMinWidth = 0): number {
-  return Math.max(
-    SIDEBAR_MIN_WIDTH,
-    Math.min(SIDEBAR_MAX_WIDTH, available - Math.max(EDITOR_MIN_WIDTH, dockMinWidth)),
-  );
+  const reserved = Math.max(EDITOR_MIN_WIDTH, dockMinWidth + EDITOR_MIN_WIDTH - DOCK_GROUP_MIN_WIDTH);
+  return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, available - reserved));
 }
 
 /**

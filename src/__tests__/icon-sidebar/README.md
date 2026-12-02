@@ -33,6 +33,12 @@ Marketplace 可用更新数(`useAvailableUpdates()`:已安装列表 × 远端版
 
 - 点击 → toggleSettingsPanel()(toggle 语义 + sidebar 副作用由 `settings-toggle` 主题持有)
 
+### 矮窗口溢出(第 170 轮 B2)
+
+- VSCode 活动栏底部全局操作始终可见(上半部分溢出收进「…」)。这里不做溢出菜单:上半部分(内置导航 + ribbon)`min-h-0` 纵向
+  滚动、隐藏滚动条(roving 聚焦时浏览器滚入视图),图标不收缩;底部 Settings 区不收缩,最小窗口(400×270)+ 多个 ribbon 时齿轮
+  仍在活动栏内可点(e2e `window-min-size-layout`)
+
 ### updateCount 角标
 
 - =0 → 不渲染角标

@@ -32,10 +32,13 @@
 
 ### 窄窗口让位(同 VSCode)
 
-- 显示宽度 = clamp(`SIDEBAR_MIN_WIDTH`, `sidebarWidth`, 侧栏可用宽 − max(`EDITOR_MIN_WIDTH`, dock 网格最小宽));可用宽 =
-  窗口宽 − 侧栏左边缘,监听窗口 resize 与 dock 布局变化重算。`EDITOR_MIN_WIDTH` = 220,取 VSCode 编辑区最小宽度
-  (`DEFAULT_EDITOR_MIN_DIMENSIONS.width`);dock 网格最小宽读 dockview `DockviewApi.minimumWidth`(并排的组相加、叠放的取大,
-  组默认 100,另设约束的组按其约束)—— 读实际值,不写死组数 × 100
+- 显示宽度 = clamp(`SIDEBAR_MIN_WIDTH`, `sidebarWidth`, 侧栏可用宽 − 留给 dock 区的宽);留给 dock 区的宽 = max(`EDITOR_MIN_WIDTH`,
+  dock 网格最小宽 + (`EDITOR_MIN_WIDTH` − 100)),即「一个编辑组至少 220 + 其它组的最小宽」(第 170 轮 B4:此前取 max(220, dock
+  最小宽),搜索组 170 + 编辑组 100 = 270 > 220 时编辑组只保 100、侧栏不让位;VSCode 侧栏 `LayoutPriority.Low`,编辑区先缩到 220
+  再缩两侧)。可用宽 = 窗口宽 − 侧栏左边缘,窗口 resize、侧栏左边缘移动(显示 / 隐藏活动栏,含启动时隐藏再显示;所在行与右侧 dock
+  区经 ResizeObserver 观察,`src/lib/observe-layout.ts`,第 170 轮 B1)与 dock 布局变化时重算。`EDITOR_MIN_WIDTH` = 220,取 VSCode
+  编辑区最小宽度(`DEFAULT_EDITOR_MIN_DIMENSIONS.width`);dock 网格最小宽读 dockview `DockviewApi.minimumWidth`(并排的组相加、
+  叠放的取大,组默认 100,另设约束的组按其约束)—— 读实际值,不写死组数 × 100。e2e `window-min-size-layout`
 - 窗口窄到放不下侧栏最小宽 + 编辑区最小宽时,侧栏停在最小宽(不再继续缩)
 - 侧栏缩到最小宽后 dock 网格仍放不下(可用宽 − `SIDEBAR_MIN_WIDTH` < dock 最小宽,如 400 宽窗口里两组并排)→ 侧栏收起
   (`sidebarOpen=false`,同 ⌘B 隐藏:侧栏里的焦点交给活动 dock 面板),最右的组与其「⋯ / 弹出」按钮不被裁到窗口外。
