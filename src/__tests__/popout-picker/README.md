@@ -72,7 +72,10 @@ VSCode(源码对照 microsoft/vscode main 8a54d5ab):扩展调用 `outputChannel.
     `expectTerminalWithoutWindowActivation`(会话推送可能早于 create 应答:先到的由下一个首次出现的 user 终端认领,应答后按 id 认领,
     同拆分落点)。插件执行「新建终端」「拆分终端」「运行活动文件 / 所选文本」(无运行中终端时新建)「切换终端」(主窗无终端时新建)→
     新终端照常加入主窗、成为活动面板并获 DOM 焦点,不激活主窗(主窗最小化时不还原);用户经快捷键 / 菜单 / 命令面板执行照旧激活。
-    与用户新建并发且推送乱序时可能认领错(同拆分,已知局限)
+    插件并发新建多个(`Promise.all` 两次 `terminal.new`、并发「运行所选文本」)同样都不激活(第 142 轮 A2;VSCode 扩展
+    `createTerminal` 任何并发都不激活):登记按数量记 —— 未落定的登记数,推送先到时每个首次出现的 user 终端认领一个,应答后按 id
+    认领;已被推送先行认领的 id 落定时两相抵消,失败 / 取消只撤销自己那一个登记。与用户新建并发且推送乱序时可能认领错(同拆分,
+    已知局限;全部落定后清空,误认不留残余)
 - 编辑器焦点意图(`captureEditorFocusIntent`)在发起那一刻记下来源:用户发起的意图聚焦时激活编辑器组所在窗口
   (`intent.focus()` 兑现时,及 `intent.activateWindow(groupId)`);程序来源的聚焦编辑器后,编辑器组所在窗口**只移到最上层**
   (`raiseWindow` → `window:focus { mode: 'moveTop' }` → `BrowserWindow.moveTop()`;目标窗口已获焦 / 没有 popout 子窗 → 不操作):

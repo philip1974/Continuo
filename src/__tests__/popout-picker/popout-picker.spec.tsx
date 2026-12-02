@@ -605,4 +605,108 @@ describe('4. 程序来源(插件)显示面板 → 照常显示,不激活窗口',
       expect(focusWindow).toHaveBeenCalledTimes(1);
     });
   });
+
+  // 第 142 轮 A2:插件并发新建多个终端(Promise.all 两次 commands.execute('terminal.new') / 并发「运行所选文本」)。登记此前只有一个
+  // 槽位,后一次登记覆盖前一次:推送先到时第 2 个推送无登记可认领、应答先到时第 1 个应答见槽位已换成别的登记而丢掉自己的 id → 其中
+  // 一个终端按用户来源激活主窗。VSCode 扩展 createTerminal 任何并发都不激活。
+  describe('插件并发新建多个终端:推送 / 应答任意先后,都不激活主窗', () => {
+    beforeEach(() => __resetReconcilerForTest());
+    afterEach(() => __resetReconcilerForTest());
+    const idOf = (n: number) => `pc${n}`;
+
+    /**
+     * 子窗获焦;create 的应答与会话推送由用例按步骤放行:`P<n>` 推送第 n 个会话,`R<n>` 第 n 个 create 成功应答,`F<n>` 第 n 个
+     * create 失败(退出闸取消,静默)。每步之后让出事件循环,应答后的落定先跑完。
+     */
+    function controlledCreates() {
+      const { api, win } = withPopout();
+      vi.spyOn(win.document, 'hasFocus').mockReturnValue(true);
+      useWorkspaceStore.setState({ root: '/w', rootRestored: true });
+      let sessions: TerminalSession[] = [];
+      const replies: ((r: unknown) => void)[] = [];
+      const create = vi.fn(() => new Promise((resolve) => replies.push(resolve)));
+      vi.stubGlobal('api', {
+        window: { focus: focusWindow, setMenuKeybindings: vi.fn(async () => ({ ok: true })) },
+        terminal: { create },
+      });
+      _resetLmApiForTest();
+      const step = async (s: string) => {
+        const n = Number(s.slice(1));
+        if (s[0] === 'P') {
+          const next = [...sessions, { id: idOf(n), title: 'zsh', cwd: '/w', originHint: 'user', createdAt: n, exitCode: null, ownerWindowId: 1 } as TerminalSession];
+          act(() => reconcileTerminalPanels(api, { previousSessions: sessions, nextSessions: next }));
+          sessions = next;
+        } else {
+          replies[n - 1]!(s[0] === 'R' ? { ok: true, data: { id: idOf(n) } } : { ok: false, code: 'TERMINAL_CREATE_CANCELLED' });
+        }
+        await act(() => new Promise((r) => setTimeout(r, 0)));
+      };
+      /** 并发发起 count 次新建(第三方插件 / 用户),等它们都调到 create;返回全部完成的 promise(包一层,免得 await 时被展开)。 */
+      const start = async (count: number, from: 'plugin' | 'user' = 'plugin') => {
+        const before = create.mock.calls.length;
+        const execute = from === 'plugin' ? plugin().commands.execute : coApp.commands.execute.bind(coApp.commands);
+        const all = Promise.all(Array.from({ length: count }, () => execute('terminal.new')));
+        await waitFor(() => expect(create).toHaveBeenCalledTimes(before + count));
+        return { all };
+      };
+      /** 并发发起 count 次新建,按步骤放行。 */
+      const run = async (count: number, steps: readonly string[], from: 'plugin' | 'user' = 'plugin') => {
+        const { all } = await start(count, from);
+        for (const s of steps) await step(s);
+        await all;
+      };
+      const panelCount = () => api.panels.filter((p) => p.id.startsWith(panelIdFor('pc'))).length;
+      return { start, step, run, panelCount };
+    }
+
+    const permutations = (xs: readonly string[]): string[][] =>
+      xs.length <= 1 ? [[...xs]] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((rest) => [x, ...rest]));
+
+    it.each(permutations(['P1', 'P2', 'R1', 'R2']).map((p) => [p.join(' ')]))('×2,%s → 两个终端都加入主窗,不激活主窗', async (order) => {
+      const { run, panelCount } = controlledCreates();
+      await run(2, order.split(' '));
+      expect(panelCount()).toBe(2);
+      expect(focusWindow).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['推送先到', 'P1 P2 P3 R1 R2 R3'],
+      ['应答先到', 'R1 R2 R3 P1 P2 P3'],
+      ['交错', 'P2 R1 P3 R3 P1 R2'],
+      ['逆序', 'P3 R3 P2 R2 P1 R1'],
+    ])('×3,%s(%s)→ 不激活主窗', async (_label, order) => {
+      const { run, panelCount } = controlledCreates();
+      await run(3, order.split(' '));
+      expect(panelCount()).toBe(3);
+      expect(focusWindow).not.toHaveBeenCalled();
+    });
+
+    it.each(permutations(['F1', 'P2', 'R2']).map((p) => [p.join(' ')]))('一个失败一个成功(%s)→ 成功的不激活;不留残余登记:之后用户新建照旧激活', async (order) => {
+      const { run, panelCount } = controlledCreates();
+      await run(2, order.split(' '));
+      expect(panelCount()).toBe(1);
+      expect(focusWindow).not.toHaveBeenCalled();
+
+      await run(1, ['P3', 'R3'], 'user');
+      expect(focusWindow).toHaveBeenCalledTimes(1);
+    });
+
+    it('用户并发新建两个 → 激活主窗(两次都按用户来源)', async () => {
+      const { run } = controlledCreates();
+      await run(2, ['P1', 'R2', 'P2', 'R1'], 'user');
+      expect(focusWindow).toHaveBeenCalledTimes(2);
+    });
+
+    it('插件新建进行中用户终端先到(已知局限:被当作插件的)→ 插件新建失败后登记清空,之后用户新建照旧激活', async () => {
+      const { start, step, run } = controlledCreates();
+      const pluginCreate = await start(1);
+      await run(1, ['P2', 'R2'], 'user');
+      await step('F1');
+      await pluginCreate.all;
+      focusWindow.mockClear();
+
+      await run(1, ['P3', 'R3'], 'user');
+      expect(focusWindow).toHaveBeenCalledTimes(1);
+    });
+  });
 });

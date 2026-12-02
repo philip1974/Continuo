@@ -545,7 +545,7 @@ test('插件 commands.execute 后退(上一位置在子窗编辑器,主窗获焦
 // 第 141 轮 A1(BDD 第 4 条):插件执行「新建终端」/「运行活动文件」(无运行中终端时新建),create 应答与会话推送都在 await 之后,
 // 新终端加入时已不在 withoutWindowActivation 里 → 此前按用户来源激活主窗(主窗最小化时 restore + focus,抢走子窗焦点)。
 // 主窗最小化用 isMinimized 桩模拟,restore / focus / moveTop 只记录不执行(不打扰本机桌面)。
-test('主窗最小化、子窗获焦:插件 setTimeout 执行运行活动文件 / 新建终端 → 新终端在主窗获焦,不还原不激活主窗;用户按键新建 → 还原并激活', async () => {
+test('主窗最小化、子窗获焦:插件 setTimeout 执行运行活动文件 / 新建终端 / 并发新建两个 → 新终端在主窗获焦,不还原不激活主窗;用户按键新建 → 还原并激活', async () => {
   test.setTimeout(150_000);
   const { app, win, child } = await launchAndPopOut(
     { 'main-file.ts': 'export const main = 1;\n', 'child-file.txt': 'not a script\n' },
@@ -599,6 +599,14 @@ test('主窗最小化、子窗获焦:插件 setTimeout 执行运行活动文件 
       setTimeout(() => void (globalThis as unknown as { __e2eProbe: Probe }).__e2eProbe.exec('terminal.new'), 0);
     });
     await expect(terminalTabs).toHaveCount(2, { timeout: 15_000 });
+    // 第 142 轮 A2:插件并发新建两个终端(登记此前只有一个槽位,后一次覆盖前一次 → 其中一个激活主窗)
+    await win.evaluate(() => {
+      setTimeout(() => {
+        const p = (globalThis as unknown as { __e2eProbe: Probe }).__e2eProbe;
+        void Promise.all([p.exec('terminal.new'), p.exec('terminal.new')]);
+      }, 0);
+    });
+    await expect(terminalTabs).toHaveCount(4, { timeout: 15_000 });
     await win.waitForTimeout(500);
     expect(await calls()).toEqual([]);
 
@@ -611,7 +619,7 @@ test('主窗最小化、子窗获焦:插件 setTimeout 执行运行活动文件 
     const items = await snapshot(app);
     const top = items.findIndex((m) => (m.submenu ?? []).some((s) => s.id === 'terminal.new'));
     await clickMenuInPopout(app, top, 'terminal.new', true);
-    await expect(terminalTabs).toHaveCount(3, { timeout: 15_000 });
+    await expect(terminalTabs).toHaveCount(5, { timeout: 15_000 });
     await expect.poll(calls, { timeout: 10_000 }).toEqual(['restore:main', 'focus:main']);
   } finally {
     await app.evaluate(({ BrowserWindow }) => {

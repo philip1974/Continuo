@@ -90,8 +90,9 @@ export function __resetReconcilerForTest(): void {
   everAddedSessionIds.clear();
   splitNext = null;
   splitBySession = null;
-  quietNext = null;
-  quietBySession = null;
+  quietUnsettled = 0;
+  quietClaimed.clear();
+  quietBySession.clear();
   pendingFocusSessionId = null;
   if (pendingFocusTimer) {
     clearTimeout(pendingFocusTimer);
@@ -154,29 +155,32 @@ function takeSplitPlacement(session: TerminalSession, isFirstAppearance: boolean
 
 // 程序来源(第三方插件 commands.execute 执行新建 / 拆分 / 运行到终端 / 切换终端)新建的 user 终端:面板照常加入并获焦,不激活窗口
 //(VSCode 扩展 createTerminal / terminal.show 不调 hostService.focus,见 popout-picker 第 4 条)。来源在命令入口同步段记下
-//(withoutWindowActivation 只覆盖同步段),session 推送在 await 之后才到;认领方式同拆分:create resolve 前挂在 quietNext 上,由下一个
-// 首次出现的 user 终端认领;resolve 后未被认领 → 按 id 记下。与用户新建并发且推送乱序时可能认领错(同拆分,已知局限)。
-let quietNext: object | null = null;
-let quietBySession: string | null = null;
+//(withoutWindowActivation 只覆盖同步段),session 推送在 await 之后才到。插件可并发新建多个(第 142 轮 A2:此前只有一个槽位,后一次
+// 登记覆盖前一次 → 其中一个激活了窗口),登记按数量记:create 未落定的登记数 quietUnsettled,其中已被推送先行认领的会话 quietClaimed
+//(推送早于应答:首次出现的 user 终端在还有未认领的登记时认领一个);落定时其 id 已被先行认领 → 两相抵消,否则按 id 记进 quietBySession
+//(推送晚于应答时按 id 认领)。与用户新建并发且推送乱序时可能认领错(同拆分,已知局限);全部落定后先行认领清空,误认不留残余。
+let quietUnsettled = 0;
+const quietClaimed = new Set<string>();
+const quietBySession = new Set<string>();
 
-/** 登记「下一个新建的 user 终端不激活窗口」;返回的函数在 create 落定后调用(sessionId:新终端 id,失败 null)。 */
+/** 登记「一个新建的 user 终端不激活窗口」;返回的函数在 create 落定后调用一次(sessionId:新终端 id,失败 null)。 */
 export function expectTerminalWithoutWindowActivation(): (sessionId: string | null) => void {
-  const token = {};
-  quietNext = token;
+  quietUnsettled += 1;
+  let settled = false;
   return (sessionId) => {
-    if (quietNext !== token) return; // 已被认领(或被更新的登记取代)
-    quietNext = null;
-    if (sessionId !== null) quietBySession = sessionId;
+    if (settled) return;
+    settled = true;
+    quietUnsettled = Math.max(0, quietUnsettled - 1);
+    // 已先行认领 → 抵消;已出现过却未被认领(被误认给了别的终端)→ 不再记,免得残留
+    if (sessionId !== null && !quietClaimed.delete(sessionId) && !everAddedSessionIds.has(sessionId)) quietBySession.add(sessionId);
+    if (quietUnsettled === 0) quietClaimed.clear();
   };
 }
 
 function takeQuietTerminal(session: TerminalSession, isFirstAppearance: boolean): boolean {
-  if (quietBySession === session.id) {
-    quietBySession = null;
-    return true;
-  }
-  if (quietNext === null || session.originHint !== 'user' || !isFirstAppearance) return false;
-  quietNext = null;
+  if (quietBySession.delete(session.id)) return true;
+  if (quietUnsettled <= quietClaimed.size || session.originHint !== 'user' || !isFirstAppearance) return false;
+  quietClaimed.add(session.id);
   return true;
 }
 
