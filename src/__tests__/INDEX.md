@@ -367,6 +367,7 @@
 ## [code-editor-theme](./code-editor-theme/README.md)
 
 - [`code-editor-theme.spec.tsx`](./code-editor-theme/code-editor-theme.spec.tsx)
+- [`current-line-fold-controls.spec.ts`](./code-editor-theme/current-line-fold-controls.spec.ts)
 
 ## [cold-start-drag-folder (Issue #45)](./cold-start-drag-folder/README.md)
 
@@ -1049,6 +1050,10 @@
 ## [按词移动 / 选择 / 删除(⌥← / ⌥→ / ⌥⌫ / ⌥⌦)](./editor-word-navigation/README.md)
 
 - [`word-navigation.spec.ts`](./editor-word-navigation/word-navigation.spec.ts)
+
+## [editor-word-wrap-viewport](./editor-word-wrap-viewport/README.md)
+
+- [`stable-viewport.spec.ts`](./editor-word-wrap-viewport/stable-viewport.spec.ts)
 
 ## [自动换行的续行缩进(VSCode editor.wrappingIndent: same)](./editor-wrapping-indent/README.md)
 

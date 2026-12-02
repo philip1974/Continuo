@@ -13,6 +13,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { EditorView } from 'codemirror';
 import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
+import { captureStableViewport, stableViewport, stableViewportEffect, trackedStableViewport } from './codemirror-stable-viewport';
 import { clearIfReloadTouched, clearUndoHistory, markReloadInUndoHistory, withoutUndoHistory } from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
 import { emmetExtension } from './codemirror-emmet';
@@ -683,6 +684,8 @@ export function CodeEditor({
       CODE_EDITOR_LAYOUT_THEME,
       // 跨重启首次挂载的滚动按「首行行顶 + 行内偏移」还原(BDD: src/__tests__/editor-state-restart/)
       restoredTopLineScrollHandler,
+      // 换行 / 字体 / 行高变化前后视口顶部那一视觉行不动(BDD: src/__tests__/editor-word-wrap-viewport/)
+      stableViewport,
     ];
 
     // 视图状态按「本组 + 该 tab」取(同一文件在两个组各自一份;BDD: src/__tests__/editor-view-state-groups/),依次:
@@ -904,15 +907,29 @@ export function CodeEditor({
 
   // 字体族 / 行高 / 字号变了 → 让 CodeMirror 重新量行高与字符宽(样式经 CSS 变量变化,CodeMirror 自己不一定察觉,
   // 不重量则光标 / 选区 / 点击定位按旧行高算)
+  // 折行随之变化 → 视口顶部那一视觉行保持在顶部(VSCode StableViewport;此时 DOM 已按新字体排版,用最近一次滚动后记下的顶部)。
+  const appliedFontRef = useRef({ fontFamily, lineHeight, fontSize });
   useEffect(() => {
-    viewRef.current?.requestMeasure();
+    const view = viewRef.current;
+    if (!view) return;
+    const applied = appliedFontRef.current;
+    appliedFontRef.current = { fontFamily, lineHeight, fontSize };
+    const sv = trackedStableViewport(view);
+    if (sv && (applied.fontFamily !== fontFamily || applied.lineHeight !== lineHeight || applied.fontSize !== fontSize)) {
+      view.dispatch({ effects: stableViewportEffect(sv) });
+    }
+    view.requestMeasure();
   }, [fontFamily, lineHeight, fontSize]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view || appliedWrapRef.current === wordWrap) return;
     appliedWrapRef.current = wordWrap;
-    view.dispatch({ effects: wrapCompartment.current.reconfigure(editorWordWrap(wordWrap)) });
+    // 视口顶部落在长折行中间时,关 / 开换行后该位置所在的视觉行仍在顶部(VSCode _captureStableViewport / recoverViewportStart;
+    // BDD: src/__tests__/editor-word-wrap-viewport/)
+    const sv = captureStableViewport(view);
+    const reconfigure = wrapCompartment.current.reconfigure(editorWordWrap(wordWrap));
+    view.dispatch({ effects: sv ? [reconfigure, stableViewportEffect(sv)] : reconfigure });
   }, [wordWrap]);
 
   useEffect(() => {

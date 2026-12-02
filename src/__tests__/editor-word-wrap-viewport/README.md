@@ -1,0 +1,30 @@
+# editor-word-wrap-viewport
+
+行为契约:**改变折行布局(⌥Z / 设置 `editor.wordWrap` 切换自动换行、改字体 / 字号 / 行高)前后,视口顶部那一视觉行保持在顶部**
+(VSCode `viewModelImpl.ts` 的 `_captureStableViewport` / `StableViewport.recoverViewportStart`)。代码编辑器与 Markdown 源码模式同一路径。
+
+## 行为
+
+- 变化前记下视口顶部所在视觉行开头的文档位置,以及顶部相对该视觉行行顶的偏移(VSCode `startLineDelta`);滚动在最顶
+  (scrollTop 0)时不记、不恢复(VSCode 同)。
+- 变化后把包含该位置的视觉行放回顶部再加同样的偏移:关换行时该逻辑行的行顶对齐顶部;开换行 / 换行时改字体,包含原顶部
+  位置的那一视觉行在顶部。
+- 之前:CodeMirror 的滚动锚点是顶部整条逻辑行的行顶 + 像素偏移,顶部落在长折行中间时关换行,该行变矮而偏移不变,视口跳到
+  下面二十多行(30 短行 + 约 6000 字符的第 31 行 + 120 短行:scrollTop 928 不变,顶部变成第 52 行)。
+- 换行切换当场按当前布局记;字体 / 字号 / 行高经 CSS 生效,到编辑器响应时 DOM 已按新字体排版,用最近一次滚动后记下的顶部
+  (随编辑映射)。恢复经 scrollIntoView 效果 + scrollHandler,在新布局量完、视口稳定后执行,只认领自己发出的滚动目标;
+  目标被文档修改映射后退回普通的 `y: 'start'`。
+
+## Modules
+
+| File | Role |
+|---|---|
+| `src/panels/Editor/codemirror-stable-viewport.ts` | 记下 / 恢复视口顶部(移植 VSCode StableViewport)、滚动后记录、scrollHandler |
+| `src/panels/Editor/CodeEditor.tsx` | 切换换行时随重配派发恢复效果;字体 / 字号 / 行高变化时用记录的顶部恢复 |
+
+## Specs
+
+| File | 覆盖 |
+|---|---|
+| `stable-viewport.spec.ts` | 最顶不记;长折行中间记视觉行开头 + 偏移;不折行记行首;关换行按行顶 + 偏移恢复(不是保持 scrollTop);开换行按新坐标的视觉行恢复;scrollHandler 只认领自己发出的目标 |
+| `tests/e2e/editor-word-wrap-viewport.spec.ts` | 真实渲染:长行中间关换行后第 31 行仍在顶部;再开换行仍是第 31 行;换行时改字号,原顶部文字所在视觉行仍在顶部 |

@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+// 换行布局变化前后视口顶部那一视觉行不动(VSCode _captureStableViewport / StableViewport.recoverViewportStart)。见同目录 README.md。
+// jsdom 无布局:真实 EditorView + 打桩几何(滚动位置 / 行块 / 坐标);真实渲染下的端到端见 tests/e2e/editor-word-wrap-viewport.spec.ts。
+import { EditorSelection, EditorState, type SelectionRange } from '@codemirror/state';
+import { BlockType, EditorView } from '@codemirror/view';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  captureStableViewport,
+  recoverStableViewport,
+  stableViewport,
+  stableViewportEffect,
+} from '../../panels/Editor/codemirror-stable-viewport';
+
+const LONG = 'x '.repeat(3000);
+const DOC = [...Array.from({ length: 30 }, (_, i) => `l${i + 1}`), LONG, ...Array.from({ length: 120 }, (_, i) => `a${i + 32}`)].join('\n');
+
+const views: EditorView[] = [];
+afterEach(() => {
+  for (const v of views.splice(0)) {
+    v.dom.remove();
+    v.destroy();
+  }
+  vi.restoreAllMocks();
+});
+
+function mount(wrap: boolean): EditorView {
+  const parent = document.createElement('div');
+  document.body.appendChild(parent);
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({ doc: DOC, extensions: [stableViewport, wrap ? EditorView.lineWrapping : []] }),
+  });
+  views.push(view);
+  return view;
+}
+
+interface Geometry {
+  /** 视口顶部在文档高度坐标里的位置 */
+  h: number;
+  lineHeight?: number;
+}
+
+/** 打桩:滚动容器顶 y = 100,scrollTop 可写,documentTop 随 scrollTop 变(= 100 − scrollTop)。 */
+function stubGeometry(view: EditorView, g: Geometry) {
+  let scrollTop = g.h;
+  Object.defineProperty(view.scrollDOM, 'scrollTop', {
+    configurable: true,
+    get: () => scrollTop,
+    set: (v: number) => void (scrollTop = v),
+  });
+  vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockReturnValue({ top: 100, left: 0 } as DOMRect);
+  vi.spyOn(view.contentDOM, 'getBoundingClientRect').mockReturnValue({ top: 100 - scrollTop, left: 40 } as DOMRect);
+  Object.defineProperty(view, 'documentTop', { configurable: true, get: () => 100 - scrollTop });
+  Object.defineProperty(view, 'defaultLineHeight', { configurable: true, get: () => g.lineHeight ?? 20 });
+  return { scrollTop: () => scrollTop };
+}
+
+const long = (view: EditorView) => view.state.doc.line(31);
+const block = (from: number, to: number, top: number, height: number) => ({ from, to, top, height, type: BlockType.Text });
+
+describe('记下视口顶部', () => {
+  it('滚动在最顶(scrollTop 0)不记(VSCode 同)', () => {
+    const view = mount(true);
+    stubGeometry(view, { h: 0 });
+    expect(captureStableViewport(view)).toBeNull();
+  });
+
+  it('顶部落在折行的长行中间:记该视觉行开头的位置 + 顶部相对该视觉行行顶的偏移', () => {
+    const view = mount(true);
+    stubGeometry(view, { h: 530 });
+    const l = long(view);
+    vi.spyOn(view, 'lineBlockAtHeight').mockReturnValue(block(l.from, l.to, 400, 2000) as never);
+    const posAt = vi.spyOn(view, 'posAtCoords').mockReturnValue(l.from + 600);
+    // 行内第 6 个视觉行(400 + 6 × 20 = 520)顶部之下 10px
+    expect(captureStableViewport(view)).toEqual({ pos: l.from + 600, delta: 10 });
+    // 在该视觉行中线、内容区最左侧取位置
+    expect(posAt).toHaveBeenCalledWith({ x: 40, y: 100 - 530 + 520 + 10 }, false);
+  });
+
+  it('顶部是不折行的行:记行首 + 偏移(不取坐标)', () => {
+    const view = mount(false);
+    stubGeometry(view, { h: 530 });
+    const l = long(view);
+    vi.spyOn(view, 'lineBlockAtHeight').mockReturnValue(block(l.from, l.to, 520, 20) as never);
+    const posAt = vi.spyOn(view, 'posAtCoords');
+    expect(captureStableViewport(view)).toEqual({ pos: l.from, delta: 10 });
+    expect(posAt).not.toHaveBeenCalled();
+  });
+});
+
+describe('恢复视口顶部', () => {
+  it('关换行后:该逻辑行行顶 + 原偏移对齐视口顶部(不是保持原 scrollTop)', () => {
+    const view = mount(false);
+    const g = stubGeometry(view, { h: 9000 }); // 关换行后 scrollTop 不变(CodeMirror 的锚点行为)
+    const l = long(view);
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 20) as never);
+    recoverStableViewport(view, { pos: l.from + 600, delta: 10 });
+    expect(g.scrollTop()).toBe(610);
+  });
+
+  it('开换行后:先对齐该逻辑行,再在测量阶段按新布局坐标对到包含该位置的视觉行 + 原偏移', () => {
+    const view = mount(true);
+    const g = stubGeometry(view, { h: 100 });
+    const l = long(view);
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 3000) as never);
+    // 更新阶段不许读坐标:第一步只用高度表
+    const coords = vi.spyOn(view, 'coordsAtPos').mockImplementation(() => {
+      // 该位置在行内第 12 个视觉行(文字矩形比行框略矮);documentTop = 100 − scrollTop
+      const docTop = 100 - g.scrollTop();
+      return { top: docTop + 600 + 240 + 3, bottom: docTop + 600 + 240 + 17, left: 0, right: 0 };
+    });
+    const measure = vi.spyOn(view, 'requestMeasure').mockImplementation(() => {});
+    recoverStableViewport(view, { pos: l.from + 1300, delta: 10 });
+    expect(coords).not.toHaveBeenCalled();
+    expect(g.scrollTop()).toBe(610);
+    const req = measure.mock.calls[0]![0] as { read(v: EditorView): number; write(d: number, v: EditorView): void };
+    req.write(req.read(view), view);
+    expect(g.scrollTop()).toBe(600 + 240 + 10);
+  });
+});
+
+describe('经 scrollIntoView 效果在新布局稳定后执行', () => {
+  const handlers = (view: EditorView) => view.state.facet(EditorView.scrollHandler);
+  const rangeOf = (effect: unknown) => (effect as { value: { range: SelectionRange } }).value.range;
+
+  it('只认领 stableViewportEffect 发出的目标;别的滚动请求(同一位置也算)照常交给 CodeMirror', () => {
+    const view = mount(false);
+    const g = stubGeometry(view, { h: 9000 });
+    const l = long(view);
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 20) as never);
+    const opts = { x: 'nearest', y: 'start', xMargin: 0, yMargin: 0 } as const;
+    expect(handlers(view).some((h) => h(view, EditorSelection.cursor(l.from + 600, 1), opts))).toBe(false);
+    expect(g.scrollTop()).toBe(9000);
+    const effect = stableViewportEffect({ pos: l.from + 600, delta: 10 });
+    expect(handlers(view).some((h) => h(view, rangeOf(effect), opts))).toBe(true);
+    expect(g.scrollTop()).toBe(610);
+  });
+});

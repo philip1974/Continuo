@@ -60,9 +60,11 @@ describe('HC:CodeMirror 当前行', () => {
     }
   });
   it('当前行边框 / 当前行号色按与浅 / 深主题共用的 cm-noActiveLine 条件(Milkdown 代码块失焦 / 只读预览时带该类)', () => {
-    expect(bodyOf('.cm-editor:not(.cm-noActiveLine) .cm-activeLine')).toMatch(
+    // 边框另要求所有选区为空(cm-selectionNotEmpty,VSCode _shouldRenderInContent);当前行号色不看选区
+    expect(bodyOf('.cm-editor:not(.cm-noActiveLine):not(.cm-selectionNotEmpty) .cm-activeLine')).toMatch(
       /outline: 1px solid var\(--md-contrast-active-border\)/,
     );
+    expect(bodyOf('.cm-editor:not(.cm-noActiveLine) .cm-activeLine')).toBe('');
     expect(bodyOf('.cm-editor:not(.cm-noActiveLine) .cm-activeLineGutter')).toMatch(
       /color: var\(--md-contrast-active-border\)/,
     );

@@ -20,6 +20,13 @@
   高对比度深 / 浅)均 ≥ 4.5。Milkdown 7.23.1 起 Crepe CSS 不再给 `.cm-editor` / `.cm-gutters` 上色(交给 CodeMirror 主题,
   Milkdown/milkdown#2549),编辑区曾取了代码编辑器外观的 `--md-surface`、与外框两种底色(第九十六轮审计 A 组 2)——
   `markdownCodeBlockTheme` 以最高优先级把两者设回 `--crepe-color-surface`(e2e `markdown-editor-style.spec.ts` 四套主题计算样式核对)。
+- 当前行(VSCode `editor.renderLineHighlight` 默认 `'line'`,`currentLineHighlight.ts`):内容区当前行底色只在**所有选区都为空**时画
+  (`_shouldRenderInContent`;任一选区非空时编辑器根带 `cm-selectionNotEmpty`,高对比度下的当前行边框同样不画,调试执行行底色不受影响);
+  行号栏不画当前行底色,只把光标所在行号换成高亮色(有选区时照旧)。代码编辑器、Markdown 源码与 Markdown 代码块一致
+  (代码块另按获焦 / 只读,见 markdown-editor-style)。
+- 折叠控件(VSCode `editor.showFoldingControls` 默认 `'mouseover'`,folding.css):展开态的折叠标记平时透明,鼠标停在行号栏
+  (`.cm-gutters:hover`)时显示(0.5s 渐显,减少动态效果时不渐变);已折叠行的标记一直显示(该行 gutter 元素带 `cm-foldClosed`)。
+  只是视觉隐藏:透明时仍可点击,折叠 / 展开命令与键盘、读屏不受影响;强制颜色 / 高对比度下同样按悬停显示(同 VSCode)。
 - Markdown(`forceLanguage='markdown'` 或 `.md` / `.markdown` 文件):文首 `---` 包起来的 frontmatter 按 YAML 解析高亮;
   不在文首的 `---` 等照常按 Markdown 解析。
 
@@ -29,9 +36,13 @@
 |---|---|
 | `src/panels/Editor/code-editor-theme.ts` | token 化的编辑器外观 + 亮 / 暗语法高亮;`markdownCodeBlockTheme` 供 Crepe 代码块 |
 | `src/panels/Editor/CodeEditor.tsx` | 按主题热切 `codeEditorTheme`;Markdown 用 `yamlFrontmatter({ content: markdown() })` |
+| `src/panels/Editor/codemirror-fold-controls.ts` | 已折叠行的 gutter 元素加 `cm-foldClosed`(折叠控件常显) |
+| `src/styles/high-contrast.css` | 高对比度当前行边框同样要求所有选区为空 |
 
 ## Specs
 
 | File | 覆盖 |
 |---|---|
 | `code-editor-theme.spec.tsx` | frontmatter 解析树、注入样式取 token、dark facet、亮色标题无下划线、`--md-syntax-*` 两主题对偶 + ≥ 4.5 + 无字面 hex + 亮暗同一 HighlightStyle;Markdown 代码块主题同 HighlightStyle、不声明 dark、语法色对 `--crepe-color-surface`(surface-container)四套主题 ≥ 4.5、编辑区 / gutter 计算底色 = `var(--crepe-color-surface)` |
+| `current-line-fold-controls.spec.ts` | 选区非空(含多光标之一)→ `cm-selectionNotEmpty`,三种编辑器一致、当前行号照旧;当前行底透明规则与行号栏无底色;折叠行 `cm-foldClosed` 随折叠 / 展开 / 编辑更新,大量嵌套折叠一次倒序加入(全部折叠)时逐行标出;折叠标记透明 / 悬停或已折叠显示 / 减少动态效果规则 |
+| `tests/e2e/editor-current-line-fold-controls.spec.ts` | 真实计算样式:选中文字后当前行底透明、清除后恢复;行号栏无底色;折叠标记悬停行号栏才显示,已折叠的常显 |

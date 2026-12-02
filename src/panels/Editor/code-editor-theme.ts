@@ -17,6 +17,7 @@ import { codeMirrorFind } from './codemirror-find';
 import { replaceBasicSetupSelectionMatch } from './codemirror-selection-match';
 import { replaceBasicSetupOccurrenceKeys } from './codemirror-occurrence-commands';
 import { replaceBasicSetupWordKeys } from './codemirror-word-operations';
+import { foldClosedGutterClass } from './codemirror-fold-controls';
 import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window-background';
 
 /** 选区底:theme.css 的 --md-editor-selection(两主题各取值,保证注释 / 关键字等语法色叠选区后的对比度,见该 token 注释)。 */
@@ -38,7 +39,10 @@ function chromeTheme(dark: boolean): Extension {
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--md-on-surface)' },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
         { backgroundColor: SELECTION },
+      // 当前行底色只在所有选区都为空时画(VSCode currentLineHighlight _shouldRenderInContent;条件见 activeLineSelectionGate)。
+      // 调试执行行保留自己的底色(debug-decorations)。
       '.cm-activeLine': { backgroundColor: 'var(--md-state-hover)' },
+      '&.cm-selectionNotEmpty .cm-activeLine:not(.cm-debug-exec-line)': { backgroundColor: 'transparent' },
       // 行号 / 折叠栏不参与文字选择(VSCode 同):在正文里拖选经过 gutter、或在行号上拖动选行时,行号数字不会被选中 / 复制
       '.cm-gutters': {
         backgroundColor: 'var(--md-surface)',
@@ -46,7 +50,17 @@ function chromeTheme(dark: boolean): Extension {
         border: 'none',
         userSelect: 'none',
       },
-      '.cm-activeLineGutter': { backgroundColor: 'var(--md-state-hover)', color: 'var(--md-on-surface-variant)' },
+      // 行号栏不画当前行底色,只把当前行号换高亮色(VSCode editor.renderLineHighlight 默认 'line':margin 不画,
+      // editorLineNumber.activeForeground);有选区时照旧高亮光标所在行号。
+      '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--md-on-surface-variant)' },
+      // 折叠控件(VSCode editor.showFoldingControls 默认 'mouseover',folding.css):展开态的只在鼠标停在行号栏时出现
+      //(0.5s 渐显,减少动态效果时不渐变),已折叠的一直显示(cm-foldClosed 见 codemirror-fold-controls)。
+      // 只是视觉隐藏:仍可点击,折叠 / 展开命令与读屏不受影响。
+      '.cm-foldGutter .cm-gutterElement > span': { opacity: '0', transition: 'opacity 0.5s' },
+      '.cm-gutters:hover .cm-foldGutter .cm-gutterElement > span, .cm-foldGutter .cm-gutterElement.cm-foldClosed > span': {
+        opacity: '1',
+      },
+      '@media (prefers-reduced-motion: reduce)': { '.cm-foldGutter .cm-gutterElement > span': { transition: 'none' } },
       '.cm-foldPlaceholder': {
         backgroundColor: 'var(--md-surface-container-high)',
         border: 'none',
@@ -247,8 +261,18 @@ const codeHighlightStyle = HighlightStyle.define([
 ]);
 
 const HIGHLIGHT: Extension = syntaxHighlighting(codeHighlightStyle);
-const DARK: Extension = [chromeTheme(true), HIGHLIGHT];
-const LIGHT: Extension = [chromeTheme(false), HIGHLIGHT];
+
+/**
+ * 任一选区非空时编辑器根带 cm-selectionNotEmpty:内容区不画当前行(底色,高对比度下的边框同,见 high-contrast.css),
+ * 行号栏的当前行号色照旧(VSCode currentLineHighlight _shouldRenderInContent 要求所有选区为空;行号栏不受选区影响)。
+ */
+const activeLineSelectionGate: Extension = EditorView.editorAttributes.of((view) =>
+  view.state.selection.ranges.some((r) => !r.empty) ? { class: 'cm-selectionNotEmpty' } : null,
+);
+
+const SHARED: Extension = [HIGHLIGHT, activeLineSelectionGate, foldClosedGutterClass];
+const DARK: Extension = [chromeTheme(true), SHARED];
+const LIGHT: Extension = [chromeTheme(false), SHARED];
 
 /** 高对比度两套按明暗取变体;HC 专有的边框(当前行 / 选区 / 匹配等)在 src/styles/high-contrast.css。 */
 export function codeEditorTheme(resolved: ResolvedTheme): Extension {
@@ -264,7 +288,7 @@ export function codeEditorTheme(resolved: ResolvedTheme): Extension {
 const codeBlockActiveLineGate: Extension = [
   EditorView.editorAttributes.of((view) => (!view.hasFocus || view.state.readOnly ? { class: 'cm-noActiveLine' } : null)),
   EditorView.theme({
-    '&.cm-noActiveLine .cm-activeLine, &.cm-noActiveLine .cm-activeLineGutter': { backgroundColor: 'transparent' },
+    '&.cm-noActiveLine .cm-activeLine': { backgroundColor: 'transparent' },
     '&.cm-noActiveLine .cm-activeLineGutter': { color: 'inherit' },
   }),
 ];
