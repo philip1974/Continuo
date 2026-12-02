@@ -35,7 +35,8 @@
    命令只改本组;拆分出的组继承原组当前视图;tab 移到别的组 / 合并组(关闭组时 tab 移到相邻组)带上视图,目标组已有该文件则用
    目标组的;改名 / 移动文件随之;组里关闭它即清除,重新打开回到预览(VSCode 同)。
 5. **脏 / 保存**:源文本里编辑未保存 → 切回预览显示磁盘内容(VSCode 同),tab 仍脏(关闭照常确认);保存后(源文本里保存再切回,
-   或预览时 ⌘S)预览按新的磁盘内容重新读图。
+   或预览时 ⌘S)预览按新的磁盘内容重新读图。重新读图原地换图、视图不重挂(第 165 轮,此前预览中 ⌘S 后获焦的视图被卸载、
+   焦点掉到 body、键盘缩放失效,见 `editor-image-preview`「外部修改」)。
 6. **外部修改**:svg 走文本 tab 的外部同步(重新读盘 → 内容变化),预览随之重新读图。有未保存修改时文本不重载(保留修改),
    但监视器报了这个文件的变化 → 预览照样重新读图(`EditorTab.imageEpoch`;第七十八轮审计,此前要等保存)。
 7. 预览时状态栏不显示行列 / 缩进 / 编码等文本项,「更改文件编码 / 缩进」命令无操作;源文本时同普通文本文件。
@@ -55,7 +56,7 @@
 | `electron/main/ipc/fs/read-image.ts` | svg → `image/svg+xml` data URL |
 | `src/stores/editor.store.ts` | `svgTextTabs`(组 → 按源文本显示的 svg)+ `isSvgShownAsText` / `setSvgAsText`;`EditorTab.imageEpoch` + `noteImageChanged` |
 | `src/panels/Editor/editor-image.ts` | `showsImagePreview(tab, svgAsText)`、`contentFingerprint` |
-| `src/panels/Editor/EditorPanel.tsx` | 按 `showsImagePreview` 路由到 `ImageViewer`(key 含已保存内容指纹、imageEpoch) |
+| `src/panels/Editor/EditorPanel.tsx` | 按 `showsImagePreview` 路由到 `ImageViewer`(reloadKey 含已保存内容指纹、imageEpoch;key 只含 tab id) |
 | `src/panels/Editor/useExternalFileSync.ts` | 脏 svg 的磁盘变化 → `noteImageChanged` |
 | `src/plugins/registries/CommandRegistry.ts`、`src/plugins/command-palette/CommandPalette.tsx` | `CommandSpec.precondition` / `isCommandAvailable`:命令面板只列可用命令 |
 | `src/panels/Editor/EditorHeader.tsx` | 标题栏按钮、tab 右键项 |

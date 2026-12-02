@@ -163,3 +163,71 @@ describe('外部修改', () => {
     expect(tabOf()?.dirty).toBe(false);
   });
 });
+
+// 第 165 轮:改名 / 移动改变了查看器类型(位图 ↔ 非位图)。此前 tab 内容不变、只按新路径换视图:图片 tab 改成 .txt 把 stat 指纹当
+// 可编辑文本显示;脏文本 tab 改成 .png 显示加载出错,⌘S 当图片 no-op、未保存修改存不了。VSCode 改名后按新资源重新解析编辑器,
+// 脏的文本模型不被替换。
+describe('改名改变了查看器类型', () => {
+  const flush = () =>
+    act(async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
+
+  it('干净的图片 tab 改名为 .txt → 按文本重新读盘,显示文本编辑器(不显示指纹)', async () => {
+    renderHook(() => useExternalFileSync());
+    await openAndRender();
+    const fingerprint = tabOf()!.content;
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'plain text' });
+    act(() => useEditorStore.getState().renamePath(PATH, '/w/a.txt'));
+    await flush();
+    expect(mocks.readFile).toHaveBeenCalledWith('/w/a.txt');
+    const tab = useEditorStore.getState().tabs.find((x) => x.id === '/w/a.txt')!;
+    expect(tab.content).not.toBe(fingerprint);
+    expect(tab).toMatchObject({ content: 'plain text', dirty: false });
+    expect(tab.contentKind).toBeUndefined();
+    expect(screen.getByTestId('code-editor')).toBeTruthy();
+  });
+
+  it('图片 tab 改名为 .txt 但内容不是文本(二进制)→ 仍是图片视图,不把指纹当文本', async () => {
+    renderHook(() => useExternalFileSync());
+    await openAndRender();
+    act(() => useEditorStore.getState().renamePath(PATH, '/w/a.txt'));
+    await flush();
+    expect(useEditorStore.getState().tabs.find((x) => x.id === '/w/a.txt')?.contentKind).toBe('image');
+    expect(screen.queryByTestId('code-editor')).toBeNull();
+    expect(await saveFile('/w/a.txt', editorFileDeps)).toEqual({ ok: true, data: undefined });
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('干净的文本 tab 改名为 .png → 按图片重新读盘(stat 指纹),显示图片视图', async () => {
+    renderHook(() => useExternalFileSync());
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'hello' });
+    await openFileByPath('/w/n.txt', editorFileDeps);
+    render(<EditorPanel />);
+    act(() => useEditorStore.getState().renamePath('/w/n.txt', '/w/n.png'));
+    await flush();
+    const tab = useEditorStore.getState().tabs.find((x) => x.id === '/w/n.png')!;
+    expect(tab.content).toBe('1.5:2048:7');
+    expect(tab.contentKind).toBeUndefined();
+    expect(await screen.findByRole('img', { name: t('editor.image.aria', { name: 'n.png' }) })).toBeTruthy();
+  });
+
+  it('脏的文本 tab 改名为 .png → 留在文本编辑器;保存按文本写盘(磁盘比对也按文本读)', async () => {
+    renderHook(() => useExternalFileSync());
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'hello' });
+    await openFileByPath('/w/n.txt', editorFileDeps);
+    act(() => useEditorStore.getState().updateContent('/w/n.txt', 'hello edited'));
+    render(<EditorPanel />);
+    act(() => useEditorStore.getState().renamePath('/w/n.txt', '/w/n.png'));
+    await flush();
+    const tab = () => useEditorStore.getState().tabs.find((x) => x.id === '/w/n.png')!;
+    expect(tab()).toMatchObject({ content: 'hello edited', dirty: true, contentKind: 'text' });
+    expect(screen.getByTestId('code-editor')).toBeTruthy();
+    expect(screen.queryByRole('img')).toBeNull();
+    mocks.stat.mockClear();
+    expect(await saveFile('/w/n.png', editorFileDeps)).toMatchObject({ ok: true });
+    expect(mocks.readFile).toHaveBeenLastCalledWith('/w/n.png');
+    expect(mocks.writeFile).toHaveBeenCalledWith('/w/n.png', 'hello edited');
+    expect(tab().dirty).toBe(false);
+  });
+});

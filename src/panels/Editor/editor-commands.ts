@@ -118,7 +118,7 @@ import {
   openRecentlyUsedEditorInGroup,
 } from './editor-recent-cycle';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
-import { isImagePreviewPath, isSvgPath, showsImagePreview } from './editor-image';
+import { holdsImageFingerprint, isSvgPath, showsImagePreview } from './editor-image';
 import { isMarkdownPath } from './editor-path-utils';
 import { EDITOR_WORD_WRAP } from '@/plugins/settings/core-setting-specs';
 import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
@@ -434,7 +434,7 @@ export async function saveAllEditors(): Promise<void> {
   const asSource = callerSource();
   const diff = activeConflictDiff();
   flushEditorWriteBacks(useEditorStore.getState().tabs.map((t) => t.id));
-  const dirty = useEditorStore.getState().tabs.filter((t) => t.dirty && !isImagePreviewPath(t.filePath));
+  const dirty = useEditorStore.getState().tabs.filter((t) => t.dirty && !holdsImageFingerprint(t));
   let prompted = false;
   for (const tab of dirty) {
     if (tab.id === diff?.tabId) {
@@ -696,7 +696,7 @@ export function editorGroupCloseGuard(groupId: string): boolean | Promise<boolea
   const ids = exclusiveDocsOf(groupId);
   flushEditorWriteBacks(ids);
   const tabs = useEditorStore.getState().tabs;
-  const anyDirty = ids.some((id) => tabs.some((t) => t.id === id && t.dirty && !isImagePreviewPath(t.filePath)));
+  const anyDirty = ids.some((id) => tabs.some((t) => t.id === id && t.dirty && !holdsImageFingerprint(t)));
   const actions = panelActionsOf(groupId);
   if (!anyDirty || !actions) return true;
   return actions.confirmCloseDocs(ids).then((ok) => {

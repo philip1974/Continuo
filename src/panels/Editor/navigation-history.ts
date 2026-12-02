@@ -39,7 +39,7 @@ import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus
 import { openFileByPath } from './editor-file-actions';
 import { editorFileDeps } from './editor-file-deps';
 import { findEditorFileTabByPath } from './editor-tab-lookup';
-import { isImagePreviewPath } from './editor-image';
+import { holdsImageFingerprint } from './editor-image';
 import { EditorNavigationStack, type NavigationLocation, type NavigationSelection } from './navigation-stack';
 import { markdownViewLine, revealInMarkdown } from './markdown-reveal-registry';
 
@@ -345,7 +345,7 @@ async function revealLocation(
   if (sel && usesMilkdownEngine(tab.filePath, tab)) {
     // Markdown 编辑 / 预览:按源码行定位(锚点链接跳转记下的位置)
     await revealInMarkdown(tab.id, { line: sel.line }, groupId);
-  } else if (sel && !isImagePreviewPath(tab.filePath)) {
+  } else if (sel && !holdsImageFingerprint(tab)) {
     const view = await waitForGroupView(tab.id, groupId);
     if (view?.dom.isConnected) {
       const { scrollToLine } = await import('./scrollToLine');

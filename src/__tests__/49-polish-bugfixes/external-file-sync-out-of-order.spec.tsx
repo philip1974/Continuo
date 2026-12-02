@@ -25,6 +25,7 @@ const storeMock = vi.hoisted(() => ({
 vi.mock('@/lib/co-api', () => ({ coApi: { fs: fsMock } }));
 vi.mock('@/stores/editor.store', () => ({
   useEditorStore: { getState: () => storeMock, subscribe: () => () => {} },
+  onEditorPathChange: () => () => {},
 }));
 
 import { useExternalFileSync } from '../../panels/Editor/useExternalFileSync';

@@ -27,6 +27,14 @@
   选同一路径 = 普通保存。Markdown 内容原样写入,编辑 / 源码 / 预览模式是窗口级设置,另存后不变。
 - 取消:什么都不改。写盘失败:tab 不变,「保存失败 <名字>:<原因>」附「另存为…」。
 - 同一 tab 的另存为单飞:对话框开着时再按 ⇧⌘S 不叠第二个。
+- **图片 tab**(位图只读视图,tab 内容只是 stat 指纹,见 `editor-image-preview`;第 165 轮,此前把指纹当文件内容写出,已有图片被覆盖成
+  33 字节文本):照 VSCode `saveMediaFileAs`(`mediaPreview/browser/mediaPreviewSaveAs.ts`)按字节复制原文件 —— `fs:copy` 带
+  `overwrite`(主进程 `copyFile`,覆盖已由保存对话框确认;目标是符号链接写穿到链接目标,同编辑器保存;目标经链接 / 大小写就是原文件
+  → 不动;覆盖写入的目标同样经插件打开路径守卫)。选的是原路径 → 什么都不做。成功后 tab 换到目标路径,并按目标路径重新读盘
+  (VSCode 打开目标):位图 → 新文件的指纹;扩展名不是位图 → 按文本读,读不成(二进制)仍是图片视图(`contentKind`)。
+  刻意差异:VSCode 覆盖时先删目标再复制(目标是链接则链接被替换),这里写穿。资源管理器复制不带 `overwrite`,已存在仍报
+  FS_EEXIST(`save-as-image-copy.spec.ts`)。保存 / 全部保存 / 关闭时保存 / 自动保存对图片 tab 都是 no-op(`saveFile` 按
+  `holdsImageFingerprint` 排除,图片 tab 永不脏);热退出不保留未保存内容(功能缺口,已登记)。
 
 ### 新建无标题文本文件(⌘N / Ctrl+N,菜单 文件 → 新建文本文件,命令面板 File: New Untitled Text File)
 

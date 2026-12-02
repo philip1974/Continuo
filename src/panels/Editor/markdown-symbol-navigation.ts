@@ -12,7 +12,7 @@ import type { EditorSelection, StateEffect } from '@codemirror/state';
 import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
 import { activateWindow } from '@/shell/dock/main-window-focus';
 import { isMarkdownPath } from './editor-path-utils';
-import { isImagePreviewPath } from './editor-image';
+import { holdsImageFingerprint } from './editor-image';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { navigationSelectionOf, notifyEditorSelection, withoutNavigationRecording } from './navigation-history';
 import { markdownOutlineHandleOf, type MarkdownOutlineHandle } from './markdown-outline-registry';
@@ -86,7 +86,7 @@ export function resolveSymbolTarget(groupId: string | undefined): SymbolTarget {
   const tabId = groupActiveTabIdOf(state, groupId);
   if (tabId === null) return NONE;
   const tab = findEditorFileTabById(state.tabs, tabId);
-  if (!tab || isImagePreviewPath(tab.filePath)) return NONE;
+  if (!tab || holdsImageFingerprint(tab)) return NONE;
   const base: TargetBase = { groupId, tabId, filePath: tab.filePath, content: tab.content };
   if (!isMarkdownPath(tab.filePath)) return { kind: 'unsupported', ...base };
   if (usesMilkdownEngine(tab.filePath, tab)) {

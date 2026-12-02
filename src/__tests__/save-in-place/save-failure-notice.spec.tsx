@@ -39,6 +39,11 @@ afterEach(() => {
 });
 
 const NO_SPACE = { code: ERROR_CODES.FS_NO_SPACE, message: 'save in place failed (original unchanged): /w/f.txt' };
+// 另存为依赖里图片 tab 用的两项(本文件只另存为文本 tab,不会调用)
+const imageDeps = {
+  copyFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
+  readFile: vi.fn(async () => ({ ok: false as const, code: ERROR_CODES.FS_IO, message: 'unused' })),
+};
 
 describe('磁盘空间不足', () => {
   it('提示明说原文件未改动(三语)', () => {
@@ -148,6 +153,7 @@ describe('情况已不再成立 → 该文件的保存失败提示关闭', () =>
     const deps = {
       showSaveDialog: vi.fn(async () => ({ ok: true as const, data: '/w/elsewhere.txt' })),
       writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
+      ...imageDeps,
     };
     await act(async () => {
       expect(await saveTabAs(F, deps)).toEqual({ ok: true, data: '/w/elsewhere.txt' });
@@ -160,6 +166,7 @@ describe('情况已不再成立 → 该文件的保存失败提示关闭', () =>
     const deps = {
       showSaveDialog: vi.fn(async () => ({ ok: true as const, data: F })),
       writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
+      ...imageDeps,
     };
     await act(async () => {
       expect(await saveTabAs(F, deps)).toEqual({ ok: true, data: F });
@@ -172,6 +179,7 @@ describe('情况已不再成立 → 该文件的保存失败提示关闭', () =>
     const deps = {
       showSaveDialog: vi.fn(async () => ({ ok: true as const, data: G })),
       writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
+      ...imageDeps,
     };
     await act(async () => {
       expect(await saveTabAs(F, deps)).toEqual({ ok: true, data: G });

@@ -1,7 +1,7 @@
 // 图片 tab 的「内容」与读取路由。BDD: src/__tests__/editor-image-preview/
 // 图片按只读视图打开(对齐 VSCode imagePreview.previewEditor),不经 fs:read-file 文本读取(否则报 FS_NOT_UTF8)。
 // tab.content 只存磁盘 stat 指纹:打开 / 会话恢复 / 外部同步 / 还原都走 readEditorFile,指纹变化 → reloadFromDisk
-// 递增 reloadEpoch → 视图按 key 重挂重新读图;图片 tab 不可编辑,永不变脏。
+// 递增 reloadEpoch → 视图原地重新读图;图片 tab 不可编辑,永不变脏。另存为按字节复制文件(见 save-as)。
 import type { FsApi } from '@/lib/fs/api';
 import type { FsFileStat, FsReadFileResult } from '../../../electron/shared/fs-channels';
 import { isImagePreviewPath, isSvgPath } from '../../../electron/shared/image-preview';
@@ -12,8 +12,21 @@ export { isImagePreviewPath, isSvgPath } from '../../../electron/shared/image-pr
  * tab 在某个组里显示图片预览:位图恒是;svg 默认是,该组里「以源文本重新打开」后(svgAsText,见 editor.store isSvgShownAsText)
  * 不是(内容一直是文本)。只管「显示什么」;内容是指纹还是文本仍按 isImagePreviewPath。BDD: src/__tests__/svg-preview/
  */
-export function showsImagePreview(tab: { readonly filePath: string }, svgAsText = false): boolean {
-  return isImagePreviewPath(tab.filePath) || (isSvgPath(tab.filePath) && !svgAsText);
+export function showsImagePreview(tab: ContentKindTab, svgAsText = false): boolean {
+  return holdsImageFingerprint(tab) || (isSvgPath(tab.filePath) && !svgAsText && tab.contentKind === undefined);
+}
+
+interface ContentKindTab {
+  readonly filePath: string;
+  readonly contentKind?: 'image' | 'text';
+}
+
+/**
+ * tab 的 content 是图片 stat 指纹(只读图片视图,不能当文本写盘 / 编辑 / 搜索):按路径判定;改名 / 另存为后内容类别与新路径
+ * 不符时按 tab.contentKind(见 EditorTab.contentKind)。
+ */
+export function holdsImageFingerprint(tab: ContentKindTab): boolean {
+  return tab.contentKind !== undefined ? tab.contentKind === 'image' : isImagePreviewPath(tab.filePath);
 }
 
 /** 文本内容的短指纹(FNV-1a 32 位 + 长度):svg 预览按已保存内容换 key 用,不必逐字比较整篇。 */
@@ -30,14 +43,16 @@ export function imageFingerprint(st: FsFileStat): string {
 
 /**
  * 编辑器读盘入口:图片 → stat 指纹;其它 → 文本 readFile(按编码严格解码;opts.encoding = tab 选定的编码)。非图片原样返回 readFile 的 promise
- *(不多包一层 async:外部同步的在途合并与时序不变)。
+ *(不多包一层 async:外部同步的在途合并与时序不变)。asImage 缺省按路径判定;已打开的 tab 传 holdsImageFingerprint(tab)
+ *(改名后内容类别与路径不符的 tab 按它原来的类别读,见 EditorTab.contentKind)。
  */
 export function readEditorFile(
   fs: Pick<FsApi, 'readFile' | 'stat'>,
   path: string,
   opts?: Parameters<FsApi['readFile']>[1],
+  asImage: boolean = isImagePreviewPath(path),
 ): Promise<FsReadFileResult> {
-  if (!isImagePreviewPath(path)) return opts === undefined ? fs.readFile(path) : fs.readFile(path, opts);
+  if (!asImage) return opts === undefined ? fs.readFile(path) : fs.readFile(path, opts);
   return fs.stat(path).then((r) => (r.ok ? { ok: true, data: imageFingerprint(r.data) } : r));
 }
 

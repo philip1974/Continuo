@@ -6,7 +6,7 @@
 // dest 含目标 basename(parentDir/<name>);调用方负责 parent 存在性 +
 // 重名处理(本层不自动改名,EEXIST 直返 FS_EEXIST)。
 
-import { cp, lstat, readlink, rename, rm, symlink } from 'node:fs/promises';
+import { copyFile, cp, lstat, readlink, rename, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { ERROR_CODES } from '../../../shared/error-codes';
 import { lowerIfNeeded } from '../../../shared/lower-if-needed';
@@ -122,7 +122,27 @@ export async function moveEntry(
 }
 
 /**
- * 递归复制(copyTree:errorOnExist 防覆盖,符号链接原样保留)。
+ * 按字节把文件 src 复制到 dest,dest 已存在则覆盖(编辑器「另存为」图片等只读查看器 tab:覆盖已由保存对话框确认)。
+ * dest 是符号链接 → 写穿到链接目标(同编辑器保存,copyFile 跟随链接);src 与 dest 是同一个文件(同 dev + ino,如经链接 /
+ * 大小写不同的拼写)→ 不动(不依赖 copyFile 自身对同一文件的处理)。
+ *
+ * Ported from microsoft/vscode src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewSaveAs.ts(`saveMediaFileAs`:
+ * `fileService.copy(resource, target, true)`,目标即原文件时不复制)。差异:VSCode 覆盖时先删目标再复制(链接被替换);
+ * 这里沿用编辑器保存的写穿口径。
+ */
+async function copyFileReplacing(srcPath: string, destPath: string): Promise<void> {
+  try {
+    const src = await stat(srcPath);
+    const dest = await stat(destPath).catch(() => null);
+    if (dest !== null && dest.dev === src.dev && dest.ino === src.ino) return;
+    await copyFile(srcPath, destPath);
+  } catch (err) {
+    throw fsError(mapNodeErrnoCode(err), `copy failed: ${srcPath} → ${destPath}`);
+  }
+}
+
+/**
+ * 递归复制(copyTree:errorOnExist 防覆盖,符号链接原样保留);opts.overwrite → copyFileReplacing(只复制文件,覆盖已有)。
  *
  * - srcPath 不存在 → FS_NOT_FOUND
  * - destPath 已存在 → FS_EEXIST
@@ -130,7 +150,9 @@ export async function moveEntry(
 export async function copyEntry(
   srcPath: string,
   destPath: string,
+  opts?: { readonly overwrite?: boolean },
 ): Promise<void> {
+  if (opts?.overwrite === true) return copyFileReplacing(srcPath, destPath);
   await lstatOrThrow(srcPath);
   try {
     await copyTree(srcPath, destPath);

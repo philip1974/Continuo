@@ -33,7 +33,7 @@ import {
   loadEditorPanelModule,
   loadMilkdownEditorModule,
 } from './editor-engine-loaders';
-import { isImagePreviewPath } from './editor-image';
+import { holdsImageFingerprint, isImagePreviewPath } from './editor-image';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { isEditorPreviewEnabled } from './editor-preview';
 import { readEncodingOf, readOptionsForTab, saveEncodingOf, tabEncodingOf, withUnencodableEncoding } from './editor-encoding';
@@ -376,7 +376,7 @@ export async function saveFile(
 ): Promise<FileOpResult> {
   // 图片 tab 只读(内容是 stat 指纹,见 editor-image):保存 = 无操作(VSCode 图片预览 ⌘S 同样什么也不做)。
   const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
-  if (tab && isImagePreviewPath(tab.filePath)) return { ok: true, data: undefined };
+  if (tab && holdsImageFingerprint(tab)) return { ok: true, data: undefined };
   if (tab && isUntitledPath(tab.filePath)) {
     return { ok: false, code: EDITOR_UNTITLED, message: `untitled file needs Save As: ${tab.filePath}` };
   }

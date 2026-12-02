@@ -168,6 +168,77 @@ describe('图片预览缩放', () => {
     expect(zoomLabel()).toContain('10%');
   });
 
+  // 第 165 轮:外部修改 / svg 保存后重新读图此前按 key 整个重挂 —— 获焦的视图被卸载、焦点掉到 body、键盘缩放失效,并闪「加载中」。
+  // VSCode imagePreviewEditor._reloadImage 复用视图:先解码新图再替换,比例 / 滚动 / 焦点不变;读失败保留旧图。
+  describe('重新读图(reloadKey 变化)原地替换', () => {
+    const NEW_URL = 'data:image/png;base64,AAAA';
+    async function mountWithKey() {
+      const utils = render(<ImageViewer tabId="/w/a.png" filePath="/w/a.png" reloadKey="0" />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const viewer = utils.container.querySelector<HTMLElement>('[data-image-viewer]')!;
+      const img = viewer.querySelector('img')!;
+      Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 640 });
+      Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 480 });
+      Object.defineProperty(img, 'clientWidth', { configurable: true, value: 320 });
+      fireEvent.load(img);
+      return { ...utils, viewer, img };
+    }
+    const rerenderKey = async (rerender: (ui: React.ReactElement) => void, key: string) => {
+      rerender(<ImageViewer tabId="/w/a.png" filePath="/w/a.png" reloadKey={key} />);
+      await act(async () => {
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      });
+    };
+
+    it('视图不重挂:焦点、比例保留,键盘缩放照常;不出现「加载中」;换上新图', async () => {
+      const { viewer, rerender, container } = await mountWithKey();
+      viewer.focus();
+      fireEvent.keyDown(viewer, { key: '+' });
+      expect(zoomLabel()).toContain('60%');
+      mocks.readImage.mockResolvedValue({ ok: true, data: { dataUrl: NEW_URL, size: 4096 } });
+      const reads = mocks.readImage.mock.calls.length;
+      rerender(<ImageViewer tabId="/w/a.png" filePath="/w/a.png" reloadKey="1" />);
+      // 读取在途:仍显示旧图,不闪「加载中」
+      expect(screen.queryByText(t('common.loading'))).toBeNull();
+      await rerenderKey(rerender, '1');
+      expect(mocks.readImage.mock.calls.length).toBe(reads + 1);
+      expect(container.querySelector('[data-image-viewer]')).toBe(viewer);
+      expect(document.activeElement).toBe(viewer);
+      expect(viewer.querySelector('img')!.getAttribute('src')).toBe(NEW_URL);
+      expect(zoomLabel()).toContain('60%');
+      fireEvent.keyDown(viewer, { key: '+' });
+      expect(zoomLabel()).toContain('70%');
+    });
+
+    it('重新读取失败 → 保留旧图(VSCode:文件可能正写到一半)', async () => {
+      const { viewer, rerender } = await mountWithKey();
+      mocks.readImage.mockResolvedValue({ ok: false, code: 'FS_IO', message: 'busy' });
+      await rerenderKey(rerender, '1');
+      expect(viewer.querySelector('img')!.getAttribute('src')).toBe(DATA_URL);
+    });
+
+    it('新图解码失败 → 显示解码错误(视图不重挂,焦点仍在)', async () => {
+      const { viewer, rerender, container } = await mountWithKey();
+      viewer.focus();
+      const proto = HTMLImageElement.prototype as { decode?: () => Promise<void> };
+      const had = Object.hasOwn(proto, 'decode');
+      const prev = proto.decode;
+      proto.decode = () => Promise.reject(new Error('bad'));
+      try {
+        mocks.readImage.mockResolvedValue({ ok: true, data: { dataUrl: NEW_URL, size: 4 } });
+        await rerenderKey(rerender, '1');
+      } finally {
+        if (had) proto.decode = prev;
+        else delete proto.decode;
+      }
+      expect(screen.getByText(t('editor.image.decode_failed'))).toBeTruthy();
+      expect(container.querySelector('[data-image-viewer]')).toBe(viewer);
+      expect(document.activeElement).toBe(viewer);
+    });
+  });
+
   it('「整个图像」三语都有', () => {
     expect(en['editor.image.zoom_fit']).toBe('Whole Image');
     expect(zh['editor.image.zoom_fit']).toBe('整个图像');

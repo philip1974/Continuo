@@ -37,7 +37,7 @@ import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
 import { ExplorerVisibleContext } from '@/panels/Explorer/visibility';
 import { basename } from '@/panels/Explorer/path-utils';
 import { isMarkdownPath } from '@/panels/Editor/editor-path-utils';
-import { isImagePreviewPath } from '@/panels/Editor/editor-image';
+import { holdsImageFingerprint } from '@/panels/Editor/editor-image';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import {
   cachedMarkdownOutline,
@@ -191,7 +191,7 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
     const id = groupActiveTabIdOf(s, s.activeGroupId);
     return id === null ? null : (findEditorFileTabById(s.tabs, id) ?? null);
   });
-  const markdown = tab !== null && !isImagePreviewPath(tab.filePath) && isMarkdownPath(tab.filePath);
+  const markdown = tab !== null && !holdsImageFingerprint(tab) && isMarkdownPath(tab.filePath);
   const content = markdown ? tab.content : null;
   const tabId = markdown ? tab.id : null;
   // 折叠 / 活动行按文档分别记、过滤词换文档清空(VSCode outlinePane _treeStates)。layout:在绘制前换好,不闪一帧旧文档的折叠

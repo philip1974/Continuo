@@ -21,7 +21,7 @@ import { useEffect } from 'react';
 import { coApi } from '@/lib/co-api';
 import { onWatchRestored } from '@/lib/fs-watch-restored';
 import { onAnyAppWindowFocus } from '@/shell/dock/popout-documents';
-import { useEditorStore, type EditorTab } from '@/stores/editor.store';
+import { onEditorPathChange, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import {
   basename,
   dirname,
@@ -34,7 +34,7 @@ import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { ownSaveStatCheck } from './saved-disk-stat';
-import { readEditorFile } from './editor-image';
+import { holdsImageFingerprint, readEditorFile } from './editor-image';
 import { readEncodingOf, readOptionsForTab } from './editor-encoding';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
@@ -236,16 +236,17 @@ export function useExternalFileSync(): void {
       const echoCheck = tabRef?.orphaned ? null : ownSaveEchoCheck(path, tabRef);
       // 用户选定过编码(通过编码重新打开 / 保存)→ 按它解码,否则自动识别(GBK 等自动识别必失败,外部修改就再也同步不进来)
       const readOpts = readOptionsForTab(tabRef);
+      // 按 tab 的内容类别读(改名后可能与路径不符,见 EditorTab.contentKind)
+      const asImage = tabRef ? holdsImageFingerprint(tabRef) : undefined;
+      const readNow = (): Promise<ReadResult> => readEditorFile(coApi.fs, path, readOpts, asImage);
       const first: Promise<ReadResult> = echoCheck
-        ? echoCheck.then(
-            (echo): ReadResult | Promise<ReadResult> => (echo ? { ok: false } : readEditorFile(coApi.fs, path, readOpts)),
-          )
-        : readEditorFile(coApi.fs, path, readOpts);
+        ? echoCheck.then((echo): ReadResult | Promise<ReadResult> => (echo ? { ok: false } : readNow()))
+        : readNow();
       // 读到不存在 → 延迟后再读一次确认(仍在 inFlight 内:等待期间的新事件并入尾随重读)。
       const read = first.then((r) =>
         isNotFound(r)
           ? new Promise<void>((res) => setTimeout(res, EXTERNAL_DELETE_CONFIRM_MS)).then(
-              (): ReadResult | Promise<ReadResult> => (cancelled ? null : readEditorFile(coApi.fs, path, readOpts)),
+              (): ReadResult | Promise<ReadResult> => (cancelled ? null : readNow()),
             )
           : r,
       );
@@ -405,6 +406,26 @@ export function useExternalFileSync(): void {
     const recheckTimer = setInterval(recheckOrphaned, ORPHANED_RECHECK_MS);
     // 获焦含 popout 子窗(已删除 tab 可能就在子窗里,从别的应用切回子窗时主窗收不到 focus)
     const offFocus = onAnyAppWindowFocus(recheckOrphaned);
+    // 改名 / 移动后内容类别与新路径不符(见 EditorTab.contentKind)的干净 tab:按新路径重新读盘(VSCode 按新资源重新解析编辑器;
+    // 此前位图改成 .txt 把 stat 指纹当可编辑文本显示),读成功即换成新类别的内容并清除标记;读不成(如位图改名 .txt 而内容是二进制)
+    // 保留原视图。脏 tab 不动(文本修改留在文本编辑器)。改名不改 mtime / size,不经保存回声判断,直接读。
+    const offMoved = onEditorPathChange((c) => {
+      if (c.kind !== 'moved') return;
+      for (const tabRef of useEditorStore.getState().tabs) {
+        if (tabRef.contentKind === undefined || tabRef.dirty || !isSameOrInsidePath(c.newPath, tabRef.filePath)) continue;
+        void readEditorFile(coApi.fs, tabRef.filePath).then(
+          (r) => {
+            if (cancelled || !r.ok) return;
+            if (findEditorFileTabById(useEditorStore.getState().tabs, tabRef.id) !== tabRef) return;
+            useEditorStore.getState().reloadFromDisk(tabRef.id, r.data, r.realPath, {
+              encoding: readEncodingOf(r),
+              resetContentKind: true,
+            });
+          },
+          () => {},
+        );
+      }
+    });
     const unsubRestored = onWatchRestored(reloadSubtree);
     // 工作区根自身被改名 / 删除(根下文件名匹配不到 tab)/ 之后恢复:复查根下全部 tab。
     const unsubRootPresence = coApi.fs.onRootPresenceChanged(reloadSubtree);
@@ -413,6 +434,7 @@ export function useExternalFileSync(): void {
       unsubNotices();
       clearInterval(recheckTimer);
       offFocus();
+      offMoved();
       unsub();
       unsubRestored();
       unsubRootPresence();

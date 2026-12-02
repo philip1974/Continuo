@@ -6,7 +6,7 @@
 import { containmentFold, isSameOrInsidePath, stripRootPrefix } from '@/lib/path-cross';
 import { compareSearchPaths } from '../../../electron/shared/compare-file-names';
 import { LIST_DIR_DEFAULT_EXCLUDE, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
-import { isImagePreviewPath } from '../../../electron/shared/image-preview';
+import { holdsImageFingerprint } from '@/panels/Editor/editor-image';
 import { collectSearchEditorLines } from '../../../electron/shared/search-editor-lines';
 import {
   compileSearchPathFilter,
@@ -21,6 +21,8 @@ import {
 export interface OpenEditorDoc {
   readonly filePath: string;
   readonly content: string;
+  /** 内容类别与路径不符时的标记(见 EditorTab.contentKind)。 */
+  readonly contentKind?: 'image' | 'text';
 }
 
 export interface OpenEditorSearch {
@@ -64,7 +66,7 @@ export function searchOpenEditors(
   let limitHit = false;
   for (const doc of docs) {
     if (limitHit) break;
-    if (isImagePreviewPath(doc.filePath)) continue; // 图片 tab 的 content 是磁盘指纹,不是文本
+    if (holdsImageFingerprint(doc)) continue; // 图片 tab 的 content 是磁盘指纹,不是文本
     const rel = searchRelPath(root, doc.filePath);
     if (rel === null) continue;
     if (rel.split('/').some((seg) => excluded.has(seg))) continue; // 同 main 的工作区排除表(已打开的被忽略文件照常搜,VSCode 同)

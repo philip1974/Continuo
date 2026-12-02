@@ -1,12 +1,14 @@
 // 图片预览与 Markdown 相对路径图片(见 src/__tests__/editor-image-preview/README.md)。
 // 回归:打开 .png 弹「文件是二进制或非 UTF-8」;md 里 `![](./q.png)` 请求 out/renderer/q.png 显示破图。
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
+import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, editorModeButton, editorTab, openWorkspaceFile } from './helpers/editor';
+import { EXPLORER_RENAME } from './helpers/explorer';
 
 /** w×h RGBA PNG:左半不透明蓝、右半全透明(验证棋盘格底)。 */
 function makePng(w: number, h: number): Buffer {
@@ -296,4 +298,114 @@ test('图片在 popout 子窗里按住 ⌥ → 光标换缩小镜,松开复原',
   await expect(viewer).toHaveCSS('cursor', 'zoom-out');
   await popout.keyboard.up('Alt');
   await expect(viewer).toHaveCSS('cursor', 'zoom-in');
+});
+
+/** 保存对话框桩:依次返回 picks 里的路径(同 editor-save-as.spec)。 */
+async function stubSaveDialog(app: ElectronApplication, picks: readonly string[]): Promise<void> {
+  await app.evaluate(({ dialog }, picks) => {
+    const queue = [...picks];
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: queue.shift() ?? '' })) as typeof dialog.showSaveDialog;
+  }, picks);
+}
+
+/** 资源管理器右键 → 重命名为 to。 */
+async function renameInTree(window: Page, from: string, to: string): Promise<void> {
+  await window.getByRole('treeitem', { name: new RegExp(`^${from.replace('.', '\\.')}$`) }).click({ button: 'right' });
+  await window.getByRole('menuitem', { name: EXPLORER_RENAME }).click();
+  const input = window.locator('input:focus');
+  await input.press('ControlOrMeta+KeyA');
+  await input.fill(to);
+  await input.press('Enter');
+  await expect(window.locator('header').first()).toContainText(to, { timeout: 5_000 });
+}
+
+// 第 165 轮:另存为把图片 tab 的内容(stat 指纹 mtime:size:ino)当文件内容写出 —— 已有图片被覆盖成 33 字节文本。
+// VSCode saveMediaFileAs:按字节复制原文件(覆盖已确认的目标),之后打开目标。
+test('图片 tab ⇧⌘S 另存为:新路径与已有图片都按字节复制原文件,tab 换到目标', async ({ electronApp, window, workspaceRoot }) => {
+  const png = makePng(64, 48);
+  writeFileSync(path.join(workspaceRoot, 'q.png'), png);
+  const other = path.join(workspaceRoot, 'other.png');
+  writeFileSync(other, makePng(8, 8));
+  const fresh = path.join(workspaceRoot, 'fresh.png');
+  await stubSaveDialog(electronApp, [other, fresh]);
+  await openWorkspaceFile(window, ['q.png']);
+  const viewer = window.locator('[data-image-viewer]');
+  await expect.poll(() => viewer.locator('img').evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 }).toBe(64);
+
+  await viewer.focus();
+  await window.keyboard.press('ControlOrMeta+Shift+S');
+  await expect.poll(async () => (await readFile(other)).equals(png), { timeout: 10_000 }).toBe(true);
+  await expect(editorTab(window, /^other\.png/)).toBeVisible();
+  await expect(window.getByRole('img', { name: /^other\.png/ })).toBeVisible();
+
+  await window.locator('[data-image-viewer]').focus();
+  await window.keyboard.press('ControlOrMeta+Shift+S');
+  await expect.poll(() => (existsSync(fresh) ? readFile(fresh).then((b) => b.equals(png)) : false), { timeout: 10_000 }).toBe(true);
+  await expect(editorTab(window, /^fresh\.png/)).toBeVisible();
+  expect((await readFile(path.join(workspaceRoot, 'q.png'))).equals(png)).toBe(true);
+});
+
+// 第 165 轮:改名改变查看器类型。此前图片 tab 改成 .txt 把指纹当可编辑文本显示;脏文本 tab 改成 .png 显示加载出错、改动存不了。
+test('改名改变查看器类型:干净 tab 按新路径重新读盘;脏文本 tab 改成 .png 仍是文本编辑器,⌘S 写文本', async ({
+  window,
+  workspaceRoot,
+}) => {
+  // 位图 → .txt,内容是二进制:仍是图片视图,不出现可编辑的指纹文本
+  writeFileSync(path.join(workspaceRoot, 'q.png'), makePng(16, 16));
+  await openWorkspaceFile(window, ['q.png']);
+  await expect(window.locator('[data-image-viewer]')).toBeVisible({ timeout: 10_000 });
+  await renameInTree(window, 'q.png', 'q.txt');
+  await expect(window.locator('[data-image-viewer]')).toBeVisible();
+  await expect(window.locator('main .cm-content')).toHaveCount(0);
+
+  // 「图片」里其实是文本 → 改成 .txt 按文本读盘显示
+  writeFileSync(path.join(workspaceRoot, 't.png'), 'hello plain text\n');
+  await openWorkspaceFile(window, ['t.png']);
+  await expect(window.locator('[data-image-viewer]')).toBeVisible({ timeout: 10_000 });
+  await renameInTree(window, 't.png', 't.txt');
+  await expect(window.locator('main .cm-content')).toContainText('hello plain text', { timeout: 10_000 });
+
+  // 脏文本 tab → .png:留在文本编辑器,⌘S 写文本
+  const n = path.join(workspaceRoot, 'n.txt');
+  writeFileSync(n, 'note\n');
+  await openWorkspaceFile(window, ['n.txt']);
+  const cm = window.locator('main .cm-content');
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('dirty-edit');
+  await renameInTree(window, 'n.txt', 'n.png');
+  await expect(cm).toContainText('dirty-edit');
+  await expect(window.locator('[data-image-viewer]')).toHaveCount(0);
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+KeyS');
+  await expect.poll(() => readFile(path.join(workspaceRoot, 'n.png'), 'utf8'), { timeout: 10_000 }).toBe('note\ndirty-edit');
+});
+
+// 第 165 轮:外部修改后重新读图此前整个重挂 —— 焦点掉到 body、键盘缩放失效,并短暂闪「加载中」。VSCode _reloadImage 复用视图。
+test('外部修改图片 → 原地换图:焦点留在视图、比例保留、键盘缩放照常,不闪「加载中」', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'z.png');
+  writeFileSync(file, makePng(64, 48));
+  await openWorkspaceFile(window, ['z.png']);
+  const viewer = window.locator('[data-image-viewer]');
+  await expect.poll(() => viewer.locator('img').evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 }).toBe(64);
+  await viewer.focus();
+  await viewer.press('+');
+  const info = window.locator('[data-image-viewer] + div');
+  await expect(info).toContainText('150%');
+  // 记下视图内出现过的「加载中」
+  await viewer.evaluate((el) => {
+    const w = window as unknown as { __sawLoading: boolean };
+    w.__sawLoading = false;
+    new MutationObserver(() => {
+      if (/^(Loading|加载中|로딩 중)$/.test(el.textContent?.trim() ?? '')) w.__sawLoading = true;
+    }).observe(el, { childList: true, subtree: true, characterData: true });
+  });
+
+  writeFileSync(file, makePng(32, 24));
+  await expect(info).toContainText('32x24', { timeout: 10_000 });
+  await expect(info).toContainText('150%');
+  expect(await viewer.evaluate((el) => el.ownerDocument.activeElement === el)).toBe(true);
+  expect(await window.evaluate(() => (window as unknown as { __sawLoading: boolean }).__sawLoading)).toBe(false);
+  await window.keyboard.press('+');
+  await expect(info).toContainText('200%');
 });

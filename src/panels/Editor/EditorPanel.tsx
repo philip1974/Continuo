@@ -45,7 +45,7 @@ import { focusMountedEditor, requestEditorFocus } from './editor-focus-registry'
 import { EditorHeader, type TabChrome } from './EditorHeader';
 import { EditorWelcome } from './EditorWelcome';
 import { ImageViewer } from './ImageViewer';
-import { contentFingerprint, isImagePreviewPath, isSvgPath, showsImagePreview } from './editor-image';
+import { contentFingerprint, holdsImageFingerprint, isSvgPath, showsImagePreview } from './editor-image';
 import { CodeEditorEngine as CodeEditor, MilkdownEditorEngine as MilkdownEditor, SearchEditorEngine as SearchEditor } from './editor-engine-loaders';
 import { isSearchEditorTabPath } from '../SearchEditor/search-editor-serialization';
 import { EditorEngineErrorBoundary } from './EditorEngineErrorBoundary';
@@ -856,7 +856,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       const tabs = useEditorStore.getState().tabs;
       return ids.flatMap((id) => {
         const tab = findEditorFileTabById(tabs, id);
-        return tab?.dirty && !isImagePreviewPath(tab.filePath) ? [tab] : [];
+        return tab?.dirty && !holdsImageFingerprint(tab) ? [tab] : [];
       });
     };
     const dirty = dirtyOf();
@@ -1101,16 +1101,18 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     engine = 'search';
     body = <SearchEditor key={activeTab.id} tabId={activeTab.id} filePath={activeTab.filePath} content={activeTab.content} />;
   } else if (showsImagePreview(activeTab, svgAsText)) {
-    // 图片:只读预览(位图不读成文本,见 editor-image;svg 是文本 tab,默认显示预览)。reloadEpoch 并入 key:外部修改后重挂重新读图;
+    // 图片:只读预览(位图不读成文本,见 editor-image;svg 是文本 tab,默认显示预览)。reloadEpoch 并入 reloadKey:外部修改后重新读图;
     // svg 另并入已保存内容的指纹:在源文本里保存后切回预览 / 预览期间 ⌘S,都按新的磁盘内容重新读图;imageEpoch:有未保存修改时
     // 外部改了磁盘(文本不重载)也重新读图(VSCode imagePreviewEditor 监视文件)。预览读的是磁盘内容(未保存的修改不显示,VSCode 同)。
-    // BDD: src/__tests__/svg-preview/
+    // 重新读图不重挂(key 只含 tab id):焦点 / 比例 / 滚动保留,不闪「加载中」(VSCode _reloadImage 复用视图)。
+    // BDD: src/__tests__/svg-preview/、src/__tests__/editor-image-preview/
     engine = 'image';
     body = (
       <ImageViewer
-        key={`${activeTab.id}-${activeTab.reloadEpoch ?? 0}-${activeTab.imageEpoch ?? 0}-${svgDiskKey}`}
+        key={activeTab.id}
         tabId={activeTab.id}
         filePath={activeTab.filePath}
+        reloadKey={`${activeTab.reloadEpoch ?? 0}-${activeTab.imageEpoch ?? 0}-${svgDiskKey}`}
       />
     );
   } else if (usesMilkdownEngine(activeTab.filePath, activeTab)) {

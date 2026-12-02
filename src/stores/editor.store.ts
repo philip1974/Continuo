@@ -15,6 +15,7 @@ import {
 } from '@/panels/Editor/milkdown-roundtrip-safety';
 import { hasMergeConflict } from '@/lib/merge-conflict-markers';
 import { isMarkdownPath } from '@/panels/Editor/editor-path-utils';
+import { holdsImageFingerprint, isImagePreviewPath } from '@/panels/Editor/editor-image';
 import {
   containmentFold,
   containmentKey,
@@ -197,6 +198,27 @@ export interface EditorTab {
    * 与文本脏状态无关)。干净 tab 的外部修改走 reloadEpoch。runtime only。BDD: src/__tests__/svg-preview/
    */
   readonly imageEpoch?: number;
+  /**
+   * 内容类别与路径不符(改名 / 移动 / 另存为换了扩展名):'image' = content 仍是图片 stat 指纹(新路径不是位图),'text' = content
+   * 是文本(新路径是位图)。与按路径判定的类别相同时不设。读盘 / 保存 / 显示都按它(holdsImageFingerprint)。干净 tab 改名后按新路径
+   * 重新读盘并清除(useExternalFileSync;VSCode 按新资源重新解析编辑器);脏的文本 tab 留在文本编辑器、保存写文本(VSCode:脏的
+   * 文本模型不被替换)。runtime only。BDD: src/__tests__/editor-image-preview/
+   */
+  readonly contentKind?: 'image' | 'text';
+}
+
+/** tab 换到 newPath 后的内容类别标记(见 EditorTab.contentKind):内容不变,与新路径按扩展名判定的类别不同才标。 */
+function withContentKindAt(tab: EditorTab, newPath: string): EditorTab {
+  const image = holdsImageFingerprint(tab);
+  const rest = withoutContentKind(tab);
+  return image === isImagePreviewPath(newPath) ? rest : { ...rest, contentKind: image ? 'image' : 'text' };
+}
+
+/** 去掉内容类别标记(无则原样返回)。 */
+function withoutContentKind(tab: EditorTab): EditorTab {
+  if (tab.contentKind === undefined) return tab;
+  const { contentKind: _k, ...rest } = tab;
+  return rest;
 }
 
 /** 去掉「通过编码保存」待写的编码(无则原样返回)。 */
@@ -459,7 +481,7 @@ export function getStateAfterRenamingPath(
       }
       // perf P4:filePath 变(可能改变 markdown 判定)→ 重算派生缓存(content 不变)。
       // 改名 / 移动到新路径 = 文件在新位置存在 → 清除已删除标记
-      const { orphaned: _gone, ...rest } = t;
+      const { orphaned: _gone, ...rest } = withContentKindAt(t, np);
       nextTab = withMilkdownUnsafe({ ...rest, id: np, filePath: np, milkdownTooLarge: computeMilkdownTooLarge(np, t.content) }, false);
       if (t.id === activeTabId) nextActive = nextTab.id;
       movedIds.add(np);
@@ -541,7 +563,7 @@ export function getStateAfterRetargetingTab(
   const idx = findEditorTabIndexById(tabs, oldId);
   if (idx < 0 || oldId === newPath) return { tabs, activeTabId };
   const t = tabs[idx]!;
-  const { orphaned: _o, realPath: _r, pluginOpenedPath: _p, savedGen: _s, ...rest } = t;
+  const { orphaned: _o, realPath: _r, pluginOpenedPath: _p, savedGen: _s, ...rest } = withContentKindAt(t, newPath);
   const moved = withMilkdownUnsafe(
     { ...rest, id: newPath, filePath: newPath, milkdownTooLarge: computeMilkdownTooLarge(newPath, t.content) },
     false,
@@ -920,6 +942,8 @@ type EditorState = {
       readonly encoding?: TextEncodingId;
       /** 编码是用户「通过编码重新打开」选定的:记为 encodingPinned(缺省保留原值)。 */
       readonly pinEncoding?: boolean;
+      /** content 是按路径判定的类别读的(改名 / 另存为后按新路径重新读盘):清除 contentKind。 */
+      readonly resetContentKind?: boolean;
     },
   ) => void;
   /** 「通过编码保存」成功后:tab 的磁盘编码改为 encoding 并记为用户选定(encodingPinned);清掉 pendingEncoding。 */
@@ -2103,7 +2127,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       // dirty:保留用户改动,不覆盖(还原除外)
       if (cur.dirty && !discard) return s;
       // 还原 / 重新打开 = 放弃未保存的修改,「通过编码保存」待写的编码一并放弃(VSCode revert 后不再脏)
-      const linked = discard ? withoutPendingEncoding(withRealPath(cur, realPath)) : withRealPath(cur, realPath);
+      const linked0 = discard ? withoutPendingEncoding(withRealPath(cur, realPath)) : withRealPath(cur, realPath);
+      const linked = opts?.resetContentKind === true ? withoutContentKind(linked0) : linked0;
       const base =
         opts?.encoding === undefined
           ? linked

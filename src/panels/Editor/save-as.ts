@@ -9,10 +9,12 @@
 //    文本含该编码表示不了的字符 → FS_UNENCODABLE,不写、tab 不变;选的是原路径且用的是「通过编码保存」待写的编码 → 丢弃待写编码
 //    (同普通保存)。
 // 选同一路径 = 普通保存(跳过磁盘比对)。取消 → data: null,什么都不改。失败 → 原样返回,tab 不变。
+// 图片 tab(content 是 stat 指纹,不是文件内容;见 editor-image holdsImageFingerprint):按字节把原文件复制到选定路径(覆盖已确认的
+// 目标),选的是原路径 → 什么都不做;成功后同样换到新路径并按新路径重新读盘(VSCode saveMediaFileAs 复制后打开目标)。
 // 同一 tab 的另存为与保存共用 saveFile 的串行链之外的单飞闸:对话框开着时再按 ⇧⌘S 不叠第二个对话框。
 // BDD: src/__tests__/editor-save-as/
 import type { IpcResult } from '@/lib/fs/types';
-import type { FsFileStat } from '../../../electron/shared/fs-channels';
+import type { FsFileStat, FsReadFileResult } from '../../../electron/shared/fs-channels';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
 import { joinPath, pathEquals } from '@/lib/path-cross';
@@ -23,7 +25,8 @@ import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { recordSavedDiskStat } from './saved-disk-stat';
 import { retargetNavigationHistory } from './navigation-history';
 import { isUntitledPath, suggestedUntitledFileName } from './untitled';
-import { saveEncodingOf, withUnencodableEncoding } from './editor-encoding';
+import { readEncodingOf, saveEncodingOf, withUnencodableEncoding } from './editor-encoding';
+import { holdsImageFingerprint } from './editor-image';
 import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
@@ -34,6 +37,10 @@ export interface SaveAsDeps {
     content: string,
     opts?: { readonly encoding: TextEncodingId },
   ) => Promise<IpcResult<FsFileStat | undefined>>;
+  /** 图片 tab:按字节复制文件,覆盖已有目标。 */
+  readonly copyFile: (src: string, dest: string) => Promise<IpcResult<void>>;
+  /** 图片 tab 复制后按目标路径读盘(位图 → stat 指纹,其它 → 文本;见 readEditorFile)。 */
+  readonly readFile: (path: string) => Promise<FsReadFileResult>;
 }
 
 /** data = 保存到的路径;null = 用户取消。 */
@@ -80,6 +87,7 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   flushEditorWriteBacks([tabId]);
   const tab = findEditorFileTabById(store.getState().tabs, tabId);
   if (!tab) return { ok: false, code: 'TAB_NOT_FOUND', message: `tab not found: ${tabId}` };
+  if (holdsImageFingerprint(tab)) return copyImageTabTo(tab.id, tab.filePath, picked, deps);
   const content = tab.content;
   // utf8 不带 encoding(写入载荷与普通保存同口径,见 saveFileNow);「通过编码保存」等覆盖确认的编码优先
   const encoding = saveEncodingOf(tab);
@@ -112,4 +120,37 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   dismissSaveFailureNotice(before.filePath);
   dismissSaveFailureNotice(target);
   return { ok: true, data: target };
+}
+
+/**
+ * 图片 tab 的另存为:按字节复制原文件(tab.content 只是 stat 指纹,不能写盘)。
+ * Ported from microsoft/vscode src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewSaveAs.ts(`saveMediaFileAs`:
+ * 目标即原文件 → 不复制;否则 `fileService.copy(resource, target, true)`,覆盖已由保存对话框确认)。
+ * 成功后 tab 换到目标路径并按目标路径重新读盘(VSCode 打开目标;位图 → 新文件的指纹,扩展名不是位图 → 按文本读,读不成
+ *(如二进制)保留图片视图,见 EditorTab.contentKind)。
+ */
+async function copyImageTabTo(tabId: string, filePath: string, picked: string, deps: SaveAsDeps): Promise<SaveAsResult> {
+  if (!isUntitledPath(tabId) && pathEquals(tabId, picked)) return { ok: true, data: tabId };
+  const store = useEditorStore;
+  try {
+    const c = await deps.copyFile(filePath, picked);
+    if (!c.ok) return c;
+  } catch (err) {
+    return failure(err);
+  }
+  // 复制期间 tab 被关 → 文件已复制好,不再建 tab
+  if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: picked };
+  retargetNavigationHistory(tabId, picked);
+  store.getState().retargetTab(tabId, picked);
+  dismissSaveFailureNotice(filePath);
+  dismissSaveFailureNotice(picked);
+  try {
+    const r = await deps.readFile(picked);
+    if (r.ok) {
+      store.getState().reloadFromDisk(picked, r.data, r.realPath, { encoding: readEncodingOf(r), resetContentKind: true });
+    }
+  } catch {
+    // 读不到:tab 保留复制前的内容类别,外部同步再按磁盘刷新
+  }
+  return { ok: true, data: picked };
 }

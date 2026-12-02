@@ -166,8 +166,9 @@ export const moveInputSchema = z
   .object({ src: fsPath(), dest: fsPath() })
   .strict();
 
+// overwrite:编辑器另存为图片等只读查看器 tab(按字节复制、覆盖已确认的目标,见 copyEntry);资源管理器复制不传(已存在 → FS_EEXIST)
 const copyInputSchema = z
-  .object({ src: fsPath(), dest: fsPath() })
+  .object({ src: fsPath(), dest: fsPath(), overwrite: z.literal(true).optional() })
   .strict();
 
 // select-directory 显式严格:接受 undefined,拒绝 {} 与其它值
@@ -378,7 +379,11 @@ export const renameHandler = (input: RenameInput) => renameEntry(input.path, inp
 export const createFileHandler = (input: CreateFileInput) => createFile(input.dir, input.name);
 export const createDirHandler = (input: CreateDirInput) => createDir(input.parent, input.name);
 const moveHandler = (input: MoveInput) => moveEntry(input.src, input.dest);
-const copyHandler = (input: CopyInput) => copyEntry(input.src, input.dest);
+// 覆盖写入的目标同编辑器保存经插件打开路径守卫(见 guardedWriteFileHandler)
+const copyHandler = (input: CopyInput) =>
+  input.overwrite === true
+    ? guardPluginOpenedPath(input.dest, () => copyEntry(input.src, input.dest, { overwrite: true }))
+    : copyEntry(input.src, input.dest);
 
 // trash / selectDirectory:工厂注入 deps,真 Electron API 留 E2E
 

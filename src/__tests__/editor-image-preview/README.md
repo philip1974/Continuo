@@ -39,8 +39,20 @@
   见 `editor-popout-root/`)换到新窗口,换窗口时复位为 zoom-in。
   右下角追加当前比例:「…· 150%」,适应时为「整个图像」(en `Whole Image`,ko `전체 이미지`)。
 - 不可编辑、不变脏、不参与自动保存;⌘S 对图片 tab 是 no-op(不写盘、不报错)。
-- 外部修改:外部同步对图片 tab 只做 `stat`,指纹变化 → reloadEpoch 递增 → 视图重挂并重新读图;删除 → 与干净文本 tab
-  同一出口(removePaths 关闭 tab;图片 tab 永不脏,不会进入 orphaned)。
+- 外部修改:外部同步对图片 tab 只做 `stat`,指纹变化 → reloadEpoch 递增 → 视图**原地**重新读图(第 165 轮,此前按 key 重挂:
+  获焦的视图被卸载、焦点掉到 body、键盘缩放失效,并闪「加载中」)。照 VSCode `imagePreviewEditor._reloadImage` /
+  `ImageViewer.setSource`:新图先在离屏 Image 里解码再替换 src(不闪「加载中」),比例 / 滚动 / 焦点保留;读取失败保留旧图
+  (文件可能正写到一半);解码失败显示「加载图片时出错」(视图仍在、焦点不动)。svg 保存 / 脏时外部修改同(`svg-preview`)。
+  删除 → 与干净文本 tab 同一出口(removePaths 关闭 tab;图片 tab 永不脏,不会进入 orphaned)。
+- **改名 / 移动改变查看器类型**(位图 ↔ 非位图;第 165 轮,此前 tab 内容不变、只按新路径换视图:图片改成 `.txt` 把指纹当可编辑文本,
+  脏文本 tab 改成 `.png` 显示加载出错、⌘S 当图片 no-op 改动存不了)。VSCode 改名后按新资源重新解析编辑器,脏的文本模型不被替换:
+  - tab 记 `contentKind`(内容类别与新路径不符时才有;读盘 / 保存 / 显示 / 搜索 / 大纲都按 `holdsImageFingerprint`)。
+  - 干净 tab → 按新路径重新读盘(`useExternalFileSync` 订阅 moved,不经保存回声判断),读成功换成新类别的内容并清除标记:图片
+    改 `.txt` 且内容是文本 → 文本编辑器;文本改 `.png` → 图片视图。读不成(位图改 `.txt` 而内容是二进制)→ 仍是图片视图,不把指纹
+    当文本。
+  - 脏的文本 tab 改成位图扩展名 → 留在文本编辑器;保存(含保存前磁盘比对)按文本读写。保存后仍是文本编辑器(同 VSCode:编辑器
+    不随保存重新解析;外部修改 / 还原也按文本读);关闭后重开按路径打开图片视图。
+  - 另存为换了扩展名同理(见 `editor-save-as`)。
 - 可访问性:视图根可聚焦(tabIndex=0,F6 / 点 tab / 打开后焦点落点),名称「<文件名>，图片预览」
   (en `<name>, Image Preview`,ko `<name>, 이미지 미리 보기`)。
 
@@ -75,8 +87,8 @@
 | `electron/main/ipc/fs.ipc.ts` | 注册 `fs:read-image`(workspaceOnly 时允许根 = 发送窗口工作区根 + 本窗口打开过的文档目录);`fs:read-file` 登记读过的 Markdown 文档 |
 | `electron/main/services/window-editor-documents.service.ts` | 每窗口打开过的 Markdown 文档登记(上限、关窗清空) |
 | `electron/preload/index.ts` | `coApi.fs.readImage(path, opts?)` |
-| `src/panels/Editor/editor-image.ts` | `readEditorFile`(图片 → stat 指纹)、`formatBinarySize` |
-| `src/panels/Editor/ImageViewer.tsx` | 只读图片视图 |
+| `src/panels/Editor/editor-image.ts` | `readEditorFile`(图片 → stat 指纹)、`holdsImageFingerprint`(内容是指纹?按 `contentKind` / 路径)、`formatBinarySize` |
+| `src/panels/Editor/ImageViewer.tsx` | 只读图片视图(`reloadKey` 变化原地重新读图) |
 | `src/panels/Editor/markdown-image-view.ts` | `resolveMarkdownImageSource` + Milkdown image nodeView |
 | `src/panels/Editor/EditorPanel.tsx` / `editor-file-actions.ts` / `useExternalFileSync.ts` / `editor-file-deps.ts` | 路由、⌘S no-op、外部同步 |
 

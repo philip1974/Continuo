@@ -18,10 +18,16 @@ function tab(path: string, content: string, originalContent = content): EditorTa
   return { ...createTab(path, originalContent), content, dirty: content !== originalContent };
 }
 
-function deps(picked: string | null, write: SaveAsDeps['writeFile'] = async () => ({ ok: true, data: undefined })) {
+function deps(
+  picked: string | null,
+  write: SaveAsDeps['writeFile'] = async () => ({ ok: true, data: undefined }),
+  read: SaveAsDeps['readFile'] = async () => ({ ok: false, code: 'FS_IO', message: 'unused' }),
+) {
   return {
     showSaveDialog: vi.fn(async (_p: string) => ({ ok: true as const, data: picked })),
     writeFile: vi.fn(write),
+    copyFile: vi.fn<SaveAsDeps['copyFile']>(async () => ({ ok: true, data: undefined })),
+    readFile: vi.fn(read),
   };
 }
 
@@ -72,8 +78,8 @@ describe('另存为已有文件', () => {
 
   it('对话框 IPC 失败 → 原样返回,不写盘', async () => {
     const d = {
+      ...deps(null),
       showSaveDialog: vi.fn(async () => ({ ok: false as const, code: 'NO_WINDOW', message: 'x' })),
-      writeFile: vi.fn(),
     };
     expect(await saveTabAs(A, d)).toMatchObject({ ok: false, code: 'NO_WINDOW' });
     expect(d.writeFile).not.toHaveBeenCalled();
@@ -108,8 +114,8 @@ describe('另存为已有文件', () => {
   it('对话框开着时再次另存为同一 tab → 不叠第二个对话框', async () => {
     let answer!: (v: { ok: true; data: string | null }) => void;
     const d = {
+      ...deps(null),
       showSaveDialog: vi.fn(() => new Promise<{ ok: true; data: string | null }>((res) => (answer = res))),
-      writeFile: vi.fn(async () => ({ ok: true as const, data: undefined })),
     };
     const first = saveTabAs(A, d);
     expect(await saveTabAs(A, d)).toEqual({ ok: true, data: null });
@@ -196,6 +202,51 @@ describe('另存为后导航历史', () => {
       off();
       resetNavigationHistory();
     }
+  });
+});
+
+// 第 165 轮:图片 tab 的 content 是 stat 指纹(mtime:size:ino),此前另存为把它当文件内容写出,覆盖已有图片成 33 字节文本。
+// VSCode saveMediaFileAs:按字节复制原文件(覆盖已确认的目标),目标即原文件不做;之后打开目标。
+describe('图片 tab 另存为 = 按字节复制原文件', () => {
+  const P = '/work/q.png';
+  const O = '/work/other.png';
+  const FP = '1700000000000:1234:42';
+  beforeEach(() => {
+    useEditorStore.setState({ tabs: [createTab(P, FP)], activeTabId: P });
+  });
+
+  it('另存到已有图片:复制原文件到目标(不写指纹文本),tab 换到目标并按目标读盘', async () => {
+    const d = deps(O, undefined, async () => ({ ok: true, data: '1700000000001:1234:77' }));
+    expect(await saveTabAs(P, d)).toEqual({ ok: true, data: O });
+    expect(d.writeFile).not.toHaveBeenCalled();
+    expect(d.copyFile).toHaveBeenCalledWith(P, O);
+    expect(d.readFile).toHaveBeenCalledWith(O);
+    expect(ids()).toEqual([O]);
+    expect(get(O)).toMatchObject({ content: '1700000000001:1234:77', dirty: false });
+    expect(get(O)?.contentKind).toBeUndefined();
+  });
+
+  it('选的是原路径 → 什么都不做', async () => {
+    const d = deps(P);
+    expect(await saveTabAs(P, d)).toEqual({ ok: true, data: P });
+    expect(d.copyFile).not.toHaveBeenCalled();
+    expect(d.writeFile).not.toHaveBeenCalled();
+    expect(get(P)?.content).toBe(FP);
+  });
+
+  it('复制失败 → 原样返回,tab 不变', async () => {
+    const d = deps(O);
+    d.copyFile.mockResolvedValueOnce({ ok: false, code: 'FS_DENIED', message: 'x' });
+    expect(await saveTabAs(P, d)).toMatchObject({ ok: false, code: 'FS_DENIED' });
+    expect(ids()).toEqual([P]);
+  });
+
+  it('另存为非位图扩展名:按文本读到 → 换成文本 tab;读不成(二进制)→ 仍是图片视图(内容类别标记为 image)', async () => {
+    const T = '/work/q.txt';
+    const d = deps(T, undefined, async () => ({ ok: false, code: 'FS_NOT_UTF8', message: 'bin' }));
+    expect(await saveTabAs(P, d)).toEqual({ ok: true, data: T });
+    expect(d.copyFile).toHaveBeenCalledWith(P, T);
+    expect(get(T)).toMatchObject({ content: FP, contentKind: 'image' });
   });
 });
 

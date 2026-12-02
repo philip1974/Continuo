@@ -372,8 +372,9 @@ const api = {
       ipcRenderer.invoke(FS_CHANNELS.REVEAL, { path }),
     move: (src: string, dest: string): Promise<IpcResult<void>> =>
       ipcRenderer.invoke(FS_CHANNELS.MOVE, { src, dest }),
-    copy: (src: string, dest: string): Promise<IpcResult<void>> =>
-      ipcRenderer.invoke(FS_CHANNELS.COPY, { src, dest }),
+    /** opts.overwrite:按字节复制文件并覆盖已有目标(编辑器另存为图片 tab);缺省已存在 → FS_EEXIST. */
+    copy: (src: string, dest: string, opts?: { readonly overwrite: true }): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke(FS_CHANNELS.COPY, opts ? { src, dest, overwrite: true } : { src, dest }),
     selectDirectory: (): Promise<IpcResult<string | null>> =>
       ipcRenderer.invoke(FS_CHANNELS.SELECT_DIRECTORY),
     /** 打开文件…:原生打开对话框(可多选文件);返回选定路径,取消 → null. */

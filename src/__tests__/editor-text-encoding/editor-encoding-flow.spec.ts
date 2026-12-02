@@ -380,6 +380,8 @@ describe('通过编码保存遇写保护 / 磁盘已被修改', () => {
     const asResult = await saveTabAs('/w/g.txt', {
       showSaveDialog: async () => ({ ok: true, data: '/w/h.txt' }),
       writeFile: fs.writeFile,
+      copyFile: async () => ({ ok: true, data: undefined }),
+      readFile: async () => ({ ok: false, code: 'FS_IO', message: 'unused' }),
     });
     expect(asResult).toMatchObject({ ok: false, code: 'FS_UNENCODABLE', details: { encoding: 'gbk' } });
 

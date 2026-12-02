@@ -3,7 +3,8 @@
 // 右下角显示「宽x高 · 大小 · 比例」(VSCode 在状态栏)。数据经主进程 fs:read-image 读为 data URL(不放开 file:)。
 // 缩放(同 VSCode imagePreview):单击放大 / ⌥单击缩小一档(ZOOM_LEVELS),⌘ / ⌃ 滚轮与触控板捏合连续缩放(以指针为中心),
 // 键盘 + / - 按档、0 / ⌘0 回适应;放大超过 100% 像素化显示,容器滚动。
-// 外部修改由 EditorPanel 按 reloadEpoch 换 key 重挂,重新读取。
+// 外部修改 / svg 保存:EditorPanel 换 reloadKey,视图原地重新读图(不重挂,同 VSCode imagePreviewEditor._reloadImage):
+// 新图先解码再替换(不闪「加载中」),比例 / 滚动 / 焦点保留;读取失败保留旧图(文件可能正写到一半),解码失败显示错误。
 // 比例与滚动位置按 tab 存进 editor-view-state-cache(VSCode webview state 保存 scale 与偏移):切 tab 重挂后恢复,
 // 并随会话快照跨重启恢复。BDD: src/__tests__/editor-state-restart/
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
@@ -68,29 +69,61 @@ interface ZoomAnchor {
 export interface ImageViewerProps {
   readonly tabId: string;
   readonly filePath: string;
+  /** 磁盘内容代号(外部修改 / svg 已保存内容):变化 → 原地重新读图(见文件头)。 */
+  readonly reloadKey?: string;
 }
 
-export function ImageViewer({ tabId, filePath }: ImageViewerProps) {
+/**
+ * 先在离屏 Image 里解码 url(解码完才替换,切换不闪)。解码失败 → false。
+ * Ported from microsoft/vscode src/vs/workbench/contrib/mediaPreview/browser/imageViewer.ts(`ImageViewer.setSource`);
+ * 读失败保留旧图同 imagePreviewEditor.ts `_reloadImage`。
+ * 环境没有 decode(jsdom)→ 视为成功,交给 <img> 的 onError。
+ */
+function decodeImage(url: string, doc: Document): Promise<boolean> {
+  const ImageCtor = doc.defaultView?.Image;
+  if (!ImageCtor) return Promise.resolve(true);
+  const loader = new ImageCtor();
+  if (typeof loader.decode !== 'function') return Promise.resolve(true);
+  loader.src = url;
+  return loader.decode().then(
+    () => true,
+    () => false,
+  );
+}
+
+export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
   const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const [dims, setDims] = useState<{ readonly w: number; readonly h: number } | null>(null);
 
   useEffect(() => {
     let live = true;
+    // 已在显示图片 = 重新读图:读失败保留旧图,新图解码后才替换
+    const reload = stateRef.current.kind === 'ok';
     coApi.fs.readImage(filePath).then(
-      (r) => {
+      async (r) => {
         if (!live) return;
-        setState(r.ok ? { kind: 'ok', url: r.data.dataUrl, size: r.data.size } : { kind: 'error', failure: r });
+        if (!r.ok) {
+          if (!reload) setState({ kind: 'error', failure: r });
+          return;
+        }
+        if (reload && rootRef.current && !(await decodeImage(r.data.dataUrl, rootRef.current.ownerDocument))) {
+          if (live) setState({ kind: 'decode-error' });
+          return;
+        }
+        if (live) setState({ kind: 'ok', url: r.data.dataUrl, size: r.data.size });
       },
       (err: unknown) => {
-        if (live) setState({ kind: 'error', failure: failureOf(err) });
+        if (live && !reload) setState({ kind: 'error', failure: failureOf(err) });
       },
     );
     return () => {
       live = false;
     };
-  }, [filePath]);
+  }, [filePath, reloadKey]);
 
   // 打开 / 关闭其它 tab 后的焦点落点(同 CodeEditor / Milkdown 登记聚焦句柄)
   const groupId = useEditorGroupId();

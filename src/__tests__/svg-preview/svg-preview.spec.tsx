@@ -326,10 +326,12 @@ describe('脏 / 保存 / 外部修改', () => {
     // 预览期间输入别处的改动(未保存):预览不重挂
     act(() => useEditorStore.getState().updateContent(PATH, `${SVG}\n<!-- edit 2 -->`));
     expect(mocks.readImage.mock.calls.length).toBe(reads);
-    // 保存(磁盘内容变了)→ 重新读图
+    // 保存(磁盘内容变了)→ 重新读图;视图原地换图不重挂(第 165 轮:此前按 key 重挂,获焦的视图被卸载、焦点掉到 body)
+    const viewer = screen.getByRole('img', { name: viewerName() });
     act(() => useEditorStore.getState().markSaved(PATH));
     await screen.findByRole('img', { name: viewerName() });
     expect(mocks.readImage.mock.calls.length).toBe(reads + 1);
+    expect(screen.getByRole('img', { name: viewerName() })).toBe(viewer);
     expect(tabOf()?.dirty).toBe(false);
   });
 
