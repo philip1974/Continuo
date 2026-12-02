@@ -930,6 +930,7 @@ export const en = {
   'panels.explorer.git.modified': 'Modified',
   'panels.explorer.git.added': 'Added',
   'panels.explorer.git.renamed': 'Renamed',
+  'panels.explorer.git.copied': 'Copied',
   'panels.explorer.git.untracked': 'Untracked',
   'panels.explorer.git.deleted': 'Deleted',
   'panels.explorer.git.conflict': 'Conflict',

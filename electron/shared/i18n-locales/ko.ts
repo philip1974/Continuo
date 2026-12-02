@@ -907,6 +907,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.explorer.git.modified': '수정됨',
   'panels.explorer.git.added': '추가됨',
   'panels.explorer.git.renamed': '이름 바뀜',
+  'panels.explorer.git.copied': '복사됨',
   'panels.explorer.git.untracked': '추적되지 않음',
   'panels.explorer.git.deleted': '삭제됨',
   'panels.explorer.git.conflict': '충돌',

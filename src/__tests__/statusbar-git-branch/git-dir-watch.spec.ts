@@ -22,7 +22,7 @@ import {
   type GitDirWatcherCreator,
 } from '../../../electron/main/services/git-dir-watch.service';
 import { queryGitStatus, type GitRepoSnapshot } from '../../../electron/main/services/git-status.service';
-import { GIT_STATUS_STALE } from '../../../electron/shared/git-status';
+import { GIT_STATUS_FAILED, GIT_STATUS_STALE } from '../../../electron/shared/git-status';
 
 function fakeCreator() {
   const watchers: { dir: string; onChange: (f: string | undefined) => void; onError: () => void; closed: boolean }[] = [];
@@ -137,6 +137,15 @@ describe('git:status 结果 → 监听', () => {
     reg.ensure.mockClear();
     await handle({ id: 7 }, '/w/sub');
     expect(reg.ensure).not.toHaveBeenCalled();
+  });
+
+  // 第 171 轮 B 组:本轮失败(仍是仓库)不再与 null 同值 —— 不释放监听(恢复后 .git 变化照常推送刷新),renderer 只收到 failed
+  it('本轮失败(仍是仓库)→ 挂 / 保留监听,发给 renderer 的是 GIT_STATUS_FAILED(不带 gitDir)', async () => {
+    const reg = { ensure: vi.fn(), release: vi.fn() };
+    const handle = watchGitDirOnStatus(async () => ({ failed: true as const, gitDir: '/w/.git' }), reg, () => true, () => '/w/sub');
+    expect(await handle({ id: 7 }, '/w/sub')).toEqual(GIT_STATUS_FAILED);
+    expect(reg.ensure).toHaveBeenCalledWith(7, '/w/.git');
+    expect(reg.release).not.toHaveBeenCalled();
   });
 
   /** 可手动放行的查询:按调用顺序排队。 */

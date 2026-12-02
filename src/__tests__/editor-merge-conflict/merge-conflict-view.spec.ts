@@ -11,6 +11,7 @@ vi.mock('@/notifications/notify', () => ({ notify: { warn: h.warn, error: vi.fn(
 
 import {
   MERGE_CONFLICT_RUNNERS,
+  conflictReveal,
   mergeConflicts,
   mergeConflictsOf,
 } from '../../panels/Editor/codemirror-merge-conflict';
@@ -208,6 +209,35 @@ describe('命令(VSCode merge-conflict.*)', () => {
     const one = mk(CONFLICT, 3);
     run(one, 'merge-conflict.next');
     expect(h.warn).toHaveBeenCalledWith('No other merge conflicts within this file');
+  });
+
+  // 第 171 轮 B 组:此前总是 scrollIntoView(from, center),目标已在视野内也把它滚到正中
+  it('next / previous 照 VSCode revealRange Default:目标冲突整块已可见 → 只移光标不滚动;不可见 → 带滚动', () => {
+    const effects: number[] = [];
+    const record = EditorView.updateListener.of((u) => {
+      for (const tr of u.transactions) if (tr.selection) effects.push(tr.effects.length);
+    });
+    const view = mk(`${CONFLICT}\n${CONFLICT}`, 0);
+    view.dispatch({ effects: StateEffect.appendConfig.of(record) });
+    const height = vi.spyOn(view.scrollDOM, 'clientHeight', 'get').mockReturnValue(100_000);
+    run(view, 'merge-conflict.next');
+    run(view, 'merge-conflict.next');
+    run(view, 'merge-conflict.previous');
+    expect(effects).toEqual([0, 0, 0]);
+    height.mockReturnValue(1);
+    run(view, 'merge-conflict.next');
+    expect(effects[3]).toBeGreaterThan(0);
+  });
+
+  it('conflictReveal:可见不滚;在上方 / 比可视区高 → 顶对齐;在下方 → 底对齐(最小滚动)', () => {
+    const vis = { top: 100, bottom: 300 };
+    expect(conflictReveal({ top: 100, bottom: 300 }, vis)).toBe('none');
+    expect(conflictReveal({ top: 120, bottom: 200 }, vis)).toBe('none');
+    expect(conflictReveal({ top: 50, bottom: 150 }, vis)).toBe('start');
+    expect(conflictReveal({ top: 250, bottom: 350 }, vis)).toBe('end');
+    expect(conflictReveal({ top: 400, bottom: 500 }, vis)).toBe('end');
+    expect(conflictReveal({ top: 400, bottom: 700 }, vis)).toBe('start');
+    expect(conflictReveal({ top: 50, bottom: 350 }, vis)).toBe('start');
   });
 
   it('进命令面板:VSCode 同名 id、类别「Merge Conflict」、无默认键(VSCode 不绑键)', () => {

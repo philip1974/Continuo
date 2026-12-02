@@ -1,7 +1,7 @@
 // 状态栏分支项(VSCode git 扩展 CheckoutStatusBar,只读):夹具仓库里切分支 → 分支名随刷新更新;detached HEAD → 短 SHA;
 // 非 git 目录不显示。BDD: src/__tests__/statusbar-git-branch/
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
@@ -104,6 +104,55 @@ test('工作区是仓库子目录:commit 后装饰消失、checkout 新分支后
     const focusCount = await win.evaluate(() => (globalThis as { __e2eWindowFocusCount?: number }).__e2eWindowFocusCount);
     if (focusCount !== 0) test.info().annotations.push({ type: 'focus-unverified', description: `focus events: ${focusCount}` });
   } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+// 第 171 轮 B 组:git status 失败一次(index 读不了 / 超时)此前与「不是仓库」同值,装饰与分支项一起被清空
+test('git status 本轮失败(.git/index 读不了)→ 保留装饰与分支项;恢复后照常刷新', async () => {
+  test.skip(process.platform === 'win32', 'chmod 000 在 Windows 上不生效');
+  test.setTimeout(90_000);
+  const ud = temp('sgb-ud-fail-');
+  const repo = temp('sgb-fail-');
+  writeFileSync(path.join(repo, 'a.ts'), 'a\n');
+  gitIn(repo, 'init', '-q', '-b', 'main');
+  gitIn(repo, 'add', '.');
+  gitIn(repo, 'commit', '-q', '-m', 'init');
+  writeFileSync(path.join(repo, 'a.ts'), 'a2\n');
+  seedExplorerJson(ud, { root: repo });
+  const index = path.join(repo, '.git', 'index');
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForAppReady(win);
+    const item = win.locator('footer [data-statusbar-git-branch]');
+    await expect(item).toHaveText('main', { timeout: 10_000 });
+    const name = (n: string) =>
+      win
+        .locator('[role=treeitem]')
+        .filter({ has: win.locator('span.truncate', { hasText: new RegExp(`^${n.replace(/\./g, '\\.')}$`) }) })
+        .locator('span.truncate');
+    await expect(name('a.ts')).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
+
+    chmodSync(index, 0o000);
+    // 根内新文件 → fs 变化触发刷新(此轮 status 失败,b.ts 不会被标 U)
+    writeFileSync(path.join(repo, 'b.ts'), 'b\n');
+    await expect(name('b.ts')).toBeVisible({ timeout: 10_000 });
+    await win.waitForTimeout(3_000); // 防抖(300ms,maxWait 2s)+ 查询
+    await expect(name('a.ts')).toHaveClass(/\btext-git-modified\b/);
+    await expect(item).toHaveText('main');
+    await expect(name('b.ts')).not.toHaveClass(/text-git-/);
+
+    chmodSync(index, 0o644);
+    writeFileSync(path.join(repo, 'c.ts'), 'c\n');
+    await expect(name('b.ts')).toHaveClass(/\btext-git-untracked\b/, { timeout: 10_000 });
+    await expect(item).toHaveText('main');
+  } finally {
+    try {
+      chmodSync(index, 0o644);
+    } catch {
+      // 夹具可能已删
+    }
     await closeDiscardingUnsaved(app);
   }
 });

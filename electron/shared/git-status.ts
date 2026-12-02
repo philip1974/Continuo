@@ -4,7 +4,8 @@
 
 export const GIT_CHANNELS = {
   /**
-   * renderer → main(invoke,入参 `{ root }` = renderer 当前的工作区根):取本窗口工作区根的 git 状态;非仓库 / 未装 git / 失败 → null;
+   * renderer → main(invoke,入参 `{ root }` = renderer 当前的工作区根):取本窗口工作区根的 git 状态;非仓库 / 未装 git → null;
+   * 是仓库但本轮查询失败 → GIT_STATUS_FAILED(renderer 保留上一份);
    * root 与本窗口登记的根不符(换根后 window:notify-root 尚未到达)→ GIT_STATUS_STALE(renderer 稍后重试)。
    * git 的 cwd 只用 main 登记的根,入参只用于比对,renderer 不能借此指定任意目录。
    */
@@ -19,12 +20,14 @@ export const GIT_CHANNELS = {
 /**
  * 装饰种类(VSCode Status → 颜色槽):
  * modified = M / T(工作区或暂存区修改、类型变化);added = A(暂存新增 / intent-to-add);
- * renamed = R / C(重命名 / 复制);untracked = U;deleted = D;conflict = !(七种合并冲突);ignored = .gitignore 命中。
+ * renamed = R(重命名);copied = C(复制,VSCode「Index Copied」,颜色同重命名);untracked = U;deleted = D;
+ * conflict = !(七种合并冲突);ignored = .gitignore 命中。
  */
 export type GitStatusKind =
   | 'modified'
   | 'added'
   | 'renamed'
+  | 'copied'
   | 'untracked'
   | 'deleted'
   | 'conflict'
@@ -59,4 +62,11 @@ export interface GitStatusSnapshot {
 export const GIT_STATUS_STALE = { stale: true } as const;
 export type GitStatusStale = typeof GIT_STATUS_STALE;
 
-export type GitStatusResult = GitStatusSnapshot | null | GitStatusStale;
+/**
+ * 是仓库,但本轮查询失败(status / 读配置出错、超时;如 index 暂时读不了):renderer 保留上一份装饰与 HEAD,下次触发再查
+ *(VSCode git 扩展 status 失败时不动已有资源与 HEAD)。与 null(非仓库 / 受限 / 未装 git → 清空)区分。
+ */
+export const GIT_STATUS_FAILED = { failed: true } as const;
+export type GitStatusFailed = typeof GIT_STATUS_FAILED;
+
+export type GitStatusResult = GitStatusSnapshot | null | GitStatusStale | GitStatusFailed;

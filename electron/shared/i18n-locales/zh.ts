@@ -899,6 +899,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.explorer.git.modified': '已修改',
   'panels.explorer.git.added': '已添加',
   'panels.explorer.git.renamed': '已重命名',
+  'panels.explorer.git.copied': '已复制',
   'panels.explorer.git.untracked': '未跟踪',
   'panels.explorer.git.deleted': '已删除',
   'panels.explorer.git.conflict': '冲突',

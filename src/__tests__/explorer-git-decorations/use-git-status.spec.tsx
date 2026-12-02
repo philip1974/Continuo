@@ -2,7 +2,7 @@
 // BDD: explorer-git-decorations / 刷新:挂载取一次、换根后 main 未登记新根(stale)重试、根内 fs 变化 / 保存 / 获焦防抖刷新、根外忽略、单飞补跑、隐藏期间记脏、关闭不查询、换根丢旧
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { GIT_STATUS_STALE, type GitStatusSnapshot } from '../../../electron/shared/git-status';
+import { GIT_STATUS_FAILED, GIT_STATUS_STALE, type GitStatusSnapshot } from '../../../electron/shared/git-status';
 
 const h = vi.hoisted(() => ({
   status: vi.fn(),
@@ -32,6 +32,7 @@ import {
   GIT_REFRESH_MAX_WAIT_MS,
   GIT_STALE_RETRY_MAX,
   GIT_STALE_RETRY_MS,
+  useGitHead,
   useGitStatus,
 } from '../../panels/Explorer/hooks/useGitStatus';
 import { gitDecorationOf } from '../../panels/Explorer/git-decorations';
@@ -75,6 +76,32 @@ describe('取快照', () => {
     const { result } = renderHook(() => useGitStatus('/w', true, true));
     await flush();
     expect(result.current).toBeNull();
+  });
+
+  // 第 171 轮 B 组:此前 status 失败与非仓库同为 null,一次失败即清空全部装饰与状态栏分支
+  it('是仓库但本轮失败(GIT_STATUS_FAILED)→ 保留上一份装饰与 HEAD;之后成功照常更新;非仓库(null)仍清空', async () => {
+    h.status.mockResolvedValue({ ok: true, data: { root: '/w', entries: [['a.ts', 'modified', 'M']], head: { name: 'main', detached: false } } });
+    const { result } = renderHook(() => ({ index: useGitStatus('/w', true, true), head: useGitHead('/w', true) }));
+    await flush();
+    const head = result.current.head;
+    expect(head).toEqual({ name: 'main', detached: false });
+    h.status.mockResolvedValue({ ok: true, data: GIT_STATUS_FAILED });
+    repoChanged();
+    await act(async () => {
+      vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS);
+    });
+    await flush();
+    expect(h.status).toHaveBeenCalledTimes(2);
+    expect(gitDecorationOf(result.current.index!, 'a.ts', false)).toEqual({ kind: 'modified', letter: 'M' });
+    expect(result.current.head).toBe(head);
+    h.status.mockResolvedValue({ ok: true, data: null });
+    repoChanged();
+    await act(async () => {
+      vi.advanceTimersByTime(GIT_REFRESH_DEBOUNCE_MS);
+    });
+    await flush();
+    expect(result.current.index).toBeNull();
+    expect(result.current.head).toBeNull();
   });
 
   it('IPC 抛错 → 静默 null', async () => {

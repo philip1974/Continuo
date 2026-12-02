@@ -36,11 +36,12 @@
 
 - 工作区侧优先于暂存区侧(`MM` → 工作区的 M);同一路径多条记录(如 `D ` + `??`)按 VSCode 收集顺序 index < untracked <
   working tree < merge 取后者
-- 重命名 / 复制只装饰新路径
+- 重命名 / 复制只装饰新路径;复制(`C`)单独成类 `copied`:字母 C、提示「Copied / 已复制 / 복사됨」(VSCode「Index Copied」;第 171 轮
+  B 组,此前归 renamed 提示「已重命名」与字母不符),颜色与文件夹继承优先级同重命名
 - 路径相对工作区根(工作区可以是仓库的子目录:按 `rev-parse --show-prefix` 去前缀,根外条目丢弃)
 - 路径统一成 NFC 比较:main 解析时把 git 输出与前缀归一成 NFC(macOS `core.precomposeunicode` 默认开即输出 NFC;关掉的仓库输出磁盘原样,
   可能是 NFD),renderer 查询侧 `gitRelPath` 也归一成 NFC —— 磁盘上 NFD 的名字(如韩文文件名)的行 / tab / 搜索结果照常着色、显示字母
-- 文件夹:颜色取子项中优先级最高者(冲突 > 修改 > 新增 > 重命名 > 未跟踪);已删除、已忽略不向上传播;不显示字母
+- 文件夹:颜色取子项中优先级最高者(冲突 > 修改 > 新增 > 重命名 / 复制 > 未跟踪);已删除、已忽略不向上传播;不显示字母
 - 未跟踪文件用 `--untracked-files=all`(VSCode 默认 `-uall`)逐个列出:未跟踪目录的颜色只由其下文件向上传播 —— 含文件的子目录着色,
   空目录(其下没有文件)不着色
 - 嵌套仓库(未跟踪目录里有自己的 `.git`):git 不进入,只出一条 `?? dir/` → 只给该目录本身着未跟踪色、向祖先传播,不向下展开 ——
@@ -55,10 +56,15 @@
   先 `git config --list --show-scope -z --name-only` 枚举仓库作用域(local / worktree,含其 include)定义的 filter 驱动名,
   每个都以命令行作用域(`GIT_CONFIG_KEY_n`,名字可含 `=` `.`)置空 `clean / smudge / process` 并 `required=false`;
   `--ignore-submodules=dirty` 不进子模块跑 status(子模块 config 里的驱动名枚举不到);hook 不执行(不写 index)。
-  读配置失败 → `null`(fail-closed)。用户 / 系统级 filter(如 git-lfs)照常运行
+  读配置失败 → 本轮失败(fail-closed,不跑 status)。用户 / 系统级 filter(如 git-lfs)照常运行
 - cwd 只能是发送窗口已登记的工作区根:IPC 入参 `{ root }` 是 renderer 期望的根,只用来比对 —— 与登记根不符(换根后
   `window:notify-root` 尚未到达、或从「未打开文件夹」首次打开登记还没到)→ `GIT_STATUS_STALE`,不跑 git;renderer 不能指定目录
-- 非仓库 / 未装 git / 命令失败 → `null`(静默);单条命令超时 10s、输出上限 32MiB、条目上限 100k
+- 非仓库 / 未装 git(`rev-parse` 失败或不在工作树内)/ 受限模式 → `null`(静默,清空装饰与分支项);单条命令超时 10s、输出上限 32MiB、
+  条目上限 100k
+- 是仓库但本轮失败(读配置 / status 出错、超时,如 `.git/index` 暂时读不了)→ `GIT_STATUS_FAILED`:renderer 保留上一份装饰与 HEAD,
+  main 照常监听 git 目录,恢复后下次触发即刷新(VSCode git 扩展 status 失败不动已有资源与 HEAD;第 171 轮 B 组,此前与非仓库同为
+  `null`,一次失败即清空全部装饰与分支项)。status 输出超限(每次都会超)→ 本轮无装饰(第 116 轮登记),HEAD 另用
+  `symbolic-ref --short -q HEAD`(detached → `rev-parse` 短 SHA / 变基标注)单独读,分支项照常显示
 - 全局并发上限 2;同一根至多一次在跑 + 一次排队,排队期间的请求合并到排队那次
 
 ### 刷新(`use-git-status.spec.tsx`)

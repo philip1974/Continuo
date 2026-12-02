@@ -1,5 +1,6 @@
 // 资源管理器 git 状态(对齐 VSCode git 扩展:`git status` → 文件装饰;GitIgnoreDecorationProvider → 忽略项置灰)。
-// 不依赖插件:宿主自己在工作区根跑只读 git 命令。非仓库 / 未装 git / 超时 / 输出超限 → null(静默,不报错)。
+// 不依赖插件:宿主自己在工作区根跑只读 git 命令。非仓库 / 未装 git → null;是仓库但本轮失败(超时 / index 读不了)→ failed
+//(renderer 保留上一份);status 输出超限 → 无装饰但 HEAD 单独读(均静默,不报错)。
 //
 // 安全:
 // - execFile + 参数数组(不经 shell);cwd 由调用方传入本窗口已登记的工作区根(git.ipc 取 getWorkspaceRoot,renderer 不自报)。
@@ -100,7 +101,7 @@ function fromCode(code: string): { kind: GitStatusKind; letter: string } | null 
     case 'R':
       return { kind: 'renamed', letter: 'R' };
     case 'C':
-      return { kind: 'renamed', letter: 'C' };
+      return { kind: 'copied', letter: 'C' };
     default:
       return null;
   }
@@ -210,12 +211,27 @@ export interface GitRepoSnapshot extends GitStatusSnapshot {
   readonly gitDir: string;
 }
 
+/** 是仓库但本轮查询失败(main 内部;带 gitDir 以便照常监听 git 目录,恢复后自动刷新)。发给 renderer 时为 GIT_STATUS_FAILED。 */
+export interface GitRepoFailed {
+  readonly failed: true;
+  readonly gitDir: string;
+}
+
+export type GitRepoQueryResult = GitRepoSnapshot | GitRepoFailed | null;
+
+/** execFile 因输出超过 maxBuffer 被终止(Node:ERR_CHILD_PROCESS_STDIO_MAXBUFFER)。 */
+export function isOutputOverflow(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+}
+
 /**
- * 在 root 跑 rev-parse + config + status;任何失败 → null(读不到配置时 fail-closed,不冒险跑 status)。
+ * 在 root 跑 rev-parse + config + status。rev-parse 失败 / 不在工作树内 → null(非仓库 / 未装 git:清空)。
+ * 之后读配置或 status 失败(超时、index 读不了 …)→ failed(renderer 保留上一份;读不到配置时 fail-closed,不冒险跑 status)。
+ * status 输出超限(每次都会超)→ 本轮无装饰(entries 空),HEAD 另用 symbolic-ref / rev-parse 单独读,分支项照常显示。
  * 未跟踪文件用 `-uall`(VSCode git 扩展默认):逐个列出未跟踪目录下的文件,目录颜色只由其下文件向上传播 —— 空目录不着色;
  * git 不进入嵌套仓库,嵌套仓库只出一条 `?? dir/`(renderer 只给该目录本身着色,其内已提交的文件不标 U)。
  */
-export async function queryGitStatus(root: string, exec: GitExec = execGit): Promise<GitRepoSnapshot | null> {
+export async function queryGitStatus(root: string, exec: GitExec = execGit): Promise<GitRepoQueryResult> {
   let head: string;
   try {
     head = await exec(['rev-parse', '--is-inside-work-tree', '--show-prefix', '--absolute-git-dir'], root);
@@ -226,9 +242,14 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
   if (lines[0]?.trim() !== 'true') return null;
   const prefix = (lines[1] ?? '').replace(/\r$/, '');
   const gitDir = (lines[2] ?? '').replace(/\r$/, '');
+  let config: GitConfigOverrides;
+  try {
+    config = repoFilterOverrides(await exec(GIT_CONFIG_LIST_ARGS, root));
+  } catch {
+    return { failed: true, gitDir };
+  }
   let out: string;
   try {
-    const config = repoFilterOverrides(await exec(GIT_CONFIG_LIST_ARGS, root));
     out = await exec(
       [
         'status',
@@ -244,8 +265,9 @@ export async function queryGitStatus(root: string, exec: GitExec = execGit): Pro
       root,
       config,
     );
-  } catch {
-    return null;
+  } catch (err) {
+    if (isOutputOverflow(err)) return { root, entries: [], head: await readHead(root, gitDir, exec), gitDir };
+    return { failed: true, gitDir };
   }
   return { root, entries: parsePorcelainZ(out, prefix), head: await headOf(out, root, gitDir, exec), gitDir };
 }
@@ -294,6 +316,24 @@ async function headOf(statusOut: string, root: string, gitDir: string, exec: Git
   const end = statusOut.indexOf('\0');
   const head = parseBranchHeader(end < 0 ? statusOut : statusOut.slice(0, end));
   if (head === null || !head.detached) return head;
+  return detachedHead(root, gitDir, exec);
+}
+
+/**
+ * 不经 status 单独读 HEAD(status 输出超限时):`symbolic-ref --short -q HEAD`(VSCode git 扩展 getHEAD 的 git 回退路径;
+ * 尚无提交的分支同样给分支名)→ 分支;不是符号引用(detached,退出 1)→ 同 headOf 的 detached 处理。
+ */
+export async function readHead(root: string, gitDir: string, exec: GitExec): Promise<GitHead | null> {
+  let name: string;
+  try {
+    name = (await exec(['symbolic-ref', '--short', '-q', 'HEAD'], root)).trim();
+  } catch {
+    return detachedHead(root, gitDir, exec);
+  }
+  return name === '' || /\s/.test(name) ? null : { name, detached: false };
+}
+
+async function detachedHead(root: string, gitDir: string, exec: GitExec): Promise<GitHead | null> {
   const rebaseBranch = await readRebaseBranch(gitDir);
   if (rebaseBranch) return { name: rebaseBranch, detached: false, rebasing: true };
   try {
@@ -307,7 +347,7 @@ async function headOf(statusOut: string, root: string, gitDir: string, exec: Git
 }
 
 export interface GitStatusService {
-  status(root: string): Promise<GitRepoSnapshot | null>;
+  status(root: string): Promise<GitRepoQueryResult>;
 }
 
 export function createGitStatusService(
@@ -329,15 +369,15 @@ export function createGitStatusService(
     else active--;
   };
 
-  const running = new Map<string, Promise<GitRepoSnapshot | null>>();
-  const queued = new Map<string, Promise<GitRepoSnapshot | null>>();
+  const running = new Map<string, Promise<GitRepoQueryResult>>();
+  const queued = new Map<string, Promise<GitRepoQueryResult>>();
 
   return {
     status(root) {
       const pending = queued.get(root);
       if (pending) return pending;
       const prev = running.get(root);
-      const self: { p?: Promise<GitRepoSnapshot | null> } = {};
+      const self: { p?: Promise<GitRepoQueryResult> } = {};
       const p = (async () => {
         await prev; // 无在跑时也让出一拍:此后 self.p 已赋值
         queued.delete(root);
@@ -365,7 +405,7 @@ export function makeGitStatusHandler(
   service: GitStatusService,
   getRoot: (windowId: number) => string | null,
 ) {
-  return (win: { readonly id: number }, expectedRoot: string): Promise<GitRepoSnapshot | null | GitStatusStale> => {
+  return (win: { readonly id: number }, expectedRoot: string): Promise<GitRepoQueryResult | GitStatusStale> => {
     const root = getRoot(win.id);
     return root === null || root !== expectedRoot ? Promise.resolve(GIT_STATUS_STALE) : service.status(root);
   };

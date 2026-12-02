@@ -5,7 +5,13 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { queryGitStatus, repoFilterOverrides } from '../../../electron/main/services/git-status.service';
+import {
+  queryGitStatus as queryRaw,
+  repoFilterOverrides,
+  type GitRepoSnapshot,
+} from '../../../electron/main/services/git-status.service';
+
+const queryGitStatus = (root: string) => queryRaw(root) as Promise<GitRepoSnapshot | null>;
 
 function hasGit(): boolean {
   try {

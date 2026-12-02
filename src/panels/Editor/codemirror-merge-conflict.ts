@@ -5,7 +5,8 @@
 // - 冲突识别:mergeConflictParser.ts scanDocument(经 src/lib/merge-conflict-markers 共用);区间换算(scanItemTolMergeConflictDescriptor:
 //   content = 标记行换行之后到下一标记行行首,range = `<<<<<<<` 行首到 `>>>>>>>` 行含换行)
 // - 接受:documentMergeConflict.ts applyEdit / replaceRangeWithContent(只剩换行 → 删空)、Both = 当前 + 传入
-// - 命令:commandHandler.ts(光标所在冲突 = range 含光标;next / previous 的 findConflictForNavigation;全部接受为一次编辑)
+// - 命令:commandHandler.ts(光标所在冲突 = range 含光标;next / previous 的 findConflictForNavigation;全部接受为一次编辑);
+//   next / previous 的 revealRange(range, Default) 按 viewLines.ts _computeScrollTopToRevealRange 的 Simple 分支(conflictReveal)
 // - 增量:mergeConflictParser.ts mayHaveAddedConflict + documentTracker 的 conflictFreeVersions(无冲突的文档,单处短编辑不可能
 //   引入标记 → 不重扫);另加 Continuo 的快路径:改动前后涉及的行都不是标记行 → 结果不变,只平移位置(有冲突的大文件逐键输入不重扫)
 // - 装饰:mergeDecorator.ts(整行底色;标记行 / 分隔线画 merge.border 边框,标记行文字用正文色,后缀「(当前更改)」「(传入的更改)」)
@@ -266,9 +267,37 @@ function navigate(forward: boolean): Command {
       warn('panels.editor.merge_conflict.no_other');
       return false;
     }
-    view.dispatch({ selection: EditorSelection.cursor(target.from), effects: EditorView.scrollIntoView(target.from, { y: 'center' }) });
+    // VSCode commandHandler.navigate:光标到冲突首行,revealRange(冲突范围, Default)
+    const top = view.lineBlockAt(target.from).top;
+    const bottom = view.lineBlockAt(Math.max(target.from, target.to - 1)).bottom;
+    const visTop = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
+    const reveal = conflictReveal({ top, bottom }, { top: visTop, bottom: visTop + view.scrollDOM.clientHeight });
+    view.dispatch({
+      selection: EditorSelection.cursor(target.from),
+      effects:
+        reveal === 'start'
+          ? EditorView.scrollIntoView(target.from, { y: 'start', yMargin: 0 })
+          : reveal === 'end'
+            ? // VSCode Simple 底部多留一行(paddingBottom += lineHeight)
+              EditorView.scrollIntoView(Math.max(target.from, target.to - 1), { y: 'end', yMargin: view.defaultLineHeight })
+            : [],
+    });
     return true;
   };
+}
+
+/**
+ * 冲突块(文档内纵向像素范围)相对可视区的滚动方式 —— VSCode revealRange Default(VerticalRevealType.Simple,
+ * viewLines._computeScrollTopToRevealRange + _computeMinimumScrolling):整块已可见 → 不滚;块比可视区高 → 顶部对齐;
+ * 否则最小滚动:在上方 → 顶部对齐,在下方 → 底部对齐(其下多留一行,同 VSCode)。
+ */
+export function conflictReveal(
+  box: { readonly top: number; readonly bottom: number },
+  visible: { readonly top: number; readonly bottom: number },
+): 'none' | 'start' | 'end' {
+  if (box.top >= visible.top && box.bottom <= visible.bottom) return 'none';
+  if (box.bottom - box.top > visible.bottom - visible.top || box.top < visible.top) return 'start';
+  return 'end';
 }
 
 /** 命令 id(VSCode merge-conflict 扩展同名)→ 实现。 */

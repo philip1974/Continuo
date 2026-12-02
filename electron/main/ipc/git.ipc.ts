@@ -2,7 +2,7 @@
 //(入参的 root 只用来与登记根比对,不符 → STALE)。
 // 工作区信任:本窗口文件夹未受信任(受限模式)→ 不跑任何 git 子进程,回 null(无装饰);信任状态未求出时等它求出;
 // 信任服务未注册 → 同样按不受信任处理(fail-closed)。VSCode 受限模式下 git 扩展不激活(不支持不受信任的工作区)。
-// 查询成功 → 对本窗口挂上 git 目录监听(git-dir-watch.service,VSCode DotGitWatcher),变化推 git:repo-changed;
+// 查询成功 / 本轮失败(仍是仓库)→ 对本窗口挂上 git 目录监听(git-dir-watch.service,VSCode DotGitWatcher),变化推 git:repo-changed;
 // 非仓库 / 受限模式 → 释放;关窗由 index.ts 调 releaseGitDirWatch。
 // 逻辑在 services/git-status.service(可单测)。BDD: src/__tests__/explorer-git-decorations/、src/__tests__/workspace-trust/、
 // src/__tests__/statusbar-git-branch/
@@ -12,10 +12,10 @@ import { BrowserWindow } from 'electron';
 import { z } from 'zod';
 import { safeHandleWithWindow } from '../safe-handle';
 import { ERROR_CODES } from '../../shared/error-codes';
-import { GIT_CHANNELS, type GitStatusResult, type GitStatusStale } from '../../shared/git-status';
+import { GIT_CHANNELS, GIT_STATUS_FAILED, type GitStatusResult, type GitStatusStale } from '../../shared/git-status';
 import { ROOT_MAX } from '../../shared/window-create-schema';
 import { getWorkspaceRoot } from '../services/window-workspace-roots.service';
-import { createGitStatusService, makeGitStatusHandler, type GitRepoSnapshot } from '../services/git-status.service';
+import { createGitStatusService, makeGitStatusHandler, type GitRepoQueryResult } from '../services/git-status.service';
 import {
   createGitDirWatchRegistry,
   type GitDirWatcherCreator,
@@ -41,13 +41,13 @@ export function gateGitByWorkspaceTrust<R>(
 }
 
 /**
- * 查询结果 → 本窗口的 git 目录监听:快照 → ensure(gitDir);null(非仓库 / 受限模式 / 失败)→ release;STALE 不动。
- * 查询期间窗口已关(isAlive=false)→ 不再挂。发给 renderer 的快照去掉 gitDir。
+ * 查询结果 → 本窗口的 git 目录监听:快照 / 本轮失败(仍是仓库)→ ensure(gitDir);null(非仓库 / 受限模式)→ release;STALE 不动。
+ * 查询期间窗口已关(isAlive=false)→ 不再挂。发给 renderer 的快照去掉 gitDir,失败只回 GIT_STATUS_FAILED。
  * 监听按窗口只有一份:查询期间本窗口换了根(旧根慢查询迟到),或之后又发起了同根的更新查询 → 结果照常返回,不动监听
  *(否则会换回旧仓库 / 释放掉新根的监听)。
  */
 export function watchGitDirOnStatus(
-  handle: GitHandler<GitRepoSnapshot | null | GitStatusStale>,
+  handle: GitHandler<GitRepoQueryResult | GitStatusStale>,
   registry: Pick<GitDirWatchRegistry, 'ensure' | 'release'>,
   isAlive: (windowId: number) => boolean,
   getRoot: (windowId: number) => string | null,
@@ -58,7 +58,7 @@ export function watchGitDirOnStatus(
     const token = {};
     if (getRoot(win.id) === expectedRoot) latest.set(win.id, token);
     let mine = false;
-    let r: GitRepoSnapshot | null | GitStatusStale;
+    let r: GitRepoQueryResult | GitStatusStale;
     try {
       r = await handle(win, expectedRoot);
     } finally {
@@ -71,8 +71,13 @@ export function watchGitDirOnStatus(
       return null;
     }
     if ('stale' in r) return r;
+    const watch = current && isAlive(win.id);
+    if ('failed' in r) {
+      if (watch) registry.ensure(win.id, r.gitDir);
+      return GIT_STATUS_FAILED;
+    }
     const { gitDir, ...snapshot } = r;
-    if (current && isAlive(win.id)) registry.ensure(win.id, gitDir);
+    if (watch) registry.ensure(win.id, gitDir);
     return snapshot;
   };
 }

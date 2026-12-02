@@ -1,7 +1,7 @@
 // BDD: explorer-git-decorations / main 侧 git 状态:XY → 装饰、porcelain -z 解析、真实仓库查询、静默失败、只读 env、并发与合并、根取自窗口
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -11,10 +11,14 @@ import {
   gitStatusEnv,
   makeGitStatusHandler,
   parsePorcelainZ,
-  queryGitStatus,
+  queryGitStatus as queryRaw,
   type GitExec,
   type GitRepoSnapshot,
 } from '../../../electron/main/services/git-status.service';
+
+/** 成功快照 / null 的用例按快照取字段(本轮失败的 failed 结果在「静默失败」里按值比较)。 */
+const queryGitStatus = (root: string, exec?: GitExec) => queryRaw(root, exec) as Promise<GitRepoSnapshot | null>;
+const entriesOf = async (p: Promise<unknown>) => ((await p) as GitRepoSnapshot | null)?.entries;
 import { GIT_STATUS_STALE } from '../../../electron/shared/git-status';
 import { buildGitDecorationIndex, gitDecorationOf } from '../../panels/Explorer/git-decorations';
 
@@ -41,7 +45,9 @@ describe('XY 状态码 → 装饰', () => {
     ['D ', 'deleted', 'D'],
     [' D', 'deleted', 'D'],
     ['R ', 'renamed', 'R'],
-    ['C ', 'renamed', 'C'],
+    // 第 171 轮 B 组:复制单独成类(此前归 renamed,提示「已重命名」与字母 C 不符;VSCode「Index Copied」)
+    ['C ', 'copied', 'C'],
+    ['CM', 'modified', 'M'],
     ['UU', 'conflict', '!'],
     ['AA', 'conflict', '!'],
     ['DD', 'conflict', '!'],
@@ -181,6 +187,17 @@ describe.skipIf(!hasGit())('真实仓库', () => {
     expect(statSync(index).mtimeMs).toBe(before);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('index 读不了(chmod 000)→ failed 而非 null;恢复后照常', async () => {
+    const index = path.join(repo, '.git/index');
+    chmodSync(index, 0o000);
+    try {
+      expect(await queryGitStatus(repo)).toEqual({ failed: true, gitDir: realpathSync(path.join(repo, '.git')) });
+    } finally {
+      chmodSync(index, 0o644);
+    }
+    expect((await queryGitStatus(repo))?.head?.name).toBeTruthy();
+  });
+
   it('不是仓库 → null', async () => {
     const plain = mkdtempSync(path.join(tmpdir(), 'git-deco-plain-'));
     try {
@@ -207,12 +224,49 @@ describe('静默失败', () => {
     expect(calls).toEqual(['rev-parse']);
   });
 
-  it('status 失败(超时 / 超限)→ null', async () => {
+  // 第 171 轮 B 组:此前与「不是仓库」同为 null,renderer 收到即清空全部装饰与状态栏分支
+  it('是仓库但 status 失败(超时 / index 读不了)→ failed(带 gitDir),不是 null', async () => {
     const exec: GitExec = async (args) => {
-      if (args[0] === 'rev-parse') return 'true\n\n';
-      throw new Error('killed');
+      if (args[0] === 'rev-parse') return 'true\n\n/w/.git\n';
+      if (args[0] === 'config') return '';
+      throw Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' });
     };
-    expect(await queryGitStatus('/w', exec)).toBeNull();
+    expect(await queryGitStatus('/w', exec)).toEqual({ failed: true, gitDir: '/w/.git' });
+  });
+
+  it('读配置失败 → failed(fail-closed:不跑 status)', async () => {
+    const calls: string[] = [];
+    const exec: GitExec = async (args) => {
+      calls.push(args[0]!);
+      if (args[0] === 'rev-parse') return 'true\n\n/w/.git\n';
+      throw new Error('config failed');
+    };
+    expect(await queryGitStatus('/w', exec)).toEqual({ failed: true, gitDir: '/w/.git' });
+    expect(calls).toEqual(['rev-parse', 'config']);
+  });
+
+  it('status 输出超限 → 本轮无装饰,HEAD 经 symbolic-ref 单独读(分支项照常)', async () => {
+    const overflow = () => Object.assign(new RangeError('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+    const branch: GitExec = async (args) => {
+      if (args[0] === 'rev-parse') return 'true\n\n/w/.git\n';
+      if (args[0] === 'config') return '';
+      if (args[0] === 'symbolic-ref') return 'feature/x\n';
+      throw overflow();
+    };
+    expect(await queryGitStatus('/w', branch)).toEqual({
+      root: '/w',
+      entries: [],
+      head: { name: 'feature/x', detached: false },
+      gitDir: '/w/.git',
+    });
+    const detached: GitExec = async (args) => {
+      if (args[0] === 'rev-parse' && args.includes('--show-prefix')) return 'true\n\n/w/.git\n';
+      if (args[0] === 'rev-parse') return '0123456789abcdef0123456789abcdef01234567\n';
+      if (args[0] === 'config') return '';
+      if (args[0] === 'symbolic-ref') throw new Error('exit 1');
+      throw overflow();
+    };
+    expect((await queryGitStatus('/w', detached))?.head).toEqual({ name: '01234567', detached: true });
   });
 });
 
@@ -270,13 +324,13 @@ describe('并发与合并', () => {
     pending[0]!.resolve('true\n\n');
     await flush();
     pending[1]!.resolve(' M a\0');
-    expect((await a)?.entries).toEqual([['a', 'modified', 'M']]);
+    expect(await entriesOf(a)).toEqual([['a', 'modified', 'M']]);
     await flush();
     expect(pending).toHaveLength(3); // 排队那次开始
     pending[2]!.resolve('true\n\n');
     await flush();
     pending[3]!.resolve('?? b\0');
-    expect((await b)?.entries).toEqual([['b', 'untracked', 'U']]);
+    expect(await entriesOf(b)).toEqual([['b', 'untracked', 'U']]);
   });
 
   it('全局并发上限:超出的根等待空位', async () => {

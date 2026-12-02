@@ -4,7 +4,15 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { parseBranchHeader, queryGitStatus, type GitExec } from '../../../electron/main/services/git-status.service';
+import {
+  parseBranchHeader,
+  queryGitStatus as queryRaw,
+  type GitExec,
+  type GitRepoSnapshot,
+} from '../../../electron/main/services/git-status.service';
+
+/** 这里只关心成功快照与 null(本轮失败的 failed 结果由 explorer-git-decorations 覆盖)。 */
+const queryGitStatus = (root: string, exec?: GitExec) => queryRaw(root, exec) as Promise<GitRepoSnapshot | null>;
 
 function hasGit(): boolean {
   try {

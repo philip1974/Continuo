@@ -23,12 +23,13 @@ export interface GitDecorationIndex {
   readonly folders: ReadonlyMap<string, GitStatusKind>;
 }
 
-/** 文件夹继承颜色时多个子项种类的优先级(高者胜):冲突 > 修改 > 新增 > 重命名 > 未跟踪。 */
+/** 文件夹继承颜色时多个子项种类的优先级(高者胜):冲突 > 修改 > 新增 > 重命名 / 复制 > 未跟踪。 */
 const PROPAGATE_PRIORITY: Partial<Record<GitStatusKind, number>> = {
   conflict: 5,
   modified: 4,
   added: 3,
   renamed: 2,
+  copied: 2,
   untracked: 1,
 };
 
@@ -116,6 +117,8 @@ export const GIT_KIND_TEXT_CLASS: Record<GitStatusKind, string> = {
   modified: 'text-git-modified',
   added: 'text-git-added',
   renamed: 'text-git-untracked',
+  // VSCode INDEX_COPIED 与 INDEX_RENAMED 同用 gitDecoration.renamedResourceForeground
+  copied: 'text-git-untracked',
   untracked: 'text-git-untracked',
   deleted: 'text-git-deleted',
   conflict: 'text-git-conflict',
@@ -127,6 +130,7 @@ export const GIT_KIND_LABEL_KEY: Record<GitStatusKind, string> = {
   modified: 'panels.explorer.git.modified',
   added: 'panels.explorer.git.added',
   renamed: 'panels.explorer.git.renamed',
+  copied: 'panels.explorer.git.copied',
   untracked: 'panels.explorer.git.untracked',
   deleted: 'panels.explorer.git.deleted',
   conflict: 'panels.explorer.git.conflict',

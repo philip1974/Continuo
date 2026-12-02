@@ -101,10 +101,12 @@ function createSource(root: string): Source {
           return;
         }
         staleRetries = 0;
+        // 是仓库但本轮失败(超时 / index 暂时读不了):保留上一份装饰与 HEAD(VSCode status 失败不动已有状态)
+        if (r.data !== null && 'failed' in r.data) return;
         if (r.data === null) setIndex(null, null);
         else if (pathEquals(r.data.root, root)) setIndex(buildGitDecorationIndex(r.data.entries), r.data.head ?? null);
       } catch {
-        // 静默:git 装饰是增强信息,取不到就不显示(保留上一份)
+        // 静默:IPC 本身出错同样保留上一份
       } finally {
         inFlight = false;
         if (rerun && !disposed) {
@@ -211,7 +213,7 @@ function catchUp(source: Source): void {
  * 数据源 —— 首个使用方登记时取一次;根内的 fs 变化(复用资源管理器的 fs watch 广播,含仅内容变化)、git 目录变化(git:repo-changed)、编辑器保存、窗口获焦后
  * 防抖刷新;本根的工作区信任状态变化后同样刷新(受限模式下 main 不跑 git、回 null)。单飞:在途时再触发只记一次,完成后补跑。只要还有一个可见的使用方就照常刷新;全部不可见期间只记脏,任一方再次
  * 可见时补一次。最后一个使用方离开即停止监听、丢弃快照。enabled=false(该处装饰全关)→ 本使用方不登记、返回 null。
- * 非仓库 / 未装 git / 失败 → null(静默)。git 在 main 异步执行(超时 + 并发上限),这里只建索引。查询带上根,main 登记的根
+ * 非仓库 / 未装 git → null(静默);是仓库但某轮查询失败 → 保留上一份。git 在 main 异步执行(超时 + 并发上限),这里只建索引。查询带上根,main 登记的根
  * 与之不符 → STALE,按 GIT_STALE_RETRY_MS 有限次重试(换根后装饰不必等获焦 / 文件变化)。
  * BDD: src/__tests__/explorer-git-decorations/、src/__tests__/editor-search-git-decorations/
  */
@@ -223,7 +225,7 @@ export function useGitStatus(root: string, enabled: boolean, visible: boolean): 
 
 /**
  * 工作区根的当前 HEAD(状态栏分支项),与资源管理器 / tab / 搜索共用同一数据源与刷新链路(切分支改写 `.git/HEAD` → main 的 git 目录
- * 监听推 git:repo-changed,防抖刷新;获焦同样刷新)。非仓库 / 受限模式 / 失败 → null。BDD: src/__tests__/statusbar-git-branch/
+ * 监听推 git:repo-changed,防抖刷新;获焦同样刷新)。非仓库 / 受限模式 → null;某轮查询失败保留上一份;status 输出超限仍单独读 HEAD。BDD: src/__tests__/statusbar-git-branch/
  */
 export function useGitHead(root: string | null, visible: boolean): GitHead | null {
   useGitConsumer(root ?? '', root !== null, visible);

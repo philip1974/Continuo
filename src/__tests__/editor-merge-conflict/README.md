@@ -51,7 +51,10 @@
 ### 命令(进命令面板,类别「Merge Conflict / 合并冲突 / 병합 충돌」,VSCode 无默认键 → 不绑键)
 - `merge-conflict.accept.current` / `.incoming` / `.both`:光标所在冲突(两端都算);不在冲突内 → 提示「Editor cursor is not within a merge conflict」
 - `merge-conflict.accept.all-current` / `all-incoming` / `all-both`:一次编辑接受全部;没有冲突 → 「No merge conflicts found in this file」
-- `merge-conflict.next` / `previous`:光标移到冲突首行并滚入视图,越过光标所在冲突,到头循环;只有一个且光标在其中 → 「No other merge conflicts within this file」
+- `merge-conflict.next` / `previous`:光标移到冲突首行,越过光标所在冲突,到头循环;只有一个且光标在其中 → 「No other merge conflicts within this file」
+- 滚动照 VSCode `commandHandler.navigate` 的 `revealRange(conflict.range, Default)`(viewLines `_computeScrollTopToRevealRange` Simple):
+  目标冲突整块已在可视区内 → 不滚动;块比可视区高或在上方 → 顶部对齐;在下方 → 最小滚动到底部对齐、其下多留一行(第 171 轮 B 组,
+  此前总把首行滚到正中;`conflictReveal`)。「是否已可见」按整块判断,不计 VSCode 底部那一行余量
 
 ### 颜色(`merge-conflict-colors.spec.ts`)
 - 亮 / 暗:VSCode 默认(当前 `#40c8ae`、传入 `#40a6ff` 50% 标记行 / 20% 内容,共同祖先 `#606060` 40% / 16%),内容行(暗色另含标记行)

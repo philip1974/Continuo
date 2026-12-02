@@ -1,11 +1,16 @@
 // BDD: explorer-git-decorations / 快照 → 每行装饰:文件字母、文件夹继承颜色(无字母)、删除 / 忽略不传播、整目录未跟踪 / 忽略
 import { describe, expect, it } from 'vitest';
 import {
+  GIT_KIND_LABEL_KEY,
+  GIT_KIND_TEXT_CLASS,
   buildGitDecorationIndex,
   gitDecorationOf,
   gitRelPath,
 } from '../../panels/Explorer/git-decorations';
 import type { GitStatusEntry } from '../../../electron/shared/git-status';
+import { en } from '../../../electron/shared/i18n-locales/en';
+import { zh } from '../../../electron/shared/i18n-locales/zh';
+import { ko } from '../../../electron/shared/i18n-locales/ko';
 
 const idx = (entries: GitStatusEntry[]) => buildGitDecorationIndex(entries);
 
@@ -43,6 +48,23 @@ describe('文件夹继承子项颜色(不显示字母)', () => {
       ['src/x.log', 'ignored', ''],
     ]);
     expect(gitDecorationOf(i, 'src', true)).toBeNull();
+  });
+
+  // 第 171 轮 B 组:复制(C)单独成类,提示「已复制」(VSCode「Index Copied」),颜色与继承优先级同重命名
+  it('复制:提示文案独立于重命名;颜色同重命名;向上传播,高于未跟踪', () => {
+    expect(GIT_KIND_LABEL_KEY.copied).toBe('panels.explorer.git.copied');
+    expect(GIT_KIND_LABEL_KEY.copied).not.toBe(GIT_KIND_LABEL_KEY.renamed);
+    expect(GIT_KIND_TEXT_CLASS.copied).toBe(GIT_KIND_TEXT_CLASS.renamed);
+    for (const loc of [en, zh, ko] as Record<string, string>[]) {
+      expect(loc['panels.explorer.git.copied']).toBeTruthy();
+      expect(loc['panels.explorer.git.copied']).not.toBe(loc['panels.explorer.git.renamed']);
+    }
+    const i = idx([
+      ['src/c.ts', 'copied', 'C'],
+      ['src/u.ts', 'untracked', 'U'],
+    ]);
+    expect(gitDecorationOf(i, 'src/c.ts', false)).toEqual({ kind: 'copied', letter: 'C' });
+    expect(gitDecorationOf(i, 'src', true)).toEqual({ kind: 'copied', letter: '' });
   });
 });
 

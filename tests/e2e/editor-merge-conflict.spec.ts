@@ -67,6 +67,9 @@ function conflictedRepo(): string {
   // 第 200 行的冲突(点接受后视图不跳回文件开头的光标)
   const lead = Array.from({ length: 199 }, (_, i) => `export const w${i} = ${i};`).join('\n');
   writeFileSync(path.join(repo, 'far.ts'), `${lead}\n${conflictTs}export const end = 0;\n`);
+  // 第 100 行起两个相邻冲突 + 第 400 行一个远处冲突(next / previous 的滚动方式)
+  const gap = (n: number, p: string) => Array.from({ length: n }, (_, i) => `export const ${p}${i} = ${i};`).join('\n');
+  writeFileSync(path.join(repo, 'near.ts'), `${gap(99, 'p')}\n${conflictTs}${gap(3, 'q')}\n${conflictTs}${gap(290, 'r')}\n${conflictTs}${gap(50, 's')}\n`);
   writeFileSync(path.join(repo, 'tpl.ts'),`const fixture = \`a\n${conflictTs.slice(0, -1)}\`;\nexport function after(n: number): string {\n  return "x" + n; // note\n}\n`);
   return repo;
 }
@@ -120,6 +123,71 @@ test('第 200 行的冲突:光标在文件开头时点接受,视图不跳回光�
     const after = await scroller.evaluate((el) => el.scrollTop);
     expect(Math.abs(after - before)).toBeLessThan(60);
     await expect(win.locator('footer [data-statusbar-selection]')).toHaveText(/^\D*1\D/); // 光标不动
+  } finally {
+    await close();
+  }
+});
+
+// 第 171 轮 B 组:next / previous 此前总把目标冲突滚到视口正中;VSCode revealRange(冲突范围, Default):已可见不滚,否则最小滚动使整块可见
+test('next / previous:目标冲突已整块可见时不滚动(scrollTop 不变);远处冲突滚到整块可见', async () => {
+  test.setTimeout(90_000);
+  const { win, close } = await open();
+  try {
+    await openWorkspaceFile(win, ['near.ts']);
+    await expect(content(win)).toContainText('export const p0', { timeout: 10_000 });
+    await content(win).click();
+    await win.keyboard.press('ControlOrMeta+Home');
+    // 两个相邻冲突(第 100 行起)滚到视口上部;光标留在第 1 行
+    await content(win).evaluate((el) => {
+      type View = {
+        state: { doc: { line(n: number): { from: number } } };
+        lineBlockAt(p: number): { top: number };
+        scrollDOM: HTMLElement;
+      };
+      const view = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+      view.scrollDOM.scrollTop = view.lineBlockAt(view.state.doc.line(100).from).top - 40;
+    });
+    const scroller = win.locator('.cm-scroller').first();
+    await expect(actions(win).first()).toBeVisible();
+    await win.waitForTimeout(300);
+    const before = await scroller.evaluate((el) => el.scrollTop);
+    expect(before).toBeGreaterThan(500);
+    const sel = win.locator('footer [data-statusbar-selection]');
+    await exec(win, 'merge-conflict.next');
+    await expect(sel).toHaveText(/^\D*100\D/);
+    await win.waitForTimeout(300);
+    expect(await scroller.evaluate((el) => el.scrollTop)).toBe(before);
+    await exec(win, 'merge-conflict.next');
+    await expect(sel).toHaveText(/^\D*108\D/);
+    await win.waitForTimeout(300);
+    expect(await scroller.evaluate((el) => el.scrollTop)).toBe(before);
+    await exec(win, 'merge-conflict.previous');
+    await expect(sel).toHaveText(/^\D*100\D/);
+    await win.waitForTimeout(300);
+    expect(await scroller.evaluate((el) => el.scrollTop)).toBe(before);
+    // 远处(第 403 行)的冲突:滚过去后整块(<<<<<<< 到 >>>>>>>)都在视口内
+    await exec(win, 'merge-conflict.next');
+    await exec(win, 'merge-conflict.next');
+    await expect(sel).toHaveText(/^\D*403\D/);
+    await win.waitForTimeout(300);
+    const box = await content(win).evaluate((el) => {
+      type View = {
+        state: { doc: { line(n: number): { from: number } } };
+        lineBlockAt(p: number): { top: number; bottom: number };
+        scrollDOM: HTMLElement;
+        documentTop: number;
+      };
+      const view = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+      const visTop = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
+      return {
+        top: view.lineBlockAt(view.state.doc.line(403).from).top,
+        bottom: view.lineBlockAt(view.state.doc.line(407).from).bottom,
+        visTop,
+        visBottom: visTop + view.scrollDOM.clientHeight,
+      };
+    });
+    expect(box.top).toBeGreaterThanOrEqual(box.visTop - 1);
+    expect(box.bottom).toBeLessThanOrEqual(box.visBottom + 1);
   } finally {
     await close();
   }
