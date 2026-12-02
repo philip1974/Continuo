@@ -1129,6 +1129,9 @@ describe('任意两种块变成相邻', () => {
     expect(checked).toBeGreaterThan(PAIR_BLOCKS.length ** 2 * 0.9);
   }, 600_000);
 
+  // 守护用例(第 137 轮审计 A2-3:回退 isEmptyParagraph 后仍通过,无鉴别力):引用 / 列表项里改了子块,整个容器(引用 / 列表项)
+  // 都按 remark 写(列表逐项、只按项配对,不按项里的子块配对),相邻列表换符号由 remark 处理,不经过 isEmptyParagraph。
+  // 有鉴别力的是上面顶层的「夹在中间的段落换成只含硬换行」;这里守护嵌套时同样不并成一个列表、不报告写不出
   it('引用 / 列表项里两个列表之间的段落换成只含硬换行后保存:两个列表不并成一个,不报告写不出', async () => {
     for (const doc of ['> - a\n>\n> MIDDLE\n>\n> - b\n', '- x\n\n  - a\n\n  MIDDLE\n\n  - b\n', '> 1. a\n>\n> MIDDLE\n>\n> 2. b\n']) {
       const o = await open(doc);

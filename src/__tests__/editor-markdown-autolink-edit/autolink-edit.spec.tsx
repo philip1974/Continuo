@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Crepe } from '@milkdown/crepe';
 import { undo } from '@milkdown/kit/prose/history';
+import { Mark } from '@milkdown/kit/prose/model';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { configureMarkdownStyle } from '../../panels/Editor/milkdown-markdown-style';
@@ -221,6 +222,29 @@ for (const verbatim of [true, false]) {
       }
     });
 
+    // 第 137 轮审计 A2-2:代码块转成段落 / 标题(setBlockType,也是结构性 ReplaceAroundStep)—— 原本不可链接的文字变得可链接,
+    // 按 GFM 补链接(保存成裸链接,不转义成 `https\://…` / `www\.…`);标题 id 同步、段落改标题(内容类型不变)仍不补
+    it('代码块转成段落(⌘⌥0)/ 标题 → 里面的网址补链接,保存成裸链接', async () => {
+      for (const make of ['paragraph', 'heading'] as const) {
+        const { crepe, view } = await open('Intro\n\n```\nsee https://e.com/p and www.x.org\n```\n\nAfter\n', verbatim);
+        expect(links(view)).toEqual([]);
+        let at = -1;
+        view.state.doc.forEach((node, pos) => {
+          if (node.type.name === 'code_block') at = pos;
+        });
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at + 2)));
+        const type = view.state.schema.nodes[make]!;
+        view.dispatch(view.state.tr.setBlockType(at + 1, at + 1, type, make === 'heading' ? { level: 2 } : null));
+        expect(view.state.doc.child(1).type.name, make).toBe(make);
+        expect(links(view), make).toEqual([
+          ['https://e.com/p', 'https://e.com/p'],
+          ['www.x.org', 'http://www.x.org'],
+        ]);
+        const prefix = make === 'heading' ? '## ' : '';
+        expect(crepe.getMarkdown(), make).toBe(`Intro\n\n${prefix}see https://e.com/p and www.x.org\n\nAfter\n`);
+      }
+    });
+
     it('撤销 → 文字与地址一起回到原样', async () => {
       const { crepe, view } = await open(PARA, verbatim);
       typeAfter(view, 'https://example.com', '/p');
@@ -389,6 +413,28 @@ it('整块重写:`<…>` 不成立的同文链接写成 `[文字](地址)`', asy
   expect(out).toBe('Mail ，[a@example.-om](mailto:a@example.-om) now!\n');
   expect(await savedLinks(out)).toEqual(links(view));
 });
+
+// 第 137 轮审计 A2-1(性能):一段里有很多 `[文字](地址)` 时,段末打字的跟随判定须近线性(此前每段链接都与编辑前的全部链接段
+// 逐个比 mark → 平方增长,N = 600 时每键 ~80ms、N = 1500 时 ~500ms)。计 Mark.eq 调用次数(不依赖机器快慢):链接数翻倍,次数
+// 也只约翻倍(平方增长是 4 倍)
+it('一段里很多 `[文字](地址)` + 末尾裸链接,段末打字:判定次数随链接数近线性增长,保存正确', async () => {
+  const eqCalls = async (n: number): Promise<number> => {
+    const parts = Array.from({ length: n }, (_, k) => `[t${k}](https://e.com/${k}%3)`);
+    const { crepe, view } = await open(`${parts.join(' ')} https://e.com/end\n`);
+    const spy = vi.spyOn(Mark.prototype, 'eq');
+    for (const ch of 'abcde') typeAt(view, view.state.doc.firstChild!.nodeSize - 1, ch);
+    const calls = spy.mock.calls.length;
+    spy.mockRestore();
+    expect(links(view).at(-1)).toEqual(['https://e.com/endabcde', 'https://e.com/endabcde']);
+    expect(crepe.getMarkdown()).toBe(`${parts.join(' ')} https://e.com/endabcde\n`);
+    for (const c of editors.splice(0)) await c.destroy();
+    document.body.innerHTML = '';
+    return calls;
+  };
+  const small = await eqCalls(150);
+  const large = await eqCalls(300);
+  expect(large / small).toBeLessThan(2.6);
+}, 120_000);
 
 function rng(seed: number): () => number {
   let s = seed >>> 0;
