@@ -58,6 +58,7 @@ import { setLocale, t } from '@/i18n';
 import { useEditorStore } from '../../stores/editor.store';
 import { FolderTree } from '../../panels/Explorer/FolderTree';
 import { useAutoSave } from '../../panels/Editor/useAutoSave';
+import { isAutoSaveHeld } from '../../panels/Editor/autosave-hold';
 
 const row = (container: HTMLElement, p: string) => container.querySelector(`[title="${p}"]`) as HTMLElement | null;
 
@@ -204,6 +205,32 @@ describe('有未保存修改的文件:移到废纸篓失败 → 永久删除', (
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(saveToDisk).not.toHaveBeenCalled();
+  });
+
+  // 第 144 轮:文件树以 key={root} 挂载,换根 / 关闭文件夹即卸载;卸载后才回来的 FS_TRASH_FAILED 不再弹框,
+  // 否则框的暂停取得于卸载清理之后,永不释放 → 该文件的自动保存静默停到窗口重载。
+  it('移到废纸篓在途时文件树卸载 → 失败回来后不弹永久删除框,该文件的自动保存不再被暂停', async () => {
+    let finishTrash!: (r: { ok: false; code: string; message: string }) => void;
+    vi.mocked(coApi.fs.trash).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishTrash = resolve;
+        }),
+    );
+    await deleteRow('/work/a.txt');
+    const first = await screen.findByRole('alertdialog');
+    act(() => {
+      fireEvent.click(within(first).getByRole('button', { name: '移到废纸篓' }));
+    });
+    await waitFor(() => expect(coApi.fs.trash).toHaveBeenCalled());
+    expect(isAutoSaveHeld('/work/a.txt')).toBe(true);
+    cleanup();
+    await act(async () => {
+      finishTrash({ ok: false, code: 'FS_TRASH_FAILED', message: 'trash failed' });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(isAutoSaveHeld('/work/a.txt')).toBe(false);
   });
 
   it('取消永久删除 → 自动保存恢复,仍脏照常保存', async () => {

@@ -20,6 +20,7 @@ describe('transferEntriesInto · onCopied', () => {
       },
       makeUniqueDestPicker: async (dir) => (name) => `${dir}/${name}`,
       refreshDir: vi.fn(),
+      refreshReplaced: vi.fn(),
       onMoved: vi.fn(),
       onCopied,
       onItemFailed: vi.fn(),

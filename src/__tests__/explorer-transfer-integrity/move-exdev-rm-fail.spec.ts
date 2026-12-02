@@ -74,6 +74,7 @@ describe('transferEntriesInto — 某项失败仍刷新目标与源父目录', (
       } as never,
       makeUniqueDestPicker: async (dir) => (name) => `${dir}/${name}`,
       refreshDir,
+      refreshReplaced: vi.fn(),
       onMoved,
       onItemFailed: vi.fn(),
       onException: vi.fn(),

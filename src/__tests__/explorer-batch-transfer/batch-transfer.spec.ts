@@ -39,6 +39,7 @@ function makeDeps(over: {
       over.picker ?? (async (destDir: string) => (name: string) => `${destDir}/${name}`),
     ),
     refreshDir: vi.fn((dir: string) => void events.push(`refresh:${dir}`)),
+    refreshReplaced: vi.fn((p: string) => void events.push(`refreshReplaced:${p}`)),
     onMoved: vi.fn((src: string, dest: string) => void events.push(`moved:${src}->${dest}`)),
     onItemFailed: vi.fn((src: string, code: string) => void events.push(`failed:${src}:${code}`)),
     onException: vi.fn(() => void events.push('exception')),
@@ -232,6 +233,31 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
       ['/a.ts', '/src/a.ts'],
       ['/b.ts', '/src/b.ts'],
     ]);
+  });
+
+  // 第 144 轮:替换同名文件夹后目标目录的列表不变(仍是 lib),只刷新目标目录看不出内容换了;watcher 对被替换目录自身的事件
+  // 可能被合并成「仅内容变化」而丢掉(Linux 的 inotify 还跟着旧 inode 进了废纸篓)→ 树一直显示原子项。由操作本身负责刷新。
+  it('替换 → 结束时刷新被替换的路径(其下已缓存的子树),在目标目录与源父目录的刷新之后', async () => {
+    const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/src': ['lib'] }), overwrite: 'replace' });
+    await transferEntriesInto('move', ['/lib', '/b.ts'], '/src', deps);
+    expect(spies.refreshReplaced.mock.calls).toEqual([['/src/lib']]);
+    expect(events.at(-1)).toBe('refreshReplaced:/src/lib');
+  });
+
+  it('替换:目标已进废纸篓但移动失败 → 同样刷新被替换的路径(树不留已不存在的原子项)', async () => {
+    const { deps, spies } = makeDeps({
+      picker: reservingPicker({ '/src': ['lib'] }),
+      overwrite: 'replace',
+      move: async () => fail('FS_IO'),
+    });
+    await transferEntriesInto('move', ['/lib'], '/src', deps);
+    expect(spies.refreshReplaced.mock.calls).toEqual([['/src/lib']]);
+  });
+
+  it('不替换(无同名)→ 不刷新任何被替换路径', async () => {
+    const { deps, spies } = makeDeps({ picker: reservingPicker({}), overwrite: 'replace' });
+    await transferEntriesInto('move', ['/lib'], '/src', deps);
+    expect(spies.refreshReplaced).not.toHaveBeenCalled();
   });
 
   it('取消 → 整批不动:不进废纸篓、不移动、不问未保存、不刷新', async () => {

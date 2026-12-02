@@ -80,5 +80,21 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
 12. 照 VSCode `fileActions.ts` `pasteFileHandler`(复制与剪切同):粘贴有成功项 → 逐级展开第一个结果的父目录,选中它、设为树焦点项并滚动入视野
     (`explorerService.select(firstTarget)`;同新建 / 撤销后的定位机制,DOM 焦点已在树外不拉回);只粘贴了一个文件(源不是文件夹)→
     以常驻方式打开,焦点留在树(`openEditor({ pinned: true, preserveFocus: true })`)。多项 / 文件夹只选中第一个结果、不打开;
-    全部失败 / 剪切粘贴回原目录(no-op)/ 替换确认取消 → 不定位。源是否文件夹按粘贴时树里已加载的项判断(未加载按文件)。
-    刻意差异:VSCode `explorer.autoReveal` 关闭时只选中不滚动;这里总是滚动入视野(与新建后定位同一机制)。
+    全部失败 / 剪切粘贴回原目录(no-op)/ 替换确认取消 → 不定位。
+    - 是不是文件夹按**粘贴结果本身**判断(第 144 轮;VSCode `findClosest(firstTarget).isDirectory`):粘贴完成后读一次结果所在目录;
+      找不到该项也不打开。此前按源在本树里已加载的项判断,而剪贴板换文件夹后保留(跨工作区粘贴),新树没有源项 → 文件夹被当文件
+      打开,弹「打开失败 pkg:不是文件」。
+    - 这次打开是隐式的:打不成文本(`FS_NOT_UTF8` 二进制 / `FS_UNKNOWN_ENCODING` 未知编码 / `FS_FILE_TOO_LARGE` 过大)→ 静默不打开、
+      只留选中,不弹「打开失败」,也不弹编码选择器把焦点从树里抢走(第 144 轮;VSCode 此时打开二进制 / 过大占位编辑器,无错误)。
+      其它失败(拒绝访问等)照常提示;用户主动打开(单击 / 回车)的提示与编码选择器不变。
+    刻意差异:VSCode `explorer.autoReveal` 关闭时只选中不滚动;这里总是滚动入视野(与新建后定位同一机制)。Continuo 没有二进制占位
+    编辑器(不是缺陷修复范围),打不成文本时不打开。
+
+### 替换同名文件夹后的树刷新(`batch-transfer.spec.ts`、`paste-select-open.spec.tsx`;e2e `tests/e2e/explorer-move-conflict.spec.ts`)
+
+13. 替换(规则 1a)后目标目录的列表不变(仍是 `lib`),只刷新目标目录看不出同一路径已换成另一个目录。被替换(已进废纸篓,或
+    `FS_NOT_FOUND`)的路径在结束时、规则 4 的刷新之后交给 `refreshReplaced(path)`(移动失败同样调用);FolderTree 据此作废该路径及其下
+    已缓存的子项(同 headless-tree `invalidateChildrenIds` 的删缓存)并重建,显示着的目录由 loader 按需重读,已不存在的子目录不再
+    显示、不读、不报读取失败;同路径在途的旧刷新一并作废。第 144 轮:此前只靠 watcher —— macOS FSEvents 会把被替换目录自身的
+    事件合并成「仅内容变化」(changeOnly,渲染进程丢弃),Linux inotify 跟着旧 inode 进了废纸篓 → 约 10% 的替换后已展开的
+    `src/lib` 一直显示原子项。VSCode 资源管理器同样按自身操作(`onDidRunOperation`)更新模型,不只等文件监视。

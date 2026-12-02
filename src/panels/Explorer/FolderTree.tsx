@@ -127,7 +127,8 @@ import { openDroppedFiles, openFilesToSide } from '@/shell/dock/explorer-editor-
 import { findInFolders } from '@/panels/Search/find-in-folder';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { ERROR_CODES } from '@shared/error-codes';
-import { openFileOrNotify } from '@/notifications/notify-open-failed';
+import { notifyOpenFailed, openFileOrNotify } from '@/notifications/notify-open-failed';
+import { failureOf, type Failure } from '@/lib/failure-of';
 import { createClickOpenSequencer } from './click-open-sequencer';
 import { announce } from '@/lib/announce';
 import { holdAutoSave } from '@/panels/Editor/autosave-hold';
@@ -246,6 +247,12 @@ const AUTO_REVEAL_EXCLUDED_DIRS: ReadonlySet<string> = new Set(['node_modules', 
 const EMPTY_SELECTED_PATHS: ReadonlySet<string> = new Set();
 const EMPTY_EXPANDED_ITEMS: readonly string[] = [];
 const EMPTY_PATH_LIST: string[] = [];
+/** 粘贴后隐式打开时不提示的失败:文件打不成文本(二进制 / 未知编码 / 过大),见 openPastedFile。 */
+const PASTE_OPEN_QUIET_CODES: ReadonlySet<string> = new Set([
+  ERROR_CODES.FS_NOT_UTF8,
+  ERROR_CODES.FS_UNKNOWN_ENCODING,
+  ERROR_CODES.FS_FILE_TOO_LARGE,
+]);
 
 /** 删除失败 toast:名字 + 按码本地化的原因(不带完整路径与原始 errno 串)。 */
 function notifyRemoveFailure(
@@ -486,7 +493,17 @@ export function FolderTree({ root }: { root: string }) {
   // 永久删除框打开期间暂停被删路径的自动保存:由 runTrash 在释放「删除在途」暂停之前同步取得(中间不留空档,
   // 否则恢复的自动保存计时会在框开着时把未保存修改写盘,确认后文件连同已不脏的 tab 一起被删掉),关框时释放。
   const permanentDeleteHoldRef = useRef<(() => void) | null>(null);
+  // 文件树以 key={root} 挂载,换根 / 关闭文件夹即卸载;移到废纸篓在途时卸载 → 回来的失败不再弹框(卸载清理已执行过,
+  // 此时取得的暂停没人释放,自动保存会静默停到窗口重载)。
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const openPermanentDeleteConfirm = useCallback((paths: string[]) => {
+    if (!mountedRef.current) return;
     const release = holdAutoSave(paths);
     permanentDeleteHoldRef.current?.();
     permanentDeleteHoldRef.current = release;
@@ -822,6 +839,23 @@ export function FolderTree({ root }: { root: string }) {
     })();
   }, [root]);
 
+  // 同名目标被替换(见 batch-transfer refreshReplaced):该路径及其下已缓存的子项全部作废,显示着的目录由 loader 按需重新读取
+  //(同 asyncDataLoader invalidateChildrenIds 的删缓存);已不存在的子目录不再显示,不读、不报读取失败。在途的旧刷新一并作废,
+  // 不让替换前读到的列表迟到覆盖。
+  const forgetLoadedSubtree = useCallback((path: string) => {
+    const t = treeRef.current;
+    const cached = t?.getDataRef<AsyncDataLoaderDataRef>().current.childrenIds;
+    if (t === null || cached === undefined) return;
+    let changed = false;
+    for (const dir of Object.keys(cached)) {
+      if (!isSameOrInsidePath(path, dir)) continue;
+      delete cached[dir];
+      refreshGenRef.current.delete(dir);
+      changed = true;
+    }
+    if (changed) t.rebuildTree();
+  }, []);
+
   // 为「单批移动/复制到同一 destDir」建一个唯一名 picker:listDir 一次拿现有
   // basename 集合,之后每次 pick 纯本地匹配(打磨 R20→R21:批量循环原先逐项
   // listDir → N 次同目录 IPC,现降为 1 次)。pick 还把已分配的候选名加进集合,
@@ -864,6 +898,7 @@ export function FolderTree({ root }: { root: string }) {
           fs: coApi.fs,
           makeUniqueDestPicker,
           refreshDir: refreshParent,
+          refreshReplaced: forgetLoadedSubtree,
           onMoved: (src, dest) => {
             onPathMoved(src, dest);
             moved.push({ from: src, to: dest });
@@ -898,7 +933,17 @@ export function FolderTree({ root }: { root: string }) {
         return kind === 'move' ? moved : copiedPairs;
       });
     },
-    [makeUniqueDestPicker, onPathMoved, refreshParent, root, trackBusy, transferChains, confirmMoveOverUnsaved, confirmOverwrite],
+    [
+      makeUniqueDestPicker,
+      onPathMoved,
+      refreshParent,
+      forgetLoadedSubtree,
+      root,
+      trackBusy,
+      transferChains,
+      confirmMoveOverUnsaved,
+      confirmOverwrite,
+    ],
   );
   // 外部拖入写成的新文件入撤销栈(无法重做:内容未保留;选「替换」时 dropForeignFilesInto 不回报)。
   const recordDropped = useCallback(
@@ -1431,6 +1476,28 @@ export function FolderTree({ root }: { root: string }) {
       ),
     [openFileByPath],
   );
+  // 粘贴后隐式打开唯一的粘贴结果(VSCode pasteFileHandler:targets.length === 1 且 !findClosest(target).isDirectory →
+  // openEditor pinned + preserveFocus)。是不是文件夹按结果本身(读一次所在目录)判断:剪贴板跨工作区保留,源项可能不在本树。
+  // 打不成文本的(二进制 / 未知编码 / 过大)静默不打开、只留选中 —— VSCode 此时打开二进制占位编辑器,无错误;不弹「打开失败」,
+  // 也不弹编码选择器抢走树的焦点。其它失败照常提示。
+  const openPastedFile = useCallback(
+    async (path: string): Promise<void> => {
+      const listing = await coApi.fs.listDir(dirname(path), { withStats: false }).catch(() => null);
+      const entry = listing?.ok === true ? listing.data.find((e) => pathEquals(e.path, path)) : undefined;
+      if (entry === undefined || entry.isDirectory) return;
+      let failure: Failure | null = null;
+      try {
+        const r = await openFileByPath(path, { preview: false });
+        if (!r.ok) failure = r;
+      } catch (err) {
+        failure = failureOf(err);
+      }
+      if (failure === null || PASTE_OPEN_QUIET_CODES.has(failure.code)) return;
+      console.warn('[explorer] open pasted file failed:', failure.code, failure.message);
+      notifyOpenFailed(basenamePreserveTrailing(path), failure, { mirror: false });
+    },
+    [openFileByPath],
+  );
   // 文件行单击 / 双击 / 键盘 Enter:双击与 Enter 打开成功后焦点进编辑器(VSCode;单击预览焦点留在树里)。
   // 单击以预览方式打开,双击 / Enter 常驻(已是预览 tab 的转常驻;BDD: src/__tests__/editor-preview-tab/)。
   // ⌥ 单击 / ⌥ 双击:同样的预览 / 常驻与焦点规则,打开到侧边组(VSCode sideBySide;单击不激活侧边组,见 openFilesToSide)。
@@ -1625,8 +1692,6 @@ export function FolderTree({ root }: { root: string }) {
         if (!kind || paths.length === 0) return;
         // cut = move(部分成功只从剪贴板剪走已移走的,未移项留供重试);copy 不动源。
         // 粘贴回原目录 / 粘贴进自身或子目录的处理在 transferEntriesInto 内(与拖动同一判定)。
-        // 源是不是文件夹在粘贴这一刻按树里已加载的项判断(剪切移走后源项不再可查)。
-        const folders = new Set(paths.filter(isTreeFolder));
         void runBatchTransfer(
           kind === 'cut' ? 'move' : 'copy',
           paths,
@@ -1640,11 +1705,11 @@ export function FolderTree({ root }: { root: string }) {
           if (first === undefined) return;
           expandAncestors(first.to);
           setPendingReveal({ path: first.to, focusRow: true, inputSeq: treeInputSeqRef.current });
-          if (pairs.length === 1 && !folders.has(first.from)) void handleFileOpen(first.to, { preview: false });
+          if (pairs.length === 1) void openPastedFile(first.to);
         });
       },
     }),
-    [expandAncestors, focusNeighborOf, handleFileOpen, isTreeFolder, root, runBatchTransfer, runTrash, startCreating, tt],
+    [expandAncestors, focusNeighborOf, isTreeFolder, openPastedFile, root, runBatchTransfer, runTrash, startCreating, tt],
   );
 
   // 撤销 / 重做文件操作(键盘 mod+Z / mod+shift+Z 与命令 explorer.undo / explorer.redo 共用,见 file-undo.ts)。

@@ -4,14 +4,19 @@
 // openEditor({ pinned: true, preserveFocus: true }))。复制与剪切都如此。
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { FileEntry } from '../../lib/fs/types';
 import { useExplorerStore } from '../../stores/explorer.store';
 
 const h = vi.hoisted(() => ({
   dirs: new Map<string, string[]>(),
   folders: new Set<string>(),
-  openFileByPath: vi.fn(async (_path: string, _opts?: unknown) => ({ ok: true })),
+  openFileByPath: vi.fn(
+    async (_path: string, _opts?: unknown): Promise<{ ok: true } | { ok: false; code: string; message: string }> => ({
+      ok: true,
+    }),
+  ),
+  promptEncoding: vi.fn(),
 }));
 
 const parentOf = (p: string) => p.slice(0, p.lastIndexOf('/'));
@@ -42,9 +47,20 @@ vi.mock('@/lib/co-api', () => ({
       move: vi.fn(async (src: string, dest: string) => {
         removeEntry(src);
         addEntry(dest);
+        if (h.folders.delete(src)) h.folders.add(dest);
+        const children = h.dirs.get(src);
+        if (children !== undefined) {
+          h.dirs.set(dest, children);
+          h.dirs.delete(src);
+        }
         return { ok: true, data: undefined };
       }),
-      trash: vi.fn(),
+      trash: vi.fn(async (p: string) => {
+        removeEntry(p);
+        h.dirs.delete(p);
+        h.folders.delete(p);
+        return { ok: true, data: undefined };
+      }),
       deletePermanently: vi.fn(),
       reveal: vi.fn(),
       watchDir: vi.fn(async () => ({ ok: true })),
@@ -73,7 +89,12 @@ vi.mock('@/plugins/settings/values-store', async () => ({
 }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => null }));
+vi.mock('@/plugins/editor-encoding/store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/plugins/editor-encoding/store')>()),
+  promptOpenWithEncoding: h.promptEncoding,
+}));
 
+import { notify } from '@/notifications/notify';
 import { useEditorStore } from '../../stores/editor.store';
 import { useExplorerClipboardStore } from '../../panels/Explorer/clipboard-store';
 import { FolderTree } from '../../panels/Explorer/FolderTree';
@@ -107,7 +128,10 @@ beforeEach(() => {
     ['/work/dir', ['d.txt']],
   ]);
   h.folders = new Set(['/work/sub', '/work/sub/inner', '/work/dir']);
-  h.openFileByPath.mockClear();
+  h.openFileByPath.mockReset();
+  h.openFileByPath.mockImplementation(async () => ({ ok: true }));
+  h.promptEncoding.mockClear();
+  vi.spyOn(notify, 'error').mockClear();
   Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel', configurable: true });
   useExplorerStore.setState({ expandedPaths: new Set() });
   useEditorStore.setState({ activeTabId: null });
@@ -155,5 +179,82 @@ describe('粘贴文件夹或多项', () => {
     expect(row(container, '/work/sub/b.txt')).not.toBeNull();
     await new Promise((r) => setTimeout(r, 20));
     expect(h.openFileByPath).not.toHaveBeenCalled();
+  });
+
+  // 第 144 轮:剪贴板跨工作区保留,换根后本树没有源项数据 —— 是不是文件夹按粘贴结果本身判断(VSCode findClosest(firstTarget).isDirectory)
+  it('从别的工作区复制 / 剪切的文件夹粘贴进来 → 选中它,不当文件打开、不报「打开失败」', async () => {
+    h.dirs.set('/other', ['pkg']);
+    h.dirs.set('/other/pkg', ['p.txt']);
+    h.folders.add('/other/pkg');
+    useExplorerClipboardStore.setState({ kind: 'cut', paths: ['/other/pkg'] });
+    const container = await pasteOn('/work/b.txt');
+    await waitFor(() => expect(selectedIds(container)).toEqual(['/work/pkg']));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.openFileByPath).not.toHaveBeenCalled();
+    expect(notify.error).not.toHaveBeenCalled();
+  });
+});
+
+// 第 144 轮:粘贴后的打开是隐式的(VSCode 打开二进制占位编辑器,无错误)。打不成文本的文件不弹「打开失败」、不弹编码选择器(会抢走树的焦点),
+// 只选中;用户主动打开(单击 / 回车)照旧提示。
+describe('粘贴单个打不成文本的文件', () => {
+  beforeEach(() => {
+    h.dirs.get('/work')!.push('bin.dat');
+  });
+
+  it.each(['FS_NOT_UTF8', 'FS_UNKNOWN_ENCODING', 'FS_FILE_TOO_LARGE'])(
+    '%s → 选中粘贴结果,不弹「打开失败」也不弹编码选择器',
+    async (code) => {
+      h.openFileByPath.mockImplementation(async (p: string) =>
+        p.endsWith('.dat') ? { ok: false, code, message: 'x' } : { ok: true },
+      );
+      useExplorerClipboardStore.setState({ kind: 'copy', paths: ['/work/bin.dat'] });
+      const container = await pasteOn('/work/b.txt');
+      await waitFor(() => expect(selectedIds(container)).toEqual(['/work/bin copy.dat']));
+      await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledTimes(1));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(notify.error).not.toHaveBeenCalled();
+      expect(h.promptEncoding).not.toHaveBeenCalled();
+    },
+  );
+
+  it('其它原因打开失败(如拒绝访问)照常提示', async () => {
+    h.openFileByPath.mockImplementation(async (p: string) =>
+      p.endsWith('.dat') ? { ok: false, code: 'FS_DENIED', message: 'x' } : { ok: true },
+    );
+    useExplorerClipboardStore.setState({ kind: 'copy', paths: ['/work/bin.dat'] });
+    await pasteOn('/work/b.txt');
+    await waitFor(() => expect(notify.error).toHaveBeenCalledTimes(1));
+  });
+});
+
+// 第 144 轮:替换同名文件夹后目标目录列表不变(仍是 lib),树此前只刷新目标目录 → 已展开的 sub/lib 一直显示原子项
+//(e2e 里只有 watcher 碰巧报到 sub/lib 才刷新,约 10% 不报)。
+describe('剪切文件夹替换已展开的同名文件夹', () => {
+  it('替换后同名文件夹下显示移入的内容,不残留原子项', async () => {
+    h.dirs.get('/work')!.push('lib');
+    h.dirs.set('/work/lib', ['new.txt']);
+    h.dirs.get('/work/sub')!.push('lib');
+    h.dirs.set('/work/sub/lib', ['old.txt']);
+    h.folders.add('/work/lib');
+    h.folders.add('/work/sub/lib');
+    useExplorerStore.setState({ expandedPaths: new Set(['/work/sub', '/work/sub/lib']) });
+    const { container } = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(row(container, '/work/sub/lib/old.txt')).not.toBeNull());
+    useExplorerClipboardStore.setState({ kind: 'cut', paths: ['/work/lib'] });
+    // 单击 sub 会把它收起(sub/lib 仍在展开集合、子项缓存仍在),粘贴后按粘贴结果展开回来(同 e2e)
+    act(() => {
+      fireEvent.click(row(container, '/work/sub')!);
+    });
+    await waitFor(() => expect(row(container, '/work/sub')!.getAttribute('tabindex')).toBe('0'));
+    act(() => {
+      fireEvent.keyDown(row(container, '/work/sub')!, { key: 'v', code: 'KeyV', metaKey: true });
+    });
+    const dialog = await screen.findByRole('alertdialog');
+    act(() => {
+      fireEvent.click(within(dialog).getByRole('button', { name: /^(替换|Replace|바꾸기)$/ }));
+    });
+    await waitFor(() => expect(row(container, '/work/sub/lib/new.txt')).not.toBeNull());
+    expect(row(container, '/work/sub/lib/old.txt')).toBeNull();
   });
 });
