@@ -281,7 +281,7 @@ test('重启恢复到文件深处后不滚动直接放大字号:视口顶仍是�
   const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
   const ws = mkdtempSync(path.join(tmpdir(), 'continuo-state-ws-'));
   try {
-    // 4 万行:视口顶的「滚过高度」约 50 万像素,面板进场动画(scale 0.98→1)里按屏幕距离查行会差上百行
+    // 4 万行:视口顶的「滚过高度」约 50 万像素,祖先缩放(原面板进场动画 scale 0.98→1,现只淡入)里按屏幕距离查行会差上百行
     writeFileSync(path.join(ws, 'deep.ts'), Array.from({ length: 40_000 }, (_, i) => `const v${i + 1} = ${i + 1};`).join('\n') + '\n');
     seedExplorerJson(ud, { root: ws });
     const win1 = await launch(ud);

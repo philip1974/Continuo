@@ -25,16 +25,10 @@ describe('动画落点契约', () => {
       expect(PANEL_MOUNT_TRANSITION.ease).toEqual([0.32, 0.72, 0, 1]);
     });
 
-    it('initial 微下移 + 微缩放', () => {
-      expect(PANEL_MOUNT_INITIAL).toEqual({ opacity: 0, y: 8, scale: 0.98 });
-    });
-
-    it('animate 回到自然态', () => {
-      expect(PANEL_MOUNT_ANIMATE).toEqual({ opacity: 1, y: 0, scale: 1 });
-    });
-
-    it('exit 微上移 + 微缩放', () => {
-      expect(PANEL_MOUNT_EXIT).toEqual({ opacity: 0, y: -4, scale: 0.99 });
+    it('initial / animate / exit 只有透明度(淡入淡出),不缩放、不位移', () => {
+      expect(PANEL_MOUNT_INITIAL).toEqual({ opacity: 0 });
+      expect(PANEL_MOUNT_ANIMATE).toEqual({ opacity: 1 });
+      expect(PANEL_MOUNT_EXIT).toEqual({ opacity: 0 });
     });
 
     it('EXIT_DURATION_MS 与 transition.duration 对齐(秒 → 毫秒)', () => {

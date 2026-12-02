@@ -7,9 +7,11 @@ export const PANEL_MOUNT_TRANSITION = {
   duration: 0.22,
   ease: [0.32, 0.72, 0, 1] as [number, number, number, number],
 };
-export const PANEL_MOUNT_INITIAL = { opacity: 0, y: 8, scale: 0.98 };
-export const PANEL_MOUNT_ANIMATE = { opacity: 1, y: 0, scale: 1 };
-export const PANEL_MOUNT_EXIT = { opacity: 0, y: -4, scale: 0.99 };
+// 只淡入 / 淡出,不缩放、不位移:面板里是编辑器 / 终端等按布局测量的视图,祖先 CSS 变换让屏幕矩形与布局像素不一致,
+// 曾致重启恢复 / 稳定视口 / ⌘↓ 的位置偏移(VSCode 编辑器进场也没有缩放)。
+export const PANEL_MOUNT_INITIAL = { opacity: 0 };
+export const PANEL_MOUNT_ANIMATE = { opacity: 1 };
+export const PANEL_MOUNT_EXIT = { opacity: 0 };
 
 // wrap-panel-close 拦截 api.close() 后等多久才真 close,要与 PANEL_MOUNT_TRANSITION
 // 的 duration(秒)对齐,转毫秒。

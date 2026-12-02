@@ -5,7 +5,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { render, cleanup } from '@testing-library/react';
+import { render, cleanup, act } from '@testing-library/react';
 import { LazyMotion, domMax } from 'motion/react';
 import { SharedTab } from '../../shell/motion/SharedTab';
 import { PanelMount } from '../../shell/motion/PanelMount';
@@ -93,5 +93,34 @@ describe('LazyMotion — 首屏不静态引入完整 motion 特性集', () => {
     } finally {
       errors.mockRestore();
     }
+  });
+});
+
+describe('PanelMount — 进场 / 退场只淡入淡出,不给面板加 CSS 变换', () => {
+  // 面板里的编辑器 / 终端按布局测量,祖先缩放 / 位移让屏幕矩形与布局像素不一致(重启恢复 / 稳定视口 / ⌘↓ 偏移的根因)
+  const noTransform = (el: HTMLElement) => expect(['', 'none']).toContain(el.style.transform);
+
+  it('初始、动画结束、关闭动画中都没有 transform(scale / translate)', async () => {
+    const { useClosingStore } = await import('../../stores/closing.store');
+    const { container } = render(
+      <LazyMotion features={domMax} strict>
+        <PanelMount panelId="pm-transform">
+          <div data-testid="panel-body" />
+        </PanelMount>
+      </LazyMotion>,
+    );
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.style.opacity).toBe('0');
+    noTransform(root);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(root.style.opacity).toBe('1');
+    noTransform(root);
+    act(() => useClosingStore.getState().mark('pm-transform'));
+    await new Promise((r) => setTimeout(r, 100));
+    noTransform(root);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(root.style.opacity).toBe('0');
+    noTransform(root);
+    act(() => useClosingStore.getState().unmark('pm-transform'));
   });
 });

@@ -5,7 +5,8 @@
 // BDD: src/__tests__/editor-state-restart/
 //
 // CodeMirror 的高度表把视口外的行整段估成间隙,间隙高度按估算当时量到的行高记下,之后行高再变也只在间隙被拆开时重估。编辑器
-// 面板挂载时有进场动画(shell/motion/PanelMount,祖先 scale 0.98→1),CodeMirror 把 ±0.5% 内的缩放当 1、行高变化不到 0.3px
+// 面板挂载时曾有带缩放的进场动画(shell/motion/PanelMount 祖先 scale 0.98→1;2026-12-03 起只淡入,估算间隙与实测行高的
+// 差别仍可能来自字体 / 换行等,复查保留),CodeMirror 把 ±0.5% 内的缩放当 1、行高变化不到 0.3px
 // 不整表重建,动画结束后间隙仍按缩小时的行高估算(每行少约 0.1px)。跳到远处时途中的大间隙被拆开重估,与跳转的
 // scrollIntoView 落在同一轮测量里,目标在滚动之后又被挤动:重启恢复到文件深处后 ⌘↓,末行停在视口下沿之外约 10px
 //(负载下更常见:动画里测量的帧更少,停在离 1 更远的缩放)。
@@ -68,7 +69,7 @@ class RevealRecheck {
         if (!rect) return 0;
         const over = rect.bottom - (box.bottom - MARGIN);
         const under = box.top + MARGIN - rect.top;
-        // 屏幕距离 → scrollTop 的布局像素(进场动画缩放中同样成立)
+        // 屏幕距离 → scrollTop 的布局像素(祖先 CSS 缩放中同样成立)
         const scale = layoutScaleY(v.scrollDOM, box);
         return under > 0 ? -under / scale : over > 0 ? over / scale : 0;
       },

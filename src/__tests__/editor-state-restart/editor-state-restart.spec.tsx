@@ -473,7 +473,7 @@ describe('恢复后的再对齐只在头几次行高变化里、且 scrollTop �
     expect(heightChanged(view)).toBe(2345);
   });
 
-  it('祖先带 CSS 缩放(面板进场动画 scale 0.98→1)时按布局像素算行顶:屏幕距离除以缩放,不把缩小后的距离当成文档距离', () => {
+  it('祖先带 CSS 缩放(如 scale 0.98)时按布局像素算行顶:屏幕距离除以缩放,不把缩小后的距离当成文档距离', () => {
     const view = new EditorView({ state: EditorState.create({ doc: LINES }), parent: document.body });
     views.push(view);
     const scroller = view.scrollDOM;
@@ -494,26 +494,6 @@ describe('恢复后的再对齐只在头几次行高变化里、且 scrollTop �
     expect(at(0.997)).toBeCloseTo(5000 - 400 - pad, 5);
     // 未缩放、只是 offsetHeight 取整(差不到 1px)→ 不当成缩放
     expect(at(1, 600.4)).toBeCloseTo(5000 - 400 - pad, 5);
-  });
-
-  it('面板进场动画缩放期间(滚动容器矩形高 ≠ offsetHeight)的行高变化不占再对齐次数;动画结束后照常至多再对齐有限次', () => {
-    const { view, restored, setShift } = restoredView();
-    const scroller = view.scrollDOM;
-    Object.defineProperty(scroller, 'offsetHeight', { configurable: true, value: 600 });
-    const rect = vi.spyOn(scroller, 'getBoundingClientRect');
-    rect.mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 800, height: 588 }));
-    // 动画每帧 CodeMirror 都量一轮(缩放变了,高度表随之微变),比次数上限多得多
-    for (let i = 1; i <= 10; i++) {
-      setShift(i);
-      expect(heightChanged(view)).toBeCloseTo(restored + i, 5);
-    }
-    rect.mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 800, height: 600 }));
-    for (let i = 11; i <= 14; i++) {
-      setShift(i);
-      expect(heightChanged(view)).toBeCloseTo(restored + i, 5);
-    }
-    setShift(20);
-    expect(heightChanged(view)).toBeCloseTo(restored + 14, 5);
   });
 
   it('用户滚动(scroll 事件时 scrollTop 不是自己写入的值)→ 之后不再对齐', () => {
@@ -585,7 +565,7 @@ describe('跳到未渲染区域后复查光标是否在视口内(间隙高度在
     expect(above.view.scrollDOM.scrollTop).toBe(975);
   });
 
-  it('面板进场动画缩放中(屏幕上缩小到 s)→ 屏幕上的超出量除以 s 换成 scrollTop 的布局像素', () => {
+  it('祖先 CSS 缩放中(屏幕上缩小到 s)→ 屏幕上的超出量除以 s 换成 scrollTop 的布局像素', () => {
     const { view, flush, setCursorTop } = jumpView(0.98);
     toEnd(view);
     // 视口屏幕高 588;光标底 = 592.8 + 14.7,超出(588 − 5 边距)24.5 屏幕像素 = 25 布局像素

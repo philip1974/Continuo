@@ -99,7 +99,7 @@ describe('记下视口顶部', () => {
     expect(captureStableViewport(view)).toEqual({ pos: l.from + 600, delta: 10 });
   });
 
-  it('祖先 CSS 缩放中(面板进场动画 scale 0.98→1):按 scrollTop 查视口顶部所在行,不按含缩放的屏幕距离', () => {
+  it('祖先 CSS 缩放中(如 scale 0.98):按 scrollTop 查视口顶部所在行,不按含缩放的屏幕距离', () => {
     const view = mount(true);
     // 文件深处:屏幕上「滚动容器顶 − documentTop」只有 0.997 × scrollTop,差 1500px
     const g = stubGeometry(view, { h: 500_000, screenScale: 0.997 });

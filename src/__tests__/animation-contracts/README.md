@@ -12,12 +12,16 @@
 
 ## 落点 ② · Panel 进场
 
-- 新增 panel 时,内容**淡入 + 微下移 + 微放大**(220ms,ease `[0.32, 0.72, 0, 1]`)。
+- 新增 panel 时,内容**只淡入**(220ms,ease `[0.32, 0.72, 0, 1]`);退场只淡出。**不缩放、不位移**(初始 / 动画中 / 结束 /
+  关闭中面板根都没有 CSS transform):面板里的编辑器 / 终端按布局测量,祖先 scale 让屏幕矩形与布局像素不一致,曾致重启恢复
+  滚动、稳定视口、⌘↓ 末行出界等偏移(用户 2026-12-03 决定去掉;VSCode 编辑器进场同样没有缩放)。
+- 菜单 / 弹层 / toast / 启动页 Spotlight 等不含编辑器的浮层不受此约束。
 - 退场动画由 `PanelMount` 的 EXIT 动画实现(`PANEL_MOUNT_EXIT` / `EXIT_DURATION_MS` 定义于 `src/shell/motion/tokens.ts`,由 `PanelMount.tsx` 播放;延迟关闭见 `src/shell/dock/wrap-panel-close.ts`),不在本规范范围。
 
 ## 全局 reduced-motion
 
-- 系统 `prefers-reduced-motion: reduce` → `<MotionConfig reducedMotion="user">` 让 transform / 布局类属性动画瞬时到位。
+- 系统 `prefers-reduced-motion: reduce` → `<MotionConfig reducedMotion="user">` 让 transform / 布局类属性动画瞬时到位
+  (面板进场本就只有透明度,行为与之前相同:淡入照常)。
 - 其它属性(opacity、SVG 属性等)MotionConfig 不管,需组件自行判断(如 BackgroundBeams,见 `decor-contracts/`)。
 
 ## 特性集懒加载(lazy-motion.spec.tsx)
@@ -36,3 +40,4 @@
 - `tabIndicatorLayoutId(groupId)` 返回 `tab-indicator-${groupId}`(SharedTab 唯一性的关键)。
 - `TAB_INDICATOR_SPRING` 常量值固定。
 - `PANEL_MOUNT_TRANSITION` 常量值固定(防止误改)。
+- `PANEL_MOUNT_INITIAL / ANIMATE / EXIT` 只含 opacity;`PanelMount` 渲染后各阶段根元素无 transform(lazy-motion.spec.tsx)。

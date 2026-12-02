@@ -20,7 +20,7 @@ export interface StableViewport {
 }
 
 /**
- * 滚动容器屏幕上的纵向缩放(祖先 CSS 变换,如面板进场动画 scale 0.98→1,见 shell/motion/PanelMount):矩形高 / offsetHeight;
+ * 滚动容器屏幕上的纵向缩放(祖先 CSS 变换;面板进场动画曾 scale 0.98→1,现只淡入,见 shell/motion/PanelMount):矩形高 / offsetHeight;
  * 差不到 1px 视为取整 → 1(同 CodeMirror getScale,但不取它 ±0.5% 当 1 的容差)。
  */
 export function layoutScaleY(scroller: HTMLElement, box = scroller.getBoundingClientRect()): number {
@@ -31,7 +31,7 @@ export function layoutScaleY(scroller: HTMLElement, box = scroller.getBoundingCl
 /**
  * 视口顶部在文档高度坐标里的位置(lineBlockAtHeight 的坐标;同 CodeMirror 自己的 getScrollOffset:scrollTop × scaleY,
  * 再扣内容区上内边距)。不用「滚动容器屏幕矩形顶 − documentTop」:屏幕距离含祖先缩放,而 CodeMirror 把 ±0.5% 内的缩放当 1、
- * 高度表仍是布局像素 —— 进场动画里差 (1 − s) × scrollTop,文件深处达上千像素(几十行)。
+ * 高度表仍是布局像素 —— 祖先缩放 s 时差 (1 − s) × scrollTop,文件深处达上千像素(几十行)。
  */
 export function viewportTopHeight(view: EditorView): number {
   return view.scrollDOM.scrollTop * view.scaleY - view.documentPadding.top;

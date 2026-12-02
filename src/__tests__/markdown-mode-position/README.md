@@ -17,8 +17,8 @@ VSCode:Markdown 预览与编辑器按源码行同步滚动(预览元素带 `data
   例外:Milkdown 同模式切回时在像素恢复之后,按自己留下的锚点(Milkdown 记录时另带视口顶在该行之下的像素 `topOffset`,
   `takeMarkdownAnchor` 不论模式取出)守住阅读位置,图片等异步内容撑开高度时再对齐(见 `editor-view-state`)。
 - 非 Markdown 文件的代码编辑器不记也不取。
-- 源码视图的顶部可见行按 scrollTop(× CodeMirror scaleY,扣内容区上内边距)查高度表,不按屏幕矩形差:面板进场动画
-  (scale 0.98→1)里屏幕距离偏小 `(1−s)×scrollTop`,长文件深处差几十行(第 156 轮,与 `editor-word-wrap-viewport` 同一口径)。
+- 源码视图的顶部可见行按 scrollTop(× CodeMirror scaleY,扣内容区上内边距)查高度表,不按屏幕矩形差:祖先 CSS 缩放
+  (当时的面板进场动画 scale 0.98→1;2026-12-03 起进场只淡入)里屏幕距离偏小 `(1−s)×scrollTop`,长文件深处差几十行(第 156 轮,与 `editor-word-wrap-viewport` 同一口径)。
 - Milkdown 列表项节点视图在挂载后的下一帧恢复它记下的选区,故编辑模式的光标在下一帧设置(否则被改回文档开头)。
 
 ### 映射(`position-map.spec.tsx`,真实 Crepe)

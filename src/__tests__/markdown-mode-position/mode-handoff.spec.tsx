@@ -150,7 +150,7 @@ describe('源码视图(CodeMirror)', () => {
     expect(takeMarkdownModeAnchor(TAB, 'edit')).toMatchObject({ mode: 'source', topLine: 1, cursorLine: 10 });
   });
 
-  it('祖先 CSS 缩放中(面板进场动画)卸载:顶部可见行按 scrollTop 查,不按含缩放的屏幕距离', async () => {
+  it('祖先 CSS 缩放中卸载:顶部可见行按 scrollTop 查,不按含缩放的屏幕距离', async () => {
     const { container, unmount } = render(withTheme(<CodeEditor tabId={TAB} value={DOC} fileName={TAB} forceLanguage="markdown" />));
     await act(async () => {});
     const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!;

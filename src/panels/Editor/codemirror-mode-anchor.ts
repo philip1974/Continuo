@@ -9,7 +9,7 @@ import type { MarkdownModeAnchor } from './editor-view-state-cache';
 /** 当前顶部可见的源码行与光标所在行(1 起)。 */
 export function sourceModeAnchor(view: EditorView): MarkdownModeAnchor {
   const { doc, selection } = view.state;
-  // 已滚过的文档高度(按 scrollTop,不按屏幕矩形差:面板进场动画的缩放里差几十行,见 viewportTopHeight)
+  // 已滚过的文档高度(按 scrollTop,不按屏幕矩形差:祖先 CSS 缩放时差几十行,见 viewportTopHeight)
   const top = view.lineBlockAtHeight(Math.max(0, viewportTopHeight(view)));
   return {
     mode: 'source',
@@ -42,7 +42,7 @@ const restoredOffsets = new WeakMap<SelectionRange, number | undefined>();
 /**
  * pos 所在行的行顶,按 scrollTop 的坐标(不含内容区上内边距,同 lineBlockAt().top)。该行已渲染且视图有高度 → 按 DOM
  * 实际位置(视口外的行按估算高度占位,高度表与 DOM 可差 1~2px);否则按高度表。已渲染时读布局。
- * 屏幕矩形含祖先的 CSS 变换(面板进场动画 scale 0.98→1,见 shell/motion/PanelMount):屏幕距离除以纵向缩放换回布局像素,
+ * 屏幕矩形含祖先的 CSS 变换(面板进场动画已只淡入、不缩放,见 shell/motion/PanelMount;一般的祖先缩放仍可能):屏幕距离除以纵向缩放换回布局像素,
  * 与 scrollTop 同一坐标(同 CodeMirror getScale:矩形高 / offsetHeight,差不到 1px 视为取整、不缩放;不取它 ±0.5% 当 1 的
  * 容差 —— 视口顶之上数百像素时那也有 2px 级误差)。
  */
@@ -79,17 +79,10 @@ interface Pin {
   written: number;
   /** 还剩几次行高变化可以再对齐。 */
   left: number;
-  /** 还剩几次缩放中的再对齐可以不占 left。 */
-  scaledLeft: number;
 }
 
 /** 还原后最多再对齐几次(只覆盖首次挂载后头几轮行高测量)。 */
 const MAX_REALIGNS = 4;
-/**
- * 面板进场动画(shell/motion/PanelMount,scale 0.98→1、220ms)期间 CodeMirror 每帧按新缩放量一轮、高度表与上方占位随之变
- *(实测整段几百到上千像素),这些不占 MAX_REALIGNS,否则次数在动画中途耗尽、动画末段的变化不再对齐。另设上限保证终止。
- */
-const MAX_SCALED_REALIGNS = 60;
 
 /** 已还原、仍可再对齐的视图 → 钉住的位置(该行行首 + 行内偏移);一旦停止永不恢复。 */
 const pins = new WeakMap<EditorView, Pin>();
@@ -107,8 +100,7 @@ const stillOwnScroll = (view: EditorView, pin: Pin): boolean => Math.abs(view.sc
 /**
  * 只接手 restoredTopLineScroll 的目标(其它滚动请求照常;目标被文档修改映射成新对象后也退回普通的 y: 'start')。
  * 照 VSCode restoreViewState 只设一次 scrollTop;滚过去后视口附近的行陆续量出实际高度、上方未渲染行的估算占位随之变化,
- * 该行会微移(自动换行的长段落里可达整屏),因此在之后最多 MAX_REALIGNS 次行高变化里(面板进场动画缩放中的不计,见
- * MAX_SCALED_REALIGNS)按钉住的位置再对齐。写回前 scrollTop
+ * 该行会微移(自动换行的长段落里可达整屏),因此在之后最多 MAX_REALIGNS 次行高变化里按钉住的位置再对齐。写回前 scrollTop
  * 必须仍等于上次自己写入的值,唯一例外是 CodeMirror 自己测量轮次里的锚定补偿(接受补偿后的值);出现任何别的滚动(用户滚动、
  * 别的 scrollIntoView 目标)、选区 / 文档变化或带滚动的事务即永久停止 —— 宁可差 1~2px 也不把用户的跳转拉回来。
  */
@@ -119,7 +111,7 @@ export const restoredTopLineScrollHandler = [
       return false;
     }
     const offset = restoredOffsets.get(range) ?? (range.head === 0 ? 0 : view.documentPadding.top);
-    const pin: Pin = { pos: range.head, offset, written: 0, left: MAX_REALIGNS, scaledLeft: MAX_SCALED_REALIGNS };
+    const pin: Pin = { pos: range.head, offset, written: 0, left: MAX_REALIGNS };
     pins.set(view, pin);
     writeScrollTop(view, pin, pinnedTop(view, pin));
     return true;
@@ -148,10 +140,9 @@ export const restoredTopLineScrollHandler = [
         return;
       }
       view.requestMeasure({
-        read: (v) => ({ top: pinnedTop(v, pin), scaled: layoutScaleY(v.scrollDOM) !== 1 }),
-        write: ({ top, scaled }, v) => {
+        read: (v) => pinnedTop(v, pin),
+        write: (top, v) => {
           if (pins.get(v) !== pin) return;
-          if (scaled && pin.scaledLeft-- > 0) pin.left++;
           if (!stillOwnScroll(v, pin)) pins.delete(v);
           else if (Math.abs(v.scrollDOM.scrollTop - top) > 0.25) writeScrollTop(v, pin, top);
         },
