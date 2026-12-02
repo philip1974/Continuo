@@ -22,7 +22,7 @@ import { registerEditorFocus, requestEditorFocus } from '@/panels/Editor/editor-
 import { revealSymbol } from '@/panels/Editor/markdown-symbol-navigation';
 import { EditorView } from '@codemirror/view';
 import { trackPopoutDocuments } from '@/shell/dock/popout-documents';
-import { __resetReconcilerForTest, reconcileTerminalPanels } from '@/shell/dock/DockReconciler';
+import { __resetReconcilerForTest, pruneReconcilerSeenSessions, reconcileTerminalPanels } from '@/shell/dock/DockReconciler';
 import { splitTerminalPanel } from '@/shell/dock/terminal-split';
 import { panelIdFor } from '@/shell/dock/terminal-panel-id';
 import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
@@ -616,7 +616,7 @@ describe('4. 程序来源(插件)显示面板 → 照常显示,不激活窗口',
 
     /**
      * 子窗获焦;create 的应答与会话推送由用例按步骤放行:`P<n>` 推送第 n 个会话,`R<n>` 第 n 个 create 成功应答,`F<n>` 第 n 个
-     * create 失败(退出闸取消,静默)。每步之后让出事件循环,应答后的落定先跑完。
+     * create 失败(取消,静默;第 n 个会话已推送过时先推送删除它的快照,同 main 回滚)。每步之后让出事件循环,应答后的落定先跑完。
      */
     function controlledCreates() {
       const { api, win } = withPopout();
@@ -630,13 +630,21 @@ describe('4. 程序来源(插件)显示面板 → 照常显示,不激活窗口',
         terminal: { create },
       });
       _resetLmApiForTest();
+      /** 权威快照到达:同 TerminalSessionsSync,先剪除记录再 reconcile。 */
+      const snapshot = (next: TerminalSession[]) => {
+        act(() => {
+          pruneReconcilerSeenSessions(next, []);
+          reconcileTerminalPanels(api, { previousSessions: sessions, nextSessions: next });
+        });
+        sessions = next;
+      };
       const step = async (s: string) => {
         const n = Number(s.slice(1));
         if (s[0] === 'P') {
-          const next = [...sessions, { id: idOf(n), title: 'zsh', cwd: '/w', originHint: 'user', createdAt: n, exitCode: null, ownerWindowId: 1 } as TerminalSession];
-          act(() => reconcileTerminalPanels(api, { previousSessions: sessions, nextSessions: next }));
-          sessions = next;
+          snapshot([...sessions, { id: idOf(n), title: 'zsh', cwd: '/w', originHint: 'user', createdAt: n, exitCode: null, ownerWindowId: 1 } as TerminalSession]);
         } else {
+          // 已推送后失败(PTY 启动失败回滚 / 创建期间 tab 被关):main 先删会话并推送快照,再回失败应答
+          if (s[0] === 'F' && sessions.some((x) => x.id === idOf(n))) snapshot(sessions.filter((x) => x.id !== idOf(n)));
           replies[n - 1]!(s[0] === 'R' ? { ok: true, data: { id: idOf(n) } } : { ok: false, code: 'TERMINAL_CREATE_CANCELLED' });
         }
         await act(() => new Promise((r) => setTimeout(r, 0)));
@@ -688,6 +696,37 @@ describe('4. 程序来源(插件)显示面板 → 照常显示,不激活窗口',
       expect(focusWindow).not.toHaveBeenCalled();
 
       await run(1, ['P3', 'R3'], 'user');
+      expect(focusWindow).toHaveBeenCalledTimes(1);
+    });
+
+    // 第 143 轮 A1:推送之后才失败(main 先登记并推送、再启动 PTY;启动失败回滚 / 创建期间 tab 被关)的失败应答不带 id,先行认领此前
+    // 留在集合里 → 另一个插件新建未落定期间后到的终端认领不到而激活主窗。main 删除会话后的快照撤销该认领。
+    const pushThenFail = (orders: string[][]) => orders.filter((p) => p.indexOf('P1') < p.indexOf('F1')).map((p) => [p.join(' ')]);
+
+    it.each(pushThenFail(permutations(['P1', 'F1', 'P2', 'R2'])))('一个推送后失败一个成功(%s)→ 成功的不激活;之后用户新建照旧激活', async (order) => {
+      const { run, panelCount } = controlledCreates();
+      await run(2, order.split(' '));
+      expect(panelCount()).toBe(1);
+      expect(focusWindow).not.toHaveBeenCalled();
+
+      await run(1, ['P3', 'R3'], 'user');
+      expect(focusWindow).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['P1 P2 P3 F2 R1 R3'],
+      ['P2 F2 P1 P3 R3 R1'],
+      ['P1 F1 P2 R2 P3 R3'],
+      ['P3 P1 F1 R3 P2 R2'],
+      ['P1 P2 F1 F2 P3 R3'],
+    ])('×3,其一或其二推送后失败(%s)→ 成功的不激活;之后用户新建照旧激活', async (order) => {
+      const { run, panelCount } = controlledCreates();
+      const steps = order.split(' ');
+      await run(3, steps);
+      expect(panelCount()).toBe(steps.filter((s) => s[0] === 'R').length);
+      expect(focusWindow).not.toHaveBeenCalled();
+
+      await run(1, ['P4', 'R4'], 'user');
       expect(focusWindow).toHaveBeenCalledTimes(1);
     });
 

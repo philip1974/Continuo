@@ -75,7 +75,9 @@ VSCode(源码对照 microsoft/vscode main 8a54d5ab):扩展调用 `outputChannel.
     插件并发新建多个(`Promise.all` 两次 `terminal.new`、并发「运行所选文本」)同样都不激活(第 142 轮 A2;VSCode 扩展
     `createTerminal` 任何并发都不激活):登记按数量记 —— 未落定的登记数,推送先到时每个首次出现的 user 终端认领一个,应答后按 id
     认领;已被推送先行认领的 id 落定时两相抵消,失败 / 取消只撤销自己那一个登记。与用户新建并发且推送乱序时可能认领错(同拆分,
-    已知局限;全部落定后清空,误认不留残余)
+    已知局限;全部落定后清空,误认不留残余)。推送之后才失败的(main 先登记并推送、再启动 PTY:启动失败回滚 / 创建期间 tab 被关)
+    失败应答不带 id → main 删除该会话后推送的权威快照(`pruneReconcilerSeenSessions`)撤销它的先行认领,其它在途的插件新建照旧
+    认领、不激活(第 143 轮 A1)
 - 编辑器焦点意图(`captureEditorFocusIntent`)在发起那一刻记下来源:用户发起的意图聚焦时激活编辑器组所在窗口
   (`intent.focus()` 兑现时,及 `intent.activateWindow(groupId)`);程序来源的聚焦编辑器后,编辑器组所在窗口**只移到最上层**
   (`raiseWindow` → `window:focus { mode: 'moveTop' }` → `BrowserWindow.moveTop()`;目标窗口已获焦 / 没有 popout 子窗 → 不操作):

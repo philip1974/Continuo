@@ -72,11 +72,16 @@ export function pruneReconcilerSeenSessions(
   liveOwnedSessions: readonly TerminalSession[],
   keepIds: readonly string[],
 ): void {
-  if (everAddedSessionIds.size === 0) return;
+  if (everAddedSessionIds.size === 0 && quietClaimed.size === 0) return;
   const live = new Set<string>(keepIds);
   for (const s of liveOwnedSessions) live.add(s.id);
   for (const id of everAddedSessionIds) {
     if (!live.has(id)) everAddedSessionIds.delete(id);
+  }
+  // 先行认领的会话已从 main 消失 = 它的 create 失败回滚(或创建期间 tab 被关,R31 取消):失败应答不带 id,
+  // 只能在这里撤销认领,否则其它插件新建未落定期间后到的终端认领不到而激活窗口。
+  for (const id of quietClaimed) {
+    if (!live.has(id)) quietClaimed.delete(id);
   }
 }
 
@@ -159,6 +164,8 @@ function takeSplitPlacement(session: TerminalSession, isFirstAppearance: boolean
 // 登记覆盖前一次 → 其中一个激活了窗口),登记按数量记:create 未落定的登记数 quietUnsettled,其中已被推送先行认领的会话 quietClaimed
 //(推送早于应答:首次出现的 user 终端在还有未认领的登记时认领一个);落定时其 id 已被先行认领 → 两相抵消,否则按 id 记进 quietBySession
 //(推送晚于应答时按 id 认领)。与用户新建并发且推送乱序时可能认领错(同拆分,已知局限);全部落定后先行认领清空,误认不留残余。
+// 推送之后才失败(main 先登记并推送、再启动 PTY;启动失败回滚 / 创建期间 tab 被关)的失败应答不带 id:main 删除会话后的权威快照
+// 经 pruneReconcilerSeenSessions 撤销它的先行认领(第 143 轮 A1)。
 let quietUnsettled = 0;
 const quietClaimed = new Set<string>();
 const quietBySession = new Set<string>();
