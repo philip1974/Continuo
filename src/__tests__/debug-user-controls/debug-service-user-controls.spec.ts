@@ -729,6 +729,22 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
     expect(seq).toBe(2);
   });
 
+  // 第 164 轮 A2 #4:max_bytes ≤ 3 时 `…` 本身就占满(3 字节),此前只返回 `…`、该条内容一个字符也没有就被越过
+  it('read_output 不传 since_offset 且 max_bytes 小于 … 加一个字符:仍返回至少一个完整字符再加 …(可略超 max_bytes)', async () => {
+    const { service, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    for (const text of ['😀cccccc', 'dd']) client.emit('output', { category: 'stdout', output: text });
+    for (const maxBytes of [1, 2, 3, 5]) {
+      expect(service.readOutput(sessionId, { sinceSeq: 0, maxBytes })).toEqual({
+        entries: [{ seq: 0, category: 'stdout', output: '😀…' }],
+        next_seq: 1,
+        truncated: false,
+        has_more: true,
+      });
+    }
+    expect(service.readOutput(sessionId, { sinceSeq: 0, maxBytes: 8 }).entries[0]!.output).toBe('😀c…');
+  });
+
   it('超过条数上限丢最旧:从被丢弃的位置读 → truncated', async () => {
     const { service, launch } = setup();
     const { sessionId, client } = await launch(7);

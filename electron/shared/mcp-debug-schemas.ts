@@ -305,7 +305,7 @@ export const debugReadOutputInputSchema = z
       .max(DEBUG_READ_OUTPUT_BYTES_MAX)
       .default(DEBUG_READ_OUTPUT_BYTES_DEFAULT)
       .describe(
-        'Upper bound on the total output text returned (UTF-8 bytes); at least one entry is returned when available. A first entry over the bound is returned in part (at least one character) with next_offset set.',
+        'Upper bound on the total output text returned (UTF-8 bytes); at least one entry is returned when available. A first entry over the bound: with since_offset passed, its first max_bytes bytes are returned (at least one whole character) with next_offset set while part of it remains; with since_offset omitted, it is cut to fit including a trailing "…" (at least one whole character before the "…") and next_seq moves past it. Either way the bound may be exceeded only when it cannot hold that one character (plus "…").',
       ),
   })
   .strict();

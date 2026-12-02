@@ -270,9 +270,10 @@ function isOpenEnded(source: string, block: SourceBlock): boolean {
 interface Serializers {
   /**
    * 若干块按全文风格走 remark(无末尾换行);`avoid`:无序列表不用的符号(挨着的原样列表用着,同符号会合并);`fenceFirst`:第一块
-   * 是缩进代码块时写成围栏(前面原样的块会吞掉它)。怎么写都与当前块不等价 → null。
+   * 是缩进代码块时写成围栏(前面原样的块会吞掉它)。`afterList`:接在列表 / 脚注定义之后,写出的以空白开头(缩进的 HTML 块原文)
+   * 会并进其最后一项,当作写不出。怎么写都与当前块不等价 → null。
    */
-  run(nodes: readonly PmNode[], avoid?: ReadonlySet<string>, fenceFirst?: boolean): string | null;
+  run(nodes: readonly PmNode[], avoid?: ReadonlySet<string>, fenceFirst?: boolean, afterList?: boolean): string | null;
   /** 代码块走 remark 会写成缩进代码块(全文风格是缩进代码、没有语言):紧跟在列表后会并进列表项。 */
   indented(node: PmNode): boolean;
   /** 一个被改动的块,按其原文块的写法(无末尾换行);怎么写都与当前块不等价 → null(已报告,由调用方写回原文)。 */
@@ -295,8 +296,9 @@ function serializeRun(
   ser: Serializers,
   avoid: ReadonlySet<string>,
   fenceFirst: boolean,
+  afterList: boolean,
 ): string | null {
-  if (tables.length === 0 || !run.some((node) => node.type.name === 'table')) return ser.run(run, avoid, fenceFirst);
+  if (tables.length === 0 || !run.some((node) => node.type.name === 'table')) return ser.run(run, avoid, fenceFirst, afterList);
   const pieces: Array<string | null> = [];
   let seg: PmNode[] = [];
   for (const node of run) {
@@ -307,11 +309,11 @@ function serializeRun(
       seg.push(node);
       continue;
     }
-    if (seg.length > 0) pieces.push(ser.run(seg, avoid, fenceFirst && pieces.length === 0));
+    if (seg.length > 0) pieces.push(ser.run(seg, avoid, fenceFirst && pieces.length === 0, afterList && pieces.length === 0));
     seg = [];
     pieces.push(out);
   }
-  if (seg.length > 0) pieces.push(ser.run(seg, avoid, fenceFirst && pieces.length === 0));
+  if (seg.length > 0) pieces.push(ser.run(seg, avoid, fenceFirst && pieces.length === 0, afterList && pieces.length === 0));
   return pieces.includes(null) ? null : pieces.join('\n\n');
 }
 
@@ -341,19 +343,33 @@ function assemble(
   // remark 的无序列表:不并入,那一段改用别的符号(avoid);符号不同的列表原样。
   // 列表 / 脚注定义 / 缩进代码块之后的缩进代码块(会并进前者):该代码块走 remark、写成围栏(fenceAt;围栏代码块原样)
   const sourceOf = (i: number): string => source.slice(blocks[i]!.from, blocks[i]!.to);
+  // 原文块前的缩进(块可整体缩进 0–3 格;只认纯空格):原样写出的块不接在原文的块间空白之后时补上,否则缩进的围栏代码内容行、
+  // 列表的续行 / 后续项相对开栏 / 首项错位(第一百六十四轮 A2 #1)
+  const leadOf = (i: number): string => {
+    const from = blocks[i]!.from;
+    const lead = source.slice(source.lastIndexOf('\n', from - 1) + 1, from);
+    return /^ *$/.test(lead) ? lead : '';
+  };
+  // 去掉块前缩进会变样的块:围栏代码(内容行相对开栏)、列表(续行 / 后续项相对首项);段落 / 标题 / 引用 / 表格等去掉无妨
+  const leadMatters = (node: PmNode, i: number): boolean =>
+    leadOf(i) !== '' && (node.type.name === 'code_block' || isList(node));
+  // 列表 / 脚注定义:后面隔空行以空格开头的块可能并进其最后一项
+  const swallows = (node: PmNode): boolean => isList(node) || node.type.name === 'footnote_definition';
   const indentedCode = (node: PmNode, i: number): boolean =>
     node.type.name === 'code_block' && (i < 0 ? ser.indented(node) : !/^ {0,3}(?:`{3,}|~{3,}|\${2,})/.test(sourceOf(i)));
   /**
-   * 第 k-1、k 块原样拼接会合并:true;不会:false;`'fence'`:第 k 块须写成围栏;其余字符串 = 改写的一侧须避开的符号(另一侧是
-   * 原样的无序列表)。
+   * 第 k-1、k 块原样拼接会合并:true;不会:false;`'fence'`:第 k 块须写成围栏;`'indent'`:第 k 块须走 remark(以空格开头,接在
+   * 列表 / 脚注定义之后会并进其最后一项);其余字符串 = 改写的一侧须避开的符号(另一侧是原样的无序列表)。
    */
   const merges = (k: number): boolean | string => {
     const a = orig[k - 1]!;
     const b = orig[k]!;
     const left = kids[k - 1]!;
     const right = kids[k]!;
+    const swallowsIndented = swallows(left);
+    if (b >= 0 && swallowsIndented && !indentedCode(right, b) && (/^ /.test(sourceOf(b)) || leadMatters(right, b))) return 'indent';
     if (right.type.name === 'code_block') {
-      const swallows = isList(left) || left.type.name === 'footnote_definition' || indentedCode(left, a);
+      const swallows = swallowsIndented || indentedCode(left, a);
       return swallows && indentedCode(right, b) ? 'fence' : false;
     }
     if (!isList(left) || !isList(right) || left.type !== right.type) return false;
@@ -378,6 +394,9 @@ function assemble(
           orig[k] = -1;
           changed = true;
         }
+      } else if (m === 'indent') {
+        orig[k] = -1;
+        changed = true;
       } else if (m === true) {
         orig[k - 1] = -1;
         orig[k] = -1;
@@ -416,8 +435,11 @@ function assemble(
     while (r < kids.length && orig[r]! < 0) r += 1;
     const b = r < kids.length ? orig[r]! : n;
     const run = kids.slice(k, r);
+    // 第 b 块前接的是它原文的块间空白(含块前缩进)
+    let inGap = true;
     if (run.length === 0) {
-      out += b === a + 1 ? gaps[b]! : a < 0 ? '' : b === n ? gaps[n]! : '\n\n';
+      inGap = b === a + 1;
+      out += inGap ? gaps[b]! : a < 0 ? '' : b === n ? gaps[n]! : '\n\n';
     } else if (
       !(openHtml >= k && openHtml < r) &&
       b - a - 1 === run.length &&
@@ -437,7 +459,8 @@ function assemble(
     } else {
       const marks = new Set<string>();
       for (let j = k; j < r; j += 1) avoid.get(j)?.forEach((m) => marks.add(m));
-      const text = serializeRun(run, spareTables, ser, marks, fenceAt.has(k));
+      const afterList = k > 0 && swallows(kids[k - 1]!);
+      const text = serializeRun(run, spareTables, ser, marks, fenceAt.has(k), afterList);
       // 写不出(已报告,见 Serializers.run):整篇写回原文,不把写不出的结果写盘。不只写回这一段的原文:移动 / 复制 / 删除后
       // 这一段的块与原文第 a、b 块之间的原文块对不上号,分段写回会丢块(移进来的块两头都没写)或重复块
       if (text === null) {
@@ -448,8 +471,13 @@ function assemble(
       out += text;
       // 原文没有块(空文件)→ 按 remark 以换行结尾;否则文末沿用原文(含「没有末尾换行」)
       out += b === n ? (n === 0 ? '\n' : gaps[n]!) : '\n\n';
+      inGap = false;
     }
-    if (r < kids.length) out += source.slice(blocks[b]!.from, blocks[b]!.to);
+    if (r < kids.length) {
+      // 不接在原文块间空白之后:补块前缩进;紧跟列表 / 脚注定义时不补(去掉缩进会变样的块已改走 remark,见 merges 的 'indent')
+      const lead = inGap || (r > 0 && swallows(kids[r - 1]!)) ? '' : leadOf(b);
+      out += lead + source.slice(blocks[b]!.from, blocks[b]!.to);
+    }
     a = b;
     k = r + 1;
   }
@@ -726,14 +754,23 @@ function serializeList(
     const lead = source.slice(source.lastIndexOf('\n', from - 1) + 1, from);
     return /^ *$/.test(lead) ? lead : '';
   };
-  // 改动的项按列表首项的缩进写(第一百六十三轮 A1 #2:此前从行首写,整体缩进的列表里新项后面的未改项 `  - b` 会成为新项的子项)
+  // 改动的项按相邻未改项(前一项,没有则后一项)的项前缩进写(第一百六十三轮 A1 #2:此前从行首写,整体缩进的列表里新项后面的
+  // 未改项 `  - b` 会成为新项的子项;第一百六十四轮 A2 #2:各项缩进不一(`- a\n - b\n  - c`)时按首项缩进写,后面缩进更多的未改项
+  // 同样成为子项)。首项接在块前缩进之后(项前缩进算在块外)
   const listIndent = indentAt(cp.from);
+  const own = orig.map((b) => (b >= 0 ? indentAt(level.blocks[b]!.from) : null));
+  const indentOf = (j: number): string => {
+    if (j === 0) return listIndent;
+    for (let k = j - 1; k >= 0; k -= 1) if (own[k] !== null) return own[k]!;
+    for (let k = j + 1; k < own.length; k += 1) if (own[k] !== null) return own[k]!;
+    return listIndent;
+  };
   items.forEach((item, j) => {
     const b = orig[j]!;
     if (j > 0) {
       const a = orig[j - 1]!;
-      // 不与前一项原文相邻:项间空白统一写,项前缩进照原文(未改项)/ 列表首项(改动的项)—— 此前被去掉,未改的行变了样
-      out += a >= 0 && b === a + 1 ? level.gaps[b]! : between + (b >= 0 ? indentAt(level.blocks[b]!.from) : listIndent);
+      // 不与前一项原文相邻:项间空白统一写,项前缩进照原文(未改项)/ 相邻未改项(改动的项)—— 此前被去掉,未改的行变了样
+      out += a >= 0 && b === a + 1 ? level.gaps[b]! : between + (b >= 0 ? own[j]! : indentOf(j));
     }
     if (b >= 0) {
       // 项在原文 / 写出后所在行的起始列(列表块本身从 cp.from 起;项前的缩进算在项间空白里)
@@ -745,7 +782,7 @@ function serializeList(
     }
     const attrs = ordered ? { ...node.attrs, order: increment ? start + j : start } : node.attrs;
     // 写出的项从 0 列起算:续行(非空)同样加列表缩进
-    out += writeItem(node.type.create(attrs, [item])).replace(/\n(?=[^\n])/g, `\n${listIndent}`);
+    out += writeItem(node.type.create(attrs, [item])).replace(/\n(?=[^\n])/g, `\n${indentOf(j)}`);
   });
   return out;
 }
@@ -1240,8 +1277,8 @@ function trimAroundSoftBreaks(kids: PmNode[]): void {
  * 两个块写成 Markdown 等价:递归比较类型、属性(含链接 href、有序列表起始号、表头对齐、HTML 内容……)、标记与文字,只放过
  * Markdown 写不出的差别(UNWRITABLE_ATTRS、写不出的任务框、文字块首尾空白 / 硬换行、空段落、段落里独占成块的 HTML 前后的内容
  * 另成一段、文字里的换行 = 软换行、格内 / 标题里的换行 = 空格、脚注引用 = `[^label]`、空白上的加粗 / 斜体 / 删除线 / 链接、
- * 软换行两侧空白、紧跟换行的软换行、非文字节点上写不出的标记与去掉链接的网址,见 withoutUnwritableMarks)。
- * 安全网:被改动的块按各写法试解析,都不完全相同时只取与此等价的写法,否则当作写不出(不静默采用结构 / 文字变了的写法)。
+ * 软换行两侧空白、紧跟换行的软换行、非文字节点上写不出的标记与去掉链接的网址,见 withoutUnwritableMarks);代码块内容与 HTML 原文
+ * 逐字比较。安全网:被改动的块按各写法试解析,都不完全相同时只取与此等价的写法,否则当作写不出(不静默采用结构 / 文字变了的写法)。
  */
 export function equivalentBlock(a: PmNode, b: PmNode): boolean {
   return equivalentIn(a, b, false, false);
@@ -1260,7 +1297,9 @@ function equivalentIn(a: PmNode, b: PmNode, inOrdered: boolean, inCell: boolean)
     if (name === 'list_item' && key === 'checked' && checkedUnwritable(a, inOrdered) && checkedUnwritable(b, inOrdered)) continue;
     if (!attrEqual(a.attrs[key], b.attrs[key])) return false;
   }
-  if (name === 'code_block' && codeMathKey(a) !== codeMathKey(b)) return false;
+  // 代码块(含 `$$` 公式、mermaid)的内容对空白敏感:逐字比较,不走文字块去首尾空白 / 换行两侧空白的口径(第一百六十四轮 A2 #1:
+  // 此前缩进的围栏代码写出后代码行少了缩进也算等价)
+  if (name === 'code_block') return codeMathKey(a) === codeMathKey(b) && a.textContent === b.textContent;
   const cell = inCell || name === 'table_cell' || name === 'table_header';
   const flat = cell || name === 'heading';
   const ka = a.isTextblock ? inlineKids(a, flat) : flowKids(childrenOf(a));
@@ -1405,9 +1444,10 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
   return {
     // 拆分 / 合并 / 新建的块整段走 remark:同样试解析,不同则依次退回保留行内代码换行、保守写法(与 one 的安全网同口径;
     // 如拆段后新段里跨行的行内代码,remark 默认把其中的换行换成空格,行内代码的内容就变了)
-    run: (nodes, avoid, fenceFirst = false) => withStyle({ ...bulletsAvoiding(avoid), continuoFenceFirst: fenceFirst }, () => {
+    run: (nodes, avoid, fenceFirst = false, afterList = false) => withStyle({ ...bulletsAvoiding(avoid), continuoFenceFirst: fenceFirst }, () => {
       const out = anyMarkOrder(nodes[0]!.type.schema, () => writeRun(nodes));
-      if (out !== null) return out;
+      // 接在列表 / 脚注定义之后以空白开头(缩进的 HTML 块原文,缩进是 HTML 的一部分去不掉)会并进其最后一项(第一百六十四轮)
+      if (out !== null && !(afterList && /^[ \t]/.test(out))) return out;
       // 没有等价的写法 → 报告写不出(MilkdownEditor 保持未保存并提示),由调用方写回原文(不写盘写不出的结果,
       // 如 `<!---->`、读回结构变了的 Markdown)
       onLoss(nodes);
@@ -1462,8 +1502,15 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     if (node.type.name === 'table' && isIrregularTable(cp.node)) {
       return samePadded(node, cp.node) ? source.slice(cp.from, cp.to) : null;
     }
+    // 写出的块接在原文块前的缩进(块可整体缩进 0–3 格)之后:带上它读回(`  - a\n  - b` 单独解析时第二项会成为子项;缩进 2 格的
+    // 围栏代码,内容行少于 2 格就少了缩进;第一百六十四轮 A2 #1 / #3)
+    const lead = /^ *$/.exec(source.slice(source.lastIndexOf('\n', cp.from - 1) + 1, cp.from))?.[0] ?? '';
+    const fitsAs = (out: string, n: PmNode): boolean => roundTrips(lead + out, n);
+    // 从 0 列写出的块(remark)各非空行补上块前缩进:围栏代码内容行(CommonMark 4.5 去掉至多开栏缩进的空格)、列表项的续行
+    //(内容列随项一起右移)照原样读回;只有空白的行同样补(代码里的空白行是内容)
+    const indented = (out: string): string => (lead === '' ? out : out.replace(/\n(?=[^\n])/g, `\n${lead}`));
     // 表格不就地改:对齐的表格改了列宽要整表重排(serializeTable)
-    const spliced = node.type.name === 'table' ? null : spliceText(source, cp, node, roundTrips);
+    const spliced = node.type.name === 'table' ? null : spliceText(source, cp, node, fitsAs);
     if (spliced !== null) return spliced;
     cp.style ??= inferMarkdownStyleParts(cp.md, source);
     const style = cp.style;
@@ -1492,10 +1539,9 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
       // 重排编号的写法读回不同(续行对不齐新内容列)→ 不重排编号的原文:宁可编号重复也不整表 remark 重写(第一百六十二轮 A1)
       return distinct([list(true), list(false), plain, bare()]);
     });
-    // 写出的块接在原文块前的缩进之后(列表可整体缩进 0–3 格):带上它读回,`  - a\n  - b` 单独解析时第二项会成为子项
-    const lead = isList(node) ? /^ *$/.exec(source.slice(source.lastIndexOf('\n', cp.from - 1) + 1, cp.from))?.[0] ?? '' : '';
-    const fits = (out: string): boolean => roundTrips(lead + out, node);
-    const exact = tried.find(fits);
+    const fits = (out: string): boolean => fitsAs(out, node);
+    // 原样(逐项 / 逐行沿用原文的写法已带缩进)优先,再试补缩进的
+    const exact = tried.find(fits) ?? tried.map(indented).find(fits);
     if (exact !== undefined) return exact;
     // 安全网:按原文写法(块风格推断、裸链接、`$` 不转义……)写出的块解析回来与当前块不同 → 依次退回:同写法但保留行内代码里的
     // 换行、全文风格的 remark 默认写法、保守写法(`<url>`、`$` 与反引号一律转义;再加保留换行);都不完全相同 → 取第一个与当前块
@@ -1508,11 +1554,12 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     ];
     for (const fallback of fallbacks) {
       for (const out of withStyle(fallback, () => distinct([writeOne(), bare()]))) {
-        if (fits(out)) return out;
+        const fit = [out, indented(out)].find(fits);
+        if (fit !== undefined) return fit;
         tried.push(out);
       }
     }
-    return tried.find((out) => equivalentAll(lead + out, [node])) ?? null;
+    return [...tried, ...tried.map(indented)].find((out) => equivalentAll(lead + out, [node])) ?? null;
   }
 }
 

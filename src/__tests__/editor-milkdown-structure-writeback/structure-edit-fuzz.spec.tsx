@@ -70,6 +70,9 @@ const BLOCKS = [
   '```py\nprint(1)\n```',
   '~~~\ntilde\n~~~',
   '    indented code',
+  // 整体缩进的围栏代码 / HTML 块(第一百六十四轮 A2 #1:改动后代码行按块前缩进写,代码块内容逐字比较)
+  '  ```py\n  def f():\n      return 1\n  ```',
+  '  <div>\n    <b>in</b>\n  </div>',
   'Math $x^2$ inline',
   '$$\na = b\n$$',
   'Bare https://exam$ple.com/path. link and `$x` code',

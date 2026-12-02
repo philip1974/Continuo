@@ -87,7 +87,9 @@
   `next_offset`、`next_seq` 前进到下一条、`has_more` 按缓冲实际(第 163 轮 A1 #3:此前兜底取一个字符恰好取完时仍给指向末尾的
   `next_offset` 与 `has_more=true`)。第 162 轮 A2 #1:此前截短后直接越过该条,剩余部分永远读不到、`has_more` 可能为 false。
   `since_offset` 没有缺省值:不传(不认识分段续读的旧调用方)时,超限的首条截短到 `max_bytes` 并以 `…` 结尾、`next_seq` 越过该条
-  (第 163 轮 A1 #4:此前 `next_seq` 停在同一条,只按 `next_seq` 续读的旧调用方原地死循环)。`since_offset` 只作用于 `since_seq`
+  (第 163 轮 A1 #4:此前 `next_seq` 停在同一条,只按 `next_seq` 续读的旧调用方原地死循环);`…` 前至少留一个完整字符,`max_bytes`
+  容不下「一个字符 + `…`」时略超(第 164 轮 A2 #4:此前 `max_bytes ≤ 3` 时只返回 `…`、该条内容一个字也没有就被越过)。
+  `max_bytes` 的工具说明按传 / 不传 `since_offset` 两种情况分别描述。`since_offset` 只作用于 `since_seq`
   那一条;已读完该条的偏移跳过该条。程序结束后、disconnect 之前仍可读。
 
 ## 3. 停下时自动定位

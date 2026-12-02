@@ -1399,6 +1399,28 @@ describe('有序列表增删项 / 缩进后编号连续(第一百六十一轮 B 
     expect(save(o).out).toBe('  - alpha\n  - new\n  - b\\_c\n');
   });
 
+  it.each([
+    ['无序', '- alpha\n - b\\_c\n  - c\\_d\n', '- alpha\n - b\\_c\n - new\n  - c\\_d\n'],
+    ['有序', '1. alpha\n  2. b\\_c\n   3. c\\_d\n', '1. alpha\n  2. b\\_c\n  3. new\n   4. c\\_d\n'],
+  ])('%s:各项缩进不一时插项,新项照前一项缩进,后面缩进更多的未改项不成为它的子项、逐字(第一百六十四轮 A2 #2)', async (_l, doc, want) => {
+    // 新项若按首项缩进(0 格)写,`  - c` / `   4. c` 缩进达到新项内容列 → 成为新项的子项,读回不同 → 整表 remark 重写(丢 `\_`)
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'b_c', true));
+    key(o.view, 'Enter');
+    typeText(o.view, 'new');
+    expect(save(o).out).toBe(want);
+  });
+
+  it.each([
+    ['无序', '  - alpha\n\n    para\n  - beta\n', '  - **alpha**\n\n    **para**\n  - **beta**\n'],
+    ['有序', '  1. alpha\n\n     para\n  2. beta\n', '  1. **alpha**\n\n     **para**\n  2. **beta**\n'],
+  ])('%s:整体缩进的列表全部项都改且项内有续行(全选 ⌘B):续行同样照块前缩进写,能保存(第一百六十四轮 A2 #3)', async (_l, doc, want) => {
+    const o = await open(doc);
+    setSel(o.view, 1, o.view.state.doc.content.size - 1);
+    key(o.view, 'b', { mod: true });
+    expect(save(o).out).toBe(want);
+  });
+
   it('删掉中间项 → 后面的项顺次前移', async () => {
     const o = await open('1. alpha\n2. beta\n3. gamma\n');
     setSel(o.view, posOf(o.view, 'alpha', true), posOf(o.view, 'beta', true));
@@ -1433,5 +1455,61 @@ describe('有序列表增删项 / 缩进后编号连续(第一百六十一轮 B 
     setSel(o.view, posOf(o.view, 'beta', true));
     typeText(o.view, 'Z');
     expect(save(o).out).toBe('1. alpha\n5. betaZ\n');
+  });
+});
+
+describe('整体缩进(1–3 格)的块改动后照原缩进写(第一百六十四轮 A2 #1)', () => {
+  it.each([
+    [
+      '围栏代码',
+      'Intro\n\n  ```python\n  def f():\n      return 1\n  ```\n',
+      'return 1',
+      'Intro\n\n  ```python\n  def f():\n      return 12\n  ```\n',
+    ],
+    ['mermaid', 'Intro\n\n   ```mermaid\n   graph TD\n     A-->B\n   ```\n', 'A-->B', 'Intro\n\n   ```mermaid\n   graph TD\n     A-->B2\n   ```\n'],
+    ['公式块', 'Intro\n\n  $$\n  a =\n    b\n  $$\n', '  b', 'Intro\n\n  $$\n  a =\n    b2\n  $$\n'],
+  ])('%s:代码行保留缩进(此前内容行从 0 列写,读回少了块前缩进的空格)', async (_l, doc, at, want) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, at, true));
+    typeText(o.view, '2');
+    expect(save(o).out).toBe(want);
+  });
+
+  /** 把第 `src` 个顶层块移到第 `dest` 个之前(同 ⌥↑↓ 的整块替换)。 */
+  function moveBlock(o: Opened, src: number, dest: number): void {
+    const doc = o.view.state.doc;
+    const starts: number[] = [];
+    doc.forEach((_n, pos) => starts.push(pos));
+    const at = (j: number): number => (j < starts.length ? starts[j]! : doc.content.size);
+    const node = doc.child(src);
+    const tr = o.view.state.tr.insert(at(dest), node);
+    o.view.dispatch(tr.delete(tr.mapping.map(at(src)), tr.mapping.map(at(src) + node.nodeSize)));
+  }
+
+  it('缩进的围栏代码原样移到别处:连同块前缩进写出,代码行不多出缩进', async () => {
+    const o = await open('Intro\n\n  ```py\n  def f():\n      return 1\n  ```\n\nOutro\n');
+    moveBlock(o, 1, 3);
+    expect(save(o).out).toBe('Intro\n\nOutro\n\n  ```py\n  def f():\n      return 1\n  ```\n');
+  });
+
+  it('缩进的围栏代码移到列表后:不原样接(会并进列表项),按 remark 从 0 列写', async () => {
+    const o = await open('- a\n\nIntro\n\n  ```py\n  def f():\n      return 1\n  ```\n');
+    moveBlock(o, 2, 1);
+    expect(save(o).out).toBe('- a\n\n```py\ndef f():\n    return 1\n```\n\nIntro\n');
+  });
+
+  it('缩进的 HTML 块移到列表后:缩进是 HTML 原文的一部分,怎么写都会并进列表项 → 报告写不出、写回原文', async () => {
+    const doc = '- a\n\nIntro\n\n  <div>\n    <b>in</b>\n  </div>\n';
+    const o = await open(doc);
+    moveBlock(o, 2, 1);
+    expect(o.crepe.getMarkdown()).toBe(doc);
+    expect(o.blocks.lossy()).toBe(true);
+  });
+
+  it('等价检查逐字比较代码块内容:只差缩进 / 首尾空白的代码块不等价', async () => {
+    const o = await open('```\n  x\n```\n\n```\nx\n```\n');
+    const [a, b] = [o.view.state.doc.child(0), o.view.state.doc.child(1)];
+    expect(a.textContent).toBe('  x');
+    expect(equivalentBlock(a, b)).toBe(false);
   });
 });
