@@ -12,6 +12,7 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
+import { codeEditorFind, openFindPanel } from '../../panels/Editor/codemirror-find';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { useIndentationStore } from '../../panels/Editor/editor-indentation';
@@ -148,6 +149,31 @@ describe('光标处单词的其它出现处', () => {
       expect(highlighted(results).map((h) => h.text)).toEqual(['e']);
     } finally {
       results.destroy();
+    }
+  });
+
+  // 第 136 轮 A2:查找高亮须在外层(同 CodeMirror 原 Prec.low(searchHighlighter)),`.cm-searchMatch .cm-selectionMatch`
+  // 的去底色 / 去轮廓规则才生效 —— 否则 Markdown 代码块里两层底色(高对比下点线 + 虚线两层轮廓)。
+  it.each([
+    ['Markdown 代码块(Crepe 顺序 basicSetup → markdownCodeBlockTheme)', [basicSetup, markdownCodeBlockTheme]],
+    ['CodeEditor(codeEditorBasicSetup → codeEditorFind)', [codeEditorBasicSetup, codeEditorFind]],
+    ['CodeEditor(codeEditorFind → codeEditorBasicSetup)', [codeEditorFind, codeEditorBasicSetup]],
+  ])('查找词与选区相同:选区相同文本高亮嵌在查找高亮里(不叠底色)——%s', (_name, extensions) => {
+    const view = new EditorView({
+      state: EditorState.create({ doc: 'foo bar foo baz foo\n', selection: EditorSelection.single(0, 3), extensions }),
+      parent: document.body,
+    });
+    try {
+      act(() => void openFindPanel(view));
+      const q = (sel: string) => [...view.contentDOM.querySelectorAll(sel)].map((el) => el.textContent);
+      expect(q('.cm-searchMatch')).toEqual(['foo', 'foo', 'foo']);
+      expect(q('.cm-searchMatch > .cm-selectionMatch')).toEqual(['foo', 'foo']);
+      expect(q('.cm-selectionMatch .cm-searchMatch')).toEqual([]);
+      // 嵌在查找高亮里的选区高亮:去底色,也去轮廓(强制颜色下 .cm-selectionMatch 的点线)
+      const css = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n');
+      expect(css).toMatch(/\.cm-searchMatch \.cm-selectionMatch \{[^}]*background-color: transparent;[^}]*outline: none/);
+    } finally {
+      view.destroy();
     }
   });
 

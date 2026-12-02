@@ -80,8 +80,14 @@ const matchHighlighter = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
-/** 查找匹配里的选区高亮不叠底色(同 CodeMirror defaultTheme;底色由编辑器主题的 .cm-selectionMatch 给)。 */
-const baseTheme = EditorView.baseTheme({ '.cm-searchMatch .cm-selectionMatch': { backgroundColor: 'transparent' } });
+/**
+ * 查找匹配里的选区高亮不叠底色(同 CodeMirror defaultTheme;底色由编辑器主题的 .cm-selectionMatch 给),也不叠轮廓(强制颜色下
+ * 主题给 .cm-selectionMatch 画点线轮廓;VSCode SelectionHighlighter 在查找控件打开且查找词与选区相同时不画选区高亮)。
+ * 应用内高对比度主题的同一条见 src/styles/high-contrast.css。
+ */
+const baseTheme = EditorView.baseTheme({
+  '.cm-searchMatch .cm-selectionMatch': { backgroundColor: 'transparent', outline: 'none' },
+});
 
 /** 替代 CodeMirror highlightSelectionMatches(参数同其 highlightWordAroundCursor)。 */
 export function selectionMatchHighlight(options: { highlightWordAroundCursor?: boolean } = {}): Extension {

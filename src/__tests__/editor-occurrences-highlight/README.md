@@ -20,6 +20,10 @@
    `multiFile` 跨文件高亮,不提供)。`off` 只关光标处单词高亮,有选区时的相同文本高亮照旧(那是 VSCode 的另一项
    `editor.selectionHighlight`)。改设置即时生效。
 
+**与查找高亮重叠**(第 136 轮 A2):⌘F 查找词与选区相同时,查找匹配处只显示查找高亮(VSCode `SelectionHighlighter` 此时不画
+选区高亮)—— 查找高亮插件 `Prec.low`(同 CodeMirror 原 `searchHighlighter`)在外层,`.cm-searchMatch .cm-selectionMatch` 去底色、
+去轮廓(强制颜色与应用内高对比度下不叠点线),与扩展排列顺序无关(Markdown 代码块 / CodeEditor 同)。
+
 **改设置即时生效**(第五十四轮审计 A2):高亮插件(同 CodeMirror `highlightSelectionMatches`)只在选区 / 文档 / 视口变化时重算,单换配置不重算;
 重配置的同一次 dispatch 带上原选区触发重算(选区不变,光标 / 滚动不动)。关掉后已有高亮立即消失,打开后立即出现。
 

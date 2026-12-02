@@ -308,6 +308,12 @@ describe('HC 专有边框规则(high-contrast.css)', () => {
       expect(all, needle).toContain(needle);
     }
   });
+
+  it('查找匹配里的出现处不另画点线(只留查找的虚线;VSCode 查找词与选区相同时不画选区高亮)', () => {
+    const css = HC_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+    const m = /:root:is\(\.hc-black, \.hc-light\) \.cm-editor \.cm-searchMatch \.cm-selectionMatch \{([^}]*)\}/.exec(css);
+    expect(m?.[1]).toMatch(/outline: none/);
+  });
 });
 
 describe('底色:窗口 / 终端 = HC 画布色', () => {
