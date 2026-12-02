@@ -156,7 +156,8 @@ describe('光标处单词的其它出现处', () => {
   });
 
   // 与查找高亮重叠(第 136 轮 A2、第 137 轮 A1):VSCode SelectionHighlighter._createState 只在查找控件打开、查找词与选区文本
-  // 相同(大小写 / 全词选项一致、非正则)时不画选区高亮;其余情况两种高亮各画各的(wordHighlighter 不看查找状态)。
+  // 相同(按查找的大小写选项比较、非正则;第 138 轮 A1:默认 selectedTextMatchMode=findOptions 下全词 / 大小写选项恒一致,全词查找
+  // 同样不画)时不画选区高亮;其余情况两种高亮各画各的(wordHighlighter 不看查找状态)。
   describe.each([
     ['Markdown 代码块(Crepe 顺序 basicSetup → markdownCodeBlockTheme)', [basicSetup, markdownCodeBlockTheme]],
     ['CodeEditor(codeEditorBasicSetup → codeEditorFind)', [codeEditorBasicSetup, codeEditorFind, wordOccurrencesHighlight]],
@@ -216,11 +217,21 @@ describe('光标处单词的其它出现处', () => {
       expect(visible()).toEqual([true, true]);
     });
 
-    it('选项不一致 → 照画:区分大小写查 FOO、全词查 foo、正则查 foo', () => {
+    it('全词查找、查找词与选区相同 → 同样不画(VSCode 默认 selectedTextMatchMode=findOptions,全词选项恒一致);区分大小写全词只差大小写 → 照画', () => {
+      act(() => void openFindPanel(view));
+      query('foo', { wholeWord: true });
+      select(0, 3);
+      expect(texts('.cm-selectionMatch')).toEqual([]);
+      query('FOO', { wholeWord: true });
+      expect(texts('.cm-selectionMatch')).toEqual([]);
+      query('FOO', { wholeWord: true, caseSensitive: true });
+      expect(texts('.cm-selectionMatch')).toEqual(['foo', 'foo', 'foo']);
+    });
+
+    it('查找词按选项与选区不同或正则 → 照画:区分大小写查 FOO、正则查 foo', () => {
       act(() => void openFindPanel(view));
       for (const [search, opts] of [
         ['FOO', { caseSensitive: true }],
-        ['foo', { wholeWord: true }],
         ['foo', { regexp: true }],
       ] as const) {
         query(search, opts);

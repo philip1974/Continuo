@@ -37,14 +37,14 @@ function insideWordBoundaries(check: Categorizer, state: EditorState, from: numb
 }
 
 /**
- * 查找面板开着且显示的就是这些出现处:查找词与选区文本相同(按查找的大小写选项比较)、非全词、非正则(VSCode
- * SelectionHighlighter._createState 的「Return early if the find widget shows the exact same matches」)。选区高亮总是区分大小写、
- * 不限整词,不区分大小写的查找下它的出现处都在查找匹配里,同样不画。
+ * 查找面板开着且显示的就是这些出现处:查找词与选区文本相同(按查找的大小写选项比较)、非正则(VSCode
+ * SelectionHighlighter._createState 的「Return early if the find widget shows the exact same matches」;它的「大小写 / 全词选项
+ * 一致」在默认 editor.selectedTextMatchMode = findOptions 下恒成立 —— 选区会话的大小写 / 全词取自查找框开关,所以全词查找同样不画)。
  */
 function findShowsSameMatches(state: EditorState, text: string): boolean {
   if (!searchPanelOpen(state)) return false;
   const q = getSearchQuery(state);
-  if (q.regexp || q.wholeWord || !q.valid) return false;
+  if (q.regexp || !q.valid) return false;
   return q.caseSensitive ? q.search === text : q.search.toLowerCase() === text.toLowerCase();
 }
 

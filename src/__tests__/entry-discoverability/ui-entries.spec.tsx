@@ -169,14 +169,19 @@ describe('状态栏「侧栏已隐藏」可点', () => {
     delete (window as { api?: unknown }).api;
   });
 
-  it('侧栏隐藏时是按钮:title「显示侧栏 (⌘B 键位)」随改键;点击执行 workbench.view.explorer(显示侧栏 + 焦点进资源管理器树,不掉到 body);侧栏显示时不出现', async () => {
+  // 第 138 轮 A1:提示显示点击所执行命令(workbench.view.explorer)的键位,同活动栏资源管理器(VSCode computeTitle),不是 ⌘B
+  it('侧栏隐藏时是按钮:title「显示侧栏 (workbench.view.explorer 键位)」随改键 / 解绑,不是 ⌘B;点击执行 workbench.view.explorer(显示侧栏 + 焦点进资源管理器树,不掉到 body);侧栏显示时不出现', async () => {
     useLayoutUiStore.setState({ sidebarOpen: false });
     const { rerender } = render(<StatusBar />);
     const btn = screen.getByRole('button', { name: '侧栏已隐藏' });
     expect(btn.tagName).toBe('BUTTON');
-    expect(btn.getAttribute('title')).toBe('显示侧栏 (Ctrl+B)');
+    expect(btn.getAttribute('title')).toBe('显示侧栏 (Ctrl+Shift+E)');
     act(() => useKeybindingsStore.setState({ overrides: { 'explorer.toggleSidebar': 'mod+alt+b' } }));
-    expect(btn.getAttribute('title')).toBe('显示侧栏 (Ctrl+Alt+B)');
+    expect(btn.getAttribute('title')).toBe('显示侧栏 (Ctrl+Shift+E)');
+    act(() => useKeybindingsStore.setState({ overrides: { 'workbench.view.explorer': 'mod+alt+e' } }));
+    expect(btn.getAttribute('title')).toBe('显示侧栏 (Ctrl+Alt+E)');
+    act(() => useKeybindingsStore.setState({ overrides: { 'workbench.view.explorer': '' } }));
+    expect(btn.getAttribute('title')).toBe('显示侧栏');
     fireEvent.click(btn);
     await flush();
     expect(ran).toEqual(['workbench.view.explorer']);

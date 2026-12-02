@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-// BDD: markdown-outline 第 4 条「聚焦到大纲视图」(第 137 轮 A1)—— 请求只兑现一次,且只在本次请求对应的解析完成时兑现
-//(VSCode outlinePane.focus():`_editorControlChangePromise.then(() => tree.domFocus())`,失败不聚焦);收起大纲 / 隐藏侧栏 /
-// 换文档 / 解析失败 / 超时 → 作废,之后再展开 / 显示 / 解析完都不抢焦点。解析失败显示「无法提供大纲信息」,不永远停在解析中。
+// BDD: markdown-outline 第 4 条「聚焦到大纲视图」(第 137 轮 A1,第 138 轮 A1 改)—— 请求只兑现一次,在本次请求对应的解析结束时
+// 兑现(VSCode outlinePane.focus():`_editorControlChangePromise.then(() => { super.focus(); this._tree?.domFocus(); })`,
+// 无超时):解析完 → 焦点进树;解析失败 / 解析中换文档(VSCode 取消旧大纲,promise 照样 resolve,树已销毁)→ 焦点落大纲分区本身
+//(ViewPane.focus → element.focus());收起大纲 / 隐藏侧栏 → 作废,之后再展开 / 显示 / 解析完都不抢焦点。解析失败显示「无法提供
+// 大纲信息」,不永远停在解析中。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
@@ -35,7 +37,7 @@ vi.mock('@/panels/Editor/markdown-outline-model', async (importOriginal) => {
 });
 
 import { OutlineSection } from '@/panels/Outline/OutlineView';
-import { __resetOutlineStoreForTest, OUTLINE_FOCUS_TIMEOUT_MS } from '@/panels/Outline/outline-store';
+import { __resetOutlineStoreForTest } from '@/panels/Outline/outline-store';
 import { focusOutlineView } from '@/panels/Outline/outline-commands';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
@@ -112,13 +114,16 @@ describe('「聚焦到大纲视图」请求的兑现与作废', () => {
     expect(v.hasFocus).toBe(true);
   });
 
-  it('解析失败 → 显示「无法提供大纲信息」(不停在解析中),请求作废:切到 b.md 解析完不抢焦点', async () => {
+  it('解析失败 → 显示「无法提供大纲信息」(不停在解析中),焦点落大纲分区本身(有名称的 region,只经脚本聚焦);请求已兑现:切到 b.md 解析完不抢焦点', async () => {
     const a = mountEditor('/w/a.md');
     render(<Sidebar />);
     a.focus();
     act(() => focusOutlineView());
     await settle(false);
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('活动编辑器无法提供大纲信息。'));
+    const region = screen.getByRole('region', { name: '大纲' });
+    expect(document.activeElement).toBe(region);
+    expect(region.tabIndex).toBe(-1);
     const b = mountEditor('/w/b.md', '# B\n');
     b.focus();
     await settle();
@@ -126,13 +131,14 @@ describe('「聚焦到大纲视图」请求的兑现与作废', () => {
     expect(b.hasFocus).toBe(true);
   });
 
-  it('解析中换文档 → 作废:b.md 解析完不抢焦点', async () => {
+  it('解析中换文档 → 焦点落大纲分区本身(VSCode 旧大纲取消、promise 照样 resolve);b.md 解析完不再抢焦点', async () => {
     const a = mountEditor('/w/a.md');
     render(<Sidebar />);
     a.focus();
     act(() => focusOutlineView());
     await waitFor(() => expect(pending).toHaveLength(1));
     const b = mountEditor('/w/b.md', '# B\n');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '大纲' })));
     b.focus();
     await settle();
     await waitFor(() => expect(items()).toHaveLength(1));
@@ -168,16 +174,23 @@ describe('「聚焦到大纲视图」请求的兑现与作废', () => {
     expect(v.hasFocus).toBe(true);
   });
 
-  it('超时:请求发出后过久才解析完 → 不再聚焦', async () => {
+  it('活动编辑器提供不了大纲(非 Markdown)→ 焦点落大纲分区本身(VSCode 显示消息、promise resolve → ViewPane.focus)', async () => {
+    mountEditor('/w/a.txt', 'plain');
+    render(<Sidebar />);
+    act(() => focusOutlineView());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '大纲' })));
+  });
+
+  it('无超时:请求发出后很久(1 分钟)才解析完 → 照样聚焦树(VSCode 只等 promise,大文档首次解析可超过数秒)', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
     const v = mountEditor('/w/a.md');
     render(<Sidebar />);
     v.focus();
     act(() => focusOutlineView());
     await waitFor(() => expect(pending).toHaveLength(1));
-    now.mockReturnValue(1_000_000 + OUTLINE_FOCUS_TIMEOUT_MS + 1);
+    now.mockReturnValue(1_000_000 + 60_000);
     await settle();
     await waitFor(() => expect(items()).toHaveLength(2));
-    expect(v.hasFocus).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tree')));
   });
 });

@@ -35,10 +35,14 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    另有 `outline.focus`「资源管理器: 聚焦到大纲视图」(VSCode 同,无默认键):显示侧栏、展开大纲分区、焦点进大纲树。
    大纲收起(默认)/ 侧栏隐藏时同样聚焦(VSCode `viewsService.openView(id, true)`):已兑现到的请求序号记在 store(`focusHandled`,
    同搜索面板),展开后新挂载的正文兑现尚未兑现的请求,解析中先等结果;手动收起再展开、重挂载不重复聚焦。
-   请求是一次性的(第 137 轮 A1;VSCode `outlinePane.focus()` 只等当次编辑器的大纲建好再 `domFocus`,失败不聚焦):只在本次请求
-   对应的解析完成时兑现一次;解析中收起大纲、隐藏侧栏(⌘B)、换文档、解析失败、发出后 5 秒(`OUTLINE_FOCUS_TIMEOUT_MS`)仍未兑现
-   → 作废,之后手动展开 / 显示侧栏 / 解析完都不抢焦点(⌘B 显示侧栏不抢焦点)。解析失败(该文档还没有结果)显示「活动编辑器
-   无法提供大纲信息。」,不永远停在解析中;编辑后重解析失败沿用上次结果。
+   请求是一次性的(第 137 轮 A1,第 138 轮 A1 改;VSCode `outlinePane.focus()` =
+   `_editorControlChangePromise.then(() => { super.focus(); this._tree?.domFocus(); })`,无超时):在本次请求对应的解析结束时兑现
+   一次 —— 解析完 → 焦点进树(没有行则过滤框);解析失败、活动编辑器提供不了大纲(非 Markdown / 没有标题)、解析中换文档(VSCode
+   换编辑器时取消旧大纲,那个 promise 照样 resolve,旧树已销毁)→ 焦点落大纲分区本身(`ViewPane.focus` → `element.focus()`;
+   分区是有名称的 region,`tabIndex=-1` 只经脚本聚焦,新文档解析完不再抢焦点)。不设超时:大文档首次解析约 175ms/MB,数秒后才完成
+   照样聚焦。解析中收起大纲、隐藏侧栏(⌘B)→ 作废,之后手动展开 / 显示侧栏 / 解析完都不抢焦点(⌘B 显示侧栏不抢焦点;刻意差异:
+   VSCode 视图隐藏时同样取消旧大纲、promise resolve 后对不可见 / 收起的面板元素 `focus()`,Continuo 直接作废)。解析失败(该文档
+   还没有结果)显示「活动编辑器无法提供大纲信息。」,不永远停在解析中;编辑后重解析失败沿用上次结果。
 3. **`@` 模式**(⇧⌘O 预填,或在 ⌘P 里键入 `@`):
    - 目标 = 触发窗口编辑器组的活动编辑器;**三种 Markdown 模式都可跳**:源码(CodeMirror,按源码行)、编辑 / 预览(Milkdown,
      按标题序号经 `markdown-outline-registry` 的视图句柄);

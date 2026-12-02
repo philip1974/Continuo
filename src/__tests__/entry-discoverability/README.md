@@ -66,8 +66,9 @@ VSCode `settingsSearchMenu`:搜索框右侧漏斗按钮(`aria-haspopup="menu"`),
 
 ### 6. 状态栏「侧栏已隐藏」可点(`ui-entries.spec.tsx`)
 
-侧栏隐藏时该项是按钮:点击执行 `workbench.view.explorer`(显示侧栏 + 焦点进资源管理器树;无工作区 → 「打开文件夹」),title「显示侧栏 (⌘B)」
-(键位随改绑)。可访问名 = 可见文字。不走 ⌘B 的 `explorer.toggleSidebar`:显示侧栏后本按钮随即消失,而 ⌘B 显示侧栏不动焦点(VSCode
+侧栏隐藏时该项是按钮:点击执行 `workbench.view.explorer`(显示侧栏 + 焦点进资源管理器树;无工作区 → 「打开文件夹」),title「显示侧栏 (⇧⌘E)」
+(第 138 轮 A1:键位取点击所执行的 `workbench.view.explorer`,随改绑 / 解绑 —— 解绑时只显示「显示侧栏」;同第 4 条活动栏资源管理器,
+VSCode `compositeBarActions` computeTitle 显示打开该视图的命令键位,不是 ⌘B)。可访问名 = 可见文字。不走 ⌘B 的 `explorer.toggleSidebar`:显示侧栏后本按钮随即消失,而 ⌘B 显示侧栏不动焦点(VSCode
 `layout.ts` setSideBarHidden 显示时 openViewContainer 不带 focus)→ 焦点会掉到 body。
 
 ## 与 VSCode 的差异

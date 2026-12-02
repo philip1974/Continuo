@@ -185,6 +185,24 @@ test('大纲收起时命令面板「聚焦到大纲视图」→ 展开分区并�
   await expect(tree).toBeFocused({ timeout: 5_000 });
 });
 
+// 第 138 轮 A1:VSCode outlinePane.focus() 只等大纲建好、无超时。大文档首次解析约 175ms/MB(~28MB 以上超 5 秒),这里用发出请求后
+// 同步占住主线程 5.5 秒模拟「请求发出到解析完成」超过 5 秒(夹具不超 10MB),解析完仍须聚焦大纲树。
+test('「聚焦到大纲视图」发出后超过 5 秒才解析完 → 照样聚焦大纲树(无超时)', async ({ window, workspaceRoot }) => {
+  await openDoc(window, workspaceRoot);
+  await expect(window.getByRole('button', { name: OUTLINE })).toHaveAttribute('aria-expanded', 'false');
+  await expect(window.locator('.cm-content')).toBeFocused({ timeout: 5_000 });
+  await window.evaluate(() => {
+    void globalThis.__continuoTest!.executeCommand('outline.focus');
+    const end = performance.now() + 5_500;
+    while (performance.now() < end) {
+      // 占住主线程:请求已发出,解析(下一个任务)要等这之后才开始
+    }
+  });
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree).toBeVisible({ timeout: 10_000 });
+  await expect(tree).toBeFocused({ timeout: 5_000 });
+});
+
 test('大纲视图:折叠 / 过滤词按文档分别记(VSCode _treeStates)—— 换到同名标题的文档不受影响,换回时折叠恢复、过滤词清空', async ({
   window,
   workspaceRoot,
