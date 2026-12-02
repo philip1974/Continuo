@@ -48,6 +48,8 @@ entryToGitUrl / entryToManifestUrl 把 entry.repo + branch 拼成可用 URL。**
 
 - 网络类失败与索引同口径:fetch reject → `MARKETPLACE_NETWORK`(原错误在 `cause`);HTTP 非 2xx → `MARKETPLACE_NETWORK` + `status`
   (「检查更新失败」提示按 `errors.MARKETPLACE_NETWORK` 本地化)
+- 响应体不是 JSON,或 id / name / version 不合规(缺字段、非 semver、超长)→ 抛稳定码 `MARKETPLACE_RESPONSE_INVALID`
+  (按 `errors.MARKETPLACE_RESPONSE_INVALID` 本地化,不显示 SyntaxError 等英文原文;索引响应不是 JSON 同样)
 
 ### 点赞数 / 计数判定(`isReviewCount`)
 

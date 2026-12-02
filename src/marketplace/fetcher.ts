@@ -39,7 +39,12 @@ async function readJsonCapped(r: Response, maxBytes: number): Promise<unknown> {
     maxBytes,
     () => new Error('MARKETPLACE_RESPONSE_TOO_LARGE'),
   );
-  return JSON.parse(text);
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    // 非 JSON(代理 / 门户返回 HTML 等):抛稳定码,界面按 errors.<CODE> 本地化,不把 SyntaxError 英文原文透给用户。
+    throw new Error('MARKETPLACE_RESPONSE_INVALID', { cause: err });
+  }
 }
 
 export function selectValidMarketplaceEntries(
@@ -203,10 +208,10 @@ export async function fetchPluginManifest(
   // 无字段长度 / semver 上限 —— 1MiB 内可返超长 version(如 999.999.999-<超长后缀>)进
   // update-store 的 available.to,在更新按钮 tooltip/文案放大渲染。复用本地
   // ManifestSchema 的 id/name/version 校验(.max + SEMVER_RE,E74 单一来源,避免漂移),
-  // 不合规 → 抛(caller 当该插件 update-check 失败跳过)。
+  // 不合规 → 抛(caller 当该插件 update-check 失败跳过);稳定码,「检查更新失败」按 errors.<CODE> 本地化。
   const parsed = RemoteSnapshotSchema.safeParse(json);
   if (!parsed.success) {
-    throw new Error('remote manifest invalid id / name / version');
+    throw new Error('MARKETPLACE_RESPONSE_INVALID');
   }
   const { id, name, version, minLMVersion } = parsed.data;
   return minLMVersion === undefined ? { id, name, version } : { id, name, version, minLMVersion };

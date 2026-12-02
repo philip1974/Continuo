@@ -81,6 +81,8 @@
   切到别的设置页再回来仍显示进行中、仍不能再点;卸载完成后「已卸载 …」结果不被第二次操作的报错覆盖
 - 插件已不在(并发卸载等)→ PluginManager 抛 `PLUGIN_NOT_FOUND`,界面按 `errors.PLUGIN_NOT_FOUND` 本地化,不显示英文原文
   (e2e:`tests/e2e/plugins-tab-lifecycle-busy.spec.ts`,主进程卸载延迟 3 秒的桩)
+- 插件目录在应用外被删(行仍保留,见 PluginManager handleDirChanged)→ 点「重载」PluginManager 抛 `PLUGIN_DIR_MISSING`,
+  界面按 `errors.PLUGIN_DIR_MISSING`(「插件目录已不存在」)本地化,不显示英文原文
 
 ### 权限按钮
 

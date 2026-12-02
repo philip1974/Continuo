@@ -872,7 +872,8 @@ export class PluginManager {
     });
     if (own.length === 0) {
       if (opts.missingOk) return;
-      throw new Error(`Plugin ${id} no longer exists in plugins dir`);
+      // 带 code:目录在应用外被删后行仍保留(handleDirChanged 的 tombstone),点「重载」按 errors.PLUGIN_DIR_MISSING 本地化。
+      throw codedError('PLUGIN_DIR_MISSING', `Plugin ${id} no longer exists in plugins dir`);
     }
     const selected = selectPluginDirs(own, this.app.version).get(id);
     // 没有合格目录 → 取按同一偏好排第一的声明目录的准入失败原因(它声明了该 id 却没被选中,准入必然失败)。

@@ -217,6 +217,7 @@ export const zh: Record<TranslationKey, string> = {
   'errors.PLUGIN_ID_MISMATCH': '仓库中的插件 id 与市场条目不一致',
   'errors.PLUGIN_INCOMPATIBLE': '该插件要求更高版本的应用，已拒绝安装',
   'errors.PLUGIN_NOT_FOUND': '找不到该插件（可能已被卸载）',
+  'errors.PLUGIN_DIR_MISSING': '插件目录已不存在（可能已在应用外被删除）',
   'errors.PLUGIN_SYMLINK_REJECTED': '插件仓库包含符号链接，已拒绝安装',
   'errors.PLUGIN_REPO_TOO_LARGE': '插件仓库超过大小或文件数上限，已中止安装',
   'errors.PLUGIN_DATA_PRESERVE_FAILED': '无法保留插件数据，已中止更新（旧版本与数据未改动）',

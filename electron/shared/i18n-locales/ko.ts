@@ -219,6 +219,7 @@ export const ko: Record<TranslationKey, string> = {
   'errors.PLUGIN_ID_MISMATCH': '저장소의 플러그인 id가 마켓플레이스 항목과 일치하지 않습니다',
   'errors.PLUGIN_INCOMPATIBLE': '이 플러그인은 더 높은 버전의 앱이 필요하여 설치를 거부했습니다',
   'errors.PLUGIN_NOT_FOUND': '플러그인을 찾을 수 없습니다(이미 제거되었을 수 있습니다)',
+  'errors.PLUGIN_DIR_MISSING': '플러그인 폴더가 더 이상 존재하지 않습니다(앱 외부에서 삭제되었을 수 있습니다)',
   'errors.PLUGIN_SYMLINK_REJECTED': '플러그인 저장소에 심볼릭 링크가 포함되어 있어 설치를 거부했습니다',
   'errors.PLUGIN_REPO_TOO_LARGE': '플러그인 저장소가 크기 또는 파일 수 제한을 초과하여 설치를 중단했습니다',
   'errors.PLUGIN_DATA_PRESERVE_FAILED': '플러그인 데이터를 보존할 수 없어 업데이트를 중단했습니다(설치된 버전과 데이터는 변경되지 않았습니다)',

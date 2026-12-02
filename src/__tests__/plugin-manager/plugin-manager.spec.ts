@@ -761,7 +761,7 @@ describe('reload(id)', () => {
     expect(mgr.listAll().find((x) => x.id === 'd')?.status).toBe('disabled');
   });
 
-  it('插件已从 plugins 目录移除 → 抛错', async () => {
+  it('插件已从 plugins 目录移除 → 抛 PLUGIN_DIR_MISSING(界面按 code 本地化,不显示英文原文)', async () => {
     const state: MockHostState = {
       dirs: [
         { id: 'g', manifestText: manifestText('g'), moduleUrl: 'mod://g' },
@@ -774,6 +774,7 @@ describe('reload(id)', () => {
     await mgr.init();
     state.dirs = []; // 模拟磁盘删了
     await expect(mgr.reload('g')).rejects.toThrow(/no longer exists/i);
+    await expect(mgr.reload('g')).rejects.toMatchObject({ code: 'PLUGIN_DIR_MISSING' });
   });
 
   it('不存在的 id → 抛错', async () => {

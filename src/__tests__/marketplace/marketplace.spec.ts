@@ -761,13 +761,17 @@ describe('fetchPluginManifest', () => {
     expect(thrown.cause).toBe(err);
   });
 
-  it('manifest 缺字段 → 抛 invalid id / name / version', async () => {
+  // 「检查更新失败」按 message 当 code 经 errors.<CODE> 本地化:畸形 manifest 抛稳定码,不显示英文原文。
+  it('manifest 缺字段 → 抛 MARKETPLACE_RESPONSE_INVALID', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ id: 'a', name: 'A' }), { status: 200 }),
     );
-    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(
-      /invalid id \/ name \/ version/,
-    );
+    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(/^MARKETPLACE_RESPONSE_INVALID$/);
+  });
+
+  it('响应体不是 JSON(如代理返回 HTML)→ 抛 MARKETPLACE_RESPONSE_INVALID,不露 SyntaxError 英文原文', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<html>oops</html>', { status: 200 }));
+    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(/^MARKETPLACE_RESPONSE_INVALID$/);
   });
 
   // 边界(E80,E74 字段上限族):远端 manifest 复用本地 ManifestSchema 的 id/name/version 校验
@@ -783,9 +787,7 @@ describe('fetchPluginManifest', () => {
         { status: 200 },
       ),
     );
-    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(
-      /invalid id \/ name \/ version/,
-    );
+    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(/^MARKETPLACE_RESPONSE_INVALID$/);
   });
 
   it('E80 远端 version 非 semver → 抛', async () => {
@@ -795,9 +797,7 @@ describe('fetchPluginManifest', () => {
         { status: 200 },
       ),
     );
-    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(
-      /invalid id \/ name \/ version/,
-    );
+    await expect(fetchPluginManifest(SAMPLE_ENTRY)).rejects.toThrow(/^MARKETPLACE_RESPONSE_INVALID$/);
   });
 
   it('E80 合规远端 manifest 仍正常返回', async () => {

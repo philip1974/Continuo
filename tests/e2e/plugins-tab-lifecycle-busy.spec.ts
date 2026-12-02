@@ -83,3 +83,30 @@ test('卸载进行中:按钮「卸载中…」不可用,再点卸载 / 启用不
     await closeDiscardingUnsaved(app);
   }
 });
+
+test('插件目录在应用外被删后点「重载」:显示本地化的「插件目录已不存在」,无英文原文', async () => {
+  test.setTimeout(90_000);
+  const { app, win } = await launch();
+  try {
+    await openSettingsTab(win, PLUGINS_TAB);
+    const section = win.locator('[data-plugins-section="user"]');
+    const toggle = section.locator(`[data-plugin-toggle="${ID}"]`);
+    await expect(toggle).toHaveText(/^(禁用|Disable|비활성)$/, { timeout: 15_000 });
+
+    rmSync(path.join(ud, 'plugins', ID), { recursive: true, force: true });
+    // 目录变化经 watcher 广播;行仍保留(handleDirChanged 的 tombstone)。
+    await win.waitForTimeout(5000);
+    await expect(toggle).toHaveCount(1);
+
+    await section.getByRole('button', { name: `重载 — ${NAME}` }).or(
+      section.getByRole('button', { name: `Reload — ${NAME}` }),
+    ).or(section.getByRole('button', { name: `다시 로드 — ${NAME}` })).click();
+    await expect(section).toContainText(
+      /插件目录已不存在|The plugin's folder no longer exists|플러그인 폴더가 더 이상 존재하지 않습니다/,
+      { timeout: 15_000 },
+    );
+    await expect(section).not.toContainText('in plugins dir');
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});

@@ -1689,6 +1689,23 @@ describe('PluginsTabContent — 生命周期操作进行中', () => {
     await waitFor(() => expect(container.textContent).toContain(zh['errors.PLUGIN_NOT_FOUND']));
     expect(container.textContent).not.toContain('not found');
   });
+
+  it('插件目录已在应用外删除(PLUGIN_DIR_MISSING)→ 点重载显示本地化文案,不显示英文原文', async () => {
+    installPluginsApi(vi.fn());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    getMgr.mockReturnValue({
+      listAll: () => [plugin({ id: 'acme.contrib', status: 'enabled' })],
+      reload: vi
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error('Plugin acme.contrib no longer exists in plugins dir'), { code: 'PLUGIN_DIR_MISSING' }),
+        ),
+    } satisfies FakeManager);
+    const { container } = render(<PluginsTabContent />);
+    fireEvent.click(byText(container, '重载')!);
+    await waitFor(() => expect(container.textContent).toContain(zh['errors.PLUGIN_DIR_MISSING']));
+    expect(container.textContent).not.toContain('no longer exists');
+  });
 });
 
 // VSCode extensionsViews filterInstalledExtensions:运行中在前,再按显示名 localeCompare;视图打开期间不重排,新出现的按序插入。
