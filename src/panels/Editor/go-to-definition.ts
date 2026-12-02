@@ -7,9 +7,8 @@
 // 扩展点:⇧F12 引用 / ⌥F12 peek 等「一组位置」的结果同样可交给 showLocations / goToLocation(位置类型 TsLocation 通用)。
 // BDD: src/__tests__/editor-go-to-definition/
 
-import { openFileInEditor } from '@/plugins/co-app';
+import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
 import { notify } from '@/notifications/notify';
-import { notifyFailure } from '@/notifications/notify-thrown-error';
 import { t } from '@/i18n';
 import { useDefinitionPickerStore } from '@/plugins/definition-picker/store';
 import type { TsLocation, TsRequestReply } from '../../../electron/shared/ts-language';
@@ -18,12 +17,8 @@ import { recordNavigationOrigin } from './navigation-history';
 /** 跳到一个位置(记导航来处;打开失败提示)。 */
 export async function goToLocation(loc: TsLocation): Promise<boolean> {
   recordNavigationOrigin();
-  const r = await openFileInEditor(loc.path, { line: loc.line, column: loc.column });
-  if (!r.ok) {
-    notifyFailure(r);
-    return false;
-  }
-  return true;
+  // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
+  return openFileInEditorOrNotify([loc.path, { line: loc.line, column: loc.column }]);
 }
 
 /** 多个位置 → 选择器;一个 → 直接跳。 */

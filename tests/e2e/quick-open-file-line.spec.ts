@@ -3,6 +3,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import iconv from 'iconv-lite';
 import { expect, test, type Page } from '@playwright/test';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
@@ -26,6 +27,8 @@ async function launch(): Promise<Page> {
   dirs.push(ud, ws);
   writeFileSync(path.join(ws, 'a.ts'), 'const a = 1;\n');
   writeFileSync(path.join(ws, 'long.ts'), Array.from({ length: 400 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n'));
+  writeFileSync(path.join(ws, 'gbk.txt'), iconv.encode('第一行\n第二行\n第三行\n', 'gbk'));
+  writeFileSync(path.join(ws, 'bin.dat'), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02]));
   seedExplorerJson(ud, { root: ws });
   const app = await launchContinuo(ud);
   apps.push(app);
@@ -134,4 +137,35 @@ test('行号越界 `long.ts:9999`(共 400 行)→ 夹到最后一行(VSCode 同;
   await expect(active).toHaveText('const line400 = 400;', { timeout: 10_000 });
   await expect(active).toBeInViewport();
   await expect(win.locator('.cm-content')).toBeFocused();
+});
+
+// 带行号打开非 UTF-8 / 二进制文件与不带行号(资源管理器 / ⌘P)同一套处理:此前 openFileInEditor 把 FS_UNKNOWN_ENCODING /
+// FS_NOT_UTF8 / FS_FILE_TOO_LARGE 都改成 EXCEPTION → 不弹编码选择器,toast 显示主进程英文原文「file is binary: /…」。
+test('`gbk.txt:2`(GBK)→ 弹编码选择器,选 GBK 后打开并定位到第 2 行', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+p');
+  await win.keyboard.type('gbk.txt:2');
+  await expect(win.getByRole('option')).toHaveCount(1);
+  await win.keyboard.press('Enter');
+  const gbk = win.locator('.wm-modal-content [data-encoding-pick="gbk"]');
+  await expect(gbk).toBeVisible({ timeout: 10_000 });
+  await gbk.click();
+  await expect(win.locator('.cm-activeLine')).toHaveText('第二行', { timeout: 10_000 });
+  await expect(win.locator('.cm-content')).toBeFocused();
+  await expect(win.locator('footer [data-statusbar-encoding]')).toHaveText('GBK');
+  await expect(win.getByText(/(打开失败|Failed to open|열기 실패)/)).toHaveCount(0);
+});
+
+test('`bin.dat:1`(二进制)→ 提示按界面语言的「二进制或非 UTF-8」原因,不露主进程原文', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+p');
+  await win.keyboard.type('bin.dat:1');
+  await expect(win.getByRole('option')).toHaveCount(1);
+  await win.keyboard.press('Enter');
+  await expect(win.getByText(/(文件是二进制或非 UTF-8 编码|File is binary or not UTF-8|바이너리이거나 UTF-8)/).first()).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(win.getByText(/file is binary:/)).toHaveCount(0);
 });

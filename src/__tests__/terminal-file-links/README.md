@@ -20,13 +20,13 @@
    **只有存在的普通文件**(`stat.isFile()`)才算链接 —— 目录 / FIFO / 设备 / 不存在 → 不显示链接(不误报,也不会把
    `/dev/zero`、命名管道交给编辑器读而阻塞)。会话只允许本窗口(同其它 terminal IPC),候选个数 ≤ 10、每个 ≤ `PATH_MAX`。
 3. **范围(安全)**:与编辑器打开文件一致,不限工作区内(VSCode 同样打开任意本地文件);须用户修饰键单击才打开,
-   打开 = 在编辑器标签里显示内容(与 Quick Open / 拖入文件同一路径 `coApp.editor.openFile`),不执行任何东西。
+   打开 = 在编辑器标签里显示内容(宿主「打开并定位」`openFileInEditor`,同 Quick Open `文件:行`),不执行任何东西。
    悬停只触发 stat(本机,不外发)。
 4. **交互**:xterm link provider —— 只在鼠标悬停到某行时才计算该行链接(不随输出扫描,长输出无额外开销);软换行的
    长路径按逻辑行识别,范围映射回单元格(宽字符占两格)。解析结果按 (cwd, 路径) 缓存 10s(VSCode 同),同一次悬停的候选
    合并成一次 IPC;IPC 失败不缓存、不显示链接。激活修饰键与 URL 链接一致(mac ⌘ + 单击、其它 Ctrl + 单击);悬停提示
-   「⌘+单击打开文件」(三语)。打开后定位行列(`editor.openFile` 的 `line` / `column`,列超出行长落在行尾);打开失败按
-   code 本地化提示(`openFileOrNotify`)。
+   「⌘+单击打开文件」(三语)。打开后定位行列(`openFileInEditor` 的 `line` / `column`,列超出行长落在行尾);打开失败按
+   code 本地化提示,不是 UTF-8 → 编码选择器(`openFileInEditorOrNotify`,同资源管理器打开;见 `editor-text-encoding`)。
 
 ## 规范文件
 

@@ -25,7 +25,7 @@ import { basename, isMacRuntime } from '@/lib/path-cross';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { regexSyntaxError } from '@/lib/search-query';
 import { ContextLinesIcon, ExcludeIcon, MoreActionsIcon } from '@/lib/ui-icons';
-import { openFileInEditor } from '@/plugins/co-app';
+import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
 import { getStoredSettingValue, useSettingValue } from '@/plugins/settings/values-store';
 import {
   EDITOR_FONT_FAMILY,
@@ -33,7 +33,6 @@ import {
   EDITOR_WORD_WRAP,
   SEARCH_EDITOR_DOUBLE_CLICK,
 } from '@/plugins/settings/core-setting-specs';
-import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
 import { useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -311,14 +310,14 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const openLocation = (loc: SearchEditorLocation, toSide: boolean) => {
     const target = toSide ? takeSideEditorGroup() : groupId;
     const name = basename(loc.path);
-    void openFileOrNotify(
-      () =>
-        openFileInEditor(
-          loc.path,
-          loc.line === undefined ? undefined : { line: loc.line, column: loc.column ?? 1 },
-          target === undefined ? { preview: false } : { preview: false, groupId: target },
-          { clampToDocument: true },
-        ),
+    // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
+    void openFileInEditorOrNotify(
+      [
+        loc.path,
+        loc.line === undefined ? undefined : { line: loc.line, column: loc.column ?? 1 },
+        target === undefined ? { preview: false } : { preview: false, groupId: target },
+        { clampToDocument: true },
+      ],
       name,
     );
   };

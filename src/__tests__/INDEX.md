@@ -1021,6 +1021,7 @@
 - [`editor-encoding-flow.spec.ts`](./editor-text-encoding/editor-encoding-flow.spec.ts)
 - [`encoding-restart.spec.ts`](./editor-text-encoding/encoding-restart.spec.ts)
 - [`eol-undo.spec.tsx`](./editor-text-encoding/eol-undo.spec.tsx)
+- [`open-at-line-encoding.spec.ts`](./editor-text-encoding/open-at-line-encoding.spec.ts)
 - [`statusbar-encoding.spec.tsx`](./editor-text-encoding/statusbar-encoding.spec.tsx)
 - [`text-codec.spec.ts`](./editor-text-encoding/text-codec.spec.ts)
 

@@ -27,6 +27,13 @@
   `FS_NOT_UTF8`(提示不变)。
 - 否则必须是合法 UTF-8(`utf8`)。像文本但不是 UTF-8(GBK / Shift JIS / Latin-1 …)→ `FS_UNKNOWN_ENCODING`
   (不像改动前那样直接拒绝:资源管理器 / ⌘P / 拖入 / 编辑器内链接打开时改为弹编码选择器,选定后按该编码打开)。
+- **打开并定位**(⌘P `文件:行`、搜索结果、搜索编辑器结果、终端文件链接、调试栈帧 / 断点、转到定义 / Markdown 文件引用,
+  `open-at-line-encoding.spec.ts`)同一套处理:`FS_UNKNOWN_ENCODING` → 编码选择器,选定后按该编码打开**并定位到同一位置**;
+  `FS_NOT_UTF8` / `FS_FILE_TOO_LARGE` → 「打开失败 <文件名>：<按界面语言的原因>」。宿主入口 `openFileInEditor` 保留宿主错误码
+  (`HostEditorOpenResult`),用户入口经 `openFileInEditorOrNotify`(`src/plugins/open-file-in-editor-or-notify.ts`)。此前
+  `openFileInEditor` 按插件 SDK 契约把这三个码都收窄成 `EXCEPTION`:不弹选择器,toast 露主进程英文原文(「file is binary: /…」)。
+  插件 API `editor.openFile` 仍按 SDK 契约收窄(`mapFsCodeToEditorCode`,`INVALID_PATH` 原样)。调试停下自动打开停止位置
+  (`debug-auto-reveal`)失败仍静默(非用户主动打开)。
   `files.autoGuessEncoding`(VSCode 默认关)不实现:不猜编码。
 - 指定编码(通过编码重新打开):按该编码解码;指定 UTF-8 而文件带 UTF-8 BOM → `utf8bom`(VSCode 同)。
   **解码须可逆**:再编码回去与原字节逐字节相同,否则 `FS_DECODE_FAILED`(不打开 —— VSCode 会带替换字符打开,保存即写坏)。

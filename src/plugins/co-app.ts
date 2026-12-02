@@ -114,6 +114,20 @@ export interface EditorRevealOptions {
 }
 
 /**
+ * 宿主内部「打开并定位」的结果:失败保留宿主错误码(FS_UNKNOWN_ENCODING / FS_NOT_UTF8 / FS_FILE_TOO_LARGE …),调用方据此弹编码
+ * 选择器、按界面语言提示原因(openFileOrNotify)。只有插件 API(editor.openFile)按 SDK 契约收窄(mapFsCodeToEditorCode)。
+ * BDD: src/__tests__/editor-text-encoding/(open-at-line-encoding.spec.ts)
+ */
+export type HostEditorOpenResult =
+  | Extract<EditorOpenResult, { readonly ok: true }>
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/** 插件 API 的结果:失败码收窄到 SDK 契约(其余归 EXCEPTION、message 保留)。 */
+function toPluginOpenResult(r: HostEditorOpenResult): EditorOpenResult {
+  return r.ok ? r : { ok: false, code: mapFsCodeToEditorCode(r.code), message: r.message };
+}
+
+/**
  * 宿主内部的「打开并定位」(同 editor.openFile),可指定打开方式(OpenFileOptions.preview:搜索结果单击以预览方式、⌘P 常驻;
  * BDD: src/__tests__/editor-preview-tab/)与定位方式(EditorRevealOptions)。插件 API 不暴露这两项。
  */
@@ -122,7 +136,7 @@ export async function openFileInEditor(
   opts: EditorOpenOptions | undefined,
   openOpts?: OpenFileOptions,
   revealOpts?: EditorRevealOptions,
-): Promise<EditorOpenResult> {
+): Promise<HostEditorOpenResult> {
   if (!isAbsolutePath(path)) return invalidPathResult;
   return openInEditor(
     path,
@@ -148,7 +162,7 @@ export async function openUntitledInEditor(
   opts: EditorOpenOptions | undefined,
   openOpts?: OpenFileOptions,
   revealOpts?: EditorRevealOptions,
-): Promise<EditorOpenResult> {
+): Promise<HostEditorOpenResult> {
   if (!isUntitledPath(path)) return invalidPathResult;
   return openInEditor(
     path,
@@ -164,7 +178,7 @@ export async function openUntitledInEditor(
 }
 
 const editor: CoHostEditorApi = {
-  openFile: (path, opts) => openFileInEditor(path, opts),
+  openFile: async (path, opts) => toPluginOpenResult(await openFileInEditor(path, opts)),
   // 安全:插件发起的 openFile 由 scoped app 先经主进程「持锁校验 + 读取」,再用这份内容开标签(见 CoHostEditorApi)。
   // 那次读取在主进程记下的一份「插件打开的路径」归这里处置:新建了标签 → 交给标签(关闭时释放,见
   // plugin-opened-tabs);否则当即释放。
@@ -173,12 +187,14 @@ const editor: CoHostEditorApi = {
     let adopted = false;
     try {
       if (!isAbsolutePath(canonicalPath)) return invalidPathResult;
-      return await openInEditor(canonicalPath, opts, requestedPath, async () => {
-        const r = await openFileWithContent(canonicalPath, content, requestedPath);
-        if (!r.ok) return r;
-        adopted = r.data;
-        return OPENED;
-      });
+      return toPluginOpenResult(
+        await openInEditor(canonicalPath, opts, requestedPath, async () => {
+          const r = await openFileWithContent(canonicalPath, content, requestedPath);
+          if (!r.ok) return r;
+          adopted = r.data;
+          return OPENED;
+        }),
+      );
     } finally {
       if (!adopted) releasePluginOpenedPath(canonicalPath);
     }
@@ -199,7 +215,7 @@ async function openInEditor(
    * 判断 —— 打开 / 读盘期间焦点被用户移到别处的输入框 → 只定位不聚焦。
    */
   focusIntent: EditorFocusIntent | null = captureEditorFocusIntent(),
-): Promise<EditorOpenResult> {
+): Promise<HostEditorOpenResult> {
   let openResult;
   try {
     openResult = await open();
@@ -211,13 +227,8 @@ async function openInEditor(
     };
   }
 
-  if (!openResult.ok) {
-    return {
-      ok: false,
-      code: mapFsCodeToEditorCode(openResult.code),
-      message: openResult.message,
-    };
-  }
+  // 失败码原样交给调用方(宿主入口按它弹编码选择器 / 本地化;插件 API 由 toPluginOpenResult 收窄)
+  if (!openResult.ok) return { ok: false, code: openResult.code, message: openResult.message };
 
   if (opts?.line === undefined) {
     return { ok: true, lineApplied: false, reason: 'no-line-arg' };

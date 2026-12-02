@@ -304,9 +304,16 @@ function QuickOpenBody() {
               focusIntent,
             })
         : () => openFileByPath(file.absPath, editorFileDeps, pinned);
-      // 不是 UTF-8 → 弹编码选择器,选定后按该编码打开(行号定位不保留;BDD: src/__tests__/editor-text-encoding/)
+      // 不是 UTF-8 → 弹编码选择器,选定后按该编码打开(带行号时照样定位;BDD: src/__tests__/editor-text-encoding/)
+      const withEncoding = (encoding: TextEncodingId): OpenFileOptions => ({ ...pinned, encoding });
       const openWithEncoding = (encoding: TextEncodingId) =>
-        openFileByPath(file.absPath, editorFileDeps, { ...pinned, encoding }).then((r) => {
+        (at
+          ? openFileInEditor(file.absPath, { line: at.line, ...(at.column ? { column: at.column } : {}) }, withEncoding(encoding), {
+              ...CLAMP,
+              focusIntent,
+            })
+          : openFileByPath(file.absPath, editorFileDeps, withEncoding(encoding))
+        ).then((r) => {
           if (r.ok) focusIntent.focus();
           return r;
         });

@@ -22,11 +22,12 @@ vi.mock('../../lib/co-api', () => ({
   },
 }));
 // commands:调试工具栏按钮的键位提示读命令注册表(此处为空表)。
+// 打开源码走宿主「打开并定位」openFileInEditor(失败保留宿主错误码,好弹编码选择器;见 editor-text-encoding)
 vi.mock('@/plugins/co-app', () => ({
   coApp: {
-    editor: { openFile: h.openFile },
     commands: { getAll: () => [], get: () => undefined, subscribe: () => () => undefined },
   },
+  openFileInEditor: h.openFile,
 }));
 vi.mock('@/notifications/notify', () => ({ notify: { error: h.notifyError } }));
 

@@ -7,6 +7,12 @@ import { createElement } from 'react';
 const h = vi.hoisted(() => ({
   registerLinkProvider: vi.fn(() => ({ dispose: vi.fn() })),
   resolveLinks: vi.fn(),
+  openFileInEditor: vi.fn(),
+}));
+// 打开走宿主「打开并定位」openFileInEditor(失败保留宿主错误码,好弹编码选择器;见 editor-text-encoding)
+vi.mock('@/plugins/co-app', async (importActual) => ({
+  ...(await importActual<typeof import('@/plugins/co-app')>()),
+  openFileInEditor: h.openFileInEditor,
 }));
 vi.mock('@xterm/xterm', () => ({
   Terminal: vi.fn().mockImplementation(function TerminalMock(this: Record<string, unknown>, options: Record<string, unknown>) {
@@ -49,7 +55,6 @@ vi.mock('@/panels/Terminal/terminal-file-links', async (importActual) => {
 
 import { createTerminalFileLinkProvider, type TerminalFileLinkDeps } from '@/panels/Terminal/terminal-file-links';
 import { terminalFileLinkHoverHint, useTerminal } from '@/panels/Terminal/useTerminal';
-import { coApp } from '@/plugins/co-app';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { setLocale } from '@/i18n';
 
@@ -83,7 +88,7 @@ function mountDeps(): TerminalFileLinkDeps {
 
 describe('useTerminal 文件链接接线', () => {
   it('修饰键单击才打开;打开时带行列;无行号不带', () => {
-    const open = vi.spyOn(coApp.editor, 'openFile').mockResolvedValue({ ok: true, lineApplied: true });
+    const open = h.openFileInEditor.mockResolvedValue({ ok: true, lineApplied: true });
     const deps = mountDeps();
     deps.open('/w/src/a.ts', 2, 5, new MouseEvent('click'));
     expect(open).not.toHaveBeenCalled();
@@ -91,7 +96,7 @@ describe('useTerminal 文件链接接线', () => {
     expect(open).toHaveBeenCalledWith('/w/src/a.ts', { line: 2, column: 5 });
     deps.open('/w/b.md', undefined, undefined, new MouseEvent('click', { metaKey: true }));
     expect(open).toHaveBeenLastCalledWith('/w/b.md', undefined);
-    open.mockRestore();
+    open.mockReset();
   });
   it('悬停提示「⌘+单击打开文件」,离开移除', () => {
     const deps = mountDeps();

@@ -39,8 +39,8 @@ import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { createUserScrollIntent } from '@/lib/user-scroll-intent';
 import { useCopyMcpConfig } from '@/shell/use-copy-mcp-config';
 import { coApp } from '@/plugins/co-app';
+import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
 import { basename, dirname, isAbsolutePath } from '@/lib/path-cross';
-import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { announce } from '@/lib/announce';
 import { getAnnouncingDocument } from '@/shell/dock/popout-documents';
 import { detectPlatform, formatHotkey } from '@/plugins/command-palette/format-hotkey';
@@ -573,7 +573,8 @@ function useDebugStatusAnnouncements(session: DebugSessionShadow): void {
 
 /** 点栈帧 / 断点:打开源码并定位到行(同插件 SDK editor.openFile);失败按 code 本地化提示,不静默。 */
 function openSource(path: string, line: number): void {
-  void openFileOrNotify(() => coApp.editor.openFile(path, { line }), basename(path));
+  // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
+  void openFileInEditorOrNotify([path, { line }]);
 }
 
 /**

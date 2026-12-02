@@ -15,9 +15,8 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { coApi } from '@/lib/co-api';
-import { basename, isWindowsRuntime } from '@/lib/path-cross';
-import { coApp } from '@/plugins/co-app';
-import { openFileOrNotify } from '@/notifications/notify-open-failed';
+import { isWindowsRuntime } from '@/lib/path-cross';
+import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
 import { createTerminalFileLinkProvider } from './terminal-file-links';
 import { useTerminalMouseWheelZoom } from './terminal-font-zoom';
 import { useSettingValue } from '@/plugins/settings/values-store';
@@ -843,10 +842,8 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
             ),
         open: (absPath, line, column, event) => {
           if (!isTerminalLinkActivation(event)) return;
-          void openFileOrNotify(
-            () => coApp.editor.openFile(absPath, line === undefined ? undefined : { line, column }),
-            basename(absPath) || absPath,
-          );
+          // 失败处理同资源管理器打开(不是 UTF-8 → 编码选择器;二进制 / 过大按界面语言提示)
+          void openFileInEditorOrNotify([absPath, line === undefined ? undefined : { line, column }]);
         },
         hover: () => {
           container.title = terminalFileLinkHoverHint();

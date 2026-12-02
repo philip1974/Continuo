@@ -12,9 +12,8 @@
 import { create } from 'zustand';
 import { coApi } from '@/lib/co-api';
 import { clampSearchQuery, regexSyntaxError } from '@/lib/search-query';
-import { openFileInEditor } from '@/plugins/co-app';
+import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
 import { restoreActiveEditorGroup, takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
-import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { onEditorPathChange, useEditorStore } from '@/stores/editor.store';
 import { isSameOrInsidePath } from '@/lib/path-cross';
@@ -671,8 +670,9 @@ export function openSearchMatch(file: SearchFileResult, index: number, opts: Sea
   const preview = opts.preview === true;
   const openOpts = opts.groupId === undefined ? { preview } : { preview, groupId: opts.groupId };
   const at = { line: m.line, column: m.column, length: m.length };
-  return openFileOrNotify(
-    () => (opts.preserveFocus === true ? openFileInEditor(file.path, at, openOpts, { preserveFocus: true }) : openFileInEditor(file.path, at, openOpts)),
+  // 失败处理同资源管理器打开:不是 UTF-8 → 编码选择器(选定后按该编码打开并定位);二进制 / 过大按界面语言提示
+  return openFileInEditorOrNotify(
+    opts.preserveFocus === true ? [file.path, at, openOpts, { preserveFocus: true }] : [file.path, at, openOpts],
     name,
   );
 }

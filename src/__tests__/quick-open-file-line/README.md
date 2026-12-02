@@ -20,6 +20,8 @@
    **刻意差异**:未保存的搜索编辑器(`untitled:Search-N`)带行列只切换、不定位(Continuo 搜索编辑器没有可定位的文本视图,⌃G 同样
    不支持;VSCode 会在其文本里定位)。弹窗打开期间该 tab 已被关掉 → 「打开失败 …：找不到文件」(不读盘)。
 7. `INVALID_PATH`(插件 API / 转到定义等收到非绝对路径)的原因按界面语言显示(`errors.INVALID_PATH`,三语),不再露英文原文。
+8. **非 UTF-8 / 二进制 / 过大**(`gbk.txt:2` 等)与不带行号打开一致:不是 UTF-8 → 编码选择器,选定后按该编码打开并定位到该行;
+   二进制 / 过大 → 按界面语言提示原因(见 `editor-text-encoding`「打开并定位」;e2e `quick-open-file-line.spec.ts`)。
 
 ## 模块
 
