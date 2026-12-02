@@ -21,6 +21,11 @@ VSCode ⌘P(anythingQuickAccess)用 `src/vs/base/common/fuzzyScorer.ts` 的 `pre
 - 查询按空格拆段、每段都要命中,段的顺序无关(`quick open` / `open quick` 都命中 `QuickOpenModal.tsx`);任一段不命中 → 不显示
 - 同分时「最近打开」的文件在前(Continuo 既有加权)
 - 命中区段分别落在文件名 / 目录上(列表行高亮用)
+- 小写化改变长度的字符(`'İ'.toLowerCase()` 是 i + U+0307 两个码元):小写形式一律用 `toLowerSameLength`(与原串逐码元对齐,
+  这类字符取小写的首个字符,'İ' → 'i';大写化才变长的 ß / ẞ / ﬁ 小写时不变)。目录名含 İ 时其下文件按完整文件名能搜到,文件名 /
+  目录的命中区段按原串下标(此前整串小写后按原串下标切文件名 → 错位,`İdir/zeta.ts` 搜 `zeta.ts` 无结果)。VSCode scoreFuzzy 对
+  文件名单独 toLowerCase(文件名正确),「目录 + 文件名」仍整串小写(目录含 İ 时同样错位);Continuo 两者都对齐。同一口径用于命令面板 /
+  大纲过滤 / 工作区符号的 `fuzzyMatchIndices`(此前遇 İ 返回 null:命令面板不高亮、大纲过滤把命中的标题滤掉)与资源管理器树内查找
 - 有查询时最多列出 512 个分数最高的结果(VSCode `AnythingQuickAccessProvider.MAX_RESULTS` + `arrays.top`,免对数万条全排序)
 
 ## 命令面板

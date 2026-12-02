@@ -107,6 +107,33 @@ describe('Quick Open', () => {
     expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ preview: false });
   });
 
+  // VSCode quickInputController 按 mousedown 记 keyMods(ctrlCmd = ctrlKey || metaKey),单击结果行同 Enter 走 openAnything
+  it.each([
+    ['⌘ 单击', { metaKey: true }],
+    ['Ctrl 单击', { ctrlKey: true }],
+    ['⌥ 单击', { altKey: true }],
+  ])('结果行 %s → 常驻打开到侧边组', async (_name, mods) => {
+    await quickOpen('a.ts');
+    fireEvent.click(document.querySelector('ul li')!, mods);
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalled());
+    expect(h.takeSide).toHaveBeenCalledTimes(1);
+    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ preview: false, groupId: 'editor:2' });
+  });
+
+  it('结果行普通单击 → 活动组;`文件:行` 单击带修饰键同样在侧边并跳行', async () => {
+    await quickOpen('a.ts');
+    fireEvent.click(document.querySelector('ul li')!);
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalled());
+    expect(h.takeSide).not.toHaveBeenCalled();
+    expect(h.openFileByPath.mock.calls[0]![2]).toEqual({ preview: false });
+    cleanup();
+    await quickOpen('a.ts:12');
+    fireEvent.click(document.querySelector('ul li')!, { altKey: true });
+    await waitFor(() => expect(h.openFileInEditor).toHaveBeenCalled());
+    expect(h.openFileInEditor.mock.calls[0]![1]).toEqual({ line: 12 });
+    expect(h.openFileInEditor.mock.calls[0]![2]).toEqual({ preview: false, groupId: 'editor:2' });
+  });
+
   it('`文件:行` 在侧边打开同样跳到该行', async () => {
     const input = await quickOpen('a.ts:12');
     fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });

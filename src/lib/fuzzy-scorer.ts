@@ -7,11 +7,31 @@
 // Quick Open(⌘P)文件打分(VSCode anythingQuickAccess 同一套):先对文件名(label)打分 —— 前缀命中最高、短文件名优先、
 // 连续命中加分;文件名不命中再对「目录 + 分隔符 + 文件名」打分。查询按空格拆段,每段都要命中(分数相加)。
 // 与 VSCode 的差异:去掉跨按键的结果缓存(调用方每次全量排序);目标的小写形式可由调用方预先给出(性能 P16);
-// 全路径等同判断用平台感知的 pathEquals;同分时调用方可加「最近打开」优先(compareItemScores 的 preferA / preferB)。
+// 全路径等同判断用平台感知的 pathEquals;同分时调用方可加「最近打开」优先(compareItemScores 的 preferA / preferB);
+// 小写化用 toLowerSameLength(与原串逐码元对齐,VSCode 的 toLowerCase 遇 'İ' 会错位)。
 // BDD: src/__tests__/quick-open-fuzzy-score/
 
 import { compareFileNames } from '../../electron/shared/compare-file-names';
 import { pathEquals } from './path-cross';
+
+/**
+ * 与原串逐码元对齐的小写:打分 / 高亮按原串下标读小写形式,须同长。toLowerCase 只有 'İ'(U+0130 → i + U+0307)这类字符会变长 ——
+ * 这类字符取其小写的首个字符('İ' → 'i'),其余与 toLowerCase 相同(大写化才变长的 ß / ﬁ 等小写时不变)。
+ */
+export function toLowerSameLength(s: string): string {
+  const lower = s.toLowerCase();
+  if (lower.length === s.length) return lower;
+  let out = '';
+  for (const ch of s) {
+    const l = ch.toLowerCase();
+    if (l.length === ch.length) out += l;
+    else {
+      const first = String.fromCodePoint(l.codePointAt(0)!);
+      out += first.length === ch.length ? first : ch;
+    }
+  }
+  return out;
+}
 
 export interface FuzzyMatch {
   readonly start: number;
@@ -38,21 +58,23 @@ function isUpper(code: number): boolean {
 /**
  * 模糊打分(VSCode scoreFuzzy):query 的字符须按序出现在 target 里;分数按字符命中 / 连续命中 / 同大小写 / 词首 / 分隔符后 /
  * 驼峰大写累加,用矩阵取最高分那条匹配路径(而非贪心最左)。allowNonContiguousMatches=false 时只认连续子串。
- * targetLower:调用方预先算好的 target.toLowerCase()(缺省现算)。
+ * queryLower / targetLower:toLowerSameLength 小写(与原串逐码元对齐;targetLower 缺省现算,长度不符时重算)。
  */
 export function scoreFuzzy(
   target: string,
   query: string,
   queryLower: string,
   allowNonContiguousMatches: boolean,
-  targetLower: string = target.toLowerCase(),
+  targetLower: string = toLowerSameLength(target),
 ): FuzzyScore {
   if (!target || !query) return NO_SCORE;
   const targetLength = target.length;
   const queryLength = query.length;
   if (targetLength < queryLength) return NO_SCORE;
+  if (targetLower.length !== targetLength) targetLower = toLowerSameLength(target);
+  if (queryLower.length !== queryLength) queryLower = toLowerSameLength(query);
 
-  // 快速排除:query 不是 target 的子序列(小写化改变长度时仍按 target.length 为界)
+  // 快速排除:query 不是 target 的子序列
   if (!isSubsequence(queryLower, targetLower, targetLength)) return NO_SCORE;
 
   return doScoreFuzzy(query, queryLower, queryLength, target, targetLower, targetLength, allowNonContiguousMatches);
@@ -220,7 +242,7 @@ function normalizeQuery(original: string): { pathNormalized: string; normalized:
   const pathNormalized = original.replace(/\\/g, '/');
   // 去掉:引号(精确匹配标记)、通配符、空白(多段分隔)、省略号(常用来表示任意路径段)、末尾 #(部分语言服务的查询修饰)
   const normalized = pathNormalized.replace(/[*…\s"]/g, '').replace(/(?<=.)#$/, '');
-  return { pathNormalized, normalized, normalizedLowercase: normalized.toLowerCase() };
+  return { pathNormalized, normalized, normalizedLowercase: toLowerSameLength(normalized) };
 }
 
 /** 查询预处理(VSCode prepareQuery):规范化,并按空格拆成多段(每段都要命中)。 */

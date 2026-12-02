@@ -65,6 +65,16 @@ Shift+Tab 在第一个上循环到最后一个;overlay click 调 onClose;关闭�
   (VSCode Quick Input 列表随窗口高度收缩)
 - 主窗 `minWidth: 400` / `minHeight: 270`(同 VSCode 主窗最小尺寸)
 
+### 垂直位置 `placement`(`modal.spec.tsx` / `modal-viewport.spec.ts`;e2e `picker-top-placement.spec.ts`)
+
+- 缺省 `center`:overlay `data-placement="center"`,内容垂直居中(确认框 / 授权 / 录键 / 工作区信任等普通对话框)
+- `top`:overlay `data-placement="top"`,顶部对齐、顶边距 `var(--wm-modal-top-offset, 0px)`,内容最高
+  `100vh - 偏移 - 1rem`。quick-pick 类选择器(Quick Open 含转到行 / `@` / `#`、命令面板、打开最近、主题 / 语言 / 编码选择器、
+  切换窗口、定义 / 引用选择)用它:输入框不随结果数上下跳(此前居中:⌘P 空查询 y≈178 → 1 个结果 y≈370)。VSCode
+  `quickInputController.layout` 的 top = `titleBarOffset`(`layout.ts` quickPickTop:无命令中心时 = 标题栏高度)
+- 偏移由应用外壳给:macOS 主窗 `TitleBar` 把自身底边写进所在文档的 `--wm-modal-top-offset`(随尺寸 / 缩放更新,卸载时移除);
+  无应用内标题栏的窗口(Windows / Linux 原生标题栏、popout 子窗)为 0。设计层本身不认识标题栏
+
 ### 打开状态订阅
 
 - `hasOpenModal()`:当前是否有 visible 的 Modal(主窗与 popout 子窗文档合计)

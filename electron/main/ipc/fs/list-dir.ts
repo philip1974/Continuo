@@ -59,7 +59,7 @@ export interface ListDirOptions {
   /**
    * 递归扫描时跟随符号链接(VSCode search.followSymlinks 默认开 —— ripgrep `--follow`):链接到目录的照常下钻、链接到文件的按文件
    * 计入;条目路径保持链接路径(ripgrep 同)。循环检测同 ripgrep(walkdir check_loop):链接目标(realpath)已在遍历栈上 → 不下钻;
-   * 悬空 / 读不了目标的链接不列出。缺省 false(资源管理器、Quick Open 不变)。
+   * 悬空 / 读不了目标的链接不列出。缺省 false(资源管理器逐层列目录不受影响;Quick Open 与在文件中查找传 true)。
    */
   readonly followSymlinks?: boolean;
 }
@@ -253,7 +253,7 @@ type DirEntryLike = {
 // 否则 lstat,失败(边读边删竞态)→ null(跳过)。
 // linkTargetType(仅浅层 maxDepth=1,即资源管理器逐层展开):符号链接再 stat 目标,目标是目录则标
 // isDirectory:true(VSCode:链接目录显示为可展开文件夹,带链接标记);悬空 / 自环(ENOENT / ELOOP)按文件。
-// 递归扫描(Quick Open 等)不做:类型保持 lstat 口径,且 walk 恒不递归进链接(防循环)。
+// 递归扫描不传 follow 时不做:类型保持 lstat 口径,且 walk 不递归进链接;follow(Quick Open / 在文件中查找)时按目标类型,环检测见 walk。
 async function resolveEntry(
   dir: string,
   d: DirEntryLike,

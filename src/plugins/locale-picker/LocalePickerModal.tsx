@@ -21,7 +21,7 @@ export function LocalePickerModal() {
   const t = useT();
   if (!isOpen) return null;
   return (
-    <Modal visible onClose={close} size="lg" className="!p-0 !rounded-md" aria-label={t('locale_picker.input_aria')}>
+    <Modal visible onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={t('locale_picker.input_aria')}>
       <LocalePickerBody />
     </Modal>
   );

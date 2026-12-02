@@ -28,6 +28,46 @@ describe('Modal 视口约束', () => {
   });
 });
 
+// VSCode quickInputController.layout:quick input 固定在 titleBarOffset(无命令中心时 = 标题栏高度,layout.ts quickPickTop)处,
+// 不随结果数上下移动;普通对话框仍居中。
+describe('Modal placement="top"(quick-pick 类选择器)', () => {
+  const css = read('src/design/Modal.css');
+
+  it('顶部对齐、顶边距 = --wm-modal-top-offset(标题栏底边,缺省 0),高度扣掉该偏移', () => {
+    const overlay = ruleBody(css, '.wm-modal-overlay[data-placement="top"]');
+    expect(overlay).toMatch(/align-items:\s*flex-start/);
+    expect(overlay).toMatch(/padding-top:\s*var\(--wm-modal-top-offset,\s*0px\)/);
+    const content = ruleBody(css, '.wm-modal-overlay[data-placement="top"] > .wm-modal-content');
+    expect(content).toMatch(/max-height:\s*calc\(100vh - var\(--wm-modal-top-offset,\s*0px\) - 1rem\)/);
+  });
+
+  it.each([
+    'src/plugins/quick-open/QuickOpenModal.tsx',
+    'src/plugins/command-palette/CommandPalette.tsx',
+    'src/plugins/open-recent/OpenRecentModal.tsx',
+    'src/plugins/theme-picker/ThemePickerModal.tsx',
+    'src/plugins/locale-picker/LocalePickerModal.tsx',
+    'src/plugins/editor-encoding/EncodingPickerModal.tsx',
+    'src/plugins/switch-window/SwitchWindowModal.tsx',
+    'src/plugins/definition-picker/DefinitionPickerModal.tsx',
+  ])('%s 用 placement="top"', (file) => {
+    expect(read(file)).toMatch(/<Modal\b[^>]*placement="top"/);
+  });
+
+  it.each([
+    'src/lib/ConfirmDialog.tsx',
+    'src/shell/AgentAuthPrompt.tsx',
+    'src/plugins/keybindings/KeybindingCaptureModal.tsx',
+    'src/shell/workspace-trust/WorkspaceTrust.tsx',
+  ])('普通对话框 %s 仍居中', (file) => {
+    expect(read(file)).not.toContain('placement="top"');
+  });
+
+  it('主窗标题栏把自身底边写进 --wm-modal-top-offset', () => {
+    expect(read('src/shell/TitleBar.tsx')).toContain("'--wm-modal-top-offset'");
+  });
+});
+
 describe('主窗最小尺寸', () => {
   it('主窗 BrowserWindow 设 minWidth 400 / minHeight 270(同 VSCode 主窗最小尺寸)', () => {
     const src = read('electron/main/index.ts');

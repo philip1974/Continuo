@@ -1,6 +1,8 @@
 // 命令面板模糊搜索(M-Plugin v1.6,纯函数)。
 // 子序列匹配 + 词边界 / 连续匹配加分,大小写不敏感。
 
+import { toLowerSameLength } from '@/lib/fuzzy-scorer';
+
 const EMPTY_FUZZY_RESULTS: readonly never[] = [];
 
 function isBoundaryChar(ch: string): boolean {
@@ -36,24 +38,24 @@ export function fuzzyScoreBothLower(q: string, t: string): number | null {
 export function fuzzyScore(query: string, target: string): number | null {
   if (!query) return 0;
   if (query.length > target.length) return null;
-  return fuzzyScoreBothLower(query.toLowerCase(), target.toLowerCase());
+  return fuzzyScoreBothLower(toLowerSameLength(query), toLowerSameLength(target));
 }
 
 /**
  * 命中字符在 target 里的下标(大小写不敏感),供列表行高亮(VSCode Quick Input 的 highlights);与 fuzzyScore 同一
  * 贪心子序列(有分 ⇔ 有下标)。不参与排序:只为渲染的可见行调用。不命中 → null;空 query → []。
  * targetLower:调用方已有的预小写 target(命令面板 / Quick Open 的匹配源),省掉每行每按键的 lowercasing(P16)。
- * 小写化改变长度的罕见字符(如 'İ')下标对不上原文 → null(不高亮,不影响命中)。
+ * 下标按原文:小写用 toLowerSameLength(逐码元对齐);传入的 targetLower 因 'İ' 这类字符变长时重算。
  */
 export function fuzzyMatchIndices(
   query: string,
   target: string,
-  targetLower: string = target.toLowerCase(),
+  targetLower: string = toLowerSameLength(target),
 ): number[] | null {
   if (!query) return [];
-  const q = query.toLowerCase();
-  const t = targetLower;
-  if (q.length > t.length || t.length !== target.length) return null;
+  const q = toLowerSameLength(query);
+  const t = targetLower.length === target.length ? targetLower : toLowerSameLength(target);
+  if (q.length > t.length) return null;
   const indices: number[] = [];
   for (let ti = 0; ti < t.length && indices.length < q.length; ti++) {
     if (t[ti] === q[indices.length]) indices.push(ti);
@@ -72,7 +74,9 @@ export function fuzzyFilter<T>(
 ): readonly T[] {
   if (items.length === 0) return items;
   if (!query) return items;
-  const q = query.toLowerCase(); // 整批一次(打磨 R51),循环内复用
+  // 整批一次(打磨 R51),循环内复用。'İ' 小写成单个 'i'(toLowerSameLength):预小写 target 无论是整串 toLowerCase('i' + U+0307)
+  // 还是逐码元对齐('i')都能命中
+  const q = toLowerSameLength(query);
   if (items.length === 1) {
     const item = items[0]!;
     const score = fuzzyScoreBothLower(q, getStrLower(item));

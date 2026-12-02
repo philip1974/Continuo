@@ -5,7 +5,7 @@
 // BDD: src/__tests__/explorer-tree-find/
 
 import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
-import { scoreFuzzy } from '@/lib/fuzzy-scorer';
+import { scoreFuzzy, toLowerSameLength } from '@/lib/fuzzy-scorer';
 import { dirname } from './path-utils';
 
 /** 输入停顿这么久后才重新匹配(大树上逐键匹配 + 重渲会卡输入)。 */
@@ -31,7 +31,7 @@ export function computeTreeFind(
   rootPath: string,
 ): TreeFindResult | null {
   if (pattern === '') return null;
-  const lower = pattern.toLowerCase();
+  const lower = toLowerSameLength(pattern);
   const matches = new Map<string, readonly number[]>();
   for (const it of items) {
     const [score, positions] = scoreFuzzy(it.name, pattern, lower, true);

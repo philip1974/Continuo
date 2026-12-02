@@ -122,3 +122,33 @@ describe('Quick Open 打分:最近打开与命中区段', () => {
     expect(filterQuickOpenFiles(FILES, 0, '').files).toBe(FILES);
   });
 });
+
+// 'İ'.toLowerCase() 是两个码元(i + U+0307):整串小写后按原串下标切文件名会错位(目录名含 İ 时其下文件按完整名搜不到)。
+// 小写化按码元一一对应(VSCode scoreFuzzy 对文件名单独 toLowerCase;这里目录 + 文件名也保持下标对齐),命中区段按原串下标。
+describe('Quick Open 打分:小写化改变长度的字符(İ)不让文件名 / 路径错位', () => {
+  it('目录名含 İ:按完整文件名能搜到,文件名命中区段落在文件名上', () => {
+    const f = file('İdir/zeta.ts');
+    const r = filterQuickOpenFiles([f], 0, 'zeta.ts');
+    expect(r.files).toEqual([f]);
+    expect(r.scores.get(f)!.labelMatch).toEqual([{ start: 0, end: 7 }]);
+  });
+
+  it('按「目录 / 文件名」与按目录段搜:命中区段按原串下标(含 İ 本身)', () => {
+    const f = file('aİb/İdir/zeta.ts');
+    const path = filterQuickOpenFiles([f], 0, 'idir/zeta').scores.get(f)!;
+    expect(path.descriptionMatch).toEqual([{ start: 4, end: 9 }]); // 查询里的 `/` 命中目录与文件名之间的分隔符(VSCode 同,区段到目录末尾)
+    expect(path.labelMatch).toEqual([{ start: 0, end: 4 }]);
+    const pieces = filterQuickOpenFiles([f], 0, 'İdir zeta').scores.get(f)!;
+    expect(pieces.descriptionMatch).toEqual([{ start: 4, end: 8 }]);
+    expect(pieces.labelMatch).toEqual([{ start: 0, end: 4 }]);
+  });
+
+  it('文件名自身含 İ / ß / ẞ / ﬁ:命中区段按原串下标', () => {
+    const f = file('STRAẞE/İﬁle-ß.ts');
+    const s = filterQuickOpenFiles([f], 0, 'ﬁle-ß').scores.get(f)!;
+    expect(s.labelMatch).toEqual([{ start: 1, end: 6 }]);
+    const d = filterQuickOpenFiles([f], 0, 'straße/iﬁ').scores.get(f)!;
+    expect(d.descriptionMatch).toEqual([{ start: 0, end: 7 }]);
+    expect(d.labelMatch).toEqual([{ start: 0, end: 2 }]);
+  });
+});

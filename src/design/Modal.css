@@ -9,6 +9,18 @@
   backdrop-filter: blur(var(--wm-blur-sm));
 }
 
+/* placement="top":quick-pick 类选择器(Quick Open / 命令面板 / 打开最近…)固定在顶部,输入框不随结果数上下跳(VSCode
+ * quickInputController.layout:top = titleBarOffset,无命令中心时即标题栏高度)。偏移由应用外壳写到 --wm-modal-top-offset
+ *(Continuo:macOS 主窗标题栏底边;无应用内标题栏的窗口缺省 0)。 */
+.wm-modal-overlay[data-placement="top"] {
+  align-items: flex-start;
+  padding-top: var(--wm-modal-top-offset, 0px);
+}
+
+.wm-modal-overlay[data-placement="top"] > .wm-modal-content {
+  max-height: calc(100vh - var(--wm-modal-top-offset, 0px) - 1rem);
+}
+
 .wm-modal-content {
   background-color: var(--md-surface-container-high);
   color: var(--md-on-surface);

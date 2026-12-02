@@ -66,6 +66,11 @@ function isOpenToSideEnter(e: KeyboardEvent): boolean {
   return matchesHotkey('mod+enter', e) || matchesHotkey('alt+enter', e);
 }
 
+/** 鼠标单击在侧边打开:同上规则,修饰键取自单击(VSCode quickInputController 按 mousedown 记 keyMods:ctrlCmd = ctrlKey || metaKey)。 */
+function isOpenToSideClick(e: { readonly altKey: boolean; readonly ctrlKey: boolean; readonly metaKey: boolean }): boolean {
+  return e.altKey || e.ctrlKey || e.metaKey;
+}
+
 /** ⌘P 打开为常驻(VSCode workbench.editor.enablePreviewFromQuickOpen 默认 false)。 */
 const PINNED: OpenFileOptions = { preview: false };
 const CLAMP: EditorRevealOptions = { clampToDocument: true };
@@ -111,6 +116,7 @@ function QuickOpenDialog({ close }: QuickOpenDialogProps) {
       visible
       onClose={close}
       size="lg"
+      placement="top"
       className="!p-0 !rounded-md"
       // a11y(A13):无可见标题的 dialog → aria-label 命名(复用 input_aria「搜索文件」)。
       aria-label={t('quick_open.input_aria')}
@@ -420,7 +426,7 @@ function QuickOpenBody() {
                     {...getOptionProps(vRow)}
                     className={pickerRowClassName(selected)}
                     title={`${sym.name} — ${sym.file.relPath}`}
-                    onClick={() => void openFile(sym.file, { line: sym.line })}
+                    onClick={(e) => void openFile(sym.file, { line: sym.line }, isOpenToSideClick(e))}
                   >
                     {/* 名称(`## 标题`,命中高亮)+ 右侧文件相对路径(VSCode 行描述 = 相对路径) */}
                     <span className="max-w-[60%] shrink-0 truncate font-medium">{highlightMatches(sym.name, hl)}</span>
@@ -542,7 +548,7 @@ function QuickOpenBody() {
                         : pickerRowClassName(idx === selectedIndex)
                     }
                     title={f.relPath}
-                    onClick={() => void openFile(f)}
+                    onClick={(e) => void openFile(f, lineTarget, isOpenToSideClick(e))}
                   >
                     {/* 文件名优先(VSCode Quick Open 同款):名称不收缩(上限 60%);右栏只放所在目录(不重复文件名,
                         否则前截断后只剩文件名尾巴、目录信息全丢),占剩余宽度并从前截断保留靠近文件的目录;

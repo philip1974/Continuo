@@ -52,6 +52,11 @@
 - 默认 extraExclude:`dist / out / build / .next / .nuxt / .cache / .vite`
   (listDir 内置已排:`.git / .svn / .hg / node_modules / .DS_Store / Thumbs.db`)
 - 过滤 isDirectory=false(只要文件,不要目录)
+- 跟随符号链接(`followSymlinks: true`,VSCode Quick Open 走 ripgrep、search.followSymlinks 默认开 = `--follow`;与「在文件中查找」
+  同一 list-dir 实现):链接目录下钻、其下文件按链接路径列出(链接目录本身按目录不列);链接到文件的照常列为文件;悬空 / 读不了目标的
+  链接不列;环检测(链接目标已在遍历栈上或是当前目录的真实祖先 → 不下钻)、maxFiles 与总条目上限沿用(walk-files.spec.ts
+  「跟随符号链接」,入参经 fs:scan-files schema;e2e `quick-open-symlinks.spec.ts`)
+- `relPathLower` 用 `toLowerSameLength`(与 relPath 逐码元对齐,'İ' → 'i'),打分 / 高亮按原串下标读取(见 quick-open-fuzzy-score)
 - slice(0, maxFiles)防卡死;截断时 Modal 显示「只搜索了前 N 个文件」(有结果与无匹配都显示,见 quick-open-modal)
 - listDir 失败 → 返 `{ ok: false, code, message }`
 - root 不存在 → fail

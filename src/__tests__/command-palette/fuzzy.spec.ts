@@ -204,8 +204,15 @@ describe('fuzzyMatchIndices', () => {
     expect(fuzzyMatchIndices('', 'save')).toEqual([]);
   });
 
+  it('target 含小写化改变长度的 İ(两个码元):下标按原文,不因错位丢高亮;查询里的 İ 同样按一个字符', () => {
+    expect(fuzzyMatchIndices('stan', 'İstanbul')).toEqual([1, 2, 3, 4]);
+    expect(fuzzyMatchIndices('İst', 'İstanbul')).toEqual([0, 1, 2]);
+    expect(fuzzyMatchIndices('ist', 'İstanbul', 'İstanbul'.toLowerCase())).toEqual([0, 1, 2]);
+    expect(fuzzyMatchIndices('ße', 'STRAẞE')).toEqual([4, 5]);
+  });
+
   it('与 fuzzyScore 判定一致:有分 ⇔ 有下标', () => {
-    for (const [q, t] of [['sf', 'save file'], ['zz', 'fizz'], ['abc', 'acb'], ['src/a', 'src/a.ts']] as const) {
+    for (const [q, t] of [['sf', 'save file'], ['zz', 'fizz'], ['abc', 'acb'], ['src/a', 'src/a.ts'], ['stan', 'İstanbul'], ['İst', 'İstanbul']] as const) {
       expect(fuzzyMatchIndices(q, t) !== null).toBe(fuzzyScore(q, t) !== null);
     }
   });

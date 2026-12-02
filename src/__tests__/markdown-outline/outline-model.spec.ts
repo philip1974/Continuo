@@ -53,6 +53,13 @@ describe('可见行', () => {
     expect(rows[1]!.hasChildren && rows[1]!.expanded).toBe(true);
     expect(buildOutlineRows(outline.roots, { collapsed: NONE, filter: 'zzz', sortBy: 'position' }).rows).toEqual([]);
   });
+
+  it('过滤:标题含小写化改变长度的 İ 仍命中并按原文下标高亮(此前命中但取不到下标 → 被滤掉)', () => {
+    const tr = parseMarkdownSymbols('# İstanbul\n# Other');
+    const { rows } = buildOutlineRows(tr.roots, { collapsed: NONE, filter: 'stan', sortBy: 'position' });
+    expect(names(rows)).toEqual(['1:İstanbul']);
+    expect(rows[0]!.matches).toEqual([1, 2, 3, 4]);
+  });
 });
 
 describe('跟随光标', () => {

@@ -5,7 +5,15 @@
 // 文件取主窗正显示的编辑器组的活动 tab(useMainWindowEditorGroupId),不取全局活动 tab:活动编辑器组可能在 popout 子窗
 // (子窗自己的原生标题见 popout-window-titles)。
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 import { coApi } from '@/lib/co-api';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
@@ -86,6 +94,31 @@ function useMacFullScreen(mac: boolean): boolean {
 const TITLE_PAD_MAC_TRAFFIC_LIGHTS = 'px-20';
 const TITLE_PAD_DEFAULT = 'px-12';
 
+/**
+ * 顶部对齐的选择器(Modal placement="top")从标题栏底边开始(VSCode layout.ts quickPickTop:无命令中心时 = 标题栏高度):把标题栏
+ * 底边写进本文档的 --wm-modal-top-offset,随标题栏尺寸(缩放 / counter-zoom)更新;卸载时移除(无应用内标题栏 → 缺省 0)。
+ */
+function useModalTopOffset(ref: RefObject<HTMLElement | null>, rendered: boolean): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!rendered || el === null) return;
+    const root = el.ownerDocument.documentElement;
+    const update = (): void => {
+      root.style.setProperty('--wm-modal-top-offset', `${String(Math.max(0, el.getBoundingClientRect().bottom))}px`);
+    };
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(el);
+    const view = el.ownerDocument.defaultView;
+    view?.addEventListener('resize', update);
+    return () => {
+      observer?.disconnect();
+      view?.removeEventListener('resize', update);
+      root.style.removeProperty('--wm-modal-top-offset');
+    };
+  }, [ref, rendered]);
+}
+
 function showTitlePathMenu(): void {
   void Promise.resolve()
     .then(() => coApi.window.showTitlePathMenu())
@@ -134,6 +167,8 @@ export function TitleBar() {
   const titlePad = mac && !fullScreen ? TITLE_PAD_MAC_TRAFFIC_LIGHTS : TITLE_PAD_DEFAULT;
   // macOS 标题栏代理图标 = 标题里显示的磁盘文件(VSCode setRepresentedFilename;终端等非编辑器面板活动 / 无标题文件 → 清除)。
   const represented = representedFilenameOf(filePath);
+  const headerRef = useRef<HTMLElement>(null);
+  useModalTopOffset(headerRef, mac);
   useEffect(() => {
     if (!mac) return;
     // 推送失败只影响代理图标,不打扰用户(测试替身可能没有该方法:同样吞掉)
@@ -148,6 +183,7 @@ export function TitleBar() {
 
   return (
     <header
+      ref={headerRef}
       // 通知 toast 的可用高度量到标题栏底边为止(ToastViewport layoutToastViewport)
       data-titlebar=""
       style={counterZoom === undefined ? undefined : { zoom: counterZoom }}

@@ -75,6 +75,26 @@ test('Quick Open ⌥Enter(Alt+Enter)同样在侧边打开', async ({ window }) =
   await expect.poll(() => tabNames(window, right)).toEqual(['a.ts']);
 });
 
+// VSCode quickInputController 按 mousedown 记 keyMods(ctrlCmd = ctrlKey || metaKey),单击结果行同 Enter 走 openAnything
+for (const [name, modifier] of [
+  ['⌘ 单击(Ctrl 单击)', 'ControlOrMeta'],
+  ['⌥ 单击(Alt 单击)', 'Alt'],
+] as const) {
+  test(`Quick Open 结果行 ${name} → 右侧拆出新组打开`, async ({ window }) => {
+    await openReadme(window);
+    await openQuickOpen(window);
+    const input = quickOpenInput(window);
+    await input.fill('a.ts');
+    const row = window.locator('.wm-modal-content li').first();
+    await expect(row).toHaveAttribute('title', 'src/a.ts');
+    await row.click({ modifiers: [modifier] });
+    const right = await sideIndex(window);
+    await expect.poll(() => tabNames(window, right)).toEqual(['a.ts']);
+    await expect.poll(() => tabNames(window, 1 - right)).toEqual(['README.md']);
+    await expect.poll(() => focusedGroupIndex(window)).toBe(right);
+  });
+}
+
 test('搜索结果匹配行 ⌃Enter(Ctrl+Enter)→ 侧边组打开并定位到命中', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'src', 'b.ts'), 'line1\nline2\nconst needle = 3;\n');
   await openReadme(window);

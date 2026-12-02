@@ -24,7 +24,9 @@
   - 大小写不敏感
 - `fuzzyFilter(items, query, getStrLower)`:按 score 降序返候选(getStrLower 返回预小写的 target)
 - `fuzzyMatchIndices(query, target)`:命中字符下标(与打分同一贪心子序列,有分 ⇔ 有下标),只供行内高亮,
-  不参与过滤排序;不命中 null,空 query `[]`
+  不参与过滤排序;不命中 null,空 query `[]`。下标按原文:query / target 小写用 `toLowerSameLength`(逐码元对齐,'İ' → 'i');
+  调用方传入的整串 toLowerCase 预小写遇 'İ' 变长时重算(此前返回 null:命令不高亮、大纲过滤把命中的标题滤掉)。
+  `fuzzyScore` / `fuzzyFilter` 的 query 同一口径('İ' 查询对整串或逐码元预小写的 target 都能命中)
 
 ### store
 

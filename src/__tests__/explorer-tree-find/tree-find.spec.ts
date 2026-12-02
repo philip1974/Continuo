@@ -39,6 +39,12 @@ describe('computeTreeFind', () => {
     expect(r.kept!.has('/w/src')).toBe(true);
     expect(r.kept!.has('/w/README.md')).toBe(false);
   });
+
+  it('名字含小写化改变长度的 İ:命中下标按原名(查 İ 也能命中)', () => {
+    const named = [{ id: '/w/İdir-zeta.ts', name: 'İdir-zeta.ts' }];
+    expect(computeTreeFind(named, 'zeta', false, '/w')!.matches.get('/w/İdir-zeta.ts')).toEqual([5, 6, 7, 8]);
+    expect(computeTreeFind(named, 'İd', false, '/w')!.matches.get('/w/İdir-zeta.ts')).toEqual([0, 1]);
+  });
 });
 
 describe('nextMatchIndex', () => {

@@ -28,6 +28,7 @@ export function DefinitionPickerModal() {
       visible
       onClose={close}
       size="lg"
+      placement="top"
       className="!p-0 !rounded-md"
       aria-label={t(references ? 'definition_picker.references.input_aria' : 'definition_picker.input_aria')}
     >

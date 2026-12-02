@@ -2,7 +2,14 @@
 // 文件名(label)优先打分、目录为 description;查询按空格拆段每段都要命中;同分时「最近打开」在前(Continuo 既有加权)。
 // BDD: src/__tests__/quick-open-fuzzy-score/
 
-import { compareItemScores, prepareQuery, scoreItemFuzzy, type ItemScore, type ScorableItem } from '@/lib/fuzzy-scorer';
+import {
+  compareItemScores,
+  prepareQuery,
+  scoreItemFuzzy,
+  toLowerSameLength,
+  type ItemScore,
+  type ScorableItem,
+} from '@/lib/fuzzy-scorer';
 import type { QuickOpenFile } from './store';
 
 export interface QuickOpenFilterResult {
@@ -23,12 +30,14 @@ function scorableOf(f: QuickOpenFile): ScorableItem {
   let s = scorables.get(f);
   if (s === undefined) {
     const nameStart = f.relPath.length - f.name.length;
+    // 打分按原串下标读小写形式:须逐码元对齐(walk-files 已用 toLowerSameLength;外来的整串 toLowerCase 遇 'İ' 变长 → 重算)
+    const lower = f.relPathLower.length === f.relPath.length ? f.relPathLower : toLowerSameLength(f.relPath);
     s = {
       label: f.name,
-      labelLower: f.relPathLower.slice(nameStart),
+      labelLower: lower.slice(nameStart),
       description: nameStart > 0 ? f.relPath.slice(0, nameStart - 1) : '',
       descriptionAndLabel: f.relPath,
-      descriptionAndLabelLower: f.relPathLower,
+      descriptionAndLabelLower: lower,
       path: f.absPath.replace(/\\/g, '/'),
     };
     scorables.set(f, s);

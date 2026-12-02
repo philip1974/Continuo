@@ -39,6 +39,21 @@ describe('Modal — 渲染条件', () => {
     expect(content.className).toContain('wm-modal-content');
   });
 
+  it('placement:默认居中(overlay data-placement=center);top → 顶部对齐(quick-pick 类选择器)', () => {
+    const { rerender } = render(
+      <Modal visible>
+        <button type="button">x</button>
+      </Modal>,
+    );
+    expect(document.querySelector('.wm-modal-overlay')!.getAttribute('data-placement')).toBe('center');
+    rerender(
+      <Modal visible placement="top">
+        <button type="button">x</button>
+      </Modal>,
+    );
+    expect(document.querySelector('.wm-modal-overlay')!.getAttribute('data-placement')).toBe('top');
+  });
+
   it('默认 size=sm', () => {
     render(
       <Modal visible>

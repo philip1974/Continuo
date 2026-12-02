@@ -4,6 +4,7 @@ import { focusWithinOrLost } from './focus-within-or-lost';
 import { captureFocusReturn, focusReturnTarget, type FocusReturn } from './focus-return';
 
 type ModalSize = 'sm' | 'md' | 'lg';
+type ModalPlacement = 'center' | 'top';
 
 /**
  * Props for a focus-trapped modal surface.
@@ -21,6 +22,9 @@ export interface ModalProps extends HTMLAttributes<HTMLDivElement> {
   /** Width preset.`sm` (480px / 默认 / permission / auth) | `md` (560px / command palette) |
    * `lg` (640px / quick open / file picker). 取代调用方 `!max-w-[Npx]` 的零散写法。 */
   readonly size?: ModalSize;
+  /** Vertical placement. `center` (default, dialogs) | `top` (quick-pick style pickers: pinned near the top at
+   * `--wm-modal-top-offset`, so the input does not move as the result list grows or shrinks). */
+  readonly placement?: ModalPlacement;
 }
 
 /** 焦点陷阱认定的可聚焦元素(授权弹窗的防误触守卫复用,须同一口径)。 */
@@ -119,6 +123,7 @@ export function Modal({
   className,
   onClose,
   size = 'sm',
+  placement = 'center',
   ...rest
 }: ModalProps) {
   const contentRef = useRef<HTMLDivElement>(null);
@@ -262,6 +267,7 @@ export function Modal({
   return (
     <div
       className="wm-modal-overlay"
+      data-placement={placement}
       // 只有「按下与松开都在遮罩本身」才算点遮罩:在内容区按下(拖选输入框文字)、拖到遮罩上松开时,
       // 浏览器把 click 派给公共祖先(遮罩),据此关闭会丢掉命令面板 / Quick Open 的查询、误拒授权弹窗。
       onMouseDown={(e) => {

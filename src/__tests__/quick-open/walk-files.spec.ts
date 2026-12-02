@@ -2,7 +2,7 @@
 // walkWorkspaceFiles 纯函数:调 listDir + 过滤 isDirectory + slice maxFiles。
 
 import { describe, it, expect } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { walkWorkspaceFiles } from '../../plugins/quick-open/walk-files';
@@ -12,6 +12,7 @@ import { scanDir as mainListDir } from '../../../electron/main/ipc/fs/list-dir';
 import { LIST_DIR_MAX_DEPTH } from '../../../electron/shared/fs-limits';
 import type { FileEntry, FsScanFilesData } from '../../../electron/shared/fs-entry';
 import type { IpcResult } from '../../../electron/shared/ipc-result';
+import { listDirInputSchema } from '../../../electron/main/ipc/fs.ipc';
 
 type ListDirFn = (
   path: string,
@@ -20,6 +21,8 @@ type ListDirFn = (
     exclude?: readonly string[];
     maxFiles?: number;
     withStats?: boolean;
+    useIgnoreFiles?: boolean;
+    followSymlinks?: boolean;
   },
 ) => Promise<IpcResult<FsScanFilesData>>;
 
@@ -301,6 +304,43 @@ describe('walkWorkspaceFiles', () => {
     });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.code).toBe('WORKSPACE_NOT_OPEN');
+  });
+});
+
+describe('walkWorkspaceFiles · 小写化与原串下标对齐', () => {
+  it('relPathLower 与 relPath 逐码元对齐(İ 小写不变成两个码元)', async () => {
+    const r = await walkWorkspaceFiles({ rootPath: '/r', listDir: makeListDir([entry('/r/İdir/Zeta.ts', 'Zeta.ts', false)]) });
+    expect(r.ok && r.data[0]!.relPathLower).toBe('idir/zeta.ts');
+  });
+});
+
+// VSCode Quick Open 走 ripgrep,search.followSymlinks 默认开(--follow):链接到目录的照常下钻、条目路径用链接路径;
+// 悬空链接不列;链接到文件的照常列为文件。经 fs:scan-files 的入参 schema(真实 IPC 校验)。
+describe('walkWorkspaceFiles · 跟随符号链接(真实 listDir)', () => {
+  const ipcListDir: ListDirFn = async (p, opts) => {
+    const input = listDirInputSchema.parse({ path: p, options: opts });
+    return { ok: true, data: await mainListDir(input.path, input.options) };
+  };
+
+  it('链接目录下钻(不把链接本身列成文件)、链接文件照常列、悬空链接与环不列', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'qo-link-'));
+    const outside = await mkdtemp(path.join(tmpdir(), 'qo-link-out-'));
+    try {
+      await mkdir(path.join(root, 'real'), { recursive: true });
+      await writeFile(path.join(root, 'real', 'inner.ts'), '');
+      await writeFile(path.join(outside, 'ext.ts'), '');
+      await symlink(outside, path.join(root, 'linkdir'));
+      await symlink(path.join(root, 'real', 'inner.ts'), path.join(root, 'linkfile.ts'));
+      await symlink(path.join(root, 'missing'), path.join(root, 'dangling.ts'));
+      await symlink(root, path.join(root, 'real', 'loop')); // 指向祖先:不下钻
+      const r = await walkWorkspaceFiles({ rootPath: root, listDir: ipcListDir });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.data.map((f) => f.relPath).sort()).toEqual(['linkdir/ext.ts', 'linkfile.ts', 'real/inner.ts']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });
 

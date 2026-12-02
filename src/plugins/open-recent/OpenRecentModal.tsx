@@ -58,7 +58,7 @@ export function OpenRecentModal() {
   return (
     <>
       {isOpen && (
-        <Modal visible onClose={close} size="lg" className="!p-0 !rounded-md" aria-label={t('open_recent.input_aria')}>
+        <Modal visible onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={t('open_recent.input_aria')}>
           <OpenRecentBody onMissing={missingPrompt.onMissing} />
         </Modal>
       )}

@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useT } from '@/i18n';
 import { normalizeSearchQuery } from '@/lib/search-query';
 import { fuzzyFilter, fuzzyScoreBothLower } from '../command-palette/fuzzy';
+import { toLowerSameLength } from '@/lib/fuzzy-scorer';
 import { isMarkdownPath } from '@/panels/Editor/editor-path-utils';
 import type { QuickOpenFile } from './store';
 
@@ -43,7 +44,7 @@ export function workspaceSymbolsOf(
   for (const file of files) {
     for (const h of headingsOf(file.absPath) ?? []) {
       const name = `${'#'.repeat(h.level)} ${h.text}`;
-      out.push({ name, level: h.level, line: h.line, file, lower: name.toLowerCase() });
+      out.push({ name, level: h.level, line: h.line, file, lower: toLowerSameLength(name) });
     }
   }
   return out.sort((a, b) => a.lower.localeCompare(b.lower));
@@ -55,9 +56,10 @@ export function workspaceSymbolsOf(
  */
 export function filterWorkspaceSymbols(symbols: readonly WorkspaceSymbol[], filter: string): readonly WorkspaceSymbol[] {
   if (!filter) return symbols;
-  const pieces = filter.toLowerCase().split(/\s+/).filter((p) => p !== '');
+  // 与预小写的名称 / 相对路径同一小写口径(toLowerSameLength,'İ' → 'i')
+  const whole = toLowerSameLength(filter);
+  const pieces = whole.split(/\s+/).filter((p) => p !== '');
   if (pieces.length < 2) return fuzzyFilter(symbols, filter, (s) => s.lower);
-  const whole = filter.toLowerCase();
   const [first, ...container] = pieces as [string, ...string[]];
   const scored: { readonly symbol: WorkspaceSymbol; readonly score: number; readonly order: number }[] = [];
   symbols.forEach((symbol, order) => {
@@ -80,7 +82,7 @@ export function filterWorkspaceSymbols(symbols: readonly WorkspaceSymbol[], filt
 
 /** 列表行高亮名称用的查询:整段能匹配名称就用整段,否则第一段(其余段匹配的是路径)。 */
 export function workspaceSymbolNameQuery(filter: string, symbol: WorkspaceSymbol): string {
-  if (fuzzyScoreBothLower(filter.toLowerCase(), symbol.lower) !== null) return filter;
+  if (fuzzyScoreBothLower(toLowerSameLength(filter), symbol.lower) !== null) return filter;
   return filter.split(/\s+/)[0] ?? filter;
 }
 

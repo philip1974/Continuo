@@ -363,6 +363,7 @@ function CommandPaletteDialog({
       visible
       onClose={close}
       size="md"
+      placement="top"
       className="!p-0 !rounded-md"
       // a11y(A13):无可见标题的 dialog → 用 aria-label 给屏幕阅读器命名(复用 placeholder key)。
       aria-label={t('command_palette.placeholder')}

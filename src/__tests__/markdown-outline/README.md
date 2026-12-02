@@ -67,7 +67,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    - **读屏**:`role=tree`(名称「大纲」)+ `aria-activedescendant`;`treeitem` 带 `aria-level` / `aria-expanded`(有子项时)/
      `aria-selected` / `aria-posinset` / `aria-setsize`,可访问名称为标题文字;空状态 `role=status`;
    - 标题栏:「全部折叠」;「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按标题
-     文字自然序);过滤框:模糊匹配标题文字,保留命中项的上级并展开全部;
+     文字自然序);过滤框:模糊匹配标题文字,保留命中项的上级并展开全部(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
    - 侧栏隐藏(保活)时不解析、不监听。
    - **树状态按文档分别记**(VSCode `outlinePane._treeStates`:`LRUCache(10)`,键 `${outlineKind}/${uri}`,换编辑器时
      `_captureViewState` 存、新树 `setInput` 时取回):折叠的节与活动行属于当前文档,换到别的文档时存下、换回时恢复,最多记最近

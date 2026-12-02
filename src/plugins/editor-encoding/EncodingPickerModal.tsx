@@ -30,7 +30,7 @@ export function EncodingPickerModal() {
   return (
     <>
       {isOpen && request !== null && (
-        <Modal visible onClose={close} size="lg" className="!p-0 !rounded-md" aria-label={placeholderOf(request, t)}>
+        <Modal visible onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={placeholderOf(request, t)}>
           <EncodingPickerBody request={request} />
         </Modal>
       )}

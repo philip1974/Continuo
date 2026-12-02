@@ -21,4 +21,8 @@ VSCode:
 
 - `takeSideEditorGroup`:右边已有编辑器组 → 它;没有 → 向右拆出新组(新组成为活动组);dock 未就绪 → undefined(活动组打开)
 - Quick Open:修饰键 + Enter 打开到侧边组、常驻、`文件:行` 跳行;不带修饰键 → 活动组
+- Quick Open 结果行(文件 / `#` 工作区符号)单击同一规则:⌘ / Ctrl / ⌥ 单击 → 侧边组(VSCode quickInputController 按 mousedown 记
+  keyMods,`ctrlCmd = ctrlKey || metaKey`);普通单击 → 活动组(e2e `open-to-side-from-pickers.spec.ts`)。`@` 编辑器中的符号与
+  `:` 转到行在本文件内跳转,键盘与单击都不分侧边(VSCode 可 ⌥Enter 侧边打开 —— 功能缺口,未做);打开最近的 ⌘ 单击 / ⌘Enter 是
+  「在新窗口打开」(已同规则)
 - 搜索结果:匹配行 ⌃Enter / Ctrl+Enter → 常驻打开到侧边组并定位到命中;Enter → 活动组

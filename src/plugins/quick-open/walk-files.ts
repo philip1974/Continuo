@@ -10,6 +10,7 @@ import type { FsScanFilesData } from '../../../electron/shared/fs-entry';
 import type { IpcFail, IpcOk, IpcResult } from '../../../electron/shared/ipc-result';
 import { QUICK_OPEN_MAX_FILES, type QuickOpenFile } from './store';
 import { stripRootPrefix } from '@/lib/path-cross';
+import { toLowerSameLength } from '@/lib/fuzzy-scorer';
 import { LIST_DIR_MAX_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 
 const DEFAULT_MAX_FILES = QUICK_OPEN_MAX_FILES;
@@ -38,6 +39,7 @@ export type ListDirFn = (
     maxFiles?: number;
     withStats?: boolean;
     useIgnoreFiles?: boolean;
+    followSymlinks?: boolean;
   },
 ) => Promise<IpcResult<FsScanFilesData>>;
 
@@ -83,6 +85,9 @@ export async function walkWorkspaceFiles(
     maxFiles,
     // 性能:只用 path/name/isDirectory,不要 size/mtime/ctime → main 免逐项 lstat。
     withStats: false,
+    // VSCode search.followSymlinks 默认开(Quick Open 的 ripgrep --follow,与「在文件中查找」一致):链接目录下钻、条目用链接路径,
+    // 悬空链接不列,环检测与上限同 list-dir
+    followSymlinks: true,
     ...(opts.useIgnoreFiles === true && { useIgnoreFiles: true }),
   });
   if (!r.ok) return r;
@@ -104,7 +109,7 @@ export async function walkWorkspaceFiles(
     files[fileCount] = {
       absPath: e.path,
       relPath,
-      relPathLower: relPath.toLowerCase(), // perf P16:scan 时预算一次
+      relPathLower: toLowerSameLength(relPath), // perf P16:scan 时预算一次;与 relPath 逐码元对齐(打分 / 高亮按原串下标)
       name: e.name.normalize('NFC'),
     };
     fileCount += 1;

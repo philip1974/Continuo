@@ -20,5 +20,7 @@ export const ListDirOptionsSchema = z
     withStats: z.boolean().optional(),
     // 递归扫描遵从 .gitignore / .ignore(Quick Open,VSCode search.useIgnoreFiles)。见 ListDirOptions.useIgnoreFiles。
     useIgnoreFiles: z.boolean().optional(),
+    // 递归扫描跟随符号链接(Quick Open,VSCode search.followSymlinks)。见 ListDirOptions.followSymlinks。
+    followSymlinks: z.boolean().optional(),
   })
   .strict();
