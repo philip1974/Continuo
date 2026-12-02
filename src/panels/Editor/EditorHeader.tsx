@@ -133,6 +133,19 @@ export function isTabBarBlankTarget(target: EventTarget | null, container: Eleme
 const TAB_FADE_BASE_CLASS_NAME =
   'pointer-events-none absolute inset-y-0 z-decor w-6 from-canvas to-transparent transition-opacity';
 
+/**
+ * 观察 tab 栏自身与其中每个 tab 的尺寸:tab 宽度在提交之外变化(git 装饰字母随状态出现 / 消失、界面语言切换后文案变宽)时
+ * tab 栏自身尺寸不变、只有内容宽(scrollWidth)变,也要重算(VSCode 标签重绘后 layout → doLayoutTabsNonWrapping 按
+ * scrollWidth 变化滚入活动 tab、更新滚动阴影)。tab 增删时 tabsKey 变、调用方 effect 重跑即换观察集合。
+ */
+function observeTabBarSizes(list: HTMLElement, onResize: () => void): (() => void) | undefined {
+  if (typeof ResizeObserver === 'undefined') return undefined;
+  const ro = new ResizeObserver(onResize);
+  ro.observe(list);
+  for (const item of list.querySelectorAll('.wm-tab-nav-item')) ro.observe(item);
+  return () => ro.disconnect();
+}
+
 function useTabOverflowFades(wrapper: RefObject<HTMLDivElement | null>, tabsKey: unknown) {
   const [fades, setFades] = useState({ start: false, end: false });
   useEffect(() => {
@@ -147,11 +160,10 @@ function useTabOverflowFades(wrapper: RefObject<HTMLDivElement | null>, tabsKey:
     update();
     // scroll 不冒泡:在外层用捕获阶段监听 tablist 的滚动。
     host.addEventListener('scroll', update, true);
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    ro?.observe(list);
+    const stopObserving = observeTabBarSizes(list, update);
     return () => {
       host.removeEventListener('scroll', update, true);
-      ro?.disconnect();
+      stopObserving?.();
     };
   }, [wrapper, tabsKey]);
   return fades;
@@ -179,7 +191,10 @@ function revealActiveTab(list: HTMLElement): void {
   else if (after > 0) list.scrollLeft += Math.min(after, before);
 }
 
-/** 激活 tab 变化(切换 / 新开 / 关闭后落到别的 tab)以及 tab 栏尺寸变化(窗口 / 面板缩放)时把激活 tab 滚入可见区。 */
+/**
+ * 激活 tab 变化(切换 / 新开 / 关闭后落到别的 tab)、tab 栏尺寸变化(窗口 / 面板缩放)以及 tab 宽度变化(git 装饰、语言切换)
+ * 时把激活 tab 滚入可见区(已完全可见不动)。
+ */
 function useRevealActiveTab(wrapper: RefObject<HTMLDivElement | null>, activeTabId: string | null, tabsKey: unknown) {
   useLayoutEffect(() => {
     const list = wrapper.current?.querySelector<HTMLElement>('[role=tablist]');
@@ -187,10 +202,8 @@ function useRevealActiveTab(wrapper: RefObject<HTMLDivElement | null>, activeTab
   }, [wrapper, activeTabId, tabsKey]);
   useEffect(() => {
     const list = wrapper.current?.querySelector<HTMLElement>('[role=tablist]');
-    if (!list || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => revealActiveTab(list));
-    ro.observe(list);
-    return () => ro.disconnect();
+    if (!list) return;
+    return observeTabBarSizes(list, () => revealActiveTab(list));
   }, [wrapper, tabsKey]);
 }
 

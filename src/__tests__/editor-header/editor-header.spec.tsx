@@ -230,6 +230,107 @@ describe('EditorHeader — tab 栏溢出', () => {
       globalThis.ResizeObserver = OriginalRO;
     }
   });
+
+  // tab 宽度在提交之外变化(git 装饰字母出现、语言切换)时 tab 栏自身尺寸不变、只有内容宽变:只观察 tab 栏的
+  // ResizeObserver 不会回调。模拟 RO 只回调确实观察了尺寸变化元素的观察者(同浏览器)。
+  it('tab 栏尺寸不变、tab 变宽把激活 tab 挤出可视区 → 重新滚入', () => {
+    const observers: Array<{ cb: () => void; targets: Set<Element> }> = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      private entry: { cb: () => void; targets: Set<Element> };
+      constructor(cb: () => void) {
+        this.entry = { cb, targets: new Set() };
+        observers.push(this.entry);
+      }
+      observe(el: Element) {
+        this.entry.targets.add(el);
+      }
+      unobserve(el: Element) {
+        this.entry.targets.delete(el);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+      }
+    } as unknown as typeof ResizeObserver;
+    try {
+      const tabs = Array.from({ length: 10 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
+      useEditorStore.setState({ tabs, activeTabId: tabs[9]!.id });
+      const { container } = render(<EditorHeader onCloseRequest={vi.fn()} />);
+      const nav = container.querySelector('.wm-tab-nav') as HTMLElement;
+      const items = [...container.querySelectorAll<HTMLElement>('.wm-tab-nav-item')];
+      const tabWidth = { current: 100 };
+      nav.getBoundingClientRect = () => rect(0, 300);
+      items.forEach((el, i) => {
+        el.getBoundingClientRect = () => rect(i * tabWidth.current - nav.scrollLeft, tabWidth.current);
+      });
+      Object.defineProperty(nav, 'clientWidth', { configurable: true, value: 300 });
+      Object.defineProperty(nav, 'scrollWidth', { configurable: true, get: () => items.length * tabWidth.current });
+      // 激活最后一个 tab [900, 1000],可视宽 300 → scrollLeft = 700,已滚到底:右侧无渐隐
+      act(() => useEditorStore.setState({ activeTabId: tabs[8]!.id }));
+      act(() => useEditorStore.setState({ activeTabId: tabs[9]!.id }));
+      act(() => nav.dispatchEvent(new Event('scroll')));
+      expect(nav.scrollLeft).toBe(700);
+      const right = container.querySelector('[data-testid="tab-overflow-fade-end"]') as HTMLElement;
+      expect(right.className).toContain('opacity-0');
+      // 每个 tab 变宽 12px(tab 栏自身不变):激活 tab 移到 [1008, 1120] → 右缘贴齐 → scrollLeft = 820
+      tabWidth.current = 112;
+      act(() => {
+        for (const o of observers) if (items.some((el) => o.targets.has(el))) o.cb();
+      });
+      expect(nav.scrollLeft).toBe(820);
+    } finally {
+      globalThis.ResizeObserver = OriginalRO;
+    }
+  });
+
+  it('tab 栏尺寸不变、tab 变宽开始溢出 → 右渐隐显示;tab 增删后新 tab 也被观察', () => {
+    const observers: Array<{ cb: () => void; targets: Set<Element> }> = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      private entry: { cb: () => void; targets: Set<Element> };
+      constructor(cb: () => void) {
+        this.entry = { cb, targets: new Set() };
+        observers.push(this.entry);
+      }
+      observe(el: Element) {
+        this.entry.targets.add(el);
+      }
+      unobserve(el: Element) {
+        this.entry.targets.delete(el);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+      }
+    } as unknown as typeof ResizeObserver;
+    try {
+      const tabs = Array.from({ length: 4 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
+      useEditorStore.setState({ tabs: tabs.slice(0, 3), activeTabId: tabs[0]!.id });
+      const { container } = render(<EditorHeader onCloseRequest={vi.fn()} />);
+      const nav = container.querySelector('.wm-tab-nav') as HTMLElement;
+      const right = container.querySelector('[data-testid="tab-overflow-fade-end"]') as HTMLElement;
+      const contentWidth = { current: 300 };
+      Object.defineProperty(nav, 'clientWidth', { configurable: true, value: 300 });
+      Object.defineProperty(nav, 'scrollWidth', { configurable: true, get: () => contentWidth.current });
+      const resizeTab = (el: Element) =>
+        act(() => {
+          for (const o of observers) if (o.targets.has(el)) o.cb();
+        });
+      // 3 个 tab 恰好占满:不溢出
+      resizeTab(container.querySelectorAll('.wm-tab-nav-item')[2]!);
+      expect(right.className).toContain('opacity-0');
+      // 第 3 个 tab 出现 git 字母变宽 12px → 内容宽 312 > 300 → 右侧有遮挡
+      contentWidth.current = 312;
+      resizeTab(container.querySelectorAll('.wm-tab-nav-item')[2]!);
+      expect(right.className).not.toContain('opacity-0');
+      // 新开第 4 个 tab 后再变窄回不溢出:新 tab 的尺寸变化同样被观察
+      act(() => useEditorStore.setState((s) => ({ tabs, chromeVersion: s.chromeVersion + 1 })));
+      contentWidth.current = 300;
+      resizeTab(container.querySelectorAll('.wm-tab-nav-item')[3]!);
+      expect(right.className).toContain('opacity-0');
+    } finally {
+      globalThis.ResizeObserver = OriginalRO;
+    }
+  });
 });
 
 describe('EditorHeader — 与 VSCode 对齐:无保存按钮 + 不再持有 mode 切换', () => {
