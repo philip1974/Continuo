@@ -320,16 +320,17 @@ function OutlineBody({ id }: { readonly id: string }) {
   const rowDomId = (i: number) => `${idPrefix}-row-${i}`;
   const activeRendered = activeIndex >= 0 && isVirtualIndexRendered(virtualItems, activeIndex);
 
-  // 「聚焦到大纲视图」:有行 → 树;否则过滤框(只兑现挂载后的新请求)
-  const handledFocusRef = useRef(focusRequest);
+  // 「聚焦到大纲视图」:有行 → 树;否则过滤框。兑现尚未兑现的请求(含大纲收起 / 侧栏隐藏时发出、随展开挂载的),
+  // 解析中先等结果;已兑现的(手动收起再展开、重挂载)不再聚焦。
+  const loading = data.status === 'loading';
   useEffect(() => {
-    if (focusRequest === handledFocusRef.current) return;
-    handledFocusRef.current = focusRequest;
+    if (loading || focusRequest === useOutlineStore.getState().focusHandled) return;
+    useOutlineStore.setState({ focusHandled: focusRequest });
     if (rows.length > 0) {
       if (activeIndex < 0) useOutlineStore.getState().setActiveId(rows[0]!.id);
       treeRef.current?.focus();
     } else filterRef.current?.focus();
-  }, [focusRequest, rows, activeIndex]);
+  }, [focusRequest, loading, rows, activeIndex]);
 
   const open = (row: OutlineRow, focus: boolean): void => {
     useOutlineStore.getState().setActiveId(row.id);

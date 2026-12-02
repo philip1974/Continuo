@@ -16,7 +16,7 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 | `src/shell/motion/SharedTab.tsx` / `src/styles/dockview.css` | 外层 `.dv-tab` 移出 Tab 顺序(去掉 tabindex,不可聚焦 —— tablist 下可聚焦的只有 role=tab,axe aria-required-children);焦点指示只在 focus-visible 时由 `::after` 显示、用 `--md-focus-ring`,`.dv-tab` / 内层 role=tab 自身不画系统 outline |
 | `src/shell/dock/wrap-panel-close.ts` | `activateDockPanel`:面板已是活动组里的活动面板(`api.isActive`)时只撤销排定关闭、不再 setActive(避免 dockview 重挂内容 DOM 丢焦点) |
 | `src/lib/content-focus-target.ts` | 面板内容焦点落点选择器(contenteditable / 输入框 / `data-editor-focus-target`),dock 面板聚焦与编辑器 tab 行共用 |
-| `src/shell/dock/panel-focus.ts` | 面板内容无可编辑 / 可 Tab 元素时回退到面板根(`[data-editor-panel-root]` / 内容根下 tabIndex=-1 的根元素) |
+| `src/shell/dock/panel-focus.ts` | 面板内容无可编辑 / 可 Tab 元素时回退到面板根(`[data-editor-panel-root]` / 内容根下 tabIndex=-1 的根元素);空态容器 `[data-panel-empty-focus-root]`(调试空态)优先于其中的按钮 |
 | `src/shell/dock/EmptyState.tsx` / `src/shell/dock/group-mru.ts` | 主窗空态(`data-dock-empty`,tabIndex=-1);`isMainWindowDockEmpty` 按主窗内面板数判空 |
 | `src/panels/Editor/EditorPanel.tsx` | 关掉最后一个 tab 后焦点给面板根(tabIndex=-1) |
 | `src/shell/focus-parts.ts` | F6 / ⇧F6 命令:活动 dock 组 → 状态栏 → 活动栏 → 侧栏循环;popout 子窗里组 tab 栏 ↔ 面板内容 |
@@ -66,6 +66,9 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 - 空编辑器组(关光 tab,内容只剩 tabIndex=-1 的面板根):F6 聚焦面板根(VSCode:F6 落到空编辑器组),不跳过 dock
 - 空编辑器的 Welcome 带「打开文件夹 / 显示所有命令」按钮时,F6 仍聚焦编辑器面板根而非第一个按钮(水印入口不抢焦点,Tab 再进);打开了文件时仍优先聚焦可编辑区
 - 主窗没有面板(全关光,或所有组都弹出到子窗 —— DockShell 按主窗内面板数判空,显示空态):F6 聚焦主窗空态容器
+- 调试面板无会话空态:F6 / ⇧⌘D / 活动栏打开都聚焦空态容器(`data-panel-empty-focus-root`),不落「复制 MCP 配置」按钮(见
+  `51-debug-breakpoint-ui`;e2e `keyboard-focus-parity.spec.ts`)
+- 活动栏「资源管理器」在侧栏隐藏时按 Enter / 点击 → 显示侧栏并焦点进资源管理器树(同 ⇧⌘E;见 `entry-discoverability` 第 4 条)
 - 终端里 F6 / ⇧F6 让出给命令(不发给 shell);编辑器(CodeMirror / ProseMirror)里 F6 照常触发命令
 - popout 子窗里 F6 / ⇧F6 也分发(`POPOUT_HOTKEY_COMMAND_IDS`),作用于按键所在子窗(`getCommandDocument`):只在本窗的两个区域间
   切换 —— 组 tab 栏(正显示的 tab,roving tabIndex=0;没有 tab 时落到栏里第一个控件)↔ 面板内容(同 `focusPanelContent`,终端

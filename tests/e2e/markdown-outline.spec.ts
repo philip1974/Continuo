@@ -2,7 +2,7 @@
 // 1. 源码模式:⇧⌘O 过滤 → 预览(光标到标题、焦点留在输入框);Esc 回原位;Enter 跳转并聚焦编辑器;后退回原处
 // 2. 编辑 / 预览模式:Enter 跳到标题(标题滚进视口;编辑模式光标在标题里)
 // 3. ⌘P 里键入 `@` 进入符号模式;非 Markdown → 「不提供符号信息」
-// 4. 大纲视图:展开分区、树、跟随光标、单击跳转
+// 4. 大纲视图:展开分区、树、跟随光标、单击跳转;大纲收起时「聚焦到大纲视图」展开并聚焦树
 // 5. popout 子窗里 ⇧⌘O:选择器画在子窗,跳转作用于子窗的编辑器
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,6 +14,7 @@ import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
+import { COMMAND_LIST, commandPaletteInput, openCommandPalette } from './helpers/palette';
 
 const SECTIONS = 60;
 // 每节 4 行:「## Section N」、空行、正文、空行 → 第 N 节标题在第 4N-3 行
@@ -162,6 +163,26 @@ test('大纲视图:展开分区 → 标题树;单击跳转;光标移动 → 活�
   await filter.fill('');
   await window.locator('.ProseMirror h2', { hasText: /^Section 20$/ }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await expect(item(20)).toHaveAttribute('aria-selected', 'true');
+});
+
+// VSCode outline.focus → viewsService.openView(id, true):大纲收起(默认)时也展开并聚焦
+test('大纲收起时命令面板「聚焦到大纲视图」→ 展开分区并焦点进大纲树', async ({ window, workspaceRoot }) => {
+  await openDoc(window, workspaceRoot);
+  await expect(window.getByRole('button', { name: OUTLINE })).toHaveAttribute('aria-expanded', 'false');
+  await expect(window.locator('.cm-content')).toBeFocused({ timeout: 5_000 });
+  await openCommandPalette(window);
+  const input = commandPaletteInput(window);
+  await input.fill('Focus on Outline View');
+  const option = window
+    .getByRole('listbox', { name: COMMAND_LIST })
+    .getByRole('option')
+    .filter({ hasText: /(聚焦到大纲视图|Focus on Outline View|개요 보기에 포커스)/ });
+  await expect(option).toHaveCount(1);
+  await window.keyboard.press('Enter');
+  await expect(input).toBeHidden({ timeout: 5_000 });
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree).toBeVisible();
+  await expect(tree).toBeFocused({ timeout: 5_000 });
 });
 
 test('大纲视图:折叠 / 过滤词按文档分别记(VSCode _treeStates)—— 换到同名标题的文档不受影响,换回时折叠恢复、过滤词清空', async ({

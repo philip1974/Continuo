@@ -1,6 +1,7 @@
 # IconSidebar(48px 竖向 Activity Bar)
 
-行为契约:**顶部 Explorer toggle(active=sidebarOpen,点击 → toggleSidebar)+ ribbon
+行为契约:**顶部 Explorer toggle(active=sidebarOpen,侧栏显示时点击 → toggleSidebar 隐藏;隐藏时点击 → 执行
+`workbench.view.explorer` 显示并聚焦资源管理器,见 `entry-discoverability` 第 4 条)+ ribbon
 插件贡献按钮(有时显示分隔线);底部只有 Settings 齿轮(点击 → toggleSettingsPanel);产品无账户体系,不渲染账户头像 chip。
 Marketplace 可用更新数(`useAvailableUpdates()`:已安装列表 × 远端版本现算)> 0 时,Settings 角标红圈显数(>9 显「9+」)。**
 
@@ -19,7 +20,7 @@ Marketplace 可用更新数(`useAvailableUpdates()`:已安装列表 × 远端版
 
 - sidebarOpen=true → button.active=true,title='隐藏 Explorer'
 - sidebarOpen=false → active=false,title='显示 Explorer'
-- 点击 → toggleSidebar()
+- 侧栏显示时点击 → toggleSidebar()(隐藏);隐藏时点击 → `workbench.view.explorer`(显示侧栏 + 焦点进资源管理器)
 
 ### Ribbon
 

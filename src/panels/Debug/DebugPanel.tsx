@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -73,10 +74,21 @@ function stopReasonLabel(t: (key: string) => string, reason: string): string | u
 function DebugEmptyState() {
   const t = useT();
   const mcpCopy = useCopyMcpConfig();
+  const titleId = useId();
   return (
-    <div className="flex h-full w-full bg-canvas text-fg">
+    // 根是打开 / 显示面板、F6 回到 dock 的焦点落点(data-panel-empty-focus-root,只经脚本聚焦):不落「复制 MCP 配置」
+    // 按钮(再按 Enter 会覆盖剪贴板),Tab 再进(VSCode ViewWelcomeController:欢迎区容器 role=region + 名称)。
+    <div
+      tabIndex={-1}
+      role="region"
+      aria-labelledby={titleId}
+      data-panel-empty-focus-root=""
+      className="flex h-full w-full bg-canvas text-fg outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring"
+    >
       <EmptyState>
-        <div className="text-sm text-fg">{t('panels.debug.empty_session')}</div>
+        <div id={titleId} className="text-sm text-fg">
+          {t('panels.debug.empty_session')}
+        </div>
         <p className="max-w-xs">{t('panels.debug.empty_hint')}</p>
         <Button
           variant="secondary"

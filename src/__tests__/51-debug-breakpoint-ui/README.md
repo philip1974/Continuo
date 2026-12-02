@@ -12,6 +12,9 @@
 - Debug panel 使用 `@/design` 组件与 renderer i18n catalog,不写硬编码可见文案。空态(无会话 / 无栈帧 / 无变量 / 无断点)用
   design `EmptyState`(与 Output 面板同一空态);视图切换用 design `Tabs`(选中样式同设置页导航)。无会话空态给下一步:说明
   「调试会话由 Agent 通过 MCP 调试工具启动」+「复制 MCP 配置」按钮(与状态栏同一 `useCopyMcpConfig`:同一动作、同样的已复制 / 复制失败反馈与 live region)。
+  空态根是 `role=region`(名称 = 「无调试会话」)、`tabIndex=-1`、`data-panel-empty-focus-root`:打开 / 显示面板(⇧⌘D、活动栏)、
+  F6 回到 dock 时焦点落在它(`panel-focus` 优先于其中的按钮),不落「复制 MCP 配置」(再按 Enter 会覆盖剪贴板),Tab 再进按钮
+  (VSCode `viewPane.ts` ViewWelcomeController.focus 聚焦欢迎区容器;VSCode 容器 tabIndex=0,本项目同空编辑器组 / 欢迎页只经脚本聚焦)。
 - 会话标题显示会话名(VSCode 调用栈 / 调试工具栏同):main 在 `breakpoints-changed` / `stopped` 事件与 `subscribe` 快照里带
   `label`(launch 的 `name`,未给则被调试程序的文件名),`debug.store` 记为 `label`(之后不带 label 的事件不清掉;非字符串忽略);
   缺省时回退内部 sessionId。

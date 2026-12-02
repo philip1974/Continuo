@@ -37,6 +37,7 @@ import {
 } from '../../stores/debug.store';
 import { setLocale, t } from '../../i18n';
 import { coApi } from '../../lib/co-api';
+import { focusPanelContent } from '../../shell/dock/panel-focus';
 
 beforeEach(() => {
   setLocale('en');
@@ -56,6 +57,19 @@ describe('topic51 Op5 · DebugPanel', () => {
     // 与 Output 等面板同一空态(design EmptyState):居中、无边框卡片。
     expect(container.querySelector('.wm-empty-state')?.textContent).toContain('No debug session');
     expect(container.querySelector('.wm-card')).toBeNull();
+  });
+
+  // 打开 / 显示面板、F6 回到 dock 的落点(focusPanelContent):空态容器(VSCode ViewWelcomeController.focus 聚焦欢迎区容器),
+  // 不落「复制 MCP 配置」按钮(再按 Enter 会覆盖剪贴板);容器只经脚本聚焦,Tab 再进按钮。
+  it('empty state: focusPanelContent lands on the named empty-state container, not on Copy MCP config', () => {
+    const { container } = render(<DebugPanel />);
+    const panel = { id: 'debug-1', view: { content: { element: container } } };
+    expect(focusPanelContent({ id: 'debug-1', group: { panels: [panel] } } as never)).toBe(true);
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.tagName).not.toBe('BUTTON');
+    expect(focused.getAttribute('tabindex')).toBe('-1');
+    expect(focused.getAttribute('role')).toBe('region');
+    expect(screen.getByRole('region', { name: 'No debug session' })).toBe(focused);
   });
 
   // 空态给出下一步:调试会话由 Agent 经 MCP 调试工具启动(Continuo 没有自己的启动配置)→ 说明 + 「复制 MCP 配置」

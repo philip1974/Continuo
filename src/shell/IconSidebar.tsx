@@ -2,7 +2,7 @@
 // 顶部:内置导航(VSCode 活动栏默认顺序 资源管理器 / 搜索 / 源代码管理 / 运行和调试 / 扩展,取本项目有的:资源管理器、搜索、
 // 运行和调试)。中段:plugin 通过 ribbon 贡献的图标。
 // 底部:Settings 等元类(产品无账户体系,不放账户头像 chip)。
-// Explorer 按钮 toggle 左侧 Explorer Sidebar 显隐(active 状态显示左侧 accent bar);搜索 / 运行和调试在对应面板于主窗正显示时
+// Explorer 按钮:侧栏显示 → 隐藏;隐藏 → 显示并聚焦资源管理器(active 状态显示左侧 accent bar);搜索 / 运行和调试在对应面板于主窗正显示时
 // 同样 active,再点收起该面板;
 // Settings 按钮开关 Settings 面板。
 
@@ -107,6 +107,8 @@ const SETTINGS_ICON = <SettingsGearIcon size={ICON_SIZE} />;
 const ACTIVITY_SEARCH_COMMAND_ID = 'workbench.action.findInFiles';
 const ACTIVITY_DEBUG_COMMAND_ID = 'workbench.view.debug';
 const DEBUG_PANEL_TYPE = 'debug';
+/** 侧栏隐藏时活动栏「资源管理器」执行的命令(VSCode workbench.view.explorer ⇧⌘E:显示侧栏并聚焦资源管理器)。 */
+const SHOW_EXPLORER_COMMAND_ID = 'workbench.view.explorer';
 
 export function IconSidebar() {
   const t = useT();
@@ -128,12 +130,17 @@ export function IconSidebar() {
   // 可访问名称固定「资源管理器」,开 / 关只走状态(aria-pressed),不随状态改名 —— 否则读屏念「隐藏资源管理器,已按下」双重表达
   //(VSCode compositeBarActions updateChecked:名称不变,状态走 aria-expanded / aria-selected)。悬浮提示仍说明点了做什么。
   const explorerTooltip = sidebarOpen ? t('shell.iconbar.hide_explorer') : t('shell.iconbar.show_explorer');
+  const explorerLabel = t('shell.iconbar.explorer');
+  // VSCode ViewContainerActivityAction.run:侧栏显示(且是资源管理器)→ 隐藏;否则 openPaneComposite(id, focus=true) ——
+  // 显示侧栏并聚焦资源管理器(与 ⇧⌘E 同一命令)。⌘B 显示侧栏仍不抢焦点(toggleSidebarVisibility)。
   const explorerItem: IconBarItemConfig = {
     id: 'explorer',
-    label: t('shell.iconbar.explorer'),
+    label: explorerLabel,
     tooltip: withHotkey(explorerTooltip, toggleSidebarHotkey),
     node: EXPLORER_ICON,
-    onClick: toggleSidebar,
+    onClick: sidebarOpen
+      ? toggleSidebar
+      : () => void runRegisteredCommand(coApp.commands, SHOW_EXPLORER_COMMAND_ID, explorerLabel),
     active: sidebarOpen,
   };
   // VSCode 活动栏(paneCompositeBar ViewContainerActivityAction):对应视图在主窗正显示 → 激活态(aria-pressed),再点收起(关掉该面板,

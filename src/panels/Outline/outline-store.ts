@@ -46,6 +46,11 @@ interface OutlineState extends OutlinePrefs {
   switchDocument: (key: string | null) => void;
   /** 递增:请求把焦点移进大纲树(「聚焦到大纲视图」命令)。 */
   readonly focusRequest: number;
+  /**
+   * 正文已兑现到的 focusRequest(同搜索面板 focusHandled):记在 store 而非组件,大纲收起 / 侧栏隐藏时发出的请求由展开后
+   * 新挂载的正文兑现;手动收起 / 展开、重挂载不重复聚焦。
+   */
+  readonly focusHandled: number;
   setExpanded: (expanded: boolean) => void;
   setFollowCursor: (follow: boolean) => void;
   setSortBy: (sortBy: OutlineSortBy) => void;
@@ -108,6 +113,7 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
     });
   },
   focusRequest: 0,
+  focusHandled: 0,
   collapseAllRequest: 0,
   requestCollapseAll: () => set((s) => ({ collapseAllRequest: s.collapseAllRequest + 1 })),
   setExpanded: (expanded) => {
@@ -152,6 +158,7 @@ export function __resetOutlineStoreForTest(): void {
     filter: '',
     activeId: null,
     focusRequest: 0,
+    focusHandled: 0,
     collapseAllRequest: 0,
   });
 }

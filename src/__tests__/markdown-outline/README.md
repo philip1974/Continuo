@@ -33,6 +33,8 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    经命令注册表接入快捷键页(可改键 / 解绑)、命令面板、菜单「转到 → 转到编辑器中的符号…」;执行 → 打开 Quick Open 并预填 `@`
    (命令面板开着则关掉);popout 子窗里按键 → 选择器画在该子窗,目标是该子窗的编辑器组。
    另有 `outline.focus`「资源管理器: 聚焦到大纲视图」(VSCode 同,无默认键):显示侧栏、展开大纲分区、焦点进大纲树。
+   大纲收起(默认)/ 侧栏隐藏时同样聚焦(VSCode `viewsService.openView(id, true)`):已兑现到的请求序号记在 store(`focusHandled`,
+   同搜索面板),展开后新挂载的正文兑现尚未兑现的请求,解析中先等结果;手动收起再展开、重挂载不重复聚焦。
 3. **`@` 模式**(⇧⌘O 预填,或在 ⌘P 里键入 `@`):
    - 目标 = 触发窗口编辑器组的活动编辑器;**三种 Markdown 模式都可跳**:源码(CodeMirror,按源码行)、编辑 / 预览(Milkdown,
      按标题序号经 `markdown-outline-registry` 的视图句柄);

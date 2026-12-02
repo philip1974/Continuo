@@ -13,6 +13,10 @@ const TABBABLE_SELECTOR =
 // 都没有(空编辑器组:关光 tab 后只剩 Welcome / 没有控件的面板如空输出面板)→ 面板根本身(只经脚本聚焦的
 // tabIndex=-1 落点,`data-panel-focus-root` 标记)。VSCode:F6 / 点 tab 落到空编辑器组,不跳过编辑区。
 const ROOT_FALLBACK_SELECTOR = '[data-editor-panel-root], [data-panel-focus-root], :scope > [tabindex="-1"]';
+// 面板空态容器(`data-panel-empty-focus-root`,tabIndex=-1 + 可访问名称):优先于其中的按钮接焦点 —— 空态的主操作按钮
+// (如调试空态「复制 MCP 配置」)不抢焦点、Tab 再进(VSCode viewPane ViewWelcomeController.focus 聚焦欢迎区容器;
+// 同空编辑器组 / 欢迎页)。
+const EMPTY_STATE_ROOT_SELECTOR = '[data-panel-empty-focus-root]';
 
 /**
  * 把焦点交给该面板内容:终端走注册的 focus 句柄(xterm 隐藏 textarea);其它面板在内容 DOM 里找可编辑元素 /
@@ -33,6 +37,7 @@ export function focusPanelContent(api: DockviewPanelApi): boolean {
   const target =
     content.querySelector<HTMLElement>(CONTENT_FOCUS_TARGET_SELECTOR) ??
     content.querySelector<HTMLElement>('[data-editor-panel-root]') ??
+    content.querySelector<HTMLElement>(EMPTY_STATE_ROOT_SELECTOR) ??
     content.querySelector<HTMLElement>(TABBABLE_SELECTOR) ??
     content.querySelector<HTMLElement>(ROOT_FALLBACK_SELECTOR);
   if (!target) return false;

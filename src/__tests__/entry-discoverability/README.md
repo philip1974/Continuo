@@ -49,6 +49,10 @@ VSCode 活动栏默认 资源管理器 / 搜索 / 源代码管理 / 运行和调
 不在 popout 子窗、没被别的最大化组遮住)→ `aria-pressed=true` + 左侧主色条;再点 → 关掉该面板(收起,同资源管理器图标收起侧栏),
 不执行打开命令。被同组别的 tab 遮住 / 在 popout 子窗 / 不存在 → `aria-pressed=false`,点击执行打开命令(在其所在窗口激活)。
 
+活动栏「资源管理器」同一规则(`activity-active.spec.tsx`;VSCode 同上 `openPaneComposite(id, focus=true)`):侧栏显示 → 点击隐藏侧栏
+(焦点留在按钮,不执行命令);侧栏隐藏 → 点击执行 `workbench.view.explorer`(与 ⇧⌘E 同一命令:显示侧栏 + 焦点进资源管理器树,
+无工作区 → 「打开文件夹」)。⌘B 显示侧栏仍不抢焦点(既有差异,见 `explorer-toggle-sidebar`)。
+
 ### 5. 设置搜索框旁「筛选设置」菜单(`ui-entries.spec.tsx`)
 
 VSCode `settingsSearchMenu`:搜索框右侧漏斗按钮(`aria-haspopup="menu"`),菜单项:
@@ -79,7 +83,7 @@ VSCode `settingsSearchMenu`:搜索框右侧漏斗按钮(`aria-haspopup="menu"`),
 - `app-menu-entries.spec.ts`:文件 / 显示 / 转到新增项(键位跟随、点击发命令)、帮助菜单链接与关于对话框
 - `palette-entries.spec.ts`:设置命令标题、关键词匹配
 - `ui-entries.spec.tsx`:活动栏、设置筛选菜单、状态栏
-- `activity-active.spec.tsx`:活动栏「搜索」「运行和调试」激活态与再点收起(真实 dockview)
+- `activity-active.spec.tsx`:活动栏「搜索」「运行和调试」激活态与再点收起(真实 dockview);「资源管理器」显示侧栏时聚焦
 
 相关:`hotkey-hints`(tab ✕「关闭 (⌘W)」、组「打开视图…」菜单的调试 / 输出键位)、`terminal-vscode-parity`(终端右键「清除终端 ⌘K」)、
 `editor-preview-tab`(预览 tab 右键「保持打开」)、`app-menu-bar`(菜单结构总表)。

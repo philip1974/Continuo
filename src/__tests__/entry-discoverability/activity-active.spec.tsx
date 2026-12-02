@@ -28,7 +28,13 @@ beforeEach(() => {
   originalRibbon = coApp.ribbon;
   (coApp as { ribbon: RibbonRegistry }).ribbon = new RibbonRegistry();
   const commands = new CommandRegistry('other');
-  for (const id of ['explorer.toggleSidebar', 'settings.toggle', 'workbench.action.findInFiles', 'workbench.view.debug']) {
+  for (const id of [
+    'explorer.toggleSidebar',
+    'settings.toggle',
+    'workbench.action.findInFiles',
+    'workbench.view.debug',
+    'workbench.view.explorer',
+  ]) {
     commands.register({ id, title: id, fn: () => void ran.push(id) });
   }
   (coApp as { commands: CommandRegistry }).commands = commands;
@@ -57,6 +63,23 @@ function setup() {
   const debug = () => screen.getByRole('button', { name: '运行和调试' });
   return { dock, api, search, debug };
 }
+
+// VSCode ViewContainerActivityAction.run:侧栏显示且是该视图 → 隐藏侧栏;否则 openPaneComposite(id, focus=true)
+describe('活动栏「资源管理器」', () => {
+  it('侧栏隐藏 → 点击执行「显示资源管理器」(显示侧栏并聚焦,同 ⇧⌘E);侧栏显示 → 点击隐藏,不执行该命令', async () => {
+    useLayoutUiStore.setState({ sidebarOpen: false });
+    render(<IconSidebar />);
+    const explorer = () => screen.getByRole('button', { name: '资源管理器' });
+    fireEvent.click(explorer());
+    await flush();
+    expect(ran).toEqual(['workbench.view.explorer']);
+    act(() => useLayoutUiStore.setState({ sidebarOpen: true }));
+    fireEvent.click(explorer());
+    await flush();
+    expect(useLayoutUiStore.getState().sidebarOpen).toBe(false);
+    expect(ran).toEqual(['workbench.view.explorer']);
+  });
+});
 
 describe('活动栏「搜索」「运行和调试」激活态', () => {
   it('面板不存在 → aria-pressed=false,点击执行打开命令', async () => {

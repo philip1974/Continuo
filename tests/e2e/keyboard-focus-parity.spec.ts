@@ -1,8 +1,12 @@
 // 代码编辑器 Tab 缩进 / Esc+Tab 移出;F6 / ⇧F6 在 dock 组 / 状态栏 / 活动栏 / 侧栏间循环(VSCode 同),空编辑区也可达;
-// 弹出子窗关闭后编辑器获焦。
+// 弹出子窗关闭后编辑器获焦;活动栏「资源管理器」显示侧栏时聚焦文件树;空态调试面板焦点落空态容器。
 // BDD: src/__tests__/keyboard-focus-parity/
 import { test, expect } from './fixtures/with-workspace';
 import { DOCK_POPOUT } from './helpers/editor';
+import { EXPLORER_TOGGLE } from './helpers/explorer';
+
+const RUN_DEBUG = /^(运行和调试|Run and Debug|실행 및 디버그)$/;
+const DEBUG_EMPTY = /^(无调试会话|No debug session|디버그 세션 없음)$/;
 
 test('代码编辑器:Tab 缩进、⇧Tab 反缩进,焦点留在编辑器;Esc 后 Tab 移出编辑器', async ({ window }) => {
   await window.locator('text=src').first().click();
@@ -115,4 +119,25 @@ test('F6 到状态栏按钮:焦点环是 focus-ring 蓝(VSCode focusBorder),不�
       }),
     )
     .toBe(true);
+});
+
+// VSCode ViewContainerActivityAction.run:侧栏显示且是该视图 → 隐藏;否则 openPaneComposite(id, focus=true)
+test('活动栏「资源管理器」按 Enter 隐藏侧栏(焦点留按钮),再按 Enter 显示 → 焦点进文件树', async ({ window }) => {
+  await expect(window.getByRole('treeitem').first()).toBeVisible({ timeout: 10_000 });
+  const explorer = window.locator('[data-workbench-part="activitybar"]').getByRole('button', { name: EXPLORER_TOGGLE });
+  await explorer.focus();
+  await window.keyboard.press('Enter');
+  await expect(explorer).toHaveAttribute('aria-pressed', 'false');
+  await expect(explorer).toBeFocused();
+  await window.keyboard.press('Enter');
+  await expect(explorer).toHaveAttribute('aria-pressed', 'true');
+  await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem', { timeout: 5_000 });
+});
+
+// VSCode ViewWelcomeController.focus:打开视图聚焦欢迎区容器;Continuo 空态主操作「复制 MCP 配置」不抢焦点(再按 Enter 会覆盖剪贴板)
+test('活动栏「运行和调试」打开空态调试面板 → 焦点落空态容器,不落「复制 MCP 配置」按钮', async ({ window }) => {
+  await window.locator('[data-workbench-part="activitybar"]').getByRole('button', { name: RUN_DEBUG }).click();
+  const region = window.getByRole('region', { name: DEBUG_EMPTY });
+  await expect(region).toBeVisible({ timeout: 10_000 });
+  await expect(region).toBeFocused({ timeout: 5_000 });
 });

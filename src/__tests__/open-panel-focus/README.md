@@ -7,7 +7,7 @@ VSCode:`workbench.view.output` / `workbench.view.debug` 等「显示视图」命
 
 | 文件 | 职责 |
 |---|---|
-| `src/shell/dock/panel-focus.ts` | `focusPanelContentWhenReady`:微任务里把焦点交给面板内容;内容尚未渲染出落点(新建面板 / lazy chunk 挂起中)→ 观察内容 DOM,出现落点再聚焦;焦点已在内容里(面板自己 autoFocus / requestFocus)不再移动;面板已不是活动面板、用户按下指针、超时 → 放弃。`[data-panel-focus-root]` 是无控件面板的根落点 |
+| `src/shell/dock/panel-focus.ts` | `focusPanelContentWhenReady`:微任务里把焦点交给面板内容;内容尚未渲染出落点(新建面板 / lazy chunk 挂起中)→ 观察内容 DOM,出现落点再聚焦;焦点已在内容里(面板自己 autoFocus / requestFocus)不再移动;面板已不是活动面板、用户按下指针、超时 → 放弃。`[data-panel-focus-root]` 是无控件面板的根落点;`[data-panel-empty-focus-root]` 是带操作按钮的空态容器(如调试空态),优先于其中的按钮(见 `51-debug-breakpoint-ui`) |
 | `src/shell/dock/dock-api-ref.ts` | 用户入口的唯一落点:`revealDockPanel`(激活已有面板,主窗 / popout 子窗都交焦点)与 `addPanelAndFocus`(新建后交焦点);`openOrFocusPanelNow` / `openOrFocusPanel` 走它们 |
 | `src/shell/dock/dock-panel-actions.ts` | `showPanelOfType`(查看:显示输出 / 显示调试)走同一落点 |
 | `src/shell/dock/HeaderActions.tsx` | dock「⋯」菜单:多实例面板(输出 / 调试)新建走 `addPanelAndFocus`,单例走 `openOrFocusPanelNow` |

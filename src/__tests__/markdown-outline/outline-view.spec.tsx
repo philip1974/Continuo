@@ -243,6 +243,23 @@ describe('树', () => {
     expect(document.activeElement).toBe(screen.getByRole('tree'));
   });
 
+  // 大纲收起(默认)时执行:展开后挂载的正文兑现这次请求(VSCode openView(id, focus=true));解析中先等结果
+  it('「聚焦到大纲视图」在大纲收起时 → 展开并焦点进树;之后手动收起 / 展开不再抢焦点', async () => {
+    useOutlineStore.setState({ expanded: false });
+    const v = mountEditor();
+    render(<OutlineSection />);
+    v.focus();
+    act(() => focusOutlineView());
+    await waitFor(() => expect(items()).toHaveLength(4));
+    expect(document.activeElement).toBe(screen.getByRole('tree'));
+    v.focus();
+    const header = screen.getByRole('button', { name: '大纲' });
+    fireEvent.click(header);
+    fireEvent.click(header);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    expect(v.hasFocus).toBe(true);
+  });
+
   it('编辑后防抖重解析;换 tab 跟随活动编辑器', async () => {
     mountEditor();
     render(<OutlineSection />);
