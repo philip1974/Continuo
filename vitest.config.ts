@@ -99,6 +99,8 @@ const MILKDOWN_PATCHED_INCLUDE = [
   // 序列化补丁(新开标记的嵌套顺序)影响写出结果:普通编辑模糊测试同跑打过补丁的产物(同应用)
   'src/__tests__/editor-milkdown-structure-writeback/link-inner-marks.spec.tsx',
   'src/__tests__/editor-milkdown-structure-writeback/inline-edit-fuzz.spec.tsx',
+  // 输入 `---` 转分隔线后的光标落点由补丁修
+  'src/__tests__/editor-milkdown-structure-writeback/hr-input-rule.spec.tsx',
   // 列表序号同步 / 列表项选区还原 / micromark 补丁影响结构编辑与解析(源码模式安全判定同用 micromark):同跑打过补丁的产物
   'src/__tests__/milkdown-list-integrity/**/*.spec.tsx',
   'src/__tests__/editor-milkdown-structure-writeback/structure-edit-fuzz.spec.tsx',

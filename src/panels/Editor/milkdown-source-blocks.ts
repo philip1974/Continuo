@@ -669,7 +669,10 @@ function serializeTable(
 // ---------------------------------------------------------------------------------------------------------------------
 // 列表:逐项
 
-/** 被改动的列表:未改的项原样,改动的项按原列表的符号 / 编号单独写。拼不出 / 没有能原样的项 → null。 */
+/** 有序列表项原文开头的编号(`12.` / `3)` 的数字部分)。 */
+const ORDERED_ITEM_NUMBER = /^([ \t]*)(\d+)(?=[.)])/;
+
+/** 被改动的列表:未改的项原样(顺序编号的列表只按位置改编号),改动的项按原列表的符号 / 编号单独写。拼不出 / 没有能原样的项 → null。 */
 function serializeList(
   cp: SourceBlock,
   level: SourceLevel,
@@ -684,6 +687,10 @@ function serializeList(
   const start = Number(node.attrs.order ?? 1);
   const increment = inferMarkdownStyleParts(cp.md, source).incrementListMarker !== false;
   const between = level.blocks.length > 1 ? level.gaps[1]!.replace(/[ \t]+$/, '') : node.attrs.spread ? '\n\n' : '\n';
+  const origText = level.blocks.map((b) => source.slice(b.from, b.to));
+  // 原文编号顺序递增(n, n+1, …):增删项 / 缩进后未改的项也按位置重排编号(只换数字,项内原文不动),否则编号重复或跳号
+  const numbers = origText.map((t) => Number(ORDERED_ITEM_NUMBER.exec(t)?.[2] ?? NaN));
+  const renumber = ordered && increment && numbers.every((n, k) => n === numbers[0]! + k);
   let out = '';
   items.forEach((item, j) => {
     if (j > 0) {
@@ -693,7 +700,7 @@ function serializeList(
     }
     const i = orig[j]!;
     if (i >= 0) {
-      out += source.slice(level.blocks[i]!.from, level.blocks[i]!.to);
+      out += renumber ? origText[i]!.replace(ORDERED_ITEM_NUMBER, `$1${start + j}`) : origText[i]!;
       return;
     }
     const attrs = ordered ? { ...node.attrs, order: increment ? start + j : start } : node.attrs;

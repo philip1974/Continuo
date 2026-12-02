@@ -3,7 +3,9 @@
 //  - 选中文字粘贴 URL 成链接;⌘K / Ctrl+K 打开链接框给选区加链接;之后接着打字不替换链接文字;
 //  - 表格最后一格 Tab 新起一行(不在格内插空格);
 //  - 跨块选区回车(splitBlock 会抛错的兜底)一次 ⌘Z 回到原样(第九十三轮审计 A 组 2);
-//  - 裸链接末尾接着打字,地址跟随文字(第五十轮审计 A2,src/__tests__/editor-markdown-autolink-edit/)。
+//  - 裸链接末尾接着打字,地址跟随文字(第五十轮审计 A2,src/__tests__/editor-markdown-autolink-edit/);
+//  - 输入 `---` / `*** ` 转分隔线后接着打字进分隔线后的新段;有序列表中间插项后编号连续(第一百六十一轮审计 B 组,
+//    src/__tests__/editor-milkdown-structure-writeback/)。
 // 见 src/__tests__/editor-milkdown-roundtrip-style/、src/__tests__/editor-milkdown-roundtrip-verbatim/、
 // src/__tests__/editor-markdown-writing-keys/。
 import { readFile } from 'node:fs/promises';
@@ -333,6 +335,41 @@ test('已勾选的任务项末尾 / 中间回车 → 新项未勾选,原项仍�
   await save(window);
   await expect(async () => {
     expect(await readFile(file, 'utf8')).toBe('- [x] done\n- [ ] fresh\n- [x] keep\n- [ ] more\n');
+  }).toPass({ timeout: 5_000 });
+});
+
+test('段末回车输入 `---` 转分隔线后接着打字 → 字进分隔线后的新段,下一块(段落 / 标题)不变(第一百六十一轮 B 组 1)', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const file = await openInEdit(window, workspaceRoot, 'hr.md', 'First.\n\nSecond.\n\n# Head\n');
+  await window.locator(PM).getByText('First.').click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('---');
+  await expect(window.locator(`${PM} hr`)).toHaveCount(1);
+  await window.keyboard.type('Q');
+  await window.locator(PM).getByText('Second.').click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('*** ');
+  await expect(window.locator(`${PM} hr`)).toHaveCount(2);
+  await window.keyboard.type('R');
+  await save(window);
+  await expect(async () => {
+    expect(await readFile(file, 'utf8')).toMatch(/^First\.\n\n(---|\*\*\*)\n\nQ\n\nSecond\.\n\n\1\n\nR\n\n# Head\n$/);
+  }).toPass({ timeout: 5_000 });
+});
+
+test('有序列表中间回车插项 → 保存后编号连续(第一百六十一轮 B 组 2)', async ({ window, workspaceRoot }) => {
+  const file = await openInEdit(window, workspaceRoot, 'ol.md', '1. alpha\n2. beta\n3. gamma\n');
+  await window.locator(PM).getByText('alpha').click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('new');
+  await save(window);
+  await expect(async () => {
+    expect(await readFile(file, 'utf8')).toBe('1. alpha\n2. new\n3. beta\n4. gamma\n');
   }).toPass({ timeout: 5_000 });
 });
 

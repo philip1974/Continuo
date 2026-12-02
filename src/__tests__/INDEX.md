@@ -877,6 +877,7 @@
 
 ## [editor-milkdown-structure-writeback](./editor-milkdown-structure-writeback/README.md)
 
+- [`hr-input-rule.spec.tsx`](./editor-milkdown-structure-writeback/hr-input-rule.spec.tsx)
 - [`inline-edit-fuzz.spec.tsx`](./editor-milkdown-structure-writeback/inline-edit-fuzz.spec.tsx)
 - [`link-inner-marks.spec.tsx`](./editor-milkdown-structure-writeback/link-inner-marks.spec.tsx)
 - [`structure-edit-fuzz.spec.tsx`](./editor-milkdown-structure-writeback/structure-edit-fuzz.spec.tsx)

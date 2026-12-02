@@ -375,7 +375,7 @@ describe('补丁本身', () => {
 
   it('renderer 构建、dev 预打包与 vitest 都经过这些补丁', () => {
     const src = readFileSync(path.join(ROOT, 'scripts/vite-milkdown-link-href.ts'), 'utf-8');
-    expect(src).toMatch(/PRESET_COMMONMARK_BUNDLE\.test\(id\)\) return patchSyncListOrder\(patchSanitizeLinkHref\(code\)\)/);
+    expect(src).toMatch(/PRESET_COMMONMARK_BUNDLE\.test\(id\)\) return patchHrInputRule\(patchSyncListOrder\(patchSanitizeLinkHref\(code\)\)\)/);
     expect(src).toMatch(/MICROMARK_DOCUMENT\.test\(id\)\) return patchMicromarkDocument\(code\)/);
     expect(src).toMatch(/PATCHED_BUNDLE = new RegExp\([^)]*MICROMARK_DOCUMENT\.source/);
     const workspace = readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf-8');

@@ -44,6 +44,9 @@ import type { Plugin } from 'vite';
 //    的「点外面关闭」(编辑时)。
 // 9. Crepe 斜杠菜单(同上 B4 / B5):每次打开、每次过滤后高亮回到第一项(上游只在越界时重置,再次打开直接回车执行上次的项);
 //    「分隔线」插入后光标放在分隔线后的空段(没有则新建;上游落进下一块开头,Typora / Notion 停在分隔线后)。
+// 10. 输入规则 `---` / `*** ` / `___ `(preset-commonmark insertHrInputRule,第一百六十一轮审计 B 组 1):同 9,转换后光标放在
+//    分隔线后的空段(没有则新建,引用 / 列表项里建在容器内;段里光标后还有文字时停在那段开头)。上游替换后不安放光标:落进下一块
+//    开头或文末成节点选区,接着打字改了下一块 / 吞掉分隔线。见 src/__tests__/editor-milkdown-structure-writeback/README.md。
 // 曾回移的上游修复随 Milkdown 7.23.1 发版已删:列表转有序按绝对位置改项(Milkdown/milkdown#2524)、列表项挂载后只把选区还原到
 // 挂载时的文档上(#2522)、新开标记延续更远的在外(#2537,链接里部分文字加粗时链接不拆)。
 // 升级 Milkdown / micromark 后锚点对不上直接报错:先看上游是否已修(修了就删对应补丁),没修再按新产物调整锚点。
@@ -74,6 +77,32 @@ const LIST_ORDER_REWRITES: readonly Rewrite[] = [
 					}
 					return false;
 				});`,
+  ],
+];
+
+const HR_INPUT_RULE_REWRITES: readonly Rewrite[] = [
+  [
+    '输入 `---` / `*** ` / `___ ` 转分隔线:光标放在其后的空段(没有则新建)',
+    /const \{ tr \} = state;\s*if \(match\[0\]\) tr\.replaceWith\(start - 1, end, hrSchema\.type\(ctx\)\.create\(\)\);\s*return tr;/,
+    `const { tr } = state;
+	if (!match[0]) return tr;
+	const hr = hrSchema.type(ctx);
+	const hasTail = end < state.doc.resolve(end).end();
+	tr.replaceWith(start - 1, end, hr.create());
+	let after = -1;
+	tr.doc.nodesBetween(tr.mapping.map(start - 1, -1), tr.mapping.map(end, 1), (node, pos) => {
+		if (node.type === hr) after = pos + node.nodeSize;
+	});
+	if (after < 0) return tr;
+	const $after = tr.doc.resolve(after);
+	const paragraph = paragraphSchema.type(ctx);
+	const next = $after.nodeAfter;
+	const reuse = next?.type === paragraph && (next.content.size === 0 || hasTail);
+	if (reuse || $after.parent.canReplaceWith($after.index(), $after.index(), paragraph)) {
+		if (!reuse) tr.insert(after, paragraph.create());
+		tr.setSelection(TextSelection.create(tr.doc, after + 1));
+	}
+	return tr;`,
   ],
 ];
 
@@ -330,6 +359,10 @@ export function patchSyncListOrder(code: string): string {
   return applyRewrites(code, '@milkdown/preset-commonmark syncListOrderPlugin', LIST_ORDER_REWRITES);
 }
 
+export function patchHrInputRule(code: string): string {
+  return applyRewrites(code, '@milkdown/preset-commonmark insertHrInputRule', HR_INPUT_RULE_REWRITES);
+}
+
 export function patchMicromarkDocument(code: string): string {
   return applyRewrites(code, 'micromark initialize/document', MICROMARK_DOCUMENT_REWRITES);
 }
@@ -373,7 +406,7 @@ const PATCHED_BUNDLE = new RegExp(
 );
 
 function patchBundle(code: string, id: string): string | null {
-  if (PRESET_COMMONMARK_BUNDLE.test(id)) return patchSyncListOrder(patchSanitizeLinkHref(code));
+  if (PRESET_COMMONMARK_BUNDLE.test(id)) return patchHrInputRule(patchSyncListOrder(patchSanitizeLinkHref(code)));
   if (MICROMARK_DOCUMENT.test(id)) return patchMicromarkDocument(code);
   if (LINK_TOOLTIP_BUNDLE.test(id)) return patchLinkTooltipOutside(patchLinkTooltipConfirm(code));
   if (CREPE_SLASH_BUNDLE.test(id)) return patchCrepeSlashMenuKeydown(code);

@@ -1305,3 +1305,54 @@ describe('标记盖住非文字节点 / 紧凑项里的块 / 标题里的换行:
     expect(back.firstChild!.attrs.level).toBe(2);
   });
 });
+
+describe('有序列表增删项 / 缩进后编号连续(第一百六十一轮 B 组 2)', () => {
+  it.each([
+    ['中间插入项', '1. alpha\n2. beta\n3. gamma\n', '1. alpha\n2. new\n3. beta\n4. gamma\n'],
+    ['起始 9 插项(编号变宽)', '9. alpha\n10. beta\n', '9. alpha\n10. new\n11. beta\n'],
+    ['`)` 分隔符', '1) alpha\n2) beta\n', '1) alpha\n2) new\n3) beta\n'],
+    ['未改的项内文字逐字保留(`__粗__`、行尾两空格硬换行)', '1. alpha\n2. __beta__  \n   line\n', '1. alpha\n2. new\n3. __beta__  \n   line\n'],
+  ])('%s:alpha 末尾回车输入 new', async (_label, doc, want) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'alpha', true));
+    key(o.view, 'Enter');
+    typeText(o.view, 'new');
+    expect(save(o).out).toBe(want);
+  });
+
+  it('删掉中间项 → 后面的项顺次前移', async () => {
+    const o = await open('1. alpha\n2. beta\n3. gamma\n');
+    setSel(o.view, posOf(o.view, 'alpha', true), posOf(o.view, 'beta', true));
+    key(o.view, 'Backspace');
+    expect(save(o).out).toBe('1. alpha\n2. gamma\n');
+  });
+
+  it('Tab 把中间项缩进成子项 → 外层后面的项顺次前移', async () => {
+    const o = await open('1. alpha\n2. beta\n3. gamma\n');
+    setSel(o.view, posOf(o.view, 'beta', true));
+    key(o.view, 'Tab');
+    expect(save(o).out).toMatch(/^1\. alpha\n {3}1\. beta\n2\. gamma\n$/);
+  });
+
+  it('⇧Tab 把子项提到外层 → 外层后面的项顺次后移', async () => {
+    const o = await open('1. alpha\n   1. sub\n2. beta\n');
+    setSel(o.view, posOf(o.view, 'sub', true));
+    key(o.view, 'Tab', { shift: true });
+    expect(save(o).out).toBe('1. alpha\n2. sub\n3. beta\n');
+  });
+
+  it('全同编号(`1. 1. 1.`)插项 → 仍全同', async () => {
+    const o = await open('1. alpha\n1. beta\n1. gamma\n');
+    setSel(o.view, posOf(o.view, 'alpha', true));
+    key(o.view, 'Enter');
+    typeText(o.view, 'new');
+    expect(save(o).out).toBe('1. alpha\n1. new\n1. beta\n1. gamma\n');
+  });
+
+  it('原文编号本就不连续 → 未改的项保留原编号', async () => {
+    const o = await open('1. alpha\n5. beta\n');
+    setSel(o.view, posOf(o.view, 'beta', true));
+    typeText(o.view, 'Z');
+    expect(save(o).out).toBe('1. alpha\n5. betaZ\n');
+  });
+});
