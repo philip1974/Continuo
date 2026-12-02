@@ -44,7 +44,7 @@ import {
 import { onMarkdownOutlineHandlesChange } from '@/panels/Editor/markdown-outline-registry';
 import { currentSymbolOrdinal, resolveSymbolTarget, revealSymbol } from '@/panels/Editor/markdown-symbol-navigation';
 import { buildOutlineRows, outlineKeyAction, rowIndexOfOrdinal, type OutlineRow } from './outline-model';
-import { useOutlineStore } from './outline-store';
+import { OUTLINE_FOCUS_TIMEOUT_MS, useOutlineStore } from './outline-store';
 
 const ROW_HEIGHT = 22;
 /** 编辑时重解析的防抖(切换 tab 立即解析)。 */
@@ -174,6 +174,8 @@ function OutlineHeader({ bodyId }: { readonly bodyId: string }) {
 type OutlineData =
   | { readonly status: 'no-editor' }
   | { readonly status: 'loading'; readonly fileName: string }
+  /** 解析失败(还没有该文档的结果):显示「无法提供大纲信息」(VSCode 建不出大纲时同一文案)。 */
+  | { readonly status: 'error'; readonly fileName: string }
   | { readonly status: 'ready'; readonly fileName: string; readonly outline: MarkdownOutline };
 
 /** 活动编辑器组的活动 tab 的标题树(enabled = 侧栏可见;不可见时不解析)。 */
@@ -188,8 +190,16 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
   const tabId = markdown ? tab.id : null;
   // 折叠 / 活动行按文档分别记、过滤词换文档清空(VSCode outlinePane _treeStates)。layout:在绘制前换好,不闪一帧旧文档的折叠
   const documentKey = markdown ? tab.filePath : null;
-  useLayoutEffect(() => useOutlineStore.getState().switchDocument(documentKey), [documentKey]);
-  const [parsed, setParsed] = useState<{ readonly tabId: string; readonly outline: MarkdownOutline } | null>(null);
+  // 挂载期间换文档 → 作废尚未兑现的聚焦请求(它对应的是旧文档的解析;挂载时的首次对齐不算换)
+  const shownKeyRef = useRef<string | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (shownKeyRef.current !== undefined && shownKeyRef.current !== documentKey)
+      useOutlineStore.getState().cancelFocusRequest();
+    shownKeyRef.current = documentKey;
+    useOutlineStore.getState().switchDocument(documentKey);
+  }, [documentKey]);
+  /** outline 为 null = 该 tab 解析失败。 */
+  const [parsed, setParsed] = useState<{ readonly tabId: string; readonly outline: MarkdownOutline | null } | null>(null);
   const parsedTabRef = useRef<string | null>(null);
   parsedTabRef.current = parsed?.tabId ?? null;
 
@@ -208,7 +218,10 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
         (outline) => {
           if (!cancelled) setParsed({ tabId, outline });
         },
-        () => {},
+        // 失败:已有该 tab 的结果(编辑后重解析失败)→ 沿用;没有 → 置为失败,不永远停在解析中
+        () => {
+          if (!cancelled) setParsed((p) => (p?.tabId === tabId ? p : { tabId, outline: null }));
+        },
       );
     }, delay);
     return () => {
@@ -226,6 +239,7 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
   if (!markdown || tabId === null) return { groupId, data: { status: 'no-editor' } };
   const fileName = basename(tab.filePath);
   if (parsed === null || parsed.tabId !== tabId) return { groupId, data: { status: 'loading', fileName } };
+  if (parsed.outline === null) return { groupId, data: { status: 'error', fileName } };
   return { groupId, data: { status: 'ready', fileName, outline: parsed.outline } };
 }
 
@@ -321,16 +335,21 @@ function OutlineBody({ id }: { readonly id: string }) {
   const activeRendered = activeIndex >= 0 && isVirtualIndexRendered(virtualItems, activeIndex);
 
   // 「聚焦到大纲视图」:有行 → 树;否则过滤框。兑现尚未兑现的请求(含大纲收起 / 侧栏隐藏时发出、随展开挂载的),
-  // 解析中先等结果;已兑现的(手动收起再展开、重挂载)不再聚焦。
+  // 解析中先等本次解析的结果;已兑现 / 已作废的(手动收起再展开、重挂载、隐藏侧栏、换文档)不再聚焦。解析失败或等太久 → 作废
+  //(VSCode outlinePane.focus():一次性等当次编辑器的大纲建好,失败不聚焦)。
   const loading = data.status === 'loading';
+  const failed = data.status === 'error';
   useEffect(() => {
-    if (loading || focusRequest === useOutlineStore.getState().focusHandled) return;
+    const s = useOutlineStore.getState();
+    if (focusRequest === s.focusHandled) return;
+    if (failed || Date.now() - s.focusRequestedAt > OUTLINE_FOCUS_TIMEOUT_MS) return s.cancelFocusRequest();
+    if (loading) return;
     useOutlineStore.setState({ focusHandled: focusRequest });
     if (rows.length > 0) {
       if (activeIndex < 0) useOutlineStore.getState().setActiveId(rows[0]!.id);
       treeRef.current?.focus();
     } else filterRef.current?.focus();
-  }, [focusRequest, loading, rows, activeIndex]);
+  }, [focusRequest, loading, failed, rows, activeIndex]);
 
   const open = (row: OutlineRow, focus: boolean): void => {
     useOutlineStore.getState().setActiveId(row.id);
@@ -373,7 +392,7 @@ function OutlineBody({ id }: { readonly id: string }) {
   };
 
   let empty: string | null = null;
-  if (data.status === 'no-editor') empty = t('panels.outline.no_editor');
+  if (data.status === 'no-editor' || data.status === 'error') empty = t('panels.outline.no_editor');
   else if (data.status === 'ready' && data.outline.flat.length === 0)
     empty = t('panels.outline.no_symbols', { name: data.fileName });
   else if (data.status === 'ready' && rows.length === 0) empty = t('panels.outline.no_match');

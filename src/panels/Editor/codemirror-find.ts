@@ -1178,8 +1178,8 @@ const findWidgetCore: Extension = [
   // literal:非正则查询按字面量(默认面板 commit 丢掉的 literal 由 findScopeSync 补回);scrollToMatch:CodeMirror 自己的
   // findNext / findPrevious 也按视口外居中滚动
   search({ literal: true, scrollToMatch: (range, view) => revealMatch(view, range) }),
-  // 非正则查询的查找高亮(searchHighlighter 的固定合并余量配不上长查找词的扫描余量,见 literal-search)。Prec.low 同原插件:
-  // 查找高亮在选区相同文本高亮外层,`.cm-searchMatch .cm-selectionMatch` 不叠底色 / 轮廓(与扩展的排列顺序无关)
+  // 非正则查询的查找高亮(searchHighlighter 的固定合并余量配不上长查找词的扫描余量,见 literal-search)。Prec.low 同原插件
+  //(选区相同文本高亮是 Prec.lowest,在它外层,见 codemirror-selection-match)
   Prec.low(literalSearchHighlighter),
   keymap.of([
     { key: 'Alt-c', mac: 'Mod-Alt-c', run: toggleSearchOption('caseSensitive'), scope: 'editor search-panel' },

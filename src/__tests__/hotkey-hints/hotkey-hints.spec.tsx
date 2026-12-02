@@ -37,6 +37,7 @@ function registerCommands(): void {
     ['workbench.view.debug', 'mod+shift+d'],
     ['workbench.view.output', 'mod+shift+u'],
     ['workbench.action.closeActiveEditor', 'mod+w'],
+    ['workbench.view.explorer', 'mod+shift+e'],
   ] as const) {
     commands.register({ id, title: id, hotkey, fn: noop });
   }
@@ -88,15 +89,16 @@ describe('键位文案 helper', () => {
 });
 
 describe('活动栏 tooltip', () => {
-  it('隐藏资源管理器 (Ctrl+B) / 设置 (Ctrl+,);可访问名称仍是纯名称;改键后跟随', () => {
+  // 资源管理器的键位是 workbench.view.explorer 的(第 137 轮 A1;VSCode compositeBarActions computeTitle)
+  it('隐藏资源管理器 (Ctrl+Shift+E) / 设置 (Ctrl+,);可访问名称仍是纯名称;改键后跟随', () => {
     useLayoutUiStore.setState({ sidebarOpen: true });
     render(<IconSidebar />);
     const explorer = screen.getByRole('button', { name: t('shell.iconbar.explorer') });
-    expect(explorer.getAttribute('title')).toBe(`${t('shell.iconbar.hide_explorer')} (Ctrl+B)`);
+    expect(explorer.getAttribute('title')).toBe(`${t('shell.iconbar.hide_explorer')} (Ctrl+Shift+E)`);
     const settings = screen.getByRole('button', { name: t('shell.iconbar.settings') });
     expect(settings.getAttribute('title')).toBe(`${t('shell.iconbar.settings')} (Ctrl+,)`);
-    act(() => useKeybindingsStore.setState({ overrides: { 'explorer.toggleSidebar': 'mod+shift+b', 'settings.toggle': '' } }));
-    expect(explorer.getAttribute('title')).toBe(`${t('shell.iconbar.hide_explorer')} (Ctrl+Shift+B)`);
+    act(() => useKeybindingsStore.setState({ overrides: { 'workbench.view.explorer': 'mod+alt+e', 'settings.toggle': '' } }));
+    expect(explorer.getAttribute('title')).toBe(`${t('shell.iconbar.hide_explorer')} (Ctrl+Alt+E)`);
     expect(settings.getAttribute('title')).toBe(t('shell.iconbar.settings'));
   });
 });

@@ -18,6 +18,7 @@ const SIDEBAR: CommandSpec = { id: 'explorer.toggleSidebar', title: 'Toggle Side
 const PLUGIN: CommandSpec = { id: 'demo.plugin.bold', title: 'Plugin Bold', hotkey: 'mod+b', fn: noop };
 const SAVE: CommandSpec = { id: 'workbench.action.files.save', title: 'Save', hotkey: 'mod+s', fn: noop };
 const OTHER: CommandSpec = { id: 'demo.plugin.other', title: 'Other', fn: noop };
+const SHOW_EXPLORER: CommandSpec = { id: 'workbench.view.explorer', title: 'Show Explorer', hotkey: 'mod+shift+e', fn: noop };
 
 let originalCommands: CommandRegistry;
 function useCommands(...specs: CommandSpec[]): CommandRegistry {
@@ -71,20 +72,21 @@ describe('tooltip / 菜单键位(hotkey-label)', () => {
     expect(commandHotkeyText(SIDEBAR, {}, 'mac')).toBe('⌘B');
   });
 
-  it('活动栏 tooltip:用户把插件命令改绑到侧栏键 → 「资源管理器」tooltip 不再带该键;冲突解除后恢复', () => {
+  // 资源管理器 tooltip 的键位是 workbench.view.explorer 的(第 137 轮 A1)
+  it('活动栏 tooltip:用户把插件命令改绑到显示资源管理器的键 → 「资源管理器」tooltip 不再带该键;冲突解除后恢复', () => {
     setLocale('en');
-    useCommands(SIDEBAR, OTHER);
+    useCommands(SHOW_EXPLORER, OTHER);
     render(<IconSidebar />);
     const explorerTooltip = () =>
       Array.from(document.querySelectorAll('[data-tooltip], [title]'))
         .map((el) => el.getAttribute('data-tooltip') ?? el.getAttribute('title') ?? '')
         .find((s) => /explorer/i.test(s));
-    expect(explorerTooltip()).toMatch(/\(Ctrl\+B\)/);
-    act(() => useKeybindingsStore.setState({ overrides: { [OTHER.id]: 'mod+b' } }));
+    expect(explorerTooltip()).toMatch(/\(Ctrl\+Shift\+E\)/);
+    act(() => useKeybindingsStore.setState({ overrides: { [OTHER.id]: 'mod+shift+e' } }));
     expect(explorerTooltip()).toBeDefined();
-    expect(explorerTooltip()).not.toMatch(/Ctrl\+B/);
+    expect(explorerTooltip()).not.toMatch(/Ctrl\+Shift\+E/);
     act(() => useKeybindingsStore.setState({ overrides: {} }));
-    expect(explorerTooltip()).toMatch(/\(Ctrl\+B\)/);
+    expect(explorerTooltip()).toMatch(/\(Ctrl\+Shift\+E\)/);
   });
 });
 

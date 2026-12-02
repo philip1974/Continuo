@@ -13,6 +13,9 @@ import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
 import { codeEditorFind, openFindPanel } from '../../panels/Editor/codemirror-find';
+import { LiteralSearchQuery } from '../../panels/Editor/literal-search';
+import { wordOccurrencesHighlight } from '../../panels/Editor/codemirror-editor-guides';
+import { closeSearchPanel, SearchQuery, setSearchQuery } from '@codemirror/search';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { useIndentationStore } from '../../panels/Editor/editor-indentation';
@@ -152,29 +155,89 @@ describe('光标处单词的其它出现处', () => {
     }
   });
 
-  // 第 136 轮 A2:查找高亮须在外层(同 CodeMirror 原 Prec.low(searchHighlighter)),`.cm-searchMatch .cm-selectionMatch`
-  // 的去底色 / 去轮廓规则才生效 —— 否则 Markdown 代码块里两层底色(高对比下点线 + 虚线两层轮廓)。
-  it.each([
+  // 与查找高亮重叠(第 136 轮 A2、第 137 轮 A1):VSCode SelectionHighlighter._createState 只在查找控件打开、查找词与选区文本
+  // 相同(大小写 / 全词选项一致、非正则)时不画选区高亮;其余情况两种高亮各画各的(wordHighlighter 不看查找状态)。
+  describe.each([
     ['Markdown 代码块(Crepe 顺序 basicSetup → markdownCodeBlockTheme)', [basicSetup, markdownCodeBlockTheme]],
-    ['CodeEditor(codeEditorBasicSetup → codeEditorFind)', [codeEditorBasicSetup, codeEditorFind]],
-    ['CodeEditor(codeEditorFind → codeEditorBasicSetup)', [codeEditorFind, codeEditorBasicSetup]],
-  ])('查找词与选区相同:选区相同文本高亮嵌在查找高亮里(不叠底色)——%s', (_name, extensions) => {
-    const view = new EditorView({
-      state: EditorState.create({ doc: 'foo bar foo baz foo\n', selection: EditorSelection.single(0, 3), extensions }),
-      parent: document.body,
+    ['CodeEditor(codeEditorBasicSetup → codeEditorFind)', [codeEditorBasicSetup, codeEditorFind, wordOccurrencesHighlight]],
+    ['CodeEditor(codeEditorFind → codeEditorBasicSetup)', [wordOccurrencesHighlight, codeEditorFind, codeEditorBasicSetup]],
+  ])('与查找高亮重叠 —— %s', (_name, extensions) => {
+    const DOC = 'foo bar foobar xfoobar foo\n';
+    let view: EditorView;
+    beforeEach(() => {
+      view = new EditorView({
+        state: EditorState.create({ doc: DOC, selection: EditorSelection.single(0, 3), extensions }),
+        parent: document.body,
+      });
     });
-    try {
+    afterEach(() => view.destroy());
+
+    const texts = (sel: string) => [...view.contentDOM.querySelectorAll(sel)].map((el) => el.textContent);
+    /** 选区高亮看得见:有底色(没被 `.cm-searchMatch .cm-selectionMatch` 一类规则去掉)。 */
+    const visible = () =>
+      [...view.contentDOM.querySelectorAll<HTMLElement>('.cm-selectionMatch')].map(
+        (el) => !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(getComputedStyle(el).backgroundColor),
+      );
+    const query = (search: string, opts: { caseSensitive?: boolean; wholeWord?: boolean; regexp?: boolean } = {}) =>
+      act(() =>
+        view.dispatch({
+          effects: setSearchQuery.of(
+            opts.regexp ? new SearchQuery({ search, ...opts, literal: true }) : new LiteralSearchQuery({ search, ...opts }),
+          ),
+        }),
+      );
+    const select = (from: number, to: number) => act(() => view.dispatch({ selection: EditorSelection.single(from, to) }));
+
+    it('查找词与选区相同 → 只画查找高亮,不画选区高亮(Markdown 代码块不叠两层底色);关闭查找后选区高亮恢复', () => {
       act(() => void openFindPanel(view));
-      const q = (sel: string) => [...view.contentDOM.querySelectorAll(sel)].map((el) => el.textContent);
-      expect(q('.cm-searchMatch')).toEqual(['foo', 'foo', 'foo']);
-      expect(q('.cm-searchMatch > .cm-selectionMatch')).toEqual(['foo', 'foo']);
-      expect(q('.cm-selectionMatch .cm-searchMatch')).toEqual([]);
-      // 嵌在查找高亮里的选区高亮:去底色,也去轮廓(强制颜色下 .cm-selectionMatch 的点线)
-      const css = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n');
-      expect(css).toMatch(/\.cm-searchMatch \.cm-selectionMatch \{[^}]*background-color: transparent;[^}]*outline: none/);
-    } finally {
-      view.destroy();
-    }
+      expect(texts('.cm-searchMatch')).toEqual(['foo', 'foo', 'foo', 'foo']);
+      expect(texts('.cm-selectionMatch')).toEqual([]);
+      // 不区分大小写的查找(默认)下查找词与选区只差大小写:选区高亮的出现处都在查找匹配里,同样不画
+      query('FOO');
+      expect(texts('.cm-selectionMatch')).toEqual([]);
+      act(() => void closeSearchPanel(view));
+      expect(texts('.cm-selectionMatch')).toEqual(['foo', 'foo', 'foo']);
+    });
+
+    it('查找词与选区不同(选区文本在查找匹配里)→ 选区高亮照画且看得见', () => {
+      act(() => void openFindPanel(view));
+      query('foobar');
+      select(0, 3);
+      expect(view.contentDOM.querySelectorAll('.cm-searchMatch').length).toBeGreaterThan(0);
+      expect(texts('.cm-selectionMatch')).toEqual(['foo', 'foo', 'foo']);
+      expect(visible()).toEqual([true, true, true]);
+    });
+
+    it('部分重叠(查 oba、选 bar)→ 两个 foobar 里的 bar 整段高亮且看得见', () => {
+      act(() => void openFindPanel(view));
+      query('oba');
+      select(4, 7);
+      expect(texts('.cm-selectionMatch')).toEqual(['bar', 'bar']);
+      expect(visible()).toEqual([true, true]);
+    });
+
+    it('选项不一致 → 照画:区分大小写查 FOO、全词查 foo、正则查 foo', () => {
+      act(() => void openFindPanel(view));
+      for (const [search, opts] of [
+        ['FOO', { caseSensitive: true }],
+        ['foo', { wholeWord: true }],
+        ['foo', { regexp: true }],
+      ] as const) {
+        query(search, opts);
+        select(0, 3);
+        expect(texts('.cm-selectionMatch'), `${search} ${JSON.stringify(opts)}`).toEqual(['foo', 'foo', 'foo']);
+        expect(visible()).toEqual([true, true, true]);
+      }
+    });
+
+    it('光标处单词高亮不看查找状态(查找词就是该词也照画)', () => {
+      if (!extensions.includes(wordOccurrencesHighlight)) return;
+      act(() => void openFindPanel(view));
+      query('foo', { wholeWord: true });
+      act(() => view.dispatch({ selection: EditorSelection.cursor(1) }));
+      expect(texts('.cm-selectionMatch')).toEqual(['foo', 'foo']);
+      expect(visible()).toEqual([true, true]);
+    });
   });
 
   it('设置项:editor.occurrencesHighlight,下拉 off / singleFile,默认 singleFile,编辑器 → 外观;三语文案', () => {

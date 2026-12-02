@@ -51,7 +51,9 @@ VSCode 活动栏默认 资源管理器 / 搜索 / 源代码管理 / 运行和调
 
 活动栏「资源管理器」同一规则(`activity-active.spec.tsx`;VSCode 同上 `openPaneComposite(id, focus=true)`):侧栏显示 → 点击隐藏侧栏
 (焦点留在按钮,不执行命令);侧栏隐藏 → 点击执行 `workbench.view.explorer`(与 ⇧⌘E 同一命令:显示侧栏 + 焦点进资源管理器树,
-无工作区 → 「打开文件夹」)。⌘B 显示侧栏仍不抢焦点(既有差异,见 `explorer-toggle-sidebar`)。
+无工作区 → 「打开文件夹」)。⌘B 显示侧栏仍不抢焦点(既有差异,见 `explorer-toggle-sidebar`)。悬浮提示「隐藏 / 显示资源管理器
+(⇧⌘E)」的键位取 `workbench.view.explorer` 的(第 137 轮 A1;VSCode `compositeBarActions` computeTitle 显示视图容器打开命令的键位),
+随改键 / 解绑变化,不是 ⌘B(`ui-entries.spec.tsx`)。
 
 ### 5. 设置搜索框旁「筛选设置」菜单(`ui-entries.spec.tsx`)
 

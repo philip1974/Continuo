@@ -20,9 +20,14 @@
    `multiFile` 跨文件高亮,不提供)。`off` 只关光标处单词高亮,有选区时的相同文本高亮照旧(那是 VSCode 的另一项
    `editor.selectionHighlight`)。改设置即时生效。
 
-**与查找高亮重叠**(第 136 轮 A2):⌘F 查找词与选区相同时,查找匹配处只显示查找高亮(VSCode `SelectionHighlighter` 此时不画
-选区高亮)—— 查找高亮插件 `Prec.low`(同 CodeMirror 原 `searchHighlighter`)在外层,`.cm-searchMatch .cm-selectionMatch` 去底色、
-去轮廓(强制颜色与应用内高对比度下不叠点线),与扩展排列顺序无关(Markdown 代码块 / CodeEditor 同)。
+**与查找高亮重叠**(第 136 轮 A2,第 137 轮 A1 改):照 VSCode `SelectionHighlighter._createState`,查找面板开着且查找词与选区
+文本相同(按查找的大小写选项比较;全词 / 正则查找不算)时不画选区相同文本高亮,只剩查找高亮(Markdown 代码块不叠两层底色,高对比
+不叠两层轮廓);查找词与选区不同(查 `foobar` 选 `foo`、查 `oba` 选 `bar`)时两种高亮各画各的,查找匹配里的选区高亮照样有底色 /
+点线(不靠 CSS 一律藏掉)。光标处单词高亮(VSCode `wordHighlighter`)不看查找状态。选区高亮插件 `Prec.lowest`、查找高亮 `Prec.low`
+(同 CodeMirror 原 `searchHighlighter`):选区高亮总在外层,不落进 CodeMirror 默认主题 `.cm-searchMatch .cm-selectionMatch` 去底色
+规则(Markdown 代码块的 basicSetup 带着它),与扩展排列顺序无关。刻意差异:选区高亮总区分大小写、不限整词(同 CodeMirror),所以
+VSCode「大小写 / 全词选项一致」按「不区分大小写的查找下忽略大小写比较、全词查找一律照画」落实;VSCode 焦点在查找框时选区高亮跟随
+查找词(`isFindWidgetSearch`)不照搬。
 
 **改设置即时生效**(第五十四轮审计 A2):高亮插件(同 CodeMirror `highlightSelectionMatches`)只在选区 / 文档 / 视口变化时重算,单换配置不重算;
 重配置的同一次 dispatch 带上原选区触发重算(选区不变,光标 / 滚动不动)。关掉后已有高亮立即消失,打开后立即出现。

@@ -1652,6 +1652,7 @@
 - [`goto-symbol-command.spec.ts`](./markdown-outline/goto-symbol-command.spec.ts)
 - [`goto-symbol-quick-open.spec.tsx`](./markdown-outline/goto-symbol-quick-open.spec.tsx)
 - [`markdown-symbols.spec.ts`](./markdown-outline/markdown-symbols.spec.ts)
+- [`outline-focus-request.spec.tsx`](./markdown-outline/outline-focus-request.spec.tsx)
 - [`outline-handle.spec.ts`](./markdown-outline/outline-handle.spec.ts)
 - [`outline-model.spec.ts`](./markdown-outline/outline-model.spec.ts)
 - [`outline-view.spec.tsx`](./markdown-outline/outline-view.spec.tsx)

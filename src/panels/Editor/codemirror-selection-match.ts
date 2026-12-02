@@ -6,11 +6,13 @@
 // cm-selectionMatch-main),多选区不高亮,只扫可见范围,超过 100 处不高亮;样式类名 cm-selectionMatch / cm-selectionMatch-main 不变。
 // Ported from codemirror/search src/selection-match.ts(matchHighlighter、insideWordBoundaries、defaultTheme),
 // MIT License,© Marijn Haverbeke and others(见 LICENSE-3RD-PARTY.md)。
+// 查找控件显示同一批匹配时不画选区高亮:Ported from microsoft/vscode src/vs/editor/contrib/multicursor/browser/multicursor.ts
+//(SelectionHighlighter._createState),MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
 // BDD: src/__tests__/editor-occurrences-highlight/
 
-import { CharCategory, Facet, type EditorState, type Extension } from '@codemirror/state';
-import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { highlightSelectionMatches } from '@codemirror/search';
+import { CharCategory, Facet, Prec, type EditorState, type Extension } from '@codemirror/state';
+import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view';
+import { getSearchQuery, highlightSelectionMatches, searchPanelOpen } from '@codemirror/search';
 import { literalCursor } from './literal-search';
 
 /** CodeMirror highlightSelectionMatches 的默认参数(minSelectionLength 1、maxMatches 100;选区上限 200 字)。 */
@@ -34,6 +36,18 @@ function insideWordBoundaries(check: Categorizer, state: EditorState, from: numb
   );
 }
 
+/**
+ * 查找面板开着且显示的就是这些出现处:查找词与选区文本相同(按查找的大小写选项比较)、非全词、非正则(VSCode
+ * SelectionHighlighter._createState 的「Return early if the find widget shows the exact same matches」)。选区高亮总是区分大小写、
+ * 不限整词,不区分大小写的查找下它的出现处都在查找匹配里,同样不画。
+ */
+function findShowsSameMatches(state: EditorState, text: string): boolean {
+  if (!searchPanelOpen(state)) return false;
+  const q = getSearchQuery(state);
+  if (q.regexp || q.wholeWord || !q.valid) return false;
+  return q.caseSensitive ? q.search === text : q.search.toLowerCase() === text.toLowerCase();
+}
+
 function getDeco(view: EditorView): DecorationSet {
   const { state } = view;
   const sel = state.selection;
@@ -42,6 +56,7 @@ function getDeco(view: EditorView): DecorationSet {
   let query: string;
   let check: Categorizer | null = null;
   if (range.empty) {
+    // 光标处单词高亮(VSCode wordHighlighter)不看查找状态
     if (!state.facet(wordAroundCursor)) return Decoration.none;
     const word = state.wordAt(range.head);
     if (!word) return Decoration.none;
@@ -51,7 +66,7 @@ function getDeco(view: EditorView): DecorationSet {
     const len = range.to - range.from;
     if (len < MIN_SELECTION_LENGTH || len > MAX_SELECTION_LENGTH) return Decoration.none;
     query = state.sliceDoc(range.from, range.to);
-    if (!query) return Decoration.none;
+    if (!query || findShowsSameMatches(state, query)) return Decoration.none;
   }
   const deco = [];
   for (const part of view.visibleRanges) {
@@ -74,24 +89,26 @@ const matchHighlighter = ViewPlugin.fromClass(
       this.decorations = getDeco(view);
     }
     update(update: ViewUpdate) {
-      if (update.selectionSet || update.docChanged || update.viewportChanged) this.decorations = getDeco(update.view);
+      if (
+        update.selectionSet ||
+        update.docChanged ||
+        update.viewportChanged ||
+        getSearchQuery(update.state) !== getSearchQuery(update.startState) ||
+        searchPanelOpen(update.state) !== searchPanelOpen(update.startState)
+      )
+        this.decorations = getDeco(update.view);
     }
   },
   { decorations: (v) => v.decorations },
 );
 
 /**
- * 查找匹配里的选区高亮不叠底色(同 CodeMirror defaultTheme;底色由编辑器主题的 .cm-selectionMatch 给),也不叠轮廓(强制颜色下
- * 主题给 .cm-selectionMatch 画点线轮廓;VSCode SelectionHighlighter 在查找控件打开且查找词与选区相同时不画选区高亮)。
- * 应用内高对比度主题的同一条见 src/styles/high-contrast.css。
+ * 替代 CodeMirror highlightSelectionMatches(参数同其 highlightWordAroundCursor)。Prec.lowest:选区高亮在查找高亮(Prec.low)
+ * 外层,不落进 CodeMirror defaultTheme 的 `.cm-searchMatch .cm-selectionMatch { background: transparent }`(Markdown 代码块的
+ * basicSetup 带着它)—— 查找词与选区不同时两种高亮各画各的(同 VSCode 两种装饰叠画),与扩展排列顺序无关。
  */
-const baseTheme = EditorView.baseTheme({
-  '.cm-searchMatch .cm-selectionMatch': { backgroundColor: 'transparent', outline: 'none' },
-});
-
-/** 替代 CodeMirror highlightSelectionMatches(参数同其 highlightWordAroundCursor)。 */
 export function selectionMatchHighlight(options: { highlightWordAroundCursor?: boolean } = {}): Extension {
-  return [baseTheme, matchHighlighter, options.highlightWordAroundCursor ? wordAroundCursor.of(true) : []];
+  return [Prec.lowest(matchHighlighter), options.highlightWordAroundCursor ? wordAroundCursor.of(true) : []];
 }
 
 const cmHighlighter = highlightSelectionMatches() as readonly Extension[];

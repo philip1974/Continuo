@@ -309,10 +309,9 @@ describe('HC 专有边框规则(high-contrast.css)', () => {
     }
   });
 
-  it('查找匹配里的出现处不另画点线(只留查找的虚线;VSCode 查找词与选区相同时不画选区高亮)', () => {
+  it('查找匹配里的出现处照画点线(第 137 轮 A1:查找词与选区相同时由选区高亮插件不画,不靠 CSS 一律藏掉;光标处单词高亮照常)', () => {
     const css = HC_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
-    const m = /:root:is\(\.hc-black, \.hc-light\) \.cm-editor \.cm-searchMatch \.cm-selectionMatch \{([^}]*)\}/.exec(css);
-    expect(m?.[1]).toMatch(/outline: none/);
+    expect(css).not.toMatch(/\.cm-searchMatch\s+\.cm-selectionMatch/);
   });
 });
 

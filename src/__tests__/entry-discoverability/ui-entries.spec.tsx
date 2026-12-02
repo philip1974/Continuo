@@ -88,6 +88,20 @@ describe('活动栏:资源管理器 / 搜索 / 运行和调试(VSCode 活动栏�
     await flush();
     expect(ran).toEqual(['workbench.action.findInFiles', 'workbench.view.debug']);
   });
+
+  // 第 137 轮 A1:VSCode compositeBarActions computeTitle 显示视图容器打开命令(workbench.view.explorer ⇧⌘E)的键位,不是 ⌘B
+  it('资源管理器 tooltip 的键位是 workbench.view.explorer 的(随改键,侧栏显示 / 隐藏都一样),不是 ⌘B', () => {
+    useLayoutUiStore.setState({ sidebarOpen: true });
+    render(<IconSidebar />);
+    const explorer = screen.getByRole('button', { name: '资源管理器' });
+    expect(explorer.getAttribute('title')).toBe('隐藏资源管理器 (Ctrl+Shift+E)');
+    act(() => useLayoutUiStore.setState({ sidebarOpen: false }));
+    expect(explorer.getAttribute('title')).toBe('显示资源管理器 (Ctrl+Shift+E)');
+    act(() => useKeybindingsStore.setState({ overrides: { 'workbench.view.explorer': 'mod+alt+e' } }));
+    expect(explorer.getAttribute('title')).toBe('显示资源管理器 (Ctrl+Alt+E)');
+    act(() => useKeybindingsStore.setState({ overrides: { 'workbench.view.explorer': '' } }));
+    expect(explorer.getAttribute('title')).toBe('显示资源管理器');
+  });
 });
 
 describe('设置搜索框旁「筛选设置」菜单(VSCode settingsSearchMenu)', () => {

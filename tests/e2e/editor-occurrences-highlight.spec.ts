@@ -14,6 +14,7 @@ test.use({
   workspaceRoot: async ({}, use) => {
     const root = mkdtempSync(path.join(tmpdir(), 'ui157-oh-ws-'));
     writeFileSync(path.join(root, 'w.ts'), 'const total = 1;\nconsole.log(total + total);\nconst totals = Total;\n');
+    writeFileSync(path.join(root, 'f.txt'), 'foo bar foobar xfoobar foo\n');
     const block = 'function f() {\n    if (total) {\n        return total + 1;\n    }\n';
     writeFileSync(path.join(root, 'big.ts'), block.repeat(25_000));
     writeFileSync(path.join(root, 'min.js'), `var a=${'[total,{"k":"v"},2],'.repeat(100_000)}0;\n`);
@@ -56,6 +57,55 @@ test('改设置即时生效,不必先移光标:off → 已有高亮立即消失;
   await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.occurrencesHighlight', 'singleFile'));
   await expect.poll(async () => (await marks(window)).length).toBe(3);
 });
+
+// 第 137 轮 A1:VSCode SelectionHighlighter 只在查找词与选区相同时不画选区高亮;查找词不同时查找匹配里的选区高亮照样看得见
+for (const hc of [false, true]) {
+  test(`⌘F 打开时:查找词 ≠ 选区 → 查找匹配里的选区高亮看得见;查找词 = 选区 → 不画选区高亮${hc ? '(高对比深色)' : ''}`, async ({
+    window,
+  }) => {
+    if (hc) {
+      await waitForTestHooks(window);
+      await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('general.theme', 'hcDark'));
+      await expect.poll(() => window.evaluate(() => document.documentElement.classList.contains('hc-black'))).toBe(true);
+    }
+    await openWorkspaceFile(window, ['f.txt']);
+    const content = window.locator('.cm-content').first();
+    await expect(content).toContainText('xfoobar');
+    await content.click();
+    await window.keyboard.press('ControlOrMeta+KeyF');
+    const search = window.locator('.cm-search [name="search"]');
+    await expect(search).toBeFocused();
+    await search.selectText();
+    await window.keyboard.type('foobar');
+    await expect.poll(() => window.locator('.cm-searchMatch').count()).toBeGreaterThan(0);
+    // 回编辑器选中开头的 foo(面板仍开着)
+    await window.locator('.cm-line').first().click();
+    await window.keyboard.press('ControlOrMeta+ArrowUp');
+    for (let i = 0; i < 3; i++) await window.keyboard.press('Shift+ArrowRight');
+    await expect(window.locator('.cm-search')).toBeVisible();
+    const seen = () =>
+      content.evaluate((el) =>
+        [...el.querySelectorAll('.cm-selectionMatch')].map((m) => {
+          const s = getComputedStyle(m);
+          return { text: m.textContent, bg: s.backgroundColor, outline: s.outlineStyle };
+        }),
+      );
+    await expect.poll(async () => (await seen()).map((m) => m.text)).toEqual(['foo', 'foo', 'foo']);
+    for (const m of await seen()) {
+      if (hc) expect(m.outline).toBe('dotted');
+      else expect(m.bg).not.toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
+    }
+    // 查找词改成与选区相同 → 只剩查找高亮
+    await search.selectText();
+    await window.keyboard.type('foo');
+    await expect.poll(() => window.locator('.cm-searchMatch').count()).toBeGreaterThan(0);
+    await window.locator('.cm-line').first().click();
+    await window.keyboard.press('ControlOrMeta+ArrowUp');
+    for (let i = 0; i < 3; i++) await window.keyboard.press('Shift+ArrowRight');
+    await window.waitForTimeout(200);
+    expect(await seen()).toEqual([]);
+  });
+}
 
 test('大文件:10 万行与 2 MB 单行 minified,单词高亮开 / 关耗时相近', async ({ window }) => {
   test.setTimeout(180_000);

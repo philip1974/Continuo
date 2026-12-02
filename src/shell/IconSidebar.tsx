@@ -117,7 +117,8 @@ export function IconSidebar() {
   const ribbonActions = useRegistry(coApp.ribbon);
   // Marketplace 更新数 → Settings 齿轮右上角红圈
   const updateCount = useAvailableUpdates().length;
-  const toggleSidebarHotkey = useRegisteredCommandHotkeyText(coApp.commands, 'explorer.toggleSidebar');
+  // 资源管理器提示的键位 = 打开该视图容器的命令(VSCode compositeBarActions computeTitle:workbench.view.explorer ⇧⌘E),随改键
+  const showExplorerHotkey = useRegisteredCommandHotkeyText(coApp.commands, SHOW_EXPLORER_COMMAND_ID);
   const settingsHotkey = useRegisteredCommandHotkeyText(coApp.commands, 'settings.toggle');
   const searchHotkey = useRegisteredCommandHotkeyText(coApp.commands, ACTIVITY_SEARCH_COMMAND_ID);
   const debugHotkey = useRegisteredCommandHotkeyText(coApp.commands, ACTIVITY_DEBUG_COMMAND_ID);
@@ -136,7 +137,7 @@ export function IconSidebar() {
   const explorerItem: IconBarItemConfig = {
     id: 'explorer',
     label: explorerLabel,
-    tooltip: withHotkey(explorerTooltip, toggleSidebarHotkey),
+    tooltip: withHotkey(explorerTooltip, showExplorerHotkey),
     node: EXPLORER_ICON,
     onClick: sidebarOpen
       ? toggleSidebar

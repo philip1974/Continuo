@@ -207,10 +207,6 @@
   background-color: transparent;
   outline: 1px dotted var(--md-contrast-active-border);
 }
-/* 查找匹配里的出现处只留查找的虚线(VSCode 查找控件打开且查找词与选区相同时不画选区高亮)。 */
-:root:is(.hc-black, .hc-light) .cm-editor .cm-searchMatch .cm-selectionMatch {
-  outline: none;
-}
 /* 括号匹配(editorBracketMatch.border = contrastBorder)。 */
 :root:is(.hc-black, .hc-light) .cm-editor.cm-focused .cm-matchingBracket,
 :root:is(.hc-black, .hc-light) .cm-editor.cm-focused .cm-nonmatchingBracket {

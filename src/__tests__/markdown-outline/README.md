@@ -35,6 +35,10 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    另有 `outline.focus`「资源管理器: 聚焦到大纲视图」(VSCode 同,无默认键):显示侧栏、展开大纲分区、焦点进大纲树。
    大纲收起(默认)/ 侧栏隐藏时同样聚焦(VSCode `viewsService.openView(id, true)`):已兑现到的请求序号记在 store(`focusHandled`,
    同搜索面板),展开后新挂载的正文兑现尚未兑现的请求,解析中先等结果;手动收起再展开、重挂载不重复聚焦。
+   请求是一次性的(第 137 轮 A1;VSCode `outlinePane.focus()` 只等当次编辑器的大纲建好再 `domFocus`,失败不聚焦):只在本次请求
+   对应的解析完成时兑现一次;解析中收起大纲、隐藏侧栏(⌘B)、换文档、解析失败、发出后 5 秒(`OUTLINE_FOCUS_TIMEOUT_MS`)仍未兑现
+   → 作废,之后手动展开 / 显示侧栏 / 解析完都不抢焦点(⌘B 显示侧栏不抢焦点)。解析失败(该文档还没有结果)显示「活动编辑器
+   无法提供大纲信息。」,不永远停在解析中;编辑后重解析失败沿用上次结果。
 3. **`@` 模式**(⇧⌘O 预填,或在 ⌘P 里键入 `@`):
    - 目标 = 触发窗口编辑器组的活动编辑器;**三种 Markdown 模式都可跳**:源码(CodeMirror,按源码行)、编辑 / 预览(Milkdown,
      按标题序号经 `markdown-outline-registry` 的视图句柄);
@@ -97,3 +101,4 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
 - `outline-handle.spec.ts`:Milkdown 视图句柄(当前节 / 定位 / 快照;第 3、4 条)
 - `outline-model.spec.ts`:大纲行模型、跟随光标、键盘(第 4 条)
 - `outline-view.spec.tsx`:大纲视图(读屏语义、空状态、跟随、单击 / 键盘跳转、过滤、菜单、聚焦命令;第 4 条)
+- `outline-focus-request.spec.tsx`:「聚焦到大纲视图」请求的兑现与作废、解析失败的空态(第 2、4 条)

@@ -5,9 +5,13 @@
 import { create } from 'zustand';
 import { readStoredJson, writeRecord } from '@/plugins/storage/local-storage-record';
 import { clampSearchQuery } from '@/lib/search-query';
+import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import type { OutlineSortBy } from './outline-model';
 
 export const OUTLINE_PREFS_KEY = 'continuo.outline.prefs';
+
+/** 「聚焦到大纲视图」请求发出后多久仍未兑现(解析迟迟不完)即作废,解析完也不再抢焦点。 */
+export const OUTLINE_FOCUS_TIMEOUT_MS = 5000;
 
 interface OutlinePrefs {
   /** 侧栏里「大纲」分区展开(VSCode 资源管理器下的大纲默认折叠)。 */
@@ -46,11 +50,18 @@ interface OutlineState extends OutlinePrefs {
   switchDocument: (key: string | null) => void;
   /** 递增:请求把焦点移进大纲树(「聚焦到大纲视图」命令)。 */
   readonly focusRequest: number;
+  /** 最近一次 focusRequest 发出的时刻(Date.now();超过 OUTLINE_FOCUS_TIMEOUT_MS 未兑现即作废)。 */
+  readonly focusRequestedAt: number;
   /**
-   * 正文已兑现到的 focusRequest(同搜索面板 focusHandled):记在 store 而非组件,大纲收起 / 侧栏隐藏时发出的请求由展开后
+   * 已兑现或作废到的 focusRequest(同搜索面板 focusHandled):记在 store 而非组件,大纲收起 / 侧栏隐藏时发出的请求由展开后
    * 新挂载的正文兑现;手动收起 / 展开、重挂载不重复聚焦。
    */
   readonly focusHandled: number;
+  /**
+   * 作废尚未兑现的聚焦请求(VSCode outlinePane.focus() 是一次性的,只等当次编辑器的大纲建好,失败不聚焦):收起大纲、隐藏侧栏、
+   * 换文档、解析失败时调用,之后再展开 / 显示 / 解析完都不抢焦点。
+   */
+  cancelFocusRequest: () => void;
   setExpanded: (expanded: boolean) => void;
   setFollowCursor: (follow: boolean) => void;
   setSortBy: (sortBy: OutlineSortBy) => void;
@@ -113,11 +124,14 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
     });
   },
   focusRequest: 0,
+  focusRequestedAt: 0,
   focusHandled: 0,
+  cancelFocusRequest: () => set((s) => (s.focusHandled === s.focusRequest ? s : { focusHandled: s.focusRequest })),
   collapseAllRequest: 0,
   requestCollapseAll: () => set((s) => ({ collapseAllRequest: s.collapseAllRequest + 1 })),
   setExpanded: (expanded) => {
     if (get().expanded === expanded) return;
+    if (!expanded) get().cancelFocusRequest();
     set({ expanded });
     persist(get());
   },
@@ -143,10 +157,15 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
   collapseAll: (ids) => set({ collapsed: new Set(ids) }),
   setActiveId: (activeId) => set((s) => (s.activeId === activeId ? s : { activeId })),
   requestFocus: () => {
-    set((s) => ({ expanded: true, focusRequest: s.focusRequest + 1 }));
+    set((s) => ({ expanded: true, focusRequest: s.focusRequest + 1, focusRequestedAt: Date.now() }));
     persist(get());
   },
 }));
+
+// 侧栏隐藏(⌘B 等)→ 作废尚未兑现的聚焦请求:之后显示侧栏不抢焦点(侧栏不保活时大纲随之卸载,所以在这里而非组件里监听)
+useLayoutUiStore.subscribe((s, prev) => {
+  if (prev.sidebarOpen && !s.sidebarOpen) useOutlineStore.getState().cancelFocusRequest();
+});
 
 /** 测试用:恢复默认(不读 localStorage)。 */
 export function __resetOutlineStoreForTest(): void {
@@ -158,6 +177,7 @@ export function __resetOutlineStoreForTest(): void {
     filter: '',
     activeId: null,
     focusRequest: 0,
+    focusRequestedAt: 0,
     focusHandled: 0,
     collapseAllRequest: 0,
   });

@@ -5,7 +5,7 @@
 
 ## 行为
 
-- **活动栏**:「隐藏 / 显示资源管理器 (⌘B)」(`explorer.toggleSidebar`)、「搜索 (⇧⌘F)」、「运行和调试 (⇧⌘D)」(见
+- **活动栏**:「隐藏 / 显示资源管理器 (⇧⌘E)」(`workbench.view.explorer`,VSCode computeTitle 取视图容器打开命令的键位)、「搜索 (⇧⌘F)」、「运行和调试 (⇧⌘D)」(见
   `entry-discoverability`)、「设置 (⌘,)」(`settings.toggle`)。只改悬停 tooltip,
   可访问名称仍是纯名称(design `NavRailButton` 的 `tooltip`;资源管理器的名称固定「资源管理器」,不随开关改名,见
   `screen-reader-structure`)。改键后立即跟随(订阅快捷键 override 与命令注册表)。
