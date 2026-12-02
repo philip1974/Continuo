@@ -318,6 +318,36 @@ function serializeRun(
 }
 
 /**
+ * 整体缩进 `n` 格的围栏代码块(原文,首行不含块前缩进)从 0 列写:其余各行去掉至多 `n` 个前导空格。CommonMark 4.5:内容行本就
+ * 去掉至多开栏缩进的空格、闭合围栏可缩进 0–3 格 → 读回内容不变,info 串 / 围栏写法原样。
+ */
+function dedent(text: string, n: number): string {
+  return n === 0 ? text : text.replace(new RegExp(`\\n {1,${n}}`, 'g'), '\n');
+}
+
+/**
+ * 围栏代码块原文 `block`(首行不含块前缩进)沿用开栏 / 闭栏行、内容换成 `node` 的(各非空行补块前缩进 `lead`;改了语言只换 info 串
+ * 的第一个词)。原文不是围栏 / 没闭合 → `out` 为 null。`meta`:原文 info 串在语言之后还有内容(Milkdown 不存,只有沿用开栏行才写得出)。
+ */
+function keptFence(block: string, node: PmNode, lead: string): { out: string | null; meta: boolean } {
+  const lines = block.split(/\r?\n/);
+  const open = /^(`{3,}|~{3,}|\${2,})([ \t]*)(\S*)(.*)$/.exec(lines[0]!);
+  if (!open) return { out: null, meta: false };
+  const [, fence, space, word, rest] = open as unknown as [string, string, string, string, string];
+  const math = fence[0] === '$';
+  const meta = !math && /\S/.test(rest);
+  const close = lines.length > 1 ? lines[lines.length - 1]! : '';
+  if (!new RegExp(`^ {0,3}${math ? '\\$' : fence[0]}{${fence.length},}[ \\t]*$`).test(close)) return { out: null, meta };
+  const language = String(node.attrs.language ?? '');
+  if (!math && language === '' && word !== '') return { out: null, meta };
+  const first = math || language === word ? lines[0]! : fence + space + language + rest;
+  const content = node.textContent;
+  // 空行不补(CRLF 文件里代码块内容的行尾带 \r)
+  const body = content === '' ? [] : content.split('\n').map((line) => (/^\r?$/.test(line) ? line : lead + line));
+  return { out: [first, ...body, close].join('\n'), meta };
+}
+
+/**
  * 顶层:原文块原样、块间原文照旧,其余走 remark(见文件头注释)。`inPlace(k, i)`:第 k 块是不是原文第 i 块原地改出来的(没被
  * 移走 / 剪切 / 删除过,见 Anchor);只在写不出时问。
  */
@@ -367,7 +397,16 @@ function assemble(
     const left = kids[k - 1]!;
     const right = kids[k]!;
     const swallowsIndented = swallows(left);
-    if (b >= 0 && swallowsIndented && !indentedCode(right, b) && (/^ /.test(sourceOf(b)) || leadMatters(right, b))) return 'indent';
+    // 围栏代码(含 `$$`)不在此列:不接在原文块间空白之后时去掉块前缩进原样写(见 dedent),info 串 meta / 围栏写法不经 remark 丢失
+    //(第一百六十五轮 A1 #1)
+    if (
+      b >= 0 &&
+      swallowsIndented &&
+      right.type.name !== 'code_block' &&
+      (/^ /.test(sourceOf(b)) || leadMatters(right, b))
+    ) {
+      return 'indent';
+    }
     if (right.type.name === 'code_block') {
       const swallows = swallowsIndented || indentedCode(left, a);
       return swallows && indentedCode(right, b) ? 'fence' : false;
@@ -474,9 +513,12 @@ function assemble(
       inGap = false;
     }
     if (r < kids.length) {
-      // 不接在原文块间空白之后:补块前缩进;紧跟列表 / 脚注定义时不补(去掉缩进会变样的块已改走 remark,见 merges 的 'indent')
-      const lead = inGap || (r > 0 && swallows(kids[r - 1]!)) ? '' : leadOf(b);
-      out += lead + source.slice(blocks[b]!.from, blocks[b]!.to);
+      // 不接在原文块间空白之后:补块前缩进;紧跟列表 / 脚注定义时不补(去掉缩进会变样的块已改走 remark,见 merges 的 'indent';
+      // 围栏代码各行去掉块前缩进,见 dedent)
+      const text = source.slice(blocks[b]!.from, blocks[b]!.to);
+      if (inGap) out += text;
+      else if (r > 0 && swallows(kids[r - 1]!)) out += kids[r]!.type.name === 'code_block' ? dedent(text, leadOf(b).length) : text;
+      else out += leadOf(b) + text;
     }
     a = b;
     k = r + 1;
@@ -1508,10 +1550,18 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     const fitsAs = (out: string, n: PmNode): boolean => roundTrips(lead + out, n);
     // 从 0 列写出的块(remark)各非空行补上块前缩进:围栏代码内容行(CommonMark 4.5 去掉至多开栏缩进的空格)、列表项的续行
     //(内容列随项一起右移)照原样读回;只有空白的行同样补(代码里的空白行是内容)
-    const indented = (out: string): string => (lead === '' ? out : out.replace(/\n(?=[^\n])/g, `\n${lead}`));
+    const indented = (out: string): string => (lead === '' ? out : out.replace(/\n(?=[^\r\n])/g, `\n${lead}`));
     // 表格不就地改:对齐的表格改了列宽要整表重排(serializeTable)
     const spliced = node.type.name === 'table' ? null : spliceText(source, cp, node, fitsAs);
     if (spliced !== null) return spliced;
+    // 围栏代码(含 `$$`)块内拼不成(未改行有行尾空白等):沿用原文开栏 / 闭栏行(info 串 meta、`~~~~` 等写法)只换内容,内容行补
+    // 块前缩进(第一百六十五轮 A1 #1 / #2)。Milkdown 的 code_block 不存 info 串里语言之后的部分(meta):这样写不出(如内容里
+    // 出现了闭合围栏、清空了语言)→ 写不出,不交给 remark(会静默丢掉 meta)
+    if (node.type.name === 'code_block') {
+      const fence = keptFence(source.slice(cp.from, cp.to), node, lead);
+      if (fence.out !== null && fitsAs(fence.out, node)) return fence.out;
+      if (fence.meta) return null;
+    }
     cp.style ??= inferMarkdownStyleParts(cp.md, source);
     const style = cp.style;
     const isTable = node.type.name === 'table';
@@ -1540,8 +1590,11 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
       return distinct([list(true), list(false), plain, bare()]);
     });
     const fits = (out: string): boolean => fitsAs(out, node);
-    // 原样(逐项 / 逐行沿用原文的写法已带缩进)优先,再试补缩进的
-    const exact = tried.find(fits) ?? tried.map(indented).find(fits);
+    // 列表:逐项沿用原文的写法已带缩进,原样优先、再试补缩进的;其余块补缩进的优先(从 0 列写的读回往往也相同,但未改的行会被
+    // 左移到 0 列,第一百六十五轮 A1 #2)
+    const withLead = (outs: readonly string[]): string[] =>
+      isList(node) ? [...outs, ...outs.map(indented)] : [...outs.map(indented), ...outs];
+    const exact = withLead(tried).find(fits);
     if (exact !== undefined) return exact;
     // 安全网:按原文写法(块风格推断、裸链接、`$` 不转义……)写出的块解析回来与当前块不同 → 依次退回:同写法但保留行内代码里的
     // 换行、全文风格的 remark 默认写法、保守写法(`<url>`、`$` 与反引号一律转义;再加保留换行);都不完全相同 → 取第一个与当前块
@@ -1554,12 +1607,12 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     ];
     for (const fallback of fallbacks) {
       for (const out of withStyle(fallback, () => distinct([writeOne(), bare()]))) {
-        const fit = [out, indented(out)].find(fits);
+        const fit = withLead([out]).find(fits);
         if (fit !== undefined) return fit;
         tried.push(out);
       }
     }
-    return [...tried, ...tried.map(indented)].find((out) => equivalentAll(lead + out, [node])) ?? null;
+    return withLead(tried).find((out) => equivalentAll(lead + out, [node])) ?? null;
   }
 }
 

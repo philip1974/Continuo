@@ -29,7 +29,7 @@ vi.mock('@/notifications/notify', () => ({ notify: { warn: vi.fn(), error: vi.fn
 
 import { codeMirrorMediaDrop } from '@/panels/Editor/codemirror-media-drop';
 import { MilkdownEditor } from '@/panels/Editor/MilkdownEditor';
-import { isShiftDropIntoText, trackExplorerEditorDrop } from '@/shell/dock/explorer-editor-drop';
+import { isExplorerShiftDropInGroup, isShiftDropIntoText, trackExplorerEditorDrop } from '@/shell/dock/explorer-editor-drop';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 const ENTRIES = [
@@ -228,5 +228,29 @@ describe('dockview 放置区与 ⇧', () => {
     expect(accepted).toBe(1);
     expect(open).toHaveBeenCalledTimes(1);
     expect(isShiftDropIntoText({ shiftKey: true, target: editable() } as never)).toBe(true);
+  });
+
+  it('⇧ 放到组内可编辑的输入框(查找 / 替换框、搜索输入框)= 插入文字,不在该组打开;只读 / 禁用 / 非文本类不算(第一百六十五轮 A1 #3)', () => {
+    const field = (html: string): Element => {
+      const host = document.createElement('div');
+      host.innerHTML = html;
+      return host.firstElementChild!;
+    };
+    const into = (target: Element, shiftKey = true) => isShiftDropIntoText({ shiftKey, target } as never);
+    expect(into(field('<input>'))).toBe(true);
+    expect(into(field('<input type="search">'))).toBe(true);
+    expect(into(field('<textarea></textarea>'))).toBe(true);
+    expect(into(field('<input>'), false)).toBe(false);
+    expect(into(field('<input readonly>'))).toBe(false);
+    expect(into(field('<textarea disabled></textarea>'))).toBe(false);
+    expect(into(field('<input type="checkbox">'))).toBe(false);
+    const dt = {
+      types: [EXPLORER_DRAG_MIME, 'text/uri-list', 'text/plain'],
+      files: [],
+      getData: (f: string) => (f === EXPLORER_DRAG_MIME ? JSON.stringify(ENTRIES) : ''),
+    };
+    const drop = (target: Element) => ({ target, shiftKey: true, dataTransfer: dt, preventDefault: vi.fn() });
+    expect(isExplorerShiftDropInGroup(drop(field('<input>')) as never)).toBe(false);
+    expect(isExplorerShiftDropInGroup(drop(field('<input readonly>')) as never)).toBe(true);
   });
 });

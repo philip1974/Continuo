@@ -42,14 +42,23 @@ export function isOverEditorTabBar(event: Pick<Event, 'target'>): boolean {
   return typeof target?.closest === 'function' && target.closest(`[${EDITOR_TAB_BAR_ATTR}]`) !== null;
 }
 
+/** 可编辑的文本:contenteditable、可写的 textarea / 文本类 input。 */
+const TEXT_DROP_TARGET = [':not([type])', '[type="text"]', '[type="search"]', '[type="url"]', '[type="email"]', '[type="tel"]', '[type="password"]']
+  .map((type) => `input${type}`)
+  .concat('textarea')
+  .map((field) => `${field}:not([readonly]):not([disabled])`)
+  .concat('[contenteditable="true"]')
+  .join(', ');
+
 /**
  * ⇧ 拖到可编辑的文本内容上(代码编辑器 / Markdown 源码 · 编辑视图):VSCode 按住 ⇧ 放下 = 插入到编辑器里(由编辑器自己处理,
- * 见 codemirror-media-drop / milkdown-media-drop),不打开、不拆分 —— dockview 不接收也不显示放置高亮。
+ * 见 codemirror-media-drop / milkdown-media-drop),不打开、不拆分 —— dockview 不接收也不显示放置高亮。组内可编辑的文本输入框(查找 /
+ * 替换框、搜索编辑器输入框、Crepe 浮层输入框)同样是文本:浏览器默认把拖来的文字(资源管理器拖动带 text/plain)插入(第一百六十五轮 A1 #3)。
  */
 export function isShiftDropIntoText(event: Pick<DragEvent, 'target' | 'shiftKey'>): boolean {
   if (!event.shiftKey) return false;
   const target = event.target as { closest?: (selector: string) => unknown } | null;
-  return typeof target?.closest === 'function' && target.closest('[contenteditable="true"]') !== null;
+  return typeof target?.closest === 'function' && target.closest(TEXT_DROP_TARGET) !== null;
 }
 
 /** dock 组当前显示的是编辑器组面板 → 该编辑器组 id;否则(终端、设置、插件面板,或没有组)undefined。 */

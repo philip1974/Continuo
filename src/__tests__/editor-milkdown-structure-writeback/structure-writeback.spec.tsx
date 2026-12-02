@@ -1498,6 +1498,12 @@ describe('整体缩进(1–3 格)的块改动后照原缩进写(第一百六十�
     expect(save(o).out).toBe('- a\n\n```py\ndef f():\n    return 1\n```\n\nIntro\n');
   });
 
+  it('带 meta 的缩进围栏移到列表后:去掉块前缩进原样写,info 串 meta 与 ~~~~ 不丢(第一百六十五轮 A1 #1)', async () => {
+    const o = await open('- a\n\nIntro\n\n  ~~~~js {1,3} title="app.js"\n  y\n    z\n  ~~~~\n');
+    moveBlock(o, 2, 1);
+    expect(save(o).out).toBe('- a\n\n~~~~js {1,3} title="app.js"\ny\n  z\n~~~~\n\nIntro\n');
+  });
+
   it('缩进的 HTML 块移到列表后:缩进是 HTML 原文的一部分,怎么写都会并进列表项 → 报告写不出、写回原文', async () => {
     const doc = '- a\n\nIntro\n\n  <div>\n    <b>in</b>\n  </div>\n';
     const o = await open(doc);
@@ -1511,5 +1517,58 @@ describe('整体缩进(1–3 格)的块改动后照原缩进写(第一百六十�
     const [a, b] = [o.view.state.doc.child(0), o.view.state.doc.child(1)];
     expect(a.textContent).toBe('  x');
     expect(equivalentBlock(a, b)).toBe(false);
+  });
+});
+
+describe('列表 / 脚注定义后紧接的缩进围栏原地未动:逐字保留(第一百六十五轮 A1 #1)', () => {
+  it.each([
+    ['有序列表 + 带 meta 的围栏', '1. step one\n\n  ```js {1,3} title="app.js"\n  const x = 1;\n  ```\n', 'one'],
+    ['无序列表 + ~~~~ 围栏', '- step one\n\n ~~~~ js title=x\n x\n ~~~~\n', 'one'],
+    ['脚注定义 + 带 meta 的围栏', 'Text[^1]\n\n[^1]: note one\n\n  ```js title=x\n  y\n  ```\n', 'note one'],
+    ['有序列表 + $$ 公式块', '1. step one\n\n  $$\n  a =\n    b\n  $$\n', 'one'],
+  ])('%s:只改列表 / 脚注里的字,后面的块逐字不变(此前被 remark 重写,info 串 meta、围栏写法、缩进丢失)', async (_l, doc, at) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, at, true));
+    typeText(o.view, 'Z');
+    const i = doc.indexOf(at) + at.length;
+    expect(save(o).out).toBe(`${doc.slice(0, i)}Z${doc.slice(i)}`);
+  });
+
+  it('带 meta 的围栏块内拼不成(未改行有行尾空白):沿用原文开栏 / 闭栏行只换内容', async () => {
+    const o = await open('```js {1,3} title="app.js"\na\nb   \n~~~\n```\n');
+    setSel(o.view, posOf(o.view, 'a', true));
+    typeText(o.view, 'Z');
+    expect(save(o).out).toBe('```js {1,3} title="app.js"\naZ\nb   \n~~~\n```\n');
+  });
+
+  it('带 meta 的围栏改了语言:只换 info 串第一个词,meta 保留', async () => {
+    const o = await open('Intro\n\n```js title=x\ny\n```\n');
+    let at = -1;
+    o.view.state.doc.forEach((n, p) => {
+      if (n.type.name === 'code_block') at = p;
+    });
+    o.view.dispatch(o.view.state.tr.setNodeAttribute(at, 'language', 'ts'));
+    expect(save(o).out).toBe('Intro\n\n```ts title=x\ny\n```\n');
+  });
+
+  it('带 meta 的围栏内容里出现闭合围栏(原围栏写不出):报告写不出、写回原文,不经 remark 静默丢 meta', async () => {
+    const doc = '```js title=x\ny\n```\n';
+    const o = await open(doc);
+    o.view.dispatch(o.view.state.tr.insertText('\n```', posOf(o.view, 'y', true)));
+    expect(o.crepe.getMarkdown()).toBe(doc);
+    expect(o.blocks.lossy()).toBe(true);
+  });
+});
+
+describe('缩进围栏块内拼接不成时保持块前缩进(第一百六十五轮 A1 #2)', () => {
+  it.each([
+    ['LF', 'Intro\n\n  ```py\n  a\n  b   \n  ```\n', 'Intro\n\n  ```py\n  aZ\n  b   \n  ```\n'],
+    ['含空行', 'Intro\n\n  ```py\n  a\n\n  b   \n  ```\n', 'Intro\n\n  ```py\n  aZ\n\n  b   \n  ```\n'],
+    ['CRLF', 'Intro\r\n\r\n  ```py\r\n  a\r\n\r\n  b   \r\n  ```\r\n', 'Intro\r\n\r\n  ```py\r\n  aZ\r\n\r\n  b   \r\n  ```\r\n'],
+  ])('%s:未改代码行与闭合围栏不左移到 0 列', async (_l, doc, want) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'a', true));
+    typeText(o.view, 'Z');
+    expect(save(o).out).toBe(want);
   });
 });

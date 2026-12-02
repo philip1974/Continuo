@@ -53,7 +53,8 @@
      其它文件插入相对工作区根的路径(工作区外 → 绝对路径),多个以空格分隔(VSCode `RelativePathProvider` / `PathProvider`);文件夹不插入;
    - **按住 ⇧ 放到非文本区**(图片预览 / Markdown 预览 / 行号栏 / 空组;第 164 轮)→ 在**该组**打开(不拆分;文件夹不打开):dockview
      遇 ⇧ 一律不接收(`content.js` `canDisplayOverlay`),由编辑器面板 `onDrop`(`openExplorerShiftDrop`)接住,popout 子窗同样;
-     修前什么都不打开;
+     修前什么都不打开;组内可编辑的文本输入框(查找 / 替换框、搜索编辑器输入框、Crepe 浮层输入框;可写的 textarea / 文本类
+     input,只读 / 禁用的不算)同样是文本:不打开,由浏览器按 `text/plain` 默认插入(第 165 轮);
    - Finder 拖入编辑器的既有行为不变(Markdown 里的图片见 `markdown-image-paste`);
    - 放下后编辑器随即销毁(放下即打开别的文件导致重挂、拖动中关 tab / 切模式):Markdown 编辑视图拖放指示线的延迟隐藏不抛未处理异常。
 
@@ -77,6 +78,6 @@
 - `open-focus-intent.spec.ts`:依次打开多个文件时获焦意图在打开开始那一刻记下(读盘期间焦点被移走 → 不抢回)。
 - `tab-bar-drop.spec.tsx`:拖到组内 tab 栏的高亮与打开、按落点插入 / 移动、落点竖线、Finder 文件放到 tab 上。
 - `terminal-drop.spec.tsx`:拖到终端插入转义路径。
-- `editor-content-drop.spec.tsx`:拖到编辑器内容区不插入(代码 / Markdown 源码 / 编辑视图)、⇧ 放下插入、dockview 遇 ⇧ 不接收、放下后随即销毁编辑器不抛错。
+- `editor-content-drop.spec.tsx`:拖到编辑器内容区不插入(代码 / Markdown 源码 / 编辑视图)、⇧ 放下插入、dockview 遇 ⇧ 不接收、⇧ 放到可编辑的 input / textarea 算文本(只读 / 禁用 / 复选框不算)、放下后随即销毁编辑器不抛错。
 - e2e:`tests/e2e/explorer-drag-out.spec.ts`(真实应用里树 → 编辑器打开、→ 编辑器边缘拆分、→ tab 左 / 右半按落点插入与移动、→ 终端插入;拖到 md / ts 内容区中央与边缘
   不改当前文档;⇧ 放下插入链接;编辑器组浮在终端上 → 在浮动组打开、不插进终端)。

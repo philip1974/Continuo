@@ -11,7 +11,7 @@ import { ReplaceAroundStep } from '@milkdown/kit/prose/transform';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
 import { equivalentBlock, flowKids, sameBlock } from '../../panels/Editor/milkdown-source-blocks';
-import { closeAll, cut, key, open, paste, setSel, typeText } from './harness';
+import { closeAll, cut, key, open, paste, posOf, setSel, typeText } from './harness';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -73,6 +73,9 @@ const BLOCKS = [
   // 整体缩进的围栏代码 / HTML 块(第一百六十四轮 A2 #1:改动后代码行按块前缩进写,代码块内容逐字比较)
   '  ```py\n  def f():\n      return 1\n  ```',
   '  <div>\n    <b>in</b>\n  </div>',
+  // 带 meta / ~~~~ 的缩进围栏(第一百六十五轮 A1 #1:接在列表 / 脚注定义后原地未动时逐字,移走后去掉块前缩进原样写)
+  '  ```js {1,3} title="app.js"\n  const x = 1;\n  ```',
+  ' ~~~~ js title=x\n x\n ~~~~',
   'Math $x^2$ inline',
   '$$\na = b\n$$',
   'Bare https://exam$ple.com/path. link and `$x` code',
@@ -208,7 +211,11 @@ describe('编辑序列模糊测试', () => {
           const prev = now[at - 1];
           const swallowed = prev && (isList(prev) || /^(?:code_block|footnote_definition)$/.test(prev.type.name));
           if (node.type.name === 'code_block' && /^ {4}/.test(slice) && swallowed) return;
-          expect(out.includes(slice), `未触及的块被改写:${JSON.stringify(slice)}\n${label}`).toBe(true);
+          // 整体缩进的围栏代码移到列表 / 脚注定义之后:去掉块前缩进原样写(第一百六十五轮 A1 #1)
+          const lead = /^ *$/.exec(doc.slice(doc.lastIndexOf('\n', p.start.offset - 1) + 1, p.start.offset))?.[0].length ?? 0;
+          const dedented = lead > 0 ? slice.replace(new RegExp(`\\n {1,${lead}}`, 'g'), '\n') : slice;
+          const moved = node.type.name === 'code_block' && swallowed && out.includes(dedented);
+          expect(moved || out.includes(slice), `未触及的块被改写:${JSON.stringify(slice)}\n${label}`).toBe(true);
         });
       }
       if (!lossy) {
@@ -1231,6 +1238,73 @@ describe('有序列表增删项:编号连续、未改的项逐字(跨位数)', (
           `未改项续行变了(去掉内容列对齐后应逐字)\n${label}`,
         ).toEqual(oRest.map((l) => (l.length >= ow ? l.slice(ow) : l)));
       }
+      await closeAll();
+    }
+  }, 600_000);
+});
+
+// 第一百六十五轮 A1 #1:列表 / 脚注定义后紧接整体缩进的围栏(带 meta、~~~~、`$$`、行尾空白),只编辑列表 / 脚注里的字 → 后面的块
+// (连同块间空白与块前缩进)逐字不变;读回等价且不报告写不出
+// `col`:宿主最后一项的内容列(块前缩进达到它的块属于该项,不在此列)
+const HOSTS = [
+  { doc: '- step one', text: 'step one', col: 2 },
+  { doc: '1. step one\n2. step two', text: 'step two', col: 3 },
+  { doc: '- [ ] step one', text: 'step one', col: 2 },
+  { doc: 'Text[^1]\n\n[^1]: note one', text: 'note one', col: 4 },
+];
+// L = 块前缩进
+const INDENTED_FENCES = [
+  'L```js {1,3} title="app.js"\nLconst x = 1;\nL```',
+  'L~~~~ js title=x\nLx\nL~~~~',
+  'L$$\nLa =\nL  b\nL$$',
+  'L```mermaid\nLgraph TD\nL  A-->B\nL```',
+  'L```py\nLa\n\nLb   \nL```',
+];
+const TAILS = ['', '\n\nAfter para', '\n\n- other list'];
+
+describe('列表 / 脚注定义后紧接缩进围栏,只编辑列表:未改块逐字', () => {
+  it('随机宿主 × 缩进围栏 × 列表里随机打字 / 退格:列表之后的原文逐字不变', async () => {
+    const rounds = Number(process.env.FUZZ_N ?? 30);
+    const seed = Number(process.env.FUZZ_SEED ?? 165);
+    const from = Number(process.env.FUZZ_FROM ?? 0);
+    const pick = <T,>(r: () => number, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
+    for (let round = from; round < from + rounds; round += 1) {
+      const r = rng(Math.imul(seed, 100_003) + round);
+      for (let w = 0; w < 8; w += 1) r();
+      const host = pick(r, HOSTS);
+      const lead = ' '.repeat(1 + Math.floor(r() * Math.min(3, host.col - 1)));
+      const rest = `\n\n${pick(r, INDENTED_FENCES).replace(/^L/gm, lead)}${pick(r, TAILS)}\n`;
+      const doc = host.doc + rest;
+      const o = await open(doc);
+      const steps: string[] = [];
+      // 宿主里的文字(列表最后一项 / 脚注定义的段落):每步按位置重新找,只在其中编辑
+      const start = posOf(o.view, host.text);
+      let hostAt = 0;
+      o.view.state.doc.forEach((node, p) => {
+        if (p <= start && start < p + node.nodeSize) hostAt = p;
+      });
+      for (let k = 1 + Math.floor(r() * 3); k > 0; k -= 1) {
+        let a = -1;
+        let size = 0;
+        o.view.state.doc.nodeAt(hostAt)!.descendants((n, p) => {
+          if (n.isTextblock) [a, size] = [hostAt + 1 + p + 1, n.content.size];
+          return !n.isTextblock;
+        });
+        setSel(o.view, a + Math.floor(r() * (size + 1)));
+        if (r() < 0.25 && o.view.state.selection.from > a) {
+          steps.push(`Backspace@${o.view.state.selection.from}`);
+          key(o.view, 'Backspace');
+        } else {
+          const text = Array.from({ length: 1 + Math.floor(r() * 2) }, () => pick(r, CHARS)).join('');
+          steps.push(`type ${JSON.stringify(text)}@${o.view.state.selection.from}`);
+          typeText(o.view, text);
+        }
+      }
+      const out = o.crepe.getMarkdown();
+      const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}`;
+      expect(o.blocks.lossy(), `报告写不出\n${label}`).toBe(false);
+      expect(equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
+      expect(out.endsWith(rest), `列表之后的未改块被改写\n${label}`).toBe(true);
       await closeAll();
     }
   }, 600_000);

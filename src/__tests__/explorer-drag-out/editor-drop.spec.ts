@@ -181,7 +181,8 @@ describe('接收判定与落点', () => {
   });
 
   it('⇧ 把资源管理器的文件放到非文本区 → 编辑器面板在该组打开(文件夹不打开);文本上 / tab 栏 / 不按 ⇧ → 不处理', () => {
-    const el = (sels: string[]) => ({ closest: (sel: string) => (sels.includes(sel) ? {} : null) });
+    // 选择器列表(`a, b`)命中其中一项即算
+    const el = (sels: string[]) => ({ closest: (sel: string) => (sel.split(', ').some((s) => sels.includes(s)) ? {} : null) });
     const dt = dataTransfer([
       { path: '/w/a.ts', isDirectory: false },
       { path: '/w/dir', isDirectory: true },
