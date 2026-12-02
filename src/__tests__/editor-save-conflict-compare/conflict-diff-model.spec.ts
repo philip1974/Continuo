@@ -1,5 +1,7 @@
-// TDD:保存冲突差异视图的纯逻辑。见同目录 README。
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+// TDD:保存冲突差异视图的纯逻辑(jsdom 只为构造一个真实 MergeView 核对私有方法)。见同目录 README。
+import { describe, expect, it, vi } from 'vitest';
+import { MergeView } from '@codemirror/merge';
 import {
   CONFLICT_DIFF_INLINE_BREAKPOINT,
   CONFLICT_DIFF_MAX_CHARS,
@@ -8,6 +10,7 @@ import {
   dirChangeTouchesFile,
   isConflictDiffTooLarge,
   lineNumberSpacerFor,
+  remeasureMergeOnLayoutChange,
 } from '@/panels/Editor/conflict-diff-model';
 
 describe('isConflictDiffTooLarge', () => {
@@ -71,5 +74,37 @@ describe('lineNumberSpacerFor(并排两侧行号 gutter 共用宽度占位)', ()
     expect(lineNumberSpacerFor(99, 9)).toBe('99');
     expect(lineNumberSpacerFor(100, 1)).toBe('999');
     expect(lineNumberSpacerFor(1, 1)).toBe('9');
+  });
+});
+
+describe('remeasureMergeOnLayoutChange(行高 / 视口变化后 MergeView 下一帧必重算对齐占位)', () => {
+  const merge = () => ({ scheduleMeasure: vi.fn() });
+
+  it('行高或视口变化 → scheduleMeasure(true)(mustMeasure:已排着的那一帧也要测)', () => {
+    for (const u of [
+      { heightChanged: true, viewportChanged: false },
+      { heightChanged: false, viewportChanged: true },
+    ]) {
+      const m = merge();
+      remeasureMergeOnLayoutChange(u, m);
+      expect(m.scheduleMeasure).toHaveBeenCalledExactlyOnceWith(true);
+    }
+  });
+
+  it('其它更新不排测量;还没有 MergeView / 没有该私有方法时不做', () => {
+    const m = merge();
+    remeasureMergeOnLayoutChange({ heightChanged: false, viewportChanged: false }, m);
+    expect(m.scheduleMeasure).not.toHaveBeenCalled();
+    expect(() => remeasureMergeOnLayoutChange({ heightChanged: true, viewportChanged: true }, null)).not.toThrow();
+    expect(() => remeasureMergeOnLayoutChange({ heightChanged: true, viewportChanged: true }, {})).not.toThrow();
+  });
+
+  it('真实 MergeView 仍有该私有方法(升级 @codemirror/merge 时此处先失败,核对上游是否已修跳过测量的问题)', () => {
+    const mv = new MergeView({ a: { doc: 'a\n' }, b: { doc: 'b\n' } });
+    try {
+      expect(typeof (mv as unknown as { scheduleMeasure?: unknown }).scheduleMeasure).toBe('function');
+    } finally {
+      mv.destroy();
+    }
   });
 });

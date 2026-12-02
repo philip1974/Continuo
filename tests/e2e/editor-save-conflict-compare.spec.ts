@@ -437,8 +437,12 @@ test('并排 + 自动换行:两侧行号位数不同,未改动的折行长行两
   const panel = diffPanel(window);
   await expect(panel.locator('.cm-mergeView')).toHaveCount(1);
   await expect(diskSide(window)).toContainText('/* 0 */');
-  /** 两侧文本区 / gutter 宽度,以及两侧都渲染出来的同一未改动行(按「/* i *\/」认)的顶端差的最大值。 */
-  const measure = () =>
+  /**
+   * 两侧对齐 → 'ok';否则返回诊断(两侧文本区 / gutter 宽度、各侧视口行号范围、对齐占位、两侧都渲染出来的同一未改动行
+   *(按「/* i *\/」认)逐行顶端差),失败信息里直接看出是真错位还是等待不足。顶端差容差 1.5px:视口顶同步占位按上游
+   * 高度表(上方未渲染行为估算)对齐,两侧 DOM 可余下不到 1px 的差(已登记);错位时差的是整段估算(数百像素)。
+   */
+  const alignment = () =>
     panel.locator('.cm-mergeView').evaluate((root) => {
       const [a, b] = [...root.querySelectorAll<HTMLElement>('.cm-editor')];
       const tops = (el: HTMLElement) => {
@@ -451,46 +455,57 @@ test('并排 + 自动换行:两侧行号位数不同,未改动的折行长行两
       };
       const ta = tops(a!);
       const tb = tops(b!);
-      let common = 0;
+      const rows: string[] = [];
       let maxDelta = 0;
       for (const [k, top] of ta) {
         const other = tb.get(k);
         if (other === undefined) continue;
-        common++;
+        rows.push(`${k}:${(top - other).toFixed(2)}`);
         maxDelta = Math.max(maxDelta, Math.abs(top - other));
       }
       const w = (el: HTMLElement, sel: string) => el.querySelector<HTMLElement>(sel)!.getBoundingClientRect().width;
-      return {
-        wraps: [a!, b!].every((el) => el.querySelector('.cm-content')!.classList.contains('cm-lineWrapping')),
-        contentWidths: [w(a!, '.cm-content'), w(b!, '.cm-content')],
-        gutterWidths: [w(a!, '.cm-gutters'), w(b!, '.cm-gutters')],
-        common,
-        maxDelta,
+      const contentWidths = [w(a!, '.cm-content'), w(b!, '.cm-content')];
+      const gutterWidths = [w(a!, '.cm-gutters'), w(b!, '.cm-gutters')];
+      const wraps = [a!, b!].every((el) => el.querySelector('.cm-content')!.classList.contains('cm-lineWrapping'));
+      if (
+        wraps &&
+        rows.length >= 10 &&
+        maxDelta < 1.5 &&
+        Math.abs(contentWidths[0]! - contentWidths[1]!) < 0.01 &&
+        Math.abs(gutterWidths[0]! - gutterWidths[1]!) < 0.01
+      ) {
+        return 'ok';
+      }
+      type V = { viewport: { from: number; to: number }; state: { doc: { lineAt(p: number): { number: number } } } };
+      const vp = (el: HTMLElement) => {
+        const v = (el.querySelector('.cm-content') as unknown as { cmTile: { root: { view: V } } }).cmTile.root.view;
+        return `${v.state.doc.lineAt(v.viewport.from).number}-${v.state.doc.lineAt(v.viewport.to).number}`;
       };
+      const spacers = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.cm-mergeSpacer')].map((s) => s.style.height);
+      return JSON.stringify({
+        wraps,
+        contentWidths,
+        gutterWidths,
+        scrollTop: root.scrollTop,
+        viewports: [vp(a!), vp(b!)],
+        spacers: [spacers(a!), spacers(b!)],
+        rows,
+      });
     });
-  const aligned = async () => {
-    const m = await measure();
-    return (
-      m.wraps &&
-      m.common >= 10 &&
-      m.maxDelta < 0.5 &&
-      Math.abs(m.contentWidths[0]! - m.contentWidths[1]!) < 0.01 &&
-      Math.abs(m.gutterWidths[0]! - m.gutterWidths[1]!) < 0.01
-    );
-  };
-  await expect.poll(aligned).toBe(true);
-  // 往下滚到未改动区中后段(此前错位一路累积),仍逐行对齐
+  await expect.poll(alignment).toBe('ok');
+  // 往下滚到未改动区中后段(此前错位一路累积),仍逐行对齐。大跨度跳转:视口顶的同步占位须按两侧新视口重算(第 156 轮:
+  // 一侧测量时另一帧已排着,merge 跳过重算,留下按旧视口算的占位,两侧错开约千像素)
   await panel.locator('.cm-mergeView').evaluate((root) => {
     root.scrollTop = root.scrollHeight / 4;
   });
-  await expect.poll(aligned).toBe(true);
+  await expect.poll(alignment).toBe('ok');
   // 各种宽度:窗口变窄(仍并排)后同样对齐
   const size = window.viewportSize();
   if (size) {
     for (const width of [size.width - 37, size.width - 91]) {
       await window.setViewportSize({ width, height: size.height });
       if ((await panel.locator('.cm-mergeView').count()) === 0) break;
-      await expect.poll(aligned).toBe(true);
+      await expect.poll(alignment).toBe('ok');
     }
   }
 });

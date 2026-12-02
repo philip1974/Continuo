@@ -3,14 +3,14 @@
 // 另含跨重启恢复的滚动(顶部可见行 + 行内偏移;BDD: src/__tests__/editor-state-restart/)。
 import { EditorSelection, Prec, type EditorState, type SelectionRange, type StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { layoutScaleY, viewportTopHeight } from './codemirror-stable-viewport';
 import type { MarkdownModeAnchor } from './editor-view-state-cache';
 
 /** 当前顶部可见的源码行与光标所在行(1 起)。 */
 export function sourceModeAnchor(view: EditorView): MarkdownModeAnchor {
   const { doc, selection } = view.state;
-  // documentTop:第一行顶边在视口里的 y;滚动容器顶边与它之差 = 已滚过的文档高度。
-  const scrolled = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
-  const top = view.lineBlockAtHeight(Math.max(0, scrolled));
+  // 已滚过的文档高度(按 scrollTop,不按屏幕矩形差:面板进场动画的缩放里差几十行,见 viewportTopHeight)
+  const top = view.lineBlockAtHeight(Math.max(0, viewportTopHeight(view)));
   return {
     mode: 'source',
     topLine: doc.lineAt(top.from).number,
@@ -59,12 +59,6 @@ export function renderedLineTop(view: EditorView, pos: number): number {
     }
   }
   return view.lineBlockAt(pos).top;
-}
-
-/** 滚动容器屏幕上的纵向缩放(矩形高 / offsetHeight;差不到 1px 视为取整 → 1)。 */
-function layoutScaleY(scroller: HTMLElement, box = scroller.getBoundingClientRect()): number {
-  const scale = box.height / scroller.offsetHeight;
-  return Number.isFinite(scale) && scale > 0 && Math.abs(box.height - scroller.offsetHeight) >= 1 ? scale : 1;
 }
 
 /**

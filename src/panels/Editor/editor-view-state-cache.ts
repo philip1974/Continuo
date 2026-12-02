@@ -29,7 +29,12 @@ import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-i
 import { EDITOR_VIEW_FOLDS_MAX } from '../../../electron/shared/explorer-persistence-schema';
 import { mixedLineEndingSource, setMixedLineEndingSource } from './codemirror-line-ending';
 import { renderedLineTop } from './codemirror-mode-anchor';
-import { captureStableViewport, stableViewportEffect, type StableViewport } from './codemirror-stable-viewport';
+import {
+  captureStableViewport,
+  stableViewportEffect,
+  viewportTopHeight,
+  type StableViewport,
+} from './codemirror-stable-viewport';
 import { lineEndingStyle } from './editor-encoding';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
 import {
@@ -199,7 +204,7 @@ function liveScroll(view: EditorView): ScrollMemo {
   const { doc } = view.state;
   // 顶部可见行:滚过的内容高度(scrollTop 扣掉内容区上内边距)处的行;按已有高度信息算
   const { scrollTop } = view.scrollDOM;
-  const height = Math.max(0, scrollTop - view.documentPadding.top);
+  const height = Math.max(0, viewportTopHeight(view));
   const line = doc.lineAt(Math.min(Math.max(0, view.lineBlockAtHeight(height).from), doc.length));
   // 视口顶在该行里的偏移(scrollTop − 行顶;该行已渲染时按 DOM 实际位置;恢复见 restoredTopLineScroll)。0 不记
   const topOffset = scrollTop - renderedLineTop(view, line.from);

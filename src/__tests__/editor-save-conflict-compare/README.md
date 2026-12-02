@@ -45,6 +45,11 @@
      跨位数即更新)→ gutter 等宽;分隔线画在左栏外层 `.cm-mergeViewEditor`(两栏 flex-basis 0 按外框分配剩余空间,边框不占
      文本区)。同宽、同字体、同文本 ⇒ 同折行。(偏离:VSCode `diffEditorViewZones` 在差异外按逐行高度差插对齐块;这里让两侧
      折行本身一致,不另插块。)
+   - 大跨度滚动(拖滚动条 / 跳转)后仍逐行对齐:@codemirror/merge 6.13.0 在视口顶另插「同步占位」(上方未渲染行按估算高度,
+     两侧估算可差上千像素),须按两侧新视口重算;它在一侧行高 / 视口变化时同步重算,但已排着一帧测量(它派发占位自己也会排一帧,
+     且不要求必测)时直接跳过,那一帧到了也不测 → 留下按另一侧旧视口算的占位,两侧错开约千像素直到下一次行高变化(第 156 轮,
+     负载下 e2e 偶发)。现两侧行高 / 视口变化后都让它下一帧必测(`remeasureMergeOnLayoutChange`,调私有 `scheduleMeasure(true)`,
+     单测核对真实 MergeView 仍有该方法)。已知:同步占位按高度表对齐,两侧 DOM 可余下不到 1px 的差(上游行为,未处理)。
    - 两侧合计超过 `CONFLICT_DIFF_MAX_CHARS` → 不计算差异,显示提示;接受 / 使用磁盘版本仍可用。差异计算另有单次超时上限。
 4. 动作(工具栏按钮 + 命令面板命令 `workbench.files.action.acceptLocalChanges` / `workbench.files.action.revertLocalChanges`,
    「文件」分类、无默认键、三语标题;命令作用于触发窗口的活动差异 tab,活动面板不是差异 tab → 什么也不做):
@@ -91,7 +96,7 @@
 | `conflict-diff-editor-settings.spec.tsx` | 契约 3(两侧跟随换行 / 行号 / 行高设置,并排与内联) |
 | `src/panels/Editor/editor-line-layout.ts` | 行高 / 行号主题片段(冲突比较、搜索编辑器共用) |
 | `conflict-diff-persistence.spec.ts` | 契约 2(标题随语言)、6 |
-| `conflict-diff-model.spec.ts` | 纯逻辑单元(TDD) |
+| `conflict-diff-model.spec.ts` | 纯逻辑单元(TDD);行高 / 视口变化后 MergeView 必重算对齐占位(含真实 MergeView 私有方法核对) |
 | `conflict-diff-save.spec.ts` | 契约 7 |
-| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放 |
+| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放;并排 + 换行两侧逐行顶端对齐(滚到 1/4 与窗口变窄后仍对齐,容差 1.5px,失败时输出两侧宽度、视口、占位与逐行顶端差) |
 | `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢;内联跟随行高 / 行号 / 换行 |

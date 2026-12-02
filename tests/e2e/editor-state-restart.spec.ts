@@ -266,6 +266,51 @@ test('重启:自动换行的 Markdown 源码滚到约 77%(视口顶在长段落�
   }
 });
 
+// ── 恢复后不滚动直接改字号:视口顶仍是恢复的那一行 ────────────────
+/** 视口顶部第一行(底边在视口顶之下)的文字。 */
+async function topLineText(win: Page): Promise<string> {
+  return win.locator('.cm-scroller').evaluate(async (el) => {
+    for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    const box = el.getBoundingClientRect();
+    return [...el.querySelectorAll('.cm-line')].find((l) => l.getBoundingClientRect().bottom > box.top + 1)?.textContent ?? '';
+  });
+}
+
+test('重启恢复到文件深处后不滚动直接放大字号:视口顶仍是恢复的那一行', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-state-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'continuo-state-ws-'));
+  try {
+    // 4 万行:视口顶的「滚过高度」约 50 万像素,面板进场动画(scale 0.98→1)里按屏幕距离查行会差上百行
+    writeFileSync(path.join(ws, 'deep.ts'), Array.from({ length: 40_000 }, (_, i) => `const v${i + 1} = ${i + 1};`).join('\n') + '\n');
+    seedExplorerJson(ud, { root: ws });
+    const win1 = await launch(ud);
+    await openWorkspaceFile(win1, ['deep.ts']);
+    await expect(win1.locator('.cm-content')).toBeVisible();
+    await win1.locator('.cm-scroller').evaluate(async (el) => {
+      el.scrollTop = Math.round(el.scrollHeight * 0.7);
+      for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    });
+    const before = await topLineText(win1);
+    expect(before).toMatch(/^const v\d+ = /);
+    await closeDiscardingUnsaved(apps.pop()!);
+
+    const win2 = await launch(ud);
+    await expect(win2.locator('header').first()).toContainText('deep.ts', { timeout: 15_000 });
+    await expect(win2.locator('.cm-line', { hasText: before }).first()).toBeVisible({ timeout: 10_000 });
+    await expect.poll(() => topLineText(win2)).toBe(before);
+    await waitForTestHooks(win2);
+    expect(await win2.evaluate(() => globalThis.__continuoTest!.executeCommand('editor.action.fontZoomIn'))).toBe(true);
+    await expect.poll(() => topLineText(win2)).toBe(before);
+    // 再看一会儿:不是先对后跳
+    await win2.waitForTimeout(500);
+    expect(await topLineText(win2)).toBe(before);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(ud, { recursive: true, force: true });
+  }
+});
+
 // ── 恢复后的跳转不被拉回(VSCode restoreViewState 只设一次 scrollTop,之后没有对齐循环)────────────────
 const JUMP_LINES = 3000;
 const PLAIN = Array.from({ length: JUMP_LINES }, (_, i) => `const v${i + 1} = ${i + 1};${i + 1 === 2900 ? ' // needle' : ''}`).join('\n') + '\n';

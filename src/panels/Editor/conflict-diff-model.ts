@@ -73,6 +73,21 @@ export function lineNumberSpacerFor(linesA: number, linesB: number): string {
   return '9'.repeat(String(Math.max(linesA, linesB, 1)).length);
 }
 
+/**
+ * 并排一侧行高 / 视口变化后,让 MergeView 下一帧一定重算对齐占位。@codemirror/merge 6.13.0 在这种更新里同步重算,但已排着
+ * 一帧测量(它自己派发占位也会排一帧,mustMeasure = false)时直接跳过,那一帧到了又因 mustMeasure 为假不测 —— 大跨度滚动后
+ * 留下按另一侧旧视口算的占位(视口顶的同步占位缺失,两侧错开约千像素,直到下一次行高变化)。scheduleMeasure 是私有 API
+ *(升级时核对;不存在则不做)。
+ */
+export function remeasureMergeOnLayoutChange(
+  update: { readonly heightChanged: boolean; readonly viewportChanged: boolean },
+  merge: unknown,
+): void {
+  if (!update.heightChanged && !update.viewportChanged) return;
+  const m = merge as { scheduleMeasure?: (must: boolean) => void } | null;
+  if (typeof m?.scheduleMeasure === 'function') m.scheduleMeasure(true);
+}
+
 /** 按差异区宽度选布局;宽度未知(0:尚未布局 / 所在 dock tab 隐藏)→ 保持当前布局。 */
 export function conflictDiffLayoutFor(width: number, current: ConflictDiffLayout): ConflictDiffLayout {
   if (!(width > 0)) return current;

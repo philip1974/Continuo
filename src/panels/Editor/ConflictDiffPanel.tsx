@@ -71,6 +71,7 @@ import {
   dirChangeTouchesFile,
   isConflictDiffTooLarge,
   lineNumberSpacerFor,
+  remeasureMergeOnLayoutChange,
   type ConflictDiffLayout,
 } from './conflict-diff-model';
 
@@ -395,6 +396,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       };
       const spacerListener = EditorView.updateListener.of((u: ViewUpdate) => {
         if (u.docChanged) syncLineNumberSpacer();
+        remeasureMergeOnLayoutChange(u, split);
       });
       const mv = new MergeView({
         a: {

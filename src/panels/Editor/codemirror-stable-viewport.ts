@@ -19,9 +19,27 @@ export interface StableViewport {
   readonly delta: number;
 }
 
-/** 视口顶部在文档高度坐标里的位置(lineBlockAtHeight 的坐标)。 */
-function viewportTopHeight(view: EditorView): number {
-  return view.scrollDOM.getBoundingClientRect().top - view.documentTop;
+/**
+ * 滚动容器屏幕上的纵向缩放(祖先 CSS 变换,如面板进场动画 scale 0.98→1,见 shell/motion/PanelMount):矩形高 / offsetHeight;
+ * 差不到 1px 视为取整 → 1(同 CodeMirror getScale,但不取它 ±0.5% 当 1 的容差)。
+ */
+export function layoutScaleY(scroller: HTMLElement, box = scroller.getBoundingClientRect()): number {
+  const scale = box.height / scroller.offsetHeight;
+  return Number.isFinite(scale) && scale > 0 && Math.abs(box.height - scroller.offsetHeight) >= 1 ? scale : 1;
+}
+
+/**
+ * 视口顶部在文档高度坐标里的位置(lineBlockAtHeight 的坐标;同 CodeMirror 自己的 getScrollOffset:scrollTop × scaleY,
+ * 再扣内容区上内边距)。不用「滚动容器屏幕矩形顶 − documentTop」:屏幕距离含祖先缩放,而 CodeMirror 把 ±0.5% 内的缩放当 1、
+ * 高度表仍是布局像素 —— 进场动画里差 (1 − s) × scrollTop,文件深处达上千像素(几十行)。
+ */
+export function viewportTopHeight(view: EditorView): number {
+  return view.scrollDOM.scrollTop * view.scaleY - view.documentPadding.top;
+}
+
+/** 屏幕上的纵向距离 → 文档高度坐标(只用于同一行块内的短距离)。 */
+function screenToHeight(view: EditorView, d: number): number {
+  return (d * view.scaleY) / layoutScaleY(view.scrollDOM);
 }
 
 /** 该行块是否折成了多个视觉行(只有这种行需要在行内找视觉行)。 */
@@ -37,19 +55,43 @@ export function captureStableViewport(view: EditorView): StableViewport | null {
   if (!isWrappedBlock(view, block)) return { pos: block.from, delta: h - block.top };
   const lh = view.defaultLineHeight;
   const top = block.top + Math.max(0, Math.floor((h - block.top) / lh)) * lh;
-  // 该视觉行最左侧 → 视觉行开头的位置
-  const hit = view.posAtCoords({ x: view.contentDOM.getBoundingClientRect().left, y: view.documentTop + top + lh / 2 }, false);
-  return { pos: Math.min(Math.max(hit, block.from), block.to), delta: h - top };
+  return { pos: visualLineStart(view, block, top - block.top), delta: h - top };
+}
+
+/**
+ * 包含 pos 的视觉行行顶相对其逻辑行(第一视觉行)行顶的距离;pos 处无渲染坐标 → null。按同一行块内的屏幕坐标差算(不经
+ * documentTop:屏幕到行块的距离含祖先缩放,见 viewportTopHeight)。读坐标。
+ */
+function offsetInBlock(view: EditorView, block: BlockInfo, pos: number): number | null {
+  const first = view.coordsAtPos(block.from, 1);
+  const rect = view.coordsAtPos(pos, 1);
+  if (!first || !rect) return null;
+  const lh = view.defaultLineHeight;
+  return Math.max(0, Math.floor(screenToHeight(view, (rect.top + rect.bottom) / 2 - first.top) / lh)) * lh;
+}
+
+/**
+ * 行块内行顶在 offset(相对行块顶)处的视觉行开头的位置:二分找第一个所在视觉行不在它之上的位置。不用 posAtCoords:它先按
+ *「屏幕 y − documentTop」在高度表里找行块,祖先缩放时会落到别的行块。读坐标。
+ */
+function visualLineStart(view: EditorView, block: BlockInfo, offset: number): number {
+  let lo = block.from;
+  let hi = block.to;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const off = offsetInBlock(view, block, mid);
+    if (off === null) return block.from;
+    if (off < offset - view.defaultLineHeight / 2) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 /** 包含 pos 的视觉行行顶相对其逻辑行行顶的距离(按当前布局;须在测量阶段读,读坐标)。 */
 function visualLineOffset(view: EditorView, pos: number): number {
   const block = view.lineBlockAt(pos);
   if (!isWrappedBlock(view, block)) return 0;
-  const rect = view.coordsAtPos(pos, 1);
-  if (!rect) return 0;
-  const lh = view.defaultLineHeight;
-  return Math.max(0, Math.floor(((rect.top + rect.bottom) / 2 - view.documentTop - block.top) / lh)) * lh;
+  return offsetInBlock(view, block, pos) ?? 0;
 }
 
 /**
@@ -58,10 +100,11 @@ function visualLineOffset(view: EditorView, pos: number): number {
  */
 export function recoverStableViewport(view: EditorView, sv: StableViewport): void {
   const pos = Math.min(sv.pos, view.state.doc.length);
-  view.scrollDOM.scrollTop += view.lineBlockAt(pos).top + sv.delta - viewportTopHeight(view);
+  // 高度坐标的差 / scaleY = scrollTop 的差
+  view.scrollDOM.scrollTop += (view.lineBlockAt(pos).top + sv.delta - viewportTopHeight(view)) / view.scaleY;
   if (!isWrappedBlock(view, view.lineBlockAt(pos))) return;
   view.requestMeasure({
-    read: (v) => v.lineBlockAt(pos).top + visualLineOffset(v, pos) + sv.delta - viewportTopHeight(v),
+    read: (v) => (v.lineBlockAt(pos).top + visualLineOffset(v, pos) + sv.delta - viewportTopHeight(v)) / v.scaleY,
     write: (diff, v) => {
       if (Math.abs(diff) >= 0.5) v.scrollDOM.scrollTop += diff;
     },

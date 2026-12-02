@@ -149,6 +149,21 @@ describe('源码视图(CodeMirror)', () => {
     unmount();
     expect(takeMarkdownModeAnchor(TAB, 'edit')).toMatchObject({ mode: 'source', topLine: 1, cursorLine: 10 });
   });
+
+  it('祖先 CSS 缩放中(面板进场动画)卸载:顶部可见行按 scrollTop 查,不按含缩放的屏幕距离', async () => {
+    const { container, unmount } = render(withTheme(<CodeEditor tabId={TAB} value={DOC} fileName={TAB} forceLanguage="markdown" />));
+    await act(async () => {});
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!;
+    // scrollTop 50 万;屏幕上「滚动容器顶 − documentTop」只有 0.997 倍(差 1500px)
+    Object.defineProperty(view.scrollDOM, 'scrollTop', { configurable: true, get: () => 500_000 });
+    vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockReturnValue({ top: 100, height: 398.8 } as DOMRect);
+    Object.defineProperty(view, 'documentTop', { configurable: true, get: () => 100 - 0.997 * 500_000 });
+    const at = vi.spyOn(view, 'lineBlockAtHeight');
+    unmount();
+    // 卸载时各处(切模式锚点、视图状态快照)都不按屏幕距离(0.997 × 50 万 ≈ 498500)查
+    expect(at).toHaveBeenCalledWith(500_000 - view.documentPadding.top);
+    expect(Math.min(...at.mock.calls.map(([h]) => h))).toBeGreaterThan(499_900);
+  });
 });
 
 describe('编辑 / 预览视图(Milkdown)', () => {
