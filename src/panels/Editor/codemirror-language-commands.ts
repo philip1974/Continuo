@@ -21,7 +21,7 @@ import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { formatJson } from './json-format';
 import { revealDefinitionWithService } from './codemirror-go-to-definition';
-import { moveInChain, selectionChain } from './codemirror-smart-select';
+import { moveInChain, selectionChains } from './codemirror-smart-select';
 
 /** 语言名(VSCode languageId 的近似):Markdown 源码模式的 frontmatter 包装语言按 markdown;纯文本 plaintext。 */
 export function languageIdOf(view: EditorView): string {
@@ -128,7 +128,7 @@ function runSmartSelect(view: EditorView, forward: boolean): boolean {
   const { state } = view;
   const current =
     state.field(smartSelectState, false) ??
-    ({ chains: state.selection.ranges.map((r) => selectionChain(state, r)), index: state.selection.ranges.map(() => 0) } as const);
+    ({ chains: selectionChains(state, state.selection.ranges), index: state.selection.ranges.map(() => 0) } as const);
   const index = current.chains.map((chain, i) => moveInChain(chain, current.index[i]!, forward));
   const selection = EditorSelection.create(
     current.chains.map((chain, i) => chain[index[i]!]!),

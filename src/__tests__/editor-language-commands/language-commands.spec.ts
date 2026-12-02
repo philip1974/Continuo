@@ -6,6 +6,9 @@ import { EditorSelection, EditorState, type Extension } from '@codemirror/state'
 import { indentUnit, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
+import { html } from '@codemirror/lang-html';
+import { languages } from '@codemirror/language-data';
+import { cpuMsAsync } from '../_helpers/cpu-time';
 import { selectParentSyntax, selectSyntaxLeft, selectSyntaxRight, undo } from '@codemirror/commands';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -279,6 +282,56 @@ describe('扩展 / 收缩选区', () => {
     const doc = 'g(")", xy);';
     const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('y'));
     expect(await expandSteps(v, 3)).toEqual(['xy', '")", xy', '(")", xy)']);
+  });
+
+  it('光标所在字符串里的不配对括号也不参与配对(VSCode 括号提供者不计字符串 / 注释里的括号)', async () => {
+    const doc = 'log("see (details", x);';
+    const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('tails'));
+    expect(await expandSteps(v, 4)).toEqual(['details', 'see (details', '"see (details"', '"see (details", x']);
+  });
+
+  it('模板字符串的插值是代码:其中的括号照常配对,字符串正文里的不算', async () => {
+    const doc = 'const s = `see (${g(xx, y)}`;';
+    const v = mount('/w/a.js', doc, [javascript()], doc.indexOf('xx') + 1);
+    expect(await expandSteps(v, 3)).toEqual(['xx', 'xx, y', '(xx, y)']);
+  });
+
+  it('旧式模式(Shell)也认得字符串 / 注释:其中的括号不参与配对', async () => {
+    const shell = await languages.find((l) => l.name === 'Shell')!.load();
+    const doc = 'f(a ")" b) # x ( y';
+    const v = mount('/w/a.sh', doc, [shell], doc.indexOf('b)'));
+    expect(await expandSteps(v, 3)).toEqual(['b', 'a ")" b', '(a ")" b)']);
+  });
+
+  it('JSON 键、HTML 属性值也有「引号内部」一级', async () => {
+    const jsonDoc = '{"first name": 1}';
+    const j = mount('/w/a.json', jsonDoc, [json()], jsonDoc.indexOf('rst'));
+    expect(await expandSteps(j, 3)).toEqual(['first', 'first name', '"first name"']);
+    const htmlDoc = '<a title="hello world">x</a>';
+    const h = mount('/w/a.html', htmlDoc, [html()], htmlDoc.indexOf('llo'));
+    expect(await expandSteps(h, 3)).toEqual(['hello', 'hello world', '"hello world"']);
+  });
+
+  it('左括号独占一行、上一行只有一个非空白字符且与它同列 → 照 VSCode 加「从上一行起」一级', async () => {
+    const doc = 'x\n{\n  a\n}\ny';
+    const v = mount('/w/a.txt', doc, [], doc.indexOf('a'));
+    expect(await expandSteps(v, 6)).toContain('x\n{\n  a\n}');
+  });
+
+  it('多光标首次扩展共享扫描:22 万字符 1000 个光标不卡,结果与单光标一致', async () => {
+    const line = 'call(alpha, [beta, gamma], { delta: "e(f" });\n';
+    const doc = line.repeat(Math.ceil(220_000 / line.length));
+    const lines = doc.length / line.length;
+    const step = Math.floor(lines / 1000);
+    const cursors = Array.from({ length: 1000 }, (_, i) => EditorSelection.cursor(i * step * line.length + line.indexOf('mma')));
+    const v = mount('/w/a.js', doc, [javascript()]);
+    v.dispatch({ selection: EditorSelection.create(cursors) });
+    const ms = await cpuMsAsync(() => run('editor.action.smartSelect.expand'));
+    // 实测约 190ms(其中候选计算约 70ms,其余是 1000 个选区的派发与视图更新);修复前约 5s
+    expect(ms).toBeLessThan(400);
+    for (let i = 0; i < 2; i++) await run('editor.action.smartSelect.expand');
+    const at = (k: number) => v.state.sliceDoc(v.state.selection.ranges[k]!.from, v.state.selection.ranges[k]!.to);
+    expect([at(0), at(500), at(999)]).toEqual(Array(3).fill('[beta, gamma]'));
   });
 
   it('纯文本(无语言)也能扩展:单词 → 括号内部 → 连括号 → 整个文档', async () => {
