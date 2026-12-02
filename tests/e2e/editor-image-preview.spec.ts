@@ -1,6 +1,6 @@
 // 图片预览与 Markdown 相对路径图片(见 src/__tests__/editor-image-preview/README.md)。
 // 回归:打开 .png 弹「文件是二进制或非 UTF-8」;md 里 `![](./q.png)` 请求 out/renderer/q.png 显示破图。
-import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -48,6 +48,10 @@ function makePng(w: number, h: number): Buffer {
 
 const VIEWER = /^(q\.png，图片预览|q\.png, Image Preview|q\.png, 이미지 미리 보기)$/;
 const NOT_UTF8_TOAST = /UTF-8/;
+/** errors.FS_NOT_UTF8 三语。 */
+const BINARY_MESSAGE = /二进制或非 UTF-8|binary or not UTF-8|바이너리이거나/;
+/** errors.FS_DENIED 三语(的关键词)。 */
+const DENIED = /拒绝访问|denied|거부/i;
 
 test('打开 png → 只读图片视图(显示图片与尺寸),无 UTF-8 错误;⌘S 不改文件', async ({ window, workspaceRoot }) => {
   mkdirSync(path.join(workspaceRoot, 'img'));
@@ -345,17 +349,68 @@ test('图片 tab ⇧⌘S 另存为:新路径与已有图片都按字节复制原
   expect((await readFile(path.join(workspaceRoot, 'q.png'))).equals(png)).toBe(true);
 });
 
+// 第 166 轮:只读的已有目标此前「拒绝访问」(VSCode 覆盖先删目标再复制);另存为 .txt(二进制)此前显示「拒绝访问」;另存到有未保存
+// 修改的已开 tab 此前把那个 tab 直接关掉、修改丢失(VSCode 复制只改磁盘,目标的脏模型不被替换)。
+test('图片 tab 另存为:只读目标先删再复制;到 .txt 显示二进制提示;到有未保存修改的已开 tab → 修改保留', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  const png = makePng(32, 32);
+  writeFileSync(path.join(workspaceRoot, 'q.png'), png);
+  const ro = path.join(workspaceRoot, 'ro.png');
+  writeFileSync(ro, makePng(8, 8));
+  chmodSync(ro, 0o444);
+  const bin = path.join(workspaceRoot, 'bin.txt');
+  const d = path.join(workspaceRoot, 'd.txt');
+  writeFileSync(d, 'disk\n');
+  await stubSaveDialog(electronApp, [ro, bin, d]);
+
+  await openWorkspaceFile(window, ['d.txt']);
+  const cm = window.locator('main .cm-content');
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('unsaved-edit');
+
+  const viewer = window.locator('[data-image-viewer]');
+  const saveAsFromImage = async (): Promise<void> => {
+    await expect.poll(() => viewer.locator('img').evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 }).toBe(32);
+    await viewer.focus();
+    await window.keyboard.press('ControlOrMeta+Shift+S');
+  };
+  await openWorkspaceFile(window, ['q.png']);
+  await saveAsFromImage();
+  await expect.poll(async () => (await readFile(ro)).equals(png), { timeout: 10_000 }).toBe(true);
+  await expect(window.getByRole('img', { name: /^ro\.png/ })).toBeVisible();
+
+  await saveAsFromImage();
+  await expect.poll(() => (existsSync(bin) ? readFile(bin).then((b) => b.equals(png)) : false), { timeout: 10_000 }).toBe(true);
+  await expect(editorTab(window, /^bin\.txt/)).toBeVisible();
+  await expect(viewer).toContainText(BINARY_MESSAGE, { timeout: 10_000 });
+  await expect(viewer).not.toContainText(DENIED);
+  await expect(cm).toHaveCount(0);
+
+  await openWorkspaceFile(window, ['q.png']);
+  await saveAsFromImage();
+  await expect.poll(async () => (await readFile(d)).equals(png), { timeout: 10_000 }).toBe(true);
+  await expect(editorTab(window, /^d\.txt/)).toBeVisible();
+  await expect(cm).toContainText('unsaved-edit', { timeout: 10_000 });
+  await expect(viewer).toHaveCount(0);
+});
+
 // 第 165 轮:改名改变查看器类型。此前图片 tab 改成 .txt 把指纹当可编辑文本显示;脏文本 tab 改成 .png 显示加载出错、改动存不了。
 test('改名改变查看器类型:干净 tab 按新路径重新读盘;脏文本 tab 改成 .png 仍是文本编辑器,⌘S 写文本', async ({
   window,
   workspaceRoot,
 }) => {
-  // 位图 → .txt,内容是二进制:仍是图片视图,不出现可编辑的指纹文本
+  // 位图 → .txt,内容是二进制:显示「二进制 / 非 UTF-8,无法在文本编辑器中打开」(第 166 轮,此前「拒绝访问」),不出现可编辑的指纹文本
   writeFileSync(path.join(workspaceRoot, 'q.png'), makePng(16, 16));
   await openWorkspaceFile(window, ['q.png']);
   await expect(window.locator('[data-image-viewer]')).toBeVisible({ timeout: 10_000 });
   await renameInTree(window, 'q.png', 'q.txt');
-  await expect(window.locator('[data-image-viewer]')).toBeVisible();
+  await expect(window.locator('[data-image-viewer]')).toContainText(BINARY_MESSAGE, { timeout: 10_000 });
+  await expect(window.locator('[data-image-viewer]')).not.toContainText(DENIED);
+  await expect(window.locator('[data-image-viewer] img')).toHaveCount(0);
   await expect(window.locator('main .cm-content')).toHaveCount(0);
 
   // 「图片」里其实是文本 → 改成 .txt 按文本读盘显示

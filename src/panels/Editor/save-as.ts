@@ -3,14 +3,16 @@
 // 2. 主进程弹原生保存对话框(fs:show-save-dialog,只返回路径;覆盖已有文件由系统对话框确认)。默认位置:已有文件 = 它自己的路径;
 //    无标题文件 = 工作区根(无工作区 → 主目录)下按首行推断的名字;
 // 3. 选定路径写盘仍走 fs:write-file(原地写 / 符号链接写穿 / 插件打开路径守卫同普通保存;不比对磁盘 —— 覆盖已经确认过);
-// 4. 成功 → 原 tab 换到新路径(retargetTab:不留两个 tab,各组同位置,视图状态 / 撤销历史随迁;已开着的目标 tab 关闭),
+// 4. 成功 → 原 tab 换到新路径(retargetTab:不留两个 tab,各组同位置,视图状态 / 撤销历史随迁;已开着的目标 tab 关闭 —— 有未保存
+//    修改也关:VSCode textFileService.doSaveAsTextFile 同样用源内容替换已开目标模型的内容,不另行提示),
 //    基线 = 写入的内容(写盘期间继续输入仍脏),导航历史里的旧条目改指新路径。原文件不动。
 //    编码沿用 tab 当前的(UTF-16 LE / BE / UTF-8 BOM 带 BOM,GBK 等按该编码;行尾就在内容里,原样写),新路径的 tab 保留这个编码;
 //    文本含该编码表示不了的字符 → FS_UNENCODABLE,不写、tab 不变;选的是原路径且用的是「通过编码保存」待写的编码 → 丢弃待写编码
 //    (同普通保存)。
 // 选同一路径 = 普通保存(跳过磁盘比对)。取消 → data: null,什么都不改。失败 → 原样返回,tab 不变。
 // 图片 tab(content 是 stat 指纹,不是文件内容;见 editor-image holdsImageFingerprint):按字节把原文件复制到选定路径(覆盖已确认的
-// 目标),选的是原路径 → 什么都不做;成功后同样换到新路径并按新路径重新读盘(VSCode saveMediaFileAs 复制后打开目标)。
+// 目标),选的是原路径 → 什么都不做;成功后同样换到新路径并按新路径重新读盘(VSCode saveMediaFileAs 复制后打开目标)。目标已开着且
+// 有未保存修改 → 保留它(只复制了磁盘文件),由它替换图片 tab。
 // 同一 tab 的另存为与保存共用 saveFile 的串行链之外的单飞闸:对话框开着时再按 ⇧⌘S 不叠第二个对话框。
 // BDD: src/__tests__/editor-save-as/
 import type { IpcResult } from '@/lib/fs/types';
@@ -127,7 +129,7 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
  * Ported from microsoft/vscode src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewSaveAs.ts(`saveMediaFileAs`:
  * 目标即原文件 → 不复制;否则 `fileService.copy(resource, target, true)`,覆盖已由保存对话框确认)。
  * 成功后 tab 换到目标路径并按目标路径重新读盘(VSCode 打开目标;位图 → 新文件的指纹,扩展名不是位图 → 按文本读,读不成
- *(如二进制)保留图片视图,见 EditorTab.contentKind)。
+ *(如二进制)由视图显示原因,见 EditorTab.contentKind、ImageViewer)。目标已开着且有未保存修改 → 它不被替换(VSCode 复制只改磁盘)。
  */
 async function copyImageTabTo(tabId: string, filePath: string, picked: string, deps: SaveAsDeps): Promise<SaveAsResult> {
   if (!isUntitledPath(tabId) && pathEquals(tabId, picked)) return { ok: true, data: tabId };
@@ -141,7 +143,8 @@ async function copyImageTabTo(tabId: string, filePath: string, picked: string, d
   // 复制期间 tab 被关 → 文件已复制好,不再建 tab
   if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: picked };
   retargetNavigationHistory(tabId, picked);
-  store.getState().retargetTab(tabId, picked);
+  // 目标已开着且有未保存修改:只复制了磁盘文件,不替换它的内容(VSCode 不动目标的脏文本模型,之后保存按「磁盘已变」确认),由它替换图片 tab
+  store.getState().retargetTab(tabId, picked, { keepDirtyTarget: true });
   dismissSaveFailureNotice(filePath);
   dismissSaveFailureNotice(picked);
   try {

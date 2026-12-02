@@ -20,8 +20,8 @@
 // **可见**的(各编辑器组的活动 tab)工作区外文件单独 watch(main fs:watch-file 对其父目录装非递归 watcher,变化照常经
 // fs:dir-changed 送达 useExternalFileSync),不再可见 / 关闭即释放。不可见期间的变化没有事件:再次可见时按 stat
 // (mtime + size)与上次所见比对,变了就复查一次(经本地 watch-restored,与 watcher 恢复同一出口);窗口获焦时同样比对可见的
-// 这类文件(VSCode TextFileEditorTracker 获焦时重载可见编辑器,「文件事件不总可靠」)。图片 tab 不经 fs:read-file 读取,
-// main 不接受其 watch,只靠 stat 比对。main 只接受本窗口读过 / 写过(另存为)的文件;watch 失败(被拒、目录数已满等)的在
+// 这类文件(VSCode TextFileEditorTracker 获焦时重载可见编辑器,「文件事件不总可靠」)。图片 tab(按 tab 的内容类别
+// holdsImageFingerprint,不按扩展名)不经 fs:read-file 读取,main 不接受其 watch,不申请,只靠 stat 比对。main 只接受本窗口读过 / 写过(另存为)的文件;watch 失败(被拒、目录数已满等)的在
 // 获焦 / 重新可见时再申请一次。tab 换路径(另存为 / 改名)= 可见集合变化,自然释放旧路径、申请新路径。BDD: src/__tests__/external-sync-outside-workspace/
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -34,7 +34,7 @@ import { editorGroupsOf, useEditorStore, type EditorTab } from '@/stores/editor.
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
-import { isImagePreviewPath } from './editor-image';
+import { holdsImageFingerprint } from './editor-image';
 
 const NO_WATCH: ReadonlySet<string> = new Set();
 // 只要 watcher 本身:dir-changed 由 useExternalFileSync 订阅处理。
@@ -71,16 +71,20 @@ function outsideTabsKey(tabs: readonly EditorTab[], root: string | null): string
   return out;
 }
 
-/** 各编辑器组的活动 tab 中工作区外的文件路径(拼接串,去重)。 */
+/**
+ * 各编辑器组的活动 tab 中工作区外的文件路径(拼接串,去重)。textOnly:只要内容是文本的(按 tab 的内容类别 holdsImageFingerprint,
+ * 不按扩展名:改名 / 另存为后内容是文本的 .png 照样 watch,内容是图片指纹的 .txt 不申请,见 EditorTab.contentKind)。
+ */
 function visibleOutsideKey(
   s: Parameters<typeof editorGroupsOf>[0],
   root: string | null,
+  textOnly = false,
 ): string {
   const seen = new Set<string>();
   for (const g of editorGroupsOf(s)) {
     if (g.activeTabId === null) continue;
     const tab = s.tabs.find((t) => t.id === g.activeTabId);
-    if (tab && isOutside(tab, root)) seen.add(tab.filePath);
+    if (tab && isOutside(tab, root) && !(textOnly && holdsImageFingerprint(tab))) seen.add(tab.filePath);
   }
   return [...seen].join(SEP);
 }
@@ -102,7 +106,8 @@ function useOutsideWorkspaceFileWatch(root: string | null): void {
   const openKey = useEditorStore((s) => outsideTabsKey(s.tabs, root));
   const visibleKey = useEditorStore((s) => visibleOutsideKey(s, root));
   const visible = useMemo(() => splitKey(visibleKey), [visibleKey]);
-  const watched = useMemo(() => new Set([...visible].filter((p) => !isImagePreviewPath(p))), [visible]);
+  const watchedKey = useEditorStore((s) => visibleOutsideKey(s, root, true));
+  const watched = useMemo(() => splitKey(watchedKey), [watchedKey]);
   // 获焦 / 重新可见时对先前被拒 / 失败(未装上)的再申请一次;否则要等可见集合本身变化才重试。
   const retryUninstalled = useFsWatcher(watched, noop, undefined, FILE_WATCH_API);
 

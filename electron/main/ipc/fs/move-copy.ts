@@ -123,19 +123,28 @@ export async function moveEntry(
 
 /**
  * 按字节把文件 src 复制到 dest,dest 已存在则覆盖(编辑器「另存为」图片等只读查看器 tab:覆盖已由保存对话框确认)。
- * dest 是符号链接 → 写穿到链接目标(同编辑器保存,copyFile 跟随链接);src 与 dest 是同一个文件(同 dev + ino,如经链接 /
- * 大小写不同的拼写)→ 不动(不依赖 copyFile 自身对同一文件的处理)。
+ * dest 是符号链接 → 写穿到链接目标(同编辑器保存,copyFile 跟随链接;链接目标只读照常报错);src 与 dest 是同一个文件(同 dev + ino,
+ * 如经链接 / 大小写不同的拼写)→ 不动(不依赖 copyFile 自身对同一文件的处理)。dest 是普通文件但打不开写(只读,EACCES / EPERM)
+ * → 删掉再复制(目录可写即成功)。
  *
  * Ported from microsoft/vscode src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewSaveAs.ts(`saveMediaFileAs`:
- * `fileService.copy(resource, target, true)`,目标即原文件时不复制)。差异:VSCode 覆盖时先删目标再复制(链接被替换);
- * 这里沿用编辑器保存的写穿口径。
+ * `fileService.copy(resource, target, true)`,目标即原文件时不复制;fileService.doMoveCopy 覆盖时先 `del(target)` 再复制)。
+ * 差异:VSCode 一律先删目标(链接被替换);这里先原地复制(沿用编辑器保存的写穿口径),只在普通文件原地写不进时才删。
  */
 async function copyFileReplacing(srcPath: string, destPath: string): Promise<void> {
   try {
     const src = await stat(srcPath);
     const dest = await stat(destPath).catch(() => null);
     if (dest !== null && dest.dev === src.dev && dest.ino === src.ino) return;
-    await copyFile(srcPath, destPath);
+    try {
+      await copyFile(srcPath, destPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (dest === null || (code !== 'EACCES' && code !== 'EPERM')) throw err;
+      if (!(await lstat(destPath)).isFile()) throw err;
+      await rm(destPath);
+      await copyFile(srcPath, destPath);
+    }
   } catch (err) {
     throw fsError(mapNodeErrnoCode(err), `copy failed: ${srcPath} → ${destPath}`);
   }

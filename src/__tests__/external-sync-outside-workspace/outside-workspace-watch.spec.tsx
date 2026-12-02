@@ -141,6 +141,27 @@ describe('工作区外文件的外部修改同步', () => {
     expect(fs.watchFile).not.toHaveBeenCalled();
   });
 
+  // 第 166 轮:此前按路径排除图片扩展名,内容是文本的 .png tab(脏文本 tab 改名 / 另存为成 .png,contentKind 'text')收不到实时同步。
+  it('按 tab 的内容类别决定:内容是文本的 .png 走 fs:watch-file 并自动重读;内容是图片指纹的 .txt 不申请', async () => {
+    const fs = installFs();
+    fs.seed('/pics/t.png', 'old');
+    useWorkspaceStore.setState({ root: '/proj' });
+    useEditorStore.setState({
+      tabs: [{ ...cleanTab('/pics/t.png'), contentKind: 'text' }, { ...cleanTab('/pics/q.txt', '1:2:3'), contentKind: 'image' }],
+      activeTabId: '/pics/t.png',
+    });
+    mount();
+    await flushMicrotasks(6);
+    expect(fs.watchFile).toHaveBeenCalledWith('/pics/t.png');
+    fs.write('/pics/t.png', 'new text');
+    await flushMicrotasks(6);
+    expect(content('/pics/t.png')).toBe('new text');
+
+    act(() => useEditorStore.setState({ activeTabId: '/pics/q.txt' }));
+    await flushMicrotasks(6);
+    expect(fs.watchFile).not.toHaveBeenCalledWith('/pics/q.txt');
+  });
+
   it('不可见的 tab 不 watch;切回时磁盘已变 → 重读;关闭全部释放', async () => {
     const fs = installFs();
     fs.seed('/out/a.log', 'A0');

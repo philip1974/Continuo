@@ -241,6 +241,38 @@ describe('图片 tab 另存为 = 按字节复制原文件', () => {
     expect(ids()).toEqual([P]);
   });
 
+  // 第 166 轮:此前目标 tab 被直接关掉,未保存的修改丢失、无提示。VSCode saveMediaFileAs 只按字节复制磁盘文件,目标的脏文本模型
+  // 不被替换,图片编辑器换成目标编辑器(显示该模型);之后保存按「磁盘已变」确认。
+  it('目标已在另一个 tab 打开且有未保存修改 → 复制到磁盘;目标 tab 的修改保留(仍脏),图片 tab 换成它(同位置、活动)', async () => {
+    const D = '/work/d.txt';
+    useEditorStore.setState({ tabs: [createTab(P, FP), tab(D, 'unsaved edit', 'disk')], activeTabId: P });
+    const d = deps(D, undefined, async () => ({ ok: true, data: 'copied bytes' }));
+    expect(await saveTabAs(P, d)).toEqual({ ok: true, data: D });
+    expect(d.copyFile).toHaveBeenCalledWith(P, D);
+    expect(ids()).toEqual([D]);
+    expect(get(D)).toMatchObject({ content: 'unsaved edit', originalContent: 'disk', dirty: true });
+    expect(get(D)?.contentKind).toBeUndefined();
+    expect(useEditorStore.getState().activeTabId).toBe(D);
+  });
+
+  it('多编辑器组:图片 tab 所在组换成目标 tab(同位置),目标原在的组不变,目标的未保存修改保留', async () => {
+    const D = '/work/d.txt';
+    useEditorStore.setState({
+      tabs: [createTab(P, FP), tab(D, 'unsaved edit', 'disk'), tab('/work/c.ts', 'c')],
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: [P, '/work/c.ts'], activeTabId: P },
+        { id: 'editor:2', tabIds: ['/work/c.ts', D], activeTabId: '/work/c.ts' },
+      ],
+      activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+      activeTabId: P,
+    });
+    await saveTabAs(P, deps(D));
+    const s = useEditorStore.getState();
+    expect(s.groups.map((g) => g.tabIds)).toEqual([[D, '/work/c.ts'], ['/work/c.ts', D]]);
+    expect(s.groups.map((g) => g.activeTabId)).toEqual([D, '/work/c.ts']);
+    expect(get(D)).toMatchObject({ content: 'unsaved edit', dirty: true });
+  });
+
   it('另存为非位图扩展名:按文本读到 → 换成文本 tab;读不成(二进制)→ 仍是图片视图(内容类别标记为 image)', async () => {
     const T = '/work/q.txt';
     const d = deps(T, undefined, async () => ({ ok: false, code: 'FS_NOT_UTF8', message: 'bin' }));

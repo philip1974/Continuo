@@ -8,7 +8,8 @@
 
 ## 行为
 
-- **可见** = 各编辑器组的活动 tab。可见的工作区外文件(无标题文件、图片除外)经 `fs:watch-file` 让 main 监视其父目录;
+- **可见** = 各编辑器组的活动 tab。可见的工作区外文件(无标题文件、图片除外;图片按 tab 的内容类别 `holdsImageFingerprint`
+  判定,不按扩展名 —— 内容是文本的 `.png` tab 照样 watch,内容是图片指纹的 `.txt` 不申请,第 166 轮)经 `fs:watch-file` 让 main 监视其父目录;
   切走 / 关闭 tab 即 `fs:unwatch-file` 释放。工作区内的文件不走这条路(工作区根 watcher 覆盖)。
 - main 只接受**本窗口经 `fs:read-file` 读过、或经 `fs:write-file` 写成功的文件**(main 自己记账;后者是另存为到工作区外的
   新路径 —— 写成功同样证明本窗口拥有该路径。`fs:write-file` 只由编辑器写盘调用,插件写文件走 `plugin-fs:write-file`,借不到登记),路径须是规范的绝对路径(含 `..` 等拒绝);对父目录装
@@ -35,6 +36,6 @@
 | File | 覆盖 |
 |---|---|
 | `watch-file-main.spec.ts` | 只接受本窗口读过 / 写成功(另存为)的规范路径,写失败 / 别的窗口写的不算;非递归父目录 watcher + 带文件名广播;同目录引用计数;reload / 关窗释放;数量上限 |
-| `outside-workspace-watch.spec.tsx` | 工作区外 / 无文件夹时外部修改自动重读;工作区内 / 无标题 / 图片不 watch;不可见不 watch、切回补读、未变不读;获焦比对(含 popout 子窗获焦,子窗关闭后不再监听);watch 失败后获焦 / 重新可见重试 |
+| `outside-workspace-watch.spec.tsx` | 工作区外 / 无文件夹时外部修改自动重读;工作区内 / 无标题 / 图片不 watch(按内容类别:文本内容的 `.png` watch、图片指纹的 `.txt` 不 watch);不可见不 watch、切回补读、未变不读;获焦比对(含 popout 子窗获焦,子窗关闭后不再监听);watch 失败后获焦 / 重新可见重试 |
 
 e2e:`tests/e2e/external-sync-outside-workspace.spec.ts`(真实 watcher:工作区外日志被追加约 1s 内显示;无文件夹同样;切回后内容已更新)。

@@ -12,6 +12,7 @@ import { useExternalFileSync } from '../../panels/Editor/useExternalFileSync';
 import { focusPanelContent } from '../../shell/dock/panel-focus';
 import type { DockviewPanelApi } from 'dockview-react';
 import { t } from '../../i18n';
+import { localizeErrorByCode } from '../../lib/localize-error';
 import { detectPlatform } from '../../plugins/command-palette/format-hotkey';
 
 const MOD = detectPlatform() === 'mac' ? { metaKey: true } : { ctrlKey: true };
@@ -188,15 +189,38 @@ describe('改名改变了查看器类型', () => {
     expect(screen.getByTestId('code-editor')).toBeTruthy();
   });
 
-  it('图片 tab 改名为 .txt 但内容不是文本(二进制)→ 仍是图片视图,不把指纹当文本', async () => {
+  // 第 166 轮:此前仍按图片读 a.txt,主进程按扩展名拒绝 → 只显示「无法加载图片:拒绝访问」。VSCode 按新资源重新解析:.txt 进文本
+  // 编辑器,二进制显示「二进制或编码不受支持」占位。
+  it('图片 tab 改名为 .txt 但内容不是文本(二进制)→ 显示「二进制 / 编码不受支持,无法在文本编辑器中打开」,不把指纹当文本', async () => {
     renderHook(() => useExternalFileSync());
     await openAndRender();
     act(() => useEditorStore.getState().renamePath(PATH, '/w/a.txt'));
     await flush();
     expect(useEditorStore.getState().tabs.find((x) => x.id === '/w/a.txt')?.contentKind).toBe('image');
     expect(screen.queryByTestId('code-editor')).toBeNull();
+    expect(await screen.findByText(localizeErrorByCode('FS_NOT_UTF8', NOT_UTF8.message))).toBeTruthy();
+    expect(screen.queryByText(/拒绝访问|denied/i)).toBeNull();
+    expect(mocks.readImage).not.toHaveBeenCalledWith('/w/a.txt');
     expect(await saveFile('/w/a.txt', editorFileDeps)).toEqual({ ok: true, data: undefined });
     expect(mocks.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('改名为 .txt 时二进制、之后磁盘内容变成文本(外部修改)→ 换成文本编辑器显示该文本', async () => {
+    renderHook(() => useExternalFileSync());
+    await openAndRender();
+    act(() => useEditorStore.getState().renamePath(PATH, '/w/a.txt'));
+    await flush();
+    await screen.findByText(localizeErrorByCode('FS_NOT_UTF8', NOT_UTF8.message));
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'now text' });
+    mocks.stat.mockResolvedValue({ ok: true, data: { mtimeMs: 9, size: 8, ino: 7 } });
+    act(() => {
+      for (const cb of mocks.dirChanged) cb('/w', ['a.txt']);
+    });
+    await flush();
+    await flush();
+    expect(useEditorStore.getState().tabs.find((x) => x.id === '/w/a.txt')).toMatchObject({ content: 'now text', dirty: false });
+    expect(useEditorStore.getState().tabs.find((x) => x.id === '/w/a.txt')?.contentKind).toBeUndefined();
+    expect(screen.getByTestId('code-editor')).toBeTruthy();
   });
 
   it('干净的文本 tab 改名为 .png → 按图片重新读盘(stat 指纹),显示图片视图', async () => {

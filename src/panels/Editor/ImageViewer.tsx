@@ -14,17 +14,26 @@ import { basename } from '@/lib/path-cross';
 import { failureOf, type Failure } from '@/lib/failure-of';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
-import { IMAGE_MAX_SCALE, IMAGE_MIN_SCALE, MAX_IMAGE_PREVIEW_BYTES } from '../../../electron/shared/image-preview';
+import {
+  IMAGE_MAX_SCALE,
+  IMAGE_MIN_SCALE,
+  MAX_IMAGE_PREVIEW_BYTES,
+  previewImageMimeOf,
+} from '../../../electron/shared/image-preview';
+import { useEditorStore } from '@/stores/editor.store';
+import { readEncodingOf } from './editor-encoding';
 import { registerEditorFocus } from './editor-focus-registry';
 import { registerEditorRootRebind } from './editor-root-registry';
 import { useEditorGroupId } from './editor-group-context';
 import { imageViewStateOf, saveImageViewState } from './editor-view-state-cache';
-import { formatBinarySize } from './editor-image';
+import { formatBinarySize, readEditorFile } from './editor-image';
 
 type LoadState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'ok'; readonly url: string; readonly size: number }
   | { readonly kind: 'error'; readonly failure: Failure }
+  /** 路径不是图片扩展名、按文本也读不成(见 effect)。 */
+  | { readonly kind: 'text-error'; readonly failure: Failure }
   | { readonly kind: 'decode-error' };
 
 // 棋盘格:两种相邻 surface token,8px 格(VSCode 同尺寸)。
@@ -101,6 +110,27 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
 
   useEffect(() => {
     let live = true;
+    if (previewImageMimeOf(filePath) === null) {
+      // 图片 tab 改名 / 另存为到不是图片的扩展名、按文本读不成(见 EditorTab.contentKind;主进程不按图片读这种扩展名)。照 VSCode 按
+      // 新资源重新解析:按文本读,读到 → 换成文本内容(清除内容类别标记,EditorPanel 换文本编辑器);读不成 → 显示原因(二进制 /
+      // 编码不受支持等,同 VSCode 二进制占位)。外部修改换 reloadKey 时再读一次。
+      readEditorFile(coApi.fs, filePath).then(
+        (r) => {
+          if (!live) return;
+          if (r.ok) {
+            useEditorStore
+              .getState()
+              .reloadFromDisk(tabId, r.data, r.realPath, { encoding: readEncodingOf(r), resetContentKind: true });
+          } else setState({ kind: 'text-error', failure: r });
+        },
+        (err: unknown) => {
+          if (live) setState({ kind: 'text-error', failure: failureOf(err) });
+        },
+      );
+      return () => {
+        live = false;
+      };
+    }
     // 已在显示图片 = 重新读图:读失败保留旧图,新图解码后才替换
     const reload = stateRef.current.kind === 'ok';
     coApi.fs.readImage(filePath).then(
@@ -123,7 +153,7 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
     return () => {
       live = false;
     };
-  }, [filePath, reloadKey]);
+  }, [tabId, filePath, reloadKey]);
 
   // 打开 / 关闭其它 tab 后的焦点落点(同 CodeEditor / Milkdown 登记聚焦句柄)
   const groupId = useEditorGroupId();
@@ -285,6 +315,8 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
       state.failure.code === ERROR_CODES.FS_FILE_TOO_LARGE
         ? t('editor.image.too_large', { max: MAX_LABEL })
         : t('editor.image.load_failed', { reason: localizeErrorByCode(state.failure.code, state.failure.message) });
+  } else if (state.kind === 'text-error') {
+    message = localizeErrorByCode(state.failure.code, state.failure.message);
   } else if (state.kind === 'decode-error') {
     message = t('editor.image.decode_failed');
   } else if (state.kind === 'loading') {

@@ -552,22 +552,26 @@ export function unsavedTabsReplacedByMoves(
  * 另存为后的 tab 状态(VSCode 另存为替换原编辑器,不留两个;BDD: src/__tests__/editor-save-as/):tab `oldId` 换成新路径
  *(id = filePath = newPath,内容 / 脏态保留,已删除标记与符号链接目标清除,派生缓存按新路径重算);已打开着的另一个
  * newPath tab 关闭(用户已在系统对话框确认覆盖该文件,它的内容由这次写入取代)。活动 tab 跟随;被关的是活动 tab → 换成本 tab。
- * oldId 不存在 → 不变。
+ * keep 给出时(图片另存为复制到有未保存修改的已开目标,见 save-as):原 tab 的位置换成 keep 这个目标 tab 本身(内容 / 脏态不变),
+ * 目标原来的位置去掉。oldId 不存在 → 不变。
  */
 export function getStateAfterRetargetingTab(
   tabs: EditorTab[],
   activeTabId: string | null,
   oldId: string,
   newPath: string,
+  keep?: EditorTab,
 ): CloseTabResult {
   const idx = findEditorTabIndexById(tabs, oldId);
   if (idx < 0 || oldId === newPath) return { tabs, activeTabId };
   const t = tabs[idx]!;
   const { orphaned: _o, realPath: _r, pluginOpenedPath: _p, savedGen: _s, ...rest } = withContentKindAt(t, newPath);
-  const moved = withMilkdownUnsafe(
-    { ...rest, id: newPath, filePath: newPath, milkdownTooLarge: computeMilkdownTooLarge(newPath, t.content) },
-    false,
-  );
+  const moved =
+    keep ??
+    withMilkdownUnsafe(
+      { ...rest, id: newPath, filePath: newPath, milkdownTooLarge: computeMilkdownTooLarge(newPath, t.content) },
+      false,
+    );
   const next: EditorTab[] = [];
   for (const x of tabs) {
     if (x === t) next.push(moved);
@@ -924,8 +928,10 @@ type EditorState = {
   /**
    * 另存为写盘成功后调用:tab oldId 换到 newPath(各组同位置;组内 MRU / 视图状态随之迁移;已开着的 newPath tab 关闭,
    * 见 getStateAfterRetargetingTab)。不发路径变更通知 —— 原文件仍在原处(搜索结果 / 最近打开不改写)。
+   * opts.keepDirtyTarget:已开着的 newPath tab 有未保存修改时不关它,而是由它替换原 tab(图片另存为只复制磁盘文件,VSCode 不替换
+   * 目标的脏文本模型);视图状态不迁移(目标保留自己的)。
    */
-  retargetTab: (oldId: string, newPath: string) => void;
+  retargetTab: (oldId: string, newPath: string, opts?: { readonly keepDirtyTarget?: boolean }) => void;
   /**
    * 外部修改时调用:非 dirty tab 同步 content+originalContent;dirty 跳过。realPath = 本次读盘
    * 结果的符号链接真实目标(缺省 = 非链接,移除旧值)。
@@ -2086,13 +2092,15 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     emitPathChange({ kind: 'moved', oldPath, newPath });
   },
 
-  retargetTab: (oldId, newPath) => {
+  retargetTab: (oldId, newPath, opts) => {
     const pre = get();
     if (oldId === newPath || findEditorTabIndexById(pre.tabs, oldId) < 0) return;
-    flushEditorWriteBacks([oldId]);
-    renameEditorViewStates([[oldId, newPath]], liveEditorViewsOf);
+    flushEditorWriteBacks(opts?.keepDirtyTarget === true ? [oldId, newPath] : [oldId]);
+    const target = opts?.keepDirtyTarget === true ? get().tabs.find((t) => t.id === newPath) : undefined;
+    const keep = target?.dirty === true ? target : undefined;
+    if (keep === undefined) renameEditorViewStates([[oldId, newPath]], liveEditorViewsOf);
     const change = (tabs: EditorTab[], active: string | null): CloseTabResult =>
-      getStateAfterRetargetingTab(tabs, active, oldId, newPath);
+      getStateAfterRetargetingTab(tabs, active, oldId, newPath, keep);
     set((s) => {
       const base = isMultiGroup(s) ? applyDocChangeToGroups(s, change) : applyTabStateChange(s, change(s.tabs, s.activeTabId));
       // 组内最近使用顺序里的旧 id 换成新 id(原有的 newPath 条目去掉),关闭活动 tab 后的接替顺序不变
