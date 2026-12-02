@@ -576,6 +576,25 @@ describe('程序输出:环形缓冲 + 合批推送 + read_output', () => {
     });
   });
 
+  // 第 161 轮 A1 #2:此前单条按 16 KiB 只留开头 —— 结尾换行丢失(下一条被拼进同一行)、同一事件后面的行整行丢失且无标记
+  it('单条超过 16 KiB 按行截断:保留每行结尾换行、截短的行标「…」、后面的行不丢;中间省略的行以一行「…」标出', async () => {
+    const { service, launch } = setup();
+    const { sessionId, client } = await launch(7);
+    client.emit('output', { category: 'stdout', output: `${'B'.repeat(20_000)}\n` });
+    client.emit('output', { category: 'stdout', output: `${'A'.repeat(20_000)}\nSECOND\n` });
+    const many = Array.from({ length: 3000 }, (_, i) => `line ${i}\n`).join('');
+    client.emit('output', { category: 'stdout', output: many });
+    const [b, a, m] = service.readOutput(sessionId, { sinceSeq: 0, maxBytes: 1 << 20 }).entries.map((e) => e.output);
+    for (const out of [b!, a!, m!]) expect(new TextEncoder().encode(out).length).toBeLessThanOrEqual(16 * 1024);
+    expect(b).toMatch(/^B+…\n$/);
+    expect(a).toMatch(/^A+…\nSECOND\n$/);
+    const lines = m!.split(/(?<=\n)/);
+    expect(lines[0]).toBe('line 0\n');
+    expect(lines.at(-1)).toBe('line 2999\n');
+    expect(lines.filter((l) => l === '…\n')).toHaveLength(1);
+    expect(lines.every((l) => l === '…\n' || /^line \d+\n$/.test(l))).toBe(true);
+  });
+
   it('read_output:since_seq 增量读、max_bytes 截断(至少一条,单条超限截短)、has_more', async () => {
     const { service, launch } = setup();
     const { sessionId, client } = await launch(7);

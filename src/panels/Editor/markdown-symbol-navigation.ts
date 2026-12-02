@@ -111,6 +111,13 @@ export function currentSymbolOrdinal(target: SymbolTarget, outline: MarkdownOutl
   return -1;
 }
 
+/** 光标位置(大纲「跟随光标」据此在光标移动后跟随,同节内移动也算);预览 / 无光标 → null。 */
+export function symbolCursorOf(target: SymbolTarget): number | null {
+  if (target.kind === 'codemirror') return target.view.state.selection.main.head;
+  if (target.kind === 'milkdown') return target.handle.cursor();
+  return null;
+}
+
 /** 进入选择器时记下的视图状态(取消时恢复)。 */
 export interface SymbolTargetSnapshot {
   readonly restore: () => void;

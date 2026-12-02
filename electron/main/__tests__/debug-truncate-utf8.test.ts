@@ -2,6 +2,7 @@
 // 单值 ~1.3ms,一次 variables 请求可阻塞 main 50–90ms)。改为逐码元累加字节;输出须与旧实现逐字相同。
 import { describe, expect, it } from 'vitest';
 import { truncateUtf8 } from '../../shared/utf8-byte-length';
+import { truncateDebugOutput } from '../../shared/debug-output-truncate';
 
 function reference(value: string, maxBytes: number): { value: string; truncated: boolean } {
   if (Buffer.byteLength(value, 'utf8') <= maxBytes) return { value, truncated: false };
@@ -49,5 +50,54 @@ describe('truncateUtf8', () => {
       Buffer.byteLength = orig;
     }
     expect(calls).toBeLessThanOrEqual(1);
+  });
+});
+
+// 调试输出单条按行截断(第 161 轮 A1 #2)
+describe('truncateDebugOutput', () => {
+  const bytes = (s: string): number => Buffer.byteLength(s, 'utf8');
+
+  it('未超限原样返回;超限时结果 ≤ 上限、首尾行在、行结构保留(每行要么原样、要么原行开头 + …,省略处一行 …)', () => {
+    let seed = 7;
+    const rand = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed % n;
+    };
+    const alphabet = ['a', 'é', '中', '😀', '\r'];
+    for (let round = 0; round < 300; round++) {
+      const count = 1 + rand(30);
+      const lines = Array.from({ length: count }, (_, i) => {
+        const body = Array.from({ length: rand(i % 5 === 0 ? 400 : 40) }, () => alphabet[rand(alphabet.length)]).join('');
+        return i < count - 1 || rand(2) === 0 ? `${body}\n` : body;
+      });
+      const text = lines.join('');
+      const max = 16 + rand(600);
+      const out = truncateDebugOutput(text, max);
+      if (bytes(text) <= max) {
+        expect(out).toBe(text);
+        continue;
+      }
+      expect(bytes(out)).toBeLessThanOrEqual(max);
+      expect(out.endsWith('\n')).toBe(text.endsWith('\n'));
+      const outLines = out.split(/(?<=\n)/);
+      let cursor = 0;
+      for (const line of outLines) {
+        if (line === '…\n' && !lines.slice(cursor).includes(line)) continue;
+        const idx = lines.findIndex((orig, i) => {
+          if (i < cursor) return false;
+          if (orig === line) return true;
+          const nl = orig.endsWith('\n') ? '\n' : '';
+          return line.endsWith(`…${nl}`) && orig.startsWith(line.slice(0, line.length - 1 - nl.length));
+        });
+        expect(idx).toBeGreaterThanOrEqual(0);
+        cursor = idx + 1;
+      }
+    }
+  });
+
+  it('单行超长:留开头 + … + 原有换行;多行时后面的短行保留', () => {
+    expect(truncateDebugOutput(`${'B'.repeat(100)}\n`, 20)).toBe(`${'B'.repeat(16)}…\n`);
+    expect(truncateDebugOutput('B'.repeat(100), 20)).toBe(`${'B'.repeat(17)}…`);
+    expect(truncateDebugOutput(`${'A'.repeat(100)}\nSECOND\n`, 30)).toBe(`${'A'.repeat(19)}…\nSECOND\n`);
   });
 });

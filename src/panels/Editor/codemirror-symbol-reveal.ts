@@ -96,6 +96,8 @@ export function clearSymbolHighlight(view: EditorView): void {
 /**
  * 确认定位:光标到标题开头(section = 选中整节,光标在节末);center = 标题行居中;nearTopIfOutside = 目标在视口内不滚,
  * 否则滚到靠上(VSCode NearTopIfOutsideViewport)。
+ * nearTopIfOutside 先落选区、再按落选区后的布局判断:光标进折叠区会展开折叠(codeFolding),标题的位置要按展开后算
+ *(VSCode 同样先 setSelection 再按实际布局 reveal);落选区前量会量到折叠占位行,误判为在视口内而不滚。
  */
 export function revealSymbolSection(
   view: EditorView,
@@ -105,14 +107,14 @@ export function revealSymbolSection(
 ): void {
   const { start, end } = sectionBounds(view, fromLine, toLine);
   const head = opts.select === 'section' ? end : start;
-  let effects: StateEffect<unknown> | undefined;
-  if (opts.reveal === 'center') effects = EditorView.scrollIntoView(start, { y: 'center' });
-  else {
-    const boxTop = view.lineBlockAt(start).top;
-    const boxBottom = view.lineBlockAt(head).bottom;
-    const viewportTop = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
-    const top = nearTopIfOutsideScrollTop(viewportTop, view.scrollDOM.clientHeight, boxTop, boxBottom, view.defaultLineHeight);
-    if (top !== null) effects = EditorView.scrollIntoView(start, { y: 'start', yMargin: Math.max(0, boxTop - top) });
+  if (opts.reveal === 'center') {
+    view.dispatch({ selection: { anchor: start, head }, effects: EditorView.scrollIntoView(start, { y: 'center' }) });
+    return;
   }
-  view.dispatch({ selection: { anchor: start, head }, ...(effects ? { effects } : {}) });
+  view.dispatch({ selection: { anchor: start, head } });
+  const boxTop = view.lineBlockAt(start).top;
+  const boxBottom = view.lineBlockAt(head).bottom;
+  const viewportTop = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
+  const top = nearTopIfOutsideScrollTop(viewportTop, view.scrollDOM.clientHeight, boxTop, boxBottom, view.defaultLineHeight);
+  if (top !== null) view.dispatch({ effects: EditorView.scrollIntoView(start, { y: 'start', yMargin: Math.max(0, boxTop - top) }) });
 }

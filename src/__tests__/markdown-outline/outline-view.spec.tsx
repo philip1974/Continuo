@@ -165,7 +165,7 @@ describe('树', () => {
   });
 
   // 第 160 轮 B3:VSCode revealActiveElement → tree.reveal(item, 0.5) → expandTo 展开祖先并选中;不在可见区时滚到中央
-  it('折叠的节:光标进入其中的节 → 展开上级、选中该节、滚到中央;手动折叠不会被立刻展开回来', async () => {
+  it('折叠的节:光标进入其中的节 → 展开上级、选中该节、滚到中央;手动折叠后光标不动就不展开回来', async () => {
     const v = mountEditor();
     render(<OutlineSection />);
     await waitFor(() => expect(selectedLabel()).toBe('Setup'));
@@ -177,6 +177,19 @@ describe('树', () => {
     expect(labels()).toHaveLength(4);
     expect(useOutlineStore.getState().collapsed.size).toBe(0);
     expect(virt.scrollToIndex).toHaveBeenCalledWith(2, { align: 'center' }); // jsdom 无布局 → 视为不在可见区
+  });
+
+  // 第 161 轮 A1 #3:VSCode onDidChangeCursorPosition → 150ms 后 revealActiveElement,同节内移动光标同样跟随
+  it('同节内移动光标:150ms 后同样跟随(展开折叠的上级、选中当前节)', async () => {
+    const v = mountEditor();
+    render(<OutlineSection />);
+    await waitFor(() => expect(selectedLabel()).toBe('Setup'));
+    fireEvent.click(item('Intro').querySelector('span')!); // 箭头:折叠当前节的上级
+    expect(labels()).toEqual(['Intro', 'Usage']);
+    await moveCursor(v, 3); // 仍在 Setup 节内
+    expect(labels()).toEqual(['Intro', 'Usage']); // 防抖期间不动
+    await waitFor(() => expect(labels()).toHaveLength(4));
+    expect(selectedLabel()).toBe('Setup');
   });
 
   it('单击 → 编辑器定位到该标题、焦点留在大纲;记导航', async () => {
@@ -443,6 +456,7 @@ describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
     useEditorStore.getState().openTab(createTab(MD, DOC));
     const handle: MarkdownOutlineHandle = {
       currentHeading: vi.fn(() => 2),
+      cursor: vi.fn(() => null),
       revealHeading: vi.fn(() => true),
       snapshot: vi.fn(() => () => {}),
     };

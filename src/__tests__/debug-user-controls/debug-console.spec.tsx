@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { DebugViewEvent } from '../../../electron/shared/debug-view-channels';
-import { DEBUG_VIEW_OUTPUT_ENTRIES_MAX } from '../../../electron/shared/debug-view-channels';
+import { DEBUG_OUTPUT_ENTRY_BYTES_MAX, DEBUG_VIEW_OUTPUT_ENTRIES_MAX } from '../../../electron/shared/debug-view-channels';
+import { truncateDebugOutput } from '../../../electron/shared/debug-output-truncate';
 
 const h = vi.hoisted(() => ({
   events: [] as Array<(event: unknown) => void>,
@@ -199,6 +200,23 @@ describe('调试控制台', () => {
     const tail = useDebugStore.getState().sessions.get('s1')!.console!.at(-1)!.text;
     expect(tail.length).toBeLessThanOrEqual(MAX);
     expect(tail.slice(1)).toBe('😀'.repeat((tail.length - 1) / 2));
+  });
+
+  // 第 161 轮 A1 #2:main 按行截断超长单条后保留结尾换行 → 下一条另起一行(此前 `…BBBTHIRD` 拼在一行)
+  it('超长单条经 main 截断后仍以换行结尾:下一条输出另起一行,同一条里后面的行照样显示', () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    const first = truncateDebugOutput(`${'B'.repeat(20_000)}\n`, DEBUG_OUTPUT_ENTRY_BYTES_MAX);
+    const second = truncateDebugOutput(`${'A'.repeat(20_000)}\nSECOND\n`, DEBUG_OUTPUT_ENTRY_BYTES_MAX);
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: first }] });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 1, category: 'stdout', output: 'THIRD\n' }] });
+    emit({ type: 'output', sessionId: 's1', entries: [{ seq: 2, category: 'stdout', output: second }] });
+    const texts = useDebugStore.getState().sessions.get('s1')!.console!.map((l) => l.text);
+    expect(texts).toHaveLength(4);
+    expect(texts[0]).toMatch(/^B+…\n$/);
+    expect(texts[1]).toBe('THIRD\n');
+    expect(texts[2]).toMatch(/^A+…\n$/);
+    expect(texts[3]).toBe('SECOND\n');
   });
 
   it('会话结束后才到达的输出同样拼接不完整行', () => {

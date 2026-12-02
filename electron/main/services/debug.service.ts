@@ -234,6 +234,7 @@ export type { DebugScope, DebugStackFrame, DebugVariable } from '../../shared/de
 import { canSetBreakpointsIn, type DebugScope, type DebugStackFrame, type DebugVariable } from '../../shared/debug-view-channels';
 import { sleep, waitAtMost } from '../../shared/wait-at-most';
 import { truncateUtf8, utf8ByteLength } from '../../shared/utf8-byte-length';
+import { truncateDebugOutput } from '../../shared/debug-output-truncate';
 
 interface StopWaiter {
   readonly afterStopSeq: number;
@@ -2577,7 +2578,8 @@ export class DebugService {
 
   /**
    * DAP output 事件 → 环形缓冲(条数 / 字节双上限,丢最旧)+ 合批推给 renderer。telemetry 不是程序输出,不收;
-   * category 缺省按 DAP 规范为 console。去 ANSI、单条按字节上限截断。会话结束(terminated)后到达的输出照样进缓冲并
+   * category 缺省按 DAP 规范为 console。去 ANSI、单条按字节上限按行截断(保留每行结尾换行,截短 / 省略处标「…」,
+   * 见 truncateDebugOutput)。会话结束(terminated)后到达的输出照样进缓冲并
    * 推给 renderer(追加到保留的控制台):js-debug 程序崩溃时 child 先 terminated,父连接随后才发异常栈 —— VSCode
    * raw.onDidOutput 同样不看会话状态。会话拆除(teardown 移除 runtime)后不再收。
    */
@@ -2589,7 +2591,7 @@ export class DebugService {
     if (category === 'telemetry') return;
     const raw = stringField(body, 'output');
     if (raw === undefined || raw === '') return;
-    const output = truncateUtf8(stripAnsi(raw), DEBUG_OUTPUT_ENTRY_BYTES_MAX).value;
+    const output = truncateDebugOutput(stripAnsi(raw), DEBUG_OUTPUT_ENTRY_BYTES_MAX);
     if (output === '') return;
     const entry: DebugOutputEntry = { seq: runtime.nextOutputSeq, category: category.slice(0, 64), output };
     runtime.nextOutputSeq += 1;

@@ -5,6 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ activateWindow: vi.fn() }));
 vi.mock('@/shell/dock/main-window-focus', () => ({ activateWindow: h.activateWindow }));
 
+import { EditorState, type StateEffectType } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { codeFolding, foldEffect, foldedRanges } from '@codemirror/language';
+import { revealSymbolSection } from '@/panels/Editor/codemirror-symbol-reveal';
+
 import {
   __resetMarkdownOutlineForTest,
   createPmOutlineHandle,
@@ -211,6 +216,53 @@ describe('Milkdown 视图的大纲句柄', () => {
 
     expect(createPmOutlineHandle(() => null, () => scroller, false).currentHeading()).toBeNull();
     expect(createPmOutlineHandle(() => null, () => scroller, false).revealHeading(0, { focus: true, ...AT_START })).toBe(false);
+  });
+});
+
+// 第 161 轮 A1 #1:源码模式标题在折叠区里 —— 落选区前量到的是折叠占位行(在视口内)→ 不滚,随后光标进折叠区展开,标题被推出视口。
+// VSCode 先 setSelection 再按实际布局 NearTopIfOutsideViewport。jsdom 无布局:按 CodeMirror 估算行高,视口高 200。
+describe('源码模式(CodeMirror)大纲定位', () => {
+  const SRC = ['# Title', ...Array.from({ length: 100 }, (_, i) => (i === 58 ? '## Deep' : `body ${i}`))].join('\n'); // ## Deep 在第 60 行
+  // scrollIntoView 的效果类型未导出(typings 里 type 为内部字段):从一个实例上取
+  const scrollType = (EditorView.scrollIntoView(0) as unknown as { readonly type: StateEffectType<unknown> }).type;
+
+  function mountSource(): { readonly v: EditorView; readonly scrolls: number[] } {
+    const scrolls: number[] = [];
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const v = new EditorView({
+      state: EditorState.create({
+        doc: SRC,
+        extensions: [
+          codeFolding(),
+          EditorView.updateListener.of((u) => {
+            for (const tr of u.transactions) for (const e of tr.effects) if (e.is(scrollType)) scrolls.push(tr.state.selection.main.head);
+          }),
+        ],
+      }),
+      parent,
+    });
+    Object.defineProperty(v.scrollDOM, 'clientHeight', { configurable: true, value: 200 });
+    return { v, scrolls };
+  }
+
+  it('标题在折叠区里:展开折叠并滚到标题(按展开后的位置判断是否在视口内)', () => {
+    const { v, scrolls } = mountSource();
+    v.dispatch({ effects: foldEffect.of({ from: v.state.doc.line(1).to, to: v.state.doc.length }) });
+    expect(foldedRanges(v.state).size).toBe(1);
+    revealSymbolSection(v, 60, 101, { select: 'start', reveal: 'nearTopIfOutside' });
+    expect(foldedRanges(v.state).size).toBe(0);
+    expect(v.state.doc.lineAt(v.state.selection.main.head).number).toBe(60);
+    expect(scrolls).toEqual([v.state.doc.line(60).from]);
+    v.destroy();
+  });
+
+  it('标题在视口内(无折叠):只移光标、不滚', () => {
+    const { v, scrolls } = mountSource();
+    revealSymbolSection(v, 3, 3, { select: 'start', reveal: 'nearTopIfOutside' });
+    expect(v.state.doc.lineAt(v.state.selection.main.head).number).toBe(3);
+    expect(scrolls).toEqual([]);
+    v.destroy();
   });
 });
 

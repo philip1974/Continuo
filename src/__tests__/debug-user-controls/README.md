@@ -39,8 +39,14 @@
 
 ## 2. 调试控制台
 
-- main 订阅 DAP `output` 事件(telemetry 不收,category 缺省 console),去 ANSI、单条按 16 KiB 截断,按会话写入环形缓冲
+- main 订阅 DAP `output` 事件(telemetry 不收,category 缺省 console),去 ANSI、单条超过 16 KiB 按行截断
+  (`electron/shared/debug-output-truncate.ts`:每行结尾换行都保留,被截短的行留开头、换行前加 `…`;先从尾部收行、再从头部收,
+  中间放不下的行以一行 `…` 标出,不静默丢行;VSCode 不设单条上限,刻意差异),按会话写入环形缓冲
   (10000 条 / 2 MiB,丢最旧;seq 从 0 递增不回退),每 50ms 合批推 `output` 事件(会话结束 / 拆除前先推完)。
+  agent 的 `debug.read_output` 看到同样的截断结果(工具说明写明标记)。第 161 轮 A1:此前只留开头 16 KiB —— 结尾换行丢失,
+  下一条被控制台拼进同一行(`…BBBTHIRD`),同一条里后面的行整行丢失(e2e:真实 js-debug `console.log('B'.repeat(20000))`
+  后 `THIRD` 另起一行,`'A'.repeat(20000) + '\nSECOND'` 的 `SECOND` 照样显示)。与 renderer 的 64K 单行保留尾部互不冲突:
+  main 单条 ≤ 16 KiB 且保留换行,64K 只在多条未换行输出拼接时起作用。
 - 调试视图「调试控制台」页:显示最近 1000 行(更早的提示未显示),stdout 常规色、stderr / 求值失败错误色、console 类别警告色,
   且不只靠颜色:每行左侧 2px 竖条位,stderr / error 实线、console / important 虚线、stdout 透明占位(色觉差异 / 强制颜色下可辨;
   VSCode REPL 只靠颜色,刻意增强);

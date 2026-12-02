@@ -241,6 +241,7 @@ describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
     const restore = vi.fn();
     const handle: MarkdownOutlineHandle = {
       currentHeading: vi.fn(() => current),
+      cursor: vi.fn(() => null),
       revealHeading: vi.fn(() => true),
       snapshot: vi.fn(() => restore),
     };

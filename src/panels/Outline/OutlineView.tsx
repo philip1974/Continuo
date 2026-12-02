@@ -46,13 +46,15 @@ import {
   type MarkdownOutline,
 } from '@/panels/Editor/markdown-outline-model';
 import { onMarkdownOutlineHandlesChange } from '@/panels/Editor/markdown-outline-registry';
-import { currentSymbolOrdinal, resolveSymbolTarget, revealSymbol } from '@/panels/Editor/markdown-symbol-navigation';
+import { currentSymbolOrdinal, resolveSymbolTarget, revealSymbol, symbolCursorOf } from '@/panels/Editor/markdown-symbol-navigation';
 import { ancestorIdsOfOrdinal, buildOutlineRows, outlineKeyAction, rowIndexOfOrdinal, type OutlineRow } from './outline-model';
 import { useOutlineStore } from './outline-store';
 
 const ROW_HEIGHT = 22;
 /** 编辑时重解析的防抖(切换 tab 立即解析)。 */
 export const OUTLINE_REPARSE_DEBOUNCE_MS = 150;
+/** 光标位置变化后多久跟随(VSCode documentSymbolsOutline onDidChangeCursorPosition 同为 150ms)。 */
+export const OUTLINE_FOLLOW_CURSOR_DEBOUNCE_MS = 150;
 /** 树缩进(每级)。 */
 const INDENT_PX = 12;
 const CHEVRON_ICON = <ChevronDownIcon size={14} />;
@@ -249,9 +251,14 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
   return { groupId, data: { status: 'ready', fileName, outline: parsed.outline } };
 }
 
-/** 光标 / 视口所在的节(符号序号;-1 = 无)。监听各窗口的选区 / 按键 / 指针 / 滚动(按帧合并)与编辑器状态。 */
-function useCurrentOrdinal(enabled: boolean, groupId: string, outline: MarkdownOutline | null): number {
+/**
+ * 光标 / 视口所在的节(符号序号;-1 = 无)与「光标移动」计数(光标位置变了、停 150ms 后加一,同节内移动也算;
+ * VSCode documentSymbolsOutline onDidChangeCursorPosition → 150ms 后 onDidChange → outlinePane revealActiveElement)。
+ * 监听各窗口的选区 / 按键 / 指针 / 滚动(按帧合并)与编辑器状态。
+ */
+function useCurrentOrdinal(enabled: boolean, groupId: string, outline: MarkdownOutline | null): readonly [number, number] {
   const [ordinal, setOrdinal] = useState(-1);
+  const [cursorMoves, setCursorMoves] = useState(0);
   const popoutDocs = useSyncExternalStore(subscribePopoutDocuments, getPopoutDocuments);
   useEffect(() => {
     if (!enabled || !outline) {
@@ -259,9 +266,18 @@ function useCurrentOrdinal(enabled: boolean, groupId: string, outline: MarkdownO
       return;
     }
     let frame = 0;
+    let moveTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastCursor: number | null | undefined;
     const update = (): void => {
       frame = 0;
-      setOrdinal(currentSymbolOrdinal(resolveSymbolTarget(groupId), outline));
+      const target = resolveSymbolTarget(groupId);
+      setOrdinal(currentSymbolOrdinal(target, outline));
+      const cursor = symbolCursorOf(target);
+      if (lastCursor !== undefined && cursor !== null && cursor !== lastCursor) {
+        clearTimeout(moveTimer);
+        moveTimer = setTimeout(() => setCursorMoves((n) => n + 1), OUTLINE_FOLLOW_CURSOR_DEBOUNCE_MS);
+      }
+      lastCursor = cursor;
     };
     const schedule = (): void => {
       if (frame === 0) frame = requestAnimationFrame(update);
@@ -277,6 +293,7 @@ function useCurrentOrdinal(enabled: boolean, groupId: string, outline: MarkdownO
     update();
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
+      clearTimeout(moveTimer);
       for (const doc of docs) {
         for (const type of events) doc.removeEventListener(type, schedule);
         doc.removeEventListener('scroll', schedule, true);
@@ -285,7 +302,7 @@ function useCurrentOrdinal(enabled: boolean, groupId: string, outline: MarkdownO
       offHandles();
     };
   }, [enabled, groupId, outline, popoutDocs]);
-  return ordinal;
+  return [ordinal, cursorMoves];
 }
 
 function OutlineBody({ id }: { readonly id: string }) {
@@ -318,7 +335,7 @@ function OutlineBody({ id }: { readonly id: string }) {
     useOutlineStore.getState().collapseAll(model.collapsibleIds);
   }, [collapseAllRequest, model]);
 
-  const current = useCurrentOrdinal(visible, groupId, outline);
+  const [current, cursorMoves] = useCurrentOrdinal(visible, groupId, outline);
   const currentRow = rowIndexOfOrdinal(model, current);
   const activeIndex = activeId === null ? -1 : (model.indexOf.get(activeId) ?? -1);
 
@@ -336,10 +353,10 @@ function OutlineBody({ id }: { readonly id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只随活动行位置变化;activeId 只用于识别跟随的滚动
   }, [activeIndex, virtualizer]);
 
-  // 跟随光标(VSCode outlinePane revealActiveElement,在大纲内容 / 光标变化与打开「跟随光标」时):展开当前节的上级(tree.reveal →
-  // expandTo),选中它;不在可见区时滚到中央(reveal(item, 0.5));过滤掉的落在最近的可见祖先。手动折叠当前节所在的上级不会立刻被
-  // 展开回来(只在光标 / 大纲变化时跟随)。展开与选中同步完成(按展开后的状态现算行:之后的按键不被迟到的选中覆盖);
-  // 滚动要等新行渲染 → 下一次渲染再做。
+  // 跟随光标(VSCode outlinePane revealActiveElement,在大纲内容变化、当前节变化、光标位置变化后 150ms(同节内移动也算)与打开
+  // 「跟随光标」时):展开当前节的上级(tree.reveal → expandTo),选中它;不在可见区时滚到中央(reveal(item, 0.5));过滤掉的落在
+  // 最近的可见祖先。手动折叠当前节所在的上级后,光标不动就不展开回来,光标一动(含同节内)就展开回来(VSCode 同)。
+  // 展开与选中同步完成(按展开后的状态现算行:之后的按键不被迟到的选中覆盖);滚动要等新行渲染 → 下一次渲染再做。
   const [followTick, setFollowTick] = useState(0);
   useEffect(() => {
     if (!followCursor || current < 0 || !outline) return;
@@ -353,7 +370,7 @@ function OutlineBody({ id }: { readonly id: string }) {
     s.setActiveId(followScrollRef.current);
     setFollowTick((n) => n + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在光标 / 大纲变化与打开「跟随光标」时跟随(VSCode 同),不随折叠 / 排序
-  }, [followCursor, current, outline]);
+  }, [followCursor, current, cursorMoves, outline]);
   const handledFollowRef = useRef(followTick);
   useEffect(() => {
     if (handledFollowRef.current === followTick) return;

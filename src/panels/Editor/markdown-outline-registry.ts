@@ -20,6 +20,8 @@ export interface MarkdownOutlineRevealOptions {
 export interface MarkdownOutlineHandle {
   /** 光标(编辑)/ 视口顶部(预览)所在的节:第几个标题;在第一个标题之前 → -1;未就绪 → null。 */
   currentHeading(): number | null;
+  /** 光标位置(编辑模式选区 head);预览(只读)/ 未就绪 → null。 */
+  cursor(): number | null;
   /** 定位到第 ordinal 个标题(滚动 / 光标见 opts)。没有该标题 / 未就绪 → false。 */
   revealHeading(ordinal: number, opts: MarkdownOutlineRevealOptions): boolean;
   /** 记下当前滚动位置与选区;返回恢复函数(选择器取消时回到原位置)。 */
@@ -209,6 +211,10 @@ export function createPmOutlineHandle(
       return readonly
         ? headingAtViewportTop(v.view, positions, v.scroller)
         : lastAtOrBefore(positions, v.view.state.selection.head);
+    },
+    cursor() {
+      const v = readonly ? null : live();
+      return v ? v.view.state.selection.head : null;
     },
     revealHeading(ordinal, { focus, select, reveal }) {
       const v = live();

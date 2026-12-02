@@ -331,6 +331,30 @@ test('大纲单击:标题在视口内不滚动;视口外滚到靠上', async ({ 
     .toBeLessThan(0.35);
 });
 
+// 第 161 轮 A1 #1:标题在折叠区里 —— 此前按折叠占位行判断「在视口内」不滚,随后光标进折叠区展开,标题被推出视口
+test('大纲单击折叠区里的标题:展开折叠并把标题滚进视口(靠上)', async ({ window, workspaceRoot }) => {
+  await openDoc(window, workspaceRoot);
+  await window.locator('.cm-content').click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.press(isMac ? 'Meta+Alt+BracketLeft' : 'Control+Shift+BracketLeft'); // 折叠「# Title」整节
+  await expect(window.locator('main .cm-foldPlaceholder')).toHaveCount(1);
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree).toBeVisible();
+  await window.getByRole('textbox', { name: FILTER }).fill('Section 40');
+  await tree.getByRole('treeitem', { name: 'Section 40', exact: true }).click();
+  await expect.poll(() => activeLine(window)).toBe('## Section 40');
+  await expect(window.locator('main .cm-foldPlaceholder')).toHaveCount(0);
+  const heading = window.locator('main .cm-line', { hasText: /^## Section 40$/ });
+  await expect.poll(() => inViewport(heading)).toBe(true);
+  expect(
+    await heading.evaluate((el) => {
+      const sc = el.closest('.cm-scroller')!.getBoundingClientRect();
+      return (el.getBoundingClientRect().top - sc.top) / sc.height;
+    }),
+  ).toBeLessThan(0.35);
+});
+
 test('popout 子窗里 ⇧⌘O:选择器画在子窗,Enter 跳转子窗的编辑器', async () => {
   test.setTimeout(120_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'ud-'));

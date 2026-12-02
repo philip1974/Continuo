@@ -66,12 +66,16 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      “在文档「x.md」中找不到符号”;过滤无匹配 →「没有匹配的符号」;
    - **当前节**:源码 / 编辑按光标、预览按视口顶部;加粗标出;开「跟随光标」(默认)时活动行跟随它(VSCode `outlinePane`
      revealActiveElement → `tree.reveal(item, 0.5)`:`expandTo` 逐级展开折叠的上级并选中当前节;当前节不在可见区时滚到中央,
-     看得见不滚;被过滤掉的落在最近的可见祖先)。只在光标 / 当前节、大纲内容变化与打开「跟随光标」时跟随:手动折叠当前节的上级
-     不会被立刻展开回来(第 160 轮 B3);
+     看得见不滚;被过滤掉的落在最近的可见祖先)。在当前节、大纲内容变化、打开「跟随光标」时,以及光标位置变化后 150ms 跟随
+     (VSCode `documentSymbolsOutline` `onDidChangeCursorPosition` → 150ms → `onDidChange` → revealActiveElement;**同节内移动光标
+     也跟随**,第 161 轮 A1 #3):手动折叠当前节的上级后光标不动就不展开回来,光标一动(含同节内)就展开回来并重新选中当前节
+     (第 160 轮 B3);
    - **单击** → 编辑器光标到标题开头,焦点留在大纲;**Enter** → 同上并聚焦编辑器;**双击** → 选中整节(标题行到节末;VSCode
      `documentSymbolsOutline.reveal(select)` 选中 `symbol.range`)并聚焦编辑器;**空格** → 定位不移焦点;展开 / 折叠只认箭头。
      滚动照 VSCode 大纲的 `NearTopIfOutsideViewport`:目标在视口内不滚,否则滚到靠上(上方留 max(5 行, 视口 20%),目标比视口高时
      顶对齐;`reveal-near-top.ts`);源码与 Milkdown 两种模式一致(此前源码模式总是居中、Milkdown 视口外居中,第 160 轮 B4);
+     源码模式先落光标(进折叠区会展开折叠)、再按展开后的布局判断是否滚动(VSCode 同样先 setSelection 再 reveal;第 161 轮 A1 #1:
+     此前按折叠占位行判断为在视口内不滚,展开后标题被推出视口);
    - **键盘**(同搜索结果树):↑↓ / Home / End / PageUp / PageDown 移动,→ 展开(已展开 → 第一个子项),← 折叠(已折叠 / 叶子 →
      上级);过滤框里 ↓ 进树,Esc 清空过滤;
    - **读屏**:`role=tree`(名称「大纲」)+ `aria-activedescendant`;`treeitem` 带 `aria-level` / `aria-expanded`(有子项时)/
