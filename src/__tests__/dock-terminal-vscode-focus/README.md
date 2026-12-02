@@ -30,7 +30,8 @@
    分屏)后的下一帧,按实际几何把每个组的活动 tab 滚入 tab 条可见区(比可见区还宽时对齐起点),不留在「⌄N」溢出菜单里
    看不到(dockview 只在激活那一刻按未布局的宽度算一次)。滚入随即同步给 dockview 自绘滚动条,它随后的重算(窗口缩放
    时 tab 条 resize)不把 tab 条滚回原位。活动 tab(无论组里几个 tab)最宽不超过 tab 条可见宽度,窄组里标题截断显示
-   省略号,而不是被 tab 条硬裁或整个被挤出。
+   省略号,而不是被 tab 条硬裁或整个被挤出。组移到 popout 子窗 / 收回(组 `onDidLocationChange`)后 tab 条改由所在窗口的
+   ResizeObserver 观察(主窗的观察者观察子窗元素要等主窗下一次渲染才派发)。
 5. **终端默认名本地化**(`terminal-title-i18n.spec.ts`):未命名终端 main 侧 `title` 仍存英文稳定名 `Terminal N`
    (MCP `list_sessions` 原样给 agent,契约不变),另记 `defaultTitleIndex: N`;renderer 按当前语言显示
    `panels.terminal.default_title`(「终端 N」/「터미널 N」/「Terminal N」),随语言切换更新(含内容未挂载的面板),

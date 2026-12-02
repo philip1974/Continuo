@@ -27,6 +27,7 @@ import { useLocale, useT } from '@/i18n/react';
 import { t, translateCount } from '@/i18n';
 import { coApi } from '@/lib/co-api';
 import { announce } from '@/lib/announce';
+import { usePanelHostWindow, type PanelLocationApi } from '@/shell/dock/panel-host-window';
 import { basename, isSameOrInsidePath } from '@/lib/path-cross';
 import { onWatchRestored } from '@/lib/fs-watch-restored';
 import { localizeErrorByCode } from '@/lib/localize-error';
@@ -518,9 +519,11 @@ const CHEVRON_DOWN = (
 export interface ConflictDiffPanelProps {
   /** dockview 面板 params(只由 openConflictCompare 带上;缺失 / 畸形 → 找不到文档,不渲染)。 */
   readonly params?: Partial<ConflictDiffParams>;
+  /** dockview 面板 api(经 PanelHost 传入):popout 弹出 / 收回后按所在窗口重新观察差异区宽度。 */
+  readonly api?: PanelLocationApi;
 }
 
-export function ConflictDiffPanel({ params }: ConflictDiffPanelProps) {
+export function ConflictDiffPanel({ params, api }: ConflictDiffPanelProps) {
   const tabId = typeof params?.tabId === 'string' ? params.tabId : '';
   const groupId = typeof params?.groupId === 'string' ? params.groupId : '';
   const tr = useT();
@@ -540,8 +543,10 @@ export function ConflictDiffPanel({ params }: ConflictDiffPanelProps) {
   const onChunksChanged = useCallback((count: number, current: number) => {
     setChunks((c) => (c.count === count && c.current === current ? c : { count, current }));
   }, []);
-  // 差异区宽度 → 并排 / 内联(挂载时同步量一次,首帧即是正确布局;之后随 ResizeObserver 切换)
+  // 差异区宽度 → 并排 / 内联(挂载时同步量一次,首帧即是正确布局;之后随 ResizeObserver 切换)。
+  // 用所在窗口的 ResizeObserver,面板换窗口(popout)后重建:主窗的观察者观察子窗里的元素要等主窗下一次渲染才派发。
   const bodyRef = useRef<HTMLDivElement>(null);
+  const hostWindow = usePanelHostWindow(api, bodyRef);
   const [layout, setLayout] = useState<ConflictDiffLayout | null>(null);
   const hasFile = filePath !== null;
   useLayoutEffect(() => {
@@ -549,11 +554,12 @@ export function ConflictDiffPanel({ params }: ConflictDiffPanelProps) {
     if (!el) return;
     const measure = () => setLayout((cur) => conflictDiffLayoutFor(el.getBoundingClientRect().width, cur ?? 'split'));
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
+    const RO = el.ownerDocument.defaultView?.ResizeObserver;
+    if (!RO) return;
+    const ro = new RO(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [hasFile]);
+  }, [hasFile, hostWindow]);
 
   const run = (choice: ConflictResolution): void => {
     if (busy) return;

@@ -16,6 +16,7 @@ import { OPEN_FOLDER_COMMAND } from '../../panels/Explorer/explorer-commands';
 import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
+import { makeChildDocument } from '../_helpers/child-document';
 
 let platformDesc: PropertyDescriptor | undefined;
 function setPlatform(value: string): void {
@@ -363,6 +364,51 @@ describe('EditorWelcome · 矮 / 窄空间', () => {
     const { container } = render(<EditorWelcome />);
     expect(container.querySelector('[data-welcome-icon]')!.className).not.toMatch(/\bhidden\b/);
     for (const li of container.querySelectorAll('li')) expect(li.hasAttribute('inert')).toBe(false);
+  });
+
+  // 空编辑器组移到 popout 子窗:只移动 DOM、不重挂。主窗的 ResizeObserver 观察子窗里的元素要等主窗下一次渲染才派发 →
+  // 所在窗口(hostWindow)变化后用子窗的 ResizeObserver 重新观察,子窗变矮即隐藏图标。
+  it('移到 popout 子窗后:子窗变矮 → 由子窗的 ResizeObserver 重新判断,图标隐藏', () => {
+    const height = { current: 800 };
+    stubGeometry((el) => {
+      if (el.matches('[data-welcome-icon]')) return { offsetHeight: 112 };
+      if (el.matches('[data-welcome-title]')) return { offsetHeight: 24 };
+      if (el.matches('[data-welcome-action]')) return { offsetHeight: 30 };
+      if (el.matches('[data-welcome-label]')) return { clientWidth: 80, scrollWidth: 80 };
+      if (el.querySelector(':scope > [data-welcome-icon]')) return { clientHeight: height.current, clientWidth: 600 };
+      return {};
+    });
+    const child = makeChildDocument();
+    const callbacks: Array<{ cb: () => void; el: Element | null }> = [];
+    const childWin = child.win as unknown as { ResizeObserver: unknown };
+    childWin.ResizeObserver = class {
+      private entry: { cb: () => void; el: Element | null };
+      constructor(cb: () => void) {
+        this.entry = { cb, el: null };
+        callbacks.push(this.entry);
+      }
+      observe(el: Element) {
+        this.entry.el = el;
+      }
+      disconnect() {
+        this.entry.el = null;
+      }
+    };
+    try {
+      const { container, rerender } = render(<EditorWelcome hostWindow={window} />);
+      const root = container.firstElementChild!;
+      expect(container.querySelector('[data-welcome-icon]')!.className).not.toMatch(/\bhidden\b/);
+      child.host.appendChild(container);
+      rerender(<EditorWelcome hostWindow={child.win} />);
+      height.current = 150;
+      act(() => {
+        for (const o of callbacks) if (o.el === root) o.cb();
+      });
+      expect(container.querySelector('[data-welcome-icon]')!.className).toMatch(/\bhidden\b/);
+    } finally {
+      cleanup();
+      child.dispose();
+    }
   });
 });
 

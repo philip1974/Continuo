@@ -12,7 +12,7 @@ import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { editorTab, openWorkspaceFile } from './helpers/editor';
-import { explorerTreeItem } from './helpers/explorer';
+import { expandTreeItem, explorerTreeItem } from './helpers/explorer';
 
 test.skip(process.platform !== 'darwin', 'hdiutil 仅 macOS');
 // hdiutil create / attach / detach 在负载下要几秒,夹具计入用例超时。
@@ -88,6 +88,29 @@ test('卷卸载再挂回:已删除标记清除、自动保存恢复;卸载期间
   // 自动保存恢复:继续输入后写盘
   await setContent(window, '# Vol\n\nafter remount\n');
   await expect.poll(() => readFile(readmePath, 'utf8'), { timeout: 10_000 }).toContain('after remount');
+});
+
+// 卸载时子孙目录的 watcher 先于根报告「找不到」:不能当作这些目录被删除而作废展开状态(挂回后应恢复),也不逐个报错。
+test('卷卸载再挂回:已展开的子目录保持展开、内容照常显示;卸载期间只显示根读取失败,不逐个报错', async ({ window, workspaceRoot }) => {
+  await mkdir(path.join(workspaceRoot, 'sub', 'deep'), { recursive: true });
+  await writeFile(path.join(workspaceRoot, 'sub', 'deep', 'inner.txt'), 'inner\n');
+  await waitForTestHooks(window);
+  await expect(explorerTreeItem(window, /^sub$/)).toBeVisible({ timeout: 15_000 });
+  await expandTreeItem(window, /^sub$/);
+  await expandTreeItem(window, /^deep$/);
+  await expect(explorerTreeItem(window, /^inner\.txt$/)).toBeVisible({ timeout: 10_000 });
+
+  detach();
+  await expect(window.getByText(ROOT_UNREADABLE).first()).toBeVisible({ timeout: 15_000 });
+  // 等子孙 watcher 事件与随后的重读都落定
+  await window.waitForTimeout(1_500);
+  await expect(window.getByText(ROOT_UNREADABLE)).toHaveCount(1);
+  await expect(window.locator('.toast[data-level="error"]')).toHaveCount(0);
+
+  attach();
+  await expect(explorerTreeItem(window, /^inner\.txt$/)).toBeVisible({ timeout: 15_000 });
+  await expect(explorerTreeItem(window, /^sub$/)).toHaveAttribute('aria-expanded', 'true');
+  await expect(explorerTreeItem(window, /^deep$/)).toHaveAttribute('aria-expanded', 'true');
 });
 
 test.describe('固定挂载点(卸载后挂载点目录仍在)', () => {

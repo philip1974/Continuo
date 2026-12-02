@@ -23,6 +23,7 @@ function resetTree(): void {
 type DirChangedCb = (p: string, files?: readonly string[], changeOnly?: boolean) => void;
 const h = vi.hoisted(() => ({
   cb: null as null | ((p: string, files?: readonly string[], changeOnly?: boolean) => void),
+  presenceCb: null as null | ((p: string) => void),
   notifyError: vi.fn(),
   announce: vi.fn(),
   // 不是目录的路径(目录被换成同名文件)
@@ -54,7 +55,10 @@ vi.mock('@/lib/co-api', () => ({
         return vi.fn();
       }),
       onWatchLost: vi.fn(() => vi.fn()),
-      onRootPresenceChanged: vi.fn(() => vi.fn()),
+      onRootPresenceChanged: vi.fn((cb: (p: string) => void) => {
+        h.presenceCb = cb;
+        return vi.fn();
+      }),
     },
     terminal: { create: vi.fn() },
   },
@@ -121,6 +125,7 @@ function expectSilent(container: HTMLElement): void {
 beforeEach(() => {
   resetTree();
   h.cb = null;
+  h.presenceCb = null;
   h.files = new Set();
   h.denied = new Set();
   h.notifyError.mockClear();
@@ -194,6 +199,34 @@ describe('FolderTree · 已加载的目录被删除 / 移走', () => {
     await settle();
     expect(listed('/work/a')).toBe(before);
     expectSilent(r.container);
+  });
+
+  it('根所在卷卸载(根及其下全部读不到)再挂回:卸载期间子目录不报错,展开状态保留,挂回后展开的子目录照常显示', async () => {
+    const r = await mountLoaded(['/work/a', '/work/a/sub']);
+    const saved = new Map(fsTree);
+    fsTree.clear();
+    // 卸载:子孙目录的 watcher 先报(从深到浅),最后才到根
+    act(() => {
+      h.cb!('/work/a/sub', undefined, false);
+      h.cb!('/work/a', undefined, false);
+    });
+    await settle();
+    act(() => h.cb!('/work', undefined, false));
+    await settle();
+    await waitFor(() => expect(r.container.textContent).toMatch(ERROR_ROW));
+    expect(h.notifyError).not.toHaveBeenCalled();
+    let expanded = useExplorerStore.getState().expandedPaths;
+    expect(expanded.has('/work/a')).toBe(true);
+    expect(expanded.has('/work/a/sub')).toBe(true);
+    // 挂回:根存在性变化 → 整树刷新
+    for (const [k, v] of saved) fsTree.set(k, v);
+    act(() => h.presenceCb!('/work'));
+    await settle();
+    await waitFor(() => expect(row(r.container, '/work/a/sub/x.ts')).not.toBeNull());
+    expanded = useExplorerStore.getState().expandedPaths;
+    expect(expanded.has('/work/a')).toBe(true);
+    expect(expanded.has('/work/a/sub')).toBe(true);
+    expect(h.notifyError).not.toHaveBeenCalled();
   });
 
   it('其它读取失败(拒绝访问)照常报告:展开着的目录后台刷新失败仍播报并显示错误行', async () => {

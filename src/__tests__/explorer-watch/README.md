@@ -121,8 +121,11 @@ macOS/Win 根目录 recursive watcher 对任意深度变更都上报其所在目
 或资源管理器内移到废纸篓):父目录事件点名它、它自己的 watcher、其下子项的事件都会触发对它的刷新,`listDir` 读到「找不到 / 不是目录」。
 此前走 invalidate → loader 再读失败 → 弹「无法读取 X:找不到文件」toast(已折叠)/ assertive 播报 + 错误行(展开中)。
 
-- watcher / 刷新触发的读取遇 `FS_NOT_FOUND` / `FS_NOT_DIRECTORY`(根目录除外,见 explorer-root-unavailable)→ 静默作废该路径及其下的
-  子项缓存、展开状态、读取失败记录与在途刷新,并刷新其父目录;不 toast、不播报、无错误行
+- watcher / 刷新触发的读取遇 `FS_NOT_FOUND` / `FS_NOT_DIRECTORY`(根目录除外,见 explorer-root-unavailable)→ 不报错,刷新其父目录;
+  父目录读到且不再把它列为目录时,静默作废该路径及其下的子项缓存、展开状态、读取失败记录与在途刷新;不 toast、不播报、无错误行
+- 父目录也读不到 → 再往上确认;一直到根都读不到(根所在卷卸载、根被移走:子孙目录的 watcher 先于根报告)→ 不作废任何展开状态,
+  只显示根读取失败;挂回后整树刷新,原来展开的子目录照常展开(e2e `explorer-volume-unmount.spec.ts`)。卷挂在固定目录上时卸载后
+  挂载点是读得到的空目录,子目录按已删除作废(VSCode 同样只看到目录不在)
 - 资源管理器内移到废纸篓 / 永久删除(`onPathsRemoved`)同改名 / 移动一样作废被删路径的缓存子项 → 之后点名它的事件不再读取它
 - 其它读取失败(拒绝访问等)与用户展开 / 重试时的读取失败照常经 loader 报告(错误行 + 播报 / 限流 toast)
 - 参考 VSCode `explorerService` onDidFilesChange:DELETED 只从父节点摘除(或刷新父节点),不重新解析已删除的目录、不报错

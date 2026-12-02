@@ -6,6 +6,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { DockviewApi } from 'dockview-react';
 import { revealActiveTab, trackActiveTabReveal } from '@/shell/dock/reveal-active-tab';
 import { createDock } from './dock-fixtures';
+import { makeChildDocument } from '../_helpers/child-document';
 
 const TAB_WIDTH = 80;
 
@@ -183,6 +184,60 @@ describe('trackActiveTabReveal(真实 dockview)', () => {
     const before = observed.get(list)!.size;
     tracker.dispose();
     expect(observed.get(list)!.size).toBe(before - 1);
+  });
+
+  // popout:组移到子窗只移动 DOM。主窗的 ResizeObserver 观察子窗里的 tab 条要等主窗下一次渲染才派发 → 组 location 变化后
+  // 用子窗的 ResizeObserver 重新观察。
+  it('组移到 popout 子窗后:由子窗的 ResizeObserver 观察 tab 条,尺寸变化后活动 tab 仍被滚入', async () => {
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const dock = createDock();
+    type Cb = () => void;
+    const recorder = (observed: Map<Element, Set<Cb>>) =>
+      class {
+        constructor(private readonly cb: Cb) {}
+        observe(el: Element) {
+          if (!observed.has(el)) observed.set(el, new Set());
+          observed.get(el)!.add(this.cb);
+        }
+        unobserve(el: Element) {
+          observed.get(el)?.delete(this.cb);
+        }
+        disconnect() {}
+      };
+    const childObserved = new Map<Element, Set<Cb>>();
+    vi.stubGlobal('ResizeObserver', recorder(new Map()));
+    const child = makeChildDocument();
+    (child.win as unknown as { ResizeObserver: unknown }).ResizeObserver = recorder(childObserved);
+    try {
+      const api = dock.api as DockviewApi;
+      for (const id of ['a', 'b', 'c', 'd']) api.addPanel({ id, component: 'x', title: id });
+      const tracker = trackActiveTabReveal(api);
+      const group = api.getPanel('a')!.group;
+      const list = group.element.querySelector<HTMLElement>('.dv-tabs-container')!;
+      stubGeometry(list, 400);
+      api.getPanel('d')!.api.setActive();
+      runFrames();
+      expect(list.scrollLeft).toBe(0);
+
+      child.host.appendChild(group.element);
+      group.model.location = { type: 'popout', getWindow: () => child.win, popoutUrl: '/popout.html' };
+      await Promise.resolve();
+      runFrames();
+      expect(childObserved.get(list)?.size).toBe(1);
+
+      stubGeometry(list, 100); // 子窗缩窄:tab 条变窄,活动 tab 落到可见区外
+      for (const cb of childObserved.get(list) ?? []) cb();
+      runFrames();
+      expect(list.scrollLeft).toBe(4 * TAB_WIDTH - 100);
+      tracker.dispose();
+      expect(childObserved.get(list)!.size).toBe(0);
+    } finally {
+      child.dispose();
+    }
   });
 });
 

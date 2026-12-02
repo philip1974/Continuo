@@ -32,7 +32,8 @@
   容器、不盖住 dock tab;先隐藏装饰图标(不压扁),再从末尾起整行隐藏放不下的快捷项;标签被键帽挤到不足约 3 字宽
   (且不是整条标签)的行整行隐藏,不只剩键帽。隐藏的行折叠为 0 高 + 不可见 + `inert`(不可聚焦);窗口变大后恢复。
   取舍算法 `welcome-fit.ts`(`welcome-fit.spec.ts`),组件接线(`editor-welcome.spec.tsx`),真实布局
-  (e2e `editor-welcome-small-space.spec.ts`:400×270、800×600 放大 +3)。
+  (e2e `editor-welcome-small-space.spec.ts`:400×270、800×600 放大 +3)。空编辑器组移到 popout 子窗后按子窗的
+  ResizeObserver 重新观察(所在窗口 `hostWindow` 变化时重建;主窗的观察者观察子窗元素要等主窗下一次渲染才派发)。
 
 ## 刻意差异(布局)
 

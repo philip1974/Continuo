@@ -12,6 +12,7 @@ import { publishEditorGroupNumbers } from '../../panels/Editor/editor-group-numb
 import { getLocale, notifyLocaleChange, setLocale } from '../../i18n';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { WORKBENCH_EDITOR_SHOW_TABS } from '../../plugins/settings/core-setting-specs';
+import { makeChildDocument } from '../_helpers/child-document';
 
 function tab(over: Partial<EditorTab>): EditorTab {
   return {
@@ -233,11 +234,14 @@ describe('EditorHeader — tab 栏溢出', () => {
     }
   });
 
-  /** 模拟 RO:只回调确实观察了尺寸变化元素的观察者(同浏览器);restore 还原全局 ResizeObserver。 */
-  function installTargetedResizeObserver() {
+  /**
+   * 模拟 RO:只回调确实观察了尺寸变化元素的观察者(同浏览器);restore 还原 ResizeObserver。
+   * win:装在哪个窗口(默认主窗;popout 子窗传子窗的 window)。
+   */
+  function installTargetedResizeObserver(win: { ResizeObserver: typeof ResizeObserver } = globalThis) {
     const observers: Array<{ cb: () => void; targets: Set<Element> }> = [];
-    const OriginalRO = globalThis.ResizeObserver;
-    globalThis.ResizeObserver = class {
+    const OriginalRO = win.ResizeObserver;
+    win.ResizeObserver = class {
       private entry: { cb: () => void; targets: Set<Element> };
       constructor(cb: () => void) {
         this.entry = { cb, targets: new Set() };
@@ -260,10 +264,53 @@ describe('EditorHeader — tab 栏溢出', () => {
           for (const o of observers) if (els.some((el) => o.targets.has(el))) o.cb();
         }),
       restore: () => {
-        globalThis.ResizeObserver = OriginalRO;
+        win.ResizeObserver = OriginalRO;
       },
     };
   }
+
+  // popout:组弹出到子窗只移动 DOM,不重挂组件。主窗的 ResizeObserver 观察子窗里的元素要等主窗下一次渲染才派发(主窗空闲
+  // 时 tab 变宽不滚入、渐隐不更新)→ 面板所在窗口(hostWindow)变化后按子窗的 ResizeObserver 重建观察。
+  it('编辑器组移到 popout 子窗后:用子窗的 ResizeObserver 观察,tab 变宽仍滚入、渐隐随之更新', () => {
+    const child = makeChildDocument();
+    const main = installTargetedResizeObserver();
+    const sub = installTargetedResizeObserver(child.win as unknown as { ResizeObserver: typeof ResizeObserver });
+    try {
+      const tabs = Array.from({ length: 10 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
+      useEditorStore.setState({ tabs, activeTabId: tabs[9]!.id });
+      const { container, rerender } = render(<EditorHeader onCloseRequest={vi.fn()} hostWindow={window} />);
+      const nav = container.querySelector('.wm-tab-nav') as HTMLElement;
+      const items = [...container.querySelectorAll<HTMLElement>('.wm-tab-nav-item')];
+      const tabWidth = { current: 100 };
+      nav.getBoundingClientRect = () => rect(0, 300);
+      items.forEach((el, i) => {
+        el.getBoundingClientRect = () => rect(i * tabWidth.current - nav.scrollLeft, tabWidth.current);
+      });
+      Object.defineProperty(nav, 'clientWidth', { configurable: true, value: 300 });
+      Object.defineProperty(nav, 'scrollWidth', { configurable: true, get: () => items.length * tabWidth.current });
+      act(() => useEditorStore.setState({ activeTabId: tabs[8]!.id }));
+      act(() => useEditorStore.setState({ activeTabId: tabs[9]!.id }));
+      expect(nav.scrollLeft).toBe(700);
+      // 弹出:DOM 移进子窗文档,随后面板所在窗口变为子窗
+      child.host.appendChild(container);
+      rerender(<EditorHeader onCloseRequest={vi.fn()} hostWindow={child.win} />);
+      expect(sub.observers.length).toBeGreaterThan(0);
+      // 子窗里 tab 变宽(主窗的观察者不派发):激活 tab 仍滚入
+      tabWidth.current = 112;
+      sub.resize(items);
+      expect(nav.scrollLeft).toBe(820);
+      // 滚到最左:子窗 tab 栏的滚动更新右渐隐
+      nav.scrollLeft = 0;
+      act(() => nav.dispatchEvent(new (child.win as unknown as typeof globalThis).Event('scroll')));
+      const right = container.querySelector('[data-testid="tab-overflow-fade-end"]') as HTMLElement;
+      expect(right.className).not.toContain('opacity-0');
+    } finally {
+      main.restore();
+      sub.restore();
+      cleanup();
+      child.dispose();
+    }
+  });
 
   // tab 宽度在提交之外变化(git 装饰字母出现、语言切换)时 tab 栏自身尺寸不变、只有内容宽变:只观察 tab 栏的
   // ResizeObserver 不会回调。

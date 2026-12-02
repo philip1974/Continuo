@@ -89,6 +89,11 @@ interface EditorHeaderProps {
    * 不提供则 tab 无右键菜单。
    */
   onCloseTabsRequest?: (ids: readonly string[]) => void;
+  /**
+   * 编辑器面板所在窗口(popout 弹出 / 收回后变化,见 EditorPanel)。变化后 tab 栏的尺寸 / 滚动观察按所在窗口重建 ——
+   * 主窗的 ResizeObserver 观察子窗里的元素,要等主窗下一次渲染才派发(主窗空闲时 tab 变宽不滚入、渐隐不更新)。
+   */
+  hostWindow?: Window | null;
 }
 
 const EMPTY_TAB_CHROME: TabChrome[] = [];
@@ -137,10 +142,13 @@ const TAB_FADE_BASE_CLASS_NAME =
  * 观察 tab 栏自身与其中每个 tab 的尺寸:tab 宽度在提交之外变化(git 装饰字母随状态出现 / 消失、界面语言切换后文案变宽)时
  * tab 栏自身尺寸不变、只有内容宽(scrollWidth)变,也要重算(VSCode 标签重绘后 layout → doLayoutTabsNonWrapping 按
  * scrollWidth 变化滚入活动 tab、更新滚动阴影)。tab 增删时 tabsKey 变、调用方 effect 重跑即换观察集合。
+ * 用 tab 栏所在窗口的 ResizeObserver(popout 子窗由子窗观察,同 ToastViewport / useRovingTabStops);面板换窗口后调用方
+ * effect 随 hostWindow 重跑。
  */
 function observeTabBarSizes(list: HTMLElement, onResize: () => void): (() => void) | undefined {
-  if (typeof ResizeObserver === 'undefined') return undefined;
-  const ro = new ResizeObserver(onResize);
+  const RO = list.ownerDocument.defaultView?.ResizeObserver;
+  if (!RO) return undefined;
+  const ro = new RO(onResize);
   ro.observe(list);
   for (const item of list.querySelectorAll('.wm-tab-nav-item')) ro.observe(item);
   return () => ro.disconnect();
@@ -148,9 +156,9 @@ function observeTabBarSizes(list: HTMLElement, onResize: () => void): (() => voi
 
 /**
  * tab 栏外层容器以 state 持有(回调 ref):标签栏隐藏(showTabs = none)再显示时 tab 栏是新挂的 DOM 而 tab 列表没变,
- * 依赖里放元素本身,滚入与渐隐才会绑到新挂的 tab 栏(同 useRovingTabStops)。
+ * 依赖里放元素本身,滚入与渐隐才会绑到新挂的 tab 栏(同 useRovingTabStops)。hostWindow:面板换窗口后按新窗口重建观察。
  */
-function useTabOverflowFades(host: HTMLDivElement | null, tabsKey: unknown) {
+function useTabOverflowFades(host: HTMLDivElement | null, tabsKey: unknown, hostWindow: Window | null | undefined) {
   const [fades, setFades] = useState({ start: false, end: false });
   useEffect(() => {
     const list = host?.querySelector<HTMLElement>('[role=tablist]');
@@ -168,7 +176,7 @@ function useTabOverflowFades(host: HTMLDivElement | null, tabsKey: unknown) {
       host.removeEventListener('scroll', update, true);
       stopObserving?.();
     };
-  }, [host, tabsKey]);
+  }, [host, tabsKey, hostWindow]);
   return fades;
 }
 
@@ -198,16 +206,21 @@ function revealActiveTab(list: HTMLElement): void {
  * 激活 tab 变化(切换 / 新开 / 关闭后落到别的 tab)、tab 栏尺寸变化(窗口 / 面板缩放)以及 tab 宽度变化(git 装饰、语言切换)
  * 时把激活 tab 滚入可见区(已完全可见不动);tab 栏重新挂上(标签栏隐藏后再显示)时同样滚入(VSCode 重建标签控件后 layout 滚入)。
  */
-function useRevealActiveTab(host: HTMLDivElement | null, activeTabId: string | null, tabsKey: unknown) {
+function useRevealActiveTab(
+  host: HTMLDivElement | null,
+  activeTabId: string | null,
+  tabsKey: unknown,
+  hostWindow: Window | null | undefined,
+) {
   useLayoutEffect(() => {
     const list = host?.querySelector<HTMLElement>('[role=tablist]');
     if (list) revealActiveTab(list);
-  }, [host, activeTabId, tabsKey]);
+  }, [host, activeTabId, tabsKey, hostWindow]);
   useEffect(() => {
     const list = host?.querySelector<HTMLElement>('[role=tablist]');
     if (!list) return;
     return observeTabBarSizes(list, () => revealActiveTab(list));
-  }, [host, tabsKey]);
+  }, [host, tabsKey, hostWindow]);
 }
 
 const TAB_BAR_DROP_CLASS_NAME = 'bg-accent/20 ring-1 ring-inset ring-accent/60';
@@ -369,6 +382,7 @@ const EditorActionsArea = memo(function EditorActionsArea({
 export const EditorHeader = memo(function EditorHeader({
   onCloseRequest,
   onCloseTabsRequest,
+  hostWindow,
 }: EditorHeaderProps) {
   const t = useT(); // 订阅 locale 让 basename 改语言时 re-render
   // 只订阅派生的 tab chrome(打磨 R23 + 性能 P12)。旧实现每次 store 更新都在 selector 里
@@ -426,8 +440,8 @@ export const EditorHeader = memo(function EditorHeader({
   // 同名文件 tab 的区分后缀(VSCode:重名时文件名后弱化显示最短区分父路径)。
   const descriptions = useMemo(() => tabLabelDescriptions(tabsChrome.map((c) => c.filePath)), [tabsChrome]);
   const [tabsWrapper, setTabsWrapper] = useState<HTMLDivElement | null>(null);
-  const fades = useTabOverflowFades(tabsWrapper, tabsChrome);
-  useRevealActiveTab(tabsWrapper, activeTabId, tabsChrome);
+  const fades = useTabOverflowFades(tabsWrapper, tabsChrome, hostWindow);
+  useRevealActiveTab(tabsWrapper, activeTabId, tabsChrome, hostWindow);
 
   // tab 右键菜单(VSCode 编辑器标签右键):关闭类 + 复制路径 / 复制相对路径 + 在系统文件管理器中显示。打开时才构建。
   // BDD: src/__tests__/tab-context-menu/

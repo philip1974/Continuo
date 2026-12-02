@@ -32,6 +32,22 @@ function tabsListOf(group: Group): HTMLElement | null {
   return group.element.querySelector<HTMLElement>('.dv-tabs-container');
 }
 
+/**
+ * 观察组 tab 条的尺寸,用 tab 条所在窗口的 ResizeObserver(popout 子窗由子窗观察:主窗的观察者观察子窗里的元素要等主窗
+ * 下一次渲染才派发)。返回停止观察。
+ */
+function observeTabsList(group: Group, onResize: () => void): () => void {
+  const list = tabsListOf(group);
+  const RO = list?.ownerDocument.defaultView?.ResizeObserver;
+  if (!list || !RO) return () => {};
+  const observer = new RO(onResize);
+  observer.observe(list);
+  return () => {
+    observer.unobserve(list);
+    observer.disconnect();
+  };
+}
+
 export function trackActiveTabReveal(api: DockviewApi): { dispose: () => void } {
   const pending = new Set<Group>();
   let raf = 0;
@@ -55,18 +71,26 @@ export function trackActiveTabReveal(api: DockviewApi): { dispose: () => void } 
   const watched = new Map<Group, { dispose: () => void }>();
   const watch = (group: Group): void => {
     if (watched.has(group)) return;
-    const list = tabsListOf(group);
     const dimensions = group.api.onDidDimensionsChange(() => schedule(group));
-    const observer =
-      list && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => schedule(group)) : null;
-    if (list) observer?.observe(list);
-    watched.set(group, {
+    let stopObserving = observeTabsList(group, () => schedule(group));
+    // 组移到 popout 子窗 / 收回(dockview 新建的 popout 组在 onDidAddGroup 时还在主窗,随后才移进子窗并设 location):
+    // 移动落定后按 tab 条现在所在的窗口重建观察。
+    const location = group.api.onDidLocationChange(() =>
+      queueMicrotask(() => {
+        if (watched.get(group) !== entry) return;
+        stopObserving();
+        stopObserving = observeTabsList(group, () => schedule(group));
+        schedule(group);
+      }),
+    );
+    const entry = {
       dispose: () => {
         dimensions.dispose();
-        if (list) observer?.unobserve(list);
-        observer?.disconnect();
+        location.dispose();
+        stopObserving();
       },
-    });
+    };
+    watched.set(group, entry);
     schedule(group);
   };
   const unwatch = (group: Group): void => {

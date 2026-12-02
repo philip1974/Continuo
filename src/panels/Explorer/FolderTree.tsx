@@ -818,6 +818,9 @@ export function FolderTree({ root }: { root: string }) {
 
   // refreshParent 读到目录已不在时刷新其父目录(自身递归经 ref,引用稳定)
   const refreshParentRef = useRef<(path: string) => void>(() => {});
+  // 读到「找不到 / 不是目录」、待父目录确认的已加载目录:父目录读到且不再把它列为目录才作废;父目录也读不到 → 再往上确认。
+  // 根读不到(卷卸载 / 根被移走)时一律不作废 —— 子孙 watcher 先于根报告,若当场作废,挂回后展开状态已丢(第 147 轮)。
+  const pendingGoneRef = useRef<Set<string>>(new Set());
   const refreshParent = useCallback((parentPath: string) => {
     const t = treeRef.current;
     // perf:子项从未加载过的非 root 目录跳过(见 isUnloadedNonRootDir);root 永远刷新。
@@ -849,12 +852,24 @@ export function FolderTree({ root }: { root: string }) {
       if (gens.get(parentPath) !== gen) return; // 已被更新的刷新取代,或已卸载
       gens.delete(parentPath);
       // 已加载的目录被删除 / 移走 / 换成文件(watcher 点名它、它自己或其下子项的事件触发的刷新):照 VSCode explorerService
-      // DELETED 只从父节点摘除、不重新解析 —— 静默作废该路径(缓存、展开状态、错误记录)并刷新父目录;不走 invalidate → loader
-      // 再读失败 → toast / 播报 / 错误行。根目录不在由 useRootPresenceRefresh 处理;用户展开 / 重试的读取失败经 loader 照常报告。
+      // DELETED 只从父节点摘除、不重新解析 —— 刷新父目录,父目录确认它已不在后静默作废该路径(缓存、展开状态、错误记录);
+      // 不走 invalidate → loader 再读失败 → toast / 播报 / 错误行。根目录不在由 useRootPresenceRefresh 处理(此时不作废,
+      // 见 pendingGoneRef);用户展开 / 重试的读取失败经 loader 照常报告。
       if (parentPath !== root && (failCode === ERROR_CODES.FS_NOT_FOUND || failCode === ERROR_CODES.FS_NOT_DIRECTORY)) {
-        forgetPathItems(parentPath, true);
+        pendingGoneRef.current.add(parentPath);
         refreshParentRef.current(dirname(parentPath));
         return;
+      }
+      if (entries !== null) {
+        for (const p of pendingGoneRef.current) {
+          if (!pathEquals(dirname(p), parentPath)) continue;
+          pendingGoneRef.current.delete(p);
+          if (entries.some((e) => e.isDirectory && pathEquals(e.path, p))) continue; // 又在了(竞态):留给之后的事件
+          for (const q of pendingGoneRef.current) {
+            if (isSameOrInsidePath(p, q)) pendingGoneRef.current.delete(q);
+          }
+          forgetPathItems(p, true);
+        }
       }
       // 不经 loader 的刷新路径:目录读到了 → 清掉失败态(失败则下方 invalidate 经 loader 回报)
       if (entries !== null) {
@@ -1924,6 +1939,8 @@ export function FolderTree({ root }: { root: string }) {
     // 单点 invalidate(root)对 cache 中已 list 过的子目录无效,
     // 所以遍历 expandedItems 全部 invalidate 一遍。
     const expanded = tree.getState().expandedItems ?? EMPTY_EXPANDED_ITEMS;
+    // 整树重读,待确认的「已不在」作废(根挂回后它们多半又在了;真不在由各自的 loader 报告)
+    pendingGoneRef.current.clear();
     // root 也算「已展开」(根 children 已 list),始终 invalidate
     const refreshPath = (path: string) => {
       try {

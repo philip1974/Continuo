@@ -85,3 +85,6 @@
 - 标签栏隐藏(`workbench.editor.showTabs` = none)再显示:tab 栏是新挂的 DOM、tab 列表没变 —— 滚入与渐隐绑在实际挂载的
   tab 栏元素上(外层容器以回调 ref 存进 state 作 effect 依赖,同 `useRovingTabStops`):重新挂上即滚入激活 tab(含隐藏期间
   ⌃Tab / 快速打开切过去的)、渐隐按新 tab 栏的滚动与尺寸更新(VSCode 重建标签控件后 layout 滚入)
+- popout 子窗:编辑器组弹出 / 收回只移动 DOM、不重挂。尺寸观察用 tab 栏所在窗口的 ResizeObserver,面板所在窗口
+  (`hostWindow`,`usePanelHostWindow` 随面板 `onDidLocationChange` 更新)变化后重建观察与滚动监听 —— 主窗的观察者观察子窗里的
+  元素要等主窗下一次渲染才派发,主窗空闲时子窗 tab 变宽不滚入、渐隐不更新(e2e `editor-tab-overflow-width-change.spec.ts`)

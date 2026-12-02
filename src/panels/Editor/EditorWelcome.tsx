@@ -61,7 +61,11 @@ interface WelcomeAction {
   readonly run: () => void;
 }
 
-export function EditorWelcome() {
+/**
+ * hostWindow:所在编辑器面板的窗口(popout 弹出 / 收回后变化,见 usePanelHostWindow);变化后按所在窗口的 ResizeObserver
+ * 重新观察 —— 主窗的观察者观察子窗里的元素要等主窗下一次渲染才派发。
+ */
+export function EditorWelcome({ hostWindow }: { readonly hostWindow?: Window | null } = {}) {
   const t = useT();
   const hasWorkspace = useWorkspaceStore((s) => s.root !== null);
   const overrides = useKeybindingsStore((s) => s.overrides);
@@ -125,11 +129,12 @@ export function EditorWelcome() {
       if (next) setFit((prev) => (prev && sameFit(prev, next) ? prev : next));
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
+    const RO = root.ownerDocument.defaultView?.ResizeObserver;
+    if (!RO) return;
+    const ro = new RO(measure);
     ro.observe(root);
     return () => ro.disconnect();
-  }, [actionsKey]);
+  }, [actionsKey, hostWindow]);
 
   return (
     <div

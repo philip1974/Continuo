@@ -53,6 +53,7 @@ import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { dirtyTabsInBatch, nextBatchCloseStep, type BatchClose } from './tab-batch-close';
 import { useStableCallback } from '@/lib/use-stable-callback';
 import { rebindEditorRoots } from './editor-root-registry';
+import { usePanelHostWindow } from '@/shell/dock/panel-host-window';
 import {
   applyEditorWriteBack,
   EDITOR_DISK_CHANGED,
@@ -296,9 +297,12 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   //   (VSCode 同点 ×),焦点仍在编辑区 / 其它标签上不动。
   // 焦点在面板外(如 Explorer)不动焦点。BDD: src/__tests__/focus-after-close/、src/__tests__/tab-context-menu/
   const rootRef = useRef<HTMLDivElement>(null);
-  // 面板所在窗口(popout 弹出 / 收回后变化,见下方 onDidLocationChange);挂载后取根元素所在文档的窗口。
-  const [hostWindow, setHostWindow] = useState<Window | null>(null);
-  useEffect(() => setHostWindow(rootRef.current?.ownerDocument.defaultView ?? null), []);
+  // 面板所在窗口(popout 弹出 / 收回后变化,随面板 onDidLocationChange 更新);挂载后取根元素所在文档的窗口。
+  // popout 弹出 / 收回只移动面板 DOM、不重挂编辑器:移动落定后(同终端拖放 topic-25 的 microtask)先让已挂载的
+  // CodeMirror / ProseMirror 按所在文档重绑 root,否则子窗里仍按主窗文档取选区。BDD: src/__tests__/editor-popout-root/
+  // hostWindow 用途:onFocusChange / onWindowChange 的「窗口失焦」看编辑器所在的窗口(popout 子窗里的编辑器看子窗);
+  // tab 栏 / 欢迎页的尺寸观察按所在窗口重建。
+  const hostWindow = usePanelHostWindow(api, rootRef, rebindEditorRoots);
   const closeTabs = useCallback(
     (ids: readonly string[]) => {
       const root = rootRef.current;
@@ -431,20 +435,6 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
 
   useEffect(() => startDebugDecorationSync(), []);
 
-  // popout 弹出 / 收回只移动面板 DOM、不重挂编辑器:移动落定后(同终端拖放 topic-25 的 microtask)让已挂载的
-  // CodeMirror / ProseMirror 按所在文档重绑 root,否则子窗里仍按主窗文档取选区。
-  // BDD: src/__tests__/editor-popout-root/
-  // 同时记下面板所在窗口:onFocusChange / onWindowChange 的「窗口失焦」看编辑器所在的窗口(popout 子窗里的编辑器看子窗)。
-  useEffect(() => {
-    if (!api) return;
-    const sub = api.onDidLocationChange(() =>
-      queueMicrotask(() => {
-        rebindEditorRoots();
-        setHostWindow(rootRef.current?.ownerDocument.defaultView ?? null);
-      }),
-    );
-    return () => sub.dispose();
-  }, [api]);
 
   // 打磨 P2-BL:显式保存遇磁盘被外部改过(EDITOR_DISK_CHANGED)→ 确认覆盖,不静默写。
   // 轻量 TabChrome 子集(确认框只需 filePath,覆盖只需 id),同 closeCandidate。
@@ -1098,7 +1088,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   let engine: 'welcome' | 'image' | 'code' | 'milkdown' | 'search';
   if (!activeTab) {
     engine = 'welcome';
-    body = <EditorWelcome />;
+    body = <EditorWelcome hostWindow={hostWindow} />;
   } else if (isSearchEditorTabPath(activeTab.filePath)) {
     // 搜索编辑器(未保存的 untitled:Search-N / `.code-search` 文件;VSCode 按扩展名注册的 Search Editor)。BDD: src/__tests__/search-editor/
     engine = 'search';
@@ -1200,7 +1190,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         openOsDroppedFiles(e.nativeEvent, groupId);
       }}
     >
-      <EditorHeader onCloseRequest={closeTabFromUi} onCloseTabsRequest={closeTabsFromUi} />
+      <EditorHeader onCloseRequest={closeTabFromUi} onCloseTabsRequest={closeTabsFromUi} hostWindow={hostWindow} />
       {activeIsMarkdown && (
         // markdown 模式切换:tab 行下方独立一行,居中。
         // 不加 border — 与上方 tab 行 / 下方编辑器无缝衔接,只靠 SegmentedControl

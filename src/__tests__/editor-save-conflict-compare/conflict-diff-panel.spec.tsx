@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { getOriginalDoc } from '@codemirror/merge';
 import { useEditorStore } from '@/stores/editor.store';
-import { ConflictDiffPanel, DIFF_INSERT_INDICATOR, DIFF_REMOVE_INDICATOR } from '@/panels/Editor/ConflictDiffPanel';
+import {
+  ConflictDiffPanel,
+  DIFF_INSERT_INDICATOR,
+  DIFF_REMOVE_INDICATOR,
+  type ConflictDiffPanelProps,
+} from '@/panels/Editor/ConflictDiffPanel';
+import { makeChildDocument } from '../_helpers/child-document';
 import { CONFLICT_DIFF_TITLE_KEY } from '@/panels/Editor/conflict-diff-constants';
 import { CONFLICT_DIFF_MAX_CHARS } from '@/panels/Editor/conflict-diff-model';
 import { ThemeContext } from '@/theme/ThemeProvider';
@@ -50,11 +56,11 @@ function setTab(path: string, content: string) {
   });
 }
 
-function renderPanel(path = PATH) {
+function renderPanel(path = PATH, api?: ConflictDiffPanelProps['api']) {
   const params = { tabId: path, groupId: 'editor', titleKey: CONFLICT_DIFF_TITLE_KEY, titleArgs: { name: 'x' } } as const;
   return render(
     <ThemeContext.Provider value={{ mode: 'dark', resolved: 'dark', setMode: () => {} }}>
-      <ConflictDiffPanel params={params} />
+      <ConflictDiffPanel params={params} api={api} />
     </ThemeContext.Provider>,
   );
 }
@@ -384,6 +390,54 @@ describe('窄宽单栏内联(VSCode useInlineViewWhenSpaceIsLimited,宽 ≤ 900)
     expect(docOf('b')).toBe(`more typed\n${MINE}`);
     expect(viewOf('b').hasFocus).toBe(true);
     expect(useEditorStore.getState().tabs[0]?.content).toBe(`more typed\n${MINE}`);
+  });
+
+  // popout:面板移到子窗只移动 DOM、不重挂。主窗的 ResizeObserver 观察子窗里的元素要等主窗下一次渲染才派发 →
+  // 面板 location 变化后用子窗的 ResizeObserver 重新观察。
+  it('面板移到 popout 子窗后:子窗变窄 → 由子窗的 ResizeObserver 切换为内联', async () => {
+    width = 1200;
+    let onLocation: (() => void) | null = null;
+    const api = {
+      onDidLocationChange: (cb: () => void) => {
+        onLocation = cb;
+        return { dispose: () => {} };
+      },
+    } as unknown as ConflictDiffPanelProps['api'];
+    const child = makeChildDocument();
+    const childObservers: Array<() => void> = [];
+    (child.win as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      private readonly cb: () => void;
+      constructor(cb: () => void) {
+        this.cb = cb;
+      }
+      observe() {
+        childObservers.push(this.cb);
+      }
+      disconnect() {
+        const i = childObservers.indexOf(this.cb);
+        if (i >= 0) childObservers.splice(i, 1);
+      }
+    };
+    try {
+      const { container } = renderPanel(PATH, api);
+      await flush();
+      expect(container.querySelector('.cm-mergeView')).not.toBeNull();
+      child.host.appendChild(container);
+      await act(async () => {
+        onLocation!();
+        await Promise.resolve();
+      });
+      expect(childObservers.length).toBeGreaterThan(0);
+      act(() => {
+        width = 700;
+        for (const cb of [...childObservers]) cb();
+      });
+      expect(container.querySelector('.cm-mergeView')).toBeNull();
+      expect(container.querySelector('.cm-deletedChunk')).not.toBeNull();
+    } finally {
+      cleanup();
+      child.dispose();
+    }
   });
 
   it('宽度 0(dock tab 隐藏)不切换', async () => {
