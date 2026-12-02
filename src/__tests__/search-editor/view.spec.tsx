@@ -36,7 +36,7 @@ import { isMacRuntime } from '@/lib/path-cross';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
-import { SEARCH_EDITOR_DOUBLE_CLICK } from '@/plugins/settings/core-setting-specs';
+import { EDITOR_FONT_SIZE, EDITOR_WORD_WRAP, SEARCH_EDITOR_DOUBLE_CLICK } from '@/plugins/settings/core-setting-specs';
 import { SearchEditor, SEARCH_EDITOR_DEBOUNCE_MS } from '@/panels/SearchEditor/SearchEditor';
 import { activeSearchEditorHandle } from '@/panels/SearchEditor/search-editor-open';
 import { parseSerializedSearchEditor, serializeSearchEditor } from '@/panels/SearchEditor/search-editor-serialization';
@@ -221,6 +221,44 @@ describe('搜索', () => {
     mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, ''));
     fireEvent.click(screen.getByRole('button', { name: 'Run Search' }));
     expect(lastStart().query.pattern).toBe('foo');
+  });
+});
+
+// 结果是代码编辑器(VSCode SearchEditor 继承 AbstractTextCodeEditor):跟随 editor.wordWrap / editor.lineHeight / 字号与缩放;
+// 行号按 search-result 语言默认 `editor.lineNumbers: off` 不显示(结果行自带行号前缀)。
+describe('结果区跟随编辑器设置', () => {
+  const RESULTS = ['1 result - 1 file', '', 'a.txt:', '  1  one', '  2: two foo', ''].join('\n');
+  const wraps = () => resultsView().contentDOM.classList.contains('cm-lineWrapping');
+
+  it('不显示行号;editor.wordWrap 运行时变化即时换行 / 取消(不重建视图)', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    const view = resultsView();
+    expect(view.dom.classList.contains('cm-no-gutters')).toBe(true);
+    expect(wraps()).toBe(false);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_WORD_WRAP.id, true));
+    expect(resultsView()).toBe(view);
+    expect(wraps()).toBe(true);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_WORD_WRAP.id, false));
+    expect(wraps()).toBe(false);
+  });
+
+  it('打开时已开 editor.wordWrap → 换行;行高取 --wm-editor-line-height;字号与缩放写在结果容器上', () => {
+    useSettingsValuesStore.getState().setValue(EDITOR_WORD_WRAP.id, true);
+    useSettingsValuesStore.getState().setValue(EDITOR_FONT_SIZE.id, 20);
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    expect(wraps()).toBe(true);
+    const el = resultsView().dom;
+    const css = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n').replace(/\s+/g, ' ');
+    const scrollerLineHeight = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g)).some(
+      (m) =>
+        /line-height: var\(--wm-editor-line-height/.test(m[2]!) &&
+        m[1]!.split(',').some((sel) => {
+          const [cls, sub] = sel.trim().split(/\s+/);
+          return sub === '.cm-scroller' && cls!.startsWith('.') && el.classList.contains(cls!.slice(1));
+        }),
+    );
+    expect(scrollerLineHeight).toBe(true);
+    expect((el.parentElement as HTMLElement).style.fontSize).toBe('20px');
   });
 });
 

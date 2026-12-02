@@ -26,8 +26,13 @@ import { localizeErrorByCode } from '@/lib/localize-error';
 import { regexSyntaxError } from '@/lib/search-query';
 import { ContextLinesIcon, ExcludeIcon, MoreActionsIcon } from '@/lib/ui-icons';
 import { openFileInEditor } from '@/plugins/co-app';
-import { getStoredSettingValue } from '@/plugins/settings/values-store';
-import { SEARCH_EDITOR_DOUBLE_CLICK } from '@/plugins/settings/core-setting-specs';
+import { getStoredSettingValue, useSettingValue } from '@/plugins/settings/values-store';
+import {
+  EDITOR_FONT_FAMILY,
+  EDITOR_LINE_HEIGHT,
+  EDITOR_WORD_WRAP,
+  SEARCH_EDITOR_DOUBLE_CLICK,
+} from '@/plugins/settings/core-setting-specs';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
 import { useEditorStore } from '@/stores/editor.store';
@@ -39,6 +44,9 @@ import { codeMirrorFind } from '../Editor/codemirror-find';
 import { codeMirrorContentLabel, codeMirrorPhrases } from '../Editor/codemirror-phrases';
 import { registerEditorFocus } from '../Editor/editor-focus-registry';
 import { useEditorGroupId } from '../Editor/editor-group-context';
+import { editorWordWrap } from '../Editor/codemirror-wrapping-indent';
+import { EDITOR_LINE_LAYOUT_THEME, editorLineNumbersAttrs } from '../Editor/editor-line-layout';
+import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from '../Editor/editor-font-zoom';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { SEARCH_CONTEXT_LINES_MAX } from '../../../electron/shared/search-editor-lines';
 import { searchRegExpFlags, searchRegExpSource } from '../../../electron/shared/workspace-search';
@@ -200,6 +208,18 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   rangesRef.current = matchRanges;
   const themeCompartment = useRef(new Compartment());
   const decoCompartment = useRef(new Compartment());
+  // 结果是代码编辑器(VSCode SearchEditor 继承 AbstractTextCodeEditor):跟随 editor.wordWrap(变化时 reconfigure)、
+  // editor.lineHeight、字号与字体缩放;行号不显示(VSCode search-result 扩展的语言默认 `[search-result]: editor.lineNumbers: off`,
+  // 语言默认优先于全局 editor.lineNumbers)。
+  const wrapCompartment = useRef(new Compartment());
+  const wordWrap = useSettingValue(EDITOR_WORD_WRAP.id, EDITOR_WORD_WRAP.default);
+  const wordWrapRef = useRef(wordWrap);
+  wordWrapRef.current = wordWrap;
+  const fontSize = useEditorFontSize();
+  const fontStyle = useEditorFontStyle();
+  const fontFamily = useSettingValue(EDITOR_FONT_FAMILY.id, EDITOR_FONT_FAMILY.default);
+  const lineHeight = useSettingValue(EDITOR_LINE_HEIGHT.id, EDITOR_LINE_HEIGHT.default);
+  useEditorMouseWheelZoom(resultsRef);
 
   const setForm = (next: Form) => {
     formRef.current = next;
@@ -347,6 +367,9 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
           EditorState.readOnly.of(true),
           themeCompartment.current.of(codeEditorTheme(resolved)),
           RESULTS_THEME,
+          EDITOR_LINE_LAYOUT_THEME,
+          editorLineNumbersAttrs(false),
+          wrapCompartment.current.of(editorWordWrap(wordWrapRef.current)),
           codeMirrorPhrases(),
           codeMirrorContentLabel(translate('search_editor.results_label')),
           decoCompartment.current.of(EditorView.decorations.of(decorationsOf(textRef.current, rangesRef.current))),
@@ -399,6 +422,15 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   useEffect(() => {
     viewRef.current?.dispatch({ effects: themeCompartment.current.reconfigure(codeEditorTheme(resolved)) });
   }, [resolved]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: wrapCompartment.current.reconfigure(editorWordWrap(wordWrap)) });
+  }, [wordWrap]);
+
+  // 字体族 / 行高 / 字号经 CSS 变量变化,CodeMirror 不一定察觉 → 重新量(同 CodeEditor)
+  useEffect(() => {
+    viewRef.current?.requestMeasure();
+  }, [fontSize, fontFamily, lineHeight]);
 
   // 结果文本 / 高亮随 tab 内容更新
   useEffect(() => {
@@ -606,7 +638,12 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
           </div>
         )}
       </div>
-      <div ref={resultsRef} aria-busy={searching || undefined} className="min-h-0 flex-1 overflow-hidden [&_.cm-editor]:h-full" />
+      <div
+        ref={resultsRef}
+        aria-busy={searching || undefined}
+        className="min-h-0 flex-1 overflow-hidden [&_.cm-editor]:h-full"
+        style={fontStyle}
+      />
     </div>
   );
 }

@@ -8,6 +8,8 @@
 //   同 VSCode workbench.action.compareEditor.nextChange / previousChange),导航后读屏播报「第 n 处差异(共 m 处),第 L 行」。
 // - 接受我的版本 / 使用磁盘版本(见 conflict-compare resolveConflict)。
 // - 两侧合计过大(CONFLICT_DIFF_MAX_CHARS)不计算差异,只显示提示;差异计算另有单次超时。
+// - 两侧跟随 editor.wordWrap / editor.lineNumbers / editor.lineHeight / 字号与字体缩放(VSCode diffEditor.wordWrap 默认 inherit),
+//   设置变化即时 reconfigure(editor-line-layout)。
 // Markdown 按源码文本比较(markdown 高亮)。BDD: src/__tests__/editor-save-conflict-compare/
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -38,6 +40,15 @@ import { errorCodeOf, errorMessage } from '../../../electron/shared/error-messag
 import { codeEditorBasicSetup } from './codemirror-basic-setup';
 import { codeEditorTheme } from './code-editor-theme';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
+import { editorWordWrap } from './codemirror-wrapping-indent';
+import { EDITOR_LINE_LAYOUT_THEME, editorLineNumbersAttrs } from './editor-line-layout';
+import { useSettingValue } from '@/plugins/settings/values-store';
+import {
+  EDITOR_FONT_FAMILY,
+  EDITOR_LINE_HEIGHT,
+  EDITOR_LINE_NUMBERS,
+  EDITOR_WORD_WRAP,
+} from '@/plugins/settings/core-setting-specs';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
 import { codeMirrorContentLabel, codeMirrorPhrases } from './codemirror-phrases';
 import { detectLineEnding, languageDescriptionFor, loadedLanguage, pickLanguage } from './CodeEditor';
@@ -225,6 +236,15 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
   const cursorRef = useRef(cursorOptions);
   cursorRef.current = cursorOptions;
   const phrasesCompartment = useRef(new Compartment());
+  // 自动换行 / 行号同代码编辑器(VSCode diffEditor.wordWrap 默认 inherit;两侧沿用 editor.lineNumbers),变化时 reconfigure
+  const wrapCompartment = useRef(new Compartment());
+  const wordWrap = useSettingValue(EDITOR_WORD_WRAP.id, EDITOR_WORD_WRAP.default);
+  const wordWrapRef = useRef(wordWrap);
+  wordWrapRef.current = wordWrap;
+  const lineNumbersCompartment = useRef(new Compartment());
+  const lineNumbers = useSettingValue(EDITOR_LINE_NUMBERS.id, EDITOR_LINE_NUMBERS.default);
+  const lineNumbersRef = useRef(lineNumbers);
+  lineNumbersRef.current = lineNumbers;
   const labelA = useRef(new Compartment());
   const labelB = useRef(new Compartment());
   const langA = useRef(new Compartment());
@@ -242,6 +262,8 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
   // 字号含字体缩放(editor.action.fontZoomIn 等;BDD: src/__tests__/font-zoom/)
   const fontSize = useEditorFontSize();
   const fontStyle = useEditorFontStyle();
+  const fontFamily = useSettingValue(EDITOR_FONT_FAMILY.id, EDITOR_FONT_FAMILY.default);
+  const lineHeight = useSettingValue(EDITOR_LINE_HEIGHT.id, EDITOR_LINE_HEIGHT.default);
   useEditorMouseWheelZoom(hostRef);
 
   const report = useCallback((view: EditorView, side: 'a' | 'b') => {
@@ -307,8 +329,11 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       themeCompartment.current.of(codeEditorTheme(resolved)),
       cursorCompartment.current.of(editorCursor(cursorRef.current)),
       phrasesCompartment.current.of(codeMirrorPhrases()),
+      wrapCompartment.current.of(editorWordWrap(wordWrapRef.current)),
+      lineNumbersCompartment.current.of(editorLineNumbersAttrs(lineNumbersRef.current)),
       diffTheme,
       diffLayoutTheme,
+      EDITOR_LINE_LAYOUT_THEME,
       EditorView.domEventHandlers({
         focus: () => {
           lastFocusedRef.current = side;
@@ -482,11 +507,23 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     });
   }, [locale, filePath]);
 
+  // 字体族 / 行高 / 字号经 CSS 变量变化,CodeMirror 不一定察觉 → 重新量(同 CodeEditor)
   useEffect(() => {
     const mv = mvRef.current;
     mv?.a?.requestMeasure();
     mv?.b.requestMeasure();
-  }, [fontSize]);
+  }, [fontSize, fontFamily, lineHeight]);
+
+  useEffect(() => {
+    const mv = mvRef.current;
+    if (!mv) return;
+    const effects = [
+      wrapCompartment.current.reconfigure(editorWordWrap(wordWrap)),
+      lineNumbersCompartment.current.reconfigure(editorLineNumbersAttrs(lineNumbers)),
+    ];
+    mv.a?.dispatch({ effects });
+    mv.b.dispatch({ effects });
+  }, [wordWrap, lineNumbers]);
 
   useEffect(() => {
     const mv = mvRef.current;

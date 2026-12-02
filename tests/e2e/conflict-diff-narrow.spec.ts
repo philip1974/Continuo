@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { EDITOR_UNSAVED_CHANGES_SELECTOR } from './helpers/editor';
+import { waitForTestHooks } from './helpers/app-ready';
 
 const COMPARE = /^(比较|Compare|비교)$/;
 const ACCEPT = /^(接受我的版本（覆盖磁盘）|Accept My Version \(Overwrite on Disk\)|내 버전 적용\(디스크 덮어쓰기\))$/;
@@ -89,4 +90,58 @@ test('720×900 两个编辑组:冲突比较为单栏内联,按钮不竖排不溢
     expect(disk).toContain('// mine');
     expect(disk).toContain('// inline');
   }).toPass({ timeout: 5_000 });
+});
+
+test('单栏内联同样跟随 editor.lineHeight / editor.lineNumbers / editor.wordWrap:你的版本与磁盘版本只读块都换行、行高一致', async ({
+  window,
+  electronApp,
+  workspaceRoot,
+}) => {
+  test.setTimeout(90_000);
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await writeFile(file, `export const a = '${'w'.repeat(400)}';\n`);
+  await setSize(electronApp, 720, 900);
+  await waitForTestHooks(window);
+  await window.evaluate(() => {
+    globalThis.__continuoTest!.setSettingValue('editor.lineHeight', 40);
+    globalThis.__continuoTest!.setSettingValue('editor.lineNumbers', false);
+    globalThis.__continuoTest!.setSettingValue('editor.wordWrap', true);
+  });
+  await window.locator('text=src').first().click();
+  await window.locator('text=a.ts').first().click();
+  const cm = window.locator('.cm-content').first();
+  await expect(cm).toBeVisible({ timeout: 10_000 });
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('// mine\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible({ timeout: 5_000 });
+  await writeFile(file, `export const theirs = '${'t'.repeat(400)}';\n`);
+  await window.keyboard.press('ControlOrMeta+s');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: COMPARE }).click();
+  const panel = diffPanel(window);
+  await expect(panel).toBeVisible({ timeout: 10_000 });
+  await expect(panel.locator('.cm-mergeView')).toHaveCount(0);
+  const ed = panel.locator('.cm-merge-b');
+  await expect(panel.locator('.cm-deletedChunk').first()).toContainText('theirs');
+  const m = await ed.evaluate((el) => {
+    const scroller = el.querySelector<HTMLElement>('.cm-scroller')!;
+    const deleted = el.querySelector<HTMLElement>('.cm-deletedChunk .cm-deletedLine')!;
+    const numbers = el.querySelector<HTMLElement>('.cm-lineNumbers');
+    return {
+      lineHeight: Math.round(parseFloat(getComputedStyle(el.querySelector('.cm-line')!).lineHeight)),
+      deletedLineHeight: Math.round(parseFloat(getComputedStyle(deleted).lineHeight)),
+      deletedHeight: deleted.getBoundingClientRect().height,
+      wraps: el.querySelector('.cm-content')!.classList.contains('cm-lineWrapping'),
+      lineNumbersVisible: numbers !== null && numbers.getBoundingClientRect().width > 0,
+      overflowX: scroller.scrollWidth > scroller.clientWidth + 1,
+    };
+  });
+  expect(m.lineHeight).toBe(40);
+  expect(m.deletedLineHeight).toBe(40);
+  expect(m.deletedHeight).toBeGreaterThan(80);
+  expect(m.wraps).toBe(true);
+  expect(m.lineNumbersVisible).toBe(false);
+  expect(m.overflowX).toBe(false);
 });

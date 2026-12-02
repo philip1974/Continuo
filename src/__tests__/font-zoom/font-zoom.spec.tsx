@@ -84,9 +84,9 @@ describe('编辑器字体缩放(临时,不写设置)', () => {
     expect(result.current.style).toEqual({ fontSize: '13px' });
   });
 
-  it('代码编辑器、Markdown 编辑 / 源码、冲突比较都用缩放后的字号与滚轮缩放', () => {
-    for (const f of ['CodeEditor.tsx', 'MilkdownEditor.tsx', 'ConflictDiffPanel.tsx']) {
-      const s = src(`src/panels/Editor/${f}`);
+  it('代码编辑器、Markdown 编辑 / 源码、冲突比较、搜索编辑器结果都用缩放后的字号与滚轮缩放', () => {
+    for (const f of ['Editor/CodeEditor.tsx', 'Editor/MilkdownEditor.tsx', 'Editor/ConflictDiffPanel.tsx', 'SearchEditor/SearchEditor.tsx']) {
+      const s = src(`src/panels/${f}`);
       expect(s, f).toContain('useEditorFontStyle()');
       expect(s, f).toContain('useEditorMouseWheelZoom(');
       expect(s, f).not.toContain('useSettingValue(EDITOR_FONT_SIZE.id');

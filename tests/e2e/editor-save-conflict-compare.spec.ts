@@ -365,3 +365,59 @@ test('终端挡住编辑器组时含 frontmatter 的 Markdown 切到编辑模式
     .poll(() => window.evaluate(() => document.activeElement?.closest('.ProseMirror') != null), { timeout: 5_000 })
     .toBe(true);
 });
+
+// VSCode diffEditor.wordWrap 默认 inherit(跟随 editor.wordWrap),两侧沿用 editor.lineHeight / editor.lineNumbers;字体缩放同样放大行高
+test('冲突比较两侧跟随 editor.lineHeight / editor.lineNumbers / editor.wordWrap(⌥Z 即时生效)与字体缩放', async ({
+  window,
+  workspaceRoot,
+}) => {
+  test.setTimeout(90_000);
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  const long = `export const a = '${'w'.repeat(600)}';\n`;
+  await writeFile(file, long);
+  await waitForTestHooks(window);
+  await window.evaluate(() => {
+    globalThis.__continuoTest!.setSettingValue('editor.lineHeight', 40);
+    globalThis.__continuoTest!.setSettingValue('editor.lineNumbers', false);
+  });
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, `export const theirs = '${'t'.repeat(600)}';\n`);
+  const panel = diffPanel(window);
+  await expect(panel.locator('.cm-mergeView')).toHaveCount(1);
+  const editors = panel.locator('.cm-editor');
+  await expect(editors).toHaveCount(2);
+  /** 各侧第一行高度、是否换行、行号 gutter 是否可见、横向是否溢出。 */
+  const sides = () =>
+    editors.evaluateAll((els) =>
+      els.map((el) => {
+        const line = el.querySelector<HTMLElement>('.cm-line')!;
+        const numbers = el.querySelector<HTMLElement>('.cm-lineNumbers');
+        return {
+          lineHeight: Math.round(parseFloat(getComputedStyle(line).lineHeight)),
+          firstLineHeight: Math.round(line.getBoundingClientRect().height),
+          wraps: el.querySelector('.cm-content')!.classList.contains('cm-lineWrapping'),
+          lineNumbersVisible: numbers !== null && numbers.getBoundingClientRect().width > 0,
+          overflowX: el.closest<HTMLElement>('.cm-mergeView')!.scrollWidth > el.closest<HTMLElement>('.cm-mergeView')!.clientWidth + 1,
+        };
+      }),
+    );
+  for (const s of await sides()) {
+    expect(s.lineHeight).toBe(40);
+    expect(s.firstLineHeight).toBe(40);
+    expect(s.wraps).toBe(false);
+    expect(s.lineNumbersVisible).toBe(false);
+  }
+  // ⌥Z(editor.action.toggleWordWrap)在差异里同样即时生效:两侧换行,长行折成多行、不再横向溢出
+  await mineSide(window).click();
+  await window.keyboard.press('Alt+KeyZ');
+  await expect.poll(async () => (await sides()).every((s) => s.wraps && s.firstLineHeight > 80 && !s.overflowX)).toBe(true);
+  await expect(mineSide(window)).not.toContainText('Ω');
+  // 运行时打开行号
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.lineNumbers', true));
+  await expect.poll(async () => (await sides()).every((s) => s.lineNumbersVisible)).toBe(true);
+  // 放大编辑器字体:行高随之 × 1.1
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('editor.action.fontZoomIn'));
+  await expect.poll(async () => (await sides()).map((s) => s.lineHeight)).toEqual([44, 44]);
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('editor.action.fontZoomReset'));
+  await expect.poll(async () => (await sides()).map((s) => s.lineHeight)).toEqual([40, 40]);
+});

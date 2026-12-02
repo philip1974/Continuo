@@ -35,6 +35,10 @@
    - 工具栏窄时换行(按钮组整体靠右,仍放不下再横向滚动),按钮文字不换行(设计层 Button `white-space: nowrap`)、不盖住代码;
      状态文字截断。
    - Markdown 按源码文本比较(markdown 高亮,不进 Milkdown)。
+   - 两侧(并排与内联,含内联的磁盘版本只读块)跟随 `editor.wordWrap`(VSCode `diffEditor.wordWrap` 默认 inherit;⌥Z 切换同样即时
+     生效)、`editor.lineNumbers`(关 → 只隐藏行号,变更 gutter 照常)、`editor.lineHeight`(与代码编辑器同一来源
+     `--wm-editor-line-height`,字体缩放时一并放大)、字号与字体族;设置运行时变化即时 reconfigure,不重建视图
+     (共享片段 `editor-line-layout.ts`)。
    - 两侧合计超过 `CONFLICT_DIFF_MAX_CHARS` → 不计算差异,显示提示;接受 / 使用磁盘版本仍可用。差异计算另有单次超时上限。
 4. 动作(工具栏按钮 + 命令面板命令 `workbench.files.action.acceptLocalChanges` / `workbench.files.action.revertLocalChanges`,
    「文件」分类、无默认键、三语标题;命令作用于触发窗口的活动差异 tab,活动面板不是差异 tab → 什么也不做):
@@ -78,8 +82,10 @@
 | `conflict-dialog.spec.tsx` | 契约 1 |
 | `conflict-compare.spec.ts` | 契约 2、4、5 |
 | `conflict-diff-panel.spec.tsx` | 契约 3 |
+| `conflict-diff-editor-settings.spec.tsx` | 契约 3(两侧跟随换行 / 行号 / 行高设置,并排与内联) |
+| `src/panels/Editor/editor-line-layout.ts` | 行高 / 行号主题片段(冲突比较、搜索编辑器共用) |
 | `conflict-diff-persistence.spec.ts` | 契约 2(标题随语言)、6 |
 | `conflict-diff-model.spec.ts` | 纯逻辑单元(TDD) |
 | `conflict-diff-save.spec.ts` | 契约 7 |
-| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7) |
-| `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢 |
+| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放 |
+| `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢;内联跟随行高 / 行号 / 换行 |

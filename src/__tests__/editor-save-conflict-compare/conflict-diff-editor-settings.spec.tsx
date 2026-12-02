@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+// BDD:保存冲突差异视图两侧跟随 editor.wordWrap / editor.lineNumbers / editor.lineHeight(VSCode diffEditor.wordWrap 默认 inherit,
+// 两侧沿用 editor.lineNumbers / editor.lineHeight),并排与内联都是;设置运行时变化即时生效、不重建视图。见同目录 README 契约 3。
+import React from 'react';
+import { act, cleanup, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EditorView } from '@codemirror/view';
+import { useEditorStore } from '@/stores/editor.store';
+import { ConflictDiffPanel } from '@/panels/Editor/ConflictDiffPanel';
+import { CONFLICT_DIFF_TITLE_KEY } from '@/panels/Editor/conflict-diff-constants';
+import { useSettingsValuesStore } from '@/plugins/settings/values-store';
+import { EDITOR_LINE_NUMBERS, EDITOR_WORD_WRAP } from '@/plugins/settings/core-setting-specs';
+import { ThemeContext } from '@/theme/ThemeProvider';
+import { setLocale } from '@/i18n';
+
+const mocks = vi.hoisted(() => ({ readFile: vi.fn() }));
+
+vi.mock('@/lib/co-api', () => ({
+  coApi: { fs: { readFile: mocks.readFile, onDirChanged: () => () => {} } },
+}));
+vi.mock('@/lib/announce', () => ({ announce: vi.fn() }));
+vi.mock('@/panels/Editor/conflict-compare', () => ({ resolveConflict: vi.fn(async () => true) }));
+
+const PATH = '/work/conflict.txt';
+const DISK = 'alpha\nbeta\ngamma\n';
+const MINE = 'alpha\nBETA\ngamma\nepsilon\n';
+
+let width = 0;
+const realRect = Element.prototype.getBoundingClientRect;
+
+function renderPanel() {
+  const params = { tabId: PATH, groupId: 'editor', titleKey: CONFLICT_DIFF_TITLE_KEY, titleArgs: { name: 'x' } } as const;
+  return render(
+    <ThemeContext.Provider value={{ mode: 'dark', resolved: 'dark', setMode: () => {} }}>
+      <ConflictDiffPanel params={params} />
+    </ThemeContext.Provider>,
+  );
+}
+
+async function flush() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
+const setSetting = (id: string, value: boolean) => act(() => useSettingsValuesStore.getState().setValue(id, value));
+/** 差异区里的所有编辑器(并排两个,内联一个)。 */
+const editors = () => [...document.querySelectorAll<HTMLElement>('[data-conflict-diff-editors] .cm-editor')];
+const viewOf = (el: HTMLElement) => EditorView.findFromDOM(el)!;
+const wraps = (el: HTMLElement) => viewOf(el).contentDOM.classList.contains('cm-lineWrapping');
+const lineNumbersHidden = (el: HTMLElement) => el.classList.contains('cm-no-gutters');
+
+/** 该编辑器的主题类里,有规则把 .cm-scroller 行高设为 --wm-editor-line-height(与代码编辑器同一来源)。 */
+function lineHeightFollowsSetting(el: HTMLElement): boolean {
+  const css = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n').replace(/\s+/g, ' ');
+  return Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g)).some(
+    (m) =>
+      /line-height: var\(--wm-editor-line-height/.test(m[2]!) &&
+      m[1]!.split(',').some((sel) => {
+        const parts = sel.trim().split(/\s+/);
+        return parts[1] === '.cm-scroller' && parts[0]!.startsWith('.') && el.classList.contains(parts[0]!.slice(1));
+      }),
+  );
+}
+
+beforeEach(() => {
+  setLocale('zh');
+  width = 0;
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    if (this instanceof HTMLElement && this.hasAttribute('data-conflict-diff-body')) return new DOMRect(0, 0, width, 500);
+    return realRect.call(this);
+  };
+  mocks.readFile.mockResolvedValue({ ok: true, data: DISK });
+  useSettingsValuesStore.getState().reset(EDITOR_WORD_WRAP.id);
+  useSettingsValuesStore.getState().reset(EDITOR_LINE_NUMBERS.id);
+  useEditorStore.setState({
+    tabs: [{ id: PATH, filePath: PATH, content: MINE, originalContent: 'orig', dirty: true }],
+    activeTabId: PATH,
+  });
+});
+afterEach(() => {
+  cleanup();
+  Element.prototype.getBoundingClientRect = realRect;
+  useSettingsValuesStore.getState().reset(EDITOR_WORD_WRAP.id);
+  useSettingsValuesStore.getState().reset(EDITOR_LINE_NUMBERS.id);
+});
+
+describe.each([
+  ['并排', 1200, 2],
+  ['内联', 600, 1],
+] as const)('%s:两侧跟随 editor.wordWrap / editor.lineNumbers / editor.lineHeight', (_name, w, count) => {
+  it('默认不换行、显示行号;行高取 --wm-editor-line-height', async () => {
+    width = w;
+    renderPanel();
+    await flush();
+    const eds = editors();
+    expect(eds).toHaveLength(count);
+    for (const el of eds) {
+      expect(wraps(el)).toBe(false);
+      expect(lineNumbersHidden(el)).toBe(false);
+      expect(el.querySelector('.cm-lineNumbers')).not.toBeNull();
+      expect(lineHeightFollowsSetting(el)).toBe(true);
+    }
+  });
+
+  it('打开时已设 wordWrap=true / lineNumbers=false → 两侧换行、隐藏行号(变更 gutter 仍在)', async () => {
+    useSettingsValuesStore.getState().setValue(EDITOR_WORD_WRAP.id, true);
+    useSettingsValuesStore.getState().setValue(EDITOR_LINE_NUMBERS.id, false);
+    width = w;
+    renderPanel();
+    await flush();
+    for (const el of editors()) {
+      expect(wraps(el)).toBe(true);
+      expect(lineNumbersHidden(el)).toBe(true);
+      expect(el.querySelector('.cm-changeGutter')).not.toBeNull();
+    }
+  });
+
+  it('设置运行时变化(⌥Z 翻转 editor.wordWrap 同此)→ 两侧即时 reconfigure,不重建视图', async () => {
+    width = w;
+    renderPanel();
+    await flush();
+    const before = editors().map(viewOf);
+    setSetting(EDITOR_WORD_WRAP.id, true);
+    setSetting(EDITOR_LINE_NUMBERS.id, false);
+    expect(editors().map(viewOf)).toEqual(before);
+    for (const el of editors()) {
+      expect(wraps(el)).toBe(true);
+      expect(lineNumbersHidden(el)).toBe(true);
+    }
+    setSetting(EDITOR_WORD_WRAP.id, false);
+    setSetting(EDITOR_LINE_NUMBERS.id, true);
+    for (const el of editors()) {
+      expect(wraps(el)).toBe(false);
+      expect(lineNumbersHidden(el)).toBe(false);
+    }
+  });
+});
