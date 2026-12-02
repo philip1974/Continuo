@@ -93,7 +93,7 @@ describe('workspace-trust IPC', () => {
     await register();
     m.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false });
     await invoke(WINDOW_CHANNELS.NOTIFY_ROOT, { root: ws });
-    await fileData();
+    await settled(2); // 首次推送(未信任)→ 询问 → 落盘 → 再推送:等到最后一次推送,下面的 m.sent.at(-1) 才是询问后的结论
     expect(m.showMessageBox).toHaveBeenCalledTimes(1);
     const [parent, opts] = m.showMessageBox.mock.calls[0]!;
     expect(parent).toBe(fakeWin);
@@ -108,7 +108,7 @@ describe('workspace-trust IPC', () => {
     await register();
     m.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: true });
     await invoke(WINDOW_CHANNELS.NOTIFY_ROOT, { root: ws });
-    await fileData();
+    await settled(2);
     expect(await invoke(WORKSPACE_TRUST_CHANNELS.REQUEST_TRUST, { trusted: true })).toMatchObject({ ok: false });
     expect(await invoke(WORKSPACE_TRUST_CHANNELS.REQUEST_TRUST, undefined)).toEqual({ ok: true, data: false });
     expect(m.showMessageBox).toHaveBeenCalledTimes(2);
@@ -181,7 +181,9 @@ describe('workspace-trust IPC', () => {
     await register();
     m.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false });
     await invoke(WINDOW_CHANNELS.NOTIFY_ROOT, { root: ws });
-    await vi.waitFor(() => expect(m.showMessageBox).toHaveBeenCalledTimes(1));
+    // 等询问后的落盘与推送都完成再结束:只等到对话框弹出就结束时,后台的原子写盘与 afterEach 删 userData 并发(偶发 ENOTEMPTY)
+    await settled(2);
+    expect(m.showMessageBox).toHaveBeenCalledTimes(1);
     expect(readdirSync(m.userData)).toContain('workspace-trust.json.corrupt');
   });
 

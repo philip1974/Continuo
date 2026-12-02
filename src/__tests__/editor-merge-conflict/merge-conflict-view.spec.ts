@@ -19,6 +19,7 @@ import { setLocale } from '../../i18n';
 import { bracketPairColorization } from '../../panels/Editor/codemirror-bracket-colorization';
 import { codeFolding, foldEffect, foldedRanges } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
+import { cpuMs } from '../_helpers/cpu-time';
 
 const CONFLICT = ['a', '<<<<<<< HEAD', 'mine', '=======', 'theirs', '>>>>>>> feature', 'z'].join('\n');
 
@@ -281,9 +282,10 @@ describe('大文档', () => {
 
     const plain = mk(body);
     const before = mergeConflictsOf(plain.state);
-    const t0 = performance.now();
-    for (let i = 0; i < 50; i++) plain.dispatch({ changes: { from: 0, insert: 'x' } });
-    const perKey = (performance.now() - t0) / 50;
+    const perKey =
+      cpuMs(() => {
+        for (let i = 0; i < 50; i++) plain.dispatch({ changes: { from: 0, insert: 'x' } });
+      }) / 50;
     expect(mergeConflictsOf(plain.state)).toBe(before);
     expect(perKey).toBeLessThan(50);
   });

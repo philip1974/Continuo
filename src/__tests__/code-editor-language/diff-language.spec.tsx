@@ -11,6 +11,7 @@ import { tokenizeDiffLine, type DiffToken } from '../../panels/Editor/codemirror
 import { diffTags } from '../../panels/Editor/codemirror-diff-tags';
 import { codeEditorTheme } from '../../panels/Editor/code-editor-theme';
 import { ThemeContext } from '../../theme/ThemeProvider';
+import { cpuMs } from '../_helpers/cpu-time';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -120,11 +121,7 @@ describe('Diff 语言(VSCode extensions/diff:.diff / .patch / .rej)', () => {
   );
 
   describe('超长行:分词时间随行长线性(不回溯成平方),达到 20000 字符不分词(VSCode editor.maxTokenizationLineLength)', () => {
-    const time = (line: string): number => {
-      const t0 = performance.now();
-      tokenizeDiffLine(line);
-      return performance.now() - t0;
-    };
+    const time = (line: string): number => cpuMs(() => tokenizeDiffLine(line));
     // 每种都是 20000 字符以内(仍要分词):` - ` 很多的上下文行、`@@` 后一长串空白、Perforce 头 / 文件头变体
     const pathological: Record<string, string> = {
       'context with many " - "': (' ' + 'a - b '.repeat(3330)).slice(0, 19_990),

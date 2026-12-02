@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { EditorState } from '@codemirror/state';
 import { computeTextStats, startTextScan } from '../../lib/text-stats';
 import { lineEndingStyle } from '../../panels/Editor/editor-encoding';
+import { cpuMs } from '../_helpers/cpu-time';
 
 const lineCount = (s: string): number => computeTextStats(s).lines;
 const wordCount = (s: string): number => computeTextStats(s).words;
@@ -168,10 +169,12 @@ describe('大文件性能(每次输入都在状态栏全文扫描)', () => {
   const latin = 'lorem ipsum dolor sit amet, consectetur adipiscing elit\n'.repeat(80_000); // ≈4.6MB
   const cjk = '今天天气很好，我们去公园散步吧。Hello 世界！\n'.repeat(120_000); // ≈3.4M 码元
   it('数 MB 文本单次统计不超过 1 秒,且结果正确', () => {
-    const t0 = performance.now();
-    const a = computeTextStats(latin);
-    const b = computeTextStats(cjk);
-    const ms = performance.now() - t0;
+    let a!: ReturnType<typeof computeTextStats>;
+    let b!: ReturnType<typeof computeTextStats>;
+    const ms = cpuMs(() => {
+      a = computeTextStats(latin);
+      b = computeTextStats(cjk);
+    });
     expect(a.words).toBe(8 * 80_000);
     expect(b.words).toBe((14 + 1 + 2) * 120_000);
     expect(ms).toBeLessThan(1000);

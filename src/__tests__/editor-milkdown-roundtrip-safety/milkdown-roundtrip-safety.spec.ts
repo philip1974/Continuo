@@ -8,6 +8,7 @@ import {
   quickMilkdownUnsafe,
   toPreviewMarkdown,
 } from '../../panels/Editor/milkdown-roundtrip-safety';
+import { cpuMs } from '../_helpers/cpu-time';
 
 describe('isMilkdownUnsafe', () => {
   it('detects standard YAML frontmatter', () => {
@@ -114,21 +115,23 @@ describe('isMilkdownUnsafe', () => {
   });
 
   it('definition scans stay linear', () => {
-    const t0 = performance.now();
-    expect(isMilkdownUnsafe('$5 '.repeat(200_000))).toBe(false);
-    expect(isMilkdownUnsafe('`'.repeat(3000) + ' $5 '.repeat(50_000))).toBe(false);
-    expect(isMilkdownUnsafe('[a]: '.repeat(1) + '\n' + '[x'.repeat(100_000))).toBe(true);
-    expect(performance.now() - t0).toBeLessThan(1000);
+    const ms = cpuMs(() => {
+      expect(isMilkdownUnsafe('$5 '.repeat(200_000))).toBe(false);
+      expect(isMilkdownUnsafe('`'.repeat(3000) + ' $5 '.repeat(50_000))).toBe(false);
+      expect(isMilkdownUnsafe('[a]: '.repeat(1) + '\n' + '[x'.repeat(100_000))).toBe(true);
+    });
+    expect(ms).toBeLessThan(1000);
   });
 
   it('pathological inputs stay linear', () => {
     let line = '[[';
     for (let n = 1; n <= 1500; n += 1) line += '`'.repeat(n) + 'x';
     const fences = '\n```a'.repeat(100_000) + '\n[[X]]\n';
-    const t0 = performance.now();
-    isMilkdownUnsafe(line + '\n');
-    expect(isMilkdownUnsafe(fences)).toBe(true);
-    expect(performance.now() - t0).toBeLessThan(500);
+    const ms = cpuMs(() => {
+      isMilkdownUnsafe(line + '\n');
+      expect(isMilkdownUnsafe(fences)).toBe(true);
+    });
+    expect(ms).toBeLessThan(500);
   });
 
   // 不规整表格(第七十五轮审计 A1):Milkdown 编辑时把各行补齐到最宽一行,保存时未改的行整行换列。
@@ -177,10 +180,11 @@ describe('isMilkdownUnsafe', () => {
   });
 
   it('table scans stay linear', () => {
-    const t0 = performance.now();
-    expect(isMilkdownUnsafe('| a | b |\n|---|---|\n' + '| 1 | 2 |\n'.repeat(100_000))).toBe(false);
-    expect(isMilkdownUnsafe('|-|\n'.repeat(100_000))).toBe(false);
-    expect(performance.now() - t0).toBeLessThan(1000);
+    const ms = cpuMs(() => {
+      expect(isMilkdownUnsafe('| a | b |\n|---|---|\n' + '| 1 | 2 |\n'.repeat(100_000))).toBe(false);
+      expect(isMilkdownUnsafe('|-|\n'.repeat(100_000))).toBe(false);
+    });
+    expect(ms).toBeLessThan(1000);
   });
 
   // 第七十七轮审计 A1:两层容器写在同一行时表头行前缀没剥干净,漏判 → 编辑保存后表头错位。
@@ -275,12 +279,13 @@ describe('isMilkdownUnsafe', () => {
   it('the quick pre-check stays linear and leaves only table candidates undecided', () => {
     const para = 'Paragraph with *emphasis*, `code` and [a link](https://example.com) plus | pipe.\n\n';
     const outline = '- Topic\n    - sub point\n\n'.repeat(40_000); // ≈ 1MB
-    const t0 = performance.now();
-    expect(quickMilkdownUnsafe(`${para.repeat(12_000)}| a | b |\n|---|---|\n| \`x|y\` | 2 |\n`)).toBeNull();
-    expect(quickMilkdownUnsafe(`${outline}| a | b |\n|---|---|\n| 1 | 2 |\n`)).toBe(false);
-    expect(quickMilkdownUnsafe(`---\nid: x\n---\n${outline}| a | b |\n|---|---|\n| 1 |\n`)).toBe(true);
-    expect(quickMilkdownUnsafe(`${outline}[[Page]]\n| a | b |\n|---|---|\n| 1 |\n`)).toBe(true);
-    expect(performance.now() - t0).toBeLessThan(500);
+    const ms = cpuMs(() => {
+      expect(quickMilkdownUnsafe(`${para.repeat(12_000)}| a | b |\n|---|---|\n| \`x|y\` | 2 |\n`)).toBeNull();
+      expect(quickMilkdownUnsafe(`${outline}| a | b |\n|---|---|\n| 1 | 2 |\n`)).toBe(false);
+      expect(quickMilkdownUnsafe(`---\nid: x\n---\n${outline}| a | b |\n|---|---|\n| 1 |\n`)).toBe(true);
+      expect(quickMilkdownUnsafe(`${outline}[[Page]]\n| a | b |\n|---|---|\n| 1 |\n`)).toBe(true);
+    });
+    expect(ms).toBeLessThan(500);
   });
 
   it('table judgment agrees with a full GFM + math parse on random line soups', () => {

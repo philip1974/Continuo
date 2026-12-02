@@ -17,6 +17,7 @@ import {
 import { en } from '../../../electron/shared/i18n-locales/en';
 import { zh } from '../../../electron/shared/i18n-locales/zh';
 import { ko } from '../../../electron/shared/i18n-locales/ko';
+import { cpuMsAsync } from '../_helpers/cpu-time';
 
 Range.prototype.getClientRects = () =>
   ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] }) as unknown as DOMRectList;
@@ -166,17 +167,25 @@ describe('懒加载与大量公式', () => {
   // 写入要几毫秒,补渲按 12ms 一帧分帧,2000 个 `x_{i}^{j}` 单独跑就要 8 秒、全量并发负载下超过 30 秒(分帧补渲由上一个用例覆盖)。
   it('2000 个公式的文档:挂载不卡(公式先显示原文,随后全部渲染)', async () => {
     const md = Array.from({ length: 200 }, () => Array.from({ length: 10 }, (_, j) => `$${'abcdefghij'[j]}$`).join(' ')).join('\n\n');
-    const t0 = performance.now();
-    const root = await open(`${md}\n`);
-    expect(performance.now() - t0).toBeLessThan(5000);
+    let root!: HTMLElement;
+    const ms = await cpuMsAsync(async () => {
+      root = await open(`${md}\n`);
+    });
+    expect(ms).toBeLessThan(5000);
     expect(root.querySelectorAll('[data-type="math_inline"]').length).toBe(2000);
-    // 等补渲完成(settle 只等约 2 秒;负载下分帧补渲可能更久,这里按截止时间等)
-    const deadline = performance.now() + 45_000;
-    while (root.querySelector('.continuo-math-pending') !== null && performance.now() < deadline) {
+    // 等补渲完成(settle 只等约 2 秒)。全量并发负载下分帧补渲可慢数十倍(45s 总截止曾剩数百个未渲染):只要还在推进就等,
+    // 连续 15s 没有任何进展才判失败(补渲停摆)。
+    const pending = (): number => root.querySelectorAll('.continuo-math-pending').length;
+    let left = pending();
+    let progressAt = performance.now();
+    while (left > 0 && performance.now() - progressAt < 15_000) {
       await new Promise((r) => setTimeout(r, 20));
+      const now = pending();
+      if (now < left) progressAt = performance.now();
+      left = now;
     }
-    expect(root.querySelectorAll('.continuo-math-pending').length).toBe(0);
-  }, 60_000);
+    expect(left).toBe(0);
+  }, 300_000);
 });
 
 describe('编辑器文案', () => {

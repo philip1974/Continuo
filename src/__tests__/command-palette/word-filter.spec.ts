@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { matchesWordFilter } from '../../plugins/command-palette/word-filter';
+import { cpuMs } from '../_helpers/cpu-time';
 
 // VSCode commandsQuickAccess WORD_FILTER = or(matchesBaseContiguousSubString, matchesWords)(用例取自 filters.test.ts 的 matchesWords 段)。
 describe('matchesWordFilter(连续子串或按词首匹配;入参均已小写)', () => {
@@ -28,8 +29,6 @@ describe('matchesWordFilter(连续子串或按词首匹配;入参均已小写)',
 
   it('分隔符密集的目标不会指数爆炸', () => {
     const target = 'a.'.repeat(200) + 'z';
-    const t0 = Date.now();
-    expect(matchesWordFilter('a.a.a.a.a.a.a.a.a.a.a.q', target)).toBe(false);
-    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(cpuMs(() => expect(matchesWordFilter('a.a.a.a.a.a.a.a.a.a.a.q', target)).toBe(false))).toBeLessThan(1000);
   });
 });

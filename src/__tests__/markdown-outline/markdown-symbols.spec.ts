@@ -9,6 +9,7 @@ import {
   RETAINED_PARSE_IDLE_MS,
 } from '@/panels/Editor/markdown-symbols';
 import { markdownHeadings } from '@/panels/Editor/markdown-fragment';
+import { cpuMs } from '../_helpers/cpu-time';
 import {
   cachedMarkdownOutline,
   markdownOutlineOf,
@@ -106,9 +107,10 @@ describe('标题符号', () => {
       lines.push(`${'#'.repeat((i % 3) + 1)} Heading ${i}`, '', 'Some *text* with `code` and [link](x).', '', '```js', 'const a = 1; // # no', '```', '', '- item', '');
     }
     const src = lines.join('\n');
-    const t0 = performance.now();
-    const outline = parseMarkdownSymbols(src);
-    const ms = performance.now() - t0;
+    let outline!: ReturnType<typeof parseMarkdownSymbols>;
+    const ms = cpuMs(() => {
+      outline = parseMarkdownSymbols(src);
+    });
     expect(outline.flat).toHaveLength(1000);
     expect(ms).toBeLessThan(500);
   });

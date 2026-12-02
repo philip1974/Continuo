@@ -1,7 +1,7 @@
 // 第七十九轮审计 A 组之二:不规整表格的权威判定是整篇 GFM 解析(长文档数百毫秒)。输入时长文档只做线性快判,整篇解析延后到
 // 停止输入之后的空闲时刻;决定能否进 / 留在编辑模式的时刻(getEffectiveMode、切编辑模式的确认)一律拿当前文本的权威结论。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hasIrregularGfmTable, isMilkdownUnsafe } from '../../panels/Editor/milkdown-roundtrip-safety';
+import { hasIrregularGfmTable, isMilkdownUnsafe, peekIrregularGfmTable } from '../../panels/Editor/milkdown-roundtrip-safety';
 import {
   MILKDOWN_LARGE_DOC_CHARS,
   MILKDOWN_UNSAFE_CONFIRM_DELAY_MS,
@@ -13,6 +13,7 @@ import {
   useEditorStore,
   type EditorTab,
 } from '../../stores/editor.store';
+import { cpuMs } from '../_helpers/cpu-time';
 
 const PATH = '/work/long.md';
 const PARA = 'Paragraph with *emphasis*, `code` and [a link](https://example.com) plus | pipe.\n\n';
@@ -43,19 +44,25 @@ function open(content: string): void {
   useEditorStore.getState().openTab(createTab(PATH, content));
 }
 
-describe('deferred irregular-table confirmation', () => {
+// 多数用例解析 100KB 级文档(单跑数百毫秒):放宽每例超时,全量并发下不因 5s 默认超时偶发失败。
+describe('deferred irregular-table confirmation', { timeout: 30_000 }, () => {
   it('typing in a long document defers the whole-document parse; it runs once typing pauses', async () => {
     open(filler + REGULAR);
     expect(tab().milkdownUnsafePending).toBeUndefined(); // 打开时当场解析
     expect(getEffectiveMode(tab())).toBe('edit');
-    // 每键只做快判:4 空格嵌套大纲 + 候选表格,整篇解析约 0.3s / 次(审计实测 HEAD 每键 0.55s)
+    // 每键只做快判:4 空格嵌套大纲 + 候选表格,整篇解析约 0.3s / 次(审计实测 HEAD 每键 0.55s)。
+    // 用整篇解析的记忆(peekIrregularGfmTable)判定输入时没有解析,不用墙钟(全量并发下墙钟阈值偶发超出)。
     const outline = '- Topic\n    - sub point\n\n'.repeat(3_500) + REGULAR;
     type(outline);
-    const t0 = performance.now();
-    for (let n = 1; n <= 20; n += 1) type(`${'x'.repeat(n)}${outline}`);
-    expect(performance.now() - t0).toBeLessThan(150);
+    let last = outline;
+    for (let n = 1; n <= 20; n += 1) {
+      last = `${'x'.repeat(n)}${outline}`;
+      type(last);
+      expect(peekIrregularGfmTable(last)).toBeUndefined();
+    }
     expect(tab().milkdownUnsafePending).toBe(true);
     await settle();
+    expect(peekIrregularGfmTable(last)).toBe(false); // 停止输入后才解析,且只解析当前文本
     expect(tab().milkdownUnsafePending).toBeUndefined();
     expect(tab().milkdownUnsafe).toBe(false);
   });
@@ -183,15 +190,14 @@ describe('deferred irregular-table confirmation', () => {
   });
 
   // 第八十一轮审计:micromark-extension-gfm-table 2.1.1 的 EditMap 每次 add 线性查找 → 表格解析随行数近平方增长(8000 行约 40s);
-  // 2.1.2 修复后线性(约 0.3s)。上限放宽到数秒,只抓平方级退化。
+  // 2.1.2 修复后线性(约 0.3s)。上限放宽到数秒,只抓平方级退化;量 CPU 时间(见 cpuMs),全量并发下墙钟偶发超出。
   it('whole-document parse of a huge irregular table is linear (no quadratic table resolver)', () => {
     vi.useRealTimers();
     const rows = (n: number): string =>
       `| a | b | c |\n|---|---|---|\n${Array.from({ length: n }, (_, i) => `| r${i} | \`x|y\` | z |`).join('\n')}\n`;
-    const t0 = performance.now();
-    expect(hasIrregularGfmTable(rows(8_000))).toBe(true);
-    expect(performance.now() - t0).toBeLessThan(4_000);
-  }, 60_000);
+    const doc = rows(8_000);
+    expect(cpuMs(() => expect(hasIrregularGfmTable(doc)).toBe(true))).toBeLessThan(4_000);
+  }, 120_000);
 
   it('random edits, mode switches and pauses: every decision matches a whole-document GFM parse', async () => {
     let seed = Number(process.env.FUZZ_SEED ?? 79);

@@ -113,5 +113,5 @@ describe('documentChanges:大文件不卡(按行求差异、限定工作量)', (
       ['中间改一处', big.map((l, i) => (i === 50_000 ? `${l} // x` : l))],
     ];
     for (const [name, v] of variants) expect(time(bigPrev, `${v.join('\n')}\n`), name).toBeLessThan(4000);
-  });
+  }, 60_000); // 构造 / 校验 10 万行文档本身要数秒墙钟:全量并发下 5s 默认超时曾偶发超出(CPU 限时照旧)
 });

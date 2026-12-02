@@ -15,6 +15,7 @@ import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 import { codeEditorTextCommands, revealHiddenSelections } from '@/panels/Editor/codemirror-text-commands';
+import { cpuMs } from '../_helpers/cpu-time';
 
 const SRC = [
   'function a() {', // 1
@@ -316,9 +317,10 @@ describe('任何选区的起点落进折叠内容 → 展开包住它的折叠(V
       cursors.push(EditorSelection.cursor(lineFrom(state.doc, 5 * i + 2) + 2), EditorSelection.cursor(lineFrom(state.doc, 5 * i + 3) + 4));
     }
     const selection = EditorSelection.create(cursors, cursors.length - 1);
-    const t0 = performance.now();
-    const tr = state.update({ selection });
-    const elapsed = performance.now() - t0;
+    let tr!: ReturnType<typeof state.update>;
+    const elapsed = cpuMs(() => {
+      tr = state.update({ selection });
+    });
     const unfolded = tr.effects.filter((e) => e.is(unfoldEffect)).map((e) => [e.value.from, e.value.to]);
     // 主光标(最后一个)所在的两层折叠由 CodeMirror foldState 自己展开(tr.state 里已不在),其余每个折叠各展开一次
     const last = (n - 1) % 2 === 0 ? 2 : 1;
