@@ -51,6 +51,9 @@
    - **按住 ⇧ 放到文本上** → 插入,不打开、不拆分(dockview 不显示放置高亮):Markdown 插入相对文档目录的链接,图片为图片引用
      (源码:`[text](../src/a.ts) ![alt text](img/logo.png)`,同 VSCode `createUriListSnippet`;编辑视图:链接文字为文件名、图片 alt 为空);
      其它文件插入相对工作区根的路径(工作区外 → 绝对路径),多个以空格分隔(VSCode `RelativePathProvider` / `PathProvider`);文件夹不插入;
+   - **按住 ⇧ 放到非文本区**(图片预览 / Markdown 预览 / 行号栏 / 空组;第 164 轮)→ 在**该组**打开(不拆分;文件夹不打开):dockview
+     遇 ⇧ 一律不接收(`content.js` `canDisplayOverlay`),由编辑器面板 `onDrop`(`openExplorerShiftDrop`)接住,popout 子窗同样;
+     修前什么都不打开;
    - Finder 拖入编辑器的既有行为不变(Markdown 里的图片见 `markdown-image-paste`);
    - 放下后编辑器随即销毁(放下即打开别的文件导致重挂、拖动中关 tab / 切模式):Markdown 编辑视图拖放指示线的延迟隐藏不抛未处理异常。
 
@@ -69,7 +72,8 @@
 
 - `drag-data.spec.ts`:拖动数据写入 / 读取 / 判定、file URL、树的 dragstart。
 - `editor-drop.spec.ts`:编辑器组的接收判定(含 Finder 文件,见 `os-file-drop`)、落点 → 拆分方向、放下后的打开(常驻、多选、第一个激活、
-  文件夹跳过、拆分)、tab 栏落点(插入 / 移动 / 多文件 / 固定区 / 拆分时不用)。
+  文件夹跳过、拆分)、tab 栏落点(插入 / 移动 / 多文件 / 固定区 / 拆分时不用)、⇧ 放到非文本区由编辑器面板在该组打开(`openExplorerShiftDrop`)。
+  e2e `tests/e2e/explorer-drag-out.spec.ts`「⇧ 拖到非活动组的图片预览上」。
 - `open-focus-intent.spec.ts`:依次打开多个文件时获焦意图在打开开始那一刻记下(读盘期间焦点被移走 → 不抢回)。
 - `tab-bar-drop.spec.tsx`:拖到组内 tab 栏的高亮与打开、按落点插入 / 移动、落点竖线、Finder 文件放到 tab 上。
 - `terminal-drop.spec.tsx`:拖到终端插入转义路径。

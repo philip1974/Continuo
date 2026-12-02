@@ -283,6 +283,29 @@ test('拖到编辑器组右边缘 → 拆出新组并在其中打开;拖到 tab 
   await expect(groups(window)).toHaveCount(2);
 });
 
+// 第 164 轮:⇧ 拖到另一组的非文本区(图片预览)开到了活动组 —— dockview 遇 ⇧ 不接收,编辑器面板却仍把落点留给 dockview,
+// 放下冒泡到窗口级(活动组打开)。非文本区 ⇧ = 照常在该组打开(上表)。
+test('⇧ 拖到非活动组的图片预览上 → 在该组打开,不开到活动组', async ({ window }) => {
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  await expect(window.locator('main .cm-content').first()).toContainText('export const a = 1;');
+  const first = groups(window).first();
+  const g = (await first.boundingBox())!;
+  await finderDrop(window, first, [path.join(outside, 'pic.png')], { at: { x: g.x + g.width - 8, y: g.y + g.height / 2 } });
+  await expect(groups(window)).toHaveCount(2);
+  const second = groups(window).nth(1);
+  const img = second.locator('img').first();
+  await expect(img).toBeVisible({ timeout: 10_000 });
+  // 第一组成为活动组
+  await groups(window).nth(0).locator('.cm-content').click();
+  const s = (await second.boundingBox())!;
+  await finderDrop(window, img, [path.join(outside, 'notes.txt')], { shiftKey: true, at: { x: s.x + s.width / 2, y: s.y + s.height / 2 } });
+  const names = (loc: Locator) =>
+    loc.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').evaluateAll((els) => els.map((el) => el.getAttribute('title')?.split(/[\\/]/).pop()));
+  await expect.poll(() => names(second)).toEqual(['pic.png', 'notes.txt']);
+  expect(await names(groups(window).nth(0))).toEqual(['a.ts']);
+  await expect(groups(window)).toHaveCount(2);
+});
+
 test('拖到编辑区以外(状态栏)→ 在编辑器里打开全部文件', async ({ window }) => {
   await openWorkspaceFile(window, ['src', 'a.ts']);
   const statusBar = window.locator('footer[data-statusbar]');

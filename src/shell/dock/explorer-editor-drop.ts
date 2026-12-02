@@ -241,12 +241,36 @@ function isImageDropIntoMarkdownText(event: Pick<DragEvent, 'target' | 'dataTran
 
 /**
  * 拖到编辑器组内容区(dockview 'content')的这一点由 dockview 放置区接收(放置高亮,中央打开 / 边缘拆分)。不接收:组内 tab 栏
- *(自己按落点接收)、⇧ 放到可编辑文本上(编辑器插入)、Finder 图片放到 Markdown 可编辑文本上(存图插入)。
+ *(自己按落点接收)、按住 ⇧(dockview 6 content.js canDisplayOverlay:没有面板数据且按 ⇧ 的拖动一律不接收(浮动组除外,
+ * Continuo 不用浮动组)—— 放到可编辑文本上由编辑器插入,放到非文本区(图片预览 / 只读 / 预览 / 行号栏)由编辑器面板在该组打开)、
+ * Finder 图片放到 Markdown 可编辑文本上(存图插入)。
  * 编辑器面板(EditorPanel onDrop,React 事件先于 dockview 的放下监听)据此把 Finder 文件留给 dockview 处理。
  */
 export function dockTakesContentDrop(event: Pick<DragEvent, 'target' | 'shiftKey' | 'dataTransfer'>): boolean {
-  if (isOverEditorTabBar(event) || isShiftDropIntoText(event)) return false;
+  if (event.shiftKey || isOverEditorTabBar(event)) return false;
   return !(isOsFileDrop(event.dataTransfer) && isImageDropIntoMarkdownText(event));
+}
+
+/**
+ * 按住 ⇧ 把资源管理器的文件放到编辑器组的非文本区(图片预览 / 只读 / Markdown 预览 / 行号栏 / 空组):dockview 遇 ⇧ 不接收,
+ * 编辑器不插入 → 由编辑器面板在该组打开(不拆分;同 Finder 文件,见 os-file-drop)。组内 tab 栏自己接收;放到可编辑文本 = 插入。
+ */
+export function isExplorerShiftDropInGroup(event: Pick<DragEvent, 'target' | 'shiftKey' | 'dataTransfer'>): boolean {
+  return event.shiftKey && hasExplorerDrag(event.dataTransfer) && !isOverEditorTabBar(event) && !isShiftDropIntoText(event);
+}
+
+/** 编辑器面板 onDrop:isExplorerShiftDropInGroup → 在 groupId 组打开拖来的文件(文件夹不打开)。处理了返回 true。 */
+export function openExplorerShiftDrop(
+  event: Pick<DragEvent, 'target' | 'shiftKey' | 'dataTransfer' | 'preventDefault'>,
+  groupId: string,
+  open: OpenDroppedFiles = openDroppedFiles,
+): boolean {
+  if (!isExplorerShiftDropInGroup(event)) return false;
+  event.preventDefault();
+  const files: string[] = [];
+  for (const entry of readExplorerDragData(event.dataTransfer)?.entries ?? []) if (!entry.isDirectory) files.push(entry.path);
+  if (files.length > 0) void open(files, groupId);
+  return true;
 }
 
 export function trackExplorerEditorDrop(

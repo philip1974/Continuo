@@ -86,6 +86,9 @@
   都以 `dnd` 非空判断「拖动中」→ 修前之后方向键 / PageDown 全部失效。现在 window 捕获阶段数 dragenter / dragleave(同 VSCode
   `DragAndDropObserver` 计数),归零或 drop / dragend 后等库的行 dragleave 收尾(150ms),仍无拖动进行中、无树内被拖项 → `dnd` 清成
   null;拖动仍在窗口里(移到另一行)不清落点。e2e `tests/e2e/explorer-foreign-drag-keyboard.spec.ts`。
+  计数不靠严格配对(第 164 轮):dragleave 的 `relatedTarget` 为空(离开窗口 / Esc 取消,Chromium 拖动事件带 relatedTarget)直接归零
+  —— 拖动途中光标下元素被卸载(如右键菜单开着时外部拖入,`menu-surface` 在 dragenter 卸载菜单内容)时,发给已脱离文档的旧目标的
+  dragleave 不冒泡到 window,修前计数偏高、离开窗口后归不了零,方向键仍失效。
   已知:只数主窗口 `window` 的事件(与上面各 window 监听同口径),资源管理器在弹出窗口里时不覆盖。
 - 拖动开始不改选中(`draggedItemOverwritesSelection: false`):拖未选中的行 → 只拖它本身、原选中集不变;拖选中集里的行 → 拖整个选中集。
   修前库在 dragstart `setSelectedItems([item])`,取消拖动后多选丢失。

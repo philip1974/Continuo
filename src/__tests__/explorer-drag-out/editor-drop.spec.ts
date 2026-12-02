@@ -26,7 +26,9 @@ vi.mock('@/notifications/notify', () => ({ notify: { error: mocks.notifyError, w
 import {
   dockTakesContentDrop,
   editorGroupIdOfDockGroup,
+  isExplorerShiftDropInGroup,
   openDroppedFiles,
+  openExplorerShiftDrop,
   splitDirectionOfDrop,
   trackExplorerEditorDrop,
 } from '@/shell/dock/explorer-editor-drop';
@@ -172,6 +174,37 @@ describe('接收判定与落点', () => {
     expect(dockTakesContentDrop(ev(el(['[contenteditable="true"]']), osFiles, true))).toBe(false);
     expect(dockTakesContentDrop(ev(el(editable), png))).toBe(false);
     expect(dockTakesContentDrop(ev(el(editable), osFiles))).toBe(true);
+    // ⇧ 放到非文本区(图片预览 / 只读 / 预览 / 行号栏):dockview 遇 ⇧ 一律不接收(content.js canDisplayOverlay),
+    // 交给编辑器面板在该组打开 —— 不能留给 dockview(否则冒泡到窗口级,开到活动组)
+    expect(dockTakesContentDrop(ev(el([]), osFiles, true))).toBe(false);
+    expect(dockTakesContentDrop(ev(el([]), dataTransfer([{ path: '/w/a.ts', isDirectory: false }]), true))).toBe(false);
+  });
+
+  it('⇧ 把资源管理器的文件放到非文本区 → 编辑器面板在该组打开(文件夹不打开);文本上 / tab 栏 / 不按 ⇧ → 不处理', () => {
+    const el = (sels: string[]) => ({ closest: (sel: string) => (sels.includes(sel) ? {} : null) });
+    const dt = dataTransfer([
+      { path: '/w/a.ts', isDirectory: false },
+      { path: '/w/dir', isDirectory: true },
+      { path: '/w/b.png', isDirectory: false },
+    ]);
+    const open = vi.fn();
+    const ev = (sels: string[], shiftKey: boolean, d: DataTransfer = dt) => ({
+      target: el(sels) as unknown as EventTarget,
+      dataTransfer: d,
+      shiftKey,
+      preventDefault: vi.fn(),
+    });
+    expect(isExplorerShiftDropInGroup(ev([], true))).toBe(true);
+    const e = ev([], true);
+    expect(openExplorerShiftDrop(e, 'editor:2', open)).toBe(true);
+    expect(e.preventDefault).toHaveBeenCalled();
+    expect(open).toHaveBeenCalledWith(['/w/a.ts', '/w/b.png'], 'editor:2');
+    open.mockClear();
+    expect(openExplorerShiftDrop(ev(['[contenteditable="true"]'], true), 'editor:2', open)).toBe(false);
+    expect(openExplorerShiftDrop(ev(['[data-editor-tab-bar]'], true), 'editor:2', open)).toBe(false);
+    expect(openExplorerShiftDrop(ev([], false), 'editor:2', open)).toBe(false);
+    expect(openExplorerShiftDrop(ev([], true, osFiles), 'editor:2', open)).toBe(false);
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('落点 → 拆分方向:左 / 右 / 上 / 下边缘拆分,中央不拆分;dispose 后不再监听', () => {

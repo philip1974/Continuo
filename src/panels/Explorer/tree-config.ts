@@ -383,8 +383,11 @@ export const explorerDragStateFeature: FeatureImplementation<FileEntry> = {
       depth += 1;
       onForeignOver(e);
     };
-    const onDragLeave = () => {
-      depth = Math.max(0, depth - 1);
+    const onDragLeave = (e: DragEvent) => {
+      // relatedTarget 为空 = 离开窗口(Chromium 拖动事件带 relatedTarget,离开窗口 / Esc 取消时为空):直接归零,不靠严格配对 ——
+      // 拖动途中光标下元素被卸载(如外部拖入关掉右键菜单,menu-surface)时,发给已脱离文档的旧目标的 dragleave 不冒泡到 window,
+      // 计数会偏高、离开窗口后归不了零。
+      depth = e.relatedTarget == null ? 0 : Math.max(0, depth - 1);
       if (depth === 0) settleForeign();
     };
     window.addEventListener('dragend', onDragEnd, true);

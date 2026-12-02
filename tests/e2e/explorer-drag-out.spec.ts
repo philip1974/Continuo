@@ -252,3 +252,34 @@ test('拖到编辑器内容区(md 源码 / 编辑视图、ts;中央与边缘)只
   await window.keyboard.press('ControlOrMeta+KeyS');
   await expect.poll(() => readFileSync(readme, 'utf8')).toContain('[b.ts](src/b.ts)');
 });
+
+// 第 164 轮:⇧ 拖到非文本区(图片预览)什么都不打开 —— dockview 遇 ⇧ 不接收、编辑器面板不处理资源管理器拖动。
+// 非文本区没有可插入的地方:照常在该组打开(同 Finder 文件,os-file-drop)。
+test('⇧ 拖到非活动组的图片预览上 → 在该组打开', async ({ window, workspaceRoot }) => {
+  writeFileSync(
+    path.join(workspaceRoot, 'pic.png'),
+    Buffer.from(
+      '89504e470d0a1a0a0000000d4948445200000001000000010806000000' + '1f15c4890000000d49444154789c6360f8cfc0000003010100c9fe92ef0000000049454e44ae426082',
+      'hex',
+    ),
+  );
+  const readme = path.join(workspaceRoot, 'README.md');
+  const pic = path.join(workspaceRoot, 'pic.png');
+  await expect(rowOf(window, pic)).toBeVisible({ timeout: 10_000 });
+  await openTreeItem(window, 'README.md');
+  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md']);
+  const content = groups(window).nth(0);
+  const box = (await content.boundingBox())!;
+  await rowOf(window, pic).dragTo(content, { targetPosition: { x: box.width - 8, y: box.height / 2 } });
+  await expect(groups(window)).toHaveCount(2);
+  const second = groups(window).nth(1);
+  await expect(second.locator('img').first()).toBeVisible({ timeout: 10_000 });
+  await content.locator('.cm-content, .ProseMirror').first().click();
+  await window.keyboard.down('Shift');
+  await rowOf(window, readme).dragTo(second); // 组中央 = 图片预览区
+  await window.keyboard.up('Shift');
+  await expect.poll(() => tabNames(window, 1)).toEqual(['pic.png', 'README.md']);
+  await expect.poll(() => activeTabName(window, 1)).toBe('README.md');
+  expect(await tabNames(window, 0)).toEqual(['README.md']);
+  await expect(groups(window)).toHaveCount(2);
+});

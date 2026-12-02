@@ -26,7 +26,10 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
 - **按落点拆分 / 插入**(第 163 轮;VSCode `editorDropTarget` 对桌面文件同样按落点显示拆分高亮、拆分后打开):拖动经过编辑器组 → dockview
   放置高亮(同资源管理器拖入,`explorer-drag-out` 行为 2),落在内容区左 / 右 / 上 / 下边缘 → 在那一侧拆出新组并在其中打开;落在组内
   tab 栏 → 按落点插入(tab 左半 = 它前面,右半 = 它后面,空白处 = 末尾,同资源管理器拖到 tab 栏)。不接收(由编辑器 / 编辑器面板
-  照上表处理,不显示高亮):⇧ 拖到可编辑文本上;图片拖到 Markdown 可编辑文本上(存图插入;拖动中按 item 类型判断,没有类型的按非图片)。
+  照上表处理,不显示高亮):按住 ⇧(dockview 6 `content.js` `canDisplayOverlay`:无面板数据且按 ⇧ 一律不接收 —— 可编辑文本上
+  由编辑器插入,非文本区(图片预览 / 只读 / Markdown 预览 / 行号栏)由编辑器面板在**该组**打开,不拆分;第 164 轮修:编辑器面板曾把
+  非文本区 ⇧ 的落点留给 dockview,放下冒泡到窗口级开到**活动组**,popout 子窗里什么都不打开);图片拖到 Markdown 可编辑文本上
+  (存图插入;拖动中按 item 类型判断,没有类型的按非图片)。
   dockview 接收的放下会 `stopPropagation`(编辑器面板 / 窗口级监听收不到),所以放到编辑器组上的处理与窗口级共用
   `openOsFilesDrop`:有文件夹 → 打开为工作区(同窗口级);文件 → 在落点的组 / 拆出的新组打开(编辑器内容已认领的除外)。
   组内 tab 栏收到文件夹不处理,照常冒泡到窗口级。编辑器组浮动盖在终端上时,落在浮动组上 = 落在该组(终端只接收
@@ -49,7 +52,7 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
 - 工作区外的文件按现有模型打开(编辑器读文件不限工作区,同资源管理器 / 最近打开)。
 - 资源管理器内部拖动(`explorer-drag-out`)、终端拖入(`terminal-drag-drop`)、资源管理器文件树接收拖入(复制进目录)不变。
 - 一次拖放谁处理:编辑器内容先收到事件,插入了哪些文件就「认领」哪些(`claimDroppedFiles`);落点由 dockview 放置区接收时
-  (`dockTakesContentDrop`:不在组内 tab 栏、不是 ⇧ 到文本、不是图片到 Markdown 文本)由它打开剩下的(编辑器面板的 React `onDrop`
+  (`dockTakesContentDrop`:不在组内 tab 栏、没按 ⇧、不是图片到 Markdown 文本)由它打开剩下的(编辑器面板的 React `onDrop`
   先于 dockview 的放下监听执行,遇这种落点不处理);否则组内 tab 栏 / 编辑器面板(`data-editor-group-id` 根元素上的 `onDrop`,popout
   子窗同样生效)打开剩下的并认领;窗口级监听只打开仍未认领的。不靠 `defaultPrevented`
   判断(dockview 根 Droptarget 的 drop 无条件 `preventDefault`,见 `window-drop/README.md`)。
@@ -72,4 +75,4 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
 | `menu-open-drag.spec.tsx` | 右键菜单开着时 dragenter → 菜单关闭、body 指针事件恢复、不产生键盘事件、data-state 回 closed 且可再打开;关闭即移除监听;各 `ContextMenu.Content` 都挂上(源码守护) |
 | `window-os-drop.spec.ts` | 打开未认领文件、认领跳过、文件夹不当文件打开 |
 | `editor-group-os-drop.spec.ts` | `openOsFilesDrop`:落在组 / 边缘(拆分方向)/ 窗口级的打开目标、认领跳过、文件夹打开为工作区 |
-| `tests/e2e/os-file-drop.spec.ts` | 真实 Electron:txt / png / 多文件拖进代码编辑器、md 源码 / 编辑视图、编辑区外 → 打开且当前文档不变;⇧ 插入;右边缘拆分、tab 左半插入 |
+| `tests/e2e/os-file-drop.spec.ts` | 真实 Electron:txt / png / 多文件拖进代码编辑器、md 源码 / 编辑视图、编辑区外 → 打开且当前文档不变;⇧ 插入;右边缘拆分、tab 左半插入;⇧ 拖到非活动组的图片预览 → 在该组打开 |

@@ -6,7 +6,7 @@
 //   - 拖动开始不改选中(VSCode):拖未选中的行只拖它本身,选中不变;拖选中的行仍拖整个选中集。
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, waitFor } from '@testing-library/react';
 import type { FileEntry } from '../../lib/fs/types';
 import { useExplorerStore } from '../../stores/explorer.store';
 import { EXPLORER_DRAG_MIME } from '../../lib/explorer-drag';
@@ -255,13 +255,39 @@ describe('FolderTree · Finder 拖动经过树但没在树上放下 → 键盘�
     await pressDown(container);
   });
 
+  // jsdom 没有 DragEvent,fireEvent 退回 Event:relatedTarget 手动补上(Chromium 拖动事件带 relatedTarget,离开窗口时为空)
+  const dragLeaveTo = (el: Element, dataTransfer: object, relatedTarget: Element | null) => {
+    const ev = createEvent.dragLeave(el, { dataTransfer });
+    Object.defineProperty(ev, 'relatedTarget', { value: relatedTarget });
+    fireEvent(el, ev);
+  };
+
+  it('拖动中光标下元素被卸载(其 dragleave 到不了 window,计数偏高)→ 离开窗口(relatedTarget 为空)仍归零,↓ 照常', async () => {
+    const { container } = await mount();
+    const dt = finderDT();
+    // 外部拖入先进入一个随即被卸载的元素(右键菜单开着时拖入,menu-surface 在 dragenter 卸载菜单内容)
+    const menu = document.createElement('div');
+    document.body.appendChild(menu);
+    act(() => {
+      fireEvent.dragEnter(menu, { dataTransfer: dt });
+    });
+    menu.remove();
+    const f0 = row(container, '/work/f0.ts');
+    finderOver(f0, dt);
+    act(() => {
+      dragLeaveTo(f0, dt, null);
+    });
+    await settle();
+    await pressDown(container);
+  });
+
   it('拖动还在窗口里(移到另一行)时不清落点', async () => {
     const { container } = await mount();
     const dt = finderDT();
     finderOver(row(container, '/work/f0.ts'), dt);
     act(() => {
       fireEvent.dragEnter(row(container, '/work/dir'), { dataTransfer: dt });
-      fireEvent.dragLeave(row(container, '/work/f0.ts'), { dataTransfer: dt });
+      dragLeaveTo(row(container, '/work/f0.ts'), dt, row(container, '/work/dir'));
       fireEvent.dragOver(row(container, '/work/dir'), { dataTransfer: dt });
     });
     await settle();

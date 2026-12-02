@@ -80,7 +80,7 @@ import { notifyFailure, notifyIfFailed, notifyThrownError } from '@/notification
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { notifySaveFailed } from '@/notifications/notify-open-failed';
 import { openOsDroppedFiles } from './os-file-drop';
-import { dockTakesContentDrop } from '@/shell/dock/explorer-editor-drop';
+import { dockTakesContentDrop, isExplorerShiftDropInGroup, openExplorerShiftDrop } from '@/shell/dock/explorer-editor-drop';
 import { isOsFileDrop } from './editor-media-drop';
 import { notify, type NotifyAction } from '@/notifications/notify';
 import { isModalOpenFor, winningCommandFor, withDefaultCommands } from '@/plugins/command-palette/useCommandHotkeys';
@@ -1193,11 +1193,13 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       // BDD: src/__tests__/os-file-drop/
       // dragover 必须 preventDefault 才会收到 drop:主窗口的窗口级监听已做,popout 子窗没有,这里补上。
       onDragOver={(e) => {
-        if (isOsFileDrop(e.dataTransfer)) e.preventDefault();
+        if (isOsFileDrop(e.dataTransfer) || isExplorerShiftDropInGroup(e.nativeEvent)) e.preventDefault();
       }}
       onDrop={(e) => {
         // dockview 放置区接收的落点(中央 / 边缘拆分)由它打开:本处理先于 dockview 的放下监听执行,不抢先认领
         if (dockTakesContentDrop(e.nativeEvent)) return;
+        // ⇧ 放到非文本区:dockview 不接收,在本组打开(资源管理器拖来的;Finder 文件走下面)
+        if (openExplorerShiftDrop(e.nativeEvent, groupId)) return;
         openOsDroppedFiles(e.nativeEvent, groupId);
       }}
     >

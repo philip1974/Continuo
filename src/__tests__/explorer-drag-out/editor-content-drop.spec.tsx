@@ -207,7 +207,7 @@ describe('dockview 放置区与 ⇧', () => {
   const group = { activePanel: { id: 'editor', view: { contentComponent: 'editor' } } };
   const dt = { types: [EXPLORER_DRAG_MIME], getData: () => JSON.stringify([{ path: '/w/a.ts', isDirectory: false }]) };
 
-  it('⇧ 在可编辑文本上:不显示放置高亮、放下不打开;不按 ⇧ / 不在文本上照常', () => {
+  it('⇧ 在可编辑文本上:不显示放置高亮、放下不打开;不按 ⇧ 照常;⇧ 在非文本区也不接收(同 dockview,由编辑器面板在该组打开)', () => {
     const { open, over, drop } = setup();
     let accepted = 0;
     const ev = (shiftKey: boolean, target: unknown) => ({
@@ -225,7 +225,7 @@ describe('dockview 放置区与 ⇧', () => {
     over(ev(false, editable()));
     drop(ev(false, editable()));
     over(ev(true, document.createElement('div')));
-    expect(accepted).toBe(2);
+    expect(accepted).toBe(1);
     expect(open).toHaveBeenCalledTimes(1);
     expect(isShiftDropIntoText({ shiftKey: true, target: editable() } as never)).toBe(true);
   });
