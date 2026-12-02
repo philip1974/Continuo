@@ -158,6 +158,33 @@ test('编辑器组浮在终端上 → 拖到浮动组在浮动组打开,不插�
   expect(flat).not.toContain(notes);
 });
 
+// 终端右键菜单(Radix 模态菜单)开着时 body pointer-events:none,该点命中只剩 <html>:此前终端据此不接管,
+// 落到窗口级 drop —— 文件在编辑器打开(文件夹则替换工作区)。拖到终端应照常插进终端。
+test('终端右键菜单开着时从 Finder 拖到终端 → 插进终端,不在编辑器打开', async ({ window }) => {
+  await openWorkspaceFile(window, ['README.md']);
+  await waitForTestHooks(window);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  const host = window.locator('[data-testid=terminal-panel-view-xterm-host]');
+  await expect(host).toBeVisible({ timeout: 15_000 });
+  const terminalText = () => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '');
+  await expect.poll(terminalText, { timeout: 15_000 }).not.toBe('');
+  await host.click({ button: 'right', position: { x: 20, y: 20 } });
+  const menu = window.getByRole('menu');
+  await expect(menu).toBeVisible();
+  expect(await window.evaluate(() => document.body.style.pointerEvents)).toBe('none');
+  const [h, m] = [(await host.boundingBox())!, (await menu.boundingBox())!];
+  const at = { x: h.x + h.width - 30, y: h.y + h.height - 30 };
+  expect(at.x > m.x + m.width || at.y > m.y + m.height).toBe(true); // 落点不在菜单上
+  const notes = path.join(outside, 'notes.txt');
+  await finderDrop(window, host, [notes], { at });
+  await expect.poll(async () => (await terminalText()).replace(/\n/g, ''), { timeout: 10_000 }).toContain(notes);
+  // 切回编辑器(与终端同 dock 组):没有打开 notes.txt
+  await window.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await window.locator('.dv-tab').filter({ hasText: /^(编辑器|Editor|편집기)$/ }).click();
+  await expect.poll(() => tabNames(window)).toEqual(['README.md']);
+});
+
 test('拖到编辑区以外(状态栏)→ 在编辑器里打开全部文件', async ({ window }) => {
   await openWorkspaceFile(window, ['src', 'a.ts']);
   const statusBar = window.locator('footer[data-statusbar]');

@@ -60,3 +60,28 @@ test('树内拖动经过文件:高亮父文件夹行及其子项;父文件夹是
   await releaseOn(window, rowOf(window, a));
   await expect.poll(() => treeHighlighted(window)).toBe(false);
 });
+
+// 经过不能放的行(拖回源自身):库不清上一次的落点,此前 src 整块一直高亮、松手却无动作。VSCode handleDragOver 对拖到
+// 自身 / 自己子树返回 false,不显示落点反馈。
+test('树内拖动经过不能放的行(源自身)→ 上一个落点的高亮收起;再经过能放的行恢复', async ({ window, workspaceRoot }) => {
+  const readme = path.join(workspaceRoot, 'README.md');
+  const src = path.join(workspaceRoot, 'src');
+  const a = path.join(src, 'a.ts');
+  const b = path.join(src, 'b.ts');
+  await expect(rowOf(window, readme)).toBeVisible({ timeout: 10_000 });
+  await expandTreeItem(window, 'src');
+  await expect(rowOf(window, b)).toBeVisible();
+
+  await dragOver(window, rowOf(window, readme), rowOf(window, a));
+  await expect.poll(() => highlightedRows(window)).toEqual([src, a, b]);
+  const r = (await rowOf(window, readme).boundingBox())!;
+  for (let i = 0; i < 4; i += 1) await window.mouse.move(r.x + r.width / 2, r.y + r.height / 2 + i);
+  await expect.poll(() => highlightedRows(window)).toEqual([]);
+  expect(await treeHighlighted(window)).toBe(false);
+  // 再经过 b.ts → 落点 src 恢复高亮
+  const bb = (await rowOf(window, b).boundingBox())!;
+  for (let i = 0; i < 4; i += 1) await window.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2 + i);
+  await expect.poll(() => highlightedRows(window)).toEqual([src, a, b]);
+  await releaseOn(window, rowOf(window, readme));
+  await expect.poll(() => highlightedRows(window)).toEqual([]);
+});

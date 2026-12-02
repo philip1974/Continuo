@@ -74,6 +74,17 @@ const layout = (page: Page): Promise<Layout> =>
 
 const activeText = (win: Page): Promise<string> => win.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '');
 
+/**
+ * 获焦终端的 cwd 是工作区下的 sub。长临时路径在拆分后的窄终端里会折行(读出的缓冲区按屏幕行分行),
+ * 不直接比对 `pwd` 输出:在 shell 里比对 $PWD 的末两段,只输出短标记(命令回显里没有拼好的标记,不会误中)。
+ */
+async function expectCwdIsSub(win: Page, ws: string): Promise<void> {
+  await win.keyboard.type(`case "$PWD" in */${path.basename(ws)}/sub) printf '%s-%s\\n' CWD OK;; *) printf '%s-%s\\n' CWD BAD;; esac`);
+  await win.keyboard.press('Enter');
+  await expect.poll(() => activeText(win), { timeout: 10_000 }).toMatch(/^CWD-(OK|BAD)$/m);
+  expect(await activeText(win)).toMatch(/^CWD-OK$/m);
+}
+
 async function focusTerminal(win: Page, id: string): Promise<void> {
   await win.locator(`[role=tab][data-panel-id="${id}"]`).click();
   await expect.poll(async () => (await layout(win)).focused, { timeout: 10_000 }).toBe(id);
@@ -105,9 +116,7 @@ test('终端获焦时拆分键在当前终端右侧拆出新终端:焦点进新�
   // 编辑器没有被拆分(没有新的编辑器组)、拆分键没进父终端的 shell
   expect(await win.locator('.dv-groupview').evaluateAll((gs) => gs.filter((g) => g.getBoundingClientRect().width > 0).length)).toBe(2);
   await expect.poll(() => activeText(win), { timeout: 15_000 }).not.toBe('');
-  await win.keyboard.type('pwd');
-  await win.keyboard.press('Enter');
-  await expect.poll(() => activeText(win), { timeout: 10_000 }).toMatch(new RegExp(`${path.basename(ws)}/sub$`, 'm'));
+  await expectCwdIsSub(win, ws);
   await focusTerminal(win, first!);
   const parentText = await activeText(win);
   expect(parentText).not.toContain('\u001c');
@@ -186,7 +195,5 @@ test('shell 不上报 OSC 7(macOS 默认 zsh、无用户插件):拆分仍继承�
   const newId = (await layout(win)).groups[1]![0]!;
   await expect.poll(async () => (await layout(win)).focused, { timeout: 10_000 }).toBe(newId);
   await expect.poll(() => activeText(win), { timeout: 15_000 }).not.toBe('');
-  await win.keyboard.type('pwd');
-  await win.keyboard.press('Enter');
-  await expect.poll(() => activeText(win), { timeout: 10_000 }).toMatch(new RegExp(`${path.basename(ws)}/sub$`, 'm'));
+  await expectCwdIsSub(win, ws);
 });

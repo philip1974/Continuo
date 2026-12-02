@@ -132,4 +132,27 @@ describe('树内拖动:高亮落点文件夹行 + 其可见子项;根 → 整树
     expect(highlighted(container)).toEqual([]);
     expect(treeHighlighted(container)).toBe(true);
   });
+
+  // 库在 canDrop 为假时直接返回、不清上一次的 dragTarget;VSCode handleDragOver 对拖到自身 / 自己子树返回 false,不显示落点反馈。
+  it('经过不能放的行(源自身)→ 不再保留上一个落点的高亮', async () => {
+    const { container } = await mount();
+    dragFrom(container, '/work/f0.ts');
+    over(container, '/work/dir/d.ts');
+    expect(highlighted(container)).toEqual(['/work/dir', '/work/dir/c.ts', '/work/dir/d.ts']);
+    over(container, '/work/f0.ts');
+    expect(highlighted(container)).toEqual([]);
+    expect(treeHighlighted(container)).toBe(false);
+    over(container, '/work/dir/c.ts');
+    expect(highlighted(container)).toEqual(['/work/dir', '/work/dir/c.ts', '/work/dir/d.ts']);
+  });
+
+  it('文件夹经过自己的子项(不能放)→ 不再保留上一个落点(根)的整树高亮', async () => {
+    const { container } = await mount();
+    dragFrom(container, '/work/dir');
+    over(container, '/work/f1.ts');
+    expect(treeHighlighted(container)).toBe(true);
+    over(container, '/work/dir/c.ts');
+    expect(treeHighlighted(container)).toBe(false);
+    expect(highlighted(container)).toEqual([]);
+  });
 });

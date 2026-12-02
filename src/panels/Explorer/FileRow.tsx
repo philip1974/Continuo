@@ -88,6 +88,8 @@ interface FileRowProps extends FileRowState {
   contextActions: ContextMenuActions;
   /** dnd:鼠标拖入此行时回报本 entry,供 FolderTree 计算落点. */
   onHoverDropTarget?: (target: DropTargetEntry | null) => void;
+  /** dnd:拖动经过此行时回报此处能否放下(headless-tree 行 dragover 是否 preventDefault)。 */
+  onRowDragOver?: (dropAllowed: boolean) => void;
   /** dnd:此行属于当前落点块(落点文件夹行及其可见子项,FolderTree 算)时高亮. */
   isDropTarget?: boolean;
   /**
@@ -264,6 +266,7 @@ export const FileRow = memo(function FileRow({
   rootPath,
   contextActions,
   onHoverDropTarget,
+  onRowDragOver,
   isDropTarget = false,
   onFileOpen,
   onFileIntent,
@@ -343,6 +346,11 @@ export const FileRow = memo(function FileRow({
         if (!hasFiles(e.dataTransfer)) return;
         // 文件夹 → 自身;文件 → 父目录(由 resolveDropTarget 算)
         onHoverDropTarget?.({ path: data.path, isDirectory: isDir });
+      }}
+      onDragOver={(e) => {
+        (item.getProps() as { onDragOver?: (e: React.DragEvent) => void }).onDragOver?.(e);
+        // 库在此处不能放(canDrop 为假)时不 preventDefault,也不清上一次的落点 → 回报给 FolderTree 收起高亮
+        onRowDragOver?.(e.defaultPrevented);
       }}
       style={{
         position: 'absolute',

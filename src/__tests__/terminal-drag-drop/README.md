@@ -31,6 +31,9 @@ Internal TDD:
 
 - S20 (`drag-drop.spec.tsx`) the drop point is inside the terminal's box but another layer is on top there (an editor group floated over the terminal): the terminal does not take the drag — no `preventDefault`, no write, the event keeps propagating so the floating group opens the file. Like VSCode `TerminalInstanceDragAndDropController` (attached to the terminal container, it only sees drags over the terminal's own DOM), the capture-phase listener takes over only when the topmost element at the point (`ownerDocument.elementFromPoint`, per document so popouts work) is inside the terminal wrapper. dockview drop indicators are `pointer-events: none` and do not count. E2E: `explorer-drag-out.spec.ts` / `os-file-drop.spec.ts` (⇧-press the editor dock tab to float it over the terminal, drop onto the floating group).
 - S21 (`drag-drop.spec.tsx`) the topmost element is a descendant of the terminal (the xterm canvas) → taken over and written as usual (the topic-24 capture-phase fix stays intact).
+- S22 (`drag-drop.spec.tsx`) a Radix modal menu is open (e.g. the terminal context menu): Radix sets inline `pointer-events: none` on `body`, so hit testing only returns `<html>`. The terminal still takes a drop over itself (previously it fell through to the window-level drop: files opened in the active editor group, folders replaced the workspace). The hook removes the body's inline `pointer-events` for one synchronous re-hit-test and restores it immediately (no frame in between, the menu stays modal). E2E: `os-file-drop.spec.ts` (right-click the terminal, then drop beside the menu).
+- S23 (`drag-drop.spec.tsx`) same with a floating editor group over the terminal → still not taken (S20 holds while a menu is open).
+- The open menu is left open during the drag (no change; VSCode on macOS uses native modal context menus, so this case does not arise there).
 
 ## Notes
 

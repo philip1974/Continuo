@@ -16,6 +16,7 @@ import { useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-vi
 import { rangeWithPinnedIndex } from '@/lib/virtual-range';
 import type {
   AsyncDataLoaderDataRef,
+  DragTarget,
   ItemInstance,
   SelectionDataRef,
   SetStateFn,
@@ -602,6 +603,13 @@ export function FolderTree({ root }: { root: string }) {
         ? prev
         : target,
     );
+  }, []);
+  // 树内拖动经过不能放的行(拖到自身 / 自己子树):headless-tree 不 preventDefault 也不清上一次的 dragTarget →
+  // 记下这个过期落点,它仍是库的 dragTarget 时不画高亮(VSCode handleDragOver 返回 false,不显示落点反馈)。
+  // 库算出新落点即是新对象,高亮自动恢复;下次拖动的落点也都是新对象,无需复位。
+  const [rejectedDragTarget, setRejectedDragTarget] = useState<DragTarget<FileEntry> | null>(null);
+  const reportRowDragOver = useCallback((dropAllowed: boolean) => {
+    setRejectedDragTarget(dropAllowed ? null : (treeRef.current?.getState().dnd?.dragTarget ?? null));
   }, []);
   const dragDepthRef = useRef(0);
   // OS 文件 drop 的落点目录:handleDropCapture 复位 hoverTarget 前算好,冒泡阶段 handleDrop 读后清空
@@ -2144,7 +2152,9 @@ export function FolderTree({ root }: { root: string }) {
   // (与 DropOverlay 文字同源;根由整面板 DropOverlay 表示),树内拖动按库的 dragTarget(onDrop 同经 resolveDest 归一)。
   const internalDnd = tree.getState().dnd;
   const internalDragTarget =
-    internalDnd?.draggedItems && internalDnd.draggedItems.length > 0 ? internalDnd.dragTarget : undefined;
+    internalDnd?.draggedItems && internalDnd.draggedItems.length > 0 && internalDnd.dragTarget !== rejectedDragTarget
+      ? internalDnd.dragTarget
+      : undefined;
   const dropDestDir = dragActive
     ? dropTargetDir
     : internalDragTarget
@@ -2576,6 +2586,7 @@ export function FolderTree({ root }: { root: string }) {
                     rootPath={root}
                     contextActions={contextActions}
                     onHoverDropTarget={reportHoverTarget}
+                    onRowDragOver={reportRowDragOver}
                     isDropTarget={isRowInDropDest(item.getId())}
                     onFileOpen={handleRowClickOpen}
                     onFileIntent={warmEditorEngineFor}

@@ -62,7 +62,11 @@
 - Finder 拖入经过根下的文件 → 不单独高亮行(落点是根,整面板 DropOverlay 表示)
 - 树内拖动经过子目录里的文件 → 父文件夹块高亮;经过根下的文件 → 整个列表高亮(同行的落点样式:`bg-accent/30` + 内嵌 `ring-accent/60`,
   高对比主题下靠轮廓可见;VSCode HC 的 `list.dropBackground` 为 null),不单独高亮该文件行
+- 树内拖动经过不能放的行(拖到自身 / 文件夹拖到自己子树)→ 不显示落点反馈,上一个落点的高亮收起;再经过能放的行恢复
+  (headless-tree 在 canDrop 为假时不清上一次的 `dragTarget`,FolderTree 记下这个过期落点不画;VSCode `handleDragOver` 对这些情况返回 false)
 - 刻意差异:树内拖动经过空白处(落点同样是根)不加整树高亮(维持原样,只修经过行时的反馈)
+- 刻意差异:拖回原父文件夹(非复制)仍显示落点反馈、松手不动(VSCode 不显示反馈)—— `tree-config.ts` canDrop 刻意放行此情况
+  (拦掉会让库的 `getDragTarget` 递归把落点解析成上一级目录),高亮与 canDrop 一致
 
 ## 不在本主题验证
 

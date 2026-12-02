@@ -209,6 +209,8 @@ function stubRect(element: Element, rect: DOMRect = DEFAULT_RECT): void {
 
 // 布局模拟(jsdom 不实现 elementFromPoint):按打桩的 rect 返回该点最上层元素 ——
 // covers(浮在上面的层,如浮动编辑器组 / 终端里的 xterm canvas)在上,终端拖放区在下,都不中 → body。
+// body 内联 pointer-events:none(Radix 模态菜单打开时)→ 子孙继承 none 不参与命中,只有自带 pointer-events:auto
+// 的层(菜单内容)可中,都不中 → <html>(同 Chromium)。
 const covers: Element[] = [];
 function rectHas(el: Element, x: number, y: number): boolean {
   const r = el.getBoundingClientRect();
@@ -225,6 +227,12 @@ function installHitTest(): void {
     writable: true,
     value: (x: number, y: number): Element | null => {
       const stack = [...covers, ...Array.from(document.querySelectorAll('[data-terminal-drop-zone]'))];
+      if (document.body.style.pointerEvents === 'none') {
+        return (
+          stack.find((el) => el.isConnected && (el as HTMLElement).style.pointerEvents === 'auto' && rectHas(el, x, y)) ??
+          document.documentElement
+        );
+      }
       return stack.find((el) => el.isConnected && rectHas(el, x, y)) ?? document.body;
     },
   });
@@ -620,6 +628,48 @@ describe('terminal-drag-drop BDD', () => {
     expect(mocks.write).toHaveBeenCalledWith('term-1', '/w/src/a.ts ');
     expect(event.dropped.defaultPrevented).toBe(true);
     expect(event.sentinelHits).toEqual([]);
+  });
+
+  // Radix 模态菜单(终端右键菜单等)打开时 body pointer-events:none,elementFromPoint 只返回 <html>。此前据此判定
+  // 「最上层不是终端」→ 不接管,落到窗口级 drop:文件在活动组打开、文件夹替换工作区。菜单之外的命中按 body 未禁用时算。
+  it('S22 Radix 菜单打开(body pointer-events:none)时拖到终端 → 照常接管并写入,body 样式原样保留', async () => {
+    const { dropZone } = renderHost();
+    document.body.style.pointerEvents = 'none';
+    try {
+      const f = file('a.ts');
+
+      const event = await drop(document.documentElement, [f], ['/w/src/a.ts']);
+
+      expect(mocks.write).toHaveBeenCalledWith('term-1', '/w/src/a.ts ');
+      expect(event.dragover.defaultPrevented).toBe(true);
+      expect(event.dropped.defaultPrevented).toBe(true);
+      expect(event.sentinelHits).toEqual([]);
+      expect(document.body.style.pointerEvents).toBe('none');
+      expect(dropZone.isConnected).toBe(true);
+    } finally {
+      document.body.style.pointerEvents = '';
+    }
+  });
+
+  it('S23 Radix 菜单打开时浮动组盖在终端上 → 仍不接管(S20 不退化)', async () => {
+    renderHost();
+    const floating = document.createElement('div');
+    document.body.append(floating);
+    stubRect(floating);
+    covers.push(floating);
+    document.body.style.pointerEvents = 'none';
+    try {
+      const f = file('a.ts');
+
+      const event = await drop(document.documentElement, [f], ['/w/src/a.ts']);
+
+      expect(mocks.write).not.toHaveBeenCalled();
+      expect(event.dragover.defaultPrevented).toBe(false);
+      expect(event.dropped.defaultPrevented).toBe(false);
+      expect(document.body.style.pointerEvents).toBe('none');
+    } finally {
+      document.body.style.pointerEvents = '';
+    }
   });
 
   // race(R85):drop 的 async 任务(getPathForFile→write→focus)在 await 后不复查 disposed。
