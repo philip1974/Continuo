@@ -1288,6 +1288,10 @@ const INDENTED_FENCES = [
   // tab / 空格 + tab 缩进的内容行(第一百六十六轮 A1)
   'L```py\n\tx\nL\ty\n \tz\nL```',
   'L$$\n\ta\n \tb\nL$$',
+  // 带 meta 且内容行 tab 缩进(第一百六十九轮 A1):无 meta 时安全网改走 remark 写出的文本恰与按列去缩进相同,
+  // 按空格去缩进的回归测不出;带 meta 时 remark 写法不同,只有按列去缩进才逐字
+  'L```js title="a.js"\n\tx\nL\ty\nL```',
+  'L~~~~ js title=x\n\tx\n \ty\nL~~~~',
 ];
 const TAILS = ['', '\n\nAfter para', '\n\n- other list'];
 
