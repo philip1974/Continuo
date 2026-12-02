@@ -66,6 +66,34 @@ export async function runInstallOp<T>(slot: string, op: InstallOpBusy, task: () 
   }
 }
 
+/**
+ * 「已安装插件」行的生命周期操作(插件页启用 / 禁用 / 重新启用 / 重载 / 卸载)。对齐 VSCode ExtensionState.Uninstalling:
+ * 进行中该行按钮不可用、进行中的那个显示「…中」;状态在视图之外(切到别的设置页再回来仍显示进行中、仍不能再点)。
+ */
+export type PluginLifecycleKind = 'enable' | 'retry' | 'disable' | 'reload' | 'uninstall';
+
+const EMPTY_LIFECYCLE: ReadonlyMap<string, PluginLifecycleKind> = new Map();
+
+/** 插件 id → 进行中的生命周期操作。 */
+export const usePluginLifecycleOps = create<{ readonly busy: ReadonlyMap<string, PluginLifecycleKind> }>(() => ({
+  busy: EMPTY_LIFECYCLE,
+}));
+
+/**
+ * 对插件执行一次生命周期操作:该插件已有操作在途 → 返回 false、不执行(同步闸门:同一 tick 双击 / 重挂后再点都挡掉);
+ * 否则同步占位,结束(含抛出,原样抛给调用方)后释放,返回 true。
+ */
+export async function runPluginLifecycleOp(id: string, kind: PluginLifecycleKind, task: () => Promise<unknown>): Promise<boolean> {
+  if (usePluginLifecycleOps.getState().busy.has(id)) return false;
+  usePluginLifecycleOps.setState((s) => ({ busy: withEntry(s.busy, id, kind) }));
+  try {
+    await task();
+    return true;
+  } finally {
+    usePluginLifecycleOps.setState((s) => ({ busy: withEntry(s.busy, id, null) }));
+  }
+}
+
 export function setInstallOpMsg(key: string, msg: InstallOpMsg | null): void {
   const s = useInstallOps.getState();
   if (msg === null && !s.msgs.has(key)) return;
@@ -93,4 +121,5 @@ export function settleUpdate(slot: string, confirmed: boolean): void {
 export function _resetInstallOpsForTest(): void {
   promptResolvers.clear();
   useInstallOps.setState({ busy: EMPTY_BUSY, msgs: EMPTY_MSGS, prompts: EMPTY_PROMPTS });
+  usePluginLifecycleOps.setState({ busy: EMPTY_LIFECYCLE });
 }

@@ -912,6 +912,8 @@ const MarketplaceCard = memo(function MarketplaceCard({
               {entry.tags.map((t) => (
                 <span
                   key={t}
+                  // data-hc-border:HC 下补 contrastBorder 描边(bg-panel 底在 HC 与卡片底同色,标签否则没有边界)。
+                  data-hc-border=""
                   className="rounded bg-panel px-1.5 py-0.5 text-fg-muted"
                 >
                   {t}

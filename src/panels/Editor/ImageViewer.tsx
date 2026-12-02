@@ -292,7 +292,7 @@ export function ImageViewer({ tabId, filePath }: ImageViewerProps) {
         )}
       </div>
       {state.kind === 'ok' && (
-        <div className="pointer-events-none absolute bottom-2 right-3 rounded bg-panel px-2 py-0.5 text-xs text-fg-muted">
+        <div data-hc-border="" className="pointer-events-none absolute bottom-2 right-3 rounded bg-panel px-2 py-0.5 text-xs text-fg-muted">
           {dims ? `${dims.w}x${dims.h} · ` : ''}
           {formatBinarySize(state.size)}
           {` · ${zoomText}`}

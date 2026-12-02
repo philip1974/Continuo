@@ -1568,3 +1568,159 @@ describe('PluginsTabContent — 卸载流程', () => {
     }
   });
 });
+
+// VSCode ExtensionState.Uninstalling:卸载中卸载按钮显示「Uninstalling」不可点,启用 / 禁用在非 Installed 状态不可用。
+describe('PluginsTabContent — 生命周期操作进行中', () => {
+  const buttons = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLButtonElement>('button'));
+  const byText = (root: ParentNode, text: string) => buttons(root).find((b) => b.textContent === text);
+
+  function uninstallSetup() {
+    installPluginsApi(vi.fn());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let live: PluginListItem[] = [plugin({ id: 'acme.contrib', status: 'enabled', manifest: { name: 'Contrib' } as never })];
+    let finish!: () => void;
+    const uninstall = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          // 同真 PluginManager:卸载开始即停用(行变成「启用」),删完目录才从列表消失。
+          live = [{ ...live[0]!, status: 'disabled' }];
+          notifyUserPluginListChanged();
+          finish = () => {
+            live = [];
+            notifyUserPluginListChanged();
+            resolve();
+          };
+        }),
+    );
+    const enable = vi.fn().mockRejectedValue(Object.assign(new Error('Plugin acme.contrib not found'), { code: 'PLUGIN_NOT_FOUND' }));
+    getMgr.mockReturnValue({ listAll: () => live, uninstall, enable, disable: vi.fn(), reload: vi.fn() } satisfies FakeManager);
+    return { uninstall, enable, finish: () => finish() };
+  }
+
+  async function startUninstall(container: HTMLElement) {
+    fireEvent.click(byText(container, '卸载')!);
+    await act(async () => {
+      fireEvent.click(buttons(document.querySelector('.wm-modal-content')!).find((b) => b.textContent === '卸载')!);
+    });
+  }
+
+  it('卸载中:卸载按钮「卸载中…」aria-busy,整行按钮 aria-disabled;再点卸载不弹确认框、点「启用」不执行;完成后显示「已卸载」', async () => {
+    const { uninstall, enable, finish } = uninstallSetup();
+    const { container } = render(<PluginsTabContent />);
+    await startUninstall(container);
+    expect(uninstall).toHaveBeenCalledTimes(1);
+
+    const busyBtn = byText(container, '卸载中…')!;
+    expect(busyBtn).toBeDefined();
+    expect(busyBtn.getAttribute('aria-busy')).toBe('true');
+    expect(busyBtn.getAttribute('aria-label')).toContain('卸载中…');
+    const actions = container.querySelector('[data-plugin-uninstall]')!.parentElement!;
+    for (const b of buttons(actions)) {
+      expect(b.getAttribute('aria-disabled')).toBe('true');
+    }
+    expect(actions.querySelector('[role=status]')?.textContent).toContain('卸载中…');
+
+    fireEvent.click(busyBtn);
+    expect(document.querySelector('.wm-modal-content')).toBeNull();
+    await act(async () => {
+      fireEvent.click(byText(container, '启用')!);
+    });
+    expect(enable).not.toHaveBeenCalled();
+
+    await act(async () => finish());
+    await waitFor(() => expect(container.textContent).toContain('已卸载 Contrib'));
+    expect(container.textContent).not.toContain('卸载失败');
+  });
+
+  it('卸载中切走再回来(重新挂载):仍显示「卸载中…」、不能再次卸载', async () => {
+    const { uninstall, finish } = uninstallSetup();
+    const first = render(<PluginsTabContent />);
+    await startUninstall(first.container);
+    first.unmount();
+
+    const again = render(<PluginsTabContent />);
+    const busyBtn = byText(again.container, '卸载中…');
+    expect(busyBtn?.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(busyBtn!);
+    expect(document.querySelector('.wm-modal-content')).toBeNull();
+    expect(uninstall).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    await waitFor(() => expect(again.container.textContent).toContain('已卸载 Contrib'));
+  });
+
+  it('启用中:按钮「启用中…」,再点不重复执行;完成后恢复', async () => {
+    installPluginsApi(vi.fn());
+    let status: PluginListItem['status'] = 'disabled';
+    let finish!: () => void;
+    const enable = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = () => {
+            status = 'enabled';
+            notifyUserPluginListChanged();
+            resolve();
+          };
+        }),
+    );
+    getMgr.mockReturnValue({ listAll: () => [plugin({ id: 'a', status })], enable } satisfies FakeManager);
+    const { container } = render(<PluginsTabContent />);
+    await act(async () => {
+      fireEvent.click(byText(container, '启用')!);
+    });
+    const busyBtn = byText(container, '启用中…')!;
+    expect(busyBtn.getAttribute('aria-busy')).toBe('true');
+    await act(async () => {
+      fireEvent.click(busyBtn);
+    });
+    expect(enable).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    await waitFor(() => expect(byText(container, '禁用')?.getAttribute('aria-disabled')).toBe('false'));
+  });
+
+  it('插件已不在(PLUGIN_NOT_FOUND)→ 本地化文案,不显示英文原文', async () => {
+    installPluginsApi(vi.fn());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    getMgr.mockReturnValue({
+      listAll: () => [plugin({ id: 'acme.contrib', status: 'disabled' })],
+      enable: vi.fn().mockRejectedValue(Object.assign(new Error('Plugin acme.contrib not found'), { code: 'PLUGIN_NOT_FOUND' })),
+    } satisfies FakeManager);
+    const { container } = render(<PluginsTabContent />);
+    fireEvent.click(byText(container, '启用')!);
+    await waitFor(() => expect(container.textContent).toContain(zh['errors.PLUGIN_NOT_FOUND']));
+    expect(container.textContent).not.toContain('not found');
+  });
+});
+
+// VSCode extensionsViews filterInstalledExtensions:运行中在前,再按显示名 localeCompare;视图打开期间不重排,新出现的按序插入。
+describe('PluginsTabContent — 第三方插件顺序', () => {
+  const names = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll<HTMLElement>('[data-plugin-toggle]')).map((b) => b.getAttribute('data-plugin-toggle'));
+  const named = (id: string, name: string, status: PluginListItem['status']) =>
+    plugin({ id, status, manifest: { name } as never });
+
+  it('首次显示:启用(运行中)在前,同组按名称排序,与文件系统枚举顺序无关', () => {
+    installPluginsApi(vi.fn());
+    getMgr.mockReturnValue({
+      listAll: () => [named('z', 'Zeta', 'disabled'), named('c', 'charlie', 'enabled'), named('a', 'Alpha', 'failed'), named('b', 'Bravo', 'enabled')],
+    } satisfies FakeManager);
+    const { container } = render(<PluginsTabContent />);
+    expect(names(container)).toEqual(['b', 'c', 'a', 'z']);
+  });
+
+  it('打开期间启用 / 禁用不重排;新装的按排序插到前一项之后', async () => {
+    installPluginsApi(vi.fn());
+    let live = [named('z', 'Zeta', 'disabled'), named('b', 'Bravo', 'enabled'), named('a', 'Alpha', 'disabled')];
+    getMgr.mockReturnValue({ listAll: () => live } satisfies FakeManager);
+    const { container } = render(<PluginsTabContent />);
+    expect(names(container)).toEqual(['b', 'a', 'z']);
+
+    live = [named('z', 'Zeta', 'enabled'), named('b', 'Bravo', 'disabled'), named('a', 'Alpha', 'disabled')];
+    await act(async () => notifyUserPluginListChanged());
+    expect(names(container)).toEqual(['b', 'a', 'z']);
+
+    live = [...live, named('m', 'Mike', 'disabled')];
+    await act(async () => notifyUserPluginListChanged());
+    // 新排序 z, a, b, m:m 的前一项 b 在已显示顺序里 → 插到 b 之后。
+    expect(names(container)).toEqual(['b', 'm', 'a', 'z']);
+  });
+});

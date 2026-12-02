@@ -23,6 +23,11 @@ import { thrownI18nOf } from '@/lib/localize-error';
 import { runSerialPerKey } from '@/lib/serialize-per-key';
 import { allSettledWithConcurrency } from '@/lib/map-with-concurrency';
 
+/** 条目已不在(已被卸载等):带 code,界面按 errors.PLUGIN_NOT_FOUND 本地化(不显示英文原文)。 */
+function pluginNotFound(id: string): Error & { code: string } {
+  return codedError('PLUGIN_NOT_FOUND', `Plugin ${id} not found`);
+}
+
 // ── Host 注入接口 ──────────────────────────────────────
 
 export interface PluginDirInfo {
@@ -710,7 +715,7 @@ export class PluginManager {
 
   private async enableLocked(id: string): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) throw new Error(`Plugin ${id} not found`);
+    if (!entry) throw pluginNotFound(id);
     if (entry.status === 'enabled') return; // 幂等
 
     // 因权限被拒而 FAILED 的重试:清掉旧的 deny 决策,让 ensureAuthorized 重新 prompt 用户
@@ -738,7 +743,7 @@ export class PluginManager {
 
   private async disableLocked(id: string): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) throw new Error(`Plugin ${id} not found`);
+    if (!entry) throw pluginNotFound(id);
     // 未运行且无启用意图 → 幂等。有启用意图但无实例(激活被本次禁用中止 / 激活失败)仍须停用并落盘,
     // 否则 _enabled.json 仍记启用,下次启动复活。
     if (!entry.instance && !entry.enabledIntent) return;
@@ -852,7 +857,7 @@ export class PluginManager {
 
   private async reloadLocked(id: string, opts: { readonly missingOk?: boolean } = {}): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) throw new Error(`Plugin ${id} not found`);
+    if (!entry) throw pluginNotFound(id);
     // 已卸载、拆除尚在排队(如扫描前排队的文件变化随后收到卸载广播):目录已删 / 将删,拆除由排队的卸载负责 → 不重载、不报错。
     if (this.deactivationIntents.get(id) === 'uninstalled') return;
 
@@ -949,7 +954,7 @@ export class PluginManager {
 
   private async uninstallLocked(id: string): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) throw new Error(`Plugin ${id} not found`);
+    if (!entry) throw pluginNotFound(id);
     if (!this.host.removePluginDir) {
       throw codedError('NOT_SUPPORTED', `host 未实现 removePluginDir`);
     }

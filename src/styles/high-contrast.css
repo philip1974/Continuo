@@ -116,6 +116,11 @@
 :root:is(.hc-black, .hc-light) .toast {
   border-width: 2px;
 }
+/* 浮在别的底色上的小块标签(市场卡片标签、图片查看器尺寸 / 缩放信息):亮 / 暗靠底色差区分,HC 下各承载面底色相同 →
+ * 画 contrastBorder(VSCode HC 下块状元素的 contrastBorder 描边)。组件以 data-hc-border 标记。 */
+:root:is(.hc-black, .hc-light) [data-hc-border] {
+  border: 1px solid var(--md-contrast-border);
+}
 
 /* ── dock:tab 间分隔(tab.border = contrastBorder);活动组的活动 tab 1px solid(上面的选中规则),非活动组的活动 tab
  * 1px dotted(multiEditorTabsControl:.tab.selected:not(.active) dotted)。活动 tab 顶部强调条改 contrastActiveBorder。

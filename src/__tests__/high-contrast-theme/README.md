@@ -78,6 +78,8 @@
   2px `--md-focus-ring`(dockview `::after` 加粗,内层 role=tab 的选中轮廓让位,不叠双层框);拖放落点高亮(`.dv-drop-target-selection` /
   `.dv-drop-target-anchor`)2px dashed `--md-contrast-active-border` 内嵌轮廓(VSCode `editorDropTarget.ts` `updateStyles`),填充
   `--md-drop-background` = `editorGroup.dropBackground`:HC 深不铺底(hcDark null)、HC 浅 `#0F4A85` 50%(亮 / 暗仍主色 18%)
+- 浮在别的底色上的小块标签(组件标 `data-hc-border`:市场卡片底部标签、图片查看器右下尺寸 / 缩放信息):HC 下各承载面底色相同,
+  画 `1px solid --md-contrast-border`(VSCode HC 下块状元素 contrastBorder 描边);亮 / 暗不变
 - 输入框 / 分段控件 / 按钮 / 对话框 / 通知:`--md-contrast-border` 边框。ghost 文字按钮只在对话框(`.wm-modal-content`)与
   `role="toolbar"` 里画(那里它是次要动作按钮「取消 / 不保存 / 拒绝 / 放弃我的更改」,VSCode `button.secondaryBorder` =
   contrastBorder);列表项 / 标题栏式的 ghost(Welcome 动作、最近文件夹、Outline 标题、调用栈卡片)对应 VSCode 列表项 / 链接,

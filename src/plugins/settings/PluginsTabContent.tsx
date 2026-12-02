@@ -13,14 +13,23 @@ import { getUserPermissionStore } from '../permissions/co-permission-store';
 import { PermissionEditorModal } from '../permissions/PermissionEditorModal';
 import type { PluginListItem } from '../PluginManager';
 import type { PermissionKey } from '../permissions';
-import { useT } from '@/i18n';
+import { useLocale, useT } from '@/i18n';
 import { localizeThrown } from '@/lib/localize-error';
 import { localizePluginError } from '../plugin-error-text';
 import { GitUrlInstallForm } from '@/plugins/GitUrlInstallForm';
 import { useCloseWhenGone } from '@/lib/use-close-when-gone';
 import { ResultMessage } from '@/lib/result-message';
 import { runGitUrlInstall } from '@/plugins/git-url-install';
-import { setInstallOpMsg, useInstallOps, type InstallOpMsg } from '@/plugins/install-ops-store';
+import {
+  runPluginLifecycleOp,
+  setInstallOpMsg,
+  useInstallOps,
+  usePluginLifecycleOps,
+  type InstallOpMsg,
+  type PluginLifecycleKind,
+} from '@/plugins/install-ops-store';
+import { SR_ONLY_STYLE } from '@/lib/sr-only';
+import { useInstalledPluginOrder } from './installed-plugin-order';
 import { clearPendingInstall, usePendingInstalls } from '../pending-installs-store';
 import { coApi } from '@/lib/co-api';
 import { useSettingsStore } from './store';
@@ -256,7 +265,12 @@ export function hasPluginVersion(
 
 function UserPluginsSection() {
   const t = useT();
+  const locale = useLocale();
   const plugins = useUserPluginList();
+  // 显示顺序对齐 VSCode「已安装」:运行中在前、再按名称;本页打开期间状态变化不重排(见 installed-plugin-order)。
+  const orderedPlugins = useInstalledPluginOrder(plugins, locale);
+  // 各插件进行中的生命周期操作(会话级:切页回来仍是进行中)。
+  const lifecycleBusy = usePluginLifecycleOps((s) => s.busy);
   const invalidPlugins = useUserInvalidPluginList();
   const mgr = getUserPluginManager();
   // a11y(A42):结果消息带严重度 → 渲染时按语义选 live region(成功 status/polite,失败 alert)。
@@ -310,10 +324,12 @@ function UserPluginsSection() {
   const onConfirmUninstall = async () => {
     if (!uninstallTarget || !mgr) return;
     const target = uninstallTarget;
-    const index = plugins.findIndex((p) => p.id === target.id);
+    const index = orderedPlugins.findIndex((p) => p.id === target.id);
     setUninstallTarget(null);
     try {
-      await mgr.uninstall(target.id);
+      // 进行中该行按钮不可用、卸载按钮显示「卸载中…」(VSCode ExtensionState.Uninstalling);已有操作在途(确认框打开期间
+      // 别处触发)→ 不重复执行。
+      if (!(await runPluginLifecycleOp(target.id, 'uninstall', () => mgr.uninstall(target.id)))) return;
       clearPendingInstall(target.id);
       // a11y:卸载成功经 live region(role=status)播报;焦点移到相邻行(见上)。
       setInstallMsg({ text: t('plugins_tab.uninstall.success', { name: target.manifest.name }), isError: false });
@@ -323,7 +339,7 @@ function UserPluginsSection() {
       // i18n(I10,I1-I9 同族,catch 抛错路径):uninstall 抛回带 code 的 Error
       // (main RM_FAILED message 是中文「删除失败:…」/ NOT_SUPPORTED),只 errorMessage()
       // 会丢 code 且把中文/英文 raw 塞进本地化外壳 → 双向泄漏。有 code 时按 code 经 catalog
-      // 本地化,无 code(如 "Plugin x not found")回退原文。
+      // 本地化(插件已不在 → PLUGIN_NOT_FOUND),无 code 回退原文。
       const message = localizeThrown(err);
       setInstallMsg({
         text: t('plugins_tab.install.uninstall_fail', { message }),
@@ -364,14 +380,26 @@ function UserPluginsSection() {
   }, [retryFocusId, plugins]);
 
   // 行内生命周期按钮共用:执行 → 失败 console.warn + 经 live region 反馈(此前 4 个按钮各写一遍)。
-  const runLifecycle = (label: string, id: string, op: () => Promise<unknown> | undefined) => async () => {
+  // 同一插件已有操作在途(含卸载)→ 不执行:否则卸载中点「启用」等会在插件被删后报「插件不存在」。
+  const runLifecycle = (kind: PluginLifecycleKind, id: string, op: () => Promise<unknown> | undefined) => async () => {
     try {
-      await op();
+      await runPluginLifecycleOp(id, kind, async () => op());
     } catch (err) {
-      console.warn(`[plugins-tab] ${label} ${id} failed`, err);
+      console.warn(`[plugins-tab] ${kind} ${id} failed`, err);
       reportActionError(err);
     }
   };
+  /** 进行中操作的按钮文案(按钮上与读屏镜像共用)。 */
+  const busyLabel = (kind: PluginLifecycleKind): string =>
+    t(
+      kind === 'uninstall'
+        ? 'plugins_tab.btn.uninstalling'
+        : kind === 'disable'
+          ? 'plugins_tab.btn.disabling'
+          : kind === 'reload'
+            ? 'plugins_tab.btn.reloading'
+            : 'plugins_tab.btn.enabling',
+    );
 
   return (
     <section data-plugins-section="user">
@@ -476,7 +504,7 @@ function UserPluginsSection() {
               </div>
             </div>
           ))}
-          {plugins.map((p, i) => (
+          {orderedPlugins.map((p, i) => (
             <div key={p.id} className={pluginsTabRowClassName(i > 0 || pendingRows.length > 0 || invalidPlugins.length > 0)}>
               {/* min-w-48:窄宽时右侧操作按钮换到下一行,而不是把插件名 / 描述挤成一行一个词。 */}
               <div className="min-w-48 flex-1">
@@ -517,46 +545,55 @@ function UserPluginsSection() {
                   </div>
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={runLifecycle('reload', p.id, () => mgr?.reload(p.id))}
-                  title={t('plugins_tab.action.reload_tooltip')}
-                  // a11y(A75):行内操作按钮可见文本通用(多行同名),aria-label 补插件名以区分。
-                  aria-label={t('plugins_tab.action.row_button_aria', {
-                    action: t('plugins_tab.btn.reload'),
-                    name: p.manifest.name,
-                  })}
-                >
-                  {t('plugins_tab.btn.reload')}
-                </Button>
-                {p.status === 'failed' && (
-                  // FAILED:启用按钮仍可点(权限拒绝时会清 deny + 复弹 Modal)
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    data-plugin-retry={p.id}
-                    onClick={() => {
-                      setRetryFocusId(p.id);
-                      void runLifecycle('retry', p.id, () => mgr?.enable(p.id))();
-                    }}
-                    title={t('plugins_tab.action.retry_enable_tooltip')}
-                    aria-label={t('plugins_tab.action.row_button_aria', {
-                      action: t('plugins_tab.btn.enable'),
-                      name: p.manifest.name,
-                    })}
-                  >
-                    {t('plugins_tab.btn.enable')}
-                  </Button>
-                )}
-                {/* 启用 / 禁用是同一个按钮(固定槽位,只换文字与动作):切换后同一 DOM 元素保留焦点,不掉到 body(对齐 VSCode
-                    扩展页)。FAILED 也可禁用:激活失败的插件不再每次启动重试;渲染出错时仍在运行的实例也能停掉
-                    (BDD: plugin-failure-notify)。 */}
-                {(() => {
-                  const enabling = p.status === 'disabled';
-                  const action = t(enabling ? 'plugins_tab.btn.enable' : 'plugins_tab.btn.disable');
-                  return (
+              {(() => {
+                // 该插件有操作在途:整行按钮 aria-disabled(不用原生 disabled —— 焦点留在按钮上,不掉到 body;重复点击由
+                // runPluginLifecycleOp 的同步闸门挡掉),进行中的那个按钮显示「…中」并标 aria-busy。
+                const busy = lifecycleBusy.get(p.id) ?? null;
+                const rowBusy = busy !== null;
+                const label = (kinds: readonly PluginLifecycleKind[], idle: string) =>
+                  busy !== null && kinds.includes(busy) ? busyLabel(busy) : idle;
+                const enabling = p.status === 'disabled';
+                const toggleText = label(['enable', 'disable'], t(enabling ? 'plugins_tab.btn.enable' : 'plugins_tab.btn.disable'));
+                const reloadText = label(['reload'], t('plugins_tab.btn.reload'));
+                const retryText = label(['retry'], t('plugins_tab.btn.enable'));
+                const uninstallText = label(['uninstall'], t('plugins_tab.btn.uninstall'));
+                const aria = (action: string) => t('plugins_tab.action.row_button_aria', { action, name: p.manifest.name });
+                return (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={runLifecycle('reload', p.id, () => mgr?.reload(p.id))}
+                      aria-disabled={rowBusy}
+                      aria-busy={busy === 'reload'}
+                      title={t('plugins_tab.action.reload_tooltip')}
+                      // a11y(A75):行内操作按钮可见文本通用(多行同名),aria-label 补插件名以区分。
+                      aria-label={aria(reloadText)}
+                    >
+                      {reloadText}
+                    </Button>
+                    {p.status === 'failed' && (
+                      // FAILED:启用按钮仍可点(权限拒绝时会清 deny + 复弹 Modal)
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-plugin-retry={p.id}
+                        onClick={() => {
+                          if (rowBusy) return;
+                          setRetryFocusId(p.id);
+                          void runLifecycle('retry', p.id, () => mgr?.enable(p.id))();
+                        }}
+                        aria-disabled={rowBusy}
+                        aria-busy={busy === 'retry'}
+                        title={t('plugins_tab.action.retry_enable_tooltip')}
+                        aria-label={aria(retryText)}
+                      >
+                        {retryText}
+                      </Button>
+                    )}
+                    {/* 启用 / 禁用是同一个按钮(固定槽位,只换文字与动作):切换后同一 DOM 元素保留焦点,不掉到 body(对齐 VSCode
+                        扩展页)。FAILED 也可禁用:激活失败的插件不再每次启动重试;渲染出错时仍在运行的实例也能停掉
+                        (BDD: plugin-failure-notify)。 */}
                     <Button
                       variant={enabling ? 'primary' : 'ghost'}
                       size="sm"
@@ -566,40 +603,48 @@ function UserPluginsSection() {
                           ? runLifecycle('enable', p.id, () => mgr?.enable(p.id))
                           : runLifecycle('disable', p.id, () => mgr?.disable(p.id))
                       }
-                      aria-label={t('plugins_tab.action.row_button_aria', { action, name: p.manifest.name })}
+                      aria-disabled={rowBusy}
+                      aria-busy={busy === 'enable' || busy === 'disable'}
+                      aria-label={aria(toggleText)}
                     >
-                      {action}
+                      {toggleText}
                     </Button>
-                  );
-                })()}
-                {(p.manifest.permissions?.length ?? 0) > 0 && permStore && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setPermEditTarget(p)}
-                    title={t('plugins_tab.action.edit_permissions_tooltip')}
-                    aria-label={t('plugins_tab.action.row_button_aria', {
-                      action: t('plugins_tab.btn.permissions'),
-                      name: p.manifest.name,
-                    })}
-                  >
-                    {t('plugins_tab.btn.permissions')}
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setUninstallTarget(p)}
-                  data-plugin-uninstall={p.id}
-                  title={t('plugins_tab.action.uninstall_tooltip')}
-                  aria-label={t('plugins_tab.action.row_button_aria', {
-                    action: t('plugins_tab.btn.uninstall'),
-                    name: p.manifest.name,
-                  })}
-                >
-                  {t('plugins_tab.btn.uninstall')}
-                </Button>
-              </div>
+                    {(p.manifest.permissions?.length ?? 0) > 0 && permStore && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          if (!rowBusy) setPermEditTarget(p);
+                        }}
+                        aria-disabled={rowBusy}
+                        title={t('plugins_tab.action.edit_permissions_tooltip')}
+                        aria-label={aria(t('plugins_tab.btn.permissions'))}
+                      >
+                        {t('plugins_tab.btn.permissions')}
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        if (!rowBusy) setUninstallTarget(p);
+                      }}
+                      aria-disabled={rowBusy}
+                      aria-busy={busy === 'uninstall'}
+                      data-plugin-uninstall={p.id}
+                      title={t('plugins_tab.action.uninstall_tooltip')}
+                      aria-label={aria(uninstallText)}
+                    >
+                      {uninstallText}
+                    </Button>
+                    {/* a11y(A94 同族):焦点所在按钮的文字变化不一定被播报 → 视觉隐藏 role=status 镜像进行中的操作
+                        (仅进行中输出;结果由上方消息 live region 播报)。 */}
+                    <span style={SR_ONLY_STYLE} role="status">
+                      {busy !== null ? aria(busyLabel(busy)) : ''}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
           ))}
         </div>

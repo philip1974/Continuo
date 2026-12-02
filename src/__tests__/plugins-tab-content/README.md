@@ -34,6 +34,10 @@
 - 区块顺序:用户插件 → 贡献点统计 → 内置插件清单(用户要管理的是自己装的插件,同 VSCode 扩展视图「已安装」在最上;自检信息次之)
 - pendingInstall 存在 → 显示 ⏳ 行 + 待重启提示 +「立即重启」(见 `plugin-install-enable/`);连续安装多个 → 每个一行;
   id 已出现在插件列表(已加载 / 覆盖重装)→ 不再显示待重启行
+- 已安装插件顺序(对齐 VSCode `extensionsViews.ts` `filterInstalledExtensions` 默认排序):启用(运行中,`status='enabled'`)在前,
+  禁用 / 激活失败在后,同组按 `manifest.name` 以当前界面语言 `localeCompare`;与文件系统枚举顺序无关。本页打开期间启用 / 禁用不重排
+  (VSCode 视图打开期间不重排),新出现的插件按排序插到它在新排序里前一项之后(`mergeAddedExtensions`),下次进入本页重新排序。
+  刻意差异:VSCode 的不兼容 / 弃用 / 过时 / 待操作分组与语言包优先在 Continuo 无对应(无效插件另成一段排最前),未移植
 - plugin status='enabled' → 显「禁用」按钮
 - plugin status='disabled' → 显「启用」(primary)
 - plugin status='failed' → 显「启用」(primary,重试)+「禁用」
@@ -70,6 +74,13 @@
 - 禁用 → mgr.disable(p.id)
 - 启用 → mgr.enable(p.id)
 - 卸载 → 弹 ConfirmDialog,确认 → mgr.uninstall
+- 进行中(对齐 VSCode `ExtensionState.Uninstalling`:卸载按钮显示「Uninstalling」不可点,启用 / 禁用在非 Installed 状态不可用):
+  某插件的重载 / 启用 / 重新启用 / 禁用 / 卸载进行中,该行全部按钮 `aria-disabled="true"`(不用原生 disabled,焦点留在按钮上),
+  进行中的按钮显示「启用中… / 禁用中… / 重载中… / 卸载中…」(三语)并标 `aria-busy`,行内视觉隐藏 `role=status` 镜像进行中操作;
+  再点任一按钮不执行(卸载不再弹确认框)。进行中状态在会话级 `usePluginLifecycleOps`(`install-ops-store.ts`,同步单飞闸门):
+  切到别的设置页再回来仍显示进行中、仍不能再点;卸载完成后「已卸载 …」结果不被第二次操作的报错覆盖
+- 插件已不在(并发卸载等)→ PluginManager 抛 `PLUGIN_NOT_FOUND`,界面按 `errors.PLUGIN_NOT_FOUND` 本地化,不显示英文原文
+  (e2e:`tests/e2e/plugins-tab-lifecycle-busy.spec.ts`,主进程卸载延迟 3 秒的桩)
 
 ### 权限按钮
 

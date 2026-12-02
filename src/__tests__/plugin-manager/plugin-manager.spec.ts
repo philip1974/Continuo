@@ -914,6 +914,10 @@ describe('uninstall(id)', () => {
     const mgr = new PluginManager(fakeApp, makeHost(state));
     await mgr.init();
     await expect(mgr.uninstall('nope')).rejects.toThrow(/not found/i);
+    // 带 code:界面按 errors.PLUGIN_NOT_FOUND 本地化(同一插件被并发卸载 / 启用时不显示英文原文)。
+    for (const op of [() => mgr.uninstall('nope'), () => mgr.enable('nope'), () => mgr.disable('nope'), () => mgr.reload('nope')]) {
+      await expect(op()).rejects.toMatchObject({ code: 'PLUGIN_NOT_FOUND' });
+    }
     expect(state.removed).toBeUndefined();
   });
 

@@ -175,3 +175,14 @@ describe('HC:dock 放置高亮(VSCode editorDropTarget:2px dashed activeContrast
     }
   });
 });
+
+describe('HC:浮在别的底色上的小块标签画 contrastBorder(市场卡片标签、图片查看器信息)', () => {
+  it('[data-hc-border] → 1px solid --md-contrast-border', () => {
+    expect(bodyOf('[data-hc-border]')).toMatch(/border: 1px solid var\(--md-contrast-border\)/);
+  });
+  it('市场卡片标签与图片查看器尺寸信息带 data-hc-border', () => {
+    const src = (rel: string) => readFileSync(resolve(__dirname, '../..', rel), 'utf-8');
+    expect(src('marketplace/MarketplaceTab.tsx')).toMatch(/data-hc-border=""\s+className="rounded bg-panel px-1\.5 py-0\.5 text-fg-muted"/);
+    expect(src('panels/Editor/ImageViewer.tsx')).toMatch(/data-hc-border="" className="pointer-events-none absolute bottom-2 right-3 rounded bg-panel/);
+  });
+});
