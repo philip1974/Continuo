@@ -49,6 +49,22 @@ describe('FindHistory', () => {
     h.resetCursor();
     expect(h.previous('')).toBe('b');
   });
+
+  // VSCode HistoryInputBox.addToHistory:值等于当前导航到的条目时不记入,导航位置保持(Enter / 延迟记入 / 关闭查找框
+  // 都经 add;否则翻到的旧词被挪到最新,下一次 ↑ 在两条之间来回跳)
+  it('翻历史停在某条时再记入同一个词:不挪到最新,下一次 ↑ 继续往更早翻', () => {
+    const h = new FindHistory();
+    for (const w of ['a', 'b', 'c']) h.add(w);
+    expect(h.previous('')).toBe('c');
+    expect(h.previous('c')).toBe('b');
+    h.add('b');
+    expect(h.entries()).toEqual(['a', 'b', 'c']);
+    expect(h.previous('b')).toBe('a');
+    // 不同的词照常记入最新、导航复位
+    h.add('z');
+    expect(h.entries()).toEqual(['a', 'b', 'c', 'z']);
+    expect(h.previous('z')).toBe('c');
+  });
 });
 
 describe('formatFindCount', () => {

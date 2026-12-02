@@ -123,6 +123,28 @@ describe('输入框历史(↑ / ↓)', () => {
     expect(box('排除的文件')).toHaveProperty('value', '*.md');
   });
 
+  // VSCode HistoryInputBox.addToHistory:值等于当前导航到的条目不记入、导航位置保持(第 149 轮)
+  it('慢速按 ↑ 翻历史:翻到的词搜索 2s 后不被重新记到最新,下一次 ↑ 继续往更早翻;Enter 同', () => {
+    render(<SearchPanel />);
+    for (const w of ['alpha', 'beta', 'gamma']) {
+      type(query(), w);
+      key(query(), 'Enter');
+    }
+    type(query(), '');
+    key(query(), 'ArrowUp');
+    key(query(), 'ArrowUp');
+    expect(query()).toHaveProperty('value', 'beta');
+    flush();
+    act(() => vi.advanceTimersByTime(SEARCH_HISTORY_DELAY_MS));
+    expect(searchInputSnapshot()?.history?.pattern).toEqual(['alpha', 'beta', 'gamma']);
+    key(query(), 'ArrowUp');
+    expect(query()).toHaveProperty('value', 'alpha');
+    key(query(), 'Enter');
+    expect(searchInputSnapshot()?.history?.pattern).toEqual(['alpha', 'beta', 'gamma']);
+    key(query(), 'ArrowDown');
+    expect(query()).toHaveProperty('value', 'beta');
+  });
+
   it('IME 组字中 / 带修饰键的 ↑ 不翻历史', () => {
     render(<SearchPanel />);
     type(query(), 'one');

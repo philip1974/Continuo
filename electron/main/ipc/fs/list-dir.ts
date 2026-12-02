@@ -62,6 +62,16 @@ export interface ListDirOptions {
    * 悬空 / 读不了目标的链接不列出。maxFiles 名额先给工作区自身(不经链接到达)的文件:整棵真实树扫完再下钻链接目录。缺省 false(资源管理器逐层列目录不受影响;Quick Open 与在文件中查找传 true)。
    */
   readonly followSymlinks?: boolean;
+  /**
+   * 递归扫描时的路径过滤(进程内调用方用,不在 listDirInputSchema 暴露;在文件中查找的包含 / 排除):参数为条目完整路径。
+   * dir 返回 false 的目录不列出、不下钻;file 返回 false 的非目录项不列出、不计入 maxFiles。缺省不过滤。
+   */
+  readonly pathFilter?: ScanPathFilter;
+}
+
+export interface ScanPathFilter {
+  readonly dir?: (full: string) => boolean;
+  readonly file?: (full: string) => boolean;
 }
 
 /**
@@ -131,7 +141,14 @@ export async function scanDir(
   // 共享文件计数:达到 maxFiles 即停止遍历/递归。maxFiles=Infinity(默认)时
   // 守卫永不触发,walk 行为与历史逐字节一致。
   const follow = opts.followSymlinks === true && maxDepth > 1;
-  const state: WalkState = { fileCount: 0, totalCount: 0, skippedDirs: 0, follow, deferredLinks: [] };
+  const state: WalkState = {
+    fileCount: 0,
+    totalCount: 0,
+    skippedDirs: 0,
+    follow,
+    deferredLinks: [],
+    ...(opts.pathFilter === undefined ? null : { pathFilter: opts.pathFilter }),
+  };
   // 跟随链接时的循环检测基准:根的真实路径(根本身可能经链接打开,如 macOS /tmp)
   let realStack: readonly string[] | null = null;
   if (follow) realStack = [await realpath(dirPath).catch(() => path.resolve(dirPath))];
@@ -180,6 +197,8 @@ interface WalkState {
   readonly follow: boolean;
   /** 工作区自身树中遇到、延后下钻的链接目录(见 scanDir 第二阶段)。 */
   readonly deferredLinks: DeferredLink[];
+  /** ListDirOptions.pathFilter。 */
+  readonly pathFilter?: ScanPathFilter;
 }
 
 
@@ -409,6 +428,8 @@ async function walk(
       if (!item) continue;
       const { full, st, isSymlink, isDirectory, isFile } = item;
       if (layers !== null && layers.length > 0 && isIgnoredByLayers(layers, full, isDirectory)) continue;
+      const pf = state.pathFilter;
+      if (pf !== undefined && (isDirectory ? pf.dir?.(full) : pf.file?.(full)) === false) continue;
       out[out.length] =
         st === null
           ? {

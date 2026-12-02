@@ -239,6 +239,37 @@ test('编辑器单行选区带入查询框', async ({ window }) => {
   await expect(window.locator(STATUS)).toHaveText(summary(2, 2), { timeout: 10_000 });
 });
 
+// VSCode getSelectionTextFromEditor 从 model 取选区文本(第 149 轮):不可见字符原样带入(不是显示占位 `•`);
+// 选区跨折叠 = 实际多行 → 不带入(不是折叠行的显示文字 `function alpha() {…}`)
+test('编辑器选区按文档文本带入:零宽字符原样;跨折叠的选区不带入', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'zw.ts'), 'ab​cd');
+  writeFileSync(path.join(workspaceRoot, 'fold.ts'), 'function alpha() {\n  x();\n}\n');
+  await openWorkspaceFile(window, ['zw.ts']);
+  const line = window.locator('main .cm-content .cm-line').first();
+  await expect(line).toContainText('cd', { timeout: 10_000 });
+  await line.click();
+  await window.keyboard.press('ControlOrMeta+A');
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  const input = window.getByRole('textbox', { name: QUERY });
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toHaveValue('ab​cd');
+
+  await openWorkspaceFile(window, ['fold.ts']);
+  const first = window.locator('main .cm-content .cm-line').first();
+  await expect(first).toHaveText('function alpha() {', { timeout: 10_000 });
+  await first.click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+BracketLeft' : 'Control+Shift+BracketLeft');
+  await expect(window.locator('main .cm-content .cm-line')).toHaveCount(2, { timeout: 10_000 });
+  await window.keyboard.press('Shift+End');
+  await expect
+    .poll(() => window.evaluate(() => document.getSelection()?.toString() ?? ''))
+    .toMatch(/^function alpha\(\) \{.+\}$/);
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toHaveValue('ab​cd');
+});
+
 test('已打开编辑器的未保存修改也能搜到(VSCode:内存内容覆盖磁盘结果)', async ({ window, workspaceRoot }) => {
   await openWorkspaceFile(window, ['src', 'a.ts']);
   const line = window.locator('.cm-content .cm-line').first();

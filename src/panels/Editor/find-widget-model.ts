@@ -25,8 +25,13 @@ export class FindHistory {
     return this.items;
   }
 
+  /**
+   * 记入历史(去重后放到最新,导航复位)。值等于当前导航到的条目时不记入、导航位置保持(VSCode HistoryInputBox.addToHistory
+   * 的 `value !== getCurrentValue()`):翻到旧词后按 Enter / 延迟记入 / 关闭查找框,下一次 ↑ 仍从这条往更早翻。
+   */
   add(term: string): void {
     if (!term) return;
+    if (this.cursor < this.items.length && this.items[this.cursor] === term) return;
     const i = this.items.indexOf(term);
     if (i >= 0) this.items.splice(i, 1);
     this.items.push(term);

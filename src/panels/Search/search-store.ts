@@ -103,6 +103,11 @@ interface SearchState {
   readonly collapsed: ReadonlySet<string>;
   /** 结果树当前行(键盘 / F4 共用)。 */
   readonly activeKey: SearchRowKey | null;
+  /**
+   * 递增 → 面板把活动行滚入视图。只有用户导航(setActiveKey:键盘 / 点击 / 右键;F4 / ⇧F4)递增;结果模型变化(实时重算、
+   * 流式插入、移除)只改 activeKey 或其序号,不滚动(VSCode 只在用户导航时 reveal)。
+   */
+  readonly revealRequest: number;
   /** 递增 → 面板把焦点交给查询框并全选(⇧⌘F)。 */
   readonly focusRequest: number;
   /** 面板已兑现到的 focusRequest(启动恢复 / 重挂载不重复聚焦)。 */
@@ -116,6 +121,7 @@ interface SearchState {
   toggleUseExcludesAndIgnoreFiles(): void;
   toggleDetails(): void;
   toggleCollapsed(path: string, collapsed?: boolean): void;
+  /** 用户导航到某行(并请求滚入视图)。 */
   setActiveKey(key: SearchRowKey | null): void;
   /** 立即搜索(Enter)。 */
   searchNow(): void;
@@ -159,6 +165,7 @@ const INITIAL = {
   error: null,
   collapsed: new Set<string>() as ReadonlySet<string>,
   activeKey: null,
+  revealRequest: 0,
   focusRequest: 0,
   focusHandled: 0,
   historyVersion: 0,
@@ -211,7 +218,7 @@ export const useSearchStore = create<SearchState>((set, get) => ({
       const activeKey = next && s.activeKey?.startsWith(`${path}\0`) ? path : s.activeKey;
       return { collapsed: c, activeKey };
     }),
-  setActiveKey: (activeKey) => set({ activeKey }),
+  setActiveKey: (activeKey) => set((s) => ({ activeKey, revealRequest: s.revealRequest + 1 })),
   searchNow: () => {
     clearTimeout(timer);
     timer = undefined;
@@ -698,7 +705,7 @@ export async function focusNextSearchResult(delta: 1 | -1): Promise<void> {
   }
   const next = all[(at + delta + all.length) % all.length]!;
   if (s.collapsed.has(next.file.path)) s.toggleCollapsed(next.file.path, false);
-  useSearchStore.setState({ activeKey: matchRowKey(next.file.path, next.index) });
+  s.setActiveKey(matchRowKey(next.file.path, next.index));
   await openSearchMatch(next.file, next.index, { preview: true });
 }
 

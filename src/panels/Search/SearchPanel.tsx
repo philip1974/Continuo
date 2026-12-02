@@ -132,6 +132,7 @@ export function SearchPanel() {
       error: st.error,
       collapsed: st.collapsed,
       activeKey: st.activeKey,
+      revealRequest: st.revealRequest,
       focusRequest: st.focusRequest,
     })),
   );
@@ -169,9 +170,14 @@ export function SearchPanel() {
     estimateSize: () => ROW_HEIGHT,
     overscan: 12,
   });
+  // 活动行只在用户导航(revealRequest 递增)与挂载时滚入视图;结果模型变化使其序号移动(实时重算、流式插到前面)不滚动,
+  // 用户滚开的位置保持(VSCode 只在键盘导航 / F4 等用户操作时 reveal)
+  const revealedRef = useRef<number | null>(null);
   useEffect(() => {
+    if (revealedRef.current === s.revealRequest) return;
+    revealedRef.current = s.revealRequest;
     if (activeIndex >= 0) virtualizer.scrollToIndex(activeIndex);
-  }, [activeIndex, virtualizer]);
+  }, [s.revealRequest, activeIndex, virtualizer]);
   const virtualItems = virtualizer.getVirtualItems();
   const rowId = (i: number) => `${idPrefix}-row-${i}`;
   const activeRendered = activeIndex >= 0 && isVirtualIndexRendered(virtualItems, activeIndex);
@@ -313,6 +319,15 @@ export function SearchPanel() {
     }
     entries.push(copyAll);
     return entries;
+  };
+
+  // 结果树上按下指针(左键 / 右键):随后的获焦来自指针(获焦是 mousedown 的默认动作,同一任务内),本任务结束后复位
+  const pointerDownRef = useRef(false);
+  const onTreeMouseDown = () => {
+    pointerDownRef.current = true;
+    setTimeout(() => {
+      pointerDownRef.current = false;
+    }, 0);
   };
 
   // 焦点进结果树(VSCode selectTreeIfNotSelected:没有活动行时选中第一行);无结果不动
@@ -597,7 +612,10 @@ export function SearchPanel() {
           aria-activedescendant={activeRendered ? rowId(activeIndex) : undefined}
           onKeyDown={onTreeKeyDown}
           onContextMenu={onTreeContextMenu}
+          onMouseDown={onTreeMouseDown}
           onFocus={() => {
+            // 指针按下引起的获焦不设默认行:否则滚到第一行,mouseup / click 落到别处(由点到的行设活动行)
+            if (pointerDownRef.current) return;
             if (activeIndex < 0 && rows.length > 0) actions.setActiveKey(rows[0]!.key);
           }}
           className="relative min-h-0 flex-1 overflow-auto outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring"

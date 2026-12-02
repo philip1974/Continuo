@@ -8,7 +8,9 @@
 1. **入口**(`search-command.spec.ts`):命令 `workbench.action.findInFiles`「在文件中查找」(三语),默认键 `mod+shift+f`
    (mac ⇧⌘F,Windows / Linux Ctrl+Shift+F,同 VSCode),不与其它命令默认键冲突;出现在命令面板。执行 = 打开(或激活已有的)
    单例 dock 面板 `search`(落点见 1a),并把焦点交给查询框、全选已有内容。焦点在编辑器且有**单行**非空选区 → 选区文本带入查询框(VSCode `search.seedWithNearestWord` 关闭时
-   的默认:只带选区);多行选区 / 无选区 → 保留上次查询。「使用正则表达式」开着时带入的选区按字面转义(VSCode
+   的默认:只带选区);多行选区 / 无选区 → 保留上次查询。CodeMirror 编辑器按 state 的主选区取**文档文本**(VSCode
+   `getSelectionTextFromEditor` 从 model 取):不可见字符原样带入(不是显示占位 `•`),选区跨折叠按实际行数判断(折叠行的
+   显示文字 `…` 不带入,跨多行 → 不带入);Milkdown 正文(富文本,无对应文本 model)取聚焦时的 DOM 选区文字。「使用正则表达式」开着时带入的选区按字面转义(VSCode
    `SearchView.updateTextFromSelection` → `escapeRegExpCharacters`,与字面量查询同一字符集),仍只匹配选中的那段文字;
    新建搜索编辑器的入口不转义(VSCode 同)。面板也出现在 dock「⋯」菜单里(注册的面板类型)。
 1a. **面板落点**(`search-panel-placement.spec.ts`;VSCode:搜索是侧栏视图,`openView` 打开在它所在的视图容器 —— 默认侧栏,
@@ -61,7 +63,9 @@
      VSCode 默认 `files.encoding=utf8` 时 ripgrep 按 BOM 嗅探):带 BOM 的 UTF-8 / UTF-16 LE / BE 按 BOM 可逆解码后搜(与编辑器打开
      同一解码实现),BOM 不计入列号 —— 行 / 列 / 预览与编辑器里(内容不含 BOM)一致,点击打开时 tab 自动识别为同一编码;BOM 后字节
      不可逆(奇数字节的 UTF-16、非法 UTF-8)的跳过;无 BOM 的须是合法 UTF-8,GBK 等(及无 BOM 的 UTF-16)不猜编码、跳过;遵从工作区内的
-     `.gitignore` / `.ignore`(VSCode `search.useIgnoreFiles`,见 `search-ignore-files`)。文件数上限 `SEARCH_MAX_FILES`,超出标记 `filesLimitHit`。
+     `.gitignore` / `.ignore`(VSCode `search.useIgnoreFiles`,见 `search-ignore-files`)。文件数上限 `SEARCH_MAX_FILES`,超出标记 `filesLimitHit`;包含 / 排除在
+     枚举时生效(VSCode 把 glob 交给 ripgrep 遍历时过滤),上限只计范围内的文件(第 149 轮):被排除的目录整棵不下钻,范围外的
+     文件不列出、不占名额;包含只过滤文件、不剪目录(非锚定 glob 可在任意深度命中)。
      因过大跳过的文件计数(`done.skippedLargeCount`)并报告路径(`done.skippedLargePaths`,至多
      `SEARCH_SKIPPED_LARGE_REPORT_MAX` 个;其它原因的跳过不计 —— 过大的二进制(无 BOM、开头 8 KiB 含 NUL,ripgrep / git 同口径)
      先判二进制、静默跳过,同 VSCode),供视图提示「已跳过 N 个大文件」。
@@ -95,6 +99,10 @@
      (见 `search-open-markdown`)。鼠标(VSCode `ResourceNavigator`):单击匹配行以预览方式打开、定位并选中,**焦点留在结果树**
      (`onPointer` 的 `preserveFocus`,可连续点 / 用方向键继续浏览);双击常驻并聚焦编辑器(`onMouseDblClick`);⌘ / ⌃ / ⌥ 单击
      同样方式打开到侧边编辑器组(`sideBySide`;单击时活动编辑器组不变,同资源管理器 ⌥ 单击);单击文件行切换折叠。
+   - 滚动(`search-tree-reveal.spec.tsx`,e2e `search-tree-scroll`;第 149 轮):活动行只在用户导航(键盘、F4 / ⇧F4、单击 /
+     右键的行)与面板挂载时滚入视图;结果模型变化(编辑后实时重算、流式结果插到前面、移除)使活动行序号移动时**不滚动**,用户
+     滚开的位置保持(VSCode 只在用户导航时 reveal)。指针按下(左键 / 右键)引起的获焦不设默认活动行 —— 单击 / 右键作用于
+     指针下的行,树不跳回顶部;键盘获焦(Tab / ⌘↓)没有活动行时选中第一行。
    - 状态行(`role=status`,`aria-live=polite`):搜索中「正在搜索…」/「{files} 个文件中有 {results} 个结果」(三语单复数)/
      「未找到结果」/ 截断提示「结果过多,只显示了一部分。请缩小搜索范围」/ 文件数上限提示 / 「已跳过 N 个超过 64 MiB 的文件」
      (三语单复数)/ 失败原因(本地化)。文件数上限与跳过大文件的提示在「未找到结果」时同样显示。「未找到结果」只在搜索**结束时**
@@ -111,7 +119,8 @@
    `focusNextInputBox` / `focusPreviousInputBox`):查询 / 包含 / 排除各一份历史(复用编辑器查找框的 `FindHistory`:去重、最多
    `SEARCH_HISTORY_MAX` 50 条;↑ 先把当前输入记入再往前翻、到最旧停住,↓ 往回、越过最新回到空;改输入后从最新重新翻;组字中 /
    带修饰键不翻)。记入时机:Enter 立即记入该框;每次发起搜索后 `SEARCH_HISTORY_DELAY_MS`(2s,VSCode `addToSearchHistoryDelayer`)
-   把三框当前值各自记入。翻到的词照常去抖搜索。随窗口段持久化(`search.history`,见 8)。⌘↓:查询 →(详情展开时)包含 → 排除 →
+   把三框当前值各自记入;值等于当前翻到的那条时不记入、翻历史的位置保持(VSCode `HistoryInputBox.addToHistory`:慢速按 ↑
+   时翻到的旧词不被挪到最新,↑ 继续往更早翻)。翻到的词照常去抖搜索。随窗口段持久化(`search.history`,见 8)。⌘↓:查询 →(详情展开时)包含 → 排除 →
    结果树(没有活动行时选中第一行;无结果不动);⌘↑ 反向(排除 → 包含 → 查询)。包含 / 排除框 Enter 立即搜索。
 5c. **视图操作**(`search-history-actions.spec.tsx` / `search-command.spec.ts`;VSCode `searchActionsTopBar`,同 id 与可用条件,
    命令面板只在可用时列出,视图按钮与命令同一 store 动作;按钮在选项按钮旁,design `IconButton`,三语):

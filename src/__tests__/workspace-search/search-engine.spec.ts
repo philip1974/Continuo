@@ -296,6 +296,23 @@ describe('限额与分批', () => {
     expect(summary).toEqual({ limitHit: false, filesLimitHit: true, skippedLargeCount: 0, skippedLargePaths: [], skippedUnreadableDirs: 0 });
   });
 
+  // 第 149 轮:包含 / 排除在枚举时生效(VSCode 把 glob 交给 ripgrep 遍历时过滤),文件数上限只计范围内的文件
+  it('文件数上限只计包含 / 排除范围内的文件:范围外的大目录不占名额', async () => {
+    for (let i = 0; i < 6; i += 1) write(`aaa/f${i}.txt`, 'hit');
+    write('src/x.ts', 'hit');
+    write('src/y.code-search', 'hit');
+    write('zzz/z.ts', 'hit');
+    const inc = await search(query('hit', { include: 'src' }), { maxFiles: 2 });
+    expect(inc.rel).toEqual(['src/x.ts']);
+    expect(inc.summary.filesLimitHit).toBe(false);
+    const exc = await search(query('hit', { exclude: 'aaa' }), { maxFiles: 2 });
+    expect(exc.rel).toEqual(['src/x.ts', 'zzz/z.ts']);
+    // `./` 相对根的排除、扩展名包含同样
+    const rel = await search(query('hit', { include: '*.ts', exclude: './zzz' }), { maxFiles: 1 });
+    expect(rel.rel).toEqual(['src/x.ts']);
+    expect(rel.summary.filesLimitHit).toBe(true);
+  });
+
   it('分批推送:时间窗内攒批,结果按枚举顺序稳定', async () => {
     for (let i = 0; i < 30; i += 1) write(`d/f${String(i).padStart(2, '0')}.txt`, 'hit');
     let t = 0;

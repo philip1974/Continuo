@@ -2968,6 +2968,7 @@
 - [`search-progress-cancel.spec.tsx`](./workspace-search/search-progress-cancel.spec.tsx)
 - [`search-query.spec.ts`](./workspace-search/search-query.spec.ts)
 - [`search-regex-lines.spec.ts`](./workspace-search/search-regex-lines.spec.ts)
+- [`search-tree-reveal.spec.tsx`](./workspace-search/search-tree-reveal.spec.tsx)
 - [`search-view.spec.tsx`](./workspace-search/search-view.spec.tsx)
 
 ## [workspace-snapshot(按文件夹的会话快照)](./workspace-snapshot/README.md)

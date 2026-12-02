@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { EditorState } from '@codemirror/state';
+import { EditorView, highlightSpecialChars } from '@codemirror/view';
 
 const h = vi.hoisted(() => ({ openOrFocusPanel: vi.fn() }));
 vi.mock('@/shell/dock/dock-api-ref', async (orig) => ({
@@ -85,6 +87,37 @@ describe('命令「在文件中查找」', () => {
     focusEditorWithSelection('const hello = 1', 6, 11);
     await cmd(FIND_IN_FILES)!.fn();
     expect(useSearchStore.getState().pattern).toBe('hello');
+  });
+
+  // VSCode getSelectionTextFromEditor 从 model 取选区文本:CodeMirror 编辑器按 state 的主选区取文档文本,不读 DOM 显示文字
+  //(折叠占位 `…`、不可见字符占位 `•` 不带入;选区跨折叠 = 实际多行 → 不带入)。第 149 轮
+  function focusCodeMirror(doc: string, from: number, to: number): EditorView {
+    const view = new EditorView({
+      state: EditorState.create({ doc, selection: { anchor: from, head: to }, extensions: [highlightSpecialChars()] }),
+      parent: document.body,
+    });
+    view.contentDOM.tabIndex = 0;
+    view.contentDOM.focus();
+    // DOM 选区盖住整个显示内容(真机上折叠行 / 特殊字符占位的显示文字与文档文本不同)
+    const range = document.createRange();
+    range.selectNodeContents(view.contentDOM.querySelector('.cm-line')!);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    return view;
+  }
+
+  it('CodeMirror:带入文档文本而非 DOM 显示文字;state 选区跨多行 → 保留上次查询', async () => {
+    useSearchStore.getState().setPattern('old');
+    const zw = focusCodeMirror('ab​cd', 0, 5);
+    expect(document.getSelection()!.toString()).not.toBe('ab​cd');
+    await cmd(FIND_IN_FILES)!.fn();
+    expect(useSearchStore.getState().pattern).toBe('ab​cd');
+    zw.destroy();
+    useSearchStore.getState().setPattern('old');
+    const multi = focusCodeMirror('function alpha() {\n  x\n}', 0, 24);
+    await cmd(FIND_IN_FILES)!.fn();
+    expect(useSearchStore.getState().pattern).toBe('old');
+    multi.destroy();
   });
 
   it('多行选区 / 无选区 / 焦点不在编辑器 → 保留上次查询', async () => {

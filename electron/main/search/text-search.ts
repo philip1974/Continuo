@@ -9,7 +9,7 @@
 // 单个文件读失败(EACCES / EISDIR / ELOOP / ENAMETOOLONG 等)静默跳过该文件。BDD: src/__tests__/workspace-search/
 
 import path from 'node:path';
-import { scanDir } from '../ipc/fs/list-dir';
+import { scanDir, type ScanPathFilter } from '../ipc/fs/list-dir';
 import { compareSearchPaths } from '../../shared/compare-file-names';
 import type { FileHandle } from 'node:fs/promises';
 import { openForReadNonBlocking, readBytesCappedFromHandle } from '../lib/read-fh-capped';
@@ -18,6 +18,7 @@ import { createSearchLineCollector, type SearchLineCollector } from '../../share
 import { LIST_DIR_DEFAULT_EXCLUDE, LIST_DIR_MAX_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../shared/fs-limits';
 import {
   buildSearchRegExp,
+  compileGlobList,
   compileSearchPathFilter,
   isSearchExcludedFile,
   matchSearchText,
@@ -73,6 +74,20 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
   const limits = opts.fileLimits ?? DEFAULT_FILE_LIMITS;
   const regex = buildSearchRegExp(query); // 非法正则在此抛出
   const filter = compileSearchPathFilter(query.include, query.exclude, root);
+  const excludeGlob = compileGlobList(query.exclude, root);
+  // 显示 / 过滤 / 与已打开编辑器结果对齐用 NFC(见 searchRelPath);读文件仍用磁盘原样的 e.path。
+  const toRel = (full: string): string => path.relative(root, full).split(path.sep).join('/').normalize('NFC');
+  // 包含 / 排除在枚举时生效(VSCode 把 glob 交给 ripgrep 遍历时过滤):范围外的文件不计入 maxFiles。被排除的目录整棵不下钻
+  //(排除匹配到目录即其下所有路径都匹配,见 compileGlobList 的「目录下任意路径」,剪枝不改结果);包含只过滤文件、不剪目录
+  //(非锚定的包含 glob 可在任意深度命中)。
+  const pathFilter: ScanPathFilter = {
+    ...(excludeGlob === null ? null : { dir: (full: string) => !excludeGlob(toRel(full)) }),
+    file: (full) => {
+      const rel = toRel(full);
+      if (query.disregardExcludeSettings !== true && isSearchExcludedFile(rel)) return false;
+      return filter === null || filter(rel);
+    },
+  };
 
   const { entries, skippedDirs: skippedUnreadableDirs } = await scanDir(root, {
     maxDepth: LIST_DIR_MAX_DEPTH,
@@ -82,18 +97,13 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
     useIgnoreFiles: query.disregardIgnoreFiles !== true,
     // VSCode search.followSymlinks 默认开(ripgrep --follow):链接到的目录 / 文件照常搜,结果路径用链接路径;循环由 walker 检测
     followSymlinks: true,
+    pathFilter,
   });
   const files: { abs: string; rel: string }[] = [];
-  let enumerated = 0;
   for (const e of entries) {
-    if (e.isDirectory) continue;
-    enumerated += 1;
-    // 显示 / 过滤 / 与已打开编辑器结果对齐用 NFC(见 searchRelPath);读文件仍用磁盘原样的 e.path。
-    const rel = path.relative(root, e.path).split(path.sep).join('/').normalize('NFC');
-    if (query.disregardExcludeSettings !== true && isSearchExcludedFile(rel)) continue;
-    if (filter === null || filter(rel)) files.push({ abs: e.path, rel });
+    if (!e.isDirectory) files.push({ abs: e.path, rel: toRel(e.path) });
   }
-  const filesLimitHit = enumerated >= maxFiles;
+  const filesLimitHit = files.length >= maxFiles;
   // 结果次序同 VSCode search.sortOrder: default(comparePaths:逐级、同目录文件先于子目录),与搜索编辑器一致;walker 的输出
   // 是每层「目录优先 + 文件名」重排过的,直接用会把同一目录的结果打散。
   files.sort((a, b) => compareSearchPaths(a.rel, b.rel));
