@@ -166,6 +166,7 @@ function ToastViewportContent({
   const visible = selectVisibleNotifications(notifications);
   const dismissLabel = t('notifications.dismiss');
   const viewportRef = useRef<HTMLDivElement>(null);
+  const extentRef = useRef<HTMLDivElement>(null);
   // 窗口矮时只显示放得下的(VSCode notificationsToasts.layout):通知变化与本窗口尺寸变化时重排。
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -174,7 +175,29 @@ function ToastViewportContent({
     const layout = (): void => layoutToastViewport(viewport);
     layout();
     win.addEventListener('resize', layout);
-    return () => win.removeEventListener('resize', layout);
+    // 不改窗口尺寸的布局变化同样改变可用高度或 toast 高度(VSCode 订阅 layoutService.onDidLayoutMainContainer):状态栏显示 /
+    // 隐藏(视口底边移动 → 可用范围元素伸缩)、标题栏高度、toast 内容变化(切换语言后正文 / 按钮折行 → 视口尺寸)。
+    // 重排写 --toast-max-height / 隐藏旧 toast 又会改尺寸:合并到下一帧再排,不在回调里同步重排(ResizeObserver 循环);
+    // 结果不变时尺寸不再变,不会反复触发。各窗口用自己的 ResizeObserver(popout 子窗的节点由子窗观察)。
+    let frame = 0;
+    const observer =
+      typeof win.ResizeObserver === 'function'
+        ? new win.ResizeObserver(() => {
+            if (frame !== 0) return;
+            frame = win.requestAnimationFrame(() => {
+              frame = 0;
+              layout();
+            });
+          })
+        : undefined;
+    for (const el of [viewport, extentRef.current, viewport.ownerDocument.querySelector('[data-titlebar]')]) {
+      if (el) observer?.observe(el);
+    }
+    return () => {
+      win.removeEventListener('resize', layout);
+      observer?.disconnect();
+      if (frame !== 0) win.cancelAnimationFrame(frame);
+    };
   }, [visible]);
   return (
     <div
@@ -190,6 +213,9 @@ function ToastViewportContent({
       // 焦点进入通知之前的位置(Esc / 关掉获焦的通知时还回去)
       onFocus={trackToastEntryFocus}
     >
+      {/* 可用范围:从窗口上沿伸到视口底边(同视口的 bottom 规则,见 ToastViewport.css),状态栏显示 / 隐藏时随之伸缩,供上面的
+          ResizeObserver 察觉(视口自身尺寸不变)。不可见、不接收指针。 */}
+      <div ref={extentRef} className="toast-viewport__extent" aria-hidden="true" />
       {visible.map((n) => (
         <Toast
           key={n.id}

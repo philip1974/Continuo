@@ -33,10 +33,23 @@ export function focusNotificationToast(doc: Document = getCommandDocument()): bo
   return focusToast(toastsIn(doc).at(-1));
 }
 
-/** 视口的 onKeyDown:焦点在某条通知里时 ↑ / ↓ / Home / End 移到相邻 / 首 / 末一条(循环)。 */
+/**
+ * 焦点在正文区(.toast__body,正文过长时可滚动、Chromium 让它可经 Tab 获焦)且该方向还能滚 → 按键留给正文滚动。
+ * 到顶 / 到底(或不可滚动)才在通知之间移动:正文读完再按同方向键即到下一条,键盘用户既能读完长正文,也不困在里面。
+ */
+function bodyCanScroll(target: EventTarget, key: string): boolean {
+  const body = (target as Partial<Element>).closest?.('.toast__body');
+  if (!body) return false;
+  const towardStart = key === 'ArrowUp' || key === 'Home';
+  // 缩放下 scrollTop 可能是小数:差不到 1px 算到底
+  return towardStart ? body.scrollTop > 0 : body.scrollTop + body.clientHeight < body.scrollHeight - 1;
+}
+
+/** 视口的 onKeyDown:焦点在某条通知里时 ↑ / ↓ / Home / End 移到相邻 / 首 / 末一条(循环);可滚动的正文区先滚动。 */
 export function handleToastListKeyDown(e: KeyboardEvent<HTMLElement>): void {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home' && e.key !== 'End') return;
+  if (bodyCanScroll(e.target, e.key)) return;
   const toasts = [...e.currentTarget.querySelectorAll<HTMLElement>(`:scope > ${SHOWN_TOAST}`)];
   const idx = toasts.findIndex((t) => t.contains(e.target as Node));
   if (idx < 0) return;

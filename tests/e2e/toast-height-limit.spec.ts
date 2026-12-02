@@ -23,6 +23,17 @@ async function setZoom(app: ElectronApplication, factor: number): Promise<void> 
   await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(f), factor);
 }
 
+/** toast 上沿允许的最高位置:窗口上沿(Windows / Linux 原生标题栏)或 macOS 应用内标题栏底边,再留 12px(TOAST_EDGE_GAP)。 */
+function minToastTop(window: Page): Promise<number> {
+  return window.evaluate(() => (document.querySelector('[data-titlebar]')?.getBoundingClientRect().bottom ?? 0) + 12);
+}
+
+/** 断言显示中的每条 toast 都在标题栏下方留够 12px(亚像素取整容差 0.5px)。 */
+async function expectBelowTitleBar(window: Page): Promise<void> {
+  const minTop = await minToastTop(window);
+  for (const t of await shownToasts(window)) expect(t.top).toBeGreaterThanOrEqual(minTop - 0.5);
+}
+
 /** 显示中的 toast 的几何与 × 命中情况(从旧到新)。 */
 function shownToasts(window: Page) {
   return window.evaluate(() =>
@@ -62,17 +73,15 @@ test('400×270 窗口三条错误 toast:显示的都在窗口内、× 点得到;
   await expect.poll(async () => (await shownToasts(window)).length).toBeLessThan(3);
   const shown = await shownToasts(window);
   expect(shown.at(-1)?.text).toContain(names[2]);
-  for (const t of shown) {
-    expect(t.top).toBeGreaterThanOrEqual(0);
-    expect(t.dismissHit).toBe(true);
-  }
+  for (const t of shown) expect(t.dismissHit).toBe(true);
+  await expectBelowTitleBar(window);
   // 隐藏的仍在 DOM(计时照常)
   await expect(window.locator('.toast')).toHaveCount(3);
 
   // 关掉最新的 → 之前隐藏的重新显示
   await window.locator('.toast', { hasText: names[2] }).locator('.toast__dismiss').click();
   await expect.poll(async () => (await shownToasts(window)).at(-1)?.text ?? '').toContain(names[1]);
-  for (const t of await shownToasts(window)) expect(t.top).toBeGreaterThanOrEqual(0);
+  await expectBelowTitleBar(window);
 
   // 窗口变高 → 都显示
   await setSize(electronApp, 1000, 800);
@@ -94,11 +103,65 @@ test('放大缩放后的最小窗口:toast 不伸出左缘;单条高不过可用
     const innerWidth = await window.evaluate(() => globalThis.innerWidth);
     expect(toast!.left).toBeGreaterThanOrEqual(0);
     expect(toast!.right).toBeLessThanOrEqual(innerWidth);
-    expect(toast!.top).toBeGreaterThanOrEqual(0);
     expect(toast!.dismissHit).toBe(true);
     expect(toast!.bodyOverflow).toBe('auto');
     expect(toast!.bodyScrollable).toBe(true);
+    await expectBelowTitleBar(window);
   } finally {
+    await setZoom(electronApp, 1);
+  }
+});
+
+test('键盘进到可滚动的正文区后 ↓ / ↑ 滚动正文,焦点留在正文区', async ({ window, electronApp, workspaceRoot }) => {
+  await openBinary(window, workspaceRoot, `${'very-long-binary-file-name-'.repeat(8)}.dat`);
+  await setSize(electronApp, 400, 270);
+  await setZoom(electronApp, 2);
+  try {
+    await expect.poll(async () => (await shownToasts(window))[0]?.bodyScrollable ?? false).toBe(true);
+    await window.evaluate(() => globalThis.__continuoTest!.executeCommand('notifications.focusToasts'));
+    await expect(window.locator('.toast__dismiss')).toBeFocused();
+    // 可滚动的正文区可经 Tab 获焦(Chromium 键盘可聚焦的滚动容器)
+    await window.keyboard.press('Shift+Tab');
+    const body = window.locator('.toast__body');
+    await expect(body).toBeFocused();
+    await window.keyboard.press('ArrowDown');
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(body).toBeFocused();
+    await window.keyboard.press('ArrowUp');
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(body).toBeFocused();
+  } finally {
+    await setZoom(electronApp, 1);
+  }
+});
+
+test('不改窗口尺寸的布局变化也重排:隐藏状态栏再显示后,矮窗口里超高 toast 不压进标题栏', async ({
+  window,
+  electronApp,
+  workspaceRoot,
+}) => {
+  await openBinary(window, workspaceRoot, `${'very-long-binary-file-name-'.repeat(8)}.dat`);
+  await setSize(electronApp, 400, 270);
+  await setZoom(electronApp, 2);
+  const toggleStatusBar = () =>
+    window.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.toggleStatusbarVisibility'));
+  try {
+    await expect.poll(async () => (await shownToasts(window)).length).toBe(1);
+    await toggleStatusBar();
+    await expect(window.locator('[data-statusbar]')).toHaveCount(0);
+    // 状态栏隐藏期间重排一次(可用高度变大)
+    await window.evaluate(() => globalThis.dispatchEvent(new Event('resize')));
+    await toggleStatusBar();
+    await expect(window.locator('[data-statusbar]')).toHaveCount(1);
+    await expect
+      .poll(async () => {
+        const [toast] = await shownToasts(window);
+        return (toast?.top ?? 0) - (await minToastTop(window));
+      })
+      .toBeGreaterThanOrEqual(-0.5);
+    expect((await shownToasts(window))[0]!.dismissHit).toBe(true);
+  } finally {
+    if ((await window.locator('[data-statusbar]').count()) === 0) await toggleStatusBar();
     await setZoom(electronApp, 1);
   }
 });

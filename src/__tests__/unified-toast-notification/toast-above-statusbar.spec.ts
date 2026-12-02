@@ -40,6 +40,22 @@ describe('ToastViewport 与状态栏', () => {
     expect(toastBottom(false)).toBe('12px');
   });
 
+  it('视口可用范围元素(ResizeObserver 据它察觉状态栏显示 / 隐藏)从窗口上沿伸到与视口同一底边', () => {
+    for (const withStatusBar of [true, false]) {
+      const viewportBottom = toastBottom(withStatusBar);
+      const extent = document.createElement('div');
+      extent.className = 'toast-viewport__extent';
+      document.querySelector('.toast-viewport')!.appendChild(extent);
+      const css = getComputedStyle(extent);
+      expect(css.position).toBe('fixed');
+      expect(css.top).toBe('0px');
+      expect(css.bottom).toBe(viewportBottom);
+      expect(css.pointerEvents).toBe('none');
+      document.head.innerHTML = '';
+      document.body.innerHTML = '';
+    }
+  });
+
   it('状态栏高度 token:theme.css :root 定义 24px,并经 @theme 暴露为 h-statusbar', () => {
     const theme = read('src/styles/theme.css');
     expect(theme).toMatch(/--wm-statusbar-height:\s*24px;/);

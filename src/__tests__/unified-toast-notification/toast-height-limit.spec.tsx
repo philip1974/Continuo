@@ -11,6 +11,7 @@ import { notify } from '@/notifications/notify';
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
@@ -104,6 +105,57 @@ describe('ToastViewport 按窗口高度隐藏放不下的 toast', () => {
     act(() => notify.info('x'));
     const viewport = document.querySelector<HTMLElement>('.toast-viewport')!;
     expect(viewport.style.getPropertyValue('--toast-max-height')).toBe(`${String(500 - 36 - TOAST_EDGE_GAP)}px`);
+  });
+
+  it('T32e 不改窗口尺寸的布局变化(状态栏显示 / 隐藏、切换语言改变 toast 高度、标题栏变化)经 ResizeObserver 在下一帧重排,同一帧多次只排一次', () => {
+    const observers: Array<{ readonly cb: ResizeObserverCallback; readonly targets: Element[] }> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly targets: Element[] = [];
+        constructor(cb: ResizeObserverCallback) {
+          observers.push({ cb, targets: this.targets });
+        }
+        observe(target: Element): void {
+          this.targets.push(target);
+        }
+        unobserve(): void {}
+        disconnect(): void {
+          this.targets.length = 0;
+        }
+      },
+    );
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const titlebar = document.createElement('header');
+    titlebar.setAttribute('data-titlebar', '');
+    document.body.append(titlebar);
+    // 270px 窗口、状态栏隐藏:视口底边 270 - 12 = 258
+    stubGeometry(258, { x: 10 }, 18);
+    renderApp();
+    act(() => notify.error('x'));
+    frames.splice(0).forEach((f) => f(0));
+    const viewport = document.querySelector<HTMLElement>('.toast-viewport')!;
+    const maxHeight = () => viewport.style.getPropertyValue('--toast-max-height');
+    expect(maxHeight()).toBe(`${String(258 - 18 - TOAST_EDGE_GAP)}px`);
+    const observed = observers.flatMap((o) => o.targets);
+    expect(observed).toContain(viewport); // toast 高度变化(语言切换后按钮 / 正文折行变化)改变视口尺寸
+    expect(observed).toContain(titlebar);
+    // 视口可用范围(底边随状态栏显示 / 隐藏移动,视口自身尺寸不变):随视口底边规则伸缩的元素
+    expect(observed.some((el) => viewport.contains(el) && el !== viewport && !el.closest('.toast'))).toBe(true);
+
+    // 重新显示状态栏(视口底边上移到 270 - 24 - 8 = 238,窗口尺寸不变、无 resize 事件)
+    stubGeometry(238, { x: 10 }, 18);
+    act(() => {
+      for (const o of observers) o.cb([], {} as ResizeObserver);
+      for (const o of observers) o.cb([], {} as ResizeObserver);
+    });
+    // 回调里不同步重排(重排写 --toast-max-height / 隐藏旧 toast 又改尺寸 → ResizeObserver 循环)
+    expect(maxHeight()).toBe(`${String(258 - 18 - TOAST_EDGE_GAP)}px`);
+    expect(frames).toHaveLength(1);
+    act(() => frames.splice(0).forEach((f) => f(0)));
+    expect(maxHeight()).toBe(`${String(238 - 18 - TOAST_EDGE_GAP)}px`);
   });
 
   it('T32d 隐藏的 toast 不参与键盘导航;焦点在将被隐藏的 toast 里时先还回进入前的位置', () => {

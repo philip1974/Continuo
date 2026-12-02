@@ -22,6 +22,17 @@
 }
 /* 窗口里有底部状态栏(主窗):toast 放在状态栏上方 8px,不盖住状态栏。按各自文档判断 —— toast 经 portal
  * 渲染进 popout 子窗时,子窗文档里没有状态栏,沿用上面的 12px,不留状态栏高度的空白。 */
-:root:has([data-statusbar]) .toast-viewport {
+:root:has([data-statusbar]) .toast-viewport,
+:root:has([data-statusbar]) .toast-viewport > .toast-viewport__extent {
   bottom: calc(var(--wm-statusbar-height) + 8px);
+}
+/* 视口的可用范围(窗口上沿 → 与视口同一底边):状态栏显示 / 隐藏时高度随之变化,ToastViewport 的 ResizeObserver 据此重排。
+ * fixed 不参与 flex 排布(不占 gap);不可见、不接收指针。 */
+.toast-viewport > .toast-viewport__extent {
+  position: fixed;
+  top: 0;
+  bottom: 12px;
+  width: 0;
+  visibility: hidden;
+  pointer-events: none;
 }

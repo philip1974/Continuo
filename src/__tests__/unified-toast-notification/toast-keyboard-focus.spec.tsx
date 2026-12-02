@@ -75,6 +75,51 @@ describe('聚焦与键盘', () => {
     expect(toasts[0]!.contains(document.activeElement)).toBe(true);
   });
 
+  it('焦点在可滚动的正文区:该方向还能滚 → ↑ / ↓ / Home / End 留给正文滚动(不拦截、焦点不动);滚到头再按 → 换到相邻通知', () => {
+    const { toasts } = mount();
+    const body = toasts[0]!.querySelector<HTMLElement>('.toast__body')!;
+    // Chromium 把可滚动容器当成可聚焦(键盘可滚动);jsdom 不会,也没有布局 → 桩出滚动量
+    body.tabIndex = -1;
+    let scrollTop = 0;
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 300 });
+    Object.defineProperty(body, 'clientHeight', { configurable: true, value: 100 });
+    Object.defineProperty(body, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => {
+        scrollTop = v;
+      },
+    });
+    body.focus();
+    // 在顶部:↓ / End 还能滚
+    expect(fireEvent.keyDown(body, { key: 'ArrowDown' })).toBe(true);
+    expect(fireEvent.keyDown(body, { key: 'End' })).toBe(true);
+    expect(document.activeElement).toBe(body);
+    // 在中间:↑ / Home 也还能滚
+    scrollTop = 120;
+    expect(fireEvent.keyDown(body, { key: 'ArrowUp' })).toBe(true);
+    expect(fireEvent.keyDown(body, { key: 'Home' })).toBe(true);
+    expect(document.activeElement).toBe(body);
+    // 到底(小数滚动位置也算到底):↓ → 下一条
+    scrollTop = 199.5;
+    expect(fireEvent.keyDown(body, { key: 'ArrowDown' })).toBe(false);
+    expect(toasts[1]!.contains(document.activeElement)).toBe(true);
+    // 到顶:↑ → 上一条(循环)
+    scrollTop = 0;
+    body.focus();
+    expect(fireEvent.keyDown(body, { key: 'ArrowUp' })).toBe(false);
+    expect(toasts[1]!.contains(document.activeElement)).toBe(true);
+  });
+
+  it('正文区不可滚动(正文不长)时 ↑ / ↓ 照常换通知', () => {
+    const { toasts } = mount();
+    const body = toasts[0]!.querySelector<HTMLElement>('.toast__body')!;
+    body.tabIndex = -1;
+    body.focus();
+    expect(fireEvent.keyDown(body, { key: 'ArrowDown' })).toBe(false);
+    expect(toasts[1]!.contains(document.activeElement)).toBe(true);
+  });
+
   it('Esc → 焦点还回进入通知之前的元素,通知不关闭', () => {
     const { outside, toasts } = mount();
     outside.focus();
