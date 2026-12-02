@@ -51,7 +51,7 @@ describe('EditorHeader — tab 数量', () => {
     );
     const tablist = container.querySelector('[role=tablist]');
     expect(tablist).not.toBeNull();
-    // 唯一 TabNavItem 必须是收紧的(flex-shrink:0 + max-width),不撑满
+    // 唯一 TabNavItem 按内容宽(tabSizing=fit),不撑满
     expect(tablist?.querySelectorAll('[role=tab]').length).toBe(1);
     expect(container.textContent).toContain('x.md');
     // a11y(A107):tablist 有本地化可访问名(默认 locale=zh → 「编辑器标签」)。

@@ -134,8 +134,8 @@ test('拖出到子窗的编辑器 tab 着色,并随文件变化更新', async ({
   await expect(tabTitle(child, 'README.md')).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
 });
 
-// VSCode:tab 标题过长时截断,标题后的 git 字母始终可见(TabNavItem trailing 槽位,不随标题截断)。
-test('长文件名 tab:标题截断,git 字母仍在 tab 边界内可见', async ({ window, workspaceRoot }) => {
+// VSCode:tab 宽度 tabSizing=fit,长文件名完整显示,标题后的 git 字母在 tab 边界内可见、不被标题挤掉(TabNavItem trailing 槽位)。
+test('长文件名 tab:标题完整显示,git 字母仍在 tab 边界内可见', async ({ window, workspaceRoot }) => {
   test.setTimeout(60_000);
   await realFocus(window);
   const long = 'a-very-very-long-file-name-that-will-be-truncated-in-the-tab.ts';
@@ -146,9 +146,9 @@ test('长文件名 tab:标题截断,git 字母仍在 tab 边界内可见', async
   const tab = tabOf(window, long);
   await expect(tabLetter(window, long)).toHaveText('M', { timeout: 10_000 });
   await expect(tabLetter(window, long)).toBeVisible();
-  // 标题确实被截断(否则本用例不成立)
+  // 标题不截断(tabSizing=fit)
   const label = tab.locator('.wm-tab-nav-item__label');
-  expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   const tabBox = (await tab.boundingBox())!;
   const letterBox = (await tabLetter(window, long).boundingBox())!;
   expect(letterBox.width).toBeGreaterThan(0);

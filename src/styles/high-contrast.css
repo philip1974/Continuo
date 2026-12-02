@@ -118,12 +118,22 @@
 }
 
 /* ── dock:tab 间分隔(tab.border = contrastBorder);活动组的活动 tab 1px solid(上面的选中规则),非活动组的活动 tab
- * 1px dotted(multiEditorTabsControl:.tab.selected:not(.active) dotted)。活动 tab 顶部强调条改 contrastActiveBorder。 */
+ * 1px dotted(multiEditorTabsControl:.tab.selected:not(.active) dotted)。活动 tab 顶部强调条改 contrastActiveBorder。
+ * 只限 dock tab(.dv-tab 内):编辑器面板里的文件 tab 栏按活动编辑器组判定(见下条),不随所在 dock 组是否获焦变化。 */
 :root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-tab {
   border-right: 1px solid var(--md-contrast-border);
 }
-:root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-inactive-group [role="tab"][aria-selected="true"] {
+:root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-inactive-group .dv-tab [role="tab"][aria-selected="true"] {
   outline-style: dotted;
+}
+/* 编辑器文件 tab(design TabNav):活动编辑器组的活动 tab 1px solid(上面的选中规则,与焦点在不在编辑器无关),其它组
+ * (data-unfocused)的活动 tab 1px dashed;tab 动作(关闭 / 未保存)各组都不变暗(VSCode multiEditorTabsControl.ts
+ * activeContrastBorder 规则:`.editor-group-container > … .tab.active` dashed、tab-actions `opacity: 1 !important`)。 */
+:root:is(.hc-black, .hc-light) .wm-tab-nav[data-unfocused="true"] .wm-tab-nav-item[data-active="true"] {
+  outline-style: dashed;
+}
+:root:is(.hc-black, .hc-light) .wm-tab-nav-item:is(:hover, [data-active="true"], [data-dirty="true"]) .wm-tab-nav-item__close {
+  opacity: 1;
 }
 :root:is(.hc-black, .hc-light) .dockview-theme-abyss .dv-tabs-and-actions-container {
   border-bottom: 1px solid var(--md-contrast-border);

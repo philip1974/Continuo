@@ -198,6 +198,46 @@ describe('徽标统一 design Badge', () => {
   });
 });
 
+// VSCode src/vs/workbench/browser/parts/editor/media/multieditortabscontrol.css
+describe('TabNav 样式契约(编辑器 tab 栏)', () => {
+  const SRC = css('src/design/TabNav.css');
+  /** 选择器列表里恰有 sel(整项相等,不做后缀匹配)的规则体。 */
+  const exactBody = (sel: string): string =>
+    Array.from(SRC.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g))
+      .filter((m) => m[1]!.split(',').map((s) => s.trim().replace(/\s+/g, ' ')).includes(sel))
+      .map((m) => m[2]!)
+      .join('\n');
+
+  it('tab 宽度同 workbench.editor.tabSizing=fit:120px 起、按内容完整显示,无固定上限(长文件名 / 同名后缀不截断)', () => {
+    const body = ruleBody(SRC, '.wm-tab-nav-item');
+    expect(body).toMatch(/(?:^|[\s;])width:\s*120px/);
+    expect(body).toMatch(/min-width:\s*fit-content/);
+    expect(body).toMatch(/flex-shrink:\s*0/);
+    expect(body).not.toMatch(/max-width/);
+  });
+
+  it('关闭动作:活动组(无 data-unfocused)的活动 / 未保存 / 悬停 tab 不透明;非活动组的为 0.5;键盘焦点不透明', () => {
+    const FOCUSED = '.wm-tab-nav:not([data-unfocused="true"])';
+    for (const state of [':hover', '[data-active="true"]', '[data-dirty="true"]']) {
+      // 不分组的规则只给 0.5(不再有不分组的「活动 tab 常显」)
+      expect(exactBody(`.wm-tab-nav-item${state} .wm-tab-nav-item__close`)).toMatch(/^\s*opacity:\s*0\.5;\s*$/);
+      expect(exactBody(`${FOCUSED} .wm-tab-nav-item${state} .wm-tab-nav-item__close`)).toMatch(/opacity:\s*1;/);
+    }
+    expect(exactBody('.wm-tab-nav-item:focus-visible .wm-tab-nav-item__close')).toMatch(/opacity:\s*1;/);
+    // 键盘焦点规则写在 0.5 规则之后(同特异性,后者胜)
+    expect(SRC.indexOf('.wm-tab-nav-item:focus-visible .wm-tab-nav-item__close')).toBeGreaterThan(
+      SRC.indexOf('.wm-tab-nav-item[data-dirty="true"] .wm-tab-nav-item__close'),
+    );
+  });
+
+  it('未保存:关闭按钮未悬停时只画 ●、悬停时只画 ✕', () => {
+    expect(ruleBody(SRC, '.wm-tab-nav-item__close:not(:hover) > .wm-tab-nav-item__dirty-dot ~ .wm-tab-nav-item__close-icon')).toMatch(
+      /display:\s*none/,
+    );
+    expect(ruleBody(SRC, '.wm-tab-nav-item__close:hover > .wm-tab-nav-item__dirty-dot')).toMatch(/display:\s*none/);
+  });
+});
+
 describe('TruncateStart 样式契约', () => {
   const SRC = css('src/design/TruncateStart.css');
 

@@ -198,6 +198,18 @@ export function TabNavItem({
     event.stopPropagation();
     if (!disabled) onUnpin?.();
   };
+  const dirtyDot = dirty ? (
+    <span
+      className="wm-tab-nav-item__dirty-dot"
+      // 视觉圆点对 AT 隐藏;未保存状态改由 aria-describedby 指向的本地化文本承载(若提供)。
+      id={showDirtyDesc ? dirtyDescId : undefined}
+      aria-label={showDirtyDesc ? dirtyLabel : undefined}
+      aria-hidden={showDirtyDesc ? undefined : true}
+    />
+  ) : null;
+  // 有关闭按钮时 ● 画在关闭按钮里,与 ✕ 是同一个 tab 动作:不悬停画 ●、悬停关闭按钮换 ✕(VSCode multieditortabscontrol.css
+  // `.tab.dirty > .tab-actions .action-label:not(:hover)::before`)。固定 tab(图钉)/ 无关闭动作时圆点单独显示。
+  const dotInClose = !showPin && onClose != null;
 
   // tab 元素自身承担按钮语义(不再是原生 button):Enter / Space 选中(焦点留在 tab,不回调 onMouseSelect);
   // a11y(A29):Delete 关闭(关闭控件不在 Tab 顺序)。不认 Backspace:焦点停在 tab 上时用户常以为还在编辑器里打字,
@@ -271,15 +283,7 @@ export function TabNavItem({
         </span>
         {trailing != null ? <span className="wm-tab-nav-item__trailing">{trailing}</span> : null}
       </span>
-      {dirty ? (
-        <span
-          className="wm-tab-nav-item__dirty-dot"
-          // 视觉圆点对 AT 隐藏;未保存状态改由 aria-describedby 指向的本地化文本承载(若提供)。
-          id={showDirtyDesc ? dirtyDescId : undefined}
-          aria-label={showDirtyDesc ? dirtyLabel : undefined}
-          aria-hidden={showDirtyDesc ? undefined : true}
-        />
-      ) : null}
+      {dirtyDot != null && !dotInClose ? dirtyDot : null}
       {showPin ? (
         // 固定的 tab:图钉代替关闭按钮,点击取消固定(VSCode tabActionUnpinVisibility 默认显示);同关闭按钮不可聚焦、不抢焦点。
         <span
@@ -309,8 +313,11 @@ export function TabNavItem({
           onMouseDown={preventFocusSteal}
           onClick={handleClose}
         >
+          {dirtyDot}
           {/* Continuo-local 微调:'x' → '✕'(U+2715 multiplication X)视觉更对称。 */}
-          <span aria-hidden="true">✕</span>
+          <span className="wm-tab-nav-item__close-icon" aria-hidden="true">
+            ✕
+          </span>
         </span>
       ) : null}
     </div>

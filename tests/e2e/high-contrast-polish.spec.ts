@@ -354,3 +354,38 @@ test('HC:dock 拖放落点高亮画 2px dashed contrastActiveBorder;HC 深不铺
   await shot(content, 'hc-light-drop-target');
   await win.mouse.up();
 });
+
+// VSCode multiEditorTabsControl.ts(activeContrastBorder):活动编辑器组的活动 tab 1px solid、其它组的活动 tab 1px dashed,与焦点
+// 在不在编辑器无关(dock 非活动组的 dotted 只给 dock tab);HC 下 tab 动作各组都不变暗。
+test('HC:编辑器文件 tab 活动轮廓按活动编辑器组(活动组 solid、其它组 dashed,焦点在终端也不变);非活动组的关闭按钮不变暗', async () => {
+  test.setTimeout(90_000);
+  const { win } = await launchHc({ 'a.ts': 'export const a = 1;\n' });
+  await openTreeItem(win, /^a\.ts$/);
+  await expect(win.locator('.cm-content').first()).toContainText('export const a', { timeout: 10_000 });
+  const activeTab = (nav: Locator): Locator => nav.locator('[role="tab"][aria-selected="true"]');
+  const focusedNav = win.locator('.wm-tab-nav:not([data-unfocused="true"])');
+  const unfocusedNav = win.locator('.wm-tab-nav[data-unfocused="true"]');
+
+  // ⌘\ 拆成两组:新组为活动组(solid),原组的活动 tab dashed(修复前:原组在 dock 非活动组 → dotted)
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.splitEditor'))).toBe(true);
+  await expect(win.locator('.wm-tab-nav')).toHaveCount(2, { timeout: 10_000 });
+  await expect(unfocusedNav).toHaveCount(1);
+  await expect.poll(() => css(activeTab(focusedNav), 'outline-style')).toBe('solid');
+  expect(await css(activeTab(focusedNav), 'outline-color')).toBe(FOCUS);
+  await expect.poll(() => css(activeTab(unfocusedNav), 'outline-style')).toBe('dashed');
+  expect(await css(activeTab(unfocusedNav), 'outline-width')).toBe('1px');
+  expect(await css(activeTab(unfocusedNav).locator('.wm-tab-nav-item__close'), 'opacity')).toBe('1');
+  await shot(win.locator('.wm-tab-nav').first(), 'hc-editor-tabs-split');
+
+  // 新终端进第二个 dock 组(盖住第二个编辑器组);点回第一组编辑器使它成为活动编辑器组,再点终端:焦点在另一 dock 组,
+  // 活动编辑器组不变 → 其活动 tab 仍 solid(修复前:所在 dock 组变非活动 → dotted)
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  const host = win.locator('[data-testid=terminal-panel-view-xterm-host]');
+  await expect(host).toBeVisible({ timeout: 15_000 });
+  await win.locator('.cm-content').first().click();
+  await expect(focusedNav).toHaveCount(1);
+  await host.click();
+  await expect(win.locator('.dv-inactive-group .wm-tab-nav:not([data-unfocused="true"])')).toHaveCount(1);
+  await expect.poll(() => css(activeTab(focusedNav), 'outline-style')).toBe('solid');
+  await shot(focusedNav, 'hc-editor-tabs-terminal-focused');
+});

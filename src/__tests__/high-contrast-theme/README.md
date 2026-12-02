@@ -10,7 +10,7 @@
 | 内置主题「Dark High Contrast」(`hc-black`)/「Light High Contrast」(`hc-light`) | `extensions/theme-defaults/package.json`、`themes/hc_black.json` / `hc_light.json` | `general.theme` 新增 `hcDark` / `hcLight`(值取 `ColorScheme.HIGH_CONTRAST_DARK / LIGHT` 的 id);`<html>` 加 `hc-black` / `hc-light` 类(VSCode workbench 同名类) |
 | 各颜色的 `hcDark` / `hcLight` 默认值 | `src/vs/platform/theme/common/colors/*.ts`、`src/vs/editor/common/core/editorColorRegistry.ts`、`src/vs/workbench/common/theme.ts`、`terminalColorRegistry.ts` | `design-tokens.css` / `theme.css` 的 `.hc-black` / `.hc-light` 两套 `--md-*` |
 | `contrastBorder`(hcDark `#6FC3DF` / hcLight `#0F4A85`):输入框、下拉、按钮、菜单、面板 / 编辑器组 / tab 分隔、widget 边框 | `baseColors.ts`,`input.border` / `menu.border` / `panel.border` / `tab.border` … 默认都取它 | `--md-contrast-border`;HC 下 `--md-outline-variant`(全部 `border-line` 分隔线)= 同值 |
-| `contrastActiveBorder` = `focusBorder`(hcDark `#F38518` / hcLight `#006BBD`):活动 / 选中 / 悬停项轮廓、当前行边框、查找匹配边框 | `listWidget.ts`(选中 1px、悬停 1px dashed)、`multiEditorTabsControl.ts`(活动组的活动 tab 1px solid、非活动组 dotted)、`editorColorRegistry.ts`(`editor.lineHighlightBorder`)、`editorColors.ts`(`editor.findMatchBorder` 等) | `--md-contrast-active-border`、`--md-focus-ring`;规则集中在 `src/styles/high-contrast.css` |
+| `contrastActiveBorder` = `focusBorder`(hcDark `#F38518` / hcLight `#006BBD`):活动 / 选中 / 悬停项轮廓、当前行边框、查找匹配边框 | `listWidget.ts`(选中 1px、悬停 1px dashed)、`multiEditorTabsControl.ts`(活动编辑器组的活动 tab 1px solid、其它组的活动 tab 1px dashed、多选 dotted)、`editorColorRegistry.ts`(`editor.lineHighlightBorder`)、`editorColors.ts`(`editor.findMatchBorder` 等) | `--md-contrast-active-border`、`--md-focus-ring`;规则集中在 `src/styles/high-contrast.css` |
 | `window.autoDetectHighContrast`(默认 true):OS 高对比度时自动切到 `preferred*HighContrast*ColorTheme`;明暗按 OS | `workbenchThemeService.ts` / `themeConfiguration.ts`(`getPreferredColorScheme`) | 「跟随系统」时生效(见下「刻意差异」) |
 | main 侧 OS 高对比度判定 | `src/vs/platform/theme/electron-main/themeMainServiceImpl.ts` `getColorScheme()`:Windows `shouldUseHighContrastColors`(明暗 = `shouldUseInvertedColorScheme`);macOS `shouldUseInvertedColorScheme \|\| shouldUseHighContrastColors`(明暗 = `shouldUseDarkColors`);Linux `shouldUseHighContrastColors`(按暗色) | `electron/shared/host-color-scheme.ts` `hostColorSchemeFromNativeTheme`(逐条照抄),`nativeTheme` 'updated' 广播 |
 | 「在浅色和深色主题之间切换」:HC 深 ↔ HC 浅 | `themes.contribution.ts` `toggleLightDarkThemes` | 同 |
@@ -68,7 +68,11 @@
   已打开开关悬停)也画在外侧 `outline-offset: 1px`:contrastActiveBorder 叠在 primary 填充上同样只有 1.24:1(hcDark
   `#f38518` / `#f9a03f`)/ 1.64:1(hcLight `#006bbd` / `#0f4a85`);获焦时让给上面的 2px 焦点环
   (`tests/e2e/high-contrast-solid-fill-outline.spec.ts`:轮廓对其所落底色 ≥ 3:1、不被裁掉)
-- dock:tab 间 `--md-contrast-border` 分隔;活动组的活动 tab 1px solid、非活动组的活动 tab 1px dotted(VSCode 同);tab 键盘焦点
+- 编辑器文件 tab(design TabNav):活动编辑器组的活动 tab 1px solid、其它编辑器组(`data-unfocused`)的活动 tab 1px dashed,与焦点
+  在不在编辑器无关(焦点在另一 dock 组的终端时仍 solid);关闭 / 未保存动作各组都不变暗(VSCode `multiEditorTabsControl.ts`
+  activeContrastBorder 规则;`tests/e2e/high-contrast-polish.spec.ts`)
+- dock:tab 间 `--md-contrast-border` 分隔;活动组的活动 tab 1px solid、非活动组的活动 tab 1px dotted(只限 `.dv-tab` 内的 dock tab,
+  不命中编辑器面板里的文件 tab);tab 键盘焦点
   2px `--md-focus-ring`(dockview `::after` 加粗,内层 role=tab 的选中轮廓让位,不叠双层框);拖放落点高亮(`.dv-drop-target-selection` /
   `.dv-drop-target-anchor`)2px dashed `--md-contrast-active-border` 内嵌轮廓(VSCode `editorDropTarget.ts` `updateStyles`),填充
   `--md-drop-background` = `editorGroup.dropBackground`:HC 深不铺底(hcDark null)、HC 浅 `#0F4A85` 50%(亮 / 暗仍主色 18%)

@@ -482,6 +482,44 @@ describe('TabNav + TabNavItem', () => {
     expect(container.querySelector('.wm-tab-nav-item__close')).not.toBeNull();
   });
 
+  // VSCode multieditortabscontrol.css:未保存 tab 的 ● 与 ✕ 是同一个 tab 动作(不悬停画 ●,悬停关闭按钮换 ✕),
+  // 不是并排两个控件。固定 tab 的图钉同理画在一个位置(VSCode pinned-dirty 图标),这里保留图钉 + 圆点;无关闭动作时圆点单独显示。
+  it('dirty + onClose:圆点画在关闭按钮里(单个控件),关闭按钮名称不变、未保存描述仍关联', () => {
+    const { container, getByRole } = render(
+      <TabNav>
+        <TabNavItem active dirty dirtyLabel="未保存" onSelect={() => {}} onClose={() => {}} closeLabel="关闭 a.ts">
+          a.ts
+        </TabNavItem>
+      </TabNav>,
+    );
+    const tab = getByRole('tab', { name: 'a.ts' });
+    const close = getByRole('button', { name: '关闭 a.ts' });
+    const dot = container.querySelector('.wm-tab-nav-item__dirty-dot')!;
+    expect(close.contains(dot)).toBe(true);
+    expect(close.querySelector('.wm-tab-nav-item__close-icon')!.textContent).toBe('✕');
+    expect(tab.querySelectorAll(':scope > .wm-tab-nav-item__dirty-dot')).toHaveLength(0);
+    expect(tab.getAttribute('aria-describedby')).toBe(dot.id);
+    expect(dot.getAttribute('aria-label')).toBe('未保存');
+  });
+
+  it('dirty 无关闭动作 / 固定 tab:圆点仍单独显示在 tab 内', () => {
+    const { container } = render(
+      <TabNav>
+        <TabNavItem dirty onSelect={() => {}}>
+          a.ts
+        </TabNavItem>
+        <TabNavItem dirty pinned onUnpin={() => {}} onSelect={() => {}} onClose={() => {}}>
+          b.ts
+        </TabNavItem>
+      </TabNav>,
+    );
+    const tabs = container.querySelectorAll('[role=tab]');
+    for (const tab of Array.from(tabs)) {
+      expect(tab.querySelectorAll(':scope > .wm-tab-nav-item__dirty-dot')).toHaveLength(1);
+    }
+    expect(tabs[1]!.querySelector('.wm-tab-nav-item__close')).toBeNull();
+  });
+
   // a11y(A106):closeLabel prop(caller 注入本地化)→ 关闭按钮 aria-label;未提供回退英文默认。
   it('a11y · closeLabel prop 注入 → 关闭按钮用之;未提供回退 Close {title}', () => {
     const injected = render(

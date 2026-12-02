@@ -124,6 +124,25 @@ describe('HC:Markdown 编辑模式(Crepe)浮层画 contrastBorder(VSCode editorW
   });
 });
 
+// VSCode multiEditorTabsControl.ts(activeContrastBorder 规则):活动编辑器组的活动 tab 1px solid、其它组的活动 tab 1px dashed,
+// 与焦点在不在编辑器无关;HC 下 tab 动作在各组都不变暗(opacity: 1 !important)。
+describe('HC:编辑器文件 tab 的活动轮廓按活动编辑器组', () => {
+  it('dock 非活动组的 dotted 只作用于 dock tab(.dv-tab 内),不命中编辑器面板里的文件 tab', () => {
+    expect(bodyOf('.dockview-theme-abyss .dv-inactive-group .dv-tab [role="tab"][aria-selected="true"]')).toMatch(/outline-style: dotted/);
+    for (const r of RULES) {
+      for (const s of r.selectors) {
+        if (s.includes('.dv-inactive-group') && s.includes('[role="tab"]')) expect(s, s).toMatch(/\.dv-tab \[role="tab"\]/);
+      }
+    }
+  });
+  it('非活动编辑器组(TabNav data-unfocused)的活动 tab 1px dashed;活动组沿用选中规则的 solid', () => {
+    expect(bodyOf('.wm-tab-nav[data-unfocused="true"] .wm-tab-nav-item[data-active="true"]')).toMatch(/outline-style: dashed/);
+  });
+  it('tab 关闭 / 未保存动作在非活动组也不变暗', () => {
+    expect(bodyOf('.wm-tab-nav-item:is(:hover, [data-active="true"], [data-dirty="true"]) .wm-tab-nav-item__close')).toMatch(/opacity: 1/);
+  });
+});
+
 describe('HC:dock tab 键盘焦点', () => {
   it('::after 焦点框 2px,内层 role=tab 的选中轮廓让位(不叠双层)', () => {
     expect(bodyOf('.dockview-theme-abyss .dv-tab:has(:focus-visible)::after')).toMatch(/outline-width: 2px !important/);

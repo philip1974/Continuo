@@ -19,9 +19,11 @@
   cursor: pointer;
   outline: none;
   display: flex;
+  /* 宽度同 VSCode workbench.editor.tabSizing 默认 fit(multieditortabscontrol.css .tab.sizing-fit):至少 120px,内容更长时
+   * 按内容完整显示(长文件名、同名区分后缀不截断);tab 栏溢出时横向滚动。 */
+  width: 120px;
+  min-width: fit-content;
   flex-shrink: 0;
-  min-width: 0;
-  max-width: 220px;
   align-items: center;
   gap: var(--wm-space-2);
   border-right: 1px solid var(--md-outline-variant);
@@ -142,10 +144,28 @@
   color: var(--md-on-surface);
 }
 
+/* 关闭动作的可见度(VSCode multieditortabscontrol.css tab-actions):活动 / 未保存 / 悬停的 tab 显示;所在组不是活动编辑器组
+ * (data-unfocused)时变暗为 0.5,活动组不透明。键盘焦点在 tab 上时不透明(关闭按钮不可聚焦,键盘用 Delete 关闭)。 */
 .wm-tab-nav-item:hover .wm-tab-nav-item__close,
-.wm-tab-nav-item:focus-visible .wm-tab-nav-item__close,
-.wm-tab-nav-item[data-active="true"] .wm-tab-nav-item__close {
+.wm-tab-nav-item[data-active="true"] .wm-tab-nav-item__close,
+.wm-tab-nav-item[data-dirty="true"] .wm-tab-nav-item__close {
+  opacity: 0.5;
+}
+
+.wm-tab-nav:not([data-unfocused="true"]) .wm-tab-nav-item:hover .wm-tab-nav-item__close,
+.wm-tab-nav:not([data-unfocused="true"]) .wm-tab-nav-item[data-active="true"] .wm-tab-nav-item__close,
+.wm-tab-nav:not([data-unfocused="true"]) .wm-tab-nav-item[data-dirty="true"] .wm-tab-nav-item__close,
+.wm-tab-nav-item:focus-visible .wm-tab-nav-item__close {
   opacity: 1;
+}
+
+/* 未保存:● 与 ✕ 同一个控件,关闭按钮未悬停时画 ●、悬停时换 ✕(VSCode `.tab.dirty > .tab-actions .action-label:not(:hover)`)。 */
+.wm-tab-nav-item__close:not(:hover) > .wm-tab-nav-item__dirty-dot ~ .wm-tab-nav-item__close-icon {
+  display: none;
+}
+
+.wm-tab-nav-item__close:hover > .wm-tab-nav-item__dirty-dot {
+  display: none;
 }
 
 .wm-tab-nav-item__close:hover:not([aria-disabled="true"]) {

@@ -2,8 +2,7 @@
 
 行为契约(VSCode 对齐):
 
-* **0 tab 不渲染;tabs≥1 统一走 TabNav** — 单 tab 也是 tab(`flex-shrink:0` +
-  `max-width:220px`),按内容宽收紧不撑满整行,右侧 panel 留空。
+* **0 tab 不渲染;tabs≥1 统一走 TabNav** — 单 tab 也是 tab,不撑满整行,右侧 panel 留空。
 * **mode SegmentedControl 仅 autoSaveEnabled 时显示。**
 * **不显文字「保存」按钮** — dirty 由 TabNavItem 自带的 ● 指示,保存走 ⌘S
   (EditorPanel keydown 已挂)。手动保存模式 = "不自动保存",不附带 toolbar 按钮。
@@ -58,6 +57,19 @@
 - basename 重复的 tab 在文件名后用 `text-fg-dim`(对 tab 底色 surface / surface-container-high 均 ≥ 4.5)显示能区分
   彼此的**最短**父路径后缀:`a` / `b`,父目录同名时向上取 `a/src` / `b/src`;各 tab 各自取最短;不重名的不显示
 - 父链用尽仍不能区分(一个是另一个的后缀路径、同一路径重复)时显示完整父目录;Windows 路径按 `\` 分段并沿用 `\`
+
+### tab 宽度(VSCode `workbench.editor.tabSizing` 默认 `fit`)
+
+- 每个 tab 至少 120px,内容更长时按内容完整显示(`min-width: fit-content`,不收缩、无上限):长文件名与同名区分后缀不截断,
+  放不下时整个 tab 栏横向滚动(见下)。`tests/e2e/editor-tab-actions.spec.ts`
+
+### tab 动作(关闭 / 未保存;VSCode `multieditortabscontrol.css`)
+
+- 未保存 tab 的 ● 与 ✕ 是同一个控件:关闭按钮未悬停时画 ●,鼠标移到关闭按钮上换 ✕(悬停 tab 其它位置仍是 ●);固定 tab
+  显示图钉 + ●(VSCode 为一个 pinned-dirty 图标)
+- 关闭按钮常显只给活动编辑器组的活动 tab(及未保存 tab);非活动编辑器组的活动 / 未保存 tab、悬停的 tab 显示为 0.5 不透明;
+  其它 tab 悬停才显示;tab 有键盘焦点时显示(键盘用 Delete / ⌘W 关闭)。高对比度下各组都不变暗。
+  `tests/e2e/editor-tab-actions.spec.ts`
 
 ### tab 栏溢出
 

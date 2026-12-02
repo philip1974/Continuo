@@ -96,6 +96,16 @@
   去掉强调下划线、文字用 `--md-on-surface-variant`(VSCode `tab.unfocusedActiveForeground` / `unfocusedActiveBorder`);
   只用语义 token,亮 / 暗同一规则
 
+### TabNavItem 关闭动作、未保存与宽度(`components.spec.tsx` / `style-contracts.spec.ts`;VSCode `multieditortabscontrol.css`)
+
+- 有关闭按钮的未保存 tab:圆点画在关闭按钮里(同一个 tab 动作),关闭按钮未悬停时只画 ●、悬停时换 ✕;关闭按钮名称不变,未保存
+  描述仍经 `aria-describedby` 关联。固定 tab(图钉)/ 无关闭动作时圆点单独显示(VSCode 固定且未保存用一个 pinned-dirty 图标,
+  这里是图钉 + 圆点)
+- 关闭动作可见度:活动 / 未保存 / 悬停的 tab 显示 —— 所在 tablist 无 `data-unfocused`(活动编辑器组)时不透明,有时 0.5;其它 tab
+  不显示;tab 有键盘焦点(`:focus-visible`)时不透明
+- 宽度同 `workbench.editor.tabSizing` 默认 `fit`:`width: 120px; min-width: fit-content`,不收缩、无上限,长标题完整显示,溢出由
+  调用方的横向滚动处理(TabNav 目前只用于编辑器 tab 栏)
+
 ### TabNavItem trailing 槽位(`components.spec.tsx`)
 
 - `trailing`(如 git 状态字母)渲染在会截断的 `.wm-tab-nav-item__label` 之外、未保存圆点之前,`flex: 0 0 auto` 不收缩:
