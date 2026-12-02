@@ -107,7 +107,25 @@ describe('dropForeignFilesInto · 同名确认', () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(written(fs)).toEqual(['/work/b.txt']);
     expect(h.notifyError).toHaveBeenCalledTimes(1);
-    expect(String(h.notifyError.mock.calls[0]![0])).toContain('src: [FS_EEXIST]');
+    // 错误码不进正文(unified-toast-notification T12),经 { code } 进 title / data-code
+    const [text, opts] = h.notifyError.mock.calls[0]! as [string, { code?: string }];
+    expect(text).toContain('  src: ');
+    expect(text).not.toContain('FS_EEXIST');
+    expect(opts).toEqual({ code: 'FS_EEXIST' });
+  });
+
+  it('批量失败多种错误码 → 正文每项一行且不含错误码,code 为去重后的各码(按出现顺序)', async () => {
+    const fs = makeFs([entry('src', { isDirectory: true }), entry('lib', { isDirectory: true })]);
+    fs.writeBinary.mockResolvedValue({ ok: false, code: 'FS_DENIED', message: 'denied' } as never);
+    const confirm = vi.fn(async (_names: readonly string[], _canSkip: boolean): Promise<OverwriteChoice> => 'replace');
+    await dropForeignFilesInto(itemsOf(['src', 'lib', 'b.txt']), '/work', fs, vi.fn(), confirm);
+    expect(h.notifyError).toHaveBeenCalledTimes(1);
+    const [text, opts] = h.notifyError.mock.calls[0]! as [string, { code?: string }];
+    const lines = text.split('\n');
+    expect(lines).toHaveLength(4);
+    expect(lines.slice(1).map((l) => l.split(':')[0])).toEqual(['  src', '  lib', '  b.txt']);
+    expect(text).not.toMatch(/FS_EEXIST|FS_DENIED/);
+    expect(opts).toEqual({ code: 'FS_EEXIST, FS_DENIED' });
   });
 
   it('同名项是指向目录的符号链接 → 按可替换处理(替换的是链接本身)', async () => {

@@ -107,7 +107,7 @@ describe('打磨 — FolderTree drop 失败消息格式化', () => {
 
     try {
       expect(formatDropFailureLines(failed)).toBe(
-        '  a.txt: [FS_BAD_NAME] 文件名不合法\n' + '  b.txt: [FS_BAD_NAME] 文件名不合法',
+        '  a.txt: 文件名不合法\n' + '  b.txt: 文件名不合法',
       );
       expect(mapSpy.mock.contexts.some((ctx) => ctx === failed)).toBe(false);
     } finally {
@@ -225,13 +225,14 @@ describe('perf — 只用名字/探测的 listDir 不取 stat', () => {
 });
 
 describe('formatDropFailureLines', () => {
-  // 未收录 code 且原文为空时,localizeErrorByCode 回退为 code 本身 —— 不再显示成「[X] X」。
-  it('原因与 code 相同时只显示 [code];否则 [code] 原因', () => {
+  // 错误码不进正文(unified-toast-notification T12:码经 { code } 进 title / data-code),每行只写名字与本地化原因。
+  // 未收录 code 且原文为空时 localizeErrorByCode 回退为 code 本身,与其它失败提示同口径。
+  it('每行 `名字: 原因`,不带 [code]', () => {
     expect(formatDropFailureLines([{ name: 'a.txt', code: 'NO_SUCH_CODE_Q', message: '' }])).toBe(
-      '  a.txt: [NO_SUCH_CODE_Q]',
+      '  a.txt: NO_SUCH_CODE_Q',
     );
     expect(formatDropFailureLines([{ name: 'b.txt', code: 'NO_SUCH_CODE_Q', message: 'disk full' }])).toBe(
-      '  b.txt: [NO_SUCH_CODE_Q] disk full',
+      '  b.txt: disk full',
     );
   });
 });

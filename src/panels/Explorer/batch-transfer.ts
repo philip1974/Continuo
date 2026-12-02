@@ -42,7 +42,8 @@ import {
 } from './drop-handlers';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 
-// 批量 drop 失败明细:每行 `  name: [code] 本地化消息`(notify 多行正文)。
+// 批量 drop 失败明细:每行 `  name: 本地化原因`(notify 多行正文,Toast.css pre-line 按行显示)。错误码不进正文
+//(unified-toast-notification T12),由调用方经 { code } 放进 title / data-code。
 interface DropFailureLine {
   readonly name: string;
   readonly code: string;
@@ -54,11 +55,14 @@ export function formatDropFailureLines(failed: readonly DropFailureLine[]): stri
   for (let i = 0; i < failed.length; i += 1) {
     const f = failed[i]!;
     if (i > 0) out += '\n';
-    // 原因与 code 相同(未收录 code 且无原文)时不再重复显示「[X] X」。
-    const reason = localizeErrorByCode(f.code, f.message);
-    out += reason === f.code ? `  ${f.name}: [${f.code}]` : `  ${f.name}: [${f.code}] ${reason}`;
+    out += `  ${f.name}: ${localizeErrorByCode(f.code, f.message)}`;
   }
   return out;
+}
+
+/** 失败明细的错误码去重(按出现顺序)以「, 」相连:一条通知只有一个 code 字段。 */
+function dropFailureCodes(failed: readonly DropFailureLine[]): string {
+  return [...new Set(failed.map((f) => f.code))].join(', ');
 }
 
 export type BatchTransferKind = 'move' | 'copy';
@@ -276,9 +280,8 @@ export async function dropForeignFilesInto(
     const failed = folderFailures.length > 0 ? [...folderFailures, ...r.failed] : r.failed;
     if (failed.length > 0) {
       notify.error(
-        t('errors.folder.batch_failed', { count: failed.length }) +
-          '\n' +
-          formatDropFailureLines(failed),
+        t('errors.folder.batch_failed', { count: failed.length }) + '\n' + formatDropFailureLines(failed),
+        { code: dropFailureCodes(failed) },
       );
     }
   } catch (err) {

@@ -1,7 +1,7 @@
 // 从 Finder 拖磁盘文件进来(BDD: src/__tests__/os-file-drop/):不按 ⇧ → 打开被拖文件、当前文档不变(修前:代码编辑器 / Markdown 源码
 // 把文件**内容**插到文档开头,编辑视图 / png / 编辑区以外什么都不发生);⇧ → 插入路径 / 链接。
 // 真实 Finder 拖放 Playwright 驱动不了:<input type=file> 取得带磁盘路径的 File,构造 DataTransfer 派发 drop(同 markdown-image-paste)。
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
@@ -304,6 +304,27 @@ test('⇧ 拖到非活动组的图片预览上 → 在该组打开,不开到活�
   await expect.poll(() => names(second)).toEqual(['pic.png', 'notes.txt']);
   expect(await names(groups(window).nth(0))).toEqual(['a.ts']);
   await expect(groups(window)).toHaveCount(2);
+});
+
+// 第 169 轮:批量拖入失败提示按行显示(此前 white-space: normal 把「失败 2 个：」与各项明细挤成一行),错误码不进正文(T12),
+// 只在 data-code / title。
+test('从 Finder 拖两个文件到文件夹行,两项都与已有文件夹同名 → 失败提示每项一行、正文不含错误码', async ({ window, workspaceRoot }) => {
+  mkdirSync(path.join(workspaceRoot, 'src', 'notes.txt'));
+  mkdirSync(path.join(workspaceRoot, 'src', 'other.txt'));
+  const srcRow = window.locator(`[role=treeitem][title="${path.join(workspaceRoot, 'src')}"]`);
+  await expect(srcRow).toBeVisible({ timeout: 10_000 });
+  await finderDrop(window, srcRow, [path.join(outside, 'notes.txt'), path.join(outside, 'other.txt')]);
+  const toast = window.locator('.toast[data-level="error"]');
+  await expect(toast).toHaveCount(1, { timeout: 10_000 });
+  await expect(toast).toHaveAttribute('data-code', 'FS_EEXIST');
+  const message = toast.locator('.toast__message');
+  // innerText 按渲染结果给出换行:挤成一行时只有 1 行
+  const lines = (await message.evaluate((el) => (el as HTMLElement).innerText)).split('\n');
+  expect(lines).toHaveLength(3);
+  expect(lines[1]).toMatch(/^notes\.txt: /);
+  expect(lines[2]).toMatch(/^other\.txt: /);
+  expect(lines.join('\n')).not.toContain('FS_EEXIST');
+  await expect(message).toHaveAttribute('title', /\(FS_EEXIST\)$/);
 });
 
 test('拖到编辑区以外(状态栏)→ 在编辑器里打开全部文件', async ({ window }) => {

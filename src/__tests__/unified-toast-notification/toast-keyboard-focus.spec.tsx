@@ -75,6 +75,16 @@ describe('聚焦与键盘', () => {
     expect(toasts[0]!.contains(document.activeElement)).toBe(true);
   });
 
+  // VSCode notificationsCommands:focusFirstToast 主键 PageUp(次键 Home)、focusLastToast 主键 PageDown(次键 End)
+  it('PageUp / PageDown 到第一条 / 最后一条通知', () => {
+    const { toasts } = mount();
+    focusNotificationToast(document);
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'PageUp' })).toBe(false);
+    expect(toasts[0]!.contains(document.activeElement)).toBe(true);
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'PageDown' })).toBe(false);
+    expect(toasts[1]!.contains(document.activeElement)).toBe(true);
+  });
+
   it('焦点在可滚动的正文区:该方向还能滚 → ↑ / ↓ / Home / End 留给正文滚动(不拦截、焦点不动);滚到头再按 → 换到相邻通知', () => {
     const { toasts } = mount();
     const body = toasts[0]!.querySelector<HTMLElement>('.toast__body')!;
@@ -94,11 +104,13 @@ describe('聚焦与键盘', () => {
     // 在顶部:↓ / End 还能滚
     expect(fireEvent.keyDown(body, { key: 'ArrowDown' })).toBe(true);
     expect(fireEvent.keyDown(body, { key: 'End' })).toBe(true);
+    expect(fireEvent.keyDown(body, { key: 'PageDown' })).toBe(true);
     expect(document.activeElement).toBe(body);
-    // 在中间:↑ / Home 也还能滚
+    // 在中间:↑ / Home / PageUp 也还能滚
     scrollTop = 120;
     expect(fireEvent.keyDown(body, { key: 'ArrowUp' })).toBe(true);
     expect(fireEvent.keyDown(body, { key: 'Home' })).toBe(true);
+    expect(fireEvent.keyDown(body, { key: 'PageUp' })).toBe(true);
     expect(document.activeElement).toBe(body);
     // 到底(小数滚动位置也算到底):↓ → 下一条
     scrollTop = 199.5;

@@ -63,4 +63,11 @@ describe('unified-toast-notification: Toast token usage', () => {
     expect(rule('.toast__main')).toMatch(/min-height:\s*0/);
     expect(read('src/notifications/ToastViewport.css')).toMatch(/\.toast\[data-overflow-hidden\]\s*\{\s*display:\s*none/);
   });
+
+  // 多行正文(批量拖入失败明细「失败 2 个：\n  a.txt: 原因\n  b.txt: 原因」)按行显示,不挤成一行;行内空白仍折叠。
+  it('T12b .toast__message white-space: pre-line(正文里的换行保留)', () => {
+    const css = read('src/notifications/Toast.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = /\.toast__message\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/white-space:\s*pre-line/);
+  });
 });

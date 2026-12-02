@@ -49,6 +49,8 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
 
 7. 无文件且无被跳过目录 → 不做任何事;否则写入后刷新目标目录,被跳过目录 / 批量失败各提示一次;
    任何抛出 → `notify.error`(不产生 unhandled rejection)。
+   批量失败提示正文 = `errors.folder.batch_failed` + 每项一行 `  名字: 本地化原因`(按行显示,见 unified-toast-notification T12b);
+   错误码不进正文(T12),各项错误码去重后以「, 」相连经 `{ code }` 进 title / `data-code`(`drop-overwrite-confirm.spec.ts`)。
 7a. 同名(误操作防护,对齐 VSCode ExternalFileImport;`drop-overwrite-confirm.spec.ts`):写入前 `listDir` 目标目录一次,
    按 `sameNameKey`(大小写 + NFC 折叠,与唯一名 picker 同口径)判重:
    - 与已有文件 / 符号链接同名 → `confirmOverwrite(names, canSkip)` 一次列出全部冲突名(同键只列一次);

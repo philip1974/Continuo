@@ -1,6 +1,6 @@
 // 键盘进出通知(VSCode notificationsCommands):「聚焦通知」notifications.focusToasts(无默认键,只进命令面板)把焦点交给最新
-// 一条通知的第一个可操作元素(操作按钮 / ×);通知之间 ↑ / ↓(notifications.focusPreviousToast / focusNextToast),Home / End
-// 到最旧 / 最新(focusFirstToast / focusLastToast);通知里 Esc 把焦点还回进入通知之前的位置(见 Toast)。
+// 一条通知的第一个可操作元素(操作按钮 / ×);通知之间 ↑ / ↓(notifications.focusPreviousToast / focusNextToast),PageUp / Home、
+// PageDown / End 到最旧 / 最新(focusFirstToast / focusLastToast);通知里 Esc 把焦点还回进入通知之前的位置(见 Toast)。
 // 「进入通知之前」按视口记(焦点从视口外进来时的 relatedTarget):通知之间移动不改写它,Esc、关掉获焦的通知(× / 操作按钮 /
 // 到时)都还给它。
 // 通知视口在触发命令的窗口(主窗 / popout 子窗各有一份)。
@@ -40,22 +40,33 @@ export function focusNotificationToast(doc: Document = getCommandDocument()): bo
 function bodyCanScroll(target: EventTarget, key: string): boolean {
   const body = (target as Partial<Element>).closest?.('.toast__body');
   if (!body) return false;
-  const towardStart = key === 'ArrowUp' || key === 'Home';
+  const towardStart = key === 'ArrowUp' || key === 'Home' || key === 'PageUp';
   // 缩放下 scrollTop 可能是小数:差不到 1px 算到底
   return towardStart ? body.scrollTop > 0 : body.scrollTop + body.clientHeight < body.scrollHeight - 1;
 }
 
-/** 视口的 onKeyDown:焦点在某条通知里时 ↑ / ↓ / Home / End 移到相邻 / 首 / 末一条(循环);可滚动的正文区先滚动。 */
+const TOAST_NAV_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
+
+/**
+ * 视口的 onKeyDown:焦点在某条通知里时 ↑ / ↓ 移到相邻一条(循环),PageUp / Home 到第一条、PageDown / End 到最后一条
+ *(VSCode focusFirstToast / focusLastToast 主键 PageUp / PageDown、次键 Home / End);可滚动的正文区先滚动。
+ */
 export function handleToastListKeyDown(e: KeyboardEvent<HTMLElement>): void {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home' && e.key !== 'End') return;
+  if (!TOAST_NAV_KEYS.has(e.key)) return;
   if (bodyCanScroll(e.target, e.key)) return;
   const toasts = [...e.currentTarget.querySelectorAll<HTMLElement>(`:scope > ${SHOWN_TOAST}`)];
   const idx = toasts.findIndex((t) => t.contains(e.target as Node));
   if (idx < 0) return;
   const n = toasts.length;
   const next =
-    e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : e.key === 'ArrowDown' ? (idx + 1) % n : (idx - 1 + n) % n;
+    e.key === 'Home' || e.key === 'PageUp'
+      ? 0
+      : e.key === 'End' || e.key === 'PageDown'
+        ? n - 1
+        : e.key === 'ArrowDown'
+          ? (idx + 1) % n
+          : (idx - 1 + n) % n;
   if (focusToast(toasts[next])) e.preventDefault();
 }
 

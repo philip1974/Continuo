@@ -23,7 +23,8 @@ T11 `Toast.tsx` uses design tokens rather than default Tailwind colors or hex li
 T11b `Toast.css` contains no naked hex/rgb color literals;
 T11c `.toast` max-width is `min(420px, calc(100vw - 24px))`: in a narrow window (400px main-window minimum) the toast keeps a 12px gap on the left, matching the viewport's 12px right offset, instead of touching the window edge;
 T11d `.toast` min-width is `min(280px, calc(100vw - 24px))`: in a zoomed-in minimum window (CSS width below 304px) the toast no longer sticks out past the left edge (VSCode: width ≤ workbench width − 16, no minimum width) (e2e `toast-height-limit.spec.ts`);
-T12 rendering `<NotificationsProvider><ToastViewport /></NotificationsProvider>` and calling `notify.error()` shows an alert toast whose body is the message only; the error code is not body text — it stays in the message `title` (`message (CODE)`) and `data-code` for support. Callers therefore never interpolate the code into a message template: failure texts take a `{reason}` from `localizeErrorByCode(code, message)` (or `localizeThrown(err)`) and pass the code via `{ code }` — e.g. "Failed to create terminal: Too many terminal sessions", not "…: TOO_MANY_TERMINALS" (`create-user-terminal/`, `wrap-panel-close-remove-feedback/`);
+T12 rendering `<NotificationsProvider><ToastViewport /></NotificationsProvider>` and calling `notify.error()` shows an alert toast whose body is the message only; the error code is not body text — it stays in the message `title` (`message (CODE)`) and `data-code` for support. Callers therefore never interpolate the code into a message template: failure texts take a `{reason}` from `localizeErrorByCode(code, message)` (or `localizeThrown(err)`) and pass the code via `{ code }` — e.g. "Failed to create terminal: Too many terminal sessions", not "…: TOO_MANY_TERMINALS" (`create-user-terminal/`, `wrap-panel-close-remove-feedback/`); a multi-item failure (Explorer batch drop) lists one `name: reason` line per item and passes the de-duplicated codes joined by `, ` as `{ code }` (`explorer-batch-transfer/` rule 7);
+T12b line breaks in the message are shown as line breaks (`.toast__message` `white-space: pre-line`; runs of spaces still collapse), so a multi-line body such as the batch-drop failure list is not squeezed into one line. **Difference**: VSCode replaces newlines in notification messages with spaces (`common/notifications.ts` `NotificationViewItem.normalizeLinkedText`); Continuo has no notification center to expand details later, so it keeps them (`toast-component-tokens.spec.ts`, e2e `os-file-drop.spec.ts`);
 T15 hovering a toast pauses its auto-dismiss; leaving resumes with the remaining time (not a fresh full duration); a de-duplicated re-notify while paused refreshes the remaining time without restarting the timer (`toast-pause-focus.spec.tsx`);
 T16 focus inside a toast also pauses it — pause sources (hover, focus, each window's copy) are counted, so leaving with the mouse while the × is still focused keeps it paused;
 T17 when a toast unmounts (× clicked, expiry, cap/visible-limit eviction) while focus is inside it, focus returns to the element focused before entering the toast instead of falling to `document.body`; a toast that expires without focus inside never moves focus;
@@ -56,9 +57,10 @@ Key invariants:
 - 命令 `notifications.focusToasts`(「Focus Notification Toast」,分类「通知」,三语;VSCode 无默认键 → 这里也不绑,只进命令面板):
   聚焦触发命令的窗口里最新一条通知(视口最后一条)的第一个可操作元素(操作按钮,没有则 ×);没有通知 → 无操作。
   **差异**:VSCode 只在有通知时把它列进命令面板(when: notificationToastsVisible),这里常列,没有通知时无操作
-- 通知之间 ↑ / ↓(`focusPreviousToast` / `focusNextToast`,循环)、Home / End(`focusFirstToast` / `focusLastToast`)
+- 通知之间 ↑ / ↓(`focusPreviousToast` / `focusNextToast`,循环)、PageUp / Home 到第一条、PageDown / End 到最后一条
+  (`focusFirstToast` / `focusLastToast`,VSCode 主键 PageUp / PageDown、次键 Home / End)
 - 焦点在可滚动的正文区(`.toast__body`,窗口矮时正文在 toast 内滚动,Chromium 让可滚动容器可经 Tab 获焦):该方向还能滚
-  → ↑ / ↓ / Home / End 留给正文滚动(不拦截,焦点不动);到顶 / 到底(或不可滚动)再按才移到相邻 / 首 / 末一条。
+  → ↑ / ↓ / Home / End / PageUp / PageDown 留给正文滚动(不拦截,焦点不动);到顶 / 到底(或不可滚动)再按才移到相邻 / 首 / 末一条。
   **差异**:VSCode 正文截到 1000 字符、不在 toast 内滚动,没有这种情形(e2e `toast-height-limit.spec.ts`)
 - 通知里 Esc:焦点还回进入通知之前的元素(已不在 → 活动编辑器,同 F6 的 dock 落点);通知不关闭。
   **差异**:VSCode Esc 收起全部通知 toast(仍在通知中心);Continuo 没有通知中心,收起即丢失,所以只还焦点
