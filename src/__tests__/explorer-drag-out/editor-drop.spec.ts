@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Position } from 'dockview-react';
 import { EXPLORER_DRAG_MIME } from '@/lib/explorer-drag';
-import { useEditorStore, groupPreviewTabIdOf, createTab, type EditorTab } from '@/stores/editor.store';
+import { useEditorStore, groupPreviewTabIdOf, groupStickyTabsOf, createTab, type EditorTab } from '@/stores/editor.store';
 
 const mocks = vi.hoisted(() => ({
   readFile: vi.fn(async (p: string) =>
@@ -24,6 +24,7 @@ vi.mock('@/panels/Editor/editor-focus-registry', () => ({
 vi.mock('@/notifications/notify', () => ({ notify: { error: mocks.notifyError, warn: vi.fn(), info: vi.fn() } }));
 
 import {
+  dockTakesContentDrop,
   editorGroupIdOfDockGroup,
   openDroppedFiles,
   splitDirectionOfDrop,
@@ -52,16 +53,17 @@ function dataTransfer(entries: unknown, extraTypes: string[] = []): DataTransfer
 }
 const osFiles = { types: ['Files'], getData: () => '' } as unknown as DataTransfer;
 
-function setup() {
+function setup(withOs = false) {
   const over = emitter<unknown>();
   const drop = emitter<unknown>();
   const open = vi.fn();
+  const openOs = vi.fn();
   const api = { onUnhandledDragOverEvent: over.event, onDidDrop: drop.event } as never;
-  const tracked = trackExplorerEditorDrop(api, open);
-  const dragOver = (opts: { dt: DataTransfer; group?: unknown; target?: string; panelData?: unknown }) => {
+  const tracked = trackExplorerEditorDrop(api, open, withOs ? openOs : undefined);
+  const dragOver = (opts: { dt: DataTransfer; group?: unknown; target?: string; panelData?: unknown; nativeTarget?: unknown }) => {
     let accepted = false;
     over.fire({
-      nativeEvent: { dataTransfer: opts.dt },
+      nativeEvent: { dataTransfer: opts.dt, target: opts.nativeTarget },
       target: opts.target ?? 'content',
       position: 'center',
       group: opts.group,
@@ -77,7 +79,7 @@ function setup() {
       group: opts.group,
       getData: () => opts.panelData,
     });
-  return { open, dragOver, dropOn, tracked, over, drop };
+  return { open, openOs, dragOver, dropOn, tracked, over, drop };
 }
 
 describe('接收判定与落点', () => {
@@ -128,6 +130,50 @@ describe('接收判定与落点', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('Finder 拖来的文件(VSCode editorDropTarget 同样按落点拆分):经过编辑器组 → 接受;放下 → 交给 openOs 带组与拆分方向', () => {
+    const { dragOver, dropOn, open, openOs } = setup(true);
+    expect(dragOver({ dt: osFiles, group: editorGroup() })).toBe(true);
+    expect(dragOver({ dt: osFiles, group: editorGroup(), target: 'header_space' })).toBe(true);
+    expect(dragOver({ dt: osFiles, group: terminalGroup })).toBe(false);
+    expect(dragOver({ dt: osFiles, group: editorGroup(), target: 'edge' })).toBe(false);
+    // 组内 tab 栏自己接收(按落点插入)
+    const inTabBar = { closest: (sel: string) => (sel === '[data-editor-tab-bar]' ? {} : null) };
+    expect(dragOver({ dt: osFiles, group: editorGroup(), nativeTarget: inTabBar })).toBe(false);
+    dropOn({ dt: osFiles, group: editorGroup('editor:2'), position: 'left' });
+    expect(openOs).toHaveBeenLastCalledWith(expect.objectContaining({ dataTransfer: osFiles }), { groupId: 'editor:2', direction: 'left' });
+    dropOn({ dt: osFiles, group: editorGroup() });
+    expect(openOs).toHaveBeenLastCalledWith(expect.anything(), { groupId: 'editor', direction: undefined });
+    dropOn({ dt: osFiles, group: terminalGroup });
+    expect(openOs).toHaveBeenCalledTimes(2);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('Finder 拖来的图片经过 Markdown 文本(放下 = 存图插入)→ 不接受;非图片 / 不是 Markdown / 不在文本上 → 接受', () => {
+    const { dragOver } = setup(true);
+    const files = (type: string) =>
+      ({ types: ['Files'], items: [{ kind: 'file', type }], getData: () => '' }) as unknown as DataTransfer;
+    const at = (markdown: boolean, editable = true) => ({
+      closest: (sel: string) =>
+        sel === '[contenteditable="true"]' ? (editable ? {} : null) : sel === '[data-editor-markdown]' ? (markdown ? {} : null) : null,
+    });
+    expect(dragOver({ dt: files('image/png'), group: editorGroup(), nativeTarget: at(true) })).toBe(false);
+    expect(dragOver({ dt: files('text/plain'), group: editorGroup(), nativeTarget: at(true) })).toBe(true);
+    expect(dragOver({ dt: files('image/png'), group: editorGroup(), nativeTarget: at(false) })).toBe(true);
+    expect(dragOver({ dt: files('image/png'), group: editorGroup(), nativeTarget: at(true, false) })).toBe(true);
+  });
+
+  it('内容区落点由 dockview 接收的判定(编辑器面板据此把 Finder 文件留给 dockview):tab 栏 / ⇧ 到文本 / 图片到 Markdown 文本除外', () => {
+    const el = (sels: string[]) => ({ closest: (sel: string) => (sels.includes(sel) ? {} : null) });
+    const png = { types: ['Files'], items: [{ kind: 'file', type: 'image/png' }], getData: () => '' } as unknown as DataTransfer;
+    const editable = ['[contenteditable="true"]', '[data-editor-markdown]'];
+    const ev = (target: unknown, dataTransfer: DataTransfer, shiftKey = false) => ({ target, dataTransfer, shiftKey }) as never;
+    expect(dockTakesContentDrop(ev(el([]), osFiles))).toBe(true);
+    expect(dockTakesContentDrop(ev(el(['[data-editor-tab-bar]']), osFiles))).toBe(false);
+    expect(dockTakesContentDrop(ev(el(['[contenteditable="true"]']), osFiles, true))).toBe(false);
+    expect(dockTakesContentDrop(ev(el(editable), png))).toBe(false);
+    expect(dockTakesContentDrop(ev(el(editable), osFiles))).toBe(true);
+  });
+
   it('落点 → 拆分方向:左 / 右 / 上 / 下边缘拆分,中央不拆分;dispose 后不再监听', () => {
     expect((['left', 'right', 'top', 'bottom', 'center'] as Position[]).map(splitDirectionOfDrop)).toEqual([
       'left',
@@ -169,6 +215,7 @@ describe('放下后的打开', () => {
       activeGroupId: 'editor',
       tabMru: new Map(),
       previewTabs: new Map(),
+      stickyTabs: new Map(),
       mode: 'source',
     });
   });
@@ -220,6 +267,59 @@ describe('放下后的打开', () => {
     expect(group('editor:3').tabIds).toEqual([tabIdOf(A)]);
     expect(group('editor').tabIds).toEqual([]);
     expect(useEditorStore.getState().activeGroupId).toBe('editor:3');
+  });
+
+  describe('放到 tab 栏的落点(VSCode multiEditorTabsControl onDrop → openEditors index)', () => {
+    const R = '/w/README.md';
+    const names = (gid = 'editor:2') =>
+      group(gid).tabIds.map((id) => useEditorStore.getState().tabs.find((t) => t.id === id)!.filePath.split('/').pop());
+    beforeEach(async () => {
+      await openDroppedFiles([R], 'editor:2');
+      await openDroppedFiles([A], 'editor:2');
+      await openDroppedFiles([B], 'editor:2');
+      expect(names()).toEqual(['README.md', 'a.ts', 'b.ts']);
+    });
+
+    it('新文件插入落点;已在组里的移到落点(原在落点前 → 落点左移一位);末尾落点 = 追加', async () => {
+      await openDroppedFiles([C], 'editor:2', undefined, { index: 0 });
+      expect(names()).toEqual(['c.ts', 'README.md', 'a.ts', 'b.ts']);
+      expect(group('editor:2').activeTabId).toBe(tabIdOf(C));
+      await openDroppedFiles([B], 'editor:2', undefined, { index: 0 });
+      expect(names()).toEqual(['b.ts', 'c.ts', 'README.md', 'a.ts']);
+      expect(group('editor:2').activeTabId).toBe(tabIdOf(B));
+      // b 在落点 3(README 与 a 之间)前 → 移到 a 前面
+      await openDroppedFiles([B], 'editor:2', undefined, { index: 3 });
+      expect(names()).toEqual(['c.ts', 'README.md', 'b.ts', 'a.ts']);
+      await openDroppedFiles([C], 'editor:2', undefined, { index: 4 });
+      expect(names()).toEqual(['README.md', 'b.ts', 'a.ts', 'c.ts']);
+    });
+
+    it('多个文件按顺序排在落点,第一个激活;其中已打开的也移过去', async () => {
+      await openDroppedFiles([C, A], 'editor:2', undefined, { index: 1 });
+      expect(names()).toEqual(['README.md', 'c.ts', 'a.ts', 'b.ts']);
+      expect(group('editor:2').activeTabId).toBe(tabIdOf(C));
+      await openDroppedFiles([B, R], 'editor:2', undefined, { index: 0 });
+      expect(names()).toEqual(['b.ts', 'README.md', 'c.ts', 'a.ts']);
+    });
+
+    it('固定区:落在固定区内 → 随之固定(VSCode index 在固定区内即固定);落在固定区边界之后 → 不固定', async () => {
+      useEditorStore.getState().pinEditor(tabIdOf(R), 'editor:2');
+      await openDroppedFiles([C], 'editor:2', undefined, { index: 0 });
+      expect(names()).toEqual(['c.ts', 'README.md', 'a.ts', 'b.ts']);
+      expect(groupStickyTabsOf(useEditorStore.getState(), 'editor:2')).toEqual([tabIdOf(C), tabIdOf(R)]);
+      await openDroppedFiles([B], 'editor:2', undefined, { index: 2 });
+      expect(names()).toEqual(['c.ts', 'README.md', 'b.ts', 'a.ts']);
+      expect(groupStickyTabsOf(useEditorStore.getState(), 'editor:2')).toEqual([tabIdOf(C), tabIdOf(R)]);
+    });
+
+    it('拆分出新组时不用落点', async () => {
+      mocks.splitEditor.mockImplementation((_dir: string, opts: { groupId: string; tabId: null }) =>
+        useEditorStore.getState().splitGroup(opts.groupId, 'editor:3', opts.tabId),
+      );
+      await openDroppedFiles([C], 'editor:2', 'right', { index: 0 });
+      expect(names('editor:3')).toEqual(['c.ts']);
+      expect(names()).toEqual(['README.md', 'a.ts', 'b.ts']);
+    });
   });
 
   it('拆分不了(组数已达上限等)→ 放进原组', async () => {

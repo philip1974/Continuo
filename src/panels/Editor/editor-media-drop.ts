@@ -9,7 +9,13 @@ import { t } from '@/i18n';
 import { coApi } from '@/lib/co-api';
 import { failureOf, type Failure } from '@/lib/failure-of';
 import { fileUrlOf, hasExplorerDrag, type ExplorerDragEntry } from '@/lib/explorer-drag';
-import { hasFiles } from '@/lib/window-drop';
+import {
+  MAX_DROP_FILES,
+  captureDroppedRegularFiles,
+  claimDroppedFiles,
+  hasFiles,
+  unclaimedDroppedFiles,
+} from '@/lib/window-drop';
 import {
   basename,
   dirname,
@@ -192,6 +198,21 @@ export function markdownSnippet(targets: readonly MarkdownLinkTarget[]): {
 /** 是从系统(Finder / 桌面)拖来的磁盘文件(不是资源管理器内部拖动、不是文字拖动)。BDD: src/__tests__/os-file-drop/ */
 export function isOsFileDrop(dt: DataTransfer | null | undefined): boolean {
   return dt != null && hasFiles(dt) && !hasExplorerDrag(dt);
+}
+
+/**
+ * 这次 OS 文件拖放里还没被认领的普通文件的磁盘路径,并认领它们(drop 回调里同步调用:DataTransfer 只在事件期间可读)。
+ * 不是 OS 文件拖放 / 有文件夹(由窗口级打开为工作区,同 VSCode 拖入文件夹)/ 都已认领 → []。BDD: src/__tests__/os-file-drop/
+ */
+export function takeUnclaimedDroppedPaths(event: DragEvent): string[] {
+  const dt = event.dataTransfer;
+  if (!isOsFileDrop(dt)) return [];
+  const { files, hadDirectory } = captureDroppedRegularFiles(dt!, MAX_DROP_FILES);
+  if (hadDirectory) return [];
+  const pending = unclaimedDroppedFiles(event, files);
+  if (pending.length === 0) return [];
+  claimDroppedFiles(event, pending);
+  return diskPathsOf(pending);
 }
 
 /** 有磁盘路径的文件的路径(顺序同 files;剪贴板 / 合成的 File 没有路径,跳过)。 */

@@ -65,11 +65,14 @@ test('拖到编辑器组 → 常驻打开(多选打开多个,第一个激活);�
     .poll(() => window.evaluate(() => !!document.activeElement?.closest('[data-editor-panel-root]')))
     .toBe(true);
 
-  // 多选(⌘ 单击加选 README + b.ts)拖到组内 tab 栏 → 都在该组(已开的只切换),第一个(README)激活;tab 栏不当顶部边缘拆分
+  // 多选(⌘ 单击加选 README + b.ts)拖到组内 tab 栏空白处(落点 = 末尾)→ 都在该组按顺序排到末尾(已开的 README 移过去,
+  // VSCode openEditors index),第一个(README)激活;tab 栏不当顶部边缘拆分
   await rowOf(window, readme).click();
   await rowOf(window, b).click({ modifiers: [MOD] });
-  await rowOf(window, b).dragTo(groups(window).nth(0).getByRole('tablist', { name: EDITOR_TABS }));
-  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md', 'a.ts', 'b.ts']);
+  const tablist = groups(window).nth(0).getByRole('tablist', { name: EDITOR_TABS });
+  const listBox = (await tablist.boundingBox())!;
+  await rowOf(window, b).dragTo(tablist, { targetPosition: { x: listBox.width - 10, y: listBox.height / 2 } });
+  await expect.poll(() => tabNames(window, 0)).toEqual(['a.ts', 'README.md', 'b.ts']);
   await expect.poll(() => activeTabName(window, 0)).toBe('README.md');
   await expect(groups(window)).toHaveCount(1);
 
@@ -78,17 +81,17 @@ test('拖到编辑器组 → 常驻打开(多选打开多个,第一个激活);�
   const c = path.join(workspaceRoot, 'c.ts');
   await expect(rowOf(window, c)).toBeVisible({ timeout: 10_000 });
   await rowOf(window, c).click();
-  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md', 'a.ts', 'b.ts', 'c.ts (preview)']);
+  await expect.poll(() => tabNames(window, 0)).toEqual(['a.ts', 'README.md', 'b.ts', 'c.ts (preview)']);
   await expect(
     groups(window).nth(0).getByRole('tab', { name: /^c\.ts(, preview|，预览|, 미리보기)$/ }),
   ).toHaveCount(1);
   await rowOf(window, c).dragTo(content);
-  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md', 'a.ts', 'b.ts', 'c.ts']);
+  await expect.poll(() => tabNames(window, 0)).toEqual(['a.ts', 'README.md', 'b.ts', 'c.ts']);
 
   // 文件夹拖进来 → 什么都不打开
   await rowOf(window, path.join(workspaceRoot, 'src')).dragTo(content);
   await window.waitForTimeout(300);
-  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md', 'a.ts', 'b.ts', 'c.ts']);
+  await expect.poll(() => tabNames(window, 0)).toEqual(['a.ts', 'README.md', 'b.ts', 'c.ts']);
   await expect(groups(window)).toHaveCount(1);
 
   // 拖到内容区右边缘 → 右侧拆出新组,在其中打开
@@ -98,7 +101,38 @@ test('拖到编辑器组 → 常驻打开(多选打开多个,第一个激活);�
   await expect.poll(() => tabNames(window, 1)).toEqual(['a.ts']);
   const [left, right] = await Promise.all([groups(window).nth(0).boundingBox(), groups(window).nth(1).boundingBox()]);
   expect(right!.x).toBeGreaterThan(left!.x);
-  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md', 'a.ts', 'b.ts', 'c.ts']);
+  await expect.poll(() => tabNames(window, 0)).toEqual(['a.ts', 'README.md', 'b.ts', 'c.ts']);
+});
+
+// 第 163 轮:拖到 tab 栏不看落点,一律默认位置打开。VSCode multiEditorTabsControl onDrop:落在 tab 左半 = 它前面,右半 = 它后面;
+// 新文件插入该位置,已打开的移到该位置。
+test('拖到 tab 上 → 按落点插入;已打开的移到落点', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'c.ts'), 'export const c = 3;\n');
+  const c = path.join(workspaceRoot, 'c.ts');
+  const b = path.join(workspaceRoot, 'src/b.ts');
+  await expect(rowOf(window, c)).toBeVisible({ timeout: 10_000 });
+  await openTreeItem(window, 'README.md');
+  await expandTreeItem(window, 'src');
+  for (const name of ['a.ts', 'b.ts']) await rowOf(window, path.join(workspaceRoot, 'src', name)).dblclick();
+  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md', 'a.ts', 'b.ts']);
+  const tab = (name: RegExp) => groups(window).nth(0).getByRole('tab', { name });
+  const leftHalf = async (name: RegExp) => ({ x: 6, y: (await tab(name).boundingBox())!.height / 2 });
+  const rightHalf = async (name: RegExp) => {
+    const box = (await tab(name).boundingBox())!;
+    return { x: box.width - 6, y: box.height / 2 };
+  };
+
+  await rowOf(window, c).dragTo(tab(/^README\.md/), { targetPosition: await leftHalf(/^README\.md/) });
+  await expect.poll(() => tabNames(window, 0)).toEqual(['c.ts', 'README.md', 'a.ts', 'b.ts']);
+  await expect.poll(() => activeTabName(window, 0)).toBe('c.ts');
+
+  await rowOf(window, b).dragTo(tab(/^c\.ts/), { targetPosition: await leftHalf(/^c\.ts/) });
+  await expect.poll(() => tabNames(window, 0)).toEqual(['b.ts', 'c.ts', 'README.md', 'a.ts']);
+  await expect.poll(() => activeTabName(window, 0)).toBe('b.ts');
+
+  await rowOf(window, b).dragTo(tab(/^README\.md/), { targetPosition: await rightHalf(/^README\.md/) });
+  await expect.poll(() => tabNames(window, 0)).toEqual(['c.ts', 'README.md', 'b.ts', 'a.ts']);
+  await expect(groups(window)).toHaveCount(1);
 });
 
 test('拖到终端 → 插入转义后的绝对路径(多选空格分隔),不回车', async ({ window, workspaceRoot }) => {

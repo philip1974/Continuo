@@ -80,6 +80,7 @@ import { notifyFailure, notifyIfFailed, notifyThrownError } from '@/notification
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { notifySaveFailed } from '@/notifications/notify-open-failed';
 import { openOsDroppedFiles } from './os-file-drop';
+import { dockTakesContentDrop } from '@/shell/dock/explorer-editor-drop';
 import { isOsFileDrop } from './editor-media-drop';
 import { notify, type NotifyAction } from '@/notifications/notify';
 import { isModalOpenFor, winningCommandFor, withDefaultCommands } from '@/plugins/command-palette/useCommandHotkeys';
@@ -1163,6 +1164,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       tabIndex={-1}
       data-editor-panel-root=""
       data-editor-group-id={groupId}
+      // Finder 拖来的图片放到 Markdown 文本里 = 存图插入,dockview 不显示放置高亮(见 explorer-editor-drop)
+      data-editor-markdown={activeIsMarkdown ? '' : undefined}
       className="flex h-full w-full flex-col bg-canvas outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring"
       onKeyDown={(e) => {
         // 保存 / 下一个 / 上一个编辑器在面板内就地处理并截住冒泡:不再到 document 的全局分发(否则一次按键执行两次);
@@ -1193,6 +1196,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         if (isOsFileDrop(e.dataTransfer)) e.preventDefault();
       }}
       onDrop={(e) => {
+        // dockview 放置区接收的落点(中央 / 边缘拆分)由它打开:本处理先于 dockview 的放下监听执行,不抢先认领
+        if (dockTakesContentDrop(e.nativeEvent)) return;
         openOsDroppedFiles(e.nativeEvent, groupId);
       }}
     >

@@ -26,7 +26,8 @@ import { useDockReconciler } from './DockReconciler';
 import { useDockLocaleSync } from './useDockLocaleSync';
 import { wrapPanelClose, addPanelKeepingActive, isRestoringMaximizedGroup } from './wrap-panel-close';
 import { editorGroupPanelAddPosition, trackEditorGroups } from './editor-groups-dock-sync';
-import { trackExplorerEditorDrop } from './explorer-editor-drop';
+import { openDroppedFiles, trackExplorerEditorDrop } from './explorer-editor-drop';
+import { openOsFilesDrop } from '../os-files-drop-open';
 import { trackSashReset } from './group-sizes';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { handleTerminalPanelRemoved, removeTerminalSessionWithFeedback } from './DockReconciler';
@@ -407,8 +408,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
         trackActiveTabReveal(event.api),
         // 编辑器组 ↔ editor 面板:组关闭 → 关面板;面板被关 → 移除组;激活面板 → 活动编辑器组(BDD: editor-groups)。
         trackEditorGroups(event.api),
-        // 资源管理器的文件拖到编辑器组 → 在该组常驻打开 / 按落点拆分(VSCode;BDD: explorer-drag-out)。
-        trackExplorerEditorDrop(event.api),
+        // 资源管理器 / Finder 的文件拖到编辑器组 → 在该组常驻打开 / 按落点拆分(VSCode;BDD: explorer-drag-out、os-file-drop)。
+        trackExplorerEditorDrop(event.api, openDroppedFiles, openOsFilesDrop),
         // 双击组之间的分隔条 → 该排等分(VSCode sash 双击;BDD: dock-group-sizes)。
         trackSashReset(event.api),
         // 侧栏组(搜索)保持自身宽度:窗口缩放 / 在它旁边新建组不按比例改它的宽,最窄 170(VSCode 侧栏;BDD: workspace-search 1a)。

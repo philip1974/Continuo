@@ -217,8 +217,8 @@ describe('perf — 只用名字/探测的 listDir 不取 stat', () => {
     expect(src).toContain('coApi.fs.listDir(destDir, { withStats: false })');
   });
 
-  it('App 全局拖入目录探测只看 ok → listDir(p, { withStats: false })', () => {
-    const src = readFileSync(join(ROOT, 'shell', 'App.tsx'), 'utf8');
+  it('全局 / 编辑器组拖入目录探测只看 ok → listDir(p, { withStats: false })', () => {
+    const src = readFileSync(join(ROOT, 'shell', 'os-files-drop-open.ts'), 'utf8');
     expect(src).toContain('(p) => coApi.fs.listDir(p, { withStats: false })');
     expect(src).not.toContain('(p) => coApi.fs.listDir(p),');
   });

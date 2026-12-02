@@ -581,10 +581,19 @@ export const EditorHeader = memo(function EditorHeader({
   return (
     <div
       ref={headerRef}
-      // 从资源管理器拖文件到 tab 栏 → 放进本组(高亮同资源管理器的放置行)
-      className={`flex h-9 shrink-0 items-stretch ${tabBarDrop.isOver ? TAB_BAR_DROP_CLASS_NAME : 'bg-canvas'}`}
+      // 从资源管理器 / Finder 拖文件到 tab 栏 → 按落点放进本组(高亮同资源管理器的放置行,落点画竖线)
+      className={`relative flex h-9 shrink-0 items-stretch ${tabBarDrop.isOver ? TAB_BAR_DROP_CLASS_NAME : 'bg-canvas'}`}
       {...tabBarDrop.props}
     >
+      {tabBarDrop.indicatorLeft !== null && (
+        // 落点指示线(VSCode tab drop-target-left / right:落点两侧 tab 的边线,tab.dragAndDropBorder 缺省 = 活动 tab 前景色)
+        <div
+          aria-hidden="true"
+          data-testid="tab-drop-indicator"
+          className="pointer-events-none absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-fg"
+          style={{ left: tabBarDrop.indicatorLeft }}
+        />
+      )}
       {/* 溢出:tab 栏横向滚动(不显示滚动条,竖向滚轮也可滚),两侧渐隐遮罩提示还有被遮住的 tab。 */}
       <div
         ref={setTabsWrapper}

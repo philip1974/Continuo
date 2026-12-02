@@ -7,14 +7,17 @@
 //   (VSCode editor.dropIntoEditor),这里不接收。
 // 编辑器组自己的 tab 栏在 dock 面板内容里:dockview 会把它当内容区顶部边缘(拆分),而 VSCode 的 tab 栏是放进该组 ——
 // tab 栏自己接收(useEditorTabBarDrop),经过它时不接受 dockview 的内容区高亮。
-// 只接收树拖出的自定义 MIME(dockview 自己的 tab / 组拖动有面板数据,不走这里;从 Finder 拖来的文件见 os-file-drop)。
+// 接收树拖出的自定义 MIME,以及从 Finder / 桌面拖来的文件(VSCode editorDropTarget 对桌面文件同样按落点拆分;放下交给
+// openOs = os-files-drop-open,文件夹打开为工作区;编辑器内容已插入的文件不再打开,见 os-file-drop)。dockview 自己的 tab / 组拖动
+// 有面板数据,不走这里。
+// 拖到组内 tab 栏 → 按落点(落在哪个 tab 的左 / 右半,空白处 = 末尾)插入 / 移到该位置(VSCode multiEditorTabsControl onDrop)。
 // dockview 的放置监听随组进 popout 子窗,不用另绑子窗文档。
 
 import { useCallback, useState, type DragEvent as ReactDragEvent } from 'react';
 import type { DockviewApi, DockviewGroupPanel, Position } from 'dockview-react';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { readExplorerDragData, hasExplorerDrag } from '@/lib/explorer-drag';
-import { useEditorStore } from '@/stores/editor.store';
+import { groupTabsOf, useEditorStore } from '@/stores/editor.store';
 import { openFileByPath } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
 import { findEditorFileTabByPath } from '@/panels/Editor/editor-tab-lookup';
@@ -25,6 +28,8 @@ import { activateDockPanel } from './wrap-panel-close';
 import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { basenamePreserveTrailing } from '@/panels/Explorer/path-utils';
+import { isOsFileDrop, takeUnclaimedDroppedPaths } from '@/panels/Editor/editor-media-drop';
+import { isDocumentImageMime } from '../../../electron/shared/document-image';
 
 const EDITOR_PANEL_TYPE = 'editor';
 
@@ -77,6 +82,12 @@ export interface OpenInGroupOptions {
    * 不动焦点、活动编辑器组不变(VSCode preserveFocus 打开到 SIDE_GROUP:该组不激活)。缺省 false:目标组成为活动组并获焦。
    */
   readonly preserveFocus?: boolean;
+  /**
+   * 放到 tab 栏的落点(目标组 tab 列表里的插入位置,0 = 最前,tab 数 = 末尾;见 tabBarDropIndex):第一个文件插入 / 移到该位置,其余依次
+   * 排在它后面(VSCode openEditors:第一个用 options.index,其余 index + 1…;已在组里的移过去)。落进固定区 → 随之固定(VSCode
+   * EditorGroupModel:index 在固定区内即固定)。缺省:新 tab 按默认位置,已在组里的不动。给了 direction(拆分)时不用。
+   */
+  readonly index?: number;
 }
 
 /**
@@ -104,6 +115,8 @@ export async function openDroppedFiles(
     target = useEditorStore.getState().activeGroupId;
   }
   const inGroup = target === undefined ? {} : { groupId: target };
+  // 拆分出新组时落点无意义(新组是空的)
+  let slot = target === groupId ? opts.index : undefined;
   let first: string | null = null;
   for (const path of paths) {
     const ok = await openFileOrNotify(
@@ -112,7 +125,11 @@ export async function openDroppedFiles(
       'editor-drop',
       (encoding) => openFileByPath(path, editorFileDeps, { preview, ...inGroup, encoding }),
     );
-    if (ok && first === null) first = findEditorFileTabByPath(useEditorStore.getState().tabs, path)?.id ?? null;
+    if (!ok) continue;
+    const id = findEditorFileTabByPath(useEditorStore.getState().tabs, path)?.id ?? null;
+    if (id === null) continue;
+    if (first === null) first = id;
+    if (slot !== undefined) slot = placeTabAtSlot(id, target ?? useEditorStore.getState().activeGroupId, slot);
   }
   if (first === null) return;
   const group = target ?? useEditorStore.getState().activeGroupId;
@@ -122,6 +139,37 @@ export async function openDroppedFiles(
     return;
   }
   focusIntent.focus(first, group);
+}
+
+/**
+ * 组 groupId 里的 tabId 移到落点 slot(按移动前的列表数;原来就在落点前 → 落点左移一位,同 VSCode 组内拖动 tab;越过固定区边界
+ * 随之固定 / 取消固定,见 moveTab)。返回紧接在它后面的落点(多文件依次排在后面)。
+ */
+function placeTabAtSlot(tabId: string, groupId: string, slot: number): number {
+  const store = useEditorStore.getState();
+  const from = groupTabsOf(store, groupId).findIndex((t) => t.id === tabId);
+  if (from < 0) return slot;
+  store.moveTab(tabId, groupId, groupId, from < slot ? slot - 1 : slot);
+  return groupTabsOf(useEditorStore.getState(), groupId).findIndex((t) => t.id === tabId) + 1;
+}
+
+/**
+ * tab 栏上的落点(VSCode multiEditorTabsControl:落在某个 tab 的左半 = 它前面,右半 = 它后面;不在 tab 上 —— tab 栏空白处、
+ * 编辑器操作区 = 末尾)。tabs:tab 栏里按顺序的 tab 元素。返回插入位置(0…tab 数)。
+ * Ported from getTabDragOverLocation / tab onDrop target index (microsoft/vscode multiEditorTabsControl.ts, MIT;
+ * 见 LICENSE-3RD-PARTY.md)。
+ */
+export function tabBarDropIndex(
+  target: EventTarget | null,
+  clientX: number,
+  tabs: ArrayLike<Pick<Element, 'getBoundingClientRect'>>,
+): number {
+  const el = target as { closest?: (selector: string) => unknown } | null;
+  const tab = typeof el?.closest === 'function' ? el.closest('[role="tab"]') : null;
+  const index = tab === null ? -1 : Array.prototype.indexOf.call(tabs, tab);
+  if (index < 0) return tabs.length;
+  const rect = tabs[index]!.getBoundingClientRect();
+  return clientX - rect.left <= rect.width / 2 ? index : index + 1;
 }
 
 /** 活动编辑器组还给 groupId(store 与 dock 活动面板一起;不移动 DOM 焦点)。 */
@@ -171,18 +219,49 @@ export function takeSideEditorGroup(focus = true): string | undefined {
 }
 
 export type OpenDroppedFiles = (paths: readonly string[], groupId: string, direction?: SplitDirection) => unknown;
+/** 从 Finder / 桌面拖来的文件放到编辑器组(direction:先在那一侧拆出新组)。见 os-files-drop-open。 */
+export type OpenOsFilesDrop = (event: DragEvent, target: { readonly groupId: string; readonly direction?: SplitDirection }) => unknown;
+
+/**
+ * 从 Finder 拖来的图片放到 Markdown 文本里:编辑器把图片存到文档旁并插入引用(无需 ⇧,见 os-file-drop README),不打开 ——
+ * dockview 不显示放置高亮。拖动中只看得到类型,没有类型的按非图片(放下时仍由编辑器判断)。
+ */
+function isImageDropIntoMarkdownText(event: Pick<DragEvent, 'target' | 'dataTransfer'>): boolean {
+  const target = event.target as { closest?: (selector: string) => unknown } | null;
+  if (typeof target?.closest !== 'function') return false;
+  if (target.closest('[contenteditable="true"]') === null || target.closest('[data-editor-markdown]') === null) return false;
+  const items = event.dataTransfer?.items;
+  if (!items) return false;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item?.kind === 'file' && isDocumentImageMime(item.type)) return true;
+  }
+  return false;
+}
+
+/**
+ * 拖到编辑器组内容区(dockview 'content')的这一点由 dockview 放置区接收(放置高亮,中央打开 / 边缘拆分)。不接收:组内 tab 栏
+ *(自己按落点接收)、⇧ 放到可编辑文本上(编辑器插入)、Finder 图片放到 Markdown 可编辑文本上(存图插入)。
+ * 编辑器面板(EditorPanel onDrop,React 事件先于 dockview 的放下监听)据此把 Finder 文件留给 dockview 处理。
+ */
+export function dockTakesContentDrop(event: Pick<DragEvent, 'target' | 'shiftKey' | 'dataTransfer'>): boolean {
+  if (isOverEditorTabBar(event) || isShiftDropIntoText(event)) return false;
+  return !(isOsFileDrop(event.dataTransfer) && isImageDropIntoMarkdownText(event));
+}
 
 export function trackExplorerEditorDrop(
   api: Pick<DockviewApi, 'onUnhandledDragOverEvent' | 'onDidDrop'>,
   open: OpenDroppedFiles = openDroppedFiles,
+  openOs?: OpenOsFilesDrop,
 ): { dispose: () => void } {
   const subs = [
     // 拖动经过:接受 → dockview 显示放置高亮(中央 = 放进该组,边缘 = 拆分)。整个 dock 外缘('edge',无组)不接收。
     api.onUnhandledDragOverEvent((event) => {
       if (event.target === 'edge' || event.getData() !== undefined) return;
-      if (!hasExplorerDrag(event.nativeEvent.dataTransfer)) return;
-      if (event.target === 'content' && isOverEditorTabBar(event.nativeEvent)) return; // tab 栏自己接收
-      if (event.target === 'content' && isShiftDropIntoText(event.nativeEvent)) return; // ⇧ 放下插入,编辑器处理
+      const dt = event.nativeEvent.dataTransfer;
+      const os = openOs !== undefined && isOsFileDrop(dt);
+      if (!os && !hasExplorerDrag(dt)) return;
+      if (event.target === 'content' && !dockTakesContentDrop(event.nativeEvent)) return;
       if (editorGroupIdOfDockGroup(event.group) === undefined) return;
       event.accept();
     }),
@@ -191,6 +270,12 @@ export function trackExplorerEditorDrop(
       if (isShiftDropIntoText(event.nativeEvent)) return;
       const groupId = editorGroupIdOfDockGroup(event.group);
       if (groupId === undefined) return;
+      if (openOs !== undefined && isOsFileDrop(event.nativeEvent.dataTransfer)) {
+        // dockview 接收的放下已 stopPropagation:窗口级监听收不到(编辑器面板先收到但留给这里,见 dockTakesContentDrop),
+        // 文件夹(打开为工作区)也在这里处理
+        void openOs(event.nativeEvent, { groupId, direction: splitDirectionOfDrop(event.position) });
+        return;
+      }
       const data = readExplorerDragData(event.nativeEvent.dataTransfer);
       if (!data) return;
       const files: string[] = [];
@@ -206,12 +291,28 @@ export function trackExplorerEditorDrop(
   };
 }
 
+/** tab 栏里按顺序的 tab 元素。 */
+function tabsOf(bar: HTMLElement): NodeListOf<HTMLElement> {
+  return bar.querySelectorAll<HTMLElement>('[role="tab"]');
+}
+
+/** 落点指示线相对 tab 栏左缘的位置(px):落点前一个 tab 的右缘,最前 = 第一个 tab 的左缘。没有 tab → null。 */
+function dropIndicatorLeft(bar: HTMLElement, tabs: NodeListOf<HTMLElement>, index: number): number | null {
+  const ref = index < tabs.length ? tabs[index] : tabs[tabs.length - 1];
+  if (ref === undefined) return null;
+  const rect = ref.getBoundingClientRect();
+  return (index < tabs.length ? rect.left : rect.right) - bar.getBoundingClientRect().left;
+}
+
 /**
- * 编辑器组 tab 栏的放置区:树拖出的文件拖到 tab 栏 → 高亮整条 tab 栏,放下 → 在该组常驻打开(VSCode:拖到 tab 栏放进该组,不拆分)。
- * 返回 isOver(高亮)与要挂到 tab 栏根元素上的属性 / 事件。
+ * 编辑器组 tab 栏的放置区:树拖出的文件、从 Finder / 桌面拖来的文件拖到 tab 栏 → 高亮整条 tab 栏并在落点画指示线,放下 → 在该组常驻打开,
+ * 按落点插入 / 移到该位置(VSCode multiEditorTabsControl:拖到 tab 栏放进该组、不拆分,落在 tab 左半 = 它前面、右半 = 它后面,空白处 = 末尾)。
+ * Finder 拖来的文件夹不在这里处理(窗口级打开为工作区)。返回 isOver(高亮)、indicatorLeft(指示线相对 tab 栏左缘的 px)与要挂到
+ * tab 栏根元素上的属性 / 事件。
  */
 export function useEditorTabBarDrop(groupId: string): {
   readonly isOver: boolean;
+  readonly indicatorLeft: number | null;
   readonly props: {
     readonly [EDITOR_TAB_BAR_ATTR]: '';
     readonly onDragEnter: (e: ReactDragEvent<HTMLElement>) => void;
@@ -220,33 +321,43 @@ export function useEditorTabBarDrop(groupId: string): {
     readonly onDrop: (e: ReactDragEvent<HTMLElement>) => void;
   };
 } {
-  const [isOver, setOver] = useState(false);
+  const [over, setOver] = useState<{ readonly left: number | null } | null>(null);
   const onDragOver = useCallback((e: ReactDragEvent<HTMLElement>) => {
-    if (!hasExplorerDrag(e.dataTransfer)) return;
+    if (!hasExplorerDrag(e.dataTransfer) && !isOsFileDrop(e.dataTransfer)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
-    setOver(true);
+    const bar = e.currentTarget;
+    const tabs = tabsOf(bar);
+    const left = dropIndicatorLeft(bar, tabs, tabBarDropIndex(e.target, e.clientX, tabs));
+    setOver((prev) => (prev?.left === left ? prev : { left }));
   }, []);
   const onDragLeave = useCallback((e: ReactDragEvent<HTMLElement>) => {
     const next = e.relatedTarget as Node | null;
     if (next !== null && e.currentTarget.contains(next)) return;
-    setOver(false);
+    setOver(null);
   }, []);
   const onDrop = useCallback(
     (e: ReactDragEvent<HTMLElement>) => {
-      if (!hasExplorerDrag(e.dataTransfer)) return;
+      setOver(null);
+      const index = tabBarDropIndex(e.target, e.clientX, tabsOf(e.currentTarget));
+      let files: string[];
+      if (hasExplorerDrag(e.dataTransfer)) {
+        files = [];
+        for (const entry of readExplorerDragData(e.dataTransfer)?.entries ?? []) if (!entry.isDirectory) files.push(entry.path);
+      } else {
+        // 有文件夹 / 都已被认领 → [],事件照常冒泡给窗口级(打开为工作区)
+        files = takeUnclaimedDroppedPaths(e.nativeEvent);
+        if (files.length === 0) return;
+      }
       e.preventDefault();
       e.stopPropagation();
-      setOver(false);
-      const data = readExplorerDragData(e.dataTransfer);
-      const files: string[] = [];
-      for (const entry of data?.entries ?? []) if (!entry.isDirectory) files.push(entry.path);
-      if (files.length > 0) void openDroppedFiles(files, groupId);
+      if (files.length > 0) void openDroppedFiles(files, groupId, undefined, { index });
     },
     [groupId],
   );
   return {
-    isOver,
+    isOver: over !== null,
+    indicatorLeft: over?.left ?? null,
     props: { [EDITOR_TAB_BAR_ATTR]: '', onDragEnter: onDragOver, onDragOver, onDragLeave, onDrop },
   };
 }

@@ -50,7 +50,8 @@ const activeTabName = (window: Page) =>
 /** 模拟从 Finder 把 files(磁盘路径)拖到 target 上放下。 */
 /**
  * opts.at:放在这个页面坐标上(事件派发给该点最上层的元素,同真实拖放:先 dragenter,隔两帧重新命中再 dragover / drop ——
- * 右键菜单开着时 dragenter 关闭菜单、body 指针事件恢复后才命中实际元素),不给则放在 target 左上附近。
+ * 右键菜单开着时 dragenter 关闭菜单、body 指针事件恢复后才命中实际元素),不给则派发给 target、坐标在 target 左上附近
+ *(target 在编辑器组里时取组的中央,不落在拆分边缘)。
  */
 async function finderDrop(
   window: Page,
@@ -76,6 +77,15 @@ async function finderDrop(
       input.remove();
       const init = { dataTransfer: dt, clientX: at.x, clientY: at.y, shiftKey: at.shiftKey, bubbles: true, cancelable: true };
       let hit: Element = el;
+      if (!at.hitTest) {
+        // 落在编辑器组里:坐标取组的中央(组的边缘 = 拆分,同 VSCode editorDropTarget),事件仍派发给 target
+        const group = el.closest('[data-editor-panel-root]');
+        if (group !== null) {
+          const r = group.getBoundingClientRect();
+          init.clientX = r.left + r.width / 2;
+          init.clientY = r.top + r.height / 2;
+        }
+      }
       if (at.hitTest) {
         (document.elementFromPoint(at.x, at.y) ?? el).dispatchEvent(new DragEvent('dragenter', init));
         for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
@@ -247,6 +257,30 @@ test('资源管理器查找条开着、右键菜单开着时从 Finder 拖到文
   // 查找条没被关掉、树没有上移:落点仍是 src 行,照常复制进去
   const copied = path.join(workspaceRoot, 'src', 'notes.txt');
   await expect.poll(() => (existsSync(copied) ? readFileSync(copied, 'utf8') : ''), { timeout: 10_000 }).toBe('NOTES FILE CONTENT\n');
+});
+
+// 第 163 轮:Finder 文件拖到编辑器组边缘不拆分(dockview 只接收资源管理器拖动)、拖到 tab 上不看落点。VSCode editorDropTarget 对桌面文件
+// 同样按落点显示拆分高亮并拆分后打开;tab 栏按落点插入(multiEditorTabsControl onDrop)。
+test('拖到编辑器组右边缘 → 拆出新组并在其中打开;拖到 tab 左半 → 插在它前面', async ({ window }) => {
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  await expect(window.locator('main .cm-content').first()).toContainText('export const a = 1;');
+  const group = groups(window).first();
+  const g = (await group.boundingBox())!;
+  await finderDrop(window, group, [path.join(outside, 'notes.txt')], { at: { x: g.x + g.width - 8, y: g.y + g.height / 2 } });
+  await expect(groups(window)).toHaveCount(2);
+  const right = groups(window).nth(1);
+  await expect
+    .poll(() => right.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').evaluateAll((els) => els.map((el) => el.getAttribute('title')?.split(/[\\/]/).pop())))
+    .toEqual(['notes.txt']);
+  expect(await tabNames(window)).toEqual(['a.ts']);
+  const [l, r] = await Promise.all([groups(window).nth(0).boundingBox(), right.boundingBox()]);
+  expect(r!.x).toBeGreaterThan(l!.x);
+
+  const aTab = groups(window).nth(0).getByRole('tab', { name: /^a\.ts/ });
+  const t = (await aTab.boundingBox())!;
+  await finderDrop(window, aTab, [path.join(outside, 'other.txt')], { at: { x: t.x + 6, y: t.y + t.height / 2 } });
+  await expect.poll(() => tabNames(window)).toEqual(['other.txt', 'a.ts']);
+  await expect(groups(window)).toHaveCount(2);
 });
 
 test('拖到编辑区以外(状态栏)→ 在编辑器里打开全部文件', async ({ window }) => {
