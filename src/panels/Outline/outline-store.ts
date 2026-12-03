@@ -1,9 +1,9 @@
 // 侧栏「大纲」视图状态(VSCode outline 视图:分区展开 / 跟随光标 / 排序方式跨重启保留;折叠的节、过滤词、键盘活动行只在本次运行,
 // 且属于当前文档:折叠 / 活动行按文档分别记(最近 10 个),过滤词换文档即清空)。
-// 视图偏好存 localStorage(同设置 / 快捷键的轻量策略;读坏值按默认)。BDD: src/__tests__/markdown-outline/
+// 视图偏好存 localStorage(同设置 / 快捷键的轻量策略;读坏值按默认),全局、多窗口共用并同步。BDD: src/__tests__/markdown-outline/
 
 import { create } from 'zustand';
-import { readStoredJson, writeRecord } from '@/plugins/storage/local-storage-record';
+import { readStoredJson, subscribeStorageKey, writeRecord } from '@/plugins/storage/local-storage-record';
 import { clampSearchQuery } from '@/lib/search-query';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import type { OutlineSortBy } from './outline-model';
@@ -80,8 +80,12 @@ interface OutlineState extends OutlinePrefs {
   requestFocus: () => void;
 }
 
-function persist(s: OutlinePrefs): void {
-  writeRecord(OUTLINE_PREFS_KEY, { expanded: s.expanded, followCursor: s.followCursor, sortBy: s.sortBy });
+/**
+ * 只写变动的那一项:先读存储里的最新值再合并(偏好是全局的、多窗口共用一份;整份写回本窗内存会覆盖别的窗口刚改的其它项,
+ * 第 220 轮 B 组。同 Quick Open 最近文件写前先读最新值)。
+ */
+function persist(patch: Partial<OutlinePrefs>): void {
+  writeRecord(OUTLINE_PREFS_KEY, { ...readPrefs(), ...patch });
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -148,17 +152,17 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
     if (get().expanded === expanded) return;
     if (!expanded) get().cancelFocusRequest();
     set({ expanded });
-    persist(get());
+    persist({ expanded });
   },
   setFollowCursor: (followCursor) => {
     if (get().followCursor === followCursor) return;
     set({ followCursor });
-    persist(get());
+    persist({ followCursor });
   },
   setSortBy: (sortBy) => {
     if (get().sortBy === sortBy) return;
     set({ sortBy });
-    persist(get());
+    persist({ sortBy });
   },
   setFilter: (filter) =>
     set((s) => {
@@ -193,9 +197,18 @@ export const useOutlineStore = create<OutlineState>((set, get) => ({
   setActiveId: (activeId) => set((s) => (s.activeId === activeId ? s : { activeId })),
   requestFocus: () => {
     set((s) => ({ expanded: true, focusRequest: s.focusRequest + 1 }));
-    persist(get());
+    persist({ expanded: true });
   },
 }));
+
+// 别的窗口改了偏好 → 本窗重读同步(UI 一致;同命令面板 recent)。被别的窗口收起同 setExpanded(false):作废未兑现的聚焦请求。
+subscribeStorageKey(OUTLINE_PREFS_KEY, () =>
+  useOutlineStore.setState((s) => {
+    const p = readPrefs();
+    if (p.expanded === s.expanded && p.followCursor === s.followCursor && p.sortBy === s.sortBy) return s;
+    return !p.expanded && s.expanded ? { ...p, focusHandled: s.focusRequest } : p;
+  }),
+);
 
 // 侧栏隐藏(⌘B 等)→ 作废尚未兑现的聚焦请求:之后显示侧栏不抢焦点(侧栏不保活时大纲随之卸载,所以在这里而非组件里监听)
 useLayoutUiStore.subscribe((s, prev) => {

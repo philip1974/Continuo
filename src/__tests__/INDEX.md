@@ -1701,6 +1701,7 @@
 - [`outline-focus-request.spec.tsx`](./markdown-outline/outline-focus-request.spec.tsx)
 - [`outline-handle.spec.ts`](./markdown-outline/outline-handle.spec.ts)
 - [`outline-model.spec.ts`](./markdown-outline/outline-model.spec.ts)
+- [`outline-prefs-cross-window.spec.ts`](./markdown-outline/outline-prefs-cross-window.spec.ts)
 - [`outline-view.spec.tsx`](./markdown-outline/outline-view.spec.tsx)
 
 ## [Markdown 链接路径 / 标题补全(源码模式)](./markdown-path-completion/README.md)
