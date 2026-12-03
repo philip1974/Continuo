@@ -193,7 +193,9 @@ describe('撤销复制 / 新建:先确认', () => {
     const { container } = await mountAndCopy();
     key(row(container, COPY)!, { key: 'z', code: 'KeyZ', ctrlKey: true });
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog.textContent).toMatch(/beta copy\.ts/);
+    // 标题按来源写「撤销复制」,不写「撤销新建」(VSCode 复制的 undoLabel "Copy {0}")
+    expect(dialog.textContent).toMatch(/撤销复制「beta copy\.ts」|Undo copying “beta copy\.ts”/);
+    expect(dialog.textContent).not.toMatch(/撤销新建|Undo creating/);
     const trashButton = within(dialog).getByRole('button', { name: TRASH_LABEL });
     await waitFor(() => expect(document.activeElement).toBe(trashButton));
     expect(coApi.fs.trash).not.toHaveBeenCalled();

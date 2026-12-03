@@ -122,7 +122,7 @@ import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { coApp } from '@/plugins/co-app';
 import { useRegistry } from '@/plugins/registries/useRegistry';
 import { useExplorerClipboardStore } from './clipboard-store';
-import { osVariantKey, t, translateCount, useT } from '@/i18n';
+import { osVariantKey, t, translateCount, useT, type TranslationKey } from '@/i18n';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { createUserTerminal } from '@/shell/dock/create-user-terminal';
 import { openDroppedFiles, openFilesToSide } from '@/shell/dock/explorer-editor-drop';
@@ -144,6 +144,7 @@ import {
   redoFileOp,
   undoFileOp,
   type CreatedEntry,
+  type CreateSource,
   type FileUndoDeps,
   type MovePair,
 } from './file-undo';
@@ -208,10 +209,28 @@ interface MoveConfirmState {
 }
 
 /** 撤销新建前的确认(撤销新建 = 移到废纸篓,一律确认,见 file-undo.ts);resolve 存 ref。 */
+// 撤销新建确认框标题按来历区分(VSCode undoLabel:新建 "Create {0}"、复制 "Copy {0}"、外部拖入 "Import {0}")。
+const UNDO_CREATE_CONFIRM_KEYS = {
+  create: {
+    single: 'panels.explorer.undo_create_confirm.single',
+    multiple: 'panels.explorer.undo_create_confirm.multiple',
+  },
+  copy: {
+    single: 'panels.explorer.undo_copy_confirm.single',
+    multiple: 'panels.explorer.undo_copy_confirm.multiple',
+  },
+  import: {
+    single: 'panels.explorer.undo_import_confirm.single',
+    multiple: 'panels.explorer.undo_import_confirm.multiple',
+  },
+} as const satisfies Record<CreateSource, { single: TranslationKey; multiple: TranslationKey }>;
+
 interface UndoCreateConfirmState {
   paths: string[];
   /** 其下未保存的编辑器数(> 0 时同删除确认给出未保存警告)。 */
   unsaved: number;
+  /** 来历:标题写「撤销新建 / 复制 / 导入」。 */
+  source: CreateSource;
 }
 
 /** 外部 drop 遇同名文件的待确认(resolve 存 ref,见 confirmOverwrite)。 */
@@ -573,11 +592,11 @@ export function FolderTree({ root }: { root: string }) {
   const [undoCreateConfirm, setUndoCreateConfirm] = useState<UndoCreateConfirmState | null>(null);
   const undoCreateResolveRef = useRef<((ok: boolean) => void) | null>(null);
   const confirmUndoCreate = useCallback(
-    (paths: string[], unsaved: number) =>
+    (paths: string[], unsaved: number, source: CreateSource) =>
       new Promise<boolean>((resolve) => {
         undoCreateResolveRef.current?.(false);
         undoCreateResolveRef.current = resolve;
-        setUndoCreateConfirm({ paths, unsaved });
+        setUndoCreateConfirm({ paths, unsaved, source });
       }),
     [],
   );
@@ -2304,7 +2323,8 @@ export function FolderTree({ root }: { root: string }) {
   };
   const renderUndoCreateConfirm = () => {
     if (undoCreateConfirm === null) return null;
-    const { paths, unsaved } = undoCreateConfirm;
+    const { paths, unsaved, source } = undoCreateConfirm;
+    const keys = UNDO_CREATE_CONFIRM_KEYS[source];
     const names = paths.map(basenamePreserveTrailing);
     const singleFile =
       paths.length === 1 &&
@@ -2314,8 +2334,8 @@ export function FolderTree({ root }: { root: string }) {
         open
         title={
           names.length === 1
-            ? tt(osVariantKey('panels.explorer.undo_create_confirm.single'), { name: names[0]! })
-            : tt(osVariantKey('panels.explorer.undo_create_confirm.multiple'), { count: names.length })
+            ? tt(osVariantKey(keys.single), { name: names[0]! })
+            : tt(osVariantKey(keys.multiple), { count: names.length })
         }
         description={
           <>

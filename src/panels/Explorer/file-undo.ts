@@ -30,6 +30,17 @@ export type RedoCreate =
   | { readonly type: 'copy'; readonly src: string }
   | null;
 
+/**
+ * create 的来历:新建 / 复制(粘贴复制、树内拖放复制)/ 导入(外部拖入)。由 redo 推得:复制的 redo 是 copy,外部拖入的是
+ * null(内容未保留)。VSCode undoLabel:新建 "Create {0}"、复制 "Copy {0}"(粘贴为 "Paste {0}")、外部拖入 "Import {0}"。
+ */
+export type CreateSource = 'create' | 'copy' | 'import';
+
+function createSource(entries: readonly CreatedEntry[]): CreateSource {
+  const redo = entries[0]?.redo;
+  return redo === null ? 'import' : redo?.type === 'copy' ? 'copy' : 'create';
+}
+
 export interface CreatedEntry {
   /** 本次新建的最上层项(撤销删它即覆盖整条链)。 */
   readonly path: string;
@@ -79,8 +90,11 @@ export interface FileUndoDeps {
   /** 路径已移走(editor tab / 展开集合 / 剪贴板跟随)。 */
   onMoved: (from: string, to: string) => void;
   refreshDir: (dir: string) => void;
-  /** 撤销新建前确认(撤销新建 = 移到废纸篓,一律确认);unsaved = 其下未保存的编辑器数(确认框同删除确认给出警告);true = 继续。 */
-  confirmUndoCreate: (paths: string[], unsaved: number) => Promise<boolean>;
+  /**
+   * 撤销新建前确认(撤销新建 = 移到废纸篓,一律确认);unsaved = 其下未保存的编辑器数(确认框同删除确认给出警告);
+   * source = 这些项的来历(确认框据此写「撤销新建 / 复制 / 导入」,同 VSCode 的 undoLabel);true = 继续。
+   */
+  confirmUndoCreate: (paths: string[], unsaved: number, source: CreateSource) => Promise<boolean>;
   /** 这些路径下未保存的编辑器数。 */
   countUnsavedUnder: (paths: readonly string[]) => number;
   /** 撤销 / 重做移动前:会顶掉目标路径上未保存的编辑器时确认;false = 不执行(同 batch-transfer)。 */
@@ -223,7 +237,9 @@ async function undoCreate(root: string, op: Extract<FileUndoOp, { kind: 'create'
     if (isFailure(st)) return st;
   }
   // 撤销新建会把文件移进废纸篓:一律先确认(VSCode confirmBeforeUndo),不因「看起来没改过」就静默删除。
-  if (!(await deps.confirmUndoCreate(paths, deps.countUnsavedUnder(paths)))) return { status: 'cancelled' };
+  if (!(await deps.confirmUndoCreate(paths, deps.countUnsavedUnder(paths), createSource(op.entries)))) {
+    return { status: 'cancelled' };
+  }
   const r = await deps.trash(paths);
   if (r.failure) return failure(r.failure.path, r.failure.code, r.failure.message);
   const parent = dirname(paths[0]!);
@@ -353,6 +369,14 @@ export function undoFileOp(root: string, deps: FileUndoDeps): Promise<FileUndoOu
 
 export function redoFileOp(root: string, deps: FileUndoDeps): Promise<FileUndoOutcome> {
   return step(root, deps, false);
+}
+
+/**
+ * 切换工作区根(含关闭文件夹,root = null)时作废其它根的撤销 / 重做栈:VSCode 打开另一文件夹会重载窗口,撤销历史随之清空;
+ * 同 editor.store 切根时作废旧根的最近关闭条目与关闭文件的撤销历史(workspace.store setRoot 的同一触发点)。
+ */
+export function dropFileUndoOutsideRoot(root: string | null): void {
+  for (const key of [...stacksByRoot.keys()]) if (root === null || !pathEquals(key, root)) stacksByRoot.delete(key);
 }
 
 export function __resetFileUndoForTest(): void {

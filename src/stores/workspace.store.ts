@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { useEditorStore } from './editor.store';
+import { dropFileUndoOutsideRoot } from '@/panels/Explorer/file-undo';
 import { isBlankString } from '../lib/blank-string';
 import {
   PATH_STR_MAX,
@@ -123,8 +124,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const settle = () => set((s) => ({ rootSwitchesPending: Math.max(0, s.rootSwitchesPending - 1) }));
       restoring.then(settle, settle);
     }
-    // 切换/关闭 root 时同步清掉 root 外的 file tab,避免旧路径残留误导
+    // 切换/关闭 root 时同步清掉 root 外的 file tab,避免旧路径残留误导;资源管理器旧根的文件操作撤销栈一并作废
     useEditorStore.getState().closeTabsOutsideRoot(normalized);
+    dropFileUndoOutsideRoot(normalized);
     set((s) => {
       if (normalized === null) return s.root === null ? s : { root: null };
       const recentRoots = buildRecentRoots(s.recentRoots, normalized);

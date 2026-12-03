@@ -11,6 +11,7 @@ import {
   undoFileOp,
   type FileUndoDeps,
 } from '../../panels/Explorer/file-undo';
+import { useWorkspaceStore } from '../../stores/workspace.store';
 
 const ROOT = '/ws';
 type Entry = { isDir: boolean; mtimeMs: number; size: number; ino: number; content?: Uint8Array; link?: boolean };
@@ -99,7 +100,7 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
   };
   const moved: Array<[string, string]> = [];
   const refreshed = new Set<string>();
-  const confirm = vi.fn(async (_paths: string[], _unsaved: number) => true);
+  const confirm = vi.fn(async (_paths: string[], _unsaved: number, _source: 'create' | 'copy' | 'import') => true);
   const trash = vi.fn(async (paths: string[]) => {
     for (const p of paths) for (const k of [...files.keys()]) if (k === p || k.startsWith(`${p}/`)) files.delete(k);
     return { removed: paths };
@@ -221,7 +222,7 @@ describe('create(新建 / 粘贴复制 / 外部拖入)撤销与重做', () => {
 
     expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/src' });
     expect(w.confirm).toHaveBeenCalledTimes(1);
-    expect(w.confirm).toHaveBeenCalledWith(['/ws/src/new.ts'], 0);
+    expect(w.confirm).toHaveBeenCalledWith(['/ws/src/new.ts'], 0, 'create');
     expect(w.trash).toHaveBeenCalledWith(['/ws/src/new.ts']);
     expect(w.has('/ws/src/new.ts')).toBe(false);
 
@@ -241,7 +242,7 @@ describe('create(新建 / 粘贴复制 / 外部拖入)撤销与重做', () => {
     createAndRecord(w, '/ws/n.txt', 'file');
     w.confirm.mockResolvedValueOnce(false);
     expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'cancelled' });
-    expect(w.confirm).toHaveBeenCalledWith(['/ws/n.txt'], 0);
+    expect(w.confirm).toHaveBeenCalledWith(['/ws/n.txt'], 0, 'create');
     expect(w.trash).not.toHaveBeenCalled();
     // 仍可再次撤销(这次确认)
     expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
@@ -254,7 +255,7 @@ describe('create(新建 / 粘贴复制 / 外部拖入)撤销与重做', () => {
     w.deps.countUnsavedUnder = (paths) => (paths.includes('/ws/n.txt') ? 1 : 0);
     await undoFileOp(ROOT, w.deps);
     expect(w.confirm).toHaveBeenCalledTimes(1);
-    expect(w.confirm).toHaveBeenCalledWith(['/ws/n.txt'], 1);
+    expect(w.confirm).toHaveBeenCalledWith(['/ws/n.txt'], 1, 'create');
   });
 
   it('新建项已不存在 → 失败 FS_NOT_FOUND,不调删除', async () => {
@@ -270,8 +271,8 @@ describe('create(新建 / 粘贴复制 / 外部拖入)撤销与重做', () => {
     w.put('/ws/a copy.txt', false);
     recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/a copy.txt', redo: { type: 'copy', src: '/ws/a.txt' } }] });
     expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
-    // 撤销粘贴复制同样会把文件移进废纸篓 → 先确认
-    expect(w.confirm).toHaveBeenCalledWith(['/ws/a copy.txt'], 0);
+    // 撤销粘贴复制同样会把文件移进废纸篓 → 先确认;确认框按来源写「撤销复制」(VSCode undoLabel "Copy {0}")
+    expect(w.confirm).toHaveBeenCalledWith(['/ws/a copy.txt'], 0, 'copy');
     expect(await redoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
     expect(w.fs.copy).toHaveBeenCalledWith('/ws/a.txt', '/ws/a copy.txt');
 
@@ -292,6 +293,8 @@ describe('create(新建 / 粘贴复制 / 外部拖入)撤销与重做', () => {
     w.put('/ws/dropped.png', false);
     recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/dropped.png', redo: null }] });
     expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    // 确认框按来源写「撤销导入」(VSCode 外部拖入 undoLabel "Import {0}")
+    expect(w.confirm).toHaveBeenCalledWith(['/ws/dropped.png'], 0, 'import');
     expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
     // 更早的操作仍可撤销
     expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done', reveal: '/ws/b' });
@@ -437,7 +440,7 @@ describe('一次输入嵌套路径的新建(a/b/c.ts)', () => {
     recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/src/na', redo: { type: 'file', rest: 'nb/nc.ts' } }] });
 
     expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/src' });
-    expect(w.confirm).toHaveBeenCalledWith(['/ws/src/na'], 0);
+    expect(w.confirm).toHaveBeenCalledWith(['/ws/src/na'], 0, 'create');
     expect(w.trash).toHaveBeenCalledWith(['/ws/src/na']);
     expect(w.has('/ws/src/na')).toBe(false);
     expect(w.has('/ws/src/na/nb/nc.ts')).toBe(false);
@@ -478,6 +481,29 @@ describe('栈', () => {
     for (let i = 0; i < FILE_UNDO_LIMIT; i++) expect((await undoFileOp(ROOT, w.deps)).status).toBe('done');
     expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
     expect(w.has('/ws/f0')).toBe(true);
+  });
+
+  it('切换工作区根(含关闭文件夹)作废旧根的撤销 / 重做栈(VSCode 换文件夹重载窗口);同一根重设不作废', async () => {
+    useWorkspaceStore.setState({ root: null, recentRoots: [] });
+    const setRoot = (r: string | null) => useWorkspaceStore.getState().setRoot(r);
+    const w = makeWorld({ '/ws/b': 'file', '/ws/d': 'file' });
+    setRoot(ROOT);
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a', to: '/ws/b' }] });
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/c', to: '/ws/d' }] });
+    setRoot(ROOT);
+    expect((await undoFileOp(ROOT, w.deps)).status).toBe('done');
+
+    setRoot('/other');
+    setRoot(ROOT);
+    expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
+    expect(await redoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
+    expect(w.has('/ws/b')).toBe(true);
+
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a', to: '/ws/b' }] });
+    setRoot(null);
+    setRoot(ROOT);
+    expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
+    expect(w.has('/ws/b')).toBe(true);
   });
 
   it('按工作区根分栈', async () => {

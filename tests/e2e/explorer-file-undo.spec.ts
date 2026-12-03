@@ -218,6 +218,8 @@ test('复制粘贴后再删除另一个文件,⌘Z:被删文件按原内容回�
   await readme.press(UNDO);
   const undoCopy = window.getByRole('alertdialog');
   await expect(undoCopy).toContainText('a copy.ts', { timeout: 5_000 });
+  // 标题按来历写「撤销复制」(VSCode undoLabel "Copy {0}"),不写「撤销新建」
+  await expect(undoCopy).toContainText(/撤销复制|Undo copying|복사를 실행 취소/);
   await undoCopy.getByRole('button', { name: TRASH_BUTTON }).click();
   await expect.poll(() => exists(copyPath)).toBe(false);
 });
