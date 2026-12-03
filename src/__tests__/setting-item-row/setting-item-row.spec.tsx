@@ -9,6 +9,7 @@ import {
   type SettingItemSpec,
 } from '../../plugins/registries/SettingItemRegistry';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
+import { notifyLocaleChange, setLocale } from '../../i18n';
 import { flushUserSettings } from '../_helpers/fake-user-settings-main';
 import {
   EDITOR_LINE_HEIGHT,
@@ -924,6 +925,39 @@ describe('SettingItemRow — 数字校验错误播报', () => {
     fireEvent.change(input, { target: { value: '3' } });
     fireEvent.change(input, { target: { value: '2' } });
     expect(announceMock.mock.calls.map((c) => c[0])).toEqual(['值须不小于 8']);
+  });
+
+  // VSCode 只在用户输入(onDidChange)时播:切换语言 / 插件改 min·max 让错误文本变化,但草稿没动 → 不播。
+  it('失焦后保留的非法草稿:切换语言 / 改范围不重播;再键入同一错误不播,改合法后再非法才播', () => {
+    const { container, rerender } = render(<SettingItemRow spec={s} />);
+    const input = container.querySelector('input[type=number]') as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '99' } });
+    fireEvent.blur(input);
+    expect(announceMock).toHaveBeenCalledTimes(1);
+    try {
+      act(() => {
+        setLocale('en');
+        notifyLocaleChange();
+      });
+      expect(container.textContent).toContain('Value must be between 10 and 24.');
+      expect(announceMock).toHaveBeenCalledTimes(1);
+      rerender(<SettingItemRow spec={{ ...s, max: 30 }} />);
+      expect(container.textContent).toContain('Value must be between 10 and 30.');
+      expect(announceMock).toHaveBeenCalledTimes(1);
+
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: '98' } });
+      expect(announceMock).toHaveBeenCalledTimes(1);
+      fireEvent.change(input, { target: { value: '20' } });
+      fireEvent.change(input, { target: { value: '97' } });
+      expect(announceMock).toHaveBeenCalledTimes(2);
+    } finally {
+      act(() => {
+        setLocale('zh');
+        notifyLocaleChange();
+      });
+    }
   });
 });
 

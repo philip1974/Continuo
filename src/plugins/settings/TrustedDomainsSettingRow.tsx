@@ -18,6 +18,9 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
   const title = spec.titleKey ? t(spec.titleKey) : spec.title;
   const description = spec.descriptionKey ? t(spec.descriptionKey) : spec.description;
   const titleId = `setting-title-${spec.id}`;
+  // 同 ValueSettingItemRow(VSCode 行 aria-label 含描述):添加输入框经 aria-describedby 读到描述。本行无 override / 「已修改」;
+  // 列表项的移除按钮不引用(VSCode 列表 widget 行的 aria-label 只读该项,不带设置描述)。
+  const descriptionId = `setting-description-${spec.id}`;
   const [defaults, setDefaults] = useState<readonly string[]>([]);
   const [user, setUser] = useState<readonly string[]>([]);
   // 读盘失败:本次修改存不下来(main 判定),在列表上方写明
@@ -114,7 +117,11 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
               </code>
             </Badge>
           </div>
-          {description && <div className="mt-1 text-xs text-fg-muted">{description}</div>}
+          {description && (
+            <div id={descriptionId} className="mt-1 text-xs text-fg-muted">
+              {description}
+            </div>
+          )}
         </div>
         <div className="flex w-80 min-w-0 max-w-full shrink-0 flex-col gap-2">
           {persistBlocked && (
@@ -154,6 +161,7 @@ export function TrustedDomainsSettingRow({ spec }: { readonly spec: SettingItemS
               type="text"
               size="sm"
               aria-label={t('settings.trusted_domains.input_label')}
+              aria-describedby={description ? descriptionId : undefined}
               placeholder={t('settings.trusted_domains.placeholder')}
               maxLength={TRUSTED_DOMAIN_MAX_LEN}
               value={draft}

@@ -135,6 +135,19 @@ describe('设置页「受信任的域」', () => {
   });
 });
 
+// 同 SettingItemRow(VSCode 行 aria-label 含描述):描述带 id,添加输入框经 aria-describedby 读到描述。
+describe('设置页「受信任的域」— 描述与控件关联', () => {
+  it('描述行带 id,添加输入框 aria-describedby 引用它', async () => {
+    const { container } = render(<TrustedDomainsSettingRow spec={WORKBENCH_TRUSTED_DOMAINS} />);
+    await screen.findByText('https://saved.test');
+    const input = screen.getByRole('textbox', { name: t('settings.trusted_domains.input_label') });
+    const ids = (input.getAttribute('aria-describedby') ?? '').split(' ').filter((id) => id !== '');
+    expect(ids.map((id) => container.ownerDocument.getElementById(id)?.textContent)).toEqual([
+      t(WORKBENCH_TRUSTED_DOMAINS.descriptionKey!),
+    ]);
+  });
+});
+
 describe('命令「管理受信任的域」', () => {
   it('打开设置并以 @id:workbench.trustedDomains 过滤', async () => {
     const toggle = await import('../../lib/toggle-settings-panel');

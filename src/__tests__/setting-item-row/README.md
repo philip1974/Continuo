@@ -63,7 +63,7 @@
 - 失焦 / Enter 时合法草稿丢弃,回显规整后的值
 - 校验错误播报(VSCode settingsTree `renderValidations`:用户输入时 `aria.status`,渲染初始值不播):键入导致出现新的错误
   (或错误文本变化)时经 `src/lib/announce.ts` polite 播报错误文本;挂载 / 初始值不播;同一错误继续键入不重播,改成合法后再
-  出错重新播。刻意差异:VSCode 每次输入都播且前缀「Validation Error.」,此处只播错误文本(提示本身已说明允许范围)
+  出错重新播。只在草稿文本变化(用户输入)时播:失焦后保留的非法草稿在切换界面语言 / 插件改 min·max 时错误文本变化,不播。刻意差异:VSCode 每次输入都播且前缀「Validation Error.」,此处只播错误文本(提示本身已说明允许范围)
 
 ### 描述与控件关联(VSCode 行 aria-label `ariaLabelSections`:标题. 已修改. 描述)
 

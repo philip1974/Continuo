@@ -242,15 +242,17 @@ function ValueSettingItemRow({
       ? numberRangeError(spec, parseSettingNumber(inputDraft.draftText), t)
       : null;
   // 用户键入出现新的校验错误(或错误文本变化)时播报(VSCode settingsTree renderValidations:输入时 aria.status(错误),
-  // 渲染初始值不播)。错误只来自键入的草稿,挂载时为 null;同一错误继续键入不重播(VSCode 每键都播)。
+  // 渲染初始值不播)。错误只来自键入的草稿,挂载时为 null;同一错误继续键入不重播(VSCode 每键都播)。只在草稿文本变化时播:
+  // 切换语言 / 插件改 min·max 让失焦后保留的非法草稿的错误文本变了,但不是用户输入,不播。
   const rowRef = useRef<HTMLDivElement>(null);
-  const announcedErrorRef = useRef<string | null>(null);
+  const lastValidationRef = useRef<{ error: string | null; text: string | null }>({ error: null, text: null });
   useEffect(() => {
-    if (numberError !== null && numberError !== announcedErrorRef.current) {
+    const last = lastValidationRef.current;
+    if (numberError !== null && numberError !== last.error && inputDraft.draftText !== last.text) {
       announce(numberError, { doc: rowRef.current?.ownerDocument });
     }
-    announcedErrorRef.current = numberError;
-  }, [numberError]);
+    lastValidationRef.current = { error: numberError, text: inputDraft.draftText };
+  }, [numberError, inputDraft.draftText]);
   // values 中存在 override → 显示 reset;undefined 表示走 default,无需 reset。防抖中按待提交值判断(提交时改回
   // 默认值即重置),不必等一秒才亮起;点重置时输入框先失焦提交草稿,再重置。
   const isOverridden =
