@@ -8,12 +8,20 @@ import type { Extension } from '@codemirror/state';
 import { EditorView, scrollPastEnd } from '@codemirror/view';
 
 /**
+ * 行号栏至少 5 位数字宽(VSCode editor.lineNumbersMinChars 默认 5,editorOptions.ts:宽 = max(位数, 5) × 数字宽):否则 9 → 10、
+ * 99 → 100 行时行号栏变宽、正文整体右移。按 ch(数字 0 的宽)计,随字体 / 字号 / 缩放;8px = CodeMirror 行号元素左右内边距
+ *(基础主题 0 3px 0 5px,border-box)。CodeEditor 的布局主题与下方共享主题共用。
+ */
+export const LINE_NUMBERS_MIN_WIDTH = { '.cm-lineNumbers .cm-gutterElement': { minWidth: 'calc(5ch + 8px)' } } as const;
+
+/**
  * 行高取 --wm-editor-line-height;.cm-editor 带 cm-no-gutters(editor.lineNumbers=false)时只隐藏行号 gutter(其它 gutter 照常,
  * 同 VSCode lineNumbers: off)。模块级常量:EditorView.theme 每次调用都新增一份不卸载的 StyleModule。
  */
 export const EDITOR_LINE_LAYOUT_THEME: Extension = EditorView.theme({
   '.cm-scroller': { lineHeight: 'var(--wm-editor-line-height, 1.4)' },
   '&.cm-no-gutters .cm-lineNumbers': { display: 'none !important' },
+  ...LINE_NUMBERS_MIN_WIDTH,
 });
 
 /** editor.lineNumbers=false → .cm-editor 带 cm-no-gutters(EDITOR_LINE_LAYOUT_THEME 据此隐藏行号)。 */

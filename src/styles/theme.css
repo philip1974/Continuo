@@ -58,6 +58,8 @@
   /* 代码编辑器选区底(CodeEditor / Markdown 源码模式 / 冲突比较;MD3 无对应槽)。原 primary 28% 叠 surface 后注释只有 3.78、
    * 变量名 3.53;primary 16%:注释 4.57 / 关键字 4.75 / 变量名 4.27,选区对 surface 1.26 仍可辨。 */
   --md-editor-selection: rgba(103, 80, 164, 0.16);
+  /* 编辑器未获焦时的选区底(VSCode editor.inactiveSelectionBackground light = selectionBackground 透明度 × 0.5)。 */
+  --md-editor-selection-inactive: rgba(103, 80, 164, 0.08);
 
   /* 次要弱化文字(MD3 无对应槽)。大量用作 10–12px 正文,须对 surface / container / container-high
    * ≥ 4.5:1(5.91 / 5.21 / 4.94);亮色 --md-outline(#79747e)在 container-low 上只有 4.14,故另取。 */
@@ -166,6 +168,8 @@
   /* 代码编辑器选区底:原 primary(淡天蓝)28% 叠 surface 后注释 2.62 / 变量名 2.97;改 primary-container(royal blue,同 VSCode
    * Dark Modern 选区 #264f78 的深蓝)35%:注释 4.66 / 关键字 4.38 / 变量名 4.03 / 正文 10.01,选区对 surface 1.44。 */
   --md-editor-selection: rgba(37, 99, 235, 0.35);
+  /* 未获焦选区:VSCode editor.inactiveSelectionBackground dark = selectionBackground 透明度 × 0.5 */
+  --md-editor-selection-inactive: rgba(37, 99, 235, 0.175);
 
   /* 次要弱化文字(MD3 无对应槽,取 --md-outline 同值):对 surface / panel / hover 5.85 / 5.19 / 4.52。
    * 原 #6c6f7e 在 panel 上仅 3.30、hover 上 2.87。 */
@@ -260,6 +264,8 @@
   /* 编辑器选区:contrastActiveBorder 15% 淡底(另由 high-contrast.css 画边框);不用 VSCode 的不透明选区底 —— CodeMirror 选区层
    * 在文字下方,改不了选中文字的颜色。 */
   --md-editor-selection: rgba(243, 133, 24, 0.15);
+  /* 未获焦选区:VSCode editor.inactiveSelectionBackground hcDark = selectionBackground 透明度 × 0.7(边框照旧) */
+  --md-editor-selection-inactive: rgba(243, 133, 24, 0.105);
 
   --md-fg-dim: #c8c8c8;
   --md-rating: #ffd370;
@@ -334,6 +340,8 @@
   --md-debug-exec-marker: #895503;
 
   --md-editor-selection: rgba(0, 107, 189, 0.15);
+  /* 未获焦选区:VSCode editor.inactiveSelectionBackground hcLight = selectionBackground 透明度 × 0.5(边框照旧) */
+  --md-editor-selection-inactive: rgba(0, 107, 189, 0.075);
 
   --md-fg-dim: #454545;
   --md-rating: #634000;

@@ -10,12 +10,15 @@
   underline-thin,默认 line)、`cursorWidth`(默认 0,「cursorStyle 为 line 时的宽度」)、`cursorBlinking`(blink / smooth / phase /
   expand / solid,默认 blink)。
 - `src/vs/editor/browser/viewParts/viewCursors/viewCursor.ts`:line 宽 = `cursorWidth > 0 ? cursorWidth : 2`,且不超过半角字符宽;
-  line-thin 1px;block / block-outline / underline* 占一个字符宽,underline 2px、underline-thin 1px;block 是实心光标色块
-  (`editorCursor.foreground`),块内以背景色(`editorCursor.background`,缺省编辑器背景)重画光标下的字,块宽随字。
+  line-thin 1px;block / block-outline / underline* 宽度取光标后那个字的实际宽(全角字占整字宽;制表符 / 宽度 < 1 退回半角宽),
+  underline 2px、underline-thin 1px;block 是实心光标色块(`editorCursor.foreground`),块内以背景色(`editorCursor.background`,
+  缺省编辑器背景)重画光标下的字。
 - `viewCursors.css`:smooth / phase / expand 关键帧(0.5s alternate);blink 亮 / 灭各 500ms;solid 不闪。
 
-**刻意差异**:block 由自己的光标层画(`--md-on-surface` 实心块 + `--md-surface` 重画的字;CodeMirror 光标元素不含文字,它自己的
-光标在 block 下透明、仍留在 DOM),重画的字不带语法样式(粗 / 斜体),行尾 / 空白画一个半角宽的空块;强制颜色下 CanvasText 块 + Canvas 字;闪烁不随光标移动重新开始;Markdown 编辑模式(ProseMirror 原生光标)只同步 `caret-shape`(竖线 / 块 / 下划线)
+**刻意差异**:非竖线样式(block / block-outline / underline / underline-thin)由自己的光标层画,块内放光标后的字撑出宽度
+(CodeMirror 光标元素不含文字,它自己的光标在这些样式下透明、仍留在 DOM;第 199 轮前空心块 / 下划线固定 `1ch`,全角字上只有半角宽);
+block 为 `--md-on-surface` 实心块 + `--md-surface` 重画的字,block-outline 为内缩 1px outline(不占宽度)、underline* 为底边,两者块内字透明;
+重画的字不带语法样式(粗 / 斜体),行尾 / 空白(含 tab)画一个半角宽的块;强制颜色下 CanvasText 块 + Canvas 字;闪烁不随光标移动重新开始;Markdown 编辑模式(ProseMirror 原生光标)只同步 `caret-shape`(竖线 / 块 / 下划线)
 与 `caret-animation`(solid = 不闪烁),宽度与平滑类动画原生光标做不到。
 
 ## 模块
@@ -34,7 +37,7 @@
 ## 关键行为
 
 1. 三个设置:VSCode 同 id / 取值 / 默认值,编辑器 tab 注册,选项与说明三语。
-2. 竖线宽度:cursorWidth 0 → 2px,n → npx(不超过 1ch);细竖线 1px;块类 / 下划线类 → 一个字符宽。
+2. 竖线宽度:cursorWidth 0 → 2px,n → npx(不超过 1ch);细竖线 1px;块类 / 下划线类 → 光标后的字宽(最小一个半角宽)。
 3. 真实 CodeMirror:默认光标规则是 2px(不再是 1.2px);block 实心色块 + 块内背景色字(亮 / 暗 / 高对比度主题下块与底色、
    字与块对比度都 ≥ 3:1;此前白底差值混合在亮色主题下与底色混不到一起,空位几乎看不见);underline 2px 底边;闪烁周期 1000ms,solid → 0(不闪);
    smooth / phase / expand 用各自关键帧。
@@ -43,5 +46,6 @@
 
 ## e2e
 
-`tests/e2e/presentation-mode.spec.ts`:代码编辑器光标 2px;改 cursorWidth 3 → 3px;改样式 underline → 2px 底边、无左边框;
+`tests/e2e/presentation-mode.spec.ts`:代码编辑器光标 2px;改 cursorWidth 3 → 3px;改样式 underline → 光标层 2px 底边、CodeMirror 光标无左边框;
 block 在亮 / 暗 / 高对比度主题下像素采样:行尾空位的块与底色、块内字与块的对比度 ≥ 3:1。
+`tests/e2e/editor-gutter-selection-cursor.spec.ts`:underline / block-outline 在「文」前宽 = 「文」字宽、在 `a` 前 = `a` 字宽。

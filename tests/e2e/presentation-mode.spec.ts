@@ -148,9 +148,11 @@ test('放大编辑器字体只临时放大(不改设置);线形光标默认 2px'
   await main.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.cursorWidth', 3));
   await expect.poll(() => cursor.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('3px');
   await main.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.cursorStyle', 'underline'));
+  // underline 由光标层画(宽随字);CodeMirror 自己的光标无左边框
+  await expect.poll(() => cursor.evaluate((el) => getComputedStyle(el).borderLeftStyle)).toBe('none');
   await expect
-    .poll(() => cursor.evaluate((el) => [getComputedStyle(el).borderBottomWidth, getComputedStyle(el).borderLeftStyle]))
-    .toEqual(['2px', 'none']);
+    .poll(() => main.locator('.cm-blockCursor-primary').evaluate((el) => getComputedStyle(el).borderBottomWidth))
+    .toBe('2px');
 });
 
 test('隐藏状态栏 / 活动栏(命令 + 外观菜单),重启后保持;命令面板列出最大化编辑器组与切换全屏(带键位)', async () => {

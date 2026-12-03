@@ -119,7 +119,7 @@ import { clearEditorSelectionStatus, selectionStatusOf, setEditorSelectionStatus
 import { codeEditorContextMenuMarker } from './codemirror-context-menu';
 import { editorGuides, type EditorGuidesOptions } from './codemirror-editor-guides';
 import { editorWordWrap } from './codemirror-wrapping-indent';
-import { editorScrollPastEnd } from './editor-line-layout';
+import { editorScrollPastEnd, LINE_NUMBERS_MIN_WIDTH } from './editor-line-layout';
 import { goToDefinitionExtension } from './codemirror-go-to-definition';
 import { markdownPathCompletion } from './codemirror-markdown-path-completion';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
@@ -399,6 +399,8 @@ const CODE_EDITOR_LAYOUT_THEME: Extension = EditorView.theme({
   // editor.lineNumbers=false 时(.cm-editor 带 .cm-no-gutters)只隐藏行号:VSCode lineNumbers: off 同样只去掉行号,
   // 折叠控件(editor.folding)与断点所在的 glyph margin 是独立选项,照常显示。
   '&.cm-no-gutters .cm-lineNumbers': { display: 'none !important' },
+  // 行号栏至少 5 位数字宽(VSCode lineNumbersMinChars 5;行数跨 9 → 10、99 → 100 时正文不横移)
+  ...LINE_NUMBERS_MIN_WIDTH,
 });
 
 // ── 同一文档的多个视图(拆在多个编辑器组)────────────────────────

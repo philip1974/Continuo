@@ -22,6 +22,8 @@ import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window
 
 /** 选区底:theme.css 的 --md-editor-selection(两主题各取值,保证注释 / 关键字等语法色叠选区后的对比度,见该 token 注释)。 */
 const SELECTION = 'var(--md-editor-selection)';
+/** 编辑器未获焦时的选区底(VSCode editor.inactiveSelectionBackground = selectionBackground 降透明度,见 theme.css 该槽位)。 */
+const SELECTION_INACTIVE = 'var(--md-editor-selection-inactive)';
 /** 查找的当前匹配:主色 28%(与 Markdown 编辑器的当前匹配同色,见 milkdown-font-override.css)。 */
 const SEARCH_CURRENT = 'color-mix(in srgb, var(--md-primary) 28%, transparent)';
 /** 当前行底色(VSCode editor.lineHighlightBackground)。 */
@@ -47,8 +49,10 @@ function chromeTheme(dark: boolean): Extension {
       '.cm-scroller': { fontFamily: 'var(--wm-editor-font-family, var(--wm-font-mono))' },
       '.cm-content': { caretColor: 'var(--md-on-surface)' },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--md-on-surface)' },
-      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
-        { backgroundColor: SELECTION },
+      // 选区:获焦用 editor.selectionBackground,未获焦用更淡的 editor.inactiveSelectionBackground(VSCode selections.css:
+      // `.focused .selected-text` 与 `.selected-text`)。原生 ::selection 被 drawSelection 隐去,只在获焦时可能出现。
+      '.cm-selectionBackground': { backgroundColor: SELECTION_INACTIVE },
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection': { backgroundColor: SELECTION },
       // 当前行底色只在所有选区都为空时画(VSCode currentLineHighlight _shouldRenderInContent;条件见 activeLineSelectionGate),
       // Markdown 代码块另须获焦且可编辑(cm-noActiveLine,见 codeBlockActiveLineGate);高对比度不画底色、改画边框(high-contrast.css)。
       // 条件只决定画不画,不靠「有选区时刷成透明」(条件全包在 :where() 里)。

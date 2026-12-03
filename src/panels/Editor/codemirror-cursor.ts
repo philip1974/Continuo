@@ -5,8 +5,9 @@
 //     line-thin 1px;block / block-outline / underline / underline-thin 占一个字符宽,underline 2px、underline-thin 1px;
 //   src/vs/editor/browser/viewParts/viewCursors/viewCursors.css —— smooth / phase / expand 的关键帧(0.5s alternate)。
 //   viewCursor.ts block:实心光标色块(editorCursor.foreground),块内以背景色(editorCursor.background,缺省编辑器背景)重画光标下的字,
-//     块宽 = 该字宽(行尾 / 空白取一个半角字宽)。
-// 刻意差异:block 由本模块自己的光标层(blockCursorLayer)绘制(CodeMirror 光标元素不含文字;它自己的光标在 block 下透明,仍留在 DOM),
+//     块宽 = 该字宽(行尾 / 空白取一个半角字宽);block-outline / underline / underline-thin 同样取该字宽(全角字上占整个字宽)。
+// 刻意差异:非竖线样式由本模块自己的光标层(blockCursorLayer)绘制(CodeMirror 光标元素不含文字;它自己的光标在这些样式下透明,仍留在 DOM;
+// block-outline / underline 块内的字透明,只撑宽度),
 // 重画的字不带语法样式(粗 / 斜体);强制颜色(Windows 高对比度)下用 CanvasText 块 + Canvas 字;闪烁以 1s 为一个完整周期循环(VSCode 0.5s alternate
 // 等价;不随光标移动重新开始 —— VSCode 输入时重置闪烁);Markdown 编辑模式(原生光标)只同步形状与是否闪烁(nativeCaretStyle)。BDD: src/__tests__/editor-cursor-options/
 
@@ -133,30 +134,39 @@ function shapeRules(style: EditorCursorStyle, width: number): ThemeSpec {
     const w = `min(${line}px, 1ch)`;
     return { [CURSOR]: { borderLeftWidth: w, marginLeft: `calc(${w} / -2)` } };
   }
-  const box = { borderLeft: 'none', marginLeft: '0', width: '1ch', boxSizing: 'border-box' };
+  // 非竖线样式:CodeMirror 自己的光标透明(仍留在 DOM 供定位 / 计数),由 blockCursorLayer 画光标块,块宽 = 块内光标后的那个字
+  //(VSCode viewCursor 非竖线样式宽度取该字实际宽,如 CJK 全角;行尾 / 空白 / tab 取一个半角宽)
+  const box = { borderLeft: 'none', marginLeft: '0', width: '1ch', boxSizing: 'border-box', backgroundColor: 'transparent' };
+  const shown = { [`&.cm-focused > .cm-scroller > .cm-cursorLayer .${BLOCK_CLASS}`]: { display: 'block' } };
+  const cell = { display: 'none', minWidth: '1ch', whiteSpace: 'pre', boxSizing: 'border-box' };
   switch (style) {
     case 'block':
       return {
-        // CodeMirror 自己的光标透明(仍留在 DOM 供定位 / 计数),由 blockCursorLayer 画实心块 + 块内重画的字(VSCode viewCursor)
-        [CURSOR]: { ...box, backgroundColor: 'transparent' },
-        [BLOCK]: {
-          display: 'none',
-          minWidth: '1ch',
-          whiteSpace: 'pre',
-          backgroundColor: 'var(--md-on-surface)',
-          color: 'var(--md-surface)',
-        },
-        [`&.cm-focused > .cm-scroller > .cm-cursorLayer .${BLOCK_CLASS}`]: { display: 'block' },
+        [CURSOR]: box,
+        // 实心块 + 块内以背景色重画的字
+        [BLOCK]: { ...cell, backgroundColor: 'var(--md-on-surface)', color: 'var(--md-surface)' },
+        ...shown,
         // 强制颜色:系统色块 + 反色字(不让系统把背景抹成 Canvas)
         '@media (forced-colors: active)': {
           [BLOCK]: { forcedColorAdjust: 'none', backgroundColor: 'CanvasText', color: 'Canvas' },
         },
       };
     case 'block-outline':
-      return { [CURSOR]: { ...box, border: '1px solid var(--md-on-surface)' } };
     case 'underline':
-    case 'underline-thin':
-      return { [CURSOR]: { ...box, borderBottom: `${style === 'underline' ? 2 : 1}px solid var(--md-on-surface)` } };
+    case 'underline-thin': {
+      // 块内的字只用来撑出宽度(透明,不重画);外框用内缩的 outline(不占宽度,块宽 = 字宽)
+      const border: Record<string, string> =
+        style === 'block-outline'
+          ? { outline: '1px solid var(--md-on-surface)', outlineOffset: '-1px' }
+          : { borderBottom: `${style === 'underline' ? 2 : 1}px solid var(--md-on-surface)` };
+      return {
+        [CURSOR]: box,
+        [BLOCK]: { ...cell, color: 'transparent', ...border },
+        ...shown,
+        // 强制颜色会把字色强制成 CanvasText:不让系统改,边框用 CanvasText
+        '@media (forced-colors: active)': { [BLOCK]: { forcedColorAdjust: 'none', borderColor: 'CanvasText', outlineColor: 'CanvasText' } },
+      };
+    }
     default:
       return {};
   }
@@ -210,7 +220,7 @@ export function editorCursor(o: EditorCursorOptions): Extension {
     ext = [
       drawSelection({ cursorBlinkRate: blinkRate }),
       EditorView.theme(cursorThemeSpec(o)),
-      o.style === 'block' ? blockCursorLayer(blinkRate) : [],
+      lineCursorWidthPx(o.style, o.width) === null ? blockCursorLayer(blinkRate) : [],
     ];
     cache.set(key, ext);
   }

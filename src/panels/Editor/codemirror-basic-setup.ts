@@ -38,6 +38,7 @@ import {
 import { pickedCompletion } from '@codemirror/autocomplete';
 import { bracketMatching } from '@codemirror/language';
 import { bracketMatchingHighlight } from './codemirror-bracket-matching';
+import { isCodeMirrorActiveLineGutter, mainCursorLineGutter } from './codemirror-active-line-gutter';
 import { ROUTED_KEYMAP_COMMANDS } from './codemirror-text-commands';
 import { lineNumberSelect } from './codemirror-line-number-select';
 import { unicodeHighlight } from './codemirror-unicode-highlight';
@@ -172,6 +173,11 @@ function buildBasicSetup(): Extension {
     // 选区高亮换成按原文匹配的同款(CodeMirror 的按 NFKD:选中 e 会高亮 é;BDD: src/__tests__/editor-occurrences-highlight/)
     if (isCodeMirrorSelectionMatch(ext)) {
       out.push(selectionMatchHighlight());
+      continue;
+    }
+    // 当前行号只标主光标行(VSCode lineNumbers.ts;BDD: src/__tests__/code-editor-theme/)
+    if (isCodeMirrorActiveLineGutter(ext)) {
+      out.push(mainCursorLineGutter);
       continue;
     }
     if (isRectangularSelection(ext)) {

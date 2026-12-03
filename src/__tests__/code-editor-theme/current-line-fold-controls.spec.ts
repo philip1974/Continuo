@@ -11,6 +11,7 @@ import { javascript } from '@codemirror/lang-javascript';
 import { afterEach, describe, expect, it } from 'vitest';
 import { codeEditorTheme, markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { foldClosedGutterClass } from '../../panels/Editor/codemirror-fold-controls';
+import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
 import { mergeConflicts } from '../../panels/Editor/codemirror-merge-conflict';
 import { debugDecorationsExtension } from '../../panels/Editor/decorations/debug-decorations';
 import { conflictDiffTheme } from '../../panels/Editor/ConflictDiffPanel';
@@ -85,6 +86,30 @@ describe('当前行:所有选区为空时才画内容区底色(VSCode currentLin
     expect(bodies.length).toBeGreaterThan(0); // 亮 / 暗各注入一份
     for (const b of bodies) expect(b).toMatch(/background-color: transparent/);
     expect(css).not.toMatch(/\.cm-activeLineGutter\s*\{[^}]*--md-state-hover/);
+  });
+
+  it('多光标:只有主光标所在行的行号高亮(VSCode lineNumbers.ts 只取主光标),内容区当前行仍按所有光标', () => {
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: DOC,
+        extensions: [codeEditorBasicSetup, codeEditorTheme('dark'), EditorState.allowMultipleSelections.of(true)],
+      }),
+    });
+    views.push(view);
+    const activeNumbers = () =>
+      [...view.dom.querySelectorAll('.cm-lineNumbers .cm-activeLineGutter')].map((el) => el.textContent);
+    // 主光标在第 4 行,另有光标在第 1、2 行
+    view.dispatch({
+      selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(16), EditorSelection.cursor(30)], 2),
+    });
+    expect(activeNumbers()).toEqual(['4']);
+    expect(view.dom.querySelectorAll('.cm-activeLine')).toHaveLength(3);
+    // 主光标换到第 1 行
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(30)], 0) });
+    expect(activeNumbers()).toEqual(['1']);
   });
 
 });

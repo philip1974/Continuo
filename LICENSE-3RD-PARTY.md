@@ -167,6 +167,7 @@ Code copied from <https://github.com/codemirror/commands> (`@codemirror/commands
 Code ported from <https://github.com/codemirror/view> (`@codemirror/view`, © Marijn Haverbeke and others). Full license text: [MIT License text (CodeMirror)](#mit-license-text-codemirror).
 
 - `src/panels/Editor/codemirror-column-select.ts` — the column-selection mouse style (`rectangleSelectionStyle`, `getPos`, `absoluteColumn`) ported from `src/rectangular-selection.ts`.
+- `src/panels/Editor/codemirror-active-line-gutter.ts` — the active line gutter marker (`activeLineGutterMarker`, `activeLineGutterHighlighter`) ported from `src/gutter.ts`, changed to mark only the main cursor's line.
 
 ## vscode-logfile-highlighter · MIT License
 

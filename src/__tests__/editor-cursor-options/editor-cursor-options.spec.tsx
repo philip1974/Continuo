@@ -108,7 +108,7 @@ describe('CodeMirror 光标扩展', () => {
     expect(JSON.stringify(spec)).not.toContain('mixBlendMode');
     mount(opts({ style: 'block' }));
     expect(cssText()).not.toContain('mix-blend-mode');
-    // 只有 block 才挂自己的光标层(编辑器里多一个 cm-cursorLayer)
+    // 非竖线样式才挂自己的光标层(编辑器里多一个 cm-cursorLayer)
     const layers = (o: EditorCursorOptions) => mount(o).dom.querySelectorAll('.cm-cursorLayer').length;
     expect(layers(opts({ style: 'block' }))).toBe(layers(opts()) + 1);
   });
@@ -125,11 +125,26 @@ describe('CodeMirror 光标扩展', () => {
     expect(blockCursorGlyph(state, 9)).toBe('');
   });
 
-  it('underline 2px 底边、underline-thin 1px、block-outline 1px 框,都无左边框、一个字符宽', () => {
-    expect(cursorThemeSpec(opts({ style: 'underline' }))[C]).toMatchObject({ borderLeft: 'none', width: '1ch', borderBottom: '2px solid var(--md-on-surface)' });
-    expect(cursorThemeSpec(opts({ style: 'underline-thin' }))[C]).toMatchObject({ borderBottom: '1px solid var(--md-on-surface)' });
-    expect(cursorThemeSpec(opts({ style: 'block-outline' }))[C]).toMatchObject({ width: '1ch', border: '1px solid var(--md-on-surface)' });
+  it('underline 2px 底边、underline-thin 1px、block-outline 1px 框:与 block 同由光标层画、宽度随光标后的字(全角字占整字宽,VSCode viewCursor),块内字透明;CodeMirror 自己的光标透明', () => {
+    const B = '.cm-cursorLayer .cm-blockCursor';
+    const borders = {
+      underline: { borderBottom: '2px solid var(--md-on-surface)' },
+      'underline-thin': { borderBottom: '1px solid var(--md-on-surface)' },
+      // 外框不占宽度(块宽 = 字宽)
+      'block-outline': { outline: '1px solid var(--md-on-surface)', outlineOffset: '-1px' },
+    } as const;
+    const layers = (o: EditorCursorOptions) => mount(o).dom.querySelectorAll('.cm-cursorLayer').length;
+    for (const style of ['underline', 'underline-thin', 'block-outline'] as const) {
+      const spec = cursorThemeSpec(opts({ style }));
+      expect(spec[C], style).toMatchObject({ borderLeft: 'none', backgroundColor: 'transparent' });
+      expect(JSON.stringify(spec[C]), style).not.toMatch(/border(Bottom|":)/);
+      // 最小一个半角宽(行尾 / 空白 / tab),块内放光标后的字撑宽(blockCursorGlyph),字透明
+      expect(spec[B], style).toMatchObject({ display: 'none', minWidth: '1ch', whiteSpace: 'pre', color: 'transparent', ...borders[style] });
+      expect(spec['&.cm-focused > .cm-scroller > .cm-cursorLayer .cm-blockCursor'], style).toEqual({ display: 'block' });
+      expect(layers(opts({ style })), style).toBe(layers(opts()) + 1);
+    }
     expect(cursorThemeSpec(opts({ style: 'line-thin' }))[C]).toMatchObject({ borderLeftWidth: 'min(1px, 1ch)' });
+    expect(layers(opts({ style: 'line-thin' }))).toBe(layers(opts()));
   });
 
   it('smooth / phase / expand 用各自关键帧(expand 作用在光标上、层不闪);blink 用 CodeMirror 自带', () => {

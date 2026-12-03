@@ -12,6 +12,7 @@ import { tags } from '@lezer/highlight';
 import { autocompletion } from '@codemirror/autocomplete';
 import { CodeEditor, pickLanguage } from '../../panels/Editor/CodeEditor';
 import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
+import { EDITOR_LINE_LAYOUT_THEME } from '../../panels/Editor/editor-line-layout';
 import { ThemeContext } from '../../theme/ThemeProvider';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
@@ -307,6 +308,74 @@ describe('Markdown 编辑模式代码块主题', () => {
     } finally {
       view.destroy();
       parent.remove();
+    }
+  });
+});
+
+describe('行号栏最小宽度(VSCode editor.lineNumbersMinChars 默认 5)', () => {
+  const minWidthOf = (view: EditorView) =>
+    getComputedStyle(view.dom.querySelector<HTMLElement>('.cm-lineNumbers .cm-gutterElement')!).minWidth;
+
+  it('代码编辑器(含 Markdown 源码):行号元素至少 5 位数字宽 + 左右内边距(按 ch,随字体 / 缩放)', async () => {
+    expect(minWidthOf(await mount('dark'))).toBe('calc(5ch + 8px)');
+    cleanup();
+    expect(minWidthOf(await mount('light', 'README.md', '# a\n'))).toBe('calc(5ch + 8px)');
+  });
+
+  it('冲突比较 / 搜索编辑器共用的行布局主题同样', () => {
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: 'a\nb', extensions: [lineNumbers(), EDITOR_LINE_LAYOUT_THEME] }),
+    });
+    try {
+      expect(minWidthOf(view)).toBe('calc(5ch + 8px)');
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+});
+
+describe('未获焦选区(VSCode editor.inactiveSelectionBackground)', () => {
+  /**
+   * 本编辑器主题(编辑器根上的 ͼ 类)里选择器 = `.<主题类><rest>` 的规则的声明。jsdom 的计算样式不按优先级层叠,
+   * 故直接读规则(真实层叠见 e2e editor-inactive-selection)。
+   */
+  function themeDeclarations(view: EditorView, rest: string): string[] {
+    const classes = [...view.dom.classList].filter((c) => c.startsWith('ͼ'));
+    const out: string[] = [];
+    for (const m of injectedCss().matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = m[1]!.split(',').map((s) => s.trim().replace(/\s+/g, ' '));
+      if (selectors.some((s) => classes.some((c) => s === `.${c}${rest}`))) out.push(m[2]!);
+    }
+    return out;
+  }
+
+  it.each(['dark', 'light'] as const)('%s:获焦取 --md-editor-selection,未获焦取更淡的 --md-editor-selection-inactive', async (theme) => {
+    const view = await mount(theme);
+    const focused = themeDeclarations(view, '.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground');
+    const unfocused = themeDeclarations(view, ' .cm-selectionBackground');
+    expect(focused.join()).toMatch(/background-color: var\(--md-editor-selection\)/);
+    expect(focused.join()).not.toContain('inactive');
+    expect(unfocused.join()).toMatch(/background-color: var\(--md-editor-selection-inactive\)/);
+    expect(unfocused.join()).not.toMatch(/var\(--md-editor-selection\)/);
+  });
+
+  it('四套主题都给值:未获焦 = 选区色同色、透明度 × 0.5(高对比度深 × 0.7,同 VSCode 默认)', () => {
+    const css = readFileSync(join(__dirname, '../../styles/theme.css'), 'utf-8');
+    const rgba = (body: string, name: string) => {
+      const m = body.match(new RegExp(`${name}:\\s*rgba\\((\\d+), (\\d+), (\\d+), ([\\d.]+)\\);`));
+      if (!m) throw new Error(`missing ${name}`);
+      return m.slice(1).map(Number);
+    };
+    for (const [sel, factor] of [[':root', 0.5], ['.dark', 0.5], ['.hc-black', 0.7], ['.hc-light', 0.5]] as const) {
+      const body = css.match(new RegExp(`(?:^|\\n)${sel.replace('.', '\\.')}\\s*\\{([\\s\\S]*?)\\n\\}`))?.[1] ?? '';
+      const active = rgba(body, '--md-editor-selection');
+      const inactive = rgba(body, '--md-editor-selection-inactive');
+      expect(inactive.slice(0, 3), sel).toEqual(active.slice(0, 3));
+      expect(inactive[3], sel).toBeCloseTo(active[3]! * factor, 5);
     }
   });
 });
