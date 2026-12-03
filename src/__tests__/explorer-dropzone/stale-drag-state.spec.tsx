@@ -187,7 +187,7 @@ describe('FolderTree · 树内拖动结束后不留残留状态', () => {
 });
 
 describe('FolderTree · Finder 拖动经过树但没在树上放下 → 键盘导航照常', () => {
-  // 库对 Finder 拖动只在行 dragover 写 dnd(落点),离开行只清落点、对象仍非空;而库的 ↑ / ↓ 与 tree-keyboard 的选中跟随 /
+  // 库对 Finder 拖动只在行 dragover 写 dnd(落点),离开行只清落点、对象仍非空;而库的 ↑ / ↓ 与 tree-keyboard 的
   // PageUp / PageDown 都以 dnd 非空判断「拖动中」→ 修前拖出窗口 / 放到别处 / Esc 取消后方向键失效。
   const focusedTitle = (container: HTMLElement) =>
     container.querySelector('[role=treeitem][tabindex="0"]')?.getAttribute('title');
@@ -206,10 +206,10 @@ describe('FolderTree · Finder 拖动经过树但没在树上放下 → 键盘�
       fireEvent.keyDown(f0, { key: 'ArrowDown', code: 'ArrowDown' });
     });
     await waitFor(() => expect(focusedTitle(container)).toBe('/work/f1.ts'));
-    expect(selected(container)).toEqual(['/work/f1.ts']);
+    expect(selected(container)).toEqual(['/work/f0.ts']); // ↓ 只移焦点(VSCode explorer 无 selectionNavigation)
   };
 
-  it('拖出窗口(行 dragleave 之后不再有 drop / dragend)→ ↓ 移动焦点、选中跟随', async () => {
+  it('拖出窗口(行 dragleave 之后不再有 drop / dragend)→ ↓ 移动焦点', async () => {
     const { container } = await mount();
     const dt = finderDT();
     finderOver(row(container, '/work/f0.ts'), dt);

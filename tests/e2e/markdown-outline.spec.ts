@@ -219,6 +219,30 @@ test('大纲视图:展开分区 → 标题树;单击跳转;光标移动 → 活�
   await expect(item(20)).toHaveAttribute('aria-selected', 'true');
 });
 
+// 第 197 轮 B1:大纲无活动行(光标在首个标题前)时,滚到下方单击某节 —— 指针获焦不设默认活动行 / 不滚回顶部,单击照常跳转
+test('大纲无活动行时滚到下方单击 Section 34:跳转成功,大纲不跳回顶部', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'README.md'), `preamble\n\n${DOC}`);
+  await openWorkspaceFile(window, ['README.md']);
+  await expect(window.locator('.cm-content')).toContainText('Section 1', { timeout: 10_000 });
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree.getByRole('treeitem', { name: 'Title', exact: true })).toBeVisible();
+  await expect(tree.locator('[aria-selected="true"]')).toHaveCount(0);
+  await expect(tree).not.toBeFocused();
+  // 滚到 Section 34 所在处(不经焦点)
+  await tree.evaluate((el) => {
+    el.scrollTop = 34 * 22 - el.clientHeight / 2;
+  });
+  const item = tree.getByRole('treeitem', { name: 'Section 34', exact: true });
+  await expect(item).toBeVisible();
+  const top = await tree.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(100);
+  await item.click();
+  await expect.poll(() => activeLine(window)).toBe('## Section 34');
+  await expect(item).toHaveAttribute('aria-selected', 'true');
+  expect(Math.abs((await tree.evaluate((el) => el.scrollTop)) - top)).toBeLessThan(2);
+});
+
 // VSCode outline.focus → viewsService.openView(id, true):大纲收起(默认)时也展开并聚焦
 test('大纲收起时命令面板「聚焦到大纲视图」→ 展开分区并焦点进大纲树', async ({ window, workspaceRoot }) => {
   await openDoc(window, workspaceRoot);

@@ -106,8 +106,9 @@ test('文件夹重命名框里单击 / ⌘ 单击 / Shift+单击 → 文件夹�
     await window.waitForTimeout(100);
     await expect(src).toHaveAttribute('aria-expanded', 'true');
     await expect(a).toBeVisible();
-    await expect(src).toHaveAttribute('aria-selected', 'true');
-    await expect(a).toHaveAttribute('aria-selected', 'false');
+    // ↑ 只移焦点(VSCode explorer 无 selectionNavigation):选中仍是单击的 a.ts
+    await expect(src).toHaveAttribute('aria-selected', 'false');
+    await expect(a).toHaveAttribute('aria-selected', 'true');
     await expect(input).toBeFocused();
   }
   await input.press('Escape');
@@ -146,4 +147,54 @@ test('筛选模式下 ↓ / ⇧↓ 不落到被筛掉的行,看不见的 b.ts �
   const b = explorerTreeItem(window, /^b\.ts$/);
   await expect(b).toBeVisible();
   await expect(b).toHaveAttribute('aria-selected', 'false');
+});
+
+// 第 197 轮 B3 / B4:VSCode 资源管理器无 selectionNavigation —— ↓ 只移焦点、多选不丢,Delete 作用于选中集;
+// Esc:有剪切项先取消剪切(filesExplorer.cancelCut),否则清除选中(list.clear)
+test('⌘ 多选 a.ts、b.ts 后 ↓:仍两项选中;删除键删的是选中集', async ({ window, workspaceRoot }) => {
+  await expandTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  const b = explorerTreeItem(window, /^b\.ts$/);
+  const readme = explorerTreeItem(window, /^README\.md$/);
+  await a.click();
+  await b.click({ modifiers: ['ControlOrMeta'] });
+  await expect(b).toHaveAttribute('aria-selected', 'true');
+  await window.keyboard.press('ArrowDown');
+  await expect(readme).toBeFocused();
+  await expect(window.locator('[role=treeitem][aria-selected="true"]')).toHaveCount(2);
+  await expect(a).toHaveAttribute('aria-selected', 'true');
+  await expect(b).toHaveAttribute('aria-selected', 'true');
+
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Backspace' : 'Delete');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await expect(dialog).toContainText('a.ts');
+  await expect(dialog).toContainText('b.ts');
+  await expect(dialog).not.toContainText('README.md');
+  await confirmExplorerTrash(window);
+  await expect(async () => {
+    expect(await exists(path.join(workspaceRoot, 'src/a.ts'))).toBe(false);
+    expect(await exists(path.join(workspaceRoot, 'src/b.ts'))).toBe(false);
+  }).toPass({ timeout: 5_000 });
+  expect(await exists(path.join(workspaceRoot, 'README.md'))).toBe(true);
+});
+
+test('剪切后 Esc → 取消剪切(灰显去掉、粘贴不移动),选中不变;再按 Esc → 清除选中', async ({ window, workspaceRoot }) => {
+  await expandTreeItem(window, /^src$/);
+  const a = explorerTreeItem(window, /^a\.ts$/);
+  await a.click();
+  await expect(a).toBeFocused();
+  await window.keyboard.press('ControlOrMeta+x');
+  await expect(a).toHaveClass(/opacity-50/);
+  await window.keyboard.press('Escape');
+  await expect(a).not.toHaveClass(/opacity-50/);
+  await expect(a).toHaveAttribute('aria-selected', 'true');
+  // 剪贴板已空:在 README.md 上粘贴不移动 a.ts
+  await explorerTreeItem(window, /^README\.md$/).click();
+  await window.keyboard.press('ControlOrMeta+v');
+  await window.waitForTimeout(300);
+  expect(await exists(path.join(workspaceRoot, 'src/a.ts'))).toBe(true);
+  expect(await exists(path.join(workspaceRoot, 'a.ts'))).toBe(false);
+  await window.keyboard.press('Escape');
+  await expect(window.locator('[role=treeitem][aria-selected="true"]')).toHaveCount(0);
 });

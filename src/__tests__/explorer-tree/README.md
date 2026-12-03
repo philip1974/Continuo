@@ -75,7 +75,15 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   Enter / ⌃Enter 在侧边打开 / ⇧⌥F 在文件夹中查找 / 命令「复制路径」):选中 > 1 → 整个选中集(不论焦点项在不在其中:
   ⌘ 单击取消选中后焦点留在刚取消的项上,动作仍作用于选中集);否则焦点项。右键菜单 / Shift+F10 按右键项判断
   (VSCode `getActionsContext`):右键项在选中集内 → 选中集,否则只作用于右键项
-- 方向键 / Home / End:库移动焦点后选中改为焦点项(Shift 扩选仍由库处理)
+- 方向键 / Home / End / PageUp / PageDown / 键入跳转:只移焦点,选中与锚点不变(VSCode 资源管理器不开 `selectionNavigation`,
+  `listCommands` `updateFocus` 只改焦点;`TypeNavigationController` 只 `setFocus`)—— ⌘ 多选后 ↓ 不丢多选,随后的 Delete 等按
+  上面「键盘动作目标」作用于选中集;单选时移开焦点后作用于焦点项。Shift 扩选仍由库处理。单击 = 焦点 + 选中;Enter 在文件夹上
+  选中并切换展开(VSCode `list.select`);空格不改选中(见下)
+- Esc(无修饰键):有剪切项 → 取消剪切(VSCode `filesExplorer.cancelCut`,权重高于 `list.clear`;灰显去掉、粘贴不再移动),选中不变;
+  否则清除选中与锚点(`list.clear`)。查找条打开时 Esc 先关查找条;重命名 / 新建输入框里的 Esc 是放弃输入。刻意差异:单选时
+  VSCode 还清焦点 —— headless-tree 没有「无焦点」状态(`focusedItem: null` 即把首项当焦点),焦点留在原处;没有可清的时不截住
+- 单击行下方空白处:清除选中与锚点(VSCode `listWidget` `onViewPointer` 点到无行处 `setFocus([])` / `setSelection([])` /
+  `setAnchor(undefined)`;焦点同上留在原处);空白处右键菜单照旧。树容器 `aria-multiselectable="true"`(VSCode 多选列表同)
 - →(VSCode `list.expand`,when = 可展开 || 有子项):折叠的目录 → 展开;已展开且有子项 → 焦点到第一个子项;文件 / 已展开的空目录
   → 无动作(焦点、选中都不动;库默认 `expandOrDown` 会移到下一行,`tree-config` 覆盖该热键)
 - PageDown / PageUp(VSCode `list.focusPageDown` / `focusPageUp`,`listWidget.focusNextPage` / `focusPreviousPage`,`pageFocusTarget`):
@@ -83,7 +91,7 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   (不越过焦点;找不到就继续翻页,直到找到或滚不动)。可落的行与 ↑ / ↓ 相同:不落读取失败行;树内查找命中 > 1 时只落命中项
   (VSCode `focusNavigationFilter`,见 `explorer-tree-find`)。刻意差异:VSCode 找不到可落行时落到该页末行(首行)本身。
   一路翻页时只检查新进入视口的行(已确认没有落点的行不重扫),每行最多检查常数次(整体 O(N),`tree-keyboard.spec.ts` 计次);
-  选中跟随;preventDefault(浏览器不再滚一次)。Shift+PageDown / PageUp 在 VSCode 无绑定 → 不处理
+  只移焦点;preventDefault(浏览器不再滚一次)。Shift+PageDown / PageUp 在 VSCode 无绑定 → 不处理
 - Delete(mac 另有 ⌘⌫):移到废纸篓,与右键「移到废纸篓」同一 `onTrash`;目标见上「键盘动作目标」;
   确认后焦点与选中移到下一项(没有则上一项;焦点项不在删除目标里时留在原处),取消则不动;按住不放的自动重复(`e.repeat`)不连删
 - 删除确认(VSCode `explorer.confirmDelete`,默认开,设置页可关):键盘与右键共用一处 `ConfirmDialog`(destructive,
@@ -104,7 +112,7 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   粘贴同一实现;粘贴落点 = 焦点目录,焦点是文件则其父目录
 - macOS 按住 ⌘ 时其它键无 keyup:按 ⌘ 组合后从库的 pressedKeys 摘掉该键,之后方向键照常
 - 键入可打印字符:跳到名称以已键入前缀开头的项(不分大小写、环绕;停顿 800ms 重置;同一字母重复按则在
-  同首字母项间循环),选中跟随
+  同首字母项间循环),只移焦点
 - 空格(`folder-tree-select-all-space.spec.tsx`;无键入前缀时;已有前缀的空格仍算进前缀):文件 → 预览打开(同单击),
   焦点留在树里(VSCode `filesExplorer.openFilePreserveFocus`);目录 → 切换展开(VSCode `list.toggleExpand`);都阻止默认滚动。
   与 VSCode 的差异:多选时只打开焦点项(VSCode 打开选中的全部文件)
@@ -118,6 +126,12 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 
 - 行 `outline-none` 去掉浏览器默认焦点环(macOS 为系统强调色框);`:focus-visible` 时 1px 内嵌 `focus-ring` 轮廓
   (`--md-focus-ring`,经 theme.css `@theme inline` 暴露为 `--color-focus-ring`,两主题各有取值)
+- 选中 / 焦点样式随树是否为活动列表变化(VSCode `listWidget`:`.monaco-list:focus .selected` 用 activeSelectionBackground,否则
+  inactiveSelectionBackground;focusOutline 只在 `:focus` 下画)。树容器带 `data-selection-tree`,`tailwind.css` 的 `tree-active`
+  变体 = 焦点在树内,或树 / 树内行的右键菜单开着(菜单获焦时不闪成非活动)。活动:选中 `bg-accent/15`(同搜索结果 / 大纲选中行),
+  焦点行左侧 accent 竖条;非活动(如双击打开后焦点进编辑器):选中 `bg-hover`、不画竖条。搜索结果 / 大纲选中行同理
+  (`picker-row` `treeRowClassName`;弹层 picker 输入框始终获焦,仍用 `pickerRowClassName`)。高对比主题:非活动树的选中行轮廓
+  改 dotted(VSCode `listSelectionOutline` 1px dotted contrastActiveBorder),活动树沿用实线
 
 ## 修饰键单击(`folder-tree-click-modifiers.spec.tsx`)
 

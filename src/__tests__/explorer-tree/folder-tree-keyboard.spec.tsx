@@ -280,20 +280,119 @@ describe('FolderTree · Enter 打开 / 切换展开', () => {
   });
 });
 
-describe('FolderTree · 方向键选中跟随焦点', () => {
-  it('ArrowDown / End / Home 移动焦点的同时把选中改为焦点项', async () => {
+// VSCode 资源管理器不开 selectionNavigation(listCommands updateFocus):↑ / ↓ / Home / End 只移焦点,选中不变
+const selectedPaths = (container: HTMLElement): string[] =>
+  [...container.querySelectorAll('[role="treeitem"][aria-selected="true"]')].map((el) => el.getAttribute('title')!);
+
+describe('FolderTree · 方向键只移焦点(选中不变)', () => {
+  it('ArrowDown / End / Home 移动焦点,选中仍是单击的项', async () => {
     const { container } = await mount();
     await focusRow(container, '/work/beta.ts');
     key(row(container, '/work/beta.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
-    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('aria-selected')).toBe('true'));
-    expect(row(container, '/work/beta.ts')!.getAttribute('aria-selected')).toBe('false');
+    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0'));
+    expect(selectedPaths(container)).toEqual(['/work/beta.ts']);
     keyUp(row(container, '/work/bravo.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
     key(row(container, '/work/bravo.ts')!, { key: 'End', code: 'End' });
-    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0'));
     keyUp(row(container, '/work/charlie.ts')!, { key: 'End', code: 'End' });
     key(row(container, '/work/charlie.ts')!, { key: 'Home', code: 'Home' });
-    await waitFor(() => expect(row(container, '/work/alpha')!.getAttribute('aria-selected')).toBe('true'));
-    expect(row(container, '/work/charlie.ts')!.getAttribute('aria-selected')).toBe('false');
+    await waitFor(() => expect(row(container, '/work/alpha')!.getAttribute('tabindex')).toBe('0'));
+    expect(selectedPaths(container)).toEqual(['/work/beta.ts']);
+  });
+
+  it('⌘ 多选两项后 ↓:仍两项选中;Delete 作用于选中集(VSCode getContext:选中 > 1 不论焦点)', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    act(() => {
+      fireEvent.click(row(container, '/work/bravo.ts')!, { ctrlKey: true });
+    });
+    await waitFor(() => expect(selectedPaths(container)).toEqual(['/work/beta.ts', '/work/bravo.ts']));
+    key(row(container, '/work/bravo.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0'));
+    keyUp(row(container, '/work/charlie.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    expect(selectedPaths(container)).toEqual(['/work/beta.ts', '/work/bravo.ts']);
+    key(row(container, '/work/charlie.ts')!, { key: 'Delete', code: 'Delete' });
+    await confirmTrash();
+    await waitFor(() => expect(coApi.fs.trash).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(coApi.fs.trash).mock.calls.map((c) => c[0]).sort()).toEqual(['/work/beta.ts', '/work/bravo.ts']);
+  });
+
+  it('单选后 ↓ 到别的项再 Delete:作用于焦点项(焦点不在选中里)', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0'));
+    keyUp(row(container, '/work/bravo.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
+    key(row(container, '/work/bravo.ts')!, { key: 'Delete', code: 'Delete' });
+    await confirmTrash();
+    await waitFor(() => expect(coApi.fs.trash).toHaveBeenCalledWith('/work/bravo.ts'));
+    expect(coApi.fs.trash).toHaveBeenCalledTimes(1);
+  });
+});
+
+// VSCode filesExplorer.cancelCut(有剪切项时 Esc,权重高于 list.clear)与 list.clear(清选中与锚点)。
+// 刻意差异:单选时不清焦点(headless-tree 无「无焦点」状态,清空会把首项当焦点)。查找条打开时 Esc 先关查找条(folder-tree-find)。
+describe('FolderTree · Esc(取消剪切 / 清除选中)', () => {
+  it('有剪切项:Esc 取消剪切(灰显去掉),选中不变;再按 Esc 清除选中', async () => {
+    setPlatform('MacIntel');
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    key(row(container, '/work/beta.ts')!, { key: 'x', code: 'KeyX', metaKey: true });
+    expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: 'cut', paths: ['/work/beta.ts'] });
+    await waitFor(() => expect(row(container, '/work/beta.ts')!.className).toContain('opacity-50'));
+    keyUp(row(container, '/work/beta.ts')!, { key: 'Meta', code: 'MetaLeft' });
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+    act(() => {
+      row(container, '/work/beta.ts')!.dispatchEvent(esc);
+    });
+    expect(esc.defaultPrevented).toBe(true);
+    expect(useExplorerClipboardStore.getState().kind).toBeNull();
+    await waitFor(() => expect(row(container, '/work/beta.ts')!.className).not.toContain('opacity-50'));
+    expect(selectedPaths(container)).toEqual(['/work/beta.ts']);
+    key(row(container, '/work/beta.ts')!, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(selectedPaths(container)).toEqual([]));
+    expect(row(container, '/work/beta.ts')!.getAttribute('tabindex')).toBe('0'); // 焦点留在原处
+  });
+
+  it('复制(非剪切)不被 Esc 清掉;多选 Esc 清除全部选中', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    act(() => {
+      fireEvent.click(row(container, '/work/charlie.ts')!, { ctrlKey: true });
+    });
+    await waitFor(() => expect(selectedPaths(container)).toEqual(['/work/beta.ts', '/work/charlie.ts']));
+    useExplorerClipboardStore.getState().set('copy', ['/work/bravo.ts']);
+    key(row(container, '/work/charlie.ts')!, { key: 'Escape', code: 'Escape' });
+    await waitFor(() => expect(selectedPaths(container)).toEqual([]));
+    expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: 'copy', paths: ['/work/bravo.ts'] });
+  });
+});
+
+// VSCode listWidget MouseController.onViewPointer:点到没有行的地方 → setFocus([]) / setSelection([]) / setAnchor(undefined);
+// 多选列表 aria-multiselectable="true"。刻意差异:焦点留在原处(同 Esc)。
+describe('FolderTree · 空白处单击清除选中;多选树语义', () => {
+  it('单击行下方空白:选中清空;树带 aria-multiselectable', async () => {
+    const { container } = await mount();
+    expect(container.querySelector('[role="tree"]')!.getAttribute('aria-multiselectable')).toBe('true');
+    await focusRow(container, '/work/beta.ts');
+    act(() => {
+      fireEvent.click(row(container, '/work/charlie.ts')!, { ctrlKey: true });
+    });
+    await waitFor(() => expect(selectedPaths(container)).toEqual(['/work/beta.ts', '/work/charlie.ts']));
+    const scroller = container.querySelector('[role="tree"]')!.parentElement!;
+    act(() => {
+      fireEvent.click(scroller);
+    });
+    await waitFor(() => expect(selectedPaths(container)).toEqual([]));
+  });
+
+  it('单击行本身不算空白(选中照常)', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    act(() => {
+      fireEvent.click(row(container, '/work/beta.ts')!.querySelector('span') ?? row(container, '/work/beta.ts')!);
+    });
+    expect(selectedPaths(container)).toEqual(['/work/beta.ts']);
   });
 });
 
@@ -324,7 +423,7 @@ describe('FolderTree · →(VSCode list.expand:叶子上无动作)', () => {
 });
 
 describe('FolderTree · PageDown / PageUp(VSCode list.focusPageDown / focusPageUp)', () => {
-  it('PageDown → 先到可视区末行;再按 → 滚一页到新一页末行;PageUp → 首个完整可见行;选中跟随,不交给浏览器再滚一次', async () => {
+  it('PageDown → 先到可视区末行;再按 → 滚一页到新一页末行;PageUp → 首个完整可见行;只移焦点,不交给浏览器再滚一次', async () => {
     const { container } = await mount();
     // 可视高度 = 2 行(行高 FILE_ROW_HEIGHT = 28);行:alpha / beta.ts / bravo.ts / charlie.ts
     const scroller = container.querySelector('[role="tree"]')!.parentElement!;
@@ -341,8 +440,6 @@ describe('FolderTree · PageDown / PageUp(VSCode list.focusPageDown / focusPageU
     });
     expect(down.defaultPrevented).toBe(true);
     await waitFor(() => expect(row(container, '/work/beta.ts')!.getAttribute('tabindex')).toBe('0'));
-    expect(row(container, '/work/beta.ts')!.getAttribute('aria-selected')).toBe('true');
-    expect(row(container, '/work/alpha')!.getAttribute('aria-selected')).toBe('false');
     expect(scroller.scrollTop).toBe(0);
     keyUp(row(container, '/work/beta.ts')!, { key: 'PageDown', code: 'PageDown' });
 
@@ -353,7 +450,8 @@ describe('FolderTree · PageDown / PageUp(VSCode list.focusPageDown / focusPageU
 
     key(row(container, '/work/charlie.ts')!, { key: 'PageUp', code: 'PageUp' });
     await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0'));
-    expect(row(container, '/work/bravo.ts')!.getAttribute('aria-selected')).toBe('true');
+    // 只移焦点:选中仍是单击的 beta.ts(VSCode focusPageDown / focusPageUp 不改选中)
+    expect(selectedPaths(container)).toEqual(['/work/beta.ts']);
   });
 
   it('Shift+PageDown 不处理(VSCode 无此绑定)', async () => {
@@ -488,7 +586,7 @@ describe('FolderTree · 删除 / 剪切 / 复制 / 粘贴热键(与右键菜单�
     expect(useExplorerClipboardStore.getState()).toMatchObject({ kind: 'copy', paths: ['/work/beta.ts'] });
     keyUp(row(container, '/work/beta.ts')!, { key: 'Meta', code: 'MetaLeft' });
     key(row(container, '/work/beta.ts')!, { key: 'ArrowDown', code: 'ArrowDown' });
-    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0'));
   });
 });
 
@@ -715,14 +813,14 @@ describe('FolderTree · 未显示隐藏文件时键盘不触及隐藏项', () =>
 });
 
 describe('FolderTree · 键入跳转(type-to-navigate)', () => {
-  it('键入 b → 跳到下一项 b 开头;连续键入 br → bravo.ts;选中跟随', async () => {
+  it('键入 b → 跳到下一项 b 开头;连续键入 br → bravo.ts;只移焦点、选中不变(VSCode TypeNavigationController 只 setFocus)', async () => {
     const { container } = await mount();
     await focusRow(container, '/work/alpha');
     key(row(container, '/work/alpha')!, { key: 'b', code: 'KeyB' });
-    await waitFor(() => expect(row(container, '/work/beta.ts')!.getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() => expect(row(container, '/work/beta.ts')!.getAttribute('tabindex')).toBe('0'));
     key(row(container, '/work/beta.ts')!, { key: 'r', code: 'KeyR' });
-    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('aria-selected')).toBe('true'));
-    expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0');
+    await waitFor(() => expect(row(container, '/work/bravo.ts')!.getAttribute('tabindex')).toBe('0'));
+    expect(selectedPaths(container)).toEqual(['/work/alpha']);
   });
 });
 

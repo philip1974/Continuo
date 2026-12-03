@@ -20,6 +20,18 @@ export function pickerRowClassName(selected: boolean): string {
   return selected ? PICKER_ROW_SELECTED_CLASS_NAME : PICKER_ROW_IDLE_CLASS_NAME;
 }
 
+/**
+ * 树(搜索结果 / 大纲)里的选中行:树容器带 data-selection-tree。树是活动列表(焦点在树内 / 右键菜单开着)时同 picker 选中行;
+ * 否则非活动选中色 bg-hover、不画 accent 竖条(VSCode list.inactiveSelectionBackground;焦点轮廓只在列表 :focus 下画)。
+ * 弹层 picker(Quick Open 等)输入框始终获焦,仍用 pickerRowClassName。
+ */
+const TREE_ROW_SELECTED_CLASS_NAME =
+  `${PICKER_ROW_BASE_CLASS_NAME} border-transparent bg-hover text-fg tree-active:border-accent tree-active:bg-accent/15`;
+
+export function treeRowClassName(selected: boolean): string {
+  return selected ? TREE_ROW_SELECTED_CLASS_NAME : PICKER_ROW_IDLE_CLASS_NAME;
+}
+
 export function pickerRowSecondaryClassName(selected: boolean): string {
   return selected ? 'text-fg-muted' : 'text-fg-dim group-hover:text-fg-muted';
 }

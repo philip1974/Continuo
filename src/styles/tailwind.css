@@ -9,3 +9,8 @@
 /* 键盘带来的焦点(只经脚本聚焦的面板根描边)::focus-visible 且获焦时最近一次输入是键盘(<html data-keyboard-focus>,
  * 见 src/shell/keyboard-focus-modality.ts)—— 鼠标关最后一个 tab 后焦点交给空编辑器组根不画键盘描边。 */
 @custom-variant keyboard-focus (:root[data-keyboard-focus] &:focus-visible);
+
+/* 所在树(带 data-selection-tree 的容器:资源管理器 / 搜索结果 / 大纲)是活动列表:焦点在树内,或树 / 树内行的右键菜单开着
+ *(菜单获焦时不闪成非活动)。选中行在活动树里用活动选中色 + 焦点竖条,否则非活动选中色、不画竖条(VSCode listWidget
+ * `.monaco-list:focus .selected` 用 activeSelectionBackground,否则 inactiveSelectionBackground;focusOutline 只在 :focus 下)。 */
+@custom-variant tree-active (:where([data-selection-tree]:is(:focus-within, [data-state="open"], :has([data-state="open"]))) &);

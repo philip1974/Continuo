@@ -137,7 +137,7 @@ export interface TreeKeyContext {
   readonly typeAhead: TypeAheadState;
   readonly now?: () => number;
   /**
-   * PageDown / PageUp(VSCode list.focusPageDown / focusPageUp):调用方按可视区计算落点、必要时滚动,并把焦点 + 选中移过去。
+   * PageDown / PageUp(VSCode list.focusPageDown / focusPageUp):调用方按可视区计算落点、必要时滚动,并把焦点移过去(选中不变)。
    * 未提供则不处理这两个键。
    */
   readonly onPage?: (direction: 1 | -1) => void;
@@ -145,6 +145,8 @@ export interface TreeKeyContext {
   readonly previewFile?: (path: string) => void;
   /** mod+alt+F 打开树内查找条(VSCode list.find);未提供则不处理。 */
   readonly onFind?: () => void;
+  /** Esc 取消剪切(VSCode filesExplorer.cancelCut):有剪切项时清掉并返回 true,否则返回 false。未提供则 Esc 只清选中。 */
+  readonly cancelCut?: () => boolean;
 }
 
 /** 翻页计算用的列表视图:各行高度(下标同虚拟列表的行)、滚动位置、可视高度;不可聚焦的行(读取失败行)跳过。 */
@@ -362,6 +364,15 @@ export function isRowControlTarget(target: EventTarget | null): boolean {
   return !!el && typeof el.closest === 'function' && el.closest('button') !== null;
 }
 
+/**
+ * 只把焦点移到 item(选中、锚点不变),并把 DOM 焦点移到该行(滚动到可见)。资源管理器的键盘导航(↑ / ↓ / Home / End /
+ * PageUp / PageDown / 键入跳转)同 VSCode:explorer 不开 selectionNavigation,listCommands updateFocus 只改焦点。
+ */
+export function focusOnly(tree: TreeInstance<FileEntry>, item: ItemInstance<FileEntry>): void {
+  item.setFocused();
+  tree.updateDomFocus();
+}
+
 /** 焦点 + 选中都移到 item,并把 DOM 焦点移到该行(滚动到可见)。 */
 export function focusAndSelect(tree: TreeInstance<FileEntry>, item: ItemInstance<FileEntry>): void {
   item.setFocused();
@@ -565,6 +576,20 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
     return true;
   }
 
+  // Esc(无修饰键;查找条打开时由调用方先关查找条):有剪切项 → 取消剪切(VSCode filesExplorer.cancelCut,权重高于 list.clear);
+  // 否则清除选中与锚点(list.clear,资源管理器无 selectionNavigation)。单选时 VSCode 还清焦点 —— headless-tree 没有「无焦点」
+  // 状态(清空即把首项当焦点),焦点留在原处。没有可清的就不截住。
+  if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+    if (!ctx.cancelCut?.()) {
+      if ((tree.getState().selectedItems ?? []).length === 0) return false;
+      tree.setSelectedItems([]);
+      tree.getDataRef<SelectionDataRef>().current.selectUpToAnchorId = null;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+
   const command = matchTreeKeyCommand(e, ctx.platform);
   if (command !== null) {
     const consume = (): true => {
@@ -652,14 +677,9 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
     ctx.onPage(e.key === 'PageDown' ? 1 : -1);
     return true;
   }
-  // 焦点移动已由 headless-tree 在同一 keydown 的更早监听里完成;这里让选中跟上(Shift 扩选由库处理)。
-  if (NAVIGATION_KEYS.has(e.key)) {
-    // → 在文件上无动作(VSCode list.expand 的 when 不含叶子;见 tree-config expandOrDown):焦点没动,选中也不动(保留多选)
-    if (e.key === 'ArrowRight' && focused && !focused.isFolder()) return false;
-    // focused 已是库移动后的焦点项(且是渲染行,见上)
-    if (plain && !e.shiftKey && focused && !tree.getState().dnd) selectOnly(tree, focused.getId());
-    return false;
-  }
+  // 焦点移动已由 headless-tree 在同一 keydown 的更早监听里完成;选中不跟随(VSCode explorer 无 selectionNavigation,
+  // listCommands updateFocus 只改焦点;Shift 扩选由库处理)。
+  if (NAVIGATION_KEYS.has(e.key)) return false;
 
   // 键入跳转:可打印单字符、无 Ctrl / ⌘ / Alt;空格只在已有前缀时算进前缀。
   if (!plain || e.key.length !== 1 || items.length === 0) return false;
@@ -692,6 +712,7 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
   const index = findTypeAheadIndex(names, fromIndex, ta.query);
   e.preventDefault();
   e.stopPropagation();
-  if (index >= 0) focusAndSelect(tree, items[index]!);
+  // VSCode TypeNavigationController 只 setFocus
+  if (index >= 0) focusOnly(tree, items[index]!);
   return true;
 }

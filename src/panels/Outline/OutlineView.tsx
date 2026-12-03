@@ -30,7 +30,7 @@ import { useAnnounceText } from '@/lib/use-announce-text';
 import { ChevronDownIcon, MoreActionsIcon } from '@/lib/ui-icons';
 import { measurePageNavGeometry, pageNavTarget } from '@/lib/list-page-nav';
 import { highlightMatches } from '@/plugins/picker/highlight-matches';
-import { pickerRowClassName } from '@/plugins/picker/picker-row';
+import { treeRowClassName } from '@/plugins/picker/picker-row';
 import { isVirtualIndexRendered } from '@/plugins/picker/use-picker-list';
 import { getPopoutDocuments, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
@@ -426,12 +426,27 @@ function OutlineBody({ id }: { readonly id: string }) {
       useOutlineStore.getState().setActiveId(rows[target]!.id);
       return;
     }
+    // 指针获焦后没有活动行(拖动按下获焦):Enter / 空格 / ← / → 消费但不作用于任何行(同搜索结果树;VSCode list.select /
+    // toggleExpand / expand / collapse 无焦点项时不做事)
+    if (activeIndex < 0 && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      return;
+    }
     const action = outlineKeyAction(rows, activeIndex, e.key);
     if (!action) return;
     e.preventDefault();
     if (action.kind === 'move') useOutlineStore.getState().setActiveId(rows[action.index]!.id);
     else if (action.kind === 'toggle') useOutlineStore.getState().setCollapsed(action.id, !action.expand);
     else open(rows[action.index]!, e.key === 'Enter');
+  };
+
+  // 树上按下指针:随后的获焦来自指针(获焦是 mousedown 的默认动作,同一任务内),本任务结束后复位
+  const pointerDownRef = useRef(false);
+  const onTreeMouseDown = (): void => {
+    pointerDownRef.current = true;
+    setTimeout(() => {
+      pointerDownRef.current = false;
+    }, 0);
   };
 
   const onFilterKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
@@ -487,10 +502,14 @@ function OutlineBody({ id }: { readonly id: string }) {
           ref={treeRef}
           role="tree"
           aria-label={t('panels.outline.title')}
+          data-selection-tree=""
           tabIndex={rows.length > 0 ? 0 : -1}
           aria-activedescendant={activeRendered ? rowDomId(activeIndex) : undefined}
           onKeyDown={onTreeKeyDown}
+          onMouseDown={onTreeMouseDown}
           onFocus={() => {
+            // 指针按下引起的获焦不设默认行:否则滚到第一行,click 落到别处(由点到的行设活动行;同搜索结果树)
+            if (pointerDownRef.current) return;
             if (activeIndex < 0 && rows.length > 0) useOutlineStore.getState().setActiveId(rows[0]!.id);
           }}
           className="relative min-h-0 flex-1 overflow-auto outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring"
@@ -524,7 +543,7 @@ function OutlineBody({ id }: { readonly id: string }) {
                     transform: `translateY(${item.start}px)`,
                     paddingLeft: 4 + (row.level - 1) * INDENT_PX,
                   }}
-                  className={`${pickerRowClassName(selected)} min-w-0 !gap-1`}
+                  className={`${treeRowClassName(selected)} min-w-0 !gap-1`}
                   onClick={(e) => (e.detail >= 2 ? open(row, true, 'section') : open(row, false))}
                 >
                   <span

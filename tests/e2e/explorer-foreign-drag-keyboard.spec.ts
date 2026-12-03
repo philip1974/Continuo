@@ -1,5 +1,5 @@
 // Finder(外部文件)拖动经过资源管理器树、没在树上放下就离开(拖出窗口 / 放到别处 / Esc 取消)后,
-// 树的键盘导航照常:↓ 选中跟随焦点、PageDown 按可视区移动、查找筛选模式只在显示中的行间移动
+// 树的键盘导航照常:↓ 移动焦点(选中不变)、PageDown 按可视区移动、查找筛选模式只在显示中的行间移动
 // (BDD: src/__tests__/explorer-dropzone/ 「拖动状态」)。
 // Finder 拖动在渲染进程构造带 File 的 DataTransfer 派发(真实 Finder 拖放 Playwright 驱动不了)。
 import { writeFileSync } from 'node:fs';
@@ -72,11 +72,12 @@ test('Finder 拖动经过树后拖出窗口:查找「筛选」模式下 ↓ 仍�
   await expect.poll(() => activeName(window)).toBe('a-keep.txt');
   await window.keyboard.press('ArrowDown');
   await expect.poll(() => activeName(window)).toBe('c-keep.txt');
-  await expect(explorerTreeItem(window, /^c-keep\.txt$/)).toHaveAttribute('aria-selected', 'true');
+  // ↓ 只移焦点(VSCode explorer 无 selectionNavigation):选中仍是单击的 a-keep.txt
+  await expect(explorerTreeItem(window, /^a-keep\.txt$/)).toHaveAttribute('aria-selected', 'true');
 });
 
 for (const ending of ['leave-window', 'drop-elsewhere', 'escape'] as const) {
-  test(`Finder 拖动经过树后 ${ending}:↓ 选中跟随、PageDown 照常移动`, async ({ window, workspaceRoot }) => {
+  test(`Finder 拖动经过树后 ${ending}:↓、PageDown 照常移动焦点(选中不变)`, async ({ window, workspaceRoot }) => {
     await realFocus(window);
     for (let i = 0; i < 80; i += 1) writeFileSync(path.join(workspaceRoot, `p${String(i).padStart(2, '0')}.txt`), 'x\n');
     const p00 = path.join(workspaceRoot, 'p00.txt');
@@ -90,16 +91,14 @@ for (const ending of ['leave-window', 'drop-elsewhere', 'escape'] as const) {
 
     await window.keyboard.press('ArrowDown');
     await expect.poll(() => activeName(window)).toBe('p01.txt');
-    await expect(explorerTreeItem(window, /^p01\.txt$/)).toHaveAttribute('aria-selected', 'true');
-    await expect(explorerTreeItem(window, /^p00\.txt$/)).toHaveAttribute('aria-selected', 'false');
+    await expect(explorerTreeItem(window, /^p01\.txt$/)).toHaveAttribute('aria-selected', 'false');
+    await expect(explorerTreeItem(window, /^p00\.txt$/)).toHaveAttribute('aria-selected', 'true');
 
     await window.keyboard.press('PageDown');
     await expect.poll(() => activeName(window)).not.toBe('p01.txt');
     const focused = await activeName(window);
     expect(focused).toMatch(/^p\d\d\.txt$/);
-    await expect(explorerTreeItem(window, new RegExp(`^${focused!.replace('.', '\\.')}$`))).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await expect(window.locator('[role=treeitem][aria-selected="true"]')).toHaveCount(1);
+    await expect(explorerTreeItem(window, /^p00\.txt$/)).toHaveAttribute('aria-selected', 'true');
   });
 }

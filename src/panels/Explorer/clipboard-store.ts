@@ -28,6 +28,8 @@ interface ExplorerClipboardState {
    * 或目录前缀 `path + '/'|'\\'`)。
    */
   prune(removedPaths: readonly string[]): void;
+  /** 清空(树内 Esc 取消剪切,VSCode filesExplorer.cancelCut → setToCopy([], true))。 */
+  clear(): void;
 }
 
 function copyClipboardPaths(paths: readonly string[]): readonly string[] {
@@ -114,5 +116,6 @@ export const useExplorerClipboardStore = create<ExplorerClipboardState>(
         }
         return { kind: s.kind, paths: remaining };
       }),
+    clear: () => set((s) => (s.kind === null ? s : { kind: null, paths: EMPTY_CLIPBOARD_PATHS })),
   }),
 );

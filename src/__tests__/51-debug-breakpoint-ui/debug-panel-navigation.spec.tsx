@@ -3,7 +3,7 @@
 // 进入变量页自动加载第一个作用域。见同目录 README。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   openFile: vi.fn(),
@@ -240,6 +240,30 @@ describe('变量页', () => {
 
     fireEvent.keyDown(obj, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(sum);
+  });
+
+  // 第 197 轮 B6:VSCode list.focusFirst / focusLast(Home / End)、list.toggleExpand(Space;不可展开项也截住,不滚动面板)
+  it('键盘:Home / End 到首 / 末可见节点;空格切换展开并阻止默认滚动', async () => {
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    const sum = await screen.findByRole('treeitem', { name: /sum/ });
+    const obj = screen.getByRole('treeitem', { name: /obj/ });
+    obj.focus();
+
+    expect(fireEvent.keyDown(obj, { key: ' ' })).toBe(false); // preventDefault
+    await waitFor(() => expect(obj.getAttribute('aria-expanded')).toBe('true'));
+    await screen.findByRole('treeitem', { name: /^a/ });
+    const items = within(screen.getByRole('tree', { name: 'Local' })).getAllByRole('treeitem');
+
+    fireEvent.keyDown(obj, { key: 'End' });
+    expect(document.activeElement).toBe(items.at(-1));
+    fireEvent.keyDown(items.at(-1)!, { key: 'Home' });
+    expect(document.activeElement).toBe(items[0]);
+
+    fireEvent.keyDown(obj, { key: ' ' });
+    expect(obj.getAttribute('aria-expanded')).toBe('false');
+    expect(fireEvent.keyDown(sum, { key: ' ' })).toBe(false); // 标量:不展开,仍不滚动
+    expect(sum.hasAttribute('aria-expanded')).toBe(false);
   });
 });
 

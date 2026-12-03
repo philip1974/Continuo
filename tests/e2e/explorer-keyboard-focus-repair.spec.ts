@@ -91,10 +91,12 @@ test('PageDown / PageUp 按可视区移动焦点;文件上 → 不动', async ({
   await window.keyboard.press('PageDown');
   await expect.poll(() => activeName(window)).toBe(`treeitem:${expectedLast}`);
   expect(await scroller.evaluate((el) => el.scrollTop)).toBe(0);
+  // 只移焦点(VSCode focusPageDown 不改选中):选中仍是单击的 p00.txt
   await expect(explorerTreeItem(window, new RegExp(`^${expectedLast!.replace('.', '\\.')}$`))).toHaveAttribute(
     'aria-selected',
-    'true',
+    'false',
   );
+  await expect(explorerTreeItem(window, /^p00\.txt$/)).toHaveAttribute('aria-selected', 'true');
 
   // 第二次:滚一页,落在新一页的末行
   await window.keyboard.press('PageDown');

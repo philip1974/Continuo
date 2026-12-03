@@ -124,6 +124,9 @@
      Space / → / ← 消费按键但不作用于任何行(不折叠 / 打开屏幕外的第一行、不滚动;VSCode `list.select` / `toggleExpand` /
      `expand` / `collapse` 无焦点项时不做事);↑ / ↓ / Home 聚焦第一行、End 最后一行(VSCode `focusNext` / `focusPrevious`
      无焦点项时从第一项起)。
+   - 选中样式(第 197 轮 B2):结果树获焦(或右键菜单开着)时活动行 accent 底 + 竖条;失焦(如单击匹配后焦点进编辑器)时非活动
+     选中色 `bg-hover`、无竖条(VSCode list.inactiveSelectionBackground,focusOutline 只在 `:focus` 下;`picker-row`
+     `treeRowClassName`,见 `explorer-tree` README「行的选中 / 焦点样式」)。
    - 状态行(静态文本 `data-search-status`,不是 live region —— 流式期间的中间计数不播;VSCode 消息元素同样不是 live region):
      状态进入结束态(完成 / 取消 / 失败)或非法正则 / 无文件夹时,经常驻播报区播一次当时的状态行文案(完成 / 取消 / 无文件夹 polite,
      失败 / 非法正则 assertive;VSCode `onSearchComplete` 的 `aria.status`、InputBox 错误消息 `aria.alert`);之后结果被移除等计数变化

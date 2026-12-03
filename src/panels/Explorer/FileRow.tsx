@@ -133,7 +133,9 @@ const FILE_ROW_BASE_CLASS_NAME =
 /** 拖放落点高亮(行;落点是根时 FolderTree 把它加在整个列表上)。 */
 export const FILE_ROW_DROP_CLASS_NAME =
   'bg-accent/30 text-fg ring-1 ring-inset ring-accent/60';
-const FILE_ROW_SELECTED_CLASS_NAME = 'bg-hover text-fg';
+// 选中:树是活动列表(焦点在树内 / 右键菜单开着,tree-active 见 tailwind.css)时活动选中色 accent/15(同搜索结果 / 大纲选中行),
+// 否则非活动选中色 bg-hover(VSCode list.activeSelectionBackground / inactiveSelectionBackground)。
+const FILE_ROW_SELECTED_CLASS_NAME = 'bg-hover text-fg tree-active:bg-accent/15';
 const FILE_ROW_IDLE_CLASS_NAME = 'text-fg-muted hover:bg-panel-soft';
 
 /** 行悬浮提示:路径 [· 符号链接] [· git 状态] [· 插件装饰提示]。 */
@@ -207,7 +209,8 @@ export function fileRowClassName({
   isDropTarget,
   isCutMarked,
 }: FileRowClassNameState): string {
-  const focusClass = isFocused ? 'border-accent' : 'border-transparent';
+  // 焦点竖条只在活动树里画(VSCode focusOutline 只在 .monaco-list:focus 下)
+  const focusClass = isFocused ? 'border-transparent tree-active:border-accent' : 'border-transparent';
   const stateClass = isDropTarget
     ? FILE_ROW_DROP_CLASS_NAME
     : isSelected

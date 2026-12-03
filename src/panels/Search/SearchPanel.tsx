@@ -24,7 +24,7 @@ import { copyToClipboardOrNotify } from '@/panels/Explorer/copy-to-clipboard';
 import { ChevronDownIcon, ClearAllIcon, CollapseAllIcon, ExcludeIcon, ExpandAllIcon, MoreActionsIcon, NewSearchEditorIcon, RefreshIcon, StopIcon } from '@/lib/ui-icons';
 import { matchesHotkey } from '@/plugins/command-palette/useCommandHotkeys';
 import { OPEN_TO_SIDE_HOTKEY } from '@/panels/Explorer/tree-keyboard';
-import { PICKER_MATCH_CLASS_NAME, pickerRowClassName, pickerRowSecondaryClassName } from '@/plugins/picker/picker-row';
+import { PICKER_MATCH_CLASS_NAME, pickerRowSecondaryClassName, treeRowClassName } from '@/plugins/picker/picker-row';
 import { isVirtualIndexRendered } from '@/plugins/picker/use-picker-list';
 import { measurePageNavGeometry, pageNavTarget } from '@/lib/list-page-nav';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -633,6 +633,7 @@ export function SearchPanel() {
           ref={treeRef}
           role="tree"
           aria-label={t('panels.search.results_label')}
+          data-selection-tree=""
           tabIndex={rows.length > 0 ? 0 : -1}
           aria-busy={searching || undefined}
           aria-activedescendant={activeRendered ? rowId(activeIndex) : undefined}
@@ -678,7 +679,7 @@ export function SearchPanel() {
                     aria-label={t('panels.search.file_aria', { path: row.file.relPath, results: translateCount('panels.search.result_count', count) })}
                     title={gitLabel === null ? row.file.relPath : `${row.file.relPath} · ${gitLabel}`}
                     style={style}
-                    className={`${pickerRowClassName(selected)} min-w-0 pl-1`}
+                    className={`${treeRowClassName(selected)} min-w-0 pl-1`}
                     onClick={() => {
                       actions.setActiveKey(row.key);
                       activate(row);
@@ -721,7 +722,7 @@ export function SearchPanel() {
                   aria-label={searchMatchAriaLabel(m)}
                   title={m.preview}
                   style={style}
-                  className={`${pickerRowClassName(selected)} min-w-0 pl-7`}
+                  className={`${treeRowClassName(selected)} min-w-0 pl-7`}
                   onClick={(e) => {
                     actions.setActiveKey(row.key);
                     activate(row, { keepFocus: e.detail < 2, side: e.ctrlKey || e.metaKey || e.altKey });

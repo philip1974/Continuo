@@ -39,6 +39,12 @@
   outline: 1px solid var(--md-contrast-active-border);
   outline-offset: -1px;
 }
+/* 非活动树(资源管理器 / 搜索结果 / 大纲失焦且无右键菜单)的选中行:1px dotted(VSCode listWidget listSelectionOutline
+ * `outline: 1px dotted contrastActiveBorder`;活动树里焦点行另有实线焦点轮廓,这里活动树沿用上面的实线)。 */
+:root:is(.hc-black, .hc-light)
+  [data-selection-tree]:not(:focus-within, [data-state="open"], :has([data-state="open"])) [aria-selected="true"] {
+  outline-style: dotted;
+}
 /* 实心填充状态(市场选中标签 = 实心强调色底的原生按钮、主按钮 / outlined 按钮悬停、已打开开关悬停):上面的选中 / 悬停轮廓
  * 画在外侧。contrastActiveBorder 叠在 primary 填充上只有 1.24:1(hcDark #f38518 / #f9a03f)/ 1.64:1(hcLight #006bbd /
  * #0f4a85),外侧落在背景上 ≥ 3:1(同下面实心填充控件的焦点环)。只改 offset,样式 / 颜色沿用上面两条(本条特异性更高);

@@ -247,7 +247,8 @@ describe('筛选模式', () => {
     // → 在已展开的 alpha 上:第一个子项 apple.md 被筛掉 → 不动(VSCode list.expand 只在子项可见时移过去)
     key(row(container, '/work/alpha')!, { key: 'ArrowRight', code: 'ArrowRight' });
     expect(focusedRowTitle(container)).toBe('/work/alpha');
-    expect(await selectedAfterClose(container, '/work/alpha')).toEqual(['/work/alpha']);
+    // 方向键只移焦点(VSCode explorer 无 selectionNavigation):选中仍是单击的 inner.ts,被筛掉的行没进选中
+    expect(await selectedAfterClose(container, '/work/alpha')).toEqual(['/work/alpha/inner.ts']);
   });
 
   it('⇧↓ / ⇧↑ 扩选只经过显示中的行,被筛掉的行不进入选中', async () => {

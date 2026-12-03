@@ -7,7 +7,8 @@ import { EXPLORER_NEW_FILE, EXPLORER_NEW_FILE_PLACEHOLDER } from './helpers/expl
 const rowOf = (window: import('@playwright/test').Page, p: string) =>
   window.locator(`[role=treeitem][title="${p}"]`);
 
-test('方向键移到文件(选中跟随)+ Enter → 在编辑器打开', async ({ window, workspaceRoot }) => {
+// 方向键只移焦点、选中不变(VSCode explorer 无 selectionNavigation);Enter 作用于焦点项(VSCode getContext:焦点不在选中里 → 焦点项)
+test('方向键移到文件(选中不变)+ Enter → 在编辑器打开焦点项', async ({ window, workspaceRoot }) => {
   const src = rowOf(window, path.join(workspaceRoot, 'src'));
   await expect(src).toBeVisible({ timeout: 10_000 });
   await src.click(); // 展开 src + 焦点
@@ -15,8 +16,8 @@ test('方向键移到文件(选中跟随)+ Enter → 在编辑器打开', async 
   await expect(a).toBeVisible();
   await src.press('ArrowDown');
   await expect(a).toBeFocused();
-  await expect(a).toHaveAttribute('aria-selected', 'true');
-  await expect(src).toHaveAttribute('aria-selected', 'false');
+  await expect(a).toHaveAttribute('aria-selected', 'false');
+  await expect(src).toHaveAttribute('aria-selected', 'true');
   await a.press('Enter');
   await expect(window.locator('header').first()).toContainText('a.ts', { timeout: 10_000 });
 });
@@ -51,7 +52,7 @@ test('F2 预选主名,键入替换主名后点别处(失焦)→ 提交重命名'
   const src = rowOf(window, path.join(workspaceRoot, 'src'));
   await expect(src).toBeVisible({ timeout: 10_000 });
   await src.click();
-  await src.press('ArrowDown'); // 焦点 + 选中移到 a.ts(不经单击,不打开编辑器)
+  await src.press('ArrowDown'); // 焦点移到 a.ts(不经单击,不打开编辑器)
   const a = rowOf(window, path.join(workspaceRoot, 'src/a.ts'));
   await expect(a).toBeFocused();
   await a.press('F2');

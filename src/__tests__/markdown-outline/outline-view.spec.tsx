@@ -454,6 +454,53 @@ describe('树状态按文档分别记', () => {
   });
 });
 
+// 第 197 轮 B1:指针按下引起的获焦不设默认活动行、不滚到第一行(同搜索结果树;VSCode 指针获焦后由点到的行设焦点)
+describe('指针获焦不跳回顶部', () => {
+  it('无活动行时按下鼠标获焦:不设第一行、不滚动;单击的行成为活动行并定位;键盘获焦仍设第一行', async () => {
+    useOutlineStore.setState({ followCursor: false });
+    const v = mountEditor(MD, DOC, 1);
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    expect(selectedLabel()).toBeUndefined();
+    virt.scrollToIndex.mockClear();
+    const tree = screen.getByRole('tree');
+    fireEvent.mouseDown(item('Usage'));
+    act(() => tree.focus());
+    expect(selectedLabel()).toBeUndefined();
+    expect(virt.scrollToIndex).not.toHaveBeenCalled();
+    fireEvent.click(item('Usage'), { detail: 1 });
+    expect(selectedLabel()).toBe('Usage');
+    await waitFor(() => expect(cursorLine(v)).toBe(27));
+
+    act(() => {
+      tree.blur();
+      useOutlineStore.getState().setActiveId(null);
+    });
+    await new Promise((r) => setTimeout(r, 0)); // 指针按下标记在本任务结束后复位
+    act(() => tree.focus());
+    expect(selectedLabel()).toBe('Intro');
+  });
+
+  it('指针获焦后没有活动行:Enter / 空格 / ← / → 消费但不作用于任何行;↓ 落到第一行', async () => {
+    useOutlineStore.setState({ followCursor: false });
+    const v = mountEditor(MD, DOC, 1);
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    const tree = screen.getByRole('tree');
+    fireEvent.mouseDown(item('Usage'));
+    act(() => tree.focus());
+    for (const key of ['Enter', ' ', 'ArrowLeft', 'ArrowRight']) {
+      expect(fireEvent.keyDown(tree, { key }), key).toBe(false); // preventDefault
+    }
+    expect(labels()).toHaveLength(4); // 没有折叠 Intro
+    expect(selectedLabel()).toBeUndefined();
+    await frame();
+    expect(cursorLine(v)).toBe(1); // 没有定位到第一节
+    fireEvent.keyDown(tree, { key: 'ArrowDown' });
+    expect(selectedLabel()).toBe('Intro');
+  });
+});
+
 describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
   it('当前节按视图句柄;单击按标题序号定位(不聚焦,视口外才滚到靠上);双击选中整节并聚焦', async () => {
     useEditorStore.setState({ mode: 'preview' });

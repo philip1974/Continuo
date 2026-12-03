@@ -735,8 +735,8 @@ function useTreeItemFocus(key: string, first: boolean) {
 }
 
 /**
- * 树节点共用的键盘:↑↓ 在可见节点间移动,← 回到父节点;其余键交给 onKey(返回是否处理)。
- * 节点嵌套:只处理焦点所在的这一层,不冒泡到父节点。
+ * 树节点共用的键盘:↑↓ 在可见节点间移动,Home / End 到首 / 末可见节点(VSCode list.focusFirst / focusLast),
+ * ← 回到父节点;其余键交给 onKey(返回是否处理)。节点嵌套:只处理焦点所在的这一层,不冒泡到父节点。
  */
 function handleTreeItemKey(e: KeyboardEvent<HTMLDivElement>, onKey: (key: string) => boolean): void {
   if (e.target !== e.currentTarget) return;
@@ -747,6 +747,8 @@ function handleTreeItemKey(e: KeyboardEvent<HTMLDivElement>, onKey: (key: string
   };
   if (e.key === 'ArrowDown') move(1);
   else if (e.key === 'ArrowUp') move(-1);
+  else if (e.key === 'Home') visibleTreeItems(self)[0]?.focus();
+  else if (e.key === 'End') visibleTreeItems(self).at(-1)?.focus();
   else if (!onKey(e.key)) {
     if (e.key !== 'ArrowLeft') return;
     self.parentElement?.closest<HTMLElement>('[role="treeitem"]')?.focus();
@@ -902,6 +904,11 @@ function VariableNode({
       }
       if (key === 'Enter') {
         setOpen(!expanded);
+        return true;
+      }
+      // 空格 = VSCode list.toggleExpand:可展开项切换展开;不可展开项也截住(不滚动面板)
+      if (key === ' ') {
+        if (expandable) setOpen(!expanded);
         return true;
       }
       return false;

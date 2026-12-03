@@ -42,6 +42,7 @@ import {
 import { normalizeSortOrder } from './explorer-sort';
 import {
   focusAndSelect,
+  focusOnly,
   focusFallbackIndex,
   focusItemElement,
   handleTreeKeyDown,
@@ -2480,7 +2481,7 @@ export function FolderTree({ root }: { root: string }) {
     );
     if (target === null) return;
     if (el.scrollTop !== target.scrollTop) el.scrollTop = target.scrollTop;
-    focusAndSelect(tree, rows[target.index] as ItemInstance<FileEntry>);
+    focusOnly(tree, rows[target.index] as ItemInstance<FileEntry>);
   };
   const handleDropCapture = (e: React.DragEvent) => {
     dropRowIdRef.current = findRenderedRowId(e.target);
@@ -2682,6 +2683,16 @@ export function FolderTree({ root }: { root: string }) {
           // 树内拖动落点是根 → 整个列表高亮(Finder 拖入由整面板 DropOverlay 表示)。
           className={`min-h-0 flex-1 overflow-auto ${!dragActive && dropDestIsRoot ? FILE_ROW_DROP_CLASS_NAME : 'bg-canvas'}`}
           onClickCapture={bumpTreeInputSeq}
+          onClick={(e) => {
+            // 单击没有行的地方(行下方空白):清除选中与锚点(VSCode listWidget onViewPointer:index 为 undefined →
+            // setFocus([]) / setSelection([]) / setAnchor(undefined))。焦点留在原处(headless-tree 无「无焦点」状态,同 Esc)。
+            // 右键是 contextmenu 事件,空白处菜单照旧。
+            const el = e.target as Element;
+            if (e.button !== 0 || el.closest?.('[role="treeitem"], [role="none"], button, input') != null) return;
+            if ((tree.getState().selectedItems ?? []).length === 0) return;
+            tree.setSelectedItems([]);
+            tree.getDataRef<SelectionDataRef>().current.selectUpToAnchorId = null;
+          }}
           onContextMenuCapture={bumpTreeInputSeq}
           onKeyDownCapture={bumpTreeInputSeq}
           onScroll={(e) => {
@@ -2696,6 +2707,9 @@ export function FolderTree({ root }: { root: string }) {
               // 只感知无名 tree。传本地化 treeLabel 给容器一个可访问名。
               {...tree.getContainerProps(tt('panels.explorer.tree_aria'))}
               {...{ [EXPLORER_FILE_TREE_ATTR]: '' }}
+              // 选中行按树是否为活动列表着色(tree-active,见 tailwind.css);多选树(VSCode listWidget 多选时 aria-multiselectable)
+              data-selection-tree=""
+              aria-multiselectable="true"
               onClickCapture={(e) => {
                 // Shift+单击(含 ⌘⇧ 单击):库的 selectUpTo 按 tree.getItems()(含被筛掉的行)取范围、不带 ⌘ 时丢掉其它已选项,
                 // 锚点不在显示中的行(外部删除 / 折叠 / 筛掉)还会选空 → 先按 VSCode 规则修正锚点,再照 VSCode changeSelection
@@ -2738,7 +2752,7 @@ export function FolderTree({ root }: { root: string }) {
                   const below = focused.getItemBelow();
                   if (below === undefined || below.getParent()?.getId() !== focused.getId()) return;
                   if (rowIndexOf(rows, below.getId()) < 0) return;
-                  focusAndSelect(tree, below);
+                  focusOnly(tree, below);
                   return;
                 }
                 const move =
@@ -2749,7 +2763,7 @@ export function FolderTree({ root }: { root: string }) {
                 const target = findMatchTarget(move, focusOnlyMatches);
                 if (target === null) return;
                 if (!e.shiftKey) {
-                  focusAndSelect(tree, target);
+                  focusOnly(tree, target); // 选中不跟随(VSCode explorer 无 selectionNavigation)
                   return;
                 }
                 // ⇧↑ / ⇧↓(VSCode list.expandSelectionDown/Up 的 expandMultiSelection):新焦点已选中 → 取消原焦点的选中,否则加选新焦点
@@ -2794,6 +2808,12 @@ export function FolderTree({ root }: { root: string }) {
                   // 空格 = VSCode filesExplorer.openFilePreserveFocus:预览打开、焦点留在树里
                   previewFile: (path) => handleRowFileOpen(path, false),
                   onFind: openFind,
+                  cancelCut: () => {
+                    const clip = useExplorerClipboardStore.getState();
+                    if (clip.kind !== 'cut') return false;
+                    clip.clear();
+                    return true;
+                  },
                 });
               }}
               onFocus={(e) => {
