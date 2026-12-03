@@ -46,6 +46,26 @@ export function quickOpenInput(window: Page): Locator {
   );
 }
 
+/** Quick Open 列表里的文件行(listbox option)。 */
+export function quickOpenOptions(window: Page): Locator {
+  return window.locator('.wm-modal-content').getByRole('option');
+}
+
+/**
+ * 文件行的文件名:取行 title(完整相对路径,VSCode Quick Open 同款悬浮)的末段。行文本是「名字 + 所在目录」拼接,
+ * 不按名称元素的样式类取(样式类会随排版调整而变,第 217 轮改文件名类名曾让按类名定位的用例失效)。
+ */
+export async function quickOpenOptionName(option: Locator): Promise<string> {
+  const rel = (await option.getAttribute('title')) ?? '';
+  return rel.slice(rel.lastIndexOf('/') + 1);
+}
+
+/** 当前渲染的全部文件行的文件名(同 quickOpenOptionName)。 */
+export async function quickOpenFileNames(window: Page): Promise<string[]> {
+  const rels = await quickOpenOptions(window).evaluateAll((els) => els.map((el) => el.getAttribute('title') ?? ''));
+  return rels.map((rel) => rel.slice(rel.lastIndexOf('/') + 1));
+}
+
 export function settingsCommandOption(window: Page): Locator {
   return window
     .getByRole('listbox', { name: COMMAND_LIST })

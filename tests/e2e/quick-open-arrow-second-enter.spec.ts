@@ -1,6 +1,6 @@
 // Cmd+P + ArrowDown + Enter → 第二项打开.
 import { test, expect } from './fixtures/with-workspace';
-import { openQuickOpen, quickOpenInput } from './helpers/palette';
+import { openQuickOpen, quickOpenInput, quickOpenOptionName, quickOpenOptions } from './helpers/palette';
 
 test('Cmd+P → ArrowDown → Enter → 第二项打开', async ({ window }) => {
   await openQuickOpen(window);
@@ -10,10 +10,11 @@ test('Cmd+P → ArrowDown → Enter → 第二项打开', async ({ window }) => 
     timeout: 10_000,
   });
 
-  // 拿前 2 项的名字(span.font-medium;整行文本是「名字 + 相对路径」拼接)
-  const names = window.locator('.wm-modal-content li span.font-medium');
-  const firstName = (await names.nth(0).textContent()) ?? '';
-  const secondName = (await names.nth(1).textContent()) ?? '';
+  // 拿前 2 项的名字(整行文本是「名字 + 相对路径」拼接)
+  const options = quickOpenOptions(window);
+  const firstName = await quickOpenOptionName(options.nth(0));
+  const secondName = await quickOpenOptionName(options.nth(1));
+  expect(firstName).toBeTruthy();
   expect(secondName).not.toBe(firstName);
 
   await window.keyboard.press('ArrowDown');

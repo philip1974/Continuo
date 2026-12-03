@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { EDITOR_TABS } from './helpers/editor';
-import { expandTreeItem, explorerTreeItem, openTreeItem } from './helpers/explorer';
+import { expandTreeItem, explorerRowName, explorerTreeItem, openTreeItem } from './helpers/explorer';
 
 const NFD = '한'; // 한(初声 + 中声 + 终声)
 const NFC = NFD.normalize('NFC');
@@ -41,7 +41,7 @@ test('NFD 文件名:资源管理器 / tab / 搜索结果都有 git 修改色与 
   writeFileSync(path.join(workspaceRoot, 'src', FILE), 'export const k = 2;\n');
 
   // 资源管理器行
-  await expect(row(window).locator('span.truncate')).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
+  await expect(explorerRowName(window, FILE)).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
   await expect(row(window)).toContainText(/M$/);
 
   // 编辑器 tab

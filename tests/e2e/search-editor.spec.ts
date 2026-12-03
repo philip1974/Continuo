@@ -118,7 +118,7 @@ test('从搜索视图在编辑器中打开;上下文行;改查询重搜;双击�
     await win.keyboard.press('Enter');
     await expect(win.getByRole('combobox', { name: QUICK_OPEN_SEARCH })).toBeHidden();
     await expect.poll(() => resultsCursorLine(win), { timeout: 5_000 }).toBe(3);
-    await expect(win.locator(`${SE} .cm-content`)).toBeFocused();
+    await expect(win.locator(`${SE} .cm-content`)).toBeActiveElement();
 
     // 双击命中行 → 在本组打开 c.ts 并定位到该行
     await win.locator(`${SE} .cm-line`, { hasText: '  5: line5' }).dblclick();

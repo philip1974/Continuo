@@ -6,13 +6,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import {
   EXPLORER_CLOSE_FOLDER,
   EXPLORER_NO_FOLDER_OPEN,
   explorerMoreActionsButton,
   explorerSidebar,
+  explorerRow as row,
+  explorerRowName as nameOf,
   explorerTreeItem,
 } from './helpers/explorer';
 import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
@@ -20,11 +21,6 @@ import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { expectPageOsFocus, markFocusUnverified } from './helpers/os-focus';
-
-// 名称 span:截断 + white-space: pre(FILE_NAME_TEXT_CLASS,文件名空格照原样显示)
-const row = (window: Page, name: string) =>
-  window.locator('[role=treeitem]').filter({ has: window.locator('span.text-ellipsis', { hasText: new RegExp(`^${name.replace(/\./g, '\\.')}$`) }) });
-const nameOf = (window: Page, name: string) => row(window, name).locator('span.text-ellipsis');
 
 function gitIn(cwd: string, ...args: string[]): void {
   execFileSync('git', ['-c', 'user.email=e2e@example.invalid', '-c', 'user.name=e2e', '-c', 'commit.gpgsign=false', ...args], {

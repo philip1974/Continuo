@@ -9,6 +9,7 @@ import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
+import { explorerRowName } from './helpers/explorer';
 
 function gitIn(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.email=e2e@example.invalid', '-c', 'user.name=e2e', '-c', 'commit.gpgsign=false', ...args], {
@@ -78,10 +79,7 @@ test('工作区是仓库子目录:commit 后装饰消失、checkout 新分支后
     await waitForAppReady(win);
     const item = win.locator('footer [data-statusbar-git-branch]');
     await expect(item).toHaveText('main', { timeout: 10_000 });
-    const name = win
-      .locator('[role=treeitem]')
-      .filter({ has: win.locator('span.truncate', { hasText: /^s\.txt$/ }) })
-      .locator('span.truncate');
+    const name = explorerRowName(win, 's.txt');
     await expect(name).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
     // 等启动期残留的防抖刷新(maxWait 2s)跑完:之后的刷新只能来自 commit / checkout 本身
     await win.waitForTimeout(2_500);
@@ -127,11 +125,7 @@ test('git status 本轮失败(.git/index 读不了)→ 保留装饰与分支项;
     await waitForAppReady(win);
     const item = win.locator('footer [data-statusbar-git-branch]');
     await expect(item).toHaveText('main', { timeout: 10_000 });
-    const name = (n: string) =>
-      win
-        .locator('[role=treeitem]')
-        .filter({ has: win.locator('span.truncate', { hasText: new RegExp(`^${n.replace(/\./g, '\\.')}$`) }) })
-        .locator('span.truncate');
+    const name = (n: string) => explorerRowName(win, n);
     await expect(name('a.ts')).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
 
     chmodSync(index, 0o000);

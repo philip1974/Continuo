@@ -109,6 +109,24 @@ export function explorerTreeItem(window: Page, name: string | RegExp): Locator {
   return window.getByRole('treeitem', { name }).first();
 }
 
+const exactText = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+/** treeitem 的直接子 span 中文字恰为 name 的那个 = 名称元素(git 状态 / 链接角标等是其兄弟 span,文字不同)。 */
+const nameSpan = (window: Page, name: string): Locator => window.locator(':scope > span', { hasText: exactText(name) });
+
+/**
+ * 资源管理器里名称恰为 name 的行。按 treeitem 角色 + 名称文字定位,不依赖样式类(第 217 轮把文件名的 `truncate` 换成
+ * `overflow-hidden text-ellipsis whitespace-pre` 后,按 `span.truncate` 定位的用例全部失效);不用 getByRole 的 name ——
+ * 行的可访问名称还带读屏用的 git 状态(「a.ts, 已修改」)。
+ */
+export function explorerRow(window: Page, name: string): Locator {
+  return window.getByRole('treeitem').filter({ has: nameSpan(window, name) });
+}
+
+/** explorerRow 的名称元素(git 装饰颜色类在它上面)。 */
+export function explorerRowName(window: Page, name: string): Locator {
+  return explorerRow(window, name).locator(':scope > span', { hasText: exactText(name) });
+}
+
 export async function expandTreeItem(window: Page, name: string | RegExp): Promise<void> {
   const row = explorerTreeItem(window, name);
   await expect(row).toBeVisible({ timeout: 10_000 });

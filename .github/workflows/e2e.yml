@@ -32,6 +32,14 @@ jobs:
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
 
+      # 调试相关 e2e(debug-user-controls 等)在 js-debug adapter 缺失时 skip:同 ci.yml debug-spike job 拉取固定版本
+      # (v1.117.0,校验 sha256),否则这些用例在 CI 静默跳过。
+      - name: Fetch pinned js-debug DAP adapter
+        run: node scripts/fetch-debug-adapter.mjs
+
+      - name: Assert js-debug DAP adapter exists
+        run: test -f scripts/debug-spike/.adapter/js-debug/src/dapDebugServer.js
+
       - name: Build Electron app
         run: pnpm build
 

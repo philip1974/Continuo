@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
-import { openQuickOpen, quickOpenInput } from './helpers/palette';
+import { openQuickOpen, quickOpenFileNames, quickOpenInput } from './helpers/palette';
 
 test('Quick Open:链接目录里的文件可搜到(链接路径),链接目录 / 悬空链接不列成文件,链接文件照常列', async ({
   window,
@@ -21,7 +21,7 @@ test('Quick Open:链接目录里的文件可搜到(链接路径),链接目录 / 
     await openQuickOpen(window);
     const input = quickOpenInput(window);
     await expect(window.locator('.wm-modal-content')).toContainText('README.md', { timeout: 10_000 });
-    const names = await window.locator('.wm-modal-content li span.font-medium').allTextContents();
+    const names = await quickOpenFileNames(window);
     expect(names).toContain('alias.ts');
     expect(names).toContain('linked-zeta.ts');
     expect(names).not.toContain('linkdir');

@@ -17,7 +17,27 @@ test('启动后(无工作区)→ EditorWelcome 显示「打开文件夹 ⌘O」�
   await expect(openFolder.locator('kbd.wm-keycap')).toHaveText(['⌘', 'O']);
   await expect(showCommands).toHaveAccessibleName(WELCOME_SHOW_COMMANDS);
   await expect(showCommands.locator('kbd.wm-keycap')).toHaveText(['⇧', '⌘', 'P']);
-  await expect(main).not.toContainText(/单击文件打开|Click a file in Explorer/);
+  // 不再有「在资源管理器中单击文件打开」之类的额外提示(按结构断言,不依赖界面语言):欢迎区只有图标、标题、动作列表三块,
+  // 标题只是「未打开文件」,列表每项只是一个动作按钮
+  await expect(main.locator('[data-welcome-title]')).toHaveText(EDITOR_NO_FILE_OPEN);
+  const structure = await openFolder.evaluate((btn) => {
+    const ul = btn.closest('ul')!;
+    return {
+      blocks: [...ul.parentElement!.children].map((el) =>
+        el === ul
+          ? 'actions'
+          : el.hasAttribute('data-welcome-icon')
+            ? 'icon'
+            : el.hasAttribute('data-welcome-title')
+              ? 'title'
+              : el.outerHTML.slice(0, 120),
+      ),
+      itemsOnlyActions: [...ul.children].every(
+        (li) => li.children.length === 1 && li.firstElementChild!.hasAttribute('data-welcome-action'),
+      ),
+    };
+  });
+  expect(structure).toEqual({ blocks: ['icon', 'title', 'actions'], itemsOnlyActions: true });
 
   // 键盘可达:聚焦后 Enter 打开命令面板
   await showCommands.focus();

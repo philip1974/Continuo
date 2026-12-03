@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { closeDiscardingUnsaved } from './helpers/close-app';
+import { explorerRow as row, explorerRowName as nameOf } from './helpers/explorer';
 import { launchContinuo } from './helpers/launch';
 import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
 import { en } from '../../electron/shared/i18n-locales/en';
@@ -150,9 +151,6 @@ const restrictedLuminance = (win: Page) =>
     }
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   });
-const row = (win: Page, name: string) =>
-  win.locator('[role=treeitem]').filter({ has: win.locator('span.truncate', { hasText: new RegExp(`^${name.replace(/\./g, '\\.')}$`) }) });
-const nameOf = (win: Page, name: string) => row(win, name).locator('span.truncate');
 const probeHits = (log: string, dir: string) =>
   readFileSync(log, 'utf8')
     .split('\n')

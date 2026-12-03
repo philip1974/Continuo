@@ -149,18 +149,18 @@ async function printOscLink(window: Page, uri: string): Promise<{ x: number; y: 
   await input.focus();
   const text = () => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '');
   await expect.poll(text, { timeout: 15_000 }).not.toBe('');
-  await window.keyboard.type(`clear; printf '\\033]8;;${uri}\\033\\\\OSCLINKTEXT\\033]8;;\\033\\\\\\n'`);
+  // stty size:pty 的行数(同 terminal-links-title-keys)。不数 `.xterm-rows` 子元素 —— WebGL 渲染器下 DOM 行容器为空
+  await window.keyboard.type(`clear; stty size; printf '\\033]8;;${uri}\\033\\\\OSCLINKTEXT\\033]8;;\\033\\\\\\n'`);
   await window.keyboard.press('Enter');
   await expect.poll(async () => (await text()).split('\n').some((l) => l === 'OSCLINKTEXT'), { timeout: 10_000 }).toBe(true);
+  const size = [...(await text()).matchAll(/^(\d+) (\d+)$/gm)].pop();
+  expect(size, 'stty size 输出').toBeTruthy();
+  const rows = Number(size![1]);
   // 缓冲区行号 → 视口行号(clear 按 scrollOnEraseInDisplay 把原内容推进回滚,视口不在第 0 行)
   const viewportY = (await window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalViewport()))?.viewportY ?? 0;
   const row = (await text()).split('\n').indexOf('OSCLINKTEXT') - viewportY;
   const host = window.locator('[data-testid=terminal-panel-view-xterm-host]');
   const screen = (await host.locator('.xterm-screen').boundingBox())!;
-  const rows = await window.evaluate(() => {
-    const el = document.querySelector('[data-testid=terminal-panel-view-xterm-host] .xterm-rows');
-    return el ? el.children.length : 24;
-  });
   const lineH = screen.height / rows;
   const at = { x: screen.x + 30, y: screen.y + (row + 0.5) * lineH };
   await window.mouse.move(at.x, at.y + 1);
