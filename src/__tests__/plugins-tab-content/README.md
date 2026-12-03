@@ -46,7 +46,8 @@
 - manifest.permissions 非空 + permStore 存在 → 显「权限」按钮
 - 授权弹窗未答复(`grantPending`)→ 该行与用户点「启用」等授权时同一表现:切换按钮「启用中…」(`aria-busy`),整行 `aria-disabled`;
   答复后恢复(不显示可点的「禁用」)
-- Git URL 段「已安装 / 已是最新」消息在该插件被卸载(含其它窗口)或版本变了后不再显示(同 marketplace-tab `liveInstallOpMsg`)
+- Git URL 段「已安装 / 已是最新」消息在该插件被卸载(含其它窗口)或版本变了后不再显示;「已卸载 X」在该插件重新装上后不再显示
+  (之后再卸载也不重现;同 marketplace-tab `liveInstallOpMsg`)
 - error / warning 文案显示(权限按本地化名称,见 plugin-failure-notify);warning(部分授权等)与「等待其他窗口授权」是插件当前状态的静态说明,不带 role / aria-live
   (VSCode 扩展列表的状态 / 警告不作 live region;随行一起出现的 live region 多数读屏也不播)
 

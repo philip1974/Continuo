@@ -4,7 +4,7 @@ import { t } from '@/i18n';
 import { getUserPluginManager } from './PluginManager';
 import { installFromGitLocalized, repoNameFromGitUrl } from './install-from-git';
 import { recordPendingInstall } from './pending-installs-store';
-import { askUpdate, setInstallOpMsg, type InstallOpMsg } from './install-ops-store';
+import { askUpdate, setInstallOpMsg, type InstallOpAssertion, type InstallOpMsg } from './install-ops-store';
 import { isNewerVersion } from '@/marketplace/semver';
 
 export interface GitUrlInstallTexts {
@@ -14,10 +14,15 @@ export interface GitUrlInstallTexts {
   readonly failureKey: string;
 }
 
-/** 安装 / 更新成功消息的「已安装」断言:带上此刻列表里的版本(覆盖更新热重载登记前仍是旧版本,见 InstallOpMsg.installed)。 */
-export function installedAssertion(data: { readonly id: string; readonly version: string }): NonNullable<InstallOpMsg['installed']> {
+/** 安装 / 更新成功消息的「已安装」断言:带上此刻列表里的版本(覆盖更新热重载登记前仍是旧版本,见 InstallOpAssertion)。 */
+export function installedAssertion(data: { readonly id: string; readonly version: string }): InstallOpAssertion {
   const from = getUserPluginManager()?.listAll().find((p) => p.id === data.id)?.manifest.version;
-  return { id: data.id, version: data.version, ...(from !== undefined ? { from } : {}) };
+  return { kind: 'installed', id: data.id, version: data.version, ...(from !== undefined ? { from } : {}) };
+}
+
+/** 「已安装,重启后加载」(EEXIST:盘上已有、本窗列表没有)消息;id 未知(main 未带回 manifest)不带断言。 */
+export function alreadyInstalledMsg(text: string, id: string | undefined): InstallOpMsg {
+  return { text, isError: false, ...(id !== undefined ? { asserts: { kind: 'onDisk', id } } : {}) };
 }
 
 /** 在槽位 slot 上从 url 安装;返回是否安装 / 更新成功(成功时表单清空输入)。 */
@@ -50,7 +55,7 @@ export async function runGitUrlInstall(slot: string, url: string, texts: GitUrlI
         setInstallOpMsg(slot, {
           text: t('plugins_tab.install.up_to_date', { name: existing.name, version: existing.version }),
           isError: false,
-          installed: { id: existing.id, version: existing.version },
+          asserts: { kind: 'installed', id: existing.id, version: existing.version },
         });
         return false;
       }
@@ -65,7 +70,7 @@ export async function runGitUrlInstall(slot: string, url: string, texts: GitUrlI
         setInstallOpMsg(slot, {
           text: t('plugins_tab.install.newer_installed', { name: existing.name, installed, version: existing.version }),
           isError: false,
-          installed: { id: existing.id, version: installed },
+          asserts: { kind: 'installed', id: existing.id, version: installed },
         });
         return false;
       }
@@ -77,11 +82,11 @@ export async function runGitUrlInstall(slot: string, url: string, texts: GitUrlI
     setInstallOpMsg(
       slot,
       r.alreadyInstalled
-        ? {
-            // 插件名取 main 带回的仓库 manifest(EEXIST details),缺省才退回 URL 的仓库名。
-            text: t('marketplace.install_already_installed', { name: r.existing?.name ?? repoNameFromGitUrl(url) }),
-            isError: false,
-          }
+        ? // 插件名取 main 带回的仓库 manifest(EEXIST details),缺省才退回 URL 的仓库名。
+          alreadyInstalledMsg(
+            t('marketplace.install_already_installed', { name: r.existing?.name ?? repoNameFromGitUrl(url) }),
+            r.existing?.id,
+          )
         : // 内部错误码不进用户文案(code 已随 data-code / 日志带走),只显示本地化原因;不把 ✘ 拼进 alert 文本。
           {
             text: t(texts.failureKey, {
@@ -108,7 +113,7 @@ export async function runGitUrlInstall(slot: string, url: string, texts: GitUrlI
     text: t(key, { name: r.data.name, version: r.data.version }),
     isError: false,
     pluginId: r.data.id,
-    installed: installedAssertion(r.data),
+    asserts: installedAssertion(r.data),
   });
   return true;
 }

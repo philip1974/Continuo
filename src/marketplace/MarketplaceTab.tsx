@@ -27,7 +27,7 @@ import { MARKETPLACE_REPO_SLUG } from '../../electron/shared/marketplace-channel
 import { ResultMessage, type ResultMsg } from '@/lib/result-message';
 import { useAnnounceText } from '@/lib/use-announce-text';
 import { installFromGitLocalized } from '@/plugins/install-from-git';
-import { installedAssertion, runGitUrlInstall } from '@/plugins/git-url-install';
+import { alreadyInstalledMsg, installedAssertion, runGitUrlInstall } from '@/plugins/git-url-install';
 import { liveInstallOpMsg, runInstallOp, setInstallOpMsg, useInstallOps, type InstallOpKind } from '@/plugins/install-ops-store';
 
 /** 项目维护者(角标用),hard-coded. */
@@ -332,11 +332,12 @@ export function MarketplaceTab() {
               });
         // 已在列表(更新 / 覆盖重装)不记待重启,见 recordPendingInstall。
         if (r.ok) recordPendingInstall(r.data);
-        setInstallOpMsg(cardMsgKey(entry.id), {
-          text: msg,
-          isError: !r.ok && !alreadyInstalled,
-          ...(r.ok ? { installed: installedAssertion(r.data) } : {}),
-        });
+        setInstallOpMsg(
+          cardMsgKey(entry.id),
+          alreadyInstalled
+            ? alreadyInstalledMsg(msg, entry.id)
+            : { text: msg, isError: !r.ok, ...(r.ok ? { asserts: installedAssertion(r.data) } : {}) },
+        );
         return r.ok;
       })) === true,
     [],
@@ -641,7 +642,7 @@ export function MarketplaceTab() {
               updateAvailable={updateByPid.get(entry.id) ?? null}
               busyKind={cardBusy?.target === entry.id ? cardBusy.kind : null}
               installDisabled={cardBusy !== null && cardBusy.target !== entry.id}
-              // 已安装 / 更新成功的消息在插件不再已安装(含其它窗口卸载)或版本变了时不显示(见 InstallOpMsg.installed)。
+              // 成功类消息与插件安装状态不符(卸载 / 版本变了 / 重新出现等)后不显示(见 InstallOpAssertion)。
               message={liveInstallOpMsg(
                 installMsgs.get(cardMsgKey(entry.id)) ?? null,
                 (id) => installed.get(id)?.manifest.version ?? pending.get(id)?.version,
@@ -684,7 +685,7 @@ function GitUrlInstallSection() {
   // a11y(A43,A42 同族):结果消息带严重度 → 渲染时按语义选 live region(成功 status/失败 alert)。会话级 store,切页不丢。
   const plugins = useUserPluginList();
   const pending = usePendingInstalls((s) => s.byId);
-  // 已安装 / 更新成功的消息在插件不再已安装(含其它窗口卸载)或版本变了时不显示(见 InstallOpMsg.installed)。
+  // 成功类消息与插件安装状态不符(卸载 / 版本变了 / 重新出现等)后不显示(见 InstallOpAssertion)。
   const msg = liveInstallOpMsg(
     useInstallOps((s) => s.msgs.get(GIT_URL_SLOT) ?? null),
     (id) => plugins.find((p) => p.id === id)?.manifest.version ?? pending.get(id)?.version,
@@ -1029,7 +1030,8 @@ function RatingRow({
           >
             {renderStars(rating.avg)}
           </span>
-          <span>{rating.avg.toFixed(1)}</span>
+          {/* a11y:星级图的名称已含平均分,可见数字不再进按钮可访问名(否则读成「5.0 星5.0」)。 */}
+          <span aria-hidden="true">{rating.avg.toFixed(1)}</span>
           <span className="text-fg-dim">
             {translateCount('marketplace.reviews.count', rating.count)}
           </span>

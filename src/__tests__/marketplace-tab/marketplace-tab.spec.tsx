@@ -1533,6 +1533,8 @@ describe('MarketplaceTab — 评论刷新失败反馈', () => {
     // 聚合评分在展开按钮内:按钮可访问名含星级名称而非一串星号。
     expect(view.getByRole('img', { name: '5.0 星' }).closest('button')?.getAttribute('aria-expanded')).toBe('true');
     expect(view.getByRole('button', { name: /^5\.0 星/ }).getAttribute('aria-expanded')).toBe('true');
+    // 可见平均分不再重复进可访问名(此前「5.0 星5.0（1 评价）」)。
+    expect(view.getByRole('button', { name: '5.0 星（1 评价）' }).textContent).toContain('5.0');
   });
 
   // a11y(A83,A79 同族):多条 review 的 GitHub 外链须靠作者上下文区分(否则全是 open_in_github)。

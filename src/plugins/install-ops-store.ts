@@ -6,6 +6,8 @@
 // 对齐 VSCode:安装状态在 ExtensionsWorkbenchService(视图之外),视图重建后照样显示「正在安装」。不持久化(会话内)。
 import { create } from 'zustand';
 import type { ResultMsg } from '@/lib/result-message';
+import { getUserPluginManager } from './PluginManager';
+import { usePendingInstalls } from './pending-installs-store';
 
 export type InstallOpKind = 'install' | 'update';
 
@@ -15,26 +17,74 @@ export interface InstallOpBusy {
   readonly kind: InstallOpKind;
 }
 
+/**
+ * 成功类结果消息对插件安装状态的断言;状态与之不符即失效、此后一直不显示(失败消息不带,照旧保留):
+ * - installed「该插件此版本已安装」(安装 / 更新成功、已是最新):不再已安装(含其它窗口卸载)或版本变了即失效 ——
+ *   否则卡片按钮已回到「安装」,文字仍「已安装 X vN」。from:写消息时列表里的版本(覆盖更新后 watcher 热重载登记新版本之前,
+ *   列表仍是旧版本,不算变化);只在尚未观察到 version 之前有效(之后卸载再装回旧版本不再显示「已更新到 vN」)。
+ * - uninstalled「已卸载」:该插件重新出现即失效。
+ * - onDisk「已安装,重启后加载」(他窗装的、本窗尚未登记):登记后又不在列表(含其它窗口卸载)即失效。
+ */
+export type InstallOpAssertion =
+  | { readonly kind: 'installed'; readonly id: string; readonly version: string; readonly from?: string }
+  | { readonly kind: 'uninstalled'; readonly id: string }
+  | { readonly kind: 'onDisk'; readonly id: string };
+
 /** 结果消息;pluginId:安装 / 更新成功的插件(其后显示它的实时启用状态)。 */
 export interface InstallOpMsg extends ResultMsg {
   readonly pluginId?: string;
-  /**
-   * 消息断言「该插件此版本已安装」(安装 / 更新成功、已是最新):该插件不再已安装(含其它窗口卸载)或版本变了即不显示 ——
-   * 否则卡片按钮已回到「安装」,文字仍「已安装 X vN」。失败消息不带,照旧保留。
-   * from:写消息时列表里的版本(覆盖更新后 watcher 热重载登记新版本之前,列表仍是旧版本,不算变化)。
-   */
-  readonly installed?: { readonly id: string; readonly version: string; readonly from?: string };
+  readonly asserts?: InstallOpAssertion;
 }
 
-/** 按当前已装版本(未安装为 undefined)过滤失效的结果消息;未失效原样返回(同一对象,ResultMessage 不重播)。 */
+/** 消息对象 → 观察记录(seen:已观察到 installed 的 version / onDisk 的插件出现;dead:已失效)。 */
+const observed = new WeakMap<InstallOpMsg, { seen: boolean; dead: boolean }>();
+
+/** 按插件当前版本(未安装为 undefined)推进消息的观察记录,返回消息是否仍有效。 */
+function observe(msg: InstallOpMsg, a: InstallOpAssertion, now: string | undefined): boolean {
+  let o = observed.get(msg);
+  if (!o) observed.set(msg, (o = { seen: false, dead: false }));
+  if (o.dead) return false;
+  if (a.kind === 'uninstalled') o.dead = now !== undefined;
+  else if (a.kind === 'onDisk') {
+    if (now !== undefined) o.seen = true;
+    else o.dead = o.seen;
+  } else if (now !== undefined && now === a.version) o.seen = true;
+  else o.dead = now === undefined || now !== a.from || o.seen;
+  return !o.dead;
+}
+
+/** 按当前已装版本(列表或待重启记录;未安装为 undefined)过滤失效的结果消息;未失效原样返回(同一对象,ResultMessage 不重播)。 */
 export function liveInstallOpMsg(
   msg: InstallOpMsg | null,
   installedVersion: (id: string) => string | undefined,
 ): InstallOpMsg | null {
-  const installed = msg?.installed;
-  if (!installed) return msg;
-  const now = installedVersion(installed.id);
-  return now !== undefined && (now === installed.version || now === installed.from) ? msg : null;
+  const a = msg?.asserts;
+  if (!msg || !a) return msg;
+  return observe(msg, a, installedVersion(a.id)) ? msg : null;
+}
+
+// 页面没挂着时(切到别的设置页)状态照样会变:订阅插件列表与待重启记录,随时推进各消息的观察记录。
+type Manager = NonNullable<ReturnType<typeof getUserPluginManager>>;
+let boundManager: Manager | null = null;
+let unbindManager: (() => void) | null = null;
+let unbindPending: (() => void) | null = null;
+
+function observeAll(): void {
+  const list = getUserPluginManager()?.listAll() ?? [];
+  const pending = usePendingInstalls.getState().byId;
+  for (const msg of useInstallOps.getState().msgs.values()) {
+    const a = msg.asserts;
+    if (a) observe(msg, a, list.find((p) => p.id === a.id)?.manifest.version ?? pending.get(a.id)?.version);
+  }
+}
+
+function watchInstallState(): void {
+  unbindPending ??= usePendingInstalls.subscribe(observeAll);
+  const m = getUserPluginManager();
+  if (!m || m === boundManager || typeof m.subscribe !== 'function') return;
+  unbindManager?.();
+  boundManager = m;
+  unbindManager = m.subscribe(observeAll);
 }
 
 export interface UpdatePrompt {
@@ -115,6 +165,10 @@ export function setInstallOpMsg(key: string, msg: InstallOpMsg | null): void {
   const s = useInstallOps.getState();
   if (msg === null && !s.msgs.has(key)) return;
   useInstallOps.setState({ msgs: withEntry(s.msgs, key, msg) });
+  if (msg?.asserts) {
+    watchInstallState();
+    observeAll();
+  }
 }
 
 const promptResolvers = new Map<string, (confirmed: boolean) => void>();
@@ -137,6 +191,9 @@ export function settleUpdate(slot: string, confirmed: boolean): void {
 
 export function _resetInstallOpsForTest(): void {
   promptResolvers.clear();
+  unbindManager?.();
+  unbindPending?.();
+  unbindManager = unbindPending = boundManager = null;
   useInstallOps.setState({ busy: EMPTY_BUSY, msgs: EMPTY_MSGS, prompts: EMPTY_PROMPTS });
   usePluginLifecycleOps.setState({ busy: EMPTY_LIFECYCLE });
 }

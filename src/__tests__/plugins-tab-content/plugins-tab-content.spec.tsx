@@ -1615,7 +1615,11 @@ describe('PluginsTabContent — 生命周期操作进行中', () => {
     );
     const enable = vi.fn().mockRejectedValue(Object.assign(new Error('Plugin acme.contrib not found'), { code: 'PLUGIN_NOT_FOUND' }));
     getMgr.mockReturnValue({ listAll: () => live, uninstall, enable, disable: vi.fn(), reload: vi.fn() } satisfies FakeManager);
-    return { uninstall, enable, finish: () => finish() };
+    const setLive = (next: PluginListItem[]) => {
+      live = next;
+      notifyUserPluginListChanged();
+    };
+    return { uninstall, enable, finish: () => finish(), setLive };
   }
 
   async function startUninstall(container: HTMLElement) {
@@ -1651,6 +1655,20 @@ describe('PluginsTabContent — 生命周期操作进行中', () => {
     await act(async () => finish());
     await waitFor(() => expect(container.textContent).toContain('已卸载 Contrib'));
     expect(container.textContent).not.toContain('卸载失败');
+  });
+
+  it('「已卸载」在该插件重新装上(如市场 / 其它窗口)后不再显示,之后再被卸载也不重现', async () => {
+    const { finish, setLive } = uninstallSetup();
+    const { container } = render(<PluginsTabContent />);
+    await startUninstall(container);
+    await act(async () => finish());
+    await waitFor(() => expect(container.textContent).toContain('已卸载 Contrib'));
+    act(() =>
+      setLive([plugin({ id: 'acme.contrib', status: 'enabled', manifest: { id: 'acme.contrib', name: 'Contrib', version: '0.1.0' } as never })]),
+    );
+    expect(container.textContent).not.toContain('已卸载 Contrib');
+    act(() => setLive([]));
+    expect(container.textContent).not.toContain('已卸载 Contrib');
   });
 
   it('卸载中切走再回来(重新挂载):仍显示「卸载中…」、不能再次卸载', async () => {

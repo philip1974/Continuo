@@ -280,7 +280,7 @@ function UserPluginsSection() {
   // 已安装、待重启后才进列表的插件(按 id;连续安装多个时各占一行)。与市场共用会话级 store(切页不丢、
   // 市场装的这里也显示);落地摘除在 store 层。渲染时仍按列表过滤,兜住落地到摘除之间的一帧。
   const pendingInstalls = usePendingInstalls((s) => s.byId);
-  // 「已安装 / 已是最新」在该插件被卸载(含其它窗口)或版本变了后不再显示(见 InstallOpMsg.installed)。
+  // 「已安装 / 已是最新 / 已卸载」等与该插件安装状态不符(卸载、版本变了、重新装上)后不再显示(见 InstallOpAssertion)。
   const installMsg = liveInstallOpMsg(
     useInstallOps((s) => s.msgs.get(PLUGINS_TAB_GIT_SLOT) ?? null),
     (id) => plugins.find((p) => p.id === id)?.manifest.version ?? pendingInstalls.get(id)?.version,
@@ -337,7 +337,11 @@ function UserPluginsSection() {
       if (!(await runPluginLifecycleOp(target.id, 'uninstall', () => mgr.uninstall(target.id)))) return;
       clearPendingInstall(target.id);
       // a11y:卸载成功经 live region(role=status)播报;焦点移到相邻行(见上)。
-      setInstallMsg({ text: t('plugins_tab.uninstall.success', { name: target.manifest.name }), isError: false });
+      setInstallMsg({
+        text: t('plugins_tab.uninstall.success', { name: target.manifest.name }),
+        isError: false,
+        asserts: { kind: 'uninstalled', id: target.id },
+      });
       setFocusAfterUninstall({ id: target.id, index: Math.max(index, 0) });
     } catch (err) {
       console.warn(`[plugins-tab] uninstall ${target.id} failed`, err);

@@ -12,7 +12,7 @@ vi.mock('../../marketplace/fetcher', () => ({
 const { state } = vi.hoisted(() => ({ state: { list: [] as unknown[] } }));
 vi.mock('../../plugins/PluginManager', async () => {
   const { asSubscribableManager } = await import('../plugins-tab-content/fake-user-plugin-manager');
-  const mgr = { listAll: () => state.list, adoptInstalled: async () => true };
+  const mgr = { listAll: () => state.list, adoptInstalled: async () => true, reload: async () => undefined };
   return { getUserPluginManager: () => asSubscribableManager(mgr), setUserPluginManager: vi.fn() };
 });
 
@@ -116,6 +116,66 @@ describe('结果消息随安装状态失效', () => {
     await waitFor(() => expect(container.textContent).toContain('已安装 A v1.0.0'));
     setList([{ ...listItem('a', 'enabled'), manifest: { id: 'a', name: 'A', version: '2.0.0' } }]);
     expect(container.textContent).not.toContain('已安装 A v1.0.0');
+  });
+
+  // 覆盖更新写消息时列表仍是旧版本(from)。from 豁免只到观察到新版本为止:之后卸载再装回旧版本,不再显示「已更新到 v2」。
+  const v = (version: string) => ({ ...listItem('a', 'enabled'), enabledIntent: true, manifest: { id: 'a', name: 'A', version } });
+  const updateToV2 = async () => {
+    setList([v('1.0.0')]);
+    useUpdateStore.setState({ remoteVersions: new Map([['a', '2.0.0']]) });
+    installApi(vi.fn().mockResolvedValue({ ok: true, data: { id: 'a', name: 'A', version: '2.0.0' } }));
+    const view = render(<MarketplaceTab />);
+    await waitFor(() => expect(view.container.textContent).toContain('A'));
+    fireEvent.click(Array.from(view.container.querySelectorAll('button')).find((b) => b.textContent?.includes('更新到'))!);
+    await waitFor(() => expect(view.container.textContent).toContain('已更新到 A v2.0.0'));
+    return view;
+  };
+
+  it('卡片:v1→v2 更新后卸载、再装回 v1 → 不再显示「已更新到 A v2.0.0」', async () => {
+    const { container } = await updateToV2();
+    setList([v('2.0.0')]);
+    expect(container.textContent).toContain('已更新到 A v2.0.0');
+    setList([]);
+    setList([v('1.0.0')]);
+    expect(container.textContent).not.toContain('已更新到 A v2.0.0');
+  });
+
+  it('卡片:页面没挂着时经历 v2 → 卸载 → 装回 v1,回来也不显示「已更新到 A v2.0.0」', async () => {
+    const { unmount } = await updateToV2();
+    unmount();
+    setList([v('2.0.0')]);
+    setList([]);
+    setList([v('1.0.0')]);
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('A'));
+    expect(container.textContent).not.toContain('已更新到 A v2.0.0');
+  });
+
+  it('卡片:「已安装,重启后加载」(EEXIST)在插件登记后又被卸载(其它窗口)→ 不再显示', async () => {
+    installApi(vi.fn().mockResolvedValue({ ok: false, code: 'EEXIST', message: 'exists' }));
+    const { container } = render(<MarketplaceTab />);
+    await clickInstall(container);
+    await waitFor(() => expect(container.textContent).toContain('重启 Continuo 后加载'));
+    setList([listItem('a', 'enabled')]);
+    expect(container.textContent).toContain('重启 Continuo 后加载');
+    setList([]);
+    expect(container.textContent).not.toContain('重启 Continuo 后加载');
+  });
+
+  it('Git URL 段:「已安装,重启后加载」(EEXIST 带回插件身份)在插件登记后又被卸载 → 不再显示', async () => {
+    installApi(
+      vi.fn().mockResolvedValue({ ok: false, code: 'EEXIST', message: 'exists', details: { id: 'p', name: 'P', version: '0.1.0' } }),
+    );
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('从 Git URL 安装'));
+    const input = container.querySelector('input[placeholder^="https"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'https://github.com/x/p.git' } });
+    fireEvent.click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === '安装插件')!);
+    await waitFor(() => expect(container.textContent).toContain('P 已安装'));
+    setList([{ ...listItem('p', 'enabled'), manifest: { id: 'p', name: 'P', version: '0.1.0' } }]);
+    expect(container.textContent).toContain('P 已安装');
+    setList([]);
+    expect(container.textContent).not.toContain('P 已安装');
   });
 
   it('卡片:失败消息不随列表变化清除', async () => {
