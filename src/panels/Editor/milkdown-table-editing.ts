@@ -19,6 +19,7 @@
 import type { Ctx } from '@milkdown/kit/ctx';
 import { parserCtx, schemaCtx } from '@milkdown/kit/core';
 import { addRowWithAlignment } from '@milkdown/kit/preset/gfm';
+import { isTextOnlySlice } from '@milkdown/kit/prose';
 import { DOMParser, Fragment, Slice, type Node as PmNode, type ResolvedPos, type Schema } from '@milkdown/kit/prose/model';
 import { Selection, TextSelection, type EditorState, type Transaction } from '@milkdown/kit/prose/state';
 import {
@@ -234,8 +235,17 @@ export function pasteIntoTableCell(ctx: Ctx, view: EditorView, event: ClipboardE
   if (!content) return false;
   const slice = cellSlice(content, text, schema);
   // 没有可插入的内容就吞掉(交给默认粘贴会在格内插入块,把表格拆开)
-  if (slice.size > 0) view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+  if (slice.size > 0) view.dispatch(replaceSelectionWithSlice(view.state.tr, slice).scrollIntoView());
   return true;
+}
+
+/**
+ * 同 @milkdown/plugin-clipboard dispatchPasteSlice:无格式的单段纯文本 → 插入文字节点并继承落点格式(replaceSelectionWith(node, true):
+ * 粘进粗体 / 链接中间不把原格式切开);否则替换选区。段落里的粘贴(milkdown-paste dispatchSlice)与格内粘贴共用。
+ */
+export function replaceSelectionWithSlice(tr: Transaction, slice: Slice): Transaction {
+  const node = isTextOnlySlice(slice);
+  return node ? tr.replaceSelectionWith(node, true) : tr.replaceSelection(slice);
 }
 
 /**

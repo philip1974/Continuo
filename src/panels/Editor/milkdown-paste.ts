@@ -22,7 +22,7 @@ import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 import { EDITOR_CLIPBOARD_MIME } from './codemirror-clipboard';
-import { cellDepth, cellSlice } from './milkdown-table-editing';
+import { cellDepth, cellSlice, replaceSelectionWithSlice } from './milkdown-table-editing';
 
 /** 粘贴前后断开撤销的 ProseMirror 插件。 */
 export function createPasteHistoryPlugin(): Plugin {
@@ -46,14 +46,8 @@ export function createPasteHistoryPlugin(): Plugin {
 export const pasteHistoryBoundary = $prose(() => createPasteHistoryPlugin());
 
 function dispatchSlice(view: EditorView, slice: Slice): boolean {
-  // 同 @milkdown/plugin-clipboard dispatchPasteSlice:无格式的单段纯文本 → 插入文字节点;否则替换选区
-  const node = isTextOnlySlice(slice);
-  if (node) {
-    view.dispatch(view.state.tr.replaceSelectionWith(node, true));
-    return true;
-  }
   try {
-    view.dispatch(view.state.tr.replaceSelection(slice));
+    view.dispatch(replaceSelectionWithSlice(view.state.tr, slice));
     return true;
   } catch {
     return false;
@@ -210,10 +204,10 @@ export const dropTextAsMarkdown = $prose((ctx) => {
         if (!slice) return null as unknown as Slice;
         const schema = ctx.get(schemaCtx);
         // 落点在表格单元格里:同格内粘贴压成一行(默认 drop 的 replaceRange 会把多段拆成多个格、改坏表格)
-        if (cellDepth($context) >= 0) return cellSlice(slice.content, text, schema);
-        // 无格式的单段纯文本继承落点格式,同粘贴(dispatchSlice 的 replaceSelectionWith(node, true));否则原样
-        const node = isTextOnlySlice(slice);
-        if (!node) return slice;
+        const dropped = cellDepth($context) >= 0 ? cellSlice(slice.content, text, schema) : slice;
+        // 无格式的单段纯文本继承落点格式(格内 / 格外都是),同粘贴(replaceSelectionWithSlice 的 replaceSelectionWith(node, true));否则原样
+        const node = isTextOnlySlice(dropped);
+        if (!node) return dropped;
         return new Slice(Fragment.from(schema.nodes.paragraph!.create(null, node.mark($context.marks()))), 1, 1);
       },
     },

@@ -240,6 +240,22 @@ describe('从编辑器外(代码编辑器 / 其它应用)拖来的纯文字:与�
     expect(crepe.getMarkdown()).toBe('| cellp1 p2one | 2 |\n| ------------ | - |\n| a            | b |\n');
   });
 
+  describe('拖进表格单元格里带格式的文字中间:单段纯文字同样继承落点格式(与格内粘贴相同)', () => {
+    const CELL = 'a **boldword** [linktext](http://e.com)';
+    const TABLE = `| ${CELL} | 2 |\n| ${'-'.repeat(CELL.length)} | - |\n| x${' '.repeat(CELL.length - 1)} | y |\n`;
+
+    it.each([
+      ['粗体', 'bold', 'XYZ', 'a **boldXYZword** [linktext](http://e.com)'],
+      ['链接', 'link', 'XYZ', 'a **boldword** [linkXYZtext](http://e.com)'],
+      ['粗体(自带粗体 `**x**`,照解析)', 'bold', '**x**', 'a **boldxword** [linktext](http://e.com)'],
+    ])('%s中间放下', async (_name, needle, dropped, cell) => {
+      render(<MilkdownEditor tabId="/w/tm.md" fileName="/w/tm.md" defaultValue={TABLE} />);
+      const { crepe, view } = await mountAt(0, TABLE);
+      await dropAt(view, range(view, needle).to, { 'text/plain': dropped });
+      expect(crepe.getMarkdown().split('\n')[0]).toBe(`| ${cell} | 2 |`);
+    });
+  });
+
   it('编辑视图内部拖动(带 text/plain 的 Markdown 源码):仍是移动,不按源码重新解析', async () => {
     const { crepe, view } = await mountOne();
     startTextDrag(view, 'bold');

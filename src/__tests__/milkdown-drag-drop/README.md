@@ -30,7 +30,8 @@ Markdown 编辑模式(Milkdown)里拖动内容的落点(第一〇六轮审计 B 
   `[linktext](…)`、`` `codeword` `` 中间 → `**boldXYZword**`、`[linkXYZtext](…)`、`` `codeXYZword` ``,不把原格式切成两段;
   段尾无格式处照常无格式;自带格式的(`**x**`)不继承、照解析结果插入(拖进粗体中间仍是粗体);多块内容照解析结果插入。
 - 落点在表格单元格里 → 与格内粘贴相同压成一行插在格内(多段之间一个空格):`p1\n\np2` 拖进 `| cellone | 2 |` 的 `cell` 后 →
-  `| cellp1 p2one | 2 |`,表格结构不变(此前默认 drop 把多段拆成多个格)。格内拖入 Markdown 表格源码也只压成一行(粘贴按格子粘贴,
+  `| cellp1 p2one | 2 |`,表格结构不变(此前默认 drop 把多段拆成多个格)。压成一行后是无格式单段文字时同样继承落点格式:格内
+  `**boldword**` / `[linktext](…)` 中间拖入 `XYZ` → `**boldXYZword**` / `[linkXYZtext](…)`(第 220 轮 A1,与格内粘贴相同)。格内拖入 Markdown 表格源码也只压成一行(粘贴按格子粘贴,
   拖放不做)。
 - 落点在代码块里 → 按纯文本插入(与代码块里粘贴相同)。
 - 本视图里的拖动(带 Markdown 源码的 `text/plain`)仍是移动,不按源码重新解析;别的 Markdown 编辑视图拖来的(带 `text/html`)按 HTML。

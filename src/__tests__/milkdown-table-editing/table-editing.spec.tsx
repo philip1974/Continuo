@@ -135,6 +135,17 @@ describe('格内粘贴:压成一段行内内容,保存后表格结构不变(B1)'
     expect(rows(b.view.state.doc).flat().join('|')).not.toContain('bananaX Y');
   });
 
+  it.each([
+    ['粗体', 'bold', 'XYZ', 'a **boldXYZword** [linktext](http://e.com)'],
+    ['链接', 'link', 'XYZ', 'a **boldword** [linkXYZtext](http://e.com)'],
+    ['粗体(自带粗体 `**x**`,照解析)', 'bold', '**x**', 'a **boldxword** [linktext](http://e.com)'],
+  ])('格内%s中间粘贴:单段纯文字继承落点格式(同段落里粘贴)', async (_name, needle, pasted, cell) => {
+    const { crepe, view } = await open('| a **boldword** [linktext](http://e.com) | 2 |\n| --- | --- |\n| x | y |\n');
+    caretAfter(view, needle);
+    paste(view, { 'text/plain': pasted });
+    expect(crepe.getMarkdown().split('\n')[0]).toBe(`| ${cell} | 2 |`);
+  });
+
   it('表格外的多行粘贴照旧(多段)', async () => {
     const { view } = await open(DOC);
     caretAfter(view, 'tail');
