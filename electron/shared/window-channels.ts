@@ -58,6 +58,8 @@ export const WINDOW_CHANNELS = {
    * main → renderer:点了应用菜单「编辑 → 撤销 / 重做」(鼠标点击;按键触发的直接走原生撤销)。payload EditUndoRedoPayload。
    * renderer 按焦点分派(VSCode UndoCommand 多实现):资源管理器文件树聚焦 → 撤销 / 重做文件操作;否则请 main 对获焦窗口做原生
    * 撤销 / 重做(window:view-action 'undo' / 'redo',编辑器 / 输入框 / 终端照旧)。popout 子窗获焦时发给打开它的主窗。
+   * 「全选」同走此通道(op 'selectAll',VSCode 菜单全选是渲染进程命令 editor.action.selectAll):代码编辑器正文聚焦 → CodeMirror
+   * 全选整篇,否则原生全选。
    * BDD: src/__tests__/app-menu-bar/
    */
   EDIT_UNDO_REDO: 'window:edit-undo-redo',
@@ -190,8 +192,9 @@ export interface WindowSwitchEntry {
 
 /** window:view-action 可执行的动作(BDD: src/__tests__/command-discoverability/)。 */
 // 放大 / 缩小 / 重置缩放不在此列:它们改设置项 window.zoomLevel(所有窗口统一,见 SET_ZOOM_LEVEL)。
-// undo / redo:应用菜单「编辑 → 撤销 / 重做」焦点不在文件树时的原生撤销 / 重做(webContents.undo / redo,同 role 菜单项)。
-export const WINDOW_VIEW_ACTIONS = ['reload', 'toggleFullScreen', 'undo', 'redo'] as const;
+// undo / redo:应用菜单「编辑 → 撤销 / 重做」焦点不在文件树时的原生撤销 / 重做(webContents.undo / redo,同 role 菜单项);
+// selectAll:菜单「全选」焦点不在代码编辑器正文时的原生全选(webContents.selectAll)。
+export const WINDOW_VIEW_ACTIONS = ['reload', 'toggleFullScreen', 'undo', 'redo', 'selectAll'] as const;
 export type WindowViewAction = (typeof WINDOW_VIEW_ACTIONS)[number];
 /** window:help-action 可执行的动作(VSCode 帮助菜单:文档 / 显示发行说明 / 报告问题 / 关于)。 */
 export const HELP_ACTIONS = ['documentation', 'releaseNotes', 'reportIssue', 'about'] as const;
@@ -242,6 +245,7 @@ export const MENU_COMMAND_IDS = [
   'workbench.action.files.revert',
   'workbench.action.closeActiveEditor',
   'workbench.action.closeFolder',
+  'workbench.action.closeWindow',
   // 首选项(macOS 应用菜单;其它平台 文件 → 首选项)
   'workbench.action.openSettings',
   'workbench.action.openGlobalKeybindings',
@@ -317,6 +321,8 @@ export const MENU_CHECKBOX_IDS = [
   'workbench.action.toggleActivityBarVisibility',
   'workbench.action.showMultipleEditorTabs',
   'workbench.action.hideEditorTabs',
+  // 显示 → 自动换行(VSCode toggled: editorWordWrap;Continuo 的换行是全局设置 editor.wordWrap)
+  'editor.action.toggleWordWrap',
 ] as const satisfies readonly MenuCommandId[];
 export type MenuCheckboxId = (typeof MENU_CHECKBOX_IDS)[number];
 
@@ -343,9 +349,9 @@ export interface MenuCommandPayload {
   readonly viaKey: boolean;
 }
 
-/** EDIT_UNDO_REDO 的 payload:op = 撤销 / 重做;fromPopout = 获焦的是 dockview popout 子窗。 */
+/** EDIT_UNDO_REDO 的 payload:op = 撤销 / 重做 / 全选;fromPopout = 获焦的是 dockview popout 子窗。 */
 export interface EditUndoRedoPayload {
-  readonly op: 'undo' | 'redo';
+  readonly op: 'undo' | 'redo' | 'selectAll';
   readonly fromPopout: boolean;
 }
 
@@ -353,7 +359,7 @@ export interface EditUndoRedoPayload {
 export function isEditUndoRedoPayload(raw: unknown): raw is EditUndoRedoPayload {
   if (typeof raw !== 'object' || raw === null) return false;
   const p = raw as Record<string, unknown>;
-  return (p['op'] === 'undo' || p['op'] === 'redo') && typeof p['fromPopout'] === 'boolean';
+  return (p['op'] === 'undo' || p['op'] === 'redo' || p['op'] === 'selectAll') && typeof p['fromPopout'] === 'boolean';
 }
 
 /** RUN_MENU_COMMAND payload 校验(renderer 侧;preload 不校验)。 */

@@ -8,8 +8,9 @@
    - 活动面板是其它面板(终端 / 输出 / 设置 / 调试…),或编辑器面板已没有文件 tab → 关闭该面板(`panel.api.close()`,
      与 dock tab × 同一路径,含关闭动画与面板自己的关闭守卫);
    - 没有可关的面板(无 dock / 无活动面板)→ 关闭当前窗口(经 main `win.close()`,走关窗脏确认)。
-2. **关窗口 = `⇧⌘W` / `Ctrl+Shift+W`**:应用菜单 File 里的「关闭窗口」自定义项(三语),accelerator
-   `Shift+CmdOrCtrl+W`,所有平台一致;mac 不再用 `{ role: 'close' }`(它自带 ⌘W,直接关整窗并杀掉窗内全部终端)。
+2. **关窗口 = `⇧⌘W` / `Ctrl+Shift+W`**:命令 `workbench.action.closeWindow` 的默认键(所有平台一致,键位表可改),应用菜单
+   File 里的「关闭窗口」是该命令项、显示其生效键位(见 `app-menu-bar`);mac 不再用 `{ role: 'close' }`(它自带 ⌘W,直接关整窗并杀掉
+   窗内全部终端)。
 3. **`workbench.action.files.save`(默认 `mod+s`,三语标题「保存」)**:保存当前活动文件 tab,焦点在哪都生效
   (Explorer、终端让出后、dock 其它面板);与编辑器面板内 ⌘S 同一实现(含磁盘已被外部修改时的「仍然覆盖」确认),
    一次按键只保存一次;命令面板里可见可执行。编辑器面板内按键按**生效绑定**判定(用户改绑 / 解绑后跟随)。
@@ -102,7 +103,7 @@
 | `src/shell/dock/popout-documents.ts` | `runInCommandDocument` / `getCommandDocument`:命令的触发窗口 |
 | `src/shell/dock/group-mru.ts` | `popoutGroupOfDocument` / `activePanelInDocument` / `editorGroupInDocument`:触发窗口的组 / 活动面板 / 编辑器组;子窗获焦 → 其组成为活动组;主窗获焦 / popout 恢复落定 → 主窗最近使用的组成为活动组 |
 | `src/panels/Editor/editor-groups-actions.ts` | `commandEditorGroupId`:编辑器组类命令作用的组 |
-| `electron/main/index.ts` | File 菜单「关闭窗口」`Shift+CmdOrCtrl+W` |
+| `electron/main/app-menu.ts` / `src/shell/window-commands.ts` | File 菜单「关闭窗口」= 命令 `workbench.action.closeWindow`(默认 `mod+shift+w`) |
 | `electron/main/ipc/window.ipc.ts` | `window:close`:关闭发起方所在窗口(`win.close()`,走关窗脏确认) |
 
 ## 规范

@@ -5,7 +5,8 @@
 // 3. 编辑 → 切换行注释:焦点不在编辑器也作用于活动文本编辑器(同命令面板);popout 子窗获焦 → 作用于子窗的编辑器,主窗不动
 // 4. 编辑 → 撤销 / 重做:文件树聚焦 → 撤销 / 重做文件操作;代码编辑器 / Markdown 编辑聚焦 → 编辑器自己的撤销栈(命令产生的修改、
 //    重做都生效;popout 子窗同样)
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+// 5. 选择 → 全选:代码编辑器里选中整篇(长文件、原选区非空也一样);关闭窗口键位来自键位表
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -91,6 +92,7 @@ async function clickMenu(app: ElectronApplication, top: number, id: string, popo
 
 // macOS 顶层:应用 0 / 文件 1 / 编辑 2 / 选择 3 / 显示 4 / 转到 5 / 终端 6 / 窗口 7 / 帮助 8
 const EDIT = process.platform === 'darwin' ? 2 : 1;
+const SELECTION = process.platform === 'darwin' ? 3 : 2;
 const HELP = process.platform === 'darwin' ? 8 : 7;
 const FILE = process.platform === 'darwin' ? 1 : 0;
 
@@ -110,6 +112,35 @@ test('菜单结构;accelerator 跟随改键 / 解绑,只显示', async () => {
   await expect.poll(async () => (await saveAll()).accelerator).toBe(`${mod}+Shift+9`);
   await win.evaluate(() => globalThis.__continuoTest!.setHotkey('workbench.action.files.saveAll', ''));
   await expect.poll(async () => (await saveAll()).accelerator).toBeUndefined();
+
+  // 关闭窗口:默认 ⇧⌘W 来自键位表(此前写死),改键后菜单标注跟随
+  const closeWindow = async () =>
+    itemAt(await snapshot(app), pathOf(await snapshot(app), FILE, 'workbench.action.closeWindow'));
+  await expect.poll(async () => (await closeWindow()).accelerator).toBe(`${mod}+Shift+W`);
+  expect((await closeWindow()).registerAccelerator).toBe(false);
+  await win.evaluate(() => globalThis.__continuoTest!.setHotkey('workbench.action.closeWindow', 'mod+shift+8'));
+  await expect.poll(async () => (await closeWindow()).accelerator).toBe(`${mod}+Shift+8`);
+});
+
+test('选择 → 全选:长文件里已有选区时选中整篇(不只已渲染部分),随后输入替换全文', async () => {
+  test.setTimeout(90_000);
+  const { app, win, ws } = await launch();
+  const cdp = await win.context().newCDPSession(win);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  const file = path.join(ws, 'long.ts');
+  writeFileSync(file, Array.from({ length: 3000 }, (_, i) => `const line${i} = ${i};`).join('\n'));
+  await openTreeItem(win, /^long\.ts$/);
+  const cm = win.locator('[data-editor-panel-root] .cm-content').first();
+  await expect(cm).toContainText('const line0 = 0;', { timeout: 10_000 });
+  // 先选中第 3–4 行(原选区非空:原生全选只会选中已渲染的行)
+  await cm.locator('.cm-line').nth(2).click();
+  await win.keyboard.press('Home');
+  await win.keyboard.press('Shift+ArrowDown');
+  await win.keyboard.press('Shift+ArrowDown');
+  await clickMenu(app, SELECTION, 'selectAll');
+  await win.keyboard.type('Z');
+  await win.keyboard.press('ControlOrMeta+S');
+  await expect.poll(() => readFileSync(file, 'utf8'), { timeout: 10_000 }).toBe('Z');
 });
 
 test('帮助 → 键盘快捷方式参考:打开设置的快捷键页,焦点在该页搜索框', async () => {

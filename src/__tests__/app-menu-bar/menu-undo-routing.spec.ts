@@ -13,6 +13,7 @@ const electronMock = vi.hoisted(() => {
       opener: null as object | null,
       undo: vi.fn(),
       redo: vi.fn(),
+      selectAll: vi.fn(),
       isDestroyed: () => false,
     };
     constructor() {
@@ -75,6 +76,21 @@ describe('main:点击 / 按键', () => {
     mainRunEditUndoRedo(win as never, 'undo', false);
     expect(devtools.undo).toHaveBeenCalledTimes(1);
     expect(win.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it('全选:鼠标点击 → 发给主窗按焦点分派;按键触发 / DevTools 获焦 → 原生 selectAll(VSCode editor.action.selectAll 的 inDevTools)', () => {
+    const win = new electronMock.FakeBrowserWindow();
+    electronMock.state.focused = win.webContents;
+    mainRunEditUndoRedo(win as never, 'selectAll', false);
+    expect(win.webContents.send).toHaveBeenCalledWith(WINDOW_CHANNELS.EDIT_UNDO_REDO, { op: 'selectAll', fromPopout: false });
+    expect(win.webContents.selectAll).not.toHaveBeenCalled();
+    mainRunEditUndoRedo(win as never, 'selectAll', true);
+    expect(win.webContents.selectAll).toHaveBeenCalledTimes(1);
+    const devtools = { selectAll: vi.fn(), isDestroyed: () => false };
+    electronMock.state.focused = devtools;
+    mainRunEditUndoRedo(win as never, 'selectAll', false);
+    expect(devtools.selectAll).toHaveBeenCalledTimes(1);
+    expect(win.webContents.send).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -178,6 +194,38 @@ describe('renderer:按焦点分派', () => {
     } finally {
       view.destroy();
     }
+  });
+
+  it('全选:代码编辑器正文聚焦 → CodeMirror 的 selectAll 选中整篇(含未渲染部分),原选区非空也一样,不做原生全选', async () => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const doc = Array.from({ length: 3000 }, (_, i) => `line ${i}`).join('\n');
+    const view = new EditorView({ state: EditorState.create({ doc }), parent });
+    try {
+      view.dispatch({ selection: { anchor: view.state.doc.line(3).from, head: view.state.doc.line(5).to } });
+      view.contentDOM.focus();
+      runEditUndoRedo({ op: 'selectAll', fromPopout: false });
+      expect(view.state.selection.ranges).toHaveLength(1);
+      expect(view.state.selection.main.from).toBe(0);
+      expect(view.state.selection.main.to).toBe(doc.length);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(coApiMock.viewAction).not.toHaveBeenCalled();
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it('全选:焦点在输入框 / 文件树等其它地方 → 请 main 原生全选(VSCode runDOMCommand),不碰文件操作', async () => {
+    for (const id of ['other', 'row']) {
+      (document.getElementById(id) as HTMLElement).focus();
+      runEditUndoRedo({ op: 'selectAll', fromPopout: false });
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(requests).toEqual([]);
+    expect(coApiMock.viewAction).toHaveBeenCalledTimes(2);
+    expect(coApiMock.viewAction).toHaveBeenCalledWith('selectAll');
   });
 
   it('没有工作区 / 畸形 payload → 不撤销文件操作', async () => {

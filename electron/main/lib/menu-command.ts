@@ -37,8 +37,9 @@ export function sendMenuCommand(win: BaseWindow | undefined, id: MenuCommandId, 
 }
 
 /**
- * 「编辑 → 撤销 / 重做」:按键触发(triggeredByAccelerator:按键已先经 renderer 而未被处理)→ 直接原生撤销 / 重做(同原 role 菜单项);
- * 鼠标点击 → 发给目标主窗按焦点分派(文件树聚焦 → 撤销文件操作,见 EDIT_UNDO_REDO),无可用主窗 → 原生。
+ * 「编辑 → 撤销 / 重做」与「全选」:按键触发(triggeredByAccelerator:按键已先经 renderer 而未被处理)→ 直接原生(同原 role 菜单项);
+ * 鼠标点击 → 发给目标主窗按焦点分派(文件树聚焦 → 撤销文件操作、代码编辑器 → 编辑器自己的撤销栈 / 全选,见 EDIT_UNDO_REDO),
+ * 无可用主窗 / DevTools 获焦 → 原生(VSCode menubar.ts makeContextAwareClickHandler 的 inDevTools / inNoWindow)。
  * 原生作用于获焦的 webContents(含 popout 子窗、DevTools),没有则作用于 win。
  */
 export function runEditUndoRedo(win: BaseWindow | undefined, op: EditUndoRedoPayload['op'], viaKey: boolean): void {
@@ -55,11 +56,12 @@ export function runEditUndoRedo(win: BaseWindow | undefined, op: EditUndoRedoPay
   nativeUndoRedo(win, op);
 }
 
-/** 原生撤销 / 重做:获焦的 webContents(含 DevTools),否则 win 的。 */
+/** 原生撤销 / 重做 / 全选:获焦的 webContents(含 DevTools),否则 win 的。 */
 export function nativeUndoRedo(win: BaseWindow | undefined, op: EditUndoRedoPayload['op']): void {
   const contents =
     webContents.getFocusedWebContents() ?? (win instanceof BrowserWindow && !win.isDestroyed() ? win.webContents : null);
   if (!contents || contents.isDestroyed()) return;
   if (op === 'undo') contents.undo();
-  else contents.redo();
+  else if (op === 'redo') contents.redo();
+  else contents.selectAll();
 }

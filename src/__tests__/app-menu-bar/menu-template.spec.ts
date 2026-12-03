@@ -20,7 +20,13 @@ vi.mock('../../../electron/main/lib/menu-command', () => ({
 
 import { appMenuTemplate, type AppMenuActions } from '../../../electron/main/app-menu';
 import { setMenuKeybindings } from '../../../electron/main/menu-keybindings';
-import { DIALOG_COMMAND_IDS, EDITOR_CONTEXT_MENU_COMMAND_IDS, MENU_COMMAND_IDS } from '../../../electron/shared/window-channels';
+import {
+  DIALOG_COMMAND_IDS,
+  EDITOR_CONTEXT_MENU_COMMAND_IDS,
+  MENU_CHECKBOX_IDS,
+  MENU_COMMAND_IDS,
+} from '../../../electron/shared/window-channels';
+import { wordWrapMenuCheckedState } from '@/shell/menu-commands';
 import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
@@ -114,8 +120,24 @@ describe('菜单结构(对齐 VSCode mac 菜单栏)', () => {
       'workbench.action.files.revert',
       'workbench.action.closeActiveEditor',
       'workbench.action.closeFolder',
-      'menu.file.close_window',
+      // 关闭窗口 = 命令项(VSCode workbench.action.closeWindow,键位跟随键位表)
+      'workbench.action.closeWindow',
     ]);
+  });
+
+  it('编辑 / 选择 → 全选不是 role:点击经 runEditUndoRedo(selectAll)按焦点分派(按键触发带 viaKey);键位 CmdOrCtrl+A', () => {
+    const top = template(true);
+    for (const menu of ['menu.edit.label', 'menu.selection.label']) {
+      const item = submenu(top, menu).find((m) => m.id === 'selectAll')!;
+      expect(item.role, menu).toBeUndefined();
+      expect(item.label).toBe('menu.edit.select_all');
+      expect(item.accelerator).toBe('CmdOrCtrl+A');
+      const win = {};
+      item.click!(item as never, win as never, {} as never);
+      expect(mocks.runEditUndoRedo).toHaveBeenLastCalledWith(win, 'selectAll', false);
+      item.click!(item as never, win as never, { triggeredByAccelerator: true } as never);
+      expect(mocks.runEditUndoRedo).toHaveBeenLastCalledWith(win, 'selectAll', true);
+    }
   });
 
   it('编辑 → 撤销 / 重做不是 role:点击经 runEditUndoRedo 按焦点分派(按键触发带 viaKey);键位同 Electron role 默认', () => {
@@ -144,7 +166,7 @@ describe('菜单结构(对齐 VSCode mac 菜单栏)', () => {
       'paste',
       'pasteAndMatchStyle',
       'delete',
-      'selectAll',
+      'menu.edit.select_all',
       'actions.find',
       'editor.action.startFindReplaceAction',
       'workbench.action.findInFiles',
@@ -157,7 +179,7 @@ describe('菜单结构(对齐 VSCode mac 菜单栏)', () => {
   it('选择 / 显示 / 转到 / 终端 / 帮助的命令项', () => {
     const top = template(true);
     expect(commandsOf(submenu(top, 'menu.selection.label'))).toEqual([
-      'selectAll',
+      'menu.edit.select_all',
       'expandLineSelection',
       'editor.action.copyLinesUpAction',
       'editor.action.copyLinesDownAction',
@@ -285,7 +307,7 @@ describe('命令项的 accelerator:跟随推送的生效键位,只显示', () =>
     expect(find(top, 'terminal.new').accelerator).toBe('Super+T');
   });
 
-  it('命令项都 registerAccelerator: false;非命令项(新建窗口 / 重新加载 / 关闭窗口)保留原 accelerator', () => {
+  it('命令项都 registerAccelerator: false;非命令项(新建窗口 / 重新加载)保留原 accelerator', () => {
     const all = Object.fromEntries(MENU_COMMAND_IDS.map((id) => [id, 'meta+f12']));
     setMenuKeybindings(all);
     const items = flatten(template(true));
@@ -295,7 +317,51 @@ describe('命令项的 accelerator:跟随推送的生效键位,只显示', () =>
     const byLabel = (l: string) => items.find((m) => m.label === l)!;
     expect(byLabel('menu.file.new_window').accelerator).toBe('CmdOrCtrl+Shift+N');
     expect(byLabel('menu.view.reload').accelerator).toBe('CmdOrCtrl+R');
-    expect(byLabel('menu.file.close_window').accelerator).toBe('Shift+CmdOrCtrl+W');
+  });
+
+  it('关闭窗口:键位取键位表(默认 ⇧⌘W,改键跟随、解绑不显示),不再写死;只显示不抢键', () => {
+    setMenuKeybindings({ 'workbench.action.closeWindow': 'meta+shift+w' });
+    expect(find(template(true), 'workbench.action.closeWindow')).toMatchObject({
+      label: 'menu.file.close_window',
+      accelerator: 'Command+Shift+W',
+      registerAccelerator: false,
+    });
+    setMenuKeybindings({ 'workbench.action.closeWindow': 'meta+shift+9' });
+    expect(find(template(true), 'workbench.action.closeWindow').accelerator).toBe('Command+Shift+9');
+    setMenuKeybindings({ 'workbench.action.closeWindow': null });
+    expect(find(template(true), 'workbench.action.closeWindow').accelerator).toBeUndefined();
+  });
+});
+
+describe('勾选项点击后勾选与实际一致', () => {
+  it('Electron 点击时自行翻转 checked → 立即按主进程记录的状态校正(命令被拦 / 无变化时也不会留错的勾);命令照常发出', () => {
+    let checked = false;
+    const top = appMenuTemplate(t as never, actions, true, undefined, () => checked);
+    for (const id of ['workbench.action.toggleAutoSave', 'workbench.action.toggleStatusbarVisibility', 'editor.action.toggleWordWrap']) {
+      for (const state of [false, true]) {
+        checked = state;
+        const item = flatten(top).find((m) => m.id === id)!;
+        // Electron MenuItem:click 前已把 checked 取反
+        const menuItem = { ...item, checked: !state };
+        mocks.sendMenuCommand.mockClear();
+        item.click!(menuItem as never, {} as never, {} as never);
+        expect(menuItem.checked, `${id} ${state}`).toBe(state);
+        expect(mocks.sendMenuCommand).toHaveBeenCalledWith({}, id, false);
+      }
+    }
+  });
+
+  it('显示 → 自动换行是勾选项,勾选状态取推送的 editor.action.toggleWordWrap(VSCode toggled: editorWordWrap)', () => {
+    for (const state of [true, false]) {
+      const item = flatten(appMenuTemplate(t as never, actions, true, undefined, () => state)).find(
+        (m) => m.id === 'editor.action.toggleWordWrap',
+      )!;
+      expect(item).toMatchObject({ type: 'checkbox', checked: state, label: 'menu.view.word_wrap' });
+    }
+    // renderer 推送:勾选 = 设置 editor.wordWrap(切换自动换行即翻转它,所有编辑器生效)
+    expect(MENU_CHECKBOX_IDS).toContain('editor.action.toggleWordWrap');
+    expect(wordWrapMenuCheckedState(true)).toEqual({ 'editor.action.toggleWordWrap': true });
+    expect(wordWrapMenuCheckedState(false)).toEqual({ 'editor.action.toggleWordWrap': false });
   });
 });
 
@@ -322,5 +388,22 @@ describe('命令项点击 → sendMenuCommand(获焦窗口, id, viaKey)', () => 
     mocks.sendMenuCommand.mockReturnValueOnce(false);
     saveAll.click!(saveAll as never, undefined as never, {} as never);
     expect(actions.openFolderInNewWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('没有获焦窗口、最近活动的主窗已最小化 → 在该窗口执行(VSCode runActionInRenderer #63000);未最小化 → 不借用', () => {
+    const last = { minimized: true, isMinimized: () => last.minimized, isDestroyed: () => false };
+    const withLast: AppMenuActions = { ...actions, lastActiveWindow: () => last as never };
+    const saveAll = flatten(appMenuTemplate(t as never, withLast, true)).find((m) => m.id === 'workbench.action.files.saveAll')!;
+    mocks.sendMenuCommand.mockClear();
+    saveAll.click!(saveAll as never, undefined as never, {} as never);
+    expect(mocks.sendMenuCommand).toHaveBeenLastCalledWith(last, 'workbench.action.files.saveAll', false);
+    last.minimized = false;
+    saveAll.click!(saveAll as never, undefined as never, {} as never);
+    expect(mocks.sendMenuCommand).toHaveBeenLastCalledWith(undefined, 'workbench.action.files.saveAll', false);
+    // 有获焦窗口 → 照旧作用于它
+    const focused = {};
+    last.minimized = true;
+    saveAll.click!(saveAll as never, focused as never, {} as never);
+    expect(mocks.sendMenuCommand).toHaveBeenLastCalledWith(focused, 'workbench.action.files.saveAll', false);
   });
 });

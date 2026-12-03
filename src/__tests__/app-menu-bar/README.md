@@ -13,17 +13,44 @@
 | 菜单 | 命令项(命令 id) |
 |---|---|
 | 应用(macOS) | 首选项 ▸ 设置…(`workbench.action.openSettings`)、键盘快捷方式(`workbench.action.openGlobalKeybindings`);其余 role 项不变 |
-| 文件 | 新建窗口、打开文件夹…(`workbench.action.files.openFolder`)、在新窗口中打开文件夹…、打开最近的文件夹…(`workbench.action.openRecent`)、重新打开已关闭的编辑器、清除最近打开…(`workbench.action.clearRecentFiles`,见 `clear-recent-history`)、全部保存(`workbench.action.files.saveAll`)、自动保存(勾选项 `workbench.action.toggleAutoSave`,见 `files-auto-save`)、[Windows / Linux:首选项 ▸]、还原文件 / 关闭编辑器 / 关闭文件夹 / 关闭窗口(见 `entry-discoverability`) |
-| 编辑 | 撤销 / 重做(按焦点分派,见第 6 条)、剪切 / 复制 / 粘贴…(role 不变)、查找(`actions.find`)、替换(`editor.action.startFindReplaceAction`)、在文件中查找(`workbench.action.findInFiles`)、切换行注释 / 块注释(`editor.action.commentLine` / `blockComment`) |
-| 选择 | 全选(role)、展开行选择(`expandLineSelection`)、向上 / 向下复制一行、向上 / 向下移动一行、在上面 / 下面添加光标、添加下一个匹配项(`addSelectionToNextFindMatch`)、选择所有匹配项(`selectHighlights`) |
-| 显示 | 命令面板…(`workbench.action.showCommands`)、编辑器布局 ▸ 向右 / 向下拆分、资源管理器(`workbench.view.explorer`)、搜索(`workbench.action.findInFiles`)、运行(`workbench.view.debug`)、终端(`workbench.action.terminal.toggleTerminal`)、输出(`workbench.view.output`)、切换侧栏(`explorer.toggleSidebar`)、自动换行(`editor.action.toggleWordWrap`)、重置缩放 / 放大 / 缩小(`workbench.action.zoomReset` / `zoomIn` / `zoomOut`,所有窗口统一,见 `src/__tests__/window-zoom/`);重新加载 / 开发者工具 / 全屏不变 |
+| 文件 | 新建窗口、打开文件夹…(`workbench.action.files.openFolder`)、在新窗口中打开文件夹…、打开最近的文件夹…(`workbench.action.openRecent`)、重新打开已关闭的编辑器、清除最近打开…(`workbench.action.clearRecentFiles`,见 `clear-recent-history`)、全部保存(`workbench.action.files.saveAll`)、自动保存(勾选项 `workbench.action.toggleAutoSave`,见 `files-auto-save`)、[Windows / Linux:首选项 ▸]、还原文件 / 关闭编辑器 / 关闭文件夹 / 关闭窗口(`workbench.action.closeWindow`,见 `entry-discoverability`) |
+| 编辑 | 撤销 / 重做(按焦点分派,见第 6 条)、剪切 / 复制 / 粘贴…(role 不变)、全选(按焦点分派,见第 7 条)、查找(`actions.find`)、替换(`editor.action.startFindReplaceAction`)、在文件中查找(`workbench.action.findInFiles`)、切换行注释 / 块注释(`editor.action.commentLine` / `blockComment`) |
+| 选择 | 全选(同编辑菜单,第 7 条)、展开行选择(`expandLineSelection`)、向上 / 向下复制一行、向上 / 向下移动一行、在上面 / 下面添加光标、添加下一个匹配项(`addSelectionToNextFindMatch`)、选择所有匹配项(`selectHighlights`) |
+| 显示 | 命令面板…(`workbench.action.showCommands`)、编辑器布局 ▸ 向右 / 向下拆分、资源管理器(`workbench.view.explorer`)、搜索(`workbench.action.findInFiles`)、运行(`workbench.view.debug`)、终端(`workbench.action.terminal.toggleTerminal`)、输出(`workbench.view.output`)、切换侧栏(`explorer.toggleSidebar`)、自动换行(勾选项 `editor.action.toggleWordWrap`,第 8 条)、重置缩放 / 放大 / 缩小(`workbench.action.zoomReset` / `zoomIn` / `zoomOut`,所有窗口统一,见 `src/__tests__/window-zoom/`);重新加载 / 开发者工具 / 全屏不变 |
 | 转到 | 返回 / 前进(`navigateBack` / `navigateForward`)、转到文件…(`quickOpen`)、转到编辑器中的符号…(`gotoSymbol`)、转到定义、转到行/列…(`gotoLine`)、转到括号、下一个问题、下一个 / 上一个编辑器、切换组 ▸ |
 | 终端 | 新建终端(`terminal.new`)、切换终端(`workbench.action.terminal.toggleTerminal`) |
 | 帮助(role help) | 欢迎(`workbench.action.openWalkthrough`,见 `welcome-page`)、显示所有命令、文档、显示发行说明、键盘快捷方式参考(= 打开键盘快捷方式;VSCode 打开 PDF 速查表)、报告问题、[Windows / Linux:关于](外链与关于见 `entry-discoverability`) |
 
 - 每个标签三语齐全(`menu.*`),界面语言切换时菜单整体重建(既有 `setMenuRebuilder`)
-- 原生编辑项(cut / copy / selectAll…)保留 role;撤销 / 重做是自定义项(第 6 条)
+- 原生编辑项(cut / copy / paste…)保留 role;撤销 / 重做 / 全选是自定义项(第 6、7 条)
 - 命令项点击 → `sendMenuCommand(获焦窗口, id)`;打开文件夹在没有可用主窗时(macOS 关光窗口)在新窗口打开
+- 没有获焦窗口(全部窗口最小化)时,最近活动的主窗口若已最小化 → 命令在它里面执行(VSCode `menubar.ts` `runActionInRenderer`,
+  #63000;不还原窗口,同 VSCode);最近活动的主窗口未最小化(应用在后台)→ 照旧不执行 / 走兜底(VSCode #25907 / #11928)
+- 「关闭窗口」是命令项 `workbench.action.closeWindow`(VSCode 同):默认键 ⇧⌘W / Ctrl+Shift+W 在键位表里(可改键 / 解绑,菜单标注跟随),
+  不再写死;popout 子窗里按键只关该子窗(`POPOUT_HOTKEY_COMMAND_IDS`)。「新建窗口」⇧⌘N 仍写死:Continuo 没有对应的 renderer 命令
+  (VSCode `workbench.action.newWindow`),新增命令属于新功能,不做
+
+### 7. 「编辑 / 选择 → 全选」按焦点分派(`menu-undo-routing.spec.ts`、`menu-template.spec.ts`)
+
+VSCode 菜单的全选是渲染进程命令 `editor.action.selectAll`(`SelectAllCommand`,`coreCommands.ts` `EditorOrNativeTextInputCommand`:
+编辑器文字获焦 → 编辑器全选;输入框获焦 → `document.execCommand('selectAll')`);只有 DevTools 获焦 / 无窗口时走原生(`menubar.ts`
+`makeContextAwareClickHandler`)。role `selectAll` 只做原生全选,而 CodeMirror 只渲染视口附近的行 —— 原选区为空时 CodeMirror 会把原生
+全选纠正为整篇,**原选区非空时只选中已渲染部分**,随后输入只替换那一段。这里:
+
+- 菜单项 id `selectAll`(编辑、选择两处),不是 role,键位 CmdOrCtrl+A(同 role 默认)
+- 按键触发(renderer 没处理的 ⌘A)/ DevTools 获焦 / 无可用主窗 → 原生 `webContents.selectAll()`(同原 role 项)
+- 鼠标点击 → `window:edit-undo-redo { op: 'selectAll' }` 给目标主窗;renderer:焦点在 CodeMirror 正文(代码编辑器 / Markdown 源码 /
+  Milkdown 里的代码块…)→ `@codemirror/commands` 的 `selectAll`(整篇);其它(输入框 / 编辑器内查找框 / 文件树 / Milkdown 正文 / 终端)→
+  `window:view-action` `selectAll` 原生全选(Milkdown 正文整篇都在 DOM 里,原生即整篇)
+- 与 VSCode 的差异:焦点不在编辑器也不在输入框时,VSCode 把全选转给活动编辑器(先聚焦它);这里照旧原生全选,焦点不动
+
+### 8. 勾选项与实际一致(`menu-template.spec.ts`)
+
+- Electron 点击 checkbox 时自行翻转 `checked`,而 renderer 只在状态真的变化时推送(命令被 Modal 拦下 / 没执行时菜单留下相反的勾)→
+  点击时先把该菜单项的 `checked` 校正为主进程记录的状态,再发命令;命令改了状态由推送重建菜单
+- 显示 → 自动换行是勾选项(VSCode `toggled: editorWordWrap`):勾选 = 设置 `editor.wordWrap`(Continuo 的换行是全局设置,切换自动换行
+  即翻转它),随设置变化推送(`wordWrapMenuCheckedState`,与自动保存 / 外观勾选项同一机制)
+- 未做:VSCode mac 上窗口焦点变化时整体重建菜单(这里勾选状态全应用统一,不随窗口变化)
 
 ### 2. 快捷键显示跟随生效键位(`menu-keybindings.spec.ts`)
 
@@ -95,13 +122,15 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
 - 帮助 → 键盘快捷方式参考打开设置的快捷键页(VSCode 打开 PDF)
 - 选择菜单的「展开行选择」对应 `expandLineSelection`(VSCode 选择菜单是语法级「扩大选区」)
 - 编辑菜单保留「全选」(选择菜单也有)
+- 「关闭窗口」各平台默认都是 ⇧⌘W / Ctrl+Shift+W(VSCode Windows / Linux 主键 Alt+F4、附加 Ctrl+Shift+W;Alt+F4 由系统关窗)。终端获焦时
+  Windows / Linux 的 Ctrl+Shift+W 交给 shell(不在 commandsToSkipShell,同 VSCode;此前写死的菜单 accelerator 会抢先关窗)
 
 ## E2E
 
 `tests/e2e/app-menu-bar.spec.ts`:E2E 模式下应用菜单为 null,经 main 的 e2e 钩子(仅 `CONTINUO_E2E=1`)读取同一模板、按菜单
 路径调用菜单项的 click(与真实点击同一路径),验证 accelerator 跟随改键、主窗 / popout 子窗里执行正确;编辑 → 撤销 / 重做在代码编辑器里
 撤销输入后可重做、打开文件后只做命令修改(切换行注释)也能撤销、popout 子窗的代码编辑器里同样生效、Markdown 编辑里撤销后可重做,
-文件树聚焦时撤销 / 重做改名。
+文件树聚焦时撤销 / 重做改名;3000 行文件先选中 3–4 行再点「选择 → 全选」、输入 Z、保存后文件只剩 Z;「关闭窗口」默认显示 ⇧⌘W,改键后跟随。
 
 ## 模块
 

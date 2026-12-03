@@ -84,7 +84,7 @@ describe('文件 / 显示 / 转到菜单的高频命令(命令已注册,键位�
   it('关闭编辑器 / 还原文件 / 关闭文件夹在「关闭窗口」之前同一组(VSCode 6_close)', () => {
     const file = submenu(template(true), 'menu.file.label');
     const ids = file.map((m) => m.id ?? m.label ?? m.type);
-    const closeWindow = ids.indexOf('menu.file.close_window');
+    const closeWindow = ids.indexOf('workbench.action.closeWindow');
     expect(ids.slice(closeWindow - 4, closeWindow)).toEqual([
       'separator',
       'workbench.action.files.revert',

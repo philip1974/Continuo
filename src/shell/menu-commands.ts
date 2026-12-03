@@ -3,7 +3,7 @@
 // BDD: src/__tests__/explorer-commands/(第 5 条)、src/__tests__/app-menu-bar/
 
 import { useEffect, useMemo } from 'react';
-import { redo, undo } from '@codemirror/commands';
+import { redo, selectAll, undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { coApi } from '@/lib/co-api';
 import { tWithFallback } from '@/i18n';
@@ -21,6 +21,7 @@ import { canonicalHotkey, detectPlatform, type Platform } from '@/plugins/comman
 import { getPopoutDocuments, runInCommandDocument } from '@/shell/dock/popout-documents';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import {
+  EDITOR_WORD_WRAP,
   FILES_AUTO_SAVE,
   WORKBENCH_EDITOR_SHOW_TABS,
   type EditorShowTabs,
@@ -94,18 +95,40 @@ function runFocusedEditorUndoRedo(doc: Document, op: 'undo' | 'redo'): boolean {
 }
 
 /**
+ * 焦点在代码编辑器正文里 → CodeMirror 的 selectAll 选中整篇,返回 true(VSCode CoreEditingCommands.SelectAll 的 runEditorCommand)。
+ * CodeMirror 只渲染视口附近的行:原生全选只选中已渲染部分(只有原选区为空时 CodeMirror 才把它纠正为整篇)。输入框(含编辑器内查找框)/
+ * 其它 → false,照旧原生(VSCode runDOMCommand:document.execCommand('selectAll'))。Milkdown 正文是 ProseMirror,整篇都在 DOM 里,
+ * 原生全选即整篇。
+ */
+function runFocusedEditorSelectAll(doc: Document): boolean {
+  const active = doc.activeElement;
+  const root = active?.closest('.cm-editor');
+  const view = root ? EditorView.findFromDOM(root as HTMLElement) : null;
+  if (!view || !view.contentDOM.contains(active)) return false;
+  selectAll(view);
+  return true;
+}
+
+/**
  * 应用菜单「编辑 → 撤销 / 重做」被点(VSCode UndoCommand / RedoCommand 多实现,资源管理器实现优先):获焦窗口(popout 子窗获焦 →
  * 该子窗)的文件树聚焦(且没有 Modal)→ 撤销 / 重做文件操作(同树内 ⌘Z);编辑器正文聚焦 → 编辑器自己的撤销栈(同 ⌘Z / ⇧⌘Z,见
- * runFocusedEditorUndoRedo);否则请 main 对该窗口做原生撤销 / 重做(输入框 / 终端 / Modal 里照旧)。BDD: src/__tests__/app-menu-bar/
+ * runFocusedEditorUndoRedo);否则请 main 对该窗口做原生撤销 / 重做(输入框 / 终端 / Modal 里照旧)。
+ * 「全选」(op selectAll,VSCode editor.action.selectAll):代码编辑器正文聚焦 → 编辑器全选整篇,否则原生全选(见 runFocusedEditorSelectAll)。
+ * BDD: src/__tests__/app-menu-bar/
  */
 export function runEditUndoRedo(payload: unknown): void {
   if (!isEditUndoRedoPayload(payload)) return;
   const doc = menuCommandDocument(payload.fromPopout);
-  if (!hasOpenModalIn(doc) && isExplorerTreeFocused(doc) && useWorkspaceStore.getState().root) {
-    requestExplorer({ kind: payload.op });
-    return;
+  const op = payload.op;
+  if (op === 'selectAll') {
+    if (!hasOpenModalIn(doc) && runFocusedEditorSelectAll(doc)) return;
+  } else {
+    if (!hasOpenModalIn(doc) && isExplorerTreeFocused(doc) && useWorkspaceStore.getState().root) {
+      requestExplorer({ kind: op });
+      return;
+    }
+    if (!hasOpenModalIn(doc) && runFocusedEditorUndoRedo(doc, op)) return;
   }
-  if (!hasOpenModalIn(doc) && runFocusedEditorUndoRedo(doc, payload.op)) return;
   const popout = doc === document ? null : doc.defaultView;
   // 原生撤销失败(窗口已关等)无可提示的内容
   void Promise.resolve()
@@ -146,6 +169,14 @@ export function menuKeybindings(
 /** 勾选类菜单项的勾选状态:文件 → 自动保存 = files.autoSave ≠ off(VSCode toggled: config.files.autoSave != off)。 */
 export function menuCheckedState(autoSave: FilesAutoSaveMode): Partial<Record<MenuCheckboxId, boolean>> {
   return { 'workbench.action.toggleAutoSave': autoSave !== 'off' };
+}
+
+/**
+ * 显示 → 自动换行的勾选状态(VSCode toggled: editorWordWrap = 活动编辑器是否换行;Continuo 的换行是全局设置 editor.wordWrap,
+ * 切换自动换行即翻转它)。BDD: src/__tests__/app-menu-bar/
+ */
+export function wordWrapMenuCheckedState(wordWrap: boolean): Partial<Record<MenuCheckboxId, boolean>> {
+  return { 'editor.action.toggleWordWrap': wordWrap };
 }
 
 /**
@@ -202,11 +233,16 @@ export function useMenuCommands(commands: CommandRegistry): void {
   const statusBarVisible = useStatusBarVisible();
   const activityBarVisible = useActivityBarVisible();
   const showTabs = useSettingValue(WORKBENCH_EDITOR_SHOW_TABS.id, WORKBENCH_EDITOR_SHOW_TABS.default);
+  const wordWrap = useSettingValue(EDITOR_WORD_WRAP.id, EDITOR_WORD_WRAP.default);
   useEffect(() => {
-    const checked = { ...menuCheckedState(autoSave), ...layoutMenuCheckedState(statusBarVisible, activityBarVisible, showTabs) };
+    const checked = {
+      ...menuCheckedState(autoSave),
+      ...layoutMenuCheckedState(statusBarVisible, activityBarVisible, showTabs),
+      ...wordWrapMenuCheckedState(wordWrap),
+    };
     // 推送失败只影响菜单勾选显示,不打扰用户(测试替身可能没有该方法:同样吞掉)
     void Promise.resolve()
       .then(() => coApi.window.setMenuChecked(checked))
       .catch(() => undefined);
-  }, [autoSave, statusBarVisible, activityBarVisible, showTabs]);
+  }, [autoSave, statusBarVisible, activityBarVisible, showTabs, wordWrap]);
 }

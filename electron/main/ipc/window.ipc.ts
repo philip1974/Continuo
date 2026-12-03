@@ -307,6 +307,9 @@ function applyWindowViewAction(win: BrowserWindow, action: WindowViewAction, rel
     case 'redo':
       win.webContents.redo();
       return;
+    case 'selectAll':
+      win.webContents.selectAll();
+      return;
   }
 }
 

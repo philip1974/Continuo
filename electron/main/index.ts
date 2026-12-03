@@ -1241,6 +1241,10 @@ async function clearRecentlyOpenedFromMenu(): Promise<void> {
 /** 应用菜单里依赖本组合根的动作(开窗 / 重新加载);模板见 app-menu.ts。 */
 const appMenuActions: AppMenuActions = {
   hasOpenWindow: hasOpenMainWindow,
+  lastActiveWindow: () => {
+    const seq = mainWindowFocusOrder.at(-1);
+    return BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && getWindowSeq(w.id) === seq);
+  },
   runInNewWindow: (id) => {
     void runWindowOpen(() => openWindowThenRun(id), windowOpenFailureUi);
   },

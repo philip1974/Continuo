@@ -144,6 +144,9 @@ export function windowCommandSpecs(): CommandSpec[] {
       titleKey: 'commands.window.close.title',
       category: 'Window',
       categoryKey: 'commands.window.category',
+      // VSCode CloseWindowAction:mac ⇧⌘W,Windows / Linux 主键 Alt+F4、附加 Ctrl+Shift+W。这里各平台都只绑 ⇧⌘W / Ctrl+Shift+W
+      //(Alt+F4 由系统关窗;应用菜单「关闭窗口」显示本命令的生效键位,改键 / 解绑跟随)
+      hotkey: 'mod+shift+w',
       fn: closeWindow,
     },
     ...VIEW_ACTION_COMMANDS.map(

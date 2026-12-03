@@ -48,7 +48,16 @@ const KEYED_COMMANDS = new Set([
   'copyRelativeFilePath',
   // 切换全屏:F11 / mac ⌃⌘F(VSCode 同;见 workbench-layout-visibility)
   'workbench.action.toggleFullScreen',
+  // 关闭窗口:⇧⌘W / Ctrl+Shift+W(应用菜单「关闭窗口」原写死的键位改由键位表提供,可改键;见 app-menu-bar)
+  'workbench.action.closeWindow',
 ]);
+
+describe('关闭窗口的默认键', () => {
+  it('workbench.action.closeWindow 默认 mod+shift+w(键位表可见可改;菜单「关闭窗口」显示其生效键位)', () => {
+    bootCorePlugins();
+    expect(coApp.commands.get('workbench.action.closeWindow')?.hotkey).toBe('mod+shift+w');
+  });
+});
 
 describe('常用动作注册为命令', () => {
   it('核心插件注册全部新命令:三语标题 + 分类,无默认键', () => {

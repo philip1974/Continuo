@@ -143,7 +143,8 @@ describe('菜单项即命令;写死的菜单快捷键不与命令按键冲突', 
 
   it.each(['mac', 'other'] as Platform[])('%s', (platform) => {
     const literal = literalMenuAccelerators().map((h) => canonicalHotkey(h, platform));
-    expect(literal.length).toBeGreaterThan(3);
+    // 新建窗口 / 重新加载 / 强制重新加载(关闭窗口已改为命令项,键位来自键位表)
+    expect(literal.length).toBeGreaterThanOrEqual(3);
     const others = [
       ...coApp.commands
         .getAll()

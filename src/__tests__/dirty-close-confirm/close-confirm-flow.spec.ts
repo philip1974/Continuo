@@ -834,8 +834,9 @@ describe('主窗 Reload / Force Reload:与关窗同一的脏确认 + flush', () 
   });
 });
 
-// BDD: workbench-editor-commands —— ⌘W 归「关闭编辑器」命令;关窗口改为 ⇧⌘W / Ctrl+Shift+W 自定义菜单项。
-describe('File 菜单「关闭窗口」:Shift+CmdOrCtrl+W,经关窗脏确认', () => {
+// BDD: workbench-editor-commands —— ⌘W 归「关闭编辑器」命令;关窗口是命令项 workbench.action.closeWindow(默认 ⇧⌘W / Ctrl+Shift+W,
+// 键位跟随键位表),renderer 经 window:close 关窗、走关窗脏确认(见 command-discoverability)。
+describe('File 菜单「关闭窗口」:命令项 workbench.action.closeWindow,键位跟随键位表', () => {
   function fileSubmenu(): readonly (ReloadMenuItem & { readonly label?: string })[] {
     const template = buildAppMenu(((key: string) => key) as never) as unknown as (ReloadMenuItem & {
       readonly label?: string;
@@ -845,23 +846,26 @@ describe('File 菜单「关闭窗口」:Shift+CmdOrCtrl+W,经关窗脏确认', (
     return file.submenu;
   }
 
-  it('有「关闭窗口」项(三语 key),accelerator Shift+CmdOrCtrl+W;不再有自带 ⌘W 的 role close', () => {
+  it('有「关闭窗口」项(三语 key),accelerator = 推送的生效键位(默认 ⇧⌘W);不再有自带 ⌘W 的 role close', async () => {
+    const { setMenuKeybindings } = await import('../../../electron/main/menu-keybindings');
+    setMenuKeybindings({ 'workbench.action.closeWindow': 'meta+shift+w' });
     const items = fileSubmenu();
+    setMenuKeybindings({});
     const close = items.find((m) => m.label === 'menu.file.close_window');
-    expect(close?.accelerator).toBe('Shift+CmdOrCtrl+W');
+    expect(close?.accelerator).toBe(process.platform === 'darwin' ? 'Command+Shift+W' : 'Super+Shift+W');
     expect(items.some((m) => m.role === 'close')).toBe(false);
     expect(items.some((m) => m.accelerator === 'CmdOrCtrl+W')).toBe(false);
   });
 
-  it('点击 → 关闭该窗口,有脏 tab 时先弹确认框', async () => {
+  it('点击 → 向该主窗发送执行 workbench.action.closeWindow 的请求(renderer 经 window:close 关窗,走脏确认)', () => {
     const win = createReadyWindow(61);
-    reportDirty(win, ds(['/w/a.ts']));
-    electronMock.showMessageBox.mockReturnValueOnce(new Promise(() => undefined));
     const close = fileSubmenu().find((m) => m.label === 'menu.file.close_window');
     close?.click?.(close, win, {});
-    await flushMicrotasks(10);
-    expect(electronMock.showMessageBox).toHaveBeenCalledTimes(1);
-    expect(electronMock.showMessageBox.mock.calls[0]?.[0]).toBe(win);
+    expect(win.webContents.send).toHaveBeenCalledWith('window:run-menu-command', {
+      id: 'workbench.action.closeWindow',
+      fromPopout: false,
+      viaKey: false,
+    });
   });
 });
 

@@ -31,6 +31,8 @@ export interface AppMenuActions {
   readonly runInNewWindow?: (id: MenuCommandId) => void;
   /** 无窗口时的「清除最近打开…」兜底:main 直接确认并清空(VSCode workspacesHistoryMainService.clearRecentlyOpened({ confirm }))。 */
   readonly clearRecentlyOpened?: () => void;
+  /** 最近活动的主窗口(没有获焦窗口而它已最小化时,命令项在其中执行;VSCode windowsMainService.getLastActiveWindow)。 */
+  readonly lastActiveWindow?: () => BrowserWindow | undefined;
 }
 
 /** 菜单命令 → 显示的 accelerator(缺省取 renderer 推送的生效键位)。 */
@@ -68,7 +70,14 @@ export function appMenuTemplate(
       : {}),
     ...(clearRecentlyOpened ? { 'workbench.action.clearRecentFiles': () => clearRecentlyOpened() } : {}),
   };
-  // 命令项:点击 = 在获焦窗口执行命令(popout 子窗 → 打开它的主窗执行,命令作用于该子窗);没有可用主窗 → fallback。
+  // 没有获焦窗口时,最近活动的主窗口若已最小化则借用它(VSCode menubar.ts runActionInRenderer:不在无焦点时执行动作
+  // —— #25907 / #11928,但最近活动窗口最小化时照常执行 —— #63000;不还原窗口,同 VSCode)。
+  const minimizedLastActive = (): BrowserWindow | undefined => {
+    const last = actions.lastActiveWindow?.();
+    return last && !last.isDestroyed() && last.isMinimized() ? last : undefined;
+  };
+  // 命令项:点击 = 在获焦窗口执行命令(popout 子窗 → 打开它的主窗执行,命令作用于该子窗);没有获焦窗口 → 最小化的最近活动主窗;
+  // 都没有可用主窗 → fallback。
   // triggeredByAccelerator(macOS 上 registerAccelerator: false 无效,按键未被 renderer 处理时仍会触发)→ viaKey,renderer
   // 按命令的上下文条件重新判定(VSCode:accelerator 触发的菜单项交给渲染进程按键位重新解析)。
   const command = (id: MenuCommandId, labelKey: TranslationKey, fallback?: () => void): Item => {
@@ -86,8 +95,28 @@ export function appMenuTemplate(
     return {
       ...base,
       click: (_item, win, event: KeyboardEvent) => {
-        if (!sendMenuCommand(win, id, event?.triggeredByAccelerator === true)) fallback?.();
+        if (!sendMenuCommand(win ?? minimizedLastActive(), id, event?.triggeredByAccelerator === true)) fallback?.();
       },
+    };
+  };
+
+  // 勾选项:勾选状态取 renderer 推送的状态。Electron 点击时自行翻转 checked,而 renderer 只在状态真的变化时推送(命令被 Modal 拦下 /
+  // 没执行时菜单会留下与实际相反的勾)→ 点击时先按主进程记录的状态校正,命令改了状态再由推送重建菜单。
+  const checkbox = (id: MenuCheckboxId, labelKey: TranslationKey): Item => {
+    const item = command(id, labelKey);
+    const click = item.click;
+    return {
+      ...item,
+      type: 'checkbox',
+      checked: checkedOf(id),
+      ...(click
+        ? {
+            click: (menuItem, win, event) => {
+              menuItem.checked = checkedOf(id);
+              click(menuItem, win, event);
+            },
+          }
+        : {}),
     };
   };
 
@@ -102,7 +131,8 @@ export function appMenuTemplate(
   };
 
   const fileSubmenu: Item[] = [
-    // 新建文本文件(VSCode 文件菜单首项 ⌘N = workbench.action.files.newUntitledFile;新建窗口 ⇧⌘N)
+    // 新建文本文件(VSCode 文件菜单首项 ⌘N = workbench.action.files.newUntitledFile;新建窗口 ⇧⌘N)。新建窗口没有对应的
+    // renderer 命令(VSCode workbench.action.newWindow 在 Continuo 未注册),键位保持写死。
     command('workbench.action.files.newUntitledFile', 'menu.file.new_text_file'),
     {
       label: t('menu.file.new_window'),
@@ -133,12 +163,8 @@ export function appMenuTemplate(
     command('workbench.action.files.saveAll', 'menu.file.save_all'),
     SEPARATOR,
     // 自动保存(VSCode 文件菜单同款勾选项:勾选 = files.autoSave ≠ off,点击 = workbench.action.toggleAutoSave;
-    // BDD: src/__tests__/files-auto-save/)。Electron 点击时自行翻转勾选,随后 renderer 推送新状态重建菜单。
-    {
-      ...command('workbench.action.toggleAutoSave', 'menu.file.auto_save'),
-      type: 'checkbox',
-      checked: checkedOf('workbench.action.toggleAutoSave'),
-    },
+    // BDD: src/__tests__/files-auto-save/)。点击后按主进程记录的状态校正勾选,renderer 推送新状态重建菜单(见 checkbox)。
+    checkbox('workbench.action.toggleAutoSave', 'menu.file.auto_save'),
     // 其它平台没有应用菜单:首选项放 File 菜单(VSCode:File → Preferences)。
     ...(isMac ? [] : [SEPARATOR, preferencesItem]),
     SEPARATOR,
@@ -146,18 +172,11 @@ export function appMenuTemplate(
     command('workbench.action.files.revert', 'menu.file.revert'),
     command('workbench.action.closeActiveEditor', 'menu.file.close_editor'),
     command('workbench.action.closeFolder', 'menu.file.close_folder'),
-    // 关窗口 = ⇧⌘W / Ctrl+Shift+W(对齐 VSCode workbench.action.closeWindow)。⌘W / Ctrl+W 归 renderer 的
-    // 「关闭编辑器」命令(workbench.action.closeActiveEditor:关当前文件 tab / 面板,无可关的才关窗口)。
+    // 关窗口 = renderer 命令 workbench.action.closeWindow(VSCode 同,默认 ⇧⌘W / Ctrl+Shift+W,键位跟随键位表)。⌘W / Ctrl+W 归
+    //「关闭编辑器」命令(workbench.action.closeActiveEditor:关当前文件 tab / 面板,无可关的才关窗口)。
     // 不用 mac 的 { role: 'close' }:它自带 ⌘W,一按直接关整个窗口并杀掉窗内全部终端。
-    // win.close() 触发 'close' → 关窗脏确认;win 是聚焦窗口(含 popout 子窗)。
-    {
-      label: t('menu.file.close_window'),
-      accelerator: 'Shift+CmdOrCtrl+W',
-      ...(noWindow ? { enabled: false } : {}),
-      click: (_item, win) => {
-        if (win instanceof BrowserWindow) win.close();
-      },
-    },
+    // 命令经 window:close 关窗(触发 'close' → 关窗脏确认);popout 子窗获焦 → 只关该子窗。
+    command('workbench.action.closeWindow', 'menu.file.close_window'),
     ...(isMac ? [] : [{ role: 'quit', label: t('menu.app.exit') } satisfies Item]),
   ];
 
@@ -165,12 +184,15 @@ export function appMenuTemplate(
   //(文件树自己处理 ⌘Z,未处理的按键才到菜单);键位同 Electron role 默认(重做:Windows Ctrl+Y,其它 Shift+CmdOrCtrl+Z)。
   // 其余原生编辑项保留 role(输入框 / 终端 / 编辑器里由系统分发);其后是 VSCode 编辑菜单的查找 / 注释(作用于获焦窗口的活动文本编辑器,
   // 没有文本编辑器 → 静默,与命令面板一致)。
-  const undoRedoItem = (op: 'undo' | 'redo', accelerator: string): Item => ({
+  // 全选同理(VSCode 菜单全选是渲染进程命令 editor.action.selectAll):role selectAll 只做原生全选,CodeMirror 只渲染视口附近的行,
+  // 原选区非空时原生全选只选中已渲染部分 → 点击交给 renderer,代码编辑器聚焦时用编辑器自己的全选;键位同 role 默认 CmdOrCtrl+A。
+  const undoRedoItem = (op: 'undo' | 'redo' | 'selectAll', accelerator: string): Item => ({
     id: op,
-    label: t(op === 'undo' ? 'menu.edit.undo' : 'menu.edit.redo'),
+    label: t(op === 'undo' ? 'menu.edit.undo' : op === 'redo' ? 'menu.edit.redo' : 'menu.edit.select_all'),
     accelerator,
     click: (_item, win, event: KeyboardEvent) => runEditUndoRedo(win, op, event?.triggeredByAccelerator === true),
   });
+  const selectAllItem = (): Item => undoRedoItem('selectAll', 'CmdOrCtrl+A');
   const editSubmenu: Item[] = [
     undoRedoItem('undo', 'CmdOrCtrl+Z'),
     undoRedoItem('redo', process.platform === 'win32' ? 'Control+Y' : 'Shift+CmdOrCtrl+Z'),
@@ -182,13 +204,9 @@ export function appMenuTemplate(
       ? ([
           { role: 'pasteAndMatchStyle', label: t('menu.edit.paste_and_match_style') },
           { role: 'delete', label: t('menu.edit.delete') },
-          { role: 'selectAll', label: t('menu.edit.select_all') },
+          selectAllItem(),
         ] satisfies Item[])
-      : ([
-          { role: 'delete', label: t('menu.edit.delete') },
-          SEPARATOR,
-          { role: 'selectAll', label: t('menu.edit.select_all') },
-        ] satisfies Item[])),
+      : ([{ role: 'delete', label: t('menu.edit.delete') }, SEPARATOR, selectAllItem()] satisfies Item[])),
     SEPARATOR,
     command('actions.find', 'menu.edit.find'),
     command('editor.action.startFindReplaceAction', 'menu.edit.replace'),
@@ -213,7 +231,7 @@ export function appMenuTemplate(
 
   // 选择(VSCode Selection 菜单的精简版):作用于获焦窗口的活动文本编辑器。
   const selectionSubmenu: Item[] = [
-    { role: 'selectAll', label: t('menu.edit.select_all') },
+    selectAllItem(),
     command('expandLineSelection', 'menu.selection.expand_line'),
     SEPARATOR,
     command('editor.action.copyLinesUpAction', 'menu.selection.copy_line_up'),
@@ -230,11 +248,6 @@ export function appMenuTemplate(
   // 同 Electron 默认 viewMenu,只把 reload / forceReload 换成先走脏确认 + flush 的自定义项(role 项的 click 会被 role
   // 动作抢先执行,无法拦截)。
   // 前半是 VSCode 显示菜单的命令项(命令面板 / 各视图 / 侧栏 / 自动换行)。
-  const checkbox = (id: MenuCheckboxId, labelKey: TranslationKey): Item => ({
-    ...command(id, labelKey),
-    type: 'checkbox',
-    checked: checkedOf(id),
-  });
 
   // 外观 ▸(VSCode MenubarAppearanceMenu:1_toggle_view 全屏 | 2_workbench_layout 状态栏 / 活动栏 | 3_workbench_layout_move 标签栏 ▸)。
   // 全屏是命令项(workbench.action.toggleFullScreen,F11 / mac ⌃⌘F 由 renderer 分发、可改键);没有可用主窗时直接切换获焦窗口。
@@ -279,7 +292,8 @@ export function appMenuTemplate(
     command('workbench.view.output', 'menu.view.output'),
     SEPARATOR,
     command('explorer.toggleSidebar', 'menu.view.toggle_sidebar'),
-    command('editor.action.toggleWordWrap', 'menu.view.word_wrap'),
+    // 自动换行:勾选项(VSCode toggled: editorWordWrap;这里 = 设置 editor.wordWrap,所有编辑器统一)
+    checkbox('editor.action.toggleWordWrap', 'menu.view.word_wrap'),
     SEPARATOR,
     {
       label: t('menu.view.reload'),

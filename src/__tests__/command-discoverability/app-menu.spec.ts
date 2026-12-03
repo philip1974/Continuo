@@ -72,9 +72,9 @@ describe.each([
     const top = template(isMac);
     const editItems = submenuOf(top, 'editMenu');
     const edit = editItems.map((m) => m.role).filter(Boolean);
-    expect(edit).toEqual(expect.arrayContaining(['cut', 'copy', 'paste', 'selectAll']));
-    // 撤销 / 重做是按焦点分派的自定义项(文件树聚焦撤销文件操作,见 app-menu-bar 第 6 条)
-    expect(editItems.map((m) => m.id)).toEqual(expect.arrayContaining(['undo', 'redo']));
+    expect(edit).toEqual(expect.arrayContaining(['cut', 'copy', 'paste']));
+    // 撤销 / 重做 / 全选是按焦点分派的自定义项(文件树聚焦撤销文件操作、代码编辑器全选整篇,见 app-menu-bar 第 6、7 条)
+    expect(editItems.map((m) => m.id)).toEqual(expect.arrayContaining(['undo', 'redo', 'selectAll']));
     const view = submenuOf(top, 'viewMenu').map((m) => m.role).filter(Boolean);
     // 缩放是命令项(workbench.action.zoom*,所有窗口统一)、全屏是外观子菜单的命令项(workbench.action.toggleFullScreen),不是 role
     expect(view).toEqual(['toggleDevTools']);
