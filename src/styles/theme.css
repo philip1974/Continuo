@@ -15,6 +15,14 @@
 
 @import './design-tokens.css';
 
+/* 主题切换那一帧不补间颜色(ThemeProvider.applyThemeClass 临时加 .theme-switching,强制样式计算后下一帧移除):否则组件的
+ * 颜色 transition 在主题 class 变化时也触发,约 140ms 内新旧主题混杂。VSCode 换主题同一帧到位。 */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
 /* ── Continuo radius scale(对齐 demo DESIGN.md / Tailwind v4 默认值)────
  * sm=2 / md=6 / lg=8 / xl=12 完全匹配 Tailwind rounded-sm/md/lg/xl,提供
  * CSS var 形式给 .css 文件用(那里不能写 Tailwind utility)。

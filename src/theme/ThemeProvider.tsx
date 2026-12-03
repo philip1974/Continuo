@@ -110,9 +110,27 @@ export function resolveThemeMode(mode: ThemeMode): ColorScheme {
  */
 export function applyThemeClass(doc: Document, resolved: ColorScheme): void {
   const cl = doc.documentElement.classList;
+  const before = cl.value;
   cl.toggle('dark', isDarkTheme(resolved));
   cl.toggle('hc-black', resolved === 'hcDark');
   cl.toggle('hc-light', resolved === 'hcLight');
+  if (cl.value !== before) suppressThemeTransitions(doc);
+}
+
+/**
+ * 主题切换那一帧禁用 transition(theme.css `.theme-switching`):组件的颜色过渡(--wm-duration-fast)否则在 class 变化时
+ * 也会补间,出现编辑区已换色、tab 仍是旧色的混杂帧。VSCode 换主题同一帧到位。加 class 后强制样式计算(此时新主题的值
+ * 不带过渡地落定),下一帧再移除 —— 移除时属性值不再变化,不会补触发过渡;悬停等正常过渡不受影响。
+ */
+function suppressThemeTransitions(doc: Document): void {
+  const html = doc.documentElement;
+  html.classList.add('theme-switching');
+  const win = doc.defaultView;
+  void win?.getComputedStyle(doc.body ?? html).opacity;
+  const raf = win?.requestAnimationFrame?.bind(win) ?? globalThis.requestAnimationFrame;
+  const remove = () => html.classList.remove('theme-switching');
+  if (typeof raf === 'function') raf(remove);
+  else setTimeout(remove, 0);
 }
 
 interface ThemeProviderProps {

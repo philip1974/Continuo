@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // BDD: theme-commands —— 首选项:颜色主题(workbench.action.selectTheme,上下移动即预览 / Enter 写设置 / Esc 恢复)与
 // 在浅色和深色主题之间切换(workbench.action.toggleLightDarkThemes)。见同目录 README。
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -21,7 +23,7 @@ vi.mock('@tanstack/react-virtual', () => ({
   }),
 }));
 
-import { ThemeProvider } from '@/theme';
+import { setThemePreview, ThemeProvider } from '@/theme';
 import { ThemePickerModal } from '@/plugins/theme-picker/ThemePickerModal';
 import { useThemePickerStore } from '@/plugins/theme-picker/store';
 import {
@@ -184,6 +186,58 @@ describe('颜色主题选择器', () => {
     expect(isDark(child)).toBe(false);
     fireEvent.keyDown(input(), { key: 'Escape' });
     expect(isDark(child)).toBe(true);
+  });
+
+  it('切换主题那一帧禁用颜色过渡(主窗与 popout 子窗 <html> 临时 theme-switching),下一帧移除;未变化不加', () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = (cb: FrameRequestCallback) => frames.push(cb);
+    vi.stubGlobal('requestAnimationFrame', raf); // 子窗文档(无 defaultView)回退到全局
+    const winRaf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(raf);
+    try {
+      const child = document.implementation.createHTMLDocument('popout');
+      child.documentElement.classList.add('dark');
+      popout.docs = [child];
+      setTheme('dark');
+      renderApp();
+      const switching = (doc: Document = document) => doc.documentElement.classList.contains('theme-switching');
+      const nextFrame = () => {
+        for (const cb of frames.splice(0)) cb(0);
+      };
+      // 前面用例的切换在真实 rAF 里移除(同步用例结束时尚未到帧)、挂载时 <html> 也可能残留上一用例的主题:先清掉
+      document.documentElement.classList.remove('theme-switching');
+      nextFrame();
+      expect(switching()).toBe(false);
+      // 加 class 后当即强制样式计算(新主题的值在禁用过渡下落定),不能等到下一帧移除 class 时才算
+      const forcedWhileSwitching: boolean[] = [];
+      const gcs = window.getComputedStyle.bind(window);
+      const gcsSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+        forcedWhileSwitching.push(switching() && !isDark());
+        return gcs(el, pseudo);
+      });
+      act(() => setTheme('light'));
+      gcsSpy.mockRestore();
+      expect(forcedWhileSwitching).toContain(true);
+      expect(isDark()).toBe(false);
+      expect(switching()).toBe(true);
+      expect(switching(child)).toBe(true);
+      nextFrame();
+      expect(switching()).toBe(false);
+      expect(switching(child)).toBe(false);
+      // 生效主题未变(system 解析为同一明暗等)→ 不加
+      act(() => setTheme('light'));
+      act(() => setThemePreview('light'));
+      expect(switching()).toBe(false);
+      act(() => setThemePreview(null));
+      // 规则本身:theme-switching 下所有元素(含伪元素)transition: none !important
+      const css = readFileSync(resolve(__dirname, '../../styles/theme.css'), 'utf-8');
+      expect(css).toMatch(
+        /\.theme-switching \*,\s*\.theme-switching \*::before,\s*\.theme-switching \*::after\s*\{\s*transition: none !important;/,
+      );
+    } finally {
+      winRaf.mockRestore();
+      vi.unstubAllGlobals();
+      mockSystemDark(true);
+    }
   });
 
   it('选择器以其它方式关闭(所在子窗关闭等)→ 同样恢复原主题', () => {

@@ -34,6 +34,13 @@
 - 跟随系统:按当前实际亮 / 暗写入相反的固定主题。**与 VSCode 的差异**:VSCode 在「自动检测系统配色」开着时拒绝切换并提示去设置;
   Continuo 的「跟随系统」是主题设置的一个值(没有独立的检测开关),切换等同于在设置页点另一项
 
+### 4. 切换那一帧不补间颜色
+
+- 生效主题变化(设置 / 预览 / 跟随系统;主窗与 popout 子窗的 `<html>` 都经 `applyThemeClass`)那一帧给 `<html>` 临时加
+  `theme-switching`(theme.css:其下所有元素与伪元素 `transition: none !important`),当即强制样式计算,下一帧移除;
+  生效主题未变不加。否则组件颜色 transition(`--wm-duration-fast` 140ms)在主题 class 变化时也触发,出现编辑区已换色、
+  活动 tab 仍是旧色的混杂帧(VSCode 换主题同一帧到位,无颜色过渡)。悬停等正常过渡、reduced-motion 规则不受影响
+
 ## 模块
 
 | 文件 | 职责 |
@@ -41,7 +48,7 @@
 | `src/plugins/theme-picker/theme-commands.ts` | 命令 spec、`openThemePicker`、`toggleLightDarkThemes` |
 | `src/plugins/theme-picker/store.ts` | picker 切片;`close` 清预览 |
 | `src/plugins/theme-picker/ThemePickerModal.tsx` | 选择器 UI(共享 `usePickerList`) |
-| `src/theme/ThemeProvider.tsx` | `useThemePreviewStore` / `setThemePreview`;生效主题 = 预览 ?? 设置;同步 popout 子窗 class |
+| `src/theme/ThemeProvider.tsx` | `useThemePreviewStore` / `setThemePreview`;生效主题 = 预览 ?? 设置;同步 popout 子窗 class;切换那一帧 `theme-switching`(规则在 `src/styles/theme.css`) |
 | `src/shell/PickerModals.tsx` | 经 `PickerPortal` 挂载(画在触发窗口) |
 | `src/core-plugins/WindowPlugin.ts` | 注册命令 |
 
@@ -49,3 +56,4 @@
 
 `tests/e2e/theme-commands.spec.ts`:命令面板搜到两条命令;选择器预览 / Esc 恢复 / Enter 生效(`<html>` class 与设置值);
 popout 子窗里打开时选择器画在子窗、预览作用于子窗;切换浅深。
+`tests/e2e/theme-switch-no-transition.spec.ts`:切主题后第 1 个绘制帧活动 tab 的底色 / 文字 / 下划线已是终态。
