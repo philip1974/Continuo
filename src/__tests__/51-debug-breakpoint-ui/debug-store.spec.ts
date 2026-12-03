@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   capGroupsNewestFirst,
   DEBUG_VIEW_SNAPSHOT_BREAKPOINTS_MAX,
+  type DebugBreakpoint,
   type DebugViewEvent,
 } from '../../../electron/shared/debug-view-channels';
 
@@ -127,6 +128,20 @@ describe('topic51 Op4 · debug.store renderer shadow', () => {
       { file: '/repo/b.ts', line: 3, verified: true },
       { file: '/repo/a.ts', line: 5, verified: true },
       { file: '/repo/a.ts', line: 7, verified: false },
+    ]);
+    // 组以符号链接拼写登记时 main 带上真实路径(realFile):原样保留(编辑器据此在真实路径 tab 上显示);非字符串忽略
+    emit({
+      type: 'breakpoints-changed',
+      sessionId: 's1',
+      file: '/repo/link.ts',
+      breakpoints: [
+        { file: '/repo/link.ts', realFile: '/repo/real.ts', line: 2, verified: true },
+        { file: '/repo/link.ts', realFile: 9, line: 3, verified: true } as unknown as DebugBreakpoint,
+      ],
+    });
+    expect(useDebugStore.getState().sessions.get('s1')?.breakpoints.slice(-2)).toEqual([
+      { file: '/repo/link.ts', realFile: '/repo/real.ts', line: 2, verified: true },
+      { file: '/repo/link.ts', line: 3, verified: true },
     ]);
   });
 

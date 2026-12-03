@@ -1,6 +1,6 @@
 import type { ChangeDesc, Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { canSetBreakpointsIn } from '../../../../electron/shared/debug-view-channels';
+import { canSetBreakpointsIn, type DebugBreakpoint } from '../../../../electron/shared/debug-view-channels';
 import { isUserBreakpointOf, useDebugStore, type DebugSessionShadow } from '@/stores/debug.store';
 import { liveEditorViewsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { isMarkdownPath } from '../editor-path-utils';
@@ -37,6 +37,18 @@ export function mapBreakpointLine(startDoc: Text, changes: ChangeDesc, doc: Text
   return doc.lineAt(changes.mapPos(anchor, 1)).number;
 }
 
+/**
+ * 会话断点在该 tab 上:会话断点按真实文件分组,登记拼写(file)或真实路径(realFile,以符号链接拼写登记的组才有)与 tab 的
+ * filePath / realPath 任一命中。显示、点击判断、随编辑移动同一口径(与 main removeBreakpoint / moveSessionBreakpoints 按
+ * realpath 找组一致)。
+ */
+function sessionBreakpointInTab(tab: EditorTab, breakpoint: DebugBreakpoint): boolean {
+  return (
+    tabMatchesDiskPath(tab, breakpoint.file) ||
+    (breakpoint.realFile !== undefined && tabMatchesDiskPath(tab, breakpoint.realFile))
+  );
+}
+
 /** tab 上的全部断点行(用户断点 + 各会话的断点,不论当前显示哪一种):随文本移动时都要跟着走。 */
 function allBreakpointLinesForTab(
   state: Pick<ReturnType<typeof useDebugStore.getState>, 'sessions' | 'userBreakpoints'>,
@@ -45,7 +57,7 @@ function allBreakpointLinesForTab(
   const lines = new Set<number>();
   for (const breakpoint of state.userBreakpoints) if (isUserBreakpointOf(tab.filePath, breakpoint.file)) lines.add(breakpoint.line);
   for (const session of state.sessions.values()) {
-    for (const breakpoint of session.breakpoints) if (tabMatchesDiskPath(tab, breakpoint.file)) lines.add(breakpoint.line);
+    for (const breakpoint of session.breakpoints) if (sessionBreakpointInTab(tab, breakpoint)) lines.add(breakpoint.line);
   }
   return lines;
 }
@@ -57,7 +69,7 @@ function moveBreakpointsInTab(tab: EditorTab, mapLine: (line: number) => number)
     const to = mapLine(line);
     if (to !== line) moves.set(line, to);
   }
-  if (moves.size > 0) debug.moveBreakpointLines(tab.filePath, (file) => tabMatchesDiskPath(tab, file), moves);
+  if (moves.size > 0) debug.moveBreakpointLines(tab.filePath, (breakpoint) => sessionBreakpointInTab(tab, breakpoint), moves);
 }
 
 function breakpointTabFor(tabs: readonly EditorTab[], tabId: string): EditorTab | null {
@@ -106,7 +118,7 @@ let refCount = 0;
  * tab 上显示红点的行:有调试会话时显示各会话的断点(adapter 校正后的行;用户断点在 launch / 切换时已下发给会话),
  * 没有会话时显示窗口级用户断点(编辑器 gutter 设的,存到下次 launch)。gutter 点击据此判断是删除还是新增。
  * 用户断点只显示在记录路径完全相同的 tab 上(isUserBreakpointOf,与 main 增删同一口径:符号链接 tab 不显示真实路径上的,
- * 否则点它播「已删除」而 main 什么也不删);会话断点按真实文件分组,filePath / realPath 任一命中都显示。
+ * 否则点它播「已删除」而 main 什么也不删);会话断点按真实文件分组,见 sessionBreakpointInTab。
  */
 export function breakpointLinesForTab(
   state: Pick<ReturnType<typeof useDebugStore.getState>, 'sessions' | 'userBreakpoints'>,
@@ -121,7 +133,7 @@ export function breakpointLinesForTab(
   }
   for (const session of state.sessions.values()) {
     for (const breakpoint of session.breakpoints) {
-      if (tabMatchesDiskPath(tab, breakpoint.file)) lines.push(breakpoint.line);
+      if (sessionBreakpointInTab(tab, breakpoint)) lines.push(breakpoint.line);
     }
   }
   return lines;
@@ -139,7 +151,7 @@ export function unverifiedBreakpointLinesForTab(
   const unverified = new Set<number>();
   for (const session of state.sessions.values()) {
     for (const breakpoint of session.breakpoints) {
-      if (tabMatchesDiskPath(tab, breakpoint.file)) (breakpoint.verified ? verified : unverified).add(breakpoint.line);
+      if (sessionBreakpointInTab(tab, breakpoint)) (breakpoint.verified ? verified : unverified).add(breakpoint.line);
     }
   }
   return Array.from(unverified).filter((line) => !verified.has(line));

@@ -116,11 +116,15 @@ type DebugState = {
   /** 编辑器 gutter:设置 / 删除 file 第 line 行的断点(窗口级用户断点 + 同步到本窗口会话);失败提示,不抛。 */
   setBreakpointAt: (file: string, line: number, enabled: boolean) => Promise<void>;
   /**
-   * 编辑器里的编辑让 file 的断点随文本移动(moves:旧行 → 新行;matches:会话断点路径是否指这个文件;用户断点只认记在 file
-   * 上的,见 isUserBreakpointOf)。用户断点与各会话的断点
+   * 编辑器里的编辑让 file 的断点随文本移动(moves:旧行 → 新行;matches:会话断点是否在这个文件上(登记拼写 / 真实路径);
+   * 用户断点只认记在 file 上的,见 isUserBreakpointOf)。用户断点与各会话的断点
    * 就地改行(落到同一行的去重),并告知 main(见 DebugService.moveUserBreakpoints);失败提示,不抛。
    */
-  moveBreakpointLines: (file: string, matches: (path: string) => boolean, moves: ReadonlyMap<number, number>) => void;
+  moveBreakpointLines: (
+    file: string,
+    matches: (breakpoint: DebugBreakpoint) => boolean,
+    moves: ReadonlyMap<number, number>,
+  ) => void;
   /** 调试控制台求值:输入与结果都追加到该会话的控制台;停住时在首帧求值。 */
   evaluate: (sessionId: string, expression: string) => Promise<void>;
   /** 清除控制台(VSCode「清除控制台」):sessionId = 该会话的控制台;null = 刚结束的会话留下的控制台。 */
@@ -352,6 +356,7 @@ function asBreakpoint(value: unknown): DebugBreakpoint | null {
   }
   return {
     file: raw.file,
+    ...(typeof raw.realFile === 'string' ? { realFile: raw.realFile } : {}),
     line: raw.line,
     verified: raw.verified,
     ...(typeof raw.column === 'number' ? { column: raw.column } : {}),
@@ -749,12 +754,12 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     if (moves.size === 0) return;
     const move = <T extends { readonly file: string; readonly line: number }>(
       list: readonly T[],
-      inFile: (path: string) => boolean,
+      inFile: (breakpoint: T) => boolean,
     ): readonly T[] => {
-      if (!list.some((bp) => inFile(bp.file) && moves.has(bp.line))) return list;
+      if (!list.some((bp) => inFile(bp) && moves.has(bp.line))) return list;
       return dedupeBreakpointLines(
         list.map((bp) => {
-          const to = inFile(bp.file) ? moves.get(bp.line) : undefined;
+          const to = inFile(bp) ? moves.get(bp.line) : undefined;
           return to === undefined ? bp : { ...bp, line: to };
         }),
       );
@@ -768,7 +773,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
         sessions.set(id, { ...session, breakpoints });
       }
       // 用户断点与 main moveUserBreakpoints 同一口径(只按记录的路径);会话断点按 matches(会话按真实文件分组)
-      const userBreakpoints = move(state.userBreakpoints, (path) => isUserBreakpointOf(file, path));
+      const userBreakpoints = move(state.userBreakpoints, (bp) => isUserBreakpointOf(file, bp.file));
       return { userBreakpoints, ...(sessions ? { sessions } : {}) };
     });
     const generation = breakpointMoves.generation;

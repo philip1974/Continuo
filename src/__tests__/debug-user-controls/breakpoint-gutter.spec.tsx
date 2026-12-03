@@ -184,6 +184,36 @@ describe('断点 gutter 切换', () => {
     expect(spoken()).toEqual(['Added breakpoint, line 2, file /repo/link.js', 'Removed breakpoint, line 2, file /repo/link.js']);
   });
 
+  // 会话断点按真实文件分组(js-debug 按真实路径匹配脚本):组以符号链接拼写登记时 main 同时推真实路径(realFile),两种拼写的
+  // tab 都显示该组红点、点击都走删除(main removeBreakpoint 按真实路径分组删)。此前真实路径 tab 不显示,点击新增后红点也不出现、
+  // 再点删不掉。
+  it('有会话:会话断点组以任一拼写登记,符号链接 tab 与真实路径 tab 都显示红点;点击删除并播「已删除」', () => {
+    setLocale('en');
+    prepareAnnouncer(document);
+    const spoken = () =>
+      [...document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *')].map((el) => el.textContent ?? '');
+    stopSync = startDebugDecorationSync();
+    const link = createView('/repo/link.js', '/repo/app.js');
+    const real = createView('/repo/app.js');
+    useDebugStore.setState({
+      sessions: new Map([
+        ['s1', session([{ file: '/repo/link.js', realFile: '/repo/app.js', line: 2, verified: false }])],
+      ]),
+    });
+    expect(markers(link)).toBe(1);
+    expect(markers(real)).toBe(1);
+    expect(real.dom.querySelectorAll('.cm-debug-breakpoint-unverified').length).toBe(1);
+    toggleBreakpointInView(real, 2);
+    expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/repo/app.js', line: 2, enabled: false });
+    // 反之:组以真实路径登记,符号链接 tab(realPath)显示并删除
+    useDebugStore.setState({ sessions: new Map([['s1', session([{ file: '/repo/app.js', line: 3, verified: true }])]]) });
+    expect(markers(link)).toBe(1);
+    expect(markers(real)).toBe(1);
+    toggleBreakpointInView(link, 3);
+    expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/repo/link.js', line: 3, enabled: false });
+    expect(spoken()).toEqual(['Removed breakpoint, line 2, file /repo/app.js', 'Removed breakpoint, line 3, file /repo/link.js']);
+  });
+
   it('有会话:红点显示会话断点(校正后的行),用户断点不重复显示;点校正后的行 → 删除', () => {
     stopSync = startDebugDecorationSync();
     const view = createView('/repo/app.js');

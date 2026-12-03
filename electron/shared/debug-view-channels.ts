@@ -67,6 +67,11 @@ export interface DebugUserBreakpoint {
 // main 改字段名编译器不会报错,renderer 只会把所有条目静默丢掉。
 export interface DebugBreakpoint {
   readonly file: string;
+  /**
+   * 会话断点按真实文件分组,file 是该组首次登记的拼写;与真实路径不同(以符号链接拼写登记)时带上真实路径,
+   * 编辑器在两种拼写的 tab 上都显示该组红点(点击走删除,main 按真实路径分组删)。
+   */
+  readonly realFile?: string;
   readonly line: number;
   readonly column?: number;
   readonly verified: boolean;

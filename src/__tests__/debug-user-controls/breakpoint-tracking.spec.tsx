@@ -216,6 +216,24 @@ describe('编辑时断点随文本移动(VSCode updateBreakpoints)', () => {
     expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: F, moves: [{ from: 5, to: 7 }] });
   });
 
+  // 会话断点按真实文件分组(main moveSessionBreakpoints 按 realpath 找组):组以符号链接拼写登记(带 realFile)时,真实路径 tab
+  // 里编辑同样移动它(红点显示在该 tab 上)
+  it('有调试会话:以符号链接拼写登记的会话断点组,在真实路径 tab 里编辑同样随文本移动', () => {
+    open(1);
+    const session: DebugSessionShadow = {
+      id: 's1',
+      breakpoints: [{ file: '/w/link.js', realFile: F, line: 5, verified: true }],
+      frames: [],
+      scopes: [],
+      variableRefs: new Map(),
+      lastStoppedOrder: 0,
+    };
+    useDebugStore.setState({ sessions: new Map([['s1', session]]) });
+    type(viewOf('editor'), 0, '\n\n');
+    expect(useDebugStore.getState().sessions.get('s1')?.breakpoints.map((bp) => bp.line)).toEqual([7]);
+    expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: F, moves: [{ from: 5, to: 7 }] });
+  });
+
   // 用户断点按记录的路径精确匹配(与 gutter 显示 / main moveUserBreakpoints 同一口径):符号链接 tab 里编辑只移动链接拼写的
   it('符号链接 tab 里编辑:只移动链接拼写的用户断点,真实路径上的不动', () => {
     const LINK = '/w/link.js';

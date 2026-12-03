@@ -285,6 +285,28 @@ describe('窗口级用户断点(编辑器 gutter)', () => {
     ]);
   });
 
+  // 会话断点按真实文件分组,推给 renderer 的 file 是该组首次登记的拼写:组以符号链接拼写登记时同时带上真实路径(realFile),
+  // 真实路径 tab 才能显示它、点击走删除(此前只按链接拼写显示,真实路径 tab 没有红点,点击新增后红点也不出现、再点删不掉)。
+  it('会话断点组以符号链接拼写登记 → 推送带 realFile(真实路径);以真实路径登记的不带', async () => {
+    const { service, sessionEvents, launch } = setup(async (p) => (p === '/repo/link.js' ? '/repo/app.js' : p));
+    const { sessionId } = await launch(7);
+    await service.setUserBreakpoint(7, { file: '/repo/link.js', line: 2, enabled: true });
+    expect(sessionEvents.at(-1)?.event).toMatchObject({
+      type: 'breakpoints-changed',
+      file: '/repo/link.js',
+      breakpoints: [{ file: '/repo/link.js', realFile: '/repo/app.js', line: 2, verified: true }],
+    });
+    // subscribe 快照同形;以真实路径登记的组不带 realFile
+    await service.setUserBreakpoint(7, { file: '/repo/other.js', line: 1, enabled: true });
+    expect(service.viewSnapshot(7).find((s) => s.session_id === sessionId)?.breakpointsBySource).toEqual([
+      { file: '/repo/link.js', breakpoints: [{ file: '/repo/link.js', realFile: '/repo/app.js', line: 2, verified: true }] },
+      { file: '/repo/other.js', breakpoints: [{ file: '/repo/other.js', line: 1, verified: true }] },
+    ]);
+    // 真实路径 tab 点该红点:main 按真实路径分组删除
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: false });
+    expect(sessionEvents.at(-1)?.event).toMatchObject({ type: 'breakpoints-changed', file: '/repo/link.js', breakpoints: [] });
+  });
+
   it('别的窗口的用户断点不下发给本窗口的会话', async () => {
     const { service, launch } = setup();
     await service.setUserBreakpoint(9, { file: '/repo/app.js', line: 3, enabled: true });

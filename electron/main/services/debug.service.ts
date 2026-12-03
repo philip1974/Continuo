@@ -1686,6 +1686,9 @@ export class DebugService {
     source: string,
   ): { file: string; breakpoints: DebugBreakpoint[] } {
     const sourcePath = runtime.sourcePaths.get(source) ?? source;
+    // 以符号链接拼写登记的组带上真实路径:真实路径 tab 也显示该组红点、点击走删除(removeBreakpoint 按真实路径分组)。
+    const realPath = runtime.adapterPaths.get(source);
+    const realFile = realPath !== undefined && realPath !== sourcePath ? { realFile: realPath } : {};
     const seenLines = new Set<number>();
     const snapshot = runtime.breakpoints
       .filter((bp) => bp.source === source)
@@ -1699,6 +1702,7 @@ export class DebugService {
         return [
           {
             file: sourcePath,
+            ...realFile,
             line,
             ...(bp.column !== undefined ? { column: bp.column } : {}),
             verified,
