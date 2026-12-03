@@ -31,11 +31,11 @@ const tabList = (g: Locator): Locator => g.getByRole('tablist', { name: EDITOR_T
 const tabTitles = (g: Locator): Promise<string[]> =>
   tabList(g)
     .getByRole('tab')
-    .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop() ?? ''));
+    .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop() ?? ''));
 const activeTitle = (g: Locator): Promise<string> =>
   tabList(g)
     .getByRole('tab', { selected: true })
-    .evaluate((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop() ?? '');
+    .evaluate((el) => (el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop() ?? '');
 
 /** 焦点所在的编辑器组(按 DOM 顺序的下标;不在任何组里 → -1)。 */
 const focusedGroupIndex = (win: Page): Promise<number> =>

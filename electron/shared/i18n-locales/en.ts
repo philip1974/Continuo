@@ -995,10 +995,10 @@ export const en = {
   'keybindings.modal.reserved_command_palette': 'This combination conflicts with the Command Palette. It is reserved and cannot be bound to a command.',
 
   // panels.explorer.* (11)
-  'panels.explorer.btn.new_file': 'New file',
-  'panels.explorer.btn.new_folder': 'New folder',
-  'panels.explorer.btn.refresh': 'Refresh',
-  'panels.explorer.btn.collapse_all': 'Collapse all',
+  'panels.explorer.btn.new_file': 'New File…',
+  'panels.explorer.btn.new_folder': 'New Folder…',
+  'panels.explorer.btn.refresh': 'Refresh Explorer',
+  'panels.explorer.btn.collapse_all': 'Collapse Folders in Explorer',
   'panels.explorer.btn.more_actions': 'More actions',
   'panels.explorer.placeholder.new_folder': 'New folder name…',
   'panels.explorer.placeholder.new_file': 'New file name…',
@@ -1034,12 +1034,13 @@ export const en = {
   // a11y(A99):accessible name for the search-options toggle group (regex/case/whole-word).
   'panels.terminal.search.previous': 'Previous match',
   'panels.terminal.search.next': 'Next match',
-  'panels.terminal.search.close': 'Close search',
+  'panels.terminal.search.close': 'Close',
 
   // panels.editor.*
   'panels.editor.unsaved_indicator': 'Unsaved changes',
   'panels.editor.tab_deleted': '(Deleted)',
   'panels.editor.tab_preview_suffix': ', preview',
+  'panels.editor.tab_preview_tooltip': '{title} (preview)',
   'panels.editor.tab_pinned_suffix': ', pinned',
   'panels.editor.placeholder.start_writing': 'Start writing…',
   'panels.editor.mode.edit': 'Edit',

@@ -61,6 +61,21 @@ describe('预览 tab 的显示', () => {
     expect(tabEl('b.ts').querySelector('.italic')).toBeNull();
   });
 
+  // VSCode editorTabsControl.getHoverTitle:非固定(预览)tab 悬停 = 标题 + 「(preview)」;常驻 tab 只有路径。
+  // 「(预览)」在 git 状态段之前(VSCode 先拼 preview,ResourceLabel 再追加装饰提示)。
+  it('悬停提示:预览 tab 路径后附「（预览）」,常驻 tab 只有路径;转常驻后去掉', () => {
+    setLocale('zh');
+    try {
+      render(<EditorHeader onCloseRequest={vi.fn()} />);
+      expect(tabEl(PREVIEW_B).getAttribute('title')).toBe('/w/b.ts（预览）');
+      expect(tabEl('a.ts').getAttribute('title')).toBe('/w/a.ts');
+      act(() => useEditorStore.getState().keepTab(B));
+      expect(tabEl('b.ts').getAttribute('title')).toBe('/w/b.ts');
+    } finally {
+      setLocale('en');
+    }
+  });
+
   it('编辑预览 tab(变脏)→ 斜体消失', () => {
     render(<EditorHeader onCloseRequest={vi.fn()} />);
     act(() => useEditorStore.getState().updateContent(B, 'x'));

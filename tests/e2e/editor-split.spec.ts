@@ -25,7 +25,7 @@ const tabTitles = (g: Locator): Promise<string[]> =>
   g
     .getByRole('tablist', { name: EDITOR_TABS })
     .getByRole('tab')
-    .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop() ?? ''));
+    .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop() ?? ''));
 
 /** 焦点所在的编辑器组(按 DOM 顺序的下标;不在任何组里 → -1)。 */
 const focusedGroupIndex = (win: Page): Promise<number> =>

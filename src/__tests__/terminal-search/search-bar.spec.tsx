@@ -7,6 +7,10 @@ import { TerminalSearchBar } from '@/panels/Terminal/TerminalSearchBar';
 import type { SearchApi } from '@/panels/Terminal/useTerminal';
 import { MAX_SEARCH_QUERY_LEN } from '@/lib/search-query';
 import { FindHistory } from '@/panels/Editor/find-widget-model';
+import { hotkeyText } from '@/lib/hotkey-label';
+import { en } from '@shared/i18n-locales/en';
+import { zh } from '@shared/i18n-locales/zh';
+import { ko } from '@shared/i18n-locales/ko';
 
 vi.mock('@/panels/Terminal/useTerminal', async () => {
   const actual =
@@ -68,7 +72,7 @@ describe('TerminalSearchBar UI', () => {
     expect(src).toContain('placeholder={placeholderLabel}');
     expect(src).toContain('aria-label={placeholderLabel}');
     expect(src).toContain('aria-label={closeLabel}');
-    expect(src).toContain('title={closeLabel}');
+    expect(src).toContain("title={withHotkey(closeLabel, hotkeyText('escape'))}");
     // 选项 toggle 名称 / tooltip 在共用组件 FindOptionToggles(行为见 find-options-parity)
     expect(src).toContain('<FindOptionToggles');
   });
@@ -379,6 +383,34 @@ describe('TerminalSearchBar UI', () => {
       key: 'Escape',
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+// VSCode SimpleFindWidget:上一个 / 下一个 / 关闭按钮提示 =「名称 (键位)」。查找条内只有 Enter / ⇧Enter / Esc 起作用,
+// 显示这三个键(同代码编辑器查找面板 codemirror-find BUTTON_TITLES);终端 Enter = 上一个(enterFindsPrevious,VSCode 同)。
+describe('TerminalSearchBar 上一个 / 下一个 / 关闭提示带查找条内按键', () => {
+  it.each([
+    [false, 'shift+enter', 'enter'],
+    [true, 'enter', 'shift+enter'],
+  ])('enterFindsPrevious=%s:上一个 (%s)、下一个 (%s)、关闭 (Esc);可访问名不变', (enterFindsPrevious, prev, next) => {
+    const { getByLabelText } = render(
+      <TerminalSearchBar searchApi={makeApi()} onClose={vi.fn()} enterFindsPrevious={enterFindsPrevious} />,
+    );
+    expect(getByLabelText('panels.terminal.search.previous').getAttribute('title')).toBe(
+      `panels.terminal.search.previous (${hotkeyText(prev)})`,
+    );
+    expect(getByLabelText('panels.terminal.search.next').getAttribute('title')).toBe(
+      `panels.terminal.search.next (${hotkeyText(next)})`,
+    );
+    expect(getByLabelText('panels.terminal.search.close').getAttribute('title')).toBe(
+      `panels.terminal.search.close (${hotkeyText('escape')})`,
+    );
+  });
+
+  it('关闭按钮名称三语为「关闭」(VSCode NLS_CLOSE_BTN_LABEL「Close」),与 tab 关闭按钮提示同词', () => {
+    for (const catalog of [en, zh, ko]) {
+      expect(catalog['panels.terminal.search.close']).toBe(catalog['shell.tab.close_tooltip']);
+    }
   });
 });
 

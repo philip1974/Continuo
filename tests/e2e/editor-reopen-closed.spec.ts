@@ -25,7 +25,7 @@ const tabTitles = (g: Locator): Promise<string[]> =>
   g
     .getByRole('tablist', { name: EDITOR_TABS })
     .getByRole('tab')
-    .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop() ?? ''));
+    .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop() ?? ''));
 const focusedGroupIndex = (win: Page): Promise<number> =>
   win.evaluate(() => {
     const roots = [...document.querySelectorAll('[data-editor-panel-root]')];

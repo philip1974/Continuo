@@ -40,7 +40,7 @@ const activeEditorTab = (win: Page): Promise<string> =>
   win
     .getByRole('tablist', { name: EDITOR_TABS })
     .getByRole('tab', { selected: true })
-    .evaluate((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop() ?? '');
+    .evaluate((el) => (el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop() ?? '');
 const focusIn = (win: Page): Promise<'terminal' | 'editor' | 'other'> =>
   win.evaluate(() => {
     const el = document.activeElement;

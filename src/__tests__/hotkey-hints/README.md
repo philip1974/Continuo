@@ -19,6 +19,8 @@
 - **tab 关闭按钮 ✕**(编辑器文件 tab 与 dock 面板 tab):悬停「关闭 (⌘W)」(VSCode tab 关闭动作 = 名称 + 当前生效键位,
   `workbench.action.closeActiveEditor`);可访问名称仍是「关闭 {标题}」。编辑器 tab 经 design `TabNavItem` 的 `closeTitle`(设计层通用,
   文案由调用方传入)。dock 面板 tab 右键「关闭」右侧同样显示 ⌘W。
+- **固定 tab 的图钉(取消固定)**:悬停「取消固定 (键位)」,键位取 `workbench.action.unpinEditor` 当前生效绑定(VSCode 默认是和弦,
+  不支持 → 默认无键位,只显示「取消固定」;用户绑定后显示、改键跟随)。经 `TabNavItem` 的 `unpinTitle`。
 - **查找选项**:见 `src/__tests__/find-options-parity/`(选项按钮 / 复选框 tooltip「区分大小写 (⌥⌘C)」)。
 - 菜单项键位放 design `MenuItem` 的 `shortcut` 槽:视觉显示、`aria-hidden`,不计入可访问名称(菜单项仍按名称念 / 匹配)。
 

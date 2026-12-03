@@ -59,7 +59,13 @@ import { tabLabelDescriptions } from './tab-label-description';
 import { CONTENT_FOCUS_TARGET_SELECTOR, focusContentTarget } from '@/lib/content-focus-target';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { commandHotkeyText, useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
-import { CLOSE_ACTIVE_EDITOR_COMMAND, moveEditorCommands, reopenSvgAs, SPLIT_EDITOR_COMMAND } from './editor-commands';
+import {
+  CLOSE_ACTIVE_EDITOR_COMMAND,
+  moveEditorCommands,
+  reopenSvgAs,
+  SPLIT_EDITOR_COMMAND,
+  UNPIN_EDITOR_COMMAND_ID,
+} from './editor-commands';
 import { isSvgPath } from './editor-image';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { useGitStatus } from '@/panels/Explorer/hooks/useGitStatus';
@@ -572,6 +578,8 @@ export const EditorHeader = memo(function EditorHeader({
     [onCloseTabsRequest, tabsChrome, t, groupId, keepTab, pinEditor, unpinEditor],
   );
   const closeTitle = withHotkey(t('shell.tab.close_tooltip'), useRegisteredCommandHotkeyText(coApp.commands, CLOSE_ACTIVE_EDITOR_COMMAND.id));
+  // 图钉(取消固定)同关闭按钮:「取消固定 (键位)」,键位取 workbench.action.unpinEditor 当前生效绑定(默认无键)
+  const unpinTitle = withHotkey(t('shell.tab.unpin_tooltip'), useRegisteredCommandHotkeyText(coApp.commands, UNPIN_EDITOR_COMMAND_ID));
 
   const tabBarDrop = useEditorTabBarDrop(groupId);
 
@@ -638,6 +646,8 @@ export const EditorHeader = memo(function EditorHeader({
           const gitClass = git !== null && gitColors ? GIT_KIND_TEXT_CLASS[git.kind] : '';
           const gitLetter = git !== null && gitBadges ? git.letter : '';
           const gitLabel = git !== null && git.kind !== 'ignored' ? t(GIT_KIND_LABEL_KEY[git.kind]) : null;
+          const hoverPath = isUntitledPath(tab.filePath) ? tabTitle : tab.filePath;
+          const hoverTitle = tab.preview ? t('panels.editor.tab_preview_tooltip', { title: hoverPath }) : hoverPath;
           const nameClass = `${tab.orphaned ? 'line-through' : ''}${tab.orphaned && gitClass ? ' ' : ''}${gitClass}`;
           const name =
             nameClass === '' ? (
@@ -665,7 +675,8 @@ export const EditorHeader = memo(function EditorHeader({
               closeLabel={t('shell.tab.close', { title: tabTitle })}
               // 悬停提示「关闭 (⌘W)」(VSCode tab 关闭按钮:动作名 + 当前生效键位)
               closeTitle={closeTitle}
-              title={isUntitledPath(tab.filePath) ? tabTitle : gitLabel === null ? tab.filePath : `${tab.filePath} · ${gitLabel}`}
+              // 预览 tab 附「(预览)」(VSCode getHoverTitle:非固定编辑器 title + ' (preview)'),在 git 状态段之前
+              title={isUntitledPath(tab.filePath) || gitLabel === null ? hoverTitle : `${hoverTitle} · ${gitLabel}`}
               onSelect={() => switchTab(tab.id)}
               onMouseSelect={focusEditorContent}
               // 固定的 tab:图钉代替 ×(点它取消固定),中键 / Delete 不关它(VSCode preventPinnedEditorClose 默认 keyboardAndMouse);
@@ -674,7 +685,7 @@ export const EditorHeader = memo(function EditorHeader({
               pinned={tab.sticky === true}
               onUnpin={() => unpinEditor(tab.id, groupId)}
               unpinLabel={t('shell.tab.unpin', { title: tabTitle })}
-              unpinTitle={t('shell.tab.unpin_tooltip')}
+              unpinTitle={unpinTitle}
               // 双击预览 tab → 常驻;双击常驻 tab → 切换组大小(VSCode doubleClickTabToToggleEditorGroupSizes 默认 expand;
               // BDD: src/__tests__/dock-group-sizes/)
               onDoubleClick={tab.preview ? () => keepTab(tab.id, groupId) : () => toggleEditorGroupExpand(groupId)}

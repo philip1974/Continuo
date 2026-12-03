@@ -188,7 +188,10 @@ export function IconSidebar() {
   const settingsItem: IconBarItemConfig = {
     id: 'settings',
     label: t('shell.iconbar.settings'),
-    tooltip: withHotkey(t('shell.iconbar.settings'), settingsHotkey),
+    // 有更新时附「 - N 个插件可更新」(VSCode compositeBarActions computeTitle「名称 (键位) - 角标描述」;角标本身不接指针)
+    tooltip:
+      withHotkey(t('shell.iconbar.settings'), settingsHotkey) +
+      (settingsUpdateTooltip ? ` - ${settingsUpdateTooltip}` : ''),
     node: SETTINGS_ICON,
     onClick: toggleSettingsPanel,
   };
@@ -270,7 +273,6 @@ export function IconSidebar() {
             <span
               id={SETTINGS_UPDATE_BADGE_ID}
               className="pointer-events-none absolute right-0.5 top-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-error px-1 text-2xs font-medium leading-none text-on-error"
-              title={settingsUpdateTooltip}
               aria-label={settingsUpdateTooltip}
             >
               {updateCount > 9 ? '9+' : updateCount}

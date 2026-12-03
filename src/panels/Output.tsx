@@ -232,7 +232,7 @@ export function Output() {
     );
   }
 
-  const channelLabel = t('panels.output.channel');
+  const channelTitle = t('common.label_detail', { label: t('panels.output.channel'), detail: active.name });
   const autoScrollLabel = t(autoScroll ? 'panels.output.auto_scroll_off' : 'panels.output.auto_scroll_on');
   return (
     <div tabIndex={-1} data-panel-focus-root="" className="flex h-full w-full flex-col outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring">
@@ -243,8 +243,9 @@ export function Output() {
           size="sm"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          aria-label={`${channelLabel}: ${active.name}`}
-          title={channelLabel}
+          aria-label={channelTitle}
+          // 频道名在窄面板里被截断:悬停显示当前频道全名(VSCode 输出视图 selectBox 悬停显示选中项)
+          title={channelTitle}
           data-output-channel-picker=""
           onClick={() => setMenuOpen((v) => !v)}
           className="min-w-0 max-w-[60%] !gap-1"

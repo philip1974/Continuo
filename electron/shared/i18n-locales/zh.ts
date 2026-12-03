@@ -964,10 +964,10 @@ export const zh: Record<TranslationKey, string> = {
   'keybindings.modal.reserved_command_palette': '此组合与命令面板冲突，是保留快捷键，不能绑定到命令。',
 
   // panels.explorer.*
-  'panels.explorer.btn.new_file': '新建文件',
-  'panels.explorer.btn.new_folder': '新建文件夹',
+  'panels.explorer.btn.new_file': '新建文件…',
+  'panels.explorer.btn.new_folder': '新建文件夹…',
   'panels.explorer.btn.refresh': '刷新资源管理器',
-  'panels.explorer.btn.collapse_all': '折叠全部',
+  'panels.explorer.btn.collapse_all': '在资源管理器中折叠文件夹',
   'panels.explorer.btn.more_actions': '更多操作',
   'panels.explorer.placeholder.new_folder': '新建文件夹名…',
   'panels.explorer.placeholder.new_file': '新建文件名…',
@@ -1000,12 +1000,13 @@ export const zh: Record<TranslationKey, string> = {
   'panels.terminal.search.match_total_other': '{count} 个匹配',
   'panels.terminal.search.previous': '上一个匹配',
   'panels.terminal.search.next': '下一个匹配',
-  'panels.terminal.search.close': '关闭搜索',
+  'panels.terminal.search.close': '关闭',
 
   // panels.editor.*
   'panels.editor.unsaved_indicator': '未保存的更改',
   'panels.editor.tab_deleted': '（已删除）',
   'panels.editor.tab_preview_suffix': '，预览',
+  'panels.editor.tab_preview_tooltip': '{title}（预览）',
   'panels.editor.tab_pinned_suffix': '，已固定',
   'panels.editor.placeholder.start_writing': '开始书写…',
   'panels.editor.mode.edit': '编辑',

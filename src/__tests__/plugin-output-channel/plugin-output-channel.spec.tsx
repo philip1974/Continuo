@@ -240,6 +240,18 @@ describe('输出面板', () => {
     expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  // 频道名在窄面板里被截断:悬停提示显示当前频道全名(VSCode 输出视图 selectBox 悬停显示选中项全文),切换后跟随
+  it('频道按钮悬停提示含当前频道全名,切换频道后跟随', () => {
+    ensureOutputChannel('a', 'Alpha with a very long channel name', 'alpha');
+    ensureOutputChannel('b', 'Beta', 'beta');
+    const view = render(<Output />);
+    const picker = () => view.container.querySelector<HTMLElement>('[data-output-channel-picker]')!;
+    expect(picker().getAttribute('title')).toBe('Output channel: Alpha with a very long channel name');
+    fireEvent.click(picker());
+    fireEvent.click(view.getByRole('menuitemradio', { name: 'Beta' }));
+    expect(picker().getAttribute('title')).toBe('Output channel: Beta');
+  });
+
   it('自动滚动:内容变化时滚到底;锁定后不动', () => {
     ensureOutputChannel('a', 'Alpha', null);
     const view = render(<Output />);

@@ -171,6 +171,16 @@ describe('SharedTab — title 同步', () => {
     });
     expect(container.textContent).toContain('new');
   });
+
+  // 窄组里标题被截断(truncate):悬停 tab 显示完整标题(VSCode tab 悬停提示 = 编辑器标题),随改名更新
+  it('tab 悬停提示 = 完整标题,改名后跟随', () => {
+    const api = makeApi({ title: 'A very long terminal title' });
+    const { container } = renderTab(api);
+    const tab = container.querySelector('[role="tab"]')!;
+    expect(tab.getAttribute('title')).toBe('A very long terminal title');
+    act(() => api.__triggerTitleChange('renamed'));
+    expect(tab.getAttribute('title')).toBe('renamed');
+  });
 });
 
 describe('SharedTab — active 同步', () => {

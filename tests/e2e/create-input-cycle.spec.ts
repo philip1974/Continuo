@@ -1,7 +1,7 @@
 // 新建文件 input ESC 关 + 重开循环不抛.
 import { test, expect } from './fixtures/with-workspace';
 
-const NEW_FILE = /^(新建文件|New file|새 파일)$/;
+const NEW_FILE = /^(新建文件|New File|새 파일)…$/;
 const NEW_FILE_NAME = /^(新建文件名…|New file name…|새 파일 이름…)$/;
 
 test('header 新建文件 → ESC → 重开 → input 再现', async ({ window }) => {

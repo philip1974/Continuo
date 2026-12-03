@@ -16,7 +16,7 @@ const tabNames = (window: Page, i: number) =>
     .getByRole('tablist', { name: EDITOR_TABS })
     .getByRole('tab')
     .evaluateAll((els) =>
-      els.map((el) => `${(el.getAttribute('title') ?? '').split(/[\\/]/).pop()}${el.querySelector('[data-preview]') ? ' (preview)' : ''}`),
+      els.map((el) => `${(el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop()}${el.querySelector('[data-preview]') ? ' (preview)' : ''}`),
     );
 /** 焦点所在编辑器组的 DOM 下标(不在编辑器组 → -1)。 */
 const focusedGroupIndex = (window: Page) =>

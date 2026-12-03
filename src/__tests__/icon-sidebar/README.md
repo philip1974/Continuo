@@ -46,6 +46,9 @@ Marketplace 可用更新数(`useAvailableUpdates()`:已安装列表 × 远端版
 - =0 → 不渲染角标
 - 1-9 → 渲染角标显数字
 - ≥10 → 渲染「9+」
+- 角标不接指针(`pointer-events-none`),不挂 title;更新描述拼进齿轮悬停提示「设置 (⌘,) - N 个插件可更新」(VSCode
+  `compositeBarActions` `computeTitle`「名称 (键位) - 角标描述」),无更新时只有「设置 (⌘,)」;角标 aria-label 经
+  `aria-describedby` 作齿轮的可访问描述
 
 ### 无账户 chip
 

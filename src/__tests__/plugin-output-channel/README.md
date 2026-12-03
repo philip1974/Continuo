@@ -37,7 +37,8 @@
   - 无效插件目录(plugin-dev-experience)→「Not loaded: <原因>」,同一原因只记一次。
   - window `error` / `unhandledrejection`、贡献回调(命令 / 按钮…)失败:堆栈最靠栈顶的 `continuo-plugin://<id>/` 帧属于本窗口
     已登记的插件 → 记「Uncaught error: …」/「“<动作>” failed: …」并附堆栈;没有插件帧 → 不记(不拦截默认行为)。
-- 「输出」面板:没有任何通道 → 只显示空状态;否则标题栏通道下拉(menuitemradio)、清除输出、自动滚动开关(`aria-pressed` = 已锁定);
+- 「输出」面板:没有任何通道 → 只显示空状态;否则标题栏通道下拉(menuitemradio;按钮可访问名称与悬停提示都是
+  「输出通道：当前通道全名」(冒号随语言,`common.label_detail`)—— 窄面板里通道名被截断时悬停可看全,VSCode selectBox 悬停显示选中项)、清除输出、自动滚动开关(`aria-pressed` = 已锁定);
   内容变化时未锁定滚到底;手动上滚即锁定、滚回底部即解锁。三语。
 - 滚动区本身可获焦(`tabIndex=0`,键盘焦点描边同面板根):鼠标点进输出文字后焦点落在滚动区(不落到外层根),↑ / PageUp / Home 等
   原生键盘滚动与下面的锁定才生效(VSCode 输出视图点击后编辑器获焦,PageUp 离开最后一行即锁定)。焦点在输出区时 ⌘A(其它平台

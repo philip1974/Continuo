@@ -133,7 +133,6 @@ describe('IconSidebar — Settings', () => {
     );
 
     expect(src).toContain('const settingsUpdateTooltip =');
-    expect(src).toContain('title={settingsUpdateTooltip}');
     expect(src).toContain('aria-label={settingsUpdateTooltip}');
   });
 
@@ -254,11 +253,25 @@ describe('IconSidebar — updateCount 角标', () => {
 
     // a11y(A34):角标须经 aria-describedby 关联到 Settings 按钮(聚焦时 AT 读出更新数)。
     const settingsBtn = container.querySelector(
-      'button[title="设置"]',
+      'button[aria-label="设置"]',
     ) as HTMLButtonElement;
     const describedBy = settingsBtn.getAttribute('aria-describedby');
     expect(describedBy).toBeTruthy();
     expect(badge!.id).toBe(describedBy); // 指向角标元素
+  });
+
+  // 角标 pointer-events-none,自身 title 鼠标悬停不到:更新描述拼进齿轮按钮的悬停提示
+  //(VSCode compositeBarActions computeTitle「名称 (键位) - 角标描述」);角标不再挂无效 title。
+  it('有更新 → 齿轮悬停提示「设置 - N 个插件可更新」,角标无 title;无更新 → 只有「设置」', () => {
+    setUpdatable(3);
+    const { container, unmount } = render(<IconSidebar />);
+    const btn = container.querySelector('button[aria-label="设置"]')!;
+    expect(btn.getAttribute('title')).toBe('设置 - 3 个插件可更新');
+    expect(container.querySelector('[aria-label="3 个插件可更新"]')!.hasAttribute('title')).toBe(false);
+    unmount();
+    setUpdatable(0);
+    const again = render(<IconSidebar />);
+    expect(again.container.querySelector('button[aria-label="设置"]')!.getAttribute('title')).toBe('设置');
   });
 
   it('≥10 → 角标显「9+」', () => {

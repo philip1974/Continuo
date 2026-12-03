@@ -1,10 +1,10 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-// 头部按钮「新建文件」/ 右键菜单「新建文件…」(菜单项带省略号,同 VSCode)
-export const EXPLORER_NEW_FILE = /^(新建文件|New [Ff]ile|새 파일)…?$/;
-export const EXPLORER_NEW_FOLDER = /^(新建文件夹|New [Ff]older|새 폴더)…?$/;
-export const EXPLORER_REFRESH = /^(刷新资源管理器|Refresh|탐색기 새로 고침)$/;
-export const EXPLORER_COLLAPSE_ALL = /^(折叠全部|Collapse all|모두 접기)$/;
+// 头部按钮 / 右键菜单「新建文件…」(带省略号,同 VSCode)
+export const EXPLORER_NEW_FILE = /^(新建文件|New File|새 파일)…$/;
+export const EXPLORER_NEW_FOLDER = /^(新建文件夹|New Folder|새 폴더)…$/;
+export const EXPLORER_REFRESH = /^(刷新资源管理器|Refresh Explorer|탐색기 새로 고침)$/;
+export const EXPLORER_COLLAPSE_ALL = /^(在资源管理器中折叠文件夹|Collapse Folders in Explorer|탐색기에서 폴더 축소)$/;
 export const EXPLORER_EMPTY_FOLDER =
   /^(此文件夹为空|This folder is empty|이 폴더는 비어 있습니다)$/;
 export const EXPLORER_EXPAND_ALL = /^(展开全部|Expand all|모두 펼치기)$/;

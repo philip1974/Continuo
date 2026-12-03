@@ -23,6 +23,7 @@ VSCode 参考:tab 强调条是每个 tab 自己的 `.tab-border-top-container`(`
 ### title / active 同步
 
 - 订阅 api.onDidTitleChange → 更新 title
+- tab 悬停提示(`title`)= 完整标题:窄组里标题被截断时可看全(VSCode tab 悬停提示 = 编辑器标题),随改名更新
 - 订阅 api.onDidActiveChange → 更新 active(全局活动组的活动面板:顶部强调条、关闭按钮常显)
 - 订阅 api.onDidVisibilityChange → 更新「本组正显示」:`aria-selected` 与 roving `tabIndex` 按它 —— 每个组正显示的 tab
   都 `aria-selected=true`、`tabIndex=0`(非活动组同样;VSCode 每个编辑器组的活动 tab 都选中、在 Tab 顺序里),组内被遮住的

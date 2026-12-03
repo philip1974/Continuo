@@ -393,6 +393,8 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
       role="tab"
       aria-selected={selected}
       aria-labelledby={titleId}
+      // 悬停显示完整标题(窄组里标题被截断;VSCode tab 悬停提示 = 编辑器标题)
+      title={title}
       tabIndex={selected ? 0 : -1}
       // a11y(A120):data-panel-id 供方向键导航后焦点跟随定位新 active tab。
       data-panel-id={api.id}

@@ -204,6 +204,21 @@ describe('tab 关闭按钮 ✕ 的悬停提示「关闭 (⌘W)」(VSCode tab 关
     expect(closeOf(tabs[0]!).getAttribute('title')).toBe('关闭');
   });
 
+  // 固定 tab 的图钉(取消固定):同关闭按钮,悬停「取消固定 (键位)」(VSCode tab 动作 = 名称 + workbench.action.unpinEditor
+  // 当前生效键位;默认键是和弦,不支持 → 默认无键位,用户绑定后显示)。
+  it('编辑器固定 tab:图钉 title「取消固定」,绑定 workbench.action.unpinEditor 后「取消固定 (Ctrl+Alt+U)」,解绑回到纯名称', () => {
+    coApp.commands.register({ id: 'workbench.action.unpinEditor', title: 'Unpin Editor', fn: noop });
+    useEditorStore.setState({ tabs: [editorTab('/w/a.ts')], activeTabId: '/w/a.ts', mode: 'edit' });
+    act(() => useEditorStore.getState().pinEditor('/w/a.ts'));
+    render(<EditorHeader onCloseRequest={vi.fn()} />);
+    const pin = () => screen.getByRole('button', { name: t('shell.tab.unpin', { title: 'a.ts' }) });
+    expect(pin().getAttribute('title')).toBe('取消固定');
+    act(() => useKeybindingsStore.setState({ overrides: { 'workbench.action.unpinEditor': 'mod+alt+u' } }));
+    expect(pin().getAttribute('title')).toBe('取消固定 (Ctrl+Alt+U)');
+    act(() => useKeybindingsStore.setState({ overrides: { 'workbench.action.unpinEditor': '' } }));
+    expect(pin().getAttribute('title')).toBe('取消固定');
+  });
+
   it('dock 面板 tab:✕ title「关闭 (Ctrl+W)」,可访问名称「关闭 {标题}」;右键「关闭」右侧 Ctrl+W;改键跟随', () => {
     const api = {
       id: 'p1',

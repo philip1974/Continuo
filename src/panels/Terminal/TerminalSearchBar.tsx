@@ -3,6 +3,7 @@ import { IconButton, Input } from '@/design';
 import { translateCount, useT } from '@/i18n';
 import { clampSearchQuery, regexSyntaxError } from '@/lib/search-query';
 import { matchFindOptionHotkey } from '@/lib/find-options';
+import { hotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
 import { isImeComposing } from '@/design/ime';
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from '@/lib/ui-icons';
@@ -94,6 +95,10 @@ export function TerminalSearchBar({
   const previousLabel = t('panels.terminal.search.previous');
   const nextLabel = t('panels.terminal.search.next');
   const closeLabel = t('panels.terminal.search.close');
+  // 悬停提示「名称 (键位)」(VSCode SimpleFindWidget:上一个 / 下一个 / 关闭 label 附命令键位)。查找条内起作用的是 Enter /
+  // ⇧Enter / Esc(固定,不经快捷键设置),同代码编辑器查找面板(codemirror-find BUTTON_TITLES);可访问名称仍是纯名称。
+  const previousTitle = withHotkey(previousLabel, hotkeyText(enterFindsPrevious ? 'enter' : 'shift+enter'));
+  const nextTitle = withHotkey(nextLabel, hotkeyText(enterFindsPrevious ? 'shift+enter' : 'enter'));
 
   // issue #38 R2: `autoFocus` 偶尔被 xterm textarea 在下一帧 refocus 抢走。
   // useLayoutEffect 在 paint 前同步 focus,raf 再补一次保险(xterm 内部
@@ -247,7 +252,7 @@ export function TerminalSearchBar({
       <IconButton
         size="xs"
         aria-label={previousLabel}
-        title={previousLabel}
+        title={previousTitle}
         className="@max-xs/terminal:hidden"
         onClick={searchApi.prev}
       >
@@ -256,7 +261,7 @@ export function TerminalSearchBar({
       <IconButton
         size="xs"
         aria-label={nextLabel}
-        title={nextLabel}
+        title={nextTitle}
         className="@max-xs/terminal:hidden"
         onClick={searchApi.next}
       >
@@ -265,7 +270,7 @@ export function TerminalSearchBar({
       <IconButton
         size="xs"
         aria-label={closeLabel}
-        title={closeLabel}
+        title={withHotkey(closeLabel, hotkeyText('escape'))}
         // 性能:阻止 mousedown 默认的焦点转移 —— 否则输入框先 blur,clearActiveDecoration 会 flush
         // 挂起的防抖搜索(同步扫整段 scrollback),之后 click 才关闭,关闭取消挂起搜索的语义被抵消。
         // 关闭后焦点由 close 交还 xterm,按钮本身无需获焦。

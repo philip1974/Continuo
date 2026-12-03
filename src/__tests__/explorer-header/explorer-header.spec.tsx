@@ -12,6 +12,9 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useEditorStore } from '../../stores/editor.store';
 import { notify } from '../../notifications/notify';
 import { workspaceRootSelectionGuard } from '../../lib/workspace-root-guard';
+import { en } from '@shared/i18n-locales/en';
+import { zh } from '@shared/i18n-locales/zh';
+import { ko } from '@shared/i18n-locales/ko';
 
 function installFs(
   selectDirectory: ReturnType<typeof vi.fn>,
@@ -87,10 +90,22 @@ describe('ExplorerHeader — Hover 工具条', () => {
   it('callbacks 缺 → 不渲染对应按钮', () => {
     installFs(vi.fn());
     const { container } = render(<ExplorerHeader root="/proj" />);
-    expect(container.querySelector('button[aria-label=新建文件]')).toBeNull();
-    expect(container.querySelector('button[aria-label=新建文件夹]')).toBeNull();
-    expect(container.querySelector('button[aria-label=刷新]')).toBeNull();
-    expect(container.querySelector('button[aria-label=折叠全部]')).toBeNull();
+    expect(container.querySelector('button[aria-label="新建文件…"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="新建文件夹…"]')).toBeNull();
+    expect(container.querySelector('button[aria-label=刷新资源管理器]')).toBeNull();
+    expect(container.querySelector('button[aria-label=在资源管理器中折叠文件夹]')).toBeNull();
+  });
+
+  // VSCode 资源管理器标题栏 action 与命令同名(NewFileAction「New File...」、NewFolderAction「New Folder...」、
+  // RefreshExplorerView「Refresh Explorer」、CollapseExplorerView「Collapse Folders in Explorer」);
+  // 标题栏按钮名称 / 提示与命令面板、右键菜单一致。
+  it.each([
+    ['panels.explorer.btn.new_file', 'commands.explorer.new_file.title'],
+    ['panels.explorer.btn.new_folder', 'commands.explorer.new_folder.title'],
+    ['panels.explorer.btn.refresh', 'commands.explorer.refresh.title'],
+    ['panels.explorer.btn.collapse_all', 'commands.explorer.collapse_folders.title'],
+  ] as const)('三语 %s 与命令 %s 同名', (btn, command) => {
+    for (const catalog of [en, zh, ko]) expect(catalog[btn]).toBe(catalog[command]);
   });
 
   it('onNewFile 提供 → 点击调 fn', () => {
@@ -100,7 +115,7 @@ describe('ExplorerHeader — Hover 工具条', () => {
       <ExplorerHeader root="/proj" onNewFile={onNewFile} />,
     );
     fireEvent.click(
-      container.querySelector('button[aria-label=新建文件]') as HTMLButtonElement,
+      container.querySelector('button[aria-label="新建文件…"]') as HTMLButtonElement,
     );
     expect(onNewFile).toHaveBeenCalledTimes(1);
   });
@@ -120,7 +135,7 @@ describe('ExplorerHeader — Hover 工具条', () => {
     );
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=新建文件夹]',
+        'button[aria-label="新建文件夹…"]',
       ) as HTMLButtonElement,
     );
     fireEvent.click(
@@ -128,7 +143,7 @@ describe('ExplorerHeader — Hover 工具条', () => {
     );
     fireEvent.click(
       container.querySelector(
-        'button[aria-label=折叠全部]',
+        'button[aria-label=在资源管理器中折叠文件夹]',
       ) as HTMLButtonElement,
     );
     expect(onNewDir).toHaveBeenCalledTimes(1);

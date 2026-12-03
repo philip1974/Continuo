@@ -1,7 +1,7 @@
 # ExplorerHeader(FolderTree 顶部 Header)
 
-行为契约:**显示当前 root 的 basename(title 完整路径)。hover 显示新建文件 / 新建文件夹 /
-刷新 / 折叠全部 IconButton 条(对应 prop callback 才渲染)。⋯ 溢出菜单(常驻)
+行为契约:**显示当前 root 的 basename(title 完整路径)。hover 显示新建文件… / 新建文件夹… /
+刷新资源管理器 / 在资源管理器中折叠文件夹 IconButton 条(对应 prop callback 才渲染)。⋯ 溢出菜单(常驻)
 含展开全部 / 最近打开列表 / 切换文件夹 / 关闭文件夹。**
 
 ## 模块
@@ -21,8 +21,11 @@
 ### Hover 工具条
 
 - onNewFile 缺 → 不渲染
-- onNewFile 提供 → IconButton aria-label='新建文件',点击调 fn
+- onNewFile 提供 → IconButton aria-label='新建文件…',点击调 fn
 - 同样 onNewDir / onRefresh / onCollapseAll
+- 按钮名称 / 悬停提示与命令面板、右键菜单同名(VSCode 资源管理器标题栏 action):「新建文件…」「新建文件夹…」「刷新资源管理器」
+  「在资源管理器中折叠文件夹」(en New File… / New Folder… / Refresh Explorer / Collapse Folders in Explorer;ko 新 파일… /
+  새 폴더… / 탐색기 새로 고침 / 탐색기에서 폴더 축소),三语与 `commands.explorer.*.title` 一致
 
 ### ⋯ 菜单
 

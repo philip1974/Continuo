@@ -972,10 +972,10 @@ export const ko: Record<TranslationKey, string> = {
   'keybindings.modal.reserved_command_palette': '이 조합은 명령 팔레트와 충돌합니다. 예약된 단축키이므로 명령에 바인딩할 수 없습니다.',
 
   // panels.explorer.*
-  'panels.explorer.btn.new_file': '새 파일',
-  'panels.explorer.btn.new_folder': '새 폴더',
+  'panels.explorer.btn.new_file': '새 파일…',
+  'panels.explorer.btn.new_folder': '새 폴더…',
   'panels.explorer.btn.refresh': '탐색기 새로 고침',
-  'panels.explorer.btn.collapse_all': '모두 접기',
+  'panels.explorer.btn.collapse_all': '탐색기에서 폴더 축소',
   'panels.explorer.btn.more_actions': '추가 작업',
   'panels.explorer.placeholder.new_folder': '새 폴더 이름…',
   'panels.explorer.placeholder.new_file': '새 파일 이름…',
@@ -1008,12 +1008,13 @@ export const ko: Record<TranslationKey, string> = {
   'panels.terminal.search.match_total_other': '{count}개 일치',
   'panels.terminal.search.previous': '이전 일치',
   'panels.terminal.search.next': '다음 일치',
-  'panels.terminal.search.close': '검색 닫기',
+  'panels.terminal.search.close': '닫기',
 
   // panels.editor.*
   'panels.editor.unsaved_indicator': '저장되지 않은 변경 사항',
   'panels.editor.tab_deleted': '(삭제됨)',
   'panels.editor.tab_preview_suffix': ', 미리보기',
+  'panels.editor.tab_preview_tooltip': '{title} (미리보기)',
   'panels.editor.tab_pinned_suffix': ', 고정됨',
   'panels.editor.placeholder.start_writing': '작성을 시작하세요…',
   'panels.editor.mode.edit': '편집',

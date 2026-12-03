@@ -25,6 +25,10 @@ BDD coverage for issue #38: integrated terminal search with xterm search addon w
 - S6b Escape 挂在搜索条根节点:焦点在选项(`.*` / `Aa` / `W`)或跳转(上一个 / 下一个)按钮上时同样关闭并把焦点还给终端;输入框内的 Escape 只关闭一次。
 - S6d 查找条开着、焦点在终端正文(xterm)时 Esc / ⇧Esc 同样关闭查找条并清高亮,不发给 shell(VSCode `FindHide`:`Escape` + `Shift+Escape`,`when: focusInAny && findVisible`,在 commandsToSkipShell 里);带 ⌃ / ⌥ / ⌘ 的 Esc、输入法组合中的 Esc 照常交给 xterm;查找条关着时 Esc 照常发给 shell(`find-visible-keys.spec.tsx`;e2e 同上,`cat -v` 核对 shell 未收到 ESC)。
 - S6c 上一个 / 下一个 / 关闭按钮是 design `IconButton` + `@/lib/ui-icons` 的 `ChevronUpIcon` / `ChevronDownIcon` / `CloseIcon`(16×16 stroke SVG,`aria-hidden`),不再用 ASCII「^ v x」(字形大小 / 基线与 `.*` / `Aa` / `W` 不齐);可访问名由 `aria-label` 提供(`search-bar.spec.tsx`)。
+  悬停提示「名称 (键位)」(VSCode `SimpleFindWidget`:上一个 / 下一个 / 关闭 label 附命令键位):查找条内起作用的 Enter / ⇧Enter / Esc
+  (固定,不经快捷键设置,同代码编辑器查找面板)—— 终端「上一个 (Enter)」「下一个 (⇧Enter)」(`enterFindsPrevious`),Markdown
+  查找「上一个 (⇧Enter)」「下一个 (Enter)」,两者都「关闭 (Esc)」;关闭按钮名称三语为「关闭 / Close / 닫기」(VSCode `NLS_CLOSE_BTN_LABEL`)。
+  可访问名称仍是纯名称。刻意差异:VSCode 终端提示显示 ⌘G / ⇧⌘G(F3)——终端里这两个键未实现,故显示查找条内实际起作用的键。
 - S7 Input blur clears only the active decoration, leaving match highlights intact.
 - S8 `isSearchHotkey` recognizes exact platform `mod+f` only. The terminal itself intercepts via
   `isTerminalSearchHotkey` (`src/panels/Terminal/terminal-hotkeys.ts`), which follows the user's effective binding of

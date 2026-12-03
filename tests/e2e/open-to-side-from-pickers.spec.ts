@@ -16,7 +16,7 @@ const tabNames = (window: Page, i: number) =>
     .nth(i)
     .getByRole('tablist', { name: EDITOR_TABS })
     .getByRole('tab')
-    .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop()));
+    .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop()));
 const groupLefts = (window: Page) =>
   groups(window).evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
 const focusedGroupIndex = (window: Page) =>

@@ -38,7 +38,9 @@ tab 标题斜体;以预览方式再打开别的文件时**原位替换**它,不�
    `pinEditor`;未保存确认框取消也不回退)。「关闭已保存」「全部关闭」不转(VSCode 同)。
    在预览 tab 里滚动、移动光标不算(VSCode 同)。脏 tab 一定常驻,所以替换不会丢改动(替换前先回写编辑器里未上抛的输入)。
 5. **显示**:预览 tab 的标题斜体(`italic`,颜色 token 不变);tab 的可访问名称追加「，预览」(en `, preview` / ko `, 미리보기`;
-   VSCode `computeEditorAriaLabel`),转常驻后去掉。常驻 tab 的名称不变。
+   VSCode `computeEditorAriaLabel`),转常驻后去掉。常驻 tab 的名称不变。悬停提示在路径后附「（预览）」(en ` (preview)` /
+   ko ` (미리보기)`;VSCode `editorTabsControl.getHoverTitle` 非固定编辑器 `title + ' (preview)'`),位于 git 状态段「 · 已修改」
+   之前,转常驻后去掉(VSCode 悬停里的「配置预览模式」齿轮链接未做)。
 6. Markdown(编辑 / 源码 / 预览模式)、图片预览 tab 同样适用。
 7. **编辑器组**:预览状态按组记录。拆分(⌘\ / tab 右键拆分)出来的副本在新组里常驻(VSCode 复制编辑器 pinned),源组不变;
    关闭组时移到相邻组的 tab 常驻;文档改名 / 移动后预览与否不变(VSCode `editorService.handleMovedFile` 的

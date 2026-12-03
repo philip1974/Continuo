@@ -38,14 +38,16 @@ const tabNames = (window: Page) =>
     .nth(0)
     .getByRole('tablist', { name: EDITOR_TABS })
     .getByRole('tab')
-    .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop()));
+    .evaluateAll((els) =>
+      els.map((el) => (el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop()),
+    );
 const activeTabName = (window: Page) =>
   groups(window)
     .nth(0)
     .getByRole('tablist', { name: EDITOR_TABS })
     .getByRole('tab', { selected: true })
     .getAttribute('title')
-    .then((t) => t?.split(/[\\/]/).pop());
+    .then((t) => t?.replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop());
 
 /** 模拟从 Finder 把 files(磁盘路径)拖到 target 上放下。 */
 /**
@@ -270,7 +272,7 @@ test('拖到编辑器组右边缘 → 拆出新组并在其中打开;拖到 tab 
   await expect(groups(window)).toHaveCount(2);
   const right = groups(window).nth(1);
   await expect
-    .poll(() => right.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').evaluateAll((els) => els.map((el) => el.getAttribute('title')?.split(/[\\/]/).pop())))
+    .poll(() => right.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').evaluateAll((els) => els.map((el) => el.getAttribute('title')?.replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop())))
     .toEqual(['notes.txt']);
   expect(await tabNames(window)).toEqual(['a.ts']);
   const [l, r] = await Promise.all([groups(window).nth(0).boundingBox(), right.boundingBox()]);
@@ -300,7 +302,7 @@ test('⇧ 拖到非活动组的图片预览上 → 在该组打开,不开到活�
   const s = (await second.boundingBox())!;
   await finderDrop(window, img, [path.join(outside, 'notes.txt')], { shiftKey: true, at: { x: s.x + s.width / 2, y: s.y + s.height / 2 } });
   const names = (loc: Locator) =>
-    loc.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').evaluateAll((els) => els.map((el) => el.getAttribute('title')?.split(/[\\/]/).pop()));
+    loc.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').evaluateAll((els) => els.map((el) => el.getAttribute('title')?.replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop()));
   await expect.poll(() => names(second)).toEqual(['pic.png', 'notes.txt']);
   expect(await names(groups(window).nth(0))).toEqual(['a.ts']);
   await expect(groups(window)).toHaveCount(2);

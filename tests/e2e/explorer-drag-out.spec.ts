@@ -27,7 +27,7 @@ const tabNames = (window: Page, i: number) =>
     .getByRole('tablist', { name: EDITOR_TABS })
     .getByRole('tab')
     .evaluateAll((els) =>
-      els.map((el) => `${(el.getAttribute('title') ?? '').split(/[\\/]/).pop()}${el.querySelector('[data-preview]') ? ' (preview)' : ''}`),
+      els.map((el) => `${(el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop()}${el.querySelector('[data-preview]') ? ' (preview)' : ''}`),
     );
 const activeTabName = (window: Page, i: number) =>
   groups(window)
@@ -35,7 +35,7 @@ const activeTabName = (window: Page, i: number) =>
     .getByRole('tablist', { name: EDITOR_TABS })
     .getByRole('tab', { selected: true })
     .getAttribute('title')
-    .then((t) => t?.split(/[\\/]/).pop());
+    .then((t) => t?.replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop());
 
 test.beforeEach(async ({ window }) => {
   // 不让失焦窗口被当成有焦点(编辑器获焦断言要看真实焦点)
@@ -186,7 +186,7 @@ test('编辑器组浮在终端上 → 拖到浮动组在浮动组打开,不插�
       floating
         .getByRole('tablist', { name: EDITOR_TABS })
         .getByRole('tab')
-        .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').split(/[\\/]/).pop())),
+        .evaluateAll((els) => els.map((el) => (el.getAttribute('title') ?? '').replace(/ ?[(（](?:preview|预览|미리보기)[)）]$/, '').split(/[\\/]/).pop())),
     )
     .toEqual(['README.md', 'a.ts']);
   await window.waitForTimeout(300);
