@@ -122,7 +122,7 @@ export interface AtomicWriteFileOptions {
    */
   readonly overwriteReadonly?: boolean;
   /**
-   * 目标不存在且父目录(链)也不存在时先逐级创建再写(VSCode fileService.writeFile),只建在此目录**之下**(见 mkdirpWithin)。
+   * 目标不存在且父目录(链)也不存在时先逐级创建再写(VSCode fileService.writeFile),只建在此目录**之下**(按真实路径,见 mkdirpWithin)。
    * 目标经符号链接到达(含断链)时不建:断链目标所在目录不存在仍报 FS_NOT_FOUND。只有编辑器保存(fs:write-file)传。
    */
   readonly createParentsWithin?: string;
@@ -145,30 +145,46 @@ export async function atomicWriteFile(
 /**
  * Ported from microsoft/vscode src/vs/platform/files/common/fileService.ts `mkdirp`(MIT,见 LICENSE-3RD-PARTY.md):自 dir 向上 stat 到第一个已存在的祖先,
  * 再自上而下逐级 mkdir;mkdir 撞 EEXIST(并发保存同目录下的文件先建好了)照常继续。
- * 与 VSCode 的差异:需要创建的目录不在 within 之下(是 within 本身、它的祖先或它之外)→ FS_NOT_FOUND,一级都不建。
- * 已存在但不是目录的一级不在这里报(VSCode mkdirExistsError),由随后的写入报 ENOTDIR;父路径中的断链符号链接 stat 为 ENOENT,
- * mkdir 它撞 EEXIST,随后写入 ENOENT —— 不穿过断链在其目标处建目录(同 VSCode)。
+ * 与 VSCode 的差异(边界一律按真实路径判断,第 227 轮):最近存在的祖先(lstat,不跟随)与 within 各自 realpath 后,祖先须在 within 之内
+ *(within 本身消失 → 无从 realpath → 不建,即「根自身消失不重建」)且不是文件系统根;否则 FS_NOT_FOUND,一级都不建。
+ * 新建的各级接在真实祖先之下逐级 mkdir,不经任何符号链接:祖先经目录链接落到 within 之外 / 父路径中的断链(lstat 存在、realpath 失败)→ 拒绝;
+ * 撞 EEXIST 的一级(并发保存先建好)须是真目录,此刻被放了符号链接 / 别的东西 → 拒绝。
+ * 已存在但不是目录的祖先不在这里报(VSCode mkdirExistsError),由 mkdir / 随后的写入报 ENOTDIR。
  */
 async function mkdirpWithin(dir: string, within: string): Promise<void> {
-  const toCreate: string[] = [];
+  const notFound = () => fsError(ERROR_CODES.FS_NOT_FOUND, `save target directory not found: ${dir}`);
+  const names: string[] = [];
+  let existing = dir;
   for (;;) {
     try {
-      await stat(dir);
+      await lstat(existing);
       break;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw fsError(mapNodeErrnoCode(err), `stat failed: ${dir}`);
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw fsError(mapNodeErrnoCode(err), `stat failed: ${existing}`);
     }
-    if (!isSameOrInsidePath(within, dir) || isSameOrInsidePath(dir, within)) {
-      throw fsError(ERROR_CODES.FS_NOT_FOUND, `save target directory not found: ${dir}`);
-    }
-    toCreate.push(dir);
-    dir = dirname(dir);
+    if (dirname(existing) === existing) throw notFound();
+    names.unshift(basename(existing));
+    existing = dirname(existing);
   }
-  for (let i = toCreate.length - 1; i >= 0; i--) {
+  if (names.length === 0) return;
+  let base: string;
+  let realWithin: string;
+  try {
+    base = await realpath(existing);
+    realWithin = await realpath(within);
+  } catch {
+    throw notFound();
+  }
+  if (dirname(base) === base || !isSameOrInsidePath(realWithin, base)) throw notFound();
+  let cur = base;
+  for (const name of names) {
+    cur = join(cur, name);
     try {
-      await mkdir(toCreate[i]!);
+      await mkdir(cur);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw fsError(mapNodeErrnoCode(err), `mkdir failed: ${toCreate[i]}`);
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw fsError(mapNodeErrnoCode(err), `mkdir failed: ${cur}`);
+      const st = await lstat(cur).catch(() => undefined);
+      if (st?.isDirectory() !== true) throw notFound();
     }
   }
 }

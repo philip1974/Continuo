@@ -334,12 +334,23 @@ export const guardedWriteFileHandler = (
   guardPluginOpenedPath(input.path, () => writeFileHandler(input, createParentsWithin));
 /**
  * 保存时可重建父目录的范围(VSCode 保存遇所在目录已被删除:mkdirp 后写入,见 atomicWriteFile createParentsWithin):
- * 文件在发送窗口工作区根之下 → 只建在根之下(根自身消失不重建 —— 不在改名后的旧根 / 卸载卷的挂载点处凭空建目录);
- * 工作区外 → 仅本窗口经编辑器读写通道打开过的文件(main 记账,见 isEditorFile),不限层级;其它路径不建。
+ * 发送窗口有工作区根但根自身已消失(realpath 失败)→ 一律不建(根自身消失不重建 —— 不在改名后的旧根 / 卸载卷的挂载点处凭空建目录;
+ * 文件路径与根拼写不同(根经符号链接打开、/var 与 /private/var)时字面比较认不出它在根下,故根消失时工作区外的文件也不建);
+ * 文件按字面在根之下 → 只建在真实根之下(经工作区内目录符号链接落到外面的不建);
+ * 工作区外 → 仅本窗口经编辑器读写通道打开过的文件(main 记账,见 isEditorFile):只重建它自己的父目录链中、最近存在的祖先之下的部分
+ *(mkdirpWithin 按真实路径、不经符号链接、祖先不能是文件系统根);其它路径不建。
  */
-function parentsCreatableWithin(windowId: number, filePath: string): string | undefined {
+async function parentsCreatableWithin(windowId: number, filePath: string): Promise<string | undefined> {
   const root = getWorkspaceRoot(windowId);
-  if (root !== null && isSameOrInsidePath(root, filePath)) return root;
+  if (root !== null) {
+    let realRoot: string;
+    try {
+      realRoot = await fs.promises.realpath(root);
+    } catch {
+      return undefined;
+    }
+    if (isSameOrInsidePath(root, filePath)) return realRoot;
+  }
   return isEditorFile(windowId, filePath) ? path.parse(filePath).root : undefined;
 }
 // fs:write-file 注册的入口:写成功同样证明发送窗口拥有该路径(编辑器保存 / 另存为),与读取一样登记 —— 另存为到工作区外的新路径
@@ -351,7 +362,7 @@ export const recordingWriteFileHandler = async (
 ): Promise<FsFileStat | undefined> => {
   const stat = await guardedWriteFileHandler(
     input,
-    senderWindowId === null ? undefined : parentsCreatableWithin(senderWindowId, input.path),
+    senderWindowId === null ? undefined : await parentsCreatableWithin(senderWindowId, input.path),
   );
   if (senderWindowId !== null) {
     recordEditorDocument(senderWindowId, input.path);

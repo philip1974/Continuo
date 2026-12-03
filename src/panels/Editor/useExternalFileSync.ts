@@ -22,6 +22,7 @@ import { coApi } from '@/lib/co-api';
 import { onWatchRestored } from '@/lib/fs-watch-restored';
 import { onAnyAppWindowFocus } from '@/shell/dock/popout-documents';
 import { onEditorPathChange, useEditorStore, type EditorTab } from '@/stores/editor.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   basename,
   dirname,
@@ -106,6 +107,20 @@ function foldFileName(name: string): string {
 // (应 `/`),且下方比较为字节级 → Windows 盘根/大小写不同目录、甚至 mac 根 workspace 的
 // clean tab 收不到外部 reload → 旧内容覆盖磁盘新内容。改为复用已修正的共享 dirname + 平台
 // 感知 pathEquals 比较(watcher 广播路径规范化属另议平台 DEFER,本修不依赖其精确格式)。
+
+/**
+ * symlink tab 的 realPath 换成工作区根的写法再参与匹配(第 227 轮)。根经非规范路径打开(macOS `/var` → `/private/var`、
+ * `/tmp` → `/private/tmp`:真实路径 = 某前缀 + 根的写法)时,main 解析出的 realPath 是真实路径,而工作区 watcher 按根的写法上报目录 ——
+ * 链接与目标不在同一目录时目标被删 / 被改都匹配不到(tab 不标已删除、干净 tab 不重读)。realPath 已在根下、不含「根 + 分隔符」→ 原样;
+ * 根整体经符号链接换名打开(`/link/ws` → `/real/proj`)不在此列。tab.realPath 本身不改(调试停点等按真实路径比较)。误命中只多读 / 多 stat 一次。
+ */
+function realPathInRootSpelling(realPath: string | undefined, root: string | null): string | undefined {
+  if (realPath === undefined || root === null || isSameOrInsidePath(root, realPath)) return realPath;
+  for (let at = realPath.indexOf(root, 1); at > 0; at = realPath.indexOf(root, at + 1)) {
+    if (isPathSeparatorCode(realPath.charCodeAt(at + root.length))) return realPath.slice(at);
+  }
+  return realPath;
+}
 
 export function useExternalFileSync(): void {
   useEffect(() => {
@@ -271,7 +286,7 @@ export function useExternalFileSync(): void {
       for (const tab of useEditorStore.getState().tabs) {
         // 无标题文件不在磁盘上,不参与外部同步
         if (tab.dirty !== dirty || isUntitledPath(tab.filePath)) continue;
-        if (match(tab.filePath, tab.realPath)) out.push(tab);
+        if (match(tab.filePath, realPathInRootSpelling(tab.realPath, useWorkspaceStore.getState().root))) out.push(tab);
       }
       return out;
     };

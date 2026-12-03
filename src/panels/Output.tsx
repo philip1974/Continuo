@@ -230,6 +230,11 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
         body.scrollTop = ideal;
         compensatedTop.current = body.scrollTop;
         compensationRef.current = { ideal, actual: body.scrollTop };
+      } else if (!survivor && ref.lines.length > 0) {
+        // 参照行全被丢(隐藏期间或一次写入超过整个缓冲):同「正看着的最早几行被丢」,停在剩下的最早一行。
+        body.scrollTop = 0;
+        compensatedTop.current = body.scrollTop;
+        compensationRef.current = { ideal: 0, actual: body.scrollTop };
       }
     }
     // 与参照行一起记下当前精确位置(未补偿时:scrollTop 未被改过沿用记下的小数值,否则取当前值)—— 重新显示时据此补偿;

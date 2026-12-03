@@ -386,6 +386,23 @@ describe('useExternalFileSync', () => {
       expect(readFile.mock.calls.map((c) => c[0]).filter((p) => p === '/proj/a.md')).toEqual([]);
     });
 
+    // 第 227 轮:根经非规范路径打开(macOS /var → /private/var、/tmp → /private/tmp),main 给的 realPath 是真实路径,
+    // watcher 按根的写法上报目录 —— 链接与目标不在同一目录时此前匹配不到(目标被删 tab 不标已删除、被改不重读)。
+    it('根以非规范路径打开:按根的写法上报的目标目录变化 → 链接 tab 重读;目录删除(子树)同样', async () => {
+      useWorkspaceStore.setState({ root: '/var/ws' });
+      const { emit, readFile } = setup([link('/var/ws/l.md', '/private/var/ws/real/t.md')]);
+      readFile.mockImplementation(async (p: string) => ({ ok: true, data: `new ${p}`, realPath: '/private/var/ws/real/t.md' }));
+      emit('/var/ws/real', ['t.md']);
+      await flushMicrotasks(4);
+      expect(readFile.mock.calls.map((c) => c[0])).toEqual(['/var/ws/l.md']);
+      emit('/var/ws', ['real']);
+      await flushMicrotasks(4);
+      expect(readFile).toHaveBeenCalledTimes(2);
+      emit('/var/ws/other', ['t.md']); // 别的目录里同名文件 → 不命中
+      await flushMicrotasks(4);
+      expect(readFile).toHaveBeenCalledTimes(2);
+    });
+
     it('watch-restored:目标在恢复的子树内 → 链接 tab 重读', async () => {
       const { readFile } = setup([link('/proj/link.md', '/other/deep/t.md')]);
       emitWatchRestored('/other');

@@ -1,7 +1,7 @@
 // 另存为 / 新建无标题文件 / 保存失败提示的「另存为… / 重试」(BDD: src/__tests__/editor-save-as/)。原生保存对话框换成桩
 //(同 terminal-new-no-workspace 对打开文件夹对话框的做法):记录默认位置,返回测试给定的路径。
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, readFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
@@ -84,19 +84,28 @@ test('无标题文件在对话框取消 → 仍是无标题 tab,什么都不写'
 });
 
 test.describe('保存失败提示的按钮', () => {
-  /** 打开 src/a.ts 改一行,再把 src 目录移走 → ⌘S 失败(父目录不存在),等出现带按钮的提示。 */
+  /**
+   * 打开 src/a.ts 改一行,再把 src 目录移走并在原处放一个同名普通文件 → ⌘S 失败(父路径不是目录),等出现带按钮的提示。
+   * 只移走目录不够:保存时父目录缺失会照 VSCode 重建(第 226 轮),不再失败。
+   */
   async function failSave(window: Page, workspaceRoot: string): Promise<void> {
     await openWorkspaceFile(window, ['src', 'a.ts']);
     await typeAtEnd(window, '\n// rescued');
     await rename(path.join(workspaceRoot, 'src'), path.join(workspaceRoot, 'src-moved'));
+    await writeFile(path.join(workspaceRoot, 'src'), '');
     await window.locator('.cm-content').first().click();
     await window.keyboard.press('ControlOrMeta+s');
     await expect(window.locator('.toast').getByRole('button', { name: RETRY_BUTTON })).toBeVisible({ timeout: 10_000 });
   }
+  /** 恢复目录:移掉占位文件,重建空的 src。 */
+  async function restoreSrcDir(workspaceRoot: string): Promise<void> {
+    await rm(path.join(workspaceRoot, 'src'));
+    await mkdir(path.join(workspaceRoot, 'src'));
+  }
 
   test('「重试」:恢复目录后重试 → 保存到原路径', async ({ window, workspaceRoot }) => {
     await failSave(window, workspaceRoot);
-    await mkdir(path.join(workspaceRoot, 'src'));
+    await restoreSrcDir(workspaceRoot);
     await window.locator('.toast').getByRole('button', { name: RETRY_BUTTON }).click();
     const a = path.join(workspaceRoot, 'src/a.ts');
     await expect.poll(() => (existsSync(a) ? readFile(a, 'utf8') : ''), { timeout: 10_000 }).toContain('// rescued');
@@ -118,7 +127,7 @@ test.describe('保存失败提示的按钮', () => {
   // 提示描述的情况不再成立 → 提示关闭(VSCode TextFileSaveErrorHandler onDidSave / onDidRevert),不留点了没反应的按钮
   test('恢复目录后再 ⌘S 保存成功 → 提示消失', async ({ window, workspaceRoot }) => {
     await failSave(window, workspaceRoot);
-    await mkdir(path.join(workspaceRoot, 'src'));
+    await restoreSrcDir(workspaceRoot);
     await window.locator('.cm-content').first().click();
     await window.keyboard.press('ControlOrMeta+s');
     const a = path.join(workspaceRoot, 'src/a.ts');

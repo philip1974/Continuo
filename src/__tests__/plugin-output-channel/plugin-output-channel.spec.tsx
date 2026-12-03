@@ -545,6 +545,28 @@ describe('输出面板', () => {
       expect(viewportTop()).toBe(47);
     });
 
+    // 第 227 轮 A1:参照行全被丢(写入超过整个缓冲)→ 同「正看着的最早几行被丢」,停在剩下的最早一行,不停在过时位置。
+    it('一次写入超过整个缓冲(参照行全被丢)→ 停在剩下的最早一行', () => {
+      const { body, lineEl } = setup();
+      body.scrollTop = lineEl(5000)!.offsetTop + 5;
+      act(() => appendToOutputChannel('a', 'z\n'.repeat(OUTPUT_MAX_LINES + 5)));
+      expect(lineEl(OUTPUT_MAX_LINES - 1)).toBeNull(); // 旧行全被丢
+      expect(body.scrollTop).toBe(0);
+    });
+
+    it('隐藏期间写入超过整个缓冲 → 重新显示停在剩下的最早一行', async () => {
+      const { body, lineEl, setShown } = hideable();
+      body.scrollTop = exactTop(lineEl(150)!)! - 7;
+      fireEvent.scroll(body);
+      setShown(false);
+      body.scrollTop = 0;
+      const total = Math.ceil(OUTPUT_MAX_CHARS / 9_990) + 5; // setup 写入的行数
+      for (let i = 0; i < 3; i += 1) act(() => appendToOutputChannel('a', long('z').repeat(Math.ceil(total / 2))));
+      await act(async () => setShown(true));
+      expect(lineEl(total - 1)).toBeNull(); // 隐藏前的行全被丢
+      expect(body.scrollTop).toBe(0);
+    });
+
     // 补偿要设 scrollTop,会打断滚轮 / 键盘的平滑滚动动画:高频写入时用户就再也滚不到底部解锁。
     it('用户正在滚动(滚轮后 250ms 内)或已滚到底部 → 不补偿;停手后照常补偿', () => {
       const { body, lineEl } = setup();
