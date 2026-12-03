@@ -54,6 +54,9 @@
 - 代码块语言选择器:搜索框或语言项上按 Esc → 关闭,焦点回到语言按钮(VSCode 下拉 / 快速选择关闭后焦点回到触发处);键盘 Enter
   选中 → 改语言、关闭,焦点进代码块编辑区;鼠标点语言项同样关闭后焦点进代码块编辑区(此前留在被卸载的项上、掉到 body)。语言按钮
   `aria-haspopup="listbox"` + `aria-expanded`;语言项与「无结果」项 `role="option"`(后者 `aria-disabled`)。
+  选中后的聚焦推迟到 Vue 按新语言重算预览、更新代码区之后(`nextTick`):代码块处于「仅预览」时代码区(`.codemirror-host.hidden`)
+  隐藏,同步聚焦无效会掉到 body(第一百八十六轮 A1 复审:mermaid 仅预览换成 JavaScript 后输入丢失);换成无预览的语言 → 代码区
+  显示出来后聚焦编辑区;新语言仍有预览、代码区继续隐藏 → 焦点退回语言按钮(同 Esc)。
 - 选区浮动工具条:容器 `role="toolbar"` + 名称(三语 `panels.editor.md.toolbar.label`);按钮 `aria-pressed` 随当前状态;只认
   pointerdown 的按钮另接 click(仅 `detail === 0`:键盘 Enter / Space 与读屏激活,鼠标点击已由 pointerdown 处理,不重复执行;
   同第七十二轮表格按钮 / 任务勾选框)。
@@ -84,8 +87,8 @@
 | File | 覆盖 |
 |---|---|
 | `crepe-overlays.spec.ts` | milkdown-patched project(打过补丁的真实 Crepe,jsdom;iframe 模拟子窗、把编辑器 DOM 搬进去):子窗里斜杠菜单 ↓ / Enter(执行高亮项、不拆段)/ Esc,主窗按键不作用;移回主窗照常、子窗不再收;语言选择器子窗点外面关闭、Tab 到项 Enter 改语言、移回主窗照常;表格行句柄拖放(放下行移动、预览收起;取消不残留);链接气泡子窗点外面关闭;分隔线后光标(引用里 / 文末 / 已有空段不多建);再次打开 / 过滤后高亮第一项;补丁锚点、上游未修、对不上报错、三处注册 |
-| `crepe-overlays.spec.ts`(第一百八十五轮) | 斜杠菜单「公式」后光标在 LaTeX 代码块内、打字不进下一段;空单元格里 `/` 不弹菜单(表格外照常);语言选择器 Esc(搜索框 / 语言项)关闭并把焦点交给语言按钮、键盘 Enter 选中后关闭、ARIA;工具条 role=toolbar + 名称、aria-pressed、detail 0 的 click 执行而鼠标 click 不重复;斜杠菜单 listbox / group / option / aria-selected 与编辑区 aria-activedescendant / aria-controls 随高亮、关闭后移除;块手柄角色与名称;工具条补丁锚点(主入口与子路径入口) |
-| `tests/e2e/markdown-block-overlays.spec.ts` | 真实 Electron:斜杠菜单「公式」后输入 Z 进公式块(磁盘 `alpha\n\n$$\nZ\n$$\n\nbeta`);单元格里 `/` 不弹菜单;语言选择器 Esc 关闭且语言按钮获焦、键盘选 Python 后输入 Q 进代码块、鼠标选 Rust 后同样;工具条读屏激活加粗、aria-pressed;斜杠菜单 listbox / aria-activedescendant;块手柄「+」读屏激活打开斜杠菜单 |
+| `crepe-overlays.spec.ts`(第一百八十五轮) | 斜杠菜单「公式」后光标在 LaTeX 代码块内、打字不进下一段;空单元格里 `/` 不弹菜单(表格外照常);语言选择器 Esc(搜索框 / 语言项)关闭并把焦点交给语言按钮、键盘 Enter 选中后关闭、ARIA;工具条 role=toolbar + 名称、aria-pressed、detail 0 的 click 执行而鼠标 click 不重复;斜杠菜单 listbox / group / option / aria-selected 与编辑区 aria-activedescendant / aria-controls 随高亮、关闭后移除;块手柄角色与名称;工具条补丁锚点(主入口与子路径入口);仅预览的 LaTeX 块选 JavaScript → 点击处理里不同步聚焦、代码区显示后聚焦编辑区,选 LaTeX(仍隐藏)→ 聚焦语言按钮(第一百八十六轮) |
+| `tests/e2e/markdown-block-overlays.spec.ts` | 真实 Electron:斜杠菜单「公式」后输入 Z 进公式块(磁盘 `alpha\n\n$$\nZ\n$$\n\nbeta`);单元格里 `/` 不弹菜单;语言选择器 Esc 关闭且语言按钮获焦、键盘选 Python 后输入 Q 进代码块、鼠标选 Rust 后同样;mermaid 块仅预览时选 JavaScript 后输入 Z 进代码块、再选 LaTeX(代码区仍隐藏)焦点在语言按钮;工具条读屏激活加粗、aria-pressed;斜杠菜单 listbox / aria-activedescendant;块手柄「+」读屏激活打开斜杠菜单 |
 | `tests/e2e/markdown-popout-overlays.spec.ts` | 真实 Electron:编辑器组移到新窗口后,子窗里斜杠菜单 ↓ / Esc / 再次打开第一项 / Enter 执行(磁盘 `para\n\n# Title`);语言选择器点外面关闭、Tab + Enter 改语言;表格行句柄拖放行移动、预览不残留 |
 
 ## Modules

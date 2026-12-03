@@ -488,6 +488,50 @@ describe('代码块语言选择器:Esc / Enter 关闭与焦点、ARIA(第一百�
     expect(enter.defaultPrevented).toBe(true);
     // 焦点进代码块编辑区(键盘 Enter 与鼠标点击)由 e2e 验证:jsdom 里 ProseMirror 的选区同步本身就会聚焦编辑区,无鉴别力
   });
+
+  describe('仅预览时选语言(第一百八十六轮 A1 复审)', () => {
+    /** LaTeX 代码块切到仅预览(代码区 .codemirror-host 带 hidden),打开语言选择器。 */
+    async function openPreviewOnly(): Promise<{ o: Opened; button: HTMLButtonElement; host: HTMLElement; content: HTMLElement }> {
+      const o = await open('intro\n\n```latex\nx^2\n```\n', { latex: true });
+      setCursor(o.view, textEnd(o.view, 'intro'));
+      // 不让 ProseMirror 把选区同步进 DOM:jsdom 里 DOM 选区会漂进代码块,选区同步经 CodeMirror 聚焦编辑区(时机不定),
+      // 与补丁的聚焦混在一起无法区分;真实窗口的焦点去向由 e2e 验证
+      o.view.hasFocus = () => false;
+      const host = o.root.querySelector<HTMLElement>('.milkdown-code-block .codemirror-host')!;
+      o.root.querySelector<HTMLElement>('.milkdown-code-block .preview-toggle-button')!.click();
+      await tick(10);
+      expect(host.classList.contains('hidden'), '未进入仅预览').toBe(true);
+      const button = await openPicker(o);
+      return { o, button, host, content: host.querySelector<HTMLElement>('.cm-content')! };
+    }
+
+    it('换成无预览的语言 → 等代码区显示出来再聚焦编辑区(不在隐藏时聚焦)', async () => {
+      const { o, button, host, content } = await openPreviewOnly();
+      const hiddenAtFocus: boolean[] = [];
+      vi.spyOn(content, 'focus').mockImplementation(() => hiddenAtFocus.push(host.classList.contains('hidden')));
+      const buttonFocus = vi.spyOn(button, 'focus');
+      o.root.querySelector<HTMLElement>('.language-list-item[data-language="JavaScript"]')!.click();
+      await tick(10);
+      expect(o.crepe.getMarkdown()).toMatch(/\n```javascript\n/i);
+      expect(host.classList.contains('hidden')).toBe(false);
+      expect(hiddenAtFocus).toEqual([false]);
+      expect(buttonFocus).not.toHaveBeenCalled();
+    });
+
+    it('换成仍有预览的语言(代码区继续隐藏)→ 焦点退回语言按钮', async () => {
+      const { o, button, host, content } = await openPreviewOnly();
+      const contentFocus = vi.spyOn(content, 'focus');
+      const buttonFocus = vi.spyOn(button, 'focus');
+      const item = o.root.querySelector<HTMLElement>('.language-list-item[data-language="LaTeX"]')!;
+      item.focus();
+      item.dispatchEvent(key('Enter'));
+      await tick(10);
+      expect(host.classList.contains('hidden')).toBe(true);
+      expect(button.dataset.expanded).toBe('false');
+      expect(buttonFocus).toHaveBeenCalled();
+      expect(contentFocus).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('选区工具条:键盘 / 读屏激活与按下状态(第一百八十五轮 B4)', () => {

@@ -332,6 +332,11 @@ const CREPE_TOOLBAR_REWRITES: readonly Rewrite[] = [
 
 const CODE_BLOCK_REWRITES: readonly Rewrite[] = [
   [
+    'vue 导入:补 nextTick(语言选择后聚焦要等预览重算)',
+    /import \{ h, Fragment, defineComponent, ref, watch,/,
+    'import { nextTick as continuoNextTick, h, Fragment, defineComponent, ref, watch,',
+  ],
+  [
     '语言选择器点外面关闭:监听挂在编辑器所在窗口(popout 子窗),打开时才挂',
     /onMounted\(\(\) => \{\s*window\.addEventListener\("click", clickHandler\);\s*\}\);\s*onUnmounted\(\(\) => \{\s*window\.removeEventListener\("click", clickHandler\);\s*\}\);/,
     `let continuoClickWin = null;
@@ -355,8 +360,16 @@ const CODE_BLOCK_REWRITES: readonly Rewrite[] = [
   [
     '语言选择器:Esc 关闭、焦点回到语言按钮;选中后关闭、焦点进代码块编辑区',
     /const onSearchKeydown = \(e\) => \{/,
+    // 等 Vue 按新语言重算预览、更新代码区的 hidden 之后再聚焦(仅预览时代码区隐藏,聚焦无效会掉到 body);
+    // 代码区仍隐藏(新语言也有预览)则退回语言按钮,同 Esc
     `const continuoFocusCode = () => {
-      triggerRef.value?.closest(".milkdown-code-block")?.querySelector(".cm-content")?.focus();
+      const trigger = triggerRef.value;
+      continuoNextTick(() => {
+        const host = trigger?.closest(".milkdown-code-block")?.querySelector(".codemirror-host");
+        const content = host?.querySelector(".cm-content");
+        if (content && !host.classList.contains("hidden")) content.focus();
+        else trigger?.focus();
+      });
     };
     const continuoPickerKeydown = (e) => {
       if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;

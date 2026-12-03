@@ -128,6 +128,39 @@ test('代码块语言选择器:Esc 关闭、焦点回到语言按钮;键盘 Ente
   await expect.poll(() => readFile(file, 'utf8')).toMatch(/^intro\n\n```rust\nQWlet a = 1;\n```\n$/i);
 });
 
+test('代码块仅预览时换语言:换成无预览的语言 → 接着输入进代码块;换成仍有预览的语言 → 焦点在语言按钮(不掉到 body)', async ({ window, workspaceRoot }) => {
+  test.setTimeout(90_000);
+  await openInEditMode(window, workspaceRoot, 'code-picker-preview.md', 'intro\n\n```mermaid\ngraph TD\n  A-->B\n```\n');
+  const block = window.locator(`${PM} .milkdown-code-block`);
+  const button = block.locator('.language-button');
+  const list = block.locator('.language-picker .list-wrapper');
+  const host = block.locator('.codemirror-host');
+  const content = block.locator('.cm-content');
+  await expect(block.locator('.preview svg')).toBeVisible({ timeout: 15_000 });
+  await block.hover();
+  await block.locator('.preview-toggle-button').click();
+  await expect(host).toHaveClass(/\bhidden\b/);
+
+  await button.click();
+  await expect(list).toBeVisible();
+  await window.keyboard.type('javascript');
+  await list.locator('.language-list-item[data-language="JavaScript"]').click();
+  await expect(list).toHaveCount(0);
+  await expect(host).not.toHaveClass(/\bhidden\b/);
+  await expect(content).toBeFocused();
+  await window.keyboard.type('Z');
+  await expect(content).toContainText('Zgraph TD');
+
+  // 仅预览状态仍在:换成 LaTeX(有预览)后代码区继续隐藏,焦点退回语言按钮
+  await button.click();
+  await expect(list).toBeVisible();
+  await window.keyboard.type('latex');
+  await list.locator('.language-list-item[data-language="LaTeX"]').click();
+  await expect(list).toHaveCount(0);
+  await expect(host).toHaveClass(/\bhidden\b/);
+  await expect(button).toBeFocused();
+});
+
 test('选区工具条:role=toolbar + 名称,按钮 aria-pressed;读屏 / 键盘 click(detail 0)执行', async ({ window, workspaceRoot }) => {
   test.setTimeout(90_000);
   const file = await openInEditMode(window, workspaceRoot, 'toolbar.md', 'hello world\n');
