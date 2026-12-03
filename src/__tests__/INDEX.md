@@ -299,6 +299,7 @@
 
 - [`contracts.spec.ts`](./animation-contracts/contracts.spec.ts)
 - [`lazy-motion.spec.tsx`](./animation-contracts/lazy-motion.spec.tsx)
+- [`motion-guards.spec.ts`](./animation-contracts/motion-guards.spec.ts)
 
 ## [应用菜单栏补全 + 「首选项:打开键盘快捷方式」](./app-menu-bar/README.md)
 

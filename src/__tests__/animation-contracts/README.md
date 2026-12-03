@@ -29,7 +29,20 @@
 
 - 搜索结果文件行、大纲节点与大纲面板标题的展开箭头折叠 / 展开时**瞬间换向**,不做旋转过渡(VSCode `tree.css`
   `.monaco-tl-twistie.collapsed::before { transform: rotate(-90deg) }` 无 transition;资源管理器 / 调试变量树同样瞬间换向)。
-  源码钉:`src` 内不出现 `transition-transform`(lazy-motion.spec.tsx)。
+- Markdown 代码块语言按钮的展开箭头同样瞬间换向(Crepe 原 `.expand-icon { transition: transform 0.2s }`,由
+  `src/styles/milkdown-font-override.css` 无条件 `transition: none` 覆盖)。
+- 源码钉(motion-guards.spec.ts):
+  - 带 `rotate-` / `-rotate-` 类或 chevron / twistie 命名的 JSX 元素不得带任何 transition(裸 `transition`、`transition-all`、
+    `transition-[…]`、内联 style 均算);`src` 内不出现 `transition-transform`。
+  - CSS(Continuo `src/**/*.css` 与 Crepe 主题 `style.css` 引入的全部文件)中 `transition` / `transition-property` 含
+    `transform`、`all` 或简写未写属性名(= all)的规则:被 `rotate(…)` 旋转的箭头须无条件 `transition: none`;其余须在
+    `@media (prefers-reduced-motion: reduce)` 中以同一选择器关闭(Continuo 自有规则任意 CSS 文件覆盖,Crepe 规则须在
+    milkdown-font-override.css 覆盖)。
+
+## Crepe 其余位移 / 缩放过渡
+
+- 减少动态效果下块手柄、拖放光标(`transition: all`,含 top / left 位移)、图片块操作区 / 缩放柄、代码块搜索面板复选框勾
+  (`transform: scale` 120ms)直接到终态;常规模式保留 Crepe 原动效。e2e:markdown-editor-style.spec.ts。
 
 ## 特性集懒加载(lazy-motion.spec.tsx)
 

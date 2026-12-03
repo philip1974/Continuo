@@ -221,3 +221,20 @@
 .milkdown .katex-error {
   font-family: var(--wm-editor-font-family, var(--wm-font-mono));
 }
+
+/* 代码块语言按钮展开箭头瞬间换向,不做 200ms 旋转过渡(VSCode tree.css .monaco-tl-twistie 与下拉箭头均无 transition)。
+ * 选择器与 Crepe code-mirror.css 原规则逐字一致(同特异性,本文件后加载故后赢)。BDD:src/__tests__/animation-contracts/ */
+.milkdown .milkdown-code-block .tools .language-button .expand-icon {
+  transition: none;
+}
+
+/* 减少动态效果:Crepe 其余位移 / 缩放类过渡(transition: all 含 top / left,复选框勾 scale)直接到终态。 */
+@media (prefers-reduced-motion: reduce) {
+  .milkdown .milkdown-block-handle,
+  .milkdown .crepe-drop-cursor,
+  .milkdown .milkdown-image-block .image-wrapper .operation,
+  .milkdown .milkdown-image-block .image-wrapper .image-resize-handle,
+  .milkdown .milkdown-code-block .cm-panel > label input[type='checkbox']::before {
+    transition: none;
+  }
+}

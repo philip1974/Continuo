@@ -179,6 +179,28 @@ test('代码块工具条键盘可见(WCAG 2.4.7):预览 Tab 到复制按钮可�
   await expect(editBlock.locator('.tools-button-group > button').first()).toHaveCSS('opacity', '1');
 });
 
+// 第一百九十六轮 A1:语言按钮展开箭头瞬间换向(Crepe 原 200ms 旋转,VSCode 箭头无过渡);减少动态效果下块手柄(transition: all 含位移)不补间。
+test('代码块语言按钮箭头无旋转过渡;reduce 下块手柄不过渡', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'style.md'), DOC);
+  await openWorkspaceFile(window, ['style.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const editBlock = window.locator('main .milkdown .ProseMirror .milkdown-code-block');
+  await editBlock.locator('.cm-content').click();
+  const icon = editBlock.locator('.language-button .expand-icon');
+  await expect(icon).toHaveCSS('transition-duration', '0s');
+  await editBlock.locator('.language-button').click();
+  await expect(editBlock.locator('.language-button')).toHaveAttribute('data-expanded', 'true');
+  // 展开后下一帧箭头已在终态(无进行中的动画)
+  expect(await icon.evaluate((el) => el.getAnimations().length)).toBe(0);
+  await expect(icon).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)');
+  await window.keyboard.press('Escape');
+
+  const handle = window.locator('main .milkdown .milkdown-block-handle').first();
+  await expect(handle).toHaveCSS('transition-duration', '0.2s');
+  await window.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(handle).toHaveCSS('transition-duration', '0s');
+});
+
 // 第九十六轮审计 A 组 2(Milkdown 7.23.1 升级回归,Milkdown/milkdown#2549):Crepe CSS 不再给 .cm-editor / .cm-gutters 上色,
 // 代码块编辑区取了代码编辑器外观的 --md-surface,与外框 --crepe-color-surface 两种底色。四套主题下代码块 / 公式块内外同色。
 for (const theme of ['dark', 'light', 'hcDark', 'hcLight'] as const) {
