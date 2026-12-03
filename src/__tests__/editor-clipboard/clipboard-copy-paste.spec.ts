@@ -58,9 +58,20 @@ describe('复制 / 剪切的内容', () => {
     expect(cut.update({ changes: editorCopyData(cut).cutRanges }).state.doc.toString()).toBe('\ngamma\n');
     // 非空选区在前、空光标在后:选区段后补换行再接整行
     expect(editorCopyData(stateOf('alpha\nbeta\ngamma\n', [[0, 2], [8]])).text).toBe('al\nbeta\n');
-    // 空光标所在行与选区同一行:整行删除范围包住选区 → 合并成一个删除范围
+    // 空光标所在行与选区同一行:整行删除范围包住选区 → 丢掉序号较大的选区的删除
     const same = stateOf('alpha\nbeta\ngamma\n', [[6], [7, 9]]);
     expect(same.update({ changes: editorCopyData(same).cutRanges }).state.doc.toString()).toBe('alpha\ngamma\n');
+  });
+
+  it('剪切时删除范围重叠 → 丢掉序号较大的选区的删除,不合并(VSCode _getLoserCursorMap);剪贴板仍含全部段', () => {
+    // 空光标在 l2 行首(整行删到 l3 行首)+ 选区 l2x|yz → l4a|bc:两者重叠,丢掉后一个选区的删除
+    const s = stateOf('l1\nl2xyz\nl3\nl4abc\n', [[3], [6, 15]]);
+    const c = editorCopyData(s);
+    expect(c.text).toBe('l2xyz\nyz\nl3\nl4a');
+    expect(s.update({ changes: c.cutRanges }).state.doc.toString()).toBe('l1\nl3\nl4abc\n');
+    // 选区在前(序号 0)、其后空光标(序号 1)的整行删除与之重叠 → 丢掉空光标的整行删除
+    const t = stateOf('alpha\nbeta\ngamma\n', [[0, 8], [9]]);
+    expect(t.update({ changes: editorCopyData(t).cutRanges }).state.doc.toString()).toBe('ta\ngamma\n');
   });
 
   it('元数据带语言名(纯文本 → null)', () => {

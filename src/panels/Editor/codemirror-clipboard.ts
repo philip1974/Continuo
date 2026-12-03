@@ -6,7 +6,7 @@
 //   Chromium 把它放进系统剪贴板的 Web 自定义数据格式 —— 跨窗口(另一个渲染进程)同样读得到,VSCode 也靠它跨窗口;
 //   此前 CodeMirror 只靠模块级 lastLinewiseCopy,只在同一渲染进程有效。
 // - 空光标与非空选区混合(VSCode getPlainTextToCopy / DeleteOperations.cut):空光标取整行(带换行)、非空取选区;剪切空光标删
-//   整行、非空删选区。
+//   整行、非空删选区;删除范围重叠时丢掉序号较大的那个(VSCode _getLoserCursorMap),剪贴板仍含全部段。
 // - 多光标:各段文本(multicursorText)随元数据带上;粘贴时光标数与段数相同 → 逐个分配;否则(非整行)按行数等于光标数
 //   拆开分配(VSCode multiCursorPaste 默认 spread:先去掉末尾一个换行)。
 // - 剪切整行的删除范围照 VSCode DeleteOperations.cut:非末行删到下一行行首;末行(且不止一行、上一刀没删到本行)连同前一个
@@ -61,6 +61,27 @@ function outputFilter(state: EditorState, text: string): string {
 }
 
 /**
+ * 去掉重叠的删除:按结束位置从后往前排,相邻两个重叠(后者起点 < 前者终点)→ 丢掉序号(选区顺序)较大的那个,回退一步再比。
+ * 每个选区至多一个删除,序号即数组下标。剪贴板文本不受影响(VSCode 先按全部选区复制,再执行剪切)。
+ * Ported from microsoft/vscode src/vs/editor/common/cursor/cursor.ts(CommandExecutor._getLoserCursorMap),MIT License,
+ * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+function dropOverlappingLosers(ranges: readonly { from: number; to: number }[]): { from: number; to: number }[] {
+  const ops = ranges.map((r, major) => ({ ...r, major }));
+  ops.sort((a, b) => b.to - a.to || b.from - a.from);
+  for (let i = 1; i < ops.length; i++) {
+    const prev = ops[i - 1]!;
+    const cur = ops[i]!;
+    if (prev.from < cur.to) {
+      const loser = prev.major > cur.major ? i - 1 : i;
+      ops.splice(loser, 1);
+      i = loser === i ? i - 1 : Math.max(i - 2, 0);
+    }
+  }
+  return ops.map(({ from, to }) => ({ from, to }));
+}
+
+/**
  * 当前选区要复制的内容(纯函数;照 VSCode getPlainTextToCopy / DeleteOperations.cut)。有空光标 → 按选区顺序:空光标取所在
  * 整行(带换行,与上一个选区同行则跳过)、非空选区取选区文本;全部非空 → 各选区文本。剪切:空光标删整行、非空删选区。
  */
@@ -92,13 +113,8 @@ export function editorCopyData(state: EditorState): EditorCopyData {
     }
     prevLine = line.number;
   }
-  // 空光标整行删除范围可能盖住同一行 / 相邻的选区 → 合并重叠的范围(VSCode 此时报重叠编辑)
-  const merged: { from: number; to: number }[] = [];
-  for (const c of [...cutRanges].sort((a, b) => a.from - b.from)) {
-    const last = merged[merged.length - 1];
-    if (last && c.from < last.to) last.to = Math.max(last.to, c.to);
-    else merged.push({ ...c });
-  }
+  // 空光标整行删除范围可能盖住同一行 / 相邻的选区 → 重叠的两个删除丢掉序号较大的那个(VSCode _getLoserCursorMap;不合并)
+  const kept = dropOverlappingLosers(cutRanges).sort((a, b) => a.from - b.from);
   let htmlRange: { from: number; to: number } | null = null;
   if (ranges.length === 1) {
     const r = ranges[0]!;
@@ -113,7 +129,7 @@ export function editorCopyData(state: EditorState): EditorCopyData {
   return {
     text,
     meta: { version: 1, linewise, multicursorText: pieces.length > 1 ? pieces : null, mode },
-    cutRanges: merged,
+    cutRanges: kept,
     htmlRange,
   };
 }

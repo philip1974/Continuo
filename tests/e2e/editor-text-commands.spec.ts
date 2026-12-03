@@ -331,3 +331,30 @@ test('⇧⌥ 拖动列选择:跳过短行;从右下往左上拖 Esc 留起始行
   await win.keyboard.type('Z');
   await expect.poll(() => lines(win)).toEqual(['abcdef', 'ab', 'abcdZ']);
 });
+
+test('⇧⌥ 拖动列选择:中文按每字 2 列算,中文行不被跳过(VSCode CursorColumns)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('abcdefghij\n中文中文中文\nabcdefghij');
+  await expect.poll(() => lines(win)).toEqual(['abcdefghij', '中文中文中文', 'abcdefghij']);
+  await columnDrag(win, [0, 7], [2, 9]);
+  await win.keyboard.type('Z');
+  await expect.poll(() => lines(win)).toEqual(['abcdefgZj', '中文中Z中文', 'abcdefgZj']);
+});
+
+test('⇧⌥ 拖过已折叠区域:隐藏行不加选区,折叠不展开,选区落在鼠标所指行', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('f() {\n  aaaa\n  bbbb\n}\ncccccc');
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+BracketLeft' : 'Control+Shift+BracketLeft');
+  await expect(win.locator('.cm-foldPlaceholder')).toHaveCount(1);
+  // 花括号折叠到 `}` 之前:视图行为 'f() {…}'、'cccccc'(`}` 所在行行首被折叠隐藏,同样跳过)
+  await expect.poll(async () => (await lines(win)).length).toBe(2);
+  await columnDrag(win, [0, 1], [1, 3]);
+  await win.keyboard.type('Z');
+  await expect(win.locator('.cm-foldPlaceholder')).toHaveCount(1);
+  await expect.poll(() => lines(win)).toEqual([expect.stringMatching(/^fZ \{.*\}$/), 'cZccc']);
+});

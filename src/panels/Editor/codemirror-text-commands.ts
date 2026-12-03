@@ -378,14 +378,14 @@ function isEmojiImprecise(x: number): boolean {
 }
 
 /** 行内偏移 index 处的可见列(VSCode CursorColumns.visibleColumnFromColumn,按字形簇走)。 */
-function visibleColumnAt(text: string, index: number, tabSize: number): number {
+export function visibleColumnAt(text: string, index: number, tabSize: number): number {
   let col = 0;
   for (let i = 0; i < index; i = findClusterBreak(text, i)) col = nextVisibleColumn(text.codePointAt(i)!, col, tabSize);
   return col;
 }
 
 /** 可见列 col 对应的行内偏移(VSCode CursorColumns.columnFromVisibleColumn:落在字形簇中间取较近的一侧)。 */
-function indexAtVisibleColumn(text: string, col: number, tabSize: number): number {
+export function indexAtVisibleColumn(text: string, col: number, tabSize: number): number {
   if (col <= 0) return 0;
   let before = 0;
   for (let i = 0; i < text.length; ) {

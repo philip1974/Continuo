@@ -15,7 +15,10 @@
 6. **列选择的范围照 VSCode `ColumnSelection.columnSelect`**(`codemirror-column-select.ts`;CodeMirror `rectangularSelection`
    给范围内每行都加选区、短行加在行尾,主选区是最后一行):列宽 > 0 时跳过两列都超出行尾的短行,全部被跳过 → 各行行尾一个光标;
    竖直拖(列宽 0)不跳过,短行光标落在行尾。每行锚点在按下时的列、头在鼠标所在列;主光标是按下的那一行(从右下往左上拖,Esc
-   留下最下面一行的选区)。
+   留下最下面一行的选区)。列按 VSCode `CursorColumns` 的可见列算:全角 / 表情占 2 列,列落在 tab / 宽字符中间取较近一侧
+   (CodeMirror `countColumn` / `findColumn` 宽字符算 1 列、tab 中间取 tab 之后 → 中文行、tab 缩进行会被当短行跳过)。按视图行
+   处理:行首被折叠隐藏的行跳过(VSCode 视图行里没有它们),选区不进折叠、折叠不被展开;CodeMirror 花括号折叠把 `}` 所在行接在
+   折叠首行之后显示,该行行首同样隐藏 → 也跳过(VSCode 的 `}` 自成一行,会加选区)。
 7. **文本拖放落在被拖选区上不执行**(`codemirror-drag-drop-guard.ts`,VSCode `DragAndDropController._onEditorMouseDrop`):从本编辑器
    拖起选中文字,放回选区内部或首尾边 → 不移动(CodeMirror 原先照常执行:选区塌缩、多一步撤销),选区保持;按住复制修饰键
    (mac ⌥,其它 Ctrl)放在选区内部也不执行(原先复制进自己中间),放在首 / 尾边 → 复制到选区旁。只管本编辑器拖起的文本,
@@ -24,6 +27,8 @@
 ## 规范
 
 - `multicursor-modifier.spec.ts`:单击添加选区 / 列选择的修饰键判定、⌥ 单击加光标不改主光标、十字光标不出现、Markdown 链接 ⌘ 单击仍跳转
-- `column-select.spec.ts`:列选择跳过短行、全短各行行尾、竖直拖不跳过、反向拖的锚点 / 头 / 主光标
+- `column-select.spec.ts`:列选择跳过短行、全短各行行尾、竖直拖不跳过、反向拖的锚点 / 头 / 主光标;中文 / 表情行 2 列、tab 行
+  取较近一侧;拖过折叠跳过隐藏行、折叠保持
 - `drag-drop-guard.spec.ts`:拖放落在被拖选区内 / 边上不执行、复制只在首尾边执行、选区外照常移动
-- e2e `tests/e2e/editor-text-commands.spec.ts`:⌥ 单击加光标后 Esc 回到原光标;⇧⌥ 拖动后键入短行不变、反向拖 Esc 留起始行
+- e2e `tests/e2e/editor-text-commands.spec.ts`:⌥ 单击加光标后 Esc 回到原光标;⇧⌥ 拖动后键入短行不变、反向拖 Esc 留起始行;
+  中文行按 2 列选中;拖过折叠后折叠仍在、只在可见行键入

@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { EditorState, type EditorSelection } from '@codemirror/state';
+import { foldEffect, foldedRanges } from '@codemirror/language';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 
 const CHAR_W = 10;
@@ -68,5 +69,37 @@ describe('⇧⌥ 拖动列选择(VSCode columnSelect)', () => {
   it('竖直拖(列宽 0)不跳过:短行光标落行尾', () => {
     const sel = drag(mount(DOC), [1, 4], [3, 4]);
     expect(pairs(sel)).toEqual([[4, 4], [9, 9], [14, 14]]);
+  });
+});
+
+describe('列选择的可见列(VSCode CursorColumns:全角 / 表情 2 列,tab 中间取较近一侧)', () => {
+  it('中文行按每字 2 列:可见列 7–9 选中第 4 个字(不再整行跳过)', () => {
+    // 行 1 'abcdefghij' 0–10,行 2 '中文中文中文' 11–17,行 3 'abcdefghij' 18–28
+    const sel = drag(mount('abcdefghij\n中文中文中文\nabcdefghij\n'), [1, 7], [3, 9]);
+    expect(pairs(sel)).toEqual([[7, 9], [14, 15], [25, 27]]);
+  });
+
+  it('表情行按每个表情 2 列', () => {
+    // 行 2 '😀😀😀😀' 每个表情 2 个 UTF-16 码元、2 列:可见列 2–6 → 第 2、3 个表情
+    const sel = drag(mount('abcdefgh\n😀😀😀😀\nabcdefgh\n'), [1, 2], [3, 6]);
+    expect(pairs(sel)).toEqual([[2, 6], [11, 15], [20, 24]]);
+  });
+
+  it('tab 缩进行:可见列落在 tab 中间取较近一侧,tab 行不被跳过', () => {
+    // tabSize 4:行 2 '\tabcd' 的 tab 占 0–4 列;可见列 1–3 → 起点取 tab 前、终点取 tab 后
+    const sel = drag(mount('    abcd\n\tabcd\n    abcd\n'), [1, 1], [3, 3]);
+    expect(pairs(sel)).toEqual([[1, 3], [9, 10], [16, 18]]);
+  });
+});
+
+describe('列选择跳过折叠隐藏的行(VSCode 按视图行做列选择)', () => {
+  it('拖过已折叠区域:隐藏行不加选区,折叠保持不动', () => {
+    // 行 1 'f() {' 0–5、行 2–3 折叠('  aaaa' 6–12、'  bbbb' 13–19)、行 4 '}' 20–21、行 5 'cccccc' 22–28
+    const view = mount('f() {\n  aaaa\n  bbbb\n}\ncccccc\n');
+    view.dispatch({ effects: foldEffect.of({ from: 5, to: 19 }) });
+    const sel = drag(view, [1, 1], [5, 3]);
+    expect(pairs(sel)).toEqual([[1, 3], [21, 21], [23, 25]]);
+    view.dispatch({ selection: sel });
+    expect(foldedRanges(view.state).size).toBe(1);
   });
 });

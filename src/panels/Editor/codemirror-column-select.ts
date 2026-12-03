@@ -2,16 +2,20 @@
 // 行序按文档顺序、主选区为最后一个新增):
 // - 列宽 > 0 时跳过两列都超出行尾的短行(从左往右拖:行尾在起始列之前;从右往左拖:行尾在鼠标列之前);全部被跳过 → 各行行尾
 //   一个光标;列宽 = 0(竖直拖)不跳过,短行光标落在行尾;
-// - 每行锚点在按下时的列、头在鼠标所在列(从右往左拖 → 头在左);主光标是起始(按下)行。
+// - 每行锚点在按下时的列、头在鼠标所在列(从右往左拖 → 头在左);主光标是起始(按下)行;
+// - 按视图行:跳过被折叠隐藏的行(不展开折叠);可见列照 VSCode CursorColumns(全角 / 表情 2 列、tab / 宽字符中间取较近一侧)。
 // 拖动中的指针处理(行列取法、文档改变时映射起点)照 CodeMirror rectangularSelection。
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
-// src/vs/editor/common/cursor/cursorColumnSelection.ts(ColumnSelection.columnSelect)。
+// src/vs/editor/common/cursor/cursorColumnSelection.ts(ColumnSelection.columnSelect)、
+// src/vs/editor/common/core/cursorColumns.ts(visibleColumnFromColumn / columnFromVisibleColumn,见 codemirror-text-commands.ts)。
 // Ported from codemirror/view (MIT, © Marijn Haverbeke and others; see LICENSE-3RD-PARTY.md):
 // src/rectangular-selection.ts(rectangleSelectionStyle / getPos / absoluteColumn)。
 // BDD: src/__tests__/editor-mouse-multicursor/
 
-import { EditorSelection, countColumn, findColumn, type EditorState, type SelectionRange, type Extension } from '@codemirror/state';
+import { EditorSelection, type EditorState, type Line, type SelectionRange, type Extension } from '@codemirror/state';
+import { foldedRanges } from '@codemirror/language';
 import { EditorView, type MouseSelectionStyle } from '@codemirror/view';
+import { indexAtVisibleColumn, visibleColumnAt } from './codemirror-text-commands';
 
 /** 行号(1 起)与可见列(按 tab 宽度展开)。 */
 export interface ColumnPos {
@@ -19,29 +23,39 @@ export interface ColumnPos {
   readonly col: number;
 }
 
-/** 列选择的各行选区(纯函数;VSCode columnSelect):从起始行往鼠标行排列,第一个是主选区(起始行)。 */
+/**
+ * 列选择的各行选区(纯函数;VSCode columnSelect):从起始行往鼠标行排列,第一个是主选区(起始行)。VSCode 按视图行逐行处理 →
+ * 被折叠隐藏的行(行首落在已折叠区域内)跳过,选区不进折叠、折叠不被展开;可见列按 VSCode CursorColumns 算(全角 / 表情 2 列,
+ * 落在 tab / 宽字符中间取较近一侧)。
+ */
 export function columnSelectRanges(state: EditorState, from: ColumnPos, to: ColumnPos): SelectionRange[] {
   const count = Math.abs(to.line - from.line) + 1;
   const reversed = from.line > to.line;
   const isRTL = from.col > to.col;
   const isLTR = from.col < to.col;
   const tabSize = state.tabSize;
-  const out: SelectionRange[] = [];
+  const folded = foldedRanges(state);
+  const lines: Line[] = [];
   for (let i = 0; i < count; i++) {
     const line = state.doc.line(from.line + (reversed ? -i : i));
-    const start = findColumn(line.text, from.col, tabSize);
-    const end = findColumn(line.text, to.col, tabSize);
-    const visibleStart = countColumn(line.text, tabSize, start);
-    const visibleEnd = countColumn(line.text, tabSize, end);
+    let hidden = false; // 起始行是按下处,总可见
+    if (i > 0) folded.between(line.from, line.from, (f, t) => {
+      if (f < line.from && line.from <= t) hidden = true;
+    });
+    if (!hidden) lines.push(line);
+  }
+  const out: SelectionRange[] = [];
+  for (const line of lines) {
+    const start = indexAtVisibleColumn(line.text, from.col, tabSize);
+    const end = indexAtVisibleColumn(line.text, to.col, tabSize);
+    const visibleStart = visibleColumnAt(line.text, start, tabSize);
+    const visibleEnd = visibleColumnAt(line.text, end, tabSize);
     if (isLTR && (visibleStart > to.col || visibleEnd < from.col)) continue;
     if (isRTL && (visibleEnd > from.col || visibleStart < to.col)) continue;
     out.push(EditorSelection.range(line.from + start, line.from + end));
   }
-  if (out.length === 0) {
-    // 鼠标在所有行的行尾之后 → 各行行尾一个光标
-    for (let i = 0; i < count; i++) out.push(EditorSelection.cursor(state.doc.line(from.line + (reversed ? -i : i)).to));
-  }
-  return out;
+  // 鼠标在所有行的行尾之后 → 各行行尾一个光标
+  return out.length > 0 ? out : lines.map((line) => EditorSelection.cursor(line.to));
 }
 
 // 行内偏移超过此值不精确计算列(同 CodeMirror MaxOff:按偏移 = 列估计)
@@ -57,8 +71,8 @@ function getPos(view: EditorView, event: MouseEvent): ColumnPos & { readonly off
   const line = view.state.doc.lineAt(offset);
   const off = offset - line.from;
   const col = off > MAX_OFF ? off
-    : off === line.length ? Math.max(absoluteColumn(view, event.clientX), countColumn(line.text, view.state.tabSize))
-      : countColumn(line.text, view.state.tabSize, off);
+    : off === line.length ? Math.max(absoluteColumn(view, event.clientX), visibleColumnAt(line.text, off, view.state.tabSize))
+      : visibleColumnAt(line.text, off, view.state.tabSize);
   return { line: line.number, col, off };
 }
 

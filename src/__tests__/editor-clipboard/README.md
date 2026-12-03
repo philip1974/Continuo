@@ -23,7 +23,8 @@
 - 空光标与非空选区混合(VSCode `getPlainTextToCopy` / `DeleteOperations.cut`):按选区顺序,空光标取所在整行(带换行;与上一个
   选区同一行则跳过)、非空取选区,`multicursorText` 带各段;拼接同上 —— 整行段后直接相接,其余段间加换行(VSCode 各段一律再用
   换行拼接,刻意不照搬,与全空光标一致)。元数据不算整行(`linewise: false`)。剪切时空光标删整行(范围同下)、非空删选区,
-  重叠的删除范围合并。例:`alpha\nbeta\ngamma\n` 光标在 `al|pha`、选中 `beta` → 复制 `alpha\nbeta`(段 `alpha\n` / `beta`),
+  删除范围重叠时丢掉序号(选区顺序)较大的那个、不合并(VSCode `_getLoserCursorMap`;剪贴板仍含全部段)—— 例:光标在 l2 行首
+  + 选中 `l2x|yz` 到 `l4a|bc`,剪切后 `l1\nl3\nl4abc\n`(只删 l2 整行)。例:`alpha\nbeta\ngamma\n` 光标在 `al|pha`、选中 `beta` → 复制 `alpha\nbeta`(段 `alpha\n` / `beta`),
   剪切后 `\ngamma\n`
 - 剪切整行的删除范围照 VSCode `DeleteOperations.cut`:非末行删到下一行行首;末行(且不止一行)连同前一个换行删掉;只有一行 →
   删掉该行内容(行本身留下)。光标落在删除处
