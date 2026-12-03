@@ -205,6 +205,54 @@ test('终端右键菜单开着时从 Finder 拖到终端 → 插进终端,不在
   await expect.poll(() => tabNames(window)).toEqual(['README.md']);
 });
 
+// 拆分终端各自在同一文档挂捕获监听,接管的终端 stopImmediatePropagation 后另一个收不到 dragover / drop:
+// 修前从一个终端拖到另一个时两个都高亮,从 Finder 放下(无 dragend)后另一个的高亮一直留着。
+test('拆分的两个终端之间拖动 Finder 文件 → 同时只有一个放置高亮;放下后无残留', async ({ window }) => {
+  await waitForTestHooks(window);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  const hosts = window.locator('[data-terminal-drop-zone]');
+  await expect(hosts).toHaveCount(1, { timeout: 15_000 });
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.terminal.split'))).toBe(true);
+  await expect(hosts).toHaveCount(2, { timeout: 15_000 });
+  await window.evaluate(() => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'e2e-finder-drop';
+    input.style.display = 'none';
+    document.body.append(input);
+  });
+  await window.locator('#e2e-finder-drop').setInputFiles([path.join(outside, 'notes.txt')]);
+  // 依次在 A、B、A 中央 dragover(真实拖动每次派发给该点最上层元素),每步记下各终端有无高亮;最后在 A 放下
+  const steps = await window.evaluate(async () => {
+    const input = document.getElementById('e2e-finder-drop') as HTMLInputElement;
+    const dt = new DataTransfer();
+    dt.items.add(input.files![0]!);
+    input.remove();
+    const zones = [...document.querySelectorAll<HTMLElement>('[data-terminal-drop-zone]')];
+    const fire = (type: string, zone: HTMLElement) => {
+      const r = zone.getBoundingClientRect();
+      const init = { dataTransfer: dt, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true };
+      (document.elementFromPoint(init.clientX, init.clientY) ?? zone).dispatchEvent(new DragEvent(type, init));
+    };
+    const lit = () => zones.map((z) => z.querySelector('[data-terminal-drop-overlay]') !== null);
+    const out: boolean[][] = [];
+    for (const z of [zones[0]!, zones[1]!, zones[0]!]) {
+      fire('dragover', z);
+      out.push(lit());
+    }
+    fire('drop', zones[0]!);
+    out.push(lit());
+    return out;
+  });
+  expect(steps).toEqual([
+    [true, false],
+    [false, true],
+    [true, false],
+    [false, false],
+  ]);
+  expect(await window.locator('[data-terminal-drop-overlay]').count()).toBe(0);
+});
+
 // 资源管理器右键菜单(Radix 模态菜单)开着时 body pointer-events:none:修前拖到树的文件夹行,事件只落到 <html>,树收不到,
 // 落到窗口级 drop —— 文件在编辑器打开、文件夹直接换掉工作区。拖入一进窗口应关闭菜单,落到文件夹行照常复制进该文件夹。
 test('资源管理器右键菜单开着时从 Finder 拖到树的文件夹行 → 复制进该文件夹,不走窗口级 drop 打开外部原文件', async ({ window, workspaceRoot }) => {

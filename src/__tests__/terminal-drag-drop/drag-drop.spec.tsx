@@ -695,6 +695,32 @@ describe('terminal-drag-drop BDD', () => {
       expect(overlayOf(dropZone)).toBeNull();
     });
 
+    // 第 199 轮 A2:拆分终端各自在同一文档挂捕获监听,先注册的终端接管后 stopImmediatePropagation,
+    // 后注册的终端收不到 dragover / drop,其覆盖层此前残留(Finder 拖入无 dragend)。显示前先移除同文档其它终端的覆盖层。
+    it('拆分的两个终端:从 B 移到 A 只有 A 高亮;在 A 放下后都无高亮', async () => {
+      useTerminalStore.setState({ sessions: [makeSession('term-a'), makeSession('term-b')] });
+      const view = render(
+        <NotificationsProvider>
+          <Probe />
+          <Host sessionId="term-a" />
+          <Host sessionId="term-b" />
+        </NotificationsProvider>,
+      );
+      const zoneA = view.container.querySelector('[data-terminal-drop-zone="term-a"]') as HTMLElement;
+      const zoneB = view.container.querySelector('[data-terminal-drop-zone="term-b"]') as HTMLElement;
+      stubRect(zoneA, DEFAULT_RECT);
+      stubRect(zoneB, { ...DEFAULT_RECT, left: 300, right: 500, x: 300 } as DOMRect);
+
+      fire(zoneB, 'dragover', { clientX: 350, clientY: 60 });
+      expect(overlayOf(zoneB)).not.toBeNull();
+      fire(zoneA, 'dragover');
+      expect(overlayOf(zoneA)).not.toBeNull();
+      expect(overlayOf(zoneB)).toBeNull();
+
+      await drop(zoneA, [file('a.ts')], ['/w/a.ts']);
+      expect(document.querySelectorAll('[data-terminal-drop-overlay]')).toHaveLength(0);
+    });
+
     it('非文件拖动(如 dock tab)不显示;卸载时移除', () => {
       const { dropZone } = renderHost();
       fire(dropZone, 'dragover', { dataTransfer: { files: [], types: ['text/plain'], dropEffect: 'none' } as unknown as DataTransfer });

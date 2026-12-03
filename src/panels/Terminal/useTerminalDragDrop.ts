@@ -94,10 +94,19 @@ export function useTerminalDragDrop({
     // terminal.dropBackground → editorGroup.dropBackground,即 --md-drop-background;dragleave / dragend / drop 移除)。
     // 监听挂在文档捕获阶段:每次 dragover 按落点重新判定,移到终端外 / 被别的层盖住处即移除;终端内元素之间移动
     // 的 dragleave 带 relatedTarget,不移除(防闪);离开窗口 / Esc 取消时 relatedTarget 为空 → 移除。
+    // 拆分的多个终端在同一文档各挂捕获监听,接管的终端 stopImmediatePropagation 后其余终端收不到
+    // dragover / drop(Finder 拖入也无 dragend),故显示前先移除同文档其它终端的覆盖层,同文档至多一个高亮,
+    // 放下时接管的终端移除自己的即全清(VSCode 每个实例自己的 DragAndDropObserver 各收各的 dragleave)。
     let overlay: HTMLElement | null = null;
+    const removeOtherOverlays = (doc: Document) => {
+      doc.querySelectorAll('[data-terminal-drop-overlay]').forEach((el) => {
+        if (el !== overlay) el.remove();
+      });
+    };
     const showOverlay = () => {
       const dropZone = ref.current;
       if (dropZone === null) return;
+      removeOtherOverlays(dropZone.ownerDocument);
       if (overlay === null) {
         overlay = dropZone.ownerDocument.createElement('div');
         overlay.setAttribute('data-terminal-drop-overlay', '');

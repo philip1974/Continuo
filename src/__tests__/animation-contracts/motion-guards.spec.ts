@@ -186,15 +186,27 @@ const neutralizes = (r: Rule) =>
 
 const lastClass = (sel: string) => /\.([\w-]+)[^.]*$/.exec(sel)?.[1];
 
-/** 选择器最后一个复合选择器上的类名。 */
+/** 去掉函数伪类(`:not()` / `:is()` / `:where()` / `:has()` …)的参数,其中的类不在主体元素上。 */
+const stripPseudoArgs = (sel: string) => {
+  let s = sel;
+  while (/\([^()]*\)/.test(s)) s = s.replace(/\([^()]*\)/g, '');
+  return s;
+};
+
+/** 选择器最后一个复合选择器上(不含函数伪类参数)的类名。 */
 const subjectClasses = (sel: string) =>
-  new Set([...(/[^\s>+~]+$/.exec(sel)?.[0] ?? '').matchAll(/\.([\w-]+)/g)].map((m) => m[1]!));
+  new Set([...(/[^\s>+~]+$/.exec(stripPseudoArgs(sel))?.[0] ?? '').matchAll(/\.([\w-]+)/g)].map((m) => m[1]!));
+
+/** 选择器主体是伪元素(`::after` 及单冒号旧写法):伪元素是独立盒子,主体元素上的覆盖管不到它。 */
+const hasPseudoElement = (sel: string) => /::|:(?:before|after|first-line|first-letter)\b/.test(stripPseudoArgs(sel));
 
 /** 覆盖规则 o 是否盖住选择器 sel:同一选择器(同特异性,覆盖文件后引入);或 o 以 `transition: none !important` 作用于
- * 单个类复合选择器(如 dockview 自带 reduce 块的 `.dv-tab`),其类全在 sel 的主体上(!important 无视特异性)。 */
+ * 单个类复合选择器(如 dockview 自带 reduce 块的 `.dv-tab`),其类全在 sel 的主体上(!important 无视特异性),
+ * 且 sel 不是伪元素。 */
 const covers = (o: Rule, sel: string) =>
   o.selectors.includes(sel) ||
   (/(?:^|;)\s*transition\s*:\s*none\s*!important/.test(o.decls) &&
+    !hasPseudoElement(sel) &&
     o.selectors.some((os) => /^(\.[\w-]+)+$/.test(os) && [...subjectClasses(os)].every((c) => subjectClasses(sel).has(c))));
 
 /** `@import 'x'` / `@import url(x)` / `@import url("x")` 的路径。 */
@@ -291,6 +303,15 @@ describe('CSS 解析 / 收集(守护自身)', () => {
     expect(covers(imp!, '.dv-tab .dv-inner')).toBe(false);
     expect(covers(plain!, '.dv-tab.dv-tab--dragging')).toBe(false);
     expect(covers(plain!, '.dv-tab')).toBe(true);
+  });
+
+  it('!important 单类覆盖不算盖住伪元素(独立盒子)与 :not() / :is() 参数里的类', () => {
+    const [imp] = parseCssText('x.css', '.dv-tab { transition: none !important }');
+    expect(covers(imp!, '.dv-tab::after')).toBe(false);
+    expect(covers(imp!, '.dv-tab:before')).toBe(false);
+    expect(covers(imp!, '.x:not(.dv-tab)')).toBe(false);
+    expect(covers(imp!, '.x:is(.a .dv-tab)')).toBe(false);
+    expect(covers(imp!, '.dv-tab:not(.x):hover')).toBe(true);
   });
 });
 

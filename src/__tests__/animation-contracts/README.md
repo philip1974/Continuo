@@ -40,7 +40,8 @@
     被 `rotate(…)` 旋转的箭头须无条件 `transition: none`;其余须在 `@media (prefers-reduced-motion: reduce)` 中以同一选择器
     关闭(Continuo 自有规则任意 CSS 文件覆盖;Crepe 规则须在 milkdown-font-override.css 覆盖;dockview 规则须在其自带 reduce
     块或 `src/styles/dockview.css` 覆盖)。`transition: none !important` 的单类选择器(如 dockview 自带的 `.dv-tab`)覆盖主体
-    带这些类的全部规则。颜色 / 透明度过渡不受限。
+    带这些类的全部规则(主体类只取末级复合选择器中不在 `:not()` / `:is()` 等函数伪类参数里的类;主体是伪元素
+    `::before` / `::after` 等的规则不算被覆盖 —— 伪元素是独立盒子)。颜色 / 透明度过渡不受限。
   - 守护自身:Crepe / dockview 的 `@import` 递归展开(含二级、包路径如 `@milkdown/kit/...`、`katex/...`,按 Node 模块解析,
     防循环;`@import url(x.css)` 不带引号也认);CSS 解析支持原生嵌套(父规则在嵌套块前后的声明都计入,嵌套选择器按 `&` /
     后代展开,规则内 `@media` 沿用父选择器);字符串与 `url(…)` 里的花括号不算块边界,花括号 / 括号 / 引号不配平时抛错;
