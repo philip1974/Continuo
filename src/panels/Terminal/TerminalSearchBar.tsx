@@ -7,7 +7,7 @@ import { hotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
 import { isImeComposing } from '@/design/ime';
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from '@/lib/ui-icons';
-import { registerFindWidgetInput, type FindHistory } from '@/panels/Editor/find-widget-model';
+import { announceHistoryValue, registerFindWidgetInput, type FindHistory } from '@/panels/Editor/find-widget-model';
 import type { SearchApi } from './useTerminal';
 import {
   TERMINAL_SEARCH_HIGHLIGHT_LIMIT,
@@ -216,7 +216,10 @@ export function TerminalSearchBar({
           ) {
             event.preventDefault();
             const term = event.key === 'ArrowUp' ? history.previous(searchApi.term) : history.next();
-            if (term !== undefined) searchApi.setTerm(term);
+            if (term !== undefined) {
+              searchApi.setTerm(term);
+              announceHistoryValue(term, event.currentTarget.ownerDocument);
+            }
             return;
           }
           if (event.key !== 'Enter') return;

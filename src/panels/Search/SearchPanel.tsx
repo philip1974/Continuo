@@ -35,6 +35,7 @@ import { openSettingsWithQuery } from '@/lib/toggle-settings-panel';
 import { useGitStatus } from '@/panels/Explorer/hooks/useGitStatus';
 import { fileGitDecoration, GIT_KIND_LABEL_KEY, GIT_KIND_TEXT_CLASS } from '@/panels/Explorer/git-decorations';
 import { useSettingValue } from '@/plugins/settings/values-store';
+import { announceHistoryValue } from '@/panels/Editor/find-widget-model';
 import { SEARCH_DECORATIONS_BADGES, SEARCH_DECORATIONS_COLORS } from '@/plugins/settings/core-setting-specs';
 import {
   addFileTypeToSearch,
@@ -395,7 +396,9 @@ export function SearchPanel() {
     e.preventDefault();
     const up = e.key === 'ArrowUp';
     const term = actions.withHistory(field, (h) => (up ? h.previous(value) : h.next()));
-    if (term !== undefined) setValue(term);
+    if (term === undefined) return;
+    setValue(term);
+    announceHistoryValue(term, e.currentTarget.ownerDocument);
   };
   const onQueryKeyDown = onInputKeyDown('pattern', s.pattern, actions.setPattern);
   const onIncludeKeyDown = onInputKeyDown('include', s.include, actions.setInclude);

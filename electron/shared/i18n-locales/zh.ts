@@ -762,6 +762,7 @@ export const zh: Record<TranslationKey, string> = {
   'find.option.match_case': '区分大小写',
   'find.option.whole_word': '全字匹配',
   'find.option.regex': '使用正则表达式',
+  'find.history_cleared_input': '已清除输入',
   'editor.autosave_failed': '自动保存失败',
   'editor.autosave_readonly_detail': '{reason}，按 {hotkey} 可选择覆盖',
   'editor.autosave_paused_deleted': '自动保存已暂停：磁盘上已找不到 {name}。修改仍保留在编辑器中，按 {hotkey} 可重新保存。',

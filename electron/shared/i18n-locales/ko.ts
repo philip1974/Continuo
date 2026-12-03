@@ -766,6 +766,7 @@ export const ko: Record<TranslationKey, string> = {
   'find.option.match_case': '대/소문자 구분',
   'find.option.whole_word': '단어 단위로',
   'find.option.regex': '정규식 사용',
+  'find.history_cleared_input': '입력이 지워짐',
   'editor.autosave_failed': '자동 저장 실패',
   'editor.autosave_readonly_detail': '{reason}. {hotkey}로 덮어쓸지 선택할 수 있습니다.',
   'editor.autosave_paused_deleted': '자동 저장 일시 중지: 디스크에서 {name} 파일을 찾을 수 없습니다. 변경 내용은 편집기에 남아 있으며 {hotkey}로 다시 저장할 수 있습니다.',

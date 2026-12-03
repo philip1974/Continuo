@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalSearchBar } from '@/panels/Terminal/TerminalSearchBar';
 import type { SearchApi } from '@/panels/Terminal/useTerminal';
 import { MAX_SEARCH_QUERY_LEN } from '@/lib/search-query';
@@ -11,6 +11,7 @@ import { hotkeyText } from '@/lib/hotkey-label';
 import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 
 vi.mock('@/panels/Terminal/useTerminal', async () => {
   const actual =
@@ -35,8 +36,11 @@ vi.mock('@/i18n', () => ({
   },
   translateCount: (key: string, count: number) =>
     key === 'panels.terminal.search.match_total' ? `total ${count}` : key,
+  t: (key: string) => key,
 }));
 
+// 预建播报区:翻历史会播报,未预建时首条进 100ms 等待队列,后续用例的播报也排在队列里
+beforeEach(() => resetAnnouncer());
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -508,6 +512,21 @@ describe('S16 非法正则 / 标签 / 历史 / 恢复显示', () => {
     const { getByLabelText: get2 } = render(<TerminalSearchBar searchApi={plain} onClose={vi.fn()} />);
     fireEvent.keyDown(get2('panels.terminal.search.placeholder'), { key: 'ArrowUp' });
     expect(plain.setTerm).not.toHaveBeenCalled();
+  });
+
+  // VSCode HistoryInputBox.showPreviousValue / showNextValue:aria.status(取出的值),越过最新清空 → aria.status('Cleared Input')
+  it('history:翻历史时读屏 polite 播报取出的词,越过最新清空时播报「已清除输入」;没取到(已在最旧)不播', () => {
+    const history = new FindHistory();
+    history.add('alpha');
+    const api = makeApi({ term: '' });
+    const { getByLabelText } = render(<TerminalSearchBar searchApi={api} onClose={vi.fn()} history={history} />);
+    const input = getByLabelText('panels.terminal.search.placeholder');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(announcedTexts('polite')).toEqual(['alpha']);
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(announcedTexts('polite')).toEqual(['alpha']);
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(announcedTexts('polite')).toEqual(['alpha', 'find.history_cleared_input']);
   });
 
   // VSCode 每个 HistoryInputBox 自己的 HistoryNavigator:条目共享,翻历史位置按查找条独立

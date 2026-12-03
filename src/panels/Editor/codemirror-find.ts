@@ -54,7 +54,7 @@ import { t } from '@/i18n';
 import { FIND_OPTION_GLYPHS, FIND_OPTIONS, FIND_OPTIONS_GROUP_KEY, findOptionTooltip, type FindOption } from '@/lib/find-options';
 import { hotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
-import { editorFindHistory, formatFindCount, registerFindWidgetInput, type FindCountState } from './find-widget-model';
+import { announceHistoryValue, editorFindHistory, formatFindCount, registerFindWidgetInput, type FindCountState } from './find-widget-model';
 import { MatchScan } from './find-match-scan';
 import { buildReplaceStringWithCasePreserved } from './find-preserve-case';
 import { LiteralSearchQuery, escapeRegExpCharacters, literalSearchHighlighter } from './literal-search';
@@ -1160,6 +1160,7 @@ class FindWidget {
     // 同输入:提交并从起点跳到第一个匹配(VSCode 历史翻页经 inputBox.onDidChange,同 findOnType)
     input.value = term;
     this.commit(true);
+    announceHistoryValue(term, input.ownerDocument);
   };
 }
 

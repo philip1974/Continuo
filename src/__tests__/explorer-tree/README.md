@@ -163,6 +163,9 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - 实时重名校验(VSCode `validateFileName`「已存在」,`parent.getChild` 平台感知大小写):输入与父目录**已加载**子项同名(文件
   或文件夹;macOS / Windows 忽略大小写,Linux 区分)→ 输入框下方即时提示「已存在」,Enter 不创建;失焦 → 放弃,不创建,焦点
   留在用户点的地方。嵌套名(`a/b.ts`)不在此判
+- 实时非法名校验(VSCode 新建与重命名同用 `validateFileName`):输入不合法(`a:b.ts`、Windows 保留名、嵌套路径任一段非法如
+  `x/../y.ts`,规则同 main 端 `splitRelativeName`)→ 不必回车,输入框下方即时提示与重命名同一句「名称「x」不能用作文件或文件夹
+  名称。请选择其他名称。」(`panels.explorer.rename_invalid`)并 `aria-invalid`,Enter 不创建;失焦 → 放弃
 - 失焦触发的提交在 main 端失败(未加载 / 隐藏的同名项、权限等)→ 输入条直接关闭并 toast「无法创建文件「名字」：原因」(文件夹另一条;输入条已消失,须带名字。VSCode 文件服务报错含资源名;失焦时输入无效即取消),
   不留无焦点、带错误的孤立输入条;Enter 提交失败仍保留输入并内联提示(可改名重试)
 - 输入框组件契约(重试守卫 / aria-invalid / onEdit / 失焦)见 `create-input` 主题

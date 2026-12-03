@@ -423,17 +423,27 @@ describe('CreateInput — 挂载即聚焦(VSCode InlineEditInputBox 构造时同
   });
 });
 
-describe('createNameConflict(新建实时重名判定)', () => {
-  it('与已加载子项同名 → 返回规范化后的名字;平台感知大小写;空名 / 嵌套名不判', async () => {
-    const { createNameConflict } = await import('../../panels/Explorer/path-utils');
+describe('createInputError(新建实时校验,VSCode validateFileName:新建与重命名同一校验)', () => {
+  it('非法名(单段或嵌套路径任一段,与 main 端 splitRelativeName 同一规则)→ invalid,边输入边判', async () => {
+    const { createInputError } = await import('../../panels/Explorer/path-utils');
+    expect(createInputError('a:b.ts', [], true)).toEqual({ kind: 'invalid', name: 'a:b.ts' });
+    expect(createInputError(' CON ', [], true)).toEqual({ kind: 'invalid', name: 'CON' });
+    expect(createInputError('ok/..', [], true)).toEqual({ kind: 'invalid', name: 'ok/..' });
+    expect(createInputError('/abs.ts', [], true)).toEqual({ kind: 'invalid', name: '/abs.ts' });
+    expect(createInputError('a/b:c.ts', [], true)).toEqual({ kind: 'invalid', name: 'a/b:c.ts' });
+    expect(createInputError('a/b/c.ts', [], true)).toBeNull();
+  });
+
+  it('与已加载子项同名 → exists(规范化后的名字);平台感知大小写;空名不判;嵌套名不判重名', async () => {
+    const { createInputError } = await import('../../panels/Explorer/path-utils');
     const siblings = ['bravo.ts', 'alpha'];
-    expect(createNameConflict('  bravo.ts ', siblings, true)).toBe('bravo.ts');
-    expect(createNameConflict('ALPHA', siblings, true)).toBe('ALPHA');
-    expect(createNameConflict('ALPHA', siblings, false)).toBeNull();
-    expect(createNameConflict('delta.ts', siblings, true)).toBeNull();
-    expect(createNameConflict('   ', siblings, true)).toBeNull();
-    expect(createNameConflict('alpha/new.ts', siblings, true)).toBeNull();
-    // NFD(Finder 给的名字)与 NFC 视为同名
-    expect(createNameConflict('café.ts', ['café.ts'], true)).toBe('café.ts');
+    expect(createInputError('  bravo.ts ', siblings, true)).toEqual({ kind: 'exists', name: 'bravo.ts' });
+    expect(createInputError('ALPHA', siblings, true)).toEqual({ kind: 'exists', name: 'ALPHA' });
+    expect(createInputError('ALPHA', siblings, false)).toBeNull();
+    expect(createInputError('delta.ts', siblings, true)).toBeNull();
+    expect(createInputError('   ', siblings, true)).toBeNull();
+    expect(createInputError('alpha/new.ts', siblings, true)).toBeNull();
+    // NFD(Finder 给的名字)与 NFC 视为同名(合法名,有 name 即 exists)
+    expect((createInputError('café.ts', ['café.ts'], true) as { name?: string } | null)?.name).toBe('café.ts');
   });
 });

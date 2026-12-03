@@ -103,6 +103,9 @@
   同一窗口内所有编辑器共享(内存,不落盘)。**条目共享、翻历史的位置按查找框独立**(第 150 轮;VSCode 每个 `HistoryInputBox`
   有自己的 `HistoryNavigator`,`addToHistory` 只与本框当前翻到的词比较):每个查找面板 / Markdown 查找条经 `forInput()`
   取自己的导航位置,A 框翻到旧词时 B 框回车记入同一个词照常挪到最新,B 框从最新开始翻。IME 组合中的方向键不处理。
+  翻历史取出值后经常驻播报区 polite 播报该值,越过最新清空时播报「已清除输入」(`find.history_cleared_input`;VSCode
+  `HistoryInputBox.showPreviousValue / showNextValue` 的 `aria.status`;没取到 —— 已在最旧 / 不在导航中按 ↓ —— 不播)。
+  编辑器查找框、终端 / Markdown 查找条、搜索视图查询 / 包含 / 排除框共用 `announceHistoryValue`。
 - **输入法组字**:查找框 / 替换框里组字中的按键(`isComposing` 或 `keyCode === 229`)止于面板(捕获阶段 `stopPropagation`,
   不 `preventDefault`):Esc 是取消组字,不关查找条;Enter 是确认候选,不跳下一个、不进历史;方向键选候选,不翻历史;也不冒泡到
   工作台全局热键。组字结束后 Esc / Enter 照常。代码编辑器与 Markdown 代码块同样生效。

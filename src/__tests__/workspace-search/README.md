@@ -145,7 +145,8 @@
    `SEARCH_HISTORY_MAX` 50 条;↑ 先把当前输入记入再往前翻、到最旧停住,↓ 往回、越过最新回到空;改输入后从最新重新翻;组字中 /
    带修饰键不翻)。记入时机:Enter 立即记入该框;每次发起搜索后 `SEARCH_HISTORY_DELAY_MS`(2s,VSCode `addToSearchHistoryDelayer`)
    把三框当前值各自记入;值等于当前翻到的那条时不记入、翻历史的位置保持(VSCode `HistoryInputBox.addToHistory`:慢速按 ↑
-   时翻到的旧词不被挪到最新,↑ 继续往更早翻)。翻到的词照常去抖搜索。随窗口段持久化(`search.history`,见 8)。⌘↓:查询 →(详情展开时)包含 → 排除 →
+   时翻到的旧词不被挪到最新,↑ 继续往更早翻)。翻到的词照常去抖搜索;取出值后 polite 播报该值,越过最新清空播报「已清除输入」
+   (VSCode `HistoryInputBox` 的 `aria.status`,同编辑器查找框)。随窗口段持久化(`search.history`,见 8)。⌘↓:查询 →(详情展开时)包含 → 排除 →
    结果树(没有活动行时选中第一行;无结果不动);⌘↑ 反向(排除 → 包含 → 查询)。包含 / 排除框 Enter 立即搜索。
 5c. **视图操作**(`search-history-actions.spec.tsx` / `search-command.spec.ts`;VSCode `searchActionsTopBar`,同 id 与可用条件,
    命令面板只在可用时列出,视图按钮与命令同一 store 动作;按钮在选项按钮旁,design `IconButton`,三语):

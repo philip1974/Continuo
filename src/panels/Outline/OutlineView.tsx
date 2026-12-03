@@ -451,9 +451,10 @@ function OutlineBody({ id }: { readonly id: string }) {
   else if (data.status === 'ready' && data.outline.flat.length === 0)
     empty = t('panels.outline.no_symbols', { name: data.fileName });
   else if (data.status === 'ready' && rows.length === 0) empty = t('panels.outline.no_match');
+  const noMatch = data.status === 'ready' && data.outline.flat.length > 0 && rows.length === 0;
   // a11y:过滤到无匹配时焦点在过滤框,经常驻播报区 assertive 播一次(VSCode 大纲的树内查找无结果:InputBox.showMessage →
   // aria.alert「No results found.」,同一消息不重播)。无编辑器 / 无符号是静态说明,VSCode outlinePane _showMessage 不播报。
-  useAnnounceText(data.status === 'ready' && data.outline.flat.length > 0 && rows.length === 0 ? empty : null, {
+  useAnnounceText(noMatch ? empty : null, {
     politeness: 'assertive',
     docRef: filterRef,
   });
@@ -471,6 +472,8 @@ function OutlineBody({ id }: { readonly id: string }) {
             aria-label={t('panels.outline.filter')}
             onChange={(e) => useOutlineStore.getState().setFilter(e.target.value)}
             onKeyDown={onFilterKeyDown}
+            // 无匹配:错误描边 + aria-invalid(同资源管理器树内查找;VSCode 两者同一树查找控件,无结果时输入框带校验描边)
+            aria-invalid={noMatch ? true : undefined}
           />
         </div>
       )}

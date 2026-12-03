@@ -50,6 +50,7 @@ import {
 } from '@/panels/Search/search-store';
 import { ExplorerWritableSnapshotSchema } from '../../../electron/shared/explorer-persistence-schema';
 import { snapshotFromStores } from '@/lib/persist/explorer-persist';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 
 const MOD = detectPlatform() === 'mac' ? { metaKey: true } : { ctrlKey: true };
 
@@ -143,6 +144,28 @@ describe('输入框历史(↑ / ↓)', () => {
     expect(searchInputSnapshot()?.history?.pattern).toEqual(['alpha', 'beta', 'gamma']);
     key(query(), 'ArrowDown');
     expect(query()).toHaveProperty('value', 'beta');
+  });
+
+  // VSCode HistoryInputBox.showPreviousValue / showNextValue:aria.status(取出的值),越过最新清空 → aria.status('Cleared Input')
+  it('翻历史时读屏 polite 播报取出的值(查询 / 包含 / 排除三框),越过最新清空时播报「已清除输入」', () => {
+    resetAnnouncer();
+    render(<SearchPanel />);
+    fireEvent.click(screen.getByRole('button', { name: '切换搜索详细信息' }));
+    type(query(), 'alpha');
+    key(query(), 'Enter');
+    type(query(), '');
+    key(query(), 'ArrowUp');
+    expect(announcedTexts('polite').at(-1)).toBe('alpha');
+    key(query(), 'ArrowDown');
+    expect(query()).toHaveProperty('value', '');
+    expect(announcedTexts('polite').at(-1)).toBe('已清除输入');
+    for (const [name, value] of [['包含的文件', 'src'], ['排除的文件', 'dist']] as const) {
+      type(box(name), value);
+      key(box(name), 'Enter');
+      type(box(name), '');
+      key(box(name), 'ArrowUp');
+      expect(announcedTexts('polite').at(-1)).toBe(value);
+    }
   });
 
   it('IME 组字中 / 带修饰键的 ↑ 不翻历史', () => {

@@ -12,7 +12,7 @@ import {
 } from '@/lib/path-cross';
 import { basenameForChrome } from '@/lib/path-label';
 import { t } from '@/i18n';
-import { leafNameRejectReason } from '../../../electron/shared/leaf-name';
+import { leafNameRejectReason, splitRelativeName } from '../../../electron/shared/leaf-name';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 
 // dirname 与 basename 同在 renderer 跨平台路径单一来源 src/lib/path-cross(Editor 等其它模块直接从那里引)。
@@ -188,18 +188,23 @@ export function renameInputError(
 }
 
 /**
- * 新建输入时的实时重名校验(VSCode validateFileName 的「已存在」:`parent.getChild(name)`,平台感知大小写):规范化后的名字
- * 与父目录已加载子项同名 → 返回该名字,否则 null。空名不报(Enter / 失焦按放弃处理);带路径分隔符的嵌套名(`a/b.ts`)
- * 不在这里判(中间目录可以已存在,提交时由 main 逐级创建判定)。父目录未加载的子项看不到,提交后 main 端兜底。
+ * 新建输入时的实时校验(VSCode 新建与重命名同用 validateFileName,同序:重名 → 非法名):
+ * - 规范化后的名字与父目录已加载子项同名(平台感知大小写)→ exists。带路径分隔符的嵌套名(`a/b.ts`)不判重名(中间目录可以
+ *   已存在,提交时由 main 逐级创建判定);父目录未加载的子项看不到,提交后 main 端兜底。
+ * - 任一段不合法(与 main 端 create 同一规则 splitRelativeName:非法字符、`.` / `..`、空段即绝对路径等)→ invalid。
+ * 空名不报(Enter / 失焦按放弃处理)。
  */
-export function createNameConflict(
+export function createInputError(
   raw: string,
   siblingNames: readonly string[],
   ignoreCase: boolean,
-): string | null {
+): RenameInputError | null {
   const name = normalizeLeafNameInput(raw);
-  if (name === null || /[\\/]/.test(name)) return null;
-  return renameInputError(name, '', siblingNames, ignoreCase)?.kind === 'exists' ? name : null;
+  if (name === null) return null;
+  if (!/[\\/]/.test(name) && renameInputError(name, '', siblingNames, ignoreCase)?.kind === 'exists') {
+    return { kind: 'exists', name };
+  }
+  return splitRelativeName(name) === null ? { kind: 'invalid', name } : null;
 }
 
 /** 当前 renderer 所在系统的文件系统是否按惯例大小写敏感(VSCode 同:仅 Linux)。 */

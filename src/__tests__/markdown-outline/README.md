@@ -85,7 +85,8 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      `aria-selected` / `aria-posinset` / `aria-setsize`,可访问名称为标题文字;空状态只静态显示(不带 role / aria-live:
      与内容同次出现的 live region 多数读屏不播;无编辑器 / 无符号同 VSCode outlinePane `_showMessage` 不播报);过滤到无匹配时经常驻
      播报区(`src/lib/announce.ts`)assertive 播一次「没有匹配的符号」(VSCode 树内查找无结果 InputBox.showMessage → aria.alert,
-     同一消息继续输入不重播);
+     同一消息继续输入不重播);无匹配期间过滤框 `aria-invalid`(design Input 错误描边;同资源管理器树内查找,VSCode 两者同一
+     树查找控件);
    - 标题栏:「全部折叠」;「⋯」菜单:跟随光标(`menuitemcheckbox`)、排序依据:位置 / 名称(`menuitemradio`;按名称 = 同级按标题
      文字自然序);过滤框:模糊匹配标题文字,保留命中项的上级(标题含 'İ' 等小写化变长的字符照常命中、按原文下标高亮);
    - **过滤期间的树状态**(VSCode `outlinePane`:过滤开始时 `tree.getViewState()` 存下并 `expandAll()`,清空时

@@ -249,14 +249,18 @@ describe('树', () => {
     expect(labels()).toEqual(['Intro', 'Gamma rays']);
     expect(within(item('Gamma rays')).getByText('Gam').tagName).toBe('MARK');
     expect(announcedTexts('assertive')).toEqual([]);
+    expect(box.hasAttribute('aria-invalid')).toBe(false);
     fireEvent.change(box, { target: { value: 'zzz' } });
     expect(emptyText()).toBe('没有匹配的符号');
+    // 无匹配:过滤框 aria-invalid(design Input 错误描边),同资源管理器树内查找(VSCode 同一树查找控件无结果带描边)
+    expect(box.getAttribute('aria-invalid')).toBe('true');
     // VSCode 树内查找无结果 InputBox.showMessage → aria.alert;同一消息继续输入不重播
     expect(announcedTexts('assertive')).toEqual(['没有匹配的符号']);
     fireEvent.change(box, { target: { value: 'zzzz' } });
     expect(announcedTexts('assertive')).toEqual(['没有匹配的符号']);
     fireEvent.keyDown(box, { key: 'Escape' });
     expect(labels()).toHaveLength(4);
+    expect(box.hasAttribute('aria-invalid')).toBe(false);
     fireEvent.change(box, { target: { value: 'qqq' } });
     expect(announcedTexts('assertive')).toEqual(['没有匹配的符号', '没有匹配的符号']);
   });

@@ -3,7 +3,7 @@ import { revealInvisibleChars } from '@/lib/untrusted-text';
 import { hasFiles } from '@/lib/window-drop'; // 边界(E225):共享早停 hasFiles
 import {
   basenamePreserveTrailing,
-  createNameConflict,
+  createInputError,
   dirname,
   isCaseSensitiveFsRuntime,
   outermostPaths,
@@ -60,7 +60,7 @@ import {
 } from './tree-keyboard';
 import { computeTreeFind, nextMatchIndex, TREE_FIND_DEBOUNCE_MS } from './tree-find';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
-import { FILE_ROW_DROP_CLASS_NAME, FILE_ROW_HEIGHT, FileRow, readFileRowState } from './FileRow';
+import { FILE_ROW_DROP_CLASS_NAME, FILE_ROW_HEIGHT, FileRow, readFileRowState, renameErrorMessage } from './FileRow';
 import {
   DIR_LOAD_ERROR_ROW_HEIGHT,
   DirLoadErrorRow,
@@ -1934,8 +1934,8 @@ export function FolderTree({ root }: { root: string }) {
     return true;
   };
 
-  // 新建输入的实时重名校验(VSCode validateFileName):与父目录已加载的子项同名 → 提示「已存在」,Enter 不提交、失焦放弃。
-  // 大小写策略同重命名(macOS / Windows 忽略大小写)。
+  // 新建输入的实时校验(VSCode 新建与重命名同用 validateFileName,文案同重命名):与父目录已加载的子项同名 →「已存在」;
+  // 非法名 →「不能用作文件或文件夹名称」。Enter 不提交、失焦放弃。大小写策略同重命名(macOS / Windows 忽略大小写)。
   const validateCreateName = (raw: string): string | null => {
     if (!creating) return null;
     const siblings: string[] = [];
@@ -1945,10 +1945,10 @@ export function FolderTree({ root }: { root: string }) {
         if (childName !== undefined) siblings.push(childName);
       }
     } catch {
-      return null; // 父目录项已不在树里(外部删除):交给提交时 main 端判定
+      siblings.length = 0; // 父目录项已不在树里(外部删除):重名交给提交时 main 端判定,非法名照判
     }
-    const conflict = createNameConflict(raw, siblings, !isCaseSensitiveFsRuntime());
-    return conflict === null ? null : t('panels.explorer.rename_exists', { name: conflict });
+    const error = createInputError(raw, siblings, !isCaseSensitiveFsRuntime());
+    return error === null ? null : renameErrorMessage(error);
   };
 
   // 放弃新建(Esc / ✕ / 空名 Enter):输入框卸载,焦点还给树的焦点行(VSCode:取消后焦点回资源管理器树;

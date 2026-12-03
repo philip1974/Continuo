@@ -39,7 +39,7 @@ BDD coverage for issue #38: integrated terminal search with xterm search addon w
 - S12 输入搜索词的 `findNext`(同步扫描整段 scrollback)防抖 `TERMINAL_SEARCH_DEBOUNCE_MS`(100ms):输入框状态立即更新,停顿后只按最终词搜一次;Enter/上下跳转/选项切换/失焦先 flush 再执行;关闭/清空/卸载/切 session 取消挂起搜索(`search-debounce.spec.ts`)。
 - S13 搜索高亮装饰色运行时取自主题 token(`--md-primary-container` / `--md-primary` / `--md-on-primary-container`,light / dark 各有值,经共享 `readThemeTokens` 读取);token 读不到或非 `#RRGGBB` 时用暗色兜底色。主题(resolved)切换后清掉旧高亮,下一次搜索按新主题取色(`theme-decorations.spec.ts`)。
 - S15 窄分栏(对齐 VSCode 查找框 reduced / collapsed-find-widget):搜索条宽度封顶在终端面板内(`max-w-[calc(100%-1rem)]`),输入框随之收窄(保底 `min-w-16`)始终可见,不再整体右对齐溢出后被 dockview `.dv-view{overflow:clip}` 把输入框裁掉;面板 < 24rem 时匹配计数转 `sr-only`(live region 仍播报),< 20rem 时隐藏选项组与上 / 下一个,只剩输入框 + 关闭。容器查询以终端面板根节点 `@container/terminal` 为准(`search-bar.spec.tsx` S15;真机 e2e `tests/e2e/terminal-search-narrow.spec.ts`)。
-- S16 搜索条被 Markdown 编辑 / 预览查找复用时的可选项(终端不传,行为不变):`label`(输入框标签与占位文案,编辑器传「查找」)、`history`(查找框 ↑ / ↓ 翻历史,回车与卸载时记入);`focusRequest = 0` 表示恢复显示而非用户打开,挂载时不抢焦点(`search-bar.spec.tsx` S16)。
+- S16 搜索条被 Markdown 编辑 / 预览查找复用时的可选项(终端不传,行为不变):`label`(输入框标签与占位文案,编辑器传「查找」)、`history`(查找框 ↑ / ↓ 翻历史,回车与卸载时记入;取出值后 polite 播报该值,清空播报「已清除输入」,见 `editor-find-widget`「历史」);`focusRequest = 0` 表示恢复显示而非用户打开,挂载时不抢焦点(`search-bar.spec.tsx` S16)。
 
 ## Manual smoke test checklist
 

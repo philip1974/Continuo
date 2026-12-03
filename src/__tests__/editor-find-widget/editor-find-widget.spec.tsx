@@ -14,6 +14,7 @@ import { editorFindHistory } from '../../panels/Editor/find-widget-model';
 import { findNextMatch, findPreviousMatch, openFindPanel } from '../../panels/Editor/codemirror-find';
 import { ThemeContext } from '../../theme/ThemeProvider';
 import { getLocale, notifyLocaleChange, setLocale, t, translateCount, type Locale } from '../../i18n';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -98,6 +99,8 @@ let original: Locale;
 beforeEach(() => {
   original = getLocale();
   editorFindHistory.clear();
+  // 预建播报区:翻历史会播报,未预建时首条进 100ms 等待队列,后续用例的播报也排在队列里
+  resetAnnouncer();
   Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 });
@@ -362,6 +365,23 @@ describe('查找历史(查找框 ↑ / ↓,按窗口共享)', () => {
     expect(field(view, 'search').value).toBe('foo1');
     pressInSearch(view, { key: 'ArrowDown', keyCode: 40 });
     expect(field(view, 'search').value).toBe('foo2');
+  });
+
+  // VSCode HistoryInputBox.showPreviousValue / showNextValue:aria.status(取出的值),越过最新清空 → aria.status('Cleared Input')
+  it('翻历史时读屏 polite 播报取出的词;越过最新清空时播报「已清除输入」', async () => {
+    switchLocale('zh');
+    const view = await mount(FOO_154);
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.length } })); // 光标在末尾空行:查找框不带入单词
+    openFind(view);
+    typeQuery(view, 'foo1');
+    pressInSearch(view, ENTER);
+    typeQuery(view, '');
+    pressInSearch(view, { key: 'ArrowUp', keyCode: 38 });
+    expect(announcedTexts('polite').at(-1)).toBe('foo1');
+    pressInSearch(view, { key: 'ArrowDown', keyCode: 40 });
+    expect(field(view, 'search').value).toBe('');
+    expect(announcedTexts('polite').at(-1)).toBe(t('find.history_cleared_input'));
+    expect(t('find.history_cleared_input')).toBe('已清除输入');
   });
 
   it('同窗另一个编辑器的查找框能翻到这里提交过的词', async () => {

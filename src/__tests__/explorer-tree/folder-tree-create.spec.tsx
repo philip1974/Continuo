@@ -96,6 +96,7 @@ import { FolderTree } from '../../panels/Explorer/FolderTree';
 import { useExplorerClipboardStore } from '../../panels/Explorer/clipboard-store';
 import { requestExplorer } from '../../panels/Explorer/explorer-requests';
 import { notify } from '@/notifications/notify';
+import { t } from '@/i18n';
 
 const row = (container: HTMLElement, p: string) =>
   container.querySelector(`[title="${p}"]`) as HTMLElement | null;
@@ -496,6 +497,23 @@ describe('FolderTree · 新建实时重名校验与失焦失败', () => {
     expect(r.queryByRole('alert')).toBeNull();
     enter(el);
     await waitFor(() => expect(coApi.fs.createFile).toHaveBeenCalledWith('/work', 'delta.ts'));
+  });
+
+  // VSCode 新建与重命名同用 validateFileName:非法名边输入边提示,文案同重命名(panels.explorer.rename_invalid)
+  it('非法名(a:b.ts、嵌套路径含 ..)→ 即时提示与重命名同一句「不能用作文件或文件夹名称」,Enter 不创建', async () => {
+    const r = await mount();
+    const el = await startCreateAtRoot();
+    type(el, 'a:b.ts');
+    expect((await r.findByRole('alert')).textContent).toBe(t('panels.explorer.rename_invalid', { name: 'a:b.ts' }));
+    expect(el.getAttribute('aria-invalid')).toBe('true');
+    enter(el);
+    await flush();
+    expect(coApi.fs.createFile).not.toHaveBeenCalled();
+    expect(input()).toBe(el);
+    type(el, 'x/../y.ts');
+    expect(r.getByRole('alert').textContent).toBe(t('panels.explorer.rename_invalid', { name: 'x/../y.ts' }));
+    type(el, 'x/y.ts');
+    expect(r.queryByRole('alert')).toBeNull();
   });
 
   it('大小写不敏感文件系统(macOS / Windows)忽略大小写;Linux 区分', async () => {

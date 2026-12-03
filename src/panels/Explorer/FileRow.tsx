@@ -145,8 +145,8 @@ function rowTitle(data: FileEntry, tooltip: string | undefined, gitLabel: string
   return title;
 }
 
-/** 重命名校验错误的提示文案(VSCode validateFileName 同义)。 */
-function renameErrorMessage(error: RenameInputError): string {
+/** 重命名 / 新建校验错误的提示文案(VSCode validateFileName 同义,新建与重命名共用)。 */
+export function renameErrorMessage(error: RenameInputError): string {
   if (error.kind === 'empty') return t('panels.explorer.rename_empty');
   if (error.kind === 'exists') return t('panels.explorer.rename_exists', { name: error.name });
   return t('panels.explorer.rename_invalid', { name: error.name });

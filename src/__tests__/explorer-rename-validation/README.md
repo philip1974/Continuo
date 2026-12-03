@@ -28,5 +28,7 @@ toast,而新建同样的错误却是行内红框保留输入 —— 两者不一
 
 ## 不在范围
 
-- 新建(CreateInput)的校验见 `create-input` 与 `explorer-tree` 新建一节:只实时校验「与已加载子项同名」,其余(非法名等)仍在
-  提交后由 main 端判定;失焦行为与重命名一致(输入无效 → 放弃;有效但提交失败 → 关闭并 toast)。
+- 新建(CreateInput)的校验见 `create-input` 与 `explorer-tree` 新建一节:与重命名同样边输入边校验「与已加载子项同名」与
+  非法名(VSCode 新建与重命名同用 `validateFileName`),提示文案与上表同一句;不同处:空名不提示(Enter / 失焦即放弃),
+  嵌套路径(`a/b.ts`)逐段按 main 端 `splitRelativeName` 判非法、不判重名。失焦行为与重命名一致(输入无效 → 放弃;
+  有效但提交失败 → 关闭并 toast)。

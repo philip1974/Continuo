@@ -87,3 +87,25 @@ test('含 .. 的嵌套路径 → 输入框保留并提示无效名称,磁盘不�
   expect(await kindOf(path.join(workspaceRoot, 'src', 'x'))).toBe(null);
   expect(await kindOf(path.join(path.dirname(workspaceRoot), 'escape.ts'))).toBe(null);
 });
+
+// VSCode 新建与重命名同用 validateFileName:非法名边输入边提示(不必回车),文案与重命名同一句
+test('新建文件输入 a:b.ts → 不回车即提示「不能用作文件或文件夹名称」(同重命名),输入框 aria-invalid;Enter 不创建', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const src = rowOf(window, path.join(workspaceRoot, 'src'));
+  await expect(src).toBeVisible({ timeout: 10_000 });
+  await src.click({ button: 'right' });
+  await window.getByRole('menuitem', { name: EXPLORER_NEW_FILE }).click();
+  const input = window.getByRole('textbox', { name: EXPLORER_NEW_FILE_PLACEHOLDER });
+  await input.fill('a:b.ts');
+  const alert = window.getByRole('alert');
+  await expect(alert).toHaveText(
+    /^(名称「a:b\.ts」不能用作文件或文件夹名称。请选择其他名称。|The name “a:b\.ts” is not valid as a file or folder name\. Please choose a different name\.|“a:b\.ts” 이름은 파일 또는 폴더 이름으로 사용할 수 없습니다\. 다른 이름을 선택하세요\.)$/,
+  );
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await input.press('Enter');
+  await expect(input).toBeVisible();
+  await expect(alert).toBeVisible();
+  expect(await kindOf(path.join(workspaceRoot, 'src', 'a:b.ts'))).toBe(null);
+});

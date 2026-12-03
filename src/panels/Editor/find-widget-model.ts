@@ -3,6 +3,7 @@
 // BDD: src/__tests__/editor-find-widget/
 
 import { t, translateCount } from '@/i18n';
+import { announce } from '@/lib/announce';
 
 /** 计数上限(同终端查找 1000):超出只显示「1000+」,扫描到此即停,大文档不整篇遍历。 */
 export const FIND_MATCH_LIMIT = 1000;
@@ -93,6 +94,14 @@ export class FindHistory {
  * 取自己的导航位置,不直接在它上面翻历史。
  */
 export const editorFindHistory = new FindHistory();
+
+/**
+ * 翻历史(↑ / ↓)取出值后的读屏播报(VSCode HistoryInputBox.showPreviousValue / showNextValue 的 aria.status):播报取出的值;
+ * 越过最新清空 →「已清除输入」。doc:输入框所在文档(popout 子窗)。
+ */
+export function announceHistoryValue(value: string, doc: Document): void {
+  announce(value === '' ? t('find.history_cleared_input') : value, { doc });
+}
 
 /** 编辑器查找控件当前的查找词与选项。 */
 export interface FindWidgetQuery {
