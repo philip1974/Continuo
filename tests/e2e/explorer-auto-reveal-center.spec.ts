@@ -129,3 +129,29 @@ test('树滚回顶部后隐藏侧栏,「在资源管理器视图中显示活动�
   await expect(sidebar(window)).toBeVisible();
   await expectCentered(window, far);
 });
+
+// 显式「在资源管理器视图中显示」优先于跟随活动文件(VSCode REVEAL_IN_EXPLORER 在 select 期间临时 autoReveal=false):
+// 侧栏显示触发的跟随不把目标换成活动文件。
+test('侧栏隐藏时右键非活动 tab「在资源管理器视图中显示」→ 选中该 tab 的文件并居中,不选中活动文件', async ({ window, workspaceRoot }) => {
+  test.setTimeout(90_000);
+  await expect(rowOf(window, path.join(workspaceRoot, name(0)))).toBeVisible({ timeout: 10_000 });
+  const far = path.join(workspaceRoot, name(120));
+  await quickOpen(window, name(120));
+  await expectCentered(window, far);
+  await rowOf(window, far).evaluate((row) => {
+    row.closest('[role="tree"]')!.parentElement!.scrollTop = 0;
+  });
+  await expect(rowOf(window, path.join(workspaceRoot, name(0)))).toBeVisible();
+  await window.keyboard.press('ControlOrMeta+b');
+  await expect(sidebar(window)).toBeHidden();
+  await quickOpen(window, name(10));
+  await window.getByRole('tab', { name: new RegExp(name(120).replace('.', '\\.')) }).first().click({ button: 'right' });
+  await window.getByRole('menuitem', { name: /^(在资源管理器视图中显示|Reveal in Explorer View|탐색기 보기에 표시)$/ }).click();
+  await expect(sidebar(window)).toBeVisible();
+  // 居中且不被库聚焦定时器里的 scrollToItem(按旧滚动位置算)改成贴下沿
+  await expectCentered(window, far);
+  await window.waitForTimeout(200);
+  await expectCentered(window, far);
+  // 只有 f120 选中(跟随活动文件会改选 f010)
+  await expect(window.locator('[role=treeitem][aria-selected=true]')).toHaveCount(1);
+});

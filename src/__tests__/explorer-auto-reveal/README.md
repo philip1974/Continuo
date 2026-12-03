@@ -24,6 +24,12 @@
   显示」请求先于侧栏显示到达 → 等显示后再定位。居中按显示后的视口高算(virtualizer 视口尺寸经 ResizeObserver 下一帧才更新,
   先按滚动容器当前布局校正)。e2e `explorer-auto-reveal-center.spec.ts`:⌘B 隐藏 → ⌘P f120 → ⌘B 显示居中;树滚回顶 → ⌘B
   隐藏 →「在资源管理器视图中显示活动文件」居中(第 210 轮 A1)
+- 显式「在资源管理器视图中显示」优先于跟随活动文件(VSCode `REVEAL_IN_EXPLORER_COMMAND_ID` 在 `select(uri, 'force')` 期间临时
+  `autoReveal=false`):侧栏隐藏时请求另一文件(非活动 tab 右键 / Markdown 链接到文件夹),显示侧栏触发的跟随不把目标换成活动
+  文件。e2e `explorer-auto-reveal-center.spec.ts`:f120 打开 → 树滚回顶 → ⌘B 隐藏 → ⌘P f010 → 右键 f120 tab「在资源管理器视图中
+  显示」→ f120 选中并居中,f010 不选中(第 211 轮 A1)
+- 居中后当场把 virtualizer 记下的滚动位置同步为滚动容器的 scrollTop(库经下一帧 scroll 事件才更新):否则 headless-tree
+  聚焦定时器里的 scrollToItem(`align: 'auto'`)按旧位置判定行在视口外,改滚到贴下沿(上述 e2e 约 1/3 概率贴底,第 211 轮 A1)
 - 切到另一文件 → 旧选中项取消、新文件选中
 - 已是选中项 → 不动(保留多选)
 - 等待定位期间(父目录逐级加载中)用户在树里点击 / 右键 / 按键过 → 这次定位作废,加载完成后不把选中 / 焦点项抢回去

@@ -6,10 +6,29 @@
 //   - 移动组(源组只有一个面板)= 先删后加;整体换布局(fromJSON)不动;
 //   - 激活的编辑器组宽或高处在最小值 → 展开(其它组缩到最小);非编辑器组不展开。
 // 真实 dockview(jsdom 无布局引擎:dock.layout 给定网格尺寸,dockview 自行按 splitview 计算各组尺寸)。
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DockviewComponent, type DockviewApi } from 'dockview-react';
 import { noteSplitReference, trackGroupSplitSizing } from '@/shell/dock/group-split-sizing';
 import { toggleExpandGroup } from '@/shell/dock/group-sizes';
+import { coApp } from '@/plugins/co-app';
+import { createScopedApp } from '@/plugins/scoped-app';
+import type { Disposable } from '@/plugins/types';
+
+// 面板类型按内置插件注册:终端是视图;设置页 / 欢迎页 / 保存冲突对比声明 editorArea(VSCode 编辑器区的编辑器)
+let registered: Disposable[] = [];
+beforeAll(() => {
+  const factory = () => null;
+  const panels = createScopedApp(coApp, 'core.test-panels', null).panels;
+  registered = [
+    panels.register({ type: 'terminal', title: 'Terminal', factory }),
+    ...['settings', 'welcome', 'conflict-diff'].map((type) =>
+      panels.register({ type, title: type, factory, editorArea: true }),
+    ),
+  ];
+});
+afterAll(() => {
+  for (const d of registered) d.dispose();
+});
 
 class NoopResizeObserver {
   observe() {}
@@ -116,6 +135,25 @@ describe('加组(拆分)', () => {
     }
   });
 
+  it('[编辑器(含冲突比较 / 设置 / 欢迎页 tab)476 | editor:2 476] 在 editor:2 拆分 → 等分 [317, 318, 317]:编辑器区面板算编辑器类', async () => {
+    for (const extra of ['conflict-diff', 'settings', 'welcome']) {
+      const { api, dock } = createDock();
+      api.addPanel({ id: 'editor', component: 'editor', title: 'e' });
+      api.addPanel({ id: 'editor:2', component: 'editor', title: '2', position: { referencePanel: 'editor', direction: 'right' } });
+      api.addPanel({ id: extra, component: extra, title: 'x', position: { referencePanel: 'editor', direction: 'within' } });
+      api.getPanel('editor')!.api.setActive();
+      dock.layout(952, 600);
+      groupOf(api, 'editor').api.setSize({ width: 476 });
+      trackGroupSplitSizing(api);
+      await flush();
+      noteSplitReference(groupOf(api, 'editor:2').id);
+      api.addPanel({ id: 'editor:3', component: 'editor', title: '3', position: { referencePanel: 'editor:2', direction: 'right' } });
+      await flush();
+      expect(widths(api, ['editor', 'editor:2', 'editor:3'])).toEqual([317, 318, 317]);
+      document.body.innerHTML = '';
+    }
+  });
+
   it('侧栏组(搜索)带初始宽加入 → 保持初始宽(不按编辑器组规则等分)', async () => {
     const { api } = await columns(['editor'], [952]);
     api.addPanel({ id: 'search', component: 'search', title: 's', position: { referencePanel: 'editor', direction: 'left' }, initialWidth: 280 });
@@ -200,6 +238,19 @@ describe('激活被缩到最小的编辑器组 → 展开', () => {
     await flush();
     expect(widthOf(api, 'editor')).toBe(groupOf(api, 'editor').minimumWidth);
     api.getPanel('editor')!.api.setActive();
+    await flush();
+    expect(widthOf(api, 'editor')).toBeGreaterThan(800);
+    expect(widthOf(api, 'editor:2')).toBe(groupOf(api, 'editor:2').minimumWidth);
+  });
+
+  it('含设置 tab 的编辑器组缩到最小后激活 → 照常展开(设置页是编辑器区面板)', async () => {
+    const { api } = await columns(['editor', 'editor:2'], [476, 476]);
+    api.addPanel({ id: 'settings', component: 'settings', title: 's', position: { referencePanel: 'editor', direction: 'within' } });
+    groupOf(api, 'editor:2').api.setActive();
+    toggleExpandGroup(api, groupOf(api, 'editor:2'));
+    await flush();
+    expect(widthOf(api, 'editor')).toBe(groupOf(api, 'editor').minimumWidth);
+    api.getPanel('settings')!.api.setActive();
     await flush();
     expect(widthOf(api, 'editor')).toBeGreaterThan(800);
     expect(widthOf(api, 'editor:2')).toBe(groupOf(api, 'editor:2').minimumWidth);

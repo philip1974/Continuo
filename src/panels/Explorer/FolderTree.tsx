@@ -1453,6 +1453,9 @@ export function FolderTree({ root }: { root: string }) {
     else if (scroller === null || !isRowFullyVisible(rowSizes(rows), index, scroller.scrollTop, scroller.clientHeight)) {
       virtualizer.scrollToIndex(index, { align: 'center' });
     }
+    // 库记下的滚动位置经 scroll 事件(下一帧)才更新;其间库 updateDomFocus 定时器里的 scrollToItem(align 'auto')会按旧位置
+    // 判定行在视口外、改滚到贴下沿 → 按滚动容器当前位置同步。
+    if (scroller !== null) virtualizer.scrollOffset = scroller.scrollTop;
     // 行已渲染 → 当场聚焦,不交给库的定时器(见 focusItemElement)
     if (pendingReveal.focusRow && (pendingReveal.force === true || !isDomFocusOutside(scrollRef.current))) {
       focusItemElement(tree, item);
@@ -1517,6 +1520,10 @@ export function FolderTree({ root }: { root: string }) {
   // setExpandedItems 随展开集合换引用:effect 只在活动文件 / 开关 / 根变化时跟随,经 ref 取最新。
   const setExpandedItemsRef = useRef(setExpandedItems);
   setExpandedItemsRef.current = setExpandedItems;
+  // 本次渲染的待定定位(不含同一提交里定位 effect 已排队的清空):「在资源管理器视图中显示」同一事件里先显示侧栏再请求
+  // 目标 → 显示触发的跟随不覆盖该显式请求(VSCode REVEAL_IN_EXPLORER 在 select 期间临时 autoReveal=false)。
+  const pendingRevealRef = useRef(pendingReveal);
+  pendingRevealRef.current = pendingReveal;
   // 逐级展开 path 的祖先目录(不含根),使其能出现在渲染列表里(跟随活动编辑器 / 撤销后定位共用)。
   const expandAncestors = useCallback(
     (path: string) => {
@@ -1538,6 +1545,7 @@ export function FolderTree({ root }: { root: string }) {
     if (splitPathSegments(stripRootPrefix(root, path), root).some((seg) => AUTO_REVEAL_EXCLUDED_DIRS.has(seg))) return;
     const t = treeRef.current;
     if (t?.getState().selectedItems?.includes(path)) return;
+    if (pendingRevealRef.current?.force === true) return;
     expandAncestors(path);
     setPendingReveal((prev) =>
       prev?.path === path ? prev : { path, focusRow: false, inputSeq: treeInputSeqRef.current, center: true },

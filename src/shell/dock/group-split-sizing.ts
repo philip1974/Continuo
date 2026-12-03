@@ -20,6 +20,7 @@ import type { DockviewApi, DockviewGroupPanel } from 'dockview-react';
 import { gridRoot, isBranch, notifyChanged, restoreMinimizedGroup, type BranchLike, type GridNodeLike } from './group-sizes';
 import { isSidePanelGroup } from './side-panel';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
+import { isEditorAreaPanelType } from '@/panels/Welcome/startup-editor';
 
 interface Leaf {
   /** 组对象的标识(按对象而非组 id:整体换布局 fromJSON 新建的组即使 id 相同也算新组)。 */
@@ -287,13 +288,18 @@ export function noteSplitReference(groupId: string, moved?: string): void {
 }
 
 /**
- * 编辑器组所在的 dock 组:组内全部面板都是编辑器组面板(VSCode 只对编辑器组 doRestoreGroup)。按全部面板而非活动 tab 判定:
- * 编辑器与终端混放的组算「其它」,不随活动 tab 变化。
+ * 编辑器组所在的 dock 组:组内全部面板都是编辑器区面板 —— 编辑器组面板,或设置页 / 保存冲突对比 / 欢迎页等编辑器区面板
+ *(isEditorAreaPanelType;VSCode 里它们都是编辑器组里的编辑器,只对编辑器组 doRestoreGroup)。按全部面板而非活动 tab 判定:
+ * 编辑器与终端等视图混放的组算「其它」,不随活动 tab 变化。
  */
 function isEditorDockGroup(group: DockviewGroupPanel): boolean {
   return (
     group.panels.length > 0 &&
-    group.panels.every((panel) => isEditorGroupId(panel.id) && panel.view?.contentComponent === 'editor')
+    group.panels.every((panel) => {
+      const component = panel.view?.contentComponent;
+      if (component === undefined) return false;
+      return component === 'editor' ? isEditorGroupId(panel.id) : isEditorAreaPanelType(component);
+    })
   );
 }
 

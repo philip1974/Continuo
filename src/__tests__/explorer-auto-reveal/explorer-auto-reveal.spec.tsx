@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   scrolledTo: [] as number[],
   aligns: [] as (string | undefined)[],
   viewportAtScroll: [] as number[],
+  virtualizer: null as { scrollOffset: number | null } | null,
   // 目录 → 挂起其 listDir 直到调用返回的 release(模拟慢盘 / 网络盘上逐级展开父目录)
   gates: new Map<string, Promise<void>>(),
 }));
@@ -45,10 +46,16 @@ vi.mock('@tanstack/react-virtual', () => ({
       getTotalSize: () => opts.count * 28,
       getVirtualItems: () =>
         Array.from({ length: opts.count }, (_, i) => ({ index: i, start: i * 28, size: 28, key: i })),
+      // 库记下的滚动位置(经 scroll 事件更新;mock 不派发 scroll 事件)
+      scrollOffset: 0 as number | null,
       scrollToIndex: (i: number, o?: { align?: string }) => {
         h.scrolledTo.push(i);
         h.aligns.push(o?.align);
         h.viewportAtScroll.push(v.scrollRect.height);
+        // 同库:同步设滚动容器的 scrollTop(居中 = 行顶 − (视口 − 行高) / 2,这里用固定值标记「已滚动」)
+        const sc = document.querySelector<HTMLElement>('[role="tree"]')?.parentElement;
+        if (sc) sc.scrollTop = 42;
+        h.virtualizer = v;
       },
     };
     return v;
@@ -231,6 +238,8 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
 
     it('「在资源管理器视图中显示」请求在侧栏显示前到达 → 等显示后再选中并居中', async () => {
       const r = await mountHidden();
+      // jsdom 的 scrollTop 不可写:换成普通可写属性
+      Object.defineProperty(scroller(), 'scrollTop', { value: 0, writable: true, configurable: true });
       act(() => requestExplorer({ kind: 'reveal', path: '/work/src/deep/b.ts' }));
       await waitFor(() => expect(row('/work/src/deep/b.ts')).not.toBeNull());
       await new Promise((res) => setTimeout(res, 50));
@@ -240,6 +249,30 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
       expect(h.scrolledTo).toEqual([2]);
       expect(h.aligns).toEqual(['center']);
       expect(h.viewportAtScroll).toEqual([56]);
+      // 库记下的滚动位置当场同步为居中后的位置:其后库聚焦定时器里的 scrollToItem(align 'auto')不按旧位置改滚到贴下沿
+      expect(scroller().scrollTop).toBe(42);
+      expect(h.virtualizer!.scrollOffset).toBe(42);
+    });
+
+    it('「在资源管理器视图中显示」显示侧栏的同时请求另一文件 → 选中请求的文件,不被跟随活动文件覆盖(VSCode reveal 期间 autoReveal=false)', async () => {
+      // top.ts:行已在(请求当场完成);src/a.ts:须先展开父目录(请求挂起等待)
+      for (const target of ['/work/top.ts', '/work/src/a.ts']) {
+        h.scrolledTo = [];
+        const r = await mountHidden();
+        openInEditor('/work/src/deep/b.ts');
+        // revealInExplorerView:同一事件里先显示侧栏、再发 reveal 请求
+        act(() => {
+          r.rerender(tree(true));
+          requestExplorer({ kind: 'reveal', path: target });
+        });
+        await waitFor(() => expect(selected(target)).toBe(true));
+        await new Promise((res) => setTimeout(res, 50));
+        expect(selected(target)).toBe(true);
+        expect(selected('/work/src/deep/b.ts')).toBe(false);
+        cleanup();
+        __resetExplorerRequestsForTest();
+        useExplorerStore.setState({ expandedPaths: new Set() });
+      }
     });
   });
 
