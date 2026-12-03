@@ -185,6 +185,58 @@ describe('切到有快照的文件夹:恢复', () => {
     expect(savedWs3).not.toHaveProperty('search');
     expect(savedWs3.editor).not.toHaveProperty('mode');
   });
+
+  const ws3NoSearch = {
+    workspace: { root: '/ws3' },
+    explorer: { activePath: null, expandedPaths: [], sort: SORT },
+    editor: { openFilePaths: ['/ws3/b.ts'], activePath: '/ws3/b.ts' },
+  };
+
+  it('换根时已按旧查询在新根重搜、快照搜索为默认 → 取消在途搜索、清空结果(输入框与结果一致)', async () => {
+    await init();
+    useSearchStore.getState().searchNow();
+    expect(useSearchStore.getState().status).toBe('searching');
+    switchWorkspace.mockImplementationOnce(async () => ({ ok: true as const, data: ws3NoSearch }));
+
+    useWorkspaceStore.getState().setRoot('/ws3');
+
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(useSearchStore.getState()).toMatchObject({ pattern: '', status: 'idle', files: [], resultCount: 0 });
+  });
+
+  it('快照搜索与当前查询不同、换根已重搜 → 按快照的查询重搜(结果对应输入框)', async () => {
+    const { coApi } = await import('@/lib/co-api');
+    await init();
+    useSearchStore.getState().searchNow();
+    switchWorkspace.mockImplementationOnce(async () => ({ ok: true as const, data: { ...ws3NoSearch, search: { pattern: 'fixme' } } }));
+
+    useWorkspaceStore.getState().setRoot('/ws3');
+
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(useSearchStore.getState()).toMatchObject({ pattern: 'fixme', status: 'searching' });
+    const [, query, root] = vi.mocked(coApi.search.start).mock.calls.at(-1) as unknown as [string, { pattern: string }, string];
+    expect([query.pattern, root]).toEqual(['fixme', '/ws3']);
+  });
+
+  it('从「无文件夹」打开文件夹 → 保留当前查询(不应用快照的搜索输入,快照省略也不清空),在新根重搜', async () => {
+    await init();
+    useWorkspaceStore.getState().setRoot(null);
+    await flushMicrotasks(5);
+    useSearchStore.getState().setPattern('hello');
+    useSearchStore.getState().searchNow();
+    expect(useSearchStore.getState().status).toBe('no-workspace');
+    switchWorkspace.mockImplementationOnce(async () => ({ ok: true as const, data: { ...ws3NoSearch, search: { pattern: 'fixme' } } }));
+
+    useWorkspaceStore.getState().setRoot('/ws3');
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(useSearchStore.getState()).toMatchObject({ pattern: 'hello', status: 'searching' });
+
+    useWorkspaceStore.getState().setRoot(null);
+    switchWorkspace.mockImplementationOnce(async () => ({ ok: true as const, data: ws3NoSearch }));
+    useWorkspaceStore.getState().setRoot('/ws3');
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(2));
+    expect(useSearchStore.getState()).toMatchObject({ pattern: 'hello', status: 'searching' });
+  });
 });
 
 describe('没有快照 / 回复作废:保持原有行为', () => {

@@ -793,6 +793,7 @@ type RestorableSearchInput = Omit<PersistedSearchInput, 'history'> & {
 
 export function restoreSearchInput(input: RestorableSearchInput | undefined): void {
   if (input === undefined) return;
+  const before = queryKey();
   useSearchStore.setState({
     pattern: clampSearchQuery(input.pattern),
     isRegex: input.isRegex === true,
@@ -808,6 +809,14 @@ export function restoreSearchInput(input: RestorableSearchInput | undefined): vo
     h.clear();
     for (const item of input.history?.[field] ?? []) h.add(item);
   }
+  // 同一窗口切到有快照的文件夹:换根时已按旧查询重搜(rerunSearch)→ 按恢复的输入重搜 / 取消并清空,结果与输入框一致。
+  // 没搜过(重启恢复,status idle)不自动搜,同 rerunSearch。
+  if (queryKey() !== before) rerunSearch();
+}
+
+function queryKey(): string {
+  const s = useSearchStore.getState();
+  return JSON.stringify([s.pattern, s.isRegex, s.matchCase, s.wholeWord, s.include, s.exclude, s.useExcludesAndIgnoreFiles]);
 }
 
 export function __resetSearchForTest(): void {

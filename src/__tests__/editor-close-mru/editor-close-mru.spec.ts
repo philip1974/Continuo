@@ -175,6 +175,23 @@ describe('持久化与重启', () => {
       expect(groupActiveTabIdOf(st(), 'editor')).toBe(C);
       expect(st().tabMru.get('editor')).toEqual([C, B, D]);
     });
+
+    it('多组:没有 MRU 记录 → 本组布局里的最后一个,不选追加进来的布局外 tab(切换保留的上一文件夹脏 tab)', () => {
+      const X = '/other/x.ts';
+      open(A);
+      open(B);
+      open(C);
+      open(X);
+      st().restoreGroups(
+        [
+          { id: 'editor', tabIds: [A, B], activeTabId: D },
+          { id: 'editor:2', tabIds: [C], activeTabId: C },
+        ],
+        'editor',
+      );
+      expect(st().groups.find((g) => g.id === 'editor')!.tabIds).toEqual([A, B, X]);
+      expect(groupActiveTabIdOf(st(), 'editor')).toBe(B);
+    });
   });
 
   it('MRU 与默认顺序一致时不写 mruPaths(旧形态不变)', () => {

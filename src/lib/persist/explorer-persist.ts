@@ -574,15 +574,17 @@ export function hydrateStores(
 /**
  * 窗口段里与工作区相关的同步部分回填 store(启动恢复 / 同一窗口切到有快照的文件夹):Markdown 模式、搜索输入、展开 / 排序、侧栏。
  * 编辑器 tab 另由 restoreEditorTabs 异步恢复。
- * missingAsDefault(同一窗口切到有快照的文件夹):快照省略的模式 / 搜索输入是默认值(写出端只写非默认),回到默认 ——
- * 否则上一个文件夹的搜索词、历史与模式被带进来并写进这个文件夹的快照。
+ * switchedFrom(同一窗口切到有快照的文件夹;缺省 = 启动恢复):快照省略的模式 / 搜索输入是默认值(写出端只写非默认),回到
+ * 默认 —— 否则上一个文件夹的搜索词、历史与模式被带进来并写进这个文件夹的快照。从「无文件夹」打开(null)不动搜索输入:
+ * 保留用户在无文件夹时输入的查询并在新根重搜(workspace-search 5)。
  */
-function hydrateWindowSegment(entry: ExplorerWindowEntry, missingAsDefault = false): void {
+function hydrateWindowSegment(entry: ExplorerWindowEntry, switchedFrom?: string | null): void {
   // entry.explorer.activePath 故意不再回写 store(打磨 R18:store 已无该字段)。
   // Markdown 模式在 tab 恢复(挂载编辑器)前回填,恢复出的 tab 直接按该模式挂载。
+  const missingAsDefault = switchedFrom !== undefined;
   const mode = entry.editor?.mode ?? (missingAsDefault ? 'source' : undefined);
   if (mode !== undefined) useEditorStore.setState({ mode });
-  restoreSearchInput(entry.search ?? (missingAsDefault ? { pattern: '' } : undefined));
+  if (switchedFrom !== null) restoreSearchInput(entry.search ?? (missingAsDefault ? { pattern: '' } : undefined));
   // entry.explorer.sort 不再回填(排序是用户设置 explorer.sortOrder)
   useExplorerStore.setState({ expandedPaths: new Set(entry.explorer.expandedPaths) });
   if (entry.layoutUi) {
@@ -1023,12 +1025,12 @@ function wireWorkspaceSnapshots(
   const switchWorkspace = api.switchWorkspace;
   if (!switchWorkspace) return;
   let switchGen = 0;
-  const restore = async (to: string, data: unknown, gen: number): Promise<void> => {
+  const restore = async (from: string | null, to: string, data: unknown, gen: number): Promise<void> => {
     const parsed = WorkspaceSnapshotStateSchema.safeParse(data);
     const root = useWorkspaceStore.getState().root;
     if (!parsed.success || gen !== switchGen || root === null || !pathEquals(root, to)) return;
     const entry: ExplorerWindowEntry = { windowSeq, ...parsed.data, workspace: { root } };
-    hydrateWindowSegment(entry, true);
+    hydrateWindowSegment(entry, from);
     if (extras?.fs) await restoreEditorTabs(entry, extras.fs, extras.onRestoreEncodingFailed);
     extras?.onWorkspaceSnapshotRestored?.();
   };
@@ -1046,7 +1048,7 @@ function wireWorkspaceSnapshots(
           console.warn('[explorer-persist] switchWorkspace failed', r.code, r.message);
           return;
         }
-        if (to !== null && r.data !== null) await restore(to, r.data, gen);
+        if (to !== null && r.data !== null) await restore(from, to, r.data, gen);
       })
       .catch((err: unknown) => console.warn('[explorer-persist] switchWorkspace threw', err));
   });

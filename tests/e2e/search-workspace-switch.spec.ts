@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { closeDiscardingUnsaved } from './helpers/close-app';
+import { editorTab, openWorkspaceFile } from './helpers/editor';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 
@@ -74,6 +75,27 @@ test('⌘O 切文件夹:结果换成新文件夹的,不用再按 Enter;切回同
   await expect(results(win).first()).toContainText('one.md', { timeout: 15_000 });
   await expect(results(win).filter({ hasText: 'two.md' })).toHaveCount(0);
   await expect(win.locator(STATUS)).toHaveText(ONE_RESULT);
+});
+
+test('切到快照里搜索为默认的文件夹:搜索框清空,结果列表也清空(不按上一个查询在新根重搜),编辑器无匹配高亮', async () => {
+  test.setTimeout(90_000);
+  const { app, win, ws1, ws2 } = await launch();
+  writeFileSync(path.join(ws1, 'n.md'), 'needle in one\n');
+  writeFileSync(path.join(ws2, 'n.md'), 'needle in two\n');
+  await openWorkspaceFile(win, ['n.md']);
+
+  await openFolder(app, win, ws2);
+  await expect(editorTab(win, 'n.md')).toHaveCount(0, { timeout: 15_000 });
+  await search(win, 'needle');
+  await expect(win.locator(STATUS)).toHaveText(ONE_RESULT, { timeout: 15_000 });
+
+  await openFolder(app, win, ws1);
+  await expect(editorTab(win, 'n.md')).toHaveCount(1, { timeout: 15_000 });
+  await expect(win.getByRole('textbox', { name: QUERY })).toHaveValue('');
+  // 空闲(无状态文案)而非「正在搜索…」→ 之后也不会出上一个查询的结果
+  await expect(win.locator(STATUS)).toHaveText('', { timeout: 10_000 });
+  await expect(results(win)).toHaveCount(0);
+  await expect(win.locator('.cm-editor .cm-searchMatch')).toHaveCount(0);
 });
 
 test('关闭文件夹后搜索(提示先打开工作区)→ 资源管理器「最近打开」打开文件夹 → 出结果,不报工作区根目录错误', async () => {

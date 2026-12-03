@@ -1982,14 +1982,15 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const open = new Set(idsOf(s.tabs));
       const assigned = new Set<string>();
       const seenGroups = new Set<string>();
-      const draft: { id: string; tabIds: string[]; wanted: string | null; mru: readonly string[] | undefined }[] = [];
+      const draft: { id: string; tabIds: string[]; active: string | null }[] = [];
       for (const l of layout) {
         if (seenGroups.has(l.id) || draft.length >= EDITOR_GROUPS_MAX) continue;
         seenGroups.add(l.id);
         // 同一文档可在多个组;组内去重
         const tabIds = [...new Set(l.tabIds)].filter((id) => open.has(id));
         for (const id of tabIds) assigned.add(id);
-        draft.push({ id: l.id, tabIds, wanted: l.activeTabId, mru: l.mru });
+        // 活动只在本组布局内的 tab 里算(MRU 缺省 = 布局顺序),下面追加的布局外 tab 不参与
+        draft.push({ id: l.id, tabIds, active: restoredActiveTabId(tabIds, l.activeTabId, l.mru) });
       }
       let ai = draft.findIndex((g) => g.id === activeGroupId);
       if (ai < 0) ai = draft.findIndex((g) => g.tabIds.length > 0);
@@ -1998,7 +1999,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const groups: EditorGroup[] = draft.map((d) => ({
         id: d.id,
         tabIds: d.tabIds,
-        activeTabId: restoredActiveTabId(d.tabIds, d.wanted, d.mru),
+        activeTabId: d.active ?? d.tabIds.at(-1) ?? null,
       }));
       // 恢复布局里没有文档的组(读盘失败)丢弃;此前为恢复出的面板占位的空组同样不保留(见下 kept)
       // 组内 MRU / 预览 tab 按布局(MRU 缺省 = 默认顺序);规范化(活动居首、剔除不在组里的 / 脏的)由 withTabMru 做
