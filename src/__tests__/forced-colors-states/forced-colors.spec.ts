@@ -112,6 +112,7 @@ describe('强制颜色:统一语义状态规则(src/styles/forced-colors.css)', 
   it('以非 layer 方式在 design 之后导入(压过组件 outline: none 与 utilities)', () => {
     const tw = css('src/styles/tailwind.css');
     const designAt = tw.indexOf('../design/index.css');
+    expect(designAt).toBeGreaterThanOrEqual(0);
     const fcLine = tw.split('\n').find((l) => l.includes('forced-colors.css'));
     expect(fcLine).toBeDefined();
     expect(fcLine).not.toMatch(/layer/);

@@ -52,6 +52,7 @@ describe.skipIf(isWin)('listDir 浅层(maxDepth=1):符号链接按目标类型',
 
   it('链接目录排在目录组(目录优先排序)', async () => {
     const names = (await listDir(dir)).map((i) => i.name);
+    expect(names).toContain('link-dir');
     expect(names.indexOf('link-dir')).toBeLessThan(names.indexOf('a.txt'));
   });
 

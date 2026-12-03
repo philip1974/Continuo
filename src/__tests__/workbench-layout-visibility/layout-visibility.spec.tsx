@@ -153,6 +153,7 @@ describe('标签栏', () => {
     act(() => run('workbench.action.showMultipleEditorTabs'));
     expect(document.documentElement.hasAttribute(EDITOR_SHOW_TABS_ATTR)).toBe(false);
     const app = src('src/shell/App.tsx');
+    expect(app).toContain('<WorkbenchLayoutFromSettings />');
     expect(app.indexOf('<WorkbenchLayoutFromSettings />')).toBeLessThan(app.indexOf('isPopoutWindow() ? <PopoutHost />'));
   });
 

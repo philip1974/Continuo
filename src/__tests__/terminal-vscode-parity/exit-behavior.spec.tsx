@@ -166,6 +166,7 @@ describe('useTerminal:退出后的终端内说明与输入', () => {
     await flush();
     act(() => useTerminalStore.setState({ sessions: [session('t-exit1', { exitCode: 2 })] }));
     const out = hoisted.writes.join('');
+    expect(out).toContain('$ ');
     expect(out.indexOf('$ ')).toBeLessThan(out.indexOf('终端进程已终止，退出代码：2'));
     expect(out).toContain('按任意键关闭终端');
     for (const cb of hoisted.onDataCbs) cb('x');

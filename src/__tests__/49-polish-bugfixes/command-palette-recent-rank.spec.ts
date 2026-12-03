@@ -18,6 +18,25 @@ function command(id: string, title: string): TestDisplayCommand {
   return { cmd: { id }, displayTitle: title };
 }
 
+/** 记录 fn 执行期间 `new Array(n)` 的每次长度参数(只替换全局 Array 构造,结束即还原)。 */
+function arrayAllocations(fn: () => void): unknown[][] {
+  const OriginalArray = globalThis.Array;
+  const allocations: unknown[][] = [];
+  class CountingArray<T> extends OriginalArray<T> {
+    constructor(...args: unknown[]) {
+      allocations.push(args);
+      super(...(args as [number]));
+    }
+  }
+  globalThis.Array = CountingArray as ArrayConstructor;
+  try {
+    fn();
+  } finally {
+    globalThis.Array = OriginalArray;
+  }
+  return allocations;
+}
+
 describe('打磨 R55 — CommandPalette recent rank 预计算', () => {
   it('recent id 派生预分配数组,不调用 recentList.map', () => {
     const recentList = [
@@ -167,11 +186,16 @@ describe('打磨 R55 — CommandPalette recent rank 预计算', () => {
 
     expect(src).not.toContain('const recent: (DisplayCommand | undefined)[] = []');
     expect(src).toContain('let recent: Array<DisplayCommand | undefined> | null = null;');
-    expect(src.indexOf('const rank = findRecentRank')).toBeLessThan(
-      src.indexOf('recent = new Array<DisplayCommand | undefined>('),
-    );
     expect(src).toContain('recent = new Array<DisplayCommand | undefined>(recentIds.length)');
     expect(src).not.toContain('new Map<string, number>()');
+
+    // 行为:历史全部不在列表里 → 不分配 rank slots;命中后才按历史长度分配
+    const items = [command('a', 'Alpha'), command('b', 'Beta'), command('c', 'Charlie')];
+    const sort = (recentIds: string[]) => () => {
+      sortByRecent(items as unknown as Parameters<typeof sortByRecent>[0], recentIds);
+    };
+    expect(arrayAllocations(sort(['x', 'y', 'z', 'w']))).toEqual([]);
+    expect(arrayAllocations(sort(['x', 'b', 'z', 'w']))).toContainEqual([4]);
   });
 
   it('无 recent 时直接按标题排序,不做 rank map 查找', () => {
@@ -269,15 +293,20 @@ describe('打磨 R55 — CommandPalette recent rank 预计算', () => {
   });
 
   it('单个 stale recent id 快路径先查命中,不预分配 others 数组', () => {
-    const src = readFileSync(
-      join(process.cwd(), 'src/plugins/command-palette/CommandPalette.tsx'),
-      'utf-8',
-    );
+    const items = [
+      command('a', 'Alpha'),
+      command('b', 'Beta'),
+      command('c', 'Charlie'),
+      command('d', 'Delta'),
+    ];
+    const sort = (recentIds: string[]) => () => {
+      sortByRecent(items as unknown as Parameters<typeof sortByRecent>[0], recentIds);
+    };
 
-    expect(src).toContain('function findRecentCommandIndex(');
-    expect(src.indexOf('const recentIndex = findRecentCommandIndex')).toBeLessThan(
-      src.indexOf('const others = new Array<DisplayCommand>(items.length - 1)'),
-    );
+    // 未命中:不分配任何数组
+    expect(arrayAllocations(sort(['missing']))).toEqual([]);
+    // 命中:只分配 others(n - 1)与结果(n),不分配按历史长度的 rank slots(通用路径)
+    expect(arrayAllocations(sort(['c']))).toEqual([[3], [4]]);
   });
 
   it('多个 stale recent id 且列表已排序时复用输入引用,不 sort', () => {

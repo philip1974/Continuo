@@ -142,16 +142,28 @@ describe('InMemoryPermissionStore', () => {
   });
 
   it('replacePermissionDecisions 旧决策为空时走直接构建快路径', () => {
-    const next = replacePermissionDecisions([], ['fs', 'network'], true, 9);
+    // 通用路径要先用 perms 建替换集合;旧决策为空时无可替换项,快路径不建 Set
+    const OriginalSet = globalThis.Set;
+    let setCtorCount = 0;
+    class CountingSet<T> extends OriginalSet<T> {
+      constructor(values?: Iterable<T> | null) {
+        setCtorCount += 1;
+        super(values);
+      }
+    }
+    globalThis.Set = CountingSet as SetConstructor;
+    let next: PermissionDecision[];
+    try {
+      next = replacePermissionDecisions([], ['fs', 'network'], true, 9);
+    } finally {
+      globalThis.Set = OriginalSet;
+    }
 
     expect(next).toEqual([
       { permission: 'fs', granted: true, decidedAt: 9 },
       { permission: 'network', granted: true, decidedAt: 9 },
     ]);
-    const source = replacePermissionDecisions.toString();
-    expect(source.indexOf('list.length === 0')).toBeLessThan(
-      source.indexOf('new Set(perms)'),
-    );
+    expect(setCtorCount).toBe(0);
   });
 
   it('未存过 → get 返空数组', async () => {
@@ -472,6 +484,7 @@ describe('ensureAuthorized(v5 Phase 2 partial grant)', () => {
     expect(store.deny).toHaveBeenCalledWith('p', ['network']);
     const source = ensureAuthorized.toString();
     const pendingStart = source.indexOf('pending.length > 0');
+    expect(pendingStart).toBeGreaterThanOrEqual(0);
     const pendingAllReject = source.indexOf(
       'if (userGranted.length === 0)',
       pendingStart,

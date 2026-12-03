@@ -245,6 +245,7 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
     const { deps, spies, events } = makeDeps({ picker: reservingPicker({ '/src': ['lib'] }), overwrite: 'replace' });
     await transferEntriesInto('move', ['/lib', '/b.ts'], '/src', deps);
     expect(spies.refreshReplaced.mock.calls).toEqual([['/src/lib']]);
+    expect(events).toContain('refreshReplaced:/src/lib');
     expect(events.indexOf('refreshReplaced:/src/lib')).toBeLessThan(events.indexOf('moved:/lib->/src/lib'));
   });
 

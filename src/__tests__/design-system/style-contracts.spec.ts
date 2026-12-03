@@ -270,6 +270,7 @@ describe('TabNav 样式契约(编辑器 tab 栏)', () => {
     }
     expect(exactBody('.wm-tab-nav-item:focus-visible .wm-tab-nav-item__close')).toMatch(/opacity:\s*1;/);
     // 键盘焦点规则写在 0.5 规则之后(同特异性,后者胜)
+    expect(SRC).toContain('.wm-tab-nav-item[data-dirty="true"] .wm-tab-nav-item__close');
     expect(SRC.indexOf('.wm-tab-nav-item:focus-visible .wm-tab-nav-item__close')).toBeGreaterThan(
       SRC.indexOf('.wm-tab-nav-item[data-dirty="true"] .wm-tab-nav-item__close'),
     );

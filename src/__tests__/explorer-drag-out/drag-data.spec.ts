@@ -203,6 +203,7 @@ describe('树的 dragstart', () => {
     const features = createTreeConfig({ root: '/w', fs: { listDir: vi.fn() } }).features!;
     const keys = features.map((f) => f.key);
     expect(keys).toContain('explorer-drag-out');
+    expect(keys).toContain('drag-and-drop');
     expect(keys.indexOf('explorer-drag-out')).toBeGreaterThan(keys.indexOf('drag-and-drop'));
   });
 });

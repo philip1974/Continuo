@@ -255,6 +255,7 @@ describe('与其他贡献点混合清理', () => {
     await p._deactivate();
     // 顺序:command(后入),mcp:mtool,panel(先入)
     // command 没在 log 中(它的 dispose 不写日志)— 关注我们能观察的两条
+    expect(log).toContain('mcp:mtool');
     expect(log.indexOf('mcp:mtool')).toBeLessThan(log.indexOf('panel'));
   });
 });
