@@ -38,6 +38,9 @@
     `transform`、`all` 或简写未写属性名(= all)的规则:被 `rotate(…)` 旋转的箭头须无条件 `transition: none`;其余须在
     `@media (prefers-reduced-motion: reduce)` 中以同一选择器关闭(Continuo 自有规则任意 CSS 文件覆盖,Crepe 规则须在
     milkdown-font-override.css 覆盖)。
+  - 守护自身:Crepe 主题的 `@import` 递归展开(含二级、包路径如 `@milkdown/kit/...`、`katex/...`,按 Node 模块解析,防循环);
+    CSS 解析支持原生嵌套(父规则在嵌套块前后的声明都计入,嵌套选择器按 `&` / 后代展开,规则内 `@media` 沿用父选择器);
+    `@keyframes` 的帧(`from` / `to` / `50%`)不当规则,无类名的选择器不进「被旋转箭头」集合。
 
 ## Crepe 其余位移 / 缩放过渡
 
