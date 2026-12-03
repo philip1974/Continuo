@@ -681,7 +681,7 @@ export function SearchPanel() {
                       activate(row);
                     }}
                   >
-                    <span className={`shrink-0 text-fg-muted transition-transform ${row.collapsed ? '-rotate-90' : ''}`} aria-hidden="true">
+                    <span className={`shrink-0 text-fg-muted ${row.collapsed ? '-rotate-90' : ''}`} aria-hidden="true">
                       {CHEVRON_ICON}
                     </span>
                     {/* 超长时目录先收缩(收缩权重远大于文件名)、再截断文件名;徽标 shrink-0 始终可见(VSCode 搜索结果文件行同) */}

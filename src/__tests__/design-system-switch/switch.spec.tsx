@@ -83,4 +83,12 @@ describe('Switch — 样式契约(Switch.css 源码钉)', () => {
   it('只用 token,不出现字面颜色', () => {
     expect(CSS).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(/i);
   });
+
+  it('减少动态效果:轨道与滑块都 transition: none(VSCode switch.css .monaco-reduce-motion)', () => {
+    const block = CSS.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const reduced = block.match(/([^{}]+)\{([^}]*)\}/);
+    const selectors = (reduced?.[1] ?? '').split(',').map((s) => s.trim());
+    expect(selectors).toEqual(expect.arrayContaining(['.wm-switch', '.wm-switch__thumb']));
+    expect(reduced?.[2]).toMatch(/transition:\s*none/);
+  });
 });

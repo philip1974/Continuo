@@ -28,3 +28,6 @@
 - `disabled` → 原生 disabled,点击不回调
 - `className` 合并到 `wm-switch` 后;其余 button 属性(`aria-label` / `aria-labelledby` 等)透传
 - 键盘焦点:`:focus-visible` 2px `--md-focus-ring` 轮廓(与其它 design 控件一致)
+- 减少动态效果(`prefers-reduced-motion: reduce`):轨道与滑块 `transition: none`,滑块不滑动、颜色不补间,直接到终态
+  (VSCode `switch.css` `.monaco-reduce-motion .monaco-switch, .monaco-switch-thumb { transition: none }`;
+  e2e `toggle-switch-visual.spec.ts`)

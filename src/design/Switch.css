@@ -59,6 +59,15 @@
   opacity: 0.38;
 }
 
+/* 减少动态效果:滑块不滑动、颜色不补间,直接到终态(VSCode switch.css `.monaco-reduce-motion .monaco-switch,
+ * .monaco-switch-thumb { transition: none }`)。BDD:src/__tests__/design-system-switch/ */
+@media (prefers-reduced-motion: reduce) {
+  .wm-switch,
+  .wm-switch__thumb {
+    transition: none;
+  }
+}
+
 /* 强制颜色(Windows 高对比度):底色全被抹成 Canvas,开 / 关只剩滑块位置可辨且滑块也消失。对齐 VSCode
  * 高对比度 toggle:关 = CanvasText 描边 + CanvasText 滑块;开 = Highlight 轨道 + HighlightText 滑块。
  * forced-color-adjust: none 让这里写的系统色生效(不再被 UA 强制);hover 叠层与焦点环随之改系统色。

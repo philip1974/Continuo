@@ -23,6 +23,13 @@
 - 系统 `prefers-reduced-motion: reduce` → `<MotionConfig reducedMotion="user">` 让 transform / 布局类属性动画瞬时到位
   (面板进场本就只有透明度,行为与之前相同:淡入照常)。
 - 其它属性(opacity、SVG 属性等)MotionConfig 不管,需组件自行判断(如 BackgroundBeams,见 `decor-contracts/`)。
+- CSS 过渡同样需自行处理:design `Switch` 在 reduce 下轨道与滑块 `transition: none`(见 `design-system-switch/`)。
+
+## 树展开箭头
+
+- 搜索结果文件行、大纲节点与大纲面板标题的展开箭头折叠 / 展开时**瞬间换向**,不做旋转过渡(VSCode `tree.css`
+  `.monaco-tl-twistie.collapsed::before { transform: rotate(-90deg) }` 无 transition;资源管理器 / 调试变量树同样瞬间换向)。
+  源码钉:`src` 内不出现 `transition-transform`(lazy-motion.spec.tsx)。
 
 ## 特性集懒加载(lazy-motion.spec.tsx)
 

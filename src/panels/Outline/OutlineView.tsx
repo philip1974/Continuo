@@ -107,7 +107,7 @@ function OutlineHeader({ bodyId }: { readonly bodyId: string }) {
         onClick={() => useOutlineStore.getState().setExpanded(!expanded)}
         className="!h-7 min-w-0 flex-1 !justify-start !gap-1 !rounded-none !border-0 !px-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-fg"
       >
-        <span className={`shrink-0 text-fg-muted transition-transform ${expanded ? '' : '-rotate-90'}`} aria-hidden="true">
+        <span className={`shrink-0 text-fg-muted ${expanded ? '' : '-rotate-90'}`} aria-hidden="true">
           {CHEVRON_ICON}
         </span>
         <span className="truncate">{title}</span>
@@ -526,7 +526,7 @@ function OutlineBody({ id }: { readonly id: string }) {
                 >
                   <span
                     aria-hidden="true"
-                    className={`shrink-0 text-fg-muted transition-transform ${row.hasChildren ? '' : 'invisible'} ${row.expanded ? '' : '-rotate-90'}`}
+                    className={`shrink-0 text-fg-muted ${row.hasChildren ? '' : 'invisible'} ${row.expanded ? '' : '-rotate-90'}`}
                     onClick={(e) => {
                       // 展开 / 折叠只认箭头(VSCode expandOnlyOnTwistieClick);不触发定位
                       e.stopPropagation();

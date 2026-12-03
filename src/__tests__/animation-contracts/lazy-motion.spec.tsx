@@ -124,3 +124,12 @@ describe('PanelMount — 进场 / 退场只淡入淡出,不给面板加 CSS 变�
     act(() => useClosingStore.getState().unmark('pm-transform'));
   });
 });
+
+describe('树展开箭头 — 瞬间换向,无旋转过渡(VSCode tree.css .monaco-tl-twistie 无 transition)', () => {
+  it('src 内无 transition-transform(搜索 / 大纲箭头曾 150ms 旋转,且不受减少动态效果控制)', () => {
+    const offenders = sourceFiles(join(ROOT, 'src'))
+      .filter((file) => /\btransition-transform\b/.test(readFileSync(file, 'utf8')))
+      .map((file) => relative(ROOT, file));
+    expect(offenders).toEqual([]);
+  });
+});
