@@ -49,7 +49,17 @@
    回车接受对每个光标(选区)各自展开,取不到有效缩写的光标处原样不动,整次展开一步撤销。各处展开结果相同 → 每处光标都留下,落在各自
    第一个跳转位;结果不同 → 各处都展开,只留最靠前那处的片段(跳转位可 Tab)与光标(VSCode 逐处插入片段,同样只剩最靠前那处)。
 
+10. **列表开着时继续输入,列表不停用**(VSCode 输入时同步更新建议,回车始终接受当前项):Emmet 项按每次输入就地同步重算
+   (`CompletionResult.update`;不再是缩写时给空结果而不是 null),不再把补全源置回「重查中」;CodeMirror 在任一补全源重查期间
+   整个列表停用、回车换行而不接受(第 210 轮 B 组 1:此前每键停用约 100ms,CSS `col` 再输入 `or` 立即回车得换行)。
+   - CSS:规则体里 `col` → `or` 每一键后列表同步可用,回车接受选中的 `color`。
+   - HTML:正文里 html 自带补全源返回空、每键仍重查;重查延迟取 VSCode `editor.quickSuggestionsDelay` 默认 10ms(CodeMirror
+     默认 100ms,`codeEditorBasicSetup` 的 `activateOnTypingDelay`),`ul` → `>l` 之后约 10ms 内列表恢复可用,回车接受 `ul>l`。
+
 ## 刻意差异
+
+- 列表开着时有别的补全源在重查(如 html 正文里 html 补全源每键重查),列表仍停用至多约 10ms(CodeMirror 的设计:重查中的源可能
+  带来新项,停用以免接受过时项);VSCode 输入时同步过滤、无停用窗口。停用时选中项底色同正常选中(主题 token)。
 
 - 不提供缩写前缀建议(`emmet.showAbbreviationSuggestions` 的 `a:link` 等)、`|bem` / `|c` / `|t` 过滤器、`emmet.includeLanguages` /
   `excludeLanguages` / `syntaxProfiles` / `preferences` / 自定义片段。
@@ -71,4 +81,5 @@
 
 ## Specs
 
-- `emmet.spec.ts`:补全 / 位置 / 噪声 / 内嵌 / 设置 / Tab / 命令(真实 CodeMirror + 语言包)
+- `emmet.spec.ts`:补全 / 位置 / 噪声 / 内嵌 / 设置 / Tab / 命令 / 列表开着时继续输入不停用(真实 CodeMirror + 语言包;
+  第 10 条用真实 `codeEditorBasicSetup`)

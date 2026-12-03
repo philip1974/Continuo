@@ -20,7 +20,7 @@
 // src/__tests__/editor-find-keybindings/、src/__tests__/editor-line-number-select/
 
 import { basicSetup } from 'codemirror';
-import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state';
 import { EditorView, keymap, type Command, type KeyBinding } from '@codemirror/view';
 import { columnSelection } from './codemirror-column-select';
 import { dragDropGuard } from './codemirror-drag-drop-guard';
@@ -35,7 +35,7 @@ import {
   historyField,
   isolateHistory,
 } from '@codemirror/commands';
-import { pickedCompletion } from '@codemirror/autocomplete';
+import { autocompletion, pickedCompletion } from '@codemirror/autocomplete';
 import { bracketMatching } from '@codemirror/language';
 import { bracketMatchingHighlight } from './codemirror-bracket-matching';
 import { isCodeMirrorActiveLineGutter, mainCursorLineGutter } from './codemirror-active-line-gutter';
@@ -158,7 +158,8 @@ function isHistory(ext: Extension): boolean {
 
 function buildBasicSetup(): Extension {
   const parts = basicSetup as readonly Extension[];
-  const out: Extension[] = [];
+  // 须排在 basicSetup(其中补全键表同为 Prec.highest)之前
+  const out: Extension[] = [readOnlyCompletionTriggerGuard, typingCompletionDelay];
   for (let i = 0; i < parts.length; i++) {
     const ext = parts[i]!;
     if (isHistory(ext)) {
@@ -229,6 +230,22 @@ function buildBasicSetup(): Extension {
   out.push(autoClosing);
   return out;
 }
+
+// 只读视图不弹补全(VSCode editor.action.triggerSuggest 的 precondition 含 writable;冲突比较左侧、搜索编辑器结果):补全扩展
+// 自带键表(⌃Space,mac 另有 ⌥` / ⌥I)的 startCompletion 不判只读,在它之前挡下(⌘I 等经命令注册表的入口由 WRITABLE_ONLY 挡)。
+// BDD: src/__tests__/editor-save-conflict-compare/
+const blockInReadOnly: Command = (view) => view.state.readOnly;
+const readOnlyCompletionTriggerGuard: Extension = Prec.highest(
+  keymap.of([
+    { key: 'Ctrl-Space', run: blockInReadOnly },
+    { mac: 'Alt-`', run: blockInReadOnly },
+    { mac: 'Alt-i', run: blockInReadOnly },
+  ]),
+);
+
+// 键入后重查补全源的延迟取 VSCode editor.quickSuggestionsDelay 默认 10ms(CodeMirror 默认 100ms):有补全源在重查时整个列表停用、
+// 回车换行而不接受(如 html 正文里 html 补全源每键重查、与 Emmet 项同列),停用时长即此延迟。BDD: src/__tests__/editor-emmet/
+const typingCompletionDelay: Extension = autocompletion({ activateOnTypingDelay: 10 });
 
 // 接受补全(含片段 / Emmet 补全项)前后断开撤销(VSCode SuggestController 插入前后 pushUndoStop):否则 500ms 内接着输入与补全
 // 合成一步,⌘Z 连补全一起撤掉。上游 @codemirror/autocomplete 接受补全的事务都带 pickedCompletion。BDD: src/__tests__/editor-completion-undo/

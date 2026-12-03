@@ -99,6 +99,8 @@ describe('强制颜色:统一语义状态规则(src/styles/forced-colors.css)', 
     const { PICKER_MATCH_CLASS_NAME } = await import('../../plugins/picker/picker-row');
     expect(PICKER_MATCH_CLASS_NAME.split(' ')).toContain('text-list-highlight');
     expect(bodyOf(FC, 'mark.text-list-highlight')).toMatch(/text-decoration:\s*underline/);
+    // 编辑器补全列表的命中字符(加粗 + 列表命中色,第 210 轮 B 组 4)同样加下划线
+    expect(bodyOf(FC, '.cm-editor .cm-tooltip .cm-completionMatchedText')).toMatch(/text-decoration:\s*underline/);
   });
 
   it('dock 活动 tab 顶部强调条:forced-color-adjust: none + Highlight 背景', () => {

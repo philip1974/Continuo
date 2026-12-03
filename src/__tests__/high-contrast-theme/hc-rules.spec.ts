@@ -72,6 +72,13 @@ describe('HC:CodeMirror 当前行', () => {
   });
 });
 
+describe('HC:列表命中字符加下划线(不只靠颜色)', () => {
+  it('命令面板 / Quick Open 的 <mark> 与编辑器补全列表的命中字符', () => {
+    expect(bodyOf('mark.text-list-highlight')).toMatch(/text-decoration: underline/);
+    expect(bodyOf('.cm-editor .cm-tooltip .cm-completionMatchedText')).toMatch(/text-decoration: underline/);
+  });
+});
+
 describe('HC:Milkdown 分隔线 / 引用', () => {
   it('分隔线用前景色(≥ 3:1),选中用 contrastActiveBorder', () => {
     expect(bodyOf('.milkdown .ProseMirror hr')).toMatch(/background-color: var\(--md-on-surface\)/);

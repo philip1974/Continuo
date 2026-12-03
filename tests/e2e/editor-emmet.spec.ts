@@ -74,6 +74,28 @@ test('JSX(.tsx)`div.a` → className;CSS 规则体里 `m10` → margin: 10px;', 
   await expect.poll(() => cmText(window)).toBe('a {\n  margin: 10px;\n}\n');
 });
 
+// 第 210 轮 B 组 1:Emmet 项每键重查时 CodeMirror 把列表停用约 100ms,期间回车换行而不接受。VSCode 输入时同步更新,回车始终接受。
+test('列表开着时继续输入后回车即接受:CSS `col` → `or` 立即回车得 color;HTML `ul` → `>l` 得 ul>l 展开', async ({ window, workspaceRoot }) => {
+  await openAndPlaceCursor(window, workspaceRoot, 'live.css', 'a {\n  \n}\n', 2);
+  await window.keyboard.type('col');
+  await expect(window.locator('.cm-tooltip-autocomplete li').filter({ hasText: /^color/ }).first()).toBeVisible({ timeout: 10_000 });
+  await window.waitForTimeout(150); // 列表弹出后 75ms(interactionDelay)才接受
+  await window.keyboard.type('or');
+  await window.keyboard.press('Enter');
+  await expect.poll(() => cmText(window)).toBe('a {\n  color: \n}\n');
+
+  await openAndPlaceCursor(window, workspaceRoot, 'live.html', '<body>\n\n</body>\n', 2);
+  await window.keyboard.type('ul');
+  await expect(emmetOption(window, 'ul')).toBeVisible({ timeout: 10_000 });
+  await window.waitForTimeout(150);
+  await window.keyboard.type('>l');
+  // html 正文里 html 自带补全源每键仍重查(返回空),重查延迟 10ms(VSCode quickSuggestionsDelay)期间列表停用(README 刻意差异);
+  // 50ms 远短于人手两次按键的间隔(修复前停用约 100ms)
+  await window.waitForTimeout(50);
+  await window.keyboard.press('Enter');
+  await expect.poll(() => cmText(window)).toMatch(/^<body>\n<ul>\n\s+<l><\/l>\n<\/ul>\n<\/body>\n$/);
+});
+
 test('默认 Tab 不展开(照常缩进);命令「Emmet: 展开缩写」展开光标前的缩写', async ({ window, workspaceRoot }) => {
   await openAndPlaceCursor(window, workspaceRoot, 'page.html', '<div>\n\n</div>\n', 2);
   await window.keyboard.type('ul>li');

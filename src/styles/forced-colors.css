@@ -44,8 +44,9 @@
     border-color: Canvas;
   }
 
-  /* 列表命中字符(命令面板 / Quick Open 的 <mark>):匹配色被抹成 CanvasText、透明底保持透明,只剩加粗 → 加下划线。 */
-  mark.text-list-highlight {
+  /* 列表命中字符(命令面板 / Quick Open 的 <mark>、编辑器补全列表):匹配色被抹成 CanvasText、透明底保持透明,只剩加粗 → 加下划线。 */
+  mark.text-list-highlight,
+  .cm-editor .cm-tooltip .cm-completionMatchedText {
     text-decoration: underline;
   }
 

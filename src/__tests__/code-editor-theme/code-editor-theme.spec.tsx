@@ -139,6 +139,30 @@ describe('补全列表字体与行高同编辑器正文', () => {
     expect(getComputedStyle(ul).maxHeight).toBe('calc(7 * var(--wm-editor-line-height, 1.4em))');
   });
 
+  // 第 210 轮 B 组 4:命中字符只有 baseTheme 的下划线;VSCode suggest 命中字符加粗 + list.highlightForeground(同命令面板 --md-list-highlight)。
+  // 第 210 轮 B 组 1:补全源重查期间列表停用,选中项底色闪成 baseTheme 硬编码的 #444 / #777。
+  it.each(['dark', 'light'] as const)('%s:命中字符加粗 + 列表命中色、无下划线;列表停用时选中项底色仍是主题 token', async (theme) => {
+    const view = await mount(theme);
+    const { li } = completionList(view);
+    li.setAttribute('aria-selected', 'true');
+    const matched = document.createElement('span');
+    matched.className = 'cm-completionMatchedText';
+    li.appendChild(matched);
+    expect(getComputedStyle(matched).fontWeight).toBe('bold');
+    expect(getComputedStyle(matched).color).toBe('var(--md-list-highlight)');
+    expect(getComputedStyle(matched).textDecoration).toBe('none');
+    li.closest('.cm-tooltip')!.classList.add('cm-tooltip-autocomplete-disabled');
+    // baseTheme 的停用色规则(同权重 `.ͼ3 .cm-tooltip-autocomplete-disabled ul li[aria-selected]`)在共用样式表里可能排在后面:模拟它在最后
+    const base = document.createElement('style');
+    base.textContent = '.cm-editor .cm-tooltip-autocomplete-disabled ul li[aria-selected] { background-color: #444; }';
+    document.head.appendChild(base);
+    try {
+      expect(getComputedStyle(li).backgroundColor).toBe('var(--md-surface-container-highest)');
+    } finally {
+      base.remove();
+    }
+  });
+
   it('Markdown 代码块:字体同编辑器字体变量,行高同代码块正文(CodeMirror 默认 1.4,代码块不跟随 editor.lineHeight)', () => {
     const parent = document.createElement('div');
     document.body.appendChild(parent);

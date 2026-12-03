@@ -3,7 +3,8 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EditorView } from '@codemirror/view';
+import { EditorView, runScopeHandlers } from '@codemirror/view';
+import { completionStatus } from '@codemirror/autocomplete';
 import { getOriginalDoc, MergeView } from '@codemirror/merge';
 import { useEditorStore } from '@/stores/editor.store';
 import {
@@ -648,6 +649,18 @@ describe('两侧是文本编辑器:文本命令作用于获焦的一侧', () => 
     run('actions.find');
     expect(searchPanel('a')).not.toBeNull();
     expect(searchPanel('b')).toBeNull();
+  });
+
+  // 第 210 轮 B 组 3:补全扩展自带键表的 ⌃Space(startCompletion)不判只读,左侧仍弹补全。VSCode triggerSuggest precondition 含 writable。
+  it('只读侧按 ⌃Space 不弹补全;右侧照常', () => {
+    const ctrlSpace = (s: 'a' | 'b') =>
+      runScopeHandlers(viewOf(s), new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true }), 'editor');
+    act(() => viewOf('a').focus());
+    act(() => void ctrlSpace('a'));
+    expect(completionStatus(viewOf('a').state)).toBeNull();
+    act(() => viewOf('b').focus());
+    act(() => void ctrlSpace('b'));
+    expect(completionStatus(viewOf('b').state)).not.toBeNull();
   });
 
   it('只读侧不执行编辑类命令(VSCode precondition writable):重命名 / 快速修复不弹「没有结果」;右侧照常', () => {

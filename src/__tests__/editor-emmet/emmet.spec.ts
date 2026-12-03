@@ -1,12 +1,22 @@
 // @vitest-environment jsdom
 // BDD: editor-emmet —— 补全项 / 不弹的位置 / 噪声 / html 内嵌 / 设置 / Tab / 命令。真实 CodeMirror + 编辑器同款语言扩展
 //(CodeEditor 的 pickLanguage / loadedLanguage 随语言挂上 Emmet)。见同目录 README。
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EditorSelection, EditorState, StateEffect } from '@codemirror/state';
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { history, indentWithTab, undo } from '@codemirror/commands';
 import { ensureSyntaxTree } from '@codemirror/language';
-import { CompletionContext, type Completion, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
+import {
+  acceptCompletion,
+  CompletionContext,
+  completionStatus,
+  currentCompletions,
+  selectedCompletion,
+  type Completion,
+  type CompletionResult,
+  type CompletionSource,
+} from '@codemirror/autocomplete';
+import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 import { languageDescriptionFor, loadedLanguage, pickLanguage } from '@/panels/Editor/CodeEditor';
 import { emmetSyntaxFor, expandEmmetAbbreviation, loadEmmetCore } from '@/panels/Editor/codemirror-emmet';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
@@ -365,5 +375,59 @@ describe('多光标(VSCode expandEmmetAbbreviation 逐个选区展开)', () => {
       [a, a],
       [b, b],
     ]);
+  });
+});
+
+// 第 210 轮 B 组 1:Emmet 项随输入每键重查(无 update / validFor),CodeMirror 把它置回 pending、等 activateOnTypingDelay(100ms)再查,
+// 期间整个列表停用、回车换行而不接受。VSCode 输入时同步更新建议,回车始终接受。真实 codeEditorBasicSetup(编辑器同款补全配置)。
+describe('列表开着时继续输入:列表不停用', () => {
+  beforeEach(() => {
+    // 补全列表 tooltip 定位用(jsdom 没有)
+    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  });
+  async function typingEditor(fileName: string, marked: string): Promise<EditorView> {
+    const view = await editor(fileName, marked);
+    view.dispatch({ effects: StateEffect.appendConfig.of(codeEditorBasicSetup) });
+    return view;
+  }
+  function typeKeys(view: EditorView, keys: string): void {
+    for (const ch of keys) view.dispatch(view.state.replaceSelection(ch), { userEvent: 'input.type' });
+  }
+  const labels = (view: EditorView) => currentCompletions(view.state).map((c) => c.label);
+
+  it('CSS `col` 列表开着再输入 `or`:每一键后列表同步可用(不 pending),选中 color,回车接受得 `color: `', async () => {
+    const view = await typingEditor('a.css', 'a {\n  |\n}');
+    typeKeys(view, 'col');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    for (const ch of 'or') {
+      typeKeys(view, ch);
+      expect(completionStatus(view.state)).toBe('active');
+      expect(labels(view)).toContain('color');
+    }
+    expect(selectedCompletion(view.state)?.label).toBe('color');
+    await vi.waitFor(() => expect(acceptCompletion(view)).toBe(true)); // 弹出后 75ms(interactionDelay)才接受
+    expect(text(view)).toBe('a {\n  color: \n}');
+  });
+
+  it('HTML `ul` 列表开着再输入 `>l`:Emmet 项就地更新;html 补全源的重查在 10ms(VSCode quickSuggestionsDelay)内落定', async () => {
+    const view = await typingEditor('index.html', '<body>\n|\n</body>');
+    typeKeys(view, 'ul');
+    await vi.waitFor(() => expect(labels(view)).toEqual(['ul']));
+    typeKeys(view, '>l');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(completionStatus(view.state)).toBe('active');
+    expect(labels(view)).toEqual(['ul>l']);
+    await vi.waitFor(() => expect(acceptCompletion(view)).toBe(true));
+    expect(text(view)).toBe('<body>\n<ul>\n  <l></l>\n</ul>\n</body>');
+  });
+
+  it('输入成不再是缩写(CSS `color` 起整词是属性前缀)→ Emmet 项消失,其余项仍可用', async () => {
+    const view = await typingEditor('a.css', 'a {\n  |\n}');
+    typeKeys(view, 'col');
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    typeKeys(view, 'orx');
+    expect(completionStatus(view.state)).not.toBe('pending');
+    expect(currentCompletions(view.state).some((c) => c.type === 'emmet')).toBe(false);
   });
 });

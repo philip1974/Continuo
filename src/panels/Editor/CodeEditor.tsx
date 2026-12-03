@@ -27,9 +27,18 @@ import {
 } from './codemirror-line-ending';
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
-import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension } from '@codemirror/state';
+import {
+  Compartment,
+  EditorState,
+  StateEffect,
+  Transaction,
+  type ChangeSet,
+  type Extension,
+  type TransactionSpec,
+} from '@codemirror/state';
 import { keymap, type ViewUpdate } from '@codemirror/view';
 import { isolateHistory } from '@codemirror/commands';
+import { closeCompletion } from '@codemirror/autocomplete';
 import { indentLines, outdentLines } from './codemirror-shift-command';
 import { javascript } from '@codemirror/lang-javascript';
 import { json, jsonLanguage } from '@codemirror/lang-json';
@@ -451,6 +460,17 @@ function restoreState(
   });
 }
 
+/**
+ * 重挂时不带补全列表(VSCode 编辑器失焦 / 换模型即取消建议):卸载时存下的整份 state 含补全状态,原样复用会在切回 tab 时把旧列表
+ * 重新弹出、回车直接接受。查找面板等其它视图状态照旧保留(VSCode 切回同样保留)。BDD: src/__tests__/editor-view-state/
+ */
+function withoutCompletion(state: EditorState): EditorState {
+  let out = state;
+  // closeCompletion 只读 target.state、经 target.dispatch 派发关闭效果
+  closeCompletion({ state, dispatch: (spec: TransactionSpec) => void (out = state.update(spec).state) } as unknown as EditorView);
+  return out;
+}
+
 type LineEndingStyle = ReturnType<typeof lineEndingStyle>;
 
 /** 外部内容 v 是混合换行(含只含 CR)且就是 state 文档的各行 → 它的原文记录(见 mixedLineEndingSource);否则 null。 */
@@ -766,7 +786,7 @@ export function CodeEditor({
     //(BDD: src/__tests__/editor-word-wrap-viewport/)
     const scrollTo = anchored?.scrollTo ?? seededScroll ?? (saved ? restoredCodeEditorScroll(saved, layoutKeyRef.current) : undefined);
     const view = new EditorView({
-      state: withMountedMixedSource(anchored?.state ?? restored, value, lineStyle),
+      state: withoutCompletion(withMountedMixedSource(anchored?.state ?? restored, value, lineStyle)),
       parent: containerRef.current,
       ...(scrollTo ? { scrollTo } : {}),
     });

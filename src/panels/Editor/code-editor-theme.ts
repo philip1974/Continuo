@@ -260,6 +260,19 @@ function chromeTheme(dark: boolean): Extension {
         backgroundColor: 'var(--md-surface-container-highest)',
         color: 'var(--md-on-surface)',
       },
+      // 补全源重查期间列表停用:选中项底色不闪成 baseTheme 的 #777 / #444。选择器比 baseTheme 那条(作用域类 + 2 类 + 2 元素 + 属性)
+      // 多一个类:多个编辑器共用的样式表里模块先后可能被重排,同权重时后插入的 baseTheme 规则会胜出
+      '.cm-tooltip.cm-tooltip-autocomplete-disabled > ul > li[aria-selected]': {
+        backgroundColor: 'var(--md-surface-container-highest)',
+      },
+      // 命中字符:加粗 + 列表命中色(VSCode suggest 的 .monaco-highlighted-label .highlight:font-weight bold、
+      // editorSuggestWidget.highlightForeground ← list.highlightForeground;同命令面板 / Quick Open 的 --md-list-highlight),
+      // 不用 baseTheme 的下划线
+      '.cm-completionMatchedText': {
+        textDecoration: 'none',
+        fontWeight: 'bold',
+        color: 'var(--md-list-highlight)',
+      },
     },
     { dark },
   );

@@ -194,6 +194,21 @@ function previewNode(text: string, tabSize: number): HTMLElement {
   return el;
 }
 
+/**
+ * 输入 / 退格时就地同步重算(VSCode 输入时同步更新建议):没有 update / validFor 时 CodeMirror 把本源重置为 pending、等
+ * activateOnTypingDelay 后重查,期间整个列表停用、回车换行而不接受(第 210 轮 B 组 1)。这里不再是缩写时也给一个空结果(不是 null,
+ * null 同样回到 pending),本源保持「有结果」,下一次输入接着就地重算。
+ */
+function updateResult(file: EmmetFileSyntax, emmet: EmmetCore): NonNullable<CompletionResult['update']> {
+  return (_current, _from, _to, context) =>
+    completionResult(context.state, context.pos, file, emmet) ?? {
+      from: context.pos,
+      options: [],
+      filter: false,
+      update: updateResult(file, emmet),
+    };
+}
+
 function completionResult(state: EditorState, pos: number, file: EmmetFileSyntax, emmet: EmmetCore): CompletionResult | null {
   const e = expansionAt(emmet, state, pos, file, 'completion');
   if (!e) return null;
@@ -202,6 +217,7 @@ function completionResult(state: EditorState, pos: number, file: EmmetFileSyntax
     to: e.to,
     // 每次输入都重新提取 / 展开(缩写随输入整体变化,不按前缀过滤)
     filter: false,
+    update: updateResult(file, emmet),
     options: [
       {
         label: e.label,

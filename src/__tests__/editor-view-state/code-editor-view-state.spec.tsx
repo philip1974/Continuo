@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import type { EditorView } from '@codemirror/view';
+import { completionStatus, startCompletion } from '@codemirror/autocomplete';
 
 vi.mock('@/plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -65,6 +66,27 @@ describe('CodeEditor 视图状态按 tab 保留', () => {
     expect(second.view.state.selection.main.head).toBe(7);
     expect(undo(second.view)).toBe(true);
     expect(second.view.state.doc.toString()).toBe(TEXT);
+  });
+
+  // 第 210 轮 B 组 2:卸载时存下的整份 state 含补全状态,切回后旧列表重新弹出、回车直接接受。VSCode 失焦 / 换模型即取消建议。
+  it('补全列表开着时切走再切回 → 列表不再弹出(补全状态不随视图状态保留),光标 / 撤销历史照旧', async () => {
+    // 补全列表 tooltip 定位用(jsdom 没有)
+    Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+    const first = mount(A, 'const alphaBeta = 1;\nal');
+    const end = first.view.state.doc.length;
+    first.view.dispatch({ selection: { anchor: end } });
+    startCompletion(first.view);
+    await vi.waitFor(() => expect(completionStatus(first.view.state)).toBe('active'));
+    first.unmount();
+
+    const second = mount(A, 'const alphaBeta = 1;\nal');
+    expect(completionStatus(second.view.state)).toBeNull();
+    expect(second.view.state.selection.main.head).toBe(end);
+    expect(second.view.dom.querySelector('.cm-tooltip-autocomplete')).toBeNull();
+    // 稍后也不会自行重新弹出(没有遗留的待查询补全源)
+    await new Promise((r) => setTimeout(r, 150));
+    expect(completionStatus(second.view.state)).toBeNull();
   });
 
   it('重挂后输入走新实例的 onChange(复用的状态不残留旧组件的监听)', () => {

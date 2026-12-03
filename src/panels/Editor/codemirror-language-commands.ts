@@ -5,7 +5,8 @@
 //   其它文件没有语言服务 → 按 VSCode 无结果时的文案提示,不再静默。
 // - 重命名 / 快速修复(F2 / ⌘.):本项目没有对应的语言服务功能 → 按 VSCode 无结果时的文案提示。
 // - 下一个问题(F8):跳到下一个诊断(CodeMirror lint 的 nextDiagnostic,⇧⌘M 的面板同源);没有诊断 → 提示。
-// - 触发建议(⌃Space / ⌘I):CodeMirror 补全的 startCompletion(⌃Space 同时仍在补全扩展自带的键表里,同一命令)。
+// - 触发建议(⌃Space / ⌘I):CodeMirror 补全的 startCompletion(⌃Space 同时仍在补全扩展自带的键表里,同一命令;只读视图里两处都不弹,
+//   见 codemirror-basic-setup 的 readOnlyCompletionTriggerGuard 与 codemirror-text-commands 的 WRITABLE_ONLY)。
 //   这两个 CodeMirror 命令按键从 basicSetup 键表里取(@codemirror/lint 不是本项目的直接依赖;autocomplete 后来为 Emmet 片段成了直接依赖,
 //   这里仍沿用取法)。
 // - 扩展 / 收缩选区(VSCode smartSelect,mac ⌃⇧⌘→ / ⌃⇧⌘←):第一次扩展时按光标算出候选序列(子词 → 单词 → 字符串内部 /

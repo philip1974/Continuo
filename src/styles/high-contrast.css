@@ -175,8 +175,9 @@
   text-decoration: underline;
 }
 
-/* ── 列表命中字符(命令面板 / Quick Open 的 <mark>):加下划线,不只靠颜色(同 forced-colors.css)。 */
-:root:is(.hc-black, .hc-light) mark.text-list-highlight {
+/* ── 列表命中字符(命令面板 / Quick Open 的 <mark>、编辑器补全列表):加下划线,不只靠颜色(同 forced-colors.css)。 */
+:root:is(.hc-black, .hc-light) mark.text-list-highlight,
+:root:is(.hc-black, .hc-light) .cm-editor .cm-tooltip .cm-completionMatchedText {
   text-decoration: underline;
 }
 
