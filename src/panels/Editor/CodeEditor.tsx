@@ -636,6 +636,43 @@ export function CodeEditor({
     loadPendingLanguage(view, appliedLangKeyRef.current ?? '');
   };
 
+  // 挂载 effect 的后半段:登记新建的视图,返回卸载清理(为何单独成函数见下方调用处)
+  const attachView = (view: EditorView) => {
+    // 同一文档另一个视图的修改:版本对齐(本视图的文档就是对方修改前的内容)→ 原样套用,不进本组撤销栈(本组撤销只撤本组的输入,
+    // 已有历史按原始修改精确映射);光标 / 选区随之映射,恰在边上的插入并入(同 value 同步)。对不上 → 不套,由 value 同步处理。
+    const receivers = docChangeReceivers.get(tabId) ?? new Map<EditorView, DocChangeReceiver>();
+    docChangeReceivers.set(tabId, receivers);
+    receivers.set(view, (prev, next, changes) => {
+      if (lastSyncedValueRef.current !== prev || changes.length !== view.state.doc.length) return;
+      suppressNextChange.current = true;
+      // 碰到本组栈里重载改动的区段 → 清空本组撤销历史(重载落点有歧义,见 codemirror-undo-history 的 reloadRanges)
+      clearIfReloadTouched(view, changes, () =>
+        view.dispatch({
+          changes,
+          selection: selectionGrowingAtEdges(view.state.selection, changes),
+          annotations: Transaction.addToHistory.of(false),
+        }),
+      );
+      lastSyncedValueRef.current = next;
+    });
+    useEditorStore.getState().registerView(tabId, view, groupId);
+    const unregisterFocus = registerEditorFocus(tabId, () => view.focus(), groupId);
+    // popout 弹出 / 收回只移 DOM:按所在文档重绑 root(创建时面板 DOM 可能已不在主窗,先对齐一次)。
+    const rebindRoot = () => rebindCodeMirrorRoots(view.dom);
+    rebindRoot();
+    const unregisterRoot = registerEditorRootRebind(rebindRoot);
+    return () => {
+      unregisterRoot();
+      unregisterFocus();
+      useEditorStore.getState().unregisterView(tabId, view);
+      receivers.delete(view);
+      if (receivers.size === 0 && docChangeReceivers.get(tabId) === receivers) docChangeReceivers.delete(tabId);
+      clearEditorSelectionStatus(tabId, groupId);
+      view.destroy();
+      viewRef.current = null;
+    };
+  };
+
   // 创建 editor 一次,父用 key={tabId} 强制 remount 切 tab(视图状态经 editor-view-state-cache 按 tab 保留)
   useEffect(() => {
     if (!containerRef.current) return;
@@ -807,43 +844,14 @@ export function CodeEditor({
     }
     viewRef.current = view;
     publishSelectionStatus(view.state);
-    // 同一文档另一个视图的修改:版本对齐(本视图的文档就是对方修改前的内容)→ 原样套用,不进本组撤销栈(本组撤销只撤本组的输入,
-    // 已有历史按原始修改精确映射);光标 / 选区随之映射,恰在边上的插入并入(同 value 同步)。对不上 → 不套,由 value 同步处理。
-    const receivers = docChangeReceivers.get(tabId) ?? new Map<EditorView, DocChangeReceiver>();
-    docChangeReceivers.set(tabId, receivers);
-    receivers.set(view, (prev, next, changes) => {
-      if (lastSyncedValueRef.current !== prev || changes.length !== view.state.doc.length) return;
-      suppressNextChange.current = true;
-      // 碰到本组栈里重载改动的区段 → 清空本组撤销历史(重载落点有歧义,见 codemirror-undo-history 的 reloadRanges)
-      clearIfReloadTouched(view, changes, () =>
-        view.dispatch({
-          changes,
-          selection: selectionGrowingAtEdges(view.state.selection, changes),
-          annotations: Transaction.addToHistory.of(false),
-        }),
-      );
-      lastSyncedValueRef.current = next;
-    });
-    useEditorStore.getState().registerView(tabId, view, groupId);
-    const unregisterFocus = registerEditorFocus(tabId, () => view.focus(), groupId);
-    // popout 弹出 / 收回只移 DOM:按所在文档重绑 root(创建时面板 DOM 可能已不在主窗,先对齐一次)。
-    const rebindRoot = () => rebindCodeMirrorRoots(view.dom);
-    rebindRoot();
-    const unregisterRoot = registerEditorRootRebind(rebindRoot);
+    // 引用 view 的闭包(接收修改 / 聚焦 / 卸载清理)放在 attachView 的作用域里:与上面进了 state.config 的扩展闭包同一作用域的话,
+    // V8 共享闭包上下文 → 扩展闭包都保留 view;状态经视图状态缓存交给新视图后(语言字段仍指旧 state)旧视图连同 DOM 逐个成链留存。
+    // e2e: tests/e2e/editor-view-leak.spec.ts
+    const detach = attachView(view);
     // 恢复的状态与打开时内容的超长行判定不一致(少见)→ 先对齐
     syncLongLineLanguageRef.current(view);
     loadPendingLanguage(view, appliedLangKeyRef.current);
-
-    return () => {
-      unregisterRoot();
-      unregisterFocus();
-      useEditorStore.getState().unregisterView(tabId, view);
-      receivers.delete(view);
-      if (receivers.size === 0 && docChangeReceivers.get(tabId) === receivers) docChangeReceivers.delete(tabId);
-      clearEditorSelectionStatus(tabId, groupId);
-      view.destroy();
-      viewRef.current = null;
-    };
+    return detach;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
