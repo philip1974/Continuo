@@ -103,6 +103,29 @@ describe('断点 gutter 切换', () => {
     ]);
   });
 
+  // 第 181 轮:播报只跟随用户断点集合的真实变化(VSCode 播报跟在 model 真正新增 / 删除之后)
+  it('点击没改变用户断点(请求行被校正走后再点请求行 / 已达 1000 条上限)→ 不播「已添加」', () => {
+    setLocale('en');
+    prepareAnnouncer(document);
+    const spoken = () =>
+      [...document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *')].map((el) => el.textContent ?? '');
+    stopSync = startDebugDecorationSync();
+    const view = createView('/repo/app.js');
+    useDebugStore.setState({
+      userBreakpoints: [{ file: '/repo/app.js', line: 2 }],
+      sessions: new Map([['s1', session([{ file: '/repo/app.js', line: 3, verified: true }])]]),
+    });
+    toggleBreakpointInView(view, 2);
+    expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/repo/app.js', line: 2, enabled: true });
+    useDebugStore.setState({
+      sessions: new Map(),
+      userBreakpoints: Array.from({ length: 1000 }, (_, i) => ({ file: '/repo/other.js', line: i + 1 })),
+    });
+    toggleBreakpointInView(view, 4);
+    expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/repo/app.js', line: 4, enabled: true });
+    expect(spoken()).toEqual([]);
+  });
+
   it('有会话:红点显示会话断点(校正后的行),用户断点不重复显示;点校正后的行 → 删除', () => {
     stopSync = startDebugDecorationSync();
     const view = createView('/repo/app.js');
