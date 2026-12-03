@@ -141,6 +141,11 @@ interface PluginEntry {
    * 停用后清除。插件页据此显示「已在其他窗口安装,等待授权」。
    */
   awaitingGrantElsewhere?: boolean;
+  /**
+   * 本次激活的授权弹窗已弹出、尚未答复:status 仍是登记 / 启用时置的 enabled,但激活未决定(拒绝即转 failed)。
+   * 市场卡片据此不显示「已启用」,插件页该行按「启用中」显示。授权结算后清除。
+   */
+  grantPending?: boolean;
 }
 
 /**
@@ -198,6 +203,8 @@ export interface PluginListItem {
   readonly warning?: PluginWarning;
   /** 别的窗口装的、等待该窗口授权(见 PluginEntry.awaitingGrantElsewhere)。 */
   readonly awaitingGrantElsewhere?: true;
+  /** 授权弹窗未答复(见 PluginEntry.grantPending)。 */
+  readonly grantPending?: true;
   /**
    * 有持久启用意图(见 PluginEntry.enabledIntent):热重载 / 覆盖更新后会重新激活。status 可能是 failed
    *(上次激活或渲染出错)而意图仍在 —— 判断「更新后是否会运行」看它,不看 status。
@@ -1109,6 +1116,7 @@ export class PluginManager {
         error: e.error,
         warning: e.warning,
         ...(e.awaitingGrantElsewhere ? { awaitingGrantElsewhere: true as const } : {}),
+        ...(e.grantPending ? { grantPending: true as const } : {}),
         ...(e.enabledIntent ? { enabledIntent: true as const } : {}),
       };
     }
@@ -1191,12 +1199,21 @@ export class PluginManager {
       this.host.permissionStore &&
       this.host.promptFn
     ) {
-      const auth = await ensureAuthorized(
-        entry.id,
-        requested,
-        this.host.permissionStore,
-        this.host.promptFn,
-      );
+      // 弹窗真正弹出时标记授权待定(已决定过的权限不弹、不标);结算后清除 —— 不单独通知,由随后的状态 / warning
+      // 变化通知(拒绝 → failed;抛错 → activateEntry 落 failed),否则中间一帧会以 enabled 显示「已启用」。
+      const promptFn = this.host.promptFn;
+      let prompted = false;
+      let auth: Awaited<ReturnType<typeof ensureAuthorized>>;
+      try {
+        auth = await ensureAuthorized(entry.id, requested, this.host.permissionStore, (id, perms) => {
+          prompted = true;
+          entry.grantPending = true;
+          this.invalidateListCache();
+          return promptFn(id, perms);
+        });
+      } finally {
+        entry.grantPending = undefined;
+      }
       if (!auth.ok) {
         console.warn(
           `[plugin-manager] ${entry.id} permission denied:`,
@@ -1219,6 +1236,8 @@ export class PluginManager {
             denied: auth.denied.join(', '),
           },
         };
+        this.invalidateListCache();
+      } else if (prompted) {
         this.invalidateListCache();
       }
     }

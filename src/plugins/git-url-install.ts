@@ -4,7 +4,7 @@ import { t } from '@/i18n';
 import { getUserPluginManager } from './PluginManager';
 import { installFromGitLocalized, repoNameFromGitUrl } from './install-from-git';
 import { recordPendingInstall } from './pending-installs-store';
-import { askUpdate, setInstallOpMsg } from './install-ops-store';
+import { askUpdate, setInstallOpMsg, type InstallOpMsg } from './install-ops-store';
 import { isNewerVersion } from '@/marketplace/semver';
 
 export interface GitUrlInstallTexts {
@@ -12,6 +12,12 @@ export interface GitUrlInstallTexts {
   readonly successKey: string;
   /** 安装失败:参数 message(已本地化的原因)。 */
   readonly failureKey: string;
+}
+
+/** 安装 / 更新成功消息的「已安装」断言:带上此刻列表里的版本(覆盖更新热重载登记前仍是旧版本,见 InstallOpMsg.installed)。 */
+export function installedAssertion(data: { readonly id: string; readonly version: string }): NonNullable<InstallOpMsg['installed']> {
+  const from = getUserPluginManager()?.listAll().find((p) => p.id === data.id)?.manifest.version;
+  return { id: data.id, version: data.version, ...(from !== undefined ? { from } : {}) };
 }
 
 /** 在槽位 slot 上从 url 安装;返回是否安装 / 更新成功(成功时表单清空输入)。 */
@@ -44,6 +50,7 @@ export async function runGitUrlInstall(slot: string, url: string, texts: GitUrlI
         setInstallOpMsg(slot, {
           text: t('plugins_tab.install.up_to_date', { name: existing.name, version: existing.version }),
           isError: false,
+          installed: { id: existing.id, version: existing.version },
         });
         return false;
       }
@@ -58,6 +65,7 @@ export async function runGitUrlInstall(slot: string, url: string, texts: GitUrlI
         setInstallOpMsg(slot, {
           text: t('plugins_tab.install.newer_installed', { name: existing.name, installed, version: existing.version }),
           isError: false,
+          installed: { id: existing.id, version: installed },
         });
         return false;
       }
@@ -96,6 +104,11 @@ export async function runGitUrlInstall(slot: string, url: string, texts: GitUrlI
     : reactivates
       ? 'plugins_tab.install.updated'
       : 'plugins_tab.install.updated_not_running';
-  setInstallOpMsg(slot, { text: t(key, { name: r.data.name, version: r.data.version }), isError: false, pluginId: r.data.id });
+  setInstallOpMsg(slot, {
+    text: t(key, { name: r.data.name, version: r.data.version }),
+    isError: false,
+    pluginId: r.data.id,
+    installed: installedAssertion(r.data),
+  });
   return true;
 }

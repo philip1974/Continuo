@@ -77,7 +77,7 @@ describe('市场卡片安装', () => {
 
     setList([listItem('a', 'failed', { code: 'PERMISSION_DENIED', message: 'fs', params: { perms: 'fs' } })]);
     const alert = Array.from(container.querySelectorAll('[role=alert]')).find((n) =>
-      (n.textContent ?? '').includes('所需权限已被拒绝：fs'),
+      (n.textContent ?? '').includes('所需权限已被拒绝：文件系统'),
     );
     expect(alert).toBeTruthy();
     expect(container.textContent).not.toContain('已启用');
@@ -91,6 +91,70 @@ describe('市场卡片安装', () => {
   });
 });
 
+describe('结果消息随安装状态失效', () => {
+  const clickInstall = async (container: HTMLElement) => {
+    await waitFor(() => expect(container.textContent).toContain('A'));
+    fireEvent.click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === '安装')!);
+  };
+
+  it('卡片:卸载(含其它窗口卸载)后不再显示「已安装 A v1.0.0」,按钮回到「安装」', async () => {
+    installApi(vi.fn().mockResolvedValue({ ok: true, data: { id: 'a', name: 'A', version: '1.0.0' } }));
+    const { container } = render(<MarketplaceTab />);
+    await clickInstall(container);
+    await waitFor(() => expect(container.textContent).toContain('已安装 A v1.0.0'));
+    setList([listItem('a', 'enabled')]);
+    expect(container.textContent).toContain('已安装 A v1.0.0');
+    setList([]);
+    expect(container.textContent).not.toContain('已安装 A v1.0.0');
+    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === '安装')).toBe(true);
+  });
+
+  it('卡片:已装版本变了(别处更新)→ 旧的「已安装 A v1.0.0」不再显示', async () => {
+    installApi(vi.fn().mockResolvedValue({ ok: true, data: { id: 'a', name: 'A', version: '1.0.0' } }));
+    const { container } = render(<MarketplaceTab />);
+    await clickInstall(container);
+    await waitFor(() => expect(container.textContent).toContain('已安装 A v1.0.0'));
+    setList([{ ...listItem('a', 'enabled'), manifest: { id: 'a', name: 'A', version: '2.0.0' } }]);
+    expect(container.textContent).not.toContain('已安装 A v1.0.0');
+  });
+
+  it('卡片:失败消息不随列表变化清除', async () => {
+    installApi(vi.fn().mockResolvedValue({ ok: false, code: 'GIT_CLONE_FAILED', message: 'boom' }));
+    const { container } = render(<MarketplaceTab />);
+    await clickInstall(container);
+    await waitFor(() => expect(container.textContent).toContain('boom'));
+    setList([]);
+    expect(container.textContent).toContain('boom');
+  });
+
+  it('Git URL 段:卸载后不再显示「已安装 P v0.1.0」', async () => {
+    installApi(vi.fn().mockResolvedValue({ ok: true, data: { id: 'p', name: 'P', version: '0.1.0' } }));
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('从 Git URL 安装'));
+    const input = container.querySelector('input[placeholder^="https"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'https://github.com/x/p.git' } });
+    fireEvent.click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === '安装插件')!);
+    await waitFor(() => expect(container.textContent).toContain('已安装 P v0.1.0'));
+    setList([{ ...listItem('p', 'enabled'), manifest: { id: 'p', name: 'P', version: '0.1.0' } }]);
+    expect(container.textContent).toContain('已安装 P v0.1.0');
+    expect(container.textContent).toContain('已启用');
+    setList([]);
+    expect(container.textContent).not.toContain('已安装 P v0.1.0');
+  });
+});
+
+describe('授权待定', () => {
+  it('授权弹窗未答复(grantPending)时卡片不显示 / 播报「已启用」;答复后照实时状态显示', async () => {
+    installApi(vi.fn());
+    setList([{ ...listItem('a', 'enabled'), grantPending: true }]);
+    const { container } = render(<MarketplaceTab />);
+    await waitFor(() => expect(container.textContent).toContain('A'));
+    expect(container.textContent).not.toContain('已启用');
+    setList([listItem('a', 'enabled')]);
+    expect(container.textContent).toContain('已启用');
+  });
+});
+
 describe('Git URL 段安装', () => {
   it('成功文案只写「已安装 P v0.1.0」,随后显示所装插件的实时状态', async () => {
     installApi(vi.fn().mockResolvedValue({ ok: true, data: { id: 'p', name: 'P', version: '0.1.0' } }));
@@ -101,9 +165,11 @@ describe('Git URL 段安装', () => {
     fireEvent.click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === '安装插件')!);
     await waitFor(() => expect(container.textContent).toContain('已安装 P v0.1.0'));
     expect(container.textContent).not.toContain('已启用');
-    setList([listItem('p', 'failed', { code: 'EXCEPTION', message: 'kaput' })]);
+    // 列表里登记的是刚装的版本(0.1.0)。
+    const manifest = { id: 'p', name: 'P', version: '0.1.0' };
+    setList([{ ...listItem('p', 'failed', { code: 'EXCEPTION', message: 'kaput' }), manifest }]);
     expect(container.textContent).toContain('激活失败：kaput');
-    setList([listItem('p', 'enabled')]);
+    setList([{ ...listItem('p', 'enabled'), manifest }]);
     expect(container.textContent).toContain('已启用');
   });
 });

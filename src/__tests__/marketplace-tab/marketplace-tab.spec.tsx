@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fireEvent, render, cleanup, waitFor, act } from '@testing-library/react';
+import { fireEvent, render, cleanup, waitFor, act, within } from '@testing-library/react';
 
 vi.mock('../../marketplace/fetcher', () => ({
   MARKETPLACE_NETWORK: 'MARKETPLACE_NETWORK',
@@ -1527,6 +1527,12 @@ describe('MarketplaceTab — 评论刷新失败反馈', () => {
     // 单条两处带 aria-label 的星级 span(此前仅聚合 1 处)。
     const starSpans = container.querySelectorAll('.text-rating[aria-label]');
     expect(starSpans.length).toBeGreaterThanOrEqual(2);
+    // 无 role 的 span 上 aria-label 不构成可访问名(generic 禁用命名)→ 须 role=img(同 PluginRenderBoundary 错误图标)。
+    const view = within(container);
+    expect(view.getByRole('img', { name: '5 星' }).textContent).toBe('★★★★★');
+    // 聚合评分在展开按钮内:按钮可访问名含星级名称而非一串星号。
+    expect(view.getByRole('img', { name: '5.0 星' }).closest('button')?.getAttribute('aria-expanded')).toBe('true');
+    expect(view.getByRole('button', { name: /^5\.0 星/ }).getAttribute('aria-expanded')).toBe('true');
   });
 
   // a11y(A83,A79 同族):多条 review 的 GitHub 外链须靠作者上下文区分(否则全是 open_in_github)。

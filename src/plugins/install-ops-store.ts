@@ -18,6 +18,23 @@ export interface InstallOpBusy {
 /** 结果消息;pluginId:安装 / 更新成功的插件(其后显示它的实时启用状态)。 */
 export interface InstallOpMsg extends ResultMsg {
   readonly pluginId?: string;
+  /**
+   * 消息断言「该插件此版本已安装」(安装 / 更新成功、已是最新):该插件不再已安装(含其它窗口卸载)或版本变了即不显示 ——
+   * 否则卡片按钮已回到「安装」,文字仍「已安装 X vN」。失败消息不带,照旧保留。
+   * from:写消息时列表里的版本(覆盖更新后 watcher 热重载登记新版本之前,列表仍是旧版本,不算变化)。
+   */
+  readonly installed?: { readonly id: string; readonly version: string; readonly from?: string };
+}
+
+/** 按当前已装版本(未安装为 undefined)过滤失效的结果消息;未失效原样返回(同一对象,ResultMessage 不重播)。 */
+export function liveInstallOpMsg(
+  msg: InstallOpMsg | null,
+  installedVersion: (id: string) => string | undefined,
+): InstallOpMsg | null {
+  const installed = msg?.installed;
+  if (!installed) return msg;
+  const now = installedVersion(installed.id);
+  return now !== undefined && (now === installed.version || now === installed.from) ? msg : null;
 }
 
 export interface UpdatePrompt {

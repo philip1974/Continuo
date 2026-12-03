@@ -15,12 +15,13 @@ import type { PluginListItem } from '../PluginManager';
 import type { PermissionKey } from '../permissions';
 import { useLocale, useT } from '@/i18n';
 import { localizeThrown } from '@/lib/localize-error';
-import { localizePluginError } from '../plugin-error-text';
+import { localizePluginError, localizePluginWarning } from '../plugin-error-text';
 import { GitUrlInstallForm } from '@/plugins/GitUrlInstallForm';
 import { useCloseWhenGone } from '@/lib/use-close-when-gone';
 import { ResultMessage } from '@/lib/result-message';
 import { runGitUrlInstall } from '@/plugins/git-url-install';
 import {
+  liveInstallOpMsg,
   runPluginLifecycleOp,
   setInstallOpMsg,
   useInstallOps,
@@ -275,11 +276,15 @@ function UserPluginsSection() {
   const mgr = getUserPluginManager();
   // a11y(A42):结果消息带严重度 → 渲染时按语义选 live region(成功 status/polite,失败 alert)。
   // 存在会话级 install-ops-store(本段 Git 安装槽位):安装进行中切到别的设置页,回来仍能看到结果。
-  const installMsg = useInstallOps((s) => s.msgs.get(PLUGINS_TAB_GIT_SLOT) ?? null);
   const setInstallMsg = (msg: InstallOpMsg | null) => setInstallOpMsg(PLUGINS_TAB_GIT_SLOT, msg);
   // 已安装、待重启后才进列表的插件(按 id;连续安装多个时各占一行)。与市场共用会话级 store(切页不丢、
   // 市场装的这里也显示);落地摘除在 store 层。渲染时仍按列表过滤,兜住落地到摘除之间的一帧。
   const pendingInstalls = usePendingInstalls((s) => s.byId);
+  // 「已安装 / 已是最新」在该插件被卸载(含其它窗口)或版本变了后不再显示(见 InstallOpMsg.installed)。
+  const installMsg = liveInstallOpMsg(
+    useInstallOps((s) => s.msgs.get(PLUGINS_TAB_GIT_SLOT) ?? null),
+    (id) => plugins.find((p) => p.id === id)?.manifest.version ?? pendingInstalls.get(id)?.version,
+  );
   const pendingRows = [...pendingInstalls.values()].filter((p) => !hasPluginId(plugins, p.id));
   const [uninstallTarget, setUninstallTarget] = useState<PluginListItem | null>(null);
   const [permEditTarget, setPermEditTarget] = useState<PluginListItem | null>(null);
@@ -535,7 +540,7 @@ function UserPluginsSection() {
                   <div data-plugin-warning="" className="mt-1 text-2xs text-warning">
                     {/* a11y(A84,A73 同族装饰符号):⚠ 是纯视觉装饰,严重度由文本表达 →
                         aria-hidden,否则读成"warning sign …"噪声。 */}
-                    <span aria-hidden="true">⚠</span> {t(p.warning.code, p.warning.params)}
+                    <span aria-hidden="true">⚠</span> {localizePluginWarning(p.warning)}
                   </div>
                 )}
                 {p.awaitingGrantElsewhere && (
@@ -548,7 +553,8 @@ function UserPluginsSection() {
               {(() => {
                 // 该插件有操作在途:整行按钮 aria-disabled(不用原生 disabled —— 焦点留在按钮上,不掉到 body;重复点击由
                 // runPluginLifecycleOp 的同步闸门挡掉),进行中的那个按钮显示「…中」并标 aria-busy。
-                const busy = lifecycleBusy.get(p.id) ?? null;
+                // 授权弹窗未答复(安装后热激活 / 启动时激活弹出的授权):与用户点「启用」等授权时同一表现(启用中、整行不可用)。
+                const busy = lifecycleBusy.get(p.id) ?? (p.grantPending ? 'enable' : null);
                 const rowBusy = busy !== null;
                 const label = (kinds: readonly PluginLifecycleKind[], idle: string) =>
                   busy !== null && kinds.includes(busy) ? busyLabel(busy) : idle;

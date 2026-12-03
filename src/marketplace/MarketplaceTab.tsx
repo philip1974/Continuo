@@ -27,8 +27,8 @@ import { MARKETPLACE_REPO_SLUG } from '../../electron/shared/marketplace-channel
 import { ResultMessage, type ResultMsg } from '@/lib/result-message';
 import { useAnnounceText } from '@/lib/use-announce-text';
 import { installFromGitLocalized } from '@/plugins/install-from-git';
-import { runGitUrlInstall } from '@/plugins/git-url-install';
-import { runInstallOp, setInstallOpMsg, useInstallOps, type InstallOpKind } from '@/plugins/install-ops-store';
+import { installedAssertion, runGitUrlInstall } from '@/plugins/git-url-install';
+import { liveInstallOpMsg, runInstallOp, setInstallOpMsg, useInstallOps, type InstallOpKind } from '@/plugins/install-ops-store';
 
 /** 项目维护者(角标用),hard-coded. */
 const MAINTAINERS: ReadonlySet<string> = new Set(['philip1974']);
@@ -104,7 +104,8 @@ function useInstalledPlugins(): ReadonlyMap<string, PluginListItem> {
  */
 function PluginStateNote({ plugin }: { readonly plugin: PluginListItem | undefined }) {
   const t = useT();
-  if (!plugin) return null;
+  // 授权弹窗未答复:激活尚未决定,不显示 / 播报「已启用」(拒绝后会翻成失败)。
+  if (!plugin || plugin.grantPending) return null;
   if (plugin.status === 'failed' && plugin.error) {
     return (
       <div role="alert" data-code={plugin.error.code} className="mt-1 text-2xs text-error">
@@ -331,7 +332,11 @@ export function MarketplaceTab() {
               });
         // 已在列表(更新 / 覆盖重装)不记待重启,见 recordPendingInstall。
         if (r.ok) recordPendingInstall(r.data);
-        setInstallOpMsg(cardMsgKey(entry.id), { text: msg, isError: !r.ok && !alreadyInstalled });
+        setInstallOpMsg(cardMsgKey(entry.id), {
+          text: msg,
+          isError: !r.ok && !alreadyInstalled,
+          ...(r.ok ? { installed: installedAssertion(r.data) } : {}),
+        });
         return r.ok;
       })) === true,
     [],
@@ -636,7 +641,11 @@ export function MarketplaceTab() {
               updateAvailable={updateByPid.get(entry.id) ?? null}
               busyKind={cardBusy?.target === entry.id ? cardBusy.kind : null}
               installDisabled={cardBusy !== null && cardBusy.target !== entry.id}
-              message={installMsgs.get(cardMsgKey(entry.id)) ?? null}
+              // 已安装 / 更新成功的消息在插件不再已安装(含其它窗口卸载)或版本变了时不显示(见 InstallOpMsg.installed)。
+              message={liveInstallOpMsg(
+                installMsgs.get(cardMsgKey(entry.id)) ?? null,
+                (id) => installed.get(id)?.manifest.version ?? pending.get(id)?.version,
+              )}
               plugin={installed.get(entry.id)}
               rating={reviewsByPid.get(entry.id) ?? null}
               onInstall={onInstall}
@@ -673,10 +682,15 @@ function installFromMarketplaceGitUrl(url: string): Promise<boolean> {
 function GitUrlInstallSection() {
   const t = useT();
   // a11y(A43,A42 同族):结果消息带严重度 → 渲染时按语义选 live region(成功 status/失败 alert)。会话级 store,切页不丢。
-  const msg = useInstallOps((s) => s.msgs.get(GIT_URL_SLOT) ?? null);
+  const plugins = useUserPluginList();
+  const pending = usePendingInstalls((s) => s.byId);
+  // 已安装 / 更新成功的消息在插件不再已安装(含其它窗口卸载)或版本变了时不显示(见 InstallOpMsg.installed)。
+  const msg = liveInstallOpMsg(
+    useInstallOps((s) => s.msgs.get(GIT_URL_SLOT) ?? null),
+    (id) => plugins.find((p) => p.id === id)?.manifest.version ?? pending.get(id)?.version,
+  );
   // 最近一次成功安装 / 更新的插件:其后显示它的实时启用结果(PluginStateNote)。
   const installedId = msg?.pluginId ?? null;
-  const plugins = useUserPluginList();
 
   return (
     <section className="mt-6 border-t border-line/30 pt-6">
@@ -1009,6 +1023,8 @@ function RatingRow({
         >
           <span
             className="text-rating"
+            // a11y:无 role 的 span 上 aria-label 不构成可访问名 → role=img(同 PluginRenderBoundary 错误图标)。
+            role="img"
             aria-label={t('marketplace.reviews.stars_aria', { avg: rating.avg.toFixed(1) })}
           >
             {renderStars(rating.avg)}
@@ -1167,7 +1183,8 @@ function ReviewItem({ review: r, nowMs }: { review: Review; nowMs: number }) {
           <span
             className="text-rating"
             // a11y(A38,A37 同族 + 镜像聚合评分):星级是纯视觉符号 ★/☆,须给 AT 可访问名,
-            // 否则只听到一串星号。复用聚合评分同款 stars_aria 模式。
+            // 否则只听到一串星号。复用聚合评分同款 stars_aria 模式;role=img 才使 aria-label 生效(span 无 role 时被忽略)。
+            role="img"
             aria-label={t('marketplace.reviews.stars_aria', {
               avg: String(r.rating),
             })}

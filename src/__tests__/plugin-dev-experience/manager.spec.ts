@@ -340,7 +340,8 @@ describe('激活期抛出的权限错误:插件行 / 通知与命令路径同一
     await mgr.init();
     const error = mgr.listAll()[0]!.error!;
     expect(error).toMatchObject({ code: 'PERMISSION_DENIED', params: { perms: 'fs, network' } });
-    expect(localizePluginError(error)).toBe('Required permissions denied: fs, network');
+    // manager 存原始键;显示端换成本地化名称并按语言连接。
+    expect(localizePluginError(error)).toBe('Required permissions denied: File system and Network access');
   });
 });
 

@@ -12,7 +12,7 @@ vi.mock('../../plugins/PluginManager', async () => {
 
 import { setLocale } from '@/i18n/translate';
 import { notify } from '../../notifications/notify';
-import { localizePluginError } from '../../plugins/plugin-error-text';
+import { localizePluginError, localizePluginWarning } from '../../plugins/plugin-error-text';
 import { PluginFailureNotifier } from '../../plugins/PluginFailureNotifier';
 import { notifyUserPluginListChanged } from '../plugins-tab-content/fake-user-plugin-manager';
 
@@ -32,7 +32,7 @@ afterEach(() => {
 
 describe('localizePluginError', () => {
   it.each([
-    [{ code: 'PERMISSION_DENIED', message: 'fs, network', params: { perms: 'fs, network' } }, 'Required permissions denied: fs, network', '所需权限已被拒绝：fs, network'],
+    [{ code: 'PERMISSION_DENIED', message: 'fs, network', params: { perms: 'fs, network' } }, 'Required permissions denied: File system and Network access', '所需权限已被拒绝：文件系统和网络访问'],
     [{ code: 'IMPORT_FAILED', message: 'SyntaxError' }, 'Failed to load the plugin entry: SyntaxError', '插件入口加载失败：SyntaxError'],
     [{ code: 'RENDER_FAILED', message: 'boom' }, 'UI failed to render: boom', '界面渲染出错：boom'],
     [{ code: 'EXCEPTION', message: 'kaput' }, 'Activation failed: kaput', '激活失败：kaput'],
@@ -42,6 +42,29 @@ describe('localizePluginError', () => {
     expect(localizePluginError(error)).toBe(en);
     setLocale('zh');
     expect(localizePluginError(error)).toBe(zh);
+  });
+});
+
+describe('权限被拒 / 部分授权:权限用授权弹窗同款本地化名称,按界面语言连接(不显示内部键名)', () => {
+  it.each([
+    ['en', 'Required permissions denied: File system, Network access, and Run shell commands', 'Partial grant — granted: File system and Network access; not granted: Register MCP tools'],
+    ['zh', '所需权限已被拒绝：文件系统、网络访问和执行 shell 命令', '部分授权：已授 文件系统和网络访问；未授 注册 MCP 工具'],
+    ['ko', '필요한 권한이 거부됨: 파일 시스템, 네트워크 액세스 및 Shell 명령 실행', '부분 승인 — 허용: 파일 시스템 및 네트워크 액세스; 미허용: MCP 도구 등록'],
+  ] as const)('%s', (locale, denied, partial) => {
+    setLocale(locale);
+    expect(localizePluginError({ code: 'PERMISSION_DENIED', message: 'fs, network, shell', params: { perms: 'fs, network, shell' } })).toBe(denied);
+    expect(
+      localizePluginWarning({ code: 'plugins_tab.warning.partial_grant', params: { granted: 'fs, network', denied: 'mcp-tools' } }),
+    ).toBe(partial);
+  });
+
+  it('未知权限键原样保留;其它 warning 照 catalog 插值', () => {
+    expect(localizePluginError({ code: 'PERMISSION_DENIED', message: 'x', params: { perms: 'fs, future-perm' } })).toBe(
+      'Required permissions denied: File system and future-perm',
+    );
+    expect(localizePluginWarning({ code: 'plugins_tab.warning.partial_grant', params: { granted: 'fs', denied: 'constructor' } })).toBe(
+      'Partial grant — granted: File system; not granted: constructor',
+    );
   });
 });
 

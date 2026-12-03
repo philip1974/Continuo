@@ -559,7 +559,7 @@ describe('PluginsTabContent — 第三方插件:列表渲染', () => {
     getMgr.mockReturnValue(fakeMgr);
     const { container } = render(<PluginsTabContent />);
     expect(container.textContent).not.toContain('PERMISSION_DENIED');
-    expect(container.textContent).toContain('所需权限已被拒绝：fs, network');
+    expect(container.textContent).toContain('所需权限已被拒绝：文件系统和网络访问');
   });
 
   it('manifest.permissions 非空 + permStore 存在 → 显「权限」按钮', () => {
@@ -678,9 +678,8 @@ describe('PluginsTabContent — 第三方插件:列表渲染', () => {
     getMgr.mockReturnValue(fakeMgr);
     const { container } = render(<PluginsTabContent />);
     // zh catalog: '部分授权:已授 {granted};未授 {denied}'
-    expect(container.textContent).toContain('部分授权');
-    expect(container.textContent).toContain('fs');
-    expect(container.textContent).toContain('network');
+    // 权限用授权弹窗同款本地化名称,不显示内部键名。
+    expect(container.textContent).toContain('部分授权：已授 文件系统；未授 网络访问');
   });
 
   // i18n(I3):locale=en 时 partial-grant warning 用英文 catalog,不泄漏中文(manager 不再拼中文)。
@@ -892,6 +891,28 @@ describe('PluginsTabContent — Git URL 安装', () => {
     expect(input.value).toBe('');
     // a11y(A42):安装成功结果须经常驻播报区 polite 主动播报(见 result-message)。
     expect(announcedTexts('polite').some((s) => s.includes('已安装 Plugin X'))).toBe(true);
+  });
+
+  it('安装成功后该插件被卸载(如其它窗口)→ 不再显示「已安装 Plugin X v1.0.0」', async () => {
+    let list: PluginListItem[] = [];
+    getMgr.mockReturnValue({ listAll: () => list });
+    installPluginsApi(vi.fn().mockResolvedValue({ ok: true, data: { id: 'p.x', name: 'Plugin X', version: '1.0.0' } }));
+    const { container } = render(<PluginsTabContent />);
+    fireEvent.change(container.querySelector('input') as HTMLInputElement, {
+      target: { value: 'https://github.com/me/plugin.git' },
+    });
+    fireEvent.click(Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === '安装')!);
+    await waitFor(() => expect(container.textContent).toContain('已安装 Plugin X v1.0.0'));
+    act(() => {
+      list = [plugin({ id: 'p.x', status: 'enabled', manifest: { version: '1.0.0' } as never })];
+      notifyUserPluginListChanged();
+    });
+    expect(container.textContent).toContain('已安装 Plugin X v1.0.0');
+    act(() => {
+      list = [];
+      notifyUserPluginListChanged();
+    });
+    expect(container.textContent).not.toContain('已安装 Plugin X v1.0.0');
   });
 
   // 落地(进入插件列表)即从待重启记录摘除(pending-installs-store 订阅列表变化执行 pruneLandedPendingMap):只过滤不摘除时,卸载后过滤重新成立,
@@ -1675,6 +1696,27 @@ describe('PluginsTabContent — 生命周期操作进行中', () => {
     expect(enable).toHaveBeenCalledTimes(1);
     await act(async () => finish());
     await waitFor(() => expect(byText(container, '禁用')?.getAttribute('aria-disabled')).toBe('false'));
+  });
+
+  it('授权弹窗未答复(grantPending,安装后热激活等):同「启用中」表现,不显示可点的「禁用」;答复后恢复', async () => {
+    installPluginsApi(vi.fn());
+    let pendingGrant = true;
+    const disable = vi.fn();
+    getMgr.mockReturnValue({
+      listAll: () => [plugin({ id: 'a', status: 'enabled', ...(pendingGrant ? { grantPending: true as const } : {}) })],
+      disable,
+    } satisfies FakeManager);
+    const { container } = render(<PluginsTabContent />);
+    const busyBtn = byText(container, '启用中…')!;
+    expect(busyBtn.getAttribute('aria-busy')).toBe('true');
+    expect(busyBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(byText(container, '禁用')).toBeUndefined();
+    act(() => {
+      pendingGrant = false;
+      notifyUserPluginListChanged();
+    });
+    expect(byText(container, '禁用')?.getAttribute('aria-disabled')).toBe('false');
+    expect(disable).not.toHaveBeenCalled();
   });
 
   it('插件已不在(PLUGIN_NOT_FOUND)→ 本地化文案,不显示英文原文', async () => {

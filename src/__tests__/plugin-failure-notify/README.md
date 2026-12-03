@@ -13,7 +13,9 @@ Continuo 的 `notify` 不支持通知内按钮 → 文案里指引「可在「�
 ## 行为契约
 
 - `localizePluginError({ code, message })`(`src/plugins/plugin-error-text.ts`)—— 插件行、通知、市场卡片共用:
-  - `PERMISSION_DENIED` → 「所需权限已被拒绝:{perms}」(message 即被拒权限列表);
+  - `PERMISSION_DENIED` → 「所需权限已被拒绝:{perms}」(params.perms 是 manager 存的原始权限键,以 `, ` 连接;显示时换成
+    授权弹窗同款本地化名称 `PERM_LABEL_KEYS`,按界面语言 `Intl.ListFormat` conjunction 连接,如「文件系统和网络访问」;未知键原样);
+  - `localizePluginWarning`:部分授权 `plugins_tab.warning.partial_grant` 的 granted / denied 同上本地化;其它 warning 照 catalog 插值;
   - `IMPORT_FAILED` → 「插件入口加载失败:{message}」;`RENDER_FAILED` → 「界面渲染出错:{message}」;
   - `errors.<CODE>` 已收录(如 `NO_DEFAULT_EXPORT`、插件抛的 `FS_DENIED`)→ 该本地化文案;
   - 其余(`EXCEPTION` 等)→ 「激活失败:{message}」。不再出现 `CODE: message`。

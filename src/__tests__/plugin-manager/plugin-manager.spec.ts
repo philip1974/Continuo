@@ -1071,6 +1071,43 @@ describe('权限门 ensureAuthorized 集成', () => {
   });
 
   it.each([
+    ['拒绝', [] as string[], 'failed'],
+    ['授予', ['fs'], 'enabled'],
+  ] as const)('授权弹窗未答复期间列表项带 grantPending(不能据 enabled 显示「已启用」);%s后清除并通知', async (_l, answer, final) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let answerPrompt!: (granted: readonly string[]) => void;
+    const state: MockHostState = {
+      dirs: [{ id: 'a', manifestText: manifestText('a', { permissions: ['fs'] }), moduleUrl: 'mod://a' }],
+      enabled: new Set(['a']),
+      modules: new Map([['mod://a', { default: GoodPlugin }]]),
+      enabledWritten: new Set(),
+    };
+    const host: ManagerHost = {
+      ...makeHost(state),
+      permissionStore: new InMemoryPermissionStore(),
+      promptFn: (() => new Promise((resolve) => (answerPrompt = resolve))) as never,
+    };
+    const mgr = new PluginManager(fakeApp, host);
+    const seen: Array<{ status: string; grantPending?: true }> = [];
+    mgr.subscribe(() => {
+      const item = mgr.listAll()[0];
+      if (item) seen.push({ status: item.status, ...(item.grantPending ? { grantPending: true as const } : {}) });
+    });
+    const init = mgr.init();
+    await vi.waitFor(() => expect(answerPrompt).toBeDefined());
+    expect(mgr.listAll()[0]).toMatchObject({ status: 'enabled', grantPending: true });
+    answerPrompt(answer);
+    await init;
+    expect(mgr.listAll()[0]!.status).toBe(final);
+    expect(mgr.listAll()[0]!.grantPending).toBeUndefined();
+    // 结算后的通知里不出现「enabled 且无 grantPending」的中间态(拒绝时直接 failed)。
+    const afterPending = seen.slice(seen.findIndex((s) => s.grantPending) + 1);
+    expect(afterPending.length).toBeGreaterThan(0);
+    if (final === 'failed') expect(afterPending.every((s) => s.status === 'failed')).toBe(true);
+    warn.mockRestore();
+  });
+
+  it.each([
     ['模块加载失败', new Map<string, { default: typeof Plugin }>()],
     ['onload 抛错', new Map([['mod://a', { default: FailingOnloadPlugin }]])],
   ])('partial grant 后激活失败(%s)→ status=failed,不残留「部分授权」warning', async (_label, modules) => {

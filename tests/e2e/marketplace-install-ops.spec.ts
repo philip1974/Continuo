@@ -91,7 +91,15 @@ async function stubRemote(app: ElectronApplication, delayMs: number): Promise<vo
           if (!input.overwrite && fs.existsSync(dir)) {
             return { ok: false, code: 'EEXIST', message: 'exists', details: { id, name, version } };
           }
-          fs.writeFileSync(`${dir}/manifest.json`, JSON.stringify({ id, name, version }));
+          // 全新安装(目录不在)时建目录并同 main 记为启用;__mioPerms:写进 manifest 的权限声明(授权弹窗用例)。
+          if (!input.overwrite) {
+            fs.mkdirSync(dir, { recursive: true });
+            const enabledFile = `${ud}/plugins/_enabled.json`;
+            const enabled = JSON.parse(fs.readFileSync(enabledFile, 'utf8')) as string[];
+            if (!enabled.includes(id)) fs.writeFileSync(enabledFile, JSON.stringify([...enabled, id]));
+          }
+          const permissions = (globalThis as unknown as { __mioPerms?: string[] }).__mioPerms;
+          fs.writeFileSync(`${dir}/manifest.json`, JSON.stringify({ id, name, version, ...(permissions ? { permissions } : {}) }));
           fs.writeFileSync(`${dir}/main.js`, main);
           return { ok: true, data: { id, name, version } };
         },
@@ -219,6 +227,66 @@ test('插件页 Git URL 的覆盖确认待答期间在市场卡片把插件更�
       { url: OLD_GIT_URL, overwrite: false, expectedId: null },
     ]);
     expect(JSON.parse(readFileSync(path.join(ud, 'plugins', ID, 'manifest.json'), 'utf8')).version).toBe('1.1.0');
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+const CARD_INSTALL = new RegExp(`^(安装|Install|설치) — ${NAME}$`);
+const INSTALLED_MSG = /(已安装 E2E Fixture Alpha v1\.1\.0|Installed E2E Fixture Alpha v1\.1\.0|E2E Fixture Alpha v1\.1\.0 설치됨)/;
+const STATE_ENABLED = /^(已启用|Enabled|활성화됨)$/;
+
+/** 未安装 alpha 启动(beforeEach 预装的删掉)。 */
+async function launchWithoutAlpha(): Promise<{ app: ElectronApplication; win: Page }> {
+  rmSync(path.join(ud, 'plugins', ID), { recursive: true, force: true });
+  writeFileSync(path.join(ud, 'plugins', '_enabled.json'), '[]');
+  return launch(0);
+}
+
+test('市场卡片安装后在插件页卸载,回到市场:卡片回到「安装」,不再显示「已安装 … v1.1.0」', async () => {
+  test.setTimeout(90_000);
+  const { app, win } = await launchWithoutAlpha();
+  try {
+    await openSettingsTab(win, MARKETPLACE_TAB);
+    await win.getByRole('button', { name: CARD_INSTALL }).click({ timeout: 20_000 });
+    await expect(win.locator('#root').getByText(INSTALLED_MSG)).toBeVisible({ timeout: 20_000 });
+    await expect(win.locator('[data-alpha-sb="v2"]')).toHaveCount(1, { timeout: 20_000 });
+
+    await navTab(win, PLUGINS_TAB);
+    const section = win.locator('[data-plugins-section="user"]');
+    await section.locator(`[data-plugin-uninstall="${ID}"]`).click({ timeout: 15_000 });
+    await win.locator('.wm-modal-content').getByRole('button', { name: /^(卸载|Uninstall|제거)$/ }).click();
+    await expect(section.locator(`[data-plugin-uninstall="${ID}"]`)).toHaveCount(0, { timeout: 15_000 });
+
+    await navTab(win, MARKETPLACE_TAB);
+    await expect(win.getByRole('button', { name: CARD_INSTALL })).toBeVisible({ timeout: 15_000 });
+    await expect(win.locator('#root')).not.toContainText(INSTALLED_MSG);
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+test('安装需要权限的插件:授权弹窗未答复时卡片不显示「已启用」,授权后显示', async () => {
+  test.setTimeout(90_000);
+  const { app, win } = await launchWithoutAlpha();
+  try {
+    await app.evaluate(() => {
+      (globalThis as unknown as { __mioPerms?: string[] }).__mioPerms = ['fs'];
+    });
+    await openSettingsTab(win, MARKETPLACE_TAB);
+    await win.getByRole('button', { name: CARD_INSTALL }).click({ timeout: 20_000 });
+    const dialog = win.locator('.wm-modal-content');
+    const grant = dialog.getByRole('button', { name: /^(授权选中|Grant selected|선택 허용)/ });
+    await expect(grant).toBeVisible({ timeout: 20_000 });
+    await expect(win.locator('#root').getByText(INSTALLED_MSG)).toBeVisible();
+    // 插件已登记进列表(卡片按钮为「已安装」)、激活停在授权上。
+    await win.waitForTimeout(1000);
+    await expect(win.locator('#root').getByText(STATE_ENABLED)).toHaveCount(0);
+
+    await grant.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(win.locator('#root').getByText(STATE_ENABLED)).toBeVisible({ timeout: 15_000 });
+    await expect(win.locator('[data-alpha-sb="v2"]')).toHaveCount(1, { timeout: 20_000 });
   } finally {
     await closeDiscardingUnsaved(app);
   }
