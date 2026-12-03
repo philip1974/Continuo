@@ -276,6 +276,23 @@ describe('renderer:按焦点分派', () => {
     }
   });
 
+  it('全选:Markdown 只读预览(ProseMirror 不可编辑)聚焦 → 只选中预览内容,不做原生整页全选', async () => {
+    const pm = document.createElement('div');
+    pm.className = 'ProseMirror';
+    pm.setAttribute('contenteditable', 'false');
+    pm.tabIndex = 0;
+    pm.innerHTML = '<p>preview text</p>';
+    const outside = document.createElement('button');
+    outside.textContent = 'Preview';
+    document.body.append(outside, pm);
+    pm.focus();
+    runEditUndoRedo({ op: 'selectAll', fromPopout: false });
+    expect(document.getSelection()?.toString()).toBe('preview text');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(coApiMock.viewAction).not.toHaveBeenCalled();
+  });
+
   it('全选:焦点在输入框 / 文件树等其它地方 → 请 main 原生全选(VSCode runDOMCommand),不碰文件操作', async () => {
     for (const id of ['other', 'row']) {
       (document.getElementById(id) as HTMLElement).focus();

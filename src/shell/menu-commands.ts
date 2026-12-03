@@ -98,14 +98,20 @@ function runFocusedEditorUndoRedo(doc: Document, op: 'undo' | 'redo'): boolean {
  * 焦点在代码编辑器正文里 → CodeMirror 的 selectAll 选中整篇,返回 true(VSCode CoreEditingCommands.SelectAll 的 runEditorCommand)。
  * CodeMirror 只渲染视口附近的行:原生全选只选中已渲染部分(只有原选区为空时 CodeMirror 才把它纠正为整篇)。输入框(含编辑器内查找框)/
  * 其它 → false,照旧原生(VSCode runDOMCommand:document.execCommand('selectAll'))。Milkdown 正文是 ProseMirror,整篇都在 DOM 里,
- * 原生全选即整篇。
+ * 原生全选即整篇;只读预览(不可编辑)的原生全选是整页(混入界面文字)→ 只选中预览根的内容(VSCode 预览 ⌘A 只选预览;ProseMirror
+ * 从 DOM 选区同步,⌘C 走预览纯文本序列化;焦点在预览代码块的 CodeMirror 里仍只全选该块,同键盘 ⌘A)。
  */
 function runFocusedEditorSelectAll(doc: Document): boolean {
   const active = doc.activeElement;
   const root = active?.closest('.cm-editor');
   const view = root ? EditorView.findFromDOM(root as HTMLElement) : null;
-  if (!view || !view.contentDOM.contains(active)) return false;
-  selectAll(view);
+  if (view && view.contentDOM.contains(active)) {
+    selectAll(view);
+    return true;
+  }
+  const preview = active?.closest('.ProseMirror[contenteditable="false"]');
+  if (!preview) return false;
+  doc.getSelection()?.selectAllChildren(preview);
   return true;
 }
 

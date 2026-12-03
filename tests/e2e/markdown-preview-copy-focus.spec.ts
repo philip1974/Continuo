@@ -1,5 +1,6 @@
 // Markdown 预览:Tab 到链接 / 宽表格有焦点环;代码块「复制」在主窗口与 popout 子窗都写入剪贴板;预览选中复制得到渲染文字
-//(编辑模式仍为 Markdown);文件开头切换编辑 / 源码 / 预览后停在文档顶(第二百轮 B 组)。
+//(编辑模式仍为 Markdown);文件开头切换编辑 / 源码 / 预览后停在文档顶(第二百轮 B 组)。预览复制保留行内公式;⌘A 只选预览文档,
+// 复制为整篇渲染文字(列表每项一行、表格 TSV)(第二百零一轮 A1)。
 // BDD: src/__tests__/markdown-editor-style/、src/__tests__/editor-clipboard/、src/__tests__/markdown-mode-position/。
 // 系统剪贴板经 main 进程 Electron clipboard 读写;每个断言前先写入已知值。
 import { writeFileSync } from 'node:fs';
@@ -18,6 +19,8 @@ import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
 test.skip(process.platform !== 'darwin', '复制键位按 mac 写(⌘C)');
 
 const PM = '.milkdown .ProseMirror';
+/** 编辑器模式切换按钮文字(三语;不应出现在预览全选的选区里)。 */
+const EDITOR_MODE_SOURCE_TEXT = /源码|Source|소스|미리보기|预览|Preview/;
 const readClipboard = (app: ElectronApplication) => app.evaluate(({ clipboard }) => clipboard.readText());
 const writeClipboard = (app: ElectronApplication, text: string) => app.evaluate(({ clipboard }, t) => clipboard.writeText(t), text);
 
@@ -87,6 +90,35 @@ test('预览选中段落 ⌘C:纯文本为渲染文字(无 ** 与链接地址);�
   await window.keyboard.press('Meta+KeyC');
   await expect.poll(() => readClipboard(electronApp)).toContain('**Bold**');
   expect(await readClipboard(electronApp)).toContain('(https://x.example/p)');
+});
+
+test('预览三击含行内公式的段落 ⌘C:纯文本含公式源文字 $…$(不丢原子节点)', async ({ electronApp, window, workspaceRoot }) => {
+  await openPreview(window, workspaceRoot, 'math.md', '# Title\n\nEnergy $E=mc^2$ here\n');
+  const para = window.locator(`main ${PM} p`, { hasText: 'Energy' });
+  await expect(para.locator('.katex')).toBeVisible({ timeout: 10_000 });
+  const sentinel = `sentinel-${Math.random()}`;
+  await writeClipboard(electronApp, sentinel);
+  await para.click({ clickCount: 3, position: { x: 2, y: 4 } });
+  await window.keyboard.press('Meta+KeyC');
+  await expect.poll(() => readClipboard(electronApp)).not.toBe(sentinel);
+  expect(await readClipboard(electronApp)).toBe('Energy $E=mc^2$ here');
+});
+
+test('预览里 ⌘A ⌘C:只选中预览文档(不含 编辑 / 源码 / 预览 等界面文字),纯文本为整篇渲染文字', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  await openPreview(window, workspaceRoot, 'all.md', '# Title\n\n- one\n- two\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n');
+  await window.locator(`main ${PM}`).focus();
+  await window.keyboard.press('Meta+KeyA');
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('two');
+  expect(await window.evaluate(() => document.getSelection()?.toString() ?? '')).not.toMatch(EDITOR_MODE_SOURCE_TEXT);
+  const sentinel = `sentinel-${Math.random()}`;
+  await writeClipboard(electronApp, sentinel);
+  await window.keyboard.press('Meta+KeyC');
+  await expect.poll(() => readClipboard(electronApp)).not.toBe(sentinel);
+  expect(await readClipboard(electronApp)).toBe('Title\n\none\ntwo\n\na\tb\n1\t2');
 });
 
 test('文件开头切换 预览 / 编辑 / 源码 多次:每次都停在文档顶(scrollTop 0)', async ({ window, workspaceRoot }) => {

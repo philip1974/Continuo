@@ -25,8 +25,17 @@ import { commandsCtx, prosePluginsCtx, remarkCtx, SchemaReady } from '@milkdown/
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
 import { baseKeymap, splitBlock } from '@milkdown/kit/prose/commands';
 import { keydownHandler } from '@milkdown/kit/prose/keymap';
-import type { Mark, MarkType } from '@milkdown/kit/prose/model';
-import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from '@milkdown/kit/prose/state';
+import type { Fragment, Mark, MarkType, Node as ProseNode } from '@milkdown/kit/prose/model';
+import {
+  AllSelection,
+  Plugin,
+  PluginKey,
+  TextSelection,
+  type Command,
+  type EditorState,
+  type Transaction,
+} from '@milkdown/kit/prose/state';
+import { pmLeafTextForTerminal } from './markdown-selection-registry';
 import { AddMarkStep, ReplaceStep, StepMap } from '@milkdown/kit/prose/transform';
 import { createAutolinkFollower, type ParseMarkdown } from './milkdown-autolink-follow';
 import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/tables';
@@ -322,6 +331,12 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
     props: {
       handleDOMEvents: {
         cut: (view, event) => view.editable && cutAcrossTable(view, event),
+        // 只读预览不处理按键(ProseMirror 只给可编辑视图跑 handleKeyDown / 基础键位),⌘A 会落到浏览器整页全选、混入界面文字
+        keydown: (view, event) => {
+          if (view.editable || !previewKeys(view, event)) return false;
+          event.preventDefault();
+          return true;
+        },
         compositionend: (view) => {
           follower.compositionEnd(view);
           return false;
@@ -351,12 +366,47 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
         );
       },
       // 复制多个单元格:纯文本写成 TSV;只读预览:纯文本为渲染文字(VSCode Markdown 预览是网页,复制得到所见文字,不是
-      // Markdown 源码;块间空一行,同剪贴板插件的纯文本切片);其余('')交给剪贴板插件(编辑模式写 Markdown)。HTML 不变
+      // Markdown 源码;见 renderedPlainText);其余('')交给剪贴板插件(编辑模式写 Markdown)。HTML 不变
       clipboardTextSerializer: (slice, view) =>
-        cellSelectionText(view.state.selection) ??
-        (view.editable ? '' : slice.content.textBetween(0, slice.content.size, '\n\n')),
+        cellSelectionText(view.state.selection) ?? (view.editable ? '' : renderedPlainText(slice.content)),
     },
   });
+}
+
+/**
+ * 只读预览的按键:mod+A 只选中预览文档(VSCode Markdown 预览 ⌘A 只选预览内容)。先把 DOM 选区放进预览根(经 Tab 聚焦时 DOM 选区
+ * 可能在别处,不可编辑视图只在 DOM 选区已在其中时才同步选区),再设 AllSelection,⌘C 走 clipboardTextSerializer。
+ */
+const previewKeys = keydownHandler({
+  'Mod-a': (state, dispatch, view) => {
+    view?.dom.ownerDocument.getSelection()?.selectAllChildren(view.dom);
+    dispatch?.(state.tr.setSelection(new AllSelection(state.doc)));
+    return true;
+  },
+});
+
+/** 预览叶节点的所见文字:脚注引用显示为编号(label);其余同 pmLeafTextForTerminal(公式 `$…$` 源文字、图片 alt…)。 */
+const previewLeafText = (node: ProseNode): string =>
+  node.type.name === 'footnote_reference' ? String(node.attrs.label ?? '') : pmLeafTextForTerminal(node);
+
+/**
+ * 只读预览复制的纯文本(浏览器复制网页所见文字的近似):文本块内为文字(原子节点见 previewLeafText,硬换行为换行);表格行内单元格
+ * 以 Tab 分隔、行以换行分隔(单元格内换行 / Tab 压成空格,同 cellSelectionText);列表项每项一行、项内各块换行;其余块之间空一行。
+ * 无文字的块(分隔线等)不占行。`container`:content 所属节点类型名(递归用;顶层为空)。
+ */
+export function renderedPlainText(content: Fragment, container = ''): string {
+  const parts: string[] = [];
+  content.forEach((node) => {
+    if (node.isText) parts.push(node.text ?? '');
+    else if (node.isLeaf) parts.push(previewLeafText(node));
+    else if (node.isTextblock) parts.push(node.textBetween(0, node.content.size, '\n', previewLeafText));
+    else parts.push(renderedPlainText(node.content, node.type.name));
+  });
+  if (container === 'table_row' || container === 'table_header_row')
+    return parts.map((p) => p.replace(/[\t\r\n]+/g, ' ')).join('\t');
+  if (container === 'table_cell' || container === 'table_header') return parts.join(' ');
+  const lines = ['table', 'bullet_list', 'ordered_list', 'list_item'].includes(container);
+  return parts.filter((p) => p !== '').join(lines ? '\n' : '\n\n');
 }
 
 /**

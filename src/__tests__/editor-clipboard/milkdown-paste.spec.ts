@@ -4,7 +4,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Crepe } from '@milkdown/crepe';
 import { undo } from '@milkdown/kit/prose/history';
-import { TextSelection } from '@milkdown/kit/prose/state';
+import { AllSelection, TextSelection } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { markdownWritingKeys } from '../../panels/Editor/milkdown-writing-keys';
 import { configureMarkdownStyle } from '../../panels/Editor/milkdown-markdown-style';
@@ -121,9 +121,8 @@ describe('粘贴网页 HTML', () => {
 describe('复制的纯文本', () => {
   const MD = '**Bold** and [link](https://x.example/p) here\n\nSecond `code`\n';
   const copiedText = (view: EditorView): string => {
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 0, view.state.doc.content.size)));
     return (view as unknown as { serializeForClipboard(s: unknown): { text: string } }).serializeForClipboard(
-      view.state.selection.content(),
+      new AllSelection(view.state.doc).content(),
     ).text;
   };
 
@@ -131,6 +130,30 @@ describe('复制的纯文本', () => {
     const { crepe, view } = await open(MD);
     crepe.setReadonly(true);
     expect(copiedText(view)).toBe('Bold and link here\n\nSecond code');
+  });
+
+  it('只读预览:行内公式为 $…$ 源文字、图片为 alt、脚注引用为所见编号(不丢原子节点)', async () => {
+    const { crepe, view } = await open('Energy $E=mc^2$ and ![alt text](a.png) note[^1]\n\n[^1]: Foot\n');
+    crepe.setReadonly(true);
+    expect(copiedText(view)).toContain('Energy $E=mc^2$ and alt text note1');
+  });
+
+  it('只读预览:表格单元格以 Tab 分列、行以换行分隔;列表每项一行(不空行),列表之间空一行', async () => {
+    const { crepe, view } = await open('| a | b |\n| --- | --- |\n| 1 | 2 |\n\n- one\n- two\n  - nested\n\nafter\n');
+    crepe.setReadonly(true);
+    expect(copiedText(view)).toBe('a\tb\n1\t2\n\none\ntwo\nnested\n\nafter');
+  });
+
+  it('只读预览里 mod+A:选中整篇文档(不交给浏览器整页全选),复制得整篇渲染文字', async () => {
+    const { crepe, view } = await open(MD);
+    crepe.setReadonly(true);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
+    const e = new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', ctrlKey: true, bubbles: true, cancelable: true });
+    view.dom.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(view.state.selection.from).toBe(0);
+    expect(view.state.selection.to).toBe(view.state.doc.content.size);
+    expect(document.getSelection()?.toString()).toContain('Second');
   });
 
   it('编辑模式:仍为 Markdown 源码', async () => {

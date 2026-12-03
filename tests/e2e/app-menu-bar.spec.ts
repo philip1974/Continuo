@@ -5,12 +5,12 @@
 // 3. 编辑 → 切换行注释:焦点不在编辑器也作用于活动文本编辑器(同命令面板);popout 子窗获焦 → 作用于子窗的编辑器,主窗不动
 // 4. 编辑 → 撤销 / 重做:文件树聚焦 → 撤销 / 重做文件操作;代码编辑器 / Markdown 编辑聚焦 → 编辑器自己的撤销栈(命令产生的修改、
 //    重做都生效;popout 子窗同样)
-// 5. 选择 → 全选:代码编辑器里选中整篇(长文件、原选区非空也一样);关闭窗口键位来自键位表
+// 5. 选择 → 全选:代码编辑器里选中整篇(长文件、原选区非空也一样);Markdown 预览只选预览内容;关闭窗口键位来自键位表
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type ElectronApplication, type Page } from '@playwright/test';
-import { DOCK_POPOUT } from './helpers/editor';
+import { DOCK_POPOUT, EDITOR_MODE_PREVIEW, editorModeButton } from './helpers/editor';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -180,6 +180,21 @@ test('选择 → 全选:长文件里已有选区时选中整篇(不只已渲染�
   await win.keyboard.type('Z');
   await win.keyboard.press('ControlOrMeta+S');
   await expect.poll(() => readFileSync(file, 'utf8'), { timeout: 10_000 }).toBe('Z');
+});
+
+test('选择 → 全选:焦点在 Markdown 预览 → 只选中预览内容(不含 编辑 / 源码 / 预览 按钮等界面文字)', async () => {
+  test.setTimeout(90_000);
+  const { app, win } = await launch();
+  const cdp = await win.context().newCDPSession(win);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await focusMainWindowForMenu(app, win);
+  await openTreeItem(win, /^note\.md$/);
+  await editorModeButton(win, EDITOR_MODE_PREVIEW).click();
+  const preview = win.locator('main .milkdown .ProseMirror[contenteditable="false"]');
+  await expect(preview).toContainText('para one', { timeout: 10_000 });
+  await preview.focus();
+  await clickMenu(app, SELECTION, 'selectAll');
+  await expect.poll(() => win.evaluate(() => document.getSelection()?.toString() ?? '')).toMatch(/^\s*Title\s+para one\s*$/);
 });
 
 test('帮助 → 键盘快捷方式参考:打开设置的快捷键页,焦点在该页搜索框', async () => {

@@ -41,8 +41,10 @@ VSCode 菜单的全选是渲染进程命令 `editor.action.selectAll`(`SelectAll
 - 按键触发(renderer 没处理的 ⌘A)/ DevTools 获焦 / 无可用主窗 → 原生 `webContents.selectAll()`(同原 role 项)
 - macOS 无获焦窗口 / 焦点在原生面板(保存 / 打开对话框)→ `Menu.sendActionToFirstResponder('selectAll:')`(同第 6 条)
 - 鼠标点击 → `window:edit-undo-redo { op: 'selectAll' }` 给目标主窗;renderer:焦点在 CodeMirror 正文(代码编辑器 / Markdown 源码 /
-  Milkdown 里的代码块…)→ `@codemirror/commands` 的 `selectAll`(整篇);其它(输入框 / 编辑器内查找框 / 文件树 / Milkdown 正文 / 终端)→
-  `window:view-action` `selectAll` 原生全选(Milkdown 正文整篇都在 DOM 里,原生即整篇)
+  Milkdown 里的代码块…)→ `@codemirror/commands` 的 `selectAll`(整篇);Markdown 只读预览(不可编辑的 `.ProseMirror`)→ 只选中预览根的
+  内容(原生全选在不可编辑处是整页,混入界面文字;VSCode 预览 ⌘A 只选预览,同预览里的 ⌘A,见 `src/__tests__/editor-clipboard/`);
+  其它(输入框 / 编辑器内查找框 / 文件树 / Milkdown 编辑正文 / 终端)→ `window:view-action` `selectAll` 原生全选(Milkdown 编辑正文
+  整篇都在 DOM 里,原生即整篇)
 - 与 VSCode 的差异:焦点不在编辑器也不在输入框时,VSCode 把全选转给活动编辑器(先聚焦它);这里照旧原生全选,焦点不动
 
 ### 8. 勾选项与实际一致(`menu-template.spec.ts`)
@@ -134,7 +136,7 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
 `tests/e2e/app-menu-bar.spec.ts`:E2E 模式下应用菜单为 null,经 main 的 e2e 钩子(仅 `CONTINUO_E2E=1`)读取同一模板、按菜单
 路径调用菜单项的 click(与真实点击同一路径),验证 accelerator 跟随改键、主窗 / popout 子窗里执行正确;编辑 → 撤销 / 重做在代码编辑器里
 撤销输入后可重做、打开文件后只做命令修改(切换行注释)也能撤销、popout 子窗的代码编辑器里同样生效、Markdown 编辑里撤销后可重做,
-文件树聚焦时撤销 / 重做改名;3000 行文件先选中 3–4 行再点「选择 → 全选」、输入 Z、保存后文件只剩 Z;「关闭窗口」默认显示 ⇧⌘W,改键后跟随。
+文件树聚焦时撤销 / 重做改名;3000 行文件先选中 3–4 行再点「选择 → 全选」、输入 Z、保存后文件只剩 Z;Markdown 预览聚焦时「选择 → 全选」只选中预览内容;「关闭窗口」默认显示 ⇧⌘W,改键后跟随。
 macOS 上撤销 / 重做 / 全选按系统焦点分派(无获焦窗口 → 原生响应链):这几条用例开头(在页面里设焦点之前)先让主窗拿到系统焦点(应用被隐藏
 则先 `app.show()`;窗口第一次成为 key window 时 Chromium 会把焦点放到页面第一个可聚焦元素,点菜单前才获焦会丢掉编辑器焦点),点这些菜单项前
 再确认目标窗口获焦;拿不到系统焦点(别的应用在前台)→ 记 focus annotation 并跳过,给出明确原因而非无关的断言失败(第 189 轮;
