@@ -12,8 +12,18 @@
    VSCode 的中键拖动列选择不做(Linux 中键是粘贴主选区)。
 4. **不再显示十字光标**:CodeMirror 按住 ⌥ 时显示的十字光标是其列选择的提示,VSCode 没有 → 去掉。
 5. 不加 `editor.multiCursorModifier` 设置(VSCode 可改为 ctrlCmd):先对齐默认,需要时再加。
+6. **列选择的范围照 VSCode `ColumnSelection.columnSelect`**(`codemirror-column-select.ts`;CodeMirror `rectangularSelection`
+   给范围内每行都加选区、短行加在行尾,主选区是最后一行):列宽 > 0 时跳过两列都超出行尾的短行,全部被跳过 → 各行行尾一个光标;
+   竖直拖(列宽 0)不跳过,短行光标落在行尾。每行锚点在按下时的列、头在鼠标所在列;主光标是按下的那一行(从右下往左上拖,Esc
+   留下最下面一行的选区)。
+7. **文本拖放落在被拖选区上不执行**(`codemirror-drag-drop-guard.ts`,VSCode `DragAndDropController._onEditorMouseDrop`):从本编辑器
+   拖起选中文字,放回选区内部或首尾边 → 不移动(CodeMirror 原先照常执行:选区塌缩、多一步撤销),选区保持;按住复制修饰键
+   (mac ⌥,其它 Ctrl)放在选区内部也不执行(原先复制进自己中间),放在首 / 尾边 → 复制到选区旁。只管本编辑器拖起的文本,
+   文件拖放与从别的编辑器拖来的文本不受影响。
 
 ## 规范
 
 - `multicursor-modifier.spec.ts`:单击添加选区 / 列选择的修饰键判定、⌥ 单击加光标不改主光标、十字光标不出现、Markdown 链接 ⌘ 单击仍跳转
-- e2e `tests/e2e/editor-text-commands.spec.ts`:⌥ 单击加光标后 Esc 回到原光标
+- `column-select.spec.ts`:列选择跳过短行、全短各行行尾、竖直拖不跳过、反向拖的锚点 / 头 / 主光标
+- `drag-drop-guard.spec.ts`:拖放落在被拖选区内 / 边上不执行、复制只在首尾边执行、选区外照常移动
+- e2e `tests/e2e/editor-text-commands.spec.ts`:⌥ 单击加光标后 Esc 回到原光标;⇧⌥ 拖动后键入短行不变、反向拖 Esc 留起始行

@@ -102,6 +102,8 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `src/panels/Editor/codemirror-undo-stops.ts` — undo stops between typing / deleting left / deleting right and before multi-line deletes, with Enter and auto-closing typed as typing that always stops before (`shouldPushStackElementBetween`, `EnterOperation`, `AutoClosingOpenCharTypeOperation` in `src/vs/editor/common/cursor/cursorTypeEditOperations.ts`, `deleteLeft` / `deleteRight` in `src/vs/editor/common/cursor/cursorDeleteOperations.ts`).
 - `src/panels/Editor/save-as.ts` (`copyImageTabTo`) and `electron/main/ipc/fs/move-copy.ts` (`copyFileReplacing`) — Save As for image previews (copy the file byte-for-byte, replacing the confirmed target; nothing to do when the target is the file itself) ported from `saveMediaFileAs` (`src/vs/workbench/contrib/mediaPreview/browser/mediaPreviewSaveAs.ts`); deleting a read-only target before copying follows `doMoveCopy` overwrite (`src/vs/platform/files/common/fileService.ts`).
 - `src/panels/Editor/ImageViewer.tsx` — reloading a changed image in place (decode the new image before it replaces the shown one; keep the previous image when the file can't be read) ported from `ImageViewer.setSource` (`src/vs/workbench/contrib/mediaPreview/browser/imageViewer.ts`) and `ImagePreviewEditor._reloadImage` (`imagePreviewEditor.ts`).
+- `src/panels/Editor/codemirror-column-select.ts` — column selection by mouse (skipping short lines, anchor / head columns, line order and primary cursor) ported from `ColumnSelection.columnSelect` (`src/vs/editor/common/cursor/cursorColumnSelection.ts`).
+- `src/panels/Editor/codemirror-drag-drop-guard.ts` — not moving / copying dragged text dropped onto the dragged selection (copy only at its start / end) ported from `DragAndDropController._onEditorMouseDrop` (`src/vs/editor/contrib/dnd/browser/dnd.ts`).
 - `src/panels/Editor/codemirror-cursor-undo.ts` — cursor undo / redo stacks ported from `CursorUndoRedoController` (`src/vs/editor/contrib/cursorUndo/browser/cursorUndo.ts`).
 - `src/panels/Editor/codemirror-word-operations.ts` — word movement / selection / deletion (`cursorWordLeft`, `cursorWordEndRight`, `deleteWordLeft`, `deleteWordRight`: `_findPreviousWordOnLine`, `_findNextWordOnLine`, `moveWordLeft`, `moveWordRight`, `deleteWordLeft`, `deleteWordRight` and the whitespace heuristics) ported from `src/vs/editor/common/cursor/cursorWordOperations.ts`, with the character classes of `src/vs/editor/common/core/wordCharacterClassifier.ts` and `USUAL_WORD_SEPARATORS` from `src/vs/editor/common/core/wordHelper.ts`.
 - `src/panels/Editor/codemirror-smart-select.ts` — expand / shrink selection candidates ported from `provideSelectionRanges` and `SelectionRanges` (`src/vs/editor/contrib/smartSelect/browser/smartSelect.ts`), `WordSelectionRangeProvider` (`wordSelections.ts`) and `BracketSelectionRangeProvider` (`bracketSelections.ts`), with `DEFAULT_WORD_REGEXP` from `src/vs/editor/common/core/wordHelper.ts`.
@@ -156,6 +158,12 @@ Code ported from <https://github.com/codemirror/language> (`@codemirror/language
 Code copied from <https://github.com/codemirror/commands> (`@codemirror/commands`, © Marijn Haverbeke and others). Full license text: [MIT License text (CodeMirror)](#mit-license-text-codemirror).
 
 - `src/panels/Editor/codemirror-word-operations.ts` — `skipAtomic` copied from `src/commands.ts`.
+
+## CodeMirror (codemirror/view) · MIT License
+
+Code ported from <https://github.com/codemirror/view> (`@codemirror/view`, © Marijn Haverbeke and others). Full license text: [MIT License text (CodeMirror)](#mit-license-text-codemirror).
+
+- `src/panels/Editor/codemirror-column-select.ts` — the column-selection mouse style (`rectangleSelectionStyle`, `getPos`, `absoluteColumn`) ported from `src/rectangular-selection.ts`.
 
 ## vscode-logfile-highlighter · MIT License
 

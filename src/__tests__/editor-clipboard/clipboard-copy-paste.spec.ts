@@ -49,6 +49,20 @@ describe('复制 / 剪切的内容', () => {
     expect(c.meta.multicursorText).toEqual(['hello', 'foo']);
   });
 
+  it('空光标与非空选区混合 → 空光标取整行(带换行)、非空取选区,各段相接;剪切空光标删整行、非空删选区(VSCode getPlainTextToCopy / cut)', () => {
+    const c = editorCopyData(stateOf('alpha\nbeta\ngamma\n', [[2], [6, 10]]));
+    expect(c.text).toBe('alpha\nbeta');
+    expect(c.meta.linewise).toBe(false);
+    expect(c.meta.multicursorText).toEqual(['alpha\n', 'beta']);
+    const cut = stateOf('alpha\nbeta\ngamma\n', [[2], [6, 10]]);
+    expect(cut.update({ changes: editorCopyData(cut).cutRanges }).state.doc.toString()).toBe('\ngamma\n');
+    // 非空选区在前、空光标在后:选区段后补换行再接整行
+    expect(editorCopyData(stateOf('alpha\nbeta\ngamma\n', [[0, 2], [8]])).text).toBe('al\nbeta\n');
+    // 空光标所在行与选区同一行:整行删除范围包住选区 → 合并成一个删除范围
+    const same = stateOf('alpha\nbeta\ngamma\n', [[6], [7, 9]]);
+    expect(same.update({ changes: editorCopyData(same).cutRanges }).state.doc.toString()).toBe('alpha\ngamma\n');
+  });
+
   it('元数据带语言名(纯文本 → null)', () => {
     expect(editorCopyData(stateOf('let a', [[0]], [javascript()])).meta.mode).toBe('javascript');
     expect(editorCopyData(stateOf('x', [[0]])).meta.mode).toBeNull();

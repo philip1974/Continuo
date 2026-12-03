@@ -276,3 +276,58 @@ test('回车后接着打字:⌘Z 一次撤掉回车与打的字(VSCode EnterOper
   await win.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => lines(win)).toEqual(['one', 'two', 'three']);
 });
+
+/** 第 line 行(0 起)第 col 列字符左边界的屏幕坐标(col = 行长 → 行尾右侧)。 */
+async function charPoint(win: Page, line: number, col: number): Promise<{ x: number; y: number }> {
+  return win.evaluate(
+    ([l, c]) => {
+      const el = document.querySelectorAll('.cm-content')[0]!.querySelectorAll('.cm-line')[l]!;
+      const len = el.textContent!.length;
+      // 高亮把文字拆进多个 span:按累计长度找到第 i 个字符所在文本节点
+      let i = Math.min(c, len - 1);
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let text = walker.nextNode() as Text;
+      while (i >= text.length) {
+        i -= text.length;
+        text = walker.nextNode() as Text;
+      }
+      const r = document.createRange();
+      r.setStart(text, i);
+      r.setEnd(text, i + 1);
+      const rect = r.getBoundingClientRect();
+      return { x: c >= len ? rect.right + 2 : rect.left + 1, y: rect.top + rect.height / 2 };
+    },
+    [line, col] as const,
+  );
+}
+
+async function columnDrag(win: Page, from: [number, number], to: [number, number]): Promise<void> {
+  const a = await charPoint(win, ...from);
+  const b = await charPoint(win, ...to);
+  await win.keyboard.down('Shift');
+  await win.keyboard.down('Alt');
+  await win.mouse.move(a.x, a.y);
+  await win.mouse.down();
+  await win.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 });
+  await win.mouse.move(b.x, b.y, { steps: 4 });
+  await win.mouse.up();
+  await win.keyboard.up('Alt');
+  await win.keyboard.up('Shift');
+}
+
+test('⇧⌥ 拖动列选择:跳过短行;从右下往左上拖 Esc 留起始行的选区(VSCode columnSelect)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('abcdef\nab\nabcdef');
+  await expect.poll(() => lines(win)).toEqual(['abcdef', 'ab', 'abcdef']);
+  await columnDrag(win, [0, 4], [2, 6]);
+  await win.keyboard.type('Z');
+  await expect.poll(() => lines(win)).toEqual(['abcdZ', 'ab', 'abcdZ']);
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('abcdef\nab\nabcdef');
+  await columnDrag(win, [2, 6], [0, 4]);
+  await win.keyboard.press('Escape'); // 只留主选区(再按一次会收拢成光标)
+  await win.keyboard.type('Z');
+  await expect.poll(() => lines(win)).toEqual(['abcdef', 'ab', 'abcdZ']);
+});

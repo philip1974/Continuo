@@ -890,6 +890,8 @@
 
 ## [鼠标多光标修饰键对齐 VSCode(⌥ 单击添加光标)](./editor-mouse-multicursor/README.md)
 
+- [`column-select.spec.ts`](./editor-mouse-multicursor/column-select.spec.ts)
+- [`drag-drop-guard.spec.ts`](./editor-mouse-multicursor/drag-drop-guard.spec.ts)
 - [`multicursor-modifier.spec.ts`](./editor-mouse-multicursor/multicursor-modifier.spec.ts)
 
 ## [后退 / 前进(⌃- / ⌃⇧-)](./editor-navigation-history/README.md)

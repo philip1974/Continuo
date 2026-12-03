@@ -5,6 +5,8 @@
 //   (VSCode PasteOperation pasteOnNewLine + ReplaceCommandThatPreservesSelection)。元数据走 DataTransfer 自定义类型,
 //   Chromium 把它放进系统剪贴板的 Web 自定义数据格式 —— 跨窗口(另一个渲染进程)同样读得到,VSCode 也靠它跨窗口;
 //   此前 CodeMirror 只靠模块级 lastLinewiseCopy,只在同一渲染进程有效。
+// - 空光标与非空选区混合(VSCode getPlainTextToCopy / DeleteOperations.cut):空光标取整行(带换行)、非空取选区;剪切空光标删
+//   整行、非空删选区。
 // - 多光标:各段文本(multicursorText)随元数据带上;粘贴时光标数与段数相同 → 逐个分配;否则(非整行)按行数等于光标数
 //   拆开分配(VSCode multiCursorPaste 默认 spread:先去掉末尾一个换行)。
 // - 剪切整行的删除范围照 VSCode DeleteOperations.cut:非末行删到下一行行首;末行(且不止一行、上一刀没删到本行)连同前一个
@@ -58,31 +60,29 @@ function outputFilter(state: EditorState, text: string): string {
   return text;
 }
 
-/** 当前选区要复制的内容(纯函数)。有非空选区 → 只取非空选区(同 CodeMirror);全部为空 → 各光标所在行(每行带换行,同行只取一次)。 */
+/**
+ * 当前选区要复制的内容(纯函数;照 VSCode getPlainTextToCopy / DeleteOperations.cut)。有空光标 → 按选区顺序:空光标取所在
+ * 整行(带换行,与上一个选区同行则跳过)、非空选区取选区文本;全部非空 → 各选区文本。剪切:空光标删整行、非空删选区。
+ */
 export function editorCopyData(state: EditorState): EditorCopyData {
   const ranges = state.selection.ranges;
   const mode = state.facet(language)?.name ?? null;
   const pieces: string[] = [];
+  const wholeLine: boolean[] = []; // 该段是否为空光标的整行(已带换行)
   const cutRanges: { from: number; to: number }[] = [];
-  const nonEmpty = ranges.filter((r) => !r.empty);
-  let linewise = false;
-  let htmlRange: { from: number; to: number } | null = null;
-  if (nonEmpty.length > 0) {
-    for (const r of nonEmpty) {
+  const linewise = ranges.every((r) => r.empty);
+  const doc = state.doc;
+  let prevLine = 0;
+  let lastCutEnd = -1;
+  for (const r of ranges) {
+    const line = doc.lineAt(r.from);
+    if (!r.empty) {
       pieces.push(outputFilter(state, state.sliceDoc(r.from, r.to)));
+      wholeLine.push(false);
       cutRanges.push({ from: r.from, to: r.to });
-    }
-    if (ranges.length === 1) htmlRange = { from: ranges[0]!.from, to: ranges[0]!.to };
-  } else {
-    linewise = true;
-    const doc = state.doc;
-    let lastLine = 0;
-    let lastCutEnd = -1;
-    for (const r of ranges) {
-      const line = doc.lineAt(r.head);
-      if (line.number === lastLine) continue;
-      lastLine = line.number;
+    } else if (line.number !== prevLine) {
       pieces.push(outputFilter(state, line.text) + state.lineBreak);
+      wholeLine.push(true);
       let cut: { from: number; to: number };
       if (line.number < doc.lines) cut = { from: line.from, to: doc.line(line.number + 1).from };
       else if (line.number > 1 && lastCutEnd !== line.from) cut = { from: doc.line(line.number - 1).to, to: line.to };
@@ -90,17 +90,30 @@ export function editorCopyData(state: EditorState): EditorCopyData {
       lastCutEnd = cut.to;
       if (cut.to > cut.from) cutRanges.push(cut);
     }
-    if (ranges.length === 1) {
-      const line = doc.lineAt(ranges[0]!.head);
-      htmlRange = { from: line.from, to: line.to };
-    }
+    prevLine = line.number;
   }
-  // 整行的各段已带换行 → 直接相接(VSCode 再用换行拼接,外部粘贴多出空行;刻意不照搬);其余段间用换行
-  const text = linewise ? pieces.join('') : pieces.join(state.lineBreak);
+  // 空光标整行删除范围可能盖住同一行 / 相邻的选区 → 合并重叠的范围(VSCode 此时报重叠编辑)
+  const merged: { from: number; to: number }[] = [];
+  for (const c of [...cutRanges].sort((a, b) => a.from - b.from)) {
+    const last = merged[merged.length - 1];
+    if (last && c.from < last.to) last.to = Math.max(last.to, c.to);
+    else merged.push({ ...c });
+  }
+  let htmlRange: { from: number; to: number } | null = null;
+  if (ranges.length === 1) {
+    const r = ranges[0]!;
+    htmlRange = r.empty ? { from: doc.lineAt(r.head).from, to: doc.lineAt(r.head).to } : { from: r.from, to: r.to };
+  }
+  // 整行段已带换行 → 与下一段直接相接(VSCode 再用换行拼接,外部粘贴多出空行;刻意不照搬);其余段间用换行
+  let text = '';
+  pieces.forEach((p, i) => {
+    if (i > 0 && !wholeLine[i - 1]) text += state.lineBreak;
+    text += p;
+  });
   return {
     text,
     meta: { version: 1, linewise, multicursorText: pieces.length > 1 ? pieces : null, mode },
-    cutRanges,
+    cutRanges: merged,
     htmlRange,
   };
 }

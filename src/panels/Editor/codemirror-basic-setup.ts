@@ -21,7 +21,9 @@
 
 import { basicSetup } from 'codemirror';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
-import { EditorView, keymap, rectangularSelection, type Command, type KeyBinding } from '@codemirror/view';
+import { EditorView, keymap, type Command, type KeyBinding } from '@codemirror/view';
+import { columnSelection } from './codemirror-column-select';
+import { dragDropGuard } from './codemirror-drag-drop-guard';
 import { gotoLine } from '@codemirror/search';
 import {
   cursorSyntaxLeft,
@@ -132,8 +134,9 @@ export const keepPrimaryOnPointerAdd: Extension = [
 
 const multiCursorMouse: Extension = [
   EditorView.clickAddsSelectionRange.of(addsSelectionRange),
-  rectangularSelection({ eventFilter: isColumnSelectDrag }),
+  columnSelection(isColumnSelectDrag), // 列选择规则照 VSCode columnSelect(短行跳过、锚点 / 主光标在起始行)
   keepPrimaryOnPointerAdd,
+  dragDropGuard, // 文本拖放落在被拖选区上不执行(VSCode _onEditorMouseDrop)
 ];
 
 /** 是否 basicSetup 的列选择(rectangularSelection:唯一提供 mouseSelectionStyle 的元素)。 */
