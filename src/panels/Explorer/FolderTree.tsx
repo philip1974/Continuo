@@ -1748,13 +1748,17 @@ export function FolderTree({ root }: { root: string }) {
         void copyToClipboardOrNotify(rels, tt('panels.explorer.copy_path_failed'));
       },
       // a11y(A49,A47/A48 同族):reveal 失败须可见+可播报反馈(toast),不静默(见 reveal-or-notify.ts)。
-      onRevealInFinder: (path: string) => {
-        void revealPathOrNotify(path);
+      // 多选时逐个显示(VSCode revealResourcesInOS 对每个资源 showItemInFolder)。
+      onRevealInFinder: (paths: string[]) => {
+        for (const path of paths) void revealPathOrNotify(path);
       },
-      onOpenInTerminal: (dir: string) => {
+      onOpenInTerminal: (paths: string[]) => {
         // 与 Cmd+T / header 新建同一条创建流程(createUserTerminal,含按主题设 COLORFGBG):cwd 设到该目录,
         // 归属当前 workspace(虽然 cwd 是子目录),便于跨 workspace 切换时该 terminal 跟随显示/隐藏。
-        void createUserTerminal({ cwd: dir });
+        // 多选时每个目录一个终端(VSCode openInIntegratedTerminal:文件取所在目录,同一目录只开一个);都在本同步段内发起,
+        // 来源(激活窗口与否)一致。
+        const cwds = new Set(paths.map((p) => (isTreeFolder(p) ? p : dirname(p))));
+        for (const cwd of cwds) void createUserTerminal({ cwd });
       },
       onTrash: (paths: string[], afterConfirm?: () => void) => {
         if (paths.length === 0) return;

@@ -924,12 +924,12 @@ export const en = {
   'quick_open.limit_hint': 'Too many files: only the first {max} files of the workspace were searched',
 
   // explorer context menu (14)
-  'panels.explorer.ctx.new_file': 'New File',
-  'panels.explorer.ctx.new_folder': 'New Folder',
+  'panels.explorer.ctx.new_file': 'New File…',
+  'panels.explorer.ctx.new_folder': 'New Folder…',
   'panels.explorer.ctx.paste': 'Paste',
   'panels.explorer.ctx.cut': 'Cut',
   'panels.explorer.ctx.copy': 'Copy',
-  'panels.explorer.ctx.rename': 'Rename',
+  'panels.explorer.ctx.rename': 'Rename…',
   'panels.explorer.rename_input_aria': 'Rename {name}',
   'panels.explorer.symlink': 'Symbolic link',
   'panels.explorer.git.modified': 'Modified',

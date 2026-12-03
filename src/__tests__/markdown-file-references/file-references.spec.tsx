@@ -260,10 +260,12 @@ describe('1. 入口', () => {
     fireEvent.contextMenu(r.getByTestId('trigger'));
   }
 
-  it('Markdown / 图片文件:资源管理器右键有「Find File References」(紧随「在侧边打开」),点了以该文件查找', () => {
+  it('Markdown / 图片文件:资源管理器右键有「Find File References」(紧随 navigation 组,4_search),点了以该文件查找', () => {
     const onFind = vi.fn();
     openMenu(file('/w/projects/alpha.md'), { onFindFileReferences: onFind, canFindFileReferences: supportsFileReferences });
-    expect(menuItems().slice(0, 3)).toEqual(['Open to the Side', 'Find File References', 'Cut']);
+    const items = menuItems();
+    expect(items[0]).toBe('Open to the Side');
+    expect(items.slice(2, 4)).toEqual(['Find File References', 'Cut']);
     fireEvent.click(screen.getByText('Find File References'));
     expect(onFind).toHaveBeenCalledWith('/w/projects/alpha.md');
   });

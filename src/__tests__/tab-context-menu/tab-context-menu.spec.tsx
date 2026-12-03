@@ -231,6 +231,16 @@ describe('dock 面板 tab 右键菜单', () => {
     expect(labels()).toEqual(['Close', 'Close Others', 'Close to the Right', 'Close All']);
   });
 
+  it('关闭类四项同组,之间没有分隔线(VSCode EditorTitleContext 1_close 组)', () => {
+    const { tab } = renderDockTab('t2', ['t1', 't2', 't3']);
+    fireEvent.contextMenu(tab);
+    const seq = Array.from(document.querySelector('[role=menu]')!.querySelectorAll<HTMLElement>('[role=menuitem], [role=separator]')).map(
+      (el) => (el.getAttribute('role') === 'separator' ? '─' : labelOf(el)),
+    );
+    const closeAll = seq.indexOf('Close All');
+    expect(seq.slice(0, closeAll + 1)).toEqual(['Close', 'Close Others', 'Close to the Right', 'Close All']);
+  });
+
   it('关闭其他 → 依次关闭其余面板,不关自己', async () => {
     const { tab, panels } = renderDockTab('t2', ['t1', 't2', 't3']);
     fireEvent.contextMenu(tab);

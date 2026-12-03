@@ -350,10 +350,10 @@ describe('a11y(A140) — onOpenInTerminal reject 须 notify.error', () => {
     useWorkspaceStore.setState({ root: '/repo', rootRestored: true });
     render(React.createElement(FolderTree, { root: '/repo' }));
     const onOpenInTerminal = h.contextActions.current?.onOpenInTerminal as
-      | ((dir: string) => void)
+      | ((paths: string[]) => void)
       | undefined;
     expect(onOpenInTerminal).toBeTypeOf('function');
-    onOpenInTerminal!('/repo/sub');
+    onOpenInTerminal!(['/repo/sub']);
     await vi.waitFor(() => {
       expect(h.notifyError).toHaveBeenCalledTimes(1);
     });

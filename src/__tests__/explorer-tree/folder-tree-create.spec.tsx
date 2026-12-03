@@ -132,8 +132,8 @@ afterEach(() => {
   else delete (window.navigator as { platform?: string }).platform;
 });
 
-const NEW_FILE = /^(新建文件|New File)$/;
-const NEW_FOLDER = /^(新建文件夹|New Folder)$/;
+const NEW_FILE = /^(新建文件|New File)…$/;
+const NEW_FOLDER = /^(新建文件夹|New Folder)…$/;
 
 async function startCreateIn(
   r: Awaited<ReturnType<typeof mount>>,

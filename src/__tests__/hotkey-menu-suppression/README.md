@@ -14,6 +14,12 @@
 - **DropdownMenu 失焦即关**:焦点移到菜单与触发按钮(及调用方给的「内部」元素)之外(含 body / 窗口失焦)→ 关闭;
   菜单容器 `tabIndex=-1`,点菜单内空白不算失焦。
 - **DropdownMenu 文档级 Esc**:焦点不在菜单里时按 Esc 也关闭;焦点仍在菜单内 → 关闭并还给触发按钮。
+- **Radix 右键菜单(资源管理器 / 终端 / tab 与列表行)菜单所在窗口失焦即关**(第 190 轮,VSCode `contextMenuHandler.ts`
+  targetWindow BLUR → hideContextView):切到别的应用、别的窗口(含 popout 子窗与主窗之间)→ 菜单关闭(卸载内容,焦点按
+  各菜单的关闭规则还原)。监听挂在菜单所在窗口(popout 子窗的菜单监听子窗),菜单关闭即移除;菜单内元素之间移焦不算。
+  与外部拖入关闭共用 `src/lib/menu-surface.ts` `useDismissContextMenu`(Radix DismissableLayer 不监听 window blur)。
+- **右键菜单 ↑↓ 到头回绕**(VSCode 菜单同;DropdownMenu 本就回绕):末项 ↓ 回到首项、首项 ↑ 到末项(`Menu.Content loop`,
+  置灰项跳过)。源码守护:`src` 下每个 Radix `ContextMenu.Content` / `SubContent` 都带 `loop` 并挂 `useDismissContextMenu` 的 ref。
 
 ## 模块
 
@@ -25,6 +31,10 @@
 | `src/plugins/picker/use-picker-toggle-hotkey.ts` | ⌘P / ⌘⇧P 判菜单 |
 | `src/shell/menu-commands.ts` | 应用菜单命令判各文档焦点 |
 | `src/lib/dropdown-menu.tsx` | 失焦关闭 + 文档级 Esc |
+| `src/lib/menu-surface.ts` | `useDismissContextMenu`:右键菜单所在窗口失焦 / 外部拖入即关闭 |
+
+规范:`hotkey-menu-suppression.spec.tsx`(快捷键抑制、DropdownMenu);`context-menu-loop-blur.spec.tsx`(三种右键菜单回绕、
+window blur 关闭与监听移除、源码守护)。
 
 e2e:`tests/e2e/hotkey-menu-suppression.spec.ts`(资源管理器右键菜单开着按 ⌘W 不关编辑器;「⋯」菜单开着按 ⌘B 不切侧栏、
 焦点留在菜单,Esc 关闭并还焦点;焦点被移走 → 菜单关闭)。

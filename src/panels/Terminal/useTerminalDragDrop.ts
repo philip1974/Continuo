@@ -85,7 +85,7 @@ export function useTerminalDragDrop({
       // 该点最上层的元素须属于本终端:浮动编辑器组等盖在终端上时让给上层(VSCode 终端拖放控制器只挂在
       // 终端容器上,只收落在终端自身 DOM 上的事件)。xterm canvas 是终端后代照常接管(topic-24);
       // dockview 拖放指示层 pointer-events:none 不参与命中。popout 子窗按所在文档命中。右键菜单开着时外部拖入一进窗口
-      // 菜单即关闭(menu-surface useDismissMenuOnDragEnter),body 指针事件恢复,这里照常命中。
+      // 菜单即关闭(menu-surface useDismissContextMenu),body 指针事件恢复,这里照常命中。
       const hit = dropZone.ownerDocument.elementFromPoint(e.clientX, e.clientY);
       return hit !== null && dropZone.contains(hit);
     };

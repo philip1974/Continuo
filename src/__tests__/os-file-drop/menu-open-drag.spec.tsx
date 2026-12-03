@@ -207,10 +207,10 @@ describe('右键菜单开着时外部拖入进入窗口 → 关闭菜单、恢�
     expect(users.length).toBeGreaterThanOrEqual(3);
     for (const f of users) {
       const src = readFileSync(f, 'utf8');
-      expect(src, f).toContain('useDismissMenuOnDragEnter(');
+      expect(src, f).toContain('useDismissContextMenu(');
       const contents = src.match(/<Menu\.Content\b[^>]*?>/gs) ?? [];
       expect(contents.length, f).toBeGreaterThan(0);
-      for (const c of contents) expect(c, f).toContain('ref={dismissOnDragEnter}');
+      for (const c of contents) expect(c, f).toContain('ref={dismissContextMenu}');
     }
   });
 });

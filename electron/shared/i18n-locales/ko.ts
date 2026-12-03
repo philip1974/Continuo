@@ -901,12 +901,12 @@ export const ko: Record<TranslationKey, string> = {
   'quick_open.limit_hint': '파일이 너무 많아 작업 영역의 처음 {max}개 파일만 검색했습니다',
 
   // explorer context menu (14)
-  'panels.explorer.ctx.new_file': '새 파일',
-  'panels.explorer.ctx.new_folder': '새 폴더',
+  'panels.explorer.ctx.new_file': '새 파일…',
+  'panels.explorer.ctx.new_folder': '새 폴더…',
   'panels.explorer.ctx.paste': '붙여넣기',
   'panels.explorer.ctx.cut': '잘라내기',
   'panels.explorer.ctx.copy': '복사',
-  'panels.explorer.ctx.rename': '이름 바꾸기',
+  'panels.explorer.ctx.rename': '이름 바꾸기…',
   'panels.explorer.rename_input_aria': '{name} 이름 바꾸기',
   'panels.explorer.symlink': '심볼릭 링크',
   'panels.explorer.git.modified': '수정됨',

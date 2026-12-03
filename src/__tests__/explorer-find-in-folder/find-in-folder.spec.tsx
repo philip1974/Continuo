@@ -108,11 +108,12 @@ describe('findInFolders:打开搜索视图', () => {
   });
 });
 
-describe('右键菜单位置(VSCode 4_search:紧随新建组,单独一组)', () => {
-  it('文件夹:新建文件 / 新建文件夹 —「Find in Folder…」(⌥⇧F)— 剪切…', () => {
+describe('右键菜单位置(VSCode 4_search:紧随 navigation 组,单独一组)', () => {
+  it('文件夹:新建文件… / 新建文件夹… / 在 Finder 中显示 / 在集成终端中打开 —「Find in Folder…」(⌥⇧F)— 剪切…', () => {
     openMenu(dir('/work/src'), makeActions(), ['/work/src']);
     const seq = menuSequence();
-    expect(seq.slice(0, 6)).toEqual(['New File', 'New Folder', '—', 'Find in Folder…', '—', 'Cut']);
+    expect(seq.slice(0, 2)).toEqual(['New File…', 'New Folder…']);
+    expect(seq.slice(4, 8)).toEqual(['—', 'Find in Folder…', '—', 'Cut']);
     const item = screen.getByRole('menuitem', { name: /Find in Folder/ });
     expect(item.querySelector('.wm-menu-item__shortcut')?.textContent).toMatch(/^(⌥⇧F|Alt\+Shift\+F)$/);
   });
@@ -120,7 +121,7 @@ describe('右键菜单位置(VSCode 4_search:紧随新建组,单独一组)', () 
   it('空白处:新建 —「Find in Folder…」(以根)', () => {
     const actions = makeActions();
     openMenu(null, actions);
-    expect(menuSequence()).toEqual(['New File', 'New Folder', '—', 'Find in Folder…']);
+    expect(menuSequence()).toEqual(['New File…', 'New Folder…', '—', 'Find in Folder…', '—', 'Paste']);
     fireEvent.click(screen.getByRole('menuitem', { name: /Find in Folder/ }));
     expect(actions.onFindInFolder).toHaveBeenCalledWith(['/work']);
   });

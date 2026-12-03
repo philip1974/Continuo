@@ -101,6 +101,25 @@ ContextMenu UI 里的内置 4 项(新建文件 / 新建文件夹 / 重命名 / �
 - Plugin 生命周期(registerExplorerContextMenuItem 拿到的 Disposable
   会被 _deactivate LIFO 清理)— 由 plugin-base topic 持有
 
+## 内置项分组与顺序(`context-menu-items.spec.tsx`,第 190 轮)
+
+照 VSCode `fileActions.contribution.ts`(`MenuId.ExplorerContext`)的组序 navigation ─ 4_search ─ 5_cutcopypaste ─ 6_copypath
+─ 7_modification(插件项仍在其后,按上文 group 分隔):
+
+| 右键处 | 菜单 |
+|---|---|
+| 文件夹 | 新建文件… / 新建文件夹… / 在 Finder 中显示 / 在集成终端中打开 ─ 在文件夹中查找… ─ 剪切 / 复制 / 粘贴 ─ 复制路径 / 复制相对路径 ─ 重命名… / 移到废纸篓 |
+| 文件 | 在侧边打开 / 在 Finder 中显示 ─ [查找文件引用] ─ 剪切 / 复制 ─ 复制路径 / 复制相对路径 ─ 重命名… / 移到废纸篓 |
+| 空白处(= 根) | 新建文件… / 新建文件夹… ─ 在文件夹中查找… ─ 粘贴 |
+
+- 「粘贴」只在文件夹 / 空白处(VSCode `when: ExplorerFolderContext`),**常显**,资源管理器剪贴板为空时置灰(`aria-disabled`,
+  选不中、键盘跳过;VSCode `precondition: FileCopiedContext`)。
+- 「新建文件… / 新建文件夹… / 重命名…」带省略号(与命令标题一致,VSCode `NEW_FILE_LABEL` / `TRIGGER_RENAME_LABEL`)。
+- 「在 Finder 中显示」「在集成终端中打开」多选时作用于全部选中项(右键项在选中集中时;VSCode `getMultiSelectedResources`),
+  见 `explorer-open-in-terminal`。
+- 刻意差异(既有):「在集成终端中打开」只在文件夹上出现(VSCode 文件也有,取所在目录);空白处不列「在 Finder 中显示」「在集成
+  终端中打开」「复制路径」(VSCode 空白处按根文件夹);无 Open With / 比较 / 下载上传等功能。
+
 ## 菜单项外观(`context-menu-items.spec.tsx`)
 
 - 菜单项 = Radix `ContextMenu.Item asChild` 包 design `MenuItem`(与 DropdownMenu 同一实现),全部 `.wm-menu-item`

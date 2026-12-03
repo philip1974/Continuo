@@ -50,12 +50,13 @@ beforeEach(() => setLocale('en'));
 afterEach(() => cleanup());
 
 describe('右键菜单', () => {
-  it('文件菜单首项「Open to the Side」,右侧键位 ⌃↵(mac)/ Ctrl+Enter;其后是分隔线', () => {
+  it('文件菜单首项「Open to the Side」,右侧键位 ⌃↵(mac)/ Ctrl+Enter;与「在 Finder 中显示」同组(navigation),其后是分隔线', () => {
     openMenu(file('/work/a.ts'), makeActions(), ['/work/a.ts']);
     const first = document.querySelector('[role=menuitem]')!;
     expect(first.textContent).toMatch(/^Open to the Side/);
     expect(first.querySelector('.wm-menu-item__shortcut')?.textContent).toMatch(/^(⌃↵|Ctrl\+Enter)$/);
-    expect(first.nextElementSibling?.getAttribute('role')).toBe('separator');
+    expect(first.nextElementSibling?.getAttribute('role')).toBe('menuitem');
+    expect(first.nextElementSibling?.nextElementSibling?.getAttribute('role')).toBe('separator');
   });
 
   it('选中 → 以该文件调用;右键的文件在多选集中 → 作用于整个选中集', () => {

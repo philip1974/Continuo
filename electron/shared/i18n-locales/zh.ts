@@ -893,12 +893,12 @@ export const zh: Record<TranslationKey, string> = {
   'quick_open.limit_hint': '工作区文件过多，只搜索了前 {max} 个文件',
 
   // explorer context menu (14)
-  'panels.explorer.ctx.new_file': '新建文件',
-  'panels.explorer.ctx.new_folder': '新建文件夹',
+  'panels.explorer.ctx.new_file': '新建文件…',
+  'panels.explorer.ctx.new_folder': '新建文件夹…',
   'panels.explorer.ctx.paste': '粘贴',
   'panels.explorer.ctx.cut': '剪切',
   'panels.explorer.ctx.copy': '复制',
-  'panels.explorer.ctx.rename': '重命名',
+  'panels.explorer.ctx.rename': '重命名…',
   'panels.explorer.rename_input_aria': '重命名 {name}',
   'panels.explorer.symlink': '符号链接',
   'panels.explorer.git.modified': '已修改',

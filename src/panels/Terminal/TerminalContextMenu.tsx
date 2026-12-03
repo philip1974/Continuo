@@ -10,7 +10,7 @@ import * as Menu from '@radix-ui/react-context-menu';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { MenuItem } from '@/design';
 import { useT } from '@/i18n';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissMenuOnDragEnter } from '@/lib/menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissContextMenu } from '@/lib/menu-surface';
 import { useRegisteredCommandHotkeyText } from '@/lib/hotkey-label';
 import { coApp } from '@/plugins/co-app';
 import {
@@ -85,9 +85,9 @@ export function TerminalContextMenu({
   // 打开时取一次:选区(mac 右键按下即选词,早于 contextmenu)与 portal 目标文档(popout 子窗的终端菜单画在子窗)。
   const [hasSelection, setHasSelection] = useState(false);
   const [portalHost, setPortalHost] = useState<HTMLElement | undefined>(undefined);
-  // 外部拖入关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open。
+  // 外部拖入 / 窗口失焦关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open。
   const [open, setOpen] = useState(false);
-  const dismissOnDragEnter = useDismissMenuOnDragEnter(useCallback(() => setOpen(false), []));
+  const dismissContextMenu = useDismissContextMenu(useCallback(() => setOpen(false), []));
   return (
     <Menu.Root
       onOpenChange={(next) => {
@@ -118,7 +118,9 @@ export function TerminalContextMenu({
       {open && (
         <Menu.Portal container={portalHost}>
           <Menu.Content
-            ref={dismissOnDragEnter}
+            ref={dismissContextMenu}
+            // ↑↓ 到头回绕(VSCode 菜单同)
+            loop
             className={CONTEXT_MENU_CONTENT_CLASS_NAME}
             collisionPadding={8}
             onCloseAutoFocus={(e) => {

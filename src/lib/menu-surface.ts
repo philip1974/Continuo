@@ -17,7 +17,13 @@ export const MENU_SURFACE_CLASS_NAME =
 export const CONTEXT_MENU_CONTENT_CLASS_NAME = `min-w-[180px] max-h-[var(--radix-context-menu-content-available-height)] ${MENU_SURFACE_CLASS_NAME}`;
 
 /**
- * 返回 Radix ContextMenu.Content 的 ref:菜单开着时外部拖入(Finder 等)进入该文档即调用 close 关闭菜单。
+ * 返回 Radix ContextMenu.Content 的 ref:菜单开着时外部拖入(Finder 等)进入该文档、或菜单所在窗口失焦,即调用 close 关闭菜单。
+ *
+ * 窗口失焦:VSCode contextMenuHandler.ts 在菜单所在窗口(targetWindow)BLUR 时 hideContextView(切到别的应用 / 别的窗口,
+ * 含 popout 子窗与主窗之间切换);Radix DismissableLayer 不监听 window blur,菜单会留在失焦窗口上。
+ * BDD: src/__tests__/hotkey-menu-suppression/
+ *
+ * 外部拖入:
  * Radix 模态菜单令 body pointer-events:none,拖放命中只剩 <html>,树 / 编辑器 / 终端都收不到 dragover / drop,
  * 落到窗口级 drop(文件在编辑器打开、文件夹换掉工作区);关掉后 body 指针事件恢复,之后的 dragover / drop 落到实际元素。
  * VSCode macOS 右键菜单是原生模态菜单,开始外部拖入之前菜单已关闭。菜单开着时应用内无法开始拖动,dragenter 只会来自外部。
@@ -27,16 +33,23 @@ export const CONTEXT_MENU_CONTENT_CLASS_NAME = `min-w-[180px] max-h-[var(--radix
  * 内容卸载走与按 Esc 关闭相同的路径(DismissableLayer 卸载还原 body 样式,FocusScope 卸载调 onCloseAutoFocus 还原焦点)。
  * 不派发合成 Esc:合成 keydown 会经 portal 冒泡到 React 祖先(资源管理器树容器 Esc 关掉查找条、记一次用户按键),
  * window 捕获阶段的录屏浮层也会显示一次 Escape。
- * 监听挂在菜单所在文档(popout 子窗的菜单画在子窗),菜单卸载即移除(React 19 ref 清理)。BDD: src/__tests__/os-file-drop/
+ * 监听挂在菜单所在文档 / 窗口(popout 子窗的菜单画在子窗),菜单卸载即移除(React 19 ref 清理)。BDD: src/__tests__/os-file-drop/
  */
-export function useDismissMenuOnDragEnter(close: () => void): (content: HTMLElement | null) => (() => void) | undefined {
+export function useDismissContextMenu(close: () => void): (content: HTMLElement | null) => (() => void) | undefined {
   return useCallback(
     (content: HTMLElement | null) => {
       if (content === null) return undefined;
       const doc = content.ownerDocument;
+      const win = doc.defaultView;
       const onDragEnter = () => close();
+      // 非捕获监听:元素的 blur 不冒泡,只有 window 自身失焦会到这里。
+      const onBlur = () => close();
       doc.addEventListener('dragenter', onDragEnter, { capture: true, once: true });
-      return () => doc.removeEventListener('dragenter', onDragEnter, { capture: true });
+      win?.addEventListener('blur', onBlur);
+      return () => {
+        doc.removeEventListener('dragenter', onDragEnter, { capture: true });
+        win?.removeEventListener('blur', onBlur);
+      };
     },
     [close],
   );

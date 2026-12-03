@@ -10,7 +10,7 @@ import { useCallback, useRef, useState, type KeyboardEvent, type ReactElement } 
 import { MenuItem } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { dispatchContextMenuAt, isContextMenuKey } from './context-menu-key';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissMenuOnDragEnter } from './menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissContextMenu } from './menu-surface';
 
 export type TabMenuEntry =
   | {
@@ -62,9 +62,9 @@ export function TabContextMenu({
   const skipFocusRestoreRef = useRef(false);
   const pendingActionRef = useRef<(() => void) | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
-  // 外部拖入关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open
+  // 外部拖入 / 窗口失焦关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open
   //(设置项行的「更多操作」按钮靠 group-data-[state=open] 显示)。
-  const dismissOnDragEnter = useDismissMenuOnDragEnter(useCallback(() => setOpen(false), []));
+  const dismissContextMenu = useDismissContextMenu(useCallback(() => setOpen(false), []));
   return (
     <Menu.Root onOpenChange={setOpen}>
       <Menu.Trigger
@@ -85,7 +85,9 @@ export function TabContextMenu({
       {open && (
         <Menu.Portal container={portalHost}>
           <Menu.Content
-            ref={dismissOnDragEnter}
+            ref={dismissContextMenu}
+            // ↑↓ 到头回绕(VSCode 菜单同)
+            loop
             className={CONTEXT_MENU_CONTENT_CLASS_NAME}
             collisionPadding={8}
             onCloseAutoFocus={(e) => {

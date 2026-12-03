@@ -377,7 +377,7 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
       },
       { label: t('shell.tab.ctx.close_others'), onSelect: close('others'), disabled: panels.length <= 1 },
       { label: t('shell.tab.ctx.close_right'), onSelect: close('right'), disabled: index >= panels.length - 1 },
-      'separator',
+      // 与「关闭右侧」同组、无分隔线(VSCode EditorTitleContext 1_close 组)
       { label: t('shell.tab.ctx.close_all'), onSelect: close('all') },
       ...groupSizeMenuEntries(containerApi, api.group, t),
     ];

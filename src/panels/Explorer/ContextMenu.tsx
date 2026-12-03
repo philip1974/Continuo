@@ -5,8 +5,7 @@ import { ExplorerVisibleContext } from './visibility';
 import { createMenuFocusRestore, type MenuFocusRestore } from './menu-close-focus';
 import type { FileEntry } from '@/lib/fs/types';
 import { osVariantKey, useT } from '@/i18n';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissMenuOnDragEnter } from '@/lib/menu-surface';
-import {
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissContextMenu } from '@/lib/menu-surface';import {
   filterVisible,
   isExplorerContextMenuItemVisible,
   type ExplorerContextMenuItemSpec,
@@ -30,10 +29,10 @@ export interface ContextMenuActions {
   onCopyPath: (paths: string[]) => void;
   /** 复制相对 rootPath 的路径到剪贴板. 多选时 \n 拼接. */
   onCopyRelativePath: (paths: string[]) => void;
-  /** 在系统文件管理器(Finder / 资源管理器)中显示. */
-  onRevealInFinder: (path: string) => void;
-  /** 新建终端,cwd 设为目录路径. */
-  onOpenInTerminal: (dir: string) => void;
+  /** 在系统文件管理器(Finder / 资源管理器)中逐个显示(多选时为选中集,VSCode revealResourcesInOS). */
+  onRevealInFinder: (paths: string[]) => void;
+  /** 每个目录新建一个终端(多选时为选中集;文件取所在目录、同一目录只开一个,VSCode openInIntegratedTerminal). */
+  onOpenInTerminal: (paths: string[]) => void;
   /**
    * 移到系统废纸篓(可恢复). 删除路径只此一项,VSCode 同款;按 explorer.confirmDelete 先确认。
    * afterConfirm:确认(或无需确认)后、实际删除前调用(键盘删除用它移动焦点;取消则不调)。
@@ -90,6 +89,8 @@ interface CtxItemProps {
   readonly trailing?: ReactNode;
   /** 右侧键位(design MenuItem shortcut 槽,不计入可访问名称)。 */
   readonly shortcut?: string;
+  /** 置灰(仍显示,选不中;如无剪贴板时的「粘贴」)。 */
+  readonly disabled?: boolean;
   readonly children: ReactNode;
 }
 
@@ -97,10 +98,10 @@ interface CtxItemProps {
  * 菜单项 = Radix ContextMenu.Item(asChild)包 design MenuItem:外观与 DropdownMenu 等其它菜单同一实现,
  * 键盘漫游 / Enter·Space 选中 / 关闭焦点还原 / 越界定位仍由 Radix 负责(MenuItem 透传 Radix 注入的 ref 与事件)。
  */
-function CtxItem({ onSelect, variant, trailing, shortcut, children }: CtxItemProps) {
+function CtxItem({ onSelect, variant, trailing, shortcut, disabled, children }: CtxItemProps) {
   return (
-    <Menu.Item asChild onSelect={onSelect}>
-      <MenuItem variant={variant} trailing={trailing} shortcut={shortcut}>
+    <Menu.Item asChild onSelect={onSelect} disabled={disabled}>
+      <MenuItem variant={variant} trailing={trailing} shortcut={shortcut} disabled={disabled}>
         {children}
       </MenuItem>
     </Menu.Item>
@@ -223,7 +224,7 @@ function ContextMenuContent({
   onClose,
 }: ContextMenuContentProps) {
   const t = useT();
-  const dismissOnDragEnter = useDismissMenuOnDragEnter(onClose);
+  const dismissContextMenu = useDismissContextMenu(onClose);
   // 交互回归修复:侧栏关闭改为保活隐藏(aside hidden)后,菜单 Portal 在 body 上不随隐藏消失 →
   // 悬浮可操作看不见的树,且 Radix 模态菜单令 body pointer-events:none 残留。隐藏即卸载内容
   //(DismissableLayer 卸载即还原 body 样式);layout effect 在绘制前生效,隐藏帧不会画出菜单。
@@ -267,7 +268,9 @@ function ContextMenuContent({
   return (
     <Menu.Portal>
       <Menu.Content
-        ref={dismissOnDragEnter}
+        ref={dismissContextMenu}
+        // ↑↓ 到头回绕(VSCode 菜单同)
+        loop
         className={CONTEXT_MENU_CONTENT_CLASS_NAME}
         collisionPadding={8}
         // a11y(A27):默认保留 Radix 关闭后焦点还原(Esc / 普通项关闭 → 焦点回触发行,键盘可用)。
@@ -275,35 +278,10 @@ function ContextMenuContent({
         // 自聚焦,还原会把焦点抢回行 div(导致 Esc 落错元素被树 hotkeys 吞)。见 menu-close-focus.ts。
         onCloseAutoFocus={focusRestore.onCloseAutoFocus}
       >
-        {/* 文件:「在侧边打开」在最前(VSCode navigation 组首项) */}
-        {!isFolder && !isBlank && actions.onOpenToSide && (
-          <>
-            <CtxItem
-              onSelect={() => {
-                focusRestore.skipOnce(); // 焦点交给侧边组的编辑器 → 跳过还原(否则 Radix 稍后把焦点抢回树行)
-                actions.onOpenToSide?.(actionTargets);
-              }}
-              shortcut={keyOf(OPEN_TO_SIDE_HOTKEY)}
-            >
-              {t('panels.explorer.ctx.open_to_side')}
-            </CtxItem>
-            <Menu.Separator className={sepCls} />
-          </>
-        )}
-        {/* 文件:「查找文件引用」单独一组(VSCode 4_search;多选时不显示) */}
-        {!isFolder && !isBlank && actionTargetCount === 1 && actions.onFindFileReferences && actions.canFindFileReferences?.(target!.path) && (
-          <>
-            <CtxItem
-              onSelect={() => {
-                focusRestore.skipOnce(); // 焦点交给引用列表的输入框 → 跳过还原
-                actions.onFindFileReferences?.(target!.path);
-              }}
-            >
-              {t('panels.explorer.ctx.find_file_references')}
-            </CtxItem>
-            <Menu.Separator className={sepCls} />
-          </>
-        )}
+        {/* 分组与顺序照 VSCode fileActions.contribution.ts(MenuId.ExplorerContext):navigation ─ 4_search ─ 5_cutcopypaste
+            ─ 6_copypath ─ 7_modification。空白处 = 根(不列剪切 / 复制 / 路径 / 重命名 / 删除)。 */}
+        {/* navigation:文件夹 / 空白处「新建文件… / 新建文件夹…」,文件「在侧边打开」;非空白处「在 Finder 中显示」,
+            文件夹「在集成终端中打开」 */}
         {(isFolder || isBlank) && (
           <>
             <CtxItem
@@ -322,54 +300,90 @@ function ContextMenuContent({
             >
               {t('panels.explorer.ctx.new_folder')}
             </CtxItem>
-            {hasClipboard && (
-              <CtxItem onSelect={() => actions.onPaste(createParent())} shortcut={keyOf(TREE_KEY_HOTKEYS.paste)}>
-                {t('panels.explorer.ctx.paste')}
+          </>
+        )}
+        {!isFolder && !isBlank && actions.onOpenToSide && (
+          <CtxItem
+            onSelect={() => {
+              focusRestore.skipOnce(); // 焦点交给侧边组的编辑器 → 跳过还原(否则 Radix 稍后把焦点抢回树行)
+              actions.onOpenToSide?.(actionTargets);
+            }}
+            shortcut={keyOf(OPEN_TO_SIDE_HOTKEY)}
+          >
+            {t('panels.explorer.ctx.open_to_side')}
+          </CtxItem>
+        )}
+        {!isBlank && (
+          <>
+            {/* 多选时作用于全部选中项(VSCode getMultiSelectedResources) */}
+            <CtxItem onSelect={() => actions.onRevealInFinder(actionTargets)}>
+              {t(osVariantKey('panels.explorer.ctx.reveal_in_finder'))}
+            </CtxItem>
+            {isFolder && (
+              <CtxItem onSelect={() => actions.onOpenInTerminal(actionTargets)}>
+                {t('panels.explorer.ctx.open_in_terminal')}
               </CtxItem>
-            )}
-            {(!isBlank || actions.onFindInFolder) && <Menu.Separator className={sepCls} />}
-            {/* 「在文件夹中查找…」单独一组,紧随新建组(VSCode 4_search;空白处 = 根) */}
-            {actions.onFindInFolder && (
-              <>
-                <CtxItem
-                  onSelect={() => {
-                    focusRestore.skipOnce(); // 焦点交给搜索视图的查询框 → 跳过还原
-                    actions.onFindInFolder?.(isBlank ? [rootPath] : actionTargets);
-                  }}
-                  shortcut={keyOf(FIND_IN_FOLDER_HOTKEY)}
-                >
-                  {t('panels.explorer.ctx.find_in_folder')}
-                </CtxItem>
-                {!isBlank && <Menu.Separator className={sepCls} />}
-              </>
             )}
           </>
         )}
 
+        {/* 4_search:文件夹 / 空白处(= 根)「在文件夹中查找…」;单个文件「查找文件引用」(多选时不显示) */}
+        {(isFolder || isBlank) && actions.onFindInFolder && (
+          <>
+            <Menu.Separator className={sepCls} />
+            <CtxItem
+              onSelect={() => {
+                focusRestore.skipOnce(); // 焦点交给搜索视图的查询框 → 跳过还原
+                actions.onFindInFolder?.(isBlank ? [rootPath] : actionTargets);
+              }}
+              shortcut={keyOf(FIND_IN_FOLDER_HOTKEY)}
+            >
+              {t('panels.explorer.ctx.find_in_folder')}
+            </CtxItem>
+          </>
+        )}
+        {!isFolder && !isBlank && actionTargetCount === 1 && actions.onFindFileReferences && actions.canFindFileReferences?.(target!.path) && (
+          <>
+            <Menu.Separator className={sepCls} />
+            <CtxItem
+              onSelect={() => {
+                focusRestore.skipOnce(); // 焦点交给引用列表的输入框 → 跳过还原
+                actions.onFindFileReferences?.(target!.path);
+              }}
+            >
+              {t('panels.explorer.ctx.find_file_references')}
+            </CtxItem>
+          </>
+        )}
+
+        {/* 5_cutcopypaste:剪切 / 复制(in-app 剪贴板,非空白处);粘贴只在文件夹 / 空白处,常显、无剪贴板时置灰
+            (VSCode when ExplorerFolderContext、precondition FileCopiedContext) */}
+        <Menu.Separator className={sepCls} />
         {!isBlank && (
           <>
-            {/* 剪切 / 复制(in-app 剪贴板) */}
             <CtxItem onSelect={() => actions.onCut(actionTargets)} shortcut={keyOf(TREE_KEY_HOTKEYS.cut)}>
               {t('panels.explorer.ctx.cut')}
             </CtxItem>
             <CtxItem onSelect={() => actions.onCopy(actionTargets)} shortcut={keyOf(TREE_KEY_HOTKEYS.copy)}>
               {t('panels.explorer.ctx.copy')}
             </CtxItem>
-            <Menu.Separator className={sepCls} />
+          </>
+        )}
+        {(isFolder || isBlank) && (
+          <CtxItem
+            onSelect={() => actions.onPaste(createParent())}
+            disabled={!hasClipboard}
+            shortcut={keyOf(TREE_KEY_HOTKEYS.paste)}
+          >
+            {t('panels.explorer.ctx.paste')}
+          </CtxItem>
+        )}
 
-            <CtxItem
-              onSelect={() => {
-                focusRestore.skipOnce(); // 将打开 RenameInput 并自聚焦 → 跳过还原
-                actions.onRename(target!.path);
-              }}
-              shortcut={keyOf(TREE_KEY_HOTKEYS.rename)}
-            >
-              {t('panels.explorer.ctx.rename')}
-            </CtxItem>
-            <Menu.Separator className={sepCls} />
-
-            {/* 路径剪贴板段:多选时复制全部(\n 拼接,VSCode 同款) */}
+        {!isBlank && (
+          <>
+            {/* 6_copypath:多选时复制全部(\n 拼接,VSCode 同款) */}
             {/* 右侧键位 = 命令当前生效绑定(VSCode 资源管理器右键「复制路径 ⌥⌘C」) */}
+            <Menu.Separator className={sepCls} />
             <CtxItem
               onSelect={() => actions.onCopyPath(actionTargets)}
               trailing={countTrailing}
@@ -384,20 +398,18 @@ function ContextMenuContent({
             >
               {t('panels.explorer.ctx.copy_relative_path')}
             </CtxItem>
-            <Menu.Separator className={sepCls} />
 
-            {/* 系统集成段 */}
-            <CtxItem onSelect={() => actions.onRevealInFinder(target!.path)}>
-              {t(osVariantKey('panels.explorer.ctx.reveal_in_finder'))}
+            {/* 7_modification:重命名… / 移到废纸篓(安全删除,可恢复) */}
+            <Menu.Separator className={sepCls} />
+            <CtxItem
+              onSelect={() => {
+                focusRestore.skipOnce(); // 将打开 RenameInput 并自聚焦 → 跳过还原
+                actions.onRename(target!.path);
+              }}
+              shortcut={keyOf(TREE_KEY_HOTKEYS.rename)}
+            >
+              {t('panels.explorer.ctx.rename')}
             </CtxItem>
-            {isFolder && (
-              <CtxItem onSelect={() => actions.onOpenInTerminal(target!.path)}>
-                {t('panels.explorer.ctx.open_in_terminal')}
-              </CtxItem>
-            )}
-            <Menu.Separator className={sepCls} />
-
-            {/* 移到废纸篓(安全删除,可恢复) */}
             <CtxItem
               variant="danger"
               onSelect={() => {

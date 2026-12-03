@@ -11,6 +11,7 @@ import { cleanup, render } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   create: vi.fn(),
+  reveal: vi.fn(async (_path: string) => ({ ok: true })),
   openOrFocusPanel: vi.fn(),
   setPendingFocus: vi.fn(),
   notifyError: vi.fn(),
@@ -23,7 +24,12 @@ vi.mock('@headless-tree/react', () => ({
     getState: () => ({ selectedItems: [], expandedItems: [], dnd: null }),
     getContainerProps: () => ({}),
     getDataRef: () => ({ current: {} }),
-    getItemInstance: () => ({ invalidateChildrenIds: vi.fn(), startRenaming: vi.fn() }),
+    // 带扩展名的按文件,其余按文件夹(「在集成终端中打开」文件取所在目录)
+    getItemInstance: (id: string) => ({
+      invalidateChildrenIds: vi.fn(),
+      startRenaming: vi.fn(),
+      isFolder: () => !/\.\w+$/.test(id),
+    }),
     rebuildTree: vi.fn(),
     expandAll: vi.fn(),
     collapseAll: vi.fn(),
@@ -41,6 +47,7 @@ vi.mock('@/lib/co-api', () => ({
       onDirChanged: vi.fn(() => vi.fn()),
       onWatchLost: vi.fn(() => vi.fn()),
       onRootPresenceChanged: vi.fn(() => vi.fn()),
+      reveal: h.reveal,
     },
     terminal: { create: h.create },
   },
@@ -78,17 +85,18 @@ vi.mock('../../panels/Explorer/ContextMenu', () => ({
 import { FolderTree } from '../../panels/Explorer/FolderTree';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 
-function openInTerminal(dir: string): void {
+function openInTerminal(...paths: string[]): void {
   render(React.createElement(FolderTree, { root: '/repo' }));
-  const fn = h.contextActions.current?.onOpenInTerminal as ((d: string) => void) | undefined;
+  const fn = h.contextActions.current?.onOpenInTerminal as ((p: string[]) => void) | undefined;
   expect(fn).toBeTypeOf('function');
-  fn!(dir);
+  fn!(paths);
 }
 
 beforeEach(() => {
   // 创建流程先等 workspace root 恢复(rootRestored);这里设为已恢复,Explorer 的 root 即 store 的 root。
   useWorkspaceStore.setState({ root: '/repo', rootRestored: true });
   h.create.mockReset();
+  h.reveal.mockClear();
   h.openOrFocusPanel.mockReset();
   h.setPendingFocus.mockReset();
   h.notifyError.mockReset();
@@ -115,6 +123,26 @@ describe('Explorer 在终端中打开', () => {
     await Promise.resolve();
     expect(h.notifyError).not.toHaveBeenCalled();
     expect(h.setPendingFocus).not.toHaveBeenCalled();
+  });
+
+  // VSCode openInIntegratedTerminal(getMultiSelectedResources):多选时每个目录一个终端,文件取所在目录,同一目录只开一个。
+  it('多选:每个目录新建一个终端(文件取所在目录,同一目录只开一个)', async () => {
+    h.create.mockResolvedValue({ ok: true, data: { id: 't-1' } });
+    openInTerminal('/repo/sub', '/repo/a.ts', '/repo/sub/b.ts', '/repo/lib', '/repo/c.ts');
+    await vi.waitFor(() => expect(h.create).toHaveBeenCalledTimes(3));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.create).toHaveBeenCalledTimes(3);
+    expect(h.create.mock.calls.map((c) => (c[0] as { cwd: string }).cwd)).toEqual(['/repo/sub', '/repo', '/repo/lib']);
+  });
+
+  // 同一右键菜单的「在 Finder 中显示」:VSCode revealResourcesInOS 对每个选中资源 showItemInFolder。
+  it('「在 Finder 中显示」多选:逐个显示', async () => {
+    render(React.createElement(FolderTree, { root: '/repo' }));
+    const reveal = h.contextActions.current?.onRevealInFinder as ((p: string[]) => void) | undefined;
+    expect(reveal).toBeTypeOf('function');
+    reveal!(['/repo/a.ts', '/repo/sub']);
+    await vi.waitFor(() => expect(h.reveal).toHaveBeenCalledTimes(2));
+    expect(h.reveal.mock.calls.map((c) => c[0])).toEqual(['/repo/a.ts', '/repo/sub']);
   });
 
   it('create 失败 → 错误提示,不请求聚焦', async () => {

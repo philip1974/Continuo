@@ -57,3 +57,30 @@ test('资源管理器「⋯」菜单开着:⌘B 不切侧栏、焦点留在菜�
   await cm.evaluate((el) => (el as HTMLElement).focus());
   await expect(menu).toBeHidden();
 });
+
+// 第 190 轮 B 组:右键菜单 ↑↓ 到头回绕、菜单所在窗口失焦即关(VSCode menu.ts / contextMenuHandler.ts)。
+test('资源管理器 / tab 右键菜单:End 后 ↓ 回到首项、↑ 回到末项;窗口失焦 → 菜单关闭', async ({ window }) => {
+  await window.locator('text=README.md').first().dblclick();
+  await expect(window.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab')).toHaveCount(1, { timeout: 10_000 });
+  const menu = window.getByRole('menu');
+  const enabled = menu.locator('[role="menuitem"]:not([data-disabled])');
+
+  for (const open of [
+    () => window.locator('text=src').first().click({ button: 'right' }),
+    () => window.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').first().click({ button: 'right' }),
+  ]) {
+    await open();
+    await expect(menu).toBeVisible();
+    await expect.poll(() => menu.evaluate((el) => el.contains(el.ownerDocument.activeElement))).toBe(true);
+    await window.keyboard.press('End');
+    await expect(enabled.last()).toBeFocused();
+    await window.keyboard.press('ArrowDown');
+    await expect(enabled.first()).toBeFocused();
+    await window.keyboard.press('ArrowUp');
+    await expect(enabled.last()).toBeFocused();
+
+    // 窗口失焦(切到别的应用 / 窗口):e2e 拿不稳系统焦点,在页面里派发 window blur
+    await window.evaluate(() => globalThis.dispatchEvent(new FocusEvent('blur')));
+    await expect(menu).toBeHidden();
+  }
+});

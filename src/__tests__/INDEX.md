@@ -1452,6 +1452,7 @@
 
 ## [hotkey-menu-suppression(菜单开着时不执行工作台快捷键;菜单失焦即关)](./hotkey-menu-suppression/README.md)
 
+- [`context-menu-loop-blur.spec.tsx`](./hotkey-menu-suppression/context-menu-loop-blur.spec.tsx)
 - [`hotkey-menu-suppression.spec.tsx`](./hotkey-menu-suppression/hotkey-menu-suppression.spec.tsx)
 
 ## [hotkey-modal-suppression(Modal 打开时不执行工作台快捷键)](./hotkey-modal-suppression/README.md)

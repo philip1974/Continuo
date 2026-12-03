@@ -1,7 +1,8 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-export const EXPLORER_NEW_FILE = /^(新建文件|New [Ff]ile|새 파일)$/;
-export const EXPLORER_NEW_FOLDER = /^(新建文件夹|New [Ff]older|새 폴더)$/;
+// 头部按钮「新建文件」/ 右键菜单「新建文件…」(菜单项带省略号,同 VSCode)
+export const EXPLORER_NEW_FILE = /^(新建文件|New [Ff]ile|새 파일)…?$/;
+export const EXPLORER_NEW_FOLDER = /^(新建文件夹|New [Ff]older|새 폴더)…?$/;
 export const EXPLORER_REFRESH = /^(刷新资源管理器|Refresh|탐색기 새로 고침)$/;
 export const EXPLORER_COLLAPSE_ALL = /^(折叠全部|Collapse all|모두 접기)$/;
 export const EXPLORER_EMPTY_FOLDER =
