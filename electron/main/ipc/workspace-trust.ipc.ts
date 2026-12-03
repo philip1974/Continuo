@@ -8,8 +8,9 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, type MessageBoxOptions } from 'electron';
+import { app, BrowserWindow, type MessageBoxOptions } from 'electron';
 import { z } from 'zod';
+import { showMessageBox } from '../lib/message-box';
 import { safeHandle, safeHandleWithWindow } from '../safe-handle';
 import { atomicWriteJson } from '../lib/atomic-write';
 import { readFileCappedFd } from '../lib/read-fh-capped';
@@ -92,7 +93,7 @@ export async function showTrustPrompt(req: TrustPromptRequest): Promise<TrustPro
       : {}),
   };
   const win = BrowserWindow.fromId(req.windowId);
-  const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+  const r = await showMessageBox(win, options);
   return { trust: r.response === 0, parent: r.response === 0 && r.checkboxChecked };
 }
 

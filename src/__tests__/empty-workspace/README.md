@@ -39,7 +39,7 @@
 
 ### 点「打开文件夹」
 
-- 调 fs.selectDirectory()
+- 调 fs.selectDirectory(默认位置):VSCode `defaultFolderPath` —— 工作区根的上级目录 → 最近活动文件所在目录 → 主目录(null)
 - ok=true + data 非空 → setRoot(data)
 - ok=false 或 data 空 → 不调 setRoot
 - busy 期间(异步未结束)按钮 disabled,文案变「打开中…」

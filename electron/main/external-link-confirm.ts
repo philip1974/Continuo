@@ -4,7 +4,8 @@
 // 信任所有域 / 管理受信任的域(VSCode configureOpenerTrustedDomainsHandler 的快速选择)。
 // 用 main 的原生对话框:是否打开由 main 决定,页面内容(Markdown、终端输出、插件页)无法伪造「已确认」。
 // BDD: src/__tests__/external-link-trusted-domains/
-import { BrowserWindow, clipboard, dialog, type MessageBoxOptions } from 'electron';
+import { BrowserWindow, clipboard, type MessageBoxOptions } from 'electron';
+import { showMessageBox } from './lib/message-box';
 import { getMainT } from './i18n';
 import { PRODUCT_NAME } from './help-links';
 import { isUrlTrusted, trustChoicesFor, type TrustChoice } from '../shared/trusted-domains';
@@ -25,8 +26,7 @@ export function displayUrl(url: string): string {
 }
 
 async function showBox(win: BrowserWindow | null, options: MessageBoxOptions): Promise<number> {
-  const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
-  return r.response;
+  return (await showMessageBox(win, options)).response;
 }
 
 function choiceLabel(t: ReturnType<typeof getMainT>, c: TrustChoice): string {

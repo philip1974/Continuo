@@ -53,7 +53,7 @@ import {
 } from './fs/watch';
 import { broadcastToWindows, sendToWindow } from '../lib/broadcast';
 import { makeWcGoneHook } from '../lib/wc-gone-hook';
-import { showOpenDialogRemembering } from '../lib/open-dialog';
+import { showOpenDialogAt } from '../lib/open-dialog';
 import { menuCommandTargetWindow } from '../lib/menu-command';
 import { makeShowSaveDialogHandler, showSaveDialogInputSchema } from './fs/save-dialog';
 import { saveDocumentImage } from './fs/save-document-image';
@@ -171,10 +171,12 @@ const copyInputSchema = z
   .object({ src: fsPath(), dest: fsPath(), overwrite: z.literal(true).optional() })
   .strict();
 
-// select-directory 显式严格:接受 undefined,拒绝 {} 与其它值
-export const selectDirectoryInputSchema = z.undefined();
-// select-files 同上:不收任何参数(路径只来自对话框)
-export const selectFilesInputSchema = z.undefined();
+// select-directory / select-files 显式严格:undefined 或 { defaultPath }(对话框默认位置,renderer 按 VSCode defaultFolderPath /
+// defaultFilePath 算;main 只认存在的绝对路径,见 lib/open-dialog-default-path),拒绝 {} 与其它字段。返回的路径只来自对话框。
+const openDialogInputSchema = z.object({ defaultPath: fsPath() }).strict().optional();
+export const selectDirectoryInputSchema = openDialogInputSchema;
+export const selectFilesInputSchema = openDialogInputSchema;
+type OpenDialogInput = z.infer<typeof openDialogInputSchema>;
 
 const watchInputSchema = z.object({ path: fsPath() }).strict();
 const unwatchInputSchema = z.object({ path: fsPath() }).strict();
@@ -432,15 +434,18 @@ export interface SelectDirectoryDeps<P = unknown> {
   showOpenDialog: (
     opts: {
       properties: ReadonlyArray<string>;
+      /** 默认位置候选(renderer 按窗口算;真接处校验存在 / 绝对,否则主目录)。 */
+      defaultPath?: string;
     },
     parent: P | undefined,
   ) => Promise<{ canceled: boolean; filePaths: ReadonlyArray<string> }>;
 }
 export const makeSelectDirectoryHandler =
-  <P>(deps: SelectDirectoryDeps<P>) => async (): Promise<string | null> => {
+  <P>(deps: SelectDirectoryDeps<P>) => async (input?: OpenDialogInput): Promise<string | null> => {
     const r = await deps.showOpenDialog(
       {
         properties: ['openDirectory', 'createDirectory'],
+        defaultPath: input?.defaultPath,
       },
       deps.parentWindow?.(),
     );
@@ -450,8 +455,11 @@ export const makeSelectDirectoryHandler =
 
 /** 「打开文件…」(VSCode pickFileAndOpen):可多选文件的打开对话框;取消 / 没选 → null。 */
 export const makeSelectFilesHandler =
-  <P>(deps: SelectDirectoryDeps<P>) => async (): Promise<string[] | null> => {
-    const r = await deps.showOpenDialog({ properties: ['openFile', 'multiSelections'] }, deps.parentWindow?.());
+  <P>(deps: SelectDirectoryDeps<P>) => async (input?: OpenDialogInput): Promise<string[] | null> => {
+    const r = await deps.showOpenDialog(
+      { properties: ['openFile', 'multiSelections'], defaultPath: input?.defaultPath },
+      deps.parentWindow?.(),
+    );
     if (r.canceled || r.filePaths.length === 0) return null;
     return [...r.filePaths];
   };
@@ -760,7 +768,8 @@ export function registerFsIpc(): void {
   safeHandle(FS_CHANNELS.COPY, copyInputSchema, copyHandler);
 
   // 选择文件夹 / 打开文件…共用:挂在发起窗口上(同另存为;popout 子窗里发起时挂子窗)。发送方不是主窗 → 获焦窗口(VSCode
-  // dialogMainService 同)。经 showOpenDialogRemembering:Electron 43+ 未给 defaultPath 时固定从「下载」打开,这里记住上次位置。
+  // dialogMainService 同)。默认位置 = renderer 按本窗口算的候选(VSCode defaultFolderPath / defaultFilePath),经 showOpenDialogAt
+  // 校验(不存在 / 非绝对 → 主目录;Electron 43+ 未给 defaultPath 时固定从「下载」打开)。
   const openDialogDeps = (event: Electron.IpcMainInvokeEvent): SelectDirectoryDeps<BrowserWindow> => ({
     parentWindow: () => {
       const owner = trustedSenderWindow(event);
@@ -768,13 +777,16 @@ export function registerFsIpc(): void {
     },
     showOpenDialog: (opts, parent) =>
       // adapter 抽象用 ReadonlyArray<string>,Electron 真 API 要窄字面量 enum,真接处补 type assertion。
-      showOpenDialogRemembering({ properties: opts.properties as Electron.OpenDialogOptions['properties'] }, parent),
+      showOpenDialogAt(
+        { properties: opts.properties as Electron.OpenDialogOptions['properties'], defaultPath: opts.defaultPath },
+        parent,
+      ),
   });
-  safeHandleWithCtx(FS_CHANNELS.SELECT_DIRECTORY, selectDirectoryInputSchema, (_input, { event }) =>
-    makeSelectDirectoryHandler(openDialogDeps(event))(),
+  safeHandleWithCtx(FS_CHANNELS.SELECT_DIRECTORY, selectDirectoryInputSchema, (input, { event }) =>
+    makeSelectDirectoryHandler(openDialogDeps(event))(input),
   );
-  safeHandleWithCtx(FS_CHANNELS.SELECT_FILES, selectFilesInputSchema, (_input, { event }) =>
-    makeSelectFilesHandler(openDialogDeps(event))(),
+  safeHandleWithCtx(FS_CHANNELS.SELECT_FILES, selectFilesInputSchema, (input, { event }) =>
+    makeSelectFilesHandler(openDialogDeps(event))(input),
   );
 
   // 另存为的保存对话框(只返回路径,写入仍走 fs:write-file;见 fs/save-dialog.ts)。

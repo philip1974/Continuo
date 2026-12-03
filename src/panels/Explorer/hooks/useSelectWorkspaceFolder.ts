@@ -13,6 +13,7 @@
 import { useCallback, useState } from 'react';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { coApi } from '@/lib/co-api';
+import { defaultFolderPath } from '@/lib/dialog-default-path';
 import { workspaceRootSelectionGuard } from '@/lib/workspace-root-guard';
 import { focusWindowIfWorkspaceOpen } from '@/lib/focus-workspace-window';
 import {
@@ -52,7 +53,7 @@ export async function selectWorkspaceFolder(opts: SelectWorkspaceFolderOptions =
   opts.setBusy?.(true);
   const isLatest = workspaceRootSelectionGuard.begin();
   try {
-    const r = await coApi.fs.selectDirectory();
+    const r = await coApi.fs.selectDirectory(defaultFolderPath());
     if (!isLatest()) return;
     if (r.ok && r.data) {
       // 选的文件夹已在别的窗口打开 → 那个窗口已被聚焦,本窗口不变(VSCode 同)。

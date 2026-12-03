@@ -377,10 +377,12 @@ const api = {
     /** opts.overwrite:按字节复制文件并覆盖已有目标(编辑器另存为图片 tab);缺省已存在 → FS_EEXIST. */
     copy: (src: string, dest: string, opts?: { readonly overwrite: true }): Promise<IpcResult<void>> =>
       ipcRenderer.invoke(FS_CHANNELS.COPY, opts ? { src, dest, overwrite: true } : { src, dest }),
-    selectDirectory: (): Promise<IpcResult<string | null>> =>
-      ipcRenderer.invoke(FS_CHANNELS.SELECT_DIRECTORY),
-    /** 打开文件…:原生打开对话框(可多选文件);返回选定路径,取消 → null. */
-    selectFiles: (): Promise<IpcResult<string[] | null>> => ipcRenderer.invoke(FS_CHANNELS.SELECT_FILES),
+    /** 打开文件夹:原生目录对话框;defaultPath = 默认位置(null / 缺省 → 主目录);返回选定路径,取消 → null. */
+    selectDirectory: (defaultPath?: string | null): Promise<IpcResult<string | null>> =>
+      ipcRenderer.invoke(FS_CHANNELS.SELECT_DIRECTORY, defaultPath ? { defaultPath } : undefined),
+    /** 打开文件…:原生打开对话框(可多选文件);defaultPath 同上;返回选定路径,取消 → null. */
+    selectFiles: (defaultPath?: string | null): Promise<IpcResult<string[] | null>> =>
+      ipcRenderer.invoke(FS_CHANNELS.SELECT_FILES, defaultPath ? { defaultPath } : undefined),
     /** 另存为:原生保存对话框,defaultPath = 绝对路径或只有文件名(主目录下);返回选定路径,取消 → null(不写盘). */
     showSaveDialog: (defaultPath: string): Promise<IpcResult<string | null>> =>
       ipcRenderer.invoke(FS_CHANNELS.SHOW_SAVE_DIALOG, { defaultPath }),

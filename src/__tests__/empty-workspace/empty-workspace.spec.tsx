@@ -8,7 +8,7 @@ import {
 import { EmptyWorkspace } from '../../panels/Explorer/EmptyWorkspace';
 import { captureFocusReturn, focusReturnTarget } from '../../design/focus-return';
 import { useWorkspaceStore } from '../../stores/workspace.store';
-import { useEditorStore } from '../../stores/editor.store';
+import { createTab, useEditorStore } from '../../stores/editor.store';
 import { notify } from '../../notifications/notify';
 import { workspaceRootSelectionGuard } from '../../lib/workspace-root-guard';
 import {
@@ -250,6 +250,19 @@ describe('EmptyWorkspace', () => {
     ).find((b) => b.textContent === '打开文件夹')!;
     fireEvent.click(btn);
     expect(selectDirectory).not.toHaveBeenCalled(); // 闸门挡下,不弹第二个对话框
+  });
+
+  // VSCode defaultFolderPath:工作区根的上级目录 → 最近活动文件所在目录 → 主目录(null,main 取主目录)
+  it('对话框默认位置:无工作区时 = 最近活动文件所在目录', async () => {
+    const selectDirectory = vi.fn().mockResolvedValue({ ok: true, data: null });
+    installFs(selectDirectory);
+    useEditorStore.setState({ tabs: [createTab('/Users/me/notes/a.md', '')], activeTabId: '/Users/me/notes/a.md' });
+    const { container } = render(<EmptyWorkspace />);
+    const btn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent === '打开文件夹',
+    )!;
+    fireEvent.click(btn);
+    await waitFor(() => expect(selectDirectory).toHaveBeenCalledWith('/Users/me/notes'));
   });
 
   it('ok=false → 不 setRoot', async () => {

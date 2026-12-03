@@ -22,6 +22,8 @@ import { OPEN_FILE_COMMAND_ID, openFileFromDialog } from '../../panels/Explorer/
 import { explorerCommandSpecs } from '../../panels/Explorer/explorer-commands';
 import { __resetSelectDirectoryLockForTest, trySelectDirectoryLock } from '../../lib/select-directory-single-flight';
 import { FS_CHANNELS } from '../../../electron/shared/fs-channels';
+import { createTab, useEditorStore } from '../../stores/editor.store';
+import { useWorkspaceStore } from '../../stores/workspace.store';
 import { MENU_COMMAND_IDS } from '../../../electron/shared/window-channels';
 import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
@@ -52,14 +54,23 @@ describe('main:fs:select-files', () => {
     expect(await makeSelectFilesHandler({ showOpenDialog: empty })()).toBeNull();
   });
 
-  it('安全:通道不收任何参数 —— renderer 传路径 / 选项一律拒绝(路径只来自对话框)', () => {
+  it('默认位置:renderer 给的候选原样交给对话框(真接处再校验存在 / 绝对路径,否则主目录)', async () => {
+    const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] }));
+    await makeSelectFilesHandler({ showOpenDialog })({ defaultPath: '/w/src' });
+    expect(showOpenDialog).toHaveBeenCalledWith({ properties: ['openFile', 'multiSelections'], defaultPath: '/w/src' }, undefined);
+  });
+
+  it('安全:通道只收 { defaultPath } —— 其它字段 / 形态一律拒绝(返回的路径只来自对话框)', () => {
     expect(selectFilesInputSchema.safeParse(undefined).success).toBe(true);
-    for (const bad of [{}, { path: '/etc/passwd' }, ['/etc/passwd'], '/etc/passwd', { defaultPath: '/' }]) {
+    expect(selectFilesInputSchema.safeParse({ defaultPath: '/' }).success).toBe(true);
+    for (const bad of [{}, { path: '/etc/passwd' }, ['/etc/passwd'], '/etc/passwd', { defaultPath: '' }, { defaultPath: '/', x: 1 }]) {
       expect(selectFilesInputSchema.safeParse(bad).success).toBe(false);
     }
-    expect(read('electron/preload/index.ts')).toMatch(/selectFiles: \(\): Promise<IpcResult<string\[\] \| null>> => ipcRenderer\.invoke\(FS_CHANNELS\.SELECT_FILES\)/);
+    expect(read('electron/preload/index.ts')).toMatch(
+      /selectFiles: \(defaultPath\?: string \| null\): Promise<IpcResult<string\[\] \| null>> =>\s*ipcRenderer\.invoke\(FS_CHANNELS\.SELECT_FILES, defaultPath \? \{ defaultPath \} : undefined\)/,
+    );
     expect(read('electron/main/ipc/fs.ipc.ts')).toMatch(
-      /safeHandleWithCtx\(FS_CHANNELS\.SELECT_FILES, selectFilesInputSchema, \(_input, \{ event \}\) =>\s*makeSelectFilesHandler\(openDialogDeps\(event\)\)\(\)/,
+      /safeHandleWithCtx\(FS_CHANNELS\.SELECT_FILES, selectFilesInputSchema, \(input, \{ event \}\) =>\s*makeSelectFilesHandler\(openDialogDeps\(event\)\)\(input\)/,
     );
     expect(FS_CHANNELS.SELECT_FILES).toBe('fs:select-files');
   });
@@ -70,6 +81,14 @@ describe('命令:打开文件…', () => {
     h.selectFiles.mockResolvedValue({ ok: true, data: ['/out/a.txt', '/out/b.txt'] });
     await openFileFromDialog();
     expect(h.openDroppedFiles).toHaveBeenCalledWith(['/out/a.txt', '/out/b.txt'], undefined);
+  });
+
+  it('对话框默认位置 = 本窗口最近活动文件所在目录(VSCode defaultFilePath;规则全貌见 editor-save-as/save-as-default-dir.spec)', async () => {
+    useWorkspaceStore.setState({ root: '/w' });
+    useEditorStore.setState({ tabs: [createTab('/w/src/a.ts', '')], activeTabId: '/w/src/a.ts' });
+    h.selectFiles.mockResolvedValue({ ok: true, data: null });
+    await openFileFromDialog();
+    expect(h.selectFiles).toHaveBeenCalledWith('/w/src');
   });
 
   it('取消 → 不打开、不提示;失败 → 提示原因', async () => {

@@ -1,9 +1,11 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, screen, session } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, Menu, screen, session } from 'electron';
 import { installNavigationGuard, isAllowedPageReload, isOwnRendererWindowUrl } from './window-open-policy';
 import { setPageReloadPredicate, setReloadUrlPredicate } from './lib/wc-gone-hook';
 import { installPermissionHandlers } from './lib/permission-policy';
 import { installFileRequestGuard } from './lib/file-request-policy';
-import { showOpenDialogRemembering } from './lib/open-dialog';
+import { showOpenDialogAt } from './lib/open-dialog';
+import { menuCommandTargetWindow } from './lib/menu-command';
+import { showMessageBox } from './lib/message-box';
 import { appMenuTemplate, type AppMenuActions } from './app-menu';
 import { installAppMenuE2eHook } from './app-menu-e2e';
 import { installE2eClipboardGuard } from './e2e-clipboard-guard';
@@ -374,7 +376,7 @@ function confirmDirtyClose(
   if (!needsDirtyConfirm(state)) return null;
   return {
     state,
-    choice: askDirtyClose(state, getMainT(), (opts) => dialog.showMessageBox(win, opts)),
+    choice: askDirtyClose(state, getMainT(), (opts) => showMessageBox(win, opts)),
   };
 }
 
@@ -597,9 +599,7 @@ function confirmTerminalsBeforeClose(
     ),
   ).then(
     (terminals) =>
-      confirmTerminalsOnExit(mode, terminals, t, (opts) =>
-        parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts),
-      ) ?? true,
+      confirmTerminalsOnExit(mode, terminals, t, (opts) => showMessageBox(parent, opts)) ?? true,
   );
 }
 
@@ -991,7 +991,7 @@ export function createMainWindow(opts: CreateMainWindowOpts) {
   const webContentsId = win.webContents.id;
   wireWindowErrorDialogs(win, {
     t: getMainT,
-    showMessageBox: (options) => dialog.showMessageBox(win, options),
+    showMessageBox: (options) => showMessageBox(win, options),
     dirtySnapshot: () => dirtyStates.get(windowId),
     destroyPopouts: () => destroyPopoutsOf(webContentsId),
     close: () => {
@@ -1193,8 +1193,7 @@ const windowOpenFailureUi: WindowOpenFailureUi = {
   t: getMainT,
   showError: (message, detail) => {
     const opts = { type: 'error' as const, message, detail };
-    const parent = BrowserWindow.getFocusedWindow();
-    (parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts)).catch((err: unknown) => {
+    showMessageBox(BrowserWindow.getFocusedWindow(), opts).catch((err: unknown) => {
       console.warn('[window-open] showMessageBox failed', err);
     });
   },
@@ -1202,7 +1201,14 @@ const windowOpenFailureUi: WindowOpenFailureUi = {
 
 async function openFolderInNewWindow(): Promise<void> {
   // 挂在获焦窗口上(菜单 / 快捷键作用于它;同 VSCode dialogMainService 的 getFocusedWindow 兜底);没有窗口 → 独立对话框。
-  const r = await showOpenDialogRemembering({ properties: ['openDirectory'] }, BrowserWindow.getFocusedWindow());
+  // 默认位置(VSCode defaultFolderPath,按窗口):获焦窗口(popout 子窗算它的主窗)工作区根的上级目录;没有 → 主目录。
+  const focused = BrowserWindow.getFocusedWindow();
+  const owner = menuCommandTargetWindow(focused ?? undefined);
+  const root = owner ? getWindowWorkspaceRoot(owner.id) : null;
+  const r = await showOpenDialogAt(
+    { properties: ['openDirectory'], defaultPath: root ? path.dirname(root) : undefined },
+    focused,
+  );
   if (r.canceled || r.filePaths.length === 0) return;
   await openWorkspaceWindow(r.filePaths[0]!);
 }
@@ -1232,8 +1238,7 @@ async function clearRecentlyOpenedFromMenu(): Promise<void> {
     message: t('clear_history.confirm_recently_opened'),
     detail: t('clear_history.irreversible'),
   };
-  const parent = BrowserWindow.getFocusedWindow();
-  const { response } = await (parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts));
+  const { response } = await showMessageBox(BrowserWindow.getFocusedWindow(), opts);
   if (response !== 0) return;
   await clearRecentRootsFromMain();
 }
@@ -1707,10 +1712,7 @@ async function startMcpStdioServer(): Promise<void> {
       claudeAddCommand: cliPath ? buildClaudeAddCommand(cliPath) : undefined,
       t: getMainT(),
       // 有获焦窗口则挂其上(同 VSCode dialogMainService.showMessageBox 的 getFocusedWindow 兜底);启动早期没有 → 独立对话框
-      show: (opts) => {
-        const parent = BrowserWindow.getFocusedWindow();
-        return parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts);
-      },
+      show: (opts) => showMessageBox(BrowserWindow.getFocusedWindow(), opts),
       writeClipboard: (text) => clipboard.writeText(text),
     });
     if (!cliPath) {

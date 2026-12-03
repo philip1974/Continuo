@@ -4,6 +4,7 @@
 
 import { Plugin } from '@/plugins/Plugin';
 import { coApi } from '@/lib/co-api';
+import { defaultFolderPath } from '@/lib/dialog-default-path';
 import {
   trySelectDirectoryLock,
   releaseSelectDirectoryLock,
@@ -54,7 +55,7 @@ export default class WindowPlugin extends Plugin {
         // ExplorerHeader 共享全局锁 → 全 app 同时只一个目录选择器)。
         if (!trySelectDirectoryLock()) return;
         try {
-          const dr = await coApi.fs.selectDirectory();
+          const dr = await coApi.fs.selectDirectory(defaultFolderPath());
           if (!dr.ok) {
             // 与 Explorer「打开文件夹」(useSelectWorkspaceFolder)一致:失败给可见 toast,不只 console;
             // 用户取消是 ok:true + data=null(下方静默分支)。

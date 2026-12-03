@@ -20,7 +20,9 @@
   原样写 —— 另存后的新文件与原文件字节一致(未编辑时);新路径的 tab 保留编码与「用户选定」标记。编码表示不了内容 →
   `FS_UNENCODABLE`,不写、tab 不变,提示写出所尝试的编码;选的是原路径(= 普通保存)且用的是「通过编码保存」待写的编码 → 同 ⌘S 丢弃
   待写编码(第一百三十四轮)。
-- 默认位置:已有文件 = 它自己的路径;无标题文件 = 工作区根(无工作区 → 主目录)下按首行推断的名字。
+- 默认位置:已有文件 = 它自己的路径;无标题文件 = 最近活动(有路径的)文件所在目录 → 工作区根 → 主目录下按首行推断的名字
+  (VSCode `textFileService.suggestSavePath` → `fileDialogService.defaultFilePath()`;与「打开文件…」共用 `src/lib/dialog-default-path.ts`;
+  第 215 轮,此前只看工作区根。规范 `save-as-default-dir.spec.ts`)。
 - 成功:原 tab **换到新路径**(不留两个;各编辑器组同位置,组内最近使用顺序、视图状态 / 撤销历史随迁);已开着的目标路径
   tab 关闭(内容被这次写入取代;它有未保存修改也一样,不另行提示 —— 第 166 轮核实 VSCode
   `textfile/browser/textFileService.ts` `doSaveAsTextFile`:已解析的目标模型直接 `modelService.updateModel` 换成源内容再保存,只有
@@ -99,6 +101,7 @@
 - `save-as.spec.ts`:另存为流程(换路径、取消、失败、目标已开、多组、导航历史、无标题建议名 / 默认位置、Markdown)。
 - `untitled.spec.ts`:新建 / 编号 / 三语 tab 名 / ⌘S 走另存为 / 自动保存与持久化 / 最近关闭跳过 / 关窗名字与提示。
 - `save-dialog-ipc.spec.ts`:主进程 `fs:show-save-dialog` 的校验、发送方限制、默认位置、结果过滤。
+- `save-as-default-dir.spec.ts`:无标题文件另存为 / 打开文件… / 打开文件夹… 的默认目录(最近活动文件、工作区根、主目录)。
 - `save-failure-actions.spec.tsx`:通知按钮;EditorPanel 保存失败附「另存为… / 重试」;无标题 ⌘S / 关闭保存走另存为。
 - `save-as-commands.spec.ts`:命令 / 默认键 / 菜单项 / 终端让键。
 - `untitled-focus-and-name.spec.tsx`:⌘N / 另存为后的焦点(成功 / 取消 / 通知按钮 / 关闭时保存 / 不抢);无标题文件的可访问名称与更改编码。

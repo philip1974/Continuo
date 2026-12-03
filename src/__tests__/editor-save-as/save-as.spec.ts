@@ -370,7 +370,7 @@ describe('图片 tab 另存为 = 按字节复制原文件', () => {
 });
 
 describe('无标题文件的默认位置与建议名', () => {
-  it('工作区根下按首行推断的名字;无工作区 → 只给文件名(主进程放到主目录)', () => {
+  it('给定目录下按首行推断的名字;无目录 → 只给文件名(主进程放到主目录)', () => {
     expect(saveAsDefaultPath('untitled:Untitled-1', 'hello world\nsecond', '/work')).toBe('/work/hello world.txt');
     expect(saveAsDefaultPath('untitled:Untitled-1', 'hello', null)).toBe('hello.txt');
     expect(saveAsDefaultPath(A, 'whatever', '/work')).toBe(A);

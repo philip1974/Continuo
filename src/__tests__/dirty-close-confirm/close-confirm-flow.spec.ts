@@ -107,6 +107,12 @@ const electronMock = vi.hoisted(() => {
   };
 });
 
+// 按钮顺序按平台调整另测(electron/main/__tests__/message-box-order.test.ts);这里固定为不调整的 macOS 15+,与运行平台无关
+vi.mock('../../../electron/main/lib/message-box-order', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../electron/main/lib/message-box-order')>()),
+  hostMessageBoxPlatform: () => ({ platform: 'darwin', release: 24 }),
+}));
+
 vi.mock('electron', () => ({
   app: {
     isPackaged: true,

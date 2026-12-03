@@ -1,7 +1,8 @@
 // 另存为(VSCode workbench.action.files.saveAs,⇧⌘S / Ctrl+Shift+S;无标题文件的 ⌘S 同样走这里)。
 // 1. 编辑器里尚未上抛的输入先写回 store;
 // 2. 主进程弹原生保存对话框(fs:show-save-dialog,只返回路径;覆盖已有文件由系统对话框确认)。默认位置:已有文件 = 它自己的路径;
-//    无标题文件 = 工作区根(无工作区 → 主目录)下按首行推断的名字;
+//    无标题文件 = 最近活动(有路径的)文件所在目录 → 工作区根 → 主目录下按首行推断的名字(VSCode suggestSavePath →
+//    defaultFilePath,见 lib/dialog-default-path);
 // 3. 选定路径写盘仍走 fs:write-file(原地写 / 符号链接写穿 / 插件打开路径守卫同普通保存;不比对磁盘 —— 覆盖已经确认过);
 // 4. 成功 → 原 tab 换到新路径(retargetTab:不留两个 tab,各组同位置,视图状态 / 撤销历史随迁;已开着的目标 tab 关闭 —— 有未保存
 //    修改也关:VSCode textFileService.doSaveAsTextFile 同样用源内容替换已开目标模型的内容,不另行提示),
@@ -22,7 +23,7 @@ import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
 import { joinPath, pathEquals } from '@/lib/path-cross';
 import { useEditorStore } from '@/stores/editor.store';
-import { useWorkspaceStore } from '@/stores/workspace.store';
+import { defaultFilePath } from '@/lib/dialog-default-path';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { recordSavedDiskStat } from './saved-disk-stat';
@@ -53,11 +54,11 @@ const inFlight = new Set<string>();
 
 const failure = (err: unknown): SaveAsResult => ({ ok: false, code: errorCodeOf(err), message: errorMessage(err) });
 
-/** 另存为对话框的默认位置(见文件头)。 */
-export function saveAsDefaultPath(filePath: string, content: string, root: string | null): string {
+/** 另存为对话框的默认位置(见文件头);dir = 无标题文件的默认目录(null → 主目录)。 */
+export function saveAsDefaultPath(filePath: string, content: string, dir: string | null): string {
   if (!isUntitledPath(filePath)) return filePath;
   const name = suggestedUntitledFileName(filePath, content);
-  return root === null ? name : joinPath(root, name);
+  return dir === null ? name : joinPath(dir, name);
 }
 
 export async function saveTabAs(tabId: string, deps: SaveAsDeps): Promise<SaveAsResult> {
@@ -78,7 +79,7 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   let picked: string | null;
   try {
     const r = await deps.showSaveDialog(
-      saveAsDefaultPath(before.filePath, before.content, useWorkspaceStore.getState().root),
+      saveAsDefaultPath(before.filePath, before.content, defaultFilePath()),
     );
     if (!r.ok) return r;
     picked = r.data;
