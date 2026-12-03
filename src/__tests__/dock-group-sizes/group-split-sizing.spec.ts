@@ -97,6 +97,25 @@ describe('加组(拆分)', () => {
     expect(widths(api, ['editor', 'editor:2', 'term'])).toEqual([238, 238, 476]);
   });
 
+  it('[编辑器 476 | 混放(editor:2 + 终端)476] 拆分编辑器 → [238, 238, 476]:混放组算其它类,不论其活动 tab 是哪个', async () => {
+    for (const activeInMixed of ['editor:2', 'term']) {
+      const { api, dock } = createDock();
+      api.addPanel({ id: 'editor', component: 'editor', title: 'e' });
+      api.addPanel({ id: 'editor:2', component: 'editor', title: '2', position: { referencePanel: 'editor', direction: 'right' } });
+      api.addPanel({ id: 'term', component: 'terminal', title: 't', position: { referencePanel: 'editor:2', direction: 'within' } });
+      api.getPanel(activeInMixed)!.api.setActive();
+      dock.layout(952, 600);
+      groupOf(api, 'editor').api.setSize({ width: 476 });
+      trackGroupSplitSizing(api);
+      await flush();
+      noteSplitReference(groupOf(api, 'editor').id);
+      api.addPanel({ id: 'editor:3', component: 'editor', title: '3', position: { referencePanel: 'editor', direction: 'right' } });
+      await flush();
+      expect(widths(api, ['editor', 'editor:3', 'term'])).toEqual([238, 238, 476]);
+      document.body.innerHTML = '';
+    }
+  });
+
   it('侧栏组(搜索)带初始宽加入 → 保持初始宽(不按编辑器组规则等分)', async () => {
     const { api } = await columns(['editor'], [952]);
     api.addPanel({ id: 'search', component: 'search', title: 's', position: { referencePanel: 'editor', direction: 'left' }, initialWidth: 280 });
@@ -246,6 +265,29 @@ describe('激活被缩到最小的编辑器组 → 展开', () => {
       expect(widthOf(api, 'search')).toBe(280);
       expect(widthOf(api, min)).toBe(572);
       expect(widthOf(api, other)).toBe(100);
+    }
+  });
+
+  it('D:[编辑器(最小)| 混放(editor:2 + 终端)| 编辑器] 激活最小的编辑器组 → 只压纯编辑器组,混放组宽不变(不论其活动 tab)', async () => {
+    for (const activeInMixed of ['editor:2', 'term']) {
+      const { api, dock } = createDock();
+      api.addPanel({ id: 'editor', component: 'editor', title: 'e' });
+      api.addPanel({ id: 'editor:2', component: 'editor', title: '2', position: { referencePanel: 'editor', direction: 'right' } });
+      api.addPanel({ id: 'term', component: 'terminal', title: 't', position: { referencePanel: 'editor:2', direction: 'within' } });
+      api.addPanel({ id: 'editor:3', component: 'editor', title: '3', position: { referencePanel: 'editor:2', direction: 'right' } });
+      api.getPanel(activeInMixed)!.api.setActive();
+      dock.layout(952, 600);
+      const min = groupOf(api, 'editor').minimumWidth;
+      groupOf(api, 'editor').api.setSize({ width: min });
+      groupOf(api, 'editor:2').api.setSize({ width: 476 });
+      api.getPanel('editor:3')!.api.setActive();
+      trackGroupSplitSizing(api);
+      await flush();
+      expect(widths(api, ['editor', 'term', 'editor:3'])).toEqual([min, 476, 952 - min - 476]);
+      api.getPanel('editor')!.api.setActive();
+      await flush();
+      expect(widths(api, ['editor', 'term', 'editor:3'])).toEqual([952 - 476 - groupOf(api, 'editor:3').minimumWidth, 476, groupOf(api, 'editor:3').minimumWidth]);
+      document.body.innerHTML = '';
     }
   });
 

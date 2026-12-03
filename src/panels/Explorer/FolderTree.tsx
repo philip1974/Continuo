@@ -1427,8 +1427,10 @@ export function FolderTree({ root }: { root: string }) {
   virtualizerRef.current = virtualizer;
 
   // 新建成功后,新项一出现在渲染列表里就把树焦点 / 选中移过去(见 submitCreate)。
+  // 侧栏隐藏(display:none,没有布局盒,滚动无效)期间不定位,留到再次显示(VSCode selectResource 在 !isBodyVisible() 时返回;
+  // 「在资源管理器视图中显示」先显示侧栏再定位)。
   useEffect(() => {
-    if (pendingReveal === null) return;
+    if (pendingReveal === null || !visible) return;
     if (treeInputSeqRef.current !== pendingReveal.inputSeq) {
       setPendingReveal(null);
       return;
@@ -1441,6 +1443,12 @@ export function FolderTree({ root }: { root: string }) {
     item.setFocused();
     selectOnly(tree, item.getId());
     const scroller = scrollRef.current;
+    // 刚从隐藏变为显示:virtualizer 的视口尺寸经 ResizeObserver 更新,本帧渲染步骤之后才到(此前仍是隐藏时的 0,居中会算成
+    // 贴上沿)→ 按滚动容器当前布局(同库 getRect 的 offsetWidth / offsetHeight)先校正。
+    const rect = virtualizer.scrollRect;
+    if (scroller !== null && rect && rect.height !== scroller.offsetHeight) {
+      virtualizer.scrollRect = { width: scroller.offsetWidth, height: scroller.offsetHeight };
+    }
     if (pendingReveal.center !== true) virtualizer.scrollToIndex(index, { align: 'auto' });
     else if (scroller === null || !isRowFullyVisible(rowSizes(rows), index, scroller.scrollTop, scroller.clientHeight)) {
       virtualizer.scrollToIndex(index, { align: 'center' });
@@ -1449,7 +1457,7 @@ export function FolderTree({ root }: { root: string }) {
     if (pendingReveal.focusRow && (pendingReveal.force === true || !isDomFocusOutside(scrollRef.current))) {
       focusItemElement(tree, item);
     }
-  }, [rows, pendingReveal, tree, virtualizer]);
+  }, [rows, pendingReveal, tree, virtualizer, visible]);
   useEffect(() => {
     if (pendingReveal === null) return;
     const timer = setTimeout(() => setPendingReveal(null), PENDING_REVEAL_TTL_MS);
@@ -1501,7 +1509,8 @@ export function FolderTree({ root }: { root: string }) {
   // 跟随活动编辑器(VSCode explorer.autoReveal,默认开):活动文件换了(⌘P / 终端链接 / 编辑器 tab 切换等)→ 逐级展开父目录,
   // 文件出现在渲染列表里后经「新建后定位」同一机制(pendingReveal,不聚焦行)选中、设为树焦点项并滚动入视野;不移 DOM 焦点。
   // 工作区外、隐藏文件(未显示隐藏文件时)、node_modules / bower_components 下(VSCode explorer.autoRevealExclude 默认)不跟随;
-  // 已是选中项不动(保留多选)。已在等待定位的同一路径(改名后 focusRow 定位)不覆盖。
+  // 已是选中项不动(保留多选)。已在等待定位的同一路径(改名后 focusRow 定位)不覆盖。侧栏隐藏期间不跟随,再次显示时按当前
+  // 活动文件跟随(VSCode selectResource 在 !isBodyVisible() 时返回;onDidChangeBodyVisibility(true) → selectActiveFile(true))。
   // BDD: src/__tests__/explorer-auto-reveal/
   const autoReveal = useSettingValue(EXPLORER_AUTO_REVEAL.id, EXPLORER_AUTO_REVEAL.default);
   const activeEditorPath = useEditorStore((s) => s.activeTabId);
@@ -1522,7 +1531,7 @@ export function FolderTree({ root }: { root: string }) {
     [root],
   );
   useEffect(() => {
-    if (!autoReveal || activeEditorPath === null) return;
+    if (!autoReveal || !visible || activeEditorPath === null) return;
     const path = activeEditorPath;
     if (isSameOrInsidePath(path, root) || !isWithinRoot(path, root)) return;
     if (!showHiddenRef.current && isHiddenWithinRoot(root, path)) return;
@@ -1533,7 +1542,7 @@ export function FolderTree({ root }: { root: string }) {
     setPendingReveal((prev) =>
       prev?.path === path ? prev : { path, focusRow: false, inputSeq: treeInputSeqRef.current, center: true },
     );
-  }, [activeEditorPath, autoReveal, root, expandAncestors]);
+  }, [activeEditorPath, autoReveal, visible, root, expandAncestors]);
 
   // 「在资源管理器视图中显示」(请求 reveal):逐级展开父目录,行出现后选中并聚焦(不论 DOM 焦点在哪)。未显示隐藏文件时
   // 隐藏项无处可显示(VSCode 被 files.exclude 排除的文件同样选不中)→ 无操作。

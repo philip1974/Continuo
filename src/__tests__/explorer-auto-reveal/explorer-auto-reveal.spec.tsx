@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
   scrolledTo: [] as number[],
   aligns: [] as (string | undefined)[],
+  viewportAtScroll: [] as number[],
   // 目录 → 挂起其 listDir 直到调用返回的 release(模拟慢盘 / 网络盘上逐级展开父目录)
   gates: new Map<string, Promise<void>>(),
 }));
@@ -37,15 +38,21 @@ vi.mock('@/lib/co-api', () => ({
   },
 }));
 vi.mock('@tanstack/react-virtual', () => ({
-  useVirtualizer: (opts: { count: number }) => ({
-    getTotalSize: () => opts.count * 28,
-    getVirtualItems: () =>
-      Array.from({ length: opts.count }, (_, i) => ({ index: i, start: i * 28, size: 28, key: i })),
-    scrollToIndex: (i: number, o?: { align?: string }) => {
-      h.scrolledTo.push(i);
-      h.aligns.push(o?.align);
-    },
-  }),
+  useVirtualizer: (opts: { count: number }) => {
+    const v = {
+      // 视口尺寸(库经 ResizeObserver 更新;侧栏隐藏期间为 0)
+      scrollRect: { width: 0, height: 0 },
+      getTotalSize: () => opts.count * 28,
+      getVirtualItems: () =>
+        Array.from({ length: opts.count }, (_, i) => ({ index: i, start: i * 28, size: 28, key: i })),
+      scrollToIndex: (i: number, o?: { align?: string }) => {
+        h.scrolledTo.push(i);
+        h.aligns.push(o?.align);
+        h.viewportAtScroll.push(v.scrollRect.height);
+      },
+    };
+    return v;
+  },
 }));
 vi.mock('@/panels/Editor/useEditorFile', () => ({
   useEditorFile: () => ({ openFileByPath: vi.fn(async () => ({ ok: true })) }),
@@ -58,6 +65,8 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => null }));
 
 import { FolderTree } from '../../panels/Explorer/FolderTree';
+import { ExplorerVisibleContext } from '../../panels/Explorer/visibility';
+import { requestExplorer, __resetExplorerRequestsForTest } from '../../panels/Explorer/explorer-requests';
 import { EXPLORER_AUTO_REVEAL } from '../../plugins/settings/core-setting-specs';
 
 const row = (p: string) => document.querySelector<HTMLElement>(`[title="${p}"]`);
@@ -87,6 +96,7 @@ beforeEach(() => {
   h.settings = {};
   h.scrolledTo = [];
   h.aligns = [];
+  h.viewportAtScroll = [];
   h.gates.clear();
   fsTree.clear();
   fsTree.set('/work', [dir('/work/src'), dir('/work/node_modules'), file('/work/top.ts')]);
@@ -99,6 +109,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  __resetExplorerRequestsForTest();
 });
 
 describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', () => {
@@ -187,6 +198,49 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
     expect(selected('/work/src/deep/b.ts')).toBe(false);
     expect(selected('/work/node_modules')).toBe(true);
     expect(row('/work/node_modules')!.getAttribute('tabindex')).toBe('0');
+  });
+
+  describe('侧栏隐藏(VSCode selectResource 在 !isBodyVisible() 时返回)', () => {
+    const tree = (visible: boolean) => (
+      <ExplorerVisibleContext.Provider value={visible}>
+        <FolderTree root="/work" />
+      </ExplorerVisibleContext.Provider>
+    );
+    async function mountHidden() {
+      const r = render(tree(false));
+      await waitFor(() => expect(row('/work/top.ts')).not.toBeNull());
+      // 显示后的视口:2 行高(b.ts 展开后在第 3 行,不完整可见 → 居中)
+      Object.defineProperty(scroller(), 'clientHeight', { value: 28 * 2, configurable: true });
+      Object.defineProperty(scroller(), 'offsetHeight', { value: 28 * 2, configurable: true });
+      return r;
+    }
+
+    it('隐藏期间活动文件换了 → 不定位;再显示时按活动文件选中并居中(onDidChangeBodyVisibility → selectActiveFile(true))', async () => {
+      const r = await mountHidden();
+      openInEditor('/work/src/deep/b.ts');
+      await new Promise((res) => setTimeout(res, 50));
+      expect(h.scrolledTo).toEqual([]);
+      expect(selected('/work/src/deep/b.ts')).toBe(false);
+      r.rerender(tree(true));
+      await waitFor(() => expect(selected('/work/src/deep/b.ts')).toBe(true));
+      expect(h.scrolledTo).toEqual([2]);
+      expect(h.aligns).toEqual(['center']);
+      // 居中按显示后的视口高算(virtualizer 的视口尺寸先按滚动容器当前布局校正,不按隐藏时的 0)
+      expect(h.viewportAtScroll).toEqual([56]);
+    });
+
+    it('「在资源管理器视图中显示」请求在侧栏显示前到达 → 等显示后再选中并居中', async () => {
+      const r = await mountHidden();
+      act(() => requestExplorer({ kind: 'reveal', path: '/work/src/deep/b.ts' }));
+      await waitFor(() => expect(row('/work/src/deep/b.ts')).not.toBeNull());
+      await new Promise((res) => setTimeout(res, 50));
+      expect(h.scrolledTo).toEqual([]);
+      r.rerender(tree(true));
+      await waitFor(() => expect(selected('/work/src/deep/b.ts')).toBe(true));
+      expect(h.scrolledTo).toEqual([2]);
+      expect(h.aligns).toEqual(['center']);
+      expect(h.viewportAtScroll).toEqual([56]);
+    });
   });
 
   it('关掉 explorer.autoReveal → 不展开、不改选中', async () => {

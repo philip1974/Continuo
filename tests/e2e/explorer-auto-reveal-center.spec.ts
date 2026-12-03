@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test as base, expect } from './fixtures/with-workspace';
-import { openQuickOpen, quickOpenInput } from './helpers/palette';
+import { COMMAND_LIST, commandPaletteInput, openCommandPalette, openQuickOpen, quickOpenInput } from './helpers/palette';
 
 const name = (i: number) => `f${String(i).padStart(3, '0')}.txt`;
 // 150 个文件在应用启动前建好(启动后再建会触发大量 watcher 刷新,与本规范无关)
@@ -75,4 +75,57 @@ test('⌘P 打开视口外的文件 → 树里该行居中;再打开已完整可
   await expect(rowOf(window, near)).toHaveAttribute('aria-selected', 'true');
   await window.waitForTimeout(200);
   expect((await geometry(window, near)).scrollTop).toBe(before);
+});
+
+// 侧栏隐藏时不定位(VSCode selectResource 在 !isBodyVisible() 时返回),再显示时按活动文件定位(onDidChangeBodyVisibility →
+// selectActiveFile(true));「在资源管理器视图中显示」先显示侧栏再定位。两者都按显示后的视口居中。
+const sidebar = (window: Page) => window.locator('aside[data-workbench-part="sidebar"]');
+
+async function expectCentered(window: Page, p: string): Promise<void> {
+  await expect(rowOf(window, p)).toHaveAttribute('aria-selected', 'true');
+  await expect(async () => {
+    const g = await geometry(window, p);
+    expect(g.viewport).toBeGreaterThan(0);
+    expect(Math.abs(g.scrollTop - centered(g))).toBeLessThanOrEqual(1);
+    expect(g.top - g.scrollTop).toBeGreaterThan(g.height);
+  }).toPass({ timeout: 5_000 });
+}
+
+test('侧栏隐藏时 ⌘P 打开视口外的文件 → 再显示侧栏时该行选中并居中', async ({ window, workspaceRoot }) => {
+  test.setTimeout(90_000);
+  await expect(rowOf(window, path.join(workspaceRoot, name(0)))).toBeVisible({ timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+b');
+  await expect(sidebar(window)).toBeHidden();
+  await quickOpen(window, name(120));
+  await window.keyboard.press('ControlOrMeta+b');
+  await expect(sidebar(window)).toBeVisible();
+  await expectCentered(window, path.join(workspaceRoot, name(120)));
+});
+
+test('树滚回顶部后隐藏侧栏,「在资源管理器视图中显示活动文件」→ 显示侧栏,该行居中(不贴上沿)', async ({ window, workspaceRoot }) => {
+  test.setTimeout(90_000);
+  await expect(rowOf(window, path.join(workspaceRoot, name(0)))).toBeVisible({ timeout: 10_000 });
+  const far = path.join(workspaceRoot, name(120));
+  await quickOpen(window, name(120));
+  await expectCentered(window, far);
+  // 树滚回顶部(f120 仍是选中项)
+  await rowOf(window, path.join(workspaceRoot, name(0)))
+    .or(rowOf(window, far))
+    .first()
+    .evaluate((row) => {
+      row.closest('[role="tree"]')!.parentElement!.scrollTop = 0;
+    });
+  await expect(rowOf(window, path.join(workspaceRoot, name(0)))).toBeVisible();
+  await window.keyboard.press('ControlOrMeta+b');
+  await expect(sidebar(window)).toBeHidden();
+  await openCommandPalette(window);
+  await commandPaletteInput(window).fill('Reveal Active File in Explorer');
+  await window
+    .getByRole('listbox', { name: COMMAND_LIST })
+    .getByRole('option')
+    .filter({ hasText: /(在资源管理器视图中显示活动文件|Reveal Active File in Explorer View|탐색기 보기에서 활성 파일 표시)/ })
+    .first()
+    .click();
+  await expect(sidebar(window)).toBeVisible();
+  await expectCentered(window, far);
 });

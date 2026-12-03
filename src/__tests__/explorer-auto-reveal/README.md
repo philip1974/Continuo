@@ -19,6 +19,11 @@
 - 滚动照 VSCode `explorerView.selectResource`:目标行未完整可见 → 居中(`tree.reveal(item, 0.5)`,夹在可滚范围内);
   已完整可见 → 不滚动(`isRowFullyVisible` = `List.getRelativeTop !== null`)。「在资源管理器视图中显示」同一规则
   (e2e `explorer-auto-reveal-center.spec.ts`:150 个文件,⌘P 打开 f120 / f010 → 行居中,再打开可见的 f011 → 不滚动)
+- 侧栏隐藏期间不定位(VSCode `selectResource` 在 `!isBodyVisible()` 时返回):活动文件换了不选中、不滚动,再显示侧栏时按
+  当前活动文件定位(`onDidChangeBodyVisibility(true)` → `selectActiveFile(true)`,未完整可见则居中);「在资源管理器视图中
+  显示」请求先于侧栏显示到达 → 等显示后再定位。居中按显示后的视口高算(virtualizer 视口尺寸经 ResizeObserver 下一帧才更新,
+  先按滚动容器当前布局校正)。e2e `explorer-auto-reveal-center.spec.ts`:⌘B 隐藏 → ⌘P f120 → ⌘B 显示居中;树滚回顶 → ⌘B
+  隐藏 →「在资源管理器视图中显示活动文件」居中(第 210 轮 A1)
 - 切到另一文件 → 旧选中项取消、新文件选中
 - 已是选中项 → 不动(保留多选)
 - 等待定位期间(父目录逐级加载中)用户在树里点击 / 右键 / 按键过 → 这次定位作废,加载完成后不把选中 / 焦点项抢回去

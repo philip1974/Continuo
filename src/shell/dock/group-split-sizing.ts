@@ -286,10 +286,15 @@ export function noteSplitReference(groupId: string, moved?: string): void {
   }, 0);
 }
 
-/** 编辑器组所在的 dock 组(活动面板是编辑器组面板;VSCode 只对编辑器组 doRestoreGroup)。 */
+/**
+ * 编辑器组所在的 dock 组:组内全部面板都是编辑器组面板(VSCode 只对编辑器组 doRestoreGroup)。按全部面板而非活动 tab 判定:
+ * 编辑器与终端混放的组算「其它」,不随活动 tab 变化。
+ */
 function isEditorDockGroup(group: DockviewGroupPanel): boolean {
-  const panel = group.activePanel;
-  return panel !== undefined && isEditorGroupId(panel.id) && panel.view?.contentComponent === 'editor';
+  return (
+    group.panels.length > 0 &&
+    group.panels.every((panel) => isEditorGroupId(panel.id) && panel.view?.contentComponent === 'editor')
+  );
 }
 
 export function trackGroupSplitSizing(api: DockviewApi): { dispose: () => void } {
