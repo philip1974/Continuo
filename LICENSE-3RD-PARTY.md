@@ -140,11 +140,21 @@ Code copied from <https://github.com/codemirror/search> (`@codemirror/search`, �
 
 - `src/panels/Editor/codemirror-find.ts` — `announceMatch` and the replacement-string handling (`unquote` + regexp `getReplacement`) copied from `src/search.ts`; `lastMatchIn` ported from `RegExpQuery.prevMatchInRange` in the same file.
 - `src/panels/Editor/codemirror-selection-match.ts` — the selection / word-at-cursor match highlighter (`matchHighlighter`, `insideWordBoundaries`, `defaultTheme`) ported from `src/selection-match.ts`, with candidates found by an escaped Unicode regexp instead of the NFKD-normalizing `SearchCursor`.
-- `src/panels/Editor/codemirror-bracket-matching.ts` — the bracket-matching highlighter (`bracketMatching`'s view plugin, `bracketDeco`, `matchBrackets`, `matchMarkedBrackets`, `matchPlainBrackets`, `matchingNodes`, `findHandle`, `defaultRenderMatch`) ported from `src/matchbrackets.ts` of <https://github.com/codemirror/language> (`@codemirror/language`, same authors and license), with the leftward sibling walk replaced by one forward pass over the parent's children.
-- `src/panels/Editor/codemirror-word-operations.ts` — `skipAtomic` copied from `src/commands.ts` of <https://github.com/codemirror/commands> (`@codemirror/commands`, same authors and license).
 - `src/panels/Editor/literal-search.ts` — `LiteralQuery` (the search-state query implementation for non-regex queries: `nextMatch`, `prevMatchInRange`, `prevMatch`, `matchAll`, `highlight`) ported from `RegExpQuery` in `src/search.ts`, using a document-chunk literal cursor and document-based whole-word checks; the highlight margin is at least the search string's length. `literalHighlightRanges` / `literalSearchHighlighter` (highlighting for non-regex queries) are ported from `searchHighlighter` in `src/search.ts`, merging visible ranges whose gap is below twice that margin so scan windows never overlap.
 
 `scripts/vite-codemirror-close-brackets.ts` rewrites the `bracketState` field of the installed `@codemirror/autocomplete` bundle (<https://github.com/codemirror/autocomplete>, `src/closebrackets.ts`, © Marijn Haverbeke and others) at build time so that closed-bracket records are kept for the lines of all cursors, not only the main one, and so that `deleteBracketPair` only deletes a pair whose closing character the extension inserted itself. Same license.
+
+## CodeMirror (codemirror/language) · MIT License
+
+Code ported from <https://github.com/codemirror/language> (`@codemirror/language`, © Marijn Haverbeke and others). Full license text: [MIT License text (CodeMirror)](#mit-license-text-codemirror).
+
+- `src/panels/Editor/codemirror-bracket-matching.ts` — the bracket-matching highlighter (`bracketMatching`'s view plugin, `bracketDeco`, `matchBrackets`, `matchMarkedBrackets`, `matchPlainBrackets`, `matchingNodes`, `findHandle`, `defaultRenderMatch`) ported from `src/matchbrackets.ts`, with the leftward sibling walk replaced by one forward pass over the parent's children.
+
+## CodeMirror (codemirror/commands) · MIT License
+
+Code copied from <https://github.com/codemirror/commands> (`@codemirror/commands`, © Marijn Haverbeke and others). Full license text: [MIT License text (CodeMirror)](#mit-license-text-codemirror).
+
+- `src/panels/Editor/codemirror-word-operations.ts` — `skipAtomic` copied from `src/commands.ts`.
 
 ## vscode-logfile-highlighter · MIT License
 
