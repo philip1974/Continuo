@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { fsError, mapNodeErrnoCode } from './path-utils';
+import { isSameOrInsidePath } from '../../lib/path-inside';
 import { ERROR_CODES } from '../../../shared/error-codes';
 import { MAX_WRITE_BYTES } from '../../../shared/fs-limits';
 import { runSerialPerKey } from '../../../shared/run-serial-per-key';
@@ -43,7 +44,8 @@ import type { FsFileStat } from '../../../shared/fs-channels';
  * 既消除并发损坏(同路径写排队、各自完整 rename = 干净 last-writer-wins),又让 crash 残留的
  * 单个 tmp 在下次同路径写时被删除重建、自愈,不累积。原地写同样在 per-path 锁内执行。
  *
- * 不做:父目录 mkdir(VSCode 行为:save 到不存在的目录就该报错)
+ * 父目录不存在:默认报 FS_NOT_FOUND;编辑器保存传 createParentsWithin 时照 VSCode fileService.writeFile(目标不存在 → mkdirp(dirname))
+ * 逐级重建,只建在给定目录之下(见 mkdirpWithin)。
  *
  * content 为 string → utf-8 写;为 Uint8Array → 二进制写(Step 5d Dropzone 路径)
  *
@@ -119,6 +121,11 @@ export interface AtomicWriteFileOptions {
    *(同 VSCode 保存遇写保护后用户选「覆盖」的 unlock 语义)。只有编辑器保存在用户确认后才传;插件 / 拖入 / CLI 配置写不提供。
    */
   readonly overwriteReadonly?: boolean;
+  /**
+   * 目标不存在且父目录(链)也不存在时先逐级创建再写(VSCode fileService.writeFile),只建在此目录**之下**(见 mkdirpWithin)。
+   * 目标经符号链接到达(含断链)时不建:断链目标所在目录不存在仍报 FS_NOT_FOUND。只有编辑器保存(fs:write-file)传。
+   */
+  readonly createParentsWithin?: string;
 }
 
 export async function atomicWriteFile(
@@ -129,9 +136,41 @@ export async function atomicWriteFile(
   // symlink → 写穿到 canonical target,并以 target 作锁 key(经不同 symlink 指向同一
   // target 的并发写也能正确串行)。
   const realPath = await resolveSymlinkTarget(filePath);
+  const createParentsWithin = realPath === filePath ? options.createParentsWithin : undefined;
   return withPathLock(realPath, () =>
-    atomicWriteFileInner(realPath, content, options.overwriteReadonly === true, true),
+    atomicWriteFileInner(realPath, content, options.overwriteReadonly === true, true, createParentsWithin),
   );
+}
+
+/**
+ * Ported from microsoft/vscode src/vs/platform/files/common/fileService.ts `mkdirp`(MIT,见 LICENSE-3RD-PARTY.md):自 dir 向上 stat 到第一个已存在的祖先,
+ * 再自上而下逐级 mkdir;mkdir 撞 EEXIST(并发保存同目录下的文件先建好了)照常继续。
+ * 与 VSCode 的差异:需要创建的目录不在 within 之下(是 within 本身、它的祖先或它之外)→ FS_NOT_FOUND,一级都不建。
+ * 已存在但不是目录的一级不在这里报(VSCode mkdirExistsError),由随后的写入报 ENOTDIR;父路径中的断链符号链接 stat 为 ENOENT,
+ * mkdir 它撞 EEXIST,随后写入 ENOENT —— 不穿过断链在其目标处建目录(同 VSCode)。
+ */
+async function mkdirpWithin(dir: string, within: string): Promise<void> {
+  const toCreate: string[] = [];
+  for (;;) {
+    try {
+      await stat(dir);
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw fsError(mapNodeErrnoCode(err), `stat failed: ${dir}`);
+    }
+    if (!isSameOrInsidePath(within, dir) || isSameOrInsidePath(dir, within)) {
+      throw fsError(ERROR_CODES.FS_NOT_FOUND, `save target directory not found: ${dir}`);
+    }
+    toCreate.push(dir);
+    dir = dirname(dir);
+  }
+  for (let i = toCreate.length - 1; i >= 0; i--) {
+    try {
+      await mkdir(toCreate[i]!);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw fsError(mapNodeErrnoCode(err), `mkdir failed: ${toCreate[i]}`);
+    }
+  }
 }
 
 /**
@@ -207,8 +246,10 @@ async function atomicWriteFileInner(
   content: string | Uint8Array,
   overwriteReadonly: boolean,
   inPlace: boolean,
+  createParentsWithin?: string,
 ): Promise<FsFileStat | undefined> {
   const existing = await existingFileMode(filePath, overwriteReadonly);
+  if (existing === undefined && createParentsWithin !== undefined) await mkdirpWithin(dirname(filePath), createParentsWithin);
   if (inPlace && existing !== undefined) {
     const r = await writeInPlace(filePath, content);
     if (r instanceof NoRoomInPlace) return replaceWhenNoRoomInPlace(filePath, content, existing, r);

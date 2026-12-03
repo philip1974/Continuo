@@ -40,7 +40,7 @@ import {
   partitionDropItems,
   performDrop,
 } from './drop-handlers';
-import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
+import { notifyNamedFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 
 // 批量 drop 失败明细:每行 `  name: 本地化原因`(notify 多行正文,Toast.css pre-line 按行显示)。错误码不进正文
 //(unified-toast-notification T12),由调用方经 { code } 放进 title / data-code。
@@ -254,7 +254,8 @@ export async function dropForeignFilesInto(
     if (files.length > 0) {
       const listing = await fs.listDir(destDir, { withStats: false });
       if (!listing.ok) {
-        notifyFailure(listing);
+        // 带目标文件夹名(同资源管理器读目录失败的句式),只给原因看不出是放进哪个文件夹失败
+        notifyNamedFailure('panels.explorer.load_failed_named', { name: basenamePreserveTrailing(destDir) }, listing);
         return;
       }
       const { replaceable, folders } = findDropConflicts(files, listing.data);

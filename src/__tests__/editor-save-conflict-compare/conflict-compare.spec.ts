@@ -137,6 +137,11 @@ describe('接受我的版本 / 使用磁盘版本', () => {
     mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' });
     expect(await resolveConflict(PATH, 'editor', 'revert')).toBe(false);
     expect(mocks.error).toHaveBeenCalledTimes(2);
+    // 第 226 轮:还原失败带文件名(VSCode genericRevertError「Failed to revert '{0}': {1}」),此前只有「找不到文件」
+    expect(mocks.error).toHaveBeenLastCalledWith(
+      t('panels.editor.revert_failed', { name: 'conflict.txt', message: t('errors.FS_NOT_FOUND') }),
+      { code: 'FS_NOT_FOUND' },
+    );
     flushClose();
     expect(diffPanel()).toBeTruthy();
   });

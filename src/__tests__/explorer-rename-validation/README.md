@@ -24,7 +24,8 @@ toast,而新建同样的错误却是行内红框保留输入 —— 两者不一
 - **大小写仅变化**(`a.ts → A.ts`)不算重名:比较时排除正在重命名的项自身。重名比较的大小写策略同 VSCode:
   macOS / Windows(默认大小写不敏感文件系统)忽略大小写(`Bravo.ts` 与已有 `bravo.ts` 冲突);Linux 区分大小写。
 - 提交后 main 端仍失败(权限、外部进程刚建了同名文件、未显示的隐藏文件同名等)→ 照 VSCode:退出重命名,toast
-  提示原因(同名时带目标名)。
+  提示原因(同名时带目标名;其它失败「无法将「原名」重命名为「新名」：原因」,同 VSCode renameInUseError,
+  规范 `folder-tree-rename-feedback/rename-reject-feedback.spec.tsx`,e2e `f2-rename.spec.ts` chmod 555 目录)。
 
 ## 不在范围
 

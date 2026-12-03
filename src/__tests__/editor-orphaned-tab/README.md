@@ -30,7 +30,13 @@
 - **自动保存**:orphaned tab 不自动保存(已排队的取消;切走 / 关窗 flush 也跳过),删除后文件不会在自动保存延迟后「又出现」;该 tab 仍按未落盘的脏文件计入关窗确认。
   - 外部删除尚未被确认(防抖 + stat + 延迟复查约 0.8–1.5s)时自动保存先到点(含切走 / 关窗 flush):自动保存以 `recreateMissing: false` 保存,读盘确认文件不存在 → 不写回、就地置 `orphaned`,按未落盘处理,不弹「自动保存失败」提示。
   - 暂停提示(`autosave-paused-notice.spec.tsx`):自动保存开启的 tab 处于「已删除 + 有未保存修改」→ warn toast 一次「自动保存已暂停:磁盘上已找不到 <名字>…按 <保存键> 可重新保存」;继续输入不再提示;标记清除后复位,再次被删才再提示(同一 tab 多个编辑器组观察也只一次)。
-- **手动保存**(⌘S / 关闭时选「保存」):照常写盘(VSCode 同样重新创建文件),成功后清除 orphaned。所在目录也已删除时保存失败(atomic-write 不建父目录),提示找不到文件。
+- **手动保存**(⌘S / 关闭时选「保存」):照常写盘(VSCode 同样重新创建文件),成功后清除 orphaned。所在目录也已删除时照 VSCode `fileService.writeFile`
+  先逐级重建父目录再写(`save-recreates-parent-dirs.spec.ts`;atomic-write `createParentsWithin`,移植 `mkdirp`,并发保存同目录撞已建目录照常继续)。范围:
+  - 文件在本窗口工作区根之下 → 只在根之下重建;**根自身已消失(改名 / 删除 / 卷卸载)不重建**,仍提示找不到文件(VSCode 会连根一起建 —— 刻意差异,
+    不在改名后的旧根或卸载卷的挂载点处凭空建目录)。
+  - 工作区外 → 只对本窗口经编辑器读写通道打开过的文件重建(main 记账,renderer 随便报的路径不建)。
+  - 目标经符号链接到达(含断链)不重建:断链目标所在目录不存在仍报找不到文件(第 120 轮);父路径中的断链链接不被穿过。
+  - 自动保存不受影响:仍以 `recreateMissing: false` 读盘确认不存在后不写。
 - **Explorer 删除确认**:删除涉及有未保存修改的 tab → 确认框追加未保存警告(按数量用单 / 复数句式:只删这一个脏文件 →「该文件有未保存的更改…其编辑器」;多项 / 文件夹里只有 1 个脏 →「其中 1 个文件…其编辑器」;2 个及以上 →「其中 N 个文件…它们的编辑器」);此时即使关掉了「删除前确认」设置也照样确认(VSCode 的未保存警告不受 `explorer.confirmDelete` 控制)。无未保存 tab 时行为不变。
   - 确认框打开期间、以及确认后移到废纸篓在途期间,被删路径(含子路径)下 tab 的自动保存暂停(`autosave-hold.ts`,同关闭脏 tab 的确认框开着时暂停):确认框停留超过自动保存延迟再确认,脏 tab 仍保留并标记已删除,修改不写回磁盘 —— 与框内文案一致;取消则恢复,仍脏照常保存。
   - 移到废纸篓失败转「改为永久删除」确认框(`explorer-trash-failure`):暂停一直持有到永久删除完成或取消(两框之间不放开),永久删除框也显示未保存警告;确认后脏 tab 同样保留并标记已删除。
@@ -53,5 +59,7 @@
 | `src/panels/Editor/EditorHeader.tsx` | 删除线 +「(已删除)」 |
 | `src/panels/Explorer/FolderTree.tsx` | 删除确认框的未保存警告;确认框打开 / 删除在途时 hold 被删路径的自动保存 |
 | `orphaned-recheck.spec.tsx` / `autosave-paused-notice.spec.tsx` / `orphaned-store.spec.ts` / `orphaned-panel.spec.tsx` / `orphaned-external-sync.spec.tsx` / `orphaned-external-clean.spec.tsx` / `orphaned-root-gone.spec.tsx` / `root-presence-main.spec.ts` / `orphaned-trash-confirm.spec.tsx` | 上述契约 |
-| `tests/e2e/editor-orphaned-tab.spec.ts` | 真实 Electron:编辑 .md 后删除 → tab 显示已删除、过了自动保存延迟文件也不被写回;删除紧贴自动保存到点前也不写回;确认框停留超过自动保存延迟再确认,tab 仍保留并标记已删除;移到废纸篓失败(`<userData>/e2e-trash` 建成普通文件)→ 永久删除框有未保存警告、停留期间不写盘,确认后 tab 保留并显示已删除 |
+| `electron/main/ipc/fs/atomic-write.ts` / `electron/main/ipc/fs.ipc.ts` | `mkdirpWithin`;`parentsCreatableWithin`(fs:write-file 按发送窗口决定重建范围) |
+| `save-recreates-parent-dirs.spec.ts` | 保存时重建父目录的范围与边界 |
+| `tests/e2e/editor-orphaned-tab.spec.ts` | 真实 Electron:打开 `gone/g.ts` 编辑后外部 `rm -rf gone`,⌘S 重建目录与文件、tab 不脏;编辑 .md 后删除 → tab 显示已删除、过了自动保存延迟文件也不被写回;删除紧贴自动保存到点前也不写回;确认框停留超过自动保存延迟再确认,tab 仍保留并标记已删除;移到废纸篓失败(`<userData>/e2e-trash` 建成普通文件)→ 永久删除框有未保存警告、停留期间不写盘,确认后 tab 保留并显示已删除 |
 | `tests/e2e/external-delete-keep-tab.spec.ts` | 真实 Electron:git checkout 式外部删除 → 干净 tab 保留并显示已删除,切回后标记清除;工作区根改名 → 打开的 tab 显示已删除,改回后清除;应用内保存后 mv 走再 mv 回 / 根改名改回,保存过的 tab 同样清除 |

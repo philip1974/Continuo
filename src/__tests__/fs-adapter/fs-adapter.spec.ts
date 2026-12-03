@@ -365,8 +365,8 @@ describe('atomicWriteFile', () => {
     expect(await fspReadFile(f, 'utf-8')).toBe('C');
   });
 
-  it('父目录不存在 → 抛错(不静默 mkdir)', async () => {
-    // VSCode 行为:save 到不存在的目录就该报错,不要悄悄建目录
+  it('父目录不存在且未给 createParentsWithin → 抛错(不静默 mkdir)', async () => {
+    // 重建父目录只在编辑器保存按发送窗口给出范围时做(见 editor-orphaned-tab/save-recreates-parent-dirs.spec.ts)
     const f = path.join(dir, 'no-such-dir', 'x.txt');
     let caught: unknown;
     try {

@@ -945,6 +945,7 @@ export const en = {
   'panels.explorer.git.ignored': 'Ignored',
   // VSCode explorer:重命名目标名已存在(FS_EEXIST)
   'panels.explorer.rename_exists': 'A file or folder “{name}” already exists at this location. Please choose a different name.',
+  'panels.explorer.rename_failed': 'Unable to rename “{name}” to “{newName}”: {message}',
   'panels.explorer.undo_failed': 'Could not undo the file operation on “{name}”: {message}',
   'panels.explorer.redo_failed': 'Could not redo the file operation on “{name}”: {message}',
   'panels.explorer.create_file_failed': 'Unable to create file “{name}”: {message}',
@@ -1091,6 +1092,7 @@ export const en = {
   'panels.editor.revert_lose_undo_title': 'Revert {name}?',
   'panels.editor.revert_lose_undo_body': 'The version on disk can only be shown in Source mode. Your unsaved changes will be discarded and this can’t be undone.',
   'panels.editor.revert_lose_undo_confirm': 'Revert',
+  'panels.editor.revert_failed': 'Failed to revert “{name}”: {message}',
   'panels.editor.readonly_title': 'File Is Read-Only',
   'panels.editor.readonly_body': '{name} is write-protected. Overwrite it anyway? Its write protection will be removed.',
   'panels.editor.readonly_confirm': 'Overwrite',

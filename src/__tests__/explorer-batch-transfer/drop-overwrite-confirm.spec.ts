@@ -1,7 +1,8 @@
 // 外部(Finder)文件 drop 遇同名:写入前探测目标目录,同名文件先问「替换 / 跳过 / 取消」,不再静默覆盖(丢数据)。
 // 对齐 VSCode ExternalFileImport / getFileOverwriteConfirm。判重与唯一名 picker 同一套大小写 + NFC 折叠。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileEntry } from '../../lib/fs/types';
+import { setLocale } from '../../i18n';
 import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
 
 const h = vi.hoisted(() => ({ notifyError: vi.fn() }));
@@ -44,6 +45,7 @@ const written = (fs: ReturnType<typeof makeFs>) =>
   fs.writeBinary.mock.calls.map((c) => (c as unknown as [string])[0]);
 
 beforeEach(() => h.notifyError.mockReset());
+afterEach(() => setLocale('en'));
 // 大小写折叠是 macOS / Windows 口径(Linux 大小写敏感,见 dest-picker-case-insensitive.spec.ts)
 pinNavigatorPlatform('MacIntel');
 
@@ -137,12 +139,15 @@ describe('dropForeignFilesInto · 同名确认', () => {
   });
 
   it('目标目录读不到(无法判断同名)→ 不写入(fail-closed)并提示', async () => {
+    setLocale('zh');
     const fs = makeFs({ fail: true });
     const confirm = vi.fn(async (_names: readonly string[], _canSkip: boolean): Promise<OverwriteChoice> => 'replace');
     await dropForeignFilesInto(itemsOf(['a.txt']), '/work', fs, vi.fn(), confirm);
     expect(fs.writeBinary).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
     expect(h.notifyError).toHaveBeenCalledTimes(1);
+    // 第 226 轮:提示带目标文件夹名(此前只有「拒绝访问」),同资源管理器读目录失败的句式
+    expect(h.notifyError).toHaveBeenCalledWith('无法读取「work」：拒绝访问', { code: 'FS_DENIED' });
   });
 });
 

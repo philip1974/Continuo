@@ -86,6 +86,7 @@ import {
 } from '@/panels/Explorer/explorer-requests';
 import { coApi } from '@/lib/co-api';
 import { notifyFailure } from '@/notifications/notify-thrown-error';
+import { notifyRevertFailed } from '@/notifications/notify-open-failed';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { revertFile } from './editor-file-actions';
 import { activeConflictDiff, resolveConflict, saveConflictDiffDocument } from './conflict-compare';
@@ -489,7 +490,7 @@ export async function revertActiveEditor(): Promise<void> {
   const actions = activeGroupActions();
   const confirmLosingUndo = actions && ((target: EditorTab) => asSource(() => actions.confirmRevertLosingUndo(target)));
   const r = await revertFile(tab.id, editorFileDeps, confirmLosingUndo ? { confirmLosingUndo } : undefined);
-  if (!r.ok) notifyFailure(r);
+  if (!r.ok) notifyRevertFailed(tab.filePath, r);
 }
 
 /**

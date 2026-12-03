@@ -7,7 +7,9 @@ const h = vi.hoisted(() => ({
   open: vi.fn(),
   switchRoot: vi.fn(async () => {}),
   listDir: vi.fn(async () => ({ ok: true, data: [] })),
+  notifyError: vi.fn(),
 }));
+vi.mock('@/notifications/notify', () => ({ notify: { error: h.notifyError } }));
 vi.mock('@/lib/co-api', () => ({
   coApi: { window: { getPathForFile: (f: File) => `/outside/${f.name}` }, fs: { listDir: h.listDir } },
 }));
@@ -16,6 +18,7 @@ vi.mock('@/panels/Explorer/open-recent-root', () => ({ switchToCheckedRoot: h.sw
 
 import { claimDroppedFiles } from '@/lib/window-drop';
 import { openOsFilesDrop } from '@/shell/os-files-drop-open';
+import { setLocale } from '@/i18n';
 
 const file = (name: string) => new File(['x'], name);
 
@@ -35,6 +38,7 @@ function drop(files: File[], dirs: boolean[] = []): DragEvent {
 beforeEach(() => {
   h.open.mockReset();
   h.switchRoot.mockClear();
+  h.notifyError.mockReset();
 });
 
 describe('Finder 文件放到编辑器组', () => {
@@ -59,6 +63,20 @@ describe('Finder 文件放到编辑器组', () => {
     claimDroppedFiles(e2, [a]);
     openOsFilesDrop(e2, { groupId: 'editor' });
     expect(h.open).not.toHaveBeenCalled();
+  });
+
+  // 第 226 轮:打不开的文件夹此前只提示原因(「拒绝访问」),看不出是哪个文件夹;同资源管理器读目录失败的句式带上名字。
+  it('文件夹读不到 → 提示带文件夹名与原因,错误码随附;不切换工作区', async () => {
+    setLocale('zh');
+    try {
+      h.listDir.mockResolvedValueOnce({ ok: false, code: 'FS_DENIED', message: 'EACCES' } as never);
+      openOsFilesDrop(drop([file('locked')], [true]));
+      await vi.waitFor(() => expect(h.notifyError).toHaveBeenCalledTimes(1));
+      expect(h.notifyError).toHaveBeenCalledWith('无法读取「locked」：拒绝访问', { code: 'FS_DENIED' });
+      expect(h.switchRoot).not.toHaveBeenCalled();
+    } finally {
+      setLocale('en');
+    }
   });
 
   it('有文件夹 → 打开为工作区(同窗口级),不在组里打开文件', async () => {

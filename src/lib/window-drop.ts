@@ -219,7 +219,7 @@ export interface ListDirResult {
 
 export type DroppedWorkspaceResult =
   | { readonly kind: 'open'; readonly path: string }
-  | { readonly kind: 'error'; readonly code: string; readonly message: string }
+  | { readonly kind: 'error'; readonly path: string; readonly code: string; readonly message: string }
   | { readonly kind: 'ignore' };
 
 /**
@@ -236,24 +236,22 @@ export async function resolveDroppedWorkspace(
 ): Promise<DroppedWorkspaceResult> {
   // 用对象 box 而非裸 let:lastDirError 仅在下面闭包里赋值,TS 控制流不追踪闭包赋值,裸 let
   // 会在 if 处被窄化成 null→never;对象属性 errBox.value 保留声明的联合类型,可正常真值窄化。
-  const errBox: { value: { code: string; message: string } | null } = { value: null };
+  const errBox: { value: { path: string; code: string; message: string } | null } = { value: null };
   const path = await pickDroppedDirectory(data, getPath, async (p) => {
     try {
       const r = await listDir(p);
       if (!r.ok) {
-        errBox.value = { code: r.code ?? 'EXCEPTION', message: r.message ?? '' };
+        errBox.value = { path: p, code: r.code ?? 'EXCEPTION', message: r.message ?? '' };
         return false;
       }
       return true;
     } catch (err) {
       const { code, message } = failureOf(err);
-      errBox.value = { code, message: message ?? code };
+      errBox.value = { path: p, code, message: message ?? code };
       return false;
     }
   });
   if (path) return { kind: 'open', path };
-  if (hadDirectory && errBox.value) {
-    return { kind: 'error', code: errBox.value.code, message: errBox.value.message };
-  }
+  if (hadDirectory && errBox.value) return { kind: 'error', ...errBox.value };
   return { kind: 'ignore' };
 }

@@ -151,6 +151,27 @@ describe('a11y(A133) — inline rename reject 须 notify.error', () => {
     }
   });
 
+  // 第 226 轮:其它失败(权限 / 只读卷等)此前只有原因(「拒绝访问」),看不出是哪个文件的什么操作;同场景移到废纸篓 / 新建都带操作与名称。
+  // 句式照 VSCode renameInUseError(「无法将 '{0}' 重命名为 '{1}'」)。
+  it.each([
+    ['en', 'Unable to rename “a.txt” to “b.txt”: Access denied'],
+    ['zh', '无法将「a.txt」重命名为「b.txt」：拒绝访问'],
+    ['ko', '“a.txt” 이름을 “b.txt”(으)로 바꿀 수 없습니다: 액세스 거부'],
+  ] as const)('%s:其它失败(FS_DENIED)→ 提示带原名、新名与本地化原因,错误码随附', async (locale, text) => {
+    setLocale(locale);
+    try {
+      h.renameItem.mockResolvedValue({ ok: false, code: 'FS_DENIED', message: 'EACCES: permission denied' });
+      const onRename = getOnRename();
+      onRename!({ getId: () => '/repo/a.txt' }, 'b.txt');
+      await vi.waitFor(() => {
+        expect(h.notifyError).toHaveBeenCalledTimes(1);
+      });
+      expect(h.notifyError).toHaveBeenCalledWith(text, { code: 'FS_DENIED' });
+    } finally {
+      setLocale('en');
+    }
+  });
+
   it('renameItem {ok:false} → notify.error(既有行为保持)', async () => {
     h.renameItem.mockResolvedValue({ ok: false, code: 'FS_EEXIST' });
     const onRename = getOnRename();

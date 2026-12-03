@@ -6,8 +6,9 @@ import { coApi } from '@/lib/co-api';
 import { captureDropCandidates, hasFiles, MAX_DROP_FILES, resolveDroppedWorkspace } from '@/lib/window-drop';
 import { workspaceRootSelectionGuard } from '@/lib/workspace-root-guard';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
+import { notifyNamedFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { switchToCheckedRoot } from '@/panels/Explorer/open-recent-root';
+import { basenamePreserveTrailing } from '@/panels/Explorer/path-utils';
 import { takeUnclaimedDroppedPaths } from '@/panels/Editor/editor-media-drop';
 import type { SplitDirection } from '@/panels/Editor/editor-groups-actions';
 import { openDroppedFiles } from './dock/explorer-editor-drop';
@@ -67,7 +68,8 @@ export function openOsFilesDrop(e: DragEvent, target?: OsDropTarget): void {
         // 已在别的窗口打开 → 聚焦那个窗口、本窗口不变;否则切换并把焦点交给新文件树(焦点在侧栏 / 已丢失时;同最近打开)。
         await switchToCheckedRoot(result.path, isLatest, useWorkspaceStore.getState().setRoot);
       } else if (result.kind === 'error') {
-        notifyFailure(result);
+        // 带文件夹名(同资源管理器读目录失败的句式),只给原因看不出是哪个文件夹打不开
+        notifyNamedFailure('panels.explorer.load_failed_named', { name: basenamePreserveTrailing(result.path) }, result);
       } else if (filePaths.length > 0) {
         open(filePaths);
       }

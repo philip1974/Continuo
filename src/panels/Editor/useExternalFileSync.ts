@@ -202,8 +202,8 @@ export function useExternalFileSync(): void {
       }
       // 外部删除 / 改名(确认后仍不存在,如 git checkout 切到删除它的分支):不关 tab(VSCode closeOnFileDelete:
       // false;此前关闭,切回分支后 tab 不回来、⇧⌘T 也找不回)—— 保留并标记已删除(markPathsDeleted),自动保存
-      // 不再写回(否则继续输入后把文件写回,mv 时与新名并存两份)。手动保存:仅文件被删、父目录仍在 → 按路径重建;
-      // 所在目录被移走 / 删除 → atomic-write 不建父目录,保存失败报 FS_NOT_FOUND,提示带「另存为… / 重试」(见 EditorPanel)。
+      // 不再写回(否则继续输入后把文件写回,mv 时与新名并存两份)。手动保存:按路径重建;所在目录被移走 / 删除 →
+      // 照 VSCode 先重建父目录(工作区根自身消失时不重建,保存失败报 FS_NOT_FOUND,提示带「另存为… / 重试」,见 EditorPanel)。
       // 同样要求 live tab 仍是发起读取时那个实例(未变脏 / 未重开)。
       if (!superseded && isNotFound(r)) {
         const live = findEditorFileTabById(useEditorStore.getState().tabs, tabId);

@@ -251,8 +251,14 @@ export const guardedReadImageHandler = (
 // 性能:返回写入内容的 { mtimeMs, size, ino }(无法确认 → undefined),编辑器据此识别自己保存的 dir-changed 回声,
 // 免一次整文件 readFile(见 FsFileStat / useExternalFileSync)。
 // encoding(utf8 以外):先整段编码成字节(含 BOM),表示不了的字符 → FS_UNENCODABLE,文件不动;再走同一原地写路径。
-export const writeFileHandler = async (input: WriteFileInput): Promise<FsFileStat | undefined> => {
-  const opts = { overwriteReadonly: input.overwriteReadonly === true };
+export const writeFileHandler = async (
+  input: WriteFileInput,
+  createParentsWithin?: string,
+): Promise<FsFileStat | undefined> => {
+  const opts: AtomicWriteFileOptions = {
+    overwriteReadonly: input.overwriteReadonly === true,
+    ...(createParentsWithin === undefined ? {} : { createParentsWithin }),
+  };
   // code unit 数已超:编码后必然超限(见 writeFileInputSchema.content),先挡,不编码整段
   if (input.content.length > MAX_WRITE_BYTES) throw writeTooLargeError(input.path);
   if (input.encoding === undefined || input.encoding === 'utf8') {
@@ -321,8 +327,21 @@ export const recordingReadFileHandler = async (
   }
   return data;
 };
-export const guardedWriteFileHandler = (input: WriteFileInput): Promise<FsFileStat | undefined> =>
-  guardPluginOpenedPath(input.path, () => writeFileHandler(input));
+export const guardedWriteFileHandler = (
+  input: WriteFileInput,
+  createParentsWithin?: string,
+): Promise<FsFileStat | undefined> =>
+  guardPluginOpenedPath(input.path, () => writeFileHandler(input, createParentsWithin));
+/**
+ * 保存时可重建父目录的范围(VSCode 保存遇所在目录已被删除:mkdirp 后写入,见 atomicWriteFile createParentsWithin):
+ * 文件在发送窗口工作区根之下 → 只建在根之下(根自身消失不重建 —— 不在改名后的旧根 / 卸载卷的挂载点处凭空建目录);
+ * 工作区外 → 仅本窗口经编辑器读写通道打开过的文件(main 记账,见 isEditorFile),不限层级;其它路径不建。
+ */
+function parentsCreatableWithin(windowId: number, filePath: string): string | undefined {
+  const root = getWorkspaceRoot(windowId);
+  if (root !== null && isSameOrInsidePath(root, filePath)) return root;
+  return isEditorFile(windowId, filePath) ? path.parse(filePath).root : undefined;
+}
 // fs:write-file 注册的入口:写成功同样证明发送窗口拥有该路径(编辑器保存 / 另存为),与读取一样登记 —— 另存为到工作区外的新路径
 // 从未经 fs:read-file 读过,不登记则 fs:watch-file 拒绝、外部修改不再同步。fs:write-file 只由编辑器写盘调用(editor-file-deps);
 // 插件写文件走 plugin-fs:write-file(见 plugin-fs.service),不经这里,借不到登记。发送方无窗口(null)不登记。
@@ -330,7 +349,10 @@ export const recordingWriteFileHandler = async (
   input: WriteFileInput,
   senderWindowId: number | null,
 ): Promise<FsFileStat | undefined> => {
-  const stat = await guardedWriteFileHandler(input);
+  const stat = await guardedWriteFileHandler(
+    input,
+    senderWindowId === null ? undefined : parentsCreatableWithin(senderWindowId, input.path),
+  );
   if (senderWindowId !== null) {
     recordEditorDocument(senderWindowId, input.path);
     recordEditorFile(senderWindowId, input.path);

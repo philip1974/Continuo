@@ -56,7 +56,7 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
    - 与已有文件 / 符号链接同名 → `confirmOverwrite(names, canSkip)` 一次列出全部冲突名(同键只列一次);
      `replace` 全写、`skip` 只写不冲突项、`cancel` 一个都不写。`canSkip` = 还有不冲突的项。
    - 与已有文件夹同名 → 不提供替换(文件替换不了文件夹),该项直接归失败 `FS_EEXIST`,其余照写。
-   - 目标目录读不到 → 无法判断是否覆盖,整批不写并提示(fail-closed)。
+   - 目标目录读不到 → 无法判断是否覆盖,整批不写并提示(fail-closed);提示带目标文件夹名「无法读取「名称」：原因」。
    - 对话框接线见 `explorer-confirm-drag-and-drop/`。
 7b. 自动打开(第 163 轮;VSCode `fileImportExport.ts` ExternalFileImport:`explorer.autoOpenDroppedFile` 默认开,
    `resourcesFiltered.length === 1` 且不是文件夹 → `openEditor({ pinned: true })`,不 preserveFocus;`drop-overwrite-confirm.spec.ts`):

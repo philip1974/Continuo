@@ -122,6 +122,17 @@ describe('磁盘冲突:覆盖 / 放弃更改并重新加载 / 取消', () => {
     expect(screen.getByTestId('code-editor').textContent).toBe('theirs');
   });
 
+  it('放弃更改并重新加载时读盘失败 → 提示带文件名与原因,tab 仍脏', async () => {
+    await saveIntoConflict();
+    mocks.readFile.mockResolvedValue({ ok: false, code: 'FS_DENIED', message: 'EACCES' });
+    await click(revertButton());
+    expect(mocks.error).toHaveBeenCalledWith(
+      t('panels.editor.revert_failed', { name: 'a.ts', message: t('errors.FS_DENIED') }),
+      { code: 'FS_DENIED' },
+    );
+    expect(tab()).toMatchObject({ content: 'mine', dirty: true });
+  });
+
   it('来自关闭脏 tab 的「保存」遇冲突 → 放弃更改并重新加载后关闭该 tab', async () => {
     render(<EditorPanel />);
     await screen.findByTestId('code-editor');
@@ -168,6 +179,11 @@ describe('还原文件命令 workbench.action.files.revert', () => {
       await revertActiveEditor();
     });
     expect(mocks.error).toHaveBeenCalledTimes(1);
+    // 第 226 轮:提示带文件名(VSCode genericRevertError「Failed to revert '{0}': {1}」),此前只有「找不到文件」
+    expect(mocks.error).toHaveBeenCalledWith(
+      t('panels.editor.revert_failed', { name: 'a.ts', message: t('errors.FS_NOT_FOUND') }),
+      { code: 'FS_NOT_FOUND' },
+    );
     expect(tab()).toMatchObject({ content: 'mine', dirty: true });
   });
 

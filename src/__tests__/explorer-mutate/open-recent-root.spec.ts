@@ -23,7 +23,12 @@ vi.mock('@/panels/Explorer/explorer-requests', () => ({
   requestExplorer: (...a: unknown[]) => requestExplorer(...a),
 }));
 
-import { handOffFocusAfterRootChange, openRecentRootOrNotify } from '../../panels/Explorer/open-recent-root';
+import {
+  handOffFocusAfterRootChange,
+  openRecentRootInNewWindow,
+  openRecentRootOrNotify,
+} from '../../panels/Explorer/open-recent-root';
+import { setLocale } from '../../i18n';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 
 beforeEach(() => {
@@ -77,6 +82,22 @@ describe('openRecentRootOrNotify (A147)', () => {
     await openRecentRootOrNotify('/locked', vi.fn(), onMissing);
     expect(onMissing).not.toHaveBeenCalled();
     expect(notifyError).toHaveBeenCalledTimes(1);
+  });
+
+  // 第 226 轮:失败提示此前只有原因(「denied」),看不出是哪个文件夹;同资源管理器读目录失败的句式带上文件夹名。
+  it.each([
+    ['本窗口打开', (p: string) => openRecentRootOrNotify(p, vi.fn())],
+    ['在新窗口打开', (p: string) => openRecentRootInNewWindow(p)],
+  ] as const)('%s:探测失败(FS_DENIED)→ 提示带文件夹名与原因,错误码随附', async (_name, open) => {
+    setLocale('zh');
+    try {
+      listDir.mockResolvedValue({ ok: false, code: 'FS_DENIED', message: '拒绝访问' });
+      await open('/work/locked');
+      expect(notifyError).toHaveBeenCalledTimes(1);
+      expect(notifyError).toHaveBeenCalledWith('无法读取「locked」：拒绝访问', { code: 'FS_DENIED' });
+    } finally {
+      setLocale('en');
+    }
   });
 
   it('listDir reject → notify.error 不 setRoot(不抛)', async () => {

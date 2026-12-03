@@ -79,7 +79,7 @@ import { startDebugDecorationSync } from './decorations/debug-decoration-sync';
 import type { EditorTab } from '@/stores/editor.store';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
-import { notifySaveFailed } from '@/notifications/notify-open-failed';
+import { notifyRevertFailed, notifySaveFailed } from '@/notifications/notify-open-failed';
 import { openOsDroppedFiles } from './os-file-drop';
 import { dockTakesContentDrop, isExplorerShiftDropInGroup, openExplorerShiftDrop } from '@/shell/dock/explorer-editor-drop';
 import { isOsFileDrop } from './editor-media-drop';
@@ -758,7 +758,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     if (!candidate) return;
     try {
       const r = await revertFile(candidate.id, editorFileDeps);
-      if (!r.ok) notifyFailure(r);
+      if (!r.ok) notifyRevertFailed(candidate.filePath, r);
       else if (candidate.batch) advanceBatchClose(candidate.batch);
     } catch (err) {
       notifyThrownError(err);

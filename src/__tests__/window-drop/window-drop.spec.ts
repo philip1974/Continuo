@@ -272,7 +272,7 @@ describe('resolveDroppedWorkspace (A149)', () => {
       () => '/abs/gone',
       async () => ({ ok: false, code: 'FS_NOT_FOUND', message: 'gone' }),
     );
-    expect(r).toEqual({ kind: 'error', code: 'FS_NOT_FOUND', message: 'gone' });
+    expect(r).toEqual({ kind: 'error', path: '/abs/gone', code: 'FS_NOT_FOUND', message: 'gone' });
   });
 
   it('拖了目录但 listDir reject → kind=error(EXCEPTION 兜底)', async () => {
@@ -285,7 +285,7 @@ describe('resolveDroppedWorkspace (A149)', () => {
         throw Object.assign(new Error('ipc down'), { code: 'EIO' });
       },
     );
-    expect(r).toEqual({ kind: 'error', code: 'EIO', message: 'ipc down' });
+    expect(r).toEqual({ kind: 'error', path: '/abs/boom', code: 'EIO', message: 'ipc down' });
   });
 
   it('只拖文件(hadDirectory=false)→ kind=ignore(静默,不报)', async () => {

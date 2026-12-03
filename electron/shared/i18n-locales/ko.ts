@@ -922,6 +922,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.explorer.git.ignored': '무시됨',
   // VSCode explorer:重命名目标名已存在(FS_EEXIST)
   'panels.explorer.rename_exists': '이 위치에 파일 또는 폴더 “{name}”이(가) 이미 있습니다. 다른 이름을 선택하세요.',
+  'panels.explorer.rename_failed': '“{name}” 이름을 “{newName}”(으)로 바꿀 수 없습니다: {message}',
   'panels.explorer.undo_failed': '“{name}”에 대한 파일 작업을 실행 취소할 수 없습니다: {message}',
   'panels.explorer.redo_failed': '“{name}”에 대한 파일 작업을 다시 실행할 수 없습니다: {message}',
   'panels.explorer.create_file_failed': '파일 “{name}”을(를) 만들 수 없습니다: {message}',
@@ -1065,6 +1066,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.editor.revert_lose_undo_title': '{name}을(를) 되돌리시겠습니까?',
   'panels.editor.revert_lose_undo_body': '디스크의 버전은 소스 모드로만 표시할 수 있습니다. 저장하지 않은 변경 내용이 삭제되며 실행 취소할 수 없습니다.',
   'panels.editor.revert_lose_undo_confirm': '되돌리기',
+  'panels.editor.revert_failed': '“{name}” 되돌리기 실패: {message}',
   'panels.editor.readonly_title': '읽기 전용 파일',
   'panels.editor.readonly_body': '{name} 파일은 쓰기 보호되어 있습니다. 그래도 덮어쓰시겠습니까? 쓰기 보호가 해제됩니다.',
   'panels.editor.readonly_confirm': '덮어쓰기',

@@ -1,11 +1,11 @@
 // 删除有未保存修改的 .md(Explorer 删除 / 外部删除):tab 保留并显示「(已删除)」+ 删除线,自动保存延迟过后文件也不被写回;
-// 手动保存(⌘S)按路径重建文件(VSCode 同款)。单元规范见 src/__tests__/editor-orphaned-tab/。
-import { readFile, stat, unlink, writeFile } from 'node:fs/promises';
+// 手动保存(⌘S)按路径重建文件,所在目录也被删时先重建目录(VSCode 同款)。单元规范见 src/__tests__/editor-orphaned-tab/。
+import { mkdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
-import { EXPLORER_TRASH, confirmExplorerTrash } from './helpers/explorer';
-import { editorTab } from './helpers/editor';
+import { EXPLORER_TRASH, confirmExplorerTrash, expandTreeItem, openTreeItem } from './helpers/explorer';
+import { EDITOR_UNSAVED_CHANGES_SELECTOR, editorTab } from './helpers/editor';
 
 const DELETED = /[(（](Deleted|已删除|삭제됨)[)）]/;
 const UNSAVED_WARNING = /(unsaved changes|未保存的更改|저장되지 않은 변경 내용)/;
@@ -128,6 +128,31 @@ test('外部删除编辑过的 .md:tab 显示已删除,2 秒后文件不被写�
   await expect(tab).toContainText(DELETED, { timeout: 10_000 });
   await window.waitForTimeout(3_000); // > 自动保存延迟
   expect(await exists(file)).toBe(false);
+});
+
+// 第 226 轮:所在目录被外部删除后 ⌘S 此前报「找不到文件」;VSCode fileService.writeFile 先 mkdirp(dirname) 再写。
+test('外部 rm -rf 已打开文件所在目录:⌘S 重建目录与文件,tab 不再脏、不再显示已删除', async ({ window, workspaceRoot }) => {
+  const dir = path.join(workspaceRoot, 'gone');
+  const file = path.join(dir, 'g.ts');
+  await waitForTestHooks(window);
+  await mkdir(dir);
+  await writeFile(file, 'export const g = 1;\n');
+  await expandTreeItem(window, /^gone$/);
+  await openTreeItem(window, /^g\.ts$/);
+  const tab = editorTab(window, /g\.ts/);
+  await expect(tab).toBeVisible({ timeout: 10_000 });
+  await window.evaluate(() => {
+    const t = globalThis.__continuoTest!;
+    t.setEditorContent(t.getEditorActiveTabId() as string, 'export const g = 2;\n');
+  });
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toBeVisible({ timeout: 5_000 });
+  await rm(dir, { recursive: true });
+  await expect(tab).toContainText(DELETED, { timeout: 10_000 });
+
+  await window.keyboard.press('ControlOrMeta+s');
+  await expect(async () => expect(await readFile(file, 'utf8')).toBe('export const g = 2;\n')).toPass({ timeout: 5_000 });
+  await expect(tab).not.toContainText(DELETED);
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toHaveCount(0);
 });
 
 test('外部删除紧贴自动保存到点前:自动保存不把文件写回,tab 显示已删除', async ({ window, workspaceRoot }) => {

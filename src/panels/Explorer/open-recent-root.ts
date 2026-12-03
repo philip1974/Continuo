@@ -1,7 +1,8 @@
 import { coApi } from '@/lib/co-api';
 import { workspaceRootSelectionGuard } from '@/lib/workspace-root-guard';
 import { focusWindowIfWorkspaceOpen } from '@/lib/focus-workspace-window';
-import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
+import { notifyFailure, notifyNamedFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
+import { basenamePreserveTrailing } from './path-utils';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { focusWorkbenchPart, WORKBENCH_PART_ATTR } from '@/shell/focus-parts';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -23,6 +24,11 @@ import { requestExplorer } from './explorer-requests';
 // 目录已不存在(删除 / 移走)的错误码:VSCode 此时询问是否从「最近打开」列表删除,而不是只报错。
 const MISSING_CODES: ReadonlySet<string> = new Set(['FS_NOT_FOUND', 'WORKSPACE_NOT_FOUND']);
 
+/** 要打开的文件夹读不到(权限等):提示带文件夹名(同资源管理器读目录失败的句式),只给原因看不出是哪个文件夹。 */
+function notifyUnreadableFolder(path: string, failure: { readonly code: string; readonly message?: string }): void {
+  notifyNamedFailure('panels.explorer.load_failed_named', { name: basenamePreserveTrailing(path) }, failure);
+}
+
 export async function openRecentRootOrNotify(
   path: string,
   setRoot: (p: string) => void,
@@ -39,7 +45,7 @@ export async function openRecentRootOrNotify(
     if (!isLatest()) return;
     if (!r.ok) {
       if (onMissing !== undefined && MISSING_CODES.has(r.code)) onMissing(path);
-      else notifyFailure(r);
+      else notifyUnreadableFolder(path, r);
       return;
     }
     await switchToCheckedRoot(path, isLatest, setRoot, focusOrigin);
@@ -59,7 +65,7 @@ export async function openRecentRootInNewWindow(path: string, onMissing?: (p: st
     const r = await coApi.fs.listDir(path, { withStats: false });
     if (!r.ok) {
       if (onMissing !== undefined && MISSING_CODES.has(r.code)) onMissing(path);
-      else notifyFailure(r);
+      else notifyUnreadableFolder(path, r);
       return;
     }
     const cr = await coApi.window.create({ workspace: path });

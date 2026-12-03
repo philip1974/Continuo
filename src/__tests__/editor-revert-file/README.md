@@ -6,7 +6,8 @@
 
 - 命令 `workbench.action.files.revert`(「文件」分类,三语标题 Revert File / 还原文件 / 파일 되돌리기,同 VSCode 无默认快捷键):重读活动文件 tab 的磁盘内容,tab 内容与基线都换成磁盘版本、不再脏,未保存修改丢弃;不写盘。
   - 磁盘内容与上次加载相同也照样丢弃修改。
-  - 读盘失败(如文件已不存在)→ 按 code 提示错误,tab 内容与脏态不变。
+  - 读盘失败(如文件已不存在)→ 提示「未能还原「文件名」：按 code 本地化的原因」(VSCode genericRevertError;冲突时「放弃更改并重新加载」、
+    冲突比较「使用磁盘版本」同),tab 内容与脏态不变。
   - 没有活动文件 tab → 什么也不做。
 - 与外部同步同一出口(`reloadFromDisk`,带 `discardChanges`):递增 `reloadEpoch`;尚未上抛的编辑器输入先回写再丢弃。
 - **还原可撤销**(VSCode:还原不确认,`ModelService.updateModel` 以前后 `pushStackElement` 的最小差异编辑套用,⌘Z 找回):

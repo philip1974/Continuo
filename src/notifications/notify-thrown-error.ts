@@ -6,6 +6,7 @@
 //   - 文案:按 `errors.<CODE>` catalog 本地化;未收录的 code 回退原 message;抛出值连 message 都
 //     没有(非 Error)时回退 code 本身,不弹空 toast。
 
+import { t, type TranslateParams, type TranslationKey } from '@/i18n';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { notify } from './notify';
 import { failureOf } from '@/lib/failure-of';
@@ -25,6 +26,18 @@ export function notifyFailure(
 ): void {
   const text = localizeErrorByCode(failure.code, failure.message);
   notify.error(text, opts ? { code: failure.code, mirror: false } : { code: failure.code });
+}
+
+/**
+ * 单个文件 / 文件夹操作的失败:按 code 本地化的原因填进带操作与名称的句式(catalog 里含 `{message}` 占位,如
+ * `panels.explorer.rename_failed`),同 VSCode 文件操作错误带上文件名。
+ */
+export function notifyNamedFailure(
+  key: TranslationKey,
+  params: TranslateParams,
+  failure: { readonly code: string; readonly message?: string },
+): void {
+  notify.error(t(key, { ...params, message: localizeErrorByCode(failure.code, failure.message) }), { code: failure.code });
 }
 
 /**

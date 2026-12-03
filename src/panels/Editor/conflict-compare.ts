@@ -16,8 +16,8 @@ import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { t } from '@/i18n';
 import { basename } from '@/lib/path-cross';
 import { basenameForChrome } from '@/lib/path-label';
-import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
-import { notifySaveFailed, trackSaveFailureNotice } from '@/notifications/notify-open-failed';
+import { notifyThrownError } from '@/notifications/notify-thrown-error';
+import { notifyRevertFailed, notifySaveFailed, trackSaveFailureNotice } from '@/notifications/notify-open-failed';
 import { notify } from '@/notifications/notify';
 import { EDITOR_DISK_CHANGED, revertFile, saveFile, type EditorFileDeps, type FileOpResult } from './editor-file-actions';
 import { editorFileDeps } from './editor-file-deps';
@@ -143,7 +143,7 @@ export async function resolveConflict(
       choice === 'accept' ? await saveFile(tabId, deps, { force: true }) : await revertFile(tabId, deps);
     if (!r.ok) {
       if (choice === 'accept') notifySaveFailed(basenameForChrome(tab.filePath), r, undefined, tab.filePath);
-      else notifyFailure(r);
+      else notifyRevertFailed(tab.filePath, r);
       return false;
     }
   } catch (err) {

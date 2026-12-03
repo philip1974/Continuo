@@ -922,6 +922,7 @@
 - [`orphaned-store.spec.ts`](./editor-orphaned-tab/orphaned-store.spec.ts)
 - [`orphaned-trash-confirm.spec.tsx`](./editor-orphaned-tab/orphaned-trash-confirm.spec.tsx)
 - [`root-presence-main.spec.ts`](./editor-orphaned-tab/root-presence-main.spec.ts)
+- [`save-recreates-parent-dirs.spec.ts`](./editor-orphaned-tab/save-recreates-parent-dirs.spec.ts)
 
 ## [editor-pending-input-flush](./editor-pending-input-flush/README.md)
 

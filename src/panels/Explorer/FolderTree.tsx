@@ -128,7 +128,7 @@ import { localizeErrorByCode } from '@/lib/localize-error';
 import { createUserTerminal } from '@/shell/dock/create-user-terminal';
 import { openDroppedFiles, openFilesToSide } from '@/shell/dock/explorer-editor-drop';
 import { findInFolders } from '@/panels/Search/find-in-folder';
-import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
+import { notifyFailure, notifyNamedFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { ERROR_CODES } from '@shared/error-codes';
 import { LIST_DIR_DEFAULT_EXCLUDE } from '@shared/fs-limits';
 import { notifyOpenFailed, openFileOrNotify } from '@/notifications/notify-open-failed';
@@ -1181,7 +1181,10 @@ export function FolderTree({ root }: { root: string }) {
                 // 目标名已存在:提示带上这个名字(VSCode 同款),通用的「已存在」看不出是哪个名字冲突。
                 if (r.code === ERROR_CODES.FS_EEXIST) {
                   notify.error(t('panels.explorer.rename_exists', { name: target }), { code: r.code });
-                } else notifyFailure(r);
+                } else {
+                  // 其它失败带原名与新名(VSCode renameInUseError「Unable to rename '{0}' to '{1}'」),只给原因看不出是哪个文件。
+                  notifyNamedFailure('panels.explorer.rename_failed', { name: basenamePreserveTrailing(oldPath), newName: target }, r);
+                }
                 return;
               }
               // editor tab / 展开集合前缀改写 + 剪贴板剪除旧路径(目录 rename 时其下全部路径同步)

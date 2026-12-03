@@ -914,6 +914,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.explorer.git.ignored': '已忽略',
   // VSCode explorer:重命名目标名已存在(FS_EEXIST)
   'panels.explorer.rename_exists': '此位置已存在文件或文件夹「{name}」。请选择其他名称。',
+  'panels.explorer.rename_failed': '无法将「{name}」重命名为「{newName}」：{message}',
   'panels.explorer.undo_failed': '无法撤销对「{name}」的文件操作：{message}',
   'panels.explorer.redo_failed': '无法重做对「{name}」的文件操作：{message}',
   'panels.explorer.create_file_failed': '无法创建文件「{name}」：{message}',
@@ -1056,6 +1057,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.editor.revert_lose_undo_title': '要还原「{name}」吗？',
   'panels.editor.revert_lose_undo_body': '磁盘上的版本只能以源码模式显示。未保存的更改将被丢弃，且无法撤销。',
   'panels.editor.revert_lose_undo_confirm': '还原',
+  'panels.editor.revert_failed': '未能还原「{name}」：{message}',
   'panels.editor.readonly_title': '文件是只读的',
   'panels.editor.readonly_body': '{name} 处于写保护状态。仍要覆盖吗？覆盖会去掉它的写保护。',
   'panels.editor.readonly_confirm': '覆盖',
