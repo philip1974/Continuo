@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// 图片预览缩放(对齐 VSCode media-preview imagePreview):初始「适应」;单击放大、⌥单击缩小(按档位);⌘ / ⌃ 滚轮与
-// 触控板捏合(ctrlKey wheel)连续缩放;0 / ⌘0 回适应,+ / - 按档位;放大超过 100% 像素化;比例 10%–2000%;
+// 图片预览缩放(对齐 VSCode media-preview imagePreview):初始「适应」;单击放大、⌥单击缩小(按档位);⌥(macOS)/ ⌃ 滚轮与
+// 触控板捏合(ctrlKey wheel)连续缩放、横向滚动不缩放;视图不可选中文字;0 / ⌘0 回适应,+ / - 按档位;放大超过 100% 像素化;比例 10%–2000%;
 // 右下角显示当前比例(适应时为本地化的「整个图像」)。行为见同目录 README。
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -9,6 +9,7 @@ import { ImageViewer } from '../../panels/Editor/ImageViewer';
 import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
 import { rebindEditorRoots } from '../../panels/Editor/editor-root-registry';
 import { makeChildDocument } from '../_helpers/child-document';
+import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
 import { t } from '../../i18n';
 import { en } from '../../../electron/shared/i18n-locales/en';
 import { zh } from '../../../electron/shared/i18n-locales/zh';
@@ -123,20 +124,54 @@ describe('图片预览缩放', () => {
     other.remove();
   });
 
-  it('⌘ / ⌃ 滚轮(触控板捏合 = ctrlKey wheel)连续缩放;不带修饰键的滚轮不缩放(照常滚动)', async () => {
-    const { viewer } = await loaded();
-    fireEvent.wheel(viewer, { deltaY: 10 });
-    expect(zoomLabel()).toContain(t('editor.image.zoom_fit'));
-    const up = new WheelEvent('wheel', { deltaY: -10, ctrlKey: true, bubbles: true, cancelable: true });
+  const wheel = (viewer: HTMLElement, init: WheelEventInit) => {
+    const e = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init });
     act(() => {
-      viewer.dispatchEvent(up);
+      viewer.dispatchEvent(e);
     });
-    expect(up.defaultPrevented).toBe(true);
-    expect(zoomLabel()).toMatch(/54%/); // 50% × 1.075
-    act(() => {
-      viewer.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, metaKey: true, bubbles: true, cancelable: true }));
+    return e;
+  };
+
+  describe('macOS', () => {
+    pinNavigatorPlatform('MacIntel');
+
+    it('⌥ 滚轮与触控板捏合(ctrlKey wheel)连续缩放;⌘ 滚轮与不带修饰键的滚轮不缩放(照常滚动)', async () => {
+      const { viewer } = await loaded();
+      expect(wheel(viewer, { deltaY: 10 }).defaultPrevented).toBe(false);
+      expect(wheel(viewer, { deltaY: 10, metaKey: true }).defaultPrevented).toBe(false);
+      expect(zoomLabel()).toContain(t('editor.image.zoom_fit'));
+      expect(wheel(viewer, { deltaY: -10, ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(zoomLabel()).toMatch(/54%/); // 50% × 1.075
+      expect(wheel(viewer, { deltaY: 10, altKey: true }).defaultPrevented).toBe(true);
+      expect(zoomLabel()).toMatch(/50%/);
     });
-    expect(zoomLabel()).toMatch(/50%/);
+
+    it('带缩放修饰键的横向滚动(deltaY 为 0)不缩放(VSCode imageViewer:deltaY === 0 时返回)', async () => {
+      const { viewer } = await loaded();
+      wheel(viewer, { deltaX: 10, deltaY: 0, altKey: true });
+      wheel(viewer, { deltaX: -10, deltaY: 0, altKey: true });
+      wheel(viewer, { deltaX: 10, deltaY: 0, ctrlKey: true });
+      expect(zoomLabel()).toContain(t('editor.image.zoom_fit'));
+    });
+  });
+
+  describe('Windows / Linux', () => {
+    pinNavigatorPlatform('Win32');
+
+    it('⌃ 滚轮(含捏合)连续缩放;Alt / Meta 滚轮不缩放', async () => {
+      const { viewer } = await loaded();
+      expect(wheel(viewer, { deltaY: 10, altKey: true }).defaultPrevented).toBe(false);
+      expect(wheel(viewer, { deltaY: 10, metaKey: true }).defaultPrevented).toBe(false);
+      expect(zoomLabel()).toContain(t('editor.image.zoom_fit'));
+      expect(wheel(viewer, { deltaY: -10, ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(zoomLabel()).toMatch(/54%/);
+    });
+  });
+
+  it('视图不可选中文字(VSCode .image-viewer user-select: none):⌘A / 双击不选中右下角信息', async () => {
+    await loaded();
+    const label = screen.getByText(/640x480/);
+    expect(label.closest('.select-none')).not.toBeNull();
   });
 
   it('键盘:+ / = 放大、- 缩小、0 与 ⌘0 回适应', async () => {

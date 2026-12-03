@@ -11,8 +11,9 @@
   文件在磁盘上变化后重新加载;加载失败显示「加载图片时出错」。1.97 起 selector 含 `svg`:svg 是文本文件,默认显示图片预览、可切换到
   源文本,见 `svg-preview`(本主题的「图片 tab」指位图)。
 - imagePreview 缩放(media/imagePreview.js):初始「适应」(状态栏「整个图像」);单击放大、⌥单击缩小,按档位
-  10% 20% … 90% 100% 150% 200% 300% 500% 700% 1000% 1500% 2000%(上下限 10% / 2000%);⌘ / ⌃ 滚轮与触控板捏合按 ×(1 ∓ 0.075)
-  连续缩放;光标 zoom-in(按住 ⌥ 为 zoom-out);放大后像素化显示(VSCode 阈值 300%,Continuo 按需求超过 100% 即像素化),
+  10% 20% … 90% 100% 150% 200% 300% 500% 700% 1000% 1500% 2000%(上下限 10% / 2000%);滚轮缩放修饰键 macOS 为 ⌥、其它平台
+  为 ⌃,触控板捏合(ctrlKey wheel)各平台都缩放,⌘ 滚轮不缩放(workbench `imageViewer.ts` `isMacintosh ? e.altKey : e.ctrlKey`),
+  按 ×(1 ∓ 0.075) 连续缩放,`deltaY === 0`(纯横向滚动)不缩放;视图 `user-select: none`(`imageViewer.css`);光标 zoom-in(按住 ⌥ 为 zoom-out);放大后像素化显示(VSCode 阈值 300%,Continuo 按需求超过 100% 即像素化),
   超出视图可滚动。
 - markdown-language-features 预览:相对图片按文档目录解析(`asWebviewUri`),只能加载 `localResourceRoots` 内的文件 ——
   工作区目录;**文档不属于工作区时加上文档所在目录**(`getLocalResourceRoots`);
@@ -31,7 +32,9 @@
   右下角显示「宽 × 高 · 文件大小」(VSCode 在状态栏;Continuo 状态栏对图片 tab 不显示行 / 词 / 字符统计)。
 - **缩放**(`image-zoom.spec.tsx`):初始适应;单击视图放大一档、⌥单击缩小一档(从「适应」起按适应时的实际显示比例算);
   焦点不在视图里时第一下点击只激活(聚焦视图)不缩放(VSCode imagePreview:mousedown 时 `consumeClick = !isActive`);
-  ⌘ / ⌃ 滚轮与捏合(Chromium 以 ctrlKey wheel 上报)连续缩放,不带修饰键的滚轮照常滚动;缩放以指针(键盘为视图中心)下的
+  ⌥(macOS)/ ⌃(Windows / Linux)滚轮与捏合(Chromium 以 ctrlKey wheel 上报)连续缩放,⌘ 滚轮与不带修饰键的滚轮照常滚动;
+  带缩放修饰键的纯横向滚动(`deltaY` 为 0)只拦默认动作、不缩放(同 VSCode);视图与右下角信息不可选中(`select-none`,
+  ⌘A / 双击不选中文字);缩放以指针(键盘为视图中心)下的
   图片点为中心;焦点在视图上时 `+` / `=` 放大、`-` 缩小、`0` 或 ⌘0(Ctrl+0)回适应。比例超过 100% `image-rendering: pixelated`;
   放大后图片按 `宽 × 比例` 排版,容器滚动(居中用 `margin:auto`,左 / 上侧也能滚到)。光标 zoom-in,按住 ⌥ 时 zoom-out。
   ⌥ 的按下 / 松开 / 窗口失焦跟**视图所在的窗口**(VSCode 监听 webview 自己的 window):编辑器组移到 popout 子窗后

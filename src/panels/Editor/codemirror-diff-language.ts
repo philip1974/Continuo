@@ -13,6 +13,7 @@
 import { LanguageSupport, StreamLanguage, type StreamParser } from '@codemirror/language';
 import { tags as t, type Tag } from '@lezer/highlight';
 import { diffTags } from './codemirror-diff-tags';
+import { MAX_TOKENIZATION_LINE_LENGTH } from './codemirror-long-line';
 
 /** 规则的 scope(去掉 `.diff` 后缀的 TextMate 名的末段语义)。 */
 export type DiffToken =
@@ -66,12 +67,10 @@ const RULE_RE = ruleRe(false);
 const RULE_RE_NO_TAIL = ruleRe(true);
 
 /**
- * 长度达到此值的行不分词、整行无 scope(VSCode editor.maxTokenizationLineLength 默认 20000;
- * TokenizationSupportWithLineLimit:`line.length >= max` → nullTokenize)。
+ * 从 pos 起的下一个 token:[scope, 终点];到下一个匹配之前的文本为 null。
+ * 长度达到 MAX_TOKENIZATION_LINE_LENGTH 的行不分词、整行无 scope(VSCode TokenizationSupportWithLineLimit:
+ * `line.length >= max` → nullTokenize;编辑器里含这种行的文档已整篇不挂语言,见 codemirror-long-line,这里供单独分词)。
  */
-export const MAX_TOKENIZATION_LINE_LENGTH = 20000;
-
-/** 从 pos 起的下一个 token:[scope, 终点];到下一个匹配之前的文本为 null。 */
 function nextToken(line: string, pos: number): [DiffToken | null, number] {
   if (line.length >= MAX_TOKENIZATION_LINE_LENGTH) return [null, line.length];
   const re = line.endsWith(' ====') ? RULE_RE : RULE_RE_NO_TAIL;

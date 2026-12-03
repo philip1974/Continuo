@@ -13,7 +13,9 @@
 3. **配不上对**:多出来的右括号、到所在结构结束都没有右括号的左括号用 `--md-bracket-unexpected`(VSCode 同:`isInvalid`
    含未闭合的左括号)。大文件只解析到可视范围后一段时,延伸到已解析末尾的结构里还没配上的左括号按层级着色(不误标)。
 4. **只算可视范围**,层级仍按全文结构;范围内的左括号在范围外才闭合仍算配上。超长行(minified)第 10000 列之后不着色(VSCode
-   `editor.stopRenderingLineAfter` 默认 10000,之后不渲染文字;横向滚动时省掉每屏上千个着色 span 的重绘)。
+   `editor.stopRenderingLineAfter` 默认 10000,之后不渲染文字;横向滚动时省掉每屏上千个着色 span 的重绘)。代码编辑器里含
+   ≥ 20000 字符行的文档不挂语法解析(见 `code-editor-language/` 超长行),整篇按纯文本、括号不着色(刻意差异:VSCode 只跳过
+   该行的分词,括号照常着色);e2e 的 2 MB 单行 min.js 开 / 关对比因此测的是纯文本路径。
 5. **哪些地方**:代码编辑器与冲突比较(共用 basicSetup);Markdown 源码模式正文不着色(VSCode Markdown `colorizedBracketPairs`
    为空)。旧式模式语言(C# / Kotlin / Swift / Ruby / Shell …,语法树扁平)按字符扫描,跳过字符串 / 注释记号;超过 20 万字符不着色。
 6. **设置**:`editor.bracketPairColorization.enabled`(编辑器 → 外观,布尔,默认开;三语说明照 VSCode「Controls whether bracket pair

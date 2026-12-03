@@ -16,6 +16,7 @@ import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
 import { reconfigureKeepingViewport, restoreTrackedViewport, stableViewport } from './codemirror-stable-viewport';
 import { clearIfReloadTouched, clearUndoHistory, markReloadInUndoHistory, withoutUndoHistory } from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
+import { hasLongLine, longLineStarts, onLongLineChange, textHasLongLine } from './codemirror-long-line';
 import { emmetExtension } from './codemirror-emmet';
 import {
   lineEndingChangedTo,
@@ -340,16 +341,21 @@ export function docFirstLine(state: EditorState): string {
   return firstLineOf(state.doc.sliceString(0, Math.min(state.doc.length, 1000)));
 }
 
-/** 同步可得的语言(内置语言,或语言表里已加载过的;否则含待懒加载的 → 纯文本)+ 该文件的 VSCode 语言配置。 */
+/**
+ * 同步可得的语言(内置语言,或语言表里已加载过的;否则含待懒加载的 → 纯文本)+ 该文件的 VSCode 语言配置。
+ * longLine:文档含超长行 → 不挂语法解析(纯文本 + 语言配置;Markdown 源码模式除外,见 codemirror-long-line)。
+ */
 export function pickLanguage(
   fileName: string,
   forceLanguage?: CodeEditorProps['forceLanguage'],
   firstLine?: string,
+  longLine = false,
 ): Extension {
   if (forceLanguage === 'markdown') return withLanguageConfig(markdownWithFrontmatter(), 'markdown');
   const r = resolveLanguage(fileName, firstLine);
-  const loaded = r.desc?.support;
-  return withLanguageConfig(r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS, r.id, fileName);
+  const loaded = longLine ? undefined : r.desc?.support;
+  const base = r.builtin && !longLine ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS;
+  return withLanguageConfig(base, r.id, fileName);
 }
 
 /** editor.lineNumbers=false → .cm-editor 带 cm-no-gutters(主题据此隐藏行号 gutter)。 */
@@ -560,13 +566,13 @@ export function CodeEditor({
   // 语言表里的语言包尚未加载 → 先纯文本,加载完再换上。加载期间改名 / 换文件 / 卸载:语言 key 或 view 已变 →
   // 旧结果丢弃(不套到新文件上)。加载失败保持纯文本。
   const loadPendingLanguage = (view: EditorView, key: string) => {
-    if (forceLanguage) return;
+    if (forceLanguage || hasLongLine(view.state)) return;
     const firstLine = docFirstLine(view.state);
     const desc = languageDescriptionFor(fileName, firstLine);
     if (!desc || desc.support) return;
     desc.load().then(
       (support) => {
-        if (viewRef.current !== view || appliedLangKeyRef.current !== key) return;
+        if (viewRef.current !== view || appliedLangKeyRef.current !== key || hasLongLine(view.state)) return;
         view.dispatch({ effects: langCompartment.current.reconfigure(loadedLanguage(fileName, support, firstLine)) });
         const folds = pendingFoldsRef.current;
         pendingFoldsRef.current = null;
@@ -577,12 +583,26 @@ export function CodeEditor({
     );
   };
 
+  // 文档有无超长行(codemirror-long-line)变化 → 语言在纯文本与该文件的语言之间切换(每次渲染取最新的文件名 / 模式)
+  const appliedLongLineRef = useRef(false);
+  const syncLongLineLanguageRef = useRef((_view: EditorView) => {});
+  syncLongLineLanguageRef.current = (view) => {
+    const longLine = !forceLanguage && hasLongLine(view.state);
+    if (viewRef.current !== view || longLine === appliedLongLineRef.current) return;
+    appliedLongLineRef.current = longLine;
+    view.dispatch({
+      effects: langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage, docFirstLine(view.state), longLine)),
+    });
+    loadPendingLanguage(view, appliedLangKeyRef.current ?? '');
+  };
+
   // 创建 editor 一次,父用 key={tabId} 强制 remount 切 tab(视图状态经 editor-view-state-cache 按 tab 保留)
   useEffect(() => {
     if (!containerRef.current) return;
     // 文件名认不出时按打开时内容的第一行(shebang 等)选语言,VSCode 同;之后编辑不再改语言
     const firstLine = firstLineOf(value);
-    const lang = pickLanguage(fileName, forceLanguage, firstLine);
+    appliedLongLineRef.current = !forceLanguage && textHasLongLine(value);
+    const lang = pickLanguage(fileName, forceLanguage, firstLine, appliedLongLineRef.current);
     const themeExt = codeEditorTheme(resolved);
     appliedLangKeyRef.current = `${fileName}\u0000${forceLanguage ?? ''}`;
     appliedThemeRef.current = resolved;
@@ -619,6 +639,9 @@ export function CodeEditor({
       phrasesCompartment.current.of(codeMirrorPhrases()),
       labelCompartment.current.of(codeMirrorContentLabel(appliedLabelRef.current)),
       langCompartment.current.of(lang),
+      // 含超长行(≥ 20000 字符)的文档不挂语法解析,有无变化时切换(派发延到本次更新之后)
+      longLineStarts,
+      onLongLineChange((v) => queueMicrotask(() => syncLongLineLanguageRef.current(v))),
       wrapCompartment.current.of(editorWordWrap(appliedWrapRef.current)),
       scrollPastEndCompartment.current.of(appliedScrollBeyondRef.current ? scrollPastEnd() : []),
       // 回车自动缩进 / Tab / ⇧Tab / ⌘] / ⌘[ 都按文档缩进(4 空格文件缩 4 格,tab 文件插 tab;此前写死 CodeMirror 默认 2 空格)
@@ -767,6 +790,8 @@ export function CodeEditor({
     const rebindRoot = () => rebindCodeMirrorRoots(view.dom);
     rebindRoot();
     const unregisterRoot = registerEditorRootRebind(rebindRoot);
+    // 恢复的状态与打开时内容的超长行判定不一致(少见)→ 先对齐
+    syncLongLineLanguageRef.current(view);
     loadPendingLanguage(view, appliedLangKeyRef.current);
 
     return () => {
@@ -874,9 +899,12 @@ export function CodeEditor({
     const key = `${fileName}\u0000${forceLanguage ?? ''}`;
     if (appliedLangKeyRef.current === key) return;
     appliedLangKeyRef.current = key;
+    appliedLongLineRef.current = !forceLanguage && hasLongLine(view.state);
     view.dispatch({
       effects: [
-        langCompartment.current.reconfigure(pickLanguage(fileName, forceLanguage, docFirstLine(view.state))),
+        langCompartment.current.reconfigure(
+          pickLanguage(fileName, forceLanguage, docFirstLine(view.state), appliedLongLineRef.current),
+        ),
         ...labelEffects(),
       ],
     });

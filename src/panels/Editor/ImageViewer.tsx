@@ -1,7 +1,7 @@
 // 只读图片视图(对齐 VSCode media-preview imagePreview.previewEditor)。BDD: src/__tests__/editor-image-preview/
 // 居中显示,初始「适应」:大于编辑区按比例缩小(小图不放大);图片背后衬棋盘格(透明像素可辨,语义 token 色,亮暗主题都给值);
 // 右下角显示「宽x高 · 大小 · 比例」(VSCode 在状态栏)。数据经主进程 fs:read-image 读为 data URL(不放开 file:)。
-// 缩放(同 VSCode imagePreview):单击放大 / ⌥单击缩小一档(ZOOM_LEVELS),⌘ / ⌃ 滚轮与触控板捏合连续缩放(以指针为中心),
+// 缩放(同 VSCode imagePreview):单击放大 / ⌥单击缩小一档(ZOOM_LEVELS),⌥(macOS)/ ⌃(其它)滚轮与触控板捏合连续缩放(以指针为中心),
 // 键盘 + / - 按档、0 / ⌘0 回适应;放大超过 100% 像素化显示,容器滚动。
 // 外部修改 / svg 保存:EditorPanel 换 reloadKey,视图原地重新读图(不重挂,同 VSCode imagePreviewEditor._reloadImage):
 // 新图先解码再替换(不闪「加载中」),比例 / 滚动 / 焦点保留;读取失败保留旧图(文件可能正写到一半),解码失败显示错误。
@@ -10,7 +10,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { coApi } from '@/lib/co-api';
 import { useT } from '@/i18n';
-import { basename } from '@/lib/path-cross';
+import { basename, isMacRuntime } from '@/lib/path-cross';
 import { failureOf, type Failure } from '@/lib/failure-of';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
@@ -246,15 +246,18 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
     saveView();
   }, [scale]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ⌘ / ⌃ 滚轮与触控板捏合(Chromium 以 ctrlKey wheel 上报)缩放;React 的 wheel 监听是 passive,拦不住页面缩放 / 滚动,
-  // 故原生挂(passive: false)。不带修饰键的滚轮照常滚动。
+  // 滚轮缩放(同 VSCode imageViewer):macOS ⌥ 滚轮、其它平台 ⌃ 滚轮,触控板捏合(Chromium 以 ctrlKey wheel 上报)各平台都缩放;
+  // ⌘ 滚轮与不带修饰键的滚轮照常滚动;纯横向滚动(deltaY 为 0)不缩放。React 的 wheel 监听是 passive,拦不住页面缩放 / 滚动,
+  // 故原生挂(passive: false)。
   const loaded = state.kind === 'ok';
   useEffect(() => {
     const root = rootRef.current;
     if (!root || !loaded) return;
+    const isMac = isMacRuntime();
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (!e.ctrlKey && !(isMac && e.altKey)) return;
       e.preventDefault();
+      if (e.deltaY === 0) return;
       const delta = e.deltaY > 0 ? 1 : -1;
       zoomTo((current) => clampScale(current * (1 - delta * SCALE_PINCH_FACTOR)), e);
     };
@@ -324,7 +327,8 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
   }
 
   return (
-    <div className="relative h-full w-full bg-canvas">
+    // select-none:同 VSCode .image-viewer { user-select: none },⌘A / 双击不选中提示与右下角信息文字
+    <div className="relative h-full w-full select-none bg-canvas">
       <div
         ref={rootRef}
         // 编辑区焦点落点(F6 / 点 tab / 打开后):panel-focus 按 data-editor-focus-target 优先聚焦

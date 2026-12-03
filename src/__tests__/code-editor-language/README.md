@@ -35,6 +35,14 @@
     `.bashrc` / `.zshrc` / `.profile` / `*.zsh` 等 → Shell;`Makefile` / `GNUmakefile` / `*.mk` → Shell(语言表无 Makefile 语法,
     recipe 行本就是 shell,取最接近的);Python / Ruby / INI / properties / XML / ignore / bat 各族见 `src/__tests__/editor-language-config/`)。
     扩展名大小写不敏感(`.PY` 同 `.py`)。都认不出 → 按首行(shebang 等,见 `editor-language-config`),再认不出 → 纯文本。
+- **超长行**(`long-line-language.spec.tsx`):文档含长度 ≥ 20000 字符(UTF-16 单元,不含换行符)的行时整篇不挂语法解析
+  (VSCode `editor.maxTokenizationLineLength` 默认 20000)—— 纯文本显示,注释符 / 括号等语言配置照留;懒加载语言不加载语言包。
+  编辑中出现超长行(粘贴 / 合并行)即去掉解析,超长行全部消失(删除 / 拆行)即恢复该文件的语言(懒加载语言此时才加载);改名换语言
+  时同样按有无超长行。超长行位置随编辑增量维护(只看改动触及的行与已知长行),不每键扫全文。动机:6 MB 单行 minified JS 每键
+  dispatch 中位数 44.6ms(同内容 .txt 2.4ms),600 KB 单行 4.9ms(.txt 0.9ms);修复后 2.6ms / 0.8ms(e2e 页内测量,30 键中位数)。
+  刻意差异:VSCode 逐行判定(只跳过那一行,别的行照常着色);CodeMirror 的 Lezer 解析不按行,只能整篇不解析 —— 含超长行的文档里
+  短行也不着色,括号着色、语法折叠等依赖语法树的功能同样不可用。Markdown 源码模式不受此限(其链接 / 路径补全等
+  依赖 Markdown 语法树);冲突比较视图不受此限。diff 语言自己的逐行限制保留(单独分词时用)。
 - 语言表里的语言包按需懒加载(独立 chunk,首屏不变大):加载完成前先按纯文本显示,完成后原地换上高亮,不重建编辑器、
   不动光标 / 撤销历史;同一语言加载过一次后再打开即同步高亮。
 - 防竞态:加载期间文件改名 / 换文件 / 编辑器卸载 → 旧文件的加载结果不套用到新文件(不报错)。语言包加载失败 → 保持纯文本。
@@ -44,6 +52,7 @@
 | File | Role |
 |---|---|
 | `src/panels/Editor/CodeEditor.tsx` | `pickLanguage`(同步可得的语言)、`languageDescriptionFor`(语言表匹配 + 补充文件名)、懒加载后 reconfigure 语言 Compartment |
+| `src/panels/Editor/codemirror-long-line.ts` | 超长行上限、超长行位置(StateField,增量维护)与有无变化回调;CodeEditor 据此切换语言 Compartment |
 | `src/panels/Editor/codemirror-log-language.ts` | Log 语言(StreamLanguage;移植 VSCode log.tmLanguage.json) |
 | `src/panels/Editor/codemirror-log-tags.ts` / `code-editor-theme.ts` | 日志 tag 与语义配色 |
 | `src/panels/Editor/codemirror-diff-language.ts` / `codemirror-diff-tags.ts` | Diff 语言(StreamLanguage;移植 VSCode diff.tmLanguage.json)与文件头 tag |
@@ -53,5 +62,6 @@
 | File | 覆盖 |
 |---|---|
 | `code-editor-language.spec.tsx` | .ts 泛型箭头函数无解析错误且后续 token 正常;各扩展名对应的 TS / JSX 配置;常见语言 / 补充文件名匹配;懒加载后高亮生效;加载中改名 / 卸载不串台 |
+| `long-line-language.spec.tsx` | 超长行判定(上限 20000、各种换行、增量更新:新长出 / 删掉 / 合并成长行 / 多处长行);打开时含超长行 → 无语言、19999 照常;懒加载语言不加载、删掉长行后加载;编辑中出现 / 消失切换;含超长行时改名仍纯文本 |
 | `log-and-json-lines.spec.tsx` | Log 的文件匹配(`.log` / `*.log.?`)、各规则着色、加载后语言名与四套主题配色、四套主题下渲染出的 span 带对应日志高亮类;JSON 家族扩展名 / 文件名;jsonl 逐行解析且语言名 jsonl |
 | `diff-language.spec.tsx` | `.diff` / `.patch` / `.rej` 加载本仓 diff 语言;各规则 scope(文件头 / 新增 / 删除 / 改动 / 注释 / 不着色的区间·index·分隔线·邮件头);四套主题下渲染出的文件头 span 带文件头类、不带删除 / 新增类;病态长行(≤ 20000 字符)分词 < 100ms、超过 20000 字符整行无 scope、改写后的规则与原规则随机短行对照逐项相同 |
