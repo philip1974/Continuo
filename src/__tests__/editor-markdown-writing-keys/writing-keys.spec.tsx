@@ -589,6 +589,21 @@ describe('引用首段段首退格:去掉引用(lift),不并进上一块', () =>
     expect(n.view.state.doc.firstChild!.firstChild!.childCount).toBe(2);
   });
 
+  // 第 216 轮 A1-1:切点前是引用、切点后不是引用(引用在脚注定义里)→ 照常提升,不把整个脚注定义并进上一个引用
+  it('切点后不是引用(脚注定义里的引用,上一块是引用)→ 只提升,脚注定义保持', async () => {
+    const { crepe, view } = await open('> a\n\n[^1]: > note\n\nref[^1]\n');
+    const types = (): string[] => {
+      const out: string[] = [];
+      view.state.doc.forEach((n) => out.push(n.type.name));
+      return out;
+    };
+    const before = types();
+    select(view, posOf(view, 'note'));
+    press(view, { key: 'Backspace' });
+    expect(types()).toEqual(before);
+    expect(crepe.getMarkdown()).toBe('> a\n\n[^1]: note\n\nref[^1]\n');
+  });
+
   it('其它情形照旧:引用非首段段首并进上一段;段中退格删字;列表项首段段首照旧提升列表项;引用里的标题先降级', async () => {
     const a = await open('> one\n>\n> two\n');
     select(a.view, posOf(a.view, 'two'));

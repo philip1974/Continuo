@@ -152,7 +152,9 @@ async function printOscLink(window: Page, uri: string): Promise<{ x: number; y: 
   await window.keyboard.type(`clear; printf '\\033]8;;${uri}\\033\\\\OSCLINKTEXT\\033]8;;\\033\\\\\\n'`);
   await window.keyboard.press('Enter');
   await expect.poll(async () => (await text()).split('\n').some((l) => l === 'OSCLINKTEXT'), { timeout: 10_000 }).toBe(true);
-  const row = (await text()).split('\n').indexOf('OSCLINKTEXT');
+  // 缓冲区行号 → 视口行号(clear 按 scrollOnEraseInDisplay 把原内容推进回滚,视口不在第 0 行)
+  const viewportY = (await window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalViewport()))?.viewportY ?? 0;
+  const row = (await text()).split('\n').indexOf('OSCLINKTEXT') - viewportY;
   const host = window.locator('[data-testid=terminal-panel-view-xterm-host]');
   const screen = (await host.locator('.xterm-screen').boundingBox())!;
   const rows = await window.evaluate(() => {

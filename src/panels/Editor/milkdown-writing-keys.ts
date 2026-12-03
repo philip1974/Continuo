@@ -158,7 +158,11 @@ function liftQuoteStart(ctx: Ctx): Command {
     if (undoInputRule(state)) return false;
     for (let i = d - 1; i >= 0; i--) {
       if ($cursor.index(i) === 0) continue;
-      if ($cursor.node(i).child($cursor.index(i) - 1).type === blockquoteSchema.type(ctx)) return joinBackward(state, dispatch, view);
+      // 切点前后两侧都是引用才合并(切点后若是脚注定义 / 列表等,joinBackward 会把整块包进上一个引用)
+      const quote = blockquoteSchema.type(ctx);
+      if ($cursor.node(i).child($cursor.index(i) - 1).type === quote && $cursor.node(i + 1).type === quote) {
+        return joinBackward(state, dispatch, view);
+      }
       break;
     }
     return lift(state, dispatch);
