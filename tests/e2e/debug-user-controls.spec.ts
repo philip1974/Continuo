@@ -838,3 +838,120 @@ test('子窗编辑器里打字时 agent 单步停下:停止位置不盖住子窗
   await expect(child.locator('.cm-line').first()).toHaveText('// lib ab');
   await mcp.call('debug.disconnect', { session_id });
 });
+
+// 第 180 轮 B 组:js-debug 的 child 在初始化阶段与之后的 setBreakpoints 各用一份 id 计数器,会话中新加的断点(第 8 行空行 → 第 9 行)
+// 拿到第 6 行断点的 id,changed 事件落到第 6 行的记录 → 第 6 行从 gutter / 断点页消失且点不掉,继续时仍停在第 6 行。
+const ID_REUSE_PROGRAM = [
+  'function make() {',
+  '  const big = 1;',
+  '  const obj = { a: 1 };',
+  '  const x = 2;',
+  '  const y = 3;',
+  '  return { big, obj };',
+  '}',
+  '',
+  'make();',
+  'make();',
+  'make();',
+  "console.log('done');",
+  'setTimeout(() => {}, 100);',
+  '',
+].join('\n');
+
+/** 有红点的各行文本(自上而下;停在断点行时是箭头里嵌红点的组合标记)。 */
+const markedLineTexts = (win: Page) =>
+  win.evaluate(() =>
+    [...document.querySelectorAll('.cm-debug-breakpoint-marker, .cm-debug-exec-on-breakpoint')].map((marker) => {
+      const box = marker.getBoundingClientRect();
+      const y = box.top + box.height / 2;
+      return (
+        [...document.querySelectorAll('.cm-line')].find((l) => {
+          const r = l.getBoundingClientRect();
+          return y >= r.top && y <= r.bottom;
+        })?.textContent ?? null
+      );
+    }),
+  );
+
+async function clickGutterLine(win: Page, lineIndex: number): Promise<void> {
+  const gutter = await win.locator('.cm-breakpoint-gutter').first().boundingBox();
+  const lineBox = await win.locator('.cm-line').nth(lineIndex).boundingBox();
+  await win.mouse.click(gutter!.x + gutter!.width / 2, lineBox!.y + lineBox!.height / 2);
+}
+
+test('会话中删掉再加断点(adapter 重用断点 id)→ 其它断点仍显示在原行、可删除', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(ID_REUSE_PROGRAM);
+  for (const index of [8, 5, 7]) await clickGutterLine(win, index);
+  await expect.poll(() => markedLineTexts(win)).toEqual(['  return { big, obj };', '', 'make();']);
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  const stop1 = await mcp.call<{ reason: string; stop_seq: number }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
+  expect(stop1.reason).toBe('breakpoint');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('make();');
+  await expect.poll(() => markedLineTexts(win), { timeout: 15_000 }).toEqual(['  return { big, obj };', 'make();']);
+
+  await clickGutterLine(win, 8); // 删第 9 行(连同校正到第 9 行的第 8 行)
+  await expect.poll(() => markedLineTexts(win), { timeout: 15_000 }).toEqual(['  return { big, obj };']);
+  await clickGutterLine(win, 7); // 第 8 行空行 → 校正到第 9 行
+  await win.waitForTimeout(1500); // 等 adapter 的 breakpoint changed 事件
+  await expect.poll(() => markedLineTexts(win), { timeout: 15_000 }).toEqual(['  return { big, obj };', 'make();']);
+  await win.getByRole('tab', { name: BREAKPOINTS_TAB }).click();
+  await expect(win.locator('button[title$="app.js:6"]')).toHaveCount(1);
+  await expect(win.locator('button[title$="app.js:9"]')).toHaveCount(1);
+
+  // 继续 → 停在第 6 行;第 6 行的断点点得掉
+  await win.keyboard.press('F5');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('  return { big, obj };');
+  await clickGutterLine(win, 5);
+  await expect.poll(() => markedLineTexts(win), { timeout: 15_000 }).toEqual(['make();']);
+  await expect(win.locator('button[title$="app.js:6"]')).toHaveCount(0);
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+// 第 180 轮 B 组:暂停播报此前写在调试视图的会话头里 —— 视图随首次停下才打开(挂载时把当前停点当已播)、关闭后不再挂载,
+// 这两种停下都不播。改为常驻订阅 store(VSCode focusStackFrame 每停一次 aria.alert,与视图无关),并播「调试已开始 / 已停止」。
+test('读屏播报:视图未打开时启动并停下 → 播「调试已开始」与暂停位置;关闭调试视图后单步 → 仍播;停止 → 播「调试已停止」', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRAM);
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  await expect(win.getByRole('tab', { name: DEBUG_CONSOLE_TAB })).toHaveCount(0); // 调试视图没打开
+  // 记下写进全局播报区的每一条
+  await win.evaluate(() => {
+    const spoken: string[] = [];
+    (globalThis as unknown as { __spoken: string[] }).__spoken = spoken;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          const el = node instanceof Element ? node : node.parentElement;
+          if (el?.closest('[data-live-announcer]') && node.textContent) spoken.push(node.textContent);
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const spoken = () => win.evaluate(() => (globalThis as unknown as { __spoken: string[] }).__spoken);
+
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  await expect.poll(spoken, { timeout: 15_000 }).toContainEqual(
+    expect.stringMatching(/^(Debugging started\.|已开始调试。|디버그가 시작되었습니다\.)$/),
+  );
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await expect.poll(spoken, { timeout: 15_000 }).toContainEqual(
+    expect.stringMatching(/^(Paused on breakpoint at app\.js:2|已暂停：断点，app\.js:2|일시 중지됨: 중단점, app\.js:2)$/),
+  );
+  expect((await spoken()).filter((text) => /app\.js:2/.test(text))).toHaveLength(1); // 视图打开后不重复播
+
+  // 关闭调试视图 → 单步停下仍播
+  await expect(win.getByRole('tab', { name: DEBUG_CONSOLE_TAB })).toBeVisible({ timeout: 15_000 });
+  await win.getByRole('button', { name: /^(关闭 调试|Close Debug|디버그 닫기)$/ }).click();
+  await expect(win.getByRole('tab', { name: DEBUG_CONSOLE_TAB })).toHaveCount(0);
+  await mcp.call('debug.step_over', { session_id });
+  await mcp.call('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
+  await expect.poll(spoken, { timeout: 15_000 }).toContainEqual(expect.stringMatching(/app\.js:3$/));
+
+  await mcp.call('debug.disconnect', { session_id });
+  await expect.poll(spoken, { timeout: 15_000 }).toContainEqual(
+    expect.stringMatching(/^(Debugging stopped\.|已停止调试。|디버그가 중지되었습니다\.)$/),
+  );
+});

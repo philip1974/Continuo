@@ -13,6 +13,7 @@ import { debugDecorationsExtension } from '../../panels/Editor/decorations/debug
 import { startDebugDecorationSync } from '../../panels/Editor/decorations/debug-decoration-sync';
 import { breakpointGutterToggle, toggleBreakpointInView } from '../../panels/Editor/decorations/breakpoint-gutter-toggle';
 import { setLocale } from '../../i18n';
+import { prepareAnnouncer } from '../../lib/announce';
 
 const views: EditorView[] = [];
 let stopSync: (() => void) | null = null;
@@ -76,6 +77,30 @@ describe('断点 gutter 切换', () => {
     expect(markers(view)).toBe(1);
     toggleBreakpointInView(view, 2);
     expect(h.setUserBreakpoint).toHaveBeenCalledWith({ file: '/repo/app.js', line: 2, enabled: false });
+  });
+
+  // 第 180 轮 B 组:VSCode debugService addBreakpoints / removeBreakpoints aria.status
+  it('增删断点播报「Added / Removed breakpoint, line N, file 路径」(zh / ko 取 VSCode 语言包)', () => {
+    setLocale('en');
+    prepareAnnouncer(document);
+    const spoken = () =>
+      [...document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *')].map((el) => el.textContent ?? '');
+    stopSync = startDebugDecorationSync();
+    const view = createView('/repo/app.js');
+    toggleBreakpointInView(view, 3);
+    useDebugStore.setState({ userBreakpoints: [{ file: '/repo/app.js', line: 3 }] });
+    toggleBreakpointInView(view, 3);
+    setLocale('zh');
+    toggleBreakpointInView(view, 2);
+    setLocale('ko');
+    toggleBreakpointInView(view, 3);
+    setLocale('en');
+    expect(spoken()).toEqual([
+      'Added breakpoint, line 3, file /repo/app.js',
+      'Removed breakpoint, line 3, file /repo/app.js',
+      '已添加断点，行 2，文件 /repo/app.js',
+      '중단점, 줄 3, 파일 /repo/app.js을(를) 제거했습니다.',
+    ]);
   });
 
   it('有会话:红点显示会话断点(校正后的行),用户断点不重复显示;点校正后的行 → 删除', () => {

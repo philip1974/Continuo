@@ -92,6 +92,11 @@ class FakeDapClient implements DebugDapClientLike {
   lastBreakpointIds: number[] = [];
   /** 下一个分配的断点 id(按连接各自编号)。 */
   nextBreakpointId = 1;
+  /**
+   * 置位时 setBreakpoints 响应各项依次用这组 id(真实 js-debug:child 初始化阶段与之后的请求各用一份计数器,
+   * 之后新建的断点会拿到已有断点的 id,同一响应里两项同 id)。
+   */
+  forcedBreakpointIds: number[] | null = null;
   /** stackTrace 响应首帧的 source.path(模拟 adapter 回报 Node 实际加载的真实路径)。 */
   stackFramePath = '/fixture.ts';
   private seq = 1;
@@ -253,7 +258,7 @@ class FakeDapClient implements DebugDapClientLike {
       // 按请求逐个回显(DAP:响应的 breakpoints 与请求一一对应)。
       const requested = (args as { breakpoints?: Array<{ line: number }> }).breakpoints ?? [];
       if (this.emptyBreakpointsResponse) return { breakpoints: [] };
-      this.lastBreakpointIds = requested.map(() => this.nextBreakpointId++);
+      this.lastBreakpointIds = this.forcedBreakpointIds ?? requested.map(() => this.nextBreakpointId++);
       return {
         breakpoints: requested.map((bp, i): DapJson => {
           const line = this.adjustBreakpointLine(bp.line);
@@ -3061,6 +3066,36 @@ describe('DebugService fake adapter · 会话上限 / 程序起跑时机 / 按 s
         { file: '/a.js', line: 9, verified: true },
       ],
     });
+  });
+
+  // 第 180 轮 B 组:真实 js-debug 的 child 在初始化阶段与之后的 setBreakpoints 各用一份 id 计数器,会话中新加的断点
+  // 拿到已有断点的 id(同一响应 [{id:2,line:6},{id:2,line:9}]),js-debug 内部按 id 查断点以最新的为准。
+  // 此前 changed 事件按 find 落到先登记的第 6 行记录 → 它被报成第 9 行、与第 9 行去重后从 gutter / 列表消失。
+  it('同一连接上 adapter 把旧断点的 id 再分给新断点 → changed 事件归最新分到该 id 的断点,旧断点仍按自己的行显示', async () => {
+    const { service, parent } = makeFakeService();
+    const events: DebugViewEvent[] = [];
+    service.setEventSink({ emit: (_owner, event) => events.push(event) });
+    const { session_id: sessionId } = await service.launchSession({ program: '/fixture.js', cwd: '/work' }, ctx);
+    await service.setBreakpoints(sessionId, { file: '/a.js', line: 6 });
+    await parent.triggerStartDebugging({ type: 'pwa-node' });
+    const child = parent.children[0]!;
+    const id6 = child.lastBreakpointIds[0]!;
+    child.forcedBreakpointIds = [id6, id6];
+    child.adjustBreakpointLine = (line) => (line === 8 ? 9 : line);
+    await service.setBreakpoints(sessionId, { file: '/a.js', line: 8 });
+    child.forcedBreakpointIds = null;
+    child.emit('breakpoint', { reason: 'changed', breakpoint: { id: id6, verified: true, line: 9 } });
+    expect(events.at(-1)).toMatchObject({
+      type: 'breakpoints-changed',
+      file: '/a.js',
+      breakpoints: [
+        { file: '/a.js', line: 6, verified: true },
+        { file: '/a.js', line: 9, verified: true },
+      ],
+    });
+    // 第 6 行仍可删除(按显示行匹配)
+    await service.removeBreakpoint(sessionId, { file: '/a.js', line: 6 });
+    expect(events.at(-1)).toMatchObject({ breakpoints: [{ file: '/a.js', line: 9, verified: true }] });
   });
 
   // 真实 js-debug(纯 JS、无 source map):父连接回 pending,绑定结果只在 child 自己的 setBreakpoints 响应里,

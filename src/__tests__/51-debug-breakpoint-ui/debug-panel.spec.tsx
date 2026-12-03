@@ -262,6 +262,41 @@ describe('topic51 Op5 · DebugPanel', () => {
     expect(screen.getByText('Unbound breakpoint')).toBeTruthy();
   });
 
+  // 第 180 轮 B 组:VSCode debugModel sortAndDeDup —— 断点列表按文件名、行、列排序(此前按 main 推送 / 设置的先后)。
+  it('断点页按文件名、行排序(同名文件再按完整路径,同一文件的断点连在一起)', () => {
+    useDebugStore.setState({
+      sessions: new Map([
+        [
+          's4',
+          {
+            id: 's4',
+            breakpoints: [
+              { file: '/repo/z/b.ts', line: 9, verified: true },
+              { file: '/repo/a.ts', line: 12, verified: true },
+              { file: '/repo/y/b.ts', line: 1, verified: true },
+              { file: '/repo/z/b.ts', line: 2, verified: true },
+              { file: '/repo/a.ts', line: 3, verified: true },
+            ],
+            frames: [],
+            scopes: [],
+            variableRefs: new Map(),
+            lastStoppedOrder: 0,
+          },
+        ],
+      ]),
+    });
+    const { container } = render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: t('panels.debug.tab.breakpoints') }));
+    const rows = [...container.querySelectorAll('button[title]')].map((el) => el.getAttribute('title'));
+    expect(rows.filter((title) => title?.startsWith('/repo/'))).toEqual([
+      '/repo/a.ts:3',
+      '/repo/a.ts:12',
+      '/repo/y/b.ts:1',
+      '/repo/z/b.ts:2',
+      '/repo/z/b.ts:9',
+    ]);
+  });
+
   // 满页(next_start)→ 显示「加载更多」,点击把下一页追加到同一作用域下;末页后按钮消失。
   it('变量满页 → 显示 Load more,点击追加第二页', async () => {
     const getVariables = vi.mocked(coApi.debug.getVariables);

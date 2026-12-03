@@ -23,6 +23,8 @@
 - 打不开的栈帧(无源码 / 非绝对路径的内部伪路径,VSCode 调用栈给这类帧加 `.disabled` 弱化)不是按钮:非交互元素 + 斜体 + 名称
   fg-muted,不叠透明度(禁用按钮 opacity 0.5 曾把路径压到 2.34:1),完整「路径:行号」仍在 title(`debug-panel.spec.tsx`)。
 - `breakpoints-changed` 事件携带该 source(`file`)的完整断点集合(adapter 校正后的行号),`debug.store` 整组替换该文件的记录、其它文件保留:同文件多个断点同时显示,同一逻辑断点被重新校正到别的行时不留旧红点。
+- Debug 面板「断点」页按文件名、行、列排序(VSCode debugModel `sortAndDeDup`:basename `localeCompare`;同名不同目录再按完整路径,同一文件的断点连在一起),不按推送 / 设置的先后(`debug-panel.spec.tsx`)。
+- adapter 在同一连接上把旧断点的 id 再分给新断点(真实 js-debug:child 初始化阶段与之后的 `setBreakpoints` 各用一份 id 计数器,会话中新加的断点拿到已有断点的 id,同一响应里两项同 id):该 id 只归最近分到它的记录(js-debug 内部 `_byDapId` 同样以最新为准),`breakpoint` changed 事件 / `hitBreakpointIds` 不再落到旧记录 —— 此前第 6 行断点被报成新断点的校正行(第 9 行)、与之去重后从 gutter / 断点页消失且点不掉(`debug-service.spec.ts`;e2e「adapter 重用断点 id」)。
 - 未验证的断点(VSCode `getBreakpointMessageAndIcon`:调试进行中 && `!verified`):
   - main 聚合各连接的回报时,都未验证也优先存活 child 的回报(VSCode 按聚焦的 child 会话显示;js-debug 父连接的提示是未本地化的键
     `breakpoint.provisionalBreakpoint`),没有存活 child 的回报才用父连接的(`debug-service.spec.ts`)。
@@ -42,6 +44,6 @@
   - 变量列表是 WAI-ARIA 树(每个作用域一棵 `role="tree"`,节点 `role="treeitem"` + `aria-level`):`variables_reference > 0` 的对象变量可展开(`aria-expanded`),展开时按需加载子变量(`loadVariables(childRef)`,同一停内缓存);键盘 ↑↓ 移动焦点,→ 展开 / 进入第一个子节点,← 收起 / 回到父节点,Enter 切换。子节点同样支持「加载更多」。
   - 焦点(APG Tree View / VSCode 变量视图):roving tabindex —— 每棵树只有一个节点 `tabindex=0`,跟随焦点(Tab 离开再回来回到上次的节点;初始为第一个节点);收起父节点时若焦点记忆在其子孙上则回到该父节点。
   - 「加载更多」是树节点(`role="treeitem"`,与同级变量同 `aria-level`):↑↓ 可到达,Enter / 空格加载下一页,加载后焦点移到新加载的第一项;点击不冒泡成父节点的展开 / 收起。展开中、子变量尚未加载到的节点 `aria-busy="true"`(「加载中」只是视觉提示,不是树节点)。
-  - 读屏播报(VSCode aria.status):经全局 `announce()`(`src/lib/announce`,`live-announcer`)写进主窗 / 有焦点 popout 子窗的常驻 polite 区域 —— 面板被 dockview 隐藏(DOM 不在文档)时照样播。每一停播一次「已暂停：原因，文件名:行」(`panels.debug.paused_at`,每次新节点,同位置同文本也会再读);位置随栈帧稍后才到时等位置到了再播,1 秒内没到(取栈失败)只播「已暂停：原因」(`common.label_detail`);继续运行后 `RUNNING_ANNOUNCE_DELAY_MS`(300ms)仍在运行才播「运行中」,期间新的一停到达即取消(连按单步不堆积);多个调试会话时前缀会话名(`会话名: …`);挂载时不播。
+  - 读屏播报(VSCode focusStackFrame aria.alert / debugSession aria.status):由常驻的 `debug-status-announcer`(订阅 debug store,DebugPanelPlugin 启动时起一次)发出,**与调试视图开没开无关**(第 180 轮 B 组:此前写在视图的会话头里,视图随首次停下才打开、挂载时把当前停点当已播,首次停下与视图关闭后的停下都不播),视图开着时也只播一次;经全局 `announce()`(`src/lib/announce`,`live-announcer`)写进主窗 / 有焦点 popout 子窗的常驻 polite 区域。只播经 `stopped` 事件实时到达的停点(`lastLiveStop`),subscribe 快照恢复的不播。会话经 `started` / `terminated` 事件开始 / 结束时播「已开始调试。」/「已停止调试。」(`panels.debug.debugging_started` / `debugging_stopped`,VSCode `debuggingStarted` / `debuggingStopped` 及语言包译文;适配器崩溃只有错误通知)。每一停播一次「已暂停：原因，文件名:行」(`panels.debug.paused_at`,每次新节点,同位置同文本也会再读);位置随栈帧稍后才到时等位置到了再播,1 秒内没到(取栈失败)只播「已暂停：原因」(`common.label_detail`);继续运行后 `RUNNING_ANNOUNCE_DELAY_MS`(300ms)仍在运行才播「运行中」,期间新的一停到达即取消(连按单步不堆积);多个调试会话时前缀会话名(`会话名: …`)(`debug-panel-navigation.spec.tsx`;e2e `debug-user-controls.spec.ts`「读屏播报」)。
   - 停下原因按当前语言显示(徽章与播报共用 `STOP_REASON_KEYS` → `panels.debug.stop_reason.*`):DAP 规范列出的 step / breakpoint / exception / pause / entry / goto / function breakpoint / data breakpoint / instruction breakpoint 映射为本地化名称;未知原因(adapter 自定义)不露原始值 —— 徽章显示「已暂停」,播报为「已暂停：文件名:行」/「已暂停」。
   - 进入变量页自动加载第一个作用域(通常是 Locals,`expensive` 的除外),其余作用域仍点「加载」;已加载的作用域不再显示「加载」按钮,加载失败则保留按钮可重试。每一停重置展开状态与自动加载。

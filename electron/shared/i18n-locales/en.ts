@@ -523,6 +523,11 @@ export const en = {
   'panels.debug.adapter_crashed': 'Debug adapter process has terminated unexpectedly ({detail})',
   'panels.debug.paused': 'Paused',
   'panels.debug.paused_at': 'Paused on {reason} at {location}',
+  // 读屏播报:VSCode debugSession.ts debuggingStarted / debuggingStopped,debugService.ts breakpointAdded / breakpointRemoved
+  'panels.debug.debugging_started': 'Debugging started.',
+  'panels.debug.debugging_stopped': 'Debugging stopped.',
+  'panels.debug.breakpoint.added': 'Added breakpoint, line {line}, file {file}',
+  'panels.debug.breakpoint.removed': 'Removed breakpoint, line {line}, file {file}',
   // DAP stopped.reason 的显示名(未列出的原因显示 panels.debug.paused)
   'panels.debug.stop_reason.step': 'step',
   'panels.debug.stop_reason.breakpoint': 'breakpoint',

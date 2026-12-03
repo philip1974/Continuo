@@ -26,6 +26,7 @@ import {
 import {
   selectDisplayedSession,
   useDebugStore,
+  type DebugBreakpoint,
   type DebugConsoleLine,
   type DebugScope,
   type DebugSessionShadow,
@@ -34,6 +35,7 @@ import {
 import { useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { tWithFallback } from '@/i18n';
 import { DEBUG_COMMANDS, displayedDebugState, runDebugAction, type DebugCommandDef } from './debug-commands';
+import { stopReasonLabel } from './debug-status-announcer';
 import { useLocale, useT } from '@/i18n';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { createUserScrollIntent } from '@/lib/user-scroll-intent';
@@ -48,25 +50,6 @@ import { detectPlatform, formatHotkey } from '@/plugins/command-palette/format-h
 
 const EMPTY_VARIABLES: readonly [] = [];
 const EMPTY_CONSOLE: readonly DebugConsoleLine[] = [];
-
-/** DAP stopped 事件的 reason(规范列出的取值)→ catalog 键;徽章与读屏播报共用。 */
-const STOP_REASON_KEYS: Readonly<Record<string, string>> = {
-  step: 'panels.debug.stop_reason.step',
-  breakpoint: 'panels.debug.stop_reason.breakpoint',
-  exception: 'panels.debug.stop_reason.exception',
-  pause: 'panels.debug.stop_reason.pause',
-  entry: 'panels.debug.stop_reason.entry',
-  goto: 'panels.debug.stop_reason.goto',
-  'function breakpoint': 'panels.debug.stop_reason.function_breakpoint',
-  'data breakpoint': 'panels.debug.stop_reason.data_breakpoint',
-  'instruction breakpoint': 'panels.debug.stop_reason.instruction_breakpoint',
-};
-
-/** 停下原因的本地化名称;未知原因(adapter 自定义)返回 undefined,调用方只显示「已暂停」,不露原始值。 */
-function stopReasonLabel(t: (key: string) => string, reason: string): string | undefined {
-  const key = Object.hasOwn(STOP_REASON_KEYS, reason) ? STOP_REASON_KEYS[reason] : undefined;
-  return key === undefined ? undefined : t(key);
-}
 
 /**
  * 无会话空态:说明调试会话由 Agent 经 MCP 调试工具启动(Continuo 没有自己的启动配置),给出下一步「复制 MCP 配置」——
@@ -485,7 +468,6 @@ function ClearConsoleIcon() {
 
 function DebugSessionHeader({ session }: { readonly session: DebugSessionShadow }) {
   const t = useT();
-  useDebugStatusAnnouncements(session);
   const stopped = session.stopped;
   // 运行中不显示位置行(徽章已标「运行中」);已停下但栈帧未到 → 「已暂停」。
   const location = !stopped ? null : stopped.file !== undefined && stopped.line !== undefined ? (
@@ -513,68 +495,6 @@ function DebugSessionHeader({ session }: { readonly session: DebugSessionShadow 
       </Badge>
     </Card>
   );
-}
-
-/** 停点位置未到时,最多等这么久再只播原因(取栈失败 / 无源码帧时位置永远不来)。 */
-const PAUSE_LOCATION_WAIT_MS = 1000;
-/**
- * 继续运行后等这么久仍在运行才播「运行中」:连按单步时每步都是「运行中 → 已暂停」,不延迟则 polite 队列越积越多
- *(VSCode 继续运行时不播状态);期间新的一停到达即取消。
- */
-export const RUNNING_ANNOUNCE_DELAY_MS = 300;
-
-/**
- * 停下 / 继续运行的读屏播报(VSCode aria.status「已暂停」+ 位置),写进全局播报区(src/lib/announce):面板被 dockview
- * 隐藏时 DOM 不在文档,面板内的 live region 会丢播报。每一停播一次(每次新节点,同位置同文本也会再读);位置(首帧)
- * 随栈帧稍后才到 → 等位置到了再播,一直没来则超时后只播原因。多个会话时带会话名。挂载时不播。
- */
-function useDebugStatusAnnouncements(session: DebugSessionShadow): void {
-  const t = useT();
-  const multiSession = useDebugStore((s) => s.sessions.size > 1);
-  const stopped = session.stopped;
-  const stopSeq = stopped?.stopSeq;
-  const reason = stopped?.reason;
-  const location =
-    stopped?.file !== undefined && stopped.line !== undefined
-      ? `${basename(stopped.file) || stopped.file}:${stopped.line}`
-      : undefined;
-  const title = session.label ?? session.id;
-  // 已播报(或挂载时已存在、不播)的状态:会话 + 停点序号(运行中为 undefined)
-  const announcedRef = useRef({ id: session.id, stopSeq });
-  useEffect(() => {
-    const announced = announcedRef.current;
-    if (announced.id === session.id && announced.stopSeq === stopSeq) return;
-    const say = (next: string) => {
-      announcedRef.current = { id: session.id, stopSeq };
-      announce(multiSession ? t('common.label_detail', { label: title, detail: next }) : next, {
-        doc: getAnnouncingDocument(),
-      });
-    };
-    let text: string | undefined;
-    let delay = 0;
-    if (stopSeq === undefined || reason === undefined) {
-      text = t('panels.debug.running');
-      delay = RUNNING_ANNOUNCE_DELAY_MS;
-    } else {
-      const reasonLabel = stopReasonLabel(t, reason);
-      const paused = t('panels.debug.paused');
-      if (location !== undefined) {
-        text =
-          reasonLabel !== undefined
-            ? t('panels.debug.paused_at', { reason: reasonLabel, location })
-            : t('common.label_detail', { label: paused, detail: location });
-      } else {
-        text = reasonLabel !== undefined ? t('common.label_detail', { label: paused, detail: reasonLabel }) : paused;
-        delay = PAUSE_LOCATION_WAIT_MS;
-      }
-    }
-    if (delay === 0) {
-      say(text);
-      return;
-    }
-    const timer = setTimeout(() => say(text), delay);
-    return () => clearTimeout(timer);
-  }, [session.id, stopSeq, reason, location, multiSession, title, t]);
 }
 
 /** 点栈帧 / 断点:打开源码并定位到行(同插件 SDK editor.openFile);失败按 code 本地化提示,不静默。 */
@@ -1040,7 +960,7 @@ function VariableNode({
 
 function BreakpointsSection({ session }: { readonly session: DebugSessionShadow }) {
   const t = useT();
-  const rows = session.breakpoints;
+  const rows = useMemo(() => [...session.breakpoints].sort(compareBreakpoints), [session.breakpoints]);
   if (rows.length === 0) {
     return <EmptyState>{t('panels.debug.empty_breakpoints')}</EmptyState>;
   }
@@ -1069,6 +989,19 @@ function BreakpointsSection({ session }: { readonly session: DebugSessionShadow 
       })}
     </div>
   );
+}
+
+/**
+ * 断点列表顺序:文件名、行、列(Ported from microsoft/vscode src/vs/workbench/contrib/debug/common/debugModel.ts
+ * sortAndDeDup:按 basename localeCompare,再行、列;
+ * 同名不同目录的文件再按完整路径,使同一文件的断点连在一起)。
+ */
+function compareBreakpoints(a: DebugBreakpoint, b: DebugBreakpoint): number {
+  if (a.file !== b.file) {
+    return (basename(a.file) || a.file).localeCompare(basename(b.file) || b.file) || a.file.localeCompare(b.file);
+  }
+  if (a.line !== b.line) return a.line - b.line;
+  return (a.column ?? 0) - (b.column ?? 0);
 }
 
 /** adapter 回的提示是未本地化的消息键(点分标识符,如 `breakpoint.provisionalBreakpoint`),不是给人看的文案。 */

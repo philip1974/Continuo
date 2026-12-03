@@ -507,6 +507,11 @@ export const zh: Record<TranslationKey, string> = {
   'panels.debug.adapter_crashed': '调试适配器进程意外终止（{detail}）',
   'panels.debug.paused': '已暂停',
   'panels.debug.paused_at': '已暂停：{reason}，{location}',
+  // 读屏播报:VSCode 语言包 debuggingStarted / debuggingStopped / breakpointAdded / breakpointRemoved
+  'panels.debug.debugging_started': '已开始调试。',
+  'panels.debug.debugging_stopped': '已停止调试。',
+  'panels.debug.breakpoint.added': '已添加断点，行 {line}，文件 {file}',
+  'panels.debug.breakpoint.removed': '已删除断点，行 {line}，文件 {file}',
   'panels.debug.stop_reason.step': '单步',
   'panels.debug.stop_reason.breakpoint': '断点',
   'panels.debug.stop_reason.exception': '异常',

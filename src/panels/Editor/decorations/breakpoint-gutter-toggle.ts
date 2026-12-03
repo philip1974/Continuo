@@ -7,6 +7,8 @@
 
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
+import { t } from '@/i18n';
+import { announce } from '@/lib/announce';
 import { useDebugStore } from '@/stores/debug.store';
 import { liveEditorViewsOf, useEditorStore } from '@/stores/editor.store';
 import { canSetBreakpointsIn } from '../../../../electron/shared/debug-view-channels';
@@ -25,6 +27,10 @@ export function toggleBreakpointInView(view: EditorView, line: number): void {
   if (!tab || !canSetBreakpointsIn(tab.filePath)) return;
   const debug = useDebugStore.getState();
   const present = breakpointLinesForTab(debug, tab).includes(line);
+  // VSCode debugService addBreakpoints / removeBreakpoints:aria.status「已添加 / 已删除断点，行 N，文件 路径」(发给适配器之前播)
+  announce(t(present ? 'panels.debug.breakpoint.removed' : 'panels.debug.breakpoint.added', { line, file: tab.filePath }), {
+    doc: view.dom.ownerDocument,
+  });
   void debug.setBreakpointAt(tab.filePath, line, !present);
 }
 

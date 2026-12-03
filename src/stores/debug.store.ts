@@ -103,6 +103,11 @@ type DebugState = {
      */
     readonly byUser: boolean;
   } | null;
+  /**
+   * 经 started / terminated 事件实时到达的最近一次会话开始 / 结束(读屏播报「调试已开始 / 已停止」用,见 debug-status-announcer;
+   * subscribe 快照恢复的会话不算)。适配器崩溃的结束不记(只有错误通知)。
+   */
+  lastLiveSessionChange: { readonly sessionId: string; readonly kind: 'started' | 'ended' } | null;
   ingestEvent: (event: DebugViewEvent | DebugUserBreakpointsEvent) => Promise<void>;
   /** 调试工具栏 / 按键:对会话发 继续 / 暂停 / 单步 / 停止;失败提示,不抛。 */
   control: (sessionId: string, action: DebugControlAction) => Promise<void>;
@@ -554,6 +559,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
   userBreakpoints: [],
   endedConsole: null,
   lastLiveStop: null,
+  lastLiveSessionChange: null,
 
   ingestEvent: async (event) => {
     if (event.type === 'user-breakpoints-changed') {
@@ -568,7 +574,7 @@ export const useDebugStore = create<DebugState>((set, get) => ({
         sessions.set(event.sessionId, { ...current, ...(event.label !== undefined ? { label: event.label } : {}) });
         // 新会话开始:上一个会话留下的控制台不再显示(VSCode 同),它迟到的输出也不再收。
         lastEndedSession = null;
-        return { sessions, endedConsole: null };
+        return { sessions, endedConsole: null, lastLiveSessionChange: { sessionId: event.sessionId, kind: 'started' } };
       });
       return;
     }
@@ -688,6 +694,10 @@ export const useDebugStore = create<DebugState>((set, get) => ({
         return {
           sessions,
           activeSessionId: updateActiveSession(sessions),
+          // 适配器崩溃时只有上面的错误通知(VSCode 的「调试已停止」随 debuggee terminated 事件播,崩溃不走那里)
+          ...(event.adapterCrashed === undefined
+            ? { lastLiveSessionChange: { sessionId: event.sessionId, kind: 'ended' as const } }
+            : {}),
           // 有输出的会话结束后保留其控制台(程序跑完即结束时仍能看到输出)。
           ...(ended.console !== undefined && ended.console.length > 0
             ? {
@@ -1009,5 +1019,6 @@ export function resetDebugStoreForTest(): void {
     userBreakpoints: [],
     endedConsole: null,
     lastLiveStop: null,
+    lastLiveSessionChange: null,
   });
 }

@@ -658,7 +658,15 @@ function rememberBreakpointReports(
     if (!record) return;
     const reported = asRecord(item as DapJson);
     const id = numberField(reported, 'id');
-    if (id !== undefined) record.ids.set(client, id);
+    if (id !== undefined) {
+      // 同一连接上一个 id 只归最近分到它的记录:js-debug 的 child 在初始化阶段与之后的请求各用一份计数器,会话中新加的
+      // 断点会拿到已有断点的 id(同一响应里两项同 id),其内部按 id 查断点也以最新的为准。不摘掉旧记录上的同 id 的话,
+      // changed 事件 / hitBreakpointIds 按 find 落到先登记的旧记录(第 180 轮 B 组:第 6 行断点被报成第 9 行后去重消失)。
+      for (const other of runtime.breakpoints) {
+        if (other !== record && other.ids.get(client) === id) other.ids.delete(client);
+      }
+      record.ids.set(client, id);
+    }
     const message = stringField(reported, 'message');
     record.reportedBy.set(client, {
       line: numberField(reported, 'line') ?? record.line,

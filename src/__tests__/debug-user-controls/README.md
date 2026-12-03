@@ -22,6 +22,9 @@
   能设(js-debug 声明 javascript / typescript / javascriptreact / typescriptreact,另有 html / wat / c / cpp / rust / zig / fsharp
   属浏览器 / wasm 调试,Continuo 不启动,刻意不收)。Markdown / JSON / CSS 等无操作。main 同一判定:别的文件
   `setUserBreakpoint(enabled)` 报 `BAD_INPUT`(删除照常);launch 下发用户断点时也只发这些文件的。
+  切换时读屏播报「已添加断点，行 N，文件 路径」/「已删除断点，行 N，文件 路径」(VSCode debugService addBreakpoints /
+  removeBreakpoints aria.status `breakpointAdded` / `breakpointRemoved`,zh / ko 取语言包;删除报显示的行,即 adapter 校正后的行;
+  发给 main 之前播,同 VSCode)(`breakpoint-gutter.spec.tsx`)。
 - 断点 gutter 标记:断点红点、当前执行行黄箭头;**同一行两者都有 → 组合标记**(箭头里嵌红点,VSCode
   `codicon-debug-breakpoint.codicon-debug-stackframe` 的箭头 + 内嵌圆点),红点不被箭头盖住。各标记带 `title` / `aria-label`
   (断点 / 当前执行行 / 断点，当前执行行;三语)。颜色取 `--color-debug-breakpoint` / `--color-debug-exec-marker`(light / dark 都有值)。

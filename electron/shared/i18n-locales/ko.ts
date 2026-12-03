@@ -508,6 +508,11 @@ export const ko: Record<TranslationKey, string> = {
   'panels.debug.adapter_crashed': '디버그 어댑터 프로세스가 예기치 않게 종료되었습니다({detail})',
   'panels.debug.paused': '일시 중지됨',
   'panels.debug.paused_at': '일시 중지됨: {reason}, {location}',
+  // 读屏播报:VSCode 语言包 debuggingStarted / debuggingStopped / breakpointAdded / breakpointRemoved
+  'panels.debug.debugging_started': '디버그가 시작되었습니다.',
+  'panels.debug.debugging_stopped': '디버그가 중지되었습니다.',
+  'panels.debug.breakpoint.added': '중단점, 줄 {line}, 파일 {file}을(를) 추가했습니다.',
+  'panels.debug.breakpoint.removed': '중단점, 줄 {line}, 파일 {file}을(를) 제거했습니다.',
   'panels.debug.stop_reason.step': '단계',
   'panels.debug.stop_reason.breakpoint': '중단점',
   'panels.debug.stop_reason.exception': '예외',

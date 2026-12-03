@@ -31,7 +31,8 @@ vi.mock('@/plugins/co-app', () => ({
 }));
 vi.mock('@/notifications/notify', () => ({ notify: { error: h.notifyError } }));
 
-import { DebugPanel, RUNNING_ANNOUNCE_DELAY_MS } from '../../panels/Debug/DebugPanel';
+import { DebugPanel } from '../../panels/Debug/DebugPanel';
+import { RUNNING_ANNOUNCE_DELAY_MS, startDebugStatusAnnouncer } from '../../panels/Debug/debug-status-announcer';
 import { prepareAnnouncer } from '../../lib/announce';
 import { resetDebugStoreForTest, useDebugStore } from '../../stores/debug.store';
 import { setLocale } from '../../i18n';
@@ -334,24 +335,65 @@ describe('变量树 · 加载中 / 加载更多', () => {
 
 // VSCode:停下时 aria.status 播报「已在断点处暂停」及位置;继续运行不急着播(连按单步不堆积)。
 // 播报走全局 announce()(src/lib/announce,见 live-announcer),面板被 dockview 隐藏(DOM 不在文档)时照样播。
+// 第 180 轮 B 组:播报由常驻的 debug-status-announcer(订阅 store,DebugPanelPlugin 启动)发出,与调试视图开没开无关
+//(此前在视图的会话头里:视图随首次停下才打开、挂载时把当前停点当已播 → 首次停下与视图关闭后的停下都不播)。
 describe('停点 / 恢复运行播报', () => {
-  beforeEach(() => prepareAnnouncer(document));
+  let stopAnnouncer: () => void = () => undefined;
+  beforeEach(() => {
+    prepareAnnouncer(document);
+    stopAnnouncer = startDebugStatusAnnouncer();
+  });
   afterEach(() => {
+    stopAnnouncer();
     vi.useRealTimers();
     for (const el of document.querySelectorAll('[data-live-announcer]')) el.remove();
   });
   /** 主窗全局 polite 播报区里现存的播报(按顺序)。 */
   const spoken = () =>
     [...document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *')].map((el) => el.textContent ?? '');
-  const setStopped = (stopped: Record<string, unknown> | undefined, id = 's1') =>
+  /** 会话 id 的停点状态;live(默认):经 stopped 事件实时到达(lastLiveStop),否则如 subscribe 快照恢复。 */
+  const setStopped = (stopped: Record<string, unknown> | undefined, id = 's1', live = true) =>
     useDebugStore.setState((s) => {
       const cur = s.sessions.get(id) ?? s.sessions.get('s1')!;
       const sessions = new Map(s.sessions);
       sessions.set(id, { ...cur, id, stopped } as typeof cur);
-      return { sessions, activeSessionId: stopped ? id : s.activeSessionId };
+      const seq = stopped?.stopSeq as number | undefined;
+      const fresh = live && seq !== undefined && !(s.lastLiveStop?.sessionId === id && s.lastLiveStop.stopSeq === seq);
+      return {
+        sessions,
+        activeSessionId: stopped ? id : s.activeSessionId,
+        ...(fresh ? { lastLiveStop: { sessionId: id, stopSeq: seq, reason: String(stopped!.reason), byUser: false } } : {}),
+      };
     });
 
-  it('挂载时不播报;新的一停 → 「Paused on 原因 at 文件:行」;继续运行稍后播「running」', () => {
+  it('调试视图没打开 / 已关闭:新的一停照样播;快照恢复的停点不播;视图开着时不重复播', () => {
+    act(() => setStopped({ reason: 'breakpoint', stopSeq: 2, file: '/repo/c.ts', line: 40 }));
+    expect(spoken()).toEqual(['Paused on breakpoint at c.ts:40']);
+    act(() => setStopped({ reason: 'step', stopSeq: 3, file: '/repo/c.ts', line: 41 }, 's1', false));
+    expect(spoken()).toEqual(['Paused on breakpoint at c.ts:40']);
+    const view = render(<DebugPanel />);
+    act(() => setStopped({ reason: 'step', stopSeq: 4, file: '/repo/c.ts', line: 42 }));
+    view.unmount();
+    act(() => setStopped({ reason: 'step', stopSeq: 5, file: '/repo/c.ts', line: 43 }));
+    expect(spoken()).toEqual([
+      'Paused on breakpoint at c.ts:40',
+      'Paused on step at c.ts:42',
+      'Paused on step at c.ts:43',
+    ]);
+  });
+
+  it('会话开始 / 结束 → 「Debugging started.」/「Debugging stopped.」(zh / ko 取 VSCode 语言包)', async () => {
+    await act(() => useDebugStore.getState().ingestEvent({ type: 'started', sessionId: 's9' }));
+    await act(() => useDebugStore.getState().ingestEvent({ type: 'terminated', sessionId: 's9' }));
+    await act(() => useDebugStore.getState().ingestEvent({ type: 'terminated', sessionId: 'unknown' }));
+    setLocale('zh');
+    await act(() => useDebugStore.getState().ingestEvent({ type: 'started', sessionId: 's8' }));
+    setLocale('ko');
+    await act(() => useDebugStore.getState().ingestEvent({ type: 'terminated', sessionId: 's8' }));
+    expect(spoken()).toEqual(['Debugging started.', 'Debugging stopped.', '已开始调试。', '디버그가 중지되었습니다.']);
+  });
+
+  it('已有的停点不播;新的一停 → 「Paused on 原因 at 文件:行」;继续运行稍后播「running」', () => {
     vi.useFakeTimers();
     render(<DebugPanel />);
     expect(spoken()).toEqual([]);
