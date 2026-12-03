@@ -78,6 +78,70 @@ test('三组不等宽时关掉最右组 → 宽度并给相邻组,最左组宽�
   expect(Math.abs((await widthOf(window, 'editor:2')) - (w2! + w3!))).toBeLessThanOrEqual(2);
 });
 
+/** dock 组(按 tab 选择器)的矩形。 */
+const groupRect = (window: Page, tabSelector: string) =>
+  window.evaluate((sel) => {
+    const r = document.querySelector(sel)?.closest('.dv-groupview')?.getBoundingClientRect();
+    return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: Math.round(r.width), height: Math.round(r.height) } : null;
+  }, tabSelector);
+const TERMINAL_TAB = '[role=tab][data-panel-id^="terminal-"]';
+const SEARCH_TAB = '[role=tab][data-panel-id="search"]';
+
+// 第 209 轮 A1:VSCode 终端面板 / 侧栏不在编辑器网格里,激活最小编辑器组的展开不动它们
+test('单个编辑器组 + 下方终端:编辑器拖到最小高后点编辑器 → 不展开,终端高不变', async ({ window }) => {
+  await waitForTestHooks(window);
+  await openTreeItem(window, 'README.md');
+  const cm = window.locator('[data-editor-panel-root] .cm-content').first();
+  await expect(cm).toBeVisible({ timeout: 15_000 });
+  await cm.click();
+  await window.keyboard.press('Control+Backquote');
+  await expect(window.locator(TERMINAL_TAB)).toHaveCount(1, { timeout: 20_000 });
+  // 终端 tab 拖到编辑器组下缘 → 终端组在编辑器组下方
+  const content = window.locator('.dv-groupview:has([role=tab][data-panel-id="editor"]) .dv-content-container').first();
+  const box = (await content.boundingBox())!;
+  await window.locator(TERMINAL_TAB).dragTo(content, { targetPosition: { x: box.width / 2, y: box.height - 10 } });
+  await expect
+    .poll(async () => (await groupRect(window, TERMINAL_TAB))!.top)
+    .toBeGreaterThan((await groupRect(window, '[role=tab][data-panel-id="editor"]'))!.top + 100);
+  const editorRect = await groupRect(window, '[role=tab][data-panel-id="editor"]');
+  const termRect = await groupRect(window, TERMINAL_TAB);
+  expect(termRect!.top).toBeGreaterThanOrEqual(editorRect!.bottom - 8);
+  // 编辑器与终端之间的横向分隔条往上拖到底
+  const x = editorRect!.left + editorRect!.width / 2;
+  await window.mouse.move(x, editorRect!.bottom);
+  await window.mouse.down();
+  for (let i = 1; i <= 8; i += 1) await window.mouse.move(x, editorRect!.bottom - (editorRect!.height * i) / 8);
+  await window.mouse.up();
+  await expect.poll(async () => (await groupRect(window, '[role=tab][data-panel-id="editor"]'))!.height).toBeLessThanOrEqual(72);
+  const termHeight = (await groupRect(window, TERMINAL_TAB))!.height;
+
+  // 点编辑器组的 dock tab 激活它(编辑区只剩一行高)
+  await window.locator('[role=tab][data-panel-id="editor"]').click();
+  await expect
+    .poll(() => window.evaluate(() => document.activeElement?.closest('.dv-groupview')?.querySelector('[role=tab][data-panel-id="editor"]') != null))
+    .toBe(true);
+  await window.waitForTimeout(300);
+  expect((await groupRect(window, TERMINAL_TAB))!.height).toBe(termHeight);
+});
+
+test('搜索侧栏 + 两编辑器组:右组拖到最小后 ⌘2 → 只在编辑器组之间展开,侧栏宽不变', async ({ window }) => {
+  await twoGroups(window);
+  await focusGroup(window, 'editor');
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(window.locator(SEARCH_TAB)).toHaveCount(1, { timeout: 10_000 });
+  await expect.poll(async () => (await groupRect(window, SEARCH_TAB))?.width ?? -1).toBeGreaterThan(150);
+  await focusGroup(window, 'editor');
+  await dragRightSash(window, 'editor', 2000);
+  await expect.poll(() => widthOf(window, 'editor:2')).toBeLessThanOrEqual(102);
+  const searchWidth = (await groupRect(window, SEARCH_TAB))!.width;
+  const [left] = await widths(window, ['editor']);
+
+  await window.keyboard.press('ControlOrMeta+2');
+  await expect.poll(() => widthOf(window, 'editor:2')).toBeGreaterThan(left! - 10);
+  expect(await widthOf(window, 'editor')).toBeLessThanOrEqual(102);
+  expect((await groupRect(window, SEARCH_TAB))!.width).toBe(searchWidth);
+});
+
 test('双击组 2 的 tab 展开(组 1 缩到最小)→ ⌘1 后组 1 恢复可用宽度', async ({ window }) => {
   await twoGroups(window);
   const [before] = await widths(window, ['editor']);

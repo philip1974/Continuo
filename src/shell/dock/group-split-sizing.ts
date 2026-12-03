@@ -3,8 +3,10 @@
 //   Sizing.Auto → areViewsDistributed ? distribute : split(参照));拆出与该排垂直的新组时参照组原位置一分为二。
 // - 删组:那一排原本等宽 → 等分;否则尺寸并给左(上)邻组,第一个则给右(下)邻组(Grid.removeView Sizing.Auto(index === 0 ? 1 :
 //   index − 1))。Continuo 的侧栏组(搜索)与编辑器组同在一个网格:邻组是侧栏组时改给另一侧邻组(VSCode 侧栏不在编辑器网格里)。
+// - 「等宽」判断与等分只在那一排与增删组同类的组之间(编辑器组 / 终端等其它组;VSCode 编辑器网格里只有编辑器组,终端面板不在
+//   其中),其它类尺寸不变:如 [476(编辑器), 476(终端)] ⌘\ → [238, 238, 476]。
 // - 移动组(拖 dock tab 到边缘,源组只有它)= 先删后加。
-// - 激活的编辑器组被缩到最小(宽或高等于最小值)→ 展开(VSCode doSetGroupActive → doRestoreGroup)。
+// - 激活的编辑器组被缩到最小(宽或高等于最小值)→ 只在编辑器组之间展开(VSCode doSetGroupActive → doRestoreGroup)。
 // dockview 6 加删组固定 Sizing.Distribute(baseComponentGridview doAddGroup / doRemoveGroup),没有公开选项:这里记下每次布局后
 // 网格的结构与尺寸,组集合 / 结构变化后(微任务,dockview 本轮增删完成)按上一份记录算出 VSCode 的目标尺寸,经网格分支
 // resizeChild 写回(同 group-sizes 的内部结构访问;结构不符 → 不动)。参照组:拆分入口(splitEditor)/ dock 拖放(onWillDrop 的
@@ -22,9 +24,10 @@ import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 interface Leaf {
   /** 组对象的标识(按对象而非组 id:整体换布局 fromJSON 新建的组即使 id 相同也算新组)。 */
   readonly id: string;
-  /** 侧栏组(搜索 / 调试)。 */
-  readonly side?: boolean;
+  /** 侧栏组(搜索 / 调试)/ 编辑器组 / 其它(终端等)。 */
+  readonly kind: Kind;
 }
+type Kind = 'side' | 'editor' | 'other';
 interface Branch {
   orientation: string;
   children: Model[];
@@ -62,7 +65,7 @@ function read(node: GridNodeLike): Model | undefined {
   if (!isBranch(node)) {
     const group = node.view as DockviewGroupPanel | undefined;
     if (!group || !Array.isArray(group.panels)) return undefined;
-    return { id: tokenOf(group), side: isSidePanelGroup(group) };
+    return { id: tokenOf(group), kind: isSidePanelGroup(group) ? 'side' : isEditorDockGroup(group) ? 'editor' : 'other' };
   }
   const children: Model[] = [];
   const sizes: number[] = [];
@@ -92,6 +95,20 @@ function pathTo(m: Model, id: string): Array<{ branch: Branch; index: number }> 
 
 const distributed = (sizes: readonly number[]): boolean => Math.max(...sizes) - Math.min(...sizes) <= 2;
 
+/** 子树的类别:全是编辑器组 → 'editor';单个侧栏组 → 'side';其它(终端、混放)→ 'other'。 */
+const kindOf = (m: Model): Kind =>
+  isModelBranch(m) ? (allLeaves(m).every((l) => l.kind === 'editor') ? 'editor' : 'other') : m.kind;
+
+/**
+ * 那一排里参与 Auto 分配的子节点下标:与 kind 同类的子节点(VSCode 编辑器网格只有编辑器组,终端面板 / 侧栏不在其中 ——
+ * 「是否等宽」与等分只在同类之间算,其它类尺寸不变);没有同类 → 整排。
+ */
+function sizingMembers(branch: Branch, kind: Kind, exclude?: number): number[] {
+  const all = branch.children.map((_, i) => i).filter((i) => i !== exclude);
+  const same = all.filter((i) => kindOf(branch.children[i]!) === kind);
+  return same.length > 0 ? same : all;
+}
+
 /** 删掉组 id(VSCode Sizing.Auto);只剩一个子节点的分支并入上一级(同 dockview / VSCode gridview.removeView)。 */
 function removeLeaf(root: Branch, id: string): boolean {
   const path = pathTo(root, id);
@@ -100,17 +117,19 @@ function removeLeaf(root: Branch, id: string): boolean {
   const sizes = branch.sizes;
   if (sizes) {
     const removed = sizes[index]!;
-    if (distributed(sizes)) {
-      const total = sizes.reduce((a, b) => a + b, 0);
-      branch.sizes = sizes.filter((_, i) => i !== index).map(() => total / (sizes.length - 1));
+    const rest = sizingMembers(branch, kindOf(branch.children[index]!), index);
+    if (distributed([removed, ...rest.map((i) => sizes[i]!)])) {
+      const share = rest.reduce((a, i) => a + sizes[i]!, removed) / rest.length;
+      for (const i of rest) sizes[i] = share;
     } else {
-      let ref = index === 0 ? 1 : index - 1;
-      const other = index === 0 ? undefined : index + 1;
-      const refNode = branch.children[ref];
-      if (refNode && !isModelBranch(refNode) && refNode.side === true && other !== undefined && other < sizes.length) ref = other;
+      // 左(上)邻,第一个则右(下)邻;左邻是侧栏组 → 右邻
+      const left = rest.filter((i) => i < index);
+      const right = rest.filter((i) => i > index);
+      let ref = left.length > 0 ? left[left.length - 1]! : right[0]!;
+      if (kindOf(branch.children[ref]!) === 'side' && left.length > 0 && right.length > 0) ref = right[0]!;
       sizes[ref] = sizes[ref]! + removed;
-      sizes.splice(index, 1);
     }
+    sizes.splice(index, 1);
   }
   branch.children.splice(index, 1);
   if (branch.children.length !== 1) return true;
@@ -149,22 +168,25 @@ function insertLeaf(model: Branch, real: Branch, id: string, hint: string | unde
   const path = pathTo(model, ref);
   if (!path) return false;
   const { branch, index } = path[path.length - 1]!;
-  const leaf: Leaf = { id };
+  const leaf: Leaf = { id, kind: kindOf(rp.children[j]!) };
   if (branch.orientation !== rp.orientation) {
     branch.children[index] = { orientation: rp.orientation, children: after ? [branch.children[index]!, leaf] : [leaf, branch.children[index]!], sizes: null };
     return true;
   }
-  branch.children.splice(after ? index + 1 : index, 0, leaf);
   const sizes = branch.sizes;
-  if (!sizes) return true;
-  if (distributed(sizes)) {
-    const total = sizes.reduce((a, b) => a + b, 0);
-    branch.sizes = branch.children.map(() => total / branch.children.length);
-  } else {
-    const half = sizes[index]! / 2;
-    sizes[index] = half;
-    sizes.splice(after ? index + 1 : index, 0, half);
+  if (sizes) {
+    const members = sizingMembers(branch, leaf.kind);
+    let size: number;
+    if (distributed(members.map((i) => sizes[i]!))) {
+      size = members.reduce((a, i) => a + sizes[i]!, 0) / (members.length + 1);
+      for (const i of members) sizes[i] = size;
+    } else {
+      size = sizes[index]! / 2;
+      sizes[index] = size;
+    }
+    sizes.splice(after ? index + 1 : index, 0, size);
   }
+  branch.children.splice(after ? index + 1 : index, 0, leaf);
   return true;
 }
 
@@ -182,7 +204,7 @@ function target(
   const added = [...now].filter((id) => !was.has(id));
   if (removed.length > 1 || added.length > 1) return undefined;
   // 侧栏组(搜索 / 调试)自带初始宽、关掉时由 side-panel-width 记宽:它自身的增删不按编辑器组规则调(VSCode 侧栏不在编辑器网格里)
-  const sides = new Set([...allLeaves(before), ...allLeaves(after)].filter((l) => l.side === true).map((l) => l.id));
+  const sides = new Set([...allLeaves(before), ...allLeaves(after)].filter((l) => l.kind === 'side').map((l) => l.id));
   if ([...removed, ...added].some((id) => sides.has(id))) return undefined;
   const model = clone(before) as Branch;
   if (removed.length === 0 && added.length === 0) {
@@ -308,7 +330,7 @@ export function trackGroupSplitSizing(api: DockviewApi): { dispose: () => void }
       leaves(before).includes(tokenOf(group)) &&
       isEditorDockGroup(group) &&
       api.getGroup(group.id) === group &&
-      restoreMinimizedGroup(api, group)
+      restoreMinimizedGroup(api, group, isEditorDockGroup)
     ) {
       now = snapshot();
     }

@@ -137,6 +137,8 @@ test('差异两侧 ⌃G 转到行:右侧 3 回车 → 右侧光标到第 3 行�
   await window.keyboard.press('Enter');
   await expect(quickOpen).toBeHidden();
   await expect(mineSide(window)).toBeFocused();
+  // 焦点立即还原,跳转在异步加载后完成:光标到第 3 行后再输入
+  await expect(mineLines.nth(2)).toHaveClass(/cm-activeLine/);
   await window.keyboard.type('Z');
   await expect(mineLines.nth(2)).toHaveText('Z');
 

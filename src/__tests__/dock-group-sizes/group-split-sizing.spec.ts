@@ -89,6 +89,14 @@ describe('加组(拆分)', () => {
     expect(widths(api, ['term', 't2', 'editor'])).toEqual([150, 150, 900]);
   });
 
+  it('编辑器与终端左右等宽 [476, 476] 拆分编辑器 → 只在编辑器组之间等分:[238, 238, 476](终端不变)', async () => {
+    const { api } = await columns(['editor', 'term'], [476, 476]);
+    noteSplitReference(groupOf(api, 'editor').id);
+    api.addPanel({ id: 'editor:2', component: 'editor', title: '2', position: { referencePanel: 'editor', direction: 'right' } });
+    await flush();
+    expect(widths(api, ['editor', 'editor:2', 'term'])).toEqual([238, 238, 476]);
+  });
+
   it('侧栏组(搜索)带初始宽加入 → 保持初始宽(不按编辑器组规则等分)', async () => {
     const { api } = await columns(['editor'], [952]);
     api.addPanel({ id: 'search', component: 'search', title: 's', position: { referencePanel: 'editor', direction: 'left' }, initialWidth: 280 });
@@ -127,6 +135,13 @@ describe('删组(关闭组 / 合并组)', () => {
     api.getPanel('b')!.api.close();
     await flush();
     expect(widths(api, ['a', 'c'])).toEqual([600, 600]);
+  });
+
+  it('两编辑器组等宽、旁边终端同宽 [400, 400, 400] 关组 1 → 只在编辑器组之间:[800, 400](终端不变)', async () => {
+    const { api } = await columns(['editor', 'editor:2', 'term'], [400, 400, 400]);
+    api.getPanel('editor')!.api.close();
+    await flush();
+    expect(widths(api, ['editor:2', 'term'])).toEqual([800, 400]);
   });
 
   it('左邻是侧栏组(搜索)→ 宽度给右邻,侧栏宽不变', async () => {
@@ -180,6 +195,58 @@ describe('激活被缩到最小的编辑器组 → 展开', () => {
     api.getPanel('term')!.api.setActive();
     await flush();
     expect(widthOf(api, 'term')).toBe(before);
+  });
+
+  it('A:单个编辑器组 + 下方终端,编辑器压到最小高后激活 → 不展开(编辑器组不足 2 个),终端高不变', async () => {
+    const { api, dock } = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'e' });
+    api.addPanel({ id: 'term', component: 'terminal', title: 't', position: { referencePanel: 'editor', direction: 'below' } });
+    dock.layout(952, 740);
+    groupOf(api, 'editor').api.setSize({ height: groupOf(api, 'editor').minimumHeight });
+    trackGroupSplitSizing(api);
+    await flush();
+    const before = heightOf(api, 'term');
+    expect(before).toBeGreaterThan(600);
+    api.getPanel('editor')!.api.setActive();
+    await flush();
+    expect(heightOf(api, 'term')).toBe(before);
+  });
+
+  it('B:左右两编辑器组 + 下方终端,左组压到最小宽后激活 → 只在两编辑器组之间展开宽,终端高不变', async () => {
+    const { api, dock } = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'e' });
+    api.addPanel({ id: 'editor:2', component: 'editor', title: '2', position: { referencePanel: 'editor', direction: 'right' } });
+    api.addPanel({ id: 'term', component: 'terminal', title: 't', position: { direction: 'below' } });
+    dock.layout(952, 740);
+    groupOf(api, 'term').api.setSize({ height: 370 });
+    groupOf(api, 'editor').api.setSize({ width: groupOf(api, 'editor').minimumWidth });
+    groupOf(api, 'editor:2').api.setActive();
+    trackGroupSplitSizing(api);
+    await flush();
+    expect(heightOf(api, 'term')).toBe(370);
+    api.getPanel('editor')!.api.setActive();
+    await flush();
+    expect(heightOf(api, 'term')).toBe(370);
+    expect(widthOf(api, 'editor')).toBe(952 - groupOf(api, 'editor:2').minimumWidth);
+    expect(widthOf(api, 'editor:2')).toBe(groupOf(api, 'editor:2').minimumWidth);
+  });
+
+  it('C:搜索侧栏 + 两编辑器组,激活最小的编辑器组 → 只在编辑器组之间展开,侧栏宽不变', async () => {
+    for (const sizes of [
+      [280, 572, 100],
+      [280, 100, 572],
+    ]) {
+      const { api } = await columns(['search', 'editor', 'editor:2'], sizes);
+      const min = sizes[1] === 100 ? 'editor' : 'editor:2';
+      const other = min === 'editor' ? 'editor:2' : 'editor';
+      api.getPanel(other)!.api.setActive();
+      await flush();
+      api.getPanel(min)!.api.setActive();
+      await flush();
+      expect(widthOf(api, 'search')).toBe(280);
+      expect(widthOf(api, min)).toBe(572);
+      expect(widthOf(api, other)).toBe(100);
+    }
   });
 
   it('不在最小尺寸 → 激活不改尺寸', async () => {

@@ -139,20 +139,56 @@ export function toggleExpandGroup(api: DockviewApi, group: DockviewGroupPanel): 
   return true;
 }
 
+/** 子树里的组全是编辑器组。 */
+function onlyEditors(node: GridNodeLike, isEditor: (group: DockviewGroupPanel) => boolean): boolean {
+  if (isBranch(node)) return node.children.every((c) => onlyEditors(c, isEditor));
+  return node.view !== undefined && isEditor(node.view as DockviewGroupPanel);
+}
+
+function editorGroupCount(node: GridNodeLike, isEditor: (group: DockviewGroupPanel) => boolean): number {
+  if (!isBranch(node)) return node.view !== undefined && isEditor(node.view as DockviewGroupPanel) ? 1 : 0;
+  let n = 0;
+  for (const child of node.children) n += editorGroupCount(child, isEditor);
+  return n;
+}
+
 /**
- * 激活的组被缩到最小时展开它(VSCode EditorPart.doSetGroupActive → doRestoreGroup:组宽或高等于其最小值 →
- * arrangeGroups(EXPAND) = gridview.expandView,沿途每一级 resizeChild(+∞),兄弟缩到最小)。组不在主窗网格 / 网格里不足
- * 2 个组 / 不在最小尺寸 → false。
+ * 激活的编辑器组被缩到最小时展开它(VSCode EditorPart.doSetGroupActive → doRestoreGroup:组宽或高等于其最小值 →
+ * arrangeGroups(EXPAND) = 编辑器网格里 gridview.expandView,兄弟缩到最小)。VSCode 的终端面板 / 侧栏不在编辑器网格里:
+ * 只在编辑器组之间重新分配 —— 沿途每一级只在该组处于最小的那个方向上调,只把全是编辑器组的兄弟子树缩到最小,其它兄弟
+ * (终端、侧栏、混放)尺寸不变。组不在主窗网格 / 网格里编辑器组不足 2 个 / 不在最小尺寸 / 没有可让出的尺寸 → false。
  */
-export function restoreMinimizedGroup(api: DockviewApi, group: DockviewGroupPanel): boolean {
+export function restoreMinimizedGroup(
+  api: DockviewApi,
+  group: DockviewGroupPanel,
+  isEditor: (group: DockviewGroupPanel) => boolean,
+): boolean {
   const root = gridRoot(api);
   const path = root && pathToGroup(root, group);
-  if (!root || !path || gridGroupCount(root) < 2) return false;
+  if (!root || !path || editorGroupCount(root, isEditor) < 2) return false;
   const atMin = (size: number, min: number) => size <= min + 0.5;
-  if (!atMin(group.api.width, group.minimumWidth) && !atMin(group.api.height, group.minimumHeight)) return false;
-  for (const { branch, index } of path) branch.resizeChild(index, Number.POSITIVE_INFINITY);
-  notifyChanged(root);
-  return true;
+  const minWidth = atMin(group.api.width, group.minimumWidth);
+  const minHeight = atMin(group.api.height, group.minimumHeight);
+  let changed = false;
+  for (const { branch, index } of path) {
+    const dimensionAtMin =
+      branch.orientation === 'HORIZONTAL' ? minWidth : branch.orientation === 'VERTICAL' ? minHeight : false;
+    if (!dimensionAtMin || branch.children.some((_, i) => !branch.isChildVisible(i))) continue;
+    const sizes = branch.children.map((_, i) => branch.getChildSize(i));
+    let freed = 0;
+    branch.children.forEach((child, i) => {
+      if (i === index || !onlyEditors(child, isEditor)) return;
+      freed += Math.max(0, sizes[i]! - child.minimumSize);
+      sizes[i] = Math.min(sizes[i]!, child.minimumSize);
+    });
+    if (freed < 1) continue;
+    sizes[index] = sizes[index]! + freed;
+    // 依次设各子节点(dockview resizeView 由后面的子节点吸收差值,总和不变 → 逐个设到目标)
+    for (let i = 0; i < sizes.length - 1; i += 1) branch.resizeChild(i, sizes[i]!);
+    changed = true;
+  }
+  if (changed) notifyChanged(root);
+  return changed;
 }
 
 /** 子树最左上的组(紧贴该子树左缘 / 上缘)。 */
