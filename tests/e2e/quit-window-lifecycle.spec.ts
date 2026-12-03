@@ -2,11 +2,12 @@
 //   1. ⌘Q 确认期间收到 open-file:不立即开窗,取消后照常打开;退出继续时不开窗、应用真正退出(此前新窗口拦住 app.quit,
 //      应用停在「有 Dock 图标、没有窗口」的半退出状态)。
 //   2. 多窗未保存退出:获焦窗口先问,下一个框弹出前把其窗口提到前面获焦;取消后已回答的窗口不抢焦点地恢复。
-//   3. 两个主窗口都全屏时退出:只有最后活动的窗口记为全屏,重启后它恢复全屏。
+//   3. 两个主窗口都全屏时退出:只有最后活动的窗口记为全屏,主动重启后它恢复全屏;普通再启动(第 175 轮)不恢复全屏,
+//      按保存的普通矩形开(VSCode getNewWindowState:wasRestarted / window.restoreFullscreen 默认 false)。
 //   4. 确认期间对同一文件夹的开窗请求(第 135 轮):连续两次只开一个窗口;请求的是已回答而隐藏的窗口的文件夹 → 取消后
 //      聚焦恢复的那个窗口,不再开第二个(此前排队的是已分配好 seq 的建窗动作,出队不再去重)。
 // 原生对话框换成记录桩(不弹真实对话框);open-file 用 app.emit 触发。只在 macOS 跑(open-file / 原生全屏空间 / sheet)。
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -295,8 +296,8 @@ test('⌘Q 确认期间打开已回答(隐藏)窗口的文件夹:取消后该窗
   expect(await mainWindowCount(app)).toBe(2);
 });
 
-test('两个主窗口都全屏时退出:只有最后活动的窗口记为全屏,重启后它恢复全屏', async () => {
-  test.setTimeout(240_000);
+test('两个主窗口都全屏时退出:只有最后活动的窗口记为全屏,主动重启后它恢复全屏;普通再启动按普通矩形开', async () => {
+  test.setTimeout(300_000);
   const ws1 = workspace('alpha.ts');
   const ws2 = workspace('beta.ts');
   const ud = tmp('qwl-ud-');
@@ -342,9 +343,39 @@ test('两个主窗口都全屏时退出:只有最后活动的窗口记为全屏,
   // 同一显示器只有最后活动的窗口记为全屏(此前两个都记全屏,重启只有先建的首窗进得了全屏)
   expect(fullScreenSaved).toEqual(Object.fromEntries(seqs.map((s) => [s, s === String(lastActive)])));
 
-  // 重启:最后活动的窗口恢复全屏(另一个窗口先建或后建,全屏请求被过渡期忽略时重试)
+  // 主动重启(插件安装后「立即重启」写下的重启标记,VSCode wasRestarted):最后活动的窗口恢复全屏(另一个窗口先建或后建,
+  // 全屏请求被过渡期忽略时重试);标记读后即清除
+  writeFileSync(path.join(ud, 'relaunch.marker'), '');
   const second = await launch(ud);
   await expect.poll(async () => Object.keys(await fullScreenBySeq(second.app)).length, { timeout: 20_000 }).toBe(2);
   await expect.poll(async () => (await fullScreenBySeq(second.app))[String(lastActive)], { timeout: 20_000 }).toBe(true);
   expect(await fullScreenBySeq(second.app)).toEqual(fullScreenSaved);
+  expect(existsSync(path.join(ud, 'relaunch.marker'))).toBe(false);
+  apps.splice(apps.indexOf(second.app), 1);
+  await second.app.close();
+
+  // 普通启动(⌘Q 后再打开):上次会话的全屏不恢复,都按保存的普通矩形开(VSCode getNewWindowState,window.restoreFullscreen
+  // 默认 false)
+  const again = readPersistedExplorer(ud) as {
+    windows: { windowSeq: number; windowState?: { bounds?: unknown; isFullScreen?: boolean } }[];
+  };
+  expect(again.windows.some((w) => seqs.includes(String(w.windowSeq)) && w.windowState?.isFullScreen)).toBe(true);
+  const savedBounds = Object.fromEntries(
+    seqs.map((s) => [s, again.windows.find((w) => String(w.windowSeq) === s)?.windowState?.bounds]),
+  );
+  const boundsBySeq = (app: ElectronApplication) =>
+    app.evaluate(({ BrowserWindow }) => {
+      const out: Record<string, unknown> = {};
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (w.isDestroyed()) continue;
+        const seq = new URL(w.webContents.getURL()).searchParams.get('windowSeq');
+        if (seq !== null) out[seq] = w.getBounds();
+      }
+      return out;
+    });
+  const third = await launch(ud);
+  await expect.poll(async () => Object.keys(await fullScreenBySeq(third.app)).length, { timeout: 20_000 }).toBe(2);
+  await third.win.waitForTimeout(3000); // 给(修复前的)全屏请求与重试留出时间
+  expect(await fullScreenBySeq(third.app)).toEqual(Object.fromEntries(seqs.map((s) => [s, false])));
+  expect(await boundsBySeq(third.app)).toEqual(savedBounds);
 });

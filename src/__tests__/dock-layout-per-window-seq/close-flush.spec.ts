@@ -526,8 +526,11 @@ describe('window close layout flush', () => {
     expect(again.maximize).toHaveBeenCalledTimes(1);
   });
 
-  it('windowState:全屏关窗后同 seq 再建窗恢复全屏;全屏请求被忽略(macOS 全屏过渡期)时隔 1s 重试,最多 3 次', async () => {
+  // 全屏只在主动重启后的进程里恢复(VSCode getNewWindowState:wasRestarted / window.restoreFullscreen),见
+  // window-state-restore/new-window-state.spec.ts;恢复时的重试见 fullscreen-restore.spec.ts 接线与 popout-window-mode.spec.ts。
+  it('windowState:全屏关窗后同 seq 再建窗(非重启)按普通窗口开在保存的普通矩形,记录仍保留全屏', async () => {
     const win = createMockMainWindow(14);
+    win.getNormalBounds.mockReturnValue({ x: 100, y: 50, width: 900, height: 700 });
     win.isFullScreen.mockReturnValue(true);
     win.close();
     ack(win);
@@ -536,20 +539,10 @@ describe('window close layout flush', () => {
       expect(payload?.windows.find((w) => w.windowSeq === 14)?.windowState?.isFullScreen).toBe(true);
     });
 
-    vi.useFakeTimers();
     const again = createMockMainWindow(14);
-    expect(again.setFullScreen).toHaveBeenCalledTimes(1);
+    expect(again.options).toMatchObject({ x: 100, y: 50, width: 900, height: 700 });
+    expect(again.setFullScreen).not.toHaveBeenCalled();
     expect(again.maximize).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(again.setFullScreen).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(again.setFullScreen).toHaveBeenCalledTimes(3);
-
-    // 进入了全屏(enter-full-screen)→ 不再重试
-    const third = createMockMainWindow(14);
-    third.emit('enter-full-screen');
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(third.setFullScreen).toHaveBeenCalledTimes(1);
   });
 
   it('windowState:新窗口(无保存值)默认 1280×800 在显示器工作区居中,与已开窗口错开', () => {

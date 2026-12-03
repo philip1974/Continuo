@@ -50,13 +50,14 @@ import {
 } from './persistence';
 import { EXPLORER_FILE_NAME, type PersistedWindowState } from '../shared/explorer-persistence-schema';
 import {
-  fitRectToDisplays,
   fullScreenSeqsToDemote,
   newWindowBounds,
   popoutWindowBounds,
   reapplyWindowBounds,
+  restoredWindowPlacement,
   type Rect,
 } from './lib/window-state';
+import { consumeRelaunchMarker, writeRelaunchMarker } from './lib/relaunch-marker';
 import { takePopoutRestoreSlot } from './services/popout-restore-focus.service';
 import {
   isStartupRestoreInFlight,
@@ -84,6 +85,7 @@ import {
   getActiveSeqs,
   getWindowSeq,
   setWindowSeq,
+  windowSeqCount,
 } from './services/window-seq.service';
 import { withExplorerFileMutex } from './lib/file-mutex';
 import { createKeyedCounter } from './lib/keyed-counter';
@@ -848,6 +850,11 @@ ipcMain.on(AGENT_AUTH_CHANNELS.READY, (event: IpcMainEvent) => {
 const knownWindowStates = new Map<number, PersistedWindowState>();
 // windowSeq → 记几何时窗口所在显示器 id(不落盘;退出保存时按显示器限制全屏窗口数,见 persistWindowStates)。
 const knownWindowDisplays = new Map<number, number>();
+// 非退出流程中关掉的最后一个主窗口的几何(进程内;VSCode lastClosedState):之后没有开着的主窗口时新建的窗口沿用;
+// 建出任一主窗口即清掉。
+let lastClosedWindowState: PersistedWindowState | undefined;
+// 本进程是否经主动重启(插件安装后「立即重启」)启动(VSCode wasRestarted):是才恢复上次会话的全屏。启动时读重启标记。
+let wasRestarted = false;
 
 /** 记下窗口当前几何(普通矩形 + 最大化 / 全屏)。关窗流程里已隐藏的窗口状态不可信 → 跳过(最小化的照记)。 */
 function captureWindowState(seq: number, win: BrowserWindow): void {
@@ -862,16 +869,20 @@ function captureWindowState(seq: number, win: BrowserWindow): void {
 }
 
 /**
- * 建窗位置(VSCode windowsStateHandler):有保存值且通过显示器校验(validateWindowState)→ 采用并恢复最大化 / 全屏;
+ * 建窗位置(VSCode windowsStateHandler):该窗口段的保存值,或(没有开着的主窗口时)刚关掉的最后一个窗口,通过显示器校验
+ *(validateWindowState)→ 采用并恢复最大化 / 全屏(全屏仅主动重启后,见 restoredWindowPlacement);
  * 否则按新窗口(getNewWindowState):macOS 取鼠标所在显示器(每窗口共用一套菜单栏),其它平台取当前聚焦窗口所在显示器,
  * 再退到主显示器;默认尺寸居中,与已开窗口错开(ensureNoOverlap)。
  */
 function initialWindowPlacement(seq: number): { bounds: Rect; isMaximized: boolean; isFullScreen: boolean } {
-  const saved = knownWindowStates.get(seq);
-  const fitted = saved ? fitRectToDisplays(saved.bounds, displayWorkAreas()) : null;
-  if (saved && fitted) {
-    return { bounds: fitted, isMaximized: saved.isMaximized === true, isFullScreen: saved.isFullScreen === true };
-  }
+  const restored = restoredWindowPlacement({
+    saved: knownWindowStates.get(seq),
+    lastClosed: lastClosedWindowState,
+    hasOpenWindows: windowSeqCount() > 0,
+    wasRestarted,
+    workAreas: displayWorkAreas(),
+  });
+  if (restored) return restored;
   const focused = BrowserWindow.getFocusedWindow();
   const display =
     process.platform === 'darwin'
@@ -932,6 +943,7 @@ export async function persistWindowStates(seqs: readonly number[], openSeqs: rea
 
 export function createMainWindow(opts: CreateMainWindowOpts) {
   const placement = initialWindowPlacement(opts.windowSeq);
+  lastClosedWindowState = undefined;
   const win = new BrowserWindow({
     ...placement.bounds,
     // 同 VSCode 主窗最小尺寸(400×270):再小时工作台(侧栏 + dock + 状态栏)与对话框已无可用空间。
@@ -988,6 +1000,8 @@ export function createMainWindow(opts: CreateMainWindowOpts) {
     // 关窗当刻(同步)取:是否退出关窗、还剩哪些主窗口 —— 写盘在 mutex 里异步执行,届时状态可能已变。
     const userClosedDuringQuit = quitCommitted;
     const remainingSeqs = [...getActiveSeqs()];
+    // 关掉的是最后一个主窗口(退出流程除外,同 VSCode quitRequested 时不记):记下它的几何,供之后新开的窗口沿用。
+    if (!quitCommitted && windowSeqCount() === 0) lastClosedWindowState = knownWindowStates.get(seq);
     const focusIdx = mainWindowFocusOrder.indexOf(seq);
     if (!quitCommitted && focusIdx !== -1 && !remainingSeqs.includes(seq)) mainWindowFocusOrder.splice(focusIdx, 1);
     // 窗口级资源清理(scope / fs watcher / agent 授权)已移到覆盖全窗口的
@@ -1810,6 +1824,7 @@ app.whenReady().then(async () => {
   for (const w of startupData?.windows ?? []) {
     if (w.windowState) knownWindowStates.set(w.windowSeq, w.windowState);
   }
+  wasRestarted = consumeRelaunchMarker(app.getPath('userData'));
 
   // 主窗由 createMainWindow 创建(有副作用:开窗 + 挂就绪作废监听);冷启动协议 URL 经
   // dispatchProtocolUrl 走统一队列消费(R69),不再需要持有主窗引用直发。
@@ -2064,6 +2079,10 @@ app.on('before-quit', async (event) => {
   quitTrace('quit');
   quitGuard.markFinished();
   // 「立即重启」:只在退出确定发生时才设 relaunch 标记(Electron 无法撤销),见 quit-cleanup-guard。
-  if (quitGuard.relaunchRequested()) app.relaunch();
+  // 同时写重启标记(VSCode lifecycle.quitAndRestart):重启后的进程据此恢复上次会话的全屏。
+  if (quitGuard.relaunchRequested()) {
+    writeRelaunchMarker(app.getPath('userData'));
+    app.relaunch();
+  }
   app.quit();
 });

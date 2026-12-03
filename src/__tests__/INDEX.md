@@ -2916,6 +2916,7 @@
 
 - [`fullscreen-restore.spec.ts`](./window-state-restore/fullscreen-restore.spec.ts)
 - [`multi-display-bounds.spec.ts`](./window-state-restore/multi-display-bounds.spec.ts)
+- [`new-window-state.spec.ts`](./window-state-restore/new-window-state.spec.ts)
 - [`popout-restore-focus.spec.ts`](./window-state-restore/popout-restore-focus.spec.ts)
 - [`popout-restore-position.spec.ts`](./window-state-restore/popout-restore-position.spec.ts)
 - [`popout-restore-settle.spec.ts`](./window-state-restore/popout-restore-settle.spec.ts)

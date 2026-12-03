@@ -94,6 +94,43 @@ export function newWindowBounds(workArea: Rect, existing: readonly Rect[]): Rect
   return ensureNoOverlap(centered, existing);
 }
 
+export interface SavedWindowState {
+  readonly bounds: Rect;
+  readonly isMaximized?: boolean;
+  readonly isFullScreen?: boolean;
+}
+
+export interface WindowPlacement {
+  readonly bounds: Rect;
+  readonly isMaximized: boolean;
+  readonly isFullScreen: boolean;
+}
+
+/**
+ * 主窗口建窗时采用的保存几何;null → 调用方按新窗口(默认尺寸居中 + 错开)。
+ * 先取该窗口段自己的保存值;没有且没有开着的主窗口时取刚关掉的最后一个窗口(macOS 关光窗口后点 Dock 再开)。
+ * 矩形须通过显示器校验。上次会话的全屏只在主动重启(wasRestarted)后恢复,否则按普通窗口(window.restoreFullscreen 默认 false;
+ * Continuo 无此设置项)。
+ * Ported from microsoft/vscode `WindowsStateHandler.getNewWindowState` / `doGetNewWindowState`(「First Window」→ lastClosedState)
+ *(src/vs/platform/windows/electron-main/windowsStateHandler.ts,MIT,© Microsoft Corporation)。
+ */
+export function restoredWindowPlacement(input: {
+  readonly saved: SavedWindowState | undefined;
+  readonly lastClosed: SavedWindowState | undefined;
+  readonly hasOpenWindows: boolean;
+  readonly wasRestarted: boolean;
+  readonly workAreas: readonly Rect[];
+}): WindowPlacement | null {
+  const state = input.saved ?? (input.hasOpenWindows ? undefined : input.lastClosed);
+  const fitted = state ? fitRectToDisplays(state.bounds, input.workAreas) : null;
+  if (!state || !fitted) return null;
+  return {
+    bounds: fitted,
+    isMaximized: state.isMaximized === true,
+    isFullScreen: input.wasRestarted && state.isFullScreen === true,
+  };
+}
+
 /** 解析 window.open features 里的一个数值项(非有限 / 缺失 → undefined)。 */
 function featureNumber(features: Map<string, string>, key: string): number | undefined {
   const raw = features.get(key);

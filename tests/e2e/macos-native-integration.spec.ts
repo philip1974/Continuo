@@ -112,6 +112,22 @@ test('关光窗口后点 Dock 图标 → 开新的空白窗口(不是编号 0 �
   expect(await windowCount(app)).toBe(1);
 });
 
+// VSCode windowsStateHandler lastClosedState:关掉最后一个窗口后,无窗口时新开的第一个窗口沿用它的位置尺寸;还有窗口时照常错开。
+test('关光窗口后点 Dock 开的新窗口沿用刚关掉窗口的位置尺寸', async () => {
+  test.setTimeout(120_000);
+  const ws = tmp('mni-ws-');
+  const { app } = await launch({ root: ws });
+  const rect = { x: 120, y: 90, width: 900, height: 600 };
+  await app.evaluate(({ BrowserWindow }, r) => BrowserWindow.getAllWindows()[0]!.setBounds(r), rect);
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getBounds())).toEqual(rect);
+
+  await closeAllWindows(app);
+  const next = app.waitForEvent('window');
+  await app.evaluate(({ app: a }) => a.emit('activate', { preventDefault() {} }, false));
+  await waitForAppReady(await next);
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getBounds())).toEqual(rect);
+});
+
 test('无窗口时的菜单:新建文本文件 / 打开最近在新窗口里执行;清除最近打开由 main 确认并清空;其余命令项置灰', async () => {
   test.setTimeout(150_000);
   const ws = tmp('mni-ws-');
