@@ -133,5 +133,8 @@
 - 右键 auxclick、左键按下不关闭;无 `onClose` 或 `disabled` 的 tab 中键既不关闭也不拦默认行为
 - 键盘关闭:聚焦 tab 时只认 `Delete`,**不认 Backspace**(焦点停在 tab 上时用户常以为还在编辑器里打字,退格即误关 tab;
   与 dock tab SharedTab 同规则,VSCode tab 上也无退格关闭)
+- `onClose(source)`:Delete 为 `'keyboard'`,× / 中键为 `'pointer'`。键盘关闭后焦点留在 tab 栏(WAI-ARIA APG tabs:删除 tab 后焦点
+  移到相邻 tab;VSCode tab 无 Delete 关闭):下一帧该 tab 已移除、tab 栏仍在且焦点在栏内或已丢失时,聚焦原位置处现在的 tab
+  (原右侧,没有则左侧);tab 未移除(调用方弹确认框)/ 焦点已被移到栏外 / 栏已空 → 不动。调用方对留下了 tab 的键盘关闭不再另行交接焦点
 - 鼠标点击选中 tab 时,在 `onSelect` 之后额外回调可选的 `onMouseSelect`(调用方据此把焦点交回内容);键盘 Enter / Space
   合成的 click(`detail === 0`)只 `onSelect`,焦点留在 tab

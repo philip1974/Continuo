@@ -37,7 +37,7 @@ describe.each(['MacIntel', 'Linux x86_64'])('%s', (platform) => {
   });
 
   it('同名 tab 的父目录后缀按 `/` 计算', () => {
-    expect(tabLabelDescriptions(['/w/p\\q/a.ts', '/w/r/a.ts'])).toEqual(['p\\q', 'r']);
+    expect(tabLabelDescriptions(['/w/p\\q/a.ts', '/w/r/a.ts'], '/w')).toEqual(['p\\q', 'r']);
   });
 
   it('`x\\.y` 不以 `.` 开头 → 不算隐藏项', () => {

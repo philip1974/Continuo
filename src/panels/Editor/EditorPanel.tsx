@@ -36,7 +36,7 @@ import { basename } from '@/lib/path-cross';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { announce } from '@/lib/announce';
 import { isInsideMenu } from '@/lib/menu-focus';
-import { Button, SegmentedControl, type SegmentedControlOption } from '@/design';
+import { Button, SegmentedControl, type SegmentedControlOption, type TabCloseSource } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
@@ -306,11 +306,14 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   // hostWindow 用途:onFocusChange / onWindowChange 的「窗口失焦」看编辑器所在的窗口(popout 子窗里的编辑器看子窗);
   // tab 栏 / 欢迎页的尺寸观察按所在窗口重建。
   const hostWindow = usePanelHostWindow(api, rootRef, rebindEditorRoots);
+  // 正在由 tab 上的 Delete 关闭的 tab id(closeTabFromUi 同步调用期间)
+  const keyboardCloseRef = useRef<string | null>(null);
   const closeTabs = useCallback(
     (ids: readonly string[]) => {
       const root = rootRef.current;
       const closesActive = ids.some((id) => id === groupActiveTabIdOf(useEditorStore.getState(), groupId));
       const refocus = root !== null && focusWithinOrLost(root.ownerDocument, root);
+      const keyboardClose = keyboardCloseRef.current !== null && ids.includes(keyboardCloseRef.current);
       for (const id of ids) closeStoreTab(id, groupId);
       if (!refocus) return;
       const s = useEditorStore.getState();
@@ -322,6 +325,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         return;
       }
       const next = groupActiveTabIdOf(s, groupId);
+      // tab 上按 Delete 关闭且组里还有 tab:焦点留在 tab 栏(design TabNav 下一帧移到相邻 tab;WAI-ARIA APG tabs)
+      if (keyboardClose && next !== null) return;
       // 关掉的是最后一个 tab → 焦点留在空编辑器组(面板根,tabIndex=-1),不随卸载的编辑区掉到 body(VSCode 同)。
       const focusNext = () => (next === null ? root.focus() : requestEditorFocus(next, groupId));
       if (closesActive) {
@@ -993,9 +998,15 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     );
   }, [handleSave, activePanelSaveAs, onTabCloseRequest, onTabsCloseRequest, saveTabForSaveAll, confirmRevertLosingUndo, confirmCloseDocs, groupId, isCloseWaiting, notePromptSource]);
   // tab 栏的关闭入口同样记下来源(模式切换见 requestModeChange)
-  const closeTabFromUi = useStableCallback((tab: TabChrome) => {
+  const closeTabFromUi = useStableCallback((tab: TabChrome, source?: TabCloseSource) => {
     notePromptSource();
-    onTabCloseRequest(tab);
+    // tab 上按 Delete:同步关掉(干净 tab)时焦点交给 TabNav 移到相邻 tab(见 closeTabs);弹确认框后再关的照常交接
+    keyboardCloseRef.current = source === 'keyboard' ? tab.id : null;
+    try {
+      onTabCloseRequest(tab);
+    } finally {
+      keyboardCloseRef.current = null;
+    }
   });
   const closeTabsFromUi = useStableCallback((ids: readonly string[]) => {
     notePromptSource();

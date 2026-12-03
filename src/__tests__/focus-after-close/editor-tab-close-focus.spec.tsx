@@ -146,3 +146,40 @@ describe('关闭活动编辑器 tab 后焦点交给新的活动 tab', () => {
     expect(document.activeElement).toBe(outside);
   });
 });
+
+// WAI-ARIA APG tabs:键盘删除 tab 后焦点移到相邻 tab(VSCode tab 无 Delete 关闭);点 × / 右键关闭的规则不变(见上)。
+describe('tab 上按 Delete 关闭 → 焦点留在 tab 栏', () => {
+  it('关掉活动 tab 与非活动 tab:焦点都移到原位置处现在的 tab(原右侧,没有则左侧),不进编辑区', async () => {
+    mount();
+    await screen.findByTestId('code-editor');
+    const tabNamed = (n: string) => screen.getByRole('tab', { name: new RegExp(`^${n.replace('.', '\\.')}`) });
+    tabNamed('a.ts').focus();
+    fireEvent.keyDown(tabNamed('a.ts'), { key: 'Delete' });
+    await act(nextFrame);
+    await act(nextFrame);
+    expect(useEditorStore.getState().tabs.map((x) => x.id)).toEqual([B, C]);
+    expect(document.activeElement).toBe(tabNamed('b.ts'));
+
+    // 方向键移到 c.ts(非活动)再 Delete:右侧没有 → 左侧 b.ts
+    fireEvent.keyDown(tabNamed('b.ts'), { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabNamed('c.ts'));
+    fireEvent.keyDown(tabNamed('c.ts'), { key: 'Delete' });
+    await act(nextFrame);
+    await act(nextFrame);
+    expect(useEditorStore.getState().tabs.map((x) => x.id)).toEqual([B]);
+    expect(document.activeElement).toBe(tabNamed('b.ts'));
+  });
+
+  it('Delete 关掉最后一个 tab → 照旧焦点落到空编辑器组根', async () => {
+    useEditorStore.setState({ tabs: [tab(A)], activeTabId: A });
+    mount();
+    await screen.findByTestId('code-editor');
+    const only = screen.getByRole('tab', { name: /^a\.ts/ });
+    only.focus();
+    fireEvent.keyDown(only, { key: 'Delete' });
+    await act(nextFrame);
+    await act(nextFrame);
+    expect(useEditorStore.getState().tabs).toEqual([]);
+    expect(document.activeElement?.hasAttribute('data-editor-panel-root')).toBe(true);
+  });
+});

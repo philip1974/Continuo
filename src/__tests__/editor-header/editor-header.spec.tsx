@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { fireEvent, render, cleanup, act } from '@testing-library/react';
+import { fireEvent, render, cleanup, act, screen } from '@testing-library/react';
 import { EditorHeader } from '../../panels/Editor/EditorHeader';
+import { useWorkspaceStore } from '../../stores/workspace.store';
 import {
   useEditorStore,
   type EditorTab,
@@ -9,7 +10,7 @@ import {
 import { coApp } from '../../plugins/co-app';
 import { EditorActionRegistry } from '../../plugins/registries/EditorActionRegistry';
 import { publishEditorGroupNumbers } from '../../panels/Editor/editor-group-number';
-import { getLocale, notifyLocaleChange, setLocale } from '../../i18n';
+import { getLocale, notifyLocaleChange, setLocale, t } from '../../i18n';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { WORKBENCH_EDITOR_SHOW_TABS } from '../../plugins/settings/core-setting-specs';
 import { makeChildDocument } from '../_helpers/child-document';
@@ -32,7 +33,10 @@ beforeEach(() => {
     new EditorActionRegistry();
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  useWorkspaceStore.setState({ root: null });
+});
 
 describe('EditorHeader — tab 数量', () => {
   it('tabs=0 → 不渲染', () => {
@@ -117,6 +121,7 @@ describe('EditorHeader — 同名文件 tab 区分', () => {
     const b = tab({ id: '/w/b/index.ts', filePath: '/w/b/index.ts' });
     const c = tab({ id: '/w/c.ts', filePath: '/w/c.ts' });
     useEditorStore.setState({ tabs: [a, b, c], activeTabId: a.id });
+    useWorkspaceStore.setState({ root: '/w' });
     const { container } = render(<EditorHeader onCloseRequest={vi.fn()} />);
     const tabs = Array.from(container.querySelectorAll('[role=tab]'));
     // tab 元素内含关闭按钮(✕):比较标题区文本
@@ -125,6 +130,18 @@ describe('EditorHeader — 同名文件 tab 区分', () => {
     expect(desc.textContent).toBe('a');
     expect(desc.className).toContain('text-fg-dim');
     expect(tabs[2]!.querySelector('[data-testid="tab-description"]')).toBeNull();
+  });
+
+  it('读屏名称:文件名与区分描述 / 「已删除」以空格分隔,不粘成一词(常驻 tab 同预览 / 固定 tab)', () => {
+    const a = tab({ id: '/w/a/index.ts', filePath: '/w/a/index.ts' });
+    const b = tab({ id: '/w/b/index.ts', filePath: '/w/b/index.ts', orphaned: true });
+    useEditorStore.setState({ tabs: [a, b], activeTabId: a.id });
+    useWorkspaceStore.setState({ root: '/w' });
+    render(<EditorHeader onCloseRequest={vi.fn()} />);
+    const deleted = t('panels.editor.tab_deleted');
+    // getByRole 的 name 按 accname 计算整名精确匹配
+    expect(screen.getByRole('tab', { name: 'index.ts a' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: `index.ts ${deleted} b` }).getAttribute('aria-selected')).toBe('false');
   });
 });
 
@@ -177,27 +194,48 @@ describe('EditorHeader — tab 栏溢出', () => {
   /** 模拟布局:tab 栏可视宽 listWidth;第 i 个 tab 宽 100、内容坐标 i*100(随 scrollLeft 平移)。 */
   function layout(container: HTMLElement, listWidth: { current: number }) {
     const nav = container.querySelector('.wm-tab-nav') as HTMLElement;
+    const items = container.querySelectorAll<HTMLElement>('.wm-tab-nav-item');
     nav.getBoundingClientRect = () => rect(0, listWidth.current);
-    container.querySelectorAll<HTMLElement>('.wm-tab-nav-item').forEach((el, i) => {
+    Object.defineProperty(nav, 'clientWidth', { configurable: true, get: () => listWidth.current });
+    Object.defineProperty(nav, 'scrollWidth', { configurable: true, get: () => Math.max(listWidth.current, items.length * 100) });
+    items.forEach((el, i) => {
       el.getBoundingClientRect = () => rect(i * 100 - nav.scrollLeft, 100);
     });
     return nav;
   }
 
-  it('激活 tab 在可视区右侧外 → tab 栏滚动到该 tab 右缘贴齐可视区右缘', () => {
+  it('激活 tab 在可视区右侧外 → tab 栏滚动到该 tab 右缘贴齐可视区右缘(末 tab 滚到底)', () => {
     const tabs = Array.from({ length: 20 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
     useEditorStore.setState({ tabs, activeTabId: tabs[0]!.id });
     const { container } = render(<EditorHeader onCloseRequest={vi.fn()} />);
     const nav = layout(container, { current: 300 });
     act(() => useEditorStore.setState({ activeTabId: tabs[19]!.id }));
-    // 第 20 个 tab 内容坐标 [1900, 2000],可视宽 300 → scrollLeft = 1700
+    // 第 20 个 tab 内容坐标 [1900, 2000],可视宽 300 → scrollLeft = 1700(最大滚动量,让出的遮罩宽度被夹掉)
     expect(nav.scrollLeft).toBe(1700);
     // 回到第 1 个(在左侧外)→ 左缘贴齐
     act(() => useEditorStore.setState({ activeTabId: tabs[0]!.id }));
     expect(nav.scrollLeft).toBe(0);
   });
 
-  it('激活 tab 已在可视区内 → 不滚动', () => {
+  it('滚入时两侧各让出渐隐遮罩宽度(24px):关闭按钮不被遮罩盖住', () => {
+    const tabs = Array.from({ length: 20 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
+    useEditorStore.setState({ tabs, activeTabId: tabs[0]!.id });
+    const { container } = render(<EditorHeader onCloseRequest={vi.fn()} />);
+    const nav = layout(container, { current: 300 });
+    // 第 6 个 tab [500, 600] 在右侧外 → 右缘停在可视区右缘内 24px:scrollLeft = 600 - 300 + 24
+    act(() => useEditorStore.setState({ activeTabId: tabs[5]!.id }));
+    expect(nav.scrollLeft).toBe(324);
+    // 只差一点被右遮罩盖住(右缘在 [276, 300] 内)也滚:第 3 个 tab [200, 300],scrollLeft 0 → 24
+    nav.scrollLeft = 0;
+    act(() => useEditorStore.setState({ activeTabId: tabs[2]!.id }));
+    expect(nav.scrollLeft).toBe(24);
+    // 第 2 个 tab [100, 200] 在左遮罩下(scrollLeft 90 → 屏幕 [10, 110])→ 左缘停在可视区左缘内 24px:scrollLeft = 100 - 24
+    nav.scrollLeft = 90;
+    act(() => useEditorStore.setState({ activeTabId: tabs[1]!.id }));
+    expect(nav.scrollLeft).toBe(76);
+  });
+
+  it('激活 tab 已在可视区内(不在遮罩下)→ 不滚动', () => {
     const tabs = Array.from({ length: 5 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
     useEditorStore.setState({ tabs, activeTabId: tabs[0]!.id });
     const { container } = render(<EditorHeader onCloseRequest={vi.fn()} />);
@@ -227,8 +265,8 @@ describe('EditorHeader — tab 栏溢出', () => {
       expect(nav.scrollLeft).toBe(0);
       width.current = 300;
       act(() => observers.forEach((cb) => cb()));
-      // 第 6 个 tab [500, 600],可视宽 300 → scrollLeft = 300
-      expect(nav.scrollLeft).toBe(300);
+      // 第 6 个 tab [500, 600],可视宽 300,让出右遮罩 24 → scrollLeft = 324
+      expect(nav.scrollLeft).toBe(324);
     } finally {
       globalThis.ResizeObserver = OriginalRO;
     }
@@ -498,11 +536,14 @@ describe('EditorHeader — 单 tab close', () => {
     ).find((b) => (b.getAttribute('aria-label') ?? '').includes('x.md'))!;
     expect(closeBtn).not.toBeNull();
     fireEvent.click(closeBtn);
-    expect(onCloseRequest).toHaveBeenCalledWith({
-      id: '/x.md',
-      filePath: '/x.md',
-      dirty: false,
-    });
+    expect(onCloseRequest).toHaveBeenCalledWith(
+      {
+        id: '/x.md',
+        filePath: '/x.md',
+        dirty: false,
+      },
+      'pointer',
+    );
   });
 });
 

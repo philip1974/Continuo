@@ -14,7 +14,7 @@
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Editor/EditorHeader.tsx` | UI |
-| `src/panels/Editor/tab-label-description.ts` | 同名 tab 的最短区分父路径后缀(纯函数,`tab-label-description.spec.ts`) |
+| `src/panels/Editor/tab-label-description.ts` | 同名 tab 的区分描述(纯函数;`shorten` 移植自 VSCode `labels.ts`,`tab-label-description.spec.ts`) |
 | `src/plugins/registries/EditorActionRegistry.ts` | actions 注册 + filterVisible |
 
 ## 关键行为
@@ -54,9 +54,13 @@
 
 ### 同名文件 tab 区分(VSCode labelFormat=default)
 
-- basename 重复的 tab 在文件名后用 `text-fg-dim`(对 tab 底色 surface / surface-container-high 均 ≥ 4.5)显示能区分
-  彼此的**最短**父路径后缀:`a` / `b`,父目录同名时向上取 `a/src` / `b/src`;各 tab 各自取最短;不重名的不显示
-- 父链用尽仍不能区分(一个是另一个的后缀路径、同一路径重复)时显示完整父目录;Windows 路径按 `\` 分段并沿用 `\`
+- basename 重复的 tab 在文件名后用 `text-fg-dim`(对 tab 底色 surface / surface-container-high 均 ≥ 4.5)显示描述;不重名的
+  不显示。同 VSCode `multiEditorTabsControl.shortenTabLabels`:描述 = 父目录相对工作区根的路径(根目录下的文件为空串,工作区外 /
+  无工作区为完整父目录),去重后经 `labels.ts shorten()` 缩成能互相区分的最短片段,省略部分用 `…`:`a` / `b`;`x/a` 对 `y/a` →
+  `x/…` / `y/…`;`src/a` 对 `src/b` → `…/a` / `…/b`;根目录下的文件 `./`;描述全相同(同一路径重复)不显示;Windows 路径用 `\`
+- 刻意差异:工作区外的路径不把主目录写成 `~`(VSCode tildify);只有单根工作区,不做多根的「根名 • 路径」与 LONG 描述回退
+- 读屏名称同预览 / 固定 tab 由 `editorTabAriaLabel` 拼出:文件名、「(已删除)」、描述之间以空格分隔(`index.ts a`),不按标签内容
+  相邻 span 粘成一词
 
 ### tab 宽度(VSCode `workbench.editor.tabSizing` 默认 `fit`)
 
@@ -81,7 +85,9 @@
   (窗口 / 面板缩小)以及 tab 宽度在提交之外变化(git 装饰字母随外部修改出现 / 消失、界面语言切换后文案变宽 —— tab 栏
   自身尺寸不变、只有内容宽变)时(ResizeObserver 同时观察 tab 栏与每个 tab,tab 增删时换观察集合;渐隐同此更新;VSCode
   标签重绘后 layout → doLayoutTabsNonWrapping 按 scrollWidth 变化滚入。`tests/e2e/editor-tab-overflow-width-change.spec.ts`),
-  按 tab 与 tab 栏的可视矩形直接设 tab 栏 `scrollLeft` —— 在左侧外左缘贴齐、在右侧外右缘贴齐、已可见不动。不用 `scrollIntoView`(会连带滚动 dock 等外层容器,且尺寸变化后不再校正)
+  按 tab 与 tab 栏的可视矩形直接设 tab 栏 `scrollLeft` —— 在左侧外左缘贴齐、在右侧外右缘贴齐、已可见不动;两侧各让出渐隐遮罩宽度
+  (24px,滚动量夹在 [0, 最大] 内,到头时该侧遮罩本就不显示),滚入后关闭按钮不被遮罩盖住,落在遮罩下的 tab 也算不可见
+  (VSCode 无侧边渐隐,贴边对齐;`tests/e2e/editor-many-tabs-active-visible.spec.ts`)。不用 `scrollIntoView`(会连带滚动 dock 等外层容器,且尺寸变化后不再校正)
 - 标签栏隐藏(`workbench.editor.showTabs` = none)再显示:tab 栏是新挂的 DOM、tab 列表没变 —— 滚入与渐隐绑在实际挂载的
   tab 栏元素上(外层容器以回调 ref 存进 state 作 effect 依赖,同 `useRovingTabStops`):重新挂上即滚入激活 tab(含隐藏期间
   ⌃Tab / 快速打开切过去的)、渐隐按新 tab 栏的滚动与尺寸更新(VSCode 重建标签控件后 layout 滚入)

@@ -28,6 +28,7 @@ export {
   TabNavItem,
   type TabNavProps,
   type TabNavItemProps,
+  type TabCloseSource,
 } from './TabNav';
 export {
   SegmentedControl,

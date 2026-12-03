@@ -1290,7 +1290,8 @@ export function editorCommandSpecs(platform: Platform, windows: boolean = isWind
       category: 'View',
       categoryKey: 'commands.view.category',
       hotkey: isMac ? 'ctrl+0' : 'alt+0',
-      ...(isMac ? { secondaryHotkeys: ['mod+9'] } : {}),
+      // VSCode secondary 所有平台 CtrlCmd+9(mac ⌘9 / Win·Linux Ctrl+9)
+      secondaryHotkeys: ['mod+9'],
       fn: () => openEditorAtIndex(Infinity),
     },
     ...moveEditorCommands(isMac).map(

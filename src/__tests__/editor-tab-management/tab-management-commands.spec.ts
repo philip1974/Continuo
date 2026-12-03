@@ -116,13 +116,14 @@ describe('命令注册与默认键(按平台对齐 VSCode)', () => {
     expect(other.get('workbench.action.moveEditorRightInGroup')?.hotkey).toBe('ctrl+shift+pagedown');
   });
 
-  it('按序号打开:mac ⌃1…⌃9、Win/Linux Alt+1…Alt+9;最后一个 mac ⌃0(附加 ⌘9)、Win/Linux Alt+0', () => {
+  it('按序号打开:mac ⌃1…⌃9、Win/Linux Alt+1…Alt+9;最后一个 mac ⌃0、Win/Linux Alt+0,各平台附加 ⌘9 / Ctrl+9', () => {
     for (let n = 1; n <= 9; n++) {
       expect(byId('mac').get(`workbench.action.openEditorAtIndex${n}`)?.hotkey).toBe(`ctrl+${n}`);
       expect(byId('other').get(`workbench.action.openEditorAtIndex${n}`)?.hotkey).toBe(`alt+${n}`);
     }
+    // VSCode editorActions.ts lastEditorInGroup:primary mac WinCtrl+0 / 其余 Alt+0,secondary 所有平台 CtrlCmd+9
     expect(byId('mac').get('workbench.action.lastEditorInGroup')).toMatchObject({ hotkey: 'ctrl+0', secondaryHotkeys: ['mod+9'] });
-    expect(byId('other').get('workbench.action.lastEditorInGroup')?.hotkey).toBe('alt+0');
+    expect(byId('other').get('workbench.action.lastEditorInGroup')).toMatchObject({ hotkey: 'alt+0', secondaryHotkeys: ['mod+9'] });
   });
 
   it('聚焦第 1–8 个编辑器组 ⌘1…⌘8;固定 / 组内切换 / 全部关闭 / 合并无默认键(VSCode 为和弦或无键)', () => {

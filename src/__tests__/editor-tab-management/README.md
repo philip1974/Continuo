@@ -23,7 +23,7 @@
 | `nextEditorInGroup` / `previousEditorInGroup`(和弦) | 组内循环 | 同上 |
 | 移除组 | 活动组被移除 → 激活 `mostRecentActiveGroups` 里的下一个;MRU 随布局持久化 | `editorPart.ts` doRemoveGroup / createState |
 | `openEditorAtIndex1..9`(mac ⌃1…⌃9,Win/Linux Alt+1…Alt+9) | 活动组第 N 个编辑器(9 = 第 9 个);不在 `commandsToSkipShell` → 终端获焦时交给 shell | `editorCommands.ts`、`terminal.ts` |
-| `lastEditorInGroup`(mac ⌃0 + ⌘9,Win/Linux Alt+0) | 组内最后一个;在 commandsToSkipShell | `editorActions.ts` |
+| `lastEditorInGroup`(mac ⌃0 + ⌘9,Win/Linux Alt+0 + Ctrl+9) | 组内最后一个;在 commandsToSkipShell | `editorActions.ts` |
 | `focusFirst…EighthEditorGroup`(⌘1…⌘8) | 聚焦第 N 组;N = 组数 + 1 → 新建组;更大 → 不动;都在 commandsToSkipShell | `editorCommands.ts` |
 | 菜单 | 菜单栏没有 closeAllEditors / join / move(「转到 ▸ 切换组」有第 1–5 组);tab 右键有「固定 / 取消固定」(3_preview)与「拆分并移动 ▸」 | `editor.contribution.ts` |
 
@@ -45,7 +45,7 @@
    里的下一个组(无记录才回退左邻);dock 面板 × 时脏文档的去处同为 MRU 组;多组时随会话持久化(`groupMru`)。
 5. **组管理命令**(命令面板三语,无默认键 —— VSCode 的都是和弦或无键):关闭所有编辑器、关闭所有编辑器组、关闭编辑器组、
    将编辑器组与下一组合并、合并所有编辑器组。跨组关闭的脏文档合并成一个确认框。
-6. **按序号直达**:openEditorAtIndex1..9(mac ⌃1…⌃9,Win/Linux Alt+1…Alt+9;终端获焦时交给 shell)、lastEditorInGroup(⌃0 / ⌘9 / Alt+0);
+6. **按序号直达**:openEditorAtIndex1..9(mac ⌃1…⌃9,Win/Linux Alt+1…Alt+9;终端获焦时交给 shell)、lastEditorInGroup(mac ⌃0 / ⌘9,Win/Linux Alt+0 / Ctrl+9);
    聚焦第 N 个编辑器组扩到 ⌘1…⌘8(终端里让出);「转到 ▸ 切换组」补第 4 / 5 组。
 7. **编辑器组被非编辑器面板挡住时**:触发窗口的活动 dock 面板是设置页 / 冲突比较页 / 欢迎页 / 第三方插件面板等非编辑器面板,且编辑器组与它叠在同一 dock 组里
    (看不见)→ 移动编辑器(⌃⌘← / → / 1 / 9、组内左右移)、按序号打开(⌃1…⌃9 / ⌃0 / ⌘9)、下一个 / 上一个编辑器(⌥⌘← / →)、组内循环

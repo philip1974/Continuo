@@ -2,8 +2,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createRef } from 'react';
-import { render, fireEvent, cleanup, screen } from '@testing-library/react';
+import { createRef, useState } from 'react';
+import { render, fireEvent, cleanup, screen, act } from '@testing-library/react';
 import {
   Badge,
   Button,
@@ -412,6 +412,79 @@ describe('TabNav + TabNavItem', () => {
     fireEvent(label, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  // WAI-ARIA APG tabs:键盘删除 tab 后焦点移到相邻 tab(VSCode tab 无 Delete 关闭)。onClose 收到来源,调用方据此不再另行交接焦点。
+  it('键盘 Delete 关闭:onClose("keyboard"),tab 移除后下一帧焦点移到原位置处现在的 tab(原右侧,没有则左侧)', async () => {
+    const sources: string[] = [];
+    function Strip() {
+      const [names, setNames] = useState(['a.ts', 'b.ts', 'c.ts']);
+      return (
+        <TabNav>
+          {names.map((n) => (
+            <TabNavItem
+              key={n}
+              active={n === 'a.ts'}
+              onSelect={() => {}}
+              onClose={(source) => {
+                sources.push(source);
+                setNames((prev) => prev.filter((x) => x !== n));
+              }}
+            >
+              {n}
+            </TabNavItem>
+          ))}
+        </TabNav>
+      );
+    }
+    const { container } = render(<Strip />);
+    const tabNamed = (n: string) =>
+      [...container.querySelectorAll<HTMLElement>('[role=tab]')].find((el) => el.textContent?.includes(n))!;
+    const nextFrame = () => act(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
+    tabNamed('b.ts').focus();
+    fireEvent.keyDown(tabNamed('b.ts'), { key: 'Delete' });
+    await nextFrame();
+    expect(sources).toEqual(['keyboard']);
+    expect(document.activeElement).toBe(tabNamed('c.ts'));
+    // 最右的 tab:右侧没有 → 左侧
+    fireEvent.keyDown(tabNamed('c.ts'), { key: 'Delete' });
+    await nextFrame();
+    expect(document.activeElement).toBe(tabNamed('a.ts'));
+    // 点 ×:来源 pointer,焦点不移到 tab 上
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.click(tabNamed('a.ts').querySelector('.wm-tab-nav-item__close')!);
+    await nextFrame();
+    expect(sources).toEqual(['keyboard', 'keyboard', 'pointer']);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('键盘 Delete 后 tab 未被移除(调用方弹确认框)或焦点已被移到 tab 栏外 → 不动焦点', async () => {
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    try {
+      const { container } = render(
+        <TabNav>
+          <TabNavItem onSelect={() => {}} onClose={() => {}}>
+            a.ts
+          </TabNavItem>
+          <TabNavItem onSelect={() => {}} onClose={() => outside.focus()}>
+            b.ts
+          </TabNavItem>
+        </TabNav>,
+      );
+      const [a, b] = [...container.querySelectorAll<HTMLElement>('[role=tab]')];
+      const nextFrame = () => act(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
+      a!.focus();
+      fireEvent.keyDown(a!, { key: 'Delete' });
+      await nextFrame();
+      expect(document.activeElement).toBe(a);
+      b!.focus();
+      fireEvent.keyDown(b!, { key: 'Delete' });
+      await nextFrame();
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      outside.remove();
+    }
   });
 
   it('右键 auxclick / 左键按下不关闭;无 onClose 或 disabled 时中键不关闭也不拦默认行为', () => {

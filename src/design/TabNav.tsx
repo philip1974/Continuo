@@ -2,7 +2,28 @@
 // tab 拖拽分屏(topic-05),在 terminal panel 内嵌 tab 上启用。drag handler 挂在根 div(即 role=tab 元素)上。
 import { useId } from 'react';
 import type { DragEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { focusWithinOrLost } from './focus-within-or-lost';
 import { handleTablistArrowKeys } from './roving-tablist';
+
+/** How a tab was closed: Delete on the focused tab, or the close affordance / middle-click. */
+export type TabCloseSource = 'keyboard' | 'pointer';
+
+/**
+ * 键盘关闭后焦点留在 tab 栏(WAI-ARIA APG tabs:删除 tab 后焦点移到相邻 tab;VSCode tab 无 Delete 关闭):下一帧(调用方关闭
+ * 后的提交已落定)该 tab 已移除、tab 栏仍在、焦点仍在 tab 栏内或已丢失时,聚焦原位置处现在的 tab(原右侧,没有则左侧)。
+ * tab 没被移除(调用方弹出确认框)/ 焦点已被移到别处 / tab 栏已空或卸下 → 不动。
+ */
+function focusNeighborAfterKeyboardClose(tab: HTMLElement): void {
+  const list = tab.closest('[role=tablist]');
+  const win = tab.ownerDocument.defaultView;
+  if (list === null || win === null) return;
+  const index = Array.from(list.querySelectorAll('[role=tab]')).indexOf(tab);
+  win.requestAnimationFrame(() => {
+    if (tab.isConnected || !list.isConnected || !focusWithinOrLost(tab.ownerDocument, list)) return;
+    const tabs = list.querySelectorAll<HTMLElement>('[role=tab]');
+    tabs[Math.min(index, tabs.length - 1)]?.focus();
+  });
+}
 
 /** pointerdown / mousedown 的默认动作是把焦点移到被按下的元素(或其可聚焦祖先 tab)上;关闭按钮不需要焦点(键盘走 tab 上的 Delete)。 */
 function preventFocusSteal(event: { preventDefault: () => void }): void {
@@ -86,11 +107,14 @@ export interface TabNavItemProps {
    */
   readonly onMouseSelect?: () => void;
   /**
-   * Called by the optional close affordance, by a middle-click on the tab, and by Delete on the focused tab
-   * (Backspace is deliberately ignored so a stray backspace never closes a tab). Defaults to no close button
-   * (and no middle-click close).
+   * Called by the optional close affordance, by a middle-click on the tab (`source` = `'pointer'`), and by Delete on the
+   * focused tab (`'keyboard'`; Backspace is deliberately ignored so a stray backspace never closes a tab). After a keyboard
+   * close the strip itself keeps focus: once the tab is gone (next frame) focus moves to the tab now at its position — the
+   * one that was on its right, else the one on its left (WAI-ARIA APG tabs) — unless focus was moved outside the strip
+   * meanwhile; callers should not hand focus elsewhere for a keyboard close that leaves tabs behind. Defaults to no close
+   * button (and no middle-click close).
    */
-  readonly onClose?: () => void;
+  readonly onClose?: (source: TabCloseSource) => void;
   /**
    * Called on double-click on the tab body. Opt-in rename affordance —
    * callers compose their own inline-edit UI in `children` when active.
@@ -185,7 +209,7 @@ export function TabNavItem({
 
   const handleClose = (event: MouseEvent<HTMLSpanElement>) => {
     event.stopPropagation();
-    if (closable) onClose();
+    if (closable) onClose('pointer');
   };
   const showPin = pinned && onUnpin != null;
   const unpinLabel =
@@ -222,7 +246,9 @@ export function TabNavItem({
       onSelect();
     } else if (event.key === 'Delete' && closable) {
       event.preventDefault();
-      onClose();
+      const tab = event.currentTarget;
+      onClose('keyboard');
+      focusNeighborAfterKeyboardClose(tab);
     }
   };
 
@@ -241,7 +267,7 @@ export function TabNavItem({
     if (event.button !== 1 || !closable) return;
     event.preventDefault();
     event.stopPropagation();
-    onClose();
+    onClose('pointer');
   };
 
   // a11y(axe aria-required-children / nested-interactive):tablist 的子元素只能是 tab,故 tab 元素就是这个根 div

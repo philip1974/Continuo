@@ -4,7 +4,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
-import { EDITOR_MODE_PREVIEW, editorModeButton, editorTab, openWorkspaceFile } from './helpers/editor';
+import { EDITOR_MODE_PREVIEW, EDITOR_TABS, editorModeButton, editorTab, openWorkspaceFile } from './helpers/editor';
 
 const focusIsBody = (window: import('@playwright/test').Page) =>
   window.evaluate(() => document.activeElement === document.body || document.activeElement == null);
@@ -57,4 +57,26 @@ test('鼠标点 Markdown 预览 tab → 焦点留在该 tab(不掉到 body)', as
   await window.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   expect(await focusIsBody(window)).toBe(false);
   await expect(readme).toBeFocused();
+});
+
+// WAI-ARIA APG tabs:键盘删除 tab 后焦点移到相邻 tab(VSCode tab 无 Delete 关闭);连按两次 Delete 依次关掉两个 tab。
+test('tab 上连按两次 Delete → 依次关掉两个 tab,焦点留在 tab 栏(原右侧,没有则左侧)', async ({ window }) => {
+  await openWorkspaceFile(window, ['README.md']);
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  await openWorkspaceFile(window, ['b.ts']);
+  const tabs = window.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab');
+  await expect(tabs).toHaveCount(3);
+  // 活动 tab b.ts → ← 移到 a.ts(中间)
+  await editorTab(window, 'b.ts').focus();
+  await window.keyboard.press('ArrowLeft');
+  await expect(editorTab(window, 'a.ts')).toBeFocused();
+
+  await window.keyboard.press('Delete');
+  await expect(tabs).toHaveCount(2);
+  await expect(editorTab(window, 'b.ts')).toBeFocused();
+  await window.keyboard.press('Delete');
+  await expect(tabs).toHaveCount(1);
+  await expect(editorTab(window, 'README.md')).toBeFocused();
+  await window.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await expect(editorTab(window, 'README.md')).toBeFocused();
 });

@@ -34,6 +34,7 @@ import {
   IconButton,
   TabNav,
   TabNavItem,
+  type TabCloseSource,
 } from '@/design';
 import { coApp } from '@/plugins/co-app';
 import { PluginRenderBoundary } from '@/plugins/PluginRenderBoundary';
@@ -83,7 +84,8 @@ export interface TabChrome {
 }
 
 interface EditorHeaderProps {
-  onCloseRequest: (tab: TabChrome) => void;
+  /** source:`'keyboard'` = tab 上按 Delete(TabNav 自行把焦点移到相邻 tab,调用方不再交接焦点)。 */
+  onCloseRequest: (tab: TabChrome, source?: TabCloseSource) => void;
   /**
    * 批量关闭(tab 右键「关闭其他 / 关闭右侧 / 关闭已保存 / 全部关闭」),ids 按 tab 顺序;脏 tab 的确认由调用方负责。
    * 不提供则 tab 无右键菜单。
@@ -186,9 +188,13 @@ function revealableInExplorer(path: string): boolean {
   return root !== null && !pathEquals(root, path) && isSameOrInsidePath(root, path);
 }
 
+/** 渐隐遮罩宽度(`TAB_FADE_BASE_CLASS_NAME` 的 `w-6`)。 */
+const TAB_FADE_WIDTH_PX = 24;
+
 /**
  * 把激活 tab 滚入 tab 栏可视区(VSCode revealActiveTab):在左侧外 → 左缘贴齐;在右侧外 → 右缘贴齐(比可视区还宽时
- * 左缘贴齐)。只改 tab 栏自身的 scrollLeft —— scrollIntoView 会连带滚动 dock 等外层容器。
+ * 左缘贴齐)。两侧各让出渐隐遮罩的宽度,滚入后关闭按钮 / 标题不被遮罩盖住(VSCode 无侧边渐隐;滚到头时 scrollLeft 自然夹住,
+ * 遮罩也随之消失)。只改 tab 栏自身的 scrollLeft —— scrollIntoView 会连带滚动 dock 等外层容器。
  */
 function revealActiveTab(list: HTMLElement): void {
   const active = list.querySelector<HTMLElement>('[role=tab][aria-selected="true"]');
@@ -196,10 +202,14 @@ function revealActiveTab(list: HTMLElement): void {
   const item = active.closest<HTMLElement>('.wm-tab-nav-item') ?? active;
   const view = list.getBoundingClientRect();
   const tab = item.getBoundingClientRect();
-  const before = tab.left - view.left;
-  const after = tab.right - view.right;
-  if (before < 0) list.scrollLeft += before;
-  else if (after > 0) list.scrollLeft += Math.min(after, before);
+  const before = tab.left - (view.left + TAB_FADE_WIDTH_PX);
+  const after = tab.right - (view.right - TAB_FADE_WIDTH_PX);
+  const delta = before < 0 ? before : after > 0 ? Math.min(after, before) : 0;
+  if (delta === 0) return;
+  // 首 / 末 tab 让出的遮罩宽度超出滚动范围:夹在 [0, 最大滚动量] 内(到头时该侧遮罩不显示)
+  const max = Math.max(0, list.scrollWidth - list.clientWidth);
+  const next = Math.min(max, Math.max(0, list.scrollLeft + delta));
+  if (next !== list.scrollLeft) list.scrollLeft = next;
 }
 
 /**
@@ -437,8 +447,12 @@ export const EditorHeader = memo(function EditorHeader({
 
   const headerRef = useRef<HTMLDivElement>(null);
   const focusEditorContent = useCallback(() => focusEditorContentNextFrame(headerRef.current), []);
-  // 同名文件 tab 的区分后缀(VSCode:重名时文件名后弱化显示最短区分父路径)。
-  const descriptions = useMemo(() => tabLabelDescriptions(tabsChrome.map((c) => c.filePath)), [tabsChrome]);
+  const workspaceRoot = useWorkspaceStore((s) => s.root);
+  // 同名文件 tab 的区分描述(VSCode shortenTabLabels:重名时文件名后弱化显示相对父目录经 shorten 缩短的片段)。
+  const descriptions = useMemo(
+    () => tabLabelDescriptions(tabsChrome.map((c) => c.filePath), workspaceRoot),
+    [tabsChrome, workspaceRoot],
+  );
   const [tabsWrapper, setTabsWrapper] = useState<HTMLDivElement | null>(null);
   const fades = useTabOverflowFades(tabsWrapper, tabsChrome, hostWindow);
   useRevealActiveTab(tabsWrapper, activeTabId, tabsChrome, hostWindow);
@@ -564,7 +578,6 @@ export const EditorHeader = memo(function EditorHeader({
   // tab 标题的 git 状态装饰(VSCode workbench.editor.decorations.colors / badges,默认都开;两项都关或无 tab 时不查询)。
   // 与资源管理器 / 搜索共用窗口级数据源(每个编辑器组一个使用方,不是每个 tab 一个),侧栏隐藏时 tab 仍随之刷新。
   // BDD: src/__tests__/editor-search-git-decorations/
-  const workspaceRoot = useWorkspaceStore((s) => s.root);
   const gitColors = useSettingValue(EDITOR_DECORATIONS_COLORS.id, EDITOR_DECORATIONS_COLORS.default);
   const gitBadges = useSettingValue(EDITOR_DECORATIONS_BADGES.id, EDITOR_DECORATIONS_BADGES.default);
   const showTabs = useSettingValue(WORKBENCH_EDITOR_SHOW_TABS.id, WORKBENCH_EDITOR_SHOW_TABS.default);
@@ -657,7 +670,7 @@ export const EditorHeader = memo(function EditorHeader({
               onMouseSelect={focusEditorContent}
               // 固定的 tab:图钉代替 ×(点它取消固定),中键 / Delete 不关它(VSCode preventPinnedEditorClose 默认 keyboardAndMouse);
               // 右键「关闭」照常关。BDD: src/__tests__/editor-tab-management/
-              onClose={tab.sticky ? undefined : () => onCloseRequest(tab)}
+              onClose={tab.sticky ? undefined : (source) => onCloseRequest(tab, source)}
               pinned={tab.sticky === true}
               onUnpin={() => unpinEditor(tab.id, groupId)}
               unpinLabel={t('shell.tab.unpin', { title: tabTitle })}
@@ -665,7 +678,6 @@ export const EditorHeader = memo(function EditorHeader({
               // 双击预览 tab → 常驻;双击常驻 tab → 切换组大小(VSCode doubleClickTabToToggleEditorGroupSizes 默认 expand;
               // BDD: src/__tests__/dock-group-sizes/)
               onDoubleClick={tab.preview ? () => keepTab(tab.id, groupId) : () => toggleEditorGroupExpand(groupId)}
-              // 读屏名称:预览 tab 追加「，预览」(VSCode computeEditorAriaLabel);常驻 tab 照旧取标签内容
               // git 字母放 trailing 槽位:长标题截断时字母仍可见(VSCode tab 装饰徽标)
               trailing={
                 gitLetter !== '' ? (
@@ -674,17 +686,18 @@ export const EditorHeader = memo(function EditorHeader({
                   </span>
                 ) : undefined
               }
-              ariaLabel={
-                tab.preview || tab.sticky
-                  ? editorTabAriaLabel(
-                      tabTitle,
-                      tab.orphaned ? t('panels.editor.tab_deleted') : null,
-                      description ?? null,
-                      // 固定的 tab 追加「，已固定」(VSCode computeEditorAriaLabel「{0}, pinned」)
-                      t(tab.preview ? 'panels.editor.tab_preview_suffix' : 'panels.editor.tab_pinned_suffix'),
-                    )
-                  : undefined
-              }
+              // 各 tab 都显式给名称:标签内容里文件名、「已删除」、区分描述是相邻 span,按内容算名会粘成一词(`index.tsa`)
+              ariaLabel={editorTabAriaLabel(
+                tabTitle,
+                tab.orphaned ? t('panels.editor.tab_deleted') : null,
+                description ?? null,
+                // 预览 tab 追加「，预览」、固定的 tab 追加「，已固定」(VSCode computeEditorAriaLabel「{0}, preview」/「{0}, pinned」)
+                tab.preview
+                  ? t('panels.editor.tab_preview_suffix')
+                  : tab.sticky
+                    ? t('panels.editor.tab_pinned_suffix')
+                    : '',
+              )}
             >
               {/* 预览 tab 标题斜体(VSCode) */}
               {tab.preview ? (
