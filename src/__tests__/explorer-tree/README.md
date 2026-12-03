@@ -66,6 +66,10 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - Enter:文件 → 打开(与单击同一 `openFileByPath`),打开成功后 DOM 焦点交给编辑器(VSCode Windows/Linux 键位
   `explorer.openAndPassFocus`,同双击;打开失败焦点留在树里);目录 → 选中焦点项并切换展开。不接库的 `onPrimaryAction`:
   库在每次行单击(含 ⌘ / Shift 多选单击)都调它
+  - ↓ 后立即 Enter:焦点交给编辑器后不被拉回树行。库 `updateDomFocus` 在定时器里(首次检查 20ms 后)聚焦焦点行,
+    由 `guardedDomFocusFeature`(`tree-config.ts`)覆盖:安排时焦点在树内、到点时焦点已在树外的元素上 → 放弃;安排时焦点
+    不在树内(对话框关闭后、聚焦树的命令)或焦点落到 body 照旧聚焦(VSCode 列表同步移 DOM 焦点,不存在延后抢焦点;
+    `folder-tree-keyboard.spec.tsx`,e2e `explorer-keyboard-focus-repair.spec.ts`)
   - 多选(选中 > 1)且焦点在文件上:按下述「键盘动作目标」打开选中集里的全部文件(VSCode `openAndPassFocus` 用
     `getContext(true)` + `openEditors`:依次常驻打开到活动组,第一个成为活动编辑器并获焦;`openDroppedFiles`),选中不变。
     获焦意图在按键那一刻(读盘之前)记下:读盘期间用户把焦点移到别处的输入框 → 打开后不抢回(同单选 Enter;

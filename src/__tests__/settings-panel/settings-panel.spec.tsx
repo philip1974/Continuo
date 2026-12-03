@@ -144,6 +144,12 @@ describe('SettingsPanel · 基础渲染', () => {
     expect(container.textContent).toContain('通用内容');
   });
 
+  it('分类按钮焦点环内嵌(满宽按钮在 overflow-y-auto 导航里,外偏移轮廓左右被裁;同资源管理器行 / 快捷键行)', () => {
+    for (const active of [true, false]) {
+      expect(settingsTabButtonClassName(active).split(' ')).toContain('focus-visible:-outline-offset-1');
+    }
+  });
+
   it('nav 和 tab className 不通过数组 join 重建', () => {
     const joinSpy = vi.spyOn(Array.prototype, 'join');
 

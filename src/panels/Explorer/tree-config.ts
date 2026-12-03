@@ -282,6 +282,51 @@ export const skipSymlinkExpandAllFeature: FeatureImplementation<FileEntry> = {
   },
 };
 
+/** 延后聚焦等焦点行挂载:每 20ms 检查一次,最多等 500ms(与库 updateDomFocus 相同)。 */
+const DOM_FOCUS_POLL_MS = 20;
+const DOM_FOCUS_POLL_TIMEOUT_MS = 500;
+
+/**
+ * 库 updateDomFocus 在定时器里聚焦焦点行(状态经 React 下次渲染才更新;首次检查在 20ms 后),期间焦点若已被移出树
+ *(↓ 后立即 Enter 打开文件、编辑器下一帧获焦),到点仍无条件聚焦焦点行 → 焦点被拉回树。覆盖它:行为同库(先 scrollToItem,
+ * 等焦点行挂载后聚焦,等不到回落首项),但安排时焦点在树内、到点时焦点已在树外的元素上 → 放弃(VSCode 列表同步移 DOM 焦点,
+ * 不存在延后抢焦点)。安排时焦点不在树内(如对话框关闭后、聚焦树的命令)照旧聚焦;焦点落到 body(焦点行被卸载)照旧聚焦。
+ */
+export const guardedDomFocusFeature: FeatureImplementation<FileEntry> = {
+  key: 'guarded-dom-focus',
+  treeInstance: {
+    updateDomFocus: ({ tree }) => {
+      const container = tree.getElement();
+      const doc = container?.ownerDocument ?? document;
+      const startedInTree = !!container && container.contains(doc.activeElement);
+      const focusLeftTree = () => {
+        const active = doc.activeElement;
+        return startedInTree && active !== null && active !== doc.body && !tree.getElement()?.contains(active);
+      };
+      setTimeout(() => {
+        if (focusLeftTree()) return;
+        const focusedItem = tree.getFocusedItem();
+        tree.getConfig().scrollToItem?.(focusedItem);
+        let waited = 0;
+        const timer = setInterval(() => {
+          waited += DOM_FOCUS_POLL_MS;
+          if (focusedItem.getElement() === null && waited < DOM_FOCUS_POLL_TIMEOUT_MS) return;
+          clearInterval(timer);
+          if (focusLeftTree()) return;
+          const focusedElement = focusedItem.getElement();
+          if (focusedElement) {
+            focusedElement.focus();
+            return;
+          }
+          const first = tree.getItems()[0];
+          first?.setFocused();
+          first?.getElement()?.focus();
+        }, DOM_FOCUS_POLL_MS);
+      });
+    },
+  },
+};
+
 /**
  * 拖出树(到编辑器组 / 终端 / 应用外):dragstart 时写入被拖各项的路径(见 @/lib/explorer-drag;BDD:
  * src/__tests__/explorer-drag-out/)。被拖的项与 explorerDragStateFeature 同口径:按下的行在选中集里 → 整个选中集,
@@ -603,6 +648,7 @@ export function createTreeConfig(
       dragAndDropFeature, // 内部多选 move + 外部文件 drop on row
       explorerDragOutFeature, // 须在 dragAndDropFeature 之后:包一层它的 onDragStart,写入拖出数据
       explorerDragStateFeature, // 须在 dragAndDropFeature 之后:包住它的 drop / dragstart,清理与校正拖动状态
+      guardedDomFocusFeature, // 覆盖库 updateDomFocus:焦点已移出树时不再延后抢回
     ],
   };
 

@@ -29,6 +29,8 @@
 - 无注册 tab → 显示"暂无设置项"空态
 - activeTabId 不存在(null / 已被 unregister)→ 兜底取 tabs[0]
 - nav button 点击 → setActiveTabId(t.id),右侧内容切换
+- nav button 焦点环内嵌(`focus-visible:-outline-offset-1`):满宽按钮在 `overflow-y-auto` 导航里,全局 1px 外偏移轮廓
+  左右会被裁(VSCode 设置 TOC 列表行同为内嵌轮廓;同资源管理器行 / 快捷键行)
 - 插件运行时 register 新 tab → registry notify → 列表自动更新
 - 搜索框(同 VSCode 设置编辑器):有内容时 Esc 清空并 stopPropagation(不冒泡到外层 Esc 处理);
   空时不拦截;输入法组字中的 Esc 不清空

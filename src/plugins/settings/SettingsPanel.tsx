@@ -42,8 +42,10 @@ const SETTINGS_NAV_BASE_CLASS_NAME =
 const SETTINGS_NAV_SEARCH_CLASS_NAME = `${SETTINGS_NAV_BASE_CLASS_NAME} pointer-events-none opacity-40`;
 const SETTINGS_NAV_NORMAL_CLASS_NAME = `${SETTINGS_NAV_BASE_CLASS_NAME} opacity-100`;
 
+// 焦点环内嵌(focus-visible:-outline-offset-1):满宽按钮在 overflow-y-auto 导航里,全局 1px 外偏移轮廓左右被裁
+//(VSCode 设置 TOC 列表行同为内嵌轮廓;同资源管理器行 / 快捷键行)。
 const SETTINGS_TAB_BUTTON_BASE_CLASS_NAME =
-  'flex w-full items-center gap-2 border-l-2 px-4 py-2 text-left transition @max-2xl/settings:justify-center @max-2xl/settings:px-3';
+  'flex w-full items-center gap-2 border-l-2 px-4 py-2 text-left transition focus-visible:-outline-offset-1 @max-2xl/settings:justify-center @max-2xl/settings:px-3';
 /** 导航项文字:窄面板时视觉隐藏(仍是按钮可访问名),由图标 / 首字占位。 */
 export const SETTINGS_TAB_LABEL_COLLAPSIBLE_CLASS_NAME = 'truncate @max-2xl/settings:sr-only';
 /**

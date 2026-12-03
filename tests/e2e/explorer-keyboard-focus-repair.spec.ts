@@ -60,6 +60,28 @@ test('外部删除焦点行 → DOM 焦点移到原位置的行,方向键照常'
   await expect.poll(() => activeName(window)).toBe('treeitem:x1.md');
 });
 
+test('⇧⌘E ↓ 后 5ms 内 Enter:焦点交给编辑器后不被 ↓ 的延后聚焦拉回树行(连续 10 次)', async ({ window, workspaceRoot }) => {
+  await realFocus(window);
+  const names = Array.from({ length: 12 }, (_, i) => `k${String(i).padStart(2, '0')}.txt`);
+  for (const n of names) writeFileSync(path.join(workspaceRoot, n), `${n}\n`);
+  await expect(explorerTreeItem(window, /^k11\.txt$/)).toBeVisible({ timeout: 10_000 });
+  await explorerTreeItem(window, /^k00\.txt$/).click();
+  await expect.poll(() => activeName(window)).toBe('treeitem:k00.txt');
+  const cm = window.locator('.cm-content');
+  for (let i = 1; i <= 10; i++) {
+    await window.keyboard.press('ControlOrMeta+Shift+E');
+    await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
+    await window.keyboard.press('ArrowDown');
+    await window.waitForTimeout(5);
+    await window.keyboard.press('Enter');
+    await expect(cm).toBeActiveElement({ timeout: 10_000 });
+    await expect(cm).toHaveText(`${names[i]}`);
+    // 超过库 updateDomFocus 的轮询上限(500ms):焦点仍在编辑器
+    await window.waitForTimeout(600);
+    await expect(cm, `第 ${i} 次`).toBeActiveElement({ timeout: 0 });
+  }
+});
+
 test('PageDown / PageUp 按可视区移动焦点;文件上 → 不动', async ({ window, workspaceRoot }) => {
   await realFocus(window);
   const names = Array.from({ length: 80 }, (_, i) => `p${String(i).padStart(2, '0')}.txt`);

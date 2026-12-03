@@ -187,6 +187,43 @@ describe('FolderTree · Enter 打开 / 切换展开', () => {
     }
   });
 
+  it('↓ 后立即 Enter:焦点交给编辑器后,↓ 的延后聚焦(库 updateDomFocus 定时器)不再把焦点拉回树行', async () => {
+    h.openFileByPath = vi.fn(async (p: string) => {
+      useEditorStore.setState({ activeTabId: p });
+      return { ok: true as const };
+    });
+    h.editorFile = { openFileByPath: h.openFileByPath };
+    const editor = document.createElement('textarea');
+    document.body.appendChild(editor);
+    const focusEditor = vi.fn(() => editor.focus());
+    const unregister = registerEditorFocus('/work/bravo.ts', focusEditor);
+    // 编辑器下一帧获焦同步执行:编辑器获焦早于 ↓ 的延后聚焦(真机 ~16ms 对 20ms,连按时编辑器先获焦)
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 0;
+    });
+    try {
+      const { container } = await mount();
+      await focusRow(container, '/work/beta.ts');
+      await new Promise((r) => setTimeout(r, 50));
+      const beta = row(container, '/work/beta.ts')!;
+      act(() => beta.focus());
+      key(beta, { key: 'ArrowDown', code: 'ArrowDown' });
+      // DOM 焦点仍在 beta 行(延后聚焦未到点),按键落在它上面;树焦点项已是 bravo
+      expect(document.activeElement).toBe(beta);
+      key(beta, { key: 'Enter', code: 'Enter' });
+      await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/bravo.ts', { preview: false }));
+      await waitFor(() => expect(focusEditor).toHaveBeenCalled());
+      // 超过库的轮询上限(500ms)
+      await new Promise((r) => setTimeout(r, 600));
+      expect(document.activeElement).toBe(editor);
+    } finally {
+      raf.mockRestore();
+      unregister();
+      editor.remove();
+    }
+  });
+
   it('Enter 后读盘期间焦点被用户移到别处的输入框(⇧⌘F 搜索框)→ 打开后不抢回(焦点意图在按键那一刻记)', async () => {
     const { container } = await mount();
     await focusRow(container, '/work/beta.ts');
