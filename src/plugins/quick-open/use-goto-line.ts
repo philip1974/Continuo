@@ -1,6 +1,7 @@
 // Quick Open「转到行 / 列」模式(查询以 `:` 开头;⌃G 打开时预填)。对齐 VSCode GotoLineQuickAccessProvider:
-// - 目标 = 触发窗口的编辑器组(commandEditorGroupId)的活动文本编辑器(CodeMirror 视图);没有(无 tab / 图片 / Markdown 编辑·预览)
-//   → 提示「请先打开文本编辑器」;
+// - 目标 = 打开 Quick Open 前获焦的文本编辑器视图(含编辑器组之外的冲突比较两侧、搜索编辑器结果;VSCode 差异编辑器同样作用于
+//   获焦一侧),否则触发窗口的编辑器组(可见时)的活动文本编辑器 —— 与文本命令同一规则(commandTextTarget);没有(无 tab / 图片 /
+//   Markdown 编辑·预览)→ 提示「请先打开文本编辑器」;
 // - 输入时实时预览(VSCode updatePickerAndEditor:目标居中 + 该行整行 rangeHighlight,**不移光标** —— 光标不进折叠区,
 //   折叠不被展开;焦点留在输入框);Enter 确认:光标到目标(在折叠里则展开该折叠,同 VSCode setSelection)并把焦点交给编辑器;
 // - Esc 取消 / 删掉 `:` 离开该模式 → 清掉高亮、滚动位置回到打开前(VSCode 同:未确认就恢复视图状态);
@@ -10,11 +11,9 @@
 // BDD: src/__tests__/editor-goto-line/
 
 import { useEffect, useMemo, useRef } from 'react';
-import type { EditorView } from '@codemirror/view';
 import type { EditorSelection, StateEffect } from '@codemirror/state';
 import { useT } from '@/i18n';
-import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
-import { commandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
+import { commandTextTarget, type CommandTextTarget } from '@/panels/Editor/editor-text-commands';
 import { navigationSelectionOf, notifyEditorSelection } from '@/panels/Editor/navigation-history';
 import {
   clearEditorPreview,
@@ -24,24 +23,17 @@ import {
 } from '@/panels/Editor/markdown-symbol-navigation';
 import { clampGotoLine, isGotoLineQuery, parseGotoLineQuery } from './goto-line';
 
-interface GotoTarget {
-  readonly view: EditorView;
-  readonly groupId: string;
-  readonly tabId: string;
+interface GotoTarget extends CommandTextTarget {
   /** 进入该模式时的选区(提示文案、确认时的导航记录)与滚动位置(取消时恢复)。 */
   readonly selection: EditorSelection;
   readonly scroll: StateEffect<unknown>;
 }
 
-/** 触发窗口的编辑器组里活动 tab 的 CodeMirror 视图(没有 → null)。 */
-function resolveGotoTarget(scrollOf: ScrollSnapshotOf): GotoTarget | null {
-  const groupId = commandEditorGroupId();
-  if (groupId === undefined) return null;
-  const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
-  if (tabId === null) return null;
-  const view = liveEditorViewOf(tabId, groupId);
-  if (!view || !view.dom.isConnected) return null;
-  return { view, groupId, tabId, selection: view.state.selection, scroll: scrollOf(view) };
+/** 目标视图(没有 / 已卸载 → null)。 */
+function resolveGotoTarget(textTarget: CommandTextTarget | undefined, scrollOf: ScrollSnapshotOf): GotoTarget | null {
+  if (!textTarget || !textTarget.view.dom.isConnected) return null;
+  const { view } = textTarget;
+  return { ...textTarget, selection: view.state.selection, scroll: scrollOf(view) };
 }
 
 const takeScrollSnapshot: ScrollSnapshotOf = (view) => view.scrollSnapshot();
@@ -72,13 +64,19 @@ export interface GotoLineState {
 /**
  * scrollOf:取打开前的滚动位置。Quick Open 传会话级的那一份(`@` / `:` 共用):从 `@` 预览改成 `:` 时,`@` 的恢复滚动
  * 要等 CodeMirror 下一次测量才落地,此时重新取快照会取到 `@` 预览滚到的位置。
+ * textTargetOf:目标视图。Quick Open 传打开时取的那一份(打开后焦点已在输入框,获焦的文本视图只能在打开前取)。
  */
-export function useGotoLine(query: string, close: () => void, scrollOf: ScrollSnapshotOf = takeScrollSnapshot): GotoLineState {
+export function useGotoLine(
+  query: string,
+  close: () => void,
+  scrollOf: ScrollSnapshotOf = takeScrollSnapshot,
+  textTargetOf: () => CommandTextTarget | undefined = commandTextTarget,
+): GotoLineState {
   const t = useT();
   const active = isGotoLineQuery(query);
   // 进入该模式时取一次目标与原位置(模式内不再变化)。
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollOf 在一次 Quick Open 内不变
-  const target = useMemo(() => (active ? resolveGotoTarget(scrollOf) : null), [active]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollOf / textTargetOf 在一次 Quick Open 内不变
+  const target = useMemo(() => (active ? resolveGotoTarget(textTargetOf(), scrollOf) : null), [active]);
   const acceptedRef = useRef(false);
   const request = active ? parseGotoLineQuery(query) : null;
   const resolved = target && request ? clampGotoLine(request, target.view.state.doc) : null;
@@ -112,7 +110,8 @@ export function useGotoLine(query: string, close: () => void, scrollOf: ScrollSn
       (scrollToLine) => {
         if (!view.dom.isConnected) return;
         // 导航记录:先记打开前的位置,再由跳转记目标
-        notifyEditorSelection(target.groupId, target.tabId, navigationSelectionOf(view.state.doc, target.selection));
+        if (target.tab)
+          notifyEditorSelection(target.tab.groupId, target.tab.tabId, navigationSelectionOf(view.state.doc, target.selection));
         scrollToLine(view, line, column, undefined, { focus: false });
         // Modal 关闭时把焦点还给打开前的元素(可能不是编辑器,如从命令面板执行)→ 下一帧再交给编辑器。
         requestAnimationFrame(() => {

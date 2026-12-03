@@ -277,6 +277,32 @@ describe('没有快照 / 回复作废:保持原有行为', () => {
     expect(onRestored).not.toHaveBeenCalled();
   });
 
+  it('没有快照 → 搜索历史清空(工作区作用域,首次打开为空),离开时新文件夹的快照不含上一个文件夹的历史;查询保留', async () => {
+    await init();
+    useSearchStore.getState().recordHistory('pattern', 'from-ws2');
+
+    useWorkspaceStore.getState().setRoot('/ws3');
+    await vi.waitFor(() => expect(searchHistory.pattern.entries()).toEqual([]));
+    expect(useSearchStore.getState().pattern).toBe('todo');
+
+    useWorkspaceStore.getState().setRoot('/ws4');
+    const saved = switchWorkspace.mock.calls.at(-1)![0].save!;
+    expect(saved.workspace.root).toBe('/ws3');
+    expect(saved.search?.history).toBeUndefined();
+  });
+
+  it('从「无文件夹」打开没有快照的文件夹 → 搜索历史清空', async () => {
+    await init();
+    useSearchStore.getState().recordHistory('pattern', 'from-ws2');
+    useWorkspaceStore.getState().setRoot(null);
+    await flushMicrotasks(5);
+    expect(searchHistory.pattern.entries()).toEqual(['from-ws2']);
+
+    useWorkspaceStore.getState().setRoot('/ws3');
+    await vi.waitFor(() => expect(searchHistory.pattern.entries()).toEqual([]));
+    expect(useSearchStore.getState().pattern).toBe('todo');
+  });
+
   it('回复到达前又切到别的文件夹 → 迟到的快照不应用', async () => {
     await init();
     let resolveFirst!: (v: SwitchReply) => void;

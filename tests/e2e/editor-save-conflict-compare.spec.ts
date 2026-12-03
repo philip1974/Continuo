@@ -15,6 +15,7 @@ import {
 } from './helpers/editor';
 import { openTreeItem } from './helpers/explorer';
 import { waitForTestHooks } from './helpers/app-ready';
+import { QUICK_OPEN_SEARCH } from './helpers/palette';
 
 const COMPARE = /^(比较|Compare|비교)$/;
 const ACCEPT = /^(接受我的版本（覆盖磁盘）|Accept My Version \(Overwrite on Disk\)|내 버전 적용\(디스크 덮어쓰기\))$/;
@@ -115,6 +116,37 @@ test('差异两侧的文本命令:右侧 ⌘F 查找、⌘/ 注释、⌥↓ 移�
   await expect(diskLines).toHaveCount(2);
   // 左侧的按键也不作用于右侧
   await expect(mineLines.nth(0)).toHaveText('// yours');
+});
+
+// 第 208 轮 A1:⌃G 转到行与文本命令同一规则,作用于打开前获焦的一侧(VSCode 差异编辑器同),左侧只读也可跳转。
+test('差异两侧 ⌃G 转到行:右侧 3 回车 → 右侧光标到第 3 行、选择器关闭、焦点回右侧;左侧(只读)同样可跳转', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, 'export const t1 = 1;\nexport const t2 = 2;\nexport const t3 = 3;\n');
+  const quickOpen = window.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
+  const mineLines = diffPanel(window).locator('.cm-merge-b .cm-line');
+  await expect(mineLines).toHaveCount(3);
+
+  await mineLines.nth(0).click();
+  await window.keyboard.press('Control+g');
+  await expect(quickOpen).toHaveValue(':');
+  await window.keyboard.type('3');
+  await window.keyboard.press('Enter');
+  await expect(quickOpen).toBeHidden();
+  await expect(mineSide(window)).toBeFocused();
+  await window.keyboard.type('Z');
+  await expect(mineLines.nth(2)).toHaveText('Z');
+
+  await diffPanel(window).locator('.cm-merge-a .cm-line').nth(0).click();
+  await window.keyboard.press('Control+g');
+  await window.keyboard.type('3');
+  await window.keyboard.press('Enter');
+  await expect(quickOpen).toBeHidden();
+  await expect(diffPanel(window).locator('.cm-merge-a .cm-activeLine')).toHaveText('export const t3 = 3;');
+  await expect(diskSide(window)).toBeFocused();
 });
 
 test('冲突 → 比较 → 使用磁盘版本(放弃我的更改)', async ({ window, workspaceRoot }) => {

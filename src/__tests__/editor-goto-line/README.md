@@ -9,7 +9,10 @@
 2. **执行** → 打开 Quick Open 并预填 `:`(命令面板开着则先关掉,两 picker 互斥);光标在 `:` 之后,接着键入的数字进输入框,
    不进编辑器正文。
 3. **`:` 模式**(⌃G 预填,或在 ⌘P 里手动键入 `:`):
-   - 目标 = 触发窗口的编辑器组(`commandEditorGroupId`)的活动文本编辑器(CodeMirror 视图);
+   - 目标 = 打开 Quick Open 前获焦的文本编辑器视图(编辑器组之外的冲突比较两侧 —— 含只读的磁盘版本 —— 与搜索编辑器结果;
+     VSCode 差异编辑器里转到行同样作用于获焦的一侧),否则触发窗口的编辑器组(被冲突比较 / 设置页等编辑器区面板挡住时不算)的
+     活动文本编辑器(CodeMirror 视图)—— 与文本命令同一规则(`commandTextTarget`,editor-text-commands);Enter 后焦点回到该视图
+     (第 208 轮 A1:此前只看编辑器组,冲突比较 / 搜索编辑器获焦时 ⌃G 无作用);
    - `:N` / `:N:C`(也认 `N,C`、`N#C`;负数行从末尾数,`:-1` = 最后一行)→ 列表只有一行「转到第 N 行。」/「转到第 N 行第 C 个
      字符。」,**实时预览**:目标居中、该行加 `.cm-rangeHighlight` 整行淡底,焦点留在输入框;预览**不移动光标**(VSCode
      `gotoLineQuickAccess` updatePickerAndEditor 只 `revealRangeInCenter` + `rangeHighlight`)—— 光标不进折叠区,折叠不被展开

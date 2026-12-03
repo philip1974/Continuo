@@ -203,11 +203,23 @@ function activeTabTarget(): { readonly groupId: string; readonly tabId: string }
   return tabId === null ? undefined : { groupId, tabId };
 }
 
-/** 触发窗口的编辑器组里活动 tab 的 CodeMirror 视图(没有 → undefined)。 */
-function activeTextView(): EditorView | undefined {
-  const target = activeTabTarget();
-  const view = target && liveEditorViewOf(target.tabId, target.groupId);
-  return view?.dom.isConnected ? view : undefined;
+/** 命令作用的文本视图;tab = 它是编辑器组活动 tab 的视图时的组与 tab(导航记录用;冲突比较两侧 / 搜索编辑器结果没有)。 */
+export interface CommandTextTarget {
+  readonly view: EditorView;
+  readonly tab?: { readonly groupId: string; readonly tabId: string };
+}
+
+/**
+ * 命令作用的文本视图(文本命令与转到行同一规则):触发窗口里获焦的文本编辑器视图,否则编辑器组(可见时)活动 tab 的
+ * CodeMirror 视图;都没有 → undefined。
+ */
+export function commandTextTarget(): CommandTextTarget | undefined {
+  const tab = activeTabTarget();
+  const active = tab && liveEditorViewOf(tab.tabId, tab.groupId);
+  const activeView = active?.dom.isConnected ? active : undefined;
+  const focused = focusedTextView();
+  if (focused && focused !== activeView) return { view: focused };
+  return activeView && tab ? { view: activeView, tab } : undefined;
 }
 
 /** 活动 tab 是 Markdown 编辑 / 预览(Milkdown)→ 查找类命令转给其查找条;其余命令(含替换)静默。 */
@@ -225,7 +237,7 @@ function runInActiveMarkdown(id: string): void {
  * 在 Markdown 编辑 / 预览里转给其查找条(替换不支持,静默)。
  */
 export function runTextCommand(id: string): void {
-  const view = focusedTextView() ?? activeTextView();
+  const view = commandTextTarget()?.view;
   if (!view) {
     runInActiveMarkdown(id);
     return;

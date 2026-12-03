@@ -48,6 +48,7 @@ import { preloadCodeEditorEngine } from '@/panels/Editor/editor-engine-loaders';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
 import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
+import { commandTextTarget } from '@/panels/Editor/editor-text-commands';
 import { normalizeSearchQuery } from '@/lib/search-query';
 import { useGotoLine } from './use-goto-line';
 import { useGotoSymbol } from './use-goto-symbol';
@@ -167,6 +168,12 @@ function QuickOpenBody() {
       }
       return scroll;
     };
+  });
+  // 转到行的目标视图:编辑器组之外获焦的文本视图(冲突比较两侧、搜索编辑器结果)在打开时(首次渲染,Modal 尚未把焦点移进输入框)
+  // 取,此后取不到;编辑器组的活动视图仍在进入 `:` 模式时取(打开时可能尚未挂载)。
+  const [textTargetAtOpen] = useState(() => {
+    const atOpen = commandTextTarget();
+    return () => (atOpen && !atOpen.tab ? atOpen : commandTextTarget());
   });
   const inputAriaLabel = t('quick_open.input_aria');
   const placeholderLabel = t('quick_open.placeholder', {
@@ -342,7 +349,7 @@ function QuickOpenBody() {
 
   // 列表机制(virtualizer / 越界钳制 / 滚动跟随 / 键盘导航 / ARIA)走共享 usePickerList。
   // filtered 仍是逻辑全集(最多 QUICK_OPEN_MAX_FILES),只渲染可视行。
-  const gotoLine = useGotoLine(query, close, scrollBeforeOpen);
+  const gotoLine = useGotoLine(query, close, scrollBeforeOpen, textTargetAtOpen);
   const gotoSymbol = useGotoSymbol(query, selectedIndex, close, scrollBeforeOpen);
   const wsSymbol = useGotoWorkspaceSymbol(query, root, liveResults, !loading && resultsRoot === root);
   const visibleCount = gotoLine.active

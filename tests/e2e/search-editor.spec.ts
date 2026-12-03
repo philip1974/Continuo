@@ -11,6 +11,7 @@ import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { waitForTestHooks } from './helpers/app-ready';
 import { editorTab, editorTabItem } from './helpers/editor';
+import { QUICK_OPEN_SEARCH } from './helpers/palette';
 
 const MAC = process.platform === 'darwin';
 const OPEN_IN_EDITOR = MAC ? 'Meta+Enter' : 'Alt+Enter';
@@ -43,6 +44,13 @@ const resultsSelection = (win: Page) =>
       cmTile: { root: { view: { state: { sliceDoc(a: number, b: number): string; selection: { main: { from: number; to: number } } } } } };
     }).cmTile.root.view;
     return view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to);
+  });
+const resultsCursorLine = (win: Page) =>
+  win.locator(`${SE} .cm-content`).evaluate((el) => {
+    const view = (el as unknown as {
+      cmTile: { root: { view: { state: { doc: { lineAt(p: number): { number: number } }; selection: { main: { head: number } } } } } };
+    }).cmTile.root.view;
+    return view.state.doc.lineAt(view.state.selection.main.head).number;
   });
 /** 结果文本去掉摘要行(按界面语言)与其后的空行。 */
 const resultsBody = async (win: Page) => (await resultsText(win)).replace(/^[^\n]*\n\n/, '');
@@ -103,6 +111,14 @@ test('从搜索视图在编辑器中打开;上下文行;改查询重搜;双击�
     // F4:选中下一个命中(结果获焦)
     await win.keyboard.press('F4');
     await expect.poll(() => resultsSelection(win), { timeout: 5_000 }).toBe('line5');
+
+    // ⌃G 转到行作用于获焦的结果区(第 208 轮 A1:此前目标只看编辑器组的代码编辑器,无作用)
+    await win.keyboard.press('Control+g');
+    await win.keyboard.type('3');
+    await win.keyboard.press('Enter');
+    await expect(win.getByRole('combobox', { name: QUICK_OPEN_SEARCH })).toBeHidden();
+    await expect.poll(() => resultsCursorLine(win), { timeout: 5_000 }).toBe(3);
+    await expect(win.locator(`${SE} .cm-content`)).toBeFocused();
 
     // 双击命中行 → 在本组打开 c.ts 并定位到该行
     await win.locator(`${SE} .cm-line`, { hasText: '  5: line5' }).dblclick();

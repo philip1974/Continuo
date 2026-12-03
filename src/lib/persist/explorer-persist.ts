@@ -1015,7 +1015,7 @@ export async function initExplorerPersistence(
 /**
  * 按文件夹的会话快照(VSCode workspace storage):同一窗口切换 root 前把当前文件夹的状态(此刻 root 外 tab 还没关)送 main
  * 存为快照,并取切到的文件夹的快照;回复到达时 root 仍是它、期间没有更新的切换 → 恢复展开 / 侧栏 / 搜索 / 模式与编辑器 tab
- *(读盘失败的跳过,同启动恢复)。没有快照 → 不动(原有行为)。dock 布局不随同一窗口切换(终端等面板留在窗口里)。
+ *(读盘失败的跳过,同启动恢复)。没有快照 → 不动(原有行为),只清空搜索历史(工作区作用域,VSCode 首次打开为空;查询保留)。dock 布局不随同一窗口切换(终端等面板留在窗口里)。
  * BDD: src/__tests__/workspace-snapshot/
  */
 function wireWorkspaceSnapshots(
@@ -1049,7 +1049,9 @@ function wireWorkspaceSnapshots(
           console.warn('[explorer-persist] switchWorkspace failed', r.code, r.message);
           return;
         }
-        if (to !== null && r.data !== null) await restore(from, to, r.data, gen);
+        if (to === null) return;
+        if (r.data !== null) await restore(from, to, r.data, gen);
+        else if (gen === switchGen && pathEquals(useWorkspaceStore.getState().root ?? '', to)) restoreSearchHistory(undefined);
       })
       .catch((err: unknown) => console.warn('[explorer-persist] switchWorkspace threw', err));
   });
