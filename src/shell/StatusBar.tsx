@@ -264,10 +264,13 @@ const EditorStats = memo(function EditorStats({
  */
 const EditorEncodingItems = memo(function EditorEncodingItems({
   tabId,
+  groupId,
   content,
   encoding,
 }: {
   tabId: string;
+  /** 状态栏所显示的编辑器组:选定后把焦点交回该组里的编辑器(活动组可能在 popout 子窗)。 */
+  groupId: string;
   content: string;
   encoding: TextEncodingId;
 }) {
@@ -295,7 +298,7 @@ const EditorEncodingItems = memo(function EditorEncodingItems({
         type="button"
         data-statusbar-encoding=""
         title={t('statusbar.encoding.tooltip')}
-        onClick={() => openChangeEncoding(tabId)}
+        onClick={() => openChangeEncoding(tabId, groupId)}
         className={itemClass}
       >
         {encodingLabelShort(encoding)}
@@ -305,7 +308,7 @@ const EditorEncodingItems = memo(function EditorEncodingItems({
           type="button"
           data-statusbar-eol=""
           title={t('statusbar.eol.tooltip')}
-          onClick={() => openChangeEol(tabId)}
+          onClick={() => openChangeEol(tabId, groupId)}
           className={itemClass}
         >
           {eol}
@@ -319,7 +322,7 @@ const EditorEncodingItems = memo(function EditorEncodingItems({
  * 缩进项(VSCode status.editor.indentation):「空格: 4」/「制表符长度: 4」,点击打开缩进动作选择器。文档缩进由代码编辑器打开时确定
  *(未确定 —— 如 Markdown 编辑 / 预览模式 —— 不显示)。BDD: src/__tests__/editor-indentation/
  */
-const EditorIndentationItem = memo(function EditorIndentationItem({ tabId }: { tabId: string }) {
+const EditorIndentationItem = memo(function EditorIndentationItem({ tabId, groupId }: { tabId: string; groupId: string }) {
   const t = useT();
   const indent = useTabIndentation(tabId);
   if (!indent) return null;
@@ -329,7 +332,7 @@ const EditorIndentationItem = memo(function EditorIndentationItem({ tabId }: { t
       type="button"
       data-statusbar-indentation=""
       title={t('statusbar.indent.tooltip')}
-      onClick={() => openIndentationPicker(tabId)}
+      onClick={() => openIndentationPicker(tabId, groupId)}
       className={`${STATUS_ITEM_BUTTON_CLASS} @max-lg:hidden`}
     >
       {indent.insertSpaces
@@ -658,11 +661,11 @@ export function StatusBar() {
             {!activeImage && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
               <EditorSelectionItem tabId={activeTabId} groupId={mainGroupId} />
             )}
-            {!activeImage && activeTabId !== null && !activeMilkdown && (
-              <EditorIndentationItem tabId={activeTabId} />
+            {!activeImage && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
+              <EditorIndentationItem tabId={activeTabId} groupId={mainGroupId} />
             )}
-            {!activeImage && activeTabId !== null && activeContent !== undefined && (
-              <EditorEncodingItems tabId={activeTabId} content={activeContent} encoding={activeEncoding} />
+            {!activeImage && activeTabId !== null && activeContent !== undefined && mainGroupId !== null && (
+              <EditorEncodingItems tabId={activeTabId} groupId={mainGroupId} content={activeContent} encoding={activeEncoding} />
             )}
           </>
         ) : null}

@@ -75,7 +75,10 @@
     重新打开丢弃待写编码;输入后撤销回原样不再脏(同 VSCode),待写编码保留到下次保存。此前只弹提示,之后 ⌘S 覆盖写回旧编码(第一百
     三十二轮 B 组)。待写编码不跨重启(runtime only)。表示不了的字符(`FS_UNENCODABLE`)仍只提示、编码不变(VSCode 静默写成 `?`):
     磁盘已被修改在渲染端比对阶段就返回,所选编码未经可编码检查就记成待写 —— 之后按待写编码写遇 `FS_UNENCODABLE`(覆盖确认、⌘S)→
-    丢弃待写编码,脏态按内容重算,之后按磁盘编码保存(此前待写编码留着,⌘S / 自动保存反复失败,第一百三十三轮)。
+    丢弃待写编码,脏态按内容重算,之后按磁盘编码保存(此前待写编码留着,⌘S / 自动保存反复失败,第一百三十三轮)。编码后超过写入
+    上限(`FS_FILE_TOO_LARGE`,上限按编码后字节算,如 UTF-16 约翻倍)同样由所选编码决定,与 `FS_UNENCODABLE` 同样处理:通过编码保存
+    遇它不记待写编码、不置脏,只提示「文件过大」;待写编码在覆盖确认 / ⌘S / 原路径另存为时遇它 → 丢弃(此前记下待写编码并置脏,之后
+    每次保存都失败,第一百七十五轮;`failsForChosenEncoding`)。
 - 更改行尾序列:LF / CRLF,整篇换行统一改写,tab 变脏,保存写回。
   - 进撤销栈、自成一步(VSCode `TextModel.pushEOL` → `EditStack.pushEOL`;`eol-undo.spec.tsx`,第九十八轮审计 B 组):CRLF 文件输入
     `Q` → 改 LF → ⌘Z 恢复 CRLF 且 `Q` 保留 → 再 ⌘Z 撤 `Q`(回到保存时的内容即不脏);⇧⌘Z 依次重做;改完紧接着输入不与之合并。
@@ -89,7 +92,11 @@
 - 焦点(第一百七十四轮 B 组;VSCode `ChangeEOLAction` / `ChangeEncodingAction` 末尾 `activeTextEditorControl.focus()`):选定行尾 /
   通过编码保存 / 通过编码重新打开(脏 tab 在确认后)→ 下一帧把焦点交回该 tab 的编辑器(`focusMountedEditor`;此前从状态栏点开时焦点
   停在状态栏按钮,打字不进编辑器、⌘Z 撤不掉)。行尾选择器取消(Esc / 点遮罩)同样交回编辑器(VSCode `ChangeEOLAction` 不论选没选都
-  focus);编码选择器取消 / 「放弃更改并重新打开」取消 → 焦点还给打开前的元素(VSCode 直接返回)。
+  focus);编码选择器取消 / 「放弃更改并重新打开」取消 → 焦点还给打开前的元素(VSCode 直接返回)。干净 tab 通过编码重新打开选当前
+  编码(不重读)同样交回编辑器(VSCode 末尾无条件 focus;此前提前返回漏了,第一百七十五轮)。
+- 聚焦哪个组(第一百七十五轮):状态栏发起的选择在发起时记下(tab, 状态栏所显示的编辑器组 `useMainWindowEditorGroupId()`),聚焦该组里的
+  编辑器;命令面板发起记下触发窗口的编辑器组(取 tab 的同一组)。此前缺省聚焦活动编辑器组:活动组在 popout 子窗时焦点留在状态栏,或跳到
+  子窗里同一文件的另一份。
 
 ### 跨重启(`encoding-restart.spec.ts`;VSCode `FileEditorInputSerializer` 序列化 `encoding`,恢复时作 `preferredEncoding`)
 - 会话快照(窗口段 `windows[].editor`、按文件夹快照 `workspaceSnapshots[].editor` 同一 schema)可选字段

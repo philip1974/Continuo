@@ -956,7 +956,7 @@ type EditorState = {
   setEncoding: (tabId: string, encoding: TextEncodingId) => void;
   /** 「通过编码保存」没能写成(等覆盖确认):记下 pendingEncoding 并置脏(VSCode updatePreferredEncoding + setDirty(true))。 */
   setPendingEncoding: (tabId: string, encoding: TextEncodingId) => void;
-  /** 待写编码写不成(表示不了内容,FS_UNENCODABLE):丢弃它,编码回到磁盘编码,脏态按内容重算(撤掉 setPendingEncoding 的置脏)。 */
+  /** 待写编码写不成(表示不了内容 FS_UNENCODABLE / 编码后超过写入上限 FS_FILE_TOO_LARGE):丢弃它,编码回到磁盘编码,脏态按内容重算(撤掉 setPendingEncoding 的置脏)。 */
   dropPendingEncoding: (tabId: string) => void;
   /**
    * 存在性结果:文件重新出现 → false;true 只标记脏 tab(自动保存读盘发现已不存在;外部删除确认走 markPathsDeleted)。

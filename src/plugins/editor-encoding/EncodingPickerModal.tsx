@@ -43,7 +43,7 @@ export function EncodingPickerModal() {
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
           setConfirm(null);
-          if (confirm) void runReopen(confirm.tabId, confirm.encoding);
+          if (confirm) void runReopen(confirm.tabId, confirm.encoding, confirm.groupId);
         }}
       />
     </>

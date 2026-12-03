@@ -178,6 +178,13 @@ test('状态栏选 CRLF 后焦点回编辑器:⌘Z 撤销行尾变更、打字�
   await expect
     .poll(() => bytesOf(path.join(workspaceRoot, 'lf.txt')), { timeout: 5_000 })
     .toEqual([...LE_BOM, ...utf16le('one\ntwo\nZ')]);
+
+  // 第一百七十五轮:干净 tab 通过编码重新打开选当前编码(无需重读)同样回编辑器(此前提前返回,焦点留在状态栏按钮)
+  await encodingItem(window).click();
+  await pick(window, 'reopen').click();
+  await pick(window, 'utf16le').click();
+  await expect(pick(window, 'utf16le')).toHaveCount(0);
+  await expect(editor).toBeFocused();
 });
 
 // 第一百七十四轮 B 组:「通过编码保存」遇只读 / 冲突以外的失败(目录被移走)此前所选编码丢弃、tab 不脏、提示无按钮,之后 ⌘S 按旧编码写

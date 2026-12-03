@@ -7,7 +7,8 @@
 //    修改也关:VSCode textFileService.doSaveAsTextFile 同样用源内容替换已开目标模型的内容,不另行提示),
 //    基线 = 写入的内容(写盘期间继续输入仍脏),导航历史里的旧条目改指新路径。原文件不动。
 //    编码沿用 tab 当前的(UTF-16 LE / BE / UTF-8 BOM 带 BOM,GBK 等按该编码;行尾就在内容里,原样写),新路径的 tab 保留这个编码;
-//    文本含该编码表示不了的字符 → FS_UNENCODABLE,不写、tab 不变;选的是原路径且用的是「通过编码保存」待写的编码 → 丢弃待写编码
+//    文本含该编码表示不了的字符 → FS_UNENCODABLE(编码后超过写入上限 → FS_FILE_TOO_LARGE),不写、tab 不变;选的是原路径且用的是
+//    「通过编码保存」待写的编码 → 丢弃待写编码
 //    (同普通保存)。
 // 选同一路径 = 普通保存(跳过磁盘比对)。取消 → data: null,什么都不改。失败 → 原样返回,tab 不变。
 // 图片 tab(content 是 stat 指纹,不是文件内容;见 editor-image holdsImageFingerprint):按字节把原文件复制到选定路径(覆盖已确认的
@@ -27,7 +28,7 @@ import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { recordSavedDiskStat } from './saved-disk-stat';
 import { retargetNavigationHistory } from './navigation-history';
 import { isUntitledPath, suggestedUntitledFileName } from './untitled';
-import { readEncodingOf, saveEncodingOf, withUnencodableEncoding } from './editor-encoding';
+import { failsForChosenEncoding, readEncodingOf, saveEncodingOf, withUnencodableEncoding } from './editor-encoding';
 import { holdsImageFingerprint } from './editor-image';
 import { dismissSaveFailureNotice } from '@/notifications/notify-open-failed';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
@@ -102,10 +103,11 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   // 选的就是原路径(大小写不敏感平台上大小写不同也算)→ 原 tab 不换 id
   const samePath = !isUntitledPath(tabId) && pathEquals(tabId, picked);
   if (!w.ok) {
-    if (w.code !== ERROR_CODES.FS_UNENCODABLE) return w;
-    // 同普通保存(saveFileNow):原路径上待写编码表示不了内容 → 丢弃它,否则之后 ⌘S / 自动保存一直按它写、反复失败;
-    // 失败结果带上尝试写入的编码(提示写出它)
+    if (!failsForChosenEncoding(w.code)) return w;
+    // 同普通保存(saveFileNow):原路径上待写编码表示不了内容 / 编码后超过写入上限 → 丢弃它,否则之后 ⌘S / 自动保存一直按它写、反复失败;
+    // 表示不了时失败结果带上尝试写入的编码(提示写出它)
     if (samePath && tab.pendingEncoding !== undefined) store.getState().dropPendingEncoding(tabId);
+    if (w.code !== ERROR_CODES.FS_UNENCODABLE) return w;
     return withUnencodableEncoding(w, encoding);
   }
   // 写盘期间 tab 被关 → 文件已写好,不再建 tab(VSCode 同:关掉的编辑器不复活)

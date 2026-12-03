@@ -30,16 +30,16 @@ import { editorTabTitle, isUntitledPath } from '@/panels/Editor/untitled';
 import {
   convertLineEndings,
   detectLineEnding,
+  failsForChosenEncoding,
   lineEndingOf,
   saveEncodingOf,
   tabEncodingOf,
   type LineEnding,
 } from '@/panels/Editor/editor-encoding';
-import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { isTextEncodingId, type TextEncodingId } from '../../../electron/shared/text-encoding';
 import { encodingPickItems } from './encoding-picks';
 import { showEncodingPicker as show, useEncodingPickerStore, type EncodingPickRequest } from './store';
-import { acceptIndentationPick } from './indentation-actions';
+import { acceptIndentationPick, pickTargetGroup } from './indentation-actions';
 
 export const CHANGE_ENCODING_COMMAND_ID = 'workbench.action.editor.changeEncoding';
 export const CHANGE_EOL_COMMAND_ID = 'workbench.action.editor.changeEOL';
@@ -54,14 +54,16 @@ function textTab(tabId: string | undefined) {
 /** 更改文件编码(tabId 缺省 = 触发窗口编辑器组的活动 tab;无文本 tab → 无操作)。 */
 // 无标题文件没有磁盘内容可重新读:跳过第一步,直接选「通过编码保存」的编码(VSCode ChangeEncodingAction 对 untitled 同),
 // 选定 = 设成 tab 的编码,首次另存为按它写盘(saveWithEncoding)。
-export function openChangeEncoding(tabId?: string): void {
+// groupId:状态栏传它所显示的编辑器组,选定后把焦点交回该组里的编辑器(见 PickTarget)。
+export function openChangeEncoding(tabId?: string, groupId?: string): void {
   const tab = textTab(tabId);
   if (!tab) return;
+  const target = { tabId: tab.id, groupId: pickTargetGroup(tabId, groupId) };
   if (!isUntitledPath(tab.filePath)) {
-    show({ kind: 'action', tabId: tab.id });
+    show({ kind: 'action', ...target });
     return;
   }
-  const request = { kind: 'save', tabId: tab.id } as const;
+  const request = { kind: 'save', ...target } as const;
   show(request, encodingPickItems(request, { encoding: saveEncodingOf(tab) }).selectedIndex);
 }
 
@@ -74,10 +76,10 @@ export function openReopenWithEncoding(tabId: string): void {
 }
 
 /** 更改行尾序列(同上),选中行落在当前行尾。 */
-export function openChangeEol(tabId?: string): void {
+export function openChangeEol(tabId?: string, groupId?: string): void {
   const tab = textTab(tabId);
   if (!tab) return;
-  const request = { kind: 'eol', tabId: tab.id } as const;
+  const request = { kind: 'eol', tabId: tab.id, groupId: pickTargetGroup(tabId, groupId) } as const;
   show(request, encodingPickItems(request, { eol: lineEndingOf(tab.content) }).selectedIndex);
 }
 
@@ -93,14 +95,14 @@ export function acceptEncodingPick(request: EncodingPickRequest, id: string): vo
     if (id !== 'reopen' && id !== 'save') return;
     const tab = textTab(request.tabId);
     if (!tab) return store.close();
-    const next = { kind: id, tabId: tab.id } as const;
+    const next = { kind: id, tabId: tab.id, groupId: request.groupId } as const;
     store.show(next, encodingPickItems(next, { encoding: saveEncodingOf(tab) }).selectedIndex);
     return;
   }
   store.close();
   if (request.kind === 'eol') {
     if (id === 'LF' || id === 'CRLF') changeLineEnding(request.tabId, id);
-    focusMountedEditor(request.tabId);
+    focusMountedEditor(request.tabId, request.groupId);
     return;
   }
   if (!isTextEncodingId(id)) return;
@@ -109,7 +111,7 @@ export function acceptEncodingPick(request: EncodingPickRequest, id: string): vo
     return;
   }
   if (request.kind === 'save') {
-    focusMountedEditor(request.tabId);
+    focusMountedEditor(request.tabId, request.groupId);
     void saveWithEncoding(request.tabId, id);
     return;
   }
@@ -118,31 +120,34 @@ export function acceptEncodingPick(request: EncodingPickRequest, id: string): vo
   const tab = textTab(request.tabId);
   if (!tab) return;
   if (!tab.dirty) {
-    // 编码没变且没有未保存的修改 → 无事可做(VSCode isNewEncoding:与 preferredEncoding ?? contentEncoding 比,即含待写编码;
-    // 有待写编码时选磁盘编码 = 换编码,重读并丢弃待写编码)
-    if (id === saveEncodingOf(tab)) return;
-    void runReopen(tab.id, id);
+    // 编码没变且没有未保存的修改 → 不重读(VSCode isNewEncoding:与 preferredEncoding ?? contentEncoding 比,即含待写编码;
+    // 有待写编码时选磁盘编码 = 换编码,重读并丢弃待写编码),焦点照样交回编辑器(VSCode ChangeEncodingAction 末尾无条件 focus)
+    if (id === saveEncodingOf(tab)) return focusMountedEditor(tab.id, request.groupId);
+    void runReopen(tab.id, id, request.groupId);
     return;
   }
-  store.setConfirmReopen({ tabId: tab.id, encoding: id });
+  store.setConfirmReopen({ tabId: tab.id, groupId: request.groupId, encoding: id });
 }
 
 /**
- * 选择器取消(Esc / 点遮罩)。行尾选择器取消同样把焦点交给编辑器(VSCode ChangeEOLAction 无论选没选都 focus);
- * 编码 / 缩进取消 → 只关闭,焦点由选择器还给打开前的元素(VSCode ChangeEncodingAction 取消直接返回)。
+ * 选择器取消(Esc / 点遮罩)。行尾选择器取消同样把焦点交给编辑器(VSCode ChangeEOLAction 无论选没选都 focus);由状态栏缩进项
+ * 第一步进入的缩进宽度选择取消 → 同样交给编辑器(VSCode showIndentationPicker 选动作时已先 focus 编辑器,宽度选择关闭把焦点还给它);
+ * 编码 / 缩进第一步取消 → 只关闭,焦点由选择器还给打开前的元素(VSCode ChangeEncodingAction 取消直接返回)。
  */
 export function dismissEncodingPick(): void {
   const store = useEncodingPickerStore.getState();
   const request = store.request;
   store.close();
-  if (request?.kind === 'eol') focusMountedEditor(request.tabId);
+  if (request?.kind === 'eol' || (request?.kind === 'indent-size' && request.fromIndentPicker === true)) {
+    focusMountedEditor(request.tabId, request.groupId);
+  }
 }
 
-/** 「放弃更改并重新打开」确认后:按所选编码重读(未保存的修改丢弃)。 */
-export async function runReopen(tabId: string, encoding: TextEncodingId): Promise<void> {
+/** 「放弃更改并重新打开」确认后:按所选编码重读(未保存的修改丢弃);焦点交回 groupId 组(缺省活动组)里的编辑器。 */
+export async function runReopen(tabId: string, encoding: TextEncodingId, groupId?: string): Promise<void> {
   const tab = textTab(tabId);
   if (!tab) return;
-  focusMountedEditor(tab.id);
+  focusMountedEditor(tab.id, groupId);
   const r = await reopenWithEncoding(tabId, encoding, editorFileDeps);
   if (r.ok) return;
   notify.error(fileFailureText(t('encoding_picker.reopen_failed'), editorTabTitle(tab.filePath), r), { code: r.code });
@@ -161,8 +166,9 @@ async function saveWithEncoding(tabId: string, encoding: TextEncodingId): Promis
   if (r.ok) return;
   // 写失败(写保护 / 磁盘已被外部修改 / 目录被删 / 无权限 / IO …):照 VSCode setEncodingInternal(Encode)—— 先把所选编码记为 tab 的
   // 编码(待写)并置脏,再走与 ⌘S 相同的保存流程(覆盖确认;一般写入错误提示附「另存为… / 重试」,重试按所选编码写);覆盖、之后的
-  // ⌘S / 自动保存 / 另存为都按所选编码写(此前只弹提示,之后 ⌘S 写回旧编码)。表示不了的字符除外(不记待写,只提示 —— 登记差异)。
-  if (r.code !== ERROR_CODES.FS_UNENCODABLE) {
+  // ⌘S / 自动保存 / 另存为都按所选编码写(此前只弹提示,之后 ⌘S 写回旧编码)。由所选编码决定的失败除外(不记待写,只提示):表示不了
+  // 的字符(登记差异)、编码后超过写入上限(FS_FILE_TOO_LARGE,按编码后字节算,如 UTF-16 约翻倍;记下待写编码则之后每次保存都失败)。
+  if (!failsForChosenEncoding(r.code)) {
     if (findEditorFileTabById(useEditorStore.getState().tabs, tabId)) {
       useEditorStore.getState().setPendingEncoding(tabId, encoding);
       if (await saveTabWithPrompts(tabId)) return;

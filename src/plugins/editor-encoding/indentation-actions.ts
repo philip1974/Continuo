@@ -11,6 +11,7 @@ import { useEditorStore } from '@/stores/editor.store';
 import { activeGroupTab, showsImagePreviewInCommandGroup } from '@/panels/Editor/editor-commands';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { focusMountedEditor } from '@/panels/Editor/editor-focus-registry';
+import { visibleCommandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
 import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry';
 import {
   convertIndentationText,
@@ -22,7 +23,7 @@ import {
   type IndentOptions,
 } from '@/panels/Editor/editor-indentation';
 import { encodingPickItems } from './encoding-picks';
-import { showEncodingPicker as show, useEncodingPickerStore } from './store';
+import { showEncodingPicker as show, useEncodingPickerStore, type EncodingPickRequest } from './store';
 
 export const INDENT_USING_SPACES_COMMAND_ID = 'editor.action.indentUsingSpaces';
 export const INDENT_USING_TABS_COMMAND_ID = 'editor.action.indentUsingTabs';
@@ -36,22 +37,36 @@ function textTab(tabId: string | undefined) {
   return tab && !showsImagePreviewInCommandGroup(tab) ? tab : null;
 }
 
+/**
+ * 选择器选定后交回焦点的编辑器组(见 PickTarget):给了组用它(状态栏 = 它所显示的组);命令(tabId 缺省)= 触发窗口的编辑器组
+ *(activeGroupTab 取 tab 的同一组);给了 tabId 没给组 → undefined(聚焦时的活动组)。
+ */
+export function pickTargetGroup(tabId: string | undefined, groupId: string | undefined): string | undefined {
+  return groupId ?? (tabId === undefined ? visibleCommandEditorGroupId() : undefined);
+}
+
 function indentationOf(tab: { readonly id: string; readonly filePath: string; readonly content: string }): IndentOptions {
   return ensureTabIndentation(tab.id, tab.filePath, tab.content);
 }
 
-/** 状态栏缩进项:动作列表。 */
-export function openIndentationPicker(tabId?: string): void {
+/** 状态栏缩进项:动作列表(groupId = 状态栏所显示的组)。 */
+export function openIndentationPicker(tabId?: string, groupId?: string): void {
   const tab = textTab(tabId);
   if (!tab) return;
-  show({ kind: 'indent', tabId: tab.id });
+  show({ kind: 'indent', tabId: tab.id, groupId: pickTargetGroup(tabId, groupId) });
 }
 
-/** 使用空格 / Tab 缩进:选宽度(初始选中当前宽度)。 */
-export function openIndentSizePicker(insertSpaces: boolean, tabId?: string): void {
+/** 使用空格 / Tab 缩进:选宽度(初始选中当前宽度)。fromIndentPicker = 由状态栏缩进项第一步进入(取消时焦点回编辑器)。 */
+export function openIndentSizePicker(insertSpaces: boolean, tabId?: string, groupId?: string, fromIndentPicker?: boolean): void {
   const tab = textTab(tabId);
   if (!tab) return;
-  const request = { kind: 'indent-size', tabId: tab.id, insertSpaces } as const;
+  const request = {
+    kind: 'indent-size',
+    tabId: tab.id,
+    groupId: pickTargetGroup(tabId, groupId),
+    insertSpaces,
+    ...(fromIndentPicker === true && { fromIndentPicker }),
+  } as const;
   const current = indentationOf(tab);
   show(
     request,
@@ -100,7 +115,7 @@ function* docLines(view: EditorView): Generator<{ from: number; text: string }> 
 
 /** 缩进选择器里确定了一项;应用后把焦点交回编辑器(VSCode showIndentationPicker 每项 run 先 activeTextEditorControl.focus())。 */
 export function acceptIndentationPick(
-  request: { readonly kind: 'indent'; readonly tabId: string } | { readonly kind: 'indent-size'; readonly tabId: string; readonly insertSpaces: boolean },
+  request: Extract<EncodingPickRequest, { readonly kind: 'indent' | 'indent-size' }>,
   id: string,
 ): void {
   const store = useEncodingPickerStore.getState();
@@ -110,26 +125,26 @@ export function acceptIndentationPick(
     if (!Number.isInteger(size) || size < 1 || size > 8) return;
     if (!textTab(request.tabId)) return;
     setTabIndentation(request.tabId, { tabSize: size, insertSpaces: request.insertSpaces });
-    focusMountedEditor(request.tabId);
+    focusMountedEditor(request.tabId, request.groupId);
     return;
   }
   switch (id) {
     case INDENT_USING_SPACES_COMMAND_ID:
-      return openIndentSizePicker(true, request.tabId);
+      return openIndentSizePicker(true, request.tabId, request.groupId, true);
     case INDENT_USING_TABS_COMMAND_ID:
-      return openIndentSizePicker(false, request.tabId);
+      return openIndentSizePicker(false, request.tabId, request.groupId, true);
     case DETECT_INDENTATION_COMMAND_ID:
       store.close();
       detectIndentation(request.tabId);
-      return focusMountedEditor(request.tabId);
+      return focusMountedEditor(request.tabId, request.groupId);
     case INDENTATION_TO_SPACES_COMMAND_ID:
       store.close();
       convertIndentation(true, request.tabId);
-      return focusMountedEditor(request.tabId);
+      return focusMountedEditor(request.tabId, request.groupId);
     case INDENTATION_TO_TABS_COMMAND_ID:
       store.close();
       convertIndentation(false, request.tabId);
-      return focusMountedEditor(request.tabId);
+      return focusMountedEditor(request.tabId, request.groupId);
   }
 }
 

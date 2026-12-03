@@ -62,7 +62,9 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
   - 转换:整篇行首缩进转换(转空格 = 每个 tab 换成宽度个空格;转 tab = 每宽度个空格换成 tab,余下的空格保留),**一次撤销撤回**;
     之后文档改用空格 / tab,宽度不变。
   - 选定宽度 / 检测 / 转换后下一帧把焦点交回该 tab 的编辑器(VSCode `showIndentationPicker` 每项 run 先
-    `activeTextEditorControl.focus()`;此前焦点停在状态栏按钮,第一百七十四轮 B 组);取消 → 焦点还给打开前的元素。
+    `activeTextEditorControl.focus()`;此前焦点停在状态栏按钮,第一百七十四轮 B 组);聚焦状态栏所显示的编辑器组里的编辑器(发起时记下,
+    活动组在 popout 子窗时不跳过去,第一百七十五轮)。取消:第一步取消 / 命令面板直接打开的宽度选择取消 → 焦点还给打开前的元素;由第一步
+   「使用空格 / Tab 缩进」进入的宽度选择取消 → 交回编辑器(VSCode 选动作时先 focus 编辑器再开宽度选择,此前回到状态栏按钮,第一百七十五轮)。
 
 ### 命令(命令面板,无默认键;id / 英文标题同 VSCode)
 `editor.action.indentUsingSpaces`「Indent Using Spaces」、`editor.action.indentUsingTabs`「Indent Using Tabs」、

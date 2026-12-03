@@ -12,6 +12,14 @@ export function withUnencodableEncoding(r: IpcFail, encoding: TextEncodingId): I
   return { ...r, details: { ...r.details, encoding } };
 }
 
+/**
+ * 写入失败由所写编码决定(换个编码可能写得成):表示不了的字符(FS_UNENCODABLE)、编码后超过写入上限(FS_FILE_TOO_LARGE,上限按编码后
+ * 字节算)。「通过编码保存」遇它们不记待写编码、只提示;待写编码写时遇它们即丢弃(否则之后 ⌘S / 自动保存一直按它写、反复失败)。
+ */
+export function failsForChosenEncoding(code: string): boolean {
+  return code === ERROR_CODES.FS_UNENCODABLE || code === ERROR_CODES.FS_FILE_TOO_LARGE;
+}
+
 /** tab 的磁盘编码(缺省 utf8)。 */
 export function tabEncodingOf(tab: Pick<EditorTab, 'encoding'>): TextEncodingId {
   return tab.encoding ?? 'utf8';

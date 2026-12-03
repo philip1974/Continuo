@@ -20,6 +20,8 @@ import {
   acceptEncodingPick,
   changeLineEnding,
   dismissEncodingPick,
+  openChangeEncoding,
+  openChangeEol,
   runReopen,
 } from '../../plugins/editor-encoding/encoding-actions';
 import { registerEditorFocus } from '../../panels/Editor/editor-focus-registry';
@@ -328,6 +330,49 @@ describe('选定后焦点交回编辑器', () => {
     expect(focus).toHaveBeenCalledTimes(2);
   });
 
+  // 第一百七十五轮:干净 tab 选当前编码(无需重读)提前返回、漏了聚焦(VSCode ChangeEncodingAction 末尾无条件 focus)
+  it('干净 tab 通过编码重新打开选当前编码 → 不重读,同样聚焦编辑器', async () => {
+    fs.readFile.mockClear();
+    acceptEncodingPick({ kind: 'reopen', tabId: '/w/a.txt' }, 'utf8');
+    await nextFrame();
+    expect(fs.readFile).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  // 第一百七十五轮:聚焦缺省用活动编辑器组;活动组在 popout 子窗时,主窗状态栏发起的选择把焦点给了子窗里同一文件的那份(或焦点留在
+  // 状态栏)。状态栏发起 → 聚焦状态栏所显示的组(发起时记下)。
+  it('状态栏发起(带所显示的组):活动组在 popout 子窗、那里也开着同一文件 → 仍聚焦状态栏所显示的组', async () => {
+    const shown = useEditorStore.getState().activeGroupId;
+    const popoutFocus = vi.fn<() => void>();
+    const unregisterPopout = registerEditorFocus('/w/a.txt', popoutFocus, 'editor:2');
+    useEditorStore.setState({ activeGroupId: 'editor:2' });
+    try {
+      openChangeEol('/w/a.txt', shown);
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, 'CRLF');
+      await nextFrame();
+      openChangeEol('/w/a.txt', shown);
+      dismissEncodingPick();
+      await nextFrame();
+      openChangeEncoding('/w/a.txt', shown);
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, 'save');
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, 'utf16le');
+      await vi.waitFor(() => expect(tabOf('/w/a.txt').encoding).toBe('utf16le'));
+      await nextFrame();
+      openChangeEncoding('/w/a.txt', shown);
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, 'reopen');
+      useEditorStore.getState().updateContent('/w/a.txt', 'edited');
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, 'iso88591');
+      const confirm = useEncodingPickerStore.getState().confirmReopen!;
+      await runReopen(confirm.tabId, confirm.encoding, confirm.groupId);
+      await nextFrame();
+      expect(focus).toHaveBeenCalledTimes(4);
+      expect(popoutFocus).not.toHaveBeenCalled();
+    } finally {
+      useEditorStore.setState({ activeGroupId: shown });
+      unregisterPopout();
+    }
+  });
+
   it('脏 tab 通过编码重新打开:确认后才聚焦(取消确认不动焦点,VSCode 同)', async () => {
     useEditorStore.getState().updateContent('/w/a.txt', 'edited');
     acceptEncodingPick({ kind: 'reopen', tabId: '/w/a.txt' }, 'iso88591');
@@ -372,6 +417,54 @@ describe('通过编码保存遇写保护 / 磁盘已被修改 / 其它写入失�
       expect(fs.writeFile).toHaveBeenLastCalledWith('/w/a.txt', 'hi', { overwriteReadonly: true, encoding: 'utf16le' });
       expect(tabOf('/w/a.txt')).toMatchObject({ encoding: 'utf16le', encodingPinned: true, dirty: false });
       expect(tabOf('/w/a.txt').pendingEncoding).toBeUndefined();
+    },
+  );
+
+  // 第一百七十五轮:写入上限按编码后字节算(UTF-16 约翻倍),FS_FILE_TOO_LARGE 由所选编码决定;此前同其它写入失败记下待写编码并置脏,
+  // 之后每次 ⌘S / 自动保存都按它写、反复失败。同表示不了的字符:不记待写编码、不置脏,只提示(保存失败提示「文件过大」)。
+  it('FS_FILE_TOO_LARGE → 不记待写编码、不置脏、不交给保存流程,只提示;之后按磁盘编码保存', async () => {
+    disk.set('/w/a.txt', { text: 'hi', encoding: 'utf8', autoDetectable: true });
+    await openFileByPath('/w/a.txt', deps);
+    fs.writeFile.mockImplementationOnce(async () => ({ ok: false as const, code: 'FS_FILE_TOO_LARGE', message: 'x' }));
+    const saveTabForSaveAll = vi.fn(async () => true);
+    const unregister = registerEditorPanelActions({ saveTabForSaveAll } as unknown as EditorPanelActions);
+    const err = vi.spyOn(notify, 'error').mockImplementation(() => {});
+    try {
+      acceptEncodingPick({ kind: 'save', tabId: '/w/a.txt' }, 'utf16le');
+      await vi.waitFor(() => expect(err).toHaveBeenCalled());
+    } finally {
+      unregister();
+    }
+    expect(saveTabForSaveAll).not.toHaveBeenCalled();
+    expect(err.mock.calls[0]![1]).toMatchObject({ code: 'FS_FILE_TOO_LARGE' });
+    expect(tabOf('/w/a.txt').pendingEncoding).toBeUndefined();
+    expect(tabOf('/w/a.txt')).toMatchObject({ dirty: false, content: 'hi' });
+    fs.writeFile.mockClear();
+    expect((await saveFile('/w/a.txt', deps, { force: true })).ok).toBe(true);
+    expect(fs.writeFile).toHaveBeenLastCalledWith('/w/a.txt', 'hi');
+  });
+
+  // 同族兄弟入口:磁盘已被修改时记下的待写编码,覆盖写 / 原路径另存为遇 FS_FILE_TOO_LARGE → 同 FS_UNENCODABLE 丢弃待写编码
+  it.each(['overwrite', 'save-as'] as const)(
+    '待写编码写时遇 FS_FILE_TOO_LARGE(%s)→ 丢弃待写编码、不再脏',
+    async (via) => {
+      disk.set('/w/a.txt', { text: 'hi', encoding: 'utf8', autoDetectable: true });
+      await openFileByPath('/w/a.txt', deps);
+      useEditorStore.getState().setPendingEncoding('/w/a.txt', 'utf16le');
+      expect(tabOf('/w/a.txt')).toMatchObject({ pendingEncoding: 'utf16le', dirty: true });
+      fs.writeFile.mockImplementationOnce(async () => ({ ok: false as const, code: 'FS_FILE_TOO_LARGE', message: 'x' }));
+      const r =
+        via === 'overwrite'
+          ? await saveFile('/w/a.txt', deps, { force: true })
+          : await saveTabAs('/w/a.txt', {
+              showSaveDialog: async () => ({ ok: true, data: '/w/a.txt' }),
+              writeFile: fs.writeFile,
+              copyFile: async () => ({ ok: true, data: undefined }),
+              readFile: async () => ({ ok: false, code: 'FS_IO', message: 'unused' }),
+            });
+      expect(r).toMatchObject({ ok: false, code: 'FS_FILE_TOO_LARGE' });
+      expect(tabOf('/w/a.txt').pendingEncoding).toBeUndefined();
+      expect(tabOf('/w/a.txt').dirty).toBe(false);
     },
   );
 

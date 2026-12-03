@@ -38,6 +38,7 @@ import { isUntitledPath } from '../../../electron/shared/untitled';
 import { isEditorPreviewEnabled } from './editor-preview';
 import {
   UNDECODABLE_READ_CODES,
+  failsForChosenEncoding,
   readEncodingOf,
   readOptionsForTab,
   saveEncodingOf,
@@ -485,9 +486,11 @@ async function saveFileNow(
   }
   if (!r.ok) {
     // 待写编码(「通过编码保存」遇磁盘已被修改时在渲染端比对阶段就记下,未经主进程的可编码检查)表示不了内容 → 丢弃它:表示不了的字符
-    // 只提示、编码不变(登记差异);否则之后 ⌘S / 自动保存一直按它写、反复失败。BDD: src/__tests__/editor-text-encoding/
-    if (r.code !== ERROR_CODES.FS_UNENCODABLE) return r;
+    // 只提示、编码不变(登记差异);否则之后 ⌘S / 自动保存一直按它写、反复失败。编码后超过写入上限(FS_FILE_TOO_LARGE)同样由所选编码
+    // 决定,同样丢弃。BDD: src/__tests__/editor-text-encoding/
+    if (!failsForChosenEncoding(r.code)) return r;
     if (opts?.encoding === undefined && tab.pendingEncoding !== undefined) store.getState().dropPendingEncoding(tabId);
+    if (r.code !== ERROR_CODES.FS_UNENCODABLE) return r;
     // 带上尝试写入的编码:提示写出它(待写编码已丢弃时状态栏回到磁盘编码,见 saveFailureReason)
     return withUnencodableEncoding(r, encoding);
   }

@@ -95,6 +95,15 @@ test('状态栏切换缩进、转换缩进(一次撤销撤回;命令面板同名
   await pick(window, '4').click();
   await expect(indentItem(window)).toHaveText(TABS(4));
 
+  // 第一百七十五轮:由第一步进入的宽度选择按 Esc → 焦点回编辑器(VSCode 选动作时先 focus 编辑器再开宽度选择;此前回到状态栏按钮)
+  await indentItem(window).click();
+  await pick(window, 'editor.action.indentUsingSpaces').click();
+  await expect(pick(window, '2')).toBeVisible();
+  await window.keyboard.press('Escape');
+  await expect(pick(window, '2')).toHaveCount(0);
+  await expect(window.locator('.cm-content').first()).toBeFocused();
+  await expect(indentItem(window)).toHaveText(TABS(4));
+
   // 将缩进转换为空格(命令面板):整篇行首 tab → 4 空格;先转成 tab 再转回
   await indentItem(window).click();
   await pick(window, 'editor.action.indentationToTabs').click();

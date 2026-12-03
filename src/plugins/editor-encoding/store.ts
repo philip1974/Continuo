@@ -10,23 +10,35 @@ import { useThemePickerStore } from '@/plugins/theme-picker/store';
 import { useLocalePickerStore } from '@/plugins/locale-picker/store';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 
+/**
+ * 作用的 tab 与发起时它所在的编辑器组(状态栏 = 状态栏所显示的组;命令 = 触发窗口的编辑器组):选定后把焦点交回该组里这个 tab 的
+ * 编辑器。缺省 groupId → 聚焦时的活动编辑器组(活动组可能在 popout 子窗,与主窗状态栏显示的组不同)。
+ */
+export interface PickTarget {
+  readonly tabId: string;
+  readonly groupId?: string;
+}
+
 export type EncodingPickRequest =
   /** 第一步:通过编码重新打开 / 通过编码保存(VSCode pickAction)。 */
-  | { readonly kind: 'action'; readonly tabId: string }
-  | { readonly kind: 'reopen'; readonly tabId: string }
-  | { readonly kind: 'save'; readonly tabId: string }
+  | ({ readonly kind: 'action' } & PickTarget)
+  | ({ readonly kind: 'reopen' } & PickTarget)
+  | ({ readonly kind: 'save' } & PickTarget)
   /** 打开非 UTF-8 文件失败(FS_UNKNOWN_ENCODING):选编码后按它打开(open 负责打开与失败提示)。 */
   | { readonly kind: 'open'; readonly name: string; readonly open: (encoding: TextEncodingId) => unknown }
-  | { readonly kind: 'eol'; readonly tabId: string }
+  | ({ readonly kind: 'eol' } & PickTarget)
   /** 状态栏缩进项:使用空格缩进 / 使用 Tab 缩进 / 从内容中检测缩进方式 / 转换缩进(VSCode showIndentationPicker)。 */
-  | { readonly kind: 'indent'; readonly tabId: string }
-  /** 选缩进宽度 1..8(VSCode ChangeIndentationSizeAction;insertSpaces = 选定后用空格还是 tab)。 */
-  | { readonly kind: 'indent-size'; readonly tabId: string; readonly insertSpaces: boolean };
+  | ({ readonly kind: 'indent' } & PickTarget)
+  /**
+   * 选缩进宽度 1..8(VSCode ChangeIndentationSizeAction;insertSpaces = 选定后用空格还是 tab)。fromIndentPicker = 由状态栏缩进项
+   * 第一步进入(VSCode showIndentationPicker 先 focus 编辑器再开宽度选择,取消时焦点回编辑器)。
+   */
+  | ({ readonly kind: 'indent-size'; readonly insertSpaces: boolean; readonly fromIndentPicker?: boolean } & PickTarget);
 
 export interface EncodingPickerState extends PickerSlice {
   readonly request: EncodingPickRequest | null;
   /** 脏 tab「通过编码重新打开」的确认(VSCode reopenWithEncodingWarning)。 */
-  readonly confirmReopen: { readonly tabId: string; readonly encoding: TextEncodingId } | null;
+  readonly confirmReopen: (PickTarget & { readonly encoding: TextEncodingId }) | null;
   /** 打开选择器(或在打开着时换到下一步),query / 选中行重置。 */
   readonly show: (request: EncodingPickRequest, selectedIndex?: number) => void;
   readonly setConfirmReopen: (v: EncodingPickerState['confirmReopen']) => void;

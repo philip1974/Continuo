@@ -13,13 +13,15 @@ import { createTab, useEditorStore, type EditorTab } from '../../stores/editor.s
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
-import { acceptEncodingPick } from '../../plugins/editor-encoding/encoding-actions';
+import { acceptEncodingPick, dismissEncodingPick } from '../../plugins/editor-encoding/encoding-actions';
 import { registerEditorFocus } from '../../panels/Editor/editor-focus-registry';
 import { encodingPickItems } from '../../plugins/editor-encoding/encoding-picks';
 import {
   convertIndentation,
   detectIndentation,
   indentationCommandSpecs,
+  openIndentationPicker,
+  openIndentSizePicker,
 } from '../../plugins/editor-encoding/indentation-actions';
 import {
   convertIndentationText,
@@ -115,7 +117,8 @@ describe('状态栏缩进项', () => {
     const { container } = render(<StatusBar />);
     act(() => fireEvent.click(indentItem(container)!));
     const req = useEncodingPickerStore.getState().request!;
-    expect(req).toEqual({ kind: 'indent', tabId: '/w/a.py' });
+    // 记下状态栏所显示的组(选定后聚焦该组里的编辑器,第一百七十五轮)
+    expect(req).toEqual({ kind: 'indent', tabId: '/w/a.py', groupId: useEditorStore.getState().activeGroupId });
     expect(encodingPickItems(req).items.map((i) => i.id)).toEqual([
       'editor.action.indentUsingSpaces',
       'editor.action.indentUsingTabs',
@@ -158,6 +161,62 @@ describe('状态栏缩进项', () => {
       expect(focus).toHaveBeenCalledTimes(3);
     } finally {
       unregister();
+    }
+  });
+
+  // 第一百七十五轮:VSCode showIndentationPicker 选「使用空格 / Tab 缩进」时先 focus 编辑器再开宽度选择,宽度选择取消焦点回编辑器;
+  // 此前取消焦点回状态栏按钮。第一步取消 / 命令面板直接打开的宽度选择取消 → 焦点还给打开前的元素(不聚焦)。
+  it('由第一步进入的宽度选择取消 → 聚焦编辑器;第一步取消 / 命令直接打开的宽度选择取消 → 不聚焦', async () => {
+    const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    setTab({ filePath: '/w/a.py', content: 'x' });
+    setTabIndentation('/w/a.py', { tabSize: 4, insertSpaces: false });
+    const focus = vi.fn();
+    const unregister = registerEditorFocus('/w/a.py', focus, useEditorStore.getState().activeGroupId);
+    try {
+      openIndentationPicker('/w/a.py');
+      dismissEncodingPick();
+      await nextFrame();
+      openIndentSizePicker(true, '/w/a.py');
+      dismissEncodingPick();
+      await nextFrame();
+      expect(focus).not.toHaveBeenCalled();
+      openIndentationPicker('/w/a.py');
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, 'editor.action.indentUsingTabs');
+      expect(useEncodingPickerStore.getState().request?.kind).toBe('indent-size');
+      dismissEncodingPick();
+      expect(useEncodingPickerStore.getState().isOpen).toBe(false);
+      await nextFrame();
+      expect(focus).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
+  });
+
+  // 第一百七十五轮:状态栏发起的选择聚焦状态栏所显示的组(活动组可能在 popout 子窗,那里也开着同一文件)
+  it('状态栏发起(带所显示的组):活动组在别处时选定后仍聚焦状态栏所显示的组', async () => {
+    const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    setTab({ filePath: '/w/a.py', content: 'x' });
+    setTabIndentation('/w/a.py', { tabSize: 4, insertSpaces: false });
+    const shown = useEditorStore.getState().activeGroupId;
+    const focus = vi.fn();
+    const popoutFocus = vi.fn();
+    const unregister = registerEditorFocus('/w/a.py', focus, shown);
+    const unregisterPopout = registerEditorFocus('/w/a.py', popoutFocus, 'editor:2');
+    useEditorStore.setState({ activeGroupId: 'editor:2' });
+    try {
+      openIndentationPicker('/w/a.py', shown);
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, 'editor.action.detectIndentation');
+      await nextFrame();
+      openIndentationPicker('/w/a.py', shown);
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, 'editor.action.indentUsingSpaces');
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, '2');
+      await nextFrame();
+      expect(focus).toHaveBeenCalledTimes(2);
+      expect(popoutFocus).not.toHaveBeenCalled();
+    } finally {
+      useEditorStore.setState({ activeGroupId: shown });
+      unregister();
+      unregisterPopout();
     }
   });
 
