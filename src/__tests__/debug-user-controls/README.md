@@ -27,7 +27,9 @@
   发给 main 之前播,同 VSCode)(`breakpoint-gutter.spec.tsx`)。只播真实改变了用户断点的点击(VSCode 播报跟随 model 真实增删):
   有会话时该行的用户断点被 adapter 校正到别的行(红点不在请求行)再点请求行 → 该行已是用户断点,不改变,不播(仍发给 main,
   照常重新同步到会话;不当作删除 —— VSCode 按显示行找断点,该行没有断点即新增,不会删掉校正走的那条);用户断点已达
-  `DEBUG_USER_BREAKPOINTS_MAX`(1000)时新增被 main 拒绝(错误提示),不播「已添加」。
+  `DEBUG_USER_BREAKPOINTS_MAX`(1000)时新增被 main 拒绝(错误提示),不播「已添加」。「该行已是用户断点」与 main 去重同一口径:
+  按规范化后的同一路径比较(main / renderer 共用 `electron/shared/normalize-source-path.ts`),不认 tab 的真实路径 —— 符号链接
+  tab 与真实路径 tab 的用户断点各记各的,另一侧已有该行用户断点时点击仍是新增、照常播「已添加」(第 182 轮 A1)。
 - 断点 gutter 标记:断点红点、当前执行行黄箭头;**同一行两者都有 → 组合标记**(箭头里嵌红点,VSCode
   `codicon-debug-breakpoint.codicon-debug-stackframe` 的箭头 + 内嵌圆点),红点不被箭头盖住。各标记带 `title` / `aria-label`
   (断点 / 当前执行行 / 断点，当前执行行;三语)。颜色取 `--color-debug-breakpoint` / `--color-debug-exec-marker`(light / dark 都有值)。

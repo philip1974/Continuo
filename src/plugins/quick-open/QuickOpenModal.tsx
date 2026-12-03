@@ -22,6 +22,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
+import type { EditorView } from '@codemirror/view';
+import type { StateEffect } from '@codemirror/state';
 import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
@@ -153,6 +155,19 @@ function QuickOpenBody() {
   const useIgnoreFiles = useSettingValue(SEARCH_USE_IGNORE_FILES.id, SEARCH_USE_IGNORE_FILES.default);
   // 重试令牌:walk 失败后用户点"重试"递增 → 重跑 effect。
   const [reloadToken, setReloadToken] = useState(0);
+  // 本次打开期间各编辑器视图「打开前」的滚动位置(每个视图首次取时记下):`@` / `:` 共用,任一模式取消都回到它
+  //(VSCode 同:取消回到打开前的视图状态;不能在切换模式时重新取 —— 上一模式的恢复滚动尚未落地)。body 只在打开时挂载。
+  const [scrollBeforeOpen] = useState(() => {
+    const scrolls = new Map<EditorView, StateEffect<unknown>>();
+    return (view: EditorView): StateEffect<unknown> => {
+      let scroll = scrolls.get(view);
+      if (scroll === undefined) {
+        scroll = view.scrollSnapshot();
+        scrolls.set(view, scroll);
+      }
+      return scroll;
+    };
+  });
   const inputAriaLabel = t('quick_open.input_aria');
   const placeholderLabel = t('quick_open.placeholder', {
     shortcut: QUICK_OPEN_SHORTCUT_LABEL,
@@ -326,8 +341,8 @@ function QuickOpenBody() {
 
   // 列表机制(virtualizer / 越界钳制 / 滚动跟随 / 键盘导航 / ARIA)走共享 usePickerList。
   // filtered 仍是逻辑全集(最多 QUICK_OPEN_MAX_FILES),只渲染可视行。
-  const gotoLine = useGotoLine(query, close);
-  const gotoSymbol = useGotoSymbol(query, selectedIndex, close);
+  const gotoLine = useGotoLine(query, close, scrollBeforeOpen);
+  const gotoSymbol = useGotoSymbol(query, selectedIndex, close, scrollBeforeOpen);
   const wsSymbol = useGotoWorkspaceSymbol(query, root, liveResults, !loading && resultsRoot === root);
   const visibleCount = gotoLine.active
     ? gotoLine.canAccept

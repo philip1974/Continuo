@@ -16,7 +16,12 @@ import { useT } from '@/i18n';
 import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
 import { commandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
 import { navigationSelectionOf, notifyEditorSelection } from '@/panels/Editor/navigation-history';
-import { clearEditorPreview, loadScrollToLine, previewEditorLine } from '@/panels/Editor/markdown-symbol-navigation';
+import {
+  clearEditorPreview,
+  loadScrollToLine,
+  previewEditorLine,
+  type ScrollSnapshotOf,
+} from '@/panels/Editor/markdown-symbol-navigation';
 import { clampGotoLine, isGotoLineQuery, parseGotoLineQuery } from './goto-line';
 
 interface GotoTarget {
@@ -29,15 +34,17 @@ interface GotoTarget {
 }
 
 /** 触发窗口的编辑器组里活动 tab 的 CodeMirror 视图(没有 → null)。 */
-function resolveGotoTarget(): GotoTarget | null {
+function resolveGotoTarget(scrollOf: ScrollSnapshotOf): GotoTarget | null {
   const groupId = commandEditorGroupId();
   if (groupId === undefined) return null;
   const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
   if (tabId === null) return null;
   const view = liveEditorViewOf(tabId, groupId);
   if (!view || !view.dom.isConnected) return null;
-  return { view, groupId, tabId, selection: view.state.selection, scroll: view.scrollSnapshot() };
+  return { view, groupId, tabId, selection: view.state.selection, scroll: scrollOf(view) };
 }
+
+const takeScrollSnapshot: ScrollSnapshotOf = (view) => view.scrollSnapshot();
 
 /** 清掉预览高亮并回到打开前的滚动位置(预览不移光标,选区本就未动)。 */
 function restoreTarget(target: GotoTarget): void {
@@ -62,11 +69,16 @@ export interface GotoLineState {
   readonly accept: () => void;
 }
 
-export function useGotoLine(query: string, close: () => void): GotoLineState {
+/**
+ * scrollOf:取打开前的滚动位置。Quick Open 传会话级的那一份(`@` / `:` 共用):从 `@` 预览改成 `:` 时,`@` 的恢复滚动
+ * 要等 CodeMirror 下一次测量才落地,此时重新取快照会取到 `@` 预览滚到的位置。
+ */
+export function useGotoLine(query: string, close: () => void, scrollOf: ScrollSnapshotOf = takeScrollSnapshot): GotoLineState {
   const t = useT();
   const active = isGotoLineQuery(query);
   // 进入该模式时取一次目标与原位置(模式内不再变化)。
-  const target = useMemo(() => (active ? resolveGotoTarget() : null), [active]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollOf 在一次 Quick Open 内不变
+  const target = useMemo(() => (active ? resolveGotoTarget(scrollOf) : null), [active]);
   const acceptedRef = useRef(false);
   const request = active ? parseGotoLineQuery(query) : null;
   const resolved = target && request ? clampGotoLine(request, target.view.state.doc) : null;

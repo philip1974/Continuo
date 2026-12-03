@@ -20,6 +20,9 @@
    - **Enter** → 关闭 Quick Open,光标落到目标、居中,焦点回到编辑器(从命令面板执行也一样);目标在折叠里 → 该折叠展开
      (VSCode gotoLocation `setSelection` 同);
    - **Esc** 取消(或删掉 `:` 回到文件搜索)→ 清掉高亮,滚动位置回到打开前,光标与折叠原样(VSCode:未确认则恢复视图状态);
+     从 `@` 预览改成 `:` 再 Esc 同样回到打开 Quick Open 前的位置,不停在 `@` 预览滚到的位置(`@` / `:` 共用本次打开前
+     记下的滚动位置;第 182 轮 A1;
+     `markdown-outline/goto-symbol-quick-open.spec.tsx`);
    - 没有活动文本编辑器(无 tab、图片、Markdown 编辑 / 预览模式)→ 提示「请先打开文本编辑器，然后再转到行。」,Enter 无动作;
    - 无工作区时同样可用(不显示「请先打开工作区」)。
 4. **CodeMirror 键位去冲突**(`codemirror-basic-setup.ts`):去掉 basicSetup 的 `Mod-Alt-g`(自带转到行小面板);`Mod-g` /

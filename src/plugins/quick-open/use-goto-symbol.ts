@@ -19,6 +19,7 @@ import {
   resolveSymbolTarget,
   revealSymbol,
   snapshotSymbolTarget,
+  type ScrollSnapshotOf,
   type SymbolTarget,
   type SymbolTargetSnapshot,
 } from '@/panels/Editor/markdown-symbol-navigation';
@@ -118,7 +119,12 @@ export function filterGotoSymbols(
   return { items: scored.map((s) => s.symbol), matches };
 }
 
-export function useGotoSymbol(query: string, selectedIndex: number, close: () => void): GotoSymbolState {
+export function useGotoSymbol(
+  query: string,
+  selectedIndex: number,
+  close: () => void,
+  scrollOf?: ScrollSnapshotOf,
+): GotoSymbolState {
   const t = useT();
   const active = isGotoSymbolQuery(query);
   // 进入该模式时取一次目标与原位置(模式内不再变化)
@@ -138,14 +144,14 @@ export function useGotoSymbol(query: string, selectedIndex: number, close: () =>
     if (!target) return;
     acceptedRef.current = false;
     initialRef.current = { done: false, symbol: undefined };
-    const snapshot = snapshotSymbolTarget(target);
+    const snapshot = snapshotSymbolTarget(target, scrollOf);
     snapshotRef.current = snapshot;
     return () => {
       snapshotRef.current = null;
       clearSymbolPreview(target);
       if (!acceptedRef.current) snapshot.restore();
     };
-  }, [target]);
+  }, [target, scrollOf]);
 
   // 解析(首次加载解析器;同一文本走缓存)
   useEffect(() => {

@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
-import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, StateEffect, type Extension } from '@codemirror/state';
 import { codeFolding, foldEffect, foldedRanges } from '@codemirror/language';
 
 vi.mock('../../plugins/quick-open/walk-files', () => ({
@@ -193,6 +193,33 @@ describe('源码模式(CodeMirror)', () => {
     type('@gam');
     await waitFor(() => expect(rangeHighlightOf(v)).not.toBeNull());
     type('gam');
+    expect(rangeHighlightOf(v)).toBeNull();
+    expect(cursorLine(v)).toBe(4);
+  });
+
+  // 第 182 轮 A1:`:` 进入时重新取「打开前」滚动位置,那时 `@` 的恢复滚动还没落地 → 记成了 `@` 预览的位置
+  it('`@` 预览后改成 `:` 再 Esc → 回到打开 Quick Open 前的滚动位置(不是 `@` 预览滚到的位置)', async () => {
+    // jsdom 无布局:用带标记的 effect 代替真实滚动快照,记录视图「当前滚动位置」;同 CodeMirror,滚动在下一次测量(下一帧)才落地
+    const scrollTo = StateEffect.define<string>();
+    let scroll = 'before-open';
+    const track = EditorView.updateListener.of((u) => {
+      for (const tr of u.transactions) {
+        for (const e of tr.effects) if (e.is(scrollTo)) requestAnimationFrame(() => (scroll = e.value));
+      }
+    });
+    const v = mountEditor(MD, DOC, 4, track);
+    v.scrollSnapshot = () => scrollTo.of(scroll) as unknown as ReturnType<EditorView['scrollSnapshot']>;
+    openGotoSymbol();
+    render(<QuickOpenModal />);
+    type('@gam');
+    await waitFor(() => expect(rangeHighlightOf(v)).not.toBeNull());
+    scroll = 'symbol-preview'; // 预览把视图滚到了「Gamma rays」
+    type(':');
+    await nextFrame();
+    expect(scroll).toBe('before-open');
+    act(() => useQuickOpenStore.getState().close());
+    await nextFrame();
+    expect(scroll).toBe('before-open');
     expect(rangeHighlightOf(v)).toBeNull();
     expect(cursorLine(v)).toBe(4);
   });

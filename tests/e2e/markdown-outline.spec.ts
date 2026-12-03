@@ -97,6 +97,29 @@ test('源码模式:⇧⌘O 过滤 → 预览(整节高亮、光标不动)、焦�
   await expect.poll(() => activeLine(window)).toBe('# Title');
 });
 
+// 第 182 轮 A1:`:` 此前在渲染期记「打开前」滚动位置(`@` 的恢复还没执行)→ Esc 停在 `@` 预览滚到的位置
+test('源码模式:⇧⌘O 预览远处的节后改成 `:` 再 Esc → 回到打开前的滚动位置', async ({ window, workspaceRoot }) => {
+  await openDoc(window, workspaceRoot);
+  await window.locator('.cm-content').click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await expect.poll(() => activeLine(window)).toBe('# Title');
+  const scroller = window.locator('main .cm-scroller').first();
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+
+  await window.keyboard.press('ControlOrMeta+Shift+O');
+  await window.keyboard.type('Section 55');
+  const highlighted = window.locator('main .cm-line.cm-rangeHighlight');
+  await expect(highlighted.first()).toHaveText('## Section 55');
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await window.keyboard.press('ControlOrMeta+a');
+  await window.keyboard.type(':');
+  await expect(pickerInput(window)).toHaveValue(':');
+  await window.keyboard.press('Escape');
+  await expect(dialog(window)).toHaveCount(0);
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await activeLine(window)).toBe('# Title');
+});
+
 // 第 160 轮 B1:此前预览把光标移进折叠区 → 折叠被展开,Esc 后不折回
 test('源码模式:⇧⌘O 预览折叠里的节 → 折叠不展开;Esc 后折叠仍在', async ({ window, workspaceRoot }) => {
   await openDoc(window, workspaceRoot);

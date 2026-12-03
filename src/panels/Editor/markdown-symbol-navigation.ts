@@ -125,12 +125,17 @@ export interface SymbolTargetSnapshot {
   readonly selection?: EditorSelection;
 }
 
-export function snapshotSymbolTarget(target: SymbolTarget): SymbolTargetSnapshot {
+/** 取视图的滚动快照。Quick Open 传会话级的(`@` / `:` 共用打开前的那一份,见 QuickOpenBody)。 */
+export type ScrollSnapshotOf = (view: EditorView) => StateEffect<unknown>;
+
+const takeScrollSnapshot: ScrollSnapshotOf = (view) => view.scrollSnapshot();
+
+export function snapshotSymbolTarget(target: SymbolTarget, scrollOf: ScrollSnapshotOf = takeScrollSnapshot): SymbolTargetSnapshot {
   if (target.kind === 'milkdown') return { restore: target.handle.snapshot() };
   if (target.kind !== 'codemirror') return { restore: () => {} };
   const { view } = target;
   const selection = view.state.selection;
-  const scroll: StateEffect<unknown> = view.scrollSnapshot();
+  const scroll = scrollOf(view);
   return {
     selection,
     restore: () => {

@@ -45,6 +45,7 @@ import { stripAnsi } from '../../shared/strip-ansi';
 import { codedError, toError } from '../../shared/error-message';
 import { runSerialPerKey } from '../../shared/run-serial-per-key';
 import { lowerIfNeeded } from '../../shared/lower-if-needed';
+import { normalizeSourcePath as normalizeSourcePathFor } from '../../shared/normalize-source-path';
 import { processTreeKillable } from '../lib/kill-with-grace';
 import { absolutePathDirs, stripInternalSecretEnv } from '../lib/child-spawn-hardening';
 import { isSameOrInsidePath } from '../lib/path-inside';
@@ -522,10 +523,10 @@ function assertLaunchEnvAllowed(
 
 /**
  * source 的记录拼写:按平台 normalize(折叠 `..` / `.` / 重复分隔符;Windows 还把 `/` 统一成 `\`)。
- * 发给 adapter、推给 renderer 都用它;sourceKey 也在它之上分组,两者同一规则。
+ * 发给 adapter、推给 renderer 都用它;sourceKey 也在它之上分组,两者同一规则。renderer gutter 判断用户断点去重用同一函数。
  */
 function normalizeSourcePath(file: string): string {
-  return platform() === 'win32' ? path.win32.normalize(file) : path.posix.normalize(file);
+  return normalizeSourcePathFor(file, platform() === 'win32');
 }
 
 /**

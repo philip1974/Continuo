@@ -32,7 +32,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function createView(filePath: string): EditorView {
+function createView(filePath: string, realPath?: string): EditorView {
   const parent = document.createElement('div');
   document.body.append(parent);
   const view = new EditorView({
@@ -43,7 +43,7 @@ function createView(filePath: string): EditorView {
     parent,
   });
   views.push(view);
-  const tab = createTab(filePath, view.state.doc.toString());
+  const tab = createTab(filePath, view.state.doc.toString(), realPath);
   useEditorStore.setState((state) => ({
     tabs: [...state.tabs, tab],
     activeTabId: tab.id,
@@ -124,6 +124,31 @@ describe('断点 gutter 切换', () => {
     toggleBreakpointInView(view, 4);
     expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/repo/app.js', line: 4, enabled: true });
     expect(spoken()).toEqual([]);
+  });
+
+  // 第 182 轮:main 只按规范化后的同一路径去重(符号链接 tab 的 filePath 与真实路径各算各的),播报判断同一口径
+  it('符号链接 tab 与真实路径 tab 的用户断点各自独立:另一侧已有该行用户断点时,点击仍播「已添加」', () => {
+    setLocale('en');
+    prepareAnnouncer(document);
+    const spoken = () =>
+      [...document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *')].map((el) => el.textContent ?? '');
+    stopSync = startDebugDecorationSync();
+    const link = createView('/repo/link.js', '/repo/app.js');
+    const real = createView('/repo/app.js');
+    // 用户断点 {app.js,2} 被 adapter 校正到第 3 行:两个 tab 的红点都在第 3 行,第 2 行没有红点
+    useDebugStore.setState({
+      userBreakpoints: [{ file: '/repo/app.js', line: 2 }],
+      sessions: new Map([['s1', session([{ file: '/repo/app.js', line: 3, verified: true }])]]),
+    });
+    toggleBreakpointInView(real, 2); // 真实路径 tab:已是用户断点,不变 → 不播
+    toggleBreakpointInView(link, 2); // 符号链接 tab:main 新增 {link.js,2} → 播
+    useDebugStore.setState({ userBreakpoints: [{ file: '/repo/link.js', line: 2 }] });
+    toggleBreakpointInView(real, 2); // 反过来:main 新增 {app.js,2} → 播
+    toggleBreakpointInView(link, 2); // 已是用户断点 → 不播
+    expect(h.setUserBreakpoint.mock.calls).toEqual(
+      ['/repo/app.js', '/repo/link.js', '/repo/app.js', '/repo/link.js'].map((file) => [{ file, line: 2, enabled: true }]),
+    );
+    expect(spoken()).toEqual(['Added breakpoint, line 2, file /repo/link.js', 'Added breakpoint, line 2, file /repo/app.js']);
   });
 
   it('有会话:红点显示会话断点(校正后的行),用户断点不重复显示;点校正后的行 → 删除', () => {

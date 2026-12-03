@@ -193,6 +193,32 @@ Unreleased upstream fixes ported (as build-time rewrites of the installed 4.0.x 
 - Downloaded at build time by `scripts/fetch-debug-adapter.mjs` (pinned version, SHA-256 verified) and bundled into packaged apps as `js-debug/`, which ships with its own `LICENSE`.
 - © Microsoft Corporation — <https://github.com/microsoft/vscode-js-debug>
 
+## Node.js (nodejs/node) · MIT License
+
+- `electron/shared/normalize-source-path.ts` — `normalizeString`, `posix.normalize` and `win32.normalize` ported from `lib/path.js` (v24.19.0), so the renderer (which has no `node:path`) and the main process normalize debug source paths with one shared function.
+- Copyright Joyent, Inc. and other Node contributors — <https://github.com/nodejs/node>
+
+```
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## MIT License text (Aceternity UI)
 
 ```
