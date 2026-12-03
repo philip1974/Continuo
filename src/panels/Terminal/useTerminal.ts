@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { coApi } from '@/lib/co-api';
@@ -256,11 +257,31 @@ const HC_LIGHT_THEME: ITheme = {
   brightWhite: '#a5a5a5',
 };
 
+/** 颜色(`#rrggbb` / `rgba(r, g, b, a)`)的不透明度乘以 factor,输出 `rgba(r, g, b, a)`(VSCode Color transparent + CSS 格式化)。 */
+function transparentColor(color: string, factor: number): string {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+  const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(color);
+  const [r, g, b, a] = hex
+    ? [parseInt(hex[1]!, 16), parseInt(hex[2]!, 16), parseInt(hex[3]!, 16), 1]
+    : rgba
+      ? [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), Number(rgba[4])]
+      : [0, 0, 0, 0];
+  return `rgba(${r}, ${g}, ${b}, ${+(a * factor).toFixed(2)})`;
+}
+
+/**
+ * 失焦选区色 = VSCode terminal.inactiveSelectionBackground(terminalColorRegistry):选区色 × 0.5(hcDark × 0.7)。
+ * 不设时 xterm 失焦仍用 selectionBackground,选区不变淡。
+ */
+function withInactiveSelection(theme: ITheme, factor: number): ITheme {
+  return { ...theme, selectionInactiveBackground: transparentColor(theme.selectionBackground!, factor) };
+}
+
 const TERMINAL_THEMES: Readonly<Record<ColorScheme, ITheme>> = {
-  light: LIGHT_THEME,
-  dark: DARK_THEME,
-  hcDark: HC_DARK_THEME,
-  hcLight: HC_LIGHT_THEME,
+  light: withInactiveSelection(LIGHT_THEME, 0.5),
+  dark: withInactiveSelection(DARK_THEME, 0.5),
+  hcDark: withInactiveSelection(HC_DARK_THEME, 0.7),
+  hcLight: withInactiveSelection(HC_LIGHT_THEME, 0.5),
 };
 
 /** 主题 → xterm 配色。 */
@@ -434,6 +455,10 @@ const TERM_OPTIONS = {
   cursorStyle: 'block' as const,
   // 双击选词的分隔符:VSCode terminal.integrated.wordSeparators 默认值(terminalConfiguration.ts)
   wordSeparator: ' ()[]{}\',"`─‘’“”|',
+  // ED2(`ESC[2J`,clear 命令等)先把当前屏推入回滚再清屏:VSCode xtermTerminal 固定 true
+  scrollOnEraseInDisplay: true,
+  // 单格宽但字形会盖住后续格的字符(歧义宽度,如罗马数字 U+2160+)横向缩放:VSCode terminal.integrated.rescaleOverlappingGlyphs 默认 true
+  rescaleOverlappingGlyphs: true,
 };
 
 /**
@@ -675,6 +700,11 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
+    // 字符宽度表用 Unicode 11(VSCode terminal.integrated.unicodeVersion 默认 '11'):xterm 内置 v6 把 😀 / ⌚ 等算 1 格,与 shell
+    // (zsh / readline 按 wcwidth 算 2 格)不一致 → 命令行编辑后光标与显示错位。unicode 属 proposed API(allowProposedApi: true);
+    // 测试桩可能不带 unicode → 判空。
+    term.loadAddon(new Unicode11Addon());
+    if (term.unicode) term.unicode.activeVersion = '11';
     term.loadAddon(
       new WebLinksAddon(
         (event, url) => {

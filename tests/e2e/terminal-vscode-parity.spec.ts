@@ -159,6 +159,44 @@ test('有选区时 Esc 清除选区、不发 ESC(cat -v 回显无 ^[)', async ({
   await window.keyboard.press('Control+KeyC');
 });
 
+// 第 211 轮:宽度表 Unicode 11(VSCode unicodeVersion 默认 '11')。DSR 报告的光标列:😀 / ⌚ 占 2 格。
+test('Unicode 11 宽度:DSR 列号 😀 / ⌚ 后为 3', async ({ window }) => {
+  test.skip(process.platform === 'win32', '用 printf / read -s');
+  await newTerminal(window);
+  // 等上一条读完 DSR 回应再键入下一条(否则键入内容被 read 吞掉)
+  await run(window, "printf '\\r😀\\033[6n'; read -s -d R p; echo \" EMOJI=${p##*;}\"");
+  await expect.poll(() => terminalText(window), { timeout: 10_000 }).toMatch(/EMOJI=\d+/);
+  await run(window, "printf '\\r⌚\\033[6n'; read -s -d R p; echo \" WATCH=${p##*;}\"");
+  await expect.poll(() => terminalText(window), { timeout: 10_000 }).toMatch(/WATCH=\d+/);
+  const text = await terminalText(window);
+  expect(/EMOJI=(\d+)/.exec(text)?.[1]).toBe('3');
+  expect(/WATCH=(\d+)/.exec(text)?.[1]).toBe('3');
+});
+
+test('Unicode 11 宽度:命令行含 emoji 时左移后插入字符,显示与 shell 一致', async ({ window }) => {
+  test.skip(process.platform === 'win32', 'shell 行编辑');
+  await newTerminal(window);
+  await window.keyboard.type('echo 1');
+  await window.keyboard.insertText('😀');
+  await window.keyboard.type('ab');
+  for (let i = 0; i < 3; i += 1) await window.keyboard.press('ArrowLeft');
+  await window.keyboard.type('X');
+  await expect.poll(() => terminalText(window), { timeout: 5_000 }).toContain('echo 1X😀ab');
+  await window.keyboard.press('Enter');
+  await expect.poll(() => terminalText(window), { timeout: 10_000 }).toMatch(/^1X😀ab$/m);
+});
+
+// 第 211 轮:scrollOnEraseInDisplay(VSCode 固定 true):ED2 清屏前的输出推入回滚,不被擦掉。
+test('ED2 清屏(ESC[2J)后清屏前的输出仍在回滚里', async ({ window }) => {
+  test.skip(process.platform === 'win32', '用 printf');
+  await newTerminal(window);
+  await run(window, 'echo MARK-$((40+2))');
+  await expect.poll(() => terminalText(window), { timeout: 10_000 }).toMatch(/^MARK-42$/m);
+  await run(window, "printf '\\033[2J'; echo DONE-$((40+3))");
+  await expect.poll(() => terminalText(window), { timeout: 10_000 }).toMatch(/^DONE-43$/m);
+  expect(await terminalText(window)).toMatch(/^MARK-42$/m);
+});
+
 test('只有 shell 时关闭 tab 不确认', async ({ window }) => {
   const tab = await newTerminal(window);
   await tab.getByRole('button').last().click();

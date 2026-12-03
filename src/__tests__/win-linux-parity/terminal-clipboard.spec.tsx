@@ -21,6 +21,7 @@ vi.mock('@xterm/xterm', () => ({
       cols: 80,
       rows: 24,
       options,
+      unicode: { activeVersion: '6' },
       loadAddon: vi.fn(),
       open: vi.fn((el: HTMLElement) => {
         const ta = document.createElement('textarea');
@@ -101,7 +102,8 @@ import {
 import { DEBUG_COMMANDS } from '@/panels/Debug/debug-commands';
 import { __resetTerminalPanelHandlesForTest, registerTerminalPanelHandles } from '@/panels/Terminal/terminal-panel-handles';
 import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
-import { useTerminal } from '@/panels/Terminal/useTerminal';
+import { terminalThemeFor, useTerminal } from '@/panels/Terminal/useTerminal';
+import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { provideDebugState, TERMINAL_ATTR, TERMINAL_SELECTION_ATTR } from '@/lib/editor-text-focus';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { en } from '../../../electron/shared/i18n-locales/en';
@@ -430,5 +432,28 @@ describe('useTerminal 接线', () => {
     const options = vi.mocked(Terminal).mock.calls.at(-1)![0]!;
     expect(options.cursorBlink).toBe(false);
     expect(options.wordSeparator).toBe(' ()[]{}\',"`─‘’“”|');
+  });
+
+  // BDD: terminal-vscode-parity / 12 xterm 选项默认值同 VSCode(unicodeVersion '11';scrollOnEraseInDisplay;rescaleOverlappingGlyphs)
+  it('宽度表 Unicode 11、ED2 清屏把当前屏推入回滚、重排重叠字形', () => {
+    mount(MAC);
+    const options = vi.mocked(Terminal).mock.calls.at(-1)![0]!;
+    expect(options.allowProposedApi).toBe(true);
+    expect(options.scrollOnEraseInDisplay).toBe(true);
+    expect(options.rescaleOverlappingGlyphs).toBe(true);
+    const term = vi.mocked(Terminal).mock.instances.at(-1) as unknown as {
+      loadAddon: ReturnType<typeof vi.fn>;
+      unicode: { activeVersion: string };
+    };
+    expect(term.loadAddon.mock.calls.some(([addon]) => addon instanceof Unicode11Addon)).toBe(true);
+    expect(term.unicode.activeVersion).toBe('11');
+  });
+
+  // BDD: terminal-vscode-parity / 12 失焦选区色 = VSCode terminal.inactiveSelectionBackground(选区色 × 0.5,hcDark × 0.7)
+  it('失焦选区色由选区色派生', () => {
+    expect(terminalThemeFor('dark').selectionInactiveBackground).toBe('rgba(82, 139, 255, 0.16)');
+    expect(terminalThemeFor('light').selectionInactiveBackground).toBe('rgba(82, 139, 255, 0.12)');
+    expect(terminalThemeFor('hcDark').selectionInactiveBackground).toBe('rgba(255, 255, 255, 0.7)');
+    expect(terminalThemeFor('hcLight').selectionInactiveBackground).toBe('rgba(15, 74, 133, 0.5)');
   });
 });

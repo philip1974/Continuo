@@ -70,3 +70,12 @@
     (`win-linux-parity/terminal-clipboard.spec.tsx`;e2e `tests/e2e/terminal-vscode-parity.spec.ts`)
 12. **xterm 选项默认值同 VSCode**:光标默认不闪烁(`terminal.integrated.cursorBlinking` 默认 false);双击选词的分隔符为
     `terminal.integrated.wordSeparators` 默认值 `` ()[]{}',"`─‘’“”| ``(含空格,双击 `foo|bar` 只选 `foo`)。两者 Continuo 都无设置项。
+    第 211 轮补(VSCode `xtermTerminal.ts` / `terminalConfiguration.ts` / `terminalColorRegistry.ts`,同样无设置项):
+    - 字符宽度表 Unicode 11(`terminal.integrated.unicodeVersion` 默认 `'11'`,`@xterm/addon-unicode11`):😀 / ⌚ 等占 2 格,与
+      zsh / readline 一致 —— `printf '\r😀\e[6n'` 报列 3;命令行 `echo 1😀ab` 左移 3 次键入 X 显示为 `echo 1X😀ab`(此前 xterm 内置 v6
+      算 1 格,提示行错乱)。
+    - `scrollOnEraseInDisplay: true`(VSCode 固定):ED2 清屏(`ESC[2J`;同时发 ED3 `ESC[3J` 的 `clear` 命令照样清回滚)先把当前屏推入回滚,清屏前的输出向上滚动仍可见;
+      ⌘K(`terminal.clear`,xterm `clear()`)仍清空屏幕与回滚,不受影响。
+    - `rescaleOverlappingGlyphs: true`(默认 true):单格宽但字形会盖住后续格的字符横向缩放。
+    - 失焦选区变淡:`selectionInactiveBackground` = 选区色不透明度 × 0.5(hcDark × 0.7,VSCode `terminal.inactiveSelectionBackground`)。
+    (`win-linux-parity/terminal-clipboard.spec.tsx`;e2e `tests/e2e/terminal-vscode-parity.spec.ts`)
