@@ -288,6 +288,21 @@ function rowIndexOf(rows: readonly TreeRow[], id: string): number {
   return rows.findIndex((r) => !isDirLoadErrorRow(r) && r.getId() === id);
 }
 
+/** 滚动容器视口内第一行(顶边不在视口上沿之上;跳过读取失败行;行高同虚拟列表估算)。 */
+function firstRowInViewport(container: HTMLElement | null, rows: readonly TreeRow[]): ItemInstance<FileEntry> | null {
+  if (container === null) return null;
+  let top = 0;
+  for (const r of rows) {
+    if (isDirLoadErrorRow(r)) {
+      top += DIR_LOAD_ERROR_ROW_HEIGHT;
+      continue;
+    }
+    if (top >= container.scrollTop - 0.5) return r;
+    top += FILE_ROW_HEIGHT;
+  }
+  return null;
+}
+
 /** DOM 焦点是否在树(滚动容器)之外的某个元素上;焦点掉在 body / 无焦点不算(那是被卸载的输入框 / 行留下的)。 */
 function isDomFocusOutside(container: HTMLElement | null): boolean {
   if (container === null) return false;
@@ -2023,7 +2038,8 @@ export function FolderTree({ root }: { root: string }) {
     } else if (items.length > 0) {
       setFocusPending(false);
       // focusTree 请求:焦点行已渲染 → 当场聚焦(上面刚判过焦点没被移走;库的 updateDomFocus 在定时器里聚焦,期间用户
-      // 打开的菜单会被它关掉)。未渲染(虚拟窗口外)→ 交给库滚到它再聚焦。
+      // 打开的菜单会被它关掉)。未渲染(虚拟窗口外)→ 交给库滚到它再聚焦。还没有焦点项、回落的首行在视口外 → 行的 onFocus
+      // 改落视口内第一行、不滚动(redirectOffscreenEntry;VSCode explorerView.focus 只在已有焦点项时 reveal)。
       const row = origin === undefined ? null : tree.getFocusedItem().getElement();
       if (row) row.focus();
       else tree.updateDomFocus();
@@ -2413,6 +2429,25 @@ export function FolderTree({ root }: { root: string }) {
     }
     return null;
   };
+  // 树里还没有焦点项时,Tab / ⇧⌘E 从树外进来落在库的回落落点(首行,常驻渲染);列表已滚开时浏览器把它滚入视口(Chromium 在派发
+  // focus 之前就已滚动),列表跳回顶部。VSCode 列表容器获焦不滚动(explorerView.focus → tree.domFocus,preventScroll),只有已有
+  // 焦点项时才 reveal → 滚动位置还原到聚焦前(最近一次 scroll 事件记下的值,该次滚动的 scroll 事件尚未派发),焦点改落视口内
+  // 第一行并设为焦点项(之后 ↓ 从这里走)。返回是否已处理。
+  const redirectOffscreenEntry = (e: React.FocusEvent<HTMLElement>): boolean => {
+    const scroller = scrollRef.current;
+    const target = e.target as HTMLElement;
+    if (scroller === null || tree.getState().focusedItem != null || target.getAttribute('role') !== 'treeitem') return false;
+    if (e.relatedTarget !== null && e.currentTarget.contains(e.relatedTarget as Node)) return false;
+    const before = lastScrollTopRef.current;
+    if (scroller.scrollTop === before) return false;
+    scroller.scrollTop = before;
+    const first = firstRowInViewport(scroller, rows);
+    const el = first?.getElement();
+    if (!first || !el) return false;
+    first.setFocused();
+    if (el !== target) el.focus({ preventScroll: true });
+    return true;
+  };
   // PageDown / PageUp(VSCode list.focusPageDown / focusPageUp):按可视区算落点(pageFocusTarget),必要时滚一页,焦点 + 选中移过去。
   // 可落的行与 ↑ / ↓ 相同:不落在读取失败行;查找命中 > 1 时只落在命中项上(VSCode focusNextPage 的 focusNavigationFilter)。
   const pageFocus = (direction: 1 | -1) => {
@@ -2751,6 +2786,7 @@ export function FolderTree({ root }: { root: string }) {
                 });
               }}
               onFocus={(e) => {
+                if (redirectOffscreenEntry(e)) return;
                 const id = findRenderedRowId(e.target);
                 if (id !== null) domFocusedRowIdRef.current = id;
               }}

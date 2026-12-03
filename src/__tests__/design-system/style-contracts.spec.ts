@@ -81,6 +81,31 @@ describe('主题根 color-scheme', () => {
   });
 });
 
+// 第 189 轮:全局对所有元素设了 scrollbar-width / scrollbar-color(标准属性),Chromium 121+ 下元素设了其一(非 auto)即忽略整组
+// ::-webkit-scrollbar*;原 theme.css 的 10px / 圆角 / 悬停加深与 ScrollArea 的 6px 规则全部失效。保留标准属性(macOS 覆盖式滚动条照常
+// 按系统淡入淡出),删除失效的 webkit 规则;ScrollArea 想要的滑块色改用 scrollbar-color。
+describe('滚动条', () => {
+  const sources = (): string[] =>
+    execFileSync('git', ['ls-files', 'src/**/*.css'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+
+  it('全局:所有元素 thin + scrollbar-color(滑块 outline-variant,轨道透明)', () => {
+    expect(ruleBody(css('src/styles/theme.css'), '*')).toMatch(
+      /scrollbar-width:\s*thin;[\s\S]*scrollbar-color:\s*var\(--md-outline-variant\) transparent;/,
+    );
+  });
+
+  it('src 下任何 CSS 都不写 ::-webkit-scrollbar*(设了标准属性后整组失效,写了也是死规则)', () => {
+    const offenders = sources().filter((f) => /::-webkit-scrollbar/.test(css(f).replace(/\/\*[\s\S]*?\*\//g, '')));
+    expect(offenders).toEqual([]);
+  });
+
+  it('ScrollArea:滑块用 --md-outline,经标准属性 scrollbar-color', () => {
+    expect(ruleBody(css('src/design/ScrollArea.css'), '.wm-scroll-area')).toMatch(
+      /scrollbar-color:\s*var\(--md-outline\) transparent;/,
+    );
+  });
+});
+
 describe('SegmentedControl 样式契约', () => {
   const SEG = css('src/design/SegmentedControl.css');
 
@@ -394,7 +419,7 @@ describe('原生按钮键盘焦点环', () => {
   });
 });
 
-// 全局滚动条默认(scrollbar-width / -color 与 ::-webkit-scrollbar)须在 base 层:未分层规则压过所有 @layer(与特异性
+// 全局滚动条默认(scrollbar-width / -color)须在 base 层:未分层规则压过所有 @layer(与特异性
 // 无关),调用方 utility(编辑器 tab 栏 [scrollbar-width:none])与 design 组件(ScrollArea)就覆盖不了 —— tab 栏本该隐藏的
 // 滚动条变回 thin,悬停时压在 tab 文字上。jsdom 不算层叠,按源码钉;真实计算值由 e2e editor-tabs-scrollbar-hidden 断言。
 describe('全局滚动条规则', () => {
@@ -415,9 +440,10 @@ describe('全局滚动条规则', () => {
     }
   }
 
-  it('theme.css 的全局 scrollbar-width / scrollbar-color 与 ::-webkit-scrollbar 规则都不在未分层部分', () => {
+  it('theme.css 的全局 scrollbar-width / scrollbar-color 规则不在未分层部分', () => {
     const rest = unlayered(THEME);
-    expect(rest).not.toMatch(/scrollbar/);
+    // 只看滚动条属性 / 伪元素(--md-scrollbar-slider* 是终端滑块色 token,不是滚动条规则)
+    expect(rest).not.toMatch(/scrollbar-(width|color)\s*:|::-webkit-scrollbar/);
     expect(THEME).toMatch(/@layer base\s*\{\s*\*\s*\{\s*scrollbar-width:\s*thin;/);
   });
 

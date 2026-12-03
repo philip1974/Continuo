@@ -10,6 +10,10 @@
    「편집기에서 마지막 줄 이후로 스크롤할지 여부를 제어합니다.」)。
 3. **改设置即时生效**(Compartment 重配置,不重建编辑器、不丢光标 / 撤销历史)。
 4. Markdown 编辑 / 预览模式(Milkdown)不涉及(不是行编辑器)。
+5. **搜索编辑器结果区与冲突比较两侧同样跟随**(第 189 轮;VSCode 两者都是代码编辑器,沿用 editor.*):设置 → 扩展映射共用
+   `editor-line-layout.ts` 的 `editorScrollPastEnd`;冲突比较并排布局的两侧随内容撑高,改在公共滚动容器里留白
+   (`applyMergeScrollPastEnd`)。规范见 `search-editor/view.spec.tsx`、`editor-save-conflict-compare/conflict-diff-editor-settings.spec.tsx`,
+   e2e `search-editor-scroll-beyond-last-line`、`editor-save-conflict-compare`。
 
 ## 模块
 
@@ -17,7 +21,10 @@
 |---|---|
 | `src/plugins/settings/core-setting-specs.ts` | `EDITOR_SCROLL_BEYOND_LAST_LINE` |
 | `src/core-plugins/EditorTabPlugin.ts` | 注册设置项 |
+| `src/panels/Editor/editor-line-layout.ts` | `editorScrollPastEnd`(设置 → 扩展)、`applyMergeScrollPastEnd`(并排冲突比较) |
 | `src/panels/Editor/CodeEditor.tsx` | `scrollPastEnd()` 挂载与热切 |
+| `src/panels/SearchEditor/SearchEditor.tsx` | 结果区挂载与热切 |
+| `src/panels/Editor/ConflictDiffPanel.tsx` | 内联挂载 / 并排留白与热切 |
 
 ## 规范
 

@@ -28,7 +28,7 @@ import {
 import { codeEditorTextCommands } from './codemirror-text-commands';
 import { documentChanges, selectionGrowingAtEdges } from './minimal-change';
 import { Compartment, EditorState, StateEffect, Transaction, type ChangeSet, type Extension } from '@codemirror/state';
-import { keymap, scrollPastEnd, type ViewUpdate } from '@codemirror/view';
+import { keymap, type ViewUpdate } from '@codemirror/view';
 import { isolateHistory } from '@codemirror/commands';
 import { indentLines, outdentLines } from './codemirror-shift-command';
 import { javascript } from '@codemirror/lang-javascript';
@@ -119,6 +119,7 @@ import { clearEditorSelectionStatus, selectionStatusOf, setEditorSelectionStatus
 import { codeEditorContextMenuMarker } from './codemirror-context-menu';
 import { editorGuides, type EditorGuidesOptions } from './codemirror-editor-guides';
 import { editorWordWrap } from './codemirror-wrapping-indent';
+import { editorScrollPastEnd } from './editor-line-layout';
 import { goToDefinitionExtension } from './codemirror-go-to-definition';
 import { markdownPathCompletion } from './codemirror-markdown-path-completion';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
@@ -660,7 +661,7 @@ export function CodeEditor({
       longLineStarts,
       onLongLineChange((v) => queueMicrotask(() => syncLongLineLanguageRef.current(v))),
       wrapCompartment.current.of(editorWordWrap(appliedWrapRef.current)),
-      scrollPastEndCompartment.current.of(appliedScrollBeyondRef.current ? scrollPastEnd() : []),
+      scrollPastEndCompartment.current.of(editorScrollPastEnd(appliedScrollBeyondRef.current)),
       // 回车自动缩进 / Tab / ⇧Tab / ⌘] / ⌘[ 都按文档缩进(4 空格文件缩 4 格,tab 文件插 tab;此前写死 CodeMirror 默认 2 空格)
       indentCompartment.current.of(indentationExtension(appliedIndentRef.current)),
       lineNumbersCompartment.current.of(lineNumbersAttrs(appliedLineNumbersRef.current)),
@@ -1003,7 +1004,7 @@ export function CodeEditor({
     const view = viewRef.current;
     if (!view || appliedScrollBeyondRef.current === scrollBeyondLastLine) return;
     appliedScrollBeyondRef.current = scrollBeyondLastLine;
-    view.dispatch({ effects: scrollPastEndCompartment.current.reconfigure(scrollBeyondLastLine ? scrollPastEnd() : []) });
+    view.dispatch({ effects: scrollPastEndCompartment.current.reconfigure(editorScrollPastEnd(scrollBeyondLastLine)) });
   }, [scrollBeyondLastLine]);
 
   useEffect(() => {

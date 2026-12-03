@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { createElement } from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const h = vi.hoisted(() => ({
   terms: [] as Array<{ options: Record<string, unknown> }>,
@@ -118,6 +120,28 @@ describe('终端 HC 配色', () => {
       brightCyan: '#0598bc',
       brightWhite: '#a5a5a5',
     });
+  });
+
+  // VSCode xtermTerminal 把 scrollbarSlider.background / hoverBackground / activeBackground 传给 xterm 主题(HC 下 = contrastBorder
+  // 60%(hcLight 40%)/ 80% / 100%)。xterm 只收字面量 → 四套主题都带三项,且与 theme.css 对应主题块的 --md-scrollbar-slider* 一致。
+  it('四套都带滚动条滑块三项,与 theme.css 的 --md-scrollbar-slider* 一致', () => {
+    const css = readFileSync(join(process.cwd(), 'src/styles/theme.css'), 'utf8');
+    const block = (sel: string) => css.match(new RegExp(`(?:^|\\n)${sel.replace('.', '\\.')}\\s*\\{([\\s\\S]*?)\\n\\}`))?.[1] ?? '';
+    const token = (sel: string, name: string) => block(sel).match(new RegExp(`--md-${name}:\\s*([^;]+);`))?.[1]?.trim();
+    for (const [scheme, sel] of [
+      ['light', ':root'],
+      ['dark', '.dark'],
+      ['hcDark', '.hc-black'],
+      ['hcLight', '.hc-light'],
+    ] as const) {
+      const t = terminalThemeFor(scheme);
+      expect(t.scrollbarSliderBackground, scheme).toBe(token(sel, 'scrollbar-slider'));
+      expect(t.scrollbarSliderHoverBackground, scheme).toBe(token(sel, 'scrollbar-slider-hover'));
+      expect(t.scrollbarSliderActiveBackground, scheme).toBe(token(sel, 'scrollbar-slider-active'));
+      expect(t.scrollbarSliderBackground, scheme).toBeTruthy();
+    }
+    expect(terminalThemeFor('hcDark').scrollbarSliderActiveBackground).toBe('#6fc3df');
+    expect(terminalThemeFor('hcLight').scrollbarSliderBackground).toBe('rgba(15, 74, 133, 0.4)');
   });
 
   it('四套互不相同;minimumContrastRatio:HC 两套 7', () => {

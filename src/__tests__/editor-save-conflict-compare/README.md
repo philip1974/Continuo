@@ -39,6 +39,10 @@
      生效)、`editor.lineNumbers`(关 → 只隐藏行号,变更 gutter 照常)、`editor.lineHeight`(与代码编辑器同一来源
      `--wm-editor-line-height`,字体缩放时一并放大)、字号与字体族;设置运行时变化即时 reconfigure,不重建视图
      (共享片段 `editor-line-layout.ts`)。
+   - `editor.scrollBeyondLastLine`(默认开,VSCode 差异编辑器两侧沿用 editor.*):最后一行可滚到顶部。内联 = 自己滚动的编辑器,
+     挂 scrollPastEnd;并排两侧随内容撑高、同在 `.cm-mergeView` 里滚动(scrollPastEnd 按编辑器自身高度留白会越撑越高)→ 在公共
+     容器 `.cm-mergeViewEditors` 底部留白 = 滚动容器可视高 − 一行 − 文档上下内边距(`applyMergeScrollPastEnd`,随滚动容器尺寸 /
+     字体 / 行高 / 设置重算)。e2e `editor-save-conflict-compare`「并排跟随 editor.scrollBeyondLastLine」。
    - 并排两侧文本区等宽,自动换行时未改动的长行两侧折行一致、逐行顶端对齐(第 155 轮 A1:@codemirror/merge 只在差异块边界 /
      文档末尾插垫高块,不逐行对齐;此前左侧编辑器里 1px 分隔线、两侧行号位数不同使文本区宽度不同,折行数不同的高度差一路累积到
      下一处差异):两侧行号 gutter 末尾放同一个不可见占位(两侧较长文档行数的位数个「9」,`lineNumberSpacerFor`,任一侧行数

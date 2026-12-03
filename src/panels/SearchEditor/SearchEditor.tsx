@@ -30,6 +30,7 @@ import { getStoredSettingValue, useSettingValue } from '@/plugins/settings/value
 import {
   EDITOR_FONT_FAMILY,
   EDITOR_LINE_HEIGHT,
+  EDITOR_SCROLL_BEYOND_LAST_LINE,
   EDITOR_WORD_WRAP,
   SEARCH_EDITOR_DOUBLE_CLICK,
 } from '@/plugins/settings/core-setting-specs';
@@ -45,7 +46,7 @@ import { registerEditorFocus } from '../Editor/editor-focus-registry';
 import { useEditorGroupId } from '../Editor/editor-group-context';
 import { editorWordWrap } from '../Editor/codemirror-wrapping-indent';
 import { reconfigureKeepingViewport, restoreTrackedViewport, stableViewport } from '../Editor/codemirror-stable-viewport';
-import { EDITOR_LINE_LAYOUT_THEME, editorLineNumbersAttrs } from '../Editor/editor-line-layout';
+import { EDITOR_LINE_LAYOUT_THEME, editorLineNumbersAttrs, editorScrollPastEnd } from '../Editor/editor-line-layout';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from '../Editor/editor-font-zoom';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { SEARCH_CONTEXT_LINES_MAX } from '../../../electron/shared/search-editor-lines';
@@ -215,6 +216,10 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const wordWrap = useSettingValue(EDITOR_WORD_WRAP.id, EDITOR_WORD_WRAP.default);
   const wordWrapRef = useRef(wordWrap);
   wordWrapRef.current = wordWrap;
+  // editor.scrollBeyondLastLine(同 CodeEditor;VSCode 搜索编辑器结果区沿用 editor.*):变化时 reconfigure
+  const pastEndCompartment = useRef(new Compartment());
+  const scrollBeyondLastLine = useSettingValue(EDITOR_SCROLL_BEYOND_LAST_LINE.id, EDITOR_SCROLL_BEYOND_LAST_LINE.default);
+  const appliedScrollBeyondRef = useRef(scrollBeyondLastLine);
   const fontSize = useEditorFontSize();
   const fontStyle = useEditorFontStyle();
   const fontFamily = useSettingValue(EDITOR_FONT_FAMILY.id, EDITOR_FONT_FAMILY.default);
@@ -375,6 +380,7 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
           EDITOR_LINE_LAYOUT_THEME,
           editorLineNumbersAttrs(false),
           wrapCompartment.current.of(editorWordWrap(wordWrapRef.current)),
+          pastEndCompartment.current.of(editorScrollPastEnd(appliedScrollBeyondRef.current)),
           stableViewport,
           codeMirrorPhrases(),
           codeMirrorContentLabel(translate('search_editor.results_label')),
@@ -437,6 +443,13 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
     appliedWrapRef.current = wordWrap;
     reconfigureKeepingViewport(view, wrapCompartment.current.reconfigure(editorWordWrap(wordWrap)));
   }, [wordWrap]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || appliedScrollBeyondRef.current === scrollBeyondLastLine) return;
+    appliedScrollBeyondRef.current = scrollBeyondLastLine;
+    view.dispatch({ effects: pastEndCompartment.current.reconfigure(editorScrollPastEnd(scrollBeyondLastLine)) });
+  }, [scrollBeyondLastLine]);
 
   // 字体族 / 行高 / 字号经 CSS 变量变化,CodeMirror 不一定察觉 → 重新量(同 CodeEditor)
   const appliedFontRef = useRef({ fontSize, fontFamily, lineHeight });

@@ -16,6 +16,7 @@
 | 「在浅色和深色主题之间切换」:HC 深 ↔ HC 浅 | `themes.contribution.ts` `toggleLightDarkThemes` | 同 |
 | `terminal.integrated.minimumContrastRatio` | 默认 4.5,不随主题变 | HC 两套取 7(见「刻意差异」) |
 | 终端 16 色 `terminal.ansi*` hcDark / hcLight、选区 `terminal.selectionBackground/Foreground` | `terminalColorRegistry.ts` | `HC_DARK_THEME` / `HC_LIGHT_THEME`(16 色逐项照抄) |
+| 终端滚动条滑块:xterm 主题 `scrollbarSlider{,Hover,Active}Background` = `scrollbarSlider.*`(hcDark contrastBorder 60% / 80% / 100%,hcLight 40% / 80% / 100%;light / dark 为默认灰) | `xtermTerminal.ts`(`_updateTheme`)、`miscColors.ts` | 四套 xterm 主题都带三项,= `theme.css` 各主题块 `--md-scrollbar-slider*`(`hc-terminal.spec`「滚动条滑块」守护一致;第 189 轮,此前 HC 下滑块是 xterm 默认的前景色半透明) |
 
 ## 行为
 

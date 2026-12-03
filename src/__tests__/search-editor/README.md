@@ -53,7 +53,8 @@
    并定位;openLocationToSide:侧边;selectWord:只选词),⌘ / Ctrl 单击同转到位置;结果里 Esc → 查询框。有查询而结果为空时显示
    「运行搜索」。读屏:查询区各控件有名称,结果区名为「搜索编辑器结果」,搜索中 `aria-busy`。
    结果区是代码编辑器(VSCode SearchEditor 继承 AbstractTextCodeEditor):跟随 `editor.wordWrap`(运行时变化即时生效)、
-   `editor.lineHeight`、字号 / 字体族与字体缩放;不显示行号 gutter(VSCode search-result 扩展的语言默认
+   `editor.lineHeight`、`editor.scrollBeyondLastLine`(默认开,可滚过最后一行;运行时变化即时生效,e2e
+   `search-editor-scroll-beyond-last-line`)、字号 / 字体族与字体缩放;不显示行号 gutter(VSCode search-result 扩展的语言默认
    `[search-result]: editor.lineNumbers: off`,结果行自带行号前缀)。
 
 ## 与 VSCode 的刻意差异

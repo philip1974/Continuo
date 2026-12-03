@@ -509,3 +509,33 @@ test('并排 + 自动换行:两侧行号位数不同,未改动的折行长行两
     }
   }
 });
+
+test('并排跟随 editor.scrollBeyondLastLine:滚到底「你的版本」最后一行到达视口顶部;关掉后停在底部', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  const shared = Array.from({ length: 200 }, (_, i) => `row${i}`).join('\n') + '\n';
+  await writeFile(file, shared);
+  await dirtyATs(window); // 你的版本末尾多一行 // mine
+  await conflictThenCompare(window, file, shared + 'theirs\n');
+  const root = diffPanel(window).locator('.cm-mergeView');
+  await expect(root).toHaveCount(1);
+  await expect(mineSide(window)).toContainText('row0');
+  /** 滚到底后「你的版本」最后一行相对滚动区的位置。 */
+  const lastAtEnd = () =>
+    root.evaluate(async (el) => {
+      el.scrollTop = el.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      el.scrollTop = el.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const lines = el.querySelectorAll('.cm-merge-b .cm-line');
+      const last = lines[lines.length - 1]!.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return { fromTop: Math.round(last.top - box.top), fromBottom: Math.round(box.bottom - last.bottom) };
+    });
+  await expect.poll(async () => (await lastAtEnd()).fromTop).toBeLessThan(40);
+  await waitForTestHooks(window);
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.scrollBeyondLastLine', false));
+  await expect.poll(async () => (await lastAtEnd()).fromBottom).toBeLessThan(40);
+});

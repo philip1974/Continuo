@@ -9,7 +9,11 @@ import { useEditorStore } from '@/stores/editor.store';
 import { ConflictDiffPanel } from '@/panels/Editor/ConflictDiffPanel';
 import { CONFLICT_DIFF_TITLE_KEY } from '@/panels/Editor/conflict-diff-constants';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
-import { EDITOR_LINE_NUMBERS, EDITOR_WORD_WRAP } from '@/plugins/settings/core-setting-specs';
+import {
+  EDITOR_LINE_NUMBERS,
+  EDITOR_SCROLL_BEYOND_LAST_LINE,
+  EDITOR_WORD_WRAP,
+} from '@/plugins/settings/core-setting-specs';
 import { ThemeContext } from '@/theme/ThemeProvider';
 import { setLocale } from '@/i18n';
 
@@ -183,5 +187,60 @@ describe('并排:两侧文本区等宽(未改动行两侧折行一致)', () => {
     await flush();
     expect(document.querySelector('[data-conflict-diff-editors] .cm-mergeView')).toBeNull();
     expect(editors()[0]!.closest('[data-conflict-diff-editors]')!.querySelector('[style*="--conflict-diff"]')).toBeNull();
+  });
+});
+
+// editor.scrollBeyondLastLine(默认开;VSCode 差异编辑器两侧沿用 editor.*):最后一行可滚到顶部。内联 = 自己滚动的编辑器,挂
+// scrollPastEnd(内容区底部留白);并排两侧随内容撑高、同在 .cm-mergeView 里滚动 → 在公共容器 .cm-mergeViewEditors 底部留白
+//(两侧内容区不留,否则越撑越高)。设置变化即时生效、不重建视图。
+describe('滚动超过最后一行(editor.scrollBeyondLastLine)', () => {
+  const realClientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!;
+  beforeEach(() => {
+    useSettingsValuesStore.getState().reset(EDITOR_SCROLL_BEYOND_LAST_LINE.id);
+    Object.defineProperty(Element.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: Element) {
+        return this.classList.contains('cm-mergeView') ? 500 : 0;
+      },
+    });
+  });
+  afterEach(() => {
+    Object.defineProperty(Element.prototype, 'clientHeight', realClientHeight);
+    useSettingsValuesStore.getState().reset(EDITOR_SCROLL_BEYOND_LAST_LINE.id);
+  });
+  const frame = () =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+  it('内联:默认内容区底部留白;关掉即时去掉、再开恢复(同一视图)', async () => {
+    width = 600;
+    renderPanel();
+    await flush();
+    const view = viewOf(editors()[0]!);
+    expect(view.contentDOM.style.paddingBottom).not.toBe('');
+    setSetting(EDITOR_SCROLL_BEYOND_LAST_LINE.id, false);
+    expect(viewOf(editors()[0]!)).toBe(view);
+    expect(view.contentDOM.style.paddingBottom).toBe('');
+    setSetting(EDITOR_SCROLL_BEYOND_LAST_LINE.id, true);
+    expect(view.contentDOM.style.paddingBottom).not.toBe('');
+  });
+
+  it('并排:公共容器底部留白 = 滚动容器高 − 一行 − 文档内边距,两侧内容区不留;关掉即时去掉、再开恢复', async () => {
+    width = 1200;
+    renderPanel();
+    await flush();
+    await frame();
+    const wrapper = document.querySelector<HTMLElement>('[data-conflict-diff-editors] .cm-mergeViewEditors')!;
+    const b = viewOf(editors()[1]!);
+    const { top, bottom } = b.documentPadding;
+    expect(wrapper.style.paddingBottom).toBe(`${500 - b.defaultLineHeight - top - bottom}px`);
+    for (const el of editors()) expect(viewOf(el).contentDOM.style.paddingBottom).toBe('');
+    setSetting(EDITOR_SCROLL_BEYOND_LAST_LINE.id, false);
+    await frame();
+    expect(wrapper.style.paddingBottom).toBe('');
+    setSetting(EDITOR_SCROLL_BEYOND_LAST_LINE.id, true);
+    await frame();
+    expect(wrapper.style.paddingBottom).not.toBe('');
   });
 });

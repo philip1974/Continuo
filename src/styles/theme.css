@@ -64,6 +64,12 @@
    * 7.60 / 6.24 / 6.67。 */
   --md-list-highlight: #4f378b;
 
+  /* 终端滚动条滑块(VSCode scrollbarSlider.background / hoverBackground / activeBackground 默认值;xterm 自绘滚动条,
+   * useTerminal 的 xterm 主题用同值字面量,design-system/tokens.spec 守护一致) */
+  --md-scrollbar-slider: rgba(100, 100, 100, 0.4);
+  --md-scrollbar-slider-hover: rgba(100, 100, 100, 0.7);
+  --md-scrollbar-slider-active: rgba(0, 0, 0, 0.6);
+
   /* 代码语法高亮(CodeEditor 的 HighlightStyle 只引用 var(--md-syntax-*),一套高亮两主题通用)。
    * 亮色:Atom One Light 同色相加深到对 --md-surface ≥ 4.5(原 One Light 注释 #a0a1a7 2.51 / 字符串 #50a14f 3.13 /
    * 类型 #c18401 3.12 / 属性 #e45649 3.58),对 surface 依次:keyword 5.97 / name 5.36 / function 5.52 /
@@ -158,6 +164,11 @@
   /* 列表命中字符:同 --md-primary,对弹窗底 / 选中 / 悬停 8.43 / 5.97 / 6.68 */
   --md-list-highlight: #b4c5ff;
 
+  /* 终端滚动条滑块(VSCode scrollbarSlider.* dark 默认值) */
+  --md-scrollbar-slider: rgba(121, 121, 121, 0.4);
+  --md-scrollbar-slider-hover: rgba(100, 100, 100, 0.7);
+  --md-scrollbar-slider-active: rgba(191, 191, 191, 0.4);
+
   /* 代码语法高亮:oneDark 原值(@codemirror/theme-one-dark),对 --md-surface #11131b 均 ≥ 5.1。
    * 注释 / 链接例外:oneDark #7d8799 在当前行(state-hover)上 4.32、执行行上 2.88,同色相提亮到 #939cad:
    * surface 6.71 / 当前行 5.66 / 执行行 5.23 / 选区 4.66。 */
@@ -238,6 +249,11 @@
   /* list.highlightForeground hcDark = focusBorder 同色相 */
   --md-list-highlight: #f9a03f;
 
+  /* 终端滚动条滑块:scrollbarSlider.* hcDark = contrastBorder 60% / 80% / 100% */
+  --md-scrollbar-slider: rgba(111, 195, 223, 0.6);
+  --md-scrollbar-slider-hover: rgba(111, 195, 223, 0.8);
+  --md-scrollbar-slider-active: #6fc3df;
+
   /* 语法色:hc_black.json 同色相(keyword #569cd6 / comment #7ca668 / string #ce9178 / heading #6796e6 / invalid #f44747
    * 提亮到对选区 / 执行行底 ≥ 7,其余原值)。链接 textLink.foreground hcDark #21a6ff 提亮。 */
   --md-syntax-keyword: #7cb7ec;
@@ -300,6 +316,11 @@
   --md-fg-dim: #454545;
   --md-rating: #634000;
   --md-list-highlight: #0f4a85;
+
+  /* 终端滚动条滑块:scrollbarSlider.* hcLight = contrastBorder 40% / 80% / 100% */
+  --md-scrollbar-slider: rgba(15, 74, 133, 0.4);
+  --md-scrollbar-slider-hover: rgba(15, 74, 133, 0.8);
+  --md-scrollbar-slider-active: #0f4a85;
 
   /* 语法色:hc_light.json(string / keyword / heading / link 同为 #0F4A85,VSCode 原样;function #5e2cbc / constant #096d48 /
    * type #185e73 / comment #515151 / invalid #b5200d 加深到对悬停 / 选区底 ≥ 7) */
@@ -483,8 +504,11 @@
 }
 
 /* ── 全局 scrollbar(参考 stitch_desktop_design_reviewer 原型)──────────
- * 走 design token,主题切换自动跟。Firefox 用 scrollbar-* 属性,
- * Webkit(Chrome/Edge/Electron)用 ::-webkit-scrollbar pseudo。
+ * 走 design token,主题切换自动跟。只用标准属性 scrollbar-width / scrollbar-color:Chromium 121+ 元素设了其中任一(非 auto)后
+ * ::-webkit-scrollbar* 整组不再生效(这里对所有元素都设了),原先的 10px / 圆角 / 悬停加深规则从未起作用,已删除。保留标准属性:
+ * macOS 覆盖式滚动条(系统设置「滚动时显示」)照常按系统淡入淡出(接近 VSCode 自绘滚动条「悬停 / 滚动时才显示」);webkit 伪元素
+ * 会把它们变成常显的经典滚动条。标准属性做不到悬停加深(VSCode scrollbarSlider.hoverBackground),是已知差异。
+ * BDD:src/__tests__/design-system/(style-contracts「滚动条」)
  * 放 base 层:全局默认,design 组件(components 层,如 ScrollArea)与调用方 utility(如编辑器 tab 栏的
  * [scrollbar-width:none])可覆盖。未分层时它压过一切分层规则(层叠:未分层 > 任何 @layer,与特异性无关),
  * tab 栏想隐藏的滚动条变回 thin,悬停时压在 tab 文字上。未分层的第三方 CSS(dockview 的 .dv-tabs-container 等)不受影响。
@@ -493,28 +517,6 @@
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--md-outline-variant) transparent;
-  }
-
-  ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background: var(--md-outline-variant);
-    border-radius: 5px;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background: var(--md-outline);
-  }
-
-  ::-webkit-scrollbar-corner {
-    background: transparent;
   }
 }
 

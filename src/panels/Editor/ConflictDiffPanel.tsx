@@ -42,12 +42,18 @@ import { codeEditorBasicSetup } from './codemirror-basic-setup';
 import { codeEditorTheme } from './code-editor-theme';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
 import { editorWordWrap } from './codemirror-wrapping-indent';
-import { EDITOR_LINE_LAYOUT_THEME, editorLineNumbersAttrs } from './editor-line-layout';
+import {
+  applyMergeScrollPastEnd,
+  EDITOR_LINE_LAYOUT_THEME,
+  editorLineNumbersAttrs,
+  editorScrollPastEnd,
+} from './editor-line-layout';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import {
   EDITOR_FONT_FAMILY,
   EDITOR_LINE_HEIGHT,
   EDITOR_LINE_NUMBERS,
+  EDITOR_SCROLL_BEYOND_LAST_LINE,
   EDITOR_WORD_WRAP,
 } from '@/plugins/settings/core-setting-specs';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
@@ -232,6 +238,8 @@ interface DiffViews {
   readonly b: EditorView;
   /** 外层 DOM(popout 重绑 root 用)。 */
   readonly dom: HTMLElement;
+  /** 按当前 editor.scrollBeyondLastLine 重设底部留白(设置 / 字体 / 行高变化后)。 */
+  refreshScrollPastEnd(): void;
   destroy(): void;
 }
 
@@ -269,6 +277,11 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
   const lineNumbers = useSettingValue(EDITOR_LINE_NUMBERS.id, EDITOR_LINE_NUMBERS.default);
   const lineNumbersRef = useRef(lineNumbers);
   lineNumbersRef.current = lineNumbers;
+  // editor.scrollBeyondLastLine(VSCode 差异编辑器两侧沿用 editor.*):内联布局挂 scrollPastEnd;并排布局在公共滚动容器里留白
+  const pastEndCompartment = useRef(new Compartment());
+  const scrollBeyondLastLine = useSettingValue(EDITOR_SCROLL_BEYOND_LAST_LINE.id, EDITOR_SCROLL_BEYOND_LAST_LINE.default);
+  const scrollBeyondRef = useRef(scrollBeyondLastLine);
+  scrollBeyondRef.current = scrollBeyondLastLine;
   const labelA = useRef(new Compartment());
   const labelB = useRef(new Compartment());
   const langA = useRef(new Compartment());
@@ -422,7 +435,23 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       mv.dom.style.height = '100%';
       split = mv;
       syncLineNumberSpacer();
-      views = { a: mv.a, b: mv.b, dom: mv.dom, destroy: () => mv.destroy() };
+      // 底部留白随滚动容器高度变化;行高等 CodeMirror 量过后再算(写阶段)
+      const syncPastEnd = () => applyMergeScrollPastEnd(mv.dom, mv.b, scrollBeyondRef.current);
+      const refreshPastEnd = () => mv.b.requestMeasure({ key: syncPastEnd, read: () => null, write: syncPastEnd });
+      const RO = host.ownerDocument.defaultView?.ResizeObserver;
+      const pastEndObserver = RO ? new RO(refreshPastEnd) : null;
+      pastEndObserver?.observe(mv.dom);
+      refreshPastEnd();
+      views = {
+        a: mv.a,
+        b: mv.b,
+        dom: mv.dom,
+        refreshScrollPastEnd: refreshPastEnd,
+        destroy: () => {
+          pastEndObserver?.disconnect();
+          mv.destroy();
+        },
+      };
     } else {
       // 单栏内联:磁盘版本被删 / 改掉的行以只读块显示在你的版本上方;不要逐块接受 / 拒绝按钮(动作在工具栏,同并排布局)
       const view = new EditorView({
@@ -433,12 +462,24 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
           extensions: [
             ...mineExtensions,
             unifiedMergeView({ original: diskText, highlightChanges: true, gutter: true, mergeControls: false, diffConfig }),
+            pastEndCompartment.current.of(editorScrollPastEnd(scrollBeyondRef.current)),
           ],
         }),
       });
       view.dom.style.height = '100%';
       lastFocusedRef.current = 'b';
-      views = { a: null, b: view, dom: view.dom, destroy: () => view.destroy() };
+      let appliedPastEnd = scrollBeyondRef.current;
+      views = {
+        a: null,
+        b: view,
+        dom: view.dom,
+        refreshScrollPastEnd: () => {
+          if (appliedPastEnd === scrollBeyondRef.current) return;
+          appliedPastEnd = scrollBeyondRef.current;
+          view.dispatch({ effects: pastEndCompartment.current.reconfigure(editorScrollPastEnd(appliedPastEnd)) });
+        },
+        destroy: () => view.destroy(),
+      };
     }
     mvRef.current = views;
     report(views.b, 'b');
@@ -552,7 +593,12 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     const mv = mvRef.current;
     mv?.a?.requestMeasure();
     mv?.b.requestMeasure();
+    mv?.refreshScrollPastEnd();
   }, [fontSize, fontFamily, lineHeight]);
+
+  useEffect(() => {
+    mvRef.current?.refreshScrollPastEnd();
+  }, [scrollBeyondLastLine]);
 
   useEffect(() => {
     const mv = mvRef.current;

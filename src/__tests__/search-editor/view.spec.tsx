@@ -36,7 +36,12 @@ import { isMacRuntime } from '@/lib/path-cross';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
-import { EDITOR_FONT_SIZE, EDITOR_WORD_WRAP, SEARCH_EDITOR_DOUBLE_CLICK } from '@/plugins/settings/core-setting-specs';
+import {
+  EDITOR_FONT_SIZE,
+  EDITOR_SCROLL_BEYOND_LAST_LINE,
+  EDITOR_WORD_WRAP,
+  SEARCH_EDITOR_DOUBLE_CLICK,
+} from '@/plugins/settings/core-setting-specs';
 import { SearchEditor, SEARCH_EDITOR_DEBOUNCE_MS } from '@/panels/SearchEditor/SearchEditor';
 import { activeSearchEditorHandle } from '@/panels/SearchEditor/search-editor-open';
 import { parseSerializedSearchEditor, serializeSearchEditor } from '@/panels/SearchEditor/search-editor-serialization';
@@ -308,6 +313,17 @@ describe('结果区跟随编辑器设置', () => {
     );
     expect(scrollerLineHeight).toBe(true);
     expect((el.parentElement as HTMLElement).style.fontSize).toBe('20px');
+  });
+
+  it('editor.scrollBeyondLastLine:默认结果区底部留白(可滚过最后一行);运行时关掉即时去掉、再开恢复(不重建视图)', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    const view = resultsView();
+    expect(view.contentDOM.style.paddingBottom).not.toBe('');
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_SCROLL_BEYOND_LAST_LINE.id, false));
+    expect(resultsView()).toBe(view);
+    expect(view.contentDOM.style.paddingBottom).toBe('');
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_SCROLL_BEYOND_LAST_LINE.id, true));
+    expect(view.contentDOM.style.paddingBottom).not.toBe('');
   });
 });
 

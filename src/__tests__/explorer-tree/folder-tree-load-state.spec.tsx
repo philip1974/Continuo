@@ -553,3 +553,56 @@ describe('FolderTree · 重试后的焦点', () => {
     });
   });
 });
+
+// ⇧⌘E / 显示资源管理器(focusTree)与 Tab 进树不滚动列表:VSCode explorerView.focus → tree.domFocus()(容器 focus({ preventScroll:
+// true })),只有已有焦点项时才 reveal。树里还没有焦点项时浏览器聚焦库的回落落点(首行)前会把它滚入视口(Chromium 先滚动、后派发
+// focus)→ 滚动位置还原到聚焦前,焦点改落视口内第一行(设为焦点项,preventScroll)。
+describe('FolderTree · 焦点进树不滚动', () => {
+  async function scrolledTwoRows() {
+    const r = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(row(r.container, '/work/charlie.ts')).not.toBeNull());
+    const scroller = r.container.querySelector('[role="tree"]')!.parentElement!;
+    // 行高 28:滚开两行(alpha / beta.ts 在视口外);scroll 事件让树记下滚动位置
+    Object.defineProperty(scroller, 'scrollTop', { value: 56, writable: true, configurable: true });
+    fireEvent.scroll(scroller);
+    return { r, scroller };
+  }
+
+  it('⇧⌘E(focusTree):浏览器把首行滚入视口 → 还原滚动位置,焦点落到视口内第一行(preventScroll),该行成为焦点项', async () => {
+    const { r, scroller } = await scrolledTwoRows();
+    const alpha = row(r.container, '/work/alpha')!;
+    // 模拟 Chromium:聚焦未设 preventScroll 的元素先把它滚入视口,再派发 focus
+    const realFocus = HTMLElement.prototype.focus;
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, opts) {
+      if (this === alpha && !opts?.preventScroll) scroller.scrollTop = 0;
+      realFocus.call(this, opts);
+    });
+    act(() => {
+      requestExplorer({ kind: 'focusTree', root: '/work' });
+    });
+    const bravo = row(r.container, '/work/bravo.ts')!;
+    await waitFor(() => expect(document.activeElement).toBe(bravo));
+    expect(scroller.scrollTop).toBe(56);
+    const calls = focusSpy.mock.calls.filter((_, i) => focusSpy.mock.contexts[i] === bravo);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every(([opts]) => opts?.preventScroll === true)).toBe(true);
+    await waitFor(() => expect(bravo.tabIndex).toBe(0));
+    expect(alpha.tabIndex).toBe(-1);
+  });
+
+  it('Tab 从树外进到首行(浏览器已把它滚入视口)→ 同样还原滚动位置并改落视口内第一行', async () => {
+    const { r, scroller } = await scrolledTwoRows();
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    outside.focus();
+    scroller.scrollTop = 0; // 浏览器把 Tab 落点(首行)滚入视口
+    act(() => {
+      fireEvent.focusIn(row(r.container, '/work/alpha')!, { relatedTarget: outside });
+    });
+    const bravo = row(r.container, '/work/bravo.ts')!;
+    expect(scroller.scrollTop).toBe(56);
+    expect(document.activeElement).toBe(bravo);
+    await waitFor(() => expect(bravo.tabIndex).toBe(0));
+    outside.remove();
+  });
+});

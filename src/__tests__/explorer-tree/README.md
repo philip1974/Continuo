@@ -192,6 +192,13 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   (旧的失败结果不会提前消费标记)。空根目录重新读取期间来的 focusTree 请求,读完后落到空态提示。
   focusTree 请求之后、落点之前焦点被移到别处(不是请求时的焦点元素、也没丢失;如切换文件夹后立刻打开「更多操作」菜单)→
   不抢(focusWithinOrLost);「重试」不受此限
+- **焦点进树不滚动(第 189 轮)**:⇧⌘E / 显示资源管理器(focusTree)与 Tab 从树外进树时,树里还没有焦点项(库把首行当回落落点,
+  常驻渲染)而列表已滚开 —— Chromium 聚焦首行前先把它滚入视口,列表跳回顶部。VSCode `explorerView.focus` → `tree.domFocus()`
+  (容器 `focus({ preventScroll: true })`,不滚动),只有已有焦点项(且 autoReveal)才 reveal → 行的 focus 事件里把滚动位置还原到
+  聚焦前(最近一次 scroll 事件记下的值),焦点改落视口内第一行并设为焦点项(`preventScroll`),之后 ↓ 从这里走
+  (`redirectOffscreenEntry`)。e2e `explorer-focus-no-scroll`(120 个文件滚到 1200:⇧⌘E、Tab、⇧⌘F → ⇧⌘E 后 scrollTop 不变)。
+  **刻意差异**:VSCode 焦点为空时只聚焦容器、不设焦点项(随后 ↓ 落首项并滚回顶部);这里落在视口内第一行。已有焦点项时照旧
+  把它滚入视口(就近,VSCode `reveal(focused, 0.5)` 居中)。
 
 ## 不在本主题验证
 
