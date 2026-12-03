@@ -140,6 +140,12 @@ export interface TabNavItemProps {
    */
   readonly ariaLabel?: string;
   /**
+   * Accessible description of the tab (`aria-description`), used instead of `title` so the hover tooltip can carry text
+   * the accessible name already announces (e.g. a preview tab's「(preview)」) without AT reading it twice. `dirtyLabel`'s
+   * `aria-describedby` still takes precedence. Defaults to none (description falls back to `title`).
+   */
+  readonly ariaDescription?: string;
+  /**
    * Decoration shown after the label (e.g. a git status letter). Unlike `children` it never truncates: when the
    * label is too long the label is ellipsized and this stays visible (VSCode tab decoration badges). Not part of the
    * tab's accessible name. Defaults to none.
@@ -191,6 +197,7 @@ export function TabNavItem({
   onDragEnd,
   dataAttrs,
   ariaLabel,
+  ariaDescription,
   trailing,
   children,
 }: TabNavItemProps) {
@@ -284,6 +291,7 @@ export function TabNavItem({
       aria-labelledby={hasAriaLabel ? undefined : labelId}
       // a11y(A35):dirty 且调用方提供 dirtyLabel 时,经 aria-describedby 关联未保存状态文本。
       aria-describedby={showDirtyDesc ? dirtyDescId : undefined}
+      aria-description={ariaDescription}
       // a11y(A23):roving tabindex —— 仅 active tab 在 Tab 顺序内(0),其余 -1,由 tablist
       // 方向键导航;键盘用户一次 Tab 进/出整个 tablist,不再逐个穿过所有 tab。
       tabIndex={active ? 0 : -1}

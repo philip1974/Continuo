@@ -648,6 +648,8 @@ export const EditorHeader = memo(function EditorHeader({
           const gitLabel = git !== null && git.kind !== 'ignored' ? t(GIT_KIND_LABEL_KEY[git.kind]) : null;
           const hoverPath = isUntitledPath(tab.filePath) ? tabTitle : tab.filePath;
           const hoverTitle = tab.preview ? t('panels.editor.tab_preview_tooltip', { title: hoverPath }) : hoverPath;
+          const withGit = (s: string): string =>
+            isUntitledPath(tab.filePath) || gitLabel === null ? s : `${s} · ${gitLabel}`;
           const nameClass = `${tab.orphaned ? 'line-through' : ''}${tab.orphaned && gitClass ? ' ' : ''}${gitClass}`;
           const name =
             nameClass === '' ? (
@@ -676,7 +678,10 @@ export const EditorHeader = memo(function EditorHeader({
               // 悬停提示「关闭 (⌘W)」(VSCode tab 关闭按钮:动作名 + 当前生效键位)
               closeTitle={closeTitle}
               // 预览 tab 附「(预览)」(VSCode getHoverTitle:非固定编辑器 title + ' (preview)'),在 git 状态段之前
-              title={isUntitledPath(tab.filePath) || gitLabel === null ? hoverTitle : `${hoverTitle} · ${gitLabel}`}
+              title={withGit(hoverTitle)}
+              // 读屏描述用不带「(预览)」的悬停文本:名称已含「，预览」,title 作描述会重复播报(VSCode tab 悬停是自定义 hover,
+              // 不进描述)。脏 tab 的未保存描述(aria-describedby)仍优先。
+              ariaDescription={withGit(hoverPath)}
               onSelect={() => switchTab(tab.id)}
               onMouseSelect={focusEditorContent}
               // 固定的 tab:图钉代替 ×(点它取消固定),中键 / Delete 不关它(VSCode preventPinnedEditorClose 默认 keyboardAndMouse);

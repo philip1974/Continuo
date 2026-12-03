@@ -76,6 +76,24 @@ describe('预览 tab 的显示', () => {
     }
   });
 
+  // 读屏不重复「预览」:名称已有「，预览」,悬停提示的「（预览）」不进可访问描述(VSCode tab 悬停是自定义 hover,
+  // 不作描述)。描述由 aria-description 给出(优先于 title),内容是不带预览后缀的悬停文本;常驻 tab 与悬停一致。
+  it('可访问描述:预览 tab 描述是不带「（预览）」的路径,常驻 tab 描述同悬停;脏 tab 仍由 aria-describedby 读未保存', () => {
+    setLocale('zh');
+    try {
+      render(<EditorHeader onCloseRequest={vi.fn()} />);
+      expect(tabEl(PREVIEW_B).getAttribute('aria-description')).toBe('/w/b.ts');
+      expect(tabEl('a.ts').getAttribute('aria-description')).toBe('/w/a.ts');
+      act(() => useEditorStore.getState().updateContent(A, 'x'));
+      const dirty = tabEl('a.ts');
+      const descId = dirty.getAttribute('aria-describedby');
+      expect(descId).toBeTruthy();
+      expect(document.getElementById(descId!)?.getAttribute('aria-label')).toBe(t('panels.editor.unsaved_indicator'));
+    } finally {
+      setLocale('en');
+    }
+  });
+
   it('编辑预览 tab(变脏)→ 斜体消失', () => {
     render(<EditorHeader onCloseRequest={vi.fn()} />);
     act(() => useEditorStore.getState().updateContent(B, 'x'));

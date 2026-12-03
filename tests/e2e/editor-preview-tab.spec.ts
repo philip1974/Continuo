@@ -72,6 +72,31 @@ test('单击打开为预览(斜体),再单击别的文件原位替换;Markdown �
   expect(await isItalic(main, 'c.md')).toBe(true);
 });
 
+/** 真实 Chromium 无障碍树(CDP)里编辑器 tab 的名称与描述。 */
+async function axTabs(main: Page): Promise<{ name: string; description: string }[]> {
+  const cdp = await main.context().newCDPSession(main);
+  type V = { value?: unknown } | undefined;
+  const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {
+    nodes: { ignored: boolean; role?: V; name?: V; description?: V }[];
+  };
+  await cdp.detach();
+  return nodes
+    .filter((n) => !n.ignored && n.role?.value === 'tab' && /\.(ts|md)\b/.test(String(n.name?.value ?? '')))
+    .map((n) => ({ name: String(n.name?.value ?? ''), description: String(n.description?.value ?? '') }));
+}
+
+test('读屏只播报一次「预览」:名称带「，预览」,描述是不带预览后缀的路径(悬停 title 仍带);转常驻后描述不变', async () => {
+  const { main } = await launch();
+  await clickFile(main, 'a.ts');
+  // 描述 = 路径(以 /a.ts 结尾,不带「（预览）」);悬停 title 仍带
+  const aPath = expect.stringMatching(/^\/.*\/a\.ts$/);
+  await expect(editorTab(main, 'a.ts')).toHaveAttribute('title', /\/a\.ts.*(预览|preview|미리보기)/);
+  await expect.poll(() => axTabs(main)).toEqual([{ name: expect.stringMatching(/^a\.ts(, preview|，预览|, 미리보기)$/), description: aPath }]);
+  await editorTab(main, 'a.ts').dblclick();
+  await expect.poll(() => isItalic(main, 'a.ts')).toBe(false);
+  await expect.poll(() => axTabs(main)).toEqual([{ name: 'a.ts', description: aPath }]);
+});
+
 test('编辑后转常驻:斜体消失,再单击别的文件新增 tab', async () => {
   const { main } = await launch();
   await clickFile(main, 'a.ts');

@@ -361,6 +361,23 @@ describe('TabNav + TabNavItem', () => {
     expect(label).toMatch(/text-overflow:\s*ellipsis/);
   });
 
+  // 悬停提示(title)与读屏描述可分开:ariaDescription → aria-description(优先于 title 作可访问描述);未给则无该属性。
+  it('ariaDescription → aria-description,title 不变;未提供不加属性', () => {
+    const { getByRole } = render(
+      <TabNav>
+        <TabNavItem onSelect={() => {}} title="/w/a.ts (preview)" ariaDescription="/w/a.ts">
+          a.ts
+        </TabNavItem>
+        <TabNavItem onSelect={() => {}} title="/w/b.ts">
+          b.ts
+        </TabNavItem>
+      </TabNav>,
+    );
+    expect(getByRole('tab', { name: 'a.ts' }).getAttribute('aria-description')).toBe('/w/a.ts');
+    expect(getByRole('tab', { name: 'a.ts' }).getAttribute('title')).toBe('/w/a.ts (preview)');
+    expect(getByRole('tab', { name: 'b.ts' }).hasAttribute('aria-description')).toBe(false);
+  });
+
   it('无 trailing → 不渲染槽位', () => {
     const { container } = render(
       <TabNav>
