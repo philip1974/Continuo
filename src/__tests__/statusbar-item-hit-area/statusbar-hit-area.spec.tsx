@@ -59,4 +59,16 @@ describe('状态栏可点击项', () => {
       expect(s.className).not.toContain('hover:bg-hover');
     }
   });
+
+  it('无动作文字项(role=button:工作区名 / 文件名 / 统计)占满栏高、文字垂直居中(焦点环与按钮项同高)', () => {
+    const { container } = render(<StatusBar />);
+    const items = [...container.querySelectorAll('footer [role="button"][data-disabled]')];
+    // 工作区名 / 文件名 / 统计
+    expect(items.length).toBeGreaterThanOrEqual(3);
+    for (const s of items) {
+      const cls = s.className.split(/\s+/);
+      // self-stretch = 占满栏高;content-center(align-content)居中而不改成 flex —— truncate 省略号仍生效
+      for (const c of ['self-stretch', 'content-center']) expect(cls, s.outerHTML).toContain(c);
+    }
+  });
 });

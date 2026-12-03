@@ -94,9 +94,10 @@ export function RestrictedModeStatusItem({ className }: { readonly className: st
       title={t('workspace_trust.status.tooltip', { features })}
       // VSCode ariaLabel「受限模式: 某些功能已禁用，因为此文件夹不受信任。」:以可见文字开头(WCAG 2.5.3 Label in Name)
       aria-label={t('workspace_trust.status.aria')}
-      // prominent 底色(VSCode kind:'prominent' → statusBarItem.prominentBackground);悬停底色由 className 的 hover:bg-hover 覆盖
-      //(prominentHoverBackground 默认 = statusBarItem.hoverBackground)
-      className={`${className} gap-1 bg-statusbar-prominent text-fg`}
+      // prominent 底色(VSCode kind:'prominent' → statusBarItem.prominentBackground);悬停色以单色渐变层叠在底色之上
+      //(VSCode 底色在外层 .statusbar-item、prominentHoverBackground 在内层 a,默认 = 半透明的 statusBarItem.hoverBackground),
+      // 不替换底色 —— 普通悬停底色 bg-hover 不透明,换上去暗色下反而变暗
+      className={`${className} gap-1 bg-statusbar-prominent text-fg hover:bg-linear-to-r hover:from-statusbar-prominent-hover hover:to-statusbar-prominent-hover`}
     >
       <span className="text-warning">
         <ShieldIcon />

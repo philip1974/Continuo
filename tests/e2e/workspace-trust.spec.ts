@@ -133,6 +133,23 @@ async function openFolder(app: ElectronApplication, win: Page, dir: string): Pro
 }
 
 const restrictedItem = (win: Page) => win.locator('footer').getByRole('button', { name: RESTRICTED });
+/** 受限模式项实际看到的底色亮度:状态栏底 → 项 background-color → background-image 里的单色叠加层,逐层 alpha 合成。 */
+const restrictedLuminance = (win: Page) =>
+  restrictedItem(win).evaluate((el) => {
+    const colors = (s: string) =>
+      [...s.matchAll(/rgba?\(([^)]+)\)/g)].map((m) => {
+        const [r = 0, g = 0, b = 0, a = 1] = m[1]!.split(/[\s,/]+/).filter(Boolean).map(Number);
+        return [r, g, b, a] as const;
+      });
+    const style = getComputedStyle(el);
+    let [r, g, b] = colors(getComputedStyle(el.closest('footer')!).backgroundColor)[0]!;
+    for (const [cr, cg, cb, a] of [...colors(style.backgroundColor), ...colors(style.backgroundImage).slice(0, 1)]) {
+      r = r * (1 - a) + cr * a;
+      g = g * (1 - a) + cg * a;
+      b = b * (1 - a) + cb * a;
+    }
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  });
 const row = (win: Page, name: string) =>
   win.locator('[role=treeitem]').filter({ has: win.locator('span.truncate', { hasText: new RegExp(`^${name.replace(/\./g, '\\.')}$`) }) });
 const nameOf = (win: Page, name: string) => row(win, name).locator('span.truncate');
@@ -161,6 +178,12 @@ test('打开新文件夹 → 不信任:受限模式、不跑 git → 管理里�
   await expect(restrictedItem(win)).toBeVisible({ timeout: 10_000 });
   // prominent 底色(VSCode statusBarItem.prominentBackground;Continuo 默认暗色 = dark_modern #6E768166)
   expect(await restrictedItem(win).evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(110, 118, 129, 0.4)');
+  // 悬停:悬停色叠在 prominent 底色上(VSCode prominent 底色在外层 .statusbar-item,prominentHoverBackground 在内层 a;
+  // dark_modern #F1F1F133)→ 暗色下比静止更亮,不是换成更暗的普通悬停底色(第 194 轮 A1)
+  const idle = await restrictedLuminance(win);
+  await restrictedItem(win).hover();
+  await expect.poll(() => restrictedLuminance(win)).toBeGreaterThan(idle + 5);
+  await win.mouse.move(0, 0);
 
   // 受限模式:触发刷新来源(文件变化 / 获焦)后仍无装饰、探针零调用
   await expect(row(win, 'new.ts')).toBeVisible({ timeout: 10_000 });

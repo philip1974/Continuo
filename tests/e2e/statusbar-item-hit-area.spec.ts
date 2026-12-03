@@ -30,3 +30,29 @@ test('缩进 / 编码 / 行尾 / 位置 / MCP 按钮高度 = 状态栏内高;悬
   await window.mouse.click(box.x + box.width / 2, box.y + 2);
   await expect(window.locator('.wm-modal-content [data-encoding-pick]').first()).toBeVisible();
 });
+
+// 第 194 轮 A1:无动作文字项(工作区名、文件名、统计)是 role=button、可聚焦,原先只有文字高(约 15px),焦点环矮一截;
+// VSCode .statusbar-item-label { height: 100% } —— 与按钮项同高。
+test('无动作文字项(工作区名 / 文件名 / 统计)高度 = 状态栏内高(焦点环占满栏高)', async ({ window }) => {
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  const footer = window.locator('footer[data-statusbar]');
+  await expect(footer.locator('[data-statusbar-selection]')).toBeVisible();
+  const footerBox = (await footer.boundingBox())!;
+  const items = footer.locator('[role="button"][data-disabled]:visible');
+  // 工作区名、文件名、统计(git 分支项视仓库而定)
+  await expect.poll(() => items.count()).toBeGreaterThanOrEqual(3);
+  const n = await items.count();
+  for (let i = 0; i < n; i++) {
+    const b = (await items.nth(i).boundingBox())!;
+    expect(b.height, (await items.nth(i).textContent()) ?? '').toBeGreaterThanOrEqual(footerBox.height - 1.5);
+    // 文字垂直居中(不是贴在顶部)
+    const offset = await items.nth(i).evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return Math.abs(text.top + text.height / 2 - (box.top + box.height / 2));
+    });
+    expect(offset).toBeLessThanOrEqual(1.5);
+  }
+});

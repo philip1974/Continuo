@@ -87,20 +87,31 @@ describe('状态栏「受限模式」项', () => {
     expect(screen.queryByText(zh['workspace_trust.status.text'])).toBeNull();
   });
 
-  it('prominent 底色(VSCode kind:prominent → statusBarItem.prominentBackground:Modern 主题 #6E768166,HC 默认黑 50%),悬停仍用 hoverBackground', () => {
-    render(<RestrictedModeStatusItem className="hover:bg-hover" />);
+  it('prominent 底色(VSCode kind:prominent → statusBarItem.prominentBackground:Modern 主题 #6E768166,HC 默认黑 50%),悬停色叠在底色之上(prominentHoverBackground 默认 = hoverBackground)', () => {
+    render(<RestrictedModeStatusItem className="" />);
     push({ root: ROOT, trusted: false });
     const item = screen.getByRole('button', { name: new RegExp(zh['workspace_trust.status.text']) });
-    expect(item.className.split(/\s+/)).toContain('bg-statusbar-prominent');
-    expect(item.className.split(/\s+/)).toContain('hover:bg-hover');
+    const classes = item.className.split(/\s+/);
+    expect(classes).toContain('bg-statusbar-prominent');
+    // 悬停是 background-image 叠加层,不替换 background-color(不透明的 bg-hover 换上去暗色下反而变暗,第 194 轮 A1)
+    expect(classes).toEqual(
+      expect.arrayContaining(['hover:bg-linear-to-r', 'hover:from-statusbar-prominent-hover', 'hover:to-statusbar-prominent-hover']),
+    );
+    expect(classes).not.toContain('hover:bg-hover');
     const css = readFileSync(resolve(__dirname, '../../styles/theme.css'), 'utf-8');
-    const slot = (sel: string) =>
-      css.match(new RegExp(`(?:^|\\n)${sel.replace('.', '\\.')}\\s*\\{[^}]*?--md-statusbar-prominent:\\s*([^;]+);`))?.[1]?.trim();
-    expect(slot(':root')).toBe('#6e768166');
-    expect(slot('.dark')).toBe('#6e768166');
-    expect(slot('.hc-black')).toBe('rgba(0, 0, 0, 0.5)');
-    expect(slot('.hc-light')).toBe('rgba(0, 0, 0, 0.5)');
+    const slot = (sel: string, name: string) =>
+      css.match(new RegExp(`(?:^|\\n)${sel.replace('.', '\\.')}\\s*\\{[^}]*?--md-${name}:\\s*([^;]+);`))?.[1]?.trim();
+    expect(slot(':root', 'statusbar-prominent')).toBe('#6e768166');
+    expect(slot('.dark', 'statusbar-prominent')).toBe('#6e768166');
+    expect(slot('.hc-black', 'statusbar-prominent')).toBe('rgba(0, 0, 0, 0.5)');
+    expect(slot('.hc-light', 'statusbar-prominent')).toBe('rgba(0, 0, 0, 0.5)');
     expect(css).toMatch(/--color-statusbar-prominent:\s*var\(--md-statusbar-prominent\);/);
+    // 悬停叠加色:light_modern #1F1F1F11 / dark_modern #F1F1F133 / hcDark Color.black / hcLight Color.white
+    expect(slot(':root', 'statusbar-prominent-hover')).toBe('#1f1f1f11');
+    expect(slot('.dark', 'statusbar-prominent-hover')).toBe('#f1f1f133');
+    expect(slot('.hc-black', 'statusbar-prominent-hover')).toBe('#000000');
+    expect(slot('.hc-light', 'statusbar-prominent-hover')).toBe('#ffffff');
+    expect(css).toMatch(/--color-statusbar-prominent-hover:\s*var\(--md-statusbar-prominent-hover\);/);
   });
 
   it('点击 → 打开管理工作区信任对话框', async () => {

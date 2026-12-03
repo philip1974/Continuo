@@ -72,17 +72,19 @@ const MCP_COPY_ICON = (
  * 与内嵌焦点环(组容器 overflow-hidden,外扩的焦点环会被上下裁掉)。
  */
 const STATUS_ITEM_CLASS = 'flex shrink-0 items-center self-stretch whitespace-nowrap px-1.5';
-/** 受限模式项(完整 / 精简状态栏共用)。 */
-const RESTRICTED_ITEM_CLASS = `${STATUS_ITEM_CLASS} transition-colors hover:bg-hover hover:text-fg focus-visible:-outline-offset-1`;
+/** 受限模式项(完整 / 精简状态栏共用;悬停色由项自己叠在 prominent 底色上,见 RestrictedModeStatusItem)。 */
+const RESTRICTED_ITEM_CLASS = `${STATUS_ITEM_CLASS} transition-colors hover:text-fg focus-visible:-outline-offset-1`;
 export const STATUS_ITEM_BUTTON_CLASS = `${STATUS_ITEM_CLASS} text-fg-dim transition-colors hover:bg-hover hover:text-fg focus-visible:-outline-offset-1`;
 
 /**
  * 无动作的文字项(工作区名、文件名、统计、纯文字插件项;同分支项):照 VSCode statusbarItem 每项 role=button(无命令的也是)、可聚焦,
  * tabindex 由 roving 管理(键盘可达,读屏按内容读名称);Enter / Space 无动作。data-disabled = VSCode .disabled(无手形光标 /
  * HC 悬停虚线框),不用 aria-disabled(roving 会排除它)。焦点环内嵌:组容器 overflow-hidden。
+ * 占满栏高、文字垂直居中(VSCode .statusbar-item-label { height: 100% },焦点环与按钮项同高);用 align-content 而不是
+ * flex,文字仍是块级行内容,truncate 的省略号照常生效。
  */
 const STATIC_ITEM_PROPS = { role: 'button', 'data-disabled': '' } as const;
-const STATIC_ITEM_FOCUS_CLASS = 'focus-visible:-outline-offset-1';
+const STATIC_ITEM_FOCUS_CLASS = 'self-stretch content-center focus-visible:-outline-offset-1';
 
 const EMPTY_STATUS_ITEMS: readonly StatusBarItemSpec[] = [];
 const EMPTY_STATUS_SPLIT = {
