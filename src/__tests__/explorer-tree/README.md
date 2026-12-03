@@ -113,9 +113,10 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - mod+C / mod+X / mod+V(mac ⌘、其它 Ctrl,平台判定同全局命令热键 `matchesHotkey`):与右键剪切 / 复制 /
   粘贴同一实现;粘贴落点 = 焦点目录,焦点是文件则其父目录
 - macOS 按住 ⌘ 时其它键无 keyup:按 ⌘ 组合后从库的 pressedKeys 摘掉该键,之后方向键照常
-- 键入可打印字符:跳到名称以已键入前缀开头的项(不分大小写、环绕;停顿 800ms 重置;同一字母重复按则在
-  同首字母项间循环),只移焦点
-- 空格(`folder-tree-select-all-space.spec.tsx`;无键入前缀时;已有前缀的空格仍算进前缀):文件 → 预览打开(同单击),
+- 键入可打印字符(空格除外,VSCode `mightProducePrintableCharacter` 不含空格):跳到名称以已键入前缀开头的项(不分大小写、
+  环绕;停顿 800ms 重置),只移焦点。照 VSCode `TypeNavigationController`:本轮首字符从焦点项的下一项找起,之后从当前焦点项起按
+  完整前缀匹配 —— 无同字母循环(b1 / b2 / bb 中键入 bb → bb)
+- 空格(`folder-tree-select-all-space.spec.tsx`;键入跳转中途也一样,不并入前缀、不清键入缓冲):文件 → 预览打开(同单击),
   焦点留在树里(VSCode `filesExplorer.openFilePreserveFocus`);目录 → 切换展开(VSCode `list.toggleExpand`);都阻止默认滚动。
   与 VSCode 的差异:多选时只打开焦点项(VSCode 打开选中的全部文件)
 - mod+A 全选(mac ⌘A、其它 Ctrl+A,VSCode `list.selectAll`,`selectAllTargets`):范围 = 焦点项(不在选中里时;否则第一个选中项)
@@ -124,7 +125,7 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - mod+alt+F(mac ⌥⌘F,VSCode `list.find`):打开树内查找条,见 `src/__tests__/explorer-tree-find/`
 - 重命名输入框内的按键、重命名进行中:以上都不触发
 
-## 行的键盘焦点样式(`file-row-focus-style.spec.ts`)
+## 行的键盘焦点样式与缩进参考线(`file-row-focus-style.spec.ts`、`file-row-indent-guides.spec.tsx`)
 
 - 行 `outline-none` 去掉浏览器默认焦点环(macOS 为系统强调色框);`:focus-visible` 时 1px 内嵌 `focus-ring` 轮廓
   (`--md-focus-ring`,经 theme.css `@theme inline` 暴露为 `--color-focus-ring`,两主题各有取值)
@@ -137,6 +138,9 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   焦点行左侧 accent 竖条;非活动(如双击打开后焦点进编辑器):选中 `bg-hover`、不画竖条。搜索结果 / 大纲选中行同理
   (`picker-row` `treeRowClassName`;弹层 picker 输入框始终获焦,仍用 `pickerRowClassName`)。高对比主题:非活动树的选中行轮廓
   改 dotted(VSCode `listSelectionOutline` 1px dotted contrastActiveBorder),活动树沿用实线
+- 缩进参考线(`file-row-indent-guides.spec.tsx`):第 k 条对准第 k 层祖先行展开箭头中心(4 + k·indent + 6),任何
+  `explorer.indentSize`(8–32)都对齐。**刻意差异**:始终显示(VSCode `workbench.tree.renderIndentGuides` 默认 `onHover`,
+  悬停列表时才显示),也不高亮活动参考线
 
 ## 修饰键单击(`folder-tree-click-modifiers.spec.tsx`)
 
@@ -171,6 +175,8 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
     树只把新行设为树焦点 / 选中并滚动到新行
   - 文件夹:DOM 焦点落在新文件夹行,不打开任何文件
   - 新项始终不出现(如隐藏文件)时 3s 后放弃定位
+  - 滚动照 VSCode `explorerService.select` → `explorerView.selectResource`:新行未完整可见 → 居中;已完整可见 → 不滚动
+    (粘贴后定位到第一个结果同此;改名 / 撤销后的定位与键盘移动仍就近滚入 —— VSCode 改名不经 select、列表键盘导航就近)
 - 放弃(Esc / ✕ / 空名 Enter)→ 输入框卸载,DOM 焦点回到树的焦点行(`updateDomFocus`;无焦点行则首项;树为空不动),
   不掉到 body(VSCode:取消后焦点回资源管理器树)
 - 失败(含同名冲突 FS_EEXIST):输入框与已输入的名字保留,下方 `role="alert"` 显示按错误码本地化的原因

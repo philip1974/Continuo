@@ -185,14 +185,13 @@ describe('空格(VSCode filesExplorer.openFilePreserveFocus / list.toggleExpand)
     expect(h.openFileByPath).not.toHaveBeenCalled();
   });
 
-  it('键入跳转前缀之后的空格仍算进前缀,不打开文件', async () => {
+  it('键入跳转后立即按空格:不并入前缀,照常预览打开(VSCode mightProducePrintableCharacter 不含空格)', async () => {
     const { container } = await mount();
     await focusRow(container, '/work/beta.ts');
     vi.mocked(h.openFileByPath!).mockClear();
     key(row(container, '/work/beta.ts')!, { key: 'c', code: 'KeyC' });
     await waitFor(() => expect(row(container, '/work/charlie.ts')!.getAttribute('tabindex')).toBe('0'));
-    key(row(container, '/work/charlie.ts')!, { key: ' ', code: 'Space' });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(h.openFileByPath).not.toHaveBeenCalled();
+    expect(key(row(container, '/work/charlie.ts')!, { key: ' ', code: 'Space' })).toBe(true);
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/charlie.ts', { preview: true }));
   });
 });

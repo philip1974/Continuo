@@ -10,6 +10,7 @@ import {
   handleTreeKeyDown,
   isBlankTreeAreaTarget,
   isRowControlTarget,
+  isRowFullyVisible,
   matchTreeKeyCommand,
   pageFocusTarget,
   rangeSelectionOnClick,
@@ -110,26 +111,89 @@ describe('selectAllTargets(VSCode list.selectAll 的树分支)', () => {
 describe('findTypeAheadIndex', () => {
   const names = ['alpha', 'Beta.ts', 'bravo.ts', 'charlie.ts'];
 
-  it('单字母从下一项开始找(不分大小写),到尾环绕', () => {
-    expect(findTypeAheadIndex(names, 0, 'b')).toBe(1);
-    expect(findTypeAheadIndex(names, 1, 'b')).toBe(2);
-    expect(findTypeAheadIndex(names, 2, 'b')).toBe(1);
-    expect(findTypeAheadIndex(names, 3, 'a')).toBe(0);
+  it('首字符(delta 1)从下一项开始找(不分大小写),到尾环绕', () => {
+    expect(findTypeAheadIndex(names, 0, 'b', 1)).toBe(1);
+    expect(findTypeAheadIndex(names, 1, 'b', 1)).toBe(2);
+    expect(findTypeAheadIndex(names, 2, 'b', 1)).toBe(1);
+    expect(findTypeAheadIndex(names, 3, 'a', 1)).toBe(0);
   });
 
-  it('多字符前缀从当前项开始(当前项仍匹配则留在原地)', () => {
+  it('后续字符(delta 0)从当前项开始按完整前缀匹配(当前项仍匹配则留在原地)', () => {
     expect(findTypeAheadIndex(names, 1, 'be')).toBe(1);
     expect(findTypeAheadIndex(names, 1, 'br')).toBe(2);
   });
 
-  it('同一字母重复(bb)按单字母循环', () => {
-    expect(findTypeAheadIndex(names, 1, 'bb')).toBe(2);
+  it('同一字母重复(bb)不循环:按完整前缀 bb 匹配(VSCode TypeNavigationController)', () => {
+    const bs = ['b1.ts', 'b2.ts', 'bb.ts'];
+    expect(findTypeAheadIndex(bs, 0, 'bb')).toBe(2);
+    expect(findTypeAheadIndex(names, 1, 'bb')).toBe(-1);
+  });
+
+  it('handleTreeKeyDown 键入 b b → bb.ts(第一个 b 落 b1.ts,第二个按前缀 bb 跳过 b2.ts)', () => {
+    const ids = ['/w/b1.ts', '/w/b2.ts', '/w/bb.ts'];
+    let focusedId = '/w/b1.ts';
+    const items = ids.map(
+      (id) =>
+        ({
+          getId: () => id,
+          getItemData: () => ({ path: id, name: id.split('/').pop()!, isDirectory: false }),
+          isFolder: () => false,
+          setFocused: () => {
+            focusedId = id;
+          },
+        }) as unknown as ItemInstance<FileEntry>,
+    );
+    const tree = {
+      isRenamingItem: () => false,
+      getDataRef: () => ({ current: {} }),
+      getFocusedItem: () => items.find((it) => it.getId() === focusedId),
+      getState: () => ({ focusedItem: focusedId, selectedItems: [] }),
+      updateDomFocus: () => {},
+    } as unknown as TreeInstance<FileEntry>;
+    const previewFile = vi.fn();
+    const ctx: TreeKeyContext = {
+      tree,
+      items,
+      actions: { onTrash: vi.fn(), onCopy: vi.fn(), onCut: vi.fn(), onPaste: vi.fn(), onOpenToSide: vi.fn(), onFindInFolder: vi.fn() },
+      openFile: vi.fn(),
+      rootPath: '/w',
+      platform: 'mac',
+      typeAhead: { query: '', at: 0 },
+      now: () => 1000,
+      previewFile,
+    };
+    const press = (key: string) => handleTreeKeyDown(new KeyboardEvent('keydown', { key, cancelable: true }), ctx);
+    // 焦点在 bb.ts:首个 b 从下一项(环绕)起 → b1.ts;第二个 b 从 b1.ts 起按前缀 bb → bb.ts(不循环到 b2.ts)
+    focusedId = '/w/bb.ts';
+    press('b');
+    expect(focusedId).toBe('/w/b1.ts');
+    press('b');
+    expect(focusedId).toBe('/w/bb.ts');
+    // 键入中途的空格不并入前缀:预览打开焦点项(VSCode mightProducePrintableCharacter 不含空格)
+    expect(press(' ')).toBe(true);
+    expect(previewFile).toHaveBeenCalledWith('/w/bb.ts');
+    expect(ctx.typeAhead.query).toBe('bb');
   });
 
   it('无匹配 / 空列表 / 空前缀 → -1', () => {
     expect(findTypeAheadIndex(names, 0, 'z')).toBe(-1);
     expect(findTypeAheadIndex([], 0, 'a')).toBe(-1);
     expect(findTypeAheadIndex(names, 0, '')).toBe(-1);
+  });
+});
+
+describe('isRowFullyVisible(VSCode List.getRelativeTop !== null)', () => {
+  const sizes = [28, 28, 28, 28, 28];
+  it('行完整在可视区内 → true(含恰好贴上 / 下沿)', () => {
+    expect(isRowFullyVisible(sizes, 0, 0, 56)).toBe(true);
+    expect(isRowFullyVisible(sizes, 1, 0, 56)).toBe(true);
+    expect(isRowFullyVisible(sizes, 2, 28, 56)).toBe(true);
+  });
+  it('行在可视区之外或只露出一部分 → false', () => {
+    expect(isRowFullyVisible(sizes, 2, 0, 56)).toBe(false);
+    expect(isRowFullyVisible(sizes, 0, 1, 56)).toBe(false);
+    expect(isRowFullyVisible(sizes, 2, 0, 70)).toBe(false);
+    expect(isRowFullyVisible(sizes, 4, 0, 0)).toBe(false);
   });
 });
 

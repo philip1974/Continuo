@@ -16,6 +16,9 @@
 
 - 活动文件在工作区内 → 父目录逐级展开(未加载的目录随之加载),文件出现后被选中(单选)、成为树焦点项(`tabindex=0`)、滚动入视野;
   DOM 焦点不动
+- 滚动照 VSCode `explorerView.selectResource`:目标行未完整可见 → 居中(`tree.reveal(item, 0.5)`,夹在可滚范围内);
+  已完整可见 → 不滚动(`isRowFullyVisible` = `List.getRelativeTop !== null`)。「在资源管理器视图中显示」同一规则
+  (e2e `explorer-auto-reveal-center.spec.ts`:150 个文件,⌘P 打开 f120 / f010 → 行居中,再打开可见的 f011 → 不滚动)
 - 切到另一文件 → 旧选中项取消、新文件选中
 - 已是选中项 → 不动(保留多选)
 - 等待定位期间(父目录逐级加载中)用户在树里点击 / 右键 / 按键过 → 这次定位作废,加载完成后不把选中 / 焦点项抢回去
@@ -28,4 +31,4 @@
 ## 不在本主题验证
 
 - 「新建后定位」本身(`explorer-tree/folder-tree-create.spec.tsx`)
-- 真实虚拟滚动位置(jsdom 下 virtualizer 为桩)
+- 真实虚拟滚动位置(jsdom 下 virtualizer 为桩;居中位置由上面的 e2e 验证)

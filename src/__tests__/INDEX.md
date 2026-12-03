@@ -1280,6 +1280,7 @@
 ## [explorer-tree (M-Explorer Step 4)](./explorer-tree/README.md)
 
 - [`file-row-focus-style.spec.ts`](./explorer-tree/file-row-focus-style.spec.ts)
+- [`file-row-indent-guides.spec.tsx`](./explorer-tree/file-row-indent-guides.spec.tsx)
 - [`folder-tree-click-modifiers.spec.tsx`](./explorer-tree/folder-tree-click-modifiers.spec.tsx)
 - [`folder-tree-create.spec.tsx`](./explorer-tree/folder-tree-create.spec.tsx)
 - [`folder-tree-focus-pinned.spec.tsx`](./explorer-tree/folder-tree-focus-pinned.spec.tsx)

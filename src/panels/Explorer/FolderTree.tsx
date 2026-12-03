@@ -53,6 +53,7 @@ import {
   EXPLORER_FILE_TREE_ATTR,
   isRowControlTarget,
   isBlankTreeAreaTarget,
+  isRowFullyVisible,
   pageFocusTarget,
   rangeSelectionOnClick,
   repairSelectionAnchor,
@@ -176,6 +177,16 @@ interface PendingReveal {
    * explorerView.focus())。缺省:DOM 焦点已在树外时只移树焦点 / 选中。
    */
   force?: boolean;
+  /**
+   * 照 VSCode explorerView.selectResource 滚动:行未完整可见 → 居中(tree.reveal(item, 0.5)),已完整可见 → 不滚动。
+   * 跟随活动编辑器 / 「在资源管理器视图中显示」/ 新建 / 粘贴(VSCode 经 explorerService.select)。缺省(改名 / 撤销后定位):就近滚入。
+   */
+  center?: boolean;
+}
+
+/** 各渲染行的高度(下标同虚拟列表;与 useVirtualizer estimateSize 一致)。 */
+function rowSizes(rows: readonly TreeRow[]): number[] {
+  return rows.map((r) => (isDirLoadErrorRow(r) ? DIR_LOAD_ERROR_ROW_HEIGHT : FILE_ROW_HEIGHT));
 }
 
 const FIND_FILTER_ICON = <ListFilterIcon size={14} />;
@@ -1429,7 +1440,11 @@ export function FolderTree({ root }: { root: string }) {
     // DOM 焦点已在树外(失焦提交重命名时用户点到了编辑器等处)→ 不拉回,只移树焦点 / 选中
     item.setFocused();
     selectOnly(tree, item.getId());
-    virtualizer.scrollToIndex(index, { align: 'auto' });
+    const scroller = scrollRef.current;
+    if (pendingReveal.center !== true) virtualizer.scrollToIndex(index, { align: 'auto' });
+    else if (scroller === null || !isRowFullyVisible(rowSizes(rows), index, scroller.scrollTop, scroller.clientHeight)) {
+      virtualizer.scrollToIndex(index, { align: 'center' });
+    }
     // 行已渲染 → 当场聚焦,不交给库的定时器(见 focusItemElement)
     if (pendingReveal.focusRow && (pendingReveal.force === true || !isDomFocusOutside(scrollRef.current))) {
       focusItemElement(tree, item);
@@ -1516,7 +1531,7 @@ export function FolderTree({ root }: { root: string }) {
     if (t?.getState().selectedItems?.includes(path)) return;
     expandAncestors(path);
     setPendingReveal((prev) =>
-      prev?.path === path ? prev : { path, focusRow: false, inputSeq: treeInputSeqRef.current },
+      prev?.path === path ? prev : { path, focusRow: false, inputSeq: treeInputSeqRef.current, center: true },
     );
   }, [activeEditorPath, autoReveal, root, expandAncestors]);
 
@@ -1527,7 +1542,7 @@ export function FolderTree({ root }: { root: string }) {
       if (pathEquals(path, root) || !isWithinRoot(path, root)) return;
       if (!showHiddenRef.current && isHiddenWithinRoot(root, path)) return;
       expandAncestors(path);
-      setPendingReveal({ path, focusRow: true, force: true, inputSeq: treeInputSeqRef.current });
+      setPendingReveal({ path, focusRow: true, force: true, inputSeq: treeInputSeqRef.current, center: true });
     },
     [root, expandAncestors],
   );
@@ -1846,7 +1861,7 @@ export function FolderTree({ root }: { root: string }) {
           const first = pairs[0];
           if (first === undefined) return;
           expandAncestors(first.to);
-          setPendingReveal({ path: first.to, focusRow: true, inputSeq: treeInputSeqRef.current });
+          setPendingReveal({ path: first.to, focusRow: true, inputSeq: treeInputSeqRef.current, center: true });
           if (pairs.length === 1) void openPastedFile(first.to);
         });
       },
@@ -1952,7 +1967,7 @@ export function FolderTree({ root }: { root: string }) {
     });
     // 逐级展开到新项(嵌套路径时含新建的中间目录),新项出现在渲染列表后选中。
     expandAncestors(r.newPath);
-    setPendingReveal({ path: r.newPath, focusRow: type === 'dir', inputSeq: treeInputSeqRef.current });
+    setPendingReveal({ path: r.newPath, focusRow: type === 'dir', inputSeq: treeInputSeqRef.current, center: true });
     // 新建文件打开后焦点进编辑器,可接着输入(VSCode 同款;单击打开已有文件仍留在树里)
     if (type === 'file') {
       void handleFileOpen(r.newPath).then((ok) => {
@@ -2496,7 +2511,7 @@ export function FolderTree({ root }: { root: string }) {
     const matches = focusOnlyMatches ? findResult?.matches : undefined;
     const target = pageFocusTarget(
       {
-        sizes: rows.map((r) => (isDirLoadErrorRow(r) ? DIR_LOAD_ERROR_ROW_HEIGHT : FILE_ROW_HEIGHT)),
+        sizes: rowSizes(rows),
         scrollTop: el.scrollTop,
         viewportHeight: el.clientHeight,
         isFocusable: (i) => {

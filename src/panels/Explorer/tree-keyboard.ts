@@ -82,31 +82,23 @@ export function matchTreeKeyCommand(e: KeyboardEvent, platform: Platform): TreeK
 export const TYPE_AHEAD_RESET_MS = 800;
 
 /**
- * 在 names 中找名称以 query 开头(不分大小写)的项,从 fromIndex 起环绕查找。
- * query 是同一字符重复(如 b / bb)时从 fromIndex 的下一项开始 → 反复按同一字母在同首字母项间循环;
- * 否则从 fromIndex 自身开始(继续键入时当前项若仍匹配更长前缀就留在原地)。无匹配返回 -1。
+ * 在 names 中找名称以 query 开头(不分大小写)的项,从 fromIndex + delta 起环绕查找;无匹配返回 -1。
+ * Ported from microsoft/vscode `src/vs/base/browser/ui/list/listWidget.ts` TypeNavigationController.onInput:
+ * 本轮键入的首字符 delta = 1(从焦点项的下一项找起),之后 delta = 0(从当前焦点项起按完整前缀匹配,当前项仍匹配就留在原地)。
+ * 无同字母循环:键入 bb 找名称以 bb 开头的项。
  */
 export function findTypeAheadIndex(
   names: readonly string[],
   fromIndex: number,
   query: string,
+  delta: 0 | 1 = 0,
 ): number {
   const n = names.length;
   if (n === 0 || query.length === 0) return -1;
   // NFC:磁盘上 NFD 的名字(如 é = e + 组合重音)与键入的 NFC 字符对得上(VSCode macOS 上文件名读出即 NFC)。
-  const q = query.normalize('NFC').toLowerCase();
-  const first = q[0]!;
-  let repeated = true;
-  for (let i = 1; i < q.length; i++) {
-    if (q[i] !== first) {
-      repeated = false;
-      break;
-    }
-  }
-  const prefix = repeated ? first : q;
-  const start = repeated ? fromIndex + 1 : fromIndex;
+  const prefix = query.normalize('NFC').toLowerCase();
   for (let k = 0; k < n; k++) {
-    const i = (((start + k) % n) + n) % n;
+    const i = (fromIndex + k + delta) % n;
     if (names[i]!.normalize('NFC').toLowerCase().startsWith(prefix)) return i;
   }
   return -1;
@@ -233,6 +225,22 @@ export function pageFocusTarget(view: PageView, focused: number | undefined, dir
     }
     f = undefined;
   }
+}
+
+/**
+ * 第 index 行是否完整落在可视区内(Ported from microsoft/vscode `src/vs/base/browser/ui/list/listWidget.ts`
+ * List.getRelativeTop 的判定:行顶在 scrollTop 之上或行底超出可视区底 → 不完整可见)。
+ * 资源管理器 selectResource(`explorerView.ts`)只在不完整可见时 reveal(item, 0.5) 居中,已完整可见不滚动。
+ */
+export function isRowFullyVisible(
+  sizes: readonly number[],
+  index: number,
+  scrollTop: number,
+  viewportHeight: number,
+): boolean {
+  let top = 0;
+  for (let i = 0; i < index; i++) top += sizes[i]!;
+  return top >= scrollTop && top + sizes[index]! <= scrollTop + viewportHeight;
 }
 
 const NAVIGATION_KEYS: ReadonlySet<string> = new Set([
@@ -692,13 +700,14 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
   // listCommands updateFocus 只改焦点;Shift 扩选由库处理)。
   if (NAVIGATION_KEYS.has(e.key)) return false;
 
-  // 键入跳转:可打印单字符、无 Ctrl / ⌘ / Alt;空格只在已有前缀时算进前缀。
+  // 键入跳转:可打印单字符、无 Ctrl / ⌘ / Alt。空格不算(VSCode mightProducePrintableCharacter 不含空格):键入中途的空格
+  // 也照常预览打开 / 切换展开,键入缓冲不清。
   if (!plain || e.key.length !== 1 || items.length === 0) return false;
   const ta = ctx.typeAhead;
   const t = (ctx.now ?? Date.now)();
   if (t - ta.at > TYPE_AHEAD_RESET_MS) ta.query = '';
-  if (e.key === ' ' && ta.query === '') {
-    // 无键入前缀的空格(VSCode):文件 → 预览打开、焦点留在树里(filesExplorer.openFilePreserveFocus);
+  if (e.key === ' ') {
+    // 空格(VSCode):文件 → 预览打开、焦点留在树里(filesExplorer.openFilePreserveFocus);
     // 目录 → 切换展开(list.toggleExpand)。都截住默认的滚动。Shift+空格不处理。
     if (e.shiftKey || !focused || (rawFocused && !focused)) return false;
     if (focused.isFolder()) {
@@ -712,6 +721,8 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
     e.stopPropagation();
     return true;
   }
+  // 首字符(缓冲为空,VSCode Idle)从焦点项的下一项找起,之后从当前焦点项起
+  const delta = ta.query === '' ? 1 : 0;
   ta.query += e.key;
   ta.at = t;
   const fromId = focused?.getId();
@@ -720,7 +731,7 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
     items.findIndex((it) => it.getId() === fromId),
   );
   const names = items.map((it) => it.getItemData().name);
-  const index = findTypeAheadIndex(names, fromIndex, ta.query);
+  const index = findTypeAheadIndex(names, fromIndex, ta.query, delta);
   e.preventDefault();
   e.stopPropagation();
   // VSCode TypeNavigationController 只 setFocus

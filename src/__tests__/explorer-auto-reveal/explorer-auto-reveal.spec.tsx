@@ -10,6 +10,7 @@ import { useEditorStore } from '../../stores/editor.store';
 const h = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
   scrolledTo: [] as number[],
+  aligns: [] as (string | undefined)[],
   // 目录 → 挂起其 listDir 直到调用返回的 release(模拟慢盘 / 网络盘上逐级展开父目录)
   gates: new Map<string, Promise<void>>(),
 }));
@@ -40,7 +41,10 @@ vi.mock('@tanstack/react-virtual', () => ({
     getTotalSize: () => opts.count * 28,
     getVirtualItems: () =>
       Array.from({ length: opts.count }, (_, i) => ({ index: i, start: i * 28, size: 28, key: i })),
-    scrollToIndex: (i: number) => h.scrolledTo.push(i),
+    scrollToIndex: (i: number, o?: { align?: string }) => {
+      h.scrolledTo.push(i);
+      h.aligns.push(o?.align);
+    },
   }),
 }));
 vi.mock('@/panels/Editor/useEditorFile', () => ({
@@ -82,6 +86,7 @@ async function mount() {
 beforeEach(() => {
   h.settings = {};
   h.scrolledTo = [];
+  h.aligns = [];
   h.gates.clear();
   fsTree.clear();
   fsTree.set('/work', [dir('/work/src'), dir('/work/node_modules'), file('/work/top.ts')]);
@@ -116,6 +121,27 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
     expect(h.scrolledTo.length).toBeGreaterThan(0);
     // 不抢焦点:DOM 焦点留在原处(VSCode autoReveal 只改选中 / 焦点项)
     expect(document.activeElement).toBe(outside);
+  });
+
+  // VSCode explorerView.selectResource:未完整可见 → tree.reveal(item, 0.5) 居中;已完整可见 → 不滚动
+  const scroller = () => row('/work/top.ts')!.closest('[role="tree"]')!.parentElement!;
+  it('目标行不完整可见 → 居中滚动(align center)', async () => {
+    await mount();
+    // 可视高 2 行;b.ts 展开后在第 3 行(src / deep / b.ts)
+    Object.defineProperty(scroller(), 'clientHeight', { value: 28 * 2, configurable: true });
+    openInEditor('/work/src/deep/b.ts');
+    await waitFor(() => expect(selected('/work/src/deep/b.ts')).toBe(true));
+    expect(h.scrolledTo).toEqual([2]);
+    expect(h.aligns).toEqual(['center']);
+  });
+
+  it('目标行已完整可见 → 不滚动', async () => {
+    await mount();
+    Object.defineProperty(scroller(), 'clientHeight', { value: 28 * 10, configurable: true });
+    openInEditor('/work/top.ts');
+    await waitFor(() => expect(selected('/work/top.ts')).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.scrolledTo).toEqual([]);
   });
 
   it('切到另一文件 → 旧选中项取消,新文件选中', async () => {

@@ -126,6 +126,10 @@ interface FileRowProps extends FileRowState {
 const ICON_SIZE = 16;
 // 28px 比 24 更松,Lokus / VSCode 同档(他们用 32);保持紧凑同时呼吸感更好
 const ROW_HEIGHT = 28;
+/** 行左内边距(层级缩进之前)。 */
+const ROW_PADDING_START = 4;
+/** 展开箭头列宽(缩进参考线按它对准祖先箭头中心)。 */
+const TWISTIE_WIDTH = 12;
 // 键盘焦点:去掉浏览器默认焦点环(macOS 为系统强调色框),:focus-visible 时画 1px 内嵌 focus-ring 轮廓
 // (设计系统焦点色 --md-focus-ring;内嵌避免被滚动容器裁掉)。树焦点行另有左侧 accent 指示(isFocused)。
 const FILE_ROW_BASE_CLASS_NAME =
@@ -362,14 +366,14 @@ export const FileRow = memo(function FileRow({
         width: '100%',
         transform: `translateY(${start}px)`,
         height: ROW_HEIGHT,
-        paddingLeft: 4 + level * indent,
-        // 缩进指南线用 CSS gradient 一笔画 N 条,替代之前每行 N 个 absolute span:
-        // 起点 = padding(4) + indent/2 ; 周期 indent ; 1px 线宽。
+        paddingLeft: ROW_PADDING_START + level * indent,
+        // 缩进参考线用 CSS gradient 一笔画 level 条(替代每行 N 个 absolute span):周期 indent、1px 线宽;
+        // 起点 = 行左内边距 + 箭头列宽 / 2 → 第 k 条对准第 k 层祖先行的展开箭头中心(4 + k·indent + 6),任何 indentSize 都对齐。
         // background-size 限定为 level*indent,no-repeat 防止画到内容区。
         backgroundImage: level > 0
           ? `repeating-linear-gradient(to right, var(--color-line) 0 1px, transparent 1px ${indent}px)`
           : undefined,
-        backgroundPosition: level > 0 ? `${4 + indent / 2}px 0` : undefined,
+        backgroundPosition: level > 0 ? `${ROW_PADDING_START + TWISTIE_WIDTH / 2}px 0` : undefined,
         backgroundSize: level > 0 ? `${level * indent}px 100%` : undefined,
         backgroundRepeat: level > 0 ? 'no-repeat' : undefined,
         // 重命名的错误提示浮在下一行之上:行有 transform(各自层叠上下文),须抬高本行。
@@ -386,7 +390,8 @@ export const FileRow = memo(function FileRow({
       {/* a11y(A71,A70 同族装饰符号):treeitem 展开态由 headless-tree row props 的 aria-expanded
           表达,视觉箭头 ▾/▸ 纯装饰 → aria-hidden,否则混进行可访问名,SR 读文件名时夹杂三角噪声。 */}
       <span
-        className="inline-flex w-3 shrink-0 items-center justify-center text-2xs text-fg-dim"
+        className="inline-flex shrink-0 items-center justify-center text-2xs text-fg-dim"
+        style={{ width: TWISTIE_WIDTH }}
         aria-hidden="true"
       >
         {isDir ? (isExpanded ? '▾' : '▸') : ''}
