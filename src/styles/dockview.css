@@ -110,6 +110,20 @@
   overflow: clip;
 }
 
+/* 减少动态效果:拖放落点高亮直接跳到新位置 / 尺寸,不做 top / left / width / height 补间(dockview 原 70ms / 300ms;
+ * VSCode editordroptarget.css 的 overlay-move-transition 只挂在 .monaco-enable-motion 下)。分栏 sash、paneview 的位移
+ * 过渡同理;dockview 自带的 reduce 块只覆盖了 .dv-tab / .dv-tab-group-chip。同选择器、本文件在 dockview.css 之后引入。
+ * 守护:src/__tests__/animation-contracts/motion-guards.spec.ts */
+@media (prefers-reduced-motion: reduce) {
+  .dv-drop-target-container .dv-drop-target-anchor,
+  .dv-drop-target > .dv-drop-target-dropzone > .dv-drop-target-selection,
+  .dv-split-view-container.dv-animation .dv-view,
+  .dv-split-view-container.dv-animation .dv-sash,
+  .dv-pane-container.dv-animated .dv-view {
+    transition: none;
+  }
+}
+
 /* 查看 › 外观 › 标签栏 › 隐藏(workbench.editor.showTabs = none;src/shell/workbench-layout.ts 在各窗口 <html> 标记):
  * 文件 tab 行由 EditorHeader 按设置不渲染(VSCode NoEditorTabsControl)。dock 组 tab 栏只在组里仅有一个编辑器面板时随之隐藏
  *(此时它只是重复的「编辑器」标题,VSCode 编辑器组没有这一层);组里还有终端等面板、或只有终端时照常显示 —— VSCode 的

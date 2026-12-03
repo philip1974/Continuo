@@ -34,13 +34,25 @@
 - 源码钉(motion-guards.spec.ts):
   - 带 `rotate-` / `-rotate-` 类或 chevron / twistie 命名的 JSX 元素不得带任何 transition(裸 `transition`、`transition-all`、
     `transition-[…]`、内联 style 均算);`src` 内不出现 `transition-transform`。
-  - CSS(Continuo `src/**/*.css` 与 Crepe 主题 `style.css` 引入的全部文件)中 `transition` / `transition-property` 含
-    `transform`、`all` 或简写未写属性名(= all)的规则:被 `rotate(…)` 旋转的箭头须无条件 `transition: none`;其余须在
-    `@media (prefers-reduced-motion: reduce)` 中以同一选择器关闭(Continuo 自有规则任意 CSS 文件覆盖,Crepe 规则须在
-    milkdown-font-override.css 覆盖)。
-  - 守护自身:Crepe 主题的 `@import` 递归展开(含二级、包路径如 `@milkdown/kit/...`、`katex/...`,按 Node 模块解析,防循环);
-    CSS 解析支持原生嵌套(父规则在嵌套块前后的声明都计入,嵌套选择器按 `&` / 后代展开,规则内 `@media` 沿用父选择器);
-    `@keyframes` 的帧(`from` / `to` / `50%`)不当规则,无类名的选择器不进「被旋转箭头」集合。
+  - CSS(Continuo `src/**/*.css`、Crepe 主题 `style.css` 与 dockview `dockview.css` 引入的全部文件)中 `transition` /
+    `transition-property` 含位移 / 缩放 / 尺寸属性(`transform`、`translate` / `scale` / `rotate`、`top` / `right` / `bottom` /
+    `left` / `inset*`、`width` / `height` 及 `min-` / `max-`、`margin*` / `padding*`)、`all` 或简写未写属性名(= all)的规则:
+    被 `rotate(…)` 旋转的箭头须无条件 `transition: none`;其余须在 `@media (prefers-reduced-motion: reduce)` 中以同一选择器
+    关闭(Continuo 自有规则任意 CSS 文件覆盖;Crepe 规则须在 milkdown-font-override.css 覆盖;dockview 规则须在其自带 reduce
+    块或 `src/styles/dockview.css` 覆盖)。`transition: none !important` 的单类选择器(如 dockview 自带的 `.dv-tab`)覆盖主体
+    带这些类的全部规则。颜色 / 透明度过渡不受限。
+  - 守护自身:Crepe / dockview 的 `@import` 递归展开(含二级、包路径如 `@milkdown/kit/...`、`katex/...`,按 Node 模块解析,
+    防循环;`@import url(x.css)` 不带引号也认);CSS 解析支持原生嵌套(父规则在嵌套块前后的声明都计入,嵌套选择器按 `&` /
+    后代展开,规则内 `@media` 沿用父选择器);字符串与 `url(…)` 里的花括号不算块边界,花括号 / 括号 / 引号不配平时抛错;
+    `@keyframes` 的帧(`from` / `to` / `50%`)不当规则,无类名的选择器不进「被旋转箭头」集合;含 `not` 或不含
+    `prefers-reduced-motion: reduce` 的 `@media` 不算 reduce 覆盖。
+
+## dockview 落点高亮
+
+- 减少动态效果下拖动面板 / 文件经过编辑器组时,落点高亮(`.dv-drop-target-selection` 原 70ms、根级
+  `.dv-drop-target-anchor` 原 300ms 的 top / left / width / height 补间)直接跳到新位置与尺寸;常规模式保留 dockview 原动效
+  (VSCode `editordroptarget.css` 的 `overlay-move-transition` 只在 `.monaco-enable-motion` 下)。分栏 sash / paneview 的位移
+  过渡同样在 reduce 下关闭。e2e:dock-drop-target-reduced-motion.spec.ts。
 
 ## Crepe 其余位移 / 缩放过渡
 
