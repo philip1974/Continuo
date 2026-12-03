@@ -1366,6 +1366,19 @@ export function defaultTabMru(tabIds: readonly string[], activeTabId: string | n
 }
 
 /**
+ * 会话恢复的活动 tab(单组 / 多组同一口径,同 workspace-snapshot 剔除活动文件):记录的活动仍在 → 它;否则(读盘失败 = 已删除)
+ * MRU 中下一个仍在的;没有 MRU 记录 → 最后一个(默认 MRU 顺序);一个不剩 → null。VSCode 恢复失败的编辑器同样激活 MRU 下一个。
+ */
+export function restoredActiveTabId(
+  tabIds: readonly string[],
+  wanted: string | null,
+  mru: readonly string[] | undefined,
+): string | null {
+  if (wanted !== null && tabIds.includes(wanted)) return wanted;
+  return mru?.find((id) => tabIds.includes(id)) ?? tabIds.at(-1) ?? null;
+}
+
+/**
  * 组 g 的 MRU 规范化:活动 tab 居首,其余保持 prev 里的相对顺序,不在组里的剔除。从未激活过的 tab 不在 MRU 里
  *(关闭活动 tab 时 MRU 没有可用项 → 按位置取相邻,与此前一致)。
  */
@@ -1969,14 +1982,14 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const open = new Set(idsOf(s.tabs));
       const assigned = new Set<string>();
       const seenGroups = new Set<string>();
-      const draft: { id: string; tabIds: string[]; wanted: string | null }[] = [];
+      const draft: { id: string; tabIds: string[]; wanted: string | null; mru: readonly string[] | undefined }[] = [];
       for (const l of layout) {
         if (seenGroups.has(l.id) || draft.length >= EDITOR_GROUPS_MAX) continue;
         seenGroups.add(l.id);
         // 同一文档可在多个组;组内去重
         const tabIds = [...new Set(l.tabIds)].filter((id) => open.has(id));
         for (const id of tabIds) assigned.add(id);
-        draft.push({ id: l.id, tabIds, wanted: l.activeTabId });
+        draft.push({ id: l.id, tabIds, wanted: l.activeTabId, mru: l.mru });
       }
       let ai = draft.findIndex((g) => g.id === activeGroupId);
       if (ai < 0) ai = draft.findIndex((g) => g.tabIds.length > 0);
@@ -1985,7 +1998,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const groups: EditorGroup[] = draft.map((d) => ({
         id: d.id,
         tabIds: d.tabIds,
-        activeTabId: d.wanted !== null && d.tabIds.includes(d.wanted) ? d.wanted : (d.tabIds[0] ?? null),
+        activeTabId: restoredActiveTabId(d.tabIds, d.wanted, d.mru),
       }));
       // 恢复布局里没有文档的组(读盘失败)丢弃;此前为恢复出的面板占位的空组同样不保留(见下 kept)
       // 组内 MRU / 预览 tab 按布局(MRU 缺省 = 默认顺序);规范化(活动居首、剔除不在组里的 / 脏的)由 withTabMru 做

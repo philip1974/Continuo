@@ -35,7 +35,8 @@
   照旧 `fresh: true`(`?fresh=1` 语义不变:丢弃该段旧状态、以 query 的 workspace 为 root)。
 - **同一窗口切换 root**:`explorer:switch-workspace` 在保存旧 root 的同时返回新 root 的快照(不含 layout);renderer 确认 root
   仍是它、且期间没有更新的切换后,恢复展开 / 侧栏 / 搜索输入 / Markdown 模式与编辑器 tab(同启动恢复:读盘失败 = 文件已删除的跳过,
-  组与 dock 现有编辑器面板对齐)。dock 布局不切换(与 `dock-layout-preserved-on-root-switch` 一致:终端等面板留在窗口里)。
+  组与 dock 现有编辑器面板对齐)。快照省略的 Markdown 模式 / 搜索输入(写出端只写非默认值)= 默认值:模式回源码、搜索输入与
+  历史清空 —— 不把上一个文件夹的搜索词 / 历史 / 模式带进来并写进这个文件夹的快照(侧栏 `layoutUi` 缺省同样回默认)。dock 布局不切换(与 `dock-layout-preserved-on-root-switch` 一致:终端等面板留在窗口里)。
   没有快照 → 保持原有行为(只关掉 root 外的干净 tab)。
 - 重启按窗口段恢复(`restore-windows-on-launch/`)不经快照,行为不变。
 

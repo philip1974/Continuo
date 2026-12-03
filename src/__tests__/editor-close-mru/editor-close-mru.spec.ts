@@ -140,6 +140,43 @@ describe('持久化与重启', () => {
     expect(groupActiveTabIdOf(st(), 'editor')).toBe(A);
   });
 
+  describe('重启前的活动文件在重启间被删除 → 活动为 MRU 中下一个,MRU 顺序保留(单组 / 多组一致)', () => {
+    // MRU:A, C, B, D(活动 A)
+    function openAcbd(): void {
+      open(A);
+      open(B);
+      open(C);
+      open(D);
+      st().switchTab(B);
+      st().switchTab(C);
+      st().switchTab(A);
+    }
+    async function restartWithout(deleted: string): Promise<void> {
+      const snap = snapshotFromStores();
+      reset();
+      await hydrateEditorTabs(snap, fsOf([A, B, C, D].filter((p) => p !== deleted)));
+    }
+
+    it('单组', async () => {
+      openAcbd();
+      await restartWithout(A);
+      expect(st().activeTabId).toBe(C);
+      expect(st().tabMru.get('editor')).toEqual([C, B, D]);
+    });
+
+    it('多组', async () => {
+      openAcbd();
+      st().splitGroup('editor', 'editor:2', B);
+      st().setActiveGroup('editor');
+      expect(st().tabMru.get('editor')).toEqual([A, C, B, D]);
+      await restartWithout(A);
+      expect(st().groups).toHaveLength(2);
+      expect(st().activeGroupId).toBe('editor');
+      expect(groupActiveTabIdOf(st(), 'editor')).toBe(C);
+      expect(st().tabMru.get('editor')).toEqual([C, B, D]);
+    });
+  });
+
   it('MRU 与默认顺序一致时不写 mruPaths(旧形态不变)', () => {
     open(A);
     open(B);

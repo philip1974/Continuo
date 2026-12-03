@@ -46,7 +46,9 @@ editor?: {
 - 单个 readFile 失败(文件被删 / 移动)→ 跳过该 path,继续其他
 - 全部失败 → tabs 仍为空,activeTabId 不变
 - activePath 在已恢复 tabs 内 → `switchTab(activePath)`
-- activePath 不在已恢复 tabs 内(被跳过)→ 不调 switchTab(让 store 自然行为)
+- activePath 不在已恢复 tabs 内(读盘失败 = 重启间被删除)→ 激活保存的 MRU(`mruPaths`)中下一个已恢复的 tab;没有 MRU
+  记录 → 最后一个已恢复的 tab(默认 MRU 顺序)。MRU 按保存顺序剔除缺失文件后重建(活动居首)。单组与多组(`restoreGroups`)
+  同一函数 `restoredActiveTabId`,与 workspace-snapshot 剔除活动文件的口径一致(VSCode 恢复失败的编辑器同样激活 MRU 下一个)
 - 恢复用的 openTab / switchTab 均带 `{ requestFocus: false }`:不递增 editorFocusPulse,不抢 Dock 活动面板
 - 读盘在途时用户已打开/切换 tab(editorFocusPulse 或 activeTabId 相对恢复开始时变了)且当前有活动 tab → 恢复 tab 仍按顺序追加(`openTab(..., { activate: false })`),**不**切回 activePath,保留用户活动 tab;恢复 tab 照常进入持久化 openFilePaths
 

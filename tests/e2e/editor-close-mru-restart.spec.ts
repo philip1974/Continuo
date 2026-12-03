@@ -18,7 +18,7 @@ const apps: ElectronApplication[] = [];
 test.beforeEach(() => {
   userData = mkdtempSync(path.join(tmpdir(), 'ui55u-mru-'));
   workspace = mkdtempSync(path.join(tmpdir(), 'ui55u-mru-ws-'));
-  for (const name of ['a.ts', 'b.ts', 'c.ts']) writeFileSync(path.join(workspace, name), `export const x = '${name}';\n`);
+  for (const name of ['a.ts', 'b.ts', 'c.ts', 'd.ts']) writeFileSync(path.join(workspace, name), `export const x = '${name}';\n`);
   seedExplorerJson(userData, { root: workspace });
 });
 
@@ -60,4 +60,26 @@ test('a → b → c,切回 a 再切到 c;重启后关 c → 回到 a(重启前�
   await main.getByRole('button', { name: /^(关闭 c\.ts|Close c\.ts|c\.ts 닫기)$/ }).click();
   await expect(main.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab')).toHaveCount(2, { timeout: 5_000 });
   await expect(activeTab(main)).toContainText('a.ts');
+});
+
+test('MRU a → c → b → d,重启间删掉活动的 a → 重启后活动 c(MRU 下一个),再关闭依次回到 b、d', async () => {
+  test.setTimeout(90_000);
+  let { app, main } = await launch();
+  for (const name of ['a.ts', 'b.ts', 'c.ts', 'd.ts']) await openWorkspaceFile(main, [name]);
+  for (const name of ['b', 'c', 'a']) {
+    await editorTab(main, new RegExp(`^${name}\\.ts`)).click();
+    await expect(activeTab(main)).toContainText(`${name}.ts`);
+  }
+  await main.waitForTimeout(800); // 会话自动保存去抖落盘
+  await closeDiscardingUnsaved(app);
+  apps.splice(apps.indexOf(app), 1);
+  rmSync(path.join(workspace, 'a.ts'));
+
+  ({ app, main } = await launch());
+  await expect(main.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab')).toHaveCount(3, { timeout: 10_000 });
+  await expect(activeTab(main)).toContainText('c.ts');
+  await main.getByRole('button', { name: /^(关闭 c\.ts|Close c\.ts|c\.ts 닫기)$/ }).click();
+  await expect(activeTab(main)).toContainText('b.ts');
+  await main.getByRole('button', { name: /^(关闭 b\.ts|Close b\.ts|b\.ts 닫기)$/ }).click();
+  await expect(activeTab(main)).toContainText('d.ts');
 });

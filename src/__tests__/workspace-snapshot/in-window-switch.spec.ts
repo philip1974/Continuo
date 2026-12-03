@@ -13,7 +13,7 @@ import { setBeforeWorkspaceRootSwitch, useWorkspaceStore } from '@/stores/worksp
 import { useEditorStore } from '@/stores/editor.store';
 import { useExplorerStore } from '@/stores/explorer.store';
 import { SIDEBAR_DEFAULT_WIDTH, useLayoutUiStore } from '@/stores/layout-ui.store';
-import { __resetSearchForTest, useSearchStore } from '@/panels/Search/search-store';
+import { __resetSearchForTest, searchHistory, useSearchStore } from '@/panels/Search/search-store';
 import { clearEditorViewStates } from '@/panels/Editor/editor-view-state-cache';
 import {
   initExplorerPersistence,
@@ -158,6 +158,32 @@ describe('切到有快照的文件夹:恢复', () => {
     useWorkspaceStore.getState().setRoot('/ws2');
 
     await vi.waitFor(() => expect(openPaths()).toEqual(['/ws2/other.ts']));
+  });
+
+  it('快照没有搜索输入 / Markdown 模式(= 默认值)→ 回到默认,不带入上一个文件夹的搜索词、历史与模式,也不写进目标文件夹的快照', async () => {
+    await init();
+    useEditorStore.setState({ mode: 'edit' });
+    searchHistory.pattern.add('todo');
+    switchWorkspace.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: {
+        workspace: { root: '/ws3' },
+        explorer: { activePath: null, expandedPaths: [], sort: SORT },
+        editor: { openFilePaths: ['/ws3/b.ts'], activePath: '/ws3/b.ts' },
+      },
+    }));
+
+    useWorkspaceStore.getState().setRoot('/ws3');
+
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(useSearchStore.getState().pattern).toBe('');
+    expect(searchHistory.pattern.entries()).toEqual([]);
+    expect(useEditorStore.getState().mode).toBe('source');
+    useWorkspaceStore.getState().setRoot('/ws2');
+    const savedWs3 = switchWorkspace.mock.calls[1]![0].save!;
+    expect(savedWs3.workspace.root).toBe('/ws3');
+    expect(savedWs3).not.toHaveProperty('search');
+    expect(savedWs3.editor).not.toHaveProperty('mode');
   });
 });
 

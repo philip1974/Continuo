@@ -5,7 +5,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { EXPLORER_HIDE, EXPLORER_SHOW, explorerMoreActionsButton, explorerSidebar } from './helpers/explorer';
-import { DOCK_POPOUT, editorTab, openWorkspaceFile } from './helpers/editor';
+import {
+  DOCK_POPOUT,
+  EDITOR_MODE_EDIT,
+  EDITOR_MODE_SOURCE,
+  editorModeButton,
+  editorTab,
+  openWorkspaceFile,
+} from './helpers/editor';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
@@ -167,6 +174,60 @@ test('复现 b:同一窗口 ws2(w2.ts)→ 切到 ws3 → 切回 ws2,w2.ts 回来
   await switchTo(ws2);
   await expect(explorerSidebar(win)).not.toContainText('only-in-ws3.txt', { timeout: 10_000 });
   await expect(editorTab(win, 'w2.ts')).toBeVisible({ timeout: 10_000 });
+});
+
+// 快照省略的搜索输入 / Markdown 模式是默认值:切回 ws3 时回到默认,不带入 ws2 的搜索词与模式,也不写进 ws3 的快照。
+test('同一窗口 ws3 → ws2(搜索 ws2word、模式改编辑)→ 切回 ws3:搜索框空、模式源码,ws3 快照不含 ws2 的搜索词', async () => {
+  test.setTimeout(120_000);
+  const ud = tempDir('ui682-ud-');
+  const ws2 = tempDir('ui682-ws2-');
+  const ws3 = tempDir('ui682-ws3-');
+  writeFileSync(path.join(ws2, 'w2.md'), '# ws2\n');
+  writeFileSync(path.join(ws3, 'w3.md'), '# ws3\n');
+  seedExplorerJson(ud, { root: ws3, recentRoots: [ws3, ws2] });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await waitForAppReady(win);
+  await openWorkspaceFile(win, ['w3.md']);
+  await expect(editorTab(win, 'w3.md')).toBeVisible({ timeout: 10_000 });
+
+  const switchTo = async (dir: string): Promise<void> => {
+    await win.keyboard.press('ControlOrMeta+Shift+E');
+    await explorerMoreActionsButton(win).click();
+    await win.getByRole('menuitem', { name: path.basename(dir), exact: false }).click();
+  };
+  const query = win.getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
+
+  await switchTo(ws2);
+  await expect(explorerSidebar(win)).toContainText('w2.md', { timeout: 10_000 });
+  await openWorkspaceFile(win, ['w2.md']);
+  await editorModeButton(win, EDITOR_MODE_EDIT).click();
+  await expect(editorModeButton(win, EDITOR_MODE_EDIT)).toHaveAttribute('aria-checked', 'true');
+  await win.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(query).toBeFocused({ timeout: 10_000 });
+  await query.fill('ws2word');
+  await query.press('Enter');
+
+  await switchTo(ws3);
+  await expect(explorerSidebar(win)).toContainText('w3.md', { timeout: 10_000 });
+  await expect(editorTab(win, 'w3.md')).toBeVisible({ timeout: 10_000 });
+  await expect(editorModeButton(win, EDITOR_MODE_SOURCE)).toHaveAttribute('aria-checked', 'true');
+  await win.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(query).toBeFocused({ timeout: 10_000 });
+  await expect(query).toHaveValue('');
+
+  await switchTo(ws2);
+  await expect(explorerSidebar(win)).toContainText('w2.md', { timeout: 10_000 });
+  await expect
+    .poll(() => {
+      const s = readDisk(ud)?.workspaceSnapshots?.find((x) => x.workspace.root.endsWith(path.basename(ws3)));
+      return s === undefined ? null : JSON.stringify(s);
+    }, { timeout: 10_000 })
+    .toMatch(/w3\.md/);
+  const ws3Snap = JSON.stringify(readDisk(ud)?.workspaceSnapshots?.find((x) => x.workspace.root.endsWith(path.basename(ws3))));
+  expect(ws3Snap).not.toContain('ws2word');
+  expect(ws3Snap).not.toContain('"mode"');
 });
 
 // VSCode workspace storage 只记属于该文件夹的编辑器:同一窗口切走时保留的未保存 tab(别的文件夹的文件)不能记进当前文件夹的

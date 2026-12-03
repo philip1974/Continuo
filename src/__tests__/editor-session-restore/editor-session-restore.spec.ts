@@ -303,10 +303,18 @@ describe('hydrateEditorTabs', () => {
     }
   });
 
-  it('activePath 不在已恢复 tabs 内(被跳过)→ 不调 switchTab', async () => {
-    const fs = makeFs({ '/a.md': 'A' }, { fail: new Set(['/b.md']) });
-    await hydrateEditorTabs(snapWithEditor(['/a.md', '/b.md'], '/b.md'), fs);
-    // openTab 自动把每个新 tab 设成 active,最后 active 是 /a.md(只剩它)
+  it('activePath 不在已恢复 tabs 内(被跳过)→ 激活 MRU 中下一个;无 MRU 记录 → 最后一个(默认 MRU 顺序)', async () => {
+    const fs = makeFs({ '/a.md': 'A', '/c.md': 'C' }, { fail: new Set(['/b.md']) });
+    await hydrateEditorTabs(snapWithEditor(['/a.md', '/b.md', '/c.md'], '/b.md'), fs);
+    expect(useEditorStore.getState().activeTabId).toBe('/c.md');
+    const base = snapWithEditor(['/a.md', '/b.md', '/c.md'], '/b.md');
+    const w = base.windows[0]!;
+    const snap: ExplorerSnapshot = {
+      ...base,
+      windows: [{ ...w, editor: { ...w.editor!, mruPaths: ['/b.md', '/a.md', '/c.md'] } }],
+    };
+    resetAll();
+    await hydrateEditorTabs(snap, fs);
     expect(useEditorStore.getState().activeTabId).toBe('/a.md');
   });
 
