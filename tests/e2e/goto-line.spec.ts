@@ -18,7 +18,11 @@ test.afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const LINES = Array.from({ length: 400 }, (_, i) => `const line${i + 1} = ${i + 1};`);
+// 第 10–30 行是一个可折叠的函数(折叠用例);其余行 `const lineN = N;`
+const LINES = Array.from({ length: 400 }, (_, i) =>
+  i + 1 === 10 ? 'function f() {' : i + 1 === 30 ? '}' : i + 1 > 10 && i + 1 < 30 ? `  const line${i + 1} = ${i + 1};` : `const line${i + 1} = ${i + 1};`,
+);
+const FOLD = process.platform === 'darwin' ? 'Meta+Alt+BracketLeft' : 'Control+Shift+BracketLeft';
 
 async function launch(): Promise<Page> {
   const ud = mkdtempSync(path.join(tmpdir(), 'ui98a-ud-'));
@@ -50,9 +54,11 @@ test('⌃G → 输入 300 回车:光标落到第 300 行,行号不写进正文,�
   await expect(input).toHaveValue(':');
   await win.keyboard.type('300');
   await expect(input).toHaveValue(':300');
-  // 实时预览:输入时编辑器已移到该行
-  await expect(win.locator('.cm-activeLine')).toHaveText('const line300 = 300;');
+  // 实时预览:该行整行高亮并滚到可见,光标不动(VSCode 同)
+  await expect(win.locator('.cm-rangeHighlight')).toHaveText('const line300 = 300;');
+  await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
   await win.keyboard.press('Enter');
+  await expect(win.locator('.cm-rangeHighlight')).toHaveCount(0);
   await expect(input).toBeHidden();
   await expect(win.locator('.cm-activeLine')).toHaveText('const line300 = 300;');
   await expect(win.locator('.cm-content')).toBeFocused();
@@ -61,15 +67,59 @@ test('⌃G → 输入 300 回车:光标落到第 300 行,行号不写进正文,�
   await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
 });
 
-test('⌃G 预览后 Esc:光标回到打开前的位置', async () => {
+test('⌃G 预览后 Esc:高亮清掉,光标仍在打开前的位置', async () => {
   test.setTimeout(90_000);
   const win = await launch();
   await win.keyboard.press('Control+g');
   await win.keyboard.type('200');
-  await expect(win.locator('.cm-activeLine')).toHaveText('const line200 = 200;');
+  await expect(win.locator('.cm-rangeHighlight')).toHaveText('const line200 = 200;');
   await win.keyboard.press('Escape');
   await expect(win.getByRole('combobox', { name: QUICK_OPEN_SEARCH })).toBeHidden();
+  await expect(win.locator('.cm-rangeHighlight')).toHaveCount(0);
   await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
+});
+
+// 第 181 轮 B1:此前预览把光标移到目标行 → 光标进折叠区即展开折叠(逐键输入经过的中间行号也会),Esc / Enter 都不恢复
+async function foldLine10(win: Page): Promise<void> {
+  for (let i = 0; i < 9; i++) await win.keyboard.press('ArrowDown');
+  await expect(win.locator('.cm-activeLine')).toContainText('function f() {');
+  await win.keyboard.press(FOLD);
+  await expect(win.locator('.cm-foldPlaceholder')).toHaveCount(1);
+}
+
+test('折叠 10–30 行,⌃G 输入 20 再 Esc:折叠仍在、光标不动', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await foldLine10(win);
+  await win.keyboard.press('Control+g');
+  const input = win.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
+  await win.keyboard.type('20');
+  await expect(win.getByRole('option')).toContainText('20');
+  await expect(win.locator('.cm-foldPlaceholder')).toHaveCount(1);
+  await win.keyboard.press('Escape');
+  await expect(input).toBeHidden();
+  await expect(win.locator('.cm-foldPlaceholder')).toHaveCount(1);
+  await expect(win.locator('.cm-activeLine')).toContainText('function f() {');
+});
+
+test('折叠 10–30 行,⌃G 逐键输入 150(经过 15)回车:第 10 行折叠仍在、光标在第 150 行', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await foldLine10(win);
+  await win.keyboard.press('Control+g');
+  const input = win.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
+  await win.keyboard.type('15');
+  await expect(input).toHaveValue(':15');
+  await expect(win.getByRole('option')).toContainText('15');
+  await win.keyboard.type('0');
+  await expect(win.locator('.cm-rangeHighlight')).toHaveText('const line150 = 150;');
+  await win.keyboard.press('Enter');
+  await expect(input).toBeHidden();
+  await expect(win.locator('.cm-activeLine')).toHaveText('const line150 = 150;');
+  // 第 10 行在视口外不渲染:回到文首(第 1 行不在折叠里,不展开)再看折叠占位
+  await win.keyboard.press('ControlOrMeta+Home');
+  await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
+  await expect(win.locator('.cm-foldPlaceholder')).toHaveCount(1);
 });
 
 test('⌘P 里键入 `:50:7` 回车 → 第 50 行第 7 列;越界行号夹到最后一行', async () => {

@@ -49,7 +49,9 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    - 目标 = 触发窗口编辑器组的活动编辑器;**三种 Markdown 模式都可跳**:源码(CodeMirror,按源码行)、编辑 / 预览(Milkdown,
      按标题序号经 `markdown-outline-registry` 的视图句柄);
    - 列表 = 标题(文档顺序;每行 `## 名称` + 上级标题名;首行右侧「符号（N）」;`@:` 首行「字符串（N）」—— Markdown 标题只有一类);
-     `@` 后的文字模糊过滤标题文字(命中字符高亮;同分按文档顺序);
+     `@` 后的文字模糊过滤标题文字(命中字符高亮;同分按文档顺序);**多段查询**(空格分隔)照 VSCode `gotoSymbolQuickAccess`
+     doGetSymbolPicks:整串能匹配标题文字照整串(如「change log」),否则第一段匹配标题文字、其余各段都要匹配上级标题名
+     (`@install linux` 只命中 `# Linux` 下的 Install),上级名的分数加到符号分数上排序,上级名命中字符同样高亮(第 181 轮 B2);
    - 空查询:初始选中光标所在的节,编辑器不动;**移动选中项 → 编辑器跟随预览**(标题居中,焦点留在输入框,不记导航)。
      预览**不移动光标**(VSCode `gotoSymbolQuickAccess` onDidChangeActive 只 `revealRangeInCenter` + `rangeHighlight` 整行装饰):
      源码模式整节(标题行到节末)加 `.cm-rangeHighlight` 整行淡底(只给视口内的行加;HC 下 1px dotted contrastActiveBorder,

@@ -159,10 +159,24 @@ export interface RevealSymbolOptions {
 
 /** 选择器关闭:清掉源码模式的预览高亮,作废还没落地的预览。 */
 export function clearSymbolPreview(target: SymbolTarget): void {
-  if (target.kind !== 'codemirror') return;
-  const { view } = target;
+  if (target.kind === 'codemirror') clearEditorPreview(target.view);
+}
+
+/** 清掉 CodeMirror 视图上的选择器预览高亮(`@` / `:`),作废还没落地的预览。 */
+export function clearEditorPreview(view: EditorView): void {
   previewEpoch.set(view, (previewEpoch.get(view) ?? 0) + 1);
   if (loadedSymbolReveal && view.dom.isConnected) loadedSymbolReveal.clearSymbolHighlight(view);
+}
+
+/**
+ * 转到行预览(Quick Open `:`):第 line 行第 column 列居中、该行整行高亮,光标不动(见 codemirror-symbol-reveal
+ * previewLinePosition);期间 clearEditorPreview 过(选择器关闭 / 输入变无效)→ 不落地。
+ */
+export async function previewEditorLine(view: EditorView, line: number, column: number | undefined): Promise<void> {
+  const epoch = previewEpoch.get(view) ?? 0;
+  const mod = await loadSymbolReveal().catch(() => null);
+  if (!mod || !view.dom.isConnected || (previewEpoch.get(view) ?? 0) !== epoch || line > view.state.doc.lines) return;
+  mod.previewLinePosition(view, line, column);
 }
 
 /** 定位到符号(异步:CodeMirror 的定位模块按需加载)。返回是否已定位。 */

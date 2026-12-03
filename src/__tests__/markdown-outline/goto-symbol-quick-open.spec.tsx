@@ -197,6 +197,26 @@ describe('源码模式(CodeMirror)', () => {
     expect(cursorLine(v)).toBe(4);
   });
 
+  // 第 181 轮 B2:VSCode gotoSymbolQuickAccess doGetSymbolPicks —— 多段查询整串匹配不上时,第一段匹配符号、其余段匹配容器名
+  //(容器分数加到符号分数上);整串能匹配符号时照整串(不再要求容器)。
+  it('「符号名 + 空格 + 上级名」:`@install linux` 只命中 Linux 下的 Install(名称与上级名命中字符高亮)', async () => {
+    mountEditor('/w/setup.md', ['# Linux', '## Install', 'x', '# Windows', '## Install', 'y', '## Change log'].join('\n'), 1);
+    openGotoSymbol();
+    render(<QuickOpenModal />);
+    await waitFor(() => expect(optionTexts()).toHaveLength(5));
+    type('@install linux');
+    await waitFor(() => expect(optionTexts()).toEqual(['## Install# Linux符号（1）']));
+    const marks = Array.from(screen.getByRole('option').querySelectorAll('mark')).map((m) => m.textContent);
+    expect(marks).toEqual(['Install', 'Linux']);
+    type('@install windows');
+    await waitFor(() => expect(optionTexts()).toEqual(['## Install# Windows符号（1）']));
+    // 整串可匹配符号名 → 不看上级名(上级 Windows 不含 log 也命中)
+    type('@change log');
+    await waitFor(() => expect(optionTexts()).toEqual(['## Change log# Windows符号（1）']));
+    type('@install mac');
+    await waitFor(() => expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('没有匹配的编辑器符号'));
+  });
+
   it('⌘P 里键入 `@` 同样进入该模式', async () => {
     mountEditor();
     act(() => useQuickOpenStore.getState().open());

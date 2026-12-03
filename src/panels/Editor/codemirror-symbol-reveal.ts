@@ -1,4 +1,5 @@
-// 源码模式(CodeMirror)里定位 Markdown 标题符号(转到符号 ⇧⌘O / Quick Open `@` 与侧栏大纲共用;markdown-symbol-navigation 按需加载本模块)。
+// 源码模式(CodeMirror)里定位 Markdown 标题符号(转到符号 ⇧⌘O / Quick Open `@` 与侧栏大纲共用;markdown-symbol-navigation 按需加载本模块);
+// 转到行(⌃G / Quick Open `:`)的预览也用这里的范围高亮(previewLinePosition)。
 // 对齐 VSCode:
 // - 选择器预览(gotoSymbolQuickAccess onDidChangeActive):只 revealRangeInCenter + 整节 rangeHighlight 整行装饰,**不移动光标**
 //   (光标不进折叠区 → 折叠的节不被展开;Esc 取消时视图原样);装饰在选择器关闭时清掉(editorNavigationQuickAccess clearDecorations);
@@ -10,6 +11,7 @@
 import { RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { nearTopIfOutsideScrollTop, type SymbolRevealType } from './reveal-near-top';
+import { lineColumnPosition } from './scrollToLine';
 
 interface HighlightRange {
   readonly from: number;
@@ -79,13 +81,27 @@ function sectionBounds(view: EditorView, fromLine: number, toLine: number): { re
   return { start, end: doc.line(Math.max(fromLine, Math.min(toLine, doc.lines))).to };
 }
 
-/** 选择器预览:标题行居中、整节高亮,光标不动。 */
-export function previewSymbolSection(view: EditorView, fromLine: number, toLine: number): void {
+/** 选择器预览:[from, to] 所在各行整行高亮、pos 居中,光标不动。 */
+function previewRange(view: EditorView, from: number, to: number, pos: number): void {
   if (view.state.field(rangeHighlightField, false) === undefined) {
     view.dispatch({ effects: StateEffect.appendConfig.of(rangeHighlight) });
   }
+  view.dispatch({ effects: [setRangeHighlight.of({ from, to }), EditorView.scrollIntoView(pos, { y: 'center' })] });
+}
+
+/** 选择器预览:标题行居中、整节高亮,光标不动。 */
+export function previewSymbolSection(view: EditorView, fromLine: number, toLine: number): void {
   const { start, end } = sectionBounds(view, fromLine, toLine);
-  view.dispatch({ effects: [setRangeHighlight.of({ from: start, to: end }), EditorView.scrollIntoView(start, { y: 'center' })] });
+  previewRange(view, start, end, start);
+}
+
+/**
+ * 转到行预览(VSCode gotoLineQuickAccess updatePickerAndEditor:revealRangeInCenter + 目标行 rangeHighlight 整行装饰):
+ * 第 line 行(1 起,须在文档范围内)第 column 列居中、该行整行高亮,光标不动(不进折叠区 → 折叠不被展开)。
+ */
+export function previewLinePosition(view: EditorView, line: number, column: number | undefined): void {
+  const { from, to } = view.state.doc.line(line);
+  previewRange(view, from, to, lineColumnPosition(view.state.doc, line, column));
 }
 
 /** 清掉预览高亮(选择器关闭)。 */

@@ -28,6 +28,7 @@ import {
   resetNavigationHistory,
 } from '../../panels/Editor/navigation-history';
 import { navigationHistoryExtension } from '../../panels/Editor/codemirror-navigation-history';
+import { rangeHighlightOf } from '../../panels/Editor/codemirror-symbol-reveal';
 
 const TAB = '/w/a.ts';
 const DOC = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n');
@@ -96,12 +97,15 @@ describe('转到行与导航记录', () => {
     expect(lines()).toEqual([200]);
     openGotoLine();
     render(<QuickOpenModal />);
+    // 预览只高亮目标行(第 181 轮 B1:不移光标)
+    const highlighted = (n: number) => expect(rangeHighlightOf(v)?.from).toBe(v.state.doc.line(n).from);
     type(':3');
-    await waitFor(() => expect(cursorLine(v)).toBe(3));
+    await waitFor(() => highlighted(3));
     type(':35');
-    await waitFor(() => expect(cursorLine(v)).toBe(35));
+    await waitFor(() => highlighted(35));
     type(':350');
-    await waitFor(() => expect(cursorLine(v)).toBe(350));
+    await waitFor(() => highlighted(350));
+    expect(cursorLine(v)).toBe(200);
     expect(lines()).toEqual([200]);
     fireEvent.keyDown(input(), { key: 'Enter' });
     await waitFor(() => expect(lines()).toEqual([200, 350]));
@@ -116,7 +120,7 @@ describe('转到行与导航记录', () => {
     openGotoLine();
     render(<QuickOpenModal />);
     type(':380');
-    await waitFor(() => expect(cursorLine(v)).toBe(380));
+    await waitFor(() => expect(rangeHighlightOf(v)?.from).toBe(v.state.doc.line(380).from));
     act(() => useQuickOpenStore.getState().close());
     expect(cursorLine(v)).toBe(200);
     expect(lines()).toEqual([200]);

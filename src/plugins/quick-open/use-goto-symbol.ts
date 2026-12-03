@@ -1,7 +1,8 @@
 // Quick Open「转到编辑器中的符号」模式(查询以 `@` 开头;⇧⌘O 打开时预填)。对齐 VSCode GotoSymbolQuickAccessProvider:
 // - 目标 = 触发窗口的编辑器组(commandEditorGroupId)的活动编辑器;Markdown 的符号 = 标题(三种模式都可跳,见
 //   markdown-symbol-navigation);没有文本编辑器 / 不是 Markdown(本项目无语言服务)/ 没有标题 / 无匹配 → VSCode 同款提示;
-// - `@` 后的文字模糊过滤(按标题文字;同分按文档顺序);空查询按文档顺序、初始选中光标所在的节;
+// - `@` 后的文字模糊过滤(按标题文字;同分按文档顺序;多段查询整串不中时「符号名 + 空格 + 上级名」,见 filterGotoSymbols);
+//   空查询按文档顺序、初始选中光标所在的节;
 // - `@:` 按类别分组(Markdown 标题只有「字符串」一类,首行标「字符串 (N)」;`@` 首行标「符号 (N)」);
 // - 移动选中项 → 编辑器跟随预览(标题居中;源码模式整节高亮;光标不动 —— 不进折叠区、不展开折叠的节;焦点留在输入框);
 //   Enter 跳转(光标到标题开头、居中)、焦点交给编辑器并记入导航历史;
@@ -27,7 +28,7 @@ import {
   type MarkdownOutline,
   type MarkdownSymbol,
 } from '@/panels/Editor/markdown-outline-model';
-import { fuzzyFilter } from '../command-palette/fuzzy';
+import { fuzzyFilter, fuzzyScore } from '../command-palette/fuzzy';
 import { useQuickOpenStore } from './store';
 
 /** 转到符号模式的查询前缀(VSCode 同:⇧⌘O 打开 Quick Open 并预填它)。 */
@@ -52,6 +53,8 @@ export interface GotoSymbolState {
   readonly items: readonly MarkdownSymbol[];
   /** 过滤词(行内高亮用)。 */
   readonly filter: string;
+  /** 按「符号名 + 空格 + 上级名」命中的符号:名称 / 容器名各自的高亮依据;其它按 filter 高亮名称。 */
+  readonly matchOf: (symbol: MarkdownSymbol) => GotoSymbolMatch | undefined;
   /** 符号所在的上级标题名称(VSCode 行描述 = 容器名);顶层无。 */
   readonly containerOf: (symbol: MarkdownSymbol) => string | undefined;
   /** 首行右侧的分组标签(「符号 (N)」/「字符串 (N)」);无结果为空。 */
@@ -66,6 +69,53 @@ const NO_ITEMS: readonly MarkdownSymbol[] = [];
 
 function lowerText(s: MarkdownSymbol): string {
   return s.text.toLowerCase();
+}
+
+/** 一个符号的行内高亮:名称按 symbolFilter 匹配标题文字;容器名(上级标题名)按各段 containerPieces 匹配。 */
+export interface GotoSymbolMatch {
+  readonly symbolFilter: string;
+  readonly containerPieces: readonly string[];
+}
+
+/**
+ * 过滤符号。单段查询:标题文字子序列模糊匹配(同分按文档顺序)。多段(空格分隔)查询照 VSCode gotoSymbolQuickAccess
+ * doGetSymbolPicks:整串能匹配标题文字 → 照整串(不再看容器);否则第一段匹配标题文字、其余各段都要匹配容器名,
+ * 容器分数加到符号分数上。返回按分数排序的符号与各自的高亮依据(单段 / 整串命中的不记,按 filter 高亮)。
+ */
+// Ported from microsoft/vscode src/vs/editor/contrib/quickAccess/browser/gotoSymbolQuickAccess.ts(doGetSymbolPicks 的
+// 符号 / 容器查询拆分;MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md)
+export function filterGotoSymbols(
+  symbols: readonly MarkdownSymbol[],
+  filter: string,
+  containerOf: (symbol: MarkdownSymbol) => string | undefined,
+): { readonly items: readonly MarkdownSymbol[]; readonly matches: ReadonlyMap<MarkdownSymbol, GotoSymbolMatch> } {
+  const matches = new Map<MarkdownSymbol, GotoSymbolMatch>();
+  const pieces = filter.split(/\s+/).filter(Boolean);
+  if (pieces.length < 2) return { items: filter ? fuzzyFilter(symbols, filter, lowerText) : symbols, matches };
+  const [symbolPiece, ...containerPieces] = pieces as [string, ...string[]];
+  const scored: { symbol: MarkdownSymbol; score: number; index: number }[] = [];
+  symbols.forEach((symbol, index) => {
+    // 先按整串打分(如标题「change log」就是要找的),命中则不看容器
+    const whole = fuzzyScore(filter, symbol.text);
+    if (whole !== null) {
+      scored.push({ symbol, score: whole, index });
+      return;
+    }
+    const symbolScore = fuzzyScore(symbolPiece, symbol.text);
+    if (symbolScore === null) return;
+    const container = containerOf(symbol);
+    if (container === undefined) return;
+    let containerScore = 0;
+    for (const piece of containerPieces) {
+      const s = fuzzyScore(piece, container);
+      if (s === null) return;
+      containerScore += s;
+    }
+    scored.push({ symbol, score: symbolScore + containerScore, index });
+    matches.set(symbol, { symbolFilter: symbolPiece, containerPieces });
+  });
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  return { items: scored.map((s) => s.symbol), matches };
 }
 
 export function useGotoSymbol(query: string, selectedIndex: number, close: () => void): GotoSymbolState {
@@ -132,9 +182,12 @@ export function useGotoSymbol(query: string, selectedIndex: number, close: () =>
     return map;
   }, [outline]);
 
-  const items = useMemo(
-    () => (outline ? (filter ? fuzzyFilter(outline.flat, filter, lowerText) : outline.flat) : NO_ITEMS),
-    [outline, filter],
+  const { items, matches } = useMemo(
+    () =>
+      outline
+        ? filterGotoSymbols(outline.flat, filter, (sym) => containers.get(sym))
+        : { items: NO_ITEMS, matches: new Map<MarkdownSymbol, GotoSymbolMatch>() },
+    [outline, filter, containers],
   );
 
   // 符号就绪时(每次进入模式一次):空查询初始选中光标所在的节(VSCode 同),编辑器不动 —— 之后用户移动选中项才跟随预览
@@ -182,5 +235,14 @@ export function useGotoSymbol(query: string, selectedIndex: number, close: () =>
       groupLabel = translateCount(scoped ? 'quick_open.symbol.group_strings' : 'quick_open.symbol.group_symbols', items.length);
     }
   }
-  return { active, items, filter, containerOf: (sym) => containers.get(sym), groupLabel, message, accept };
+  return {
+    active,
+    items,
+    filter,
+    matchOf: (sym) => matches.get(sym),
+    containerOf: (sym) => containers.get(sym),
+    groupLabel,
+    message,
+    accept,
+  };
 }

@@ -435,7 +435,14 @@ function QuickOpenBody() {
                 const idx = vRow.index;
                 const sym = gotoSymbol.items[idx]!;
                 const container = gotoSymbol.containerOf(sym);
-                const hl = gotoSymbol.filter ? fuzzyMatchIndices(gotoSymbol.filter, sym.text) : null;
+                const match = gotoSymbol.matchOf(sym);
+                const symbolFilter = match ? match.symbolFilter : gotoSymbol.filter;
+                const hl = symbolFilter ? fuzzyMatchIndices(symbolFilter, sym.text) : null;
+                // 「符号名 + 空格 + 上级名」命中:上级名里各段的命中字符也高亮(VSCode 行描述的 highlights)
+                const containerHl =
+                  match && container !== undefined
+                    ? [...new Set(match.containerPieces.flatMap((p) => fuzzyMatchIndices(p, container) ?? []))].sort((a, b) => a - b)
+                    : null;
                 return (
                   <li
                     key={sym.ordinal}
@@ -448,7 +455,7 @@ function QuickOpenBody() {
                     <span className="min-w-0 shrink truncate font-medium">{highlightMatches(sym.name, hl, -(sym.level + 1))}</span>
                     {container !== undefined && (
                       <span className={`min-w-0 flex-1 truncate text-2xs ${pickerRowSecondaryClassName(idx === selectedIndex)}`}>
-                        {container}
+                        {highlightMatches(container, containerHl)}
                       </span>
                     )}
                     {idx === 0 && (

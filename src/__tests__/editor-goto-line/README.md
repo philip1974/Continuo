@@ -11,11 +11,15 @@
 3. **`:` 模式**(⌃G 预填,或在 ⌘P 里手动键入 `:`):
    - 目标 = 触发窗口的编辑器组(`commandEditorGroupId`)的活动文本编辑器(CodeMirror 视图);
    - `:N` / `:N:C`(也认 `N,C`、`N#C`;负数行从末尾数,`:-1` = 最后一行)→ 列表只有一行「转到第 N 行。」/「转到第 N 行第 C 个
-     字符。」,**实时预览**:光标移到目标并居中,焦点留在输入框;
+     字符。」,**实时预览**:目标居中、该行加 `.cm-rangeHighlight` 整行淡底,焦点留在输入框;预览**不移动光标**(VSCode
+     `gotoLineQuickAccess` updatePickerAndEditor 只 `revealRangeInCenter` + `rangeHighlight`)—— 光标不进折叠区,折叠不被展开
+     (逐键输入经过的中间行号也不会);输入变回无效 → 清掉高亮、回到打开前的滚动位置;选择器关闭即清掉高亮,模块加载中才落地的
+     预览作废(第 181 轮 B1:此前预览移光标,折叠 10–30 行后 `:20` Esc 折叠没了、`:150` 回车第 10 行折叠被展开);
    - 行号越界夹到 `[1, 行数]`,列超出行长落在行尾(按产品要求夹取;VSCode 越界时不跳);
    - 只有 `:` / 没有数字 → 提示「当前行:L,字符:C。键入要导航到的行号(介于 1 和 N 之间)。」,不移动;
-   - **Enter** → 关闭 Quick Open,光标落到目标、居中,焦点回到编辑器(从命令面板执行也一样);
-   - **Esc** 取消(或删掉 `:` 回到文件搜索)→ 光标与滚动位置回到打开前(VSCode:未确认则恢复视图状态);
+   - **Enter** → 关闭 Quick Open,光标落到目标、居中,焦点回到编辑器(从命令面板执行也一样);目标在折叠里 → 该折叠展开
+     (VSCode gotoLocation `setSelection` 同);
+   - **Esc** 取消(或删掉 `:` 回到文件搜索)→ 清掉高亮,滚动位置回到打开前,光标与折叠原样(VSCode:未确认则恢复视图状态);
    - 没有活动文本编辑器(无 tab、图片、Markdown 编辑 / 预览模式)→ 提示「请先打开文本编辑器，然后再转到行。」,Enter 无动作;
    - 无工作区时同样可用(不显示「请先打开工作区」)。
 4. **CodeMirror 键位去冲突**(`codemirror-basic-setup.ts`):去掉 basicSetup 的 `Mod-Alt-g`(自带转到行小面板);`Mod-g` /
@@ -33,11 +37,12 @@
 | `src/plugins/quick-open/QuickOpenModal.tsx` | `:` 模式下的列表 / 提示与 Enter |
 | `src/panels/Editor/editor-commands.ts` | `GOTO_LINE_COMMAND`、`openGotoLine` 与命令 spec |
 | `src/panels/Editor/codemirror-basic-setup.ts` | 去掉冲突查找键的 basicSetup |
-| `src/panels/Editor/scrollToLine.ts` | 跳行(`focus: false` 供预览) |
+| `src/panels/Editor/scrollToLine.ts` | 跳行(Enter 确认) |
+| `src/panels/Editor/markdown-symbol-navigation.ts` / `codemirror-symbol-reveal.ts` | 预览:整行高亮 + 居中(与 `@` 共用 `.cm-rangeHighlight`) |
 
 ## 规范
 
 - `goto-line-parse.spec.ts`:解析与夹取
 - `goto-line-command.spec.ts`:命令注册、执行、⌃G 分发、终端不让出
-- `goto-line-quick-open.spec.tsx`:Quick Open `:` 模式(预览 / Enter / Esc / 越界 / 无编辑器)
+- `goto-line-quick-open.spec.tsx`:Quick Open `:` 模式(预览 / Enter / Esc / 越界 / 无编辑器 / 折叠不被预览展开)
 - `codemirror-keys.spec.ts`:CodeMirror 键位去冲突

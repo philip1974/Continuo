@@ -3,7 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
+import { codeFolding, foldEffect, foldedRanges } from '@codemirror/language';
 
 vi.mock('../../plugins/quick-open/walk-files', () => ({
   walkWorkspaceFiles: vi.fn(() => new Promise(() => {})),
@@ -22,16 +23,18 @@ import { useQuickOpenStore } from '../../plugins/quick-open/store';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { openGotoLine } from '../../panels/Editor/editor-commands';
+import { rangeHighlightOf } from '../../panels/Editor/codemirror-symbol-reveal';
 
 const TAB = '/w/a.ts';
-const DOC = Array.from({ length: 50 }, (_, i) => `line ${i + 1} text`).join('\n');
+const lines = (n: number): string => Array.from({ length: n }, (_, i) => `line ${i + 1} text`).join('\n');
+const DOC = lines(50);
 let view: EditorView | null = null;
 
-function mountEditor(): EditorView {
+function mountEditor(doc = DOC, extensions: Extension = []): EditorView {
   const parent = document.createElement('div');
   document.body.appendChild(parent);
-  const v = new EditorView({ state: EditorState.create({ doc: DOC, selection: EditorSelection.cursor(3) }), parent });
-  useEditorStore.getState().openTab(createTab(TAB, DOC));
+  const v = new EditorView({ state: EditorState.create({ doc, selection: EditorSelection.cursor(3), extensions }), parent });
+  useEditorStore.getState().openTab(createTab(TAB, doc));
   useEditorStore.getState().registerView(TAB, v, 'editor');
   view = v;
   return v;
@@ -42,6 +45,7 @@ const cursorColumn = (v: EditorView): number => {
   const head = v.state.selection.main.head;
   return head - v.state.doc.lineAt(head).from + 1;
 };
+const lineRange = (v: EditorView, n: number) => ({ from: v.state.doc.line(n).from, to: v.state.doc.line(n).to });
 const input = (): HTMLInputElement => screen.getByRole('combobox') as HTMLInputElement;
 const type = (q: string): void => {
   fireEvent.change(input(), { target: { value: q } });
@@ -83,15 +87,18 @@ describe('Quick Open `:` 模式', () => {
     expect(cursorLine(v)).toBe(1);
   });
 
-  it('键入行号 → 实时预览(光标移到该行,焦点留在输入框);Enter → 关闭并落到该行', async () => {
+  // VSCode gotoLineQuickAccess updatePickerAndEditor:预览只 revealRangeInCenter + rangeHighlight 整行装饰,不移光标
+  it('键入行号 → 实时预览(该行整行高亮、光标不动,焦点留在输入框);Enter → 关闭、清掉高亮并落到该行', async () => {
     const v = mountEditor();
     openGotoLine();
     render(<QuickOpenModal />);
     type(':30');
     expect(screen.getByRole('option').textContent).toBe('转到第 30 行。');
-    await waitFor(() => expect(cursorLine(v)).toBe(30));
+    await waitFor(() => expect(rangeHighlightOf(v)).toEqual(lineRange(v, 30)));
+    expect(v.state.selection.main.head).toBe(3);
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(useQuickOpenStore.getState().isOpen).toBe(false);
+    expect(rangeHighlightOf(v)).toBeNull();
     await waitFor(() => expect(cursorLine(v)).toBe(30));
     await act(async () => {
       await new Promise((r) => requestAnimationFrame(() => r(undefined)));
@@ -119,24 +126,85 @@ describe('Quick Open `:` 模式', () => {
     await waitFor(() => expect(cursorLine(v)).toBe(50));
   });
 
-  it('Esc 取消 → 光标回到打开前(预览过也回去)', async () => {
+  it('Esc 取消 → 高亮清掉,光标仍在打开前的位置', async () => {
     const v = mountEditor();
     openGotoLine();
     render(<QuickOpenModal />);
     type(':40');
-    await waitFor(() => expect(cursorLine(v)).toBe(40));
+    await waitFor(() => expect(rangeHighlightOf(v)).toEqual(lineRange(v, 40)));
     act(() => useQuickOpenStore.getState().close());
+    expect(rangeHighlightOf(v)).toBeNull();
     expect(v.state.selection.main.head).toBe(3);
   });
 
-  it('删掉 `:` 回到文件搜索 → 光标同样回到原位', async () => {
+  it('删掉 `:` 回到文件搜索 → 高亮同样清掉、光标在原位', async () => {
     const v = mountEditor();
     openGotoLine();
     render(<QuickOpenModal />);
     type(':40');
-    await waitFor(() => expect(cursorLine(v)).toBe(40));
+    await waitFor(() => expect(rangeHighlightOf(v)).toEqual(lineRange(v, 40)));
     type('40');
+    expect(rangeHighlightOf(v)).toBeNull();
     expect(v.state.selection.main.head).toBe(3);
+  });
+
+  it('预览中模块还没落地就关闭 → 不留下高亮', async () => {
+    const v = mountEditor();
+    openGotoLine();
+    render(<QuickOpenModal />);
+    type(':40');
+    act(() => useQuickOpenStore.getState().close());
+    for (let i = 0; i < 3; i++) {
+      await act(async () => new Promise((r) => requestAnimationFrame(() => r(undefined))));
+    }
+    expect(rangeHighlightOf(v)).toBeNull();
+  });
+
+  // 第 181 轮 B1:此前预览把光标移到目标行 → 进入折叠区即展开折叠(逐键输入经过的中间行号也会),Esc / Enter 都不恢复
+  describe('折叠(10–30 行折叠)', () => {
+    function mountFolded(): EditorView {
+      const v = mountEditor(lines(200), codeFolding());
+      act(() => v.dispatch({ effects: foldEffect.of({ from: v.state.doc.line(10).to, to: v.state.doc.line(30).to }) }));
+      expect(foldedRanges(v.state).size).toBe(1);
+      return v;
+    }
+
+    it('输入折叠内的 20 → 预览不展开折叠;Esc 后折叠仍在、光标不动', async () => {
+      const v = mountFolded();
+      openGotoLine();
+      render(<QuickOpenModal />);
+      type(':20');
+      await waitFor(() => expect(rangeHighlightOf(v)).toEqual(lineRange(v, 20)));
+      expect(foldedRanges(v.state).size).toBe(1);
+      act(() => useQuickOpenStore.getState().close());
+      expect(foldedRanges(v.state).size).toBe(1);
+      expect(v.state.selection.main.head).toBe(3);
+    });
+
+    it('逐键输入 1 → 15 → 150(经过折叠内的 15)回车 → 第 10 行折叠仍在、光标在 150', async () => {
+      const v = mountFolded();
+      openGotoLine();
+      render(<QuickOpenModal />);
+      for (const q of [':1', ':15', ':150']) {
+        type(q);
+        const n = Number(q.slice(1));
+        await waitFor(() => expect(rangeHighlightOf(v)).toEqual(lineRange(v, n)));
+      }
+      expect(foldedRanges(v.state).size).toBe(1);
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      await waitFor(() => expect(cursorLine(v)).toBe(150));
+      expect(foldedRanges(v.state).size).toBe(1);
+    });
+
+    it('Enter 到折叠内的行 → 光标落到该行,该折叠展开(VSCode 同:setSelection 进折叠区即展开)', async () => {
+      const v = mountFolded();
+      openGotoLine();
+      render(<QuickOpenModal />);
+      type(':20');
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      await waitFor(() => expect(cursorLine(v)).toBe(20));
+      expect(foldedRanges(v.state).size).toBe(0);
+    });
   });
 
   it('没有活动文本编辑器 → 提示先打开文本编辑器,Enter 无动作', () => {

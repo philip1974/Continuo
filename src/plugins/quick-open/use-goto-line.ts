@@ -1,10 +1,11 @@
 // Quick Open「转到行 / 列」模式(查询以 `:` 开头;⌃G 打开时预填)。对齐 VSCode GotoLineQuickAccessProvider:
 // - 目标 = 触发窗口的编辑器组(commandEditorGroupId)的活动文本编辑器(CodeMirror 视图);没有(无 tab / 图片 / Markdown 编辑·预览)
 //   → 提示「请先打开文本编辑器」;
-// - 输入时实时预览(光标移到目标并居中,焦点留在输入框);Enter 确认跳转并把焦点交给编辑器;
-// - Esc 取消 / 删掉 `:` 离开该模式 → 光标与滚动位置回到打开前(VSCode 同:未确认就恢复视图状态);
+// - 输入时实时预览(VSCode updatePickerAndEditor:目标居中 + 该行整行 rangeHighlight,**不移光标** —— 光标不进折叠区,
+//   折叠不被展开;焦点留在输入框);Enter 确认:光标到目标(在折叠里则展开该折叠,同 VSCode setSelection)并把焦点交给编辑器;
+// - Esc 取消 / 删掉 `:` 离开该模式 → 清掉高亮、滚动位置回到打开前(VSCode 同:未确认就恢复视图状态);
 // - 行号越界夹到文档范围内(VSCode 对越界不跳;此处按产品要求夹取)。
-// - 后退 / 前进的导航记录:预览与取消恢复不记;Enter 记「原位置 → 目标」(BDD: src/__tests__/editor-navigation-history/)。
+// - 后退 / 前进的导航记录:预览与取消恢复不动光标、不记;Enter 记「原位置 → 目标」(BDD: src/__tests__/editor-navigation-history/)。
 // scrollToLine 依赖 @codemirror/view,动态 import(loadScrollToLine;Quick Open 在启动路径上,不把编辑器引擎拖进启动包)。
 // BDD: src/__tests__/editor-goto-line/
 
@@ -14,19 +15,15 @@ import type { EditorSelection, StateEffect } from '@codemirror/state';
 import { useT } from '@/i18n';
 import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
 import { commandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
-import {
-  navigationSelectionOf,
-  notifyEditorSelection,
-  withoutNavigationRecording,
-} from '@/panels/Editor/navigation-history';
-import { loadScrollToLine } from '@/panels/Editor/markdown-symbol-navigation';
+import { navigationSelectionOf, notifyEditorSelection } from '@/panels/Editor/navigation-history';
+import { clearEditorPreview, loadScrollToLine, previewEditorLine } from '@/panels/Editor/markdown-symbol-navigation';
 import { clampGotoLine, isGotoLineQuery, parseGotoLineQuery } from './goto-line';
 
 interface GotoTarget {
   readonly view: EditorView;
   readonly groupId: string;
   readonly tabId: string;
-  /** 进入该模式时的选区与滚动位置(取消时恢复)。 */
+  /** 进入该模式时的选区(提示文案、确认时的导航记录)与滚动位置(取消时恢复)。 */
   readonly selection: EditorSelection;
   readonly scroll: StateEffect<unknown>;
 }
@@ -42,13 +39,15 @@ function resolveGotoTarget(): GotoTarget | null {
   return { view, groupId, tabId, selection: view.state.selection, scroll: view.scrollSnapshot() };
 }
 
+/** 清掉预览高亮并回到打开前的滚动位置(预览不移光标,选区本就未动)。 */
 function restoreTarget(target: GotoTarget): void {
   const { view } = target;
+  clearEditorPreview(view);
   if (!view.dom.isConnected) return;
   try {
-    withoutNavigationRecording(() => view.dispatch({ selection: target.selection, effects: target.scroll }));
+    view.dispatch({ effects: target.scroll });
   } catch {
-    // 期间文档被替换得比原选区短(外部同步)→ 不恢复
+    // 期间文档被替换得比原位置短(外部同步)→ 不恢复
   }
 }
 
@@ -80,29 +79,16 @@ export function useGotoLine(query: string, close: () => void): GotoLineState {
     acceptedRef.current = false;
     loadScrollToLine().catch(() => {});
     return () => {
-      if (!acceptedRef.current) restoreTarget(target);
+      if (acceptedRef.current) clearEditorPreview(target.view);
+      else restoreTarget(target);
     };
   }, [target]);
 
-  // 实时预览:有目标 → 移过去(不抢焦点);输入变回无效 → 回到原位置。
+  // 实时预览:有目标 → 滚过去并高亮该行(光标不动、不抢焦点);输入变回无效 → 回到原位置。
   useEffect(() => {
     if (!target) return;
-    if (line === undefined) {
-      restoreTarget(target);
-      return;
-    }
-    let cancelled = false;
-    loadScrollToLine().then(
-      (scrollToLine) => {
-        if (!cancelled && target.view.dom.isConnected) {
-          withoutNavigationRecording(() => scrollToLine(target.view, line, column, undefined, { focus: false }));
-        }
-      },
-      () => {},
-    );
-    return () => {
-      cancelled = true;
-    };
+    if (line === undefined) restoreTarget(target);
+    else void previewEditorLine(target.view, line, column);
   }, [target, line, column]);
 
   const accept = (): void => {
@@ -113,7 +99,7 @@ export function useGotoLine(query: string, close: () => void): GotoLineState {
     void loadScrollToLine().then(
       (scrollToLine) => {
         if (!view.dom.isConnected) return;
-        // 导航记录:先记打开前的位置(预览已移走光标,选区变化里的「变化前」不再是它),再由跳转记目标
+        // 导航记录:先记打开前的位置,再由跳转记目标
         notifyEditorSelection(target.groupId, target.tabId, navigationSelectionOf(view.state.doc, target.selection));
         scrollToLine(view, line, column, undefined, { focus: false });
         // Modal 关闭时把焦点还给打开前的元素(可能不是编辑器,如从命令面板执行)→ 下一帧再交给编辑器。
