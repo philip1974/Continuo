@@ -17,6 +17,9 @@ import { CONFLICT_DIFF_TITLE_KEY } from '@/panels/Editor/conflict-diff-constants
 import { CONFLICT_DIFF_MAX_CHARS } from '@/panels/Editor/conflict-diff-model';
 import { ThemeContext } from '@/theme/ThemeProvider';
 import { setLocale, t } from '@/i18n';
+import { runTextCommand } from '@/panels/Editor/editor-text-commands';
+import { isEditorElement, isEditorTextElement } from '@/lib/editor-text-focus';
+import { notify } from '@/notifications/notify';
 
 const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
@@ -238,6 +241,50 @@ describe('差异导航', () => {
       fireEvent.keyDown(content, { key: 'F5', code: 'F5', altKey: true });
     });
     expect(mocks.announce).toHaveBeenLastCalledWith('第 1 处差异，共 2 处，第 2 行', expect.anything());
+  });
+
+  // VSCode diffEditorWidget.goToDiff / _goTo:以修改侧(你的版本)的光标为准、移动修改侧的光标
+  it('并排:工具栏「第几处」按右侧(你的版本)光标算,左侧光标移动不改变它', async () => {
+    renderPanel();
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('panels.editor.conflict_diff.next') }));
+    });
+    expect(screen.getByText('第 1 处差异，共 2 处')).toBeTruthy();
+    // 左侧光标移到第 2 处差异(磁盘版本末尾,右侧多出的 epsilon 行对应处)
+    act(() => {
+      viewOf('a').dispatch({ selection: { anchor: DISK.length } });
+    });
+    expect(screen.getByText('第 1 处差异，共 2 处')).toBeTruthy();
+  });
+
+  it('并排:左侧按 Alt+F5 → 移动右侧光标到下一处并播报,焦点留在左侧', async () => {
+    renderPanel();
+    await flush();
+    act(() => viewOf('a').focus());
+    await act(async () => {
+      fireEvent.keyDown(side('a').querySelector<HTMLElement>('.cm-content')!, { key: 'F5', code: 'F5', altKey: true });
+    });
+    expect(mocks.announce).toHaveBeenLastCalledWith('第 1 处差异，共 2 处，第 2 行', expect.anything());
+    expect(viewOf('b').state.doc.lineAt(viewOf('b').state.selection.main.head).number).toBe(2);
+    expect(screen.getByText('第 1 处差异，共 2 处')).toBeTruthy();
+    expect(viewOf('a').hasFocus).toBe(true);
+  });
+
+  it('并排:磁盘再次变化 → 差异数与第几处随之刷新(按右侧光标)', async () => {
+    renderPanel();
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('panels.editor.conflict_diff.next') }));
+    });
+    expect(screen.getByText('第 1 处差异，共 2 处')).toBeTruthy();
+    // 磁盘也加上 epsilon:只剩 BETA 一处,右侧光标仍在它上面
+    mocks.readFile.mockResolvedValue({ ok: true, data: `${DISK}epsilon\n` });
+    await act(async () => {
+      for (const l of [...mocks.dirListeners]) l('/work', ['conflict.txt']);
+    });
+    await flush();
+    expect(screen.getByText('第 1 处差异，共 1 处')).toBeTruthy();
   });
 
   it('两侧相同 → 没有差异,导航按钮禁用', async () => {
@@ -512,6 +559,15 @@ describe('窄宽单栏内联(VSCode useInlineViewWhenSpaceIsLimited,宽 ≤ 900)
     await flush();
     expect(getOriginalDoc(viewOf('b').state).toString()).toBe('a\nNEWER\n');
     expect(side('b').querySelector('.cm-deletedChunk')!.textContent).toContain('NEWER');
+    // 磁盘改得与你的版本相同 → 工具栏随之「没有差异」、导航禁用(原文更新只是 originalDocChangeEffect,无文档 / 选区变化)
+    expect(screen.getByText('1 处差异')).toBeTruthy();
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'a\r\nb\r\n' });
+    await act(async () => {
+      for (const l of [...mocks.dirListeners]) l('/work', ['conflict.txt']);
+    });
+    await flush();
+    expect(screen.getByText('没有差异')).toBeTruthy();
+    expect((screen.getByRole('button', { name: t('panels.editor.conflict_diff.next') }) as HTMLButtonElement).disabled).toBe(true);
     act(() => {
       viewOf('b').dispatch({ changes: { from: 0, insert: 'x' } });
     });
@@ -533,6 +589,80 @@ describe('工具栏窄宽', () => {
     expect(group.className).toContain('ml-auto');
     expect(group.className).toContain('flex-wrap');
     expect(screen.getByText('2 处差异').className).toContain('truncate');
+  });
+});
+
+// VSCode 差异编辑器两侧都是完整编辑器:修改侧可编辑命令全可用,只读侧查找 / 选择可用。文本命令的键已从 CodeMirror 键表去掉、
+// 经命令注册表分发(editorTextFocus / editorFocus),此前两侧没有文本编辑器标记 → 全部无效。
+describe('两侧是文本编辑器:文本命令作用于获焦的一侧', () => {
+  const JS = '/work/conflict.js';
+  const run = (id: string) => act(() => runTextCommand(id));
+  const searchPanel = (s: 'a' | 'b') => side(s).querySelector('.cm-search');
+
+  beforeEach(async () => {
+    mocks.readFile.mockResolvedValue({ ok: true, data: 'let a = 1;\nlet b = 2;\n' });
+    setTab(JS, 'let a = 1;\nlet b = 3;\n');
+    renderPanel(JS);
+    await flush();
+    // 语言包(注释符号)加载完再测
+    await vi.waitFor(() => expect(viewOf('b').state.languageDataAt('commentTokens', 0)).not.toHaveLength(0));
+  });
+
+  it('两侧正文 editorTextFocus / editorFocus 成立', () => {
+    for (const s of ['a', 'b'] as const) {
+      const content = side(s).querySelector('.cm-content')!;
+      expect(isEditorTextElement(content)).toBe(true);
+      expect(isEditorElement(content)).toBe(true);
+    }
+  });
+
+  it('右侧(你的版本)获焦:⌘/ 注释、⌥↓ 移行、⌘D 选词、⌘F 在右侧打开查找;改动写回原 tab', () => {
+    act(() => viewOf('b').focus());
+    run('editor.action.commentLine');
+    expect(docOf('b')).toBe('// let a = 1;\nlet b = 3;\n');
+    expect(useEditorStore.getState().tabs[0]?.content).toBe('// let a = 1;\nlet b = 3;\n');
+    run('editor.action.moveLinesDownAction');
+    expect(docOf('b')).toBe('let b = 3;\n// let a = 1;\n');
+    act(() => viewOf('b').dispatch({ selection: { anchor: 1 } }));
+    run('editor.action.addSelectionToNextFindMatch');
+    const sel = viewOf('b').state.selection.main;
+    expect(viewOf('b').state.sliceDoc(sel.from, sel.to)).toBe('let');
+    run('actions.find');
+    expect(searchPanel('b')).not.toBeNull();
+    expect(searchPanel('a')).toBeNull();
+    // 左侧(磁盘版本)不受影响
+    expect(docOf('a')).toBe('let a = 1;\nlet b = 2;\n');
+  });
+
+  it('左侧(磁盘版本,只读)获焦:⌘/ / ⌥↓ 不改文档,⌘D 选词与 ⌘F 查找可用;右侧不受影响', () => {
+    act(() => viewOf('a').focus());
+    run('editor.action.commentLine');
+    run('editor.action.moveLinesDownAction');
+    run('editor.action.triggerSuggest');
+    expect(docOf('a')).toBe('let a = 1;\nlet b = 2;\n');
+    expect(docOf('b')).toBe('let a = 1;\nlet b = 3;\n');
+    act(() => viewOf('a').dispatch({ selection: { anchor: 1 } }));
+    run('editor.action.addSelectionToNextFindMatch');
+    const sel = viewOf('a').state.selection.main;
+    expect(viewOf('a').state.sliceDoc(sel.from, sel.to)).toBe('let');
+    run('actions.find');
+    expect(searchPanel('a')).not.toBeNull();
+    expect(searchPanel('b')).toBeNull();
+  });
+
+  it('只读侧不执行编辑类命令(VSCode precondition writable):重命名 / 快速修复不弹「没有结果」;右侧照常', () => {
+    const info = vi.spyOn(notify, 'info').mockImplementation(() => {});
+    try {
+      act(() => viewOf('a').focus());
+      run('editor.action.rename');
+      run('editor.action.quickFix');
+      expect(info).not.toHaveBeenCalled();
+      act(() => viewOf('b').focus());
+      run('editor.action.rename');
+      expect(info).toHaveBeenCalledTimes(1);
+    } finally {
+      info.mockRestore();
+    }
   });
 });
 

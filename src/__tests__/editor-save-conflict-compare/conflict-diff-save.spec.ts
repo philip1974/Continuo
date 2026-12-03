@@ -22,6 +22,10 @@ import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
 import { createDock } from '../dock-terminal-vscode-focus/dock-fixtures';
+import { EditorView } from '@codemirror/view';
+import { EditorState } from '@codemirror/state';
+import { codeEditorTextCommands } from '@/panels/Editor/codemirror-text-commands';
+import { runTextCommand } from '@/panels/Editor/editor-text-commands';
 import { EXIT_DURATION_MS } from '@/shell/motion/tokens';
 
 const mocks = vi.hoisted(() => ({
@@ -205,5 +209,24 @@ describe('编辑器组被编辑器区面板(设置页等)挡住', () => {
     await saveActiveEditor();
     expect(actions.save).toHaveBeenCalledTimes(1);
     expect(activeGroupTab()?.id).toBe(B);
+  });
+
+  // 焦点不在任何文本编辑器里(命令面板执行时焦点落在差异 tab 工具栏等处):文本命令不动被挡住的组里活动文件的视图
+  it('文本命令(⌥↓ 移行等)不作用于被挡住的组里的活动编辑器;组重新可见后照常', () => {
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const view = new EditorView({ parent, state: EditorState.create({ doc: 'x\ny\n', extensions: codeEditorTextCommands() }) });
+    useEditorStore.getState().registerView(B, view, 'editor');
+    try {
+      runTextCommand('editor.action.moveLinesDownAction');
+      expect(view.state.doc.toString()).toBe('x\ny\n');
+      dock.api.getPanel('editor')!.api.setActive();
+      runTextCommand('editor.action.moveLinesDownAction');
+      expect(view.state.doc.toString()).toBe('y\nx\n');
+    } finally {
+      useEditorStore.getState().unregisterView(B, view);
+      view.destroy();
+      parent.remove();
+    }
   });
 });

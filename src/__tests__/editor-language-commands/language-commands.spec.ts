@@ -45,6 +45,8 @@ function mount(tabId: string, doc: string, lang: Extension[] = [], anchor = 0, h
   });
   // 语法树解析完再测(首次解析只有约 20ms 预算,高负载下没解析完:折叠 / 匹配括号 / 按语法选择偶发不生效)
   forceParsing(view, view.state.doc.length, 5000);
+  // 新 tab 成为活动 tab:上一个视图(命令执行后获焦)让出焦点(真实应用里切 tab 时旧编辑器随之隐藏;获焦的视图优先接命令)
+  (document.activeElement as HTMLElement | null)?.blur();
   useEditorStore.getState().openTab(createTab(tabId, doc), { groupId: 'editor' });
   useEditorStore.getState().registerView(tabId, view, 'editor');
   views.push({ tabId, view });

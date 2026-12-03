@@ -48,6 +48,8 @@ import { parseSerializedSearchEditor, serializeSearchEditor } from '@/panels/Sea
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
 import { acceptEncodingPick } from '@/plugins/editor-encoding/encoding-actions';
+import { runTextCommand } from '@/panels/Editor/editor-text-commands';
+import { isEditorTextElement } from '@/lib/editor-text-focus';
 
 const UNTITLED = 'untitled:Search-1';
 const st = () => useEditorStore.getState();
@@ -389,6 +391,27 @@ describe('结果交互', () => {
       runScopeHandlers(resultsView(), new KeyboardEvent('keydown', { key: 'Escape' }), 'editor');
     });
     expect(document.activeElement).toBe(queryBox());
+  });
+
+  // VSCode 搜索编辑器是完整编辑器:⌘D / ⌘F / ⌘G / ⌘L 等在结果里可用。这些键已从 CodeMirror 键表去掉、经命令注册表分发
+  //(editorTextFocus / editorFocus),结果区须是文本编辑器;只读 → 编辑类命令不执行。
+  it('结果区是文本编辑器:⌘D 选词、⌘F 打开查找可用;⌘/ 不改结果(只读)', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    const view = resultsView();
+    expect(isEditorTextElement(view.contentDOM)).toBe(true);
+    const at = resultsText().indexOf('foo');
+    act(() => {
+      view.focus();
+      view.dispatch({ selection: { anchor: at + 1 } });
+    });
+    act(() => runTextCommand('editor.action.addSelectionToNextFindMatch'));
+    const sel = view.state.selection.main;
+    expect(resultsText().slice(sel.from, sel.to)).toBe('foo');
+    const before = resultsText();
+    act(() => runTextCommand('editor.action.commentLine'));
+    expect(resultsText()).toBe(before);
+    act(() => runTextCommand('actions.find'));
+    expect(view.dom.querySelector('.cm-search')).not.toBeNull();
   });
 
   it('读屏:结果区名「Search editor results」,外部改了内容(重读 / 另一组)→ 查询框跟随', () => {

@@ -40,7 +40,8 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useTheme } from '@/theme';
 import { codeEditorBasicSetup } from '../Editor/codemirror-basic-setup';
 import { codeEditorTheme } from '../Editor/code-editor-theme';
-import { codeMirrorFind } from '../Editor/codemirror-find';
+import { codeEditorFind } from '../Editor/codemirror-find';
+import { textCommandTarget } from '../Editor/codemirror-text-commands';
 import { codeMirrorContentLabel, codeMirrorPhrases } from '../Editor/codemirror-phrases';
 import { registerEditorFocus } from '../Editor/editor-focus-registry';
 import { useEditorGroupId } from '../Editor/editor-group-context';
@@ -372,8 +373,10 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
         doc: textRef.current,
         extensions: [
           codeEditorBasicSetup,
-          // 查找(⌘F)在结果里查找(同 Markdown 代码块:面板自带键)
-          codeMirrorFind,
+          // 文本编辑器(VSCode 搜索编辑器是完整编辑器):查找 ⌘F / ⌘G、⌘D / ⌘L / 折叠等经命令注册表作用于获焦的结果视图
+          //(codeEditorBasicSetup 已去掉这些键;只读 → 编辑类命令不执行)。查找面板同代码编辑器。
+          textCommandTarget(),
+          codeEditorFind,
           EditorState.readOnly.of(true),
           themeCompartment.current.of(codeEditorTheme(resolved)),
           RESULTS_THEME,

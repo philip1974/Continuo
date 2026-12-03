@@ -1,4 +1,5 @@
-// 常用文本编辑命令(对齐 VSCode 的命令 id、英文标题、默认键),作用于触发窗口编辑器组的活动 CodeMirror 视图。
+// 常用文本编辑命令(对齐 VSCode 的命令 id、英文标题、默认键),作用于触发窗口里获焦的文本编辑器视图(含编辑器组之外的冲突比较两侧、
+// 搜索编辑器结果),焦点不在文本编辑器里时作用于编辑器组的活动 CodeMirror 视图(组被编辑器区面板挡住 → 不作用)。
 // - 按键:这些键已从 CodeMirror 键表去掉(codemirror-basic-setup),统一经命令注册表分发 → 快捷键页可改键 / 解绑;
 //   `when: 'editorTextFocus'` 限定按键落在代码编辑器正文里才执行(终端 / 输入框 / Milkdown 代码块里照常)。
 // - 执行:命令 id → CodeMirror 命令的实现在引擎 chunk(codemirror-text-commands,CodeEditor 挂载时登记);本模块在启动路径上
@@ -10,8 +11,9 @@ import type { EditorView } from '@codemirror/view';
 import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import type { Platform } from '@/plugins/command-palette/format-hotkey';
-import type { CommandWhen } from '@/lib/editor-text-focus';
-import { commandEditorGroupId } from './editor-groups-actions';
+import { TEXT_EDITOR_ATTR, type CommandWhen } from '@/lib/editor-text-focus';
+import { getCommandDocument } from '@/shell/dock/popout-documents';
+import { visibleCommandEditorGroupId } from './editor-groups-actions';
 import { markdownFindOf } from './markdown-find-registry';
 
 interface TextCommandDef {
@@ -171,15 +173,31 @@ export const EDITOR_TEXT_COMMANDS: readonly TextCommandDef[] = [
 export type TextCommandRunner = (id: string, view: EditorView) => void;
 
 let runner: TextCommandRunner | null = null;
+let viewFromDom: ((dom: HTMLElement) => EditorView | null) | null = null;
 
-/** 引擎 chunk 加载后登记实现(重复登记以最后一次为准)。 */
-export function registerTextCommandRunner(fn: TextCommandRunner): void {
+/** 引擎 chunk 加载后登记实现与「.cm-editor → 视图」查找(重复登记以最后一次为准)。 */
+export function registerTextCommandRunner(fn: TextCommandRunner, findView: (dom: HTMLElement) => EditorView | null): void {
   runner = fn;
+  viewFromDom = findView;
 }
 
-/** 触发窗口的编辑器组及其活动 tab(没有 → undefined)。 */
+/**
+ * 触发窗口里获焦的文本编辑器视图(焦点在带 TEXT_EDITOR_ATTR 的 .cm-editor 里,含其查找面板;没有 → undefined)。
+ * 编辑器组之外的文本编辑器(冲突比较两侧、搜索编辑器结果)靠它接命令(VSCode 差异编辑器两侧都是完整编辑器,命令作用于获焦的一侧)。
+ */
+function focusedTextView(): EditorView | undefined {
+  const active = getCommandDocument().activeElement;
+  // popout 子窗的元素不是主窗 HTMLElement 的实例 → 不用 instanceof
+  const dom = active?.closest<HTMLElement>(`.cm-editor[${TEXT_EDITOR_ATTR}]`);
+  return (dom && viewFromDom?.(dom)) ?? undefined;
+}
+
+/**
+ * 触发窗口的编辑器组及其活动 tab(没有 → undefined)。组被冲突比较 / 设置页等编辑器区面板挡住 → undefined
+ *(visibleCommandEditorGroupId:不动用户看不见的文件)。
+ */
 function activeTabTarget(): { readonly groupId: string; readonly tabId: string } | undefined {
-  const groupId = commandEditorGroupId();
+  const groupId = visibleCommandEditorGroupId();
   if (groupId === undefined) return undefined;
   const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
   return tabId === null ? undefined : { groupId, tabId };
@@ -207,7 +225,7 @@ function runInActiveMarkdown(id: string): void {
  * 在 Markdown 编辑 / 预览里转给其查找条(替换不支持,静默)。
  */
 export function runTextCommand(id: string): void {
-  const view = activeTextView();
+  const view = focusedTextView() ?? activeTextView();
   if (!view) {
     runInActiveMarkdown(id);
     return;

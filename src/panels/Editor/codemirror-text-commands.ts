@@ -1,5 +1,6 @@
 // 文本编辑命令(editor-text-commands 的命令 id)→ CodeMirror 命令。引擎 chunk:CodeEditor 创建视图时调用 codeEditorTextCommands(),
-// 登记实现并给 .cm-editor 打上 CodeEditor 标记(editorTextFocus 据此认出代码编辑器,Milkdown 代码块里的 CodeMirror 没有)。
+// 登记实现并给 .cm-editor 打上 CodeEditor 标记(editorTextFocus 据此认出代码编辑器,Milkdown 代码块里的 CodeMirror 没有);
+// 冲突比较两侧、搜索编辑器结果用 textCommandTarget()(同样的标记与命令状态,不带 Markdown 源码标记)。
 // ROUTED_KEYMAP_COMMANDS 是 basicSetup 键表里改由注册表分发的 CodeMirror 命令(codemirror-basic-setup 去掉它们的键)。
 // BDD: src/__tests__/editor-text-commands/
 
@@ -829,7 +830,31 @@ export const ROUTED_KEYMAP_COMMANDS: ReadonlySet<Command> = new Set([
   nextDiagnosticCommand,
 ]);
 
+/**
+ * 只读编辑器里不执行的命令(VSCode 这些命令的 precondition 含 EditorContextKeys.writable):冲突比较左侧(磁盘版本)、搜索编辑器结果。
+ * 多数 CodeMirror 命令本身也判 readOnly;补全 / Emmet / 重命名 / 快速修复等不判(或只弹「没有结果」提示),统一在这里挡住。
+ */
+const WRITABLE_ONLY: ReadonlySet<string> = new Set([
+  'editor.action.commentLine',
+  'editor.action.blockComment',
+  'editor.action.moveLinesUpAction',
+  'editor.action.moveLinesDownAction',
+  'editor.action.copyLinesUpAction',
+  'editor.action.copyLinesDownAction',
+  'editor.action.deleteLines',
+  'editor.action.insertLineAfter',
+  'editor.action.insertLineBefore',
+  'editor.action.indentLines',
+  'editor.action.outdentLines',
+  'editor.action.triggerSuggest',
+  'editor.action.formatDocument',
+  'editor.action.rename',
+  'editor.action.quickFix',
+  'editor.emmet.action.expandAbbreviation',
+]);
+
 function runTextCommand(id: string, view: EditorView): void {
+  if (view.state.readOnly && WRITABLE_ONLY.has(id)) return;
   if (Object.hasOwn(RUNNERS, id)) RUNNERS[id]!(view);
 }
 
@@ -841,12 +866,15 @@ const markdownSourceMarker = EditorView.editorAttributes.of((view) =>
   MARKDOWN_LANGUAGE_NAMES.has(languageIdentity(view.state)?.name ?? '') ? { [MARKDOWN_SOURCE_ATTR]: '' } : null,
 );
 
-/** CodeEditor 的扩展:登记命令实现 + CodeEditor 标记(Markdown 另带标记)+ 收缩选区用的历史。 */
-export function codeEditorTextCommands(): Extension {
-  registerTextCommandRunner(runTextCommand);
+/**
+ * 编辑器组之外接文本命令的 CodeMirror(冲突比较两侧、搜索编辑器结果)用:登记命令实现 + 文本编辑器标记(editorTextFocus /
+ * editorFocus 成立,命令作用于获焦的视图,见 editor-text-commands)+ 命令依赖的状态。不带 Markdown 标记:⇧⌘V 切换预览等
+ * markdownEditorFocus 命令作用于编辑器组的活动文件,不该从这些视图触发。
+ */
+export function textCommandTarget(): Extension {
+  registerTextCommandRunner(runTextCommand, (dom) => EditorView.findFromDOM(dom));
   return [
     textEditorMarker,
-    markdownSourceMarker,
     languageCommandsExtension,
     foldSelectionGuard,
     revealHiddenSelections,
@@ -855,4 +883,9 @@ export function codeEditorTextCommands(): Extension {
     foldAllResume,
     cursorUndoStacks,
   ];
+}
+
+/** CodeEditor 的扩展:同 textCommandTarget,Markdown 源码另带标记(markdownEditorFocus)。 */
+export function codeEditorTextCommands(): Extension {
+  return [textCommandTarget(), markdownSourceMarker];
 }

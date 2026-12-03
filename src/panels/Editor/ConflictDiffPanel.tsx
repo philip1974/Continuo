@@ -5,7 +5,9 @@
 // - 左:磁盘当前内容,只读(可聚焦、可选中复制);磁盘再次变化(dir-changed 命中该文件 / watcher 恢复)→ 重读并更新。
 // - 右:你的版本 = 编辑器 store 里的同一文档:这里输入即改原 tab(原 tab 同步变脏 / 变化),原 tab 里的编辑也同步过来。
 // - 逐行高亮 + 行内差异(@codemirror/merge highlightChanges);上一处 / 下一处差异(工具栏按钮,编辑器内 Alt+F5 / Shift+Alt+F5,
-//   同 VSCode workbench.action.compareEditor.nextChange / previousChange),导航后读屏播报「第 n 处差异(共 m 处),第 L 行」。
+//   同 VSCode workbench.action.compareEditor.nextChange / previousChange),移动「你的版本」的光标,导航后读屏播报「第 n 处差异
+//   (共 m 处),第 L 行」;工具栏的差异数 / 第几处按「你的版本」的光标算,差异块变化(含磁盘版本更新)即刷新。
+// - 两侧都是文本编辑器(textCommandTarget):⌘F / ⌘/ / ⌥↑↓ / ⌘D 等经命令注册表作用于获焦的一侧,左侧只读不执行编辑类命令。
 // - 接受我的版本 / 使用磁盘版本(见 conflict-compare resolveConflict)。
 // - 两侧合计过大(CONFLICT_DIFF_MAX_CHARS)不计算差异,只显示提示;差异计算另有单次超时。
 // - 两侧跟随 editor.wordWrap / editor.lineNumbers / editor.lineHeight / 字号与字体缩放(VSCode diffEditor.wordWrap 默认 inherit),
@@ -39,6 +41,8 @@ import { useTheme } from '@/theme';
 import { useEditorStore } from '@/stores/editor.store';
 import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
 import { codeEditorBasicSetup } from './codemirror-basic-setup';
+import { textCommandTarget } from './codemirror-text-commands';
+import { codeEditorFind } from './codemirror-find';
 import { codeEditorTheme } from './code-editor-theme';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
 import { editorWordWrap } from './codemirror-wrapping-indent';
@@ -290,7 +294,6 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
   // 右侧文档当前反映的 store 内容(本视图输入的回声不再套回视图)
   const lastSyncedRef = useRef<string | null>(null);
   const eolRef = useRef<'\r\n' | '\n'>('\n');
-  const lastFocusedRef = useRef<'a' | 'b'>('b');
   /** 换布局卸载旧视图时焦点是否在差异编辑器里(重建后据此把焦点还给「你的版本」)。 */
   const prevHadFocusRef = useRef(false);
   const onChunksRef = useRef(onChunksChanged);
@@ -303,24 +306,27 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
   const lineHeight = useSettingValue(EDITOR_LINE_HEIGHT.id, EDITOR_LINE_HEIGHT.default);
   useEditorMouseWheelZoom(hostRef);
 
-  const report = useCallback((view: EditorView, side: 'a' | 'b') => {
-    const chunks = getChunks(view.state)?.chunks ?? [];
-    onChunksRef.current(chunks.length, chunkIndexAt(chunks, view.state.selection.main.head, side));
+  /** 差异数与「第几处」:按「你的版本」(修改侧)的光标算(VSCode goToDiff 以 modified 编辑器的位置为准)。 */
+  const report = useCallback((mine: EditorView) => {
+    const chunks = getChunks(mine.state)?.chunks ?? [];
+    onChunksRef.current(chunks.length, chunkIndexAt(chunks, mine.state.selection.main.head, 'b'));
   }, []);
 
-  /** 跳到上一处 / 下一处差异(在最近聚焦的一侧),聚焦该侧并播报位置。 */
+  /**
+   * 跳到上一处 / 下一处差异并播报位置:同 VSCode diffEditorWidget.goToDiff / _goTo,移动的是「你的版本」(修改侧)的光标;
+   * 工具栏按钮 / 右侧按键 → 聚焦右侧,左侧按键 → 焦点留在左侧(两侧同一滚动容器,跳到的位置一样可见)。
+   */
   const navigate = useCallback(
     (dir: 1 | -1, from?: EditorView) => {
       const mv = mvRef.current;
       if (!mv) return;
-      const side = mv.a === null ? 'b' : from ? (from === mv.a ? 'a' : 'b') : lastFocusedRef.current;
-      const view = side === 'a' && mv.a !== null ? mv.a : mv.b;
+      const view = mv.b;
       (dir > 0 ? goToNextChunk : goToPreviousChunk)(view);
-      view.focus();
+      if (from === undefined || from === view) view.focus();
       const chunks = getChunks(view.state)?.chunks ?? [];
       const head = view.state.selection.main.head;
-      const i = chunkIndexAt(chunks, head, side);
-      report(view, side);
+      const i = chunkIndexAt(chunks, head, 'b');
+      report(view);
       if (chunks.length === 0) {
         announce(t('panels.editor.conflict_diff.no_differences'), { doc: view.dom.ownerDocument });
         return;
@@ -360,8 +366,12 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
         { key: 'Shift-Alt-F5', run: (v) => (navigate(-1, v), true) },
       ]),
     );
-    const common = (side: 'a' | 'b'): Extension[] => [
+    const common = (): Extension[] => [
       codeEditorBasicSetup,
+      // 两侧都是完整的文本编辑器(VSCode 差异编辑器):⌘F / ⌘/ / ⌥↑↓ / ⌘D 等经命令注册表作用于获焦的一侧(只读的左侧不执行编辑类
+      // 命令);查找面板同代码编辑器。BDD: src/__tests__/editor-save-conflict-compare/
+      textCommandTarget(),
+      codeEditorFind,
       navKeys,
       themeCompartment.current.of(codeEditorTheme(resolved)),
       cursorCompartment.current.of(editorCursor(cursorRef.current)),
@@ -371,14 +381,9 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       conflictDiffTheme,
       diffLayoutTheme,
       EDITOR_LINE_LAYOUT_THEME,
-      EditorView.domEventHandlers({
-        focus: () => {
-          lastFocusedRef.current = side;
-        },
-      }),
     ];
     const mineExtensions: Extension[] = [
-      ...common('b'),
+      ...common(),
       labelB.current.of(codeMirrorContentLabel(t('panels.editor.conflict_diff.mine_label', { name }))),
       langB.current.of(lang()),
       EditorView.updateListener.of((u: ViewUpdate) => {
@@ -390,7 +395,8 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
           // 该文件的断点随这次编辑移动(同 CodeEditor:发起编辑的视图做一次;各编辑器视图随后按 value 同步不再移动)
           moveBreakpointsWithEdit(tabId, u.startState.doc, u.changes, doc);
         }
-        if (u.docChanged || u.selectionSet) report(u.view, 'b');
+        // 差异块变了(含磁盘版本更新:并排时左侧改动经 MergeView 的 setChunks 同步过来,内联时 originalDocChangeEffect)也刷新
+        if (u.docChanged || u.selectionSet || getChunks(u.startState)?.chunks !== getChunks(u.state)?.chunks) report(u.view);
       }),
     ];
     const diffConfig = { scanLimit: 500, timeout: CONFLICT_DIFF_TIMEOUT_MS };
@@ -415,13 +421,10 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
         a: {
           doc: diskText,
           extensions: [
-            ...common('a'),
+            ...common(),
             EditorState.readOnly.of(true),
             labelA.current.of(codeMirrorContentLabel(t('panels.editor.conflict_diff.disk_label', { name }))),
             langA.current.of(lang()),
-            EditorView.updateListener.of((u: ViewUpdate) => {
-              if (u.docChanged || u.selectionSet) report(u.view, 'a');
-            }),
             spacerListener,
           ],
         },
@@ -467,7 +470,6 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
         }),
       });
       view.dom.style.height = '100%';
-      lastFocusedRef.current = 'b';
       let appliedPastEnd = scrollBeyondRef.current;
       views = {
         a: null,
@@ -482,7 +484,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       };
     }
     mvRef.current = views;
-    report(views.b, 'b');
+    report(views.b);
     // 换布局重建:光标所在处滚回可见(新视图从顶部开始)
     if (selection) views.b.dispatch({ effects: EditorView.scrollIntoView(selection.main.head, { y: 'center' }) });
     // 焦点给右侧「你的版本」(VSCode 打开差异编辑器聚焦 modified 一侧):打开面板的通用聚焦落在内容里第一个可编辑区(左侧

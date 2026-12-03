@@ -33,8 +33,14 @@
    去掉、经注册表分发,详见 `editor-find-keybindings`。
 
    全部进命令面板与快捷键页:可改键、解绑,改后旧键失效、新键生效。
-2. **作用目标**:触发窗口的编辑器组(`commandEditorGroupId`)的活动文本编辑器(CodeMirror 视图)。没有文本编辑器(无 tab、
+2. **作用目标**:触发窗口里获焦的文本编辑器(焦点在带文本编辑器标记的 `.cm-editor` 里,含其查找面板)—— 包括编辑器组之外的
+   冲突比较两侧与搜索编辑器结果(`textCommandTarget`;VSCode 差异编辑器两侧、搜索编辑器都是完整编辑器,第 207 轮 B 组:此前这些
+   视图没有标记,键从 CodeMirror 键表去掉后全部无效);焦点不在文本编辑器里 → 触发窗口编辑器组(`visibleCommandEditorGroupId`)的
+   活动文本编辑器(CodeMirror 视图),组被冲突比较 / 设置页等编辑器区面板挡住 → 不作用(不动看不见的文件)。没有文本编辑器(无 tab、
    图片、Markdown 编辑 / 预览模式)→ 静默不做任何事。从命令面板执行后焦点回到该编辑器。
+   只读视图(冲突比较左侧、搜索编辑器结果)不执行编辑类命令(注释 / 移行 / 复制行 / 删行 / 插入行 / 缩进 / 触发建议 / 格式化 /
+   重命名 / 快速修复 / Emmet;VSCode 这些命令的 precondition 含 `EditorContextKeys.writable`),查找 / 选择 / 折叠 / 光标类照常。
+   这些视图不带 Markdown 源码标记(⇧⌘V 切换预览等 `markdownEditorFocus` 命令作用于编辑器组的文件,不从这里触发)。
 3. **按键路由**:这些键从 CodeMirror 键表里去掉,统一走命令注册表的全局分发(改键 / 解绑才生效)。命令带上下文条件
    `when: 'editorTextFocus'`(对齐 VSCode `editorTextFocus`):只有按键落在代码编辑器(CodeEditor)的正文里才执行 ——
    - 终端、搜索框、查找面板输入框、其它输入框里不执行(⌘/、⌥↑ 等照常交给它们);

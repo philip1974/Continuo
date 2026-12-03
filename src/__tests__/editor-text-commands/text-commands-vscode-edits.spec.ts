@@ -37,6 +37,8 @@ function mount(doc: string, ranges: readonly SelectionRange[], lang: Extension =
     parent,
   });
   forceParsing(view, view.state.doc.length, 5000);
+  // 新 tab 成为活动 tab:上一个视图(命令执行后获焦)让出焦点(真实应用里切 tab 时旧编辑器随之隐藏;获焦的视图优先接命令)
+  (document.activeElement as HTMLElement | null)?.blur();
   useEditorStore.getState().openTab(createTab(tabId, doc), { groupId: 'editor' });
   useEditorStore.getState().registerView(tabId, view, 'editor');
   views.push({ tabId, view });

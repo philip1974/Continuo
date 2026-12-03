@@ -74,6 +74,49 @@ test('冲突 → 比较:差异内容正确 → 接受我的版本(覆盖磁盘)'
   await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toHaveCount(0);
 });
 
+// 第 207 轮 B 组:两侧是完整文本编辑器(VSCode 差异编辑器):这些键经命令注册表分发,作用于获焦的一侧;只读的左侧不改文档。
+test('差异两侧的文本命令:右侧 ⌘F 查找、⌘/ 注释、⌥↓ 移行、⌘D 选词;左侧 ⌘F 可用、⌘/ 不改文档', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, THEIRS);
+  const mineLines = diffPanel(window).locator('.cm-merge-b .cm-line');
+  await expect(mineLines.nth(0)).toHaveText('export const a = 1;');
+  await expect(mineLines.nth(1)).toHaveText('// mine');
+
+  // 右侧(你的版本)
+  await mineLines.nth(0).click();
+  await window.keyboard.press('ControlOrMeta+f');
+  await expect(diffPanel(window).locator('.cm-merge-b .cm-search')).toBeVisible();
+  await expect(diffPanel(window).locator('.cm-merge-a .cm-search')).toHaveCount(0);
+  await window.keyboard.press('Escape');
+  await expect(diffPanel(window).locator('.cm-merge-b .cm-search')).toHaveCount(0);
+  await mineLines.nth(0).click();
+  await window.keyboard.press('ControlOrMeta+/');
+  await expect(mineLines.nth(0)).toHaveText('// export const a = 1;');
+  await window.keyboard.press('Alt+ArrowDown');
+  await expect(mineLines.nth(0)).toHaveText('// mine');
+  await expect(mineLines.nth(1)).toHaveText('// export const a = 1;');
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.press('End');
+  await window.keyboard.press('ControlOrMeta+d');
+  await window.keyboard.type('yours');
+  await expect(mineLines.nth(0)).toHaveText('// yours');
+
+  // 左侧(磁盘版本,只读)
+  const diskLines = diffPanel(window).locator('.cm-merge-a .cm-line');
+  await diskLines.nth(0).click();
+  await window.keyboard.press('ControlOrMeta+f');
+  await expect(diffPanel(window).locator('.cm-merge-a .cm-search')).toBeVisible();
+  await window.keyboard.press('Escape');
+  await diskLines.nth(0).click();
+  await window.keyboard.press('ControlOrMeta+/');
+  await window.keyboard.press('Alt+ArrowDown');
+  await expect(diskLines.nth(0)).toHaveText('export const theirs = 1;');
+  await expect(diskLines).toHaveCount(2);
+  // 左侧的按键也不作用于右侧
+  await expect(mineLines.nth(0)).toHaveText('// yours');
+});
+
 test('冲突 → 比较 → 使用磁盘版本(放弃我的更改)', async ({ window, workspaceRoot }) => {
   const file = path.join(workspaceRoot, 'src/a.ts');
   await dirtyATs(window);
