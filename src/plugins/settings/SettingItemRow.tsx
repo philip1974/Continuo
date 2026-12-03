@@ -19,6 +19,7 @@ import {
   type SegmentedControlOption,
 } from '@/design';
 import { useLocale, useT } from '@/i18n';
+import { announce } from '@/lib/announce';
 import { dispatchContextMenuAt, isContextMenuKey, isEditableTarget } from '@/lib/context-menu-key';
 import { TabContextMenu, type TabMenuEntry } from '@/lib/TabContextMenu';
 import { ResetIcon } from '@/lib/ui-icons';
@@ -240,6 +241,16 @@ function ValueSettingItemRow({
     spec.type === 'number' && inputDraft.draftText !== null
       ? numberRangeError(spec, parseSettingNumber(inputDraft.draftText), t)
       : null;
+  // 用户键入出现新的校验错误(或错误文本变化)时播报(VSCode settingsTree renderValidations:输入时 aria.status(错误),
+  // 渲染初始值不播)。错误只来自键入的草稿,挂载时为 null;同一错误继续键入不重播(VSCode 每键都播)。
+  const rowRef = useRef<HTMLDivElement>(null);
+  const announcedErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (numberError !== null && numberError !== announcedErrorRef.current) {
+      announce(numberError, { doc: rowRef.current?.ownerDocument });
+    }
+    announcedErrorRef.current = numberError;
+  }, [numberError]);
   // values 中存在 override → 显示 reset;undefined 表示走 default,无需 reset。防抖中按待提交值判断(提交时改回
   // 默认值即重置),不必等一秒才亮起;点重置时输入框先失焦提交草稿,再重置。
   const isOverridden =
@@ -259,7 +270,17 @@ function ValueSettingItemRow({
   const titleId = `setting-title-${spec.id}`;
   const numberErrorId = `setting-error-${spec.id}`;
   const modifiedId = `setting-modified-${spec.id}`;
-  const modifiedDescribedBy = isOverridden ? modifiedId : undefined;
+  const descriptionId = `setting-description-${spec.id}`;
+  // 控件的可访问描述(VSCode 行 aria-label 的 ariaLabelSections:「已修改.」在描述之前):已修改说明 + 设置描述;
+  // 数字框出错时错误提示排最前(VSCode 把校验错误设在输入框外层 aria-label 上,先于行描述读到)。
+  const describedBy = (...ids: Array<string | false>): string | undefined =>
+    ids.filter((id) => id !== false).join(' ') || undefined;
+  const controlDescribedBy = describedBy(isOverridden && modifiedId, !!description && descriptionId);
+  const numberDescribedBy = describedBy(
+    numberError !== null && numberErrorId,
+    isOverridden && modifiedId,
+    !!description && descriptionId,
+  );
   const selectOptions = useMemo<
     readonly SegmentedControlOption<string>[]
   >(() => {
@@ -302,6 +323,7 @@ function ValueSettingItemRow({
   return (
     <TabContextMenu entries={menuEntries} keyboardAnchor={() => moreRef.current}>
       <div
+        ref={rowRef}
         tabIndex={-1}
         data-setting-row={spec.id}
         data-modified={isOverridden ? 'true' : undefined}
@@ -350,7 +372,9 @@ function ValueSettingItemRow({
               </IconButton>
             </div>
             {description && (
-              <div className="mt-1 text-xs text-fg-muted">{description}</div>
+              <div id={descriptionId} className="mt-1 text-xs text-fg-muted">
+                {description}
+              </div>
             )}
             {numberError !== null && (
               <div id={numberErrorId} className="mt-1 text-xs text-error">
@@ -375,14 +399,14 @@ function ValueSettingItemRow({
               checked={Boolean(value)}
               onCheckedChange={(v) => setValue(spec.id, v)}
               aria-label={title}
-              aria-describedby={modifiedDescribedBy}
+              aria-describedby={controlDescribedBy}
             />
           )}
           {spec.type === 'select' && spec.enum && (
             <SegmentedControl
               size="sm"
               ariaLabelledby={titleId}
-              ariaDescribedby={modifiedDescribedBy}
+              ariaDescribedby={controlDescribedBy}
               options={selectOptions}
               value={String(value)}
               onChange={(id) => setValue(spec.id, id)}
@@ -395,10 +419,7 @@ function ValueSettingItemRow({
                 size="sm"
                 aria-labelledby={titleId}
                 aria-invalid={numberError !== null ? true : undefined}
-                aria-describedby={
-                  [numberError !== null ? numberErrorId : '', modifiedDescribedBy ?? ''].join(' ').trim() ||
-                  undefined
-                }
+                aria-describedby={numberDescribedBy}
                 min={spec.min}
                 max={spec.max}
                 // 未给 step → "any"(VSCode settingsTree:非整数设置 inputBox.step='any'):↑ / ↓ 一次 ±1、任意小数合法。
@@ -418,7 +439,7 @@ function ValueSettingItemRow({
               type="text"
               size="sm"
               aria-labelledby={titleId}
-              aria-describedby={modifiedDescribedBy}
+              aria-describedby={controlDescribedBy}
               // 边界(E293,E290 同族 / before-store 输入截断):text 设置值截断到 SI_TEXT_VALUE_MAX。
               // values-store.setValue 虽已截断(E142/E241,持久层安全),maxLength 原生拦键入/paste,
               // 草稿 parse slice 兜底(与 CreateInput leaf 名 E290 同款 UI-transient 防御)。

@@ -150,6 +150,22 @@ describe('启动恢复后聚焦活动编辑器', () => {
     mru.dispose();
   });
 
+  // VSCode 启动恢复后聚焦活动编辑器;设置编辑器获焦即聚焦搜索框(SettingsEditor2.focus → focusSearch)。设置面板自己不再
+  // 挂载即 autoFocus(否则它在非活动组时也抢焦点、把所在组变成活动组)。
+  it('主窗正显示的活动面板是设置 → 聚焦它的搜索框(没有编辑器 tab 也聚焦)', () => {
+    useEditorStore.setState({ activeTabId: null });
+    const api = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'e' });
+    api.addPanel({ id: 'settings', component: 'settings', title: 's', position: { direction: 'right' } });
+    api.getPanel('settings')!.api.setActive();
+    setDockApi(api, { layoutPending: true });
+    markDockLayoutRestored(api);
+    (document.activeElement as HTMLElement | null)?.blur();
+    focusActiveEditorAfterRestore(document);
+    vi.advanceTimersByTime(32);
+    expect(document.activeElement).toBe(document.querySelector('[data-content="settings"] textarea'));
+  });
+
   it('没有打开的 tab → 不聚焦', () => {
     useEditorStore.setState({ activeTabId: null });
     restoredDock();

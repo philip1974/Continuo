@@ -25,8 +25,15 @@ const fakeMain = await vi.hoisted(async () => {
   return main;
 });
 
+const announceMock = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/announce', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/announce')>()),
+  announce: announceMock,
+}));
+
 beforeEach(() => {
   useSettingsValuesStore.setState({ values: {} });
+  announceMock.mockClear();
 });
 
 afterEach(() => cleanup());
@@ -884,5 +891,89 @@ describe('SettingItemRow — 输入框防抖提交', () => {
     expect(container.querySelector('[data-testid="setting-modified-indicator"]')).toBeNull();
     wait(SETTING_INPUT_COMMIT_DELAY_MS);
     expect(Object.hasOwn(useSettingsValuesStore.getState().values, FS)).toBe(false);
+  });
+});
+
+// VSCode settingsTree renderValidations:用户输入出现校验错误时 aria.status(错误),渲染初始值(calledOnStartup)不播。
+describe('SettingItemRow — 数字校验错误播报', () => {
+  const s = spec({ id: 'x.size', type: 'number', default: 13, min: 10, max: 24 });
+
+  it('挂载 / 初始值不播;键入越界播一次错误,同一错误继续键入不重播;清除后再出现再播', () => {
+    const { container } = render(<SettingItemRow spec={s} />);
+    expect(announceMock).not.toHaveBeenCalled();
+    const input = container.querySelector('input[type=number]') as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: '99' } });
+    expect(announceMock).toHaveBeenCalledTimes(1);
+    expect(announceMock.mock.calls[0]![0]).toBe('值须在 10–24 之间');
+    expect(announceMock.mock.calls[0]![1]).toMatchObject({ doc: document });
+
+    fireEvent.change(input, { target: { value: '999' } });
+    expect(announceMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: '20' } });
+    expect(announceMock).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { value: '5' } });
+    expect(announceMock).toHaveBeenCalledTimes(2);
+    expect(announceMock.mock.calls[1]![0]).toBe('值须在 10–24 之间');
+  });
+
+  it('只有下限:3 → 2 同一错误只播一次', () => {
+    const { container } = render(<SettingItemRow spec={spec({ id: 'x.min', type: 'number', default: 13, min: 8 })} />);
+    const input = container.querySelector('input[type=number]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '3' } });
+    fireEvent.change(input, { target: { value: '2' } });
+    expect(announceMock.mock.calls.map((c) => c[0])).toEqual(['值须不小于 8']);
+  });
+});
+
+// VSCode settingsTree 行的 aria-label 含描述(ariaLabelSections:标题. 已修改. 描述);此处控件经 aria-describedby 读到描述。
+describe('SettingItemRow — 描述与控件关联', () => {
+  const describedTexts = (el: Element): string[] =>
+    (el.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .filter((id) => id !== '')
+      .map((id) => document.getElementById(id)?.textContent ?? `<missing ${id}>`);
+
+  it('开关 / 分段控件 / 数字框 / 文本框都经 aria-describedby 读到描述', () => {
+    const { container } = render(
+      <>
+        <SettingItemRow spec={spec({ id: 'd.bool', title: 'B', description: '开关说明' })} />
+        <SettingItemRow
+          spec={spec({
+            id: 'd.sel',
+            title: 'S',
+            type: 'select',
+            default: 'x',
+            description: '分段说明',
+            enum: [
+              { value: 'x', label: 'X' },
+              { value: 'y', label: 'Y' },
+            ],
+          })}
+        />
+        <SettingItemRow spec={spec({ id: 'd.num', title: 'N', type: 'number', default: 13, description: '数字说明' })} />
+        <SettingItemRow spec={spec({ id: 'd.txt', title: 'T', type: 'text', default: '', description: '文本说明' })} />
+      </>,
+    );
+    expect(describedTexts(container.querySelector('[role="switch"]')!)).toEqual(['开关说明']);
+    expect(describedTexts(container.querySelector('[role="radiogroup"]')!)).toEqual(['分段说明']);
+    expect(describedTexts(container.querySelector('input[type="number"]')!)).toEqual(['数字说明']);
+    expect(describedTexts(container.querySelector('input[type="text"]')!)).toEqual(['文本说明']);
+  });
+
+  it('数字框:错误在前、已修改、描述在后;无描述时不引用', () => {
+    useSettingsValuesStore.setState({ values: { 'd.n2': 16 } });
+    const { container } = render(
+      <SettingItemRow spec={spec({ id: 'd.n2', title: 'N', type: 'number', default: 13, min: 10, max: 24, description: '数字说明' })} />,
+    );
+    const input = container.querySelector('input[type=number]') as HTMLInputElement;
+    expect(describedTexts(input)).toEqual(['已修改', '数字说明']);
+    fireEvent.change(input, { target: { value: '99' } });
+    expect(describedTexts(input)).toEqual(['值须在 10–24 之间', '已修改', '数字说明']);
+    cleanup();
+
+    const { container: c2 } = render(<SettingItemRow spec={spec({ id: 'd.none', title: 'B' })} />);
+    expect(c2.querySelector('[role="switch"]')!.hasAttribute('aria-describedby')).toBe(false);
   });
 });

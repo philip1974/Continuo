@@ -61,6 +61,15 @@
   `text-error` 显示允许范围(「值须在 10–24 之间」;只有下限 / 上限时「值须不小于 / 不大于 N」;无范围「值须为数字」),
   输入框 `aria-invalid="true"` + `aria-describedby` 指向提示;改成合法值后提示与 aria 属性一并清除,按防抖提交
 - 失焦 / Enter 时合法草稿丢弃,回显规整后的值
+- 校验错误播报(VSCode settingsTree `renderValidations`:用户输入时 `aria.status`,渲染初始值不播):键入导致出现新的错误
+  (或错误文本变化)时经 `src/lib/announce.ts` polite 播报错误文本;挂载 / 初始值不播;同一错误继续键入不重播,改成合法后再
+  出错重新播。刻意差异:VSCode 每次输入都播且前缀「Validation Error.」,此处只播错误文本(提示本身已说明允许范围)
+
+### 描述与控件关联(VSCode 行 aria-label `ariaLabelSections`:标题. 已修改. 描述)
+
+- 描述行带 id(`setting-description-<id>`);开关 / 分段控件 / 数字框 / 文本框的 `aria-describedby` 依次引用「已修改」说明与描述
+  (无则省略,都没有时不设属性)
+- 数字框出错时错误提示排最前:错误 → 已修改 → 描述(VSCode 把校验错误设在输入框外层 aria-label 上,先于行描述读到)
 
 - spec.unit 存在 → 右侧 chip
 

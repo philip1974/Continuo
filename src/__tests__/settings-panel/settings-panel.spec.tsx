@@ -67,6 +67,18 @@ describe('SettingsPanel · 基础渲染', () => {
     expect(src).not.toContain("placeholder={t('settings.panel.search_placeholder')}");
   });
 
+  // 挂载 ≠ 用户打开 / 激活:重启恢复时设置面板在非活动组也会挂载,自己聚焦搜索框会抢走活动编辑器的焦点并把所在组变成
+  // 活动组。打开 / 激活时的聚焦由 dock 入口(focusPanelContentWhenReady / 点 tab / 恢复后聚焦活动面板)负责。
+  it('挂载时不自己聚焦搜索框(不抢已有焦点)', () => {
+    const elsewhere = document.createElement('button');
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    const { container } = render(<SettingsPanel registry={makeReg()} />);
+    expect(container.querySelector('input')).not.toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+  });
+
   it('渲染所有 tab + 默认选首项(priority 升序)', () => {
     const { container } = render(<SettingsPanel registry={makeReg()} />);
     const navBtns = container.querySelectorAll('nav button');

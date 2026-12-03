@@ -20,7 +20,7 @@ import { mainWindowActivePanel } from '@/shell/dock/group-mru';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useSettingsStore } from '@/plugins/settings/store';
 
-const SETTINGS_PANEL_ID = 'settings';
+export const SETTINGS_PANEL_ID = 'settings';
 const SETTINGS_COMPONENT = 'settings';
 const SETTINGS_TITLE = 'Settings';
 const SETTINGS_TITLE_KEY = 'panels.settings.title';

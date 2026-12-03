@@ -49,6 +49,10 @@
   刻意差异:改值不播(VSCode renderTree 每次 config 更新都 `aria.status` 计数,Continuo 改值不重算结果,不重复播报)
 - 带查询打开(`requestSearchQuery` / `openSettingsWithQuery`,VSCode `openSettings({ query })` + `focusSearch`):面板挂载时或
   已打开时收到请求 → 取走查询(只用一次)、填进搜索框并聚焦
+- 搜索框聚焦:只在面板被打开 / 激活时(VSCode SettingsEditor2 被打开或获焦时 focusSearch)—— 用户入口打开 / 激活、点设置 tab
+  由 dock 聚焦面板内容(落点即搜索框,见 `open-panel-focus`),重启后设置为主窗活动面板时由恢复聚焦负责(见
+  `window-state-restore` 第 3 条)。面板挂载本身不聚焦(不 autoFocus):重启时设置在非活动组也会挂载,此前会抢走活动编辑器的
+  焦点并把所在组变成活动组、窗口标题变「设置」
 
 ### Panel 生命周期(单例)
 

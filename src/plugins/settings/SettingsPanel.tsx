@@ -356,8 +356,9 @@ export function SettingsPanel({
             e.stopPropagation();
             setQuery('');
           }}
-          // 改 search 时回到搜索结果区,避免左侧 nav 视觉错位
-          autoFocus
+          // 不 autoFocus:挂载 ≠ 打开 / 激活(重启恢复时本面板在非活动组也会挂载,自己聚焦会抢走活动编辑器的焦点、把所在组
+          // 变成活动组)。打开 / 点 tab / 重启后为主窗活动面板时由 dock 聚焦面板内容,落点即本搜索框(VSCode SettingsEditor2
+          // 只在设置编辑器被打开 / 获焦时 focusSearch)。
           className="min-w-0 flex-1"
         />
         <IconButton
