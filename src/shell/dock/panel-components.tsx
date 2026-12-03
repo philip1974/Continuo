@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { useT } from '@/i18n/react';
 import { coApp } from '@/plugins/co-app';
@@ -64,18 +64,29 @@ function PluginPanelPlaceholder({ type, panelApi }: { type: string; panelApi: ID
   const ownerId = lastPanelOwner.get(type);
   const owner = ownerId === undefined ? undefined : plugins.find((p) => p.id === ownerId);
   const uninstalled = ownerId !== undefined && owner === undefined && getUserPluginManager() !== null;
+  const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (uninstalled) panelApi.close();
   }, [uninstalled, panelApi]);
   if (owner?.status === 'disabled') {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-fg-muted">
+      <div ref={rootRef} className="flex h-full w-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-fg-muted">
         <p>{t('dock.panel.plugin_disabled', { name: owner.manifest.name })}</p>
         <Button
           variant="primary"
           size="sm"
           onClick={() => {
-            void Promise.resolve(getUserPluginManager()?.enable(owner.id)).catch((err: unknown) => notifyThrownError(err));
+            const root = rootRef.current;
+            void Promise.resolve(getUserPluginManager()?.enable(owner.id))
+              .catch((err: unknown) => notifyThrownError(err))
+              .finally(() => {
+                // 「启用」随占位被替换掉:等恢复的内容提交到 DOM 后把焦点交给面板内容(同错误块「禁用插件」/「重载」);
+                // 焦点仍在占位内或已丢失才交,不抢用户移走的焦点。
+                if (!root) return;
+                (root.ownerDocument.defaultView ?? window).requestAnimationFrame(() => {
+                  if (focusWithinOrLost(root.ownerDocument, root)) focusPanelContent(panelApi);
+                });
+              });
           }}
         >
           {t('plugins_tab.btn.enable')}
@@ -86,6 +97,39 @@ function PluginPanelPlaceholder({ type, panelApi }: { type: string; panelApi: ID
   return (
     <div className="flex h-full w-full items-center justify-center p-4 text-center text-sm text-fg-muted">
       {t('dock.panel.plugin_unavailable')}
+    </div>
+  );
+}
+
+/**
+ * 插件面板 / 占位的面板焦点根(同内置面板 Output 根:tabIndex=-1 + `data-panel-focus-root`,只经脚本聚焦):内容里没有
+ * 可聚焦控件时 F6 / 点 tab / 打开面板落到这里,不跳过 dock(有控件仍优先落控件,见 focusPanelContent)。可访问名称 =
+ * 面板标题(tab 上的标题,随 setTitle / 切换语言更新)。BDD: dock-plugin-panel-placeholder、keyboard-focus-parity 第 6 条
+ */
+function PluginPanelFocusRoot({
+  panelApi,
+  children,
+}: {
+  readonly panelApi: IDockviewPanelProps['api'];
+  readonly children: React.ReactNode;
+}): React.ReactElement {
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      const d = panelApi.onDidTitleChange(cb);
+      return () => d.dispose();
+    },
+    [panelApi],
+  );
+  const title = useSyncExternalStore(subscribe, () => panelApi.title ?? '');
+  return (
+    <div
+      tabIndex={-1}
+      role="region"
+      aria-label={title}
+      data-panel-focus-root=""
+      className="h-full w-full outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring"
+    >
+      {children}
     </div>
   );
 }
@@ -112,19 +156,23 @@ function createPanelHost(panels: PanelRegistry, type: string): React.FC<IDockvie
     }, [p.api]);
     return (
       <PanelMount panelId={p.api.id} ref={rootRef}>
-        {live && isThirdPartyContribution(live) ? (
-          // 插件面板渲染抛错只在本面板显示错误块(BDD: plugin-render-isolation)。
-          // 错误块「禁用插件」/「重载」后焦点交给替换出的内容(占位的「启用」/ 恢复的面板内容)。
-          <PluginRenderBoundary key={specKey(live)} owner={live} variant="block" refocus={() => focusPanelContent(p.api)}>
-            <FactoryContent spec={live} panelProps={p} />
-          </PluginRenderBoundary>
-        ) : live ? (
+        {live && !isThirdPartyContribution(live) ? (
           // 内置面板 chunk 加载失败 / 渲染抛错只在本面板显示错误 +「重试」,不让整个窗口白屏(BDD: dock-panel-error-boundary)。
           <PanelErrorBoundary key={specKey(live)} type={type} refocus={() => refocusAfterRetry(p)}>
             <FactoryContent spec={live} panelProps={p} />
           </PanelErrorBoundary>
         ) : (
-          <PluginPanelPlaceholder type={type} panelApi={p.api} />
+          <PluginPanelFocusRoot panelApi={p.api}>
+            {live ? (
+              // 插件面板渲染抛错只在本面板显示错误块(BDD: plugin-render-isolation)。
+              // 错误块「禁用插件」/「重载」后焦点交给替换出的内容(占位的「启用」/ 恢复的面板内容)。
+              <PluginRenderBoundary key={specKey(live)} owner={live} variant="block" refocus={() => focusPanelContent(p.api)}>
+                <FactoryContent spec={live} panelProps={p} />
+              </PluginRenderBoundary>
+            ) : (
+              <PluginPanelPlaceholder type={type} panelApi={p.api} />
+            )}
+          </PluginPanelFocusRoot>
         )}
       </PanelMount>
     );

@@ -120,7 +120,13 @@ describe('占位 ↔ 真实内容切换 · hooks 组件作 factory', () => {
       return React.createElement('div', null, `hooky ${r.current}`);
     }
     const props = {
-      api: { id: 'hooky.panel', isVisible: true, onDidVisibilityChange: () => ({ dispose: () => {} }) },
+      api: {
+        id: 'hooky.panel',
+        isVisible: true,
+        title: 'H',
+        onDidVisibilityChange: () => ({ dispose: () => {} }),
+        onDidTitleChange: () => ({ dispose: () => {} }),
+      },
       containerApi: {},
       params: {},
     } as never;

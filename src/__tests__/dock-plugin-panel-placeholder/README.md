@@ -31,3 +31,12 @@
 - 插件**已卸载**(不在列表)→ 关闭该 type 的面板(含 popout 子窗里的:popout 面板同由主窗 React 渲染);
 - 插件**已禁用** → 占位改为明确的「插件「X」已禁用,启用后此面板恢复显示」+「启用」按钮(调 manager.enable,三语);
 - 其余(插件晚到注册 / 尚在启动 / 失败 / 从未见过所有者)→ 原通用占位。
+- 「已禁用」占位按「启用」(键盘 / 鼠标一致):启用完成、恢复的内容提交到 DOM 后焦点交给面板内容(`focusPanelContent`,同错误块
+  「禁用插件」/「重载」),不随被替换掉的按钮掉到 body;焦点已被移到别处则不抢。
+
+## 面板焦点(`plugin-panel-focus.spec.tsx`;e2e `plugin-panel-focus.spec.ts`)
+
+- 第三方插件面板(含错误块)与占位外包一层面板焦点根,同内置面板(Output)根:`tabIndex=-1` + `data-panel-focus-root`、
+  `role=region`、可访问名称 = 面板标题(tab 上的标题,随 setTitle / 切换语言更新),键盘聚焦时显示同样的焦点环。
+- 内容里没有可聚焦控件(静态文字面板 / 未加载占位)时 F6 / 点 tab / 打开面板落到面板根,不跳过 dock(keyboard-focus-parity 第 6 条);
+  有控件时仍优先落到第一个控件。

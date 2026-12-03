@@ -576,6 +576,7 @@
 ## [dock-plugin-panel-placeholder — 未注册面板类型显示占位,布局不丢](./dock-plugin-panel-placeholder/README.md)
 
 - [`plugin-panel-disabled-uninstalled.spec.tsx`](./dock-plugin-panel-placeholder/plugin-panel-disabled-uninstalled.spec.tsx)
+- [`plugin-panel-focus.spec.tsx`](./dock-plugin-panel-placeholder/plugin-panel-focus.spec.tsx)
 - [`plugin-panel-placeholder.spec.tsx`](./dock-plugin-panel-placeholder/plugin-panel-placeholder.spec.tsx)
 
 ## [dock-reconciler-api-rebuild — dock api 变化 / 布局恢复后终端 panel 全量重建](./dock-reconciler-api-rebuild/README.md)

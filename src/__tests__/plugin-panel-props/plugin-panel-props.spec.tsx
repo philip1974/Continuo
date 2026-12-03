@@ -29,7 +29,9 @@ function makeDockviewProps(): {
       return { dispose: () => listeners.delete(cb) };
     },
     close: vi.fn(),
+    title: 'Panel',
     setTitle: vi.fn(),
+    onDidTitleChange: () => ({ dispose: () => {} }),
     group: { panels: [] },
   };
   const props = {
