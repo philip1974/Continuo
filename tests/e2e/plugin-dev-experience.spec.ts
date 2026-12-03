@@ -341,7 +341,8 @@ export default class Fill extends Plugin {
       await win.mouse.wheel(0, -4000);
       await expect(lock).toHaveAttribute('aria-pressed', 'true', { timeout: 2_000 });
       await win.waitForTimeout(800); // 滚轮动画结束
-      // 视口顶部那一行的文本与它相对滚动区顶部的位置(caretRangeFromPoint 取命中的字符所在行)。
+      // 视口顶部那一行的文本与它相对滚动区顶部的位置(caretRangeFromPoint 取命中的字符所在行;小数 px,不取整:取整在 x.5 附近
+      // 会因亚像素差翻成相邻整数)。
       const topLine = () =>
         body.evaluate((el) => {
           const r = el.getBoundingClientRect();
@@ -350,14 +351,19 @@ export default class Fill extends Plugin {
           const t = c.startContainer.textContent ?? '';
           const start = t.lastIndexOf('\n', c.startOffset - 1) + 1;
           const end = t.indexOf('\n', start);
-          return { text: t.slice(start, end < 0 ? undefined : end).slice(0, 20), offset: Math.round(c.getBoundingClientRect().top - r.top) };
+          return { text: t.slice(start, end < 0 ? undefined : end).slice(0, 20), offset: c.getBoundingClientRect().top - r.top };
         });
       const before = await topLine();
       expect(before?.text).toMatch(/^fill line \d+/);
       const firstBefore = await firstLine();
       await win.waitForTimeout(2_000);
       expect(await firstLine()).toBeGreaterThan(firstBefore + 50); // 期间头部确实丢了上百行
-      expect(await topLine()).toEqual(before);
+      const after = await topLine();
+      expect(after?.text).toBe(before!.text);
+      // 位置不变:滚动位置只能落在设备像素上,补偿后的行与原位置最多差半个设备像素(两次取样相差不超过 1 个设备像素)。
+      // 旧实现按取整的 offsetTop 补偿,每次写入差出不到 1px、行上下抖动(第 225 轮 A1:取整后偏移 8 / 7 交替)。
+      const dpr = await win.evaluate(() => devicePixelRatio);
+      expect(Math.abs(after!.offset - before!.offset)).toBeLessThanOrEqual(1 / dpr + 1 / 64);
       await expect(lock).toHaveAttribute('aria-pressed', 'true');
     } finally {
       await closeDiscardingUnsaved(app);

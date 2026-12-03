@@ -370,28 +370,46 @@ describe('输出面板', () => {
   });
 
   // 满 1 万行后每次写入都丢最早的行:锁定时正在看的行保持在视口里原位(VSCode 锁定后内容不动),按丢掉的行的实际高度补偿,
-  // 折行的长行也精确。jsdom 没有排版:按行号给行高(每 10 行有一行折成 3 行)模拟 offsetTop。
-  // jsdom 里渲染 1 万行约 1s,全量并发跑时给足时间。
+  // 折行的长行也精确。jsdom 没有排版:按行号给行高(每 10 行有一行折成 3 行)模拟行的位置 —— getBoundingClientRect 给精确
+  // 位置(行高可以是小数),offsetTop 同浏览器取整到整数 px。jsdom 里渲染 1 万行约 1s,全量并发跑时给足时间。
   describe('锁定滚动:头部丢行时视口内容不动', { timeout: 20_000 }, () => {
     const PAD = 8;
-    // 行高:每 10 行有一行(n % 10 === 3)折成 3 行(48px),其余 16px。
+    // 行高:每 10 行有一行(n % 10 === 3)折成 3 行(3 × lineHeight),其余 lineHeight(缺省 16px)。
+    let lineHeight = 16;
     let restore: (() => void) | null = null;
+    /** 元素(行 / 块取其第一行)相对内容顶部的精确位置;不含行的元素为 null。 */
+    const exactTop = (node: HTMLElement): number | null => {
+      const el = node.hasAttribute('data-line') ? node : node.querySelector<HTMLElement>('[data-line]');
+      const first = document.querySelector<HTMLElement>('[data-line]');
+      if (!el || !first) return null;
+      // 行号连续:PAD + [first, n) 各行高之和(O(1) 闭式,免得每次读都遍历 1 万行)
+      const n = Number(el.dataset['line']);
+      const f = Number(first.dataset['line']);
+      const tall = (x: number) => Math.floor((x + 6) / 10); // [0, x) 里 k % 10 === 3 的个数
+      return PAD + lineHeight * (n - f) + 2 * lineHeight * (tall(n) - tall(f));
+    };
     beforeEach(() => {
-      const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')!;
+      lineHeight = 16;
+      const offsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')!;
+      const rectDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'getBoundingClientRect')!;
       Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
         configurable: true,
         get(this: HTMLElement) {
-          const el = this.hasAttribute('data-line') ? this : this.querySelector<HTMLElement>('[data-line]');
-          const first = document.querySelector<HTMLElement>('[data-line]');
-          if (!el || !first) return 0;
-          // 行号连续:offsetTop = PAD + [first, n) 各行高之和(O(1) 闭式,免得每次读都遍历 1 万行)
-          const n = Number(el.dataset['line']);
-          const f = Number(first.dataset['line']);
-          const tall = (x: number) => Math.floor((x + 6) / 10); // [0, x) 里 k % 10 === 3 的个数
-          return PAD + 16 * (n - f) + 32 * (tall(n) - tall(f));
+          return Math.round(exactTop(this) ?? 0);
         },
       });
-      restore = () => Object.defineProperty(HTMLElement.prototype, 'offsetTop', desc);
+      Object.defineProperty(Element.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: Element) {
+          // 只有行有位置;内容容器(滚动区第一个子元素)当作 0 —— 补偿只用两者之差,与滚动位置无关。
+          const top = this instanceof HTMLElement && this.hasAttribute('data-line') ? (exactTop(this) ?? 0) : 0;
+          return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+        },
+      });
+      restore = () => {
+        Object.defineProperty(HTMLElement.prototype, 'offsetTop', offsetDesc);
+        Object.defineProperty(Element.prototype, 'getBoundingClientRect', rectDesc);
+      };
     });
     afterEach(() => restore?.());
 
@@ -417,6 +435,29 @@ describe('输出面板', () => {
       // 再写一批仍不动
       act(() => appendToOutputChannel('a', 'm\nm\n'));
       expect(body.scrollTop).toBe(lineEl(5000)!.offsetTop + 5);
+    });
+
+    // 行高是小数(编辑器行高 1.4 × 13px = 18.2px)而 offsetTop 取整、scrollTop 对齐到设备像素(2x 屏 0.5px):按取整的 offsetTop
+    // 补偿每次差出不到 1px、正在看的行随写入上下抖动;从读回的 scrollTop 继续减则误差逐次累积、视图慢慢漂走。
+    it('行高是小数、scrollTop 对齐设备像素:持续写入时正在看的行位置不抖动也不漂移(误差不超过半个设备像素)', () => {
+      lineHeight = 18.2;
+      const { body, lineEl } = setup();
+      let top = 0;
+      Object.defineProperty(body, 'scrollTop', {
+        configurable: true,
+        get: () => top,
+        set: (v: number) => {
+          top = Math.round(v * 2) / 2;
+        },
+      });
+      const viewportTop = () => exactTop(lineEl(5000)!)! - body.scrollTop;
+      body.scrollTop = exactTop(lineEl(5000)!)! - 7.3;
+      const at = viewportTop();
+      for (let i = 0; i < 20; i += 1) {
+        act(() => appendToOutputChannel('a', 'w\n'.repeat(5)));
+        expect(lineEl(5000)!.textContent).toBe('l5000');
+        expect(Math.abs(viewportTop() - at)).toBeLessThanOrEqual(0.25 + 1e-6);
+      }
     });
 
     it('正看着的最早几行本身被丢了 → 停在剩下的最早一行', () => {

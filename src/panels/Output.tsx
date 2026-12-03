@@ -41,15 +41,15 @@ const UP_SCROLL_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'PageUp', 'Home'
 export const OUTPUT_CHUNK_LINES = 100;
 
 /**
- * 锁定滚动时的参照行(每次提交后记下):视口顶部所在行与最后一个完整行(绝对行号)及它们当时的 offsetTop。下次提交丢了
- * 最早的行 → 参照行新旧 offsetTop 之差就是它上方被丢掉的行的实际高度(含折行),scrollTop 减去它。优先用视口顶部那行
+ * 锁定滚动时的参照行(每次提交后记下):视口顶部所在行与最后一个完整行(绝对行号)及它们当时相对内容顶部的位置。下次提交丢了
+ * 最早的行 → 参照行新旧位置之差就是它上方被丢掉的行的实际高度(含折行),scrollTop 减去它。优先用视口顶部那行
  *(其下方的排版变化不影响补偿);它本身已被丢掉(用户滚到了最早的几行)→ 用最后一个完整行。只用位移、不用「参照行相对
  * 视口的偏移」:用户滚动后、scroll 事件派发前就来了一次写入时,后者会把视图拽回滚动前的位置。
  */
 interface ScrollReference {
   readonly channelId: string;
   readonly firstLine: number;
-  readonly lines: ReadonlyArray<{ readonly line: number; readonly offsetTop: number }>;
+  readonly lines: ReadonlyArray<{ readonly line: number; readonly top: number }>;
 }
 
 /** 视口顶部所在的行元素(二分:先块、后块内的行;块 / 行的 offsetTop 相对滚动区递增)。 */
@@ -76,13 +76,22 @@ function lineAtTop(body: HTMLElement): HTMLElement | null {
   return chunk.hasAttribute('data-line') ? chunk : lastAtOrAbove(chunk.children);
 }
 
+/**
+ * 行相对滚动区内容顶部的位置(小数 px)。补偿位移不用 offsetTop:它取整到整数 px,而行高常是小数(编辑器行高 1.4 × 13px =
+ * 18.2px),每次补偿差出不到 1px、锁定时正在看的行随每次写入上下抖动。
+ */
+function contentTop(body: HTMLElement, el: HTMLElement): number {
+  const content = body.firstElementChild;
+  return el.getBoundingClientRect().top - (content ? content.getBoundingClientRect().top : 0);
+}
+
 function captureReference(body: HTMLElement, channelId: string, firstLine: number, lastLine: number): ScrollReference {
-  const lines: Array<{ line: number; offsetTop: number }> = [];
+  const lines: Array<{ line: number; top: number }> = [];
   const top = lineAtTop(body);
   const topLine = top ? Number(top.dataset['line']) : NaN;
-  if (top && Number.isFinite(topLine)) lines.push({ line: topLine, offsetTop: top.offsetTop });
+  if (top && Number.isFinite(topLine)) lines.push({ line: topLine, top: contentTop(body, top) });
   const last = lastLine >= firstLine ? body.querySelector<HTMLElement>(`[data-line="${lastLine}"]`) : null;
-  if (last && lastLine !== topLine) lines.push({ line: lastLine, offsetTop: last.offsetTop });
+  if (last && lastLine !== topLine) lines.push({ line: lastLine, top: contentTop(body, last) });
   return { channelId, firstLine, lines };
 }
 
@@ -164,6 +173,8 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
   const [intent] = useState(createUserScrollIntent);
   /** 补偿设下的 scrollTop:它的 scroll 事件回声不算用户滚动。 */
   const compensatedTop = useRef<number | null>(null);
+  /** 上次补偿要设的精确 scrollTop(小数)与写入后读回的值(已对齐设备像素)。 */
+  const compensationRef = useRef<{ readonly ideal: number; readonly actual: number } | null>(null);
   const activeChannelId = active?.id ?? null;
   /** 上次提交时显示的通道:换了通道(含首次显示)→ 无论是否锁定都滚到末尾(VSCode OutputEditor.setInput 末尾 revealLastLine,锁定状态不变)。 */
   const shownChannelRef = useRef<string | null>(null);
@@ -192,8 +203,14 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
       const survivor = ref.lines.find((r) => r.line >= snapshot.firstLine);
       const el = survivor ? body.querySelector<HTMLElement>(`[data-line="${survivor.line}"]`) : null;
       if (survivor && el) {
-        body.scrollTop = Math.max(0, body.scrollTop - (survivor.offsetTop - el.offsetTop));
+        // 从上次补偿算出的精确值(而非读回的 scrollTop)继续减:浏览器把 scrollTop 对齐到设备像素,读回值逐次累积误差,
+        // 锁定久了视图会一点点漂移。scrollTop 已被用户 / 其它途径改过(≠ 上次写入后的读回值)→ 以当前值为准。
+        const prev = compensationRef.current;
+        const base = prev !== null && body.scrollTop === prev.actual ? prev.ideal : body.scrollTop;
+        const ideal = Math.max(0, base - (survivor.top - contentTop(body, el)));
+        body.scrollTop = ideal;
         compensatedTop.current = body.scrollTop;
+        compensationRef.current = { ideal, actual: body.scrollTop };
       }
     }
     const lastLine = snapshot.firstLine + snapshot.lines.length - 1;

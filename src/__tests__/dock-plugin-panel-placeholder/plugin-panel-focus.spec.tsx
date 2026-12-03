@@ -6,14 +6,14 @@ import { DockviewReact, type DockviewApi } from 'dockview-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { state, mgr } = vi.hoisted(() => {
-  const state = { list: [] as unknown[], onEnable: (): void => {} };
+  const state = { list: [] as unknown[], onEnable: (): void => {}, enableResult: null as Promise<void> | null };
   return {
     state,
     mgr: {
       listAll: () => state.list,
       enable: vi.fn(() => {
         state.onEnable();
-        return Promise.resolve();
+        return state.enableResult ?? Promise.resolve();
       }),
     },
   };
@@ -135,5 +135,41 @@ describe('「已禁用」占位按「启用」', () => {
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
     expect(content().contains(document.activeElement)).toBe(true);
     expect(document.activeElement?.hasAttribute('data-panel-focus-root')).toBe(true);
+  });
+
+  it('启用进行中用户把焦点移到面板外:启用完成后不抢回焦点', async () => {
+    const { content, unregister, reregister } = setup(() => <div>static text</div>);
+    setList([entry('disabled')]);
+    unregister();
+    const enable = screen.getByRole('button', { name: 'Enable' });
+    enable.focus();
+    let finishEnable!: () => void;
+    state.enableResult = new Promise<void>((resolve) => (finishEnable = resolve));
+    state.onEnable = () => {};
+    const outside = document.createElement('input');
+    document.body.appendChild(outside);
+    try {
+      fireEvent.click(enable);
+      expect(mgr.enable).toHaveBeenCalledWith('acme.p');
+      // enable() 尚未 resolve:用户把焦点移到面板外
+      outside.focus();
+      expect(document.activeElement).toBe(outside);
+      await act(async () => {
+        reregister();
+        state.list = [entry('enabled')];
+        notifyUserPluginListChanged();
+        finishEnable();
+        await state.enableResult;
+      });
+      expect(screen.getByText('static text')).toBeTruthy();
+      // 先等一个宏任务让 enable 的 catch / finally 微任务链跑完(组件在 finally 里登记下一帧回调),再等两帧
+      await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+      for (let i = 0; i < 2; i++) await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
+      expect(document.activeElement).toBe(outside);
+      expect(content().contains(document.activeElement)).toBe(false);
+    } finally {
+      state.enableResult = null;
+      outside.remove();
+    }
   });
 });
