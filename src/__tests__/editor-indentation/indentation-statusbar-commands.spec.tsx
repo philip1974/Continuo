@@ -14,6 +14,7 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
 import { acceptEncodingPick } from '../../plugins/editor-encoding/encoding-actions';
+import { registerEditorFocus } from '../../panels/Editor/editor-focus-registry';
 import { encodingPickItems } from '../../plugins/editor-encoding/encoding-picks';
 import {
   convertIndentation,
@@ -133,6 +134,31 @@ describe('状态栏缩进项', () => {
     expect(useEncodingPickerStore.getState().isOpen).toBe(false);
     expect(tabIndentationOf('/w/a.py')).toEqual({ tabSize: 2, insertSpaces: true });
     expect(indentItem(container)?.textContent).toBe('Spaces: 2');
+  });
+
+  // 第一百七十四轮 B 组:此前选定后焦点停在状态栏按钮外(VSCode showIndentationPicker 每项 run 先 activeTextEditorControl.focus())
+  it('选定动作 / 宽度后在下一帧聚焦该 tab 的编辑器;进入选宽度的一步不聚焦', async () => {
+    const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    setTab({ filePath: '/w/a.py', content: 'x' });
+    setTabIndentation('/w/a.py', { tabSize: 4, insertSpaces: false });
+    const focus = vi.fn();
+    const unregister = registerEditorFocus('/w/a.py', focus, useEditorStore.getState().activeGroupId);
+    try {
+      const req = { kind: 'indent', tabId: '/w/a.py' } as const;
+      acceptEncodingPick(req, 'editor.action.indentUsingSpaces');
+      await nextFrame();
+      expect(focus).not.toHaveBeenCalled();
+      acceptEncodingPick(useEncodingPickerStore.getState().request!, '2');
+      await nextFrame();
+      expect(focus).toHaveBeenCalledTimes(1);
+      for (const id of ['editor.action.detectIndentation', 'editor.action.indentationToTabs']) {
+        acceptEncodingPick(req, id);
+        await nextFrame();
+      }
+      expect(focus).toHaveBeenCalledTimes(3);
+    } finally {
+      unregister();
+    }
   });
 
   it('宽度项标注已配置 / 默认 / 当前制表符大小(VSCode 同)', () => {

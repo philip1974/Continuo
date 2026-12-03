@@ -72,6 +72,12 @@ test('点击 / 拖选 / ⌥ 单击加光标 → 状态栏位置随之更新(tab 
   await expect(input).toBeVisible();
   await expect(input).toHaveValue(':');
   await window.keyboard.press('Escape');
+  // 选定行号后焦点回编辑器(同编码 / 行尾 / 缩进项;VSCode 转到行后编辑器获焦)
+  await item(window).click();
+  await expect(input).toHaveValue(':');
+  await window.keyboard.type('1');
+  await window.keyboard.press('Enter');
+  await expect(window.locator('.cm-content').first()).toBeFocused();
 });
 
 test('Markdown:编辑模式(Milkdown)不显示位置项,源码模式显示', async ({ window }) => {

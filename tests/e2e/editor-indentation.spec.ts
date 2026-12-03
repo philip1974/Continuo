@@ -98,7 +98,8 @@ test('状态栏切换缩进、转换缩进(一次撤销撤回;命令面板同名
   // 将缩进转换为空格(命令面板):整篇行首 tab → 4 空格;先转成 tab 再转回
   await indentItem(window).click();
   await pick(window, 'editor.action.indentationToTabs').click();
-  await window.locator('.cm-content').first().click();
+  // 第一百七十四轮 B 组:选定后焦点回编辑器(VSCode activeTextEditorControl.focus()),不点编辑器直接 ⌘S
+  await expect(window.locator('.cm-content').first()).toBeFocused();
   await save(window);
   await expect.poll(() => read(workspaceRoot, 'four.ts'), { timeout: 5_000 }).toBe('function f() {\n\treturn 1;\n}\n');
 

@@ -18,20 +18,19 @@ import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picke
 import { PickerVisibleCount } from '../picker/picker-visible-count';
 import { fuzzyFilter } from '../command-palette/fuzzy';
 import { encodingPickItems } from './encoding-picks';
-import { acceptEncodingPick, runReopen } from './encoding-actions';
+import { acceptEncodingPick, dismissEncodingPick, runReopen } from './encoding-actions';
 import { useEncodingPickerStore, type EncodingPickRequest } from './store';
 
 export function EncodingPickerModal() {
   const isOpen = useEncodingPickerStore((s) => s.isOpen);
   const request = useEncodingPickerStore((s) => s.request);
-  const close = useEncodingPickerStore((s) => s.close);
   const confirm = useEncodingPickerStore((s) => s.confirmReopen);
   const setConfirm = useEncodingPickerStore((s) => s.setConfirmReopen);
   const t = useT();
   return (
     <>
       {isOpen && request !== null && (
-        <Modal visible onClose={close} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={placeholderOf(request, t)}>
+        <Modal visible onClose={dismissEncodingPick} size="lg" placement="top" className="!p-0 !rounded-md" aria-label={placeholderOf(request, t)}>
           <EncodingPickerBody request={request} />
         </Modal>
       )}

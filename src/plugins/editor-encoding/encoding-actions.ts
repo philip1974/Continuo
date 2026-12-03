@@ -2,6 +2,8 @@
 // - 编码:第一步选「通过编码重新打开 / 通过编码保存」,第二步选编码。重新打开脏 tab 先确认「放弃更改并重新打开」(VSCode 同);
 //   保存遇表示不了的字符 → 提示,不写(VSCode / iconv 会静默写成 `?`)。
 // - 行尾:LF / CRLF,整篇换行统一改写,tab 变脏,保存写回(VSCode pushEOL)。
+// - 选定(行尾 / 通过编码保存 / 重新打开)后把焦点交回编辑器(VSCode activeTextEditorControl.focus();状态栏点开时焦点在状态栏按钮,
+//   选择器关闭只会还给它)。
 // - 打开非 UTF-8 文件失败(FS_UNKNOWN_ENCODING)→ 直接弹编码选择器,选定后按该编码打开(VSCode 是二进制占位编辑器里的
 //  「仍然打开」,随后可通过编码重新打开;这里合成一步)。
 // BDD: src/__tests__/editor-text-encoding/
@@ -21,6 +23,7 @@ import {
 } from '@/panels/Editor/editor-commands';
 import { EDITOR_DISK_CHANGED, reopenWithEncoding, saveFile } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
+import { focusMountedEditor } from '@/panels/Editor/editor-focus-registry';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry';
 import { editorTabTitle, isUntitledPath } from '@/panels/Editor/untitled';
@@ -97,6 +100,7 @@ export function acceptEncodingPick(request: EncodingPickRequest, id: string): vo
   store.close();
   if (request.kind === 'eol') {
     if (id === 'LF' || id === 'CRLF') changeLineEnding(request.tabId, id);
+    focusMountedEditor(request.tabId);
     return;
   }
   if (!isTextEncodingId(id)) return;
@@ -105,6 +109,7 @@ export function acceptEncodingPick(request: EncodingPickRequest, id: string): vo
     return;
   }
   if (request.kind === 'save') {
+    focusMountedEditor(request.tabId);
     void saveWithEncoding(request.tabId, id);
     return;
   }
@@ -122,10 +127,22 @@ export function acceptEncodingPick(request: EncodingPickRequest, id: string): vo
   store.setConfirmReopen({ tabId: tab.id, encoding: id });
 }
 
+/**
+ * 选择器取消(Esc / 点遮罩)。行尾选择器取消同样把焦点交给编辑器(VSCode ChangeEOLAction 无论选没选都 focus);
+ * 编码 / 缩进取消 → 只关闭,焦点由选择器还给打开前的元素(VSCode ChangeEncodingAction 取消直接返回)。
+ */
+export function dismissEncodingPick(): void {
+  const store = useEncodingPickerStore.getState();
+  const request = store.request;
+  store.close();
+  if (request?.kind === 'eol') focusMountedEditor(request.tabId);
+}
+
 /** 「放弃更改并重新打开」确认后:按所选编码重读(未保存的修改丢弃)。 */
 export async function runReopen(tabId: string, encoding: TextEncodingId): Promise<void> {
   const tab = textTab(tabId);
   if (!tab) return;
+  focusMountedEditor(tab.id);
   const r = await reopenWithEncoding(tabId, encoding, editorFileDeps);
   if (r.ok) return;
   notify.error(fileFailureText(t('encoding_picker.reopen_failed'), editorTabTitle(tab.filePath), r), { code: r.code });
@@ -142,9 +159,10 @@ async function saveWithEncoding(tabId: string, encoding: TextEncodingId): Promis
   }
   const r = await saveFile(tabId, editorFileDeps, { encoding });
   if (r.ok) return;
-  // 写保护 / 磁盘已被外部修改:照 VSCode setEncodingInternal(Encode)—— 先把所选编码记为 tab 的编码(待写)并置脏,再走与 ⌘S 相同的
-  // 保存与覆盖确认流程;覆盖、之后的 ⌘S / 自动保存 / 另存为都按所选编码写(此前只弹提示,之后 ⌘S 覆盖写回旧编码)。
-  if (r.code === ERROR_CODES.FS_READONLY || r.code === EDITOR_DISK_CHANGED) {
+  // 写失败(写保护 / 磁盘已被外部修改 / 目录被删 / 无权限 / IO …):照 VSCode setEncodingInternal(Encode)—— 先把所选编码记为 tab 的
+  // 编码(待写)并置脏,再走与 ⌘S 相同的保存流程(覆盖确认;一般写入错误提示附「另存为… / 重试」,重试按所选编码写);覆盖、之后的
+  // ⌘S / 自动保存 / 另存为都按所选编码写(此前只弹提示,之后 ⌘S 写回旧编码)。表示不了的字符除外(不记待写,只提示 —— 登记差异)。
+  if (r.code !== ERROR_CODES.FS_UNENCODABLE) {
     if (findEditorFileTabById(useEditorStore.getState().tabs, tabId)) {
       useEditorStore.getState().setPendingEncoding(tabId, encoding);
       if (await saveTabWithPrompts(tabId)) return;

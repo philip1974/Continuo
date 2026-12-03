@@ -10,6 +10,7 @@ import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { useEditorStore } from '@/stores/editor.store';
 import { activeGroupTab, showsImagePreviewInCommandGroup } from '@/panels/Editor/editor-commands';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
+import { focusMountedEditor } from '@/panels/Editor/editor-focus-registry';
 import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry';
 import {
   convertIndentationText,
@@ -97,7 +98,7 @@ function* docLines(view: EditorView): Generator<{ from: number; text: string }> 
   }
 }
 
-/** 缩进选择器里确定了一项。 */
+/** 缩进选择器里确定了一项;应用后把焦点交回编辑器(VSCode showIndentationPicker 每项 run 先 activeTextEditorControl.focus())。 */
 export function acceptIndentationPick(
   request: { readonly kind: 'indent'; readonly tabId: string } | { readonly kind: 'indent-size'; readonly tabId: string; readonly insertSpaces: boolean },
   id: string,
@@ -109,6 +110,7 @@ export function acceptIndentationPick(
     if (!Number.isInteger(size) || size < 1 || size > 8) return;
     if (!textTab(request.tabId)) return;
     setTabIndentation(request.tabId, { tabSize: size, insertSpaces: request.insertSpaces });
+    focusMountedEditor(request.tabId);
     return;
   }
   switch (id) {
@@ -118,13 +120,16 @@ export function acceptIndentationPick(
       return openIndentSizePicker(false, request.tabId);
     case DETECT_INDENTATION_COMMAND_ID:
       store.close();
-      return detectIndentation(request.tabId);
+      detectIndentation(request.tabId);
+      return focusMountedEditor(request.tabId);
     case INDENTATION_TO_SPACES_COMMAND_ID:
       store.close();
-      return convertIndentation(true, request.tabId);
+      convertIndentation(true, request.tabId);
+      return focusMountedEditor(request.tabId);
     case INDENTATION_TO_TABS_COMMAND_ID:
       store.close();
-      return convertIndentation(false, request.tabId);
+      convertIndentation(false, request.tabId);
+      return focusMountedEditor(request.tabId);
   }
 }
 

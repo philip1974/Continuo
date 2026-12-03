@@ -16,7 +16,13 @@ import { clearRecentlyClosedEditors, popRecentlyClosedEditor } from '../../panel
 import { createTab, useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { toFsReadFileResult, type FsReadFileResult } from '../../../electron/shared/fs-channels';
 import { encodingPickItems } from '../../plugins/editor-encoding/encoding-picks';
-import { acceptEncodingPick, changeLineEnding } from '../../plugins/editor-encoding/encoding-actions';
+import {
+  acceptEncodingPick,
+  changeLineEnding,
+  dismissEncodingPick,
+  runReopen,
+} from '../../plugins/editor-encoding/encoding-actions';
+import { registerEditorFocus } from '../../panels/Editor/editor-focus-registry';
 import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
 import { notifySaveFailed, openFileOrNotify, saveFailureReason } from '../../notifications/notify-open-failed';
 import { failureOf } from '../../lib/failure-of';
@@ -266,14 +272,81 @@ describe('编码 / 行尾选择器', () => {
     expect(err.mock.calls[0]![1]).toEqual({ code: 'FS_UNENCODABLE', replaceKey: 'editor.save-failed:/w/a.txt' });
     expect(disk.get('/w/a.txt')).toMatchObject({ text: 'hi😀', encoding: 'utf8' });
     expect(tabOf('/w/a.txt').encoding).toBeUndefined();
+    // 表示不了的字符不记待写编码(只提示,编码不变 —— 登记差异)
+    expect(tabOf('/w/a.txt').pendingEncoding).toBeUndefined();
+    expect(tabOf('/w/a.txt').dirty).toBe(false);
+  });
+});
+
+// 第一百七十四轮 B 组:从状态栏点行尾 / 编码 / 缩进项选定后焦点停在状态栏按钮。VSCode ChangeEOLAction / ChangeEncodingAction /
+// showIndentationPicker 选定后都 activeTextEditorControl.focus();ChangeEOLAction 取消同样聚焦编辑器,ChangeEncodingAction 取消直接返回
+//(Quick Input 把焦点还给打开前的元素)。BDD: src/__tests__/editor-text-encoding/README.md
+describe('选定后焦点交回编辑器', () => {
+  const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
+  let focus: ReturnType<typeof vi.fn<() => void>>;
+  let unregister: () => void;
+  beforeEach(async () => {
+    disk.set('/w/a.txt', { text: 'a\nb\n', encoding: 'utf8', autoDetectable: true });
+    await openFileByPath('/w/a.txt', deps);
+    focus = vi.fn<() => void>();
+    unregister = registerEditorFocus('/w/a.txt', focus, useEditorStore.getState().activeGroupId);
+  });
+  afterEach(() => unregister());
+
+  it('选行尾 → 改行尾并在下一帧聚焦该 tab 的编辑器', async () => {
+    acceptEncodingPick({ kind: 'eol', tabId: '/w/a.txt' }, 'CRLF');
+    expect(tabOf('/w/a.txt').content).toBe('a\r\nb\r\n');
+    await nextFrame();
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('行尾选择器取消(Esc / 点遮罩)→ 同样聚焦编辑器;编码第一步取消 → 不聚焦(焦点由选择器还给打开前的元素)', async () => {
+    useEncodingPickerStore.getState().show({ kind: 'eol', tabId: '/w/a.txt' });
+    dismissEncodingPick();
+    expect(useEncodingPickerStore.getState().isOpen).toBe(false);
+    await nextFrame();
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    useEncodingPickerStore.getState().show({ kind: 'action', tabId: '/w/a.txt' });
+    dismissEncodingPick();
+    expect(useEncodingPickerStore.getState().isOpen).toBe(false);
+    await nextFrame();
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('通过编码保存 / 通过编码重新打开(干净 tab)选定 → 聚焦编辑器;第一步选动作不聚焦', async () => {
+    acceptEncodingPick({ kind: 'action', tabId: '/w/a.txt' }, 'save');
+    await nextFrame();
+    expect(focus).not.toHaveBeenCalled();
+    acceptEncodingPick({ kind: 'save', tabId: '/w/a.txt' }, 'utf16le');
+    await vi.waitFor(() => expect(tabOf('/w/a.txt').encoding).toBe('utf16le'));
+    await nextFrame();
+    expect(focus).toHaveBeenCalledTimes(1);
+    acceptEncodingPick({ kind: 'reopen', tabId: '/w/a.txt' }, 'iso88591');
+    await vi.waitFor(() => expect(tabOf('/w/a.txt').encoding).toBe('iso88591'));
+    await nextFrame();
+    expect(focus).toHaveBeenCalledTimes(2);
+  });
+
+  it('脏 tab 通过编码重新打开:确认后才聚焦(取消确认不动焦点,VSCode 同)', async () => {
+    useEditorStore.getState().updateContent('/w/a.txt', 'edited');
+    acceptEncodingPick({ kind: 'reopen', tabId: '/w/a.txt' }, 'iso88591');
+    await nextFrame();
+    expect(focus).not.toHaveBeenCalled();
+    await runReopen('/w/a.txt', 'iso88591');
+    await nextFrame();
+    expect(focus).toHaveBeenCalledTimes(1);
   });
 });
 
 // 第一百三十二轮 B 组:「通过编码保存」遇写保护此前只弹提示,之后 ⌘S 覆盖写回旧编码。VSCode setEncodingInternal(Encode):
 // updatePreferredEncoding + setDirty(true) 后保存,写保护给带 Overwrite 的保存错误,覆盖按新编码写。
-describe('通过编码保存遇写保护 / 磁盘已被修改', () => {
-  it.each(['FS_READONLY', 'EDITOR_DISK_CHANGED'] as const)(
-    '%s → 所选编码记为待写并置脏、交给编辑器组面板的保存流程(覆盖确认);之后的保存按所选编码写,写成后成为 tab 的编码',
+// 第一百七十四轮 B 组:其它写入失败(目录被删 / 无权限 / IO)此前只弹无按钮提示,所选编码丢弃、tab 不脏,之后 ⌘S 仍按旧编码写。
+// VSCode setEncodingInternal 先 updatePreferredEncoding + setDirty 再保存,失败保持脏与新编码,一般错误给 Retry / Save As…
+//(同 ⌘S:由编辑器组面板的保存流程 onSaveFailed 提示并附按钮,重试按待写编码写)。
+describe('通过编码保存遇写保护 / 磁盘已被修改 / 其它写入失败', () => {
+  it.each(['FS_READONLY', 'EDITOR_DISK_CHANGED', 'FS_NOT_FOUND', 'FS_DENIED', 'FS_IO'] as const)(
+    '%s → 所选编码记为待写并置脏、交给编辑器组面板的保存流程(覆盖确认 / 另存为… 重试);之后的保存按所选编码写,写成后成为 tab 的编码',
     async (code) => {
       disk.set('/w/a.txt', { text: 'hi', encoding: 'utf8', autoDetectable: true });
       await openFileByPath('/w/a.txt', deps);
