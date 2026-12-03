@@ -189,6 +189,9 @@
    - 搜索进行中(`status === 'searching'`,含已收到第一批结果之后)结果树 `aria-busy="true"`;满 `SEARCH_PROGRESS_DELAY_MS`(300ms)
      视图顶部出现 design `ProgressBar`(`role=progressbar`,名称「正在搜索…」);满 `SEARCH_SLOW_DELAY_MS`(2000ms,VSCode `slowTimer`)
      选项按钮旁的「刷新」换成「取消搜索」(三语,见 5c);很快完成的搜索两者都不出现,完成 / 失败 / 取消后立即消失。
+     在途时发起新搜索(改查询 / 选项 / Enter):按钮立即回到「刷新」,从新搜索起满 2000ms 才再换(VSCode `doSearch` 每次
+     `state = Searching` + 新 `slowTimer`;store `searchRun` 每次搜索递增作计时键,第 193 轮);已显示的进度条保持不闪(VSCode
+     `ProgressBar.show(delay)` 只重排尚未触发的延迟显示,不先隐藏)。
    - 取消(按钮;焦点在结果树时 Esc,VSCode `WorkbenchListFocusContextKey` + Escape):取消在途查询(`search.cancel`),
      已收到的结果保留,状态 `cancelled`,状态行「{计数}。搜索已取消」;还没有结果 →「搜索在找到任何结果前已取消」+ 行内
      「重新搜索」。迟到事件丢弃。不在搜索时 Esc 不被吞。

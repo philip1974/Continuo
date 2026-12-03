@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, render } from '@testing-library/react';
-import { ProgressBar } from '@/design';
+import { ProgressBar, useDelayedActive } from '@/design';
 
 afterEach(() => {
   cleanup();
@@ -42,6 +42,30 @@ describe('ProgressBar — 延迟出现的不确定进度细条', () => {
     rerender(<ProgressBar active delayMs={300} aria-label="x" />);
     act(() => vi.advanceTimersByTime(299));
     expect(bar()).toBeNull();
+  });
+
+  it('useDelayedActive resetKey:active 一直为 true 时 key 变化 → 当次渲染即回到 false,从此刻重新计满 delayMs', () => {
+    vi.useFakeTimers();
+    const seen: boolean[] = [];
+    function Probe({ k }: { readonly k: number }) {
+      const v = useDelayedActive(true, 300, k);
+      seen.push(v);
+      return <i data-v={String(v)} />;
+    }
+    const v = () => document.querySelector('i')!.getAttribute('data-v');
+    const { rerender } = render(<Probe k={1} />);
+    act(() => vi.advanceTimersByTime(300));
+    expect(v()).toBe('true');
+    seen.length = 0;
+    rerender(<Probe k={2} />);
+    expect(seen[0]).toBe(false); // 不闪一帧 true
+    expect(v()).toBe('false');
+    act(() => vi.advanceTimersByTime(299));
+    expect(v()).toBe('false');
+    act(() => vi.advanceTimersByTime(1));
+    expect(v()).toBe('true');
+    rerender(<Probe k={2} />);
+    expect(v()).toBe('true');
   });
 
   it('样式:2px 高、--md-primary 细条、token 时长扫动;减弱动效时静止整条;无字面色值', () => {

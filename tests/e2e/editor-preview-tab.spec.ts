@@ -73,7 +73,7 @@ test('单击打开为预览(斜体),再单击别的文件原位替换;Markdown �
 });
 
 /** 真实 Chromium 无障碍树(CDP)里编辑器 tab 的名称与描述。 */
-async function axTabs(main: Page): Promise<{ name: string; description: string }[]> {
+async function axTabs(main: Page, nameRe = /\.(ts|md)\b/): Promise<{ name: string; description: string }[]> {
   const cdp = await main.context().newCDPSession(main);
   type V = { value?: unknown } | undefined;
   const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {
@@ -81,7 +81,7 @@ async function axTabs(main: Page): Promise<{ name: string; description: string }
   };
   await cdp.detach();
   return nodes
-    .filter((n) => !n.ignored && n.role?.value === 'tab' && /\.(ts|md)\b/.test(String(n.name?.value ?? '')))
+    .filter((n) => !n.ignored && n.role?.value === 'tab' && nameRe.test(String(n.name?.value ?? '')))
     .map((n) => ({ name: String(n.name?.value ?? ''), description: String(n.description?.value ?? '') }));
 }
 
@@ -95,6 +95,29 @@ test('读屏只播报一次「预览」:名称带「，预览」,描述是不带
   await editorTab(main, 'a.ts').dblclick();
   await expect.poll(() => isItalic(main, 'a.ts')).toBe(false);
   await expect.poll(() => axTabs(main)).toEqual([{ name: 'a.ts', description: aPath }]);
+});
+
+// 第 193 轮:无标题 tab 悬停就是名称,描述若取它会把标题读两遍;显式空 aria-description 后 Chromium 不回退到 title(VSCode 无标题
+// tab 无描述)。有路径的 tab 不变;变脏后描述是「未保存的更改」(aria-describedby 优先)。
+test('无标题 tab 读屏描述为空(不重复标题),有路径 tab 描述仍是路径,脏的无标题 tab 描述是未保存', async () => {
+  const { main } = await launch();
+  await clickFile(main, 'a.ts');
+  await editorTab(main, 'a.ts').dblclick();
+  await expect.poll(() => isItalic(main, 'a.ts')).toBe(false);
+  await main.keyboard.press('ControlOrMeta+n');
+  const untitledName = /^(Untitled-1|无标题-1|제목 없음-1)$/;
+  const all = /\.ts\b|^(Untitled-1|无标题-1|제목 없음-1)$/;
+  await expect(main.getByRole('tab', { name: untitledName })).toHaveAttribute('title', untitledName);
+  await expect
+    .poll(() => axTabs(main, all))
+    .toEqual([
+      { name: 'a.ts', description: expect.stringMatching(/^\/.*\/a\.ts$/) },
+      { name: expect.stringMatching(untitledName), description: '' },
+    ]);
+  await main.keyboard.type('x');
+  await expect
+    .poll(async () => (await axTabs(main, untitledName))[0]?.description)
+    .toMatch(/^(未保存的更改|Unsaved changes|저장되지 않은 변경 사항)$/);
 });
 
 test('编辑后转常驻:斜体消失,再单击别的文件新增 tab', async () => {

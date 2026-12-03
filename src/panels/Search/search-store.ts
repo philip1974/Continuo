@@ -87,6 +87,8 @@ interface SearchState {
   readonly useExcludesAndIgnoreFiles: boolean;
   readonly detailsOpen: boolean;
   readonly status: SearchStatus;
+  /** 每次发起搜索递增(面板据此让「取消搜索」从新搜索起重新计时,VSCode doSearch 每次新起 slowTimer)。 */
+  readonly searchRun: number;
   readonly files: readonly SearchFileResult[];
   readonly resultCount: number;
   /**
@@ -159,6 +161,7 @@ const INITIAL = {
   useExcludesAndIgnoreFiles: true,
   detailsOpen: false,
   status: 'idle' as SearchStatus,
+  searchRun: 0,
   files: [] as readonly SearchFileResult[],
   resultCount: 0,
   emptyOnCompletion: false,
@@ -363,6 +366,7 @@ function run(): void {
   useSearchStore.setState({
     ...EMPTY_RESULTS,
     status: 'searching',
+    searchRun: seq,
     files: mergeSortedSearchFiles([], local.files),
     resultCount: local.resultCount,
   });

@@ -94,6 +94,23 @@ describe('预览 tab 的显示', () => {
     }
   });
 
+  // 第 193 轮:无标题 tab 没有路径,悬停就是名称;描述若取悬停文本会把标题读两遍(VSCode 无标题 tab 无描述)。显式给空的
+  // aria-description,Chromium 不再回退到 title 作描述(e2e 用 CDP 无障碍树确认)。
+  it('无标题 tab:悬停仍是名称,可访问描述为空(aria-description="",不回退到 title)', () => {
+    setLocale('zh');
+    try {
+      act(() => useEditorStore.getState().openTab(createTab('untitled:Untitled-1', '')));
+      render(<EditorHeader onCloseRequest={vi.fn()} />);
+      const name = t('editor.untitled_name', { n: 1 });
+      const tab = tabEl(name);
+      expect(tab.getAttribute('title')).toBe(name);
+      expect(tab.getAttribute('aria-description')).toBe('');
+      expect(tabEl('a.ts').getAttribute('aria-description')).toBe('/w/a.ts');
+    } finally {
+      setLocale('en');
+    }
+  });
+
   it('编辑预览 tab(变脏)→ 斜体消失', () => {
     render(<EditorHeader onCloseRequest={vi.fn()} />);
     act(() => useEditorStore.getState().updateContent(B, 'x'));

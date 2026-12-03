@@ -142,7 +142,8 @@ export interface TabNavItemProps {
   /**
    * Accessible description of the tab (`aria-description`), used instead of `title` so the hover tooltip can carry text
    * the accessible name already announces (e.g. a preview tab's「(preview)」) without AT reading it twice. `dirtyLabel`'s
-   * `aria-describedby` still takes precedence. Defaults to none (description falls back to `title`).
+   * `aria-describedby` still takes precedence. Defaults to none (description falls back to `title`); `''` gives the tab
+   * no description at all (e.g. when `title` would only repeat the name).
    */
   readonly ariaDescription?: string;
   /**

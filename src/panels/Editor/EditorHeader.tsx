@@ -680,8 +680,9 @@ export const EditorHeader = memo(function EditorHeader({
               // 预览 tab 附「(预览)」(VSCode getHoverTitle:非固定编辑器 title + ' (preview)'),在 git 状态段之前
               title={withGit(hoverTitle)}
               // 读屏描述用不带「(预览)」的悬停文本:名称已含「，预览」,title 作描述会重复播报(VSCode tab 悬停是自定义 hover,
-              // 不进描述)。脏 tab 的未保存描述(aria-describedby)仍优先。
-              ariaDescription={withGit(hoverPath)}
+              // 不进描述)。脏 tab 的未保存描述(aria-describedby)仍优先。无标题 tab 没有路径,悬停就是名称 → 描述显式为空
+              //(否则标题读两遍;空 aria-description 也挡住 Chromium 拿 title 作描述;VSCode 无标题 tab 无描述)。
+              ariaDescription={isUntitledPath(tab.filePath) ? '' : withGit(hoverPath)}
               onSelect={() => switchTab(tab.id)}
               onMouseSelect={focusEditorContent}
               // 固定的 tab:图钉代替 ×(点它取消固定),中键 / Delete 不关它(VSCode preventPinnedEditorClose 默认 keyboardAndMouse);

@@ -110,6 +110,28 @@ describe('搜索进行中:延迟出现的细进度条 + 取消搜索', () => {
     expect(tree().hasAttribute('aria-busy')).toBe(false);
   });
 
+  // 第 193 轮:VSCode doSearch 每次新搜索先回 SearchUIState.Searching(「刷新」)并起新的 2000ms slowTimer;进度条已显示则保持
+  //(ProgressBar.show(delay) 只重排未触发的延迟显示,不先隐藏)。
+  it('改查询发起新搜索 →「取消搜索」回到「刷新」,从新搜索起满 2000ms 才再换「取消搜索」;已显示的进度条不闪', () => {
+    const first = startSearch();
+    act(() => vi.advanceTimersByTime(1900));
+    fireEvent.change(queryInput(), { target: { value: 'foob' } });
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 1));
+    expect(h.start.mock.calls.at(-1)![0]).toBe(first);
+    expect(cancelButton()).not.toBeNull(); // 防抖期间旧搜索仍在途,已满 2000ms
+    act(() => vi.advanceTimersByTime(1));
+    expect(h.start.mock.calls.at(-1)![0]).not.toBe(first);
+    expect(cancelButton()).toBeNull();
+    expect(screen.queryByRole('button', { name: '刷新' })).not.toBeNull();
+    expect(progress()).not.toBeNull();
+    act(() => vi.advanceTimersByTime(100));
+    expect(cancelButton()).toBeNull();
+    act(() => vi.advanceTimersByTime(SEARCH_SLOW_DELAY_MS - 101));
+    expect(cancelButton()).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(cancelButton()).not.toBeNull();
+  });
+
   it('点「取消搜索」→ 取消在途查询,保留已到的结果,状态行写明已取消;迟到的事件丢弃', () => {
     const id = startSearch();
     emit({ searchId: id, kind: 'files', files });

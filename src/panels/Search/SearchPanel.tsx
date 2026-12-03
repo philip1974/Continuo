@@ -126,6 +126,7 @@ export function SearchPanel() {
       useExcludesAndIgnoreFiles: st.useExcludesAndIgnoreFiles,
       detailsOpen: st.detailsOpen,
       status: st.status,
+      searchRun: st.searchRun,
       files: st.files,
       resultCount: st.resultCount,
       emptyOnCompletion: st.emptyOnCompletion,
@@ -195,7 +196,9 @@ export function SearchPanel() {
   const statusText = noFolder ? t('quick_open.no_workspace') : searchStatusText(s, t);
   const statusAction = noFolder ? null : searchStatusAction(s);
   const searching = s.status === 'searching';
-  const slowSearch = useDelayedActive(searching, SEARCH_SLOW_DELAY_MS);
+  // 每次新搜索都先回「刷新」、从新搜索起重新计时(VSCode doSearch:state = Searching + 新 slowTimer)。进度条不按搜索重置:
+  // VSCode 已显示的进度条在新搜索时保持(ProgressBar.show(delay) 不先隐藏)。
+  const slowSearch = useDelayedActive(searching, SEARCH_SLOW_DELAY_MS, s.searchRun);
   // 读屏:状态行不是 live region(流式期间的中间计数不播);状态进入结束态(完成 / 取消 / 失败)或非法正则 / 无文件夹时经常驻
   // 播报区播一次当时的状态行文案(VSCode onSearchComplete 的 aria.status;正则无效 InputBox 错误消息 aria.alert)。之后结果被移除
   // 等计数变化不播,挂载时不播。

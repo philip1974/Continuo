@@ -21,4 +21,5 @@
 - `active` 变 false → 立即不渲染
 - `className` 合并到 `wm-progress` 后,其余 div 属性(`aria-label` 等)透传;定位由调用方给(如 `absolute inset-x-0 top-0`)
 - 颜色:细条 `--md-primary`(亮 / 暗两套 token 各自取值),无轨道底色;`prefers-reduced-motion: reduce` 时不扫动,整条静止显示
-- `useDelayedActive` 供同一延迟的其它反馈复用(如搜索视图的「取消搜索」按钮与进度条同时出现)
+- `useDelayedActive(active, delayMs, resetKey?)` 供其它延迟反馈复用(如搜索视图的「取消搜索」按钮,2000ms);`resetKey`
+  变化 → 当次渲染即回到 false 并从此刻重新计时(`active` 一直为 true 时区分前后两次操作,如新一次搜索),不闪一帧 true

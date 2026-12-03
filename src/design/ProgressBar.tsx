@@ -2,22 +2,24 @@ import { useEffect, useState, type HTMLAttributes } from 'react';
 
 /**
  * `active` 持续为 true 满 `delayMs` 后才变 true;`active` 变 false 立即 false(VSCode withProgress 的 `delay`:
- * 很快结束的操作不闪出进度提示)。`delayMs <= 0` → 与 `active` 同步。
+ * 很快结束的操作不闪出进度提示)。`delayMs <= 0` → 与 `active` 同步。`resetKey` 变化 → 立即回到 false 并从此刻重新计时
+ *(`active` 一直为 true 时区分前后两次操作,例如新一次搜索)。
  */
-export function useDelayedActive(active: boolean, delayMs: number): boolean {
-  const [elapsed, setElapsed] = useState(false);
+export function useDelayedActive(active: boolean, delayMs: number, resetKey?: unknown): boolean {
+  // 记下计满时的 resetKey:key 一变,本次渲染就不再算已计满(不等 effect 清状态,避免闪一帧)
+  const [elapsedFor, setElapsedFor] = useState<{ readonly key: unknown } | null>(null);
   useEffect(() => {
     if (!active || delayMs <= 0) {
-      setElapsed(false);
+      setElapsedFor(null);
       return;
     }
-    const handle = setTimeout(() => setElapsed(true), delayMs);
+    const handle = setTimeout(() => setElapsedFor({ key: resetKey }), delayMs);
     return () => {
       clearTimeout(handle);
-      setElapsed(false);
+      setElapsedFor(null);
     };
-  }, [active, delayMs]);
-  return active && (delayMs <= 0 || elapsed);
+  }, [active, delayMs, resetKey]);
+  return active && (delayMs <= 0 || (elapsedFor !== null && Object.is(elapsedFor.key, resetKey)));
 }
 
 /**

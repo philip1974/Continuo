@@ -42,7 +42,8 @@ tab 标题斜体;以预览方式再打开别的文件时**原位替换**它,不�
    ko ` (미리보기)`;VSCode `editorTabsControl.getHoverTitle` 非固定编辑器 `title + ' (preview)'`),位于 git 状态段「 · 已修改」
    之前,转常驻后去掉(VSCode 悬停里的「配置预览模式」齿轮链接未做)。读屏只播报一次「预览」:tab 的可访问描述是不带
    「（预览）」的悬停文本(路径[ · git 状态];`aria-description`,不取 title —— VSCode tab 悬停是自定义 hover,不进描述),
-   常驻 / 固定 tab 的描述与悬停一致;未保存 tab 的描述仍是「未保存」(`aria-describedby` 优先)。
+   常驻 / 固定 tab 的描述与悬停一致;未保存 tab 的描述仍是「未保存」(`aria-describedby` 优先)。无标题 tab 没有路径(悬停
+   就是名称),描述为空(`aria-description=""`,Chromium 不再回退到 title;此前标题读两遍;VSCode 无标题 tab 无描述,第 193 轮)。
 6. Markdown(编辑 / 源码 / 预览模式)、图片预览 tab 同样适用。
 7. **编辑器组**:预览状态按组记录。拆分(⌘\ / tab 右键拆分)出来的副本在新组里常驻(VSCode 复制编辑器 pinned),源组不变;
    关闭组时移到相邻组的 tab 常驻;文档改名 / 移动后预览与否不变(VSCode `editorService.handleMovedFile` 的
