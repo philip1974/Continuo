@@ -237,13 +237,17 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const runSearch = (resetCursor: boolean) => {
     clearTimeout(timerRef.current);
     timerRef.current = undefined;
+    // VSCode doRunSearch:先取消在途搜索(进度随之停止),再看查询
+    if (runRef.current !== null) {
+      runRef.current.cancel();
+      runRef.current = null;
+      setStatus({ kind: 'idle' });
+    }
     const f = formRef.current;
     const config = configOf(f);
-    // VSCode doRunSearch:查询为空不搜、结果不动;非法正则不搜(查询框标红)
+    // 查询为空不搜、结果不动;非法正则不搜(查询框标红)
     if (config.query === '' || regexErrorOf(f) !== null) return;
     const root = useWorkspaceStore.getState().root;
-    runRef.current?.cancel();
-    runRef.current = null;
     if (root === null) {
       setStatus({ kind: 'no-workspace' });
       return;
@@ -254,13 +258,14 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
     void run.done.then((outcome) => {
       if (runRef.current !== run) return;
       runRef.current = null;
+      // 本视图当前在途的搜索结束 → 进度停止(VSCode finally searchOperation.stop);迟到的旧搜索在上面已返回
+      setStatus({ kind: 'idle' });
       // 搜索期间输入又变了(VSCode onSearchComplete 比对配置)→ 丢弃,等新的搜索
       if (JSON.stringify(configOf(formRef.current)) !== JSON.stringify(config)) return;
       if (outcome.kind === 'error') {
         setStatus({ kind: 'error', message: localizeErrorByCode(outcome.code, outcome.message) });
         return;
       }
-      setStatus({ kind: 'idle' });
       const text = serializeSearchResultForEditor(
         outcome.files,
         {

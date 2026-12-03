@@ -44,6 +44,7 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 
 import { setLocale } from '@/i18n';
+import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 import { notifyLocaleChange } from '@/i18n/react';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { SearchPanel } from '@/panels/Search/SearchPanel';
@@ -60,6 +61,7 @@ import {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  resetAnnouncer();
   setLocale('zh');
   useWorkspaceStore.setState({ root: '/w' });
 });
@@ -73,6 +75,8 @@ afterEach(() => {
 });
 
 const queryBox = () => screen.getByRole('textbox', { name: '搜索' });
+/** 状态行(静态文本,不是 live region)。 */
+const statusLine = () => document.querySelector<HTMLElement>('[data-search-status]')!;
 /** ⌘ / Ctrl(VSCode focusNextInputBox 的 CtrlCmd)。 */
 const MOD = detectPlatform() === 'mac' ? { metaKey: true } : { ctrlKey: true };
 function type(value: string) {
@@ -142,7 +146,7 @@ describe('去抖与取消', () => {
     type('foo');
     flush();
     expect(h.start).not.toHaveBeenCalled();
-    expect(screen.getByRole('status').textContent).toBe('尚未打开文件夹。');
+    expect(statusLine().textContent).toBe('尚未打开文件夹。');
   });
 });
 
@@ -194,7 +198,7 @@ describe('换工作区(VSCode SearchView.onDidChangeFolderLocation:按新位置�
     expect(useSearchStore.getState()).toMatchObject({ status: 'searching', error: null });
     emit({ searchId: id, kind: 'files', files: [{ ...files[1]!, path: '/w2/b.md' }] });
     emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: false });
-    expect(screen.getByRole('status').textContent).toContain('1 个文件中有 1 个结果');
+    expect(statusLine().textContent).toContain('1 个文件中有 1 个结果');
   });
 
   it('「请先打开工作区」后打开文件夹 → 按新根搜索;新查询 / 再次换根后旧的重发作废', async () => {
@@ -211,7 +215,7 @@ describe('换工作区(VSCode SearchView.onDidChangeFolderLocation:按新位置�
     await act(async () => vi.advanceTimersByTime(SEARCH_STALE_RETRY_MS * 3));
     expect(h.start.mock.calls.map((c) => c[2])).toEqual(['/w', '/w2']);
     setRoot(null);
-    expect(screen.getByRole('status').textContent).toBe('尚未打开文件夹。');
+    expect(statusLine().textContent).toBe('尚未打开文件夹。');
   });
 
   it('根始终登记不上(重试用尽)→ 工作区根目录错误', async () => {
@@ -223,7 +227,7 @@ describe('换工作区(VSCode SearchView.onDidChangeFolderLocation:按新位置�
     for (let i = 0; i <= SEARCH_STALE_RETRY_MAX; i += 1) await act(async () => vi.advanceTimersByTime(SEARCH_STALE_RETRY_MS));
     expect(h.start).toHaveBeenCalledTimes(SEARCH_STALE_RETRY_MAX + 2);
     expect(useSearchStore.getState()).toMatchObject({ status: 'error', error: { code: 'BAD_ROOT' } });
-    expect(screen.getByRole('status').textContent).toContain('工作区根目录');
+    expect(statusLine().textContent).toContain('工作区根目录');
   });
 });
 
@@ -250,7 +254,7 @@ describe('选项与非法正则', () => {
     flush();
     expect(h.start).not.toHaveBeenCalled();
     expect(queryBox().getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByRole('status').textContent).toBe('正则表达式无效');
+    expect(statusLine().textContent).toBe('正则表达式无效');
   });
 
   // 与发起搜索同一校验(含 u flag,VSCode createRegExp unicode):`\p{…}` 合法照常搜;u 下非法的写法(孤立的 `{`)标红、不搜
@@ -266,7 +270,7 @@ describe('选项与非法正则', () => {
     flush();
     expect(h.start).not.toHaveBeenCalled();
     expect(queryBox().getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByRole('status').textContent).toBe('正则表达式无效');
+    expect(statusLine().textContent).toBe('正则表达式无效');
   });
 
   it('「切换搜索详细信息」展开包含 / 排除输入,输入后带入查询', () => {
@@ -311,7 +315,7 @@ describe('结果树与计数', () => {
     type('foo');
     flush();
     const { id } = lastStart();
-    expect(screen.getByRole('status').textContent).toBe('正在搜索…');
+    expect(statusLine().textContent).toBe('正在搜索…');
     emit({ searchId: id, kind: 'files', files });
     emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: false, ...done });
     return id;
@@ -328,6 +332,9 @@ describe('结果树与计数', () => {
     expect(items[0]!.textContent).toContain('2');
     const mark = items[1]!.querySelector('mark')!;
     expect(mark.textContent).toBe('foo');
+    // 匹配行读屏名称含行预览、列与命中文本(VSCode searchResultAria)
+    expect(items[1]!.getAttribute('aria-label')).toBe('7 列的 const foo = 1 找到了 foo');
+    expect(items[4]!.getAttribute('aria-label')).toBe('3 列的 # foo 找到了 foo');
     expect(mark.className).toContain('text-list-highlight');
     // 预览用 UI 比例字体(VSCode .linematch 不设等宽);放不下时先截后文(收缩权重大)、再从左截前文,命中不收缩
     const preview = items[1]!.querySelector<HTMLElement>('[data-search-preview]')!;
@@ -341,17 +348,63 @@ describe('结果树与计数', () => {
       expect(el.className).toContain('whitespace-pre');
       expect(el.className).not.toMatch(/\btruncate\b/);
     }
-    expect(screen.getByRole('status').textContent).toBe('2 个文件中有 3 个结果');
+    expect(statusLine().textContent).toBe('2 个文件中有 3 个结果');
     act(() => {
       setLocale('en');
       notifyLocaleChange();
     });
-    expect(screen.getByRole('status').textContent).toBe('3 results in 2 files');
+    expect(statusLine().textContent).toBe('3 results in 2 files');
     act(() => {
       setLocale('ko');
       notifyLocaleChange();
     });
-    expect(screen.getByRole('status').textContent).toBe('파일 2개에서 결과 3개');
+    expect(statusLine().textContent).toBe('파일 2개에서 결과 3개');
+    expect(within(tree).getAllByRole('treeitem')[1]!.getAttribute('aria-label')).toBe("열 7의 'const foo = 1'이(가) foo을(를) 찾음");
+    act(() => {
+      setLocale('en');
+      notifyLocaleChange();
+    });
+    expect(within(tree).getAllByRole('treeitem')[1]!.getAttribute('aria-label')).toBe('“const foo = 1” at column 7 found foo');
+  });
+
+  it('状态行不是 live region:流式期间的中间计数不播,结束时经常驻播报区播一次最终文案(VSCode onSearchComplete aria.status)', () => {
+    render(<SearchPanel />);
+    expect(statusLine().closest('[role="status"], [aria-live]')).toBeNull();
+    type('foo');
+    flush();
+    let { id } = lastStart();
+    emit({ searchId: id, kind: 'files', files: [files[0]!] });
+    emit({ searchId: id, kind: 'files', files: [files[1]!] });
+    expect(statusLine().textContent).toBe('2 个文件中有 3 个结果');
+    expect(announcedTexts('polite')).toEqual([]);
+    emit({ searchId: id, kind: 'done', limitHit: true, filesLimitHit: false });
+    const final = statusLine().textContent!;
+    expect(final).toContain('结果过多');
+    expect(announcedTexts('polite')).toEqual([final]);
+    // 之后结果被移除:计数变化不再播
+    act(() => dismissSearchResult('/w/src/b.md'));
+    expect(statusLine().textContent).toContain('2 个结果');
+    expect(announcedTexts('polite')).toEqual([final]);
+    // 无结果 / 取消同样只在结束时播一次
+    type('zzz');
+    flush();
+    ({ id } = lastStart());
+    emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: false });
+    expect(announcedTexts('polite').at(-1)).toBe('未找到结果。查看设置中配置的排除项并检查 gitignore 文件');
+    type('bar');
+    flush();
+    act(() => useSearchStore.getState().cancelSearch());
+    expect(announcedTexts('polite').at(-1)).toBe('搜索在找到任何结果前已取消');
+    // 失败 / 非法正则:assertive
+    type('baz');
+    flush();
+    emit({ searchId: lastStart().id, kind: 'error', code: 'FS_DIR_TOO_LARGE', message: 'x' });
+    expect(announcedTexts('assertive')).toEqual(['搜索失败：目录条目过多']);
+    act(() => useSearchStore.getState().toggleOption('isRegex'));
+    type('(');
+    flush();
+    expect(announcedTexts('assertive')).toEqual(['搜索失败：目录条目过多', '正则表达式无效']);
+    expect(announcedTexts('polite')).toHaveLength(3);
   });
 
   it('文件行超长文件名:文件名与目录都可收缩截断(目录先收缩),匹配数徽标不收缩、始终可见', () => {
@@ -376,20 +429,20 @@ describe('结果树与计数', () => {
     flush();
     let { id } = lastStart();
     emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: false });
-    expect(screen.getByRole('status').textContent).toBe('未找到结果。查看设置中配置的排除项并检查 gitignore 文件');
+    expect(statusLine().textContent).toBe('未找到结果。查看设置中配置的排除项并检查 gitignore 文件');
     type('foo');
     flush();
     ({ id } = lastStart());
     emit({ searchId: id, kind: 'files', files });
     emit({ searchId: id, kind: 'done', limitHit: true, filesLimitHit: true });
-    expect(screen.getByRole('status').textContent).toContain('2 个文件中有 3 个结果');
-    expect(screen.getByRole('status').textContent).toContain('结果过多');
-    expect(screen.getByRole('status').textContent).toContain('文件过多');
+    expect(statusLine().textContent).toContain('2 个文件中有 3 个结果');
+    expect(statusLine().textContent).toContain('结果过多');
+    expect(statusLine().textContent).toContain('文件过多');
     type('err');
     flush();
     ({ id } = lastStart());
     emit({ searchId: id, kind: 'error', code: 'FS_DIR_TOO_LARGE', message: 'x' });
-    expect(screen.getByRole('status').textContent).toBe('搜索失败：目录条目过多');
+    expect(statusLine().textContent).toBe('搜索失败：目录条目过多');
   });
 
   it('键盘:⌘↓ 从查询框进入结果树(VSCode focusNextInputBox);↑↓ 移动;← 折叠 / → 展开;Enter 打开并定位行列、选中匹配(length)', async () => {
@@ -510,6 +563,21 @@ describe('结果树与计数', () => {
     expect(h.openFile).toHaveBeenLastCalledWith('/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true });
   });
 
+  it('F4 / ⇧F4 播报选中匹配的读屏名称(与结果树匹配行同名,VSCode selectNextMatch aria.status)', async () => {
+    withResults();
+    const before = announcedTexts('polite').length;
+    await act(async () => focusNextSearchResult(1));
+    await act(async () => focusNextSearchResult(-1));
+    await act(async () => focusNextSearchResult(-1));
+    expect(announcedTexts('polite').slice(before)).toEqual([
+      '7 列的 const foo = 1 找到了 foo',
+      '3 列的 # foo 找到了 foo',
+      '1 列的 foo() 找到了 foo',
+    ]);
+    const activeId = screen.getByRole('tree').getAttribute('aria-activedescendant')!;
+    expect(document.getElementById(activeId)!.getAttribute('aria-label')).toBe('1 列的 foo() 找到了 foo');
+  });
+
   it('请求聚焦(⇧⌘F):焦点进查询框并全选;带入的选区文本替换查询', () => {
     render(<SearchPanel />);
     type('old');
@@ -537,7 +605,7 @@ describe('结果树与计数', () => {
     withResults();
     for (const f of useSearchStore.getState().files) act(() => dismissSearchResult(f.path));
     expect(screen.queryAllByRole('treeitem')).toHaveLength(0);
-    expect(screen.getByRole('status').textContent).toBe('0 个文件中有 0 个结果');
+    expect(statusLine().textContent).toBe('0 个文件中有 0 个结果');
     expect(screen.queryByRole('button', { name: '打开设置' })).toBeNull();
     // 取消时已有结果、之后全部移除:同样只是计数 + 已取消
     type('bar');
@@ -546,7 +614,7 @@ describe('结果树与计数', () => {
     emit({ searchId: id, kind: 'files', files });
     act(() => useSearchStore.getState().cancelSearch());
     for (const f of useSearchStore.getState().files) act(() => dismissSearchResult(f.path));
-    expect(screen.getByRole('status').textContent).toContain('0 个文件中有 0 个结果');
+    expect(statusLine().textContent).toContain('0 个文件中有 0 个结果');
     expect(screen.queryByRole('button', { name: '重新搜索' })).toBeNull();
   });
 

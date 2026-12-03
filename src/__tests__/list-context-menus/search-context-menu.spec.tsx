@@ -90,9 +90,9 @@ describe('菜单项(VSCode 同组同序)', () => {
 
   it('匹配行:移除 ─ 复制 / 全部复制(无复制路径、无文件类型项)', () => {
     showResults();
-    fireEvent.contextMenu(row(/^Line 4, column 1/));
+    fireEvent.contextMenu(row(/^“foo\(\)” at column 1/));
     expect(labels()).toEqual(['Dismiss', 'Copy', 'Copy All']);
-    expect(row(/^Line 4, column 1/).getAttribute('aria-selected')).toBe('true');
+    expect(row(/^“foo\(\)” at column 1/).getAttribute('aria-selected')).toBe('true');
   });
 
   it('三语文案', () => {
@@ -118,7 +118,7 @@ describe('菜单项(VSCode 同组同序)', () => {
 describe('复制(VSCode searchActionsCopy 格式)', () => {
   it('匹配行「复制」= `行,列: 预览`', async () => {
     showResults();
-    fireEvent.contextMenu(row(/^Line 1, column 7/));
+    fireEvent.contextMenu(row(/^“const foo = 1” at column 7/));
     await choose('Copy');
     expect(h.writeText).toHaveBeenCalledWith('1,7: const foo = 1');
   });
@@ -134,7 +134,7 @@ describe('复制(VSCode searchActionsCopy 格式)', () => {
 
   it('「全部复制」= 各文件以空行分隔', async () => {
     showResults();
-    fireEvent.contextMenu(row(/^Line 4, column 1/));
+    fireEvent.contextMenu(row(/^“foo\(\)” at column 1/));
     await choose('Copy All');
     expect(h.writeText).toHaveBeenCalledWith(
       '/w/src/a.ts\n  1,7: const foo = 1\n  4,1: foo()\n\n/w/b.test.md\n  2,3: # foo',
@@ -145,26 +145,26 @@ describe('复制(VSCode searchActionsCopy 格式)', () => {
 describe('移除(Dismiss)', () => {
   it('匹配行:只移除该匹配,计数更新,活动行移到原位置的下一行', async () => {
     showResults();
-    fireEvent.contextMenu(row(/^Line 1, column 7/));
+    fireEvent.contextMenu(row(/^“const foo = 1” at column 7/));
     await choose('Dismiss');
     expect(rowsOf().map((r) => r.getAttribute('aria-label'))).toEqual([
       'src/a.ts: 1 result',
-      'Line 4, column 1: foo()',
+      '“foo()” at column 1 found foo',
       'b.test.md: 1 result',
-      'Line 2, column 3: # foo',
+      '“# foo” at column 3 found foo',
     ]);
     expect(useSearchStore.getState().resultCount).toBe(2);
-    expect(screen.getByRole('status').textContent).toBe('2 results in 2 files');
-    expect(row(/^Line 4, column 1/).getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe('2 results in 2 files');
+    expect(row(/^“foo\(\)” at column 1/).getAttribute('aria-selected')).toBe('true');
   });
 
   it('文件行:移除该文件全部结果;文件最后一个匹配被移除时连文件一起移除', async () => {
     showResults();
     fireEvent.contextMenu(row(/^src\/a\.ts/));
     await choose('Dismiss');
-    expect(rowsOf().map((r) => r.getAttribute('aria-label'))).toEqual(['b.test.md: 1 result', 'Line 2, column 3: # foo']);
+    expect(rowsOf().map((r) => r.getAttribute('aria-label'))).toEqual(['b.test.md: 1 result', '“# foo” at column 3 found foo']);
     expect(useSearchStore.getState().resultCount).toBe(1);
-    fireEvent.contextMenu(row(/^Line 2, column 3/));
+    fireEvent.contextMenu(row(/^“# foo” at column 3/));
     await choose('Dismiss');
     expect(within(tree()).queryAllByRole('treeitem', { hidden: true })).toHaveLength(0);
     expect(useSearchStore.getState().resultCount).toBe(0);

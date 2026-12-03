@@ -11,6 +11,8 @@
 
 import { create } from 'zustand';
 import { coApi } from '@/lib/co-api';
+import { announce } from '@/lib/announce';
+import { translate } from '@/i18n/translate';
 import { clampSearchQuery, regexSyntaxError } from '@/lib/search-query';
 import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notify';
 import { restoreActiveEditorGroup, takeSideEditorGroup } from '@/shell/dock/explorer-editor-drop';
@@ -706,8 +708,19 @@ export async function openSearchMatchToSide(
 }
 
 /**
+ * 匹配行的读屏名称:行预览、列、命中文本。文案 Ported from VSCode SearchAccessibilityProvider.getAriaLabel 的 searchResultAria
+ *(searchResultsView.ts,见 LICENSE-3RD-PARTY.md)。
+ * 结果树匹配行与 F4 / ⇧F4 播报共用。
+ */
+export function searchMatchAriaLabel(m: SearchMatch): string {
+  const match = m.preview.slice(m.previewStart, m.previewStart + m.previewLength);
+  return translate('panels.search.match_aria', { text: m.preview, column: m.column, match });
+}
+
+/**
  * F4 / ⇧F4(VSCode search.action.focusNext/PreviousSearchResult):活动行移到下 / 上一个匹配(循环、跨文件),并以预览方式
- * 打开它(VSCode searchView.selectNext/PreviousMatch 用 getSelectionKeyboardEvent(undefined, false, false) 选中 → pinned=false)。
+ * 打开它(VSCode searchView.selectNext/PreviousMatch 用 getSelectionKeyboardEvent(undefined, false, false) 选中 → pinned=false),
+ * 读屏播报该匹配的名称(同上 selectNextMatch 的 aria.status(getAriaLabel))。
  */
 export async function focusNextSearchResult(delta: 1 | -1): Promise<void> {
   const s = useSearchStore.getState();
@@ -723,6 +736,7 @@ export async function focusNextSearchResult(delta: 1 | -1): Promise<void> {
   const next = all[(at + delta + all.length) % all.length]!;
   if (s.collapsed.has(next.file.path)) s.toggleCollapsed(next.file.path, false);
   s.setActiveKey(matchRowKey(next.file.path, next.index));
+  announce(searchMatchAriaLabel(next.file.matches[next.index]!));
   await openSearchMatch(next.file, next.index, { preview: true });
 }
 

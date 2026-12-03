@@ -39,7 +39,7 @@ describe('搜索视图 · 未打开文件夹', () => {
     const reg = coApp.commands.register({ ...OPEN_FOLDER_COMMAND, title: 'Open Folder…', fn });
     try {
       render(<SearchPanel />);
-      expect(screen.getByRole('status').textContent).toBe('尚未打开文件夹。');
+      expect(document.querySelector('[data-search-status]')!.textContent).toBe('尚未打开文件夹。');
       fireEvent.click(screen.getByRole('button', { name: '打开文件夹' }));
       expect(fn).toHaveBeenCalledTimes(1);
     } finally {
@@ -51,13 +51,13 @@ describe('搜索视图 · 未打开文件夹', () => {
     render(<SearchPanel />);
     act(() => useWorkspaceStore.setState({ root: '/w' }));
     expect(screen.queryByRole('button', { name: '打开文件夹' })).toBeNull();
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe('');
   });
 
   it('三语与资源管理器「打开文件夹」同一用语', () => {
     setLocale('ko');
     render(<SearchPanel />);
-    expect(screen.getByRole('status').textContent).toBe('아직 폴더를 열지 않았습니다.');
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe('아직 폴더를 열지 않았습니다.');
     expect(screen.getByRole('button', { name: '폴더 열기' })).toBeTruthy();
   });
 });

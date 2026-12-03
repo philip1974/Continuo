@@ -23,7 +23,7 @@ test('无结果 → 状态行提示排除设置与 gitignore;「打开设置」�
   await expect(input).toBeFocused({ timeout: 10_000 });
   await input.fill('zzz-not-here');
   const panel = window.getByTestId('search-panel');
-  await expect(panel.getByRole('status')).toHaveText(HINT, { timeout: 10_000 });
+  await expect(panel.locator('[data-search-status]')).toHaveText(HINT, { timeout: 10_000 });
   // 搜索已完成:没有进度条
   await expect(panel.getByRole('progressbar')).toHaveCount(0);
   await panel.getByRole('button', { name: OPEN_SETTINGS }).click();

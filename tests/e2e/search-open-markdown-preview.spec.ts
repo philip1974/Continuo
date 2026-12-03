@@ -7,7 +7,7 @@ import { waitForTestHooks } from './helpers/app-ready';
 import { EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
 
 const QUERY = /^(搜索|Search|검색)$/;
-const STATUS = '[data-testid=search-panel] [role=status]';
+const STATUS = '[data-testid=search-panel] [data-search-status]';
 
 test('Markdown 预览模式:点击结果后匹配有可见高亮且在视口内,点击正文清除', async ({ window, workspaceRoot }) => {
   const parts = ['# Long doc', ''];

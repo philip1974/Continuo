@@ -10,7 +10,7 @@ import { waitForTestHooks } from './helpers/app-ready';
 import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
 
 const QUERY = /^(搜索|Search|검색)$/;
-const STATUS = '[data-testid=search-panel] [role=status]';
+const STATUS = '[data-testid=search-panel] [data-search-status]';
 const BACK = process.platform === 'darwin' ? 'Control+Minus' : 'Alt+ArrowLeft';
 
 const LONG = ['# Long doc', ''];

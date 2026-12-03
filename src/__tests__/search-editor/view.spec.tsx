@@ -164,6 +164,52 @@ describe('搜索', () => {
     expect(parseSerializedSearchEditor(tabOf(UNTITLED).content).config.query).toBe('');
   });
 
+  it('搜索进行中清空查询 / 改成非法正则 / 展开详细信息 → 在途搜索取消或丢弃,进度条与 aria-busy 消失', async () => {
+    // VSCode doRunSearch 先 cancelSearch 再判断空查询;进度在 finally 停止(配置变了丢弃结果也停)
+    const busy = () => document.querySelector('[aria-busy="true"]') !== null;
+    const progress = () => screen.queryByRole('progressbar') !== null;
+    const start = () => {
+      fireEvent.keyDown(queryBox(), { key: 'Enter' });
+      act(() => vi.advanceTimersByTime(300));
+      expect(busy()).toBe(true);
+      expect(progress()).toBe(true);
+      return lastStart().id;
+    };
+    mount(UNTITLED, serializeSearchEditor({ query: '(a+)+b', isRegexp: true }, ''));
+    // 清空查询
+    let id = start();
+    fireEvent.change(queryBox(), { target: { value: '' } });
+    act(() => vi.advanceTimersByTime(SEARCH_EDITOR_DEBOUNCE_MS));
+    expect(h.cancel).toHaveBeenCalledWith(id);
+    expect(busy()).toBe(false);
+    expect(progress()).toBe(false);
+    // 改成非法正则
+    fireEvent.change(queryBox(), { target: { value: '(a+)+b' } });
+    id = start();
+    fireEvent.change(queryBox(), { target: { value: '(a+)+b(' } });
+    act(() => vi.advanceTimersByTime(SEARCH_EDITOR_DEBOUNCE_MS));
+    expect(h.cancel).toHaveBeenCalledWith(id);
+    expect(busy()).toBe(false);
+    expect(progress()).toBe(false);
+    // 展开详细信息(配置变了:结果丢弃,不再搜)
+    fireEvent.change(queryBox(), { target: { value: '(a+)+b' } });
+    id = start();
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle Search Details' }));
+    await emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: false });
+    expect(busy()).toBe(false);
+    expect(progress()).toBe(false);
+    expect(resultsText()).toBe('');
+  });
+
+  it('旧搜索迟到的完成不清掉新搜索的忙碌状态', async () => {
+    mount(UNTITLED, serializeSearchEditor({ query: 'foo' }, ''));
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    const first = lastStart().id;
+    fireEvent.keyDown(queryBox(), { key: 'Enter' });
+    await emit({ searchId: first, kind: 'done', limitHit: false, filesLimitHit: false });
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+  });
+
   it('选项开关立即搜索;非法正则不搜并标红', () => {
     mount(UNTITLED, serializeSearchEditor({ query: 'foo' }, ''));
     fireEvent.click(screen.getByRole('button', { name: 'Match Case' }));

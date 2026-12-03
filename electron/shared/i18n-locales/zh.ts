@@ -1686,7 +1686,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.search.no_results_in_excluding': '在「{include}」中未找到结果（已排除「{exclude}」）',
   'panels.search.message_separator': '。',
   'panels.search.file_aria': '{path}：{results}',
-  'panels.search.match_aria': '第 {line} 行，第 {column} 列：{text}',
+  'panels.search.match_aria': '{column} 列的 {text} 找到了 {match}',
   'panels.search.ctx.dismiss': '消除',
   'panels.search.ctx.exclude_file_type': '从搜索中排除此文件类型',
   'panels.search.ctx.include_file_type': '在搜索中包含此文件类型',

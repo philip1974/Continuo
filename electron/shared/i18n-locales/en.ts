@@ -1750,7 +1750,7 @@ export const en = {
   'panels.search.no_results_in_excluding': 'No results found in “{include}” excluding “{exclude}”',
   'panels.search.message_separator': '. ',
   'panels.search.file_aria': '{path}: {results}',
-  'panels.search.match_aria': 'Line {line}, column {column}: {text}',
+  'panels.search.match_aria': '“{text}” at column {column} found {match}',
   'panels.search.ctx.dismiss': 'Dismiss',
   'panels.search.ctx.exclude_file_type': 'Exclude File Type from Search',
   'panels.search.ctx.include_file_type': 'Include File Type in Search',

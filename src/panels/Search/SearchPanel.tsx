@@ -1,5 +1,5 @@
 // 在文件中查找视图(dock 单例面板 `search`,对齐 VSCode Search 视图):查询框 + 正则 / 大小写 / 全词开关 + 可折叠的包含 /
-// 排除 glob;状态行(aria-live)给出计数 / 搜索中 / 无结果 / 截断 / 失败 / 已取消,无结果时附排除项提示与入口(打开设置 /
+// 排除 glob;状态行(静态,结束时经 announce 播一次)给出计数 / 搜索中 / 无结果 / 截断 / 失败 / 已取消,无结果时附排除项提示与入口(打开设置 /
 // 在所有文件中重新搜索,VSCode SearchView.onSearchComplete);搜索进行中顶部细进度条(延迟 300ms)+「取消搜索」按钮、
 // 结果树 aria-busy,结果树上 Esc 取消(VSCode search.action.cancel);结果按文件分组的虚拟化树(role=tree,
 // aria-activedescendant),键盘 ↑↓ / ←→ / Home / End / Enter,单击打开。三个输入框 ↑ / ↓ 翻各自的历史、⌘↓ / ⌘↑ 在输入框与结果树间
@@ -16,6 +16,7 @@ import { isImeComposing } from '@/design/ime';
 import { translateCount, useT } from '@/i18n';
 import { matchFindOptionHotkey, type FindOption } from '@/lib/find-options';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
+import { announce } from '@/lib/announce';
 import { localizeErrorByCode } from '@/lib/localize-error';
 import { regexSyntaxError } from '@/lib/search-query';
 import { TabContextMenu, type TabMenuEntry } from '@/lib/TabContextMenu';
@@ -42,6 +43,7 @@ import {
   openSearchMatch,
   openSearchMatchToSide,
   searchHistory,
+  searchMatchAriaLabel,
   useSearchStore,
   type SearchHistoryField,
   type SearchRowKey,
@@ -192,6 +194,18 @@ export function SearchPanel() {
   const statusAction = noFolder ? null : searchStatusAction(s);
   const searching = s.status === 'searching';
   const slowSearch = useDelayedActive(searching, SEARCH_PROGRESS_DELAY_MS);
+  // 读屏:状态行不是 live region(流式期间的中间计数不播);状态进入结束态(完成 / 取消 / 失败)或非法正则 / 无文件夹时经常驻
+  // 播报区播一次当时的状态行文案(VSCode onSearchComplete 的 aria.status;正则无效 InputBox 错误消息 aria.alert)。之后结果被移除
+  // 等计数变化不播,挂载时不播。
+  const announcedStatusRef = useRef(s.status);
+  useEffect(() => {
+    const prev = announcedStatusRef.current;
+    announcedStatusRef.current = s.status;
+    if (prev === s.status || s.status === 'idle' || s.status === 'searching' || statusText === '') return;
+    const politeness = s.status === 'invalid' || s.status === 'error' ? 'assertive' : 'polite';
+    announce(statusText, { politeness, doc: treeRef.current?.ownerDocument });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.status]);
   // 被点的「取消搜索」/ 行内链接随状态卸载,焦点交回查询框而不是掉到 body。VSCode:cancelSearch(focus = true) →
   // searchWidget.focus()(全选);「重新搜索」/「在所有文件中重新搜索」triggerQueryChange({ preserveFocus: false }) →
   // searchWidget.focus(false)(不全选)。
@@ -561,9 +575,7 @@ export function SearchPanel() {
           title={regexError ?? undefined}
           className={`min-h-4 break-words text-xs ${s.status === 'invalid' || s.status === 'error' ? 'text-error' : 'text-fg-dim'}`}
         >
-          <span role="status" aria-live="polite">
-            {statusText}
-          </span>
+          <span data-search-status="">{statusText}</span>
           {statusAction !== null && (
             <>
               {' '}
@@ -698,7 +710,7 @@ export function SearchPanel() {
                   aria-setsize={row.file.matches.length}
                   aria-posinset={row.index + 1}
                   aria-selected={selected}
-                  aria-label={t('panels.search.match_aria', { line: m.line, column: m.column, text: m.preview })}
+                  aria-label={searchMatchAriaLabel(m)}
                   title={m.preview}
                   style={style}
                   className={`${pickerRowClassName(selected)} min-w-0 pl-7`}

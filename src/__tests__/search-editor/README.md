@@ -46,7 +46,10 @@
    ⌥= / ⌥- 增减)、「切换搜索详细信息」展开包含 / 排除;输入去抖 300ms 搜索、Enter 立即、改选项 / 上下文行立即;非法正则不搜并标红;错误行(非法正则 /
    无工作区 / 搜索失败)只静态显示(不带 role / aria-live —— 外层条件渲染,与内容同次出现的 live region 多数读屏不播),消息变化时
    经常驻播报区(`src/lib/announce.ts`)assertive 播一次(VSCode InputBox 校验消息 → aria.alert;同一消息不重播,每次搜索失败再播);
-   搜索完成才写入结果(期间又改了输入 → 丢弃)。双击结果按 `search.searchEditor.doubleClickBehaviour`(默认 goToLocation:在本组打开
+   搜索完成才写入结果(期间又改了输入 / 展开详细信息 → 丢弃)。每次发起搜索先取消本视图在途的搜索(VSCode `doRunSearch` 先
+   `cancelSearch` 再判断查询):搜索中清空查询 / 改成非法正则 → 在途搜索取消,进度条与 `aria-busy` 消失;在途搜索结束时结果被丢弃
+   (配置已变)也停止忙碌状态(VSCode 进度在 finally 停止);被新搜索取代的旧搜索迟到结束不影响新搜索的忙碌状态(e2e
+   `search-editor-busy-cancel`:灾难回溯正则 `(a+)+b` 走真实搜索 worker)。双击结果按 `search.searchEditor.doubleClickBehaviour`(默认 goToLocation:在本组打开
    并定位;openLocationToSide:侧边;selectWord:只选词),⌘ / Ctrl 单击同转到位置;结果里 Esc → 查询框。有查询而结果为空时显示
    「运行搜索」。读屏:查询区各控件有名称,结果区名为「搜索编辑器结果」,搜索中 `aria-busy`。
    结果区是代码编辑器(VSCode SearchEditor 继承 AbstractTextCodeEditor):跟随 `editor.wordWrap`(运行时变化即时生效)、

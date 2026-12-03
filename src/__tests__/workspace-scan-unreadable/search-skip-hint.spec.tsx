@@ -71,22 +71,22 @@ function searchAndFinish(done: Partial<Extract<SearchEvent, { kind: 'done' }>>):
 describe('跳过的目录提示', () => {
   it('skippedUnreadableDirs > 0 → 结果照常,状态行追加提示;三语', () => {
     searchAndFinish({ skippedUnreadableDirs: 2 });
-    expect(screen.getByRole('status').textContent).toBe('1 个文件中有 1 个结果。已跳过 2 个无法读取的目录');
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe('1 个文件中有 1 个结果。已跳过 2 个无法读取的目录');
     act(() => {
       setLocale('en');
       notifyLocaleChange();
     });
-    expect(screen.getByRole('status').textContent).toContain('Skipped 2 folders that could not be read');
+    expect(document.querySelector('[data-search-status]')!.textContent).toContain('Skipped 2 folders that could not be read');
     act(() => {
       setLocale('ko');
       notifyLocaleChange();
     });
-    expect(screen.getByRole('status').textContent).toContain('읽을 수 없는 폴더 2개를 건너뛰었습니다');
+    expect(document.querySelector('[data-search-status]')!.textContent).toContain('읽을 수 없는 폴더 2개를 건너뛰었습니다');
   });
 
   it('没有跳过(缺省 / 0)→ 不追加提示', () => {
     searchAndFinish({ skippedUnreadableDirs: 0 });
-    expect(screen.getByRole('status').textContent).not.toContain('无法读取');
+    expect(document.querySelector('[data-search-status]')!.textContent).not.toContain('无法读取');
   });
 
   it('preload 形态守卫:skippedUnreadableDirs 须为非负整数', () => {

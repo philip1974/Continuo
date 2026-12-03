@@ -65,7 +65,7 @@ test('⇧⌘F:有不可读目录与超长路径 → 仍出结果,并提示跳过
   try {
     const input = await openSearch(window);
     await input.fill('needle');
-    const status = window.locator('[data-testid=search-panel] [role=status]');
+    const status = window.locator('[data-testid=search-panel] [data-search-status]');
     await expect(status).toContainText(SKIPPED, { timeout: 15_000 });
     await expect(status).not.toContainText(/失败|failed|실패/i);
     const tree = window.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ });

@@ -263,7 +263,7 @@ describe('视图操作:刷新 / 清除搜索结果 / 全部折叠 ↔ 全部展�
     fireEvent.click(btn('清除搜索结果'));
     expect(h.cancel).toHaveBeenCalled();
     expect(useSearchStore.getState()).toMatchObject({ pattern: '', include: 'src', files: [], status: 'idle' });
-    expect(screen.getByRole('status').textContent).toBe('');
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe('');
     expect(document.activeElement).toBe(query());
     fireEvent.click(btn('清除搜索结果'));
     expect(useSearchStore.getState().include).toBe('');

@@ -7,7 +7,7 @@ import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 
 const QUERY = /^(搜索|Search|검색)$/;
-const STATUS = '[data-testid=search-panel] [role=status]';
+const STATUS = '[data-testid=search-panel] [data-search-status]';
 const summary = (files: number, results: number) =>
   new RegExp(`(${files} 个文件中有 ${results} 个结果|${results} results? in ${files} files?|파일 ${files}개에서 결과 ${results}개)`);
 const resultsTree = (window: Page) => window.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ });

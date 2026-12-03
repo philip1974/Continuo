@@ -65,7 +65,7 @@ const files: SearchFileResult[] = [
   },
 ];
 const emit = (e: SearchEvent) => act(() => h.listener!(e));
-const status = () => screen.getByRole('status').textContent;
+const status = () => document.querySelector('[data-search-status]')!.textContent;
 const progress = () => screen.queryByRole('progressbar');
 const cancelButton = () => screen.queryByRole('button', { name: '取消搜索' });
 const tree = () => screen.getByRole('tree');

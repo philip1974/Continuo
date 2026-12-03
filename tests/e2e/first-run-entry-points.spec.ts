@@ -217,7 +217,7 @@ test('无文件夹:搜索视图显示「打开文件夹」按钮;快速打开列
   // 搜索视图:不用先搜就有提示与按钮;按钮执行打开文件夹(对话框桩返回取消 → 仍无文件夹)
   await win.keyboard.press('ControlOrMeta+Shift+KeyF');
   const panel = win.locator('[data-testid=search-panel]');
-  await expect(panel.getByRole('status')).toHaveText(/(尚未打开文件夹。|You have not yet opened a folder\.|아직 폴더를 열지 않았습니다\.)/, {
+  await expect(panel.locator('[data-search-status]')).toHaveText(/(尚未打开文件夹。|You have not yet opened a folder\.|아직 폴더를 열지 않았습니다\.)/, {
     timeout: 10_000,
   });
   await app.evaluate(({ dialog }) => {

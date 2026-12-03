@@ -1701,7 +1701,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.search.no_results_in_excluding': "'{exclude}'을(를) 제외한 '{include}'에서 결과 없음",
   'panels.search.message_separator': '. ',
   'panels.search.file_aria': '{path}: {results}',
-  'panels.search.match_aria': '{line}행 {column}열: {text}',
+  'panels.search.match_aria': "열 {column}의 '{text}'이(가) {match}을(를) 찾음",
   'panels.search.ctx.dismiss': '해제',
   'panels.search.ctx.exclude_file_type': '검색에서 이 파일 형식 제외',
   'panels.search.ctx.include_file_type': '검색에 이 파일 형식 포함',

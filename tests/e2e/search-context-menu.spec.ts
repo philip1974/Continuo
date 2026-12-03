@@ -7,7 +7,7 @@ import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 
 const QUERY = /^(搜索|Search|검색)$/;
-const STATUS = '[data-testid=search-panel] [role=status]';
+const STATUS = '[data-testid=search-panel] [data-search-status]';
 const DISMISS = /^(消除|Dismiss|해제)$/;
 const COPY_PATH = /^(复制路径|Copy Path|경로 복사)$/;
 const COPY = /^(复制|Copy|복사)$/;

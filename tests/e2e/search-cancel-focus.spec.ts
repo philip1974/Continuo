@@ -40,7 +40,7 @@ test('「取消搜索」按钮与结果树 Esc:取消后焦点回查询框', asy
   await tree.focus();
   await expect(tree).toBeFocused();
   await window.keyboard.press('Escape');
-  await expect(panel.getByRole('status')).toContainText(/Search was canceled/, { timeout: 5_000 });
+  await expect(panel.locator('[data-search-status]')).toContainText(/Search was canceled/, { timeout: 5_000 });
   await expect(input).toBeFocused();
 });
 

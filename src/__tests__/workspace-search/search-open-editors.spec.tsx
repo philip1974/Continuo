@@ -100,7 +100,7 @@ describe('已打开编辑器在内存内容上搜索', () => {
     // 内存结果与磁盘结果按同一次序排列(VSCode comparePaths:根下的 b.ts 在 src/ 之前),不按到达先后
     expect(fileRows().map((r) => r.textContent)).toEqual([expect.stringContaining('b.ts'), expect.stringContaining('a.ts')]);
     expect(matchRows().map((r) => r.textContent)).toEqual(['foo()', 'let foo = 2']);
-    expect(screen.getByRole('status').textContent).toBe('2 个文件中有 2 个结果');
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe('2 个文件中有 2 个结果');
   });
 
   it('未保存修改删掉了命中 → 磁盘上的旧命中不显示', () => {
@@ -109,7 +109,7 @@ describe('已打开编辑器在内存内容上搜索', () => {
     emit({ searchId: id, kind: 'files', files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: [diskMatch(1, 1, 'foo')] }] });
     emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: false });
     expect(screen.queryAllByRole('treeitem')).toHaveLength(0);
-    expect(screen.getByRole('status').textContent).toBe('未找到结果。查看设置中配置的排除项并检查 gitignore 文件');
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe('未找到结果。查看设置中配置的排除项并检查 gitignore 文件');
   });
 
   it('列号 UTF-16、正则 / 大小写 / 全词与 main 同口径', () => {
@@ -136,7 +136,7 @@ describe('已打开编辑器在内存内容上搜索', () => {
       skippedLargeCount: 2,
       skippedLargePaths: ['/w/big.log', '/w/data/huge.json'],
     });
-    expect(screen.getByRole('status').textContent).toBe(
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe(
       '1 个文件中有 1 个结果。已跳过 1 个超过 64 MiB 的文件',
     );
   });
@@ -144,14 +144,14 @@ describe('已打开编辑器在内存内容上搜索', () => {
   it('无结果时文件数上限 / 跳过大文件的提示照样显示(三语单复数)', () => {
     const id = search('foo');
     emit({ searchId: id, kind: 'done', limitHit: false, filesLimitHit: true, skippedLargeCount: 2, skippedLargePaths: [] });
-    expect(screen.getByRole('status').textContent).toBe(
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe(
       '未找到结果。文件过多，只搜索了前 50000 个文件。已跳过 2 个超过 64 MiB 的文件。查看设置中配置的排除项并检查 gitignore 文件',
     );
     act(() => {
       setLocale('en');
     });
     act(() => useSearchStore.setState({ skippedLarge: 1, filesLimitHit: false }));
-    expect(screen.getByRole('status').textContent).toBe(
+    expect(document.querySelector('[data-search-status]')!.textContent).toBe(
       'No results found. Skipped 1 file larger than 64 MiB. Review your settings for configured exclusions and check your gitignore files',
     );
   });

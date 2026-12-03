@@ -53,7 +53,7 @@ async function searchViewOpenInEditor(win: Page, query: string): Promise<void> {
   const input = win.locator('[data-testid=search-panel]').getByRole('textbox', { name: QUERY });
   await expect(input).toBeFocused({ timeout: 10_000 });
   await input.fill(query);
-  await expect(win.locator('[data-testid=search-panel] [role=status]')).toHaveText(/2/, { timeout: 10_000 });
+  await expect(win.locator('[data-testid=search-panel] [data-search-status]')).toHaveText(/2/, { timeout: 10_000 });
   await input.press(OPEN_IN_EDITOR);
   await expect(editorTab(win, new RegExp(`^(搜索：|Search: |검색: )${query}`))).toBeVisible({ timeout: 10_000 });
 }

@@ -109,7 +109,10 @@
      `--md-list-highlight`,强制颜色下改下划线)。虚拟化渲染,`aria-activedescendant` 只指向已挂载行。
    - 键盘:查询框 ⌘↓(Windows / Linux Ctrl+↓,VSCode `search.action.focusNextInputBox`)进入结果树(详情展开时依次经过包含 / 排除框,见 5b;↓ 是翻历史);树内 ↑ / ↓ 移动、Home / End、PageDown / PageUp(先到可视区末 / 首行,再按可视行数翻页,不循环;VSCode `list.focusPageDown/Up`,共用 `src/lib/list-page-nav.ts`)、→ 展开 / 进入首个匹配、← 折叠 / 回到文件行、Enter
      常驻打开当前匹配并聚焦编辑器(VSCode `list.select`)、Space 以预览方式打开、焦点留在结果树(`list.toggleExpand` →
-     `selectElement(retainCurrentFocus)`)(文件行:两者都切换折叠);F4 / ⇧F4(面板内)下一个 / 上一个结果并以预览方式打开(VSCode pinned=false,见 editor-preview-tab)。打开 = `editor.openFile(path, { line, column, length })`
+     `selectElement(retainCurrentFocus)`)(文件行:两者都切换折叠);F4 / ⇧F4(面板内)下一个 / 上一个结果并以预览方式打开(VSCode pinned=false,见 editor-preview-tab),经常驻播报区
+     (`src/lib/announce.ts`)polite 播报该匹配行的读屏名称(VSCode `selectNextMatch` 的 `aria.status(getAriaLabel)`)。匹配行读屏名称
+     =「“{行预览}” at column {列} found {命中文本}」(VSCode `SearchAccessibilityProvider` 的 `searchResultAria`,en 引号按本项目
+     catalog 风格用弯引号,zh / ko 取 VSCode 语言包;不含行号,同 VSCode)。打开 = `editor.openFile(path, { line, column, length })`
      (公共 API,打开失败统一提示):选中匹配范围(列 / 长度为 UTF-16,与 worker 同一单位);Markdown 编辑 / 预览模式同样定位并选中
      (见 `search-open-markdown`)。鼠标(VSCode `ResourceNavigator`):单击匹配行以预览方式打开、定位并选中,**焦点留在结果树**
      (`onPointer` 的 `preserveFocus`,可连续点 / 用方向键继续浏览);双击常驻并聚焦编辑器(`onMouseDblClick`);⌘ / ⌃ / ⌥ 单击
@@ -121,7 +124,11 @@
      Space / → / ← 消费按键但不作用于任何行(不折叠 / 打开屏幕外的第一行、不滚动;VSCode `list.select` / `toggleExpand` /
      `expand` / `collapse` 无焦点项时不做事);↑ / ↓ / Home 聚焦第一行、End 最后一行(VSCode `focusNext` / `focusPrevious`
      无焦点项时从第一项起)。
-   - 状态行(`role=status`,`aria-live=polite`):搜索中「正在搜索…」/「{files} 个文件中有 {results} 个结果」(三语单复数)/
+   - 状态行(静态文本 `data-search-status`,不是 live region —— 流式期间的中间计数不播;VSCode 消息元素同样不是 live region):
+     状态进入结束态(完成 / 取消 / 失败)或非法正则 / 无文件夹时,经常驻播报区播一次当时的状态行文案(完成 / 取消 / 无文件夹 polite,
+     失败 / 非法正则 assertive;VSCode `onSearchComplete` 的 `aria.status`、InputBox 错误消息 `aria.alert`);之后结果被移除等计数变化
+     不播,面板挂载不播。刻意差异:完成时播的是状态行文案(含截断 / 跳过等附加句),不另设 VSCode `ariaSearchResultsStatus`
+     「Search returned N results in M files」;F4 播报写入主窗播报区(搜索视图在 popout 子窗时同搜索编辑器 F4,不改投子窗)。文案:搜索中「正在搜索…」/「{files} 个文件中有 {results} 个结果」(三语单复数)/
      「未找到结果」/ 截断提示「结果过多,只显示了一部分。请缩小搜索范围」/ 文件数上限提示 / 「已跳过 N 个超过 64 MiB 的文件」
      (三语单复数)/ 失败原因(本地化)。文件数上限与跳过大文件的提示在「未找到结果」时同样显示。「未找到结果」只在搜索**结束时**
      就没有结果时显示;结果之后被全部移除(右键移除、编辑到无匹配、文件删除)只显示「0 个文件中有 0 个结果」,不出排除项提示与入口
@@ -193,7 +200,7 @@
      `@id:files.exclude,search.exclude,search.useParentIgnoreFiles,search.useGlobalIgnoreFiles,search.useIgnoreFiles` 打开设置,
      只列出相关项 —— 本项目目前只有「使用忽略文件」);开关关着 → 不提示
      (此时已不受排除表与忽略文件影响 —— 与 VSCode 的刻意差异:VSCode 无论开关都提示)。入口是状态行后的行内链接按钮,
-     提示句在 `role=status` 内一并播报。
+     提示句随状态行文案在搜索结束时一并播报(行内链接不播)。
 9. **未做**:替换 / 全部替换(跨文件写入需确认与可撤销,超出本轮);`.git/info/exclude` 与全局 gitignore;多行正则;搜索编辑器;`search.exclude` 设置(用户自定义排除,目前只有默认表)。
 
 ## 规范文件

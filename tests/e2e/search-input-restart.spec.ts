@@ -12,7 +12,7 @@ import { SETTINGS } from './helpers/settings';
 
 const QUERY = /^(搜索|Search|검색)$/;
 const MATCH_CASE = /^(区分大小写|Match Case|대\/소문자 구분)$/;
-const STATUS = '[data-testid=search-panel] [role=status]';
+const STATUS = '[data-testid=search-panel] [data-search-status]';
 const ONE_RESULT = /(1 个文件中有 1 个结果|1 result in 1 file|파일 1개에서 결과 1개)/;
 const resultsTree = (window: Page) => window.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ });
 
