@@ -143,8 +143,8 @@
      (含「尚未打开文件夹」提示)→ 旧结果与 setRoot 同步作废(下一帧就不显示上一个文件夹的结果,面板没打开时同样作废),按当前
      查询对新根重搜;关闭文件夹 → 提示尚未打开文件夹。还没搜过 → 不搜(见 8)。切到的文件夹有快照(`workspace-snapshot`):
      文件夹之间切换 → 搜索输入按快照恢复(快照省略 = 默认:清空输入与历史),恢复的查询与重搜所用的不同 → 按恢复的查询重搜,
-     恢复为空 → 取消在途搜索并清空结果(输入框与结果一致);从「尚未打开文件夹」打开文件夹 → 不应用快照的搜索输入,保留当前查询
-     并在新根重搜(`workspace-snapshot/in-window-switch.spec.ts`;e2e `search-workspace-switch.spec.ts`)。
+     恢复为空 → 取消在途搜索并清空结果(输入框与结果一致);从「尚未打开文件夹」打开文件夹 → 不应用快照的查询与选项,保留当前查询
+     并在新根重搜,但输入框历史(工作区作用域)仍按快照恢复(省略 = 清空)(`workspace-snapshot/in-window-switch.spec.ts`;e2e `search-workspace-switch.spec.ts`)。
    - 设计系统:design `Input` / `IconButton`,语义 token;亮暗主题、窄宽(输入与开关在窄面板内换行不溢出)。
 5b. **输入框历史与焦点移动**(`search-history-actions.spec.tsx`;VSCode `searchHistoryService` + `HistoryInputBox`、
    `focusNextInputBox` / `focusPreviousInputBox`):查询 / 包含 / 排除各一份历史(复用编辑器查找框的 `FindHistory`:去重、最多

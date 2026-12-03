@@ -804,14 +804,19 @@ export function restoreSearchInput(input: RestorableSearchInput | undefined): vo
     useExcludesAndIgnoreFiles: input.useExcludesAndIgnoreFiles !== false,
     detailsOpen: input.detailsOpen === true,
   });
-  for (const field of ['pattern', 'include', 'exclude'] as const) {
-    const h = searchHistory[field];
-    h.clear();
-    for (const item of input.history?.[field] ?? []) h.add(item);
-  }
+  restoreSearchHistory(input.history);
   // 同一窗口切到有快照的文件夹:换根时已按旧查询重搜(rerunSearch)→ 按恢复的输入重搜 / 取消并清空,结果与输入框一致。
   // 没搜过(重启恢复,status idle)不自动搜,同 rerunSearch。
   if (queryKey() !== before) rerunSearch();
+}
+
+/** 只恢复搜索历史(缺省 = 清空);历史是工作区作用域(VSCode workspace storage)。 */
+export function restoreSearchHistory(history: RestorableSearchInput['history']): void {
+  for (const field of ['pattern', 'include', 'exclude'] as const) {
+    const h = searchHistory[field];
+    h.clear();
+    for (const item of history?.[field] ?? []) h.add(item);
+  }
 }
 
 function queryKey(): string {

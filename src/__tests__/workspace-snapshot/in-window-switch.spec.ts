@@ -237,6 +237,33 @@ describe('切到有快照的文件夹:恢复', () => {
     await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(2));
     expect(useSearchStore.getState()).toMatchObject({ pattern: 'hello', status: 'searching' });
   });
+
+  it('从「无文件夹」打开文件夹 → 搜索历史按该文件夹的快照恢复(快照省略 = 清空),上一个文件夹的历史不带进来', async () => {
+    await init();
+    useSearchStore.getState().recordHistory('pattern', 'from-ws2');
+    useWorkspaceStore.getState().setRoot(null);
+    await flushMicrotasks(5);
+    switchWorkspace.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: { ...ws3NoSearch, search: { pattern: 'fixme', history: { pattern: ['fixme'] } } },
+    }));
+
+    useWorkspaceStore.getState().setRoot('/ws3');
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(useSearchStore.getState().pattern).toBe('todo');
+    expect(searchHistory.pattern.entries()).toEqual(['fixme']);
+
+    // 离开 ws3:快照里的历史是 ws3 的
+    useWorkspaceStore.getState().setRoot(null);
+    const saved = switchWorkspace.mock.calls.at(-1)![0].save!;
+    expect(saved.search?.history).toEqual({ pattern: ['fixme'] });
+
+    switchWorkspace.mockImplementationOnce(async () => ({ ok: true as const, data: ws3NoSearch }));
+    useWorkspaceStore.getState().setRoot('/ws3');
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(2));
+    expect(useSearchStore.getState().pattern).toBe('todo');
+    expect(searchHistory.pattern.entries()).toEqual([]);
+  });
 });
 
 describe('没有快照 / 回复作废:保持原有行为', () => {

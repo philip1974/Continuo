@@ -192,6 +192,24 @@ describe('持久化与重启', () => {
       expect(st().groups.find((g) => g.id === 'editor')!.tabIds).toEqual([A, B, X]);
       expect(groupActiveTabIdOf(st(), 'editor')).toBe(B);
     });
+
+    it('多组:没有 MRU 记录 → 默认 MRU 只按布局内的 tab,布局外追加的 tab 排在 MRU 末尾(关闭活动回到布局里的上一个)', () => {
+      const X = '/other/x.ts';
+      open(X);
+      open(A);
+      open(B);
+      open(C);
+      st().restoreGroups(
+        [
+          { id: 'editor', tabIds: [A, B], activeTabId: B },
+          { id: 'editor:2', tabIds: [C], activeTabId: C },
+        ],
+        'editor',
+      );
+      expect(st().tabMru.get('editor')).toEqual([B, A, X]);
+      st().closeTab(B);
+      expect(groupActiveTabIdOf(st(), 'editor')).toBe(A);
+    });
   });
 
   it('MRU 与默认顺序一致时不写 mruPaths(旧形态不变)', () => {

@@ -1982,7 +1982,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const open = new Set(idsOf(s.tabs));
       const assigned = new Set<string>();
       const seenGroups = new Set<string>();
-      const draft: { id: string; tabIds: string[]; active: string | null }[] = [];
+      const draft: { id: string; tabIds: string[]; inLayout: number; active: string | null }[] = [];
       for (const l of layout) {
         if (seenGroups.has(l.id) || draft.length >= EDITOR_GROUPS_MAX) continue;
         seenGroups.add(l.id);
@@ -1990,7 +1990,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         const tabIds = [...new Set(l.tabIds)].filter((id) => open.has(id));
         for (const id of tabIds) assigned.add(id);
         // 活动只在本组布局内的 tab 里算(MRU 缺省 = 布局顺序),下面追加的布局外 tab 不参与
-        draft.push({ id: l.id, tabIds, active: restoredActiveTabId(tabIds, l.activeTabId, l.mru) });
+        draft.push({ id: l.id, tabIds, inLayout: tabIds.length, active: restoredActiveTabId(tabIds, l.activeTabId, l.mru) });
       }
       let ai = draft.findIndex((g) => g.id === activeGroupId);
       if (ai < 0) ai = draft.findIndex((g) => g.tabIds.length > 0);
@@ -2010,7 +2010,9 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         const g = groups[i]!;
         if (g.tabIds.length === 0) continue;
         const l = layout.find((x) => x.id === g.id);
-        tabMru.set(g.id, l?.mru ?? defaultTabMru(g.tabIds, g.activeTabId));
+        // 默认 MRU 只按布局内的 tab;追加的布局外 tab 排在末尾(同单组:保留的 tab 先于恢复的打开,默认 MRU 里在后)
+        const n = draft[i]!.inLayout;
+        tabMru.set(g.id, l?.mru ?? [...defaultTabMru(g.tabIds.slice(0, n), g.activeTabId), ...defaultTabMru(g.tabIds.slice(n), null)]);
         if (l?.preview !== undefined) previewTabs.set(g.id, l.preview);
         // 固定的 tab 移到组的最左(按记录顺序)
         const sticky = [...new Set(l?.sticky ?? EMPTY_IDS)].filter((id) => g.tabIds.includes(id));

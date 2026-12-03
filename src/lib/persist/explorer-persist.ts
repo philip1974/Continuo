@@ -89,7 +89,7 @@ import { createSaveFailureNotifier } from './save-failure-notify';
 import { readEncodingOf } from '@/panels/Editor/editor-encoding';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
-import { restoreSearchInput, searchInputSnapshot, useSearchStore } from '@/panels/Search/search-store';
+import { restoreSearchHistory, restoreSearchInput, searchInputSnapshot, useSearchStore } from '@/panels/Search/search-store';
 
 const DEBOUNCE_MS = 300;
 const VERSION = 3 as const;
@@ -575,8 +575,8 @@ export function hydrateStores(
  * 窗口段里与工作区相关的同步部分回填 store(启动恢复 / 同一窗口切到有快照的文件夹):Markdown 模式、搜索输入、展开 / 排序、侧栏。
  * 编辑器 tab 另由 restoreEditorTabs 异步恢复。
  * switchedFrom(同一窗口切到有快照的文件夹;缺省 = 启动恢复):快照省略的模式 / 搜索输入是默认值(写出端只写非默认),回到
- * 默认 —— 否则上一个文件夹的搜索词、历史与模式被带进来并写进这个文件夹的快照。从「无文件夹」打开(null)不动搜索输入:
- * 保留用户在无文件夹时输入的查询并在新根重搜(workspace-search 5)。
+ * 默认 —— 否则上一个文件夹的搜索词、历史与模式被带进来并写进这个文件夹的快照。从「无文件夹」打开(null)不动查询与选项:
+ * 保留用户在无文件夹时输入的查询并在新根重搜(workspace-search 5);历史是工作区作用域,仍按快照恢复(省略 = 清空)。
  */
 function hydrateWindowSegment(entry: ExplorerWindowEntry, switchedFrom?: string | null): void {
   // entry.explorer.activePath 故意不再回写 store(打磨 R18:store 已无该字段)。
@@ -585,6 +585,7 @@ function hydrateWindowSegment(entry: ExplorerWindowEntry, switchedFrom?: string 
   const mode = entry.editor?.mode ?? (missingAsDefault ? 'source' : undefined);
   if (mode !== undefined) useEditorStore.setState({ mode });
   if (switchedFrom !== null) restoreSearchInput(entry.search ?? (missingAsDefault ? { pattern: '' } : undefined));
+  else restoreSearchHistory(entry.search?.history);
   // entry.explorer.sort 不再回填(排序是用户设置 explorer.sortOrder)
   useExplorerStore.setState({ expandedPaths: new Set(entry.explorer.expandedPaths) });
   if (entry.layoutUi) {
