@@ -216,6 +216,22 @@ describe('编辑时断点随文本移动(VSCode updateBreakpoints)', () => {
     expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: F, moves: [{ from: 5, to: 7 }] });
   });
 
+  // 用户断点按记录的路径精确匹配(与 gutter 显示 / main moveUserBreakpoints 同一口径):符号链接 tab 里编辑只移动链接拼写的
+  it('符号链接 tab 里编辑:只移动链接拼写的用户断点,真实路径上的不动', () => {
+    const LINK = '/w/link.js';
+    useEditorStore.getState().openTab(createTab(LINK, PROGRAM, F));
+    render(<App />);
+    useDebugStore.setState({
+      userBreakpoints: [
+        { file: F, line: 5 },
+        { file: LINK, line: 6 },
+      ],
+    });
+    type(viewOf('editor'), 0, '\n\n');
+    expect(userLines()).toEqual([5, 8]);
+    expect(h.moveUserBreakpoints).toHaveBeenCalledWith({ file: LINK, moves: [{ from: 6, to: 8 }] });
+  });
+
   it('不能设断点的文件(如 .txt)不移动、不发请求', () => {
     useEditorStore.getState().openTab(createTab('/w/notes.txt', 'a\nb\nc\n'));
     render(<App />);

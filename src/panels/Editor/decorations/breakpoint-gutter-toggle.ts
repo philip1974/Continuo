@@ -9,11 +9,9 @@ import { EditorView, ViewPlugin } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { t } from '@/i18n';
 import { announce } from '@/lib/announce';
-import { useDebugStore } from '@/stores/debug.store';
+import { isUserBreakpointOf, useDebugStore } from '@/stores/debug.store';
 import { liveEditorViewsOf, useEditorStore } from '@/stores/editor.store';
-import { isWindowsRuntime } from '@/lib/path-cross';
 import { canSetBreakpointsIn, DEBUG_USER_BREAKPOINTS_MAX } from '../../../../electron/shared/debug-view-channels';
-import { normalizeSourcePath } from '../../../../electron/shared/normalize-source-path';
 import { findEditorFileTabById } from '../editor-tab-lookup';
 import { breakpointLinesForTab } from './debug-decoration-sync';
 
@@ -32,11 +30,11 @@ export function toggleBreakpointInView(view: EditorView, line: number): void {
   // VSCode debugService addBreakpoints / removeBreakpoints:aria.status「已添加 / 已删除断点，行 N，文件 路径」(发给适配器之前播)。
   // 只播真实改变了用户断点的操作:该行已是用户断点(有会话时请求行被 adapter 校正走、红点在别的行)或已达上限(main 报错)→
   // 新增不改变用户断点,不播(仍发给 main:前者把它重新同步到会话,后者给出错误提示)。
-  // 「已是用户断点」与 main 去重同一口径:只按规范化后的同一路径比较(不认 realPath:符号链接 tab 与真实路径 tab 各记各的)。
-  const file = normalizeSourcePath(tab.filePath, isWindowsRuntime());
+  // 「已是用户断点」与 main 去重、无会话时的红点同一口径:只按规范化后的同一路径比较(isUserBreakpointOf,不认 realPath:
+  // 符号链接 tab 与真实路径 tab 各记各的)。
   const added =
     !present &&
-    !debug.userBreakpoints.some((bp) => bp.line === line && bp.file === file) &&
+    !debug.userBreakpoints.some((bp) => bp.line === line && isUserBreakpointOf(tab.filePath, bp.file)) &&
     debug.userBreakpoints.length < DEBUG_USER_BREAKPOINTS_MAX;
   if (present || added) {
     announce(t(present ? 'panels.debug.breakpoint.removed' : 'panels.debug.breakpoint.added', { line, file: tab.filePath }), {

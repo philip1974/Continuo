@@ -272,6 +272,19 @@ describe('窗口级用户断点(编辑器 gutter)', () => {
     expect(commands).not.toContain('configurationDone');
   });
 
+  // 用户断点按记录的路径(规范化后)精确匹配,不解析符号链接(VSCode 断点按 URI 精确匹配);编辑器 gutter 显示 / 点击同一口径。
+  it('符号链接拼写与真实路径的用户断点各记各的:按链接拼写删除不动真实路径的,新增与之并存', async () => {
+    const { service } = setup(async (p) => (p === '/repo/link.js' ? '/repo/app.js' : p));
+    await service.setUserBreakpoint(7, { file: '/repo/app.js', line: 2, enabled: true });
+    await service.setUserBreakpoint(7, { file: '/repo/link.js', line: 2, enabled: false });
+    expect(service.userBreakpointSnapshot(7)).toEqual([{ file: '/repo/app.js', line: 2 }]);
+    await service.setUserBreakpoint(7, { file: '/repo/sub/../link.js', line: 2, enabled: true });
+    expect(service.userBreakpointSnapshot(7)).toEqual([
+      { file: '/repo/app.js', line: 2 },
+      { file: '/repo/link.js', line: 2 },
+    ]);
+  });
+
   it('别的窗口的用户断点不下发给本窗口的会话', async () => {
     const { service, launch } = setup();
     await service.setUserBreakpoint(9, { file: '/repo/app.js', line: 3, enabled: true });

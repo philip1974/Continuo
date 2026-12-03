@@ -36,7 +36,11 @@
   - 断点记为**窗口级用户断点**(VSCode 断点不属于某个会话):main 存在内存里(关窗清掉),推 `user-breakpoints-changed`
     (完整列表)给本窗口;subscribe 快照带 `userBreakpoints`。新会话 launch 时在程序起跑前下发;已有会话时同步到本窗口全部
     存活会话(含 agent 启动的),单个会话失败不影响其它。
-  - 红点:有会话时显示各会话的断点(adapter 校正后的行),没有会话时显示用户断点。
+  - 红点:有会话时显示各会话的断点(adapter 校正后的行),没有会话时显示用户断点。用户断点只显示在记录路径(规范化后)完全
+    相同的 tab 上(`isUserBreakpointOf`,与点击判断、main 增删 / 随编辑移动同一口径;VSCode 断点按 URI 精确匹配,不解析符号链接):
+    符号链接 tab 不显示真实路径上的用户断点,点该行是新增;编辑符号链接 tab 只移动链接拼写的用户断点(第 183 轮;此前按 realPath
+    显示,点它播「已删除」而 main 什么也不删)。会话断点按真实文件分组(js-debug 按真实路径匹配脚本),filePath / realPath 任一
+    命中都显示,点它删除整组里该行的会话断点;另一拼写记下的用户断点不随之删除,下次 launch 仍下发(刻意保留:两种拼写各记各的)。
 - 新增 renderer IPC(`debug:control` / `debug:setUserBreakpoint` / `debug:evaluate`)都经 safe-handle + zod 校验,
   只作用于发送方窗口拥有的会话(别的窗口的会话与不存在的同一 `DEBUG_SESSION_NOT_FOUND`);用户在自己的窗口操作,不经 agent
   授权弹窗。

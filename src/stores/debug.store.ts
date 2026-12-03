@@ -17,6 +17,8 @@ import {
   type DebugVariable,
   type DebugViewEvent,
 } from '../../electron/shared/debug-view-channels';
+import { normalizeSourcePath } from '../../electron/shared/normalize-source-path';
+import { isWindowsRuntime } from '@/lib/path-cross';
 import { createLatestGuard } from '@/lib/latest-wins';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { notify } from '@/notifications/notify';
@@ -114,7 +116,8 @@ type DebugState = {
   /** 编辑器 gutter:设置 / 删除 file 第 line 行的断点(窗口级用户断点 + 同步到本窗口会话);失败提示,不抛。 */
   setBreakpointAt: (file: string, line: number, enabled: boolean) => Promise<void>;
   /**
-   * 编辑器里的编辑让 file 的断点随文本移动(moves:旧行 → 新行;matches:断点路径是否指这个文件)。用户断点与各会话的断点
+   * 编辑器里的编辑让 file 的断点随文本移动(moves:旧行 → 新行;matches:会话断点路径是否指这个文件;用户断点只认记在 file
+   * 上的,见 isUserBreakpointOf)。用户断点与各会话的断点
    * 就地改行(落到同一行的去重),并告知 main(见 DebugService.moveUserBreakpoints);失败提示,不抛。
    */
   moveBreakpointLines: (file: string, matches: (path: string) => boolean, moves: ReadonlyMap<number, number>) => void;
@@ -264,6 +267,14 @@ function asOutputEntries(value: unknown): DebugOutputEntry[] {
         ? [{ seq: raw.seq, category: raw.category.slice(0, 64), output: raw.output.slice(0, DEBUG_OUTPUT_TEXT_MAX) }]
         : [];
     });
+}
+
+/**
+ * 用户断点是否记在这个打开路径上:与 main(DebugService 用户断点的去重 / 删除 / 移动)同一口径 —— 规范化后的路径完全相同,
+ * 不认 realPath(符号链接拼写与真实路径各记各的;VSCode 断点按 URI 精确匹配,不解析符号链接)。gutter 显示、点击、随编辑移动共用。
+ */
+export function isUserBreakpointOf(filePath: string, breakpointFile: string): boolean {
+  return breakpointFile === normalizeSourcePath(filePath, isWindowsRuntime());
 }
 
 function asUserBreakpoints(value: unknown): DebugUserBreakpoint[] {
@@ -736,11 +747,14 @@ export const useDebugStore = create<DebugState>((set, get) => ({
 
   moveBreakpointLines: (file, matches, moves) => {
     if (moves.size === 0) return;
-    const move = <T extends { readonly file: string; readonly line: number }>(list: readonly T[]): readonly T[] => {
-      if (!list.some((bp) => matches(bp.file) && moves.has(bp.line))) return list;
+    const move = <T extends { readonly file: string; readonly line: number }>(
+      list: readonly T[],
+      inFile: (path: string) => boolean,
+    ): readonly T[] => {
+      if (!list.some((bp) => inFile(bp.file) && moves.has(bp.line))) return list;
       return dedupeBreakpointLines(
         list.map((bp) => {
-          const to = matches(bp.file) ? moves.get(bp.line) : undefined;
+          const to = inFile(bp.file) ? moves.get(bp.line) : undefined;
           return to === undefined ? bp : { ...bp, line: to };
         }),
       );
@@ -748,12 +762,14 @@ export const useDebugStore = create<DebugState>((set, get) => ({
     set((state) => {
       let sessions: Map<string, DebugSessionShadow> | null = null;
       for (const [id, session] of state.sessions) {
-        const breakpoints = move(session.breakpoints);
+        const breakpoints = move(session.breakpoints, matches);
         if (breakpoints === session.breakpoints) continue;
         sessions ??= new Map(state.sessions);
         sessions.set(id, { ...session, breakpoints });
       }
-      return { userBreakpoints: move(state.userBreakpoints), ...(sessions ? { sessions } : {}) };
+      // 用户断点与 main moveUserBreakpoints 同一口径(只按记录的路径);会话断点按 matches(会话按真实文件分组)
+      const userBreakpoints = move(state.userBreakpoints, (path) => isUserBreakpointOf(file, path));
+      return { userBreakpoints, ...(sessions ? { sessions } : {}) };
     });
     const generation = breakpointMoves.generation;
     breakpointMoves.pending += 1;

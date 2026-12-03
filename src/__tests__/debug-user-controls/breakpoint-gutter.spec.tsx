@@ -151,6 +151,39 @@ describe('断点 gutter 切换', () => {
     expect(spoken()).toEqual(['Added breakpoint, line 2, file /repo/link.js', 'Added breakpoint, line 2, file /repo/app.js']);
   });
 
+  // 无会话:用户断点只显示在路径(规范化后)完全相同的 tab 上,与点击判断、main 增删同一口径(VSCode 断点按 URI 精确匹配,
+  // 不解析符号链接)。此前符号链接 tab 按 realPath 显示真实路径的用户断点,点它播「已删除」而 main 什么也不删。
+  it('无会话:符号链接 tab 不显示真实路径上的用户断点;点该行是新增(播「已添加」),再点删除自己的(播「已删除」)', () => {
+    setLocale('en');
+    prepareAnnouncer(document);
+    const spoken = () =>
+      [...document.querySelectorAll('[data-live-announcer] [aria-live="polite"] > *')].map((el) => el.textContent ?? '');
+    stopSync = startDebugDecorationSync();
+    const link = createView('/repo/link.js', '/repo/app.js');
+    const real = createView('/repo/app.js');
+    useDebugStore.setState({ userBreakpoints: [{ file: '/repo/app.js', line: 2 }] });
+    expect(markers(real)).toBe(1);
+    expect(markers(link)).toBe(0);
+    toggleBreakpointInView(link, 2);
+    expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/repo/link.js', line: 2, enabled: true });
+    // main 新增 {link.js,2}:两个 tab 各显示自己的
+    useDebugStore.setState({
+      userBreakpoints: [
+        { file: '/repo/app.js', line: 2 },
+        { file: '/repo/link.js', line: 2 },
+      ],
+    });
+    expect(markers(link)).toBe(1);
+    expect(markers(real)).toBe(1);
+    toggleBreakpointInView(link, 2);
+    expect(h.setUserBreakpoint).toHaveBeenLastCalledWith({ file: '/repo/link.js', line: 2, enabled: false });
+    // main 只删 {link.js,2}:真实路径 tab 的红点仍在,符号链接 tab 的没了
+    useDebugStore.setState({ userBreakpoints: [{ file: '/repo/app.js', line: 2 }] });
+    expect(markers(link)).toBe(0);
+    expect(markers(real)).toBe(1);
+    expect(spoken()).toEqual(['Added breakpoint, line 2, file /repo/link.js', 'Removed breakpoint, line 2, file /repo/link.js']);
+  });
+
   it('有会话:红点显示会话断点(校正后的行),用户断点不重复显示;点校正后的行 → 删除', () => {
     stopSync = startDebugDecorationSync();
     const view = createView('/repo/app.js');
