@@ -121,6 +121,19 @@ describe('状态栏光标位置项', () => {
     expect(item(container)?.textContent).toBe('Ln 1, Col 3');
   });
 
+  it('外部只改行尾(另一组更改行尾序列 / 磁盘重载)→ 已选字符数按新行尾重算(VSCode 激活编辑器时 updateStatusBar 无条件重算)', () => {
+    const lf = 'ab\ncd\n';
+    useEditorStore.getState().openTab(createTab(path, lf));
+    const editor = render(<CodeEditor tabId={path} value={lf} fileName="a.ts" />);
+    const view = liveEditorViewOf(path, useEditorStore.getState().activeGroupId)!;
+    const { container } = render(<StatusBar />);
+    act(() => view.dispatch({ selection: { anchor: 0, head: 5 } })); // ab\ncd:LF 计 5
+    expect(item(container)?.textContent).toBe('Ln 2, Col 3 (5 selected)');
+    // 行内容不变、只换成 CRLF:视图不重新派发事务,但换行按新行尾计 2 → 6
+    editor.rerender(<CodeEditor tabId={path} value={'ab\r\ncd\r\n'} fileName="a.ts" />);
+    expect(item(container)?.textContent).toBe('Ln 2, Col 3 (6 selected)');
+  });
+
   it('点击 → 转到行/列(workbench.action.gotoLine);悬浮提示「Go to Line/Column」', () => {
     mountEditor();
     const fn = vi.fn();

@@ -868,6 +868,8 @@ export function CodeEditor({
       lastSyncedValueRef.current = value; // 实际相等但 ref 滞后:对齐,后续回声免 toString
       // 行尾已统一(如更改行尾序列直接改了内容):之后撤销不再回到混合原文
       if (view.state.field(mixedLineEndingSource, false)) view.dispatch({ effects: setMixedLineEndingSource.of(null) });
+      // 只换了行尾(别的组更改行尾序列 / 重载):没有事务,状态栏「已选择 N」按新行尾重算(CRLF 换行算 2;VSCode 激活编辑器即 updateStatusBar)
+      setEditorSelectionStatus(tabId, groupId, selectionStatusOf(view.state, eolRef.current.length));
       return;
     }
     const store = useEditorStore.getState();

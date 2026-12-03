@@ -12,7 +12,9 @@ import { focusAdjacentPart } from '@/shell/focus-parts';
 import { setDockApi } from '@/shell/dock/dock-api-ref';
 import { StatusBar } from '@/shell/StatusBar';
 import { IconSidebar } from '@/shell/IconSidebar';
-import { handleRovingKeyDown, useRovingTabStops } from '@/lib/roving-toolbar';
+import { handleRovingKeyDown, rovingItems, useRovingTabStops } from '@/lib/roving-toolbar';
+import { useEditorStore } from '@/stores/editor.store';
+import { coApp } from '@/plugins/co-app';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
@@ -21,7 +23,9 @@ import { useWorkspaceTrustStore } from '@/stores/workspace-trust.store';
 import { useAgentAuthStore } from '@/stores/agent-auth.store';
 
 const el = (x: string) => document.querySelector<HTMLElement>(`[data-x="${x}"]`)!;
-const stops = (root: Element) => [...root.querySelectorAll('button')].filter((b) => b.getAttribute('tabindex') !== '-1');
+/** 区域里的项:按钮与 role=button(状态栏工作区名 / 文件名 / 统计等无动作项同 VSCode 也是 role=button)。 */
+const itemsOf = (root: Element) => [...root.querySelectorAll<HTMLElement>('button, [role="button"]')];
+const stops = (root: Element) => itemsOf(root).filter((b) => b.getAttribute('tabindex') !== '-1');
 
 /** 活动面板内容里一个可编辑区(F6 / Esc 的 dock 落点经 dock api 取)。 */
 function fakeDock(element: HTMLElement) {
@@ -86,7 +90,7 @@ describe('F6 / ⇧F6 含活动栏', () => {
 
 describe('状态栏键盘(真实 StatusBar)', () => {
   function mount() {
-    // 侧栏隐藏 → 状态栏多一个「显示侧栏」按钮:共 2 项(侧栏已隐藏 / 复制 MCP 配置)
+    // 侧栏隐藏 → 状态栏多一个「显示侧栏」按钮:共 3 项(工作区名 / 侧栏已隐藏 / 复制 MCP 配置)
     useLayoutUiStore.setState({ sidebarOpen: false });
     // 真实 dockview 挂在 dock 区域里,活动面板内容是一个 textarea(Esc 的落点)
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -105,27 +109,67 @@ describe('状态栏键盘(真实 StatusBar)', () => {
     setDockApi(dock.api);
     const { container } = render(<StatusBar />);
     const footer = container.querySelector<HTMLElement>('[data-workbench-part="statusbar"]')!;
-    return { footer, items: [...footer.querySelectorAll('button')], editor };
+    return { footer, items: itemsOf(footer), editor };
   }
 
   it('整栏一个 Tab 停靠点;←/→(及 ↑/↓)在项之间移动并循环,Home / End 到首 / 末;停靠点跟随焦点', () => {
     const { footer, items } = mount();
-    expect(items.length).toBe(2);
+    expect(items.length).toBe(3);
     expect(stops(footer)).toEqual([items[0]]);
     items[0]!.focus();
     fireEvent.keyDown(items[0]!, { key: 'ArrowRight' });
     expect(document.activeElement).toBe(items[1]);
     expect(stops(footer)).toEqual([items[1]]);
     fireEvent.keyDown(items[1]!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2]!, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0]!, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2]!, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(items[1]);
-    fireEvent.keyDown(items[1]!, { key: 'ArrowUp' });
+    fireEvent.keyDown(items[1]!, { key: 'End' });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2]!, { key: 'Home' });
     expect(document.activeElement).toBe(items[0]);
-    fireEvent.keyDown(items[0]!, { key: 'End' });
-    expect(document.activeElement).toBe(items[1]);
-    fireEvent.keyDown(items[1]!, { key: 'Home' });
-    expect(document.activeElement).toBe(items[0]);
+  });
+
+  it('无动作的文字项(工作区名 / 文件名 / 统计 / 纯文字插件项)同 VSCode 是 role=button、在 roving 里,名称含其文字;Enter / Space 无动作', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    useLayoutUiStore.setState({ sidebarOpen: true });
+    useEditorStore.setState({
+      tabs: [{ id: '/w/x.md', filePath: '/w/x.md', content: 'a b\nc', originalContent: 'a', dirty: true }],
+      activeTabId: '/w/x.md',
+    });
+    const disposeLeft = coApp.statusBar.register({ id: 'p.l', side: 'left', render: () => 'PLUGIN_TEXT' });
+    const disposeRight = coApp.statusBar.register({ id: 'p.r', side: 'right', render: () => <button type="button">PLUGIN_BTN</button> });
+    try {
+      const { container } = render(<StatusBar />);
+      const footer = container.querySelector<HTMLElement>('[data-workbench-part="statusbar"]')!;
+      const names = rovingItems(footer).map((x) => x.textContent);
+      // 工作区名、纯文字插件项、插件自带按钮(外层不再套 role=button)、复制 MCP、文件名(含未保存)、统计
+      expect(names).toEqual(
+        expect.arrayContaining(['w', 'PLUGIN_TEXT', 'PLUGIN_BTN', expect.stringMatching(/^x\.md/), expect.stringMatching(/^2 lines/)]),
+      );
+      expect(footer.querySelectorAll('[role="button"] button')).toHaveLength(0);
+      for (const text of ['w', 'PLUGIN_TEXT']) {
+        const x = rovingItems(footer).find((i) => i.textContent === text)!;
+        expect(x.getAttribute('role')).toBe('button');
+        expect(x.hasAttribute('data-disabled')).toBe(true);
+      }
+      const ws = rovingItems(footer)[0]!;
+      expect(ws.textContent).toBe('w');
+      ws.focus();
+      fireEvent.keyDown(ws, { key: 'ArrowRight' });
+      expect(document.activeElement?.textContent).toBe('PLUGIN_TEXT');
+      fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+      fireEvent.keyDown(document.activeElement!, { key: ' ' });
+      expect(document.activeElement?.textContent).toBe('PLUGIN_TEXT');
+    } finally {
+      disposeLeft.dispose();
+      disposeRight.dispose();
+      useEditorStore.setState({ tabs: [], activeTabId: null });
+    }
   });
 
   it('带修饰键的方向键不处理(留给全局快捷键)', () => {
@@ -148,7 +192,7 @@ describe('状态栏键盘(真实 StatusBar)', () => {
     expect(stops(footer).length).toBe(1);
     // 再隐藏:多出「侧栏已隐藏」按钮,仍只有一个停靠点
     await act(async () => useLayoutUiStore.setState({ sidebarOpen: false }));
-    expect(footer.querySelectorAll('button').length).toBe(2);
+    expect(itemsOf(footer).length).toBe(3);
     expect(stops(footer).length).toBe(1);
   });
 

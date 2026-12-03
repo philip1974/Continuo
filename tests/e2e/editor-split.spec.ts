@@ -51,6 +51,7 @@ function workspace(): string {
   writeFileSync(path.join(ws, 'a.ts'), 'export const a = 1;\n');
   writeFileSync(path.join(ws, 'b.ts'), 'export const b = 2;\n');
   writeFileSync(path.join(ws, 'README.md'), '# Title\n\nbody\n');
+  writeFileSync(path.join(ws, 'eol.ts'), 'ab\ncd\n');
   seedExplorerJson(ud, { root: ws });
   return ud;
 }
@@ -102,6 +103,35 @@ test('⌘\\ 拆分:两组显示同一文件,一处编辑另一处同步;⌘1 / �
   await expect(groups(win)).toHaveCount(1, { timeout: 10_000 });
   expect(await tabTitles(group(win, 0))).toEqual(['a.ts']);
   await expect(group(win, 0).locator('.cm-content')).toContainText('// typed in group 2');
+});
+
+// 第一百九十三轮 B 组 #1:两组看同一文件,组 2 有选区;组 1 更改行尾序列后切回组 2,状态栏「已选择 N」按新行尾重算(CRLF 换行算 2;
+// VSCode 激活编辑器即 updateStatusBar)。此前组 2 只差行尾、不派发事务,仍显示旧数。BDD: src/__tests__/statusbar-editor-selection/
+test('两组同一文件:组 1 改 CRLF 后回到组 2,「已选择 N」按 CRLF 计', async () => {
+  test.setTimeout(60_000);
+  const win = await launch(workspace());
+  const footer = win.locator('footer');
+  const selection = footer.locator('[data-statusbar-selection]');
+  const selected = (n: number) => new RegExp(`(\\(${n} selected\\)|已选择${n}|\\(${n} 선택됨\\))`);
+  await openTreeItem(win, /^eol\.ts$/);
+  const cm = group(win, 0).locator('.cm-content');
+  await expect(cm).toContainText('cd', { timeout: 10_000 });
+  await cm.click();
+  await win.keyboard.press('ControlOrMeta+Backslash');
+  await expect(groups(win)).toHaveCount(2, { timeout: 10_000 });
+  await expect.poll(() => focusedGroupIndex(win)).toBe(1);
+  await win.keyboard.press('ControlOrMeta+a');
+  await expect(selection).toHaveText(selected(6));
+  // 组 1 改成 CRLF
+  await win.keyboard.press('ControlOrMeta+1');
+  await expect.poll(() => focusedGroupIndex(win)).toBe(0);
+  await footer.locator('[data-statusbar-eol]').click();
+  await win.locator('.wm-modal-content [data-encoding-pick="CRLF"]').click();
+  await expect(footer.locator('[data-statusbar-eol]')).toHaveText('CRLF');
+  // 回到组 2:选区仍是全文,换行按 CRLF 计 → 8
+  await win.keyboard.press('ControlOrMeta+2');
+  await expect.poll(() => focusedGroupIndex(win)).toBe(1);
+  await expect(selection).toHaveText(selected(8));
 });
 
 // 第八十九轮审计 B 组 #2:同一文件两组,撤销 / 重做按组独立 —— 另一组同步来的修改不进本组撤销栈,本组 ⌘Z 只撤本组的输入,

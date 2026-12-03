@@ -70,6 +70,9 @@
   --md-scrollbar-slider-hover: rgba(100, 100, 100, 0.7);
   --md-scrollbar-slider-active: rgba(0, 0, 0, 0.6);
 
+  /* 状态栏 prominent 项底色(受限模式;VSCode statusBarItem.prominentBackground,light_modern.json 同值;悬停仍用 hover) */
+  --md-statusbar-prominent: #6e768166;
+
   /* 代码语法高亮(CodeEditor 的 HighlightStyle 只引用 var(--md-syntax-*),一套高亮两主题通用)。
    * 亮色:Atom One Light 同色相加深到对 --md-surface ≥ 4.5(原 One Light 注释 #a0a1a7 2.51 / 字符串 #50a14f 3.13 /
    * 类型 #c18401 3.12 / 属性 #e45649 3.58),对 surface 依次:keyword 5.97 / name 5.36 / function 5.52 /
@@ -169,6 +172,9 @@
   --md-scrollbar-slider-hover: rgba(100, 100, 100, 0.7);
   --md-scrollbar-slider-active: rgba(191, 191, 191, 0.4);
 
+  /* 状态栏 prominent 项底色(dark_modern.json statusBarItem.prominentBackground) */
+  --md-statusbar-prominent: #6e768166;
+
   /* 代码语法高亮:oneDark 原值(@codemirror/theme-one-dark),对 --md-surface #11131b 均 ≥ 5.1。
    * 注释 / 链接例外:oneDark #7d8799 在当前行(state-hover)上 4.32、执行行上 2.88,同色相提亮到 #939cad:
    * surface 6.71 / 当前行 5.66 / 执行行 5.23 / 选区 4.66。 */
@@ -254,6 +260,9 @@
   --md-scrollbar-slider-hover: rgba(111, 195, 223, 0.8);
   --md-scrollbar-slider-active: #6fc3df;
 
+  /* 状态栏 prominent 项底色:hc_black.json 不覆盖,取注册默认 Color.black.transparent(0.5) */
+  --md-statusbar-prominent: rgba(0, 0, 0, 0.5);
+
   /* 语法色:hc_black.json 同色相(keyword #569cd6 / comment #7ca668 / string #ce9178 / heading #6796e6 / invalid #f44747
    * 提亮到对选区 / 执行行底 ≥ 7,其余原值)。链接 textLink.foreground hcDark #21a6ff 提亮。 */
   --md-syntax-keyword: #7cb7ec;
@@ -321,6 +330,9 @@
   --md-scrollbar-slider: rgba(15, 74, 133, 0.4);
   --md-scrollbar-slider-hover: rgba(15, 74, 133, 0.8);
   --md-scrollbar-slider-active: #0f4a85;
+
+  /* 状态栏 prominent 项底色:hc_light.json 不覆盖,取注册默认 Color.black.transparent(0.5) */
+  --md-statusbar-prominent: rgba(0, 0, 0, 0.5);
 
   /* 语法色:hc_light.json(string / keyword / heading / link 同为 #0F4A85,VSCode 原样;function #5e2cbc / constant #096d48 /
    * type #185e73 / comment #515151 / invalid #b5200d 加深到对悬停 / 选区底 ≥ 7) */
@@ -409,6 +421,8 @@
   --color-git-ignored: var(--md-git-ignored);
   /* 键盘焦点轮廓 outline-focus-ring(design 控件焦点环同色 --md-focus-ring),供非 design 控件的可聚焦行使用。 */
   --color-focus-ring: var(--md-focus-ring);
+  /* 状态栏 prominent 项底色 bg-statusbar-prominent(受限模式项) */
+  --color-statusbar-prominent: var(--md-statusbar-prominent);
 
   /* 浮层阴影:shadow-popover(design Modal 同款 --wm-shadow-popover,light/dark 各有取值),
    * 替代手写弹出菜单上的 shadow-lg shadow-black/40。 */

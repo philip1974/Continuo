@@ -103,7 +103,8 @@ test('F6 到状态栏按钮:焦点环是 focus-ring 蓝(VSCode focusBorder),不�
   await expect(window.locator('.cm-content')).toBeFocused({ timeout: 10_000 });
 
   await window.keyboard.press('F6');
-  const focused = window.locator('footer[data-workbench-part="statusbar"] button:focus');
+  // 第一个停靠点可能是无动作的 role=button 文字项(工作区名;同 VSCode 在 roving 里)
+  const focused = window.locator('footer[data-workbench-part="statusbar"] :is(button, [role="button"]):focus');
   await expect(focused).toHaveCount(1);
   // 按钮带 transition-colors(含 outline-color),轮询到过渡结束。
   await expect

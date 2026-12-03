@@ -159,6 +159,8 @@ test('打开新文件夹 → 不信任:受限模式、不跑 git → 管理里�
   expect(first!.message).toMatch(TRUST_MESSAGE);
   expect(first!.checkboxLabel).toContain(path.basename(base));
   await expect(restrictedItem(win)).toBeVisible({ timeout: 10_000 });
+  // prominent 底色(VSCode statusBarItem.prominentBackground;Continuo 默认暗色 = dark_modern #6E768166)
+  expect(await restrictedItem(win).evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(110, 118, 129, 0.4)');
 
   // 受限模式:触发刷新来源(文件变化 / 获焦)后仍无装饰、探针零调用
   await expect(row(win, 'new.ts')).toBeVisible({ timeout: 10_000 });

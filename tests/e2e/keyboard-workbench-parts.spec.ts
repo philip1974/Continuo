@@ -12,6 +12,9 @@ async function realFocus(window: Page): Promise<void> {
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
 }
 
+/** 状态栏项:按钮与无动作的 role=button 文字项(工作区名 / 文件名 / 统计等,同 VSCode 都在 roving 里)。 */
+const STATUS_ITEM = 'button, [role="button"]';
+
 const inPart = (window: Page, part: string) =>
   window.evaluate((p) => Boolean(document.activeElement?.closest(`[data-workbench-part="${p}"]`)), part);
 
@@ -67,8 +70,8 @@ test('状态栏:←/→ / Home / End 在项间移动(循环),整栏一个 Tab �
   await openATs(window);
   const footer = window.locator('footer[data-workbench-part="statusbar"]');
   const index = () =>
-    footer.evaluate((el) => [...el.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement));
-  const count = await footer.locator('button').count();
+    footer.evaluate((el, sel) => [...el.querySelectorAll<HTMLElement>(sel)].indexOf(document.activeElement as HTMLElement), STATUS_ITEM);
+  const count = await footer.locator(STATUS_ITEM).count();
   expect(count).toBeGreaterThan(1);
   await window.keyboard.press('F6');
   await expect.poll(() => inPart(window, 'statusbar')).toBe(true);
@@ -83,7 +86,7 @@ test('状态栏:←/→ / Home / End 在项间移动(循环),整栏一个 Tab �
   expect(await index()).toBe(0);
   await window.keyboard.press('End');
   expect(await index()).toBe(count - 1);
-  expect(await footer.locator('button[tabindex="0"]').count()).toBe(1);
+  expect(await footer.locator('[tabindex="0"]').count()).toBe(1);
   await window.keyboard.press('Escape');
   await expect(window.locator('.cm-content')).toBeFocused();
 });
@@ -197,17 +200,19 @@ test('窄窗口(460px):停靠点所在项被容器查询隐藏后 F6 仍进状�
   await openATs(window);
   const footer = window.locator('footer[data-workbench-part="statusbar"]');
   const state = () =>
-    footer.evaluate((el) => {
-      const visible = [...el.querySelectorAll('button')].filter((b) => b.checkVisibility());
+    footer.evaluate((el, sel) => {
+      const visible = [...el.querySelectorAll<HTMLElement>(sel)].filter((b) => b.checkVisibility());
       return {
-        index: visible.indexOf(document.activeElement as HTMLButtonElement),
+        index: visible.indexOf(document.activeElement as HTMLElement),
         count: visible.length,
-        stops: [...el.querySelectorAll('button[tabindex="0"]')].length,
+        stops: [...el.querySelectorAll('[tabindex="0"]')].length,
       };
-    });
+    }, STATUS_ITEM);
   // 宽窗口:停靠点移到编码项(窄窗口下会被隐藏),Esc 回编辑器
-  const encoding = await footer.evaluate((el) =>
-    [...el.querySelectorAll('button')].findIndex((b) => b.hasAttribute('data-statusbar-encoding')),
+  const encoding = await footer.evaluate(
+    (el, sel) =>
+      [...el.querySelectorAll<HTMLElement>(sel)].filter((b) => b.checkVisibility()).findIndex((b) => b.hasAttribute('data-statusbar-encoding')),
+    STATUS_ITEM,
   );
   expect(encoding).toBeGreaterThan(0);
   await window.keyboard.press('F6');

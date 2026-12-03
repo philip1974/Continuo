@@ -93,6 +93,9 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
   停靠点、方向键可移动(此前按 `visible` 重挂,精简状态栏出现时 `visible` 不变 → 每项都是独立 Tab 停靠点、方向键无效)
 - 状态栏:←/↑ 上一项、→/↓ 下一项(循环),Home / End 首 / 末(VSCode `workbench.statusBar.focusPrevious` / `focusNext` / `focusFirst` /
   `focusLast`);Esc 把焦点还给活动编辑器(`workbench.statusBar.clearFocus`)
+- 状态栏无动作的文字项(工作区名 /「未打开文件夹」、文件名、行 / 词 / 字符统计、渲染为纯文字的插件项;同分支项)照 VSCode
+  `statusbarItem`(每项 `role=button`、`tabIndex=-1` 由 ActionBar 管理,无命令的也是)为 `role=button` + `data-disabled`,在 roving 里,
+  名称取其文字,Enter / Space 无动作。插件项渲染出元素(可能自带按钮)时外层不套 `role=button`,免得交互元素嵌套
 - 活动栏(VSCode 纵向 ActionBar):↑ / ↓ 循环、Home / End;←/→ 不动
 - 带修饰键的方向键不处理;经 portal 冒泡上来的按键(区域里打开的弹窗)不移动焦点
 - 只认有布局盒的项(VSCode 状态栏只把可见项放进 ActionBar):窄窗口下容器查询隐藏的状态栏项(`@max-lg:hidden` / `@max-md:hidden`)

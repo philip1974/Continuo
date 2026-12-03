@@ -49,6 +49,9 @@
 
 - 状态栏左侧最前「受限模式」(盾牌图标;tooltip「在受限模式下运行 … 某些功能被禁用，因为此文件夹不受信任：」+ 被禁用功能列表),
   点击打开管理;信任后即时消失。状态未知 / 推送针对别的根 → 不显示。不做横幅(VSCode banner 与状态栏项重复,极简只做状态栏)。
+  底色 prominent(VSCode `kind: 'prominent'` → `statusBarItem.prominentBackground`):`--md-statusbar-prominent`,亮 / 暗取 Modern 主题
+  `#6E768166`,高对比两套取注册默认黑 50%(hc_black / hc_light.json 不覆盖;HC 浅色下为灰底,同 VSCode);悬停仍是普通悬停底色
+  (`prominentHoverBackground` 默认 = `statusBarItem.hoverBackground`)
 - 命令面板「工作区: 管理工作区信任」(`workbench.trust.manage`)打开 design Modal:当前文件夹(你信任此文件夹 / 你处于受限模式下)、
   被禁用功能;未受信任 →「信任」(请 main 弹同一原生对话框,由用户决定);只因本文件夹条目受信任 →「不信任」(移除该条目);
   经上级受信任 → 说明「此文件夹通过以下受信任文件夹中的加粗条目得到信任。」(VSCode `canSetWorkspaceTrust`);已信任文件夹列表

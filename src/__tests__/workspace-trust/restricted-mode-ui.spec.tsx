@@ -3,6 +3,8 @@
 // 原生对话框、不信任 / 删除只收紧)、命令面板命令、授权弹窗提示、git 装饰随信任变化即时刷新。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { WorkspaceTrustInfo, WorkspaceTrustState } from '../../../electron/shared/workspace-trust';
 
 const h = vi.hoisted(() => ({
@@ -83,6 +85,22 @@ describe('状态栏「受限模式」项', () => {
     expect(item.querySelector('svg')).not.toBeNull();
     push({ root: ROOT, trusted: true });
     expect(screen.queryByText(zh['workspace_trust.status.text'])).toBeNull();
+  });
+
+  it('prominent 底色(VSCode kind:prominent → statusBarItem.prominentBackground:Modern 主题 #6E768166,HC 默认黑 50%),悬停仍用 hoverBackground', () => {
+    render(<RestrictedModeStatusItem className="hover:bg-hover" />);
+    push({ root: ROOT, trusted: false });
+    const item = screen.getByRole('button', { name: new RegExp(zh['workspace_trust.status.text']) });
+    expect(item.className.split(/\s+/)).toContain('bg-statusbar-prominent');
+    expect(item.className.split(/\s+/)).toContain('hover:bg-hover');
+    const css = readFileSync(resolve(__dirname, '../../styles/theme.css'), 'utf-8');
+    const slot = (sel: string) =>
+      css.match(new RegExp(`(?:^|\\n)${sel.replace('.', '\\.')}\\s*\\{[^}]*?--md-statusbar-prominent:\\s*([^;]+);`))?.[1]?.trim();
+    expect(slot(':root')).toBe('#6e768166');
+    expect(slot('.dark')).toBe('#6e768166');
+    expect(slot('.hc-black')).toBe('rgba(0, 0, 0, 0.5)');
+    expect(slot('.hc-light')).toBe('rgba(0, 0, 0, 0.5)');
+    expect(css).toMatch(/--color-statusbar-prominent:\s*var\(--md-statusbar-prominent\);/);
   });
 
   it('点击 → 打开管理工作区信任对话框', async () => {

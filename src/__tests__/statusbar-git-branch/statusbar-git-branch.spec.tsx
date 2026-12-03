@@ -220,11 +220,11 @@ describe('键盘', () => {
     const footer = container.querySelector('footer')!;
     const items = [...footer.querySelectorAll<HTMLElement>('[tabindex]')];
     expect(items).toContain(item(container));
-    // 初始停靠点是挂载时的第一项(分支项随查询结果稍后出现);从它往左即到分支项
+    // 初始停靠点是挂载时的第一项 = 工作区名(分支项随查询结果稍后出现,紧随其后);从它往右即到分支项
     const stop = footer.querySelector<HTMLElement>('[tabindex="0"]')!;
     expect(stop).not.toBe(item(container));
     stop.focus();
-    fireEvent.keyDown(stop, { key: 'ArrowLeft' });
+    fireEvent.keyDown(stop, { key: 'ArrowRight' });
     expect(document.activeElement).toBe(item(container));
     expect(item(container)!.getAttribute('tabindex')).toBe('0');
   });
