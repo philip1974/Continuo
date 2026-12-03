@@ -276,6 +276,42 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
     });
   });
 
+  describe('「在资源管理器视图中显示」与跟随活动文件(VSCode REVEAL_IN_EXPLORER:select 期间 autoReveal=false,select 结束即恢复)', () => {
+    it('目标已不存在 → 显示请求当场作废,随后打开的文件照常跟随(VSCode select 对不存在的资源立即返回)', async () => {
+      await mount();
+      act(() => requestExplorer({ kind: 'reveal', path: '/work/src/gone.ts' }));
+      await new Promise((r) => setTimeout(r, 20));
+      openInEditor('/work/top.ts');
+      await waitFor(() => expect(selected('/work/top.ts')).toBe(true), { timeout: 200 });
+    });
+
+    it('等待显示期间换了活动文件、随后确认目标不存在 → 补做一次跟随,选中当前活动文件', async () => {
+      await mount();
+      let release!: () => void;
+      h.gates.set('/work/src', new Promise<void>((r) => (release = r)));
+      act(() => requestExplorer({ kind: 'reveal', path: '/work/src/gone.ts' }));
+      openInEditor('/work/top.ts');
+      await new Promise((r) => setTimeout(r, 30));
+      expect(selected('/work/top.ts')).toBe(false);
+      await act(async () => release());
+      await waitFor(() => expect(selected('/work/top.ts')).toBe(true), { timeout: 200 });
+    });
+
+    it('目标存在但父目录加载慢、其间换了活动文件 → 仍以显示请求的目标为准,不改跟随活动文件', async () => {
+      await mount();
+      let release!: () => void;
+      h.gates.set('/work/src/deep', new Promise<void>((r) => (release = r)));
+      act(() => requestExplorer({ kind: 'reveal', path: '/work/src/deep/b.ts' }));
+      openInEditor('/work/top.ts');
+      await new Promise((r) => setTimeout(r, 30));
+      await act(async () => release());
+      await waitFor(() => expect(selected('/work/src/deep/b.ts')).toBe(true));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(selected('/work/src/deep/b.ts')).toBe(true);
+      expect(selected('/work/top.ts')).toBe(false);
+    });
+  });
+
   it('关掉 explorer.autoReveal → 不展开、不改选中', async () => {
     h.settings = { 'explorer.autoReveal': false };
     await mount();

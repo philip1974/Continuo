@@ -660,6 +660,9 @@ export function FolderTree({ root }: { root: string }) {
   // 子目录读取失败(VSCode:展开失败的目录下显示错误行):目录 → 原因;读到即删除。
   const [dirErrors, setDirErrors] = useState<ReadonlyMap<string, DirLoadFailure>>(EMPTY_DIR_ERRORS);
   const [pendingReveal, setPendingReveal] = useState<PendingReveal | null>(null);
+  // 显式显示请求(force)发出时的活动文件;请求完成置 done。请求未完成就清除(目标不存在 / 超时 / 树内操作)且期间换过
+  // 活动文件 → 跟随补做一次(VSCode select 结束即恢复 autoReveal;Continuo 的跟随只在活动文件变化时运行,被压住的那次须补上)。
+  const forceRevealRef = useRef<{ active: string | null; done: boolean } | null>(null);
   // 树内查找(VSCode list.find;BDD: src/__tests__/explorer-tree-find/):findOpen 时树顶显示查找条。findInput = 输入框的值(关闭后
   // 保留,下次打开预填并全选,同 VSCode previousPattern);findPattern = 防抖后实际用来匹配的值(关闭时为空);findFilter = 筛选模式。
   const [findOpen, setFindOpen] = useState(false);
@@ -1438,6 +1441,7 @@ export function FolderTree({ root }: { root: string }) {
     const index = rowIndexOf(rows, pendingReveal.path);
     if (index < 0) return;
     const item = rows[index] as ItemInstance<FileEntry>;
+    if (pendingReveal.force === true && forceRevealRef.current !== null) forceRevealRef.current.done = true;
     setPendingReveal(null);
     // DOM 焦点已在树外(失焦提交重命名时用户点到了编辑器等处)→ 不拉回,只移树焦点 / 选中
     item.setFocused();
@@ -1522,8 +1526,9 @@ export function FolderTree({ root }: { root: string }) {
   setExpandedItemsRef.current = setExpandedItems;
   // 本次渲染的待定定位(不含同一提交里定位 effect 已排队的清空):「在资源管理器视图中显示」同一事件里先显示侧栏再请求
   // 目标 → 显示触发的跟随不覆盖该显式请求(VSCode REVEAL_IN_EXPLORER 在 select 期间临时 autoReveal=false)。
-  const pendingRevealRef = useRef(pendingReveal);
-  pendingRevealRef.current = pendingReveal;
+  const forcePending = pendingReveal?.force === true;
+  const activeEditorPathRef = useRef(activeEditorPath);
+  activeEditorPathRef.current = activeEditorPath;
   // 逐级展开 path 的祖先目录(不含根),使其能出现在渲染列表里(跟随活动编辑器 / 撤销后定位共用)。
   const expandAncestors = useCallback(
     (path: string) => {
@@ -1538,6 +1543,10 @@ export function FolderTree({ root }: { root: string }) {
     [root],
   );
   useEffect(() => {
+    if (forcePending) return;
+    const interrupted = forceRevealRef.current;
+    forceRevealRef.current = null;
+    if (interrupted !== null && (interrupted.done || interrupted.active === activeEditorPath)) return;
     if (!autoReveal || !visible || activeEditorPath === null) return;
     const path = activeEditorPath;
     if (isSameOrInsidePath(path, root) || !isWithinRoot(path, root)) return;
@@ -1545,21 +1554,32 @@ export function FolderTree({ root }: { root: string }) {
     if (splitPathSegments(stripRootPrefix(root, path), root).some((seg) => AUTO_REVEAL_EXCLUDED_DIRS.has(seg))) return;
     const t = treeRef.current;
     if (t?.getState().selectedItems?.includes(path)) return;
-    if (pendingRevealRef.current?.force === true) return;
     expandAncestors(path);
     setPendingReveal((prev) =>
       prev?.path === path ? prev : { path, focusRow: false, inputSeq: treeInputSeqRef.current, center: true },
     );
-  }, [activeEditorPath, autoReveal, visible, root, expandAncestors]);
+  }, [activeEditorPath, autoReveal, visible, root, expandAncestors, forcePending]);
 
   // 「在资源管理器视图中显示」(请求 reveal):逐级展开父目录,行出现后选中并聚焦(不论 DOM 焦点在哪)。未显示隐藏文件时
-  // 隐藏项无处可显示(VSCode 被 files.exclude 排除的文件同样选不中)→ 无操作。
+  // 隐藏项无处可显示(VSCode 被 files.exclude 排除的文件同样选不中)→ 无操作。目标已不存在(所在目录读不到 / 没有该项)→
+  // 请求当场作废,不压着跟随活动文件等超时(VSCode explorerService.select 解析不到资源立即返回)。
   const revealPath = useCallback(
     (path: string) => {
       if (pathEquals(path, root) || !isWithinRoot(path, root)) return;
       if (!showHiddenRef.current && isHiddenWithinRoot(root, path)) return;
       expandAncestors(path);
-      setPendingReveal({ path, focusRow: true, force: true, inputSeq: treeInputSeqRef.current, center: true });
+      const request: PendingReveal = { path, focusRow: true, force: true, inputSeq: treeInputSeqRef.current, center: true };
+      forceRevealRef.current = { active: activeEditorPathRef.current, done: false };
+      setPendingReveal(request);
+      void coApi.fs
+        .listDir(dirname(path), { withStats: false })
+        .then(
+          (r) => r.ok && r.data.some((e) => pathEquals(e.path, path)),
+          () => false,
+        )
+        .then((exists) => {
+          if (!exists) setPendingReveal((prev) => (prev === request ? null : prev));
+        });
     },
     [root, expandAncestors],
   );

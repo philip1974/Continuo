@@ -342,6 +342,30 @@ describe('激活被缩到最小的编辑器组 → 展开', () => {
     }
   });
 
+  it('E:编辑器 + 下排「终端 | 第三方 / 未注册插件面板」压到最小高,激活插件面板 → 不展开(插件面板是视图,不是编辑器),编辑器高不变', async () => {
+    const thirdParty = createScopedApp(coApp, 'thirdparty.viewer', null).panels.register({ type: 'thirdparty.viewer', title: 'v', factory: () => null });
+    try {
+      for (const plugin of ['thirdparty.viewer', 'not-registered.panel']) {
+        const { api, dock } = createDock();
+        api.addPanel({ id: 'editor', component: 'editor', title: 'e' });
+        api.addPanel({ id: 'term', component: 'terminal', title: 't', position: { referencePanel: 'editor', direction: 'below' } });
+        api.addPanel({ id: 'plugin', component: plugin, title: 'p', position: { referencePanel: 'term', direction: 'right' } });
+        dock.layout(952, 740);
+        groupOf(api, 'term').api.setSize({ height: 100 });
+        api.getPanel('editor')!.api.setActive();
+        trackGroupSplitSizing(api);
+        await flush();
+        expect([heightOf(api, 'editor'), heightOf(api, 'term')]).toEqual([640, 100]);
+        api.getPanel('plugin')!.api.setActive();
+        await flush();
+        expect([heightOf(api, 'editor'), heightOf(api, 'term'), heightOf(api, 'plugin')]).toEqual([640, 100, 100]);
+        document.body.innerHTML = '';
+      }
+    } finally {
+      thirdParty.dispose();
+    }
+  });
+
   it('不在最小尺寸 → 激活不改尺寸', async () => {
     const { api } = await columns(['editor', 'editor:2'], [300, 652]);
     groupOf(api, 'editor:2').api.setActive();
