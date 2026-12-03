@@ -31,7 +31,12 @@ export function applySourceModeAnchor(
     anchor.cursorLine === undefined
       ? state
       : state.update({ selection: EditorSelection.cursor(lineFrom(anchor.cursorLine)) }).state;
-  return { state: next, scrollTo: EditorView.scrollIntoView(lineFrom(anchor.topLine), { y: 'start' }) };
+  // 第 1 行 → 文档顶(scrollTop 0,含内容区上内边距;VSCode 预览 / 编辑器第 1 行同),不把第 1 行行顶贴到视口顶
+  const scrollTo =
+    anchor.topLine <= 1
+      ? restoredTopLineScroll(next, 1, 0)
+      : EditorView.scrollIntoView(lineFrom(anchor.topLine), { y: 'start' });
+  return { state: next, scrollTo };
 }
 
 // ── 跨重启恢复的滚动(BDD: src/__tests__/editor-state-restart/)────────────────

@@ -117,3 +117,26 @@ describe('粘贴网页 HTML', () => {
     expect(codeBlockLanguageFromDom(pre('<pre><code class="highlight"></code></pre>'))).toBe('');
   });
 });
+
+describe('复制的纯文本', () => {
+  const MD = '**Bold** and [link](https://x.example/p) here\n\nSecond `code`\n';
+  const copiedText = (view: EditorView): string => {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 0, view.state.doc.content.size)));
+    return (view as unknown as { serializeForClipboard(s: unknown): { text: string } }).serializeForClipboard(
+      view.state.selection.content(),
+    ).text;
+  };
+
+  it('只读预览:渲染文字(无 ** 与链接地址),块间空一行(VSCode 预览复制所见文字)', async () => {
+    const { crepe, view } = await open(MD);
+    crepe.setReadonly(true);
+    expect(copiedText(view)).toBe('Bold and link here\n\nSecond code');
+  });
+
+  it('编辑模式:仍为 Markdown 源码', async () => {
+    const { view } = await open(MD);
+    const text = copiedText(view);
+    expect(text).toContain('**Bold**');
+    expect(text).toContain('[link](https://x.example/p)');
+  });
+});

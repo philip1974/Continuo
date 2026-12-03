@@ -7,7 +7,9 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Crepe as CrepeType } from '@milkdown/crepe';
 import { EditorView } from '@codemirror/view';
+import { EditorState, type SelectionRange } from '@codemirror/state';
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
+import { applySourceModeAnchor, restoredTopLineScrollHandler } from '../../panels/Editor/codemirror-mode-anchor';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
 import { ThemeContext } from '../../theme/ThemeProvider';
 import { createTab, useEditorStore } from '../../stores/editor.store';
@@ -132,6 +134,20 @@ describe('源码视图(CodeMirror)', () => {
     expect(view.state.selection.main.head).toBe(view.state.doc.line(9).from);
   });
 
+  it('锚点为第 1 行:滚到文档顶(scrollTop 0,含内容区上内边距),不按 scrollIntoView 把行顶贴到视口顶', () => {
+    const state = EditorState.create({ doc: DOC, extensions: [restoredTopLineScrollHandler] });
+    const view = new EditorView({ state, parent: document.body });
+    view.scrollDOM.scrollTop = 99;
+    const { scrollTo } = applySourceModeAnchor(state, { mode: 'preview', topLine: 1 });
+    const { range } = scrollTo.value as { range: SelectionRange };
+    const handled = view.state
+      .facet(EditorView.scrollHandler)
+      .some((h) => h(view, range, { x: 'nearest', y: 'start', xMargin: 5, yMargin: 5 }));
+    expect(handled).toBe(true);
+    expect(view.scrollDOM.scrollTop).toBe(0);
+    view.destroy();
+  });
+
   it('非 Markdown 文件的代码编辑器不取用锚点', async () => {
     saveMarkdownModeAnchor('/w/a.ts', { mode: 'edit', topLine: 1, cursorLine: 2 });
     useEditorStore.setState({ tabs: [createTab('/w/a.ts', 'a\nb\n')], activeTabId: '/w/a.ts' });
@@ -200,5 +216,26 @@ describe('编辑 / 预览视图(Milkdown)', () => {
     await waitCrepe();
     cleanup();
     expect(takeMarkdownModeAnchor(TAB, 'source')).toEqual({ mode: 'preview', topLine: 1, topOffset: 0 });
+  });
+
+  it('锚点为文件首行 / 第一个块之前:滚到文档顶(0),不把第一个块顶边贴到视口顶;其后的行照常对齐', async () => {
+    // jsdom 无布局:滚动容器顶边 0,每个块顶边 70(内容区上内边距)
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.classList.contains('overflow-auto') ? new DOMRect(0, 0, 100, 500) : new DOMRect(0, 70, 100, 20);
+    });
+    const scrollAfter = async (topLine: number, doc: string): Promise<number> => {
+      saveMarkdownModeAnchor(TAB, { mode: 'source', topLine });
+      const { container } = render(<MilkdownEditor tabId={TAB} fileName={TAB} readonly defaultValue={doc} />);
+      await waitCrepe();
+      await nextFrames();
+      const top = container.querySelector<HTMLElement>('.overflow-auto')!.scrollTop;
+      cleanup();
+      instances.length = 0;
+      return top;
+    };
+    expect(await scrollAfter(1, DOC)).toBe(0);
+    // 文件开头两行空行:第一个块在第 3 行,锚点第 1~3 行都在顶
+    expect(await scrollAfter(3, `\n\n${DOC}`)).toBe(0);
+    expect(await scrollAfter(3, DOC)).toBeGreaterThan(0);
   });
 });

@@ -17,6 +17,10 @@
 - 代码块工具条键盘可见(WCAG 2.4.7):Crepe 的语言按钮 / 复制按钮只在 :hover 时显示;代码块内有焦点或按钮键盘聚焦(:focus-visible)
   时同样显示,按钮键盘聚焦画 `--md-focus-ring` 焦点环。只读 Preview 不能改语言,不显示语言按钮(Tab 不再停在看不见、无作用的按钮上),
   复制按钮保留。
+- 正文里可 Tab 到的元素有焦点环(WCAG 2.4.7):只读 Preview 的链接(`a[href]`)、按钮、`tabindex ≥ 0` 元素与可横向滚动的宽表格
+  (`.table-wrapper`,Chromium 把无可聚焦子元素的滚动容器纳入 Tab 顺序)。Crepe reset `.milkdown :focus-visible { outline: none }`
+  盖过全局焦点环,`milkdown-font-override.css` 显式给回 1px `--md-focus-ring`(表格滚动容器画在内侧);编辑区根(`.ProseMirror`,
+  Preview tabindex=0)不画。高对比度沿用 `high-contrast.css` 的 2px 规则(表格滚动容器单独 2px)。
 - 小号次要文字(斜杠菜单分组标题 h6、代码块预览标签如 mermaid「预览」)用 `--md-on-surface-variant`,不用 Crepe 的 on-surface 混 40%
   透明(亮色 4.27:1、高对比度浅色 4.03:1,< 4.5):四主题对 surface-container-low / container / container-high 文本 ≥ 4.5,高对比度 ≥ 7。
 - 代码块的「当前行」(底色 / 当前行号色;高对比度为边框)只在该代码块获焦且可编辑时画:编辑时失焦的代码块不画(否则每块第 1 行
@@ -43,3 +47,4 @@
 | `wrapper-font-size-var.spec.tsx` | 外层容器同时写入字号与 `--crepe-base-font-size` |
 | `code-block-active-line.spec.ts` | 代码块当前行条件:失焦 / 只读带 `cm-noActiveLine`,获焦可编辑不带;普通代码编辑器主题不带 |
 | `tests/e2e/markdown-editor-style.spec.ts` | 真实 Electron 计算样式:字体、字号随设置(含代码块占位层)、窄宽内边距与块手柄位置、表头不断词、有序列表序号与首行文字同一行(10 / 28px)、代码块当前行(浅 / 深:失焦 / 预览透明、获焦画、Source 失焦照画) |
+| `tests/e2e/markdown-preview-copy-focus.spec.ts` | 预览里 Tab 到链接 / 宽表格:计算后的 outline 为 1px solid |

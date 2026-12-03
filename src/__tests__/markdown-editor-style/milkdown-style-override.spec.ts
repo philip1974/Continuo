@@ -110,6 +110,15 @@ describe('Milkdown 样式覆写', () => {
       }
     });
   });
+
+  // Crepe reset `.milkdown :focus-visible { outline: none }` 盖过全局焦点环:预览里 Tab 到链接 / 宽表格看不见焦点
+  it('正文里可 Tab 到的链接 / 按钮 / tabindex 元素与宽表格滚动容器有焦点环(focus-ring token);编辑区根不在内', () => {
+    const inline = block(".milkdown .ProseMirror :is(a[href], button, [tabindex]:not([tabindex='-1'])):focus-visible");
+    expect(inline).toMatch(/outline:\s*1px solid var\(--md-focus-ring\)/);
+    expect(block('.milkdown .ProseMirror .table-wrapper:focus-visible')).toMatch(/outline:\s*1px solid var\(--md-focus-ring\)/);
+    expect(block(':root:is(.hc-black, .hc-light) .milkdown .ProseMirror .table-wrapper:focus-visible')).toMatch(/outline-width:\s*2px/);
+    expect(css).not.toMatch(/\.ProseMirror:focus-visible\s*\{[^}]*outline:\s*1px/);
+  });
 });
 
 // Crepe 的斜杠菜单分组标题 / 代码块预览标签用 on-surface 混 40% 透明:亮色 4.27:1、高对比度浅色 4.03:1(< 4.5)。

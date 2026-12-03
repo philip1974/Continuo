@@ -12,6 +12,8 @@ VSCode:Markdown 预览与编辑器按源码行同步滚动(预览元素带 `data
   存在 `editor-view-state-cache`(按 tab id;随重命名迁移、随关闭丢弃,与其它视图状态同一套 LRU)。
 - 另一模式的视图挂载 / 就绪时 **取用一次**:把该源码行滚到视口顶边;有光标行时光标移到该行(源码:行首;编辑:对应块,
   代码块内精确到行)。只读预览不动光标。
+- 锚点为文件第 1 行(Milkdown 一侧另含第一个块之前的空行)→ 滚到文档顶 scrollTop 0(含内容区上内边距),不把该行 / 第一个块
+  贴到视口顶边(VSCode scroll-sync `scrollToRevealSourceLine`:line ≤ 0 → 滚到 0)。源码视图经 `restoredTopLineScroll(1, 0)`。
 - **同模式重挂不取用**(切 tab 回来、外部修改重载):仍按各视图自己的状态恢复(CodeMirror 的 EditorState + 滚动快照、
   Milkdown 的 scrollTop,见 `editor-view-state`)。锚点优先于另一模式自己缓存的像素滚动位置(它是用户最近看的位置)。
   例外:Milkdown 同模式切回时在像素恢复之后,按自己留下的锚点(Milkdown 记录时另带视口顶在该行之下的像素 `topOffset`,
@@ -48,3 +50,4 @@ markdown 解析成带行号的 mdast,与 ProseMirror 文档按「同层第 i 个
 
 - `tests/e2e/markdown-mode-position.spec.ts`:源码滚到中段切预览,预览顶部可见内容在对应段落附近;切回源码仍在该段;
   编辑模式光标所在段落切到源码后光标在该段的行。
+- `tests/e2e/markdown-preview-copy-focus.spec.ts`:文件开头 预览 / 编辑 / 源码 来回切两轮,每次 scrollTop 都是 0。

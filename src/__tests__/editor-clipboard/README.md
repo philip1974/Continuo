@@ -10,6 +10,8 @@
 | `src/panels/Editor/copy-html.ts` | 带语法高亮的 HTML(格式照 VSCode getRichTextToCopy / tokenizeLineToHTML) |
 | `src/panels/Editor/codemirror-basic-setup.ts` | 把上面的处理装进 basicSetup(读设置 `editor.copyWithSyntaxHighlighting`) |
 | `src/panels/Editor/milkdown-paste.ts` | Milkdown 粘贴撤销断点、代码编辑器来的内容按 Markdown 解析、网页 HTML 的图片 title / 代码块语言 |
+| `src/panels/Editor/milkdown-writing-keys.ts` | Milkdown 复制的纯文本(预览为渲染文字、单元格为 TSV) |
+| `src/panels/Editor/MilkdownEditor.tsx` | 代码块「复制」按钮改走缓存的剪贴板(捕获阶段截下 click) |
 
 ## 行为
 
@@ -60,3 +62,16 @@
   `<pre data-lang>` / `<code data-language>` / `<code data-lang>` / `<code class="language-*">` / `lang-*`(code 或 pre 上),
   只认语言名形状的值(字母数字与 `+ # . - _`,≤ 64),取不到 → 无语言
 - 切片开口边上的节点内容不合 schema(跨相邻子列表复制)导致默认粘贴抛错时补全后重试,见 `src/__tests__/milkdown-list-integrity/`
+- 复制的纯文本(`milkdown-writing-keys` 的 `clipboardTextSerializer`):编辑模式为 Markdown 源码(剪贴板插件序列化);只读预览为
+  渲染文字(`textBetween`,块间空一行;无 `**`、链接地址等标记 —— VSCode Markdown 预览是网页,复制得到所见文字)。多个表格单元格
+  两种模式都是 TSV。`text/html` 不变
+
+### 5. Markdown 代码块「复制」按钮(`milkdown-code-copy.spec.tsx`)
+
+- 编辑 / 预览的代码块工具条「复制」写入该代码块内容,经启动时缓存的剪贴板(`getCachedClipboard`,同「复制链接」与应用其它
+  复制入口);`MilkdownEditor` 在捕获阶段截下按钮 click,上游 Crepe 的 `navigator.clipboard`(PROD 被 sandboxSweep 清掉)→
+  主窗口 `document.execCommand('copy')` 回退不再执行(popout 子窗里那样复制不到且无提示)
+- 写入失败:错误 toast「无法复制到剪贴板」(`panels.terminal.ctx.copy_failed`,同其它复制失败)
+
+端到端 `tests/e2e/markdown-preview-copy-focus.spec.ts`:主窗口 / popout 子窗预览里点代码块「复制」剪贴板为代码内容;预览三击段落
+⌘C 得到渲染文字,编辑模式仍为 Markdown 源码。

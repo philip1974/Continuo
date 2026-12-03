@@ -350,8 +350,11 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
           pasteRepairedSlice(view, slice)
         );
       },
-      // 复制多个单元格:纯文本写成 TSV;其余('')交给剪贴板插件
-      clipboardTextSerializer: (_slice, view) => cellSelectionText(view.state.selection) ?? '',
+      // 复制多个单元格:纯文本写成 TSV;只读预览:纯文本为渲染文字(VSCode Markdown 预览是网页,复制得到所见文字,不是
+      // Markdown 源码;块间空一行,同剪贴板插件的纯文本切片);其余('')交给剪贴板插件(编辑模式写 Markdown)。HTML 不变
+      clipboardTextSerializer: (slice, view) =>
+        cellSelectionText(view.state.selection) ??
+        (view.editable ? '' : slice.content.textBetween(0, slice.content.size, '\n\n')),
     },
   });
 }

@@ -661,6 +661,7 @@
 
 - [`clipboard-copy-html.spec.ts`](./editor-clipboard/clipboard-copy-html.spec.ts)
 - [`clipboard-copy-paste.spec.ts`](./editor-clipboard/clipboard-copy-paste.spec.ts)
+- [`milkdown-code-copy.spec.tsx`](./editor-clipboard/milkdown-code-copy.spec.tsx)
 - [`milkdown-paste.spec.ts`](./editor-clipboard/milkdown-paste.spec.ts)
 
 ## [editor-close-brackets-multicursor(多光标输入右引号 / 右括号跳过自动补上的那个)](./editor-close-brackets-multicursor/README.md)

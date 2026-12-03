@@ -55,6 +55,7 @@ import {
 } from './editor-view-state-cache';
 import { holdScrollAnchor } from './markdown-scroll-hold';
 import {
+  isBeforeFirstBlock,
   parseMarkdownTree,
   posForSourceLine,
   rangeForSourceMatch,
@@ -710,6 +711,11 @@ function CrepeEditor({
       scrollToLine: (scroller, line) => {
         try {
           const { view, tree } = positionContext();
+          // 文件首行 / 第一个块之前 → 文档顶(含内容区上内边距;VSCode 预览第 1 行同)
+          if (isBeforeFirstBlock(tree, line)) {
+            scroller.scrollTop = 0;
+            return;
+          }
           const y = viewportYOfSourceLine(view.state.doc, tree, view, line);
           if (y !== null) scroller.scrollTop += y - scroller.getBoundingClientRect().top;
         } catch {
@@ -1373,6 +1379,24 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
     if (link) void copyToClipboardOrNotify(link, t('panels.editor.link.copy_failed'));
   }, []);
 
+  // 代码块工具条的「复制」(Crepe CopyButton,.milkdown-code-block .copy-button 的 click):上游先试 navigator.clipboard(PROD 被
+  // sandboxSweep 清掉),再退回主窗口 document 的 execCommand('copy') —— popout 子窗里什么也复制不到,失败也只 console.error。
+  // 同「复制链接」在捕获阶段截下,改走启动时缓存的剪贴板,失败给可见提示。文字取该代码块节点的内容(同上游 node.textContent)。
+  const handleClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const block = (e.target as Element | null)?.closest?.('.milkdown-code-block .copy-button')?.closest('.milkdown-code-block');
+    if (!block) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const view = getViewRef.current();
+    let text: string | null = null;
+    view?.state.doc.descendants((node, pos) => {
+      if (text !== null) return false;
+      if (node.type.name === 'code_block' && view.nodeDOM(pos) === block) text = node.textContent;
+      return text === null;
+    });
+    if (text !== null) void copyToClipboardOrNotify(text, t('panels.terminal.ctx.copy_failed'));
+  }, []);
+
   return (
     // 外层不滚动:查找条浮在右上角不随正文滚动。@container/terminal:复用的终端查找条按此名的容器查询收缩窄宽布局。
     <div className="@container/terminal relative h-full w-full" {...{ [MARKDOWN_EDITOR_ATTR]: '' }}>
@@ -1386,6 +1410,7 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
         onAuxClick={handleAuxClick}
         onKeyDown={handleKeyDown}
         onPointerDownCapture={handlePointerDownCapture}
+        onClickCapture={handleClickCapture}
         onMouseOver={handleMouseOver}
         onMouseLeave={handleMouseLeave}
         onScroll={handleScroll}

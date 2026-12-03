@@ -318,6 +318,15 @@ export function topVisibleSourceLine(doc: PmNode, tree: MdNode, view: PmViewLike
   return sourceLineInBlock(md, fraction);
 }
 
+/**
+ * 源码行在文件首行或第一个块之前(块前的空行):滚到文档顶(scrollTop 0),不把第一个块的顶边贴到视口顶
+ *(VSCode scroll-sync scrollToRevealSourceLine:line ≤ 0 → window.scroll(0))。
+ */
+export function isBeforeFirstBlock(tree: MdNode, line: number): boolean {
+  const first = mdChildren(tree)[0];
+  return line <= Math.max(1, first ? startLine(first) : 1);
+}
+
 /** 源码行在视口里的 y(块顶边 + 块内比例);滚动容器据此把该行滚到顶边。 */
 export function viewportYOfSourceLine(doc: PmNode, tree: MdNode, view: PmViewLike, line: number): number | null {
   const block = locateSourceLine(doc, tree, line);
