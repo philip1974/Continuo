@@ -4,6 +4,7 @@ import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
+import { EXPLORER_RENAME } from './helpers/explorer';
 
 const CUT = /^(剪切|Cut|잘라내기)$/;
 const PASTE = /^(粘贴|Paste|붙여넣기)$/;
@@ -54,7 +55,7 @@ test('展开 A、C;把 A 改名 B,再把 C 改名 A → A 下是原 C 的内容'
   const rename = async (from: string, name: string) => {
     // 右键菜单改名(单击文件夹行会把它收起,F2 改名走的是同一个 onRename)
     await rowOf(window, from).click({ button: 'right' });
-    await window.getByRole('menuitem', { name: /^(重命名|Rename|이름 바꾸기)$/ }).click();
+    await window.getByRole('menuitem', { name: EXPLORER_RENAME }).click();
     const input = window.locator('[role=treeitem] input');
     await expect(input).toBeFocused({ timeout: 5_000 });
     await input.fill(name);

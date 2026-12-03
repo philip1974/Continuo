@@ -5,7 +5,8 @@ import { ExplorerVisibleContext } from './visibility';
 import { createMenuFocusRestore, type MenuFocusRestore } from './menu-close-focus';
 import type { FileEntry } from '@/lib/fs/types';
 import { osVariantKey, useT } from '@/i18n';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissContextMenu } from '@/lib/menu-surface';import {
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissContextMenu } from '@/lib/menu-surface';
+import {
   filterVisible,
   isExplorerContextMenuItemVisible,
   type ExplorerContextMenuItemSpec,
