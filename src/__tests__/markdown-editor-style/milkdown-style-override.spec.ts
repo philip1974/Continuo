@@ -45,17 +45,20 @@ describe('Milkdown 样式覆写', () => {
     expect(block('.milkdown')).toMatch(/--crepe-base-font-size:\s*inherit/);
   });
 
-  it('正文内边距随宽度收缩,宽屏封顶原值;左侧下限容纳块手柄(2×32px 按钮 + 2px 间距 + 16px 偏移 = 82px)', () => {
-    const m = /padding:\s*clamp\(16px,\s*[\d.]+%,\s*60px\)\s+clamp\(16px,\s*[\d.]+%,\s*120px\)\s+clamp\(16px,\s*[\d.]+%,\s*60px\)\s+clamp\((\d+)px,\s*[\d.]+%,\s*120px\)/.exec(
-      block('.milkdown .ProseMirror'),
-    );
+  // 第 215 轮 A1-3:左内边距另有下限 = 最长序号向左伸出的量(milkdown-list-lead 写 --continuo-list-label-chars;没有有序列表时为 0,不变)
+  const labelRoom = String.raw`calc\(var\(--continuo-list-label-chars, 0\) \* 0\.65em - 24px\)`;
+
+  it('正文内边距随宽度收缩,宽屏封顶原值;左侧下限容纳块手柄(2×32px 按钮 + 2px 间距 + 16px 偏移 = 82px)与最长序号', () => {
+    const m = new RegExp(
+      String.raw`padding:\s*clamp\(16px,\s*[\d.]+%,\s*60px\)\s+clamp\(16px,\s*[\d.]+%,\s*120px\)\s+clamp\(16px,\s*[\d.]+%,\s*60px\)\s+max\(clamp\((\d+)px,\s*[\d.]+%,\s*120px\),\s*${labelRoom}\)`,
+    ).exec(block('.milkdown .ProseMirror'));
     expect(m, '缺少四值 padding(上 右 下 左)').not.toBeNull();
     expect(Number(m![1])).toBeGreaterThanOrEqual(82);
   });
 
-  it('只读(Preview,无块手柄)左内边距不必为手柄留位', () => {
+  it('只读(Preview,无块手柄)左内边距不必为手柄留位,仍容纳最长序号', () => {
     expect(block(".milkdown .ProseMirror[contenteditable='false']")).toMatch(
-      /padding-left:\s*clamp\(16px,\s*[\d.]+%,\s*120px\)/,
+      new RegExp(String.raw`padding-left:\s*max\(clamp\(16px,\s*[\d.]+%,\s*120px\),\s*${labelRoom}\)`),
     );
   });
 
@@ -81,14 +84,18 @@ describe('Milkdown 样式覆写', () => {
     expect(label).toMatch(/flex-shrink:\s*0/);
   });
 
-  // 第 214 轮 B1:首块不是段落的列表项,schema 补的空段落(milkdown-list-lead 加类)不显示,标记下移到首块首行
-  it('列表项首块前补的空段落不显示;标记按首块类型(标题 / 引用 / 代码块,预览另算)下移', () => {
+  // 第 214 轮 B1:首块不是段落的列表项,schema 补的空段落(milkdown-list-lead 加类)不显示,标记下移到首块首行。
+  // 第 215 轮 A1:编辑模式隐藏后光标 / 点击进不去这一行 → 只在只读预览隐藏、下移;编辑模式照常显示,标记对齐这行空行
+  it('列表项首块前补的空段落只在只读预览不显示;标记按首块类型(标题 / 引用 / 代码块)下移也只在预览', () => {
     const rules = new Map<string, string>();
     const re = /([^{}]+)\{([^{}]*)\}/g;
     for (let m = re.exec(css); m; m = re.exec(css)) rules.set(m[1]!.replace(/\s+/g, ' ').trim(), m[2]!);
-    expect(rules.get('.milkdown .milkdown-list-item-block li .content-dom > p.continuo-list-lead-empty')).toMatch(/display:\s*none/);
-    const lead = (first: string, prefix = '.milkdown'): string | undefined =>
-      rules.get(`${prefix} .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + ${first}) > .label-wrapper`);
+    const ro = ".milkdown .ProseMirror[contenteditable='false']";
+    expect(rules.get(`${ro} .milkdown-list-item-block li .content-dom > p.continuo-list-lead-empty`)).toMatch(/display:\s*none/);
+    // 不带只读前缀的规则一条都不能碰这个类(编辑模式不隐藏、标记不下移)
+    for (const sel of rules.keys()) if (sel.includes('continuo-list-lead-empty')) expect(sel.startsWith(`${ro} `), sel).toBe(true);
+    const lead = (first: string): string | undefined =>
+      rules.get(`${ro} .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + ${first}) > .label-wrapper`);
     const expected: Record<string, RegExp> = {
       h1: /margin-top:\s*calc\(30px \+ 0\.8125em\)/,
       h2: /margin-top:\s*calc\(26px \+ 0\.625em\)/,
@@ -97,10 +104,9 @@ describe('Milkdown 样式覆写', () => {
       h5: /margin-top:\s*calc\(14px \+ 0\.25em\)/,
       h6: /margin-top:\s*calc\(14px \+ 0\.125em\)/,
       blockquote: /margin-top:\s*4px/,
-      '.milkdown-code-block': /margin-top:\s*calc\(42px - 0\.0625em\)/,
+      '.milkdown-code-block': /margin-top:\s*calc\(36px - 0\.0625em\)/,
     };
     for (const [first, value] of Object.entries(expected)) expect(lead(first), first).toMatch(value);
-    expect(lead('.milkdown-code-block', ".milkdown .ProseMirror[contenteditable='false']")).toMatch(/margin-top:\s*calc\(36px - 0\.0625em\)/);
   });
 
   // WCAG 2.4.7:Crepe 代码块工具条(语言按钮 / 复制)只在 :hover 时 opacity 1,Tab 到时看不见也没有焦点轮廓。

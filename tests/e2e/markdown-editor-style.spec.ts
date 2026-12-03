@@ -1,5 +1,6 @@
 // Markdown 编辑器(Milkdown)与代码编辑器的计算样式接设计 token / 设置(单测只能钉声明,层叠在这里验)。
 import { writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
 import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, EDITOR_MODE_SOURCE, editorModeButton, openWorkspaceFile } from './helpers/editor';
@@ -151,8 +152,8 @@ test('Edit:有序列表序号与首行文字对齐(10 / 13 / 28px)', async ({ wi
 });
 
 // 第 214 轮 B1:首块不是段落的列表项,Milkdown schema 在首块前补空段落,序号对齐这行看不见的空行、首块首行在约 60px 下方。
-// GitHub / VSCode 预览标记与首块首行对齐。
-test('Edit / 预览:列表项首块是标题 / 引用 / 代码块时,序号 / 圆点与首块首行垂直居中对齐(13 / 28px)', async ({ window, workspaceRoot }) => {
+// GitHub / VSCode 预览标记与首块首行对齐。第 215 轮 A1:编辑模式照常显示这行空行(可进入、在首块前输入),标记对齐它;只在预览隐藏。
+test('预览:列表项首块是标题 / 引用 / 代码块时,序号 / 圆点与首块首行垂直居中对齐;编辑模式与补的空行对齐(13 / 28px)', async ({ window, workspaceRoot }) => {
   writeFileSync(
     path.join(workspaceRoot, 'lead.md'),
     ['1. # Heading in item', '', '2. > quoted', '', '3. ```js', '   const a = 1;', '   ```', '', 'x', '', '- ## H2 bullet', '- ###### H6', ''].join('\n'),
@@ -180,7 +181,8 @@ test('Edit / 预览:列表项首块是标题 / 引用 / 代码块时,序号 / �
             const line = first.querySelector('.cm-line') ?? first.querySelector('p') ?? first;
             const r = document.createRange();
             r.selectNodeContents(line);
-            const t = r.getClientRects()[0]!;
+            // 空段落(只有 trailing <br>)没有文字行盒:取段落盒(上下 4px 内边距对称,中心即行中心)
+            const t = first.tagName === 'P' && !first.textContent ? first.getBoundingClientRect() : r.getClientRects()[0]!;
             const l = li.querySelector('.label')!.getBoundingClientRect();
             const dy = (t.top + t.bottom) / 2 - (l.top + l.bottom) / 2;
             return `${first.tagName}:${Math.abs(dy) <= 2 ? 'ok' : dy.toFixed(1)}`;
@@ -188,8 +190,52 @@ test('Edit / 预览:列表项首块是标题 / 引用 / 代码块时,序号 / �
         ),
       { message: `${mode} ${size}px` },
       )
-      .toEqual(['H1:ok', 'BLOCKQUOTE:ok', 'DIV:ok', 'H2:ok', 'H6:ok']);
+      .toEqual(mode === 'edit' ? ['P:ok', 'P:ok', 'P:ok', 'P:ok', 'P:ok'] : ['H1:ok', 'BLOCKQUOTE:ok', 'DIV:ok', 'H2:ok', 'H6:ok']);
   }
+});
+
+// 第 215 轮 A1:编辑模式隐藏补的空段落后,浏览器的光标移动 / 点击跳过它,`- # Head` 前无法再加一段文字;预览设下的选区切回编辑后
+// 空段落自己冒出来(布局跳动)
+test('Edit:列表项首块前补的空行可见,点击 / ← 能进入并输入,保存为 `- intro` + `  # Head`;编辑 → 预览 → 编辑不跳动', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const file = path.join(workspaceRoot, 'lead-edit.md');
+  writeFileSync(file, '- # Head\n- # Next\n\ntail\n');
+  await openWorkspaceFile(window, ['lead-edit.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror');
+  await expect(pm.locator('li h1').first()).toContainText('Head', { timeout: 10_000 });
+  const leads = pm.locator('li .content-dom > p.continuo-list-lead-empty');
+  await expect(leads).toHaveCount(2);
+  await expect(leads.first()).toBeVisible();
+  const headTop = () => pm.locator('li h1').first().evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const top0 = await headTop();
+
+  // 预览里选区设到空段落(恢复位置 / 点击)后切回编辑:空行一直显示,标题不跳
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  await expect(pm).toHaveAttribute('contenteditable', 'false');
+  await expect(leads.first()).toBeHidden();
+  await pm.locator('li h1').first().click();
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await expect(pm).toHaveAttribute('contenteditable', 'true');
+  await expect(leads.first()).toBeVisible();
+  expect(await headTop()).toBe(top0);
+
+  // 点击空行 → 输入落在标题前
+  await leads.first().click();
+  await window.keyboard.type('intro');
+  // 第二项:光标在标题首 ← 进入空行
+  await pm.locator('li h1').filter({ hasText: 'Next' }).click();
+  await window.keyboard.press('Home');
+  await window.keyboard.press('ArrowLeft');
+  await window.keyboard.type('pre');
+  await window.keyboard.press('ControlOrMeta+KeyS');
+  await expect(async () => {
+    const content = await readFile(file, 'utf8');
+    expect(content).toMatch(/^- intro\n+ {2}# Head$/m);
+    expect(content).toMatch(/^- pre\n+ {2}# Next$/m);
+  }).toPass({ timeout: 5_000 });
 });
 
 // 第 214 轮 B2:序号盒宽 24px,六位序号(`123456.`)盖住正文;放得下的序号位置不变。
@@ -217,6 +263,62 @@ test('Edit:六位序号不盖住正文;一位序号与正文位置不变', async
   expect(one!.textLeft).toBeCloseTo(34, 0);
   expect(six!.textLeft).toBeCloseTo(34, 0);
   expect(one!.labelRight).toBeLessThanOrEqual(24.5);
+});
+
+// 第 215 轮 A1-3:长序号向左伸出,窄宽预览左内边距只有 16px 起,`123456.` 被滚动容器裁掉
+test('预览 / 编辑:窄宽下九位序号不被滚动容器裁掉(13 / 28px);没有长序号的文档左内边距不变', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  writeFileSync(path.join(workspaceRoot, 'long-num.md'), '123456. six\n\nx\n\n123456789. nine\n\ny\n\n- a\n\n  999999999. nested\n');
+  writeFileSync(path.join(workspaceRoot, 'short-num.md'), '1. one\n\nx\n\n100. hundred\n');
+  await setWidth(electronApp, 760);
+  await waitForTestHooks(window);
+  const pm = window.locator('main .milkdown .ProseMirror');
+  const clipped = () =>
+    pm.evaluate((el) => {
+      const scroller = el.closest('.overflow-auto')!.getBoundingClientRect();
+      return {
+        width: Math.round(el.getBoundingClientRect().width),
+        over: [...el.querySelectorAll('ol li .label')].map((l) => {
+          const r = document.createRange();
+          r.selectNodeContents(l);
+          return Math.round((r.getClientRects()[0]!.left - scroller.left) * 10) / 10;
+        }),
+      };
+    });
+  await openWorkspaceFile(window, ['long-num.md']);
+  for (const mode of ['preview', 'edit'] as const) {
+    await editorModeButton(window, mode === 'edit' ? EDITOR_MODE_EDIT : EDITOR_MODE_PREVIEW).click();
+    await expect(pm).toHaveAttribute('contenteditable', mode === 'edit' ? 'true' : 'false');
+    for (const size of [13, 28]) {
+      await window.evaluate((s) => globalThis.__continuoTest!.setSettingValue('editor.fontSize', s), size);
+      await expect
+        .poll(() => window.locator('main .milkdown').first().evaluate((el) => getComputedStyle(el).fontSize))
+        .toBe(`${size}px`);
+      const g = await clipped();
+      expect(g.width, '编辑区够窄').toBeLessThanOrEqual(560);
+      expect(g.over).toHaveLength(3);
+      for (const left of g.over) expect(left, `${mode} ${size}px:序号左缘不越过滚动容器左缘 ${JSON.stringify(g)}`).toBeGreaterThanOrEqual(0);
+    }
+  }
+  // 序号短的文档:左内边距仍是原值(预览 clamp(16px, 6%, 120px))
+  await openWorkspaceFile(window, ['short-num.md']);
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  await expect(pm.locator('li p').last()).toContainText('hundred', { timeout: 10_000 });
+  for (const size of [13, 28]) {
+    await window.evaluate((s) => globalThis.__continuoTest!.setSettingValue('editor.fontSize', s), size);
+    await expect
+      .poll(() =>
+        pm.evaluate((el, s) => {
+          const pad = parseFloat(getComputedStyle(el).paddingLeft);
+          const base = Math.min(120, Math.max(16, el.getBoundingClientRect().width * 0.06));
+          return s === 13 ? Math.abs(pad - base) < 0.5 : pad >= base;
+        }, size),
+      )
+      .toBe(true);
+  }
 });
 
 test('代码块工具条键盘可见(WCAG 2.4.7):预览 Tab 到复制按钮可见且有焦点环,语言按钮不显示;编辑模式光标进代码块时工具条可见', async ({

@@ -30,7 +30,7 @@ import {
 import { addRowWithAlignment } from '@milkdown/kit/preset/gfm';
 import { commandsCtx, prosePluginsCtx, remarkCtx, SchemaReady } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
-import { baseKeymap, lift, splitBlock } from '@milkdown/kit/prose/commands';
+import { baseKeymap, joinBackward, lift, splitBlock } from '@milkdown/kit/prose/commands';
 import { undoInputRule } from '@milkdown/kit/prose/inputrules';
 import { keydownHandler } from '@milkdown/kit/prose/keymap';
 import type { Fragment, Mark, MarkType, Node as ProseNode } from '@milkdown/kit/prose/model';
@@ -146,14 +146,21 @@ function plainTab(ctx: Ctx, dir: 1 | -1, state: EditorState, dispatch?: EditorVi
  * 引用里首个段落的段首退格 → 把这段提升出引用(ProseMirror 默认 joinBackward 的 lift 分支;Typora 同)。Milkdown core 把 Backspace
  * 换成 joinTextblockBackward,没有这一支:上一块是段落时并进上一块(`para` + `> quoted` → `paraquoted`),文首引用退格无反应。
  * 只认段落(引用里的标题先由 Milkdown 降级);刚由输入规则变成引用时交给 core 的 undoInputRule(恢复 `> ` 文字)。
+ * 切点(joinBackward 的 findCutBefore:往上第一个前面有兄弟的层级)前面也是引用时交给 joinBackward,合并两个引用
+ * (`> a` + `> b` → `> a\n>\n> b`,同 ProseMirror 默认),其余提升。
  */
 function liftQuoteStart(ctx: Ctx): Command {
-  return (state, dispatch) => {
+  return (state, dispatch, view) => {
     const $cursor = state.selection instanceof TextSelection ? state.selection.$cursor : null;
     if (!$cursor || $cursor.parentOffset > 0 || $cursor.parent.type !== paragraphSchema.type(ctx)) return false;
     const d = $cursor.depth - 1;
     if (d < 1 || $cursor.node(d).type !== blockquoteSchema.type(ctx) || $cursor.index(d) !== 0) return false;
     if (undoInputRule(state)) return false;
+    for (let i = d - 1; i >= 0; i--) {
+      if ($cursor.index(i) === 0) continue;
+      if ($cursor.node(i).child($cursor.index(i) - 1).type === blockquoteSchema.type(ctx)) return joinBackward(state, dispatch, view);
+      break;
+    }
     return lift(state, dispatch);
   };
 }

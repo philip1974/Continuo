@@ -579,7 +579,8 @@ function CrepeEditor({
     crepe.editor.use(insertImageInputRule);
     // ⌘F 查找的高亮 / 当前匹配(装饰,不改文档)。BDD: src/__tests__/markdown-find/
     crepe.editor.use($prose(() => markdownFindPlugin));
-    // 列表项首块不是段落时 schema 补的空段落不显示,标记对齐首块首行(见 milkdown-list-lead)。BDD: src/__tests__/markdown-editor-style/
+    // 列表项首块不是段落时 schema 补的空段落预览里不显示、标记对齐首块首行;长序号留出左内边距(见 milkdown-list-lead)。
+    // BDD: src/__tests__/markdown-editor-style/
     crepe.editor.use($prose(() => listLeadEmptyPlugin()));
     // 粘贴截图 / 拖入图片:存成文档旁的图片文件再插入相对路径(不写 blob: / data:);资源管理器拖来的文件只打开,⇧ 放下插入链接。
     // BDD: src/__tests__/markdown-image-paste/、src/__tests__/explorer-drag-out/

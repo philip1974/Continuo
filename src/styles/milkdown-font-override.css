@@ -46,12 +46,16 @@
 /* Crepe reset 的正文内边距固定 60px 120px,窄宽下正文被挤成一窄条(表头在单词中间断行)。
  * 改为随编辑区宽度收缩(百分比相对编辑区宽度),宽屏仍封顶在原值。
  * 左侧下限要放得下块手柄:Crepe 的手柄是 2 个 32px 按钮 + 2px 间距,距块左缘 16px,共 82px;
- * 不够时 floating-ui 把它翻到块右侧或被滚动容器裁掉。只读(Preview)没有手柄,左侧同右侧。 */
+ * 不够时 floating-ui 把它翻到块右侧或被滚动容器裁掉。只读(Preview)没有手柄,左侧同右侧。
+ * 左侧另有下限:放不下 24px 序号盒的长序号向左伸出(见下方列表序号),milkdown-list-lead.ts 把全篇最长序号的字符数写到
+ * --continuo-list-label-chars,左内边距至少留出「字符数 × 0.65em − 24px」(正文字体数字宽约 0.6em、句点更窄,取上限),
+ * 窄宽下 `123456789.` 也不被滚动容器裁掉;没有有序列表 / 序号短时取原值,位置不变。 */
 .milkdown .ProseMirror {
-  padding: clamp(16px, 4%, 60px) clamp(16px, 6%, 120px) clamp(16px, 4%, 60px) clamp(88px, 6%, 120px);
+  padding: clamp(16px, 4%, 60px) clamp(16px, 6%, 120px) clamp(16px, 4%, 60px)
+    max(clamp(88px, 6%, 120px), calc(var(--continuo-list-label-chars, 0) * 0.65em - 24px));
 }
 .milkdown .ProseMirror[contenteditable='false'] {
-  padding-left: clamp(16px, 6%, 120px);
+  padding-left: max(clamp(16px, 6%, 120px), calc(var(--continuo-list-label-chars, 0) * 0.65em - 24px));
 }
 
 /* 表格:prosemirror-tables 默认 table-layout: fixed + width 100%,列宽均分,窄宽下长单词被拆开。
@@ -116,41 +120,63 @@
   width: max-content;
 }
 
-/* 首块不是段落的列表项(`- # 标题` / `- > 引用` / 首块为围栏代码):schema 在首块前补的空段落不显示(milkdown-list-lead.ts,
- * 光标移进去时去掉这个类),标记下移到首块首行的垂直中心(GitHub / VSCode 预览标记与首块首行对齐)。
+/* 首块不是段落的列表项(`- # 标题` / `- > 引用` / 首块为围栏代码):只读预览里 schema 在首块前补的空段落不显示
+ * (milkdown-list-lead.ts 加类),标记下移到首块首行的垂直中心(GitHub / VSCode 预览标记与首块首行对齐)。编辑模式照常显示这行
+ * 空行、标记对齐它(隐藏后浏览器的光标移动 / 点击会跳过它,无法在首块前输入)。
  * 下移量 = 首块首行中心 − 标记中心(4px + 0.75em,见上);标题 = 上外边距 + 2px 内边距 + 字号 × 行高 / 2(Crepe reset 的值),
- * 引用 = 4px 外边距(内段落与列表段落同样式),代码块 = 外边距 + 工具条 + 代码首行(e2e 实测)。 */
-.milkdown .milkdown-list-item-block li .content-dom > p.continuo-list-lead-empty {
+ * 引用 = 4px 外边距(内段落与列表段落同样式),代码块 = 外边距 + 工具条(预览无语言按钮)+ 代码首行(e2e 实测)。 */
+.milkdown .ProseMirror[contenteditable='false'] .milkdown-list-item-block li .content-dom > p.continuo-list-lead-empty {
   display: none;
 }
-.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h1) > .label-wrapper {
+.milkdown
+  .ProseMirror[contenteditable='false']
+  .milkdown-list-item-block
+  li:has(> .children > .content-dom > .continuo-list-lead-empty + h1)
+  > .label-wrapper {
   margin-top: calc(30px + 0.8125em); /* 32 + 2 − 4;2.625 × 1.1905 / 2 − 0.75 */
 }
-.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h2) > .label-wrapper {
+.milkdown
+  .ProseMirror[contenteditable='false']
+  .milkdown-list-item-block
+  li:has(> .children > .content-dom > .continuo-list-lead-empty + h2)
+  > .label-wrapper {
   margin-top: calc(26px + 0.625em); /* 28 + 2 − 4;2.25 × 1.2222 / 2 − 0.75 */
 }
-.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h3) > .label-wrapper {
+.milkdown
+  .ProseMirror[contenteditable='false']
+  .milkdown-list-item-block
+  li:has(> .children > .content-dom > .continuo-list-lead-empty + h3)
+  > .label-wrapper {
   margin-top: calc(22px + 0.5em); /* 24 + 2 − 4;2 × 1.25 / 2 − 0.75 */
 }
-.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h4) > .label-wrapper {
+.milkdown
+  .ProseMirror[contenteditable='false']
+  .milkdown-list-item-block
+  li:has(> .children > .content-dom > .continuo-list-lead-empty + h4)
+  > .label-wrapper {
   margin-top: calc(18px + 0.375em); /* 20 + 2 − 4;1.75 × 1.2857 / 2 − 0.75 */
 }
-.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h5) > .label-wrapper {
+.milkdown
+  .ProseMirror[contenteditable='false']
+  .milkdown-list-item-block
+  li:has(> .children > .content-dom > .continuo-list-lead-empty + h5)
+  > .label-wrapper {
   margin-top: calc(14px + 0.25em); /* 16 + 2 − 4;1.5 × 1.3333 / 2 − 0.75 */
 }
-.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h6) > .label-wrapper {
+.milkdown
+  .ProseMirror[contenteditable='false']
+  .milkdown-list-item-block
+  li:has(> .children > .content-dom > .continuo-list-lead-empty + h6)
+  > .label-wrapper {
   margin-top: calc(14px + 0.125em); /* 16 + 2 − 4;1.125 × 1.5556 / 2 − 0.75 */
 }
-.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + blockquote) > .label-wrapper {
+.milkdown
+  .ProseMirror[contenteditable='false']
+  .milkdown-list-item-block
+  li:has(> .children > .content-dom > .continuo-list-lead-empty + blockquote)
+  > .label-wrapper {
   margin-top: 4px;
 }
-.milkdown
-  .milkdown-list-item-block
-  li:has(> .children > .content-dom > .continuo-list-lead-empty + .milkdown-code-block)
-  > .label-wrapper {
-  margin-top: calc(42px - 0.0625em);
-}
-/* 只读预览的代码块工具条不显示语言按钮,矮 6px */
 .milkdown
   .ProseMirror[contenteditable='false']
   .milkdown-list-item-block

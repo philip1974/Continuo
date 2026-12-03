@@ -568,6 +568,27 @@ describe('引用首段段首退格:去掉引用(lift),不并进上一块', () =>
     expect(c.crepe.getMarkdown()).toBe('> deep\n');
   });
 
+  // 第 215 轮 A1-4:ProseMirror joinBackward 在上一块也是引用时先合并两个引用(joinMaybeClear),不提升
+  it('上一块也是引用 → 两个引用合并成一个(ProseMirror joinBackward),不提升;一次撤销回到原样', async () => {
+    const md = '> a\n\n> b\n';
+    const { crepe, view } = await open(md);
+    select(view, posOf(view, 'b'));
+    expect(press(view, { key: 'Backspace' }).defaultPrevented).toBe(true);
+    expect(crepe.getMarkdown()).toBe('> a\n>\n> b\n');
+    expect(view.state.doc.firstChild!.childCount).toBe(2);
+    expect(view.state.selection.$from.parent.textContent).toBe('b');
+    expect(view.state.selection.$from.parentOffset).toBe(0);
+    undo(view.state, view.dispatch);
+    expect(crepe.getMarkdown()).toBe(md);
+    // 嵌套:内层引用的上一块是同层引用 → 合并;外层引用之前是段落 → 仍只提升一层
+    const n = await open('> > x\n>\n> > y\n');
+    expect(n.view.state.doc.firstChild!.childCount).toBe(2);
+    select(n.view, posOf(n.view, 'y'));
+    press(n.view, { key: 'Backspace' });
+    expect(n.view.state.doc.firstChild!.childCount).toBe(1);
+    expect(n.view.state.doc.firstChild!.firstChild!.childCount).toBe(2);
+  });
+
   it('其它情形照旧:引用非首段段首并进上一段;段中退格删字;列表项首段段首照旧提升列表项;引用里的标题先降级', async () => {
     const a = await open('> one\n>\n> two\n');
     select(a.view, posOf(a.view, 'two'));

@@ -818,6 +818,26 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
       expect(o.blocks.lossy()).toBe(true);
     });
 
+    // 第 215 轮 A1-4:上面改用 joinTextblockBackward 后真实按键路径(writing-keys 把引用首段提升出引用)缺了写回覆盖
+    it.each([
+      ['上一块写不出', 'Intro para\n\n> quote one\n>\n> quote two\n\nTail para\n', 'Intro'],
+      ['引用里的下一段写不出', 'Intro para\n\n> quote one\n>\n> quote two\n\nTail para\n', 'quote two'],
+    ])('真实退格:引用首段提升出引用(%s)→ 整篇写回原文,报告写不出,那段不丢也不写成两份', async (_name, doc, unwritable) => {
+      const o = await open(doc);
+      unwritableAtStart(o, unwritable);
+      expect(o.crepe.getMarkdown()).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+      setSel(o.view, posOf(o.view, 'quote one'));
+      key(o.view, 'Backspace');
+      expect(o.view.state.doc.child(1).type.name).toBe('paragraph');
+      expect(o.view.state.doc.child(1).textContent).toBe('quote one');
+      expect(o.view.state.doc.child(2).type.name).toBe('blockquote');
+      const out = o.crepe.getMarkdown();
+      expect(out.split('quote one')).toHaveLength(2);
+      expect(out).toBe(doc);
+      expect(o.blocks.lossy()).toBe(true);
+    });
+
     it('段首退格把段落挪进上面写不出的引用、别处又拆出一段(块数不变):整篇写回,挪进去的段落不丢', async () => {
       const doc = '> quote one\n\nTail para\n\nEnd line\n';
       const o = await open(doc);

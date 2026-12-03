@@ -47,27 +47,42 @@ describe('列表项首块前补的空段落', () => {
     expect(hidden(view)).toEqual(['H1', 'BLOCKQUOTE', 'DIV']);
   });
 
-  it('光标移进空段落 → 显示;移开 / 跨块选区 → 隐藏;打开时停在文首的默认选区不显示;只读预览隐藏', async () => {
-    const { view } = await open('- # Head\n- next\n');
+  // 第 215 轮 A1:此前光标移进空段落才去掉类 —— 编辑模式里浏览器的光标移动 / 点击跳过 display:none 的段落,进不去;预览设下的选区
+  // 切回编辑后类被去掉,空行自己冒出来(布局跳动)。现在类与选区 / 模式无关,只由 CSS 在只读预览里隐藏(编辑模式照常显示、可编辑)
+  it('类只跟文档走:光标移进空段落、跨块选区、预览 ↔ 编辑切换都不增减;打字后不再是空段落即去掉', async () => {
+    const { crepe, view } = await open('- # Head\n- next\n');
     const lead = 3; // doc > bullet_list > list_item > paragraph 的内容起点
     expect(view.state.doc.resolve(lead).parent.content.size).toBe(0);
-    expect(view.state.selection.head).toBe(lead); // 打开时默认选区就在这个空段落里
     expect(hidden(view)).toEqual(['H1']);
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, lead)));
-    expect(hidden(view)).toEqual([]);
+    expect(hidden(view)).toEqual(['H1']);
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, lead, lead + 4)));
     expect(hidden(view)).toEqual(['H1']);
+    crepe.setReadonly(true);
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, lead)));
-    expect(hidden(view)).toEqual([]);
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, lead + 4)));
     expect(hidden(view)).toEqual(['H1']);
-    // 在空段落里打字后它就不再是空段落
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, lead)).insertText('x'));
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.doc.content.size - 2)));
+    crepe.setReadonly(false);
+    view.dispatch(view.state.tr.setMeta('continuo-test', true)); // 只读切换后的下一次状态更新(不动选区)
+    expect(hidden(view)).toEqual(['H1']);
+    view.dispatch(view.state.tr.insertText('x', lead));
     expect(hidden(view)).toEqual([]);
     const ro = await open('1. ## Two\n', true);
     expect(hidden(ro.view)).toEqual(['H2']);
-    ro.view.dispatch(ro.view.state.tr.setSelection(TextSelection.create(ro.view.state.doc, lead)));
-    expect(hidden(ro.view)).toEqual(['H2']); // 预览恢复位置把选区设到这里也不显示
+  });
+});
+
+// 第 215 轮 A1-3:长序号向左伸出,窄宽预览(左内边距下限 16px)里被滚动容器裁掉
+describe('有序列表最长序号的字符数写到编辑区根的 --continuo-list-label-chars(CSS 据此留出左内边距)', () => {
+  const chars = (view: EditorView): string => view.dom.style.getPropertyValue('--continuo-list-label-chars');
+
+  it('取全篇有序列表(含嵌套)最长序号「数字 + 句点」的字符数;没有有序列表不写;改文档随之更新', async () => {
+    const { view } = await open('- a\n\n1. one\n2. two\n\nx\n\n123456. six\n\n  1. nested\n');
+    expect(chars(view)).toBe('7');
+    const b = await open('- a\n- b\n');
+    expect(chars(b.view)).toBe('');
+    const c = await open('7. seven\n\nx\n\n- b\n\n  123456789. deep\n');
+    expect(chars(c.view)).toBe('10');
+    c.view.dispatch(c.view.state.tr.delete(0, c.view.state.doc.content.size));
+    expect(chars(c.view)).toBe('');
   });
 });
