@@ -4,7 +4,8 @@
 // 与 terminal.integrated.ignoreProcessNames 默认值(terminalPlatformConfiguration.ts);进程表取法同
 // src/vs/base/node/ps.ts listProcesses 的 `ps` 分支。
 // 与 VSCode 的差异:不做输入 / 输出触发的定期刷新,关闭 / 退出时现查一次;execFile(不经 shell)+ 超时,失败 / 超时 → null
-//(调用方回退前台进程名判定);Windows 不查(VSCode 用 windows-process-tree,这里不引入)→ null。
+//(调用方回退前台进程名判定);Windows 不查(VSCode 用 windows-process-tree,这里不引入)→ null;macOS 取 comm
+//(完整可执行路径,含空格的 .app 路径也完整),Linux 同 VSCode 取 command 的首个参数;名字比较前去路径 / 登录「-」/ .exe。
 // BDD: src/__tests__/terminal-vscode-parity/(第 4 条)
 
 import { execFile } from 'node:child_process';
@@ -31,12 +32,30 @@ function defaultRunPs(args: readonly string[]): Promise<string> {
   });
 }
 
-/** `ps -A -o pid=,ppid=,comm=` 输出里父进程为 pid 的直接子进程(显示名,按 pid 升序)。 */
-export function parseChildProcesses(stdout: string, pid: number): string[] {
+/**
+ * ps 的进程名列:macOS 的 comm 是可执行文件完整路径(含空格也完整、不截断);Linux 的 comm 最长 15 字符会截断 →
+ * 用 command(同 VSCode ps.ts 的 `command=`)取首个参数。
+ */
+function psNameColumn(platform: NodeJS.Platform): 'comm=' | 'command=' {
+  return platform === 'darwin' ? 'comm=' : 'command=';
+}
+
+/** 完整命令行的首个参数(同 VSCode _processContainsChildren:以 `"` 开头取引号内,否则取到第一个空格)。 */
+function firstArg(cmd: string): string {
+  if (cmd.startsWith('"')) return cmd.substring(1, cmd.indexOf('"', 1));
+  const space = cmd.indexOf(' ');
+  return space === -1 ? cmd : cmd.substring(0, space);
+}
+
+/** `ps -A -o pid=,ppid=,<psNameColumn>` 输出里父进程为 pid 的直接子进程(显示名,按 pid 升序)。 */
+export function parseChildProcesses(stdout: string, pid: number, platform: NodeJS.Platform): string[] {
+  const fullCommand = psNameColumn(platform) === 'command=';
   const children: { pid: number; name: string }[] = [];
   for (const line of stdout.split('\n')) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
-    if (m && Number(m[2]) === pid) children.push({ pid: Number(m[1]), name: processDisplayName(m[3]!) });
+    if (m && Number(m[2]) === pid) {
+      children.push({ pid: Number(m[1]), name: processDisplayName(fullCommand ? firstArg(m[3]!) : m[3]!) });
+    }
   }
   return children.sort((a, b) => a.pid - b.pid).map((c) => c.name);
 }
@@ -48,13 +67,14 @@ export function countedChildProcess(children: readonly string[]): string | null 
   return children[0]!;
 }
 
-/** shell 进程 pid 有计入的子进程 → 其名;没有 / 取不到(Windows、ps 失败 / 超时)→ null。 */
-export async function shellChildProcess(pid: number, deps: ChildProcessDeps = {}): Promise<string | null> {
+/** shell 进程 pid 的直接子进程名(可为空数组);取不到(非法 pid、Windows、ps 失败 / 超时)→ null。 */
+export async function shellChildProcesses(pid: number, deps: ChildProcessDeps = {}): Promise<string[] | null> {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
-  if ((deps.platform ?? process.platform) === 'win32') return null;
+  const platform = deps.platform ?? process.platform;
+  if (platform === 'win32') return null;
   try {
-    const stdout = await (deps.runPs ?? defaultRunPs)(['-A', '-o', 'pid=,ppid=,comm=']);
-    return countedChildProcess(parseChildProcesses(stdout, pid));
+    const stdout = await (deps.runPs ?? defaultRunPs)(['-A', '-o', `pid=,ppid=,${psNameColumn(platform)}`]);
+    return parseChildProcesses(stdout, pid, platform);
   } catch {
     return null;
   }

@@ -30,11 +30,14 @@
    - agent(MCP)会话不自动关闭:关闭面板会删除 main 侧会话记录,agent 再 list_sessions 看不到 exit_code。
 4. **关闭仍有子进程的终端须确认**(VSCode `terminal.integrated.confirmOnKill` 默认 `editor`):确认放在面板关闭的公共路径
    (`wrapPanelClose` 的关闭守卫),× / 中键 / Delete / ⌘W / 任何 `api.close()` 都经过。main 判定(`runningChildProcess`,
-   退出确认 `terminal.integrated.confirmOnExit: hasChildProcesses` 同用):node-pty 前台进程不是 shell → 有,用前台进程名;
-   前台是 shell → 照 VSCode `ChildProcessMonitor._processContainsChildren` 看 shell 的**直接子进程**(`ps -A -o pid=,ppid=,comm=`):
-   有就算(后台作业 `sleep 317 &` 也确认,对话框写该子进程名),唯一子进程是 `starship` / `oh-my-posh` / `bash` / `zsh`
-   (VSCode `terminal.integrated.ignoreProcessNames` 默认值)不算。刻意差异:VSCode 随输入 / 输出定期刷新,这里关闭 / 退出时现查一次;
-   ps 失败 / 超时(2s)→ 按无子进程;Windows 不查进程树(VSCode 用 windows-process-tree)→ 恒不确认。
+   退出确认 `terminal.integrated.confirmOnExit: hasChildProcesses` 同用)以进程树为准:照 VSCode
+   `ChildProcessMonitor._processContainsChildren` 看 shell 的**直接子进程**:有就算(后台作业 `sleep 317 &` 也确认),
+   唯一子进程是 `starship` / `oh-my-posh` / `bash` / `zsh`(VSCode `terminal.integrated.ignoreProcessNames` 默认值)不算
+   —— 前台进程名不绕过此规则(shell 为 zsh 时前台运行 `bash` 不确认,反之亦然)。对话框文案:node-pty 前台进程不是 shell →
+   前台进程名,否则该子进程名。子进程名:macOS `ps -A -o pid=,ppid=,comm=`(完整可执行路径,含空格的 .app 路径也完整);
+   Linux 的 comm 最长 15 字符会截断 → 同 VSCode `ps.ts` 用 `command=`,取首个参数(带引号取引号内)的 basename。
+   刻意差异:VSCode 随输入 / 输出定期刷新,这里关闭 / 退出时现查一次;ps 失败 / 超时(2s)或 Windows(不查进程树,VSCode 用
+   windows-process-tree)→ 回退只看前台:前台不是 shell → 确认(写前台进程名),否则不确认。
    有子进程 → 破坏性确认框「终止正在运行的进程?」(默认焦点在取消);无子进程 / 已退出 /
    reconciler 收敛视图的关闭 → 直接关。
    - 正文:tab 标题就是进程名(默认标题规则,见 `terminal-title`)或为空 →「「sleep」仍在运行…」;重命名过(标题≠进程名)
