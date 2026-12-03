@@ -6,6 +6,11 @@
 
 - 编辑器背景、gutter、当前行、选区、光标、面板 / 提示框取自 `--md-*` token,字体取设置 `editor.fontFamily` 的 `--wm-editor-font-family`(缺省 `--wm-font-mono`,见 font-settings);一套样式同时适配
   `:root`(亮)与 `.dark`(暗),底色与画布 / 终端 / Markdown 编辑器一致(不再是 oneDark 的 `#282c34`)。
+- 补全列表字体 / 字号 / 行高同编辑器正文(VSCode `suggestWidgetRenderer.ts`:列表取编辑器 fontInfo,每项高 = 行高):`ul` 字体取
+  `--wm-editor-font-family`、项行高取 `--wm-editor-line-height`(缺省 1.4,与 `.cm-scroller` 同一来源)、无上下内边距、图标顶对齐
+  (90% 字号的 inline-block 按基线对齐会把项撑高约 0.5px);字号从 `.cm-editor` 继承(含字体缩放),popout 同。盖掉
+  `@codemirror/autocomplete` 自带的 `monospace` / 行高 1.2 / 上下 1px 内边距(第 172 轮 B 组)。Markdown 代码块的补全列表字体同,
+  行高 = 代码块正文的 1.4(代码块不跟随 `editor.lineHeight`)。补全详情(`.cm-completionInfo`)仍用界面字体(VSCode 文档区同)。
 - 语法高亮:一套 HighlightStyle,颜色只引用 `theme.css` 的 Continuo 自有槽位 `--md-syntax-*`(keyword / name / function /
   constant / definition / type / operator / comment / string / heading / link / invalid),`:root` 与 `.dark` 各一套值:
   暗色 = oneDark 原值,亮色 = One Light 同色相加深;两主题每个语法色对编辑器底色 `--md-surface` ≥ 4.5(原亮色 One Light
@@ -52,6 +57,7 @@
 
 | File | 覆盖 |
 |---|---|
-| `code-editor-theme.spec.tsx` | frontmatter 解析树、注入样式取 token、dark facet、亮色标题无下划线、`--md-syntax-*` 两主题对偶 + ≥ 4.5 + 无字面 hex + 亮暗同一 HighlightStyle;Markdown 代码块主题同 HighlightStyle、不声明 dark、语法色对 `--crepe-color-surface`(surface-container)四套主题 ≥ 4.5、编辑区 / gutter 计算底色 = `var(--crepe-color-surface)` |
+| `code-editor-theme.spec.tsx` | frontmatter 解析树、注入样式取 token、dark facet、亮色标题无下划线、`--md-syntax-*` 两主题对偶 + ≥ 4.5 + 无字面 hex + 亮暗同一 HighlightStyle;Markdown 代码块主题同 HighlightStyle、不声明 dark、语法色对 `--crepe-color-surface`(surface-container)四套主题 ≥ 4.5、编辑区 / gutter 计算底色 = `var(--crepe-color-surface)`;补全列表(代码编辑器 / Markdown 代码块)计算字体、行高、内边距、图标对齐 |
+| `tests/e2e/font-settings.spec.ts`(补全列表用例) | 真实补全列表与代码行的计算字体 / 字号 / 行高一致、项高 = 行高;改 `editor.fontFamily` / `editor.lineHeight` 后即时跟随 |
 | `current-line-fold-controls.spec.ts` | 选区非空(含多光标之一)→ `cm-selectionNotEmpty`,三种编辑器一致、当前行号照旧;当前行底色只在无选区 / 非 cm-noActiveLine / 非 HC 时画、行号栏无底色;整行装饰两层:覆盖层(当前行 / 查找范围,含 high-contrast.css)只用 background-image、组合规则查找范围在上,基底(合并冲突 / 差异行 / 调试执行行)只用 background-color 且优先级高于覆盖层上所有 background-color 规则(冲突 × 查找范围、冲突 × 当前行、差异行 × 当前行、执行行 × 当前行等);折叠行 `cm-foldClosed` 随折叠 / 展开 / 编辑更新,大量嵌套折叠一次倒序加入(全部折叠)时逐行标出;折叠标记透明 / 悬停或已折叠显示 / 减少动态效果规则 |
 | `tests/e2e/editor-current-line-fold-controls.spec.ts` | 真实计算样式:选中文字后当前行底透明、清除后恢复;有选区时光标行上的查找范围(在选区中查找)/ 合并冲突内容行与标记行底色照旧;冲突块里在选区中查找:冲突底色(background-color)与范围底色(background-image)同时在,光标收回范围内时再叠当前行(两层渐变),强制颜色下范围画虚线框;行号栏无底色;折叠标记悬停行号栏才显示,已折叠的常显(每次读数前重新悬停并断言悬停态、关过渡,不受真实鼠标事件与 0.5s 渐变影响) |

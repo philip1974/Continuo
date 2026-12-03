@@ -102,7 +102,14 @@ describe('补全项:回车接受展开成片段', () => {
     const item = await emmetItem(view);
     expect(item?.option.label).toBe('ul>li*3');
     expect(item?.option.detail).toBe(translate('editor.emmet.abbreviation'));
-    expect(item?.option.info).toBe('<ul>\n\t<li></li>\n\t<li></li>\n\t<li></li>\n</ul>');
+    // 详情预览保留行首 tab(第 172 轮 B 组 2:CodeMirror .cm-completionInfo 是 pre-line,纯字符串的缩进被合并;VSCode suggest.css
+    // `.docs { white-space: pre-wrap }`),tab 宽度同编辑器 tabSize
+    const info = item?.option.info;
+    if (typeof info !== 'function') throw new Error('Emmet 预览应以节点给出');
+    const node = (await info(item!.option)) as HTMLElement;
+    expect(node.textContent).toBe('<ul>\n\t<li></li>\n\t<li></li>\n\t<li></li>\n</ul>');
+    expect(node.style.whiteSpace).toBe('pre-wrap');
+    expect(node.style.getPropertyValue('tab-size')).toBe(String(view.state.tabSize));
     await accept(view);
     expect(text(view)).toBe('<body>\n<ul>\n  <li></li>\n  <li></li>\n  <li></li>\n</ul>\n</body>');
     expect(cursor(view)).toBe(text(view).indexOf('<li>') + '<li>'.length);

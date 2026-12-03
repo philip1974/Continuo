@@ -24,7 +24,8 @@
 ## 行为
 
 1. **补全**:支持 Emmet 的文件里,光标前是有效缩写 → 补全列表出现一项(说明「Emmet 缩写」/ `Emmet Abbreviation` /
-   `Emmet 약어`,信息为展开预览),与语言自带补全共存;**回车接受** → 替换缩写为展开结果,跳转位可 Tab 依次跳转;展开结果有跳转位
+   `Emmet 약어`,信息为展开预览;预览保留行首 tab / 空格(`white-space: pre-wrap`,tab 宽度 = 编辑器 tabSize;VSCode suggest.css
+   `.docs { white-space: pre-wrap }`;第 172 轮前随 `.cm-completionInfo` 的 pre-line 合并成无缩进),与语言自带补全共存;**回车接受** → 替换缩写为展开结果,跳转位可 Tab 依次跳转;展开结果有跳转位
    时末尾补一个最终跳转位(VSCode `SnippetParser.ensureFinalTabstop`):最后一个跳转位上再按 Tab 跳到展开结果末尾、退出片段,不缩进。
    多光标时其余光标处同样的文字一并替换(VSCode 多光标接受补全),见 9。
    - HTML:`ul>li*3` → `<ul>` + 三个 `<li></li>`(按文档缩进单位缩进),光标在第一个 `<li>` 里。

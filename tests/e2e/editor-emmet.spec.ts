@@ -51,6 +51,10 @@ test('HTML 输入 `ul>li*3` → 补全列表出现 Emmet 项,回车展开成 ul 
   await openAndPlaceCursor(window, workspaceRoot, 'index.html', '<body>\n\n</body>\n', 2);
   await window.keyboard.type('ul>li*3');
   await expect(emmetOption(window, 'ul>li*3')).toBeVisible({ timeout: 10_000 });
+  // 详情预览保留行首 tab(第 172 轮 B 组 2:曾随 .cm-completionInfo 的 pre-line 合并成无缩进;VSCode `.docs { white-space: pre-wrap }`)
+  const info = window.locator('.cm-tooltip.cm-completionInfo');
+  await expect(info).toContainText('<ul>', { timeout: 5_000 });
+  expect(await info.evaluate((el) => (el as HTMLElement).innerText)).toContain('<ul>\n\t<li></li>\n\t<li></li>');
   await window.screenshot({ path: test.info().outputPath('emmet-html.png') });
   await acceptCompletion(window);
   await expect.poll(() => cmText(window)).toMatch(/^<body>\n<ul>\n\s+<li><\/li>\n\s+<li><\/li>\n\s+<li><\/li>\n<\/ul>\n<\/body>\n$/);

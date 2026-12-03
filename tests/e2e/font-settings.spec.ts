@@ -102,6 +102,57 @@ test('编辑器字体 / 行高:设置页可改,代码编辑器即时生效,恢�
   await expect.poll(async () => (await editorStyle(child)).lineHeight).toBe('24px');
 });
 
+// 第 172 轮 B 组 1:补全列表曾是 @codemirror/autocomplete 自带的 monospace、行高 1.2(+ 上下内边距),不随 editor.fontFamily。
+// VSCode suggestWidgetRenderer:列表字体族 / 字号 / 行高取编辑器 fontInfo,每项高 = 行高。
+test('补全列表字体 / 字号 / 行高同编辑器正文,改 editor.fontFamily / editor.lineHeight 即时跟随', async () => {
+  test.setTimeout(60_000);
+  const { win } = await launch();
+  await openTreeItem(win, /^a\.ts$/);
+  const content = editorRoots(win).locator('.cm-content');
+  await expect(content).toContainText('export const a', { timeout: 10_000 });
+  await content.evaluate((el) => {
+    const view = (el as unknown as {
+      cmTile: { root: { view: { state: { doc: { length: number } }; dispatch(spec: unknown): void; focus(): void } } };
+    }).cmTile.root.view;
+    view.focus();
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+  });
+  await win.keyboard.type('exp');
+  const item = win.locator('.cm-tooltip-autocomplete > ul > li').first();
+  await expect(item).toBeVisible({ timeout: 10_000 });
+  /** 补全列表 / 项与代码行的计算字体、字号、行高与高度。 */
+  const metrics = () =>
+    win.evaluate(() => {
+      const line = document.querySelector('[data-editor-panel-root] .cm-line')!;
+      const ul = document.querySelector('.cm-tooltip-autocomplete > ul')!;
+      const li = ul.querySelector('li')!;
+      const s = (el: Element) => getComputedStyle(el);
+      return {
+        lineFont: s(line).fontFamily,
+        ulFont: s(ul).fontFamily,
+        lineSize: s(line).fontSize,
+        liSize: s(li).fontSize,
+        lineHeight: s(line).lineHeight,
+        liLineHeight: s(li).lineHeight,
+        liHeight: li.getBoundingClientRect().height,
+        lineBoxHeight: line.getBoundingClientRect().height,      };
+    });
+  const m = await metrics();
+  expect(m.ulFont).toBe(m.lineFont);
+  expect(m.liSize).toBe(m.lineSize);
+  expect(m.liLineHeight).toBe(m.lineHeight);
+  expect(Math.abs(m.liHeight - m.lineBoxHeight), JSON.stringify(m)).toBeLessThan(0.5);
+
+  await setSetting(win, 'editor.fontFamily', 'Georgia');
+  await setSetting(win, 'editor.lineHeight', 24);
+  await expect(item).toBeVisible();
+  await expect.poll(async () => (await metrics()).ulFont).toContain('Georgia');
+  const after = await metrics();
+  expect(after.ulFont).toBe(after.lineFont);
+  expect(after.liLineHeight).toBe('24px');
+  expect(Math.abs(after.liHeight - 24), JSON.stringify(after)).toBeLessThan(0.5);
+});
+
 /** 活动终端缓冲区文本。 */
 const terminalText = (page: Page) => page.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '');
 

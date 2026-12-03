@@ -182,6 +182,18 @@ function completionsAllowed(file: EmmetFileSyntax): boolean {
   return mode === 'always' || (file.syntax !== 'jsx' && !file.mapped);
 }
 
+/**
+ * 补全详情里的展开预览:保留行首 tab / 空格(VSCode suggest.css `.docs { white-space: pre-wrap }`;CodeMirror .cm-completionInfo
+ * 自带 pre-line,纯字符串的缩进会被合并),tab 宽度同编辑器 tabSize。
+ */
+function previewNode(text: string, tabSize: number): HTMLElement {
+  const el = document.createElement('div');
+  el.textContent = text;
+  el.style.whiteSpace = 'pre-wrap';
+  el.style.setProperty('tab-size', String(tabSize));
+  return el;
+}
+
 function completionResult(state: EditorState, pos: number, file: EmmetFileSyntax, emmet: EmmetCore): CompletionResult | null {
   const e = expansionAt(emmet, state, pos, file, 'completion');
   if (!e) return null;
@@ -194,7 +206,7 @@ function completionResult(state: EditorState, pos: number, file: EmmetFileSyntax
       {
         label: e.label,
         detail: translate('editor.emmet.abbreviation'),
-        info: e.preview,
+        info: () => previewNode(e.preview, state.tabSize),
         type: 'emmet',
         apply: (view, completion, from, to) => applyExpansions(view, sameTextAtCursors(view.state, from, to, e.template), completion),
       },

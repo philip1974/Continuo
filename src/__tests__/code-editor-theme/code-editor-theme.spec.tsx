@@ -9,6 +9,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView, lineNumbers } from '@codemirror/view';
 import { ensureSyntaxTree, highlightingFor } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
+import { autocompletion } from '@codemirror/autocomplete';
 import { CodeEditor, pickLanguage } from '../../panels/Editor/CodeEditor';
 import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { ThemeContext } from '../../theme/ThemeProvider';
@@ -97,6 +98,54 @@ describe('CodeEditor 主题接设计 token', () => {
     const css = injectedCss();
     const rule = css.split('}').find((r) => headingClass!.split(' ').some((c) => r.includes(`.${c}`)));
     expect(rule ?? '').not.toContain('underline');
+  });
+});
+
+/** 在编辑器根里放一个与 @codemirror/autocomplete 同结构的补全列表(tooltip 默认挂在 view.dom 里),返回 ul / li。 */
+function completionList(view: EditorView): { ul: HTMLElement; li: HTMLElement } {
+  const tooltip = document.createElement('div');
+  tooltip.className = 'cm-tooltip cm-tooltip-autocomplete';
+  const ul = document.createElement('ul');
+  const li = document.createElement('li');
+  ul.appendChild(li);
+  tooltip.appendChild(ul);
+  view.dom.appendChild(tooltip);
+  return { ul, li };
+}
+
+// 第 172 轮 B 组 1:补全列表曾是 @codemirror/autocomplete 自带的 monospace、行高 1.2(+ 上下 1px 内边距),不随 editor.fontFamily。
+// VSCode suggestWidgetRenderer:列表字体族 / 字号 / 行高取编辑器 fontInfo,每项高 = 行高。
+describe('补全列表字体与行高同编辑器正文', () => {
+  it.each(['dark', 'light'] as const)('%s:代码编辑器的补全列表取编辑器字体变量与行高变量,项无上下内边距', async (theme) => {
+    const view = await mount(theme);
+    const { ul, li } = completionList(view);
+    expect(getComputedStyle(ul).fontFamily).toBe('var(--wm-editor-font-family, var(--wm-font-mono))');
+    expect(getComputedStyle(li).lineHeight).toBe('var(--wm-editor-line-height, 1.4)');
+    expect(getComputedStyle(li).paddingTop).toBe('0px');
+    expect(getComputedStyle(li).paddingBottom).toBe('0px');
+    // 图标(90% 字号的 inline-block)顶对齐,不按基线把项撑得比行高高
+    const icon = document.createElement('div');
+    icon.className = 'cm-completionIcon';
+    li.appendChild(icon);
+    expect(getComputedStyle(icon).verticalAlign).toBe('top');
+  });
+
+  it('Markdown 代码块:字体同编辑器字体变量,行高同代码块正文(CodeMirror 默认 1.4,代码块不跟随 editor.lineHeight)', () => {
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: 'const a = 1;', extensions: [autocompletion(), markdownCodeBlockTheme] }),
+    });
+    try {
+      const { ul, li } = completionList(view);
+      expect(getComputedStyle(ul).fontFamily).toBe('var(--wm-editor-font-family, var(--wm-font-mono))');
+      expect(getComputedStyle(li).lineHeight).toBe('1.4');
+      expect(getComputedStyle(li).paddingTop).toBe('0px');
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
   });
 });
 
