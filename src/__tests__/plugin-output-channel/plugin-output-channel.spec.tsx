@@ -478,6 +478,30 @@ describe('输出面板', () => {
     expect(body.scrollTop).toBe(100);
   });
 
+  // 面板隐藏(dockview 卸下内容 DOM)期间当前通道被移除 / 换掉:卸下的元素上滚到末尾无效。VSCode 移除当前通道 showChannel(channels[0])
+  // → setInput → revealLastLine;重新显示时也 setInput。→ 标 data-keep-scroll-bottom,由 keepScrollWhileHidden 在重新显示时写到底部
+  //(不写回旧通道的位置),之后照常按锁定处理。
+  it('隐藏期间当前通道被移除 → 重新显示时滚到新通道末尾(仍锁定),之后恢复按锁定写回', () => {
+    ensureOutputChannel('a', 'Alpha', 'alpha');
+    ensureOutputChannel('b', 'Beta', 'beta');
+    appendToOutputChannel('a', 'alpha\n'.repeat(50));
+    appendToOutputChannel('b', 'beta\n'.repeat(50));
+    const view = render(<Output />);
+    fireEvent.click(view.getByRole('button', { name: 'Output channel: Alpha' }));
+    fireEvent.click(view.getByRole('menuitemradio', { name: 'Beta' }));
+    fireEvent.click(view.getByRole('button', { name: 'Turn Auto Scrolling Off' }));
+    const body = view.container.querySelector<HTMLElement>('[data-output-channel]')!;
+    expect(body.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+    view.container.remove(); // 同组切到别的面板:内容 DOM 被卸下
+    act(() => removeOutputChannel('b'));
+    expect(body.getAttribute('data-output-channel')).toBe('a');
+    expect(body.hasAttribute('data-keep-scroll-bottom')).toBe(true);
+    document.body.appendChild(view.container); // 重新显示(keepScrollWhileHidden 随即写到底部)
+    fireEvent.scroll(body);
+    expect(body.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+    expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
   // VSCode output.contribution.ts registerSwitchOutputAction:菜单分组 扩展通道 → 内置通道,组内按标题排序(MenuRegistry)。
   it('通道下拉按显示名排序(插件通道在前、宿主通道在后,各自按名称)', () => {
     ensureOutputChannel('z', 'Zeta', 'zeta');

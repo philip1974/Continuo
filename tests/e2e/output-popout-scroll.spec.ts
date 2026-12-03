@@ -20,6 +20,7 @@ export default class OutScroll extends Plugin {
     globalThis.__outWrite(400);
     const other = this.app.output.createOutputChannel('Out Other');
     for (let i = 0; i < 400; i += 1) other.appendLine('other line ' + i);
+    globalThis.__otherDispose = () => other.dispose();
   }
 }
 `;
@@ -151,6 +152,77 @@ test('已锁定:切换到另一通道 → 显示新通道末尾,仍锁定', asyn
     }));
     expect(state.gap).toBeLessThanOrEqual(1);
     expect(state.locked).toBe(true);
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+/** 当前显示的通道:离底部的距离与锁。 */
+const shown = (page: Page) =>
+  page.locator('[data-output-channel]').evaluate((el) => ({
+    channel: el.getAttribute('data-output-channel'),
+    top: Math.round(el.scrollTop),
+    gap: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
+    locked: el.parentElement!.querySelector('button[aria-pressed]')!.getAttribute('aria-pressed') === 'true',
+  }));
+
+async function lockMidway(win: Page): Promise<void> {
+  await win.locator('[data-output-channel]').hover();
+  await win.mouse.wheel(0, -2000);
+  await expect.poll(async () => (await shown(win)).locked).toBe(true);
+  await win.waitForTimeout(600); // 滚轮动画结束
+  const v = await shown(win);
+  expect(v.top).toBeGreaterThan(0);
+  expect(v.gap).toBeGreaterThan(0);
+}
+
+// 第 217 轮 A1:面板隐藏(同组切到编辑器)期间当前通道被插件移除 → 切回时停在旧通道的滚动位置。VSCode 移除当前通道
+// showChannel(channels[0]) → setInput → revealLastLine。
+test('已锁定:面板隐藏期间当前通道被移除 → 重新显示时显示新通道末尾,仍锁定', async () => {
+  test.setTimeout(90_000);
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForTestHooks(win);
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+    await win.locator('[data-output-channel-picker]').click();
+    await win.getByRole('menuitemradio', { name: 'Out Other' }).click();
+    await expect(win.locator('[data-output-channel]')).toContainText('other line 399');
+    await lockMidway(win);
+
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.newUntitledFile'));
+    await expect(win.locator('[data-output-channel]')).toHaveCount(0); // 同组编辑器在前台,输出内容 DOM 被卸下
+    await win.evaluate(() => (globalThis as unknown as { __otherDispose: () => void }).__otherDispose());
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+    await expect(win.locator(BODY)).toContainText('scroll line 399');
+    await win.waitForTimeout(300);
+    const v = await shown(win);
+    expect(v.gap).toBe(0);
+    expect(v.locked).toBe(true);
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+// 第 217 轮 A1:输出面板所在组非活动(调试视图在另一组活动)时「查看:显示输出」(⇧⌘U):dockview 把已显示的内容 DOM 摘下再插回,
+// 滚动归零且不派发可见性事件。VSCode 输出视图一直可见,showChannel 同一通道不 setInput,位置不动。
+test('已锁定:另一组活动时 ⇧⌘U 显示输出 → 停在原位置、仍锁定', async () => {
+  test.setTimeout(90_000);
+  const app = await launchContinuo(ud);
+  try {
+    const win = await openChannel(app);
+    await lockMidway(win);
+    const before = await shown(win);
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.debug'));
+    await win.waitForTimeout(300);
+    expect(await shown(win)).toEqual(before); // 调试视图在另一组,输出仍可见
+    await win.keyboard.press('ControlOrMeta+Shift+U');
+    // 输出面板获焦(其所在组随之活动)
+    await expect
+      .poll(() => win.evaluate(() => document.activeElement?.closest('[data-panel-focus-root]')?.querySelector('[data-output-channel]') != null))
+      .toBe(true);
+    await win.waitForTimeout(300);
+    expect(await shown(win)).toEqual(before);
   } finally {
     await closeDiscardingUnsaved(app);
   }

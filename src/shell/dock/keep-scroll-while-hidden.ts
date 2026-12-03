@@ -9,11 +9,14 @@
 // 弹出到 popout 子窗 / 收回主窗(dockview 把组 DOM 搬到另一文档,同样归零,且不一定派发 scroll 事件)同理:location 变化、
 // 搬家落定后(同 EditorPanel 的 microtask)写回。
 // 标了 data-keep-scroll-bottom 的容器(正在跟随底部的输出面板 / 调试控制台)写回到底部:隐藏期间内容可能已增长。
+// 面板已是所在组的活动面板、组非活动时再激活它(「查看:显示输出」等):dockview openPanel → renderPanel 把内容 DOM 摘下再插回
+//(同样归零),面板一直可见、不派发可见性事件 → 变为活动时写回被归零(0, 0)的容器;未归零的不动(可能是 scroll 事件尚未派发的程序滚动)。
 
 export interface PanelVisibilitySource {
   readonly isVisible: boolean;
   onDidVisibilityChange(cb: (event: { readonly isVisible: boolean }) => void): { dispose(): void };
   onDidLocationChange?(cb: () => void): { dispose(): void };
+  onDidActiveChange?(cb: (event: { readonly isActive: boolean }) => void): { dispose(): void };
 }
 
 interface ScrollPosition {
@@ -36,12 +39,13 @@ export function keepScrollWhileHidden(root: HTMLElement, api: PanelVisibilitySou
     positions.set(el, { top: el.scrollTop, left: el.scrollLeft });
   };
   root.addEventListener('scroll', onScroll, { capture: true, passive: true });
-  const restore = (): void => {
+  const restore = (onlyReset = false): void => {
     for (const [el, pos] of positions) {
       if (!root.contains(el)) {
         positions.delete(el);
         continue;
       }
+      if (onlyReset && (el.scrollTop !== 0 || el.scrollLeft !== 0)) continue;
       if (el.scrollTop !== pos.top) el.scrollTop = pos.top;
       if (el.scrollLeft !== pos.left) el.scrollLeft = pos.left;
     }
@@ -58,10 +62,14 @@ export function keepScrollWhileHidden(root: HTMLElement, api: PanelVisibilitySou
       if (!disposed && visible && root.isConnected) restore();
     }),
   );
+  const activeSub = api.onDidActiveChange?.(({ isActive }) => {
+    if (isActive && visible && root.isConnected) restore(true);
+  });
   return () => {
     disposed = true;
     root.removeEventListener('scroll', onScroll, { capture: true });
     sub.dispose();
     locationSub?.dispose();
+    activeSub?.dispose();
   };
 }

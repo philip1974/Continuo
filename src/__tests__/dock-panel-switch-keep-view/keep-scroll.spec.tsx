@@ -78,6 +78,24 @@ describe('dock 面板同组切换 · 滚动保持', () => {
     expect(el.scrollLeft).toBe(30);
   });
 
+  // 面板已是所在组的活动面板、组非活动(别的组活动)时再激活它(「查看:显示输出」等):dockview openPanel 走 renderPanel,
+  // 把内容 DOM 摘下再插回(滚动归零),面板始终可见、不派发可见性事件,只派发 active 变化。
+  it('组非活动时再激活组内已显示的面板(内容 DOM 被重新插回)→ 滚动位置恢复', () => {
+    const { api, view } = setup();
+    act(() => {
+      api().addPanel({ id: 'doc-1', component: 'doc', title: 'Doc' });
+      api().addPanel({ id: 'other-1', component: 'other', title: 'Other', position: { referencePanel: 'doc-1', direction: 'right' } });
+    });
+    const el = view.getByTestId('doc-scroller');
+    act(() => scrollTo(el, 1200, 30));
+    act(() => api().getPanel('other-1')!.api.setActive());
+    expect(api().getPanel('doc-1')!.api.isVisible).toBe(true);
+    resetLikeDetach(el);
+    act(() => api().getPanel('doc-1')!.api.setActive());
+    expect(el.scrollTop).toBe(1200);
+    expect(el.scrollLeft).toBe(30);
+  });
+
   it('终端面板不挂(xterm 自管视口)', () => {
     const { api, view } = setup();
     act(() => {
@@ -194,6 +212,28 @@ describe('keepScrollWhileHidden', () => {
     f.move();
     await Promise.resolve();
     expect(a.scrollTop).toBe(500);
+  });
+
+  it('面板变为活动时只写回被归零的容器(内容 DOM 被重新插回);未归零的(尚未派发的程序滚动)不改', () => {
+    const { root, a, b } = mount();
+    let activeCb: ((e: { isActive: boolean }) => void) | null = null;
+    const f = fakeApi();
+    keepScrollWhileHidden(root, {
+      ...f.api,
+      onDidActiveChange: (fn: (e: { isActive: boolean }) => void) => {
+        activeCb = fn;
+        return { dispose: () => (activeCb = null) };
+      },
+    });
+    scrollTo(a, 500);
+    scrollTo(b, 700);
+    resetLikeDetach(a);
+    b.scrollTop = 40; // 程序刚滚过、scroll 事件尚未派发
+    activeCb!({ isActive: false });
+    expect(a.scrollTop).toBe(0);
+    activeCb!({ isActive: true });
+    expect(a.scrollTop).toBe(500);
+    expect(b.scrollTop).toBe(40);
   });
 
   it('标了 data-keep-scroll-bottom 的容器(跟随底部的输出区)重新显示 / 搬家后回到底部(隐藏期间内容增长也是)', async () => {

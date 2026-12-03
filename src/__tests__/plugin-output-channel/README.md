@@ -44,7 +44,9 @@
 - 「输出」面板:没有任何通道 → 只显示空状态;否则标题栏通道下拉(menuitemradio;按钮可访问名称与悬停提示都是
   「输出通道：当前通道全名」(冒号随语言,`common.label_detail`)—— 窄面板里通道名被截断时悬停可看全,VSCode selectBox 悬停显示选中项)、清除输出、自动滚动开关(`aria-pressed` = 已锁定);
   内容变化时未锁定滚到底;手动上滚即锁定、滚回底部即解锁。切换通道(含面板首次显示)无论是否锁定都滚到新通道末尾,锁定状态
-  不变(VSCode `OutputEditor.setInput` 末尾无条件 `revealLastLine()`)。输出文字的字体族 / 字号 / 行高同编辑器
+  不变(VSCode `OutputEditor.setInput` 末尾无条件 `revealLastLine()`)。面板隐藏(同组切到别的面板,内容 DOM 被卸下)期间
+  当前通道被移除 / 换掉 → 重新显示时同样显示新通道末尾、锁定不变,不写回旧通道的滚动位置(VSCode 移除当前通道
+  `showChannel(channels[0])` → `setInput`;输出区临时标 `data-keep-scroll-bottom`,重新显示后第一个 scroll 事件清除)。输出文字的字体族 / 字号 / 行高同编辑器
   (`editor.fontFamily` / `editor.fontSize` / `editor.lineHeight`,含编辑器字体缩放;VSCode 输出视图是编辑器)。三语。
 - 滚动区本身可获焦(`tabIndex=0`,键盘焦点描边同面板根):鼠标点进输出文字后焦点落在滚动区(不落到外层根),↑ / PageUp / Home 等
   原生键盘滚动与下面的锁定才生效(VSCode 输出视图点击后编辑器获焦,PageUp 离开最后一行即锁定)。焦点在输出区时 ⌘A(其它平台
@@ -55,7 +57,8 @@
 - 只有用户滚动才改锁(VSCode `outputView.ts` 只认 `CursorChangeReason.Explicit` 的光标移动;`src/lib/user-scroll-intent.ts`:
   滚轮 / 按键 / 指针按下到抬起之后 250ms 内的 scroll 事件,后续 scroll 事件接力)。面板弹出到 popout 子窗 / 关子窗收回主窗、
   同组切走再切回时浏览器把 scrollTop 归零或由 keepScrollWhileHidden 写回,随之的 scroll 事件不改锁:未锁定 → 回到底部
-  (输出区未锁定时标 `data-keep-scroll-bottom`,keepScrollWhileHidden 重新显示 / 搬家后写回到底部);锁定 → 停在原位置
+  (输出区未锁定时标 `data-keep-scroll-bottom`,keepScrollWhileHidden 重新显示 / 搬家后写回到底部);锁定 → 停在原位置,
+  含另一组活动时 ⇧⌘U 再激活已显示的输出面板(dockview 摘下再插回内容 DOM;VSCode 输出视图一直可见、同一通道不 setInput)
   (BDD: dock-panel-switch-keep-view;e2e `tests/e2e/output-popout-scroll.spec.ts`)。
 - 锁定滚动后,满 10,000 行的通道每次写入都丢最早的行:正在看的行保持在视口原位(VSCode 锁定后内容不动 —— 它的输出是编辑器
   模型,删头部行时视图保持在原行上)。通道快照带绝对行号(`firstLine` = 累计丢弃的行数,丢掉 / 清除的行号不复用),面板按绝对行号

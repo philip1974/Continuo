@@ -161,6 +161,12 @@ export function Output() {
   const activeChannelId = active?.id ?? null;
   /** 上次提交时显示的通道:换了通道(含首次显示)→ 无论是否锁定都滚到末尾(VSCode OutputEditor.setInput 末尾 revealLastLine,锁定状态不变)。 */
   const shownChannelRef = useRef<string | null>(null);
+  /**
+   * 换通道时面板隐藏着(dockview 卸下了内容 DOM,如隐藏期间当前通道被移除):卸下的元素上滚到末尾无效 → 标 data-keep-scroll-bottom,
+   * 重新显示时由 keepScrollWhileHidden 写到底部而非旧通道的位置(VSCode 移除当前通道 showChannel → setInput → revealLastLine)。
+   * 重新显示后第一个 scroll 事件即清除,之后照常按锁定处理。
+   */
+  const [revealWhenShown, setRevealWhenShown] = useState(false);
   const fontStyle = useEditorFontStyle();
 
   useLayoutEffect(() => {
@@ -168,6 +174,7 @@ export function Output() {
     if (!body || activeChannelId === null) return;
     const switched = shownChannelRef.current !== activeChannelId;
     shownChannelRef.current = activeChannelId;
+    if (switched && !body.isConnected) setRevealWhenShown(true);
     if (autoScroll || switched) {
       body.scrollTop = body.scrollHeight;
       programmaticTop.current = body.scrollTop;
@@ -193,6 +200,7 @@ export function Output() {
   const onScroll = () => {
     const body = bodyRef.current;
     if (!body) return;
+    if (revealWhenShown && body.isConnected) setRevealWhenShown(false);
     // 程序滚到底的回声:不据此改锁(用户刚滚轮上滚锁定时,同帧排队的这个回声仍停在底部,不能把锁解掉)。
     if (programmaticTop.current !== null && body.scrollTop === programmaticTop.current) return;
     const compensated = compensatedTop.current !== null && body.scrollTop === compensatedTop.current;
@@ -310,8 +318,8 @@ export function Output() {
         //(VSCode 输出视图点击后编辑器获焦)。
         tabIndex={0}
         data-output-channel={active.id}
-        // 未锁定:重新显示 / 弹出到子窗 / 收回主窗后回到底部(keepScrollWhileHidden;锁定时写回原位置)
-        data-keep-scroll-bottom={autoScroll ? '' : undefined}
+        // 未锁定:重新显示 / 弹出到子窗 / 收回主窗后回到底部(keepScrollWhileHidden;锁定时写回原位置);隐藏期间换了通道同样回到底部
+        data-keep-scroll-bottom={autoScroll || revealWhenShown ? '' : undefined}
         className="relative min-h-0 flex-1 overflow-auto [overflow-anchor:none] outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring"
       >
         {/* key = 通道:块按「绝对行号区间」判等,不同通道的同号区间内容不同,切换通道时整体重建。

@@ -32,7 +32,10 @@ VSCode:同一编辑器组里在编辑器 / 面板之间切换,回来时视口原
 - 已从面板里移除的元素(切文件 tab / 切模式后卸载的旧编辑器)不再恢复、不再持有
 - 弹出到 popout 子窗 / 关子窗收回主窗(dockview 把组 DOM 搬到另一文档,滚动同样归零,且不一定派发 scroll 事件):
   面板 location 变化、搬家落定后(microtask,同 EditorPanel 重绑 root)同样写回
-- 标了 `data-keep-scroll-bottom` 的容器(正在跟随底部的输出面板 / 调试控制台)写回到底部,不论是否记过位置(隐藏期间内容可能已增长)
+- 面板已是所在组的活动面板、组非活动(另一组活动)时再激活它(如调试视图在另一组活动时 ⇧⌘U「显示输出」):dockview
+  `openPanel` 走 `renderPanel` 把内容 DOM 摘下再插回(滚动归零),面板一直可见、不派发可见性事件 → 面板变为活动时写回
+  被归零(scrollTop 与 scrollLeft 都为 0)的容器;未归零的不改(可能是 scroll 事件尚未派发的程序滚动)
+- 标了 `data-keep-scroll-bottom` 的容器(正在跟随底部的输出面板 / 调试控制台;隐藏期间换了通道的输出面板)写回到底部,不论是否记过位置(隐藏期间内容可能已增长)
 - 终端面板不挂:xterm 自管视口,隐藏期间仍有输出,写回旧值会与之冲突
 - 不把 renderer 改成 `always`:dockview 对隐藏的 always 面板用 `display:none`,滚动同样丢失,且所有面板常驻布局
 
