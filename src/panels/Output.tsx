@@ -144,6 +144,12 @@ function renderChunks({ lines, firstLine, partial }: { lines: readonly string[];
 /** 所在 dock 面板的可见性(dockview 面板 api:同组切走、别的组最大化时为 false)。 */
 export interface OutputPanelVisibility {
   readonly isVisible: boolean;
+  onDidVisibilityChange?(cb: (event: { readonly isVisible: boolean }) => void): { dispose(): void };
+}
+
+/** 量得到布局:在文档里、所在 dock 面板可见、有高度。 */
+function measurable(body: HTMLElement, panelApi: OutputPanelVisibility | undefined): boolean {
+  return body.isConnected && panelApi?.isVisible !== false && body.clientHeight > 0;
 }
 
 export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility }) {
@@ -173,8 +179,12 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
   const [intent] = useState(createUserScrollIntent);
   /** 补偿设下的 scrollTop:它的 scroll 事件回声不算用户滚动。 */
   const compensatedTop = useRef<number | null>(null);
-  /** 上次补偿要设的精确 scrollTop(小数)与写入后读回的值(已对齐设备像素)。 */
+  /** 上次补偿要设的精确 scrollTop(小数)与写入后读回的值(已对齐设备像素);用户 / 其它途径滚动后为滚到的位置。 */
   const compensationRef = useRef<{ readonly ideal: number; readonly actual: number } | null>(null);
+  /** 上次可见的提交之后面板隐藏过(期间量不到布局、不补偿;重新显示时 keepScrollWhileHidden 写回的位置可能过时)。 */
+  const hiddenRef = useRef(false);
+  /** 面板重新显示的次数:变化即补一次提交(补偿隐藏期间丢的行)。 */
+  const [shownCount, setShownCount] = useState(0);
   const activeChannelId = active?.id ?? null;
   /** 上次提交时显示的通道:换了通道(含首次显示)→ 无论是否锁定都滚到末尾(VSCode OutputEditor.setInput 末尾 revealLastLine,锁定状态不变)。 */
   const shownChannelRef = useRef<string | null>(null);
@@ -195,31 +205,57 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
       referenceRef.current = null;
       if (autoScroll) return;
     }
+    // 隐藏期间(同组切走:内容 DOM 被卸下;别的组最大化:本组不显示)量不到布局(位置全为 0,按它补偿会跳到通道末尾):不补偿,
+    // 也不改参照行 —— 重新显示后(可见性变化后补一次提交)按隐藏前的参照行一并补偿隐藏期间丢掉的行。
+    if (!measurable(body, panelApi)) {
+      hiddenRef.current = true;
+      return;
+    }
+    const wasHidden = hiddenRef.current;
+    hiddenRef.current = false;
     const ref = referenceRef.current;
     // 用户正在滚动 / 已滚到底部(下一个 scroll 事件据此解锁)→ 不补偿。
     const userScrolling = intent.recent();
     const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight <= BOTTOM_SLACK_PX;
-    if (!userScrolling && !atBottom && ref !== null && ref.channelId === activeChannelId && snapshot.firstLine > ref.firstLine) {
+    if (!userScrolling && !atBottom && ref !== null && ref.channelId === activeChannelId && (snapshot.firstLine > ref.firstLine || wasHidden)) {
       const survivor = ref.lines.find((r) => r.line >= snapshot.firstLine);
       const el = survivor ? body.querySelector<HTMLElement>(`[data-line="${survivor.line}"]`) : null;
       if (survivor && el) {
-        // 从上次补偿算出的精确值(而非读回的 scrollTop)继续减:浏览器把 scrollTop 对齐到设备像素,读回值逐次累积误差,
-        // 锁定久了视图会一点点漂移。scrollTop 已被用户 / 其它途径改过(≠ 上次写入后的读回值)→ 以当前值为准。
+        // 从记下的精确值(而非读回的 scrollTop)继续减:浏览器把 scrollTop 对齐到设备像素,读回值逐次累积误差,
+        // 锁定久了视图会一点点漂移。scrollTop 已被用户 / 其它途径改过(≠ 记下时的读回值)→ 以当前值为准。刚重新显示 → 以隐藏前
+        // 记下的为准:keepScrollWhileHidden 写回的可能是上次补偿之前的位置(补偿的 scroll 事件排在下一帧,卸下前没派发出去)。
         const prev = compensationRef.current;
-        const base = prev !== null && body.scrollTop === prev.actual ? prev.ideal : body.scrollTop;
+        const base = prev !== null && (wasHidden || body.scrollTop === prev.actual) ? prev.ideal : body.scrollTop;
         const ideal = Math.max(0, base - (survivor.top - contentTop(body, el)));
         body.scrollTop = ideal;
         compensatedTop.current = body.scrollTop;
         compensationRef.current = { ideal, actual: body.scrollTop };
       }
     }
+    // 与参照行一起记下当前精确位置(未补偿时:scrollTop 未被改过沿用记下的小数值,否则取当前值)—— 重新显示时据此补偿;
+    // 不能留着之前的(如换通道、写到底部未派发 scroll 事件)。
+    const exact = compensationRef.current;
+    if (exact === null || body.scrollTop !== exact.actual) compensationRef.current = { ideal: body.scrollTop, actual: body.scrollTop };
     const lastLine = snapshot.firstLine + snapshot.lines.length - 1;
     referenceRef.current = captureReference(body, activeChannelId, snapshot.firstLine, lastLine);
-  }, [snapshot.version, snapshot.firstLine, snapshot.lines.length, autoScroll, activeChannelId, intent, panelApi]);
+  }, [snapshot.version, snapshot.firstLine, snapshot.lines.length, autoScroll, activeChannelId, intent, panelApi, shownCount]);
+
+  // 重新显示后补一次提交(见上:隐藏期间丢的行不等下一次写入就补偿)。微任务:排在 keepScrollWhileHidden 同步写回之后。
+  useLayoutEffect(() => {
+    const sub = panelApi?.onDidVisibilityChange?.(({ isVisible }) => {
+      if (isVisible) queueMicrotask(() => setShownCount((n) => n + 1));
+      else hiddenRef.current = true;
+    });
+    return () => sub?.dispose();
+  }, [panelApi]);
 
   const onScroll = () => {
     const body = bodyRef.current;
     if (!body) return;
+    // 用户 / 其它途径滚动后的位置即精确位置(重新显示时据此补偿,见上);隐藏期间(卸下归零等)的不算。
+    if (measurable(body, panelApi) && body.scrollTop !== compensationRef.current?.actual) {
+      compensationRef.current = { ideal: body.scrollTop, actual: body.scrollTop };
+    }
     // 程序滚到底的回声:不据此改锁(用户刚滚轮上滚锁定时,同帧排队的这个回声仍停在底部,不能把锁解掉)。
     if (programmaticTop.current !== null && body.scrollTop === programmaticTop.current) return;
     const compensated = compensatedTop.current !== null && body.scrollTop === compensatedTop.current;

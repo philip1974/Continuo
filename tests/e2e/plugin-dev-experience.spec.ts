@@ -369,6 +369,51 @@ export default class Fill extends Plugin {
       await closeDiscardingUnsaved(app);
     }
   });
+
+  // 第 226 轮 A1:锁定后被同组的编辑器遮住一段时间(内容 DOM 被 dockview 卸下,期间持续写入、头部丢行)再显示 → 视图曾跳到通道末尾
+  //(隐藏期间记下的参照行位置全为 0,显示后第一次写入按「0 − 真实位置」补偿)。
+  test('满 1 万行后锁定滚动:被同组面板遮住 1 秒再显示,视口顶部仍是遮住前那一行(仍锁定)', async () => {
+    test.setTimeout(90_000);
+    const { app, win } = await launch();
+    try {
+      await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+      const picker = win.locator('[data-output-channel-picker]');
+      await expect(picker).toBeVisible({ timeout: 15_000 });
+      await picker.click();
+      await win.getByRole('menuitemradio', { name: 'PDX Fill' }).click();
+      const body = win.locator(`[data-output-channel="plugin:${FILL}"]`);
+      const firstLine = () => body.evaluate((el) => Number(/fill line (\d+)/.exec(el.textContent?.slice(0, 40) ?? '')?.[1] ?? -1));
+      await expect.poll(firstLine, { timeout: 15_000 }).toBeGreaterThan(0);
+      const lock = body.locator('xpath=..').locator('button[aria-pressed]');
+      await body.hover();
+      await win.mouse.wheel(0, -4000);
+      await expect(lock).toHaveAttribute('aria-pressed', 'true', { timeout: 2_000 });
+      await win.waitForTimeout(800);
+      // 视口顶部那一行的行号(caretRangeFromPoint 取命中的字符所在行)
+      const topLineNo = () =>
+        body.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const c = document.caretRangeFromPoint(r.left + 24, r.top + 10);
+          const t = c?.startContainer.textContent ?? '';
+          const start = c ? t.lastIndexOf('\n', c.startOffset - 1) + 1 : 0;
+          return Number(/^fill line (\d+)/.exec(t.slice(start, start + 20))?.[1] ?? -1);
+        });
+      const before = await topLineNo();
+      expect(before).toBeGreaterThan(0);
+      const firstBefore = await firstLine();
+      await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.newUntitledFile'));
+      await expect(body).toBeHidden();
+      await win.waitForTimeout(1_000);
+      await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+      await expect(body).toBeVisible();
+      await win.waitForTimeout(500); // 显示后又有若干次写入
+      expect(await firstLine()).toBeGreaterThan(firstBefore + 50); // 遮住期间头部确实丢了上百行
+      expect(Math.abs((await topLineNo()) - before)).toBeLessThanOrEqual(1);
+      await expect(lock).toHaveAttribute('aria-pressed', 'true');
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  });
 });
 
 // 第七十轮 A 组审计:输出区按行分块渲染后,跨空行选中 / 复制丢了空行(空的块级行不产生换行)。BDD: src/__tests__/plugin-output-channel/

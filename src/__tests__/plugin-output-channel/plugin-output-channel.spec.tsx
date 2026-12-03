@@ -392,17 +392,18 @@ describe('输出面板', () => {
       lineHeight = 16;
       const offsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')!;
       const rectDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'getBoundingClientRect')!;
+      // 脱离文档(dockview 卸下内容 DOM)的元素没有布局:位置全为 0。
       Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
         configurable: true,
         get(this: HTMLElement) {
-          return Math.round(exactTop(this) ?? 0);
+          return this.isConnected ? Math.round(exactTop(this) ?? 0) : 0;
         },
       });
       Object.defineProperty(Element.prototype, 'getBoundingClientRect', {
         configurable: true,
         value(this: Element) {
           // 只有行有位置;内容容器(滚动区第一个子元素)当作 0 —— 补偿只用两者之差,与滚动位置无关。
-          const top = this instanceof HTMLElement && this.hasAttribute('data-line') ? (exactTop(this) ?? 0) : 0;
+          const top = this instanceof HTMLElement && this.isConnected && this.hasAttribute('data-line') ? (exactTop(this) ?? 0) : 0;
           return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
         },
       });
@@ -413,16 +414,20 @@ describe('输出面板', () => {
     });
     afterEach(() => restore?.());
 
-    const setup = () => {
+    /** 约 1 万字符的一行:约 200 行即达总字符上限(OUTPUT_MAX_CHARS),之后每写一行丢一行 —— 比 1 万短行快得多(jsdom 渲染 / 查询按元素数计)。 */
+    const long = (tag: string) => `${tag}${'x'.repeat(9_990)}\n`;
+    /** 通道写满(缺省 1 万短行;`long` 为 true 时按总字符上限写满约 200 行长行)并锁定自动滚动。 */
+    const setup = ({ long: useLong = false, panelApi }: { long?: boolean; panelApi?: { readonly isVisible: boolean } } = {}) => {
       ensureOutputChannel('a', 'Alpha', null);
-      appendToOutputChannel('a', Array.from({ length: OUTPUT_MAX_LINES }, (_, i) => `l${i}\n`).join(''));
-      const view = render(<Output />);
+      if (useLong) for (let i = 0; i < Math.ceil(OUTPUT_MAX_CHARS / 9_990) + 5; i += 1) appendToOutputChannel('a', long(`l${i}`));
+      else appendToOutputChannel('a', Array.from({ length: OUTPUT_MAX_LINES }, (_, i) => `l${i}\n`).join(''));
+      const view = render(<Output panelApi={panelApi} />);
       const body = view.container.querySelector<HTMLElement>('[data-output-channel]')!;
-      Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => 10_000_000 });
-      Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 300 });
+      Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => (body.isConnected ? 10_000_000 : 0) });
+      Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => (body.isConnected ? 300 : 0) });
       fireEvent.click(view.getByRole('button', { name: 'Turn Auto Scrolling Off' }));
       const lineEl = (n: number) => body.querySelector<HTMLElement>(`[data-line="${n}"]`);
-      return { body, lineEl };
+      return { view, body, lineEl };
     };
 
     it('看着中间的行时写入(头部丢 37 行,含折行的长行)→ 同一行仍在视口顶部同一偏移', () => {
@@ -441,7 +446,7 @@ describe('输出面板', () => {
     // 补偿每次差出不到 1px、正在看的行随写入上下抖动;从读回的 scrollTop 继续减则误差逐次累积、视图慢慢漂走。
     it('行高是小数、scrollTop 对齐设备像素:持续写入时正在看的行位置不抖动也不漂移(误差不超过半个设备像素)', () => {
       lineHeight = 18.2;
-      const { body, lineEl } = setup();
+      const { body, lineEl } = setup({ long: true });
       let top = 0;
       Object.defineProperty(body, 'scrollTop', {
         configurable: true,
@@ -450,14 +455,15 @@ describe('输出面板', () => {
           top = Math.round(v * 2) / 2;
         },
       });
-      const viewportTop = () => exactTop(lineEl(5000)!)! - body.scrollTop;
-      body.scrollTop = exactTop(lineEl(5000)!)! - 7.3;
+      const viewportTop = () => exactTop(lineEl(150)!)! - body.scrollTop;
+      body.scrollTop = exactTop(lineEl(150)!)! - 7.3;
       const at = viewportTop();
       for (let i = 0; i < 20; i += 1) {
-        act(() => appendToOutputChannel('a', 'w\n'.repeat(5)));
-        expect(lineEl(5000)!.textContent).toBe('l5000');
+        act(() => appendToOutputChannel('a', long('w').repeat(5))); // 头部丢 5 行
+        expect(lineEl(150)!.textContent!.startsWith('l150x')).toBe(true);
         expect(Math.abs(viewportTop() - at)).toBeLessThanOrEqual(0.25 + 1e-6);
       }
+      expect(lineEl(100)).toBeNull(); // 头部确实丢了上百行
     });
 
     it('正看着的最早几行本身被丢了 → 停在剩下的最早一行', () => {
@@ -467,6 +473,76 @@ describe('输出面板', () => {
       act(() => appendToOutputChannel('a', 'y\n'.repeat(5)));
       expect(lineEl(9)).toBeNull();
       expect(body.scrollTop).toBe(0);
+    });
+
+    // 第 226 轮 A1:同组切走(dockview 卸下内容 DOM,位置量出来全为 0)期间持续写入。旧实现隐藏期间照常记参照行(位置 0),
+    // 显示后第一次写入按「0 − 真实位置」补偿 → 跳到通道末尾。补偿产生的 scroll 事件排在下一帧,卸下前没派发出去时
+    // keepScrollWhileHidden 记的还是补偿前的位置 —— 重新显示后以隐藏前补偿设下的位置为准,不依赖它。
+    /** 长行写满并锁定,接上 keepScrollWhileHidden;setShown(false) = 同组切走(卸下内容 DOM)。 */
+    const hideable = () => {
+      let shown = true;
+      const listeners = new Set<(e: { isVisible: boolean }) => void>();
+      const api = {
+        get isVisible() {
+          return shown;
+        },
+        onDidVisibilityChange: (fn: (e: { isVisible: boolean }) => void) => {
+          listeners.add(fn);
+          return { dispose: () => listeners.delete(fn) };
+        },
+      };
+      const { view, body, lineEl } = setup({ long: true, panelApi: api });
+      keepScrollWhileHidden(view.container, api);
+      const setShown = (v: boolean) => {
+        shown = v;
+        if (v) document.body.appendChild(view.container);
+        else view.container.remove();
+        for (const fn of listeners) fn({ isVisible: v });
+      };
+      const viewportTop = () => exactTop(lineEl(150)!)! - body.scrollTop;
+      return { view, body, lineEl, setShown, viewportTop };
+    };
+
+    it('隐藏期间持续写入(头部丢行)→ 重新显示后正在看的行仍在原位(不等下一次写入),之后照常补偿,仍锁定', async () => {
+      const { view, body, lineEl, setShown, viewportTop } = hideable();
+      body.scrollTop = exactTop(lineEl(150)!)! - 7;
+      fireEvent.scroll(body); // keepScrollWhileHidden 记下位置
+      act(() => appendToOutputChannel('a', long('a').repeat(5))); // 补偿;其 scroll 事件尚未派发
+      expect(viewportTop()).toBe(7);
+      setShown(false);
+      body.scrollTop = 0; // 卸下归零
+      act(() => appendToOutputChannel('a', long('b').repeat(5)));
+      act(() => appendToOutputChannel('a', long('c').repeat(5)));
+      expect(lineEl(15)).toBeNull(); // 隐藏期间头部确实丢了(隐藏前最早一行约为 11)
+      await act(async () => setShown(true));
+      expect(viewportTop()).toBe(7);
+      act(() => appendToOutputChannel('a', long('d').repeat(5)));
+      expect(viewportTop()).toBe(7);
+      expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('补偿后 scroll 事件未派发就被遮住(隐藏期间没有写入)→ 重新显示仍在补偿后的位置', async () => {
+      const { body, lineEl, setShown, viewportTop } = hideable();
+      body.scrollTop = exactTop(lineEl(150)!)! - 7;
+      fireEvent.scroll(body);
+      act(() => appendToOutputChannel('a', long('a').repeat(5))); // 补偿;keepScrollWhileHidden 记的仍是补偿前的位置
+      setShown(false);
+      body.scrollTop = 0;
+      await act(async () => setShown(true));
+      expect(viewportTop()).toBe(7);
+    });
+
+    it('补偿后又滚动过(之后没有写入)再隐藏 → 重新显示停在滚到的位置', async () => {
+      const { body, lineEl, setShown, viewportTop } = hideable();
+      body.scrollTop = exactTop(lineEl(150)!)! - 7;
+      fireEvent.scroll(body);
+      act(() => appendToOutputChannel('a', long('a').repeat(5))); // 补偿
+      body.scrollTop -= 40;
+      fireEvent.scroll(body);
+      setShown(false);
+      body.scrollTop = 0;
+      await act(async () => setShown(true));
+      expect(viewportTop()).toBe(47);
     });
 
     // 补偿要设 scrollTop,会打断滚轮 / 键盘的平滑滚动动画:高频写入时用户就再也滚不到底部解锁。
