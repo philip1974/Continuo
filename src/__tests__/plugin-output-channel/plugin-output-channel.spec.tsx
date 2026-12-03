@@ -530,6 +530,48 @@ describe('输出面板', () => {
     expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  // 别的组最大化期间(dockview 只把本组隐藏,内容 DOM 仍在文档里;面板 api isVisible = false)当前通道被移除:同样标一次性到底,
+  // 还原时写到新通道末尾,不写回旧通道的位置。
+  it('别的组最大化期间当前通道被移除(DOM 仍在文档)→ 还原时滚到新通道末尾(仍锁定)', () => {
+    ensureOutputChannel('a', 'Alpha', 'alpha');
+    ensureOutputChannel('b', 'Beta', 'beta');
+    appendToOutputChannel('a', 'alpha\n'.repeat(300));
+    appendToOutputChannel('b', 'beta\n'.repeat(50));
+    let shown = true;
+    const panelApi = { get isVisible() { return shown; } };
+    const view = render(<Output panelApi={panelApi} />);
+    let visibility: ((e: { isVisible: boolean }) => void) | null = null;
+    keepScrollWhileHidden(view.container, {
+      get isVisible() { return shown; },
+      onDidVisibilityChange: (fn) => {
+        visibility = fn;
+        return { dispose: () => (visibility = null) };
+      },
+    });
+    const setShown = (v: boolean) => {
+      shown = v;
+      visibility!({ isVisible: v });
+    };
+    fireEvent.click(view.getByRole('button', { name: 'Output channel: Alpha' }));
+    fireEvent.click(view.getByRole('menuitemradio', { name: 'Beta' }));
+    fireEvent.click(view.getByRole('button', { name: 'Turn Auto Scrolling Off' }));
+    const body = view.container.querySelector<HTMLElement>('[data-output-channel]')!;
+    let height = 0;
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => height });
+    body.scrollTop = 600;
+    fireEvent.scroll(body);
+    setShown(false); // 另一组最大化:本组隐藏,DOM 不卸下
+    height = 0; // 隐藏时无布局:写到底部无效
+    act(() => removeOutputChannel('b'));
+    expect(body.getAttribute('data-output-channel')).toBe('a');
+    expect(body.hasAttribute('data-keep-scroll-bottom-once')).toBe(true);
+    height = 6000;
+    setShown(true); // 还原
+    expect(body.scrollTop).toBe(6000);
+    expect(body.hasAttribute('data-keep-scroll-bottom-once')).toBe(false);
+    expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
   // VSCode output.contribution.ts registerSwitchOutputAction:菜单分组 扩展通道 → 内置通道,组内按标题排序(MenuRegistry)。
   it('通道下拉按显示名排序(插件通道在前、宿主通道在后,各自按名称)', () => {
     ensureOutputChannel('z', 'Zeta', 'zeta');

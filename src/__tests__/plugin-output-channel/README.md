@@ -44,8 +44,8 @@
 - 「输出」面板:没有任何通道 → 只显示空状态;否则标题栏通道下拉(menuitemradio;按钮可访问名称与悬停提示都是
   「输出通道：当前通道全名」(冒号随语言,`common.label_detail`)—— 窄面板里通道名被截断时悬停可看全,VSCode selectBox 悬停显示选中项)、清除输出、自动滚动开关(`aria-pressed` = 已锁定);
   内容变化时未锁定滚到底;手动上滚即锁定、滚回底部即解锁。切换通道(含面板首次显示)无论是否锁定都滚到新通道末尾,锁定状态
-  不变(VSCode `OutputEditor.setInput` 末尾无条件 `revealLastLine()`)。面板隐藏(同组切到别的面板,内容 DOM 被卸下)期间
-  当前通道被移除 / 换掉 → 重新显示时同样显示新通道末尾、锁定不变,不写回旧通道的滚动位置(VSCode 移除当前通道
+  不变(VSCode `OutputEditor.setInput` 末尾无条件 `revealLastLine()`)。面板隐藏(同组切到别的面板,内容 DOM 被卸下;或别的组最大化,
+  DOM 仍在文档、面板 api `isVisible` 为 false)期间当前通道被移除 / 换掉 → 重新显示时同样显示新通道末尾、锁定不变,不写回旧通道的滚动位置(VSCode 移除当前通道
   `showChannel(channels[0])` → `setInput`;输出区标一次性的 `data-keep-scroll-bottom-once`,keepScrollWhileHidden 重新显示时
   写到底部一次随即清除,不依赖 scroll 事件)。新通道不足一屏 → 停在第 1 行,之后锁定、写入再遮住 / 显示仍停在原位置(不被当跟随底部,
   也不写回旧通道的位置;e2e `output-popout-scroll.spec.ts`)。输出文字的字体族 / 字号 / 行高同编辑器

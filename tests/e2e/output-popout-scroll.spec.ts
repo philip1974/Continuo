@@ -256,6 +256,40 @@ test('面板隐藏期间当前通道被移除、新通道不足一屏 → 显示
   }
 });
 
+// 第 219 轮 A1:别的组最大化期间(本组隐藏、内容 DOM 仍在文档)当前通道被移除 → 还原后停在旧通道的位置。同上:显示新通道末尾。
+test('已锁定:别的组最大化期间当前通道被移除 → 还原后显示新通道末尾,仍锁定', async () => {
+  test.setTimeout(90_000);
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForTestHooks(win);
+    const run = (id: string) => win.evaluate((id) => globalThis.__continuoTest!.executeCommand(id), id);
+    await run('workbench.action.files.newUntitledFile');
+    await run('workbench.action.splitEditor');
+    await expect(win.locator('.wm-tab-nav')).toHaveCount(2, { timeout: 10_000 });
+    await run('workbench.view.output');
+    await win.locator('[data-output-channel-picker]').click();
+    await win.getByRole('menuitemradio', { name: 'Out Other' }).click();
+    await expect(win.locator('[data-output-channel]')).toContainText('other line 399');
+    await lockMidway(win);
+
+    await win.locator('main .cm-content:visible').last().click(); // 另一组(编辑器)活动
+    await run('workbench.action.toggleMaximizeEditorGroup');
+    await expect(win.locator('[data-output-channel]')).toBeHidden();
+    await expect(win.locator('[data-output-channel]')).toHaveCount(1); // 内容 DOM 仍在文档
+    await win.evaluate(() => (globalThis as unknown as { __otherDispose: () => void }).__otherDispose());
+    await run('workbench.action.toggleMaximizeEditorGroup');
+    await expect(win.locator(BODY)).toBeVisible();
+    await expect(win.locator(BODY)).toContainText('scroll line 399');
+    await win.waitForTimeout(300);
+    const v = await shown(win);
+    expect(v.gap).toBe(0);
+    expect(v.locked).toBe(true);
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
 // 第 217 轮 A1:输出面板所在组非活动(调试视图在另一组活动)时「查看:显示输出」(⇧⌘U):dockview 把已显示的内容 DOM 摘下再插回,
 // 滚动归零且不派发可见性事件。VSCode 输出视图一直可见,showChannel 同一通道不 setInput,位置不动。
 test('已锁定:另一组活动时 ⇧⌘U 显示输出 → 停在原位置、仍锁定', async () => {

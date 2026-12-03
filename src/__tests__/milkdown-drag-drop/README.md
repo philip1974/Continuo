@@ -25,6 +25,13 @@ Markdown 编辑模式(Milkdown)里拖动内容的落点(第一〇六轮审计 B 
 - 只带 `text/plain`(没有 `text/html`、不是本视图里的拖动)的拖入与粘贴纯文本一样按 Markdown 解析(剪贴板插件无 HTML 时按
   Markdown 解析,见 `src/__tests__/editor-clipboard/` §4):代码编辑器里 `**bold** and # not` 拖到 `Target para.` 末尾 → 保存为
   `Target para.**bold** and # not`(此前按字面插入、保存成 `\*\*bold\*\*`)。落点 / 选区 / 撤销仍是 ProseMirror 默认 drop。
+- 只带 `text/uri-list`(没有 `text/plain`)的拖入不按 Markdown 解析,照字面插入(与粘贴相同)。
+- 解析结果是无格式的单段文字时继承落点格式(同粘贴 `replaceSelectionWith(node, true)`):`XYZ` 拖进 `**boldword**`、
+  `[linktext](…)`、`` `codeword` `` 中间 → `**boldXYZword**`、`[linkXYZtext](…)`、`` `codeXYZword` ``,不把原格式切成两段;
+  段尾无格式处照常无格式;自带格式的(`**x**`)不继承、照解析结果插入(拖进粗体中间仍是粗体);多块内容照解析结果插入。
+- 落点在表格单元格里 → 与格内粘贴相同压成一行插在格内(多段之间一个空格):`p1\n\np2` 拖进 `| cellone | 2 |` 的 `cell` 后 →
+  `| cellp1 p2one | 2 |`,表格结构不变(此前默认 drop 把多段拆成多个格)。格内拖入 Markdown 表格源码也只压成一行(粘贴按格子粘贴,
+  拖放不做)。
 - 落点在代码块里 → 按纯文本插入(与代码块里粘贴相同)。
 - 本视图里的拖动(带 Markdown 源码的 `text/plain`)仍是移动,不按源码重新解析;别的 Markdown 编辑视图拖来的(带 `text/html`)按 HTML。
 

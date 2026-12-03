@@ -200,6 +200,46 @@ describe('从编辑器外(代码编辑器 / 其它应用)拖来的纯文字:与�
     expect(crepe.getMarkdown()).toBe('Target para.\n\n```\ncode**x**\n```\n');
   });
 
+  it('只带 text/uri-list(没有 text/plain)的拖入:按字面插入,不按 Markdown 解析', async () => {
+    const { crepe, view } = await mountTarget();
+    await dropAt(view, range(view, 'Target para.').to, { 'text/uri-list': '**x**' });
+    expect(crepe.getMarkdown()).toBe('Target para.\\*\\*x\\*\\*\n\n```\ncode\n```\n');
+  });
+
+  describe('拖进带格式的文字中间:单段纯文字继承落点格式(与粘贴相同),不把原格式切成两段', () => {
+    const MARKED = 'A **boldword** z [linktext](http://e.com) q `codeword` end.\n';
+
+    async function mountMarked(): Promise<{ crepe: CrepeType; view: EditorView }> {
+      render(<MilkdownEditor tabId="/w/m.md" fileName="/w/m.md" defaultValue={MARKED} />);
+      return mountAt(0, MARKED);
+    }
+
+    it.each([
+      ['粗体', 'bold', 'A **boldXYZword** z [linktext](http://e.com) q `codeword` end.\n'],
+      ['链接', 'link', 'A **boldword** z [linkXYZtext](http://e.com) q `codeword` end.\n'],
+      ['行内代码', 'code', 'A **boldword** z [linktext](http://e.com) q `codeXYZword` end.\n'],
+      ['段尾(无格式)', 'end.', 'A **boldword** z [linktext](http://e.com) q `codeword` end.XYZ\n'],
+    ])('%s中间放下 XYZ', async (_name, needle, expected) => {
+      const { crepe, view } = await mountMarked();
+      await dropAt(view, range(view, needle).to, { 'text/plain': 'XYZ' });
+      expect(crepe.getMarkdown()).toBe(expected);
+    });
+
+    it('拖入 `**x**`(自带粗体)到粗体中间:仍是粗体,与粘贴相同', async () => {
+      const { crepe, view } = await mountMarked();
+      await dropAt(view, range(view, 'bold').to, { 'text/plain': '**x**' });
+      expect(crepe.getMarkdown()).toBe('A **boldxword** z [linktext](http://e.com) q `codeword` end.\n');
+    });
+  });
+
+  it('多段纯文字拖进表格单元格:与粘贴相同合并为一行插在格内,表格结构不变', async () => {
+    const TABLE = '| cellone | 2 |\n| ------- | - |\n| a       | b |\n';
+    render(<MilkdownEditor tabId="/w/t.md" fileName="/w/t.md" defaultValue={TABLE} />);
+    const { crepe, view } = await mountAt(0, TABLE);
+    await dropAt(view, range(view, 'cell').to, { 'text/plain': 'p1\n\np2' });
+    expect(crepe.getMarkdown()).toBe('| cellp1 p2one | 2 |\n| ------------ | - |\n| a            | b |\n');
+  });
+
   it('编辑视图内部拖动(带 text/plain 的 Markdown 源码):仍是移动,不按源码重新解析', async () => {
     const { crepe, view } = await mountOne();
     startTextDrag(view, 'bold');

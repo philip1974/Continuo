@@ -22,6 +22,7 @@ import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { $prose } from '@milkdown/kit/utils';
 import { EDITOR_CLIPBOARD_MIME } from './codemirror-clipboard';
+import { cellDepth, cellSlice } from './milkdown-table-editing';
 
 /** 粘贴前后断开撤销的 ProseMirror 插件。 */
 export function createPasteHistoryPlugin(): Plugin {
@@ -183,6 +184,7 @@ export function pasteEditorCopyAsMarkdown(ctx: Ctx, view: EditorView, event: Cli
  * 无 HTML 时按 Markdown 解析;此前拖入按字面插入,保存成 `\*\*bold\*\*`)。只换 ProseMirror 默认 drop 解析出的切片
  *(clipboardTextParser),落点 / 选区 / 撤销仍走默认;本视图里的拖动用 view.dragging 的切片(移动语义不变),代码块里的落点
  * ProseMirror 在调用 clipboardTextParser 前就按纯文本插入。clipboardTextParser 粘贴时也会调用 —— 只在这次 drop 里生效。
+ * 与粘贴一致:单段无格式文字继承落点格式(拖进粗体 / 链接中间不把原格式切开);落点在表格单元格里压成一行(同格内粘贴)。
  */
 export const dropTextAsMarkdown = $prose((ctx) => {
   let externalTextDrop = false;
@@ -192,17 +194,27 @@ export const dropTextAsMarkdown = $prose((ctx) => {
       handleDOMEvents: {
         drop: (view, event) => {
           const data = event.dataTransfer;
-          externalTextDrop = !!data && !view.dragging && data.getData('text/html') === '';
+          // 只带 text/uri-list(ProseMirror 用它代替缺失的 text/plain)不算:照字面插入,同粘贴
+          externalTextDrop =
+            !!data && !view.dragging && data.getData('text/html') === '' && data.getData('text/plain') !== '';
           // 默认 drop 同步解析;没走到解析(落点取不到 / 别的插件接管)也不留到之后的粘贴
           if (externalTextDrop) queueMicrotask(() => (externalTextDrop = false));
           return false;
         },
       },
-      clipboardTextParser: (text, _$context, plain) => {
+      clipboardTextParser: (text, $context, plain) => {
         // 类型声明要求返回 Slice;ProseMirror 只取真值,null = 不接手(默认按行拆段落)
         if (!externalTextDrop || plain) return null as unknown as Slice;
         externalTextDrop = false;
-        return markdownSlice(ctx, text) as Slice;
+        const slice = markdownSlice(ctx, text);
+        if (!slice) return null as unknown as Slice;
+        const schema = ctx.get(schemaCtx);
+        // 落点在表格单元格里:同格内粘贴压成一行(默认 drop 的 replaceRange 会把多段拆成多个格、改坏表格)
+        if (cellDepth($context) >= 0) return cellSlice(slice.content, text, schema);
+        // 无格式的单段纯文本继承落点格式,同粘贴(dispatchSlice 的 replaceSelectionWith(node, true));否则原样
+        const node = isTextOnlySlice(slice);
+        if (!node) return slice;
+        return new Slice(Fragment.from(schema.nodes.paragraph!.create(null, node.mark($context.marks()))), 1, 1);
       },
     },
   });

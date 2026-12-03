@@ -132,7 +132,12 @@ function renderChunks({ lines, firstLine, partial }: { lines: readonly string[];
   return out;
 }
 
-export function Output() {
+/** 所在 dock 面板的可见性(dockview 面板 api:同组切走、别的组最大化时为 false)。 */
+export interface OutputPanelVisibility {
+  readonly isVisible: boolean;
+}
+
+export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility }) {
   const t = useT();
   const channels = useOutputChannels();
   const activeId = useActiveOutputChannelId();
@@ -169,10 +174,10 @@ export function Output() {
     if (!body || activeChannelId === null) return;
     const switched = shownChannelRef.current !== activeChannelId;
     shownChannelRef.current = activeChannelId;
-    // 换通道时面板隐藏着(dockview 卸下了内容 DOM,如隐藏期间当前通道被移除):卸下的元素上滚到末尾无效 → 标一次性的
-    // data-keep-scroll-bottom-once,重新显示时由 keepScrollWhileHidden 写到底部一次(而非旧通道的位置)并清除,之后照常按锁定处理
-    //(VSCode 移除当前通道 showChannel → setInput → revealLastLine;不足一屏停在第 1 行,之后锁定位置不变)。
-    if (switched && !body.isConnected) body.setAttribute(KEEP_SCROLL_BOTTOM_ONCE, '');
+    // 换通道时面板隐藏着(同组切走:dockview 卸下了内容 DOM;别的组最大化:DOM 仍在文档、本组不显示),如隐藏期间当前通道被移除:
+    // 隐藏的元素上滚到末尾无效 → 标一次性的 data-keep-scroll-bottom-once,重新显示时由 keepScrollWhileHidden 写到底部一次(而非旧通道的
+    // 位置)并清除,之后照常按锁定处理(VSCode 移除当前通道 showChannel → setInput → revealLastLine;不足一屏停在第 1 行,之后锁定位置不变)。
+    if (switched && (!body.isConnected || panelApi?.isVisible === false)) body.setAttribute(KEEP_SCROLL_BOTTOM_ONCE, '');
     if (autoScroll || switched) {
       body.scrollTop = body.scrollHeight;
       programmaticTop.current = body.scrollTop;
@@ -193,7 +198,7 @@ export function Output() {
     }
     const lastLine = snapshot.firstLine + snapshot.lines.length - 1;
     referenceRef.current = captureReference(body, activeChannelId, snapshot.firstLine, lastLine);
-  }, [snapshot.version, snapshot.firstLine, snapshot.lines.length, autoScroll, activeChannelId, intent]);
+  }, [snapshot.version, snapshot.firstLine, snapshot.lines.length, autoScroll, activeChannelId, intent, panelApi]);
 
   const onScroll = () => {
     const body = bodyRef.current;

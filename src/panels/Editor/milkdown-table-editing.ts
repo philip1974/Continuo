@@ -41,7 +41,7 @@ type Dispatch = ((tr: Transaction) => void) | undefined;
 const NEWLINE_RUN = /[ \t]*(?:\r\n|\r|\n)[ \t]*/g;
 
 /** 位置所在的表格单元格(格内段落的父节点)深度;不在格内 → -1。 */
-function cellDepth($pos: ResolvedPos): number {
+export function cellDepth($pos: ResolvedPos): number {
   for (let d = $pos.depth; d > 0; d -= 1) {
     const role = $pos.node(d).type.spec.tableRole as string | undefined;
     if (role === 'cell' || role === 'header_cell') return d;
@@ -232,16 +232,24 @@ export function pasteIntoTableCell(ctx: Ctx, view: EditorView, event: ClipboardE
     tableGrid((template ? text && parseMarkdown(ctx, text) : content) || Fragment.empty, schema);
   if (grid) return pasteGrid(view, grid, event);
   if (!content) return false;
+  const slice = cellSlice(content, text, schema);
+  // 没有可插入的内容就吞掉(交给默认粘贴会在格内插入块,把表格拆开)
+  if (slice.size > 0) view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+  return true;
+}
+
+/**
+ * 放进单元格的内容压成一段行内内容(见 flattenToInline),成为两端打开的段落切片;压平后为空(`---` 等)照字面插入纯文本,
+ * 也没有 → 空切片。粘贴(pasteIntoTableCell)与外部纯文字拖入格内(milkdown-paste dropTextAsMarkdown)共用。
+ */
+export function cellSlice(content: Fragment, text: string, schema: Schema): Slice {
   let inline = flattenToInline(content, schema);
   if (inline.length === 0) {
-    // 压平后为空(`---` 等):照字面插入纯文本;没有就吞掉(交给默认粘贴会在格内插入块,把表格拆开)
     const literal = text.replace(NEWLINE_RUN, ' ').trim();
-    if (!literal) return true;
+    if (!literal) return Slice.empty;
     inline = [schema.text(literal)];
   }
-  const paragraph = schema.nodes.paragraph!.create(null, inline);
-  view.dispatch(view.state.tr.replaceSelection(new Slice(Fragment.from(paragraph), 1, 1)).scrollIntoView());
-  return true;
+  return new Slice(Fragment.from(schema.nodes.paragraph!.create(null, inline)), 1, 1);
 }
 
 function parseMarkdown(ctx: Ctx, text: string): Fragment | null {

@@ -142,6 +142,31 @@ test('另一组代码编辑器里的文字拖到 Markdown 编辑视图:与粘贴
     .toBe('Target para.**bold** and # not\n\n```\ncode**bold** and # not\n```\n');
 });
 
+test('外部纯文字拖进粗体 / 链接中间:继承落点格式(同粘贴),原格式不被切成两段', async ({ window, workspaceRoot }) => {
+  const MMD = 'A **boldword** z [linktext](http://e.com) q.\n';
+  const file = path.join(workspaceRoot, 'm.md');
+  writeFileSync(file, MMD);
+  await openWorkspaceFile(window, ['m.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await expect(window.locator(PM)).toBeVisible({ timeout: 10_000 });
+  for (const word of ['bold', 'link']) {
+    const b = await wordBox(window, word);
+    const to = { x: b.x + b.w - 0.5, y: b.y + b.h / 2 };
+    await window.evaluate((to) => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', 'XYZ');
+      const opts: DragEventInit = { dataTransfer: dt, bubbles: true, cancelable: true, clientX: to.x, clientY: to.y };
+      const tgt = document.elementFromPoint(to.x, to.y)!;
+      tgt.dispatchEvent(new DragEvent('dragenter', opts));
+      tgt.dispatchEvent(new DragEvent('dragover', opts));
+      tgt.dispatchEvent(new DragEvent('drop', opts));
+    }, to);
+  }
+  await expect(window.locator(`${PM} p strong`)).toHaveText('boldXYZword');
+  await save(window);
+  await expect.poll(() => readFile(file, 'utf8')).toBe('A **boldXYZword** z [linkXYZtext](http://e.com) q.\n');
+});
+
 test('列表项文字拖到标题末尾:插进标题,不在文件开头新开列表', async ({ window, workspaceRoot }) => {
   const file = await openInEdit(window, workspaceRoot);
   expect(await dragWordAfter(window, 'two', 'Title')).toBe(false);
