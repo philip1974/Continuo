@@ -87,6 +87,27 @@ export function canonicalHotkeyKey(lowerKey: string): string {
   return ownValue(KEY_ALIASES, lowerKey) ?? lowerKey;
 }
 
+// 键帽表(SPECIAL_KEYS)之外、录制可能产出的命名键(e.key 小写名)。
+const OTHER_NAMED_KEYS: ReadonlySet<string> = new Set([
+  'home', 'end', 'insert', 'capslock', 'contextmenu', 'pause', 'printscreen', 'scrolllock', 'numlock',
+]);
+const FUNCTION_KEY_RE = /^f(?:[1-9]|1\d|2[0-4])$/;
+
+/**
+ * (已小写的)单段是否是主键名:单个字符、F1–F24、小键盘键名、命名键(键帽表 / 别名 / home / end …)。
+ * 设置 › 快捷键引号搜索用它区分无修饰单键(`"f5"`)与普通词(`"save"`)。
+ */
+export function isHotkeyKeyName(lowerKey: string): boolean {
+  const key = canonicalHotkeyKey(lowerKey);
+  return (
+    [...key].length === 1 ||
+    Object.hasOwn(SPECIAL_KEYS.mac, key) ||
+    OTHER_NAMED_KEYS.has(key) ||
+    FUNCTION_KEY_RE.test(key) ||
+    key.startsWith('numpad')
+  );
+}
+
 /**
  * 运行时(useCommandHotkeys.compileCombo)认识的修饰键词汇(小写)。注册 / override 写读 / 捕获校验
  * 共用:未知修饰符(如 hyper)直接拒绝,否则 compileCombo 会把它静默忽略、降级成裸主键触发。

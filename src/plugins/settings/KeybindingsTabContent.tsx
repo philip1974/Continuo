@@ -18,6 +18,7 @@ import {
   formatHotkeyParts,
   detectPlatform,
   hotkeySignature,
+  isHotkeyKeyName,
   type HotkeySignature,
   type Platform,
 } from '@/plugins/command-palette/format-hotkey';
@@ -211,7 +212,8 @@ interface HotkeyQuery {
  * 查询是否「修饰键 … 主键」形态(对齐 VSCode 键盘快捷方式编辑器 splitKeybindingWords 按空格 / `+` 拆词、修饰键词与键位逐个比对):
  * `+` 或空格分隔的修饰键名(cmd+shift+p / cmd shift p)或紧贴的 mac 修饰键符号(⌘⇧P / ⇧⌘P / ⌃Tab)都认,修饰键按无序集合比较;
  * 末段是非空的非修饰键,主键可写键帽符号(⇥ / ↵ …)。是 → 返回运行时语义;否则 null(按文本搜索)。`"cmd+s"`(引号)= 精确搜索:
- * 同 VSCode filterByText 先去首尾引号、只按键位匹配,无修饰的单键(`"f5"`)也按键位解析。
+ * 同 VSCode filterByText 先去首尾引号、只按键位匹配,无修饰的单键(`"f5"`)也按键位解析;无修饰单段不是已知键名
+ *(`"save"`)时同时按去引号文本匹配。
  */
 export function parseHotkeyQuery(qLower: string, platform: Platform): HotkeyQuery | null {
   const unquoted = unquotedQuery(qLower);
@@ -235,7 +237,10 @@ export function parseHotkeyQuery(qLower: string, platform: Platform): HotkeyQuer
     combo += `${QUERY_MODIFIERS[seg]}+`;
   }
   const sig = hotkeySignature(combo + key, platform);
-  return sig === null ? null : { sig, exact, alsoText };
+  // 无修饰单段不是已知键名(`"save"`)→ 同时按去引号文本匹配(录到的少见键 `"mediaplaypause"` 仍按键位命中)。
+  if (sig === null) return null;
+  const wordAlsoText = segments.length === 1 && !isHotkeyKeyName(sig.key);
+  return { sig, exact, alsoText: alsoText || wordAlsoText };
 }
 
 /**

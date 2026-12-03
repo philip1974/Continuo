@@ -783,6 +783,34 @@ describe('KeybindingsTabContent — 按快捷键搜索(对齐 VSCode)', () => {
     expect(ids(selectVisibleKeybindingCommands(mac, '"save as"', 'mac'))).toEqual(['saveAs']);
     expect(ids(selectVisibleKeybindingCommands(mac, '"show explorer"', 'mac'))).toEqual(['explorer']);
   });
+
+  // 第 189 轮:单个词只有是合法键名(单个字符 / fN / 命名键)才当键位,否则(`"save"`)与多词一样按文本匹配。
+  it('引号单个词不是键名 → 按文本匹配;是键名(`"a"` / `"f5"` / `"escape"` / `"space"`)仍按键位精确匹配', () => {
+    const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
+    expect(ids(selectVisibleKeybindingCommands(mac, '"save"', 'mac'))).toEqual(['save', 'saveAs']);
+    expect(ids(selectVisibleKeybindingCommands(mac, '"explorer"', 'mac'))).toEqual(['explorer']);
+    const keys = [
+      { id: 'a', title: 'Alpha f5 escape space', hotkey: 'a', fn: vi.fn() },
+      { id: 'f5', title: 'Run', hotkey: 'f5', fn: vi.fn() },
+      { id: 'esc', title: 'Cancel', hotkey: 'escape', fn: vi.fn() },
+      { id: 'space', title: 'Toggle', hotkey: 'space', fn: vi.fn() },
+      { id: 'cmdA', title: 'Select All', hotkey: 'mod+a', fn: vi.fn() },
+    ];
+    const list = buildKeybindingDisplayCommands(keys, tk, {}, 'mac');
+    expect(ids(selectVisibleKeybindingCommands(list, '"a"', 'mac'))).toEqual(['a']);
+    expect(ids(selectVisibleKeybindingCommands(list, '"f5"', 'mac'))).toEqual(['f5']);
+    expect(ids(selectVisibleKeybindingCommands(list, '"escape"', 'mac'))).toEqual(['esc']);
+    expect(ids(selectVisibleKeybindingCommands(list, '"esc"', 'mac'))).toEqual(['esc']);
+    expect(ids(selectVisibleKeybindingCommands(list, '"space"', 'mac'))).toEqual(['space']);
+    // 录到的少见命名键(不在键名表)仍能按键位命中(「显示相同的快捷键」写出的引号查询)
+    const media = buildKeybindingDisplayCommands(
+      [{ id: 'play', title: 'Play', hotkey: 'mediaplaypause', fn: vi.fn() }],
+      tk,
+      {},
+      'mac',
+    );
+    expect(ids(selectVisibleKeybindingCommands(media, '"mediaplaypause"', 'mac'))).toEqual(['play']);
+  });
 });
 
 describe('KeybindingsTabContent — 搜索框 Esc(对齐 VSCode)', () => {

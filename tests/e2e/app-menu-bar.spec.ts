@@ -16,7 +16,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
-import { expectPageOsFocus } from './helpers/os-focus';
+import { expectOsFocus, expectPageOsFocus } from './helpers/os-focus';
 
 const KEYBINDINGS_SEARCH = /^(搜索命令名 \/ 分类 \/ 快捷键…|Search commands \/ categories \/ hotkeys…|명령어 \/ 카테고리 \/ 단축키 검색…)$/;
 
@@ -72,6 +72,37 @@ const itemAt = (items: readonly MenuSnapshotItem[], p: readonly number[]): MenuS
   return item!;
 };
 
+// macOS 撤销 / 重做 / 全选按系统焦点分派:无获焦窗口或页面未获焦 → 交给 Cocoa 响应链(原生面板),不到页面(menu-command.ts
+// runEditUndoRedo)。真实点菜单时应用必在前台;e2e 经钩子调用,应用可能不在前台(别的应用在前台、被隐藏)。
+// 用到这些菜单项的用例开头(在页面里设焦点之前)先让主窗拿到系统焦点:窗口第一次成为 key window 时 Chromium 没有存下的焦点元素,
+// 会把焦点放到页面第一个可聚焦元素(侧栏按钮)上,点菜单前才获焦会丢掉用例设好的编辑器焦点。点这些菜单项前再确认目标窗口获焦。
+// 拿不到系统焦点 → 记 annotation 并跳过余下断言(明确原因,而非无关的断言失败)。
+const FOCUS_ROUTED: ReadonlySet<string> = new Set(['undo', 'redo', 'selectAll']);
+const NO_OS_FOCUS = '应用拿不到系统焦点(别的应用在前台):macOS 菜单撤销 / 重做 / 全选会交给原生响应链,无法验证';
+
+/** 目标窗口有系统焦点且焦点在页面里(runEditUndoRedo 交给页面的条件)。 */
+const isMenuTargetFocused = (app: ElectronApplication, winId: number): Promise<boolean> =>
+  app.evaluate(({ BrowserWindow }, winId) => {
+    const active = BrowserWindow.getFocusedWindow();
+    return active?.id === winId && active.webContents.isFocused();
+  }, winId);
+
+/** 用例开头:主窗拿到系统焦点(被隐藏则先 app.show();BrowserWindow#focus 不强抢前台),页面也已获焦。非 macOS 不需要。 */
+async function focusMainWindowForMenu(app: ElectronApplication, win: Page): Promise<void> {
+  if (process.platform !== 'darwin') return;
+  const winId = await windowId(app, false);
+  // 每次轮询没获焦就再 focus 一次:app.show() 异步取消隐藏,窗口可见之前的 focus() 不生效
+  const focusOnce = async (): Promise<boolean> => {
+    if ((await isMenuTargetFocused(app, winId)) && (await win.evaluate(() => document.hasFocus()))) return true;
+    await app.evaluate(({ app, BrowserWindow }, winId) => {
+      if (app.isHidden()) app.show();
+      BrowserWindow.fromId(winId)?.focus();
+    }, winId);
+    return false;
+  };
+  if (!(await expectOsFocus(app, focusOnce, true, 5_000))) test.skip(true, NO_OS_FOCUS);
+}
+
 /** 窗口 id(主窗 / popout 子窗)。 */
 const windowId = (app: ElectronApplication, popout: boolean): Promise<number> =>
   app.evaluate(
@@ -83,6 +114,13 @@ const windowId = (app: ElectronApplication, popout: boolean): Promise<number> =>
 async function clickMenu(app: ElectronApplication, top: number, id: string, popout = false): Promise<void> {
   const p = pathOf(await snapshot(app), top, id);
   const winId = await windowId(app, popout);
+  if (
+    process.platform === 'darwin' &&
+    FOCUS_ROUTED.has(id) &&
+    !(await expectOsFocus(app, () => isMenuTargetFocused(app, winId), true, 5_000))
+  ) {
+    test.skip(true, NO_OS_FOCUS);
+  }
   const ok = await app.evaluate(
     (_e, { p, winId }) => (globalThis as { __continuoAppMenu?: AppMenuE2eHook }).__continuoAppMenu!.click(p, winId),
     { p, winId },
@@ -127,6 +165,7 @@ test('选择 → 全选:长文件里已有选区时选中整篇(不只已渲染�
   const { app, win, ws } = await launch();
   const cdp = await win.context().newCDPSession(win);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await focusMainWindowForMenu(app, win);
   const file = path.join(ws, 'long.ts');
   writeFileSync(file, Array.from({ length: 3000 }, (_, i) => `const line${i} = ${i};`).join('\n'));
   await openTreeItem(win, /^long\.ts$/);
@@ -211,6 +250,7 @@ test('编辑 → 撤销 / 重做:Markdown 编辑模式里撤销输入后可重�
   const { app, win } = await launch();
   const cdp = await win.context().newCDPSession(win);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await focusMainWindowForMenu(app, win);
   await openTreeItem(win, /^note\.md$/);
   await win.locator('main').getByRole('radio', { name: /^(编辑|Edit|편집)$/ }).first().click();
   const para = win.locator('[data-editor-panel-root] .ProseMirror p').first();
@@ -230,6 +270,7 @@ test('编辑 → 撤销 / 重做:文件树聚焦时撤销 / 重做文件操作;�
   const { app, win, ws } = await launch();
   const cdp = await win.context().newCDPSession(win);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await focusMainWindowForMenu(app, win);
   const exists = (p: string) => existsSync(p);
 
   // 代码编辑器:打开后还没打字,只做命令修改(切换行注释)→ 菜单撤销撤掉它(Chromium 原生撤销栈里没有命令修改);
