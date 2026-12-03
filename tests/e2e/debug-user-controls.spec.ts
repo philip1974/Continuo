@@ -666,12 +666,17 @@ test('调试控制台:`\\r` 进度条输出数秒后单行长度有界(行首 �
   await mcp.call('debug.disconnect', { session_id });
 });
 
-// 第 161 轮 A1 #2:单条输出超过 16 KiB 时此前只留开头 —— 结尾换行丢了(下一条被拼进同一行 `…BBBTHIRD`),同一条里后面的行整行丢失
+// 第 161 轮 A1 #2:单条输出超过 16 KiB 时此前只留开头 —— 结尾换行丢了(下一条被拼进同一行 `…BBBTHIRD`),同一条里后面的行整行丢失。
+// 「一条」= 一个 DAP output 事件:outputCapture 'std' 下 js-debug 读子进程 stdout 管道,读到多少发多少 —— 几次 console.log
+// 可能被一次读到、合成一条(偶发,约 1/12 ~ 1/20,整段 4 万字节按行截断成 `B…` / `…` / `A…` / SECOND / end,THIRD 落在省略处)。
+// B 行、THIRD 之后各停一次(debugger;),用例看到这一条显示出来再继续,保证它们各自成条。
 const LONG_OUTPUT_PROGRAM = [
   'setTimeout(() => {',
   '  const go = 1;',
   "  console.log('B'.repeat(20000));",
+  '  debugger;',
   "  console.log('THIRD');",
+  '  debugger;',
   "  console.log('A'.repeat(20000) + '\\nSECOND');",
   "  console.log('end');",
   '}, 100);',
@@ -688,6 +693,14 @@ test('调试控制台:超过 16 KiB 的单条输出按行截断(截短处标 …
   expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
   await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
   const log = win.getByRole('log');
+  await mcp.call('debug.continue', { session_id });
+  // 每条输出单独到达后再放程序写下一条(见 LONG_OUTPUT_PROGRAM 的 debugger;)
+  const stdoutRow = (text: RegExp) => log.locator('[data-category="stdout"]').filter({ hasText: text });
+  await mcp.call('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
+  await expect(stdoutRow(/^…B+\s*$/)).toHaveCount(1, { timeout: 15_000 });
+  await mcp.call('debug.continue', { session_id });
+  await mcp.call('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
+  await expect(stdoutRow(/^THIRD\s*$/)).toHaveCount(1, { timeout: 15_000 });
   await mcp.call('debug.continue', { session_id });
   await expect(log).toContainText('end', { timeout: 15_000 });
   const texts = (await log.locator('[data-category]').allTextContents())

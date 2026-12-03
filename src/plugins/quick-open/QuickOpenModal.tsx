@@ -626,8 +626,8 @@ function QuickOpenBody() {
                   >
                     {/* 文件名优先(VSCode Quick Open 同款):名称不收缩(上限 60%);右栏只放所在目录(不重复文件名,
                         否则前截断后只剩文件名尾巴、目录信息全丢),占剩余宽度并从前截断保留靠近文件的目录;
-                        根下文件无目录则不渲染。完整相对路径在 title。 */}
-                    <span className={`max-w-[60%] shrink-0 ${FILE_NAME_TEXT_CLASS} font-medium`}>
+                        根下文件无目录则不渲染。完整相对路径在 title。data-quick-open-name:名称元素的稳定定位点(e2e)。 */}
+                    <span data-quick-open-name="" className={`max-w-[60%] shrink-0 ${FILE_NAME_TEXT_CLASS} font-medium`}>
                       {highlightMatches(f.name, hl.name)}
                     </span>
                     {dir !== '' && (

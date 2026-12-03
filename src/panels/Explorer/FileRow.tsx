@@ -443,8 +443,10 @@ export const FileRow = memo(function FileRow({
         {renameError && <RenameErrorHint id={renameErrorId} message={renameErrorMessage(renameError)} />}
         </div>
       ) : (
-        // 文件名开头 / 结尾 / 连续空格照原样显示(white-space: pre,见 FILE_NAME_TEXT_CLASS),省略号照旧
+        // 文件名开头 / 结尾 / 连续空格照原样显示(white-space: pre,见 FILE_NAME_TEXT_CLASS),省略号照旧。
+        // data-explorer-name:名称元素的稳定定位点(e2e 按它取名称,不按样式类 / 兄弟 span 的位置或文字)
         <span
+          data-explorer-name=""
           className={
             gitKind !== undefined && gitColor ? `${FILE_NAME_TEXT_CLASS} ${GIT_KIND_TEXT_CLASS[gitKind]}` : FILE_NAME_TEXT_CLASS
           }

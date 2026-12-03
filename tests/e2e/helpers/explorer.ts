@@ -110,21 +110,25 @@ export function explorerTreeItem(window: Page, name: string | RegExp): Locator {
 }
 
 const exactText = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
-/** treeitem 的直接子 span 中文字恰为 name 的那个 = 名称元素(git 状态 / 链接角标等是其兄弟 span,文字不同)。 */
-const nameSpan = (window: Page, name: string): Locator => window.locator(':scope > span', { hasText: exactText(name) });
+/** 行的名称元素(FileRow 的 data-explorer-name;git 徽标字母 / 链接角标 / 读屏文字是其兄弟,不参与匹配)。 */
+const ROW_NAME = ':scope > [data-explorer-name]';
 
 /**
- * 资源管理器里名称恰为 name 的行。按 treeitem 角色 + 名称文字定位,不依赖样式类(第 217 轮把文件名的 `truncate` 换成
- * `overflow-hidden text-ellipsis whitespace-pre` 后,按 `span.truncate` 定位的用例全部失效);不用 getByRole 的 name ——
- * 行的可访问名称还带读屏用的 git 状态(「a.ts, 已修改」)。
+ * 资源管理器文件树(data-explorer-file-tree)里名称恰为 name 的行。只在这棵树里找:搜索结果 / 大纲等别的 tree 里的同名项不算。
+ * 按名称元素的文字定位,不依赖样式类(第 217 轮把文件名的 `truncate` 换成 `overflow-hidden text-ellipsis whitespace-pre` 后,
+ * 按 `span.truncate` 定位的用例全部失效),也不把同为 span 的 git 徽标字母(名为 `M` / `U` 的文件)当成名称;不用 getByRole 的
+ * name —— 行的可访问名称还带读屏用的 git 状态(「a.ts, 已修改」)。
  */
 export function explorerRow(window: Page, name: string): Locator {
-  return window.getByRole('treeitem').filter({ has: nameSpan(window, name) });
+  return window
+    .locator('[data-explorer-file-tree]')
+    .getByRole('treeitem')
+    .filter({ has: window.locator(ROW_NAME, { hasText: exactText(name) }) });
 }
 
 /** explorerRow 的名称元素(git 装饰颜色类在它上面)。 */
 export function explorerRowName(window: Page, name: string): Locator {
-  return explorerRow(window, name).locator(':scope > span', { hasText: exactText(name) });
+  return explorerRow(window, name).locator(ROW_NAME);
 }
 
 export async function expandTreeItem(window: Page, name: string | RegExp): Promise<void> {
