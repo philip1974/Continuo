@@ -37,7 +37,7 @@ block 为 `--md-on-surface` 实心块 + `--md-surface` 重画的字,block-outlin
 ## 关键行为
 
 1. 三个设置:VSCode 同 id / 取值 / 默认值,编辑器 tab 注册,选项与说明三语。
-2. 竖线宽度:cursorWidth 0 → 2px,n → npx(不超过 1ch);细竖线 1px;块类 / 下划线类 → 光标后的字宽(最小一个半角宽)。
+2. 竖线宽度:cursorWidth 0 → 2px,n → npx(不超过 1ch;小数截断取整 2.5 → 2、0.5 → 0 → 2px,同 VSCode EditorIntOption `r | 0`);细竖线 1px;块类 / 下划线类 → 光标后的字宽(最小一个半角宽)。
 3. 真实 CodeMirror:默认光标规则是 2px(不再是 1.2px);block 实心色块 + 块内背景色字(亮 / 暗 / 高对比度主题下块与底色、
    字与块对比度都 ≥ 3:1;此前白底差值混合在亮色主题下与底色混不到一起,空位几乎看不见);underline 2px 底边;闪烁周期 1000ms,solid → 0(不闪);
    smooth / phase / expand 用各自关键帧。

@@ -25,7 +25,7 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
 ## 关键行为
 
 ### 确定缩进(打开文档时一次,VSCode TextModel 创建时同)
-- 默认值:`editor.tabSize`(默认 4,1..100)、`editor.insertSpaces`(默认开);Makefile(Makefile / makefile / GNUmakefile /
+- 默认值:`editor.tabSize`(默认 4,1..100;小数截断取整 2.5 → 2,同 VSCode modelService `clampedInt` 的 `r | 0`)、`editor.insertSpaces`(默认开);Makefile(Makefile / makefile / GNUmakefile /
   OCamlMakefile、`.mk` / `.mak`)与 Go(`.go`)的 insertSpaces 默认关;YAML(`.yaml` / `.yml`,含 compose.yml 一类)默认
   tabSize 2 + insertSpaces 开(`extensions/yaml` 的 `[yaml]` / `[dockercompose]`)。语言默认高于全局设置,同 VSCode。
 - `editor.detectIndentation` 开(默认):按内容推断(VSCode 算法):有 tab 缩进的行多于纯空格缩进行 → 用 tab(宽度取默认值);

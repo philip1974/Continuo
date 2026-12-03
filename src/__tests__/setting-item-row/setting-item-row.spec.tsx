@@ -9,7 +9,7 @@ import {
   type SettingItemSpec,
 } from '../../plugins/registries/SettingItemRegistry';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
-import { notifyLocaleChange, setLocale } from '../../i18n';
+import { notifyLocaleChange, setLocale, t } from '../../i18n';
 import { flushUserSettings } from '../_helpers/fake-user-settings-main';
 import {
   EDITOR_LINE_HEIGHT,
@@ -568,6 +568,39 @@ describe('SettingItemRow — reset', () => {
     expect(
       useSettingsValuesStore.getState().values['general.x'],
     ).toBeUndefined();
+  });
+
+  // 第 212 轮:布尔 / 空文本默认值不拼进悬停提示(此前显示「恢复默认(false)」/「恢复默认()」);数字照旧带原始值。
+  it.each(['zh', 'en', 'ko'] as const)('%s:布尔默认值不以 true / false 字面量出现在重置提示里,空文本不带空括号', (locale) => {
+    useSettingsValuesStore.setState({ values: { 'general.x': true, 'general.t': 'a', 'general.n': 20 } });
+    try {
+      act(() => {
+        setLocale(locale);
+        notifyLocaleChange();
+      });
+      const { container } = render(
+        <>
+          <SettingItemRow spec={spec({ id: 'general.x', type: 'boolean', default: false })} />
+          <SettingItemRow spec={spec({ id: 'general.t', type: 'text', default: '' })} />
+          <SettingItemRow spec={spec({ id: 'general.n', type: 'number', default: 14 })} />
+        </>,
+      );
+      const resetAria = t('settings.item.reset_default_aria');
+      const titles = Array.from(
+        container.querySelectorAll(`button[aria-label="${resetAria}"]`),
+        (b) => b.getAttribute('title')!,
+      );
+      expect(titles).toHaveLength(3);
+      expect(titles[0]).not.toMatch(/true|false|[()（）]/);
+      expect(titles[1]).not.toMatch(/[()（）]/);
+      expect(titles[0]).toBe(titles[1]);
+      expect(titles[2]).toContain('14');
+    } finally {
+      act(() => {
+        setLocale('zh');
+        notifyLocaleChange();
+      });
+    }
   });
 });
 

@@ -38,7 +38,9 @@ const BLINK_CYCLE_MS = 1000;
 export function lineCursorWidthPx(style: EditorCursorStyle, width: number): number | null {
   if (style === 'line-thin') return 1;
   if (style !== 'line') return null;
-  return Number.isFinite(width) && width > 0 ? Math.round(width) : DEFAULT_LINE_CURSOR_WIDTH;
+  // 小数截断(VSCode EditorIntOption clampedInt `r | 0`):2.5 → 2,0.5 → 0 → 默认宽。
+  const px = Number.isFinite(width) ? Math.trunc(width) : 0;
+  return px > 0 ? px : DEFAULT_LINE_CURSOR_WIDTH;
 }
 
 const CURSOR = '.cm-cursorLayer .cm-cursor';

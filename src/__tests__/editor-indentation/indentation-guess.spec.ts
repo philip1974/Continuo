@@ -95,4 +95,11 @@ describe('设置与语言默认', () => {
     useSettingsValuesStore.setState({ values: { 'editor.detectIndentation': false, 'editor.tabSize': 500 } });
     expect(resolveIndentation('/w/a.py', '')).toEqual({ tabSize: 100, insertSpaces: true });
   });
+
+  it('小数 tabSize 截断取整(VSCode clampedInt `r | 0`):2.5 → 2,1.5 → 1,0.5 → 1', () => {
+    for (const [v, want] of [[2.5, 2], [1.5, 1], [3.9, 3], [0.5, 1]] as const) {
+      useSettingsValuesStore.setState({ values: { 'editor.detectIndentation': false, 'editor.tabSize': v } });
+      expect(resolveIndentation('/w/a.py', '').tabSize).toBe(want);
+    }
+  });
 });

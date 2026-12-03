@@ -79,6 +79,13 @@ describe('竖线宽度(VSCode viewCursor)', () => {
     expect(lineCursorWidthPx('line-thin', 5)).toBe(1);
     for (const s of ['block', 'underline', 'block-outline', 'underline-thin'] as const) expect(lineCursorWidthPx(s, 3)).toBeNull();
   });
+
+  it('小数 cursorWidth 截断取整(VSCode EditorIntOption clampedInt `r | 0`):2.5 → 2,1.5 → 1,0.5 → 0 → 默认 2px', () => {
+    expect(lineCursorWidthPx('line', 2.5)).toBe(2);
+    expect(lineCursorWidthPx('line', 1.5)).toBe(1);
+    expect(lineCursorWidthPx('line', 3.9)).toBe(3);
+    expect(lineCursorWidthPx('line', 0.5)).toBe(2);
+  });
 });
 
 describe('CodeMirror 光标扩展', () => {

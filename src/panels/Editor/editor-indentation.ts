@@ -30,7 +30,8 @@ export const MAX_TAB_SIZE = 100;
 
 function clampTabSize(v: unknown, fallback: number): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
-  return Math.min(MAX_TAB_SIZE, Math.max(MIN_TAB_SIZE, Math.round(v)));
+  // 小数截断(VSCode modelService clampedInt:先 clamp 再 `r | 0`),2.5 → 2;0.5 截成 0 后仍收到下限 1。
+  return Math.max(MIN_TAB_SIZE, Math.trunc(Math.min(MAX_TAB_SIZE, v)));
 }
 
 function boolSetting(id: string, fallback: boolean): boolean {
