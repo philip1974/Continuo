@@ -311,7 +311,35 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
     view: (view) => {
       follower.setView(view);
       const reveal = createCellReveal();
-      return { update: (v, prev) => reveal.update(v, prev), destroy: () => follower.setView(null) };
+      // 只读预览不处理按键(ProseMirror 只给可编辑视图跑 handleKeyDown / 基础键位),⌘A 会落到浏览器整页全选、混入界面文字。
+      // 在预览根上捕获:代码块节点视图 stopEvent 恒 true,焦点在其工具按钮(复制 / 语言)时 handleDOMEvents 收不到按键;
+      // 焦点在代码块编辑器(CodeMirror)里则交给它(只全选该块)。
+      const onKeyDown = (event: KeyboardEvent): void => {
+        if (view.editable || (event.target as Element | null)?.closest?.('.cm-editor')) return;
+        if (previewKeys(view, event)) event.preventDefault();
+      };
+      // 随后 ⌘C:选区起点在代码块里时 copy 事件的目标落在代码块节点视图内,同样被 stopEvent 拦下、走浏览器默认复制(混入工具条
+      // 「复制」等文字)。目标在代码块工具条(非 CodeMirror)时照 ProseMirror 的复制处理写入预览序列化。
+      const onCopy = (event: ClipboardEvent): void => {
+        const target = event.target as Element | null;
+        if (view.editable || !event.clipboardData || view.state.selection.empty) return;
+        if (!target?.closest?.('.milkdown-code-block') || target.closest('.cm-editor')) return;
+        const { dom, text } = view.serializeForClipboard(view.state.selection.content());
+        event.preventDefault();
+        event.clipboardData.clearData();
+        event.clipboardData.setData('text/html', dom.innerHTML);
+        event.clipboardData.setData('text/plain', text);
+      };
+      view.dom.addEventListener('keydown', onKeyDown, true);
+      view.dom.addEventListener('copy', onCopy, true);
+      return {
+        update: (v, prev) => reveal.update(v, prev),
+        destroy: () => {
+          view.dom.removeEventListener('keydown', onKeyDown, true);
+          view.dom.removeEventListener('copy', onCopy, true);
+          follower.setView(null);
+        },
+      };
     },
     appendTransaction: (trs, old, state) => {
       const tr = collapseConfirmedLink(ctx, trs, state);
@@ -331,12 +359,6 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
     props: {
       handleDOMEvents: {
         cut: (view, event) => view.editable && cutAcrossTable(view, event),
-        // 只读预览不处理按键(ProseMirror 只给可编辑视图跑 handleKeyDown / 基础键位),⌘A 会落到浏览器整页全选、混入界面文字
-        keydown: (view, event) => {
-          if (view.editable || !previewKeys(view, event)) return false;
-          event.preventDefault();
-          return true;
-        },
         compositionend: (view) => {
           follower.compositionEnd(view);
           return false;
@@ -391,7 +413,7 @@ const previewLeafText = (node: ProseNode): string =>
 
 /**
  * 只读预览复制的纯文本(浏览器复制网页所见文字的近似):文本块内为文字(原子节点见 previewLeafText,硬换行为换行);表格行内单元格
- * 以 Tab 分隔、行以换行分隔(单元格内换行 / Tab 压成空格,同 cellSelectionText);列表项每项一行、项内各块换行;其余块之间空一行。
+ * 以 Tab 分隔、行以换行分隔(单元格内换行 / Tab 压成空格,同 cellSelectionText);列表项每项一行、项内各块换行;脚注定义前一行为编号;其余块之间空一行。
  * 无文字的块(分隔线等)不占行。`container`:content 所属节点类型名(递归用;顶层为空)。
  */
 export function renderedPlainText(content: Fragment, container = ''): string {
@@ -400,6 +422,9 @@ export function renderedPlainText(content: Fragment, container = ''): string {
     if (node.isText) parts.push(node.text ?? '');
     else if (node.isLeaf) parts.push(previewLeafText(node));
     else if (node.isTextblock) parts.push(node.textBetween(0, node.content.size, '\n', previewLeafText));
+    // 脚注定义渲染为 dl > dt(编号)+ dd(内容),浏览器复制为编号一行、内容随后
+    else if (node.type.name === 'footnote_definition')
+      parts.push(`${String(node.attrs.label ?? '')}\n${renderedPlainText(node.content, node.type.name)}`);
     else parts.push(renderedPlainText(node.content, node.type.name));
   });
   if (container === 'table_row' || container === 'table_header_row')

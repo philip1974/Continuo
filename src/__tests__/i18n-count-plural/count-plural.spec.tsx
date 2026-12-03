@@ -30,6 +30,7 @@ const NO_PLURAL_NEEDED: Record<string, string> = {
   'panels.explorer.move_unsaved_confirm.multiple': '仅多项(≥2)时使用(1 项用 move_unsaved_confirm.single)',
   'panels.explorer.undo_create_confirm.multiple': '仅多项(≥2)时使用(1 项用 undo_create_confirm.single)',
   'panels.explorer.undo_copy_confirm.multiple': '仅多项(≥2)时使用(1 项用 undo_copy_confirm.single)',
+  'panels.explorer.undo_paste_confirm.multiple': '仅多项(≥2)时使用(1 项用 undo_paste_confirm.single)',
   'panels.explorer.undo_import_confirm.multiple': '仅多项(≥2)时使用(1 项用 undo_import_confirm.single)',
   'panels.explorer.delete_permanently.multiple': '仅多项(≥2)时使用(1 项用 delete_permanently.single)',
   'panels.explorer.trash_confirm.more': '无可数名词(…and N more)',

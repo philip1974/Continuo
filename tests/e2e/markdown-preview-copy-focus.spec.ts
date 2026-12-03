@@ -1,6 +1,6 @@
 // Markdown 预览:Tab 到链接 / 宽表格有焦点环;代码块「复制」在主窗口与 popout 子窗都写入剪贴板;预览选中复制得到渲染文字
 //(编辑模式仍为 Markdown);文件开头切换编辑 / 源码 / 预览后停在文档顶(第二百轮 B 组)。预览复制保留行内公式;⌘A 只选预览文档,
-// 复制为整篇渲染文字(列表每项一行、表格 TSV)(第二百零一轮 A1)。
+// 复制为整篇渲染文字(列表每项一行、表格 TSV)(第二百零一轮 A1);焦点在代码块工具按钮时 ⌘A 同样只选预览(第二百零三轮 A1)。
 // BDD: src/__tests__/markdown-editor-style/、src/__tests__/editor-clipboard/、src/__tests__/markdown-mode-position/。
 // 系统剪贴板经 main 进程 Electron clipboard 读写;每个断言前先写入已知值。
 import { writeFileSync } from 'node:fs';
@@ -119,6 +119,27 @@ test('预览里 ⌘A ⌘C:只选中预览文档(不含 编辑 / 源码 / 预览 
   await window.keyboard.press('Meta+KeyC');
   await expect.poll(() => readClipboard(electronApp)).not.toBe(sentinel);
   expect(await readClipboard(electronApp)).toBe('Title\n\none\ntwo\n\na\tb\n1\t2');
+});
+
+test('预览里 Tab 到代码块「复制」按钮后 ⌘A ⌘C:同样只选中预览文档(不含界面文字),纯文本为整篇渲染文字', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  await openPreview(window, workspaceRoot, 'btn.md', '```js\nlet a = 1;\n```\n\nintro\n');
+  await expect(window.locator('main .milkdown-code-block .copy-button')).toHaveCount(1, { timeout: 10_000 });
+  await window.locator(`main ${PM}`).focus();
+  const onCopyButton = () => window.evaluate(() => !!document.activeElement?.closest('.milkdown-code-block .copy-button'));
+  for (let i = 0; i < 10 && !(await onCopyButton()); i++) await window.keyboard.press('Tab');
+  expect(await onCopyButton()).toBe(true);
+  await window.keyboard.press('Meta+KeyA');
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('intro');
+  expect(await window.evaluate(() => document.getSelection()?.toString() ?? '')).not.toMatch(EDITOR_MODE_SOURCE_TEXT);
+  const sentinel = `sentinel-${Math.random()}`;
+  await writeClipboard(electronApp, sentinel);
+  await window.keyboard.press('Meta+KeyC');
+  await expect.poll(() => readClipboard(electronApp)).not.toBe(sentinel);
+  expect(await readClipboard(electronApp)).toBe('let a = 1;\n\nintro');
 });
 
 test('文件开头切换 预览 / 编辑 / 源码 多次:每次都停在文档顶(scrollTop 0)', async ({ window, workspaceRoot }) => {

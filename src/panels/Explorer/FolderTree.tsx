@@ -209,11 +209,15 @@ interface MoveConfirmState {
 }
 
 /** 撤销新建前的确认(撤销新建 = 移到废纸篓,一律确认,见 file-undo.ts);resolve 存 ref。 */
-// 撤销新建确认框标题按来历区分(VSCode undoLabel:新建 "Create {0}"、复制 "Copy {0}"、外部拖入 "Import {0}")。
+// 撤销新建确认框标题按来历区分(VSCode undoLabel:新建 "Create {0}"、粘贴 "Paste {0}"、拖放复制 "Copy {0}"、外部拖入 "Import {0}")。
 const UNDO_CREATE_CONFIRM_KEYS = {
   create: {
     single: 'panels.explorer.undo_create_confirm.single',
     multiple: 'panels.explorer.undo_create_confirm.multiple',
+  },
+  paste: {
+    single: 'panels.explorer.undo_paste_confirm.single',
+    multiple: 'panels.explorer.undo_paste_confirm.multiple',
   },
   copy: {
     single: 'panels.explorer.undo_copy_confirm.single',
@@ -978,6 +982,8 @@ export function FolderTree({ root }: { root: string }) {
       destDir: string,
       logLabel: string,
       failedKey: 'errors.folder.move_failed' | 'errors.folder.paste_failed' | 'errors.folder.copy_failed',
+      // 粘贴(而非树内拖放复制):撤销确认框写「撤销粘贴」(VSCode undoLabel "Paste {0}")
+      paste = false,
     ): Promise<readonly MovePair[]> => {
       // 实际成功的项入撤销栈(部分成功只记成功项,见 file-undo.ts)。
       const moved: MovePair[] = [];
@@ -999,7 +1005,7 @@ export function FolderTree({ root }: { root: string }) {
             moved.push({ from: src, to: dest });
           },
           onCopied: (src, dest) => {
-            copied.push({ path: dest, redo: { type: 'copy', src } });
+            copied.push({ path: dest, redo: paste ? { type: 'copy', src, paste } : { type: 'copy', src } });
             copiedPairs.push({ from: src, to: dest });
           },
           root,
@@ -1833,6 +1839,7 @@ export function FolderTree({ root }: { root: string }) {
           destDir,
           `paste(${kind})`,
           'errors.folder.paste_failed',
+          true,
         ).then((pairs) => {
           // 照 VSCode pasteFileHandler:展开父目录、选中并显示第一个粘贴结果(explorerService.select);只粘贴了一个文件 →
           // 常驻打开且焦点不离开树(openEditor pinned + preserveFocus)。

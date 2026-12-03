@@ -9,6 +9,7 @@ import {
   recordFileOp,
   redoFileOp,
   undoFileOp,
+  type CreateSource,
   type FileUndoDeps,
 } from '../../panels/Explorer/file-undo';
 import { useWorkspaceStore } from '../../stores/workspace.store';
@@ -100,7 +101,7 @@ function makeWorld(initial: Record<string, 'file' | 'dir'>) {
   };
   const moved: Array<[string, string]> = [];
   const refreshed = new Set<string>();
-  const confirm = vi.fn(async (_paths: string[], _unsaved: number, _source: 'create' | 'copy' | 'import') => true);
+  const confirm = vi.fn(async (_paths: string[], _unsaved: number, _source: CreateSource) => true);
   const trash = vi.fn(async (paths: string[]) => {
     for (const p of paths) for (const k of [...files.keys()]) if (k === p || k.startsWith(`${p}/`)) files.delete(k);
     return { removed: paths };
@@ -266,12 +267,12 @@ describe('create(新建 / 粘贴复制 / 外部拖入)撤销与重做', () => {
     expect(w.trash).not.toHaveBeenCalled();
   });
 
-  it('粘贴复制:重做时源仍在则重新复制;重做目标位置被占 → 失败不写', async () => {
+  it('树内拖放复制:重做时源仍在则重新复制;重做目标位置被占 → 失败不写', async () => {
     const w = makeWorld({ '/ws/a.txt': 'file' });
     w.put('/ws/a copy.txt', false);
     recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/a copy.txt', redo: { type: 'copy', src: '/ws/a.txt' } }] });
     expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
-    // 撤销粘贴复制同样会把文件移进废纸篓 → 先确认;确认框按来源写「撤销复制」(VSCode undoLabel "Copy {0}")
+    // 撤销复制同样会把文件移进废纸篓 → 先确认;确认框按来源写「撤销复制」(VSCode 拖放复制 undoLabel "Copy {0}")
     expect(w.confirm).toHaveBeenCalledWith(['/ws/a copy.txt'], 0, 'copy');
     expect(await redoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
     expect(w.fs.copy).toHaveBeenCalledWith('/ws/a.txt', '/ws/a copy.txt');
@@ -285,6 +286,18 @@ describe('create(新建 / 粘贴复制 / 外部拖入)撤销与重做', () => {
       existing: '/ws/a copy.txt',
     });
     expect(w.fs.copy).toHaveBeenCalledTimes(1);
+  });
+
+  it('粘贴(复制后粘贴):确认框按来源写「撤销粘贴」(VSCode undoLabel "Paste {0}");重做后再撤销仍为粘贴', async () => {
+    const w = makeWorld({ '/ws/a.txt': 'file' });
+    w.put('/ws/a copy.txt', false);
+    const redo = { type: 'copy', src: '/ws/a.txt', paste: true } as const;
+    recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/a copy.txt', redo }] });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.confirm).toHaveBeenLastCalledWith(['/ws/a copy.txt'], 0, 'paste');
+    expect(await redoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(await undoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
+    expect(w.confirm).toHaveBeenLastCalledWith(['/ws/a copy.txt'], 0, 'paste');
   });
 
   it('外部拖入(不可重做):撤销后重做栈清空', async () => {
@@ -504,6 +517,24 @@ describe('栈', () => {
     setRoot(ROOT);
     expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
     expect(w.has('/ws/b')).toBe(true);
+  });
+
+  it('进行中的操作在切根后才完成:不记入旧根的栈(切回旧根后也没有)', async () => {
+    useWorkspaceStore.setState({ root: null, recentRoots: [] });
+    const setRoot = (r: string | null) => useWorkspaceStore.getState().setRoot(r);
+    const w = makeWorld({ '/ws/b': 'file' });
+    setRoot(ROOT);
+    // 操作 await 期间切到别的根 / 关闭文件夹,完成时按闭包里的旧根记录
+    setRoot('/other');
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a', to: '/ws/b' }] });
+    setRoot(null);
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a', to: '/ws/b' }] });
+    setRoot(ROOT);
+    expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'empty' });
+    expect(w.has('/ws/b')).toBe(true);
+    // 当前根照常记录
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a', to: '/ws/b' }] });
+    expect((await undoFileOp(ROOT, w.deps)).status).toBe('done');
   });
 
   it('按工作区根分栈', async () => {

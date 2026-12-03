@@ -23,22 +23,24 @@ export interface MovePair {
 /**
  * 重做 create 的方式;null = 无法重做(外部拖入,内容未保留)。
  * file / dir 的 rest:一次输入嵌套路径(`a/b/c.ts`)新建时,path 是本次新建的最上层目录,rest 是其下余下的段(`b/c.ts`,
- * `/` 分隔);重做时按「最上层名/rest」重新逐级创建。
+ * `/` 分隔);重做时按「最上层名/rest」重新逐级创建。copy 的 paste:由粘贴(而非树内拖放复制)产生。
  */
 export type RedoCreate =
   | { readonly type: 'file' | 'dir'; readonly rest?: string }
-  | { readonly type: 'copy'; readonly src: string }
+  | { readonly type: 'copy'; readonly src: string; readonly paste?: true }
   | null;
 
 /**
- * create 的来历:新建 / 复制(粘贴复制、树内拖放复制)/ 导入(外部拖入)。由 redo 推得:复制的 redo 是 copy,外部拖入的是
- * null(内容未保留)。VSCode undoLabel:新建 "Create {0}"、复制 "Copy {0}"(粘贴为 "Paste {0}")、外部拖入 "Import {0}"。
+ * create 的来历:新建 / 粘贴 / 复制(树内拖放复制)/ 导入(外部拖入)。由 redo 推得:复制的 redo 是 copy(粘贴带 paste),
+ * 外部拖入的是 null(内容未保留)。VSCode undoLabel:新建 "Create {0}"、粘贴 "Paste {0}"、拖放复制 "Copy {0}"、外部拖入 "Import {0}"。
  */
-export type CreateSource = 'create' | 'copy' | 'import';
+export type CreateSource = 'create' | 'paste' | 'copy' | 'import';
 
 function createSource(entries: readonly CreatedEntry[]): CreateSource {
   const redo = entries[0]?.redo;
-  return redo === null ? 'import' : redo?.type === 'copy' ? 'copy' : 'create';
+  if (redo === null) return 'import';
+  if (redo?.type === 'copy') return redo.paste ? 'paste' : 'copy';
+  return 'create';
 }
 
 export interface CreatedEntry {
@@ -107,6 +109,8 @@ interface Stacks {
   busy: boolean;
 }
 const stacksByRoot = new Map<string, Stacks>();
+/** 当前工作区根(dropFileUndoOutsideRoot 记下;undefined = 尚未设过):进行中的操作切根后才完成时不再入旧根的栈。 */
+let currentRoot: string | null | undefined;
 
 function stacksFor(root: string): Stacks {
   let s = stacksByRoot.get(root);
@@ -122,8 +126,12 @@ function pushLimited(stack: FileUndoOp[], op: FileUndoOp): void {
   if (stack.length > FILE_UNDO_LIMIT) stack.splice(0, stack.length - FILE_UNDO_LIMIT);
 }
 
-/** 记录一次已完成的文件操作:入撤销栈并清空重做栈。空操作忽略。 */
+/**
+ * 记录一次已完成的文件操作:入撤销栈并清空重做栈。空操作忽略。root 已不是当前工作区根(操作 await 期间切根 / 关闭文件夹,
+ * 调用方按闭包里的旧根记录)→ 忽略:旧根的栈已随切根作废。
+ */
 export function recordFileOp(root: string, op: FileUndoOp): void {
+  if (currentRoot !== undefined && (currentRoot === null || !pathEquals(currentRoot, root))) return;
   if (op.kind === 'move' && op.pairs.length === 0) return;
   if (op.kind !== 'move' && op.entries.length === 0) return;
   const s = stacksFor(root);
@@ -376,9 +384,11 @@ export function redoFileOp(root: string, deps: FileUndoDeps): Promise<FileUndoOu
  * 同 editor.store 切根时作废旧根的最近关闭条目与关闭文件的撤销历史(workspace.store setRoot 的同一触发点)。
  */
 export function dropFileUndoOutsideRoot(root: string | null): void {
+  currentRoot = root;
   for (const key of [...stacksByRoot.keys()]) if (root === null || !pathEquals(key, root)) stacksByRoot.delete(key);
 }
 
 export function __resetFileUndoForTest(): void {
   stacksByRoot.clear();
+  currentRoot = undefined;
 }

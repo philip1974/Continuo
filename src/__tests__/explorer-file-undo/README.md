@@ -19,6 +19,7 @@ Continuo 用一个轻量撤销栈实现同一语义(`src/panels/Explorer/file-un
    切换工作区根(含关闭文件夹)时作废其它根的撤销 / 重做栈(`dropFileUndoOutsideRoot`,在 `workspace.store` `setRoot`
    里与 editor.store `closeTabsOutsideRoot` 同一触发点;同一根重设不作废):VSCode 打开另一文件夹会重载窗口,`UndoRedoService`
    随之清空;否则切到别的文件夹再切回,⌘Z 会撤销上次打开时的文件操作(同 `editor-reopen-closed` 第 7 条切根作废关闭文件的撤销历史)。
+   进行中的操作(粘贴 / 拖放 / 删除 / 改名 / 新建等 await 期间)切根后才完成 → 记录时根已不是当前根,不入栈(切回旧根也没有)。
 2. 入栈的操作:
    - 改名、移动(拖动移动、剪切粘贴)→ `move`,记录实际成功的 `from → to`(部分成功只记成功项)。
    - 新建文件 / 文件夹、粘贴复制、从 Finder 等外部拖入写成的**新**文件 → `create`。
@@ -48,10 +49,10 @@ Continuo 用一个轻量撤销栈实现同一语义(`src/panels/Explorer/file-un
 5. 撤销 create = 移到废纸篓(经调用方的删除流程,editor tab 等清理同删除)。**一律先确认**(新建 / 粘贴复制 / 外部拖入都是;
    对齐 VSCode `explorer.confirmUndo` 默认 "default":新建的撤销 `confirmBeforeUndo: true`、复制的撤销在 default 下确认),
    不因「看起来没改过」就静默删除;取消 → 什么都不做,操作留在撤销栈。确认框标题按来历区分(VSCode 确认框写
-   「是否要撤消“{undoLabel}”?」,undoLabel 新建 "Create {0}"、树内拖放复制 "Copy {0}"、外部拖入 "Import {0}"):新建
-   →「撤销新建「x」」(`panels.explorer.undo_create_confirm.*`),粘贴复制 / 树内拖放复制 →「撤销复制「x」」
-   (`undo_copy_confirm.*`;取舍:VSCode 粘贴复制写 "Paste {0}",这里与拖放复制同写「复制」),外部拖入 →「撤销导入「x」」
-   (`undo_import_confirm.*`);三语。来历由记录推得(复制的 `redo` 为 copy、外部拖入为 null)。确认框同删除确认:初始焦点在「移到废纸篓」
+   「是否要撤消“{undoLabel}”?」,undoLabel 新建 "Create {0}"、粘贴 "Paste {0}"、树内拖放复制 "Copy {0}"、外部拖入
+   "Import {0}"):新建 →「撤销新建「x」」(`panels.explorer.undo_create_confirm.*`),复制后粘贴 →「撤销粘贴「x」」
+   (`undo_paste_confirm.*`),树内拖放复制 →「撤销复制「x」」(`undo_copy_confirm.*`),外部拖入 →「撤销导入「x」」
+   (`undo_import_confirm.*`);三语。来历由记录推得(复制的 `redo` 为 copy,粘贴另带 `paste`;外部拖入为 null)。确认框同删除确认:初始焦点在「移到废纸篓」
    (可恢复,回车即执行,`ConfirmDialog defaultAction='confirm'`)。
    确认框拿到其下未保存的编辑器数,> 0 时同删除确认给出未保存警告(「该文件有未保存的更改。删除后其编辑器保留并
    标记为「已删除」…」,单 / 复数句式同删除确认);框开着期间暂停这些文件的自动保存。
@@ -74,9 +75,9 @@ Continuo 用一个轻量撤销栈实现同一语义(`src/panels/Explorer/file-un
 
 - `file-undo.spec.ts`:栈与撤销 / 重做语义(规则 1-9)。
 - `record-sources.spec.ts`:入栈来源(规则 2:粘贴复制回报、外部拖入「替换」不入栈)。
-- `delete-undo.spec.tsx`:文件树里复制 → 删除 → ⌘Z 按删除前读回的内容原位重建(不确认),再 ⌘Z 才撤销复制(规则 3);撤销复制先确认、
-  焦点在「移到废纸篓」(规则 5)。
+- `delete-undo.spec.tsx`:文件树里复制 → 删除 → ⌘Z 按删除前读回的内容原位重建(不确认),再 ⌘Z 才撤销粘贴(规则 3);撤销粘贴先确认
+  (标题写「撤销粘贴」)、焦点在「移到废纸篓」(规则 5)。
 - `read-for-undo.spec.ts`:main `fs:read-for-undo`(文件字节 / 文件夹 / 符号链接不跟随 / 不存在)。
 - `tree-keys.spec.ts`:键位(规则 10)与命令(规则 11)。
-- e2e:`tests/e2e/explorer-file-undo.spec.ts`(改名 / 移动 / 新建撤销重做、编辑器 tab 跟随、复制 → 删除 → ⌘Z 原位重建被删文件、再 ⌘Z 撤销复制,确认框写「撤销复制」);
+- e2e:`tests/e2e/explorer-file-undo.spec.ts`(改名 / 移动 / 新建撤销重做、编辑器 tab 跟随、复制粘贴 → 删除 → ⌘Z 原位重建被删文件、再 ⌘Z 撤销粘贴,确认框写「撤销粘贴」);
   `tests/e2e/explorer-file-undo-root-switch.spec.ts`(A 改名 → 切 B → 切回 A,⌘Z 不撤销,规则 1)。

@@ -180,7 +180,7 @@ test('撤销新建时文件有未保存的编辑器:确认框同删除确认给�
   expect(await exists(p)).toBe(true);
 });
 
-test('复制粘贴后再删除另一个文件,⌘Z:被删文件按原内容回到原位(不确认);再 ⌘Z 才撤销复制(先确认)', async ({
+test('复制粘贴后再删除另一个文件,⌘Z:被删文件按原内容回到原位(不确认);再 ⌘Z 才撤销粘贴(先确认)', async ({
   window,
   workspaceRoot,
 }) => {
@@ -214,12 +214,12 @@ test('复制粘贴后再删除另一个文件,⌘Z:被删文件按原内容回�
   await expect(readme).toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
   expect(await exists(copyPath)).toBe(true);
 
-  // 删除不再挡住更早的操作:再 ⌘Z 撤销复制(先确认)
+  // 删除不再挡住更早的操作:再 ⌘Z 撤销粘贴(先确认)
   await readme.press(UNDO);
   const undoCopy = window.getByRole('alertdialog');
   await expect(undoCopy).toContainText('a copy.ts', { timeout: 5_000 });
-  // 标题按来历写「撤销复制」(VSCode undoLabel "Copy {0}"),不写「撤销新建」
-  await expect(undoCopy).toContainText(/撤销复制|Undo copying|복사를 실행 취소/);
+  // 标题按来历写「撤销粘贴」(VSCode 粘贴的 undoLabel "Paste {0}"),不写「撤销新建 / 复制」
+  await expect(undoCopy).toContainText(/撤销粘贴|Undo pasting|붙여넣기를 실행 취소/);
   await undoCopy.getByRole('button', { name: TRASH_BUTTON }).click();
   await expect.poll(() => exists(copyPath)).toBe(false);
 });

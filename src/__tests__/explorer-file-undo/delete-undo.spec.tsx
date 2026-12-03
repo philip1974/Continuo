@@ -189,13 +189,13 @@ describe('撤销删除符号链接:提示说明是符号链接', () => {
 });
 
 describe('撤销复制 / 新建:先确认', () => {
-  it('复制后 Ctrl+Z → 弹确认(焦点在「移到废纸篓」);确认后才把复制出的文件移进废纸篓', async () => {
+  it('复制粘贴后 Ctrl+Z → 弹确认(焦点在「移到废纸篓」);确认后才把粘贴出的文件移进废纸篓', async () => {
     const { container } = await mountAndCopy();
     key(row(container, COPY)!, { key: 'z', code: 'KeyZ', ctrlKey: true });
     const dialog = await screen.findByRole('alertdialog');
-    // 标题按来源写「撤销复制」,不写「撤销新建」(VSCode 复制的 undoLabel "Copy {0}")
-    expect(dialog.textContent).toMatch(/撤销复制「beta copy\.ts」|Undo copying “beta copy\.ts”/);
-    expect(dialog.textContent).not.toMatch(/撤销新建|Undo creating/);
+    // 标题按来源写「撤销粘贴」,不写「撤销新建 / 复制」(VSCode 粘贴的 undoLabel "Paste {0}")
+    expect(dialog.textContent).toMatch(/撤销粘贴「beta copy\.ts」|Undo pasting “beta copy\.ts”/);
+    expect(dialog.textContent).not.toMatch(/撤销新建|Undo creating|撤销复制|Undo copying/);
     const trashButton = within(dialog).getByRole('button', { name: TRASH_LABEL });
     await waitFor(() => expect(document.activeElement).toBe(trashButton));
     expect(coApi.fs.trash).not.toHaveBeenCalled();

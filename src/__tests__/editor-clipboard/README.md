@@ -64,11 +64,12 @@
 - 切片开口边上的节点内容不合 schema(跨相邻子列表复制)导致默认粘贴抛错时补全后重试,见 `src/__tests__/milkdown-list-integrity/`
 - 复制的纯文本(`milkdown-writing-keys` 的 `clipboardTextSerializer`):编辑模式为 Markdown 源码(剪贴板插件序列化);只读预览为
   渲染文字(`renderedPlainText`;无 `**`、链接地址等标记 —— VSCode Markdown 预览是网页,复制得到所见文字):块间空一行;列表
-  每项一行(不空行);表格单元格以 Tab 分列、行以换行分隔;原子节点不丢 —— 图片为 alt、脚注引用为所见编号、行内公式为 `$…$` 源文字
+  每项一行(不空行);表格单元格以 Tab 分列、行以换行分隔;脚注定义前一行为所见编号(渲染为 dt / dd);原子节点不丢 —— 图片为 alt、脚注引用为所见编号、行内公式为 `$…$` 源文字
   (浏览器复制 KaTeX 的 htmlAndMathml 输出得到重复且丢上标的文字,取 KaTeX copy-tex 的约定,与「在终端中运行所选文本」同)。
   多个表格单元格两种模式都是 TSV。`text/html` 不变
 - 只读预览里 mod+A(mac ⌘A)只选中预览文档(AllSelection,DOM 选区限定在预览根内),不落到浏览器整页全选(混入 编辑 / 源码 / 预览
-  按钮等界面文字);随后 ⌘C 走上面的纯文本。VSCode Markdown 预览 ⌘A 只选预览内容。菜单「全选」同,见 `src/__tests__/app-menu-bar/`
+  按钮等界面文字);随后 ⌘C 走上面的纯文本。VSCode Markdown 预览 ⌘A 只选预览内容。菜单「全选」同,见 `src/__tests__/app-menu-bar/`。
+  焦点在代码块工具按钮(复制 / 语言)上同样如此(在预览根上捕获按键:代码块节点视图拦下其内事件);焦点在代码块编辑器里则只全选该块
 
 ### 5. Markdown 代码块「复制」按钮(`milkdown-code-copy.spec.tsx`)
 
@@ -78,4 +79,4 @@
 - 写入失败:错误 toast「无法复制到剪贴板」(`panels.terminal.ctx.copy_failed`,同其它复制失败)
 
 端到端 `tests/e2e/markdown-preview-copy-focus.spec.ts`:主窗口 / popout 子窗预览里点代码块「复制」剪贴板为代码内容;预览三击段落
-⌘C 得到渲染文字,编辑模式仍为 Markdown 源码;三击含行内公式的段落 ⌘C 含 `$…$`;预览 ⌘A ⌘C 为整篇渲染文字、不含界面文字。
+⌘C 得到渲染文字,编辑模式仍为 Markdown 源码;三击含行内公式的段落 ⌘C 含 `$…$`;预览 ⌘A ⌘C 为整篇渲染文字、不含界面文字;Tab 到代码块「复制」按钮后 ⌘A ⌘C 同。

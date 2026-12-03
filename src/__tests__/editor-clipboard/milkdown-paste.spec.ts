@@ -156,6 +156,39 @@ describe('复制的纯文本', () => {
     expect(document.getSelection()?.toString()).toContain('Second');
   });
 
+  it('只读预览:脚注定义前带所见编号(dt 为 label,dd 为内容,浏览器复制为两行)', async () => {
+    const { crepe, view } = await open('note[^1]\n\n[^1]: Foot text\n');
+    crepe.setReadonly(true);
+    expect(copiedText(view)).toBe('note1\n\n1\nFoot text');
+  });
+
+  it('只读预览里焦点在代码块工具按钮(复制 / 语言)时 mod+A:同样只选中整篇预览;焦点在代码块编辑器里不接管', async () => {
+    const { crepe, view } = await open('intro\n\n```js\nlet a = 1;\n```\n');
+    crepe.setReadonly(true);
+    await vi.waitFor(() => expect(view.dom.querySelector('.milkdown-code-block .copy-button')).not.toBeNull());
+    const press = (target: Element): KeyboardEvent => {
+      const e = new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', ctrlKey: true, bubbles: true, cancelable: true });
+      target.dispatchEvent(e);
+      return e;
+    };
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
+    expect(press(view.dom.querySelector('.milkdown-code-block .copy-button')!).defaultPrevented).toBe(true);
+    expect(view.state.selection).toBeInstanceOf(AllSelection);
+    expect(document.getSelection()?.toString()).toContain('intro');
+    // 随后 ⌘C 的 copy 事件目标在代码块工具条(选区起点在代码块里时如此):同样写入预览序列化,不走浏览器默认复制
+    const data = new Map<string, string>();
+    const copy = new Event('copy', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
+    copy.clipboardData = { clearData: () => data.clear(), setData: (t: string, v: string) => data.set(t, v) };
+    view.dom.querySelector('.milkdown-code-block .copy-button')!.dispatchEvent(copy);
+    expect(copy.defaultPrevented).toBe(true);
+    expect(data.get('text/plain')).toBe('intro\n\nlet a = 1;');
+
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
+    // 代码块编辑器自己处理 mod+A(只全选该块),预览选区不变
+    press(view.dom.querySelector('.milkdown-code-block .cm-content')!);
+    expect(view.state.selection).toBeInstanceOf(TextSelection);
+  });
+
   it('编辑模式:仍为 Markdown 源码', async () => {
     const { view } = await open(MD);
     const text = copiedText(view);
