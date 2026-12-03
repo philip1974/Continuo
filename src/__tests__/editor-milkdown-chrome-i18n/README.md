@@ -6,6 +6,9 @@ Markdown Edit 模式(Milkdown / Crepe)里的浮层文案随应用语言(en / zh 
 
 - 斜杠菜单(BlockEdit):分组名(文本 / 列表 / 高级)与条目名(正文、一至六级标题、引用、分隔线、无序 / 有序 / 任务列表、代码块、表格)取自 catalog `panels.editor.md.slash.*`。
 - 选区浮动工具条(Toolbar):粗体 / 斜体 / 删除线 / 行内代码 / 链接的按钮名(`title` 与 `aria-label`)取自 `panels.editor.md.toolbar.*`。
+- 斜杠菜单列表(`role="listbox"`)、选区工具条容器(`role="toolbar"`)、块手柄「+」/ 拖动手柄(`role="button"`)的可访问名称取自
+  `panels.editor.md.slash.menu`、`panels.editor.md.toolbar.label`、`panels.editor.md.handle.{add,drag}`(Crepe 无对应配置项,
+  经 BlockEdit / Toolbar 特性配置的 `continuo*` 项传给构建期补丁;见 `src/__tests__/milkdown-crepe-overlays/`)。
 - 链接输入框(LinkTooltip)占位符取自 `panels.editor.md.link.placeholder`。
 - 链接预览气泡的图标按钮(复制 / 编辑 / 删除链接)与链接输入框的确认按钮:`role="button"`,`aria-label` 与悬停提示 `title`
   取自 `panels.editor.md.link.{copy,edit,remove,confirm}`(BDD `link-tooltip-button-names.spec.tsx`,真实 Crepe)。Crepe 原样是

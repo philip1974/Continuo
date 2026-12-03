@@ -44,6 +44,10 @@ import type { Plugin } from 'vite';
 //    的「点外面关闭」(编辑时)。
 // 9. Crepe 斜杠菜单(同上 B4 / B5):每次打开、每次过滤后高亮回到第一项(上游只在越界时重置,再次打开直接回车执行上次的项);
 //    「分隔线」插入后光标放在分隔线后的空段(没有则新建;上游落进下一块开头,Typora / Notion 停在分隔线后)。
+//    第一百八十五轮 B 组:「公式」就地把当前块换成 LaTeX 代码块(上游 addBlockType 后光标落进下一块开头);表格单元格里不弹斜杠
+//    菜单(格内放不进任何块);斜杠菜单 listbox / option 语义与编辑区 aria-activedescendant;块手柄「+」/ 拖动手柄 role=button +
+//    名称、「+」接 detail === 0 的 click;选区工具条(主入口与 `feature/toolbar` 子路径入口)role=toolbar + 名称、aria-pressed、
+//    detail === 0 的 click;代码块语言选择器 Esc 关闭(焦点回语言按钮)、选中后关闭(焦点进代码块编辑区)、option / aria-expanded。
 // 10. 输入规则 `---` / `*** ` / `___ `(preset-commonmark insertHrInputRule,第一百六十一轮审计 B 组 1):同 9,转换后光标放在
 //    分隔线后的空段(没有则新建,引用 / 列表项里建在容器内;段落 / 标题里光标后还有文字时停在那块开头,不另建空段)。上游替换后
 //    不安放光标:落进下一块开头或文末成节点选区,接着打字改了下一块 / 吞掉分隔线。分隔线放不进该文本块所在的容器(表格单元格:
@@ -54,6 +58,9 @@ import type { Plugin } from 'vite';
 // 升级 Milkdown / micromark 后锚点对不上直接报错:先看上游是否已修(修了就删对应补丁),没修再按新产物调整锚点。
 
 type Rewrite = readonly [name: string, from: RegExp, to: string, expected?: number];
+
+/** 只认 pointerdown / pointerup 的控件另接 click:仅 detail === 0(键盘 Enter / Space 与读屏激活),鼠标点击不重复执行。 */
+const KEYBOARD_CLICK = (handler: string): string => `onClick: (e) => { if (e.detail === 0) (${handler})(e); }`;
 
 const SANITIZE_REWRITES: readonly Rewrite[] = [
   [
@@ -205,6 +212,122 @@ const CREPE_SLASH_REWRITES: readonly Rewrite[] = [
           }
           view.dispatch(tr.scrollIntoView());`,
   ],
+  [
+    '公式:就地把当前块换成公式块(光标在块内)',
+    /commands\.call\(clearTextInCurrentBlockCommand\.key\);\s*commands\.call\(addBlockTypeCommand\.key, \{\s*nodeType: codeBlock,\s*attrs: \{ language: "LaTeX" \}\s*\}\);/,
+    `commands.call(clearTextInCurrentBlockCommand.key);
+          commands.call(setBlockTypeCommand.key, {
+            nodeType: codeBlock,
+            attrs: { language: "LaTeX" }
+          });`,
+  ],
+  [
+    '表格单元格里不弹斜杠菜单',
+    /if \(isInCodeBlock\(view2\.state\.selection\) \|\| isInList\(view2\.state\.selection\)\)/,
+    `if (isInCodeBlock(view2.state.selection) || isInList(view2.state.selection) || ((sel) => {
+          for (let d = sel.$from.depth; d > 0; d--) {
+            const role = sel.$from.node(d).type.spec.tableRole;
+            if (role === "cell" || role === "header_cell") return true;
+          }
+          return false;
+        })(view2.state.selection))`,
+  ],
+  [
+    '斜杠菜单 ARIA:编辑区 aria-activedescendant / aria-controls 指向列表与高亮项',
+    /(const groupInfo = computed\(\(\) => getGroups(?:\$\d)?\(filter\.value, config, ctx\)\);\s*const hoverIndex = ref\(0\);)/,
+    `$1
+    const continuoMenuId = \`milkdown-slash-\${Math.random().toString(36).slice(2, 10)}\`;
+    const continuoAriaAttrs = ["aria-haspopup", "aria-autocomplete", "aria-controls", "aria-activedescendant"];
+    const continuoEditorDom = () => {
+      try {
+        return ctx.get(editorViewCtx).dom;
+      } catch {
+        return null;
+      }
+    };
+    watchEffect(() => {
+      // 先读响应式依赖:菜单挂载时编辑器视图尚未就绪,之后打开 / 移高亮须重跑
+      const open = show.value && groupInfo.value.size > 0;
+      const index = hoverIndex.value;
+      const dom = continuoEditorDom();
+      if (!dom?.setAttribute) return;
+      if (open) {
+        dom.setAttribute("aria-haspopup", "listbox");
+        dom.setAttribute("aria-autocomplete", "list");
+        dom.setAttribute("aria-controls", continuoMenuId);
+        dom.setAttribute("aria-activedescendant", \`\${continuoMenuId}-\${index}\`);
+      } else {
+        for (const name of continuoAriaAttrs) dom.removeAttribute(name);
+      }
+    });
+    onUnmounted(() => {
+      const dom = continuoEditorDom();
+      if (dom?.getAttribute?.("aria-controls") === continuoMenuId) for (const name of continuoAriaAttrs) dom.removeAttribute(name);
+    });`,
+  ],
+  [
+    '斜杠菜单 ARIA:分组标签栏只供指针(键盘用 ←→),对读屏隐藏',
+    /h\("nav", \{ class: "tab-group" \}/,
+    'h("nav", { class: "tab-group", "aria-hidden": "true" }',
+  ],
+  [
+    '斜杠菜单 ARIA:列表 role=listbox、分组 role=group、项 role=option + aria-selected',
+    /h\("div", \{ class: "menu-groups", onPointermove: onPointerMove \}, groupInfo\.value\.groups\.map\(\(group\) => \/\* @__PURE__ \*\/ h\("div", \{ key: group\.key, class: "menu-group" \}, \/\* @__PURE__ \*\/ h\("h6", null, group\.label\), \/\* @__PURE__ \*\/ h\("ul", null, group\.items\.map\(\(item\) => \/\* @__PURE__ \*\/ h\(\s*"li",\s*\{\s*key: item\.key,\s*"data-index": item\.index,/,
+    `h("div", { class: "menu-groups", onPointermove: onPointerMove, id: continuoMenuId, role: "listbox", "aria-label": config == null ? void 0 : config.continuoMenuLabel }, groupInfo.value.groups.map((group) => /* @__PURE__ */ h("div", { key: group.key, class: "menu-group", role: "group", "aria-label": group.label }, /* @__PURE__ */ h("h6", { "aria-hidden": "true" }, group.label), /* @__PURE__ */ h("ul", { role: "none" }, group.items.map((item) => /* @__PURE__ */ h(
+        "li",
+        {
+          key: item.key,
+          id: \`\${continuoMenuId}-\${item.index}\`,
+          role: "option",
+          "aria-selected": hoverIndex.value === item.index ? "true" : "false",
+          "data-index": item.index,`,
+  ],
+  [
+    '块手柄:名称经 BlockEdit 配置的 continuoHandleLabels 传入',
+    /handleIcon: \(_b = config == null \? void 0 : config\.handleDragIcon\) != null \? _b : menuIcon/,
+    `handleIcon: (_b = config == null ? void 0 : config.handleDragIcon) != null ? _b : menuIcon,
+      continuoLabels: config == null ? void 0 : config.continuoHandleLabels`,
+  ],
+  [
+    '块手柄:声明 continuoLabels 属性',
+    /(handleIcon: \{\s*type: String,\s*required: true\s*\})(\s*\},\s*setup\(props\) \{\s*const addButton = ref\(\);)/,
+    '$1,\n    continuoLabels: {\n      type: Object,\n      required: false\n    }$2',
+  ],
+  [
+    '块手柄「+」:role=button + aria-label + 键盘 / 读屏激活',
+    /ref: addButton,\s*class: "operation-item",/,
+    `ref: addButton,
+          class: "operation-item",
+          role: "button",
+          "aria-label": props.continuoLabels?.add,
+          title: props.continuoLabels?.add,
+          ${KEYBOARD_CLICK('() => props.onAdd()')},`,
+  ],
+  [
+    '块拖动手柄:role=button + aria-label',
+    /h\("div", \{ class: "operation-item" \}, \/\* @__PURE__ \*\/ h\(Icon, \{ icon: props\.handleIcon \}\)\)/,
+    'h("div", { class: "operation-item", role: "button", "aria-label": props.continuoLabels?.drag, title: props.continuoLabels?.drag }, /* @__PURE__ */ h(Icon, { icon: props.handleIcon }))',
+  ],
+];
+
+const CREPE_TOOLBAR_REWRITES: readonly Rewrite[] = [
+  [
+    '选区工具条按钮:aria-pressed + 键盘 / 读屏激活(click 仅 detail === 0)',
+    /"aria-keyshortcuts": item\.ariaKeyshortcuts,\s*onPointerdown: onClick\(item\.onRun\)/,
+    `"aria-keyshortcuts": item.ariaKeyshortcuts,
+              "aria-pressed": ctx && checkActive(item.active) ? "true" : "false",
+              onPointerdown: onClick(item.onRun),
+              onClick: (e) => {
+                if (e.detail === 0) onClick(item.onRun)(e);
+              }`,
+  ],
+  [
+    '选区工具条容器:role=toolbar + aria-label',
+    /content\.className = "milkdown-toolbar";/,
+    `content.className = "milkdown-toolbar";
+    content.setAttribute("role", "toolbar");
+    if (config == null ? void 0 : config.continuoToolbarLabel) content.setAttribute("aria-label", config.continuoToolbarLabel);`,
+  ],
 ];
 
 const CODE_BLOCK_REWRITES: readonly Rewrite[] = [
@@ -229,6 +352,56 @@ const CODE_BLOCK_REWRITES: readonly Rewrite[] = [
     /if \(e\.key === "Enter"\) \{\s*const active = document\.activeElement;/,
     'if (e.key === "Enter") {\n              const active = (e.target?.ownerDocument ?? document).activeElement;',
   ],
+  [
+    '语言选择器:Esc 关闭、焦点回到语言按钮;选中后关闭、焦点进代码块编辑区',
+    /const onSearchKeydown = \(e\) => \{/,
+    `const continuoFocusCode = () => {
+      triggerRef.value?.closest(".milkdown-code-block")?.querySelector(".cm-content")?.focus();
+    };
+    const continuoPickerKeydown = (e) => {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      e.stopPropagation();
+      showPicker.value = false;
+      triggerRef.value?.focus();
+    };
+    const onSearchKeydown = (e) => {`,
+  ],
+  [
+    '语言选择器:Esc 在搜索框与语言项上都生效',
+    /h\("div", \{ class: "list-wrapper" \}/,
+    'h("div", { class: "list-wrapper", onKeydown: continuoPickerKeydown }',
+  ],
+  [
+    '语言列表 Enter:选中后关闭,焦点进代码块编辑区',
+    /if \(active instanceof HTMLElement && active\.dataset\.language\)\s*setLanguage\(active\.dataset\.language\);/,
+    `if (active instanceof HTMLElement && active.dataset.language) {
+                e.preventDefault();
+                setLanguage(active.dataset.language);
+                showPicker.value = false;
+                continuoFocusCode();
+              }`,
+  ],
+  [
+    '语言项点击:关闭后焦点进代码块编辑区(不掉到 body)',
+    /setLanguage\(languageInfo\.name\);\s*showPicker\.value = false;/,
+    'setLanguage(languageInfo.name);\n              showPicker.value = false;\n              continuoFocusCode();',
+  ],
+  [
+    '语言按钮:aria-haspopup=listbox + aria-expanded',
+    /"data-expanded": String\(showPicker\.value\)/,
+    '"data-expanded": String(showPicker.value),\n          "aria-haspopup": "listbox",\n          "aria-expanded": String(showPicker.value)',
+  ],
+  [
+    '语言项:role=option(listbox 的子项)',
+    /role: "listitem",/,
+    'role: "option",',
+  ],
+  [
+    '无结果项:role=option + aria-disabled',
+    /h\("li", \{ class: "language-list-item no-result" \}/,
+    'h("li", { class: "language-list-item no-result", role: "option", "aria-disabled": "true" }',
+  ],
 ];
 
 const LINK_TOOLTIP_OUTSIDE_REWRITES: readonly Rewrite[] = [
@@ -250,8 +423,6 @@ const LINK_TOOLTIP_OUTSIDE_REWRITES: readonly Rewrite[] = [
     });`,
   ],
 ];
-
-const KEYBOARD_CLICK = (handler: string): string => `onClick: (e) => { if (e.detail === 0) (${handler})(e); }`;
 
 const TABLE_BLOCK_REWRITES: readonly Rewrite[] = [
   [
@@ -378,6 +549,10 @@ export function patchCrepeSlashMenuKeydown(code: string): string {
   return applyRewrites(code, '@milkdown/crepe slash menu', CREPE_SLASH_REWRITES);
 }
 
+export function patchCrepeToolbar(code: string): string {
+  return applyRewrites(code, '@milkdown/crepe toolbar', CREPE_TOOLBAR_REWRITES);
+}
+
 export function patchCodeBlockPicker(code: string): string {
   return applyRewrites(code, '@milkdown/components code-block', CODE_BLOCK_REWRITES);
 }
@@ -402,17 +577,22 @@ const LIST_ITEM_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]list-item-bl
 const CODE_BLOCK_BUNDLE = /[\\/]@milkdown[\\/]components[\\/]lib[\\/]code-block[\\/]index\.js$/;
 // `@milkdown/crepe` 主入口(内联了 block-edit)与子路径入口 `feature/block-edit` 各有一份斜杠菜单。
 const CREPE_SLASH_BUNDLE = /[\\/]@milkdown[\\/]crepe[\\/]lib[\\/]esm[\\/](?:feature[\\/]block-edit[\\/])?index\.js$/;
+// 选区工具条同理:主入口与子路径入口 `feature/toolbar`。
+const CREPE_TOOLBAR_BUNDLE = /[\\/]@milkdown[\\/]crepe[\\/]lib[\\/]esm[\\/](?:feature[\\/]toolbar[\\/])?index\.js$/;
 // 默认产物与 `development` 条件下的 dev 产物(vite dev 解析到它)各一份。
 const MICROMARK_DOCUMENT = /[\\/]micromark[\\/](?:dev[\\/])?lib[\\/]initialize[\\/]document\.js$/;
 const PATCHED_BUNDLE = new RegExp(
-  `${PRESET_COMMONMARK_BUNDLE.source}|${LINK_TOOLTIP_BUNDLE.source}|${CREPE_SLASH_BUNDLE.source}|${TABLE_BLOCK_BUNDLE.source}|${LIST_ITEM_BUNDLE.source}|${CODE_BLOCK_BUNDLE.source}|${MICROMARK_DOCUMENT.source}`,
+  `${PRESET_COMMONMARK_BUNDLE.source}|${LINK_TOOLTIP_BUNDLE.source}|${CREPE_SLASH_BUNDLE.source}|${CREPE_TOOLBAR_BUNDLE.source}|${TABLE_BLOCK_BUNDLE.source}|${LIST_ITEM_BUNDLE.source}|${CODE_BLOCK_BUNDLE.source}|${MICROMARK_DOCUMENT.source}`,
 );
 
 function patchBundle(code: string, id: string): string | null {
   if (PRESET_COMMONMARK_BUNDLE.test(id)) return patchHrInputRule(patchSyncListOrder(patchSanitizeLinkHref(code)));
   if (MICROMARK_DOCUMENT.test(id)) return patchMicromarkDocument(code);
   if (LINK_TOOLTIP_BUNDLE.test(id)) return patchLinkTooltipOutside(patchLinkTooltipConfirm(code));
+  // 主入口同时含选区工具条与斜杠菜单:先打工具条补丁
+  if (CREPE_TOOLBAR_BUNDLE.test(id)) code = patchCrepeToolbar(code);
   if (CREPE_SLASH_BUNDLE.test(id)) return patchCrepeSlashMenuKeydown(code);
+  if (CREPE_TOOLBAR_BUNDLE.test(id)) return code;
   if (TABLE_BLOCK_BUNDLE.test(id)) return patchTableBlock(code);
   if (LIST_ITEM_BUNDLE.test(id)) return patchListItemBlock(code);
   if (CODE_BLOCK_BUNDLE.test(id)) return patchCodeBlockPicker(code);

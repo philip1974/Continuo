@@ -7,7 +7,7 @@
 // 补丁见 scripts/vite-milkdown-link-href.ts。见同目录 README.md。
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Crepe } from '@milkdown/crepe';
 import { TextSelection } from '@milkdown/kit/prose/state';
 import { CellSelection } from '@milkdown/kit/prose/tables';
@@ -15,6 +15,7 @@ import type { EditorView } from '@milkdown/kit/prose/view';
 import {
   patchCodeBlockPicker,
   patchCrepeSlashMenuKeydown,
+  patchCrepeToolbar,
   patchLinkTooltipOutside,
   patchTableBlock,
 } from '../../../scripts/vite-milkdown-link-href';
@@ -52,14 +53,21 @@ interface Opened {
   view: EditorView;
 }
 
-async function open(markdown: string): Promise<Opened> {
+/** 补丁读取的 continuo* 配置项(MilkdownEditor 传三语文案)。 */
+const LABELS = {
+  [Crepe.Feature.BlockEdit]: { continuoMenuLabel: 'Insert block', continuoHandleLabels: { add: 'Add block', drag: 'Drag to move' } },
+  [Crepe.Feature.Toolbar]: { continuoToolbarLabel: 'Text formatting' },
+} as object;
+
+async function open(markdown: string, { latex = false } = {}): Promise<Opened> {
   const root = document.createElement('div');
   document.body.appendChild(root);
   const crepe = new Crepe({
     root,
     defaultValue: markdown,
     // Cursor(虚拟光标)在 jsdom 里取不到 Range.getClientRects,与本规范无关,关掉。
-    features: { [Crepe.Feature.ImageBlock]: false, [Crepe.Feature.Latex]: false, [Crepe.Feature.Cursor]: false },
+    features: { [Crepe.Feature.ImageBlock]: false, [Crepe.Feature.Latex]: latex, [Crepe.Feature.Cursor]: false },
+    featureConfigs: LABELS,
   });
   editors.push(crepe);
   await crepe.create();
@@ -367,6 +375,194 @@ describe('斜杠菜单:再次打开 / 过滤后高亮回到第一项(B5)', () =>
   });
 });
 
+/** 按文字找斜杠菜单项。 */
+function slashItem(menu: HTMLElement, label: string): HTMLElement {
+  const item = [...menu.querySelectorAll<HTMLElement>('li[data-index]')].find((li) => li.textContent?.trim() === label);
+  expect(item, `${label} 项未出现`).not.toBeUndefined();
+  return item!;
+}
+
+describe('斜杠菜单:公式插入后光标在公式块里(第一百八十五轮 B1)', () => {
+  it('alpha 后回车 `/` 选公式 → 当前空段换成 LaTeX 代码块、光标在块内;接着打字进公式块,不进下一段', async () => {
+    const o = await open('alpha\n\nbeta\n', { latex: true });
+    setCursor(o.view, textEnd(o.view, 'alpha'));
+    o.view.dispatch(o.view.state.tr.split(o.view.state.selection.from));
+    const menu = await openSlashMenu(o);
+    slashItem(menu, 'Math').dispatchEvent(new Event('pointerup', { bubbles: true }));
+    await tick();
+    const { $from } = o.view.state.selection;
+    expect($from.parent.type.name).toBe('code_block');
+    expect($from.parent.attrs.language).toBe('LaTeX');
+    expect(o.view.state.doc.childCount).toBe(3);
+    o.view.dispatch(o.view.state.tr.insertText('Z'));
+    expect(o.view.state.doc.child(1).textContent).toBe('Z');
+    expect(o.view.state.doc.child(2).textContent).toBe('beta');
+  });
+});
+
+describe('斜杠菜单:表格单元格里不弹出(第一百八十五轮 B2)', () => {
+  it('空单元格里敲 `/` → 菜单不出现,`/` 是普通字符', async () => {
+    const o = await open('| a | b |\n| --- | --- |\n| c | d |\n');
+    const end = textEnd(o.view, 'c');
+    o.view.dispatch(o.view.state.tr.delete(end - 1, end));
+    setCursor(o.view, end - 1);
+    o.view.dispatch(o.view.state.tr.insertText('/'));
+    await tick(80); // 超过 slash provider 的 20ms 防抖
+    expect(o.root.ownerDocument.querySelector<HTMLElement>('.milkdown-slash-menu')?.dataset.show).not.toBe('true');
+    expect(o.crepe.getMarkdown()).toMatch(/\| \/ +\| d +\|/);
+  });
+
+  it('表格外的段落照常弹出', async () => {
+    const o = await open('para\n\n| a | b |\n| --- | --- |\n| c | d |\n');
+    setCursor(o.view, textEnd(o.view, 'para'));
+    o.view.dispatch(o.view.state.tr.split(o.view.state.selection.from));
+    await openSlashMenu(o);
+  });
+});
+
+describe('代码块语言选择器:Esc / Enter 关闭与焦点、ARIA(第一百八十五轮 B3)', () => {
+  async function openPicker(o: Opened): Promise<HTMLButtonElement> {
+    const button = o.root.querySelector<HTMLButtonElement>('.milkdown-code-block .language-button')!;
+    expect(button, '语言按钮未出现').not.toBeNull();
+    expect(button.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await tick(10);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    return button;
+  }
+
+  /** 编辑器选区放在代码块前的段落里(否则 ProseMirror 选区本就在代码块里,焦点进编辑区与补丁无关)。 */
+  async function openCode(): Promise<Opened> {
+    const o = await open('intro\n\n```js\nlet a = 1;\n```\n');
+    setCursor(o.view, textEnd(o.view, 'intro'));
+    return o;
+  }
+
+  it('搜索框里按 Esc → 关闭,焦点回到语言按钮(有过滤词时同样)', async () => {
+    const o = await openCode();
+    const button = await openPicker(o);
+    const input = o.root.querySelector<HTMLInputElement>('.language-picker input.search-input')!;
+    input.focus();
+    input.value = 'py';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    const focus = vi.spyOn(button, 'focus');
+    const esc = key('Escape');
+    input.dispatchEvent(esc);
+    // 在按键处理里同步交出焦点:jsdom 里列表卸载的 DOM 变化随后会让 ProseMirror 按 DOM 选区把焦点同步进代码块(真实窗口不会),
+    // 之后的 activeElement 无鉴别力;实际焦点去向由 e2e(markdown-block-overlays)验证
+    expect(focus).toHaveBeenCalled();
+    await tick(10);
+    expect(esc.defaultPrevented).toBe(true);
+    expect(button.dataset.expanded).toBe('false');
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(o.root.querySelector('.language-picker .list-wrapper')).toBeNull();
+  });
+
+  it('语言项上按 Esc 同样关闭', async () => {
+    const o = await openCode();
+    const button = await openPicker(o);
+    const item = o.root.querySelector<HTMLElement>('.language-list-item[data-language="Python"]')!;
+    item.focus();
+    const focus = vi.spyOn(button, 'focus');
+    item.dispatchEvent(key('Escape'));
+    expect(focus).toHaveBeenCalled();
+    await tick(10);
+    expect(button.dataset.expanded).toBe('false');
+  });
+
+  it('语言项 role=option;键盘 Enter 选中 → 改语言、关闭,焦点进代码块编辑区', async () => {
+    const o = await openCode();
+    const button = await openPicker(o);
+    const items = [...o.root.querySelectorAll<HTMLElement>('.language-list .language-list-item')];
+    expect(items.length).toBeGreaterThan(1);
+    for (const li of items) expect(li.getAttribute('role')).toBe('option');
+    const item = o.root.querySelector<HTMLElement>('.language-list-item[data-language="Python"]')!;
+    item.focus();
+    const enter = key('Enter');
+    item.dispatchEvent(enter);
+    await tick(10);
+    expect(o.crepe.getMarkdown()).toMatch(/\n```python\n/i);
+    expect(button.dataset.expanded).toBe('false');
+    expect(enter.defaultPrevented).toBe(true);
+    // 焦点进代码块编辑区(键盘 Enter 与鼠标点击)由 e2e 验证:jsdom 里 ProseMirror 的选区同步本身就会聚焦编辑区,无鉴别力
+  });
+});
+
+describe('选区工具条:键盘 / 读屏激活与按下状态(第一百八十五轮 B4)', () => {
+  async function showToolbar(o: Opened, word: string): Promise<HTMLElement> {
+    const end = textEnd(o.view, word);
+    o.view.dispatch(o.view.state.tr.setSelection(TextSelection.create(o.view.state.doc, end - word.length, end)));
+    const find = () => o.root.ownerDocument.querySelector<HTMLElement>('.milkdown-toolbar');
+    for (let i = 0; i < 30 && find()?.dataset.show !== 'true'; i++) await tick(10);
+    expect(find()?.dataset.show, '工具条未出现').toBe('true');
+    return find()!;
+  }
+
+  it('容器 role=toolbar + 名称;按钮 aria-pressed 随状态;detail === 0 的 click 执行,鼠标 click 不重复执行', async () => {
+    const o = await open('hello world\n');
+    const bar = await showToolbar(o, 'hello');
+    expect(bar.getAttribute('role')).toBe('toolbar');
+    expect(bar.getAttribute('aria-label')).toBe('Text formatting');
+    const bold = (): HTMLElement => bar.querySelector<HTMLElement>('[data-toolbar-item="bold"]')!;
+    expect(bold().getAttribute('aria-pressed')).toBe('false');
+    bold().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+    await tick();
+    expect(o.crepe.getMarkdown().trim()).toBe('**hello** world');
+    expect(bold().getAttribute('aria-pressed')).toBe('true');
+    // 鼠标点击由 pointerdown 处理过,随后的 click(detail 1)不再执行一次
+    bold().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    await tick();
+    expect(o.crepe.getMarkdown().trim()).toBe('**hello** world');
+  });
+});
+
+describe('斜杠菜单 ARIA(第一百八十五轮 B5)', () => {
+  it('列表 role=listbox + 名称,项 role=option + aria-selected;编辑区 aria-activedescendant 跟随高亮,关闭后移除', async () => {
+    const o = await open('\n');
+    const menu = await openSlashMenu(o);
+    const list = menu.querySelector<HTMLElement>('.menu-groups')!;
+    expect(list.getAttribute('role')).toBe('listbox');
+    expect(list.getAttribute('aria-label')).toBe('Insert block');
+    const options = [...list.querySelectorAll<HTMLElement>('li[data-index]')];
+    expect(options.length).toBeGreaterThan(3);
+    for (const li of options) expect(li.getAttribute('role')).toBe('option');
+    for (const ul of list.querySelectorAll('ul')) expect(ul.getAttribute('role')).toBe('none');
+    for (const g of list.querySelectorAll('.menu-group')) expect(g.getAttribute('role')).toBe('group');
+    expect(menu.querySelector('nav.tab-group')?.getAttribute('aria-hidden')).toBe('true');
+    const selected = (): HTMLElement[] => options.filter((li) => li.getAttribute('aria-selected') === 'true');
+    expect(selected().map((li) => li.dataset.index)).toEqual(['0']);
+    expect(o.view.dom.getAttribute('aria-controls')).toBe(list.id);
+    expect(o.view.dom.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(o.view.dom.getAttribute('aria-activedescendant')).toBe(options[0]!.id);
+    o.view.dom.dispatchEvent(key('ArrowDown'));
+    await tick();
+    expect(selected().map((li) => li.dataset.index)).toEqual(['1']);
+    expect(o.view.dom.getAttribute('aria-activedescendant')).toBe(options[1]!.id);
+    expect(document.getElementById(options[1]!.id)).toBe(options[1]);
+    o.view.dom.dispatchEvent(key('Escape'));
+    await closedMenu(menu);
+    for (const name of ['aria-activedescendant', 'aria-controls', 'aria-haspopup', 'aria-autocomplete']) {
+      expect(o.view.dom.hasAttribute(name), name).toBe(false);
+    }
+  });
+});
+
+describe('块手柄:角色与名称(第一百八十五轮 B6)', () => {
+  // jsdom 无布局,手柄取不到当前块:「+」的 detail === 0 激活由 e2e(markdown-block-overlays)验证。
+  it('「+」与拖动手柄 role=button + 名称', async () => {
+    const o = await open('para\n');
+    const find = () => o.root.querySelector<HTMLElement>('.milkdown-block-handle');
+    for (let i = 0; i < 30 && !find(); i++) await tick(10); // 手柄在下一帧挂进编辑器
+    const [add, drag] = [...(find()?.querySelectorAll<HTMLElement>('.operation-item') ?? [])];
+    expect(add?.getAttribute('role')).toBe('button');
+    expect(add?.getAttribute('aria-label')).toBe('Add block');
+    expect(drag?.getAttribute('role')).toBe('button');
+    expect(drag?.getAttribute('aria-label')).toBe('Drag to move');
+  });
+});
+
 describe('补丁本身', () => {
   const crepeDir = realpathSync(path.join(ROOT, 'node_modules/@milkdown/crepe'));
   const sibling = (dir: string, name: string): string => realpathSync(path.join(realpathSync(dir), '..', name));
@@ -381,6 +577,21 @@ describe('补丁本身', () => {
     expect(patched).toContain('ctx.get(editorViewCtx).dom.ownerDocument.defaultView');
     expect(patched).not.toContain('else if (hoverIndex.value >= size) hoverIndex.value = 0;');
     expect(patched).toContain('tr.setSelection(TextSelection.create(tr.doc, after + 1));');
+  });
+
+  it.each(['lib/esm/index.js', 'lib/esm/feature/toolbar/index.js'])('选区工具条(%s):上游只认 pointerdown;补丁后有 detail === 0 的 click 与 aria-pressed', (rel) => {
+    const code = readFileSync(path.join(crepeDir, rel), 'utf-8');
+    expect(code).not.toContain('"aria-pressed"');
+    const patched = patchCrepeToolbar(code);
+    expect(patched).toContain('"aria-pressed": ctx && checkActive(item.active)');
+    expect(patched).toContain('content.setAttribute("role", "toolbar");');
+    expect(() => patchCrepeToolbar('var unrelated=1;')).toThrow(/toolbar/);
+  });
+
+  it('renderer 构建、dev 预打包与 vitest 都经过工具条补丁(主入口两份补丁都打)', () => {
+    const src = readFileSync(path.join(ROOT, 'scripts/vite-milkdown-link-href.ts'), 'utf-8');
+    expect(src).toMatch(/CREPE_TOOLBAR_BUNDLE\.test\(id\)\) code = patchCrepeToolbar\(code\)/);
+    expect(src).toMatch(/PATCHED_BUNDLE = new RegExp\([^)]*CREPE_TOOLBAR_BUNDLE\.source/);
   });
 
   it('代码块 / 表格 / 链接气泡:补丁后不再挂主窗全局监听', () => {

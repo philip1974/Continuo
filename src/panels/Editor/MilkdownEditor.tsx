@@ -493,11 +493,18 @@ function CrepeEditor({
         // Crepe 浮层文案默认英文,逐项接 catalog(语言切换靠 Provider 的 locale key 重挂)。
         // 只配启用特性里会显示的项:图片特性已关,其菜单项不出现。
         // 斜杠菜单只有 flip + offset,窄窗口时越出右边被裁 → 追加水平夹回视口的中间件(见 milkdown-floating-clamp)。
+        // continuo* 项由构建期补丁读取(斜杠菜单列表 / 块手柄 / 工具条的可访问名称,见 scripts/vite-milkdown-link-href)。
+        // BDD: src/__tests__/milkdown-crepe-overlays/
         [CrepeFeature.BlockEdit]: {
           ...crepeSlashMenuLabels(),
           slashMenu: { middleware: [clampFloatingToViewport()] },
+          ...({
+            continuoMenuLabel: t('panels.editor.md.slash.menu'),
+            continuoHandleLabels: { add: t('panels.editor.md.handle.add'), drag: t('panels.editor.md.handle.drag') },
+          } as object),
         },
         [CrepeFeature.Toolbar]: {
+          ...({ continuoToolbarLabel: t('panels.editor.md.toolbar.label') } as object),
           boldLabel: t('panels.editor.md.toolbar.bold'),
           italicLabel: t('panels.editor.md.toolbar.italic'),
           strikethroughLabel: t('panels.editor.md.toolbar.strikethrough'),
