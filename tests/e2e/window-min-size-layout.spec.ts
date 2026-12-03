@@ -5,6 +5,7 @@
 //  4. 窗口变窄时资源管理器侧栏先让位,编辑组至少 220(搜索组 170 + 编辑组)
 //  5. 最小高度窗口纵向三组都在 dock 区内(组最小高 70)
 //  第 171 轮 A1:活动栏溢出时裁剪框不压齿轮;搜索关着时重置布局清记住的宽;调试组已开时 ⇧⌘F 搜索加入该组
+//  第 172 轮 A1:重置布局不换侧栏前台视图;窗口变窄用例按缩小后的几何轮询
 import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
@@ -204,6 +205,26 @@ test('调试侧栏组已开时 ⇧⌘F:搜索加入调试所在组', async ({ wi
   expect(await window.locator('main .dv-groupview').count()).toBe(2);
 });
 
+// 第 172 轮 A1-2:先开搜索再开调试(调试在前台),重置布局 → 此前前台换成搜索、活动栏按下状态随之变;VSCode 重置不换侧栏正显示的视图
+test('重置布局不换侧栏前台视图:调试在前台时重置后仍在前台', async ({ window, electronApp }) => {
+  await openReadme(window);
+  await resize(electronApp, window, 1400, 800);
+  const searchButton = activityBar(window).getByRole('button', { name: SEARCH });
+  const debugButton = activityBar(window).getByRole('button', { name: /^(运行和调试|Run and Debug|실행 및 디버그)$/ });
+  await searchButton.click();
+  await expect(window.getByRole('textbox', { name: SEARCH })).toBeVisible({ timeout: 10_000 });
+  await debugButton.click();
+  const debugTab = window.locator('[role=tab][data-panel-id^="debug"]');
+  await expect(debugTab).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+  await expect(debugButton).toHaveAttribute('aria-pressed', 'true');
+  await runCommand(window, 'workbench.action.resetViewLocations');
+  await expect(window.locator('main .dv-groupview')).toHaveCount(2);
+  await expect(debugTab).toHaveAttribute('aria-selected', 'true');
+  await expect(window.locator('[role=tab][data-panel-id="search"]')).toHaveAttribute('aria-selected', 'false');
+  await expect(debugButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(searchButton).not.toHaveAttribute('aria-pressed', 'true');
+});
+
 test('活动栏收起再展开搜索:侧栏组保持收起前的宽', async ({ window, electronApp }) => {
   await openReadme(window);
   await resize(electronApp, window, 1400, 800);
@@ -247,8 +268,13 @@ test('窗口变窄:资源管理器侧栏先让位,搜索组 + 编辑组时编辑
       const g = document.querySelector('[data-editor-panel-root]')?.closest('.dv-groupview');
       return g ? Math.round(g.getBoundingClientRect().width) : -1;
     });
-  await expect.poll(editorWidth).toBeGreaterThanOrEqual(220);
-  for (const g of await groupRects(window)) expect(g.right).toBeLessThanOrEqual(700.5);
+  // 一起轮询:编辑组在缩小前已宽于 220,只等它会在 dock 按新窗口宽重新布局前就通过,接着读到旧尺寸(组右边界 1182)
+  await expect
+    .poll(async () => {
+      const groups = await groupRects(window);
+      return (await editorWidth()) >= 220 && groups.length > 0 && groups.every((g) => g.right <= 700.5);
+    })
+    .toBe(true);
 });
 
 test('最小高度窗口纵向三组:三组都在 dock 区内', async ({ window, electronApp }) => {

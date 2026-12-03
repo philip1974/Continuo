@@ -327,4 +327,17 @@ describe('已有调试侧栏组:新建搜索加入该组', () => {
     expect(gridLeaves(api)[1]).toEqual(['editor']);
     expect([...gridLeaves(api)[0]!].sort()).toEqual(['debug-1', 'search']);
   });
+
+  // 第 172 轮 A1-2:此前合组按 api.panels 顺序先移搜索,重置后前台从调试换成搜索(活动栏按下状态随之变)
+  it('重置布局不换侧栏前台视图:先开搜索再开调试(调试在前台)→ 重置后调试仍在前台', async () => {
+    const { api } = dockWith('editor');
+    await findInFiles();
+    api.addPanel({ id: 'debug-1', component: 'debug', title: 'debug', position: { referenceGroup: search(api)!.group } });
+    expect(api.getPanel('debug-1')!.group.activePanel!.id).toBe('debug-1');
+    api.getPanel('editor')!.api.setActive();
+    resetDockLayout(api);
+    expect([...gridLeaves(api)[0]!].sort()).toEqual(['debug-1', 'search']);
+    expect(api.getPanel('debug-1')!.group).toBe(search(api)!.group);
+    expect(search(api)!.group.activePanel!.id).toBe('debug-1');
+  });
 });

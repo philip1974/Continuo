@@ -2,7 +2,7 @@
 // BDD: editor-text-commands 第 5 条 —— 折叠(editor.fold)折叠包住光标的最内层可折叠区域(VSCode 同),不只在区域首行有效;
 // 已折叠的跳过取外一层;多光标各自处理;光标不藏进折叠内容。展开(editor.unfold)光标在折叠占位所在行即展开。
 // 全部折叠(editor.foldAll)折叠所有层级、全部展开去掉所有层级(第 5 条)。见同目录 README。
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, renderHook } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState, type Text } from '@codemirror/state';
@@ -345,5 +345,49 @@ describe('展开:光标在折叠占位所在行', () => {
     expect(folds(v)).toHaveLength(2);
     await unfold();
     expect(folds(v)).toEqual([]);
+  });
+});
+
+// 第 172 轮 A1-1:冲突在已折叠区域内时「下一个冲突」按折叠时的布局算滚动(折叠行可见 → 不滚),展开后光标落到视口外
+describe('选区移进折叠、展开后主光标在视口外 → 滚到视口中央(VSCode revealCursor → revealPositionInCenterIfOutsideViewport)', () => {
+  const doc = EditorState.create({ doc: SRC }).doc;
+  const foldIf = (v: EditorView) => v.dispatch({ effects: foldEffect.of({ from: doc.line(2).to, to: doc.line(4).from + 2 }) });
+  /** 视口 [0, 100];主光标坐标 top。 */
+  const layout = (v: EditorView, top: number) => {
+    vi.spyOn(v.scrollDOM, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 100 } as DOMRect);
+    vi.spyOn(v, 'coordsAtPos').mockReturnValue({ top, bottom: top + 10, left: 0, right: 0 });
+  };
+  const frames = () => new Promise((r) => setTimeout(r, 120));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('光标移进折叠(折叠因此展开),展开后在视口外 → 居中滚到光标', async () => {
+    const v = mount([at(10, 0)]);
+    foldIf(v);
+    layout(v, 500);
+    const scroll = vi.spyOn(EditorView, 'scrollIntoView');
+    v.dispatch({ selection: EditorSelection.cursor(at(3, 4)) });
+    expect(folds(v)).toEqual([]);
+    await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith(at(3, 4), { y: 'center' }));
+  });
+
+  it('展开后光标已在视口内 → 不滚', async () => {
+    const v = mount([at(10, 0)]);
+    foldIf(v);
+    layout(v, 50);
+    const scroll = vi.spyOn(EditorView, 'scrollIntoView');
+    v.dispatch({ selection: EditorSelection.cursor(at(3, 4)) });
+    await frames();
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
+  it('没有展开折叠的光标移动 → 不滚(视口外也不管,只处理展开)', async () => {
+    const v = mount([at(10, 0)]);
+    foldIf(v);
+    layout(v, 500);
+    const scroll = vi.spyOn(EditorView, 'scrollIntoView');
+    v.dispatch({ selection: EditorSelection.cursor(at(8, 1)) });
+    await frames();
+    expect(folds(v)).toEqual([[2, 4]]);
+    expect(scroll).not.toHaveBeenCalled();
   });
 });

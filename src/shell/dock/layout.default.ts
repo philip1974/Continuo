@@ -48,6 +48,10 @@ export function applyDefaultLayout(
  */
 export function resetDockLayout(api: DockviewApi): void {
   const activeGroupId = useEditorStore.getState().activeGroupId;
+  // 重置前在前台的侧栏面板(VSCode 重置不换侧栏正在显示的视图):合组时先移它,其余以 skipSetActive 加入,它仍在前台
+  const sidePanels = api.panels.filter((p) => isSidePanelId(p.id));
+  const front = sidePanels.find((p) => p.group.activePanel === p);
+  if (front) sidePanels.sort((a, b) => Number(b === front) - Number(a === front));
   // 侧栏宽回到默认(VSCode 重置侧栏宽):包括侧栏组此刻关着时记住的宽(BDD: workspace-search 1a)
   forgetClosedSidePanelWidth();
   if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
@@ -89,7 +93,7 @@ export function resetDockLayout(api: DockviewApi): void {
   // 侧栏面板(搜索、调试)一起放回最左侧的同一个侧栏组(VSCode 重置把视图放回侧栏,侧栏是一个 part;BDD: workspace-search 1a)。
   // 此时 main 是网格最左的组。
   let side: DockviewGroupPanel | undefined;
-  for (const panel of api.panels.filter((p) => isSidePanelId(p.id))) {
+  for (const panel of sidePanels) {
     if (side) {
       panel.api.moveTo({ group: side, position: 'center', skipSetActive: true });
       continue;

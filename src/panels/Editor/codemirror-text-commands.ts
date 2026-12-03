@@ -564,6 +564,38 @@ export const revealHiddenSelections: Extension = EditorState.transactionFilter.o
   return reveal.length === 0 ? tr : [tr, { effects: reveal.map((r) => unfoldEffect.of(r)), sequential: true }];
 });
 
+/** 主光标不在滚动视口内(未渲染即视口外)→ 滚到视口中央(VSCode revealPositionInCenterIfOutsideViewport)。 */
+function revealHeadInCenterIfOutside(view: EditorView): void {
+  if (!view.dom.isConnected) return;
+  const { head } = view.state.selection.main;
+  const box = view.scrollDOM.getBoundingClientRect();
+  const c = view.coordsAtPos(head);
+  if (c && c.top >= box.top && c.bottom <= box.bottom) return;
+  view.dispatch({ effects: EditorView.scrollIntoView(head, { y: 'center' }) });
+}
+
+/**
+ * 选区移进折叠、折叠因此展开(主光标由 CodeMirror foldState 展开,其余由 revealHiddenSelections)后,主光标不在视口内 → 滚到视口中央
+ *(VSCode FoldingController.revealCursor:展开后 reveal(selections[0].getPosition()) = revealPositionInCenterIfOutsideViewport)。
+ * 事务自带的滚动按折叠时的布局算好(如合并冲突「下一个」整块已可见不滚),展开后光标可能落到视口外。CodeMirror 在测量的读 / 写之后
+ * 才执行事务自带的滚动,所以在写阶段排到下一帧再判断(VSCode 也是光标变化后延迟 200ms 才展开并 reveal)。
+ * Ported from microsoft/vscode src/vs/editor/contrib/folding/browser/folding.ts(FoldingController.revealCursor / reveal),MIT License,
+ * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const revealCursorAfterUnfold: Extension = ViewPlugin.define(() => ({
+  update(u) {
+    if (!u.selectionSet) return;
+    const before = foldedRanges(u.startState);
+    if (before.size === 0 || foldedRanges(u.state).size >= before.map(u.changes).size) return;
+    u.view.requestMeasure({
+      read: () => null,
+      write: (_, view) => {
+        (view.dom.ownerDocument.defaultView ?? window).requestAnimationFrame(() => revealHeadInCenterIfOutside(view));
+      },
+    });
+  },
+}));
+
 /**
  * 文档里所有可折叠区域(按行序;每行至多一个,同折叠栏的 foldable;已折叠区域里的行照样遍历 —— 按文档行走,不按视图行块)。
  */
@@ -817,6 +849,7 @@ export function codeEditorTextCommands(): Extension {
     languageCommandsExtension,
     foldSelectionGuard,
     revealHiddenSelections,
+    revealCursorAfterUnfold,
     foldAllPendingField,
     foldAllResume,
     cursorUndoStacks,

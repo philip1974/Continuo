@@ -70,6 +70,11 @@ function conflictedRepo(): string {
   // 第 100 行起两个相邻冲突 + 第 400 行一个远处冲突(next / previous 的滚动方式)
   const gap = (n: number, p: string) => Array.from({ length: n }, (_, i) => `export const ${p}${i} = ${i};`).join('\n');
   writeFileSync(path.join(repo, 'near.ts'), `${gap(99, 'p')}\n${conflictTs}${gap(3, 'q')}\n${conflictTs}${gap(290, 'r')}\n${conflictTs}${gap(50, 's')}\n`);
+  // 第 100 行起的函数(到第 167 行),函数体内第 161 行一个冲突(折叠函数后「下一个冲突」)
+  writeFileSync(
+    path.join(repo, 'folded.ts'),
+    `${gap(99, 'p')}\nexport function big(): number {\n${Array.from({ length: 60 }, (_, i) => `  const x${i} = ${i};`).join('\n')}\n${conflictTs}  return 0;\n}\n${gap(100, 'r')}\n`,
+  );
   writeFileSync(path.join(repo, 'tpl.ts'),`const fixture = \`a\n${conflictTs.slice(0, -1)}\`;\nexport function after(n: number): string {\n  return "x" + n; // note\n}\n`);
   return repo;
 }
@@ -188,6 +193,60 @@ test('next / previous:目标冲突已整块可见时不滚动(scrollTop 不变);
     });
     expect(box.top).toBeGreaterThanOrEqual(box.visTop - 1);
     expect(box.bottom).toBeLessThanOrEqual(box.visBottom + 1);
+  } finally {
+    await close();
+  }
+});
+
+// 第 172 轮 A1-1:冲突在已折叠的函数里 → 滚动按折叠时的布局算(折叠行可见 → 不滚),光标移进折叠展开后停在视口外;
+// VSCode FoldingController.revealCursor 展开后 revealPositionInCenterIfOutsideViewport
+test('next:冲突在已折叠区域内 → 展开后光标在视口内', async () => {
+  test.setTimeout(90_000);
+  const { win, close } = await open();
+  try {
+    await openWorkspaceFile(win, ['folded.ts']);
+    await expect(content(win)).toContainText('export const p0', { timeout: 10_000 });
+    await content(win).click();
+    type View = {
+      state: { doc: { line(n: number): { from: number } }; selection: { main: { head: number } } };
+      lineBlockAt(p: number): { top: number };
+      coordsAtPos(p: number): { top: number; bottom: number } | null;
+      dispatch(spec: { selection: { anchor: number } }): void;
+      scrollDOM: HTMLElement;
+      defaultLineHeight: number;
+    };
+    await content(win).evaluate((el) => {
+      const cm = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+      cm.dispatch({ selection: { anchor: cm.state.doc.line(100).from } });
+    });
+    const placeholders = win.locator('.cm-foldPlaceholder');
+    // 语法树解析到第 100 行之前 foldable() 为 null、折叠不生效:重试到折上(已折叠时再折叠无外层可折,不变)
+    await expect
+      .poll(async () => {
+        await exec(win, 'editor.fold');
+        return placeholders.count();
+      })
+      .toBe(1);
+    // 光标回第 1 行(不滚动),第 100 行(折叠行)滚到视口底部附近
+    await content(win).evaluate((el) => {
+      const cm = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+      cm.dispatch({ selection: { anchor: 0 } });
+      cm.scrollDOM.scrollTop = cm.lineBlockAt(cm.state.doc.line(100).from).top - cm.scrollDOM.clientHeight + 3 * cm.defaultLineHeight;
+    });
+    await win.waitForTimeout(300);
+    await exec(win, 'merge-conflict.next');
+    await expect(win.locator('footer [data-statusbar-selection]')).toHaveText(/^\D*161\D/);
+    await expect(placeholders).toHaveCount(0);
+    await expect
+      .poll(() =>
+        content(win).evaluate((el) => {
+          const cm = (el as unknown as { cmTile: { root: { view: View } } }).cmTile.root.view;
+          const c = cm.coordsAtPos(cm.state.selection.main.head);
+          const box = cm.scrollDOM.getBoundingClientRect();
+          return !!c && c.top >= box.top && c.bottom <= box.bottom;
+        }),
+      )
+      .toBe(true);
   } finally {
     await close();
   }

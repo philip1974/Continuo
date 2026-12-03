@@ -55,6 +55,9 @@
 - 滚动照 VSCode `commandHandler.navigate` 的 `revealRange(conflict.range, Default)`(viewLines `_computeScrollTopToRevealRange` Simple):
   目标冲突整块已在可视区内 → 不滚动;块比可视区高或在上方 → 顶部对齐;在下方 → 最小滚动到底部对齐、其下多留一行(第 171 轮 B 组,
   此前总把首行滚到正中;`conflictReveal`)。「是否已可见」按整块判断,不计 VSCode 底部那一行余量
+- 目标冲突在已折叠区域内:滚动按折叠时的布局算(折叠行已可见 → 不滚),光标移进折叠即展开;展开后光标在视口外 → 滚到视口中央
+  (VSCode `FoldingController.revealCursor` 展开后 `revealPositionInCenterIfOutsideViewport`;见 editor-text-commands 第 5 条,
+  第 172 轮 A1-1:此前光标停在视口外)
 
 ### 颜色(`merge-conflict-colors.spec.ts`)
 - 亮 / 暗:VSCode 默认(当前 `#40c8ae`、传入 `#40a6ff` 50% 标记行 / 20% 内容,共同祖先 `#606060` 40% / 16%),内容行(暗色另含标记行)
