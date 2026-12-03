@@ -19,7 +19,7 @@
 //   只装饰可视范围(MatchDecorator)。注释里同样标(相当于 VSCode 未信任工作区的 includeComments)。
 // BDD: src/__tests__/editor-unicode-highlight/
 
-import { language } from '@codemirror/language';
+import { languageIdentity } from './codemirror-long-line';
 import { Facet, type Extension } from '@codemirror/state';
 import {
   Decoration,
@@ -161,7 +161,7 @@ function ambiguousDecorator(locales: readonly AmbiguousLocaleKey[]): MatchDecora
 export const proseDocument = Facet.define<boolean, boolean>({ combine: (values) => values.some(Boolean) });
 
 function isProse(view: EditorView): boolean {
-  return view.state.facet(proseDocument) || view.state.facet(language) === null;
+  return view.state.facet(proseDocument) || languageIdentity(view.state) === null;
 }
 
 /** Markdown 与纯文本不标同形字(VSCode [markdown] / [plaintext] 的语言默认值)。 */
@@ -180,7 +180,7 @@ const ambiguousPlugin = ViewPlugin.fromClass(
     update(update: ViewUpdate) {
       const enabled = ambiguousEnabled(update.view);
       if (!enabled) this.decorations = Decoration.none;
-      else if (!this.enabled || update.startState.facet(language) !== update.state.facet(language)) {
+      else if (!this.enabled || languageIdentity(update.startState) !== languageIdentity(update.state)) {
         this.decorations = this.decorator.createDeco(update.view);
       } else this.decorations = this.decorator.updateDeco(update, this.decorations);
       this.enabled = enabled;

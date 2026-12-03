@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 图片预览缩放(对齐 VSCode media-preview imagePreview):初始「适应」;单击放大、⌥单击缩小(按档位);⌥(macOS)/ ⌃ 滚轮与
+// 图片预览缩放(对齐 VSCode media-preview imagePreview):初始「适应」;单击放大、⌥(macOS)/ ⌃(其它)单击缩小(按档位);⌥(macOS)/ ⌃ 滚轮与
 // 触控板捏合(ctrlKey wheel)连续缩放、横向滚动不缩放;视图不可选中文字;0 / ⌘0 回适应,+ / - 按档位;放大超过 100% 像素化;比例 10%–2000%;
 // 右下角显示当前比例(适应时为本地化的「整个图像」)。行为见同目录 README。
 import React from 'react';
@@ -44,6 +44,9 @@ async function loaded() {
 const zoomLabel = () => screen.getByText(/640x480/).textContent ?? '';
 
 describe('图片预览缩放', () => {
+  // 缩小修饰键按平台(VSCode imageViewer `isMacintosh ? e.altKey : e.ctrlKey`):本组默认 macOS,其它平台见下方「Windows / Linux」
+  pinNavigatorPlatform('MacIntel');
+
   it('初始为适应:按比例缩小适应(max-w/max-h),角落显示「整个图像」;光标为放大镜', async () => {
     const { viewer, img } = await loaded();
     expect(img.style.width).toBe('');
@@ -60,7 +63,10 @@ describe('图片预览缩放', () => {
     expect(zoomLabel()).toContain('60%');
     fireEvent.click(img, { button: 0, altKey: true });
     expect(zoomLabel()).toContain('50%');
-    // 按住 ⌥ 时光标为缩小镜
+    // 按住 ⌥ 时光标为缩小镜;按住 ⌃ 不变
+    fireEvent.keyDown(window, { key: 'Control', ctrlKey: true });
+    expect(viewer.style.cursor).toBe('zoom-in');
+    fireEvent.keyUp(window, { key: 'Control' });
     fireEvent.keyDown(window, { key: 'Alt', altKey: true });
     expect(viewer.style.cursor).toBe('zoom-out');
     fireEvent.keyUp(window, { key: 'Alt' });
@@ -165,6 +171,21 @@ describe('图片预览缩放', () => {
       expect(zoomLabel()).toContain(t('editor.image.zoom_fit'));
       expect(wheel(viewer, { deltaY: -10, ctrlKey: true }).defaultPrevented).toBe(true);
       expect(zoomLabel()).toMatch(/54%/);
+    });
+
+    it('Ctrl+单击缩小、Alt+单击放大;按住 Ctrl 光标为缩小镜,按住 Alt 不变(第一百八十四轮:曾全平台按 ⌥)', async () => {
+      const { viewer, img } = await loaded();
+      fireEvent.click(img, { button: 0, altKey: true });
+      expect(zoomLabel()).toContain('60%');
+      fireEvent.click(img, { button: 0, ctrlKey: true });
+      expect(zoomLabel()).toContain('50%');
+      fireEvent.keyDown(window, { key: 'Alt', altKey: true });
+      expect(viewer.style.cursor).toBe('zoom-in');
+      fireEvent.keyUp(window, { key: 'Alt' });
+      fireEvent.keyDown(window, { key: 'Control', ctrlKey: true });
+      expect(viewer.style.cursor).toBe('zoom-out');
+      fireEvent.keyUp(window, { key: 'Control' });
+      expect(viewer.style.cursor).toBe('zoom-in');
     });
   });
 

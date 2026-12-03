@@ -1,7 +1,8 @@
 // 只读图片视图(对齐 VSCode media-preview imagePreview.previewEditor)。BDD: src/__tests__/editor-image-preview/
 // 居中显示,初始「适应」:大于编辑区按比例缩小(小图不放大);图片背后衬棋盘格(透明像素可辨,语义 token 色,亮暗主题都给值);
 // 右下角显示「宽x高 · 大小 · 比例」(VSCode 在状态栏)。数据经主进程 fs:read-image 读为 data URL(不放开 file:)。
-// 缩放(同 VSCode imagePreview):单击放大 / ⌥单击缩小一档(ZOOM_LEVELS),⌥(macOS)/ ⌃(其它)滚轮与触控板捏合连续缩放(以指针为中心),
+// 缩放(同 VSCode imagePreview):单击放大 / 带缩小修饰键(macOS ⌥、其它 ⌃)单击缩小一档(ZOOM_LEVELS),⌥(macOS)/ ⌃(其它)滚轮
+// 与触控板捏合连续缩放(以指针为中心),
 // 键盘 + / - 按档、0 / ⌘0 回适应;放大超过 100% 像素化显示,容器滚动。
 // 外部修改 / svg 保存:EditorPanel 换 reloadKey,视图原地重新读图(不重挂,同 VSCode imagePreviewEditor._reloadImage):
 // 新图先解码再替换(不闪「加载中」),比例 / 滚动 / 焦点保留;读取失败保留旧图(文件可能正写到一半),解码失败显示错误。
@@ -55,6 +56,9 @@ const SCALE_PINCH_FACTOR = 0.075;
 type Scale = 'fit' | number;
 
 const clampScale = (scale: number): number => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+
+/** 单击缩小 / 缩小镜光标的修饰键:macOS ⌥、其它平台 ⌃(VSCode imageViewer `isMacintosh ? e.altKey : e.ctrlKey`)。 */
+const zoomOutModifier = (e: { altKey: boolean; ctrlKey: boolean }): boolean => (isMacRuntime() ? e.altKey : e.ctrlKey);
 
 /** 下一档(严格大于当前比例的最小档位;已到顶则封顶)。 */
 function zoomInFrom(scale: number): number {
@@ -167,10 +171,10 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
   scaleRef.current = scale;
   const pendingScrollRef = useRef(initialView);
   const anchorRef = useRef<ZoomAnchor | null>(null);
-  // 按住 ⌥ 时光标换缩小镜(VSCode 同:按键状态挂在视图所在的 window 上,焦点不在视图里也跟随)。
+  // 按住缩小修饰键(zoomOutModifier)时光标换缩小镜(VSCode 同:按键状态挂在视图所在的 window 上,焦点不在视图里也跟随)。
   // popout 弹出 / 收回只移动 DOM、不重挂,代码仍跑在主窗:监听挂到视图当前所在文档的窗口,面板 location 变化后
   // 随编辑器 root 重绑一起换窗口(BDD: src/__tests__/editor-popout-root/)。
-  const [altHeld, setAltHeld] = useState(false);
+  const [zoomOutHeld, setZoomOutHeld] = useState(false);
   const [hostWindow, setHostWindow] = useState<Window | null>(null);
   useEffect(() => {
     const sync = () => setHostWindow(rootRef.current?.ownerDocument.defaultView ?? null);
@@ -179,8 +183,8 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
   }, []);
   useEffect(() => {
     if (!hostWindow) return;
-    const sync = (e: KeyboardEvent) => setAltHeld(e.altKey);
-    const reset = () => setAltHeld(false);
+    const sync = (e: KeyboardEvent) => setZoomOutHeld(zoomOutModifier(e));
+    const reset = () => setZoomOutHeld(false);
     hostWindow.addEventListener('keydown', sync);
     hostWindow.addEventListener('keyup', sync);
     hostWindow.addEventListener('blur', reset);
@@ -188,8 +192,8 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
       hostWindow.removeEventListener('keydown', sync);
       hostWindow.removeEventListener('keyup', sync);
       hostWindow.removeEventListener('blur', reset);
-      // 换窗口:旧窗口里按着的 ⌥ 收不到松开,不能带过去
-      setAltHeld(false);
+      // 换窗口:旧窗口里按着的修饰键收不到松开,不能带过去
+      setZoomOutHeld(false);
     };
   }, [hostWindow]);
 
@@ -278,7 +282,7 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
       consumeClickRef.current = false;
       return;
     }
-    zoomTo(e.altKey ? zoomOutFrom : zoomInFrom, e);
+    zoomTo(zoomOutModifier(e) ? zoomOutFrom : zoomInFrom, e);
   };
 
   // 键盘(焦点在视图上):+ / = 放大、- 缩小(按档),0 / ⌘0(Ctrl+0)回适应。带其它修饰键的组合交给全局快捷键。
@@ -339,7 +343,7 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
         aria-label={t('editor.image.aria', { name: basename(filePath) })}
         // 居中用 m-auto(非 justify/items-center):放大超出视图时左 / 上侧也能滚到
         className="flex h-full w-full overflow-auto p-4 outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring"
-        style={loaded ? { cursor: altHeld ? 'zoom-out' : 'zoom-in' } : undefined}
+        style={loaded ? { cursor: zoomOutHeld ? 'zoom-out' : 'zoom-in' } : undefined}
         onKeyDown={onKeyDown}
         onMouseDown={onMouseDown}
         onClick={onClick}

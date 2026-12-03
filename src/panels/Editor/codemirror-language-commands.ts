@@ -16,7 +16,8 @@
 import { basicSetup } from 'codemirror';
 import { keymap, type Command, type EditorView } from '@codemirror/view';
 import { Annotation, EditorSelection, EditorState, StateField, type Extension, type SelectionRange } from '@codemirror/state';
-import { indentUnit, language } from '@codemirror/language';
+import { indentUnit } from '@codemirror/language';
+import { languageIdentity } from './codemirror-long-line';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { formatJson } from './json-format';
@@ -25,7 +26,7 @@ import { moveInChain, selectionChains } from './codemirror-smart-select';
 
 /** 语言名(VSCode languageId 的近似):Markdown 源码模式的 frontmatter 包装语言按 markdown;纯文本 plaintext。 */
 export function languageIdOf(view: EditorView): string {
-  const name = view.state.facet(language)?.name;
+  const name = languageIdentity(view.state)?.name;
   if (!name) return 'plaintext';
   return name === 'yaml-frontmatter' ? 'markdown' : name;
 }

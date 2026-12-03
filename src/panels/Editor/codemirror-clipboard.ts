@@ -26,7 +26,7 @@ import {
 } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { isolateHistory } from '@codemirror/commands';
-import { language } from '@codemirror/language';
+import { languageIdentity } from './codemirror-long-line';
 import { copyHtmlFromView } from './copy-html';
 
 /** 编辑器剪贴板元数据的 MIME 类型(DataTransfer 自定义类型;对应 VSCode 的 `vscode-editor-data`)。 */
@@ -87,7 +87,7 @@ function dropOverlappingLosers(ranges: readonly { from: number; to: number }[]):
  */
 export function editorCopyData(state: EditorState): EditorCopyData {
   const ranges = state.selection.ranges;
-  const mode = state.facet(language)?.name ?? null;
+  const mode = languageIdentity(state)?.name ?? null;
   const pieces: string[] = [];
   const wholeLine: boolean[] = []; // 该段是否为空光标的整行(已带换行)
   const cutRanges: { from: number; to: number }[] = [];

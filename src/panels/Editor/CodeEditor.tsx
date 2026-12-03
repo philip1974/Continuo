@@ -16,7 +16,7 @@ import { booleanSetting, codeEditorBasicSetup } from './codemirror-basic-setup';
 import { reconfigureKeepingViewport, restoreTrackedViewport, stableViewport } from './codemirror-stable-viewport';
 import { clearIfReloadTouched, clearUndoHistory, markReloadInUndoHistory, withoutUndoHistory } from './codemirror-undo-history';
 import { mergeConflicts } from './codemirror-merge-conflict';
-import { hasLongLine, longLineStarts, onLongLineChange, textHasLongLine } from './codemirror-long-line';
+import { hasLongLine, languageWithoutParser, longLineStarts, onLongLineChange, textHasLongLine } from './codemirror-long-line';
 import { emmetExtension } from './codemirror-emmet';
 import {
   lineEndingChangedTo,
@@ -343,7 +343,7 @@ export function docFirstLine(state: EditorState): string {
 
 /**
  * 同步可得的语言(内置语言,或语言表里已加载过的;否则含待懒加载的 → 纯文本)+ 该文件的 VSCode 语言配置。
- * longLine:文档含超长行 → 不挂语法解析(纯文本 + 语言配置;Markdown 源码模式除外,见 codemirror-long-line)。
+ * longLine:文档含超长行 → 不挂语法解析(只留语言身份与语言数据 + 语言配置;Markdown 源码模式除外,见 codemirror-long-line)。
  */
 export function pickLanguage(
   fileName: string,
@@ -353,9 +353,24 @@ export function pickLanguage(
 ): Extension {
   if (forceLanguage === 'markdown') return withLanguageConfig(markdownWithFrontmatter(), 'markdown');
   const r = resolveLanguage(fileName, firstLine);
-  const loaded = longLine ? undefined : r.desc?.support;
-  const base = r.builtin && !longLine ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS;
+  if (longLine) {
+    const support = r.builtin ? languageSupportIn(r.builtin()) : r.desc?.support;
+    return withLanguageConfig(support ? languageWithoutParser(support.language) : EMPTY_LANGUAGE_EXTENSIONS, r.id, fileName);
+  }
+  const loaded = r.desc?.support;
+  const base = r.builtin ? r.builtin() : loaded ? withConflictMarkerMask(loaded) : EMPTY_LANGUAGE_EXTENSIONS;
   return withLanguageConfig(base, r.id, fileName);
+}
+
+/** 内置语言工厂给出的扩展里的语言包(工厂返回语言包本身,或语言包 + 附加扩展的数组)。 */
+function languageSupportIn(ext: Extension): LanguageSupport | undefined {
+  if (ext instanceof LanguageSupport) return ext;
+  if (!Array.isArray(ext)) return undefined;
+  for (const e of ext) {
+    const found = languageSupportIn(e);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 /** editor.lineNumbers=false → .cm-editor 带 cm-no-gutters(主题据此隐藏行号 gutter)。 */
@@ -564,16 +579,18 @@ export function CodeEditor({
   const pendingFoldsRef = useRef<readonly FoldRange[] | null>(null);
 
   // 语言表里的语言包尚未加载 → 先纯文本,加载完再换上。加载期间改名 / 换文件 / 卸载:语言 key 或 view 已变 →
-  // 旧结果丢弃(不套到新文件上)。加载失败保持纯文本。
+  // 旧结果丢弃(不套到新文件上)。加载失败保持纯文本。含超长行时同样加载,只取语言身份与语言数据(注释符等),不挂解析。
   const loadPendingLanguage = (view: EditorView, key: string) => {
-    if (forceLanguage || hasLongLine(view.state)) return;
+    if (forceLanguage) return;
     const firstLine = docFirstLine(view.state);
     const desc = languageDescriptionFor(fileName, firstLine);
     if (!desc || desc.support) return;
     desc.load().then(
       (support) => {
-        if (viewRef.current !== view || appliedLangKeyRef.current !== key || hasLongLine(view.state)) return;
-        view.dispatch({ effects: langCompartment.current.reconfigure(loadedLanguage(fileName, support, firstLine)) });
+        if (viewRef.current !== view || appliedLangKeyRef.current !== key) return;
+        const longLine = appliedLongLineRef.current;
+        const lang = longLine ? pickLanguage(fileName, undefined, firstLine, true) : loadedLanguage(fileName, support, firstLine);
+        view.dispatch({ effects: langCompartment.current.reconfigure(lang) });
         const folds = pendingFoldsRef.current;
         pendingFoldsRef.current = null;
         const effects = restorableFoldEffects(view.state, folds ?? undefined);

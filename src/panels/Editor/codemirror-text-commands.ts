@@ -54,6 +54,7 @@ import {
   unfoldEffect,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
+import { languageIdentity } from './codemirror-long-line';
 import { nonCodeRanges } from './codemirror-non-code';
 import { isFullWidth } from './copy-html';
 import { cursorRedo, cursorUndo, cursorUndoStacks } from './codemirror-cursor-undo';
@@ -837,7 +838,7 @@ const textEditorMarker = EditorView.editorAttributes.of({ [TEXT_EDITOR_ATTR]: ''
 /** 语言为 Markdown(源码模式;frontmatter 包装语言 yaml-frontmatter 只用于 Markdown)→ 另打 Markdown 标记(markdownEditorFocus)。 */
 const MARKDOWN_LANGUAGE_NAMES: ReadonlySet<string> = new Set(['markdown', 'yaml-frontmatter']);
 const markdownSourceMarker = EditorView.editorAttributes.of((view) =>
-  MARKDOWN_LANGUAGE_NAMES.has(view.state.facet(language)?.name ?? '') ? { [MARKDOWN_SOURCE_ATTR]: '' } : null,
+  MARKDOWN_LANGUAGE_NAMES.has(languageIdentity(view.state)?.name ?? '') ? { [MARKDOWN_SOURCE_ATTR]: '' } : null,
 );
 
 /** CodeEditor 的扩展:登记命令实现 + CodeEditor 标记(Markdown 另带标记)+ 收缩选区用的历史。 */
