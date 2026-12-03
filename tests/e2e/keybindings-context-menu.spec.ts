@@ -99,6 +99,19 @@ test('按快捷键过滤时右键「更改快捷键…」录新组合 Enter 保�
   await expect(search).toBeFocused();
 });
 
+// VSCode filterByText 先去首尾引号再匹配:引号查询里的无修饰单键(`"f5"`)也按键位精确匹配。
+const SHOW_SAME = /^(显示相同的快捷键|Show Same Hotkeys|같은 단축키 표시)$/;
+test('右键「继续」(F5)「显示相同的快捷键」→ 列出 F5 的绑定,不连带 ⇧F5', async ({ window }) => {
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const continueRow = row(window, 'workbench.action.debug.continue');
+  await expect(continueRow).toBeVisible({ timeout: 10_000 });
+  await continueRow.locator('span').first().click({ button: 'right' });
+  await window.getByRole('menu').getByRole('menuitem', { name: SHOW_SAME }).click();
+  await expect(window.getByRole('textbox', { name: SEARCH_COMMANDS })).toHaveValue('"f5"');
+  await expect(continueRow).toBeVisible();
+  await expect(row(window, 'workbench.action.debug.stop')).toHaveCount(0);
+});
+
 test('右键行后 Esc:焦点回到该行,行上画出键盘焦点环(focus-ring 轮廓)', async ({ window }) => {
   await openSettingsTab(window, KEYBINDINGS_TAB);
   const settingsRow = row(window, 'settings.toggle');

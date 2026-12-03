@@ -227,7 +227,7 @@ describe('快捷键删除 / 更改后 → 焦点到同行编辑按钮,行被过�
     press({ key: 'a', ctrlKey: true });
     const conflict = document.querySelector<HTMLButtonElement>('[data-keybinding-conflicts] button')!;
     fireEvent.click(conflict);
-    expect(search.value).toBe('ctrl+a');
+    expect(search.value).toBe('"ctrl+a"');
     expect(editB()).toBeNull();
     expect(document.activeElement).toBe(search);
   });

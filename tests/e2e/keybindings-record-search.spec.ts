@@ -31,6 +31,37 @@ test('录制按键:⌥⌘K 开启 → 按 ⇧⌘P 写成精确查询并过滤,�
   await expect(search).toHaveValue(isMac ? '"cmd+shift+p"' : '"ctrl+shift+p"');
 });
 
+// VSCode KeybindingsSearchWidget / DefineKeybindingWidget:keyboardEvent.equals(KeyCode.Escape) 只认无修饰的 Esc。
+test('录制按键:⌥Esc 被录入查询、不退出录制;无修饰 Esc 才退出', async ({ window }) => {
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const search = window.getByRole('textbox', { name: SEARCH });
+  const toggle = window.getByRole('button', { name: RECORD_KEYS });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(search).toBeFocused();
+  await window.keyboard.press('Alt+Escape');
+  await expect(search).toHaveValue(isMac ? '"option+escape"' : '"alt+escape"');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await window.keyboard.press('Escape');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('录键弹窗:⌥Esc 录成组合不关闭弹窗;⌥⌫ 录成组合不清空;无修饰 Esc 仍取消', async ({ window }) => {
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  await expect(window.locator('main li').first()).toBeVisible({ timeout: 10_000 });
+  await window.locator(EDIT_HOTKEY_SELECTOR).first().click();
+  const dialog = window.locator('.wm-modal-content').last();
+  const area = dialog.getByTestId('keybinding-capture-area');
+  await expect(area).toBeFocused();
+  await window.keyboard.press('Alt+Escape');
+  await expect(dialog).toBeVisible();
+  await expect(area.locator('kbd')).toHaveText(isMac ? ['⌥', '⎋'] : ['Alt', 'Esc']);
+  await window.keyboard.press('Alt+Backspace');
+  await expect(area.locator('kbd')).toHaveText(isMac ? ['⌥', '⌫'] : ['Alt', 'Backspace']);
+  await window.keyboard.press('Escape');
+  await expect(window.locator('.wm-modal-content')).toHaveCount(0);
+});
+
 test('符号写法搜索:⌘⇧P 与 ⇧⌘P 同结果;⌃Tab 命中显示为 ⌃⇥ 的绑定', async ({ window }) => {
   test.skip(!isMac, 'mac 键帽符号');
   await openSettingsTab(window, KEYBINDINGS_TAB);

@@ -13,7 +13,8 @@
 - 录制按键(VSCode 「Record Keys」切换 + `keybindings.editor.recordSearchKeys`,mac ⌥⌘K / 其它 Alt+K,搜索框聚焦时):
   搜索框右侧 `aria-pressed` 切换按钮(点击后焦点回搜索框),录制中显示「正在录制按键」徽标、占位改「正在录制按键。按 Esc 退出」;
   按下的组合写成引号精确查询(VSCode quoteRecordedKeys,如 `"cmd+shift+p"`)并 preventDefault + stopPropagation(不触发命令 /
-  命令面板);单独修饰键不改查询;键入 / 粘贴文字不进框;Esc 退出录制、保留查询。刻意差异:无修饰 Tab / ⇧Tab 放行做焦点移动
+  命令面板);单独修饰键不改查询;键入 / 粘贴文字不进框;无修饰 Esc 退出录制、保留查询(VSCode `equals(KeyCode.Escape)`;
+  带修饰的 Esc —— ⌥Esc、⇧Esc 等 —— 照常录成查询,第 188 轮)。刻意差异:无修饰 Tab / ⇧Tab 放行做焦点移动
 
 
 ## 模块
@@ -57,6 +58,11 @@
   `cmd shift+s` ≡ `cmd+shift+s`、`"cmd s"` 精确;非 mac `ctrl s`。只用空格分隔的查询同时按文本匹配(VSCode 按键与命令名匹配是
   「或」):首词不是修饰键名的(`toggle side`)只按文本,`alt click` 照样命中名字里有这两个词的命令
 - 其余查询(含未写完的 `cmd+`、单个词 `cmd`)照旧文本搜索
+- 引号查询(VSCode filterByText 先去首尾引号,completeMatch 只按键位匹配,第 188 轮):无修饰的单键也按键位解析 ——
+  `"f5"` 只命中 F5(不连带 ⇧F5)、`"f10"` 只命中 F10;引号里的内容解析不成键位(`"save as"`)→ 按去引号后的文本匹配
+  (VSCode 此时无结果;这里退回文本,带引号原串在命令文本里永远找不到)
+- 「显示相同的快捷键」(右键菜单)、录键弹窗点冲突项、录制按键写出的查询统一为引号精确查询(`"cmd+s"` 只列 ⌘S,
+  不混入 ⇧⌘S / ⌥⌘S;第 188 轮:冲突项此前不加引号)
 
 ### 搜索框 Esc(对齐 VSCode)
 

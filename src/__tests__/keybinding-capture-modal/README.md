@@ -1,7 +1,8 @@
 # KeybindingCaptureModal(快捷键捕获 modal)
 
 行为契约:**用户改某 command 的 hotkey:监听 keydown,把组合编成 'mod+shift+x' 形式呈现;
-Backspace=unbind('');无修饰 Enter=保存已录组合;其它键 → 完整组合。Esc 由 Modal 自身处理 onClose。
+无修饰 Backspace=unbind('');无修饰 Enter=保存已录组合;其它键(含带修饰的 Esc / Backspace)→ 完整组合。
+无修饰 Esc 由 Modal 自身处理 onClose。
 保存按钮在 captured!==null 时启用,点击 → onSave + onClose。
 恢复默认仅在有 defaultHotkey 或已 captured='' 时启用,点击 → onResetToDefault + onClose。
 冲突检测:captured 非空时扫描其它命令 effective hotkey 命中 → 显示警告(不阻止保存)。**
@@ -25,11 +26,14 @@ Backspace=unbind('');无修饰 Enter=保存已录组合;其它键 → 完整组�
 
 ### 按键
 
-- Esc → 不拦截(交给 Modal)
+- 无修饰 Esc → 不拦截(交给 Modal)
+- 带修饰的 Esc(⌥Esc、⇧Esc、⌘Esc…)→ 录成组合,capture 阶段 stopPropagation,Modal 的 Esc 关闭监听收不到(VSCode
+  DefineKeybindingWidget `equals(KeyCode.Escape)` 只认无修饰;第 188 轮)。Modal 本身不改:其它弹窗按 ⌥Esc 仍关闭
+  (VSCode Dialog 只认无修饰 Esc、Quick Input 认 Esc / ⇧Esc;改 Modal 会波及所有弹窗,不在本修复范围)
 - 无修饰的 Tab / ⇧Tab → 不拦截(A62 焦点导航);带 Ctrl / Cmd / Alt 的 Tab(⌃Tab、⌃⇧Tab、⌥Tab…)→ 照常录成组合。
   VSCode DefineKeybindingWidget 连无修饰 Tab 都录(只能 Esc 出);这里为键盘可达性刻意让出无修饰的两个
 - 单独修饰键(Meta/Control/Shift/Alt)→ 不更新 captured
-- Backspace → captured=''
+- 无修饰 Backspace → captured='';带修饰的 Backspace(⌥⌫、⌘⌫、⇧⌫…)→ 录成组合(第 188 轮)
 - 'a' → captured='a'
 - meta + shift + 'x' → captured='mod+shift+x'
 
@@ -42,7 +46,7 @@ Backspace=unbind('');无修饰 Enter=保存已录组合;其它键 → 完整组�
 - 未录到组合 / 录到保留键 / 与其它命令冲突 → Enter 不保存(冲突须看过警告后显式点「保存」;VSCode 此处
   直接接受,这里刻意更保守,因为冲突时只有先注册的命令会响应)
 - 焦点在按钮上的 Enter / Space 仍放行给按钮激活(A63)
-- Esc 由 Modal 处理 → onClose(取消)
+- 无修饰 Esc 由 Modal 处理 → onClose(取消)
 
 ### visible 切换
 

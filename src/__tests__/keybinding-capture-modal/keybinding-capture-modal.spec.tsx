@@ -403,6 +403,37 @@ describe('KeybindingCaptureModal — 按键', () => {
     dispatchKey({ key: 'Backspace' });
     expect(document.querySelector('.wm-modal-content')!.textContent).toContain('未绑定');
   });
+
+  // VSCode DefineKeybindingWidget / KeybindingsSearchWidget:keyboardEvent.equals(KeyCode.Escape) 只认无修饰的 Esc;
+  // 带修饰的 Esc / Backspace 是普通按键,照常录入。
+  it('带修饰的 Esc 录成组合、不关闭弹窗;无修饰 Esc 仍取消', () => {
+    const onSave = vi.fn();
+    const onClose = vi.fn();
+    render(<KeybindingCaptureModal {...defaultProps({ onSave, onClose })} />);
+    dispatchKey({ key: 'Escape', altKey: true });
+    expect(onClose).not.toHaveBeenCalled();
+    dispatchKey({ key: 'Escape', shiftKey: true });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(getButton('保存'));
+    expect(onSave).toHaveBeenCalledWith('shift+escape');
+
+    const onClose2 = vi.fn();
+    cleanup();
+    render(<KeybindingCaptureModal {...defaultProps({ onClose: onClose2 })} />);
+    dispatchKey({ key: 'Escape', altKey: true });
+    expect(onClose2).not.toHaveBeenCalled();
+    dispatchKey({ key: 'Escape' });
+    expect(onClose2).toHaveBeenCalledTimes(1);
+  });
+
+  it('带修饰的 Backspace 录成组合(不清空);无修饰 Backspace 仍清空', () => {
+    const onSave = vi.fn();
+    render(<KeybindingCaptureModal {...defaultProps({ onSave })} />);
+    dispatchKey({ key: 'Backspace', altKey: true });
+    expect(document.querySelector('.wm-modal-content')!.textContent).not.toContain('未绑定');
+    fireEvent.click(getButton('保存'));
+    expect(onSave).toHaveBeenCalledWith('alt+backspace');
+  });
 });
 
 describe('KeybindingCaptureModal — 保存 / 重置', () => {

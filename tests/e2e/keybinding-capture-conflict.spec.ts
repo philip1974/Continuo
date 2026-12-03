@@ -7,8 +7,11 @@ import {
   KEYBINDINGS_TAB,
   SETTINGS,
   SETTINGS_NAV,
+  openSettingsTab,
 } from './helpers/settings';
 import { waitForTestHooks } from './helpers/app-ready';
+
+const SEARCH_COMMANDS = /^(搜索命令名|Search commands|명령어)/;
 
 test('register e2e.X (mod+shift+t) → 编辑 settings.toggle → 按 t → 警告', async ({
   window,
@@ -102,4 +105,21 @@ test('录键冲突项点击 → 关弹窗并按该快捷键过滤列表', async 
   await expect(window.locator('.wm-modal-content')).toHaveCount(0);
   await expect(window.locator('main li').filter({ hasText: 'Same Key Target' })).toBeVisible();
   await expect(window.locator('main li').filter({ hasText: 'settings.toggle' })).toHaveCount(0);
+});
+
+// 与右键「显示相同的快捷键」同样写引号精确查询:⌘S 冲突项只列 ⌘S,不混入 ⇧⌘S「另存为」。
+test('录到 ⌘S 点冲突项「保存」→ 查询加引号,只列 ⌘S 的绑定', async ({ window }) => {
+  const isMac = process.platform === 'darwin';
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const settingsRow = window.locator('[data-keybinding-row="settings.toggle"]');
+  await expect(settingsRow).toBeVisible({ timeout: 10_000 });
+  await settingsRow.locator(EDIT_HOTKEY_SELECTOR).click();
+  const dialog = window.locator('.wm-modal-content').last();
+  await expect(dialog.getByTestId('keybinding-capture-area')).toBeFocused();
+  await window.keyboard.press(isMac ? 'Meta+KeyS' : 'Control+KeyS');
+  await dialog.locator('[data-keybinding-conflicts] button').filter({ hasText: 'workbench.action.files.save' }).click();
+  await expect(window.locator('.wm-modal-content')).toHaveCount(0);
+  await expect(window.getByRole('textbox', { name: SEARCH_COMMANDS })).toHaveValue(isMac ? '"cmd+s"' : '"ctrl+s"');
+  await expect(window.locator('[data-keybinding-row="workbench.action.files.save"]')).toBeVisible();
+  await expect(window.locator('[data-keybinding-row="workbench.action.files.saveAs"]')).toHaveCount(0);
 });

@@ -1,6 +1,6 @@
 // 用户改快捷键的按键捕获 modal(M-Settings v6.5)。
-// 监听全局 keydown,实时把组合呈现成 'mod+shift+x' 形式;Esc=取消,
-// Backspace=清空(用户可保存空 = unbind),无修饰 Enter=保存已录组合(VSCode 录键框同款,故 Enter 单键不可录),
+// 监听全局 keydown,实时把组合呈现成 'mod+shift+x' 形式;无修饰 Esc=取消,
+// 无修饰 Backspace=清空(用户可保存空 = unbind;带修饰的 Esc / Backspace 照常录),无修饰 Enter=保存已录组合(VSCode 录键框同款,故 Enter 单键不可录),
 // 其它键 = 当前组合。打开时焦点落在录制区(data-autofocus)。
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -300,11 +300,14 @@ function KeybindingCaptureModalBody({
     // 弹窗所在文档(popout 子窗时是子窗 document,见下方 addEventListener 注释)。
     const doc = statusRef.current?.ownerDocument ?? document;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      const hasComboModifier = e.metaKey || e.ctrlKey || e.altKey;
+      // VSCode DefineKeybindingWidget:只有无修饰的 Esc 取消、(Continuo)无修饰的 Backspace 清空(equals(KeyCode.Escape));
+      // 带修饰的 Esc / Backspace(⌥Esc、⇧Esc、⌥⌫ …)照常录成组合 —— 下面 capture 阶段 stopPropagation,Modal 的 Esc 关闭监听收不到。
+      const unmodified = !hasComboModifier && !e.shiftKey;
+      if (e.key === 'Escape' && unmodified) {
         // 让 Modal 自己的 Esc 关闭逻辑接(我们传 onClose 给 Modal)
         return;
       }
-      const hasComboModifier = e.metaKey || e.ctrlKey || e.altKey;
       if (e.key === 'Tab' && !hasComboModifier) {
         // a11y(A62):不拦截 Tab / Shift+Tab。否则 eventToCombo 会把它们当成组合捕获并
         // preventDefault → 弹窗内键盘用户无法在 取消/重置/保存 间移动焦点(捕获组合后 Save
@@ -335,7 +338,7 @@ function KeybindingCaptureModalBody({
         acceptFromEnterRef.current();
         return;
       }
-      if (e.key === 'Backspace') {
+      if (e.key === 'Backspace' && unmodified) {
         e.preventDefault();
         e.stopPropagation();
         focusBeforeCaptureRef.current = doc.activeElement;

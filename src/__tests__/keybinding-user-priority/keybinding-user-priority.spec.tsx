@@ -243,7 +243,7 @@ describe('设置 › 快捷键:弹窗冲突项 → 列表按键过滤', () => {
     )!;
     fireEvent.click(btn);
     expect(document.querySelector('.wm-modal-content')).toBeNull();
-    expect((container.querySelector('input') as HTMLInputElement).value).toBe('ctrl+k');
+    expect((container.querySelector('input') as HTMLInputElement).value).toBe('"ctrl+k"');
     expect(container.textContent).toContain('Uses K');
     expect(container.textContent).not.toContain('Uses J');
   });

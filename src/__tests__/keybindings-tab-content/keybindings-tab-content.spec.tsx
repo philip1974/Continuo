@@ -760,6 +760,29 @@ describe('KeybindingsTabContent — 按快捷键搜索(对齐 VSCode)', () => {
     // 输入未完成(主键段为空)→ 文本搜索:命中所有含 cmd+ 的快捷键
     expect(ids(selectVisibleKeybindingCommands(mac, 'cmd+', 'mac'))).toEqual(['save', 'saveAs', 'explorer', 'clear']);
   });
+
+  // VSCode keybindingsEditorModel.filterByText:先去首尾引号再匹配,引号 = 键位精确匹配(无修饰单键同样)。
+  it('引号包住的无修饰单键(`"f5"` / `"f10"`)按键位精确匹配:只命中无修饰的那一条', () => {
+    const fkeys = [
+      { id: 'continue', title: 'Continue', hotkey: 'f5', fn: vi.fn() },
+      { id: 'stop', title: 'Stop', hotkey: 'shift+f5', fn: vi.fn() },
+      { id: 'stepOver', title: 'Step Over', hotkey: 'f10', fn: vi.fn() },
+      { id: 'stepOut', title: 'Step Out', hotkey: 'shift+f11', fn: vi.fn() },
+    ];
+    for (const platform of ['mac', 'other'] as const) {
+      const list = buildKeybindingDisplayCommands(fkeys, tk, {}, platform);
+      expect(ids(selectVisibleKeybindingCommands(list, '"f5"', platform))).toEqual(['continue']);
+      expect(ids(selectVisibleKeybindingCommands(list, '"F10"', platform))).toEqual(['stepOver']);
+      expect(ids(selectVisibleKeybindingCommands(list, '"shift+f5"', platform))).toEqual(['stop']);
+      expect(ids(selectVisibleKeybindingCommands(list, '"f11"', platform))).toEqual([]);
+    }
+  });
+
+  it('引号查询无法解析为键位 → 按去引号后的文本匹配', () => {
+    const mac = buildKeybindingDisplayCommands(cmds, tk, {}, 'mac');
+    expect(ids(selectVisibleKeybindingCommands(mac, '"save as"', 'mac'))).toEqual(['saveAs']);
+    expect(ids(selectVisibleKeybindingCommands(mac, '"show explorer"', 'mac'))).toEqual(['explorer']);
+  });
 });
 
 describe('KeybindingsTabContent — 搜索框 Esc(对齐 VSCode)', () => {
@@ -893,6 +916,19 @@ describe('KeybindingsTabContent — 录制按键搜索', () => {
     expect(input.value).toBe('next');
     fireEvent.keyDown(input, { key: 'Escape', code: 'Escape' });
     expect(input.value).toBe('');
+  });
+
+  it('带修饰的 Esc 照常录成查询、不退出录制(VSCode equals(KeyCode.Escape) 只认无修饰)', () => {
+    const { input, toggle } = setup();
+    fireEvent.click(toggle);
+    expect(fireEvent.keyDown(input, { key: 'Escape', code: 'Escape', altKey: true })).toBe(false);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(input.value).toBe('"alt+escape"');
+    fireEvent.keyDown(input, { key: 'Escape', code: 'Escape', shiftKey: true });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(input.value).toBe('"shift+escape"');
+    fireEvent.keyDown(input, { key: 'Escape', code: 'Escape' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('搜索框聚焦时 Alt+K(mac ⌥⌘K)开启录制', () => {
@@ -1176,5 +1212,23 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     fireEvent.click(remove);
     await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(useKeybindingsStore.getState().overrides).toEqual({});
+  });
+});
+
+// 录键弹窗点冲突项 = 「显示相同的快捷键」(VSCode showSimilarKeybindings):与右键菜单同样写引号精确查询,不混入多修饰键的绑定。
+describe('KeybindingsTabContent — 录键弹窗点冲突项按精确键位过滤', () => {
+  it('录到 Ctrl+S 点冲突项「Save」→ 查询 `"ctrl+s"`,只列 Ctrl+S,不连带 Ctrl+Shift+S', () => {
+    coApp.commands.register({ id: 'save', title: 'Save', hotkey: 'mod+s', fn: vi.fn() });
+    coApp.commands.register({ id: 'saveAs', title: 'Save As', hotkey: 'mod+shift+s', fn: vi.fn() });
+    coApp.commands.register({ id: 'other', title: 'Other', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="other"]')!);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-keybinding-conflicts] button')!);
+    expect((container.querySelector('input') as HTMLInputElement).value).toBe('"ctrl+s"');
+    const rows = Array.from(container.querySelectorAll('[data-keybinding-row]')).map((li) => li.getAttribute('data-keybinding-row'));
+    expect(rows).toEqual(['save']);
   });
 });
