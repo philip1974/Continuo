@@ -36,7 +36,7 @@
   其它窗口经设置跨窗同步各自更新
 - 代码编辑器(含 Markdown 源码模式)`.cm-scroller` 取这两个变量;改字体 / 行高 / 字号后 CodeMirror 重新测量(光标、选区、
   点击定位按新行高)
-- 补全列表的字体 / 行高取同样两个变量(见 code-editor-theme;e2e `font-settings.spec.ts` 补全列表用例)
+- 补全列表的字体 / 行高取同样两个变量,最大高度 = 7 × 项行高(任意行高都是整 7 项;见 code-editor-theme;e2e `font-settings.spec.ts` 补全列表用例)
 - Markdown 编辑 / 预览:正文字体不变;代码块与行内代码跟随编辑器字体(`--crepe-font-code`;VSCode Markdown 预览代码同取
   编辑器字体),行高不跟随
 

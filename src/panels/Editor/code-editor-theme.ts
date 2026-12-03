@@ -239,7 +239,12 @@ function chromeTheme(dark: boolean): Extension {
       // 补全列表字体 / 行高同编辑器正文(VSCode suggestWidgetRenderer:列表 fontFamily / lineHeight 取编辑器 fontInfo,每项高 = 行高;
       // 字号从 .cm-editor 继承)。盖掉 @codemirror/autocomplete 自带的 monospace、行高 1.2 与上下 1px 内边距(同选择器、主题优先于 baseTheme)。
       // 行高与 CODE_EDITOR_LAYOUT_THEME 的 .cm-scroller 同一来源;Markdown 代码块正文不跟随 editor.lineHeight,见 markdownCodeBlockTheme。
-      '.cm-tooltip.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--wm-editor-font-family, var(--wm-font-mono))' },
+      // 最大高度按项高算(VSCode suggestWidget:列表高 = 项数 × itemHeight),盖掉 baseTheme 按字号的 10em(行高变大时可见项锐减、末项截半)。
+      // 取 7 项:默认行高下与原 10em(≈ 7.4 项)接近;行高缺省写 1.4em(= 项的 1.4,ul 与 li 同字号)。
+      '.cm-tooltip.cm-tooltip-autocomplete > ul': {
+        fontFamily: 'var(--wm-editor-font-family, var(--wm-font-mono))',
+        maxHeight: 'calc(7 * var(--wm-editor-line-height, 1.4em))',
+      },
       '.cm-tooltip.cm-tooltip-autocomplete > ul > li, .cm-tooltip.cm-tooltip-autocomplete > ul > completion-section': {
         lineHeight: 'var(--wm-editor-line-height, 1.4)',
         paddingTop: '0',
@@ -339,7 +344,8 @@ export const markdownCodeBlockTheme: Extension = [
   EditorView.theme({
     '&': { backgroundColor: 'var(--crepe-color-surface)' },
     '.cm-gutters': { backgroundColor: 'var(--crepe-color-surface)' },
-    // 代码块正文行高是 CodeMirror 默认 1.4(不跟随 editor.lineHeight),补全列表同之
+    // 代码块正文行高是 CodeMirror 默认 1.4(不跟随 editor.lineHeight),补全列表同之(最大高度同为 7 项)
+    '.cm-tooltip.cm-tooltip-autocomplete > ul': { maxHeight: 'calc(7 * 1.4em)' },
     '.cm-tooltip.cm-tooltip-autocomplete > ul > li, .cm-tooltip.cm-tooltip-autocomplete > ul > completion-section': { lineHeight: '1.4' },
   }),
   LIGHT,

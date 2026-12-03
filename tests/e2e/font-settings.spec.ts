@@ -135,7 +135,10 @@ test('补全列表字体 / 字号 / 行高同编辑器正文,改 editor.fontFami
         lineHeight: s(line).lineHeight,
         liLineHeight: s(li).lineHeight,
         liHeight: li.getBoundingClientRect().height,
-        lineBoxHeight: line.getBoundingClientRect().height,      };
+        lineBoxHeight: line.getBoundingClientRect().height,
+        // 列表最大高度能容纳的项数(与当前候选个数无关)
+        visibleItems: parseFloat(s(ul).maxHeight) / li.getBoundingClientRect().height,
+      };
     });
   const m = await metrics();
   expect(m.ulFont).toBe(m.lineFont);
@@ -151,6 +154,14 @@ test('补全列表字体 / 字号 / 行高同编辑器正文,改 editor.fontFami
   expect(after.ulFont).toBe(after.lineFont);
   expect(after.liLineHeight).toBe('24px');
   expect(Math.abs(after.liHeight - 24), JSON.stringify(after)).toBeLessThan(0.5);
+
+  // 第 173 轮 A1:列表最大高度曾是按字号的 10em,行高变大后可见项锐减且末项截半。按项高算:默认与行高 30 都恰好 7 项(整数)。
+  expect(Math.abs(m.visibleItems - 7), JSON.stringify(m)).toBeLessThan(0.02);
+  expect(Math.abs(after.visibleItems - 7), JSON.stringify(after)).toBeLessThan(0.02);
+  await setSetting(win, 'editor.lineHeight', 30);
+  await expect.poll(async () => (await metrics()).liLineHeight).toBe('30px');
+  const tall = await metrics();
+  expect(Math.abs(tall.visibleItems - 7), JSON.stringify(tall)).toBeLessThan(0.02);
 });
 
 /** 活动终端缓冲区文本。 */

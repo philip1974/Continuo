@@ -130,6 +130,14 @@ describe('补全列表字体与行高同编辑器正文', () => {
     expect(getComputedStyle(icon).verticalAlign).toBe('top');
   });
 
+  // 第 173 轮 A1:列表最大高度曾仍是 baseTheme 的 10em(按字号),项行高随 editor.lineHeight 变大后可见项锐减且末项截半。
+  // VSCode suggestWidget 列表高 = 项数 × itemHeight;此处按项高取 7 项(默认行高下与原 10em ≈ 7.4 项接近)。
+  it('代码编辑器:补全列表最大高度 = 7 × 项行高(行高缺省时 1.4em,与项行高同一来源)', async () => {
+    const view = await mount('dark');
+    const { ul } = completionList(view);
+    expect(getComputedStyle(ul).maxHeight).toBe('calc(7 * var(--wm-editor-line-height, 1.4em))');
+  });
+
   it('Markdown 代码块:字体同编辑器字体变量,行高同代码块正文(CodeMirror 默认 1.4,代码块不跟随 editor.lineHeight)', () => {
     const parent = document.createElement('div');
     document.body.appendChild(parent);
@@ -142,6 +150,8 @@ describe('补全列表字体与行高同编辑器正文', () => {
       expect(getComputedStyle(ul).fontFamily).toBe('var(--wm-editor-font-family, var(--wm-font-mono))');
       expect(getComputedStyle(li).lineHeight).toBe('1.4');
       expect(getComputedStyle(li).paddingTop).toBe('0px');
+      // 7 项 × 1.4(计算值化简为 9.8em)
+      expect(getComputedStyle(ul).maxHeight).toBe('calc(9.8em)');
     } finally {
       view.destroy();
       parent.remove();
