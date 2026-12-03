@@ -15,7 +15,8 @@
 
 - 通用 `PluginRenderBoundary`(`src/plugins/PluginRenderBoundary.tsx`)包住每个第三方贡献的渲染点:
   - 面板 factory(`shell/dock/panel-components.tsx`)、设置页 `render()` 与导航图标(`plugins/settings/SettingsPanel.tsx`)
-    —— **块级**回退:`role="alert"`,文案「插件「X」渲染出错」,带「禁用插件」「重载」按钮(分别调 manager.disable / reload)。
+    —— **块级**回退:`role="alert"` 只包文案「插件「X」渲染出错」,其外带「禁用插件」「重载」按钮(分别调 manager.disable / reload;
+    按钮文字不读进警报)。
   - 状态栏项 `render()`(`shell/StatusBar.tsx`)、功能区图标(`shell/IconSidebar.tsx`)、编辑器操作图标
     (`panels/Editor/EditorHeader.tsx`)、资源管理器右键菜单图标(`panels/Explorer/ContextMenu.tsx`)、资源管理器装饰图标
     (`panels/Explorer/FileRow.tsx`)、设置页导航图标 —— **紧凑**回退:一个警示图标,`title` / `aria-label` 为「插件「X」渲染出错」。

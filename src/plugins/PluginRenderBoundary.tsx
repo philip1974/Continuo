@@ -128,8 +128,9 @@ function RenderErrorFallback({
       });
   };
   return (
-    <div ref={rootRef} role="alert" className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-fg-muted">
-      <p className="flex items-center gap-2 text-error">
+    // alert 只包失败原因,「禁用插件」「重载」在其外:按钮文字不读进警报(同市场索引失败块)。
+    <div ref={rootRef} className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-fg-muted">
+      <p role="alert" className="flex items-center gap-2 text-error">
         {ERROR_ICON}
         <span>{message}</span>
       </p>

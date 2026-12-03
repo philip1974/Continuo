@@ -107,8 +107,9 @@ function PluginStateNote({ plugin }: { readonly plugin: PluginListItem | undefin
   // 授权弹窗未答复:激活尚未决定,不显示 / 播报「已启用」(拒绝后会翻成失败)。
   if (!plugin || plugin.grantPending) return null;
   if (plugin.status === 'failed' && plugin.error) {
+    // 不作 live region(同插件页):失败只由 PluginFailureNotifier 的通知播报,卡片每次挂载都警报会与通知重复。
     return (
-      <div role="alert" data-code={plugin.error.code} className="mt-1 text-2xs text-error">
+      <div data-code={plugin.error.code} className="mt-1 text-2xs text-error">
         {localizePluginError(plugin.error)}
       </div>
     );

@@ -15,7 +15,7 @@
 
 - dock 的 `PanelHost`(`src/shell/dock/panel-components.tsx`)给内置面板内容包 `PanelErrorBoundary`
   (`src/shell/dock/PanelErrorBoundary.tsx`);第三方插件面板仍走 `PluginRenderBoundary`(`plugin-render-isolation/`)。
-- 出错时只有该面板显示 `role="alert"` 错误块:文案「此面板加载失败。」+「重试」按钮(三语);其它面板与窗口其余部分照常可用。
+- 出错时只有该面板显示错误块:`role="alert"` 只包文案「此面板加载失败。」,「重试」按钮在 alert 区外(三语;按钮文字不读进警报);其它面板与窗口其余部分照常可用。
 - 「重试」换 key 重挂面板内容;`preloadableLazy` 不缓存失败的加载 → 重新请求 chunk,成功即显示面板内容;焦点在错误块内时
   交给重挂出的面板内容(等落点出现,不掉到 body)。
 - e2e:`tests/e2e/panel-chunk-load-failure.spec.ts`(删掉终端 chunk 后新建终端只有该面板报错、其余界面可用;放回后点「重试」恢复)。

@@ -48,7 +48,8 @@
   答复后恢复(不显示可点的「禁用」)
 - Git URL 段「已安装 / 已是最新」消息在该插件被卸载(含其它窗口)或版本变了后不再显示;「已卸载 X」在该插件重新装上后不再显示
   (之后再卸载也不重现;同 marketplace-tab `liveInstallOpMsg`)
-- error / warning 文案显示(权限按本地化名称,见 plugin-failure-notify);warning(部分授权等)与「等待其他窗口授权」是插件当前状态的静态说明,不带 role / aria-live
+- error / warning 文案显示(权限按本地化名称,见 plugin-failure-notify);error(运行失败 / 无效插件原因)、warning(部分授权等)与「等待其他窗口授权」
+  都是插件当前状态的静态说明,不带 role / aria-live —— 失败只由 plugin-failure-notify 的通知播报一次,行内 alert 会在每次打开 / 切回插件页重新警报并与通知重复
   (VSCode 扩展列表的状态 / 警告不作 live region;随行一起出现的 live region 多数读屏也不播)
 
 ### Git URL 安装

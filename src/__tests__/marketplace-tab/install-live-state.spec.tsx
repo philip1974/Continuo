@@ -76,10 +76,10 @@ describe('市场卡片安装', () => {
     expect(container.textContent).not.toContain('已启用');
 
     setList([listItem('a', 'failed', { code: 'PERMISSION_DENIED', message: 'fs', params: { perms: 'fs' } })]);
-    const alert = Array.from(container.querySelectorAll('[role=alert]')).find((n) =>
-      (n.textContent ?? '').includes('所需权限已被拒绝：文件系统'),
-    );
-    expect(alert).toBeTruthy();
+    const reason = container.querySelector('[data-code="PERMISSION_DENIED"]');
+    expect(reason?.textContent).toBe('所需权限已被拒绝：文件系统');
+    // 失败播报只由 PluginFailureNotifier 的通知负责(同插件页):卡片上的原因是静态说明,不是 alert。
+    expect(reason!.closest('[role=alert],[aria-live]')).toBeNull();
     expect(container.textContent).not.toContain('已启用');
 
     setList([listItem('a', 'enabled')]);

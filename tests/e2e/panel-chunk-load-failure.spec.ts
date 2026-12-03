@@ -24,14 +24,19 @@ test('删掉终端 chunk 后新建终端:只有该面板报错、其余界面可
   };
   try {
     expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
-    const alert = window.getByRole('alert').filter({ hasText: /^(此面板加载失败。|This panel failed to load\.|이 패널을 불러오지 못했습니다\.)/ });
+    // alert 只含失败原因(精确匹配,「重试」按钮文字不读进警报);按钮在 alert 区外、同一面板内。
+    const alert = window.getByRole('alert').filter({ hasText: /^(此面板加载失败。|This panel failed to load\.|이 패널을 불러오지 못했습니다\.)$/ });
     await expect(alert).toBeVisible({ timeout: 15_000 });
     // 窗口其余部分照常:状态栏 / 设置按钮仍在
     await expect(window.locator('footer[data-statusbar]')).toBeVisible();
     await expect(window.getByRole('button', { name: SETTINGS })).toBeVisible();
 
     restore();
-    await alert.getByRole('button', { name: /^(重试|Retry|다시 시도)$/ }).click();
+    await window
+      .locator('.dv-content-container')
+      .filter({ has: alert })
+      .getByRole('button', { name: /^(重试|Retry|다시 시도)$/ })
+      .click();
     await expect(alert).toHaveCount(0, { timeout: 15_000 });
     await expect(window.getByRole('textbox', { name: TERMINAL_INPUT }).first()).toBeAttached({ timeout: 15_000 });
   } finally {

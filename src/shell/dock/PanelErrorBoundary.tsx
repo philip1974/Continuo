@@ -63,12 +63,12 @@ function PanelErrorFallback({ onRetry }: { onRetry: (handBackFocus: boolean) => 
     onRetry(root !== null && focusWithinOrLost(root.ownerDocument, root));
   };
   return (
+    // alert 只包失败原因,「重试」在其外:按钮文字不读进警报(同市场索引失败块)。
     <div
       ref={rootRef}
-      role="alert"
       className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-fg-muted"
     >
-      <p>{t('dock.panel.load_failed')}</p>
+      <p role="alert">{t('dock.panel.load_failed')}</p>
       <Button variant="secondary" size="sm" onClick={retry}>
         {t('dock.panel.load_retry')}
       </Button>

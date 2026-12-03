@@ -53,7 +53,7 @@ installFromGit(overwrite,不卸载)+ reload;ratings 显示评分。**
     安装后插件可能因权限被全部拒绝 / 激活失败而未启用
   - 抛 / ok=false → msg=「✘ …」
 - 启用结果从 PluginManager 实时状态派生(`install-live-state.spec.tsx`):已在插件列表的卡片显示一行状态 ——
-  enabled「已启用」/ disabled「已禁用」/ failed 显示本地化原因(如「所需权限已被拒绝:文件系统」,`role=alert`,同插件页);
+  enabled「已启用」/ disabled「已禁用」/ failed 显示本地化原因(如「所需权限已被拒绝:文件系统」,同插件页是静态说明、不作 live region,失败只由 plugin-failure-notify 的通知播报);
   Git URL 段安装成功后同样跟随所装插件的实时状态。插件页 Git 安装成功文案同改为「已安装 X vY」(行内已显示状态)。
   - 授权弹窗未答复(`PluginListItem.grantPending`:安装后热激活 / 启动激活弹出的授权)→ 不显示 / 不播报「已启用」
     (此时 status 仍是 enabled,拒绝后翻成失败);答复后照实时状态显示。

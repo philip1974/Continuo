@@ -11,8 +11,6 @@ import { waitForTestHooks } from './helpers/app-ready';
 
 const PLUGIN_ID = 'acme.bad';
 const RENDER_ERROR = /^(插件「Acme Bad」渲染出错|Plugin “Acme Bad” failed to render|플러그인 'Acme Bad' 렌더링 오류)$/;
-/** 块级错误(面板 / 设置页)含按钮文字,按子串匹配。 */
-const RENDER_ERROR_BLOCK = /(插件「Acme Bad」渲染出错|Plugin “Acme Bad” failed to render|플러그인 'Acme Bad' 렌더링 오류)/;
 const FAILURE_TOAST = /(Acme Bad)/;
 /** 失败通知的原因部分(plugin-error-text RENDER_FAILED)。 */
 const RENDER_ERROR_REASON = /(界面渲染出错|UI failed to render|렌더링)/;
@@ -85,7 +83,15 @@ test('状态栏项渲染抛错:主窗其余照常、该项为错误图标、弹�
     await expect(win.locator('footer').getByTitle(RENDER_ERROR)).toBeVisible({ timeout: 15_000 });
     // 设置仍可打开(主窗可交互)
     await openSettingsTab(win, PLUGINS_TAB);
-    await expect(win.locator('[data-plugins-section="user"] [data-code="RENDER_FAILED"]')).toBeVisible();
+    const userSection = win.locator('[data-plugins-section="user"]');
+    await expect(userSection.locator('[data-code="RENDER_FAILED"]')).toBeVisible();
+    // 行内失败原因是静态说明(失败只由通知播报一次):打开 / 切走切回插件页都不插入 alert / live region。
+    const liveInSection = userSection.locator('[role=alert], [aria-live]');
+    await expect(liveInSection).toHaveCount(0);
+    await win.getByRole('button', { name: GENERAL_TAB }).click();
+    await openSettingsTab(win, PLUGINS_TAB);
+    await expect(userSection.locator('[data-code="RENDER_FAILED"]')).toBeVisible();
+    await expect(liveInSection).toHaveCount(0);
   } finally {
     await closeDiscardingUnsaved(app);
   }
@@ -97,9 +103,10 @@ test('面板渲染抛错只在该面板显示错误块;「禁用插件」后变�
   try {
     await expect(win.locator('footer').getByTitle(RENDER_ERROR)).toBeVisible({ timeout: 15_000 });
     await win.evaluate(() => globalThis.__continuoTest!.executeCommand('acme.bad.open'));
-    const alert = win.getByRole('alert').filter({ hasText: RENDER_ERROR_BLOCK });
+    // 块级错误的 alert 只含失败原因(精确匹配),按钮在 alert 区外、同一面板内。
+    const alert = win.getByRole('alert').filter({ hasText: RENDER_ERROR });
     await expect(alert).toBeVisible();
-    await alert.getByRole('button', { name: DISABLE_PLUGIN }).click();
+    await win.locator('.dv-content-container').filter({ has: alert }).getByRole('button', { name: DISABLE_PLUGIN }).click();
     await expect(win.getByText(DISABLED_PLACEHOLDER)).toBeVisible();
     const enable = win
       .locator('.dv-content-container')
@@ -121,9 +128,9 @@ test('设置页渲染抛错只在内容区显示错误块,导航照常可切走'
   try {
     await expect(win.locator('footer').getByTitle(RENDER_ERROR)).toBeVisible({ timeout: 15_000 });
     await openSettingsTab(win, BAD_TAB);
-    await expect(win.getByRole('alert').filter({ hasText: RENDER_ERROR_BLOCK })).toBeVisible();
+    await expect(win.getByRole('alert').filter({ hasText: RENDER_ERROR })).toBeVisible();
     await win.getByRole('button', { name: GENERAL_TAB }).click();
-    await expect(win.getByRole('alert').filter({ hasText: RENDER_ERROR_BLOCK })).toHaveCount(0);
+    await expect(win.getByRole('alert').filter({ hasText: RENDER_ERROR })).toHaveCount(0);
   } finally {
     await closeDiscardingUnsaved(app);
   }
@@ -146,11 +153,11 @@ test('启用后立即渲染出错:启用状态已持久化;错误块「重载」
     await expect(win.getByRole('button', { name: DISABLE_ROW })).toBeFocused();
 
     await win.evaluate(() => globalThis.__continuoTest!.executeCommand('acme.bad.open'));
-    const alert = win.getByRole('alert').filter({ hasText: RENDER_ERROR_BLOCK });
+    const alert = win.getByRole('alert').filter({ hasText: RENDER_ERROR });
     await expect(alert).toBeVisible();
-    await alert.getByRole('button', { name: RELOAD }).click();
+    await win.locator('.dv-content-container').filter({ has: alert }).getByRole('button', { name: RELOAD }).click();
     // 重载 = 重启插件:仍启用(仍渲染出错),不是「已禁用」占位
-    await expect(win.getByRole('alert').filter({ hasText: RENDER_ERROR_BLOCK })).toBeVisible();
+    await expect(win.getByRole('alert').filter({ hasText: RENDER_ERROR })).toBeVisible();
     await expect(win.getByText(DISABLED_PLACEHOLDER)).toHaveCount(0);
     await expect(win.locator('footer').getByTitle(RENDER_ERROR)).toBeVisible();
     expect(readEnabledIds(ud)).toContain(PLUGIN_ID);

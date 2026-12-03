@@ -61,7 +61,9 @@ describe('perf E2 — 编辑引擎加载失败的局部边界与重试', () => {
       render(<EditorPanel />);
 
       const alert = await screen.findByRole('alert');
-      expect(alert.textContent).toContain(t('panels.editor.engine_load_failed'));
+      // 警报只播失败原因;「重试」按钮在 alert 区外,其文字不读进警报。
+      expect(alert.textContent).toBe(t('panels.editor.engine_load_failed'));
+      expect(screen.getByRole('button', { name: t('panels.editor.engine_load_retry') }).closest('[role=alert]')).toBeNull();
       // 面板其余部分(tab 栏)仍在
       expect(screen.getByText('a.ts')).toBeTruthy();
 

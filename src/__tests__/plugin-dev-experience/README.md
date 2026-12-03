@@ -20,8 +20,8 @@
   (`skip: { code: PLUGIN_DIR_NAME_MISMATCH | PLUGIN_MAIN_UNAVAILABLE, params }`),不再只在 stdout 告警。
   主进程内部的 `listPluginDirs(baseDir)` 默认仍只返回可激活目录。
 - renderer 把准入失败的目录(上述两类 + `INVALID_JSON` / `SCHEMA_ERROR` / `INCOMPATIBLE_VERSION`)登记为**无效插件行**
-  (`PluginManager.listInvalid()`):名称 / id / 版本(manifest 里是字符串时)、「无效」标记、文件夹、本地化原因(role=alert,
-  `data-code` 留原始 code)、「修好后保存即可,无需重启」提示;只读,没有操作按钮。目录名已登记为插件的不重复成无效行
+  (`PluginManager.listInvalid()`):名称 / id / 版本(manifest 里是字符串时)、「无效」标记、文件夹、本地化原因(静态说明,不作 live region ——
+  失败只由 plugin-failure-notify 的通知播报一次;`data-code` 留原始 code)、「修好后保存即可,无需重启」提示;只读,没有操作按钮。目录名已登记为插件的不重复成无效行
   (失败显示在插件自己的行上)。
 - `SCHEMA_ERROR` 带字段级问题(`parseManifest` 的 `issues`:`path` + 归一化的 `code` + 参数),逐条按 code 本地化;
   manifest 校验文案不再有中文硬编码(id 规则的英文兜底 + `id_format` 本地化)。

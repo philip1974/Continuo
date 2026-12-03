@@ -364,7 +364,7 @@ describe('PluginsTabContent — 第三方插件:空态', () => {
 });
 
 describe('PluginsTabContent — 无效插件行(BDD: plugin-dev-experience)', () => {
-  it('准入失败的目录显示为只读行:名称 / id / 「无效」标记 / 文件夹 / 本地化原因(role=alert,data-code)/ 修好即生效的提示', () => {
+  it('准入失败的目录显示为只读行:名称 / id / 「无效」标记 / 文件夹 / 本地化原因(data-code,非 live region)/ 修好即生效的提示', () => {
     installPluginsApi(vi.fn());
     getMgr.mockReturnValue({
       listAll: () => [],
@@ -387,9 +387,11 @@ describe('PluginsTabContent — 无效插件行(BDD: plugin-dev-experience)', ()
     expect(text).toContain('无效');
     expect(text).toContain('文件夹：plugins/com.bad/');
     expect(text).toContain('无需重启');
-    const alert = row.querySelector('[role=alert]')!;
-    expect(alert.getAttribute('data-code')).toBe('INCOMPATIBLE_VERSION');
-    expect(alert.textContent).toBe('需要 Continuo 9.0.0 或更高版本（当前：1.0.0）');
+    const reason = row.querySelector('[data-code]')!;
+    expect(reason.getAttribute('data-code')).toBe('INCOMPATIBLE_VERSION');
+    expect(reason.textContent).toBe('需要 Continuo 9.0.0 或更高版本（当前：1.0.0）');
+    // 失败播报只由 PluginFailureNotifier 的通知负责:行内原因是静态说明,每次打开插件页都重新警报会与通知重复。
+    expect(row.querySelector('[role=alert],[role=status],[aria-live]')).toBeNull();
     expect(row.querySelector('button')).toBeNull(); // 只读:修好后自动登记
     expect(container.textContent).not.toContain('暂无第三方插件'); // 有无效行时不是空态
   });
@@ -470,8 +472,9 @@ describe('PluginsTabContent — 第三方插件:列表渲染', () => {
     expect(labels.some((l) => l.includes('beta'))).toBe(true);
   });
 
-  // a11y(A68,A41 同族):插件运行时 error 异步出现须 live region(失败=role=alert)。
-  it('a11y · 插件 error → 在 role=alert', () => {
+  // a11y:插件失败由 PluginFailureNotifier 的通知播报一次(VSCode 扩展列表同样不作 live region);行内原因是静态说明,
+  // 若是 role=alert,每次打开 / 切回插件页都重新警报且与通知重复。
+  it('a11y · 插件 error → 显示本地化原因,不在 live region', () => {
     installPluginsApi(vi.fn());
     const fakeMgr: FakeManager = {
       listAll: () => [
@@ -480,9 +483,10 @@ describe('PluginsTabContent — 第三方插件:列表渲染', () => {
     };
     getMgr.mockReturnValue(fakeMgr);
     const { container } = render(<PluginsTabContent />);
-    const alert = container.querySelector('[role=alert]');
-    expect(alert).not.toBeNull();
-    expect(alert!.textContent).toContain('kaput');
+    const reason = container.querySelector('[data-code="EBOOM"]');
+    expect(reason).not.toBeNull();
+    expect(reason!.textContent).toContain('kaput');
+    expect(container.querySelector('[role=alert],[aria-live]')).toBeNull();
   });
 
   // a11y:部分授权等 warning 是插件当前状态的静态说明(VSCode 扩展列表的状态 / 警告不作 live region),随行一起出现的

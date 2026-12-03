@@ -153,7 +153,10 @@ describe('面板 factory 渲染抛错', () => {
     mountDock();
     expect(screen.getByText('core content')).toBeTruthy();
     const alert = screen.getByRole('alert');
-    expect(alert.textContent).toContain(INLINE_TITLE);
+    // 警报只播失败原因;「禁用插件」「重载」按钮在 alert 区外,其文字不读进警报。
+    expect(alert.textContent).toBe(INLINE_TITLE);
+    expect(screen.getByRole('button', { name: 'Disable Plugin' }).closest('[role=alert]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reload' }).closest('[role=alert]')).toBeNull();
     expect(mgr.markRenderFailed).toHaveBeenCalledWith('acme.bad', expect.any(Error));
     fireEvent.click(screen.getByRole('button', { name: 'Disable Plugin' }));
     expect(mgr.disable).toHaveBeenCalledWith('acme.bad');

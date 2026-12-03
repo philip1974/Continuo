@@ -506,7 +506,9 @@ function UserPluginsSection() {
                   </Badge>
                 </div>
                 <div className="mt-1 text-2xs text-fg-dim">{t('plugins_tab.invalid.folder', { dir: item.dir })}</div>
-                <div role="alert" data-code={item.error.code} className="mt-1 text-2xs text-error">
+                {/* 不作 live region:失败只由 PluginFailureNotifier 的通知播报一次(VSCode 扩展列表同样不作 live region);
+                    role=alert 会在每次打开 / 切回插件页时重新警报并与通知重复。 */}
+                <div data-code={item.error.code} className="mt-1 text-2xs text-error">
                   {localizePluginError(item.error)}
                 </div>
                 <div className="mt-1 text-2xs text-fg-muted">{t('plugins_tab.invalid.hint')}</div>
@@ -530,9 +532,9 @@ function UserPluginsSection() {
                   <div className="mt-1 text-fg-muted">{p.manifest.description}</div>
                 )}
                 {p.error && (
-                  // a11y(A68,A41 同族):插件运行时错误异步出现(激活失败等),焦点常在别处 →
-                  // role=alert(失败=assertive)主动播报,否则 SR 用户不知插件状态变坏。
-                  <div role="alert" data-code={p.error.code} className="mt-1 text-2xs text-error">
+                  // a11y:插件运行时错误(激活失败等)由 PluginFailureNotifier 的通知主动播报一次(VSCode 扩展列表同样不作
+                  // live region);这里是静态说明 —— role=alert 会在每次打开 / 切回插件页时重新警报并与通知重复。
+                  <div data-code={p.error.code} className="mt-1 text-2xs text-error">
                     {/* i18n(I4):error 结构化 {code,message},渲染时按 locale 出可读文案(不再给用户看
                         `CODE: message`;原始 code 留在 data-code 供排查,BDD: plugin-failure-notify)。 */}
                     {localizePluginError(p.error)}

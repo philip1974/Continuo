@@ -29,12 +29,10 @@ export class EditorEngineErrorBoundary extends Component<Props, State> {
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     // 文案随 locale:父级 EditorPanel 订阅 locale,重渲时本组件随之重渲。
+    // alert 只包失败原因,「重试」在其外:按钮文字不读进警报(同市场索引失败块)。
     return (
-      <div
-        role="alert"
-        className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm text-fg-muted"
-      >
-        <p>{translate('panels.editor.engine_load_failed')}</p>
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm text-fg-muted">
+        <p role="alert">{translate('panels.editor.engine_load_failed')}</p>
         <Button variant="secondary" size="sm" onClick={this.props.onRetry}>
           {translate('panels.editor.engine_load_retry')}
         </Button>

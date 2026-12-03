@@ -67,7 +67,9 @@ describe('内置面板加载失败', () => {
     load = () => Promise.reject(new Error('Failed to fetch dynamically imported module'));
     mountDock();
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('This panel failed to load.');
+    // 警报只播失败原因;「重试」按钮在 alert 区外,其文字不读进警报(同市场索引失败块)。
+    expect(alert.textContent).toBe('This panel failed to load.');
+    expect(screen.getByRole('button', { name: 'Retry' }).closest('[role=alert]')).toBeNull();
     expect(screen.getByText('ok content')).toBeTruthy();
   });
 
