@@ -32,8 +32,10 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 
 - Tab 缩进当前行 / 选区,⇧Tab 反缩进(`indentLines` / `outdentLines`),焦点留在编辑器
 - 按 Esc 后紧接着 Tab:编辑器不处理(浏览器默认把焦点移到下一个控件);⌃M(mac ⇧⌥M)切换常驻 Tab 移动焦点模式
-- Markdown「编辑」模式(Milkdown / Crepe)保持 Crepe 默认:列表项 Tab 缩进 / ⇧Tab 反缩进,代码块内 Tab 缩进,
-  普通段落 Tab 不处理(焦点移出)—— 与 VSCode 的纯文本 Markdown 编辑器不同,属富文本编辑器惯例
+- Markdown「编辑」模式(Milkdown / Crepe):列表项 Tab 缩进 / ⇧Tab 反缩进(缩不进去时不动),代码块内 Tab 缩进,表格里 Tab / ⇧Tab
+  换格;其余位置(普通段落、标题、引用等)Tab / ⇧Tab 不改文档也不插空格,按键被吞掉、焦点留在编辑区(离开编辑区用 F6 / ⇧F6;
+  `milkdown-writing-keys.ts` 的 `plainTab` / `tableTab`,见 `editor-markdown-writing-keys` 与 `milkdown-list-keys`)—— 与 VSCode 的纯文本
+  Markdown 编辑器(Tab 插缩进)不同,属富文本编辑器惯例
 
 ### 2. 弹出到独立窗口(`popout-focus.spec.tsx`)
 

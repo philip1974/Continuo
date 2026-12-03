@@ -30,6 +30,13 @@
   `editor.renderLineHighlightOnlyWhenFocus` 默认 false)。
 - 公式原文(KaTeX 未加载 / 排队补渲时)与 KaTeX 错误原文用代码字体 `--wm-editor-font-family`(缺省 `--wm-font-mono`),跟随 `editor.fontFamily`。
 - 列表序号 / 圆点 / 勾选框盒高度与行高按段落同一公式(1.5em 行高 + 上下 4px)随字号计算,任意字号下与首行文字对齐(Crepe 固定 32px 只在 16px 时对齐)。
+- 序号放不下 24px 盒宽(`123456.`)时向左伸出,不盖住正文(第 214 轮 B2;同浏览器 `list-style-position: outside` 标记、GitHub /
+  VSCode 预览);放得下时位置不变,正文列不随序号位数变化(盒宽至少 24px、按内容增长、右对齐)。
+- 列表项首块是标题 / 引用 / 围栏代码块(`- # 标题`、`- > 引用`)时(第 214 轮 B1):Milkdown 的 list_item 内容是 `paragraph block*`,
+  解析时在首块前补一个空段落 —— 此前序号 / 圆点对齐这行看不见的空行,首块首行在约 60px 下方。现在这个空段落不显示
+  (`milkdown-list-lead.ts` 加类,只改显示、不改文档),标记下移到首块首行的垂直中心(GitHub / VSCode 预览标记与首块首行对齐;
+  标题按 Crepe 的上外边距 / 行高计算,引用 4px,代码块按工具条实测,只读预览的工具条无语言按钮另算)。光标移进这个空段落
+  (收起的选区、可编辑)时照常显示;打开文档时默认停在文首的选区、只读预览里设到这里的选区不显示。
 
 ## Modules
 
@@ -37,15 +44,17 @@
 |---|---|
 | `src/styles/milkdown-font-override.css` | Crepe 变量 / 字号 / 内边距 / 表格布局覆写(在 Crepe 主题 CSS 之后 import) |
 | `src/panels/Editor/milkdown-floating-clamp.ts` | 斜杠菜单水平夹回视口的 floating-ui 中间件 |
+| `src/panels/Editor/milkdown-list-lead.ts` | 列表项首块前 schema 补的空段落加 `continuo-list-lead-empty` 类(光标在其中时去掉) |
 | `src/panels/Editor/MilkdownEditor.tsx` | 外层容器按 `editor.fontSize` 写 `font-size` 与 `--crepe-base-font-size` |
 
 ## Specs
 
 | File | 覆盖 |
 |---|---|
-| `milkdown-style-override.spec.ts` | 覆写 CSS 的声明契约(变量接 token、字号继承、内边距 clamp / 手柄下限、表格 auto 布局、列表序号盒随字号、小号次要文字四主题对比度) |
+| `milkdown-style-override.spec.ts` | 覆写 CSS 的声明契约(变量接 token、字号继承、内边距 clamp / 手柄下限、表格 auto 布局、列表序号盒随字号、长序号向左伸出、首块前空段落隐藏与标记按首块类型下移、小号次要文字四主题对比度) |
+| `list-lead-empty.spec.tsx` | 真实 Crepe(jsdom):首块为标题 / 引用 / 代码块的项补的空段落带隐藏类,段落首块 / 只有空段落的项不带;光标移进去显示、跨块选区 / 移开隐藏、打开时默认选区与只读预览不显示 |
 | `floating-viewport-clamp.spec.tsx` | 斜杠菜单夹回视口中间件(放得下不动 / 右越界左移 / 超宽贴左)、接入 BlockEdit.slashMenu、浮层 max-width 兜底 |
 | `wrapper-font-size-var.spec.tsx` | 外层容器同时写入字号与 `--crepe-base-font-size` |
 | `code-block-active-line.spec.ts` | 代码块当前行条件:失焦 / 只读带 `cm-noActiveLine`,获焦可编辑不带;普通代码编辑器主题不带 |
-| `tests/e2e/markdown-editor-style.spec.ts` | 真实 Electron 计算样式:字体、字号随设置(含代码块占位层)、窄宽内边距与块手柄位置、表头不断词、有序列表序号与首行文字同一行(10 / 28px)、代码块当前行(浅 / 深:失焦 / 预览透明、获焦画、Source 失焦照画) |
+| `tests/e2e/markdown-editor-style.spec.ts` | 真实 Electron 计算样式:字体、字号随设置(含代码块占位层)、窄宽内边距与块手柄位置、表头不断词、有序列表序号与首行文字同一行(10 / 28px)、首块为标题 / 引用 / 代码块时标记与首块首行垂直居中(编辑 / 预览 × 13 / 28px)、六位序号不盖正文且一位序号与正文位置不变、代码块当前行(浅 / 深:失焦 / 预览透明、获焦画、Source 失焦照画) |
 | `tests/e2e/markdown-preview-copy-focus.spec.ts` | 预览里 Tab 到链接 / 宽表格:计算后的 outline 为 1px solid |

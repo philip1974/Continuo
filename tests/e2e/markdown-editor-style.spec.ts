@@ -150,6 +150,75 @@ test('Edit:有序列表序号与首行文字对齐(10 / 13 / 28px)', async ({ wi
   }
 });
 
+// 第 214 轮 B1:首块不是段落的列表项,Milkdown schema 在首块前补空段落,序号对齐这行看不见的空行、首块首行在约 60px 下方。
+// GitHub / VSCode 预览标记与首块首行对齐。
+test('Edit / 预览:列表项首块是标题 / 引用 / 代码块时,序号 / 圆点与首块首行垂直居中对齐(13 / 28px)', async ({ window, workspaceRoot }) => {
+  writeFileSync(
+    path.join(workspaceRoot, 'lead.md'),
+    ['1. # Heading in item', '', '2. > quoted', '', '3. ```js', '   const a = 1;', '   ```', '', 'x', '', '- ## H2 bullet', '- ###### H6', ''].join('\n'),
+  );
+  await openWorkspaceFile(window, ['lead.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror');
+  await expect(pm.locator('li h1')).toBeVisible({ timeout: 10_000 });
+  await expect(pm.locator('li .cm-line').first()).toBeVisible();
+  await waitForTestHooks(window);
+  for (const [mode, size] of [['edit', 13], ['edit', 28], ['preview', 13], ['preview', 28]] as const) {
+    if (mode === 'preview') await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+    await window.evaluate((s) => globalThis.__continuoTest!.setSettingValue('editor.fontSize', s), size);
+    await expect
+      .poll(() => window.locator('main .milkdown').first().evaluate((el) => getComputedStyle(el).fontSize))
+      .toBe(`${size}px`);
+    await expect(pm.locator('li .cm-line').first()).toBeVisible();
+    await expect
+      .poll(() =>
+        pm.evaluate((el) =>
+          [...el.querySelectorAll('li')].map((li) => {
+            const first = [...li.querySelector('.children > .content-dom')!.children].find(
+              (c) => getComputedStyle(c).display !== 'none',
+            )!;
+            const line = first.querySelector('.cm-line') ?? first.querySelector('p') ?? first;
+            const r = document.createRange();
+            r.selectNodeContents(line);
+            const t = r.getClientRects()[0]!;
+            const l = li.querySelector('.label')!.getBoundingClientRect();
+            const dy = (t.top + t.bottom) / 2 - (l.top + l.bottom) / 2;
+            return `${first.tagName}:${Math.abs(dy) <= 2 ? 'ok' : dy.toFixed(1)}`;
+          }),
+        ),
+      { message: `${mode} ${size}px` },
+      )
+      .toEqual(['H1:ok', 'BLOCKQUOTE:ok', 'DIV:ok', 'H2:ok', 'H6:ok']);
+  }
+});
+
+// 第 214 轮 B2:序号盒宽 24px,六位序号(`123456.`)盖住正文;放得下的序号位置不变。
+test('Edit:六位序号不盖住正文;一位序号与正文位置不变', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'num.md'), '123456. six\n\nx\n\n1. one\n');
+  await openWorkspaceFile(window, ['num.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror');
+  await expect(pm.locator('li p').last()).toContainText('one', { timeout: 10_000 });
+  const geo = await pm.evaluate((el) =>
+    [...el.querySelectorAll('li')].map((li) => {
+      const textRect = (node: Element): DOMRect => {
+        const r = document.createRange();
+        r.selectNodeContents(node);
+        return r.getClientRects()[0]!;
+      };
+      const liLeft = li.getBoundingClientRect().left;
+      const label = textRect(li.querySelector('.label')!);
+      return { labelRight: label.right - liLeft, textLeft: textRect(li.querySelector('p')!).left - liLeft };
+    }),
+  );
+  const [six, one] = geo;
+  expect(six!.labelRight, '句点不被正文覆盖').toBeLessThanOrEqual(six!.textLeft);
+  // 序号盒 24px + 间隔 10px(Crepe),正文列不随序号位数变化
+  expect(one!.textLeft).toBeCloseTo(34, 0);
+  expect(six!.textLeft).toBeCloseTo(34, 0);
+  expect(one!.labelRight).toBeLessThanOrEqual(24.5);
+});
+
 test('代码块工具条键盘可见(WCAG 2.4.7):预览 Tab 到复制按钮可见且有焦点环,语言按钮不显示;编辑模式光标进代码块时工具条可见', async ({
   window,
   workspaceRoot,

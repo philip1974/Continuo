@@ -105,6 +105,59 @@
   height: calc(1.5em + 8px);
   line-height: 1.5;
 }
+/* 序号放不下 24px(`123456.`)时向左伸出,不盖住正文(同浏览器 list-style-position: outside 的标记、GitHub / VSCode 预览);
+ * 放得下时盒宽仍是 24px、右对齐,位置不变,正文列也不随位数变化。 */
+.milkdown .milkdown-list-item-block li .label-wrapper {
+  justify-content: flex-end;
+}
+.milkdown .milkdown-list-item-block li .label-wrapper .label {
+  flex-shrink: 0;
+  min-width: 24px;
+  width: max-content;
+}
+
+/* 首块不是段落的列表项(`- # 标题` / `- > 引用` / 首块为围栏代码):schema 在首块前补的空段落不显示(milkdown-list-lead.ts,
+ * 光标移进去时去掉这个类),标记下移到首块首行的垂直中心(GitHub / VSCode 预览标记与首块首行对齐)。
+ * 下移量 = 首块首行中心 − 标记中心(4px + 0.75em,见上);标题 = 上外边距 + 2px 内边距 + 字号 × 行高 / 2(Crepe reset 的值),
+ * 引用 = 4px 外边距(内段落与列表段落同样式),代码块 = 外边距 + 工具条 + 代码首行(e2e 实测)。 */
+.milkdown .milkdown-list-item-block li .content-dom > p.continuo-list-lead-empty {
+  display: none;
+}
+.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h1) > .label-wrapper {
+  margin-top: calc(30px + 0.8125em); /* 32 + 2 − 4;2.625 × 1.1905 / 2 − 0.75 */
+}
+.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h2) > .label-wrapper {
+  margin-top: calc(26px + 0.625em); /* 28 + 2 − 4;2.25 × 1.2222 / 2 − 0.75 */
+}
+.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h3) > .label-wrapper {
+  margin-top: calc(22px + 0.5em); /* 24 + 2 − 4;2 × 1.25 / 2 − 0.75 */
+}
+.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h4) > .label-wrapper {
+  margin-top: calc(18px + 0.375em); /* 20 + 2 − 4;1.75 × 1.2857 / 2 − 0.75 */
+}
+.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h5) > .label-wrapper {
+  margin-top: calc(14px + 0.25em); /* 16 + 2 − 4;1.5 × 1.3333 / 2 − 0.75 */
+}
+.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + h6) > .label-wrapper {
+  margin-top: calc(14px + 0.125em); /* 16 + 2 − 4;1.125 × 1.5556 / 2 − 0.75 */
+}
+.milkdown .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + blockquote) > .label-wrapper {
+  margin-top: 4px;
+}
+.milkdown
+  .milkdown-list-item-block
+  li:has(> .children > .content-dom > .continuo-list-lead-empty + .milkdown-code-block)
+  > .label-wrapper {
+  margin-top: calc(42px - 0.0625em);
+}
+/* 只读预览的代码块工具条不显示语言按钮,矮 6px */
+.milkdown
+  .ProseMirror[contenteditable='false']
+  .milkdown-list-item-block
+  li:has(> .children > .content-dom > .continuo-list-lead-empty + .milkdown-code-block)
+  > .label-wrapper {
+  margin-top: calc(36px - 0.0625em);
+}
 
 /* Markdown 图片(markdown-image-view.ts 的 nodeView:span.co-md-image 包 <img> 或 alt 占位;BDD: src/__tests__/editor-image-preview/)。
  * - 行内显示(同浏览器默认 / VSCode Markdown 预览):Tailwind preflight 把 img 设成 display: block,徽章行被拆成上下堆叠、

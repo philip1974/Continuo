@@ -72,6 +72,37 @@ describe('Milkdown 样式覆写', () => {
     expect(label).toMatch(/line-height:\s*1\.5(;|\s|$)/);
   });
 
+  // 第 214 轮 B2:序号盒宽固定 24px,`123456.` 盖住正文
+  it('序号放不下 24px 时向左伸出(盒宽至少 24px、按内容增长、不被压缩),正文列不动', () => {
+    expect(block('.milkdown .milkdown-list-item-block li .label-wrapper')).toMatch(/justify-content:\s*flex-end/);
+    const label = block('.milkdown .milkdown-list-item-block li .label-wrapper .label');
+    expect(label).toMatch(/min-width:\s*24px/);
+    expect(label).toMatch(/(^|[\s;])width:\s*max-content/);
+    expect(label).toMatch(/flex-shrink:\s*0/);
+  });
+
+  // 第 214 轮 B1:首块不是段落的列表项,schema 补的空段落(milkdown-list-lead 加类)不显示,标记下移到首块首行
+  it('列表项首块前补的空段落不显示;标记按首块类型(标题 / 引用 / 代码块,预览另算)下移', () => {
+    const rules = new Map<string, string>();
+    const re = /([^{}]+)\{([^{}]*)\}/g;
+    for (let m = re.exec(css); m; m = re.exec(css)) rules.set(m[1]!.replace(/\s+/g, ' ').trim(), m[2]!);
+    expect(rules.get('.milkdown .milkdown-list-item-block li .content-dom > p.continuo-list-lead-empty')).toMatch(/display:\s*none/);
+    const lead = (first: string, prefix = '.milkdown'): string | undefined =>
+      rules.get(`${prefix} .milkdown-list-item-block li:has(> .children > .content-dom > .continuo-list-lead-empty + ${first}) > .label-wrapper`);
+    const expected: Record<string, RegExp> = {
+      h1: /margin-top:\s*calc\(30px \+ 0\.8125em\)/,
+      h2: /margin-top:\s*calc\(26px \+ 0\.625em\)/,
+      h3: /margin-top:\s*calc\(22px \+ 0\.5em\)/,
+      h4: /margin-top:\s*calc\(18px \+ 0\.375em\)/,
+      h5: /margin-top:\s*calc\(14px \+ 0\.25em\)/,
+      h6: /margin-top:\s*calc\(14px \+ 0\.125em\)/,
+      blockquote: /margin-top:\s*4px/,
+      '.milkdown-code-block': /margin-top:\s*calc\(42px - 0\.0625em\)/,
+    };
+    for (const [first, value] of Object.entries(expected)) expect(lead(first), first).toMatch(value);
+    expect(lead('.milkdown-code-block', ".milkdown .ProseMirror[contenteditable='false']")).toMatch(/margin-top:\s*calc\(36px - 0\.0625em\)/);
+  });
+
   // WCAG 2.4.7:Crepe 代码块工具条(语言按钮 / 复制)只在 :hover 时 opacity 1,Tab 到时看不见也没有焦点轮廓。
   describe('代码块工具条键盘可见(WCAG 2.4.7)', () => {
     /** 选择器列表含 `selector` 的所有规则块内容。 */

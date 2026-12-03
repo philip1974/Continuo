@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // 真实 Crepe(jsdom):编辑模式里的结构性编辑保存后,读回的结构与编辑器里一致(第九十一轮审计 B 组)。见同目录 README.md。
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { joinTextblockBackward } from '@milkdown/kit/prose/commands';
 import type { Node as PmNode } from '@milkdown/kit/prose/model';
 import { equivalentBlock } from '../../panels/Editor/milkdown-source-blocks';
 import { closeAll, cut, key, open, paste, posOf, setSel, typeText, type Opened } from './harness';
@@ -791,18 +792,24 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
       const nodes = [schema.text('d', [strike]), schema.text('e', [schema.marks.strong!.create(), strike]), schema.text('f')];
       o.view.dispatch(o.view.state.tr.insert(at, nodes));
     };
+    // 引用首段段首退格自第 214 轮起提升出引用(milkdown-writing-keys);并进上一块这一结构改动仍可由其它途径产生(粘贴 / 插件命令等),
+    // 这里直接执行 Milkdown core 原 Backspace 用的 joinTextblockBackward,继续守护写回
+    const joinBack = (o: Opened, inQuote: boolean): void => {
+      if (!inQuote) return void key(o.view, 'Backspace');
+      expect(joinTextblockBackward(o.view.state, o.view.dispatch)).toBe(true);
+    };
 
     it.each([
       ['引用里的首段', 'Intro para\n\n> quote one\n>\n> quote two\n\nTail para\n', 'Intro', 'quote one', 'quote two'],
       ['带子列表的列表项', 'Intro para\n\n- item one\n  - child two\n\nTail para\n', 'Intro', 'item one', 'child two'],
       ['写不出的标题 + 引用', '## Intro head\n\n> quote one\n>\n> quote two\n\nTail para\n', 'Intro', 'quote one', 'quote two'],
-    ])('%s:段首退格并进写不出的上一块后保存,磁盘上仍有并进来的那段', async (_name, doc, first, joined, rest) => {
+    ])('%s:段首退格并进写不出的上一块后保存,磁盘上仍有并进来的那段', async (name, doc, first, joined, rest) => {
       const o = await open(doc);
       unwritableAtStart(o, first);
       expect(o.crepe.getMarkdown()).toBe(doc);
       expect(o.blocks.lossy()).toBe(true);
       setSel(o.view, posOf(o.view, joined));
-      key(o.view, 'Backspace');
+      joinBack(o, name.includes('引用'));
       expect(o.view.state.doc.child(0).textContent).toContain(joined);
       expect(o.view.state.doc.child(1).textContent).toBe(rest);
       const out = o.crepe.getMarkdown();
@@ -833,7 +840,7 @@ describe('整段走 remark 的块写不出:写回原文并报告写不出,不污
       const o = await open(doc);
       unwritableAtStart(o, 'quote two');
       setSel(o.view, posOf(o.view, 'quote one'));
-      key(o.view, 'Backspace');
+      joinBack(o, true);
       expect(o.view.state.doc.child(0).textContent).toBe('Intro paraquote one');
       const out = o.crepe.getMarkdown();
       expect(out.split('quote one')).toHaveLength(2);

@@ -78,6 +78,7 @@ import { configureMarkdownStyle } from './milkdown-markdown-style';
 import { configureSourceBlocks, type UnsavedEditsKind } from './milkdown-source-blocks';
 import { configureMarkdownMath } from './milkdown-math';
 import { markdownWritingKeys } from './milkdown-writing-keys';
+import { listLeadEmptyPlugin } from './milkdown-list-lead';
 import { clickFocusGuard } from './milkdown-click-focus-guard';
 import { EXTERNAL_DOC_META } from './milkdown-table-editing';
 import { imagePasteSchema, pasteHistoryBoundary, tableCellAlignmentSchema, tableHeaderAlignmentSchema } from './milkdown-paste';
@@ -578,6 +579,8 @@ function CrepeEditor({
     crepe.editor.use(insertImageInputRule);
     // ⌘F 查找的高亮 / 当前匹配(装饰,不改文档)。BDD: src/__tests__/markdown-find/
     crepe.editor.use($prose(() => markdownFindPlugin));
+    // 列表项首块不是段落时 schema 补的空段落不显示,标记对齐首块首行(见 milkdown-list-lead)。BDD: src/__tests__/markdown-editor-style/
+    crepe.editor.use($prose(() => listLeadEmptyPlugin()));
     // 粘贴截图 / 拖入图片:存成文档旁的图片文件再插入相对路径(不写 blob: / data:);资源管理器拖来的文件只打开,⇧ 放下插入链接。
     // BDD: src/__tests__/markdown-image-paste/、src/__tests__/explorer-drag-out/
     const documentPath = (): string | null => fileName ?? null;

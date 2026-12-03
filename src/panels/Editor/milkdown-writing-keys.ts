@@ -15,15 +15,23 @@
 //  - 表格、代码块之外的 Tab 不插空格(Crepe 的缩进插件在光标处插 4 个空格,段首的保存成 `&#x20;   `、重新打开就没了;Typora 的 Tab
 //    只是缩进列表):列表项里 → 缩进(sink;缩不进去 —— 首项 / 已到最深 —— 就不动),其余位置不动(按键仍被吞掉,焦点不离开编辑区)。
 //    ⇧Tab 对称:列表项里反缩进(lift),其余位置不动、按键吞掉(此前段落里 ⇧Tab 把焦点移出编辑区;离开编辑区用 F6 / ⇧F6)。
+//  - 引用里首个段落的段首退格 → 去掉引用(提升这一段;ProseMirror 默认 / Typora),不并进上一块(Milkdown core 的 Backspace 没有提升分支)。
 //  - 表格编辑(格内粘贴压成一行、回车到下一行、行列快捷键、复制格子成 TSV、换格露出)见 milkdown-table-editing;⌥↑ / ⌥↓ 移动块 /
 //    列表项 / 表格行、⌘Enter 切换任务勾选见 milkdown-block-move。
 
 import { linkTooltipAPI, linkTooltipState } from '@milkdown/kit/component/link-tooltip';
-import { linkSchema, listItemSchema, splitListItemCommand } from '@milkdown/kit/preset/commonmark';
+import {
+  blockquoteSchema,
+  linkSchema,
+  listItemSchema,
+  paragraphSchema,
+  splitListItemCommand,
+} from '@milkdown/kit/preset/commonmark';
 import { addRowWithAlignment } from '@milkdown/kit/preset/gfm';
 import { commandsCtx, prosePluginsCtx, remarkCtx, SchemaReady } from '@milkdown/kit/core';
 import type { Ctx, MilkdownPlugin } from '@milkdown/kit/ctx';
-import { baseKeymap, splitBlock } from '@milkdown/kit/prose/commands';
+import { baseKeymap, lift, splitBlock } from '@milkdown/kit/prose/commands';
+import { undoInputRule } from '@milkdown/kit/prose/inputrules';
 import { keydownHandler } from '@milkdown/kit/prose/keymap';
 import type { Fragment, Mark, MarkType, Node as ProseNode } from '@milkdown/kit/prose/model';
 import {
@@ -132,6 +140,22 @@ function plainTab(ctx: Ctx, dir: 1 | -1, state: EditorState, dispatch?: EditorVi
     }
   }
   return true;
+}
+
+/**
+ * 引用里首个段落的段首退格 → 把这段提升出引用(ProseMirror 默认 joinBackward 的 lift 分支;Typora 同)。Milkdown core 把 Backspace
+ * 换成 joinTextblockBackward,没有这一支:上一块是段落时并进上一块(`para` + `> quoted` → `paraquoted`),文首引用退格无反应。
+ * 只认段落(引用里的标题先由 Milkdown 降级);刚由输入规则变成引用时交给 core 的 undoInputRule(恢复 `> ` 文字)。
+ */
+function liftQuoteStart(ctx: Ctx): Command {
+  return (state, dispatch) => {
+    const $cursor = state.selection instanceof TextSelection ? state.selection.$cursor : null;
+    if (!$cursor || $cursor.parentOffset > 0 || $cursor.parent.type !== paragraphSchema.type(ctx)) return false;
+    const d = $cursor.depth - 1;
+    if (d < 1 || $cursor.node(d).type !== blockquoteSchema.type(ctx) || $cursor.index(d) !== 0) return false;
+    if (undoInputRule(state)) return false;
+    return lift(state, dispatch);
+  };
 }
 
 /** 光标收到 `pos`(链接末尾),之后输入不带链接 mark。 */
@@ -283,6 +307,7 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
     'Shift-Tab': (state, dispatch, view) => tableTab(ctx, -1, state, dispatch, view) || plainTab(ctx, -1, state, dispatch),
     Enter: (state, dispatch, view) =>
       tableEnter(ctx, state, dispatch) || deleteBeforeFailingSplit(ctx, state, dispatch) || enterInCheckedItem(ctx)(state, dispatch, view),
+    Backspace: liftQuoteStart(ctx),
     'Mod-Enter': toggleTaskItem,
     'Mod-Alt-Enter': tableInsertRow(ctx, true),
     'Mod-Alt-Shift-Enter': tableInsertRow(ctx, false),

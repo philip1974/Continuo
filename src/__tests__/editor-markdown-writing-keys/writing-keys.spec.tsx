@@ -539,6 +539,67 @@ describe('回车:选区跨块时 splitBlock 会抛错', () => {
   });
 });
 
+// 第 214 轮 B3:Milkdown core 把 Backspace 换成 joinTextblockBackward,没有 ProseMirror joinBackward 的「提升」分支
+describe('引用首段段首退格:去掉引用(lift),不并进上一块', () => {
+  it('上一块是段落 → 引用首段成为普通段落;一次撤销回到原样', async () => {
+    const md = 'para\n\n> quoted\n';
+    const { crepe, view } = await open(md);
+    select(view, posOf(view, 'quoted'));
+    expect(press(view, { key: 'Backspace' }).defaultPrevented).toBe(true);
+    expect(crepe.getMarkdown()).toBe('para\n\nquoted\n');
+    expect(view.state.selection.$from.parent.textContent).toBe('quoted');
+    expect(view.state.selection.$from.parentOffset).toBe(0);
+    undo(view.state, view.dispatch);
+    expect(crepe.getMarkdown()).toBe(md);
+  });
+
+  it('文首引用 → 去掉引用;多段引用只提升首段,其余仍在引用里;嵌套引用提升一层', async () => {
+    const a = await open('> quoted\n');
+    select(a.view, posOf(a.view, 'quoted'));
+    press(a.view, { key: 'Backspace' });
+    expect(a.crepe.getMarkdown()).toBe('quoted\n');
+    const b = await open('> one\n>\n> two\n');
+    select(b.view, posOf(b.view, 'one'));
+    press(b.view, { key: 'Backspace' });
+    expect(b.crepe.getMarkdown()).toBe('one\n\n> two\n');
+    const c = await open('> > deep\n');
+    select(c.view, posOf(c.view, 'deep'));
+    press(c.view, { key: 'Backspace' });
+    expect(c.crepe.getMarkdown()).toBe('> deep\n');
+  });
+
+  it('其它情形照旧:引用非首段段首并进上一段;段中退格删字;列表项首段段首照旧提升列表项;引用里的标题先降级', async () => {
+    const a = await open('> one\n>\n> two\n');
+    select(a.view, posOf(a.view, 'two'));
+    press(a.view, { key: 'Backspace' });
+    expect(a.crepe.getMarkdown()).toBe('> onetwo\n');
+    const b = await open('- item\n');
+    select(b.view, posOf(b.view, 'item'));
+    press(b.view, { key: 'Backspace' });
+    expect(b.crepe.getMarkdown()).toBe('item\n');
+    const c = await open('> ## head\n');
+    select(c.view, posOf(c.view, 'head'));
+    press(c.view, { key: 'Backspace' });
+    expect(c.crepe.getMarkdown()).toBe('> # head\n');
+  });
+
+  it('刚由输入规则(`> `)变成引用 → 退格撤销输入规则(恢复 `> ` 文字),不提升', async () => {
+    // 引用后面还有块(在文末时 trailing 插件补空段落,输入规则的可撤销状态随之清掉,core 的 undoInputRule 本就不生效)
+    const { view } = await open('x\n\nz\n');
+    select(view, posOf(view, 'x') + 1);
+    press(view, { key: 'Enter' });
+    for (const ch of ['>', ' ']) {
+      const { from, to } = view.state.selection;
+      if (!view.someProp('handleTextInput', (f) => f(view, from, to, ch, () => view.state.tr.insertText(ch, from, to))))
+        view.dispatch(view.state.tr.insertText(ch, from, to));
+    }
+    expect(view.state.selection.$from.node(-1).type.name).toBe('blockquote');
+    press(view, { key: 'Backspace' });
+    expect(view.state.selection.$from.node(-1).type.name).toBe('doc');
+    expect(view.state.selection.$from.parent.textContent).toBe('> ');
+  });
+});
+
 describe('MilkdownEditor 接上了写作按键', () => {
   async function waitMounted(): Promise<Crepe> {
     for (let i = 0; i < 100; i++) {

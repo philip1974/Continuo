@@ -1646,6 +1646,7 @@
 
 - [`code-block-active-line.spec.ts`](./markdown-editor-style/code-block-active-line.spec.ts)
 - [`floating-viewport-clamp.spec.tsx`](./markdown-editor-style/floating-viewport-clamp.spec.tsx)
+- [`list-lead-empty.spec.tsx`](./markdown-editor-style/list-lead-empty.spec.tsx)
 - [`milkdown-style-override.spec.ts`](./markdown-editor-style/milkdown-style-override.spec.ts)
 - [`wrapper-font-size-var.spec.tsx`](./markdown-editor-style/wrapper-font-size-var.spec.tsx)
 
