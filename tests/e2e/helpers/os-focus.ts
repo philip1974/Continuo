@@ -1,13 +1,48 @@
 // 系统(OS)焦点相关的 e2e 断言。Electron 窗口是否有系统焦点取决于应用是否在前台:机器上别的应用(如并发跑的另一套 Electron
 // 测试)在前台时,BrowserWindow#focus 不会把应用切到前台,document.hasFocus() / isFocused() 一直是 false —— 与被测行为无关,
-// 此前这类用例因此失败(第七十四轮)。只关心页面里焦点元素的断言比较 document.activeElement,不经这里。
+// 此前这类用例因此失败(第七十四轮)。只关心页面里焦点元素的断言比较 document.activeElement(下面的 toBeActiveElement),
+// 不用 Playwright toBeFocused —— 它还要求 document.hasFocus(),关掉焦点模拟后取决于系统前台(第二百轮:explorer-drag-out 等)。
 //
 // 「能不能验证」不能拿被测状态本身来判(第七十五轮审计 A3):此前「应用没有获焦窗口 → 跳过」在被测代码没把焦点给任何窗口时
 // 同样成立,真缺陷被当成环境问题跳过;且 test.skip 一跳就丢掉整条用例后面与焦点无关的断言。现在等不到时先探测此刻能否把焦点
 // 给到本应用:已有获焦窗口,或临时开一个空窗口 focus() 拿得到焦点 → 环境没问题,照常失败;探测窗口也拿不到 → 记一条
 // annotation、返回 false,用例继续跑后面的断言;全部跑完由 globalSetup 的 teardown 汇总未验证条数告警(helpers/focus-summary.ts)。
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { recordUnverifiedFocus } from './focus-summary';
+
+/**
+ * 加了 `toBeActiveElement` 的 expect(fixtures 导出的 expect 即此):`await expect(locator).toBeActiveElement()` 等到 locator
+ * 唯一匹配的元素是其所在文档(或 shadow root)的 activeElement;`.not` 取反(唯一匹配的元素不是 activeElement,或没有匹配)。
+ * 与 toBeFocused 的区别只在不看 document.hasFocus():页面内焦点不随系统前台变。匹配多个元素时两种方向都失败(同 strict 模式)。
+ */
+export const focusExpect = expect.extend({
+  async toBeActiveElement(locator: Locator, options?: { timeout?: number }) {
+    const state = () =>
+      locator.evaluateAll((els) =>
+        els.length > 1
+          ? `匹配 ${els.length} 个元素`
+          : els.length === 1 && (els[0]!.getRootNode() as Document | ShadowRoot).activeElement === els[0],
+      );
+    const wanted = !this.isNot;
+    let actual: unknown;
+    try {
+      await expect.poll(async () => (actual = await state()), { timeout: options?.timeout ?? this.timeout }).toBe(wanted);
+    } catch {
+      // 等不到期望状态:actual 为最后一次读到的状态
+    }
+    // .not 时 Playwright 对 pass 取反:匹配多个(actual 为字符串)须仍判失败
+    const pass = this.isNot ? actual !== false : actual === true;
+    return {
+      name: 'toBeActiveElement',
+      pass,
+      expected: wanted,
+      actual,
+      message: () =>
+        `${this.utils.matcherHint('toBeActiveElement', locator.toString(), '', { isNot: this.isNot })}\n\n` +
+        `期望${this.isNot ? '不' : ''}是所在文档的 activeElement,实际:${String(actual)}`,
+    };
+  },
+});
 
 /**
  * 此刻能否把系统焦点给到本应用的窗口:已有获焦窗口 → 能;否则临时开一个不加载页面的空窗口,showInactive 后 focus()(与被测代码

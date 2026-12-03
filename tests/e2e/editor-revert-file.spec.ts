@@ -56,7 +56,7 @@ test.describe('Markdown 编辑模式', () => {
 
     await openCommandPalette(window);
     const search = commandPaletteInput(window);
-    await expect(search).toBeFocused({ timeout: 5_000 });
+    await expect(search).toBeActiveElement({ timeout: 5_000 });
     await search.fill('Revert File');
     await window.keyboard.press('Enter');
     await expect(heading).not.toContainText('mine', { timeout: 5_000 });

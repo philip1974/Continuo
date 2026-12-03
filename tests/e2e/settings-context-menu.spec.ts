@@ -59,11 +59,11 @@ test('控件聚焦时 Shift+F10 → 菜单定位在「更多操作」按钮处;E
   expect(Math.abs(menuBox.y - (btnBox.y + btnBox.height))).toBeLessThan(40);
   await window.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(sw).toBeFocused();
+  await expect(sw).toBeActiveElement();
 
   await more.click();
   await expect(menu.getByRole('menuitem', { name: COPY_JSON })).toBeVisible();
   await window.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(more).toBeFocused();
+  await expect(more).toBeActiveElement();
 });

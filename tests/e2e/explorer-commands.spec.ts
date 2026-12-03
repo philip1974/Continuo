@@ -12,7 +12,7 @@ test('⌘⇧E:编辑器里按下 → 焦点进资源管理器树;侧栏隐藏(�
   await window.locator('text=src').first().click();
   await window.locator('text=a.ts').first().dblclick();
   const cm = window.locator('.cm-content');
-  await expect(cm).toBeFocused({ timeout: 10_000 });
+  await expect(cm).toBeActiveElement({ timeout: 10_000 });
 
   await window.keyboard.press('ControlOrMeta+Shift+E');
   await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
@@ -41,7 +41,7 @@ test('命令面板「新建文件」:焦点在 src 行 → 在 src 下创建并�
   await option.click();
 
   const input = window.getByRole('textbox', { name: NEW_FILE_NAME });
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
   await input.fill('from-cmd.ts');
   await input.press('Enter');
 
@@ -50,7 +50,7 @@ test('命令面板「新建文件」:焦点在 src 行 → 在 src 下创建并�
     'b.ts',
     'from-cmd.ts',
   ]);
-  await expect(window.locator('.cm-content')).toBeFocused({ timeout: 10_000 });
+  await expect(window.locator('.cm-content')).toBeActiveElement({ timeout: 10_000 });
 });
 
 const REVEAL_COMMAND = /(在资源管理器视图中显示活动文件|Reveal Active File in Explorer View|탐색기 보기에서 활성 파일 표시)/;
@@ -64,18 +64,18 @@ test('命令面板「在资源管理器视图中显示活动文件」/ tab 右�
   await src.click();
   await window.locator('text=a.ts').first().dblclick();
   const cm = window.locator('.cm-content');
-  await expect(cm).toBeFocused({ timeout: 10_000 });
+  await expect(cm).toBeActiveElement({ timeout: 10_000 });
   // 折叠 src(a.ts 不再显示),焦点回编辑器
   await src.click();
   await expect(window.getByRole('treeitem', { name: /^a\.ts$/ })).toHaveCount(0);
   await cm.click();
-  await expect(cm).toBeFocused();
+  await expect(cm).toBeActiveElement();
 
   await openCommandPalette(window);
   await commandPaletteInput(window).fill('Reveal Active File in Explorer');
   await window.getByRole('listbox', { name: COMMAND_LIST }).getByRole('option').filter({ hasText: REVEAL_COMMAND }).first().click();
   const aRow = window.getByRole('treeitem', { name: /^a\.ts$/ }).first();
-  await expect(aRow).toBeFocused({ timeout: 5_000 });
+  await expect(aRow).toBeActiveElement({ timeout: 5_000 });
   await expect(aRow).toHaveAttribute('aria-selected', 'true');
   await expect(src).toHaveAttribute('aria-expanded', 'true');
 
@@ -84,5 +84,5 @@ test('命令面板「在资源管理器视图中显示活动文件」/ tab 右�
   await expect(window.getByRole('treeitem', { name: /^a\.ts$/ })).toHaveCount(0);
   await window.getByRole('tab', { name: /a\.ts/ }).first().click({ button: 'right' });
   await window.getByRole('menuitem', { name: REVEAL_TAB_ITEM }).click();
-  await expect(aRow).toBeFocused({ timeout: 5_000 });
+  await expect(aRow).toBeActiveElement({ timeout: 5_000 });
 });

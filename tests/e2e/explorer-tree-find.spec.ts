@@ -18,7 +18,7 @@ test('⌥⌘F 打开查找 → 高亮命中 → 筛选 → Esc 关闭并把焦�
 
   await window.keyboard.press('ControlOrMeta+Alt+KeyF');
   const input = window.getByRole('textbox', { name: FIND_INPUT });
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
 
   await input.pressSequentially('bts');
   const bRow = explorerTreeItem(window, /^b\.ts$/);
@@ -38,5 +38,5 @@ test('⌥⌘F 打开查找 → 高亮命中 → 筛选 → Esc 关闭并把焦�
   await expect(input).toBeHidden();
   await expect(explorerTreeItem(window, /^README\.md$/)).toBeVisible();
   await expect(bRow.locator('mark')).toHaveCount(0);
-  await expect(bRow).toBeFocused();
+  await expect(bRow).toBeActiveElement();
 });

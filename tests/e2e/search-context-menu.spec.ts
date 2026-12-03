@@ -24,7 +24,7 @@ async function searchFor(window: Page, text: string) {
   await window.locator('body').click({ position: { x: 1, y: 1 } }).catch(() => {});
   await window.keyboard.press('ControlOrMeta+Shift+KeyF');
   const input = window.getByRole('textbox', { name: QUERY });
-  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toBeActiveElement({ timeout: 10_000 });
   await input.fill(text);
 }
 
@@ -49,7 +49,7 @@ test('文件行右键 → 复制路径写入剪贴板;匹配行右键 → 移除
   await expect(menu).toHaveCount(0);
   await expect(tree.getByRole('treeitem')).toHaveCount(2);
   await expect(window.locator(STATUS)).toHaveText(/(1 result in 1 file|1 个文件中有 1 个结果|파일 1개에서 결과 1개)/);
-  await expect(tree).toBeFocused();
+  await expect(tree).toBeActiveElement();
 });
 
 test('结果树聚焦时 Shift+F10 → 活动行菜单(定位在该行);Esc → 焦点回到结果树', async ({ window, workspaceRoot }) => {
@@ -58,7 +58,7 @@ test('结果树聚焦时 Shift+F10 → 活动行菜单(定位在该行);Esc → 
   const tree = resultsTree(window);
   await expect(tree.getByRole('treeitem')).toHaveCount(3, { timeout: 10_000 });
   await window.keyboard.press('ControlOrMeta+ArrowDown'); // 查询框 ⌘↓ → 结果树,活动行 = 第一行(VSCode focusNextInputBox)
-  await expect(tree).toBeFocused();
+  await expect(tree).toBeActiveElement();
   await window.keyboard.press('ArrowDown'); // 第一个匹配
 
   // 行位置在打开前取:菜单打开期间 Radix 给菜单外节点加 aria-hidden(模态),按角色查不到
@@ -72,5 +72,5 @@ test('结果树聚焦时 Shift+F10 → 活动行菜单(定位在该行);Esc → 
 
   await window.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(tree).toBeFocused();
+  await expect(tree).toBeActiveElement();
 });

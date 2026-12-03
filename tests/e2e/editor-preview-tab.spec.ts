@@ -4,7 +4,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
@@ -238,7 +239,7 @@ test('搜索结果 F4 / ⇧F4 以预览方式打开:逐个跳过多个文件后�
   const { main } = await launch();
   await main.keyboard.press('ControlOrMeta+Shift+KeyF');
   const input = main.getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
-  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toBeActiveElement({ timeout: 10_000 });
   await input.fill('//');
   await expect(main.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ }).getByRole('treeitem')).toHaveCount(6, {
     timeout: 10_000,

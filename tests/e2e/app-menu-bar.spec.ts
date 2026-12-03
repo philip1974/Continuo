@@ -9,14 +9,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Page } from '@playwright/test';
 import { DOCK_POPOUT } from './helpers/editor';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
-import { expectOsFocus, expectPageOsFocus } from './helpers/os-focus';
+import { focusExpect as expect, expectOsFocus, expectPageOsFocus } from './helpers/os-focus';
 
 const KEYBINDINGS_SEARCH = /^(搜索命令名 \/ 分类 \/ 快捷键…|Search commands \/ categories \/ hotkeys…|명령어 \/ 카테고리 \/ 단축키 검색…)$/;
 
@@ -297,7 +297,7 @@ test('编辑 → 撤销 / 重做:文件树聚焦时撤销 / 重做文件操作;�
   await child.click();
   await child.press('F2');
   const input = win.locator('[role=treeitem] input');
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
   await input.fill('renamed-child.ts');
   await input.press('Enter');
   const renamed = path.join(ws, 'renamed-child.ts');

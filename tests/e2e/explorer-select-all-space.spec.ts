@@ -22,14 +22,14 @@ test('空格:文件预览打开,焦点留在树里', async ({ window }) => {
   const a = explorerTreeItem(window, /^a\.ts$/);
   await expect(a).toBeVisible({ timeout: 10_000 });
   // 键盘把焦点移到 a.ts(不单击:单击文件本身就会预览打开)
-  await expect(explorerTreeItem(window, /^src$/)).toBeFocused();
+  await expect(explorerTreeItem(window, /^src$/)).toBeActiveElement();
   await window.keyboard.press('ArrowDown');
-  await expect(a).toBeFocused();
+  await expect(a).toBeActiveElement();
   await window.keyboard.press('Space');
   const tabs = window.getByRole('tablist', { name: EDITOR_TABS });
   await expect(tabs.getByRole('tab', { name: /a\.ts/ })).toBeVisible({ timeout: 10_000 });
-  await expect(a).toBeFocused();
-  await expect(window.locator('.cm-content')).not.toBeFocused();
+  await expect(a).toBeActiveElement();
+  await expect(window.locator('.cm-content')).not.toBeActiveElement();
 });
 
 // 第七十五轮审计 A2:⌘A 连展开文件夹里的子项一起选中,删除确认只数 / 列最外层项(VSCode deleteFiles 先 distinctParents)

@@ -4,7 +4,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
@@ -51,7 +52,7 @@ async function searchViewOpenInEditor(win: Page, query: string): Promise<void> {
   await win.locator('body').click({ position: { x: 1, y: 1 } }).catch(() => {});
   await win.keyboard.press('ControlOrMeta+Shift+KeyF');
   const input = win.locator('[data-testid=search-panel]').getByRole('textbox', { name: QUERY });
-  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toBeActiveElement({ timeout: 10_000 });
   await input.fill(query);
   await expect(win.locator('[data-testid=search-panel] [data-search-status]')).toHaveText(/2/, { timeout: 10_000 });
   await input.press(OPEN_IN_EDITOR);

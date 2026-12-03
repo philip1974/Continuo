@@ -54,7 +54,7 @@ test('右键 src →「新建文件」输入 na/nb/nc.ts:逐级建出,树展开�
   await leafRow.press(UNDO);
   const dialog = window.getByRole('alertdialog');
   await expect(dialog).toContainText(/[“「]na[”」]/);
-  await expect(dialog.getByRole('button', { name: TRASH_BUTTON })).toBeFocused();
+  await expect(dialog.getByRole('button', { name: TRASH_BUTTON })).toBeActiveElement();
   await window.keyboard.press('Enter');
   await expect.poll(() => kindOf(path.join(srcDir, 'na'))).toBe(null);
   expect(await kindOf(srcDir)).toBe('dir');

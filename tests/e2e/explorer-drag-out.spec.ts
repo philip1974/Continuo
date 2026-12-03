@@ -183,7 +183,8 @@ test('拖到终端 → 插入转义后的绝对路径(多选空格分隔),不回
   // 没有回车:命令没执行(不会出现 shell 对 README 的报错 / 新提示符),输入仍在当前行
   await window.waitForTimeout(500);
   expect(await flat()).not.toMatch(/permission denied|command not found/i);
-  await expect(window.getByRole('textbox', { name: TERMINAL_INPUT })).toBeFocused();
+  // 页面内焦点(toBeActiveElement 不看 document.hasFocus():beforeEach 关了焦点模拟,系统前台被别的应用抢走时 hasFocus 为 false)
+  await expect(window.getByRole('textbox', { name: TERMINAL_INPUT })).toBeActiveElement();
 });
 
 // 编辑器组浮动盖在终端上:落点是最上层的浮动组(VSCode 终端拖放控制器只收落在终端自身 DOM 上的事件),

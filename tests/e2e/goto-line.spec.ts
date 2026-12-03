@@ -3,7 +3,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { test, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -61,7 +62,7 @@ test('⌃G → 输入 300 回车:光标落到第 300 行,行号不写进正文,�
   await expect(win.locator('.cm-rangeHighlight')).toHaveCount(0);
   await expect(input).toBeHidden();
   await expect(win.locator('.cm-activeLine')).toHaveText('const line300 = 300;');
-  await expect(win.locator('.cm-content')).toBeFocused();
+  await expect(win.locator('.cm-content')).toBeActiveElement();
   // 第一行没有被插入 300
   await win.keyboard.press('ControlOrMeta+Home');
   await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');

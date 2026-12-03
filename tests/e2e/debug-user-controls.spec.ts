@@ -6,13 +6,13 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Page } from '@playwright/test';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { explorerTreeItem, openTreeItem } from './helpers/explorer';
 import { DOCK_POPOUT, editorTab } from './helpers/editor';
-import { recordWindowFocusCalls } from './helpers/os-focus';
+import { focusExpect as expect, recordWindowFocusCalls } from './helpers/os-focus';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ADAPTER = path.join(REPO, 'scripts/debug-spike/.adapter/js-debug/src/dapDebugServer.js');
@@ -426,7 +426,7 @@ test('只改大小写的改名(app.js → App.js)→ 旧断点删除;在 App.js 
   await row.click();
   await row.press('F2');
   const input = win.locator('[role=treeitem] input');
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
   await input.fill('App.js');
   await input.press('Enter');
   await expect.poll(() => readdirSync(ws)).toEqual(['App.js']);

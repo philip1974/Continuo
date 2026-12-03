@@ -7,7 +7,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -118,7 +119,7 @@ test('活动栏「运行和调试」打开调试视图、「搜索」打开搜�
   await runDebug.click();
   await expect(win.getByRole('tab', { name: DEBUG_TAB })).toHaveCount(1, { timeout: 10_000 });
   await searchButton.click();
-  await expect(win.getByRole('textbox', { name: /^(搜索|Search|검색)$/ })).toBeFocused({ timeout: 10_000 });
+  await expect(win.getByRole('textbox', { name: /^(搜索|Search|검색)$/ })).toBeActiveElement({ timeout: 10_000 });
   await expect(searchButton).toHaveAttribute('aria-pressed', 'true');
 
   await dispatchModKey(win, 'b');
@@ -143,7 +144,7 @@ test('设置「筛选设置」→「已修改」插入 @modified;命令面板搜
   await win.getByRole('button', { name: FILTER_SETTINGS }).click();
   await win.getByRole('menuitemcheckbox', { name: FILTER_MODIFIED }).click();
   await expect(search).toHaveValue('@modified');
-  await expect(search).toBeFocused();
+  await expect(search).toBeActiveElement();
 
   await dispatchModKey(win, 'p', { shift: true });
   await expect(commandPaletteInput(win)).toBeVisible({ timeout: 5_000 });

@@ -8,14 +8,20 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Page } from '@playwright/test';
 import { DOCK_POPOUT } from './helpers/editor';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { waitForTestHooks } from './helpers/app-ready';
-import { expectOsFocus, isPageWindowFocused, markFocusUnverified, recordWindowFocusCalls } from './helpers/os-focus';
+import {
+  expectOsFocus,
+  focusExpect as expect,
+  isPageWindowFocused,
+  markFocusUnverified,
+  recordWindowFocusCalls,
+} from './helpers/os-focus';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
 import { en } from '../../electron/shared/i18n-locales/en';
 import { ko } from '../../electron/shared/i18n-locales/ko';
@@ -312,11 +318,11 @@ test('子窗获焦时 ⇧⌘F:带入子窗编辑器选区,不带入主窗查找�
   await editorRoots(win).first().locator('.cm-content').click();
   await win.keyboard.press('ControlOrMeta+KeyF');
   const find = win.locator('.cm-search [name="search"]');
-  await expect(find).toBeFocused();
+  await expect(find).toBeActiveElement();
   await win.keyboard.type('mainword');
   await win.keyboard.press(mac ? 'Meta+Alt+KeyR' : 'Alt+KeyR');
   await win.keyboard.press('ControlOrMeta+A');
-  await expect(find).toBeFocused();
+  await expect(find).toBeActiveElement();
 
   await focusPopout(app);
   const childCm = editorRoots(child).locator('.cm-content');

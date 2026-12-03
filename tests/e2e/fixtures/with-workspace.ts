@@ -5,7 +5,7 @@
 //   import { test, expect } from '../fixtures/with-workspace';
 //   test('xx', async ({ window, workspaceRoot }) => { ... });
 
-import { test as base, expect } from '@playwright/test';
+import { test as base } from '@playwright/test';
 import type { Page, ElectronApplication } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -71,4 +71,5 @@ export const test = base.extend<Fixtures>({
   },
 });
 
-export { expect };
+// 加了 toBeActiveElement(页面内焦点,不看系统前台;helpers/os-focus.ts)
+export { focusExpect as expect } from '../helpers/os-focus';

@@ -62,7 +62,7 @@ test('Finder 拖动经过树后拖出窗口:查找「筛选」模式下 ↓ 仍�
   await explorerTreeItem(window, /^a-keep\.txt$/).click();
   await window.keyboard.press('ControlOrMeta+Alt+KeyF');
   const input = window.getByRole('textbox', { name: FIND_INPUT });
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
   await input.pressSequentially('keep');
   await window.getByRole('button', { name: FILTER }).click();
   await expect(window.getByRole('treeitem', { name: /^b-other\.txt$/ })).toHaveCount(0);

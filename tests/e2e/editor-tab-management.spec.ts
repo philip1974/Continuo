@@ -3,7 +3,8 @@
 // BDD: src/__tests__/editor-tab-management/、src/__tests__/editor-groups/(close-dirty)
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { test, type Locator, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import {
   EDITOR_CANCEL,
   EDITOR_DONT_SAVE,
@@ -79,7 +80,7 @@ async function openFiles(win: Page, names: readonly string[]): Promise<void> {
 async function focusEditor(g: Locator): Promise<Locator> {
   const cm = g.locator('.cm-content');
   await cm.click();
-  await expect(cm).toBeFocused();
+  await expect(cm).toBeActiveElement();
   return cm;
 }
 

@@ -62,7 +62,7 @@ test('行内编辑按钮聚焦时 Shift+F10 → 该行菜单;Esc → 焦点回�
   expect(Math.abs(menuBox.y - (btnBox.y + btnBox.height))).toBeLessThan(40);
   await window.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(edit).toBeFocused();
+  await expect(edit).toBeActiveElement();
 });
 
 // VSCode keybindingsEditor 改完 this.focus():有当前条目选中它,否则聚焦搜索框(BDD: src/__tests__/settings-focus-after-action/)。
@@ -78,7 +78,7 @@ test('按快捷键过滤时右键「删除快捷键」→ 行被滤掉,焦点回
   await explorerRow.locator('span').first().click({ button: 'right' });
   await window.getByRole('menu').getByRole('menuitem', { name: REMOVE }).click();
   await expect(explorerRow).toHaveCount(0);
-  await expect(search).toBeFocused();
+  await expect(search).toBeActiveElement();
 });
 
 test('按快捷键过滤时右键「更改快捷键…」录新组合 Enter 保存 → 行被滤掉,焦点回搜索框', async ({ window }) => {
@@ -90,13 +90,13 @@ test('按快捷键过滤时右键「更改快捷键…」录新组合 Enter 保�
   await settingsRow.locator('span').first().click({ button: 'right' });
   await window.getByRole('menu').getByRole('menuitem', { name: CHANGE }).click();
   const area = window.getByTestId('keybinding-capture-area');
-  await expect(area).toBeFocused();
+  await expect(area).toBeActiveElement();
   await window.keyboard.press(MAC ? 'Alt+Meta+9' : 'Control+Alt+9');
   await expect(area).toContainText('9');
   await window.keyboard.press('Enter');
   await expect(window.getByRole('dialog')).toHaveCount(0);
   await expect(settingsRow).toHaveCount(0);
-  await expect(search).toBeFocused();
+  await expect(search).toBeActiveElement();
 });
 
 // VSCode filterByText 先去首尾引号再匹配:引号查询里的无修饰单键(`"f5"`)也按键位精确匹配。
@@ -121,7 +121,7 @@ test('右键行后 Esc:焦点回到该行,行上画出键盘焦点环(focus-ring
   await expect(menu.getByRole('menuitem', { name: CHANGE })).toBeVisible();
   await window.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(settingsRow).toBeFocused();
+  await expect(settingsRow).toBeActiveElement();
   const outline = await settingsRow.evaluate((el) => {
     const cs = getComputedStyle(el);
     return { style: cs.outlineStyle, width: cs.outlineWidth, color: cs.outlineColor, visible: el.matches(':focus-visible') };

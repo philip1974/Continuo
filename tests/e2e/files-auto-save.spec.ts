@@ -71,7 +71,7 @@ async function focusTerminal(window: Page): Promise<void> {
   const term = window.getByRole('textbox', { name: TERMINAL_INPUT }).first();
   await expect(term).toBeAttached({ timeout: 15_000 });
   await term.focus();
-  await expect(term).toBeFocused();
+  await expect(term).toBeActiveElement();
 }
 
 /** 关掉 Playwright 的焦点模拟(否则页面总以为自己有焦点、收不到真实的窗口失焦)。 */

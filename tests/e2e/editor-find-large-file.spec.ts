@@ -2,7 +2,8 @@
 // 查找框逐字输入、查找条开着在正文打字、回车查找下一个,期间最长的帧间隔(单键阻塞主线程的最长时间)在上限内;计数最终正确。
 // 修前每键 ~560–600ms(计数在按键里同步整篇扫描,回车由 CodeMirror findNext 再整篇搜索)。
 // BDD: src/__tests__/editor-find-widget/
-import { expect, test, type Page } from '@playwright/test';
+import { test, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -76,7 +77,7 @@ test('10 万行文件:查找条开着时输入查询 / 正文打字 / 回车下�
       await win.keyboard.press('ControlOrMeta+KeyF');
       const search = win.locator('.cm-search [name="search"]');
       const count = win.locator('.cm-search .cm-search-count');
-      await expect(search).toBeFocused();
+      await expect(search).toBeActiveElement();
 
       // 1. 查找框逐字输入罕见词
       await startFrameMonitor(win);

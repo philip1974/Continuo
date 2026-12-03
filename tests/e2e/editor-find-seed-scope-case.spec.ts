@@ -2,7 +2,8 @@
 // always)、⌥⌘L 在选区中查找与全部替换只改范围内、保留大小写把 Foo → Qux、⌥Enter 选中所有正则匹配、⌘⌥Enter 全部替换、查找框获焦
 // ⇧⌘L 按查找条件选中所有匹配。修前:⌘F 空选区查找框为空;没有在选区中查找 / 保留大小写;⌥Enter / ⌘⌥Enter / 查找框 ⇧⌘L 无反应。
 // BDD: src/__tests__/editor-find-widget/
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { test, type Locator, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -64,7 +65,7 @@ test('⌘F 带入单词;⌥⌘L 在选区中查找 / 全部替换只改选区;�
       await win.keyboard.press('ArrowRight');
       await win.keyboard.press('ArrowRight');
       await win.keyboard.press('ControlOrMeta+KeyF');
-      await expect(search).toBeFocused();
+      await expect(search).toBeActiveElement();
       await expect(search).toHaveValue('fooBar');
       await expect(count).toHaveText(/2/);
       await win.keyboard.press('Escape');
@@ -123,7 +124,7 @@ test('⌘F 带入单词;⌥⌘L 在选区中查找 / 全部替换只改选区;�
         [4, 6],
         [8, 11],
       ]);
-      await expect(content).toBeFocused();
+      await expect(content).toBeActiveElement();
       await win.keyboard.press(REGEXP_KEY);
       await win.keyboard.press('Escape');
       await win.keyboard.press('Escape');
@@ -136,14 +137,14 @@ test('⌘F 带入单词;⌥⌘L 在选区中查找 / 全部替换只改选区;�
       await win.keyboard.press('ControlOrMeta+KeyF');
       await win.keyboard.press('ControlOrMeta+KeyA');
       await win.keyboard.type('ab');
-      await expect(search).toBeFocused();
+      await expect(search).toBeActiveElement();
       await win.keyboard.press('ControlOrMeta+Shift+KeyL');
       expect(await selections(content)).toEqual([
         [0, 2],
         [5, 7],
         [10, 12],
       ]);
-      await expect(search).toBeFocused();
+      await expect(search).toBeActiveElement();
     } finally {
       await closeDiscardingUnsaved(app);
     }

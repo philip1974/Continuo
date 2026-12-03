@@ -37,10 +37,10 @@ test('隐藏文件存在时:首个可见项上按 ↑ / Home 再 Delete → 只�
 
   const src = rowOf(window, path.join(workspaceRoot, 'src'));
   await src.click(); // 展开 + 焦点(src 是首个可见项;.github 排在它前面但不显示)
-  await expect(src).toBeFocused();
+  await expect(src).toBeActiveElement();
   await src.press('ArrowUp');
   await src.press('Home');
-  await expect(src).toBeFocused();
+  await expect(src).toBeActiveElement();
   await expect(src).toHaveAttribute('aria-selected', 'true');
 
   await src.press('Delete');
@@ -65,13 +65,13 @@ test('Delete 弹确认,初始焦点在「移到废纸篓」:直接回车 → 移
   await src.click();
   await src.press('ArrowDown'); // a.ts(src 已展开)
   await window.keyboard.press('End'); // README.md
-  await expect(readme).toBeFocused();
+  await expect(readme).toBeActiveElement();
 
   await readme.press('Delete');
   const dialog = window.getByRole('alertdialog');
   await expect(dialog).toBeVisible({ timeout: 5_000 });
   await expect(dialog).toContainText('README.md');
-  await expect(dialog.getByRole('button', { name: /^(移到废纸篓|Move to Trash|휴지통으로 이동)$/ })).toBeFocused();
+  await expect(dialog.getByRole('button', { name: /^(移到废纸篓|Move to Trash|휴지통으로 이동)$/ })).toBeActiveElement();
   await window.keyboard.press('Enter');
   await expect(dialog).toBeHidden();
   await expect(async () => {
@@ -91,13 +91,13 @@ test('右键「移到废纸篓」→ 确认框打开期间焦点在框内;Esc �
   const dialog = window.getByRole('alertdialog');
   await expect(dialog).toBeVisible({ timeout: 5_000 });
   const trashButton = dialog.getByRole('button', { name: /^(移到废纸篓|Move to Trash|휴지통으로 이동)$/ });
-  await expect(trashButton).toBeFocused();
+  await expect(trashButton).toBeActiveElement();
   // 菜单关闭后的焦点还原(异步)不得把焦点抢回遮罩后的树行
   await window.waitForTimeout(200);
-  await expect(trashButton).toBeFocused();
+  await expect(trashButton).toBeActiveElement();
 
   await window.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(readme).toBeFocused();
+  await expect(readme).toBeActiveElement();
   expect(await exists(path.join(workspaceRoot, 'README.md'))).toBe(true);
 });

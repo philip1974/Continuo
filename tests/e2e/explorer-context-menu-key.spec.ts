@@ -12,7 +12,7 @@ test.beforeEach(async ({ window }) => {
 test('焦点行上 Shift+F10 → 打开该行菜单(定位在行处);Esc → 焦点回到该行', async ({ window, workspaceRoot }) => {
   const readme = window.locator(`[role=treeitem][title="${path.join(workspaceRoot, 'README.md')}"]`);
   await readme.click();
-  await expect(readme).toBeFocused();
+  await expect(readme).toBeActiveElement();
 
   await window.keyboard.press('Shift+F10');
   const menu = window.getByRole('menu');
@@ -28,16 +28,16 @@ test('焦点行上 Shift+F10 → 打开该行菜单(定位在行处);Esc → 焦
 
   await window.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(readme).toBeFocused();
+  await expect(readme).toBeActiveElement();
 });
 
 test('目录行上 Shift+F10 → 目录菜单(含「新建文件」);Esc → 焦点回到该行', async ({ window, workspaceRoot }) => {
   const src = window.locator(`[role=treeitem][title="${path.join(workspaceRoot, 'src')}"]`);
   await src.click();
-  await expect(src).toBeFocused();
+  await expect(src).toBeActiveElement();
   await window.keyboard.press('Shift+F10');
   const menu = window.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: EXPLORER_NEW_FILE })).toBeVisible();
   await window.keyboard.press('Escape');
-  await expect(src).toBeFocused();
+  await expect(src).toBeActiveElement();
 });

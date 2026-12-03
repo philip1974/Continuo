@@ -18,7 +18,7 @@ async function setup(window: Page, workspaceRoot: string) {
   await window.keyboard.press('ControlOrMeta+Shift+KeyF');
   const panel = window.getByTestId('search-panel');
   const input = panel.getByRole('textbox', { name: 'Search', exact: true });
-  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toBeActiveElement({ timeout: 10_000 });
   await panel.getByRole('button', { name: 'Use Regular Expression' }).click();
   return { panel, input };
 }
@@ -30,7 +30,7 @@ test('「取消搜索」按钮与结果树 Esc:取消后焦点回查询框', asy
   await expect(cancel).toBeVisible({ timeout: 10_000 });
   await cancel.click();
   await expect(cancel).toHaveCount(0);
-  await expect(input).toBeFocused();
+  await expect(input).toBeActiveElement();
   expect(await input.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 6]);
 
   // 结果树上 Esc(搜索仍在进行)
@@ -38,10 +38,10 @@ test('「取消搜索」按钮与结果树 Esc:取消后焦点回查询框', asy
   await expect(cancel).toBeVisible({ timeout: 10_000 });
   const tree = panel.getByRole('tree');
   await tree.focus();
-  await expect(tree).toBeFocused();
+  await expect(tree).toBeActiveElement();
   await window.keyboard.press('Escape');
   await expect(panel.locator('[data-search-status]')).toContainText(/Search was canceled/, { timeout: 5_000 });
-  await expect(input).toBeFocused();
+  await expect(input).toBeActiveElement();
 });
 
 test('「重新搜索」与「在所有文件中重新搜索」:点后焦点回查询框', async ({ window, workspaceRoot }) => {
@@ -56,7 +56,7 @@ test('「重新搜索」与「在所有文件中重新搜索」:点后焦点回�
   await expect(again).toBeVisible();
   await again.click();
   await expect(again).toHaveCount(0);
-  await expect(input).toBeFocused();
+  await expect(input).toBeActiveElement();
   await expect(cancel).toBeVisible({ timeout: 10_000 });
   await cancel.click();
 
@@ -66,5 +66,5 @@ test('「重新搜索」与「在所有文件中重新搜索」:点后焦点回�
   await expect(all).toBeVisible({ timeout: 10_000 });
   await all.click();
   await expect(panel.getByRole('textbox', { name: 'files to include' })).toHaveValue('');
-  await expect(input).toBeFocused();
+  await expect(input).toBeActiveElement();
 });

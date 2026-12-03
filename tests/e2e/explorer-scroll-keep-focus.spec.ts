@@ -39,7 +39,7 @@ async function focusThenWheelAway(window: Page, root: string): Promise<string> {
   const target = path.join(dir, name(2));
   const row = rowOf(window, target);
   await row.click();
-  await expect(row).toBeFocused();
+  await expect(row).toBeActiveElement();
   // 鼠标停在树上往下滚约 500px(远超 overscan):焦点行已不在视口
   const box = (await row.boundingBox())!;
   await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -54,7 +54,7 @@ test('滚出视口后按 ↓ → 焦点移到下一行', async ({ window, worksp
   const target = await focusThenWheelAway(window, workspaceRoot);
   await window.keyboard.press('ArrowDown');
   const next = path.join(path.dirname(target), name(3));
-  await expect(rowOf(window, next)).toBeFocused();
+  await expect(rowOf(window, next)).toBeActiveElement();
 });
 
 test('滚出视口后 Shift+F10 → 打开该行右键菜单', async ({ window, workspaceRoot }) => {

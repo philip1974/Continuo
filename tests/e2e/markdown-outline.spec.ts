@@ -228,7 +228,7 @@ test('大纲无活动行时滚到下方单击 Section 34:跳转成功,大纲不�
   const tree = window.getByRole('tree', { name: OUTLINE });
   await expect(tree.getByRole('treeitem', { name: 'Title', exact: true })).toBeVisible();
   await expect(tree.locator('[aria-selected="true"]')).toHaveCount(0);
-  await expect(tree).not.toBeFocused();
+  await expect(tree).not.toBeActiveElement();
   // 滚到 Section 34 所在处(不经焦点)
   await tree.evaluate((el) => {
     el.scrollTop = 34 * 22 - el.clientHeight / 2;
@@ -247,7 +247,7 @@ test('大纲无活动行时滚到下方单击 Section 34:跳转成功,大纲不�
 test('大纲收起时命令面板「聚焦到大纲视图」→ 展开分区并焦点进大纲树', async ({ window, workspaceRoot }) => {
   await openDoc(window, workspaceRoot);
   await expect(window.getByRole('button', { name: OUTLINE })).toHaveAttribute('aria-expanded', 'false');
-  await expect(window.locator('.cm-content')).toBeFocused({ timeout: 5_000 });
+  await expect(window.locator('.cm-content')).toBeActiveElement({ timeout: 5_000 });
   await openCommandPalette(window);
   const input = commandPaletteInput(window);
   await input.fill('Focus on Outline View');
@@ -260,7 +260,7 @@ test('大纲收起时命令面板「聚焦到大纲视图」→ 展开分区并�
   await expect(input).toBeHidden({ timeout: 5_000 });
   const tree = window.getByRole('tree', { name: OUTLINE });
   await expect(tree).toBeVisible();
-  await expect(tree).toBeFocused({ timeout: 5_000 });
+  await expect(tree).toBeActiveElement({ timeout: 5_000 });
 });
 
 // 第 138 轮 A1:VSCode outlinePane.focus() 只等大纲建好、无超时。大文档首次解析约 175ms/MB(~28MB 以上超 5 秒),这里用发出请求后
@@ -268,7 +268,7 @@ test('大纲收起时命令面板「聚焦到大纲视图」→ 展开分区并�
 test('「聚焦到大纲视图」发出后超过 5 秒才解析完 → 照样聚焦大纲树(无超时)', async ({ window, workspaceRoot }) => {
   await openDoc(window, workspaceRoot);
   await expect(window.getByRole('button', { name: OUTLINE })).toHaveAttribute('aria-expanded', 'false');
-  await expect(window.locator('.cm-content')).toBeFocused({ timeout: 5_000 });
+  await expect(window.locator('.cm-content')).toBeActiveElement({ timeout: 5_000 });
   await window.evaluate(() => {
     void globalThis.__continuoTest!.executeCommand('outline.focus');
     const end = performance.now() + 5_500;
@@ -278,7 +278,7 @@ test('「聚焦到大纲视图」发出后超过 5 秒才解析完 → 照样聚
   });
   const tree = window.getByRole('tree', { name: OUTLINE });
   await expect(tree).toBeVisible({ timeout: 10_000 });
-  await expect(tree).toBeFocused({ timeout: 5_000 });
+  await expect(tree).toBeActiveElement({ timeout: 5_000 });
 });
 
 test('大纲视图:折叠 / 过滤词按文档分别记(VSCode _treeStates)—— 换到同名标题的文档不受影响,换回时折叠恢复、过滤词清空', async ({

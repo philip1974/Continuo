@@ -28,12 +28,12 @@ test('搜索结果树:PageDown 先到可视区末行再翻页,PageUp 反向;活�
   await window.locator('body').click({ position: { x: 1, y: 1 } }).catch(() => {});
   await window.keyboard.press('ControlOrMeta+Shift+KeyF');
   const input = window.getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
-  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toBeActiveElement({ timeout: 10_000 });
   await input.fill('needle');
   const tree = window.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ });
   await expect(tree.getByRole('treeitem').nth(5)).toBeVisible({ timeout: 10_000 });
   await window.keyboard.press('ControlOrMeta+ArrowDown'); // 查询框 ⌘↓ → 结果树(VSCode focusNextInputBox)
-  await expect(tree).toBeFocused();
+  await expect(tree).toBeActiveElement();
   expect((await activeRow(window, tree, tree))!.index).toBe(0);
 
   await window.keyboard.press('PageDown');

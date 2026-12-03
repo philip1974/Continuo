@@ -24,7 +24,7 @@ test('查找框 / 替换框:组字中 Esc 不关查找条,组字结束后 Esc �
   await window.locator('.cm-content').click();
   await window.keyboard.press('ControlOrMeta+KeyF');
   const search = window.locator('.cm-search [name="search"]');
-  await expect(search).toBeFocused();
+  await expect(search).toBeActiveElement();
   const panel = window.locator('.cm-search');
 
   // 真实输入法组字(CDP imeSetComposition)期间按 Esc

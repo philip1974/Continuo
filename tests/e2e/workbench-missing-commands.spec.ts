@@ -4,7 +4,8 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { explorerSidebar, openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -62,7 +63,7 @@ test('⇧⌘F 搜索结果打开 long.ts 第 321 行,⌃- 一次即回到 file-2
 
   await win.keyboard.press('ControlOrMeta+Shift+KeyF');
   const input = win.getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
-  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toBeActiveElement({ timeout: 10_000 });
   await input.fill('x321 = 321');
   const tree = win.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ });
   await expect(tree.getByRole('treeitem')).toHaveCount(2, { timeout: 10_000 });
@@ -127,7 +128,7 @@ test('⌃R 打开最近的文件夹:键盘选中 → 切换,焦点交给新文�
   await win.locator('body').click({ position: { x: 1, y: 1 } }).catch(() => {});
   await win.keyboard.press('Control+KeyR');
   const input = win.getByRole('combobox', { name: /^(搜索最近打开的文件夹|Search recent folders|최근 폴더 검색)$/ });
-  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toBeActiveElement({ timeout: 10_000 });
   // 当前文件夹不在列表里;只有另一个
   await expect(win.getByRole('option')).toHaveCount(1);
   await input.fill(path.basename(other).slice(0, 8));

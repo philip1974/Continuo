@@ -4,7 +4,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { test, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -84,11 +85,11 @@ test('⌘P 换文件后 ⌃- 回到原文件的原光标,⌃⇧- 再前进;编�
   await win.keyboard.press(BACK);
   await expect(win.locator('.cm-content')).toContainText('const line120 = 120;');
   await expect(win.locator('.cm-activeLine')).toHaveText('const line120 = 120;');
-  await expect(win.locator('.cm-content')).toBeFocused();
+  await expect(win.locator('.cm-content')).toBeActiveElement();
 
   await win.keyboard.press(FORWARD);
   await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
-  await expect(win.locator('.cm-content')).toBeFocused();
+  await expect(win.locator('.cm-content')).toBeActiveElement();
 });
 
 // VSCode 换编辑器时记下新活动编辑器当前的选区(EditorPane.getSelection,视图状态已恢复):⌘P 切回后台 tab 后不动光标就关掉,
@@ -108,7 +109,7 @@ test('⌘P 切回后台 tab(光标在第 120 行)后直接 ⌘W 关掉 → ⌃- 
   await win.keyboard.press(BACK);
   await expect(editorTab(win, 'big.ts')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
   await expect(win.locator('.cm-activeLine')).toHaveText('const line120 = 120;');
-  await expect(win.locator('.cm-content')).toBeFocused();
+  await expect(win.locator('.cm-content')).toBeActiveElement();
 });
 
 test('⌃G 跳远后 ⌃- 回到原行,⌃⇧- 回到跳转目标;小幅移动不记', async () => {
@@ -122,7 +123,7 @@ test('⌃G 跳远后 ⌃- 回到原行,⌃⇧- 回到跳转目标;小幅移动�
 
   await win.keyboard.press(BACK);
   await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
-  await expect(win.locator('.cm-content')).toBeFocused();
+  await expect(win.locator('.cm-content')).toBeActiveElement();
   await win.keyboard.press(FORWARD);
   await expect(win.locator('.cm-activeLine')).toHaveText('const line302 = 302;');
   // 栈顶再前进:不动

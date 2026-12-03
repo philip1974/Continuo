@@ -101,7 +101,7 @@ test('搜索结果匹配行 ⌃Enter(Ctrl+Enter)→ 侧边组打开并定位到�
   await waitForTestHooks(window);
   await window.keyboard.press('ControlOrMeta+Shift+KeyF');
   const input = window.getByRole('textbox', { name: QUERY });
-  await expect(input).toBeFocused({ timeout: 10_000 });
+  await expect(input).toBeActiveElement({ timeout: 10_000 });
   await input.fill('needle');
   const tree = window.getByRole('tree', { name: /^(搜索结果|Search results|검색 결과)$/ });
   await expect(tree.getByRole('treeitem')).toHaveCount(2, { timeout: 10_000 });

@@ -35,7 +35,7 @@ test('⌘ 单击取消选中焦点项后按删除键 → 删的是选中集(a.ts
   await expect(readme).toHaveAttribute('aria-selected', 'true');
   await readme.click({ modifiers: ['ControlOrMeta'] });
   await expect(readme).toHaveAttribute('aria-selected', 'false');
-  await expect(readme).toBeFocused();
+  await expect(readme).toBeActiveElement();
 
   await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Backspace' : 'Delete');
   const dialog = window.getByRole('alertdialog');
@@ -81,7 +81,7 @@ test('单击 a.ts → ⌘ 单击 README.md → Shift+单击 b.ts → a.ts、b.ts
   await readme.click({ modifiers: ['ControlOrMeta'] });
   await expect(readme).toHaveAttribute('aria-selected', 'true');
   await b.click({ modifiers: ['Shift'] });
-  await expect(b).toBeFocused();
+  await expect(b).toBeActiveElement();
   await expect(a).toHaveAttribute('aria-selected', 'true');
   await expect(b).toHaveAttribute('aria-selected', 'true');
   await expect(readme).toHaveAttribute('aria-selected', 'true');
@@ -94,12 +94,12 @@ test('文件夹重命名框里单击 / ⌘ 单击 / Shift+单击 → 文件夹�
   const a = explorerTreeItem(window, /^a\.ts$/);
   await expect(a).toBeVisible({ timeout: 10_000 });
   await a.click();
-  await expect(a).toBeFocused();
+  await expect(a).toBeActiveElement();
   await window.keyboard.press('ArrowUp');
-  await expect(src).toBeFocused();
+  await expect(src).toBeActiveElement();
   await window.keyboard.press('F2');
   const input = window.locator('[role=treeitem] input');
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
 
   for (const modifiers of [[], ['ControlOrMeta'], ['Shift']] as const) {
     await input.click({ modifiers: [...modifiers] });
@@ -109,7 +109,7 @@ test('文件夹重命名框里单击 / ⌘ 单击 / Shift+单击 → 文件夹�
     // ↑ 只移焦点(VSCode explorer 无 selectionNavigation):选中仍是单击的 a.ts
     await expect(src).toHaveAttribute('aria-selected', 'false');
     await expect(a).toHaveAttribute('aria-selected', 'true');
-    await expect(input).toBeFocused();
+    await expect(input).toBeActiveElement();
   }
   await input.press('Escape');
   await expect(input).toBeHidden();
@@ -120,26 +120,26 @@ test('筛选模式下 ↓ / ⇧↓ 不落到被筛掉的行,看不见的 b.ts �
   const a = explorerTreeItem(window, /^a\.ts$/);
   await expect(a).toBeVisible({ timeout: 10_000 });
   await a.click();
-  await expect(a).toBeFocused();
+  await expect(a).toBeActiveElement();
 
   await window.keyboard.press('ControlOrMeta+Alt+KeyF');
   const input = window.getByRole('textbox', { name: FIND_INPUT });
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
   await input.pressSequentially('a.t');
   await window.getByRole('button', { name: FILTER }).click();
   await expect(window.getByRole('treeitem', { name: /^b\.ts$/ })).toHaveCount(0);
   await expect(window.getByRole('treeitem', { name: /^README\.md$/ })).toHaveCount(0);
 
   await a.click();
-  await expect(a).toBeFocused();
+  await expect(a).toBeActiveElement();
   // 焦点落到被筛掉的行后经库的 updateDomFocus 轮询与焦点修正才移到 src:按键后先等一会再断言,免得在修正前就判定通过
   const settle = () => window.waitForTimeout(300);
   await window.keyboard.press('ArrowDown');
   await settle();
-  await expect(a).toBeFocused();
+  await expect(a).toBeActiveElement();
   await window.keyboard.press('Shift+ArrowDown');
   await settle();
-  await expect(a).toBeFocused();
+  await expect(a).toBeActiveElement();
 
   // 关闭查找后被筛掉的行重新显示:b.ts 没有被选进来
   await window.keyboard.press('Escape');
@@ -160,7 +160,7 @@ test('⌘ 多选 a.ts、b.ts 后 ↓:仍两项选中;删除键删的是选中集
   await b.click({ modifiers: ['ControlOrMeta'] });
   await expect(b).toHaveAttribute('aria-selected', 'true');
   await window.keyboard.press('ArrowDown');
-  await expect(readme).toBeFocused();
+  await expect(readme).toBeActiveElement();
   await expect(window.locator('[role=treeitem][aria-selected="true"]')).toHaveCount(2);
   await expect(a).toHaveAttribute('aria-selected', 'true');
   await expect(b).toHaveAttribute('aria-selected', 'true');
@@ -183,7 +183,7 @@ test('剪切后 Esc → 取消剪切(灰显去掉、粘贴不移动),选中不�
   await expandTreeItem(window, /^src$/);
   const a = explorerTreeItem(window, /^a\.ts$/);
   await a.click();
-  await expect(a).toBeFocused();
+  await expect(a).toBeActiveElement();
   await window.keyboard.press('ControlOrMeta+x');
   await expect(a).toHaveClass(/opacity-50/);
   await window.keyboard.press('Escape');

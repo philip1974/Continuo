@@ -38,12 +38,12 @@ test('新建文件输入条开着时点树里的项 → 空名放弃;再点「�
 }) => {
   const { aside, button } = await setup(window);
   await button(EXPLORER_NEW_FILE).click();
-  await expect(fileInput(window)).toBeFocused();
+  await expect(fileInput(window)).toBeActiveElement();
   await aside.getByRole('treeitem', { name: /^src$/ }).click();
   await expect(fileInput(window)).toHaveCount(0);
   await aside.locator('div.group').first().hover();
   await button(EXPLORER_NEW_FOLDER).click();
-  await expect(folderInput(window)).toBeFocused();
+  await expect(folderInput(window)).toBeActiveElement();
   await window.keyboard.type('made');
   await window.keyboard.press('Enter');
   await expect(async () => {
@@ -58,7 +58,7 @@ test('有名字时点到编辑器 → 失焦即创建(同 Enter)', async ({ wind
   await expect(editor).toBeVisible({ timeout: 10_000 });
   await aside.locator('div.group').first().hover();
   await button(EXPLORER_NEW_FILE).click();
-  await expect(fileInput(window)).toBeFocused();
+  await expect(fileInput(window)).toBeActiveElement();
   await window.keyboard.type('typed.ts');
   await editor.click();
   await expect(fileInput(window)).toHaveCount(0);
@@ -68,7 +68,7 @@ test('有名字时点到编辑器 → 失焦即创建(同 Enter)', async ({ wind
 test('输入条开着时经命令面板「新建文件夹…」→ 新输入条获焦,输入不落空', async ({ window, workspaceRoot }) => {
   const { button } = await setup(window);
   await button(EXPLORER_NEW_FILE).click();
-  await expect(fileInput(window)).toBeFocused();
+  await expect(fileInput(window)).toBeActiveElement();
   await openCommandPalette(window);
   const lang = await window.evaluate(() => document.documentElement.lang);
   await commandPaletteInput(window).fill(lang.startsWith('zh') ? '新建文件夹' : lang.startsWith('ko') ? '새 폴더' : 'New Folder');
@@ -78,7 +78,7 @@ test('输入条开着时经命令面板「新建文件夹…」→ 新输入条�
     .filter({ hasText: NEW_FOLDER_COMMAND })
     .first()
     .click();
-  await expect(folderInput(window)).toBeFocused({ timeout: 5_000 });
+  await expect(folderInput(window)).toBeActiveElement({ timeout: 5_000 });
   await window.keyboard.type('via-cmd');
   await window.keyboard.press('Enter');
   await expect.poll(async () => (await readdir(workspaceRoot)).sort()).toContain('via-cmd');
@@ -96,13 +96,13 @@ test('新建时输入已存在的名字 → 即时提示「已存在」;点到�
   const before = (await readdir(workspaceRoot)).sort();
   await aside.locator('div.group').first().hover();
   await button(EXPLORER_NEW_FILE).click();
-  await expect(fileInput(window)).toBeFocused();
+  await expect(fileInput(window)).toBeActiveElement();
   // macOS 默认大小写不敏感:readme.md 与 README.md 同名
   await window.keyboard.type(process.platform === 'linux' ? 'README.md' : 'readme.md');
   await expect(aside.getByRole('alert')).toContainText(/(已存在|already exists|이미 있습니다)/);
   await expect(fileInput(window)).toHaveAttribute('aria-invalid', 'true');
   await window.keyboard.press('Enter');
-  await expect(fileInput(window)).toBeFocused(); // Enter 不提交,输入保留
+  await expect(fileInput(window)).toBeActiveElement(); // Enter 不提交,输入保留
   await editor.click();
   await expect(fileInput(window)).toHaveCount(0);
   await expect(aside.getByRole('alert')).toHaveCount(0);
@@ -124,7 +124,7 @@ test('失焦提交在磁盘上失败(未显示的隐藏文件同名)→ 输入�
   await expect(editor).toBeVisible({ timeout: 10_000 });
   await aside.locator('div.group').first().hover();
   await button(EXPLORER_NEW_FILE).click();
-  await expect(fileInput(window)).toBeFocused();
+  await expect(fileInput(window)).toBeActiveElement();
   await window.keyboard.type('.hidden-dup');
   await expect(aside.getByRole('alert')).toHaveCount(0); // 隐藏项未加载,实时校验看不到
   await editor.click();

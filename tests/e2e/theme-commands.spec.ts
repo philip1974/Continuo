@@ -6,7 +6,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { DOCK_POPOUT } from './helpers/editor';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
@@ -66,7 +67,7 @@ test('颜色主题:命令面板可搜到;选中当前项;↑↓ 预览不写设�
 
   // 英文原名也能搜到(界面语言不论)
   await runFromPalette(win, 'Color Theme', COLOR_THEME_CMD);
-  await expect(picker(win)).toBeFocused({ timeout: 5_000 });
+  await expect(picker(win)).toBeActiveElement({ timeout: 5_000 });
   // 亮色 / 暗色 / 高对比度深色 / 高对比度浅色 / 跟随系统(high-contrast-theme)
   await expect(win.locator('[role="option"]')).toHaveCount(5);
   await expect.poll(() => selectedMode(win)).toBe('dark');
@@ -145,7 +146,7 @@ test('popout 子窗里打开颜色主题:选择器画在子窗,预览作用于�
   expect(await isDark(child)).toBe(true);
 
   await runFromPalette(child, 'Color Theme', COLOR_THEME_CMD);
-  await expect(picker(child)).toBeFocused({ timeout: 5_000 });
+  await expect(picker(child)).toBeActiveElement({ timeout: 5_000 });
   await expect(win.locator('[role="dialog"]')).toHaveCount(0);
   await picker(child).press('ArrowUp');
   await expect.poll(() => isDark(child)).toBe(false);

@@ -37,7 +37,7 @@ test('改名后在树里 ⌘Z 撤销:文件回原名、编辑器 tab 跟随、�
 
   await a.press('F2');
   const input = window.locator('[role=treeitem] input');
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
   await input.fill('renamed.ts');
   await input.press('Enter');
   await expect.poll(() => exists(renamedPath)).toBe(true);
@@ -56,7 +56,7 @@ test('改名后在树里 ⌘Z 撤销:文件回原名、编辑器 tab 跟随、�
   expect(await exists(renamedPath)).toBe(false);
   await expect(window.locator('header').first()).toContainText('a.ts', { timeout: 5_000 });
   await expect(a).toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
-  await expect(a).toBeFocused();
+  await expect(a).toBeActiveElement();
 
   await a.press(REDO);
   await expect.poll(() => exists(renamedPath)).toBe(true);
@@ -108,7 +108,7 @@ test('新建文件后回到树 ⌘Z:即使未改动也先确认(VSCode confirmUn
   await row.press(UNDO);
   const dialog = window.getByRole('alertdialog');
   await expect(dialog).toContainText('hello.ts');
-  await expect(dialog.getByRole('button', { name: TRASH_BUTTON })).toBeFocused();
+  await expect(dialog.getByRole('button', { name: TRASH_BUTTON })).toBeActiveElement();
   expect(await exists(p)).toBe(true);
   await window.keyboard.press('Enter');
   await expect.poll(() => exists(p)).toBe(false);
@@ -146,7 +146,7 @@ test('撤销改名时原名已被外部占用:提示写被撤销的项与「此�
   await a.click();
   await a.press('F2');
   const input = window.locator('[role=treeitem] input');
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
   await input.fill('five.ts');
   await input.press('Enter');
   await expect.poll(() => exists(fivePath)).toBe(true);
@@ -237,7 +237,7 @@ test('焦点在树上点合并冲突「接受传入」/ 色块:编辑器获焦,�
   await readme.click();
   await readme.press('F2');
   const input = window.locator('[role=treeitem] input');
-  await expect(input).toBeFocused({ timeout: 5_000 });
+  await expect(input).toBeActiveElement({ timeout: 5_000 });
   await input.fill('README2.md');
   await input.press('Enter');
   await expect.poll(() => exists(renamedPath)).toBe(true);
@@ -253,10 +253,10 @@ test('焦点在树上点合并冲突「接受传入」/ 色块:编辑器获焦,�
   const accept = window.locator('.cm-merge-lens-action[data-merge-action="incoming"]').first();
   await expect(accept).toBeVisible({ timeout: 10_000 });
   await conflictRow.click(); // 焦点回到树
-  await expect(conflictRow).toBeFocused();
+  await expect(conflictRow).toBeActiveElement();
   await accept.click();
   await expect.poll(docText).toBe('top\ntheirs1\nend\n');
-  await expect(window.locator('.cm-content').first()).toBeFocused();
+  await expect(window.locator('.cm-content').first()).toBeActiveElement();
   await window.keyboard.press(UNDO);
   await expect.poll(docText).toBe(CONFLICT);
   await window.waitForTimeout(300);
@@ -272,9 +272,9 @@ test('焦点在树上点合并冲突「接受传入」/ 色块:编辑器获焦,�
     HTMLInputElement.prototype.showPicker = function showPicker() {};
   });
   await cssRow.click(); // 焦点回到树
-  await expect(cssRow).toBeFocused();
+  await expect(cssRow).toBeActiveElement();
   await swatch.click();
-  await expect(window.locator('.cm-content').first()).toBeFocused();
+  await expect(window.locator('.cm-content').first()).toBeActiveElement();
   await window.evaluate(() => {
     const i = document.querySelector<HTMLInputElement>('input.cm-color-picker-input')!;
     i.value = '#00ff00';

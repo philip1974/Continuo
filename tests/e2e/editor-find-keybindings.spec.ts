@@ -4,7 +4,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { test, type ElectronApplication, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -55,11 +56,11 @@ test('⌘F 打开查找面板;面板里再按 ⌘F 全选查找词;⌘G(F3)在�
   const { win } = await launch();
   await openTs(win);
   await win.keyboard.press('ControlOrMeta+f');
-  await expect(searchField(win)).toBeFocused();
+  await expect(searchField(win)).toBeActiveElement();
   await win.keyboard.type('foo');
   await win.keyboard.press('End');
   await win.keyboard.press('ControlOrMeta+f');
-  await expect(searchField(win)).toBeFocused();
+  await expect(searchField(win)).toBeActiveElement();
   expect(await searchField(win).evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 3]);
   // 输入查找词时已选中第一行的 foo(VSCode findOnType),两次查找下一个到第三行
   await win.keyboard.press(FIND_NEXT);
@@ -84,7 +85,7 @@ test('复现:「查找」改到 ⇧⌘G、切换侧栏绑到 ⌘F → 编辑器�
   await expect(win.locator('.cm-search')).toHaveCount(0);
   await win.locator('.cm-content').click();
   await win.keyboard.press('ControlOrMeta+Shift+g');
-  await expect(searchField(win)).toBeFocused();
+  await expect(searchField(win)).toBeActiveElement();
 });
 
 // macOS 顶层:应用 0 / 文件 1 / 编辑 2 …
@@ -118,7 +119,7 @@ test('菜单「编辑 → 查找」在 Markdown 编辑 / 预览里打开查找�
   await expect(findInput).toHaveCount(0);
 
   await clickMenu(app, 'actions.find');
-  await expect(findInput).toBeFocused();
+  await expect(findInput).toBeActiveElement();
   await win.keyboard.type('beta');
   await expect(win.locator('main [role="status"]', { hasText: /\d+ \/ 2/ })).toHaveText('1 / 2');
   await win.keyboard.press('Escape');
@@ -127,7 +128,7 @@ test('菜单「编辑 → 查找」在 Markdown 编辑 / 预览里打开查找�
   await editorModeButton(win, EDITOR_MODE_PREVIEW).click();
   await expect(pm).toContainText('beta gamma', { timeout: 10_000 });
   await clickMenu(app, 'actions.find');
-  await expect(findInput).toBeFocused();
+  await expect(findInput).toBeActiveElement();
 });
 
 test('Markdown 编辑 / 预览里同样跟随改键:「查找」改到 ⇧⌘J、⌘F 绑给切换侧栏、查找下一个改到 ⌘J → 旧键失效且交给新命令', async () => {
@@ -157,7 +158,7 @@ test('Markdown 编辑 / 预览里同样跟随改键:「查找」改到 ⇧⌘J�
     // ⇧⌘J 打开查找条
     await pm.locator('h1').click();
     await win.keyboard.press('ControlOrMeta+Shift+j');
-    await expect(findInput).toBeFocused();
+    await expect(findInput).toBeActiveElement();
     await findInput.fill('beta');
     await expect(status).toHaveText('1 / 2');
     // 查找下一个:旧键无效,⌘J 生效(查找框里)

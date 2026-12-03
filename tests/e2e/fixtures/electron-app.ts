@@ -52,4 +52,5 @@ export const test = base.extend<Fixtures>({
   },
 });
 
-export { expect } from '@playwright/test';
+// 加了 toBeActiveElement(页面内焦点,不看系统前台;helpers/os-focus.ts)
+export { focusExpect as expect } from '../helpers/os-focus';

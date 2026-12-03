@@ -27,7 +27,7 @@ async function openATs(window: Page): Promise<void> {
   await window.keyboard.press('Enter');
   const cm = window.locator('.cm-content');
   await expect(cm).toContainText('export const a', { timeout: 10_000 });
-  await expect(cm).toBeFocused({ timeout: 5_000 });
+  await expect(cm).toBeActiveElement({ timeout: 5_000 });
 }
 
 test('F6 / ⇧F6:编辑器 → 状态栏 → 活动栏 → 侧栏 → 编辑器(VSCode findVisibleNeighbour 顺序)', async ({ window }) => {
@@ -39,13 +39,13 @@ test('F6 / ⇧F6:编辑器 → 状态栏 → 活动栏 → 侧栏 → 编辑器(
     await expect.poll(() => inPart(window, part)).toBe(true);
   }
   await window.keyboard.press('F6');
-  await expect(cm).toBeFocused();
+  await expect(cm).toBeActiveElement();
   for (const part of ['sidebar', 'activitybar', 'statusbar']) {
     await window.keyboard.press('Shift+F6');
     await expect.poll(() => inPart(window, part)).toBe(true);
   }
   await window.keyboard.press('Shift+F6');
-  await expect(cm).toBeFocused();
+  await expect(cm).toBeActiveElement();
 });
 
 test('活动栏:一个 Tab 停靠点,↓ / ↑ 在图标间移动', async ({ window }) => {
@@ -88,7 +88,7 @@ test('状态栏:←/→ / Home / End 在项间移动(循环),整栏一个 Tab �
   expect(await index()).toBe(count - 1);
   expect(await footer.locator('[tabindex="0"]').count()).toBe(1);
   await window.keyboard.press('Escape');
-  await expect(window.locator('.cm-content')).toBeFocused();
+  await expect(window.locator('.cm-content')).toBeActiveElement();
 });
 
 test('空编辑器组键盘获焦:focus-ring 内描边可见(截图)', async ({ window }, testInfo) => {
@@ -128,7 +128,7 @@ test('⌘0 聚焦侧栏(隐藏时先显示)、⌘1 回编辑器;缩放后 ⌘0 �
   await expect.poll(() => inPart(window, 'sidebar')).toBe(true);
   await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
   await window.keyboard.press('ControlOrMeta+Digit1');
-  await expect(cm).toBeFocused();
+  await expect(cm).toBeActiveElement();
 
   // ⌘B 收起侧栏(焦点留在编辑器)→ ⌘0 先显示再聚焦
   await window.keyboard.press('ControlOrMeta+KeyB');
@@ -136,7 +136,7 @@ test('⌘0 聚焦侧栏(隐藏时先显示)、⌘1 回编辑器;缩放后 ⌘0 �
   await window.keyboard.press('ControlOrMeta+Digit0');
   await expect.poll(() => inPart(window, 'sidebar'), { timeout: 5_000 }).toBe(true);
   await window.keyboard.press('ControlOrMeta+Digit1');
-  await expect(cm).toBeFocused();
+  await expect(cm).toBeActiveElement();
 
   const zoom = () => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomLevel());
   await window.keyboard.press('ControlOrMeta+Equal');
@@ -163,7 +163,7 @@ test('命令面板「聚焦通知」→ 焦点进最新通知;Esc 还回编辑�
   await window.keyboard.press('Enter');
   await expect.poll(() => toast.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await window.keyboard.press('Escape');
-  await expect(window.locator('.cm-content')).toBeFocused();
+  await expect(window.locator('.cm-content')).toBeActiveElement();
   await expect(toast).toHaveCount(1);
 });
 
@@ -191,7 +191,7 @@ test('两条通知:↑ 移到另一条后 Esc 仍回编辑器(不回上一条通
   await window.keyboard.press('ArrowUp');
   await expect.poll(focusedToast).toBe(0);
   await window.keyboard.press('Escape');
-  await expect(window.locator('.cm-content')).toBeFocused();
+  await expect(window.locator('.cm-content')).toBeActiveElement();
   await expect(toasts).toHaveCount(2);
 });
 
@@ -218,9 +218,9 @@ test('窄窗口(460px):停靠点所在项被容器查询隐藏后 F6 仍进状�
   await window.keyboard.press('F6');
   await expect.poll(() => inPart(window, 'statusbar')).toBe(true);
   for (let i = 0; i < encoding; i += 1) await window.keyboard.press('ArrowRight');
-  await expect(footer.locator('[data-statusbar-encoding]')).toBeFocused();
+  await expect(footer.locator('[data-statusbar-encoding]')).toBeActiveElement();
   await window.keyboard.press('Escape');
-  await expect(window.locator('.cm-content')).toBeFocused();
+  await expect(window.locator('.cm-content')).toBeActiveElement();
 
   await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(460, 700));
   await expect.poll(() => window.evaluate(() => innerWidth)).toBeLessThanOrEqual(460);

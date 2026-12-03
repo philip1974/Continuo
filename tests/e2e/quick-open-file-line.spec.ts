@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import iconv from 'iconv-lite';
-import { expect, test, type Page } from '@playwright/test';
+import { test, type Page } from '@playwright/test';
+import { focusExpect as expect } from './helpers/os-focus';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -56,7 +57,7 @@ test('`long.ts:200` 列出 long.ts,回车打开并跳到第 200 行(在视野内
   const active = win.locator('.cm-activeLine');
   await expect(active).toHaveText('const line200 = 200;', { timeout: 10_000 });
   await expect(active).toBeInViewport();
-  await expect(win.locator('.cm-content')).toBeFocused();
+  await expect(win.locator('.cm-content')).toBeActiveElement();
   await win.keyboard.press(BACK);
   await expect(win.locator('.cm-content')).toContainText('const a = 1;');
   await expect(win.locator('.cm-content')).not.toContainText('const line200');
@@ -136,7 +137,7 @@ test('行号越界 `long.ts:9999`(共 400 行)→ 夹到最后一行(VSCode 同;
   const active = win.locator('.cm-activeLine');
   await expect(active).toHaveText('const line400 = 400;', { timeout: 10_000 });
   await expect(active).toBeInViewport();
-  await expect(win.locator('.cm-content')).toBeFocused();
+  await expect(win.locator('.cm-content')).toBeActiveElement();
 });
 
 // 带行号打开非 UTF-8 / 二进制文件与不带行号(资源管理器 / ⌘P)同一套处理:此前 openFileInEditor 把 FS_UNKNOWN_ENCODING /
@@ -152,7 +153,7 @@ test('`gbk.txt:2`(GBK)→ 弹编码选择器,选 GBK 后打开并定位到第 2 
   await expect(gbk).toBeVisible({ timeout: 10_000 });
   await gbk.click();
   await expect(win.locator('.cm-activeLine')).toHaveText('第二行', { timeout: 10_000 });
-  await expect(win.locator('.cm-content')).toBeFocused();
+  await expect(win.locator('.cm-content')).toBeActiveElement();
   await expect(win.locator('footer [data-statusbar-encoding]')).toHaveText('GBK');
   await expect(win.getByText(/(打开失败|Failed to open|열기 실패)/)).toHaveCount(0);
 });

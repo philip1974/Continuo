@@ -81,7 +81,7 @@ test('滚开后从「折叠全部」按钮 Tab 进树 → scrollTop 不变', asy
 test('滚开后 ⇧⌘F 切到搜索、再 ⇧⌘E 回来 → scrollTop 不变', async ({ window, workspaceRoot }) => {
   await scrollTreeAway(window, workspaceRoot);
   await window.keyboard.press('ControlOrMeta+Shift+F');
-  await expect(window.locator('[data-testid=search-panel]').getByRole('textbox').first()).toBeFocused({ timeout: 10_000 });
+  await expect(window.locator('[data-testid=search-panel]').getByRole('textbox').first()).toBeActiveElement({ timeout: 10_000 });
   await window.keyboard.press('ControlOrMeta+Shift+E');
   await expect.poll(() => focusedRowVisible(window)).toBe(true);
   await window.waitForTimeout(300);
