@@ -14,6 +14,9 @@ const stripCode = (value: string): string => value.replace(/`[^`]*`/g, '');
 const EN_RULES: ReadonlyArray<readonly [string, RegExp]> = [
   ['直引号包裹的占位符(用 “{x}”)', /'\{[^}]+\}'|"\{[^}]+\}"/],
   ['直双引号(用 “…”)', /"/],
+  // 标题 / 菜单项末尾的省略号统一单字符 “…”(catalog 其余 73 处同;「Quick Fix...」「Command Palette...」曾是例外)。
+  // 句首「...{count} more」照抄 VSCode 对话框文案,不算。
+  ['末尾三个半角句点(用 “…”)', /\.\.\.$/],
   // 词首前无字母的 ' 开引号、后无字母的 ' 闭引号;排除词内撇号与复数所有格(files' )
   ['直单引号当引号用(用 “…”)', /(^|[^A-Za-z])'(?=\S)|(?<=[A-Za-z0-9.])'(?=[\s.,;:!?)]|$)(?<!s')/],
 ];
@@ -27,6 +30,10 @@ describe('en catalog 引号风格', () => {
       expect(hits).toEqual([]);
     });
   }
+
+  it('命令面板无结果文案照 VSCode noCommandResults 用复数', () => {
+    expect(en['command_palette.no_match']).toBe('No matching commands');
+  });
 
   it('弯引号成对出现', () => {
     const hits = Object.entries(en)

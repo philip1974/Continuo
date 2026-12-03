@@ -148,7 +148,7 @@ describe('可编辑元素右键 → 原生编辑菜单', () => {
   });
 });
 
-// ── 代码编辑器右键:VSCode 编辑器右键菜单(更改所有匹配项 / 格式化文档 / ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板...)──
+// ── 代码编辑器右键:VSCode 编辑器右键菜单(更改所有匹配项 / 格式化文档 / ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板…)──
 
 describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
   type CmdItem = Item & { id?: string; accelerator?: string; registerAccelerator?: boolean; click?: () => void };
@@ -171,7 +171,7 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
     };
   }
 
-  it('标记 code:更改所有匹配项 / ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板...(没有全选),弹在该窗口', async () => {
+  it('标记 code:更改所有匹配项 / ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板…(没有全选),弹在该窗口', async () => {
     const { win, rightClick, executeJavaScript } = editorWindow('code');
     rightClick({ isEditable: true, selectionText: '', editFlags: { ...ALL, canCut: false, canCopy: false } });
     await vi.waitFor(() => expect(popup).toHaveBeenCalledWith({ window: win }));
@@ -190,7 +190,7 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
       'Cut',
       'Copy',
       'Paste',
-      'Command Palette...',
+      'Command Palette…',
     ]);
     const enabled = Object.fromEntries(editorTemplate().filter((i) => i.role).map((i) => [i.role, i.enabled]));
     expect(enabled).toEqual({ cut: false, copy: false, paste: true });
@@ -259,7 +259,7 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
     localeRef.current = 'zh';
     rightClick({ isEditable: true, selectionText: '', editFlags: ALL });
     await vi.waitFor(() => expect(popup).toHaveBeenCalledTimes(1));
-    expect(editorTemplate().map((i) => i.label).filter(Boolean)).toEqual(['更改所有匹配项', '格式化文档', '剪切', '复制', '粘贴', '命令面板...']);
+    expect(editorTemplate().map((i) => i.label).filter(Boolean)).toEqual(['更改所有匹配项', '格式化文档', '剪切', '复制', '粘贴', '命令面板…']);
     localeRef.current = 'ko';
     rightClick({ isEditable: true, selectionText: '', editFlags: ALL });
     await vi.waitFor(() => expect(popup).toHaveBeenCalledTimes(2));
@@ -269,7 +269,7 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
       '잘라내기',
       '복사',
       '붙여넣기',
-      '명령 팔레트...',
+      '명령 팔레트…',
     ]);
   });
 

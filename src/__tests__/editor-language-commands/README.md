@@ -9,7 +9,7 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
 | `editor.action.formatDocument` | Format Document | ⇧⌥F | Shift+Alt+F |
 | `editor.action.rename` | Rename Symbol | F2 | F2 |
 | `editor.action.revealDefinition` | Go to Definition | F12 | F12 |
-| `editor.action.quickFix` | Quick Fix... | ⌘. | Ctrl+. |
+| `editor.action.quickFix` | Quick Fix… | ⌘. | Ctrl+. |
 | `editor.action.marker.nextInFiles` | Go to Next Problem in Files (Error, Warning, Info) | F8 | F8 |
 | `editor.action.triggerSuggest` | Trigger Suggest | ⌃Space(另有 ⌥Esc、⌘I) | Ctrl+Space(另有 Ctrl+I) |
 | `editor.action.smartSelect.expand` | Expand Selection | ⌃⇧⌘→(另有 ⌃⇧→) | Shift+Alt+→ |

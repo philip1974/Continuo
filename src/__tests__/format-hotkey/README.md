@@ -51,6 +51,10 @@ export function detectPlatform(): Platform;
 | `right` | `→` | `→` |
 | `pageup` / `pagedown` | `⇞` / `⇟` | `PageUp` / `PageDown` |
 
+其余命名键两平台同,照 VSCode KeyCodeUtils 的 UI 标签(不全大写):`home` → `Home`、`end` → `End`、`insert` → `Insert`、
+`capslock` → `CapsLock`、`contextmenu` → `ContextMenu`、`pause` → `PauseBreak`、`printscreen` → `PrintScreen`、
+`scrolllock` → `ScrollLock`、`numlock` → `NumLock`(`⌘Home` / `Ctrl+End`)。
+
 ### 一般字面
 
 字母 → 大写(`a` → `A`,`h` → `H`)。

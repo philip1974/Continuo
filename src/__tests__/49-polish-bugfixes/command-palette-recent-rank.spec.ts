@@ -1,5 +1,5 @@
 // 打磨 R55(性能):CommandPalette 空 query 排序 recent 置顶时,不在 comparator
-// 里反复 recentIds.indexOf;recent top-N 很小,用固定上限 rank scan 并懒分配 rank slots。
+// 里反复 recentIds.indexOf;历史最多 MAX_RECENT 条,rank scan 并懒分配 rank slots。
 // 测试直接覆盖纯 helper,避免 UI 渲染噪声。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -159,7 +159,7 @@ describe('打磨 R55 — CommandPalette recent rank 预计算', () => {
     }
   });
 
-  it('recent rank slots 命中后才按 top-N 预分配,不靠稀疏数组扩容', () => {
+  it('recent rank slots 命中后才按历史长度预分配,不靠稀疏数组扩容', () => {
     const src = readFileSync(
       join(process.cwd(), 'src/plugins/command-palette/CommandPalette.tsx'),
       'utf-8',
@@ -170,7 +170,7 @@ describe('打磨 R55 — CommandPalette recent rank 预计算', () => {
     expect(src.indexOf('const rank = findRecentRank')).toBeLessThan(
       src.indexOf('recent = new Array<DisplayCommand | undefined>('),
     );
-    expect(src).toContain('Math.min(recentIds.length, RECENT_TOP_N)');
+    expect(src).toContain('recent = new Array<DisplayCommand | undefined>(recentIds.length)');
     expect(src).not.toContain('new Map<string, number>()');
   });
 

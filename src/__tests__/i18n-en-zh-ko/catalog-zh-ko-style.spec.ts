@@ -29,6 +29,9 @@ const ZH_RULES: ReadonlyArray<readonly [string, RegExp]> = [
   ['未译的 Quick Open(用「快速打开」)', /Quick Open/],
   ['「扩展」(本产品统一叫「插件」)', /扩展/],
   ['「插件商店」(统一叫「插件市场」)', /商店/],
+  // catalog 内「撤销」34 处、「撤消」仅「光标撤消」一处(VSCode 中文语言包两种写法都有,本产品统一「撤销」)
+  ['「撤消」(统一「撤销」)', /撤消/],
+  ['末尾三个半角句点(省略号用「…」)', /\.\.\.$/],
 ];
 
 const KO_RULES: ReadonlyArray<readonly [string, RegExp]> = [
@@ -37,6 +40,9 @@ const KO_RULES: ReadonlyArray<readonly [string, RegExp]> = [
   ['「플러그인 마켓」(统一叫「마켓플레이스」)', /마켓(?!플레이스)/],
   ['「」引号(ko 用 “ ” / ‘ ’)', /[「」]/],
   ['「워크스페이스」/「작업 공간」(统一叫「작업 영역」)', /워크스페이스|작업 ?공간/],
+  // VSCode 韩文语言包:Command Palette「명령 팔레트」(无「명령어 팔레트」)
+  ['「명령어 팔레트」(统一叫「명령 팔레트」)', /명령어 ?팔레트/],
+  ['末尾三个半角句点(省略号用「…」)', /\.\.\.$/],
 ];
 
 /**
@@ -67,8 +73,15 @@ describe('zh / ko 文案术语与标点', () => {
     expect(violations(zh, ZH_RULES, ZH_FRAGMENT_KEYS)).toEqual([]);
   });
 
-  it('ko:术语统一(빠른 열기 / 플러그인 / 마켓플레이스 / 작업 영역)、不用「」引号', () => {
+  it('ko:术语统一(빠른 열기 / 플러그인 / 마켓플레이스 / 작업 영역 / 명령 팔레트)、不用「」引号', () => {
     expect(violations(ko, KO_RULES)).toEqual([]);
+  });
+
+  // VSCode 韩文语言包:Toggle Full Screen「전체 화면 설정/해제」、Toggle Developer Tools「개발자 도구 설정/해제」
+  it('ko:切换类命令 / 选项照 VSCode 韩文用「설정/해제」', () => {
+    expect(ko['commands.view.toggle_full_screen.title']).toBe('전체 화면 설정/해제');
+    expect(ko['menu.view.toggle_dev_tools']).toBe('개발자 도구 설정/해제');
+    expect(ko['settings.explorer.toggle_sidebar']).toBe('탐색기 사이드바 설정/해제');
   });
 
   it('规则本身有鉴别力:典型违例都能被识别', () => {

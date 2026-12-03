@@ -46,7 +46,7 @@ const EXPECTED: readonly (readonly [string, string, string | undefined, string |
   ['editor.action.formatDocument', 'Format Document', 'shift+alt+f', 'shift+alt+f'],
   ['editor.action.rename', 'Rename Symbol', 'f2', 'f2'],
   ['editor.action.revealDefinition', 'Go to Definition', 'f12', 'f12'],
-  ['editor.action.quickFix', 'Quick Fix...', 'mod+.', 'mod+.'],
+  ['editor.action.quickFix', 'Quick Fix…', 'mod+.', 'mod+.'],
   ['editor.action.marker.nextInFiles', 'Go to Next Problem in Files (Error, Warning, Info)', 'f8', 'f8'],
   // Emmet: 展开缩写(VSCode 的 Tab 只在 emmet.triggerExpansionOnTab 开时生效,由 Emmet 扩展自己处理;这里无默认键。BDD: editor-emmet)
   ['editor.emmet.action.expandAbbreviation', 'Emmet: Expand Abbreviation', undefined, undefined],

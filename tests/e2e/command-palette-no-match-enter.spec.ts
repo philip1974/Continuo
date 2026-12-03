@@ -4,7 +4,7 @@ import { SETTINGS } from './helpers/settings';
 import { COMMAND_SEARCH } from './helpers/palette';
 import { dispatchModKey } from './helpers/hotkeys';
 
-const NO_MATCH = /^(无匹配命令|No matching command|일치하는 명령어 없음)$/;
+const NO_MATCH = /^(无匹配命令|No matching commands|일치하는 명령어 없음)$/;
 
 test('无匹配时 Enter → modal 仍开 + 不抛', async ({ window }) => {
   await expect(window.getByRole('button', { name: SETTINGS })).toBeVisible({

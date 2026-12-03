@@ -187,7 +187,7 @@ test('隐藏状态栏 / 活动栏(命令 + 外观菜单),重启后保持;命令�
   await commandPaletteInput(main).fill('maximize editor group');
   await expect(options.filter({ hasText: /(切换最大化编辑器组|Toggle Maximize Editor Group|편집기 그룹 최대화 전환)/ })).toHaveCount(1);
   await commandPaletteInput(main).fill('full screen');
-  const fullScreen = options.filter({ hasText: /(切换全屏|Toggle Full Screen|전체 화면 토글)/ }).first();
+  const fullScreen = options.filter({ hasText: /(切换全屏|Toggle Full Screen|전체 화면 설정\/해제)/ }).first();
   await expect(fullScreen).toBeVisible();
   await expect(fullScreen.locator('kbd.wm-keycap')).toHaveText(IS_MAC ? ['⌃', '⌘', 'F'] : ['F11']);
   await main.keyboard.press('Escape');

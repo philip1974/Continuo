@@ -5,11 +5,12 @@
 // V2:
 // - CommandSpec 加 category 显示前缀(VSCode 同款 `Settings: Open`)
 // - fuzzy 匹配与显示一致的「category: title」
-// - 空 query 时 recent(localStorage 持久化)5 条置顶,其余按 title 字母序;有 query 时命中项里最近执行过的在前
+// - 空 query 时 recent(localStorage 持久化,最多 50 条)全部置顶,其余按「分类: 标题」排序、开发者分类最后;有 query 时命中项里最近执行过的在前
 // - execute 后 record 进 recent
 // - 本地化界面同时按英文原名匹配(VSCode commandAlias),只命中英文时行尾显示英文名
 
 import { useCallback, useMemo } from 'react';
+import { flushSync } from 'react-dom';
 import { usePickerList } from '../picker/use-picker-list';
 import { pickerRowClassName, pickerRowSecondaryClassName } from '../picker/picker-row';
 import { PickerVisibleCount } from '../picker/picker-visible-count';
@@ -27,15 +28,12 @@ import { useTWithFallback, useT, useLocale, englishWithFallback } from '@/i18n';
 import { runRegisteredCommand } from '@/lib/run-contributed-action';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { isSortedBy } from '@/lib/is-sorted-by';
-import { byDisplayTitle } from './by-display-title';
 import { normalizeSearchQuery } from '@/lib/search-query';
 import { resolveDisplayHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
 import { isHotkeyShadowed } from './useCommandHotkeys';
 
 // module 顶层一次,renderer 生命周期内不会切平台
 const PLATFORM = detectPlatform();
-
-const RECENT_TOP_N = 5;
 
 /** 渲染中间体:已 localize 的 title/category（topic-19 P1-2）。 */
 export interface DisplayCommand {
@@ -231,12 +229,27 @@ export function buildRecentCommandIds(recentList: readonly RecentEntry[]): strin
 }
 
 
-/** 按 displayTitle 字母序;已有序时原样返回入参(不拷贝、不排序)。 */
-function sortedByDisplayTitle(items: readonly DisplayCommand[]): DisplayCommand[] {
-  if (isSortedBy(items, byDisplayTitle)) return items as DisplayCommand[];
+/** 开发者分类(VSCode Categories.Developer;按英文 fallback 分类判断,本地化后文本各异)。 */
+function isDeveloperCommand(d: DisplayCommand): boolean {
+  return d.cmd.category === 'Developer';
+}
+
+/**
+ * 空 query 时未执行过的命令的顺序(VSCode commandsQuickAccess 排序末段):开发者分类排在其余之后,其余按完整 label
+ *「分类: 标题」localeCompare。
+ */
+export function byPaletteLabel(a: DisplayCommand, b: DisplayCommand): number {
+  const devA = isDeveloperCommand(a);
+  if (devA !== isDeveloperCommand(b)) return devA ? 1 : -1;
+  return joinMatchSource(a.displayCategory, a.displayTitle).localeCompare(joinMatchSource(b.displayCategory, b.displayTitle));
+}
+
+/** 按 byPaletteLabel 排序;已有序时原样返回入参(不拷贝、不排序)。 */
+function sortedByPaletteLabel(items: readonly DisplayCommand[]): DisplayCommand[] {
+  if (isSortedBy(items, byPaletteLabel)) return items as DisplayCommand[];
   const out = new Array<DisplayCommand>(items.length);
   for (let i = 0; i < items.length; i++) out[i] = items[i]!;
-  out.sort(byDisplayTitle);
+  out.sort(byPaletteLabel);
   return out;
 }
 
@@ -248,14 +261,16 @@ function findRecentCommandIndex(items: readonly DisplayCommand[], recentId: stri
 }
 
 function findRecentRank(recentIds: readonly string[], id: string): number {
-  const limit = Math.min(recentIds.length, RECENT_TOP_N);
-  for (let i = limit - 1; i >= 0; i--) {
+  for (let i = recentIds.length - 1; i >= 0; i--) {
     if (recentIds[i] === id) return i;
   }
   return -1;
 }
 
-/** 空 query 时:recent 前 N 个置顶 + 其余按 displayTitle 字母序. */
+/**
+ * 空 query 时:命令历史(最多 MAX_RECENT 条,同 VSCode commandsHistory 默认 50)里的命令全部置顶、越近越前(当前不可用 / 已注销的
+ * 不在 items 里,自然跳过、不占名额),其余按 byPaletteLabel。
+ */
 export function sortByRecent(
   items: readonly DisplayCommand[],
   recentIds: readonly string[],
@@ -263,13 +278,13 @@ export function sortByRecent(
   if (items.length === 0) return EMPTY_DISPLAY_COMMANDS;
   if (items.length === 1) return items as DisplayCommand[];
   if (recentIds.length === 0) {
-    return sortedByDisplayTitle(items);
+    return sortedByPaletteLabel(items);
   }
   if (recentIds.length === 1) {
     const recentId = recentIds[0]!;
     const recentIndex = findRecentCommandIndex(items, recentId);
     if (recentIndex < 0) {
-      return sortedByDisplayTitle(items);
+      return sortedByPaletteLabel(items);
     }
     const recent = items[recentIndex]!;
     const others = new Array<DisplayCommand>(items.length - 1);
@@ -278,8 +293,8 @@ export function sortByRecent(
       if (i !== recentIndex) others[otherCount++] = items[i]!;
     }
     others.length = otherCount;
-    if (otherCount > 1 && !isSortedBy(others, byDisplayTitle)) {
-      others.sort(byDisplayTitle);
+    if (otherCount > 1 && !isSortedBy(others, byPaletteLabel)) {
+      others.sort(byPaletteLabel);
     }
     const out = new Array<DisplayCommand>(items.length);
     let count = 0;
@@ -291,7 +306,6 @@ export function sortByRecent(
     return out;
   }
 
-  const recentLimit = Math.min(recentIds.length, RECENT_TOP_N);
   let recent: Array<DisplayCommand | undefined> | null = null;
   let others: DisplayCommand[] | null = null;
   let otherCount = 0;
@@ -303,7 +317,7 @@ export function sortByRecent(
       continue;
     }
     if (recent === null) {
-      recent = new Array<DisplayCommand | undefined>(recentLimit);
+      recent = new Array<DisplayCommand | undefined>(recentIds.length);
     }
     recent[rank] = d;
     if (others === null) {
@@ -313,11 +327,11 @@ export function sortByRecent(
     }
   }
   if (others === null) {
-    return sortedByDisplayTitle(items);
+    return sortedByPaletteLabel(items);
   }
   others.length = otherCount;
-  if (otherCount > 1 && !isSortedBy(others, byDisplayTitle)) {
-    others.sort(byDisplayTitle);
+  if (otherCount > 1 && !isSortedBy(others, byPaletteLabel)) {
+    others.sort(byPaletteLabel);
   }
   const out = new Array<DisplayCommand>(items.length);
   let count = 0;
@@ -420,7 +434,9 @@ function CommandPaletteBody({ commands }: CommandPaletteProps) {
   // 渲染可视行,插件命令增多时打开/搜索/键盘移动不再 reconcile 全列表。
   const execute = useCallback(
     (d: DisplayCommand) => {
-      close();
+      // 先同步关掉面板(Modal 卸载清理时同步把焦点还给打开前的元素),再执行:同 VSCode Quick Input 先 hide 还焦点再 run ——
+      // 切换终端 / 聚焦下一部分 / 显示资源管理器等按焦点判断的命令看到的是打开面板前的焦点,与按快捷键结果一致(同 QuickOpen)。
+      flushSync(close);
       recordRecent(d.cmd.id);
       // 命令抛错经 runContributedAction 弹 error toast(显示 localize 后的 title),
       // 不再只 console.warn —— 面板已关,旧实现下用户看不到任何失败反馈。见第二十一轮 P1-AX。

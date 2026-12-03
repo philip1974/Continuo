@@ -60,6 +60,8 @@
 
 - 英文命令标题统一 Title Case(VSCode 风格):「Toggle Explorer sidebar」→「Toggle Explorer Sidebar」;核心命令英文标题里
   首字母小写的只允许 `in / to / the / of / and / a / between` 等虚词
+- 分类前缀照 VSCode:VSCode 未设 category 的命令不带前缀 ——「转到行/列…」「转到编辑器中的符号…」「转到工作区中的符号…」
+  「返回」「前进」(此前带「查看:」)、「新建窗口」(此前带「窗口:」)
 
 ## 模块
 

@@ -2,7 +2,7 @@
 // 作用于本窗口显示的调试会话(已停住的优先,见 selectDisplayedSession),含 agent 启动的会话 —— 用户随时接管。
 // 默认键照 VSCode(各平台相同):F5 继续(when debugState == stopped)、F6 暂停(running)、F10 单步跳过(stopped)、
 // F11 单步调试(inDebugMode)、⇧F11 单步跳出(stopped)、⇧F5 停止(inDebugMode)。条件不成立时同键让给后面的绑定(无会话时 F5
-// 不做调试动作);命令面板执行不受 when 限制,按会话状态判定(运行中「继续」等为无操作)。
+// 不做调试动作);命令面板只列当前会话状态下可用的命令(precondition = enabledIn,同 VSCode),执行时仍按会话状态再判一次。
 // 重启(⇧⌘F5)不做:会话由 agent 经 MCP 启动并归它控制,重新 launch 会换会话 id、脱离 agent。
 // BDD: src/__tests__/debug-user-controls/
 
@@ -107,6 +107,9 @@ export function debugCommandSpecs(): CommandSpec[] {
     categoryKey: 'commands.debug.category',
     hotkey: cmd.hotkey,
     when: cmd.when,
+    // 命令面板只列当前可用的(VSCode registerDebugCommandPaletteItem:when inDebugMode + precondition debugState):无会话全部
+    // 不列,运行中只有暂停 / 停止,停住时继续 / 单步 / 停止。只影响命令面板;按键仍按上面的 when 分发。
+    precondition: () => cmd.enabledIn.includes(displayedDebugState()),
     fn: () => runDebugAction(cmd.action),
   }));
 }

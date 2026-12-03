@@ -322,6 +322,23 @@ describe('formatHotkey · 小键盘与 Space 别名', () => {
     expect(canonicalHotkey('mod+shift+*', 'mac')).toBe('meta+shift+8');
   });
 
+  // VSCode KeyCodeUtils 的 UI 标签(keyCodes.ts):命名键按首字母大写的驼峰名显示,不全大写(HOME / END)。
+  it.each<[string, 'mac' | 'other', string]>([
+    ['mod+home', 'mac', '⌘Home'],
+    ['mod+end', 'mac', '⌘End'],
+    ['ctrl+home', 'other', 'Ctrl+Home'],
+    ['shift+end', 'other', 'Shift+End'],
+    ['insert', 'other', 'Insert'],
+    ['capslock', 'other', 'CapsLock'],
+    ['contextmenu', 'other', 'ContextMenu'],
+    ['pause', 'other', 'PauseBreak'],
+    ['printscreen', 'other', 'PrintScreen'],
+    ['scrolllock', 'other', 'ScrollLock'],
+    ['numlock', 'other', 'NumLock'],
+  ])('命名键 "%s"(%s)→ "%s"', (raw, platform, expected) => {
+    expect(formatHotkey(raw, platform)).toBe(expected);
+  });
+
   it('spacebar 与 space 视为同一个键', () => {
     expect(canonicalHotkey('ctrl+spacebar', 'mac')).toBe(canonicalHotkey('ctrl+space', 'mac'));
   });

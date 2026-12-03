@@ -217,6 +217,36 @@ describe('CommandPalette UI', () => {
     expect(useCommandPaletteStore.getState().isOpen).toBe(false);
   });
 
+  it('执行时面板已关、焦点已还给打开前的元素(VSCode 先 hide 还焦点再执行;依赖焦点的命令按打开前的焦点判断)', async () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    try {
+      const reg = new CommandRegistry();
+      let seen: { focused: Element | null; open: boolean; modal: boolean } | null = null;
+      reg.register({
+        id: 'focus.probe',
+        title: 'Focus Probe',
+        fn: () => {
+          seen = {
+            focused: document.activeElement,
+            open: useCommandPaletteStore.getState().isOpen,
+            modal: document.querySelector('.wm-modal-content') !== null,
+          };
+        },
+      });
+      render(<CommandPalette commands={reg} />);
+      act(() => useCommandPaletteStore.getState().open());
+      const input = document.querySelector('.wm-modal-content input') as HTMLInputElement;
+      expect(document.activeElement).toBe(input);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await Promise.resolve();
+      expect(seen).toEqual({ focused: opener, open: false, modal: false });
+    } finally {
+      opener.remove();
+    }
+  });
+
   it('显示 hotkey 后缀(KeyCap 渲染:jsdom → other → 多个 kbd 拼成 "CtrlS")', () => {
     const reg = makeReg();
     render(<CommandPalette commands={reg} />);
@@ -319,6 +349,39 @@ describe('CommandPalette · 键盘 + 空 query 排序', () => {
     act(() => useCommandPaletteStore.getState().setQuery('Settings: Open'));
     expect(Array.from(rows()[0]!.querySelectorAll('mark')).map((m) => m.textContent)).toEqual(['Settings:', 'Open']);
     expect(rows()[0]!.textContent).toBe('Settings:Open');
+  });
+
+  // VSCode commandsQuickAccess:空查询时其余命令按完整 label「分类: 标题」localeCompare,Developer 分类排最后。
+  it('空 query:未执行过的命令按完整「分类: 标题」排序,开发者分类排在最后', () => {
+    const reg = new CommandRegistry();
+    reg.register({ id: 'dev.a', title: 'Alpha', category: 'Developer', categoryKey: 'commands.developer.category', fn: vi.fn() });
+    reg.register({ id: 'view.z', title: 'Aardvark', category: 'View', fn: vi.fn() });
+    reg.register({ id: 'file.b', title: 'Zebra', category: 'File', fn: vi.fn() });
+    reg.register({ id: 'plain', title: 'Middle', fn: vi.fn() });
+    render(<CommandPalette commands={reg} />);
+    act(() => useCommandPaletteStore.getState().open());
+    const titles = Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent);
+    expect(titles).toEqual(['File:Zebra', 'Middle', 'View:Aardvark', '开发者:Alpha']);
+  });
+
+  // VSCode commandsHistory 默认 50 条(workbench.commandPalette.history),空查询时历史里的命令全部置顶、越近越前;
+  // 历史里当前不可用 / 已注销的命令跳过,不占名额。
+  it('空 query:历史里的命令全部置顶(越近越前,不止 5 条),不可用的跳过', () => {
+    const reg = new CommandRegistry();
+    const ids = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'];
+    for (const id of ids) reg.register({ id, title: `T ${id}`, fn: vi.fn() });
+    reg.register({ id: 'hidden', title: 'Hidden', precondition: () => false, fn: vi.fn() });
+    reg.register({ id: 'a.first', title: 'A First', fn: vi.fn() });
+    const recent = ['c7', 'hidden', 'c6', 'c5', 'c4', 'c3', 'c2', 'c1'];
+    useRecentCommandsStore.setState({ list: recent.map((id, i) => ({ id, ts: 100 - i })) });
+    try {
+      render(<CommandPalette commands={reg} />);
+      act(() => useCommandPaletteStore.getState().open());
+      const titles = Array.from(document.querySelectorAll('.wm-modal-content li')).map((li) => li.textContent);
+      expect(titles).toEqual(['T c7', 'T c6', 'T c5', 'T c4', 'T c3', 'T c2', 'T c1', 'A First']);
+    } finally {
+      useRecentCommandsStore.setState({ list: [] });
+    }
   });
 
   // VSCode commandsQuickAccess 过滤后排序:命令历史(commandsHistory.peek)里的排在前、越近越前,其余在后。

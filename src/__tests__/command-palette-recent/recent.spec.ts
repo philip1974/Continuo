@@ -125,6 +125,8 @@ describe('useRecentCommandsStore', () => {
   });
 
   it(`list 上限 MAX_RECENT(=${MAX_RECENT}),溢出从尾部丢弃`, () => {
+    // VSCode CommandsHistory.DEFAULT_COMMANDS_HISTORY_LENGTH(workbench.commandPalette.history 默认值)
+    expect(MAX_RECENT).toBe(50);
     for (let i = 0; i < MAX_RECENT + 5; i++) {
       useRecentCommandsStore.getState().record(`cmd-${i}`);
     }

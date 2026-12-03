@@ -50,7 +50,12 @@
   只是宽松子序列凑出来的弱命中(「save」→ **A**dd Cursor … **ve** **e**)即使最近执行过也不提前,仍按 fuzzy 分数排在后面
   (VSCode 根本不显示这类项)
 - 当前选中行 `bg-hover text-fg`,其它 `text-fg-muted`
-- 点击 / Enter 执行当前命令 + close
+- 点击 / Enter 执行当前命令:先同步关闭面板(`flushSync(close)`,Modal 卸载清理时同步把焦点还给打开前的元素),再执行命令
+  (VSCode Quick Input 先 hide 还焦点再 run;同 Quick Open)—— 切换终端 / 聚焦下一·上一部分 / 显示资源管理器等按焦点判断的命令
+  看到的是打开面板前的焦点,结果与按快捷键一致(e2e `palette-focus-dependent-commands`)
+- 空 query:命令历史(`MAX_RECENT` = 50,同 VSCode `workbench.commandPalette.history` 默认值)里的命令全部置顶、越近越前;
+  当前不可用(precondition 不成立)/ 已注销的跳过、不占名额。其余命令按完整 label「分类: 标题」`localeCompare`,开发者分类
+  (`category: 'Developer'`)排在最后(VSCode commandsQuickAccess 排序末段)。有 query 时不做开发者靠后(已登记差异)
 - 命中字符高亮(VSCode Quick Input highlights):有 query 时按匹配源「分类: 标题」的命中下标,分类前缀(含冒号)与标题里的命中
   字符各包 `<mark>`(`PICKER_MATCH_CLASS_NAME`:`text-list-highlight` 加粗、背景透明,对比度见 picker-shared,
   强制颜色下划线见 forced-colors-states);只为可见行计算;行文本不变(读屏名称连贯)。只靠英文原名命中的行

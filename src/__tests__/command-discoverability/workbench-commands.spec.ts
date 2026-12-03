@@ -84,6 +84,26 @@ describe('常用动作注册为命令', () => {
   });
 });
 
+// VSCode 这些命令无 category(Action2 未设;命令面板显示为「Go Back」「New Window」等,不带「View:」/「Window:」前缀)。
+describe('与 VSCode 一致无分类前缀的命令', () => {
+  it('转到行/列… / 转到编辑器中的符号… / 转到工作区中的符号… / 返回 / 前进 / 新建窗口 无 category', () => {
+    bootCorePlugins();
+    for (const id of [
+      'workbench.action.gotoLine',
+      'workbench.action.gotoSymbol',
+      'workbench.action.showAllSymbols',
+      'workbench.action.navigateBack',
+      'workbench.action.navigateForward',
+      'window.new',
+    ]) {
+      const spec = coApp.commands.get(id);
+      expect(spec, id).toBeDefined();
+      expect(spec!.category, id).toBeUndefined();
+      expect(spec!.categoryKey, id).toBeUndefined();
+    }
+  });
+});
+
 // VSCode 命令标题风格:Title Case,只有虚词小写(between:VSCode「Toggle between Light/Dark Themes」)。
 // 'from':VSCode「Detect Indentation from Content」(editor.action.detectIndentation)照抄;'at' / 'with':VSCode「Open Editor at
 // Index」「Join Editor Group with Next Group」照抄;'as':VSCode「Reopen as Source Text」(imagePreview.reopenAsText)照抄

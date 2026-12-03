@@ -87,10 +87,19 @@ export function canonicalHotkeyKey(lowerKey: string): string {
   return ownValue(KEY_ALIASES, lowerKey) ?? lowerKey;
 }
 
-// 键帽表(SPECIAL_KEYS)之外、录制可能产出的命名键(e.key 小写名)。
-const OTHER_NAMED_KEYS: ReadonlySet<string> = new Set([
-  'home', 'end', 'insert', 'capslock', 'contextmenu', 'pause', 'printscreen', 'scrolllock', 'numlock',
-]);
+// 键帽表(SPECIAL_KEYS)之外、录制可能产出的命名键(e.key 小写名)→ 显示名(两平台同;VSCode KeyCodeUtils 的 UI 标签,
+// 如 Home / End / PauseBreak —— 不按普通字面全大写成 HOME / END)。
+const OTHER_NAMED_KEYS: Readonly<Record<string, string>> = {
+  home: 'Home',
+  end: 'End',
+  insert: 'Insert',
+  capslock: 'CapsLock',
+  contextmenu: 'ContextMenu',
+  pause: 'PauseBreak',
+  printscreen: 'PrintScreen',
+  scrolllock: 'ScrollLock',
+  numlock: 'NumLock',
+};
 const FUNCTION_KEY_RE = /^f(?:[1-9]|1\d|2[0-4])$/;
 
 /**
@@ -102,7 +111,7 @@ export function isHotkeyKeyName(lowerKey: string): boolean {
   return (
     [...key].length === 1 ||
     Object.hasOwn(SPECIAL_KEYS.mac, key) ||
-    OTHER_NAMED_KEYS.has(key) ||
+    Object.hasOwn(OTHER_NAMED_KEYS, key) ||
     FUNCTION_KEY_RE.test(key) ||
     key.startsWith('numpad')
   );
@@ -224,6 +233,8 @@ function formatPart(part: string, platform: Platform): string {
   if (mod) return mod;
   const special = ownValue(SPECIAL_KEYS[platform], canonicalHotkeyKey(lower));
   if (special) return special;
+  const named = ownValue(OTHER_NAMED_KEYS, lower);
+  if (named) return named;
   // 小键盘键:VSCode 的 UI 标签(NumPad1 / NumPad_Multiply),与主键盘 1 / * 区分。
   if (lower.startsWith('numpad')) return numpadLabel(lower);
   // 普通字母 / 数字 / 符号 → uppercase(F1 / A / , / .)

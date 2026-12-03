@@ -9,7 +9,7 @@
 - 文案按当前界面语言(en / zh / ko,`getMainT`)在每次右键时取,切换语言后立即生效。
 - 渲染层自定义菜单区域(Explorer 行的 Radix ContextMenu、终端自定义菜单)在 `contextmenu` DOM 事件上 `preventDefault()` —— 已在 Electron 45.3.3 实测:被 preventDefault 的 `contextmenu` 不再触发 webContents `context-menu`,因此不会出现双菜单。约定:**渲染层要接管右键的区域必须对 `contextmenu` 调 `preventDefault()`;需要原生编辑菜单的地方不处理该事件**。
 - **代码编辑器(CodeMirror:代码文件 / Markdown 源码模式 / 冲突对比)里右键** → VSCode 编辑器右键菜单(`MenuId.EditorContext`,无语言服务时)的分组与顺序:
-  「更改所有匹配项 ⌘F2 / 格式化文档 ⇧⌥F / ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板...」(三语照抄 VSCode `changeAll.label` / `formatDocument.label` / `commandPalette`)。
+  「更改所有匹配项 ⌘F2 / 格式化文档 ⇧⌥F / ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板…」(三语照抄 VSCode `changeAll.label` / `formatDocument.label` / `commandPalette`;省略号按本产品统一写单字符「…」,VSCode 写三个句点)。
   - 「格式化文档」只在有格式化程序的文档上出现(JSON;VSCode 的该项 precondition 含 `hasDocumentFormattingProvider`,纯文本不出现)。
   - TS / JS 文件(有语言服务,见 `src/__tests__/editor-go-to-definition/`)→ 最前另有「转到定义 F12 / ─」(VSCode 同);右键处不在任何
     选区内时光标先移到右键处(VSCode 编辑器右键同),菜单项作用于右键处的单词。其它文件不移动光标。

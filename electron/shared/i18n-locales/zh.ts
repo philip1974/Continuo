@@ -32,7 +32,7 @@ export const zh: Record<TranslationKey, string> = {
   'menu.editor_context.change_all': '更改所有匹配项',
   'menu.editor_context.go_to_definition': '转到定义',
   'menu.editor_context.format_document': '格式化文档',
-  'menu.editor_context.command_palette': '命令面板...',
+  'menu.editor_context.command_palette': '命令面板…',
 
   // 应用菜单:role 项的三语标签(Electron role 默认标签只有英文);「设置…」(BDD: command-discoverability)
   'menu.app.about': '关于 {name}',
@@ -408,7 +408,7 @@ export const zh: Record<TranslationKey, string> = {
   'commands.editor.text.fold_all.title': '全部折叠',
   'commands.editor.text.unfold_all.title': '全部展开',
   'commands.editor.text.jump_to_bracket.title': '转到括号',
-  'commands.editor.text.cursor_undo.title': '光标撤消',
+  'commands.editor.text.cursor_undo.title': '光标撤销',
   'commands.editor.text.cursor_redo.title': '光标重做',
   'commands.editor.text.trigger_suggest.title': '触发建议',
   'commands.editor.text.smart_select_expand.title': '扩大选区',
@@ -416,7 +416,7 @@ export const zh: Record<TranslationKey, string> = {
   'commands.editor.text.format_document.title': '格式化文档',
   'commands.editor.text.rename.title': '重命名符号',
   'commands.editor.text.reveal_definition.title': '转到定义',
-  'commands.editor.text.quick_fix.title': '快速修复...',
+  'commands.editor.text.quick_fix.title': '快速修复…',
   'commands.editor.text.next_problem.title': '转到文件中的下一个问题（错误、警告、信息）',
   'commands.merge_conflict.category': '合并冲突',
   'commands.editor.text.merge_accept_all_current.title': '全部接受当前',

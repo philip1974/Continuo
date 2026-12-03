@@ -42,7 +42,7 @@ export const en = {
   'menu.editor_context.change_all': 'Change All Occurrences',
   'menu.editor_context.go_to_definition': 'Go to Definition',
   'menu.editor_context.format_document': 'Format Document',
-  'menu.editor_context.command_palette': 'Command Palette...',
+  'menu.editor_context.command_palette': 'Command Palette…',
 
   // 应用菜单:role 项的三语标签(Electron role 默认标签只有英文);「设置…」(BDD: command-discoverability)
   'menu.app.about': 'About {name}',
@@ -433,7 +433,7 @@ export const en = {
   'commands.editor.text.format_document.title': 'Format Document',
   'commands.editor.text.rename.title': 'Rename Symbol',
   'commands.editor.text.reveal_definition.title': 'Go to Definition',
-  'commands.editor.text.quick_fix.title': 'Quick Fix...',
+  'commands.editor.text.quick_fix.title': 'Quick Fix…',
   'commands.editor.text.next_problem.title': 'Go to Next Problem in Files (Error, Warning, Info)',
   'commands.merge_conflict.category': 'Merge Conflict',
   'commands.editor.text.merge_accept_all_current.title': 'Accept All Current',
@@ -1448,7 +1448,7 @@ export const en = {
   'command_palette.placeholder': 'Type a command…',
   'command_palette.list_aria': 'Command list',
   'command_palette.empty': 'No commands available',
-  'command_palette.no_match': 'No matching command',
+  'command_palette.no_match': 'No matching commands',
   // Quick-pick visible result count: screen-reader only (VSCode quickInput.visibleCount "{0} Results").
   'picker.visible_count_one': '{count} result',
   'picker.visible_count_other': '{count} results',

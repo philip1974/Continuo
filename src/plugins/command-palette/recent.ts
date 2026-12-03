@@ -1,7 +1,7 @@
 // 命令面板"最近执行"列表(VSCode "Recently used" 同款)。
 //
 // localStorage 持久化:跨 session 保留,key=continuo:command-palette:recent。
-// 上限 20 条,溢出从尾部丢弃。
+// 上限 50 条(VSCode CommandsHistory.DEFAULT_COMMANDS_HISTORY_LENGTH),溢出从尾部丢弃。
 //
 // BDD: src/__tests__/command-palette-recent/
 
@@ -11,7 +11,7 @@ import { CMD_ID_MAX } from '../registries/CommandRegistry';
 import { arraysEqual } from '@shared/array-equal';
 
 export const RECENT_STORAGE_KEY = 'continuo:command-palette:recent';
-export const MAX_RECENT = 20;
+export const MAX_RECENT = 50;
 // 边界(E72,E70/E71 解析前上限族):recent 列表读路径独立于 readRecord,JSON.parse 前无原始串
 // 长度上限,E39 的 MAX_RECENT 只截断解析后结果,挡不住超大 raw 的解析成本。被篡改的 key 在启动 +
 // 每次 record(读 live)+ storage 同步时反复 parse 卡顿。解析前按原始串长度拦,超限返 [] 并清毒。
@@ -59,7 +59,7 @@ export function readFromStorage(): readonly RecentEntry[] {
   }
   // 边界(E39 / E209,E208 同族有界迭代):惰性循环按顺序收集合法项,凑满 MAX_RECENT 即 break ——
   // 不先 parsed.filter(isRecentEntry) 全量扫描+物化再 slice。篡改的 localStorage 可在 256KiB raw cap
-  // 内塞大量短 entry,启动 / storage 同步 / 每次 record 读 live 列表都会完整遍历(MAX_RECENT=20 不早开)。
+  // 内塞大量短 entry,启动 / storage 同步 / 每次 record 读 live 列表都会完整遍历(MAX_RECENT 不早开)。
   // 列表最近优先(record 前插),头部即保留最近 MAX_RECENT 条。
   const out = new Array<RecentEntry>(MAX_RECENT);
   let count = 0;

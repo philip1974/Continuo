@@ -114,7 +114,7 @@ export const EDITOR_TEXT_COMMANDS: readonly TextCommandDef[] = [
   { id: 'editor.action.formatDocument', key: 'format_document', title: 'Format Document', mac: 'shift+alt+f' },
   { id: 'editor.action.rename', key: 'rename', title: 'Rename Symbol', mac: 'f2' },
   { id: 'editor.action.revealDefinition', key: 'reveal_definition', title: 'Go to Definition', mac: 'f12' },
-  { id: 'editor.action.quickFix', key: 'quick_fix', title: 'Quick Fix...', mac: 'mod+.' },
+  { id: 'editor.action.quickFix', key: 'quick_fix', title: 'Quick Fix…', mac: 'mod+.' },
   {
     id: 'editor.action.marker.nextInFiles',
     key: 'next_problem',

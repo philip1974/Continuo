@@ -11,7 +11,7 @@ import { COMMAND_SEARCH, QUICK_OPEN_SEARCH } from './helpers/palette';
 
 const QUICK_OPEN_NO_WORKSPACE =
   /^(尚未打开文件夹。|You have not yet opened a folder\.|아직 폴더를 열지 않았습니다\.)$/;
-const COMMAND_NO_MATCH = /^(无匹配命令|No matching command|일치하는 명령어 없음)$/;
+const COMMAND_NO_MATCH = /^(无匹配命令|No matching commands|일치하는 명령어 없음)$/;
 
 async function pressShortcut(
   window: Page,

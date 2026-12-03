@@ -57,9 +57,11 @@ describe('工作台编辑器命令注册', () => {
   });
 
   it('标题 / 分类有三语文案(命令面板可见)', () => {
+    // 分类可省(VSCode 未设 category 的命令:转到行/列… / 返回 / 前进等,见 command-discoverability);有分类就要三语
     for (const spec of editorCommandSpecs('mac')) {
+      expect(spec.titleKey).toBeDefined();
       for (const key of [spec.titleKey, spec.categoryKey]) {
-        expect(key).toBeDefined();
+        if (key === undefined) continue;
         const k = key as keyof typeof en;
         expect(en[k]).toBeTruthy();
         expect(zh[k]).toBeTruthy();

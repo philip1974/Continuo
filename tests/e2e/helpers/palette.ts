@@ -4,7 +4,7 @@ import { dispatchModKey } from './hotkeys';
 const SETTINGS_BUTTON = /^(设置|Settings|설정)$/;
 export const COMMAND_SEARCH = /^(输入命令名…|Type a command…|명령어 입력…)$/;
 export const COMMAND_LIST = /^(命令列表|Command list|명령어 목록)$/;
-export const COMMAND_NO_MATCH = /(无匹配命令|No matching command|일치하는 명령어 없음)/;
+export const COMMAND_NO_MATCH = /(无匹配命令|No matching commands|일치하는 명령어 없음)/;
 export const QUICK_OPEN_SEARCH = /^(搜索文件|Search files|파일 검색)$/;
 export const QUICK_OPEN_PLACEHOLDER = /(搜索文件名|Search file name|파일 이름)/;
 export const QUICK_OPEN_NO_WORKSPACE =

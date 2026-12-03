@@ -37,7 +37,7 @@ import { resetDebugStoreForTest, useDebugStore, type DebugSessionShadow } from '
 import { winningCommandFor } from '../../plugins/command-palette/useCommandHotkeys';
 import { FOCUS_NEXT_PART_COMMAND } from '../../shell/focus-parts';
 import { setLocale } from '../../i18n';
-import type { CommandSpec } from '../../plugins/registries/CommandRegistry';
+import { isCommandAvailable, type CommandSpec } from '../../plugins/registries/CommandRegistry';
 
 function session(stopped: boolean): DebugSessionShadow {
   return {
@@ -147,7 +147,21 @@ describe('命令与默认键(VSCode debugCommands)', () => {
     expect(winner('F11', true)).toBe('workbench.action.debug.stepOut');
   });
 
-  it('命令面板执行(不受 when 限制)按会话状态判定:运行中「继续」无操作,停住时发出', async () => {
+  // VSCode debug.contribution registerDebugCommandPaletteItem:when inDebugMode + precondition debugState(命令面板按两者过滤)。
+  it('命令面板只列当前会话状态下可用的调试命令:无会话不列;运行中只列暂停 / 停止;停住时列继续 / 单步 / 停止', () => {
+    const listed = () =>
+      debugCommandSpecs()
+        .filter(isCommandAvailable)
+        .map((s) => s.id.replace('workbench.action.debug.', ''));
+    seed('inactive');
+    expect(listed()).toEqual([]);
+    seed('running');
+    expect(listed()).toEqual(['pause', 'stop']);
+    seed('stopped');
+    expect(listed()).toEqual(['continue', 'stepOver', 'stepInto', 'stepOut', 'stop']);
+  });
+
+  it('命令执行时仍按会话状态再判一次(列出后状态变了):运行中「继续」无操作,停住时发出', async () => {
     const run = (id: string) => debugCommandSpecs().find((s) => s.id === id)!.fn();
     seed('running');
     await run('workbench.action.debug.continue');

@@ -28,8 +28,7 @@ export default class WindowPlugin extends Plugin {
       id: 'window.new',
       title: 'New Window',
       titleKey: 'commands.window.new.title',
-      category: 'Window',
-      categoryKey: 'commands.window.category',
+      // 无分类(VSCode NewWindowAction 同:命令面板显示「New Window」)
       hotkey: 'mod+shift+n',
       fn: async () => {
         const r = await coApi.window.create({});
