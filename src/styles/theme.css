@@ -439,6 +439,8 @@
   /* 状态栏 prominent 项底色 bg-statusbar-prominent(受限模式项)与悬停叠加色(渐变层叠在底色之上) */
   --color-statusbar-prominent: var(--md-statusbar-prominent);
   --color-statusbar-prominent-hover: var(--md-statusbar-prominent-hover);
+  /* 放置高亮底色 bg-drop(editorGroup.dropBackground,与 dockview 落点同色;终端放置覆盖层用) */
+  --color-drop: var(--md-drop-background);
 
   /* 浮层阴影:shadow-popover(design Modal 同款 --wm-shadow-popover,light/dark 各有取值),
    * 替代手写弹出菜单上的 shadow-lg shadow-black/40。 */

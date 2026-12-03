@@ -80,7 +80,7 @@ const dialog = () => document.querySelector('[role="dialog"], [role="alertdialog
 const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
 
 // dragstart 的 DataTransfer(树写入本树拖动标记等)
-const startDT = () => ({ types: [] as string[], setData: vi.fn(), effectAllowed: 'all', dropEffect: 'none' });
+const startDT = () => ({ types: [] as string[], setData: vi.fn(), setDragImage: vi.fn(), effectAllowed: 'all', dropEffect: 'none' });
 // Finder 拖入:只有 Files
 const finderDT = () => ({ types: ['Files'], items: [], files: [], getData: () => '', dropEffect: 'none' });
 // 不带 Files 的别的拖动(拖文字等)

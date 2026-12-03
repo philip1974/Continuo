@@ -155,7 +155,27 @@ test('拖到终端 → 插入转义后的绝对路径(多选空格分隔),不回
   await rowOf(window, spaced).click({ modifiers: [MOD] });
   await expect(window.locator('[role=treeitem][aria-selected=true]')).toHaveCount(2);
   const host = window.locator('[data-testid=terminal-panel-view-xterm-host]');
-  await rowOf(window, spaced).dragTo(host);
+  // 拖动预览(VSCode getDragLabel):记下 setDragImage 时标签的文字
+  await window.evaluate(() => {
+    const w = window as unknown as { __dragLabels: string[] };
+    w.__dragLabels = [];
+    const original = DataTransfer.prototype.setDragImage;
+    DataTransfer.prototype.setDragImage = function (image, x, y) {
+      w.__dragLabels.push(image.textContent ?? '');
+      original.call(this, image, x, y);
+    };
+  });
+  // 手动拖动:经过终端时显示放置高亮(VSCode .terminal-drop-overlay),松手后移除
+  const overlay = window.locator('[data-terminal-drop-overlay]');
+  await rowOf(window, spaced).hover();
+  await window.mouse.down();
+  const box = (await host.boundingBox())!;
+  await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 });
+  await expect(overlay).toHaveCount(1);
+  expect(await overlay.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+  await window.mouse.up();
+  await expect(overlay).toHaveCount(0);
+  expect(await window.evaluate(() => (window as unknown as { __dragLabels: string[] }).__dragLabels)).toEqual(['2']);
   // 终端按屏幕宽度折行:去掉换行再比
   const flat = async () => (await terminalText()).replace(/\n/g, '');
   const expected = `${readme} '${spaced}'`;

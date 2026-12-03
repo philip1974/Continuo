@@ -624,6 +624,88 @@ describe('terminal-drag-drop BDD', () => {
     expect(event.sentinelHits).toEqual([]);
   });
 
+  // S22:放置高亮(VSCode TerminalInstanceDragAndDropController 的 .terminal-drop-overlay:dragenter 显示,
+  // dragleave / dragend / drop 移除;背景 terminal.dropBackground → editorGroup.dropBackground)。
+  describe('S22 放置高亮覆盖层', () => {
+    const overlayOf = (dropZone: HTMLElement) => dropZone.querySelector('[data-terminal-drop-overlay]');
+    const fire = (target: EventTarget, type: string, init: DragEventInit & { relatedTarget?: EventTarget | null } = {}) => {
+      const e = new DragEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: 50,
+        clientY: 60,
+        dataTransfer: dataTransfer([file('a.ts')]),
+        ...init,
+      });
+      act(() => {
+        target.dispatchEvent(e);
+      });
+      return e;
+    };
+
+    it('文件拖到终端上 → 铺满终端的覆盖层(放置底色、不挡指针);松手后移除', async () => {
+      const { dropZone } = renderHost();
+      fire(dropZone, 'dragenter');
+      const overlay = overlayOf(dropZone);
+      expect(overlay).not.toBeNull();
+      expect(overlay!.className).toContain('bg-drop');
+      expect(overlay!.className).toContain('pointer-events-none');
+      expect(overlay!.className).toContain('inset-0');
+      fire(dropZone, 'dragover');
+      expect(dropZone.querySelectorAll('[data-terminal-drop-overlay]')).toHaveLength(1);
+
+      await drop(dropZone, [file('a.ts')], ['/w/a.ts']);
+      expect(overlayOf(dropZone)).toBeNull();
+    });
+
+    it('移到终端外 / 被别的层盖住处 → 移除;终端内元素之间移动(dragleave 带 relatedTarget)不闪', () => {
+      const { dropZone } = renderHost();
+      fire(dropZone, 'dragover');
+      fire(dropZone, 'dragleave', { relatedTarget: document.body });
+      expect(overlayOf(dropZone)).not.toBeNull();
+      fire(document.body, 'dragover', { clientX: 1000, clientY: 1000 });
+      expect(overlayOf(dropZone)).toBeNull();
+
+      fire(dropZone, 'dragover');
+      const floating = document.createElement('div');
+      document.body.append(floating);
+      stubRect(floating);
+      covers.push(floating);
+      fire(floating, 'dragover');
+      expect(overlayOf(dropZone)).toBeNull();
+    });
+
+    it('离开窗口 / Esc 取消(dragleave 无 relatedTarget)、dragend、窗口失焦 → 移除', () => {
+      const { dropZone } = renderHost();
+      fire(dropZone, 'dragover');
+      expect(overlayOf(dropZone)).not.toBeNull();
+      fire(dropZone, 'dragleave', { relatedTarget: null });
+      expect(overlayOf(dropZone)).toBeNull();
+
+      fire(dropZone, 'dragover');
+      expect(overlayOf(dropZone)).not.toBeNull();
+      fire(document.body, 'dragend');
+      expect(overlayOf(dropZone)).toBeNull();
+
+      fire(dropZone, 'dragover');
+      expect(overlayOf(dropZone)).not.toBeNull();
+      act(() => {
+        window.dispatchEvent(new Event('blur'));
+      });
+      expect(overlayOf(dropZone)).toBeNull();
+    });
+
+    it('非文件拖动(如 dock tab)不显示;卸载时移除', () => {
+      const { dropZone } = renderHost();
+      fire(dropZone, 'dragover', { dataTransfer: { files: [], types: ['text/plain'], dropEffect: 'none' } as unknown as DataTransfer });
+      expect(overlayOf(dropZone)).toBeNull();
+      fire(dropZone, 'dragover');
+      const overlay = overlayOf(dropZone)!;
+      cleanup();
+      expect(overlay.parentNode).toBeNull();
+    });
+  });
+
   // race(R85):drop 的 async 任务(getPathForFile→write→focus)在 await 后不复查 disposed。
   // 拖文件后立刻关 panel,迟到任务仍向旧 sessionId write + focus → 旧 session 误注入输入 / 误导反馈。
   // 写前 + focus 前查 disposed(复用 effect disposed 标志),cleanup 后丢弃迟到任务。
@@ -823,7 +905,8 @@ describe('terminal-drag-drop BDD', () => {
     location.fire(popoutLocationEvent());
     await flushMicrotasks();
 
-    expect(addA).toHaveBeenCalledTimes(3);
+    // dragenter / dragover / drop + 放置高亮的 dragleave / dragend(S22),各一次
+    expect(addA).toHaveBeenCalledTimes(5);
   });
 
   // 边界(E42,E41 终端 drop 兄弟):renderer 侧文件数 + 累计写入长度上限,防海量文件/超长路径在

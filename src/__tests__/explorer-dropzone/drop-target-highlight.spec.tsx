@@ -110,7 +110,7 @@ describe('Finder 拖入:高亮落点文件夹行 + 其可见子项', () => {
 describe('树内拖动:高亮落点文件夹行 + 其可见子项;根 → 整树', () => {
   const dragFrom = (container: HTMLElement, p: string) =>
     act(() => {
-      fireEvent.dragStart(row(container, p), { dataTransfer: { setData: () => {}, types: [] } });
+      fireEvent.dragStart(row(container, p), { dataTransfer: { setData: () => {}, setDragImage: () => {}, types: [] } });
     });
   const over = (container: HTMLElement, p: string) =>
     act(() => {

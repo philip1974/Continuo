@@ -1,5 +1,6 @@
-// BDD:资源管理器树拖出时写入的拖动数据,以及接收端的读取 / 判定。见同目录 README「行为 1」。
-import { describe, expect, it, vi } from 'vitest';
+// @vitest-environment jsdom
+// BDD:资源管理器树拖出时写入的拖动数据、拖动预览,以及接收端的读取 / 判定。见同目录 README「行为 1」。
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ItemInstance, TreeInstance } from '@headless-tree/core';
 import {
   EXPLORER_DRAG_MIME,
@@ -24,6 +25,20 @@ class FakeDataTransfer {
   }
   getData(format: string): string {
     return this.store.get(format) ?? '';
+  }
+  /** 调用时记下预览元素当时的状态(setDragImage 只在调用那一刻对元素截图)。 */
+  readonly dragImages: { text: string | null; className: string; connected: boolean; doc: Document; x: number; y: number }[] = [];
+  readonly dragImageElements: Element[] = [];
+  setDragImage(image: Element, x: number, y: number): void {
+    this.dragImageElements.push(image);
+    this.dragImages.push({
+      text: image.textContent,
+      className: image.className,
+      connected: image.isConnected,
+      doc: image.ownerDocument,
+      x,
+      y,
+    });
   }
 }
 
@@ -86,10 +101,16 @@ describe('树的 dragstart', () => {
       getId: () => e.path,
       isFolder: () => e.isDirectory,
       getItemData: () => e,
+      getItemName: () => e.name,
     } as unknown as ItemInstance<FileEntry>;
   }
 
-  function dragStart(item: ItemInstance<FileEntry>, selected: ItemInstance<FileEntry>[], prevented = false) {
+  function dragStart(
+    item: ItemInstance<FileEntry>,
+    selected: ItemInstance<FileEntry>[],
+    prevented = false,
+    currentTarget: Element = document.body,
+  ) {
     const libDragStart = vi.fn((e: { preventDefault: () => void }) => {
       if (prevented) e.preventDefault();
     });
@@ -104,6 +125,7 @@ describe('树的 dragstart', () => {
     let isPrevented = false;
     props.onDragStart({
       dataTransfer: d,
+      currentTarget,
       defaultPrevented: false,
       preventDefault: () => (isPrevented = true),
       isDefaultPrevented: () => isPrevented,
@@ -134,6 +156,47 @@ describe('树的 dragstart', () => {
     const a = fakeItem(entry('/w/a.ts'));
     const { d } = dragStart(a, [a], true);
     expect(d.types).toEqual([]);
+    expect(d.dragImages).toEqual([]);
+  });
+
+  describe('拖动预览(VSCode getDragLabel + applyDragImage 的 .monaco-drag-image)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('单项 → 显示其名称;选中色圆角标签,截图时在文档里,随后移除', () => {
+      vi.useFakeTimers();
+      const a = fakeItem(entry('/w/src/a.ts'));
+      const { d } = dragStart(a, [a]);
+      expect(d.dragImages).toHaveLength(1);
+      const [img] = d.dragImages;
+      expect(img!.text).toBe('a.ts');
+      expect(img!.connected).toBe(true);
+      expect(img!.className).toContain('bg-accent-fill');
+      expect(img!.className).toContain('text-on-accent-fill');
+      expect(img!.className).toContain('rounded-');
+      expect(img!.className).toContain('truncate');
+      vi.runAllTimers();
+      expect(d.dragImageElements[0]!.isConnected).toBe(false);
+    });
+
+    it('多项 → 显示数量;按下未选中的行只拖它 → 显示它的名称', () => {
+      const a = fakeItem(entry('/w/a.ts'));
+      const src = fakeItem(entry('/w/src', true));
+      const b = fakeItem(entry('/w/b.ts'));
+      expect(dragStart(a, [a, src, b]).d.dragImages[0]!.text).toBe('3');
+      expect(dragStart(src, [a, b]).d.dragImages[0]!.text).toBe('src');
+    });
+
+    it('画在拖动源所在文档(popout 子窗)', () => {
+      const popoutDoc = document.implementation.createHTMLDocument('popout');
+      const row = popoutDoc.createElement('div');
+      popoutDoc.body.append(row);
+      const a = fakeItem(entry('/w/a.ts'));
+      const { d } = dragStart(a, [a], false, row);
+      expect(d.dragImages[0]!.doc).toBe(popoutDoc);
+      expect(d.dragImages[0]!.connected).toBe(true);
+    });
   });
 
   it('树配置启用该 feature,且排在拖放 feature 之后(包住库的 dragstart)', () => {

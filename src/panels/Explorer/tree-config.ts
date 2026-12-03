@@ -308,11 +308,32 @@ export const explorerDragOutFeature: FeatureImplementation<FileEntry> = {
             e.dataTransfer,
             items.map((it) => ({ path: it.getId(), isDirectory: it.isFolder() })),
           );
+          // VSCode explorerViewer getDragLabel:单项为名称,多项为数量
+          applyDragImage(e, items.length === 1 ? items[0]!.getItemName() : String(items.length));
         },
       };
     },
   },
 };
+
+/** 拖动预览标签(VSCode dnd.css .monaco-drag-image:list.activeSelection 底色 / 前景、focusOutline 内描边、圆角、最宽 120px 省略)。 */
+const DRAG_IMAGE_CLASS_NAME =
+  'absolute inline-block max-w-[120px] truncate rounded-[10px] bg-accent-fill px-[7px] py-px text-xs text-on-accent-fill outline -outline-offset-1 outline-focus-ring';
+
+/**
+ * Ported from microsoft/vscode src/vs/base/browser/ui/dnd/dnd.ts applyDragImage (MIT):临时标签放进拖动源所在文档
+ * (popout 子窗画在子窗),setDragImage 截图后下一轮任务移除。
+ */
+function applyDragImage(e: DragEvent, label: string): void {
+  if (!e.dataTransfer) return;
+  const doc = (e.currentTarget as Node | null)?.ownerDocument ?? document;
+  const dragImage = doc.createElement('div');
+  dragImage.className = DRAG_IMAGE_CLASS_NAME;
+  dragImage.textContent = label;
+  doc.body.appendChild(dragImage);
+  e.dataTransfer.setDragImage(dragImage, -10, -10);
+  setTimeout(() => dragImage.remove(), 0);
+}
 
 /** 本次拖动是外部 OS 文件(Finder 等):带 Files 且没有本树拖动标记(树内拖动只写 EXPLORER_DRAG_MIME 等,不写 Files)。 */
 export function isForeignFileDrag(dataTransfer: DataTransfer | null | undefined): boolean {

@@ -90,15 +90,43 @@ export function useTerminalDragDrop({
       return hit !== null && dropZone.contains(hit);
     };
 
+    // 放置高亮:照 VSCode TerminalInstanceDragAndDropController(.terminal-drop-overlay 铺满终端,背景
+    // terminal.dropBackground → editorGroup.dropBackground,即 --md-drop-background;dragleave / dragend / drop 移除)。
+    // 监听挂在文档捕获阶段:每次 dragover 按落点重新判定,移到终端外 / 被别的层盖住处即移除;终端内元素之间移动
+    // 的 dragleave 带 relatedTarget,不移除(防闪);离开窗口 / Esc 取消时 relatedTarget 为空 → 移除。
+    let overlay: HTMLElement | null = null;
+    const showOverlay = () => {
+      const dropZone = ref.current;
+      if (dropZone === null) return;
+      if (overlay === null) {
+        overlay = dropZone.ownerDocument.createElement('div');
+        overlay.setAttribute('data-terminal-drop-overlay', '');
+        overlay.setAttribute('aria-hidden', 'true');
+        overlay.className = 'pointer-events-none absolute inset-0 z-terminal-overlay bg-drop';
+      }
+      if (overlay.parentElement !== dropZone) dropZone.appendChild(overlay);
+    };
+    const hideOverlay = () => {
+      overlay?.remove();
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (e.relatedTarget == null) hideOverlay();
+    };
+
     // dragenter / dragover 同一处理:接管本终端的文件拖拽(否则浏览器默认拒绝 drop)。
     const onDragEnterOrOver = (e: DragEvent) => {
-      if (!isTerminalFileDrag(e)) return;
+      if (!isTerminalFileDrag(e)) {
+        hideOverlay();
+        return;
+      }
+      showOverlay();
       e.preventDefault();
       e.stopImmediatePropagation();
       e.dataTransfer.dropEffect = 'copy';
     };
 
     const onDrop = (e: DragEvent) => {
+      hideOverlay();
       if (!isTerminalFileDrag(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -227,6 +255,10 @@ export function useTerminalDragDrop({
       doc.removeEventListener('dragenter', onDragEnterOrOver, listenerOptions);
       doc.removeEventListener('dragover', onDragEnterOrOver, listenerOptions);
       doc.removeEventListener('drop', onDrop, listenerOptions);
+      doc.removeEventListener('dragleave', onDragLeave, listenerOptions);
+      doc.removeEventListener('dragend', hideOverlay, listenerOptions);
+      doc.defaultView?.removeEventListener('blur', hideOverlay);
+      hideOverlay();
       boundDoc = null; // 两个调用点传的都是 boundDoc
     };
 
@@ -238,6 +270,9 @@ export function useTerminalDragDrop({
       doc.addEventListener('dragenter', onDragEnterOrOver, listenerOptions);
       doc.addEventListener('dragover', onDragEnterOrOver, listenerOptions);
       doc.addEventListener('drop', onDrop, listenerOptions);
+      doc.addEventListener('dragleave', onDragLeave, listenerOptions);
+      doc.addEventListener('dragend', hideOverlay, listenerOptions);
+      doc.defaultView?.addEventListener('blur', hideOverlay);
       boundDoc = doc;
       if (import.meta.env.DEV) {
         console.debug('[terminal-drag-drop] rebind', {

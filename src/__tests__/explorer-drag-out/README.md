@@ -22,6 +22,9 @@
    - `text/uri-list`:每项的 `file://` URL(CRLF 分隔;空格 / `#` 等编码,Windows 盘符 `file:///C:/…`,UNC `file://server/share`);
    - `text/plain`:绝对路径,换行分隔。
    不写 `Files`:各处 OS 文件拖放(Finder)的判断不变,树拖出不会被当成 OS 文件(窗口不会把它当文件夹切换工作区)。
+   **拖动预览**(第 198 轮;VSCode `explorerViewer.getDragLabel` + `applyDragImage` / `.monaco-drag-image`):单项显示其名称,多项显示数量;
+   选中色圆角标签(`bg-accent-fill` / `text-on-accent-fill`、`outline-focus-ring` 内描边、最宽 120px 省略),临时放进拖动源所在文档
+   (popout 子窗画在子窗)的 body,`setDragImage(el, -10, -10)` 后下一轮任务移除;库拒绝拖动时不设预览。
 2. **拖到编辑器组**:dock 组当前显示的是编辑器组面板时,拖动经过 dock tab 栏、组内 tab 栏或内容区 → dockview 放置高亮(`--md-primary`
    语义色);放下 →
    - 中央 / dock tab 栏:在该组打开;内容区左 / 右 / 上 / 下边缘(dockview 的边缘区)→ 在那一侧拆出新编辑器组并在其中打开(popout / 浮动组
