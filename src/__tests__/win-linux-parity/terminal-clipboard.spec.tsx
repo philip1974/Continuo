@@ -84,6 +84,7 @@ vi.mock('@/shell/dock/group-mru', async (orig) => ({
   activePanelInDocument: () => h.active,
 }));
 
+import { Terminal } from '@xterm/xterm';
 import TerminalPlugin from '@/core-plugins/TerminalPlugin';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { CommandRegistry } from '@/plugins/registries/CommandRegistry';
@@ -406,5 +407,28 @@ describe('useTerminal 接线', () => {
     cleanup();
     mount(MAC);
     expect(press({ key: 'p', ctrlKey: true })[0]).toBe(true);
+  });
+
+  // BDD: terminal-vscode-parity / 11 有选区时 Esc 清除选区(VSCode workbench.action.terminal.clearSelection)
+  it.each([MAC, WIN])('有选区按 Esc → 只清除选区、不交给 xterm(不发 ESC 给 shell);无选区 → 照常交给 xterm(%s)', (platform) => {
+    mount(platform);
+    select('word');
+    const [handled, e] = press({ key: 'Escape' });
+    expect(handled).toBe(false);
+    expect(e.defaultPrevented).toBe(true);
+    expect(h.selection).toBe('');
+    expect(press({ key: 'Escape' })[0]).toBe(true);
+    // 带修饰键的 Esc 不是 clearSelection 的键:照常交给 xterm,选区不动
+    select('word');
+    expect(press({ key: 'Escape', shiftKey: true })[0]).toBe(true);
+    expect(h.selection).toBe('word');
+  });
+
+  // BDD: terminal-vscode-parity / 12 xterm 选项默认值同 VSCode(cursorBlinking: false;wordSeparators)
+  it('光标默认不闪烁;双击选词分隔符同 VSCode terminal.integrated.wordSeparators 默认值', () => {
+    mount(MAC);
+    const options = vi.mocked(Terminal).mock.calls.at(-1)![0]!;
+    expect(options.cursorBlink).toBe(false);
+    expect(options.wordSeparator).toBe(' ()[]{}\',"`─‘’“”|');
   });
 });

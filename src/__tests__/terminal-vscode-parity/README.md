@@ -29,8 +29,13 @@
    - tab 标题追加「(已退出)」后缀;
    - agent(MCP)会话不自动关闭:关闭面板会删除 main 侧会话记录,agent 再 list_sessions 看不到 exit_code。
 4. **关闭仍有子进程的终端须确认**(VSCode `terminal.integrated.confirmOnKill` 默认 `editor`):确认放在面板关闭的公共路径
-   (`wrapPanelClose` 的关闭守卫),× / 中键 / Delete / ⌘W / 任何 `api.close()` 都经过;main 以 node-pty 前台进程名
-   与 shell 名比较判断。有子进程 → 破坏性确认框「终止正在运行的进程?」(默认焦点在取消);无子进程 / 已退出 /
+   (`wrapPanelClose` 的关闭守卫),× / 中键 / Delete / ⌘W / 任何 `api.close()` 都经过。main 判定(`runningChildProcess`,
+   退出确认 `terminal.integrated.confirmOnExit: hasChildProcesses` 同用):node-pty 前台进程不是 shell → 有,用前台进程名;
+   前台是 shell → 照 VSCode `ChildProcessMonitor._processContainsChildren` 看 shell 的**直接子进程**(`ps -A -o pid=,ppid=,comm=`):
+   有就算(后台作业 `sleep 317 &` 也确认,对话框写该子进程名),唯一子进程是 `starship` / `oh-my-posh` / `bash` / `zsh`
+   (VSCode `terminal.integrated.ignoreProcessNames` 默认值)不算。刻意差异:VSCode 随输入 / 输出定期刷新,这里关闭 / 退出时现查一次;
+   ps 失败 / 超时(2s)→ 按无子进程;Windows 不查进程树(VSCode 用 windows-process-tree)→ 恒不确认。
+   有子进程 → 破坏性确认框「终止正在运行的进程?」(默认焦点在取消);无子进程 / 已退出 /
    reconciler 收敛视图的关闭 → 直接关。
    - 正文:tab 标题就是进程名(默认标题规则,见 `terminal-title`)或为空 →「「sleep」仍在运行…」;重命名过(标题≠进程名)
      →「「构建」中的「sleep」仍在运行…」。重命名框提示「留空则显示正在运行的程序名」(不再提程序设置的标题)。
@@ -56,3 +61,9 @@
     Ctrl+Alt+R → `^R`、Ctrl+Alt+G → `^G`(VSCode 为让出自己的「转到最近目录」Ctrl+G 而设,Continuo 无此命令)。
     刻意差异:Windows / Linux 有终端分屏时 Alt+→ / Alt+← 仍归下一个 / 上一个窗格(让出判定在前;VSCode 两者同权重、按命令 id
     排序 sendSequence 胜出)。
+11. **有选区时 Esc 清除选区**(VSCode `workbench.action.terminal.clearSelection`:Escape,when `textSelected && notFindVisible`,
+    在 commandsToSkipShell 默认列表里):查找条没开、终端有选区时按 Esc(不带修饰键)只清除选区,不交给 xterm / shell(`cat -v`
+    下不出现 `^[`)、截住冒泡;无选区照常发 ESC;查找条开着时 Esc 关查找条(`terminal-search`)。
+    (`win-linux-parity/terminal-clipboard.spec.tsx`;e2e `tests/e2e/terminal-vscode-parity.spec.ts`)
+12. **xterm 选项默认值同 VSCode**:光标默认不闪烁(`terminal.integrated.cursorBlinking` 默认 false);双击选词的分隔符为
+    `terminal.integrated.wordSeparators` 默认值 `` ()[]{}',"`─‘’“”| ``(含空格,双击 `foo|bar` 只选 `foo`)。两者 Continuo 都无设置项。

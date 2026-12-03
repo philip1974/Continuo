@@ -28,6 +28,7 @@ import { mergeSpawnEnv } from '../lib/child-spawn-hardening';
 import { CONTINUO_HOOK_EVENTS_DIR_ENV } from '../lib/continuo-env-keys';
 import { isShellProcessName, processDisplayName } from '../../shared/shell-process-name';
 import { readProcessCwd, type ProcessCwdDeps } from './terminal-process-cwd';
+import { shellChildProcess, type ChildProcessDeps } from './terminal-child-processes';
 
 // ── 常量(节流参数,沿用 Mind 决策 #5)──────────────────────────
 const OVERFLOW_THRESHOLD_BYTES = 2 * 1024 * 1024; // 2 MB/s 触发 overflow(截断 + 100ms 合批)
@@ -695,18 +696,22 @@ export function has(id: string): boolean {
 }
 
 /**
- * 终端里正在运行的子程序名(前台进程不是 shell 本身);只有 shell / 无实例 / 取不到 → null。关闭终端前确认用
- *(VSCode terminal.integrated.confirmOnKill)。
+ * 终端里正在运行的子程序名;只有 shell / 无实例 / 取不到 → null。关闭终端 / 退出前确认用
+ *(VSCode terminal.integrated.confirmOnKill / confirmOnExit)。
+ * 前台进程不是 shell 本身 → 前台进程名;否则看 shell 有没有子进程(后台作业 `sleep 317 &`,VSCode ChildProcessMonitor
+ * 按进程树判断,见 terminal-child-processes)→ 子进程名;查询失败 / 超时 → null(同只看前台的判定)。
  * server-node 的 SessionManager 不暴露 pty,这里按其私有字段形态(sessions Map → { pty })读 node-pty 的
- * `process`(前台进程名);形态变化时取不到 → null(不确认,直接关),守护见 terminal-vscode-parity 规范。
- * Windows 上 node-pty 的 process 恒为 shell 文件名 → 恒 null(VSCode 在 Windows 用进程树,这里不实现)。
+ * `process`(前台进程名)与 `pid`;形态变化时取不到 → null(不确认,直接关),守护见 terminal-vscode-parity 规范。
+ * Windows 上 node-pty 的 process 恒为 shell 文件名、进程树不查 → 恒 null(VSCode 在 Windows 用进程树,这里不实现)。
  */
-export function runningChildProcess(id: string): string | null {
+export async function runningChildProcess(id: string, deps?: ChildProcessDeps): Promise<string | null> {
   const inst = instances.get(id);
   if (!inst) return null;
   const name = foregroundProcess(id);
   if (name === null) return null;
-  return isShellProcessName(name, inst.shell) ? null : name;
+  if (!isShellProcessName(name, inst.shell)) return name;
+  const pid = shellPid(id);
+  return pid === null ? null : shellChildProcess(pid, deps);
 }
 
 /** 记下 shell 已用 OSC 7 上报当前目录(会话 cwd 此后即 shell 的当前目录)。 */

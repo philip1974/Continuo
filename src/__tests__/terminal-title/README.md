@@ -23,7 +23,7 @@
      (启动 / 退出程序都伴随输出);读不到(pty 已关闭等)保留 shell 名;
    - 显示名 = 进程名 basename,去掉登录 shell 的 `-` 前缀与 `.exe` 后缀(`-zsh` → `zsh`,`pwsh.exe` → `pwsh`),截到 `LABEL_MAX`;
    - 进程退出 → 清除。Windows 上 node-pty 的 `process` 恒为 shell 文件名 → 显示 shell 名。
-   - 关闭确认(confirmOnKill)仍只认 shell 以外的子程序(`runningChildProcess`),与标题分开判定。
+   - 关闭确认(confirmOnKill)另行判定(`runningChildProcess`:前台程序或 shell 的子进程,见 `terminal-vscode-parity` 第 4 条),与标题无关。
 4. **重命名**:dock 中终端 tab 的右键菜单首项「重命名…」(三语)→ 激活该终端面板,面板内容显示 design `Modal` 重命名框
    (portal 进面板所在文档,popout 子窗画在子窗),预填当前基础名并全选(菜单关闭时不把焦点还给 tab:`TabMenuEntry.opensFocusedInput`,
    同 Explorer 菜单的 skipOnce);回车 / 「重命名」确定,Esc / 「取消」放弃,

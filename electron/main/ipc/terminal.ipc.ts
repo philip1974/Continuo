@@ -395,14 +395,14 @@ export function makeRemoveHandler(deps?: {
   };
 }
 
-/** 关闭终端前确认:前台正在运行的子程序名(无 → null),只查本窗口的会话。 */
+/** 关闭终端前确认:正在运行的子程序名(前台程序或 shell 的子进程;无 → null),只查本窗口的会话。 */
 export function makeRunningProcessHandler(deps?: {
   service?: Pick<typeof termService, 'runningChildProcess'>;
 }) {
   const service = deps?.service ?? termService;
-  return (input: IdOnlyInput, win: BrowserWindow): { process: string | null } => {
+  return async (input: IdOnlyInput, win: BrowserWindow): Promise<{ process: string | null }> => {
     assertOwnedSession(terminalSessions, input.id, win);
-    return { process: service.runningChildProcess(input.id) };
+    return { process: await service.runningChildProcess(input.id) };
   };
 }
 

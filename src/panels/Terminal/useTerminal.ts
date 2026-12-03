@@ -414,8 +414,11 @@ const TERM_OPTIONS = {
   smoothScrollDuration: 0,
   fastScrollModifier: 'alt' as const,
   allowProposedApi: true,
-  cursorBlink: true,
+  // VSCode terminal.integrated.cursorBlinking 默认 false(terminalConfiguration.ts)
+  cursorBlink: false,
   cursorStyle: 'block' as const,
+  // 双击选词的分隔符:VSCode terminal.integrated.wordSeparators 默认值(terminalConfiguration.ts)
+  wordSeparator: ' ()[]{}\',"`─‘’“”|',
 };
 
 /**
@@ -766,6 +769,23 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
           );
           return false;
         }
+      }
+      // 查找条没开、有选区时 Esc 只清除选区(VSCode workbench.action.terminal.clearSelection:Escape,when textSelected &&
+      // notFindVisible,在 commandsToSkipShell 默认列表里)→ 不交给 xterm / shell、截住冒泡;无选区照常发 ESC。
+      if (
+        event.type === 'keydown' &&
+        !event.isComposing &&
+        event.key === 'Escape' &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        term.hasSelection()
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        term.clearSelection();
+        return false;
       }
       // topic-22: 缩放热键(生效绑定,默认 shift+mod+enter,按平台)让 xterm 不发 \r,由终端直接执行
       // terminal.zoom.toggle 并截住冒泡(runTerminalZoomFromKey)。pending 不污染(命中即 return false 跳过)。

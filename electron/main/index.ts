@@ -562,14 +562,13 @@ function terminalDisplayTitle(session: MainTerminalSession, t: MainT): string {
   return session.title;
 }
 
-/** 这些主窗口里仍在运行的终端会话(显示名 + shell 以外的前台程序)。 */
-function liveTerminalsOf(windows: readonly BrowserWindow[], t: MainT): ExitTerminal[] {
-  const out: ExitTerminal[] = [];
+/** 这些主窗口里仍在运行的终端会话(未退出的)。 */
+function liveSessionsOf(windows: readonly BrowserWindow[]): MainTerminalSession[] {
+  const out: MainTerminalSession[] = [];
   for (const w of windows) {
     if (w.isDestroyed()) continue;
     for (const session of terminalSessions.getAll({ ownerWindowId: w.id })) {
-      if (session.exitCode !== null) continue;
-      out.push({ title: terminalDisplayTitle(session, t), process: termService.runningChildProcess(session.id) });
+      if (session.exitCode === null) out.push(session);
     }
   }
   return out;
@@ -577,7 +576,8 @@ function liveTerminalsOf(windows: readonly BrowserWindow[], t: MainT): ExitTermi
 
 /**
  * 关闭这些主窗口(关窗 / 退出)前的终端确认(VSCode terminal.integrated.confirmOnExit,见 lib/terminal-exit-confirm):
- * 不需要确认 → null(调用方同步继续);需要 → 确认框(挂在 parent 上;没有 → 应用级),resolve 是否继续。
+ * 不需要确认(never / 没有运行中的终端)→ null(调用方同步继续);否则查各终端正在运行的子程序(前台程序或 shell 的
+ * 子进程,异步)→ 需要确认则弹框(挂在 parent 上;没有 → 应用级),resolve 是否继续。
  */
 function confirmTerminalsBeforeClose(
   windows: readonly BrowserWindow[],
@@ -585,9 +585,21 @@ function confirmTerminalsBeforeClose(
 ): Promise<boolean> | null {
   const mode = parseTerminalConfirmOnExit(ownValue(getUserSettingsSnapshot().settings.record, TERMINAL_CONFIRM_ON_EXIT_ID));
   if (mode === 'never') return null;
+  const sessions = liveSessionsOf(windows);
+  if (sessions.length === 0) return null;
   const t = getMainT();
-  return confirmTerminalsOnExit(mode, liveTerminalsOf(windows, t), t, (opts) =>
-    parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts),
+  return Promise.all(
+    sessions.map(
+      async (session): Promise<ExitTerminal> => ({
+        title: terminalDisplayTitle(session, t),
+        process: await termService.runningChildProcess(session.id),
+      }),
+    ),
+  ).then(
+    (terminals) =>
+      confirmTerminalsOnExit(mode, terminals, t, (opts) =>
+        parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts),
+      ) ?? true,
   );
 }
 

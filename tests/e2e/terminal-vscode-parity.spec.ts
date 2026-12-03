@@ -30,6 +30,34 @@ async function run(window: Page, command: string) {
   await window.keyboard.press('Enter');
 }
 
+/** 缓冲区里内容恰为 text 的最后一行的行号(用例输出少,无回滚:行号 = 视口行)。同 terminal-links-title-keys。 */
+async function rowOf(window: Page, text: string): Promise<number> {
+  let row = -1;
+  await expect
+    .poll(async () => {
+      row = (await terminalText(window)).split('\n').lastIndexOf(text);
+      return row;
+    }, { timeout: 10_000 })
+    .toBeGreaterThanOrEqual(0);
+  return row;
+}
+
+/** 视口单元格 (col, row)(0 起)中心的页面坐标:`stty size` 取行列数,按 xterm 屏幕元素尺寸均分。同 terminal-links-title-keys。 */
+async function cellCenter(window: Page, col: number, row: number) {
+  await run(window, 'stty size');
+  let size: [number, number] = [0, 0];
+  await expect
+    .poll(async () => {
+      const m = [...(await terminalText(window)).matchAll(/^(\d+) (\d+)$/gm)].pop();
+      size = m ? [Number(m[1]), Number(m[2])] : [0, 0];
+      return size[0];
+    }, { timeout: 10_000 })
+    .toBeGreaterThan(0);
+  const box = (await window.locator('[data-testid=terminal-panel-view-xterm-host] .xterm-screen').boundingBox())!;
+  const [rows, cols] = size;
+  return { x: box.x + (col + 0.5) * (box.width / cols), y: box.y + (row + 0.5) * (box.height / rows) };
+}
+
 test('exit 1:终端内显示退出说明,之后按键不再报错,任意键关闭', async ({ window }) => {
   const tab = await newTerminal(window);
   await run(window, 'exit 1');
@@ -79,6 +107,56 @@ test('运行 sleep 30 时关闭 tab → 弹终止确认;取消保留,终止后�
   await close.last().click();
   await window.getByRole('alertdialog').getByRole('button', { name: /^(Terminate|终止|종료)$/ }).click();
   await expect(window.getByRole('tab', { name: TERMINAL_PANEL_TAB })).toHaveCount(0, { timeout: 5_000 });
+});
+
+// 第 177 轮:前台是 shell、只有后台作业时同样确认(VSCode ChildProcessMonitor 按 shell 子进程判断)。
+test('后台作业(sleep 317 &)时关闭 tab → 弹终止确认;取消后终端与后台进程都还在', async ({ window }) => {
+  test.skip(process.platform === 'win32', 'Windows 不查进程树');
+  const tab = await newTerminal(window);
+  await run(window, 'sleep 317 & echo BGPID=$!');
+  let pid = 0;
+  await expect
+    .poll(async () => {
+      pid = Number(/BGPID=(\d+)/.exec(await terminalText(window))?.[1] ?? 0);
+      return pid;
+    }, { timeout: 10_000 })
+    .toBeGreaterThan(0);
+  try {
+    await tab.getByRole('button').last().click();
+    const dialog = window.getByRole('alertdialog');
+    await expect(dialog).toBeVisible({ timeout: 5_000 });
+    await expect(dialog).toContainText('sleep');
+    await dialog.getByRole('button', { name: /^(Cancel|取消|취소)$/ }).click();
+    await expect(dialog).toBeHidden();
+    await expect(tab).toBeVisible();
+    expect(() => process.kill(pid, 0)).not.toThrow();
+  } finally {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // 已结束
+    }
+  }
+});
+
+// 第 177 轮:有选区时 Esc 只清除选区,不把 ESC 发给 shell(VSCode clearSelection);双击选词按 VSCode wordSeparators(`|` 分隔)。
+test('有选区时 Esc 清除选区、不发 ESC(cat -v 回显无 ^[)', async ({ window }) => {
+  test.skip(process.platform === 'win32', '用 cat -v / stty');
+  await newTerminal(window);
+  await run(window, "echo 'foo|bar'");
+  const row = await rowOf(window, 'foo|bar');
+  const at = await cellCenter(window, 1, row);
+  await run(window, 'cat -v');
+  await window.waitForTimeout(300);
+  const host = window.locator('[data-co-terminal]').first();
+  await window.mouse.dblclick(at.x, at.y);
+  await expect(host).toHaveAttribute('data-co-terminal-selection', /.*/, { timeout: 5_000 });
+  await window.keyboard.press('Escape');
+  await expect(host).not.toHaveAttribute('data-co-terminal-selection', /.*/);
+  await run(window, 'xq');
+  await expect.poll(() => terminalText(window), { timeout: 10_000 }).toMatch(/^xq\nxq$/m);
+  expect(await terminalText(window)).not.toContain('^[');
+  await window.keyboard.press('Control+KeyC');
 });
 
 test('只有 shell 时关闭 tab 不确认', async ({ window }) => {
