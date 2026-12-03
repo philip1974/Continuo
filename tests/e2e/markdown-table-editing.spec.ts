@@ -35,8 +35,23 @@ async function save(window: Page): Promise<void> {
   await window.keyboard.press('ControlOrMeta+KeyS');
 }
 
-/** 点在元素文字末尾(右缘内侧)再按 End。 */
+/**
+ * 点在元素文字末尾(右缘内侧)再按 End。先等布局稳定再取坐标:格内公式先显示原文(.continuo-math-pending)、KaTeX 懒加载后
+ * 补渲、字体到位后再微调,同列宽度随之变化(实测 473.6 → 456.5 → 461.7px);用变化前的坐标点右缘会落进相邻格。
+ */
 async function caretAtEnd(window: Page, target: Locator): Promise<void> {
+  await target.evaluate(async (el) => {
+    await document.fonts.ready;
+    let prev = '';
+    // 没有待渲染的公式,且连续两帧位置尺寸不变
+    for (let same = 0, frames = 0; same < 2 && frames < 300; frames += 1) {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      const r = el.getBoundingClientRect();
+      const key = document.querySelector('.continuo-math-pending') ? '' : `${r.x},${r.y},${r.width},${r.height}`;
+      same = key !== '' && key === prev ? same + 1 : 0;
+      prev = key;
+    }
+  });
   const box = (await target.boundingBox())!;
   await window.mouse.click(box.x + box.width - 3, box.y + box.height / 2);
   await window.keyboard.press('End');
