@@ -3,7 +3,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PICKER_MATCH_CLASS_NAME, pickerRowClassName } from '../../plugins/picker/picker-row';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fireEvent, render, cleanup, act, waitFor } from '@testing-library/react';
+import { fireEvent, render, cleanup, act, waitFor, screen } from '@testing-library/react';
+import { t } from '../../i18n';
 
 vi.mock('../../plugins/quick-open/walk-files', () => ({
   walkWorkspaceFiles: vi.fn(),
@@ -254,7 +255,8 @@ describe('QuickOpenModal — 渲染态', () => {
   });
 
   // a11y(A45,A41 同族):扫描失败提示异步插入,须 role=alert(焦点在搜索框时也能播报)。
-  it('a11y · 扫描失败 → 提示容器有 role=alert', async () => {
+  // alert 只包失败文案,「重试」按钮在其外(按钮文字不读进警报,同 814c4bae 错误页)。
+  it('a11y · 扫描失败 → 失败文案有 role=alert,重试按钮在 alert 外', async () => {
     installFs();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     walkMock.mockResolvedValue({ ok: false, code: 'EACCES', message: 'denied' });
@@ -266,8 +268,10 @@ describe('QuickOpenModal — 渲染态', () => {
     });
     const alert = container.querySelector('[role=alert]');
     expect(alert).not.toBeNull();
-    expect((alert!.textContent ?? '').length).toBeGreaterThan(0); // 含失败文案
-    expect(alert!.querySelector('button')).not.toBeNull(); // 含重试按钮
+    expect(alert!.textContent).toBe(t('quick_open.scan_failed'));
+    expect(alert!.querySelector('button')).toBeNull();
+    const retry = screen.getByRole('button', { name: t('quick_open.retry') });
+    expect(alert!.contains(retry)).toBe(false);
   });
 
   it('有结果 → ul + li 列出', async () => {

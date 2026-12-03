@@ -283,10 +283,11 @@ function QuickOpenBody() {
       </div>
     ) : null;
   // 扫描失败:与"空 workspace"区分 + 给重试入口,不让失败静默伪装成空(列出编辑器历史时附在列表下方)。
-  // a11y(A45,A41 同族):异步插入的扫描失败提示须 role=alert,焦点在搜索框时也能播报。
+  // a11y(A45,A41 同族):异步插入的扫描失败提示须 role=alert,焦点在搜索框时也能播报;alert 只包失败文案,「重试」在其外
+  // (按钮文字不读进警报,同 EditorEngineErrorBoundary)。
   const scanFailedAlert = (
-    <div role="alert" className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-fg-dim">
-      <span>{t('quick_open.scan_failed')}</span>
+    <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-fg-dim">
+      <span role="alert">{t('quick_open.scan_failed')}</span>
       <Button size="sm" variant="ghost" onClick={() => setReloadToken((n) => n + 1)}>
         {t('quick_open.retry')}
       </Button>

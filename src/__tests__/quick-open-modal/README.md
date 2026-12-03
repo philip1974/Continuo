@@ -23,7 +23,7 @@ openFileByPath + close(⌘Enter / ⌥Enter 在侧边打开,见 `open-to-side-fro
 - isOpen=true + root=null,无最近文件夹 → 「尚未打开文件夹。」+「打开文件夹」按钮
 - 读屏:搜索框旁常驻 polite 结果计数区(`PickerVisibleCount`,见 picker-shared 规则 14):打开即在、扫描结果到达 / 过滤后读
   「N 个结果」,无结果时读当前可见提示(扫描中 / 尚未打开文件夹 / 工作区无文件 / 无匹配文件 / 转到行·符号提示;扫描失败由
-  role=alert 播报,计数区为空);各空态 / 扫描中 / 截断 / 跳过目录提示只静态显示,不带 role=status
+  role=alert 播报(alert 只包失败文案,「重试」按钮在 alert 外,按钮文字不读进警报),计数区为空);各空态 / 扫描中 / 截断 / 跳过目录提示只静态显示,不带 role=status
 
 ### 未打开文件夹(`quick-open-no-folder.spec.tsx`)
 
