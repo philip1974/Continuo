@@ -253,4 +253,23 @@ describe('keepScrollWhileHidden', () => {
     await Promise.resolve();
     expect(a.scrollTop).toBe(2000);
   });
+
+  it('data-keep-scroll-bottom-once 只在下一次写回时到底部一次并清除(不依赖 scroll 事件),之后写回到底后的位置', () => {
+    const { root, a } = mount();
+    let height = 0; // 不足一屏:写到底部 scrollTop 仍为 0,不派发 scroll 事件
+    Object.defineProperty(a, 'scrollHeight', { configurable: true, get: () => height });
+    const f = fakeApi();
+    keepScrollWhileHidden(root, f.api);
+    scrollTo(a, 600);
+    f.fire(false);
+    resetLikeDetach(a);
+    a.setAttribute('data-keep-scroll-bottom-once', '');
+    f.fire(true);
+    expect(a.scrollTop).toBe(0);
+    expect(a.hasAttribute('data-keep-scroll-bottom-once')).toBe(false);
+    height = 8000; // 之后内容增长(锁定,不跟随)
+    f.fire(false);
+    f.fire(true);
+    expect(a.scrollTop).toBe(0); // 不到底部,也不写回旧的 600
+  });
 });

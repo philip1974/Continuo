@@ -46,7 +46,9 @@
   内容变化时未锁定滚到底;手动上滚即锁定、滚回底部即解锁。切换通道(含面板首次显示)无论是否锁定都滚到新通道末尾,锁定状态
   不变(VSCode `OutputEditor.setInput` 末尾无条件 `revealLastLine()`)。面板隐藏(同组切到别的面板,内容 DOM 被卸下)期间
   当前通道被移除 / 换掉 → 重新显示时同样显示新通道末尾、锁定不变,不写回旧通道的滚动位置(VSCode 移除当前通道
-  `showChannel(channels[0])` → `setInput`;输出区临时标 `data-keep-scroll-bottom`,重新显示后第一个 scroll 事件清除)。输出文字的字体族 / 字号 / 行高同编辑器
+  `showChannel(channels[0])` → `setInput`;输出区标一次性的 `data-keep-scroll-bottom-once`,keepScrollWhileHidden 重新显示时
+  写到底部一次随即清除,不依赖 scroll 事件)。新通道不足一屏 → 停在第 1 行,之后锁定、写入再遮住 / 显示仍停在原位置(不被当跟随底部,
+  也不写回旧通道的位置;e2e `output-popout-scroll.spec.ts`)。输出文字的字体族 / 字号 / 行高同编辑器
   (`editor.fontFamily` / `editor.fontSize` / `editor.lineHeight`,含编辑器字体缩放;VSCode 输出视图是编辑器)。三语。
 - 滚动区本身可获焦(`tabIndex=0`,键盘焦点描边同面板根):鼠标点进输出文字后焦点落在滚动区(不落到外层根),↑ / PageUp / Home 等
   原生键盘滚动与下面的锁定才生效(VSCode 输出视图点击后编辑器获焦,PageUp 离开最后一行即锁定)。焦点在输出区时 ⌘A(其它平台

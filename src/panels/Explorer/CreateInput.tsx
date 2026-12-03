@@ -5,6 +5,7 @@ import { useT } from '@/i18n';
 import { createDirLabel, normalizeLeafNameInput } from './path-utils';
 import { isImeComposing } from '@/design/ime';
 import { focusInlineInput } from '@/lib/menu-focus';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { FS_NAME_MAX } from '../../../electron/shared/leaf-name';
 
 interface CreateInputProps {
@@ -182,11 +183,12 @@ export function CreateInput({
           aria-describedby={shownError ? errorId : undefined}
         />
         <span
-          className="max-w-[40%] truncate text-2xs text-fg-dim"
+          // 路径开头 / 结尾 / 连续空格照原样显示(white-space: pre 的截断,不可见字符先可见化;BDD: file-name-invisible-chars)
+          className={`max-w-[40%] ${FILE_NAME_TEXT_CLASS} text-2xs text-fg-dim`}
           title={parentDir}
         >
           {tx('panels.explorer.create.in_label', {
-            dir: rootPath === undefined ? parentDir : createDirLabel(rootPath, parentDir),
+            dir: revealInvisibleChars(rootPath === undefined ? parentDir : createDirLabel(rootPath, parentDir)),
           })}
         </span>
         <IconButton

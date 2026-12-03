@@ -9,6 +9,7 @@
 // 弹出到 popout 子窗 / 收回主窗(dockview 把组 DOM 搬到另一文档,同样归零,且不一定派发 scroll 事件)同理:location 变化、
 // 搬家落定后(同 EditorPanel 的 microtask)写回。
 // 标了 data-keep-scroll-bottom 的容器(正在跟随底部的输出面板 / 调试控制台)写回到底部:隐藏期间内容可能已增长。
+// data-keep-scroll-bottom-once(输出面板隐藏期间换了通道)只在下一次写回时到底部一次,随即清除,之后照常写回记下的位置。
 // 面板已是所在组的活动面板、组非活动时再激活它(「查看:显示输出」等):dockview openPanel → renderPanel 把内容 DOM 摘下再插回
 //(同样归零),面板一直可见、不派发可见性事件 → 变为活动时写回被归零(0, 0)的容器;未归零的不动(可能是 scroll 事件尚未派发的程序滚动)。
 
@@ -18,6 +19,10 @@ export interface PanelVisibilitySource {
   onDidLocationChange?(cb: () => void): { dispose(): void };
   onDidActiveChange?(cb: (event: { readonly isActive: boolean }) => void): { dispose(): void };
 }
+
+const KEEP_SCROLL_BOTTOM = 'data-keep-scroll-bottom';
+/** 一次性:下一次写回时滚到底部后清除(由使用方以 DOM 属性设置,不经 React 渲染,免得 React 状态与属性不同步)。 */
+export const KEEP_SCROLL_BOTTOM_ONCE = 'data-keep-scroll-bottom-once';
 
 interface ScrollPosition {
   readonly top: number;
@@ -49,8 +54,13 @@ export function keepScrollWhileHidden(root: HTMLElement, api: PanelVisibilitySou
       if (el.scrollTop !== pos.top) el.scrollTop = pos.top;
       if (el.scrollLeft !== pos.left) el.scrollLeft = pos.left;
     }
-    // 跟随底部的容器(不论是否记过位置:内容此前可能不满一屏、没有滚动过)
-    for (const el of root.querySelectorAll('[data-keep-scroll-bottom]')) el.scrollTop = el.scrollHeight;
+    // 跟随底部的容器(不论是否记过位置:内容此前可能不满一屏、没有滚动过);一次性标记(data-keep-scroll-bottom-once)
+    // 写回一次即清除。写回后的位置即为记下的位置:不足一屏时 scrollTop 不变、不派发 scroll 事件,不能留着旧位置下次写回。
+    for (const el of root.querySelectorAll(`[${KEEP_SCROLL_BOTTOM}], [${KEEP_SCROLL_BOTTOM_ONCE}]`)) {
+      el.scrollTop = el.scrollHeight;
+      el.removeAttribute(KEEP_SCROLL_BOTTOM_ONCE);
+      positions.set(el, { top: el.scrollTop, left: el.scrollLeft });
+    }
   };
   const sub = api.onDidVisibilityChange(({ isVisible }) => {
     visible = isVisible;

@@ -25,6 +25,7 @@ import type { StatusBarItemSpec } from '@/plugins/registries/StatusBarRegistry';
 import { PluginRenderBoundary } from '@/plugins/PluginRenderBoundary';
 import { useT, t as translate, translateCount } from '@/i18n';
 import { basenameForChrome } from '@/lib/path-label';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { editorPathTooltip, editorTabTitle } from '@/panels/Editor/untitled';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { codedError, errorCodeOf } from '../../electron/shared/error-message';
@@ -617,8 +618,10 @@ export function StatusBar() {
         {/* 工作区信任:未受信任时最左侧显示「受限模式」(VSCode status.workspaceTrust 位于左侧最前),点击打开管理。 */}
         {restrictedItem}
         {root ? (
-          <span {...STATIC_ITEM_PROPS} className={`truncate px-1.5 ${STATIC_ITEM_FOCUS_CLASS}`} title={root}>
-            {basenameForChrome(root)}
+          // 文件夹名 / 文件名开头 / 结尾 / 连续空格照原样显示(FILE_NAME_TEXT_CLASS = white-space: pre 的截断,VSCode iconlabel);
+          // 换行等不可见字符先可见化(否则 pre 下会折行)
+          <span {...STATIC_ITEM_PROPS} className={`${FILE_NAME_TEXT_CLASS} px-1.5 ${STATIC_ITEM_FOCUS_CLASS}`} title={root}>
+            {revealInvisibleChars(basenameForChrome(root))}
           </span>
         ) : (
           <span {...STATIC_ITEM_PROPS} className={`whitespace-nowrap px-1.5 ${STATIC_ITEM_FOCUS_CLASS}`}>
@@ -662,7 +665,7 @@ export function StatusBar() {
           <>
             <span
               {...STATIC_ITEM_PROPS}
-              className={`truncate max-w-[280px] px-1.5 ${STATIC_ITEM_FOCUS_CLASS}`}
+              className={`${FILE_NAME_TEXT_CLASS} max-w-[280px] px-1.5 ${STATIC_ITEM_FOCUS_CLASS}`}
               title={editorPathTooltip(activeFilePath)}
             >
               {editorTabTitle(activeFilePath)}

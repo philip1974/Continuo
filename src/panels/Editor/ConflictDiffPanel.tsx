@@ -37,6 +37,7 @@ import { usePanelHostWindow, type PanelLocationApi } from '@/shell/dock/panel-ho
 import { basename, isSameOrInsidePath } from '@/lib/path-cross';
 import { onWatchRestored } from '@/lib/fs-watch-restored';
 import { localizeErrorByCode } from '@/lib/localize-error';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { useTheme } from '@/theme';
 import { useEditorStore } from '@/stores/editor.store';
 import { errorCodeOf, errorMessage } from '../../../electron/shared/error-message';
@@ -703,7 +704,9 @@ export function ConflictDiffPanel({ params, api }: ConflictDiffPanelProps) {
   useAnnounceText(tooLarge ? tr('panels.editor.conflict_diff.too_large') : null, { docRef: bodyRef });
 
   if (filePath === null) return null; // 原 tab 已关闭:面板随即关闭(conflict-compare 自动关闭)
-  const name = basename(filePath);
+  // 两侧标题里的文件名:不可见字符可见化 + white-space: pre(开头 / 结尾 / 连续空格照原样,BDD: file-name-invisible-chars)
+  const name = revealInvisibleChars(basename(filePath));
+  const sideClass = `min-w-0 flex-1 ${FILE_NAME_TEXT_CLASS} px-3 leading-6`;
   const status =
     chunks.count === 0
       ? tr('panels.editor.conflict_diff.no_differences')
@@ -749,15 +752,13 @@ export function ConflictDiffPanel({ params, api }: ConflictDiffPanelProps) {
       {/* 两侧标题(VSCode 差异编辑器标题「{file} (in file) ↔ {file} (in Code)」拆到两栏上方;内联时合成一行) */}
       <div className="flex h-6 shrink-0 text-xs text-fg-muted" aria-hidden="true" data-conflict-diff-sides="">
         {layout === 'unified' ? (
-          <div className="min-w-0 flex-1 truncate px-3 leading-6">
+          <div className={sideClass}>
             {`${tr('panels.editor.conflict_diff.disk_side', { name })} ↔ ${tr('panels.editor.conflict_diff.mine_side', { name })}`}
           </div>
         ) : (
           <>
-            <div className="min-w-0 flex-1 truncate border-r border-line px-3 leading-6">
-              {tr('panels.editor.conflict_diff.disk_side', { name })}
-            </div>
-            <div className="min-w-0 flex-1 truncate px-3 leading-6">{tr('panels.editor.conflict_diff.mine_side', { name })}</div>
+            <div className={`${sideClass} border-r border-line`}>{tr('panels.editor.conflict_diff.disk_side', { name })}</div>
+            <div className={sideClass}>{tr('panels.editor.conflict_diff.mine_side', { name })}</div>
           </>
         )}
       </div>

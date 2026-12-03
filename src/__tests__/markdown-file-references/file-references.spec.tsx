@@ -48,6 +48,7 @@ import { editorCommandSpecs, FIND_ALL_FILE_REFERENCES_COMMAND_ID } from '@/panel
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useEditorStore, createTab } from '@/stores/editor.store';
 import { setLocale } from '@/i18n';
+import { FILE_NAME_TEXT_CLASS } from '@/lib/untrusted-text';
 import type { FileEntry } from '@/lib/fs/types';
 
 // 审计夹具的缩小版(笔记库:相对 / 编码 / 尖括号 / 根相对 / 省略扩展名 / 锚点 / 图片 / 引用定义)
@@ -228,6 +229,22 @@ describe('4–5. 结果列表', () => {
       ]),
     );
     expect(placeholder()).toBe('Select a definition to go to');
+  });
+
+  it('结果行的文件名:行号与目录:开头 / 结尾 / 连续空格照原样显示(BDD: file-name-invisible-chars)', () => {
+    render(<DefinitionPickerModal />);
+    act(() =>
+      useDefinitionPickerStore.getState().show([
+        { path: '/w/a  b/ x.ts', line: 1, column: 1, endLine: 1, endColumn: 2, preview: 'a' },
+        { path: '/w/c/y.ts', line: 1, column: 1, endLine: 1, endColumn: 2, preview: 'b' },
+      ]),
+    );
+    const row = screen.getAllByRole('option')[0]!;
+    const span = (text: string) => [...row.querySelectorAll('span')].find((s) => s.textContent === text)!;
+    expect(span(' x.ts:1').className.split(' ')).toContain('whitespace-pre');
+    const dir = span('a  b').className.split(' ');
+    expect(dir).toEqual(expect.arrayContaining(FILE_NAME_TEXT_CLASS.split(' ')));
+    expect(dir).not.toContain('truncate');
   });
 });
 

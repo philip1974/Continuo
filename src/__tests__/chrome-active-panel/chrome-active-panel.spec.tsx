@@ -9,6 +9,7 @@ import { TitleBar } from '@/shell/TitleBar';
 import { StatusBar } from '@/shell/StatusBar';
 import { useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { FILE_NAME_TEXT_CLASS } from '@/lib/untrusted-text';
 
 class NoopResizeObserver {
   observe() {}
@@ -76,6 +77,14 @@ describe('标题栏 / 状态栏 / 窗口标题跟随活动 dock 面板', () => {
     expect(footerText(container)).toContain('README.md');
     expect(document.title).toContain('README.md');
     expect(document.title).toContain('w');
+    // 状态栏的文件夹名 / 文件名:开头 / 结尾 / 连续空格照原样显示(BDD: file-name-invisible-chars),文件名保留最大宽度
+    const footerItem = (title: string) =>
+      [...container.querySelectorAll<HTMLElement>('footer span[title]')].find((s) => s.title === title)!;
+    for (const el of [footerItem('/w'), footerItem(README)]) {
+      expect(el.className.split(' ')).toEqual(expect.arrayContaining(FILE_NAME_TEXT_CLASS.split(' ')));
+      expect(el.className.split(' ')).not.toContain('truncate');
+    }
+    expect(footerItem(README).className.split(' ')).toContain('max-w-[280px]');
   });
 
   it('切到终端 → 标题显示终端名 · 工作区;状态栏不显示文件名与统计;窗口标题同步', () => {

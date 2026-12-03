@@ -21,6 +21,7 @@ export default class OutScroll extends Plugin {
     const other = this.app.output.createOutputChannel('Out Other');
     for (let i = 0; i < 400; i += 1) other.appendLine('other line ' + i);
     globalThis.__otherDispose = () => other.dispose();
+    globalThis.__outReset = (k) => { this.app.output.clear(); for (let i = 0; i < k; i += 1) this.app.output.appendLine('short line ' + i); };
   }
 }
 `;
@@ -198,6 +199,57 @@ test('已锁定:面板隐藏期间当前通道被移除 → 重新显示时显�
     await win.waitForTimeout(300);
     const v = await shown(win);
     expect(v.gap).toBe(0);
+    expect(v.locked).toBe(true);
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+// 第 218 轮 A1:隐藏期间换上的新通道不足一屏 → 重新显示时「到底部」写回不改 scrollTop、不派发 scroll 事件。一次性到底标记须在写回后
+// 立即清除、记下的位置更新为写回后的位置;否则之后锁定时仍被当跟随底部 / 写回旧通道的位置。VSCode:不足一屏停在第 1 行,之后锁定位置不变。
+test('面板隐藏期间当前通道被移除、新通道不足一屏 → 显示后点锁定、写入 400 行,再遮住 / 显示仍停在第 1 行、仍锁定', async () => {
+  test.setTimeout(90_000);
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForTestHooks(win);
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+    await win.locator('[data-output-channel-picker]').click();
+    await win.getByRole('menuitemradio', { name: 'Out Other' }).click();
+    await expect(win.locator('[data-output-channel]')).toContainText('other line 399');
+    await expect.poll(async () => (await shown(win)).top).toBeGreaterThan(0); // 长通道,跟随在底部
+    expect((await shown(win)).locked).toBe(false);
+
+    const hideOutput = async () => {
+      await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.newUntitledFile'));
+      await expect(win.locator('[data-output-channel]')).toHaveCount(0); // 同组编辑器在前台,输出内容 DOM 被卸下
+    };
+    const showOutput = async () => {
+      await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+      await expect(win.locator(BODY)).toBeVisible();
+      await win.waitForTimeout(300);
+    };
+    await hideOutput();
+    await win.evaluate(() => {
+      const g = globalThis as unknown as { __outReset: (k: number) => void; __otherDispose: () => void };
+      g.__outReset(3);
+      g.__otherDispose();
+    });
+    await showOutput();
+    await expect(win.locator(BODY)).toContainText('short line 2');
+    expect(await view(win)).toEqual({ top: 0, max: 0, locked: false });
+
+    await win.locator(BODY).locator('xpath=..').locator('button[aria-pressed]').click(); // 锁定
+    await expect.poll(async () => (await view(win)).locked).toBe(true);
+    await win.evaluate(() => (globalThis as unknown as { __outWrite: (k: number) => void }).__outWrite(400));
+    await expect(win.locator(BODY)).toContainText('scroll line 799');
+    expect((await view(win)).top).toBe(0);
+
+    await hideOutput();
+    await showOutput();
+    const v = await view(win);
+    expect(v.max).toBeGreaterThan(0);
+    expect(v.top).toBe(0);
     expect(v.locked).toBe(true);
   } finally {
     await closeDiscardingUnsaved(app);

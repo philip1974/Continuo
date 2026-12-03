@@ -34,6 +34,7 @@ import { t as translate, translateCount, useLocale, type TranslationKey } from '
 import { isMarkdownPath } from './editor-path-utils';
 import { basename } from '@/lib/path-cross';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
+import { FILE_NAME_TEXT_CLASS } from '@/lib/untrusted-text';
 import { announce } from '@/lib/announce';
 import { isInsideMenu } from '@/lib/menu-focus';
 import { Button, SegmentedControl, type SegmentedControlOption, type TabCloseSource } from '@/design';
@@ -205,7 +206,7 @@ function UnsavedFileList({ paths }: { readonly paths: readonly string[] }) {
     <>
       <ul className="mb-2 list-none">
         {names.map((n, i) => (
-          <li key={i} className="truncate text-fg">
+          <li key={i} className={`${FILE_NAME_TEXT_CLASS} text-fg`}>
             {n}
           </li>
         ))}

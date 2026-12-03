@@ -7,6 +7,7 @@ import { useMemo } from 'react';
 import { Input, Modal, Spinner } from '@/design';
 import { useT } from '@/i18n';
 import { normalizeSearchQuery } from '@/lib/search-query';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { basename, dirname, stripRootPrefix } from '@/lib/path-cross';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { goToLocation } from '@/panels/Editor/go-to-definition';
@@ -130,9 +131,12 @@ function DefinitionPickerBody() {
                   onClick={() => accept(item.loc)}
                 >
                   <span className="min-w-0 flex-1 truncate font-mono">{item.loc.preview}</span>
-                  <span className={`shrink-0 text-2xs ${pickerRowSecondaryClassName(selected)}`}>{item.where}</span>
-                  <span className={`min-w-0 max-w-[40%] shrink truncate text-2xs ${pickerRowSecondaryClassName(selected)}`}>
-                    {item.dir}
+                  {/* 文件名:行号与目录:开头 / 结尾 / 连续空格照原样显示,不可见字符可见化(BDD: file-name-invisible-chars) */}
+                  <span className={`shrink-0 whitespace-pre text-2xs ${pickerRowSecondaryClassName(selected)}`}>
+                    {revealInvisibleChars(item.where)}
+                  </span>
+                  <span className={`min-w-0 max-w-[40%] shrink ${FILE_NAME_TEXT_CLASS} text-2xs ${pickerRowSecondaryClassName(selected)}`}>
+                    {revealInvisibleChars(item.dir)}
                   </span>
                 </li>
               );

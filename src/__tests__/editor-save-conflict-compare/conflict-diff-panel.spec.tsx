@@ -21,6 +21,7 @@ import { setLocale, t } from '@/i18n';
 import { runTextCommand } from '@/panels/Editor/editor-text-commands';
 import { isEditorElement, isEditorTextElement } from '@/lib/editor-text-focus';
 import { notify } from '@/notifications/notify';
+import { FILE_NAME_TEXT_CLASS } from '@/lib/untrusted-text';
 
 const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
@@ -442,6 +443,11 @@ describe('窄宽单栏内联(VSCode useInlineViewWhenSpaceIsLimited,宽 ≤ 900)
     expect(document.querySelector('[data-conflict-diff-sides]')!.textContent).toBe(
       `${t('panels.editor.conflict_diff.disk_side', { name: 'conflict.txt' })} ↔ ${t('panels.editor.conflict_diff.mine_side', { name: 'conflict.txt' })}`,
     );
+    // 两侧标题里的文件名:开头 / 结尾 / 连续空格照原样显示(BDD: file-name-invisible-chars)
+    for (const el of document.querySelectorAll('[data-conflict-diff-sides] > div')) {
+      expect(el.className.split(' ')).toEqual(expect.arrayContaining(FILE_NAME_TEXT_CLASS.split(' ')));
+      expect(el.className.split(' ')).not.toContain('truncate');
+    }
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: t('panels.editor.conflict_diff.next') }));
     });
@@ -487,6 +493,10 @@ describe('窄宽单栏内联(VSCode useInlineViewWhenSpaceIsLimited,宽 ≤ 900)
     expect(docOf('b')).toBe(`more typed\n${MINE}`);
     expect(viewOf('b').hasFocus).toBe(true);
     expect(useEditorStore.getState().tabs[0]?.content).toBe(`more typed\n${MINE}`);
+    // 并排时两栏标题同样照原样显示文件名空格
+    const sides = document.querySelectorAll('[data-conflict-diff-sides] > div');
+    expect(sides).toHaveLength(2);
+    for (const el of sides) expect(el.className.split(' ')).toEqual(expect.arrayContaining(FILE_NAME_TEXT_CLASS.split(' ')));
   });
 
   // popout:面板移到子窗只移动 DOM、不重挂。主窗的 ResizeObserver 观察子窗里的元素要等主窗下一次渲染才派发 →

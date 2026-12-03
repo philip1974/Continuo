@@ -2,6 +2,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, fireEvent, render, cleanup } from '@testing-library/react';
 import { CreateInput } from '../../panels/Explorer/CreateInput';
+import { FILE_NAME_TEXT_CLASS } from '../../lib/untrusted-text';
 
 afterEach(() => cleanup());
 
@@ -38,6 +39,9 @@ describe('CreateInput — 渲染', () => {
     const nested = setup({ parentDir: '/home/u/proj/src/components', rootPath: '/home/u/proj' });
     const label = nested.getByText('在：src/components');
     expect(label.getAttribute('title')).toBe('/home/u/proj/src/components');
+    // 路径开头 / 结尾 / 连续空格照原样显示(BDD: file-name-invisible-chars)
+    expect(label.className.split(' ')).toEqual(expect.arrayContaining(FILE_NAME_TEXT_CLASS.split(' ')));
+    expect(label.className.split(' ')).not.toContain('truncate');
     cleanup();
     const atRoot = setup({ parentDir: '/home/u/proj', rootPath: '/home/u/proj' });
     expect(atRoot.getByText('在：proj').getAttribute('title')).toBe('/home/u/proj');

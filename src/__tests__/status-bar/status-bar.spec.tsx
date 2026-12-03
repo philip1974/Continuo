@@ -982,7 +982,8 @@ describe('StatusBar — 窄宽不折行', () => {
     }
   });
 
-  it('每个条目单行:whitespace-nowrap 或 truncate(含插件贡献项)', () => {
+  // 文件夹名 / 文件名用 FILE_NAME_TEXT_CLASS(whitespace-pre:同样不折行,且照原样显示空格;名字里的换行已可见化)
+  it('每个条目单行:whitespace-nowrap / truncate / whitespace-pre(含插件贡献项)', () => {
     coApp.statusBar.register({ id: 'p.l', side: 'left', render: () => 'left item' });
     coApp.statusBar.register({ id: 'p.r', side: 'right', render: () => 'right item' });
     const footer = renderFull();
@@ -991,7 +992,7 @@ describe('StatusBar — 窄宽不折行', () => {
     expect(items.length).toBeGreaterThanOrEqual(6);
     for (const el of items) {
       const c = cls(el);
-      expect(c.includes('whitespace-nowrap') || c.includes('truncate'), el.outerHTML).toBe(true);
+      expect(c.includes('whitespace-nowrap') || c.includes('truncate') || c.includes('whitespace-pre'), el.outerHTML).toBe(true);
     }
   });
 

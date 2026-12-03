@@ -35,6 +35,7 @@ import { Plugin } from '../../plugins/Plugin';
 import { PluginManager, setUserPluginManager, type PluginDirInfo } from '../../plugins/PluginManager';
 import { installPluginErrorCapture, logPluginErrorFromStack } from '../../plugins/output/plugin-error-capture';
 import { Output } from '../../panels/Output';
+import { keepScrollWhileHidden } from '../../shell/dock/keep-scroll-while-hidden';
 import { detectPlatform } from '../../plugins/command-palette/format-hotkey';
 
 beforeEach(() => {
@@ -479,26 +480,53 @@ describe('输出面板', () => {
   });
 
   // 面板隐藏(dockview 卸下内容 DOM)期间当前通道被移除 / 换掉:卸下的元素上滚到末尾无效。VSCode 移除当前通道 showChannel(channels[0])
-  // → setInput → revealLastLine;重新显示时也 setInput。→ 标 data-keep-scroll-bottom,由 keepScrollWhileHidden 在重新显示时写到底部
-  //(不写回旧通道的位置),之后照常按锁定处理。
-  it('隐藏期间当前通道被移除 → 重新显示时滚到新通道末尾(仍锁定),之后恢复按锁定写回', () => {
+  // → setInput → revealLastLine;重新显示时也 setInput。→ 标一次性 data-keep-scroll-bottom-once,由 keepScrollWhileHidden 在重新显示时
+  // 写到底部一次(不写回旧通道的位置)并清除 —— 不依赖 scroll 事件:新通道不足一屏时写到底部 scrollTop 不变、不派发 scroll 事件。
+  // 之后照常按锁定写回(VSCode 不足一屏停在第 1 行,之后锁定位置不变)。
+  it('隐藏期间当前通道被移除 → 重新显示时滚到新通道末尾一次(仍锁定),新通道不足一屏也不残留,之后按锁定写回', () => {
     ensureOutputChannel('a', 'Alpha', 'alpha');
     ensureOutputChannel('b', 'Beta', 'beta');
-    appendToOutputChannel('a', 'alpha\n'.repeat(50));
+    appendToOutputChannel('a', 'alpha\n'.repeat(3));
     appendToOutputChannel('b', 'beta\n'.repeat(50));
     const view = render(<Output />);
+    let visibility: ((e: { isVisible: boolean }) => void) | null = null;
+    keepScrollWhileHidden(view.container, {
+      isVisible: true,
+      onDidVisibilityChange: (fn) => {
+        visibility = fn;
+        return { dispose: () => (visibility = null) };
+      },
+    });
+    const setShown = (v: boolean) => {
+      if (v) document.body.appendChild(view.container);
+      else view.container.remove();
+      visibility!({ isVisible: v });
+    };
     fireEvent.click(view.getByRole('button', { name: 'Output channel: Alpha' }));
     fireEvent.click(view.getByRole('menuitemradio', { name: 'Beta' }));
     fireEvent.click(view.getByRole('button', { name: 'Turn Auto Scrolling Off' }));
     const body = view.container.querySelector<HTMLElement>('[data-output-channel]')!;
-    expect(body.hasAttribute('data-keep-scroll-bottom')).toBe(false);
-    view.container.remove(); // 同组切到别的面板:内容 DOM 被卸下
-    act(() => removeOutputChannel('b'));
-    expect(body.getAttribute('data-output-channel')).toBe('a');
-    expect(body.hasAttribute('data-keep-scroll-bottom')).toBe(true);
-    document.body.appendChild(view.container); // 重新显示(keepScrollWhileHidden 随即写到底部)
+    let height = 0; // jsdom 无布局:scrollHeight 手动给;0 = 不足一屏(写到底部 scrollTop 仍为 0)
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => height });
+    body.scrollTop = 600; // 长通道 Beta 停在中段(记下位置)
     fireEvent.scroll(body);
     expect(body.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+    setShown(false); // 同组切到别的面板:内容 DOM 被卸下
+    body.scrollTop = 0; // 卸下归零
+    act(() => removeOutputChannel('b'));
+    expect(body.getAttribute('data-output-channel')).toBe('a');
+    expect(body.hasAttribute('data-keep-scroll-bottom-once')).toBe(true);
+    setShown(true); // 重新显示:写到 3 行通道的底部(仍是第 1 行)并清除标记 —— 不派发 scroll 事件
+    expect(body.scrollTop).toBe(0);
+    expect(body.hasAttribute('data-keep-scroll-bottom-once')).toBe(false);
+    expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
+    // 锁定中写入 400 行,再遮住 / 显示:位置不变(不滚到底,也不写回旧通道的 600)
+    height = 8000;
+    act(() => appendToOutputChannel('a', 'more\n'.repeat(400)));
+    setShown(false);
+    body.scrollTop = 0;
+    setShown(true);
+    expect(body.scrollTop).toBe(0);
     expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
   });
 

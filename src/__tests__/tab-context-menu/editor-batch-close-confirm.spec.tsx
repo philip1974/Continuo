@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { EditorPanel } from '../../panels/Editor/EditorPanel';
 import { setLocale, t } from '../../i18n';
+import { FILE_NAME_TEXT_CLASS } from '../../lib/untrusted-text';
 
 const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
@@ -120,6 +121,11 @@ describe('多个脏文件 → 一个合并确认框', () => {
     expect(dialogText()).toContain(t('dialog.unsaved_close.detail'));
     expect(screen.queryByText(saveTitle('file-01.ts'))).toBeNull();
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    // 文件名开头 / 结尾 / 连续空格照原样显示(同资源管理器确认框 ConfirmNameList;BDD: file-name-invisible-chars)
+    for (const li of document.querySelectorAll('[role=dialog] li')) {
+      expect(li.className.split(' ')).toEqual(expect.arrayContaining(FILE_NAME_TEXT_CLASS.split(' ')));
+      expect(li.className.split(' ')).not.toContain('truncate');
+    }
   });
 
   it('「全部保存」→ 依次保存全部脏文件后一起关闭,不再弹框', async () => {
