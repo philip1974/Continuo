@@ -8,8 +8,9 @@ macOS FSEvents 的根事件与卷实际状态不同步:卸载事件可能早于�
 
 ## 行为
 
-- main(`createRootPresenceTracker`,见 `editor-orphaned-tab/root-presence-main.spec.ts`):根事件(filename = 根 basename,
-  或不带 filename 的根级事件,或 watcher error)当下 stat 一次,并在 `ROOT_PRESENCE_SETTLE_MS` 后再复查一次;
+- main(`createRootPresenceTracker`,见 `editor-orphaned-tab/root-presence-main.spec.ts`):根事件(filename = 根 basename
+  或根真实路径的 basename —— macOS FSEvents 报真实路径,根经符号链接 / 只差大小写打开时是真实目录名,同 VSCode parcelWatcher
+  normalizeEvents 换回请求写法;或不带 filename 的根级事件,或 watcher error)当下 stat 一次,并在 `ROOT_PRESENCE_SETTLE_MS` 后再复查一次;
   消失 / 恢复都推 `fs:root-presence-changed`,恢复后的延迟复查再推一次。
 - 资源管理器(`useRootPresenceRefresh`):
   - 收到本根的 `fs:root-presence-changed` → 先 `listDir(根)` 探测:读得到 → 整树刷新(根 + 已展开目录);

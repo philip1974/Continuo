@@ -259,8 +259,8 @@ describe('写入 / 查找', () => {
 
   it('root 比较先 realpath、再按平台语义(软链 / 尾分隔符视为同一文件夹;子目录不是)', async () => {
     const p = payload({ workspaceSnapshots: [snap('/real/ws2'), snap('/other')] });
-    expect((await findWorkspaceSnapshot(p, '/link/ws2', deps))?.workspace.root).toBe('/real/ws2');
-    expect((await findWorkspaceSnapshot(p, '/other/', deps))?.workspace.root).toBe('/other');
+    expect((await findWorkspaceSnapshot(p, '/link/ws2', deps))?.workspace.root).toBe('/link/ws2');
+    expect((await findWorkspaceSnapshot(p, '/other/', deps))?.editor?.openFilePaths).toEqual(['/other/a.ts']);
     expect(await findWorkspaceSnapshot(p, '/other/sub', deps)).toBeNull();
     // 经软链再存 → 替换同一条,不出现两份
     await upsertWorkspaceSnapshot(p, snap('/link/ws2'), deps);
@@ -270,7 +270,80 @@ describe('写入 / 查找', () => {
   it('Windows 大小写不敏感', async () => {
     const p = payload({ workspaceSnapshots: [snap('C:\\Code\\Proj')] });
     const found = await findWorkspaceSnapshot(p, 'c:\\code\\proj', { realpath: async (x) => x, platform: 'win32' });
-    expect(found?.workspace.root).toBe('C:\\Code\\Proj');
+    expect(found?.workspace.root).toBe('c:\\code\\proj');
+  });
+
+  // 同一文件夹换一种写法打开(软链 / 真实路径、/var ↔ /private/var、只差大小写):快照按旧写法存的路径改写为这次打开的写法,
+  // 否则恢复出的 tab 是旧写法、资源管理器里双击同一文件再开第二个 tab(VSCode 按 URI 区分,用户状态按写法分开存;这里保留状态改写路径)。
+  it.each([
+    ['软链 → 真实路径', '/link/ws2', '/real/ws2', { '/link/ws2': '/real/ws2' }],
+    ['/var → /private/var', '/var/folders/t/ws', '/private/var/folders/t/ws', { '/var/folders/t/ws': '/private/var/folders/t/ws' }],
+    ['只差大小写(大小写不敏感卷,realpath 得真实大小写)', '/u/Real', '/u/real', { '/u/Real': '/u/real' }],
+  ])('换写法打开(%s):快照里旧根下的路径改写为新写法', async (_label, oldRoot, newRoot, table) => {
+    const d = { realpath: async (x: string) => (table as Record<string, string>)[x] ?? x, platform: 'darwin' as const };
+    const f = (r: string, n: string): string => `${r}/${n}`;
+    const p = payload({
+      workspaceSnapshots: [
+        snap(oldRoot, {
+          explorer: { activePath: f(oldRoot, 'src/b.ts'), expandedPaths: [oldRoot, f(oldRoot, 'src')], sort: SORT },
+          editor: {
+            openFilePaths: [f(oldRoot, 'a.txt'), f(oldRoot, 'src/b.ts')],
+            activePath: f(oldRoot, 'a.txt'),
+            mruPaths: [f(oldRoot, 'a.txt'), f(oldRoot, 'src/b.ts')],
+            stickyPaths: [f(oldRoot, 'a.txt')],
+            previewPath: f(oldRoot, 'src/b.ts'),
+            viewStates: [{ path: f(oldRoot, 'a.txt'), topLine: 3 }],
+            encodings: [{ path: f(oldRoot, 'a.txt'), encoding: 'gbk' }],
+          },
+        }),
+      ],
+    });
+    const found = await findWorkspaceSnapshot(p, newRoot, d);
+    expect(found).toEqual(
+      snap(newRoot, {
+        explorer: { activePath: f(newRoot, 'src/b.ts'), expandedPaths: [newRoot, f(newRoot, 'src')], sort: SORT },
+        editor: {
+          openFilePaths: [f(newRoot, 'a.txt'), f(newRoot, 'src/b.ts')],
+          activePath: f(newRoot, 'a.txt'),
+          mruPaths: [f(newRoot, 'a.txt'), f(newRoot, 'src/b.ts')],
+          stickyPaths: [f(newRoot, 'a.txt')],
+          previewPath: f(newRoot, 'src/b.ts'),
+          viewStates: [{ path: f(newRoot, 'a.txt'), topLine: 3 }],
+          encodings: [{ path: f(newRoot, 'a.txt'), encoding: 'gbk' }],
+        },
+      }),
+    );
+    // 盘上的快照不变(只改写取出的副本)
+    expect(p.workspaceSnapshots?.[0]?.workspace.root).toBe(oldRoot);
+  });
+
+  it('换写法打开:多组各组的 tab / 活动 / MRU / 固定一并改写;同名前缀的兄弟目录不算在旧根下', async () => {
+    const o = '/link/ws2';
+    const p = payload({
+      workspaceSnapshots: [
+        snap(o, {
+          explorer: { activePath: null, expandedPaths: [`${o}/x`, `${o}x/y`], sort: SORT },
+          editor: {
+            openFilePaths: [`${o}/a.ts`, `${o}/b.ts`],
+            activePath: `${o}/a.ts`,
+            groups: [
+              { id: 'g1', openFilePaths: [`${o}/a.ts`], activePath: `${o}/a.ts`, stickyPaths: [`${o}/a.ts`] },
+              { id: 'g2', openFilePaths: [`${o}/b.ts`, `${o}/a.ts`], activePath: `${o}/b.ts`, mruPaths: [`${o}/b.ts`, `${o}/a.ts`] },
+            ],
+            activeGroup: 'g1',
+          },
+        }),
+      ],
+    });
+    const n = '/real/ws2';
+    const found = await findWorkspaceSnapshot(p, n, deps);
+    expect(found?.editor?.groups).toEqual([
+      { id: 'g1', openFilePaths: [`${n}/a.ts`], activePath: `${n}/a.ts`, stickyPaths: [`${n}/a.ts`] },
+      { id: 'g2', openFilePaths: [`${n}/b.ts`, `${n}/a.ts`], activePath: `${n}/b.ts`, mruPaths: [`${n}/b.ts`, `${n}/a.ts`] },
+    ]);
+    expect(found?.editor?.openFilePaths).toEqual([`${n}/a.ts`, `${n}/b.ts`]);
+    // `/link/ws2x/y` 不在旧根下:已被剔除(不被误改写成 `/real/ws2x/y`)
+    expect(found?.explorer.expandedPaths).toEqual([`${n}/x`]);
   });
 
   it(`单个快照序列化超过 ${WORKSPACE_SNAPSHOT_MAX_BYTES} 字节不存,并移除该 root 的旧快照`, async () => {

@@ -11,7 +11,7 @@
   - Explorer 撤销新建(撤销 = 删除刚建的文件)同 Explorer 删除。
   - 外部删除(`orphaned-external-clean.spec.tsx` / `orphaned-external-sync.spec.tsx`):`fs:dir-changed` 命中 tab 时,干净 tab 重读、脏 tab 只做廉价 `fs:stat`(不读内容、不动编辑);确认不存在(隔 `EXTERNAL_DELETE_CONFIRM_MS` 复查仍不存在,先删后建式替换不算)→ `markPathsDeleted`:干净 / 脏 tab 都**保留**并置 `orphaned`,不关闭、不换活动 tab、组内 MRU 不变;所在目录被外部改名 / 删除同样。文件重新出现(如切回原分支)→ 清除;干净 tab 按磁盘重载(内容相同则不重挂载视图,光标 / 撤销历史不丢)。同目录其它文件的变化(文件名集合不含本文件)不检查。
   - 有 tab 新被标记时发「已删除」路径通知(在文件中查找结果移除该文件、Quick Open 最近打开移除该路径,同 VSCode `SearchView.onFilesChanged` / `HistoryService.remove`;tab 之后再激活即重新记入最近打开)并移除其下的最近关闭条目;已标记的再次确认不重复通知。
-  - 工作区根自身被改名 / 删除(`orphaned-root-gone.spec.tsx` / `root-presence-main.spec.ts`):fs.watch 对根自身只回调一次、filename = 根的 basename,按子项解析匹配不到 tab。main 在该回调(以及 Windows 删除被 watch 目录时的 watcher error)里 stat 根:不存在 → 向所有窗口推 `fs:root-presence-changed`(`{ path }`,不带文件名;preload 按 dir-changed 同一守卫校验);此前推过消失、之后同一回调时根又存在(改回原名 / 重建)→ 再推一次;根仍在且未消失过(根下恰有同名子项)→ 不推。渲染端收到后复查根下全部 tab(同 watch-restored 子树复查:干净重读、脏 stat,有界并发),按上一条统一标记 / 清除。
+  - 工作区根自身被改名 / 删除(`orphaned-root-gone.spec.tsx` / `root-presence-main.spec.ts`):fs.watch 对根自身只回调一次、filename = 根的 basename,按子项解析匹配不到 tab(macOS FSEvents 报真实路径:根经符号链接 / 只差大小写打开时 filename 是真实目录名,同样算根事件 —— 此前标不出「(已删除)」)。main 在该回调(以及 Windows 删除被 watch 目录时的 watcher error)里 stat 根:不存在 → 向所有窗口推 `fs:root-presence-changed`(`{ path }`,不带文件名;preload 按 dir-changed 同一守卫校验);此前推过消失、之后同一回调时根又存在(改回原名 / 重建)→ 再推一次;根仍在且未消失过(根下恰有同名子项)→ 不推。渲染端收到后复查根下全部 tab(同 watch-restored 子树复查:干净重读、脏 stat,有界并发),按上一条统一标记 / 清除。
     - 不带 filename 的根级事件同样当作根事件。卷卸载 / 挂回(dmg、U 盘;`root-presence-main.spec.ts`):FSEvents 根事件与卷实际状态不同步 ——
       卸载事件可能早于挂载点被删除(事件当下 stat 仍存在),挂回时先到的事件对应空挂载点(卷内容未就位)、之后不一定再有事件。每次根事件
       另在 `ROOT_PRESENCE_SETTLE_MS`(1.5s)后复查一次(同一根合并):此时才发现消失 → 推;事件当下刚判为恢复 → 再推一次,渲染端再复查。

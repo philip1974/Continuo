@@ -6,6 +6,7 @@
 // 不带 filename 的根级事件同样当作根事件。
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -177,6 +178,36 @@ describe('生产 watcher 接线', () => {
       expect(rootPresenceSends()).toEqual([['fs:root-presence-changed', { path: root }]]);
     } finally {
       setWorkspaceRoot(901, null);
+    }
+  });
+
+  // macOS FSEvents 报的是真实路径:根经符号链接(link → real)或只差大小写(Real 打开 real)时,根自身改名 / 删除的事件
+  // filename 是真实目录名 real,不是根写法的 basename(VSCode parcelWatcher normalizeEvents 把真实路径事件换回请求写法)。
+  it.each([
+    ['经符号链接打开', 'link'],
+    ['只差大小写打开(大小写不敏感卷)', 'Real'],
+  ])('根%s:事件 filename = 真实目录名且根已不存在 → 广播 { path: 根写法 }', async (_label, spelling) => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'root-alias-'));
+    const real = path.join(base, 'real');
+    fs.mkdirSync(real);
+    const root = path.join(base, spelling);
+    if (spelling === 'link') fs.symlinkSync(real, root);
+    else if (!fs.existsSync(root)) {
+      fs.rmSync(base, { recursive: true, force: true });
+      return; // 大小写敏感卷:不适用
+    }
+    const { createFsWatcher } = await import('../../../electron/main/ipc/fs.ipc');
+    const { setWorkspaceRoot } = await import('../../../electron/main/services/window-workspace-roots.service');
+    setWorkspaceRoot(905, root);
+    try {
+      createFsWatcher(root, vi.fn(), vi.fn());
+      fs.renameSync(real, path.join(base, 'real-moved'));
+      mocks.watchers[0]!.cb('change', 'real');
+      await presenceChecked(root);
+      expect(rootPresenceSends()).toEqual([['fs:root-presence-changed', { path: root }]]);
+    } finally {
+      setWorkspaceRoot(905, null);
+      fs.rmSync(base, { recursive: true, force: true });
     }
   });
 

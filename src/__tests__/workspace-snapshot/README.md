@@ -15,6 +15,11 @@
   写入(窗口段转快照、同一窗口切换的 save,统一经 `upsertWorkspaceSnapshot`)与取出(旧版本写下的快照)都经过它。dock 布局不含
   文件路径,其中多出的编辑器组面板由恢复后的组 ↔ 面板对齐(`editor-groups-dock-sync`)收掉。
 - root 比较:两侧先 realpath,再按平台语义比较(与同文件夹去重 `findWindowWithWorkspace` 同一判定)。
+- **换写法打开同一文件夹**(软链 / 真实路径、`/var` ↔ `/private/var`、大小写不敏感卷上只差大小写):取出快照(`findWorkspaceSnapshot`,
+  新窗口建段与同一窗口切换共用)时把快照里旧 root 写法下的路径(展开 / 活动项 / tab / 各组 tab、活动、MRU、固定、预览 / 视图状态 /
+  编码)按路径段边界改写成这次打开的写法(Windows 大小写不敏感;不在旧 root 下的原样),盘上快照不变。此前恢复出的 tab 全是旧写法,
+  资源管理器里双击同一文件又开第二个 tab、reveal / 展开对不上。刻意差异:VSCode 按 URI 区分工作区(换写法 = 另一份 workspace storage,
+  不恢复);这里保留用户状态、改写路径。
 - 单个快照序列化超过 256 KiB 不存(并移除该 root 的旧快照),避免 20 份撑爆 explorer.json 的 16 MiB 读上限。
 
 ## 何时写快照

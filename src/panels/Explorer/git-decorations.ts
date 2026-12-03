@@ -48,8 +48,9 @@ function propagate(folders: Map<string, GitStatusKind>, rel: string, kind: GitSt
 
 /**
  * 索引键 / 查询键的大小写口径:大小写不敏感平台(macOS / Windows,同 isCaseSensitiveFsRuntime)折叠大小写 —— 磁盘名与 git 记录
- * 只差大小写(不敏感卷上改过名,core.ignorecase)时照样命中;Linux 精确匹配。VSCode 装饰表同口径
- *(decorationsService.ts 的 ResourceMap 按 uriIdentityService.extUri.getComparisonKey,ignorePathCasing 取文件系统 PathCaseSensitive 能力)。
+ * 只差大小写(不敏感卷上改过名,core.ignorecase)时照样命中;Linux 精确匹配。
+ * 刻意差异:VSCode 精确匹配不显示(git 扩展 extensions/git/src/decorationProvider.ts 按 `uri.toString()` 查表,只差大小写时
+ * 无装饰);Continuo 按 git core.ignorecase 语义折叠显示。
  */
 function decorationKey(rel: string): string {
   return isCaseSensitiveFsRuntime() ? rel : lowerIfNeeded(rel);

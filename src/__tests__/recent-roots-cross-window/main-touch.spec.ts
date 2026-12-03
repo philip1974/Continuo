@@ -126,9 +126,10 @@ afterEach(async () => {
 });
 
 describe('promoteRecentRoot', () => {
-  it('win32:大小写不同的同一目录去重(与 renderer pathEquals 同口径);其它平台按字节区分', () => {
+  it('非 Linux:大小写不同的同一目录去重、保留最新写法(VSCode extUriBiasedIgnorePathCase,与 renderer 同口径);Linux 按字节区分', () => {
     expect(promoteRecentRoot(['C:\\Code\\Proj', 'D:\\x'], 'c:\\code\\proj', 'win32')).toEqual(['c:\\code\\proj', 'D:\\x']);
-    expect(promoteRecentRoot(['/a/B'], '/a/b', 'darwin')).toEqual(['/a/b', '/a/B']);
+    expect(promoteRecentRoot(['/a/B', '/x'], '/a/b', 'darwin')).toEqual(['/a/b', '/x']);
+    expect(promoteRecentRoot(['/a/B'], '/a/b', 'linux')).toEqual(['/a/b', '/a/B']);
   });
 
   it('升级前盘上带尾分隔符的旧条目与规范形视为同一项;根本身不被削掉', () => {
@@ -203,11 +204,12 @@ describe('explorer:touch-recent · 多窗口', () => {
 });
 
 describe('removeRecentRoot', () => {
-  it('移除同一项(去尾分隔符;win32 大小写不敏感),其余顺序不变;不在列表 → 原样', () => {
+  it('移除同一项(去尾分隔符;非 Linux 大小写不敏感),其余顺序不变;不在列表 → 原样', () => {
     expect(removeRecentRoot(['/a', '/b', '/c'], '/b')).toEqual(['/a', '/c']);
     expect(removeRecentRoot(['/u/proj/', '/x'], '/u/proj', 'darwin')).toEqual(['/x']);
     expect(removeRecentRoot(['C:\\Proj', 'D:\\x'], 'c:\\proj', 'win32')).toEqual(['D:\\x']);
-    expect(removeRecentRoot(['/a/B'], '/a/b', 'darwin')).toEqual(['/a/B']);
+    expect(removeRecentRoot(['/a/B'], '/a/b', 'darwin')).toEqual([]);
+    expect(removeRecentRoot(['/a/B'], '/a/b', 'linux')).toEqual(['/a/B']);
     expect(removeRecentRoot(['/a'], '/zzz')).toEqual(['/a']);
   });
 });

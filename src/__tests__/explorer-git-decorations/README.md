@@ -41,9 +41,11 @@
 - 路径相对工作区根(工作区可以是仓库的子目录:按 `rev-parse --show-prefix` 去前缀,根外条目丢弃)
 - 路径统一成 NFC 比较:main 解析时把 git 输出与前缀归一成 NFC(macOS `core.precomposeunicode` 默认开即输出 NFC;关掉的仓库输出磁盘原样,
   可能是 NFD),renderer 查询侧 `gitRelPath` 也归一成 NFC —— 磁盘上 NFD 的名字(如韩文文件名)的行 / tab / 搜索结果照常着色、显示字母
-- 路径大小写按运行平台(同 `isCaseSensitiveFsRuntime`,VSCode 装饰表按 `extUri.ignorePathCasing`):macOS / Windows 索引键与查询键都折叠
+- 路径大小写按运行平台(同 `isCaseSensitiveFsRuntime`):macOS / Windows 索引键与查询键都折叠
   大小写 —— 磁盘名与 git 记录只差大小写(不敏感卷上改过名大小写,`core.ignorecase`)时文件、文件夹继承、整目录照常命中;Linux 精确匹配
-  (第 227 轮 B 组,此前只做 NFC,磁盘 `readme.md` 对 git 的 `README.md` 无装饰;e2e `explorer-git-decorations.spec.ts`)
+  (第 227 轮 B 组,此前只做 NFC,磁盘 `readme.md` 对 git 的 `README.md` 无装饰;e2e `explorer-git-decorations.spec.ts`)。
+  **刻意差异**:VSCode 精确匹配不显示(git 扩展 `extensions/git/src/decorationProvider.ts` 按 `uri.toString()` 查表,只差大小写时
+  无装饰);Continuo 按 git `core.ignorecase` 语义折叠显示。
 - 文件夹:颜色取子项中优先级最高者(冲突 > 修改 > 新增 > 重命名 / 复制 > 未跟踪);已删除、已忽略不向上传播;不显示字母
 - 未跟踪文件用 `--untracked-files=all`(VSCode 默认 `-uall`)逐个列出:未跟踪目录的颜色只由其下文件向上传播 —— 含文件的子目录着色,
   空目录(其下没有文件)不着色

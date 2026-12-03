@@ -49,6 +49,25 @@ describe('workspace.store', () => {
     }
   });
 
+  // VSCode workspacesHistoryMainService 按 extUriBiasedIgnorePathCase 去重:非 Linux 忽略大小写,保留最新写法;
+  // 与 main promoteRecentRoot 同口径。
+  it.each([
+    ['MacIntel', ['/u/real', '/x']],
+    ['Win32', ['/u/real', '/x']],
+    ['Linux x86_64', ['/u/real', '/u/Real', '/x']],
+  ])('buildRecentRoots(%s):只差大小写的同一文件夹非 Linux 去重,保留最新写法', (platform, expected) => {
+    const desc = Object.getOwnPropertyDescriptor(navigator, 'platform');
+    Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+    try {
+      expect(buildRecentRoots(['/u/Real', '/x'], '/u/real')).toEqual(expected);
+      // 已在首位但列表里另有只差大小写的旧项 → 同样去重
+      expect(buildRecentRoots(['/u/real', '/u/Real', '/x'], '/u/real')).toEqual(expected);
+    } finally {
+      if (desc) Object.defineProperty(navigator, 'platform', desc);
+      else Reflect.deleteProperty(navigator, 'platform');
+    }
+  });
+
   it('buildRecentRoots 当前 root 已在首位且列表已规范时复用原引用', () => {
     const recentRoots = ['/a', '/b', '/c'];
 

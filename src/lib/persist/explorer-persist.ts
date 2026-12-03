@@ -51,6 +51,7 @@ import { usePinnedStore } from '@/stores/pinned.store';
 import {
   buildRecentRoots,
   normalizeWorkspaceRoot,
+  recentRootEquals,
   setBeforeWorkspaceRootSwitch,
   useWorkspaceStore,
 } from '@/stores/workspace.store';
@@ -198,8 +199,8 @@ export function collectNormalizedWorkspaceRoots(
   for (const raw of roots) {
     const normalized = normalizeWorkspaceRoot(raw);
     if (normalized === null) continue;
-    // 规范化后可能撞车(升级前盘上 `/u/proj/` 与 `/u/proj` 两项;Windows 大小写):平台感知去重,保留先出现者。
-    if (out !== null && out.slice(0, count).some((p) => pathEquals(p, normalized))) continue;
+    // 规范化后可能撞车(升级前盘上 `/u/proj/` 与 `/u/proj` 两项;非 Linux 大小写):平台感知去重,保留先出现者。
+    if (out !== null && out.slice(0, count).some((p) => recentRootEquals(p, normalized))) continue;
     out ??= new Array<string>(roots.length);
     out[count++] = normalized;
   }
@@ -1058,7 +1059,7 @@ function wireWorkspaceSnapshots(
 }
 
 function withoutRecentRoot(list: readonly string[], path: string): string[] {
-  return list.filter((p) => !pathEquals(p, path));
+  return list.filter((p) => !recentRootEquals(p, path));
 }
 
 // 由 wireRecentRootsSync 接上(持久化可信加载后);未接上时 forgetRecentRoot / clearRecentRoots 只改本窗。

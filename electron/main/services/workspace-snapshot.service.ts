@@ -4,6 +4,7 @@
 // root 比较与同文件夹去重同一判定(两侧 realpath + 平台语义)。读改写都在 explorer 文件锁内。
 // BDD: src/__tests__/workspace-snapshot/
 
+import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { withExplorerFileMutex } from '../lib/file-mutex';
 import { loadExplorer, promoteRecentRoot, writeExplorerFile } from '../persistence';
@@ -147,6 +148,52 @@ async function indexOfSnapshot(
   return i ?? -1;
 }
 
+/**
+ * 把(已剔除 root 外路径的)快照里的路径从快照的 root 写法改写为 `root` 写法:同一文件夹换一种写法打开(软链 / 真实路径、
+ * /var ↔ /private/var、大小写不敏感卷上只差大小写)时,恢复出的 tab / 展开 / 视图状态与资源管理器、新开的 tab 同一写法,
+ * 不出现同一文件两个 tab。按路径段边界取相对部分(isSameOrInsidePath 同一平台语义,Windows 大小写不敏感),不在旧 root 下的原样。
+ */
+function rebaseWorkspaceSnapshot(snapshot: WorkspaceSnapshot, root: string, platform: NodeJS.Platform): WorkspaceSnapshot {
+  const from = snapshot.workspace.root;
+  if (from === root) return snapshot;
+  const m = platform === 'win32' ? path.win32 : path.posix;
+  // 子项 = 去尾分隔符的 root + 分隔符 + 相对部分(同 renderer joinPath;根 `/`、`C:\` 照常)
+  const head = root.replace(platform === 'win32' ? /[\\/]+$/ : /\/+$/, '');
+  const re = (p: string): string => {
+    if (!isSameOrInsidePath(from, p, platform)) return p;
+    const rel = m.relative(m.resolve(from), m.resolve(p));
+    return rel === '' ? root : `${head}${m.sep}${rel}`;
+  };
+  const reOpt = (p: string | null): string | null => (p === null ? null : re(p));
+  const reList = (l: readonly string[] | undefined): string[] | undefined => l?.map(re);
+  const { explorer, editor } = snapshot;
+  const out: WorkspaceSnapshot = {
+    ...snapshot,
+    workspace: { root },
+    explorer: { ...explorer, activePath: reOpt(explorer.activePath), expandedPaths: explorer.expandedPaths.map(re) },
+  };
+  if (editor !== undefined) {
+    const e: SnapshotEditor = { ...editor, openFilePaths: editor.openFilePaths.map(re), activePath: reOpt(editor.activePath) };
+    if (editor.mruPaths !== undefined) e.mruPaths = reList(editor.mruPaths);
+    if (editor.stickyPaths !== undefined) e.stickyPaths = reList(editor.stickyPaths);
+    if (editor.previewPath !== undefined) e.previewPath = re(editor.previewPath);
+    if (editor.viewStates !== undefined) e.viewStates = editor.viewStates.map((v) => ({ ...v, path: re(v.path) }));
+    if (editor.encodings !== undefined) e.encodings = editor.encodings.map((v) => ({ ...v, path: re(v.path) }));
+    if (editor.groups !== undefined) {
+      e.groups = editor.groups.map((g) => {
+        const ng: SnapshotGroup = { ...g, openFilePaths: g.openFilePaths.map(re), activePath: reOpt(g.activePath) };
+        if (g.mruPaths !== undefined) ng.mruPaths = reList(g.mruPaths);
+        if (g.stickyPaths !== undefined) ng.stickyPaths = reList(g.stickyPaths);
+        if (g.previewPath !== undefined) ng.previewPath = re(g.previewPath);
+        return ng;
+      });
+    }
+    out.editor = e;
+  }
+  return out;
+}
+
+/** 找 `root`(两侧 realpath + 平台语义)的快照;取出的副本只含 root 内路径,且路径改写为 `root` 的写法。 */
 export async function findWorkspaceSnapshot(
   payload: ExplorerPayloadV3,
   root: string,
@@ -154,7 +201,7 @@ export async function findWorkspaceSnapshot(
 ): Promise<WorkspaceSnapshot | null> {
   const list = payload.workspaceSnapshots ?? [];
   const i = await indexOfSnapshot(list, root, deps);
-  return i === -1 ? null : scopeWorkspaceSnapshot(list[i]!);
+  return i === -1 ? null : rebaseWorkspaceSnapshot(scopeWorkspaceSnapshot(list[i]!), root, deps?.platform ?? process.platform);
 }
 
 /**

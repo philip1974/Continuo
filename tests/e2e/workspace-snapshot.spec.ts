@@ -1,14 +1,22 @@
 // 按文件夹的会话快照(VSCode workspace storage):关掉文件夹的窗口后再打开它 / 同一窗口切走再切回,编辑器 tab 与侧栏回来。
 // BDD: src/__tests__/workspace-snapshot/
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { EXPLORER_HIDE, EXPLORER_SHOW, explorerMoreActionsButton, explorerSidebar } from './helpers/explorer';
+import {
+  EXPLORER_HIDE,
+  EXPLORER_SHOW,
+  explorerMoreActionsButton,
+  explorerRow,
+  explorerSidebar,
+  openTreeItem,
+} from './helpers/explorer';
 import {
   DOCK_POPOUT,
   EDITOR_MODE_EDIT,
   EDITOR_MODE_SOURCE,
+  EDITOR_TABS,
   editorModeButton,
   editorTab,
   openWorkspaceFile,
@@ -278,4 +286,47 @@ test('复现 c:ws1 的未保存 tab 带到 ws3 → 切回 ws1 保存 → 新窗�
   await expect(editorTab(other, 'b3.ts')).toBeVisible({ timeout: 15_000 });
   await expect(editorTab(other, 'file-1.ts')).toHaveCount(0);
   expect(await other.title()).not.toContain('file-1.ts');
+});
+
+// 同一文件夹换写法打开(软链 → 真实路径;默认 TMPDIR 下根本身还是 /var 别名):快照按旧写法存的路径改写为新写法。
+// 此前恢复出的 tab 全是 link/...,双击资源管理器里的 a.txt 又开第二个 tab,展开 / 选中对不上。
+test('第 228 轮:以软链打开文件夹、开文件后切到真实路径 → tab 按真实路径恢复,双击同一文件不出第二个 tab,展开 / 选中恢复', async () => {
+  test.setTimeout(120_000);
+  const ud = tempDir('ui747-ud-');
+  const base = tempDir('ui747-alias-');
+  const real = path.join(base, 'real-ws');
+  const link = path.join(base, 'link-ws');
+  mkdirSync(path.join(real, 'sub'), { recursive: true });
+  writeFileSync(path.join(real, 'a.txt'), 'a\n');
+  writeFileSync(path.join(real, 'sub', 'b.txt'), 'b\n');
+  symlinkSync(real, link);
+  seedExplorerJson(ud, { root: link, recentRoots: [link, real] });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await waitForAppReady(win);
+  await openWorkspaceFile(win, ['sub', 'b.txt']);
+  await openWorkspaceFile(win, ['a.txt']);
+  const tabs = (name: string) =>
+    win.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').filter({ hasText: name });
+
+  await explorerMoreActionsButton(win).click();
+  await win.getByRole('menuitem', { name: 'real-ws', exact: false }).click();
+  await expect
+    .poll(() => {
+      const w = readDisk(ud)?.windows[0];
+      return [w?.workspace.root, ...(w?.editor?.openFilePaths ?? [])];
+    }, { timeout: 10_000 })
+    .toEqual([real, path.join(real, 'sub', 'b.txt'), path.join(real, 'a.txt')]);
+  await expect(tabs('a.txt')).toHaveCount(1);
+  await expect(tabs('b.txt')).toHaveCount(1);
+  // 展开恢复、活动文件在树里选中
+  await expect(explorerRow(win, 'b.txt')).toBeVisible({ timeout: 10_000 });
+  await expect(explorerRow(win, 'a.txt')).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+
+  await openTreeItem(win, /^a\.txt$/);
+  await openTreeItem(win, /^b\.txt$/);
+  await expect(tabs('b.txt')).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs('a.txt')).toHaveCount(1);
+  await expect(tabs('b.txt')).toHaveCount(1);
 });

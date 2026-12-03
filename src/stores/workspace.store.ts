@@ -6,7 +6,16 @@ import {
   PATH_STR_MAX,
   WORKSPACE_RECENT_LIMIT as RECENT_LIMIT,
 } from '../../electron/shared/explorer-persistence-schema';
-import { pathEquals, trimTrailingSeparatorsKeepRoot } from '../lib/path-cross';
+import { isLinuxRuntime, pathEquals, trimTrailingSeparatorsKeepRoot } from '../lib/path-cross';
+import { lowerIfNeeded } from '../../electron/shared/lower-if-needed';
+
+/**
+ * 「最近打开」两项是否同一文件夹:非 Linux 大小写不敏感(VSCode workspacesHistoryMainService 按 extUriBiasedIgnorePathCase
+ * 去重 / 删除),与 main promoteRecentRoot / removeRecentRoot 同口径。BDD: src/__tests__/recent-roots-cross-window/
+ */
+export function recentRootEquals(a: string, b: string): boolean {
+  return a === b || (!isLinuxRuntime() && lowerIfNeeded(a) === lowerIfNeeded(b));
+}
 
 export function buildRecentRoots(
   recentRoots: readonly string[],
@@ -21,7 +30,7 @@ export function buildRecentRoots(
         break;
       }
       for (let j = 0; j < i; j++) {
-        if (pathEquals(recentRoots[j]!, p)) {
+        if (recentRootEquals(recentRoots[j]!, p)) {
           canReuse = false;
           break;
         }
@@ -37,8 +46,9 @@ export function buildRecentRoots(
   for (const raw of recentRoots) {
     if (count >= RECENT_LIMIT) break;
     const p = normalizeWorkspaceRoot(raw);
-    // 平台感知去重(Windows 大小写不敏感:`C:\\Proj` 与 `c:\\proj` 是同一目录),与 main promoteRecentRoot 同口径。
-    if (p !== null && !pathEquals(p, normalized) && !next.slice(0, count).some((q) => pathEquals(q, p))) next[count++] = p;
+    // 平台感知去重(非 Linux 大小写不敏感:`C:\\Proj` 与 `c:\\proj`、macOS `~/Proj` 与 `~/proj` 是同一目录,保留最新写法),
+    // 与 main promoteRecentRoot 同口径。
+    if (p !== null && !recentRootEquals(p, normalized) && !next.slice(0, count).some((q) => recentRootEquals(q, p))) next[count++] = p;
   }
   next.length = count;
   return next;

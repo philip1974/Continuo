@@ -600,6 +600,14 @@ setWorkspaceRootListener((root) => checkRootPresence.prime(root));
 // 异步 emit('error'),EventEmitter 无 error 监听即抛 → 主进程未捕获异常崩溃。注册监听:warn + 上报池
 // 关闭并移出该 watcher(WatcherPool evictDead)。
 export const createFsWatcher: WatcherCreator = (rootPath, onChange, onError) => {
+  // 根自身事件的 filename:macOS FSEvents 报真实路径的 basename(根经符号链接 / 只差大小写打开时 ≠ 根写法的 basename;
+  // VSCode parcelWatcher normalizeEvents 同样把真实路径事件换回请求写法)。两个名字都算根事件。
+  const selfNames = new Set([path.basename(rootPath)]);
+  try {
+    selfNames.add(path.basename(fs.realpathSync.native(rootPath)));
+  } catch {
+    // 根此刻读不到:fs.watch 随后同样失败,或只按根写法判断
+  }
   const watcher = fs.watch(
     rootPath,
     { persistent: false, recursive: RECURSIVE_SUPPORTED },
@@ -613,8 +621,8 @@ export const createFsWatcher: WatcherCreator = (rootPath, onChange, onError) => 
       }
       // 带上变更项名字(rename 的旧名/新名各回调一次),renderer 外部同步只重读命中的 clean tab
       const rel = filename;
-      // filename = 根自身的 basename:可能是根被改名 / 删除 / 恢复(也可能只是根下同名子项,由 stat 区分)
-      if (rel === path.basename(rootPath)) checkRootPresence(rootPath);
+      // filename = 根自身的 basename(根写法或真实路径):可能是根被改名 / 删除 / 恢复(也可能只是根下同名子项,由 stat 区分)
+      if (selfNames.has(rel)) checkRootPresence(rootPath);
       // eventType 一并上抛,合并器据此判定「仅内容变化」(changeOnly,见 FsDirChangedPayload)
       onChange(resolveWatchChangedPath(rootPath, rel), resolveWatchChangedFileName(rel), eventType);
     },
