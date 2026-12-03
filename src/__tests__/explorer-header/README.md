@@ -2,7 +2,7 @@
 
 行为契约:**显示当前 root 的 basename(title 完整路径)。hover 显示新建文件… / 新建文件夹… /
 刷新资源管理器 / 在资源管理器中折叠文件夹 IconButton 条(对应 prop callback 才渲染)。⋯ 溢出菜单(常驻)
-含展开全部 / 最近打开列表 / 切换文件夹 / 关闭文件夹。**
+含全部展开 / 最近打开列表 / 切换文件夹 / 关闭文件夹。**
 
 ## 模块
 
@@ -32,7 +32,10 @@
 - 默认 menuOpen=false
 - 点击 ⋯ → 切换 menuOpen
 - menuOpen=true → role=menu 渲染
-- 「展开全部」disabled=!onExpandAll;点击 → onExpandAll() + 关菜单
+- ⋯ 按钮名称「更多操作…」(en More Actions… / ko 기타 작업…,同大纲 / 设置与 VSCode 视图标题栏溢出按钮);菜单项与同概念其它处同名:
+  「全部展开」= 搜索命令 Expand All、「关闭文件夹」= 主菜单 / 命令 Close Folder、「打开最近的文件夹」分组标题 = 欢迎页 Open Recent
+  (en Title Case;「切换文件夹…」en Switch Folder…)
+- 「全部展开」disabled=!onExpandAll;点击 → onExpandAll() + 关菜单
 - 「切换文件夹…」点击 → fs.selectDirectory + setRoot
 - 「关闭文件夹」点击 → setRoot(null) + 关菜单
 - 文档 pointerdown 在 wrap 外 → 关菜单
@@ -40,7 +43,7 @@
 ### 最近打开
 
 - recentOthers = recentRoots 排除当前 root
-- 空 → 不渲染「打开最近」分组
+- 空 → 不渲染「打开最近的文件夹」分组
 - 菜单项只显示 basename,名称「名称，父路径」(以可见文字开头,WCAG 2.5.3;父路径区分同名目录)
 - 非空 → 列出每条,点击即关菜单(焦点还原),再经 `openRecentRootOrNotify` 用 listDir 校验:可读 → setRoot(path);不可读 → 报错且不切换;
   目录已不存在(`FS_NOT_FOUND` / `WORKSPACE_NOT_FOUND`)→ 不弹 toast,询问「路径“x”不存在。要从最近打开列表中删除它吗?」

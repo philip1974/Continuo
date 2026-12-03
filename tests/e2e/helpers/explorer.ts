@@ -7,9 +7,9 @@ export const EXPLORER_REFRESH = /^(刷新资源管理器|Refresh Explorer|탐색
 export const EXPLORER_COLLAPSE_ALL = /^(在资源管理器中折叠文件夹|Collapse Folders in Explorer|탐색기에서 폴더 축소)$/;
 export const EXPLORER_EMPTY_FOLDER =
   /^(此文件夹为空|This folder is empty|이 폴더는 비어 있습니다)$/;
-export const EXPLORER_EXPAND_ALL = /^(展开全部|Expand all|모두 펼치기)$/;
-export const EXPLORER_CLOSE_FOLDER = /^(关闭文件夹|Close folder|폴더 닫기)$/;
-export const EXPLORER_OPEN_RECENT = /^(打开最近|Open recent|최근 항목 열기)$/;
+export const EXPLORER_EXPAND_ALL = /^(全部展开|Expand All|모두 펼치기)$/;
+export const EXPLORER_CLOSE_FOLDER = /^(关闭文件夹|Close Folder|폴더 닫기)$/;
+export const EXPLORER_OPEN_RECENT = /^(打开最近的文件夹|Open Recent|최근 폴더 열기)$/;
 export const EXPLORER_OPEN_FOLDER = /^(打开文件夹|Open Folder|폴더 열기)$/;
 export const EXPLORER_NO_FOLDER_OPEN = /^(未打开文件夹|No folder open|열린 폴더 없음)$/;
 export const EXPLORER_NO_FOLDER_OPEN_TEXT = /(未打开文件夹|No folder open|열린 폴더 없음)/;
@@ -22,7 +22,7 @@ export const EXPLORER_REVEAL_IN_FINDER = /^(在 Finder 中显示|Reveal in Finde
 export const EXPLORER_COPY_PATH = /^(复制路径|Copy Path|경로 복사)(?:\s+.+)?$/;
 export const EXPLORER_COPY_RELATIVE_PATH =
   /^(复制相对路径|Copy Relative Path|상대 경로 복사)(?:\s+.+)?$/;
-export const EXPLORER_MORE_ACTIONS = /^(更多操作|More actions|추가 작업)$/;
+export const EXPLORER_MORE_ACTIONS = /^(更多操作|More Actions|기타 작업)…$/;
 /** dock 组头「打开视图…」菜单按钮(VSCode workbench.action.openView 同名)。 */
 export const DOCK_OPEN_VIEW = /^(打开视图…|Open View…|뷰 열기…)$/;
 /** 活动栏「资源管理器」按钮的可访问名称(固定;侧栏开 / 关只在 aria-pressed,BDD: src/__tests__/screen-reader-structure/)。 */
@@ -130,9 +130,12 @@ export async function openTreeItem(window: Page, name: string | RegExp): Promise
 
 
 export function explorerMoreActionsButton(window: Page): Locator {
-  return explorerSidebar(window).getByRole('button', {
-    name: EXPLORER_MORE_ACTIONS,
-  });
+  // 大纲分区展开时其标题栏也有同名「更多操作…」(VSCode 每个视图标题栏同名);资源管理器标题栏在前
+  return explorerSidebar(window)
+    .getByRole('button', {
+      name: EXPLORER_MORE_ACTIONS,
+    })
+    .first();
 }
 
 export function dockHeaderMoreActionsButton(window: Page): Locator {

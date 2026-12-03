@@ -10,8 +10,8 @@ import path from 'node:path';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 
-const MORE_ACTIONS = /^(更多操作|More actions|추가 작업)$/;
-const CLOSE_FOLDER = /^(关闭文件夹|Close folder|폴더 닫기)$/;
+const MORE_ACTIONS = /^(更多操作|More Actions|기타 작업)…$/;
+const CLOSE_FOLDER = /^(关闭文件夹|Close Folder|폴더 닫기)$/;
 const NO_FOLDER_OPEN = /^(未打开文件夹|No folder open|열린 폴더 없음)$/;
 const EXPLORER_SIDEBAR = 'aside[data-workbench-part="sidebar"]';
 

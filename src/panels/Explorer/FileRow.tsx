@@ -5,7 +5,7 @@ import { hasFiles } from '@/lib/window-drop'; // 边界(E225):共享早停 hasFi
 import type { ItemInstance, TreeInstance } from '@headless-tree/core';
 import type { FileEntry } from '@/lib/fs/types';
 import { Input } from '@/design';
-import { t } from '@/i18n';
+import { t, useT } from '@/i18n';
 import { FS_NAME_MAX } from '../../../electron/shared/leaf-name';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { focusInlineInput } from '@/lib/menu-focus';
@@ -288,6 +288,8 @@ export const FileRow = memo(function FileRow({
 }: FileRowProps) {
   // posInSet / setSize 不在此解构:它们只作 memo 失效键 —— 行内 item.getProps() 现取 aria-posinset/setsize,
   // 这些 props 变化时本行必重渲,现取值与 props 一致(见 FileRowState)。renamingValue 用于输入时校验。
+  // 订阅界面语言:memo 行的 props 不随语言变,不订阅则 git 状态 / 符号链接的悬浮提示与读屏文字停在旧语言。
+  useT();
   const decoration = useDecoration(data.path, isDir, decorators);
   // VSCode 同款:已剪切的项目灰显,提示「等待粘贴」;copy 不灰
   const isCutMarked = useExplorerClipboardStore(

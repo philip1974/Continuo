@@ -1014,7 +1014,7 @@ export const en = {
   'panels.explorer.btn.new_folder': 'New Folder…',
   'panels.explorer.btn.refresh': 'Refresh Explorer',
   'panels.explorer.btn.collapse_all': 'Collapse Folders in Explorer',
-  'panels.explorer.btn.more_actions': 'More actions',
+  'panels.explorer.btn.more_actions': 'More Actions…',
   'panels.explorer.placeholder.new_folder': 'New folder name…',
   'panels.explorer.placeholder.new_file': 'New file name…',
   'panels.explorer.confirm.confirm': 'Confirm',
@@ -1030,13 +1030,13 @@ export const en = {
   'panels.explorer.recent_missing.detail': 'Do you want to remove it from the Recently Opened list?',
   'panels.explorer.recent_missing.remove': 'Remove',
   'panels.explorer.drop.upload_to': 'Drop to upload to {target}',
-  'panels.explorer.menu.expand_all': 'Expand all',
-  'panels.explorer.menu.open_recent': 'Open recent',
+  'panels.explorer.menu.expand_all': 'Expand All',
+  'panels.explorer.menu.open_recent': 'Open Recent',
   // a11y(A78):recent dir menu item shows basename only; aria-label carries full path to distinguish same-named dirs.
   // 最近目录项名称:以可见名称开头再接父路径(WCAG 2.5.3;VSCode 最近列表「名称, 路径」)
   'panels.explorer.menu.open_recent_item_aria': '{name}, {parent}',
-  'panels.explorer.menu.switch_folder': 'Switch folder…',
-  'panels.explorer.menu.close_folder': 'Close folder',
+  'panels.explorer.menu.switch_folder': 'Switch Folder…',
+  'panels.explorer.menu.close_folder': 'Close Folder',
   'panels.explorer.create.in_label': 'in: {dir}',
 
   // panels.terminal.* aria + dynamic (4)

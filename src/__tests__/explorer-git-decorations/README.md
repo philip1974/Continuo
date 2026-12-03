@@ -86,6 +86,8 @@
 - 文件夹:只着色,无字母、无文案;忽略项:只置灰,无文案
 - `explorer.decorations.colors=false` → 名称不着色(字母仍在);`explorer.decorations.badges=false` → 无字母(颜色仍在)
 - 插件装饰的 textColor 仍覆盖名称颜色(内联 style)
+- 切换界面语言后,已显示的行(memo、props 不变)的 git 状态 / 符号链接悬浮提示与读屏文字随之换成新语言(行订阅语言;
+  e2e `tests/e2e/explorer-row-locale-switch.spec.ts`:ko → en 后行 title 为英文)
 
 ### 点文件默认可见(`hidden-files-default.spec.ts`)
 

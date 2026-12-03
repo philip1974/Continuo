@@ -991,7 +991,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.explorer.btn.new_folder': '새 폴더…',
   'panels.explorer.btn.refresh': '탐색기 새로 고침',
   'panels.explorer.btn.collapse_all': '탐색기에서 폴더 축소',
-  'panels.explorer.btn.more_actions': '추가 작업',
+  'panels.explorer.btn.more_actions': '기타 작업…',
   'panels.explorer.placeholder.new_folder': '새 폴더 이름…',
   'panels.explorer.placeholder.new_file': '새 파일 이름…',
   'panels.explorer.confirm.confirm': '확인',
@@ -1008,7 +1008,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.explorer.recent_missing.remove': '제거',
   'panels.explorer.drop.upload_to': '여기에 드롭하여 {target}에 업로드',
   'panels.explorer.menu.expand_all': '모두 펼치기',
-  'panels.explorer.menu.open_recent': '최근 항목 열기',
+  'panels.explorer.menu.open_recent': '최근 폴더 열기',
   // 最近目录项名称:以可见名称开头再接父路径(WCAG 2.5.3;VSCode 最近列表「名称, 路径」)
   'panels.explorer.menu.open_recent_item_aria': '{name}, {parent}',
   'panels.explorer.menu.switch_folder': '폴더 전환…',

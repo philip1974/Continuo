@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import type { ItemInstance } from '@headless-tree/core';
 import type { FileEntry } from '../../lib/fs/types';
 import type { GitStatusKind } from '../../../electron/shared/git-status';
@@ -18,11 +18,12 @@ vi.mock('../../plugins/settings/values-store', async () => ({
 
 import { FileRow, readFileRowState } from '../../panels/Explorer/FileRow';
 import { coApp } from '../../plugins/co-app';
-import { t } from '../../i18n';
+import { notifyLocaleChange, setLocale, t } from '../../i18n';
 
-function mockItem(p: string, isDir: boolean): ItemInstance<FileEntry> {
+function mockItem(p: string, isDir: boolean, isSymlink = false): ItemInstance<FileEntry> {
+  const data = { path: p, name: path.basename(p), isDirectory: isDir, ...(isSymlink ? { isSymlink } : {}) } as FileEntry;
   return {
-    getItemData: () => ({ path: p, name: path.basename(p), isDirectory: isDir }) as FileEntry,
+    getItemData: () => data,
     isFolder: () => isDir,
     isSelected: () => false,
     isFocused: () => false,
@@ -105,6 +106,51 @@ describe('文件夹', () => {
     expect(nameEl(container).className).toContain('text-git-modified');
     expect(getByRole('treeitem').textContent).not.toContain(t('panels.explorer.git.modified'));
     expect(getByRole('treeitem').textContent).not.toContain('M');
+  });
+});
+
+describe('切换界面语言', () => {
+  afterEach(() => {
+    act(() => {
+      setLocale('en');
+      notifyLocaleChange();
+    });
+  });
+
+  it('已渲染的行(memo、props 不变)的悬浮提示与读屏文字随语言更新', () => {
+    act(() => {
+      setLocale('ko');
+      notifyLocaleChange();
+    });
+    const item = mockItem('/w/a.ts', false, true);
+    const { getByRole } = render(
+      <FileRow
+        item={item}
+        {...readFileRowState(item, { getRenamingValue: () => '' })}
+        start={0}
+        getSelectedPaths={() => new Set()}
+        rootPath="/w"
+        contextActions={{} as never}
+        decorators={[]}
+        hasClipboard={false}
+        pluginMenuItems={[]}
+        indent={16}
+        gitKind="modified"
+        gitColor
+        gitLetter="M"
+      />,
+    );
+    const row = getByRole('treeitem');
+    expect(row.getAttribute('title')).toBe('/w/a.ts · 심볼릭 링크 · 수정됨');
+    act(() => {
+      setLocale('en');
+      notifyLocaleChange();
+    });
+    expect(row.getAttribute('title')).toBe('/w/a.ts · Symbolic link · Modified');
+    expect(row.textContent).toContain(', Modified');
+    expect(row.textContent).toContain('Symbolic link');
+    expect(row.textContent).not.toContain('수정됨');
+    expect(row.textContent).not.toContain('심볼릭 링크');
   });
 });
 
