@@ -202,6 +202,8 @@ export const en = {
   'errors.DEBUG_SESSION_NOT_FOUND': 'Debug session not found',
   'errors.DEBUG_WAIT_TIMEOUT': 'Timed out waiting for debug stop',
   'errors.EEXIST': 'File already exists',
+  'errors.EXTERNAL_LINK_BLOCKED': 'For security reasons, this link was not opened',
+  'errors.EXTERNAL_LINK_TOO_LONG': 'This link was not opened because it is longer than 2048 characters',
   'errors.GIT_FAILED': 'Git command failed',
   'errors.GIT_SPAWN_FAILED': 'Failed to start git',
   'errors.GIT_TIMEOUT':

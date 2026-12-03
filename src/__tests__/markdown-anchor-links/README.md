@@ -9,7 +9,8 @@
    (CodeMirror)Cmd/Ctrl+click 链接 —— `[文字](地址)`、`![alt](地址)`、`<地址>`;引用式链接等无地址的不处理。地址去掉尖括号与反斜杠转义
    (`./a\(b.md` → `./a(b.md`、`<./a\<b\>.md>` → `./a<b>.md`,与编辑 / 预览模式同一目标;lezer 认不出带转义尖括号的链接时按所在行的
    `[…](<…>)` 文字兜底,代码里的不算;`[` 前有奇数个反斜杠的是转义的方括号,不算链接)。源码模式命中链接时
-   不再把这次 Cmd/Ctrl+click 当成「添加光标」。
+   不再把这次 Cmd/Ctrl+click 当成「添加光标」。源码模式的修饰键按平台区分(VSCode clickLinkGesture,与终端链接共用
+   `src/lib/link-activation.ts`):mac 只认 ⌘(Ctrl+单击是右键,不打开链接),其它平台只认 Ctrl。
 2. **片段解析**(`resolveLink`):`#片段` = 当前文档 + 片段;`path#片段` = 该文件 + 片段;空片段 `#` 同无片段。
 3. **定位**:打开(同一文档不重新打开;跨文件打开失败照常提示)后按标签内容找片段:
    - **Markdown 文件先找标题**:按文档顺序给全部标题(ATX / setext,含引用 / 列表项里的;代码块、文首 YAML frontmatter 里的
@@ -46,6 +47,7 @@
 ## 规范
 
 - `slug-and-fragment.spec.ts`:slug 规则、重复后缀、源码标题收集、片段解析、源码模式链接地址提取
+- `source-link-modifier.spec.ts`:源码模式链接激活修饰键(mac ⌘ / 其它 Ctrl)
 - `heading-ids.spec.ts`:真实 Crepe 渲染出的标题 id = 源码解析出的 slug(中文 / 重复 / emoji / 标点 / 行内标记),改名后重算;
   自带同步插件已摘除、正文打字不重算、标题里打字停手后只派发一次且不进撤销历史
 - `follow-anchor-link.spec.ts`:同文档 / 跨文件 / 中文 / 重复 / 行号 / 找不到;源码与编辑 / 预览模式定位;后退回原位

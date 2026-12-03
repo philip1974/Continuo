@@ -108,8 +108,39 @@ test('配置受信任的域 → 信任域名及其所有子域:写入 trusted-do
   await expect(row.getByText('https://github.com/philip1974/Continuo')).toBeVisible();
 });
 
-test('终端 OSC 8 超链接:悬停显示真实地址,普通单击不打开,⌘ / Ctrl+单击经确认后打开', async ({ electronApp, window }) => {
+// 非默认端口:「信任 <域名:端口> 及其所有子域」写入带端口的模式(VSCode 按 authority),本次打开、同端口其它子域不再询问。
+test('配置受信任的域 → 信任带非默认端口的域名及其所有子域:本次打开,之后同端口子域不再询问', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+  userDataDir,
+}) => {
+  await stubShell(electronApp, [2, 1]);
+  await openPreview(window, workspaceRoot, 'port.md', '[a](https://docs.port.example:8443/a)\n\n[b](https://www.port.example:8443/b)\n');
+  const links = window.locator('main .milkdown a');
+  await links.nth(0).click();
+  await expect.poll(async () => (await probe(electronApp)).opened).toEqual(['https://docs.port.example:8443/a']);
+  expect((await probe(electronApp)).boxes[1]!.buttons[1]).toContain('port.example:8443');
+  expect(JSON.parse(readFileSync(path.join(userDataDir, 'trusted-domains.json'), 'utf8')).domains).toEqual(['*.port.example:8443']);
+  await links.nth(1).click();
+  await expect.poll(async () => (await probe(electronApp)).opened).toHaveLength(2);
+  expect((await probe(electronApp)).boxes).toHaveLength(2);
+});
+
+const BLOCKED_TOAST = /(出于安全原因未打开此链接|this link was not opened|링크를 열지 않았습니다)/;
+const TOO_LONG_TOAST = /(2048)/;
+
+test('Markdown 预览:超过 2048 字符的链接点了给出「链接过长」提示,不打开', async ({ electronApp, window, workspaceRoot }) => {
   await stubShell(electronApp, []);
+  await openPreview(window, workspaceRoot, 'long.md', `[long](https://long.example/${'a'.repeat(2100)})\n`);
+  await window.locator('main .milkdown a').first().click();
+  await expect(window.locator('.toast[data-level="warning"]', { hasText: TOO_LONG_TOAST })).toBeVisible({ timeout: 10_000 });
+  expect((await probe(electronApp)).opened).toEqual([]);
+  expect((await probe(electronApp)).boxes).toEqual([]);
+});
+
+/** 新建终端并输出一个 OSC 8 链接(显示文字 OSCLINKTEXT),返回链接文字所在的屏幕坐标。 */
+async function printOscLink(window: Page, uri: string): Promise<{ x: number; y: number }> {
   await waitForTestHooks(window);
   expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
   await expect(window.getByRole('tab', { name: TERMINAL_PANEL_TAB })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
@@ -118,7 +149,6 @@ test('终端 OSC 8 超链接:悬停显示真实地址,普通单击不打开,⌘ 
   await input.focus();
   const text = () => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '');
   await expect.poll(text, { timeout: 15_000 }).not.toBe('');
-  const uri = 'https://osc.example/real';
   await window.keyboard.type(`clear; printf '\\033]8;;${uri}\\033\\\\OSCLINKTEXT\\033]8;;\\033\\\\\\n'`);
   await window.keyboard.press('Enter');
   await expect.poll(async () => (await text()).split('\n').some((l) => l === 'OSCLINKTEXT'), { timeout: 10_000 }).toBe(true);
@@ -134,17 +164,41 @@ test('终端 OSC 8 超链接:悬停显示真实地址,普通单击不打开,⌘ 
   await window.mouse.move(at.x, at.y + 1);
   await window.mouse.move(at.x, at.y);
   await expect(host).toHaveAttribute('title', new RegExp(`^${uri.replace(/[.]/g, '\\.')}\\n`), { timeout: 5_000 });
+  return at;
+}
+
+async function modClick(window: Page, at: { x: number; y: number }): Promise<void> {
+  await window.keyboard.down(MOD);
+  await window.mouse.click(at.x, at.y);
+  await window.keyboard.up(MOD);
+}
+
+test('终端 OSC 8 超链接:悬停显示真实地址,普通单击不打开,⌘ / Ctrl+单击经确认后打开', async ({ electronApp, window }) => {
+  await stubShell(electronApp, []);
+  const uri = 'https://osc.example/real';
+  const at = await printOscLink(window, uri);
 
   await window.mouse.click(at.x, at.y);
   await window.waitForTimeout(300);
   expect((await probe(electronApp)).boxes).toEqual([]);
 
   await setResponses(electronApp, [0]);
-  await window.keyboard.down(MOD);
-  await window.mouse.click(at.x, at.y);
-  await window.keyboard.up(MOD);
+  await modClick(window, at);
   await expect.poll(async () => (await probe(electronApp)).opened).toEqual([uri]);
   expect((await probe(electronApp)).boxes.map((b) => b.detail)).toEqual([uri]);
+});
+
+// scheme 不允许:与 Markdown 同一本地化提示(warn),不是 main 的内部英文报错;不弹确认框、不打开。
+test('终端 OSC 8 ftp 链接 ⌘ / Ctrl+单击:提示「出于安全原因未打开此链接:ftp」,不打开', async ({ electronApp, window }) => {
+  await stubShell(electronApp, []);
+  const at = await printOscLink(window, 'ftp://osc.example/file');
+  await modClick(window, at);
+  await expect(window.locator('.toast[data-level="warning"]', { hasText: BLOCKED_TOAST }).filter({ hasText: 'ftp' })).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(window.locator('.toast', { hasText: /scheme not allowed|shell\.openExternal/ })).toHaveCount(0);
+  expect((await probe(electronApp)).opened).toEqual([]);
+  expect((await probe(electronApp)).boxes).toEqual([]);
 });
 
 test('资源管理器与 tab:文件名里的 RLO 可见化', async ({ window, workspaceRoot }) => {

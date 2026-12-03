@@ -9,6 +9,7 @@ import { syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import type { EditorState, Extension } from '@codemirror/state';
 import { unescapeDestination } from './markdown-document-links';
+import { isLinkActivationModifier } from '@/lib/link-activation';
 
 /** pos 处的 Markdown 链接地址;不在链接上 → null。 */
 export function markdownLinkHrefAt(state: EditorState, pos: number): string | null {
@@ -72,11 +73,11 @@ function unwrap(url: string, destination: boolean): string | null {
   return s === '' ? null : s;
 }
 
-/** Cmd/Ctrl+click 链接 → onLink(href)。getOnLink 每次取最新回调(未给 → 不处理)。 */
+/** 修饰键单击链接(mac ⌘ / 其它 Ctrl)→ onLink(href)。getOnLink 每次取最新回调(未给 → 不处理)。 */
 export function markdownLinkClickExtension(getOnLink: () => ((href: string) => void) | undefined): Extension {
   return EditorView.domEventHandlers({
     mousedown: (e, view) => {
-      if (e.button !== 0 || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return false;
+      if (e.button !== 0 || !isLinkActivationModifier(e) || e.altKey || e.shiftKey) return false;
       const onLink = getOnLink();
       if (!onLink) return false;
       const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });

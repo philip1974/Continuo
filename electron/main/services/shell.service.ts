@@ -388,8 +388,10 @@ export async function openExternalUrl(
 ): Promise<void> {
   const url = input.url;
   if (!(await openExternalIfAllowed(url, win))) {
-    throw new Error(
-      `[shell.openExternal] scheme not allowed: ${url.slice(0, 32)}...`,
-    );
+    // 带稳定 code:renderer 按 code 给本地化提示(scheme 不允许 / 过长分开),不显示这里的内部英文
+    if (url.length > MAX_EXTERNAL_URL_LEN) {
+      throw codedError(ERROR_CODES.EXTERNAL_LINK_TOO_LONG, `[shell.openExternal] url too long: ${url.length}`);
+    }
+    throw codedError(ERROR_CODES.EXTERNAL_LINK_BLOCKED, `[shell.openExternal] scheme not allowed: ${url.slice(0, 32)}...`);
   }
 }

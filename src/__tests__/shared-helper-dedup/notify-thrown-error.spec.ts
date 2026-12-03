@@ -87,11 +87,18 @@ describe('notifyIfFailed', () => {
   });
 });
 
-describe('接线守卫:打开链接的结果反馈都走 notifyIfFailed', () => {
+// 打开外链统一经 external-link-open 的 openExternalLink(拒绝原因按 code 给本地化 warn,其余走 notifyFailure / notifyThrownError)。
+describe('接线守卫:打开链接的结果反馈都走共用出口', () => {
   it.each(['panels/Editor/EditorPanel.tsx', 'panels/Terminal/useTerminal.ts'])('%s', (rel) => {
     const src = readFileSync(path.join(SRC_ROOT, rel), 'utf-8');
-    expect(src).toContain('notifyIfFailed(');
+    expect(src).toContain('openExternalLink(');
+    expect(src).not.toContain('coApi.shell.openExternal(');
     expect(src).not.toMatch(/\.then\(\(r\) => \{\s*if \(!r\.ok\) \{\s*notifyFailure\(r\);/);
+  });
+  it('external-link-open.ts:其它失败走 notifyFailure,reject 走 notifyThrownError', () => {
+    const src = readFileSync(path.join(SRC_ROOT, 'panels/Editor/external-link-open.ts'), 'utf-8');
+    expect(src).toContain('notifyFailure(r)');
+    expect(src).toContain('.catch(notifyThrownError)');
   });
 });
 

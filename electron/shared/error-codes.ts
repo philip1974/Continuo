@@ -20,6 +20,9 @@ const MAIN_ERROR_CODES = {
   DEBUG_SESSION_NOT_FOUND: 'DEBUG_SESSION_NOT_FOUND',
   DEBUG_WAIT_TIMEOUT: 'DEBUG_WAIT_TIMEOUT',
   EEXIST: 'EEXIST',
+  // 外链出口(shell.openExternal)拒绝:scheme 不在白名单 / 含控制字符;超过 MAX_EXTERNAL_URL_LEN。
+  EXTERNAL_LINK_BLOCKED: 'EXTERNAL_LINK_BLOCKED',
+  EXTERNAL_LINK_TOO_LONG: 'EXTERNAL_LINK_TOO_LONG',
   GIT_FAILED: 'GIT_FAILED',
   GIT_SPAWN_FAILED: 'GIT_SPAWN_FAILED',
   // 插件安装 git clone 超时(常见原因:全局 insteadOf 改写成 ssh 后等待 host key 确认 / 私钥口令)。

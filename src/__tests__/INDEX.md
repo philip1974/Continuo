@@ -1638,6 +1638,7 @@
 - [`follow-anchor-link.spec.ts`](./markdown-anchor-links/follow-anchor-link.spec.ts)
 - [`heading-ids.spec.ts`](./markdown-anchor-links/heading-ids.spec.ts)
 - [`slug-and-fragment.spec.ts`](./markdown-anchor-links/slug-and-fragment.spec.ts)
+- [`source-link-modifier.spec.ts`](./markdown-anchor-links/source-link-modifier.spec.ts)
 
 ## [markdown-editor-style](./markdown-editor-style/README.md)
 
@@ -2764,6 +2765,7 @@
 
 ## [terminal-url-click](./terminal-url-click/README.md)
 
+- [`terminal-link-blocked-feedback.spec.ts`](./terminal-url-click/terminal-link-blocked-feedback.spec.ts)
 - [`terminal-osc8-link.spec.ts`](./terminal-url-click/terminal-osc8-link.spec.ts)
 - [`terminal-url-click.spec.ts`](./terminal-url-click/terminal-url-click.spec.ts)
 

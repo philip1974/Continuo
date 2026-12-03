@@ -188,6 +188,8 @@ export const zh: Record<TranslationKey, string> = {
   'errors.DEBUG_SESSION_NOT_FOUND': '找不到调试会话',
   'errors.DEBUG_WAIT_TIMEOUT': '等待调试暂停超时',
   'errors.EEXIST': '文件已存在',
+  'errors.EXTERNAL_LINK_BLOCKED': '出于安全原因未打开此链接',
+  'errors.EXTERNAL_LINK_TOO_LONG': '链接超过 2048 个字符，未打开',
   'errors.GIT_FAILED': 'Git 命令失败',
   'errors.GIT_SPAWN_FAILED': '无法启动 git',
   'errors.GIT_TIMEOUT': 'Git 命令超时。若 git 配置将 https 改写为 ssh，请确认 ssh 主机密钥已信任且无需交互口令',

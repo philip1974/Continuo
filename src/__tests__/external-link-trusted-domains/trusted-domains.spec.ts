@@ -84,6 +84,22 @@ describe('trustChoicesFor(「配置受信任的域」的选项)', () => {
     ]);
   });
 
+  // VSCode configureOpenerTrustedDomainsHandler 按 authority(含端口)取末两级:`*.example.com:8443`。此前丢端口 → 模式只匹配默认端口,
+  // 选了「信任 … 及其所有子域」链接仍打不开、下次还问。
+  it('非默认端口:子域模式与标签带端口;选它后这条链接受信', () => {
+    expect(trustChoicesFor('https://docs.example.com:8443/a')[1]).toEqual({
+      pattern: '*.example.com:8443',
+      label: 'example.com:8443',
+      kind: 'subdomains',
+    });
+    for (const url of ['https://docs.example.com:8443/a', 'http://example.com:8080/', 'https://a.b.example.org:9443/x?y']) {
+      const sub = trustChoicesFor(url).find((c) => c.kind === 'subdomains')!;
+      expect(isUrlTrusted(url, [sub.pattern])).toBe(true);
+    }
+    // 默认端口照旧不带端口
+    expect(trustChoicesFor('https://docs.example.com:443/a')[1]!.pattern).toBe('*.example.com');
+  });
+
   it('IPv4 带端口:信任源 / 该地址所有端口 / 信任所有', () => {
     expect(trustChoicesFor('http://10.0.0.1:8080/x').map((c) => c.pattern)).toEqual([
       'http://10.0.0.1:8080',

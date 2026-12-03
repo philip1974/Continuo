@@ -118,6 +118,11 @@ export function blockedLinkScheme(href: string): string | null {
   return scheme.length > BLOCKED_SCHEME_MAX ? `${scheme.slice(0, BLOCKED_SCHEME_MAX)}…` : scheme;
 }
 
+/** 白名单 scheme(http / https / mailto)但超过外链长度上限、因此不打开的链接(resolveLink → null 的另一类,给「链接过长」提示)。 */
+export function isOverlongExternalLink(href: string): boolean {
+  return href.length > MAX_EXTERNAL_LINK_LEN && !isAbsolutePath(href) && hasAnyScheme(href) && startsWithAllowedExternalScheme(href);
+}
+
 /**
  * 跨平台 normalize:去 `.` 段、弹 `..` 段。同时支持 `/` 与 `\` 分隔符,并保留路径根:
  *   - POSIX `/...`、Windows 盘符 `C:\`/`C:/`、UNC `\\server`。

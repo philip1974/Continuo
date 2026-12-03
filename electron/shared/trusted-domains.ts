@@ -104,7 +104,7 @@ export interface TrustChoice {
 
 /**
  * 「配置受信任的域」可选项(VSCode configureOpenerTrustedDomainsHandler):信任 <scheme://host[:port]>;
- * 域名 → 信任 <末两级域名> 及其所有子域(`*.example.com`);IPv4 带端口 → 该地址的所有端口;最后是信任所有域。
+ * 域名 → 信任 <末两级域名[:port]> 及其所有子域(`*.example.com`,非默认端口带端口 `*.example.com:8443`);IPv4 带端口 → 该地址的所有端口;最后是信任所有域。
  */
 export function trustChoicesFor(url: string): TrustChoice[] {
   const u = parseHttpUrl(url);
@@ -115,7 +115,8 @@ export function trustChoicesFor(url: string): TrustChoice[] {
   if (isIPv4) {
     if (u.port !== '') out.push({ pattern: `${u.protocol}//${u.hostname}:*`, label: u.hostname, kind: 'all-ports' });
   } else if (!u.hostname.startsWith('[')) {
-    const end = u.hostname.split('.').slice(-2).join('.');
+    // 按 authority(含非默认端口)取末两级,同 VSCode:`https://a.example.com:8443` → `*.example.com:8443`(无端口的模式只匹配默认端口)
+    const end = u.host.split('.').slice(-2).join('.');
     out.push({ pattern: `*.${end}`, label: end, kind: 'subdomains' });
   }
   out.push({ pattern: TRUST_ALL_DOMAINS, label: TRUST_ALL_DOMAINS, kind: 'all' });

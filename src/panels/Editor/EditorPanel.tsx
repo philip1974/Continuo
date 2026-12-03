@@ -71,18 +71,18 @@ import { editorFileDeps, saveAsDeps } from './editor-file-deps';
 import { useAutoSave } from './useAutoSave';
 import { resolveAutoSave, savesOnClose, useAutoSaveSettings } from './auto-save-config';
 import { NO_ACTIVE_TAB, useEditorFile } from './useEditorFile';
-import { blockedLinkScheme, resolveLink } from './link-resolve';
+import { blockedLinkScheme, isOverlongExternalLink, resolveLink } from './link-resolve';
+import { notifyBlockedLinkScheme, notifyLinkTooLong, openExternalLink } from './external-link-open';
 import { followMarkdownFileLink, linkRootFolder } from './markdown-link-follow';
 import { startDebugDecorationSync } from './decorations/debug-decoration-sync';
-import { coApi } from '@/lib/co-api';
 import type { EditorTab } from '@/stores/editor.store';
-import { notifyFailure, notifyIfFailed, notifyThrownError } from '@/notifications/notify-thrown-error';
+import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { ERROR_CODES } from '../../../electron/shared/error-codes';
 import { notifySaveFailed } from '@/notifications/notify-open-failed';
 import { openOsDroppedFiles } from './os-file-drop';
 import { dockTakesContentDrop, isExplorerShiftDropInGroup, openExplorerShiftDrop } from '@/shell/dock/explorer-editor-drop';
 import { isOsFileDrop } from './editor-media-drop';
-import { notify, type NotifyAction } from '@/notifications/notify';
+import type { NotifyAction } from '@/notifications/notify';
 import { isModalOpenFor, winningCommandFor, withDefaultCommands } from '@/plugins/command-palette/useCommandHotkeys';
 import { coApp } from '@/plugins/co-app';
 import { editorCommandSpecs, focusActiveEditorGroup, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID } from './editor-commands';
@@ -371,9 +371,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
         // 不安全 / 未知 scheme(javascript: / file: / 自定义协议 …):说明为什么没反应(VSCode 对不允许的 scheme 同样给出提示);
         // 同一 scheme 只留一条。
         const scheme = blockedLinkScheme(href);
-        if (scheme !== null) {
-          notify.warn(translate('panels.editor.link.blocked_scheme', { scheme }), { replaceKey: `editor.link-blocked:${scheme}` });
-        }
+        if (scheme !== null) notifyBlockedLinkScheme(scheme);
+        else if (isOverlongExternalLink(href)) notifyLinkTooLong();
         return;
       }
       if (target.kind === 'file') {
@@ -383,7 +382,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       } else {
         // a11y(A117,A50/A116 同族):外链打开须检查 IpcResult.ok + catch reject,否则 URL 被
         // 白名单拒绝或系统打开失败时无 toast/live 反馈,用户只感知链接「没反应」。
-        notifyIfFailed(coApi.shell.openExternal(target.url));
+        openExternalLink(target.url);
       }
     },
     [activeTab?.filePath, openFileByPath],

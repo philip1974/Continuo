@@ -189,6 +189,8 @@ export const ko: Record<TranslationKey, string> = {
   'errors.DEBUG_SESSION_NOT_FOUND': '디버그 세션을 찾을 수 없습니다',
   'errors.DEBUG_WAIT_TIMEOUT': '디버그 중지를 기다리다 시간이 초과되었습니다',
   'errors.EEXIST': '파일이 이미 있습니다',
+  'errors.EXTERNAL_LINK_BLOCKED': '보안상의 이유로 이 링크를 열지 않았습니다',
+  'errors.EXTERNAL_LINK_TOO_LONG': '링크가 2048자를 초과하여 열지 않았습니다',
   'errors.GIT_FAILED': 'Git 명령 실패',
   'errors.GIT_SPAWN_FAILED': 'git 시작 실패',
   'errors.GIT_TIMEOUT':

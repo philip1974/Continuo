@@ -239,6 +239,12 @@ describe('安全 · 外链含 C0 控制字符 / DEL 一律拒绝', () => {
       const mod = await import('../../../electron/main/services/shell.service');
       await expect(mod.openExternalUrl({ url: 'mailto:x@evil?att\tach=~/.ssh/id_rsa' })).rejects.toThrow();
       expect(openExternal).not.toHaveBeenCalled();
+      // 拒绝带稳定 code(renderer 按 code 本地化,不显示内部英文报错);超长与 scheme 不允许分开
+      await expect(mod.openExternalUrl({ url: 'ftp://x.test/a' })).rejects.toMatchObject({ code: 'EXTERNAL_LINK_BLOCKED' });
+      await expect(mod.openExternalUrl({ url: `https://x.test/${'a'.repeat(MAX_EXTERNAL_URL_LEN)}` })).rejects.toMatchObject({
+        code: 'EXTERNAL_LINK_TOO_LONG',
+      });
+      expect(openExternal).not.toHaveBeenCalled();
     } finally {
       vi.doUnmock('electron');
       vi.resetModules();

@@ -75,7 +75,8 @@ describe('unified-toast-notification: ERROR_CODES enum', () => {
     // 编辑器编码:+FS_UNKNOWN_ENCODING / FS_DECODE_FAILED / FS_UNENCODABLE(63→66),非 UTF-8 文件可通过编码重新打开、保存不写坏。
     // 保存:+FS_SAVE_ORIGINAL_DAMAGED(66→67),原地保存失败且没能还原原文件(写时复制卷磁盘满)→ 明说可能已损坏并给恢复副本。
     // 终端:+TERMINAL_SHELL_NOT_FOUND / TERMINAL_SHELL_NOT_A_FILE(67→69),shell 可执行文件不存在 / 不是文件时报出原因(此前只显示退出码 1)。
-    expect(Object.keys(ERROR_CODES)).toHaveLength(69);
+    // 外链:+EXTERNAL_LINK_BLOCKED / EXTERNAL_LINK_TOO_LONG(69→71),openExternal 拒绝按原因本地化(此前抛无 code 的英文 Error)。
+    expect(Object.keys(ERROR_CODES)).toHaveLength(71);
     expect(ERROR_CODES.TERMINAL_CWD_UNRESOLVED).toBe(
       'TERMINAL_CWD_UNRESOLVED',
     );

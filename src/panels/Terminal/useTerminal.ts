@@ -7,6 +7,7 @@
 //   切主题时不重建 term,只改 term.options.theme(避免丢历史输出)。
 
 import { visibleUntrustedText } from '@/lib/untrusted-text';
+import { isLinkActivationModifier } from '@/lib/link-activation';
 import { MAX_EXTERNAL_URL_LEN } from '../../../electron/shared/url-limits';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
@@ -77,7 +78,8 @@ import {
   type TerminalSearchResult,
   type TerminalSearchState,
 } from './terminal-search-state';
-import { notifyFailure, notifyIfFailed, notifyThrownError } from '@/notifications/notify-thrown-error';
+import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
+import { openExternalLink } from '@/panels/Editor/external-link-open';
 import { errorCodeOf } from '../../../electron/shared/error-message';
 import { debounce, type DebouncedFn } from '@/lib/debounce';
 import { t } from '@/i18n';
@@ -451,7 +453,7 @@ export function terminalWindowsPtyOptions(
 
 /** 终端链接需修饰键单击才打开(VSCode):mac ⌘+单击,其它 Ctrl+单击。避免选文本 / 点击定位时误开浏览器。 */
 export function isTerminalLinkActivation(event: MouseEvent, platform: Platform = detectPlatform()): boolean {
-  return platform === 'mac' ? event.metaKey : event.ctrlKey;
+  return isLinkActivationModifier(event, platform);
 }
 
 /** 悬停链接时的提示(VSCode「Follow link (cmd + click)」)。 */
@@ -660,7 +662,8 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
         allowNonHttpProtocols: true,
         activate: (event, uri) => {
           if (!isTerminalLinkActivation(event)) return;
-          notifyIfFailed(coApi.shell.openExternal(uri));
+          // 不允许的 scheme / 过长:与 Markdown 同一本地化提示(external-link-open)
+          openExternalLink(uri);
         },
         hover: (_event, uri) => {
           container.title = terminalOscLinkHoverHint(uri);
@@ -677,8 +680,8 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
         (event, url) => {
           if (!isTerminalLinkActivation(event)) return;
           // a11y(A118,A117 同族):外链打开须检查 IpcResult.ok + catch reject,否则 URL 被拒绝
-          // 或系统打开失败时无 toast/live 反馈,用户只感知链接「无响应」。与 EditorPanel 同步。
-          notifyIfFailed(coApi.shell.openExternal(url));
+          // 或系统打开失败时无 toast/live 反馈,用户只感知链接「无响应」。与 EditorPanel 同一出口(external-link-open)。
+          openExternalLink(url);
         },
         {
           // 悬停提示用容器 title(原生 tooltip,不另建浮层)。

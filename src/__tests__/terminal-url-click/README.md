@@ -17,5 +17,9 @@ pattern,见 `src/panels/Editor/EditorPanel.tsx` 的 markdown 链接处理)。spe
 
 - 普通单击不打开,也不再弹 xterm 默认的英文原生 confirm(此前确定后也打不开);⌘ / Ctrl+单击走同一外链出口
   `coApi.shell.openExternal`(scheme 白名单 + 受信域名确认,见 `external-link-trusted-domains/`)
-- 非 http(s) scheme 也交给出口判定(`allowNonHttpProtocols`):不允许的由出口拒绝并给失败提示,不被 xterm 静默吞掉
+- 非 http(s) scheme 也交给出口判定(`allowNonHttpProtocols`):不允许的由出口拒绝(code `EXTERNAL_LINK_BLOCKED`)并给与 Markdown
+  同一本地化提示「出于安全原因未打开此链接：<scheme>」(warn,按 scheme 去重),不被 xterm 静默吞掉,也不显示 main 的内部英文报错
+- 超过 2048 字符的链接(OSC 8 与识别出的 URL)→ warn「链接超过 2048 个字符，未打开」,不发 IPC
+  (`terminal-link-blocked-feedback.spec.ts`,不 mock 本地化;出口与提示见 `src/panels/Editor/external-link-open.ts`)
+- e2e `tests/e2e/external-link-confirm.spec.ts`:OSC 8 `ftp:` 链接 ⌘ / Ctrl+单击显示本地化提示,不打开、不弹确认框
 - 悬停:容器 title = 真实地址(不可见 / 双向控制字符可见化)+ 换行 +「⌘+单击打开链接」(VSCode:`[uri](uri) (cmd + click)`);离开清除

@@ -171,6 +171,23 @@ describe('a11y(A117) — Markdown 外链打开失败须有反馈', () => {
     ]);
   });
 
+  // 超过 2048 字符的 http(s) / mailto 链接此前点了毫无反应(resolveLink 返回 null、又不是 scheme 问题)→ 「链接过长」提示,不调 openExternal。
+  it('超长外链 → notify.warn「链接过长」(按界面语言),不调 openExternal', async () => {
+    render(<EditorPanel />);
+    await flushLazyEditors();
+    act(() => {
+      h.onLinkClick.current!(`https://x.test/${'a'.repeat(2048)}`);
+      h.onLinkClick.current!(`mailto:a@b.test?body=${'a'.repeat(20000)}`);
+    });
+    expect(openExternalMock).not.toHaveBeenCalled();
+    const text = t('errors.EXTERNAL_LINK_TOO_LONG');
+    expect(text).not.toContain('EXTERNAL_LINK');
+    expect(h.notifyWarn.mock.calls.map((c) => [c[0], c[1]?.replaceKey])).toEqual([
+      [text, 'editor.link-too-long'],
+      [text, 'editor.link-too-long'],
+    ]);
+  });
+
   it('空链接 / 无法解析的相对路径等不是 scheme 问题 → 不提示', async () => {
     render(<EditorPanel />);
     await flushLazyEditors();

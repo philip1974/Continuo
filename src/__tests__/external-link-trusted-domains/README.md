@@ -11,7 +11,7 @@
 | `electron/shared/trusted-domains.ts` | 匹配规则 `isUrlTrusted`、「配置受信任的域」选项 `trustChoicesFor`、默认受信、列表规整(main / renderer 共用) |
 | `electron/main/services/trusted-domains.service.ts` | 用户受信列表:`userData/trusted-domains.json`,串行读写,变更广播 |
 | `electron/main/external-link-confirm.ts` | 原生确认框与「配置受信任的域」 |
-| `electron/main/services/shell.service.ts` `openExternalIfAllowed` | 外链唯一出口:长度上限 → scheme 白名单 → sanitize → **受信域名确认** → 系统打开 |
+| `electron/main/services/shell.service.ts` `openExternalIfAllowed` | 外链唯一出口:长度上限 → scheme 白名单 → sanitize → **受信域名确认** → 系统打开;IPC 入口拒绝时带 code(`EXTERNAL_LINK_TOO_LONG` / `EXTERNAL_LINK_BLOCKED`) |
 | `src/plugins/settings/TrustedDomainsSettingRow.tsx` | 设置页「受信任的域」(`workbench.trustedDomains`) |
 
 ## 行为
@@ -23,7 +23,8 @@
 - http(s) 且不受信 → 原生对话框(挂在获焦窗口上):「是否要让 Continuo 打开外部网站?」+ 完整地址(WHATWG 规范化后的 href,
   国际化域名显示 punycode,不截断);按钮「打开」「复制」「配置受信任的域」「取消」
   - 打开 → 系统打开;复制 → 地址进剪贴板、不打开;取消 → 不打开(不算失败,不提示)
-  - 配置受信任的域 → 第二个对话框:信任 `<scheme://host[:port]>` / 信任 `<末两级域名>` 及其所有子域(IPv4 带端口:该地址的
+  - 配置受信任的域 → 第二个对话框:信任 `<scheme://host[:port]>` / 信任 `<末两级域名[:端口]>` 及其所有子域(同 VSCode 按 authority
+    取:非默认端口时模式与标签带端口,`https://a.example.com:8443` → `*.example.com:8443`,否则无端口模式只匹配默认端口、选了也打不开)(IPv4 带端口:该地址的
     所有端口)/ 信任所有域(禁用链接保护)/ 管理受信任的域 / 取消。选了信任 → 写入并按新列表判定、打开;管理 → 打开设置页这一项
 - 是否打开由 main 决定(原生对话框):页面内容(Markdown、终端输出、插件页)无法伪造「已确认」
 - mailto 不走受信域名(VSCode 只校验 http / https);白名单外的 scheme 仍直接拒绝
@@ -74,4 +75,6 @@
 
 `tests/e2e/external-link-confirm.spec.ts`:main 的 `shell.openExternal` 换成只记录的替身、`dialog.showMessageBox` 换成按序应答的替身
 (绝不真的打开浏览器);Markdown 预览单击 / 编辑器 ⌘ 单击 / 终端 OSC 8 ⌘ 单击外链 → 确认框带完整地址,取消不打开、打开才打开;
-「信任域名」后不再询问,设置页出现该项;Markdown 预览悬停链接显示真实地址。
+「信任域名」后不再询问,设置页出现该项;非默认端口链接「信任 <域名:端口> 及其所有子域」后本次打开、同端口子域不再询问;
+Markdown 预览悬停链接显示真实地址;Markdown 超过 2048 字符的链接提示过长;终端 OSC 8 `ftp:` 链接 ⌘ 单击给出本地化的「出于安全原因
+未打开此链接」提示(不打开、不弹确认框)。
