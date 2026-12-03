@@ -148,6 +148,43 @@ describe('TerminalSearchBar UI', () => {
     expect(api.next).toHaveBeenCalledTimes(1);
   });
 
+  it('S4d checkImeCompletionState(终端):组字中只更新输入框不查找,compositionend 用最终值查一次', () => {
+    const api = makeApi();
+    const { getByPlaceholderText } = render(
+      <TerminalSearchBar searchApi={api} onClose={vi.fn()} checkImeCompletionState />,
+    );
+    const input = getByPlaceholderText('panels.terminal.search.placeholder') as HTMLInputElement;
+
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: 'zq' } });
+    fireEvent.change(input, { target: { value: 'zqkx' } });
+    expect(api.setTerm).not.toHaveBeenCalled();
+    expect(input.value).toBe('zqkx');
+
+    fireEvent.compositionEnd(input);
+    expect(api.setTerm).toHaveBeenCalledTimes(1);
+    expect(api.setTerm).toHaveBeenLastCalledWith('zqkx');
+
+    // 组字结束后普通键入照常即时更新
+    fireEvent.change(input, { target: { value: 'zqkxa' } });
+    expect(api.setTerm).toHaveBeenLastCalledWith('zqkxa');
+  });
+
+  it('S4d 不传 checkImeCompletionState(Markdown 查找):组字中照常更新查找词(VSCode 编辑器查找同)', () => {
+    const api = makeApi();
+    const { getByPlaceholderText } = render(<TerminalSearchBar searchApi={api} onClose={vi.fn()} />);
+    const input = getByPlaceholderText('panels.terminal.search.placeholder');
+
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: 'zq' } });
+    expect(api.setTerm).toHaveBeenLastCalledWith('zq');
+  });
+
+  it('S4d 终端面板的查找条开启 checkImeCompletionState', () => {
+    const src = readFileSync(join(process.cwd(), 'src/panels/Terminal/TerminalPanelView.tsx'), 'utf8');
+    expect(src).toMatch(/<TerminalSearchBar[^>]*\bcheckImeCompletionState\b/);
+  });
+
   it('S5 option toggles request updated options', () => {
     const api = makeApi();
     const { getByLabelText } = render(

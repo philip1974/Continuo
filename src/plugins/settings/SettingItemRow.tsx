@@ -18,6 +18,7 @@ import {
   Switch,
   type SegmentedControlOption,
 } from '@/design';
+import { isImeComposing } from '@/design/ime';
 import { useLocale, useT } from '@/i18n';
 import { announce } from '@/lib/announce';
 import { dispatchContextMenuAt, isContextMenuKey, isEditableTarget } from '@/lib/context-menu-key';
@@ -144,7 +145,8 @@ function useSettingInputDraft(
         settle();
       },
       onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
-        if (e.key === 'Enter') settle();
+        // 输入法组字中的 Enter 是确认候选词,不提交组字中途的文字
+        if (e.key === 'Enter' && !isImeComposing(e.nativeEvent)) settle();
       },
     },
   };

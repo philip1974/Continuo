@@ -486,6 +486,23 @@ describe('SettingItemRow — number', () => {
   });
 });
 
+describe('SettingItemRow — 输入法组字中的 Enter', () => {
+  it.each([
+    ['number', spec({ id: 'general.n', type: 'number', default: 1 }), '12', 12],
+    ['text', spec({ id: 'general.s', type: 'text', default: 'a' }), '你好', '你好'],
+  ] as const)('%s:组字中(isComposing / keyCode 229)Enter 不立即提交,组字结束后 Enter 照常提交', (_type, s, typed, stored) => {
+    const { container } = render(<SettingItemRow spec={s} />);
+    const input = container.querySelector('input') as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(useSettingsValuesStore.getState().values[s.id]).toBeUndefined();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(useSettingsValuesStore.getState().values[s.id]).toBe(stored);
+  });
+});
+
 describe('SettingItemRow — text', () => {
   it('Input value 透传 setValue', () => {
     const s = spec({ id: 'editor.font', type: 'text', default: 'monospace' });

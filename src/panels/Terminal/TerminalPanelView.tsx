@@ -256,7 +256,7 @@ function TerminalPanelContent({
         </div>
       </TerminalContextMenu>
       {searchApi.isOpen && (
-        <TerminalSearchBar searchApi={searchApi} onClose={searchApi.close} enterFindsPrevious />
+        <TerminalSearchBar searchApi={searchApi} onClose={searchApi.close} enterFindsPrevious checkImeCompletionState />
       )}
       {renaming &&
         portalHost &&

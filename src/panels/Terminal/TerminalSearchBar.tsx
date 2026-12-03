@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconButton, Input } from '@/design';
 import { translateCount, useT } from '@/i18n';
 import { clampSearchQuery, regexSyntaxError } from '@/lib/search-query';
@@ -36,6 +36,11 @@ interface TerminalSearchBarProps {
    * 见 panels/Search/editor-selection-seed)。缺省 false —— 终端查找不带入(VSCode 同)。
    */
   readonly seedsFindInFiles?: boolean;
+  /**
+   * 输入法组字中不查找(VSCode 终端查找 SimpleFindWidget `checkImeCompletionState: true`):组字期间只更新输入框,
+   * compositionend 时用最终值查一次。缺省 false —— Markdown 查找组字中照常查(VSCode 编辑器查找同)。
+   */
+  readonly checkImeCompletionState?: boolean;
 }
 
 // 上一个 / 下一个 / 关闭用 SVG 图标(此前是 ASCII「^ v x」,字形大小 / 基线与 Aa / ab / .* 不齐)。模块级预创建。
@@ -75,7 +80,11 @@ export function TerminalSearchBar({
   history: sharedHistory,
   enterFindsPrevious = false,
   seedsFindInFiles = false,
+  checkImeCompletionState = false,
 }: TerminalSearchBarProps) {
+  // checkImeCompletionState 时组字中的输入框文字(未提交给 searchApi);null = 不在组字中
+  const [composingText, setComposingText] = useState<string | null>(null);
+  const composingRef = useRef(false);
   // 条目与传入的历史共享,↑ / ↓ 导航位置本查找条独立(VSCode 每个 HistoryInputBox 自己的 HistoryNavigator)
   const history = useMemo(() => sharedHistory?.forInput(), [sharedHistory]);
   const t = useT();
@@ -173,13 +182,24 @@ export function TerminalSearchBar({
       <Input
         ref={inputRef}
         size="sm"
-        value={searchApi.term}
+        value={composingText ?? searchApi.term}
         onBlur={searchApi.clearActiveDecoration}
         // 边界(E280,E279 同族):截断超长 query —— 超长 pattern × 终端 scrollback 在 xterm SearchAddon
         // 同步搜索会放大 CPU/内存(regex 模式更甚)。复用统一搜索上限 clampSearchQuery。
         onChange={(event) => {
           history?.resetCursor();
-          searchApi.setTerm(clampSearchQuery(event.target.value));
+          const term = clampSearchQuery(event.target.value);
+          if (checkImeCompletionState && composingRef.current) setComposingText(term);
+          else searchApi.setTerm(term);
+        }}
+        onCompositionStart={() => {
+          composingRef.current = checkImeCompletionState;
+        }}
+        onCompositionEnd={(event) => {
+          if (!composingRef.current) return;
+          composingRef.current = false;
+          setComposingText(null);
+          searchApi.setTerm(clampSearchQuery(event.currentTarget.value));
         }}
         onKeyDown={(event) => {
           // IME 组合中的 Enter / 方向键属于输入法(确认候选 / 选候选),不跳转、不翻历史。Esc 由根节点统一处理。
