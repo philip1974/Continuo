@@ -6,7 +6,9 @@
 1. **结果与 CodeMirror `bracketMatching()` 相同**(默认配置):光标两侧都看(先看左侧),括号 `()[]{}`;语法树括号(JSON / JS 括号节点、
    HTML / JSX 标签等带 `openedBy` / `closedBy` 的节点,标签按 `bracketMatchingHandle` 只高亮标签名)按同层兄弟配对;旧式模式 / 纯文本
    按字符扫描、只认同类记号里的括号、上限 10000 字符;配上用 `cm-matchingBracket`,配不上(含类型不符、未闭合)用 `cm-nonmatchingBracket`;
-   多光标逐个高亮;有选区不高亮;输入法组字期间只映射位置不重算。
+   多光标逐个高亮;有选区不高亮;输入法组字期间只映射位置不重算。**只有配上的括号画底色**(高对比度下画边框):
+   `cm-nonmatchingBracket` 透明、无边框(VSCode `_updateBrackets` 配不上不加装饰;Markdown 代码块 Crepe 原版的 baseTheme 红底也盖掉;
+   第 213 轮 B 组 3,`code-editor-theme.spec.tsx`)。
 2. **大文件远端括号不卡**:CodeMirror 的语法树配对向左逐个 `prevSibling`,`@lezer/common` 在节点缓冲区内每次都从父节点开头重扫 →
    长列表平方级(2MB 扁平 JSON 数组光标贴末尾 `]`:一次约 0.6s,每次选区变化 / 输入都重算)。改为从父节点开头往右走一遍记下有括号
    角色的子节点再配对(线性);语法树未变时在同一父节点的括号间移动沿用上次结果。2MB 扁平 JSON 光标移到末尾 `]` 后一次选区派发

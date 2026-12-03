@@ -4,6 +4,9 @@
 
 ## 行为
 
+- 编辑器正文不用连字:`.cm-scroller` 上 `font-feature-settings: "liga" off, "calt" off`(VSCode `editor.fontLigatures` 默认 false,
+  `editorOptions.ts` `EditorFontLigatures.OFF`;Continuo 无该设置,固定关闭)。代码编辑器 / Markdown 源码 / 冲突比较 / 搜索编辑器 /
+  Markdown 代码块同(第 213 轮 B 组 2;e2e `font-settings.spec.ts` 计算样式)。终端 xterm 未装连字插件,本就不连字。
 - 编辑器背景、gutter、当前行、选区、光标、面板 / 提示框取自 `--md-*` token,字体取设置 `editor.fontFamily` 的 `--wm-editor-font-family`(缺省 `--wm-font-mono`,见 font-settings);一套样式同时适配
   `:root`(亮)与 `.dark`(暗),底色与画布 / 终端 / Markdown 编辑器一致(不再是 oneDark 的 `#282c34`)。
 - 补全列表字体 / 字号 / 行高同编辑器正文(VSCode `suggestWidgetRenderer.ts`:列表取编辑器 fontInfo,每项高 = 行高):`ul` 字体取

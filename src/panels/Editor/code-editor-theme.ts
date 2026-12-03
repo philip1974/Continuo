@@ -46,7 +46,11 @@ function chromeTheme(dark: boolean): Extension {
       // Markdown 代码块(markdownCodeBlockTheme)同用本外观(底色 / gutter 底色除外,见该常量)。
       '&.cm-focused': { outline: 'none' },
       // 字体族 = 设置 editor.fontFamily(EditorFontFromSettings 写到 <html>;Markdown 代码块同用本外观,一并跟随)
-      '.cm-scroller': { fontFamily: 'var(--wm-editor-font-family, var(--wm-font-mono))' },
+      // 不用连字(VSCode editor.fontLigatures 默认 false → EditorFontLigatures.OFF;Continuo 无该设置,固定关闭)
+      '.cm-scroller': {
+        fontFamily: 'var(--wm-editor-font-family, var(--wm-font-mono))',
+        fontFeatureSettings: '"liga" off, "calt" off',
+      },
       '.cm-content': { caretColor: 'var(--md-on-surface)' },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--md-on-surface)' },
       // 选区:获焦用 editor.selectionBackground,未获焦用更淡的 editor.inactiveSelectionBackground(VSCode selections.css:
@@ -126,9 +130,10 @@ function chromeTheme(dark: boolean): Extension {
         '.cm-panel label.cm-search-option:has(input:checked)': { outline: '2px solid Highlight', outlineOffset: '-2px' },
       },
       '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--md-primary) 14%, transparent)' },
-      '&.cm-focused .cm-matchingBracket, &.cm-focused .cm-nonmatchingBracket': {
-        backgroundColor: 'color-mix(in srgb, var(--md-primary) 22%, transparent)',
-      },
+      // 只给配上的括号画底(VSCode bracketMatching.ts _updateBrackets 配不上不加装饰);配不上的透明,并盖掉 Markdown 代码块
+      //(Crepe 原版 bracketMatching)baseTheme 的红底
+      '&.cm-focused .cm-matchingBracket': { backgroundColor: 'color-mix(in srgb, var(--md-primary) 22%, transparent)' },
+      '&.cm-focused .cm-nonmatchingBracket': { backgroundColor: 'transparent' },
       '.cm-panels': { backgroundColor: 'var(--md-surface-container)', color: 'var(--md-on-surface)' },
       '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--md-outline-variant)' },
       '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--md-outline-variant)' },

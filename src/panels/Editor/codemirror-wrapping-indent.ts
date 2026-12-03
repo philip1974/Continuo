@@ -4,9 +4,10 @@
 // - 缩进列数照 VSCode computeWrappedTextIndentLength(monospaceLineBreaksComputer):只数行首空白,空格算 1 列、tab 跳到下一个
 //   tabSize 倍数列;整行都是空白 → 0。缩进 + 一个全角字符(2 列)放不下 → 0(VSCode「Force sticking to beginning of line if
 //   no character would fit except for the indentation」)。
-// - 渲染:行装饰 padding-left 加 N 列、text-indent 减 N 列(悬挂缩进):首行位置不变,续行右移 N 列。光标 / 点击定位 / 选区
-//   都按 DOM 实测(CodeMirror drawSelection 取行左边界时本就计入负 text-indent),行号按行高对齐不受影响。参考线的伪元素
-//   按行的内边距盒定位,不随 padding 移动。
+// - 渲染:行装饰 `text-indent: Nch hanging`(CSS Text 3:缩进首行以外的行):首行位置不变,续行右移 N 列。不用
+//   「padding-left + N 列、text-indent − N 列」:Chromium 的制表位从内容框(padding 之后)起算,N 不是 tabSize 整数倍时
+//   首行的 tab 会提前跳位(第 213 轮 B 组 1);hanging 不动内容框起点,首行 tab 与不换行时一致。光标 / 点击定位 / 选区
+//   都按 DOM 实测,行号按行高对齐不受影响;参考线的伪元素按行的内边距盒定位,不受影响。
 // - 只为可见行生成装饰(长文件不随行数变慢);只读行首空白(2 MB 单行不整行切片)。可用宽度只在几何变化时(CodeMirror
 //   测量之后,布局是干净的)读取,不在每次按键时强制布局。
 // BDD: src/__tests__/editor-wrapping-indent/
@@ -48,7 +49,7 @@ function hangingIndent(cols: number): Decoration {
   if (!deco) {
     deco = Decoration.line({
       class: 'cm-wrap-indent',
-      attributes: { style: `padding-left: calc(6px + ${cols}ch); text-indent: -${cols}ch` },
+      attributes: { style: `text-indent: ${cols}ch hanging` },
     });
     decoCache.set(cols, deco);
   }

@@ -55,6 +55,67 @@ afterEach(() => {
   document.documentElement.classList.remove('dark');
 });
 
+/** 编辑器主题(编辑器根上的 ͼ 类)里选择器恰为 `.<主题类><rest>` 的规则的声明(jsdom 计算样式不按优先级层叠,直接读规则)。 */
+function themeRuleBodies(view: EditorView, rest: string): string[] {
+  const classes = [...view.dom.classList].filter((c) => c.startsWith('ͼ'));
+  const out: string[] = [];
+  for (const m of injectedCss().matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = m[1]!.split(',').map((s) => s.trim().replace(/\s+/g, ' '));
+    if (selectors.some((s) => classes.some((c) => s === `.${c}${rest}`))) out.push(m[2]!);
+  }
+  return out;
+}
+
+/** 只挂 Markdown 代码块主题的独立视图(用完 destroy)。 */
+function codeBlockView(): EditorView {
+  return new EditorView({ state: EditorState.create({ doc: 'x', extensions: [markdownCodeBlockTheme] }) });
+}
+
+// 第 213 轮 B 组 2:VSCode editor.fontLigatures 默认 false → 编辑器正文 font-feature-settings: "liga" off, "calt" off
+//(editorOptions.ts EditorFontLigatures.OFF);Continuo 无该设置,固定关闭。代码编辑器 / Markdown 源码 / 冲突比较 / 搜索编辑器
+// 共用 codeEditorTheme,Markdown 代码块共用 markdownCodeBlockTheme。
+describe('编辑器正文默认不用连字(VSCode editor.fontLigatures 默认 false)', () => {
+  const OFF = /font-feature-settings: "liga" off, "calt" off/;
+  it.each(['dark', 'light'] as const)('%s:代码编辑器 .cm-scroller 关 liga / calt', async (theme) => {
+    const view = await mount(theme);
+    expect(themeRuleBodies(view, ' .cm-scroller').join()).toMatch(OFF);
+  });
+  it('Markdown 代码块同样关闭', () => {
+    const view = codeBlockView();
+    try {
+      expect(themeRuleBodies(view, ' .cm-scroller').join()).toMatch(OFF);
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+// 第 213 轮 B 组 3:不配对括号曾与配对括号同底色。VSCode bracketMatching.ts _updateBrackets 只给配上的括号对加装饰,配不上的
+// 不画;Markdown 代码块(Crepe 原版 bracketMatching)的 baseTheme 红底 #bb555544 也须盖掉。
+describe('括号匹配:只有配上的括号画底色', () => {
+  const PRIMARY = /background-color: color-mix\(in srgb, var\(--md-primary\)/;
+  it.each(['dark', 'light'] as const)('%s:代码编辑器配上的括号画主色底,配不上的透明', async (theme) => {
+    const view = await mount(theme);
+    expect(themeRuleBodies(view, '.cm-focused .cm-matchingBracket').join()).toMatch(PRIMARY);
+    const non = themeRuleBodies(view, '.cm-focused .cm-nonmatchingBracket').join();
+    expect(non).toMatch(/background-color: transparent/);
+    expect(non).not.toMatch(PRIMARY);
+  });
+  it('Markdown 代码块同样:配不上的括号透明(盖掉 baseTheme 红底)', () => {
+    const view = codeBlockView();
+    try {
+      expect(themeRuleBodies(view, '.cm-focused .cm-nonmatchingBracket').join()).toMatch(/background-color: transparent/);
+    } finally {
+      view.destroy();
+    }
+  });
+  it('高对比度:只给配上的括号画边框', () => {
+    const css = readFileSync(join(process.cwd(), 'src/styles/high-contrast.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).toMatch(/\.cm-matchingBracket/);
+    expect(css).not.toMatch(/\.cm-nonmatchingBracket/);
+  });
+});
+
 describe('Markdown Source:YAML frontmatter', () => {
   it('文首 --- 包起来的 frontmatter 按 YAML 解析,不被当成 Setext 标题', () => {
     const names = nodeNames('---\ntitle: Test\ntags: [a, b]\n---\n\n# Heading\n\nbody\n');

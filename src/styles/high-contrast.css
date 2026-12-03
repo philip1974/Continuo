@@ -239,9 +239,8 @@
   background-color: transparent;
   outline: 1px dotted var(--md-contrast-active-border);
 }
-/* 括号匹配(editorBracketMatch.border = contrastBorder)。 */
-:root:is(.hc-black, .hc-light) .cm-editor.cm-focused .cm-matchingBracket,
-:root:is(.hc-black, .hc-light) .cm-editor.cm-focused .cm-nonmatchingBracket {
+/* 括号匹配(editorBracketMatch.border = contrastBorder);配不上的括号不画(同 VSCode)。 */
+:root:is(.hc-black, .hc-light) .cm-editor.cm-focused .cm-matchingBracket {
   background-color: transparent;
   outline: 1px solid var(--md-contrast-border);
 }

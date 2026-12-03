@@ -12,7 +12,9 @@ const WORDS = Array.from({ length: 60 }, (_, i) => `word${i}`).join(' ');
 const SRC =
   `function f() {\n    if (x) {\n        const s = '${WORDS}';\n    }\n}\n` +
   `function g() {\n\tif (y) {\n\t\tconst t = '${WORDS}';\n\t}\n}\n` +
-  `${' '.repeat(400)}const deep = '${WORDS}';\n`;
+  `${' '.repeat(400)}const deep = '${WORDS}';\n` +
+  // 第 12–14 行:行首 tab + 空格(缩进 6 / 6 / 5 列,不是 tabSize 4 的整数倍)
+  `\t  X ${WORDS}\n\t  a\tB ${WORDS}\n\t * x ${WORDS}\n`;
 
 test.use({
   // eslint-disable-next-line no-empty-pattern -- Playwright 夹具要求对象解构参数
@@ -119,4 +121,50 @@ test('续行与首行缩进对齐,参考线落在续行文字左侧;点击 / 选
   // 关自动换行 → 去掉
   await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.wordWrap', false));
   await expect(window.locator('.cm-wrap-indent')).toHaveCount(0);
+});
+
+/** 第 n 行(1 起)里各字符(按行内偏移)的屏幕 x。 */
+function xs(window: Page, n: number, offsets: number[]): Promise<number[]> {
+  return window.locator('.cm-content').first().evaluate(
+    (content, [line, offs]) => {
+      const view = (
+        content as unknown as {
+          cmTile: { root: { view: { state: { doc: { line(n: number): { from: number } } }; coordsAtPos(p: number, s?: number): { left: number } | null } } };
+        }
+      ).cmTile.root.view;
+      const from = view.state.doc.line(line as number).from;
+      return (offs as number[]).map((o) => view.coordsAtPos(from + o, 1)!.left);
+    },
+    [n, offsets] as const,
+  );
+}
+
+// 第 213 轮 B 组 1:悬挂缩进曾用 padding-left + N 列 / text-indent − N 列,Chromium 的制表位从内容框(padding 之后)起算,
+// N 不是 tabSize 整数倍时首行的 tab 提前跳位,文字左移。VSCode wrappingIndent: same 只影响续行。
+test('行首 tab + 空格的行:开 / 关自动换行首行各字符 x 不变(行首 tab 与行中 tab 都不提前跳位),续行仍与首行缩进对齐', async ({
+  window,
+}) => {
+  await openWorkspaceFile(window, ['w.ts']);
+  await expect(window.locator('.cm-content').first()).toContainText('word0');
+  await waitForTestHooks(window);
+  // 第 12 行 `\t  X`:X 偏移 3;第 13 行 `\t  a\tB`:a 偏移 3、B 偏移 5;第 14 行 `\t * x`:x 偏移 4
+  const cases: [number, number[]][] = [
+    [12, [3]],
+    [13, [3, 5]],
+    [14, [4]],
+  ];
+  const before: number[][] = [];
+  for (const [n, offs] of cases) before.push(await xs(window, n, offs));
+
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.wordWrap', true));
+  await expect(window.locator('.cm-line').nth(11)).toHaveClass(/cm-wrap-indent/);
+  for (const [i, [n, offs]] of cases.entries()) {
+    const after = await xs(window, n, offs);
+    for (const [j, x] of after.entries()) expect(Math.abs(x - before[i]![j]!), `第 ${n} 行偏移 ${offs[j]}`).toBeLessThanOrEqual(1);
+  }
+  for (const n of [12, 14]) {
+    const m = (await measure(window, n))!;
+    expect(m, `第 ${n} 行应折行`).not.toBeNull();
+    expect(Math.abs(m.contLeft - m.firstLeft), `第 ${n} 行续行与首行缩进对齐`).toBeLessThanOrEqual(1);
+  }
 });

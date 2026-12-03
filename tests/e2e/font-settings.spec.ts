@@ -228,7 +228,9 @@ test('编辑器字体填本机没有的字体 / 数字开头的名字 → 仍是
         const style = getComputedStyle(line);
         const measure = (text: string) => {
           const span = document.createElement('span');
-          span.style.font = style.font;
+          // 不抄 font 简写:编辑器关连字(font-feature-settings)后 Chromium 的计算 font 简写序列化为空串
+          span.style.fontFamily = style.fontFamily;
+          span.style.fontSize = style.fontSize;
           span.style.whiteSpace = 'pre';
           span.style.position = 'absolute';
           span.textContent = text;
@@ -246,4 +248,8 @@ test('编辑器字体填本机没有的字体 / 数字开头的名字 → 仍是
     expect(w.i).toBeGreaterThan(0);
     expect(Math.abs(w.i - w.m)).toBeLessThan(0.5);
   }
+  // 编辑器正文不用连字(VSCode editor.fontLigatures 默认 false,第 213 轮 B 组 2)
+  expect(
+    await editorRoots(win).locator('.cm-content').first().evaluate((el) => getComputedStyle(el).fontFeatureSettings),
+  ).toBe('"calt" 0, "liga" 0');
 });

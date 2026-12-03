@@ -36,11 +36,11 @@ function hanging(view: EditorView, n: number): number {
   const el = lineEl(view, n);
   if (!el.classList.contains('cm-wrap-indent')) return 0;
   const style = el.getAttribute('style') ?? '';
-  const m = /padding-left: calc\((?:6px \+ (\d+)ch|(\d+)ch \+ 6px)\)/.exec(style);
-  const pad = m?.[1] ?? m?.[2];
-  const indent = /text-indent: -(\d+)ch/.exec(style)?.[1];
-  expect(pad).toBe(indent); // 首行位置不变:加多少减多少
-  return Number(pad);
+  // 只缩进首行以外的行(text-indent hanging),不动内容框起点:tab 制表位从内容框起算,首行 tab 位置与不换行时相同
+  expect(style).not.toMatch(/padding/);
+  const indent = /(?:^|;\s*)text-indent: (\d+)ch hanging(?:;|$)/.exec(style)?.[1];
+  expect(indent, style).toBeDefined();
+  return Number(indent);
 }
 
 const LONG = 'x'.repeat(200);
@@ -97,6 +97,14 @@ describe('自动换行的续行缩进', () => {
     expect(hanging(view, 2)).toBe(8);
     act(() => setTabIndentation('/w/c.go', { tabSize: 2, insertSpaces: false }));
     expect(hanging(view, 2)).toBe(4);
+  });
+
+  // 第 213 轮 B 组 1:曾用 padding-left + N 列 / text-indent − N 列,N 不是 tabSize 整数倍时首行 tab 提前跳位(e2e 实测位置)
+  it('行首 tab + 空格(缩进不是 tabSize 整数倍):续行缩进 N 列,首行不改内容框起点', () => {
+    const view = open('/w/d.ts', `\t  X${LONG}\n\t * x${LONG}\n`);
+    act(() => setTabIndentation('/w/d.ts', { tabSize: 4, insertSpaces: false }));
+    expect(hanging(view, 1)).toBe(6);
+    expect(hanging(view, 2)).toBe(5);
   });
 
   it('编辑后随行首空白更新', () => {
