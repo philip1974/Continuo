@@ -144,6 +144,31 @@ test('「最近」列出最近文件夹(不含当前文件夹),单击在本窗�
   await expect(recents.first()).toHaveAttribute('title', a);
 });
 
+test('「最近」Enter 已不存在的文件夹 → 确认删除后焦点移到原位置的下一项', async () => {
+  test.setTimeout(60_000);
+  const ud = tempDir('ui628-ud-');
+  const a = tempDir('ui628-ra-');
+  const b = tempDir('ui628-rb-');
+  const c = tempDir('ui628-rc-');
+  const cur = tempDir('ui628-cur-');
+  const gone = path.join(path.dirname(a), `ui628-gone-${process.pid}-${Date.now()}`);
+  // 当前文件夹不列 → 「最近」显示 [a, gone, b, c]
+  seedExplorerJson(ud, { root: cur, recentRoots: [cur, a, gone, b, c] });
+
+  const { win } = await launch(ud);
+  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
+  const recents = welcome(win).locator('[data-welcome-recent]');
+  await expect(recents).toHaveCount(4);
+  await recents.nth(1).focus();
+  await win.keyboard.press('Enter');
+  const dialog = win.getByRole('dialog');
+  await expect(dialog).toContainText(gone, { timeout: 5_000 });
+  await dialog.getByRole('button', { name: /^(删除|Remove|제거)$/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(recents).toHaveCount(3);
+  await expect(welcome(win).locator(`[data-welcome-recent][title="${b}"]`)).toBeFocused();
+});
+
 test('有恢复的编辑器 tab 时不显示欢迎页;退出时开着的欢迎页不被恢复成空白面板', async () => {
   test.setTimeout(90_000);
   const ud = tempDir('ui238-ud-');

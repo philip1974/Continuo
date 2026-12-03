@@ -1,5 +1,5 @@
 // 打开「最近打开」里已不存在的目录时的询问框(VSCode:「路径 X 不存在。要从最近打开列表中删除它吗?」[删除] [取消])。
-// EmptyWorkspace 的最近列表与 ExplorerHeader 的「打开最近」菜单共用。
+// EmptyWorkspace / 欢迎页的最近列表、ExplorerHeader 的「打开最近」菜单与「打开最近」picker 共用。
 import { useState, type ReactNode } from 'react';
 import { ConfirmDialog } from '@/lib/ConfirmDialog';
 import { useT } from '@/i18n';

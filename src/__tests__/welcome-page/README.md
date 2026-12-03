@@ -52,6 +52,9 @@
   经「打开最近」picker / Quick Open 打开、picker 关闭把焦点还给了被滤掉的同一项时同样交出)。欢迎页在 popout 子窗:焦点不跨窗
   (文件树在主窗,不抢主窗焦点),子窗焦点丢失时落到欢迎页根(tabIndex=-1),不落子窗 body
   (`welcome-page.spec.tsx`、`explorer-mutate/open-recent-root.spec.ts`,真机 `tests/e2e/open-recent-focus-tree.spec.ts`)。
+  点已不存在的目录、确认从列表删除后,焦点留在列表(同侧栏空态,共用 `use-remove-recent-root`):原位置(按显示的列表,当前
+  文件夹不算)的下一项,没有则上一项;删空 → 「打开文件夹…」。此前被删入口卸载,焦点落到欢迎页根(`welcome-page.spec.tsx`,
+  真机 `tests/e2e/welcome-page.spec.ts`)。欢迎页最近项没有 × / Delete 删除入口(VSCode 欢迎页同)。
   没有可列的 → 提示「没有最近打开的文件夹」,不显示「更多…」。
 - 「Agent 终端与 MCP」:两句说明 +「复制 MCP 配置」(与状态栏同一动作与反馈,结果由 live region 播报)+「文档」(执行帮助命令
   `workbench.action.openDocumentationUrl`,链接由 main 的帮助链接校验后打开;命令未注册则不列)。

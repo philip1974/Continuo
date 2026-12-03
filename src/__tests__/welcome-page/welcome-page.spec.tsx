@@ -411,6 +411,55 @@ describe('欢迎页 · 最近', () => {
     }
   });
 
+  // 同侧栏空态(empty-workspace):点已不存在的目录、确认从列表删除后,焦点留在列表 —— 原位置的下一项,没有则上一项;
+  // 删空 → 「打开文件夹…」。此前被删入口卸载,焦点落到欢迎页根。
+  describe('点已不存在的最近文件夹、确认删除后的焦点', () => {
+    function installMissing(missing: string): void {
+      const listDir = vi.fn((p: string) =>
+        Promise.resolve(p === missing ? { ok: false, code: 'FS_NOT_FOUND', message: 'gone' } : { ok: true, data: [] }),
+      );
+      Object.defineProperty(window, 'api', { value: { fs: { listDir } }, writable: true, configurable: true });
+      captureLmApi();
+    }
+    async function removeViaPrompt(container: HTMLElement, path: string): Promise<void> {
+      const item = [...container.querySelectorAll<HTMLElement>('[data-welcome-recent]')].find((b) => b.title === path)!;
+      item.focus();
+      fireEvent.click(item);
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(screen.getByRole('button', { name: /^(删除|Remove)$/ }));
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+    }
+    const focusedRecent = (): string | null => (document.activeElement as HTMLElement | null)?.getAttribute('title') ?? null;
+
+    it('中间项 → 焦点移到原位置的下一项(当前文件夹不列,按显示的列表算位置)', async () => {
+      installMissing('/x/gone');
+      useWorkspaceStore.setState({ root: '/home/u/cur', recentRoots: ['/home/u/cur', '/x/a', '/x/gone', '/x/b', '/x/c'] });
+      const { container } = render(<WelcomePage />);
+      await removeViaPrompt(container, '/x/gone');
+      expect(useWorkspaceStore.getState().recentRoots).toEqual(['/home/u/cur', '/x/a', '/x/b', '/x/c']);
+      await waitFor(() => expect(focusedRecent()).toBe('/x/b'));
+    });
+
+    it('最后一项 → 上一项;删空 → 「打开文件夹…」', async () => {
+      const stubs = registerStubs([{ id: 'workbench.action.files.openFolder' }]);
+      try {
+        installMissing('/x/gone');
+        useWorkspaceStore.setState({ root: null, recentRoots: ['/x/a', '/x/gone'] });
+        const { container } = render(<WelcomePage />);
+        await removeViaPrompt(container, '/x/gone');
+        await waitFor(() => expect(focusedRecent()).toBe('/x/a'));
+
+        installMissing('/x/a');
+        await removeViaPrompt(container, '/x/a');
+        await waitFor(() =>
+          expect(document.activeElement).toBe(container.querySelector('[data-welcome-start="open-folder"]')),
+        );
+      } finally {
+        stubs.dispose();
+      }
+    });
+  });
+
   it('「更多…」执行打开最近的文件夹命令(带快捷键);没有最近文件夹 → 提示,无「更多…」', () => {
     const stubs = registerStubs([{ id: 'workbench.action.openRecent', hotkey: 'ctrl+r' }]);
     try {

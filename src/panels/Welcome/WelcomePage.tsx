@@ -8,7 +8,7 @@
 // 刻意不做 VSCode 的多步 Walkthrough。
 // BDD: src/__tests__/welcome-page/
 
-import { useId, type MouseEvent, type ReactNode } from 'react';
+import { useId, useRef, type MouseEvent, type ReactNode } from 'react';
 import { Button, KeyCap, Switch, TruncateStart } from '@/design';
 import { useT } from '@/i18n';
 import { formatHotkeyParts, detectPlatform } from '@/plugins/command-palette/format-hotkey';
@@ -28,6 +28,7 @@ import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { OPEN_FOLDER_COMMAND, OPEN_RECENT_COMMAND_ID } from '../Explorer/explorer-commands';
 import { openRecentRootInNewWindow, openRecentRootOrNotify } from '../Explorer/open-recent-root';
 import { useRecentRootMissingPrompt } from '../Explorer/RecentRootMissingDialog';
+import { useRemoveRecentRoot } from '../Explorer/use-remove-recent-root';
 import { recentRootAccessibleName, recentRootLabelParts } from '../Explorer/path-utils';
 import { WORKBENCH_NEW_UNTITLED_FILE_COMMAND } from '../Terminal/terminal-hotkeys';
 import { OPEN_FILE_COMMAND_ID } from '../Explorer/open-file-dialog';
@@ -80,7 +81,12 @@ export function WelcomePage(): ReactNode {
   const root = useWorkspaceStore((s) => s.root);
   const recentRoots = useWorkspaceStore((s) => s.recentRoots);
   const setRoot = useWorkspaceStore((s) => s.setRoot);
-  const missingPrompt = useRecentRootMissingPrompt();
+  const pageRef = useRef<HTMLDivElement>(null);
+  // VSCode filterRecentlyOpened:当前打开的文件夹不列
+  const recents = recentRoots.filter((p) => root === null || !pathEquals(p, root));
+  // 目录已不存在 → 询问是否从列表删除;删除后焦点移到相邻项,删空 → 「打开文件夹…」(同侧栏空态)
+  const removeRecent = useRemoveRecentRoot(pageRef, recents, '[data-welcome-recent]', '[data-welcome-start="open-folder"]');
+  const missingPrompt = useRecentRootMissingPrompt(removeRecent);
   const mcpCopy = useCopyMcpConfig();
   const startupEditor = useSettingValue(WORKBENCH_STARTUP_EDITOR.id, WORKBENCH_STARTUP_EDITOR.default);
   const showOnStartupId = useId();
@@ -94,8 +100,6 @@ export function WelcomePage(): ReactNode {
     const spec = commandOf(e.id);
     return spec ? [{ ...e, hotkey: hotkeyOf(spec) }] : [];
   });
-  // VSCode filterRecentlyOpened:当前打开的文件夹不列
-  const recents = recentRoots.filter((p) => root === null || !pathEquals(p, root));
   const openRecentSpec = commandOf(OPEN_RECENT_COMMAND_ID);
   const docsSpec = commandOf(OPEN_DOCUMENTATION_COMMAND_ID);
 
@@ -114,6 +118,7 @@ export function WelcomePage(): ReactNode {
 
   return (
     <div
+      ref={pageRef}
       // 面板接焦点时落在页面根(VSCode 聚焦欢迎页容器,不直接聚焦第一个入口),Tab 进入各入口
       tabIndex={-1}
       data-editor-focus-target=""

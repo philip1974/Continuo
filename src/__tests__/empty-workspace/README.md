@@ -8,6 +8,7 @@
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Explorer/EmptyWorkspace.tsx` | UI |
+| `src/panels/Explorer/use-remove-recent-root.ts` | 删除最近项并把焦点移到相邻项(与欢迎页共用) |
 
 ## 关键行为
 

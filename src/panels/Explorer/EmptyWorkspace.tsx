@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { Button, IconButton, TruncateStart } from '@/design';
-import { forgetRecentRoot } from '@/lib/persist/explorer-persist';
 import { useRecentRootMissingPrompt } from './RecentRootMissingDialog';
+import { useRemoveRecentRoot } from './use-remove-recent-root';
 import { openRecentRootOrNotify } from './open-recent-root';
 import { useSelectWorkspaceFolder } from './hooks/useSelectWorkspaceFolder';
 import { useT } from '@/i18n';
@@ -22,20 +22,7 @@ export function EmptyWorkspace() {
   // 从最近列表删除(VSCode:悬停条目出现 ×;焦点在条目上按 Delete 同效)。删除后焦点留在列表:原位置的下一项,
   // 没有则上一项;列表删空则回到「打开文件夹」(被删按钮卸载,不处理焦点会掉到 body)。
   const rootRef = useRef<HTMLDivElement>(null);
-  const refocusIndexRef = useRef<number | null>(null);
-  const removeRecent = (path: string): void => {
-    refocusIndexRef.current = Math.max(0, recentRoots.indexOf(path));
-    forgetRecentRoot(path);
-  };
-  useEffect(() => {
-    const index = refocusIndexRef.current;
-    const el = rootRef.current;
-    if (index === null || el === null) return;
-    refocusIndexRef.current = null;
-    const items = el.querySelectorAll<HTMLButtonElement>('[data-recent-open]');
-    const target = items[Math.min(index, items.length - 1)] ?? el.querySelector<HTMLButtonElement>('[data-open-folder]');
-    target?.focus();
-  }, [recentRoots]);
+  const removeRecent = useRemoveRecentRoot(rootRef, recentRoots, '[data-recent-open]', '[data-open-folder]');
   // 打开时发现目录已不存在 → 询问是否从列表删除(焦点在被点的条目上,删除后同样移到相邻项)。
   const missingPrompt = useRecentRootMissingPrompt(removeRecent);
 
