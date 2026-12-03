@@ -10,6 +10,7 @@ import { focusPanelContent } from '@/shell/dock/panel-focus';
 import { editorGroupsInWindowOf, mainEditorGroupOrder } from '@/shell/dock/editor-group-order';
 import { activePanelInDocument, editorGroupInDocument } from '@/shell/dock/group-mru';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
+import { noteSplitReference } from '@/shell/dock/group-split-sizing';
 import {
   editorGroupIdsOf,
   groupActiveTabIdOf,
@@ -95,6 +96,8 @@ export function splitEditor(direction: SplitDirection, opts: SplitEditorOptions 
     params: { titleKey: 'panels.editor.title' },
   };
   if (!api.getPanel(newId)) {
+    // 新组与源组对半分源组的尺寸(那一排原本等宽则等分;VSCode splitSizing 'auto',见 group-split-sizing)
+    noteSplitReference(sourcePanel.group.id);
     try {
       api.addPanel({ ...options, position: { referencePanel: sourcePanel, direction: DOCK_DIRECTION[direction] } });
     } catch {

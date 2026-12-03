@@ -32,13 +32,37 @@
 4. **组最小高 70**(第 170 轮 B5;VSCode 编辑器组 `DEFAULT_EDITOR_MIN_DIMENSIONS.height` = 70,组头 35 + 一行内容;Continuo 组头 36):
    dockview 默认 100,最小窗口(dock 区约 210 高)纵向三组放不下、第三组几乎看不见。所有组(已有、新建、从布局恢复)经
    `trackGroupMinimumHeight` 设组约束 `minimumHeight: 70`(dockview 无全局组约束选项)。e2e `window-min-size-layout`
+5. **加组 / 删组不把整排均分**(第 208 轮 B1;VSCode `workbench.editor.splitSizing` 默认 `'auto'`:`EditorPart.addGroup` →
+   `gridWidget.addView(…, Sizing.Auto)`、`doRemoveGroup` → `removeView(…, Sizing.Auto)`;`SplitView.addView / removeView`
+   遇 auto:`areViewsDistributed()`(该排各视图差 ≤ 2px)→ distribute,否则 split):
+   - 加组:那一排原本等宽 → 等分;否则新组与**参照组**对半分参照组原来的尺寸,其它组(含终端、侧栏等非编辑器组)不变。如
+     `[238, 714]` 在组 1 ⌘\ → `[119, 119, 714]`。拆出与该排垂直的新组(向下拆分右组)→ 各列宽不变、参照组上下对半。
+   - 删组(关闭空组 / 关掉组内最后一个文件 / 合并组 / 组移到 popout):那一排原本等宽 → 等分;否则尺寸并给左(上)邻组,第一个
+     组则给右(下)邻组(`Grid.removeView`:`Sizing.Auto(index === 0 ? 1 : index − 1)`)。如 `[467, 167, 318]` 关组 3 →
+     `[467, 485]`。只剩一个子节点的那一排并入上一级时上一级尺寸不变。
+   - 移动组(把 dock tab 拖到别的组边缘且源组只有它 → dockview 整组移动)= 先删后加。
+   - 参照组:拆分命令 / tab 右键拆分 / 移动编辑器到新组 / ⌘N 新建组 / 资源管理器与 Finder 拖到组边缘(都经 `splitEditor`)
+     记下源组;dock tab 拖到组边缘记下 `onWillDrop` 的目标组与被拖的组;其它入口(终端拆分等 `addPanel` 带 position)没有记录 →
+     新组左(上)侧紧邻的组,没有则右(下)侧。
+   - 刻意差异:邻组是侧栏组(搜索 / 调试)时删组尺寸改给另一侧邻组(VSCode 侧栏不在编辑器网格里,不会吃到编辑器组的宽);侧栏组
+     自身的增删 / 移动不按此规则调(它带初始宽加入、关掉时由 side-panel-width 记宽,见 workspace-search 1a);整体换布局
+     (fromJSON:启动恢复、重置布局)、有组被隐藏(最大化)时不调;同一时刻增删多个组不调(保持 dockview 均分)。
+6. **激活被缩到最小的编辑器组 → 展开**(第 208 轮 B2;VSCode `doSetGroupActive` → `doRestoreGroup`:组宽或高等于最小值 →
+   `arrangeGroups(EXPAND)`):所有激活路径(⌘1…⌘8、点击、打开编辑器、组间导航)经 dockview `onDidActiveGroupChange`;
+   只对活动面板是编辑器组的 dock 组(VSCode 只管编辑器组),只在主窗网格里、网格里至少 2 个组时。如 `[476, 476]` 双击组 2 的 tab
+   展开 → ⌘1 → 组 1 展开、组 2 缩到最小。
+   - 刻意差异:编辑器组最小宽仍是 dockview 默认 100(VSCode `DEFAULT_EDITOR_MIN_DIMENSIONS.width` 220)。dock 组里编辑器与终端等
+     面板可混放(组约束按 dock 组而非面板),且侧栏让位(`sidebarMaxWidthFor`)、`dock-minimum-width`、窄窗口布局都按 100
+     计算;改 220 会使最小窗口下三组并排放不下并连带改动侧栏让位规则,超出缺陷修复范围。最小值判断按组自己的 `minimumWidth`
+     / `minimumHeight`(高 70,见 4),与 VSCode 同一判据。
 
 ## 实现
 
 | 文件 | 职责 |
 |---|---|
 | `src/shell/dock/group-sizes.ts` | `distributeSashSizes` / `trackSashReset`(网格根元素上的 dblclick 委托)/ `isGroupExpanded` / `toggleExpandGroup` / `canMaximizeGroup` / `toggleMaximizeGroup` / `groupSizeMenuEntries`。dockview 6 无公开 API:经 `api.component.gridview` 的 BranchNode(`children` + `splitview`)调 `distributeViewSizes` / `resizeChild`,再按拖动分隔条结束同一路径(`_onDidChange`)通知布局变化;内部结构不符 → 静默不动 |
-| `src/shell/dock/DockShell.tsx` | onReady 注册 `trackSashReset` / `trackGroupMinimumHeight` |
+| `src/shell/dock/group-split-sizing.ts` | `trackGroupSplitSizing`(每次布局后记下网格结构与尺寸;组集合 / 结构变化后的微任务里按上一份记录算 VSCode Auto 目标尺寸,经分支 `resizeChild` 写回;激活的编辑器组在最小尺寸 → `restoreMinimizedGroup`)/ `noteSplitReference`(`splitEditor` 与 `onWillDrop` 记参照组) |
+| `src/shell/dock/DockShell.tsx` | onReady 注册 `trackSashReset` / `trackGroupMinimumHeight` / `trackGroupSplitSizing` |
 | `src/shell/motion/SharedTab.tsx` | dock tab 双击 + 右键菜单项 |
 | `src/panels/Editor/EditorHeader.tsx` | 编辑器常驻 tab 双击 + 右键菜单项 |
 
@@ -46,4 +70,6 @@
 
 - `group-sizes.spec.ts`:真实 dockview —— 分隔条等分(只等分那一排)、真实 dblclick 委托、展开 / 等分切换(含嵌套)、单组不动、最大化 / 取消、浮动组不可最大化
 - `tab-double-click.spec.tsx`:dock tab 双击 / 双击关闭按钮 / 右键最大化;编辑器常驻 tab 双击展开、预览 tab 双击只转常驻、右键最大化
+- `group-split-sizing.spec.ts`:真实 dockview —— 拆分对半分参照组 / 等宽时等分 / 按记下的参照组 / 无记录取左邻 / 垂直拆分;删组并给左邻、第一个给右邻、等宽时等分、左邻是侧栏组给右邻;移动组先删后加;fromJSON 不动;激活最小编辑器组展开、终端组不展开、不在最小不动
 - e2e `tests/e2e/dock-group-sizes.spec.ts`:真实鼠标双击分隔条等分、双击 tab 展开再等分、右键最大化组
+- e2e `tests/e2e/editor-group-split-sizing.spec.ts`:两组不等宽时 ⌘\ 对半分源组、另一组不变;三组不等宽关最右组宽度给相邻组、最左组不变;双击组 2 tab 展开后 ⌘1 组 1 恢复

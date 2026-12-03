@@ -540,6 +540,7 @@
 ## [dock-group-sizes(只用鼠标调整组大小:双击分隔条等分 / 双击 tab 展开 / 最大化组)](./dock-group-sizes/README.md)
 
 - [`group-sizes.spec.ts`](./dock-group-sizes/group-sizes.spec.ts)
+- [`group-split-sizing.spec.ts`](./dock-group-sizes/group-split-sizing.spec.ts)
 - [`tab-double-click.spec.tsx`](./dock-group-sizes/tab-double-click.spec.tsx)
 
 ## [dock-layout-json-safe-write — 布局写盘前清洗成 JSON-safe](./dock-layout-json-safe-write/README.md)

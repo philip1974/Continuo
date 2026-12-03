@@ -19,13 +19,13 @@ interface SplitviewLike {
   distributeViewSizes(): void;
 }
 
-interface GridNodeLike {
+export interface GridNodeLike {
   readonly minimumSize: number;
   readonly view?: unknown;
   readonly children?: readonly GridNodeLike[];
 }
 
-interface BranchLike extends GridNodeLike {
+export interface BranchLike extends GridNodeLike {
   /** 'HORIZONTAL':子节点从左到右排列;'VERTICAL':从上到下。 */
   readonly orientation?: string;
   readonly children: readonly GridNodeLike[];
@@ -36,7 +36,7 @@ interface BranchLike extends GridNodeLike {
   isChildVisible(index: number): boolean;
 }
 
-function isBranch(node: GridNodeLike | undefined): node is BranchLike {
+export function isBranch(node: GridNodeLike | undefined): node is BranchLike {
   const n = node as Partial<BranchLike> | undefined;
   return (
     Array.isArray(n?.children) &&
@@ -47,7 +47,7 @@ function isBranch(node: GridNodeLike | undefined): node is BranchLike {
 }
 
 /** 网格根(BranchNode);内部结构不符 → undefined。 */
-function gridRoot(api: DockviewApi): BranchLike | undefined {
+export function gridRoot(api: DockviewApi): BranchLike | undefined {
   const component = (api as unknown as { component?: { gridview?: { root?: GridNodeLike } } }).component;
   const root = component?.gridview?.root;
   return isBranch(root) ? root : undefined;
@@ -61,7 +61,7 @@ function gridElement(api: DockviewApi): HTMLElement | undefined {
 }
 
 /** 按拖动分隔条结束时同一路径通知布局变化(沿父分支冒泡到网格 → onDidLayoutChange)。 */
-function notifyChanged(branch: BranchLike): void {
+export function notifyChanged(branch: BranchLike): void {
   branch._onDidChange?.fire({});
 }
 
@@ -135,6 +135,22 @@ export function toggleExpandGroup(api: DockviewApi, group: DockviewGroupPanel): 
   } else {
     for (const { branch, index } of path) branch.resizeChild(index, Number.POSITIVE_INFINITY);
   }
+  notifyChanged(root);
+  return true;
+}
+
+/**
+ * 激活的组被缩到最小时展开它(VSCode EditorPart.doSetGroupActive → doRestoreGroup:组宽或高等于其最小值 →
+ * arrangeGroups(EXPAND) = gridview.expandView,沿途每一级 resizeChild(+∞),兄弟缩到最小)。组不在主窗网格 / 网格里不足
+ * 2 个组 / 不在最小尺寸 → false。
+ */
+export function restoreMinimizedGroup(api: DockviewApi, group: DockviewGroupPanel): boolean {
+  const root = gridRoot(api);
+  const path = root && pathToGroup(root, group);
+  if (!root || !path || gridGroupCount(root) < 2) return false;
+  const atMin = (size: number, min: number) => size <= min + 0.5;
+  if (!atMin(group.api.width, group.minimumWidth) && !atMin(group.api.height, group.minimumHeight)) return false;
+  for (const { branch, index } of path) branch.resizeChild(index, Number.POSITIVE_INFINITY);
   notifyChanged(root);
   return true;
 }

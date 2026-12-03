@@ -29,6 +29,7 @@ import { editorGroupPanelAddPosition, trackEditorGroups } from './editor-groups-
 import { openDroppedFiles, trackExplorerEditorDrop } from './explorer-editor-drop';
 import { openOsFilesDrop } from '../os-files-drop-open';
 import { trackGroupMinimumHeight, trackSashReset } from './group-sizes';
+import { trackGroupSplitSizing } from './group-split-sizing';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { handleTerminalPanelRemoved, removeTerminalSessionWithFeedback } from './DockReconciler';
 import { TerminalKillConfirmHost, cancelTerminalCloseGuard, terminalCloseGuard } from './terminal-close-confirm';
@@ -414,6 +415,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
         trackSashReset(event.api),
         // 组最小高 70(VSCode 编辑器组;dockview 默认 100,最小窗口纵向三组放不下;BDD: dock-group-sizes)。
         trackGroupMinimumHeight(event.api),
+        // 加组 / 删组按 VSCode splitSizing 'auto' 分尺寸(不再全部均分);激活被缩到最小的编辑器组时展开(BDD: dock-group-sizes)。
+        trackGroupSplitSizing(event.api),
         // 侧栏组(搜索)保持自身宽度:窗口缩放 / 在它旁边新建组不按比例改它的宽,最窄 170(VSCode 侧栏;BDD: workspace-search 1a)。
         keepSidePanelWidth(event.api),
       );
