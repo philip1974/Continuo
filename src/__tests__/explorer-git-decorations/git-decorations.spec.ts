@@ -4,9 +4,11 @@ import {
   GIT_KIND_LABEL_KEY,
   GIT_KIND_TEXT_CLASS,
   buildGitDecorationIndex,
+  fileGitDecoration,
   gitDecorationOf,
   gitRelPath,
 } from '../../panels/Explorer/git-decorations';
+import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
 import type { GitStatusEntry } from '../../../electron/shared/git-status';
 import { en } from '../../../electron/shared/i18n-locales/en';
 import { zh } from '../../../electron/shared/i18n-locales/zh';
@@ -118,5 +120,33 @@ describe('树行路径 → 相对路径', () => {
     expect(gitDecorationOf(i, gitRelPath('/w', `/w/${nfd}/${nfd}.ts`), false)).toEqual({ kind: 'modified', letter: 'M' });
     expect(gitDecorationOf(i, gitRelPath('/w', `/w/${nfd}`), true)).toEqual({ kind: 'modified', letter: '' });
     expect(gitDecorationOf(i, gitRelPath('/w', `/w/new-${nfd}/x.ts`), false)).toEqual({ kind: 'ignored', letter: '' });
+  });
+});
+
+// 磁盘名与 git 记录只差大小写(大小写不敏感卷上改过名、core.ignorecase):VSCode 装饰表按 extUri.ignorePathCasing
+// 查(仅 Linux 敏感),这里同口径 —— 不敏感平台索引键与查询键都折叠大小写,敏感平台精确匹配。
+describe.each([
+  ['MacIntel', true],
+  ['Win32', true],
+  ['Linux x86_64', false],
+] as const)('大小写(%s)', (platform, folds) => {
+  pinNavigatorPlatform(platform);
+  const entries: GitStatusEntry[] = [
+    ['README.md', 'modified', 'M'],
+    ['Src/App.ts', 'added', 'A'],
+    ['Build/', 'ignored', ''],
+  ];
+
+  it(folds ? '不敏感:只差大小写的文件 / 文件夹继承 / 整目录照样命中' : '敏感:只差大小写不命中', () => {
+    const i = idx(entries);
+    const hit = (rel: string, dir: boolean) => gitDecorationOf(i, gitRelPath('/w', `/w/${rel}`), dir);
+    expect(hit('readme.md', false)).toEqual(folds ? { kind: 'modified', letter: 'M' } : null);
+    expect(hit('src', true)).toEqual(folds ? { kind: 'added', letter: '' } : null);
+    expect(hit('src/app.ts', false)).toEqual(folds ? { kind: 'added', letter: 'A' } : null);
+    expect(hit('build/out.js', false)).toEqual(folds ? { kind: 'ignored', letter: '' } : null);
+    // 原样大小写两边都命中
+    expect(hit('README.md', false)).toEqual({ kind: 'modified', letter: 'M' });
+    expect(hit('Src', true)).toEqual({ kind: 'added', letter: '' });
+    expect(fileGitDecoration(i, '/w', '/w/readme.MD')).toEqual(folds ? { kind: 'modified', letter: 'M' } : null);
   });
 });

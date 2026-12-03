@@ -50,11 +50,11 @@ import { isSafePluginId } from '../../shared/plugin-id';
 import {
   GIT_OFFLINE_ENV,
   mergeSpawnEnv,
-  resolveSpawnCommand,
   stripGitRepoRedirectEnv,
   stripInternalSecretEnv,
   withGitHardeningEnv,
 } from '../lib/child-spawn-hardening';
+import { resolveGitCommand } from '../lib/git-command';
 import { mapInOrderBounded } from '../lib/map-in-order-bounded';
 import { trySend } from '../lib/try-send';
 
@@ -363,9 +363,10 @@ export async function resolveGitObjectStoreInScope(
   const env = gitBlobEnv();
   let stdout: string;
   try {
+    const gitCmd = await resolveGitCommand(env);
     stdout = await new Promise<string>((resolve, reject) => {
       execFile(
-        resolveSpawnCommand('git', env),
+        gitCmd,
         ['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'],
         { cwd, env, timeout: GIT_BLOB_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: GIT_REV_PARSE_MAX_BYTES },
         (err, out) => (err ? reject(err) : resolve(out)),
@@ -442,36 +443,38 @@ async function readdirOrEmpty(dir: string): Promise<Dirent[]> {
  * `opts.pin`(resolveGitObjectStoreInScope 的结果)把 gitdir / commondir / 对象目录钉成已校验的路径:
  * git 不再自行发现仓库,校验之后再改 `.git` 文件或 `objects` 链接不影响本次读取。
  */
-export function readGitBlob(
+export async function readGitBlob(
   cwd: string,
   sha: string,
   opts?: { maxBytes?: number; pin?: GitObjectStorePin },
 ): Promise<Uint8Array> {
   const timeoutMs = GIT_BLOB_TIMEOUT_MS;
   const maxBytes = opts?.maxBytes ?? GIT_BLOB_MAX_BYTES;
+  // 安全:cat-file 不读 index、不触发 fsmonitor,但零成本带上同款 git 兜底 env(防将来改用读 index 的子命令)。
+  // Windows 上 `git` 只在 PATH 绝对目录中解析,不执行仓库目录下的 git.exe;macOS 未装命令行开发者工具时不执行
+  // 会弹安装框的 /usr/bin/git(lib/git-command);解析不到 / 不可用 → reject。
+  // 安全(纵深):恶意 `.git/config` 设 extensions.partialClone + remote.<r>.uploadpack=<cmd> 时,缺失 blob
+  // 触发惰性拉取即执行该命令。禁用拉取:GIT_NO_LAZY_FETCH=1(git ≥2.45)+ `-c protocol.allow=never`
+  //(任何传输协议一律拒绝,低版本 git 也认)。只读本地对象库,缺失即失败。
+  // 但 `protocol.<name>.allow` 优先于 `protocol.allow`:仓库 config 写 `protocol.file.allow=always` 即盖过
+  // 命令行的 never,git <2.45 又不认 GIT_NO_LAZY_FETCH → 仍会执行。GIT_ALLOW_PROTOCOL 设为空(空白名单)
+  // 时 git 忽略全部 protocol.*.allow 配置、拒绝一切传输(git ≥2.12 认),仓库 config 无法覆盖。
+  // 两者即具名预设 GIT_OFFLINE_ENV;并剥离宿主内部机密(CONTINUO_MCP_TOKEN)与重定向仓库的 GIT_*。
+  const pin = opts?.pin;
+  const env = pin
+    ? mergeSpawnEnv(gitBlobEnv(), {
+        GIT_DIR: pin.gitDir,
+        GIT_COMMON_DIR: pin.commonDir,
+        GIT_OBJECT_DIRECTORY: pin.objectDir,
+      })
+    : gitBlobEnv();
+  const gitCmd = await resolveGitCommand(env);
   return new Promise<Uint8Array>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
     let done = false;
-    // 安全:cat-file 不读 index、不触发 fsmonitor,但零成本带上同款 git 兜底 env(防将来改用读 index 的子命令)。
-    // Windows 上 `git` 只在 PATH 绝对目录中解析,不执行仓库目录下的 git.exe;解析不到抛错 → 本 Promise reject。
-    // 安全(纵深):恶意 `.git/config` 设 extensions.partialClone + remote.<r>.uploadpack=<cmd> 时,缺失 blob
-    // 触发惰性拉取即执行该命令。禁用拉取:GIT_NO_LAZY_FETCH=1(git ≥2.45)+ `-c protocol.allow=never`
-    //(任何传输协议一律拒绝,低版本 git 也认)。只读本地对象库,缺失即失败。
-    // 但 `protocol.<name>.allow` 优先于 `protocol.allow`:仓库 config 写 `protocol.file.allow=always` 即盖过
-    // 命令行的 never,git <2.45 又不认 GIT_NO_LAZY_FETCH → 仍会执行。GIT_ALLOW_PROTOCOL 设为空(空白名单)
-    // 时 git 忽略全部 protocol.*.allow 配置、拒绝一切传输(git ≥2.12 认),仓库 config 无法覆盖。
-    // 两者即具名预设 GIT_OFFLINE_ENV;并剥离宿主内部机密(CONTINUO_MCP_TOKEN)与重定向仓库的 GIT_*。
-    const pin = opts?.pin;
-    const env = pin
-      ? mergeSpawnEnv(gitBlobEnv(), {
-          GIT_DIR: pin.gitDir,
-          GIT_COMMON_DIR: pin.commonDir,
-          GIT_OBJECT_DIRECTORY: pin.objectDir,
-        })
-      : gitBlobEnv();
     const child = spawn(
-      resolveSpawnCommand('git', env),
+      gitCmd,
       ['-c', 'protocol.allow=never', 'cat-file', 'blob', sha],
       { cwd, env },
     );

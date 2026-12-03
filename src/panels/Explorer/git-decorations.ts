@@ -7,6 +7,8 @@
 
 import { isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import type { GitStatusEntry, GitStatusKind } from '../../../electron/shared/git-status';
+import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
+import { isCaseSensitiveFsRuntime } from './path-utils';
 
 export interface GitRowDecoration {
   readonly kind: GitStatusKind;
@@ -44,11 +46,21 @@ function propagate(folders: Map<string, GitStatusKind>, rel: string, kind: GitSt
   }
 }
 
+/**
+ * 索引键 / 查询键的大小写口径:大小写不敏感平台(macOS / Windows,同 isCaseSensitiveFsRuntime)折叠大小写 —— 磁盘名与 git 记录
+ * 只差大小写(不敏感卷上改过名,core.ignorecase)时照样命中;Linux 精确匹配。VSCode 装饰表同口径
+ *(decorationsService.ts 的 ResourceMap 按 uriIdentityService.extUri.getComparisonKey,ignorePathCasing 取文件系统 PathCaseSensitive 能力)。
+ */
+function decorationKey(rel: string): string {
+  return isCaseSensitiveFsRuntime() ? rel : lowerIfNeeded(rel);
+}
+
 export function buildGitDecorationIndex(entries: readonly GitStatusEntry[]): GitDecorationIndex {
   const exact = new Map<string, GitRowDecoration>();
   const wholeDirs = new Map<string, GitStatusKind>();
   const folders = new Map<string, GitStatusKind>();
-  for (const [path, kind, letter] of entries) {
+  for (const [rawPath, kind, letter] of entries) {
+    const path = decorationKey(rawPath);
     if (path === '' || path.endsWith('/')) {
       const dir = path.slice(0, -1);
       wholeDirs.set(dir, kind);
@@ -73,9 +85,10 @@ export function gitRelPath(root: string, path: string): string {
 /** 某行的 git 装饰;无 → null。rel 为 gitRelPath 结果。 */
 export function gitDecorationOf(
   index: GitDecorationIndex,
-  rel: string,
+  relPath: string,
   isDirectory: boolean,
 ): GitRowDecoration | null {
+  const rel = decorationKey(relPath);
   const hit = index.exact.get(rel);
   if (hit) return isDirectory ? { kind: hit.kind, letter: '' } : hit;
   if (index.wholeDirs.size > 0) {

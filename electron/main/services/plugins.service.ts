@@ -37,11 +37,11 @@ import {
 import { killWithGrace } from '../lib/kill-with-grace';
 import {
   mergeSpawnEnv,
-  resolveSpawnCommand,
   stripGitRepoRedirectEnv,
   stripInternalSecretEnv,
   withGitHardeningEnv,
 } from '../lib/child-spawn-hardening';
+import { resolveGitCommand } from '../lib/git-command';
 import { atomicWriteJsonCapped } from '../lib/atomic-write';
 import { createByteCappedBuffer } from '../lib/byte-capped-buffer';
 import { openForReadNonBlocking, readFileCappedFd, readTextCappedOrThrow } from '../lib/read-fh-capped';
@@ -1795,35 +1795,41 @@ async function cloneTreeExceedsLimits(dir: string): Promise<boolean> {
 }
 
 /** budgetDir:clone 目标目录;clone 期间轮询其体积 / 条目数,超限即终止 git(见 PLUGIN_CLONE_MAX_BYTES)。 */
-function runGit(args: readonly string[], budgetDir: string): Promise<void> {
+async function runGit(args: readonly string[], budgetDir: string): Promise<void> {
+  // 禁交互式凭据:防指向需认证的私有 repo 时 git 弹凭据提示永久挂起。GIT_CONFIG_NOSYSTEM 隔离系统级
+  // git 配置;用户全局 ~/.gitconfig 的 credential.helper 仍生效(有意保留:私有插件仓库依赖钥匙串凭据,
+  // 且 helper 按目标主机取凭据,clone 跨主机重定向时 git 不携带凭据,不构成泄露)。
+  // 与插件子进程同一加固(见 lib/child-spawn-hardening):注入 core.fsmonitor=false(clone 不受影响);
+  // Windows 上 git 只在 PATH 的绝对目录中解析 —— CLI 启动时主进程 cwd 即用户所在目录(可能是不可信
+  // 仓库),裸名 spawn 会先执行其中的 git.exe。解析不到 → GIT_SPAWN_FAILED(fail-closed)。macOS 未装命令行开发者
+  // 工具时不执行会弹安装框的 /usr/bin/git(lib/git-command),同样 GIT_SPAWN_FAILED。
+  // 纵深:入口已限定 https URL,再以 GIT_ALLOW_PROTOCOL=https:ssh 限定传输协议(重定向 / 子模块等不得换用
+  // file / ext 等协议;优先于仓库与全局 protocol.*.allow 配置)。放行 ssh 的理由:git 先按 url.*.insteadOf
+  // 改写 URL 再查白名单,用户全局 ~/.gitconfig 常见 `url."ssh://git@github.com/".insteadOf=https://github.com/`
+  //(GIT_CONFIG_NOSYSTEM 不屏蔽全局配置),只放 https 会 `transport 'ssh' not allowed` 致插件装不上。ssh 改写
+  // 只可能来自用户自己的全局配置;clone 目标是新建临时目录,不存在仓库级 config 攻击面;http 重定向不能换成 ssh。
+  // 剥离宿主内部机密(CONTINUO_MCP_TOKEN)与会重定向仓库的 GIT_*(GIT_WORK_TREE / GIT_INDEX_FILE /
+  // GIT_OBJECT_DIRECTORY 等;Continuo 从设了它们的 shell 启动时,clone 会把文件检出到别处、覆盖别的仓库 index,
+  // 且绕过临时目录的体积轮询 —— 与 readGitBlob 同规则)。
+  const env = withGitHardeningEnv(
+    mergeSpawnEnv(stripGitRepoRedirectEnv(stripInternalSecretEnv(process.env)), {
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_ASKPASS: '',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_ALLOW_PROTOCOL: 'https:ssh',
+      GIT_LFS_SKIP_SMUDGE: '1',
+    }),
+    process.platform,
+    PLUGIN_CLONE_GIT_CONFIG,
+  );
+  let gitCmd: string;
+  try {
+    gitCmd = await resolveGitCommand(env);
+  } catch (err) {
+    throw codedError(ERROR_CODES.GIT_SPAWN_FAILED, `git spawn 失败: ${errorMessage(err)}`);
+  }
   return new Promise((resolve, reject) => {
-    // 禁交互式凭据:防指向需认证的私有 repo 时 git 弹凭据提示永久挂起。GIT_CONFIG_NOSYSTEM 隔离系统级
-    // git 配置;用户全局 ~/.gitconfig 的 credential.helper 仍生效(有意保留:私有插件仓库依赖钥匙串凭据,
-    // 且 helper 按目标主机取凭据,clone 跨主机重定向时 git 不携带凭据,不构成泄露)。
-    // 与插件子进程同一加固(见 lib/child-spawn-hardening):注入 core.fsmonitor=false(clone 不受影响);
-    // Windows 上 git 只在 PATH 的绝对目录中解析 —— CLI 启动时主进程 cwd 即用户所在目录(可能是不可信
-    // 仓库),裸名 spawn 会先执行其中的 git.exe。解析不到 → GIT_SPAWN_FAILED(fail-closed)。
-    // 纵深:入口已限定 https URL,再以 GIT_ALLOW_PROTOCOL=https:ssh 限定传输协议(重定向 / 子模块等不得换用
-    // file / ext 等协议;优先于仓库与全局 protocol.*.allow 配置)。放行 ssh 的理由:git 先按 url.*.insteadOf
-    // 改写 URL 再查白名单,用户全局 ~/.gitconfig 常见 `url."ssh://git@github.com/".insteadOf=https://github.com/`
-    //(GIT_CONFIG_NOSYSTEM 不屏蔽全局配置),只放 https 会 `transport 'ssh' not allowed` 致插件装不上。ssh 改写
-    // 只可能来自用户自己的全局配置;clone 目标是新建临时目录,不存在仓库级 config 攻击面;http 重定向不能换成 ssh。
-    // 剥离宿主内部机密(CONTINUO_MCP_TOKEN)与会重定向仓库的 GIT_*(GIT_WORK_TREE / GIT_INDEX_FILE /
-    // GIT_OBJECT_DIRECTORY 等;Continuo 从设了它们的 shell 启动时,clone 会把文件检出到别处、覆盖别的仓库 index,
-    // 且绕过临时目录的体积轮询 —— 与 readGitBlob 同规则)。
-    const env = withGitHardeningEnv(
-      mergeSpawnEnv(stripGitRepoRedirectEnv(stripInternalSecretEnv(process.env)), {
-        GIT_TERMINAL_PROMPT: '0',
-        GIT_ASKPASS: '',
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_ALLOW_PROTOCOL: 'https:ssh',
-        GIT_LFS_SKIP_SMUDGE: '1',
-      }),
-      process.platform,
-      PLUGIN_CLONE_GIT_CONFIG,
-    );
-    const spawnGit = () =>
-      spawn(resolveSpawnCommand('git', env), args, { stdio: ['ignore', 'pipe', 'pipe'], env });
+    const spawnGit = () => spawn(gitCmd, args, { stdio: ['ignore', 'pipe', 'pipe'], env });
     let child: ReturnType<typeof spawnGit>;
     try {
       child = spawnGit();

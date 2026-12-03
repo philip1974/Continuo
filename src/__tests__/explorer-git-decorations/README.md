@@ -41,6 +41,9 @@
 - 路径相对工作区根(工作区可以是仓库的子目录:按 `rev-parse --show-prefix` 去前缀,根外条目丢弃)
 - 路径统一成 NFC 比较:main 解析时把 git 输出与前缀归一成 NFC(macOS `core.precomposeunicode` 默认开即输出 NFC;关掉的仓库输出磁盘原样,
   可能是 NFD),renderer 查询侧 `gitRelPath` 也归一成 NFC —— 磁盘上 NFD 的名字(如韩文文件名)的行 / tab / 搜索结果照常着色、显示字母
+- 路径大小写按运行平台(同 `isCaseSensitiveFsRuntime`,VSCode 装饰表按 `extUri.ignorePathCasing`):macOS / Windows 索引键与查询键都折叠
+  大小写 —— 磁盘名与 git 记录只差大小写(不敏感卷上改过名大小写,`core.ignorecase`)时文件、文件夹继承、整目录照常命中;Linux 精确匹配
+  (第 227 轮 B 组,此前只做 NFC,磁盘 `readme.md` 对 git 的 `README.md` 无装饰;e2e `explorer-git-decorations.spec.ts`)
 - 文件夹:颜色取子项中优先级最高者(冲突 > 修改 > 新增 > 重命名 / 复制 > 未跟踪);已删除、已忽略不向上传播;不显示字母
 - 未跟踪文件用 `--untracked-files=all`(VSCode 默认 `-uall`)逐个列出:未跟踪目录的颜色只由其下文件向上传播 —— 含文件的子目录着色,
   空目录(其下没有文件)不着色
@@ -59,6 +62,10 @@
   读配置失败 → 本轮失败(fail-closed,不跑 status)。用户 / 系统级 filter(如 git-lfs)照常运行
 - cwd 只能是发送窗口已登记的工作区根:IPC 入参 `{ root }` 是 renderer 期望的根,只用来比对 —— 与登记根不符(换根后
   `window:notify-root` 尚未到达、或从「未打开文件夹」首次打开登记还没到)→ `GIT_STATUS_STALE`,不跑 git;renderer 不能指定目录
+- macOS 上 PATH 中的 git 是 `/usr/bin/git` 时先跑 `xcode-select -p`(`electron/main/lib/git-command.ts`,VSCode `findGitDarwin`;
+  进程内只探测一次):未装命令行开发者工具 → git 不可用,不执行会弹系统安装框的占位 git,按「未装 git」处理;插件 SDK 读 git 对象、
+  插件 git URL 安装共用同一解析,走各自既有失败路径(`git-unavailable-darwin.spec.ts`;解析见 `electron/main/__tests__/git-command.test.ts`;
+  第 227 轮 B 组。同 VSCode 只把退出码 2 判为未装,探测其它失败照常用 git)
 - 非仓库 / 未装 git(`rev-parse` 失败或不在工作树内)/ 受限模式 → `null`(静默,清空装饰与分支项);单条命令超时 10s、输出上限 32MiB、
   条目上限 100k
 - 是仓库但本轮失败(读配置 / status 出错、超时,如 `.git/index` 暂时读不了)→ `GIT_STATUS_FAILED`:renderer 保留上一份装饰与 HEAD,

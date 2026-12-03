@@ -12,7 +12,8 @@
 //   驱动名宿主枚举不到)。只读的 rev-parse / config / status 不触发 textconv / diff.external / sshCommand /
 //   credential.helper / gpg.program / pager(无 diff、无传输、非 tty),GIT_OPTIONAL_LOCKS=0 不写 index 故不触发 hook。
 //   取舍:被置空的 filter 让 stat 变化的受影响文件按原始内容比较,可能显示为已修改(VSCode 受限模式干脆不跑 git)。
-// - Windows 上 git 只在 PATH 绝对目录中解析(不执行工作区里的 git.exe)。
+// - Windows 上 git 只在 PATH 绝对目录中解析(不执行工作区里的 git.exe);macOS 未装命令行开发者工具时不执行 /usr/bin/git
+//   占位程序(会弹安装框),按未装 git 处理(lib/git-command,VSCode findGitDarwin)。
 // 资源:单条命令超时 + 输出上限(SIGKILL);全局并发上限;同一根至多一个在跑 + 一个排队(期间的请求合并到排队那次)。
 // 快照另带当前 HEAD(`--branch` 的分支头;状态栏分支项)与 git 目录(仅 main 内部,git-dir-watch 用)。
 // BDD: src/__tests__/explorer-git-decorations/、src/__tests__/statusbar-git-branch/
@@ -31,11 +32,11 @@ import {
 import {
   GIT_OFFLINE_ENV,
   mergeSpawnEnv,
-  resolveSpawnCommand,
   stripGitRepoRedirectEnv,
   stripInternalSecretEnv,
   withGitHardeningEnv,
 } from '../lib/child-spawn-hardening';
+import { resolveGitCommand } from '../lib/git-command';
 
 /** 单条 git 命令超时(大仓库首次 status 可能较慢;超时即本轮无装饰,下次触发再试)。 */
 export const GIT_STATUS_TIMEOUT_MS = 10_000;
@@ -60,11 +61,13 @@ export function gitStatusEnv(config: GitConfigOverrides = []): NodeJS.ProcessEnv
   });
 }
 
-export const execGit: GitExec = (args, cwd, config) =>
-  new Promise<string>((resolve, reject) => {
-    const env = gitStatusEnv(config);
+export const execGit: GitExec = async (args, cwd, config) => {
+  const env = gitStatusEnv(config);
+  // macOS 未装命令行开发者工具 → reject(不执行会弹安装框的 /usr/bin/git),rev-parse 失败即按「未装 git」处理
+  const gitCmd = await resolveGitCommand(env);
+  return new Promise<string>((resolve, reject) => {
     execFile(
-      resolveSpawnCommand('git', env),
+      gitCmd,
       [...args],
       {
         cwd,
@@ -78,6 +81,7 @@ export const execGit: GitExec = (args, cwd, config) =>
       (err, stdout) => (err ? reject(err) : resolve(stdout)),
     );
   });
+};
 
 const CONFLICT_XY = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
 

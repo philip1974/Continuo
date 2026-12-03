@@ -3,7 +3,7 @@
 //(打开最近 → 子目录 / 另一仓库 / 回原仓库;关闭文件夹后从「未打开文件夹」首次打开)后装饰照常出现。
 // BDD: src/__tests__/explorer-git-decorations/
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
@@ -85,6 +85,26 @@ test('git 状态:M / U / 置灰 / 文件夹继承;关掉设置后消失', async 
   await expect(row(window, 'a.ts')).not.toContainText(/M$/);
   await expect(nameOf(window, 'src')).not.toHaveClass(/text-git-/);
   await expect(nameOf(window, 'debug.log')).not.toHaveClass(/text-git-/);
+});
+
+// 第 227 轮 B 组:大小写不敏感卷(macOS 默认)上只改了名字大小写(git 仍记 `src/a.ts`,磁盘是 `Src/A.ts`),此前无装饰
+test('磁盘名与 git 记录只差大小写:文件照常 M、文件夹继承', async ({ window, workspaceRoot }) => {
+  test.skip(!existsSync(path.join(workspaceRoot, 'readme.md')), 'needs a case-insensitive volume');
+  const git = (...args: string[]) => gitIn(workspaceRoot, ...args);
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-q', '-m', 'init');
+  renameSync(path.join(workspaceRoot, 'src'), path.join(workspaceRoot, 'Src'));
+  renameSync(path.join(workspaceRoot, 'Src', 'a.ts'), path.join(workspaceRoot, 'Src', 'A.ts'));
+  writeFileSync(path.join(workspaceRoot, 'Src', 'A.ts'), 'export const a = 2;\n');
+
+  await expect(row(window, 'Src')).toBeVisible({ timeout: 10_000 });
+  await row(window, 'Src').click();
+  await expect(row(window, 'A.ts')).toBeVisible({ timeout: 10_000 });
+  await expect(nameOf(window, 'A.ts')).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
+  await expect(row(window, 'A.ts')).toContainText(/M$/);
+  await expect(nameOf(window, 'Src')).toHaveClass(/\btext-git-modified\b/);
+  await expect(nameOf(window, 'b.ts')).not.toHaveClass(/text-git-/);
 });
 
 test('不触发窗口获焦地换根(打开最近 / 首次打开):新根的装饰随即出现', async () => {
