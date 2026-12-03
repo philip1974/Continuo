@@ -81,7 +81,13 @@ import { markdownWritingKeys } from './milkdown-writing-keys';
 import { listLeadEmptyPlugin } from './milkdown-list-lead';
 import { clickFocusGuard } from './milkdown-click-focus-guard';
 import { EXTERNAL_DOC_META } from './milkdown-table-editing';
-import { imagePasteSchema, pasteHistoryBoundary, tableCellAlignmentSchema, tableHeaderAlignmentSchema } from './milkdown-paste';
+import {
+  dropTextAsMarkdown,
+  imagePasteSchema,
+  pasteHistoryBoundary,
+  tableCellAlignmentSchema,
+  tableHeaderAlignmentSchema,
+} from './milkdown-paste';
 import { tableBlockConfig } from '@milkdown/kit/component/table-block';
 import { listItemBlockConfig } from '@milkdown/kit/component/list-item-block';
 import { linkTooltipConfig } from '@milkdown/kit/component/link-tooltip';
@@ -553,6 +559,8 @@ function CrepeEditor({
     // 粘贴前后断开撤销;粘贴网页 HTML 时图片 title 不取 alt(代码块语言见 milkdown-math 的代码块 schema)。BDD: src/__tests__/editor-clipboard/
     crepe.editor.use(pasteHistoryBoundary);
     crepe.editor.use(imagePasteSchema);
+    // 从编辑视图外(代码编辑器 / 其它应用)拖来的纯文字与粘贴一样按 Markdown 解析。BDD: src/__tests__/milkdown-drag-drop/
+    crepe.editor.use(dropTextAsMarkdown);
     // 粘贴 HTML 表格:没有对齐的列不写成 `:-`(第七十二轮审计 B10)。BDD: src/__tests__/milkdown-table-editing/
     crepe.editor.use(tableCellAlignmentSchema);
     crepe.editor.use(tableHeaderAlignmentSchema);

@@ -20,7 +20,15 @@ Markdown 编辑模式(Milkdown)里拖动内容的落点(第一〇六轮审计 B 
 - 拖动经过编辑器时不显示块间指示线(落点不在块间,不画误导的线;落点由浏览器的拖放光标示意)。
 - 从别的编辑器(另一个编辑器组的 Markdown 编辑视图)拖来的文字同样插在放下处。
 
-### 2. 整块拖动(块手柄)
+### 2. 从编辑视图外拖来的纯文字(代码编辑器 / 其它应用)
+
+- 只带 `text/plain`(没有 `text/html`、不是本视图里的拖动)的拖入与粘贴纯文本一样按 Markdown 解析(剪贴板插件无 HTML 时按
+  Markdown 解析,见 `src/__tests__/editor-clipboard/` §4):代码编辑器里 `**bold** and # not` 拖到 `Target para.` 末尾 → 保存为
+  `Target para.**bold** and # not`(此前按字面插入、保存成 `\*\*bold\*\*`)。落点 / 选区 / 撤销仍是 ProseMirror 默认 drop。
+- 落点在代码块里 → 按纯文本插入(与代码块里粘贴相同)。
+- 本视图里的拖动(带 Markdown 源码的 `text/plain`)仍是移动,不按源码重新解析;别的 Markdown 编辑视图拖来的(带 `text/html`)按 HTML。
+
+### 3. 整块拖动(块手柄)
 
 - 拖动时显示块间指示线,放下后整块移到线所在的块边界(落点在别的块的文字中间也不拆开那个块)。
 - 从别的编辑器用块手柄拖来的整块:目标编辑器同样显示指示线、落到块边界。
@@ -37,4 +45,5 @@ Markdown 编辑模式(Milkdown)里拖动内容的落点(第一〇六轮审计 B 
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Editor/milkdown-drop-indicator-guard.ts` | `installBlockDropIndicator`:替换指示线插件(只接管整块拖动);`dropIndicatorDestroyGuard`(编辑器销毁后指示线迟到的隐藏不抛错) |
-| `src/panels/Editor/MilkdownEditor.tsx` | 创建 Crepe 时安装上面两项 |
+| `src/panels/Editor/milkdown-paste.ts` | `dropTextAsMarkdown`:编辑视图外拖来的纯文字按 Markdown 解析(只换默认 drop 的切片,`clipboardTextParser`) |
+| `src/panels/Editor/MilkdownEditor.tsx` | 创建 Crepe 时安装上面三项 |

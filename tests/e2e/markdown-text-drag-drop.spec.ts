@@ -94,6 +94,54 @@ test('拖动选中的粗体词到另一段文字后:插在放下处、不显示�
   await expect.poll(() => readFile(file, 'utf8')).toBe(MD);
 });
 
+const CODE_EDITOR = 'main .cm-content[data-language="typescript"]';
+
+/**
+ * 另一组的代码编辑器(x.ts)全选后拖到 Markdown 编辑视图里 target 文字之后放下(CodeMirror 自己的 dragstart 填 dataTransfer:
+ * 只有 text/plain)。
+ */
+async function dragCodeEditorTextAfter(window: Page, target: string): Promise<void> {
+  const cm = window.locator(CODE_EDITOR);
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+KeyA');
+  const tb = await wordBox(window, target);
+  const to = { x: tb.x + tb.w + 1, y: tb.y + tb.h / 2 };
+  await cm.evaluate((el, to) => {
+    const dt = new DataTransfer();
+    const r = el.getBoundingClientRect();
+    const opts = (x: number, y: number): DragEventInit => ({ dataTransfer: dt, bubbles: true, cancelable: true, clientX: x, clientY: y });
+    el.dispatchEvent(new DragEvent('dragstart', opts(r.x + 5, r.y + 5)));
+    const tgt = document.elementFromPoint(to.x, to.y)!;
+    tgt.dispatchEvent(new DragEvent('dragenter', opts(to.x, to.y)));
+    tgt.dispatchEvent(new DragEvent('dragover', opts(to.x, to.y)));
+    tgt.dispatchEvent(new DragEvent('drop', opts(to.x, to.y)));
+    el.dispatchEvent(new DragEvent('dragend', opts(to.x, to.y)));
+  }, to);
+}
+
+test('另一组代码编辑器里的文字拖到 Markdown 编辑视图:与粘贴一样按 Markdown 解析;落在代码块里为纯文本', async ({ window, workspaceRoot }) => {
+  const DMD = 'Target para.\n\n```\ncode\n```\n';
+  const file = path.join(workspaceRoot, 'd.md');
+  writeFileSync(file, DMD);
+  writeFileSync(path.join(workspaceRoot, 'x.ts'), '**bold** and # not');
+  await openWorkspaceFile(window, ['d.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.splitEditor'));
+  await expect(window.locator('.wm-tab-nav')).toHaveCount(2, { timeout: 10_000 });
+  await openWorkspaceFile(window, ['x.ts']);
+  await expect(window.locator(CODE_EDITOR)).toHaveText('**bold** and # not');
+  await expect(window.locator(`${PM}:visible`)).toHaveCount(1);
+
+  await dragCodeEditorTextAfter(window, 'Target para.');
+  await expect(window.locator(`${PM} p strong`)).toHaveText('bold');
+  await dragCodeEditorTextAfter(window, 'code');
+  await window.locator(`${PM} p`).first().click();
+  await save(window);
+  await expect
+    .poll(() => readFile(file, 'utf8'))
+    .toBe('Target para.**bold** and # not\n\n```\ncode**bold** and # not\n```\n');
+});
+
 test('列表项文字拖到标题末尾:插进标题,不在文件开头新开列表', async ({ window, workspaceRoot }) => {
   const file = await openInEdit(window, workspaceRoot);
   expect(await dragWordAfter(window, 'two', 'Title')).toBe(false);

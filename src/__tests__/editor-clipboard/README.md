@@ -57,7 +57,7 @@
 
 - 粘贴前后断开撤销(prosemirror-history 默认把 500ms 内相邻改动并成一组):粘贴后紧接着输入,撤销只撤掉输入
 - 从代码编辑器复制来的内容(带编辑器元数据)按纯文本当 Markdown 解析,不用随附的高亮 HTML(源码模式复制的 `# 标题`
-  粘回编辑模式仍是标题)
+  粘回编辑模式仍是标题);从代码编辑器 / 其它应用拖来的纯文字同样按 Markdown 解析,见 `src/__tests__/milkdown-drag-drop/`
 - 粘贴网页 HTML:图片 `title` 只取 `title` 属性(上游缺省回落到 `alt`);代码块语言依次取 `<pre data-language>` /
   `<pre data-lang>` / `<code data-language>` / `<code data-lang>` / `<code class="language-*">` / `lang-*`(code 或 pre 上),
   只认语言名形状的值(字母数字与 `+ # . - _`,≤ 64),取不到 → 无语言

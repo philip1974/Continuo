@@ -158,6 +158,15 @@ export function pasteRepairedSlice(view: EditorView, slice: Slice): boolean {
   return true;
 }
 
+/** 纯文本按 Markdown 解析成切片(同剪贴板插件粘贴纯文本:解析 → DOM → parseSlice);解析不了 → null。 */
+function markdownSlice(ctx: Ctx, text: string): Slice | null {
+  const doc = ctx.get(parserCtx)(text);
+  if (!doc || typeof doc === 'string') return null;
+  const schema = ctx.get(schemaCtx);
+  const dom = DOMSerializer.fromSchema(schema).serializeFragment(doc.content);
+  return DOMParser.fromSchema(schema).parseSlice(dom);
+}
+
 /** 粘贴的是代码编辑器复制的内容 → 按纯文本解析成 Markdown 插入(handlePaste;不归自己 → false)。 */
 export function pasteEditorCopyAsMarkdown(ctx: Ctx, view: EditorView, event: ClipboardEvent): boolean {
   const data = event.clipboardData;
@@ -165,12 +174,39 @@ export function pasteEditorCopyAsMarkdown(ctx: Ctx, view: EditorView, event: Cli
   if (view.state.selection.$from.node().type.spec.code) return false; // 代码块里:交给默认粘贴(纯文本)
   const text = data.getData('text/plain');
   if (text === '') return false;
-  const doc = ctx.get(parserCtx)(text);
-  if (!doc || typeof doc === 'string') return false;
-  const schema = ctx.get(schemaCtx);
-  const dom = DOMSerializer.fromSchema(schema).serializeFragment(doc.content);
-  return dispatchSlice(view, DOMParser.fromSchema(schema).parseSlice(dom));
+  const slice = markdownSlice(ctx, text);
+  return slice !== null && dispatchSlice(view, slice);
 }
+
+/**
+ * 从编辑视图外拖来的纯文字(代码编辑器 / 其它应用:不是本视图的拖动、没有 text/html)按 Markdown 解析,与粘贴纯文本一致(剪贴板插件
+ * 无 HTML 时按 Markdown 解析;此前拖入按字面插入,保存成 `\*\*bold\*\*`)。只换 ProseMirror 默认 drop 解析出的切片
+ *(clipboardTextParser),落点 / 选区 / 撤销仍走默认;本视图里的拖动用 view.dragging 的切片(移动语义不变),代码块里的落点
+ * ProseMirror 在调用 clipboardTextParser 前就按纯文本插入。clipboardTextParser 粘贴时也会调用 —— 只在这次 drop 里生效。
+ */
+export const dropTextAsMarkdown = $prose((ctx) => {
+  let externalTextDrop = false;
+  return new Plugin({
+    key: new PluginKey('continuoDropTextAsMarkdown'),
+    props: {
+      handleDOMEvents: {
+        drop: (view, event) => {
+          const data = event.dataTransfer;
+          externalTextDrop = !!data && !view.dragging && data.getData('text/html') === '';
+          // 默认 drop 同步解析;没走到解析(落点取不到 / 别的插件接管)也不留到之后的粘贴
+          if (externalTextDrop) queueMicrotask(() => (externalTextDrop = false));
+          return false;
+        },
+      },
+      clipboardTextParser: (text, _$context, plain) => {
+        // 类型声明要求返回 Slice;ProseMirror 只取真值,null = 不接手(默认按行拆段落)
+        if (!externalTextDrop || plain) return null as unknown as Slice;
+        externalTextDrop = false;
+        return markdownSlice(ctx, text) as Slice;
+      },
+    },
+  });
+});
 
 const LANGUAGE_NAME = /^[\w+#.-]{1,64}$/;
 

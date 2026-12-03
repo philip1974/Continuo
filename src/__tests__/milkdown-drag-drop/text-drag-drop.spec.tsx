@@ -179,6 +179,35 @@ describe('拖动选中文字:插在放下处(ProseMirror 默认落点),不跳到
   });
 });
 
+describe('从编辑器外(代码编辑器 / 其它应用)拖来的纯文字:与粘贴同样按 Markdown 解析', () => {
+  const TARGET = 'Target para.\n\n```\ncode\n```\n';
+
+  async function mountTarget(): Promise<{ crepe: CrepeType; view: EditorView }> {
+    render(<MilkdownEditor tabId="/w/d.md" fileName="/w/d.md" defaultValue={TARGET} />);
+    return mountAt(0, TARGET);
+  }
+
+  it('只带 text/plain 的拖入:`**bold**` 成粗体、行中 `#` 是普通字符,插在放下处(保存不转义)', async () => {
+    const { crepe, view } = await mountTarget();
+    const e = await dropAt(view, range(view, 'Target para.').to, { 'text/plain': '**bold** and # not' });
+    expect(e.defaultPrevented).toBe(true);
+    expect(crepe.getMarkdown()).toBe('Target para.**bold** and # not\n\n```\ncode\n```\n');
+  });
+
+  it('落点在代码块里:按纯文本插入(与代码块里粘贴相同)', async () => {
+    const { crepe, view } = await mountTarget();
+    await dropAt(view, range(view, 'code').to, { 'text/plain': '**x**' });
+    expect(crepe.getMarkdown()).toBe('Target para.\n\n```\ncode**x**\n```\n');
+  });
+
+  it('编辑视图内部拖动(带 text/plain 的 Markdown 源码):仍是移动,不按源码重新解析', async () => {
+    const { crepe, view } = await mountOne();
+    startTextDrag(view, 'bold');
+    await dropAt(view, range(view, 'here').to, { 'text/plain': '**bold**', 'text/html': '<strong>bold</strong>' });
+    expect(crepe.getMarkdown()).toBe('First para with  word.\n\nSecond para here**bold**.\n\n- item one\n- item two\n');
+  });
+});
+
 describe('整块拖动(块手柄):仍按块间指示线落到块与块之间', () => {
   it('拖动时显示指示线;放下后整块移到块间,文字中的落点不拆开别的块', async () => {
     const { crepe, view } = await mountOne();
