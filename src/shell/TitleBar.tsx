@@ -90,8 +90,10 @@ const TITLE_PAD_DEFAULT = 'px-12';
 /**
  * 顶部对齐的选择器(Modal placement="top")从标题栏底边开始(VSCode layout.ts quickPickTop:无命令中心时 = 标题栏高度):把标题栏
  * 底边写进本文档的 --wm-modal-top-offset,随标题栏尺寸(缩放 / counter-zoom)更新;卸载时移除(无应用内标题栏 → 缺省 0)。
+ * counterZoom 作依赖:改缩放级别时 resize 先于标题栏 zoom 更新(读到旧反向缩放下的底边),而标题栏自身坐标尺寸不变、
+ * ResizeObserver 不再触发 —— zoom 提交后须重新测量。
  */
-function useModalTopOffset(ref: RefObject<HTMLElement | null>, rendered: boolean): void {
+function useModalTopOffset(ref: RefObject<HTMLElement | null>, rendered: boolean, counterZoom: number | undefined): void {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!rendered || el === null) return;
@@ -109,7 +111,7 @@ function useModalTopOffset(ref: RefObject<HTMLElement | null>, rendered: boolean
       view?.removeEventListener('resize', update);
       root.style.removeProperty('--wm-modal-top-offset');
     };
-  }, [ref, rendered]);
+  }, [ref, rendered, counterZoom]);
 }
 
 function showTitlePathMenu(): void {
@@ -161,7 +163,7 @@ export function TitleBar() {
   // macOS 标题栏代理图标 = 标题里显示的磁盘文件(VSCode setRepresentedFilename;终端等非编辑器面板活动 / 无标题文件 → 清除)。
   const represented = representedFilenameOf(filePath);
   const headerRef = useRef<HTMLElement>(null);
-  useModalTopOffset(headerRef, mac);
+  useModalTopOffset(headerRef, mac, counterZoom);
   useEffect(() => {
     if (!mac) return;
     // 推送失败只影响代理图标,不打扰用户(测试替身可能没有该方法:同样吞掉)

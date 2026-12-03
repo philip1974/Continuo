@@ -27,6 +27,26 @@ test('Quick Open:输入框位置与结果数无关,紧贴标题栏下方', async
   expect(await gapBelowTitleBar(window)).toBe(0);
 });
 
+// 改缩放级别时 resize 先于标题栏反向缩放(counter-zoom)更新,而标题栏自身坐标尺寸不变、ResizeObserver 不再触发:偏移须在
+// 反向缩放更新后重测,不能停在上一次缩放的标题栏底边(第 201 轮:0 → -3 后盖住标题栏约 26px,回 0 留 26px 空隙)。
+test('改缩放级别后(不改窗口尺寸)Quick Open 仍紧贴标题栏下方', async ({ window }) => {
+  const width = (): Promise<number> => window.evaluate(() => globalThis.innerWidth);
+  // 先等外壳就绪(测试钩子随外壳挂上)
+  await openQuickOpen(window);
+  expect(await gapBelowTitleBar(window)).toBe(0);
+  await window.keyboard.press('Escape');
+  await expect(quickOpenInput(window)).toBeHidden();
+  for (const level of [-3, 0, 3, 0]) {
+    const before = await width();
+    await window.evaluate((z) => globalThis.__continuoTest!.setSettingValue('window.zoomLevel', z), level);
+    await expect.poll(width).not.toBe(before);
+    await openQuickOpen(window);
+    await expect.poll(() => gapBelowTitleBar(window), { timeout: 2_000 }).toBe(0);
+    await window.keyboard.press('Escape');
+    await expect(quickOpenInput(window)).toBeHidden();
+  }
+});
+
 test('命令面板:有结果与无匹配时输入框位置不变,紧贴标题栏下方', async ({ window }) => {
   await openCommandPalette(window);
   const input = commandPaletteInput(window);

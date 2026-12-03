@@ -31,6 +31,9 @@
   标题栏按 `1 / 缩放系数` 反向缩放,高度与文字在任何缩放(缩小与放大)下都与 100% 时相同;100% 时不加 `zoom`。
 - 缩放系数经 preload `coApi.window.getZoomFactor()`(`webFrame.getZoomFactor()`,同步)读取;页面缩放改变视口的 CSS 尺寸并派发
   `resize`,标题栏据此更新。取不到(无 preload)按 1。非 macOS 是原生标题栏,不干预。
+- 顶部选择器偏移 `--wm-modal-top-offset`(标题栏底边,见 `design-system-modal`)在反向缩放提交后重新测量:`resize` 先于
+  标题栏 `zoom` 更新、标题栏自身坐标尺寸不变(ResizeObserver 不触发),否则偏移停在上一次缩放的底边(⌘P 盖住标题栏或留空隙)。
+  e2e `picker-top-placement.spec.ts`(缩放 0 → -3 → 0 → 3 → 0,不改窗口尺寸)
 
 ## 红绿灯留位(macOS)
 

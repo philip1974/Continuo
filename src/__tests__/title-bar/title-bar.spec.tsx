@@ -180,6 +180,37 @@ describe('TitleBar · macOS 界面缩放下高度不变', () => {
     expect(header(container).style.zoom).toBe('');
   });
 
+  // 缩放改变时窗口 resize 先于标题栏 zoom 更新:resize 时读到的还是旧反向缩放下的底边;标题栏自身坐标尺寸不变,ResizeObserver
+  // 不再触发。顶部选择器偏移须在反向缩放更新后重新测量,不能停在上一次缩放的值(第 201 轮)。
+  it('macOS:改缩放级别后 --wm-modal-top-offset = 新反向缩放下的标题栏底边(无需窗口尺寸再变)', () => {
+    setPlatform('MacIntel');
+    const proto = HTMLElement.prototype;
+    const original = proto.getBoundingClientRect;
+    // 标题栏 h-9 = 36px:页面坐标下底边 = 36 × 自身 zoom
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      const bottom = this.tagName === 'HEADER' ? 36 * (Number(this.style.zoom) || 1) : 0;
+      return { top: 0, left: 0, right: 0, bottom, width: 0, height: bottom, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    };
+    try {
+      const offset = () => document.documentElement.style.getPropertyValue('--wm-modal-top-offset');
+      render(<TitleBar />);
+      expect(offset()).toBe('36px');
+      for (const [factor, px] of [
+        [0.8, '45px'],
+        [1, '36px'],
+        [1.5, '24px'],
+      ] as const) {
+        h.zoom.mockReturnValue(factor);
+        act(() => {
+          window.dispatchEvent(new Event('resize'));
+        });
+        expect(offset()).toBe(px);
+      }
+    } finally {
+      proto.getBoundingClientRect = original;
+    }
+  });
+
   it('非 macOS(原生标题栏)不渲染应用内标题栏;取不到缩放系数:不反向缩放', () => {
     setPlatform('Win32');
     h.zoom.mockReturnValue(0.8);
