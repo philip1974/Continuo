@@ -8,6 +8,7 @@ import {
   focusFallbackIndex,
   goneTreeIds,
   handleTreeKeyDown,
+  isBlankTreeAreaTarget,
   isRowControlTarget,
   matchTreeKeyCommand,
   pageFocusTarget,
@@ -20,6 +21,25 @@ import {
 
 const ev = (init: Partial<KeyboardEvent>): KeyboardEvent =>
   ({ key: '', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...init }) as KeyboardEvent;
+
+describe('isBlankTreeAreaTarget(行下方空白)', () => {
+  it('只看滚动容器内:容器本身 / 树容器是空白;行、行内按钮 / 输入框不是;祖先 aside role="none" 不算行', () => {
+    document.body.innerHTML =
+      '<aside role="none"><div id="scroll"><div role="tree"><div role="treeitem"><span>a</span><button>x</button><input></div></div></div></aside>';
+    const scroll = document.getElementById('scroll')!;
+    expect(isBlankTreeAreaTarget(scroll, scroll)).toBe(true);
+    expect(isBlankTreeAreaTarget(scroll.querySelector('[role="tree"]'), scroll)).toBe(true);
+    expect(isBlankTreeAreaTarget(scroll.querySelector('span'), scroll)).toBe(false);
+    expect(isBlankTreeAreaTarget(scroll.querySelector('button'), scroll)).toBe(false);
+    expect(isBlankTreeAreaTarget(scroll.querySelector('input'), scroll)).toBe(false);
+    // 容器外(portal 里的菜单项经 React 树冒泡上来)不算空白
+    const menuItem = document.createElement('div');
+    menuItem.setAttribute('role', 'menuitem');
+    document.body.appendChild(menuItem);
+    expect(isBlankTreeAreaTarget(menuItem, scroll)).toBe(false);
+    document.body.innerHTML = '';
+  });
+});
 
 describe('matchTreeKeyCommand', () => {
   it('Enter → open;带修饰键的 Enter 不算', () => {

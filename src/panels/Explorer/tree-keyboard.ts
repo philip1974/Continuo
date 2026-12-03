@@ -365,6 +365,17 @@ export function isRowControlTarget(target: EventTarget | null): boolean {
 }
 
 /**
+ * 指针事件落在树滚动容器 `container` 里没有行 / 行内控件的地方(行下方空白;VSCode listWidget onViewPointer 无行)。
+ * 只看容器内:容器的祖先(侧栏 `<aside role="none">`)不算;不在容器 DOM 里的目标(经 React 树从 portal 冒泡上来的右键菜单项)不算空白。
+ */
+export function isBlankTreeAreaTarget(target: EventTarget | null, container: Element): boolean {
+  const el = target as Element | null;
+  if (el === null || typeof el.closest !== 'function' || !container.contains(el)) return false;
+  const hit = el.closest('[role="treeitem"], [role="none"], button, input');
+  return hit === null || !container.contains(hit);
+}
+
+/**
  * 只把焦点移到 item(选中、锚点不变),并把 DOM 焦点移到该行(滚动到可见)。资源管理器的键盘导航(↑ / ↓ / Home / End /
  * PageUp / PageDown / 键入跳转)同 VSCode:explorer 不开 selectionNavigation,listCommands updateFocus 只改焦点。
  */

@@ -52,6 +52,7 @@ import {
   neighborAfterRemoval,
   EXPLORER_FILE_TREE_ATTR,
   isRowControlTarget,
+  isBlankTreeAreaTarget,
   pageFocusTarget,
   rangeSelectionOnClick,
   repairSelectionAnchor,
@@ -2687,13 +2688,18 @@ export function FolderTree({ root }: { root: string }) {
             // 单击没有行的地方(行下方空白):清除选中与锚点(VSCode listWidget onViewPointer:index 为 undefined →
             // setFocus([]) / setSelection([]) / setAnchor(undefined))。焦点留在原处(headless-tree 无「无焦点」状态,同 Esc)。
             // 右键是 contextmenu 事件,空白处菜单照旧。
-            const el = e.target as Element;
-            if (e.button !== 0 || el.closest?.('[role="treeitem"], [role="none"], button, input') != null) return;
+            if (e.button !== 0 || !isBlankTreeAreaTarget(e.target, e.currentTarget)) return;
             if ((tree.getState().selectedItems ?? []).length === 0) return;
             tree.setSelectedItems([]);
             tree.getDataRef<SelectionDataRef>().current.selectUpToAnchorId = null;
           }}
-          onContextMenuCapture={bumpTreeInputSeq}
+          onContextMenuCapture={(e) => {
+            bumpTreeInputSeq();
+            // 行下方空白处右键:焦点进树的焦点行(VSCode 列表 domNode 含空白区,按下即列表获焦)—— 否则右键按下时焦点落到 body,
+            // 根菜单关闭后无处还原、树变非活动。在 Radix 打开菜单(记录打开前焦点)之前做。
+            if (visibleItems.length === 0 || !isBlankTreeAreaTarget(e.target, e.currentTarget)) return;
+            tree.getFocusedItem().getElement()?.focus({ preventScroll: true });
+          }}
           onKeyDownCapture={bumpTreeInputSeq}
           onScroll={(e) => {
             if (visible) lastScrollTopRef.current = e.currentTarget.scrollTop;

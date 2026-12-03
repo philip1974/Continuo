@@ -96,7 +96,10 @@ function setPlatform(p: string): void {
 }
 
 async function mount() {
-  const r = render(<FolderTree root="/work" />);
+  // 同真实侧栏:树在 <aside role="none"> 里(空白判定不能把祖先的 role="none" 当成行)
+  const r = render(<FolderTree root="/work" />, {
+    wrapper: ({ children }: { children: React.ReactNode }) => <aside role="none">{children}</aside>,
+  });
   await waitFor(() => expect(row(r.container, '/work/beta.ts')).not.toBeNull());
   return r;
 }
@@ -384,6 +387,20 @@ describe('FolderTree · 空白处单击清除选中;多选树语义', () => {
       fireEvent.click(scroller);
     });
     await waitFor(() => expect(selectedPaths(container)).toEqual([]));
+  });
+
+  it('行下方空白处右键:焦点进树的焦点行(VSCode 列表含空白区),根菜单关闭后还原到它', async () => {
+    const { container } = await mount();
+    await focusRow(container, '/work/beta.ts');
+    act(() => (document.activeElement as HTMLElement).blur());
+    const scroller = container.querySelector('[role="tree"]')!.parentElement!;
+    act(() => {
+      fireEvent.contextMenu(scroller);
+    });
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(document.activeElement).toBe(row(container, '/work/beta.ts'));
   });
 
   it('单击行本身不算空白(选中照常)', async () => {

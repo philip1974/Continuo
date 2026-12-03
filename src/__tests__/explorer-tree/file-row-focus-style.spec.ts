@@ -60,12 +60,13 @@ describe('选中 / 焦点样式随树是否为活动列表变化', () => {
     expect(read('panels/Explorer/FolderTree.tsx')).toContain('data-selection-tree=""');
   });
 
-  it('tree-active 变体 = 树容器获焦(focus-within)或树 / 树内行的右键菜单开着;HC 非活动树选中轮廓改 dotted', () => {
+  // 行为(菜单开着 / 关闭到焦点还原之间 / 空白处根菜单)见 tree-active-menu.spec.tsx
+  it('tree-active 变体 = 树容器获焦(focus-within)或树 / 树内行 / 树外层的右键菜单开着(data-menu-open);HC 非活动树选中轮廓改 dotted', () => {
     expect(read('styles/tailwind.css')).toContain(
-      '@custom-variant tree-active (:where([data-selection-tree]:is(:focus-within, [data-state="open"], :has([data-state="open"]))) &);',
+      '@custom-variant tree-active (:where([data-selection-tree]:is(:focus-within, [data-menu-open], :has([data-menu-open]), [data-menu-open] *)) &);',
     );
     expect(read('styles/high-contrast.css')).toMatch(
-      /\[data-selection-tree\]:not\(:focus-within, \[data-state="open"\], :has\(\[data-state="open"\]\)\) \[aria-selected="true"\] \{\s*outline-style: dotted;/,
+      /\[data-selection-tree\]:not\(:focus-within, \[data-menu-open\], :has\(\[data-menu-open\]\), \[data-menu-open\] \*\) \[aria-selected="true"\] \{\s*outline-style: dotted;/,
     );
   });
 });

@@ -65,10 +65,19 @@ export function TabContextMenu({
   // 外部拖入 / 窗口失焦关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open
   //(设置项行的「更多操作」按钮靠 group-data-[state=open] 显示)。
   const dismissContextMenu = useDismissContextMenu(useCallback(() => setOpen(false), []));
+  // 菜单开着、以及关闭后到焦点还原为止(Radix 卸载后 setTimeout 里才调 onCloseAutoFocus)触发区带 data-menu-open:
+  // 搜索结果树保持活动选中色(tree-active,见 tailwind.css),关菜单不闪一帧非活动。
+  const [menuActive, setMenuActive] = useState(false);
   return (
-    <Menu.Root onOpenChange={setOpen}>
+    <Menu.Root
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) setMenuActive(true);
+      }}
+    >
       <Menu.Trigger
         data-state={open ? 'open' : 'closed'}
+        data-menu-open={menuActive ? '' : undefined}
         asChild
         onContextMenu={(e) => {
           // 记下打开前的焦点(右键按下 / Shift+F10 时在 tab 上),按触发区所在文档取 —— popout 子窗里全局 document 是主窗。
@@ -97,6 +106,7 @@ export function TabContextMenu({
               // 编辑器)、点菜单外部时焦点进了被点的元素,都以那里为准(VSCode 同);点外部而焦点没去处(popout 子窗里
               // 点到的元素被菜单的 pointer-events:none 挡住、拿不到焦点)→ 回到打开前的焦点,不丢输入。
               e.preventDefault();
+              setMenuActive(false);
               const skip = skipFocusRestoreRef.current;
               skipFocusRestoreRef.current = false;
               const prev = restoreFocusRef.current;

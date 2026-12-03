@@ -186,10 +186,18 @@ export function ContextMenu({
   const focusRestore = useRef(createMenuFocusRestore()).current;
   // 侧栏隐藏 / 外部拖入时只卸载内容(Radix 内部 open 留作 true)→ 触发区 data-state 按本组件的 open。
   const close = useCallback(() => setOpen(false), []);
+  // 菜单开着、以及关闭后到焦点还原为止(Radix FocusScope 卸载后 setTimeout 才还原焦点)触发区带 data-menu-open:
+  // 所在树保持活动选中色(tree-active,见 tailwind.css),关菜单不闪一帧非活动(VSCode 无中间帧)。
+  const [menuActive, setMenuActive] = useState(false);
+  const onOpenChange = useCallback((next: boolean) => {
+    setOpen(next);
+    if (next) setMenuActive(true);
+  }, []);
+  const onFocusRestored = useCallback(() => setMenuActive(false), []);
 
   return (
-    <Menu.Root onOpenChange={setOpen}>
-      <Menu.Trigger data-state={open ? 'open' : 'closed'} asChild>
+    <Menu.Root onOpenChange={onOpenChange}>
+      <Menu.Trigger data-state={open ? 'open' : 'closed'} data-menu-open={menuActive ? '' : undefined} asChild>
         {children}
       </Menu.Trigger>
       {open && (
@@ -202,6 +210,7 @@ export function ContextMenu({
           pluginItems={pluginItems}
           focusRestore={focusRestore}
           onClose={close}
+          onFocusRestored={onFocusRestored}
         />
       )}
     </Menu.Root>
@@ -212,6 +221,8 @@ interface ContextMenuContentProps extends Omit<ContextMenuProps, 'children'> {
   readonly focusRestore: MenuFocusRestore;
   /** 侧栏保活隐藏 / 外部拖入进入窗口时调用:卸载菜单内容(见 ContextMenuContent 内注释)。稳定引用。 */
   readonly onClose: () => void;
+  /** 关闭后焦点还原时(Radix onCloseAutoFocus,还原前同一任务内)调用:撤掉触发区的 data-menu-open。稳定引用。 */
+  readonly onFocusRestored: () => void;
 }
 
 function ContextMenuContent({
@@ -223,6 +234,7 @@ function ContextMenuContent({
   pluginItems,
   focusRestore,
   onClose,
+  onFocusRestored,
 }: ContextMenuContentProps) {
   const t = useT();
   const dismissContextMenu = useDismissContextMenu(onClose);
@@ -277,7 +289,10 @@ function ContextMenuContent({
         // a11y(A27):默认保留 Radix 关闭后焦点还原(Esc / 普通项关闭 → 焦点回触发行,键盘可用)。
         // 仅「新建/重命名」一次性跳过还原 —— 它们随后打开 CreateInput/RenameInput 并 rAF
         // 自聚焦,还原会把焦点抢回行 div(导致 Esc 落错元素被树 hotkeys 吞)。见 menu-close-focus.ts。
-        onCloseAutoFocus={focusRestore.onCloseAutoFocus}
+        onCloseAutoFocus={(e) => {
+          focusRestore.onCloseAutoFocus(e);
+          onFocusRestored();
+        }}
       >
         {/* 分组与顺序照 VSCode fileActions.contribution.ts(MenuId.ExplorerContext):navigation ─ 4_search ─ 5_cutcopypaste
             ─ 6_copypath ─ 7_modification。空白处 = 根(不列剪切 / 复制 / 路径 / 重命名 / 删除)。 */}

@@ -83,7 +83,9 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   否则清除选中与锚点(`list.clear`)。查找条打开时 Esc 先关查找条;重命名 / 新建输入框里的 Esc 是放弃输入。刻意差异:单选时
   VSCode 还清焦点 —— headless-tree 没有「无焦点」状态(`focusedItem: null` 即把首项当焦点),焦点留在原处;没有可清的时不截住
 - 单击行下方空白处:清除选中与锚点(VSCode `listWidget` `onViewPointer` 点到无行处 `setFocus([])` / `setSelection([])` /
-  `setAnchor(undefined)`;焦点同上留在原处);空白处右键菜单照旧。树容器 `aria-multiselectable="true"`(VSCode 多选列表同)
+  `setAnchor(undefined)`;焦点同上留在原处);空白处右键菜单照旧,右键时焦点进树的焦点行(VSCode 列表 domNode 含空白区,按下即
+  列表获焦),菜单关闭后焦点还原到它、树仍是活动列表。「空白」只看滚动容器内(侧栏 `<aside role="none">` 等祖先不算行;
+  `isBlankTreeAreaTarget`)。树容器 `aria-multiselectable="true"`(VSCode 多选列表同)
 - →(VSCode `list.expand`,when = 可展开 || 有子项):折叠的目录 → 展开;已展开且有子项 → 焦点到第一个子项;文件 / 已展开的空目录
   → 无动作(焦点、选中都不动;库默认 `expandOrDown` 会移到下一行,`tree-config` 覆盖该热键)
 - PageDown / PageUp(VSCode `list.focusPageDown` / `focusPageUp`,`listWidget.focusNextPage` / `focusPreviousPage`,`pageFocusTarget`):
@@ -128,7 +130,10 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
   (`--md-focus-ring`,经 theme.css `@theme inline` 暴露为 `--color-focus-ring`,两主题各有取值)
 - 选中 / 焦点样式随树是否为活动列表变化(VSCode `listWidget`:`.monaco-list:focus .selected` 用 activeSelectionBackground,否则
   inactiveSelectionBackground;focusOutline 只在 `:focus` 下画)。树容器带 `data-selection-tree`,`tailwind.css` 的 `tree-active`
-  变体 = 焦点在树内,或树 / 树内行的右键菜单开着(菜单获焦时不闪成非活动)。活动:选中 `bg-accent/15`(同搜索结果 / 大纲选中行),
+  变体 = 焦点在树内,或树 / 树内行 / 树外层(空白处根菜单挂在滚动容器上)的右键菜单开着(菜单获焦时不闪成非活动)。菜单触发区的
+  `data-menu-open` 从打开延续到关闭后焦点还原(Radix 卸载菜单后 `setTimeout` 才还原焦点,中间帧焦点不在树内;VSCode 无中间帧),
+  所以 Esc 关菜单不闪一帧非活动色;菜单项把焦点移到树外(如打开编辑器)则还原后即非活动、不残留(`tree-active-menu.spec.tsx`,
+  e2e `file-row-selected-visual` 逐帧 / 逐次 DOM 变更采样)。活动:选中 `bg-accent/15`(同搜索结果 / 大纲选中行),
   焦点行左侧 accent 竖条;非活动(如双击打开后焦点进编辑器):选中 `bg-hover`、不画竖条。搜索结果 / 大纲选中行同理
   (`picker-row` `treeRowClassName`;弹层 picker 输入框始终获焦,仍用 `pickerRowClassName`)。高对比主题:非活动树的选中行轮廓
   改 dotted(VSCode `listSelectionOutline` 1px dotted contrastActiveBorder),活动树沿用实线

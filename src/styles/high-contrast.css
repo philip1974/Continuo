@@ -42,7 +42,7 @@
 /* 非活动树(资源管理器 / 搜索结果 / 大纲失焦且无右键菜单)的选中行:1px dotted(VSCode listWidget listSelectionOutline
  * `outline: 1px dotted contrastActiveBorder`;活动树里焦点行另有实线焦点轮廓,这里活动树沿用上面的实线)。 */
 :root:is(.hc-black, .hc-light)
-  [data-selection-tree]:not(:focus-within, [data-state="open"], :has([data-state="open"])) [aria-selected="true"] {
+  [data-selection-tree]:not(:focus-within, [data-menu-open], :has([data-menu-open]), [data-menu-open] *) [aria-selected="true"] {
   outline-style: dotted;
 }
 /* 实心填充状态(市场选中标签 = 实心强调色底的原生按钮、主按钮 / outlined 按钮悬停、已打开开关悬停):上面的选中 / 悬停轮廓

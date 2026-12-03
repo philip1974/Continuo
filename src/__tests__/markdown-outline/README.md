@@ -84,7 +84,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    - **获焦**(同搜索结果树,第 197 轮 B1):键盘获焦(Tab)没有活动行时选中第一行;指针按下(单击行 / 展开箭头)引起的获焦不设
      默认活动行、不滚回顶部 —— 单击的行成为活动行并定位(此前先选中第一行并滚到顶,点击落到别处丢失)。指针获焦后仍没有活动行时
      Enter / 空格 / ← / → 消费但不作用于任何行,↑ / ↓ / Home 到第一行、End 到最后一行;
-   - **选中样式**:树获焦(或右键菜单开着)时活动行 accent 底 + 竖条,失焦时非活动选中色 `bg-hover`、无竖条(VSCode
+   - **选中样式**:树获焦时活动行 accent 底 + 竖条,失焦时非活动选中色 `bg-hover`、无竖条(VSCode
      list.inactiveSelectionBackground;同资源管理器 / 搜索结果,见 `explorer-tree` README「行的选中 / 焦点样式」);
    - **读屏**:`role=tree`(名称「大纲」)+ `aria-activedescendant`;`treeitem` 带 `aria-level` / `aria-expanded`(有子项时)/
      `aria-selected` / `aria-posinset` / `aria-setsize`,可访问名称为标题文字;空状态只静态显示(不带 role / aria-live:
