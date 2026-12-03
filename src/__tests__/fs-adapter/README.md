@@ -20,7 +20,7 @@
 
 ### listDir(absPath, opts?)
 - `opts.maxDepth` 默认 1(只列当前层),传 >1 才递归
-- 递归深度硬上限 `LIST_DIR_MAX_DEPTH = 32`(electron/shared/fs-limits.ts,main 与 Quick Open 共用),传 100 也截断到 32;只是递归兜底(不跟随 symlink 不会死循环,工作量由 maxFiles / 总条目上限约束)。旧值 10 会让 Quick Open 漏掉深层文件
+- 无递归深度硬上限:Quick Open 与在文件中查找传 `LIST_DIR_UNLIMITED_DEPTH`(electron/shared/fs-limits.ts)扫全工作区(VSCode Quick Open / ripgrep 无深度限制;此前 32 层硬上限让更深的文件 ⌘P / 搜索都找不到且无提示)。不靠深度防环:不跟随 symlink 不会成环,跟随时 realpath 遍历栈检测;工作量由 maxFiles / 总条目上限(目录也计数)约束,路径超过系统长度上限的子目录跳过并计数
 - `opts.exclude` 默认 `['.git', '.svn', '.hg', 'CVS', 'node_modules', '.DS_Store', 'Thumbs.db']`(LIST_DIR_DEFAULT_EXCLUDE)
 - 自定义 `exclude` 完全替换默认(传空数组 = 显式要看 `.git`)
 - 不跟随符号链接:用 `lstat`,symlink 标 `isSymlink: true` 不递归

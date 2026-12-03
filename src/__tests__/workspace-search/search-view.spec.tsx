@@ -413,11 +413,12 @@ describe('结果树与计数', () => {
     const [, name, dir, badge] = Array.from(row.children) as HTMLElement[];
     expect(name!.textContent).toBe('a.ts');
     expect(name!.className).toMatch(/\bmin-w-0\b/);
-    expect(name!.className).toMatch(/\btruncate\b/);
+    // 截断用 overflow-hidden + text-ellipsis + whitespace-pre(文件名空格照原样显示)
+    expect(name!.className).toMatch(/\btext-ellipsis\b.*\bwhitespace-pre\b/);
     expect(name!.className).not.toMatch(/\bshrink-0\b/);
     expect(dir!.textContent).toBe('src');
     expect(dir!.className).toMatch(/\bmin-w-0\b/);
-    expect(dir!.className).toMatch(/\btruncate\b/);
+    expect(dir!.className).toMatch(/\btext-ellipsis\b.*\bwhitespace-pre\b/);
     // 目录的收缩权重远大于文件名:空间不够时目录先缩到 0,文件名再截断
     expect(dir!.className).toMatch(/\bshrink-\[\d{3,}\]/);
     expect(badge!.className).toMatch(/\bshrink-0\b/);

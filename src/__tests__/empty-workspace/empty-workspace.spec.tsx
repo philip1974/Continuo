@@ -164,7 +164,7 @@ describe('EmptyWorkspace', () => {
     const name = Array.from(item.querySelectorAll('span')).find((el) => el.textContent === 'workspace')!;
     expect(name.className).toMatch(/\bshrink-0\b/);
     expect(name.className).toMatch(/max-w-\[60%\]/);
-    expect(name.className).toMatch(/\btruncate\b/);
+    expect(name.className).toMatch(/\btext-ellipsis\b.*\bwhitespace-pre\b/);
     const parent = item.querySelector<HTMLElement>('.wm-truncate-start')!;
     expect(parent.textContent).toBe('/private/tmp/very/long/parent/path');
     expect(parent.className).toMatch(/\bflex-1\b/);

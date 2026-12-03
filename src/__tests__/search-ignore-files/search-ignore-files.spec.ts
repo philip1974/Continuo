@@ -6,7 +6,7 @@ import path from 'node:path';
 import { scanDir } from '../../../electron/main/ipc/fs/list-dir';
 import { runTextSearch } from '../../../electron/main/search/text-search';
 import { walkWorkspaceFiles } from '../../plugins/quick-open/walk-files';
-import { LIST_DIR_MAX_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
+import { LIST_DIR_UNLIMITED_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 import type { SearchFileResult, SearchQuery } from '../../../electron/shared/workspace-search';
 import { SEARCH_USE_IGNORE_FILES } from '../../plugins/settings/core-setting-specs';
 import { listDirInputSchema } from '../../../electron/main/ipc/fs.ipc';
@@ -28,7 +28,7 @@ function write(rel: string, content = 'needle'): void {
 
 async function scanned(useIgnoreFiles = true, base = root): Promise<string[]> {
   const { entries } = await scanDir(base, {
-    maxDepth: LIST_DIR_MAX_DEPTH,
+    maxDepth: LIST_DIR_UNLIMITED_DEPTH,
     exclude: SEARCH_DEFAULT_EXCLUDE,
     withStats: false,
     useIgnoreFiles,

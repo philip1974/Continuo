@@ -11,12 +11,12 @@ import type { IpcFail, IpcOk, IpcResult } from '../../../electron/shared/ipc-res
 import { QUICK_OPEN_MAX_FILES, type QuickOpenFile } from './store';
 import { stripRootPrefix } from '@/lib/path-cross';
 import { toLowerSameLength } from '@/lib/fuzzy-scorer';
-import { LIST_DIR_MAX_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
+import { LIST_DIR_UNLIMITED_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../../electron/shared/fs-limits';
 
 const DEFAULT_MAX_FILES = QUICK_OPEN_MAX_FILES;
-// 搜全工作区(VSCode 同款,无业务深度限制):取 list-dir 的递归硬上限。此前写死 8 层,第 9 层起的文件不进
-// 候选(截图审计:8 层目录下的长文件名 .ts 搜「ts」搜不到)。扫描量仍由 maxFiles(QUICK_OPEN_MAX_FILES)与总条目上限约束。
-const DEFAULT_MAX_DEPTH = LIST_DIR_MAX_DEPTH;
+// 搜全工作区(VSCode 同款,无深度限制)。此前先写死 8 层、后取 list-dir 的 32 层硬上限,更深的文件不进候选且无提示。
+// 扫描量仍由 maxFiles(QUICK_OPEN_MAX_FILES)与总条目上限约束。
+const DEFAULT_MAX_DEPTH = LIST_DIR_UNLIMITED_DEPTH;
 const EMPTY_QUICK_OPEN_FILES: readonly QuickOpenFile[] = [];
 
 // VSCode files.exclude + search.exclude 默认(构建产物目录不硬排除,靠 .gitignore);与「在文件中查找」同一来源。

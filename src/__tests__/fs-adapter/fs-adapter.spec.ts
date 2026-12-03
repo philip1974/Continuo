@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { listDir, sortDirsFirst } from '../../../electron/main/ipc/fs/list-dir';
-import { LIST_DIR_MAX_DEPTH } from '../../../electron/shared/fs-limits';
+import { LIST_DIR_UNLIMITED_DEPTH } from '../../../electron/shared/fs-limits';
 import { readFile } from '../../../electron/main/ipc/fs/read-file';
 import { atomicWriteFile } from '../../../electron/main/ipc/fs/atomic-write';
 import { renameEntry } from '../../../electron/main/ipc/fs/rename';
@@ -175,21 +175,19 @@ describe('listDir', () => {
     expect(inner!.path).toBe(path.join(dir, 'sub', 'inner.txt'));
   });
 
-  it('maxDepth 超过硬上限被截断到 LIST_DIR_MAX_DEPTH(深层目录照常列出,超出硬上限的不再递归)', async () => {
-    // 硬上限只是递归深度兜底(不跟随 symlink,不会死循环;工作量由 maxFiles / 总条目上限约束)。
-    // 真实项目(Java 包路径、monorepo)十几层很常见,10 层的旧上限会让 Quick Open 漏掉深层文件。
+  it('无深度硬上限:LIST_DIR_UNLIMITED_DEPTH 扫到 40 层深的文件;显式 maxDepth 照常截断', async () => {
+    // VSCode Quick Open / 搜索(ripgrep)无深度限制。递归不靠深度防环:不跟随 symlink 不会成环,跟随时由 realpath 遍历栈
+    // 检测;工作量由 maxFiles / 总条目上限约束,单条路径深度受系统路径长度限制(超长 → ENAMETOOLONG 跳过并计数)。
     const segs = (n: number): string[] => Array.from({ length: n }, (_, i) => `d${i}`);
-    const nested = path.join(dir, ...segs(15));
-    await mkdir(nested, { recursive: true });
-    await writeFile(path.join(nested, 'deep15.txt'), 'D');
-    const tooDeep = path.join(dir, ...segs(LIST_DIR_MAX_DEPTH));
-    await mkdir(tooDeep, { recursive: true });
-    await writeFile(path.join(tooDeep, 'beyond.txt'), 'B');
+    const deep = path.join(dir, ...segs(40));
+    await mkdir(deep, { recursive: true });
+    await writeFile(path.join(deep, 'deep40.txt'), 'D');
 
-    const items = await listDir(dir, { maxDepth: 100 });
-    expect(items.some((i) => i.name === 'deep15.txt')).toBe(true);
-    // 文件位于第 LIST_DIR_MAX_DEPTH+1 层 → 截断
-    expect(items.some((i) => i.name === 'beyond.txt')).toBe(false);
+    const items = await listDir(dir, { maxDepth: LIST_DIR_UNLIMITED_DEPTH });
+    expect(items.some((i) => i.path === path.join(deep, 'deep40.txt'))).toBe(true);
+    // 调用方显式给的深度仍生效(文件在第 41 层)
+    const shallow = await listDir(dir, { maxDepth: 40 });
+    expect(shallow.some((i) => i.name === 'deep40.txt')).toBe(false);
   });
 
   it('symlink 默认不递归,标 isSymlink', async () => {

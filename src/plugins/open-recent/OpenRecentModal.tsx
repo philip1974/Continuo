@@ -10,6 +10,7 @@
 
 import { useMemo } from 'react';
 import { Button, Input, Modal, TruncateStart } from '@/design';
+import { FILE_NAME_TEXT_CLASS, FILE_PATH_PRE_STYLE, revealInvisibleChars } from '@/lib/untrusted-text';
 import { useT } from '@/i18n';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { pathEquals } from '@/lib/path-cross';
@@ -140,14 +141,17 @@ function OpenRecentBody({ onMissing }: { readonly onMissing: (path: string) => v
                   aria-label={recentRootAccessibleName(item.path)}
                   onClick={(e) => openItem(item, e)}
                 >
-                  <span className="max-w-[60%] shrink-0 truncate font-medium">{item.name}</span>
+                  <span className={`max-w-[60%] shrink-0 ${FILE_NAME_TEXT_CLASS} font-medium`}>
+                    {revealInvisibleChars(item.name)}
+                  </span>
                   {item.parent !== '' && (
                     <TruncateStart
                       text={item.parent}
                       title={item.path}
+                      style={FILE_PATH_PRE_STYLE}
                       className={`min-w-0 flex-1 text-2xs ${pickerRowSecondaryClassName(selected)}`}
                     >
-                      {item.parent}
+                      {revealInvisibleChars(item.parent)}
                     </TruncateStart>
                   )}
                 </li>

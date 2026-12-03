@@ -69,6 +69,17 @@ describe('TitleBar', () => {
     expect(container.textContent).toContain('myapp');
   });
 
+  it('文件名 / 文件夹名开头 / 结尾 / 连续空格照原样显示(white-space: pre,VSCode iconlabel 同)', () => {
+    useWorkspaceStore.setState({ root: '/Users/foo/my  app ' });
+    useEditorStore.setState({
+      tabs: [{ id: '/Users/foo/my  app /src/ a  b.ts', filePath: '/Users/foo/my  app /src/ a  b.ts', content: 'x', originalContent: 'x', dirty: false }],
+      activeTabId: '/Users/foo/my  app /src/ a  b.ts',
+    });
+    const { container } = render(<TitleBar />);
+    const pre = [...container.querySelectorAll('[data-title-text] .whitespace-pre')].map((el) => el.textContent);
+    expect(pre).toEqual([' a  b.ts', 'my  app ']);
+  });
+
   it('dirty=true → 文件名追加 " ●"', () => {
     useEditorStore.setState({
       tabs: [

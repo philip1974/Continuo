@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { listDir, scanDir } from '../../../electron/main/ipc/fs/list-dir';
 import { runTextSearch } from '../../../electron/main/search/text-search';
-import { LIST_DIR_MAX_DEPTH } from '../../../electron/shared/fs-limits';
+import { LIST_DIR_UNLIMITED_DEPTH } from '../../../electron/shared/fs-limits';
 import type { SearchFileResult, SearchQuery } from '../../../electron/shared/workspace-search';
 
 const canTestPermissions = process.platform !== 'win32' && process.getuid?.() !== 0;
@@ -73,7 +73,7 @@ describe('递归扫描:读不了的子目录跳过并计数', () => {
     write('locked/secret.ts');
     write('locked/inner/deep.ts');
     lock('locked', 0o000);
-    const r = await scanDir(root, { maxDepth: LIST_DIR_MAX_DEPTH, withStats: false });
+    const r = await scanDir(root, { maxDepth: LIST_DIR_UNLIMITED_DEPTH, withStats: false });
     const rels = r.entries.filter((e) => !e.isDirectory).map((e) => path.relative(root, e.path)).sort();
     expect(rels).toEqual(['a.ts', path.join('src', 'b.ts')]);
     expect(r.skippedDirs).toBe(1);
@@ -83,7 +83,7 @@ describe('递归扫描:读不了的子目录跳过并计数', () => {
     write('top.ts');
     const undo = makeOverlongTree();
     try {
-      const r = await scanDir(root, { maxDepth: LIST_DIR_MAX_DEPTH, withStats: false });
+      const r = await scanDir(root, { maxDepth: LIST_DIR_UNLIMITED_DEPTH, withStats: false });
       expect(r.entries.some((e) => e.name === 'top.ts')).toBe(true);
       expect(r.skippedDirs).toBeGreaterThanOrEqual(1);
     } finally {

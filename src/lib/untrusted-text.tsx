@@ -52,6 +52,15 @@ export function visibleUntrustedBlockText(text: string): string {
 export { revealInvisibleChars } from '../../electron/shared/reveal-invisible-chars';
 
 /**
+ * 单行文件名 / 路径的截断类:同 Tailwind truncate,但 white-space: pre —— 开头 / 结尾 / 连续空格照原样显示(` a.txt`、
+ * `a  b.txt` 与 `a.txt`、`a b.txt` 看得出不同;VSCode iconlabel.css `.label-name` / `.label-description` white-space: pre)。
+ * 文本须先经 revealInvisibleChars(换行等已换成「�」,pre 下不会折行)。
+ */
+export const FILE_NAME_TEXT_CLASS = 'overflow-hidden text-ellipsis whitespace-pre';
+/** 同上,给 TruncateStart 显示的路径(其 `.wm-truncate-start` 不分层,Tailwind utility 盖不过,用行内样式)。 */
+export const FILE_PATH_PRE_STYLE = { whiteSpace: 'pre' } as const;
+
+/**
  * 对方可控的长文本完整显示(授权弹窗里要执行的命令):限高、可滚动、可折行的等宽块。label = 读屏名称(区域可 Tab 到,
  * 方向键滚动;内容即全文)。
  */

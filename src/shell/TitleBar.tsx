@@ -21,6 +21,7 @@ import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useT } from '@/i18n';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
+import { revealInvisibleChars } from '@/lib/untrusted-text';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { basenameForChrome } from '@/lib/path-label';
 import { editorPathTooltip, editorTabTitle } from '@/panels/Editor/untitled';
@@ -199,7 +200,8 @@ export function TitleBar() {
           e.preventDefault();
           showTitlePathMenu();
         }}>
-        {fileName}
+        {/* 文件名 / 文件夹名开头 / 结尾 / 连续空格照原样显示(VSCode iconlabel white-space: pre);分隔符不受影响 */}
+        {fileName !== null && <span className="whitespace-pre">{fileName}</span>}
         {dirty && (
           <>
             <span aria-hidden="true"> ●</span>
@@ -207,7 +209,7 @@ export function TitleBar() {
           </>
         )}
         {sep}
-        {wsLabel}
+        {wsLabel !== null && <span className="whitespace-pre">{revealInvisibleChars(wsLabel)}</span>}
         {fallback}
       </span>
     </header>

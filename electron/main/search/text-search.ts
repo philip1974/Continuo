@@ -15,7 +15,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { openForReadNonBlocking, readBytesCappedFromHandle } from '../lib/read-fh-capped';
 import { decodeTextFile, detectEncodingByBom } from '../lib/text-codec';
 import { createSearchLineCollector, type SearchLineCollector } from '../../shared/search-editor-lines';
-import { LIST_DIR_DEFAULT_EXCLUDE, LIST_DIR_MAX_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../shared/fs-limits';
+import { LIST_DIR_DEFAULT_EXCLUDE, LIST_DIR_UNLIMITED_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../shared/fs-limits';
 import {
   buildSearchRegExp,
   compileGlobList,
@@ -90,7 +90,7 @@ export async function runTextSearch(opts: TextSearchOptions): Promise<TextSearch
   };
 
   const { entries, skippedDirs: skippedUnreadableDirs } = await scanDir(root, {
-    maxDepth: LIST_DIR_MAX_DEPTH,
+    maxDepth: LIST_DIR_UNLIMITED_DEPTH, // 无深度限制(VSCode / ripgrep 同)
     exclude: query.disregardExcludeSettings === true ? LIST_DIR_DEFAULT_EXCLUDE : SEARCH_DEFAULT_EXCLUDE,
     maxFiles,
     withStats: false,

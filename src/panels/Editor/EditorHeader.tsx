@@ -47,6 +47,7 @@ import {
   type EditorActionSpec,
 } from '@/plugins/registries/EditorActionRegistry';
 import { isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { revealInvisibleChars } from '@/lib/untrusted-text';
 import { TabContextMenu, type TabMenuEntry } from '@/lib/TabContextMenu';
 import { findFileReferences, supportsFileReferences } from './markdown-file-references';
 import { tabCloseTargets, type TabCloseKind } from '@/lib/tab-close-targets';
@@ -650,15 +651,13 @@ export const EditorHeader = memo(function EditorHeader({
           const hoverTitle = tab.preview ? t('panels.editor.tab_preview_tooltip', { title: hoverPath }) : hoverPath;
           const withGit = (s: string): string =>
             isUntitledPath(tab.filePath) || gitLabel === null ? s : `${s} · ${gitLabel}`;
-          const nameClass = `${tab.orphaned ? 'line-through' : ''}${tab.orphaned && gitClass ? ' ' : ''}${gitClass}`;
-          const name =
-            nameClass === '' ? (
-              tabTitle
-            ) : (
-              <span className={nameClass} data-git-title={gitClass ? git!.kind : undefined}>
-                {tabTitle}
-              </span>
-            );
+          // whitespace-pre:文件名开头 / 结尾 / 连续空格照原样显示(VSCode iconlabel.css `.label-name` white-space: pre)
+          const nameClass = `whitespace-pre${tab.orphaned ? ' line-through' : ''}${gitClass ? ` ${gitClass}` : ''}`;
+          const name = (
+            <span className={nameClass} data-git-title={gitClass ? git!.kind : undefined}>
+              {tabTitle}
+            </span>
+          );
           const title = tab.orphaned ? (
             <>
               {name}
@@ -725,8 +724,8 @@ export const EditorHeader = memo(function EditorHeader({
                 title
               )}
               {description != null && (
-                <span data-testid="tab-description" className="ml-1.5 text-fg-dim">
-                  {description}
+                <span data-testid="tab-description" className="ml-1.5 whitespace-pre text-fg-dim">
+                  {revealInvisibleChars(description)}
                 </span>
               )}
             </TabNavItem>

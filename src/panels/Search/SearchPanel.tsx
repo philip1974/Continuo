@@ -7,7 +7,7 @@
 // 结果行右键 / Shift+F10 菜单(VSCode MenuId.SearchContext),外壳同 tab 右键菜单(TabContextMenu)。
 // BDD: src/__tests__/workspace-search/、src/__tests__/list-context-menus/
 
-import { revealInvisibleChars } from '@/lib/untrusted-text';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useShallow } from 'zustand/react/shallow';
@@ -690,12 +690,12 @@ export function SearchPanel() {
                     </span>
                     {/* 超长时目录先收缩(收缩权重远大于文件名)、再截断文件名;徽标 shrink-0 始终可见(VSCode 搜索结果文件行同) */}
                     <span
-                      className={`min-w-0 truncate font-medium ${gitClass || 'text-fg'}`}
+                      className={`min-w-0 ${FILE_NAME_TEXT_CLASS} font-medium ${gitClass || 'text-fg'}`}
                       data-git-title={gitClass ? git!.kind : undefined}
                     >
                       {name}
                     </span>
-                    {dir && <span className={`min-w-0 shrink-[1000] truncate ${pickerRowSecondaryClassName(selected)}`}>{dir}</span>}
+                    {dir && <span className={`min-w-0 shrink-[1000] ${FILE_NAME_TEXT_CLASS} ${pickerRowSecondaryClassName(selected)}`}>{dir}</span>}
                     {gitLetter !== '' && (
                       <span aria-hidden="true" data-git-letter="" className={`ml-auto shrink-0 font-medium ${GIT_KIND_TEXT_CLASS[git!.kind]}`}>
                         {gitLetter}

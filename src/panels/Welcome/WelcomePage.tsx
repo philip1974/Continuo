@@ -10,6 +10,7 @@
 
 import { useId, useRef, type MouseEvent, type ReactNode } from 'react';
 import { Button, KeyCap, Switch, TruncateStart } from '@/design';
+import { FILE_NAME_TEXT_CLASS, FILE_PATH_PRE_STYLE, revealInvisibleChars } from '@/lib/untrusted-text';
 import { useT } from '@/i18n';
 import { formatHotkeyParts, detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
@@ -171,8 +172,14 @@ export function WelcomePage(): ReactNode {
                           data-welcome-recent=""
                         >
                           <span className="flex w-full min-w-0 items-baseline gap-2">
-                            <span className="max-w-[60%] shrink-0 truncate font-medium">{name}</span>
-                            {parent && <TruncateStart text={parent} title={p} className="min-w-0 flex-1 text-2xs text-fg-dim" />}
+                            <span className={`max-w-[60%] shrink-0 ${FILE_NAME_TEXT_CLASS} font-medium`}>
+                              {revealInvisibleChars(name)}
+                            </span>
+                            {parent && (
+                              <TruncateStart text={parent} title={p} style={FILE_PATH_PRE_STYLE} className="min-w-0 flex-1 text-2xs text-fg-dim">
+                                {revealInvisibleChars(parent)}
+                              </TruncateStart>
+                            )}
                           </span>
                         </Button>
                       </li>

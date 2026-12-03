@@ -15,11 +15,12 @@ export const MAX_UNDO_FILE_BYTES = 5_000_000; // 路径字符串上限(与 fs.ip
 /** fs:list-dir 单次遍历的条目硬上限(main list-dir 早停;IPC schema 的 maxFiles 上界对齐到它,E275)。 */
 export const LIST_DIR_TOTAL_ENTRIES_MAX = 100_000;
 /**
- * fs:list-dir 递归深度硬上限(main list-dir 截断;Quick Open 以它扫全工作区)。只是递归兜底:不跟随 symlink 不会
- * 死循环,工作量由 maxFiles / LIST_DIR_TOTAL_ENTRIES_MAX 约束。取真实项目到不了的深度 —— 旧值 10(Quick Open
- * 实用 8)会漏掉 Java 包路径 / monorepo 里的深层文件,而 VSCode 的 Quick Open 搜全工作区、无深度限制。
+ * 递归扫描「不限深度」的 maxDepth(Quick Open 与在文件中查找扫全工作区:VSCode Quick Open / 搜索(ripgrep)无深度限制)。
+ * 递归不靠深度防环:不跟随 symlink 不会成环,跟随时由 realpath 遍历栈检测(见 list-dir walkSubdir);工作量由 maxFiles /
+ * LIST_DIR_TOTAL_ENTRIES_MAX(每个目录也计一条)约束;单条路径的深度受系统路径长度限制(超长 → ENAMETOOLONG,跳过并计数)。
+ * 递归是逐层 await(每层先 opendir 再下钻),不吃同步调用栈。此前固定 32 层,更深的文件 ⌘P / 搜索都找不到且无提示。
  */
-export const LIST_DIR_MAX_DEPTH = 32;
+export const LIST_DIR_UNLIMITED_DEPTH = Number.MAX_SAFE_INTEGER;
 
 // 安全:路径**层级数**上限。长度上限(8192)挡不住「很短的段 × 很多级」:`/a/a/a/…` 可以有 4000 多级,而主进程里
 // 凡是「按层级逐级处理」的代码(逐级 stat 取文件身份、逐级找最近的已存在上级、逐级拼前缀)对它都是线性甚至二次方

@@ -9,7 +9,7 @@ import { walkWorkspaceFiles } from '../../plugins/quick-open/walk-files';
 import { QUICK_OPEN_MAX_FILES } from '../../plugins/quick-open/store';
 import { fuzzyFilter } from '../../plugins/command-palette/fuzzy';
 import { scanDir as mainListDir } from '../../../electron/main/ipc/fs/list-dir';
-import { LIST_DIR_MAX_DEPTH } from '../../../electron/shared/fs-limits';
+import { LIST_DIR_UNLIMITED_DEPTH } from '../../../electron/shared/fs-limits';
 import type { FileEntry, FsScanFilesData } from '../../../electron/shared/fs-entry';
 import type { IpcResult } from '../../../electron/shared/ipc-result';
 import { listDirInputSchema } from '../../../electron/main/ipc/fs.ipc';
@@ -146,7 +146,7 @@ describe('walkWorkspaceFiles', () => {
       return { ok: true, data: { entries: [], skippedDirs: 0 } };
     };
     await walkWorkspaceFiles({ rootPath: '/r', listDir });
-    expect(captured?.maxDepth).toBe(LIST_DIR_MAX_DEPTH);
+    expect(captured?.maxDepth).toBe(LIST_DIR_UNLIMITED_DEPTH);
     expect(captured?.exclude).toContain('bower_components');
     for (const dir of ['dist', 'out', 'build', '.next', '.nuxt', '.cache', '.vite']) expect(captured?.exclude).not.toContain(dir);
     // 也含 listDir 默认的(walkWorkspaceFiles 传了完整列表,不依赖默认 fallback)
@@ -427,6 +427,22 @@ describe('walkWorkspaceFiles · 深层目录(真实 listDir)', () => {
       const names = fuzzyFilter(r.data, 'ts', (f) => f.relPathLower).map((f) => f.name);
       expect(names).toContain(longName);
       expect(names).toContain('a.ts');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('无深度限制(VSCode Quick Open 同):嵌套 40 层的文件进入候选', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'qo-deep40-'));
+    try {
+      const deep = path.join(root, ...Array.from({ length: 40 }, (_, i) => `d${i}`));
+      await mkdir(deep, { recursive: true });
+      await writeFile(path.join(deep, 'deep40.ts'), '');
+      const r = await walkWorkspaceFiles({
+        rootPath: root,
+        listDir: async (p, opts) => ({ ok: true, data: await mainListDir(p, opts) }),
+      });
+      expect(r.ok && r.data.some((f) => f.name === 'deep40.ts')).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

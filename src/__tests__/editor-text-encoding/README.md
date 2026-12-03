@@ -23,8 +23,12 @@
 
 ### 读取(`fs:read-file`)
 - 有 BOM:`EF BB BF` → `utf8bom`,`FF FE` → `utf16le`,`FE FF` → `utf16be`;文本不含 BOM。
-- 无 BOM:前 512 字节的 0 字节全在奇 / 偶数位 → 无 BOM 的 UTF-16 LE / BE;其它位置有 0 字节 → 二进制,
-  `FS_NOT_UTF8`(提示不变)。
+- 无 BOM / UTF-8 BOM:前 512 字节的 0 字节全在奇 / 偶数位 → 无 BOM 的 UTF-16 LE / BE;其它位置有 0 字节 → 二进制,
+  `FS_NOT_UTF8`(提示不变)。只有 UTF-16 BOM 跳过 0 字节检测(VSCode detectEncodingFromBuffer 同):带 UTF-8 BOM 但前
+  512 字节含 NUL 的按二进制处理。
+- 自动判定(BOM / 0 字节规则)的编码解码不可逆(如 0 字节规则判为 UTF-16 而字节数为奇数、UTF-8 BOM 后非法序列)→ 不打开,
+  同「不是 UTF-8」报 `FS_UNKNOWN_ENCODING`,弹编码选择器让用户选编码打开(VSCode 带替换字符打开;此处仍不做有损解码)。
+  `FS_DECODE_FAILED` 只用于用户指定的编码。
 - 否则必须是合法 UTF-8(`utf8`)。像文本但不是 UTF-8(GBK / Shift JIS / Latin-1 …)→ `FS_UNKNOWN_ENCODING`
   (不像改动前那样直接拒绝:资源管理器 / ⌘P / 拖入 / 编辑器内链接打开时改为弹编码选择器,选定后按该编码打开)。
 - **打开并定位**(⌘P `文件:行`、搜索结果、搜索编辑器结果、终端文件链接、调试栈帧 / 断点、转到定义 / Markdown 文件引用,

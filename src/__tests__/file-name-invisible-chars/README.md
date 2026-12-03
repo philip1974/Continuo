@@ -11,6 +11,16 @@
 - 不替换:正常文字(中文、韩文)、emoji ZWJ 组合、ZWNJ(波斯文 / 印地文)
 - 等长替换:Quick Open 的匹配高亮下标照旧对得上;只改显示,实际路径、匹配与排序不变
 
+## 空格照原样显示(`file-name-whitespace.spec.tsx`、e2e `tests/e2e/file-name-whitespace.spec.ts`)
+
+文件名 / 路径开头、结尾的空格与连续空格不再被 HTML 空白折叠吞掉(VSCode `iconlabel.css` `.label-name` / `.label-description`
+`white-space: pre`):` lead.txt` 比 `lead.txt` 宽,`a  b.txt` 与 `a b.txt` 显示不同;超长照旧省略号截断。共用
+`FILE_NAME_TEXT_CLASS`(`overflow-hidden text-ellipsis whitespace-pre`;`TruncateStart` 显示的路径用 `FILE_PATH_PRE_STYLE`)。
+文本先经 `revealInvisibleChars`(换行已换成「�」,不会折行)。覆盖:资源管理器行与根名标题、编辑器 tab 标题与描述、mac 标题栏的文件名 /
+文件夹名(分隔符不受影响)、Quick Open 文件行(名称 + 目录)/ 工作区符号行的路径 / 最近文件夹、搜索结果文件行(名称 + 目录)、
+「打开最近的文件」、欢迎页与空资源管理器的最近文件夹、资源管理器「最近打开」菜单、资源管理器确认框的名字列表、调试面板的源位置。
+不处理:窗口切换列表(显示的是窗口标题)、原生菜单 / 原生对话框 / document.title(由系统绘制)。
+
 ## 与 VSCode 的差异
 
 刻意增强:VSCode 的资源管理器 / tab / Quick Open 原样显示文件名(不处理双向控制字符)。

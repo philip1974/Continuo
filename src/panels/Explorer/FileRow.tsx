@@ -1,5 +1,5 @@
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { revealInvisibleChars } from '@/lib/untrusted-text';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { highlightMatches } from '@/plugins/picker/highlight-matches';
 import { hasFiles } from '@/lib/window-drop'; // 边界(E225):共享早停 hasFiles
 import type { ItemInstance, TreeInstance } from '@headless-tree/core';
@@ -441,8 +441,11 @@ export const FileRow = memo(function FileRow({
         {renameError && <RenameErrorHint id={renameErrorId} message={renameErrorMessage(renameError)} />}
         </div>
       ) : (
+        // 文件名开头 / 结尾 / 连续空格照原样显示(white-space: pre,见 FILE_NAME_TEXT_CLASS),省略号照旧
         <span
-          className={gitKind !== undefined && gitColor ? `truncate ${GIT_KIND_TEXT_CLASS[gitKind]}` : 'truncate'}
+          className={
+            gitKind !== undefined && gitColor ? `${FILE_NAME_TEXT_CLASS} ${GIT_KIND_TEXT_CLASS[gitKind]}` : FILE_NAME_TEXT_CLASS
+          }
           style={decoration?.textColor ? { color: decoration.textColor } : undefined}
         >
           {findMatches ? highlightMatches(data.name, findMatches) : revealInvisibleChars(data.name)}

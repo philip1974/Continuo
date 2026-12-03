@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { revealInvisibleChars } from '@/lib/untrusted-text';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { hasFiles } from '@/lib/window-drop'; // 边界(E225):共享早停 hasFiles
 import {
   basenamePreserveTrailing,
@@ -266,7 +266,7 @@ function ConfirmNameList({ names }: { names: readonly string[] }) {
   return (
     <ul className="mb-2 list-none">
       {shown.map((n, i) => (
-        <li key={i} className="truncate text-fg">
+        <li key={i} className={`${FILE_NAME_TEXT_CLASS} text-fg`}>
           {revealInvisibleChars(n)}
         </li>
       ))}

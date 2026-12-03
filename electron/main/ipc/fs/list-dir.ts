@@ -1,4 +1,4 @@
-import { LIST_DIR_MAX_DEPTH, LIST_DIR_TOTAL_ENTRIES_MAX } from '../../../shared/fs-limits';
+import { LIST_DIR_TOTAL_ENTRIES_MAX } from '../../../shared/fs-limits';
 import { lstat, opendir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { FileEntry } from '../../../shared/fs-entry';
@@ -9,8 +9,6 @@ import { LIST_DIR_DEFAULT_EXCLUDE } from '../../../shared/fs-limits';
 import { compareFileNames } from '../../../shared/compare-file-names';
 import { readFileCappedFd } from '../../lib/read-fh-capped';
 import ignore, { type Ignore } from 'ignore';
-
-const MAX_DEPTH_HARD_LIMIT = LIST_DIR_MAX_DEPTH;
 
 // 边界(E38,plugin-fs E30 主侧 twin):maxFiles 是可选业务上限(只数文件、达标早停返部分,QuickOpen
 // 用)。但默认 Infinity,Explorer/open-recent/drop 不传 maxFiles → 列超宽目录时 readdir+lstat+sort+
@@ -24,7 +22,7 @@ export const MAX_TOTAL_ENTRIES = LIST_DIR_TOTAL_ENTRIES_MAX;
 const DEFAULT_EXCLUDE_SET: ReadonlySet<string> = new Set(LIST_DIR_DEFAULT_EXCLUDE);
 
 export interface ListDirOptions {
-  /** 默认 1(只列当前层)。受 MAX_DEPTH_HARD_LIMIT(= LIST_DIR_MAX_DEPTH)截断。 */
+  /** 默认 1(只列当前层)。无深度硬上限(扫全工作区传 LIST_DIR_UNLIMITED_DEPTH;工作量由 maxFiles / 总条目上限约束)。 */
   readonly maxDepth?: number;
   /** basename 黑名单。默认见 LIST_DIR_DEFAULT_EXCLUDE,自定义完全替换默认。 */
   readonly exclude?: readonly string[];
@@ -75,7 +73,7 @@ export interface ScanPathFilter {
 }
 
 /**
- * 列目录。借鉴 Lokus read_directory_contents_with_depth:深度上限 + 黑名单 + symlink 防御。
+ * 列目录。借鉴 Lokus read_directory_contents_with_depth:深度(maxDepth)+ 黑名单 + symlink 防御。
  *
  * 排序:目录优先,再按 compareFileNames(数字段按数值,对齐 VSCode 资源管理器默认排序)。
  */
@@ -105,7 +103,7 @@ export async function scanDir(
   opts: ListDirOptions = {},
 ): Promise<ScanDirResult> {
   const requested = opts.maxDepth ?? 1;
-  const maxDepth = Math.min(Math.max(requested, 1), MAX_DEPTH_HARD_LIMIT);
+  const maxDepth = Math.max(requested, 1);
   // 边界(E21,perf):exclude 转 Set,大目录下每个目录项的排除判断从 O(N) includes 降为 O(1) has
   // (巨大 exclude 列表 × 宽目录 = 线性放大;schema 已 cap exclude ≤1000,Set 进一步消除热路径开销)。
   const exclude =

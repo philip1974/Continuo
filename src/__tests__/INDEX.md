@@ -1346,6 +1346,7 @@
 ## [file-name-invisible-chars(文件名里的双向控制 / 零宽字符可见化)](./file-name-invisible-chars/README.md)
 
 - [`file-name-invisible-chars.spec.tsx`](./file-name-invisible-chars/file-name-invisible-chars.spec.tsx)
+- [`file-name-whitespace.spec.tsx`](./file-name-invisible-chars/file-name-whitespace.spec.tsx)
 
 ## [文件名 Unicode 归一化(filename-unicode-normalization)](./filename-unicode-normalization/README.md)
 

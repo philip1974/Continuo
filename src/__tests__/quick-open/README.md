@@ -39,7 +39,7 @@
 ```
 
 行为:
-- 调 `listDir(rootPath, { maxDepth: LIST_DIR_MAX_DEPTH(32,list-dir 递归硬上限), exclude: [默认 + extraExclude] })`
+- 调 `listDir(rootPath, { maxDepth: LIST_DIR_UNLIMITED_DEPTH(不限深度;此前 32 层硬上限,嵌套更深的文件不进候选且无提示), exclude: [默认 + extraExclude] })`
   —— 对齐 VSCode「搜全工作区」(无业务深度限制,只受排除规则与结果数上限约束)。此前写死 8 层:8 层目录下的
   文件(截图审计里 `packages/core/src/internal/utils/very/deep/nested/<长文件名>.ts`)根本不进候选,搜「ts」只出浅层
   a.ts / b.ts。模糊匹配与结果数上限都不是原因(见 walk-files.spec.ts「深层目录(真实 listDir)」)

@@ -111,17 +111,21 @@ export function decodeTextFile(bytes: Uint8Array, requested?: TextEncodingId): D
     id = requested === 'utf8' && detectEncodingByBom(bytes) === 'utf8bom' ? 'utf8bom' : requested;
   } else {
     const bom = detectEncodingByBom(bytes);
-    if (bom !== null) {
+    if (bom === 'utf16le' || bom === 'utf16be') {
       id = bom;
     } else {
+      // VSCode detectEncodingFromBuffer 只在 UTF-16 BOM 时跳过 0 字节检测:UTF-8 BOM 后含 NUL 照样判二进制
+      //(BOM 字节非 0,0 字节规则不会把它判成 UTF-16)
       const zero = detectByZeroBytes(bytes);
       if (zero === 'binary') return { ok: false, reason: 'binary' };
-      id = zero ?? 'utf8';
+      id = bom ?? zero ?? 'utf8';
     }
   }
   const text = decodeBody(bytes.subarray(bomLength(id, bytes)), id);
   if (text !== null) return { ok: true, text, encoding: id };
-  return { ok: false, reason: requested === undefined && id === 'utf8' ? 'unknown-encoding' : 'decode-failed' };
+  // 自动判定的编码不可逆(如 0 字节规则判为 UTF-16 而字节数为奇数):仍不打开,但同「不是 UTF-8」让用户选编码打开
+  //(VSCode 带替换字符打开);decode-failed 只留给用户指定的编码
+  return { ok: false, reason: requested === undefined ? 'unknown-encoding' : 'decode-failed' };
 }
 
 export type EncodeOutcome =

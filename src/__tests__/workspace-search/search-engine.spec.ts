@@ -58,6 +58,13 @@ const STREAM_LIMITS = { maxBytes: 1 << 20, wholeReadBytes: 1024, chunkBytes: 256
 describe('排除规则与跳过的文件', () => {
   // VSCode files.exclude + search.exclude 默认:只排除版本控制元数据、node_modules、bower_components;构建产物目录不硬排除
   //(第八十四轮审计 B:被跟踪的 build/ 源码搜不到),生成物靠 .gitignore(见 search-ignore-files)
+  it('无深度限制(VSCode / ripgrep 同):嵌套 40 层的文件照常搜到', async () => {
+    const rel = `${Array.from({ length: 40 }, (_, i) => `d${i}`).join('/')}/deep.ts`;
+    write(rel, 'needle');
+    write('top.ts', 'needle');
+    expect((await search(query('needle'))).rel).toEqual([rel, 'top.ts'].sort());
+  });
+
   it('默认排除表 = VSCode files.exclude + search.exclude:.git / node_modules / bower_components 不搜;dist / out / build / .next 照常搜', async () => {
     expect(SEARCH_DEFAULT_EXCLUDE).toEqual(expect.arrayContaining(['.git', 'node_modules', 'bower_components']));
     write('src/a.ts', 'needle');

@@ -6,6 +6,7 @@ import {
 } from 'react';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { IconButton, MenuItem } from '@/design';
+import { FILE_NAME_TEXT_CLASS, revealInvisibleChars } from '@/lib/untrusted-text';
 import { openRecentRootOrNotify } from './open-recent-root';
 import { useRecentRootMissingPrompt } from './RecentRootMissingDialog';
 import { useSelectWorkspaceFolder } from './hooks/useSelectWorkspaceFolder';
@@ -98,10 +99,10 @@ export function ExplorerHeader({
     // select-none:标题栏是界面外框,右键 / 拖选不选中文字(VSCode 工作台外框不可选;BDD: src/__tests__/chrome-select-none/)
     <div className="group flex h-9 shrink-0 items-center gap-0.5 border-b border-line bg-panel-soft/50 px-3 text-xs select-none">
       <span
-        className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-fg"
+        className={`min-w-0 flex-1 ${FILE_NAME_TEXT_CLASS} text-[11px] font-semibold uppercase tracking-[0.1em] text-fg`}
         title={root}
       >
-        {basename(root)}
+        {revealInvisibleChars(basename(root))}
       </span>
       {/* hover Header 时浮现常用动作图标条(VSCode 同款),默认隐藏避免视觉
        *  噪音。⋯ 溢出菜单常驻,放低频项(展开全部 / 切换 / 关闭)。 */}
@@ -190,7 +191,7 @@ export function ExplorerHeader({
                       void openRecentRootOrNotify(p, setRoot, missingPrompt.onMissing);
                     }}
                   >
-                    <span className="truncate">{name}</span>
+                    <span className={FILE_NAME_TEXT_CLASS}>{revealInvisibleChars(name)}</span>
                   </MenuItem>
                 );
               }

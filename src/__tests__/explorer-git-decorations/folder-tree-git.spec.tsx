@@ -71,7 +71,7 @@ import { coApi } from '@/lib/co-api';
 import { FolderTree } from '../../panels/Explorer/FolderTree';
 
 const nameOf = (container: HTMLElement, p: string) =>
-  container.querySelector(`[title^="${p}"] span.truncate`) as HTMLElement | null;
+  container.querySelector(`[title^="${p}"] span.text-ellipsis`) as HTMLElement | null;
 
 beforeEach(() => {
   h.settings = {};
@@ -104,7 +104,7 @@ describe('文件树 git 装饰', () => {
     h.settings = { 'explorer.decorations.colors': false };
     const b = render(<FolderTree root="/work" />);
     await waitFor(() => expect(b.container.querySelector('[title^="/work/new.ts"]')?.textContent).toMatch(/U$/));
-    expect(nameOf(b.container, '/work/new.ts')!.className).toBe('truncate');
+    expect(nameOf(b.container, '/work/new.ts')!.className).toBe('overflow-hidden text-ellipsis whitespace-pre');
   });
 
   it('两项都关 → 不查询 git、无装饰', async () => {
@@ -112,6 +112,6 @@ describe('文件树 git 装饰', () => {
     const { container } = render(<FolderTree root="/work" />);
     await waitFor(() => expect(nameOf(container, '/work/new.ts')).not.toBeNull());
     expect(coApi.git.status).not.toHaveBeenCalled();
-    expect(nameOf(container, '/work/new.ts')!.className).toBe('truncate');
+    expect(nameOf(container, '/work/new.ts')!.className).toBe('overflow-hidden text-ellipsis whitespace-pre');
   });
 });

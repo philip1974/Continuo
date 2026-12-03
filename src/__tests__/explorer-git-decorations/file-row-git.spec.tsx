@@ -57,7 +57,8 @@ function renderRow(opts: { path?: string; isDir?: boolean; kind?: GitStatusKind;
   );
 }
 
-const nameEl = (c: HTMLElement) => c.querySelector('span.truncate') as HTMLElement;
+// 名称 span:截断 + white-space: pre(文件名空格照原样显示,见 file-name-invisible-chars)
+const nameEl = (c: HTMLElement) => c.querySelector('span.text-ellipsis') as HTMLElement;
 
 afterEach(() => cleanup());
 
@@ -93,7 +94,7 @@ describe('文件', () => {
 
   it('无装饰 → 与原先一致', () => {
     const { container, getByRole } = renderRow({});
-    expect(nameEl(container).className).toBe('truncate');
+    expect(nameEl(container).className).toBe('overflow-hidden text-ellipsis whitespace-pre');
     expect(getByRole('treeitem').textContent).toBe('a.ts');
   });
 });

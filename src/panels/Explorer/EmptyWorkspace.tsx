@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { Button, IconButton, TruncateStart } from '@/design';
+import { FILE_NAME_TEXT_CLASS, FILE_PATH_PRE_STYLE, revealInvisibleChars } from '@/lib/untrusted-text';
 import { useRecentRootMissingPrompt } from './RecentRootMissingDialog';
 import { useRemoveRecentRoot } from './use-remove-recent-root';
 import { openRecentRootOrNotify } from './open-recent-root';
@@ -89,9 +90,13 @@ export function EmptyWorkspace() {
                     {/* 名称优先(VSCode 最近列表同款):名称不收缩(上限 60%),父路径占剩余宽度并从前截断,
                         保留靠近名称的末尾目录;完整路径在 title。 */}
                     <span className="flex w-full min-w-0 items-baseline gap-2">
-                      <span className="max-w-[60%] shrink-0 truncate font-medium">{name}</span>
+                      <span className={`max-w-[60%] shrink-0 ${FILE_NAME_TEXT_CLASS} font-medium`}>
+                        {revealInvisibleChars(name)}
+                      </span>
                       {parent && (
-                        <TruncateStart text={parent} title={p} className="min-w-0 flex-1 text-2xs text-fg-dim" />
+                        <TruncateStart text={parent} title={p} style={FILE_PATH_PRE_STYLE} className="min-w-0 flex-1 text-2xs text-fg-dim">
+                          {revealInvisibleChars(parent)}
+                        </TruncateStart>
                       )}
                     </span>
                   </Button>

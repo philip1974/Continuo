@@ -73,8 +73,18 @@ describe('decodeTextFile:自动识别(VSCode detectEncodingFromBuffer)', () => {
     expect(decodeTextFile(bytes())).toEqual({ ok: true, text: '', encoding: 'utf8' });
   });
 
-  it('UTF-16 BOM 后奇数字节 → 不可逆,decode-failed', () => {
-    expect(decodeTextFile(bytes(0xff, 0xfe, 0x41, 0x00, 0x42))).toEqual({ ok: false, reason: 'decode-failed' });
+  // 自动判定的编码不可逆(VSCode 带替换字符打开)→ 仍拒绝,但按 unknown-encoding 给出「选择编码打开」出路
+  //(decode-failed 只留给用户指定的编码,否则无 BOM 的奇数字节 UTF-16 打不开也选不了编码)
+  it('自动判定的编码不可逆(UTF-16 BOM / 0 字节规则 + 奇数字节、UTF-8 BOM + 非法序列)→ unknown-encoding', () => {
+    expect(decodeTextFile(bytes(0xff, 0xfe, 0x41, 0x00, 0x42))).toEqual({ ok: false, reason: 'unknown-encoding' });
+    expect(decodeTextFile(bytes(0x41, 0x00, 0x42, 0x00, 0x43))).toEqual({ ok: false, reason: 'unknown-encoding' });
+    expect(decodeTextFile(bytes(0x00, 0x41, 0x00, 0x42, 0x00))).toEqual({ ok: false, reason: 'unknown-encoding' });
+    expect(decodeTextFile(bytes(0xef, 0xbb, 0xbf, 0x61, 0xff))).toEqual({ ok: false, reason: 'unknown-encoding' });
+  });
+
+  it('UTF-8 BOM 不跳过 0 字节检测:前 512 字节含 NUL → 二进制(VSCode 只在 UTF-16 BOM 时跳过)', () => {
+    expect(decodeTextFile(bytes(0xef, 0xbb, 0xbf, 0x61, 0x00, 0x62))).toEqual({ ok: false, reason: 'binary' });
+    expect(decodeTextFile(concat(bytes(0xff, 0xfe), utf16le('a')))).toMatchObject({ ok: true, encoding: 'utf16le' });
   });
 });
 

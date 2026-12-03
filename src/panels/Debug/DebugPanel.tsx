@@ -34,6 +34,7 @@ import {
   type DebugVariable,
 } from '@/stores/debug.store';
 import { useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
+import { FILE_NAME_TEXT_CLASS, FILE_PATH_PRE_STYLE, revealInvisibleChars } from '@/lib/untrusted-text';
 import { tWithFallback } from '@/i18n';
 import { DEBUG_COMMANDS, displayedDebugState, runDebugAction, type DebugCommandDef } from './debug-commands';
 import { stopReasonLabel } from './debug-status-announcer';
@@ -556,11 +557,15 @@ function SourceLocation({
   return (
     <span className="flex w-full min-w-0 items-baseline gap-1.5" title={full}>
       <span
-        className={`max-w-[70%] shrink-0 truncate ${emphasized ? 'text-sm font-medium text-fg' : 'text-xs text-fg-muted'}`}
+        className={`max-w-[70%] shrink-0 ${FILE_NAME_TEXT_CLASS} ${emphasized ? 'text-sm font-medium text-fg' : 'text-xs text-fg-muted'}`}
       >
-        {`${name}:${line}`}
+        {revealInvisibleChars(`${name}:${line}`)}
       </span>
-      {parent !== '' && <TruncateStart text={parent} title={full} className="min-w-0 flex-1 text-2xs text-fg-dim" />}
+      {parent !== '' && (
+        <TruncateStart text={parent} title={full} style={FILE_PATH_PRE_STYLE} className="min-w-0 flex-1 text-2xs text-fg-dim">
+          {revealInvisibleChars(parent)}
+        </TruncateStart>
+      )}
     </span>
   );
 }

@@ -63,7 +63,7 @@
      根不符(换根时搜索早于 `window:notify-root` 到达,或从「未打开文件夹」首次打开)→ `SEARCH_START_STALE`,不搜 —— 否则会搜
      上一个文件夹,或一直报「工作区根目录错误」。renderer 收到 STALE 隔 `SEARCH_STALE_RETRY_MS` 用同一 searchId 重发(至多
      `SEARCH_STALE_RETRY_MAX` 次,用尽 → 工作区根目录错误),期间状态「正在搜索…」(与 git:status 的 STALE 同一约定)。
-   - 文件枚举复用 fs:list-dir 的 walker(深度上限 `LIST_DIR_MAX_DEPTH`;**跟随符号链接** —— VSCode `search.followSymlinks`
+   - 文件枚举复用 fs:list-dir 的 walker(不限深度 `LIST_DIR_UNLIMITED_DEPTH`,同 ripgrep;**跟随符号链接** —— VSCode `search.followSymlinks`
      默认开、ripgrep `--follow`:链接到的文件与目录照常搜,含指向工作区外的;结果路径是链接路径,不是真实路径;循环检测同 ripgrep
      (walkdir `check_loop`):链接目标(realpath)已在遍历栈上 → 不下钻,互相指向的链接各走一圈后停住;刻意差异:目标是当前目录的真实
      祖先(如指向 `/`)也直接不下钻(walkdir 会先把该祖先整棵走一遍),防一个链接把整个磁盘扫进来;悬空链接跳过;文件数上限
