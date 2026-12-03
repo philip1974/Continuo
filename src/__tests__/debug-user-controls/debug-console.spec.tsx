@@ -312,6 +312,62 @@ describe('调试控制台', () => {
     expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(true);
   });
 
+  // VSCode REPL 是独立视图,切走不销毁;refreshReplElements 只在原本位于底部时滚到底。
+  describe('切到其它页签再切回:保留滚动位置与跟随状态', () => {
+    let height = 500;
+    const restores: Array<() => void> = [];
+    const stubProto = (prop: 'scrollHeight' | 'clientHeight', get: () => number) => {
+      const desc = Object.getOwnPropertyDescriptor(Element.prototype, prop)!;
+      Object.defineProperty(Element.prototype, prop, { configurable: true, get });
+      restores.push(() => Object.defineProperty(Element.prototype, prop, desc));
+    };
+    afterEach(() => {
+      while (restores.length > 0) restores.pop()!();
+    });
+    const switchAwayAndBack = () => {
+      fireEvent.click(screen.getByRole('tab', { name: 'Call Stack' }));
+      expect(screen.queryByRole('log')).toBeNull();
+      fireEvent.click(screen.getByRole('tab', { name: 'Debug Console' }));
+      return screen.getByRole('log');
+    };
+    const setup = () => {
+      setLocale('en');
+      height = 500;
+      stubProto('scrollHeight', () => height);
+      stubProto('clientHeight', () => 100);
+      startDebugStoreSync();
+      emit({ type: 'started', sessionId: 's1' });
+      emit({ type: 'output', sessionId: 's1', entries: [{ seq: 0, category: 'stdout', output: 'a\n' }] });
+      openConsole();
+      return screen.getByRole('log');
+    };
+
+    it('切走前上翻(不跟随)→ 切回仍在原位置、不跟随,新输出不拽到底', () => {
+      const log = setup();
+      fireEvent.wheel(log, { deltaY: -120 });
+      log.scrollTop = 200;
+      fireEvent.scroll(log);
+      expect(log.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+      const back = switchAwayAndBack();
+      expect(back.scrollTop).toBe(200);
+      expect(back.hasAttribute('data-keep-scroll-bottom')).toBe(false);
+      height = 900;
+      emit({ type: 'output', sessionId: 's1', entries: [{ seq: 1, category: 'stdout', output: 'b\n' }] });
+      expect(screen.getByRole('log').scrollTop).toBe(200);
+    });
+
+    it('切走前在底部(跟随)→ 切回在底部且继续跟随', () => {
+      setup();
+      height = 700;
+      const back = switchAwayAndBack();
+      expect(back.scrollTop).toBe(700);
+      expect(back.hasAttribute('data-keep-scroll-bottom')).toBe(true);
+      height = 900;
+      emit({ type: 'output', sessionId: 's1', entries: [{ seq: 1, category: 'stdout', output: 'b\n' }] });
+      expect(screen.getByRole('log').scrollTop).toBe(900);
+    });
+  });
+
   it('会话结束后才到达的输出使保留的控制台超出上限 → 同样提示更早的未显示', () => {
     startDebugStoreSync();
     emit({ type: 'started', sessionId: 's1' });
@@ -435,6 +491,24 @@ describe('调试控制台 REPL(VSCode Debug Console)', () => {
     expect(input.value).toBe('b');
     key('ArrowDown');
     expect(input.value).toBe('');
+  });
+
+  // VSCode repl.ts HistoryNavigator(Set):再次输入已有的条目 → 从原位置移到最新。
+  it('输入历史去重:a、b、a → 历史为 [b, a]', async () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    openConsole();
+    const input = screen.getByRole('textbox', { name: 'Evaluate expression' }) as HTMLInputElement;
+    await submit(input, 'a');
+    await submit(input, 'b');
+    await submit(input, 'a');
+    const key = (k: string) => fireEvent.keyDown(input, { key: k });
+    key('ArrowUp');
+    expect(input.value).toBe('a');
+    key('ArrowUp');
+    expect(input.value).toBe('b');
+    key('ArrowUp');
+    expect(input.value).toBe('b');
   });
 
   it('对象结果可展开(variablesReference,子变量懒加载);继续运行后不再可展开', async () => {

@@ -13,7 +13,10 @@ vi.mock('@/lib/co-api', () => ({
 }));
 
 import { setLocale } from '@/i18n/translate';
+import { setEditorZoomLevel, zoomedEditorFontSize } from '../../panels/Editor/editor-font-zoom';
+import { EDITOR_FONT_SIZE } from '../../plugins/settings/core-setting-specs';
 import {
+  OUTPUT_LINE_MAX,
   OUTPUT_MAX_CHARS,
   OUTPUT_MAX_LINES,
   _resetOutputChannelsForTest,
@@ -452,5 +455,97 @@ describe('输出面板', () => {
       act(() => appendToOutputChannel('a', 'z\n'));
       expect(body.scrollTop).toBe(123_456);
     });
+  });
+
+  // VSCode OutputEditor.setInput 末尾无条件 revealLastLine():锁定时切换通道也显示新通道末尾,锁定状态不变。
+  it('锁定自动滚动后切换通道 → 新通道滚到末尾,仍锁定', () => {
+    ensureOutputChannel('a', 'Alpha', 'alpha');
+    ensureOutputChannel('b', 'Beta', 'beta');
+    appendToOutputChannel('b', 'beta\n'.repeat(50));
+    const view = render(<Output />);
+    const body = view.container.querySelector<HTMLElement>('[data-output-channel]')!;
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => 800 });
+    fireEvent.click(view.getByRole('button', { name: 'Turn Auto Scrolling Off' }));
+    body.scrollTop = 0;
+    fireEvent.click(view.getByRole('button', { name: 'Output channel: Alpha' }));
+    fireEvent.click(view.getByRole('menuitemradio', { name: 'Beta' }));
+    expect(body.getAttribute('data-output-channel')).toBe('b');
+    expect(body.scrollTop).toBe(800);
+    expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
+    // 之后的写入仍不跟随
+    body.scrollTop = 100;
+    act(() => appendToOutputChannel('b', 'more\n'));
+    expect(body.scrollTop).toBe(100);
+  });
+
+  // VSCode output.contribution.ts registerSwitchOutputAction:菜单分组 扩展通道 → 内置通道,组内按标题排序(MenuRegistry)。
+  it('通道下拉按显示名排序(插件通道在前、宿主通道在后,各自按名称)', () => {
+    ensureOutputChannel('z', 'Zeta', 'zeta');
+    ensureOutputChannel('h', 'Host log', null);
+    ensureOutputChannel('a', 'alpha', 'alpha');
+    ensureOutputChannel('b', 'Beta', 'beta');
+    const view = render(<Output />);
+    fireEvent.click(view.container.querySelector<HTMLElement>('[data-output-channel-picker]')!);
+    // 当前通道(首个建的 Zeta)带勾号
+    expect(view.getAllByRole('menuitemradio').map((el) => el.textContent?.replace('✓', ''))).toEqual([
+      'alpha',
+      'Beta',
+      'Zeta',
+      'Host log',
+    ]);
+  });
+
+  // VSCode 输出视图是编辑器,沿用 editor.fontFamily / editor.fontSize / editor.lineHeight 与编辑器字体缩放。
+  it('输出内容使用编辑器字体族、字号(含缩放)与行高', () => {
+    ensureOutputChannel('a', 'Alpha', 'alpha');
+    appendToOutputChannel('a', 'x\n');
+    const view = render(<Output />);
+    const content = () => view.container.querySelector<HTMLElement>('[data-output-channel] > div')!;
+    expect(content().className).toContain('var(--wm-editor-font-family,var(--wm-font-mono))');
+    expect(content().className).toContain('var(--wm-editor-line-height,1.4)');
+    expect(content().className.split(/\s+/)).not.toEqual(expect.arrayContaining(['text-xs']));
+    expect(content().className.split(/\s+/)).not.toEqual(expect.arrayContaining(['font-mono']));
+    expect(content().style.fontSize).toBe(`${zoomedEditorFontSize(EDITOR_FONT_SIZE.default, 0)}px`);
+    act(() => setEditorZoomLevel(2));
+    try {
+      expect(content().style.fontSize).toBe(`${zoomedEditorFontSize(EDITOR_FONT_SIZE.default, 2)}px`);
+    } finally {
+      act(() => setEditorZoomLevel(0));
+    }
+  });
+});
+
+describe('通道内容:行分隔与单行上限', () => {
+  it('单独的 \\r 也是换行(VSCode 文本模型同);\\r\\n 只算一个换行', () => {
+    ensureOutputChannel('c', 'C', null);
+    appendToOutputChannel('c', 'a\rb\r\nc\n\rd');
+    expect(readOutputChannel('c').lines).toEqual(['a', 'b', 'c', '']);
+    expect(text('c')).toBe('a\nb\nc\n\nd');
+  });
+
+  it('跨 append 边界的 \\r + \\n 合并为一个换行;\\r 后接其它内容照常换行', () => {
+    ensureOutputChannel('c', 'C', null);
+    appendToOutputChannel('c', 'a\r');
+    expect(readOutputChannel('c').lines).toEqual(['a']);
+    appendToOutputChannel('c', '\nb\r');
+    appendToOutputChannel('c', 'c\n');
+    expect(text('c')).toBe('a\nb\nc');
+    expect(readOutputChannel('c').lines).toEqual(['a', 'b', 'c']);
+    // 只吞紧跟 \r 的那一个 \n
+    appendToOutputChannel('c', 'd\r');
+    appendToOutputChannel('c', '\n');
+    appendToOutputChannel('c', '\n');
+    expect(readOutputChannel('c').lines).toEqual(['a', 'b', 'c', 'd', '']);
+  });
+
+  it('超长行分多次 append 与单次写入结果一致(超出上限的部分丢到换行为止)', () => {
+    const long = 'x'.repeat(OUTPUT_LINE_MAX + 50);
+    ensureOutputChannel('once', 'Once', null);
+    appendToOutputChannel('once', `${long}\nnext\n`);
+    ensureOutputChannel('split', 'Split', null);
+    for (let i = 0; i < long.length; i += 3000) appendToOutputChannel('split', long.slice(i, i + 3000));
+    appendToOutputChannel('split', '\nnext\n');
+    expect(readOutputChannel('once').lines).toEqual([`${'x'.repeat(OUTPUT_LINE_MAX)}…`, 'next']);
+    expect(readOutputChannel('split').lines).toEqual(readOutputChannel('once').lines);
   });
 });

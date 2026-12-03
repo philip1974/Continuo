@@ -14,6 +14,7 @@ import { DropdownMenu } from '@/lib/dropdown-menu';
 import { createUserScrollIntent } from '@/lib/user-scroll-intent';
 import { selectAllWithin } from '@/lib/select-all-within';
 import { ChevronDownIcon, ClearAllIcon, LockIcon } from '@/lib/ui-icons';
+import { useEditorFontStyle } from '@/panels/Editor/editor-font-zoom';
 import {
   clearOutputChannel,
   setActiveOutputChannel,
@@ -158,15 +159,20 @@ export function Output() {
   /** 补偿设下的 scrollTop:它的 scroll 事件回声不算用户滚动。 */
   const compensatedTop = useRef<number | null>(null);
   const activeChannelId = active?.id ?? null;
+  /** 上次提交时显示的通道:换了通道(含首次显示)→ 无论是否锁定都滚到末尾(VSCode OutputEditor.setInput 末尾 revealLastLine,锁定状态不变)。 */
+  const shownChannelRef = useRef<string | null>(null);
+  const fontStyle = useEditorFontStyle();
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body || activeChannelId === null) return;
-    if (autoScroll) {
+    const switched = shownChannelRef.current !== activeChannelId;
+    shownChannelRef.current = activeChannelId;
+    if (autoScroll || switched) {
       body.scrollTop = body.scrollHeight;
       programmaticTop.current = body.scrollTop;
       referenceRef.current = null;
-      return;
+      if (autoScroll) return;
     }
     const ref = referenceRef.current;
     // 用户正在滚动 / 已滚到底部(下一个 scroll 事件据此解锁)→ 不补偿。
@@ -308,8 +314,13 @@ export function Output() {
         data-keep-scroll-bottom={autoScroll ? '' : undefined}
         className="relative min-h-0 flex-1 overflow-auto [overflow-anchor:none] outline-none keyboard-focus:outline-solid keyboard-focus:outline-1 keyboard-focus:-outline-offset-1 keyboard-focus:outline-focus-ring"
       >
-        {/* key = 通道:块按「绝对行号区间」判等,不同通道的同号区间内容不同,切换通道时整体重建。 */}
-        <div key={active.id} className="whitespace-pre-wrap break-words px-3 py-2 font-mono text-xs text-fg">
+        {/* key = 通道:块按「绝对行号区间」判等,不同通道的同号区间内容不同,切换通道时整体重建。
+            字体族 / 字号(含编辑器字体缩放)/ 行高同编辑器(VSCode 输出视图是编辑器,沿用 editor.fontFamily / fontSize / lineHeight)。 */}
+        <div
+          key={active.id}
+          style={fontStyle}
+          className="whitespace-pre-wrap break-words px-3 py-2 [font-family:var(--wm-editor-font-family,var(--wm-font-mono))] [line-height:var(--wm-editor-line-height,1.4)] text-fg"
+        >
           {renderChunks(snapshot)}
         </div>
       </div>

@@ -18,6 +18,8 @@ export default class OutScroll extends Plugin {
     let n = 0;
     globalThis.__outWrite = (k) => { for (let i = 0; i < k; i += 1) this.app.output.appendLine('scroll line ' + n++); };
     globalThis.__outWrite(400);
+    const other = this.app.output.createOutputChannel('Out Other');
+    for (let i = 0; i < 400; i += 1) other.appendLine('other line ' + i);
   }
 }
 `;
@@ -121,6 +123,34 @@ test('已锁定:弹出到子窗 / 收回主窗后停在原位置、仍锁定', a
     const { child, back } = await popOutAndBack(app, win);
     expect(child).toEqual(before);
     expect(back).toEqual(before);
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});
+
+// 第 216 轮 B 组:VSCode OutputEditor.setInput 末尾无条件 revealLastLine() —— 锁定时切换通道也显示新通道末尾,锁定不变。
+test('已锁定:切换到另一通道 → 显示新通道末尾,仍锁定', async () => {
+  test.setTimeout(90_000);
+  const app = await launchContinuo(ud);
+  try {
+    const win = await openChannel(app);
+    await expect.poll(async () => (await view(win)).top).toBeGreaterThan(0);
+    await win.locator(BODY).hover();
+    await win.mouse.wheel(0, -2000);
+    await expect.poll(async () => (await view(win)).locked).toBe(true);
+    await win.waitForTimeout(600);
+    expect((await view(win)).top).toBeLessThan((await view(win)).max);
+
+    await win.locator('[data-output-channel-picker]').click();
+    await win.getByRole('menuitemradio', { name: 'Out Other' }).click();
+    const other = win.locator('[data-output-channel]');
+    await expect(other).toContainText('other line 399');
+    const state = await other.evaluate((el) => ({
+      gap: el.scrollHeight - el.clientHeight - el.scrollTop,
+      locked: el.parentElement!.querySelector('button[aria-pressed]')!.getAttribute('aria-pressed') === 'true',
+    }));
+    expect(state.gap).toBeLessThanOrEqual(1);
+    expect(state.locked).toBe(true);
   } finally {
     await closeDiscardingUnsaved(app);
   }

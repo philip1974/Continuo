@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -99,6 +100,8 @@ export function DebugPanel() {
   const session = useDebugStore(selectDisplayedSession);
   // 没有存活会话时显示刚结束的会话的控制台(程序跑完即结束时仍能看到输出)。
   const endedConsole = useDebugStore((s) => s.endedConsole);
+  // 控制台切到其它页签时卸载:滚动位置与是否跟随记在这里,切回时恢复(VSCode REPL 是独立视图,隐藏不销毁)。
+  const consoleViewRef = useRef<ConsoleViewState | null>(null);
   const debugTabs = useMemo<readonly TabItem[]>(
     () => {
       void locale;
@@ -139,6 +142,8 @@ export function DebugPanel() {
           )}
           {activeTab === 'console' ? (
             <ConsoleSection
+              viewState={consoleViewRef}
+              viewKey={session?.id ?? endedConsole!.sessionId}
               sessionId={session?.id ?? null}
               lines={session ? (session.console ?? EMPTY_CONSOLE) : endedConsole!.lines}
               truncated={session ? session.consoleTruncated === true : endedConsole!.truncated === true}
@@ -251,7 +256,10 @@ const CONSOLE_LINE_CLASS: Readonly<Record<string, string>> = {
 };
 const CONSOLE_LINE_DEFAULT_CLASS = 'text-fg border-transparent';
 
-/** 控制台输入历史(VSCode REPL 历史:↑ 上一条 / ↓ 下一条;本次启动内各会话共用,最近 CONSOLE_HISTORY_MAX 条,连续重复只记一次)。 */
+/**
+ * 控制台输入历史(VSCode REPL 历史:↑ 上一条 / ↓ 下一条;本次启动内各会话共用,最近 CONSOLE_HISTORY_MAX 条;不重复 ——
+ * 再次输入已有的条目即移到最新,同 VSCode repl.ts 的 HistoryNavigator(Set))。
+ */
 const CONSOLE_HISTORY_MAX = 100;
 const consoleHistory: string[] = [];
 
@@ -261,9 +269,17 @@ export function resetDebugConsoleHistoryForTest(): void {
 }
 
 function rememberConsoleInput(text: string): void {
-  if (consoleHistory[consoleHistory.length - 1] === text) return;
+  const existing = consoleHistory.indexOf(text);
+  if (existing !== -1) consoleHistory.splice(existing, 1);
   consoleHistory.push(text);
   if (consoleHistory.length > CONSOLE_HISTORY_MAX) consoleHistory.splice(0, consoleHistory.length - CONSOLE_HISTORY_MAX);
+}
+
+/** 控制台滚动视图状态(属于哪个会话的控制台、scrollTop、是否跟随底部),由 DebugPanel 保管、跨页签切换保留。 */
+interface ConsoleViewState {
+  readonly key: string;
+  readonly top: number;
+  readonly stick: boolean;
 }
 
 /** 「清除控制台」的默认键:VSCode workbench.debug.panel.action.clearReplAction 只在 mac 绑 ⌘K(when 焦点在调试控制台),其它平台无默认键。 */
@@ -288,11 +304,15 @@ function isConsoleClearKey(e: KeyboardEvent<HTMLElement>): boolean {
  * 新输出到达时若已在底部则跟随滚动。
  */
 function ConsoleSection({
+  viewState,
+  viewKey,
   sessionId,
   lines,
   truncated,
   stopSeq,
 }: {
+  readonly viewState: MutableRefObject<ConsoleViewState | null>;
+  readonly viewKey: string;
   readonly sessionId: string | null;
   readonly lines: readonly DebugConsoleLine[];
   readonly truncated: boolean;
@@ -307,13 +327,26 @@ function ConsoleSection({
   const logRef = useRef<HTMLDivElement>(null);
   // 是否跟随底部。只按用户滚动改(见 user-scroll-intent):弹出到 popout 子窗 / 收回主窗时 scrollTop 归零的 scroll 事件不算。
   // 跟随时标 data-keep-scroll-bottom,重新显示 / 搬家后由 keepScrollWhileHidden 写回到底部。
-  const stickRef = useRef(true);
-  const [stick, setStickState] = useState(true);
+  // 同一会话的控制台从其它页签切回:沿用切走前的跟随状态与位置(只在原本位于底部时跟随,同 VSCode refreshReplElements)。
+  const [saved] = useState(() => (viewState.current?.key === viewKey ? viewState.current : null));
+  const stickRef = useRef(saved?.stick ?? true);
+  const [stick, setStickState] = useState(saved?.stick ?? true);
   const [intent] = useState(createUserScrollIntent);
+  const remember = (): void => {
+    const el = logRef.current;
+    if (el) viewState.current = { key: viewKey, top: el.scrollTop, stick: stickRef.current };
+  };
   const setStick = (next: boolean): void => {
     stickRef.current = next;
     setStickState(next);
+    remember();
   };
+  useLayoutEffect(() => {
+    const el = logRef.current;
+    if (el && saved && !saved.stick) el.scrollTop = saved.top;
+    // 只在挂载时恢复一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     const el = logRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;

@@ -69,6 +69,10 @@ class Channel {
   private pushed = 0;
   private chars = 0;
   private partial = '';
+  /** 当前行已超过 OUTPUT_LINE_MAX 并以截断形式写入:之后到换行为止的内容丢弃(分多次 append 与单次写入结果一致)。 */
+  private overflow = false;
+  /** 上一次 append 以 `\r` 结尾(已当换行):本次开头的 `\n` 与它合成一个 `\r\n`,不再换行。 */
+  private afterCR = false;
   version = 0;
   private snapshot: OutputChannelSnapshot | null = null;
 
@@ -94,20 +98,33 @@ class Channel {
     }
   }
 
+  /** 行分隔:`\r\n`、单独的 `\r`、`\n`(VSCode 输出是文本模型,三者都是换行)。 */
   append(value: string): void {
-    const text = value.length > OUTPUT_APPEND_MAX ? value.slice(0, OUTPUT_APPEND_MAX) : value;
+    if (value.length === 0) return;
+    let text = value.length > OUTPUT_APPEND_MAX ? value.slice(0, OUTPUT_APPEND_MAX) : value;
+    if (this.afterCR && text.startsWith('\n')) text = text.slice(1);
+    this.afterCR = text.endsWith('\r');
     if (text.length === 0) return;
-    const parts = text.split('\n');
-    this.partial += parts[0]!;
+    const parts = text.split(/\r\n|\r|\n/);
+    this.extendLine(parts[0]!);
     for (let i = 1; i < parts.length; i += 1) {
-      this.pushLine(this.partial.endsWith('\r') ? this.partial.slice(0, -1) : this.partial);
-      this.partial = parts[i]!;
+      if (this.overflow) this.overflow = false;
+      else this.pushLine(this.partial);
+      this.partial = '';
+      this.extendLine(parts[i]!);
     }
+    this.changed();
+  }
+
+  /** 接到当前未换行的部分后;超过单行上限 → 截断写入,本行余下内容丢到换行为止。 */
+  private extendLine(part: string): void {
+    if (this.overflow || part.length === 0) return;
+    this.partial += part;
     if (this.partial.length > OUTPUT_LINE_MAX) {
       this.pushLine(this.partial);
       this.partial = '';
+      this.overflow = true;
     }
-    this.changed();
   }
 
   clear(): void {
@@ -116,6 +133,8 @@ class Channel {
     this.size = 0;
     this.chars = 0;
     this.partial = '';
+    this.overflow = false;
+    this.afterCR = false;
     this.changed();
   }
 
@@ -221,9 +240,17 @@ export function setOutputAutoScroll(on: boolean): void {
   emit();
 }
 
+/**
+ * 下拉显示顺序:插件通道在前、宿主通道在后,各组按名称 localeCompare(VSCode output.contribution.ts registerSwitchOutputAction:
+ * 扩展通道组 0_ext_outputchannels → 内置通道组 1_core_outputchannels,组内无 order 按标题排序)。
+ */
+function compareChannels(a: OutputChannelInfo, b: OutputChannelInfo): number {
+  return Number(a.ownerId === null) - Number(b.ownerId === null) || a.name.localeCompare(b.name);
+}
+
 export function listOutputChannels(): readonly OutputChannelInfo[] {
   if (cachedList !== null) return cachedList;
-  cachedList = channels.size === 0 ? EMPTY_LIST : [...channels.values()].map((c) => c.info);
+  cachedList = channels.size === 0 ? EMPTY_LIST : [...channels.values()].map((c) => c.info).sort(compareChannels);
   return cachedList;
 }
 

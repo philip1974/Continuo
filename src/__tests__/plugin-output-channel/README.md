@@ -26,8 +26,12 @@
 
 ## 行为契约(`plugin-output-channel.spec.tsx`、`sdk-contract/shape/runtime-existence.spec.ts`)
 
-- 通道内容按行追加:`append` 不换行、`appendLine` 换行,`\r\n` 归一;每通道环形缓冲(≤ 10,000 行、≤ 2,000,000 字符,
-  超出丢最早的行),单行 ≤ 10,000 字符、单次 append ≤ 1,000,000 字符(截断)。
+- 通道内容按行追加:`append` 不换行、`appendLine` 换行;`\r\n`、单独的 `\r`、`\n` 都是一个换行(VSCode 输出是文本模型,
+  同样把单独的 `\r` 当换行),上一次 append 以 `\r` 结尾、下一次以 `\n` 开头时合成一个换行;每通道环形缓冲(≤ 10,000 行、
+  ≤ 2,000,000 字符,超出丢最早的行),单行 ≤ 10,000 字符(超出截断加 `…`,本行余下内容丢到换行为止 —— 分多次 append 写同一行
+  与单次写入结果一致)、单次 append ≤ 1,000,000 字符(截断)。
+- 通道下拉顺序:插件通道在前、宿主通道在后,各组按名称 `localeCompare`(VSCode `output.contribution.ts`
+  `registerSwitchOutputAction`:扩展通道组 → 内置通道组,组内按标题排序;Continuo 目前只有插件通道,组间不画分隔线)。
 - `app.output`:默认通道 id `plugin:<id>`、名 = manifest.name;值不是字符串 → `BAD_INPUT`;`show()` 切到本通道并执行
   「显示输出」命令(`workbench.view.output`)。`createOutputChannel(name)`:名 1–128 字符,每实例 ≤ 16 个,`dispose` 立即移除。
 - 插件停用(scoped app 吊销):额外通道移除,默认通道保留(重载后仍看得到上次的输出与失败日志)且仍可 `append`(onunload 记日志);
@@ -39,7 +43,9 @@
     已登记的插件 → 记「Uncaught error: …」/「“<动作>” failed: …」并附堆栈;没有插件帧 → 不记(不拦截默认行为)。
 - 「输出」面板:没有任何通道 → 只显示空状态;否则标题栏通道下拉(menuitemradio;按钮可访问名称与悬停提示都是
   「输出通道：当前通道全名」(冒号随语言,`common.label_detail`)—— 窄面板里通道名被截断时悬停可看全,VSCode selectBox 悬停显示选中项)、清除输出、自动滚动开关(`aria-pressed` = 已锁定);
-  内容变化时未锁定滚到底;手动上滚即锁定、滚回底部即解锁。三语。
+  内容变化时未锁定滚到底;手动上滚即锁定、滚回底部即解锁。切换通道(含面板首次显示)无论是否锁定都滚到新通道末尾,锁定状态
+  不变(VSCode `OutputEditor.setInput` 末尾无条件 `revealLastLine()`)。输出文字的字体族 / 字号 / 行高同编辑器
+  (`editor.fontFamily` / `editor.fontSize` / `editor.lineHeight`,含编辑器字体缩放;VSCode 输出视图是编辑器)。三语。
 - 滚动区本身可获焦(`tabIndex=0`,键盘焦点描边同面板根):鼠标点进输出文字后焦点落在滚动区(不落到外层根),↑ / PageUp / Home 等
   原生键盘滚动与下面的锁定才生效(VSCode 输出视图点击后编辑器获焦,PageUp 离开最后一行即锁定)。焦点在输出区时 ⌘A(其它平台
   Ctrl+A)只选中输出内容,不选中整个页面(e2e `tests/e2e/output-panel-keyboard.spec.ts`)。
