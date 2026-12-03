@@ -25,10 +25,12 @@ import {
 } from '@/shell/dock/popout-documents';
 
 // ─── auto-dismiss 配置 ─────────────────────
+// 照 VSCode notificationsToasts.ts PURGE_TIMEOUT(Info 10s / Warning 12s / Error 15s);VSCode 无 success 级,按 Info。
+// Continuo 没有通知中心,消失后无处可查,不能比 VSCode 短。
 const DISMISS_MS: Record<NotificationLevel, number> = {
-  info: 5000,
-  warning: 5000,
-  success: 5000,
+  info: 10000,
+  warning: 12000,
+  success: 10000,
   error: 15000,
 };
 // 审计 P2-C:底层数组硬上限。内容各不相同的突发(批量安装失败 / 循环 IPC 报错)会在 state 里无界堆积

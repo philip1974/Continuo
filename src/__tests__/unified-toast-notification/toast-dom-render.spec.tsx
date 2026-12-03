@@ -183,7 +183,7 @@ describe('unified-toast-notification: DOM rendering', () => {
       const shown = () => [...document.querySelectorAll('.toast__message')].map((el) => el.textContent);
       expect(shown()).toEqual(['n1', 'n2', 'n3']);
       act(() => {
-        vi.advanceTimersByTime(5_001);
+        vi.advanceTimersByTime(10_001);
       });
       expect(shown()).toEqual(['save failed']);
     } finally {

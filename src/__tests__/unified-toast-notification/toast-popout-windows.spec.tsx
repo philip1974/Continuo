@@ -144,7 +144,7 @@ describe('popout 子窗显示 toast', () => {
     vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     const childFocus = vi.spyOn(child.doc, 'hasFocus').mockReturnValue(true);
     act(() => notify.info('in popout'));
-    act(() => vi.advanceTimersByTime(5_000));
+    act(() => vi.advanceTimersByTime(10_000));
     expect(mainToasts()).toHaveLength(0);
 
     childFocus.mockReturnValue(false);
@@ -155,7 +155,7 @@ describe('popout 子窗显示 toast', () => {
     act(() => {
       child.win.dispatchEvent(new (child.win as Window & typeof globalThis).FocusEvent('focus'));
     });
-    act(() => vi.advanceTimersByTime(4_999));
+    act(() => vi.advanceTimersByTime(9_999));
     expect(mainToasts()).toHaveLength(1);
     act(() => vi.advanceTimersByTime(1));
     expect(mainToasts()).toHaveLength(0);

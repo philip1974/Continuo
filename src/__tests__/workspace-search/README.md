@@ -149,8 +149,9 @@
    结果树(没有活动行时选中第一行;无结果不动);⌘↑ 反向(排除 → 包含 → 查询)。包含 / 排除框 Enter 立即搜索。
 5c. **视图操作**(`search-history-actions.spec.tsx` / `search-command.spec.ts`;VSCode `searchActionsTopBar`,同 id 与可用条件,
    命令面板只在可用时列出,视图按钮与命令同一 store 动作;按钮在选项按钮旁,design `IconButton`,三语):
-   - 「刷新」`search.action.refreshSearchResults`(有查询词时可用):按当前输入重搜,焦点回查询框(不全选);搜索进行中该位置换成
-     「取消搜索」(VSCode 同:SlowSearch 时 Refresh 隐藏、Cancel 出现)。
+   - 「刷新」`search.action.refreshSearchResults`(有查询词时可用):按当前输入重搜,焦点回查询框(不全选);搜索进行满
+     `SEARCH_SLOW_DELAY_MS`(2000ms)该位置换成「取消搜索」(VSCode 同:`slowTimer` 2000ms 后进入 SlowSearch,Refresh 隐藏、Cancel 出现;
+     第 192 轮:此前与进度条共用 300ms,稍慢的搜索按钮就闪换)。
    - 「清除搜索结果」`search.action.clearSearchResults`(有结果 / 查询词 / 包含 / 排除时可用;VSCode `SearchView.clearSearchResults`):
      取消在途搜索、清空结果与查询词,状态空白;查询词本来就空时连包含 / 排除一起清空(`allSearchFieldsClear`)。按钮随之禁用,焦点交回查询框。
    - 「全部折叠」`search.action.collapseSearchResults` ↔「全部展开」`search.action.expandSearchResults`(同一按钮位,VSCode 按
@@ -186,8 +187,8 @@
 8a. **进行中的反馈与取消、无结果提示**(`search-progress-cancel.spec.tsx`;VSCode searchView `withProgress({ delay: 300 })`、
    `search.action.cancel`、`SearchView.onSearchComplete`):
    - 搜索进行中(`status === 'searching'`,含已收到第一批结果之后)结果树 `aria-busy="true"`;满 `SEARCH_PROGRESS_DELAY_MS`(300ms)
-     视图顶部出现 design `ProgressBar`(`role=progressbar`,名称「正在搜索…」),选项按钮旁出现「取消搜索」(三语);
-     很快完成的搜索两者都不出现,完成 / 失败 / 取消后立即消失。
+     视图顶部出现 design `ProgressBar`(`role=progressbar`,名称「正在搜索…」);满 `SEARCH_SLOW_DELAY_MS`(2000ms,VSCode `slowTimer`)
+     选项按钮旁的「刷新」换成「取消搜索」(三语,见 5c);很快完成的搜索两者都不出现,完成 / 失败 / 取消后立即消失。
    - 取消(按钮;焦点在结果树时 Esc,VSCode `WorkbenchListFocusContextKey` + Escape):取消在途查询(`search.cancel`),
      已收到的结果保留,状态 `cancelled`,状态行「{计数}。搜索已取消」;还没有结果 →「搜索在找到任何结果前已取消」+ 行内
      「重新搜索」。迟到事件丢弃。不在搜索时 Esc 不被吞。

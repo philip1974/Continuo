@@ -74,8 +74,10 @@ const EXPAND_ALL_ICON = <ExpandAllIcon size={14} />;
 /** 输入框之间 / 进结果树的焦点移动(VSCode search.action.focusNextInputBox / focusPreviousInputBox:⌘↓ / ⌘↑)。 */
 const FOCUS_NEXT_INPUT_HOTKEY = 'mod+down';
 const FOCUS_PREVIOUS_INPUT_HOTKEY = 'mod+up';
-/** 进度条 / 「取消搜索」按钮的出现延迟(VSCode searchView withProgress delay 300):很快完成的搜索不闪。 */
+/** 进度条的出现延迟(VSCode searchView withProgress delay 300):很快完成的搜索不闪。 */
 export const SEARCH_PROGRESS_DELAY_MS = 300;
+/** 「刷新」换成「取消搜索」的延迟(VSCode searchView slowTimer 2000 → SearchUIState.SlowSearch)。 */
+export const SEARCH_SLOW_DELAY_MS = 2000;
 /**
  * 无结果提示「打开设置」的设置查询(照抄 VSCode SearchView.onOpenSettings):排除设置 + 各忽略文件设置。本项目目前只有
  * search.useIgnoreFiles,其余 id 无对应设置项、不显示。
@@ -193,7 +195,7 @@ export function SearchPanel() {
   const statusText = noFolder ? t('quick_open.no_workspace') : searchStatusText(s, t);
   const statusAction = noFolder ? null : searchStatusAction(s);
   const searching = s.status === 'searching';
-  const slowSearch = useDelayedActive(searching, SEARCH_PROGRESS_DELAY_MS);
+  const slowSearch = useDelayedActive(searching, SEARCH_SLOW_DELAY_MS);
   // 读屏:状态行不是 live region(流式期间的中间计数不播);状态进入结束态(完成 / 取消 / 失败)或非法正则 / 无文件夹时经常驻
   // 播报区播一次当时的状态行文案(VSCode onSearchComplete 的 aria.status;正则无效 InputBox 错误消息 aria.alert)。之后结果被移除
   // 等计数变化不播,挂载时不播。
@@ -471,7 +473,7 @@ export function SearchPanel() {
               values={{ caseSensitive: s.matchCase, wholeWord: s.wholeWord, regex: s.isRegex }}
               onToggle={(option) => actions.toggleOption(STORE_OPTION[option])}
             />
-            {/* VSCode 搜索进行中把标题栏「刷新」换成「取消搜索」;本视图无标题栏,操作放在选项按钮旁,与进度条同一延迟出现 */}
+            {/* VSCode 搜索进行中把标题栏「刷新」换成「取消搜索」;本视图无标题栏,操作放在选项按钮旁;同 VSCode slowTimer 满 2s 才换(进度条 300ms) */}
             {slowSearch ? (
               <IconButton
                 size="xs"

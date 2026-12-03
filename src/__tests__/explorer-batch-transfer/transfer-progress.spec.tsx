@@ -4,7 +4,7 @@
 // 失败文案只写名字。
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import type { FileEntry } from '../../lib/fs/types';
 import { useExplorerStore } from '../../stores/explorer.store';
 
@@ -151,6 +151,39 @@ describe('粘贴进行中:延迟 500ms 出现的细进度条', () => {
     h.pending.shift()!.resolve({ ok: true, data: undefined });
     await flushAsync();
     act(() => vi.advanceTimersByTime(EXPLORER_PROGRESS_DELAY_MS));
+    expect(progress()).toBeNull();
+  });
+
+  // 第 192 轮:VSCode doHandleExplorerDropOnMove 在确认替换之后才 applyBulkEdit(withProgress);确认框打开期间不算文件操作进行中。
+  it('剪切粘贴遇同名:「是否替换」框打开期间不显示;选「替换」后执行期间照常显示', async () => {
+    vi.mocked(coApi.fs.move).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          h.pending.push({ resolve });
+        }),
+    );
+    useExplorerClipboardStore.setState({ kind: 'cut', paths: ['/other/a.txt'] });
+    const { el } = await focusRow('/work/b.txt');
+    vi.useFakeTimers();
+    paste(el);
+    await flushAsync();
+    const dialog = () => document.querySelector('[role="alertdialog"], [role="dialog"]') as HTMLElement | null;
+    expect(dialog()).not.toBeNull();
+    act(() => vi.advanceTimersByTime(1500));
+    expect(progress()).toBeNull();
+    act(() => {
+      fireEvent.click(within(dialog()!).getByRole('button', { name: /^(替换|Replace|바꾸기)$/ }));
+    });
+    await flushAsync();
+    expect(coApi.fs.trash).toHaveBeenCalledWith('/work/a.txt');
+    act(() => vi.advanceTimersByTime(EXPLORER_PROGRESS_DELAY_MS));
+    expect(progress()).not.toBeNull();
+    h.pending.shift()!.resolve({ ok: true, data: undefined });
+    await flushAsync();
+    expect(coApi.fs.move).toHaveBeenCalledWith('/other/a.txt', '/work/a.txt');
+    expect(progress()).not.toBeNull();
+    h.pending.shift()!.resolve({ ok: true, data: undefined });
+    await flushAsync();
     expect(progress()).toBeNull();
   });
 

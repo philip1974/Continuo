@@ -74,6 +74,10 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
    `EXPLORER_PROGRESS_DELAY_MS`(500ms,VSCode `ExplorerService.applyBulkEdit` 的 `withProgress({ location: Explorer, delay: 500 })`)
    → 资源管理器顶部(标题栏下、叠在树上不推动内容)出现 design `ProgressBar`(名称「正在执行文件操作…」,三语);全部结束即消失,
    很快完成的不出现。外部文件拖入(`dropForeignFilesInto`,可能停在同名确认框上)不计入。
+   - `runBatchTransfer` 只计确认之后的写盘阶段(第 192 轮):`transferEntriesInto` 在「是否替换」与「顶掉未保存编辑器」两道确认都通过、
+     开始写盘时调 `onWorkStart`,FolderTree 从这里起计数、批次结束时减回(VSCode `doHandleExplorerDropOnMove` 确认后才 `applyBulkEdit`
+     → `withProgress`)。此前计数包住整个批次:确认框打开满 500ms 进度条就在走。取消 / 整批 no-op 不计数;排队等同目录上一批的时间
+     不单独计数(上一批自己在计数)。删除的确认在 `runTrash` / `runPermanentDelete` 之外,不受影响。
 10. `runBatchTransfer` 按目标目录逐批串行(`runSerialPerKey`,key = 目标目录):每批开始时才按目标目录列表挑名字,上一批还在写时
     再粘贴到同一目录,后一批等它写完、看得到它写出的文件 → `a copy 2.txt`(VSCode 重复粘贴同),不再两批都挑 `a copy.txt`、
     后一批报「已存在」。不同目标目录的批次互不等待(VSCode 文件操作经 BulkEditService 各自执行):慢的大目录复制进行中,

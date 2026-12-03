@@ -543,10 +543,12 @@ export function FolderTree({ root }: { root: string }) {
   // 进行中的文件操作数(粘贴 / 拖放的移动与复制 / 删除):> 0 时视图顶部细进度条(VSCode explorer 文件操作走
   // ProgressLocation.Explorer,delay 500)。
   const [busyOps, setBusyOps] = useState(0);
-  const trackBusy = useCallback(<T,>(work: Promise<T>): Promise<T> => {
+  // 计入一项进行中的操作,返回结束函数(调一次)。
+  const beginBusy = useCallback((): (() => void) => {
     setBusyOps((n) => n + 1);
-    return work.finally(() => setBusyOps((n) => n - 1));
+    return () => setBusyOps((n) => n - 1);
   }, []);
+  const trackBusy = useCallback(<T,>(work: Promise<T>): Promise<T> => work.finally(beginBusy()), [beginBusy]);
   // 批量移动 / 复制按目标目录串行:每批开始时按目标目录列表挑名字(` copy` / ` copy 2`),上一批还在写时连按两次粘贴会
   // 挑到同一个名字,后一批报「已存在」。串行后后一批看得到前一批写出的文件(VSCode 重复粘贴得 `x copy 2`)。
   // 不同目标目录互不等待(VSCode 各操作经 BulkEditService 并发):慢的大目录复制不挡住无关的移动 / 粘贴。
@@ -960,6 +962,8 @@ export function FolderTree({ root }: { root: string }) {
       const moved: MovePair[] = [];
       const copied: CreatedEntry[] = [];
       const copiedPairs: MovePair[] = [];
+      // 进度条只算确认(替换同名 / 顶掉未保存编辑器)之后的写盘阶段(VSCode doHandleExplorerDropOnMove 确认后才 applyBulkEdit)。
+      let endBusy: (() => void) | undefined;
       const transfer = () => transferEntriesInto(
         kind,
         srcs,
@@ -992,9 +996,12 @@ export function FolderTree({ root }: { root: string }) {
           confirmMoveOverUnsaved,
           // 移动遇同名(拖动 / 剪切粘贴):与外部文件拖入同一个替换确认框(VSCode doHandleExplorerDropOnMove)。
           confirmOverwrite,
+          onWorkStart: () => {
+            endBusy = beginBusy();
+          },
         },
-      );
-      return trackBusy(runSerialPerKey(transferChains, destDir, transfer)).then(() => {
+      ).finally(() => endBusy?.());
+      return runSerialPerKey(transferChains, destDir, transfer).then(() => {
         recordFileOp(
           root,
           kind === 'move' ? { kind: 'move', pairs: moved } : { kind: 'create', entries: copied },
@@ -1009,7 +1016,7 @@ export function FolderTree({ root }: { root: string }) {
       refreshParent,
       forgetLoadedSubtree,
       root,
-      trackBusy,
+      beginBusy,
       transferChains,
       confirmMoveOverUnsaved,
       confirmOverwrite,

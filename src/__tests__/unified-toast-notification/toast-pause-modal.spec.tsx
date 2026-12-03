@@ -51,7 +51,7 @@ describe('toast 在模态打开期间暂停', () => {
   it('T24b 模态打开前已在计时的 toast 暂停,关闭后按剩余时间续算', () => {
     const { rerender } = render(<App modals={[false]} />);
     act(() => notify.info('before'));
-    advance(3000);
+    advance(8000);
     rerender(<App modals={[true]} />);
     advance(60_000);
     expect(toastTexts().join()).toContain('before');
@@ -77,7 +77,7 @@ describe('toast 在模态打开期间暂停', () => {
     expect(toastTexts().join()).toContain('stacked');
 
     fireEvent.mouseLeave(document.querySelector('.toast')!);
-    advance(4999);
+    advance(9999);
     expect(toastTexts().join()).toContain('stacked');
     advance(1);
     expect(toastTexts()).toEqual([]);
@@ -103,7 +103,7 @@ describe('toast 在模态打开期间暂停', () => {
         <App modals={[]} />
       </>,
     );
-    advance(5000);
+    advance(10000);
     expect(toastTexts()).toEqual([]);
   });
 });

@@ -94,6 +94,11 @@ export interface BatchTransferDeps {
   confirmMoveOverUnsaved: (moves: readonly { readonly from: string; readonly to: string }[]) => Promise<boolean>;
   /** move 与目标目录已有项同名时问是否替换(与外部文件拖入同一个确认框;不提供跳过,canSkip 恒 false)。 */
   confirmOverwrite: ConfirmOverwrite;
+  /**
+   * 确认(替换同名 / 顶掉未保存编辑器)都通过、开始实际写盘时调用一次(进度条从这里算起,VSCode 确认后才 withProgress);
+   * 整批 no-op / 取消 / 写盘前出错不调。
+   */
+  onWorkStart?: () => void;
   /** 当前工作区根:源就是根时不改投其父目录(那在工作区之外,副本会静默落到树外)。 */
   root?: string;
 }
@@ -177,6 +182,7 @@ export async function transferEntriesInto(
     const replacing = planned.filter((p) => p.replace).map((p) => p.name);
     if (replacing.length > 0 && (await deps.confirmOverwrite(replacing, false)) !== 'replace') return;
     if (kind === 'move' && !(await deps.confirmMoveOverUnsaved(planned.map(({ src, dest }) => ({ from: src, to: dest }))))) return;
+    if (planned.length > 0) deps.onWorkStart?.();
     for (const { src, dir, dest, replace } of planned) {
       // 被替换的目标先移到废纸篓(VSCode 覆盖移动是永久删除;这里可从废纸篓找回)。失败(如该卷无废纸篓)→ 该项失败、
       // 中止其余项,不改为永久删除;已不存在(期间被删)照常移动。

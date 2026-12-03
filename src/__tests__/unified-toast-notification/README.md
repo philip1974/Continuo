@@ -12,7 +12,7 @@ T2c `notify.dismissKey(replaceKey)` closes the notifications still listed under 
 T3 notification calls mirror to `console.error/warn/log` by default;
 T3b `mirror:false` suppresses console mirroring;
 T3c calling the public API before a provider mounts does not throw, mirrors to console, and does not buffer stale messages;
-T4 `info/warning/success` auto-dismiss after 5000ms and `error` auto-dismisses after 15000ms;
+T4 (ported from VSCode `notificationsToasts.ts` `PURGE_TIMEOUT`, round 192) `info` and `success` auto-dismiss after 10000ms, `warning` after 12000ms and `error` after 15000ms (VSCode has no success severity; it uses the Info time). Before round 192 info/warning/success vanished after 5000ms, shorter than VSCode, and Continuo has no notification center to read them afterwards;
 T5 (VSCode notifications) a notification with the same `level` + `message` as one still in the list (shown or pushed out of view) is merged into it instead of stacking: its count goes up, it moves to the newest position and its auto-dismiss timer restarts; this applies to `error` too, and different level or message never merge;
 T9 `ERROR_CODES` exposes 34 unique keys: 27 main codes plus 7 fs codes;
 T9b migrated source files no longer contain raw business-code string literals in throw sites or renderer `r.code === 'X'` comparisons;

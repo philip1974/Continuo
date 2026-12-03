@@ -44,6 +44,7 @@ function makeDeps(over: {
     onItemFailed: vi.fn((src: string, code: string) => void events.push(`failed:${src}:${code}`)),
     onException: vi.fn(() => void events.push('exception')),
     confirmMoveOverUnsaved: vi.fn(async () => (events.push('unsaved?'), true)),
+    onWorkStart: vi.fn(() => void events.push('work')),
   };
   return { deps: deps as unknown as BatchTransferDeps, spies: deps, events };
 }
@@ -225,6 +226,8 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
     expect(events.filter((e) => !e.startsWith('refresh') && !e.startsWith('moved'))).toEqual([
       'overwrite?a.ts',
       'unsaved?',
+      // 第 192 轮:写盘阶段(进度条)从两道确认之后算起
+      'work',
       'trash:/src/a.ts',
       'move:/a.ts->/src/a.ts',
       'move:/b.ts->/src/b.ts',
@@ -270,6 +273,7 @@ describe('transferEntriesInto — move 遇同名:问是否替换,不改名(规�
     expect(spies.confirmMoveOverUnsaved).not.toHaveBeenCalled();
     expect(spies.refreshDir).not.toHaveBeenCalled();
     expect(spies.onMoved).not.toHaveBeenCalled();
+    expect(spies.onWorkStart).not.toHaveBeenCalled();
   });
 
   it('多项同名 → 一个确认框列出全部冲突名', async () => {

@@ -134,7 +134,8 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     second.unmount();
   });
 
-  it('T4 auto-dismisses info/warning/success after 5000ms and error after 15000ms', () => {
+  // 第 192 轮:照 VSCode notificationsToasts PURGE_TIMEOUT(Info 10000 / Warning 12000 / Error 15000;success 按 Info)。
+  it('T4 auto-dismisses info/success after 10000ms, warning after 12000ms and error after 15000ms', () => {
     vi.useFakeTimers();
     renderProvider();
 
@@ -146,7 +147,19 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     });
     expect(latest?.count).toBe(3);
     act(() => {
-      vi.advanceTimersByTime(5001);
+      vi.advanceTimersByTime(9_999);
+    });
+    expect(latest?.count).toBe(3);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(latest?.messages).toEqual(['warning']);
+    act(() => {
+      vi.advanceTimersByTime(1_999);
+    });
+    expect(latest?.messages).toEqual(['warning']);
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
     expect(latest?.count).toBe(0);
 
@@ -171,7 +184,7 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     act(() => vi.advanceTimersByTime(60_000));
     expect(latest?.messages).toEqual(['while away']);
     appFocus.focus();
-    act(() => vi.advanceTimersByTime(4_999));
+    act(() => vi.advanceTimersByTime(9_999));
     expect(latest?.messages).toEqual(['while away']);
     act(() => vi.advanceTimersByTime(1));
     expect(latest?.count).toBe(0);
@@ -186,14 +199,14 @@ describe('unified-toast-notification: NotificationsProvider', () => {
 
     act(() => notify.warn('later'));
     appFocus.blur();
-    act(() => vi.advanceTimersByTime(5_000));
+    act(() => vi.advanceTimersByTime(12_000));
     const id = slimApi!.notifications[0]!.id;
     act(() => slimApi!.pause(id));
     appFocus.focus();
     act(() => vi.advanceTimersByTime(30_000));
     expect(slimApi?.notifications).toHaveLength(1);
     act(() => slimApi!.resume(id));
-    act(() => vi.advanceTimersByTime(4_999));
+    act(() => vi.advanceTimersByTime(11_999));
     expect(slimApi?.notifications).toHaveLength(1);
     act(() => vi.advanceTimersByTime(1));
     expect(slimApi?.notifications).toHaveLength(0);
@@ -204,18 +217,18 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     const { unmount } = renderProvider();
     act(() => notify.info('dup'));
     appFocus.blur();
-    act(() => vi.advanceTimersByTime(5_000));
+    act(() => vi.advanceTimersByTime(10_000));
     expect(latest?.count).toBe(1);
     const remove = vi.spyOn(window, 'removeEventListener');
     act(() => notify.info('dup'));
     expect(remove).toHaveBeenCalledWith('focus', expect.any(Function));
     appFocus.focus();
-    act(() => vi.advanceTimersByTime(5_000));
+    act(() => vi.advanceTimersByTime(10_000));
     expect(latest?.count).toBe(0);
 
     act(() => notify.info('again'));
     appFocus.blur();
-    act(() => vi.advanceTimersByTime(5_000));
+    act(() => vi.advanceTimersByTime(10_000));
     remove.mockClear();
     unmount();
     expect(remove).toHaveBeenCalledWith('focus', expect.any(Function));
@@ -269,7 +282,7 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     expect(MAX_VISIBLE_NOTIFICATIONS).toBe(3);
     expect(latest?.messages).toEqual(['a', 'b', 'c', 'd']);
     act(() => {
-      vi.advanceTimersByTime(5_001);
+      vi.advanceTimersByTime(10_001);
     });
     expect(latest?.count).toBe(0);
   });
@@ -284,11 +297,11 @@ describe('unified-toast-notification: NotificationsProvider', () => {
       notify.info('i3');
     });
     act(() => {
-      vi.advanceTimersByTime(5_001);
+      vi.advanceTimersByTime(10_001);
     });
     expect(latest?.messages).toEqual(['e1']);
     act(() => {
-      vi.advanceTimersByTime(10_000);
+      vi.advanceTimersByTime(5_000);
     });
     expect(latest?.count).toBe(0);
   });
@@ -382,7 +395,7 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     try {
       act(() => {
         slimApi?.dismiss(firstId!);
-        vi.advanceTimersByTime(5001);
+        vi.advanceTimersByTime(10_001);
       });
       const notificationFilterCalls = filterSpy.mock.contexts.filter(
         (ctx) =>

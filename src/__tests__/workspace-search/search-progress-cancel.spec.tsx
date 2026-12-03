@@ -40,7 +40,7 @@ vi.mock('@tanstack/react-virtual', () => ({
 import { setLocale, t } from '@/i18n';
 import { notifyLocaleChange } from '@/i18n/react';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { SEARCH_PROGRESS_DELAY_MS, SearchPanel } from '@/panels/Search/SearchPanel';
+import { SEARCH_PROGRESS_DELAY_MS, SEARCH_SLOW_DELAY_MS, SearchPanel } from '@/panels/Search/SearchPanel';
 import { __resetSearchForTest, SEARCH_DEBOUNCE_MS, useSearchStore } from '@/panels/Search/search-store';
 
 beforeEach(() => {
@@ -79,8 +79,10 @@ function startSearch(pattern = 'foo'): string {
 }
 
 describe('搜索进行中:延迟出现的细进度条 + 取消搜索', () => {
-  it('搜索期间结果树 aria-busy;进度条与「取消搜索」按钮 300ms 后才出现(快的搜索不闪),完成后立即消失', () => {
+  // 第 192 轮:「取消搜索」照 VSCode searchView slowTimer(2000ms 后才 SlowSearch:Refresh 隐藏、Cancel 出现),与进度条(300ms)分开。
+  it('搜索期间结果树 aria-busy;进度条 300ms 后才出现、「取消搜索」2000ms 后才替换「刷新」(快的搜索不闪),完成后立即消失', () => {
     const id = startSearch();
+    expect(SEARCH_SLOW_DELAY_MS).toBe(2000);
     expect(tree().getAttribute('aria-busy')).toBe('true');
     expect(progress()).toBeNull();
     expect(cancelButton()).toBeNull();
@@ -89,7 +91,13 @@ describe('搜索进行中:延迟出现的细进度条 + 取消搜索', () => {
     act(() => vi.advanceTimersByTime(1));
     expect(progress()).not.toBeNull();
     expect(progress()!.getAttribute('aria-label')).toBe(t('panels.search.searching'));
+    expect(cancelButton()).toBeNull();
+    expect(screen.queryByRole('button', { name: '刷新' })).not.toBeNull();
+    act(() => vi.advanceTimersByTime(SEARCH_SLOW_DELAY_MS - SEARCH_PROGRESS_DELAY_MS - 1));
+    expect(cancelButton()).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
     expect(cancelButton()).not.toBeNull();
+    expect(screen.queryByRole('button', { name: '刷新' })).toBeNull();
 
     // 第一批结果到了仍在搜索:进度条与按钮还在(此前与「已完成」看起来一样)
     emit({ searchId: id, kind: 'files', files });
@@ -105,7 +113,7 @@ describe('搜索进行中:延迟出现的细进度条 + 取消搜索', () => {
   it('点「取消搜索」→ 取消在途查询,保留已到的结果,状态行写明已取消;迟到的事件丢弃', () => {
     const id = startSearch();
     emit({ searchId: id, kind: 'files', files });
-    act(() => vi.advanceTimersByTime(SEARCH_PROGRESS_DELAY_MS));
+    act(() => vi.advanceTimersByTime(SEARCH_SLOW_DELAY_MS));
     fireEvent.click(cancelButton()!);
     expect(h.cancel).toHaveBeenCalledWith(id);
     expect(useSearchStore.getState().status).toBe('cancelled');
@@ -121,7 +129,7 @@ describe('搜索进行中:延迟出现的细进度条 + 取消搜索', () => {
 
   it('取消时还没有结果 →「搜索在找到任何结果前已取消」+「重新搜索」', () => {
     startSearch();
-    act(() => vi.advanceTimersByTime(SEARCH_PROGRESS_DELAY_MS));
+    act(() => vi.advanceTimersByTime(SEARCH_SLOW_DELAY_MS));
     fireEvent.click(cancelButton()!);
     expect(status()).toBe('搜索在找到任何结果前已取消');
     h.start.mockClear();
@@ -154,7 +162,7 @@ describe('搜索进行中:延迟出现的细进度条 + 取消搜索', () => {
 describe('取消 / 重新搜索后焦点回到查询框', () => {
   it('点「取消搜索」→ 焦点回查询框并全选', () => {
     startSearch();
-    act(() => vi.advanceTimersByTime(SEARCH_PROGRESS_DELAY_MS));
+    act(() => vi.advanceTimersByTime(SEARCH_SLOW_DELAY_MS));
     cancelButton()!.focus();
     fireEvent.click(cancelButton()!);
     expect(cancelButton()).toBeNull();
@@ -173,7 +181,7 @@ describe('取消 / 重新搜索后焦点回到查询框', () => {
 
   it('「重新搜索」→ 重搜并把焦点交给查询框', () => {
     startSearch();
-    act(() => vi.advanceTimersByTime(SEARCH_PROGRESS_DELAY_MS));
+    act(() => vi.advanceTimersByTime(SEARCH_SLOW_DELAY_MS));
     fireEvent.click(cancelButton()!);
     const again = screen.getByRole('button', { name: '重新搜索' });
     again.focus();

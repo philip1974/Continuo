@@ -32,7 +32,7 @@ describe('toast 悬停暂停', () => {
   it('T15 悬停期间不消失,离开后按剩余时间续算', () => {
     renderApp();
     act(() => notify.info('long message'));
-    advance(4000);
+    advance(9000);
     fireEvent.mouseEnter(toastEl()!);
     advance(20000);
     expect(toastEl()).not.toBeNull();
@@ -51,7 +51,7 @@ describe('toast 悬停暂停', () => {
     advance(20000);
     expect(screen.getAllByText('same')).toHaveLength(1);
     fireEvent.mouseLeave(toastEl()!);
-    advance(4999);
+    advance(9999);
     expect(toastEl()).not.toBeNull();
     advance(1);
     expect(toastEl()).toBeNull();
@@ -69,7 +69,7 @@ describe('toast 焦点暂停与焦点还原', () => {
     advance(20000);
     expect(toastEl()).not.toBeNull();
     act(() => close.blur());
-    advance(5000);
+    advance(10000);
     expect(toastEl()).toBeNull();
   });
 
@@ -92,7 +92,7 @@ describe('toast 焦点暂停与焦点还原', () => {
     act(() => notify.info('bye'));
     act(() => outside.focus());
     const spy = vi.spyOn(outside, 'focus');
-    advance(5000);
+    advance(10000);
     expect(toastEl()).toBeNull();
     expect(spy).not.toHaveBeenCalled();
   });

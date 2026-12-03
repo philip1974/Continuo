@@ -11,6 +11,9 @@ const MOVE = /^(移动|Move|이동)$/;
 const REPLACE = /^(替换|Replace|바꾸기)$/;
 const CANCEL = /^(取消|Cancel|취소)$/;
 const SKIP = /^(跳过同名文件|Skip Existing|기존 파일 건너뛰기)$/;
+const FILE_OP_PROGRESS = ['正在执行文件操作…', 'File operation in progress…', '파일 작업 진행 중…']
+  .map((name) => `[role="progressbar"][aria-label="${name}"]`)
+  .join(', ');
 const ROOT_CONTENT = 'export const rootA = 0;\n';
 const SRC_CONTENT = 'export const a = 1;\n';
 
@@ -114,6 +117,11 @@ test('剪切根下 a.ts 粘贴到有同名 a.ts 的 src → 问是否替换;取�
 
   await srcRow.click();
   await srcRow.press('ControlOrMeta+v');
+  // 第 192 轮:确认框打开期间不算文件操作进行中(VSCode 确认后才 withProgress),等过 500ms 的进度延迟也不出现进度条
+  await expect(w.getByRole('alertdialog')).toBeVisible({ timeout: 5_000 });
+  await w.waitForTimeout(1_500);
+  // 按 CSS 找(模态打开时框外内容被 aria-hidden,按 role 查不到,不能据此断言没有)
+  await expect(w.locator(FILE_OP_PROGRESS)).toHaveCount(0);
   await answerOverwrite(w, 'replace');
   await expectReplaced(userDataDir, f);
   await expect(rowOf(w, f.srcA)).toBeVisible();
