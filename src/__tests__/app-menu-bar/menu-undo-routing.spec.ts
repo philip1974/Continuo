@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // BDD: app-menu-bar 第 6 条 —— 应用菜单「编辑 → 撤销 / 重做」按焦点分派(VSCode UndoCommand / RedoCommand 多实现,资源管理器
 // 实现优先):鼠标点击 → 发给目标主窗;renderer 里文件树聚焦 → 撤销 / 重做文件操作,编辑器正文聚焦 → 编辑器自己的撤销栈,否则请 main
-// 做原生撤销(作用于获焦窗口,popout 子窗获焦 → 该子窗);按键触发 / 无可用主窗 / DevTools 获焦 → 直接原生。见同目录 README。
+// 做原生撤销(作用于获焦窗口,popout 子窗获焦 → 该子窗);按键触发 / 无可用主窗 / DevTools 获焦 → 直接原生;macOS 上无获焦窗口 /
+// 焦点在原生面板(保存 / 打开对话框)→ Menu.sendActionToFirstResponder。见同目录 README。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const electronMock = vi.hoisted(() => {
@@ -15,7 +16,11 @@ const electronMock = vi.hoisted(() => {
       redo: vi.fn(),
       selectAll: vi.fn(),
       isDestroyed: () => false,
+      // 页面(本窗口 webContents)是否获焦:原生面板(保存 / 打开对话框)获焦时为 false
+      isFocused: () => state.focused === this.webContents,
+      isDevToolsFocused: () => this.devToolsFocused,
     };
+    devToolsFocused = false;
     constructor() {
       owner.set(this.webContents, this);
     }
@@ -24,14 +29,20 @@ const electronMock = vi.hoisted(() => {
     }
   }
   const owner = new WeakMap<object, FakeBrowserWindow>();
-  const state = { focused: null as object | null };
-  return { FakeBrowserWindow, owner, state };
+  // focused:获焦的 webContents;focusedWindow:获焦的 BrowserWindow(未设 → 获焦 webContents 所属窗口)
+  const state = { focused: null as object | null, focusedWindow: null as FakeBrowserWindow | null };
+  const sendActionToFirstResponder = vi.fn();
+  return { FakeBrowserWindow, owner, state, sendActionToFirstResponder };
 });
 
 vi.mock('electron', () => ({
   BrowserWindow: Object.assign(electronMock.FakeBrowserWindow, {
     fromWebContents: (wc: object) => electronMock.owner.get(wc) ?? null,
+    getFocusedWindow: () =>
+      electronMock.state.focusedWindow ??
+      (electronMock.state.focused ? (electronMock.owner.get(electronMock.state.focused) ?? null) : null),
   }),
+  Menu: { sendActionToFirstResponder: electronMock.sendActionToFirstResponder },
   webContents: { fromFrame: () => undefined, getFocusedWebContents: () => electronMock.state.focused },
 }));
 
@@ -51,6 +62,8 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 describe('main:点击 / 按键', () => {
   beforeEach(() => {
     electronMock.state.focused = null;
+    electronMock.state.focusedWindow = null;
+    electronMock.sendActionToFirstResponder.mockClear();
   });
 
   it('鼠标点击 → 发 EDIT_UNDO_REDO 给主窗,不做原生撤销', () => {
@@ -73,9 +86,54 @@ describe('main:点击 / 按键', () => {
     const win = new electronMock.FakeBrowserWindow();
     const devtools = { undo: vi.fn(), redo: vi.fn(), isDestroyed: () => false };
     electronMock.state.focused = devtools;
+    electronMock.state.focusedWindow = win;
+    win.devToolsFocused = true;
     mainRunEditUndoRedo(win as never, 'undo', false);
     expect(devtools.undo).toHaveBeenCalledTimes(1);
     expect(win.webContents.send).not.toHaveBeenCalled();
+    expect(electronMock.sendActionToFirstResponder).not.toHaveBeenCalled();
+  });
+
+  // VSCode menubar.ts makeContextAwareClickHandler 的 inNoWindow(仅 macOS):无获焦窗口,或焦点不在页面(原生保存 / 打开对话框的
+  // 文本框)→ Menu.sendActionToFirstResponder('undo:' / 'redo:' / 'selectAll:'),鼠标点击与按键触发都一样
+  it('macOS:窗口获焦但页面未获焦(原生对话框)→ sendActionToFirstResponder,不发给 renderer、不做 webContents 原生', () => {
+    const win = new electronMock.FakeBrowserWindow();
+    electronMock.state.focusedWindow = win;
+    for (const op of ['undo', 'redo', 'selectAll'] as const) {
+      for (const viaKey of [false, true]) {
+        electronMock.sendActionToFirstResponder.mockClear();
+        mainRunEditUndoRedo(win as never, op, viaKey, true);
+        expect(electronMock.sendActionToFirstResponder).toHaveBeenCalledExactlyOnceWith(`${op}:`);
+      }
+    }
+    expect(win.webContents.send).not.toHaveBeenCalled();
+    expect(win.webContents.undo).not.toHaveBeenCalled();
+    expect(win.webContents.redo).not.toHaveBeenCalled();
+    expect(win.webContents.selectAll).not.toHaveBeenCalled();
+  });
+
+  it('macOS:没有获焦窗口 → sendActionToFirstResponder', () => {
+    mainRunEditUndoRedo(undefined, 'selectAll', false, true);
+    expect(electronMock.sendActionToFirstResponder).toHaveBeenCalledExactlyOnceWith('selectAll:');
+  });
+
+  it('macOS:页面获焦 → 照常(点击发给 renderer,按键原生),不调 sendActionToFirstResponder', () => {
+    const win = new electronMock.FakeBrowserWindow();
+    electronMock.state.focused = win.webContents;
+    mainRunEditUndoRedo(win as never, 'selectAll', false, true);
+    expect(win.webContents.send).toHaveBeenCalledWith(WINDOW_CHANNELS.EDIT_UNDO_REDO, { op: 'selectAll', fromPopout: false });
+    mainRunEditUndoRedo(win as never, 'undo', true, true);
+    expect(win.webContents.undo).toHaveBeenCalledTimes(1);
+    expect(electronMock.sendActionToFirstResponder).not.toHaveBeenCalled();
+  });
+
+  it('非 macOS:页面未获焦也不调 sendActionToFirstResponder(保持现行分派)', () => {
+    const win = new electronMock.FakeBrowserWindow();
+    electronMock.state.focusedWindow = win;
+    mainRunEditUndoRedo(win as never, 'selectAll', false, false);
+    expect(win.webContents.send).toHaveBeenCalledWith(WINDOW_CHANNELS.EDIT_UNDO_REDO, { op: 'selectAll', fromPopout: false });
+    mainRunEditUndoRedo(undefined, 'undo', true, false);
+    expect(electronMock.sendActionToFirstResponder).not.toHaveBeenCalled();
   });
 
   it('全选:鼠标点击 → 发给主窗按焦点分派;按键触发 / DevTools 获焦 → 原生 selectAll(VSCode editor.action.selectAll 的 inDevTools)', () => {
@@ -88,6 +146,8 @@ describe('main:点击 / 按键', () => {
     expect(win.webContents.selectAll).toHaveBeenCalledTimes(1);
     const devtools = { selectAll: vi.fn(), isDestroyed: () => false };
     electronMock.state.focused = devtools;
+    electronMock.state.focusedWindow = win;
+    win.devToolsFocused = true;
     mainRunEditUndoRedo(win as never, 'selectAll', false);
     expect(devtools.selectAll).toHaveBeenCalledTimes(1);
     expect(win.webContents.send).toHaveBeenCalledTimes(1);

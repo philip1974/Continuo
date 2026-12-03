@@ -1,7 +1,8 @@
 // 窗口类命令(VSCode 同名命令):转到文件…(Quick Open)、显示所有命令(命令面板)、关闭窗口、重新加载窗口、放大 / 缩小 / 重置缩放、切换全屏。
 // 显示所有命令另有附加默认键 F1(进命令分发)。
 // 与应用菜单同一动作:关闭窗口经 coApi.window.close(关窗脏确认),重新加载 / 切换全屏经 window:view-action(重新加载走菜单
-// ⌘R 的脏确认 + flush),按键由应用菜单 accelerator 处理;作用于触发命令的窗口(getCommandDocument,VSCode 同):popout 子窗里
+// ⌘R 的脏确认 + flush);关闭窗口 / 切换全屏的按键由 renderer 键位表分发(可改键,应用菜单只显示生效键位),重新加载窗口命令
+// 无默认键位(⌘R 是应用菜单「重新加载」项自己的 accelerator);作用于触发命令的窗口(getCommandDocument,VSCode 同):popout 子窗里
 // 关闭窗口只关该子窗(同菜单 ⇧⌘W:子窗关闭,dockview 把其组收回主窗)、切换全屏只让子窗全屏;重新加载窗口重载主窗(子窗界面
 // 属于主窗 renderer,VSCode 辅助窗口里同样重载其主窗;走同一的脏确认 + flush,子窗布局随 dock 布局恢复)。⌘P / ⇧⌘P 是 Quick Open / 命令面板保留键(picker 监听处理,
 // 两条命令只显示该键、不分发,见 PICKER_TOGGLE_COMMAND_IDS)。

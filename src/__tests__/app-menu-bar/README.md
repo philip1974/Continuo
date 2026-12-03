@@ -39,6 +39,7 @@ VSCode 菜单的全选是渲染进程命令 `editor.action.selectAll`(`SelectAll
 
 - 菜单项 id `selectAll`(编辑、选择两处),不是 role,键位 CmdOrCtrl+A(同 role 默认)
 - 按键触发(renderer 没处理的 ⌘A)/ DevTools 获焦 / 无可用主窗 → 原生 `webContents.selectAll()`(同原 role 项)
+- macOS 无获焦窗口 / 焦点在原生面板(保存 / 打开对话框)→ `Menu.sendActionToFirstResponder('selectAll:')`(同第 6 条)
 - 鼠标点击 → `window:edit-undo-redo { op: 'selectAll' }` 给目标主窗;renderer:焦点在 CodeMirror 正文(代码编辑器 / Markdown 源码 /
   Milkdown 里的代码块…)→ `@codemirror/commands` 的 `selectAll`(整篇);其它(输入框 / 编辑器内查找框 / 文件树 / Milkdown 正文 / 终端)→
   `window:view-action` `selectAll` 原生全选(Milkdown 正文整篇都在 DOM 里,原生即整篇)
@@ -106,6 +107,9 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
   webContents 原生撤销 / 重做(同原 role 项;输入框 / 终端照旧)
 - 鼠标点击 → 发 `window:edit-undo-redo { op, fromPopout }` 给目标主窗(popout 子窗获焦 → 打开它的主窗);DevTools 获焦 / 无可用主窗 →
   直接原生
+- macOS:没有获焦窗口,或焦点不在页面(原生保存 / 打开对话框的文本框等;DevTools 获焦除外)→ 按键与点击都
+  `Menu.sendActionToFirstResponder('undo:' / 'redo:')` 交给 Cocoa 响应链(VSCode `menubar.ts` `makeContextAwareClickHandler` 的
+  `inNoWindow`;`webContents.undo()` 够不到原生面板)。全选同理(`selectAll:`)。其它平台没有该分支
 - renderer:获焦窗口的文档焦点在资源管理器文件树的行 / 树容器上(改名 / 新建输入框不算,同树内 ⌘Z 的条件)、没有 Modal、有工作区 →
   撤销 / 重做文件操作(同 `explorer.undo` / `explorer.redo`,见 `explorer-file-undo`);焦点在编辑器正文 → 用编辑器自己的撤销栈
   (VSCode `CoreEditingCommands.Undo` / `Redo` 的 `runEditorCommand`:`editor.getModel().undo()`):代码编辑器 / Markdown 源码等
