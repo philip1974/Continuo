@@ -310,6 +310,37 @@ describe('资源管理器跟随活动编辑器(explorer.autoReveal,默认开)', 
       expect(selected('/work/src/deep/b.ts')).toBe(true);
       expect(selected('/work/top.ts')).toBe(false);
     });
+
+    it('等待显示期间换了活动文件、随后用户在树里点了别的项(请求因树内操作作废)→ 不补跟随,用户点的项保持选中', async () => {
+      fsTree.set('/work', [...fsTree.get('/work')!, dir('/work/other')]);
+      fsTree.set('/work/other', []);
+      await mount();
+      let release!: () => void;
+      h.gates.set('/work/src/deep', new Promise<void>((r) => (release = r)));
+      act(() => requestExplorer({ kind: 'reveal', path: '/work/src/deep/b.ts' }));
+      openInEditor('/work/top.ts');
+      await new Promise((r) => setTimeout(r, 30));
+      act(() => {
+        fireEvent.click(row('/work/other')!);
+      });
+      await waitFor(() => expect(selected('/work/other')).toBe(true));
+      await act(async () => release());
+      await waitFor(() => expect(row('/work/src/deep/b.ts')).not.toBeNull());
+      await new Promise((r) => setTimeout(r, 50));
+      expect(selected('/work/other')).toBe(true);
+      expect(selected('/work/top.ts')).toBe(false);
+      expect(selected('/work/src/deep/b.ts')).toBe(false);
+    });
+
+    it('目标在默认排除目录(node_modules 等,树里不列出)下 → 显示请求当场作废,随后打开的文件照常跟随', async () => {
+      // 同 main list-dir 默认排除:根目录列表里没有 node_modules,但直接列 node_modules/pkg 仍能读到 index.js
+      fsTree.set('/work', [dir('/work/src'), file('/work/top.ts')]);
+      await mount();
+      act(() => requestExplorer({ kind: 'reveal', path: '/work/node_modules/pkg/index.js' }));
+      await new Promise((r) => setTimeout(r, 20));
+      openInEditor('/work/top.ts');
+      await waitFor(() => expect(selected('/work/top.ts')).toBe(true), { timeout: 200 });
+    });
   });
 
   it('关掉 explorer.autoReveal → 不展开、不改选中', async () => {

@@ -130,6 +130,7 @@ import { openDroppedFiles, openFilesToSide } from '@/shell/dock/explorer-editor-
 import { findInFolders } from '@/panels/Search/find-in-folder';
 import { notifyFailure, notifyThrownError } from '@/notifications/notify-thrown-error';
 import { ERROR_CODES } from '@shared/error-codes';
+import { LIST_DIR_DEFAULT_EXCLUDE } from '@shared/fs-limits';
 import { notifyOpenFailed, openFileOrNotify } from '@/notifications/notify-open-failed';
 import { failureOf, type Failure } from '@/lib/failure-of';
 import { createClickOpenSequencer } from './click-open-sequencer';
@@ -279,6 +280,8 @@ const PENDING_REVEAL_TTL_MS = 3000;
 
 // VSCode explorer.autoRevealExclude 默认排除的目录:其下的文件成为活动编辑器时不展开跟随(依赖目录很大)。
 const AUTO_REVEAL_EXCLUDED_DIRS: ReadonlySet<string> = new Set(['node_modules', 'bower_components']);
+// 树加载(list-dir 未传 exclude)不列出的名字:其下的项在树里无处可显示。
+const LIST_DIR_DEFAULT_EXCLUDED: ReadonlySet<string> = new Set(LIST_DIR_DEFAULT_EXCLUDE);
 
 const EMPTY_SELECTED_PATHS: ReadonlySet<string> = new Set();
 const EMPTY_EXPANDED_ITEMS: readonly string[] = [];
@@ -660,9 +663,10 @@ export function FolderTree({ root }: { root: string }) {
   // 子目录读取失败(VSCode:展开失败的目录下显示错误行):目录 → 原因;读到即删除。
   const [dirErrors, setDirErrors] = useState<ReadonlyMap<string, DirLoadFailure>>(EMPTY_DIR_ERRORS);
   const [pendingReveal, setPendingReveal] = useState<PendingReveal | null>(null);
-  // 显式显示请求(force)发出时的活动文件;请求完成置 done。请求未完成就清除(目标不存在 / 超时 / 树内操作)且期间换过
+  // 显式显示请求(force)发出时的活动文件与树内操作序号;请求完成置 done。请求未完成就清除(目标不存在 / 超时)且期间换过
   // 活动文件 → 跟随补做一次(VSCode select 结束即恢复 autoReveal;Continuo 的跟随只在活动文件变化时运行,被压住的那次须补上)。
-  const forceRevealRef = useRef<{ active: string | null; done: boolean } | null>(null);
+  // 期间用户在树里操作过(序号变了)→ 不补:VSCode 恢复 autoReveal 后不补跟随,不覆盖用户刚点的选中。
+  const forceRevealRef = useRef<{ active: string | null; done: boolean; inputSeq: number } | null>(null);
   // 树内查找(VSCode list.find;BDD: src/__tests__/explorer-tree-find/):findOpen 时树顶显示查找条。findInput = 输入框的值(关闭后
   // 保留,下次打开预填并全选,同 VSCode previousPattern);findPattern = 防抖后实际用来匹配的值(关闭时为空);findFilter = 筛选模式。
   const [findOpen, setFindOpen] = useState(false);
@@ -1546,7 +1550,14 @@ export function FolderTree({ root }: { root: string }) {
     if (forcePending) return;
     const interrupted = forceRevealRef.current;
     forceRevealRef.current = null;
-    if (interrupted !== null && (interrupted.done || interrupted.active === activeEditorPath)) return;
+    if (
+      interrupted !== null &&
+      (interrupted.done ||
+        interrupted.active === activeEditorPath ||
+        interrupted.inputSeq !== treeInputSeqRef.current)
+    ) {
+      return;
+    }
     if (!autoReveal || !visible || activeEditorPath === null) return;
     const path = activeEditorPath;
     if (isSameOrInsidePath(path, root) || !isWithinRoot(path, root)) return;
@@ -1562,14 +1573,17 @@ export function FolderTree({ root }: { root: string }) {
 
   // 「在资源管理器视图中显示」(请求 reveal):逐级展开父目录,行出现后选中并聚焦(不论 DOM 焦点在哪)。未显示隐藏文件时
   // 隐藏项无处可显示(VSCode 被 files.exclude 排除的文件同样选不中)→ 无操作。目标已不存在(所在目录读不到 / 没有该项)→
-  // 请求当场作废,不压着跟随活动文件等超时(VSCode explorerService.select 解析不到资源立即返回)。
+  // 请求当场作废,不压着跟随活动文件等超时(VSCode explorerService.select 解析不到资源立即返回)。在 list-dir 默认排除的
+  // 目录(.git / node_modules 等)下的项树里同样不列出 → 无操作(直接列其父目录仍读得到,存在性检查拦不住)。
   const revealPath = useCallback(
     (path: string) => {
       if (pathEquals(path, root) || !isWithinRoot(path, root)) return;
       if (!showHiddenRef.current && isHiddenWithinRoot(root, path)) return;
+      if (splitPathSegments(stripRootPrefix(root, path), root).some((seg) => LIST_DIR_DEFAULT_EXCLUDED.has(seg))) return;
       expandAncestors(path);
-      const request: PendingReveal = { path, focusRow: true, force: true, inputSeq: treeInputSeqRef.current, center: true };
-      forceRevealRef.current = { active: activeEditorPathRef.current, done: false };
+      const inputSeq = treeInputSeqRef.current;
+      const request: PendingReveal = { path, focusRow: true, force: true, inputSeq, center: true };
+      forceRevealRef.current = { active: activeEditorPathRef.current, done: false, inputSeq };
       setPendingReveal(request);
       void coApi.fs
         .listDir(dirname(path), { withStats: false })
