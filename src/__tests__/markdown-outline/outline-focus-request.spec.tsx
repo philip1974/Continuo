@@ -42,6 +42,7 @@ import { focusOutlineView } from '@/panels/Outline/outline-commands';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { ExplorerVisibleContext } from '@/panels/Explorer/visibility';
+import { focusLastSidebarView, noteSidebarFocus } from '@/shell/focus-parts';
 
 const DOC = '# Intro\n\ntext\n\n## Setup\n';
 const views: EditorView[] = [];
@@ -196,6 +197,38 @@ describe('「聚焦到大纲视图」请求的兑现与作废', () => {
     await settle();
     await waitFor(() => expect(requestSettled()).toBe(true));
     expect(v.hasFocus).toBe(true);
+  });
+
+  it('⇧⌘E / ⌘0 回到上次获焦的大纲时大纲还在解析(侧栏隐藏期间换了文档)→ 焦点先进大纲,解析完聚焦树的第一行;解析失败 → 请求作废', async () => {
+    mountEditor('/w/a.md');
+    useOutlineStore.getState().setExpanded(true);
+    render(
+      <aside data-workbench-part="sidebar">
+        <Sidebar />
+      </aside>,
+    );
+    await settle();
+    await waitFor(() => expect(items()).toHaveLength(2));
+    const tree = screen.getByRole('tree');
+    tree.focus();
+    noteSidebarFocus(tree);
+    const b = mountEditor('/w/b.md', '# B\n\n## B2\n');
+    b.focus();
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(screen.getByRole('tree').getAttribute('aria-busy')).toBe('true');
+    act(() => expect(focusLastSidebarView()).toBe(true));
+    expect(document.activeElement).toBe(screen.getByRole('tree'));
+    await settle();
+    await waitFor(() => expect(items()).toHaveLength(2));
+    expect(document.activeElement).toBe(screen.getByRole('tree'));
+    expect(screen.getAllByRole('treeitem')[0]!.getAttribute('aria-selected')).toBe('true');
+    expect(requestSettled()).toBe(true);
+    // 再换文档、解析失败 → 请求作废(不永远挂起)
+    mountEditor('/w/c.md', '# C\n');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    act(() => expect(focusLastSidebarView()).toBe(true));
+    await settle(false);
+    await waitFor(() => expect(requestSettled()).toBe(true));
   });
 
   it('无超时:请求发出后很久(1 分钟)才解析完 → 照样聚焦树(VSCode 只等 promise,大文档首次解析可超过数秒)', async () => {

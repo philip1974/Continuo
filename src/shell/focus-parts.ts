@@ -44,14 +44,17 @@ export function forgetLastSidebarView(): void {
 }
 
 /**
- * 上次获焦的是文件树以外的视图(大纲)→ 它的树(有行时 tabindex=0),没有行则其过滤框;视图已收起 / 不在了 → 忘掉它(VSCode
- * 收起视图时清掉 lastFocusedPane)。没有这样的视图 → null。
+ * 上次获焦的是文件树以外的视图(大纲)→ 它的树(有行时 tabindex=0),没有行则其过滤框;还在解析(侧栏隐藏期间换了文档,
+ * 显示后才开始解析)→ 解析中的树(aria-busy,获焦即请求解析完再聚焦树;VSCode outlinePane.focus() 等解析完再 domFocus);
+ * 视图已收起 / 不在了 / 确定无内容 → 忘掉它(VSCode 收起视图时清掉 lastFocusedPane)。没有这样的视图 → null。
  */
 function lastViewTarget(root: HTMLElement): HTMLElement | null {
   const view = lastSidebarView;
   if (!view || view.getAttribute('data-sidebar-view') === 'explorer') return null;
   const target = root.contains(view)
-    ? (view.querySelector<HTMLElement>('[role="tree"][tabindex="0"]') ?? view.querySelector<HTMLElement>('input:not([disabled])'))
+    ? (view.querySelector<HTMLElement>('[role="tree"][tabindex="0"]') ??
+      view.querySelector<HTMLElement>('input:not([disabled])') ??
+      view.querySelector<HTMLElement>('[role="tree"][aria-busy="true"]'))
     : null;
   if (!target) lastSidebarView = null;
   return target;

@@ -64,15 +64,23 @@ describe('行为', () => {
   /** 侧栏两个视图:资源管理器(文件树)+ 大纲(expanded=false 时只有标题栏,同 OutlineSection 收起不挂载内容)。 */
   function sidebarWithOutline(opts: { outlineExpanded?: boolean; outlineRows?: boolean } = {}) {
     const { outlineExpanded = true, outlineRows = true } = opts;
-    const body = outlineExpanded
-      ? `<input data-x="outline-filter"><div role="tree" tabindex="${outlineRows ? 0 : -1}" data-x="outline-tree"></div>`
-      : '';
+    const body = outlineExpanded ? outlineBody(outlineRows ? 'rows' : 'no-rows') : '';
     document.body.innerHTML = `<aside data-workbench-part="sidebar">
       <div data-sidebar-view="explorer"><button data-x="new">new</button>
         <div role="tree"><div role="treeitem" tabindex="0" data-x="row">a</div></div></div>
       <section data-sidebar-view="outline"><button data-x="outline-header">Outline</button>${body}</section></aside>`;
     useLayoutUiStore.setState({ sidebarOpen: true });
   }
+  /** 大纲正文:有行 / 无行(过滤无匹配)/ 解析中(同 OutlineBody loading:没有过滤框,树无行 tabindex=-1 且 aria-busy)。 */
+  function outlineBody(state: 'rows' | 'no-rows' | 'loading'): string {
+    if (state === 'loading') return '<div role="tree" tabindex="-1" aria-busy="true" data-x="outline-tree"></div>';
+    return `<input data-x="outline-filter"><div role="tree" tabindex="${state === 'rows' ? 0 : -1}" data-x="outline-tree"></div>`;
+  }
+  /** 同一个大纲分区里换正文(React 重渲染:分区元素不变)。 */
+  const setOutlineBody = (state: 'rows' | 'no-rows' | 'loading') => {
+    const section = document.querySelector('[data-sidebar-view="outline"]')!;
+    section.innerHTML = `<button data-x="outline-header">Outline</button>${outlineBody(state)}`;
+  };
   const x = (name: string) => document.querySelector<HTMLElement>(`[data-x="${name}"]`)!;
   const focusIn = (name: string) => {
     x(name).focus();
@@ -142,6 +150,25 @@ describe('行为', () => {
     expect(useLayoutUiStore.getState().sidebarOpen).toBe(true);
     aside.hidden = false;
     for (const f of frames.splice(0)) f(0);
+    expect(document.activeElement).toBe(x('outline-tree'));
+  });
+
+  it('侧栏隐藏期间换了活动文档、上次获焦的是大纲 → ⌘0 显示后大纲还在解析:落到大纲(待解析完聚焦树),不清记录、不回退文件树', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    useWorkspaceStore.setState({ root: '/ws' });
+    sidebarWithOutline();
+    focusIn('outline-tree');
+    useLayoutUiStore.setState({ sidebarOpen: false });
+    document.body.focus();
+    focusSideBar();
+    setOutlineBody('loading');
+    for (const f of frames.splice(0)) f(0);
+    expect(document.activeElement).toBe(x('outline-tree'));
+    // 解析完(树有行)→ 再按 ⌘0 仍回大纲(记录没被清掉)
+    setOutlineBody('rows');
+    document.body.focus();
+    focusSideBar();
     expect(document.activeElement).toBe(x('outline-tree'));
   });
 

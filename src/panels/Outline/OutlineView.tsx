@@ -515,12 +515,17 @@ function OutlineBody({ id }: { readonly id: string }) {
           aria-label={t('panels.outline.title')}
           data-selection-tree=""
           tabIndex={rows.length > 0 ? 0 : -1}
+          // 解析中:⇧⌘E / ⌘0 / F6 回到上次获焦的大纲时落到这里(focus-parts lastViewTarget),由下方 onFocus 转成聚焦请求
+          aria-busy={loading || undefined}
           aria-activedescendant={activeRendered ? rowDomId(activeIndex) : undefined}
           onKeyDown={onTreeKeyDown}
           onMouseDown={onTreeMouseDown}
           onFocus={() => {
             // 指针按下引起的获焦不设默认行:否则滚到第一行,click 落到别处(由点到的行设活动行;同搜索结果树)
             if (pointerDownRef.current) return;
+            // 解析中被聚焦(回到上次获焦的大纲)→ 走「聚焦到大纲视图」的兑现机制:解析完聚焦树(VSCode outlinePane.focus() 等
+            // _editorControlChangePromise 再 domFocus);解析失败 / 换文档 / 收起 / 隐藏侧栏时作废,不永远挂起
+            if (loading) useOutlineStore.getState().requestFocus();
             if (activeIndex < 0 && rows.length > 0) useOutlineStore.getState().setActiveId(rows[0]!.id);
           }}
           className="relative min-h-0 flex-1 overflow-auto outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring"

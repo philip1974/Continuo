@@ -480,6 +480,40 @@ test('⇧⌘E / 侧栏隐藏时 ⌘0 → 回到上次获焦的大纲树', async 
   await expect(tree).toBeActiveElement();
 });
 
+// 第 273 轮 A1:侧栏隐藏期间大纲不解析,换了活动文档后显示侧栏的下一帧新文档大纲还在解析 —— 等解析完聚焦大纲树(VSCode
+// outlinePane.focus() 等 _editorControlChangePromise 再 domFocus),不清记录、不改落文件树
+test('侧栏隐藏期间换了活动文档 → ⇧⌘E / ⌘0 仍回到大纲树(新文档的)', async ({ window, workspaceRoot }) => {
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  writeFileSync(path.join(workspaceRoot, 'b.md'), '# Bee\n\n## Bee Two\n');
+  writeFileSync(path.join(workspaceRoot, 'c.md'), '# Sea\n\n## Sea Two\n');
+  await openDoc(window, workspaceRoot);
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('outline.focus'));
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree).toBeActiveElement({ timeout: 5_000 });
+  const cm = window.locator('.cm-content');
+  const sidebar = window.locator('[data-workbench-part="sidebar"]');
+
+  for (const [file, heading, key] of [
+    ['b.md', 'Bee', 'ControlOrMeta+Shift+E'],
+    ['c.md', 'Sea', 'ControlOrMeta+Digit0'],
+  ] as const) {
+    await window.keyboard.press('ControlOrMeta+Digit1');
+    await expect(cm).toBeActiveElement();
+    await window.keyboard.press('ControlOrMeta+B');
+    await expect(sidebar).toBeHidden();
+    await window.keyboard.press('ControlOrMeta+P');
+    await pickerInput(window).fill(file);
+    await expect(options(window).first()).toContainText(file);
+    await window.keyboard.press('Enter');
+    await expect(cm).toContainText(`# ${heading}`);
+    await window.keyboard.press(key);
+    await expect(sidebar).toBeVisible();
+    await expect(tree.getByRole('treeitem', { name: heading, exact: true })).toBeVisible();
+    await expect(tree).toBeActiveElement();
+  }
+});
+
 test('大纲视图:折叠 / 过滤词按文档分别记(VSCode _treeStates)—— 换到同名标题的文档不受影响,换回时折叠恢复、过滤词清空', async ({
   window,
   workspaceRoot,
