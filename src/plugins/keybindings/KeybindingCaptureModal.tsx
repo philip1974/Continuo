@@ -25,6 +25,7 @@ import {
   type ReservedPickerHotkey,
 } from '@/plugins/picker/use-picker-toggle-hotkey';
 import { selectHotkeyWinners, selectShadowedBindings } from '@/plugins/command-palette/useCommandHotkeys';
+import { whenOverlaps } from '@/lib/editor-text-focus';
 
 const PLATFORM = detectPlatform();
 const EMPTY_CONFLICTS: readonly CommandSpec[] = [];
@@ -178,6 +179,8 @@ export interface SaveOutcome {
   readonly winner: CommandSpec | null;
   /** 保存后仍(在部分上下文里)响应所录按键的冲突命令:条件只与本命令部分重叠,本命令压不过。 */
   readonly stillResponding: readonly CommandSpec[];
+  /** 保存后仍响应所录按键、生效条件与本命令互斥的冲突命令(终端获焦 / 编辑器正文获焦):各自在自己的上下文响应。 */
+  readonly respondingElsewhere: readonly CommandSpec[];
   /** 保存前是否有冲突命令(至少在部分上下文里)响应所录按键;没有 → 说明不能写「不再响应」。 */
   readonly conflictsRespondedBefore: boolean;
   /** 保存前本命令是否(至少在部分上下文里)响应所录按键;不响应 → 不能写「仍由本命令响应」。 */
@@ -205,10 +208,15 @@ export function selectSaveOutcome(
     captured,
   );
   const before = edit === 'none' ? after : selectHotkeyWinners(allCommands, PLATFORM, overrides, captured);
+  const responding = conflicts.filter((c) => after.get(c.id) === null);
+  // 无条件(when 缺省)与任何条件都重叠
+  const overlapsSelf = (c: CommandSpec) =>
+    cmd?.when === undefined || c.when === undefined || whenOverlaps(cmd.when, c.when);
   return {
     edit,
     winner: after.get(commandId) ?? null,
-    stillResponding: conflicts.filter((c) => after.get(c.id) === null),
+    stillResponding: responding.filter(overlapsSelf),
+    respondingElsewhere: responding.filter((c) => !overlapsSelf(c)),
     conflictsRespondedBefore: conflicts.some((c) => before.get(c.id) === null),
     selfRespondedBefore: before.get(commandId) === null,
   };
@@ -221,22 +229,31 @@ const SELF_WINS_ADVICE_KEYS: Readonly<Record<HotkeyEdit, string>> = {
   none: 'keybindings.modal.conflict_advice_unchanged',
 };
 
-/**
- * 本命令保存后胜出时取哪条说明:仍有冲突命令在部分上下文响应 → partial(多个命令用复数句式);
- * 本命令保存前已响应、冲突命令保存前就不响应 → still_self(不写「不再」)。本命令保存前不响应时按保存分支说明。
- */
 /** 按界面语言把并列项连成「A 和 B」(同 MarketplaceTab updateCheckFailure 的 Intl.ListFormat conjunction)。 */
 function formatConjunction(items: readonly string[]): string {
   return new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(items);
 }
 
-function selfWinsAdviceKey(outcome: SaveOutcome): string {
-  if (outcome.stillResponding.length > 1) return 'keybindings.modal.conflict_advice_partial_other';
-  if (outcome.stillResponding.length > 0) return 'keybindings.modal.conflict_advice_partial';
-  if (outcome.edit !== 'none' && outcome.selfRespondedBefore && !outcome.conflictsRespondedBefore) {
-    return 'keybindings.modal.conflict_advice_still_self';
+/**
+ * 本命令保存后胜出时取哪条说明(及说明里点名的命令):仍有条件部分重叠的冲突命令在部分上下文响应 → partial;
+ * 否则仍有条件互斥的冲突命令在它自己的上下文响应 → disjoint(多个命令都用复数句式);
+ * 本命令保存前已响应、冲突命令保存前就不响应 → still_self(不写「不再」)。本命令保存前不响应时按保存分支说明。
+ */
+function selfWinsAdvice(outcome: SaveOutcome): { readonly key: string; readonly named: readonly CommandSpec[] } {
+  const { stillResponding: partial, respondingElsewhere: disjoint } = outcome;
+  if (partial.length > 0) {
+    const key = partial.length > 1 ? 'keybindings.modal.conflict_advice_partial_other' : 'keybindings.modal.conflict_advice_partial';
+    return { key, named: partial };
   }
-  return SELF_WINS_ADVICE_KEYS[outcome.edit];
+  // 条件互斥的冲突命令仍在它自己的上下文响应:如实说明各自响应(不说「部分重叠」,也不说「不再 / 不响应」)
+  if (disjoint.length > 0) {
+    const key = disjoint.length > 1 ? 'keybindings.modal.conflict_advice_disjoint_other' : 'keybindings.modal.conflict_advice_disjoint';
+    return { key, named: disjoint };
+  }
+  if (outcome.edit !== 'none' && outcome.selfRespondedBefore && !outcome.conflictsRespondedBefore) {
+    return { key: 'keybindings.modal.conflict_advice_still_self', named: [] };
+  }
+  return { key: SELF_WINS_ADVICE_KEYS[outcome.edit], named: [] };
 }
 
 export type { ReservedPickerHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
@@ -395,7 +412,8 @@ function KeybindingCaptureModalBody({
   );
   const winnerAfterSave = saveOutcome?.winner ?? null;
   // 胜出方有用户绑定 → 「也是你设置的且优先」;只是先注册的默认绑定(录到当前生效键、不写覆盖时)→ 「先注册」;
-  // 本命令胜出 → selfWinsAdviceKey(条件部分重叠的冲突命令仍响应 / 保存前就不响应 / 按保存分支给理由)
+  // 本命令胜出 → selfWinsAdvice(条件部分重叠 / 互斥的冲突命令仍响应 / 保存前就不响应 / 按保存分支给理由)
+  const selfAdvice = !winnerAfterSave && saveOutcome ? selfWinsAdvice(saveOutcome) : null;
   const conflictAdvice = winnerAfterSave
     ? t(
         Object.hasOwn(overrides, winnerAfterSave.id)
@@ -403,12 +421,12 @@ function KeybindingCaptureModalBody({
           : 'keybindings.modal.conflict_advice_still_other_default',
         { command: tk(winnerAfterSave.titleKey, winnerAfterSave.title) },
       )
-    : saveOutcome
-      ? t(selfWinsAdviceKey(saveOutcome), {
-          command: formatConjunction(saveOutcome.stillResponding.map((c) => tk(c.titleKey, c.title))),
+    : selfAdvice
+      ? t(selfAdvice.key, {
+          command: formatConjunction(selfAdvice.named.map((c) => tk(c.titleKey, c.title))),
           // 多个命令:逐个加引号再按界面语言连接(en “A” and “B” / “A”, “B”, and “C”;单个命令的引号在文案模板里)
           commands: formatConjunction(
-            saveOutcome.stillResponding.map((c) =>
+            selfAdvice.named.map((c) =>
               t('keybindings.modal.conflict_command_quoted', { command: tk(c.titleKey, c.title) }),
             ),
           ),

@@ -1215,6 +1215,35 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     expect(useKeybindingsStore.getState().overrides).toEqual({ u: 'mod+k', a: 'mod+k' });
   });
 
+  // 第 280 轮 A1 复审:条件互斥(终端 / 编辑器正文)的冲突命令曾被说成「只部分重叠」;互斥时如实说明各自在自己的上下文响应。
+  it('冲突命令的条件与本命令互斥(终端获焦 / 编辑器正文获焦)→ 说明互不重叠、各自响应,不说「只部分重叠」', () => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+j', when: 'terminalFocus', fn: vi.fn() });
+    coApp.commands.register({ id: 'e', title: 'Ecmd', hotkey: 'mod+k', when: 'editorTextFocus', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'k', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('保存后由本命令响应此快捷键；「Ecmd」与本命令的生效条件互不重叠，在各自的上下文中各自响应。');
+    expect(text).not.toContain('部分重叠');
+    expect(text).not.toContain('不再响应');
+  });
+
+  it.each([
+    [false, '保存后由本命令响应此快捷键；「Ecmd」和「Fcmd」与本命令的生效条件互不重叠，在各自的上下文中各自响应。'],
+    [true, '保存后由本命令响应此快捷键，但「Dcmd」与本命令的生效条件只部分重叠，在部分上下文中仍会响应它。'],
+  ] as const)('多个条件与本命令互斥的冲突命令 → 复数句式;另有部分重叠的命令(%s)时只按部分重叠说明后者', (withPartial, expected) => {
+    coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+j', when: 'terminalFocus', fn: vi.fn() });
+    coApp.commands.register({ id: 'e', title: 'Ecmd', hotkey: 'mod+k', when: 'editorTextFocus', fn: vi.fn() });
+    coApp.commands.register({ id: 'f', title: 'Fcmd', hotkey: 'mod+k', when: 'editorFocus', fn: vi.fn() });
+    if (withPartial) coApp.commands.register({ id: 'd', title: 'Dcmd', hotkey: 'mod+k', when: 'debugStopped', fn: vi.fn() });
+    const { container } = render(<KeybindingsTabContent />);
+    fireEvent.click(container.querySelector('[data-keybinding-edit="a"]')!);
+    pressInModal({ key: 'k', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain(expected);
+    if (withPartial) expect(text).not.toContain('互不重叠');
+  });
+
   // 第 128 轮 A1 复审:曾用 common.list_separator 连接 → en「“Mone”, “Ntwo” only partly share」缺连接词;改按界面语言 Intl.ListFormat conjunction。
   it.each([
     ['en', ['Mone', 'Ntwo'], 'but “Mone” and “Ntwo” only partly share'],

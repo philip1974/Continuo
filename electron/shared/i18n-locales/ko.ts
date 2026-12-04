@@ -979,6 +979,8 @@ export const ko: Record<TranslationKey, string> = {
   'keybindings.modal.conflict_advice_still_self': '저장 후에도 이 명령이 이 조합에 반응합니다. 위 명령은 이 조합에 반응하지 않습니다.',
   'keybindings.modal.conflict_advice_partial': '저장하면 이 명령이 이 조합에 반응하지만, “{command}”은(는) 적용 조건이 이 명령과 일부만 겹쳐 일부 컨텍스트에서는 계속 반응합니다.',
   'keybindings.modal.conflict_advice_partial_other': '저장하면 이 명령이 이 조합에 반응하지만, {commands} 명령은 적용 조건이 이 명령과 일부만 겹쳐 일부 컨텍스트에서는 계속 반응합니다.',
+  'keybindings.modal.conflict_advice_disjoint': '저장하면 이 명령이 이 조합에 반응합니다. “{command}”은(는) 적용 조건이 이 명령과 겹치지 않아 각자의 컨텍스트에서 각각 반응합니다.',
+  'keybindings.modal.conflict_advice_disjoint_other': '저장하면 이 명령이 이 조합에 반응합니다. {commands} 명령은 적용 조건이 이 명령과 겹치지 않아 각자의 컨텍스트에서 각각 반응합니다.',
   'keybindings.modal.conflict_command_quoted': '“{command}”',
   'keybindings.modal.conflict_advice_still_other': '“{command}”의 이 단축키도 사용자가 설정했고 우선하므로 저장 후에도 “{command}”이(가) 반응합니다. 먼저 그쪽 바인딩을 해제하세요.',
   'keybindings.modal.conflict_advice_still_other_default': '“{command}”이(가) 먼저 등록되어 이 단축키를 기본값으로 사용하므로 저장 후에도 “{command}”이(가) 반응합니다. 먼저 그쪽 바인딩을 해제하세요.',
