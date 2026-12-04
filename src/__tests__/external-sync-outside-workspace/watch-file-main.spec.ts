@@ -3,7 +3,10 @@
 // 对齐 VSCode editorService.handleVisibleEditorsChange(可见的工作区外资源单独 fileService.watch)。
 
 import { EventEmitter } from 'node:events';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { FS_CHANNELS } from '../../../electron/shared/fs-channels';
 
 const m = vi.hoisted(() => ({
@@ -14,6 +17,7 @@ const m = vi.hoisted(() => ({
     opts: { recursive?: boolean };
     cb: (eventType: string, filename: string | null) => void;
     close: ReturnType<typeof vi.fn>;
+    emitter: import('node:events').EventEmitter;
   }>,
   sent: [] as Array<{ channel: string; payload: unknown }>,
 }));
@@ -44,8 +48,9 @@ vi.mock('node:fs', async (importOriginal) => {
   const watch = vi.fn(
     (p: string, opts: { recursive?: boolean }, cb: (eventType: string, filename: string | null) => void) => {
       const close = vi.fn();
-      m.watchers.push({ path: p, opts, cb, close });
-      return Object.assign(new EventEmitter(), { close });
+      const emitter = Object.assign(new EventEmitter(), { close });
+      m.watchers.push({ path: p, opts, cb, close, emitter });
+      return emitter;
     },
   );
   return { ...actual, default: { ...actual, watch }, watch };
@@ -179,6 +184,75 @@ describe('fs:watch-file · 工作区外已打开文件的父目录 watcher', () 
     await invoke(FS_CHANNELS.WATCH_FILE, other.event, { path: '/o3/c.log' });
     releaseFsWatchersForWindow(2);
     expect(watchersOf('/o3')[0]!.close).toHaveBeenCalledTimes(1);
+  });
+
+  describe('被 watch 的目录自身被删除 / 改名 / 恢复(第 263 轮)', () => {
+    // macOS 实测:`rm -rf dir` 只回调一次 change + filename = 目录名(不逐个报目录内文件),`mv dir dir2` 回调 rename + 目录名;
+    // Windows 删除被 watch 的目录 → FSWatcher error。此时须以「父目录 + 目录名」报变化,renderer 才能命中目录下的 tab 标记已删除。
+    let base: string;
+    let dir: string;
+    let file: string;
+    let stat: MockInstance<(p: fs.PathLike) => Promise<unknown>>;
+    beforeEach(() => {
+      base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'watch-file-self-')));
+      dir = path.join(base, 'sub');
+      file = path.join(dir, 'x.txt');
+      fs.mkdirSync(dir);
+      stat = vi.spyOn(fs.promises, 'stat') as unknown as typeof stat;
+    });
+    afterEach(() => {
+      stat.mockRestore();
+      fs.rmSync(base, { recursive: true, force: true });
+    });
+    // 等对该目录的 stat 全部结算(其后的通知在同一轮微任务里跑完),再等合并广播(setImmediate)。
+    const dirStats = () => stat.mock.calls.flatMap((c, i) => (c[0] === dir ? [stat.mock.results[i]!.value] : []));
+    const dirChecked = async (trigger: () => void): Promise<void> => {
+      await Promise.allSettled(dirStats()); // watch 时记基线的那次
+      const before = dirStats().length;
+      trigger();
+      const calls = dirStats;
+      await vi.waitFor(() => expect(calls().length).toBeGreaterThan(before), { timeout: 5_000 });
+      await Promise.allSettled(calls());
+      await new Promise((r) => setTimeout(r, 0));
+      await flushImmediate();
+    };
+    const parentSends = () =>
+      m.sent.filter((s) => s.channel === FS_CHANNELS.DIR_CHANGED && (s.payload as { path: string }).path === base);
+    const watchDir = async () => {
+      const win = makeSender(1);
+      await open(win.event, file);
+      expect((await invoke(FS_CHANNELS.WATCH_FILE, win.event, { path: file })).ok).toBe(true);
+      return watchersOf(dir)[0]!;
+    };
+
+    it.each([
+      ['rm -rf(change + 目录名)', 'change'],
+      ['mv(rename + 目录名)', 'rename'],
+    ])('%s 且目录已不存在 → 以 { path: 父目录, files: [目录名] } 广播;目录恢复后的同一回调 → 再广播一次', async (_l, ev) => {
+      const w = await watchDir();
+      fs.rmSync(dir, { recursive: true });
+      await dirChecked(() => w.cb(ev, 'sub'));
+      expect(parentSends()).toEqual([{ channel: FS_CHANNELS.DIR_CHANGED, payload: { path: base, files: ['sub'] } }]);
+
+      fs.mkdirSync(dir);
+      await dirChecked(() => w.cb('rename', 'sub'));
+      expect(parentSends()).toHaveLength(2);
+    });
+
+    it('watcher error(Windows 删除被 watch 的目录)且目录已不存在 → 同样广播', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const w = await watchDir();
+      fs.rmSync(dir, { recursive: true });
+      await dirChecked(() => w.emitter.emit('error', Object.assign(new Error('EPERM'), { code: 'EPERM' })));
+      expect(parentSends()).toEqual([{ channel: FS_CHANNELS.DIR_CHANGED, payload: { path: base, files: ['sub'] } }]);
+      warn.mockRestore();
+    });
+
+    it('目录仍在(目录下恰有同名子项变化)→ 不向父目录广播', async () => {
+      const w = await watchDir();
+      await dirChecked(() => w.cb('rename', 'sub'));
+      expect(parentSends()).toEqual([]);
+    });
   });
 
   it('数量上限 MAX_FILE_WATCHERS:超出拒绝,已装的不被驱逐;已有目录仍可加引用', async () => {

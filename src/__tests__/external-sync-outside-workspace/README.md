@@ -19,6 +19,12 @@
 - 不可见期间没有 watcher:打开时记下文件的 stat 指纹(mtime + size),再次可见时比对,变了就复查一次(干净 tab 重读、脏 tab 只查
   是否还在);窗口获焦时对可见的这类文件同样比对(图片 tab 只靠这条)。未变不读盘。「窗口获焦」含 popout 子窗
   (VSCode `hostService.onDidChangeFocus` 含辅助窗口):文件在子窗里时用户从别的应用直接切回子窗,主窗收不到 focus。
+- **被 watch 的父目录自身被删除 / 改名 / 恢复**(第 263 轮):fs.watch 只回调一次、filename = 目录名(macOS `rm -rf` 报 change、
+  `mv` 报 rename,不逐个报目录内文件;Linux IN_DELETE_SELF / IN_MOVE_SELF;Windows emit('error'))。main 此时 stat 该目录(同工作区根的
+  `createRootPresenceTracker`,每个父目录 watcher 一个):不存在 / 从不存在恢复 / 换成另一个目录(dev:ino 变)→ 以
+  `{ path: 父目录, files: [目录名] }` 经 `fs:dir-changed` 广播,外部同步按子树首段命中该目录下的 tab 复查 —— 数秒内显示「(已删除)」、
+  恢复后清除,不等窗口获焦。目录仍在(目录下恰有同名子项变化)不向父目录广播。对齐 VSCode `nodejsWatcherLib`:事件文件名 = 被 watch
+  路径的 basename 且路径已不存在 → `onWatchedPathDeleted` 发 DELETED。
 - watch 被拒 / 失败(未登记、目录数已满等)的可见文件:窗口获焦或页面重新可见时再申请一次(已装上的不重复申请);tab 换路径
   (另存为 / 改名)即释放旧路径、申请新路径。
 
@@ -35,7 +41,7 @@
 
 | File | 覆盖 |
 |---|---|
-| `watch-file-main.spec.ts` | 只接受本窗口读过 / 写成功(另存为)的规范路径,写失败 / 别的窗口写的不算;非递归父目录 watcher + 带文件名广播;同目录引用计数;reload / 关窗释放;数量上限 |
+| `watch-file-main.spec.ts` | 只接受本窗口读过 / 写成功(另存为)的规范路径,写失败 / 别的窗口写的不算;非递归父目录 watcher + 带文件名广播;同目录引用计数;reload / 关窗释放;数量上限;父目录自身被 `rm -rf` / `mv` / watcher error 且已不存在 → 向其父目录广播目录名,恢复再广播,仍在不广播 |
 | `outside-workspace-watch.spec.tsx` | 工作区外 / 无文件夹时外部修改自动重读;工作区内 / 无标题 / 图片不 watch(按内容类别:文本内容的 `.png` watch、图片指纹的 `.txt` 不 watch);不可见不 watch、切回补读、未变不读;获焦比对(含 popout 子窗获焦,子窗关闭后不再监听);watch 失败后获焦 / 重新可见重试 |
 
-e2e:`tests/e2e/external-sync-outside-workspace.spec.ts`(真实 watcher:工作区外日志被追加约 1s 内显示;无文件夹同样;切回后内容已更新)。
+e2e:`tests/e2e/external-sync-outside-workspace.spec.ts`(真实 watcher:工作区外日志被追加约 1s 内显示;无文件夹同样;切回后内容已更新;所在目录被 `rm -rf` / `mv` 后数秒内显示已删除,重建 / 移回后清除,不派发获焦)。

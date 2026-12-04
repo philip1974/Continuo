@@ -579,16 +579,32 @@ function normalizeRelativeSubdir(value: string, endExclusive: number): string {
 // 身份 = dev:ino(bigint,不丢精度):固定挂载点上的卷卸载 / 挂回时根路径一直存在,只有身份变。
 // 换了目录 → 重建该根下的全部 watcher(旧 watcher 盯的可能是已卸载卷,挂回后不再有事件)。
 // BDD: src/__tests__/explorer-root-unavailable/root-identity-change.spec.ts
+const statDirIdentity = (p: string): Promise<string | false | null> =>
+  fs.promises.stat(p, { bigint: true }).then(
+    (st) => `${st.dev}:${st.ino}`,
+    (e: unknown) => {
+      const code = (e as { code?: string }).code;
+      return code === 'ENOENT' || code === 'ENOTDIR' ? false : null;
+    },
+  );
+
+/**
+ * 被 watch 目录自身事件的 filename:macOS FSEvents 报真实路径的 basename(目录经符号链接 / 只差大小写打开时 ≠ 写法的 basename;
+ * VSCode parcelWatcher normalizeEvents 同样把真实路径事件换回请求写法)。两个名字都算目录自身事件。
+ */
+function watchSelfNames(dirPath: string): Set<string> {
+  const names = new Set([path.basename(dirPath)]);
+  try {
+    names.add(path.basename(fs.realpathSync.native(dirPath)));
+  } catch {
+    // 目录此刻读不到:fs.watch 随后同样失败,或只按写法判断
+  }
+  return names;
+}
+
 const checkRootPresence = createRootPresenceTracker({
   isRoot: (p) => isAnyWorkspaceRoot(p),
-  exists: (p) =>
-    fs.promises.stat(p, { bigint: true }).then(
-      (st) => `${st.dev}:${st.ino}`,
-      (e: unknown) => {
-        const code = (e as { code?: string }).code;
-        return code === 'ENOENT' || code === 'ENOTDIR' ? false : null;
-      },
-    ),
+  exists: statDirIdentity,
   onReplaced: (root) => watcherPool.recreate((p) => isSameOrInsidePath(root, p)),
   onChange: (p) =>
     broadcastToWindows(FS_CHANNELS.ROOT_PRESENCE_CHANGED, () => ({ path: p }), '[fs] ROOT_PRESENCE_CHANGED'),
@@ -600,14 +616,7 @@ setWorkspaceRootListener((root) => checkRootPresence.prime(root));
 // 异步 emit('error'),EventEmitter 无 error 监听即抛 → 主进程未捕获异常崩溃。注册监听:warn + 上报池
 // 关闭并移出该 watcher(WatcherPool evictDead)。
 export const createFsWatcher: WatcherCreator = (rootPath, onChange, onError) => {
-  // 根自身事件的 filename:macOS FSEvents 报真实路径的 basename(根经符号链接 / 只差大小写打开时 ≠ 根写法的 basename;
-  // VSCode parcelWatcher normalizeEvents 同样把真实路径事件换回请求写法)。两个名字都算根事件。
-  const selfNames = new Set([path.basename(rootPath)]);
-  try {
-    selfNames.add(path.basename(fs.realpathSync.native(rootPath)));
-  } catch {
-    // 根此刻读不到:fs.watch 随后同样失败,或只按根写法判断
-  }
+  const selfNames = watchSelfNames(rootPath);
   const watcher = fs.watch(
     rootPath,
     { persistent: false, recursive: RECURSIVE_SUPPORTED },
@@ -677,19 +686,42 @@ const attachWatchWcGoneHook = makeWcGoneHook((wcId) => {
 export const MAX_FILE_WATCHERS = 32;
 
 // 生产 creator(导出仅供回归测试):非递归,回调的变更目录恒为被 watch 的目录本身。
+// 被 watch 的目录**自身**被删除 / 改名(`rm -rf`、`mv`):fs.watch 只回调一次、filename = 目录自身的 basename(macOS 实测 `rm -rf`
+// 报 change、`mv` 报 rename,目录内文件不再逐个报;Linux IN_DELETE_SELF / IN_MOVE_SELF 同),Windows 则 emit('error')。按子项解析
+// 匹配不到 tab(要等获焦复查才标记已删除)。同工作区根(createRootPresenceTracker,每个 watcher 一个):stat 目录,不存在 / 恢复 /
+// 换成另一个目录 → 以「父目录 + 目录名」报一次变化,renderer 外部同步按子树首段命中该目录下的 tab 复查(读不到即标记已删除、
+// 读到即清除)。对齐 VSCode nodejsWatcherLib:事件文件名 = 被 watch 路径的 basename 且路径已不存在 → onWatchedPathDeleted 发 DELETED。
+// macOS FSEvents 按路径继续监视,目录重建后照常回调;其余平台 watcher 失效后由渲染端已删除 tab 的低频复查清除标记。
+// BDD: src/__tests__/external-sync-outside-workspace/watch-file-main.spec.ts
 export const createParentDirWatcher: WatcherCreator = (dirPath, onChange, onError) => {
+  const selfNames = watchSelfNames(dirPath);
+  let closed = false;
+  const checkSelf = createRootPresenceTracker({
+    isRoot: () => !closed,
+    exists: statDirIdentity,
+    onChange: () => onChange(path.dirname(dirPath), path.basename(dirPath), 'rename'),
+  });
+  checkSelf.prime(dirPath);
   const watcher = fs.watch(dirPath, { persistent: false, recursive: false }, (eventType, filename) => {
     if (!filename) {
+      checkSelf(dirPath);
       onChange(dirPath);
       return;
     }
+    if (selfNames.has(filename)) checkSelf(dirPath);
     onChange(dirPath, resolveWatchChangedFileName(filename), eventType);
   });
   watcher.on('error', (err) => {
     console.warn('[fs] file watcher error, closing:', dirPath, err);
+    checkSelf(dirPath); // 先于 onError:池随即关闭本 watcher
     onError(err);
   });
-  return { close: () => watcher.close() };
+  return {
+    close: () => {
+      closed = true;
+      watcher.close();
+    },
+  };
 };
 
 const fileWatcherPool = createWatcherPool(createParentDirWatcher);

@@ -1,6 +1,6 @@
 // 工作区外的文件 / 没打开文件夹时的文件被外部追加 → 打开它的 tab 自动显示新内容(真实 fs.watch,BDD: src/__tests__/external-sync-outside-workspace/)。
 // 修前:只 watch 工作区根,这类文件外部修改后永不重载。文件从 Finder 拖入打开(同 os-file-drop:<input type=file> 取带磁盘路径的 File)。
-import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
@@ -95,6 +95,37 @@ bareTest('没打开文件夹:拖入的日志被外部追加 → 约 1s 内显示
   appendFileSync(path.join(outside, 'app.log'), 'appended while no folder is open\n');
   await expect(cm(window)).toContainText('appended while no folder', { timeout: 2_000 });
 });
+
+// 第 263 轮:工作区外文件所在目录自身被删除 / 改名 → 数秒内显示已删除(不靠窗口获焦复查);目录恢复 → 标记清除。
+// 修前:父目录 watcher 只收到「目录名」一个事件(macOS `rm -rf` 不逐个报目录内文件),按子项匹配不到 tab。
+const DELETED = /[(（](Deleted|已删除|삭제됨)[)）]/;
+for (const [label, remove, restore] of [
+  [
+    'rm -rf 后重建',
+    (dir: string) => rmSync(dir, { recursive: true, force: true }),
+    (dir: string) => {
+      mkdirSync(dir);
+      writeFileSync(path.join(dir, 'x.txt'), 'back\n');
+    },
+  ],
+  ['mv 走后 mv 回', (dir: string) => renameSync(dir, `${dir}2`), (dir: string) => renameSync(`${dir}2`, dir)],
+] as const) {
+  wsTest(`工作区外文件所在目录被 ${label} → 数秒内显示已删除,恢复后清除`, async ({ window }) => {
+    const dir = path.join(outside, 'sub');
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, 'x.txt'), 'inside sub\n');
+    await expect(statusBar(window)).toBeVisible({ timeout: 10_000 });
+    await finderDrop(window, statusBar(window), [path.join(dir, 'x.txt')]);
+    await expect(cm(window)).toContainText('inside sub', { timeout: 10_000 });
+    const t = tab(window, 'x.txt');
+    await window.waitForTimeout(500); // watch 申请落定
+
+    remove(dir);
+    await expect(t).toContainText(DELETED, { timeout: 4_000 });
+    restore(dir);
+    await expect(t).not.toContainText(DELETED, { timeout: 4_000 });
+  });
+}
 
 // 第七十轮:另存为到工作区外的新路径(从未经 fs:read-file 读过)→ 外部修改同样自动重载(main 写成功即登记,watch 不再被拒)。
 wsTest('另存为到工作区外 → 外部追加约 1s 内显示', async ({ electronApp, window }) => {
