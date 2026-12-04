@@ -90,6 +90,45 @@ test('多编辑器组:组 2 修改后另存为 → 只有组 2 换成新文件;�
   expect(await readFile(a, 'utf8')).toBe('export const a = 1;\n');
 });
 
+// 第 263 轮:此前另存为把各组指向原文件的导航条目都改指新路径,组 1 后退开出新文件。VSCode historyService 文件条目只随移动 / 删除改写
+test('多编辑器组:组 2 另存为后,后退回到原文件(组 2 重开 a.ts,组 1 回到 a.ts),组 1 不开新文件', async ({ electronApp, window, workspaceRoot }) => {
+  const n = path.join(workspaceRoot, 'n.ts');
+  await stubSaveDialog(electronApp, n);
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  const groups = window.locator('[data-editor-panel-root]');
+  const cm1 = groups.nth(0).locator('.cm-content');
+  await expect(cm1).toContainText('export const a = 1;', { timeout: 10_000 });
+  await cm1.click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(groups).toHaveCount(2, { timeout: 10_000 });
+  const cm2 = groups.nth(1).locator('.cm-content');
+  await cm1.click();
+  await openWorkspaceFile(window, ['src', 'b.ts']);
+  await expect(cm1).toContainText('export const b = 2;');
+  await cm2.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('\n// saved-as');
+  await window.keyboard.press('ControlOrMeta+Shift+S');
+  await expect.poll(() => (existsSync(n) ? readFile(n, 'utf8') : ''), { timeout: 10_000 }).toContain('// saved-as');
+  const tab = (i: number, name: RegExp) =>
+    groups.nth(i).getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').filter({ hasText: name }).first();
+  await expect(tab(1, /^n\.ts/)).toHaveAttribute('aria-selected', 'true');
+  await cm1.click();
+
+  const back = process.platform === 'darwin' ? 'Control+Minus' : 'Alt+ArrowLeft';
+  // 栈:… g2:a → g2:n → g1:b。后退:g2:n → g2:a(原文件在组 2 重开)→ g1:b → g1:a
+  await window.keyboard.press(back);
+  await expect(tab(1, /^n\.ts/)).toHaveAttribute('aria-selected', 'true');
+  await window.keyboard.press(back);
+  await expect(tab(1, /^a\.ts/)).toHaveAttribute('aria-selected', 'true', { timeout: 10_000 });
+  await window.keyboard.press(back);
+  await expect(tab(0, /^b\.ts/)).toHaveAttribute('aria-selected', 'true');
+  await window.keyboard.press(back);
+  await expect(tab(0, /^a\.ts/)).toHaveAttribute('aria-selected', 'true');
+  await expect(cm1).toContainText('export const a = 1;');
+  await expect(tab(0, /^n\.ts/)).toHaveCount(0);
+});
+
 test('⌘N 新建无标题文件 → 输入 → ⌘S 走另存为(默认 = 工作区根 + 首行名字)', async ({ electronApp, window, workspaceRoot }) => {
   const target = path.join(workspaceRoot, 'notes.txt');
   await stubSaveDialog(electronApp, target);

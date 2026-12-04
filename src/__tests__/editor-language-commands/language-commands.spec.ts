@@ -187,6 +187,37 @@ describe('格式化文档', () => {
     expect(text(v)).toBe(doc);
   });
 
+  // 第 263 轮:2.3 MB JSON 每行都改约 22 万段,格式化 / 撤销明显变慢。VSCode editorWebWorker.ts computeMoreMinimalEdits:
+  // 原文或新文超过 _diffLimit(10 万字符)→ 整段套用,不求差异
+  const FORMAT_DIFF_LIMIT = 100_000;
+  it.each([
+    ['低于上限 → 多段', FORMAT_DIFF_LIMIT - 2000, true],
+    ['超过上限 → 单段(不求细粒度差异)', FORMAT_DIFF_LIMIT + 2000, false],
+  ])('格式化差异上限 %s', async (_name, size, multi) => {
+    const lines: string[] = [];
+    // 格式化后每行多一个空格:按格式化结果的长度凑到 size 左右
+    for (let i = 0, len = 4; len < size; i++) {
+      const l = `    "k${i}":${i}`;
+      lines.push(l);
+      len += l.length + 3;
+    }
+    const doc = `{\n${lines.join(',\n')}\n}\n`;
+    let changes: ChangeSet | undefined;
+    const capture = EditorView.updateListener.of((u) => {
+      if (u.docChanged) changes = u.changes;
+    });
+    const v = mount('/w/big.json', doc, [json(), indentUnit.of('    '), capture]);
+    await run('editor.action.formatDocument');
+    const formatted = `{\n${lines.map((l) => l.replace('":', '": ')).join(',\n')}\n}\n`;
+    expect(text(v)).toBe(formatted);
+    expect(Math.max(doc.length, formatted.length) > FORMAT_DIFF_LIMIT).toBe(!multi);
+    let segments = 0;
+    changes!.iterChanges(() => segments++);
+    expect(segments > 1).toBe(multi);
+    undo(v);
+    expect(text(v)).toBe(doc);
+  });
+
   it('JSON 语法错误 → 提示且不改文档', async () => {
     const v = mount('/w/a.json', '{"a":1 "b":2}', [json()]);
     await run('editor.action.formatDocument');

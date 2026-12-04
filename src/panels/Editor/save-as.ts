@@ -7,7 +7,8 @@
 // 4. 成功 → 原 tab 换到新路径(retargetTab:不留两个 tab,同位置,视图状态 / 撤销历史随迁;多组时只换发起组的,原文件在别的组照旧
 //    打开并还原成磁盘版本,无标题文件各组都换 —— VSCode editorService.save / textFileService.doSaveAs;已开着的目标 tab 关闭 —— 有未保存
 //    修改也关:VSCode textFileService.doSaveAsTextFile 同样用源内容替换已开目标模型的内容,不另行提示),
-//    基线 = 写入的内容(写盘期间继续输入仍脏),导航历史里的旧条目改指新路径。原文件不动。
+//    基线 = 写入的内容(写盘期间继续输入仍脏)。导航历史:已有文件的条目不改(原文件仍在,后退回到它;VSCode historyService 只在
+//    移动 / 删除时改写),无标题文件的条目改指新路径。原文件不动。
 //    编码沿用 tab 当前的(UTF-16 LE / BE / UTF-8 BOM 带 BOM,GBK 等按该编码;行尾就在内容里,原样写),新路径的 tab 保留这个编码;
 //    文本含该编码表示不了的字符 → FS_UNENCODABLE(编码后超过写入上限 → FS_FILE_TOO_LARGE),不写、tab 不变;选的是原路径且用的是
 //    「通过编码保存」待写的编码 → 丢弃待写编码
@@ -121,7 +122,9 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | u
   // 只换发起组的 tab(VSCode editorService.save:非无标题文件 targetGroups = [groupId];无标题文件各组都换)
   const onlyGroup = groupId !== undefined && !isUntitledPath(tabId) ? groupId : undefined;
   if (target !== tabId) {
-    retargetNavigationHistory(tabId, target);
+    // 导航历史只为无标题文件改写(它没有磁盘文件可回);已有文件的条目照旧指向原文件(VSCode historyService 文件条目只随
+    // 移动 / 删除改写,另存为不改;发起组换到新文件 = 换编辑器,新记一条,后退回到原文件)
+    if (isUntitledPath(tabId)) retargetNavigationHistory(tabId, target);
     store.getState().retargetTab(tabId, target, onlyGroup === undefined ? undefined : { groupId: onlyGroup });
   }
   const savedGen = recordSavedDiskStat(target, w.data);
@@ -160,7 +163,7 @@ async function copyImageTabTo(tabId: string, filePath: string, picked: string, d
   }
   // 复制期间 tab 被关 → 文件已复制好,不再建 tab
   if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: picked };
-  retargetNavigationHistory(tabId, picked);
+  // 导航历史不改写(原图片仍在,同文本文件另存为)
   // 目标已开着且有未保存修改:只复制了磁盘文件,不替换它的内容(VSCode 不动目标的脏文本模型,之后保存按「磁盘已变」确认),由它替换图片 tab
   store.getState().retargetTab(tabId, picked, { keepDirtyTarget: true });
   dismissSaveFailureNotice(filePath);

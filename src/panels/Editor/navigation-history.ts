@@ -253,8 +253,8 @@ export function installNavigationHistory(): () => void {
 }
 
 /**
- * 另存为把 tab 从 oldPath 换到 newPath(BDD: src/__tests__/editor-save-as/):历史里指向原 tab 的条目改指新路径(原文件仍在,
- * 但这些位置是在这个编辑器里停留过的)。在 store 换 id 之前调用,随后的活动编辑器变化与当前这条合并。
+ * 无标题文件另存为把 tab 从 oldPath 换到 newPath(BDD: src/__tests__/editor-save-as/):历史里指向它的条目改指新路径(无标题文件
+ * 没有磁盘文件可回;已有文件另存为不改写,见 save-as)。在 store 换 id 之前调用,随后的活动编辑器变化与当前这条合并。
  */
 export function retargetNavigationHistory(oldPath: string, newPath: string): void {
   stack.move(oldPath, newPath);

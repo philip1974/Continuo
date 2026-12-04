@@ -1,5 +1,5 @@
 // 另存为流程(行为见同目录 README)。被测:panels/Editor/save-as.ts、stores/editor.store.ts retargetTab、navigation-history。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTab, useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { saveAsDefaultPath, saveTabAs, type SaveAsDeps } from '../../panels/Editor/save-as';
@@ -229,21 +229,73 @@ describe('另存为沿用 tab 的编码(BDD: editor-text-encoding)', () => {
   });
 });
 
+// 第 263 轮:此前另存为已有文件也把各组指向原文件的条目改指新路径,别的组后退开出新文件而不回原文件。VSCode historyService
+// EditorNavigationStack 文件条目是资源输入(preferResourceEditorInput),只在 FileOperation.MOVE / 删除时改写 / 剔除;另存为不改,
+// 发起组换到新文件 = 换编辑器,新记一条(后退回到原文件)。无标题文件没有磁盘文件可回:条目改指新路径(刻意差异见 README)。
 describe('另存为后导航历史', () => {
-  it('指向原 tab 的条目改指新路径,不多出一条', async () => {
+  const nav = () => navigationStack().entries.map((e) => [e.groupId, e.path]);
+  let off: () => void = () => undefined;
+  beforeEach(() => {
     resetNavigationHistory();
-    const off = installNavigationHistory();
-    try {
-      useEditorStore.setState({ tabs: [], activeTabId: null });
-      useEditorStore.getState().openTab(createTab('/work/c.ts', 'c'));
-      useEditorStore.getState().openTab({ ...createTab(A, 'orig'), content: 'mine', dirty: true });
-      expect(navigationStack().entries.map((e) => e.path)).toEqual(['/work/c.ts', A]);
-      await saveTabAs(A, deps(B));
-      expect(navigationStack().entries.map((e) => e.path)).toEqual(['/work/c.ts', B]);
-    } finally {
-      off();
-      resetNavigationHistory();
-    }
+    off = installNavigationHistory();
+  });
+  afterEach(() => {
+    off();
+    resetNavigationHistory();
+  });
+
+  it('已有文件:指向原文件的条目不改,换到新文件新记一条(后退回到原文件)', async () => {
+    useEditorStore.setState({ tabs: [], activeTabId: null });
+    useEditorStore.getState().openTab(createTab('/work/c.ts', 'c'));
+    useEditorStore.getState().openTab({ ...createTab(A, 'orig'), content: 'mine', dirty: true });
+    expect(navigationStack().entries.map((e) => e.path)).toEqual(['/work/c.ts', A]);
+    await saveTabAs(A, deps(B));
+    expect(navigationStack().entries.map((e) => e.path)).toEqual(['/work/c.ts', A, B]);
+  });
+
+  it('多编辑器组:别的组与发起组里指向原文件的条目都不改指新路径', async () => {
+    const G2 = 'editor:2';
+    const C = '/work/c.ts';
+    useEditorStore.setState({
+      tabs: [tab(A, 'orig'), tab(C, 'c')],
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: [A, C], activeTabId: C },
+        { id: G2, tabIds: [], activeTabId: null },
+      ],
+      activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+      activeTabId: C,
+    });
+    useEditorStore.getState().switchTab(A, { groupId: PRIMARY_EDITOR_GROUP_ID });
+    useEditorStore.getState().switchTab(A, { groupId: G2 });
+    useEditorStore.getState().switchTab(C, { groupId: PRIMARY_EDITOR_GROUP_ID });
+    useEditorStore.getState().switchTab(A, { groupId: G2 });
+    useEditorStore.getState().updateContent(A, 'mine');
+    const before = nav();
+    expect(before.some(([g, p]) => g === PRIMARY_EDITOR_GROUP_ID && p === A)).toBe(true);
+    await saveTabAs(A, { ...deps(B), revert: async () => undefined }, G2);
+    expect(useEditorStore.getState().groups.map((g) => g.tabIds)).toEqual([[A, C], [B]]);
+    // 原有条目原样保留(含两个组里指向 A 的),发起组换到 B 新记一条
+    expect(nav()).toEqual([...before, [G2, B]]);
+  });
+
+  it('图片 tab(按字节复制):指向原图片的条目不改', async () => {
+    const P = '/work/q.png';
+    const O = '/work/other.png';
+    useEditorStore.setState({ tabs: [], activeTabId: null });
+    useEditorStore.getState().openTab(createTab('/work/c.ts', 'c'));
+    useEditorStore.getState().openTab(createTab(P, '1700000000000:1234:42'));
+    await saveTabAs(P, deps(O));
+    expect(navigationStack().entries.map((e) => e.path)).toEqual(['/work/c.ts', P, O]);
+  });
+
+  it('无标题文件:指向它的条目改指新路径,不多出一条', async () => {
+    const U = 'untitled:Untitled-1';
+    useEditorStore.setState({ tabs: [], activeTabId: null });
+    useEditorStore.getState().openTab(createTab('/work/c.ts', 'c'));
+    useEditorStore.getState().openTab({ ...createTab(U, ''), content: 'hello', dirty: true });
+    expect(navigationStack().entries.map((e) => e.path)).toEqual(['/work/c.ts', U]);
+    await saveTabAs(U, deps(B));
+    expect(navigationStack().entries.map((e) => e.path)).toEqual(['/work/c.ts', B]);
   });
 });
 

@@ -22,7 +22,7 @@ import { languageIdentity } from './codemirror-long-line';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { formatJson } from './json-format';
-import { documentChanges } from './minimal-change';
+import { documentChanges, minimalChange } from './minimal-change';
 import { revealDefinitionWithService } from './codemirror-go-to-definition';
 import { moveInChain, selectionChains } from './codemirror-smart-select';
 
@@ -36,6 +36,15 @@ export function languageIdOf(view: EditorView): string {
 // 格式化结果按细粒度差异(行级差异后行内细化到字符)多段套用,一次派发一个撤销步:各段之间的光标 / 选区、同一文档其它编辑器组的
 // 光标与视口都按段映射、留在原内容处(VSCode formatDocumentWithProvider 先经 computeMoreMinimalEdits 求更小的编辑再
 // FormattingEdit.execute;单段「去公共前后缀」在几乎每行都改时覆盖全文,光标被甩到首个改动处 / 别组被甩到末尾,第 262 轮审计)。
+// 原文或格式化结果超过 FORMAT_DIFF_LIMIT → 不求差异,单段套用(第 263 轮:2.3 MB JSON 每行都改约 22 万段,格式化 / 撤销明显变慢)。
+
+/**
+ * 格式化求细粒度差异的上限(字符数)。
+ * Ported from microsoft/vscode src/vs/editor/common/services/editorWebWorker.ts(`EditorWorker._diffLimit` 与
+ * `$computeMoreMinimalEdits`:编辑的原文或新文长于它 → 原样套用,不再求更小的编辑)。
+ */
+export const FORMAT_DIFF_LIMIT = 100_000;
+
 export const formatDocument: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
@@ -50,8 +59,12 @@ export const formatDocument: Command = (view) => {
     notify.warn(t('editor.format.json_syntax_error'));
     return false;
   }
-  const changes = documentChanges(doc, formatted);
-  if (changes.length > 0) view.dispatch({ changes, userEvent: 'input.format', scrollIntoView: true });
+  if (formatted === doc) return true;
+  const changes =
+    Math.max(doc.length, formatted.length) > FORMAT_DIFF_LIMIT
+      ? [minimalChange(doc, formatted) ?? { from: 0, to: doc.length, insert: formatted }]
+      : documentChanges(doc, formatted);
+  view.dispatch({ changes, userEvent: 'input.format', scrollIntoView: true });
   return true;
 };
 
