@@ -7,6 +7,7 @@ import { StatusBar } from '../../shell/StatusBar';
 import { useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
+import { changeLineEnding, openChangeEol } from '../../plugins/editor-encoding/encoding-actions';
 import { setLocale } from '../../i18n';
 
 function renderTab(tab: Partial<EditorTab> & { filePath: string; content: string }) {
@@ -60,6 +61,25 @@ describe('状态栏编码 / 行尾', () => {
       request: { kind: 'eol', tabId: '/w/a.txt' },
       selectedIndex: 1,
     });
+  });
+
+  // 第二百六十轮 B 组:Markdown 预览模式下状态栏改 LF / CRLF 直接改写了文档(变脏、无法撤销)。VSCode 行尾项只对文本编辑器显示,
+  // Markdown 预览不是文本编辑器;编辑模式(Milkdown,可写)照常
+  it('Markdown 预览模式:不显示行尾项,更改行尾序列不执行、文档不变;编辑模式照常显示', () => {
+    try {
+      useEditorStore.setState({ mode: 'preview' });
+      const c = renderTab({ filePath: '/w/n.md', content: '# a\r\nb\r\n' });
+      expect(c.querySelector('[data-statusbar-encoding]')?.textContent).toBe('UTF-8');
+      expect(c.querySelector('[data-statusbar-eol]')).toBeNull();
+      openChangeEol('/w/n.md');
+      expect(useEncodingPickerStore.getState().isOpen).toBe(false);
+      changeLineEnding('/w/n.md', 'LF');
+      expect(useEditorStore.getState().tabs[0]).toMatchObject({ content: '# a\r\nb\r\n', dirty: false });
+      act(() => useEditorStore.setState({ mode: 'edit' }));
+      expect(c.querySelector('[data-statusbar-eol]')?.textContent).toBe('CRLF');
+    } finally {
+      useEditorStore.setState({ mode: 'source' });
+    }
   });
 
   it('图片 tab 不显示编码 / 行尾', () => {

@@ -265,6 +265,25 @@ describe('命令', () => {
     expect(tabIndentationOf('/w/m.txt')).toEqual({ tabSize: 2, insertSpaces: true });
   });
 
+  // 第二百六十轮 B 组:Markdown 预览模式下转换缩进直接改写了 store 内容(变脏、无法撤销)。VSCode 缩进命令只作用于文本编辑器
+  //(转换的 precondition 含 EditorContextKeys.writable),Markdown 预览不是文本编辑器
+  it('Markdown 预览模式:转换 / 检测 / 选宽度 / 状态栏缩进选择器都不执行,文档不变不脏', () => {
+    setTab({ filePath: '/w/n.md', content: '# a\n\tb\n' });
+    setTabIndentation('/w/n.md', { tabSize: 2, insertSpaces: false });
+    act(() => useEditorStore.setState({ mode: 'preview' }));
+    convertIndentation(true, '/w/n.md');
+    detectIndentation('/w/n.md');
+    openIndentSizePicker(true, '/w/n.md');
+    openIndentationPicker('/w/n.md');
+    expect(useEditorStore.getState().tabs[0]).toMatchObject({ content: '# a\n\tb\n', dirty: false });
+    expect(tabIndentationOf('/w/n.md')).toEqual({ tabSize: 2, insertSpaces: false });
+    expect(useEncodingPickerStore.getState().isOpen).toBe(false);
+    // 源码模式照常转换
+    act(() => useEditorStore.setState({ mode: 'source' }));
+    convertIndentation(true, '/w/n.md');
+    expect(useEditorStore.getState().tabs[0]!.content).toBe('# a\n  b\n');
+  });
+
   it('转换缩进(编辑器挂着):一次撤销撤回,之后改用 tab', () => {
     const path = '/w/c.py';
     const original = 'def f():\n    if x:\n        return 1\n';

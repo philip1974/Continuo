@@ -7,7 +7,7 @@
 
 import type { EditorView } from '@codemirror/view';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
-import { useEditorStore } from '@/stores/editor.store';
+import { showsMarkdownPreview, useEditorStore } from '@/stores/editor.store';
 import { activeGroupTab, showsImagePreviewInCommandGroup } from '@/panels/Editor/editor-commands';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { focusMountedEditor } from '@/panels/Editor/editor-focus-registry';
@@ -31,10 +31,11 @@ export const DETECT_INDENTATION_COMMAND_ID = 'editor.action.detectIndentation';
 export const INDENTATION_TO_SPACES_COMMAND_ID = 'editor.action.indentationToSpaces';
 export const INDENTATION_TO_TABS_COMMAND_ID = 'editor.action.indentationToTabs';
 
+/** 作用的文本 tab:图片预览、Markdown 预览(只读,不是文本编辑器;VSCode 缩进命令只作用于文本编辑器)不算。 */
 function textTab(tabId: string | undefined) {
   const tab =
     tabId === undefined ? activeGroupTab() : findEditorFileTabById(useEditorStore.getState().tabs, tabId);
-  return tab && !showsImagePreviewInCommandGroup(tab) ? tab : null;
+  return tab && !showsImagePreviewInCommandGroup(tab) && !showsMarkdownPreview(tab) ? tab : null;
 }
 
 /**

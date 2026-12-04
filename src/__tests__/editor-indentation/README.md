@@ -70,6 +70,8 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
 `editor.action.indentUsingSpaces`「Indent Using Spaces」、`editor.action.indentUsingTabs`「Indent Using Tabs」、
 `editor.action.detectIndentation`「Detect Indentation from Content」、`editor.action.indentationToSpaces`「Convert Indentation to
 Spaces」、`editor.action.indentationToTabs`「Convert Indentation to Tabs」;作用于触发窗口编辑器组的活动 tab。
+Markdown 预览模式(只读,不是文本编辑器)与图片 tab → 五个命令与缩进选择器都不执行(VSCode 这些是文本编辑器命令,转换的
+precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预览里转换缩进直接改写文档、变脏且无法撤销)。
 
 ### 设置变化
 - 三个设置任一变化 → 已打开文档全部按新设置重新确定(含在选择器里选过的;VSCode ModelService 同),编辑器即时生效。

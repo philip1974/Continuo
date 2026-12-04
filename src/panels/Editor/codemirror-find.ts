@@ -189,8 +189,12 @@ export const openFindPanel: Command = (view) => {
   return true;
 };
 
-/** 打开查找面板并聚焦替换框(VSCode「替换」;只带入非空单行选区);只读文档无替换框,停在查找框。 */
+/**
+ * 打开查找面板并聚焦替换框(VSCode「替换」;只带入非空单行选区)。只读文档不执行、不打开面板(VSCode StartFindReplaceAction
+ * 只读时返回 false;键照样被替换命令占用,同 VSCode precondition editorFocus 成立)。
+ */
 export const openReplacePanel: Command = (view) => {
+  if (view.state.readOnly) return false;
   openPanelSeeded(view, false);
   const replace = view.dom.querySelector<HTMLInputElement>('.cm-search input[name="replace"]');
   if (replace) {

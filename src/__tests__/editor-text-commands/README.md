@@ -39,7 +39,8 @@
    活动文本编辑器(CodeMirror 视图),组被冲突比较 / 设置页等编辑器区面板挡住 → 不作用(不动看不见的文件)。没有文本编辑器(无 tab、
    图片、Markdown 编辑 / 预览模式)→ 静默不做任何事。从命令面板执行后焦点回到该编辑器。
    只读视图(冲突比较左侧、搜索编辑器结果)不执行编辑类命令(注释 / 移行 / 复制行 / 删行 / 插入行 / 缩进 / 触发建议 / 格式化 /
-   重命名 / 快速修复 / Emmet;VSCode 这些命令的 precondition 含 `EditorContextKeys.writable`),查找 / 选择 / 折叠 / 光标类照常。
+   重命名 / 快速修复 / Emmet;VSCode 这些命令的 precondition 含 `EditorContextKeys.writable`;「替换」同样不执行,VSCode
+   `StartFindReplaceAction` 只读时返回 false),查找 / 选择 / 折叠 / 光标类照常。
    这些视图不带 Markdown 源码标记(⇧⌘V 切换预览等 `markdownEditorFocus` 命令作用于编辑器组的文件,不从这里触发)。
 3. **按键路由**:这些键从 CodeMirror 键表里去掉,统一走命令注册表的全局分发(改键 / 解绑才生效)。命令带上下文条件
    `when: 'editorTextFocus'`(对齐 VSCode `editorTextFocus`):只有按键落在代码编辑器(CodeEditor)的正文里才执行 ——

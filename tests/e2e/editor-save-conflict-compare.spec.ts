@@ -116,6 +116,17 @@ test('差异两侧的文本命令:右侧 ⌘F 查找、⌘/ 注释、⌥↓ 移�
   await expect(diskLines).toHaveCount(2);
   // 左侧的按键也不作用于右侧
   await expect(mineLines.nth(0)).toHaveText('// yours');
+
+  // 第二百六十轮 B 组:「替换」(⌥⌘F / Ctrl+H)只读左侧不执行、不打开查找面板(VSCode StartFindReplaceAction 只读时返回 false);
+  // 右侧照常打开并聚焦替换框
+  const replaceKey = process.platform === 'darwin' ? 'Meta+Alt+f' : 'Control+h';
+  await diskLines.nth(0).click();
+  await window.keyboard.press(replaceKey);
+  await expect(diffPanel(window).locator('.cm-merge-a .cm-search')).toHaveCount(0);
+  await mineLines.nth(0).click();
+  await window.keyboard.press(replaceKey);
+  await expect(diffPanel(window).locator('.cm-merge-b .cm-search input[name="replace"]')).toBeFocused();
+  await expect(diffPanel(window).locator('.cm-merge-a .cm-search')).toHaveCount(0);
 });
 
 // 第 208 轮 A1:⌃G 转到行与文本命令同一规则,作用于打开前获焦的一侧(VSCode 差异编辑器同),左侧只读也可跳转。

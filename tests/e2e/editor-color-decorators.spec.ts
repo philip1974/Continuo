@@ -21,6 +21,7 @@ test.use({
     const root = mkdtempSync(path.join(tmpdir(), 'ui234-cd-ws-'));
     writeFileSync(path.join(root, 'b.css'), CSS);
     writeFileSync(path.join(root, 'c.css'), '.a { color: #ff0000; }\n');
+    writeFileSync(path.join(root, 'd.css'), '.a { color: #ff0000; }\n');
     writeFileSync(path.join(root, 'e.css'), WRAP_CSS);
     await use(root);
     rmSync(root, { recursive: true, force: true });
@@ -149,6 +150,40 @@ test('取色面板开着时 ⌘Z 撤掉的是这次取色,⌘⇧Z 重做;取色�
   await expect.poll(() => lineText(window, 2)).toBe('.b{}');
   await window.keyboard.press(redo);
   await expect.poll(() => lineText(window, 1)).toBe('.a { color: #0000ff; }');
+});
+
+// 第二百六十轮 B 组:冲突比较左侧(磁盘版本,只读)点色块取色改写了左侧文本。VSCode 只读编辑器照样可开取色器,executeEdits 不改模型
+test('冲突比较:只读的磁盘侧取色不改文本;你的版本一侧照常写回', async ({ window, workspaceRoot }) => {
+  const COMPARE = /^(比较|Compare|비교)$/;
+  await openWorkspaceFile(window, ['d.css']);
+  await expect(window.locator('.cm-content').first()).toContainText('#ff0000');
+  await window.locator('.cm-line').nth(1).click();
+  await window.keyboard.type('/* mine */');
+  await expect.poll(() => lineText(window, 2)).toBe('/* mine */');
+  writeFileSync(path.join(workspaceRoot, 'd.css'), '.a { color: #ff0000; }\n.b { color: red; }\n');
+  await window.keyboard.press('ControlOrMeta+s');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: COMPARE }).click();
+  const panel = window.locator('[data-conflict-diff-panel]');
+  await expect(panel).toBeVisible({ timeout: 10_000 });
+  const disk = panel.locator('.cm-merge-a');
+  const mine = panel.locator('.cm-merge-b');
+  await expect(disk.locator('.cm-color-swatch')).toHaveCount(2);
+  await stubPicker(window);
+
+  await disk.locator('.cm-color-swatch').first().click();
+  await expect(window.locator('input.cm-color-picker-input')).toHaveValue('#ff0000');
+  await pick(window, '#0000ff', 'input');
+  await pick(window, '#0000ff', 'change');
+  await expect(window.locator('input.cm-color-picker-input')).toHaveCount(0);
+  await expect(disk.locator('.cm-line').first()).toHaveText('.a { color: #ff0000; }');
+
+  await mine.locator('.cm-color-swatch').first().click();
+  await pick(window, '#0000ff', 'input');
+  await pick(window, '#0000ff', 'change');
+  await expect(mine.locator('.cm-line').first()).toHaveText('.a { color: #0000ff; }');
+  await expect(disk.locator('.cm-line').first()).toHaveText('.a { color: #ff0000; }');
 });
 
 test('自动换行时色块不和颜色值拆到两行', async ({ window }) => {

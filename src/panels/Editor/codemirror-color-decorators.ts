@@ -16,7 +16,8 @@
 // - 取色器:原生 <input type="color">(系统取色面板;mac 为 NSColorPanel)。原生取色器没有 alpha 通道:alpha 保留原值不可改。改色
 //   即时改写文本,是普通编辑(VSCode updateEditorModel:executeEdits + pushUndoStop):一次取色(打开到关闭)的第一次改色新开一个撤销
 //   事件,之后拖动的中间值并进同一事件 —— 撤销一次还原到取色前、重做回到取色结果。编辑器里有别的改动(打字、撤销 / 重做)或选区变了,
-//   取色结束(VSCode 取色悬停在编辑器内容变化时关闭),之后取色面板的改动不再写回。
+//   取色结束(VSCode 取色悬停在编辑器内容变化时关闭),之后取色面板的改动不再写回。只读视图照样显示色块、可打开取色器,但不写回
+//   (VSCode executeEdits 只读时返回 false)。
 // 刻意差异:只点击打开(原生取色器不能做成悬停弹层;VSCode 默认 clickAndHover),不提供 editor.colorDecoratorsActivatedOn;取色器
 // 不能改 alpha、不能在面板里切换写法;lab / lch / oklab / oklch / color() 不识别(见 css-color)。
 // BDD: src/__tests__/editor-color-decorators/
@@ -247,7 +248,8 @@ class ColorPlugin {
    * 拖多久都并进同一事件;取色结束后的打字按真实时间,不会并进来。
    */
   private preview(s: PickerSession): void {
-    if (this.session !== s) return;
+    // 只读视图(冲突比较左侧等):取色器照开、不写回(VSCode updateEditorModel 的 executeEdits 只读时不改模型)
+    if (this.session !== s || this.view.state.readOnly) return;
     const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(s.input.value);
     if (!m) return;
     const next = pickedColor(parseInt(m[1]!, 16), parseInt(m[2]!, 16), parseInt(m[3]!, 16), s.originalColor.alpha);

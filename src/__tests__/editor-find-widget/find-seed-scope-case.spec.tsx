@@ -242,6 +242,31 @@ describe('保留大小写(VSCode togglePreserveCase / buildReplaceStringWithCase
     view.destroy();
     parent.remove();
   });
+
+  // 第二百六十轮 B 组:只读视图(冲突比较左侧、搜索编辑器结果)⌥⌘F 仍打开查找面板。VSCode StartFindReplaceAction 只读时直接返回 false
+  it('只读文档:「替换」不执行(不打开查找面板);可写文档照常打开并聚焦替换框', () => {
+    const parent = document.body.appendChild(document.createElement('div'));
+    const ro = new EditorView({
+      state: EditorState.create({ doc: 'foo\n', extensions: [codeEditorFind, EditorState.readOnly.of(true)] }),
+      parent,
+    });
+    const rw = new EditorView({ state: EditorState.create({ doc: 'foo\n', extensions: [codeEditorFind] }), parent });
+    let ran = true;
+    act(() => {
+      ran = openReplacePanel(ro);
+    });
+    expect(ran).toBe(false);
+    expect(ro.dom.querySelector('.cm-search')).toBeNull();
+    act(() => {
+      ran = openReplacePanel(rw);
+    });
+    expect(ran).toBe(true);
+    expect(rw.dom.querySelector('.cm-search')).not.toBeNull();
+    expect(document.activeElement).toBe(rw.dom.querySelector('.cm-search input[name="replace"]'));
+    ro.destroy();
+    rw.destroy();
+    parent.remove();
+  });
 });
 
 describe('选中所有匹配 / 全部替换的快捷键(VSCode selectAllMatches ⌥Enter、replaceAll ⌘⌥Enter、查找控件里的 ⇧⌘L)', () => {

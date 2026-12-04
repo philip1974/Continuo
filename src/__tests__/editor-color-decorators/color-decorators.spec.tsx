@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
@@ -18,7 +18,7 @@ import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { useIndentationStore } from '../../panels/Editor/editor-indentation';
 import { EDITOR_COLOR_DECORATORS } from '../../plugins/settings/core-setting-specs';
-import { findColors } from '../../panels/Editor/codemirror-color-decorators';
+import { colorDecorators, findColors } from '../../panels/Editor/codemirror-color-decorators';
 import { colorFromFunction, colorFromHex, colorFromName, formatColorLike, pickedColor } from '../../panels/Editor/css-color';
 import { bootCorePlugins, shutdownCorePlugins } from '../../core-plugins';
 import { coApp } from '../../plugins/co-app';
@@ -270,6 +270,34 @@ describe('代码编辑器里的色块与取色器', () => {
       return view.state.doc.toString();
     };
     expect([step(), step(), step()]).toEqual(['.a { color:  #00ff00; }', '.a { color:  #ff0000; }', doc]);
+  });
+
+  // 第二百六十轮 B 组:冲突比较左侧(磁盘版本,只读)点色块取色改写了文本。VSCode 只读编辑器照样显示色块、可打开取色器,
+  // 写回走 executeEdits —— 只读时不改模型(返回 false)
+  it('只读视图:照样显示色块、可打开取色器,但改色不写回文本', () => {
+    const doc = '.a { color: #ff0000; }';
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [css(), colorDecorators({ enabled: () => true }), EditorState.readOnly.of(true)],
+      }),
+      parent: document.body,
+    });
+    try {
+      parsed(view);
+      const showPicker = vi.fn();
+      HTMLInputElement.prototype.showPicker = showPicker;
+      expect(swatches(view)).toHaveLength(1);
+      act(() => swatches(view)[0]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
+      expect(showPicker).toHaveBeenCalledTimes(1);
+      const input = pickerInput(view)!;
+      pick(input, '#00ff00', 'input');
+      pick(input, '#00ff00', 'change');
+      expect(view.state.doc.toString()).toBe(doc);
+    } finally {
+      view.destroy();
+      view.dom.remove();
+    }
   });
 
   it('色块与颜色值第一个字符包在不可断开的 span 里(自动换行时不拆到两行);点击、位置不变', () => {

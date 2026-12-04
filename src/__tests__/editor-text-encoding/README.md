@@ -92,8 +92,10 @@
   - 多编辑器组:只记在一个组的撤销栈(同磁盘重载 `reloadUndoGroupOf`:显示它的组里活动组优先),别组的撤销不碰行尾、其视图随内容
     切换行尾(刻意差异:VSCode 撤销栈跨组共享;本项目各组撤销栈独立,见 `editor-groups/README.md`)。没有源码视图显示它(Markdown
     编辑模式等)→ 照旧直接改内容、不进撤销栈。
+  - Markdown 预览模式(只读,不是文本编辑器)→ 更改行尾序列不执行(VSCode 行尾项 / `changeEOL` 只作用于文本编辑器;第二百六十轮
+    B 组:此前预览里改行尾直接改写文档、变脏且无法撤销)。
 - 状态栏:活动文本 tab 显示编码(UTF-8 / UTF-8 with BOM / UTF-16 LE / GBK …)与行尾(LF / CRLF),点击分别打开对应选择器;
-  图片 tab 不显示。
+  图片 tab 不显示;Markdown 预览模式不显示行尾项(编码项照常)。
 - 焦点(第一百七十四轮 B 组;VSCode `ChangeEOLAction` / `ChangeEncodingAction` 末尾 `activeTextEditorControl.focus()`):选定行尾 /
   通过编码保存 / 通过编码重新打开(脏 tab 在确认后)→ 下一帧把焦点交回该 tab 的编辑器(`focusMountedEditor`;此前从状态栏点开时焦点
   停在状态栏按钮,打字不进编辑器、⌘Z 撤不掉)。行尾选择器取消(Esc / 点遮罩)同样交回编辑器(VSCode `ChangeEOLAction` 不论选没选都

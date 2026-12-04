@@ -13,7 +13,7 @@ import { notify } from '@/notifications/notify';
 import { fileFailureText, notifySaveFailed } from '@/notifications/notify-open-failed';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { isolateHistory } from '@codemirror/commands';
-import { liveEditorViewOf, reloadUndoGroupOf, useEditorStore } from '@/stores/editor.store';
+import { liveEditorViewOf, reloadUndoGroupOf, showsMarkdownPreview, useEditorStore } from '@/stores/editor.store';
 import { lineEndingChange } from '@/panels/Editor/codemirror-line-ending';
 import {
   activeGroupTab,
@@ -51,6 +51,15 @@ function textTab(tabId: string | undefined) {
   return tab && !showsImagePreviewInCommandGroup(tab) ? tab : null;
 }
 
+/**
+ * 可改行尾的 tab:另排除 Markdown 预览(只读,不是文本编辑器;VSCode 行尾项 / changeEOL 只作用于文本编辑器)。编码不改内容,
+ * 预览里照常可通过编码重新打开 / 保存。
+ */
+function eolTab(tabId: string | undefined) {
+  const tab = textTab(tabId);
+  return tab && !showsMarkdownPreview(tab) ? tab : null;
+}
+
 /** 更改文件编码(tabId 缺省 = 触发窗口编辑器组的活动 tab;无文本 tab → 无操作)。 */
 // 无标题文件没有磁盘内容可重新读:跳过第一步,直接选「通过编码保存」的编码(VSCode ChangeEncodingAction 对 untitled 同),
 // 选定 = 设成 tab 的编码,首次另存为按它写盘(saveWithEncoding)。
@@ -77,7 +86,7 @@ export function openReopenWithEncoding(tabId: string): void {
 
 /** 更改行尾序列(同上),选中行落在当前行尾。 */
 export function openChangeEol(tabId?: string, groupId?: string): void {
-  const tab = textTab(tabId);
+  const tab = eolTab(tabId);
   if (!tab) return;
   const request = { kind: 'eol', tabId: tab.id, groupId: pickTargetGroup(tabId, groupId) } as const;
   show(request, encodingPickItems(request, { eol: lineEndingOf(tab.content) }).selectedIndex);
@@ -196,7 +205,7 @@ async function saveWithEncoding(tabId: string, encoding: TextEncodingId): Promis
  */
 export function changeLineEnding(tabId: string, eol: LineEnding): void {
   flushEditorWriteBacks([tabId]);
-  const tab = textTab(tabId);
+  const tab = eolTab(tabId);
   if (!tab) return;
   const next = convertLineEndings(tab.content, eol);
   if (next === tab.content) return;

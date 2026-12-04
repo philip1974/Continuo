@@ -7,7 +7,7 @@ import { memo, useDeferredValue, useMemo, useState, type KeyboardEvent } from 'r
 import { useShallow } from 'zustand/react/shallow';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { useRegistry } from '@/plugins/registries/useRegistry';
-import { groupActiveTabIdOf, isSvgShownAsText, useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
+import { groupActiveTabIdOf, isSvgShownAsText, showsMarkdownPreview, useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useTerminalStore, type TerminalSession } from '@/stores/terminal.store';
@@ -284,12 +284,15 @@ const EditorEncodingItems = memo(function EditorEncodingItems({
   groupId,
   content,
   encoding,
+  showEol,
 }: {
   tabId: string;
   /** 状态栏所显示的编辑器组:选定后把焦点交回该组里的编辑器(活动组可能在 popout 子窗)。 */
   groupId: string;
   content: string;
   encoding: TextEncodingId;
+  /** 显示行尾项(Markdown 预览不显示) */
+  showEol: boolean;
 }) {
   const t = useT();
   const deferredTabId = useDeferredValue(tabId);
@@ -320,7 +323,7 @@ const EditorEncodingItems = memo(function EditorEncodingItems({
       >
         {encodingLabelShort(encoding)}
       </button>
-      {eol !== null && (
+      {showEol && eol !== null && (
         <button
           type="button"
           data-statusbar-eol=""
@@ -490,7 +493,7 @@ export function StatusBar() {
   // 只是 string ref(不像旧 EditorHeader 的 JSON 签名 selector,这里避免序列化大文档正文)。
   // 取主窗正显示的编辑器组的活动 tab(活动编辑器组可能在 popout 子窗,主窗状态栏不显示子窗的文件)。
   const mainGroupId = useMainWindowEditorGroupId();
-  const { activeTabId, activeFilePath, activeDirty, activeContent, activeEncoding, activeMilkdown, activeImage } =
+  const { activeTabId, activeFilePath, activeDirty, activeContent, activeEncoding, activeMilkdown, activePreview, activeImage } =
     useEditorStore(
       useShallow((s) => {
         const found = findEditorFileTabById(s.tabs, mainGroupId === null ? null : groupActiveTabIdOf(s, mainGroupId));
@@ -503,6 +506,8 @@ export function StatusBar() {
           activeEncoding: found ? saveEncodingOf(found) : 'utf8',
           // Markdown 编辑 / 预览(Milkdown)不涉及缩进:不显示缩进项(mode 在同一 store,随之重算)
           activeMilkdown: found ? s.mode !== 'source' && usesMilkdownEngine(found.filePath, found) : false,
+          // Markdown 预览(只读):不显示行尾项(VSCode 行尾项只对文本编辑器显示;改行尾会改写文档)
+          activePreview: found ? showsMarkdownPreview(found) : false,
           // 显示图片预览(位图;svg 未「以源文本重新打开」时):不显示文本类状态项
           activeImage: found ? showsImagePreview(found, mainGroupId !== null && isSvgShownAsText(s, mainGroupId, found.id)) : false,
         };
@@ -690,7 +695,13 @@ export function StatusBar() {
               <EditorIndentationItem tabId={activeTabId} groupId={mainGroupId} />
             )}
             {!activeImage && activeTabId !== null && activeContent !== undefined && mainGroupId !== null && (
-              <EditorEncodingItems tabId={activeTabId} groupId={mainGroupId} content={activeContent} encoding={activeEncoding} />
+              <EditorEncodingItems
+                tabId={activeTabId}
+                groupId={mainGroupId}
+                content={activeContent}
+                encoding={activeEncoding}
+                showEol={!activePreview}
+              />
             )}
           </>
         ) : null}

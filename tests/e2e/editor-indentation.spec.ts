@@ -6,7 +6,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { openWorkspaceFile } from './helpers/editor';
+import {
+  EDITOR_MODE_PREVIEW,
+  EDITOR_MODE_SOURCE,
+  EDITOR_UNSAVED_CHANGES_SELECTOR,
+  editorModeButton,
+  openWorkspaceFile,
+} from './helpers/editor';
 import { waitForTestHooks } from './helpers/app-ready';
 import { COMMAND_LIST, openCommandPalette, commandPaletteInput } from './helpers/palette';
 import { EDITOR_TAB, SETTINGS_NAV } from './helpers/settings';
@@ -126,6 +132,39 @@ test('状态栏切换缩进、转换缩进(一次撤销撤回;命令面板同名
   await window.keyboard.press('ControlOrMeta+z');
   await save(window);
   await expect.poll(() => read(workspaceRoot, 'four.ts'), { timeout: 5_000 }).toBe('function f() {\n\treturn 1;\n}\n');
+});
+
+// 第二百六十轮 B 组:Markdown 预览模式下「将缩进转换为空格」/ 状态栏改行尾直接改写了文档(变脏、无法撤销)。VSCode 这些只作用于文本
+// 编辑器(Markdown 预览不是),行尾项只对文本编辑器显示
+test('Markdown 预览模式:转换缩进命令不改文档、不显示行尾项;切回源码照常转换', async ({ window, workspaceRoot }) => {
+  const original = '# P\r\n\r\n- a\r\n\t- b\r\n';
+  writeFileSync(path.join(workspaceRoot, 'p.md'), original);
+  await openWorkspaceFile(window, ['p.md']);
+  const eolItem = window.locator('footer [data-statusbar-eol]');
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  await expect(window.locator('main h1', { hasText: 'P' })).toBeVisible({ timeout: 10_000 });
+  await expect(eolItem).toHaveCount(0);
+  await expect(window.locator('footer [data-statusbar-encoding]')).toBeVisible();
+
+  const convert = async (): Promise<void> => {
+    await openCommandPalette(window);
+    await commandPaletteInput(window).fill('Convert Indentation to Spaces');
+    const option = window.getByRole('listbox', { name: COMMAND_LIST }).getByRole('option').first();
+    await expect(option).toContainText(/Convert Indentation to Spaces|将缩进转换为空格|들여쓰기를 공백으로 변환/);
+    await window.keyboard.press('Enter');
+  };
+  await convert();
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toHaveCount(0);
+
+  // 源码模式(可写文本编辑器):行尾项显示,转换照常改写
+  await editorModeButton(window, EDITOR_MODE_SOURCE).click();
+  await expect(eolItem).toHaveText('CRLF');
+  await expect(window.locator('.cm-line').nth(3)).toHaveText(/^\t- b$/);
+  await convert();
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible({ timeout: 5_000 });
+  await window.locator('.cm-content').first().click();
+  await save(window);
+  await expect.poll(() => read(workspaceRoot, 'p.md'), { timeout: 5_000 }).toBe('# P\r\n\r\n- a\r\n    - b\r\n');
 });
 
 test('关闭检测 → 已打开文档即时改用默认值(4 空格);设置页可见三项', async ({ window }) => {

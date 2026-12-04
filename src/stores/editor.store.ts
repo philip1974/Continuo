@@ -2797,3 +2797,8 @@ function gainsUnsafeReason(prev: EditorTab, content: string): boolean {
 export function usesMilkdownEngine(filePath: string, tab: EditorTab | null): boolean {
   return isMarkdownPath(filePath) && getEffectiveMode(tab) !== 'source';
 }
+
+/** Markdown tab 正以只读预览显示(不是文本编辑器:改写文本的命令 / 状态栏项不作用于它)。 */
+export function showsMarkdownPreview(tab: EditorTab): boolean {
+  return isMarkdownPath(tab.filePath) && getEffectiveMode(tab) === 'preview';
+}

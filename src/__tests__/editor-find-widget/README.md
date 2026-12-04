@@ -112,7 +112,8 @@
   `aria-invalid="true"` + 错误色描边(同 design Input 校验失败态);改回有匹配或清空即恢复。读屏经计数区 live region 听到
   「无结果」,不再停在上次「当前匹配…」。
 - **快捷键**(VSCode,平台差异照搬):
-  - 替换:mac ⌥⌘F,Windows / Linux Ctrl+H → 打开查找面板并聚焦替换框(只读文档无替换框,停在查找框)。代码编辑器里查找 /
+  - 替换:mac ⌥⌘F,Windows / Linux Ctrl+H → 打开查找面板并聚焦替换框;只读文档(冲突比较左侧、搜索编辑器结果)不执行、不打开
+    面板(VSCode `StartFindReplaceAction` 只读时返回 false,键照样被占用;第二百六十轮 B 组:此前打开查找面板)。代码编辑器里查找 /
     替换 / 查找下一个·上一个的键经命令注册表分发(可改键,见 `editor-find-keybindings`);Markdown 代码块仍在 CodeMirror 键表里。
   - 切换区分大小写 / 全字匹配 / 正则:mac ⌥⌘C / ⌥⌘W / ⌥⌘R,Windows / Linux Alt+C / W / R;面板打开时在查找框与编辑区都生效,
     复选框同步,计数按新选项重算;面板未打开时不处理(按键照常传出)。
