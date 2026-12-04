@@ -5,7 +5,7 @@
 A、B 两窗,A 打开 /x 落盘后盘上为 `[/x, …]`;B 任意一次落盘(展开目录、开关 tab、关窗)把盘上写回 `[…]`,
 /x 丢失;B 的「最近打开」菜单也一直看不到 /x。
 
-不能简单地在 `explorer:write` 里「本次写入列表置顶 + 盘上其余项」合并:列表满(上限 5)时,B 的陈旧满列表
+不能简单地在 `explorer:write` 里「本次写入列表置顶 + 盘上其余项」合并:列表满(上限 6)时,B 的陈旧满列表
 置顶后会把 A 新增的 /x 挤出上限。故改为与插件授权(`plugins:mutate-plugin-permissions`)同款的**增量变更**。
 
 ## 行为契约
@@ -15,8 +15,8 @@ A、B 两窗,A 打开 /x 落盘后盘上为 `[/x, …]`;B 任意一次落盘(展
 - `promoteRecentRoot(list, path)`:`path` 置顶,其余按原顺序去重接在后面(比较键去尾分隔符、非 Linux 大小写不敏感 ——
   升级前盘上的 `/u/proj/` 与 `C:\Proj` / `c:\proj`、macOS `~/Proj` / `~/proj` 视为同一项,保留最新写法;同 VSCode
   workspacesHistoryMainService 的 `extUriBiasedIgnorePathCase`;renderer `recentRootEquals`(`buildRecentRoots`、读盘 / 广播去重、
-  本窗移除)同口径;按平台判定、不探测卷:macOS / Windows 上的大小写敏感卷也合并,同 VSCode),截断到 `WORKSPACE_RECENT_LIMIT`(5,
-  与 renderer `workspace.store` 同一常量)。
+  本窗移除)同口径;按平台判定、不探测卷:macOS / Windows 上的大小写敏感卷也合并,同 VSCode),截断到 `WORKSPACE_RECENT_LIMIT`(6 =
+  当前文件夹 + 欢迎页列出的 5 个,见 `welcome-page`;与 renderer `workspace.store` 同一常量)。
 - IPC `explorer:touch-recent { path }`:在 explorer 文件锁内重读盘,`recentRoots = promoteRecentRoot(盘上, path)`,
   写盘后向所有窗口(含发起者)广播 `explorer:recent-changed { recentRoots }`。盘上尚无 explorer.json(首启)→
   不写不广播(由该窗口随后的 `explorer:write` 带上首份列表)。

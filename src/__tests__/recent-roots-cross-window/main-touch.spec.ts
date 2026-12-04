@@ -144,8 +144,8 @@ describe('promoteRecentRoot', () => {
     expect(promoteRecentRoot(['/a', '/b'], '/x')).toEqual(['/x', '/a', '/b']);
   });
 
-  it('截断到上限 5', () => {
-    expect(promoteRecentRoot(['/1', '/2', '/3', '/4', '/5'], '/x')).toEqual(['/x', '/1', '/2', '/3', '/4']);
+  it('截断到上限 6(当前文件夹 + 欢迎页列出的 5 个)', () => {
+    expect(promoteRecentRoot(['/1', '/2', '/3', '/4', '/5', '/6'], '/x')).toEqual(['/x', '/1', '/2', '/3', '/4', '/5']);
   });
 });
 
@@ -163,15 +163,15 @@ describe('explorer:touch-recent · 多窗口', () => {
   });
 
   it('两窗交替打开 → 盘上含双方新增项,最近在前,列表满时不挤掉对方新增', async () => {
-    await fs.writeFile(explorerFile, JSON.stringify(diskWith(['/1', '/2', '/3', '/4', '/5'])), 'utf-8');
+    await fs.writeFile(explorerFile, JSON.stringify(diskWith(['/1', '/2', '/3', '/4', '/5', '/6'])), 'utf-8');
 
     await invoke(EXPLORER_CHANNELS.TOUCH_RECENT, { path: '/x' }, senderA);
-    await invoke(EXPLORER_CHANNELS.WRITE, writableFor(1, ['/1', '/2', '/3', '/4', '/5']), senderB);
+    await invoke(EXPLORER_CHANNELS.WRITE, writableFor(1, ['/1', '/2', '/3', '/4', '/5', '/6']), senderB);
     await invoke(EXPLORER_CHANNELS.TOUCH_RECENT, { path: '/y' }, senderB);
-    await invoke(EXPLORER_CHANNELS.WRITE, writableFor(0, ['/x', '/1', '/2', '/3', '/4']), senderA);
+    await invoke(EXPLORER_CHANNELS.WRITE, writableFor(0, ['/x', '/1', '/2', '/3', '/4', '/5']), senderA);
 
     const saved = await loadExplorer(explorerFile);
-    expect(saved?.workspace.recentRoots).toEqual(['/y', '/x', '/1', '/2', '/3']);
+    expect(saved?.workspace.recentRoots).toEqual(['/y', '/x', '/1', '/2', '/3', '/4']);
   });
 
   it('touch 成功后向所有窗口(含发起者)广播新列表', async () => {

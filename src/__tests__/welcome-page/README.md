@@ -45,7 +45,10 @@
 - 标题 Continuo + 副标题。
 - 「开始」:新建文本文件(`workbench.action.files.newUntitledFile`)、打开文件…(`workbench.action.files.openFile`)、打开文件夹…
   (`workbench.action.files.openFolder`):执行已注册的命令,显示实际生效的快捷键(改键 / 解绑 / 冲突落败后跟随);命令未注册的项不列。
-- 「最近」:`recentRoots` 里除当前文件夹外的文件夹(名称 + 父路径,可访问名「名称，父路径」);单击在本窗口打开(目录已不存在 →
+- 「最近」:`recentRoots` 里除当前文件夹外的文件夹,先滤掉当前文件夹再取最多 5 个(VSCode `gettingStarted.ts`
+  `buildRecentlyOpenedList` 的 `filterRecentlyOpened` + `limit: 5`;存储上限 `WORKSPACE_RECENT_LIMIT` = 6 多留一项给当前文件夹,
+  打开文件夹后历史足够时仍列满 5 个,此前只剩 4 个;`welcome-page.spec.tsx`,真机 `tests/e2e/welcome-page.spec.ts`)
+  (名称 + 父路径,可访问名「名称，父路径」);单击在本窗口打开(目录已不存在 →
   询问是否从列表删除),⌘ / Ctrl 单击在新窗口打开(VSCode forceNewWindow);「更多…」执行 `workbench.action.openRecent`(带其快捷键)。
   在本窗口打开后焦点交给新 root 的文件树(同「打开文件夹…」;被点的入口随当前文件夹被滤出列表而卸载,此前焦点掉到 body):
   切换后下一帧焦点仍在欢迎页里或已丢失才交,等待探测期间被移到欢迎页外 → 不抢(`openRecentRootOrNotify` 的 focusOrigin;

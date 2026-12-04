@@ -380,6 +380,21 @@ describe('欢迎页 · 最近', () => {
     await waitFor(() => expect(listDir).toHaveBeenCalledWith('/home/u/alpha', { withStats: false }));
   });
 
+  // VSCode gettingStarted.ts buildRecentlyOpenedList:filterRecentlyOpened 先排除当前文件夹,再取 limit 5 —— 历史足够时
+  // 打开文件夹后仍列 5 个(此前存储上限 5 含当前文件夹,滤掉后只剩 4)
+  it('历史足够时最多列 5 个非当前文件夹(先滤当前文件夹再取 5);未打开文件夹时也只列 5 个', () => {
+    for (const p of ['/r/1', '/r/2', '/r/3', '/r/4', '/r/5', '/r/6', '/r/7']) useWorkspaceStore.getState().setRoot(p);
+    useWorkspaceStore.getState().setRoot('/r/4');
+    const { container, unmount } = render(<WelcomePage />);
+    const titles = (): (string | null)[] =>
+      [...container.querySelectorAll<HTMLElement>('[data-welcome-recent]')].map((b) => b.getAttribute('title'));
+    expect(titles()).toEqual(['/r/7', '/r/6', '/r/5', '/r/3', '/r/2']);
+    unmount();
+    act(() => useWorkspaceStore.setState({ root: null }));
+    const second = render(<WelcomePage />);
+    expect(second.container.querySelectorAll('[data-welcome-recent]')).toHaveLength(5);
+  });
+
   // 打开后当前文件夹被滤出列表、被点的入口卸载:焦点须交给新 root 的文件树(同「打开文件夹…」),不掉到 body
   it('单击 / Enter 打开最近文件夹后,把焦点交给新 root 的文件树(focusTree 请求)', async () => {
     const listDir = vi.fn().mockResolvedValue({ ok: true, data: [] });

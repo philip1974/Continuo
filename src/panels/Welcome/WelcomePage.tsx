@@ -1,7 +1,7 @@
 // 欢迎页 tab(VSCode Welcome editor 的轻量版,welcomeGettingStarted/browser/gettingStarted.ts buildCategoriesSlide):
 //   - 「开始」:新建文本文件 / 打开文件… / 打开文件夹…(VSCode startEntries:New File… / Open File… / Open Folder…),执行已注册的命令,
 //     显示实际生效的快捷键(改键 / 解绑 / 冲突落败后跟随,同空编辑区水印);命令未注册的项不列。
-//   - 「最近」:最近打开的文件夹(VSCode buildRecentlyOpenedList:不含当前文件夹,最多 5 个,名称 + 父路径;⌘ / Ctrl 单击在新窗口
+//   - 「最近」:最近打开的文件夹(VSCode buildRecentlyOpenedList:先滤掉当前文件夹再取最多 5 个,名称 + 父路径;⌘ / Ctrl 单击在新窗口
 //     打开),「更多…」打开「打开最近的文件夹」;没有时显示提示。
 //   - Continuo 特色:代理终端与 MCP 接入的简短说明 + 「复制 MCP 配置」(与状态栏同一动作)+ 文档链接(帮助命令,main 里的固定链接)。
 //   - 底部「启动时显示欢迎页」与设置 workbench.startupEditor 双向同步(VSCode showOnStartup:勾选 = welcomePage,取消 = none)。
@@ -24,6 +24,7 @@ import { useSettingsValuesStore, useSettingValue } from '@/plugins/settings/valu
 import { WORKBENCH_STARTUP_EDITOR } from '@/plugins/settings/core-setting-specs';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { pathEquals } from '@/lib/path-cross';
+import { RECENT_FOLDERS_SHOWN_LIMIT } from '../../../electron/shared/explorer-persistence-schema';
 import { useCopyMcpConfig } from '@/shell/use-copy-mcp-config';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { OPEN_FOLDER_COMMAND, OPEN_RECENT_COMMAND_ID } from '../Explorer/explorer-commands';
@@ -83,8 +84,8 @@ export function WelcomePage(): ReactNode {
   const recentRoots = useWorkspaceStore((s) => s.recentRoots);
   const setRoot = useWorkspaceStore((s) => s.setRoot);
   const pageRef = useRef<HTMLDivElement>(null);
-  // VSCode filterRecentlyOpened:当前打开的文件夹不列
-  const recents = recentRoots.filter((p) => root === null || !pathEquals(p, root));
+  // VSCode filterRecentlyOpened:当前打开的文件夹不列,再取前 5 个(存储上限多留一项给当前文件夹)
+  const recents = recentRoots.filter((p) => root === null || !pathEquals(p, root)).slice(0, RECENT_FOLDERS_SHOWN_LIMIT);
   // 目录已不存在 → 询问是否从列表删除;删除后焦点移到相邻项,删空 → 「打开文件夹…」(同侧栏空态)
   const removeRecent = useRemoveRecentRoot(pageRef, recents, '[data-welcome-recent]', '[data-welcome-start="open-folder"]');
   const missingPrompt = useRecentRootMissingPrompt(removeRecent);

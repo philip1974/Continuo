@@ -25,8 +25,14 @@ import { TEXT_ENCODING_IDS, type TextEncodingId } from './text-encoding';
 export const PATH_STR_MAX = 8192; // 单条路径字符串(远超真实路径)
 export const PATH_ARRAY_MAX = 100_000; // expandedPaths / openFilePaths(大树/多 tab)(E277 运行时同守)
 const RECENT_ROOTS_MAX = 1000; // recentRoots(schema 宽容上限;运行时 LRU 只保留 WORKSPACE_RECENT_LIMIT 项)
-/** 「最近打开」LRU 上限:renderer workspace.store 与 main explorer:touch-recent 合并共用。 */
-export const WORKSPACE_RECENT_LIMIT = 5;
+/** 欢迎页 / 侧栏空态「最近」最多列几项(VSCode gettingStarted.ts buildRecentlyOpenedList limit: 5,先排除当前文件夹再取)。 */
+export const RECENT_FOLDERS_SHOWN_LIMIT = 5;
+/**
+ * 「最近打开」LRU 上限:renderer workspace.store 与 main explorer:touch-recent 合并共用。= 当前文件夹 + 欢迎页列出的 5 个,
+ * 打开文件夹后欢迎页滤掉当前文件夹仍能列满 5 个。⌃R / 资源管理器「打开最近」/ Dock 最近项都排除当前文件夹或上限更大
+ *(VSCode 历史 500、Dock 7),不另截取。
+ */
+export const WORKSPACE_RECENT_LIMIT = RECENT_FOLDERS_SHOWN_LIMIT + 1;
 const PINNED_MAX = 10_000; // pinned.paths
 const WINDOWS_MAX = 10_000; // windows 段数
 const pathStr = (): z.ZodString => z.string().max(PATH_STR_MAX);

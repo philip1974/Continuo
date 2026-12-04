@@ -75,6 +75,16 @@ describe('EmptyWorkspace', () => {
     );
   });
 
+  // 存储多留一项(WORKSPACE_RECENT_LIMIT = 6,供欢迎页滤掉当前文件夹后仍列 5 个);未打开文件夹时侧栏空态与欢迎页同列 5 个
+  it('最近列表最多列 5 个(与欢迎页一致)', () => {
+    installFs(vi.fn());
+    useWorkspaceStore.setState({ root: null, recentRoots: ['/r/1', '/r/2', '/r/3', '/r/4', '/r/5', '/r/6'] });
+    const { container } = render(<EmptyWorkspace />);
+    expect([...container.querySelectorAll('[data-recent-open]')].map((b) => b.getAttribute('title'))).toEqual([
+      '/r/1', '/r/2', '/r/3', '/r/4', '/r/5',
+    ]);
+  });
+
   // a11y(A147):点已失效的 recent root(listDir !ok)→ notify.error 且不切 root。
   it('点 recent root 但 listDir {ok:false}(如无权限)→ notify.error 不切 root', async () => {
     const errSpy = vi.spyOn(notify, 'error').mockImplementation(() => {});

@@ -58,7 +58,7 @@ export function buildRecentRoots(
 type WorkspaceState = {
   /** 当前 workspace 根目录绝对路径,null 表示未选(EmptyWorkspace 占位). */
   root: string | null;
-  /** LRU,最近在前,最多 5 个. */
+  /** LRU,最近在前,最多 WORKSPACE_RECENT_LIMIT(6)个. */
   recentRoots: readonly string[];
   /**
    * root 是否已按持久化恢复(置于编辑器 tab 并发读盘之前)。消费方读 root 决定新 PTY cwd / 终端首轮可见过滤 /

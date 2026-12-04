@@ -18,7 +18,7 @@
 
 ### recentRoots 非空
 
-- `ul` 列表(非 menu)列出每条,行项是普通 button
+- `ul` 列表(非 menu)列出前 `RECENT_FOLDERS_SHOWN_LIMIT`(5)条(与欢迎页同;存储上限 6 多留一项给当前文件夹),行项是普通 button
 - 点击 → listDir 校验后 setRoot(p);不可读 → toast,不切换
 - basename 与 parent 分两段显示
 - 按钮名称「名称，父路径」(无父路径时就是名称):以可见文字开头(WCAG 2.5.3 Label in Name,VSCode 最近列表同款),

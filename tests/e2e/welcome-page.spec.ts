@@ -144,6 +144,25 @@ test('「最近」列出最近文件夹(不含当前文件夹),单击在本窗�
   await expect(recents.first()).toHaveAttribute('title', a);
 });
 
+// VSCode gettingStarted.ts:先排除当前文件夹再取 5 个。此前存储上限 5 含当前文件夹,打开最近项后只剩 4 个
+test('「最近」打开其中一个文件夹后仍列 5 个(不含当前文件夹)', async () => {
+  test.setTimeout(60_000);
+  const ud = tempDir('ui788-ud-');
+  const f = [1, 2, 3, 4, 5, 6].map((i) => tempDir(`ui788-r${i}-`));
+  writeFileSync(path.join(f[3]!, 'from-4.txt'), '4\n');
+  seedExplorerJson(ud, { root: f[0]!, recentRoots: f });
+
+  const { win } = await launch(ud);
+  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
+  const recents = welcome(win).locator('[data-welcome-recent]');
+  await expect(recents).toHaveCount(5);
+  await welcome(win).locator(`[data-welcome-recent][title="${f[3]}"]`).click();
+  await expect(win.getByRole('treeitem', { name: /^from-4\.txt$/ })).toBeVisible({ timeout: 10_000 });
+  await expect(recents).toHaveCount(5);
+  const titles = await recents.evaluateAll((els) => els.map((e) => e.getAttribute('title')));
+  expect(titles).toEqual([f[0], f[1], f[2], f[4], f[5]]);
+});
+
 test('「最近」Enter 已不存在的文件夹 → 确认删除后焦点移到原位置的下一项', async () => {
   test.setTimeout(60_000);
   const ud = tempDir('ui628-ud-');

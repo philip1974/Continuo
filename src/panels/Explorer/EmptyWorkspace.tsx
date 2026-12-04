@@ -9,12 +9,14 @@ import { useSelectWorkspaceFolder } from './hooks/useSelectWorkspaceFolder';
 import { useT } from '@/i18n';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { recentRootAccessibleName, recentRootLabelParts } from './path-utils';
+import { RECENT_FOLDERS_SHOWN_LIMIT } from '../../../electron/shared/explorer-persistence-schema';
 
 // 未选 workspace 时占位:中央"打开文件夹"按钮(VSCode 风)。
 // 调 fs.selectDirectory(原生对话框)→ setRoot,store 一变 Explorer 容器自动切到 FolderTree。
 export function EmptyWorkspace() {
   const setRoot = useWorkspaceStore((s) => s.setRoot);
-  const recentRoots = useWorkspaceStore((s) => s.recentRoots);
+  // 与欢迎页同列最多 5 个(存储上限多留一项给当前文件夹)
+  const recentRoots = useWorkspaceStore((s) => s.recentRoots).slice(0, RECENT_FOLDERS_SHOWN_LIMIT);
   const { busy, selectFolder } = useSelectWorkspaceFolder();
   const t = useT();
 
