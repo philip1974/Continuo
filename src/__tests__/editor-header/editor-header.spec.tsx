@@ -10,6 +10,7 @@ import {
 import { coApp } from '../../plugins/co-app';
 import { EditorActionRegistry } from '../../plugins/registries/EditorActionRegistry';
 import { publishEditorGroupNumbers } from '../../panels/Editor/editor-group-number';
+import { EditorGroupIdContext } from '../../panels/Editor/editor-group-context';
 import { getLocale, notifyLocaleChange, setLocale, t } from '../../i18n';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { WORKBENCH_EDITOR_SHOW_TABS } from '../../plugins/settings/core-setting-specs';
@@ -562,6 +563,83 @@ describe('EditorHeader — tab 栏溢出', () => {
       );
       // 第 2 个 tab 仍按原 DOM 坐标 [100, 200](layout 模拟按初次渲染的元素序号)→ 滚入
       expect(nav.scrollLeft).toBe(76);
+    });
+  });
+
+  // VSCode multiEditorTabsControl:固定 / 取消固定(doHandleStickyEditorChange)、打开编辑器(handleOpenedEditors,含再次打开
+  // 已活动的编辑器)、组激活 / 失活(setActive)都 layout(..., { forceRevealActiveTab: true })—— tab 顺序不变也把活动 tab 滚入。
+  describe('固定 / 取消固定、再次打开活动文件、组激活时把活动 tab 滚入', () => {
+    /** 20 个 tab(单组 'editor'),激活第 1 个;用户把 tab 栏滚到 1000(激活 tab 在左侧外)。 */
+    function setup(ext = 'ts') {
+      const tabs = Array.from({ length: 20 }, (_, i) => tab({ id: `/f${i}.${ext}`, filePath: `/f${i}.${ext}` }));
+      useEditorStore.setState({
+        tabs,
+        activeTabId: tabs[0]!.id,
+        groups: [{ id: 'editor', tabIds: [], activeTabId: null }],
+        activeGroupId: 'editor',
+        stickyTabs: new Map(),
+        previewTabs: new Map(),
+        svgTextTabs: new Map(),
+      });
+      const { container } = render(<EditorHeader onCloseRequest={vi.fn()} />);
+      const nav = layout(container, { current: 300 });
+      nav.scrollLeft = 1000;
+      return { tabs, nav };
+    }
+
+    it('固定 / 取消固定已在最左的活动 tab(顺序不变)→ 滚入', () => {
+      const { tabs, nav } = setup();
+      act(() => useEditorStore.getState().pinEditor(tabs[0]!.id));
+      expect(nav.scrollLeft).toBe(0);
+      nav.scrollLeft = 1000;
+      act(() => useEditorStore.getState().unpinEditor(tabs[0]!.id));
+      expect(nav.scrollLeft).toBe(0);
+    });
+
+    it('svg「以文本重新打开」/ 回到预览(tab 不变)→ 滚入', () => {
+      const { tabs, nav } = setup('svg');
+      act(() => useEditorStore.getState().setSvgAsText(tabs[0]!.id, true, 'editor'));
+      expect(nav.scrollLeft).toBe(0);
+      nav.scrollLeft = 1000;
+      act(() => useEditorStore.getState().setSvgAsText(tabs[0]!.id, false, 'editor'));
+      expect(nav.scrollLeft).toBe(0);
+    });
+
+    it('再次打开已活动的文件(资源管理器 / Quick Open)→ 滚入;会话恢复式打开(requestFocus:false)不滚', () => {
+      const { tabs, nav } = setup();
+      act(() => useEditorStore.getState().openTab(tabs[0]!, { requestFocus: false }));
+      expect(nav.scrollLeft).toBe(1000);
+      act(() => useEditorStore.getState().openTab(tabs[0]!));
+      expect(nav.scrollLeft).toBe(0);
+    });
+
+    it('点另一组激活它 → 该组的活动 tab 滚入', () => {
+      const tabs = Array.from({ length: 20 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
+      useEditorStore.setState({
+        tabs,
+        activeTabId: tabs[0]!.id,
+        groups: [
+          { id: 'editor', tabIds: [tabs[0]!.id], activeTabId: tabs[0]!.id },
+          { id: 'editor:2', tabIds: tabs.map((x) => x.id), activeTabId: tabs[0]!.id },
+        ],
+        activeGroupId: 'editor',
+        stickyTabs: new Map(),
+        previewTabs: new Map(),
+      });
+      const { container } = render(
+        <EditorGroupIdContext.Provider value="editor:2">
+          <EditorHeader onCloseRequest={vi.fn()} />
+        </EditorGroupIdContext.Provider>,
+      );
+      try {
+        const nav = layout(container, { current: 300 });
+        nav.scrollLeft = 1000;
+        act(() => useEditorStore.getState().setActiveGroup('editor:2'));
+        expect(nav.scrollLeft).toBe(0);
+      } finally {
+        cleanup();
+        useEditorStore.setState({ groups: [{ id: 'editor', tabIds: [], activeTabId: null }], activeGroupId: 'editor' });
+      }
     });
   });
 });

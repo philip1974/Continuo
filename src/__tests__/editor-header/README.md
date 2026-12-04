@@ -88,6 +88,12 @@
   按 tab 与 tab 栏的可视矩形直接设 tab 栏 `scrollLeft` —— 在左侧外左缘贴齐、在右侧外右缘贴齐、已可见不动;两侧各让出渐隐遮罩宽度
   (24px,滚动量夹在 [0, 最大] 内,到头时该侧遮罩本就不显示),滚入后关闭按钮不被遮罩盖住,落在遮罩下的 tab 也算不可见
   (VSCode 无侧边渐隐,贴边对齐;`tests/e2e/editor-many-tabs-active-visible.spec.ts`)。不用 `scrollIntoView`(会连带滚动 dock 等外层容器,且尺寸变化后不再校正)
+- tab 顺序不变也强制滚入的时机(VSCode multiEditorTabsControl 均 `layout(..., { forceRevealActiveTab: true })`):
+  - 固定 / 取消固定(右键「固定」、点图钉;`doHandleStickyEditorChange`)
+  - 打开编辑器请求,含再次打开已活动的文件(资源管理器单击 / 双击、快速打开选中当前文件;`handleOpenedEditors`)——
+    按 `editorFocusPulse`,只滚活动组;会话恢复(`requestFocus: false`)不计。svg「以文本重新打开」/ 回到预览(tab 不变、换编辑器)同此
+  - 编辑器组激活 / 失活(点另一组;`setActive`)
+  - `tests/e2e/editor-tab-force-reveal.spec.ts`
 - 不滚入的时机(用户把 tab 栏滚开后不被拉回;VSCode multiEditorTabsControl):
   - 点 tab 的 × / 中键关闭(`source = pointer`):跳过紧接着的一次滚入时机后复位(VSCode tab 关闭按钮 `onWillRun` / `AUXCLICK` 先
     `blockRevealActiveTabOnce`,连续点关时不每关一个就跳回活动 tab)。关闭非活动脏 tab 时先切到它再问(见 `editor-dirty-close/`),

@@ -220,7 +220,8 @@ function revealActiveTab(list: HTMLElement): void {
 }
 
 /**
- * 激活 tab 变化(切换 / 新开 / 关闭后落到别的 tab)、tab 增删 / 换序时把激活 tab 滚入可见区(已完全可见不动);tab 栏重新挂上
+ * 激活 tab 变化(切换 / 新开 / 关闭后落到别的 tab)、tab 增删 / 换序 / 固定状态变化、再次打开已活动的文件、组激活 / 失活时
+ * 把激活 tab 滚入可见区(已完全可见不动;revealKey / tabsKey 变化即强制);tab 栏重新挂上
  *(标签栏隐藏后再显示)时同样滚入(VSCode 重建标签控件后 layout 滚入)。ResizeObserver 回调只在 tab 栏可视宽 / 内容宽真的变了
  *(窗口 / 面板缩放、git 装饰与语言切换让 tab 变宽)时滚入 —— 开始观察时的初次回调不算(VSCode doLayoutTabsNonWrapping:
  * 尺寸未变且非强制不滚入)。tabsKey 只随 tab 集合 / 顺序变化:脏标记翻转不滚入(VSCode updateEditorDirty 只重绘、不 layout)。
@@ -228,7 +229,7 @@ function revealActiveTab(list: HTMLElement): void {
  */
 function useRevealActiveTab(
   host: HTMLDivElement | null,
-  activeTabId: string | null,
+  revealKey: string,
   tabsKey: unknown,
   hostWindow: Window | null | undefined,
   blockOnce: { current: boolean },
@@ -238,7 +239,7 @@ function useRevealActiveTab(
   useLayoutEffect(() => {
     const list = host?.querySelector<HTMLElement>('[role=tablist]');
     if (list) layoutTabBar(list, true, dims, blockOnce);
-  }, [host, activeTabId, tabsKey, hostWindow, blockOnce]);
+  }, [host, revealKey, tabsKey, hostWindow, blockOnce]);
   useEffect(() => {
     const list = host?.querySelector<HTMLElement>('[role=tablist]');
     if (!list) return;
@@ -488,11 +489,19 @@ export const EditorHeader = memo(function EditorHeader({
     [tabsChrome, workspaceRoot],
   );
   const [tabsWrapper, setTabsWrapper] = useState<HTMLDivElement | null>(null);
-  // tab 集合 / 顺序(不含脏标记等只重绘的状态):变了才重建尺寸观察、强制滚入
-  const tabIdsKey = useMemo(() => tabsChrome.map((c) => c.id).join('\n'), [tabsChrome]);
+  // tab 集合 / 顺序 / 固定状态(不含脏标记等只重绘的状态):变了才重建尺寸观察、强制滚入(固定 / 取消固定顺序不变时也滚入,
+  // VSCode doHandleStickyEditorChange 强制 layout)
+  const tabIdsKey = useMemo(() => tabsChrome.map((c) => (c.sticky ? `${c.id}\n*` : c.id)).join('\n'), [tabsChrome]);
   const fades = useTabOverflowFades(tabsWrapper, tabIdsKey, hostWindow);
   const blockRevealOnce = useRef(false);
-  useRevealActiveTab(tabsWrapper, activeTabId, tabIdsKey, hostWindow, blockRevealOnce);
+  // 「打开编辑器」请求(含再次打开已活动的文件;会话恢复不计,见 editorFocusPulse)只让活动组滚入;组激活 / 失活(本组的
+  // pulse 在 -1 与当前值间切换,unfocused 翻转)同样强制滚入(VSCode handleOpenedEditors / setActive)。
+  const openPulse = useEditorStore((s) =>
+    s.groups.length <= 1 || s.activeGroupId === groupId ? s.editorFocusPulse : -1,
+  );
+  // svg「以文本重新打开」/ 回到预览换掉编辑器但 tab 不变:同打开编辑器滚入
+  const revealKey = `${activeTabId ?? ''}\n${openPulse}\n${unfocused}\n${svgAsText}`;
+  useRevealActiveTab(tabsWrapper, revealKey, tabIdsKey, hostWindow, blockRevealOnce);
 
   // tab 右键菜单(VSCode 编辑器标签右键):关闭类 + 复制路径 / 复制相对路径 + 在系统文件管理器中显示。打开时才构建。
   // BDD: src/__tests__/tab-context-menu/
