@@ -1622,3 +1622,26 @@ describe('缩进围栏块内拼接不成时保持块前缩进(第一百六十五
     expect(save(o).out).toBe(want);
   });
 });
+
+describe('块里加标记整块重写时,未改动文字里的字符引用保持原写法(第 280 轮 B 组)', () => {
+  it.each([
+    ['不可见 / 特殊字符', 'A&nbsp;B &#8203;C &copy; D&#x2003;E end\n', 'A&nbsp;B &#8203;C &copy; D&#x2003;E **end**\n'],
+    ['&amp; 与 &lt;tag&gt;', 'a &amp; b &lt;tag&gt; c end\n', 'a &amp; b &lt;tag&gt; c **end**\n'],
+    ['列表项里', '- x &amp; y&nbsp;z end\n', '- x &amp; y&nbsp;z **end**\n'],
+    ['多行段落', 'a &amp; b\nc &lt;d&gt; end\n', 'a &amp; b\nc &lt;d&gt; **end**\n'],
+    ['行内代码里的不动', '`&amp;` x &amp; [&copy;](u) end\n', '`&amp;` x &amp; [&copy;](u) **end**\n'],
+    ['标题', '## a&nbsp;b &#42; end\n', '## a&nbsp;b &#42; **end**\n'],
+  ])('%s:选中 end 加粗', async (_l, doc, want) => {
+    const o = await open(doc);
+    setSel(o.view, posOf(o.view, 'end'), posOf(o.view, 'end', true));
+    key(o.view, 'b', { mod: true });
+    expect(save(o).out).toBe(want);
+  });
+
+  it('只打字(原地改)照旧逐字保留', async () => {
+    const o = await open('A&nbsp;B &amp; &lt;t&gt; end\n');
+    setSel(o.view, posOf(o.view, 'end', true));
+    typeText(o.view, 'X');
+    expect(save(o).out).toBe('A&nbsp;B &amp; &lt;t&gt; endX\n');
+  });
+});

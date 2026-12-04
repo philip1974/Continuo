@@ -56,6 +56,7 @@ import {
   type MarkdownStyle,
 } from './milkdown-markdown-style';
 import { splitTableRow } from './milkdown-roundtrip-safety';
+import { documentChanges } from './minimal-change';
 
 interface MdNode {
   readonly type: string;
@@ -1013,6 +1014,71 @@ function spliceText(source: string, cp: SourceBlock, node: PmNode, roundTrips: (
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// 字符引用:整块重写时未改动文字里的照原写法
+
+/** 实体 / 数字字符引用(CommonMark 2.5);是否有效、解码成什么由解析器定。 */
+const CHAR_REF = /&(?:#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});/g;
+
+/** mdast 块里文字节点在原文里的区间(其中的字符引用读成了字符;拆开的软换行段取前后有位置的兄弟之间,同 mdFlat)。 */
+function textRanges(md: MdLeaf, out: Array<readonly [number, number]> = []): Array<readonly [number, number]> {
+  const kids = (md.children ?? []) as readonly MdLeaf[];
+  kids.forEach((node, i) => {
+    const from = isSplitPiece(node) ? (i > 0 ? kids[i - 1]!.position?.end.offset : md.position?.start.offset) : node.position?.start.offset;
+    const next = kids.slice(i + 1).find((k) => !isSplitPiece(k));
+    const to = isSplitPiece(node) ? (next ? next.position?.start.offset : md.position?.end.offset) : node.position?.end.offset;
+    if (node.type === 'text' && from !== undefined && to !== undefined) out.push([from, to]);
+    else if (node.children) textRanges(node, out);
+  });
+  return out;
+}
+
+/**
+ * 被改动的块整块按 remark 重写(加标记、改结构)时,mdast 没有字符引用节点,未改动文字里的 `&nbsp;` / `&#8203;` / `&amp;` /
+ * `&lt;`… 被写成字符本身(看不见的空白、`\<`)。原文块(字符引用换成其解码值)与写出结果按字符求差异,字符引用落在公共段里
+ * (写出的仍是同一字符)→ 换回原写法(remark 为它加的反斜杠一并去掉)。`decode`:字符引用的值(无效 → null)。调用方试解析确认不变。
+ */
+function keepCharRefs(
+  block: string,
+  base: number,
+  ranges: ReadonlyArray<readonly [number, number]>,
+  out: string,
+  decode: (ref: string) => string | null,
+): string {
+  const refs: Array<{ at: number; len: number; text: string }> = [];
+  let decoded = '';
+  let last = 0;
+  for (const m of block.matchAll(CHAR_REF)) {
+    const at = m.index;
+    if (!ranges.some(([f, t]) => base + at >= f && base + at + m[0].length <= t)) continue;
+    const value = decode(m[0]);
+    if (!value) continue;
+    decoded += block.slice(last, at);
+    refs.push({ at: decoded.length, len: value.length, text: m[0] });
+    decoded += value;
+    last = at + m[0].length;
+  }
+  if (refs.length === 0) return out;
+  decoded += block.slice(last);
+  const changes = documentChanges(decoded, out);
+  const edits: Array<readonly [number, number, string]> = [];
+  let c = 0;
+  let delta = 0;
+  for (const ref of refs) {
+    for (; c < changes.length && changes[c]!.to <= ref.at; c += 1) delta += changes[c]!.insert.length - (changes[c]!.to - changes[c]!.from);
+    if (c < changes.length && changes[c]!.from < ref.at + ref.len) continue; // 改动处
+    const q = ref.at + delta;
+    const escaped = c > 0 && changes[c - 1]!.to === ref.at && changes[c - 1]!.insert.endsWith('\\');
+    edits.push([escaped ? q - 1 : q, q + ref.len, ref.text]);
+  }
+  let kept = out;
+  for (let i = edits.length - 1; i >= 0; i -= 1) {
+    const [from, to, text] = edits[i]!;
+    kept = kept.slice(0, from) + text + kept.slice(to);
+  }
+  return kept;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 
 interface ProcessorLike {
   data(key: 'settings'): Record<string, unknown> | undefined;
@@ -1061,6 +1127,11 @@ function mdTablesIn(md: MdNode, out: MdNode[] = []): MdNode[] {
   return out;
 }
 type Serializer = (doc: PmNode) => string;
+
+/** 原文 `from` 处块前的缩进(只认纯空格;否则空串)。 */
+function leadBefore(source: string, from: number): string {
+  return /^ *$/.exec(source.slice(source.lastIndexOf('\n', from - 1) + 1, from))?.[0] ?? '';
+}
 
 function stripNewline(s: string): string {
   return s.endsWith('\n') ? s.slice(0, -1) : s;
@@ -1500,6 +1571,26 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     return free.length >= 2 ? { bullet: free[0], bulletOther: free[1] } : {};
   };
   const { source } = bound;
+  const refValues = new Map<string, string | null>();
+  const decodeRef = (ref: string): string | null => {
+    if (!refValues.has(ref)) {
+      const para = ((remark.parse(ref) as MdLeaf).children ?? [])[0] as MdLeaf | undefined;
+      const kids = (para?.type === 'paragraph' ? para.children ?? [] : []) as readonly MdLeaf[];
+      refValues.set(ref, kids.length === 1 && kids[0]!.type === 'text' ? (kids[0]!.value ?? null) : null);
+    }
+    return refValues.get(ref)!;
+  };
+  /** 改动块的写出结果:未改动文字里的字符引用照原写法(见 keepCharRefs);换回后读回与换回前不同 → 不换。 */
+  const withCharRefs = (out: string, cp: SourceBlock): string => {
+    const block = source.slice(cp.from, cp.to);
+    if (out === block || !block.includes('&')) return out;
+    const kept = keepCharRefs(block, cp.from, textRanges(cp.md as MdLeaf), out, decodeRef);
+    if (kept === out) return out;
+    const lead = leadBefore(source, cp.from);
+    const a = parseKids(lead + kept);
+    const b = parseKids(lead + out);
+    return a && b && a.length === b.length && a.every((kid, i) => sameBlock(kid, b[i]!)) ? kept : out;
+  };
   return {
     // 拆分 / 合并 / 新建的块整段走 remark:同样试解析,不同则依次退回保留行内代码换行、保守写法(与 one 的安全网同口径;
     // 如拆段后新段里跨行的行内代码,remark 默认把其中的换行换成空格,行内代码的内容就变了)
@@ -1518,7 +1609,7 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     fits: roundTrips,
     one:(node, cp) => {
       const out = anyMarkOrder(node.type.schema, () => writeBlock(node, cp));
-      if (out !== null) return out;
+      if (out !== null) return withCharRefs(out, cp);
       // 被改动的块怎么写都与编辑器里不等价(如表格行被拆断 / 并错、列表结构变了):由调用方写回原文(见 assemble)—— 编辑器里的
       // 这次改动没能落盘,报告出去(MilkdownEditor 据此保持未保存并提示,不把文档当作已保存)
       onLoss([node]);
@@ -1527,7 +1618,8 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     // 原文是不规整表格且被改动:不交给 remark(会按补齐后的样子换列写出),报告写不出(所在的段写不出,见 assemble)
     table: (node, cp) => {
       const out = anyMarkOrder(node.type.schema, () => writeBlock(node, cp));
-      if (out !== null || !isIrregularTable(cp.node)) return out;
+      if (out !== null) return withCharRefs(out, cp);
+      if (!isIrregularTable(cp.node)) return null;
       onLoss([node]);
       return false;
     },
@@ -1564,7 +1656,7 @@ function createSerializers(ctx: Ctx, bound: Bound, base: Serializer, onLoss: (no
     }
     // 写出的块接在原文块前的缩进(块可整体缩进 0–3 格)之后:带上它读回(`  - a\n  - b` 单独解析时第二项会成为子项;缩进 2 格的
     // 围栏代码,内容行少于 2 格就少了缩进;第一百六十四轮 A2 #1 / #3)
-    const lead = /^ *$/.exec(source.slice(source.lastIndexOf('\n', cp.from - 1) + 1, cp.from))?.[0] ?? '';
+    const lead = leadBefore(source, cp.from);
     const fitsAs = (out: string, n: PmNode): boolean => roundTrips(lead + out, n);
     // 从 0 列写出的块(remark)各非空行补上块前缩进:围栏代码内容行(CommonMark 4.5 去掉至多开栏缩进的空格)、列表项的续行
     //(内容列随项一起右移)照原样读回;只有空白的行同样补(代码里的空白行是内容)

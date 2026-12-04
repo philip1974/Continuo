@@ -46,6 +46,8 @@ const BLOCKS = [
   // 链接里部分文字加粗 / 斜体 / 删除线、链接紧贴前文(第九十四轮审计 A 组:上游先开加粗再开链接,链接被拆、`see**[` 写不出)
   'Alpha [**bold** tail](https://e.f) zed and see[*it* more ~~st~~](https://g.h) end.',
   'see[**bold** tail](https://e.f) zed *x [**b** c](https://e.f) d* y',
+  // 字符引用(第 280 轮 B 组:加标记整块重写时未改动的照原写法)
+  'Ref&nbsp;one &amp; two &lt;tag&gt; &#42; three&#x2003;four &copy; five.',
 ];
 const WORDS =['a', ' ', 'word', ' x ', 'Hi', '中文', ' end', '　', ' ', '\t'];
 const MARKS = ['strong', 'emphasis', 'strike_through', 'link'];
