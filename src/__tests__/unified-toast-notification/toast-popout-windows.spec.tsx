@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { NotificationsProvider } from '@/notifications/NotificationsProvider';
 import { ToastViewport } from '@/notifications/ToastViewport';
 import { notify } from '@/notifications/notify';
+import { resetAnnouncerForTests } from '@/lib/announce';
 import { trackPopoutDocuments } from '@/shell/dock/popout-documents';
 import { t } from '@/i18n';
 import { makeChildDocument, type ChildDocument } from '../_helpers/child-document';
@@ -64,8 +65,8 @@ afterEach(() => {
   tracker = null;
   child.dispose();
   vi.restoreAllMocks();
+  resetAnnouncerForTests();
   vi.useRealTimers();
-  for (const el of document.querySelectorAll('[data-live-announcer]')) el.remove();
 });
 
 function renderApp() {

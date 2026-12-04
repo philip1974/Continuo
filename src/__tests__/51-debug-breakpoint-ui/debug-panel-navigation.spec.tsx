@@ -33,7 +33,7 @@ vi.mock('@/notifications/notify', () => ({ notify: { error: h.notifyError } }));
 
 import { DebugPanel } from '../../panels/Debug/DebugPanel';
 import { RUNNING_ANNOUNCE_DELAY_MS, startDebugStatusAnnouncer } from '../../panels/Debug/debug-status-announcer';
-import { prepareAnnouncer } from '../../lib/announce';
+import { prepareAnnouncer, resetAnnouncerForTests } from '../../lib/announce';
 import { resetDebugStoreForTest, useDebugStore } from '../../stores/debug.store';
 import { setLocale } from '../../i18n';
 import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
@@ -369,8 +369,9 @@ describe('停点 / 恢复运行播报', () => {
   });
   afterEach(() => {
     stopAnnouncer();
+    // 连同排定中的改投检查一并取消(只移除区域时,本用例刚播的会在 50ms 后改投进下一个用例)
+    resetAnnouncerForTests();
     vi.useRealTimers();
-    for (const el of document.querySelectorAll('[data-live-announcer]')) el.remove();
   });
   /** 主窗全局 polite 播报区里现存的播报(按顺序)。 */
   const spoken = () =>

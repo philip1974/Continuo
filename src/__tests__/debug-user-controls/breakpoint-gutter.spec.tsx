@@ -13,7 +13,7 @@ import { debugDecorationsExtension } from '../../panels/Editor/decorations/debug
 import { startDebugDecorationSync } from '../../panels/Editor/decorations/debug-decoration-sync';
 import { breakpointGutterToggle, toggleBreakpointInView } from '../../panels/Editor/decorations/breakpoint-gutter-toggle';
 import { setLocale } from '../../i18n';
-import { prepareAnnouncer } from '../../lib/announce';
+import { prepareAnnouncer, resetAnnouncerForTests } from '../../lib/announce';
 
 const views: EditorView[] = [];
 let stopSync: (() => void) | null = null;
@@ -26,6 +26,8 @@ afterEach(() => {
   stopSync?.();
   stopSync = null;
   for (const view of views.splice(0)) view.destroy();
+  // 连同排定中的改投检查一并取消(只清 body 时,本用例刚播的会在 50ms 后改投进下一个用例)
+  resetAnnouncerForTests();
   document.body.replaceChildren();
   resetDebugStoreForTest();
   useEditorStore.setState({ tabs: [], activeTabId: null, viewRefs: new Map() });

@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { restoreUnsavedCopies, snapshotUnsavedCopies } from '../../panels/Explorer/copy-unsaved';
+import { registerEditorWriteBack } from '../../panels/Editor/editor-writeback-registry';
 
 function reset(): void {
   useEditorStore.setState({
@@ -25,10 +26,10 @@ describe('snapshotUnsavedCopies', () => {
     st().openTab(createTab('/w/a.ts', 'disk\n', undefined, 'utf16le'));
     st().updateContent('/w/a.ts', 'disk // UNSAVED\n');
     st().openTab(createTab('/w/b.ts', 'b\n'));
-    expect(snapshotUnsavedCopies(st().tabs, '/w/a.ts', '/w/a copy.ts')).toEqual([
+    expect(snapshotUnsavedCopies('/w/a.ts', '/w/a copy.ts')).toEqual([
       { path: '/w/a copy.ts', content: 'disk // UNSAVED\n', encoding: 'utf16le', encodingPinned: false },
     ]);
-    expect(snapshotUnsavedCopies(st().tabs, '/w/b.ts', '/w/b copy.ts')).toEqual([]);
+    expect(snapshotUnsavedCopies('/w/b.ts', '/w/b copy.ts')).toEqual([]);
   });
 
   it('复制文件夹 → 其下每个脏 tab 按相对路径对到副本里;同名前缀的兄弟不算', () => {
@@ -38,18 +39,36 @@ describe('snapshotUnsavedCopies', () => {
     st().updateContent('/w/d/s/y.ts', 'y2');
     st().openTab(createTab('/w/dd.ts', 'z'));
     st().updateContent('/w/dd.ts', 'z2');
-    const out = snapshotUnsavedCopies(st().tabs, '/w/d', '/w/d copy');
+    const out = snapshotUnsavedCopies('/w/d', '/w/d copy');
     expect(out.map((c) => [c.path, c.content])).toEqual([
       ['/w/d copy/x.ts', 'x2'],
       ['/w/d copy/s/y.ts', 'y2'],
     ]);
   });
 
+  it('取快照前先回写源及其下 tab 编辑器未上抛的输入(Markdown 防抖中刚输入、tab 尚未变脏);无关 tab 不回写', () => {
+    st().openTab(createTab('/w/m.md', 'disk\n'));
+    st().openTab(createTab('/w/other.md', 'o'));
+    const other = vi.fn();
+    const offs = [
+      registerEditorWriteBack('/w/m.md', () => st().updateContent('/w/m.md', 'disk\nXYZ\n')),
+      registerEditorWriteBack('/w/other.md', other),
+    ];
+    try {
+      expect(snapshotUnsavedCopies('/w/m.md', '/w/m copy.md')).toEqual([
+        { path: '/w/m copy.md', content: 'disk\nXYZ\n', encoding: 'utf8', encodingPinned: false },
+      ]);
+      expect(other).not.toHaveBeenCalled();
+    } finally {
+      for (const off of offs) off();
+    }
+  });
+
   it('源选定过编码 / 有待写编码 → 一并记下', () => {
     st().openTab(createTab('/w/g.txt', 'g'));
     st().setEncoding('/w/g.txt', 'gbk');
     st().setPendingEncoding('/w/g.txt', 'utf8bom');
-    expect(snapshotUnsavedCopies(st().tabs, '/w/g.txt', '/w/g copy.txt')).toEqual([
+    expect(snapshotUnsavedCopies('/w/g.txt', '/w/g copy.txt')).toEqual([
       { path: '/w/g copy.txt', content: 'g', encoding: 'gbk', encodingPinned: true, pendingEncoding: 'utf8bom' },
     ]);
   });
@@ -59,7 +78,7 @@ describe('restoreUnsavedCopies', () => {
   it('副本建成脏 tab(后台加入,不抢活动 tab),源仍脏', async () => {
     st().openTab(createTab('/w/a.ts', 'disk\n'));
     st().updateContent('/w/a.ts', 'disk // UNSAVED\n');
-    const copies = snapshotUnsavedCopies(st().tabs, '/w/a.ts', '/w/a copy.ts');
+    const copies = snapshotUnsavedCopies('/w/a.ts', '/w/a copy.ts');
     const readFile = vi.fn(async () => ({ ok: true as const, data: 'disk\n' }));
     await restoreUnsavedCopies(copies, { readFile });
     expect(readFile).toHaveBeenCalledWith('/w/a copy.ts', undefined);
@@ -73,7 +92,7 @@ describe('restoreUnsavedCopies', () => {
     st().setEncoding('/w/g.txt', 'gbk');
     st().updateContent('/w/g.txt', 'g2');
     st().setPendingEncoding('/w/g.txt', 'utf8bom');
-    const copies = snapshotUnsavedCopies(st().tabs, '/w/g.txt', '/w/g copy.txt');
+    const copies = snapshotUnsavedCopies('/w/g.txt', '/w/g copy.txt');
     const readFile = vi.fn(async () => ({ ok: true as const, data: 'g', encoding: 'gbk' as const }));
     await restoreUnsavedCopies(copies, { readFile });
     expect(readFile).toHaveBeenCalledWith('/w/g copy.txt', { encoding: 'gbk' });

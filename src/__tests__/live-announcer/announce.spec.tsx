@@ -11,13 +11,14 @@ import {
   ANNOUNCE_REHOME_CHECK_MS,
   announce,
   prepareAnnouncer,
+  resetAnnouncerForTests,
 } from '@/lib/announce';
 import { Modal } from '@/design';
 
 afterEach(() => {
   cleanup();
+  resetAnnouncerForTests();
   vi.useRealTimers();
-  for (const el of document.querySelectorAll('[data-live-announcer]')) el.remove();
 });
 
 const regionsIn = (root: ParentNode, politeness: 'polite' | 'assertive') =>
@@ -103,6 +104,17 @@ describe('全局读屏播报 announce()', () => {
     prepareAnnouncer(document);
     announce('popout only', { doc: child });
     expect(spokenIn(child, 'polite')).toEqual(['popout only']);
+    expect(spokenIn(document, 'polite')).toEqual([]);
+  });
+
+  it('A5a 测试清理 resetAnnouncerForTests:连同排定中的改投检查一并取消,刚播的不会改投进之后新建的区域', () => {
+    vi.useFakeTimers();
+    prepareAnnouncer(document);
+    announce('previous test');
+    resetAnnouncerForTests();
+    vi.advanceTimersByTime(ANNOUNCE_REHOME_CHECK_MS + ANNOUNCE_PRIME_MS);
+    prepareAnnouncer(document);
+    vi.advanceTimersByTime(ANNOUNCE_PRIME_MS);
     expect(spokenIn(document, 'polite')).toEqual([]);
   });
 

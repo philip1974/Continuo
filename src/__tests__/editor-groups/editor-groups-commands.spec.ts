@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // BDD:拆分 / 聚焦编辑器组命令与 dock ↔ 编辑器组同步(对齐 VSCode)。见同目录 README。
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import type { DockviewApi } from 'dockview-react';
+import type { DockviewApi, IDockviewPanel } from 'dockview-react';
+import { isPanelClosing, wrapPanelClose } from '../../shell/dock/wrap-panel-close';
 import { createTab, editorGroupIdsOf, groupTabsOf, useEditorStore } from '../../stores/editor.store';
 import { setDockApi } from '../../shell/dock/dock-api-ref';
 import { editorCommandSpecs } from '../../panels/Editor/editor-commands';
@@ -387,6 +388,51 @@ describe('dock ↔ 编辑器组同步', () => {
     reconcileEditorGroupsWithDock(asApi(boot));
     expect(boot.addPanel).not.toHaveBeenCalled();
     expect(editorGroupIdsOf(useEditorStore.getState())).toEqual(['editor:2']);
+  });
+
+  it('快照恢复时组面板仍在关闭动画中(切走收掉面板,EXIT 动画内又切回)→ 撤销关闭、复用该面板,动画结束后组仍在', async () => {
+    vi.useFakeTimers();
+    try {
+      useEditorStore.getState().openTab(createTab(A, 'a'));
+      useEditorStore.getState().openTab(createTab(B, 'b'));
+      useEditorStore.getState().restoreGroups(
+        [
+          { id: 'editor', tabIds: [A], activeTabId: A },
+          { id: 'editor:2', tabIds: [B], activeTabId: B },
+        ],
+        'editor:2',
+      );
+      const dock = fakeDock(['editor', 'editor:2']);
+      for (const p of dock.panels) {
+        (p.group as unknown as { element: HTMLElement }).element = document.createElement('div');
+        wrapPanelClose(p as unknown as IDockviewPanel);
+      }
+      const sub = trackEditorGroups(asApi(dock));
+      // 切走:editor:2 变空被移除 → 其面板进入关闭动画
+      useEditorStore.getState().closeTab(B, 'editor:2');
+      expect(editorGroupIdsOf(useEditorStore.getState())).toEqual(['editor']);
+      expect(isPanelClosing('editor:2')).toBe(true);
+      // 动画内切回:快照恢复出 editor:2
+      useEditorStore.getState().openTab(createTab(B, 'b'));
+      useEditorStore.getState().restoreGroups(
+        [
+          { id: 'editor', tabIds: [A], activeTabId: A },
+          { id: 'editor:2', tabIds: [B], activeTabId: B },
+        ],
+        'editor:2',
+      );
+      reconcileEditorGroupsWithDock(asApi(dock), { createMissingPanels: true });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(isPanelClosing('editor:2')).toBe(false);
+      expect(dock.getPanel('editor:2')).toBeDefined();
+      expect(dock.addPanel).not.toHaveBeenCalled();
+      const s = useEditorStore.getState();
+      expect(editorGroupIdsOf(s)).toEqual(['editor', 'editor:2']);
+      expect(groupTabsOf(s, 'editor:2').map((t) => t.id)).toEqual([B]);
+      sub.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('补建活动组面板:主窗已有别的编辑器组面板 → 拆分在空间顺序最后一个的右侧,不叠成同一 dock 组的标签', () => {

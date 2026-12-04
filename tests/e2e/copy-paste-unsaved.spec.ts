@@ -6,6 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { expandTreeItem } from './helpers/explorer';
+import { EDITOR_MODE_EDIT, editorModeButton, openWorkspaceFile } from './helpers/editor';
 
 const COPY_KEY = process.platform === 'darwin' ? 'Alt' : 'Control';
 const DISK = 'export const a = 1;\n';
@@ -84,6 +85,35 @@ test('afterDelay:复制文件夹产生的后台脏副本到点后落盘、不再
     timeout: 12_000,
   });
   await expect(tabOf(w, copy)).not.toHaveAttribute('data-dirty', 'true', { timeout: 5_000 });
+});
+
+test('Markdown 编辑模式输入后立即 ⌘C ⌘V → 副本含刚输入的内容且为脏(复制前先回写防抖中的输入)', async ({
+  window: w,
+  workspaceRoot,
+}) => {
+  const readme = path.join(workspaceRoot, 'README.md');
+  const copy = path.join(workspaceRoot, 'README copy.md');
+  await waitForTestHooks(w);
+  // 不让自动保存先把输入写盘
+  await w.evaluate(() => globalThis.__continuoTest!.setSettingValue('autoSave.delayMs', 10000));
+  await openWorkspaceFile(w, ['README.md']);
+  await editorModeButton(w, EDITOR_MODE_EDIT).click();
+  const heading = w.locator('main .milkdown h1');
+  await expect(heading).toContainText('Test Workspace', { timeout: 10_000 });
+  await heading.click();
+  await w.keyboard.press('End');
+  await w.keyboard.type('XYZ');
+  // 立即复制粘贴(Milkdown 上抛防抖 ≥200ms 尚未到)
+  await rowOf(w, readme).click();
+  await w.keyboard.press('ControlOrMeta+c');
+  await w.keyboard.press('ControlOrMeta+v');
+  await expect(tabOf(w, copy)).toHaveAttribute('data-dirty', 'true', { timeout: 10_000 });
+  expect(await readFile(copy, 'utf8')).toBe('# Test Workspace\n');
+  await tabOf(w, copy).click();
+  // 副本 tab 的编辑区(编辑 / 源码模式均可)显示刚输入的内容
+  await expect(w.locator('main').getByText(/Test WorkspaceXYZ/).filter({ visible: true }).first()).toBeVisible({
+    timeout: 10_000,
+  });
 });
 
 /** 按住复制键,真实鼠标从 from 拖到 to(中途多次移动,保证 dragover 足够密)再松开。同 explorer-drag-copy.spec.ts。 */

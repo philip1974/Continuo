@@ -7,14 +7,14 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { NotificationsProvider, REPEAT_ANNOUNCE_THROTTLE_MS } from '@/notifications/NotificationsProvider';
 import { ToastViewport } from '@/notifications/ToastViewport';
 import { notify } from '@/notifications/notify';
-import { ANNOUNCE_PRIME_MS } from '@/lib/announce';
+import { ANNOUNCE_PRIME_MS, resetAnnouncerForTests } from '@/lib/announce';
 import { Modal } from '@/design';
 import { t } from '@/i18n';
 
 afterEach(() => {
   cleanup();
+  resetAnnouncerForTests();
   vi.useRealTimers();
-  for (const el of document.querySelectorAll('[data-live-announcer]')) el.remove();
 });
 
 function renderApp(extra: ReactNode = null) {

@@ -34,7 +34,28 @@ interface AnnouncerPair {
 }
 
 // 按宿主节点(文档 body 或顶层模态内容)各一对。
-const pairs = new WeakMap<HTMLElement, AnnouncerPair>();
+let pairs = new WeakMap<HTMLElement, AnnouncerPair>();
+// 排定中的计时器(等待期 / 改投检查 / 节点清除),供 resetAnnouncerForTests 一并取消。
+const timers = new Set<ReturnType<typeof setTimeout>>();
+
+function later(fn: () => void, ms: number): void {
+  const id = setTimeout(() => {
+    timers.delete(id);
+    fn();
+  }, ms);
+  timers.add(id);
+}
+
+/**
+ * 测试清理用:取消全部排定中的计时器、忘掉已建的区域并移除文档里的播报区。只移除区域不取消计时器时,上一个用例刚插入的播报会在
+ * 改投检查(ANNOUNCE_REHOME_CHECK_MS)里被当成「随宿主离开文档」改投进下一个用例的区域。须在切回真实计时器之前调用。
+ */
+export function resetAnnouncerForTests(doc: Document = globalThis.document): void {
+  for (const id of timers) clearTimeout(id);
+  timers.clear();
+  pairs = new WeakMap();
+  for (const el of doc.querySelectorAll('[data-live-announcer]')) el.remove();
+}
 
 function createPair(host: HTMLElement, primed: boolean): AnnouncerPair {
   const doc = host.ownerDocument;
@@ -60,7 +81,7 @@ function createPair(host: HTMLElement, primed: boolean): AnnouncerPair {
   host.appendChild(root);
   pairs.set(host, pair);
   if (!primed) {
-    setTimeout(() => {
+    later(() => {
       const queued = pair.pending ?? [];
       pair.pending = null;
       for (const item of queued) {
@@ -89,11 +110,11 @@ function insert(pair: AnnouncerPair, text: string, politeness: AnnouncePolitenes
   // 短暂延后检查,已脱离文档则改投当前宿主(只改投一次)。
   if (!pair.rehomed) {
     const doc = region.ownerDocument;
-    setTimeout(() => {
+    later(() => {
       if (!node.isConnected && !pair.root.isConnected) rehome(doc, text, politeness);
     }, ANNOUNCE_REHOME_CHECK_MS);
   }
-  setTimeout(() => node.remove(), ANNOUNCE_CLEAR_MS);
+  later(() => node.remove(), ANNOUNCE_CLEAR_MS);
 }
 
 function rehome(doc: Document, text: string, politeness: AnnouncePoliteness): void {

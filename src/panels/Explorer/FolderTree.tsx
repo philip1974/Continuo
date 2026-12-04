@@ -1028,7 +1028,7 @@ export function FolderTree({ root }: { root: string }) {
           onCopied: (src, dest) => {
             copied.push({ path: dest, redo: paste ? { type: 'copy', src, paste } : { type: 'copy', src } });
             copiedPairs.push({ from: src, to: dest });
-            unsavedCopies.push(...snapshotUnsavedCopies(useEditorStore.getState().tabs, src, dest));
+            unsavedCopies.push(...snapshotUnsavedCopies(src, dest));
           },
           root,
           onItemFailed: (src, code, message) => {

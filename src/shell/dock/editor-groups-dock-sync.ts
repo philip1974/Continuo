@@ -19,7 +19,7 @@ import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { getDockApi, runWhenDockLayoutReady, subscribeDockApi } from './dock-api-ref';
 import { mainEditorGroupOrder } from './editor-group-order';
 import { mainWindowAddPosition } from './group-mru';
-import { addPanelKeepingActive } from './wrap-panel-close';
+import { addPanelKeepingActive, cancelPendingPanelClose, isPanelClosing } from './wrap-panel-close';
 import { tWithFallback } from '@/i18n/translate';
 
 const EDITOR_PANEL_TYPE = 'editor';
@@ -132,6 +132,12 @@ export function reconcileEditorGroupsWithDock(api: DockviewApi, opts?: { readonl
   const panelIds = api.panels.filter(isEditorGroupPanel).map((p) => p.id);
   const groupIds = new Set(groups.map((g) => g.id));
   const orphanPanels = panelIds.filter((id) => !groupIds.has(id));
+  if (opts?.createMissingPanels === true) {
+    // 切走时组变空、面板进入关闭动画,动画结束前又切回:撤销关闭、复用该面板(否则动画结束移除面板时 removeGroup 把组并走)
+    for (const g of groups) {
+      if (g.tabIds.length > 0 && panelIds.includes(g.id) && isPanelClosing(g.id)) cancelPendingPanelClose(g.id);
+    }
+  }
   if (s.tabs.length > 0 && (groups.length > 1 || orphanPanels.length > 0 || !panelIds.includes(groups[0]!.id))) {
     const rename = new Map<string, string>();
     const missing = new Set<string>();

@@ -5,8 +5,9 @@
 
 import type { FsApi } from '@/lib/fs/api';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
-import { createTab, rewriteMovedPath, useEditorStore, withEncoding, type EditorTab } from '@/stores/editor.store';
+import { createTab, rewriteMovedPath, useEditorStore, withEncoding } from '@/stores/editor.store';
 import { findEditorFileTabByPath } from '@/panels/Editor/editor-tab-lookup';
+import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry';
 import { readEncodingOf, readOptionsForTab, tabEncodingOf } from '@/panels/Editor/editor-encoding';
 
 export interface UnsavedCopy {
@@ -18,10 +19,17 @@ export interface UnsavedCopy {
   readonly pendingEncoding?: TextEncodingId;
 }
 
-/** src 复制到 dest 后:src 本身或其下有未保存修改的 tab → 副本路径 + 内容快照 + 编码(VSCode getEncoding / createSnapshot)。 */
-export function snapshotUnsavedCopies(tabs: readonly EditorTab[], src: string, dest: string): UnsavedCopy[] {
+/**
+ * src 复制到 dest 后:src 本身或其下有未保存修改的 tab → 副本路径 + 内容快照 + 编码(VSCode getEncoding / createSnapshot)。
+ * 取快照前先回写这些 tab 编辑器里尚未上抛的输入(Milkdown 防抖;与移动 renamePath → changeTabsWithWriteBack 同一回写),
+ * 否则刚输入的内容(甚至「刚变脏」本身)不在 store 里,副本会缺。
+ */
+export function snapshotUnsavedCopies(src: string, dest: string): UnsavedCopy[] {
+  flushEditorWriteBacks(
+    useEditorStore.getState().tabs.filter((t) => rewriteMovedPath(t.filePath, src, dest) !== null).map((t) => t.id),
+  );
   const out: UnsavedCopy[] = [];
-  for (const t of tabs) {
+  for (const t of useEditorStore.getState().tabs) {
     if (!t.dirty) continue;
     const path = rewriteMovedPath(t.filePath, src, dest);
     if (path === null) continue;

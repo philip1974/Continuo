@@ -15,6 +15,9 @@
 - A4 `doc` 选项指定写进哪个文档(默认主窗);每次播报只写一个文档,读屏不重复。选哪个窗口由调用方决定
   (`getAnnouncingDocument()`:有焦点的 popout 子窗,否则主窗)。
 - A5 区域被移出文档后再播报会重建。
+- A5a 测试清理用 `resetAnnouncerForTests()`:取消全部排定中的计时器(等待期 / 改投检查 / 节点清除)、忘掉已建区域并移除文档里的
+  播报区;须在切回真实计时器之前调用。只移除区域时,上一个用例刚播的会在改投检查(`ANNOUNCE_REHOME_CHECK_MS`)里被当成
+  「随宿主离开文档」改投进下一个用例的区域(第 231 轮:调试播报 spec 高负载下偶发多出上一用例的「Paused on …」)。
 - A7 `useAnnounceText(text, { politeness, docRef, trigger })`(`src/lib/use-announce-text.ts`):条件渲染的提示文字(空态、操作结果、
   错误行、冲突警告等)与内容同一次提交出现时,自身作 live region(`role=status` / `aria-live`)多数读屏不播(live region 须先于
   内容存在)→ 可见提示只静态显示,经本播报区播一次。文本变成新的非空值时播;`null` / 空串不播;同一文本不重播;`trigger`

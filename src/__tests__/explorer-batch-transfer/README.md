@@ -111,6 +111,9 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
     - 刻意差异:VSCode 复制文件夹时子文件只建后台模型、不打开编辑器;Continuo 没有无编辑器的文本模型,为不丢修改,这些副本以后台 tab
       出现在活动组(不激活)。副本路径上已有**脏** tab(副本名不重名,只可能是已删除未保存的 tab)→ 保留它、不覆盖;已有干净 tab → 按磁盘重载后换成快照。
       读不了副本(过大 / 二进制等)→ 跳过,副本保持磁盘内容。
+    - 取快照前先回写源本身及其下 tab 编辑器里尚未上抛的输入(`flushEditorWriteBacks`,与移动 `renamePath` →
+      `changeTabsWithWriteBack` 同一回写):Markdown 编辑模式输入后立即复制(Milkdown 上抛防抖 ≥200ms 未到、tab 尚未变脏)
+      副本也含刚输入的内容且为脏(第 231 轮;e2e `copy-paste-unsaved.spec.ts`)。
     - 撤销复制(移到废纸篓)与撤销新建同一流程:副本有未保存修改时先确认(`countUnsavedUnder`)。
 
 ### 替换同名文件夹后的树刷新(`batch-transfer.spec.ts`、`paste-select-open.spec.tsx`;e2e `tests/e2e/explorer-move-conflict.spec.ts`)
