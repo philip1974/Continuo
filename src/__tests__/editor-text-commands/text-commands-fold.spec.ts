@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // BDD: editor-text-commands 第 5 条 —— 折叠(editor.fold)折叠包住光标的最内层可折叠区域(VSCode 同),不只在区域首行有效;
 // 已折叠的跳过取外一层;多光标各自处理;光标不藏进折叠内容。展开(editor.unfold)光标在折叠占位所在行即展开。
+// 有选区时折叠 / 展开都按选区起始行(VSCode getSelectedLines = startLineNumber)。
 // 全部折叠(editor.foldAll)折叠所有层级、全部展开去掉所有层级(第 5 条)。见同目录 README。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, renderHook } from '@testing-library/react';
@@ -137,12 +138,61 @@ describe('折叠:包住光标的最内层区域', () => {
     expect(folds(v)).toEqual([]);
   });
 
+  it('从上往下的选区按起始行折叠(VSCode getSelectedLines 取 startLineNumber):起点在 if 块、终点在 function b → 只折叠 if', async () => {
+    const v = mount([[at(3, 6), at(8, 2)]]);
+    await fold();
+    expect(folds(v)).toEqual([[2, 4]]);
+  });
+
+  it('从下往上的选区同样按起始行(上端)折叠', async () => {
+    const v = mount([[at(8, 2), at(3, 6)]]);
+    await fold();
+    expect(folds(v)).toEqual([[2, 4]]);
+  });
+
   it('按键(Windows / Linux Ctrl+Shift+[)经注册表同样生效', () => {
     renderHook(() => useCommandHotkeys(coApp.commands));
     const v = mount([at(8, 2)]);
     v.contentDOM.dispatchEvent(
       new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', keyCode: 219, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }),
     );
+    expect(folds(v)).toEqual([[7, 9]]);
+  });
+});
+
+describe('展开:按选区起始行(VSCode UnfoldAction = setCollapseStateLevelsDown(model, false, 1, 起始行))', () => {
+  const unfoldKey = (v: EditorView) =>
+    v.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', keyCode: 221, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }),
+    );
+
+  it('从上往下的选区:起始行是已折叠 function b 的首行、终点在其后 → 展开 function b', async () => {
+    const v = mount([at(8, 2)]);
+    await fold();
+    expect(folds(v)).toEqual([[7, 9]]);
+    v.dispatch({ selection: EditorSelection.range(at(7, 3), at(10, 3)) });
+    await unfold();
+    expect(folds(v)).toEqual([]);
+  });
+
+  it('起始行所在的最内层区域没折叠(function a 的 bar() 行)→ 不展开终点所在行的 function b', async () => {
+    const v = mount([at(8, 2)]);
+    await fold();
+    v.dispatch({ selection: EditorSelection.range(at(5, 2), at(7, 3)) });
+    await unfold();
+    expect(folds(v)).toEqual([[7, 9]]);
+  });
+
+  it('从下往上的选区按上端所在行展开;按键(Ctrl+Shift+])同样按起始行', async () => {
+    renderHook(() => useCommandHotkeys(coApp.commands));
+    const v = mount([at(8, 2)]);
+    await fold();
+    v.dispatch({ selection: EditorSelection.range(at(10, 3), at(7, 3)) });
+    unfoldKey(v);
+    expect(folds(v)).toEqual([]);
+    await fold();
+    v.dispatch({ selection: EditorSelection.range(at(5, 2), at(7, 3)) });
+    unfoldKey(v);
     expect(folds(v)).toEqual([[7, 9]]);
   });
 });

@@ -60,6 +60,8 @@
   --md-editor-selection: rgba(103, 80, 164, 0.16);
   /* 编辑器未获焦时的选区底(VSCode editor.inactiveSelectionBackground light = selectionBackground 透明度 × 0.5)。 */
   --md-editor-selection-inactive: rgba(103, 80, 164, 0.08);
+  /* 已折叠区域首行底(VSCode editor.foldBackground = selectionBackground 透明度 × 0.3;codemirror-fold-controls) */
+  --md-editor-fold-background: rgba(103, 80, 164, 0.048);
 
   /* 次要弱化文字(MD3 无对应槽)。大量用作 10–12px 正文,须对 surface / container / container-high
    * ≥ 4.5:1(5.91 / 5.21 / 4.94);亮色 --md-outline(#79747e)在 container-low 上只有 4.14,故另取。 */
@@ -170,6 +172,8 @@
   --md-editor-selection: rgba(37, 99, 235, 0.35);
   /* 未获焦选区:VSCode editor.inactiveSelectionBackground dark = selectionBackground 透明度 × 0.5 */
   --md-editor-selection-inactive: rgba(37, 99, 235, 0.175);
+  /* 已折叠区域首行底(VSCode editor.foldBackground = selectionBackground 透明度 × 0.3) */
+  --md-editor-fold-background: rgba(37, 99, 235, 0.105);
 
   /* 次要弱化文字(MD3 无对应槽,取 --md-outline 同值):对 surface / panel / hover 5.85 / 5.19 / 4.52。
    * 原 #6c6f7e 在 panel 上仅 3.30、hover 上 2.87。 */
@@ -266,6 +270,8 @@
   --md-editor-selection: rgba(243, 133, 24, 0.15);
   /* 未获焦选区:VSCode editor.inactiveSelectionBackground hcDark = selectionBackground 透明度 × 0.7(边框照旧) */
   --md-editor-selection-inactive: rgba(243, 133, 24, 0.105);
+  /* 已折叠区域首行底:VSCode editor.foldBackground hcDark = null(不画) */
+  --md-editor-fold-background: transparent;
 
   --md-fg-dim: #c8c8c8;
   --md-rating: #ffd370;
@@ -342,6 +348,8 @@
   --md-editor-selection: rgba(0, 107, 189, 0.15);
   /* 未获焦选区:VSCode editor.inactiveSelectionBackground hcLight = selectionBackground 透明度 × 0.5(边框照旧) */
   --md-editor-selection-inactive: rgba(0, 107, 189, 0.075);
+  /* 已折叠区域首行底:VSCode editor.foldBackground hcLight = null(不画) */
+  --md-editor-fold-background: transparent;
 
   --md-fg-dim: #454545;
   --md-rating: #634000;

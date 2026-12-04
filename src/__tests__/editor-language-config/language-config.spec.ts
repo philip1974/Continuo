@@ -206,6 +206,16 @@ describe('折叠:#region 标记(与语法树折叠共存)与无语法树折叠�
     expect(foldMap(await stateFor('a.rb', '# region\nx\n# endregion\n'))).toEqual({});
   });
 
+  it('缩进语法 Sass(.sass)按缩进折叠:`.a` 折到最后一行更深的行,不把下一条规则的 `.c` 并进折叠行(VSCode 无内置 Sass,按缩进)', async () => {
+    const doc = '.a\n  color: red\n  .b\n    margin: 0\n.c\n  color: blue\n';
+    // 非 offSide:文件末尾空行算进最后一块(同纯文本)
+    expect(foldMap(await stateFor('a.sass', doc))).toEqual({ 1: 4, 3: 4, 5: 7 });
+  });
+
+  it('SCSS 仍按语法树折叠(花括号块,不按缩进)', async () => {
+    expect(foldMap(await stateFor('a.scss', '.a {\n  color: red;\n}\n  .x\n'))).toEqual({ 1: 3 });
+  });
+
   it('纯文本按缩进折叠', async () => {
     expect(foldMap(await stateFor('README', 'a\n  b\nc\n'))).toEqual({ 1: 2 });
   });

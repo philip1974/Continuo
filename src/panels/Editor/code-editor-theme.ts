@@ -17,7 +17,7 @@ import { codeMirrorFind } from './codemirror-find';
 import { replaceBasicSetupSelectionMatch } from './codemirror-selection-match';
 import { replaceBasicSetupOccurrenceKeys } from './codemirror-occurrence-commands';
 import { replaceBasicSetupWordKeys } from './codemirror-word-operations';
-import { foldClosedGutterClass } from './codemirror-fold-controls';
+import { foldedLineClasses } from './codemirror-fold-controls';
 import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window-background';
 
 /** 选区底:theme.css 的 --md-editor-selection(两主题各取值,保证注释 / 关键字等语法色叠选区后的对比度,见该 token 注释)。 */
@@ -89,6 +89,10 @@ function chromeTheme(dark: boolean): Extension {
         opacity: '1',
       },
       '@media (prefers-reduced-motion: reduce)': { '.cm-foldGutter .cm-gutterElement > span': { transition: 'none' } },
+      // 已折叠区域首行整行底(VSCode editor.foldingHighlight 默认开,editor.foldBackground;HC 为 null → token 透明)。
+      // background-color(当前行 / 查找范围的覆盖层渐变叠在上面)。优先级 0,2,0:排在上方 `.cm-activeLine { transparent }`
+      // 之后故不被它刷掉,又低于冲突块 / 差异行 / 执行行等基底类(≥ 0,3,0),同一行上那些底色照旧(codemirror-fold-controls 加类)
+      '.cm-foldedLine': { backgroundColor: 'var(--md-editor-fold-background)' },
       '.cm-foldPlaceholder': {
         backgroundColor: 'var(--md-surface-container-high)',
         border: 'none',
@@ -332,7 +336,7 @@ const activeLineSelectionGate: Extension = EditorView.editorAttributes.of((view)
   view.state.selection.ranges.some((r) => !r.empty) ? { class: 'cm-selectionNotEmpty' } : null,
 );
 
-const SHARED: Extension = [HIGHLIGHT, activeLineSelectionGate, foldClosedGutterClass];
+const SHARED: Extension = [HIGHLIGHT, activeLineSelectionGate, foldedLineClasses];
 const DARK: Extension = [chromeTheme(true), SHARED];
 const LIGHT: Extension = [chromeTheme(false), SHARED];
 

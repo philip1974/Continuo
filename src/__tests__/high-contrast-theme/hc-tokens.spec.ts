@@ -159,6 +159,15 @@ describe('高对比度色板:UI 边界 ≥ 3:1', () => {
       expect(tok(p, 'contrast-active-border'), sel).toBe('transparent');
     }
   });
+
+  it('已折叠首行底色 editor-fold-background:HC 两套为透明(VSCode editor.foldBackground hcDark / hcLight = null),亮 / 暗为选区色 30% 透明度', () => {
+    for (const sel of ['.hc-black', '.hc-light'] as const) expect(tok(palette(sel), 'editor-fold-background'), sel).toBe('transparent');
+    for (const sel of [':root', '.dark'] as const) {
+      const p = palette(sel);
+      const alpha = (v: string) => Number(/rgba\([^)]*,\s*([\d.]+)\)/.exec(v)?.[1]);
+      expect(alpha(tok(p, 'editor-fold-background')), sel).toBeCloseTo(alpha(tok(p, 'editor-selection')) * 0.3, 4);
+    }
+  });
 });
 
 describe('默认两主题:输入框 / 分段控件外框 ≥ 3:1', () => {

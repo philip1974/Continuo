@@ -485,14 +485,15 @@ export function enclosingFoldRange(state: EditorState, pos: number): { from: num
 }
 
 /**
- * 折叠(VSCode editor.fold):每个光标各折叠包住它的最内层区域(CodeMirror 的 foldCode 只认从光标所在行开始的区域,且只折一个)。
+ * 折叠(VSCode editor.fold):每个选区各折叠包住其起始行(上端,VSCode getSelectedLines 取 startLineNumber)的最内层区域
+ *(CodeMirror 的 foldCode 按 head、只认从该行开始的区域,且只折一个;从上往下的选区会折到终点处)。
  * 选区端点落在被折叠的内容里 → 移到折叠起点(首行行尾),不藏在占位符后面(foldSelectionGuard)。
  */
 export const foldEnclosing: Command = (view) => {
   const { state } = view;
   const ranges: { from: number; to: number }[] = [];
-  for (const { head } of state.selection.ranges) {
-    const range = enclosingFoldRange(state, head);
+  for (const { from } of state.selection.ranges) {
+    const range = enclosingFoldRange(state, from);
     if (range && !ranges.some((r) => r.from === range.from && r.to === range.to)) ranges.push(range);
   }
   if (ranges.length === 0) return false;
@@ -505,6 +506,34 @@ export const foldEnclosing: Command = (view) => {
   );
   if (!state.field(foldState, false)) effects.push(StateEffect.appendConfig.of(codeFolding()));
   view.dispatch({ effects });
+  return true;
+};
+
+/**
+ * 展开(VSCode editor.unfold = setCollapseStateLevelsDown(model, false, 1, 选区起始行)):每个选区取起始行(上端)所在的显示行
+ *(折叠首行连同接在占位符后的 `}` 行),展开从这一行开始的折叠(同 CodeMirror unfoldCode 的 findFold,只是它按 head:
+ * 从上往下的选区展开的是终点处的折叠,起点处的不展开)。
+ */
+export const unfoldAtSelectionStart: Command = (view) => {
+  const { state } = view;
+  const folded = foldedRanges(state);
+  const found: { from: number; to: number }[] = [];
+  for (const { from } of state.selection.ranges) {
+    const line = view.lineBlockAt(from);
+    const hits: { from: number; to: number }[] = [];
+    folded.between(line.from, line.to, (from, to) => void hits.push({ from, to }));
+    const range = hits.reduce<{ from: number; to: number } | null>((m, r) => (!m || r.from < m.from ? r : m), null);
+    if (range && !found.some((r) => r.from === range.from && r.to === range.to)) found.push(range);
+  }
+  if (found.length === 0) return false;
+  view.dispatch({
+    effects: found.flatMap((r) => [
+      unfoldEffect.of(r),
+      EditorView.announce.of(
+        `${state.phrase('Unfolded lines')} ${state.doc.lineAt(r.from).number} ${state.phrase('to')} ${state.doc.lineAt(r.to).number}.`,
+      ),
+    ]),
+  });
   return true;
 };
 
@@ -768,7 +797,7 @@ const RUNNERS: Readonly<Record<string, Command>> = {
   'editor.action.insertCursorBelow': insertCursorBelow,
   expandLineSelection,
   'editor.fold': foldEnclosing,
-  'editor.unfold': unfoldCode,
+  'editor.unfold': unfoldAtSelectionStart,
   'editor.foldAll': foldAllLevels,
   // 全部展开:CodeMirror 的 unfoldAll 去掉所有折叠(各层级;VSCode setCollapseStateLevelsDown(model, false) 同)
   'editor.unfoldAll': unfoldAllLevels,
@@ -802,8 +831,8 @@ const RUNNERS: Readonly<Record<string, Command>> = {
  * codemirror-line-operations 的同名命令取代)、toggleComment / toggleBlockComment / deleteLine / insertBlankLine /
  * cursorMatchingBracket / indentMore / indentLess / addCursorAbove /
  * addCursorBelow / undoSelection / redoSelection 由按 VSCode 语义改写的版本取代(见 RUNNERS),selectNextOccurrence / selectSelectionMatches 由分片的
- * addSelectionToNextFindMatch / selectHighlights 取代,selectLine / foldCode / foldAll(⌃⌥[)/ unfoldAll(⌃⌥])由
- * expandLineSelection / foldEnclosing / foldAllLevels / unfoldAllLevels 取代,openSearchPanel(⌘F)由 openFindPanel 取代,findNext / findPrevious(⌘G / F3)由
+ * addSelectionToNextFindMatch / selectHighlights 取代,selectLine / foldCode / unfoldCode / foldAll(⌃⌥[)/ unfoldAll(⌃⌥])由
+ * expandLineSelection / foldEnclosing / unfoldAtSelectionStart / foldAllLevels / unfoldAllLevels 取代,openSearchPanel(⌘F)由 openFindPanel 取代,findNext / findPrevious(⌘G / F3)由
  * findNextMatch / findPreviousMatch 取代,selectParentSyntax(⌘I)由扩展选区(⌃⇧⌘→)取代 —— ⌘I 归触发建议(VSCode),
  * nextDiagnostic(F8)由 nextProblem(无诊断时提示)取代。
  */
@@ -828,6 +857,7 @@ export const ROUTED_KEYMAP_COMMANDS: ReadonlySet<Command> = new Set([
   selectSelectionMatches,
   selectLine,
   foldCode,
+  unfoldCode,
   foldAll,
   unfoldAll,
   openSearchPanel,

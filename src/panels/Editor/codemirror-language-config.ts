@@ -9,7 +9,7 @@
 // BDD: src/__tests__/editor-language-config/
 
 import { EditorState, Facet, Prec, type Extension, type Line, type Text } from '@codemirror/state';
-import { foldService, getIndentUnit, indentService, language, StreamLanguage } from '@codemirror/language';
+import { foldService, getIndentUnit, indentService, language, StreamLanguage, type Language } from '@codemirror/language';
 import { vscodeLanguageConfig, type FoldingRules } from './vscode-language-config';
 import { autoCloseBefore, SURROUNDING_PAIRS } from './codemirror-auto-closing';
 
@@ -62,10 +62,36 @@ function indentRange(doc: Text, line: Line, tabSize: number, offSide: boolean): 
   return { from: line.to, to: doc.line(offSide ? lastDeeper : end).to };
 }
 
-/** 有语法树折叠的语言(Lezer 语法:JS / Python / YAML / Rust / Go …)不按缩进折叠;旧式模式与纯文本没有,按缩进。 */
+const indentedSass = new WeakMap<Language, boolean>();
+
+/**
+ * 缩进语法 Sass(.sass;@codemirror/lang-sass 的 indented 方言,与 SCSS 同名 sass)。只能按解析结果区分:缩进语法把更深一层的行
+ * 解析成 Block,SCSS 的 Block 要花括号。每个语言对象只探测一次。
+ */
+function isIndentedSass(lang: Language): boolean {
+  if (lang.name !== 'sass') return false;
+  let hit = indentedSass.get(lang);
+  if (hit === undefined) {
+    hit = false;
+    lang.parser.parse('a\n  b: c\n').iterate({
+      enter: (node) => {
+        if (node.name === 'Block') hit = true;
+        return !hit;
+      },
+    });
+    indentedSass.set(lang, hit);
+  }
+  return hit;
+}
+
+/**
+ * 有语法树折叠的语言(Lezer 语法:JS / Python / YAML / Rust / Go …)不按缩进折叠;旧式模式与纯文本没有,按缩进。
+ * 缩进语法 Sass 也按缩进:VSCode 无内置 Sass(.sass 按缩进折叠),lang-sass 的 Block 折叠终点落在下一条规则的行首,
+ * 折叠后下一条规则的选择器会接到折叠行上。
+ */
 function hasSyntaxFolding(state: EditorState): boolean {
   const lang = state.facet(language);
-  return lang !== null && !(lang instanceof StreamLanguage);
+  return lang !== null && !(lang instanceof StreamLanguage) && !isIndentedSass(lang);
 }
 
 /** 标记 / 缩进折叠(CodeEditor 常驻;foldService 先于语法树折叠求值,标记行之外交回语法树)。 */

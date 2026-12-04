@@ -10,7 +10,7 @@ import { foldEffect, unfoldEffect } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { afterEach, describe, expect, it } from 'vitest';
 import { codeEditorTheme, markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
-import { foldClosedGutterClass } from '../../panels/Editor/codemirror-fold-controls';
+import { foldedLineClasses } from '../../panels/Editor/codemirror-fold-controls';
 import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
 import { mergeConflicts } from '../../panels/Editor/codemirror-merge-conflict';
 import { debugDecorationsExtension } from '../../panels/Editor/decorations/debug-decorations';
@@ -271,8 +271,33 @@ describe('折叠控件:展开态只在鼠标停在行号栏时显示,已折叠�
     view.dispatch({ effects: ranges.map((r) => foldEffect.of(r)).reverse() });
     // 每个类头与方法头各一个
     let n = 0;
-    for (let it = view.state.field(foldClosedGutterClass).iter(); it.value; it.next()) n++;
+    for (let it = view.state.field(foldedLineClasses).gutter.iter(); it.value; it.next()) n++;
     expect(n).toBe(600);
+    expect(view.state.field(foldedLineClasses).lines.size).toBe(600);
+  });
+
+  it('已折叠区域首行整行加 cm-foldedLine(VSCode editor.foldingHighlight 默认开:folded-background 整行装饰),展开后去掉', () => {
+    const view = mount(codeEditorTheme('dark'));
+    const lines = () => [...view.contentDOM.querySelectorAll('.cm-line')];
+    expect(view.contentDOM.querySelector('.cm-foldedLine')).toBeNull();
+    const range = { from: DOC.indexOf('{') + 1, to: DOC.indexOf('}') };
+    view.dispatch({ effects: foldEffect.of(range) });
+    const folded = lines().filter((l) => l.classList.contains('cm-foldedLine'));
+    expect(folded).toHaveLength(1);
+    expect(folded[0]!.textContent).toContain('function f()');
+    view.dispatch({ effects: unfoldEffect.of(range) });
+    expect(view.contentDOM.querySelector('.cm-foldedLine')).toBeNull();
+  });
+
+  it('样式:折叠首行底色取 --md-editor-fold-background(background-color),排在当前行的 transparent 之后、不压冲突等基底类', () => {
+    mount(codeEditorTheme('dark'));
+    const css = injectedCss();
+    const rule = /(\S+) \.cm-foldedLine\s*\{\s*background-color: var\(--md-editor-fold-background\)/.exec(css);
+    expect(rule).not.toBeNull();
+    const scope = rule![1]!;
+    // 同一主题里 `.cm-activeLine { transparent }` 与本规则同为 0,2,0:后出现者胜
+    expect(css.indexOf(`${scope} .cm-activeLine {background-color: transparent`)).toBeGreaterThanOrEqual(0);
+    expect(css.indexOf(`${scope} .cm-activeLine {background-color: transparent`)).toBeLessThan(rule!.index);
   });
 
   it('样式:标记默认透明(0.5s 渐变,减少动态效果时不渐变),行号栏悬停或已折叠时不透明', () => {

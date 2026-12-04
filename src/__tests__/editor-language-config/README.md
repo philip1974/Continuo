@@ -32,6 +32,8 @@
    - 语言没有语法树折叠(旧式模式:Shell / Ruby / Lua / C# / Dockerfile / Makefile / INI / .env …,以及纯文本)→ 按缩进折叠:本行之后、
      第一个缩进不大于本行的非空行之前的各行(至少一行更深)。非 offSide 语言块尾空行算进块里;offSide 语言(CoffeeScript / F# /
      Clojure / Pug …)块尾空行归下一块。有语法树折叠的语言(Python / YAML / JS …)不另按缩进折叠。
+   - 缩进语法 Sass(`.sass`)按缩进折叠(VSCode 无内置 Sass 语言,按缩进):lang-sass 缩进方言的语法折叠终点落在下一条规则的
+     行首,折叠后下一条规则的选择器接到折叠行上(`.a` 折叠吞掉 `.c`)。SCSS 仍按语法树(花括号块)折叠。
 5. **回车缩进**:YAML(与 Dockerfile)光标前的文本匹配 VSCode `increaseIndentPattern`(以 `:` / `-` 结尾,或末尾有未闭合的 `{` / `(`)
    → 下一行多缩一级(`a:` 回车 → `  `);其它情况照旧。
 6. **自动闭合**:VSCode `autoClosingPairs` 没有单引号的语言不再自动补 `'`:Rust(生命周期 `<'a>` / `&'a`)、F#、properties、bat;
@@ -59,5 +61,5 @@
 
 | File | 覆盖 |
 |---|---|
-| `language-config.spec.ts` | 文件名 / 首行识别表;各语言 ⌘/ 与 ⇧⌥A;标记与缩进折叠(offSide、嵌套、配不上、与语法树共存、Ruby 无标记、纯文本);YAML 回车缩进;Rust / F# / properties 不补 `'` |
+| `language-config.spec.ts` | 文件名 / 首行识别表;各语言 ⌘/ 与 ⇧⌥A;标记与缩进折叠(offSide、嵌套、配不上、与语法树共存、Ruby 无标记、纯文本、`.sass` 按缩进不吞下一条规则、`.scss` 仍按语法树);YAML 回车缩进;Rust / F# / properties 不补 `'` |
 | `tests/e2e/editor-language-config.spec.ts` | 实机:Shell 折叠箭头 + ⌥⌘[、Python `# region`、Rust `'`、YAML `a:` 回车、tsconfig.json ⌘/、shebang 脚本 |

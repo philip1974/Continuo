@@ -52,6 +52,8 @@
   container-highest、调试执行行底、编辑器选区底)≥ 7:1
 - UI 边界(contrast-border、contrast-active-border、focus-ring、outline-variant、debug-breakpoint、debug-exec-marker、
   indent-guide(-active))对 surface 阶梯 ≥ 3:1
+- 已折叠首行底 `--md-editor-fold-background`:HC 两套透明(VSCode `editor.foldBackground` hcDark / hcLight = null);亮 / 暗 = 选区色
+  透明度 × 0.3(见 `code-editor-theme`)
 - 默认两主题的输入框 / 分段控件外框改用 `--md-outline`(MD3 outlined text field 的容器描边即 outline):暗色 ≥ 3:1;亮色
   `--md-outline` 对 container-low ≥ 3:1
 - 终端 `HC_DARK_THEME` / `HC_LIGHT_THEME` 背景 = 对应 `--md-surface`;窗口底色常量同
