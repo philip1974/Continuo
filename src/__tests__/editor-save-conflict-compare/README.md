@@ -103,6 +103,8 @@
    - 编辑器组被差异 tab / 设置页等编辑器区面板挡住时,作用于活动文件的命令(保存 / 另存为 / 还原 / 组内关闭 / 关闭编辑器组 /
      复制路径 / 在资源管理器中显示 / 编码 / 缩进 / Markdown 模式切换)不动被挡住组里的文件(no-op,同 visibleCommandEditorGroupId);
      全部保存仍保存所有脏文件,但被挡住的组不弹确认框(确认类失败只提示)。
+   - 差异 tab 上 ⌃Tab / 后退(⌃-)的第一步露出被挡住组的活动 tab(冲突文件),之后照常沿组 MRU / 导航栈(VSCode 差异编辑器是组内
+     编辑器、进导航栈;见 `editor-recent-cycle`、`editor-navigation-history`)。
 
 ## 与 VSCode 的差异
 

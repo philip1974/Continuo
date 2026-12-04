@@ -33,7 +33,7 @@ import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { basenamePreserveTrailing } from '@/panels/Explorer/path-utils';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
-import { commandEditorGroupId } from './editor-groups-actions';
+import { commandEditorGroupId, visibleCommandEditorGroupId } from './editor-groups-actions';
 import { editorGroupForOpen } from './editor-open-group';
 import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus-registry';
 import { openFileByPath } from './editor-file-actions';
@@ -355,12 +355,22 @@ async function revealLocation(
   focusIntent.focus(tab.id, groupId);
 }
 
+/**
+ * 冲突比较差异 tab 等编辑器区面板挡住了触发窗口的编辑器组 → 该组的活动 tab(后退的第一步:露出它)。VSCode 里差异编辑器是活动编辑器、
+ * 在导航栈顶,后退回到冲突文件;这里差异 tab 不记入栈(前进回不到它),栈不动。
+ */
+function coveredEditorLocation(groupId: string | undefined): NavigationLocation | undefined {
+  if (groupId === undefined || visibleCommandEditorGroupId() !== undefined) return undefined;
+  const path = groupActiveTabIdOf(useEditorStore.getState(), groupId);
+  return path === null ? undefined : { groupId, path };
+}
+
 async function navigate(delta: 1 | -1): Promise<void> {
   // 触发窗口与焦点意图(含来源:插件执行 → 不激活窗口,见 withoutWindowActivation)在第一个 await 前读出(之后不再是热键分发 /
   // 插件执行的同步上下文)
   const fallbackGroup = commandEditorGroupId();
   const focusIntent = captureEditorFocusIntent();
-  const loc = delta < 0 ? stack.back() : stack.forward();
+  const loc = (delta < 0 ? coveredEditorLocation(fallbackGroup) : undefined) ?? (delta < 0 ? stack.back() : stack.forward());
   if (!loc) return;
   navigating++;
   try {

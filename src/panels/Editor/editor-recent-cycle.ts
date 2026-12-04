@@ -7,6 +7,7 @@
 // - 后退 / 前进(navigation-history)只记一次导航最后落到的编辑器;
 // - 作用于触发它的窗口的编辑器组(commandEditorGroupId;popout 子窗里按作用于子窗的组);编辑器组不是该窗口 dock 的活动面板
 //  (焦点在同组的终端里按)→ 先激活编辑器组面板;切过去的编辑器获焦(VSCode:选中后焦点进编辑器,终端里按也一样)。
+// - 冲突比较差异 tab 等编辑器区面板挡在该组前面 → 首按 ⌃Tab 露出组的活动 tab(VSCode 差异编辑器是组内编辑器)。
 // BDD: src/__tests__/editor-recent-cycle/
 
 import {
@@ -19,7 +20,7 @@ import {
 import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
-import { commandEditorGroupId } from './editor-groups-actions';
+import { commandEditorGroupId, visibleCommandEditorGroupId } from './editor-groups-actions';
 import { requestEditorFocus } from './editor-focus-registry';
 import { replacingNavigationEntry } from './navigation-history';
 
@@ -87,7 +88,8 @@ function watchNavigationEnd(doc: Document): () => void {
 }
 
 /**
- * 沿组内 MRU 前进(delta = 1,⌃Tab)/ 后退(delta = -1,⌃⇧Tab)一步并切过去。组内 tab < 2 → no-op。
+ * 沿组内 MRU 前进(delta = 1,⌃Tab)/ 后退(delta = -1,⌃⇧Tab)一步并切过去。组内 tab < 2 → no-op(组被编辑器区面板挡住时
+ * 只要有 tab 就露出,见下)。
  */
 export function openRecentlyUsedEditorInGroup(delta: 1 | -1): void {
   const groupId = commandEditorGroupId();
@@ -95,9 +97,13 @@ export function openRecentlyUsedEditorInGroup(delta: 1 | -1): void {
   const doc = getCommandDocument();
   const s = useEditorStore.getState();
   const active = groupActiveTabIdOf(s, groupId);
+  // 冲突比较差异 tab / 设置页等编辑器区面板挡在该组前面:VSCode 里它是组内编辑器(组 MRU = [差异, 活动 tab, …])→ 首按 ⌃Tab
+  // 落到组的活动 tab(露出它),⌃⇧Tab 落到最久未用的;之后沿组 MRU 继续(挡住的面板不在循环里)
+  const covered = visibleCommandEditorGroupId() === undefined;
   let nav = navigation;
   let started = false;
   if (
+    covered ||
     !nav ||
     nav.groupId !== groupId ||
     nav.current !== active ||
@@ -105,8 +111,9 @@ export function openRecentlyUsedEditorInGroup(delta: 1 | -1): void {
   ) {
     endRecentEditorNavigation();
     const order = groupMruOrder(groupId);
-    if (order.length < 2) return;
-    nav = { groupId, order, index: 0, current: order[0]!, dispose: watchNavigationEnd(doc) };
+    if (order.length < (covered ? 1 : 2)) return;
+    const index = covered && delta === 1 ? order.length - 1 : 0;
+    nav = { groupId, order, index, current: order[0]!, dispose: watchNavigationEnd(doc) };
     navigation = nav;
     started = true;
   }

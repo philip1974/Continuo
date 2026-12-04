@@ -16,6 +16,10 @@
    组内 tab < 2 → no-op。编辑器组不是该窗口 dock 的活动面板(焦点在同组终端里)→ 先激活编辑器组面板;切过去的编辑器获焦
    (VSCode:选中后焦点进编辑器,终端里按也一样)。
 6. **终端里**:⌃Tab / ⌃⇧Tab 让出(不进 shell),同样切编辑器(VSCode 终端里同)。
+7. **冲突比较差异 tab(及设置页等编辑器区面板)挡在编辑器组前面**(第 267 轮):VSCode 差异编辑器是组内编辑器,组 MRU =
+   [差异, a.ts, b.ts],⌃Tab 回到 a.ts。这里差异 tab 是同一 dock 组里的另一个面板 → 首按 ⌃Tab 落到被挡住组的**活动 tab**
+   (冲突文件,露出并聚焦它),按住 ⌃ 再按沿组 MRU 继续(b.ts …);⌃⇧Tab 首按落到最久未用的。组里只有冲突文件时同样露出它
+   (此前沿 MRU 走一步落到 b.ts,只有 a.ts 时无反应)。刻意差异:差异 tab 不在循环里(连按不会回到它)。
 
 ## 模块
 
@@ -28,4 +32,5 @@
 
 ## 规范
 
-- `editor-recent-cycle.spec.ts`
+- `editor-recent-cycle.spec.ts`(`covered-editor-group-dock.ts`:差异 tab 挡住编辑器组的 dock 夹具,导航历史规范共用)
+- e2e `tests/e2e/conflict-diff-ctrl-tab-back.spec.ts`:差异 tab 上 ⌃Tab → a.ts → b.ts;只有 a.ts 时露出 a.ts

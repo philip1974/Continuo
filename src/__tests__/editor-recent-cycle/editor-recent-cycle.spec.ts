@@ -14,6 +14,8 @@ import { editorCommandSpecs } from '@/panels/Editor/editor-commands';
 import { registerEditorFocus } from '@/panels/Editor/editor-focus-registry';
 import { POPOUT_HOTKEY_COMMAND_IDS, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { WORKBENCH_RECENT_EDITOR_COMMANDS, terminalYieldedCommandId } from '@/panels/Terminal/terminal-hotkeys';
+import { setDockApi } from '@/shell/dock/dock-api-ref';
+import { coverEditorGroupWithDiffTab } from './covered-editor-group-dock';
 import { en } from '@shared/i18n-locales/en';
 import { zh } from '@shared/i18n-locales/zh';
 import { ko } from '@shared/i18n-locales/ko';
@@ -167,6 +169,40 @@ describe('多编辑器组:只在触发窗口的编辑器组内切换', () => {
     openRecentlyUsedEditorInGroup(1);
     expect(groupActiveTabIdOf(st(), 'editor-2')).toBe(C);
     expect(groupActiveTabIdOf(st(), 'editor')).toBe(B);
+  });
+});
+
+// 第 267 轮:VSCode 差异编辑器是组内编辑器(组 MRU = [差异, a, b]),⌃Tab 回到 a;此前沿被挡住组的 MRU 走一步落到 b,
+// 组里只有 a 时无反应
+describe('冲突比较差异 tab 挡在编辑器组前面', () => {
+  afterEach(() => setDockApi(null));
+
+  it('⌃Tab 首按露出被挡住组的活动 tab(冲突文件),再按沿组 MRU 继续', () => {
+    openInOrder(B, A);
+    const dock = coverEditorGroupWithDiffTab(A);
+    openRecentlyUsedEditorInGroup(1);
+    expect(active()).toBe(A);
+    expect(dock.editorShown()).toBe(true);
+    openRecentlyUsedEditorInGroup(1);
+    expect(active()).toBe(B);
+  });
+
+  it('组里只有冲突文件 → ⌃Tab / ⌃⇧Tab 都露出它', () => {
+    for (const delta of [1, -1] as const) {
+      openInOrder(A);
+      const dock = coverEditorGroupWithDiffTab(A);
+      openRecentlyUsedEditorInGroup(delta);
+      expect(active()).toBe(A);
+      expect(dock.editorShown()).toBe(true);
+      endRecentEditorNavigation();
+    }
+  });
+
+  it('⌃⇧Tab 首按落到最久未用的(组 MRU = [差异, a, b] 的末尾)', () => {
+    openInOrder(B, A);
+    coverEditorGroupWithDiffTab(A);
+    openRecentlyUsedEditorInGroup(-1);
+    expect(active()).toBe(B);
   });
 });
 

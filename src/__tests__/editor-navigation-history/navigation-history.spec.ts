@@ -29,6 +29,8 @@ import {
 import { navigationHistoryExtension } from '@/panels/Editor/codemirror-navigation-history';
 import { endRecentEditorNavigation, openRecentlyUsedEditorInGroup } from '@/panels/Editor/editor-recent-cycle';
 import { codeEditorBasicSetup, withoutAltArrowSyntaxKeys } from '@/panels/Editor/codemirror-basic-setup';
+import { setDockApi } from '@/shell/dock/dock-api-ref';
+import { coverEditorGroupWithDiffTab } from '../editor-recent-cycle/covered-editor-group-dock';
 import { POPOUT_HOTKEY_COMMAND_IDS, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { isTerminalKeptHotkey, terminalYieldedCommandId } from '@/panels/Terminal/terminal-hotkeys';
 import { en } from '@shared/i18n-locales/en';
@@ -406,6 +408,31 @@ describe('执行后退 / 前进', () => {
     await navigateBack();
     expect(st().activeGroupId).toBe('editor');
     expect(active()).toBe(A);
+  });
+});
+
+// 第 267 轮:VSCode 差异编辑器作为活动编辑器进导航栈,后退回到冲突文件;此前跳过它落到更早的文件,只有一个文件时无反应
+describe('冲突比较差异 tab 挡在编辑器组前面时后退', () => {
+  afterEach(() => setDockApi(null));
+
+  it('第一步回到被挡住组的活动 tab(冲突文件,露出它),再后退回到更早的文件', async () => {
+    open(B);
+    open(A);
+    const dock = coverEditorGroupWithDiffTab(A);
+    await navigateBack();
+    expect(active()).toBe(A);
+    expect(dock.editorShown()).toBe(true);
+    expect(entries()).toEqual([B, A]);
+    await navigateBack();
+    expect(active()).toBe(B);
+  });
+
+  it('只开着冲突文件 → 后退露出它', async () => {
+    open(A);
+    const dock = coverEditorGroupWithDiffTab(A);
+    await navigateBack();
+    expect(active()).toBe(A);
+    expect(dock.editorShown()).toBe(true);
   });
 });
 
