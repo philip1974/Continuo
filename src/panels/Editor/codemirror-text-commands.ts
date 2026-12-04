@@ -55,6 +55,7 @@ import {
   unfoldEffect,
 } from '@codemirror/language';
 import { indentLines, outdentLines } from './codemirror-shift-command';
+import { copyLinesDown, copyLinesUp, moveLinesDown, moveLinesUp } from './codemirror-line-operations';
 import { languageIdentity } from './codemirror-long-line';
 import { nonCodeRanges } from './codemirror-non-code';
 import { isFullWidth } from './copy-html';
@@ -747,10 +748,11 @@ export const unfoldAllLevels: Command = (view) => {
 const RUNNERS: Readonly<Record<string, Command>> = {
   'editor.action.commentLine': toggleLineComment,
   'editor.action.blockComment': toggleBlockCommentAtCursor,
-  'editor.action.moveLinesUpAction': moveLineUp,
-  'editor.action.moveLinesDownAction': moveLineDown,
-  'editor.action.copyLinesUpAction': copyLineUp,
-  'editor.action.copyLinesDownAction': copyLineDown,
+  // 边界选区原地保留 / 逐选区复制、选区不随插入增长(VSCode;codemirror-line-operations)
+  'editor.action.moveLinesUpAction': moveLinesUp,
+  'editor.action.moveLinesDownAction': moveLinesDown,
+  'editor.action.copyLinesUpAction': copyLinesUp,
+  'editor.action.copyLinesDownAction': copyLinesDown,
   'editor.action.deleteLines': deleteLines,
   'editor.action.insertLineAfter': insertLineAfter,
   'editor.action.insertLineBefore': insertLineBefore,
@@ -796,7 +798,8 @@ const RUNNERS: Readonly<Record<string, Command>> = {
 };
 
 /**
- * basicSetup 键表里改由注册表分发的命令(其键从键表去掉):toggleComment / toggleBlockComment / deleteLine / insertBlankLine /
+ * basicSetup 键表里改由注册表分发的命令(其键从键表去掉):moveLineUp / moveLineDown / copyLineUp / copyLineDown(由
+ * codemirror-line-operations 的同名命令取代)、toggleComment / toggleBlockComment / deleteLine / insertBlankLine /
  * cursorMatchingBracket / indentMore / indentLess / addCursorAbove /
  * addCursorBelow / undoSelection / redoSelection 由按 VSCode 语义改写的版本取代(见 RUNNERS),selectNextOccurrence / selectSelectionMatches 由分片的
  * addSelectionToNextFindMatch / selectHighlights 取代,selectLine / foldCode / foldAll(⌃⌥[)/ unfoldAll(⌃⌥])由
@@ -806,6 +809,10 @@ const RUNNERS: Readonly<Record<string, Command>> = {
  */
 export const ROUTED_KEYMAP_COMMANDS: ReadonlySet<Command> = new Set([
   ...Object.values(RUNNERS),
+  moveLineUp,
+  moveLineDown,
+  copyLineUp,
+  copyLineDown,
   toggleComment,
   toggleBlockComment,
   deleteLine,

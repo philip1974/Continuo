@@ -174,6 +174,30 @@ test('⌥⌘↓ / ⌥ 单击加光标后 Esc 回到原光标(主光标不变)', 
   await expect.poll(() => lines(win)).toEqual(['#%@one', '#two', 'three']);
 });
 
+test('主光标在末行、⌥ 单击在首行加光标后 ⌥↑:末行上移,首行光标原地保留(VSCode MoveLinesCommand)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+End'); // 主光标在 three 行尾
+  await win.locator('.cm-content .cm-line').nth(0).click({ modifiers: ['Alt'], position: { x: 1, y: 5 } });
+  await expect(win.locator('.cm-content').first().locator('xpath=..').locator('.cm-cursor')).toHaveCount(2);
+  await win.keyboard.press('Alt+ArrowUp');
+  await expect.poll(() => lines(win)).toEqual(['one', 'three', 'two']);
+  await win.keyboard.type('X');
+  await expect.poll(() => lines(win)).toEqual(['Xone', 'threeX', 'two']);
+});
+
+test('⌘⌫ 选中 world:删从行首到选区末尾,得空行(VSCode deleteAllLeft)', async () => {
+  test.skip(process.platform !== 'darwin', '⌘⌫ 只在 mac 绑定');
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+End');
+  await win.keyboard.press('Enter');
+  await win.keyboard.insertText('hello world');
+  await win.keyboard.press('Shift+Alt+ArrowLeft');
+  await win.keyboard.press('Meta+Backspace');
+  await expect.poll(() => lines(win)).toEqual(['one', 'two', 'three', '']);
+});
+
 test('有选区时 ⌥⌘↓:整个选区平移到下一行(VSCode translateDown),键入同时替换两处', async () => {
   test.setTimeout(90_000);
   const win = await launch();

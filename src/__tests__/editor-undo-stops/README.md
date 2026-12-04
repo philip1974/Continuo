@@ -50,7 +50,8 @@ e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复�
 - 按单词删除(⌥⌫ / ⌥⌦)与按字符删除同为向左 / 向右删、可合并(VSCode 按单词删除前后都压撤销点)。
 - 输入右括号触发的自动缩进调整(CodeMirror indentOnInput 并进同一事务)之后不另断开(VSCode 调整缩进的输入
   `shouldPushStackElementAfter: true`)。
-- ⌘⌦ / ⌃K 无选区时仍按向右删(VSCode `deleteAllRight` 是其它编辑,前后断开)。
+- ⌃K 无选区时仍按向右删(VSCode `deleteAllRight` 是其它编辑,前后断开;⌘⌫ / ⌘⌦ 已是 deleteAllLeft / deleteAllRight,前后断开,
+  见 `editor-text-commands`)。
 
 ## 模块
 

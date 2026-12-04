@@ -3,7 +3,7 @@
 // 切换行注释(⌘/)的光标落点,均照 VSCode。经命令注册表在真实 EditorView(codeEditorBasicSetup)上执行。见同目录 README。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup } from '@testing-library/react';
-import { EditorView } from '@codemirror/view';
+import { EditorView, keymap } from '@codemirror/view';
 import { EditorSelection, EditorState, type Extension, type SelectionRange } from '@codemirror/state';
 import { StreamLanguage, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
@@ -307,5 +307,162 @@ describe('切换行注释(⌘/)在只有块注释的语言里:光标落在「开
     const v = mount('let a = 1;', [cur(0)]);
     await run('editor.action.commentLine');
     expect(text(v)).toBe('// let a = 1;');
+  });
+});
+
+/** 按 mainIndex 设选区(mount 的主选区是第一个)。 */
+function select(v: EditorView, ranges: readonly SelectionRange[], mainIndex: number): void {
+  v.dispatch({ selection: EditorSelection.create(ranges, mainIndex) });
+}
+
+describe('上移 / 下移行(⌥↑ / ⌥↓;VSCode MoveLinesCommand):已在首 / 末行的选区原地保留,其余照常移动', () => {
+  it('主光标在第 3 行、副光标在第 1 行 ⌥↑:第 3 行上移,第 1 行光标不动,主光标仍是移动的那个(此前抛错)', async () => {
+    const v = mount('l1\nl2\nl3', [cur(0), cur(6)]);
+    select(v, [cur(0), cur(6)], 1);
+    await run('editor.action.moveLinesUpAction');
+    expect(text(v)).toBe('l1\nl3\nl2');
+    expect(sel(v)).toEqual([[0, 0], [3, 3]]);
+    expect(v.state.selection.mainIndex).toBe(1);
+  });
+
+  it('主光标在第 1 行、副光标在第 3 行 ⌥↑:第 1 行的光标保留(此前丢失)', async () => {
+    const v = mount('l1\nl2\nl3', [cur(1), cur(7)]);
+    await run('editor.action.moveLinesUpAction');
+    expect(text(v)).toBe('l1\nl3\nl2');
+    expect(sel(v)).toEqual([[1, 1], [4, 4]]);
+    expect(v.state.selection.mainIndex).toBe(0);
+  });
+
+  it('⌥↓:末行的选区原地保留,第 1 行下移;主光标在末行', async () => {
+    const v = mount('l1\nl2\nl3', [cur(1), cur(7)]);
+    select(v, [cur(1), cur(7)], 1);
+    await run('editor.action.moveLinesDownAction');
+    expect(text(v)).toBe('l2\nl1\nl3');
+    expect(sel(v)).toEqual([[4, 4], [7, 7]]);
+    expect(v.state.selection.mainIndex).toBe(1);
+  });
+
+  it('全部在边界:文档与选区都不变', async () => {
+    const v = mount('l1\nl2', [cur(1)]);
+    await run('editor.action.moveLinesUpAction');
+    expect(text(v)).toBe('l1\nl2');
+    expect(sel(v)).toEqual([[1, 1]]);
+  });
+});
+
+describe('向上 / 向下复制行(⇧⌥↑ / ⇧⌥↓;VSCode CopyLinesCommand / AbstractCopyLinesAction)', () => {
+  it('⌘L 选中整行后 ⇧⌥↑ 两次:选区始终是原来那一行,得 3 个 l2(此前选区把副本包进去、成倍增长)', async () => {
+    const v = mount('l1\nl2\nl3', [range(3, 6)]); // l2 整行(止于 l3 行首)
+    await run('editor.action.copyLinesUpAction');
+    expect(text(v)).toBe('l1\nl2\nl2\nl3');
+    expect(sel(v)).toEqual([[3, 6]]);
+    await run('editor.action.copyLinesUpAction');
+    expect(text(v)).toBe('l1\nl2\nl2\nl2\nl3');
+    expect(sel(v)).toEqual([[3, 6]]);
+  });
+
+  it('⌘L 选中整行后 ⇧⌥↓:选区是下面那一份整行', async () => {
+    const v = mount('l1\nl2\nl3', [range(3, 6)]);
+    await run('editor.action.copyLinesDownAction');
+    expect(text(v)).toBe('l1\nl2\nl2\nl3');
+    expect(sel(v)).toEqual([[6, 9]]);
+  });
+
+  it('相邻两行各一个光标 ⇧⌥↓ / ⇧⌥↑:逐选区复制(不合成一块)', async () => {
+    const v = mount('l1\nl2\nl3', [cur(1), cur(4)]);
+    await run('editor.action.copyLinesDownAction');
+    expect(text(v)).toBe('l1\nl1\nl2\nl2\nl3');
+    expect(sel(v)).toEqual([[4, 4], [10, 10]]);
+    const w = mount('l1\nl2\nl3', [cur(1), cur(4)], javascript(), '/w/b.js');
+    await run('editor.action.copyLinesUpAction');
+    expect(text(w)).toBe('l1\nl1\nl2\nl2\nl3');
+    expect(sel(w)).toEqual([[1, 1], [7, 7]]);
+  });
+
+  it('同一行的多个光标只复制一次,光标都在下面那份', async () => {
+    const v = mount('abc\nx', [cur(1), cur(2)]);
+    await run('editor.action.copyLinesDownAction');
+    expect(text(v)).toBe('abc\nabc\nx');
+    expect(sel(v)).toEqual([[5, 5], [6, 6]]);
+  });
+
+  it('空行 ⇧⌥↓ 光标落到下面那行;跨行选区止于行首只复制前面的行', async () => {
+    const v = mount('a\n\nb', [cur(2)]);
+    await run('editor.action.copyLinesDownAction');
+    expect(text(v)).toBe('a\n\n\nb');
+    expect(sel(v)).toEqual([[3, 3]]);
+    const w = mount('a\nb\nc', [range(0, 4)], javascript(), '/w/b.js');
+    await run('editor.action.copyLinesDownAction');
+    expect(text(w)).toBe('a\nb\na\nb\nc');
+    expect(sel(w)).toEqual([[4, 8]]);
+  });
+
+  it('行尾光标 ⇧⌥↑ 留在上面那份(原来那一行)', async () => {
+    const v = mount('ab\nc', [cur(2)]);
+    await run('editor.action.copyLinesUpAction');
+    expect(text(v)).toBe('ab\nab\nc');
+    expect(sel(v)).toEqual([[2, 2]]);
+  });
+});
+
+describe('⌘⌫ / ⌘⌦(mac;VSCode deleteAllLeft / deleteAllRight)', () => {
+  /** basicSetup 键表里 mac 的这个键的命令(jsdom 不是 mac,不能按键触发)。 */
+  function macKey(key: string): (v: EditorView) => boolean {
+    const b = EditorState.create({ extensions: codeEditorBasicSetup })
+      .facet(keymap)
+      .flat()
+      .find((k) => k.mac === key);
+    expect(b?.run, key).toBeDefined();
+    return b!.run!;
+  }
+
+  it('⌘⌫ 有选区:删从该行行首到选区末尾(选中 world → 空行)', () => {
+    const v = mount('hello world\nx', [range(6, 11)]);
+    macKey('Mod-Backspace')(v);
+    expect(text(v)).toBe('\nx');
+    expect(sel(v)).toEqual([[0, 0]]);
+  });
+
+  it('⌘⌫ 空光标:行中删到行首、行首删掉上一行的换行、第 1 行行首不动;多光标各自删、重叠的合并', () => {
+    const v = mount('abc\ndef', [cur(2), cur(4)]);
+    macKey('Mod-Backspace')(v);
+    expect(text(v)).toBe('cdef');
+    expect(sel(v)).toEqual([[0, 0], [1, 1]]);
+    const w = mount('abc\ndef', [cur(2), cur(6)], javascript(), '/w/b.js');
+    macKey('Mod-Backspace')(w);
+    expect(text(w)).toBe('c\nf');
+    expect(sel(w)).toEqual([[0, 0], [2, 2]]);
+    const x = mount('abc', [cur(0)], javascript(), '/w/c.js');
+    macKey('Mod-Backspace')(x);
+    expect(text(x)).toBe('abc');
+    const z = mount('abc', [cur(1), cur(2)], javascript(), '/w/e.js'); // 同一行两个光标:删除范围重叠 → 合并
+    macKey('Mod-Backspace')(z);
+    expect(text(z)).toBe('c');
+    expect(sel(z)).toEqual([[0, 0]]);
+    const y = mount('ab\ncd', [range(1, 4)], javascript(), '/w/d.js'); // 跨行选区:从首行行首删到选区末尾
+    macKey('Mod-Backspace')(y);
+    expect(text(y)).toBe('d');
+  });
+
+  it('⌘⌫ 自动换行的长行:按逻辑行删到行首(不只删到视觉行首)', () => {
+    const long = 'word '.repeat(40);
+    const v = mount(`${long}end\nx`, [cur(long.length + 3)], [javascript(), EditorView.lineWrapping]);
+    macKey('Mod-Backspace')(v);
+    expect(text(v)).toBe('\nx');
+  });
+
+  it('⌘⌦:空光标删到行尾、在行尾删掉换行;有选区只删选区;多光标各自删', () => {
+    const v = mount('hello world\nx', [cur(5)]);
+    macKey('Mod-Delete')(v);
+    expect(text(v)).toBe('hello\nx');
+    macKey('Mod-Delete')(v);
+    expect(text(v)).toBe('hellox');
+    const w = mount('hello world', [range(0, 5)], javascript(), '/w/b.js');
+    macKey('Mod-Delete')(w);
+    expect(text(w)).toBe(' world');
+    const x = mount('abc\ndef', [cur(1), cur(5)], javascript(), '/w/c.js');
+    macKey('Mod-Delete')(x);
+    expect(text(x)).toBe('a\nd');
+    expect(sel(x)).toEqual([[1, 1], [3, 3]]);
   });
 });

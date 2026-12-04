@@ -107,6 +107,18 @@
      空格」之后(`|a {}` → `/* |a {} */`);在行尾 → 留在结束符号前(`/* a {}| */`);空行 / 只有空白的行 → 两个空格之间
      (`/* | */`、`<!-- | -->`)。此前光标都留在插入的符号之前。有选区照旧(选区不含加上的符号);有行注释的语言不变。
      与 VSCode 的差异:只有空白的行光标不在行尾时 VSCode 也把光标右移「开始符号 + 1」列(落进符号中间),这里不移。
+   - **上移 / 下移行**(⌥↑ / ⌥↓;VSCode `MoveLinesCommand`):已在首行(上移)/ 末行(下移)的选区**原地保留**,其余照常移动,
+     主选区不变 —— 主光标 l3、副光标 l1 按 ⌥↑ → `l1 l3 l2`,l1 的光标还在。此前用 CodeMirror 的 moveLine:边界块跳过却不放回其选区,
+     主光标不在边界时抛错、在边界时丢掉该光标。相邻选区所在行仍合成一块移动(同 CodeMirror);不按语言规则重新缩进(刻意差异)。
+   - **向上 / 向下复制行**(⇧⌥↑ / ⇧⌥↓;VSCode `CopyLinesCommand` / `AbstractCopyLinesAction`):**逐选区**复制 —— 相邻两行各一个
+     光标 ⇧⌥↓ → `l1 l1 l2 l2 l3`(此前相邻行合成一块整段复制);起点与前一个选区终点同行的只复制一次(主选区优先)。止于下一行行首的
+     多行选区不含该行;选区不随插入增长:⌘L 选中 l2 后连按 ⇧⌥↑ 两次 → 3 个 l2,选区始终是原来那一行(此前选区把副本一起包进去,
+     连按成倍增长)。向上复制光标留在上面那份,向下复制落在下面那份(空行同)。
+     与 VSCode 的差异:VSCode 去重只在冲突时更新比较对象(不同行之后同一行的多个光标会把该行复制多次),这里逐个与前一个胜出的选区比较。
+   - **⌘⌫ / ⌘⌦**(mac;VSCode `deleteAllLeft` / `deleteAllRight`,其它平台无默认键,仍不绑定):按**逻辑行**(自动换行时也删到
+     第 1 列 / 行尾,此前按视觉行);⌘⌫ 有选区删从选区首行**行首**到选区末尾(选中 `world` → 空行;此前只删选区),空光标删到行首、
+     在行首删掉上一行的换行;⌘⌦ 有选区只删选区,空光标删到行尾、在行尾删掉换行。多光标的删除范围重叠 / 相接的合并,光标落在各自
+     删除处。前后断开撤销(其它编辑,见 `editor-undo-stops`)。
    - **缩进 / 减少缩进**(⌘] / ⌘[,Tab / ⇧Tab 同)按 VSCode ShiftCommand,见 `editor-indentation`。
    - **在上方 / 下方添加光标**(⌥⌘↑ / ⌥⌘↓):新光标追加在后,**主光标仍是原光标**(VSCode `addCursorUp` / `addCursorDown`)
      —— Esc 回到原光标、状态栏显示原光标位置;滚动跟随最上 / 最下的光标(VSCode revealTopMostCursor / revealBottomMostCursor)。
@@ -157,6 +169,7 @@
 | `src/panels/Editor/codemirror-basic-setup.ts` | 从 basicSetup 键表去掉改由注册表分发的键 |
 | `src/panels/Editor/codemirror-occurrence-commands.ts` | ⌘D / ⇧⌘L 的分片搜索版本(语义同 @codemirror/search,大小写 / 整词按 VSCode) |
 | `src/panels/Editor/codemirror-shift-command.ts` | 缩进 / 减少缩进(VSCode ShiftCommand 移植) |
+| `src/panels/Editor/codemirror-line-operations.ts` | 上移 / 下移行、向上 / 向下复制行、⌘⌫ / ⌘⌦(VSCode linesOperations 移植) |
 | `src/panels/Editor/codemirror-cursor-undo.ts` | 光标撤销 / 重做栈(VSCode CursorUndoRedoController 移植) |
 | `src/lib/editor-text-focus.ts` | `editorTextFocus` 判定(按键是否落在 CodeEditor 正文) |
 | `src/plugins/command-palette/useCommandHotkeys.ts` | 分发 / 冲突判定按 `when` 过滤与排序 |
@@ -170,10 +183,13 @@
 - `text-commands-vscode-edits.spec.ts`:在下方插入行(选区跨行不删正文、反向选区 / 多光标、块内缩进)、删除行保留原列(末行 /
   中间行 / 列超出 / 多光标 / 跨行选区 / 空文档)、转到括号(贴着左 / 右括号、空括号对、外层右括号、其后第一个括号、无括号收成光标、
   多光标、字符串 / 注释里的括号不算、YAML 键 / 值按实例判断(先后两个文档)、JSON 带引号的键 / Markdown 行内代码里的括号不算、
-  不同类括号交错 `x( [ ) ]`、模板字符串 `${}`、旧式模式、10 万字符最坏情况 CPU 时间(含 10 万字符 YAML))、CSS / HTML 切换行注释的光标落点(行首 / 行尾 / 空行 / 再按去掉)
+  不同类括号交错 `x( [ ) ]`、模板字符串 `${}`、旧式模式、10 万字符最坏情况 CPU 时间(含 10 万字符 YAML))、CSS / HTML 切换行注释的光标落点(行首 / 行尾 / 空行 / 再按去掉)、
+  上移 / 下移行时边界选区原地保留(主光标在 / 不在边界、主选区下标)、复制行(⌘L 后连按 ⇧⌥↑ 选区不增长 / ⇧⌥↓、相邻行逐选区、同一行去重、
+  空行、止于行首的跨行选区、行尾光标)、mac ⌘⌫ / ⌘⌦ 键表命令(有选区从行首删、行首删换行、多光标合并、自动换行按逻辑行、⌘⌦ 有选区只删选区)
 - e2e `tests/e2e/editor-text-commands.spec.ts`:⌘Enter 从空行选到下一行中间不删正文、打字后马上退格 / ⇧⌘K 的撤销粒度
   (见 `editor-undo-stops`)、⌘U 打字后不撤字、⌥⌘↓ / ⌥ 单击加光标后 Esc 回原光标、有选区 ⌥⌘↓ 平移整个选区、
-  行首全角空格 ⌘] / ⌘[ 不删它、选中 `Foo` ⌘D 不区分大小写、⌥⌘↓ 把光标加进折叠区即展开(键入落在看得见的行)
+  行首全角空格 ⌘] / ⌘[ 不删它、选中 `Foo` ⌘D 不区分大小写、⌥⌘↓ 把光标加进折叠区即展开(键入落在看得见的行)、
+  主光标在末行 ⌥ 单击首行加光标后 ⌥↑(首行光标保留)、选中 `world` ⌘⌫ 得空行(mac)
 - `text-commands-fold.spec.ts`:折叠包住光标的最内层区域(嵌套 / 首末行 / 多光标 / 光标不藏)、展开占位行、全部折叠所有层级(展开外层内层仍折叠 / 不重复加 / 光标移到最外层折叠起点)与全部展开;选区两端各自不藏进折叠(全部折叠 / 折叠 / 直接加折叠的事务;anchor 或 head 在内、两端在不同折叠、多光标、端点在折叠边界不动、打字只改看得见的选区);任何选区起点落进折叠即展开(⌥⌘↓、非主选区展开所有层级、只有 head 在内不展开、1 万折叠 × 2 万选区一次事务不按平方);展开后主光标在视口外才居中滚动(在视口内 / 未展开不滚)(挂载后 `forceParsing` 解析完语法树再测:首次解析只有约 20ms 预算,高负载下 `foldable()` 为 null)
 - `text-commands-fold-large.spec.ts`:解析预算压到 2ms 模拟大文档:全部折叠分片续解析后一次折完、等待期间全部展开取消、等待期间视图销毁后用缓存的状态重挂接着折完(全部展开过的不再折);区域超过 5000 按层级截断(`limitFoldingRegions` 纯函数另测)
 - `occurrence-commands-sliced.spec.ts`:小文档与不分片的参照实现(CodeMirror 原命令的语义 + VSCode 大小写 / 整词选项,整篇一次搜)随机对照逐项相同(固定种子各 100 轮,参照实现直接在 `{ state, dispatch }` 上跑、分片版本复用一个视图;参照实现按 VSCode 的转义 `u`

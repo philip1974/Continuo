@@ -11,6 +11,8 @@
 //   查找下一个是 F3,见 editor-text-commands)。Esc 关闭查找面板留在键表。
 // - 按组移动 / 选择 / 删除(mac ⌥← / ⌥→ / ⌥⌫ / ⌥⌦,其它 Ctrl+…)→ 换成 VSCode 按词的同名键命令(codemirror-word-operations;
 //   BDD: src/__tests__/editor-word-navigation/)。
+// - mac ⌘⌫ / ⌘⌦(按视觉行删到行首 / 行尾)→ 换成 VSCode deleteAllLeft / deleteAllRight(codemirror-line-operations;
+//   BDD: src/__tests__/editor-text-commands/)。
 // - 鼠标多光标修饰键对齐 VSCode(editor.multiCursorModifier 默认 alt):⌥ 单击添加光标(⌥ 拖动添加一段选区),⌘ / Ctrl 单击不再
 //   加光标(留给打开链接);列选择改为 ⇧⌥ 拖动(CodeMirror 默认 ⌥ 拖动,会把 ⌥ 单击当成单点列选择、清掉其它光标);去掉按住 ⌥
 //   显示十字光标(那是 CodeMirror 列选择的提示,VSCode 没有)。BDD: src/__tests__/editor-mouse-multicursor/
@@ -30,6 +32,7 @@ import {
   cursorSyntaxRight,
   deleteCharForward,
   deleteGroupForward,
+  deleteLineBoundaryBackward,
   deleteLineBoundaryForward,
   deleteToLineEnd,
   historyField,
@@ -58,6 +61,7 @@ import { historyCompartment, undoHistoryExtension } from './codemirror-undo-hist
 import { asDeleteRight, undoStops } from './codemirror-undo-stops';
 import { isCodeMirrorSelectionMatch, selectionMatchHighlight } from './codemirror-selection-match';
 import { deleteWordRight, withVscodeWordCommands } from './codemirror-word-operations';
+import { deleteAllLeft, deleteAllRight } from './codemirror-line-operations';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -93,6 +97,18 @@ export function withForwardDeleteKind(bindings: readonly KeyBinding[]): KeyBindi
     const shift = b.shift && FORWARD_DELETE_COMMANDS.has(b.shift) ? asDeleteRight(b.shift) : undefined;
     if (!run && !shift) return b;
     return { ...b, ...(run ? { run } : {}), ...(shift ? { shift } : {}) };
+  });
+}
+
+/**
+ * mac 的 ⌘⌫ / ⌘⌦(CodeMirror deleteLineBoundaryBackward / Forward:按视觉行、有选区只删选区)换成 VSCode deleteAllLeft /
+ * deleteAllRight(codemirror-line-operations;这两个绑定只在 mac,其它平台 VSCode 同样无默认键)(纯函数)。
+ */
+export function withVscodeDeleteAllCommands(bindings: readonly KeyBinding[]): KeyBinding[] {
+  return bindings.map((b) => {
+    if (b.run === deleteLineBoundaryBackward) return { ...b, run: deleteAllLeft };
+    if (b.run === deleteLineBoundaryForward) return { ...b, run: deleteAllRight };
+    return b;
   });
 }
 
@@ -193,7 +209,9 @@ function buildBasicSetup(): Extension {
       bindings.some((b) => b.run === gotoLine)
         ? keymap.of(
             withForwardDeleteKind(
-              withVscodeWordCommands(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings)))),
+              withVscodeDeleteAllCommands(
+                withVscodeWordCommands(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings)))),
+              ),
             ),
           )
         : ext,
