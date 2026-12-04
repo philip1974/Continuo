@@ -242,6 +242,13 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `EmptyWorkspace` 按钮点击 → fs.selectDirectory → setRoot 的真实 IPC 路径(留 E2E)
 - `initExplorerPersistence` 在 main-app.ts 的接入(已在 explorer-stores 主题测过)
 
+## 深层缩进不横向滚动(`explorer-no-horizontal-scroll.spec.tsx`)
+
+- 行缩进超出侧栏宽度时(如侧栏 280、缩进 16、25 层嵌套)超出部分裁掉:列表不出现横向滚动,聚焦 / 单击深层行、Home 回首行
+  scrollLeft 始终为 0,首行完整可见(VSCode `workbench.list.horizontalScrolling` 默认 false,list.css `.monaco-list-row { overflow: hidden }`)
+- 行的容器(role=tree)`overflow-x: clip`:缩进是行的 paddingLeft,超宽时行(border-box)被撑宽,由容器裁切;clip 不可程序滚动,
+  纵向保持 visible(重命名校验提示浮在下一行之上不被裁)。真实布局见 e2e `explorer-deep-indent-no-hscroll`
+
 ## 焦点行滚出视口仍渲染(`folder-tree-focus-pinned.spec.tsx`)
 
 - 鼠标滚轮把 DOM 焦点所在行滚出视口时,虚拟列表不卸载它:virtualizer 的 `rangeExtractor` 在

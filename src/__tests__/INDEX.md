@@ -1287,6 +1287,7 @@
 
 ## [explorer-tree (M-Explorer Step 4)](./explorer-tree/README.md)
 
+- [`explorer-no-horizontal-scroll.spec.tsx`](./explorer-tree/explorer-no-horizontal-scroll.spec.tsx)
 - [`file-row-focus-style.spec.ts`](./explorer-tree/file-row-focus-style.spec.ts)
 - [`file-row-indent-guides.spec.tsx`](./explorer-tree/file-row-indent-guides.spec.tsx)
 - [`folder-tree-click-modifiers.spec.tsx`](./explorer-tree/folder-tree-click-modifiers.spec.tsx)

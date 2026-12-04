@@ -2818,6 +2818,10 @@ export function FolderTree({ root }: { root: string }) {
               // 选中行按树是否为活动列表着色(tree-active,见 tailwind.css);多选树(VSCode listWidget 多选时 aria-multiselectable)
               data-selection-tree=""
               aria-multiselectable="true"
+              // 横向裁切(VSCode workbench.list.horizontalScrolling 默认 false,list.css `.monaco-list-row { overflow: hidden }`):
+              // 深层行的缩进(paddingLeft)超过列表宽时行被撑宽(border-box 宽 ≥ padding),裁掉超出部分,不撑出滚动区的横向
+              // 滚动、聚焦深层行不横滚。clip 只裁横向、不可程序滚动;纵向保持 visible(重命名校验提示浮在下一行之上)。
+              className="overflow-x-clip"
               onClickCapture={(e) => {
                 // Shift+单击(含 ⌘⇧ 单击):库的 selectUpTo 按 tree.getItems()(含被筛掉的行)取范围、不带 ⌘ 时丢掉其它已选项,
                 // 锚点不在显示中的行(外部删除 / 折叠 / 筛掉)还会选空 → 先按 VSCode 规则修正锚点,再照 VSCode changeSelection
