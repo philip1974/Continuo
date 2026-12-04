@@ -87,6 +87,23 @@ test('输入框(命令面板)里 ⇧F10 → 普通编辑菜单(撤销 / 重做 /
   await expect(commandPaletteInput(window)).toBeFocused();
 });
 
+test('代码编辑器查找框里 ⇧F10 → 输入框自己的编辑菜单(撤销 / 重做 / … / 全选),不是代码编辑器菜单(VSCode showContextMenu 只在 textInputFocus)', async ({
+  window,
+  electronApp,
+}) => {
+  await recordMenus(electronApp);
+  await openATs(window);
+  await window.keyboard.press('ControlOrMeta+KeyF');
+  const search = window.locator('.cm-search [name="search"]');
+  await expect(search).toBeFocused();
+  await window.keyboard.type('const');
+  await window.keyboard.press('Shift+F10');
+  await expect.poll(async () => (await popups(electronApp)).length).toBe(1);
+  const [popup] = await popups(electronApp);
+  expect(popup!.items).toEqual(['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'separator', 'selectall']);
+  await expect(search).toBeFocused();
+});
+
 test('Markdown 编辑模式正文里 ⇧F10 → 普通编辑菜单但没有撤销 / 重做(ProseMirror 自有撤销栈;VSCode 只对 input / textarea 加)', async ({
   window,
   electronApp,

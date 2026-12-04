@@ -585,7 +585,18 @@ export function retainEditorViewStates(isOpen: (tabId: string, groupId: string |
   }
 }
 
-/** 丢弃已关闭的编辑器组的视图状态(VSCode:组移除时清掉该组的 editor memento)。 */
+/** 按编辑器组记下的查找部件状态(组 id → 状态;codemirror-find 的 groupFindSync / restoreGroupFind 读写)。 */
+export interface GroupFindState {
+  readonly open: boolean;
+  readonly search: string;
+  readonly replace: string;
+}
+export const groupFindStates = new Map<string, GroupFindState>();
+
+/**
+ * 丢弃已关闭的编辑器组的视图状态与查找部件状态(VSCode:组移除时清掉该组的 editor memento,该组的代码编辑器控件连同查找状态
+ * 一起销毁;组 id 按最小空号复用,不清则新组凭空弹出旧查找面板)。
+ */
 export function dropEditorViewStatesOfGroups(isGone: (groupId: string) => boolean): void {
   for (const map of ALL_MAPS) {
     for (const key of [...map.keys()]) {
@@ -593,6 +604,7 @@ export function dropEditorViewStatesOfGroups(isGone: (groupId: string) => boolea
       if (g !== ANY_GROUP && isGone(g)) map.delete(key);
     }
   }
+  for (const g of [...groupFindStates.keys()]) if (isGone(g)) groupFindStates.delete(g);
 }
 
 // ── 关闭文件的撤销历史(VSCode files.restoreUndoStack,默认开)──────────

@@ -89,7 +89,9 @@
   卸载时面板开着。区分大小写 / 全字 / 正则 / 保留大小写在**窗口内**所有代码编辑器间共享(内存,不落盘;VSCode 按工作区持久化,
   属刻意简化),新视图挂载时套用。换文件清掉在选区中查找的范围(VSCode `searchScope: null`)。只用于属于编辑器组的
   CodeEditor(代码文件 + Markdown 源码模式);Markdown 编辑模式(Milkdown 自己的查找条)与其代码块不参与。各组各自记录。
-  实现:`groupFindSync` / `restoreGroupFind`(`codemirror-find.ts`)。
+  编辑器组关闭(含收拢回单组)时丢弃该组记下的状态(同视图状态,`dropEditorViewStatesOfGroups`;VSCode 组的代码编辑器控件连同
+  查找状态一起销毁):组 id 按最小空号复用,第 236 轮前关掉组 2 再拆分出的新 `editor:2` 会凭空弹出带旧查找词的面板。
+  实现:`groupFindSync` / `restoreGroupFind`(`codemirror-find.ts`),按组状态存在 `editor-view-state-cache.ts` 的 `groupFindStates`。
 - **Tab 顺序**(VSCode `findWidget.ts` 的 Tab / ⇧Tab 处理):查找框 Tab → 替换框(只读文档无替换框 → 区分大小写);替换框 Tab →
   区分大小写、⇧Tab → 查找框;区分大小写 ⇧Tab → 替换框(有时);正则 Tab → 保留大小写(有替换框时)。其余按 DOM 顺序;带 ⌥ / ⌃ / ⌘
   的不处理。
@@ -147,9 +149,9 @@
 - `find-seed-scope-case.spec.tsx`(⌘F 带入单词、在选区中查找、保留大小写、⌥Enter / ⇧⌘L / ⌘⌥Enter)
 - `find-preserve-case.spec.ts`(保留大小写改写规则)
 - `find-group-tab-switch.spec.tsx`(组内换 tab:面板开关 / 查找词 / 替换词随组、选项与保留大小写共享、范围清掉、不属于组的视图
-  不参与;查找框 / 替换框 / 选项的 Tab 顺序)
-- e2e:`tests/e2e/editor-find-widget.spec.ts` 另含同组 ⌥⌘→ 切 tab(面板仍开、foo、区分大小写开、焦点在编辑器;Esc 后切回不显示)
-  与查找框 Tab → 替换框 → 区分大小写
+  不参与、组关闭后复用同一组 id 不带旧状态;查找框 / 替换框 / 选项的 Tab 顺序)
+- e2e:`tests/e2e/editor-find-widget.spec.ts` 另含同组 ⌥⌘→ 切 tab(面板仍开、foo、区分大小写开、焦点在编辑器;Esc 后切回不显示)、
+  组 2 查找后关掉组 2 再拆分(复用 `editor:2`)不显示查找面板,与查找框 Tab → 替换框 → 区分大小写
 - `find-input-commit.spec.tsx`(input 事件即提交、组字中不提交、非正则字面量、输入时跳到匹配、替换后的起点、大文档待跳转作废、面板关着时 ⌘G)
 - `find-exact-match.spec.tsx`(按原文匹配:é / かが / ñ / ü / 全角 / 组合字符;不区分大小写按折叠:Σ / ς / ſ / µ / ϐ / ϑ / İ / ı / ß;
   计数、高亮、替换、全部替换、⌥Enter、全字、在选区中查找、⌘D、⇧⌘L)

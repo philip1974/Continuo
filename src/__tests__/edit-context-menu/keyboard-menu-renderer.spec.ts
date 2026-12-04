@@ -64,6 +64,17 @@ describe('焦点元素 → 菜单请求', () => {
     expect(editContextMenuRequestFor(document.querySelector('[data-x="c"]'))).toBeNull();
   });
 
+  it('代码编辑器查找面板里的查找框 / 替换框(原生 input)→ 输入框菜单(textField true,kind null),不是代码编辑器菜单(VSCode showContextMenu 只在 textInputFocus)', async () => {
+    const view = mount([codeEditorContextMenuMarker, json()], '{"a": 1}');
+    const panel = document.createElement('div');
+    panel.className = 'cm-panels';
+    panel.innerHTML = '<input data-x="find" value="abc">';
+    view.dom.appendChild(panel);
+    const input = panel.querySelector<HTMLInputElement>('[data-x="find"]')!;
+    input.getBoundingClientRect = () => ({ left: 5, bottom: 12 }) as DOMRect;
+    expect(await editContextMenuRequestFor(input)).toEqual({ x: 5, y: 12, editable: true, hasSelection: false, kind: null, textField: true });
+  });
+
   it('contenteditable(Milkdown):可编辑,kind null;终端(xterm 的 textarea)/ 普通元素 → null', async () => {
     document.body.innerHTML =
       '<div contenteditable="true" data-x="pm">text</div><div class="xterm"><textarea data-x="xt"></textarea></div><button data-x="btn">b</button>';

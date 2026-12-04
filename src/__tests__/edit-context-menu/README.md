@@ -39,7 +39,9 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
   ⇧F10(无其它修饰键)/ 菜单键:焦点在可编辑文本控件上时截住默认行为,经 IPC `window:show-edit-context-menu` 请求 main 弹菜单
   (`keyboard-menu-renderer.spec.ts`)。组件自己 stopPropagation 不影响(设置项输入框)。终端(xterm 的 textarea)不管 —— 终端有自己的菜单。
   - 代码编辑器(CodeMirror):位置 = 主选区 head 的左下角;装了代码编辑器右键菜单的(`codeEditorContextMenuMarker`)带菜单种类
-    (`code` / `code-format` / `code-definition`,同右键),其它 CodeMirror(Milkdown 里的代码块)按普通可编辑元素。
+    (`code` / `code-format` / `code-definition`,同右键),其它 CodeMirror(Milkdown 里的代码块)按普通可编辑元素。只有焦点在编辑区
+    (`contentDOM`)时算代码编辑器;查找框 / 替换框等 CodeMirror 面板里的原生输入框按下面的输入框处理(VSCode
+    `editor.action.showContextMenu` 只在 `textInputFocus` 时生效,查找框里 ⇧F10 弹输入框自己的菜单;第 236 轮:此前弹代码编辑器菜单,与右键不一致)。
   - 输入框 / 多行文本框:没有可取的光标坐标 → 控件左下角;只读 / 禁用 → 不可编辑(同 Chromium 右键:只给「复制」)。
   - contenteditable(Milkdown):选区末端矩形的左下角,取不到 → 元素左下角。
   - 光标滚出视口时先把它滚进来再取坐标(VSCode `contextmenu.ts`:键盘打开时 `revealPosition` 后再取光标位置):CodeMirror 发
@@ -56,4 +58,4 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
 - `tests/e2e/edit-context-menu.spec.ts`:代码编辑器右键(TS / JSON)、命令面板输入框右键(撤销 / 重做 + 剪切 / 复制 / 粘贴 / 全选)、
   Markdown 编辑模式正文与代码块右键(没有撤销 / 重做)、Explorer 行右键不出原生菜单。
 - `tests/e2e/keyboard-context-menu.spec.ts`(mac):代码编辑器里 ⇧F10 → 弹出一次编辑器菜单(带编辑器项),位置在光标左下角、弹在主窗;
-  命令面板输入框里 ⇧F10 → 普通编辑菜单(含撤销 / 重做);Markdown 编辑模式正文里 ⇧F10 → 普通编辑菜单但没有撤销 / 重做;光标滚出视口时 ⇧F10 → 光标先滚回视口,菜单在光标左下角。同 `edit-context-menu.spec.ts`,在 main 里把 `Menu.prototype.popup` 换成记录器(不真正弹出)。
+  命令面板输入框里 ⇧F10 → 普通编辑菜单(含撤销 / 重做);代码编辑器查找框里 ⇧F10 → 同一份输入框菜单;Markdown 编辑模式正文里 ⇧F10 → 普通编辑菜单但没有撤销 / 重做;光标滚出视口时 ⇧F10 → 光标先滚回视口,菜单在光标左下角。同 `edit-context-menu.spec.ts`,在 main 里把 `Menu.prototype.popup` 换成记录器(不真正弹出)。

@@ -13,14 +13,17 @@ import {
   clearGroupFindStates,
   codeEditorFind,
   findInSelectionActive,
+  groupFindSync,
   openFindPanel,
   preserveCaseActive,
+  restoreGroupFind,
   toggleFindInSelection,
   togglePreserveCase,
   toggleSearchOption,
 } from '../../panels/Editor/codemirror-find';
 import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
 import { createTab, useEditorStore } from '../../stores/editor.store';
+import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { ThemeContext } from '../../theme/ThemeProvider';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
@@ -136,6 +139,38 @@ describe('编辑器组内换 tab:查找部件(VSCode findController.onDidChangeM
     expect(searchPanelOpen(b2.view.state)).toBe(true);
     expect(findInSelectionActive(b2.view.state)).toBe(false);
     expect(getSearchQuery(b2.view.state).test).toBeUndefined();
+  });
+
+  it('编辑器组关闭后丢弃该组的查找状态:之后复用同一组 id 的新组不弹出查找面板、不带旧查找词;其它组不受影响', () => {
+    const G2 = 'editor:2';
+    const viewIn = (groupId: string): EditorView => {
+      const v = new EditorView({
+        state: EditorState.create({ doc: TEXT, extensions: [codeEditorFind, groupFindSync(groupId)] }),
+        parent: document.body,
+      });
+      restoreGroupFind(v);
+      return v;
+    };
+    const g1 = viewIn(PRIMARY_EDITOR_GROUP_ID);
+    act(() => void openFindPanel(g1));
+    type(g1, 'search', 'foo');
+    g1.destroy();
+    expect(useEditorStore.getState().splitGroup(PRIMARY_EDITOR_GROUP_ID, G2, A)).toBe(true);
+    const g2 = viewIn(G2);
+    act(() => void openFindPanel(g2));
+    type(g2, 'search', 'zzz');
+    g2.destroy();
+    act(() => useEditorStore.getState().removeGroup(G2, 'all'));
+    expect(useEditorStore.getState().splitGroup(PRIMARY_EDITOR_GROUP_ID, G2, A)).toBe(true);
+    const reused = viewIn(G2);
+    expect(searchPanelOpen(reused.state)).toBe(false);
+    expect(getSearchQuery(reused.state).search).toBe('');
+    reused.destroy();
+    act(() => useEditorStore.getState().removeGroup(G2, 'all'));
+    const g1b = viewIn(PRIMARY_EDITOR_GROUP_ID);
+    expect(searchPanelOpen(g1b.state)).toBe(true);
+    expect(getSearchQuery(g1b.state).search).toBe('foo');
+    g1b.destroy();
   });
 
   it('不属于编辑器组的视图(对比视图等)不参与', () => {

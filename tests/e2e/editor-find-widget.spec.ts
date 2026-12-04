@@ -117,6 +117,48 @@ test('查找:计数「当前 / 总数」、无结果标红并播报、⌥⌘F �
   }
 });
 
+// 组 id 按最小空号复用:组移除时须丢掉该组的查找状态(VSCode 组的代码编辑器控件连同查找状态一起销毁)
+test('组 2 查找 zzz → 关掉组 2 → 再拆分(复用 editor:2):新组没有查找面板', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-find-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'continuo-find-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'a.txt'), 'foo zzz\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      await openTreeItem(win, /^a\.txt$/);
+      const groups = win.locator('[data-editor-panel-root]');
+      await expect(groups.first().locator('.cm-content')).toContainText('foo zzz');
+      await groups.first().locator('.cm-content').click();
+      await win.keyboard.press('ControlOrMeta+Backslash');
+      await expect(groups).toHaveCount(2, { timeout: 10_000 });
+      const g2 = groups.nth(1);
+      await g2.locator('.cm-content').click();
+      await win.keyboard.press('ControlOrMeta+KeyF');
+      await expect(g2.locator('.cm-search [name="search"]')).toBeFocused();
+      await win.keyboard.type('zzz');
+      await expect(g2.locator('.cm-search .cm-search-count')).toHaveText(/\b1\b/);
+      await g2.locator('.cm-content').click();
+      await win.keyboard.press('ControlOrMeta+KeyW');
+      await expect(groups).toHaveCount(1, { timeout: 10_000 });
+
+      await groups.first().locator('.cm-content').click();
+      await win.keyboard.press('ControlOrMeta+Backslash');
+      await expect(groups).toHaveCount(2, { timeout: 10_000 });
+      await expect(groups.nth(1).locator('.cm-content')).toContainText('foo zzz');
+      await expect(win.locator('.cm-search')).toHaveCount(0);
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 // VSCode findController.onDidChangeModel:同组换文件后查找部件仍显示(不抢焦点),查找词带过去,区分大小写等选项共享
 test('同组切换 tab:查找面板仍开、查找词与区分大小写带到新文件,焦点留在编辑器', async () => {
   test.setTimeout(90_000);

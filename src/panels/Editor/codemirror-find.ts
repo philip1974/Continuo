@@ -59,6 +59,7 @@ import { hotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { announceHistoryValue, editorFindHistory, formatFindCount, registerFindWidgetInput, type FindCountState } from './find-widget-model';
 import { MatchScan } from './find-match-scan';
+import { groupFindStates } from './editor-view-state-cache';
 import { buildReplaceStringWithCasePreserved } from './find-preserve-case';
 import { LiteralSearchQuery, escapeRegExpCharacters, literalSearchHighlighter } from './literal-search';
 
@@ -1206,18 +1207,13 @@ const findWidgetPlugin = ViewPlugin.fromClass(FindWidget);
 // 部件是否显示与查找词 / 替换词,选项在窗口内共享(内存,不落盘);组内新视图挂载时套用(restoreGroupFind)。
 // 只用于 CodeEditor(代码文件 + Markdown 源码模式,经 groupFindSync);Markdown 编辑模式与其代码块不参与。
 
-interface GroupFindState {
-  readonly open: boolean;
-  readonly search: string;
-  readonly replace: string;
-}
 interface SharedFindOptions {
   readonly caseSensitive: boolean;
   readonly wholeWord: boolean;
   readonly regexp: boolean;
   readonly preserveCase: boolean;
 }
-const groupFindStates = new Map<string, GroupFindState>();
+// 按组的状态放在视图状态缓存里,随组移除一并丢弃(dropEditorViewStatesOfGroups)
 let sharedFindOptions: SharedFindOptions | null = null;
 
 /** 视图所在编辑器组(只有 groupFindSync 挂上的视图有)。 */

@@ -56,7 +56,10 @@ export function editContextMenuRequestFor(el: Element | null): Promise<EditConte
   const target = el as HTMLElement;
   if (target.closest('.xterm')) return null;
   const cm = target.closest<HTMLElement>('.cm-editor');
-  const view = cm ? EditorView.findFromDOM(cm) : null;
+  const cmView = cm ? EditorView.findFromDOM(cm) : null;
+  // 只有编辑区(contentDOM)走代码编辑器菜单;查找框 / 替换框等面板里的原生输入框走下面的输入框分支
+  //(VSCode editor.action.showContextMenu 只在 textInputFocus 时生效,查找框里 ⇧F10 弹输入框自己的菜单)
+  const view = cmView?.contentDOM.contains(target) ? cmView : null;
   if (view) {
     const main = view.state.selection.main;
     const rest = {
