@@ -488,6 +488,113 @@ describe('afterDelay:后台脏 tab 各自按延迟保存', () => {
     await settle(5_000);
     expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false }]]);
   });
+
+  // 第 232 轮 A1:VSCode 每个工作副本一个计时器。同一文档在多个组打开时,后台计时按文档全局一份:在任一组是活动 tab 由该组的
+  // scheduler 负责;多组都为后台时只排一个;任一含它的组暂停(关闭确认框开着)时不保存。保存不清 dirty,才看得出重复保存。
+  describe('同一文档在多个编辑器组', () => {
+    const keepDirtySave = (): ReturnType<typeof vi.fn<SaveTab>> => vi.fn<SaveTab>(async () => ({ ok: true }));
+    const callsFor = (save: ReturnType<typeof vi.fn<SaveTab>>, id: string): number =>
+      save.mock.calls.filter((c) => c[0] === id).length;
+    const twoGroups = (g1: string[], a1: string, g2: string[], a2: string): void =>
+      useEditorStore.setState({
+        tabs: [tab('/w/a.ts', false), tab('/w/b.ts', false), tab('/w/x.ts', false)],
+        activeTabId: a1,
+        groups: [
+          { id: 'g1', tabIds: g1, activeTabId: a1 },
+          { id: 'g2', tabIds: g2, activeTabId: a2 },
+        ],
+      } as never);
+    const probes = (save: SaveTab, a1: string, a2: string, paused1 = false) => (
+      <>
+        <Probe saveTab={save} opts={{ ...optsFor(a1, s), groupId: 'g1', enabled: !paused1, paused: paused1 }} />
+        <Probe saveTab={save} opts={{ ...optsFor(a2, s), groupId: 'g2' }} />
+      </>
+    );
+
+    it('一组活动、一组后台:编辑一次只保存一次', async () => {
+      twoGroups(['/w/x.ts'], '/w/x.ts', ['/w/a.ts', '/w/x.ts'], '/w/a.ts');
+      const save = keepDirtySave();
+      render(probes(save, '/w/x.ts', '/w/a.ts'));
+      setTab('/w/x.ts', { content: 'new', dirty: true });
+      await settle(5_000);
+      expect(callsFor(save, '/w/x.ts')).toBe(1);
+    });
+
+    it('两组都为后台:编辑一次只保存一次', async () => {
+      twoGroups(['/w/a.ts', '/w/x.ts'], '/w/a.ts', ['/w/b.ts', '/w/x.ts'], '/w/b.ts');
+      const save = keepDirtySave();
+      render(probes(save, '/w/a.ts', '/w/b.ts'));
+      setTab('/w/x.ts', { content: 'new', dirty: true });
+      await settle(5_000);
+      expect(callsFor(save, '/w/x.ts')).toBe(1);
+    });
+
+    it('活动所在组暂停时别组的后台计时不保存', async () => {
+      twoGroups(['/w/x.ts'], '/w/x.ts', ['/w/a.ts', '/w/x.ts'], '/w/a.ts');
+      const save = keepDirtySave();
+      render(probes(save, '/w/x.ts', '/w/a.ts', true));
+      setTab('/w/x.ts', { content: 'new', dirty: true });
+      await settle(60_000);
+      expect(callsFor(save, '/w/x.ts')).toBe(0);
+    });
+
+    it('两组都为后台、其中一组暂停:不保存;恢复后到点保存一次', async () => {
+      twoGroups(['/w/a.ts', '/w/x.ts'], '/w/a.ts', ['/w/b.ts', '/w/x.ts'], '/w/b.ts');
+      const save = keepDirtySave();
+      const view = render(probes(save, '/w/a.ts', '/w/b.ts', true));
+      setTab('/w/x.ts', { content: 'new', dirty: true });
+      await settle(60_000);
+      expect(callsFor(save, '/w/x.ts')).toBe(0);
+      view.rerender(probes(save, '/w/a.ts', '/w/b.ts'));
+      await settle(5_000);
+      expect(callsFor(save, '/w/x.ts')).toBe(1);
+    });
+  });
+
+  // 第 232 轮 A1:后台 tab 保存失败后只在它自己的内容再变化时重新计时(VSCode 只在工作副本内容 / 脏状态变化时排),不因 store 里
+  // 别的变化反复重试;冲突 / 只读失败不再自动重试,直到它变干净(VSCode 冲突 / 错误状态下忽略自动保存)。
+  describe('后台 tab 保存失败后的重试', () => {
+    const failing = (code: string): ReturnType<typeof vi.fn<SaveTab>> =>
+      vi.fn<SaveTab>(async (id) => (id === '/w/b.ts' ? { ok: false, code, message: 'x' } : { ok: true }));
+    const bCalls = (save: ReturnType<typeof vi.fn<SaveTab>>): number => save.mock.calls.filter((c) => c[0] === '/w/b.ts').length;
+    const editA10 = async (): Promise<void> => {
+      for (let i = 0; i < 10; i++) {
+        setTab('/w/a.ts', { content: `a${i}`, dirty: true });
+        await settle(1_000);
+      }
+    };
+
+    it('一般失败:别的 tab 编辑 10 轮不重试;它的内容再变 → 再排一次', async () => {
+      vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
+      useEditorStore.setState({ tabs: [tab('/w/a.ts', false), tab('/w/b.ts', true)], activeTabId: '/w/a.ts' });
+      const save = failing('FS_NO_SPACE');
+      render(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />);
+      await settle(1_000);
+      expect(bCalls(save)).toBe(1);
+      await editA10();
+      expect(bCalls(save)).toBe(1);
+      setTab('/w/b.ts', { content: 'newer' });
+      await settle(1_000);
+      expect(bCalls(save)).toBe(2);
+      await editA10();
+      expect(bCalls(save)).toBe(2);
+    });
+
+    it.each(['EDITOR_DISK_CHANGED', 'FS_READONLY'])('%s:内容再变也不自动重试;变干净后再变脏 → 重新计时', async (code) => {
+      vi.spyOn(notify, 'warn').mockImplementation(() => undefined as never);
+      useEditorStore.setState({ tabs: [tab('/w/a.ts', false), tab('/w/b.ts', true)], activeTabId: '/w/a.ts' });
+      const save = failing(code);
+      render(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />);
+      await settle(1_000);
+      setTab('/w/b.ts', { content: 'newer' });
+      await settle(5_000);
+      expect(bCalls(save)).toBe(1);
+      setTab('/w/b.ts', { originalContent: 'newer', dirty: false });
+      setTab('/w/b.ts', { content: 'again', dirty: true });
+      await settle(1_000);
+      expect(bCalls(save)).toBe(2);
+    });
+  });
 });
 
 // 第 231 轮 B2:VSCode 计时器到点再查模式,关掉自动保存后不保存。此前关掉(延迟变 null)换掉 scheduler,旧 scheduler 的清理把
