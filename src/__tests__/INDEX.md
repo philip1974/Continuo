@@ -725,6 +725,7 @@
 
 - [`editor-find-widget.spec.tsx`](./editor-find-widget/editor-find-widget.spec.tsx)
 - [`find-exact-match.spec.tsx`](./editor-find-widget/find-exact-match.spec.tsx)
+- [`find-group-tab-switch.spec.tsx`](./editor-find-widget/find-group-tab-switch.spec.tsx)
 - [`find-input-commit.spec.tsx`](./editor-find-widget/find-input-commit.spec.tsx)
 - [`find-match-scan.spec.ts`](./editor-find-widget/find-match-scan.spec.ts)
 - [`find-preserve-case.spec.ts`](./editor-find-widget/find-preserve-case.spec.ts)

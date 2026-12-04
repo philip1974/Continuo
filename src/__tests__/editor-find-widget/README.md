@@ -81,7 +81,18 @@
 - **保留大小写**(VSCode `togglePreserveCase`,mac ⌥⌘P,Windows / Linux Alt+P;替换框后的 AB toggle,只读文档无):替换 / 全部替换
   按被替换文本改写替换文本(`buildReplaceStringWithCasePreserved`):全大写 → 全大写、全小写 → 全小写、首字母大写 → 首字母大写、
   首字母小写 → 首字母小写;匹配与替换文本含同样段数的 `-` 或 `_`(只含其一)时逐段套用。正则替换文本引用 `$&` / `$n` 时不改写
-  (VSCode 只对静态替换文本生效)。开关在同一编辑器内跨面板开关保留。
+  (VSCode 只对静态替换文本生效)。开关在同一编辑器内跨面板开关保留,组内换 tab 随其它选项共享(见「组内换 tab」)。
+- **组内换 tab**(VSCode `findController.onDidChangeModel`:每组一个编辑器控件,换 tab 只换模型;部件显示着就以
+  `FindStartFocusAction.NoFocusChange`、不从选区带入的方式重新显示;选项按 `StorageScope.WORKSPACE` 存、换模型时读回):
+  同一编辑器组里查找面板开着时切到别的 tab(切换 / 关闭当前 tab 后换到下一个 / Markdown 切回源码模式),新文件上面板照样显示,
+  查找框 / 替换框带上原来的词,焦点不进查找框(原先在编辑器仍在编辑器);面板关着则换过去也不显示 —— 即使那个 tab 自己上次
+  卸载时面板开着。区分大小写 / 全字 / 正则 / 保留大小写在**窗口内**所有代码编辑器间共享(内存,不落盘;VSCode 按工作区持久化,
+  属刻意简化),新视图挂载时套用。换文件清掉在选区中查找的范围(VSCode `searchScope: null`)。只用于属于编辑器组的
+  CodeEditor(代码文件 + Markdown 源码模式);Markdown 编辑模式(Milkdown 自己的查找条)与其代码块不参与。各组各自记录。
+  实现:`groupFindSync` / `restoreGroupFind`(`codemirror-find.ts`)。
+- **Tab 顺序**(VSCode `findWidget.ts` 的 Tab / ⇧Tab 处理):查找框 Tab → 替换框(只读文档无替换框 → 区分大小写);替换框 Tab →
+  区分大小写、⇧Tab → 查找框;区分大小写 ⇧Tab → 替换框(有时);正则 Tab → 保留大小写(有替换框时)。其余按 DOM 顺序;带 ⌥ / ⌃ / ⌘
+  的不处理。
 - **选中所有匹配 / 全部替换**:⌥Enter(VSCode `editor.action.selectAllMatches`,查找面板开着时编辑区与面板里都生效;面板「全部」
   按钮同)把范围内全部匹配(含正则空匹配,不封顶)选成多个选区,原选区恰是某个匹配时它作主选区,焦点回到编辑区,面板保持打开;
   查找框 / 替换框里 ⇧⌘L(Windows / Linux Ctrl+Shift+L;VSCode 查找控件拥有查找条件时的 selectHighlights)按查找条件选中,焦点
@@ -135,6 +146,10 @@
 - `find-replace-step.spec.tsx`(替换一次一步、空匹配逐个前进)
 - `find-seed-scope-case.spec.tsx`(⌘F 带入单词、在选区中查找、保留大小写、⌥Enter / ⇧⌘L / ⌘⌥Enter)
 - `find-preserve-case.spec.ts`(保留大小写改写规则)
+- `find-group-tab-switch.spec.tsx`(组内换 tab:面板开关 / 查找词 / 替换词随组、选项与保留大小写共享、范围清掉、不属于组的视图
+  不参与;查找框 / 替换框 / 选项的 Tab 顺序)
+- e2e:`tests/e2e/editor-find-widget.spec.ts` 另含同组 ⌥⌘→ 切 tab(面板仍开、foo、区分大小写开、焦点在编辑器;Esc 后切回不显示)
+  与查找框 Tab → 替换框 → 区分大小写
 - `find-input-commit.spec.tsx`(input 事件即提交、组字中不提交、非正则字面量、输入时跳到匹配、替换后的起点、大文档待跳转作废、面板关着时 ⌘G)
 - `find-exact-match.spec.tsx`(按原文匹配:é / かが / ñ / ü / 全角 / 组合字符;不区分大小写按折叠:Σ / ς / ſ / µ / ϐ / ϑ / İ / ı / ß;
   计数、高亮、替换、全部替换、⌥Enter、全字、在选区中查找、⌘D、⇧⌘L)

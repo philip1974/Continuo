@@ -20,13 +20,15 @@
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):matchFind / startFindKeepFocus 移植自
 // findController.ts 的 matchFindAction / CommonFindController._start;边输入边跳转的起点(FindWidget.startPos / commit)移植自
 // findDecorations.ts 的 startPosition 与 findModel.ts 的 research(moveCursor);替换后的起点移植自 findModel.ts 的 replace()
-//(setStartPosition)与 _executeEditorCommand(_ignoreModelContentChanged)。
+//(setStartPosition)与 _executeEditorCommand(_ignoreModelContentChanged);组内换 tab 的 restoreGroupFind 移植自 findController.ts
+// 的 onDidChangeModel;查找框 / 替换框 / 选项的 Tab 顺序(focusByTab)移植自 findWidget.ts 的 Tab / ⇧Tab 处理。
 //
 // 非正则查询按 VSCode TextModelSearch 的语义匹配(转义后的 `u` 正则,不区分大小写加 `i`;按原文、不做 NFKD),见 literal-search。
 
 import {
   EditorSelection,
   EditorState,
+  Facet,
   Prec,
   StateEffect,
   StateField,
@@ -38,6 +40,7 @@ import {
 import { Decoration, EditorView, type DecorationSet, ViewPlugin, keymap, type Command, type ViewUpdate } from '@codemirror/view';
 import {
   SearchQuery,
+  closeSearchPanel,
   findNext,
   findPrevious,
   getSearchQuery,
@@ -958,7 +961,14 @@ class FindWidget {
     if (!this.panel) return undefined;
     this.preserveCase = !this.preserveCase;
     this.render();
+    rememberGroupFind(this.view);
     return true;
+  }
+
+  /** 编辑器组内换 tab 时套用共享的保留大小写(见 restoreGroupFind)。 */
+  setPreserveCase(on: boolean): void {
+    this.preserveCase = on;
+    this.render();
   }
 
   /** 测试用:当前是否保留大小写。 */
@@ -1118,14 +1128,36 @@ class FindWidget {
       event.stopPropagation();
       return;
     }
-    // 替换框回车 = 替换(默认面板的 keydown 调 replaceNext,同按钮);带 ⌥ / ⌃ / ⌘ 的照旧交给默认面板
     const target = event.target as Element | null;
+    if (event.key === 'Tab') {
+      this.focusByTab(event, target);
+      return;
+    }
+    // 替换框回车 = 替换(默认面板的 keydown 调 replaceNext,同按钮);带 ⌥ / ⌃ / ⌘ 的照旧交给默认面板
     if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey || target?.getAttribute?.('name') !== 'replace') return;
     if (target.tagName !== 'INPUT') return;
     event.preventDefault();
     event.stopPropagation();
     this.replace();
   };
+
+  /**
+   * 查找框 / 替换框与选项之间的 Tab 顺序(VSCode findWidget 的 Tab / ⇧Tab 处理):查找框 Tab → 替换框(有替换框时),否则区分大小写;
+   * 替换框 Tab → 区分大小写、⇧Tab → 查找框;区分大小写 ⇧Tab → 替换框(有时);正则 Tab → 保留大小写(有替换框时)。
+   * 其余按 DOM 顺序。带 ⌥ / ⌃ / ⌘ 的不处理。
+   */
+  private focusByTab(event: KeyboardEvent, target: Element | null): void {
+    if (event.altKey || event.ctrlKey || event.metaKey || !this.panel) return;
+    const option = (name: string) => this.panel?.querySelector<HTMLInputElement>(`input[name="${name}"]`) ?? null;
+    let next: HTMLInputElement | null = null;
+    if (target === this.input) next = event.shiftKey ? null : (this.replaceInput ?? option('case'));
+    else if (target === this.replaceInput) next = event.shiftKey ? this.input : option('case');
+    else if (target === option('case')) next = event.shiftKey ? this.replaceInput : null;
+    else if (target === option('re')) next = event.shiftKey ? null : this.preserveCaseInput;
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  }
 
   /**
    * 面板「下一个 / 上一个 / 替换 / 全部替换 / 全部」按钮:同查找框 / 替换框回车、⌘⌥Enter、⌥Enter(捕获阶段截住按钮自己的 onclick;
@@ -1165,6 +1197,103 @@ class FindWidget {
 }
 
 const findWidgetPlugin = ViewPlugin.fromClass(FindWidget);
+
+// ── 编辑器组内换 tab(VSCode findController.onDidChangeModel)──────────────────────────────────────────────────────
+//
+// VSCode 每个编辑器组一个代码编辑器控件,换 tab 只换模型:查找词 / 替换词留在控件的查找状态上,部件原本显示则换文件后以不抢焦点
+// 方式重新显示(_start:NoFocusChange、不从选区带入);大小写 / 全字 / 正则 / 保留大小写存在工作区存储(StorageScope.WORKSPACE),
+// 换模型时读回 —— 各编辑器共享。Continuo 每个 tab 一个视图(切 tab 按 tab 重挂),查找状态在各自的 EditorState 里:这里按组记下
+// 部件是否显示与查找词 / 替换词,选项在窗口内共享(内存,不落盘);组内新视图挂载时套用(restoreGroupFind)。
+// 只用于 CodeEditor(代码文件 + Markdown 源码模式,经 groupFindSync);Markdown 编辑模式与其代码块不参与。
+
+interface GroupFindState {
+  readonly open: boolean;
+  readonly search: string;
+  readonly replace: string;
+}
+interface SharedFindOptions {
+  readonly caseSensitive: boolean;
+  readonly wholeWord: boolean;
+  readonly regexp: boolean;
+  readonly preserveCase: boolean;
+}
+const groupFindStates = new Map<string, GroupFindState>();
+let sharedFindOptions: SharedFindOptions | null = null;
+
+/** 视图所在编辑器组(只有 groupFindSync 挂上的视图有)。 */
+const findGroupFacet = Facet.define<string, string | null>({ combine: (values) => values[0] ?? null });
+
+function rememberGroupFind(view: EditorView): void {
+  const groupId = view.state.facet(findGroupFacet);
+  if (groupId === null) return;
+  const q = getSearchQuery(view.state);
+  groupFindStates.set(groupId, { open: searchPanelOpen(view.state), search: q.search, replace: q.replace });
+  sharedFindOptions = {
+    caseSensitive: q.caseSensitive,
+    wholeWord: q.wholeWord,
+    regexp: q.regexp,
+    preserveCase: view.plugin(findWidgetPlugin)?.preservingCase ?? false,
+  };
+}
+
+/** CodeEditor 用:按编辑器组 groupId 记下查找部件状态(面板开关 / 查询变化时)。 */
+export function groupFindSync(groupId: string): Extension {
+  return [
+    findGroupFacet.of(groupId),
+    EditorView.updateListener.of((update) => {
+      const { startState, state } = update;
+      if (searchPanelOpen(startState) === searchPanelOpen(state) && getSearchQuery(startState).eq(getSearchQuery(state))) return;
+      rememberGroupFind(update.view);
+    }),
+  ];
+}
+
+/**
+ * 组内新视图挂载后调用(切 tab / 关 tab 后换到下一个 / Markdown 切回源码模式):套用本组记下的查找词 / 替换词与窗口共享的选项,
+ * 清掉在选区中查找的范围(VSCode 换模型 searchScope = null);本组部件开着 → 不移焦点地打开面板,关着 → 关掉复用状态里开着的面板。
+ * 本组还没用过查找 → 只套用选项(都没有则不动)。
+ */
+export function restoreGroupFind(view: EditorView): void {
+  const groupId = view.state.facet(findGroupFacet);
+  if (groupId === null) return;
+  const entry = groupFindStates.get(groupId);
+  const options = sharedFindOptions;
+  if (!entry && !options) return;
+  // 先于下面的派发:派发时 groupFindSync 会按视图当前值重记共享选项
+  if (options) view.plugin(findWidgetPlugin)?.setPreserveCase(options.preserveCase);
+  if (entry?.open && !searchPanelOpen(view.state)) openSearchPanelKeepFocus(view);
+  const q = getSearchQuery(view.state);
+  const next = withQuery(q, {
+    ...(entry ? { search: entry.search, replace: entry.replace } : null),
+    ...(options ? { caseSensitive: options.caseSensitive, wholeWord: options.wholeWord, regexp: options.regexp } : null),
+  });
+  const effects: StateEffect<unknown>[] = [];
+  if (!next.eq(q)) effects.push(setSearchQuery.of(next));
+  if (findInSelectionActive(view.state)) effects.push(setFindScope.of(null));
+  if (effects.length) view.dispatch({ effects });
+  if (entry && !entry.open && searchPanelOpen(view.state)) closeSearchPanel(view);
+}
+
+/** 打开查找面板而不移焦点(默认面板挂载时全选查找框会把焦点移进去):还给原焦点;原焦点已不在(旧视图刚卸载)则移出查找框。 */
+function openSearchPanelKeepFocus(view: EditorView): void {
+  const doc = view.dom.ownerDocument;
+  const active = doc.activeElement;
+  const editorFocused = view.hasFocus;
+  openSearchPanel(view);
+  if (editorFocused) view.focus();
+  else if (active instanceof HTMLElement && active !== doc.body && active.isConnected) {
+    if (active !== doc.activeElement) active.focus();
+  } else {
+    const input = view.dom.querySelector<HTMLElement>('.cm-search [main-field]');
+    if (input && input === doc.activeElement) input.blur();
+  }
+}
+
+/** 测试用:清掉按组记下的查找部件状态与共享选项。 */
+export function clearGroupFindStates(): void {
+  groupFindStates.clear();
+  sharedFindOptions = null;
+}
 
 /**
  * 查找下一个 / 上一个(⌘G / ⇧⌘G、F3 等经命令注册表的入口):计数已完整时用已数到的匹配跳转(VSCode 匹配数在上限内时用装饰跳转),

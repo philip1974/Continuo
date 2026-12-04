@@ -26,7 +26,8 @@ async function openWith(win: Page, file: string, search: string, replace: string
   await expect(win.locator('.cm-search [name="search"]')).toBeFocused();
   if (regexp) await win.keyboard.press(REGEXP_KEY);
   await win.keyboard.type(search);
-  await win.locator('.cm-search input[name="replace"]').click();
+  // 同组换文件时替换框带着上一个文件的替换词(VSCode findController.onDidChangeModel):先全选再输入
+  await win.locator('.cm-search input[name="replace"]').selectText();
   await win.keyboard.type(replace);
 }
 

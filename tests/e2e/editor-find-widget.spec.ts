@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { closeDiscardingUnsaved } from './helpers/close-app';
+import { openTreeItem } from './helpers/explorer';
+import { focusExpect } from './helpers/os-focus';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 
@@ -99,6 +101,61 @@ test('查找:计数「当前 / 总数」、无结果标红并播报、⌥⌘F �
       await win.locator('.cm-content').click();
       await win.keyboard.press(REPLACE_KEY);
       await expect(win.locator('.cm-search input[name="replace"]')).toBeFocused();
+
+      // 查找框 Tab → 替换框;替换框 Tab → 区分大小写(VSCode findWidget Tab 顺序)
+      await search.focus();
+      await win.keyboard.press('Tab');
+      await focusExpect(win.locator('.cm-search input[name="replace"]')).toBeActiveElement();
+      await win.keyboard.press('Tab');
+      await focusExpect(caseBox).toBeActiveElement();
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+// VSCode findController.onDidChangeModel:同组换文件后查找部件仍显示(不抢焦点),查找词带过去,区分大小写等选项共享
+test('同组切换 tab:查找面板仍开、查找词与区分大小写带到新文件,焦点留在编辑器', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-find-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'continuo-find-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'a.txt'), 'foo Foo\n');
+    writeFileSync(path.join(ws, 'b.txt'), 'Foo foo foo\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      await openTreeItem(win, /^a\.txt$/);
+      await openTreeItem(win, /^b\.txt$/);
+      await openTreeItem(win, /^a\.txt$/);
+      await expect(win.locator('.cm-content')).toContainText('foo Foo');
+
+      await openFind(win);
+      await win.keyboard.type('foo');
+      await win.keyboard.press(CASE_KEY);
+      await expect(win.locator('.cm-search [name="case"]')).toBeChecked();
+      await win.locator('.cm-content').click();
+      await focusExpect(win.locator('.cm-content')).toBeActiveElement();
+
+      // 下一个编辑器(mac ⌥⌘→,其它 Ctrl+PageDown)
+      await win.keyboard.press(MAC ? 'Alt+Meta+ArrowRight' : 'Control+PageDown');
+      await expect(win.locator('.cm-content')).toContainText('Foo foo foo');
+      await expect(win.locator('.cm-search [name="search"]')).toHaveValue('foo');
+      await expect(win.locator('.cm-search [name="case"]')).toBeChecked();
+      await expect(win.locator('.cm-search .cm-search-count')).toHaveText(/\b2\b/);
+      await focusExpect(win.locator('.cm-content')).toBeActiveElement();
+
+      // 关掉后切回 a.txt:不再显示
+      await win.keyboard.press('Escape');
+      await expect(win.locator('.cm-search')).toHaveCount(0);
+      await win.keyboard.press(MAC ? 'Alt+Meta+ArrowLeft' : 'Control+PageUp');
+      await expect(win.locator('.cm-content')).toContainText('foo Foo');
+      await expect(win.locator('.cm-search')).toHaveCount(0);
     } finally {
       await closeDiscardingUnsaved(app);
     }

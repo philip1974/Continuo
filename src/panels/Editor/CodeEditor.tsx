@@ -86,7 +86,7 @@ import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { registerEditorRootRebind } from './editor-root-registry';
 import { rebindCodeMirrorRoots } from './codemirror-root';
 import { codeEditorTheme } from './code-editor-theme';
-import { codeEditorFind } from './codemirror-find';
+import { codeEditorFind, groupFindSync, restoreGroupFind } from './codemirror-find';
 import {
   applyChangesToCachedCodeEditorStates,
   fallbackCodeEditorSeed,
@@ -462,7 +462,7 @@ function restoreState(
 
 /**
  * 重挂时不带补全列表(VSCode 编辑器失焦 / 换模型即取消建议):卸载时存下的整份 state 含补全状态,原样复用会在切回 tab 时把旧列表
- * 重新弹出、回车直接接受。查找面板等其它视图状态照旧保留(VSCode 切回同样保留)。BDD: src/__tests__/editor-view-state/
+ * 重新弹出、回车直接接受。其它视图状态照旧保留;查找面板随后按所在组套用(restoreGroupFind)。BDD: src/__tests__/editor-view-state/
  */
 function withoutCompletion(state: EditorState): EditorState {
   let out = state;
@@ -696,6 +696,8 @@ export function CodeEditor({
 
     const publishSelectionStatus = (state: EditorState) =>
       setEditorSelectionStatus(tabId, groupId, selectionStatusOf(state, eolRef.current.length));
+    const store = useEditorStore.getState();
+    const inGroup = !!store.tabs?.some((t) => t.id === tabId) && groupTabsOf(store, groupId).some((t) => t.id === tabId);
 
     const extensions: Extension[] = [
       // basicSetup 去掉与 VSCode 冲突的查找键(⌘⌥G 转到行小面板、Win/Linux 的 Ctrl+G 查找下一个),⌃G 归 workbench.action.gotoLine。
@@ -712,6 +714,9 @@ export function CodeEditor({
       // ⌘F 面板补强(对齐 VSCode 查找控件):匹配计数 / 无结果、⌥⌘C/W/R 切换选项、↑↓ 历史。查找 / 替换 / 查找下一个·上一个的
       // 键经命令注册表分发(可改键)。BDD: src/__tests__/editor-find-widget/、src/__tests__/editor-find-keybindings/
       codeEditorFind,
+      // 组内换 tab 时查找部件开着则重新显示、带上查找词 / 替换词,选项窗口内共享(VSCode findController.onDidChangeModel);
+      // 只对属于本组的 tab(对比视图等不属于任何组)
+      inGroup ? groupFindSync(groupId) : [],
       themeCompartment.current.of(themeExt),
       phrasesCompartment.current.of(codeMirrorPhrases()),
       labelCompartment.current.of(codeMirrorContentLabel(appliedLabelRef.current)),
@@ -844,6 +849,8 @@ export function CodeEditor({
       });
     }
     viewRef.current = view;
+    // 先于 attachView:登记聚焦句柄时兑现的待聚焦请求不被打开面板抢走
+    restoreGroupFind(view);
     publishSelectionStatus(view.state);
     // 引用 view 的闭包(接收修改 / 聚焦 / 卸载清理)放在 attachView 的作用域里:与上面进了 state.config 的扩展闭包同一作用域的话,
     // V8 共享闭包上下文 → 扩展闭包都保留 view;状态经视图状态缓存交给新视图后(语言字段仍指旧 state)旧视图连同 DOM 逐个成链留存。

@@ -212,7 +212,7 @@ test('查找词 `\\n`(字面量):在选区中查找只数选区内的,不漏', a
   await expect(count(window)).toHaveText(/^(\d+ \/ )?2\b/);
 });
 
-test('面板关着时 ⌘G:重新显示面板并跳到下一个,焦点留在编辑区;从未查过时带入光标处单词', async ({ window, workspaceRoot }) => {
+test('面板关着时 ⌘G:重新显示面板并跳到下一个,焦点留在编辑区;查找词为空时带入光标处单词', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'next.ts'), '\ntop 1\ntop 2\ntop 3\n');
   writeFileSync(path.join(workspaceRoot, 'word.ts'), 'word x\nfoo word\n');
   await openAtStart(window, 'next.ts');
@@ -228,6 +228,13 @@ test('面板关着时 ⌘G:重新显示面板并跳到下一个,焦点留在编�
   await expect(content(window)).toBeFocused();
 
   await openAtStart(window, 'word.ts');
+  // 同组换文件:面板照样显示、带着 top(VSCode findController.onDidChangeModel);清空查找词再关掉 = 查找词为空
+  await expect(search(window)).toHaveValue('top');
+  await search(window).fill('');
+  await window.keyboard.press('Escape');
+  await expect(window.locator('.cm-search')).toHaveCount(0);
+  await expect(content(window)).toBeFocused();
+  await window.keyboard.press('Meta+ArrowUp');
   await window.keyboard.press('ArrowRight');
   await window.keyboard.press('ArrowRight');
   await window.keyboard.press('Meta+KeyG');
