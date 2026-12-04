@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImageViewer } from '../../panels/Editor/ImageViewer';
 import {
+  CODE_EDITOR_VIEW_STATE_LIMIT,
   clearEditorViewStates,
   imageViewStateOf,
   persistedEditorViewStateOf,
@@ -376,6 +377,39 @@ describe('图片预览缩放', () => {
     await act(async () => {
       await Promise.resolve();
     });
+    expect(imageViewStateOf(P, 'editor:3')).toEqual(at400);
+  });
+
+  // 第 235 轮:同值挂载回写直接返回,连缓存的「最近使用」也不刷新 → 常看的图片按最久未用先被淘汰(VSCode LRUCache.get 读取即刷新)。
+  it('挂载时本组已有同一状态 → 仍算最近使用,不被优先淘汰(「别的组最近」的回退顺序仍按写入)', async () => {
+    const P = '/w/a.png';
+    const at200 = { scale: 2, scrollLeft: 0, scrollTop: 0 } as const;
+    const at400 = { scale: 4, scrollLeft: 0, scrollTop: 0 } as const;
+    saveImageViewState(P, at200, 'editor:2');
+    saveImageViewState(P, at400, 'editor');
+    for (let i = 0; i < CODE_EDITOR_VIEW_STATE_LIMIT - 2; i += 1) saveImageViewState(`/w/o${i}.png`, at200, 'editor');
+    render(
+      <EditorGroupIdContext.Provider value="editor:2">
+        <ImageViewer tabId={P} filePath={P} />
+      </EditorGroupIdContext.Provider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // 再写一条 → 超出上限淘汰最久未用的:是组 1 的 P(组 2 的 P 刚挂载用过)
+    saveImageViewState('/w/new.png', at200, 'editor');
+    expect(persistedEditorViewStateOf(P, undefined, 'editor:2')?.image).toEqual(at200);
+    expect(persistedEditorViewStateOf(P, undefined, 'editor')).toBeUndefined();
+    expect(persistedEditorViewStateOf('/w/o0.png', undefined, 'editor')?.image).toEqual(at200);
+  });
+
+  it('同值挂载回写不改变「别的组最近」的回退:组 1 后写的仍优先', async () => {
+    const P = '/w/a.png';
+    const at200 = { scale: 2, scrollLeft: 0, scrollTop: 0 } as const;
+    const at400 = { scale: 4, scrollLeft: 0, scrollTop: 0 } as const;
+    saveImageViewState(P, at200, 'editor:2');
+    saveImageViewState(P, at400, 'editor');
+    saveImageViewState(P, at200, 'editor:2');
     expect(imageViewStateOf(P, 'editor:3')).toEqual(at400);
   });
 

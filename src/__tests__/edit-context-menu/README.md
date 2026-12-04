@@ -6,6 +6,10 @@
   - 可编辑元素(`isEditable`):「撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选」(VSCode 输入框右键菜单 `textInputActions.ts`
     `createTextInputActions` 同顺序;文案复用应用菜单 `menu.edit.undo / redo`,与同菜单的剪切 / 全选一样取应用编辑菜单的词:中文「撤销 / 重做」,VSCode 中文包输入框菜单为「撤消 / 恢复」,英 / 韩一致),用 Electron role 菜单项,
     可用性分别取 `editFlags.canUndo / canRedo / canCut / canCopy / canPaste / canSelectAll`(不可用的项置灰,不隐藏);全都不可用则不弹。
+    **撤销 / 重做(及其后的分隔线)只给原生输入框 / 多行文本框**(Chromium `params.formControlType` 为 `input-*` / `text-area`;VSCode 同样只对
+    `HTMLInputElement / HTMLTextAreaElement` 加这两项):Markdown 编辑模式的 Milkdown 正文(contenteditable)与其中的代码块(CodeMirror)
+    各有自己的撤销栈,Chromium 原生撤销与之不一致(回车后置灰 / 键盘打开时可用但无效 / 重做总置灰)→ 这些编辑器的普通编辑菜单为
+    「剪切 / 复制 / 粘贴 / ─ / 全选」(撤销走应用菜单「编辑 → 撤销」或 ⌘Z,由编辑器自己的撤销栈执行)。
     **刻意差异**:VSCode 的这六项恒可用,Continuo 按 Chromium 给的 editFlags 置灰(键盘打开时读不到撤销栈,撤销 / 重做按可编辑恒可用)。
   - 非可编辑但有选中文本(`selectionText` 非空且 `canCopy`):只给「复制」。
   - 其余(非可编辑、无选区):不弹菜单。
@@ -41,13 +45,15 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
   - 光标滚出视口时先把它滚进来再取坐标(VSCode `contextmenu.ts`:键盘打开时 `revealPosition` 后再取光标位置):CodeMirror 发
     `scrollIntoView` 事务、等它的测量 / 滚动帧过后取主选区 head 的坐标;contenteditable 逐层滚动可滚动的祖先,让选区末端进入可视区。
     菜单不弹在窗口顶 / 底边上。
-- main(`popupEditContextMenuAt`,`keyboard-menu-main.spec.ts`):按 renderer 给的「可编辑 / 有选区」换算成右键时的 editFlags
-  (可编辑:可撤销 / 重做 / 粘贴 / 全选,有选区才可剪切 / 复制),用同一个 `buildEditContextMenuTemplate` 生成菜单,弹在发起方窗口(带 `popoutName` →
+- main(`popupEditContextMenuAt`,`keyboard-menu-main.spec.ts`):按 renderer 给的「可编辑 / 有选区 / 是否原生输入框(`textField`)」换算成右键时的 editFlags
+  与 formControlType(可编辑:可撤销 / 重做 / 粘贴 / 全选,有选区才可剪切 / 复制;撤销 / 重做只在原生输入框出现,同右键),用同一个 `buildEditContextMenuTemplate` 生成菜单,弹在发起方窗口(带 `popoutName` →
   它打开的那个子窗)的光标处(CSS 像素 × 窗口缩放)。坐标非法 / 多余字段拒收;子窗已关 → 不弹。
 
 **差异(刻意)**:输入框的菜单位置是控件左下角而非光标处(DOM 不给输入框光标坐标;VSCode 的输入框没有 ⇧F10)。
 
 ## 端到端
 
+- `tests/e2e/edit-context-menu.spec.ts`:代码编辑器右键(TS / JSON)、命令面板输入框右键(撤销 / 重做 + 剪切 / 复制 / 粘贴 / 全选)、
+  Markdown 编辑模式正文与代码块右键(没有撤销 / 重做)、Explorer 行右键不出原生菜单。
 - `tests/e2e/keyboard-context-menu.spec.ts`(mac):代码编辑器里 ⇧F10 → 弹出一次编辑器菜单(带编辑器项),位置在光标左下角、弹在主窗;
-  命令面板输入框里 ⇧F10 → 普通编辑菜单;光标滚出视口时 ⇧F10 → 光标先滚回视口,菜单在光标左下角。同 `edit-context-menu.spec.ts`,在 main 里把 `Menu.prototype.popup` 换成记录器(不真正弹出)。
+  命令面板输入框里 ⇧F10 → 普通编辑菜单(含撤销 / 重做);Markdown 编辑模式正文里 ⇧F10 → 普通编辑菜单但没有撤销 / 重做;光标滚出视口时 ⇧F10 → 光标先滚回视口,菜单在光标左下角。同 `edit-context-menu.spec.ts`,在 main 里把 `Menu.prototype.popup` 换成记录器(不真正弹出)。

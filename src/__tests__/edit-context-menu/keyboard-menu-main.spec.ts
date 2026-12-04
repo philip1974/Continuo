@@ -67,7 +67,7 @@ const sender = {};
 const call = (raw: unknown) =>
   h.handlers.get(WINDOW_CHANNELS.SHOW_EDIT_CONTEXT_MENU)!({ sender, senderFrame: { url: 'file:///renderer/index.html' } }, raw);
 
-const request = { x: 100, y: 40, editable: true, hasSelection: false, kind: null };
+const request = { x: 100, y: 40, editable: true, hasSelection: false, kind: null, textField: true };
 
 beforeEach(() => {
   h.handlers.clear();
@@ -80,7 +80,12 @@ beforeEach(() => {
 });
 
 describe('键盘打开编辑菜单(main)', () => {
-  it('普通可编辑元素:撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选;撤销 / 重做可用(读不到撤销栈,同 VSCode 恒可用);无选区时剪切 / 复制置灰;弹在光标处(按窗口缩放换算)', () => {
+  it('contenteditable / Markdown 代码块(非原生输入框)→ 没有撤销 / 重做(各自有撤销栈;VSCode 只对 input / textarea 加)', () => {
+    popupEditContextMenuAt(win(1) as never, { ...request, textField: false }, getMainT());
+    expect(shape()).toEqual(['cut', 'copy', 'paste', 'separator', 'selectAll']);
+  });
+
+  it('原生输入框:撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选;撤销 / 重做可用(读不到撤销栈,同 VSCode 恒可用);无选区时剪切 / 复制置灰;弹在光标处(按窗口缩放换算)', () => {
     const w = win(1, { zoom: 1.2 });
     expect(popupEditContextMenuAt(w as never, request, getMainT())).toBe(true);
     expect(shape()).toEqual(['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'separator', 'selectAll']);
@@ -131,7 +136,7 @@ describe('IPC window:show-edit-context-menu', () => {
   it('子窗不存在 → 不弹(false);坐标非法 / 多余字段 → 拒收', async () => {
     h.senderToWindow.set(sender, win(1));
     await expect(call({ ...request, popoutName: 'gone' })).resolves.toEqual({ ok: true, data: false });
-    for (const bad of [{ ...request, x: -1 }, { ...request, y: Number.NaN }, { ...request, x: 1e9 }, { ...request, extra: 1 }, { ...request, kind: 'x' }]) {
+    for (const bad of [{ ...request, x: -1 }, { ...request, y: Number.NaN }, { ...request, x: 1e9 }, { ...request, extra: 1 }, { ...request, kind: 'x' }, { ...request, textField: undefined }]) {
       expect(((await call(bad)) as { ok: boolean }).ok).toBe(false);
     }
     expect(h.popup).toHaveBeenCalledTimes(0);

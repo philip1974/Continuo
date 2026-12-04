@@ -1,8 +1,11 @@
 // mac:代码编辑器 / 输入框里 ⇧F10(VSCode editor.action.showContextMenu)→ main 在光标处弹原生编辑菜单。
 // Playwright 看不到原生菜单:同 edit-context-menu.spec,在 main 里把 Menu.prototype.popup 换成记录器(不真正弹出),
 // 记下菜单项与弹出参数。光标滚出视口时先滚进来再弹。BDD: src/__tests__/edit-context-menu/
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
+import { EDITOR_MODE_EDIT, editorModeButton } from './helpers/editor';
 import { commandPaletteInput, openCommandPalette } from './helpers/palette';
 
 test.skip(process.platform !== 'darwin', '只在 mac 由应用接管(其它平台 Chromium 原生把 ⇧F10 变成 contextmenu)');
@@ -82,6 +85,24 @@ test('输入框(命令面板)里 ⇧F10 → 普通编辑菜单(撤销 / 重做 /
   const [popup] = await popups(electronApp);
   expect(popup!.items).toEqual(['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'separator', 'selectall']);
   await expect(commandPaletteInput(window)).toBeFocused();
+});
+
+test('Markdown 编辑模式正文里 ⇧F10 → 普通编辑菜单但没有撤销 / 重做(ProseMirror 自有撤销栈;VSCode 只对 input / textarea 加)', async ({
+  window,
+  electronApp,
+  workspaceRoot,
+}) => {
+  writeFileSync(path.join(workspaceRoot, 'notes.md'), '# Title\n\nbody text\n');
+  await recordMenus(electronApp);
+  await window.locator('text=notes.md').first().click();
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror[contenteditable="true"]');
+  await expect(pm).toContainText('body text', { timeout: 10_000 });
+  await pm.getByText('body text').click();
+  await window.keyboard.press('Shift+F10');
+  await expect.poll(async () => (await popups(electronApp)).length).toBe(1);
+  const [popup] = await popups(electronApp);
+  expect(popup!.items).toEqual(['cut', 'copy', 'paste', 'separator', 'selectall']);
 });
 
 test('光标滚出视口时 ⇧F10:先把光标滚进来,菜单弹在光标附近(不在窗口顶 / 底边)', async ({ window, electronApp }) => {

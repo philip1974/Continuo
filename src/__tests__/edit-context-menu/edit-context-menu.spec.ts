@@ -45,10 +45,12 @@ function makeWindow() {
   installEditContextMenu(win as never, getMainT);
   return {
     win,
-    rightClick: (params: { isEditable: boolean; selectionText: string; editFlags: Flags }) =>
+    rightClick: (params: { isEditable: boolean; selectionText: string; editFlags: Flags; formControlType?: string }) =>
       webContents.emit('context-menu', { preventDefault: vi.fn() }, params),
   };
 }
+
+const INPUT = 'input-text';
 
 type Item = { role?: string; type?: string; label?: string; enabled?: boolean };
 const lastTemplate = (): Item[] => buildFromTemplate.mock.lastCall![0] as Item[];
@@ -62,9 +64,11 @@ beforeEach(() => {
 });
 
 describe('可编辑元素右键 → 原生编辑菜单', () => {
-  it('可编辑元素:撤销 / 重做 / 分隔 / 剪切 / 复制 / 粘贴 / 分隔 / 全选(role 项;VSCode createTextInputActions),弹在该窗口', () => {
+  it('原生输入框 / 多行文本框:撤销 / 重做 / 分隔 / 剪切 / 复制 / 粘贴 / 分隔 / 全选(role 项;VSCode createTextInputActions),弹在该窗口', () => {
     const { win, rightClick } = makeWindow();
-    rightClick({ isEditable: true, selectionText: 'abc', editFlags: ALL });
+    rightClick({ isEditable: true, selectionText: 'abc', editFlags: ALL, formControlType: INPUT });
+    expect(lastTemplate()[0]!.role).toBe('undo');
+    rightClick({ isEditable: true, selectionText: 'abc', editFlags: ALL, formControlType: 'text-area' });
 
     expect(lastTemplate().map((i) => i.role ?? i.type)).toEqual([
       'undo',
@@ -87,9 +91,20 @@ describe('可编辑元素右键 → 原生编辑菜单', () => {
     expect(popup).toHaveBeenCalledWith({ window: win });
   });
 
+  it('contenteditable(Milkdown 正文,formControlType none)→ 没有撤销 / 重做(ProseMirror 自有撤销栈,原生撤销不一致;VSCode 只对 input / textarea 加)', () => {
+    const { rightClick } = makeWindow();
+    rightClick({ isEditable: true, selectionText: 'abc', editFlags: ALL, formControlType: 'none' });
+    expect(lastTemplate().map((i) => i.role ?? i.type)).toEqual(['cut', 'copy', 'paste', 'separator', 'selectAll']);
+    // 只有撤销可用、其余都不可用 → 不弹
+    popup.mockClear();
+    rightClick({ isEditable: true, selectionText: '', editFlags: { ...NONE, canUndo: true, canRedo: true }, formControlType: 'none' });
+    expect(popup).not.toHaveBeenCalled();
+  });
+
   it('可用性跟随 editFlags(如只读编辑器:可复制 / 全选,不可剪切 / 粘贴)', () => {
     const { rightClick } = makeWindow();
     rightClick({
+      formControlType: INPUT,
       isEditable: true,
       selectionText: 'x',
       editFlags: { canUndo: false, canRedo: true, canCut: false, canCopy: true, canPaste: false, canSelectAll: true },
@@ -130,11 +145,11 @@ describe('可编辑元素右键 → 原生编辑菜单', () => {
   it('文案按当前语言(每次右键时取):切到中文 / 韩文后立即生效', () => {
     const { rightClick } = makeWindow();
     localeRef.current = 'zh';
-    rightClick({ isEditable: true, selectionText: 'a', editFlags: ALL });
+    rightClick({ isEditable: true, selectionText: 'a', editFlags: ALL, formControlType: INPUT });
     expect(lastTemplate().map((i) => i.label).filter(Boolean)).toEqual(['撤销', '重做', '剪切', '复制', '粘贴', '全选']);
 
     localeRef.current = 'ko';
-    rightClick({ isEditable: true, selectionText: 'a', editFlags: ALL });
+    rightClick({ isEditable: true, selectionText: 'a', editFlags: ALL, formControlType: INPUT });
     expect(lastTemplate().map((i) => i.label).filter(Boolean)).toEqual([
       '실행 취소',
       '다시 실행',
@@ -282,16 +297,13 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
     ]);
   });
 
-  it('无标记 / 读取失败 → 普通编辑菜单(含全选)', async () => {
+  it('无标记 / 读取失败 → 普通编辑菜单(含全选;Markdown 代码块等非原生输入框没有撤销 / 重做)', async () => {
     for (const mark of [null, 'bogus', new Error('frame gone')]) {
       popup.mockClear();
       const { rightClick } = editorWindow(mark);
       rightClick({ isEditable: true, selectionText: '', editFlags: ALL });
       await vi.waitFor(() => expect(popup).toHaveBeenCalledTimes(1));
       expect(lastTemplate().map((i) => i.role ?? i.type)).toEqual([
-        'undo',
-        'redo',
-        'separator',
         'cut',
         'copy',
         'paste',

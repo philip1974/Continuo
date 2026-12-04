@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { ElectronApplication } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { cmSelection } from './helpers/codemirror';
+import { EDITOR_MODE_EDIT, editorModeButton } from './helpers/editor';
 import { commandPaletteInput, openCommandPalette } from './helpers/palette';
 
 /** 把 Menu.prototype.popup 换成记录器(不真正弹出):记下菜单项(id ?? role ?? type)与菜单本身(供点击)。 */
@@ -93,6 +94,26 @@ test('输入框(命令面板)右键:撤销 / 重做 / ─ / 剪切 / 复制 / �
     return g.__ctxMenus!.at(-1)!.items.filter((i) => i.role === 'undo' || i.role === 'redo').map((i) => i.enabled);
   });
   expect(enabled).toEqual([true, false]);
+});
+
+// Milkdown 正文(contenteditable)与其中的代码块(CodeMirror)各有自己的撤销栈,Chromium 原生撤销与之不一致 → 不给撤销 / 重做
+//(VSCode 只对 HTMLInputElement / HTMLTextAreaElement 加);剪切 / 复制 / 粘贴 / 全选照旧。
+test('Markdown 编辑模式正文与代码块右键:没有撤销 / 重做', async ({ window, electronApp, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'notes.md'), '# Title\n\nbody text\n\n```js\nconst x = 1;\n```\n');
+  await recordMenus(electronApp);
+  await window.locator('text=notes.md').first().click();
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror[contenteditable="true"]');
+  await expect(pm).toContainText('body text', { timeout: 10_000 });
+  await pm.getByText('body text').click();
+  await window.keyboard.type('xyz');
+  await pm.getByText('body text').click({ button: 'right' });
+  await expect.poll(() => recorded(electronApp)).toEqual([['cut', 'copy', 'paste', 'separator', 'selectall']]);
+  await pm.locator('.cm-content').getByText('const').click({ button: 'right' });
+  await expect.poll(() => recorded(electronApp)).toEqual([
+    ['cut', 'copy', 'paste', 'separator', 'selectall'],
+    ['cut', 'copy', 'paste', 'separator', 'selectall'],
+  ]);
 });
 
 // 渲染层自定义菜单(Explorer 行 Radix ContextMenu)对 contextmenu 调 preventDefault → webContents 不再发 'context-menu',

@@ -63,6 +63,7 @@ export function editContextMenuRequestFor(el: Element | null): Promise<EditConte
       editable: view.state.facet(EditorView.editable),
       hasSelection: !main.empty,
       kind: codeEditorContextMenuKindOf(view),
+      textField: false,
     };
     // 把主选区 head 滚进视口(已在视口内不滚),等 CodeMirror 的测量 / 滚动帧过后再取坐标
     view.dispatch({ scrollIntoView: true });
@@ -85,6 +86,7 @@ export function editContextMenuRequestFor(el: Element | null): Promise<EditConte
       editable: !field.readOnly && !field.disabled,
       hasSelection,
       kind: null,
+      textField: true,
     });
   }
   if (target.isContentEditable) {
@@ -97,6 +99,7 @@ export function editContextMenuRequestFor(el: Element | null): Promise<EditConte
       editable: true,
       hasSelection: selection !== null && !selection.isCollapsed,
       kind: null,
+      textField: false,
     });
   }
   return null;

@@ -120,7 +120,14 @@ export interface MarkdownModeAnchor {
 const codeStates = new Map<string, CodeEditorViewState>();
 const markdownScrolls = new Map<string, number>();
 const modeAnchors = new Map<string, MarkdownModeAnchor>();
-const imageStates = new Map<string, ImageViewState>();
+// 图片状态另记写入序号:Map 顺序 = 最近使用(淘汰用,同值挂载回写也刷新,同 VSCode LRUCache 读取即刷新);「别的组最近」回退按
+// 写入序号取(同值回写不算新写入,不打乱回退)。
+interface ImageEntry {
+  readonly view: ImageViewState;
+  readonly written: number;
+}
+const imageStates = new Map<string, ImageEntry>();
+let imageWriteSeq = 0;
 const codeSeeds = new Map<string, PersistedCodeViewState>();
 const ALL_MAPS: readonly Map<string, unknown>[] = [codeStates, markdownScrolls, modeAnchors, imageStates, codeSeeds];
 
@@ -306,7 +313,7 @@ export function handOverEditorViewState(tabId: string, fromGroupId: string, toGr
   const image = imageStates.get(imageKey);
   if (image !== undefined) {
     imageStates.delete(imageKey);
-    saveImageViewState(tabId, image, toGroupId);
+    saveImageViewState(tabId, image.view, toGroupId);
   }
 }
 
@@ -320,7 +327,7 @@ export function copyEditorViewStateForSplit(tabId: string, fromGroupId: string, 
   if (entry) saveCodeEditorViewState(tabId, { ...entry, state: withoutUndoHistory(entry.state) }, toGroupId);
   const image =
     ownImageViewStateOf(tabId, fromGroupId) ??
-    (latestInOtherGroup(imageStates, tabId, toGroupId) ? { scale: 'fit' as const, scrollLeft: 0, scrollTop: 0 } : undefined);
+    (latestImageInOtherGroup(tabId, toGroupId) ? { scale: 'fit' as const, scrollLeft: 0, scrollTop: 0 } : undefined);
   if (image) saveImageViewState(tabId, image, toGroupId);
 }
 
@@ -437,17 +444,33 @@ export function takeMarkdownModeAnchor(
   return anchor !== undefined && anchor.mode !== mode ? anchor : undefined;
 }
 
-/** 与本组现有条目相同则不写(挂载时回写取到的状态不算「最近使用」,不打乱别的组按最近取用的顺序)。 */
+/**
+ * 与本组现有条目相同 → 只刷新最近使用(不被优先淘汰),不算新写入(挂载时回写取到的状态不打乱「别的组最近」的回退顺序)。
+ */
 export function saveImageViewState(tabId: string, entry: ImageViewState, groupId = PRIMARY_EDITOR_GROUP_ID): void {
   const key = keyOf(groupId, tabId);
   const cur = imageStates.get(key);
-  if (cur && cur.scale === entry.scale && cur.scrollLeft === entry.scrollLeft && cur.scrollTop === entry.scrollTop) return;
-  touch(imageStates, key, entry);
+  const same =
+    cur !== undefined &&
+    cur.view.scale === entry.scale &&
+    cur.view.scrollLeft === entry.scrollLeft &&
+    cur.view.scrollTop === entry.scrollTop;
+  touch(imageStates, key, same ? cur : { view: entry, written: ++imageWriteSeq });
+}
+
+/** 别的组里该 tab 最近写入的图片状态(不含不分组的回退值)。 */
+function latestImageInOtherGroup(tabId: string, groupId: string): ImageViewState | undefined {
+  let found: ImageEntry | undefined;
+  for (const [key, value] of imageStates) {
+    const g = groupOfKey(key);
+    if (g !== groupId && g !== ANY_GROUP && tabOfKey(key) === tabId && (!found || value.written > found.written)) found = value;
+  }
+  return found?.view;
 }
 
 /** 本组的(含上次会话留给本组的),其次不分组的回退值(会话快照按组写,不取别的组的)。 */
 function ownImageViewStateOf(tabId: string, groupId: string): ImageViewState | undefined {
-  return imageStates.get(keyOf(groupId, tabId)) ?? imageStates.get(keyOf(ANY_GROUP, tabId));
+  return (imageStates.get(keyOf(groupId, tabId)) ?? imageStates.get(keyOf(ANY_GROUP, tabId)))?.view;
 }
 
 /**
@@ -456,9 +479,9 @@ function ownImageViewStateOf(tabId: string, groupId: string): ImageViewState | u
  */
 export function imageViewStateOf(tabId: string, groupId = PRIMARY_EDITOR_GROUP_ID): ImageViewState | undefined {
   return (
-    imageStates.get(keyOf(groupId, tabId)) ??
-    latestInOtherGroup(imageStates, tabId, groupId) ??
-    imageStates.get(keyOf(ANY_GROUP, tabId))
+    imageStates.get(keyOf(groupId, tabId))?.view ??
+    latestImageInOtherGroup(tabId, groupId) ??
+    imageStates.get(keyOf(ANY_GROUP, tabId))?.view
   );
 }
 
@@ -487,7 +510,7 @@ export function seedPersistedEditorViewState(tabId: string, entry: PersistedEdit
     });
   }
   if (entry.scrollTop !== undefined) touch(markdownScrolls, key, entry.scrollTop);
-  if (entry.image !== undefined) touch(imageStates, key, entry.image);
+  if (entry.image !== undefined) touch(imageStates, key, { view: entry.image, written: ++imageWriteSeq });
 }
 
 /**

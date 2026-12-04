@@ -143,6 +143,8 @@ export interface ShowEditContextMenuPayload extends WindowViewActionTarget {
   readonly editable: boolean;
   readonly hasSelection: boolean;
   readonly kind: EditorContextMenuKind | null;
+  /** 焦点是原生 <input> / <textarea>(才有撤销 / 重做项;contenteditable / CodeMirror 自有撤销栈)。 */
+  readonly textField: boolean;
 }
 
 /** popout 子窗的窗口状态(同 VSCode AuxiliaryWindowMode;普通以外的两种才持久化)。 */

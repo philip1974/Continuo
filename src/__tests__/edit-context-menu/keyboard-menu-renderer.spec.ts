@@ -45,13 +45,13 @@ describe('焦点元素 → 菜单请求', () => {
     const view = mount([codeEditorContextMenuMarker, json()], '{"a": 1}');
     view.dispatch({ selection: EditorSelection.range(1, 4) });
     view.coordsAtPos = (pos: number) => ({ left: 10 * pos, right: 10 * pos, top: 5, bottom: 20 });
-    expect(await editContextMenuRequestFor(view.contentDOM)).toEqual({ x: 40, y: 20, editable: true, hasSelection: true, kind: 'code-format' });
+    expect(await editContextMenuRequestFor(view.contentDOM)).toEqual({ x: 40, y: 20, editable: true, hasSelection: true, kind: 'code-format', textField: false });
   });
 
-  it('没装代码编辑器右键菜单的 CodeMirror(如 Markdown 编辑里的代码块)→ 普通编辑菜单(kind null)', async () => {
+  it('没装代码编辑器右键菜单的 CodeMirror(如 Markdown 编辑里的代码块)→ 普通编辑菜单(kind null),不是原生输入框(无撤销 / 重做)', async () => {
     const view = mount([]);
     view.coordsAtPos = () => ({ left: 3, right: 3, top: 0, bottom: 9 });
-    expect(await editContextMenuRequestFor(view.contentDOM)).toMatchObject({ x: 3, y: 9, hasSelection: false, kind: null });
+    expect(await editContextMenuRequestFor(view.contentDOM)).toMatchObject({ x: 3, y: 9, hasSelection: false, kind: null, textField: false });
   });
 
   it('输入框:控件左下角;选区 / 只读跟随控件', async () => {
@@ -59,8 +59,8 @@ describe('焦点元素 → 菜单请求', () => {
     const input = document.querySelector<HTMLInputElement>('[data-x="a"]')!;
     input.getBoundingClientRect = () => ({ left: 7, bottom: 30 }) as DOMRect;
     input.setSelectionRange(0, 2);
-    expect(await editContextMenuRequestFor(input)).toEqual({ x: 7, y: 30, editable: true, hasSelection: true, kind: null });
-    expect(await editContextMenuRequestFor(document.querySelector('[data-x="b"]'))).toMatchObject({ editable: false, hasSelection: false });
+    expect(await editContextMenuRequestFor(input)).toEqual({ x: 7, y: 30, editable: true, hasSelection: true, kind: null, textField: true });
+    expect(await editContextMenuRequestFor(document.querySelector('[data-x="b"]'))).toMatchObject({ editable: false, hasSelection: false, textField: true });
     expect(editContextMenuRequestFor(document.querySelector('[data-x="c"]'))).toBeNull();
   });
 
@@ -70,7 +70,7 @@ describe('焦点元素 → 菜单请求', () => {
     const pm = document.querySelector<HTMLElement>('[data-x="pm"]')!;
     // jsdom 不实现 isContentEditable
     Object.defineProperty(pm, 'isContentEditable', { value: true });
-    expect(await editContextMenuRequestFor(pm)).toMatchObject({ editable: true, kind: null });
+    expect(await editContextMenuRequestFor(pm)).toMatchObject({ editable: true, kind: null, textField: false });
     expect(editContextMenuRequestFor(document.querySelector('[data-x="xt"]'))).toBeNull();
     expect(editContextMenuRequestFor(document.querySelector('[data-x="btn"]'))).toBeNull();
   });
@@ -136,7 +136,7 @@ describe('按键', () => {
     view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }));
     return vi.waitFor(() => {
       expect(showEditContextMenu).toHaveBeenCalledTimes(2);
-      expect(showEditContextMenu).toHaveBeenLastCalledWith({ x: 12, y: 18, editable: true, hasSelection: false, kind: 'code' });
+      expect(showEditContextMenu).toHaveBeenLastCalledWith({ x: 12, y: 18, editable: true, hasSelection: false, kind: 'code', textField: false });
     });
   });
 

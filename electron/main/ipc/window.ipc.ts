@@ -268,6 +268,7 @@ const ShowEditContextMenuInput = z
     editable: z.boolean(),
     hasSelection: z.boolean(),
     kind: z.enum(EDITOR_CONTEXT_MENU_KINDS).nullable(),
+    textField: z.boolean(),
     popoutName: z.string().min(1).max(POPOUT_NAME_MAX).optional(),
   })
   .strict();

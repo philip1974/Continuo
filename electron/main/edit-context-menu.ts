@@ -1,4 +1,4 @@
-// 可编辑元素原生右键菜单(撤销 / 重做 / 剪切 / 复制 / 粘贴 / 全选),对齐 VSCode 输入框右键菜单(textInputActions)。
+// 可编辑元素原生右键菜单(撤销 / 重做(只原生输入框)/ 剪切 / 复制 / 粘贴 / 全选),对齐 VSCode 输入框右键菜单(textInputActions)。
 // 代码编辑器(CodeMirror:代码文件 / Markdown 源码模式)里右键 → VSCode 编辑器右键菜单:
 //   [转到定义 F12 / ─](TS / JS,有语言服务时)/ 更改所有匹配项 ⌘F2 / 格式化文档 ⇧⌥F(有格式化程序时)/ ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板…
 // (VSCode 编辑器右键菜单没有「全选」。)编辑器项点击 = 菜单命令(sendMenuCommand:popout 子窗 → 打开它的主窗执行,作用于该子窗),
@@ -24,13 +24,18 @@ import {
   type EditorContextMenuKind,
 } from '../shared/editor-context-menu';
 
-type EditMenuParams = Pick<ContextMenuParams, 'isEditable' | 'selectionText' | 'editFlags'>;
+type EditMenuParams = Pick<ContextMenuParams, 'isEditable' | 'selectionText' | 'editFlags' | 'formControlType'>;
+
+/** 原生 <input> / <textarea>(Chromium 的撤销栈即控件自身的;contenteditable 为 'none')。 */
+function isNativeTextField(type: ContextMenuParams['formControlType'] | undefined): boolean {
+  return type === 'text-area' || (type?.startsWith('input-') ?? false);
+}
 
 /** 编辑器项点击:执行菜单命令。 */
 export type RunEditorMenuCommand = (id: MenuCommandId) => void;
 
 /**
- * 可编辑:撤销 / 重做 / 剪切 / 复制 / 粘贴 / 全选(不可用置灰),全不可用 → 空;非可编辑有选区:只「复制」;否则空(不弹)。
+ * 可编辑:撤销 / 重做(只原生输入框)/ 剪切 / 复制 / 粘贴 / 全选(不可用置灰),全不可用 → 空;非可编辑有选区:只「复制」;否则空(不弹)。
  * 代码编辑器(editorKind)→ VSCode 编辑器右键菜单的分组与顺序。
  */
 export function buildEditContextMenuTemplate(
@@ -71,9 +76,12 @@ export function buildEditContextMenuTemplate(
     ];
   }
   if (params.isEditable) {
+    // VSCode 输入框右键菜单(createTextInputActions):撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选。
+    // 撤销 / 重做只给原生输入框 / 多行文本框(VSCode 同:只对 HTMLInputElement / HTMLTextAreaElement 加);contenteditable(Milkdown)
+    // 与其中的 CodeMirror 代码块各有自己的撤销栈,Chromium 原生撤销与之不一致 → 不给。
+    const textField = isNativeTextField(params.formControlType);
     if (
-      !editFlags.canUndo &&
-      !editFlags.canRedo &&
+      !(textField && (editFlags.canUndo || editFlags.canRedo)) &&
       !editFlags.canCut &&
       !editFlags.canCopy &&
       !editFlags.canPaste &&
@@ -81,11 +89,14 @@ export function buildEditContextMenuTemplate(
     ) {
       return [];
     }
-    // VSCode 输入框右键菜单(createTextInputActions):撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选。
     return [
-      { role: 'undo', label: t('menu.edit.undo'), enabled: editFlags.canUndo },
-      { role: 'redo', label: t('menu.edit.redo'), enabled: editFlags.canRedo },
-      { type: 'separator' },
+      ...(textField
+        ? ([
+            { role: 'undo', label: t('menu.edit.undo'), enabled: editFlags.canUndo },
+            { role: 'redo', label: t('menu.edit.redo'), enabled: editFlags.canRedo },
+            { type: 'separator' },
+          ] satisfies MenuItemConstructorOptions[])
+        : []),
       { role: 'cut', label: t('menu.edit.cut'), enabled: editFlags.canCut },
       copy,
       { role: 'paste', label: t('menu.edit.paste'), enabled: editFlags.canPaste },
@@ -135,6 +146,8 @@ export interface KeyboardEditMenuRequest {
   readonly editable: boolean;
   readonly hasSelection: boolean;
   readonly kind: EditorContextMenuKind | null;
+  /** 焦点是原生 <input> / <textarea>(才有撤销 / 重做项)。 */
+  readonly textField: boolean;
 }
 
 export function popupEditContextMenuAt(win: BrowserWindow, req: KeyboardEditMenuRequest, t: MainT): boolean {
@@ -143,8 +156,9 @@ export function popupEditContextMenuAt(win: BrowserWindow, req: KeyboardEditMenu
   const params: EditMenuParams = {
     isEditable: editable,
     selectionText: hasSelection ? ' ' : '',
+    formControlType: req.textField ? 'input-text' : 'none',
     editFlags: {
-      // 键盘打开时读不到撤销栈:可编辑即可用(VSCode 输入框菜单的撤销 / 重做恒可用)
+      // 键盘打开时读不到撤销栈:可编辑即可用(VSCode 输入框菜单的撤销 / 重做恒可用;只有原生输入框给这两项)
       canUndo: editable,
       canRedo: editable,
       canCut: editable && hasSelection,
