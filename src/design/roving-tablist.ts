@@ -11,6 +11,8 @@ import { indexOfElement, nextRovingIndex, type RovingMove } from './roving-index
  */
 export function handleTablistArrowKeys(e: KeyboardEvent<HTMLElement>): void {
   const { key } = e;
+  // 带 ⌘ / Ctrl / Alt 的方向键不归 tablist(WAI-ARIA / VSCode 键位要求修饰键完全匹配):不处理也不 preventDefault,交给全局绑定
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (
     key !== 'ArrowRight' &&
     key !== 'ArrowDown' &&

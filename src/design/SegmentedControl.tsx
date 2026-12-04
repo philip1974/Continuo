@@ -55,7 +55,8 @@ export function SegmentedControl<T extends string>({
   // radio group 是「自动激活」—— 方向键同时移焦并切换选中(配合 roving tabindex:仅选中项在
   // Tab 顺序内)。Home/End 跳首尾,左右/上下循环。
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    // 带 ⌘ / Ctrl / Alt 的方向键不归 radiogroup:不处理也不 preventDefault,交给全局绑定
+    if (disabled || e.metaKey || e.ctrlKey || e.altKey) return;
     const { key } = e;
     if (
       key !== 'ArrowRight' &&

@@ -30,6 +30,7 @@ const MOD = isMac ? 'Meta' : 'Control';
 
 const DOC =
   '[dir](../notes/archive) · [note](../notes/note-001#second) · [root](/notes/note-002.md)\n\nbody [js](javascript:alert(1)) [file](file:///etc/hosts)\n';
+const TASK_DOC = '- [ ] see [tasklink](../notes/note-002.md) now\n\nplain [paralink](../notes/note-002.md) end\n';
 const NOTE1 = ['# Note 1', '', ...Array.from({ length: 120 }, (_, i) => `filler ${i + 1}\n`), '## Second', '', 'second body', ''].join('\n');
 
 async function launch(): Promise<Page> {
@@ -42,6 +43,7 @@ async function launch(): Promise<Page> {
   writeFileSync(path.join(ws, 'notes', 'archive', 'old.md'), '# old\n');
   writeFileSync(path.join(ws, 'notes', 'note-001.md'), NOTE1);
   writeFileSync(path.join(ws, 'notes', 'note-002.md'), '# Note 2\n');
+  writeFileSync(path.join(ws, 'daily', 'task.md'), TASK_DOC);
   seedExplorerJson(ud, { root: ws });
   const app = await launchContinuo(ud);
   apps.push(app);
@@ -130,6 +132,28 @@ for (const mode of ['edit', 'preview', 'source'] as const) {
       .toContain('Note 2');
   });
 }
+
+// 第 233 轮 B 组:编辑模式任务项里的链接上 ⌘Enter 只切换勾选(编辑器键位已处理),不再同时打开链接;普通段落里的链接 ⌘Enter 照常打开。
+// BDD: src/__tests__/markdown-link-keyboard/
+test('edit:任务项链接内 ⌘Enter 只切换勾选、不打开链接;段落链接内 ⌘Enter 打开', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await openWorkspaceFile(win, ['daily', 'task.md']);
+  await editorModeButton(win, EDITOR_MODE_EDIT).click();
+  const box = win.locator('main .milkdown li .label-wrapper[role="checkbox"]');
+  await expect(box).toHaveAttribute('aria-checked', 'false', { timeout: 10_000 });
+  // 不带修饰键点链接文字:编辑模式只放光标(不打开)
+  await clickMilkdownLink(win, 'tasklink', false);
+  await win.keyboard.press('ControlOrMeta+Enter');
+  await expect(box).toHaveAttribute('aria-checked', 'true');
+  await win.waitForTimeout(500);
+  await expect(header(win)).toContainText('task.md');
+  await expect(header(win)).not.toContainText('note-002.md');
+
+  await clickMilkdownLink(win, 'paralink', false);
+  await win.keyboard.press('ControlOrMeta+Enter');
+  await expect(header(win)).toContainText('note-002.md', { timeout: 10_000 });
+});
 
 // 编辑 / 预览模式点 javascript: / file: 链接:DOM href 被清空,仍给出与源码模式相同的「出于安全原因未打开」提示;不导航、不外部打开。
 // BDD: src/__tests__/editor-external-link-feedback/

@@ -21,6 +21,9 @@ Notion ⌘Enter 切换待办勾选;WAI-ARIA checkbox 模式(role="checkbox" + ar
   (段落、标题、整个列表……)。选区跨同级多个单位 → 一起移动;到头不动;光标 / 选区跟着走;一步事务,撤销一次还原;
   未改动的块原样写回(原文块按节点认)。
 - **任务勾选**:⌘Enter(Windows / Linux:Ctrl+Enter)在任务列表项里切换勾选(表格里 ⌘Enter 仍是跳出表格,两者按上下文区分);
+  光标在任务项(或表格)里的链接文字上时只做这件事,不再同时打开链接(这次按键改了编辑器状态 → 外层「⌘Enter 打开链接」让路;
+  不能看 defaultPrevented,可编辑 ProseMirror 对任何 Enter 都 preventDefault);普通段落里的链接 ⌘Enter 照常打开。
+  `markdown-link-keyboard/link-keyboard-task-item.spec.tsx`、e2e `markdown-link-targets.spec.ts`);
   勾选框(构建期补丁)role="checkbox"、aria-checked 随状态、可访问名称(三语「任务已完成」);读屏 / 键盘激活(click 且 detail = 0)
   切换;鼠标仍由 pointerdown 切换(不重复)。只读预览:aria-disabled,点击 / 按键都不改文件。普通列表项没有 checkbox 语义。
 - 只读预览里以上按键都不处理。

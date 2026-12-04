@@ -1348,8 +1348,18 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
   // a11y(A152):Cmd/Ctrl+click 跳转的键盘等价 —— Cmd/Ctrl+Enter。键盘用户无法用鼠标修饰键
   // 点击链接;用修饰键(非裸 Enter)避免与可编辑 ProseMirror 的换行冲突。链接定位优先 event
   // target(链接获焦时),退回当前选区 anchorNode 所在的 <a>(caret 落在链接文本里时)。
+  // 编辑器已用这次按键改了文档 / 选区(任务项里 ⌘Enter 切换勾选、表格里 ⌘Enter 跳出表格)→ 不再同时打开链接。不能看 defaultPrevented:
+  // 可编辑的 ProseMirror 对任何 Enter 都 preventDefault。捕获阶段(ProseMirror 自己的监听之前)记下状态,冒泡到这里时比较。
+  const stateBeforeKeyRef = useRef<unknown>(null);
+  const handleKeyDownCapture = useCallback(() => {
+    stateBeforeKeyRef.current = getViewRef.current()?.state ?? null;
+  }, []);
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    const before = stateBeforeKeyRef.current;
+    stateBeforeKeyRef.current = null;
     if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
+    const view = getViewRef.current();
+    if (view && before !== null && view.state !== before) return;
     const fromTarget = (e.target as HTMLElement | null)?.closest?.('a') ?? null;
     let a: HTMLAnchorElement | null = fromTarget as HTMLAnchorElement | null;
     if (!a) {
@@ -1421,6 +1431,7 @@ export function MilkdownEditor(props: MilkdownEditorProps) {
         onClick={handleClick}
         onAuxClick={handleAuxClick}
         onKeyDown={handleKeyDown}
+        onKeyDownCapture={handleKeyDownCapture}
         onPointerDownCapture={handlePointerDownCapture}
         onClickCapture={handleClickCapture}
         onMouseOver={handleMouseOver}

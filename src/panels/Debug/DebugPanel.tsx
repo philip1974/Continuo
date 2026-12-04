@@ -778,6 +778,8 @@ function useTreeItemFocus(key: string, first: boolean) {
  */
 function handleTreeItemKey(e: KeyboardEvent<HTMLDivElement>, onKey: (key: string) => boolean): void {
   if (e.target !== e.currentTarget) return;
+  // 带 ⌘ / Ctrl / Alt 的方向 / 首末键不归树(VSCode 列表键位要求修饰键完全匹配):不处理、不截住,交给全局绑定(⌥⌘← / ⌥⌘→ 切编辑器)
+  if ((e.metaKey || e.ctrlKey || e.altKey) && /^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(e.key)) return;
   const self = e.currentTarget;
   const move = (delta: number) => {
     const items = visibleTreeItems(self);

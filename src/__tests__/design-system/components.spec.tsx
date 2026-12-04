@@ -297,6 +297,12 @@ describe('SegmentedControl', () => {
     expect(onChange).toHaveBeenLastCalledWith('c');
     fireEvent.keyDown(group, { key: 'Home' });
     expect(onChange).toHaveBeenLastCalledWith('a');
+    // 带 ⌘ / Ctrl / Alt 的方向键不归 radiogroup:不切换、不 preventDefault(交给全局绑定,如 ⌥⌘→ 下一个编辑器)
+    onChange.mockClear();
+    for (const mods of [{ metaKey: true, altKey: true }, { ctrlKey: true }, { altKey: true }]) {
+      expect(fireEvent.keyDown(group, { key: 'ArrowRight', ...mods })).toBe(true);
+    }
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   // 窄容器省略号截断由文字外层 .wm-segmented-label 承载(选项本身是 inline-flex,text-overflow 不生效);

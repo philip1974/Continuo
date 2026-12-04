@@ -297,7 +297,9 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
         event.key === 'ArrowRight' ||
         event.key === 'Home' ||
         event.key === 'End';
-      if (!isArrow) return;
+      // 带 ⌘ / Ctrl / Alt 的方向键不归 tab 条(VSCode 列表 / tab 键位要求修饰键完全匹配):不处理也不 preventDefault,
+      // 交给全局绑定(mac ⌥⌘← / ⌥⌘→ 上 / 下一个编辑器)。BDD: src/__tests__/keyboard-focus-parity/
+      if (!isArrow || event.metaKey || event.ctrlKey || event.altKey) return;
       // 同组有序 panel 列表;每个 panel 暴露 id + api.setActive()。
       const panels = api.group.panels as ReadonlyArray<{
         id: string;

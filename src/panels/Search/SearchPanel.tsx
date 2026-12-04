@@ -73,6 +73,8 @@ const CLEAR_ICON = <ClearAllIcon size={14} />;
 const COLLAPSE_ALL_ICON = <CollapseAllIcon size={14} />;
 const EXPAND_ALL_ICON = <ExpandAllIcon size={14} />;
 /** 输入框之间 / 进结果树的焦点移动(VSCode search.action.focusNextInputBox / focusPreviousInputBox:⌘↓ / ⌘↑)。 */
+/** 结果树的方向 / 翻页 / 首末键(带 ⌘ / Ctrl / Alt 时不处理)。 */
+const TREE_NAV_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
 const FOCUS_NEXT_INPUT_HOTKEY = 'mod+down';
 const FOCUS_PREVIOUS_INPUT_HOTKEY = 'mod+up';
 /** 进度条的出现延迟(VSCode searchView withProgress delay 300):很快完成的搜索不闪。 */
@@ -257,6 +259,9 @@ export function SearchPanel() {
       return;
     }
     if (rows.length === 0) return;
+    // 带 ⌘ / Ctrl / Alt 的方向 / 翻页 / 首末键不归结果树(VSCode 列表键位要求修饰键完全匹配):不处理也不 preventDefault,交给全局绑定
+    //(mac ⌥⌘← / ⌥⌘→ 上 / 下一个编辑器)
+    if ((e.metaKey || e.ctrlKey || e.altKey) && TREE_NAV_KEYS.has(e.key)) return;
     // 无活动行(指针获焦不设默认行):↑ / ↓ / Home / End / 翻页从第一行起算(VSCode list.focusNext / focusPrevious 无焦点项时聚焦
     // 第一项);→ / ← / Enter / Space 消费按键但不作用于任何行(list.expand / collapse / select / toggleExpand 无焦点项时不做事)
     const cur = activeIndex < 0 ? 0 : activeIndex;

@@ -471,6 +471,27 @@ describe('结果树与计数', () => {
     expect(active().textContent).toContain('# foo');
   });
 
+  // 第 233 轮 B 组:带 ⌘ / Ctrl / Alt 的方向 / 首末 / 翻页键不归结果树 —— 不移动、不折叠、不 preventDefault(交给全局绑定)
+  it('键盘:⌥⌘← / ⌥⌘→ / Ctrl+↓ / ⌥End / ⌥PageDown 不处理、不 preventDefault', () => {
+    withResults();
+    const tree = screen.getByRole('tree');
+    fireEvent.keyDown(queryBox(), { key: 'ArrowDown', ...MOD });
+    const active = () => tree.getAttribute('aria-activedescendant');
+    const before = active();
+    const count = within(tree).getAllByRole('treeitem').length;
+    for (const init of [
+      { key: 'ArrowLeft', metaKey: true, altKey: true },
+      { key: 'ArrowRight', metaKey: true, altKey: true },
+      { key: 'ArrowDown', ctrlKey: true },
+      { key: 'End', altKey: true },
+      { key: 'PageDown', altKey: true },
+    ]) {
+      expect(fireEvent.keyDown(tree, init)).toBe(true);
+    }
+    expect(active()).toBe(before);
+    expect(within(tree).getAllByRole('treeitem')).toHaveLength(count);
+  });
+
   it('PageDown / PageUp:先到可视区末 / 首行,再按可视行数翻页,不循环(VSCode list.focusPageDown / Up)', () => {
     withResults();
     const tree = screen.getByRole('tree');

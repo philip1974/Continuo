@@ -158,6 +158,8 @@ function ExplorerSidebarResizer() {
       aria-valuenow={displayWidth}
       onMouseDown={startResize}
       onKeyDown={(e) => {
+        // 带 ⌘ / Ctrl / Alt 的方向键交给全局绑定(如 ⌥⌘← / ⌥⌘→ 切编辑器),不调宽
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
         let next: number | null = null;
         if (e.key === 'ArrowLeft') next = displayWidth - RESIZE_STEP;
         else if (e.key === 'ArrowRight') next = displayWidth + RESIZE_STEP;

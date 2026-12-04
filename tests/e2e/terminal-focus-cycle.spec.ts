@@ -365,3 +365,47 @@ test('popout 子窗:⇧⌘] / ⇧⌘[ 只在本窗口的终端间轮转 —— �
   expect((await layout(child)).groups.flatMap((g) => g.terminals)).toEqual([popped]);
   expect((await mainActivations()).filter((a) => a.endsWith(':popout'))).toEqual([]);
 });
+
+// 第 233 轮 B 组:dock tab 条的方向键不看修饰键 → ⌥⌘← 既切 dock 面板又执行全局「上一个编辑器」。带 ⌘ / Ctrl / Alt 的方向键不归
+// tab 条(VSCode 键位要求修饰键完全匹配)。BDD: src/__tests__/keyboard-focus-parity/
+test('焦点在 dock tab(同组两个终端)上按 ⌥⌘← / ⌥⌘→:只切编辑器,不切 dock 面板', async () => {
+  test.skip(!isMac, '⌥⌘← / ⌥⌘→ 是 mac 的上 / 下一个编辑器');
+  test.setTimeout(120_000);
+  const { app, win } = await launch();
+  await openTreeItem(win, /^a\.ts$/);
+  await expect(win.locator('.cm-content')).toContainText('export const a = 1;', { timeout: 10_000 });
+  await openTreeItem(win, /^b\.ts$/);
+  await expect(win.locator('.cm-content')).toContainText('export const b = 2;', { timeout: 10_000 });
+  const activeEditor = () => win.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId());
+
+  // 三个终端:其中一组只有两个终端 tab(不含编辑器组面板 —— 切编辑器会把编辑器组所在的 dock 组切到前台,那是正常的)
+  await threeTerminals(app, win);
+  const found = await win.evaluate(() => {
+    for (const g of document.querySelectorAll<HTMLElement>('.dv-groupview')) {
+      const ids = [...g.querySelectorAll<HTMLElement>('[role=tab][data-panel-id]')].map((t) => t.getAttribute('data-panel-id') ?? '');
+      if (ids.length === 2 && ids.every((id) => id.startsWith('terminal-'))) {
+        return g.querySelector('[role=tab][aria-selected=true]')?.getAttribute('data-panel-id') ?? null;
+      }
+    }
+    return null;
+  });
+  expect(found).not.toBeNull();
+  const selected = found!;
+
+  const tab = win.locator(`[role=tab][data-panel-id="${selected}"]`);
+  await tab.focus();
+  await expect.poll(() => win.evaluate((id) => document.activeElement?.getAttribute('data-panel-id') === id, selected)).toBe(true);
+  expect(await activeEditor()).toMatch(/b\.ts$/);
+  const selectedNow = async () => (await layout(win)).groups.find((g) => g.terminals.includes(selected))?.selected ?? null;
+
+  await win.keyboard.press(PREV_PANE);
+  await expect.poll(() => activeEditor(), { timeout: 10_000 }).toMatch(/a\.ts$/);
+  await win.waitForTimeout(300);
+  expect(await selectedNow()).toBe(selected);
+
+  await tab.focus();
+  await win.keyboard.press(NEXT_PANE);
+  await expect.poll(() => activeEditor(), { timeout: 10_000 }).toMatch(/b\.ts$/);
+  await win.waitForTimeout(300);
+  expect(await selectedNow()).toBe(selected);
+});

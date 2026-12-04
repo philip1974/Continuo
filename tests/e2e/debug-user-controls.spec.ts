@@ -169,6 +169,68 @@ test('gutter 断点 + agent 启动 → 停下自动定位(不抢焦点)→ F10 /
   await expect(win.getByRole('log')).not.toContainText('after');
 });
 
+// 第 233 轮 B 组:调试变量树的方向键不看修饰键,⌥⌘← / ⌥⌘→ 被树截住(preventDefault + stopPropagation)→ 全局「上 / 下一个编辑器」
+// 不执行。带 ⌘ / Ctrl / Alt 的方向键不归树。BDD: src/__tests__/keyboard-focus-parity/
+test('停下后焦点在变量树节点上按 ⌥⌘← / ⌥⌘→:切编辑器(不被树吞掉),节点不展开 / 收起', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.skip(process.platform !== 'darwin', '⌥⌘← / ⌥⌘→ 是 mac 的上 / 下一个编辑器');
+  test.setTimeout(120_000);
+  const base = process.env.CONTINUO_E2E_TMPDIR ?? tmpdir();
+  const ud = mkdtempSync(path.join(base, 'dbg-ud-'));
+  const ws = mkdtempSync(path.join(base, 'dbg-ws-'));
+  dirs.push(ud, ws);
+  // 局部变量里有一个对象(可展开节点)
+  writeFileSync(path.join(ws, 'app.js'), 'function add(a, b) {\n  const obj = { x: a };\n  return obj.x + b;\n}\nadd(2, 3);\n');
+  writeFileSync(path.join(ws, 'notes.txt'), 'notes\n');
+  seedExplorerJson(ud, { root: ws });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  await expect.poll(() => win.evaluate(() => globalThis.__continuoTest !== undefined), { timeout: 15_000 }).toBe(true);
+  const cdp = await win.context().newCDPSession(win);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+
+  await openTreeItem(win, 'notes.txt');
+  await openTreeItem(win, 'app.js');
+  const line2 = win.locator('.cm-line').nth(2);
+  await expect(line2).toHaveText('  return obj.x + b;');
+  const gutter = await win.locator('.cm-breakpoint-gutter').first().boundingBox();
+  const lineBox = await line2.boundingBox();
+  await win.mouse.click(gutter!.x + gutter!.width / 2, lineBox!.y + lineBox!.height / 2);
+  await expect(win.locator('.cm-debug-breakpoint-marker')).toHaveCount(1);
+
+  const mcp = new McpClient(path.join(ud, 'mcp.sock'));
+  clients.push(mcp);
+  await mcp.init();
+  const launched = mcp.call<{ session_id: string }>('debug.launch', { program: path.join(ws, 'app.js') });
+  const grant = win.getByRole('button', { name: GRANT_SESSION });
+  await expect(grant).toBeVisible({ timeout: 15_000 });
+  await win.waitForTimeout(600);
+  await grant.click();
+  const { session_id } = await launched;
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await expect(win.locator('.cm-debug-exec-line')).toHaveCount(1, { timeout: 15_000 });
+
+  await win.getByRole('tab', { name: /^(变量|Variables|변수)$/ }).click();
+  // 可展开节点(作用域):← / → 会收起 / 展开它,便于看出按键是否被树处理
+  const item = win.locator('[role=tree]:not([data-explorer-file-tree]) [role=treeitem][aria-expanded]').first();
+  await expect(item).toBeVisible({ timeout: 15_000 });
+  const expanded = await item.getAttribute('aria-expanded');
+  const activeEditor = () => win.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId());
+  await expect.poll(() => activeEditor()).toMatch(/app\.js$/);
+
+  await item.focus();
+  await win.keyboard.press('Meta+Alt+ArrowLeft');
+  await expect.poll(() => activeEditor(), { timeout: 10_000 }).toMatch(/notes\.txt$/);
+  expect(await item.getAttribute('aria-expanded')).toBe(expanded);
+
+  await item.focus();
+  await win.keyboard.press('Meta+Alt+ArrowRight');
+  await expect.poll(() => activeEditor(), { timeout: 10_000 }).toMatch(/app\.js$/);
+  expect(await item.getAttribute('aria-expanded')).toBe(expanded);
+});
+
 const LOOP_PROGRAM = [
   'function add(a, b) {',
   '  const sum = a + b;',

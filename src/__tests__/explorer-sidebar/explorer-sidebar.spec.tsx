@@ -79,6 +79,11 @@ describe('ExplorerSidebar', () => {
     expect(useLayoutUiStore.getState().sidebarWidth).toBe(200);
     fireEvent.keyDown(sep, { key: 'End' });
     expect(useLayoutUiStore.getState().sidebarWidth).toBe(500);
+    // 第 233 轮 B 组:带 ⌘ / Ctrl / Alt 的方向键不调宽、不 preventDefault(交给全局绑定,如 ⌥⌘← 上一个编辑器)
+    for (const mods of [{ metaKey: true, altKey: true }, { ctrlKey: true }, { altKey: true }]) {
+      expect(fireEvent.keyDown(sep, { key: 'ArrowLeft', ...mods })).toBe(true);
+      expect(useLayoutUiStore.getState().sidebarWidth).toBe(500);
+    }
   });
 
   it('store sidebarWidth 变化 → aside style.width 更新', () => {

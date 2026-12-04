@@ -36,6 +36,36 @@ describe('handleTablistArrowKeys · popout 子窗', () => {
     } as unknown as ReactKeyboardEvent<HTMLElement>);
     expect(child.doc.activeElement).toBe(tabs[2]);
   });
+
+  // 第 233 轮 B 组:带 ⌘ / Ctrl / Alt 的方向键不归 tablist —— 不移焦、不 preventDefault(交给全局绑定)
+  it('⌥⌘→ / Ctrl+← / ⌥End:不移焦、不 preventDefault', () => {
+    child = makeChildDocument();
+    const list = child.doc.createElement('div');
+    const tabs = [0, 1, 2].map(() => {
+      const b = child!.doc.createElement('button');
+      b.setAttribute('role', 'tab');
+      list.appendChild(b);
+      return b;
+    });
+    child.host.appendChild(list);
+    tabs[1]!.focus();
+    let prevented = 0;
+    for (const init of [
+      { key: 'ArrowRight', metaKey: true, altKey: true },
+      { key: 'ArrowLeft', ctrlKey: true },
+      { key: 'End', altKey: true },
+    ]) {
+      handleTablistArrowKeys({
+        ...init,
+        currentTarget: list,
+        preventDefault: () => {
+          prevented += 1;
+        },
+      } as unknown as ReactKeyboardEvent<HTMLElement>);
+    }
+    expect(child.doc.activeElement).toBe(tabs[1]);
+    expect(prevented).toBe(0);
+  });
 });
 
 // dock tab 条键盘切换后焦点跟随:在 tab 所在文档里查找目标 tab(popout 子窗里全局 document 是主窗,找不到)。

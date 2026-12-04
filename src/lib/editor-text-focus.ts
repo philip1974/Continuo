@@ -21,7 +21,8 @@
 //   调试工具栏命令 F5 / F10 / F11 / ⇧F5 等用它):与焦点无关,只看本窗口显示的调试会话;不成立时同键让给后面的绑定(无会话时 F5
 //   照旧不做调试动作)。状态由调试模块注入(provideDebugState),本模块不依赖调试 store。BDD: src/__tests__/debug-user-controls/
 // - `!editorFocus`:editorFocus 不成立(VSCode `!editorFocus`,复制路径 ⌥⌘C 用它:编辑器里 ⌥⌘C 归查找的区分大小写)。
-//   资源管理器、终端、输入框等编辑器之外都成立。BDD: src/__tests__/explorer-commands/
+//   资源管理器、终端、输入框等编辑器之外都成立;Markdown 编辑 / 预览(MARKDOWN_EDITOR_ATTR)内任何位置都不成立,含代码块的 CodeMirror
+//  (它不算 editorFocus,但仍是编辑器里)。BDD: src/__tests__/explorer-commands/
 // BDD: src/__tests__/editor-text-commands/、src/__tests__/editor-find-keybindings/、src/__tests__/terminal-scroll-commands/、
 // src/__tests__/terminal-focus-cycle/
 
@@ -173,7 +174,8 @@ function holdsFor(when: CommandWhen, el: Element | null): boolean {
   if (when === 'terminalNormalBufferFocus') return isTerminalNormalBufferElement(el);
   if (when === 'terminalTextSelectedFocus') return el?.closest?.(`[${TERMINAL_ATTR}]`)?.hasAttribute(TERMINAL_SELECTION_ATTR) === true;
   if (when === 'markdownEditorFocus') return isMarkdownEditorElement(el);
-  if (when === NOT_EDITOR) return !isEditorElement(el);
+  // Markdown 编辑 / 预览里的代码块(CodeMirror)不算 editorFocus(保留它自带的查找键),但仍在编辑器里:!editorFocus 不成立
+  if (when === NOT_EDITOR) return !isEditorElement(el) && el?.closest?.(`[${MARKDOWN_EDITOR_ATTR}]`) == null;
   return when === 'editorFocus' ? isEditorElement(el) : isEditorTextElement(el);
 }
 

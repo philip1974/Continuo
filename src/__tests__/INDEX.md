@@ -1678,6 +1678,7 @@
 ## [markdown-link-keyboard](./markdown-link-keyboard/)
 
 - [`link-keyboard-activate.spec.tsx`](./markdown-link-keyboard/link-keyboard-activate.spec.tsx)
+- [`link-keyboard-task-item.spec.tsx`](./markdown-link-keyboard/link-keyboard-task-item.spec.tsx)
 
 ## [Markdown 链接解析(`resolveLink`)](./markdown-link-resolve/README.md)
 

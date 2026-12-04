@@ -83,7 +83,8 @@ VSCode `fileCommands.ts`:
 | Linux | Ctrl+Alt+C | Ctrl+Shift+Alt+C | 编辑器之外 |
 | Windows | Shift+Alt+C | 无(VSCode 是和弦 Ctrl+K Ctrl+Shift+C,不支持和弦) | 复制路径不限(VSCode 编辑器里同键) |
 
-- 编辑器里 mac / Linux 是和弦 ⌘K ⌥⌘C(不支持)→ 编辑器里按 ⌥⌘C 不复制路径,留给查找的区分大小写(VSCode 同)
+- 编辑器里 mac / Linux 是和弦 ⌘K ⌥⌘C(不支持)→ 编辑器里按 ⌥⌘C 不复制路径,留给查找的区分大小写(VSCode 同)。Markdown 编辑 / 预览
+  内任何位置都算编辑器里,含代码块的 CodeMirror(它不算 editorFocus、保留自带查找键,但 ⌥⌘C / ⇧⌥⌘C 同样不复制路径、不改剪贴板)
 - 新上下文条件 `!editorFocus`(`src/lib/editor-text-focus.ts`):editorFocus 不成立即成立;与编辑器类条件互斥,终端类被它覆盖
 - 作用对象(VSCode getMultiSelectedResources):资源管理器文件树获焦 → 经 `requestExplorer({ kind: 'copyPath' })` 复制树焦点项
   (焦点项在多选里 → 全部选中项,`\n` 拼接;同右键菜单);否则复制活动文件

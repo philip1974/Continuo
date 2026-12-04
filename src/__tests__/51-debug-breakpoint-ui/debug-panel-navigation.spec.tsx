@@ -242,6 +242,33 @@ describe('变量页', () => {
     expect(document.activeElement).toBe(sum);
   });
 
+  // 第 233 轮 B 组:带 ⌘ / Ctrl / Alt 的方向键不归树 —— 不移焦、不展开、不截住(冒泡给全局绑定,如 ⌥⌘← / ⌥⌘→ 切编辑器)
+  it('键盘:⌥⌘← / ⌥⌘→ / Ctrl+↓ / ⌥End 不处理、不 preventDefault、照常冒泡', async () => {
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    await screen.findByRole('treeitem', { name: /sum/ });
+    const obj = screen.getByRole('treeitem', { name: /obj/ });
+    obj.focus();
+    const bubbled: string[] = [];
+    const onDoc = (e: KeyboardEvent) => bubbled.push(e.key);
+    document.addEventListener('keydown', onDoc);
+    try {
+      for (const init of [
+        { key: 'ArrowRight', metaKey: true, altKey: true },
+        { key: 'ArrowLeft', metaKey: true, altKey: true },
+        { key: 'ArrowUp', ctrlKey: true },
+        { key: 'End', altKey: true },
+      ]) {
+        expect(fireEvent.keyDown(obj, init)).toBe(true);
+      }
+    } finally {
+      document.removeEventListener('keydown', onDoc);
+    }
+    expect(bubbled).toEqual(['ArrowRight', 'ArrowLeft', 'ArrowUp', 'End']);
+    expect(document.activeElement).toBe(obj);
+    expect(obj.getAttribute('aria-expanded')).toBe('false');
+  });
+
   // 第 197 轮 B6:VSCode list.focusFirst / focusLast(Home / End)、list.toggleExpand(Space;不可展开项也截住,不滚动面板)
   it('键盘:Home / End 到首 / 末可见节点;空格切换展开并阻止默认滚动', async () => {
     render(<DebugPanel />);

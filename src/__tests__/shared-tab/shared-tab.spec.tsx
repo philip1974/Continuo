@@ -356,6 +356,26 @@ describe('SharedTab — a11y(A119)tab 语义 + 键盘激活', () => {
     expect(next.api.setActive).toHaveBeenCalledTimes(2);
   });
 
+  // 第 233 轮 B 组:带 ⌘ / Ctrl / Alt 的方向键(mac ⌥⌘← / ⌥⌘→ 上 / 下一个编辑器)不归 tab 条 —— 不切 tab、不 preventDefault
+  it('⌥⌘← / ⌥⌘→ / Ctrl+→ / ⌥Home → 不切 tab、不 preventDefault', () => {
+    const next = { id: 'p-next', api: { setActive: vi.fn() } };
+    const prev = { id: 'p-prev', api: { setActive: vi.fn() } };
+    const api = makeApi();
+    api.group.panels = [prev, { id: api.id, api: { setActive: api.setActive } }, next];
+    const { container } = renderTab(api);
+    const root = container.querySelector('[role=tab]') as HTMLElement;
+    for (const init of [
+      { key: 'ArrowLeft', metaKey: true, altKey: true },
+      { key: 'ArrowRight', metaKey: true, altKey: true },
+      { key: 'ArrowRight', ctrlKey: true },
+      { key: 'Home', altKey: true },
+    ]) {
+      expect(fireEvent.keyDown(root, init)).toBe(true);
+    }
+    expect(next.api.setActive).not.toHaveBeenCalled();
+    expect(prev.api.setActive).not.toHaveBeenCalled();
+  });
+
   it('方向键定位当前 tab 时不调用 panels.findIndex', () => {
     const next = { id: 'p-next', api: { setActive: vi.fn() } };
     const panels = [

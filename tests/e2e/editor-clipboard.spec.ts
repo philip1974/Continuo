@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { EDITOR_MODE_EDIT, editorModeButton, openWorkspaceFile } from './helpers/editor';
+import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
 import { explorerTreeItem } from './helpers/explorer';
 
 test.skip(process.platform !== 'darwin', '键位按 mac 写(⌘ / ⌥⌘C)');
@@ -91,7 +91,28 @@ test('⌥⌘C / ⇧⌥⌘C:资源管理器获焦复制焦点项路径;编辑器�
   expect(await electronApp.evaluate(({ clipboard }) => clipboard.readText())).toBe('sentinel');
 });
 
-test('Markdown 编辑模式粘贴网页 HTML:图片 title 不取 alt,代码块保留语言', async ({ electronApp, window, workspaceRoot }) => {
+// 第 233 轮 B 组:Markdown 代码块的 CodeMirror 不算 editorFocus,但仍在编辑器里 —— ⌥⌘C / ⇧⌥⌘C 不复制路径、不改剪贴板
+test('Markdown 编辑 / 预览模式焦点在代码块里:⌥⌘C / ⇧⌥⌘C 不复制路径', async ({ electronApp, window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'code-block.md'), '# T\n\n```js\nconst q = 1;\n```\n');
+  await openWorkspaceFile(window, ['code-block.md']);
+  for (const mode of [EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW]) {
+    await editorModeButton(window, mode).click();
+    const code = window.locator('main .milkdown .cm-content', { hasText: 'const q = 1;' });
+    await expect(code).toBeVisible({ timeout: 10_000 });
+    await code.click();
+    await expect
+      .poll(() => window.evaluate(() => document.activeElement?.closest('.milkdown .cm-editor') != null))
+      .toBe(true);
+    for (const key of ['Meta+Alt+KeyC', 'Meta+Shift+Alt+KeyC']) {
+      await electronApp.evaluate(({ clipboard }) => clipboard.writeText('sentinel'));
+      await window.keyboard.press(key);
+      await window.waitForTimeout(300);
+      expect(await electronApp.evaluate(({ clipboard }) => clipboard.readText())).toBe('sentinel');
+    }
+  }
+});
+
+test('Markdown 编辑模式粘贴网页 HTML:图片 title 不取 alt,代码块保留语言',async ({ electronApp, window, workspaceRoot }) => {
   const file = path.join(workspaceRoot, 'paste-html.md');
   writeFileSync(file, '# T\n');
   await openWorkspaceFile(window, ['paste-html.md']);

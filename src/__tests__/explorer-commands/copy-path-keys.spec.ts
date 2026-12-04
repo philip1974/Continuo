@@ -12,7 +12,15 @@ import {
 } from '@/panels/Explorer/explorer-requests';
 import { EXPLORER_FILE_TREE_ATTR } from '@/panels/Explorer/tree-keyboard';
 import { buildCompiledBindings, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
-import { TEXT_EDITOR_ATTR, TERMINAL_ATTR, whenCoveredBy, whenHolds, whenOverlaps } from '@/lib/editor-text-focus';
+import {
+  MARKDOWN_EDITOR_ATTR,
+  TEXT_EDITOR_ATTR,
+  TERMINAL_ATTR,
+  whenCoveredBy,
+  whenHolds,
+  whenHoldsInDocument,
+  whenOverlaps,
+} from '@/lib/editor-text-focus';
 import { isTerminalKeptHotkey } from '@/panels/Terminal/terminal-hotkeys';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 
@@ -65,6 +73,22 @@ describe('!editorFocus 条件', () => {
     expect(whenHolds('!editorFocus', keydown(el(TEXT_EDITOR_ATTR, true), optCmdC))).toBe(false);
     expect(whenHolds('!editorFocus', keydown(el(EXPLORER_FILE_TREE_ATTR), optCmdC))).toBe(true);
     expect(whenHolds('!editorFocus', keydown(el(TERMINAL_ATTR), optCmdC))).toBe(true);
+  });
+
+  // 第 233 轮 B 组:Markdown 代码块的 CodeMirror 不算 editorFocus(保留查找键),但仍在编辑器里 → ⌥⌘C 不复制路径
+  it('Markdown 编辑 / 预览内任何位置(含代码块的 CodeMirror)不成立', () => {
+    const optCmdC = { key: 'ç', code: 'KeyC', metaKey: true, altKey: true };
+    const host = document.createElement('div');
+    host.setAttribute(MARKDOWN_EDITOR_ATTR, '');
+    host.innerHTML = '<div class="cm-editor"><div class="cm-content"><div class="cm-line">x</div></div></div><p>t</p>';
+    document.body.appendChild(host);
+    expect(whenHolds('!editorFocus', keydown(host.querySelector('.cm-line')!, optCmdC))).toBe(false);
+    expect(whenHolds('!editorFocus', keydown(host.querySelector('p')!, optCmdC))).toBe(false);
+    // 菜单 accelerator 按文档当前焦点重新判定:同样不成立
+    const content = host.querySelector<HTMLElement>('.cm-content')!;
+    content.tabIndex = 0;
+    content.focus();
+    expect(whenHoldsInDocument('!editorFocus', document)).toBe(false);
   });
 
   it('与编辑器类条件互斥、与终端类重叠;终端类被它覆盖', () => {
