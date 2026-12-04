@@ -29,7 +29,9 @@
 - 渲染 <aside style={ width }>
 - 内含 <Explorer />(无 workspace 时为 EmptyWorkspace)
 - 拖拽条 div(cursor-col-resize、`touch-none`;`onPointerDown` → useColumnResize:鼠标与触摸都能拖 —— 第 251 轮此前只听
-  mousedown,触摸拖动无兼容 mousemove、宽度不变;e2e `sidebar-drag-resize` 用 CDP 触摸拖 60px)
+  mousedown,触摸拖动无兼容 mousemove、宽度不变;e2e `sidebar-drag-resize` 用 CDP 触摸拖 60px)。pointerdown 不取消(兼容 mouse
+  事件照常派发,屏幕录制模式拖分隔条显示鼠标圆圈 —— 第 252 轮,e2e `presentation-mode`);`onMouseDown` preventDefault 保证
+  鼠标按下不把焦点抢到分隔条、不起文本选择(同 VSCode sash.ts)
 
 ### 窄窗口让位(同 VSCode)
 

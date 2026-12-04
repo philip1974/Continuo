@@ -158,6 +158,9 @@ function ExplorerSidebarResizer() {
       aria-valuenow={displayWidth}
       // pointer 事件 + touch-none:触摸也能拖(只听 mouse 事件时触摸拖动无兼容 mousemove;同 dock 分隔条)
       onPointerDown={startResize}
+      // 鼠标按下不把焦点抢到分隔条、不起文本选择(同 VSCode sash.ts 在 mousedown 上 EventHelper.stop);不取消 pointerdown,
+      // 否则兼容 mouse 事件不派发,屏幕录制模式不显示鼠标圆圈
+      onMouseDown={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         // 带 ⌘ / Ctrl / Alt 的方向键交给全局绑定(如 ⌥⌘← / ⌥⌘→ 切编辑器),不调宽
         if (e.metaKey || e.ctrlKey || e.altKey) return;

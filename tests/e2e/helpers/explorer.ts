@@ -45,7 +45,7 @@ export function explorerSidebar(window: Page): Locator {
   return window.locator('aside[data-workbench-part="sidebar"]');
 }
 
-function sidebarResizeHandle(window: Page): Locator {
+export function sidebarResizeHandle(window: Page): Locator {
   return explorerSidebar(window).getByRole('separator', {
     name: SIDEBAR_RESIZE,
   });

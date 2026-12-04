@@ -35,17 +35,21 @@ export interface ColumnResizeOptions {
  * 返回 pointerdown handler,绑到拖拽 div(该 div 须 `touch-action: none`,否则触摸拖动被浏览器当滚动手势 pointercancel)。
  * 用 pointer 事件而非 mouse 事件:触摸拖动不产生兼容 mousemove(VSCode sash.ts 另走 Gesture 触摸路径,这里 pointer 事件一套覆盖)。
  * 内部注册 document pointermove/pointerup/pointercancel,拖动期间全局强制 col-resize 光标(forceDragCursor)、body userSelect=none 防误选文本;
- * 窗口失焦(收不到 pointerup)同样结束。
+ * 窗口失焦(收不到 pointerup)、多键按住时松开其中任一键同样结束。
  */
 export function useColumnResize(opts: ColumnResizeOptions) {
   const optsRef = useRef(opts);
   optsRef.current = opts;
 
   return useCallback((e: React.PointerEvent<HTMLElement>) => {
-    e.preventDefault();
+    // 不 preventDefault:取消 pointerdown 会让 Chromium 不再派发兼容 mousedown / mousemove / mouseup,
+    // 屏幕录制模式(只听 mouse 事件)拖分隔条时不显示鼠标圆圈。防抢焦点 / 文本选择由调用方在 mousedown 上 preventDefault。
     const { getCurrent, setCurrent, min, max } = optsRef.current;
     const startX = e.clientX;
     const startW = getCurrent();
+    // 当前按住的按键位;任一按键松开即结束(VSCode sash.ts 任意 mouseup 结束)。多键按住时松开其中一个
+    // 不派发 pointerup,只派发 buttons 变少的 pointermove
+    let held = e.buttons;
     // 指针移出窗口也继续收到 pointermove / pointerup
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -54,6 +58,11 @@ export function useColumnResize(opts: ColumnResizeOptions) {
     }
 
     const onMove = (ev: PointerEvent) => {
+      if ((held & ~ev.buttons) !== 0) {
+        onUp();
+        return;
+      }
+      held = ev.buttons;
       setCurrent(computeNewWidth(startX, startW, ev.clientX, min, max));
     };
     const releaseCursor = forceDragCursor(document, 'col-resize');

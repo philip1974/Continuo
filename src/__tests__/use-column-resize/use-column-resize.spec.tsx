@@ -19,9 +19,9 @@ function forcedCursor(): string | null {
   return hit ? hit[1]! : null;
 }
 
-// jsdom 无 PointerEvent 构造器:用同名 type 的 MouseEvent(监听按 type 匹配)
-function firePointer(type: 'pointermove' | 'pointerup' | 'pointercancel', x: number): void {
-  document.dispatchEvent(new MouseEvent(type, { clientX: x, bubbles: true }));
+// jsdom 无 PointerEvent 构造器:用同名 type 的 MouseEvent(监听按 type 匹配)。buttons 默认 1(主键 / 触摸按住)
+function firePointer(type: 'pointermove' | 'pointerup' | 'pointercancel', x: number, buttons = 1): void {
+  document.dispatchEvent(new MouseEvent(type, { clientX: x, buttons, bubbles: true }));
 }
 
 /** 只派发兼容 mouse 事件(触摸拖动不会有;旧实现只听这些) */
@@ -34,6 +34,7 @@ function makePointerDown(clientX: number) {
   const setPointerCapture = vi.fn();
   const ev = {
     clientX,
+    buttons: 1,
     pointerId: 7,
     pointerType: 'touch',
     preventDefault,
@@ -58,7 +59,9 @@ describe('useColumnResize — left-to-right', () => {
     );
     const pd = makePointerDown(100);
     result.current(pd.ev);
-    expect(pd.preventDefault).toHaveBeenCalledTimes(1);
+    // 不取消 pointerdown:否则 Chromium 不派发兼容 mousedown / mousemove / mouseup,屏幕录制模式的鼠标圆圈不显示(第 252 轮);
+    // 防抢焦点 / 文本选择由分隔条的 mousedown preventDefault 负责(同 VSCode sash.ts 在 mousedown 上 EventHelper.stop)
+    expect(pd.preventDefault).not.toHaveBeenCalled();
     // 指针移出分隔条 / 窗口也继续收到事件
     expect(pd.setPointerCapture).toHaveBeenCalledWith(7);
     // 拖动期间全局强制 col-resize(经过 cursor:pointer 元素也不变;VSCode sash.ts `* { cursor: X !important; }`)
@@ -152,6 +155,44 @@ describe('useColumnResize — left-to-right', () => {
     expect(setCurrent).toHaveBeenLastCalledWith(300);
     firePointer('pointerup', 120);
     expect(forcedCursor()).toBeNull();
+  });
+
+  // 第 252 轮:多键按住时松开其中一个不派发 pointerup(派发 buttons 变化的 pointermove)→ 左键拖动中按右键、松开左键后仍在拖。
+  // VSCode sash.ts 任意 mouseup 即结束:这里 pointermove 发现有按键被松开即结束。
+  it('左键拖动中按下右键仍拖;松开任一按键(buttons 少了一位)→ 结束拖动', () => {
+    let width = 280;
+    const setCurrent = vi.fn((n: number) => {
+      width = n;
+    });
+    const { result } = renderHook(() =>
+      useColumnResize({ getCurrent: () => width, setCurrent, min: 200, max: 500 }),
+    );
+    result.current(makePointerDown(100).ev);
+    firePointer('pointermove', 120, 1 | 2); // 按下右键
+    expect(setCurrent).toHaveBeenLastCalledWith(300);
+    firePointer('pointermove', 120, 2); // 松开左键(右键仍按住)
+    expect(forcedCursor()).toBeNull();
+    expect(document.body.style.userSelect).toBe('');
+    setCurrent.mockClear();
+    firePointer('pointermove', 200, 2);
+    expect(setCurrent).not.toHaveBeenCalled();
+  });
+
+  it('左键 + 右键按住时先松开右键 → 同样结束(任意按键松开)', () => {
+    let width = 280;
+    const setCurrent = vi.fn((n: number) => {
+      width = n;
+    });
+    const { result } = renderHook(() =>
+      useColumnResize({ getCurrent: () => width, setCurrent, min: 200, max: 500 }),
+    );
+    result.current(makePointerDown(100).ev);
+    firePointer('pointermove', 110, 1 | 2);
+    firePointer('pointermove', 110, 1);
+    expect(forcedCursor()).toBeNull();
+    setCurrent.mockClear();
+    firePointer('pointermove', 200, 1);
+    expect(setCurrent).not.toHaveBeenCalled();
   });
 
   it('拖动中窗口失焦(收不到 pointerup)→ 结束拖动:移除全局光标与监听', () => {

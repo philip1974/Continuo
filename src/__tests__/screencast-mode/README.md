@@ -11,7 +11,8 @@
   - 键盘:`keydown` 捕获(所有窗口);组字中 / 单独修饰键不显示;带修饰键、Backspace、Esc、方向键或已满 20 条时先清空;
     `softDispatch` 命中命令 → 先显示命令标题(`showCommands` 默认开,`showCommandGroups` 默认关 = 不带分类),再显示键位;普通字符键
     也显示(`showKeys` 默认开);最后一次按键 `keyboardOverlayTimeout`(默认 800,500..5000)后清空。
-  - 鼠标:`mousedown` 在按下点显示圆圈,按住移动跟随,`mouseup` 隐藏。
+  - 鼠标:`mousedown` 在按下点显示圆圈,按住移动跟随,`mouseup` 隐藏。拖侧栏 / dock 分隔条同样显示(分隔条都不取消
+    pointerdown,兼容 mouse 事件照常派发;第 252 轮侧栏分隔条曾因取消 pointerdown 不显示,e2e `presentation-mode`)。
   - 设置 `screencastMode.fontSize`(56,20..100)、`verticalOffset`(20%,0..90)、`keyboardOverlayTimeout`、`mouseIndicatorColor`
     (#FF0000)、`mouseIndicatorSize`(20)、`keyboardOptions`。
 - `src/vs/workbench/browser/actions/media/actions.css`:整宽横条居中、溢出省略、`pointer-events: none`;仅开启动效时 `opacity 0.3s`

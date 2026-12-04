@@ -14,6 +14,7 @@ import { seedExplorerJson } from './helpers/seed-explorer';
 import { COMMAND_LIST, commandPaletteInput, openCommandPalette } from './helpers/palette';
 import { capturePixels, type Pixels } from './helpers/pixels';
 import { DOCK_POPOUT, TERMINAL_PANEL_TAB } from './helpers/editor';
+import { sidebarResizeHandle } from './helpers/explorer';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
 
 const IS_MAC = process.platform === 'darwin';
@@ -115,6 +116,22 @@ test('屏幕录制模式:⌘P → 底部显示命令名与键位并淡出;鼠标
   const box = await marker.boundingBox();
   expect(box && Math.round(box.x + box.width / 2)).toBe(300);
   expect(box && Math.round(box.y + box.height / 2)).toBe(200);
+  await main.mouse.up();
+  await expect(marker).toHaveCount(0);
+
+  // 第 252 轮:拖侧栏分隔条同样显示圆圈并跟随(分隔条 pointerdown 不取消,兼容 mouse 事件照常派发;同 dock 分隔条)
+  const sash = await sidebarResizeHandle(main).boundingBox();
+  if (!sash) throw new Error('sidebar resize handle box null');
+  const sx = Math.round(sash.x + sash.width / 2);
+  const sy = Math.round(sash.y + sash.height / 2);
+  await main.mouse.move(sx, sy);
+  await main.mouse.down();
+  await expect(marker).toBeVisible();
+  await main.mouse.move(sx + 30, sy, { steps: 3 });
+  await expect.poll(async () => {
+    const b = await marker.boundingBox();
+    return b && Math.round(b.x + b.width / 2);
+  }).toBe(sx + 30);
   await main.mouse.up();
   await expect(marker).toHaveCount(0);
 

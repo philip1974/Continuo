@@ -104,6 +104,16 @@ describe('侧栏宽度受窗口宽约束', () => {
     expect(useLayoutUiStore.getState().sidebarWidth).toBe(640 - EDITOR_MIN_WIDTH - 10);
     fireEvent.pointerUp(document);
   });
+
+  // 第 252 轮:pointerdown 不取消(否则屏幕录制模式收不到兼容 mousedown、不显示鼠标圆圈);
+  // 鼠标按下不抢焦点 / 不起文本选择改由 mousedown preventDefault(VSCode sash.ts 同样在 mousedown 上 EventHelper.stop)
+  it('分隔条:pointerdown 不取消默认行为,mousedown 取消(不抢焦点)', () => {
+    const { container } = render(<ExplorerSidebar />);
+    const sep = container.querySelector('[role=separator]') as HTMLDivElement;
+    expect(fireEvent.pointerDown(sep, { clientX: 100, buttons: 1 })).toBe(true);
+    fireEvent.pointerUp(document);
+    expect(fireEvent.mouseDown(sep, { clientX: 100, buttons: 1 })).toBe(false);
+  });
 });
 
 // 第 170 轮 B1:可用宽只在窗口 resize 时重量 → 显示 / 隐藏活动栏(侧栏左边缘移动、窗口宽不变)后上限不变,侧栏仍按旧可用宽,
