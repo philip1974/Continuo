@@ -9,8 +9,8 @@
 //   解绑,按键经全局分发(when: editorTextFocus)执行;键表里留着就会抢先执行、改键无效。查找 ⌘F、查找下一个 / 上一个
 //   ⌘G / ⇧⌘G / F3 / ⇧F3 同样去掉(when: editorFocus,查找面板里也经注册表;Windows / Linux 的 Ctrl+G 归转到行,
 //   查找下一个是 F3,见 editor-text-commands)。Esc 关闭查找面板留在键表。
-// - 按组移动 / 选择 / 删除(mac ⌥← / ⌥→ / ⌥⌫ / ⌥⌦,其它 Ctrl+…)→ 换成 VSCode 按词的同名键命令(codemirror-word-operations;
-//   BDD: src/__tests__/editor-word-navigation/)。
+// - 按组移动 / 选择 / 删除(mac ⌥← / ⌥→ / ⌥⌫ / ⌥⌦,其它 Ctrl+…)→ 换成 VSCode 按词的同名键命令,双击选词同样按词
+//  (codemirror-word-operations;BDD: src/__tests__/editor-word-navigation/)。
 // - mac ⌘⌫ / ⌘⌦(按视觉行删到行首 / 行尾)→ 换成 VSCode deleteAllLeft / deleteAllRight(codemirror-line-operations;
 //   BDD: src/__tests__/editor-text-commands/)。
 // - mac ⌃T(CodeMirror transposeChars)→ 换成 VSCode transposeLetters(codemirror-transpose;BDD: src/__tests__/editor-text-commands/)。
@@ -63,7 +63,7 @@ import { colorDecorators } from './codemirror-color-decorators';
 import { historyCompartment, undoHistoryExtension } from './codemirror-undo-history';
 import { asDeleteRight, undoStops } from './codemirror-undo-stops';
 import { isCodeMirrorSelectionMatch, selectionMatchHighlight } from './codemirror-selection-match';
-import { deleteWordRight, withVscodeWordCommands } from './codemirror-word-operations';
+import { deleteWordRight, doubleClickWordSelect, withVscodeWordCommands } from './codemirror-word-operations';
 import { deleteAllLeft, deleteAllRight } from './codemirror-line-operations';
 import { lintPanelFocus } from './codemirror-lint-panel';
 
@@ -252,6 +252,8 @@ function buildBasicSetup(): Extension {
         : ext,
     );
   }
+  // 双击选词 / 双击拖动按 VSCode wordSeparators(同 ⌥← / ⌥→;BDD: src/__tests__/editor-word-navigation/)
+  out.push(doubleClickWordSelect);
   // #region 标记折叠;语言无语法树折叠(旧式模式 / 纯文本)时按缩进折叠(VSCode 无折叠提供程序时同样如此;BDD: src/__tests__/editor-language-config/)
   out.push(markerAndIndentFolding);
   // 单击 / 拖动 / ⇧ 单击行号选整行(VSCode 同;BDD: src/__tests__/editor-line-number-select/)

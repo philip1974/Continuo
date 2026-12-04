@@ -18,9 +18,10 @@
 //(见 LICENSE-3RD-PARTY.md)。
 // BDD: src/__tests__/editor-find-widget/、src/__tests__/editor-text-commands/、src/__tests__/editor-occurrences-highlight/
 
-import { CharCategory, EditorState, RangeSetBuilder, type Text } from '@codemirror/state';
+import { EditorState, RangeSetBuilder, type Text } from '@codemirror/state';
 import { getSearchQuery, SearchQuery, searchPanelOpen } from '@codemirror/search';
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { isRegularWordChar } from './codemirror-word-operations';
 
 /** 正则元字符转义(VSCode strings.escapeRegExpCharacters:`u` 模式下 `\-` 等多余转义是语法错误,不能多转)。 */
 export const escapeRegExpCharacters = (text: string): string => text.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&');
@@ -70,21 +71,17 @@ function finder(text: string, matchCase: boolean): Find | null {
 /** 查找词能否查(非空、正则可用)。 */
 export const literalSearchUsable = (text: string, matchCase: boolean): boolean => finder(text, matchCase) !== null;
 
-/** pos 前 / 后一个字符(按码点)。 */
-const charBefore = (state: EditorState, pos: number): string => Array.from(state.sliceDoc(Math.max(0, pos - 2), pos)).pop() ?? '';
-const charAfter = (state: EditorState, pos: number): string => Array.from(state.sliceDoc(pos, pos + 2))[0] ?? '';
-
 /**
- * [from, to) 两端都在单词边界上(同 @codemirror/search 的 stringWordTest:端点外侧或内侧的字符不是单词字符)。按文档取两侧字符:
- * cursor 只看自己的缓冲区(截到搜索范围),匹配正好在搜索范围起点 / 终点时会把外侧字符当成不存在 —— 分块扫描的块边界、
- * 查找下一个绕回扫 [0, 光标) 时会误判。
+ * [from, to) 两端都在单词边界上(VSCode textModelSearch isValidMatch:端点外侧或内侧的字符不是 wordSeparators 意义下的普通字符,
+ * 不按 CodeMirror charCategorizer —— 语言包 wordChars 会把 `$` / `-` 当词字符)。按文档取两侧字符:cursor 只看自己的缓冲区
+ *(截到搜索范围),匹配正好在搜索范围起点 / 终点时会把外侧字符当成不存在 —— 分块扫描的块边界、查找下一个绕回扫 [0, 光标) 时会误判。
+ * Ported from microsoft/vscode src/vs/editor/common/model/textModelSearch.ts(leftIsWordBounday / rightIsWordBounday),
+ * MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
  */
 export function wordBoundaryTest(state: EditorState): (from: number, to: number) => boolean {
-  const cat = state.charCategorizer(state.selection.main.head);
-  const word = (ch: string): boolean => ch !== '' && cat(ch) === CharCategory.Word;
-  return (from, to) =>
-    (!word(charBefore(state, from)) || !word(charAfter(state, from))) &&
-    (!word(charAfter(state, to)) || !word(charBefore(state, to)));
+  const { doc } = state;
+  const word = (pos: number): boolean => pos >= 0 && pos < doc.length && isRegularWordChar(doc.sliceString(pos, pos + 1).charCodeAt(0));
+  return (from, to) => (!word(from - 1) || !word(from)) && (!word(to) || !word(to - 1));
 }
 
 /** 每次展开的文档块(UTF-16 码元;至少两倍查找词长)。 */

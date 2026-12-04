@@ -60,3 +60,63 @@ test('⌥→ / ⌥← / ⌥⇧→ 跳过单个分隔符,停法同 VSCode', async
   await win.keyboard.type('!');
   await expect.poll(() => lines(win)).toEqual(['X baz_qux(a)', 'foo.bar! #baz_qux(a)']);
 });
+
+/** 含 text 的那一行里 sub 第 k 个字符的中心点(屏幕坐标)。 */
+async function charCenter(win: Page, text: string, sub: string, k: number): Promise<{ x: number; y: number }> {
+  return win
+    .locator('.cm-content .cm-line', { hasText: text })
+    .first()
+    .evaluate(
+      (el, [s, i]) => {
+        const nodes: [Text, number][] = [];
+        let acc = '';
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+          nodes.push([n, acc.length]);
+          acc += n.data;
+        }
+        const target = acc.indexOf(s as string) + (i as number);
+        for (const [n, start] of nodes) {
+          if (target < start + n.data.length) {
+            const r = document.createRange();
+            r.setStart(n, target - start);
+            r.setEnd(n, target - start + 1);
+            const b = r.getBoundingClientRect();
+            return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+          }
+        }
+        throw new Error(`no ${s as string} in line`);
+      },
+      [sub, k] as const,
+    );
+}
+
+test('双击选词按 VSCode wordSeparators:css background-color / js $foo / a·b / 中文，测试', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'wordsel-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'wordsel-ws-'));
+  dirs.push(ud, ws);
+  writeFileSync(path.join(ws, 'a.css'), 'a { background-color: red; }\n');
+  writeFileSync(path.join(ws, 'b.js'), 'const $foo = 1;\n');
+  writeFileSync(path.join(ws, 'c.txt'), 'x a·b y\n中文，测试 abc\n');
+  seedExplorerJson(ud, { root: ws });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+
+  const cases: [file: RegExp, line: string, sub: string, k: number, expected: string][] = [
+    [/^a\.css$/, 'background-color', 'background', 3, 'a { #-color: red; }'],
+    [/^b\.js$/, '$foo', 'foo', 1, 'const $# = 1;'],
+    [/^c\.txt$/, 'a·b', 'a·b', 0, 'x # y'],
+    [/^c\.txt$/, '中文', '中文', 0, '# abc'],
+  ];
+  for (const [file, line, sub, k, expected] of cases) {
+    await openTreeItem(win, file);
+    await expect(win.locator('.cm-content .cm-line', { hasText: line }).first()).toBeVisible({ timeout: 10_000 });
+    const p = await charCenter(win, line, sub, k);
+    await win.mouse.dblclick(p.x, p.y);
+    await win.keyboard.type('#');
+    await expect(win.locator('.cm-content .cm-line', { hasText: expected }).first()).toHaveText(expected);
+  }
+});

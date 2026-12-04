@@ -62,6 +62,7 @@ import { MatchScan } from './find-match-scan';
 import { groupFindStates } from './editor-view-state-cache';
 import { buildReplaceStringWithCasePreserved } from './find-preserve-case';
 import { LiteralSearchQuery, escapeRegExpCharacters, literalSearchHighlighter } from './literal-search';
+import { wordAtPosition } from './codemirror-word-operations';
 
 type ToggleField = 'caseSensitive' | 'wholeWord' | 'regexp';
 
@@ -104,7 +105,8 @@ export function selectionSearchString(state: EditorState, word: boolean): string
   const sel = state.selection.main;
   if (state.doc.lineAt(sel.from).number !== state.doc.lineAt(sel.to).number) return null;
   if (sel.empty) {
-    const range = word ? state.wordAt(sel.head) : null;
+    // VSCode getConfiguredWordAtPosition(按 wordSeparators,不按语言包 wordChars)
+    const range = word ? wordAtPosition(state.doc, sel.head) : null;
     return range ? state.sliceDoc(range.from, range.to) : null;
   }
   return sel.to - sel.from < SEARCH_STRING_MAX_LENGTH ? state.sliceDoc(sel.from, sel.to) : null;

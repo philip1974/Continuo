@@ -1,4 +1,4 @@
-# 按词移动 / 选择 / 删除(⌥← / ⌥→ / ⌥⌫ / ⌥⌦)
+# 按词移动 / 选择 / 删除(⌥← / ⌥→ / ⌥⌫ / ⌥⌦)与双击选词
 
 VSCode 迁移用户在代码编辑器里按 ⌥→ 走过 `foo.bar` 时,CodeMirror 自带的「按字符类别组」移动会在 `foo|`、`foo.|` 各停一次
 (单个标点也算一组);VSCode 只停 `foo|`、`foo.bar|`。按 VSCode 的词规则移植移动 / 选择 / 删除命令,键位不变。
@@ -24,6 +24,17 @@ VSCode 迁移用户在代码编辑器里按 ⌥→ 走过 `foo.bar` 时,CodeMirr
    `中文，测试　好 abc` ⌥→ 停在 `好` 后与行尾(CodeMirror 原来在全角标点 / 全角空格处也停)。
 7. **范围**:代码编辑器、Markdown 源码模式、搜索编辑器、冲突比较,以及 Markdown 编辑模式里的代码块(Crepe 自带键表,以高优先级
    键表覆盖同一组键)。
+8. **双击选词同一套分隔符**(第 275 轮 B 组;VSCode 双击走 `WordOperations.word(config.wordSeparators)`,此前沿用 CodeMirror 按
+   语言包 `wordChars` 分组):双击普通词选中该词,双击连续分隔符选中这串分隔符(`a => b` 双击 `=` → `=>`),双击两词之间的空白
+   选中这段空白 —— `.css` 双击 `background-color` 的 background → `background`、`.js` 双击 `$foo` 的 foo → `foo`、`a·b` →
+   `a·b`、`中文，测试` → 整段(全角逗号不在默认分隔符里;VSCode Markdown 无 `wordSeparators` 覆盖,同默认)。**双击后拖动**:
+   落在普通词内部扩到该词词尾(向后)/ 词首(向前),落在词外停在鼠标处,锚点在双击的词首 / 词尾(VSCode `WordSelectDrag`;
+   CodeMirror 按组扩到空白组末尾)。⇧ 双击把主选区扩到该处的词、⌥ 双击添加该词为新选区。三击 / 单击不变。范围:代码编辑器、
+   Markdown 源码模式、搜索编辑器(双击行为设为 selectWord 时)、冲突比较;Markdown 编辑模式(Milkdown 所见即所得 / 预览)不变。
+9. **同一根因的兄弟入口**:VSCode 从空光标取词用 `getConfiguredWordAtPosition`(同一套分隔符)、全字匹配按 `isValidMatch`
+   (同一套分隔符)—— ⌘D / ⇧⌘L 从空光标选中的词、⌘F 带入光标处单词、⌘D 会话与 ⌘F「全字匹配」的词边界都改为这套规则:`.js`
+   `$foo` 上 ⌘D 选中 `foo`,再 ⌘D 加上下一个 `$foo` 里的 `foo`(`$` 是分隔符);`a·foo` 里的 `foo` 不算整词。光标处单词高亮
+   (VSCode `wordHighlighter` 取词按语言 `wordPattern`)仍按 CodeMirror 的 `wordAt`。
 
 刻意差异:
 
@@ -35,8 +46,9 @@ VSCode 迁移用户在代码编辑器里按 ⌥→ 走过 `foo.bar` 时,CodeMirr
 
 | 文件 | 职责 |
 |---|---|
-| `src/panels/Editor/codemirror-word-operations.ts` | 词的划分、四个移动 / 选择命令与两个删除命令(移植 VSCode `cursorWordOperations.ts`)、键表替换 |
-| `src/panels/Editor/codemirror-basic-setup.ts` | CodeEditor 的 basicSetup 键表里按组命令换成按词命令 |
+| `src/panels/Editor/codemirror-word-operations.ts` | 词的划分、四个移动 / 选择命令与两个删除命令(移植 VSCode `cursorWordOperations.ts`)、键表替换;双击选词 / 拖动(`doubleClickWordSelect`)、光标处单词(`wordAtPosition`)、全字匹配字符类(`isRegularWordChar`) |
+| `src/panels/Editor/codemirror-basic-setup.ts` | CodeEditor 的 basicSetup 键表里按组命令换成按词命令,挂上双击选词 |
+| `src/panels/Editor/codemirror-occurrence-commands.ts` / `codemirror-find.ts` / `literal-search.ts` | ⌘D / ⇧⌘L / ⌘F 带入取词、全字匹配词边界 |
 | `src/panels/Editor/code-editor-theme.ts` | Markdown 代码块挂上高优先级的按词键表 |
 
 ## 规范
@@ -44,4 +56,7 @@ VSCode 迁移用户在代码编辑器里按 ⌥→ 走过 `foo.bar` 时,CodeMirr
 - `word-navigation.spec.ts`:真实 EditorView + 键表(jsdom 下为 Windows / Linux 的 Ctrl 键位):单个分隔符跳过、VSCode
   `wordOperations.test.ts` 的逐字期望(cursorWordLeft simple / #832 / #48046、cursorWordRight simple / #832、#74369 选择、
   deleteWordLeft / deleteWordRight #832、#3882 跨行)、有选区从光标端出发、中日韩、多光标、删除选区与单独撤销、只读、Markdown 代码块
-- `tests/e2e/editor-word-navigation.spec.ts`:真实 Electron + 真实键盘(mac ⌥ 键位):⌥⇧→ / ⌥← / ⌥→ 停法
+- `word-select.spec.ts`:双击选词(css `-` / js `$` / `a·b` / 中文全角逗号 / 连续分隔符 / 空白)、双击拖动按 `WordSelectDrag`、
+  三击不接手;⌘D / ⇧⌘L / ⌘F 带入的取词与全字匹配词边界
+- `tests/e2e/editor-word-navigation.spec.ts`:真实 Electron + 真实键盘(mac ⌥ 键位):⌥⇧→ / ⌥← / ⌥→ 停法;真实鼠标双击
+  `.css` `background-color`、`.js` `$foo`、`a·b`、`中文，测试` 的选中文字

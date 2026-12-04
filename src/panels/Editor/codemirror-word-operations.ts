@@ -14,6 +14,16 @@
 // src/vs/editor/common/cursor/cursorWordOperations.ts(WordOperations._findPreviousWordOnLine / _findNextWordOnLine /
 // moveWordLeft / moveWordRight / deleteWordLeft / deleteWordRight 及空白启发)、src/vs/editor/common/core/wordCharacterClassifier.ts、
 // src/vs/editor/contrib/wordOperations/browser/wordOperations.ts(各命令的导航类型与默认键)。
+// 双击选词 / 双击拖动(WordOperations.word,viewController 双击分支)、从空光标取词(getWordAtPosition:⌘D / ⇧⌘L / ⌘F 带入)
+// 与全字匹配的词边界(textModelSearch isValidMatch)同样按这套分隔符,不按 CodeMirror charCategorizer(语言包 wordChars:
+// lang-css 的 `-`、lang-javascript 的 `$`;`·`、全角标点算非词字符)。光标处单词高亮(wordHighlighter)取词按语言 wordPattern,
+// 仍用 CodeMirror wordAt。
+// Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+// src/vs/editor/common/cursor/cursorWordOperations.ts(WordOperations.word / getWordAtPosition)、
+// src/vs/editor/browser/view/viewController.ts(双击 → WordSelect / WordSelectDrag)、src/vs/editor/common/cursorCommon.ts
+//(SingleCursorState._computeSelection)、src/vs/editor/common/model/textModelSearch.ts(isValidMatch)。
+// doubleClickWordSelect 的鼠标选择结构 Ported from codemirror/view(MIT, © Marijn Haverbeke and others; see LICENSE-3RD-PARTY.md)
+// src/input.ts(basicMouseSelection)。
 // skipAtomic Ported from codemirror/commands (MIT, © Marijn Haverbeke and others; see LICENSE-3RD-PARTY.md)。
 // BDD: src/__tests__/editor-word-navigation/
 
@@ -119,6 +129,104 @@ function findNextWordOnLine(line: string, column: number): FoundWord | null {
     return { start: findStartOfWord(line, wordType, line.length - 1), end: line.length, wordType, nextCharClass: WHITESPACE };
   }
   return null;
+}
+
+/** 文档区间(偏移,to 不含)。 */
+export interface WordRange {
+  from: number;
+  to: number;
+}
+
+/**
+ * 偏移处(含首尾相接)的普通词;不在词上 → null(VSCode WordOperations.getWordAtPosition,即 editor.getConfiguredWordAtPosition:
+ * ⌘D / ⇧⌘L / ⌘F 从空光标取词)。
+ */
+export function wordAtPosition(doc: Text, offset: number): WordRange | null {
+  const line = doc.lineAt(offset);
+  const col = offset - line.from;
+  const prev = findPreviousWordOnLine(line.text, col + 1);
+  if (prev && prev.wordType === WORD_REGULAR && prev.start <= col && col <= prev.end) {
+    return { from: line.from + prev.start, to: line.from + prev.end };
+  }
+  const next = findNextWordOnLine(line.text, col + 1);
+  if (next && next.wordType === WORD_REGULAR && next.start <= col && col <= next.end) {
+    return { from: line.from + next.start, to: line.from + next.end };
+  }
+  return null;
+}
+
+/** 双击处选中的区间(VSCode WordOperations.word 首次进入选词:普通词 / 连续分隔符 / 两词之间的空白)。 */
+export function wordSelectRange(doc: Text, offset: number): WordRange {
+  const line = doc.lineAt(offset);
+  const col = offset - line.from;
+  const prev = findPreviousWordOnLine(line.text, col + 1);
+  const next = findNextWordOnLine(line.text, col + 1);
+  const touches = (w: FoundWord | null, type: WordType): w is FoundWord =>
+    w !== null && w.wordType === type && w.start <= col && (type === WORD_REGULAR ? col <= w.end : col < w.end);
+  const hit = [
+    touches(prev, WORD_REGULAR) && prev,
+    touches(prev, WORD_SEPARATOR) && prev,
+    touches(next, WORD_REGULAR) && next,
+    touches(next, WORD_SEPARATOR) && next,
+  ].find((w): w is FoundWord => !!w);
+  const start = hit ? hit.start : prev ? prev.end : 0;
+  const end = hit ? hit.end : next ? next.start : line.length;
+  return { from: line.from + start, to: line.from + end };
+}
+
+/**
+ * 双击后拖到 offset 时的选区(VSCode WordOperations.word 的 inSelectionMode + SingleCursorState 按 selectionStart 定锚点):
+ * 落在普通词内部(不含首尾)→ 头在该词词尾(向后拖)/ 词首(向前拖),否则头在 offset;落回双击的区间内 → 就是该区间。
+ */
+export function wordSelectDrag(doc: Text, offset: number, start: WordRange): { anchor: number; head: number } {
+  const line = doc.lineAt(offset);
+  const col = offset - line.from;
+  const prev = findPreviousWordOnLine(line.text, col + 1);
+  const next = findNextWordOnLine(line.text, col + 1);
+  const inside = (w: FoundWord | null): w is FoundWord => w !== null && w.wordType === WORD_REGULAR && w.start < col && col < w.end;
+  const word = inside(prev) ? prev : inside(next) ? next : null;
+  const wordStart = word ? line.from + word.start : offset;
+  const wordEnd = word ? line.from + word.end : offset;
+  const contains = (pos: number): boolean => start.from <= pos && pos <= start.to;
+  let head: number;
+  if (contains(offset)) head = start.to;
+  else if (offset <= start.from) head = contains(wordStart) ? start.to : wordStart;
+  else head = contains(wordEnd) ? start.from : wordEnd;
+  return { anchor: head > start.from ? start.from : start.to, head };
+}
+
+/**
+ * 双击选词 / 双击拖动按词扩展(VSCode viewController mouseDownCount === 2 → WordSelect / WordSelectDrag):替代 CodeMirror 按
+ * charCategorizer(语言包 wordChars)分组的双击。⇧ 双击把主选区扩到该处的词、⌥ 双击添加该词为新选区(同 CodeMirror 原结构)。
+ */
+export const doubleClickWordSelect: Extension = EditorView.mouseSelectionStyle.of((view, event) => {
+  if (event.button !== 0 || event.detail !== 2) return null;
+  let startPos = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+  let startSel = view.state.selection;
+  return {
+    update(update) {
+      if (update.docChanged) {
+        startPos = update.changes.mapPos(startPos);
+        startSel = startSel.map(update.changes);
+      }
+    },
+    get(e, extend, multiple) {
+      const { doc } = view.state;
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+      if (extend) {
+        const word = wordSelectRange(doc, pos);
+        return startSel.replaceRange(startSel.main.extend(word.from, word.to));
+      }
+      const { anchor, head } = wordSelectDrag(doc, pos, wordSelectRange(doc, startPos));
+      const range = EditorSelection.range(anchor, head);
+      return multiple ? startSel.addRange(range) : EditorSelection.create([range]);
+    },
+  };
+});
+
+/** 全字匹配里算「词内」的字符(VSCode textModelSearch isValidMatch:WordCharacterClass.Regular,且不是换行)。 */
+export function isRegularWordChar(code: number): boolean {
+  return code !== 10 && code !== 13 && charClass(code) === REGULAR;
 }
 
 /** 文档偏移 ↔ VSCode 的 (行号, 列号)(都从 1 起)。 */

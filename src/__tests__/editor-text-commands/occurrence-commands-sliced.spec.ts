@@ -3,7 +3,7 @@
 // 扫不完的分片排到后续宏任务:用户操作(点击 / 方向键 / 输入 / 撤销 / Esc)作废扫描;非用户事务只看文档变化(末尾追加接着扫、
 // 改到扫过的部分重扫),其选区 / effect 事务不作废 ⇧⌘L。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CharCategory, EditorSelection, EditorState, StateEffect, type Transaction } from '@codemirror/state';
+import { EditorSelection, EditorState, StateEffect, type Transaction } from '@codemirror/state';
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
@@ -100,34 +100,44 @@ function allMatches(state: EditorState, text: string, o: RefOptions, from: numbe
   // VSCode TextModelSearch:非正则同样 createRegExp(escape(text), { unicode: true }),不区分大小写加 i —— 按原文匹配(不做 NFKD),
   // 大小写按 Unicode 简单折叠(Σ / σ / ς、ſ / s 互相匹配);不重叠,被整词判断拒掉的匹配之后接着找
   const re = new RegExp(text.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&'), o.caseSensitive ? 'gu' : 'giu');
-  const cat = state.charCategorizer(state.selection.main.head);
-  const isWord = (ch: string) => ch !== '' && cat(ch) === CharCategory.Word;
-  const before = (p: number) => Array.from(state.sliceDoc(Math.max(0, p - 2), p)).pop() ?? '';
-  const after = (p: number) => Array.from(state.sliceDoc(p, p + 2))[0] ?? '';
+  // 整词按 VSCode isValidMatch(wordSeparators 意义下的普通字符,按 UTF-16 码元)
+  const isWord = (p: number) => p >= 0 && isRegular(state.sliceDoc(p, p + 1));
   const out: { from: number; to: number }[] = [];
   for (const m of state.sliceDoc(from, to).matchAll(re)) {
     const f = from + m.index;
     const t = f + m[0].length;
-    if (o.wholeWord && !((!isWord(before(f)) || !isWord(after(f))) && (!isWord(after(t)) || !isWord(before(t))))) continue;
+    if (o.wholeWord && !((!isWord(f - 1) || !isWord(f)) && (!isWord(t) || !isWord(t - 1)))) continue;
     out.push({ from: f, to: t });
   }
   return out;
 }
+/** VSCode 默认 wordSeparators 之外、非空白 / 换行的字符(普通字符)。 */
+const SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?';
+const isRegular = (ch: string): boolean => ch !== '' && !SEPARATORS.includes(ch) && !/[ \t\r\n]/.test(ch);
+/** 光标处单词(VSCode getConfiguredWordAtPosition:包含 / 首尾相接光标的那段连续普通字符)。 */
+function refWordAt(state: EditorState, pos: number): ReturnType<typeof EditorSelection.range> | null {
+  let f = pos;
+  let t = pos;
+  while (f > 0 && isRegular(state.sliceDoc(f - 1, f))) f--;
+  while (t < state.doc.length && isRegular(state.sliceDoc(t, t + 1))) t++;
+  return f < t ? EditorSelection.range(f, t) : null;
+}
+/** 空光标扩成所在单词,非空选区不动(VSCode _expandEmptyToWord)。 */
+const refSelectWord: StateCommand = ({ state, dispatch }) => {
+  const next = EditorSelection.create(
+    state.selection.ranges.map((r) => (r.empty ? (refWordAt(state, r.head) ?? r) : r)),
+    state.selection.mainIndex,
+  );
+  if (next.eq(state.selection)) return false;
+  dispatch(state.update({ selection: next }));
+  return true;
+};
 const refNextOccurrence =
   (o: RefOptions): StateCommand =>
   ({ state, dispatch }) => {
     const { ranges } = state.selection;
-    if (ranges.some((r) => r.empty)) {
-      if (ranges.every((r) => r.empty)) return selectNextOccurrence({ state, dispatch });
-      // 空与非空混合(各选区文字必不相同):只把空的扩成单词(VSCode _expandEmptyToWord)
-      const next = EditorSelection.create(
-        ranges.map((r) => (r.empty ? (state.wordAt(r.head) ?? r) : r)),
-        state.selection.mainIndex,
-      );
-      if (next.eq(state.selection)) return false;
-      dispatch(state.update({ selection: next }));
-      return true;
-    }
+    // 有空光标:只把空的扩成单词(混合时各选区文字必不相同)
+    if (ranges.some((r) => r.empty)) return refSelectWord({ state, dispatch });
     const norm = (s: string) => (o.caseSensitive ? s : s.toLowerCase());
     const text = state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
     if (ranges.some((r) => norm(state.sliceDoc(r.from, r.to)) !== norm(text))) return false;
@@ -144,7 +154,7 @@ const refSelectAll =
   ({ state, dispatch }) => {
     // 按主选区文字(VSCode selectAll:不论选区个数);wordOfMain = 主选区为空时取其所在单词(多光标 ⇧⌘L)
     const sel = state.selection;
-    const target = sel.main.empty && wordOfMain ? state.wordAt(sel.main.head) : sel.main;
+    const target = sel.main.empty && wordOfMain ? refWordAt(state, sel.main.head) : sel.main;
     if (!target || target.empty) return false;
     const ms = allMatches(state, state.sliceDoc(target.from, target.to), o, 0, state.doc.length);
     if (ms.length > 1001 || ms.length === 0) return false;
@@ -231,7 +241,7 @@ describe('小文档:与不分片的参照实现逐项相同', () => {
       const sel = rand() < 0.5 ? EditorSelection.single(Math.floor(rand() * (doc.length + 1))) : randomSelection(rand, doc.length);
       const cmds: StateCommand[] =
         sel.ranges.length === 1 && sel.main.empty
-          ? [selectNextOccurrence, refSelectAll(WORD)]
+          ? [refSelectWord, refSelectAll(WORD)]
           : [refSelectAll(FIND_DEFAULTS, true)];
       const ref = runOriginal(doc, sel, ...cmds);
       const b = fresh(doc, sel);

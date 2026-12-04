@@ -9,8 +9,10 @@
 // MultiCursorSession.create / getSelectionSearchOptions,selectedTextMatchMode 默认 findOptions):从空光标开始(⌘D 选中光标处
 // 单词起的这一串 ⌘D,以及空光标 ⇧⌘L 与其后接着的 ⌘D)整词 + 区分大小写,编辑区失焦即结束;从已有选区开始按查找控件的
 // 「区分大小写 / 全字匹配」(默认都关)。匹配本身按 VSCode TextModel.findNextMatch / findMatches(转义后的 `u` 正则,不区分大小写
-// 加 `i`;按原文、不做 NFKD,见 literal-search),不用 CodeMirror 的 SearchCursor(NFKD + 逐字符 toLowerCase)。
-// BDD: src/__tests__/editor-text-commands/
+// 加 `i`;按原文、不做 NFKD,见 literal-search),不用 CodeMirror 的 SearchCursor(NFKD + 逐字符 toLowerCase)。光标处单词与
+// 整词边界按 VSCode wordSeparators(codemirror-word-operations wordAtPosition、literal-search wordBoundaryTest),不按 CodeMirror
+// wordAt / charCategorizer(语言包 wordChars)。
+// BDD: src/__tests__/editor-text-commands/、src/__tests__/editor-word-navigation/
 
 import { EditorView, ViewPlugin, keymap, type Command, type ViewUpdate } from '@codemirror/view';
 import {
@@ -23,8 +25,9 @@ import {
   type SelectionRange,
   type Text,
 } from '@codemirror/state';
-import { getSearchQuery, selectNextOccurrence } from '@codemirror/search';
+import { getSearchQuery } from '@codemirror/search';
 import { literalCursor, wordBoundaryTest } from './literal-search';
+import { wordAtPosition } from './codemirror-word-operations';
 import { findScopeRanges } from './codemirror-find';
 
 /** 每个时间片(与 ⌘F 计数的 SCAN_SLICE_MS 一致)。 */
@@ -332,23 +335,25 @@ function nextOccurrenceScan(state0: EditorState, text: string, options: MatchOpt
 export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceScanOptions = {}): boolean {
   const { state } = view;
   const { ranges } = state.selection;
-  if (ranges.some((r) => r.from === r.to) && ranges.some((r) => r.from !== r.to)) {
-    // 空光标与非空选区混合(各选区文字必不相同):只把空的扩成所在单词,非空选区不动,不搜索。
+  if (ranges.some((r) => r.from === r.to)) {
+    // 有空光标:只把空的扩成所在单词(按 VSCode wordSeparators,getConfiguredWordAtPosition),非空选区不动,不搜索。
     // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
     // src/vs/editor/contrib/multicursor/browser/multicursor.ts(MultiCursorSelectionController.addSelectionToNextFindMatch /
-    // _expandEmptyToWord)。CodeMirror selectNextOccurrence → selectWord 会把非空选区也换成其头部单词。
+    // _expandEmptyToWord、MultiCursorSession.create)。CodeMirror selectNextOccurrence → selectWord 按语言包 wordChars 取词,
+    // 且会把非空选区也换成其头部单词。
+    const mixed = ranges.some((r) => r.from !== r.to);
     const next = EditorSelection.create(
-      ranges.map((r) => (r.empty ? (state.wordAt(r.head) ?? r) : r)),
+      ranges.map((r) => {
+        const word = r.empty ? wordAtPosition(state.doc, r.head) : null;
+        return word ? EditorSelection.range(word.from, word.to) : r;
+      }),
       state.selection.mainIndex,
     );
     if (next.eq(state.selection)) return false;
-    view.dispatch({ selection: next, userEvent: 'select' });
+    view.dispatch(mixed ? { selection: next, userEvent: 'select' } : { selection: next });
+    // 单个空光标开始的会话(混合时各选区文字必不相同,不成会话)
+    if (!mixed && ranges.length === 1) recordWordSession(view);
     return true;
-  }
-  if (ranges.some((r) => r.from === r.to)) {
-    const done = selectNextOccurrence(view);
-    if (done && ranges.length === 1) recordWordSession(view);
-    return done;
   }
   const options = selectionMatchOptions(view);
   const session = options === WORD_SESSION;
@@ -461,7 +466,7 @@ export function selectSelectionMatchesSliced(view: EditorView, opts: OccurrenceS
 export function selectHighlightsSliced(view: EditorView, opts: OccurrenceScanOptions = {}): boolean {
   const { selection } = view.state;
   if (!selection.main.empty) return selectSelectionMatchesSliced(view, opts);
-  const word = view.state.wordAt(selection.main.head);
+  const word = wordAtPosition(view.state.doc, selection.main.head);
   if (!word) return false;
   return selectAllMatches(view, word.from, word.to, selection.ranges.length === 1, opts);
 }

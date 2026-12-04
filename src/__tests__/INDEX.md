@@ -1072,9 +1072,10 @@
 - [`editor-welcome.spec.tsx`](./editor-welcome/editor-welcome.spec.tsx)
 - [`welcome-fit.spec.ts`](./editor-welcome/welcome-fit.spec.ts)
 
-## [按词移动 / 选择 / 删除(⌥← / ⌥→ / ⌥⌫ / ⌥⌦)](./editor-word-navigation/README.md)
+## [按词移动 / 选择 / 删除(⌥← / ⌥→ / ⌥⌫ / ⌥⌦)与双击选词](./editor-word-navigation/README.md)
 
 - [`word-navigation.spec.ts`](./editor-word-navigation/word-navigation.spec.ts)
+- [`word-select.spec.ts`](./editor-word-navigation/word-select.spec.ts)
 
 ## [editor-word-wrap-viewport](./editor-word-wrap-viewport/README.md)
 
