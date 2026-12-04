@@ -7,7 +7,9 @@
 //     设置页 / 保存冲突对比 / 欢迎页,及第三方插件面板);搜索、运行和调试、输出、终端是视图(VSCode 侧栏 / 面板区),不算。
 //     同 VSCode `!editorService.activeEditor`。
 //   - 窗口重新加载(⌘R)不做启动判断(VSCode StartupKind.ReloadedWindow),但重载前开着的欢迎页照样恢复(VSCode 重载恢复编辑器):
-//     beforeunload 把它记进本窗口 sessionStorage,重载后读到(读后即删)就重新打开。新窗口 / 重启的 sessionStorage 为空,照常判断。
+//     beforeunload 把欢迎页状态记进本窗口 sessionStorage,重载后读到(读后即删)即是重新加载,欢迎页原先开着就重新打开。
+//     没有这条记录 —— 新窗口 / 重启(sessionStorage 为空)、渲染进程崩溃后「重新打开」(sessionStorage 还在但崩溃不经
+//     beforeunload)—— 照常判断(VSCode lifecycleService doResolveStartupKind 只认关闭时写下的 RELOAD 原因,没有按 NewWindow)。
 //   - E2E 默认跳过(VSCode 冒烟测试的 --skip-welcome / environmentService.skipWelcome),欢迎页专项 e2e 另行打开。
 // 欢迎页不进持久化布局(strip-terminal-layout 的 NON_PERSISTED_PANEL_TYPES):重启后有无欢迎页只由上面的判断决定,
 // 关掉后不会被恢复成空白面板,降级到不认识该面板类型的旧版本(0.2.15)也不会恢复失败。
@@ -31,11 +33,12 @@ export type StartupEditor = 'none' | 'welcomePage';
 
 const WELCOME_TITLE = 'Welcome';
 const WELCOME_TITLE_KEY = 'panels.welcome.title';
-/** 本窗口(渲染进程会话)是否已做过启动判断:sessionStorage 随重新加载保留、新窗口为空。 */
-const STARTUP_RAN_KEY = 'continuo.startupEditor.ran';
-/** 卸载前欢迎页状态(本窗口 sessionStorage):'active' = 所在组的活动 tab,'open' = 开着但在后台;不在 = 已关。 */
+/**
+ * 卸载前(beforeunload)欢迎页状态(本窗口 sessionStorage):'active' = 所在组的活动 tab,'open' = 开着但在后台,'closed' = 已关。
+ * 启动时有这条记录 = 本次是重新加载(VSCode 关闭时写下的 lastShutdownReason)。
+ */
 const WELCOME_AT_UNLOAD_KEY = 'continuo.welcome.atUnload';
-type WelcomeAtUnload = 'active' | 'open';
+type WelcomeAtUnload = 'active' | 'open' | 'closed';
 /** 编辑器组面板:组本身不算编辑器,其中的 tab 由 editorTabCount 计。 */
 const EDITOR_GROUP_PANEL_TYPE = 'editor';
 
@@ -79,16 +82,6 @@ export function shouldOpenWelcomeOnStartup(input: StartupEditorInput): boolean {
   return !input.panelComponents.some(isEditorAreaPanelType);
 }
 
-function readReloadedAndMark(): boolean {
-  try {
-    const reloaded = window.sessionStorage.getItem(STARTUP_RAN_KEY) === '1';
-    window.sessionStorage.setItem(STARTUP_RAN_KEY, '1');
-    return reloaded;
-  } catch {
-    return false;
-  }
-}
-
 function e2eSkipWelcome(): boolean {
   return (window as { __continuoE2ESkipWelcome?: boolean }).__continuoE2ESkipWelcome === true;
 }
@@ -101,20 +94,23 @@ function rememberWelcomeAtUnload(): void {
   window.addEventListener('beforeunload', () => {
     try {
       const panel = getDockApi()?.getPanel(WELCOME_PANEL_ID);
-      if (panel) window.sessionStorage.setItem(WELCOME_AT_UNLOAD_KEY, panel.group.activePanel === panel ? 'active' : 'open');
-      else window.sessionStorage.removeItem(WELCOME_AT_UNLOAD_KEY);
+      const state: WelcomeAtUnload = panel ? (panel.group.activePanel === panel ? 'active' : 'open') : 'closed';
+      window.sessionStorage.setItem(WELCOME_AT_UNLOAD_KEY, state);
     } catch {
-      // sessionStorage 不可用:重载后不恢复,无害
+      // sessionStorage 不可用:重载后按新启动判断,无害
     }
   });
 }
 
-/** 读出并删掉卸载前记录:只对紧接着的这次加载有效(崩溃后重载等没经过 beforeunload 的不凭旧记录打开)。 */
+/**
+ * 读出并删掉卸载前记录:只对紧接着的这次加载有效。null = 不是重新加载(新窗口 / 重启 / 崩溃后重新打开,
+ * 崩溃不经 beforeunload)。
+ */
 function consumeWelcomeAtUnload(): WelcomeAtUnload | null {
   try {
     const value = window.sessionStorage.getItem(WELCOME_AT_UNLOAD_KEY);
     window.sessionStorage.removeItem(WELCOME_AT_UNLOAD_KEY);
-    return value === 'active' || value === 'open' ? value : null;
+    return value === 'active' || value === 'open' || value === 'closed' ? value : null;
   } catch {
     return null;
   }
@@ -142,17 +138,17 @@ function addWelcome(api: DockviewApi, active: boolean): void {
 }
 
 function openOnStartup(api: DockviewApi): void {
+  const atUnload = consumeWelcomeAtUnload();
   const input: StartupEditorInput = {
     startupEditor: startupEditorSetting(),
     skip: e2eSkipWelcome(),
-    reloaded: readReloadedAndMark(),
+    reloaded: atUnload !== null,
     editorTabCount: useEditorStore.getState().tabs.length,
     panelComponents: api.panels.map((p) => p.view.contentComponent),
   };
   if (input.reloaded) {
     // 重新加载:恢复重载前开着的欢迎页(VSCode 重载恢复编辑器),不看设置 / E2E 跳过
-    const atUnload = consumeWelcomeAtUnload();
-    if (atUnload !== null) addWelcome(api, atUnload === 'active');
+    if (atUnload !== 'closed') addWelcome(api, atUnload === 'active');
     return;
   }
   if (shouldOpenWelcomeOnStartup(input)) addWelcome(api, true);

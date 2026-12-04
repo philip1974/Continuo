@@ -87,6 +87,42 @@ describe('启动恢复后聚焦活动编辑器', () => {
     expect(domFocus).not.toHaveBeenCalled();
   });
 
+  // Markdown 预览为活动 tab:Crepe 链接浮层(display:none)里的输入框排在预览区之前,聚焦它无效 → 此前停在 body
+  it('活动 tab 是 Markdown 预览 → 跳过隐藏浮层里的输入框,聚焦预览区', () => {
+    restoredDock();
+    const content = document.querySelector('[data-content="editor"]')!;
+    const hiddenInput = document.createElement('input');
+    hiddenInput.checkVisibility = () => false; // jsdom 不做布局:按 Chromium 的 display:none 语义
+    hiddenInput.focus = () => {};
+    const tooltip = document.createElement('div');
+    tooltip.appendChild(hiddenInput);
+    const preview = document.createElement('div');
+    preview.setAttribute('contenteditable', 'false');
+    preview.tabIndex = 0;
+    preview.setAttribute('data-editor-focus-target', '');
+    content.append(tooltip, preview);
+    focusActiveEditorAfterRestore(document);
+    vi.advanceTimersByTime(32);
+    expect(document.activeElement).toBe(preview);
+  });
+
+  it('落点聚焦没生效(焦点仍在 body)→ 继续逐帧再试,不就此放弃', () => {
+    restoredDock();
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    document.querySelector('[data-content="editor"]')!.appendChild(editable);
+    let ready = false;
+    setContentFocusHandler(editable, () => {
+      if (ready) HTMLElement.prototype.focus.call(editable);
+    });
+    focusActiveEditorAfterRestore(document);
+    vi.advanceTimersByTime(32);
+    expect(document.activeElement).toBe(document.body);
+    ready = true;
+    vi.advanceTimersByTime(32);
+    expect(document.activeElement).toBe(editable);
+  });
+
   it('布局晚于会话恢复完成 → 等布局就绪后再聚焦', () => {
     const api = createDock();
     api.addPanel({ id: 'editor', component: 'editor', title: 'e' });

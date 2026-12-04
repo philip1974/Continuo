@@ -15,7 +15,7 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 | `src/design/TabNav.tsx` | 关闭按钮 pointerdown / mousedown 不抢焦点 |
 | `src/shell/motion/SharedTab.tsx` / `src/styles/dockview.css` | 外层 `.dv-tab` 移出 Tab 顺序(去掉 tabindex,不可聚焦 —— tablist 下可聚焦的只有 role=tab,axe aria-required-children);焦点指示只在 focus-visible 时由 `::after` 显示、用 `--md-focus-ring`,`.dv-tab` / 内层 role=tab 自身不画系统 outline |
 | `src/shell/dock/wrap-panel-close.ts` | `activateDockPanel`:面板已是活动组里的活动面板(`api.isActive`)时只撤销排定关闭、不再 setActive(避免 dockview 重挂内容 DOM 丢焦点) |
-| `src/lib/content-focus-target.ts` | 面板内容焦点落点选择器(contenteditable / 输入框 / `data-editor-focus-target`),dock 面板聚焦与编辑器 tab 行共用 |
+| `src/lib/content-focus-target.ts` | 面板内容焦点落点选择器(contenteditable / 输入框 / `data-editor-focus-target`)与可见落点查找 `findContentFocusTarget`(跳过隐藏浮层里的输入框),dock 面板聚焦与编辑器 tab 行共用 |
 | `src/shell/dock/panel-focus.ts` | 面板内容无可编辑 / 可 Tab 元素时回退到面板根(`[data-editor-panel-root]` / 内容根下 tabIndex=-1 的根元素);空态容器 `[data-panel-empty-focus-root]`(调试空态)优先于其中的按钮 |
 | `src/shell/dock/EmptyState.tsx` / `src/shell/dock/group-mru.ts` | 主窗空态(`data-dock-empty`,tabIndex=-1);`isMainWindowDockEmpty` 按主窗内面板数判空 |
 | `src/panels/Editor/EditorPanel.tsx` | 关掉最后一个 tab 后焦点给面板根(tabIndex=-1) |

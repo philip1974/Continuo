@@ -17,7 +17,10 @@ ProseMirror 的 DOM 观察(`DOMObserver.flush`)在「刚聚焦、不是鼠标点
 - `setContentFocusHandler(el, focus)`:编辑器视图就绪时把自己的聚焦方式登记到其可编辑 DOM(Milkdown:`view.focus()`,
   只读预览为 `dom.focus({ preventScroll: true })`);返回注销函数(只注销自己那份)。
 - `focusContentTarget(el)`:登记了 → 用它;否则 `el.focus({ preventScroll: true })`。
-- 以下入口一律经 `focusContentTarget` 聚焦落点:
+- `findContentFocusTarget(root, skip?)`:root 里第一个**可见**的落点(`checkVisibility()` 为真、不在 `[hidden]` 子树里)。只读
+  Markdown 预览区标 `data-editor-focus-target`(落点之一);其前面 Crepe 链接浮层(display:none)里的输入框不算 —— 此前恢复 / F6 /
+  点 tab 先找到它,聚焦无效,焦点停在 body(恢复、F6)或 tab 上。
+- 以下入口一律经 `findContentFocusTarget` 找落点、`focusContentTarget` 聚焦:
   - `focusPanelContent`(点 dock tab、F6、关组 / 关面板后回落)
   - `focusActiveEditorAfterRestore`(重启恢复后聚焦活动编辑器)
   - EditorHeader 鼠标点 tab 后聚焦编辑区

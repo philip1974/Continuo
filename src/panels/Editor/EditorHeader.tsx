@@ -57,7 +57,7 @@ import { revealInExplorerView } from '@/panels/Explorer/explorer-commands';
 import { COPY_FILE_PATH_COMMAND_ID, COPY_RELATIVE_FILE_PATH_COMMAND_ID } from '@/panels/Explorer/explorer-requests';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { tabLabelDescriptions } from './tab-label-description';
-import { CONTENT_FOCUS_TARGET_SELECTOR, focusContentTarget } from '@/lib/content-focus-target';
+import { findContentFocusTarget, focusContentTarget } from '@/lib/content-focus-target';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { commandHotkeyText, useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import {
@@ -114,17 +114,17 @@ const MOVE_NEXT_GROUP_COMMAND = MOVE_EDITOR_SPECS.find((c) => c.to === 'next');
 
 /**
  * 鼠标点 tab 后把焦点交给编辑区(VSCode:点编辑器 tab 即聚焦该编辑器)。等一帧:切 tab 后新编辑器在本次
- * 渲染才挂上。只在 tab 行之外(编辑面板内)找落点(与 dock 面板聚焦共用 CONTENT_FOCUS_TARGET_SELECTOR,含只读图片
- * 预览)。找不到(Markdown 预览 / 编辑器仍在加载)且焦点已丢(面板内容被重挂 → body)时回到活动 tab;焦点已被移到
+ * 渲染才挂上。只在 tab 行之外(编辑面板内)找可见落点(与 dock 面板聚焦共用 findContentFocusTarget,含只读图片 /
+ * Markdown 预览)。找不到(编辑器仍在加载)且焦点已丢(面板内容被重挂 → body)时回到活动 tab;焦点已被移到
  * 面板外则不抢。
  */
 function focusEditorContentNextFrame(header: HTMLElement | null): void {
   requestAnimationFrame(() => {
     const host = header?.parentElement;
     if (!header || !host) return;
-    for (const el of host.querySelectorAll<HTMLElement>(CONTENT_FOCUS_TARGET_SELECTOR)) {
-      if (header.contains(el)) continue;
-      focusContentTarget(el); // 切回的编辑器保持恢复的视口(BDD: focus-keeps-scroll)
+    const target = findContentFocusTarget(host, (el) => header.contains(el));
+    if (target) {
+      focusContentTarget(target); // 切回的编辑器保持恢复的视口(BDD: focus-keeps-scroll)
       return;
     }
     if (!focusWithinOrLost(header.ownerDocument, host)) return;

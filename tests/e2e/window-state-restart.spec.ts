@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
-import { DOCK_POPOUT, openWorkspaceFile } from './helpers/editor';
+import { DOCK_POPOUT, EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
 import { SETTINGS } from './helpers/settings';
 import { readPersistedExplorer } from './helpers/persisted-explorer';
 import { expectOsFocus } from './helpers/os-focus';
@@ -458,4 +458,33 @@ test('重启后焦点在活动编辑器,可直接键入', async () => {
   await a.evaluate(({ dialog }) => {
     dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox;
   });
+});
+
+// 活动 tab 是 Markdown 预览:预览组里 Crepe 链接浮层(display:none)的输入框排在预览区之前,此前恢复后焦点停在 body。
+test('活动 tab 是 Markdown 预览:重启 / 重新加载后焦点在预览区', async () => {
+  test.setTimeout(90_000);
+  writeFileSync(path.join(workspace, 'README.md'), '# Preview focus\n\n[link](https://example.invalid)\n');
+  let { app: a, main } = await launch();
+  await openWorkspaceFile(main, ['README.md']);
+  await editorModeButton(main, EDITOR_MODE_PREVIEW).click();
+  const preview = (p: Page) => p.locator('.ProseMirror[aria-readonly="true"]');
+  await expect(preview(main)).toContainText('Preview focus', { timeout: 10_000 });
+  await expect
+    .poll(() => readFileSync(path.join(userData, 'explorer.json'), 'utf8').includes('README.md'), { timeout: 10_000 })
+    .toBe(true);
+  await quit(a);
+
+  ({ app: a, main } = await launch());
+  await expect(preview(main)).toContainText('Preview focus', { timeout: 15_000 });
+  await expect(preview(main)).toBeFocused({ timeout: 10_000 });
+
+  await main.evaluate(() => {
+    (window as unknown as { __beforeReload?: boolean }).__beforeReload = true;
+  });
+  await a.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
+  await main.waitForFunction(() => !(window as unknown as { __beforeReload?: boolean }).__beforeReload, undefined, {
+    timeout: 15_000,
+  });
+  await expect(preview(main)).toContainText('Preview focus', { timeout: 15_000 });
+  await expect(preview(main)).toBeFocused({ timeout: 10_000 });
 });

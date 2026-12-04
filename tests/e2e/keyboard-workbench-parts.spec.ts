@@ -5,6 +5,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { commandPaletteInput, openCommandPalette } from './helpers/palette';
+import { EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
 
 /** 测焦点:关掉 Playwright 的焦点模拟,按真实窗口焦点走。 */
 async function realFocus(window: Page): Promise<void> {
@@ -46,6 +47,19 @@ test('F6 / ⇧F6:编辑器 → 状态栏 → 活动栏 → 侧栏 → 编辑器(
   }
   await window.keyboard.press('Shift+F6');
   await expect(cm).toBeActiveElement();
+});
+
+// 预览组里 Crepe 链接浮层(display:none)的输入框排在预览区之前:此前 F6 回编辑区聚焦它无效,焦点停在 body。
+test('F6 回到活动 tab 是 Markdown 预览的编辑区 → 焦点在预览区', async ({ window }) => {
+  await realFocus(window);
+  await openWorkspaceFile(window, ['README.md']);
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  const preview = window.locator('.ProseMirror[aria-readonly="true"]');
+  await expect(preview).toContainText('Test Workspace', { timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+Digit0'); // 焦点进侧栏
+  await expect.poll(() => inPart(window, 'sidebar')).toBe(true);
+  await window.keyboard.press('F6');
+  await expect(preview).toBeFocused();
 });
 
 test('活动栏:一个 Tab 停靠点,↓ / ↑ 在图标间移动', async ({ window }) => {

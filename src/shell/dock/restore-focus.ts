@@ -12,7 +12,7 @@
 import type { DockviewApi } from 'dockview-react';
 import { getDockApi, runWhenDockLayoutReady } from './dock-api-ref';
 import { focusPanelContent } from './panel-focus';
-import { CONTENT_FOCUS_TARGET_SELECTOR, focusContentTarget } from '@/lib/content-focus-target';
+import { findContentFocusTarget, focusContentTarget } from '@/lib/content-focus-target';
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
 import { mainWindowActivePanel } from './group-mru';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
@@ -45,11 +45,16 @@ export function focusActiveEditorAfterRestore(doc: Document = document): void {
       stop();
       return;
     }
-    const target = panel.view.content.element.querySelector<HTMLElement>(CONTENT_FOCUS_TARGET_SELECTOR);
+    const target = findContentFocusTarget(panel.view.content.element);
     if (target) {
       focusContentTarget(target); // 恢复的视口保持,不被拉回光标处(BDD: focus-keeps-scroll)
-      stop();
-    } else if (Date.now() >= deadline) {
+      // 聚焦没生效(落点还没就绪等)→ 焦点仍在 body,继续逐帧试、限时后兜底
+      if (!focusIdle()) {
+        stop();
+        return;
+      }
+    }
+    if (Date.now() >= deadline) {
       focusPanelContent(panel.api);
       stop();
     } else {

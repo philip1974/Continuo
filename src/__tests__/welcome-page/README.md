@@ -38,6 +38,10 @@
   重载后读到(读后即删)就重新打开它(原先是活动 tab → 激活,焦点空闲时接过焦点;否则加在后台不抢活动 tab),不受
   `workbench.startupEditor` / E2E 跳过影响;重载前已关闭 → 不出现。只恢复存在性与是否活动,不恢复所在组(极简,放进主窗当前组)。
   重启 / 新窗口的 sessionStorage 是空的,照常判断(VSCode 每个窗口各自运行);每个窗口各记各的。
+  「是不是重新加载」只看这条卸载前记录(启动时读后即删;重载前已关也记下「已关」):渲染进程崩溃后「重新打开」时 sessionStorage
+  还在,但崩溃不经 `beforeunload`、没有记录 → 按新启动照常判断(没有恢复出编辑器 → 打开欢迎页;有 → 不打开)。VSCode
+  `lifecycleService.ts` `doResolveStartupKind` 同理:只认关闭时写下的 `RELOAD` 原因,没有原因按 `NewWindow`。此前另用「本窗口已做过
+  启动判断」标记判定重载,崩溃后重新打开被当成重新加载,欢迎页不见了(`welcome-page.spec.tsx`,真机 `tests/e2e/welcome-page.spec.ts`)。
 - E2E 默认跳过(`CONTINUO_E2E_SKIP_WELCOME=1`,对应 VSCode `--skip-welcome`;e2e 启动助手默认设置,欢迎页专项用例设为 `0`)。
 
 ### 欢迎页内容

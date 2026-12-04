@@ -260,3 +260,38 @@ test('欢迎页开着时重新加载窗口仍在;关掉后重新加载不出现'
   await reloadWindow(app, win);
   await expectNoWelcome(win);
 });
+
+// 崩溃不经 beforeunload,也就没有「重新加载」记录:「重新打开」按新启动判断(VSCode doResolveStartupKind 无关闭原因 → NewWindow)。
+// 此前 sessionStorage 里的「已做过启动判断」标记把它当成重新加载,欢迎页不见了。
+test('打开工作区、没有编辑器时渲染进程崩溃 →「重新打开」后欢迎页仍在', async () => {
+  test.setTimeout(90_000);
+  const ud = tempDir('ui887-ud-');
+  const ws = tempDir('ui887-ws-');
+  writeFileSync(path.join(ws, 'README.md'), '# crash\n');
+  seedExplorerJson(ud, { root: ws });
+  const { app, win } = await launch(ud);
+  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
+
+  // 原生崩溃框:应答「重新打开」(0)
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox;
+  });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.forcefullyCrashRenderer());
+  // Playwright 的 Page 在崩溃后保持 crashed 状态:经 main 在重新打开后的新 renderer 里查
+  const probe = (js: string) =>
+    app.evaluate(
+      ({ BrowserWindow }, code) =>
+        BrowserWindow.getAllWindows()[0]!
+          .webContents.executeJavaScript(code)
+          .catch(() => null),
+      js,
+    );
+  await expect
+    .poll(() => probe(`[...document.querySelectorAll('[role=treeitem]')].some((e) => e.textContent.includes('README.md'))`), {
+      timeout: 15_000,
+    })
+    .toBe(true);
+  await expect
+    .poll(() => probe(`document.querySelectorAll('[data-welcome-page]').length`), { timeout: 10_000 })
+    .toBe(1);
+});

@@ -1,5 +1,5 @@
 // 编辑器 tab 的焦点归属(VSCode 同):键盘 ←/→ + Enter / Space 激活 tab 后焦点留在 tab,Tab 进入编辑区;
-// 鼠标点只读图片 / Markdown 预览的 tab,焦点不掉到 body。
+// 鼠标点只读图片 / Markdown 预览的 tab,焦点进该视图(不掉到 body)。
 // BDD: src/__tests__/keyboard-focus-parity/(第 7 条)、src/__tests__/editor-header/
 import { writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -44,7 +44,9 @@ test('鼠标点只读图片 tab → 焦点进图片视图(不掉到 body)', asyn
   await expect(window.locator('[data-editor-focus-target]')).toBeFocused({ timeout: 5_000 });
 });
 
-test('鼠标点 Markdown 预览 tab → 焦点留在该 tab(不掉到 body)', async ({ window }) => {
+// 预览区是编辑区落点(同图片预览;VSCode 点编辑器 tab 即聚焦该编辑器)。Crepe 链接浮层(display:none)里的输入框排在
+// 预览区之前,不算落点。
+test('鼠标点 Markdown 预览 tab → 焦点进预览区(不掉到 body)', async ({ window }) => {
   await openWorkspaceFile(window, ['README.md']);
   await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
   await openWorkspaceFile(window, ['src', 'a.ts']);
@@ -54,9 +56,8 @@ test('鼠标点 Markdown 预览 tab → 焦点留在该 tab(不掉到 body)', as
   const readme = editorTab(window, 'README.md');
   await readme.click();
   await expect(readme).toHaveAttribute('aria-selected', 'true');
-  await window.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await expect(window.locator('.ProseMirror[aria-readonly="true"]')).toBeFocused({ timeout: 5_000 });
   expect(await focusIsBody(window)).toBe(false);
-  await expect(readme).toBeFocused();
 });
 
 // WAI-ARIA APG tabs:键盘删除 tab 后焦点移到相邻 tab(VSCode tab 无 Delete 关闭);连按两次 Delete 依次关掉两个 tab。

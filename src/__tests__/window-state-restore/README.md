@@ -86,6 +86,9 @@
 
 - 启动恢复(explorer 段 + 编辑器 tab 读盘)结束且 dock 布局已恢复后:若有活动编辑器 tab、主窗活动面板是编辑器、焦点仍在
   `body` → 把焦点交给编辑器内容(可直接键入;编辑器懒加载未挂上时逐帧等,限时后退到面板默认落点)。
+  落点只取可见的(`findContentFocusTarget`):活动 tab 是 Markdown 预览时聚焦预览区(只读 ProseMirror,`data-editor-focus-target`),
+  不落到排在它之前、Crepe 链接浮层(display:none)里的输入框 —— 此前聚焦它无效后即结束,焦点停在 body。聚焦后焦点仍在 `body`
+  (没生效)→ 不结束,继续逐帧再试、限时后兜底(e2e `window-state-restart.spec.ts`「活动 tab 是 Markdown 预览」)。
 - 不抢:用户在此期间按过键 / 点过鼠标,或焦点已在别处(非 body),或活动面板不是编辑器(终端等),或没有打开的 tab。
 - 主窗活动面板是设置(编辑器区里的设置编辑器)→ 同样在焦点仍在 `body` 时聚焦其搜索框(没有编辑器 tab 也聚焦;VSCode 恢复后
   聚焦活动编辑器,设置编辑器获焦即 focusSearch)。设置面板自身不在挂载时 autoFocus:它在非活动组时重启不抢焦点、不把所在组

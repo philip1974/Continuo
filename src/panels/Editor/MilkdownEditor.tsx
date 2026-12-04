@@ -849,7 +849,8 @@ function CrepeEditor({
               // lang:繁体中文系统下按系统语言(繁体字形与标点位置),其它系统不设(BDD: src/__tests__/editor-system-language/)
               attributes: {
                 ...(readonly
-                  ? { 'aria-label': previewContentLabel(fileName), 'aria-readonly': 'true', tabindex: '0' }
+                  ? // 只读预览区是编辑区焦点落点(恢复 / F6 / 点 tab 经 content-focus-target 找到它)
+                    { 'aria-label': previewContentLabel(fileName), 'aria-readonly': 'true', tabindex: '0', 'data-editor-focus-target': '' }
                   : { 'aria-label': editorContentLabel(fileName, groupNumberRef.current) }),
                 ...contentLangAttr(),
               },

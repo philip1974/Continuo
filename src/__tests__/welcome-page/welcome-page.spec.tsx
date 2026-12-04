@@ -162,11 +162,35 @@ describe('启动时 runStartupEditor', () => {
     markDockLayoutRestored(first.api as never);
     expect(first.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE }]);
 
-    // 重新加载(sessionStorage 保留)
+    // 关掉欢迎页后重新加载(sessionStorage 保留,卸载前记下了状态)→ 不做启动判断
+    setDockApi(fakeDock(['editor']).api as never);
+    unloadForReload();
     const reloaded = fakeDock(['editor']);
     setDockApi(reloaded.api as never);
     runStartupEditor();
     expect(reloaded.added).toEqual([]);
+  });
+
+  it('渲染进程崩溃后「重新打开」(sessionStorage 还在、没经过 beforeunload)→ 按新启动判断:没有编辑器 → 打开;有恢复的编辑器 → 不打开', () => {
+    const first = fakeDock(['editor']);
+    setDockApi(first.api as never);
+    runStartupEditor();
+    expect(first.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE }]);
+
+    // 崩溃:不派发 beforeunload
+    setDockApi(null);
+    const crashed = fakeDock(['editor']);
+    setDockApi(crashed.api as never);
+    runStartupEditor();
+    expect(crashed.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE }]);
+
+    // 再次崩溃,这次恢复出了编辑器 tab → 同 VSCode 启动页规则不打开
+    setDockApi(null);
+    useEditorStore.setState({ tabs: [{ id: '/p/a.ts', filePath: '/p/a.ts' } as EditorTab], activeTabId: '/p/a.ts' });
+    const crashedWithEditor = fakeDock(['editor']);
+    setDockApi(crashedWithEditor.api as never);
+    runStartupEditor();
+    expect(crashedWithEditor.added).toEqual([]);
   });
 
   it('欢迎页开着时重新加载窗口 → 重载后仍在;重载前已关闭 → 不出现;重启(会话清空)照常判断', () => {
@@ -183,7 +207,7 @@ describe('启动时 runStartupEditor', () => {
     runStartupEditor();
     expect(reloaded.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE }]);
 
-    // 读后即删:没有卸载前记录的再次重载(如渲染进程崩溃后重载)不凭旧记录打开
+    // 读后即删:没有卸载前记录的再次加载(如渲染进程崩溃后重新打开)不凭旧记录恢复,按新启动判断(此时设置为 none → 不打开)
     setDockApi(null);
     const crashed = fakeDock(['editor']);
     setDockApi(crashed.api as never);
@@ -208,7 +232,6 @@ describe('启动时 runStartupEditor', () => {
   });
 
   it('重新加载前欢迎页开着但不是活动 tab → 重载后加在后台,不抢活动 tab', () => {
-    window.sessionStorage.setItem('continuo.startupEditor.ran', '1');
     setDockApi(fakeDock(['editor', WELCOME_PANEL_TYPE], { welcomeActive: false }).api as never);
     unloadForReload();
     const reloaded = fakeDock(['editor']);

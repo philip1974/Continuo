@@ -4,9 +4,9 @@
 import type { DockviewApi, DockviewPanelApi, IDockviewPanel } from 'dockview-react';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { focusTerminalPanel } from '@/panels/Terminal/terminal-panel-handles';
-import { CONTENT_FOCUS_TARGET_SELECTOR, focusContentTarget } from '@/lib/content-focus-target';
+import { findContentFocusTarget, focusContentTarget } from '@/lib/content-focus-target';
 
-// 面板内容里优先接焦点的落点(CONTENT_FOCUS_TARGET_SELECTOR,与编辑器 tab 行共用),
+// 面板内容里优先接焦点的可见落点(findContentFocusTarget,与编辑器 tab 行共用),
 // 没有则退到第一个可 Tab 到的控件(Editor 的 tab 行按钮在编辑区之前,故两轮查找)。
 const TABBABLE_SELECTOR =
   'button:not([disabled]), a[href], select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -38,7 +38,7 @@ export function focusPanelContent(api: DockviewPanelApi): boolean {
   // 「搜索设置」框(VSCode KeybindingsEditor.focus() 聚焦它自己的搜索框;否则键入跳出快捷键页)。
   const target =
     content.querySelector<HTMLElement>('[data-panel-focus-preferred]') ??
-    content.querySelector<HTMLElement>(CONTENT_FOCUS_TARGET_SELECTOR) ??
+    findContentFocusTarget(content) ??
     content.querySelector<HTMLElement>('[data-editor-panel-root]') ??
     content.querySelector<HTMLElement>(EMPTY_STATE_ROOT_SELECTOR) ??
     content.querySelector<HTMLElement>(TABBABLE_SELECTOR) ??
