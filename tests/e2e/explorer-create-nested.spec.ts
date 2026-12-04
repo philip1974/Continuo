@@ -1,6 +1,6 @@
-// 新建文件 / 文件夹时一次输入嵌套路径(VSCode 同款逐级创建中间目录);⌘Z 撤销整条链,已存在的目录不动。
+// 新建文件 / 文件夹时一次输入嵌套路径(VSCode 同款逐级创建中间目录);⌘Z 只撤销新建的那一项,中间目录不动。
 // BDD: src/__tests__/explorer-create-nested/
-import { stat } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
 import {
@@ -27,7 +27,7 @@ test.beforeEach(async ({ window }) => {
 });
 const TRASH_BUTTON = /^(移到废纸篓|Move to Trash|휴지통으로 이동)$/;
 
-test('右键 src →「新建文件」输入 na/nb/nc.ts:逐级建出,树展开到新文件并选中、编辑器打开;⌘Z 确认后撤销整条链,src 保留', async ({
+test('右键 src →「新建文件」输入 na/nb/nc.ts:逐级建出,树展开到新文件并选中、编辑器打开;⌘Z 确认后只撤销 nc.ts,中间目录与其后放进 na 的文件保留', async ({
   window,
   workspaceRoot,
 }) => {
@@ -50,13 +50,21 @@ test('右键 src →「新建文件」输入 na/nb/nc.ts:逐级建出,树展开�
   await expect(rowOf(window, path.join(srcDir, 'na'))).toHaveAttribute('aria-expanded', 'true');
   await expect(rowOf(window, path.join(srcDir, 'na', 'nb'))).toHaveAttribute('aria-expanded', 'true');
 
+  // 之后外部往 na/ 里放了别的文件:撤销新建只删 nc.ts(VSCode CreateOperation 撤销 = DeleteEdit 新建的那一项),
+  // 中间目录与 keep.txt 不动
+  const keep = path.join(srcDir, 'na', 'keep.txt');
+  await writeFile(keep, 'keep');
+
   await leafRow.click();
   await leafRow.press(UNDO);
   const dialog = window.getByRole('alertdialog');
-  await expect(dialog).toContainText(/[“「]na[”」]/);
+  await expect(dialog).toContainText(/[“「]nc\.ts[”」]/);
+  await expect(dialog).not.toContainText(/[“「]na[”」]/);
   await expect(dialog.getByRole('button', { name: TRASH_BUTTON })).toBeActiveElement();
   await window.keyboard.press('Enter');
-  await expect.poll(() => kindOf(path.join(srcDir, 'na'))).toBe(null);
+  await expect.poll(() => kindOf(leaf)).toBe(null);
+  expect(await kindOf(path.join(srcDir, 'na', 'nb'))).toBe('dir');
+  expect(await kindOf(keep)).toBe('file');
   expect(await kindOf(srcDir)).toBe('dir');
   expect(await kindOf(path.join(srcDir, 'a.ts'))).toBe('file');
 });

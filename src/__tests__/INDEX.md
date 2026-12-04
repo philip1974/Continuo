@@ -1155,6 +1155,7 @@
 
 ## [explorer-drag-copy(资源管理器树内 ⌥ 拖放复制)](./explorer-drag-copy/README.md)
 
+- [`copy-naming.spec.ts`](./explorer-drag-copy/copy-naming.spec.ts)
 - [`drag-copy.spec.tsx`](./explorer-drag-copy/drag-copy.spec.tsx)
 
 ## [从资源管理器拖到编辑器 / 终端(explorer-drag-out)](./explorer-drag-out/README.md)

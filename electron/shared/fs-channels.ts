@@ -194,7 +194,8 @@ export interface FsFileStat {
 
 /**
  * fs:create-file / fs:create-dir 的结果:path = 新建的文件 / 目录;created = 本次新建的最上层项(名字带中间目录
- * `a/b/c.ts` 且其中有本次新建的目录时为最上层新建目录,否则 = path)。撤销新建删 created 即覆盖整条链,已存在的目录不动。
+ * `a/b/c.ts` 且其中有本次新建的目录时为最上层新建目录,否则 = path)。资源管理器据此刷新它所在的目录;撤销新建只删 path
+ *(VSCode CreateOperation 撤销只删新建的那一项,中间目录不动)。
  */
 export interface FsCreated {
   readonly path: string;

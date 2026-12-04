@@ -59,7 +59,7 @@ async function ensureDirs(base: string, segments: readonly string[], createdDirs
 
 /**
  * 创建空文件(name 可带中间目录,逐级创建)。已存在 → FS_EEXIST(防覆盖既有文件),本次建出的中间目录回滚。
- * 返回 path = 新文件,created = 本次新建的最上层项(没有新建中间目录时 = path;撤销新建删它即覆盖整条链,已存在的目录不动)。
+ * 返回 path = 新文件,created = 本次新建的最上层项(没有新建中间目录时 = path;见 FsCreated)。
  *
  * 用 `open(newPath, 'wx')` 原子排他创建:flag `wx` = O_CREAT|O_EXCL,内核保证「不存在
  * 才创建,已存在即 EEXIST」,无 TOCTOU。此前用 `stat` 判不存在再 `atomicWriteFile`(其

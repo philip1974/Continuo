@@ -17,12 +17,12 @@
 3. 任一步失败 → 本次建出的中间目录回滚(最深先删,只删空目录),已存在的目录不动。
 4. 返回 `FsCreated { path, created }`:path = 新建项,created = 本次新建的最上层项(没有新建中间目录时 = path)。
 5. 资源管理器(`FolderTree` `submitCreate`):成功后刷新 created 所在目录,逐级展开到新项并选中;新建的是文件时在编辑器打开。
-6. 撤销记录覆盖整条链(见 `explorer-file-undo` 规则 5):撤销删 created(连同其下新建的目录与文件),已存在的目录不删;
-   重做按「created 的名字 / 余下的段」重新逐级创建。
+6. 撤销记录只有新建的那一项 path(见 `explorer-file-undo` 规则 5;VSCode `CreateOperation` 撤销只 `DeleteEdit(newUri)`):
+   撤销只把它移到废纸篓,顺带建出的中间目录(及之后放进去的其它文件)不动;重做在原处重建它。
 
 ## 规范
 
 - `create-nested.spec.ts`:拆段校验(规则 1)、main 逐级创建 / 冲突 / 回滚 / 返回值(规则 2-4),真实临时目录。
-- `../explorer-tree/folder-tree-create.spec.tsx`「新建时输入嵌套路径」:树里展开到新项、选中、打开(规则 5)。
-- `../explorer-file-undo/file-undo.spec.ts`「一次输入嵌套路径的新建」:撤销 / 重做整条链(规则 6)。
-- e2e:`tests/e2e/explorer-create-nested.spec.ts`(右键新建 `na/nb/nc.ts` → 磁盘与树;⌘Z 撤销整条链)。
+- `../explorer-tree/folder-tree-create.spec.tsx`「新建时输入嵌套路径」:树里展开到新项、选中、打开(规则 5);撤销记录只指向叶子(规则 6)。
+- `../explorer-file-undo/file-undo.spec.ts`「一次输入嵌套路径的新建」:撤销只删叶子、中间目录与其后放进去的文件保留,重做重建叶子(规则 6)。
+- e2e:`tests/e2e/explorer-create-nested.spec.ts`(右键新建 `na/nb/nc.ts` → 磁盘与树;外部往 na 放 keep.txt 后 ⌘Z 只撤销 nc.ts)。

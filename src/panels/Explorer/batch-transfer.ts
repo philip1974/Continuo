@@ -67,11 +67,16 @@ function dropFailureCodes(failed: readonly DropFailureLine[]): string {
 
 export type BatchTransferKind = 'move' | 'copy';
 
+/** 本批次的唯一名 picker:重名时按 VSCode incrementFileName 改名,isFolder = 源是文件夹(不拆扩展名)。 */
+export type DestNamePicker = (name: string, isFolder?: boolean) => string;
+
 export interface BatchTransferDeps {
   /** trash:move 替换同名目标前把它移到废纸篓。 */
   fs: Pick<FsApi, 'move' | 'copy' | 'trash'>;
   /** listDir 一次目标目录后返回本批次的唯一名 picker(见 FolderTree.makeUniqueDestPicker)。 */
-  makeUniqueDestPicker: (destDir: string) => Promise<(name: string) => string>;
+  makeUniqueDestPicker: (destDir: string) => Promise<DestNamePicker>;
+  /** copy 的源是不是文件夹(副本命名用:文件夹不拆扩展名,VSCode findValidPasteFileTarget isDirectory);缺省按文件。 */
+  isDirectory?: (path: string) => Promise<boolean>;
   /** 刷新某目录的树节点(invalidateChildrenIds)。 */
   refreshDir: (dir: string) => void;
   /**
@@ -146,8 +151,8 @@ export async function transferEntriesInto(
       return;
     }
     // 目标名每个目标目录只探测一次(listDir 快照)。
-    const pickers = new Map<string, (name: string) => string>();
-    const pickerFor = async (dir: string): Promise<(name: string) => string> => {
+    const pickers = new Map<string, DestNamePicker>();
+    const pickerFor = async (dir: string): Promise<DestNamePicker> => {
       let pick = pickers.get(dir);
       if (!pick) {
         pick = await deps.makeUniqueDestPicker(dir);
@@ -155,7 +160,7 @@ export async function transferEntriesInto(
       }
       return pick;
     };
-    // dest = dir + src basename。copy 已存在则自动加 ` copy` 后缀(picker 负责)。
+    // dest = dir + src basename。copy 已存在则自动改名(` copy` / ` copy 2`…,picker 负责)。
     // move 不改名(VSCode doHandleExplorerDropOnMove / 剪切粘贴):与目标目录已有项同名 → 原名,整批问一次是否替换
     //(getMultipleFilesOverwriteConfirm,替换 / 取消);picker 返回的不是原名即「已占用」。例外:同批前面已有同名源移入
     //(不能顶掉同批刚移入的)→ 仍取 picker 的不重名名字;同名项正是本项或同批另一项源的上级(/r/A/A → /r;/r/0lib/A 与
@@ -167,7 +172,9 @@ export async function transferEntriesInto(
     const batchNames = new Map<string, Set<string>>();
     for (const { src, dir } of items) {
       const name = basenamePreserveTrailing(src);
-      const picked = (await pickerFor(dir))(name);
+      const pick = await pickerFor(dir);
+      const isFolder = kind === 'copy' && deps.isDirectory !== undefined && (await deps.isDirectory(src));
+      const picked = pick(name, isFolder);
       let seen = batchNames.get(dir);
       if (!seen) batchNames.set(dir, (seen = new Set()));
       const key = sameNameKey(name);

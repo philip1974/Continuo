@@ -95,6 +95,7 @@ import { registerEditorFocus } from '../../panels/Editor/editor-focus-registry';
 import { FolderTree } from '../../panels/Explorer/FolderTree';
 import { useExplorerClipboardStore } from '../../panels/Explorer/clipboard-store';
 import { requestExplorer } from '../../panels/Explorer/explorer-requests';
+import { __resetFileUndoForTest, undoFileOp } from '../../panels/Explorer/file-undo';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 
@@ -278,6 +279,27 @@ describe('FolderTree · 新建时输入嵌套路径(VSCode 同款逐级创建)',
       expect(row(r.container, '/work/alpha/na/nb/nc.ts')!.getAttribute('aria-selected')).toBe('true'),
     );
     expect(document.querySelector('input[placeholder]')).toBeNull();
+  });
+
+  // VSCode CreateOperation 撤销只 DeleteEdit(新建的那一项):撤销记录的是叶子,中间目录(及之后放进去的其它文件)不动
+  it('新建文件输入 na/nb/nc.ts → 撤销记录只指向 nc.ts(确认框与移到废纸篓的只有它)', async () => {
+    __resetFileUndoForTest();
+    const r = await mount();
+    const input = await startCreateIn(r, '/work/alpha', NEW_FILE);
+    submit(input, 'na/nb/nc.ts');
+    await waitFor(() => expect(row(r.container, '/work/alpha/na/nb/nc.ts')).not.toBeNull());
+    const confirmUndoCreate = vi.fn(async () => false);
+    const outcome = await undoFileOp('/work', {
+      fs: { stat: vi.fn(async () => ({ ok: true, data: { mtimeMs: 0, size: 0, ino: 1 } })) } as never,
+      trash: vi.fn(),
+      onMoved: vi.fn(),
+      refreshDir: vi.fn(),
+      confirmUndoCreate,
+      countUnsavedUnder: () => 0,
+      confirmMoveOverUnsaved: vi.fn(async () => true),
+    });
+    expect(outcome).toEqual({ status: 'cancelled' });
+    expect(confirmUndoCreate).toHaveBeenCalledWith(['/work/alpha/na/nb/nc.ts'], 0, 'create');
   });
 
   it('新建文件夹输入 a/b → 逐级创建,展开到 b 并选中,不打开文件', async () => {

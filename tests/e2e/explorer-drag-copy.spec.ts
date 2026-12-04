@@ -1,6 +1,6 @@
 // 资源管理器树内按住 ⌥(mac)/ Ctrl 拖放 = 复制(VSCode isCopy;BDD: src/__tests__/explorer-drag-copy/):
 // 不弹移动确认、源不动、复制出的文件在编辑器常驻打开;拖到原父目录生成「copy」副本。真实鼠标拖动(dragover 足够密)。
-import { stat } from 'node:fs/promises';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
@@ -58,4 +58,25 @@ test('按住 ⌥ 拖到文件夹 → 复制(不确认、源不动、复制出的
   await copyDrag(window, rowOf(window, a), rowOf(window, path.join(src, 'b.ts')));
   await expect.poll(() => exists(path.join(src, 'a copy.ts')), { timeout: 10_000 }).toBe(true);
   expect(await exists(a)).toBe(true);
+});
+
+// 副本命名同 VSCode incrementFileName('simple'):「x copy.ts」再复制得「x copy 2.ts」;文件夹不拆扩展名(「pkg.v1 copy」)
+test('复制粘贴到同目录:x copy.ts → x copy 2.ts;⌥ 拖放复制文件夹 pkg.v1 → pkg.v1 copy', async ({ window, workspaceRoot }) => {
+  const src = path.join(workspaceRoot, 'src');
+  await mkdir(path.join(workspaceRoot, 'pkg.v1'));
+  await writeFile(path.join(src, 'x copy.ts'), 'x');
+  await expandTreeItem(window, 'src');
+  const xCopy = rowOf(window, path.join(src, 'x copy.ts'));
+  await expect(xCopy).toBeVisible({ timeout: 10_000 });
+  await xCopy.click();
+  await xCopy.press('ControlOrMeta+c');
+  await xCopy.press('ControlOrMeta+v');
+  await expect.poll(() => exists(path.join(src, 'x copy 2.ts')), { timeout: 10_000 }).toBe(true);
+  expect(await exists(path.join(src, 'x copy copy.ts'))).toBe(false);
+
+  const pkg = rowOf(window, path.join(workspaceRoot, 'pkg.v1'));
+  await expect(pkg).toBeVisible({ timeout: 10_000 });
+  await copyDrag(window, pkg, rowOf(window, path.join(workspaceRoot, 'README.md')));
+  await expect.poll(() => exists(path.join(workspaceRoot, 'pkg.v1 copy')), { timeout: 10_000 }).toBe(true);
+  expect(await exists(path.join(workspaceRoot, 'pkg copy.v1'))).toBe(false);
 });

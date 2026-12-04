@@ -446,33 +446,36 @@ describe('删除的撤销(VSCode DeleteOperation:删除前读回内容,撤销在
 });
 
 describe('一次输入嵌套路径的新建(a/b/c.ts)', () => {
-  it('撤销删最上层新建目录(覆盖整条链),已存在的中间目录不动;重做按原样逐级重建', async () => {
+  // VSCode CreateOperation 的撤销只 DeleteEdit(新建的那一项):中间目录与之后放进去的其它文件不动
+  it('撤销只删新建的叶子,中间目录与其后放进去的文件保留;重做在原处重建叶子', async () => {
     const w = makeWorld({ '/ws/src': 'dir' });
-    // 新建 src/na/nb/nc.ts:src 已存在,na、nb 是本次新建 → 记录 path = 最上层新建项,rest = 余下的段
+    // 新建 src/na/nb/nc.ts:src 已存在,na、nb 是本次新建 → 记录的是叶子 nc.ts
     const r = await w.fs.createFile('/ws/src', 'na/nb/nc.ts');
     expect(r).toEqual({ ok: true, data: { path: '/ws/src/na/nb/nc.ts', created: '/ws/src/na' } });
-    recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/src/na', redo: { type: 'file', rest: 'nb/nc.ts' } }] });
+    recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/src/na/nb/nc.ts', redo: { type: 'file' } }] });
+    w.put('/ws/src/na/keep.txt', false, bytes('keep'));
 
-    expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/src' });
-    expect(w.confirm).toHaveBeenCalledWith(['/ws/src/na'], 0, 'create');
-    expect(w.trash).toHaveBeenCalledWith(['/ws/src/na']);
-    expect(w.has('/ws/src/na')).toBe(false);
+    expect(await undoFileOp(ROOT, w.deps)).toEqual({ status: 'done', reveal: '/ws/src/na/nb' });
+    expect(w.confirm).toHaveBeenCalledWith(['/ws/src/na/nb/nc.ts'], 0, 'create');
+    expect(w.trash).toHaveBeenCalledWith(['/ws/src/na/nb/nc.ts']);
     expect(w.has('/ws/src/na/nb/nc.ts')).toBe(false);
-    expect(w.has('/ws/src')).toBe(true);
+    expect(w.has('/ws/src/na/nb')).toBe(true);
+    expect(w.has('/ws/src/na/keep.txt')).toBe(true);
 
     expect(await redoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
-    expect(w.fs.createFile).toHaveBeenLastCalledWith('/ws/src', 'na/nb/nc.ts');
+    expect(w.fs.createFile).toHaveBeenLastCalledWith('/ws/src/na/nb', 'nc.ts');
     expect(w.has('/ws/src/na/nb/nc.ts')).toBe(true);
   });
 
-  it('新建文件夹 a/b:重做走 createDir 逐级重建', async () => {
+  it('新建文件夹 a/b:撤销只删 b,重做走 createDir 重建 b', async () => {
     const w = makeWorld({});
     await w.fs.createDir('/ws', 'a/b');
-    recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/a', redo: { type: 'dir', rest: 'b' } }] });
+    recordFileOp(ROOT, { kind: 'create', entries: [{ path: '/ws/a/b', redo: { type: 'dir' } }] });
     await undoFileOp(ROOT, w.deps);
-    expect(w.has('/ws/a')).toBe(false);
+    expect(w.has('/ws/a/b')).toBe(false);
+    expect(w.has('/ws/a')).toBe(true);
     expect(await redoFileOp(ROOT, w.deps)).toMatchObject({ status: 'done' });
-    expect(w.fs.createDir).toHaveBeenLastCalledWith('/ws', 'a/b');
+    expect(w.fs.createDir).toHaveBeenLastCalledWith('/ws/a', 'b');
     expect(w.has('/ws/a/b')).toBe(true);
   });
 });

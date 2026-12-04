@@ -89,8 +89,10 @@ import {
   transferEntriesInto,
   type BatchTransferKind,
   type ConfirmOverwrite,
+  type DestNamePicker,
   type OverwriteChoice,
 } from './batch-transfer';
+import { incrementFileName } from './increment-file-name';
 import { restoreUnsavedCopies, snapshotUnsavedCopies, type UnsavedCopy } from './copy-unsaved';
 
 import { useFsWatcher } from './hooks/useFsWatcher';
@@ -446,33 +448,24 @@ export function buildSelectedPathSet(
 }
 
 /**
- * 纯唯一名 picker:给定 destDir 与已存在 basename 集合,返回一个 pick(name) 函数。
- * 候选序:basename / `${stem} copy${ext}` / `${stem} copy 2${ext}` / ...(上限 100,
- * 兜底加时间戳)。**每次 pick 把选中的候选名加进判重集合**,故同一批次内多个同名项
+ * 纯唯一名 picker:给定 destDir 与已存在 basename 集合,返回一个 pick(name, isFolder) 函数。
+ * 候选序同 VSCode findValidPasteFileTarget:basename,重名则反复 incrementFileName('simple')(`x.ts` → `x copy.ts` →
+ * `x copy 2.ts`;`x copy.ts` → `x copy 2.ts`;文件夹不拆扩展名)。**每次 pick 把选中的候选名加进判重集合**,故同一批次内多个同名项
  * 不会都选到同一个 ` copy` 名(批量重名碰撞 → 第二个 move 覆盖第一个的潜在数据丢失)。
  * 抽成模块级纯函数以便单测;makeUniqueDestPicker 先 listDir 一次再委托它。
  * 判重按 sameNameKey(NFC + 平台大小写口径):macOS 默认 / Windows 盘大小写不敏感,已有 Readme.md 时选原名 README.md
  * 会被 main 报 FS_EEXIST 中止整批;大小写敏感的 Linux 上两者是不同文件,不折叠(否则移动会误弹替换框)。
  * 返回的实际文件名保持原大小写。
  */
-export function makeNamePicker(destDir: string, existing: Set<string>): (name: string) => string {
+export function makeNamePicker(destDir: string, existing: Set<string>): DestNamePicker {
   const fold = sameNameKey;
   const taken = new Set<string>();
   for (const n of existing) taken.add(fold(n));
-  return (name: string): string => {
-    const dot = name.lastIndexOf('.');
-    const stem = dot > 0 ? name.slice(0, dot) : name;
-    const ext = dot > 0 ? name.slice(dot) : '';
-    for (let i = 0; i < 100; i++) {
-      const candidate = i === 0 ? name : i === 1 ? `${stem} copy${ext}` : `${stem} copy ${i}${ext}`;
-      if (!taken.has(fold(candidate))) {
-        taken.add(fold(candidate)); // 预留,防同批后续项再撞同名
-        return joinPath(destDir, candidate);
-      }
-    }
-    const fallback = `${stem}-${Date.now()}${ext}`;
-    taken.add(fold(fallback));
-    return joinPath(destDir, fallback);
+  return (name: string, isFolder = false): string => {
+    let candidate = name;
+    while (taken.has(fold(candidate))) candidate = incrementFileName(candidate, isFolder);
+    taken.add(fold(candidate)); // 预留,防同批后续项再撞同名
+    return joinPath(destDir, candidate);
   };
 }
 
@@ -977,10 +970,9 @@ export function FolderTree({ root }: { root: string }) {
   // basename 集合,之后每次 pick 纯本地匹配(打磨 R20→R21:批量循环原先逐项
   // listDir → N 次同目录 IPC,现降为 1 次)。pick 还把已分配的候选名加进集合,
   // 防同一批次内两个同名项各自只看到磁盘旧态、都选到同一个 ` copy` 名 → 第二个
-  // move 覆盖第一个(批量重名碰撞,潜在数据丢失)。候选序:basename /
-  // `${stem} copy${ext}` / `${stem} copy 2${ext}` / ... 上限 100 次,兜底加时间戳。
+  // move 覆盖第一个(批量重名碰撞,潜在数据丢失)。候选序见 makeNamePicker。
   const makeUniqueDestPicker = useCallback(
-    async (destDir: string): Promise<(name: string) => string> => {
+    async (destDir: string): Promise<DestNamePicker> => {
       // perf:只用 e.name → withStats:false,main 不逐项 lstat(大目录粘贴/拖入时显著)。
       const r = await coApi.fs.listDir(destDir, { withStats: false });
       const existing = new Set<string>();
@@ -1013,6 +1005,20 @@ export function FolderTree({ root }: { root: string }) {
       const unsavedCopies: UnsavedCopy[] = [];
       // 进度条只算确认(替换同名 / 顶掉未保存编辑器)之后的写盘阶段(VSCode doHandleExplorerDropOnMove 确认后才 applyBulkEdit)。
       let endBusy: (() => void) | undefined;
+      // 复制源是不是文件夹(副本命名:文件夹不拆扩展名):每个源父目录 listDir 一次;读不了按文件处理
+      const dirNamesByParent = new Map<string, Promise<Set<string>>>();
+      const isDirectory = async (path: string): Promise<boolean> => {
+        const parent = dirname(path);
+        let names = dirNamesByParent.get(parent);
+        if (!names) {
+          names = coApi.fs.listDir(parent, { withStats: false }).then(
+            (r) => new Set(r.ok ? r.data.filter((e) => e.isDirectory).map((e) => e.name) : []),
+            () => new Set<string>(),
+          );
+          dirNamesByParent.set(parent, names);
+        }
+        return (await names).has(basenamePreserveTrailing(path));
+      };
       const transfer = () => transferEntriesInto(
         kind,
         srcs,
@@ -1020,6 +1026,7 @@ export function FolderTree({ root }: { root: string }) {
         {
           fs: coApi.fs,
           makeUniqueDestPicker,
+          isDirectory,
           refreshDir: refreshParent,
           refreshReplaced: forgetLoadedSubtree,
           onMoved: (src, dest) => {
@@ -2027,14 +2034,9 @@ export function FolderTree({ root }: { root: string }) {
     }
     // 失焦提交期间用户已开了新的新建(如点了「新建文件夹」)→ 不关那个新输入条
     setCreating((c) => (c?.seq === seq ? null : c));
-    // 一次输入嵌套路径(`a/b/c.ts`,VSCode 同款逐级创建):撤销记录的是本次新建的最上层项(created),删它即覆盖整条链、
-    // 已存在的中间目录不动;rest = 其下余下的段,供重做按原样逐级重建。
-    const rest =
-      r.created === r.newPath ? undefined : stripRootPrefix(r.created, r.newPath).replace(/\\/g, '/');
-    recordFileOp(root, {
-      kind: 'create',
-      entries: [{ path: r.created, redo: rest === undefined ? { type } : { type, rest } }],
-    });
+    // 一次输入嵌套路径(`a/b/c.ts`,VSCode 同款逐级创建)时撤销记录的也只是新建的那一项(VSCode CreateOperation 撤销 =
+    // DeleteEdit(newUri)):中间目录(及之后放进去的其它文件)不随撤销进废纸篓。
+    recordFileOp(root, { kind: 'create', entries: [{ path: r.newPath, redo: { type } }] });
     // 逐级展开到新项(嵌套路径时含新建的中间目录),新项出现在渲染列表后选中。
     expandAncestors(r.newPath);
     setPendingReveal({ path: r.newPath, focusRow: type === 'dir', inputSeq: treeInputSeqRef.current, center: true });

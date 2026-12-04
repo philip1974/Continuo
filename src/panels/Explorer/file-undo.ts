@@ -21,12 +21,10 @@ export interface MovePair {
 }
 
 /**
- * 重做 create 的方式;null = 无法重做(外部拖入,内容未保留)。
- * file / dir 的 rest:一次输入嵌套路径(`a/b/c.ts`)新建时,path 是本次新建的最上层目录,rest 是其下余下的段(`b/c.ts`,
- * `/` 分隔);重做时按「最上层名/rest」重新逐级创建。copy 的 paste:由粘贴(而非树内拖放复制)产生。
+ * 重做 create 的方式;null = 无法重做(外部拖入,内容未保留)。copy 的 paste:由粘贴(而非树内拖放复制)产生。
  */
 export type RedoCreate =
-  | { readonly type: 'file' | 'dir'; readonly rest?: string }
+  | { readonly type: 'file' | 'dir' }
   | { readonly type: 'copy'; readonly src: string; readonly paste?: true }
   | null;
 
@@ -44,7 +42,10 @@ function createSource(entries: readonly CreatedEntry[]): CreateSource {
 }
 
 export interface CreatedEntry {
-  /** 本次新建的最上层项(撤销删它即覆盖整条链)。 */
+  /**
+   * 新建的那一项(一次输入嵌套路径 `a/b/c.ts` 新建时也只是 c.ts:VSCode CreateOperation 撤销只 DeleteEdit 它,
+   * 顺带建出的中间目录不删)。
+   */
   readonly path: string;
   readonly redo: RedoCreate;
 }
@@ -266,8 +267,7 @@ async function redoCreate(op: Extract<FileUndoOp, { kind: 'create' }>, deps: Fil
   try {
     for (const e of op.entries) {
       const dir = dirname(e.path);
-      const top = basenamePreserveTrailing(e.path);
-      const name = e.redo?.type !== 'copy' && e.redo?.rest ? `${top}/${e.redo.rest}` : top;
+      const name = basenamePreserveTrailing(e.path);
       const r =
         e.redo?.type === 'copy'
           ? await deps.fs.copy(e.redo.src, e.path)

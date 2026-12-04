@@ -17,6 +17,10 @@
 2. 按住 ⌥ / Ctrl 松手 → 复制到目标目录(拖到文件 = 其所在目录;拖到空白处 = 根):
    - 不弹「移动确认」(无论 `explorer.confirmDragAndDrop`);源不动;
    - 目标有同名 → 自动改名(「a copy.txt」),不覆盖;拖到原父目录 / 根下已有的项拖到空白处 → 生成副本;
+   - 2a. 改名规则(拖放复制与复制粘贴同一 picker `makeNamePicker`)照搬 VSCode `incrementFileName`('simple',移植于
+     `src/panels/Explorer/increment-file-name.ts`),重名就反复递增:`a.txt` → `a copy.txt` → `a copy 2.txt`;已是
+     `a copy.txt` / `a copy 5.txt` 的递增编号(→ `a copy 2.txt` / `a copy 6.txt`,不叠成 `a copy copy.txt`);
+     **文件夹不拆扩展名**(`pkg.v1` → `pkg.v1 copy`,文件 `pkg.v1` → `pkg copy.v1`);点开头的名字不算扩展名(`.env` → `.env copy`);
    - 复制出的**文件**以常驻方式在活动编辑器组打开(第一个成为活动编辑器并获焦),复制出的文件夹不打开;
    - 与粘贴同一漏斗(`runBatchTransfer('copy')`):部分失败提示「复制失败:…」(三语 `errors.folder.copy_failed`)、
      成功项进 ⌘Z 撤销栈(撤销 = 移到废纸篓)。
@@ -33,4 +37,6 @@
 
 - `drag-copy.spec.tsx`:平台判定;⌥ 拖到文件夹复制不确认、源不动、打开复制出的文件;拖到原父目录生成副本;同名改名;文件夹不打开;
   不按键仍确认移动;其它平台 Ctrl / mac Ctrl 不算;⌥ 拖到空白处复制;拖动经过的 dropEffect
-- e2e `tests/e2e/explorer-drag-copy.spec.ts`:真实鼠标按住 ⌥ 拖到文件夹 → 复制(源仍在、无确认框、复制出的文件在编辑器打开);拖到原父目录生成「copy」副本
+- `copy-naming.spec.ts`:改名规则(规则 2a):`incrementFileName`、picker 逐个递增、按源是不是文件夹命名
+- e2e `tests/e2e/explorer-drag-copy.spec.ts`:真实鼠标按住 ⌥ 拖到文件夹 → 复制(源仍在、无确认框、复制出的文件在编辑器打开);拖到原父目录生成「copy」副本;
+  复制粘贴 `x copy.ts` → `x copy 2.ts`、⌥ 拖放复制文件夹 `pkg.v1` → `pkg.v1 copy`
