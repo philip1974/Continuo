@@ -68,6 +68,10 @@ test('⇧⌘E ↓ 后 5ms 内 Enter:焦点交给编辑器后不被 ↓ 的延后
   await explorerTreeItem(window, /^k00\.txt$/).click();
   await expect.poll(() => activeName(window)).toBe('treeitem:k00.txt');
   const cm = window.locator('.cm-content');
+  // 先让焦点进编辑器再进循环:72d9d5a8 起焦点已在侧栏时 ⇧⌘E 回编辑器(VSCode registerOpenViewContainerAction 连按切换),
+  // 每轮须从编辑器按 ⇧⌘E 才是「显示并聚焦树行」
+  await window.keyboard.press('Enter');
+  await expect(cm).toBeActiveElement({ timeout: 10_000 });
   for (let i = 1; i <= 10; i++) {
     await window.keyboard.press('ControlOrMeta+Shift+E');
     await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');

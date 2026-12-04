@@ -19,7 +19,13 @@
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
-import { FOCUS_SIDEBAR_COMMAND, focusWorkbenchPart, WORKBENCH_PART_ATTR } from '@/shell/focus-parts';
+import {
+  FOCUS_SIDEBAR_COMMAND,
+  focusLastSidebarView,
+  focusWorkbenchPart,
+  forgetLastSidebarView,
+  WORKBENCH_PART_ATTR,
+} from '@/shell/focus-parts';
 import { selectWorkspaceFolder } from './hooks/useSelectWorkspaceFolder';
 import { requestExplorer } from './explorer-requests';
 import { cancelPendingWorkspaceRootSelection } from '@/lib/workspace-root-guard';
@@ -49,15 +55,30 @@ export function openRecentPicker(): void {
   useOpenRecentStore.getState().open();
 }
 
-/** 显示资源管理器并聚焦:有工作区 → 树的焦点行(等文件树加载);无 → 空态的「打开文件夹」。 */
-export function showExplorer(): void {
+/**
+ * 显示资源管理器并聚焦(VSCode openViewContainer(id, true) → ViewPaneContainer.focus():优先上次获焦的视图 lastFocusedPane,
+ * 隐藏侧栏不清它):上次获焦的是大纲 → 回到它(侧栏刚显示 → 等渲染出来的下一帧);否则有工作区 → 树的焦点行(等文件树加载),
+ * 无 → 空态的「打开文件夹」。view = 'explorer'(新建文件 / 文件夹的前置)→ 总落资源管理器视图。
+ */
+export function showExplorer(view: 'last' | 'explorer' = 'last'): void {
   // 侧栏在主窗:从 popout 子窗触发(菜单 显示 → 资源管理器)→ 激活主窗,焦点随之进文件树
   focusMainWindowFromPopout();
+  const wasOpen = useLayoutUiStore.getState().sidebarOpen;
   useLayoutUiStore.getState().setSidebarOpen(true);
+  if (view === 'explorer') forgetLastSidebarView();
   const root = useWorkspaceStore.getState().root;
-  if (root) requestExplorer({ kind: 'focusTree', root });
-  // 无工作区:等侧栏渲染出来(下一帧)再按 F6 的侧栏规则聚焦(第一个控件 =「打开文件夹」)。
-  else requestAnimationFrame(() => focusWorkbenchPart('sidebar'));
+  // 无工作区:等侧栏渲染出来(下一帧)再按 F6 的侧栏规则聚焦(上次获焦的大纲,或第一个控件 =「打开文件夹」)。
+  if (!root) {
+    requestAnimationFrame(() => focusWorkbenchPart('sidebar'));
+    return;
+  }
+  // 文件树落点的焦点起点记发命令时的(下一帧才发请求时也不把期间用户新给的焦点当起点)
+  const origin = document.activeElement;
+  const focusLastViewOrTree = (): void => {
+    if (!focusLastSidebarView()) requestExplorer({ kind: 'focusTree', root, origin });
+  };
+  if (wasOpen) focusLastViewOrTree();
+  else requestAnimationFrame(focusLastViewOrTree);
 }
 
 /**
@@ -76,7 +97,8 @@ function showExplorerOrFocusEditor(): void {
 
 /**
  * 聚焦侧栏(VSCode workbench.action.focusSideBar:侧栏隐藏时先显示,再聚焦其中的视图)。侧栏已显示 → 按 F6 的侧栏落点
- *(上次获焦的视图 —— 大纲 —— 或文件树当前项 / 第一个控件);隐藏 / 还没有可聚焦的内容 → 同「显示资源管理器」(显示后等文件树就绪再聚焦)。
+ *(上次获焦的视图 —— 大纲 —— 或文件树当前项 / 第一个控件);隐藏 / 还没有可聚焦的内容 → 同「显示资源管理器」(显示后同样先回上次
+ * 获焦的视图,否则等文件树就绪再聚焦)。
  */
 export function focusSideBar(): void {
   if (useLayoutUiStore.getState().sidebarOpen) {
@@ -138,7 +160,7 @@ function requestFileUndo(kind: 'undo' | 'redo'): void {
 
 function createInExplorer(type: 'file' | 'dir'): void {
   if (!useWorkspaceStore.getState().root) {
-    showExplorer();
+    showExplorer('explorer');
     return;
   }
   useLayoutUiStore.getState().setSidebarOpen(true);

@@ -14,6 +14,7 @@ import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useEditorStore } from '@/stores/editor.store';
 import { requestExplorer } from '@/panels/Explorer/explorer-requests';
+import { noteSidebarFocus } from '@/shell/focus-parts';
 import { focusEditorGroup } from '@/panels/Editor/editor-groups-actions';
 import { toggleTerminal } from '@/shell/dock/toggle-terminal';
 import { runInCommandDocument } from '@/shell/dock/popout-documents';
@@ -126,7 +127,62 @@ describe('显示资源管理器(⇧⌘E)', () => {
     sidebar();
     (editorRoot(api) as HTMLElement).focus();
     runCommand(SHOW_EXPLORER_COMMAND.id);
-    expect(requestExplorer).toHaveBeenCalledWith({ kind: 'focusTree', root: '/ws' });
+    expect(requestExplorer).toHaveBeenCalledWith({ kind: 'focusTree', root: '/ws', origin: editorRoot(api) });
+  });
+
+  /** 带视图标记的侧栏(资源管理器 + 大纲,同 ExplorerSidebar);hidden = 侧栏保活隐藏(⌘B 后)。 */
+  function sidebarViews(hidden = false) {
+    const aside = document.createElement('aside');
+    aside.setAttribute('data-workbench-part', 'sidebar');
+    aside.hidden = hidden;
+    aside.innerHTML = `<div data-sidebar-view="explorer"><div role="tree"><div role="treeitem" tabindex="0">a</div></div></div>
+      <section data-sidebar-view="outline"><div role="tree" tabindex="0"></div></section>`;
+    document.body.appendChild(aside);
+    const explorer = aside.querySelector<HTMLElement>('[data-sidebar-view="explorer"]')!;
+    const outlineTree = aside.querySelector<HTMLElement>('section [role="tree"]')!;
+    // 模块级「上次获焦的视图」不串到后面的用例
+    onTestFinished(() => noteSidebarFocus(explorer));
+    outlineTree.focus();
+    noteSidebarFocus(outlineTree);
+    return { aside, outlineTree };
+  }
+
+  it('焦点不在侧栏、上次获焦的侧栏视图是大纲 → 回到大纲,不请求聚焦文件树(VSCode ViewPaneContainer.focus 优先 lastFocusedPane)', async () => {
+    const api = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const { outlineTree } = sidebarViews();
+    (editorRoot(api) as HTMLElement).focus();
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    await flush();
+    expect(document.activeElement).toBe(outlineTree);
+    expect(requestExplorer).not.toHaveBeenCalled();
+  });
+
+  it('侧栏隐藏、上次获焦的是大纲 → 显示侧栏,渲染出来后回到大纲', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const api = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const { aside, outlineTree } = sidebarViews();
+    (editorRoot(api) as HTMLElement).focus();
+    aside.hidden = true;
+    useLayoutUiStore.setState({ sidebarOpen: false });
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    expect(useLayoutUiStore.getState().sidebarOpen).toBe(true);
+    aside.hidden = false;
+    for (const f of frames.splice(0)) f(0);
+    expect(document.activeElement).toBe(outlineTree);
+    expect(requestExplorer).not.toHaveBeenCalled();
+  });
+
+  it('上次获焦的大纲已收起 → 照常聚焦文件树', async () => {
+    const api = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const { outlineTree } = sidebarViews();
+    (editorRoot(api) as HTMLElement).focus();
+    outlineTree.remove();
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    expect(requestExplorer).toHaveBeenCalledWith({ kind: 'focusTree', root: '/ws', origin: editorRoot(api) });
   });
 
   it('编辑器组被同 dock 组的终端挡住 → 露出编辑器组并聚焦', async () => {

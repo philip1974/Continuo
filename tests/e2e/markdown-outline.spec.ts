@@ -448,6 +448,38 @@ test('大纲获焦后 ⌘0 / F6 / ⇧F6 回到侧栏 → 回到大纲树;大纲�
   await expect(window.locator('[data-workbench-part="sidebar"] [data-sidebar-view="explorer"] :focus')).toHaveCount(1);
 });
 
+// 第 272 轮:⇧⌘E(VSCode openViewContainer(id, true) → ViewPaneContainer.focus())与侧栏隐藏时的 ⌘0(FocusSideBarAction 先显示
+// 再 viewlet.focus())同样回到上次获焦的视图;隐藏侧栏不清记录
+test('⇧⌘E / 侧栏隐藏时 ⌘0 → 回到上次获焦的大纲树', async ({ window, workspaceRoot }) => {
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await openDoc(window, workspaceRoot);
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('outline.focus'));
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree).toBeActiveElement({ timeout: 5_000 });
+  const cm = window.locator('.cm-content');
+  const sidebar = window.locator('[data-workbench-part="sidebar"]');
+
+  await window.keyboard.press('ControlOrMeta+Digit1');
+  await expect(cm).toBeActiveElement();
+  await window.keyboard.press('ControlOrMeta+Shift+E');
+  await expect(tree).toBeActiveElement();
+
+  await window.keyboard.press('ControlOrMeta+Digit1');
+  await expect(cm).toBeActiveElement();
+  await window.keyboard.press('ControlOrMeta+B');
+  await expect(sidebar).toBeHidden();
+  await window.keyboard.press('ControlOrMeta+Digit0');
+  await expect(sidebar).toBeVisible();
+  await expect(tree).toBeActiveElement();
+
+  await window.keyboard.press('ControlOrMeta+Digit1');
+  await window.keyboard.press('ControlOrMeta+B');
+  await expect(sidebar).toBeHidden();
+  await window.keyboard.press('ControlOrMeta+Shift+E');
+  await expect(tree).toBeActiveElement();
+});
+
 test('大纲视图:折叠 / 过滤词按文档分别记(VSCode _treeStates)—— 换到同名标题的文档不受影响,换回时折叠恢复、过滤词清空', async ({
   window,
   workspaceRoot,

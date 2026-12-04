@@ -38,20 +38,39 @@ export function noteSidebarFocus(target: EventTarget | null): void {
   if (view) lastSidebarView = view;
 }
 
+/** 忘掉上次获焦的视图(新建文件 / 文件夹总落资源管理器视图,VSCode explorer.newFile 聚焦资源管理器视图)。 */
+export function forgetLastSidebarView(): void {
+  lastSidebarView = null;
+}
+
 /**
- * 侧栏落点:上次获焦的是文件树以外的视图(大纲)→ 它的树(有行时 tabindex=0),没有行则其过滤框;视图已收起 / 不在了 →
- * 忘掉它(VSCode 收起视图时清掉 lastFocusedPane),回退文件树的当前项(roving tabindex=0)。
+ * 上次获焦的是文件树以外的视图(大纲)→ 它的树(有行时 tabindex=0),没有行则其过滤框;视图已收起 / 不在了 → 忘掉它(VSCode
+ * 收起视图时清掉 lastFocusedPane)。没有这样的视图 → null。
  */
-function sidebarTarget(root: HTMLElement): HTMLElement | null {
+function lastViewTarget(root: HTMLElement): HTMLElement | null {
   const view = lastSidebarView;
-  if (view && view.getAttribute('data-sidebar-view') !== 'explorer') {
-    const target = root.contains(view)
-      ? (view.querySelector<HTMLElement>('[role="tree"][tabindex="0"]') ?? view.querySelector<HTMLElement>('input:not([disabled])'))
-      : null;
-    if (target) return target;
-    lastSidebarView = null;
-  }
-  return root.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
+  if (!view || view.getAttribute('data-sidebar-view') === 'explorer') return null;
+  const target = root.contains(view)
+    ? (view.querySelector<HTMLElement>('[role="tree"][tabindex="0"]') ?? view.querySelector<HTMLElement>('input:not([disabled])'))
+    : null;
+  if (!target) lastSidebarView = null;
+  return target;
+}
+
+/** 侧栏落点:上次获焦的视图(大纲,lastViewTarget),否则文件树的当前项(roving tabindex=0)。 */
+function sidebarTarget(root: HTMLElement): HTMLElement | null {
+  return lastViewTarget(root) ?? root.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
+}
+
+/**
+ * 「显示资源管理器」⇧⌘E / 侧栏隐藏时的 ⌘0 显示侧栏后:上次获焦的是文件树以外的视图(大纲)→ 聚焦它并返回 true(VSCode
+ * openViewContainer → ViewPaneContainer.focus() 优先 lastFocusedPane);否则 false,调用方走文件树落点(等文件树加载)。
+ */
+export function focusLastSidebarView(doc: Document = document): boolean {
+  const root = partElement(doc, 'sidebar');
+  const target = root ? lastViewTarget(root) : null;
+  target?.focus();
+  return target !== null && doc.activeElement === target;
 }
 
 function partElement(doc: Document, part: Part): HTMLElement | null {

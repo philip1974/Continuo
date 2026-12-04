@@ -6,7 +6,7 @@ import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
 import { winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { terminalYieldedCommandId } from '@/panels/Terminal/terminal-hotkeys';
-import { focusSideBar } from '@/panels/Explorer/explorer-commands';
+import { explorerCommandSpecs, focusSideBar, NEW_FILE_COMMAND_ID } from '@/panels/Explorer/explorer-commands';
 import { FOCUS_SIDEBAR_COMMAND, noteSidebarFocus } from '@/shell/focus-parts';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
@@ -126,5 +126,35 @@ describe('行为', () => {
     document.body.innerHTML = '<aside data-workbench-part="sidebar"><button data-x="open">Open Folder</button></aside>';
     for (const f of frames.splice(0)) f(0);
     expect(document.activeElement).toBe(document.querySelector('[data-x="open"]'));
+  });
+
+  it('侧栏隐藏、上次获焦的是大纲 → ⌘0 显示后回到大纲(同侧栏显示时;VSCode 隐藏侧栏不清 lastFocusedPane)', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    useWorkspaceStore.setState({ root: '/ws' });
+    sidebarWithOutline();
+    focusIn('outline-tree');
+    x('outline-tree').blur();
+    const aside = document.querySelector<HTMLElement>('[data-workbench-part="sidebar"]')!;
+    aside.hidden = true;
+    useLayoutUiStore.setState({ sidebarOpen: false });
+    focusSideBar();
+    expect(useLayoutUiStore.getState().sidebarOpen).toBe(true);
+    aside.hidden = false;
+    for (const f of frames.splice(0)) f(0);
+    expect(document.activeElement).toBe(x('outline-tree'));
+  });
+
+  it('新建文件(无工作区)→ 落到资源管理器的「打开文件夹」,不回到上次获焦的大纲(VSCode explorer.newFile 聚焦资源管理器视图)', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    useWorkspaceStore.setState({ root: null });
+    sidebarWithOutline();
+    x('row').remove();
+    focusIn('outline-tree');
+    document.body.focus();
+    explorerCommandSpecs('mac').find((s) => s.id === NEW_FILE_COMMAND_ID)!.fn();
+    for (const f of frames.splice(0)) f(0);
+    expect(document.activeElement).toBe(x('new'));
   });
 });

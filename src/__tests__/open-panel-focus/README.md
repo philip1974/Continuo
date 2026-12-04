@@ -47,7 +47,10 @@ VSCode `viewsService.ts` `registerOpenViewContainerAction`:侧栏视图容器的
 `editorGroupService.activeGroup.focus()`,否则打开并聚焦视图 —— 连按在视图与编辑器间切换(第 270 轮 B1)。
 
 - 「显示资源管理器」⇧⌘E(`workbench.view.explorer`):侧栏显示且焦点在侧栏里(资源管理器树,或同在侧栏的大纲 —— VSCode 大纲
-  属资源管理器视图容器)→ 焦点回活动编辑器组,侧栏不收起;焦点不在侧栏 / 侧栏隐藏 / 从 popout 子窗触发 → 照旧显示并聚焦树
+  属资源管理器视图容器)→ 焦点回活动编辑器组,侧栏不收起;焦点不在侧栏 / 侧栏隐藏 / 从 popout 子窗触发 → 显示并聚焦上次获焦的
+  侧栏视图(VSCode `openViewContainer(id, true)` → `ViewPaneContainer.focus()` 优先 `lastFocusedPane`,隐藏侧栏不清它;同 ⌘0 /
+  F6 的侧栏落点,`keyboard-focus-parity` 第 10 条):上次是大纲 → 大纲树(侧栏刚显示 → 渲染出来的下一帧),大纲已收起 / 从没
+  离开过文件树 → 文件树焦点行(第 272 轮);「新建文件 / 文件夹」无工作区时显示侧栏总落资源管理器的「打开文件夹」
 - 「显示调试」⇧⌘D(`workbench.view.debug`,VSCode 运行和调试是侧栏视图容器):调试视图正显示且焦点在它所在的 dock 组里(触发
   命令的窗口)→ 焦点回活动编辑器组,调试视图仍显示;否则照旧激活 / 新建并聚焦
 - 「活动编辑器组」落点(`focusActiveEditorGroupPart`):被同 dock 组的编辑器区面板(设置页 / 欢迎页 / 差异 tab,VSCode 里是组的
