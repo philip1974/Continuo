@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
+import { waitForTestHooks } from './helpers/app-ready';
 import { expandTreeItem } from './helpers/explorer';
 
 const COPY_KEY = process.platform === 'darwin' ? 'Alt' : 'Control';
@@ -63,6 +64,26 @@ test('复制粘贴整个 src 文件夹 → src copy/a.ts 以脏 tab 建立,含�
   await expectCopyDirty(w, a, path.join(workspaceRoot, 'src copy/a.ts'));
   // 干净的 b.ts 不建 tab
   await expect(tabOf(w, path.join(workspaceRoot, 'src copy/b.ts'))).toHaveCount(0);
+});
+
+// 第 231 轮 B1:afterDelay 下从未激活的后台脏 tab 也按延迟保存(VSCode editorAutoSave 对每个变脏的工作副本单独计时)。
+test('afterDelay:复制文件夹产生的后台脏副本到点后落盘、不再脏', async ({ window: w, workspaceRoot }) => {
+  await waitForTestHooks(w);
+  await w.evaluate(() => globalThis.__continuoTest!.setSettingValue('files.autoSave', 'afterDelay'));
+  // 延迟留足:a.ts 自己在复制之后才到点保存(复制时仍脏,副本才带上未保存内容)
+  await w.evaluate(() => globalThis.__continuoTest!.setSettingValue('files.autoSaveDelay', 6_000));
+  const a = path.join(workspaceRoot, 'src/a.ts');
+  const src = path.join(workspaceRoot, 'src');
+  const copy = path.join(workspaceRoot, 'src copy/a.ts');
+  await editA(w, a);
+  await rowOf(w, src).click();
+  await rowOf(w, src).press('ControlOrMeta+c');
+  await rowOf(w, src).press('ControlOrMeta+v');
+  await expect(tabOf(w, copy)).toHaveAttribute('data-dirty', 'true', { timeout: 5_000 });
+  await expect(async () => expect(await readFile(copy, 'utf8')).toContain('// UNSAVED')).toPass({
+    timeout: 12_000,
+  });
+  await expect(tabOf(w, copy)).not.toHaveAttribute('data-dirty', 'true', { timeout: 5_000 });
 });
 
 /** 按住复制键,真实鼠标从 from 拖到 to(中途多次移动,保证 dragover 足够密)再松开。同 explorer-drag-copy.spec.ts。 */

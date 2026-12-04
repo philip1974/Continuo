@@ -430,6 +430,108 @@ describe('失败提示去重:tab 变干净后重置', () => {
   });
 });
 
+// 第 231 轮 B1:VSCode editorAutoSave 对每个变脏的工作副本(不论是否活动)单独排延迟保存。此前只给活动 tab 计时,
+// 从未激活的后台脏 tab(复制带未保存修改的文件夹产生的副本等)在 afterDelay 下一直不保存(窗口失焦批量保存也不含 afterDelay)。
+describe('afterDelay:后台脏 tab 各自按延迟保存', () => {
+  const s = settings({ mode: 'afterDelay', delayMs: 700 });
+  const setTab = (id: string, patch: Partial<EditorTab>): void =>
+    act(() => useEditorStore.setState((st) => ({ tabs: st.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) })));
+
+  it('从未激活的后台脏 tab 到点保存;干净 / 无标题 / 已删除 / 不自动保存的不保存', async () => {
+    useEditorStore.setState({
+      tabs: [
+        tab('/w/a.ts', false),
+        tab('/w/b.ts', true),
+        tab('/w/clean.ts', false),
+        tab('untitled:Untitled-1', true),
+        tab('/w/gone.ts', true, { orphaned: true }),
+      ],
+      activeTabId: '/w/a.ts',
+    });
+    const save = okSave();
+    render(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />);
+    await settle(600);
+    expect(save).not.toHaveBeenCalled();
+    await settle(150);
+    expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false }]]);
+  });
+
+  it('后台 tab 内容再变化 → 重新计时', async () => {
+    useEditorStore.setState({ tabs: [tab('/w/a.ts', false), tab('/w/b.ts', true)], activeTabId: '/w/a.ts' });
+    const save = okSave();
+    render(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />);
+    await settle(500);
+    setTab('/w/b.ts', { content: 'newer' });
+    await settle(500);
+    expect(save).not.toHaveBeenCalled();
+    await settle(250);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('onWindowChange 下不按延迟保存后台 tab;暂停期间(关闭确认框)不保存', async () => {
+    useEditorStore.setState({ tabs: [tab('/w/a.ts', false), tab('/w/b.ts', true)], activeTabId: '/w/a.ts' });
+    const save = okSave();
+    const view = render(<Probe saveTab={save} opts={optsFor('/w/a.ts', settings({ mode: 'onWindowChange' }))} />);
+    await settle(60_000);
+    view.rerender(<Probe saveTab={save} opts={{ ...optsFor('/w/a.ts', s), enabled: false, paused: true }} />);
+    await settle(60_000);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('后台 tab 到点前被激活 → 只由活动 tab 的计时保存一次', async () => {
+    useEditorStore.setState({ tabs: [tab('/w/a.ts', false), tab('/w/b.ts', true)], activeTabId: '/w/a.ts' });
+    const save = okSave();
+    const view = render(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />);
+    await settle(400);
+    act(() => useEditorStore.setState({ activeTabId: '/w/b.ts' }));
+    view.rerender(<Probe saveTab={save} opts={optsFor('/w/b.ts', s)} />);
+    await settle(5_000);
+    expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false }]]);
+  });
+});
+
+// 第 231 轮 B2:VSCode 计时器到点再查模式,关掉自动保存后不保存。此前关掉(延迟变 null)换掉 scheduler,旧 scheduler 的清理把
+// 排队中的保存立即写盘。切走 tab / 卸载仍立即保存(既有行为)。
+describe('延迟排队中关掉自动保存', () => {
+  const on = settings({ mode: 'afterDelay', delayMs: 5_000 });
+
+  it.each([
+    ['files.autoSave → off', '/w/a.ts', on, settings({ mode: 'off' })],
+    ['Markdown 覆盖关闭(跟随 off)', '/w/n.md', settings({ markdownDelayMs: 5_000 }), settings({ markdown: false, mode: 'off' })],
+  ])('%s → 不写盘,仍脏', async (_name, path, initial, offS) => {
+    useEditorStore.setState({ tabs: [tab(path, true)], activeTabId: path });
+    const save = okSave();
+    const view = render(<Probe saveTab={save} opts={optsFor(path, initial)} />);
+    await settle(1_000);
+    view.rerender(<Probe saveTab={save} opts={optsFor(path, offS)} />);
+    await settle(60_000);
+    expect(save).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().tabs[0]!.dirty).toBe(true);
+  });
+
+  it('对照:切到不自动保存的 tab 仍立即保存被切走的 tab', async () => {
+    useEditorStore.setState({ tabs: [tab('/w/n.md', true), tab('/w/a.ts', false)], activeTabId: '/w/n.md' });
+    const save = okSave();
+    const s = settings({ markdownDelayMs: 5_000 });
+    const view = render(<Probe saveTab={save} opts={optsFor('/w/n.md', s)} />);
+    await settle(1_000);
+    act(() => useEditorStore.setState({ activeTabId: '/w/a.ts' }));
+    view.rerender(<Probe saveTab={save} opts={optsFor('/w/a.ts', s)} />);
+    await settle();
+    expect(save.mock.calls).toEqual([['/w/n.md', { recreateMissing: false }]]);
+  });
+
+  it('对照:延迟改变(仍开启)→ 立即保存(VSCode 设置变化后保存全部脏文件)', async () => {
+    useEditorStore.setState({ tabs: [tab('/w/a.ts', true)], activeTabId: '/w/a.ts' });
+    const save = okSave();
+    const view = render(<Probe saveTab={save} opts={optsFor('/w/a.ts', on)} />);
+    await settle(1_000);
+    view.rerender(<Probe saveTab={save} opts={optsFor('/w/a.ts', settings({ mode: 'afterDelay', delayMs: 9_000 }))} />);
+    await settle();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+});
+
 // 第一百三十五轮:FS_UNENCODABLE 的失败结果带尝试写入的编码(details.encoding),自动保存提示同 ⌘S 写出编码名。
 // 此前 notifyAutoSaveFailed 只取 code / message 重新拼失败描述,details 丢失 → 提示是不带编码的通用文案。
 describe('自动保存失败提示写出尝试写入的编码', () => {

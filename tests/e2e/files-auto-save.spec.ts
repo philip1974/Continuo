@@ -192,6 +192,19 @@ test('afterDelay:.ts 停手 files.autoSaveDelay 后自动写盘', async ({ windo
   await expectSaved(window, workspaceRoot, 'src/a.ts', '// after delay');
 });
 
+// 第 231 轮 B2:VSCode 计时器到点再查模式,关掉后不保存。此前关掉时排队中的保存被立即写盘。
+test('afterDelay 排队中切换自动保存(→ off):不写盘,仍脏', async ({ window, workspaceRoot }) => {
+  await setSetting(window, 'files.autoSave', 'afterDelay');
+  await setSetting(window, 'files.autoSaveDelay', 5_000);
+  await openSrcFile(window, 'a.ts');
+  await typeInEditor(window, ' // queued');
+  await window.evaluate((id) => globalThis.__continuoTest!.executeCommand(id), TOGGLE_AUTO_SAVE);
+  await expect.poll(() => getSetting(window, 'files.autoSave')).toBe('off');
+  await window.waitForTimeout(5_500); // 立即写盘与原计时器到点都不得发生
+  expect(await disk(workspaceRoot, 'src/a.ts')).toBe('export const a = 1;\n');
+  await expect(editorTab(window, 'a.ts').locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toHaveCount(1);
+});
+
 test('onFocusChange:不按延迟保存;切到另一 tab、焦点进终端时保存', async ({ window, workspaceRoot }) => {
   await setSetting(window, 'files.autoSave', 'onFocusChange');
   await openTerminal(window);

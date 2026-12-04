@@ -25,7 +25,13 @@
 
 ### 2. 触发时机(`auto-save-triggers.spec.tsx`)
 
-- `afterDelay`:内容停止变化 delay 后保存(既有 Markdown 行为推广到所有文件类型:代码、Markdown 编辑 / 源码模式、非 UTF-8 编码同一条保存路径)
+- `afterDelay`:内容停止变化 delay 后保存(既有 Markdown 行为推广到所有文件类型:代码、Markdown 编辑 / 源码模式、非 UTF-8 编码同一条保存路径)。
+  **后台 tab 同样各自计时**(VSCode `editorAutoSave` 对每个变脏的工作副本单独排延迟保存,不论是否活动):从未激活的脏 tab
+  (如复制带未保存修改的文件夹产生的副本)停止变化 delay 后保存;跳过无标题 / 已删除 / 删除确认中的;到点前被激活 → 交给活动 tab 的计时;
+  关闭确认框开着时不保存(第 231 轮 B1)
+- **排队中关掉自动保存**(`files.autoSave` → off、Markdown 覆盖关闭后跟随 off,含别的窗口改的)→ 取消排队的保存,不写盘、仍脏(VSCode
+  计时器到点再查模式,off 不保存;第 231 轮 B2)。切走 tab / 关闭编辑器组仍立即保存被切走 tab 的待保存改动;改延迟或换成别的开启模式
+  按下面「打开自动保存」立即保存
 - `onFocusChange`:不按延迟保存;编辑器失焦(焦点移出该编辑器组面板:切到终端 / 资源管理器 / 别的编辑器组 / 命令面板)、切到同组另一个 tab、
   编辑器所在窗口失焦 → 保存(VSCode:活动编辑器切换 / 编辑器 onDidBlur / 窗口失焦 都触发 FOCUS_CHANGE 或 WINDOW_CHANGE)
 - `onWindowChange`:只在编辑器所在窗口失焦时保存;切 tab / 焦点移到同窗的终端不保存
@@ -83,7 +89,8 @@
 
 - 语言级覆盖只做 Markdown 这一项(专用设置,不做通用 `[lang]` 语法)
 - 不做 `files.autoSaveWorkspaceFilesOnly`、`files.autoSaveWhenNoErrors`
-- 切到同组别的 tab 时(afterDelay / onFocusChange)保存的是被切走的 tab 的待保存改动;后台 tab 的改动在窗口失焦时保存
+- 切到同组别的 tab 时(afterDelay / onFocusChange)立即保存被切走的 tab 的待保存改动(VSCode afterDelay 下切 tab 不保存、仍按延迟);
+  onFocusChange / onWindowChange 下后台 tab 的改动在窗口失焦时保存,afterDelay 下后台 tab 各自按延迟保存
 
 ## 模块
 
@@ -101,4 +108,5 @@
 ## E2E
 
 `tests/e2e/files-auto-save.spec.ts`:默认 md 自动 / ts 不自动;Markdown 覆盖关 + off → md 不写盘;afterDelay 下 ts 自动写盘;
-onFocusChange 切 tab / 终端时保存;onFocusChange 下 ⌘W 关闭脏 tab 不弹框且已保存;onWindowChange 窗口失焦保存;菜单 / 命令切换;打开自动保存(命令 / 设置页)立即保存已有脏文件,多窗口各自保存。
+onFocusChange 切 tab / 终端时保存;onFocusChange 下 ⌘W 关闭脏 tab 不弹框且已保存;onWindowChange 窗口失焦保存;菜单 / 命令切换;打开自动保存(命令 / 设置页)立即保存已有脏文件,多窗口各自保存;afterDelay 排队中切换为 off → 不写盘仍脏。
+`tests/e2e/copy-paste-unsaved.spec.ts`:afterDelay 下复制文件夹产生的后台脏副本到点后落盘、不再脏。

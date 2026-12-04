@@ -122,23 +122,26 @@ function saveBackgroundTabs(
       !isAutoSaveHeld(tab.filePath) &&
       eligible(resolveAutoSave(tab.filePath, settings)),
   );
-  for (const tab of targets) {
-    void saveTab(tab.id, { recreateMissing: false }).then(
-      (r) => {
-        const failure = (r as { ok?: unknown; code?: unknown } | null | undefined)?.ok === false ? r : null;
-        // 已删除(读盘不存在 → saveFile 就地标记 orphaned):tab 显示「已删除」,不算自动保存失败(同 scheduler 路径)
-        if (failure === null || (failure as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
-          backgroundFailed.delete(tab.id);
-          return;
-        }
-        if (markBackgroundFailed(tab.id)) notifyAutoSaveFailed(tab.id, failure);
-      },
-      (err: unknown) => {
-        console.warn('[auto-save] failed:', err);
-        if (markBackgroundFailed(tab.id)) notifyAutoSaveFailed(tab.id, err);
-      },
-    );
-  }
+  for (const tab of targets) saveBackgroundTab(saveTab, tab.id);
+}
+
+/** 保存一个后台 tab(不重建已删除的文件);失败按 tab 去重提示。 */
+function saveBackgroundTab(saveTab: (tabId: string, opts?: SaveFileOptions) => Promise<unknown>, id: string): void {
+  void saveTab(id, { recreateMissing: false }).then(
+    (r) => {
+      const failure = (r as { ok?: unknown; code?: unknown } | null | undefined)?.ok === false ? r : null;
+      // 已删除(读盘不存在 → saveFile 就地标记 orphaned):tab 显示「已删除」,不算自动保存失败(同 scheduler 路径)
+      if (failure === null || (failure as { code?: unknown }).code === ERROR_CODES.FS_NOT_FOUND) {
+        backgroundFailed.delete(id);
+        return;
+      }
+      if (markBackgroundFailed(id)) notifyAutoSaveFailed(id, failure);
+    },
+    (err: unknown) => {
+      console.warn('[auto-save] failed:', err);
+      if (markBackgroundFailed(id)) notifyAutoSaveFailed(id, err);
+    },
+  );
 }
 
 export function useAutoSave(
@@ -182,6 +185,10 @@ export function useAutoSave(
   const seenEnabledRef = useRef(false);
   // 同上:effect 看过的保存时机(切走时按旧 tab 的模式决定是否 flush —— onWindowChange 切 tab 不保存)。
   const seenSaveOnRef = useRef<'focusChange' | 'windowChange' | null>(null);
+  // 本次渲染的活动 tab 与自动保存开关:scheduler 换实例时,flush effect 的清理据此区分「关掉自动保存」(同一 tab、已关 → 取消排队,
+  // VSCode 计时器到点再查模式,off 不保存)与切走 tab / 卸载(照常落盘)。
+  const latestRef = useRef({ tabId, enabled: opts.enabled });
+  latestRef.current = { tabId, enabled: opts.enabled };
 
   // 每个 tab 一个 scheduler(身份含 tabId)。保存绑定到调度时捕获的 tabId,
   // 而非"当前 active tab" —— 切走后 active 已变,绑定 active 会保存错的 tab。
@@ -298,7 +305,8 @@ export function useAutoSave(
     return () => {
       releaseAutoSave(scheduler);
       // onWindowChange:切 tab 不保存(VSCode 只在窗口失焦时保存),被切走的脏 tab 由窗口失焦的批量保存落盘。
-      if (seenSaveOnRef.current === 'windowChange') {
+      // 同一 tab 关掉了自动保存(延迟变 null 换了 scheduler):取消排队的保存,不立即写盘。
+      if (seenSaveOnRef.current === 'windowChange' || (latestRef.current.tabId === tabId && !latestRef.current.enabled)) {
         scheduler.cancel();
         return;
       }
@@ -353,6 +361,54 @@ export function useAutoSave(
     watchWindow.addEventListener('blur', onBlur);
     return () => watchWindow.removeEventListener('blur', onBlur);
   }, [watchWindow]);
+
+  // afterDelay 的后台 tab(VSCode editorAutoSave:每个变脏的工作副本不论是否活动都单独排延迟保存):组内除活动 tab 外每个脏 tab
+  // 各自一个计时器,内容 / 延迟变化重新计时;变干净 / 关闭 / 被激活(交给活动 tab 的 scheduler)/ 模式不再是 afterDelay / 暂停时取消。
+  // 计时器跨 effect 重跑保留(切活动 tab 不重置其它 tab 的计时),卸载时全部取消。
+  const bgTimersRef = useRef(new Map<string, { content: string | undefined; delayMs: number; timer: ReturnType<typeof setTimeout> }>());
+  useEffect(() => {
+    const timers = bgTimersRef.current;
+    const reconcile = (): void => {
+      const st = blurStateRef.current;
+      const s = useEditorStore.getState();
+      const keep = new Set<string>();
+      if (!st.paused) {
+        for (const t of st.groupId === undefined ? s.tabs : groupTabsOf(s, st.groupId)) {
+          if (t.id === st.tabId || !t.dirty || t.orphaned) continue;
+          const r = resolveAutoSave(t.filePath, st.settings);
+          if (r.mode !== 'afterDelay') continue;
+          keep.add(t.id);
+          const cur = timers.get(t.id);
+          if (cur && cur.content === t.content && cur.delayMs === r.delayMs) continue;
+          if (cur) clearTimeout(cur.timer);
+          const id = t.id;
+          const timer = setTimeout(() => {
+            timers.delete(id);
+            const now = findEditorFileTabById(useEditorStore.getState().tabs, id);
+            if (!now?.dirty || now.orphaned) return;
+            // 删除确认 / 移到废纸篓在途:到点不保存,重新计时
+            if (isAutoSaveHeld(now.filePath)) reconcile();
+            else saveBackgroundTab(blurStateRef.current.saveTab, id);
+          }, r.delayMs);
+          timers.set(id, { content: t.content, delayMs: r.delayMs, timer });
+        }
+      }
+      for (const [id, e] of timers) {
+        if (keep.has(id)) continue;
+        clearTimeout(e.timer);
+        timers.delete(id);
+      }
+    };
+    reconcile();
+    return useEditorStore.subscribe(reconcile);
+  }, [saveTab, groupId, tabId, settings, paused]);
+  useEffect(() => {
+    const timers = bgTimersRef.current;
+    return () => {
+      for (const e of timers.values()) clearTimeout(e.timer);
+      timers.clear();
+    };
+  }, []);
 
   // 打开自动保存(VSCode editorAutoSave.onDidChangeAutoSaveConfiguration):自动保存设置变化后 files.autoSave 不是 off → 立即保存本组
   // 全部符合条件的脏 tab(活动 tab 经 scheduler flush;此 effect 在 schedule effect 之后,新模式下的排队已就绪),不等延迟 / 失焦。
