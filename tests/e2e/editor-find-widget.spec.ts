@@ -1,7 +1,7 @@
 // 编辑器 ⌘F 查找面板:匹配计数 / 无结果播报、⌥⌘F 替换(Windows / Linux Ctrl+H)、⌥⌘C 切换大小写、↑ 历史(对齐 VSCode findWidget)。
 // BDD: src/__tests__/editor-find-widget/
 import { expect, test, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { closeDiscardingUnsaved } from './helpers/close-app';
@@ -193,6 +193,44 @@ test('ws1 查找 secret → 同窗切到 ws2 打开 b.txt:没有查找面板', a
     rmSync(ud, { recursive: true, force: true });
     rmSync(ws1, { recursive: true, force: true });
     rmSync(ws2, { recursive: true, force: true });
+  }
+});
+
+// 同一文件夹换写法(大小写不敏感卷上只差大小写)重新打开不算换文件夹(main 回复 sameFolder):查找面板与查找词保留
+test('WsOne 查找 secret → 同窗打开 wsone(同一文件夹另一写法)打开 b.txt:查找面板仍在、查找词 secret', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-find-'));
+  const parent = mkdtempSync(path.join(tmpdir(), 'continuo-find-alias-'));
+  try {
+    const ws = path.join(parent, 'WsOne');
+    mkdirSync(ws);
+    test.skip(!existsSync(path.join(parent, 'wsone')), 'needs a case-insensitive volume');
+    writeFileSync(path.join(ws, 'a.txt'), 'secret\n');
+    writeFileSync(path.join(ws, 'b.txt'), 'b secret\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      await openTreeItem(win, /^a\.txt$/);
+      await expect(win.locator('.cm-content')).toContainText('secret');
+      await openFind(win);
+      await win.keyboard.type('secret');
+      await expect(win.locator('.cm-search .cm-search-count')).toHaveText(/\b1\b/);
+
+      await app.evaluate(({ dialog }, picked) => {
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [picked] })) as typeof dialog.showOpenDialog;
+      }, path.join(parent, 'wsone'));
+      expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.openFolder'))).toBe(true);
+      await openTreeItem(win, /^b\.txt$/);
+      await expect(win.locator('.cm-content')).toContainText('b secret');
+      await expect(win.locator('.cm-search [name="search"]')).toHaveValue('secret');
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
   }
 });
 

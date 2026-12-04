@@ -14,7 +14,7 @@ import { useEditorStore } from '@/stores/editor.store';
 import { useExplorerStore } from '@/stores/explorer.store';
 import { SIDEBAR_DEFAULT_WIDTH, useLayoutUiStore } from '@/stores/layout-ui.store';
 import { __resetSearchForTest, searchHistory, useSearchStore } from '@/panels/Search/search-store';
-import { clearEditorViewStates } from '@/panels/Editor/editor-view-state-cache';
+import { clearEditorViewStates, groupFindStates } from '@/panels/Editor/editor-view-state-cache';
 import {
   initExplorerPersistence,
   type EditorSessionFsApi,
@@ -165,6 +165,35 @@ describe('切到有快照的文件夹:恢复', () => {
     expect(w2).toMatchObject({ filePath: '/real/ws2/w2.ts', dirty: true, content: 'edited\n' });
     delete FILES['/real/ws2/w2.ts'];
     delete FILES['/real/ws2/other.ts'];
+  });
+
+  it('切到同一文件夹的另一写法(回复带 sameFolder)→ 各组记下的查找部件状态保留;别的文件夹仍丢弃(VSCode 换文件夹重载窗口)', async () => {
+    const reply = (root: string, sameFolder: boolean) => async () => ({
+      ok: true as const,
+      data: {
+        workspace: { root },
+        explorer: { activePath: null, expandedPaths: [], sort: SORT },
+        editor: { openFilePaths: [], activePath: null },
+        ...(sameFolder ? { sameFolder: true as const } : null),
+      },
+    });
+    const found = { open: true, search: 'secret', replace: '' };
+    await init();
+    groupFindStates.clear();
+    groupFindStates.set('editor', found);
+    groupFindStates.set('editor:gone', found);
+    switchWorkspace.mockImplementationOnce(reply('/WS2', true));
+
+    useWorkspaceStore.getState().setRoot('/WS2');
+
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    // 只放回仍存在的组(组 id 按最小空号复用,不能让已关闭的组复活旧状态)
+    expect([...groupFindStates]).toEqual([['editor', found]]);
+
+    switchWorkspace.mockImplementationOnce(reply('/ws3', false));
+    useWorkspaceStore.getState().setRoot('/ws3');
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(2));
+    expect(groupFindStates.size).toBe(0);
   });
 
   it('切到别的文件夹(回复不带 sameFolder)→ 旧文件夹的未保存 tab 原样保留,不改写', async () => {

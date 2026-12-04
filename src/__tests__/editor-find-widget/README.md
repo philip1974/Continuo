@@ -93,7 +93,8 @@
   查找状态一起销毁):组 id 按最小空号复用,第 236 轮前关掉组 2 再拆分出的新 `editor:2` 会凭空弹出带旧查找词的面板。
   同一窗口换文件夹(切换到别的文件夹 / 关闭文件夹 / 从无文件夹打开;同一文件夹不算)时丢弃所有组记下的面板开关与查找词 / 替换词
   (VSCode 换文件夹重载窗口,部件关闭、查找词为空;Continuo 不重载,组 id 如 `editor:1` 不变,第 237 轮前新文件夹的文件会带出上一个
-  文件夹的查找面板与查找词),窗口内共享的四个选项保留(`workspace.store` 的 `setRoot`)。仍开着、不随换文件夹关闭的视图(如未保存的
+  文件夹的查找面板与查找词),窗口内共享的四个选项保留(`workspace.store` 的 `setRoot`)。同一文件夹换写法(大小写不敏感卷上只差
+  大小写、软链)不算换文件夹:以 main 快照切换回复的 `sameFolder` 为准放回(见 `workspace-snapshot`)。仍开着、不随换文件夹关闭的视图(如未保存的
   新文件)其自身面板不动。
   实现:`groupFindSync` / `restoreGroupFind`(`codemirror-find.ts`),按组状态存在 `editor-view-state-cache.ts` 的 `groupFindStates`。
 - **Tab 顺序**(VSCode `findWidget.ts` 的 Tab / ⇧Tab 处理):查找框 Tab → 替换框(只读文档无替换框 → 区分大小写);替换框 Tab →
@@ -156,7 +157,7 @@
   不参与、组关闭后复用同一组 id 不带旧状态、换文件夹 / 关闭文件夹后同 id 组不带旧面板与查找词而选项保留;查找框 / 替换框 / 选项的
   Tab 顺序)
 - e2e:`tests/e2e/editor-find-widget.spec.ts` 另含同组 ⌥⌘→ 切 tab(面板仍开、foo、区分大小写开、焦点在编辑器;Esc 后切回不显示)、
-  组 2 查找后关掉组 2 再拆分(复用 `editor:2`)不显示查找面板、ws1 查找 secret 后同窗切到 ws2 打开 b.txt 不显示查找面板,与查找框 Tab → 替换框 → 区分大小写
+  组 2 查找后关掉组 2 再拆分(复用 `editor:2`)不显示查找面板、ws1 查找 secret 后同窗切到 ws2 打开 b.txt 不显示查找面板、`WsOne` 查找 secret 后打开 `wsone` 再打开 b.txt 查找框仍为 secret,与查找框 Tab → 替换框 → 区分大小写
 - `find-input-commit.spec.tsx`(input 事件即提交、组字中不提交、非正则字面量、输入时跳到匹配、替换后的起点、大文档待跳转作废、面板关着时 ⌘G)
 - `find-exact-match.spec.tsx`(按原文匹配:é / かが / ñ / ü / 全角 / 组合字符;不区分大小写按折叠:Σ / ς / ſ / µ / ϐ / ϑ / İ / ı / ß;
   计数、高亮、替换、全部替换、⌥Enter、全字、在选区中查找、⌘D、⇧⌘L)

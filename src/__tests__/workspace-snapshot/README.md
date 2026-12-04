@@ -24,7 +24,9 @@
   同一窗口切到同一文件夹的另一写法(如软链打开后「打开最近」选真实路径):`setRoot` 按字面判定范围,旧写法下的未保存 tab 被当作
   根外按设计保留,快照又按新写法恢复出同一文件 → 两个 tab。`explorer:switch-workspace` 的返回值在切走的与切到的是同一文件夹
   (同上 realpath 判定)时带 `sameFolder: true`,renderer 恢复前先把旧写法前缀下的 tab 改写为新写法(同改名 `renamePath`:id / 路径
-  换掉,未保存内容、撤销栈、视图状态随 tab 走),恢复按 id 认出已打开的,不再建第二个;保存写入同一文件。
+  换掉,未保存内容、撤销栈、视图状态随 tab 走),恢复按 id 认出已打开的,不再建第二个;保存写入同一文件。`setRoot` 按字面也把它当
+  换文件夹丢了各编辑器组记下的查找部件状态(面板开关 / 查找词 / 替换词,见 `editor-find-widget`),收到 `sameFolder` 时在恢复挂载视图前
+  放回切换前的(只放回仍存在的组;第 238 轮前用另一种大小写重新打开同一文件夹,查找面板与查找词被清掉)。
 - 单个快照序列化超过 256 KiB 不存(并移除该 root 的旧快照),避免 20 份撑爆 explorer.json 的 16 MiB 读上限。
 
 ## 何时写快照
@@ -60,7 +62,7 @@
 
 - `snapshot-store.spec.ts`:快照表纯函数(写入置顶 / 上限淘汰 / realpath 与平台比较 / 超大不存)、合并保留、读时剥离、schema
 - `snapshot-lifecycle.spec.ts`:新窗口按快照建段(非 fresh)/ 无快照 fresh / 去重命中不动 / 损坏当空;切换 IPC(存旧、取新、布局取盘上段)
-- `in-window-switch.spec.ts`:renderer 切换 root 前送出旧状态、按返回快照恢复、无快照保持原行为、迟到的回复作废
+- `in-window-switch.spec.ts`:renderer 切换 root 前送出旧状态、按返回快照恢复、无快照保持原行为、迟到的回复作废、`sameFolder` 放回查找部件状态
 - 关窗写快照在移出 `openWindowSeqs` 之前:`dock-layout-per-window-seq/close-flush.spec.ts` ›「关窗存文件夹快照」
 - 真机:`tests/e2e/workspace-snapshot.spec.ts`(复现 a:关窗后再打开该文件夹;复现 b:同窗口切走再切回;软链 → 真实路径时
   未保存 tab 不重复;两组时第二组预览 tab 切回仍是预览)

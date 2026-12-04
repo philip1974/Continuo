@@ -81,8 +81,10 @@ import {
 import { IMAGE_MAX_SCALE, IMAGE_MIN_SCALE } from '../../../electron/shared/image-preview';
 import {
   editorViewStateGeneration,
+  groupFindStates,
   persistedEditorViewStateOf,
   seedPersistedEditorViewState,
+  type GroupFindState,
   type PersistedEditorViewState,
 } from '@/panels/Editor/editor-view-state-cache';
 import { notifyIfFailed } from '@/notifications/notify-thrown-error';
@@ -1027,11 +1029,23 @@ function wireWorkspaceSnapshots(
   const switchWorkspace = api.switchWorkspace;
   if (!switchWorkspace) return;
   let switchGen = 0;
-  const restore = async (from: string | null, to: string, data: unknown, gen: number): Promise<void> => {
+  const restore = async (
+    from: string | null,
+    to: string,
+    data: unknown,
+    gen: number,
+    findStates: ReadonlyMap<string, GroupFindState>,
+  ): Promise<void> => {
     const parsed = WorkspaceSwitchReplySchema.safeParse(data);
     const root = useWorkspaceStore.getState().root;
     if (!parsed.success || gen !== switchGen || root === null || !pathEquals(root, to)) return;
     const { sameFolder, ...state } = parsed.data;
+    // 同一文件夹换写法(大小写 / 软链,以 main 判定为准):setRoot 按字面当作换文件夹丢了各组查找部件状态 → 放回仍存在的组的
+    //(先于下方恢复挂载视图;已关闭的组不复活,见 dropEditorViewStatesOfGroups)
+    if (sameFolder === true) {
+      const { groups } = useEditorStore.getState();
+      for (const [g, s] of findStates) if (groups.some((x) => x.id === g)) groupFindStates.set(g, s);
+    }
     // 同一文件夹换写法:setRoot 按字面判定范围,旧写法下的未保存 tab 被当作根外保留 → 改写为新写法(同改名:id / 路径换掉,
     // 未保存内容与撤销栈随 tab 走),下方恢复按 id 认出已打开、不再建第二个。
     if (sameFolder === true && from !== null) useEditorStore.getState().renamePath(from, root);
@@ -1042,6 +1056,8 @@ function wireWorkspaceSnapshots(
   };
   setBeforeWorkspaceRootSwitch((from, to) => {
     const gen = ++switchGen;
+    // setRoot 随后丢弃按组的查找部件状态;回复判定为同一文件夹时放回
+    const findStates = new Map(groupFindStates);
     let save: DeepReadonly<WorkspaceSwitchInput>['save'] = null;
     if (from !== null) {
       const { windowSeq: _seq, ...state } = snapshotFromStores(undefined, windowSeq).windows[0]!;
@@ -1055,7 +1071,7 @@ function wireWorkspaceSnapshots(
           return;
         }
         if (to === null) return;
-        if (r.data !== null) await restore(from, to, r.data, gen);
+        if (r.data !== null) await restore(from, to, r.data, gen, findStates);
         else if (gen === switchGen && pathEquals(useWorkspaceStore.getState().root ?? '', to)) restoreSearchHistory(undefined);
       })
       .catch((err: unknown) => console.warn('[explorer-persist] switchWorkspace threw', err));
