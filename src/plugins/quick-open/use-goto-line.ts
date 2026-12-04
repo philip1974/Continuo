@@ -1,7 +1,8 @@
 // Quick Open「转到行 / 列」模式(查询以 `:` 开头;⌃G 打开时预填)。对齐 VSCode GotoLineQuickAccessProvider:
 // - 目标 = 打开 Quick Open 前获焦的文本编辑器视图(含编辑器组之外的冲突比较两侧、搜索编辑器结果;VSCode 差异编辑器同样作用于
-//   获焦一侧),否则触发窗口的编辑器组(可见时)的活动文本编辑器 —— 与文本命令同一规则(commandTextTarget);没有(无 tab / 图片 /
-//   Markdown 编辑·预览)→ 提示「请先打开文本编辑器」;
+//   获焦一侧),否则触发窗口的编辑器组的活动文本编辑器 —— 与文本命令同一规则(commandTextTarget),另外组只被终端 / 输出挡住时
+//   照常(与 ⇧⌘O 同,确认时先露出组;gotoLineTextTarget);没有(无 tab / 图片 / Markdown 编辑·预览 / 被设置页等挡住)→ 提示
+//   「请先打开文本编辑器」;
 // - 输入时实时预览(VSCode updatePickerAndEditor:目标居中 + 该行整行 rangeHighlight,**不移光标** —— 光标不进折叠区,
 //   折叠不被展开;焦点留在输入框);Enter 确认:光标到目标(在折叠里则展开该折叠,同 VSCode setSelection)并把焦点交给编辑器;
 // - Esc 取消 / 删掉 `:` 离开该模式 → 清掉高亮、滚动位置回到打开前(VSCode 同:未确认就恢复视图状态);
@@ -13,7 +14,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { EditorSelection, StateEffect } from '@codemirror/state';
 import { useT } from '@/i18n';
-import { commandTextTarget, type CommandTextTarget } from '@/panels/Editor/editor-text-commands';
+import { gotoLineTextTarget, type CommandTextTarget } from '@/panels/Editor/editor-text-commands';
+import { revealEditorGroupPanel } from '@/panels/Editor/editor-groups-actions';
 import { navigationSelectionOf, notifyEditorSelection } from '@/panels/Editor/navigation-history';
 import {
   clearEditorPreview,
@@ -29,9 +31,9 @@ interface GotoTarget extends CommandTextTarget {
   readonly scroll: StateEffect<unknown>;
 }
 
-/** 目标视图(没有 / 已卸载 → null)。 */
+/** 目标视图(没有 → null;被终端等视图挡住、DOM 已摘下的编辑器组视图照常,见 gotoLineTextTarget)。 */
 function resolveGotoTarget(textTarget: CommandTextTarget | undefined, scrollOf: ScrollSnapshotOf): GotoTarget | null {
-  if (!textTarget || !textTarget.view.dom.isConnected) return null;
+  if (!textTarget) return null;
   const { view } = textTarget;
   return { ...textTarget, selection: view.state.selection, scroll: scrollOf(view) };
 }
@@ -70,7 +72,7 @@ export function useGotoLine(
   query: string,
   close: () => void,
   scrollOf: ScrollSnapshotOf = takeScrollSnapshot,
-  textTargetOf: () => CommandTextTarget | undefined = commandTextTarget,
+  textTargetOf: () => CommandTextTarget | undefined = gotoLineTextTarget,
 ): GotoLineState {
   const t = useT();
   const active = isGotoLineQuery(query);
@@ -106,6 +108,8 @@ export function useGotoLine(
     acceptedRef.current = true;
     const { view } = target;
     close();
+    // 编辑器组被终端 / 输出挡住 → 先露出(同 ⇧⌘O;预览期间视图不可见,预览不生效)
+    if (target.tab) revealEditorGroupPanel(target.tab.groupId);
     void loadScrollToLine().then(
       (scrollToLine) => {
         if (!view.dom.isConnected) return;

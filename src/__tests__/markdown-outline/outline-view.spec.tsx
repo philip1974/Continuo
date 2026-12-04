@@ -551,6 +551,21 @@ describe('编辑器组被同 dock 组的面板挡住', () => {
     await waitFor(() => expect(items()).toHaveLength(4));
   });
 
+  // 第 269 轮:重启恢复后面板 MRU 只收入窗口活动面板(另一组的搜索);被挡住按 dock 组正显示的面板判(此前按面板创建顺序
+  // 判成没挡住,列出看不见的文档)
+  it('重启恢复(活动面板在另一 dock 组)、设置页挡住 → 空状态', async () => {
+    mountEditor();
+    const api = createDock().api as DockviewApi;
+    setDockApi(api);
+    api.addPanel({ id: 'editor', component: 'editor', title: 'editor' });
+    api.addPanel({ id: 'cover-settings', component: 'settings', title: 'settings', position: { referencePanel: 'editor', direction: 'within' } });
+    api.addPanel({ id: 'search', component: 'search', title: 'search', position: { referencePanel: 'editor', direction: 'left' } });
+    mru = trackGroupMru(api);
+    render(<OutlineSection />);
+    await waitFor(() => expect(emptyText()).toBe('活动编辑器无法提供大纲信息。'));
+    expect(items()).toHaveLength(0);
+  });
+
   it.each(['terminal', 'output'])('%s 挡住 → 照常列出;单击先露出编辑器组再定位(焦点留在大纲)', async (component) => {
     const v = mountEditor();
     const { api, cover } = dockWithEditor(v);

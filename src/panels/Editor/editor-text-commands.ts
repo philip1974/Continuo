@@ -13,7 +13,7 @@ import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import type { Platform } from '@/plugins/command-palette/format-hotkey';
 import { TEXT_EDITOR_ATTR, type CommandWhen } from '@/lib/editor-text-focus';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
-import { visibleCommandEditorGroupId } from './editor-groups-actions';
+import { isEditorGroupCoveredByEditorArea, visibleCommandEditorGroupId } from './editor-groups-actions';
 import { markdownFindOf } from './markdown-find-registry';
 import { searchEditorHandleOf } from '../SearchEditor/search-editor-open';
 
@@ -224,6 +224,20 @@ export function commandTextTarget(): CommandTextTarget | undefined {
   if (activeView && tab) return { view: activeView, tab };
   const results = tab && searchEditorHandleOf(tab.tabId, tab.groupId)?.resultView();
   return results?.dom.isConnected ? { view: results } : undefined;
+}
+
+/**
+ * 转到行(⌃G)的目标:同 commandTextTarget;另外编辑器组只被终端 / 输出等视图挡住(视图 DOM 已摘下)时仍取其活动 tab 的视图 ——
+ * 与大纲 / ⇧⌘O 同一规则(isEditorGroupCoveredByEditorArea;VSCode 转到行作用于活动编辑器,与焦点在终端无关),确认时先露出该组
+ *(revealEditorGroupPanel)。被设置页 / 差异 tab 等编辑器区面板挡住 → 没有(第 269 轮)。
+ */
+export function gotoLineTextTarget(): CommandTextTarget | undefined {
+  const target = commandTextTarget();
+  if (target) return target;
+  const tab = activeTabTarget();
+  if (!tab || isEditorGroupCoveredByEditorArea(tab.groupId)) return undefined;
+  const view = liveEditorViewOf(tab.tabId, tab.groupId);
+  return view ? { view, tab } : undefined;
 }
 
 /** 活动 tab 是 Markdown 编辑 / 预览(Milkdown)→ 查找类命令转给其查找条;其余命令(含替换)静默。 */

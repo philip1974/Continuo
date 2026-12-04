@@ -10,6 +10,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { QUICK_OPEN_SEARCH } from './helpers/palette';
+import { waitForTestHooks } from './helpers/app-ready';
 
 const apps: Awaited<ReturnType<typeof launchContinuo>>[] = [];
 const dirs: string[] = [];
@@ -121,6 +122,26 @@ test('折叠 10–30 行,⌃G 逐键输入 150(经过 15)回车:第 10 行折叠
   await win.keyboard.press('ControlOrMeta+Home');
   await expect(win.locator('.cm-activeLine')).toHaveText('const line1 = 1;');
   await expect(win.locator('.cm-foldPlaceholder')).toHaveCount(1);
+});
+
+// 第 269 轮 A1:终端与编辑器同 dock 组、终端在前(编辑器 DOM 被摘下)→ 与 ⇧⌘O 同一规则照常作用于活动编辑器,Enter 先露出编辑器组;
+// 此前提示「请先打开文本编辑器」、输入行号无反应
+test('终端挡住编辑器组:转到行输入 20 回车 → 露出编辑器,光标落到第 20 行', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await waitForTestHooks(win);
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  await expect(win.locator('[role=tab][data-panel-id^="terminal-"]').first()).toBeVisible({ timeout: 15_000 });
+  await expect(win.locator('.cm-content')).toHaveCount(0); // 终端与编辑器同 dock 组,编辑器被挡住
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.gotoLine'))).toBe(true);
+  const input = win.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
+  await expect(input).toHaveValue(':');
+  await win.keyboard.type('20');
+  await expect(win.getByRole('option')).toContainText('20');
+  await win.keyboard.press('Enter');
+  await expect(input).toBeHidden();
+  await expect(win.locator('.cm-content')).toBeVisible();
+  await expect(win.locator('.cm-activeLine')).toContainText('const line20 = 20;');
 });
 
 test('⌘P 里键入 `:50:7` 回车 → 第 50 行第 7 列;越界行号夹到最后一行', async () => {

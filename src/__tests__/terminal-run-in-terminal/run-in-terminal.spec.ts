@@ -193,6 +193,22 @@ describe('2c 编辑器组被同 dock 组的面板挡住', () => {
     expect(h.write).not.toHaveBeenCalled();
   });
 
+  // 第 269 轮:重启恢复后面板 MRU 只收入窗口活动面板(另一组的搜索);被挡住按 dock 组正显示的面板判(此前按面板创建顺序
+  // 判成没挡住,新建终端执行看不见的文件里的行)
+  it('重启恢复(活动面板在另一 dock 组)、设置页挡住 → 不执行、不新建终端', async () => {
+    const api = createDock().api as DockviewApi;
+    setDockApi(api);
+    api.addPanel({ id: 'editor', component: 'editor', title: 'editor' });
+    mountEditor('/w/doc.md', '# Title\n## Sec\necho r269restart', 20);
+    cover(api, 'settings');
+    api.addPanel({ id: 'search', component: 'search', title: 'search', position: { referencePanel: 'editor', direction: 'left' } });
+    disposers.push(trackGroupMru(api));
+    await run(RUN_SELECTION);
+    await run(RUN_FILE);
+    expect(h.write).not.toHaveBeenCalled();
+    expect(h.createUserTerminal).not.toHaveBeenCalled();
+  });
+
   it.each(['output', 'terminal'])('%s 挡住(编辑器 DOM 已摘下)→ 照常作用于后面的组', async (component) => {
     const { api } = setup();
     addTerminal(api, 't1', { ref: 'editor' });

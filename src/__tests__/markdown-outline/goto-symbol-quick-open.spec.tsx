@@ -348,10 +348,11 @@ describe('编辑器组被同 dock 组的面板挡住', () => {
     vi.unstubAllGlobals();
   });
 
-  function dockCoveredBy(component: string, v?: EditorView) {
+  /** restored:重启恢复 —— 面板 MRU 跟踪始于布局恢复之后,窗口活动面板在另一 dock 组(搜索)。 */
+  function dockCoveredBy(component: string, v?: EditorView, restored = false) {
     const api = createDock().api as DockviewApi;
     setDockApi(api);
-    mru = trackGroupMru(api); // 「被挡住」按同 dock 组里面板的激活先后判(isEditorGroupCoveredByEditorArea)
+    if (!restored) mru = trackGroupMru(api); // 「被挡住」按同 dock 组里面板的激活先后判(isEditorGroupCoveredByEditorArea)
     const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'editor' });
     if (v) {
       const parent = v.dom.parentElement!;
@@ -361,8 +362,22 @@ describe('编辑器组被同 dock 组的面板挡住', () => {
       });
     }
     api.addPanel({ id: `cover-${component}`, component, title: component, position: { referencePanel: 'editor', direction: 'within' } });
+    if (restored) {
+      api.addPanel({ id: 'search', component: 'search', title: 'search', position: { referencePanel: 'editor', direction: 'left' } });
+      mru = trackGroupMru(api);
+    }
     return { editorVisible: () => api.getPanel('editor')!.api.isVisible };
   }
+
+  // 第 269 轮:重启恢复后面板 MRU 只收入窗口活动面板;被挡住按 dock 组正显示的面板判(此前按面板创建顺序判成没挡住)
+  it('重启恢复(活动面板在另一 dock 组)、设置页挡住 → 不列符号', () => {
+    mountEditor();
+    dockCoveredBy('settings', undefined, true);
+    openGotoSymbol();
+    render(<QuickOpenModal />);
+    expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('若要转到符号，请先打开包含符号信息的文本编辑器。');
+    expect(optionTexts()).toEqual([]);
+  });
 
   for (const mode of ['source', 'edit'] as const) {
     it.each(['settings', 'welcome', 'conflict-diff'])(`${mode}:%s 挡住 → 不列符号,提示先打开文本编辑器`, (component) => {

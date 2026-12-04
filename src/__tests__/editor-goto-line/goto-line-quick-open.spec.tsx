@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // BDD: editor-goto-line 第 3 条(测试环境界面语言为中文) —— Quick Open `:` 模式:实时预览、Enter 跳转、Esc 恢复、越界夹取、无编辑器提示。见同目录 README。
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DockviewApi } from 'dockview-react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
@@ -26,6 +27,10 @@ import { openGotoLine } from '../../panels/Editor/editor-commands';
 import { rangeHighlightOf } from '../../panels/Editor/codemirror-symbol-reveal';
 import { registerTextCommandRunner } from '../../panels/Editor/editor-text-commands';
 import { TEXT_EDITOR_ATTR } from '../../lib/editor-text-focus';
+import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
+import { setDockApi } from '@/shell/dock/dock-api-ref';
+import { trackGroupMru } from '@/shell/dock/group-mru';
+import { createDock } from '../dock-terminal-vscode-focus/dock-fixtures';
 
 const TAB = '/w/a.ts';
 const lines = (n: number): string => Array.from({ length: n }, (_, i) => `line ${i + 1} text`).join('\n');
@@ -270,6 +275,64 @@ describe('Quick Open `:` 模式', () => {
       fireEvent.keyDown(input(), { key: 'Enter' });
       expect(useQuickOpenStore.getState().isOpen).toBe(false);
       await waitFor(() => expect(cursorLine(s)).toBe(7));
+    });
+  });
+
+  // 第 269 轮:编辑器组被同 dock 组的面板挡住,与 ⇧⌘O 同一规则(isEditorGroupCoveredByEditorArea)。终端 / 输出 = 视图 → 照常
+  //(VSCode 转到行作用于活动编辑器,与焦点在终端无关;dockview 把看不见的面板 DOM 摘下),Enter 先露出编辑器组再定位;
+  // 设置页 = 编辑器(VSCode 活动编辑器是它)→ 提示先打开文本编辑器。此前终端挡住也提示、输入行号无反应
+  describe('编辑器组被同 dock 组的面板挡住', () => {
+    beforeAll(() => bootCorePlugins());
+    afterAll(() => shutdownCorePlugins());
+    let mru: { dispose(): void } | null = null;
+    afterEach(() => {
+      mru?.dispose();
+      mru = null;
+      setDockApi(null);
+      vi.unstubAllGlobals();
+    });
+
+    function dockCoveredBy(v: EditorView, ...covers: string[]) {
+      const api = createDock().api as DockviewApi;
+      setDockApi(api);
+      mru = trackGroupMru(api);
+      const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'editor' });
+      // 同 dockview onlyWhenVisible:不可见时内容 DOM 摘下,露出时接回
+      const parent = v.dom.parentElement!;
+      editor.api.onDidVisibilityChange(({ isVisible }) => {
+        if (isVisible) document.body.appendChild(parent);
+        else parent.remove();
+      });
+      for (const component of covers)
+        api.addPanel({ id: `cover-${component}`, component, title: component, position: { referencePanel: 'editor', direction: 'within' } });
+      return { editorVisible: () => editor.api.isVisible };
+    }
+
+    it('终端挡住 → 提示当前行;输入 20 回车 → 先露出编辑器组,光标落到第 20 行', async () => {
+      const v = mountEditor();
+      const dock = dockCoveredBy(v, 'terminal');
+      expect(v.dom.isConnected).toBe(false);
+      openGotoLine();
+      render(<QuickOpenModal />);
+      expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe(
+        '当前行：1，字符：4。键入要导航到的行号（介于 1 和 50 之间）。',
+      );
+      type(':20');
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      expect(useQuickOpenStore.getState().isOpen).toBe(false);
+      await waitFor(() => expect(cursorLine(v)).toBe(20));
+      expect(dock.editorVisible()).toBe(true);
+    });
+
+    it.each([['settings'], ['settings', 'terminal']])('%s 挡住(最后一个在最前)→ 提示先打开文本编辑器', (...covers) => {
+      const v = mountEditor();
+      dockCoveredBy(v, ...covers);
+      openGotoLine();
+      render(<QuickOpenModal />);
+      type(':5');
+      expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('请先打开文本编辑器，然后再转到行。');
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      expect(cursorLine(v)).toBe(1);
     });
   });
 });

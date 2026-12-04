@@ -49,7 +49,7 @@ import { preloadCodeEditorEngine } from '@/panels/Editor/editor-engine-loaders';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
 import { captureEditorFocusIntent } from '@/panels/Editor/editor-focus-registry';
-import { commandTextTarget } from '@/panels/Editor/editor-text-commands';
+import { gotoLineTextTarget } from '@/panels/Editor/editor-text-commands';
 import { normalizeSearchQuery } from '@/lib/search-query';
 import { useGotoLine } from './use-goto-line';
 import { useGotoSymbol } from './use-goto-symbol';
@@ -173,8 +173,8 @@ function QuickOpenBody() {
   // 转到行的目标视图:编辑器组之外获焦的文本视图(冲突比较两侧、搜索编辑器结果)在打开时(首次渲染,Modal 尚未把焦点移进输入框)
   // 取,此后取不到;编辑器组的活动视图仍在进入 `:` 模式时取(打开时可能尚未挂载)。
   const [textTargetAtOpen] = useState(() => {
-    const atOpen = commandTextTarget();
-    return () => (atOpen && !atOpen.tab ? atOpen : commandTextTarget());
+    const atOpen = gotoLineTextTarget();
+    return () => (atOpen && !atOpen.tab ? atOpen : gotoLineTextTarget());
   });
   const inputAriaLabel = t('quick_open.input_aria');
   const placeholderLabel = t('quick_open.placeholder', {

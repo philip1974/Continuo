@@ -219,6 +219,16 @@ describe('冲突比较差异 tab 挡在编辑器组前面', () => {
     expect(active()).toBe(A);
     expect(only.editorShown()).toBe(true);
   });
+
+  // 第 269 轮:重启恢复后面板 MRU 只有窗口活动面板(另一组的搜索);被挡住按 dock 组正显示的面板判。此前按面板创建顺序
+  // 判成没挡住,⌃Tab 落到 b
+  it('重启恢复(活动面板在另一 dock 组)→ ⌃Tab 同样首按露出冲突文件', () => {
+    openInOrder(B, A);
+    const dock = coverEditorGroupWithDiffTab(A, { restored: true });
+    openRecentlyUsedEditorInGroup(1);
+    expect(active()).toBe(A);
+    expect(dock.editorShown()).toBe(true);
+  });
 });
 
 describe('终端与 popout 子窗', () => {

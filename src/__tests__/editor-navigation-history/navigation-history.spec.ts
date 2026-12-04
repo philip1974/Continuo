@@ -444,6 +444,16 @@ describe('冲突比较差异 tab 挡在编辑器组前面时后退', () => {
     expect(active()).toBe(A);
     expect(dock.editorShown()).toBe(true);
   });
+
+  // 第 269 轮:重启恢复后面板 MRU 只有窗口活动面板(另一组);被挡住按 dock 组正显示的面板判,此前后退回到 b
+  it('重启恢复(活动面板在另一 dock 组)→ 后退同样先露出冲突文件', async () => {
+    open(B);
+    open(A);
+    const dock = coverEditorGroupWithDiffTab(A, { restored: true });
+    await navigateBack();
+    expect(active()).toBe(A);
+    expect(dock.editorShown()).toBe(true);
+  });
 });
 
 describe('文件删除 / 移动、工作区切换', () => {

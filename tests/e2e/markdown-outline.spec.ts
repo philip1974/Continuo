@@ -259,6 +259,56 @@ test('终端挡住编辑器组(源码 / 编辑模式):大纲单击、⇧⌘O Ent
   await expect.poll(() => inViewport(h2(55))).toBe(true);
 });
 
+// 第 269 轮:重启恢复后面板 MRU 只收入窗口活动面板(另一组的搜索)→ 此前按面板创建顺序把被设置页挡住的编辑器组判成没挡住:
+// 大纲列出看不见的标题、运行所选文本新建终端执行看不见的行
+test('设置页挡住编辑器组、搜索为活动面板 → 重启后大纲空状态、⇧⌘O 不列符号、运行所选文本不执行', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ws-'));
+  writeFileSync(path.join(ws, 'doc.md'), '# Title\n## Sec\necho r269restart\n');
+  seedExplorerJson(ud, { root: ws });
+  const launch = async () => {
+    const app = await launchContinuo(ud);
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+    await waitForTestHooks(win);
+    return { app, win };
+  };
+  let { app, win } = await launch();
+  try {
+    await openWorkspaceFile(win, ['doc.md']);
+    await win.locator('main .cm-line', { hasText: 'echo r269restart' }).click();
+    await expect.poll(() => activeLine(win)).toBe('echo r269restart');
+    expect(await execute(win, 'workbench.action.openSettings')).toBe(true);
+    await expect(win.getByRole('navigation', { name: SETTINGS_NAV })).toBeVisible({ timeout: 10_000 });
+    await win.keyboard.press('ControlOrMeta+Shift+KeyF');
+    await expect(win.locator('[data-testid=search-panel]')).toBeVisible({ timeout: 10_000 });
+    await win.waitForTimeout(800); // 布局自动保存去抖(300ms)落盘
+    await closeDiscardingUnsaved(app);
+
+    ({ app, win } = await launch());
+    await expect(win.getByRole('navigation', { name: SETTINGS_NAV })).toBeVisible({ timeout: 15_000 });
+    await expect(win.locator('main .cm-content')).toHaveCount(0); // 编辑器组仍被设置页挡住
+    if (!(await win.getByRole('button', { name: OUTLINE }).isVisible()))
+      await win.getByRole('toolbar').getByRole('button', { name: EXPLORER_TOGGLE }).click();
+    const outline = win.getByRole('button', { name: OUTLINE });
+    if ((await outline.getAttribute('aria-expanded')) !== 'true') await outline.click();
+    await expect(win.locator('[data-outline-empty]')).toHaveText(NO_OUTLINE);
+    await expect(win.getByRole('tree', { name: OUTLINE }).getByRole('treeitem')).toHaveCount(0);
+    expect(await execute(win, 'workbench.action.gotoSymbol')).toBe(true);
+    await expect(dialog(win).locator('[data-picker-visible-count]')).toHaveText(NO_SYMBOL_EDITOR);
+    await win.keyboard.press('Escape');
+    await expect(dialog(win)).toHaveCount(0);
+    expect(await execute(win, 'workbench.action.terminal.runSelectedText')).toBe(true);
+    await win.waitForTimeout(1_000);
+    await expect(win.locator('[role=tab][data-panel-id^="terminal-"]')).toHaveCount(0);
+  } finally {
+    await closeDiscardingUnsaved(app).catch(() => undefined);
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 test('⌘P 里键入 `@` → 符号模式;非 Markdown → 不提供符号信息', async ({ window, workspaceRoot }) => {
   await openDoc(window, workspaceRoot);
   await window.locator('.cm-content').click();

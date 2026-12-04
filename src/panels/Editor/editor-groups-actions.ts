@@ -57,12 +57,15 @@ export function visibleCommandEditorGroupId(): string | undefined {
  * 编辑器组 groupId 被同一 dock 组里的编辑器区面板(冲突比较差异 tab / 设置页等,VSCode 里是组内编辑器、组的活动编辑器)挡住:
  * 组面板不是其 dock 组的活动面板,且同 dock 组里比它更近激活的是编辑器区面板。与窗口活动面板无关:焦点在同组终端里(终端在最前、
  * 差异 tab 在其后)也算;只有终端等视图挡着 → 不算。⌃Tab / ⌃- 的第一步据此露出组的活动 tab;在终端中运行所选文本 / 活动文件、
- * 大纲、转到符号据此不作用于后面看不见的文件(第 268 轮)。
+ * 大纲、转到符号据此不作用于后面看不见的文件(第 268 轮)。dock 组正显示的就是编辑器区面板 → 直接算挡住:面板 MRU 只记跟踪开始后
+ * 的激活,重启恢复后组里正显示的设置页 / 差异 tab 可能不在 MRU 里,按面板创建顺序会排在编辑器组面板之后(第 269 轮)。
  */
 export function isEditorGroupCoveredByEditorArea(groupId: string | undefined): boolean {
   const api = getDockApi();
   const panel = groupId === undefined ? undefined : api?.getPanel(groupId);
-  if (!api || !panel || panel.group.activePanel === panel) return false;
+  const shown = panel?.group.activePanel;
+  if (!api || !panel || !shown || shown === panel) return false;
+  if (!isEditorGroupId(shown.id) && isEditorAreaPanelType(shown.view.contentComponent)) return true;
   const front = mostRecentPanel(
     api,
     (p) => p.group === panel.group && (p === panel || (!isEditorGroupId(p.id) && isEditorAreaPanelType(p.view.contentComponent))),
