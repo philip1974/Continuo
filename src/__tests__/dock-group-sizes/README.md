@@ -71,6 +71,17 @@
      面板可混放(组约束按 dock 组而非面板),且侧栏让位(`sidebarMaxWidthFor`)、`dock-minimum-width`、窄窗口布局都按 100
      计算;改 220 会使最小窗口下三组并排放不下并连带改动侧栏让位规则,超出缺陷修复范围。最小值判断按组自己的 `minimumWidth`
      / `minimumHeight`(高 70,见 4),与 VSCode 同一判据。
+7. **分隔条的指针与悬停反馈**(第 244 轮 B4;VSCode `sash.css` / `sash.ts`):
+   - 悬停光标:竖向分隔条(左右两组之间)`col-resize`、横向 `row-resize`(VSCode mac 光标;同侧栏分隔条 `cursor-col-resize`;
+     dockview 默认 `ew-resize` / `ns-resize`)。已在极限(`dv-minimum` / `dv-maximum`)保留 dockview 的 e/w/n/s-resize(同 VSCode)。
+   - 拖动期间全局强制光标(VSCode `onPointerStart` 注入 `* { cursor: X !important; }`,松开移除):dockview 拖动时视图
+     `pointer-events: none` 且不设全局光标,此前拖过极限、指针离开分隔条后变回箭头。`trackSashDragCursor`(网格根上的
+     pointerdown 委托,禁用的分隔条不算)在 pointerup / pointercancel / contextmenu(同 dockview 的结束条件)或窗口失焦时移除。
+     侧栏分隔条同样改为全局强制(`use-column-resize`)。
+   - 悬停 / 拖动高亮:`--dv-active-sash-color` = 侧栏分隔条 `hover:bg-accent/40`(primary 40%;dockview 默认 transparent)。
+   - 刻意差异:非 mac 也用 col / row-resize(同侧栏;VSCode 非 mac ew / ns-resize);拖到极限时 VSCode 换 e/w/n/s-resize,这里
+     拖动期间保持 col / row-resize;悬停高亮延迟沿用 dockview 0.5s(VSCode 300ms);popout 子窗里的分隔条不强制全局光标(dockview
+     拖动监听挂在主窗 document 上)。
 
 ## 实现
 
@@ -78,7 +89,9 @@
 |---|---|
 | `src/shell/dock/group-sizes.ts` | `distributeSashSizes` / `trackSashReset`(网格根元素上的 dblclick 委托)/ `isGroupExpanded` / `toggleExpandGroup` / `canMaximizeGroup` / `toggleMaximizeGroup` / `groupSizeMenuEntries`。dockview 6 无公开 API:经 `api.component.gridview` 的 BranchNode(`children` + `splitview`)调 `distributeViewSizes` / `resizeChild`,再按拖动分隔条结束同一路径(`_onDidChange`)通知布局变化;内部结构不符 → 静默不动 |
 | `src/shell/dock/group-split-sizing.ts` | `trackGroupSplitSizing`(每次布局后记下网格结构与尺寸;组集合 / 结构变化后的微任务里按上一份记录算 VSCode Auto 目标尺寸,经分支 `resizeChild` 写回;激活的编辑器组在最小尺寸 → `restoreMinimizedGroup`)/ `noteSplitReference`(`splitEditor` 与 `onWillDrop` 记参照组) |
-| `src/shell/dock/DockShell.tsx` | onReady 注册 `trackSashReset` / `trackGroupMinimumHeight` / `trackGroupSplitSizing` |
+| `src/shell/dock/DockShell.tsx` | onReady 注册 `trackSashReset` / `trackSashDragCursor` / `trackGroupMinimumHeight` / `trackGroupSplitSizing` |
+| `src/lib/drag-cursor.ts` | `forceDragCursor`:拖动期间注入全局光标样式,返回释放函数(dock 与侧栏分隔条共用) |
+| `src/styles/dockview.css` | 分隔条 col / row-resize 光标、`--dv-active-sash-color` |
 | `src/shell/motion/SharedTab.tsx` | dock tab 双击 + 右键菜单项 |
 | `src/panels/Editor/EditorHeader.tsx` | 编辑器常驻 tab 双击 + 右键菜单项 |
 
@@ -87,5 +100,8 @@
 - `group-sizes.spec.ts`:真实 dockview —— 分隔条等分(只等分那一排)、真实 dblclick 委托、展开 / 等分切换(含嵌套)、单组不动、最大化 / 取消、浮动组不可最大化
 - `tab-double-click.spec.tsx`:dock tab 双击 / 双击关闭按钮 / 右键最大化;编辑器常驻 tab 双击展开、预览 tab 双击只转常驻、右键最大化
 - `group-split-sizing.spec.ts`:真实 dockview —— 拆分对半分参照组 / 等宽时等分 / 按记下的参照组 / 无记录取左邻 / 垂直拆分;删组并给左邻、第一个给右邻、等宽时等分、左邻是侧栏组给右邻;移动组先删后加;fromJSON 不动;等宽 / 等分只在同类组之间(编辑器与终端并排拆分 / 关组终端不变);激活最小编辑器组展开、终端组不展开、不在最小不动、单编辑器组 + 终端不动、两编辑器组 + 下方终端终端高不变、搜索侧栏 + 两编辑器组侧栏宽不变;混放组(编辑器 + 终端)按全部面板算其它类,拆分等分 / 激活展开都不随其活动 tab 变化;含冲突比较 / 设置 / 欢迎页 tab 的组算编辑器类(拆分等分、激活展开)
-- e2e `tests/e2e/dock-group-sizes.spec.ts`:真实鼠标双击分隔条等分、双击 tab 展开再等分、右键最大化组
+- `sash-drag-cursor.spec.ts`:`forceDragCursor` 注入 / 释放;`trackSashDragCursor` 竖向 col-resize / 横向 row-resize、极限仍强制、
+  禁用不强制、pointerup / pointercancel / contextmenu / 窗口失焦移除;dockview.css 光标与悬停色
+- e2e `tests/e2e/dock-group-sizes.spec.ts`:真实鼠标双击分隔条等分、双击 tab 展开再等分、右键最大化组;分隔条悬停 col-resize、
+  悬停色 = 侧栏分隔条悬停色、拖过极限时指针下元素计算光标仍 col-resize、松开后恢复
 - e2e `tests/e2e/editor-group-split-sizing.spec.ts`:两组不等宽时 ⌘\ 对半分源组、另一组不变;三组不等宽关最右组宽度给相邻组、最左组不变;双击组 2 tab 展开后 ⌘1 组 1 恢复;单编辑器组 + 下方终端拖到最小高后点编辑器终端高不变;搜索侧栏 + 两编辑器组右组最小后 ⌘2 侧栏宽不变

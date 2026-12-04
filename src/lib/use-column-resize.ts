@@ -2,6 +2,7 @@
 // computeNewWidth / clampWidth 单测,hook 真行为留 E2E。
 
 import { useCallback, useRef } from 'react';
+import { forceDragCursor } from './drag-cursor';
 
 export function clampWidth(value: number, min: number, max: number): number {
   if (Number.isNaN(value)) return min;
@@ -32,7 +33,8 @@ export interface ColumnResizeOptions {
 
 /**
  * 返回 mousedown handler,绑到拖拽 div。
- * 内部注册 document mousemove/mouseup,设 body cursor=col-resize 防误选文本。
+ * 内部注册 document mousemove/mouseup,拖动期间全局强制 col-resize 光标(forceDragCursor)、body userSelect=none 防误选文本;
+ * 窗口失焦(收不到 mouseup)同样结束。
  */
 export function useColumnResize(opts: ColumnResizeOptions) {
   const optsRef = useRef(opts);
@@ -47,15 +49,17 @@ export function useColumnResize(opts: ColumnResizeOptions) {
     const onMove = (ev: MouseEvent) => {
       setCurrent(computeNewWidth(startX, startW, ev.clientX, min, max));
     };
+    const releaseCursor = forceDragCursor(document, 'col-resize');
     const onUp = () => {
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
+      window.removeEventListener('blur', onUp);
+      releaseCursor();
       document.body.style.userSelect = '';
     };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
-    document.body.style.cursor = 'col-resize';
+    window.addEventListener('blur', onUp);
     document.body.style.userSelect = 'none';
   }, []);
 }

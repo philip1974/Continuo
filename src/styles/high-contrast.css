@@ -10,17 +10,19 @@
  * forced-colors.css 同一套:新组件只要暴露标准状态属性就自动获得。BDD:src/__tests__/high-contrast-theme/ */
 
 /* ── 悬停:1px dashed(VSCode list.hoverOutline / toolbar.hoverOutline = contrastActiveBorder)。:where 零特异性,
- * 被下面的选中 / 焦点规则覆盖。无动作的 role=button(data-disabled,如状态栏分支项)不画(VSCode 状态栏 a:hover:not(.disabled))。 */
+ * 被下面的选中 / 焦点规则覆盖。禁用项不画(VSCode 悬停轮廓只给可用项):原生 :disabled、aria-disabled="true"(design Button
+ * 常驻 aria-disabled 如插件市场「已安装」、Radix 菜单禁用项);无动作的 role=button(data-disabled,如状态栏分支项)也不画
+ *(VSCode 状态栏 a:hover:not(.disabled))。design TabNav 未禁用 tab 带 data-disabled="false",故 data-disabled 只对 role=button 排除。 */
 :root:is(.hc-black, .hc-light)
   :where(
-    button:not(:disabled),
-    [role="button"]:not([aria-disabled="true"], [data-disabled]),
+    button,
+    [role="button"]:not([data-disabled]),
     [role="option"],
     [role="menuitem"],
     [role="treeitem"],
     [role="tab"],
     a[href]
-  ):where(:hover) {
+  ):where(:hover:not(:disabled, [aria-disabled="true"])) {
   outline: 1px dashed var(--md-contrast-active-border);
   outline-offset: -1px;
 }

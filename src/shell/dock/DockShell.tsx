@@ -28,7 +28,7 @@ import { wrapPanelClose, addPanelKeepingActive, isRestoringMaximizedGroup } from
 import { editorGroupPanelAddPosition, trackEditorGroups } from './editor-groups-dock-sync';
 import { openDroppedFiles, trackExplorerEditorDrop } from './explorer-editor-drop';
 import { openOsFilesDrop } from '../os-files-drop-open';
-import { trackGroupMinimumHeight, trackSashReset } from './group-sizes';
+import { trackGroupMinimumHeight, trackSashDragCursor, trackSashReset } from './group-sizes';
 import { trackGroupSplitSizing } from './group-split-sizing';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { handleTerminalPanelRemoved, removeTerminalSessionWithFeedback } from './DockReconciler';
@@ -413,6 +413,8 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
         trackExplorerEditorDrop(event.api, openDroppedFiles, openOsFilesDrop),
         // 双击组之间的分隔条 → 该排等分(VSCode sash 双击;BDD: dock-group-sizes)。
         trackSashReset(event.api),
+        // 拖动分隔条期间全局 col / row-resize 光标(VSCode sash;BDD: dock-group-sizes)。
+        trackSashDragCursor(event.api),
         // 组最小高 70(VSCode 编辑器组;dockview 默认 100,最小窗口纵向三组放不下;BDD: dock-group-sizes)。
         trackGroupMinimumHeight(event.api),
         // 加组 / 删组按 VSCode splitSizing 'auto' 分尺寸(不再全部均分);激活被缩到最小的编辑器组时展开(BDD: dock-group-sizes)。

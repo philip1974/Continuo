@@ -541,6 +541,7 @@
 
 - [`group-sizes.spec.ts`](./dock-group-sizes/group-sizes.spec.ts)
 - [`group-split-sizing.spec.ts`](./dock-group-sizes/group-split-sizing.spec.ts)
+- [`sash-drag-cursor.spec.ts`](./dock-group-sizes/sash-drag-cursor.spec.ts)
 - [`tab-double-click.spec.tsx`](./dock-group-sizes/tab-double-click.spec.tsx)
 
 ## [dock-layout-json-safe-write — 布局写盘前清洗成 JSON-safe](./dock-layout-json-safe-write/README.md)
@@ -1438,6 +1439,7 @@
 ## [high-contrast-theme(高对比度深色 / 高对比度浅色主题 + 系统高对比度自动切换)](./high-contrast-theme/README.md)
 
 - [`hc-host-color-scheme.spec.ts`](./high-contrast-theme/hc-host-color-scheme.spec.ts)
+- [`hc-hover-disabled.spec.ts`](./high-contrast-theme/hc-hover-disabled.spec.ts)
 - [`hc-rules.spec.ts`](./high-contrast-theme/hc-rules.spec.ts)
 - [`hc-terminal.spec.tsx`](./high-contrast-theme/hc-terminal.spec.tsx)
 - [`hc-theme-switch.spec.tsx`](./high-contrast-theme/hc-theme-switch.spec.tsx)

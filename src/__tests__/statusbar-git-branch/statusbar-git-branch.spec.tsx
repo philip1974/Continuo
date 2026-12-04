@@ -188,8 +188,8 @@ describe('无动作:不给可点击反馈(VSCode statusbarpart.css:无命令项 
   /** high-contrast.css 悬停虚线框规则里的元素选择器(去掉 HC 根前缀与 :hover,jsdom 不模拟悬停)。 */
   const hcHoverSelectors = () =>
     rules(styles('high-contrast.css'))
-      .filter((r) => r.sel.includes(':where(:hover)') && /outline:\s*1px dashed/.test(r.body))
-      .map((r) => r.sel.replace(/^:root:is\(\.hc-black, \.hc-light\)\s*/, '').replace(':where(:hover)', '').replace(/\s+/g, ' '));
+      .filter((r) => r.sel.includes(':hover') && /outline:\s*1px dashed/.test(r.body))
+      .map((r) => r.sel.replace(/^:root:is\(\.hc-black, \.hc-light\)\s*/, '').replace(':hover', '').replace(/\s+/g, ' '));
   const matchesAny = (el: Element, sels: string[]) => sels.some((s) => el.matches(s));
 
   it('分支项标记 data-disabled:不命中手形光标与 HC 悬停虚线框;仍是 role=button、仍在 roving 里', async () => {

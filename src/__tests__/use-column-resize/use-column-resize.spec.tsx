@@ -4,11 +4,20 @@ import { renderHook, cleanup } from '@testing-library/react';
 import { useColumnResize } from '../../lib/use-column-resize';
 
 beforeEach(() => {
-  document.body.style.cursor = '';
   document.body.style.userSelect = '';
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  document.head.replaceChildren();
+});
+
+/** 当前文档里强制全局光标的样式(无 → null)。 */
+function forcedCursor(): string | null {
+  const texts = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '');
+  const hit = texts.map((t) => /^\*\s*\{\s*cursor:\s*([\w-]+)\s*!important;?\s*\}$/.exec(t.trim())).find(Boolean);
+  return hit ? hit[1]! : null;
+}
 
 function fireMouse(type: 'mousemove' | 'mouseup', x: number): void {
   document.dispatchEvent(
@@ -41,7 +50,8 @@ describe('useColumnResize — left-to-right', () => {
     const md = makeMouseDown(100);
     result.current(md);
     expect(md.preventDefault).toHaveBeenCalledTimes(1);
-    expect(document.body.style.cursor).toBe('col-resize');
+    // 拖动期间全局强制 col-resize(经过 cursor:pointer 元素也不变;VSCode sash.ts `* { cursor: X !important; }`)
+    expect(forcedCursor()).toBe('col-resize');
     expect(document.body.style.userSelect).toBe('none');
 
     fireMouse('mousemove', 150);
@@ -51,7 +61,7 @@ describe('useColumnResize — left-to-right', () => {
     expect(setCurrent).toHaveBeenLastCalledWith(230); // 280 + (50-100)
 
     fireMouse('mouseup', 50);
-    expect(document.body.style.cursor).toBe('');
+    expect(forcedCursor()).toBeNull();
     expect(document.body.style.userSelect).toBe('');
 
     // 上抬后再移动不应触发
@@ -80,6 +90,23 @@ describe('useColumnResize — left-to-right', () => {
     fireMouse('mousemove', -1000); // 280-1100 = -820 → 200
     expect(setCurrent).toHaveBeenLastCalledWith(200);
     fireMouse('mouseup', 0);
+  });
+
+  it('拖动中窗口失焦(收不到 mouseup)→ 结束拖动:移除全局光标与监听', () => {
+    let width = 280;
+    const setCurrent = vi.fn((n: number) => {
+      width = n;
+    });
+    const { result } = renderHook(() =>
+      useColumnResize({ getCurrent: () => width, setCurrent, min: 200, max: 500 }),
+    );
+    result.current(makeMouseDown(100));
+    expect(forcedCursor()).toBe('col-resize');
+    window.dispatchEvent(new Event('blur'));
+    expect(forcedCursor()).toBeNull();
+    expect(document.body.style.userSelect).toBe('');
+    fireMouse('mousemove', 200);
+    expect(setCurrent).not.toHaveBeenCalled();
   });
 });
 

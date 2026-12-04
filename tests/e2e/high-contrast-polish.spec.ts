@@ -50,7 +50,10 @@ function tempDir(kind: string): string {
 async function launchHc(files: Record<string, string>): Promise<{ app: ElectronApplication; win: Page; ud: string; ws: string }> {
   const ud = tempDir('ud');
   const ws = tempDir('ws');
-  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(ws, name), text);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(ws, name)), { recursive: true });
+    writeFileSync(path.join(ws, name), text);
+  }
   seedExplorerJson(ud, { root: ws });
   const app = await launchContinuo(ud);
   apps.push(app);
@@ -317,6 +320,44 @@ test('HC:Markdown 编辑模式浮层(选区工具条 / 链接气泡 / 斜杠菜�
   await md.locator('.milkdown-code-block .language-button').first().click();
   await border(md.locator('.milkdown-code-block .list-wrapper').first(), 'rgb(15, 74, 133)');
   await shot(md, 'hc-light-md-langpicker');
+});
+
+// 第 244 轮 B3:VSCode 悬停轮廓(list.hoverOutline / toolbar.hoverOutline)只给可用项。此前禁用菜单项(Radix data-disabled /
+// aria-disabled)与 aria-disabled 按钮(插件市场「已安装」常驻)悬停仍画虚线。
+test('HC:禁用菜单项与 aria-disabled 按钮悬停不画虚线;可用菜单项照画', async () => {
+  test.setTimeout(90_000);
+  const { win, ws } = await launchHc({ 'dir/x.ts': 'const x = 1;\n' });
+  const folder = win.locator(`[role=treeitem][title="${path.join(ws, 'dir')}"]`);
+  await expect(folder).toBeVisible({ timeout: 10_000 });
+  await folder.click({ button: 'right' });
+  const paste = win.getByRole('menuitem', { name: /^(粘贴|Paste|붙여넣기)/ });
+  await expect(paste).toHaveAttribute('aria-disabled', 'true');
+  await paste.hover();
+  expect(await css(paste, 'outline-style')).toBe('none');
+  const copy = win.getByRole('menuitem', { name: /^(复制|Copy|복사)/ }).first();
+  await copy.hover();
+  // 可用项悬停即高亮(Radix data-highlighted → 选中规则 solid)
+  expect(await css(copy, 'outline-style')).not.toBe('none');
+  await shot(win.getByRole('menu'), 'hc-menu-disabled-hover');
+  await win.keyboard.press('Escape');
+  await expect(win.getByRole('menu')).toHaveCount(0);
+
+  // aria-disabled 按钮(design Button,同插件市场「已安装」)
+  await win.evaluate(() => {
+    const b = document.createElement('button');
+    b.className = 'wm-button';
+    b.dataset.variant = 'ghost';
+    b.setAttribute('aria-disabled', 'true');
+    b.id = 'hc-probe';
+    b.textContent = 'probe';
+    Object.assign(b.style, { position: 'fixed', left: '300px', top: '300px', zIndex: '9999' });
+    document.body.append(b);
+  });
+  const probe = win.locator('#hc-probe');
+  await probe.hover();
+  expect(await css(probe, 'outline-style')).toBe('none');
+  await probe.evaluate((b) => b.removeAttribute('aria-disabled'));
+  expect(await css(probe, 'outline-style')).toBe('dashed');
 });
 
 test('HC:dock 拖放落点高亮画 2px dashed contrastActiveBorder;HC 深不铺底、HC 浅 #0F4A85 50%', async () => {

@@ -62,6 +62,43 @@ test('拖歪分隔条后双击它 → 两组等宽', async ({ window }) => {
   await expect.poll(async () => { const w = await widths(window); return Math.abs(w.terminal - w.editor); }).toBeLessThanOrEqual(2);
 });
 
+/** 视口某点下元素的计算光标(拖动期间指针下是什么就看什么)。 */
+const cursorAt = (window: Page, x: number, y: number) =>
+  window.evaluate(([px, py]) => {
+    const el = document.elementFromPoint(px!, py!);
+    return el ? getComputedStyle(el).cursor : null;
+  }, [x, y]);
+
+// 第 244 轮 B4:VSCode sash.css mac 竖向 col-resize(同侧栏分隔条);拖动期间全局 `* { cursor: … !important }`(sash.ts),
+// dockview 拖动时视图 pointer-events:none,此前拖过极限后指针变回箭头;悬停高亮 = 侧栏分隔条 hover:bg-accent/40。
+test('组之间分隔条:悬停 col-resize 与侧栏分隔条同色高亮;拖过极限仍是 col-resize,松开后恢复', async ({ window }) => {
+  await ready(window);
+  // 侧栏分隔条悬停色作参照(transition-colors 150ms)
+  const sidebarSash = window.getByRole('separator', { name: /^(拖拽改变宽度|Drag to resize|드래그하여 너비 조절)$/ });
+  await sidebarSash.hover();
+  await window.waitForTimeout(400);
+  const sidebarHover = await sidebarSash.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(sidebarHover).not.toBe('rgba(0, 0, 0, 0)');
+
+  const sash = await sashBetween(window);
+  const box = (await sash.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await window.mouse.move(cx, cy);
+  expect(await sash.evaluate((el) => getComputedStyle(el).cursor)).toBe('col-resize');
+  // dockview 悬停延迟 0.5s + 过渡 0.1s
+  await expect.poll(() => sash.evaluate((el) => getComputedStyle(el).backgroundColor), { timeout: 3000 }).toBe(sidebarHover);
+
+  await window.mouse.down();
+  // 向左拖过左组最小宽度:指针早已离开分隔条,落在视图 / 侧栏上
+  const farX = Math.max(5, box.x - 600);
+  for (let i = 1; i <= 10; i += 1) await window.mouse.move(cx + ((farX - cx) * i) / 10, cy);
+  expect(await sash.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(farX + 20);
+  expect(await cursorAt(window, farX, cy)).toBe('col-resize');
+  await window.mouse.up();
+  expect(await cursorAt(window, farX, cy)).not.toBe('col-resize');
+});
+
 test('双击 dock tab → 展开该组(另一组缩到最小);再双击 → 等分', async ({ window }) => {
   await ready(window);
   const before = await widths(window);

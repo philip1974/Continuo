@@ -38,6 +38,20 @@
   --dv-scrollbar-background-color: var(--md-scrollbar-slider);
   --dv-floating-box-shadow: var(--wm-shadow-popover);
   --dv-floating-border: 1px solid var(--md-outline-variant);
+
+  /* 组之间分隔条悬停 / 拖动高亮(VSCode sash.hoverBorder):与侧栏分隔条 hover:bg-accent/40 同色(dockview 默认 transparent);
+   * 延迟沿用 dockview 0.5s(VSCode 300ms)。 */
+  --dv-active-sash-color: color-mix(in oklab, var(--md-primary) 40%, transparent);
+}
+
+/* 分隔条光标:竖向 col-resize、横向 row-resize(VSCode sash.css 的 mac 光标,同侧栏分隔条 cursor-col-resize;dockview 默认
+ * ew-resize / ns-resize)。已在极限的 dv-minimum / dv-maximum 保留 dockview 的 e/w/n/s-resize(同 VSCode)。拖动期间的全局光标
+ * 见 group-sizes.ts trackSashDragCursor。同选择器、本文件在 dockview.css 之后引入。 */
+.dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash.dv-enabled {
+  cursor: col-resize;
+}
+.dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash.dv-enabled {
+  cursor: row-resize;
 }
 
 .dockview-theme-abyss .dv-tab {
