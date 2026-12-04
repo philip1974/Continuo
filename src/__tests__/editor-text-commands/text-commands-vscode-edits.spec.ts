@@ -357,6 +357,17 @@ describe('切换行注释(⌘/)的缩进与空白行(VSCode LineCommentCommand._
     expect(text(v)).toBe(doc);
   });
 
+  it('判断已注释时 ASCII 字母不分大小写(VSCode _haystackHasNeedleAtOffset):.bat `@rem foo` → `foo`,`@rem⏎@REM` 全选一起去', async () => {
+    const bat = [indentUnit.of('    '), EditorState.languageData.of(() => [{ commentTokens: { line: '@REM' } }])];
+    const v = mount('@rem foo', [cur(0)], bat, '/w/a.bat');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('foo');
+    const doc = '@rem foo\n@REM bar';
+    const w = mount(doc, [range(0, doc.length)], bat, '/w/b.bat');
+    await run('editor.action.commentLine');
+    expect(text(w)).toBe('foo\nbar');
+  });
+
   it('只有块注释的语言(CSS)按行加块注释也只把空格与 tab 当缩进', async () => {
     const v = mount('　a {}', [cur(0)], css(), '/w/a.css');
     await run('editor.action.commentLine');

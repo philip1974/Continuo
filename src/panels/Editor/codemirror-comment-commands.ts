@@ -73,12 +73,30 @@ function firstNonWhitespaceIndex(text: string): number {
   return -1;
 }
 
+/**
+ * haystack 在 offset 处是否以 needle 开头,ASCII 字母不分大小写(.bat 的 `@rem` 也算 `@REM` 注释)。
+ * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/blockCommentCommand.ts(_haystackHasNeedleAtOffset),
+ * MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+function haystackHasNeedleAtOffset(haystack: string, needle: string, offset: number): boolean {
+  if (offset < 0 || offset + needle.length > haystack.length) return false;
+  for (let i = 0; i < needle.length; i++) {
+    const a = haystack.charCodeAt(offset + i);
+    const b = needle.charCodeAt(i);
+    if (a === b) continue;
+    if (a >= 65 && a <= 90 && a + 32 === b) continue; // A–Z 对应的小写
+    if (b >= 65 && b <= 90 && b + 32 === a) continue;
+    return false;
+  }
+  return true;
+}
+
 /** 前进一个字符后的可见列:tab 跳到下一个 indentSize 的倍数(VSCode LineCommentCommand.nextVisibleColumn)。 */
 const nextVisibleColumn = (col: number, indentSize: number, isTab: boolean): number =>
   isTab ? col + (indentSize - (col % indentSize)) : col + 1;
 
 /**
- * 一个选区的第 first – last 行切换行注释(token)的改动:非空白行都已在缩进后以 token 开头 → 去掉 token 及其后一个空格;否则加
+ * 一个选区的第 first – last 行切换行注释(token)的改动:非空白行都已在缩进后以 token 开头(ASCII 字母不分大小写)→ 去掉 token 及其后一个空格;否则加
  * `token `,插入点取各行缩进的最小可见列、向下取整到 indentSize 的倍数,再换算回每行的字符偏移。只有空格 / tab 的行跳过,
  * 选区内全是这样的行时都加注释(onlyWhitespaceLines)。
  * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/lineCommentCommand.ts(_analyzeLines、
@@ -98,7 +116,7 @@ function lineCommentChanges(doc: Text, first: number, last: number, token: strin
     }
     onlyWhitespaceLines = false;
     lines.push({ from, text, offset: start, ignore: false });
-    if (!text.startsWith(token, start)) remove = false;
+    if (!haystackHasNeedleAtOffset(text, token, start)) remove = false;
   }
   if (onlyWhitespaceLines) {
     remove = false;
