@@ -116,7 +116,8 @@ const DARK_THEME: ITheme = {
   background: '#11131b',
   foreground: '#e6edf3',
   cursor: '#f8fafc',
-  selectionBackground: 'rgba(82, 139, 255, 0.32)',
+  // 选区 = theme.css 的 --md-editor-selection(VSCode terminal.selectionBackground 默认 = editor.selectionBackground;tokens.spec 守护一致)
+  selectionBackground: 'rgba(37, 99, 235, 0.35)',
   // 滚动条滑块 = theme.css 的 --md-scrollbar-slider*(VSCode xtermTerminal 传 scrollbarSlider.*;四套主题同,tokens.spec 守护一致)
   scrollbarSliderBackground: 'rgba(121, 121, 121, 0.4)',
   scrollbarSliderHoverBackground: 'rgba(100, 100, 100, 0.7)',
@@ -178,7 +179,7 @@ const LIGHT_THEME: ITheme = {
   background: '#fffbff',
   foreground: '#1f2328',
   cursor: '#0969da',
-  selectionBackground: 'rgba(82, 139, 255, 0.24)',
+  selectionBackground: 'rgba(103, 80, 164, 0.16)',
   scrollbarSliderBackground: 'rgba(100, 100, 100, 0.4)',
   scrollbarSliderHoverBackground: 'rgba(100, 100, 100, 0.7)',
   scrollbarSliderActiveBackground: 'rgba(0, 0, 0, 0.6)',
@@ -266,7 +267,7 @@ function transparentColor(color: string, factor: number): string {
     : rgba
       ? [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), Number(rgba[4])]
       : [0, 0, 0, 0];
-  return `rgba(${r}, ${g}, ${b}, ${+(a * factor).toFixed(2)})`;
+  return `rgba(${r}, ${g}, ${b}, ${+(a * factor).toFixed(3)})`;
 }
 
 /**

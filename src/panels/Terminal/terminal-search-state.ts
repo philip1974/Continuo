@@ -31,6 +31,20 @@ import {
 } from '@continuo-terminal/react-terminal';
 import type { ISearchOptions } from '@xterm/addon-search';
 import { readThemeTokens } from '@/theme/read-theme-tokens';
+import {
+  FIND_MATCH_BACKGROUND_ALPHA,
+  FIND_MATCH_HIGHLIGHT_BACKGROUND_ALPHA,
+  FIND_MATCH_HIGHLIGHT_BORDER_ALPHA,
+  FIND_MATCH_HIGHLIGHT_TOKEN,
+  FIND_MATCH_TOKEN,
+} from '@/theme/find-match-colors';
+import {
+  colorFromFunction,
+  colorFromHex,
+  colorFromName,
+  toHex6,
+  type CssColor,
+} from '@/panels/Editor/css-color';
 
 type SearchDecorations = NonNullable<ISearchOptions['decorations']>;
 
@@ -40,27 +54,68 @@ type SearchDecorations = NonNullable<ISearchOptions['decorations']>;
  */
 export const TERMINAL_SEARCH_HIGHLIGHT_LIMIT = 1000;
 
-// 搜索装饰色 ← 主题 token(light / dark 各有值)。xterm 只收 #RRGGBB 字面色,故运行时读计算值。
-const DECORATION_TOKENS: Readonly<Record<keyof SearchDecorations & string, string>> = {
-  matchBackground: '--md-primary-container',
-  matchBorder: '--md-primary',
-  matchOverviewRuler: '--md-primary',
-  activeMatchBackground: '--md-primary',
-  activeMatchBorder: '--md-on-primary-container',
-  activeMatchColorOverviewRuler: '--md-on-primary-container',
-};
+// 搜索装饰色 ← 主题 token,与编辑器查找同源(find-match-colors:VSCode terminal.findMatch* 默认引用 editor.findMatch*)。
+// xterm 装饰底色只收不透明 #RRGGBB(同 VSCode xtermTerminal._updateFindColors 把半透明色 blend 到终端底色),故运行时读 token
+// 计算值、按透明度混合到终端底色(--md-surface,= 终端 ITheme.background,tokens.spec 守护),一律规范化为 #rrggbb。
+// token 计算值可能是任意 CSS 颜色写法:生产构建把 #000000 / #ffffff 压成 #000 / #fff,也可能是 rgb() 等。
+const BASE_TOKENS = {
+  surface: '--md-surface',
+  highlight: FIND_MATCH_HIGHLIGHT_TOKEN,
+  current: FIND_MATCH_TOKEN,
+} as const;
+// 高对比度(VSCode terminal.findMatchBackground / findMatchHighlightBackground hcDark 为 null):不铺底,当前 / 其它匹配边框都是
+// contrastActiveBorder(同 high-contrast.css 的编辑器查找;当前匹配另由 xterm 选区标出,同 VSCode)。
+const HC_TOKENS = { border: '--md-contrast-active-border' } as const;
 
-/** token 读不到或不是 #RRGGBB 时的兜底(暗色色板取值)。 */
-export const FALLBACK_TERMINAL_SEARCH_DECORATIONS: SearchDecorations = {
-  matchBackground: '#2563eb',
-  matchBorder: '#b4c5ff',
-  matchOverviewRuler: '#b4c5ff',
-  activeMatchBackground: '#b4c5ff',
-  activeMatchBorder: '#eeefff',
-  activeMatchColorOverviewRuler: '#eeefff',
-};
+/** token 的计算值(任意 CSS 颜色写法)→ 颜色;解析不出 → null。 */
+function parseTokenColor(value: string): CssColor | null {
+  const text = value.trim();
+  if (text.startsWith('#')) return colorFromHex(text);
+  const fn = /^([a-z]+)(\(.*\))$/is.exec(text);
+  return fn ? colorFromFunction(fn[1]!.toLowerCase(), fn[2]!) : colorFromName(text);
+}
 
-const HEX_RRGGBB = /^#[0-9a-f]{6}$/i;
+/** `color` 以 `alpha`(再乘其自身透明度)叠在不透明底色 `base` 上的结果(VSCode Color.blend)。 */
+function blendOver(color: CssColor, alpha: number, base: CssColor): CssColor {
+  const a = color.alpha * alpha;
+  const mixChannel = (k: 'red' | 'green' | 'blue'): number => color[k] * a + base[k] * (1 - a);
+  return { red: mixChannel('red'), green: mixChannel('green'), blue: mixChannel('blue'), alpha: 1 };
+}
+
+function decorationsFrom(surface: CssColor, highlight: CssColor, current: CssColor): SearchDecorations {
+  return {
+    matchBackground: toHex6(blendOver(highlight, FIND_MATCH_HIGHLIGHT_BACKGROUND_ALPHA, surface)),
+    matchBorder: toHex6(blendOver(highlight, FIND_MATCH_HIGHLIGHT_BORDER_ALPHA, surface)),
+    matchOverviewRuler: toHex6(highlight),
+    activeMatchBackground: toHex6(blendOver(current, FIND_MATCH_BACKGROUND_ALPHA, surface)),
+    activeMatchBorder: toHex6(blendOver(current, 1, surface)),
+    activeMatchColorOverviewRuler: toHex6(current),
+  };
+}
+
+/** token 读不到或解析不出时的兜底:暗色色板(design-tokens.css `.dark` 的 surface / warning / primary)按同一规则算出。 */
+export const FALLBACK_TERMINAL_SEARCH_DECORATIONS: SearchDecorations = decorationsFrom(
+  colorFromHex('#11131b')!,
+  colorFromHex('#efc15e')!,
+  colorFromHex('#b4c5ff')!,
+);
+
+function readDecorations(highContrast: boolean): SearchDecorations | null {
+  if (highContrast) {
+    const hc = readThemeTokens(HC_TOKENS);
+    const border = hc === null ? null : parseTokenColor(hc.border);
+    if (border === null) return null;
+    const hex = toHex6(border);
+    return { matchBorder: hex, matchOverviewRuler: hex, activeMatchBorder: hex, activeMatchColorOverviewRuler: hex };
+  }
+  const tokens = readThemeTokens(BASE_TOKENS);
+  if (tokens === null) return null;
+  const surface = parseTokenColor(tokens.surface);
+  const highlight = parseTokenColor(tokens.highlight);
+  const current = parseTokenColor(tokens.current);
+  return surface && highlight && current ? decorationsFrom(surface, highlight, current) : null;
+}
+
 // 缓存按取色时的主题(<html> 的 dark / hc-black / hc-light class)做键:主题切换时即使没有任何终端挂载(无人调
 // invalidate),下一次取色也会因键不符而重读 token,不沿用旧主题色板(暗色 → 高对比度深同为 dark,只看 dark 会沿用)。
 let cachedDecorations: { readonly theme: string; readonly values: SearchDecorations } | null = null;
@@ -78,10 +133,8 @@ function currentThemeKey(): string {
 export function getTerminalSearchDecorations(): SearchDecorations {
   const theme = currentThemeKey();
   if (cachedDecorations && cachedDecorations.theme === theme) return cachedDecorations.values;
-  const values = readThemeTokens(DECORATION_TOKENS);
-  if (values === null || !Object.values(values).every((v) => HEX_RRGGBB.test(v))) {
-    return FALLBACK_TERMINAL_SEARCH_DECORATIONS;
-  }
+  const values = readDecorations(theme.includes('hc-'));
+  if (values === null) return FALLBACK_TERMINAL_SEARCH_DECORATIONS;
   cachedDecorations = { theme, values };
   return values;
 }

@@ -47,12 +47,14 @@
 
 ### 样式契约(`style-contracts.spec.ts`,按 CSS 源码钉)
 
-- **全局滚动条默认在 `@layer base`**:`theme.css` 的 `* { scrollbar-width: thin; scrollbar-color: outline-variant transparent }`
+- **全局滚动条默认在 `@layer base`**:`theme.css` 的 `* { scrollbar-width: thin; scrollbar-color: var(--md-scrollbar-slider) transparent }`
+  (第 239 轮:滑块色原为 outline-variant,改为与终端滑块同一 token —— VSCode 全局一律 `scrollbarSlider.background`;ScrollArea 不再
+  另设 `--md-outline`,沿用全局)
   写在 base 层,不留未分层副本 —— 未分层规则压过所有 @layer(与特异性无关),调用方 utility(编辑器 tab 栏
   `[scrollbar-width:none]`)与 design 组件(ScrollArea)才能覆盖。实际计算值由 e2e `editor-tabs-scrollbar-hidden` 断言。
 - **滚动条只用标准属性(第 189 轮)**:Chromium 121+ 元素设了 `scrollbar-width` / `scrollbar-color`(非 auto)即忽略整组
   `::-webkit-scrollbar*`,全局对所有元素都设了,原 10px / 圆角 / 悬停加深与 ScrollArea 6px 规则从未生效 → 删除;`src` 下 CSS
-  不再写 `::-webkit-scrollbar*`。ScrollArea 想要的深一级滑块色改用 `scrollbar-color: var(--md-outline) transparent`。
+  不再写 `::-webkit-scrollbar*`。
   **刻意差异**:保留标准属性(macOS 覆盖式滚动条照常按系统「滚动时显示」淡入淡出,接近 VSCode 自绘滚动条悬停 / 滚动时才显示;
   改用 webkit 伪元素会变成常显的经典滚动条),代价是没有 VSCode `scrollbarSlider.hoverBackground` 的悬停加深。
 - **design CSS 在 Tailwind `components` 层**:`tailwind.css` 以 `@import "../design/index.css" layer(components)` 引入,

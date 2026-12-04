@@ -240,7 +240,11 @@ function useRevealActiveTab(
   }, [host, tabsKey, hostWindow]);
 }
 
-const TAB_BAR_DROP_CLASS_NAME = 'bg-accent/20 ring-1 ring-inset ring-accent/60';
+/**
+ * tab 栏落点底色 = dock / 终端落点同一 token(--md-drop-background,VSCode editorGroup.dropBackground;HC 深不铺底、HC 浅 50%);
+ * HC 下另由 high-contrast.css 按 data-tab-bar-drop 画 2px dashed contrastActiveBorder 内嵌轮廓(同 dock 落点)。
+ */
+const TAB_BAR_DROP_CLASS_NAME = 'bg-drop';
 
 /** 竖向滚轮在 tab 栏上横向滚动(VSCode 同款;触控板横向手势照常)。 */
 function scrollTabsOnWheel(e: WheelEvent<HTMLDivElement>): void {
@@ -605,8 +609,9 @@ export const EditorHeader = memo(function EditorHeader({
   return (
     <div
       ref={headerRef}
-      // 从资源管理器 / Finder 拖文件到 tab 栏 → 按落点放进本组(高亮同资源管理器的放置行,落点画竖线)
+      // 从资源管理器 / Finder 拖文件到 tab 栏 → 按落点放进本组(高亮同 dock 落点,落点画竖线)
       className={`relative flex h-9 shrink-0 items-stretch ${tabBarDrop.isOver ? TAB_BAR_DROP_CLASS_NAME : 'bg-canvas'}`}
+      data-tab-bar-drop={tabBarDrop.isOver ? '' : undefined}
       {...tabBarDrop.props}
     >
       {tabBarDrop.indicatorLeft !== null && (

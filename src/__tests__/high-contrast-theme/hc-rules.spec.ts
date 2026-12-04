@@ -166,8 +166,8 @@ describe('HC:dock 放置高亮(VSCode editorDropTarget:2px dashed activeContrast
     read('theme.css')
       .match(new RegExp(`(?:^|\\n)${selector.replace('.', '\\.')}\\s*\\{([\\s\\S]*?)\\n\\}`))?.[1]
       ?.match(/--md-drop-background:\s*([^;]+);/)?.[1];
-  it('放置区(.dv-drop-target-selection / 容器式 .dv-drop-target-anchor)画 2px dashed contrastActiveBorder 内嵌轮廓', () => {
-    for (const sel of ['.dv-drop-target-selection', '.dv-drop-target-anchor']) {
+  it('放置区(.dv-drop-target-selection / 容器式 .dv-drop-target-anchor / 编辑器 tab 栏落点)画 2px dashed contrastActiveBorder 内嵌轮廓', () => {
+    for (const sel of ['.dv-drop-target-selection', '.dv-drop-target-anchor', '[data-tab-bar-drop]']) {
       const body = bodyOf(sel);
       expect(body, sel).toMatch(/outline: 2px dashed var\(--md-contrast-active-border\)/);
       expect(body, sel).toMatch(/outline-offset: -2px/);

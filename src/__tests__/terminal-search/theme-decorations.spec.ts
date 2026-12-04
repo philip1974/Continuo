@@ -103,15 +103,20 @@ import {
 } from '../../panels/Terminal/terminal-search-state';
 import { readThemeTokens } from '../../theme/read-theme-tokens';
 
+// 终端底色(--md-surface)、其它匹配(--md-warning)、当前匹配(--md-primary)。装饰色 = token 按编辑器查找的透明度
+// (find-match-colors:其它匹配底 30% / 描边 60%,当前匹配底 28% / 描边不透明)混合到终端底色后的 #rrggbb。
+// DARK:底 #000000、警告 #c8c8c8(200)→ 底 60 = #3c3c3c、描边 120 = #787878;主色 #640000 → 底 28 = #1c0000。
 const DARK = {
-  '--md-primary-container': '#2563eb',
-  '--md-primary': '#b4c5ff',
-  '--md-on-primary-container': '#eeefff',
+  '--md-surface': '#000000',
+  '--md-warning': '#c8c8c8',
+  '--md-primary': '#640000',
 };
+// LIGHT 用生产构建会压出的 3 位 hex 与 rgb() 空格语法:底 #ccc(204)、警告 #000 → 底 204 × 0.7 = 143 = #8f8f8f、
+// 描边 204 × 0.4 = 82 = #525252;主色 rgb(0 0 255) → 底 (147, 147, 218) = #9393da。
 const LIGHT = {
-  '--md-primary-container': '#eaddff',
-  '--md-primary': '#6750a4',
-  '--md-on-primary-container': '#21005d',
+  '--md-surface': '#ccc',
+  '--md-warning': '#000',
+  '--md-primary': 'rgb(0 0 255)',
 };
 
 function setTokens(tokens: Record<string, string>): void {
@@ -179,33 +184,48 @@ describe('readThemeTokens', () => {
 });
 
 describe('S13 终端搜索装饰色取自主题 token', () => {
-  it('token 就绪 → 装饰色即当前主题 token 值', () => {
+  it('token 就绪 → 与编辑器查找同色(同 token、同透明度)混合到终端底色,规范化为 #rrggbb(接受 3 位 hex / rgb())', () => {
     setTokens(LIGHT);
     expect(getTerminalSearchDecorations()).toEqual({
-      matchBackground: '#eaddff',
-      matchBorder: '#6750a4',
-      matchOverviewRuler: '#6750a4',
-      activeMatchBackground: '#6750a4',
-      activeMatchBorder: '#21005d',
-      activeMatchColorOverviewRuler: '#21005d',
+      matchBackground: '#8f8f8f',
+      matchBorder: '#525252',
+      matchOverviewRuler: '#000000',
+      activeMatchBackground: '#9393da',
+      activeMatchBorder: '#0000ff',
+      activeMatchColorOverviewRuler: '#0000ff',
+    });
+    invalidateTerminalSearchDecorations();
+    setTokens(DARK);
+    expect(getTerminalSearchDecorations()).toEqual({
+      matchBackground: '#3c3c3c',
+      matchBorder: '#787878',
+      matchOverviewRuler: '#c8c8c8',
+      activeMatchBackground: '#1c0000',
+      activeMatchBorder: '#640000',
+      activeMatchColorOverviewRuler: '#640000',
     });
   });
 
-  it('token 读不到或不是 #RRGGBB(xterm 只认该格式)→ 兜底色,且不缓存兜底', () => {
+  it('兜底色 = 暗色色板按同一规则算出的值(终端底 / 警告 / 主色取 design-tokens.css .dark)', () => {
+    setTokens({ '--md-surface': '#11131b', '--md-warning': '#efc15e', '--md-primary': '#b4c5ff' });
+    expect(getTerminalSearchDecorations()).toEqual(FALLBACK_TERMINAL_SEARCH_DECORATIONS);
+  });
+
+  it('token 读不到或解析不出颜色 → 兜底色,且不缓存兜底', () => {
     expect(getTerminalSearchDecorations()).toBe(FALLBACK_TERMINAL_SEARCH_DECORATIONS);
-    setTokens({ ...DARK, '--md-primary': 'rgba(1, 2, 3, 0.5)' });
+    setTokens({ ...DARK, '--md-primary': 'not-a-color' });
     expect(getTerminalSearchDecorations()).toBe(FALLBACK_TERMINAL_SEARCH_DECORATIONS);
     setTokens(DARK);
-    expect(getTerminalSearchDecorations().matchBackground).toBe('#2563eb');
+    expect(getTerminalSearchDecorations().matchBackground).toBe('#3c3c3c');
   });
 
   it('取色结果缓存,作废后重新读 token', () => {
     setTokens(DARK);
-    expect(getTerminalSearchDecorations().matchBackground).toBe('#2563eb');
+    expect(getTerminalSearchDecorations().matchBackground).toBe('#3c3c3c');
     setTokens(LIGHT);
-    expect(getTerminalSearchDecorations().matchBackground).toBe('#2563eb');
+    expect(getTerminalSearchDecorations().matchBackground).toBe('#3c3c3c');
     invalidateTerminalSearchDecorations();
-    expect(getTerminalSearchDecorations().matchBackground).toBe('#eaddff');
+    expect(getTerminalSearchDecorations().matchBackground).toBe('#8f8f8f');
   });
 
   it('主题切换 → 清掉旧高亮,下一次搜索按新主题 token 取色;首次挂载不清', () => {
@@ -219,7 +239,7 @@ describe('S13 终端搜索装饰色取自主题 token', () => {
     expect(addon.findNext).toHaveBeenLastCalledWith(
       'x',
       expect.objectContaining({
-        decorations: expect.objectContaining({ matchBackground: '#2563eb' }),
+        decorations: expect.objectContaining({ matchBackground: '#3c3c3c' }),
       }),
     );
     expect(addon.clearDecorations).not.toHaveBeenCalled();
@@ -235,8 +255,8 @@ describe('S13 终端搜索装饰色取自主题 token', () => {
       'x',
       expect.objectContaining({
         decorations: expect.objectContaining({
-          matchBackground: '#eaddff',
-          activeMatchBorder: '#21005d',
+          matchBackground: '#8f8f8f',
+          activeMatchBorder: '#0000ff',
         }),
       }),
     );
@@ -249,11 +269,11 @@ describe('S13 主题切换时无终端挂载 / 搜索条开着', () => {
   it('缓存按 <html>.dark 做键:未调 invalidate、主题已切 → 下一次取色按新主题', () => {
     document.documentElement.classList.add('dark');
     setTokens(DARK);
-    expect(getTerminalSearchDecorations().matchBackground).toBe('#2563eb');
+    expect(getTerminalSearchDecorations().matchBackground).toBe('#3c3c3c');
     // 关掉所有终端后切主题:无人调 invalidateTerminalSearchDecorations
     document.documentElement.classList.remove('dark');
     setTokens(LIGHT);
-    expect(getTerminalSearchDecorations().matchBackground).toBe('#eaddff');
+    expect(getTerminalSearchDecorations().matchBackground).toBe('#8f8f8f');
   });
 
   it('搜索条开着且有词 → 主题切换后下一帧按当前词重搜(新色重画,计数同步)', async () => {
@@ -285,8 +305,32 @@ describe('S13 主题切换时无终端挂载 / 搜索条开着', () => {
     expect(addon.findPrevious).toHaveBeenLastCalledWith(
       'x',
       expect.objectContaining({
-        decorations: expect.objectContaining({ matchBackground: '#eaddff' }),
+        decorations: expect.objectContaining({ matchBackground: '#8f8f8f' }),
       }),
     );
+  });
+});
+
+describe('S13 高对比度:照 VSCode 不铺底,边框 = contrastActiveBorder', () => {
+  afterEach(() => document.documentElement.classList.remove('dark', 'hc-black', 'hc-light'));
+
+  // VSCode terminal.findMatchBackground / findMatchHighlightBackground hcDark = null,findMatchBorder / findMatchHighlightBorder
+  // = #f38518(contrastActiveBorder)。生产构建把 HC 底色 #000000 / #ffffff 压成 3 位,解析须照常成功(此前整组退回暗色兜底)。
+  it.each([
+    ['hc-black', ['dark', 'hc-black'], '#000', '#f38518'],
+    ['hc-light', ['hc-light'], '#fff', '#006bbd'],
+  ])('%s:无匹配底色,当前 / 其它匹配边框与概览标尺都是 contrastActiveBorder', (_name, classes, surface, border) => {
+    document.documentElement.classList.add(...classes);
+    setTokens({ ...DARK, '--md-surface': surface, '--md-contrast-active-border': border });
+    const deco = getTerminalSearchDecorations();
+    expect(deco).not.toBe(FALLBACK_TERMINAL_SEARCH_DECORATIONS);
+    expect(deco).not.toHaveProperty('matchBackground');
+    expect(deco).not.toHaveProperty('activeMatchBackground');
+    expect(deco).toEqual({
+      matchBorder: border,
+      matchOverviewRuler: border,
+      activeMatchBorder: border,
+      activeMatchColorOverviewRuler: border,
+    });
   });
 });

@@ -33,7 +33,8 @@
 - 首帧(`initial-theme.ts`)按同一规则同步定 class(含 system + 系统高对比度的媒体查询)
 - 「在浅色和深色主题之间切换」:亮 ↔ 暗,HC 深 ↔ HC 浅
 - 编辑器 / 终端随之切换:`codeEditorTheme(hcDark)` 按暗色变体;终端换 `HC_DARK_THEME` / `HC_LIGHT_THEME`(底色 = 画布色)与
-  `minimumContrastRatio 7`;新终端 COLORFGBG 按明暗;终端搜索装饰色缓存按四值主题作键
+  `minimumContrastRatio 7`;新终端 COLORFGBG 按明暗;终端搜索装饰色缓存按四值主题作键,HC 下不铺底、边框 contrastActiveBorder
+  (VSCode `terminal.findMatch*` hcDark;见 `terminal-search` S13)
 
 ### 2. 跟随系统 + 系统高对比度(`hc-theme-switch.spec.tsx` / `hc-host-color-scheme.spec.ts`)
 
@@ -79,7 +80,7 @@
 - dock:tab 间 `--md-contrast-border` 分隔;活动组的活动 tab 1px solid、非活动组的活动 tab 1px dotted(只限 `.dv-tab` 内的 dock tab,
   不命中编辑器面板里的文件 tab);tab 键盘焦点
   2px `--md-focus-ring`(dockview `::after` 加粗,内层 role=tab 的选中轮廓让位,不叠双层框);拖放落点高亮(`.dv-drop-target-selection` /
-  `.dv-drop-target-anchor`)2px dashed `--md-contrast-active-border` 内嵌轮廓(VSCode `editorDropTarget.ts` `updateStyles`),填充
+  `.dv-drop-target-anchor`,以及编辑器组内 tab 栏落点 `[data-tab-bar-drop]`)2px dashed `--md-contrast-active-border` 内嵌轮廓(VSCode `editorDropTarget.ts` `updateStyles`),填充
   `--md-drop-background` = `editorGroup.dropBackground`:HC 深不铺底(hcDark null)、HC 浅 `#0F4A85` 50%(亮 / 暗仍主色 18%)
 - 浮在别的底色上的小块标签(组件标 `data-hc-border`:市场卡片底部标签、图片查看器右下尺寸 / 缩放信息):HC 下各承载面底色相同,
   画 `1px solid --md-contrast-border`(VSCode HC 下块状元素 contrastBorder 描边);亮 / 暗不变

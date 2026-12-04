@@ -49,16 +49,20 @@ describe('拖到 tab 栏', () => {
     const over = fireEvent.dragOver(bar, { dataTransfer: dt });
     expect(over).toBe(false); // 已 preventDefault
     expect(dt.dropEffect).toBe('copy');
-    expect(bar.className).toContain('bg-accent/20');
+    // 落点底色 = dock 落点同一 token(--md-drop-background,bg-drop);HC 轮廓由 high-contrast.css 按 data-tab-bar-drop 画
+    expect(bar.className).toContain('bg-drop');
+    expect(bar.className).not.toMatch(/\b(bg|ring)-accent/);
+    expect(bar.hasAttribute('data-tab-bar-drop')).toBe(true);
     fireEvent.dragLeave(bar, { dataTransfer: dt, relatedTarget: document.body });
-    expect(bar.className).not.toContain('bg-accent/20');
+    expect(bar.className).not.toContain('bg-drop');
+    expect(bar.hasAttribute('data-tab-bar-drop')).toBe(false);
 
     fireEvent.dragOver(bar, { dataTransfer: dt });
     await act(async () => {
       fireEvent.drop(bar, { dataTransfer: dt });
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(bar.className).not.toContain('bg-accent/20');
+    expect(bar.className).not.toContain('bg-drop');
     const s = useEditorStore.getState();
     expect(s.tabs.map((t) => t.filePath)).toEqual(['/w/readme.md', '/w/a.ts']);
     expect(s.previewTabs.size).toBe(0);
@@ -70,7 +74,7 @@ describe('拖到 tab 栏', () => {
     const bar = tabBar();
     const dt = dataTransfer([], ['text/plain']);
     expect(fireEvent.dragOver(bar, { dataTransfer: dt })).toBe(true);
-    expect(bar.className).not.toContain('bg-accent/20');
+    expect(bar.className).not.toContain('bg-drop');
   });
 });
 

@@ -295,11 +295,7 @@ describe('1. 编辑器 / 终端随之切换', () => {
   });
 
   it('终端搜索装饰色缓存按四值主题作键:暗色 → 高对比度深(同为 dark)也重读 token', () => {
-    const names = [
-      '--md-primary-container',
-      '--md-primary',
-      '--md-on-primary-container',
-    ];
+    const names = ['--md-surface', '--md-warning', '--md-primary', '--md-contrast-active-border'];
     const paint = (hex: string): void => {
       for (const n of names) html.style.setProperty(n, hex);
     };

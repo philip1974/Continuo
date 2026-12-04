@@ -449,10 +449,12 @@ describe('useTerminal 接线', () => {
     expect(term.unicode.activeVersion).toBe('11');
   });
 
-  // BDD: terminal-vscode-parity / 12 失焦选区色 = VSCode terminal.inactiveSelectionBackground(选区色 × 0.5,hcDark × 0.7)
+  // BDD: terminal-vscode-parity / 12 失焦选区色 = VSCode terminal.inactiveSelectionBackground(选区色 × 0.5,hcDark × 0.7)。
+  // 亮 / 暗的选区色 = 编辑器选区(VSCode terminal.selectionBackground 默认 = editor.selectionBackground),失焦色与编辑器
+  // --md-editor-selection-inactive 同值(design-system/tokens.spec 守护与 theme.css 一致)
   it('失焦选区色由选区色派生', () => {
-    expect(terminalThemeFor('dark').selectionInactiveBackground).toBe('rgba(82, 139, 255, 0.16)');
-    expect(terminalThemeFor('light').selectionInactiveBackground).toBe('rgba(82, 139, 255, 0.12)');
+    expect(terminalThemeFor('dark').selectionInactiveBackground).toBe('rgba(37, 99, 235, 0.175)');
+    expect(terminalThemeFor('light').selectionInactiveBackground).toBe('rgba(103, 80, 164, 0.08)');
     expect(terminalThemeFor('hcDark').selectionInactiveBackground).toBe('rgba(255, 255, 255, 0.7)');
     expect(terminalThemeFor('hcLight').selectionInactiveBackground).toBe('rgba(15, 74, 133, 0.5)');
   });

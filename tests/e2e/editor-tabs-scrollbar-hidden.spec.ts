@@ -12,4 +12,16 @@ test('编辑器 tablist 计算值 scrollbar-width 为 none;普通元素仍为全
   await expect(tablist).toBeVisible({ timeout: 10_000 });
   expect(await tablist.evaluate((el) => getComputedStyle(el).scrollbarWidth)).toBe('none');
   expect(await window.evaluate(() => getComputedStyle(document.body).scrollbarWidth)).toBe('thin');
+  // 滑块色 = --md-scrollbar-slider(与终端滑块同一 token,VSCode 全局一律 scrollbarSlider.background;第 239 轮,原 outline-variant)
+  const colors = await window.evaluate(() => {
+    // token 计算值可能被构建压缩成别的写法,经探针元素的 color 解析成计算后的颜色再比
+    const probe = document.createElement('div');
+    probe.style.color = 'var(--md-scrollbar-slider)';
+    document.body.appendChild(probe);
+    const slider = getComputedStyle(probe).color;
+    probe.remove();
+    return { body: getComputedStyle(document.body).scrollbarColor, slider };
+  });
+  expect(colors.slider).toMatch(/^rgba\(/);
+  expect(colors.body).toBe(`${colors.slider} rgba(0, 0, 0, 0)`);
 });

@@ -19,13 +19,12 @@ import { replaceBasicSetupOccurrenceKeys } from './codemirror-occurrence-command
 import { replaceBasicSetupWordKeys } from './codemirror-word-operations';
 import { foldedLineClasses } from './codemirror-fold-controls';
 import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window-background';
+import { FIND_MATCH_CSS } from '../../theme/find-match-colors';
 
 /** 选区底:theme.css 的 --md-editor-selection(两主题各取值,保证注释 / 关键字等语法色叠选区后的对比度,见该 token 注释)。 */
 const SELECTION = 'var(--md-editor-selection)';
 /** 编辑器未获焦时的选区底(VSCode editor.inactiveSelectionBackground = selectionBackground 降透明度,见 theme.css 该槽位)。 */
 const SELECTION_INACTIVE = 'var(--md-editor-selection-inactive)';
-/** 查找的当前匹配:主色 28%(与 Markdown 编辑器的当前匹配同色,见 milkdown-font-override.css)。 */
-const SEARCH_CURRENT = 'color-mix(in srgb, var(--md-primary) 28%, transparent)';
 /** 当前行底色(VSCode editor.lineHighlightBackground)。 */
 const ACTIVE_LINE = 'var(--md-state-hover)';
 /** 在选区中查找的范围底色(VSCode editor.findRangeHighlightBackground)。 */
@@ -98,11 +97,9 @@ function chromeTheme(dark: boolean): Extension {
         border: 'none',
         color: 'var(--md-on-surface-variant)',
       },
-      '.cm-searchMatch': {
-        backgroundColor: 'color-mix(in srgb, var(--md-warning) 30%, transparent)',
-        outline: '1px solid color-mix(in srgb, var(--md-warning) 60%, transparent)',
-      },
-      '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: SEARCH_CURRENT },
+      // 查找匹配(find-match-colors,与 Markdown 编辑模式 / 终端查找同源):其它匹配警告色底 + 描边,当前匹配主色底 + 主色描边
+      '.cm-searchMatch': { backgroundColor: FIND_MATCH_CSS.highlightBackground, outline: FIND_MATCH_CSS.highlightOutline },
+      '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: FIND_MATCH_CSS.background, outline: FIND_MATCH_CSS.outline },
       // 在选区中查找的范围(codemirror-find 按整行加 .cm-findScope;VSCode editor.findRangeHighlightBackground:灰色半透明底)。
       // 覆盖层:画在冲突块 / 差异行 / 执行行底色之上(见上方当前行注释)
       '.cm-findScope': { backgroundImage: layer(FIND_SCOPE) },

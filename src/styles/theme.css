@@ -76,8 +76,8 @@
    * 7.60 / 6.24 / 6.67。 */
   --md-list-highlight: #4f378b;
 
-  /* 终端滚动条滑块(VSCode scrollbarSlider.background / hoverBackground / activeBackground 默认值;xterm 自绘滚动条,
-   * useTerminal 的 xterm 主题用同值字面量,design-system/tokens.spec 守护一致) */
+  /* 滚动条滑块(VSCode scrollbarSlider.background / hoverBackground / activeBackground 默认值):全局 scrollbar-color 取 background;
+   * 终端 xterm 自绘滚动条三槽都用,useTerminal 的 xterm 主题用同值字面量,design-system/tokens.spec 守护一致 */
   --md-scrollbar-slider: rgba(100, 100, 100, 0.4);
   --md-scrollbar-slider-hover: rgba(100, 100, 100, 0.7);
   --md-scrollbar-slider-active: rgba(0, 0, 0, 0.6);
@@ -552,7 +552,8 @@
 }
 
 /* ── 全局 scrollbar(参考 stitch_desktop_design_reviewer 原型)──────────
- * 走 design token,主题切换自动跟。只用标准属性 scrollbar-width / scrollbar-color:Chromium 121+ 元素设了其中任一(非 auto)后
+ * 走 design token,主题切换自动跟。滑块色 = --md-scrollbar-slider(VSCode 全局一律 scrollbarSlider.background,与终端滑块同色)。
+ * 只用标准属性 scrollbar-width / scrollbar-color:Chromium 121+ 元素设了其中任一(非 auto)后
  * ::-webkit-scrollbar* 整组不再生效(这里对所有元素都设了),原先的 10px / 圆角 / 悬停加深规则从未起作用,已删除。保留标准属性:
  * macOS 覆盖式滚动条(系统设置「滚动时显示」)照常按系统淡入淡出(接近 VSCode 自绘滚动条「悬停 / 滚动时才显示」);webkit 伪元素
  * 会把它们变成常显的经典滚动条。标准属性做不到悬停加深(VSCode scrollbarSlider.hoverBackground),是已知差异。
@@ -564,7 +565,7 @@
 @layer base {
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--md-outline-variant) transparent;
+    scrollbar-color: var(--md-scrollbar-slider) transparent;
   }
 }
 

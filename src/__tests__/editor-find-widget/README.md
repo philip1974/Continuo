@@ -127,6 +127,9 @@
 - **输入法组字**:查找框 / 替换框里组字中的按键(`isComposing` 或 `keyCode === 229`)止于面板(捕获阶段 `stopPropagation`,
   不 `preventDefault`):Esc 是取消组字,不关查找条;Enter 是确认候选,不跳下一个、不进历史;方向键选候选,不翻历史;也不冒泡到
   工作台全局热键。组字结束后 Esc / Enter 照常。代码编辑器与 Markdown 代码块同样生效。
+- **匹配配色**(第 239 轮):代码编辑器、Markdown 编辑模式(`.co-find-match`)与终端查找取同一组值(`src/theme/find-match-colors.ts`
+  的 `FIND_MATCH_CSS`):其它匹配警告色 30% 底 + 60% 描边,当前匹配主色 28% 底 + 主色 1px 实线描边(当前匹配专属描边,对应 VSCode
+  `editor.findMatchBorder`;此前代码编辑器的当前匹配沿用其它匹配的警告色描边,与 Markdown 编辑模式不同)。高对比度见 `high-contrast-theme`。
 - **强制颜色**:`@media (forced-colors: active)` 下当前匹配 `2px solid Highlight`,其它匹配 `1px dashed CanvasText`,选区
   `.cm-selectionBackground` 画 Highlight 轮廓。
 - **键位冲突核查**:⌥⌘F / ⌥⌘C / ⌥⌘W / ⌥⌘R / Ctrl+H / Alt+C/W/R 不与工作台命令默认键(useCommandHotkeys 注册的命令、⌘P / ⌘⇧P

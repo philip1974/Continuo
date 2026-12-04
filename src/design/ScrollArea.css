@@ -2,7 +2,6 @@
   overflow: auto;
   flex: 1;
   min-height: 0;
-  /* 滑块用 --md-outline(比全局 outline-variant 深一级)。只能用标准属性:全局对所有元素设了 scrollbar-width / scrollbar-color,
-   * Chromium 121+ 下 ::-webkit-scrollbar* 不再生效(原 6px / 圆角规则从未起作用,已删除;宽度沿用全局 thin)。 */
-  scrollbar-color: var(--md-outline) transparent;
+  /* 滑块色 / 宽度沿用全局(theme.css @layer base:thin + --md-scrollbar-slider,同 VSCode 一律 scrollbarSlider)。只能用标准属性:
+   * 全局对所有元素设了 scrollbar-width / scrollbar-color,Chromium 121+ 下 ::-webkit-scrollbar* 不再生效(原 6px / 圆角规则从未起作用,已删除)。 */
 }

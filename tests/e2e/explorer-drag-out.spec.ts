@@ -135,6 +135,36 @@ test('拖到 tab 上 → 按落点插入;已打开的移到落点', async ({ win
   await expect(groups(window)).toHaveCount(1);
 });
 
+// 第 239 轮:组内 tab 栏落点与 dock 落点同色(--md-drop-background),HC 下同样画 2px dashed contrastActiveBorder 内嵌轮廓
+test('高对比度深 / 浅:拖到 tab 栏的落点高亮同 dock 落点(底色 + 2px dashed contrastActiveBorder)', async ({ window, workspaceRoot }) => {
+  const a = path.join(workspaceRoot, 'src/a.ts');
+  await openTreeItem(window, 'README.md');
+  await expandTreeItem(window, 'src');
+  await expect(rowOf(window, a)).toBeVisible({ timeout: 10_000 });
+  const tablist = groups(window).nth(0).getByRole('tablist', { name: EDITOR_TABS });
+  for (const [theme, border, fill] of [
+    ['hcDark', 'rgb(243, 133, 24)', 'rgba(0, 0, 0, 0)'],
+    ['hcLight', 'rgb(0, 107, 189)', 'rgba(15, 74, 133, 0.5)'],
+  ] as const) {
+    await window.evaluate((t) => globalThis.__continuoTest!.setSettingValue('general.theme', t), theme);
+    const row = (await rowOf(window, a).boundingBox())!;
+    const bar = (await tablist.boundingBox())!;
+    await window.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(row.x + row.width / 2 + 20, row.y + row.height / 2, { steps: 4 });
+    await window.mouse.move(bar.x + bar.width - 10, bar.y + bar.height / 2, { steps: 8 });
+    const drop = window.locator('[data-tab-bar-drop]');
+    await expect(drop).toHaveCount(1, { timeout: 5_000 });
+    const style = await drop.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { outline: `${cs.outlineWidth} ${cs.outlineStyle} ${cs.outlineColor}`, fill: cs.backgroundColor };
+    });
+    expect(style).toEqual({ outline: `2px dashed ${border}`, fill });
+    await window.mouse.up();
+    await expect(drop).toHaveCount(0);
+  }
+});
+
 test('拖到终端 → 插入转义后的绝对路径(多选空格分隔),不回车', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'my file.txt'), 'x\n');
   const spaced = path.join(workspaceRoot, 'my file.txt');

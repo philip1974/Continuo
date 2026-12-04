@@ -78,4 +78,7 @@
       ⌘K(`terminal.clear`,xterm `clear()`)仍清空屏幕与回滚,不受影响。
     - `rescaleOverlappingGlyphs: true`(默认 true):单格宽但字形会盖住后续格的字符横向缩放。
     - 失焦选区变淡:`selectionInactiveBackground` = 选区色不透明度 × 0.5(hcDark × 0.7,VSCode `terminal.inactiveSelectionBackground`)。
+    - 选区色(第 239 轮):亮 / 暗 = 编辑器选区 `--md-editor-selection`(VSCode `terminal.selectionBackground` 默认 = `editor.selectionBackground`;
+      此前亮色是另一色相的蓝),失焦色因此与编辑器 `--md-editor-selection-inactive` 同值(design-system/tokens.spec 守护)。高对比度两套沿用
+      VSCode HC 不透明选区 + `selectionForeground`(编辑器 HC 选区为淡底是 CodeMirror 选区层在文字下方的限制,终端无此限制)。
     (`win-linux-parity/terminal-clipboard.spec.tsx`;e2e `tests/e2e/terminal-vscode-parity.spec.ts`)

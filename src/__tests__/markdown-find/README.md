@@ -39,8 +39,8 @@
   字母 / 数字 / 下划线(Unicode)。匹配数只收集到 1000 个即停,计数显示「1000+」(同终端查找)。
 - **当前匹配**:输入 / 改选项时取光标(选区)之后的第一个匹配(没有则第一个);Enter 下一个 / ⇧Enter 上一个(循环)—— 若选区已不在
   当前匹配上(用户点过正文),从选区位置起找。当前匹配同时成为编辑器选区(只读预览同样记录,不影响内容)并在视口外时滚到视口中央。
-- **高亮**:ProseMirror 行内装饰 `co-find-match`,当前匹配另加 `co-find-match-current`(颜色同 CodeMirror 查找:其它匹配
-  警告色 30%、当前匹配主色 28% + 主色描边;强制颜色下当前匹配 `2px solid Highlight`、其它 `1px dashed CanvasText`)。装饰不改
+- **高亮**:ProseMirror 行内装饰 `co-find-match`,当前匹配另加 `co-find-match-current`(颜色同 CodeMirror 查找,同取
+  `find-match-colors` 的值,由 `editor-find-widget` 规范钉住:其它匹配警告色 30% + 60% 描边、当前匹配主色 28% + 主色描边;强制颜色下当前匹配 `2px solid Highlight`、其它 `1px dashed CanvasText`)。装饰不改
   文档,不影响序列化 / 自动保存。
 - **编辑中**:查找条打开时编辑文档,匹配与计数按编辑后的文档立即重算(每次输入后即时一致,不落后一次输入)。
 - **关闭**:Esc(焦点在查找条任意控件上)或关闭按钮 → 清除高亮,焦点回编辑区。

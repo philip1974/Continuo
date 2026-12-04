@@ -88,9 +88,10 @@ describe('滚动条', () => {
   const sources = (): string[] =>
     execFileSync('git', ['ls-files', 'src/**/*.css'], { encoding: 'utf8' }).split('\n').filter(Boolean);
 
-  it('全局:所有元素 thin + scrollbar-color(滑块 outline-variant,轨道透明)', () => {
+  // 第 239 轮:滑块色同终端(VSCode 全局一律 scrollbarSlider.background),只用标准属性、无悬停加深(第 189 轮)不变
+  it('全局:所有元素 thin + scrollbar-color(滑块 --md-scrollbar-slider,轨道透明)', () => {
     expect(ruleBody(css('src/styles/theme.css'), '*')).toMatch(
-      /scrollbar-width:\s*thin;[\s\S]*scrollbar-color:\s*var\(--md-outline-variant\) transparent;/,
+      /scrollbar-width:\s*thin;[\s\S]*scrollbar-color:\s*var\(--md-scrollbar-slider\) transparent;/,
     );
   });
 
@@ -99,9 +100,9 @@ describe('滚动条', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('ScrollArea:滑块用 --md-outline,经标准属性 scrollbar-color', () => {
-    expect(ruleBody(css('src/design/ScrollArea.css'), '.wm-scroll-area')).toMatch(
-      /scrollbar-color:\s*var\(--md-outline\) transparent;/,
+  it('ScrollArea:不另设滑块色,沿用全局 --md-scrollbar-slider(VSCode 全局一律 scrollbarSlider)', () => {
+    expect(ruleBody(css('src/design/ScrollArea.css'), '.wm-scroll-area').replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(
+      /scrollbar-color/,
     );
   });
 });

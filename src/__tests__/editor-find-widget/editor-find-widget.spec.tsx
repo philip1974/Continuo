@@ -15,6 +15,9 @@ import { findNextMatch, findPreviousMatch, openFindPanel } from '../../panels/Ed
 import { ThemeContext } from '../../theme/ThemeProvider';
 import { getLocale, notifyLocaleChange, setLocale, t, translateCount, type Locale } from '../../i18n';
 import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
+import { FIND_MATCH_CSS } from '../../theme/find-match-colors';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 vi.mock('../../plugins/settings/values-store', async () => ({
   ...(await import('../_helpers/values-store-mock')).emptyValuesStore(),
@@ -492,6 +495,46 @@ describe('输入法组字中的按键不当面板键(拼音组字时 Esc 是取�
       view.destroy();
       parent.remove();
     }
+  });
+});
+
+// 第 239 轮:代码编辑器的当前匹配沿用 .cm-searchMatch 的警告色 60% 描边,Markdown 编辑模式是主色描边,两处注释都称同色。
+// 统一为 find-match-colors 的一套值(当前匹配有自己的主色描边,同 VSCode editor.findMatchBorder 专属当前匹配)。
+describe('查找匹配配色:代码编辑器 / Markdown 编辑模式同源', () => {
+  const norm = (s: string): string => s.replace(/\s+/g, ' ');
+
+  it('代码编辑器:其它匹配警告色 30% 底 + 60% 描边,当前匹配主色 28% 底 + 主色实线描边', async () => {
+    const view = await mount(FOO_154);
+    openFind(view);
+    const css = norm(injectedCss());
+    const bodies = (selector: string): string[] =>
+      [...css.matchAll(new RegExp(`${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`, 'g'))].map((m) => m[1]!);
+    const has = (selector: string, decls: string[]): boolean =>
+      bodies(selector).some((b) => decls.every((d) => b.includes(d)));
+    expect(
+      has('.cm-searchMatch', [
+        `background-color: ${FIND_MATCH_CSS.highlightBackground}`,
+        `outline: ${FIND_MATCH_CSS.highlightOutline}`,
+      ]),
+    ).toBe(true);
+    expect(
+      has('.cm-searchMatch.cm-searchMatch-selected', [
+        `background-color: ${FIND_MATCH_CSS.background}`,
+        `outline: ${FIND_MATCH_CSS.outline}`,
+      ]),
+    ).toBe(true);
+  });
+
+  it('Markdown 编辑模式(.co-find-match)与代码编辑器取同一组值', () => {
+    const src = norm(readFileSync(join(process.cwd(), 'src/styles/milkdown-font-override.css'), 'utf8'));
+    const rule = (sel: string): string =>
+      src.match(new RegExp(`${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? '';
+    const other = rule('.milkdown .ProseMirror .co-find-match');
+    const current = rule('.milkdown .ProseMirror .co-find-match.co-find-match-current');
+    expect(other).toContain(`background-color: ${FIND_MATCH_CSS.highlightBackground};`);
+    expect(other).toContain(`outline: ${FIND_MATCH_CSS.highlightOutline};`);
+    expect(current).toContain(`background-color: ${FIND_MATCH_CSS.background};`);
+    expect(current).toContain(`outline: ${FIND_MATCH_CSS.outline};`);
   });
 });
 

@@ -29,7 +29,8 @@
    语义色);放下 →
    - 中央 / dock tab 栏:在该组打开;内容区左 / 右 / 上 / 下边缘(dockview 的边缘区)→ 在那一侧拆出新编辑器组并在其中打开(popout / 浮动组
      不能分栏时作为同组另一面板,同 ⌘\);
-   - 组内自己的 tab 栏(在 dock 面板内容顶部):tab 栏自己高亮整条(`bg-accent/20` + accent 内描边,同资源管理器放置行)并接收,放进该组,
+   - 组内自己的 tab 栏(在 dock 面板内容顶部):tab 栏自己高亮整条(`bg-drop` = `--md-drop-background`,同 dock / 终端落点;第 239 轮前为
+     `bg-accent/20` + accent 内描边,HC 下与 dock 落点不一致;HC 另由 `data-tab-bar-drop` 画 2px dashed contrastActiveBorder 内嵌轮廓)并接收,放进该组,
      不当作内容区顶部边缘拆分(VSCode:拖到 tab 栏放进该组);经过它时 dockview 的内容区高亮撤掉;
    - tab 栏按**落点**放(第 163 轮;VSCode `multiEditorTabsControl` onDrop → `openEditors` 带 `index`):落在某个 tab 的左半 = 它前面,
      右半 = 它后面,tab 栏空白处 / 编辑器操作区 = 末尾;落点处画一条 2px 竖线(`bg-fg`,VSCode `tab.dragAndDropBorder` 缺省为活动 tab

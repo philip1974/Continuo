@@ -166,6 +166,24 @@ describe('终端与窗口底色跟随画布色(--md-surface)', () => {
     expect(bg('LIGHT_THEME')).toBe(surface(getRootBlock(DESIGN_TOKENS)));
   });
 
+  // VSCode terminal.selectionBackground 默认 = editor.selectionBackground、inactiveSelectionBackground = 其透明度 × 0.5
+  //(terminalColorRegistry.ts)。xterm 主题用字面量(理由同 background),钉住与编辑器选区 token 一致。高对比度两套沿用 VSCode HC 不透明
+  // 选区 + selectionForeground(编辑器 HC 选区为淡底是 CodeMirror 选区层在文字下方的限制,终端无此限制)。
+  it('终端 DARK_THEME / LIGHT_THEME 的选区 / 失焦选区 = .dark / :root 的 --md-editor-selection / -inactive', async () => {
+    const src = read('panels/Terminal/useTerminal.ts');
+    const sel = (name: string): string =>
+      src.match(new RegExp(`const ${name}: ITheme = \\{[\\s\\S]*?selectionBackground: '([^']+)'`))?.[1] ?? '';
+    const token = (block: string, name: string): string => block.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1] ?? '';
+    const { terminalThemeFor } = await import('../../panels/Terminal/useTerminal');
+    for (const [name, scheme, block] of [
+      ['DARK_THEME', 'dark', getDarkBlock(LM_THEME)],
+      ['LIGHT_THEME', 'light', getRootBlock(LM_THEME)],
+    ] as const) {
+      expect(sel(name), name).toBe(token(block, '--md-editor-selection'));
+      expect(terminalThemeFor(scheme).selectionInactiveBackground, name).toBe(token(block, '--md-editor-selection-inactive'));
+    }
+  });
+
   it('窗口首帧底色(WINDOW_BACKGROUND_COLORS,按主题)= .dark / :root 的 --md-surface', () => {
     const src = read('../electron/shared/window-background.ts');
     const color = (k: string): string =>
