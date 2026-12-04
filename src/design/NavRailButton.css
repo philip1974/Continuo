@@ -29,7 +29,7 @@
 }
 
 .wm-nav-rail-button:disabled {
-  cursor: not-allowed;
+  cursor: default; /* 禁用为默认箭头,同 VSCode `.action-item.disabled` */
   opacity: 0.3;
 }
 

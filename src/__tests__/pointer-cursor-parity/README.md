@@ -11,7 +11,7 @@ Continuo 的 design 组件(Button / IconButton / MenuItem / TabNav / Tabs / Segm
 
 1. **基础层一处定义**:`src/styles/theme.css` 的 `@layer base` 给 `button:not(:disabled)` 与
    `[role="button"]:not([aria-disabled="true"], [data-disabled])` 设 `cursor: pointer`。基础层低于 design 组件层与 Tailwind
-   utilities,组件 / 调用点显式写的光标(如 `cursor-default`、禁用态 `not-allowed`)照常覆盖。
+   utilities,组件 / 调用点显式写的光标(如 `cursor-default`、禁用态 `default`)照常覆盖。
 2. **禁用控件不是手形**:选择器排除 `:disabled` / `aria-disabled="true"`(如搜索模式下禁用的设置分类按钮)。
    **无动作的 `role=button`** 标 `data-disabled`(如状态栏分支项)同样排除:照 VSCode `statusbarpart.css` 无命令的状态栏项
    挂 `.disabled` → `cursor: default`,仍是 `role=button`、仍在状态栏方向键导航里(故不用 `aria-disabled`)。HC 悬停虚线框
@@ -19,3 +19,11 @@ Continuo 的 design 组件(Button / IconButton / MenuItem / TabNav / Tabs / Segm
    `.part.statusbar { cursor: default }`):非按钮项是箭头而非文字光标,按钮上的 pointer 照常胜出。
    e2e:`tests/e2e/statusbar-git-branch.spec.ts`。
 3. **不波及文本区域**:规则只命中按钮语义元素,不含 `input` / `textarea` / `[contenteditable]` / 编辑器 / 终端。
+4. **禁用控件是默认箭头,不是 `not-allowed`**(第 244 轮):design 组件(Button / IconButton / MenuItem / TabNav /
+   SegmentedControl / Switch / NavRailButton / Input)禁用态 `cursor: default`,照 VSCode `button.css`
+   `.monaco-button.disabled`、`actionbar.css` `.action-item.disabled`、`toggle.css` `.monaco-custom-toggle.disabled`
+   均为 `cursor: default`(禁用的原生输入框同为箭头)。
+5. **列表行是手形**(第 244 轮):资源管理器树行、调试变量行与「加载更多」`cursor-pointer`,照 VSCode `list.css`
+   `.monaco-list.mouse-support .monaco-list-row { cursor: pointer }`(搜索结果 / 大纲 / Quick Open 行早已如此,`picker-row.ts`)。
+   行内重命名框仍是文本光标。单测:`explorer-tree/file-row-focus-style.spec.ts`、
+   `51-debug-breakpoint-ui/debug-panel-navigation.spec.tsx`;e2e:`tests/e2e/pointer-cursor-rows.spec.ts`。

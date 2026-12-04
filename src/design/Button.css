@@ -59,6 +59,7 @@
   outline-offset: 2px;
 }
 
-/* aria-disabled="true":不可用但仍可聚焦(进行中的操作按钮,焦点不丢),视觉与 :disabled 一致;点击由调用方忽略。 */
+/* aria-disabled="true":不可用但仍可聚焦(进行中的操作按钮,焦点不丢),视觉与 :disabled 一致;点击由调用方忽略。
+ * 禁用为默认箭头(VSCode button.css `.monaco-button.disabled { cursor: default }`)。 */
 .wm-button:disabled,
-.wm-button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.wm-button[aria-disabled="true"] { opacity: 0.5; cursor: default; }

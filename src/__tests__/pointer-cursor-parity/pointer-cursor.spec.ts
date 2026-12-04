@@ -32,3 +32,25 @@ describe('可点击控件手形光标', () => {
     }
   });
 });
+
+// 第 244 轮 B 组:VSCode `.monaco-button.disabled` / `.action-item.disabled` / `.monaco-custom-toggle.disabled` → cursor: default,
+// 禁用控件是箭头,不是「禁止」光标。
+describe('禁用控件是默认箭头,不是 not-allowed', () => {
+  const designDir = resolve(__dirname, '../../design');
+  const disabledRules: Record<string, RegExp> = {
+    'Button.css': /\.wm-button\[aria-disabled="true"\]\s*\{[^}]*cursor:\s*default/,
+    'IconButton.css': /\.wm-icon-button\[aria-disabled="true"\]\s*\{[^}]*cursor:\s*default/,
+    'MenuItem.css': /\.wm-menu-item:disabled\s*\{[^}]*cursor:\s*default/,
+    'TabNav.css': /\.wm-tab-nav-item\[data-disabled="true"\]\s*\{[^}]*cursor:\s*default/,
+    'SegmentedControl.css': /\.wm-segmented-option:disabled\s*\{[^}]*cursor:\s*default/,
+    'Switch.css': /\.wm-switch:disabled\s*\{[^}]*cursor:\s*default/,
+    'NavRailButton.css': /\.wm-nav-rail-button:disabled\s*\{[^}]*cursor:\s*default/,
+    'Input.css': /\.wm-input:disabled\s*\{[^}]*cursor:\s*default/,
+  };
+
+  it.each(Object.entries(disabledRules))('%s 禁用态 cursor: default', (file, rule) => {
+    const source = readFileSync(resolve(designDir, file), 'utf8');
+    expect(source).toMatch(rule);
+    expect(source).not.toMatch(/not-allowed/);
+  });
+});

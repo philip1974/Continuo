@@ -132,8 +132,9 @@ const ROW_PADDING_START = 4;
 const TWISTIE_WIDTH = 12;
 // 键盘焦点:去掉浏览器默认焦点环(macOS 为系统强调色框),:focus-visible 时画 1px 内嵌 focus-ring 轮廓
 // (设计系统焦点色 --md-focus-ring;内嵌避免被滚动容器裁掉)。树焦点行另有左侧 accent 指示(isFocused)。
+// 手形光标:VSCode list.css `.monaco-list.mouse-support .monaco-list-row { cursor: pointer }`。
 const FILE_ROW_BASE_CLASS_NAME =
-  'flex items-center gap-1 text-xs select-none border-l-2 outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring';
+  'flex cursor-pointer items-center gap-1 text-xs select-none border-l-2 outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring';
 /** 拖放落点高亮(行;落点是根时 FolderTree 把它加在整个列表上)。 */
 export const FILE_ROW_DROP_CLASS_NAME =
   'bg-accent/30 text-fg ring-1 ring-inset ring-accent/60';

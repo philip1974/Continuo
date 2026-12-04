@@ -371,6 +371,9 @@ describe('变量树 · 加载中 / 加载更多', () => {
     expect(document.activeElement).toBe(more);
     expect(more.getAttribute('aria-level')).toBe('2');
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    // 变量行与「加载更多」是手形光标(VSCode list.css `.monaco-list.mouse-support .monaco-list-row { cursor: pointer }`)
+    expect(more.className.split(' ')).toContain('cursor-pointer');
+    expect((childA.firstElementChild as HTMLElement).className.split(' ')).toContain('cursor-pointer');
 
     fireEvent.keyDown(more, { key: 'Enter' });
     const childB = await screen.findByRole('treeitem', { name: /^b/ });

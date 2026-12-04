@@ -23,6 +23,11 @@ describe('FileRow · 键盘焦点样式', () => {
     }
   });
 
+  // 第 244 轮 B 组:VSCode list.css `.monaco-list.mouse-support .monaco-list-row { cursor: pointer }`。
+  it('任何状态:行是手形光标(同 VSCode 列表行)', () => {
+    for (const s of STATES) expect(fileRowClassName(s).split(' ')).toContain('cursor-pointer');
+  });
+
   it('focus-ring 色来自 --md-focus-ring(theme.css @theme inline 映射)', () => {
     const theme = readFileSync(path.resolve(__dirname, '../../styles/theme.css'), 'utf8');
     expect(theme).toMatch(/--color-focus-ring:\s*var\(--md-focus-ring\);/);

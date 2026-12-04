@@ -216,6 +216,8 @@ test('停下后焦点在变量树节点上按 ⌥⌘← / ⌥⌘→:切编辑器
   // 可展开节点(作用域):← / → 会收起 / 展开它,便于看出按键是否被树处理
   const item = win.locator('[role=tree]:not([data-explorer-file-tree]) [role=treeitem][aria-expanded]').first();
   await expect(item).toBeVisible({ timeout: 15_000 });
+  // 变量行是手形光标(VSCode list.css `.monaco-list.mouse-support .monaco-list-row { cursor: pointer }`;第 244 轮 B 组)
+  await expect(item.locator('> div').first()).toHaveCSS('cursor', 'pointer');
   const expanded = await item.getAttribute('aria-expanded');
   const activeEditor = () => win.evaluate(() => globalThis.__continuoTest!.getEditorActiveTabId());
   await expect.poll(() => activeEditor()).toMatch(/app\.js$/);

@@ -72,7 +72,7 @@
 }
 
 .wm-segmented-option:disabled {
-  cursor: not-allowed;
+  cursor: default; /* 禁用为默认箭头,同 VSCode `.monaco-button.disabled` */
 }
 
 .wm-segmented[data-disabled="true"] {
