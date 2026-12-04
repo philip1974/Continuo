@@ -40,8 +40,18 @@ Delete)/ 其它。
 5. 撤销 / 重做、不进撤销历史的事务(别的编辑器组同步来的修改等)不加断点,撤销 / 重做后的下一次编辑视为「其它之后」(VSCode 内容
    变化即把上一编辑类型复位为 Other)。
 
+6. 重做后的选区是那一步编辑完成时的选区(`redo-selection.spec.ts`;VSCode `src/vs/editor/common/model/editStack.ts`:每次编辑
+   —— 含并进同一栈元素的 —— 记下 `afterCursorState`,`SingleModelEditStackElement.redo` 按它恢复光标)。第 276 轮 B 组修:
+   CodeMirror `history()` 在编辑后没动过光标时,重做用撤销前选区按改动映射的结果 —— `f` 后输入 `(` 自动闭合 ⌘Z ⇧⌘Z 再打 `x`
+   得 `f()x`(应 `f(x)`);`bbbb` 行尾 ⇧⌘K 后打 `X`、⌘Z 两次、⇧⌘Z 再打 `Y` 得 `Ycc`(应 `ccY`);`{|}` 中回车、⌘Enter、
+   空光标 ⇧⌥A 同理。现按撤销历史事件记下编辑完成时的选区(并进上一步的编辑更新该步记录,撤销 / 重做把记录转给另一侧的事件),
+   重做后同一次派发里补设该选区(不进撤销历史;光标撤销 ⌘U 不把它当一次光标移动)。键表(⇧⌘Z / Ctrl+Y)、原生撤销管理器的
+   `beforeinput historyRedo`、菜单 / 命令分派(`runEditUndoRedo`,含冲突比较「你的版本」)都走 `redoWithEditSelection`。
+   普通打字、有选区时包裹、⇧⌥↓、多光标照旧;编辑后移动过光标(CodeMirror 本就用编辑后的选区)、该步被不进历史的修改映射过
+   (别的编辑器组同步来的修改等)时退回 CodeMirror 原行为。
+
 e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复打的字、打字后马上 ⇧⌘K ⌘Z 只恢复行、回车后接着打字 ⌘Z
-一次撤掉回车与打的字。
+一次撤掉回车与打的字;输入 `(` 自动闭合后 ⌘Z ⇧⌘Z 接着打字落在括号中间、行尾 ⇧⌘K 后打字 ⌘Z 两次 ⇧⌘Z 接着打字落在行尾。
 
 ## 与 VSCode 的刻意差异
 
@@ -58,4 +68,6 @@ e2e `tests/e2e/editor-text-commands.spec.ts`:打字后马上退格 ⌘Z 恢复�
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Editor/codemirror-undo-stops.ts` | 记上一次进历史的编辑类型,按类型变化 / 跨行删除给事务加 `isolateHistory` |
-| `src/panels/Editor/codemirror-basic-setup.ts` | 把它放进 CodeEditor 的 basicSetup(Markdown 源码模式同);键表里的向右删除命令包成 `asDeleteRight` |
+| `src/panels/Editor/codemirror-basic-setup.ts` | 把它放进 CodeEditor 的 basicSetup(Markdown 源码模式同);键表里的向右删除命令包成 `asDeleteRight`;重做键换成 `redoWithEditSelection` |
+| `src/panels/Editor/codemirror-redo-selection.ts` | 按撤销历史事件记编辑完成时的选区;`redoWithEditSelection` 重做后补设;`historyRedo` 也走它 |
+| `src/shell/menu-commands.ts` | 菜单 / 命令分派的重做用 `redoWithEditSelection` |

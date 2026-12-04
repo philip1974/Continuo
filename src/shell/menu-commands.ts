@@ -3,7 +3,8 @@
 // BDD: src/__tests__/explorer-commands/(第 5 条)、src/__tests__/app-menu-bar/
 
 import { useEffect, useMemo } from 'react';
-import { redo, selectAll, undo } from '@codemirror/commands';
+import { selectAll, undo } from '@codemirror/commands';
+import { redoWithEditSelection } from '@/panels/Editor/codemirror-redo-selection';
 import { EditorView } from '@codemirror/view';
 import { coApi } from '@/lib/co-api';
 import { tWithFallback } from '@/i18n';
@@ -85,7 +86,8 @@ export function runMenuCommand(commands: CommandRegistry, payload: unknown): voi
  *(切换注释 / 缩进 / 替换 / 还原)、重做都不在其中,栈空时不派发 historyUndo / historyRedo,菜单点了没反应。
  * - Milkdown(ProseMirror 正文,含其代码块里的 CodeMirror)→ 在 ProseMirror 根上派发 beforeinput historyUndo / historyRedo,由
  *   prosemirror-history 自己的处理器执行(与 Chromium 原生撤销到达 ProseMirror 的同一入口;只读时它不处理)
- * - CodeMirror 正文(代码编辑器 / Markdown 源码 / 差异视图…)→ @codemirror/commands 的 undo / redo(只读时它们不改)
+ * - CodeMirror 正文(代码编辑器 / Markdown 源码 / 差异视图…)→ @codemirror/commands 的 undo / redo(只读时它们不改;重做经
+ *   redoWithEditSelection,选区用该步编辑完成时的选区,同键表)
  * 输入框 / 文本域(含编辑器内的查找框)、终端等 → false,照旧原生(VSCode runDOMCommand)。
  */
 function runFocusedEditorUndoRedo(doc: Document, op: 'undo' | 'redo'): boolean {
@@ -101,7 +103,7 @@ function runFocusedEditorUndoRedo(doc: Document, op: 'undo' | 'redo'): boolean {
   const root = active.closest('.cm-editor');
   const view = root ? EditorView.findFromDOM(root as HTMLElement) : null;
   if (!view || !view.contentDOM.contains(active)) return false;
-  (op === 'undo' ? undo : redo)(view);
+  (op === 'undo' ? undo : redoWithEditSelection)(view);
   return true;
 }
 
@@ -173,7 +175,7 @@ function runActiveEditorUndoRedo(doc: Document, op: UndoRedoOp): void {
       const mine = conflictDiffMineViewOf(panel);
       if (mine) {
         mine.focus();
-        (op === 'undo' ? undo : redo)(mine);
+        (op === 'undo' ? undo : redoWithEditSelection)(mine);
       }
       return;
     }

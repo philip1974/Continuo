@@ -31,7 +31,8 @@ class CursorUndoStacks {
         this.redo = [];
         continue;
       }
-      if (!tr.selection || tr.annotation(cursorUndoRedo) || tr.selection.eq(tr.startState.selection)) continue;
+      // 重做后补设选区的事务(codemirror-redo-selection)仍属那次重做:不当成一次光标移动
+      if (!tr.selection || tr.annotation(cursorUndoRedo) || tr.isUserEvent('redo') || tr.selection.eq(tr.startState.selection)) continue;
       const prev = tr.startState.selection;
       const top = this.undo[this.undo.length - 1];
       if (top && top.selection.eq(prev)) continue;

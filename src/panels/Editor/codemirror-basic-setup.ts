@@ -38,8 +38,10 @@ import {
   deleteToLineEnd,
   historyField,
   isolateHistory,
+  redo,
   transposeChars,
 } from '@codemirror/commands';
+import { redoSelectionExtension, redoWithEditSelection } from './codemirror-redo-selection';
 import { transposeLetters } from './codemirror-transpose';
 import { autocompletion, pickedCompletion } from '@codemirror/autocomplete';
 import { bracketMatching } from '@codemirror/language';
@@ -119,6 +121,11 @@ export function withVscodeDeleteAllCommands(bindings: readonly KeyBinding[]): Ke
 /** mac ⌃T(CodeMirror transposeChars:行尾把末字符与换行对调)换成 VSCode transposeLetters(codemirror-transpose)(纯函数)。 */
 export function withVscodeTransposeLetters(bindings: readonly KeyBinding[]): KeyBinding[] {
   return bindings.map((b) => (b.run === transposeChars ? { ...b, run: transposeLetters } : b));
+}
+
+/** 重做键(CodeMirror historyKeymap 的 redo)换成选区用编辑完成时选区的同款(codemirror-redo-selection)(纯函数)。 */
+export function withEditSelectionRedo(bindings: readonly KeyBinding[]): KeyBinding[] {
+  return bindings.map((b) => (b.run === redo ? { ...b, run: redoWithEditSelection } : b));
 }
 
 /** 去掉改由命令注册表分发的命令的键(纯函数)。 */
@@ -219,7 +226,8 @@ function buildBasicSetup(): Extension {
       continue;
     }
     if (isHistory(ext)) {
-      out.push(historyCompartment.of(undoHistoryExtension(ext)));
+      // 重做后选区用编辑完成时的选区(VSCode afterCursorState;BDD: src/__tests__/editor-undo-stops/)
+      out.push(historyCompartment.of(undoHistoryExtension([ext, redoSelectionExtension])));
       continue;
     }
     // 括号匹配高亮换成线性时间的同款(CodeMirror 的向左找配对在长列表里平方级;BDD: src/__tests__/editor-bracket-matching/)
@@ -241,10 +249,12 @@ function buildBasicSetup(): Extension {
     out.push(
       bindings.some((b) => b.run === gotoLine)
         ? keymap.of(
-            withForwardDeleteKind(
-              withVscodeTransposeLetters(
-                withVscodeDeleteAllCommands(
-                  withVscodeWordCommands(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings)))),
+            withEditSelectionRedo(
+              withForwardDeleteKind(
+                withVscodeTransposeLetters(
+                  withVscodeDeleteAllCommands(
+                    withVscodeWordCommands(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings)))),
+                  ),
                 ),
               ),
             ),

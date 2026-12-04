@@ -381,6 +381,39 @@ test('回车后接着打字:⌘Z 一次撤掉回车与打的字(VSCode EnterOper
   await expect.poll(() => lines(win)).toEqual(['one', 'two', 'three']);
 });
 
+// 第 276 轮 B 组:重做后的光标是编辑完成时的光标(VSCode SingleModelEditStackElement.redo → afterCursorState)
+test('输入 ( 自动闭合后 ⌘Z → ⇧⌘Z,接着打字落在括号中间', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('End');
+  await win.keyboard.type('f');
+  await win.keyboard.press('Escape'); // 收起可能弹出的补全
+  await win.keyboard.type('(');
+  await expect.poll(() => lines(win)).toEqual(['onef()', 'two', 'three']);
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lines(win)).toEqual(['onef', 'two', 'three']);
+  await win.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(() => lines(win)).toEqual(['onef()', 'two', 'three']);
+  await win.keyboard.type('x');
+  await expect.poll(() => lines(win)).toEqual(['onef(x)', 'two', 'three']);
+});
+
+test('行尾 ⇧⌘K 后打字,⌘Z 两次 → ⇧⌘Z,接着打字落在删除后光标处(行尾)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('End');
+  await win.keyboard.press('ControlOrMeta+Shift+k');
+  await win.keyboard.type('X');
+  await expect.poll(() => lines(win)).toEqual(['twoX', 'three']);
+  await win.keyboard.press('ControlOrMeta+z');
+  await win.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => lines(win)).toEqual(['one', 'two', 'three']);
+  await win.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(() => lines(win)).toEqual(['two', 'three']);
+  await win.keyboard.type('Y');
+  await expect.poll(() => lines(win)).toEqual(['twoY', 'three']);
+});
+
 // 第 259 轮 B 组 1 / 2 / 5:多选区的注释各自判断(VSCode 每个选区各建一个注释命令);mac ⌃T 照 VSCode transposeLetters
 test('⌘/ 多光标:已注释的第 1 行去注释、第 3 行加注释(不再把第 1 行再注释一层)', async () => {
   test.setTimeout(90_000);
