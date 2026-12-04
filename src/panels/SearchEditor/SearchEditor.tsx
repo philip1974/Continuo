@@ -41,6 +41,7 @@ import { useTheme } from '@/theme';
 import { codeEditorBasicSetup } from '../Editor/codemirror-basic-setup';
 import { codeEditorTheme } from '../Editor/code-editor-theme';
 import { codeEditorFind } from '../Editor/codemirror-find';
+import { codeEditorContextMenuMarker } from '../Editor/codemirror-context-menu';
 import { textCommandTarget } from '../Editor/codemirror-text-commands';
 import { codeMirrorContentLabel, codeMirrorPhrases } from '../Editor/codemirror-phrases';
 import { registerEditorFocus } from '../Editor/editor-focus-registry';
@@ -378,6 +379,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
           textCommandTarget(),
           codeEditorFind,
           EditorState.readOnly.of(true),
+          // 右键 = VSCode 编辑器右键菜单(只读:复制 / 命令面板;BDD: src/__tests__/edit-context-menu/)
+          codeEditorContextMenuMarker,
           themeCompartment.current.of(codeEditorTheme(resolved)),
           RESULTS_THEME,
           EDITOR_LINE_LAYOUT_THEME,

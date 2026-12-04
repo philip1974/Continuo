@@ -3,7 +3,7 @@
 // BDD 见 src/__tests__/edit-context-menu/。
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { ElectronApplication } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { cmSelection } from './helpers/codemirror';
 import { EDITOR_MODE_EDIT, editorModeButton } from './helpers/editor';
@@ -46,6 +46,85 @@ test('代码编辑器右键(TS 文件):转到定义 / ─ / 更改所有匹配�
       'workbench.action.showCommands',
     ],
   ]);
+});
+
+// 第 243 轮 B 组:mac Chromium 右键会选中指针下的单词;VSCode(contextmenu.ts _onContextMenu)右键处不在选区内只移动光标,在选区内保留选区。
+test('代码编辑器右键单词:不选词,光标移到右键处;右键在已有选区内保留选区', async ({ window, electronApp }) => {
+  await recordMenus(electronApp);
+  await window.locator('text=src').first().click();
+  await window.locator('text=a.ts').first().click();
+  const cm = window.locator('.cm-content');
+  await expect(cm).toContainText('export const a', { timeout: 10_000 });
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await expect.poll(async () => (await cmSelection(cm)).head).toBe(20);
+  await cm.getByText('export', { exact: true }).click({ button: 'right' });
+  await expect.poll(() => recorded(electronApp)).toHaveLength(1);
+  const sel = await cmSelection(cm);
+  expect(sel.text).toBe('');
+  expect(sel.head).toBeGreaterThan(0);
+  expect(sel.head).toBeLessThan(6);
+  // 选区读进 CodeMirror 是异步的(selectionchange):稍等后仍是光标
+  await window.waitForTimeout(300);
+  expect((await cmSelection(cm)).text).toBe('');
+  expect(await cm.evaluate((el) => el.ownerDocument.getSelection()?.isCollapsed)).toBe(true);
+
+  await window.keyboard.press('Escape');
+  await window.keyboard.press('ControlOrMeta+a');
+  await expect.poll(async () => (await cmSelection(cm)).text).toBe('export const a = 1;\n');
+  await cm.getByText('const', { exact: true }).click({ button: 'right' });
+  await expect.poll(() => recorded(electronApp)).toHaveLength(2);
+  await window.waitForTimeout(300);
+  expect((await cmSelection(cm)).text).toBe('export const a = 1;\n');
+});
+
+/** 改脏 a.ts → 外部改盘 → ⌘S 冲突框 →「比较」→ 差异 tab(左磁盘只读 / 右你的版本)。 */
+async function openConflictCompare(window: Page, workspaceRoot: string): Promise<Locator> {
+  await window.locator('text=src').first().click();
+  await window.locator('text=a.ts').first().click();
+  const cm = window.locator('.cm-content').first();
+  await expect(cm).toBeVisible({ timeout: 10_000 });
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('// mine\n');
+  writeFileSync(path.join(workspaceRoot, 'src/a.ts'), 'export const theirs = 1;\n');
+  await window.keyboard.press('ControlOrMeta+s');
+  const dialog = window.getByRole('alertdialog');
+  await expect(dialog).toBeVisible({ timeout: 5_000 });
+  await dialog.getByRole('button', { name: /^(比较|Compare|비교)$/ }).click();
+  const panel = window.locator('[data-conflict-diff-panel]');
+  await expect(panel.locator('.cm-merge-a .cm-content')).toContainText('theirs', { timeout: 10_000 });
+  return panel;
+}
+
+// 第 243 轮 B 组:冲突比较两侧也是代码编辑器菜单(VSCode 差异编辑器);只读的磁盘侧没有更改所有匹配项 / 剪切 / 粘贴(VSCode when: writable)
+test('冲突比较两侧右键:你的版本 = 代码编辑器菜单;磁盘侧(只读)= 复制 / ─ / 命令面板', async ({ window, electronApp, workspaceRoot }) => {
+  const panel = await openConflictCompare(window, workspaceRoot);
+  await recordMenus(electronApp);
+  await panel.locator('.cm-merge-b .cm-content').getByText('mine').click({ button: 'right' });
+  await expect.poll(() => recorded(electronApp)).toEqual([
+    ['editor.action.changeAll', 'separator', 'cut', 'copy', 'paste', 'separator', 'workbench.action.showCommands'],
+  ]);
+  await panel.locator('.cm-merge-a .cm-content').getByText('theirs').click({ button: 'right' });
+  await expect.poll(() => recorded(electronApp)).toHaveLength(2);
+  expect((await recorded(electronApp))![1]).toEqual(['copy', 'separator', 'workbench.action.showCommands']);
+  // 磁盘侧右键同样不选词
+  expect((await cmSelection(panel.locator('.cm-merge-a .cm-content'))).text).toBe('');
+});
+
+test('搜索编辑器结果(只读)右键:复制 / ─ / 命令面板', async ({ window, electronApp }) => {
+  await window.locator('text=src').first().click();
+  await window.keyboard.press('ControlOrMeta+Shift+KeyF');
+  const input = window.locator('[data-testid=search-panel]').getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
+  await expect(input).toBeFocused({ timeout: 10_000 });
+  await input.fill('export');
+  await expect(window.locator('[data-testid=search-panel] [data-search-status]')).toHaveText(/2/, { timeout: 10_000 });
+  await input.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Alt+Enter');
+  const results = window.locator('[data-search-editor] .cm-content');
+  await expect(results).toContainText('a.ts', { timeout: 10_000 });
+  await recordMenus(electronApp);
+  await results.getByText('a.ts').first().click({ button: 'right' });
+  await expect.poll(() => recorded(electronApp)).toEqual([['copy', 'separator', 'workbench.action.showCommands']]);
 });
 
 test('JSON 文件右键多出「格式化文档」;点「更改所有匹配项」选中光标处单词的所有匹配', async ({ window, electronApp, workspaceRoot }) => {

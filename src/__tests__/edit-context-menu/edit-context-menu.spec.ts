@@ -239,6 +239,14 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
     expect(MENU_COMMAND_IDS).toContain('editor.action.revealDefinition');
   });
 
+  // VSCode 剪切 / 粘贴(clipboard.ts)与更改所有匹配项(CompatChangeAll precondition)都要求 EditorContextKeys.writable:只读编辑器不显示
+  it('标记 code-readonly(只读:冲突比较的磁盘侧、搜索编辑器结果)→ 复制 / ─ / 命令面板…(没有更改所有匹配项 / 剪切 / 粘贴)', async () => {
+    const { rightClick } = editorWindow('code-readonly');
+    rightClick({ isEditable: true, selectionText: 'a', editFlags: ALL });
+    await vi.waitFor(() => expect(popup).toHaveBeenCalled());
+    expect(shape()).toEqual(['copy', 'separator', 'workbench.action.showCommands']);
+  });
+
   it('点击编辑器项 → 菜单命令发给该窗口(popout 子窗由 sendMenuCommand 转给其主窗)', async () => {
     const { win, rightClick } = editorWindow('code-format');
     rightClick({ isEditable: true, selectionText: 'a', editFlags: ALL });

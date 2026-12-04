@@ -7,8 +7,11 @@
 
 export const EDITOR_CONTEXT_MENU_ATTR = 'data-co-editor-context-menu';
 
-/** code = 代码编辑器 / Markdown 源码模式;code-format = 另有格式化程序(格式化文档项);code-definition = 另有转到定义(TS / JS)。 */
-export const EDITOR_CONTEXT_MENU_KINDS = ['code', 'code-format', 'code-definition'] as const;
+/**
+ * code = 代码编辑器 / Markdown 源码模式;code-format = 另有格式化程序(格式化文档项);code-definition = 另有转到定义(TS / JS);
+ * code-readonly = 只读(冲突比较的磁盘侧、搜索编辑器结果:没有更改所有匹配项 / 剪切 / 粘贴,VSCode 这些项 when / precondition 含 writable)。
+ */
+export const EDITOR_CONTEXT_MENU_KINDS = ['code', 'code-format', 'code-definition', 'code-readonly'] as const;
 export type EditorContextMenuKind = (typeof EDITOR_CONTEXT_MENU_KINDS)[number];
 
 export function isEditorContextMenuKind(v: unknown): v is EditorContextMenuKind {

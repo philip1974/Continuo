@@ -44,6 +44,7 @@ import { errorCodeOf, errorMessage } from '../../../electron/shared/error-messag
 import { codeEditorBasicSetup } from './codemirror-basic-setup';
 import { textCommandTarget } from './codemirror-text-commands';
 import { codeEditorFind } from './codemirror-find';
+import { codeEditorContextMenuMarker } from './codemirror-context-menu';
 import { codeEditorTheme } from './code-editor-theme';
 import { editorCursor, useEditorCursorOptions } from './codemirror-cursor';
 import { editorWordWrap } from './codemirror-wrapping-indent';
@@ -373,6 +374,8 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       // 命令);查找面板同代码编辑器。BDD: src/__tests__/editor-save-conflict-compare/
       textCommandTarget(),
       codeEditorFind,
+      // 右键 = VSCode 编辑器右键菜单(只读的左侧只有复制 / 命令面板;BDD: src/__tests__/edit-context-menu/)
+      codeEditorContextMenuMarker,
       navKeys,
       themeCompartment.current.of(codeEditorTheme(resolved)),
       cursorCompartment.current.of(editorCursor(cursorRef.current)),
