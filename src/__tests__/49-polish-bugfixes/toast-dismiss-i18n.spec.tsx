@@ -38,4 +38,22 @@ describe('打磨 R37 — Toast 关闭按钮 a11y i18n', () => {
     const btn = container.querySelector('.toast__dismiss')!;
     expect(btn.getAttribute('aria-label')).toBe('Dismiss');
   });
+
+  // 第 246 轮:仅图标的 × 悬停须有提示(全应用提示统一原生 title,同 FolderTree 等关闭按钮;VSCode「Clear Notification」悬停提示)。
+  it.each([
+    ['zh', '关闭'],
+    ['en', 'Dismiss'],
+    ['ko', '닫기'],
+  ] as const)('%s locale → × 的 title 与 aria-label 同为本地化文案「%s」', (locale, label) => {
+    setLocale(locale);
+    const { container } = render(
+      <NotificationsProvider>
+        <ToastViewport />
+      </NotificationsProvider>,
+    );
+    act(() => notify.info('hi'));
+    const btn = container.querySelector('.toast__dismiss')!;
+    expect(btn.getAttribute('title')).toBe(label);
+    expect(btn.getAttribute('aria-label')).toBe(label);
+  });
 });

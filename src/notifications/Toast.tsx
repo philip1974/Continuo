@@ -115,11 +115,13 @@ export function Toast({
       ) : (
         body
       )}
-      {/* native button:样式由 toast.css 的 .toast__dismiss 定义(token-only),toast 暂留本目录未并入 design。 */}
+      {/* native button:样式由 toast.css 的 .toast__dismiss 定义(token-only),toast 暂留本目录未并入 design。
+          仅图标 → 悬停提示走原生 title(VSCode「Clear Notification」悬停提示;不附快捷键:toast 里 Delete / ⌫ 不关闭通知)。 */}
       <button
         type="button"
         className="toast__dismiss"
         aria-label={dismissLabel}
+        title={dismissLabel}
         onClick={() => onDismiss(id)}
       >
         ×
