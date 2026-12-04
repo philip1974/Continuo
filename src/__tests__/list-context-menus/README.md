@@ -9,6 +9,8 @@
   右键按下即聚焦本行,Esc 后回到本行;回焦后行上画键盘焦点环(`focus-visible` 1px 内嵌 `outline-focus-ring`,与搜索结果树 /
   资源管理器行同一组类,鼠标点击不画;`--md-focus-ring` 对 surface 各级底色亮 / 暗 ≥ 3:1)。
 - 菜单画在触发行所在文档:popout 子窗里的搜索面板 / 设置页,菜单画在子窗。
+- 触摸 / 笔长按 = 右键所按行(菜单作用于所按行,如搜索结果长按第 N 行「消除」移除第 N 行),见
+  `src/__tests__/tab-context-menu/README.md`「触摸 / 笔长按」。
 - 不适用的项置灰或隐藏(按 VSCode)。文案三语(en / zh / ko)。复制失败给 toast。
 
 ## 搜索结果(`search-context-menu.spec.tsx`,VSCode `MenuId.SearchContext`)

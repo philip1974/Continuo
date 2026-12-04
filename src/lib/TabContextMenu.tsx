@@ -10,6 +10,7 @@ import { useCallback, useRef, useState, type KeyboardEvent, type ReactElement } 
 import { MenuItem } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { dispatchContextMenuAt, isContextMenuKey } from './context-menu-key';
+import { useLongPressContextMenu } from './long-press-context-menu';
 import { CONTEXT_MENU_CONTENT_CLASS_NAME, focusContextMenuTargetIfLost, useDismissContextMenu } from './menu-surface';
 
 export type TabMenuEntry =
@@ -68,9 +69,12 @@ export function TabContextMenu({
   // 菜单开着、以及关闭后到焦点还原为止(Radix 卸载后 setTimeout 里才调 onCloseAutoFocus)触发区带 data-menu-open:
   // 搜索结果树保持活动选中色(tree-active,见 tailwind.css),关菜单不闪一帧非活动。
   const [menuActive, setMenuActive] = useState(false);
+  // 触摸 / 笔长按 = 在按下处右键:下面 onContextMenu 的登记(打开前焦点、popout 宿主)与行上的登记照常(见 long-press-context-menu)。
+  const longPress = useLongPressContextMenu();
   return (
     <Menu.Root
       onOpenChange={(next) => {
+        if (next && !longPress.acceptOpen()) return;
         setOpen(next);
         if (next) setMenuActive(true);
       }}
@@ -82,7 +86,9 @@ export function TabContextMenu({
         // 别的菜单开着时右键本处:焦点还在旧菜单 / 已丢失 → 先给到右键的 tab / 行(见 focusContextMenuTargetIfLost)。
         // 捕获阶段:早于触发区自己的 contextmenu(搜索结果树据此设活动行,获焦时的「默认首行」不得盖过它)。
         onContextMenuCapture={focusContextMenuTargetIfLost}
+        onPointerDown={longPress.onPointerDown}
         onContextMenu={(e) => {
+          longPress.onContextMenu(e);
           // 记下打开前的焦点(右键按下 / Shift+F10 时在 tab 上),按触发区所在文档取 —— popout 子窗里全局 document 是主窗。
           // 不直接用 currentTarget:编辑器 tab 的触发区是 display:contents 包裹层,不可聚焦。
           // 不用 instanceof HTMLElement:子窗元素属子窗 realm。

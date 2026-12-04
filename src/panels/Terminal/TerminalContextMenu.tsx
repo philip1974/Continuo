@@ -11,6 +11,7 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { MenuItem } from '@/design';
 import { useT } from '@/i18n';
 import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissContextMenu } from '@/lib/menu-surface';
+import { useLongPressContextMenu } from '@/lib/long-press-context-menu';
 import { hotkeyText, useRegisteredCommandHotkeyText } from '@/lib/hotkey-label';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { coApp } from '@/plugins/co-app';
@@ -92,9 +93,12 @@ export function TerminalContextMenu({
   // 外部拖入 / 窗口失焦关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open。
   const [open, setOpen] = useState(false);
   const dismissContextMenu = useDismissContextMenu(useCallback(() => setOpen(false), []));
+  // 触摸 / 笔长按 = 在按下处右键(button 0,不走 Windows 右键复制粘贴):popout 宿主登记照常(见 long-press-context-menu)。
+  const longPress = useLongPressContextMenu();
   return (
     <Menu.Root
       onOpenChange={(next) => {
+        if (next && !longPress.acceptOpen()) return;
         if (next) setHasSelection(actions.hasSelection());
         setOpen(next);
       }}
@@ -102,7 +106,9 @@ export function TerminalContextMenu({
       <Menu.Trigger
         data-state={open ? 'open' : 'closed'}
         asChild
+        onPointerDown={longPress.onPointerDown}
         onContextMenu={(e) => {
+          longPress.onContextMenu(e);
           if (isTerminalRightClickCopyPaste(e)) {
             // preventDefault:Radix 不再打开菜单(composeEventHandlers 见 defaultPrevented 即跳过)。
             e.preventDefault();

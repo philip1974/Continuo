@@ -6,6 +6,7 @@ import { createMenuFocusRestore, type MenuFocusRestore } from './menu-close-focu
 import type { FileEntry } from '@/lib/fs/types';
 import { osVariantKey, useT } from '@/i18n';
 import { CONTEXT_MENU_CONTENT_CLASS_NAME, focusContextMenuTargetIfLost, useDismissContextMenu } from '@/lib/menu-surface';
+import { useLongPressContextMenu } from '@/lib/long-press-context-menu';
 import {
   filterVisible,
   isExplorerContextMenuItemVisible,
@@ -189,10 +190,16 @@ export function ContextMenu({
   // 菜单开着、以及关闭后到焦点还原为止(Radix FocusScope 卸载后 setTimeout 才还原焦点)触发区带 data-menu-open:
   // 所在树保持活动选中色(tree-active,见 tailwind.css),关菜单不闪一帧非活动(VSCode 无中间帧)。
   const [menuActive, setMenuActive] = useState(false);
-  const onOpenChange = useCallback((next: boolean) => {
-    setOpen(next);
-    if (next) setMenuActive(true);
-  }, []);
+  // 触摸 / 笔长按 = 在按下处右键:只开最内层(行)菜单,行上 onContextMenu 的目标登记照常(见 long-press-context-menu)。
+  const longPress = useLongPressContextMenu();
+  const onOpenChange = useCallback(
+    (next: boolean) => {
+      if (next && !longPress.acceptOpen()) return;
+      setOpen(next);
+      if (next) setMenuActive(true);
+    },
+    [longPress],
+  );
   const onFocusRestored = useCallback(() => setMenuActive(false), []);
 
   return (
@@ -204,6 +211,8 @@ export function ContextMenu({
         // 别的菜单开着时右键本行 / 空白处:焦点还在旧菜单 / 已丢失 → 先给到右键的行(树容器),Radix 关闭后据此还原。
         // 捕获阶段:早于行 / 树自己的 contextmenu(同 TabContextMenu)
         onContextMenuCapture={focusContextMenuTargetIfLost}
+        onContextMenu={longPress.onContextMenu}
+        onPointerDown={longPress.onPointerDown}
       >
         {children}
       </Menu.Trigger>

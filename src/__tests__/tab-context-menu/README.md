@@ -75,8 +75,21 @@
 tab 聚焦时 **Shift+F10 / 菜单键** 在 tab 左下角打开菜单(与终端右键菜单同一判定 `src/lib/context-menu-key.ts`);菜单内
 方向键 / Enter / Esc 由 Radix 负责。双击 tab 切换组大小、菜单末尾「最大化组」见 `src/__tests__/dock-group-sizes/`;双击 tab 栏空白不做(前几轮已评估)。
 
+## 触摸 / 笔长按
+
+长按 = 在按下处右键(VSCode `base/browser/touch.ts` 长按派发 Contextmenu 手势,带 initialTarget,与右键同一处理):
+**只开所按项的菜单**,菜单作用于所按项。Radix 的长按是每个触发区各自的 700ms 计时器、到时直接打开、不派发 contextmenu ——
+嵌套触发区(资源管理器空白处菜单包住行菜单)会各开一个,触发区 / 行上 contextmenu 里的目标登记(资源管理器多选作用集、搜索结果
+活动行、tab 打开前焦点与 popout 宿主、终端 popout 宿主)被跳过。共享 `src/lib/long-press-context-menu.ts`:触摸 / 笔按下由最内层
+触发区记下按下的元素与坐标,计时器打开时改为在该元素上派发 contextmenu(button 0)走右键路径,外层计时器的打开忽略;之后系统
+若再派发 contextmenu(Windows 抬手)= 再右键同一处,不重复开、不改目标。本外壳、资源管理器、终端右键菜单共用;鼠标右键不变。
+
 ## 规范
 
+`long-press-context-menu.spec.tsx`(触摸 / 笔长按嵌套触发区只开行菜单、行上 contextmenu 登记照常、Esc 一次不留菜单、系统随后
+再派发 contextmenu 仍一个、长按空白处开空白菜单、鼠标路径不变、长按中途移动不打开、tab 长按后 Esc 焦点回 tab);真机 e2e
+`tests/e2e/touch-long-press-context-menu.spec.ts`(资源管理器多选后长按只作用于所按行、搜索结果长按第 N 行「消除」移除第 N 行、
+编辑器 tab 长按);
 `tab-context-menu-focus.spec.tsx`(右键关闭后确认框拿到焦点、不弹框时焦点进新的活动编辑器、关掉非活动的被右键 tab 后焦点留在活动编辑器、外壳「菜单关闭后才执行」语义、
 动作移动焦点(含同步移动)时不还原 / 不移动时回 tab、子窗点外部焦点丢失时回 tab);
 `tab-context-menu.spec.tsx`(目标集合、批量确认推进、两类 tab 的菜单项与动作、键盘打开、dock 批量关闭先问完再关 / 遇取消
