@@ -11,7 +11,7 @@ import { tWithFallback } from '@/i18n';
 import { runRegisteredCommand } from '@/lib/run-contributed-action';
 import { canonicalHotkeyKey, detectPlatform, type Platform } from './format-hotkey';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
-import { baseKeyForShifted, legacyHotkeyKey, physicalHotkeyKey } from './event-hotkey-key';
+import { baseKeyForShifted, layoutShiftedSymbolKey, legacyHotkeyKey, physicalHotkeyKey } from './event-hotkey-key';
 import { resolveActiveHotkeys, reservedHotkeyOfCommand } from '@/plugins/picker/use-picker-toggle-hotkey';
 import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { hasOpenModalIn } from '@/design/Modal';
@@ -189,14 +189,20 @@ function compileCombo(combo: string, platform: Platform): ComboSignature | null 
 function signatureMatches(sig: ComboSignature, e: KeyboardEvent): boolean {
   const physical = physicalHotkeyKey(e);
   const legacyKey = legacyHotkeyKey(e, physical);
-  return signatureMatchesKey(sig, e, physical ?? legacyKey) || signatureMatchesKey(sig, e, legacyKey);
+  const shiftedSymbol = layoutShiftedSymbolKey(e);
+  return (
+    signatureMatchesKey(sig, e, physical ?? legacyKey) ||
+    signatureMatchesKey(sig, e, legacyKey) ||
+    (shiftedSymbol !== undefined && signatureMatchesKey(sig, e, shiftedSymbol, false))
+  );
 }
 
-function signatureMatchesKey(sig: ComboSignature, e: KeyboardEvent, keyLower: string): boolean {
+/** shift:按哪种 ⇧ 状态比较(非 US 布局 ⇧ 打出的符号候选按无 ⇧ 比较)。 */
+function signatureMatchesKey(sig: ComboSignature, e: KeyboardEvent, keyLower: string, shift = e.shiftKey): boolean {
   return (
     sig.wantMeta === e.metaKey &&
     sig.wantCtrl === e.ctrlKey &&
-    sig.wantShift === e.shiftKey &&
+    sig.wantShift === shift &&
     sig.wantAlt === e.altKey &&
     keyLower === sig.key
   );
@@ -390,8 +396,13 @@ function firstMatchingBinding(
   const key = physical ?? legacyKey;
   // 上下文条件(when)不成立的绑定跳过,让给表中后面的同键绑定(编辑器外的 ⇧⌘Enter 归终端缩放)
   for (const b of bindings) if (signatureMatchesKey(b.sig, e, key) && whenHolds(b.cmd.when, e)) return b;
-  if (key === legacyKey) return undefined;
-  for (const b of bindings) if (signatureMatchesKey(b.sig, e, legacyKey) && whenHolds(b.cmd.when, e)) return b;
+  if (key !== legacyKey) {
+    for (const b of bindings) if (signatureMatchesKey(b.sig, e, legacyKey) && whenHolds(b.cmd.when, e)) return b;
+  }
+  // 再找不到:非 US 布局 ⇧ 打出的符号按无 ⇧ + 该符号匹配(德语 ⇧⌘7 → mod+/)
+  const shiftedSymbol = layoutShiftedSymbolKey(e);
+  if (shiftedSymbol === undefined) return undefined;
+  for (const b of bindings) if (signatureMatchesKey(b.sig, e, shiftedSymbol, false) && whenHolds(b.cmd.when, e)) return b;
   return undefined;
 }
 

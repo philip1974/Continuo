@@ -97,6 +97,25 @@ export function physicalHotkeyKey(
 }
 
 /**
+ * 非 US 布局按 ⇧ 打出的 ASCII 符号(德语 ⇧7 → `/`、法语 ⇧. → `/`)作为「无 ⇧」组合的主键候选:德语 ⇧⌘7 触发 `mod+/`
+ *(VSCode macLinuxKeyboardMapper 按布局把 CtrlCmd+/ 解析为 ⇧⌘7)。只在精确物理键无命中时用(见 firstMatchingBinding)。
+ * 符号是 e.code 的 US 基础字符或 US 上档字符(US 布局 ⇧/ → `?`)、e.code 不在 US 表、按着 ⌥、字母 / 数字时不产生候选。
+ * 录制不用它(仍记物理键)。
+ */
+export function layoutShiftedSymbolKey(
+  e: Pick<KeyboardEvent, 'key' | 'code' | 'altKey' | 'shiftKey'>,
+): string | undefined {
+  const key = e.key;
+  if (!e.shiftKey || e.altKey || key.length !== 1) return undefined;
+  const c = key.charCodeAt(0);
+  if (c <= 32 || c >= 127 || isAsciiLetter(c) || (c >= 48 && c <= 57)) return undefined;
+  const usBase = typeof e.code === 'string' ? US_CODE_KEYS.get(e.code) : undefined;
+  // e.code 不在 US 表(IntlBackslash、缺 code 的合成事件)无从判断是否布局字符 → 不产生候选
+  if (usBase === undefined || key === usBase || US_SHIFTED_TO_BASE.get(key) === usBase) return undefined;
+  return key;
+}
+
+/**
  * 匹配时的旧写法兜底主键(旧版按 e.key 录下的 alt+˚ / alt+dead 等)。小键盘键与空格不兜底:小键盘与主键盘是不同的键
  *(VSCode 同),⌘Numpad1 不再触发 mod+1;空格的 e.key 是空白,旧写法本就不可表示。
  */

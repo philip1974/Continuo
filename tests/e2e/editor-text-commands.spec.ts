@@ -119,6 +119,22 @@ test('把「切换行注释」改到 ⇧⌘Y:新键生效,旧键 ⌘/ 不再注�
   await expect.poll(() => lines(win)).toEqual(['// one', 'two', 'three']);
 });
 
+test('德语布局 ⇧⌘7(打出 /)切换行注释(VSCode mac_de_ch 把 ⌘/ 解析为 ⇧⌘7)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  // 不改系统键盘布局:CDP 直接派发德语布局下 ⇧⌘7 的按键(e.key '/'、e.code Digit7)
+  const cdp = await win.context().newCDPSession(win);
+  const germanShiftCmd7 = async (): Promise<void> => {
+    const base = { modifiers: 4 | 8, key: '/', code: 'Digit7', windowsVirtualKeyCode: 55, nativeVirtualKeyCode: 55 };
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  };
+  await germanShiftCmd7();
+  await expect.poll(() => lines(win)).toEqual(['// one', 'two', 'three']);
+  await germanShiftCmd7();
+  await expect.poll(() => lines(win)).toEqual(['one', 'two', 'three']);
+});
+
 test('命令面板执行「切换行注释」:注释当前行,焦点回到编辑器', async () => {
   test.setTimeout(90_000);
   const win = await launch();

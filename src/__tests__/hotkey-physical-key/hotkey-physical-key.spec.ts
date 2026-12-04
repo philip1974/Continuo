@@ -176,3 +176,46 @@ describe('小键盘:按 VSCode numpad 键名录制与匹配,与主键盘区分',
     expect(eventHotkeyKey(ev({ key: 'End', code: 'Numpad1' }))).toBe('end');
   });
 });
+
+// 非 US 布局要按 ⇧ 才打出的 ASCII 符号:精确物理键无命中时,按「去掉 ⇧、以该符号为键」再试(VSCode mac_de_ch 把
+// CtrlCmd+/ 解析为 ⇧⌘7,macLinuxKeyboardMapper.test.ts)。
+describe('非 US 布局:⇧ 打出的符号按符号本身匹配', () => {
+  const germanSlash = ev({ key: '/', code: 'Digit7', shiftKey: true, metaKey: true });
+  const frenchSlash = ev({ key: '/', code: 'Period', shiftKey: true, metaKey: true });
+
+  it.each([
+    ['德语 ⇧⌘7', germanSlash],
+    ['法语 ⇧⌘.', frenchSlash],
+  ])('%s(e.key 为 /)触发 mod+/', (_name, e) => {
+    expect(matchesHotkey('mod+/', e, 'mac')).toBe(true);
+    expect(winningCommandFor(e, [spec('comment', 'mod+/')], 'mac', {})?.id).toBe('comment');
+  });
+
+  it('精确物理键优先:同时绑了 mod+shift+7 时德语 ⇧⌘7 归它', () => {
+    const commands = [spec('comment', 'mod+/'), spec('seven', 'mod+shift+7')];
+    expect(winningCommandFor(germanSlash, commands, 'mac', {})?.id).toBe('seven');
+  });
+
+  it('录制仍记物理键(德语 ⇧⌘7 录成 mod+shift+7)', () => {
+    expect(eventToCombo(germanSlash, 'mac')).toBe('mod+shift+7');
+  });
+
+  it('US 布局 ⇧⌘/(e.key 为 ?)不触发 mod+/,也不触发无 ⇧ 的 mod+?', () => {
+    const e = ev({ key: '?', code: 'Slash', shiftKey: true, metaKey: true });
+    expect(matchesHotkey('mod+/', e, 'mac')).toBe(false);
+    expect(matchesHotkey('mod+?', e, 'mac')).toBe(false);
+  });
+
+  it('US 布局 ⇧⌘7(e.key 为 &)仍是 mod+shift+7,不触发 mod+/', () => {
+    const e = ev({ key: '&', code: 'Digit7', shiftKey: true, metaKey: true });
+    expect(eventToCombo(e, 'mac')).toBe('mod+shift+7');
+    expect(winningCommandFor(e, [spec('comment', 'mod+/'), spec('seven', 'mod+shift+7')], 'mac', {})?.id).toBe('seven');
+    expect(winningCommandFor(e, [spec('comment', 'mod+/')], 'mac', {})).toBeUndefined();
+  });
+
+  it('按着 ⌥ 时不产生该候选(⌥ 层符号不支持,见 README 取舍)', () => {
+    expect(
+      matchesHotkey('mod+/', ev({ key: '/', code: 'Digit7', shiftKey: true, altKey: true, metaKey: true }), 'mac'),
+    ).toBe(false);
+  });
+});
