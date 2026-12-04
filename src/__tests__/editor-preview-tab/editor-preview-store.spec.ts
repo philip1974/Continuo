@@ -149,6 +149,19 @@ describe('单组', () => {
     st().renamePath(C, '/w/c2.ts');
     expect(previewOf()).toBe(B);
   });
+
+  it('组内移到别的位置(左移 / 右移 / 拖到 tab 栏)→ 转常驻;位置没变不转(VSCode doMoveEditorInsideGroup 移动后 pin)', () => {
+    open(A);
+    open(B);
+    open(C, { preview: true });
+    expect(st().moveTab(C, 'editor', 'editor', 2)).toBe(false);
+    expect(previewOf()).toBe(C);
+    expect(st().moveTab(C, 'editor', 'editor', 1)).toBe(true);
+    expect(ids()).toEqual([A, C, B]);
+    expect(previewOf()).toBeUndefined();
+    open(D, { preview: true });
+    expect(ids()).toEqual([A, C, B, D]);
+  });
 });
 
 describe('多组', () => {

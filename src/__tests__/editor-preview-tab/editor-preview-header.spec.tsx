@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { EditorHeader } from '../../panels/Editor/EditorHeader';
 import { createTab, groupPreviewTabIdOf, useEditorStore } from '../../stores/editor.store';
-import { setLocale, t } from '../../i18n';
+import { osVariantKey, setLocale, t } from '../../i18n';
 import { coApp } from '../../plugins/co-app';
 import { EditorActionRegistry } from '../../plugins/registries/EditorActionRegistry';
 import { closeActiveGroupEditors } from '../../panels/Editor/editor-commands';
@@ -39,6 +39,19 @@ describe('预览 tab 的显示', () => {
     render(<EditorHeader onCloseRequest={vi.fn()} />);
     expect(tabEl(PREVIEW_B).querySelector('.italic')?.textContent).toBe('b.ts');
     expect(tabEl('a.ts').querySelector('.italic')).toBeNull();
+  });
+
+  it('同名文件的区分描述:预览 tab 的也斜体(VSCode .monaco-icon-label.italic 名称与描述都斜体),常驻 tab 的不是', () => {
+    act(() => {
+      const st = useEditorStore.getState();
+      st.closeTab(B);
+      st.openTab(createTab('/w/x/b.ts', ''));
+      st.openTab(createTab('/w/y/b.ts', ''), { preview: true });
+    });
+    render(<EditorHeader onCloseRequest={vi.fn()} />);
+    const [pinned, preview] = screen.getAllByTestId('tab-description');
+    expect(pinned!.classList.contains('italic')).toBe(false);
+    expect(preview!.classList.contains('italic')).toBe(true);
   });
 
   it('可访问名称:预览 tab 追加「，预览」(VSCode computeEditorAriaLabel),常驻 tab 就是文件名;转常驻后后缀去掉', () => {
@@ -124,13 +137,14 @@ describe('预览 tab 右键「保持打开」(VSCode EditorTitleContext 3_previe
   beforeEach(() => setLocale('zh'));
   afterEach(() => setLocale('en'));
 
-  it('预览 tab 右键:关闭类之后一组「保持打开」(无键位:VSCode ⌘K Enter 是和弦);点击 → 转常驻', async () => {
+  it('预览 tab 右键:「在 Finder 中显示」之后、「固定」之前是「保持打开」(VSCode 3_preview 组在 2_files 之后;无键位:⌘K Enter 是和弦);点击 → 转常驻', async () => {
     render(<EditorHeader onCloseRequest={vi.fn()} onCloseTabsRequest={vi.fn()} />);
     fireEvent.contextMenu(tabEl(/^b\.ts，预览$/));
     const labels = items().map(labelOf);
     const keepOpen = t('shell.tab.ctx.keep_open');
     expect(keepOpen).toBe('保持打开');
-    expect(labels.indexOf(keepOpen)).toBe(labels.indexOf(t('shell.tab.ctx.close_all')) + 1);
+    expect(labels.indexOf(keepOpen)).toBe(labels.indexOf(t(osVariantKey('panels.explorer.ctx.reveal_in_finder'))) + 1);
+    expect(labels.indexOf(t('shell.tab.ctx.pin'))).toBe(labels.indexOf(keepOpen) + 1);
     const item = items().find((el) => labelOf(el) === keepOpen)!;
     expect(item.querySelector('.wm-menu-item__shortcut')).toBeNull();
     fireEvent.click(item);

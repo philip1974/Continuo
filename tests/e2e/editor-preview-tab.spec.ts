@@ -166,6 +166,21 @@ test('预览 tab 右键「关闭其他」→ 留下的它转常驻,再单击别�
   await expect(tabs(main).filter({ hasText: 'b.ts' })).toHaveCount(1);
 });
 
+// 第 229 轮:组内移动到别的位置即转常驻(VSCode doMoveEditorInsideGroup 移动后 pin),再单击别的文件不替换它
+test('预览 tab 左移(移动编辑器命令)→ 转常驻,再单击别的文件新增 tab 而不替换它', async () => {
+  const { main } = await launch();
+  await fileRow(main, 'a.ts').dblclick();
+  await expect(tabs(main)).toHaveCount(1, { timeout: 10_000 });
+  await clickFile(main, 'c.md');
+  expect(await isItalic(main, 'c.md')).toBe(true);
+  expect(await main.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.moveEditorLeftInGroup'))).toBe(true);
+  await expect(tabs(main).first()).toContainText('c.md');
+  await expect.poll(() => isItalic(main, 'c.md')).toBe(false);
+  await clickFile(main, 'b.ts');
+  await expect(tabs(main)).toHaveCount(3);
+  await expect(tabs(main).filter({ hasText: 'c.md' })).toHaveCount(1);
+});
+
 test('设置关闭(编辑器设置页)→ 单击也常驻,已有预览 tab 转常驻', async () => {
   const { main } = await launch();
   await clickFile(main, 'a.ts');

@@ -9,7 +9,7 @@
 |---|---|---|
 | `moveEditorToNextGroup` / `PreviousGroup`(mac ⌃⌘→ / ⌃⌘←,Win/Linux Ctrl+Alt+→ / ←) | 移到下一个 / 上一个组;没有 → 向右 / 左**新建组**再移;目标组激活并获焦 | `editorActions.ts`、`editorCommands.ts` moveCopyEditorsToGroup |
 | `moveEditorToFirstGroup` / `LastGroup`(mac ⌃⌘1 / ⌃⌘9,Win/Linux Shift+Alt+1 / 9) | 移到第一个 / 最后一个组;已是 → 不动,不新建 | 同上 |
-| `moveEditorLeftInGroup` / `RightInGroup`(mac 和弦 ⌘K ⇧⌘← / →,Win/Linux Ctrl+Shift+PageUp / PageDown) | 组内左 / 右移一位,到头收住;越过固定区边界随之固定 / 取消固定 | `editorCommands.ts` moveTab、`editorGroupModel.ts` moveEditor |
+| `moveEditorLeftInGroup` / `RightInGroup`(mac 和弦 ⌘K ⇧⌘← / →,Win/Linux Ctrl+Shift+PageUp / PageDown) | 组内左 / 右移一位,到头收住;越过固定区边界随之固定 / 取消固定;位置变了预览 tab 转常驻 | `editorCommands.ts` moveTab、`editorGroupModel.ts` moveEditor、`editorGroupView.ts` doMoveEditorInsideGroup |
 | 跨组移动 | 固定状态保留(复制 / 拆分不保留);以常驻(pinned)打开;目标组已有该文件 → 用目标组那个(源固定则它也固定),源组关掉自己的 | `editorGroupView.ts` doMoveOrCopyEditorAcrossGroups、`editorGroupModel.ts` openEditor |
 | `pinEditor` / `unpinEditor`(和弦 ⌘K ⇧Enter,无非和弦默认键) | 固定:先转常驻,移到固定区末尾;取消:移到第一个非固定位置 | `editorGroupModel.ts` doStick / doUnstick |
 | 固定 tab 外观(`pinnedTabSizing` 默认 normal) | 宽度同普通 tab;关闭按钮换成「取消固定」图钉(`tabActionUnpinVisibility` 默认 true);读屏名「…，已固定」 | `multiEditorTabsControl.ts`、`editor.ts` |
@@ -34,7 +34,7 @@
      固定的仍固定(排在目标组固定区末尾);目标组已有该文件 → 用目标组那个;源组变空即关闭;目标组成为活动组、编辑器获焦;
      不进最近关闭栈。
    - 「下一组 / 上一组」按所在窗口的空间顺序(同 dock 标题「编辑器 N」,popout 子窗只在自己的组间);没有 → 向右 / 左拆出新组再移;
-     「第一组 / 最后一组」已是本组 → 不动。组内左移 / 右移到头收住,越过固定区边界随之固定 / 取消固定。
+     「第一组 / 最后一组」已是本组 → 不动。组内左移 / 右移到头收住,越过固定区边界随之固定 / 取消固定;位置变了预览 tab 转常驻(见 `editor-preview-tab` 规则 4)。
    - 入口:命令(各平台默认键同 VSCode;mac 组内左右移是和弦 → 无默认键)、tab 右键「移到上一组 / 移到下一组」。
 2. **固定 tab**:命令 pinEditor / unpinEditor(无默认键)、tab 右键「固定 / 取消固定」;固定的排在最左、图钉代替 ×(点图钉取消固定;
    中键 / Delete 不关);「关闭其他 / 右侧 / 已保存 / 全部关闭」与 closeAllEditors 跳过,closeAllGroups / 「关闭编辑器组」不跳过;

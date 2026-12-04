@@ -493,13 +493,6 @@ export const EditorHeader = memo(function EditorHeader({
         { label: t('shell.tab.ctx.close_saved'), onSelect: close('saved') },
         { label: t('shell.tab.ctx.close_all'), onSelect: close('all') },
         'separator',
-        // 预览 tab:「保持打开」(VSCode EditorTitleContext 3_preview keepEditor;⌘K Enter 是和弦,不显示键位);
-        //「固定 / 取消固定」同组(3_preview order 20;⌘K ⇧Enter 是和弦,不显示键位)。BDD: src/__tests__/editor-tab-management/
-        ...(tab.preview ? ([{ label: t('shell.tab.ctx.keep_open'), onSelect: () => keepTab(tab.id, groupId) }] satisfies TabMenuEntry[]) : []),
-        tab.sticky
-          ? { label: t('shell.tab.ctx.unpin'), onSelect: () => unpinEditor(tab.id, groupId) }
-          : { label: t('shell.tab.ctx.pin'), onSelect: () => pinEditor(tab.id, groupId) },
-        'separator',
         {
           label: t('panels.explorer.ctx.copy_path'),
           onSelect: () => void copyToClipboardOrNotify(tab.filePath, copyFailed),
@@ -527,6 +520,13 @@ export const EditorHeader = memo(function EditorHeader({
         ...(revealableInExplorer(tab.filePath) && !tab.orphaned && !untitled
           ? ([{ label: t('shell.tab.ctx.reveal_in_explorer'), onSelect: () => revealInExplorerView(tab.filePath) }] satisfies TabMenuEntry[])
           : []),
+        'separator',
+        // 预览 tab:「保持打开」(VSCode EditorTitleContext 3_preview keepEditor,排在 2_files「在 Finder 中显示」之后;⌘K Enter 是和弦,
+        // 不显示键位);「固定 / 取消固定」同组(3_preview order 20;⌘K ⇧Enter 是和弦,不显示键位)。BDD: src/__tests__/editor-tab-management/
+        ...(tab.preview ? ([{ label: t('shell.tab.ctx.keep_open'), onSelect: () => keepTab(tab.id, groupId) }] satisfies TabMenuEntry[]) : []),
+        tab.sticky
+          ? { label: t('shell.tab.ctx.unpin'), onSelect: () => unpinEditor(tab.id, groupId) }
+          : { label: t('shell.tab.ctx.pin'), onSelect: () => pinEditor(tab.id, groupId) },
         'separator',
         // svg:以源文本 / 图片预览重新打开(VSCode tab 右键是通用的「重新打开编辑器的方式…」,Continuo 只有这两种视图,直接给出)
         ...(isSvgPath(tab.filePath)
@@ -715,7 +715,7 @@ export const EditorHeader = memo(function EditorHeader({
                     : '',
               )}
             >
-              {/* 预览 tab 标题斜体(VSCode) */}
+              {/* 预览 tab 标题与同名区分描述都斜体(VSCode .monaco-icon-label.italic) */}
               {tab.preview ? (
                 <span className="italic" data-preview="true">
                   {title}
@@ -724,7 +724,7 @@ export const EditorHeader = memo(function EditorHeader({
                 title
               )}
               {description != null && (
-                <span data-testid="tab-description" className="ml-1.5 whitespace-pre text-fg-dim">
+                <span data-testid="tab-description" className={`ml-1.5 whitespace-pre text-fg-dim${tab.preview ? ' italic' : ''}`}>
                   {revealInvisibleChars(description)}
                 </span>
               )}

@@ -2443,7 +2443,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const srcSticky = groupStickyTabsOf(s, src.id);
       const wasSticky = srcSticky.includes(tabId);
       if (fromGroupId === toGroupId) {
-        // 组内移动(VSCode EditorGroupModel.moveEditor):越过固定区边界随之固定 / 取消固定
+        // 组内移动(VSCode EditorGroupModel.moveEditor):越过固定区边界随之固定 / 取消固定;位置变了预览 tab 即转常驻
+        // (VSCode doMoveEditorInsideGroup 移动后 pin)
         const from = src.tabIds.indexOf(tabId);
         const to = Math.min(Math.max(0, index ?? from), src.tabIds.length - 1);
         if (to === from) return s;
@@ -2454,7 +2455,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         return {
           ...withGroupOrder(s, src, order),
           stickyTabs: withStickyEntry(s.stickyTabs ?? EMPTY_STICKY_TABS, src.id, order.slice(0, count)),
-          ...(count > n && groupPreviewTabIdOf(s, src.id) === tabId ? { previewTabs: withPreviewEntry(s.previewTabs ?? EMPTY_PREVIEW_TABS, src.id, null) } : null),
+          ...(groupPreviewTabIdOf(s, src.id) === tabId ? { previewTabs: withPreviewEntry(s.previewTabs ?? EMPTY_PREVIEW_TABS, src.id, null) } : null),
           chromeVersion: s.chromeVersion + 1,
         };
       }
