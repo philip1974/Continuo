@@ -1,0 +1,50 @@
+// mac ⌃T 对调字符(VSCode editor.action.transposeLetters)。CodeMirror 的 transposeChars 在行尾把末字符与换行对调
+//(`ab|⏎cd` → `a⏎b|cd`),VSCode 在行尾对调光标前两个字符(`ba|⏎cd`)。代码编辑器(codemirror-basic-setup)与 Markdown 代码块共用。
+// BDD: src/__tests__/editor-text-commands/
+
+import { EditorSelection, findClusterBreak, Prec, type Extension, type Text } from '@codemirror/state';
+import { keymap, type Command } from '@codemirror/view';
+
+/** VSCode MoveOperations.leftPosition:前一个字形簇的起点;行首 → 上一行行尾;文档开头不动。 */
+function leftPosition(doc: Text, pos: number): number {
+  const line = doc.lineAt(pos);
+  if (pos > line.from) return line.from + findClusterBreak(line.text, pos - line.from, false);
+  return line.number > 1 ? pos - 1 : pos;
+}
+
+/** VSCode MoveOperations.rightPosition:下一个字形簇的终点;行尾 → 下一行行首;文档末尾不动。 */
+function rightPosition(doc: Text, pos: number): number {
+  const line = doc.lineAt(pos);
+  if (pos < line.to) return line.from + findClusterBreak(line.text, pos - line.from, true);
+  return line.number < doc.lines ? pos + 1 : pos;
+}
+
+/**
+ * 对调字符(mac ⌃T):每个空光标 —— 在行尾对调光标前两个字符,否则对调光标两侧的字符(行首时左侧是换行),光标落到对调范围之后;
+ * 有选区的跳过;文档开头、第 1 行只有一个字符时的行尾不动。文档末尾同行尾(`ab|` → `ba|`:此前 CodeMirror 不处理、落到系统 ⌃T 也是如此)。
+ * Ported from microsoft/vscode src/vs/editor/contrib/caretOperations/browser/transpose.ts(TransposeLettersAction),MIT License,
+ * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const transposeLetters: Command = (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  const { doc } = state;
+  const tr = state.changeByRange((range) => {
+    if (!range.empty) return { range };
+    const pos = range.head;
+    const end = pos === doc.lineAt(pos).to ? pos : rightPosition(doc, pos);
+    const middle = leftPosition(doc, end);
+    const begin = leftPosition(doc, middle);
+    if (begin === middle) return { range };
+    return {
+      changes: { from: begin, to: end, insert: doc.sliceString(middle, end) + doc.sliceString(begin, middle) },
+      range: EditorSelection.cursor(end),
+    };
+  });
+  if (!tr.changes.empty) view.dispatch(state.update(tr, { scrollIntoView: true, userEvent: 'move.character' }));
+  // 无可对调时也吃掉按键(VSCode 键绑定照常命中),不落到系统的 ⌃T
+  return true;
+};
+
+/** Markdown 代码块(Crepe 自带 CodeMirror 原版键表)的 mac ⌃T 同样换成 transposeLetters(markdownCodeBlockTheme 挂上)。 */
+export const replaceBasicSetupTransposeKey: Extension = Prec.high(keymap.of([{ mac: 'Ctrl-t', run: transposeLetters }]));

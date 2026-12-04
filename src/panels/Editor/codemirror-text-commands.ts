@@ -14,8 +14,6 @@ import {
   type Extension,
   type RangeSet,
   type SelectionRange,
-  type StateCommand,
-  type Transaction,
 } from '@codemirror/state';
 import {
   addCursorAbove,
@@ -33,10 +31,10 @@ import {
   selectLine,
   selectParentSyntax,
   toggleBlockComment,
-  toggleBlockCommentByLine,
   toggleComment,
   undoSelection,
 } from '@codemirror/commands';
+import { toggleBlockCommentAtCursor, toggleLineComment } from './codemirror-comment-commands';
 import {
   codeFolding,
   foldable,
@@ -297,73 +295,6 @@ function bracketJumpTarget(state: EditorState, pos: number): number | null {
   // 其后第一个括号(VSCode findNextBracket 不论是否配对)
   return at.find((p) => p >= pos) ?? null;
 }
-
-/** 块注释加在空处(插入 `/*  *\/` 整段,两个空格之间是空内容)时,光标该落的位置:开始符号 + 空格之后。 */
-function emptyBlockCommentCursors(tr: Transaction): Map<number, number> {
-  const inserted = new Map<number, number>();
-  tr.changes.iterChanges((fromA, toA, fromB, _toB, text) => {
-    if (fromA !== toA) return;
-    const m = /^(\S+) {2}(\S+)$/.exec(text.toString());
-    if (m) inserted.set(fromA, fromB + m[1]!.length + 1);
-  });
-  return inserted;
-}
-
-/** 跑一个 StateCommand,截下它要派发的事务(不派发)。 */
-function captureTransaction(state: EditorState, command: StateCommand): Transaction | null {
-  let tr: Transaction | null = null;
-  if (!command({ state, dispatch: (t) => void (tr = t) })) return null;
-  return tr;
-}
-
-/**
- * 切换块注释(⇧⌥A):CodeMirror toggleBlockComment,空光标加注释时光标放到 `/*  *\/` 两个空格之间(VSCode
- * BlockCommentCommand.computeCursorState:`f|oo` → `f/* | *\/oo`;CodeMirror 把光标留在注释前)。
- */
-export const toggleBlockCommentAtCursor: Command = (view) => {
-  const done = captureTransaction(view.state, toggleBlockComment);
-  if (!done) return false;
-  const inserted = emptyBlockCommentCursors(done);
-  const selection =
-    inserted.size === 0
-      ? undefined
-      : EditorSelection.create(
-        view.state.selection.ranges.map((r) => {
-          const at = r.empty ? inserted.get(r.head) : undefined;
-          return at === undefined ? r.map(done.changes) : EditorSelection.cursor(at);
-        }),
-        view.state.selection.mainIndex,
-      );
-  view.dispatch({ changes: done.changes, selection });
-  return true;
-};
-
-/**
- * 切换行注释(⌘/):有行注释的语言 → CodeMirror toggleComment;只有块注释的语言(CSS / HTML …)→ 按行加 / 去块注释,空光标的落点
- * 照 VSCode LineCommentCommand._executeBlockComment / computeCursorState:光标正好在插入开始符号处(行首)→ 落到「开始符号 + 空格」
- * 之后(`|a {}` → `/* |a {} *\/`);在行尾 → 留在结束符号前;空行 / 只有空白的行(插入整段 `/*  *\/`)→ 落在两个空格之间
- * (`|` → `/* | *\/`、HTML `<!-- | -->`)。CodeMirror 把光标留在插入的符号之前。
- * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/lineCommentCommand.ts(_executeBlockComment / computeCursorState),
- * MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
- */
-export const toggleLineComment: Command = (view) => {
-  const { state } = view;
-  const at = state.doc.lineAt(state.selection.main.from).from;
-  const config = state.languageDataAt<{ line?: string; block?: { open: string; close: string } }>('commentTokens', at, 1)[0] ?? {};
-  if (config.line || !config.block) return toggleComment(view);
-  const done = captureTransaction(state, toggleBlockCommentByLine);
-  if (!done) return false;
-  const emptyLine = emptyBlockCommentCursors(done);
-  const ranges = state.selection.ranges.map((r) => {
-    if (!r.empty) return r.map(done.changes);
-    const between = emptyLine.get(r.head);
-    if (between !== undefined) return EditorSelection.cursor(between);
-    // VSCode trackSelection:空光标在行尾 → 插在此处的文字落在光标后;否则光标随插入后移
-    return r.map(done.changes, r.head === state.doc.lineAt(r.head).to ? -1 : 1);
-  });
-  view.dispatch({ changes: done.changes, selection: EditorSelection.create(ranges, state.selection.mainIndex) });
-  return true;
-};
 
 /** 可见列的下一列(VSCode CursorColumns._nextVisibleColumn:tab 到下一个 tab stop,全角字符 / 表情占 2 列)。 */
 function nextVisibleColumn(codePoint: number, col: number, tabSize: number): number {

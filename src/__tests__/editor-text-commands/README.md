@@ -83,6 +83,16 @@
 6. **命令语义对齐 VSCode**(CodeMirror 原命令在这些点上不同):
    - **切换块注释**(⇧⌥A)无选区时插入 `/*  */`,光标落在两个空格之间(`f|oo` → `f/* | */oo`;VSCode `blockCommentCommand.ts`
      computeCursorState),此前光标留在注释前。有选区时照旧包住选区 / 去掉注释。
+   - **多选区切换注释各自判断**(⌘/ 与 ⇧⌥A;VSCode `CommentLineAction` / `BlockCommentAction` 为每个选区各建一个注释命令):
+     `// a⏎x⏎b` 第 1、3 行各一光标 ⌘/ → `a⏎x⏎// b`(此前所有选区合起来判断「有一行没注释就全加」→ `// // a⏎x⏎// b`);
+     `/* a */ b` 选中 `/* a */` 与 `b` ⇧⌥A → `a /* b */`(此前 `/* a */ /* b */`);只有块注释的语言(CSS / HTML)的 ⌘/ 同样逐行各自切换。
+     后一个选区的首行就是前一个选区的末行时,该行归前一个选区(VSCode `ignoreFirstLine`),同一行的多个光标只切换一次。单个选区的
+     加 / 去细节不变(同 CodeMirror:共同缩进、空行只在单行时加、去掉符号后一个空格)。Markdown 代码块(Crepe 自带键表)的 ⌘/ / ⇧⌥A
+     同样换成这两个命令。与 VSCode 的差异:同一行归谁按文档顺序(VSCode 按选区创建顺序)。
+   - **mac ⌃T 对调字符**(VSCode `editor.action.transposeLetters`):在行尾对调光标前两个字符,光标留在行尾(`ab|⏎cd|⏎` → `ba|⏎dc|⏎`;
+     此前 CodeMirror transposeChars 把末字符与换行对调 → `a⏎bc⏎d`);行中间对调光标两侧字符、光标右移一格,行首(非第 1 行)对调换行
+     与首字符(同前);文档末尾同行尾(`ab|` → `ba|`,同前:此前 CodeMirror 不处理、落到系统 ⌃T);有选区的跳过;文档开头、第 1 行
+     只有一个字符时的行尾不动(按键照样吃掉)。代码编辑器与 Markdown 代码块同。
    - **在上方插入行**(⇧⌘Enter;VSCode `cursorTypeEditOperations.lineInsertBefore`):第 1 行 → 在行首插一个无缩进的空行;
      其余行 → 等于在上一行行尾回车,新行缩进按语言规则算(与回车自动缩进同一算法,算不出时沿用上一行缩进)——
      `function f() {⏎    foo();⏎}` 光标在 `}` 行 → 新行缩进 4 格。此前沿用光标所在行的缩进(`}` 行上方落在第 0 列)。
@@ -181,6 +191,8 @@
 | `src/panels/Editor/codemirror-shift-command.ts` | 缩进 / 减少缩进(VSCode ShiftCommand 移植) |
 | `src/panels/Editor/codemirror-line-operations.ts` | 上移 / 下移行、向上 / 向下复制行、⌘⌫ / ⌘⌦(VSCode linesOperations 移植) |
 | `src/panels/Editor/codemirror-cursor-undo.ts` | 光标撤销 / 重做栈(VSCode CursorUndoRedoController 移植) |
+| `src/panels/Editor/codemirror-comment-commands.ts` | 逐选区切换行注释 / 块注释(VSCode CommentLineAction / BlockCommentAction 移植)、代码块键表替换 |
+| `src/panels/Editor/codemirror-transpose.ts` | mac ⌃T 对调字符(VSCode TransposeLettersAction 移植)、代码块键表替换 |
 | `src/lib/editor-text-focus.ts` | `editorTextFocus` 判定(按键是否落在 CodeEditor 正文) |
 | `src/plugins/command-palette/useCommandHotkeys.ts` | 分发 / 冲突判定按 `when` 过滤与排序 |
 
@@ -195,14 +207,18 @@
   多光标、字符串 / 注释里的括号不算、YAML 键 / 值按实例判断(先后两个文档)、JSON 带引号的键 / Markdown 行内代码里的括号不算、
   不同类括号交错 `x( [ ) ]`、模板字符串 `${}`、旧式模式、10 万字符最坏情况 CPU 时间(含 10 万字符 YAML))、CSS / HTML 切换行注释的光标落点(行首 / 行尾 / 空行 / 再按去掉)、
   上移 / 下移行时边界选区原地保留(主光标在 / 不在边界、主选区下标)、复制行(⌘L 后连按 ⇧⌥↑ 选区不增长 / ⇧⌥↓、相邻行逐选区、同一行去重、
-  空行、止于行首的跨行选区、行尾光标)、mac ⌘⌫ / ⌘⌦ 键表命令(有选区从行首删、行首删换行、多光标合并、自动换行按逻辑行、⌘⌦ 有选区只删选区)
+  空行、止于行首的跨行选区、行尾光标)、mac ⌘⌫ / ⌘⌦ 键表命令(有选区从行首删、行首删换行、多光标合并、自动换行按逻辑行、⌘⌦ 有选区只删选区)、
+  多选区切换注释各自判断(⌘/ 第 1、3 行、首行是前一选区末行归前一选区、同一行两个光标只切换一次、CSS 逐行块注释与光标落点、⇧⌥A
+  一去一加、两个空光标各插 `/*  */`)、mac ⌃T 键表命令(行尾对调前两个字符、多光标、行中间 / 行首、有选区不动、文档开头 / 第 1 行单字符
+  行尾不动、文档末尾同行尾)、Markdown 代码块(basicSetup + markdownCodeBlockTheme)⌘/ 与 ⌃T 用同一组命令
 - e2e `tests/e2e/editor-fold-enclosing.spec.ts`:光标在 if 块内折叠 if、再折外层、⌥⌘] 展开;从 if 块往下选到 bar() 折叠 if、
   再展开起点处的 if(终点所在行无折叠),已折叠首行整行有底色
 - e2e `tests/e2e/editor-text-commands.spec.ts`:⌘Enter 从空行选到下一行中间不删正文、打字后马上退格 / ⇧⌘K 的撤销粒度
   (见 `editor-undo-stops`)、⌘U 打字后不撤字、⌥⌘↓ / ⌥ 单击加光标后 Esc 回原光标、有选区 ⌥⌘↓ 平移整个选区、
   行首全角空格 ⌘] / ⌘[ 不删它、选中 `Foo` ⌘D 不区分大小写、⌥⌘↓ 把光标加进折叠区即展开(键入落在看得见的行)、
   主光标在末行 ⌥ 单击首行加光标后 ⌥↑(首行光标保留)、选中 `world` ⌘⌫ 得空行(mac)、⌘D 两个 foo 后 ⇧⌘L / ⌘F2 选中全部 4 个、
-  ⌥⌘↓ 两行空光标 ⇧⌘L 选中 3 个、⌘D 在非空选区与空光标混合时只扩空光标
+  ⌥⌘↓ 两行空光标 ⇧⌘L 选中 3 个、⌘D 在非空选区与空光标混合时只扩空光标、⌘/ 多光标一去一加、⇧⌥A 两个选区一去一加、
+  mac ⌃T 两行行尾各一光标、Markdown 代码块里 ⌘/ 多光标与 ⌃T 行尾
 - `text-commands-fold.spec.ts`:折叠包住光标的最内层区域(嵌套 / 首末行 / 多光标 / 光标不藏)、展开占位行、有选区时折叠 / 展开按起始行(两种拖选方向、起始行区域未折叠不展开终点处、Ctrl+Shift+] 按键)、全部折叠所有层级(展开外层内层仍折叠 / 不重复加 / 光标移到最外层折叠起点)与全部展开;选区两端各自不藏进折叠(全部折叠 / 折叠 / 直接加折叠的事务;anchor 或 head 在内、两端在不同折叠、多光标、端点在折叠边界不动、打字只改看得见的选区);任何选区起点落进折叠即展开(⌥⌘↓、非主选区展开所有层级、只有 head 在内不展开、1 万折叠 × 2 万选区一次事务不按平方);展开后主光标在视口外才居中滚动(在视口内 / 未展开不滚)(挂载后 `forceParsing` 解析完语法树再测:首次解析只有约 20ms 预算,高负载下 `foldable()` 为 null)
 - `text-commands-fold-large.spec.ts`:解析预算压到 2ms 模拟大文档:全部折叠分片续解析后一次折完、等待期间全部展开取消、等待期间视图销毁后用缓存的状态重挂接着折完(全部展开过的不再折);区域超过 5000 按层级截断(`limitFoldingRegions` 纯函数另测)
 - `occurrence-commands-sliced.spec.ts`:小文档与不分片的参照实现(CodeMirror 原命令的语义 + VSCode 大小写 / 整词选项,整篇一次搜)随机对照逐项相同(固定种子各 100 轮,参照实现直接在 `{ state, dispatch }` 上跑、分片版本复用一个视图;参照实现按 VSCode 的转义 `u`

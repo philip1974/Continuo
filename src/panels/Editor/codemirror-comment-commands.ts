@@ -1,0 +1,164 @@
+// 切换行注释(⌘/)/ 块注释(⇧⌥A):每个选区各自判断加还是去(VSCode CommentLineAction / BlockCommentAction 为每个选区各建一个
+// LineCommentCommand / BlockCommentCommand)。CodeMirror 的 toggleComment / toggleBlockComment 把所有选区合起来判断:`// a⏎x⏎b`
+// 第 1、3 行各一光标 ⌘/ 得 `// // a⏎x⏎// b`(VSCode `a⏎x⏎// b`)。单个选区的加 / 去细节照 CodeMirror。
+// 代码编辑器(经命令注册表,codemirror-text-commands)与 Markdown 代码块(MilkdownEditor)共用。
+// BDD: src/__tests__/editor-text-commands/
+
+import {
+  EditorSelection,
+  Prec,
+  type ChangeSet,
+  type ChangeSpec,
+  type EditorState,
+  type Extension,
+  type StateCommand,
+  type Text,
+} from '@codemirror/state';
+import { keymap, type Command } from '@codemirror/view';
+import { blockComment, blockUncomment } from '@codemirror/commands';
+
+/** 块注释加在空处(插入 `/*  *\/` 整段,两个空格之间是空内容)时,光标该落的位置:开始符号 + 空格之后。 */
+function emptyBlockCommentCursors(changes: ChangeSet): Map<number, number> {
+  const inserted = new Map<number, number>();
+  changes.iterChanges((fromA, toA, fromB, _toB, text) => {
+    if (fromA !== toA) return;
+    const m = /^(\S+) {2}(\S+)$/.exec(text.toString());
+    if (m) inserted.set(fromA, fromB + m[1]!.length + 1);
+  });
+  return inserted;
+}
+
+/** 跑一个 StateCommand,把它要派发的改动(不派发)追加到 specs。 */
+function collectChanges(state: EditorState, command: StateCommand, specs: ChangeSpec[]): void {
+  command({ state, dispatch: (tr) => tr.changes.iterChanges((from, to, _b, _e, insert) => void specs.push({ from, to, insert })) });
+}
+
+/**
+ * 逐选区切换块注释的改动:CodeMirror blockComment 只给未注释的选区加、blockUncomment 只给已注释的选区去,两者合起来即每个选区各自
+ * 切换(toggleBlockComment 是「有未注释的就都加,否则都去」)。
+ */
+function blockToggleChanges(state: EditorState): ChangeSpec[] {
+  const specs: ChangeSpec[] = [];
+  collectChanges(state, blockComment, specs);
+  collectChanges(state, blockUncomment, specs);
+  return specs;
+}
+
+/**
+ * 切换块注释(⇧⌥A):每个选区各自加 / 去(`/* a *\/ b` 选中 `/* a *\/` 与 `b` → `a /* b *\/`);空光标加注释时光标放到 `/*  *\/` 两个
+ * 空格之间(VSCode BlockCommentCommand.computeCursorState:`f|oo` → `f/* | *\/oo`;CodeMirror 把光标留在注释前)。
+ * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/comment.ts(BlockCommentAction)、blockCommentCommand.ts
+ *(computeCursorState),MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const toggleBlockCommentAtCursor: Command = (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  const specs = blockToggleChanges(state);
+  if (specs.length === 0) return false;
+  const changes = state.changes(specs);
+  const inserted = emptyBlockCommentCursors(changes);
+  const ranges = state.selection.ranges.map((r) => {
+    const at = r.empty ? inserted.get(r.head) : undefined;
+    return at === undefined ? r.map(changes) : EditorSelection.cursor(at);
+  });
+  view.dispatch({ changes, selection: EditorSelection.create(ranges, state.selection.mainIndex) });
+  return true;
+};
+
+/**
+ * 一个选区的第 first – last 行切换行注释(token)的改动:有一行没注释(空行只在只有这一行时算)→ 各行在共同缩进处加 `token `,
+ * 否则去掉各行的 token 及其后一个空格。
+ * Ported from codemirror/commands src/comment.ts(changeLineComment 对单个选区的部分),MIT License,
+ * © Marijn Haverbeke and others(见 LICENSE-3RD-PARTY.md)。
+ */
+function lineCommentChanges(doc: Text, first: number, last: number, token: string, specs: ChangeSpec[]): void {
+  const lines: { from: number; text: string; comment: number; indent: number; empty: boolean }[] = [];
+  let minIndent = 1e9;
+  for (let n = first; n <= last; n++) {
+    const { from, text } = doc.line(n);
+    const indent = /^\s*/.exec(text)![0].length;
+    const empty = indent === text.length;
+    if (!empty && indent < minIndent) minIndent = indent;
+    lines.push({ from, text, comment: text.slice(indent, indent + token.length) === token ? indent : -1, indent, empty });
+  }
+  if (minIndent < 1e9) for (const l of lines) if (!l.empty) l.indent = minIndent;
+  const single = lines.length === 1;
+  if (lines.some((l) => l.comment < 0 && (!l.empty || single))) {
+    for (const l of lines) if (single || !l.empty) specs.push({ from: l.from + l.indent, insert: `${token} ` });
+    return;
+  }
+  for (const l of lines) {
+    if (l.comment < 0) continue;
+    const from = l.from + l.comment;
+    const to = from + token.length;
+    specs.push({ from, to: l.text[to - l.from] === ' ' ? to + 1 : to });
+  }
+}
+
+/**
+ * 切换行注释(⌘/):每个选区所在的行各自判断加 / 去(VSCode CommentLineAction);后一个选区的首行就是前一个选区的末行时,该行归前一个
+ * 选区(VSCode ignoreFirstLine;按文档顺序,VSCode 按选区创建顺序),同一行的多个光标只切换一次。
+ * 有行注释的语言 → 行注释;只有块注释的语言(CSS / HTML …)→ 按行加 / 去块注释(从首行缩进后到末行行尾),空光标的落点
+ * 照 VSCode LineCommentCommand._executeBlockComment / computeCursorState:光标正好在插入开始符号处(行首)→ 落到「开始符号 + 空格」
+ * 之后(`|a {}` → `/* |a {} *\/`);在行尾 → 留在结束符号前;空行 / 只有空白的行(插入整段 `/*  *\/`)→ 落在两个空格之间
+ * (`|` → `/* | *\/`、HTML `<!-- | -->`)。CodeMirror 把光标留在插入的符号之前。
+ * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/comment.ts(CommentLineAction)、lineCommentCommand.ts
+ *(_executeBlockComment / computeCursorState),MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
+ */
+export const toggleLineComment: Command = (view) => {
+  const { state } = view;
+  if (state.readOnly) return false;
+  const { doc } = state;
+  const specs: ChangeSpec[] = [];
+  const blockLines: { from: number; to: number }[] = []; // 按行加 / 去块注释的选区:首行缩进后 → 末行行尾
+  const byBlock = new Set<number>(); // 按行加 / 去块注释的选区下标
+  let prevEndLine = 0;
+  state.selection.ranges.forEach((r, i) => {
+    const startLine = doc.lineAt(r.from);
+    const endLine = doc.lineAt(r.to);
+    // 选区止于下一行行首时不含该行(VSCode endColumn === 1)
+    const last = r.to > r.from && r.to === endLine.from && endLine.number > startLine.number ? endLine.number - 1 : endLine.number;
+    const first = startLine.number === prevEndLine ? startLine.number + 1 : startLine.number;
+    prevEndLine = endLine.number;
+    // 注释符号按选区首行的语言(VSCode getLanguageIdAtPosition(startLineNumber, 1))
+    const tokens = state.languageDataAt<{ line?: string; block?: { open: string; close: string } }>('commentTokens', startLine.from, 1)[0];
+    if (!tokens?.line && !tokens?.block) return;
+    if (!tokens.line) byBlock.add(i);
+    if (first > last) return;
+    if (tokens.line) {
+      lineCommentChanges(doc, first, last, tokens.line, specs);
+      return;
+    }
+    const firstLine = doc.line(first);
+    blockLines.push({ from: firstLine.from + /^\s*/.exec(firstLine.text)![0].length, to: doc.line(last).to });
+  });
+  if (blockLines.length > 0) {
+    const lineRanges = EditorSelection.create(blockLines.map((l) => EditorSelection.range(l.from, l.to)));
+    specs.push(...blockToggleChanges(state.update({ selection: lineRanges, filter: false }).state));
+  }
+  if (specs.length === 0) return false;
+  const changes = state.changes(specs);
+  const emptyLine = emptyBlockCommentCursors(changes);
+  const ranges = state.selection.ranges.map((r, i) => {
+    // 行注释:加注释时选区按 assoc 1 映射(同 CodeMirror toggleComment:行首光标落到注释符号之后)
+    if (!byBlock.has(i)) return r.map(changes, 1);
+    if (!r.empty) return r.map(changes);
+    const between = emptyLine.get(r.head);
+    if (between !== undefined) return EditorSelection.cursor(between);
+    // VSCode trackSelection:空光标在行尾 → 插在此处的文字落在光标后;否则光标随插入后移
+    return r.map(changes, r.head === doc.lineAt(r.head).to ? -1 : 1);
+  });
+  view.dispatch({ changes, selection: EditorSelection.create(ranges, state.selection.mainIndex) });
+  return true;
+};
+
+/**
+ * Markdown 代码块(Crepe 自带 CodeMirror 原版 defaultKeymap 的 ⌘/ / ⇧⌥A,不经命令注册表)换成上面这两个逐选区的命令
+ *(markdownCodeBlockTheme 挂上;同 replaceBasicSetupOccurrenceKeys)。
+ */
+export const replaceBasicSetupCommentKeys: Extension = Prec.high(
+  keymap.of([
+    { key: 'Mod-/', run: toggleLineComment },
+    { key: 'Alt-A', run: toggleBlockCommentAtCursor },
+  ]),
+);

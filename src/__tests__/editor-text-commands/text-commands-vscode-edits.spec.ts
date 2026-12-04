@@ -3,7 +3,9 @@
 // 切换行注释(⌘/)的光标落点,均照 VSCode。经命令注册表在真实 EditorView(codeEditorBasicSetup)上执行。见同目录 README。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup } from '@testing-library/react';
-import { EditorView, keymap } from '@codemirror/view';
+import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
+import { basicSetup } from 'codemirror';
+import { markdownCodeBlockTheme } from '@/panels/Editor/code-editor-theme';
 import { EditorSelection, EditorState, type Extension, type SelectionRange } from '@codemirror/state';
 import { StreamLanguage, forceParsing } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
@@ -307,6 +309,111 @@ describe('切换行注释(⌘/)在只有块注释的语言里:光标落在「开
     const v = mount('let a = 1;', [cur(0)]);
     await run('editor.action.commentLine');
     expect(text(v)).toBe('// let a = 1;');
+  });
+});
+
+describe('多选区切换注释(VSCode CommentLineAction / BlockCommentAction:每个选区各建一个命令、各自判断加还是去)', () => {
+  it('⌘/:第 1、3 行各一光标,已注释的第 1 行去注释、第 3 行加注释(此前合起来判断,第 1 行被再注释)', async () => {
+    const v = mount('// a\nx\nb', [cur(0), cur(7)]);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('a\nx\n// b');
+    expect(sel(v)).toEqual([[0, 0], [7, 7]]);
+  });
+
+  it('⌘/:后一个选区的首行是前一个选区的末行 → 该行归前一个选区判断(VSCode ignoreFirstLine);同一行的多个光标只切换一次', async () => {
+    const v = mount('ab\ncd\n// ef', [range(0, 4), range(5, 9)]); // 第 1–2 行;第 2 行行尾 – 第 3 行
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('// ab\n// cd\nef');
+    const w = mount('ab', [cur(0), cur(1)], javascript(), '/w/b.js');
+    await run('editor.action.commentLine');
+    expect(text(w)).toBe('// ab');
+  });
+
+  it('只有块注释的语言(CSS)⌘/:各行各自切换;同一行的两个光标只加一次', async () => {
+    const v = mount('/* a {} */\nb {}', [cur(0), cur(11)], css(), '/w/a.css');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('a {}\n/* b {} */');
+    expect(sel(v)).toEqual([[0, 0], [8, 8]]);
+    const w = mount('a {}', [cur(0), cur(4)], css(), '/w/b.css');
+    await run('editor.action.commentLine');
+    expect(text(w)).toBe('/* a {} */');
+    expect(sel(w)).toEqual([[3, 3], [7, 7]]);
+  });
+
+  it('⇧⌥A:选中 `/* a */` 与 `b` → 前者去注释、后者加注释(此前两段都加注释)', async () => {
+    const v = mount('/* a */ b', [range(0, 7), range(8, 9)]);
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('a /* b */');
+    expect(v.state.selection.ranges).toHaveLength(2);
+  });
+
+  it('⇧⌥A 两个空光标:各自插入 `/*  */`,光标各在两个空格之间', async () => {
+    const v = mount('ab\ncd', [cur(1), cur(4)]);
+    await run('editor.action.blockComment');
+    expect(text(v)).toBe('a/*  */b\nc/*  */d');
+    expect(sel(v)).toEqual([[4, 4], [13, 13]]);
+  });
+});
+
+describe('mac ⌃T(VSCode editor.action.transposeLetters)', () => {
+  function ctrlT(): (v: EditorView) => boolean {
+    const b = EditorState.create({ extensions: codeEditorBasicSetup })
+      .facet(keymap)
+      .flat()
+      .find((k) => k.mac === 'Ctrl-t');
+    expect(b?.run).toBeDefined();
+    return b!.run!;
+  }
+
+  it('行尾:对调光标前两个字符,光标留在行尾(此前把末字符与换行对调);多光标各自对调', () => {
+    const v = mount('ab\ncd\n', [cur(2), cur(5)]);
+    ctrlT()(v);
+    expect(text(v)).toBe('ba\ndc\n');
+    expect(sel(v)).toEqual([[2, 2], [5, 5]]);
+  });
+
+  it('行中间:对调光标两侧字符、光标右移一格;行首(非第 1 行)对调换行与首字符;有选区不动', () => {
+    const v = mount('abc', [cur(1)]);
+    ctrlT()(v);
+    expect(text(v)).toBe('bac');
+    expect(sel(v)).toEqual([[2, 2]]);
+    const w = mount('ab\ncd', [cur(3)], javascript(), '/w/b.js');
+    ctrlT()(w);
+    expect(text(w)).toBe('abc\nd');
+    expect(sel(w)).toEqual([[4, 4]]);
+    const s = mount('abc', [range(0, 2)], javascript(), '/w/c.js');
+    ctrlT()(s);
+    expect(text(s)).toBe('abc');
+  });
+
+  it('Markdown 代码块(Crepe 的 basicSetup + markdownCodeBlockTheme):⌘/ 逐选区切换注释、⌃T 用同一个命令', () => {
+    const block = new EditorView({
+      state: EditorState.create({
+        doc: '// a\nx\nb',
+        selection: EditorSelection.create([cur(0), cur(5), cur(7)]),
+        extensions: [basicSetup, markdownCodeBlockTheme, javascript()],
+      }),
+      parent: document.body.appendChild(document.createElement('div')),
+    });
+    const slash = new KeyboardEvent('keydown', { key: '/', keyCode: 191, ctrlKey: true });
+    expect(runScopeHandlers(block, slash, 'editor')).toBe(true);
+    expect(text(block)).toBe('a\n// x\n// b');
+    const t = block.state.facet(keymap).flat().find((k) => k.mac === 'Ctrl-t');
+    expect(t?.run).toBe(ctrlT());
+    block.destroy();
+  });
+
+  it('文档开头、第 1 行只有一个字符的行尾:不动;文档末尾同行尾(对调前两个字符)', () => {
+    const v = mount('abc', [cur(0)]);
+    expect(ctrlT()(v)).toBe(true); // 吃掉按键,不落到系统的 ⌃T
+    expect(text(v)).toBe('abc');
+    const w = mount('a\nb', [cur(1)], javascript(), '/w/b.js');
+    ctrlT()(w);
+    expect(text(w)).toBe('a\nb');
+    const e = mount('xy\nab', [cur(5)], javascript(), '/w/c.js');
+    ctrlT()(e);
+    expect(text(e)).toBe('xy\nba');
+    expect(sel(e)).toEqual([[5, 5]]);
   });
 });
 

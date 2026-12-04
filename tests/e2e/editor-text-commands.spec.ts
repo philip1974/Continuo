@@ -1,10 +1,10 @@
 // 常用编辑器命令进命令注册表(VSCode 同名命令):⌘L 选中行、⇧⌘Enter 编辑器内在上方插入行而终端内仍切换缩放、改键后新键生效
-// 旧键失效、命令面板执行「切换行注释」。BDD: src/__tests__/editor-text-commands/
+// 旧键失效、命令面板执行「切换行注释」;多选区注释各自判断、mac ⌃T(代码编辑器与 Markdown 代码块)。BDD: src/__tests__/editor-text-commands/
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { TERMINAL_PANEL_TAB } from './helpers/editor';
+import { EDITOR_MODE_EDIT, TERMINAL_PANEL_TAB, editorModeButton } from './helpers/editor';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -368,6 +368,89 @@ test('回车后接着打字:⌘Z 一次撤掉回车与打的字(VSCode EnterOper
   await expect.poll(() => lines(win)).toEqual(['abcone', 'two', 'three']);
   await win.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => lines(win)).toEqual(['one', 'two', 'three']);
+});
+
+// 第 259 轮 B 组 1 / 2 / 5:多选区的注释各自判断(VSCode 每个选区各建一个注释命令);mac ⌃T 照 VSCode transposeLetters
+test('⌘/ 多光标:已注释的第 1 行去注释、第 3 行加注释(不再把第 1 行再注释一层)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+Slash');
+  await expect.poll(() => lines(win)).toEqual(['// one', 'two', 'three']);
+  await win.locator('.cm-content .cm-line').nth(2).click({ modifiers: ['Alt'] });
+  await expect.poll(() => cmRanges(win.locator('.cm-content').first()).then((r) => r.ranges.length)).toBe(2);
+  await win.keyboard.press('ControlOrMeta+Slash');
+  await expect.poll(() => lines(win)).toEqual(['one', 'two', '// three']);
+});
+
+test('⇧⌥A 选中 `/* a */` 与 `b`:前者去注释、后者加注释', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('/* a */\nb');
+  await expect.poll(() => lines(win)).toEqual(['/* a */', 'b']);
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press('Shift+End');
+  await win.keyboard.press('ControlOrMeta+Alt+ArrowDown'); // 选区平移到下一行:选中 b
+  await expect.poll(() => cmRanges(win.locator('.cm-content').first()).then((r) => r.ranges)).toEqual(['1:0->1:7', '2:0->2:1']);
+  await win.keyboard.press('Shift+Alt+a');
+  await expect.poll(() => lines(win)).toEqual(['a', '/* b */']);
+});
+
+test('mac ⌃T 两行行尾各一光标:对调各自行尾前两个字符(不再把末字符与换行对调)', async () => {
+  test.skip(process.platform !== 'darwin', '⌃T 只在 mac 绑定');
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('ab\ncd\n');
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press('End');
+  await win.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect.poll(() => cmRanges(win.locator('.cm-content').first()).then((r) => r.ranges)).toEqual(['1:2', '2:2']);
+  await win.keyboard.press('Control+t');
+  await expect.poll(() => lines(win)).toEqual(['ba', 'dc', '']);
+  // 行中间对调两侧字符(同前)
+  await win.keyboard.press('Escape');
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press('ArrowRight');
+  await win.keyboard.press('Control+t');
+  await expect.poll(() => lines(win)).toEqual(['ab', 'dc', '']);
+  // 文档末尾同行尾(同前)
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('xy\nab');
+  await win.keyboard.press('ControlOrMeta+End');
+  await win.keyboard.press('Control+t');
+  await expect.poll(() => lines(win)).toEqual(['xy', 'ba']);
+});
+
+test('Markdown 代码块里同样:⌘/ 多光标各自切换注释、mac ⌃T 行尾对调前两个字符', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui838-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui838-ws-'));
+  dirs.push(ud, ws);
+  writeFileSync(path.join(ws, 'c.md'), '# T\n\n```js\n// a\nx\nb\n```\n');
+  seedExplorerJson(ud, { root: ws });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await win.waitForLoadState('domcontentloaded');
+  await openTreeItem(win, /^c\.md$/);
+  await editorModeButton(win, EDITOR_MODE_EDIT).click();
+  const content = win.locator('main .milkdown .milkdown-code-block .cm-content');
+  await expect(content).toContainText('// a', { timeout: 10_000 });
+  const blockLines = () => content.locator('.cm-line').allTextContents();
+  await content.locator('.cm-line').nth(0).click();
+  await win.keyboard.press('Home');
+  await win.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await win.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect.poll(() => cmRanges(content).then((r) => r.ranges.length)).toBe(3);
+  await win.keyboard.press('ControlOrMeta+Slash');
+  await expect.poll(blockLines).toEqual(['a', '// x', '// b']);
+  if (process.platform !== 'darwin') return;
+  await content.locator('.cm-line').nth(1).click();
+  await win.keyboard.press('End');
+  await expect.poll(() => cmRanges(content).then((r) => r.ranges)).toEqual(['2:4']);
+  await win.keyboard.press('Control+t');
+  await expect.poll(blockLines).toEqual(['a', '//x ', '// b']);
 });
 
 /** 第 line 行(0 起)第 col 列字符左边界的屏幕坐标(col = 行长 → 行尾右侧)。 */

@@ -13,6 +13,7 @@
 //   BDD: src/__tests__/editor-word-navigation/)。
 // - mac ⌘⌫ / ⌘⌦(按视觉行删到行首 / 行尾)→ 换成 VSCode deleteAllLeft / deleteAllRight(codemirror-line-operations;
 //   BDD: src/__tests__/editor-text-commands/)。
+// - mac ⌃T(CodeMirror transposeChars)→ 换成 VSCode transposeLetters(codemirror-transpose;BDD: src/__tests__/editor-text-commands/)。
 // - 鼠标多光标修饰键对齐 VSCode(editor.multiCursorModifier 默认 alt):⌥ 单击添加光标(⌥ 拖动添加一段选区),⌘ / Ctrl 单击不再
 //   加光标(留给打开链接);列选择改为 ⇧⌥ 拖动(CodeMirror 默认 ⌥ 拖动,会把 ⌥ 单击当成单点列选择、清掉其它光标);去掉按住 ⌥
 //   显示十字光标(那是 CodeMirror 列选择的提示,VSCode 没有)。BDD: src/__tests__/editor-mouse-multicursor/
@@ -37,7 +38,9 @@ import {
   deleteToLineEnd,
   historyField,
   isolateHistory,
+  transposeChars,
 } from '@codemirror/commands';
+import { transposeLetters } from './codemirror-transpose';
 import { autocompletion, pickedCompletion } from '@codemirror/autocomplete';
 import { bracketMatching } from '@codemirror/language';
 import { bracketMatchingHighlight } from './codemirror-bracket-matching';
@@ -111,6 +114,11 @@ export function withVscodeDeleteAllCommands(bindings: readonly KeyBinding[]): Ke
     if (b.run === deleteLineBoundaryForward) return { ...b, run: deleteAllRight };
     return b;
   });
+}
+
+/** mac ⌃T(CodeMirror transposeChars:行尾把末字符与换行对调)换成 VSCode transposeLetters(codemirror-transpose)(纯函数)。 */
+export function withVscodeTransposeLetters(bindings: readonly KeyBinding[]): KeyBinding[] {
+  return bindings.map((b) => (b.run === transposeChars ? { ...b, run: transposeLetters } : b));
 }
 
 /** 去掉改由命令注册表分发的命令的键(纯函数)。 */
@@ -210,8 +218,10 @@ function buildBasicSetup(): Extension {
       bindings.some((b) => b.run === gotoLine)
         ? keymap.of(
             withForwardDeleteKind(
-              withVscodeDeleteAllCommands(
-                withVscodeWordCommands(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings)))),
+              withVscodeTransposeLetters(
+                withVscodeDeleteAllCommands(
+                  withVscodeWordCommands(withoutRoutedTextCommandKeys(withoutAltArrowSyntaxKeys(withoutConflictingSearchKeys(bindings)))),
+                ),
               ),
             ),
           )

@@ -12,7 +12,7 @@ import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup
 import { formatDocument, languageIdOf } from '../../panels/Editor/codemirror-language-commands';
 import { editorContextMenuKind } from '../../panels/Editor/codemirror-context-menu';
 import { editorCopyData } from '../../panels/Editor/codemirror-clipboard';
-import { toggleLineComment } from '../../panels/Editor/codemirror-text-commands';
+import { toggleLineComment } from '../../panels/Editor/codemirror-comment-commands';
 import {
   MAX_TOKENIZATION_LINE_LENGTH,
   hasLongLine,
