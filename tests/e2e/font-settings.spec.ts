@@ -164,6 +164,37 @@ test('补全列表字体 / 字号 / 行高同编辑器正文,改 editor.fontFami
   expect(Math.abs(tall.visibleItems - 7), JSON.stringify(tall)).toBeLessThan(0.02);
 });
 
+// 第 240 轮 B 组:查找 / 替换面板曾继承编辑器容器字号,editor.fontSize 28 时面板高 64 → 90、× 按钮变大。
+// VSCode findWidget.css 固定高度 / 行高 / 字号,不随 editor.fontSize 与编辑器缩放。
+test('代码编辑器查找面板字号 / 行高 / 高度不随 editor.fontSize 变化', async () => {
+  test.setTimeout(60_000);
+  const { win } = await launch();
+  await openTreeItem(win, /^a\.ts$/);
+  await expect(editorRoots(win).locator('.cm-content')).toContainText('export const a', { timeout: 10_000 });
+  await setSetting(win, 'editor.fontSize', 13);
+  await editorRoots(win).locator('.cm-content').click();
+  await win.keyboard.press('ControlOrMeta+KeyF');
+  const panel = win.locator('.cm-search.cm-panel');
+  await expect(panel.locator('[name="search"]')).toBeFocused();
+  const metrics = () =>
+    panel.evaluate((el) => {
+      const close = el.querySelector('button[name=close]')!;
+      return {
+        fontSize: getComputedStyle(el).fontSize,
+        lineHeight: getComputedStyle(el).lineHeight,
+        height: Math.round(el.getBoundingClientRect().height),
+        closeSize: getComputedStyle(close).fontSize,
+      };
+    });
+  const lineSize = () => editorRoots(win).locator('.cm-line').first().evaluate((el) => getComputedStyle(el).fontSize);
+  await expect.poll(lineSize).toBe('13px');
+  const base = await metrics();
+  expect(base.fontSize).toBe('13px');
+  await setSetting(win, 'editor.fontSize', 28);
+  await expect.poll(lineSize).toBe('28px');
+  expect(await metrics()).toEqual(base);
+});
+
 /** 活动终端缓冲区文本。 */
 const terminalText = (page: Page) => page.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '');
 

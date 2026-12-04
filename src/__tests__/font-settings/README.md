@@ -39,6 +39,8 @@
 - 补全列表的字体 / 行高取同样两个变量,最大高度 = 7 × 项行高(任意行高都是整 7 项;见 code-editor-theme;e2e `font-settings.spec.ts` 补全列表用例)
 - Markdown 编辑 / 预览:正文字体不变;代码块与行内代码跟随编辑器字体(`--crepe-font-code`;VSCode Markdown 预览代码同取
   编辑器字体),行高不跟随
+- CodeMirror 面板(查找 / 替换等)不跟随 `editor.fontSize` / 编辑器缩放,固定界面字号与行高(见 editor-find-widget;e2e
+  `font-settings.spec.ts` 查找面板用例)
 
 ### 4. 终端侧生效(`terminal-font-settings.spec.tsx`)
 

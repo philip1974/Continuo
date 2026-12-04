@@ -130,6 +130,10 @@
 - **匹配配色**(第 239 轮):代码编辑器、Markdown 编辑模式(`.co-find-match`)与终端查找取同一组值(`src/theme/find-match-colors.ts`
   的 `FIND_MATCH_CSS`):其它匹配警告色 30% 底 + 60% 描边,当前匹配主色 28% 底 + 主色 1px 实线描边(当前匹配专属描边,对应 VSCode
   `editor.findMatchBorder`;此前代码编辑器的当前匹配沿用其它匹配的警告色描边,与 Markdown 编辑模式不同)。高对比度见 `high-contrast-theme`。
+- **面板字号固定**(第 240 轮;VSCode `findWidget.css` 固定字号 / 行高 / 高度,不随 `editor.fontSize` 与编辑器缩放):`.cm-panel`
+  字号 `--wm-text-md`、行高 `--wm-leading-normal`,不继承编辑器容器字号;关闭按钮(CodeMirror 基础主题 `font: inherit`)随面板固定。
+  对全部 CodeMirror 面板生效(查找 / 替换、⇧⌘M 诊断面板;搜索编辑器、保存冲突比较、Markdown 代码块共用该主题)。
+  e2e:`tests/e2e/font-settings.spec.ts`(fontSize 13 → 28 时 `.cm-search.cm-panel` 字号 / 行高 / 高度 / 关闭按钮字号不变)
 - **强制颜色**:`@media (forced-colors: active)` 下当前匹配 `2px solid Highlight`,其它匹配 `1px dashed CanvasText`,选区
   `.cm-selectionBackground` 画 Highlight 轮廓。
 - **键位冲突核查**:⌥⌘F / ⌥⌘C / ⌥⌘W / ⌥⌘R / Ctrl+H / Alt+C/W/R 不与工作台命令默认键(useCommandHotkeys 注册的命令、⌘P / ⌘⇧P

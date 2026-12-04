@@ -141,7 +141,14 @@ function chromeTheme(dark: boolean): Extension {
       // ⌘F 查找 / 替换面板与跳转行面板:输入框、按钮、复选框与设计层(Input / Button)同一套 token,替代 CodeMirror
       // 默认的白底输入框 + 灰渐变按钮(亮色)/ 黑渐变按钮(暗色)。字号取界面字号而非 CodeMirror 默认的 70%。
       // color-scheme:原生复选框未勾选态按亮 / 暗绘制(否则暗色下是白方块);勾选态走 accent-color。
-      '.cm-panel': { fontFamily: 'var(--wm-font-sans)', colorScheme: dark ? 'dark' : 'light' },
+      // 字号 / 行高固定为界面值(不继承编辑器容器的 editor.fontSize 与缩放;VSCode findWidget.css 固定字号 / 行高 / 高度)。
+      // 覆盖全部 CodeMirror 面板(查找 / 替换、⇧⌘M 诊断面板),关闭按钮(基础主题 font: inherit)随之固定。
+      '.cm-panel': {
+        fontFamily: 'var(--wm-font-sans)',
+        fontSize: 'var(--wm-text-md)',
+        lineHeight: 'var(--wm-leading-normal)',
+        colorScheme: dark ? 'dark' : 'light',
+      },
       '.cm-panel label': { color: 'var(--md-on-surface-variant)', fontSize: 'var(--wm-text-xs)' },
       '.cm-textfield': {
         backgroundColor: 'var(--md-surface-container-low)',

@@ -538,6 +538,21 @@ describe('查找匹配配色:代码编辑器 / Markdown 编辑模式同源', () 
   });
 });
 
+// 第 240 轮 B 组:.cm-panel 只设字体族,字号 / 行高继承编辑器容器(editor.fontSize 与编辑器缩放),fontSize 28 时查找面板
+// 高 64 → 90、关闭按钮(CodeMirror 基础主题 font: inherit)跟着变大。VSCode findWidget.css 固定高度 / 行高 / 字号,不随编辑器字号。
+describe('查找面板字号固定为界面字号,不随编辑器字号 / 缩放', () => {
+  it('.cm-panel 字号 = --wm-text-md、行高 = --wm-leading-normal(固定值,不继承编辑器容器)', async () => {
+    const view = await mount(FOO_154);
+    openFind(view);
+    const css = injectedCss().replace(/\s+/g, ' ');
+    const panelRules = [...css.matchAll(/(?:^|\}|\s)([^{}]*\.cm-panel) \{([^}]*)\}/g)]
+      .filter((m) => !/\.cm-panel[.\s:[]/.test(m[1]!.trim()))
+      .map((m) => m[2]!);
+    expect(panelRules.some((b) => b.includes('font-size: var(--wm-text-md)') && b.includes('line-height: var(--wm-leading-normal)')))
+      .toBe(true);
+  });
+});
+
 describe('强制颜色下当前匹配与其它匹配可区分', () => {
   it('forced-colors 媒体查询:当前匹配 2px Highlight 实线轮廓,其它匹配 1px CanvasText 虚线,选区用 Highlight', async () => {
     const view = await mount(FOO_154);
