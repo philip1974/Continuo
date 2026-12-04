@@ -13,7 +13,8 @@ selectionchange 监听与样式也挂在该文档上。不处理时子窗里移�
 
 - `EditorPanel` 订阅面板 `api.onDidLocationChange`,移动落定后(microtask)让当前挂载的编辑器按各自 DOM 的
   `ownerDocument` 重绑 root;面板卸载时退订。无 `api`(测试直接渲染)时不订阅。
-- CodeEditor:`view.setRoot(ownerDocument)`(CodeMirror 同时迁移 selectionchange 监听窗口与样式)。
+- CodeEditor:`view.setRoot(ownerDocument)`(CodeMirror 同时迁移 selectionchange 监听窗口与样式)。冲突比较两侧、
+  搜索编辑器结果区(第 266 轮 B 组,`search-editor/view.spec.tsx`)同一登记。
 - MilkdownEditor:ProseMirror 视图 `updateRoot()`,并把 selectionchange 监听从旧文档迁到当前文档(`updateRoot()`
   不迁移;prosemirror-view ≥1.43 的 `DOMSelState` 记着监听所在文档,只在读 / 写选区时顺带 `ensureListener()` 迁移,
   公开 API 无迁移手段,故重绑时调内部 `domSel.ensureListener()`);否则下次读 / 写选区前,新文档里纯鼠标改选区不进 state。

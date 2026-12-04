@@ -15,7 +15,8 @@
    改用与 ⌘F 相同的转义 `u` 正则(`literal-search`,区分大小写),不再用 NFKD 比较的 SearchCursor —— `e café cafe` 选中 `e` 不高亮
    `é`,光标在 `cafe` 不高亮 `café`。Markdown 代码块(Crepe 自带 basicSetup,去不掉其高亮)关掉 CodeMirror 那份(`maxMatches: 0`)
    换上同一个;搜索编辑器的结果视图经 `codeEditorBasicSetup` 同样生效。
-3. Markdown 源码模式同样生效(VSCode 文本兜底对所有语言)。
+3. Markdown 源码模式同样生效(VSCode 文本兜底对所有语言)。冲突比较两侧、搜索编辑器结果区(第 266 轮 A1,VSCode SearchEditor
+   的结果编辑器带 WordHighlighterContribution;`search-editor/view.spec.tsx`)同样挂上光标处单词高亮,随设置即时生效。
 4. **设置 `editor.occurrencesHighlight`**(编辑器 → 外观,下拉 `off` / `singleFile`,默认 `singleFile`;VSCode 另有实验性的
    `multiFile` 跨文件高亮,不提供)。`off` 只关光标处单词高亮,有选区时的相同文本高亮照旧(那是 VSCode 的另一项
    `editor.selectionHighlight`)。改设置即时生效。

@@ -15,7 +15,7 @@ import { Decoration, keymap, type DecorationSet } from '@codemirror/view';
 import { searchPanelOpen } from '@codemirror/search';
 import { IconButton, Input, ProgressBar } from '@/design';
 import { isImeComposing } from '@/design/ime';
-import { useT } from '@/i18n';
+import { useLocale, useT } from '@/i18n';
 import { t as translate, translateCount } from '@/i18n/translate';
 import { announce } from '@/lib/announce';
 import { useAnnounceText } from '@/lib/use-announce-text';
@@ -29,7 +29,9 @@ import { openFileInEditorOrNotify } from '@/plugins/open-file-in-editor-or-notif
 import { getStoredSettingValue, useSettingValue } from '@/plugins/settings/values-store';
 import {
   EDITOR_FONT_FAMILY,
+  EDITOR_GUIDES_INDENTATION,
   EDITOR_LINE_HEIGHT,
+  EDITOR_OCCURRENCES_HIGHLIGHT,
   EDITOR_SCROLL_BEYOND_LAST_LINE,
   EDITOR_TAB_SIZE,
   EDITOR_WORD_WRAP,
@@ -43,9 +45,12 @@ import { codeEditorBasicSetup } from '../Editor/codemirror-basic-setup';
 import { codeEditorTheme } from '../Editor/code-editor-theme';
 import { codeEditorFind } from '../Editor/codemirror-find';
 import { codeEditorContextMenuMarker } from '../Editor/codemirror-context-menu';
+import { editorGuides } from '../Editor/codemirror-editor-guides';
 import { textCommandTarget } from '../Editor/codemirror-text-commands';
 import { codeMirrorContentLabel, codeMirrorPhrases } from '../Editor/codemirror-phrases';
 import { registerEditorFocus } from '../Editor/editor-focus-registry';
+import { registerEditorRootRebind } from '../Editor/editor-root-registry';
+import { rebindCodeMirrorRoots } from '../Editor/codemirror-root';
 import { useEditorGroupId } from '../Editor/editor-group-context';
 import { clearEditorSelectionStatus, selectionStatusOf, setEditorSelectionStatus } from '../Editor/editor-selection-status';
 import { editorWordWrap } from '../Editor/codemirror-wrapping-indent';
@@ -152,6 +157,9 @@ const MARK_DECORATION: Readonly<Record<SearchEditorMarkKind, Decoration>> = {
   match: Decoration.mark({ class: 'cm-searchMatch' }),
 };
 
+/** 结果区随界面语言的部分:CodeMirror 内建文案(查找面板等)与文本区名称。 */
+const resultsLocaleExtensions = () => [codeMirrorPhrases(), codeMirrorContentLabel(translate('search_editor.results_label'))];
+
 function decorationsOf(text: string, ranges: readonly { from: number; to: number }[]): DecorationSet {
   const b = new RangeSetBuilder<Decoration>();
   for (const m of searchEditorMarks(text, ranges)) if (m.to > m.from) b.add(m.from, m.to, MARK_DECORATION[m.kind]);
@@ -204,6 +212,9 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   rangesRef.current = matchRanges;
   const themeCompartment = useRef(new Compartment());
   const decoCompartment = useRef(new Compartment());
+  const localeCompartment = useRef(new Compartment());
+  const locale = useLocale();
+  const appliedLocaleRef = useRef(locale);
   // 结果是代码编辑器(VSCode SearchEditor 继承 AbstractTextCodeEditor):跟随 editor.wordWrap(变化时 reconfigure)、
   // editor.lineHeight、字号与字体缩放;行号不显示(VSCode search-result 扩展的语言默认 `[search-result]: editor.lineNumbers: off`,
   // 语言默认优先于全局 editor.lineNumbers)。
@@ -223,6 +234,12 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const tabSizeCompartment = useRef(new Compartment());
   const tabSize = clampTabSize(useSettingValue(EDITOR_TAB_SIZE.id, EDITOR_TAB_SIZE.default), EDITOR_TAB_SIZE.default);
   const appliedTabSizeRef = useRef(tabSize);
+  // 缩进参考线与光标处单词的其它出现处高亮(editor.guides.indentation / editor.occurrencesHighlight)同代码编辑器、冲突比较
+  //(VSCode SearchEditor 的结果编辑器带 WordHighlighterContribution),变化时 reconfigure
+  const guidesCompartment = useRef(new Compartment());
+  const guideIndentation = useSettingValue(EDITOR_GUIDES_INDENTATION.id, EDITOR_GUIDES_INDENTATION.default);
+  const guideOccurrences = useSettingValue(EDITOR_OCCURRENCES_HIGHLIGHT.id, EDITOR_OCCURRENCES_HIGHLIGHT.default) !== 'off';
+  const appliedGuidesRef = useRef({ indentation: guideIndentation, occurrences: guideOccurrences });
   const fontSize = useEditorFontSize();
   const fontStyle = useEditorFontStyle();
   const fontFamily = useSettingValue(EDITOR_FONT_FAMILY.id, EDITOR_FONT_FAMILY.default);
@@ -390,9 +407,10 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
           pastEndCompartment.current.of(editorScrollPastEnd(appliedScrollBeyondRef.current)),
           cursorCompartment.current.of(editorCursor(appliedCursorRef.current)),
           tabSizeCompartment.current.of(EditorState.tabSize.of(appliedTabSizeRef.current)),
+          guidesCompartment.current.of(editorGuides(appliedGuidesRef.current)),
           stableViewport,
-          codeMirrorPhrases(),
-          codeMirrorContentLabel(translate('search_editor.results_label')),
+          // 内建文案 / 名称随界面语言重配(同 CodeEditor)
+          localeCompartment.current.of(resultsLocaleExtensions()),
           decoCompartment.current.of(EditorView.decorations.of(decorationsOf(textRef.current, rangesRef.current))),
           // 状态栏「行 X，列 Y」取结果区(VSCode 状态栏取搜索编辑器的结果代码编辑器;结果一律 `\n` 换行)。BDD: src/__tests__/search-editor/
           EditorView.updateListener.of((update) => {
@@ -438,7 +456,12 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
     });
     viewRef.current = view;
     setEditorSelectionStatus(tabId, groupId, selectionStatusOf(view.state, 1));
+    // popout 弹出 / 收回只移 DOM:按所在文档重绑 root(同 CodeEditor;BDD: src/__tests__/editor-popout-root/)
+    const rebindRoot = () => rebindCodeMirrorRoots(view.dom);
+    rebindRoot();
+    const unregisterRoot = registerEditorRootRebind(rebindRoot);
     return () => {
+      unregisterRoot();
       clearEditorSelectionStatus(tabId, groupId);
       view.destroy();
       viewRef.current = null;
@@ -449,6 +472,14 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   useEffect(() => {
     viewRef.current?.dispatch({ effects: themeCompartment.current.reconfigure(codeEditorTheme(resolved)) });
   }, [resolved]);
+
+  // 界面语言切换 → 热替换内建文案与结果区名称(已打开的查找面板保持原文,关闭重开即新语言;同 CodeEditor)
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || appliedLocaleRef.current === locale) return;
+    appliedLocaleRef.current = locale;
+    view.dispatch({ effects: localeCompartment.current.reconfigure(resultsLocaleExtensions()) });
+  }, [locale]);
 
   // 换行 / 字体 / 字号 / 行高变化前后视口顶部那一视觉行不动(同 CodeEditor;BDD: src/__tests__/editor-word-wrap-viewport/)
   const appliedWrapRef = useRef(wordWrap);
@@ -480,6 +511,18 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
     appliedTabSizeRef.current = tabSize;
     reconfigureKeepingViewport(view, tabSizeCompartment.current.reconfigure(EditorState.tabSize.of(tabSize)));
   }, [tabSize]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const applied = appliedGuidesRef.current;
+    if (!view || (applied.indentation === guideIndentation && applied.occurrences === guideOccurrences)) return;
+    appliedGuidesRef.current = { indentation: guideIndentation, occurrences: guideOccurrences };
+    // 带上原选区:单词高亮只在选区 / 文档 / 视口变化时重算(同 CodeEditor)
+    view.dispatch({
+      effects: guidesCompartment.current.reconfigure(editorGuides(appliedGuidesRef.current)),
+      selection: view.state.selection,
+    });
+  }, [guideIndentation, guideOccurrences]);
 
   // 字体族 / 行高 / 字号经 CSS 变量变化,CodeMirror 不一定察觉 → 重新量(同 CodeEditor)
   const appliedFontRef = useRef({ fontSize, fontFamily, lineHeight });

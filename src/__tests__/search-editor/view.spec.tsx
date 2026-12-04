@@ -31,7 +31,9 @@ vi.mock('@/shell/dock/explorer-editor-drop', () => ({ takeSideEditorGroup: h.sid
 
 import { EditorView } from 'codemirror';
 import { runScopeHandlers } from '@codemirror/view';
-import { setLocale } from '@/i18n';
+import { notifyLocaleChange, setLocale, t } from '@/i18n';
+import { rebindEditorRoots } from '@/panels/Editor/editor-root-registry';
+import { makeChildDocument } from '../_helpers/child-document';
 import { isMacRuntime } from '@/lib/path-cross';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
@@ -41,6 +43,8 @@ import {
   EDITOR_CURSOR_STYLE,
   EDITOR_CURSOR_WIDTH,
   EDITOR_FONT_SIZE,
+  EDITOR_GUIDES_INDENTATION,
+  EDITOR_OCCURRENCES_HIGHLIGHT,
   EDITOR_SCROLL_BEYOND_LAST_LINE,
   EDITOR_TAB_SIZE,
   EDITOR_WORD_WRAP,
@@ -371,6 +375,23 @@ describe('结果区跟随编辑器设置', () => {
     act(() => useSettingsValuesStore.getState().setValue(EDITOR_TAB_SIZE.id, 8.7));
     expect(view.state.tabSize).toBe(8);
   });
+
+  // 第二百六十六轮 A1:结果区无光标处单词高亮(VSCode SearchEditor 结果编辑器带 WordHighlighterContribution)
+  it('光标在词上 → 高亮该词的出现处,editor.occurrencesHighlight=off 即时去掉;缩进参考线随 editor.guides.indentation(不重建视图)', () => {
+    const text = ['1 result - 1 file', '', 'a.txt:', '  1: qzxj foo qzxj', ''].join('\n');
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, text));
+    const view = resultsView();
+    const marks = () => view.contentDOM.querySelectorAll('.cm-selectionMatch').length;
+    act(() => view.dispatch({ selection: { anchor: text.indexOf('qzxj') + 1 } }));
+    expect(marks()).toBe(2);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_OCCURRENCES_HIGHLIGHT.id, 'off'));
+    expect(resultsView()).toBe(view);
+    expect(marks()).toBe(0);
+    const guided = () => view.contentDOM.querySelectorAll('.cm-indent-markers').length > 0;
+    expect(guided()).toBe(true);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_GUIDES_INDENTATION.id, false));
+    expect(guided()).toBe(false);
+  });
 });
 
 describe('结果交互', () => {
@@ -488,5 +509,46 @@ describe('结果交互', () => {
     expect(document.querySelector('.cm-content')!.getAttribute('aria-label')).toBe('Search editor results');
     act(() => st().reloadFromDisk('/w/s.code-search', serializeSearchEditor({ query: 'bar' }, '')));
     expect((queryBox() as HTMLInputElement).value).toBe('bar');
+  });
+
+  // 第二百六十六轮 B 组 4b:结果区内建文案 / 名称创建时定死,切界面语言不变(代码编辑器、冲突比较都随语言重配)
+  it('界面语言切换 → 结果区名称与 ⌘F 查找面板文案即时换成新语言(不重建视图)', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    const view = resultsView();
+    act(() => {
+      setLocale('ko');
+      notifyLocaleChange();
+    });
+    expect(resultsView()).toBe(view);
+    expect(view.contentDOM.getAttribute('aria-label')).toBe(t('search_editor.results_label'));
+    expect(view.contentDOM.getAttribute('aria-label')).toBe('검색 편집기 결과');
+    act(() => {
+      view.focus();
+      runTextCommand('actions.find');
+    });
+    expect(view.dom.querySelector('.cm-search [name=search]')!.getAttribute('placeholder')).toBe('찾기');
+  });
+});
+
+// 第二百六十六轮 B 组 4:tab 移到新窗口(dockview popout 只移 DOM、不重挂)后结果区仍按主窗文档取选区 →
+// 子窗点击落错行、无获焦态。与代码编辑器同一重绑登记(BDD: src/__tests__/editor-popout-root/)
+describe('结果区随面板移窗重绑所在文档', () => {
+  const RESULTS = ['1 result - 1 file', '', 'a.txt:', '  1  one', '  2: two foo', ''].join('\n');
+
+  it('面板 DOM 移进子窗文档后重绑 → 结果视图 root = 子窗文档;移回同理', () => {
+    const child = makeChildDocument();
+    try {
+      const { container } = mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+      const view = resultsView();
+      expect(view.root).toBe(document);
+      child.host.appendChild(container);
+      rebindEditorRoots();
+      expect(view.root).toBe(child.doc);
+      document.body.appendChild(container);
+      rebindEditorRoots();
+      expect(view.root).toBe(document);
+    } finally {
+      child.dispose();
+    }
   });
 });

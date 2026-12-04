@@ -57,7 +57,12 @@
    `search-editor-scroll-beyond-last-line`)、字号 / 字体族与字体缩放、`editor.cursorStyle` / `cursorWidth` / `cursorBlinking`
    (同代码编辑器,默认 2px 竖线;此前结果区是 CodeMirror 默认 1px)与 `editor.tabSize`(制表符宽度;此前总按 4 列),这两类运行时
    变化即时生效(第 265 轮 B 组,e2e `search-editor-cursor-tab-size`);不显示行号 gutter(VSCode search-result 扩展的语言默认
-   `[search-result]: editor.lineNumbers: off`,结果行自带行号前缀)。
+   `[search-result]: editor.lineNumbers: off`,结果行自带行号前缀)。光标处单词的其它出现处高亮(`editor.occurrencesHighlight`;
+   VSCode SearchEditor 的结果编辑器带 WordHighlighterContribution)与缩进参考线(`editor.guides.indentation`)同代码编辑器 /
+   冲突比较(`codemirror-editor-guides`),设置变化即时生效(第 266 轮 A1)。结果区内建文案(⌘F 查找面板等)与名称随界面语言即时
+   切换(同代码编辑器;已打开的查找面板保持原文,关闭重开即新语言;第 266 轮 B 组)。tab 移到新窗口 / 收回时结果视图按所在文档
+   重绑 root(同代码编辑器的 `registerEditorRootRebind`,见 `editor-popout-root`):此前子窗里点结果落错行、无获焦态
+   (第 266 轮 B 组;`view.spec.tsx`、e2e `search-editor-popout-locale`)。
    结果区是文本编辑器(`textCommandTarget`,第 207 轮 B 组):⌘F / ⌘G / ⌘D / ⌘L / ⇧⌘L / 折叠等文本命令经命令注册表作用于获焦的
    结果区(此前这些键已从 CodeMirror 键表去掉而结果区没有文本编辑器标记,⌘G / ⌘D 等无效);只读 → 注释 / 移行等编辑类命令不执行
    (见 `editor-text-commands` 契约 2)。⌃G 转到行同样作用于获焦的结果区(见 `editor-goto-line`,第 208 轮 A1);焦点不在结果区
