@@ -701,6 +701,7 @@
 ## [编辑器光标样式 / 宽度 / 闪烁(VSCode editor.cursorStyle / cursorWidth / cursorBlinking)](./editor-cursor-options/README.md)
 
 - [`editor-cursor-options.spec.tsx`](./editor-cursor-options/editor-cursor-options.spec.tsx)
+- [`markdown-code-block-options.spec.ts`](./editor-cursor-options/markdown-code-block-options.spec.ts)
 
 ## [关闭未保存的编辑器 tab(保存 / 不保存 / 取消)](./editor-dirty-close/README.md)
 

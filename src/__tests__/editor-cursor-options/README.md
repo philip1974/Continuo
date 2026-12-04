@@ -2,7 +2,8 @@
 
 行为契约:**代码编辑器、Markdown 源码模式、冲突比较与搜索编辑器结果区的光标默认是 2px 竖线(此前 CodeMirror 默认 1.2px,屏幕共享 / 高分屏下
 几乎看不见);设置页「编辑器」可改光标样式(竖线 / 块 / 下划线 / 细竖线 / 空心块 / 细下划线)、竖线宽度(0 = 默认 2px,最宽一个字符)、
-闪烁方式(闪烁 / 平滑 / 渐隐 / 伸缩 / 不闪烁),改动即时生效。Markdown 编辑模式(原生光标)同步形状与是否闪烁。**
+闪烁方式(闪烁 / 平滑 / 渐隐 / 伸缩 / 不闪烁),改动即时生效。Markdown 编辑模式(原生光标)同步形状与是否闪烁;其中的代码块(CodeMirror)
+与代码编辑器相同。**
 
 ## 对照 VSCode
 
@@ -29,10 +30,13 @@ block 为 `--md-on-surface` 实心块 + `--md-surface` 重画的字,block-outlin
 | `src/panels/Editor/codemirror-cursor.ts` | `editorCursor(options)` CodeMirror 扩展(block 另挂光标层)、`blockCursorGlyph`、`lineCursorWidthPx`、`nativeCaretStyle`、`useEditorCursorOptions` |
 | `src/panels/Editor/CodeEditor.tsx` / `ConflictDiffPanel.tsx` / `src/panels/SearchEditor/SearchEditor.tsx` | 光标 Compartment,设置变化 reconfigure(搜索编辑器结果区:第 265 轮 B 组,规范见 `search-editor/view.spec.tsx`) |
 | `src/panels/Editor/MilkdownEditor.tsx` | 原生光标的 caret-shape / caret-animation |
+| `src/panels/Editor/milkdown-code-block-options.ts` | Markdown 编辑模式代码块(Crepe 自建 CodeMirror)的光标 + 缩进扩展,追加进 `codeBlockConfig` 扩展列表,变化时换掉该项(Milkdown 节点视图据此重配所有已挂载代码块);basicSetup 换成多光标鼠标同代码编辑器的版本 |
 
 ## 规范文件
 
 - `editor-cursor-options.spec.tsx`
+- `markdown-code-block-options.spec.ts`(第 266 轮 B 组):真实 Crepe 代码块按 editor.cursor* / 缩进(`insertSpaces=false`、`tabSize=8` → Enter 再 Tab
+  两级都是制表符、tab 宽 8;cursorWidth 5 → 5px、solid 不闪);设置变化即时重配已挂载代码块(文档保留)、之后新建的代码块同样;⌥ 单击加光标
 
 ## 关键行为
 
@@ -49,4 +53,6 @@ block 为 `--md-on-surface` 实心块 + `--md-surface` 重画的字,block-outlin
 `tests/e2e/presentation-mode.spec.ts`:代码编辑器光标 2px;改 cursorWidth 3 → 3px;改样式 underline → 光标层 2px 底边、CodeMirror 光标无左边框;
 block 在亮 / 暗 / 高对比度主题下像素采样:行尾空位的块与底色、块内字与块的对比度 ≥ 3:1。
 `tests/e2e/search-editor-cursor-tab-size.spec.ts`:搜索编辑器结果区光标 2px → cursorWidth 5 → 5px → block 块状光标。
+`tests/e2e/markdown-code-block-editor-options.spec.ts`:Markdown 编辑模式代码块光标 5px / tab 宽 8 / Enter 再 Tab 插制表符,改设置即时 3px / tab 宽 2;
+⌥ 单击加光标、⌘ / Ctrl 单击不加。
 `tests/e2e/editor-gutter-selection-cursor.spec.ts`:underline / block-outline 在「文」前宽 = 「文」字宽、在 `a` 前 = `a` 字宽。

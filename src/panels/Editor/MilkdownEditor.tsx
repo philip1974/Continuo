@@ -77,6 +77,7 @@ import { markdownImageNodeView } from './markdown-image-view';
 import { configureMarkdownStyle } from './milkdown-markdown-style';
 import { configureSourceBlocks, type UnsavedEditsKind } from './milkdown-source-blocks';
 import { configureMarkdownMath } from './milkdown-math';
+import { configureCodeBlockOptions, useCodeBlockEditorOptions, type CodeBlockEditorOptions } from './milkdown-code-block-options';
 import { markdownWritingKeys } from './milkdown-writing-keys';
 import { listLeadEmptyPlugin } from './milkdown-list-lead';
 import { clickFocusGuard } from './milkdown-click-focus-guard';
@@ -472,6 +473,11 @@ function CrepeEditor({
   const groupNumber = useEditorGroupNumber(groupId);
   const groupNumberRef = useRef(groupNumber);
   groupNumberRef.current = groupNumber;
+  // 代码块的光标样式 / 宽度 / 闪烁与缩进同代码编辑器,变化时就地重配所有代码块(见 milkdown-code-block-options)
+  const codeBlockOptions = useCodeBlockEditorOptions(tabId);
+  const codeBlockOptionsRef = useRef(codeBlockOptions);
+  codeBlockOptionsRef.current = codeBlockOptions;
+  const updateCodeBlockOptionsRef = useRef<((next: CodeBlockEditorOptions) => void) | null>(null);
 
   // 注:useEditor 的 callback 在 mount 时执行,defaultValue 只在挂载时生效。
   // 切 tab 时通过 EditorPanel 上的 key={activeTabId} 强制 remount,
@@ -553,6 +559,9 @@ function CrepeEditor({
     configureMarkdownStyle(crepe, defaultValue);
     const sourceBlocks = configureSourceBlocks(crepe, defaultValue);
     configureMarkdownMath(crepe);
+    // 代码块:光标 / 缩进跟随设置、鼠标多光标修饰键同代码编辑器。BDD: src/__tests__/editor-cursor-options/、
+    // src/__tests__/editor-indentation/、src/__tests__/editor-mouse-multicursor/
+    updateCodeBlockOptionsRef.current = configureCodeBlockOptions(crepe, () => codeBlockOptionsRef.current);
     crepe.editor.use(markdownWritingKeys);
     // 点击获焦后马上按 Home 回文首不被退回(见 milkdown-click-focus-guard)。BDD: src/__tests__/editor-markdown-writing-keys/
     crepe.editor.use(clickFocusGuard);
@@ -907,6 +916,8 @@ function CrepeEditor({
   }, []);
 
   useEditor(editorCallback);
+
+  useEffect(() => updateCodeBlockOptionsRef.current?.(codeBlockOptions), [codeBlockOptions]);
 
   // 卸载前(layout 清理:先于子组件 <Milkdown/> 销毁编辑器,DOM 仍在)通知外层记下编辑状态(语言切换重挂用)
   const onUnmountRef = useRef(onUnmount);

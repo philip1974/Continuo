@@ -31,8 +31,13 @@
    (mac ⌥,其它 Ctrl)放在选区内部也不执行(原先复制进自己中间),放在首 / 尾边 → 复制到选区旁。只管本编辑器拖起的文本,
    文件拖放与从别的编辑器拖来的文本不受影响。
 
+8. **Markdown 编辑模式代码块同样**(第 266 轮 B 组):Crepe 代码块扩展列表里的 basicSetup 换成同一套多光标鼠标配置
+   (`withCodeBlockBasicSetup`,`codemirror-basic-setup.ts`),此前 ⌥ 单击不加光标(列选择)、⌘ 单击加光标。
+
 ## 规范
 
+- `../editor-cursor-options/markdown-code-block-options.spec.ts`:Markdown 代码块(真实 Crepe)⌥ 单击加光标、⌘ / Ctrl 不加、⇧⌥ 才列选择;
+  e2e `tests/e2e/markdown-code-block-editor-options.spec.ts`
 - `multicursor-modifier.spec.ts`:单击添加选区 / 列选择的修饰键判定、⌥ 单击加光标不改主光标、十字光标不出现、Markdown 链接 ⌘ 单击仍跳转
 - `column-select.spec.ts`:列选择跳过短行、全短各行行尾、竖直拖不跳过、反向拖的锚点 / 头 / 主光标;起点是已有光标(⇧⌥ 单击 /
   拖动、有选区取锚点、连续 ⇧⌥ 单击沿用首次起点、行号选行后取进入行行首);中文 / 表情行 2 列、tab 行取较近一侧;拖过折叠跳过隐藏行、折叠保持

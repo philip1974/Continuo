@@ -181,12 +181,43 @@ function isHistory(ext: Extension): boolean {
   return EditorState.create({ extensions: ext }).field(historyField, false) !== undefined;
 }
 
+/** basicSetup 的列选择 + 十字光标换成 multiCursorMouse,其余元素原样(纯函数)。 */
+function withMultiCursorMouse(parts: readonly Extension[]): Extension[] {
+  const out: Extension[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const ext = parts[i]!;
+    if (isRectangularSelection(ext)) {
+      // 紧随其后的是配套的 crosshairCursor(按住 ⌥ 显示十字光标,只提供 contentAttributes;codemirror 包 basicSetup 的固定搭配)
+      const next = parts[i + 1];
+      if (next !== undefined && EditorState.create({ extensions: next }).facet(EditorView.contentAttributes).length > 0) i++;
+      out.push(multiCursorMouse);
+      continue;
+    }
+    out.push(ext);
+  }
+  return out;
+}
+
+const markdownCodeBlockBasicSetup: Extension = withMultiCursorMouse(basicSetup as readonly Extension[]);
+
+/**
+ * Markdown 代码块(Crepe 的 CodeMirror 特性把 codemirror 包的 basicSetup 原样放进代码块扩展列表):其中的 basicSetup 换成鼠标多光标
+ * 修饰键同 CodeEditor 的版本(其余扩展由 code-editor-theme 的 markdownCodeBlockTheme 叠加替换)。BDD: src/__tests__/editor-mouse-multicursor/
+ */
+export function withCodeBlockBasicSetup(extensions: readonly Extension[]): Extension[] {
+  return extensions.map((ext) => (ext === basicSetup ? markdownCodeBlockBasicSetup : ext));
+}
+
 function buildBasicSetup(): Extension {
-  const parts = basicSetup as readonly Extension[];
+  const parts = withMultiCursorMouse(basicSetup as readonly Extension[]);
   // 须排在 basicSetup(其中补全键表同为 Prec.highest)之前
   const out: Extension[] = [readOnlyCompletionTriggerGuard, typingCompletionDelay];
   for (let i = 0; i < parts.length; i++) {
     const ext = parts[i]!;
+    if (ext === multiCursorMouse) {
+      out.push(ext);
+      continue;
+    }
     if (isHistory(ext)) {
       out.push(historyCompartment.of(undoHistoryExtension(ext)));
       continue;
@@ -204,13 +235,6 @@ function buildBasicSetup(): Extension {
     // 当前行号只标主光标行(VSCode lineNumbers.ts;BDD: src/__tests__/code-editor-theme/)
     if (isCodeMirrorActiveLineGutter(ext)) {
       out.push(mainCursorLineGutter);
-      continue;
-    }
-    if (isRectangularSelection(ext)) {
-      // 紧随其后的是配套的 crosshairCursor(按住 ⌥ 显示十字光标,只提供 contentAttributes;codemirror 包 basicSetup 的固定搭配)
-      const next = parts[i + 1];
-      if (next !== undefined && EditorState.create({ extensions: next }).facet(EditorView.contentAttributes).length > 0) i++;
-      out.push(multiCursorMouse);
       continue;
     }
     const bindings = bindingsOf(ext);

@@ -75,6 +75,13 @@ Markdown 预览模式(只读,不是文本编辑器)与图片 tab → 五个命�
 precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预览里转换缩进直接改写文档、变脏且无法撤销)。搜索编辑器
 (结果区只读,tab 内容含 `# Query` 头部)同样不执行(第二百六十一轮 B 组)。
 
+### Markdown 编辑模式代码块(第 266 轮 B 组)
+- Crepe 自建的代码块 CodeMirror 同样按缩进工作(此前 CodeMirror 默认:indentUnit 2 空格、tab 宽 4 —— `insertSpaces=false`、
+  `tabSize=8` 时 Enter 再 Tab 插 4 个空格):该文档已确定缩进(源码模式打开过 / 缩进命令改过)→ 用它,同源码模式;未确定 →
+  `editor.tabSize` / `editor.insertSpaces` 设置值(不按内容推断:编辑模式不确定文档缩进,状态栏缩进项同样不显示)。变化时所有已挂载的
+  代码块即时重配(`src/panels/Editor/milkdown-code-block-options.ts`;规范 `editor-cursor-options/markdown-code-block-options.spec.ts`,
+  e2e `tests/e2e/markdown-code-block-editor-options.spec.ts`)。代码块里 Tab 仍是 Crepe 键表的 indentMore(整行缩进一级),不改。
+
 ### 设置变化
 - 三个设置任一变化 → 已打开文档全部按新设置重新确定(含在选择器里选过的;VSCode ModelService 同),编辑器即时生效。
 
