@@ -58,6 +58,10 @@
 - 默认两主题的输入框 / 分段控件外框改用 `--md-outline`(MD3 outlined text field 的容器描边即 outline):暗色 ≥ 3:1;亮色
   `--md-outline` 对 container-low ≥ 3:1
 - 终端 `HC_DARK_THEME` / `HC_LIGHT_THEME` 背景 = 对应 `--md-surface`;窗口底色常量同
+- 分隔条悬停 / 拖动高亮 `--md-sash-hover`(dock 组之间 `--dv-active-sash-color` 与侧栏分隔条 `bg-sash-hover` 共用;第 245 轮 A1):
+  HC 两套 = 不透明 `--md-focus-ring`(VSCode `sash.hoverBorder` = `focusBorder`,hcDark `#F38518` / hcLight `#006BBD`,对 surface
+  阶梯 ≥ 3:1);此前主色 40% 叠底 hcDark 约 2.3:1、hcLight 约 2.1:1,低于 WCAG 1.4.11。亮 / 暗保持 primary 40%(第 244 轮登记的
+  刻意差异,见 `dock-group-sizes`)。e2e `dock-group-sizes`「hcDark / hcLight:dock 与侧栏分隔条悬停色 = 不透明 focusBorder」
 
 ### 4. HC 专有边框(`hc-tokens.spec.ts` / `hc-rules.spec.ts` 静态守护 `src/styles/high-contrast.css`;`tests/e2e/high-contrast-polish.spec.ts` 计算样式 + 像素)
 

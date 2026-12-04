@@ -3,8 +3,8 @@
 // - dock 分隔条(组之间)悬停光标:竖向 col-resize、横向 row-resize(同侧栏分隔条;dockview 默认 ew-resize / ns-resize);
 // - 拖动期间全局强制光标(VSCode sash.ts onPointerStart:`* { cursor: X !important; }`,松开移除):dockview 拖动时视图
 //   pointer-events:none,拖过极限后指针离开分隔条会变回箭头;侧栏分隔条只设 body cursor,经过 cursor:pointer 元素时被覆盖。
-//   拖动异常结束(pointercancel / contextmenu / 窗口失焦)同样移除;
-// - dock 分隔条悬停高亮与侧栏分隔条同色(bg-accent/40 = primary 40%;dockview 默认 transparent)。
+//   拖动异常结束(pointercancel / contextmenu,同 dockview 结束条件)同样移除;窗口失焦不移除(dockview 拖动照常继续);
+// - dock 分隔条悬停高亮与侧栏分隔条同色(--md-sash-hover;dockview 默认 transparent);禁用的分隔条不高亮。
 // 真实指针由 tests/e2e/dock-group-sizes.spec.ts 守护。
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -84,9 +84,11 @@ describe('trackSashDragCursor:dock 分隔条拖动期间全局光标', () => {
     expect(forcedCursor()).toBeNull();
   });
 
-  it('窗口失焦移除', () => {
+  it('窗口失焦不移除(dockview 拖动不因失焦结束,VSCode sash.ts 也只在 pointerup 移除),之后 pointerup 才移除', () => {
     fire(setup('dv-horizontal'), 'pointerdown');
     window.dispatchEvent(new Event('blur'));
+    expect(forcedCursor()).toBe('col-resize');
+    fire(document, 'pointerup');
     expect(forcedCursor()).toBeNull();
   });
 
@@ -111,7 +113,11 @@ describe('dockview.css:dock 分隔条光标与悬停色', () => {
     );
   });
 
-  it('悬停 / 拖动高亮 = 侧栏分隔条 hover:bg-accent/40(primary 40%)', () => {
-    expect(css).toMatch(/--dv-active-sash-color: color-mix\(in oklab, var\(--md-primary\) 40%, transparent\);/);
+  it('悬停 / 拖动高亮 = 侧栏分隔条同一 token(--md-sash-hover:亮 / 暗 primary 40%,HC focus-ring,见 high-contrast-theme)', () => {
+    expect(css).toMatch(/--dv-active-sash-color: var\(--md-sash-hover\);/);
+  });
+
+  it('禁用的分隔条(dv-disabled)悬停 / 按下不高亮(dockview 自带规则排除的是不存在的 .disabled 类)', () => {
+    expect(css).toContain('.dv-split-view-container > .dv-sash-container > .dv-sash.dv-disabled { --dv-active-sash-color: transparent; }');
   });
 });

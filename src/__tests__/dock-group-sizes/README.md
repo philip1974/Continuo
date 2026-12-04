@@ -76,12 +76,21 @@
      dockview 默认 `ew-resize` / `ns-resize`)。已在极限(`dv-minimum` / `dv-maximum`)保留 dockview 的 e/w/n/s-resize(同 VSCode)。
    - 拖动期间全局强制光标(VSCode `onPointerStart` 注入 `* { cursor: X !important; }`,松开移除):dockview 拖动时视图
      `pointer-events: none` 且不设全局光标,此前拖过极限、指针离开分隔条后变回箭头。`trackSashDragCursor`(网格根上的
-     pointerdown 委托,禁用的分隔条不算)在 pointerup / pointercancel / contextmenu(同 dockview 的结束条件)或窗口失焦时移除。
-     侧栏分隔条同样改为全局强制(`use-column-resize`)。
-   - 悬停 / 拖动高亮:`--dv-active-sash-color` = 侧栏分隔条 `hover:bg-accent/40`(primary 40%;dockview 默认 transparent)。
+     pointerdown 委托,禁用的分隔条不算)在 pointerup / pointercancel / contextmenu(同 dockview 的结束条件;指针在窗口外松开
+     document 照样收到 pointerup)时移除。窗口失焦**不**移除(第 245 轮 A1):dockview 拖动不因失焦结束,失焦就撤光标会让拖动继续而
+     光标变回箭头;VSCode `sash.ts` 也只在 pointerup 移除样式、不监听 blur。侧栏分隔条同样改为全局强制(`use-column-resize`;它在
+     失焦时连拖动本身一起结束,光标随之撤销,两者一致)。
+   - 悬停 / 拖动高亮:`--dv-active-sash-color` = 侧栏分隔条 `hover:bg-sash-hover`,同一 token `--md-sash-hover`(theme.css;
+     亮 / 暗 primary 40%,HC 两套不透明 `--md-focus-ring` = VSCode `sash.hoverBorder` = `focusBorder`,见 `high-contrast-theme`;
+     dockview 默认 transparent)。
+   - 禁用的分隔条(`dv-disabled`,两侧都不能再变,如窗口太窄时)悬停 / 按下不高亮、光标 default(第 245 轮 A1;VSCode
+     `.monaco-sash.disabled { cursor: default; pointer-events: none }`):dockview 自带悬停规则写的是 `:not(.disabled)`,禁用类实为
+     `dv-disabled`,排除从未生效 → dockview.css 对 `.dv-sash.dv-disabled` 把 `--dv-active-sash-color` 置透明;光标沿用 dockview 的
+     `dv-disabled { cursor: default }`(col / row-resize 只给 `dv-enabled`)。
    - 刻意差异:非 mac 也用 col / row-resize(同侧栏;VSCode 非 mac ew / ns-resize);拖到极限时 VSCode 换 e/w/n/s-resize,这里
-     拖动期间保持 col / row-resize;悬停高亮延迟沿用 dockview 0.5s(VSCode 300ms);popout 子窗里的分隔条不强制全局光标(dockview
-     拖动监听挂在主窗 document 上)。
+     拖动期间保持 col / row-resize;悬停高亮延迟沿用 dockview 0.5s(VSCode 300ms);亮 / 暗悬停色 primary 40%(VSCode 不透明
+     focusBorder;第 244 轮登记,HC 下照 VSCode 不透明);禁用分隔条不设 pointer-events:none(只清高亮,dockview 已是 default
+     光标);popout 子窗里的分隔条不强制全局光标(dockview 拖动监听挂在主窗 document 上)。
 
 ## 实现
 
@@ -91,7 +100,8 @@
 | `src/shell/dock/group-split-sizing.ts` | `trackGroupSplitSizing`(每次布局后记下网格结构与尺寸;组集合 / 结构变化后的微任务里按上一份记录算 VSCode Auto 目标尺寸,经分支 `resizeChild` 写回;激活的编辑器组在最小尺寸 → `restoreMinimizedGroup`)/ `noteSplitReference`(`splitEditor` 与 `onWillDrop` 记参照组) |
 | `src/shell/dock/DockShell.tsx` | onReady 注册 `trackSashReset` / `trackSashDragCursor` / `trackGroupMinimumHeight` / `trackGroupSplitSizing` |
 | `src/lib/drag-cursor.ts` | `forceDragCursor`:拖动期间注入全局光标样式,返回释放函数(dock 与侧栏分隔条共用) |
-| `src/styles/dockview.css` | 分隔条 col / row-resize 光标、`--dv-active-sash-color` |
+| `src/styles/dockview.css` | 分隔条 col / row-resize 光标、`--dv-active-sash-color`(= `--md-sash-hover`)、禁用分隔条不高亮 |
+| `src/styles/theme.css` | `--md-sash-hover`(四套主题)/ `bg-sash-hover` utility(侧栏分隔条 `ExplorerSidebar` 用) |
 | `src/shell/motion/SharedTab.tsx` | dock tab 双击 + 右键菜单项 |
 | `src/panels/Editor/EditorHeader.tsx` | 编辑器常驻 tab 双击 + 右键菜单项 |
 
@@ -101,7 +111,8 @@
 - `tab-double-click.spec.tsx`:dock tab 双击 / 双击关闭按钮 / 右键最大化;编辑器常驻 tab 双击展开、预览 tab 双击只转常驻、右键最大化
 - `group-split-sizing.spec.ts`:真实 dockview —— 拆分对半分参照组 / 等宽时等分 / 按记下的参照组 / 无记录取左邻 / 垂直拆分;删组并给左邻、第一个给右邻、等宽时等分、左邻是侧栏组给右邻;移动组先删后加;fromJSON 不动;等宽 / 等分只在同类组之间(编辑器与终端并排拆分 / 关组终端不变);激活最小编辑器组展开、终端组不展开、不在最小不动、单编辑器组 + 终端不动、两编辑器组 + 下方终端终端高不变、搜索侧栏 + 两编辑器组侧栏宽不变;混放组(编辑器 + 终端)按全部面板算其它类,拆分等分 / 激活展开都不随其活动 tab 变化;含冲突比较 / 设置 / 欢迎页 tab 的组算编辑器类(拆分等分、激活展开)
 - `sash-drag-cursor.spec.ts`:`forceDragCursor` 注入 / 释放;`trackSashDragCursor` 竖向 col-resize / 横向 row-resize、极限仍强制、
-  禁用不强制、pointerup / pointercancel / contextmenu / 窗口失焦移除;dockview.css 光标与悬停色
+  禁用不强制、pointerup / pointercancel / contextmenu 移除、窗口失焦不移除;dockview.css 光标、悬停色 token、禁用分隔条不高亮
 - e2e `tests/e2e/dock-group-sizes.spec.ts`:真实鼠标双击分隔条等分、双击 tab 展开再等分、右键最大化组;分隔条悬停 col-resize、
-  悬停色 = 侧栏分隔条悬停色、拖过极限时指针下元素计算光标仍 col-resize、松开后恢复
+  悬停色 = 侧栏分隔条悬停色、拖过极限时指针下元素计算光标仍 col-resize、松开后恢复;拖动中窗口失焦拖动与全局光标继续、松开才撤;
+  4 组 + 440 宽窗口下禁用分隔条悬停 / 按下背景透明、光标 default;hcDark / hcLight 下 dock 与侧栏分隔条悬停色 = 不透明 focusBorder
 - e2e `tests/e2e/editor-group-split-sizing.spec.ts`:两组不等宽时 ⌘\ 对半分源组、另一组不变;三组不等宽关最右组宽度给相邻组、最左组不变;双击组 2 tab 展开后 ⌘1 组 1 恢复;单编辑器组 + 下方终端拖到最小高后点编辑器终端高不变;搜索侧栏 + 两编辑器组右组最小后 ⌘2 侧栏宽不变

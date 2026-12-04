@@ -99,6 +99,81 @@ test('组之间分隔条:悬停 col-resize 与侧栏分隔条同色高亮;拖过
   expect(await cursorAt(window, farX, cy)).not.toBe('col-resize');
 });
 
+// 第 245 轮 A1:dockview 拖动只在 pointerup / pointercancel / contextmenu 结束,不因窗口失焦结束(VSCode sash.ts 也只在
+// pointerup 移除全局光标)——此前失焦即撤光标,拖动仍在继续而指针变回箭头。
+test('拖动分隔条期间窗口失焦:拖动与 col-resize 全局光标都继续,松开才撤', async ({ window }) => {
+  await ready(window);
+  const sash = await sashBetween(window);
+  const box = (await sash.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await window.mouse.move(cx, cy);
+  await window.mouse.down();
+  await window.mouse.move(cx - 40, cy);
+  await window.evaluate(() => globalThis.dispatchEvent(new Event('blur')));
+  for (let i = 1; i <= 4; i += 1) await window.mouse.move(cx - 40 - 20 * i, cy);
+  await expect.poll(() => sash.evaluate((el) => Math.round(el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2))).toBeLessThan(cx - 100);
+  // 远离分隔条的一点(右组内容区)
+  expect(await cursorAt(window, cx + 100, cy)).toBe('col-resize');
+  await window.mouse.up();
+  expect(await cursorAt(window, cx + 100, cy)).not.toBe('col-resize');
+});
+
+// 第 245 轮 A1:禁用的分隔条(两侧都在最小宽,dv-disabled)此前悬停 / 按下仍画 primary 40%(dockview 悬停规则排除的是不存在的
+// .disabled 类);VSCode .monaco-sash.disabled 不高亮、光标 default。
+test('禁用的分隔条(4 组 + 窄窗口):悬停 / 按下不高亮,光标 default', async ({ electronApp, window }) => {
+  await ready(window);
+  for (let i = 0; i < 2; i += 1) {
+    await window.locator('[data-editor-panel-root] .cm-content').last().click();
+    await window.keyboard.press('ControlOrMeta+Backslash');
+    await expect(window.locator('.dv-groupview')).toHaveCount(3 + i, { timeout: 15_000 });
+  }
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(440, 800));
+  await expect.poll(() => window.evaluate(() => globalThis.innerWidth)).toBe(440);
+  const disabled = window.locator('.dv-sash.dv-disabled').filter({ visible: true });
+  await expect.poll(async () => {
+    for (const s of await disabled.all()) {
+      const b = await s.boundingBox();
+      if (b && b.height > 50 && b.width > 0) return true;
+    }
+    return false;
+  }).toBe(true);
+  let sash: Locator | undefined;
+  for (const s of await disabled.all()) {
+    const b = await s.boundingBox();
+    if (b && b.height > 50 && b.width > 0) sash = s;
+  }
+  const box = (await sash!.boundingBox())!;
+  await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  expect(await sash!.evaluate((el) => getComputedStyle(el).cursor)).toBe('default');
+  // 越过 dockview 悬停延迟 0.5s + 过渡 0.1s
+  await window.waitForTimeout(900);
+  expect(await sash!.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  await window.mouse.down();
+  await window.waitForTimeout(900);
+  expect(await sash!.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  await window.mouse.up();
+});
+
+// 第 245 轮 A1:HC 下分隔条悬停色 = 不透明 focusBorder(VSCode sash.hoverBorder;primary 40% 叠底不足 3:1),dock 与侧栏分隔条同色。
+for (const [theme, cls, rgb] of [
+  ['hcDark', 'hc-black', 'rgb(243, 133, 24)'],
+  ['hcLight', 'hc-light', 'rgb(0, 107, 189)'],
+] as const) {
+  test(`${theme}:dock 与侧栏分隔条悬停色 = 不透明 focusBorder ${rgb}`, async ({ window }) => {
+    await ready(window);
+    await window.evaluate((t) => globalThis.__continuoTest!.setSettingValue('general.theme', t), theme);
+    await expect.poll(() => window.evaluate((c) => document.documentElement.classList.contains(c), cls)).toBe(true);
+    const sidebarSash = window.getByRole('separator', { name: /^(拖拽改变宽度|Drag to resize|드래그하여 너비 조절)$/ });
+    await sidebarSash.hover();
+    await expect.poll(() => sidebarSash.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(rgb);
+    const sash = await sashBetween(window);
+    const box = (await sash.boundingBox())!;
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(() => sash.evaluate((el) => getComputedStyle(el).backgroundColor), { timeout: 3000 }).toBe(rgb);
+  });
+}
+
 test('双击 dock tab → 展开该组(另一组缩到最小);再双击 → 等分', async ({ window }) => {
   await ready(window);
   const before = await widths(window);

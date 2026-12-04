@@ -39,9 +39,16 @@
   --dv-floating-box-shadow: var(--wm-shadow-popover);
   --dv-floating-border: 1px solid var(--md-outline-variant);
 
-  /* 组之间分隔条悬停 / 拖动高亮(VSCode sash.hoverBorder):与侧栏分隔条 hover:bg-accent/40 同色(dockview 默认 transparent);
-   * 延迟沿用 dockview 0.5s(VSCode 300ms)。 */
-  --dv-active-sash-color: color-mix(in oklab, var(--md-primary) 40%, transparent);
+  /* 组之间分隔条悬停 / 拖动高亮(VSCode sash.hoverBorder):与侧栏分隔条 hover:bg-sash-hover 同一 token(亮 / 暗 primary 40%,
+   * HC 不透明 focus-ring;dockview 默认 transparent);延迟沿用 dockview 0.5s(VSCode 300ms)。 */
+  --dv-active-sash-color: var(--md-sash-hover);
+}
+
+/* 禁用的分隔条(两侧都不能再变,如窗口太窄时)悬停 / 按下不高亮:dockview 自带悬停规则写的是 :not(.disabled),而禁用类实为
+ * dv-disabled,排除从未生效。VSCode .monaco-sash.disabled 为 pointer-events:none(不高亮、光标 default);dockview 对
+ * dv-disabled 已是 cursor:default,这里只清掉高亮色。 */
+.dv-split-view-container > .dv-sash-container > .dv-sash.dv-disabled {
+  --dv-active-sash-color: transparent;
 }
 
 /* 分隔条光标:竖向 col-resize、横向 row-resize(VSCode sash.css 的 mac 光标,同侧栏分隔条 cursor-col-resize;dockview 默认

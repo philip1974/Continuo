@@ -168,6 +168,16 @@ describe('高对比度色板:UI 边界 ≥ 3:1', () => {
       expect(alpha(tok(p, 'editor-fold-background')), sel).toBeCloseTo(alpha(tok(p, 'editor-selection')) * 0.3, 4);
     }
   });
+
+  it('分隔条悬停色 sash-hover:HC 两套 = 不透明 focus-ring(VSCode sash.hoverBorder = focusBorder;≥ 3:1 见上),亮 / 暗 = primary 40%;dock 与侧栏分隔条共用', () => {
+    for (const sel of ['.hc-black', '.hc-light'] as const) expect(tok(palette(sel), 'sash-hover'), sel).toBe('var(--md-focus-ring)');
+    for (const sel of [':root', '.dark'] as const) {
+      expect(tok(palette(sel), 'sash-hover'), sel).toBe('color-mix(in oklab, var(--md-primary) 40%, transparent)');
+    }
+    expect(THEME).toMatch(/--color-sash-hover: var\(--md-sash-hover\);/);
+    expect(read('styles/dockview.css')).toMatch(/--dv-active-sash-color: var\(--md-sash-hover\);/);
+    expect(read('shell/ExplorerSidebar.tsx')).toContain('hover:bg-sash-hover');
+  });
 });
 
 describe('默认两主题:输入框 / 分段控件外框 ≥ 3:1', () => {

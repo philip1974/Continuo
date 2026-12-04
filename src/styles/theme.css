@@ -155,6 +155,10 @@
   /* dock 拖放落点高亮(VSCode editorGroup.dropBackground;MD3 无对应槽):亮 / 暗主色 18%(VSCode 亮 #2677CB 18%),
    * HC 见 .hc-black / .hc-light。dockview.css 的 --dv-drag-over-background-color 取它。 */
   --md-drop-background: color-mix(in srgb, var(--md-primary) 18%, transparent);
+
+  /* 分隔条悬停 / 拖动高亮(VSCode sash.hoverBorder;MD3 无对应槽):dock 组之间(dockview.css --dv-active-sash-color)与侧栏
+   * 分隔条共用。亮 / 暗主色 40%(第 244 轮登记的刻意差异:VSCode 为不透明 focusBorder);HC 见 .hc-black / .hc-light。 */
+  --md-sash-hover: color-mix(in oklab, var(--md-primary) 40%, transparent);
 }
 
 /* ── Continuo 自有槽位的暗色值(MD3 色板本体在 design-tokens.css .dark)── */
@@ -246,6 +250,8 @@
   --md-contrast-active-border: transparent;
 
   --md-drop-background: color-mix(in srgb, var(--md-primary) 18%, transparent);
+
+  --md-sash-hover: color-mix(in oklab, var(--md-primary) 40%, transparent);
 }
 
 /* Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):以下 .hc-black / .hc-light 的色值取自
@@ -257,6 +263,8 @@
   --md-contrast-active-border: #f38518;
   /* editorGroup.dropBackground hcDark null:不铺底,只有 high-contrast.css 的虚线轮廓 */
   --md-drop-background: transparent;
+  /* sash.hoverBorder hcDark = focusBorder(不透明;主色 40% 叠黑底仅约 2.3:1,低于 3:1) */
+  --md-sash-hover: var(--md-focus-ring);
 
   /* debugIcon.breakpointForeground(三主题同值)/ breakpointCurrentStackframeForeground hcDark。执行行底比 VSCode
    * #ffff0033 淡(12%)、另由 high-contrast.css 加执行箭头色边框:行内语法色仍 ≥ 7。 */
@@ -338,6 +346,8 @@
   --md-contrast-active-border: #006bbd;
   /* editorGroup.dropBackground hcLight #0F4A85 50% */
   --md-drop-background: rgba(15, 74, 133, 0.5);
+  /* sash.hoverBorder hcLight = focusBorder(不透明;主色 40% 叠白底仅约 2.1:1) */
+  --md-sash-hover: var(--md-focus-ring);
 
   /* 执行箭头:VSCode hcLight #BE8700 对白底仅 3.16、悬停底 2.68,加深 */
   --md-debug-breakpoint: #e51400;
@@ -457,6 +467,8 @@
   --color-statusbar-prominent-hover: var(--md-statusbar-prominent-hover);
   /* 放置高亮底色 bg-drop(editorGroup.dropBackground,与 dockview 落点同色;终端放置覆盖层用) */
   --color-drop: var(--md-drop-background);
+  /* 分隔条悬停 / 拖动高亮 bg-sash-hover(VSCode sash.hoverBorder;侧栏分隔条用,dock 分隔条经 dockview.css 取同一 --md-*) */
+  --color-sash-hover: var(--md-sash-hover);
 
   /* 浮层阴影:shadow-popover(design Modal 同款 --wm-shadow-popover,light/dark 各有取值),
    * 替代手写弹出菜单上的 shadow-lg shadow-black/40。 */

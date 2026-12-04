@@ -289,19 +289,18 @@ export function trackSashReset(api: DockviewApi): { dispose: () => void } {
 /**
  * 拖动组之间的分隔条期间全局强制光标(VSCode sash.ts:竖向分隔条 col-resize、横向 row-resize):dockview 拖动时视图
  * pointer-events:none 且不设全局光标,拖过极限、指针离开分隔条后变回箭头。结束条件同 dockview(pointerup / pointercancel /
- * contextmenu),另加窗口失焦。极限时 VSCode 换 e-resize / w-resize,这里拖动期间保持 col / row-resize(刻意差异)。
+ * contextmenu;指针在窗口外松开 document 照样收到 pointerup)。窗口失焦不结束:dockview 拖动照常继续(VSCode sash.ts 也只在
+ * pointerup 移除)。极限时 VSCode 换 e-resize / w-resize,这里拖动期间保持 col / row-resize(刻意差异)。
  */
 export function trackSashDragCursor(api: DockviewApi): { dispose: () => void } {
   const el = gridElement(api);
   if (!el) return { dispose: () => {} };
   const doc = el.ownerDocument;
-  const win = doc.defaultView;
   let release: (() => void) | undefined;
   const end = () => {
     release?.();
     release = undefined;
     for (const type of ['pointerup', 'pointercancel', 'contextmenu']) doc.removeEventListener(type, end);
-    win?.removeEventListener('blur', end);
   };
   const onPointerDown = (e: Event) => {
     const target = e.target as { classList?: DOMTokenList; closest?: (sel: string) => Element | null } | null;
@@ -310,7 +309,6 @@ export function trackSashDragCursor(api: DockviewApi): { dispose: () => void } {
     const vertical = target.closest?.('.dv-split-view-container')?.classList.contains('dv-vertical');
     release = forceDragCursor(doc, vertical ? 'row-resize' : 'col-resize');
     for (const type of ['pointerup', 'pointercancel', 'contextmenu']) doc.addEventListener(type, end);
-    win?.addEventListener('blur', end);
   };
   el.addEventListener('pointerdown', onPointerDown);
   return {
