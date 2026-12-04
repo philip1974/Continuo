@@ -1005,7 +1005,7 @@ export function FolderTree({ root }: { root: string }) {
       const unsavedCopies: UnsavedCopy[] = [];
       // 进度条只算确认(替换同名 / 顶掉未保存编辑器)之后的写盘阶段(VSCode doHandleExplorerDropOnMove 确认后才 applyBulkEdit)。
       let endBusy: (() => void) | undefined;
-      // 复制源是不是文件夹(副本命名:文件夹不拆扩展名):每个源父目录 listDir 一次;读不了按文件处理
+      // 源是不是文件夹(复制 / 移动同批同名改名:文件夹不拆扩展名):每个源父目录 listDir 一次;读不了按文件处理
       const dirNamesByParent = new Map<string, Promise<Set<string>>>();
       const isDirectory = async (path: string): Promise<boolean> => {
         const parent = dirname(path);

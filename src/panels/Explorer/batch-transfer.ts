@@ -75,7 +75,7 @@ export interface BatchTransferDeps {
   fs: Pick<FsApi, 'move' | 'copy' | 'trash'>;
   /** listDir 一次目标目录后返回本批次的唯一名 picker(见 FolderTree.makeUniqueDestPicker)。 */
   makeUniqueDestPicker: (destDir: string) => Promise<DestNamePicker>;
-  /** copy 的源是不是文件夹(副本命名用:文件夹不拆扩展名,VSCode findValidPasteFileTarget isDirectory);缺省按文件。 */
+  /** 源是不是文件夹(copy / move 同批同名改名用:文件夹不拆扩展名,VSCode findValidPasteFileTarget isDirectory);缺省按文件。 */
   isDirectory?: (path: string) => Promise<boolean>;
   /** 刷新某目录的树节点(invalidateChildrenIds)。 */
   refreshDir: (dir: string) => void;
@@ -173,11 +173,13 @@ export async function transferEntriesInto(
     for (const { src, dir } of items) {
       const name = basenamePreserveTrailing(src);
       const pick = await pickerFor(dir);
-      const isFolder = kind === 'copy' && deps.isDirectory !== undefined && (await deps.isDirectory(src));
-      const picked = pick(name, isFolder);
       let seen = batchNames.get(dir);
       if (!seen) batchNames.set(dir, (seen = new Set()));
       const key = sameNameKey(name);
+      // 文件夹副本不拆扩展名:copy 与 move 的同批同名改名(取 picker 名字的分支)才需要;其余 move 按原名,不读源目录。
+      const renames = kind === 'copy' || seen.has(key);
+      const isFolder = renames && deps.isDirectory !== undefined && (await deps.isDirectory(src));
+      const picked = pick(name, isFolder);
       if (kind === 'move' && !seen.has(key) && basenamePreserveTrailing(picked) !== name) {
         const dest = joinPath(dir, name);
         planned.push({ src, dir, dest, name, replace: !containsSomeSource(dest) });

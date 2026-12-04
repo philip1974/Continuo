@@ -37,6 +37,6 @@
 
 - `drag-copy.spec.tsx`:平台判定;⌥ 拖到文件夹复制不确认、源不动、打开复制出的文件;拖到原父目录生成副本;同名改名;文件夹不打开;
   不按键仍确认移动;其它平台 Ctrl / mac Ctrl 不算;⌥ 拖到空白处复制;拖动经过的 dropEffect
-- `copy-naming.spec.ts`:改名规则(规则 2a):`incrementFileName`、picker 逐个递增、按源是不是文件夹命名
+- `copy-naming.spec.ts`:改名规则(规则 2a):`incrementFileName`、picker 逐个递增、按源是不是文件夹命名(含移动遇同批同名改名)
 - e2e `tests/e2e/explorer-drag-copy.spec.ts`:真实鼠标按住 ⌥ 拖到文件夹 → 复制(源仍在、无确认框、复制出的文件在编辑器打开);拖到原父目录生成「copy」副本;
   复制粘贴 `x copy.ts` → `x copy 2.ts`、⌥ 拖放复制文件夹 `pkg.v1` → `pkg.v1 copy`
