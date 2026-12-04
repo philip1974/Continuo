@@ -1213,7 +1213,7 @@ interface SharedFindOptions {
   readonly regexp: boolean;
   readonly preserveCase: boolean;
 }
-// 按组的状态放在视图状态缓存里,随组移除一并丢弃(dropEditorViewStatesOfGroups)
+// 按组的状态放在视图状态缓存里,随组移除一并丢弃(dropEditorViewStatesOfGroups);换文件夹时全部丢弃(workspace.store setRoot)
 let sharedFindOptions: SharedFindOptions | null = null;
 
 /** 视图所在编辑器组(只有 groupFindSync 挂上的视图有)。 */

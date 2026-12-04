@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { useEditorStore } from './editor.store';
 import { dropFileUndoOutsideRoot } from '@/panels/Explorer/file-undo';
+import { groupFindStates } from '@/panels/Editor/editor-view-state-cache';
 import { isBlankString } from '../lib/blank-string';
 import {
   PATH_STR_MAX,
@@ -134,6 +135,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const settle = () => set((s) => ({ rootSwitchesPending: Math.max(0, s.rootSwitchesPending - 1) }));
       restoring.then(settle, settle);
     }
+    // 换文件夹(同窗切换 / 关闭 / 从无到有):VSCode 重载窗口,查找部件关闭、查找词为空 → 丢弃按组记下的查找状态(组 id 不变,
+    // 否则新文件夹的文件带出旧面板与查找词);窗口内共享的大小写等选项保留。BDD: src/__tests__/editor-find-widget/
+    if (switching) groupFindStates.clear();
     // 切换/关闭 root 时同步清掉 root 外的 file tab,避免旧路径残留误导;资源管理器旧根的文件操作撤销栈一并作废
     useEditorStore.getState().closeTabsOutsideRoot(normalized);
     dropFileUndoOutsideRoot(normalized);

@@ -159,6 +159,43 @@ test('组 2 查找 zzz → 关掉组 2 → 再拆分(复用 editor:2):新组没�
   }
 });
 
+// VSCode 换文件夹重载窗口:查找部件关闭、查找词为空。同窗切换文件夹组 id(editor:1)不变,不能带出上一个文件夹的面板与查找词
+test('ws1 查找 secret → 同窗切到 ws2 打开 b.txt:没有查找面板', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-find-'));
+  const ws1 = mkdtempSync(path.join(tmpdir(), 'continuo-find-ws1-'));
+  const ws2 = mkdtempSync(path.join(tmpdir(), 'continuo-find-ws2-'));
+  try {
+    writeFileSync(path.join(ws1, 'a.txt'), 'secret\n');
+    writeFileSync(path.join(ws2, 'b.txt'), 'public\n');
+    seedExplorerJson(ud, { root: ws1 });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      await openTreeItem(win, /^a\.txt$/);
+      await expect(win.locator('.cm-content')).toContainText('secret');
+      await openFind(win);
+      await win.keyboard.type('secret');
+      await expect(win.locator('.cm-search .cm-search-count')).toHaveText(/\b1\b/);
+
+      await app.evaluate(({ dialog }, picked) => {
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [picked] })) as typeof dialog.showOpenDialog;
+      }, ws2);
+      expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.openFolder'))).toBe(true);
+      await openTreeItem(win, /^b\.txt$/);
+      await expect(win.locator('.cm-content')).toContainText('public');
+      await expect(win.locator('.cm-search')).toHaveCount(0);
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws1, { recursive: true, force: true });
+    rmSync(ws2, { recursive: true, force: true });
+  }
+});
+
 // VSCode findController.onDidChangeModel:同组换文件后查找部件仍显示(不抢焦点),查找词带过去,区分大小写等选项共享
 test('同组切换 tab:查找面板仍开、查找词与区分大小写带到新文件,焦点留在编辑器', async () => {
   test.setTimeout(90_000);

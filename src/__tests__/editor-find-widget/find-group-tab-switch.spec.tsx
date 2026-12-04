@@ -23,6 +23,7 @@ import {
 } from '../../panels/Editor/codemirror-find';
 import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
 import { createTab, useEditorStore } from '../../stores/editor.store';
+import { useWorkspaceStore } from '../../stores/workspace.store';
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { ThemeContext } from '../../theme/ThemeProvider';
 
@@ -171,6 +172,48 @@ describe('编辑器组内换 tab:查找部件(VSCode findController.onDidChangeM
     expect(searchPanelOpen(g1b.state)).toBe(true);
     expect(getSearchQuery(g1b.state).search).toBe('foo');
     g1b.destroy();
+  });
+
+  it('同一窗口切换文件夹 / 关闭文件夹后丢弃各组的查找状态(VSCode 换文件夹重载窗口):同 id 组不弹出查找面板、不带旧查找词;选项仍共享;同一文件夹不丢', () => {
+    const viewIn = (groupId: string): EditorView => {
+      const v = new EditorView({
+        state: EditorState.create({ doc: TEXT, extensions: [codeEditorFind, groupFindSync(groupId)] }),
+        parent: document.body,
+      });
+      restoreGroupFind(v);
+      return v;
+    };
+    const find = (text: string): void => {
+      const v = viewIn(PRIMARY_EDITOR_GROUP_ID);
+      act(() => void openFindPanel(v));
+      type(v, 'search', text);
+      v.destroy();
+    };
+    useWorkspaceStore.setState({ root: null });
+    act(() => useWorkspaceStore.getState().setRoot('/ws1'));
+    find('secret');
+    const opt = viewIn(PRIMARY_EDITOR_GROUP_ID);
+    act(() => void toggleSearchOption('caseSensitive')(opt));
+    opt.destroy();
+    act(() => useWorkspaceStore.getState().setRoot('/ws1'));
+    const same = viewIn(PRIMARY_EDITOR_GROUP_ID);
+    expect(searchPanelOpen(same.state)).toBe(true);
+    expect(getSearchQuery(same.state).search).toBe('secret');
+    same.destroy();
+
+    act(() => useWorkspaceStore.getState().setRoot('/ws2'));
+    const switched = viewIn(PRIMARY_EDITOR_GROUP_ID);
+    expect(searchPanelOpen(switched.state)).toBe(false);
+    expect(getSearchQuery(switched.state).search).toBe('');
+    expect(getSearchQuery(switched.state).caseSensitive).toBe(true);
+    switched.destroy();
+
+    find('again');
+    act(() => useWorkspaceStore.getState().setRoot(null));
+    const closed = viewIn(PRIMARY_EDITOR_GROUP_ID);
+    expect(searchPanelOpen(closed.state)).toBe(false);
+    expect(getSearchQuery(closed.state).search).toBe('');
+    closed.destroy();
   });
 
   it('不属于编辑器组的视图(对比视图等)不参与', () => {
