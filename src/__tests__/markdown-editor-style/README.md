@@ -21,8 +21,9 @@
   (`.table-wrapper`,Chromium 把无可聚焦子元素的滚动容器纳入 Tab 顺序)。Crepe reset `.milkdown :focus-visible { outline: none }`
   盖过全局焦点环,`milkdown-font-override.css` 显式给回 1px `--md-focus-ring`(表格滚动容器画在内侧);非高对比主题下编辑区根
   (`.ProseMirror`,Preview tabindex=0)不画。高对比度沿用 `high-contrast.css` 的 2px 规则(表格滚动容器单独 2px),Preview 编辑区根
-  (`[tabindex="0"]`)键盘聚焦时也画 2px —— 高对比度下焦点总可见。代码块 ⇧⌘M 诊断列表(`ul[tabindex=0]`)不在此列,
-  焦点环同代码编辑器 1px 内嵌(见 `editor-language-commands`);排除写在 `:where()` 里,不改该规则特异性。
+  (`[tabindex="0"]`)键盘聚焦时也画 2px —— 高对比度下焦点总可见。代码块里 CodeMirror 面板(`.cm-panel`)内的元素不在此列:
+  ⇧⌘M 诊断列表(`ul[tabindex=0]`)焦点环同代码编辑器 1px 内嵌,诊断面板 ×、查找 / 替换面板按钮同代码编辑器 2px
+  (见 `editor-language-commands` / `editor-find-widget`);排除写在 `:where()` 里,不改该规则特异性。
 - 小号次要文字(斜杠菜单分组标题 h6、代码块预览标签如 mermaid「预览」)用 `--md-on-surface-variant`,不用 Crepe 的 on-surface 混 40%
   透明(亮色 4.27:1、高对比度浅色 4.03:1,< 4.5):四主题对 surface-container-low / container / container-high 文本 ≥ 4.5,高对比度 ≥ 7。
 - 代码块的「当前行」(底色 / 当前行号色;高对比度为边框)只在该代码块获焦且可编辑时画:编辑时失焦的代码块不画(否则每块第 1 行

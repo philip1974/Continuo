@@ -63,7 +63,7 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
    - 打开时诊断列表获焦;列表获焦画焦点环(1px `--md-focus-ring`,内嵌,同 VSCode 列表获焦 focusBorder)。用 `:focus` 而非
      `:focus-visible`:列表由 `openLintPanel` 程序化聚焦,`:focus-visible` 是否命中取决于浏览器启发式,列表获焦即须可见。
      Markdown 代码块里键盘回到列表(Tab 到 × 再 ⇧Tab)同样内嵌:`milkdown-font-override.css` 正文可聚焦元素的外扩焦点环规则排除该列表
-     (排除不加特异性,高对比度 2px 规则照常)。
+     (排除不加特异性,高对比度 2px 规则照常)。× 按钮键盘焦点环在代码编辑器与 Markdown 代码块同为 2px(该排除覆盖面板内全部元素)。
    - 关闭后焦点回到编辑器正文:点「×」(鼠标,或 Tab 到按钮后 Space / Enter)、Esc、列表获焦时再按 ⇧⌘M(VSCode 问题面板
      获焦时 ⇧⌘M 关闭面板、关闭面板聚焦活动编辑器;CodeMirror 的关闭按钮原本不聚焦编辑器,焦点丢到 body)。
    - 面板开着而焦点在编辑器 → ⇧⌘M 聚焦列表、不关闭(VSCode 问题面板可见未获焦时 ⇧⌘M 聚焦它)。

@@ -282,9 +282,10 @@
  * 的键盘焦点环(WCAG 2.4.7)。Crepe reset `.milkdown :focus-visible { outline: none }` 盖过 theme.css 的全局 focus-ring,这里显式给回,
  * 样式同全局;编辑区根(.ProseMirror 自身,预览 tabindex=0)不在内(编辑器聚焦无边框)。表格滚动容器画在内侧,不被外层裁掉。
  * 高对比度下 high-contrast.css 的 2px 规则特异性更高、照常覆盖(表格滚动容器不在其内,单独加粗)。
- * 代码块 ⇧⌘M 诊断列表(ul[tabindex=0])除外:焦点环由 code-editor-theme 画 1px 内嵌(同代码编辑器,BDD: editor-language-commands)。
+ * 代码块里 CodeMirror 面板(.cm-panel:⇧⌘M 诊断面板的列表与 ×、查找 / 替换面板的按钮)内的元素除外:焦点环由 code-editor-theme
+ * 画(诊断列表 1px 内嵌、按钮 2px),同代码编辑器(BDD: editor-language-commands / editor-find-widget)。
  * 排除写在 :where() 里不加特异性,高对比度 2px 规则仍盖过本条。 */
-.milkdown .ProseMirror :is(a[href], button, [tabindex]:not([tabindex='-1'])):where(:not(.cm-panel-lint ul)):focus-visible {
+.milkdown .ProseMirror :is(a[href], button, [tabindex]:not([tabindex='-1'])):where(:not(.cm-panel *)):focus-visible {
   outline: 1px solid var(--md-focus-ring);
   outline-offset: 1px;
 }

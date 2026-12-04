@@ -97,3 +97,62 @@ test('诊断面板:Markdown 代码块与代码编辑器键盘回到列表,焦点
   await block.click();
   expect(await listRing('main .milkdown .milkdown-code-block')).toEqual(expected);
 });
+
+// 第 243 轮 A1:Markdown 代码块里 CodeMirror 面板按钮(诊断面板 ×、查找 / 替换面板各按钮)键盘焦点环同代码编辑器 2px;此前
+// milkdown-font-override.css 正文可聚焦元素的外扩规则(1px,特异性更高)盖过 code-editor-theme 的 2px 按钮焦点环。
+test('CodeMirror 面板按钮:Markdown 代码块与代码编辑器键盘焦点环一致(2px)', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'a.ts'), 'export const a = 1;\n');
+  writeFileSync(path.join(workspaceRoot, 'code.md'), '# Code\n\n```js\nconst b = 2;\n```\n');
+  const ringOf = (el: Element) => {
+    const s = getComputedStyle(el);
+    return {
+      name: el.getAttribute('name'),
+      fv: el.matches(':focus-visible'),
+      style: s.outlineStyle,
+      width: s.outlineWidth,
+      offset: s.outlineOffset,
+    };
+  };
+  const panelRings = async (root: string, editor: string) => {
+    await window.locator(editor).click();
+    await window.keyboard.press('ControlOrMeta+Shift+KeyM');
+    const lint = window.locator(`${root} .cm-panel-lint`);
+    await expect(lint.locator('ul[role=listbox]')).toBeFocused();
+    await window.keyboard.press('Tab');
+    const close = lint.locator('button[name=close]');
+    await expect(close).toBeFocused();
+    const rings = [await close.evaluate(ringOf)];
+    await window.keyboard.press('Shift+Tab');
+    await window.keyboard.press('ControlOrMeta+Shift+KeyM');
+    await expect(lint).toHaveCount(0);
+
+    await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+KeyF' : 'Control+KeyH');
+    const search = window.locator(`${root} .cm-search`);
+    await expect(search.locator('input[name="replace"]')).toBeFocused();
+    for (const name of ['replace', 'replaceAll', 'close']) {
+      const btn = search.locator(`button[name=${name}]`);
+      await btn.focus(); // 上一次交互是键盘(在输入框里),程序化聚焦同样命中 :focus-visible
+      rings.push(await btn.evaluate(ringOf));
+    }
+    await window.keyboard.press('Escape');
+    await expect(search).toHaveCount(0);
+    return rings;
+  };
+  const expected = ['close', 'replace', 'replaceAll', 'close'].map((name) => ({
+    name,
+    fv: true,
+    style: 'solid',
+    width: '2px',
+    offset: '1px',
+  }));
+
+  await openWorkspaceFile(window, ['a.ts']);
+  await expect(content(window)).toBeVisible({ timeout: 10_000 });
+  expect(await panelRings('main', 'main .cm-content')).toEqual(expected);
+
+  await openWorkspaceFile(window, ['code.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const block = 'main .milkdown .milkdown-code-block';
+  await expect(window.locator(`${block} .cm-content`)).toContainText('const b = 2;', { timeout: 10_000 });
+  expect(await panelRings(block, `${block} .cm-content`)).toEqual(expected);
+});

@@ -78,7 +78,7 @@ export const EXPLORER_CHANNELS = {
 export function isRecentRootsChangedPayload(p: unknown): p is { recentRoots: string[] } {
   if (p === null || typeof p !== 'object') return false;
   const list = (p as { recentRoots?: unknown }).recentRoots;
-  // 上限对齐 explorer-persistence-schema 的 RECENT_ROOTS_MAX / PATH_STR_MAX(main 实际只发 ≤5 项)。
+  // 上限对齐 explorer-persistence-schema 的 RECENT_ROOTS_MAX / PATH_STR_MAX(main 实际只发 ≤ WORKSPACE_RECENT_LIMIT = 6 项)。
   return (
     Array.isArray(list) &&
     list.length <= 1000 &&

@@ -152,9 +152,11 @@ describe('Milkdown 样式覆写', () => {
   // 第 242 轮 A1:代码块 ⇧⌘M 诊断列表(ul[tabindex=0])由 code-editor-theme 画 1px 内嵌焦点环,这条外扩规则(特异性更高)须排除它,
   // 否则键盘回到列表时焦点环画到外侧(offset 1px),与普通代码编辑器(-1px)不一致。排除放在 :where() 里不加特异性(0,5,0),
   // 高对比度 high-contrast.css 的 2px 规则(0,6,0)仍盖过它。
+  // 第 243 轮 A1:排除扩大到代码块里 CodeMirror 面板(.cm-panel)内全部元素——面板按钮(诊断 ×、查找 / 替换按钮)的 2px 焦点环
+  // 同样由 code-editor-theme 画,此前被这条 1px 规则盖过,比代码编辑器细。
   it('正文里可 Tab 到的链接 / 按钮 / tabindex 元素与宽表格滚动容器有焦点环(focus-ring token);编辑区根不在内', () => {
     const inline = block(
-      ".milkdown .ProseMirror :is(a[href], button, [tabindex]:not([tabindex='-1'])):where(:not(.cm-panel-lint ul)):focus-visible",
+      ".milkdown .ProseMirror :is(a[href], button, [tabindex]:not([tabindex='-1'])):where(:not(.cm-panel *)):focus-visible",
     );
     expect(inline).toMatch(/outline:\s*1px solid var\(--md-focus-ring\)/);
     expect(inline).toMatch(/outline-offset:\s*1px/);

@@ -134,6 +134,9 @@
   字号 `--wm-text-md`、行高 `--wm-leading-normal`,不继承编辑器容器字号;关闭按钮(CodeMirror 基础主题 `font: inherit`)随面板固定。
   对全部 CodeMirror 面板生效(查找 / 替换、⇧⌘M 诊断面板;搜索编辑器、保存冲突比较、Markdown 代码块共用该主题)。
   e2e:`tests/e2e/font-settings.spec.ts`(fontSize 13 → 28 时 `.cm-search.cm-panel` 字号 / 行高 / 高度 / 关闭按钮字号不变)
+- **面板按钮键盘焦点环**(第 243 轮):替换 / 全部替换 / × 等按钮 2px `--md-focus-ring`(offset 1px),Markdown 代码块同代码编辑器
+  (`milkdown-font-override.css` 正文可聚焦元素的 1px 外扩规则排除 `.cm-panel` 内元素)。e2e:`tests/e2e/editor-lint-panel.spec.ts`
+  (代码编辑器与 Markdown 代码块的诊断面板 ×、替换面板 replace / replaceAll / × 焦点环均 2px)
 - **强制颜色**:`@media (forced-colors: active)` 下当前匹配 `2px solid Highlight`,其它匹配 `1px dashed CanvasText`,选区
   `.cm-selectionBackground` 画 Highlight 轮廓。
 - **键位冲突核查**:⌥⌘F / ⌥⌘C / ⌥⌘W / ⌥⌘R / Ctrl+H / Alt+C/W/R 不与工作台命令默认键(useCommandHotkeys 注册的命令、⌘P / ⌘⇧P
