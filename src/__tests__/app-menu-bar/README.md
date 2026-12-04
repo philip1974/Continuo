@@ -128,7 +128,11 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
      (切换注释 / 缩进 / 替换 / 还原)与重做都能由菜单撤销 / 重做(Chromium 原生撤销栈没有这些)
   5. 其它(搜索结果树、编辑器 tab、文件树无文件操作…)→ 触发窗口可见编辑器组的活动 tab 若是文本编辑器(代码编辑器 / Markdown 编辑模式)
      → 先聚焦它再按第 4 步撤销 / 重做(VSCode generic-dom 实现:`activeEditor.focus()` 后执行);没有(无 tab / 图片 / Markdown 预览)→
-     无操作,焦点不动。**不做原生撤销**:Chromium 原生撤销栈整页共用,会撤掉没有焦点的输入框(如侧栏搜索框)里的文字并把焦点拽过去
+     无操作,焦点不动。**不做原生撤销**:Chromium 原生撤销栈整页共用,会撤掉没有焦点的输入框(如侧栏搜索框)里的文字并把焦点拽过去。
+     触发窗口的活动 dock 面板是编辑器区面板(不属于编辑器组)时它就是活动编辑器:冲突比较 tab → 先聚焦「你的版本」(右侧)再撤销 /
+     重做(VSCode `codeEditorService.getActiveCodeEditor` 对差异编辑器返回 modified 一侧;唯一的编辑器组被它盖住时同样);欢迎页 /
+     设置页等 → 无操作。第 265 轮:此前焦点在差异工具栏 / tab 上时落到 store 活动组(另一个编辑器组),撤掉那里的输入并把焦点拽过去。
+     搜索编辑器是编辑器组里的 tab,结果区只读、不是登记的文本编辑器 → 无操作
 - 按键(`trackUndoRedoKey`,主窗与 popout 子窗文档的冒泡阶段):⌘Z / ⇧⌘Z(Windows / Linux Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z)冒泡到文档时
   还没人处理(CodeMirror / ProseMirror 键表、树内有文件操作时都已 preventDefault)→ 按上面同一分派;第 1 步放行(不 preventDefault,
   原生撤销照旧:macOS 经菜单 accelerator,其它平台 Chromium 默认处理),其余 preventDefault。焦点在 ProseMirror 正文里时 ProseMirror

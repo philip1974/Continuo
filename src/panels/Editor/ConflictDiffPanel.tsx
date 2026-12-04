@@ -92,6 +92,7 @@ import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { rebindCodeMirrorRoots } from './codemirror-root';
 import { registerEditorRootRebind } from './editor-root-registry';
 import { resolveConflict, type ConflictResolution } from './conflict-compare';
+import { registerConflictDiffMineView } from './conflict-diff-mine-view';
 import { moveBreakpointsWithEdit } from './decorations/debug-decoration-sync';
 import type { ConflictDiffParams } from './conflict-diff-constants';
 import {
@@ -543,6 +544,8 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     // 本侧输入;第 262 轮 B 组:此前按单段差异进撤销栈,⌘Z 撤掉组里的输入、把组里刚撤掉的修改加回来,组里再重做就应用两次),
     // 光标 / 选区按区段映射;对不上 → 由下面的内容同步处理
     const mine = views.b;
+    // 撤销 / 重做在差异 tab 活动时作用于「你的版本」(menu-commands runActiveEditorUndoRedo)
+    const unregisterMine = registerConflictDiffMineView(tabId, mine);
     const unregisterReceiver = registerDocChangeReceiver(tabId, mine, (prevText, nextText, changes) => {
       if (lastSyncedRef.current !== prevText || changes.length !== mine.state.doc.length) return;
       suppressEmit.current = true;
@@ -590,6 +593,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     const unregisterRoot = registerEditorRootRebind(rebind);
     return () => {
       unregisterRoot();
+      unregisterMine();
       unregisterReceiver();
       // 换布局 / 卸载:记下「你的版本」的选区与焦点,重建时带过去
       selectionRef.current = views.b.state.selection;

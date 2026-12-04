@@ -927,12 +927,13 @@ type EditorState = {
   /** 文件/目录被重命名 / 移动时调用:精确或前缀匹配的 tab 同步路径. */
   renamePath: (oldPath: string, newPath: string) => void;
   /**
-   * 另存为写盘成功后调用:tab oldId 换到 newPath(各组同位置;组内 MRU / 视图状态随之迁移;已开着的 newPath tab 关闭,
-   * 见 getStateAfterRetargetingTab)。不发路径变更通知 —— 原文件仍在原处(搜索结果 / 最近打开不改写)。
+   * 另存为写盘成功后调用:tab oldId 换到 newPath(各组同位置;组内 MRU / 视图状态随之迁移;同组已开着的 newPath tab 并入,
+   * 见 getStateAfterRetargetingTab;不含 oldId 的组里的 newPath tab 留下,显示新内容)。不发路径变更通知 —— 原文件仍在原处(搜索结果 / 最近打开不改写)。
    * opts.keepDirtyTarget:已开着的 newPath tab 有未保存修改时不关它,而是由它替换原 tab(图片另存为只复制磁盘文件,VSCode 不替换
    * 目标的脏文本模型);视图状态不迁移(目标保留自己的)。
    * opts.groupId:只换该组的 tab(VSCode editorService.save 对非无标题文件 targetGroups = [groupId]):原文件还在别的组打开 →
-   * 那些组保留原 tab(内容不动,由调用方还原),发起组的组内 MRU / 固定 / 视图状态迁到新 tab;newPath 照常在各组关闭。
+   * 那些组保留原 tab(内容不动,由调用方还原),发起组的组内 MRU / 固定 / 视图状态迁到新 tab;newPath 只在发起组并入,
+   * 别的组已开着的 newPath tab 留下(显示新内容)。
    */
   retargetTab: (
     oldId: string,
@@ -2132,15 +2133,16 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
         : undefined;
     if (only !== undefined) {
       renameEditorViewStates([[oldId, newPath]], (id) => liveEditorViewsOf(id).filter((v) => v.groupId === only), (g) => g === only);
-      // 发起组:原 tab 换成新 tab;各组:已开着的 newPath 关闭(同下)
-      const retarget: MovedTabIdMap = (g, id) => (id === newPath ? null : id === oldId && g === only ? newPath : id);
+      // 发起组:原 tab 换成新 tab(组内已开着的 newPath 并入);别的组已开着的 newPath 留下,显示新内容(VSCode doSaveAsTextFile
+      // 目标模型已加载时 updateModel 改其内容,save 只在发起组 replaceEditors)
+      const retarget: MovedTabIdMap = (g, id) => (g !== only ? id : id === newPath ? null : id === oldId ? newPath : id);
       set((s) => {
         const src = s.tabs[findEditorTabIndexById(s.tabs, oldId)]!;
         const moved = getStateAfterRetargetingTab(s.tabs, null, oldId, newPath).tabs;
         const at = findEditorTabIndexById(moved, newPath);
         const tabs = [...moved.slice(0, at), src, ...moved.slice(at)];
         const groups = s.groups.map((g): EditorGroup => {
-          if (g.id !== only) return closeIdInGroup(g, newPath, s.tabMru?.get(g.id));
+          if (g.id !== only) return g;
           const r = getStateAfterRetargetingTab(groupTabsOf(s, g.id), g.activeTabId, oldId, newPath);
           return { id: g.id, tabIds: idsOf(r.tabs), activeTabId: r.activeTabId };
         });
@@ -2163,7 +2165,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       // tab 所在的组(VSCode replaceEditors 只替换源编辑器所在组),目标在其它组的顺序不动。
       const tabMru = new Map<string, readonly string[]>();
       for (const [gid, ids] of s.tabMru ?? EMPTY_TAB_MRU) {
-        if (keep !== undefined && !ids.includes(oldId)) tabMru.set(gid, ids);
+        // 不含原 tab 的组不动(其中已开着的 newPath tab 留下,显示新内容)
+        if (!ids.includes(oldId)) tabMru.set(gid, ids);
         else tabMru.set(gid, ids.filter((id) => id !== newPath).map((id) => (id === oldId ? newPath : id)));
       }
       if (keep !== undefined) {

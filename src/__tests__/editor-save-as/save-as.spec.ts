@@ -183,6 +183,49 @@ describe('另存为已有文件', () => {
     expect(s.tabs.map((t) => t.id).sort()).toEqual([B, '/work/c.ts'].sort());
   });
 
+  // 第 265 轮:此前只换发起组时别的组里已开着的目标文件 tab 被关掉。VSCode textFileService.doSaveAsTextFile 目标模型已加载 →
+  // updateModel 改其内容;editorService.save 只在发起组 replaceEditors,别的组里目标文件的编辑器保留并显示新内容
+  it('多编辑器组:目标文件在别的组开着 → 那个 tab 留下(位置 / 活动 / 组内最近使用不变),显示另存的内容、干净', async () => {
+    useEditorStore.setState({
+      tabs: [tab(A, 'mine', 'orig'), tab(B, 'b')],
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: [A], activeTabId: A },
+        { id: 'editor:2', tabIds: [A, B], activeTabId: B },
+      ],
+      activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+      activeTabId: A,
+      tabMru: new Map([['editor:2', [B, A]]]),
+    });
+    const revert = vi.fn(async (id: string) => {
+      useEditorStore.getState().reloadFromDisk(id, 'orig', undefined, { discardChanges: true });
+    });
+    await saveTabAs(A, { ...deps(B), revert }, PRIMARY_EDITOR_GROUP_ID);
+    const s = useEditorStore.getState();
+    expect(s.groups.map((g) => g.tabIds)).toEqual([[B], [A, B]]);
+    expect(s.groups.map((g) => g.activeTabId)).toEqual([B, B]);
+    expect(s.tabMru?.get('editor:2')).toEqual([B, A]);
+    expect(get(B)).toMatchObject({ content: 'mine', dirty: false });
+    expect(get(A)).toMatchObject({ content: 'orig', dirty: false });
+  });
+
+  it('多编辑器组:原文件只在发起组、目标文件在别的组开着 → 别的组的目标 tab 留下(组内最近使用不变),显示另存的内容', async () => {
+    useEditorStore.setState({
+      tabs: [tab(A, 'mine', 'orig'), tab(B, 'b'), tab('/work/c.ts', 'c')],
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: [A], activeTabId: A },
+        { id: 'editor:2', tabIds: [B, '/work/c.ts'], activeTabId: '/work/c.ts' },
+      ],
+      activeGroupId: PRIMARY_EDITOR_GROUP_ID,
+      activeTabId: A,
+      tabMru: new Map([['editor:2', ['/work/c.ts', B]], [PRIMARY_EDITOR_GROUP_ID, [A]]]),
+    });
+    await saveTabAs(A, deps(B), PRIMARY_EDITOR_GROUP_ID);
+    const s = useEditorStore.getState();
+    expect(s.groups.map((g) => g.tabIds)).toEqual([[B], [B, '/work/c.ts']]);
+    expect(s.tabMru?.get('editor:2')).toEqual(['/work/c.ts', B]);
+    expect(get(B)).toMatchObject({ content: 'mine', dirty: false });
+  });
+
   it('另存为 .md:同一内容,按 Markdown 重算派生判定(unsafe 内容在新路径下才算 Markdown)', async () => {
     useEditorStore.setState({ tabs: [tab(A, '---\ntitle: x\n---\n# T', 'orig')], activeTabId: A });
     await saveTabAs(A, deps('/work/notes.md'));

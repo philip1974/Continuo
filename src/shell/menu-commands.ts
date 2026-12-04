@@ -33,6 +33,11 @@ import { isExplorerTreeFocused, matchTreeKeyCommand } from '@/panels/Explorer/tr
 import { requestExplorer } from '@/panels/Explorer/explorer-requests';
 import { hasFileOp } from '@/panels/Explorer/file-undo';
 import { visibleCommandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
+import { conflictDiffMineViewOf } from '@/panels/Editor/conflict-diff-mine-view';
+import { isEditorAreaPanelType } from '@/panels/Welcome/startup-editor';
+import { getDockApi } from '@/shell/dock/dock-api-ref';
+import { activePanelInDocument } from '@/shell/dock/group-mru';
+import { isEditorGroupId } from '../../electron/shared/editor-group-id';
 import { focusEditorNow } from '@/panels/Editor/editor-focus-registry';
 import { markdownFindOf } from '@/panels/Editor/markdown-find-registry';
 import { getEffectiveMode, groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
@@ -157,9 +162,21 @@ function undoRedoRoute(doc: Document, op: UndoRedoOp): 'native' | 'none' | 'expl
 /**
  * 活动编辑器(触发窗口可见的编辑器组的活动 tab:代码编辑器,或 Markdown 编辑模式)先获焦再撤销 / 重做(VSCode generic-dom 实现:
  * `getActiveCodeEditor()` → `focus()` → 在编辑器上执行)。图片 / Markdown 预览等不是文本编辑器 → 无操作,焦点不动。
+ * 触发窗口的活动 dock 面板是编辑器区面板(不属于编辑器组)时它就是活动编辑器:冲突比较 → 「你的版本」(getActiveCodeEditor 对差异
+ * 编辑器返回 modified 一侧);搜索编辑器 / 设置页等 → 无操作(不去改别的编辑器组、拽走焦点)。
  */
 function runActiveEditorUndoRedo(doc: Document, op: UndoRedoOp): void {
   runInCommandDocument(doc, () => {
+    const api = getDockApi();
+    const panel = api ? activePanelInDocument(api, doc) : undefined;
+    if (panel && !isEditorGroupId(panel.id) && isEditorAreaPanelType(panel.view.contentComponent)) {
+      const mine = conflictDiffMineViewOf(panel);
+      if (mine) {
+        mine.focus();
+        (op === 'undo' ? undo : redo)(mine);
+      }
+      return;
+    }
     const groupId = visibleCommandEditorGroupId();
     const s = useEditorStore.getState();
     const tabId = groupId === undefined ? null : groupActiveTabIdOf(s, groupId);

@@ -21,6 +21,8 @@
      记进自己的撤销栈:组里输入 `Y` 撤掉后右侧 ⌘Z 把 `Y` 加回来,组里再重做成 `YY`;右侧 ⌘Z 撤掉组里的输入);多处编辑按区段套用,
      对侧光标 / 选区随之映射(不被整体替换挤走)。版本对不上 / 程序化改内容按细粒度差异套用,同样不进右侧撤销栈;磁盘重载 / 还原
      只进编辑器组的撤销栈,右侧清空撤销历史。
+   - 差异 tab 是活动面板、焦点在它的工具栏 / dock tab 等非正文处时,⌘Z / ⇧⌘Z 与菜单「编辑 → 撤销 / 重做」作用于右侧(先聚焦它),
+     不落到别的编辑器组(VSCode `getActiveCodeEditor` 对差异编辑器返回 modified 一侧;第 265 轮,见 `app-menu-bar` 第 6 条第 5 步)。
    - 增删指示符(VSCode `diffEditor.renderIndicators` 默认开):并排时左侧变更行 gutter「−」、右侧「+」;内联时磁盘版本的只读块
      每行一个「−」、你的版本的变更行「+」(gutter 12px 淡底 + git 装饰色遮罩字形);强制颜色下 gutter `forced-color-adjust: none`
      + `Canvas` 底 `CanvasText` 字形,不只靠红绿底色区分。
@@ -113,6 +115,7 @@
 | `src/panels/Editor/conflict-compare.ts` | 打开差异 tab、接受 / 放弃、原 tab 关闭时自动关闭、命令 |
 | `src/panels/Editor/conflict-diff-model.ts` | 纯逻辑:大小上限、差异块定位、dir-changed 命中、宽度 → 布局 |
 | `src/panels/Editor/ConflictDiffPanel.tsx` | 差异视图(MergeView / unifiedMergeView)与工具栏 |
+| `src/panels/Editor/conflict-diff-mine-view.ts` | 差异 tab 的「你的版本」视图登记(活动差异 tab 的撤销 / 重做作用于它) |
 | `src/panels/Editor/EditorPanel.tsx` / `src/lib/ConfirmDialog.tsx` | 冲突确认框的「比较」按钮(extraActions) |
 | `src/shell/dock/strip-terminal-layout.ts` | 布局持久化剥离 |
 | `src/shell/dock/useDockLocaleSync.ts` | 标题 titleArgs |
@@ -125,5 +128,5 @@
 | `conflict-diff-persistence.spec.ts` | 契约 2(标题随语言)、6 |
 | `conflict-diff-model.spec.ts` | 纯逻辑单元(TDD);行高 / 视口变化后 MergeView 必重算对齐占位(真实 MergeView:已排着一帧时跳过、`scheduleMeasure(true)` 补上视口顶同步占位) |
 | `conflict-diff-save.spec.ts` | 契约 7 |
-| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放;并排 + 换行两侧逐行顶端对齐(滚到 1/4 与窗口变窄后仍对齐,容差 1.5px,失败时输出两侧宽度、视口、占位与逐行顶端差) |
+| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);工具栏按钮获焦 ⌘Z / ⇧⌘Z 撤销 / 重做右侧、组 1 不动(两组 / 唯一组被盖住);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放;并排 + 换行两侧逐行顶端对齐(滚到 1/4 与窗口变窄后仍对齐,容差 1.5px,失败时输出两侧宽度、视口、占位与逐行顶端差) |
 | `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢;内联跟随行高 / 行号 / 换行 |

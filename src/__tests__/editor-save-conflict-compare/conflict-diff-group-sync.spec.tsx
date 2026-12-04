@@ -33,7 +33,8 @@ import { CodeEditor } from '@/panels/Editor/CodeEditor';
 import { ConflictDiffPanel } from '@/panels/Editor/ConflictDiffPanel';
 import { EditorGroupIdContext } from '@/panels/Editor/editor-group-context';
 import { clearEditorViewStates } from '@/panels/Editor/editor-view-state-cache';
-import { CONFLICT_DIFF_TITLE_KEY } from '@/panels/Editor/conflict-diff-constants';
+import { CONFLICT_DIFF_PANEL_TYPE, CONFLICT_DIFF_TITLE_KEY } from '@/panels/Editor/conflict-diff-constants';
+import { conflictDiffMineViewOf } from '@/panels/Editor/conflict-diff-mine-view';
 
 const A = '/w/a.ts';
 const G1 = 'editor';
@@ -94,6 +95,16 @@ const typeAt = (v: EditorView, at: number, text: string): void =>
   act(() => v.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length }, userEvent: 'input.type' }));
 
 describe('差异右侧与编辑器组:各自只撤自己的输入', () => {
+  // 第 265 轮:活动 dock 面板是差异 tab 时菜单 / ⌘Z 撤销经此找到「你的版本」(VSCode getActiveCodeEditor 对差异编辑器返回 modified)
+  it('差异 tab 登记的「你的版本」是右侧视图;卸载后注销', async () => {
+    const { g1, diff } = await setup('mine\n');
+    const panel = { view: { contentComponent: CONFLICT_DIFF_PANEL_TYPE }, params: { tabId: A, groupId: G1 } };
+    expect(conflictDiffMineViewOf(panel)).toBe(diff);
+    expect(conflictDiffMineViewOf(panel)).not.toBe(g1);
+    cleanup();
+    expect(conflictDiffMineViewOf(panel)).toBeUndefined();
+  });
+
   it('组 1 输入 Y 后撤掉:差异右侧 ⌘Z 不把 Y 加回来,组 1 ⌘⇧Z 只恢复一个 Y(不出现 YY)', async () => {
     const { g1, diff } = await setup('mine\n');
     typeAt(g1, 0, 'Y');

@@ -71,6 +71,10 @@ import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { trackPopoutDocuments } from '@/shell/dock/popout-documents';
 import type { DockviewApi } from 'dockview-react';
+import { setDockApi } from '@/shell/dock/dock-api-ref';
+import { registerConflictDiffMineView } from '@/panels/Editor/conflict-diff-mine-view';
+import { CONFLICT_DIFF_PANEL_TYPE } from '@/panels/Editor/conflict-diff-constants';
+import { WELCOME_PANEL_TYPE } from '@/panels/Welcome/welcome-constants';
 
 describe('main:点击 / 按键', () => {
   beforeEach(() => {
@@ -268,6 +272,54 @@ describe('renderer:按焦点分派', () => {
     await flush();
     expect(coApiMock.viewAction).not.toHaveBeenCalled();
     expect(requests).toEqual([]);
+  });
+
+  // 第 265 轮:此前活动面板是冲突比较 tab(不属于编辑器组)时撤销落到 store 活动组(别的编辑器组),并把焦点拽过去。
+  // VSCode codeEditorService.getActiveCodeEditor 对差异编辑器返回 modified 一侧 → 撤销「你的版本」并聚焦它
+  describe('活动 dock 面板是编辑器区面板(不属于编辑器组)', () => {
+    function activateDockPanel(contentComponent: string, params?: object): void {
+      const panel = { id: `${contentComponent}:/ws/a.ts`, view: { contentComponent }, params, api: { location: { type: 'grid' } } };
+      setDockApi({ activePanel: panel, groups: [], panels: [panel] } as unknown as DockviewApi);
+      cleanups.push(() => setDockApi(null));
+    }
+    function mountMineView(typed: string): EditorView {
+      const parent = document.createElement('div');
+      document.body.append(parent);
+      const view = new EditorView({ state: EditorState.create({ doc: '', extensions: [history()] }), parent });
+      view.dispatch({ changes: { from: 0, insert: typed }, userEvent: 'input.type' });
+      const off = registerConflictDiffMineView('/ws/a.ts', view);
+      cleanups.push(() => {
+        off();
+        view.destroy();
+      });
+      return view;
+    }
+
+    it('冲突比较 tab → 撤销 / 重做「你的版本」并聚焦它;编辑器组的编辑器不动', () => {
+      const group = mountActiveEditor('G');
+      const mine = mountMineView('M');
+      activateDockPanel(CONFLICT_DIFF_PANEL_TYPE, { tabId: '/ws/a.ts', groupId: 'editor' });
+      const tab = document.getElementById('tab') as HTMLElement;
+      tab.focus();
+      runEditUndoRedo({ op: 'undo', fromPopout: false });
+      expect(mine.state.doc.toString()).toBe('');
+      expect(document.activeElement).toBe(mine.contentDOM);
+      expect(group.state.doc.toString()).toBe('G');
+      tab.focus();
+      runEditUndoRedo({ op: 'redo', fromPopout: false });
+      expect(mine.state.doc.toString()).toBe('M');
+      expect(document.activeElement).toBe(mine.contentDOM);
+    });
+
+    it('欢迎页 / 设置页等其它编辑器区面板 → 无操作(不撤销编辑器组、焦点不动;VSCode 活动编辑器不是代码编辑器)', () => {
+      const group = mountActiveEditor('G');
+      activateDockPanel(WELCOME_PANEL_TYPE);
+      const tab = document.getElementById('tab') as HTMLElement;
+      tab.focus();
+      runEditUndoRedo({ op: 'undo', fromPopout: false });
+      expect(group.state.doc.toString()).toBe('G');
+      expect(document.activeElement).toBe(tab);
+    });
   });
 
   describe('按键(冒泡到文档仍没人处理的 ⌘Z / ⇧⌘Z)', () => {

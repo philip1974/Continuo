@@ -236,6 +236,53 @@ test('冲突比较「你的版本」不撤别组输入:组 1 输入 Y 撤掉后�
   expect(await docOf(g1)).toBe(`QY${base}`); // 修复前组 1 的 Q 被撤掉
 });
 
+// 第 265 轮:此前焦点在差异工具栏 / tab 上时 ⌘Z 落到 store 活动组(组 1),撤掉组 1 的输入并把焦点拽过去。VSCode
+// codeEditorService.getActiveCodeEditor 对差异编辑器返回 modified 一侧 → 撤销「你的版本」并聚焦它
+const NEXT_DIFF = /^(下一处差异|Next Difference|다음 차이)$/;
+const focusedInMine = (window: Page): Promise<boolean> =>
+  window.evaluate(() => document.activeElement?.closest('[data-conflict-diff-panel] .cm-merge-b') != null);
+
+test('差异工具栏按钮获焦时 ⌘Z / ⇧⌘Z:撤销 / 重做差异右侧的输入并聚焦右侧,组 1 的输入不动', async ({ window, workspaceRoot }) => {
+  test.setTimeout(60_000);
+  await splitDirtyCompare(window, workspaceRoot);
+  const g1 = group1(window);
+  const base = 'export const a = 1;\n// mine\n';
+  await g1.click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.type('G');
+  await expect.poll(() => docOf(mineSide(window))).toBe(`G${base}`);
+  await mineSide(window).click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.press('End');
+  await window.keyboard.type('M');
+  const withM = 'Gexport const a = 1;M\n// mine\n';
+  await expect.poll(() => docOf(g1)).toBe(withM);
+  const next = diffPanel(window).getByRole('button', { name: NEXT_DIFF });
+  await next.focus();
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => docOf(mineSide(window))).toBe(`G${base}`); // 修复前撤掉的是组 1 的 G
+  expect(await docOf(g1)).toBe(`G${base}`);
+  expect(await focusedInMine(window)).toBe(true);
+  await next.focus();
+  await window.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(() => docOf(mineSide(window))).toBe(withM);
+  expect(await focusedInMine(window)).toBe(true);
+});
+
+test('唯一的编辑器组被差异 tab 盖住:工具栏按钮获焦时 ⌘Z 撤销差异右侧的输入并聚焦右侧', async ({ window, workspaceRoot }) => {
+  await dirtyATs(window);
+  await conflictThenCompare(window, path.join(workspaceRoot, 'src/a.ts'), THEIRS);
+  await mineSide(window).click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.press('End');
+  await window.keyboard.type('M');
+  await expect.poll(() => docOf(mineSide(window))).toBe('export const a = 1;M\n// mine\n');
+  await diffPanel(window).getByRole('button', { name: NEXT_DIFF }).focus();
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => docOf(mineSide(window))).toBe('export const a = 1;\n// mine\n'); // 修复前无操作
+  expect(await focusedInMine(window)).toBe(true);
+});
+
 test('组 1 多光标多处输入:差异右侧按原始修改套用,夹在两处之间的光标留在原处', async ({ window, workspaceRoot }) => {
   test.setTimeout(60_000);
   await splitDirtyCompare(window, workspaceRoot);

@@ -90,6 +90,42 @@ test('多编辑器组:组 2 修改后另存为 → 只有组 2 换成新文件;�
   expect(await readFile(a, 'utf8')).toBe('export const a = 1;\n');
 });
 
+// 第 265 轮:此前只换发起组时别的组里已开着的目标文件 tab 被关掉。VSCode textFileService.doSaveAsTextFile 目标模型已加载 → updateModel
+// 改其内容;editorService.save 只在发起组 replaceEditors —— 别的组里目标文件的编辑器保留并显示新内容
+test('多编辑器组:另存为到别的组开着的文件 → 那个组的 tab 留下,显示另存的内容、干净', async ({ electronApp, window, workspaceRoot }) => {
+  const b = path.join(workspaceRoot, 'src/b.ts');
+  await stubSaveDialog(electronApp, b);
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  const groups = window.locator('[data-editor-panel-root]');
+  const cm1 = groups.nth(0).locator('.cm-content');
+  await expect(cm1).toContainText('export const a = 1;', { timeout: 10_000 });
+  await cm1.click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(groups).toHaveCount(2, { timeout: 10_000 });
+  const cm2 = groups.nth(1).locator('.cm-content');
+  await openWorkspaceFile(window, ['src', 'b.ts']);
+  await expect(cm2).toContainText('export const b = 2;');
+  await cm1.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('\n// saved-as');
+  await window.keyboard.press('ControlOrMeta+Shift+S');
+
+  await expect.poll(() => readFile(b, 'utf8'), { timeout: 10_000 }).toContain('// saved-as');
+  const tabs = (i: number) => groups.nth(i).getByRole('tablist', { name: EDITOR_TABS }).locator('div.wm-tab-nav-item');
+  await expect(tabs(0)).toHaveCount(1);
+  await expect(tabs(0).first()).toContainText(/^b\.ts/);
+  await expect(tabs(1)).toHaveCount(2);
+  await expect(tabs(1).nth(0)).toContainText(/^a\.ts/);
+  await expect(tabs(1).nth(1)).toContainText(/^b\.ts/);
+  await expect(
+    groups.nth(1).getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').filter({ hasText: /^b\.ts/ }).first(),
+  ).toHaveAttribute('aria-selected', 'true');
+  await expect(cm2).toContainText('// saved-as');
+  await expect(cm2).toContainText('export const a = 1;');
+  await expect(tabs(1).locator('.wm-tab-nav-item__dirty-dot')).toHaveCount(0);
+  await expect(tabs(0).locator('.wm-tab-nav-item__dirty-dot')).toHaveCount(0);
+});
+
 // 第 263 轮:此前另存为把各组指向原文件的导航条目都改指新路径,组 1 后退开出新文件。VSCode historyService 文件条目只随移动 / 删除改写
 test('多编辑器组:组 2 另存为后,后退回到原文件(组 2 重开 a.ts,组 1 回到 a.ts),组 1 不开新文件', async ({ electronApp, window, workspaceRoot }) => {
   const n = path.join(workspaceRoot, 'n.ts');
