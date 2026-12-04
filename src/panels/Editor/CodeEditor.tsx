@@ -797,7 +797,8 @@ export function CodeEditor({
 
     // 视图状态按「本组 + 该 tab」取(同一文件在两个组各自一份;BDD: src/__tests__/editor-view-state-groups/),依次:
     //   本组本会话上次卸载时的状态(切 tab / 重命名 / 切模式后重挂;BDD: src/__tests__/editor-view-state/;tab 从别的组移过来时
-    //   store 已把源组的状态连同撤销历史交到本组名下,见 handOverEditorViewState)
+    //   store 已把源组的状态连同撤销历史交到本组名下,见 handOverEditorViewState;拆分出的新组 store 已把源组的状态(不带撤销历史)
+    //   记到本组名下,见 copyEditorViewStateForSplit)
     //   → 上次会话留给本组的摘要(跨重启首次挂载;越界收进文档范围;BDD: src/__tests__/editor-state-restart/)
     //   → 别的组本会话的状态(文件同时开在别的组、新挂进本组;不带撤销历史)→ 上次会话不分组的摘要(旧数据 / 单组)。
     const own = takeCodeEditorViewState(tabId, groupId);

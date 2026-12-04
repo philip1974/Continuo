@@ -310,6 +310,20 @@ export function handOverEditorViewState(tabId: string, fromGroupId: string, toGr
   }
 }
 
+/**
+ * 把组 fromGroupId 的 tab 拆分到新组 toGroupId:新组的视图状态取自源组 —— 挂着的视图的当前状态(live)或缓存着的,不带撤销历史
+ *(同「别的组」回退口径);源组保留自己的。图片缩放 / 滚动同样取源组的;源组没有而别的组有(说明是图片)→ 新组记「适应」,不回退到
+ * 不相干组的旧缩放。VSCode splitEditor → copyEditor → fillActiveEditorViewState(源组)。BDD: src/__tests__/editor-view-state-groups/
+ */
+export function copyEditorViewStateForSplit(tabId: string, fromGroupId: string, toGroupId: string, live: EditorView | undefined): void {
+  const entry = live ? snapshotCodeEditorView(live) : codeStates.get(keyOf(fromGroupId, tabId));
+  if (entry) saveCodeEditorViewState(tabId, { ...entry, state: withoutUndoHistory(entry.state) }, toGroupId);
+  const image =
+    ownImageViewStateOf(tabId, fromGroupId) ??
+    (latestInOtherGroup(imageStates, tabId, toGroupId) ? { scale: 'fit' as const, scrollLeft: 0, scrollTop: 0 } : undefined);
+  if (image) saveImageViewState(tabId, image, toGroupId);
+}
+
 /** 别的组里该 tab 最近的会话内状态(该文件新挂进本组、本组没有任何状态时的回退;不取出)。 */
 export function otherGroupCodeEditorViewState(tabId: string, groupId = PRIMARY_EDITOR_GROUP_ID): CodeEditorViewState | undefined {
   return latestInOtherGroup(codeStates, tabId, groupId);
@@ -423,8 +437,12 @@ export function takeMarkdownModeAnchor(
   return anchor !== undefined && anchor.mode !== mode ? anchor : undefined;
 }
 
+/** 与本组现有条目相同则不写(挂载时回写取到的状态不算「最近使用」,不打乱别的组按最近取用的顺序)。 */
 export function saveImageViewState(tabId: string, entry: ImageViewState, groupId = PRIMARY_EDITOR_GROUP_ID): void {
-  touch(imageStates, keyOf(groupId, tabId), entry);
+  const key = keyOf(groupId, tabId);
+  const cur = imageStates.get(key);
+  if (cur && cur.scale === entry.scale && cur.scrollLeft === entry.scrollLeft && cur.scrollTop === entry.scrollTop) return;
+  touch(imageStates, key, entry);
 }
 
 /** 本组的(含上次会话留给本组的),其次不分组的回退值(会话快照按组写,不取别的组的)。 */
@@ -433,7 +451,8 @@ function ownImageViewStateOf(tabId: string, groupId: string): ImageViewState | u
 }
 
 /**
- * 图片视图挂载时取用:本组的 → 别的组最近的(拆分 / 新挂进本组,同 otherGroupCodeEditorViewState 的回退)→ 不分组的回退值。
+ * 图片视图挂载时取用:本组的(拆分时已取源组的记成本组的,见 copyEditorViewStateForSplit)→ 别的组最近的(新挂进本组,同
+ * otherGroupCodeEditorViewState 的回退)→ 不分组的回退值。
  */
 export function imageViewStateOf(tabId: string, groupId = PRIMARY_EDITOR_GROUP_ID): ImageViewState | undefined {
   return (

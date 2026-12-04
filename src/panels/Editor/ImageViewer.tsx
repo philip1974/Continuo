@@ -244,7 +244,7 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
   };
   // 挂载时取到的状态(可能来自别的组 / 不分组的回退值,见 imageViewStateOf)立即记成本组自己的:初始比例不触发上面的记录、
   // 滚动 (0,0) 恢复也不触发 scroll,否则本组一直没有条目,别组改动 / 关图 / 重启后切回就变了(代码编辑器卸载时同样回写本组状态)。
-  // 未缩放过的图片(取不到状态)不留状态。
+  // 未缩放过的图片(取不到状态)不留状态。与本组已有条目相同时 saveImageViewState 不写,不打乱「别的组最近」的顺序。
   useEffect(() => {
     if (initialView) saveImageViewState(tabId, initialView, groupId);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

@@ -4,6 +4,7 @@ import React from 'react';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { foldedRanges, foldEffect } from '@codemirror/language';
+import { undoDepth } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
 
 vi.mock('@/plugins/settings/values-store', async () => ({
@@ -240,6 +241,59 @@ describe('图片预览的缩放与滚动:与代码编辑器同口径转交 / 回
     seedPersistedEditorViewState(P, { image: { scale: 2, scrollLeft: 1, scrollTop: 1 } });
     saveImageViewState(P, zoomed, G1);
     expect(imageViewStateOf(P, G2)).toEqual(zoomed);
+  });
+});
+
+// 第 234 轮:拆分新组取「别的组最近」的状态,而不是被拆分的源组的(组 2 比组 1 后写 → 从组 1 拆出的组 3 拿到组 2 的旧缩放 / 光标)。
+// VSCode splitEditor → copyEditor → fillActiveEditorViewState(源组):新组带源组当前编辑器的视图状态。
+describe('拆分:新组的视图状态取自被拆分的源组', () => {
+  const P = '/w/pic.png';
+  const G3 = 'editor:3';
+  const at400 = { scale: 4, scrollLeft: 10, scrollTop: 20 } as const;
+  const at200 = { scale: 2, scrollLeft: 0, scrollTop: 0 } as const;
+
+  function twoGroupsWithImage(): void {
+    useEditorStore.setState({
+      tabs: [createTab(P, '')],
+      activeTabId: P,
+      groups: [
+        { id: G1, tabIds: [P], activeTabId: P },
+        { id: G2, tabIds: [P], activeTabId: P },
+      ],
+      activeGroupId: G1,
+    });
+  }
+
+  it('图片:组 2 比组 1 后写入,从组 1 拆出的组 3 取组 1 的缩放', () => {
+    twoGroupsWithImage();
+    saveImageViewState(P, at400, G1);
+    saveImageViewState(P, at200, G2);
+    expect(useEditorStore.getState().splitGroup(G1, G3, P)).toBe(true);
+    expect(imageViewStateOf(P, G3)).toEqual(at400);
+    expect(imageViewStateOf(P, G1)).toEqual(at400);
+  });
+
+  it('图片:源组未缩放过(适应)而别的组缩放过 → 新组为适应,不取别的组的', () => {
+    twoGroupsWithImage();
+    saveImageViewState(P, at200, G2);
+    useEditorStore.getState().splitGroup(G1, G3, P);
+    expect(imageViewStateOf(P, G3)?.scale).toBe('fit');
+  });
+
+  it('代码编辑器:从挂着的组 1 拆出 → 新组光标在组 1 的位置(不是别的组后存的),不带撤销历史', () => {
+    twoGroupsWith(A, LONG);
+    const left = mountIn(G1, A, LONG);
+    left.view.dispatch({ selection: { anchor: lineFrom(left.view, 250) } });
+    left.view.dispatch({ changes: { from: 0, insert: '// x\n' } });
+    const edited = left.view.state.doc.toString();
+    const right = mountIn(G2, A, LONG);
+    right.view.dispatch({ selection: { anchor: lineFrom(right.view, 20) } });
+    right.unmount();
+    useEditorStore.getState().splitGroup(G1, G3, A);
+    const third = mountIn(G3, A, edited);
+    expect(cursorLine(third.view)).toBe(cursorLine(left.view));
+    expect(undoDepth(third.view.state)).toBe(0);
+    expect(undoDepth(left.view.state)).toBeGreaterThan(0);
   });
 });
 

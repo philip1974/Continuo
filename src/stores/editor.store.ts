@@ -31,6 +31,7 @@ import {
 import { flushEditorWriteBacks } from '@/panels/Editor/editor-writeback-registry';
 import {
   cachedCodeEditorState,
+  copyEditorViewStateForSplit,
   dropClosedCodeEditorStates,
   dropEditorViewStatesOfGroups,
   handOverEditorViewState,
@@ -1929,6 +1930,8 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     }
     const next = [...groups];
     next.splice(idx + 1, 0, { id: newGroupId, tabIds: docId === null ? EMPTY_IDS : [docId], activeTabId: docId });
+    // 新组的视图状态取自被拆分的源组(不回退到别的组最近的;VSCode copyEditor → fillActiveEditorViewState)
+    if (docId !== null) copyEditorViewStateForSplit(docId, source.id, newGroupId, liveEditorViewOf(docId, source.id));
     set((cur) => ({
       ...commitGroups(cur, cur.tabs, next, newGroupId),
       // 新组继承原组当前的视图(VSCode splitEditor → copyEditor 复制同一种编辑器:svg 源文本拆出来还是源文本)

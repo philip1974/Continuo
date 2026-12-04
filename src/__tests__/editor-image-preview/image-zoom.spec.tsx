@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImageViewer } from '../../panels/Editor/ImageViewer';
 import {
   clearEditorViewStates,
+  imageViewStateOf,
   persistedEditorViewStateOf,
   saveImageViewState,
 } from '../../panels/Editor/editor-view-state-cache';
@@ -358,6 +359,24 @@ describe('图片预览缩放', () => {
     saveImageViewState(P, { scale: 'fit', scrollLeft: 0, scrollTop: 0 }, G1);
     const again = await mountIn2();
     expect(again.container.textContent).toContain('300%');
+  });
+
+  // 第 234 轮:挂载回写同值也算「最近」→ 组 2 切走切回后成了别的组里最近的,新挂进的组拿到组 2 的旧缩放而不是组 1 新近的。
+  it('挂载时本组已有同一状态 → 不改变「别的组最近」的顺序', async () => {
+    const P = '/w/a.png';
+    const at200 = { scale: 2, scrollLeft: 0, scrollTop: 0 } as const;
+    const at400 = { scale: 4, scrollLeft: 0, scrollTop: 0 } as const;
+    saveImageViewState(P, at200, 'editor:2');
+    saveImageViewState(P, at400, 'editor');
+    render(
+      <EditorGroupIdContext.Provider value="editor:2">
+        <ImageViewer tabId={P} filePath={P} />
+      </EditorGroupIdContext.Provider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(imageViewStateOf(P, 'editor:3')).toEqual(at400);
   });
 
   it('「整个图像」三语都有', () => {
