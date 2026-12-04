@@ -568,6 +568,10 @@
 
 - [`layout-restore-feedback.spec.tsx`](./dock-layout-restore-feedback/layout-restore-feedback.spec.tsx)
 
+## [dock 不产生浮动组](./dock-no-floating-groups/README.md)
+
+- [`dock-no-floating-groups.spec.tsx`](./dock-no-floating-groups/dock-no-floating-groups.spec.tsx)
+
 ## [dock-panel-error-boundary — 内置面板加载失败只影响该面板,可就地重试](./dock-panel-error-boundary/README.md)
 
 - [`panel-error-boundary.spec.tsx`](./dock-panel-error-boundary/panel-error-boundary.spec.tsx)

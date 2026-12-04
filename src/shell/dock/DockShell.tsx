@@ -649,6 +649,9 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
         defaultTabComponent={SharedTab}
         rightHeaderActionsComponent={HeaderActions}
         onReady={onReady}
+        // 关掉 dockview 的浮动组:否则 tab / 组标题栏空白处 Shift + 按下会把面板弹成浮动窗口(VSCode Shift + 单击 tab
+        // 只激活);Continuo 没有有意的浮动入口。旧布局里已有的浮动组仍由 fromJSON 恢复(BDD: dock-no-floating-groups)
+        disableFloatingGroups
         className="dockview-theme-abyss h-full w-full"
       />
       {empty !== null && <EmptyState onRestore={restore} elsewhere={empty === 'elsewhere'} />}
