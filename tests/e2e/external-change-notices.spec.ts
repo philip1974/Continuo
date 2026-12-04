@@ -1,7 +1,7 @@
 // 外部改写后的提示(第八十八轮审计 B 组):
 // 1. 自动保存遇外部修改冲突 → 提示;⌘S 覆盖后 tab 变干净,再冲突要再次提示(此前去重只在自动保存成功时清零,之后静默失败)。
 //    BDD: src/__tests__/files-auto-save/(失败提示去重:tab 变干净后重置)
-// 2. 干净 tab 的文件被外部写成 GBK → 提示一次(附「通过编码重新打开」),不再静默停在旧内容;编辑后保存的报错是保存语境。
+// 2. 干净 tab 的文件被外部写成 GBK → 提示一次(附「通过编码重新打开」),不再静默停在旧内容;编辑后保存弹「磁盘已更改」确认。
 //    BDD: src/__tests__/external-sync-undecodable/
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -61,7 +61,7 @@ test('自动保存冲突 → ⌘S 覆盖 → 再冲突时再次提示', async ({
   expect(readFileSync(file, 'utf8')).toBe('export const ext2 = 2;\n');
 });
 
-test('干净 tab 被外部写成 GBK → 提示一次(附通过编码重新打开);编辑后保存报保存语境', async ({
+test('干净 tab 被外部写成 GBK → 提示一次(附通过编码重新打开);编辑后保存弹磁盘已更改确认', async ({
   window,
   workspaceRoot,
 }) => {
@@ -78,13 +78,18 @@ test('干净 tab 被外部写成 GBK → 提示一次(附通过编码重新打�
   await expect(toast(window, UNDECODABLE)).toHaveCount(1);
   await expect(window.locator('.toast__count')).toHaveCount(0);
 
-  // 编辑后保存:读盘比对读不出 → 保存语境文案(不是「请选择编码后打开」)
+  // 编辑后保存:读盘按 tab 编码解不了码 = 磁盘已不是 tab 加载时的内容 → 同「磁盘已变」弹覆盖 / 比较 / 放弃确认(第 167 轮
+  // 37d0d4f7 起;VSCode fileService.validateWriteFile 按 mtime / etag 判磁盘较新报 FILE_MODIFIED_SINCE,不解码磁盘内容),
+  // 不写盘、不报打开语境的「请选择编码后打开」。取消后 tab 保持 dirty。
   await typeAtEnd(window, '// mine');
   await window.keyboard.press('ControlOrMeta+s');
-  const SAVE_REASON = /(Failed to save|保存失败|저장 실패) b\.ts.*(no longer be read as text with the current encoding|无法再按当前编码读取|더 이상 읽을 수 없습니다)/;
-  await expect(toast(window, SAVE_REASON)).toHaveCount(1, { timeout: 5_000 });
+  const conflict = window.getByRole('alertdialog', { name: /File changed on disk|文件已在磁盘上更改|디스크의 파일이 변경됨/ });
+  await expect(conflict).toBeVisible({ timeout: 5_000 });
   await expect(toast(window, /choose an encoding to open it|请选择编码后打开|인코딩을 선택해 여세요/)).toHaveCount(0);
   expect([...readFileSync(file)]).toEqual([...iconv.encode('const 中文 = 2;\n', 'gbk')]);
+  await conflict.getByRole('button', { name: /^(Cancel|取消|취소)$/ }).click();
+  await expect(conflict).toHaveCount(0);
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
 
   // 提示上的「通过编码重新打开」→ 选 GBK(脏 tab 先确认放弃)→ 显示磁盘内容
   await window
