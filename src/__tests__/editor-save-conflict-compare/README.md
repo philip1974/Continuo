@@ -52,6 +52,12 @@
      生效)、`editor.lineNumbers`(关 → 只隐藏行号,变更 gutter 照常)、`editor.lineHeight`(与代码编辑器同一来源
      `--wm-editor-line-height`,字体缩放时一并放大)、字号与字体族;设置运行时变化即时 reconfigure,不重建视图
      (共享片段 `editor-line-layout.ts`)。
+   - 缩进同代码编辑器(第 265 轮 B 组;此前写死 CodeMirror 默认 2 空格单位、tabSize 4):「你的版本」与原 tab 是同一文档,用同一份
+     缩进记录(`editor-indentation`:按 `editor.tabSize` / `editor.insertSpaces` / `editor.detectIndentation` 与内容推断;状态栏缩进项 /
+     命令 / 设置变化随之即时 reconfigure)—— 4 空格文件回车缩 4 格、⌘] 加 4 格,insertSpaces 关(不推断)时插 Tab(VSCode 修改侧与
+     编辑器共用文本模型的 tabSize / insertSpaces);磁盘一侧是独立文档,按磁盘内容推断,缩进设置变化时重新推断。两侧挂
+     `editor.guides.indentation` 缩进参考线与 `editor.occurrencesHighlight` 光标处单词高亮(同 `codemirror-editor-guides`,设置变化即时
+     生效)。e2e `editor-save-conflict-compare`「你的版本跟随文件缩进」。
    - `editor.scrollBeyondLastLine`(默认开,VSCode 差异编辑器两侧沿用 editor.*):最后一行可滚到顶部。内联 = 自己滚动的编辑器,
      挂 scrollPastEnd;并排两侧随内容撑高、同在 `.cm-mergeView` 里滚动(scrollPastEnd 按编辑器自身高度留白会越撑越高)→ 在公共
      容器 `.cm-mergeViewEditors` 底部留白 = 滚动容器可视高 − 一行 − 文档上下内边距(`applyMergeScrollPastEnd`,随滚动容器尺寸 /
@@ -114,7 +120,7 @@
 | `conflict-compare.spec.ts` | 契约 2、4、5 |
 | `conflict-diff-panel.spec.tsx` | 契约 3(含并排视口滚进未改动大段后下一帧重算对齐占位) |
 | `conflict-diff-group-sync.spec.tsx` | 契约 3(右侧与编辑器组同一文档:各自只撤自己的输入、重载不进右侧撤销栈、多处编辑光标映射) |
-| `conflict-diff-editor-settings.spec.tsx` | 契约 3(两侧跟随换行 / 行号 / 行高设置,并排与内联) |
+| `conflict-diff-editor-settings.spec.tsx` | 契约 3(两侧跟随换行 / 行号 / 行高设置、文档缩进、缩进参考线与单词高亮,并排与内联) |
 | `src/panels/Editor/editor-line-layout.ts` | 行高 / 行号主题片段(冲突比较、搜索编辑器共用) |
 | `conflict-diff-persistence.spec.ts` | 契约 2(标题随语言)、6 |
 | `conflict-diff-model.spec.ts` | 纯逻辑单元(TDD);行高 / 视口变化后 MergeView 必重算对齐占位(真实 MergeView:已排着一帧时跳过、`scheduleMeasure(true)` 补上视口顶同步占位) |

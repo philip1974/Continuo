@@ -10,10 +10,18 @@ import { ConflictDiffPanel } from '@/panels/Editor/ConflictDiffPanel';
 import { CONFLICT_DIFF_TITLE_KEY } from '@/panels/Editor/conflict-diff-constants';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
 import {
+  EDITOR_DETECT_INDENTATION,
+  EDITOR_GUIDES_INDENTATION,
+  EDITOR_INSERT_SPACES,
   EDITOR_LINE_NUMBERS,
+  EDITOR_OCCURRENCES_HIGHLIGHT,
   EDITOR_SCROLL_BEYOND_LAST_LINE,
+  EDITOR_TAB_SIZE,
   EDITOR_WORD_WRAP,
 } from '@/plugins/settings/core-setting-specs';
+import { indentUnit } from '@codemirror/language';
+import { insertNewlineAndIndent } from '@codemirror/commands';
+import { installIndentationSync, setTabIndentation, useIndentationStore } from '@/panels/Editor/editor-indentation';
 import { ThemeContext } from '@/theme/ThemeProvider';
 import { setLocale } from '@/i18n';
 
@@ -187,6 +195,98 @@ describe('并排:两侧文本区等宽(未改动行两侧折行一致)', () => {
     await flush();
     expect(document.querySelector('[data-conflict-diff-editors] .cm-mergeView')).toBeNull();
     expect(editors()[0]!.closest('[data-conflict-diff-editors]')!.querySelector('[style*="--conflict-diff"]')).toBeNull();
+  });
+});
+
+// 第 265 轮 B 组:两侧跟随文档缩进(indentUnit / tabSize;回车自动缩进 / Tab / ⌘] 按它,同代码编辑器)与 editor.guides.indentation /
+// editor.occurrencesHighlight(VSCode 差异编辑器修改侧与编辑器共用文本模型的 tabSize / insertSpaces,两侧都显示缩进参考线与单词高亮)。
+// 「你的版本」= 原 tab 的缩进记录;磁盘一侧按磁盘内容推断。见同目录 README 契约 3。
+describe.each([
+  ['并排', 1200],
+  ['内联', 600],
+] as const)('%s:缩进、缩进参考线、单词高亮同代码编辑器', (_name, w) => {
+  const SRC_PATH = '/work/a.ts';
+  const MINE4 = 'function f() {\n    x;\n}\n';
+  const DISK4 = 'function f() {\n    y;\n}\n';
+  let offSync: (() => void) | null = null;
+  const indentIds = [EDITOR_TAB_SIZE.id, EDITOR_INSERT_SPACES.id, EDITOR_DETECT_INDENTATION.id];
+  const ids = [...indentIds, EDITOR_GUIDES_INDENTATION.id, EDITOR_OCCURRENCES_HIGHLIGHT.id];
+  beforeEach(() => {
+    for (const id of ids) useSettingsValuesStore.getState().reset(id);
+    useIndentationStore.setState({ byTab: new Map() });
+    mocks.readFile.mockResolvedValue({ ok: true, data: DISK4 });
+    useEditorStore.setState({
+      tabs: [{ id: SRC_PATH, filePath: SRC_PATH, content: MINE4, originalContent: 'orig', dirty: true }],
+      activeTabId: SRC_PATH,
+    });
+    offSync = installIndentationSync();
+  });
+  afterEach(() => {
+    offSync?.();
+    for (const id of ids) useSettingsValuesStore.getState().reset(id);
+  });
+  const open = async () => {
+    width = w;
+    const params = { tabId: SRC_PATH, groupId: 'editor', titleKey: CONFLICT_DIFF_TITLE_KEY, titleArgs: { name: 'a.ts' } } as const;
+    render(
+      <ThemeContext.Provider value={{ mode: 'dark', resolved: 'dark', setMode: () => {} }}>
+        <ConflictDiffPanel params={params} />
+      </ThemeContext.Provider>,
+    );
+    await flush();
+    return editors().map(viewOf);
+  };
+  /** 「你的版本」(并排时第二个,内联时唯一一个)。 */
+  const mineOf = (views: EditorView[]) => views[views.length - 1]!;
+  const indentOf = (v: EditorView) => ({ unit: v.state.facet(indentUnit), tabSize: v.state.tabSize });
+
+  it('4 空格缩进的文件:两侧一级缩进 4 空格、tabSize 4;右侧第 1 行末回车缩进 4 格(不是 CodeMirror 默认 2 格)', async () => {
+    const views = await open();
+    for (const v of views) expect(indentOf(v)).toEqual({ unit: '    ', tabSize: 4 });
+    const mine = mineOf(views);
+    act(() => {
+      mine.dispatch({ selection: { anchor: mine.state.doc.line(1).to } });
+      insertNewlineAndIndent(mine);
+    });
+    expect(mine.state.doc.line(2).text).toBe('    ');
+  });
+
+  it('关 insertSpaces 与 detectIndentation → 两侧缩进单位是 Tab;运行时改回 → 两侧即时跟随(同一视图)', async () => {
+    useSettingsValuesStore.getState().setValue(EDITOR_INSERT_SPACES.id, false);
+    useSettingsValuesStore.getState().setValue(EDITOR_DETECT_INDENTATION.id, false);
+    const views = await open();
+    for (const v of views) expect(indentOf(v).unit).toBe('\t');
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_INSERT_SPACES.id, true));
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_TAB_SIZE.id, 3));
+    expect(editors().map(viewOf)).toEqual(views);
+    for (const v of views) expect(indentOf(v)).toEqual({ unit: '   ', tabSize: 3 });
+  });
+
+  it('原 tab 的缩进被改(状态栏缩进项 / 命令)→「你的版本」跟随', async () => {
+    const views = await open();
+    act(() => setTabIndentation(SRC_PATH, { tabSize: 8, insertSpaces: false }));
+    expect(indentOf(mineOf(views))).toEqual({ unit: '\t', tabSize: 8 });
+  });
+
+  it('两侧有缩进参考线;关掉 editor.guides.indentation 即时去掉、再开恢复', async () => {
+    const views = await open();
+    const guided = (v: EditorView) => v.contentDOM.querySelectorAll('.cm-indent-markers').length > 0;
+    for (const v of views) expect(guided(v)).toBe(true);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_GUIDES_INDENTATION.id, false));
+    for (const v of views) expect(guided(v)).toBe(false);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_GUIDES_INDENTATION.id, true));
+    for (const v of views) expect(guided(v)).toBe(true);
+  });
+
+  it('两侧光标在词上 → 高亮该词的出现处;editor.occurrencesHighlight=off 即时去掉', async () => {
+    const views = await open();
+    const marks = (v: EditorView) => v.contentDOM.querySelectorAll('.cm-selectionMatch').length;
+    for (const v of views) {
+      act(() => v.dispatch({ selection: { anchor: 2 } }));
+      expect(marks(v)).toBeGreaterThan(0);
+    }
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_OCCURRENCES_HIGHLIGHT.id, 'off'));
+    for (const v of views) expect(marks(v)).toBe(0);
   });
 });
 

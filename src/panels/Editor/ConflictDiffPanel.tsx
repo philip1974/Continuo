@@ -12,7 +12,8 @@
 // - 接受我的版本 / 使用磁盘版本(见 conflict-compare resolveConflict)。
 // - 两侧合计过大(CONFLICT_DIFF_MAX_CHARS)不计算差异,只显示提示;差异计算另有单次超时。
 // - 两侧跟随 editor.wordWrap / editor.lineNumbers / editor.lineHeight / 字号与字体缩放(VSCode diffEditor.wordWrap 默认 inherit),
-//   设置变化即时 reconfigure(editor-line-layout)。并排两侧文本区等宽(行号 gutter 共用占位、分隔线不占文本区):merge 只在
+//   设置变化即时 reconfigure(editor-line-layout);缩进参考线 / 单词出现处高亮(editor.guides.indentation /
+//   editor.occurrencesHighlight)与缩进(indentUnit / tabSize:你的版本 = 原 tab 的缩进记录,磁盘一侧按磁盘内容推断)同代码编辑器。并排两侧文本区等宽(行号 gutter 共用占位、分隔线不占文本区):merge 只在
 //   差异块边界对齐,换行时同一未改动长行两侧须折成同样行数才逐行对齐。
 // Markdown 按源码文本比较(markdown 高亮)。BDD: src/__tests__/editor-save-conflict-compare/
 
@@ -57,16 +58,24 @@ import {
 } from './editor-line-layout';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import {
+  EDITOR_DETECT_INDENTATION,
   EDITOR_FONT_FAMILY,
+  EDITOR_GUIDES_INDENTATION,
+  EDITOR_INSERT_SPACES,
   EDITOR_LINE_HEIGHT,
   EDITOR_LINE_NUMBERS,
+  EDITOR_OCCURRENCES_HIGHLIGHT,
   EDITOR_SCROLL_BEYOND_LAST_LINE,
+  EDITOR_TAB_SIZE,
   EDITOR_WORD_WRAP,
 } from '@/plugins/settings/core-setting-specs';
+import { editorGuides } from './codemirror-editor-guides';
+import { ensureTabIndentation, resolveIndentation, useTabIndentation, type IndentSettings } from './editor-indentation';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
 import { codeMirrorContentLabel, codeMirrorPhrases } from './codemirror-phrases';
 import {
   detectLineEnding,
+  indentationExtension,
   languageDescriptionFor,
   loadedLanguage,
   pickLanguage,
@@ -300,6 +309,25 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
   const scrollBeyondLastLine = useSettingValue(EDITOR_SCROLL_BEYOND_LAST_LINE.id, EDITOR_SCROLL_BEYOND_LAST_LINE.default);
   const scrollBeyondRef = useRef(scrollBeyondLastLine);
   scrollBeyondRef.current = scrollBeyondLastLine;
+  // 缩进参考线 / 光标处单词的其它出现处高亮同代码编辑器(VSCode 差异编辑器两侧沿用 editor.guides.indentation /
+  // editor.occurrencesHighlight),变化时 reconfigure
+  const guidesCompartment = useRef(new Compartment());
+  const guideIndentation = useSettingValue(EDITOR_GUIDES_INDENTATION.id, EDITOR_GUIDES_INDENTATION.default);
+  const guideOccurrences = useSettingValue(EDITOR_OCCURRENCES_HIGHLIGHT.id, EDITOR_OCCURRENCES_HIGHLIGHT.default) !== 'off';
+  const guidesRef = useRef({ indentation: guideIndentation, occurrences: guideOccurrences });
+  guidesRef.current = { indentation: guideIndentation, occurrences: guideOccurrences };
+  // 缩进(indentUnit + tabSize;回车自动缩进 / Tab / ⌘] 按它,同代码编辑器。BDD: src/__tests__/editor-indentation/):
+  // 「你的版本」与原 tab 是同一文档 → 同一份缩进记录(VSCode 修改侧与编辑器共用文本模型的 tabSize / insertSpaces;状态栏 /
+  // 命令 / 设置改它都跟随);磁盘一侧是独立的文档(VSCode 原始侧独立模型)→ 按磁盘内容推断,三个缩进设置变化时重新推断。
+  const indentCompartment = useRef(new Compartment());
+  const indentSettings: IndentSettings = {
+    tabSize: useSettingValue(EDITOR_TAB_SIZE.id, EDITOR_TAB_SIZE.default),
+    insertSpaces: useSettingValue(EDITOR_INSERT_SPACES.id, EDITOR_INSERT_SPACES.default),
+    detectIndentation: useSettingValue(EDITOR_DETECT_INDENTATION.id, EDITOR_DETECT_INDENTATION.default),
+  };
+  const indentSettingsRef = useRef(indentSettings);
+  indentSettingsRef.current = indentSettings;
+  const tabIndentation = useTabIndentation(tabId);
   const labelA = useRef(new Compartment());
   const labelB = useRef(new Compartment());
   const langA = useRef(new Compartment());
@@ -395,6 +423,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       phrasesCompartment.current.of(codeMirrorPhrases()),
       wrapCompartment.current.of(editorWordWrap(wordWrapRef.current)),
       lineNumbersCompartment.current.of(editorLineNumbersAttrs(lineNumbersRef.current)),
+      guidesCompartment.current.of(editorGuides(guidesRef.current)),
       conflictDiffTheme,
       diffLayoutTheme,
       EDITOR_LINE_LAYOUT_THEME,
@@ -403,6 +432,9 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       ...common(),
       labelB.current.of(codeMirrorContentLabel(t('panels.editor.conflict_diff.mine_label', { name }))),
       langB.current.of(lang()),
+      indentCompartment.current.of(
+        indentationExtension(ensureTabIndentation(tabId, filePath, initial, indentSettingsRef.current)),
+      ),
       EditorView.updateListener.of((u: ViewUpdate) => {
         if (u.docChanged && !suppressEmit.current) {
           const doc = u.state.doc;
@@ -445,6 +477,9 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
             EditorState.readOnly.of(true),
             labelA.current.of(codeMirrorContentLabel(t('panels.editor.conflict_diff.disk_label', { name }))),
             langA.current.of(lang()),
+            indentCompartment.current.of(
+              indentationExtension(resolveIndentation(filePath, diskText, indentSettingsRef.current)),
+            ),
             spacerListener,
           ],
         },
@@ -670,6 +705,32 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     mv.a?.dispatch({ effects });
     mv.b.dispatch({ effects });
   }, [wordWrap, lineNumbers]);
+
+  useEffect(() => {
+    const mv = mvRef.current;
+    if (!mv) return;
+    const effects = guidesCompartment.current.reconfigure(
+      editorGuides({ indentation: guideIndentation, occurrences: guideOccurrences }),
+    );
+    // 带上原选区:单词高亮只在选区 / 文档 / 视口变化时重算(同 CodeEditor)
+    for (const v of [mv.a, mv.b]) v?.dispatch({ effects, selection: v.state.selection });
+  }, [guideIndentation, guideOccurrences]);
+
+  // 「你的版本」:原 tab 的缩进变了(状态栏缩进项 / 命令 / 设置变化后重新确定)→ 跟随
+  useEffect(() => {
+    const mv = mvRef.current;
+    if (!mv || !tabIndentation) return;
+    mv.b.dispatch({ effects: indentCompartment.current.reconfigure(indentationExtension(tabIndentation)) });
+  }, [tabIndentation]);
+
+  // 磁盘一侧:缩进设置变化 → 按其内容重新推断(VSCode ModelService._updateModelOptions 同)
+  const { tabSize, insertSpaces, detectIndentation } = indentSettings;
+  useEffect(() => {
+    const a = mvRef.current?.a;
+    if (!a) return;
+    const opts = resolveIndentation(filePath, a.state.doc.toString(), { tabSize, insertSpaces, detectIndentation });
+    a.dispatch({ effects: indentCompartment.current.reconfigure(indentationExtension(opts)) });
+  }, [filePath, tabSize, insertSpaces, detectIndentation]);
 
   useEffect(() => {
     const mv = mvRef.current;

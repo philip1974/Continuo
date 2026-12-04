@@ -583,6 +583,44 @@ test('冲突比较两侧跟随 editor.lineHeight / editor.lineNumbers / editor.w
   await expect.poll(async () => (await sides()).map((s) => s.lineHeight)).toEqual([40, 40]);
 });
 
+// 第 265 轮 B 组:「你的版本」跟随文件缩进与 editor.insertSpaces(此前写死 CodeMirror 默认 2 空格:回车 "  y"、⌘] "    y");
+// 两侧有缩进参考线(VSCode 差异编辑器修改侧与编辑器共用文本模型的缩进选项,两侧都显示参考线)。
+test('你的版本跟随文件缩进:4 空格文件回车缩 4 格、⌘] 再加 4 格;关 insertSpaces 插 Tab;两侧有缩进参考线', async ({
+  window,
+  workspaceRoot,
+}) => {
+  test.setTimeout(60_000);
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await writeFile(file, 'function f() {\n    x;\n}\n');
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, 'function f() {\n    y;\n}\n');
+  const panel = diffPanel(window);
+  await expect(panel.locator('.cm-mergeView')).toHaveCount(1);
+  const mineLines = panel.locator('.cm-merge-b .cm-line');
+  const lineText = (n: number) => mineLines.nth(n).evaluate((el) => el.textContent);
+  await expect(panel.locator('.cm-merge-a .cm-indent-markers').first()).toBeVisible();
+  await expect(panel.locator('.cm-merge-b .cm-indent-markers').first()).toBeVisible();
+
+  await mineLines.nth(0).click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('y');
+  await expect.poll(() => lineText(1)).toBe('    y');
+  await window.keyboard.press('ControlOrMeta+BracketRight');
+  await expect.poll(() => lineText(1)).toBe('        y');
+
+  await waitForTestHooks(window);
+  await window.evaluate(() => {
+    globalThis.__continuoTest!.setSettingValue('editor.detectIndentation', false);
+    globalThis.__continuoTest!.setSettingValue('editor.insertSpaces', false);
+  });
+  await mineLines.nth(0).click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Enter');
+  await window.keyboard.type('z');
+  await expect.poll(() => lineText(1)).toBe('\tz');
+});
+
 // 第 155 轮 A1:@codemirror/merge 只在差异块边界对齐两侧(不逐行对齐)。此前左侧多 1px 分隔线、两侧行号位数不同(1101 行 vs 302 行)
 // → 文本区宽度不同,同一未改动长行两侧折行数不同,高度差一路累积到下一处差异。现两侧文本区等宽 → 同内容同折行,逐行对齐。
 test('并排 + 自动换行:两侧行号位数不同,未改动的折行长行两侧逐行顶端对齐(文本区等宽)', async ({ window, workspaceRoot }) => {
