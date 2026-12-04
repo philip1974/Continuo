@@ -1,5 +1,6 @@
 // 侧栏「大纲」视图(对齐 VSCode outline 视图:资源管理器视图容器里文件树下方的可折叠分区)。
 // - 数据:活动编辑器组的活动 tab;Markdown → 标题树(按源码文本解析,编辑时防抖重解析,同一文本走缓存);其它 → 空状态。
+//   组被设置页 / 欢迎页 / 冲突比较差异 tab 挡住 → 空状态;被终端 / 输出挡住 → 照常,点击先露出组。
 // - 当前节:光标(源码 / 编辑)或视口顶部(预览)所在的节;开「跟随光标」时活动行跟随它(VSCode revealActiveElement:展开折叠的上级、
 //   选中它,不在可见区时滚到中央;过滤掉的落在最近的可见祖先)。
 // - 过滤期间折叠 / 展开 / 全部折叠作用于临时状态(开始时全部展开),清空过滤回到过滤前的折叠与活动行(见 outline-store filtering)。
@@ -33,6 +34,8 @@ import { highlightMatches } from '@/plugins/picker/highlight-matches';
 import { treeRowClassName } from '@/plugins/picker/picker-row';
 import { isVirtualIndexRendered } from '@/plugins/picker/use-picker-list';
 import { getPopoutDocuments, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
+import { subscribeDockPanelVisibility } from '@/shell/dock/visible-panel-type';
+import { isEditorGroupCoveredByEditorArea } from '@/panels/Editor/editor-groups-actions';
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
 import { ExplorerVisibleContext } from '@/panels/Explorer/visibility';
 import { basename } from '@/panels/Explorer/path-utils';
@@ -191,7 +194,14 @@ function useActiveOutline(enabled: boolean): { readonly groupId: string; readonl
     const id = groupActiveTabIdOf(s, s.activeGroupId);
     return id === null ? null : (findEditorFileTabById(s.tabs, id) ?? null);
   });
-  const markdown = tab !== null && !holdsImageFingerprint(tab) && isMarkdownPath(tab.filePath);
+  // 编辑器组被设置页 / 欢迎页 / 冲突比较差异 tab 挡住:VSCode 里它们是活动编辑器 → 「活动编辑器无法提供大纲信息」
+  //(被终端 / 输出挡住照常列出,点击时先露出组,见 revealSymbol)
+  const covered = useSyncExternalStore(
+    subscribeDockPanelVisibility,
+    () => isEditorGroupCoveredByEditorArea(groupId),
+    () => false,
+  );
+  const markdown = !covered && tab !== null && !holdsImageFingerprint(tab) && isMarkdownPath(tab.filePath);
   const content = markdown ? tab.content : null;
   const tabId = markdown ? tab.id : null;
   // 折叠 / 活动行按文档分别记、过滤词换文档清空(VSCode outlinePane _treeStates)。layout:在绘制前换好,不闪一帧旧文档的折叠

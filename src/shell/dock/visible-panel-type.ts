@@ -25,7 +25,8 @@ export function closeVisiblePanelOfType(type: string): void {
   runWhenDockLayoutReady((api) => visiblePanelOfType(api, type)?.api.close());
 }
 
-function subscribe(listener: () => void): () => void {
+/** 订阅 dock 的面板 / 组 / 布局 / 最大化变化(哪个面板正显示可能变了);返回退订函数。 */
+export function subscribeDockPanelVisibility(listener: () => void): () => void {
   let subs: { dispose(): void }[] = [];
   let current: DockviewApi | null = null;
   const soon = () =>
@@ -65,7 +66,7 @@ function subscribe(listener: () => void): () => void {
 /** 主窗里该类型面板是否正显示(随 dock 变化重渲)。 */
 export function usePanelTypeVisible(type: string): boolean {
   return useSyncExternalStore(
-    subscribe,
+    subscribeDockPanelVisibility,
     () => {
       const api = getDockApi();
       return api ? visiblePanelOfType(api, type) !== undefined : false;

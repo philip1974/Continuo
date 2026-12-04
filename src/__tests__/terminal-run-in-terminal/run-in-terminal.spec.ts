@@ -33,6 +33,7 @@ import { TERMINAL_WRITE_MAX_BYTES, TERMINAL_WRITE_MAX_CHUNKS } from '../../../el
 import { utf8ByteLength } from '../../../electron/shared/utf8-byte-length';
 import { __resetTerminalPanelHandlesForTest, registerTerminalPanelHandles } from '@/panels/Terminal/terminal-panel-handles';
 import { createTab, useEditorStore } from '@/stores/editor.store';
+import { registerConflictDiffMineView } from '@/panels/Editor/conflict-diff-mine-view';
 import { useTerminalStore } from '@/stores/terminal.store';
 import { MENU_COMMAND_IDS } from '../../../electron/shared/window-channels';
 import { untitledPath } from '../../../electron/shared/untitled';
@@ -162,6 +163,64 @@ describe('2 所选文本', () => {
     await run(RUN_SELECTION);
     expect(h.write).not.toHaveBeenCalled();
     expect(h.createUserTerminal).not.toHaveBeenCalled();
+  });
+});
+
+// 第 268 轮:编辑器组被同 dock 组的面板挡住。设置 / 欢迎 = 编辑器(VSCode 活动编辑器是它们)→ 不执行;终端 / 输出 = 视图 →
+// 照常作用于后面的组(dockview 把看不见的面板 DOM 摘下,CodeMirror 视图 dom 不在文档里);冲突比较差异 tab → 「你的版本」一侧
+describe('2c 编辑器组被同 dock 组的面板挡住', () => {
+  const cover = (api: DockviewApi, component: string, params?: Record<string, unknown>) =>
+    api.addPanel({ id: `cover-${component}`, component, title: component, ...(params ? { params } : {}), position: { referencePanel: 'editor', direction: 'within' } });
+
+  it.each(['settings', 'welcome'])('%s 页挡住 → 运行所选文本 / 活动文件都不执行', async (component) => {
+    const { api } = setup();
+    addTerminal(api, 't1', { ref: 'editor' });
+    mountEditor('/w/README.md', '# Title\n', 2);
+    cover(api, component);
+    await run(RUN_SELECTION);
+    await run(RUN_FILE);
+    expect(h.write).not.toHaveBeenCalled();
+    expect(h.createUserTerminal).not.toHaveBeenCalled();
+  });
+
+  it('同组终端在最前、设置页在其后挡着编辑器 → 仍不执行(设置页是该组的活动编辑器)', async () => {
+    const { api } = setup();
+    mountEditor('/w/a.sh', 'echo hidden');
+    cover(api, 'settings');
+    addTerminal(api, 't1', { ref: 'editor', within: true });
+    expect(api.activePanel?.id).toBe('terminal:t1');
+    await run(RUN_SELECTION);
+    expect(h.write).not.toHaveBeenCalled();
+  });
+
+  it.each(['output', 'terminal'])('%s 挡住(编辑器 DOM 已摘下)→ 照常作用于后面的组', async (component) => {
+    const { api } = setup();
+    addTerminal(api, 't1', { ref: 'editor' });
+    const view = mountEditor('/w/a.ts', 'echo r268bprobe', 3);
+    view.dom.parentElement!.remove();
+    cover(api, component);
+    expect(api.getPanel('editor')!.api.isVisible).toBe(false);
+    await run(RUN_SELECTION);
+    expect(h.write).toHaveBeenCalledWith('t1', 'echo r268bprobe\r');
+  });
+
+  it('冲突比较差异 tab 活动 → 运行「你的版本」一侧的选区,活动文件为它比较的文档', async () => {
+    const { api } = setup();
+    addTerminal(api, 't1', { ref: 'editor' });
+    mountEditor('/w/a.sh', 'echo behind');
+    const diff = cover(api, 'conflict-diff', { tabId: '/w/a.sh', groupId: 'editor', titleKey: 'x', titleArgs: { name: 'a.sh' } });
+    const mine = new EditorView({ state: EditorState.create({ doc: 'echo mine\necho other', selection: EditorSelection.single(0, 9) }) });
+    const unregister = registerConflictDiffMineView('/w/a.sh', mine);
+    try {
+      expect(api.activePanel).toBe(diff);
+      await run(RUN_SELECTION);
+      expect(h.write).toHaveBeenLastCalledWith('t1', 'echo mine\r');
+      await run(RUN_FILE);
+      expect(h.write).toHaveBeenLastCalledWith('t1', `/w/a.sh\r`);
+    } finally {
+      unregister();
+      mine.destroy();
+    }
   });
 });
 

@@ -10,11 +10,13 @@ import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { DOCK_POPOUT, EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, editorModeButton, openWorkspaceFile } from './helpers/editor';
-import { openTreeItem } from './helpers/explorer';
+import { EXPLORER_TOGGLE, openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { COMMAND_LIST, commandPaletteInput, openCommandPalette } from './helpers/palette';
+import { waitForTestHooks } from './helpers/app-ready';
+import { SETTINGS_NAV } from './helpers/settings';
 
 const SECTIONS = 60;
 // 每节 4 行:「## Section N」、空行、正文、空行 → 第 N 节标题在第 4N-3 行
@@ -168,6 +170,93 @@ test('编辑 / 预览模式:⇧⌘O → Enter 跳到标题(滚进视口;编辑�
       for (const el of Array.from(document.querySelectorAll<HTMLElement>('main *'))) if (el.scrollTop > 0) el.scrollTop = 0;
     });
   }
+});
+
+// 第 268 轮:编辑器组被同 dock 组的面板挡住。设置页 = 编辑器(VSCode 活动编辑器是它)→ 大纲空状态、⇧⌘O 不列符号;
+// 终端 = 视图 → 照常列出,定位前先露出编辑器组(此前大纲列出看不见的文档、点击无反应,源码模式 ⇧⌘O 提示先打开编辑器)
+const NO_OUTLINE = /^(活动编辑器无法提供大纲信息。|The active editor cannot provide outline information\.|활성 편집기에서 개요 정보를 제공할 수 없습니다\.)$/;
+const NO_SYMBOL_EDITOR =
+  /^(若要转到符号，请先打开包含符号信息的文本编辑器。|To go to a symbol, first open a text editor with symbol information\.|기호로 이동하려면 먼저 기호 정보가 있는 텍스트 편집기를 여세요\.)$/;
+const EDITOR_TAB = /^(编辑器|Editor|편집기)$/;
+const execute = (window: Page, id: string) => window.evaluate((cmd) => globalThis.__continuoTest!.executeCommand(cmd), id);
+
+test('设置页挡住编辑器组(源码 / 编辑模式):大纲为「活动编辑器无法提供大纲信息」、⇧⌘O 不列符号;露出编辑器后照常', async ({
+  window,
+  workspaceRoot,
+}) => {
+  await openDoc(window, workspaceRoot);
+  await waitForTestHooks(window);
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const titleItem = window.getByRole('tree', { name: OUTLINE }).getByRole('treeitem', { name: 'Title', exact: true });
+  await expect(titleItem).toBeVisible();
+  for (const mode of [null, EDITOR_MODE_EDIT]) {
+    if (mode) {
+      await editorModeButton(window, mode).click();
+      await expect(window.locator('.ProseMirror h2').first()).toBeVisible({ timeout: 10_000 });
+    }
+    expect(await execute(window, 'workbench.action.openSettings')).toBe(true);
+    await expect(window.getByRole('navigation', { name: SETTINGS_NAV })).toBeVisible({ timeout: 10_000 });
+    // 打开设置时侧栏收起(既有行为)→ 从活动栏显示资源管理器(大纲在其中)
+    if (!(await window.getByRole('button', { name: OUTLINE }).isVisible()))
+      await window.getByRole('toolbar').getByRole('button', { name: EXPLORER_TOGGLE }).click();
+    await expect(window.locator('[data-outline-empty]')).toBeVisible();
+    await expect(window.locator('[data-outline-empty]')).toHaveText(NO_OUTLINE);
+    await expect(window.getByRole('tree', { name: OUTLINE }).getByRole('treeitem')).toHaveCount(0);
+    expect(await execute(window, 'workbench.action.gotoSymbol')).toBe(true);
+    await expect(dialog(window).locator('[data-picker-visible-count]')).toHaveText(NO_SYMBOL_EDITOR);
+    await expect(options(window)).toHaveCount(0);
+    await window.keyboard.press('Escape');
+    await expect(dialog(window)).toHaveCount(0);
+    await window.getByRole('tab', { name: EDITOR_TAB }).click();
+    await expect(titleItem).toBeVisible();
+  }
+});
+
+test('终端挡住编辑器组(源码 / 编辑模式):大纲单击、⇧⌘O Enter 都先露出编辑器再定位', async ({ window, workspaceRoot }) => {
+  await openDoc(window, workspaceRoot);
+  await waitForTestHooks(window);
+  await window.getByRole('button', { name: OUTLINE }).click();
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  const item = (n: number) => tree.getByRole('treeitem', { name: `Section ${n}`, exact: true });
+  const terminalTab = window.locator('[role=tab][data-panel-id^="terminal-"]').first();
+  expect(await execute(window, 'terminal.new')).toBe(true);
+  await expect(terminalTab).toBeVisible({ timeout: 15_000 });
+  await expect(window.locator('.cm-content')).toHaveCount(0); // 终端与编辑器同 dock 组,编辑器被挡住
+
+  // 源码模式:大纲单击
+  await item(3).click();
+  await expect(window.locator('.cm-content')).toBeVisible();
+  await expect.poll(() => activeLine(window)).toBe('## Section 3');
+  // 源码模式:⇧⌘O
+  await terminalTab.click();
+  await expect(window.locator('.cm-content')).toHaveCount(0);
+  expect(await execute(window, 'workbench.action.gotoSymbol')).toBe(true);
+  await expect(pickerInput(window)).toHaveValue('@');
+  await window.keyboard.type('Section 40');
+  await expect(options(window).first()).toContainText('## Section 40');
+  await window.keyboard.press('Enter');
+  await expect(dialog(window)).toHaveCount(0);
+  await expect.poll(() => activeLine(window)).toBe('## Section 40');
+
+  // 编辑模式
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const h2 = (n: number) => window.locator('.ProseMirror h2', { hasText: new RegExp(`^Section ${n}$`) });
+  await expect(h2(1)).toBeVisible({ timeout: 10_000 });
+  await terminalTab.click();
+  await expect(window.locator('.ProseMirror')).toHaveCount(0);
+  await window.getByRole('textbox', { name: FILTER }).fill('Section 30');
+  await item(30).click();
+  await expect.poll(() => inViewport(h2(30))).toBe(true);
+  await window.getByRole('textbox', { name: FILTER }).fill('');
+  await terminalTab.click();
+  await expect(window.locator('.ProseMirror')).toHaveCount(0);
+  expect(await execute(window, 'workbench.action.gotoSymbol')).toBe(true);
+  await expect(pickerInput(window)).toHaveValue('@');
+  await window.keyboard.type('Section 55');
+  await expect(options(window).first()).toContainText('## Section 55');
+  await window.keyboard.press('Enter');
+  await expect(dialog(window)).toHaveCount(0);
+  await expect.poll(() => inViewport(h2(55))).toBe(true);
 });
 
 test('⌘P 里键入 `@` → 符号模式;非 Markdown → 不提供符号信息', async ({ window, workspaceRoot }) => {

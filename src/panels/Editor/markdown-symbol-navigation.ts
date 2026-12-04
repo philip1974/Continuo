@@ -11,6 +11,7 @@ import type { EditorView } from '@codemirror/view';
 import type { EditorSelection, StateEffect } from '@codemirror/state';
 import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore, usesMilkdownEngine } from '@/stores/editor.store';
 import { activateWindow } from '@/shell/dock/main-window-focus';
+import { isEditorGroupCoveredByEditorArea, revealEditorGroupPanel } from './editor-groups-actions';
 import { isMarkdownPath } from './editor-path-utils';
 import { holdsImageFingerprint } from './editor-image';
 import { findEditorFileTabById } from './editor-tab-lookup';
@@ -79,9 +80,12 @@ export type SymbolTarget =
 
 const NONE: SymbolTarget = { kind: 'none' };
 
-/** 编辑器组 groupId 的活动 tab 作为符号目标(groupId 缺省 → none)。 */
+/**
+ * 编辑器组 groupId 的活动 tab 作为符号目标(groupId 缺省 → none)。组被设置页 / 欢迎页 / 冲突比较差异 tab 挡住 → none(VSCode
+ * 里它们才是活动编辑器,不提供符号);被终端 / 输出挡住 → 照常(视图 DOM 摘下也算,定位时先露出组,见 revealSymbol)。
+ */
 export function resolveSymbolTarget(groupId: string | undefined): SymbolTarget {
-  if (groupId === undefined) return NONE;
+  if (groupId === undefined || isEditorGroupCoveredByEditorArea(groupId)) return NONE;
   const state = useEditorStore.getState();
   const tabId = groupActiveTabIdOf(state, groupId);
   if (tabId === null) return NONE;
@@ -94,7 +98,7 @@ export function resolveSymbolTarget(groupId: string | undefined): SymbolTarget {
     return handle ? { kind: 'milkdown', handle, ...base } : NONE;
   }
   const view = liveEditorViewOf(tabId, groupId);
-  return view && view.dom.isConnected ? { kind: 'codemirror', view, ...base } : NONE;
+  return view ? { kind: 'codemirror', view, ...base } : NONE;
 }
 
 /** 光标(源码 / 编辑)或视口顶部(预览)所在的节:符号序号;第一个标题之前 / 未就绪 → -1。 */
@@ -187,6 +191,8 @@ export async function previewEditorLine(view: EditorView, line: number, column: 
 /** 定位到符号(异步:CodeMirror 的定位模块按需加载)。返回是否已定位。 */
 export async function revealSymbol(target: SymbolTarget, symbol: MarkdownSymbol, opts: RevealSymbolOptions): Promise<boolean> {
   const { select, reveal } = opts;
+  // 确认跳转(非选择器预览):组被终端 / 输出挡住 → 先露出(不移焦点),定位才看得见、摘下的 CodeMirror 视图才接回 DOM
+  if (select !== 'none' && (target.kind === 'milkdown' || target.kind === 'codemirror')) revealEditorGroupPanel(target.groupId);
   if (target.kind === 'milkdown') return target.handle.revealHeading(symbol.ordinal, { focus: opts.focus, select, reveal });
   if (target.kind !== 'codemirror') return false;
   const { view } = target;

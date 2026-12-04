@@ -107,6 +107,16 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
      `_captureViewState` 存、新树 `setInput` 时取回):折叠的节与活动行属于当前文档,换到别的文档时存下、换回时恢复,最多记最近
      10 个文档(更早的回到默认:全部展开、无活动行);同名标题在不同文档互不影响。过滤词换文档即清空、换回也不恢复(VSCode 每个
      编辑器新建一棵树,查找框里的过滤词不带过去,视图状态里也不存它)。`outline-view.spec.tsx`「树状态按文档分别记」。
+5. **编辑器组被同 dock 组的面板挡住**(第 268 轮;判定 `isEditorGroupCoveredByEditorArea`,同 ⌃Tab / ⌃-
+   与在终端中运行所选文本):
+   - 被**设置页 / 欢迎页 / 冲突比较差异 tab**(编辑器区面板)挡住(同组终端在更前面也算):VSCode 里它们是组的活动编辑器 → 大纲显示「活动编辑器无法提供
+     大纲信息。」,⇧⌘O / `@` 不列符号、提示「若要转到符号，请先打开包含符号信息的文本编辑器。」(源码 / 编辑 / 预览一样)。此前大纲
+     列出后面看不见的文档、点击无反应;`@` 在编辑 / 预览模式列出全部符号但选中无效;
+   - 被**终端 / 输出**(视图,VSCode 面板区的东西)挡住:照常列出;大纲单击 / Enter / 双击、`@` 的 Enter 先露出编辑器组
+     (`revealEditorGroupPanel`:激活组面板,不把焦点交给内容)再定位(源码 / 编辑 / 预览)。此前源码模式视图 DOM 被 dockview 摘下,
+     大纲点击无反应、`@` 提示先打开编辑器;Milkdown 定位在看不见的组里。`@` 移动选中项的预览不露出(编辑器仍被挡住,预览看不见)。
+   - `outline-view.spec.tsx` / `goto-symbol-quick-open.spec.tsx`「编辑器组被同 dock 组的面板挡住」;e2e
+     `tests/e2e/markdown-outline.spec.ts`「设置页挡住编辑器组…」「终端挡住编辑器组…」。
 
 ## 与 VSCode 的差异
 

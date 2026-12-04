@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // BDD: markdown-outline 第 4 条(测试环境界面语言为中文)—— 侧栏大纲视图:分区展开、空状态、读屏语义、跟随光标、单击 / 键盘跳转、
 // 过滤、菜单(跟随光标 / 排序)、全部折叠、聚焦命令、编辑后重解析、Milkdown 视图。见同目录 README。
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState } from '@codemirror/state';
@@ -15,7 +15,12 @@ vi.mock('@tanstack/react-virtual', () => ({
   }),
 }));
 
+import type { DockviewApi } from 'dockview-react';
 import { OutlineSection } from '@/panels/Outline/OutlineView';
+import { setDockApi } from '@/shell/dock/dock-api-ref';
+import { trackGroupMru } from '@/shell/dock/group-mru';
+import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
+import { createDock } from '../dock-terminal-vscode-focus/dock-fixtures';
 import { announcedTexts, resetAnnouncer } from '../_helpers/announced';
 import { __resetOutlineStoreForTest, OUTLINE_VIEW_STATES_MAX, useOutlineStore } from '@/panels/Outline/outline-store';
 import { focusOutlineView } from '@/panels/Outline/outline-commands';
@@ -498,6 +503,84 @@ describe('指针获焦不跳回顶部', () => {
     expect(cursorLine(v)).toBe(1); // 没有定位到第一节
     fireEvent.keyDown(tree, { key: 'ArrowDown' });
     expect(selectedLabel()).toBe('Intro');
+  });
+});
+
+// 第 268 轮:编辑器组被同 dock 组的面板挡住。设置 / 欢迎 / 差异 tab = 编辑器(VSCode 活动编辑器是它们)→ 空状态;
+// 终端 / 输出 = 视图 → 照常列出,单击先露出编辑器组再定位(dockview 把看不见的面板 DOM 摘下)
+describe('编辑器组被同 dock 组的面板挡住', () => {
+  // 面板类型是否「编辑器区」按注册表判(isEditorAreaPanelType)
+  beforeAll(() => bootCorePlugins());
+  afterAll(() => shutdownCorePlugins());
+  let mru: { dispose(): void } | null = null;
+  afterEach(() => {
+    mru?.dispose();
+    setDockApi(null);
+    vi.unstubAllGlobals();
+  });
+
+  function dockWithEditor(v?: EditorView) {
+    const api = createDock().api as DockviewApi;
+    setDockApi(api);
+    mru = trackGroupMru(api); // 「被挡住」按同 dock 组里面板的激活先后判(isEditorGroupCoveredByEditorArea)
+    const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'editor' });
+    if (v) {
+      // 同 dockview onlyWhenVisible:不可见时内容 DOM 摘下,露出时接回
+      const parent = v.dom.parentElement!;
+      editor.api.onDidVisibilityChange(({ isVisible }) => {
+        if (isVisible) document.body.appendChild(parent);
+        else parent.remove();
+      });
+    }
+    const cover = (component: string) =>
+      act(() => {
+        api.addPanel({ id: `cover-${component}`, component, title: component, position: { referencePanel: 'editor', direction: 'within' } });
+      });
+    return { api, editor, cover };
+  }
+
+  it.each(['settings', 'welcome', 'conflict-diff'])('%s 挡住 → 「活动编辑器无法提供大纲信息」;露出编辑器组后照常列出', async (component) => {
+    mountEditor();
+    const { editor, cover } = dockWithEditor();
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    cover(component);
+    await waitFor(() => expect(emptyText()).toBe('活动编辑器无法提供大纲信息。'));
+    expect(items()).toHaveLength(0);
+    act(() => editor.api.setActive());
+    await waitFor(() => expect(items()).toHaveLength(4));
+  });
+
+  it.each(['terminal', 'output'])('%s 挡住 → 照常列出;单击先露出编辑器组再定位(焦点留在大纲)', async (component) => {
+    const v = mountEditor();
+    const { api, cover } = dockWithEditor(v);
+    cover(component);
+    expect(v.dom.isConnected).toBe(false);
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    fireEvent.click(item('Usage'), { detail: 1 });
+    await waitFor(() => expect(cursorLine(v)).toBe(27));
+    expect(api.getPanel('editor')!.api.isVisible).toBe(true);
+    expect(v.hasFocus).toBe(false);
+  });
+
+  it('终端挡住、编辑 / 预览模式:单击先露出编辑器组再按标题序号定位', async () => {
+    useEditorStore.setState({ mode: 'preview' });
+    useEditorStore.getState().openTab(createTab(MD, DOC));
+    const { api, cover } = dockWithEditor();
+    const handle: MarkdownOutlineHandle = {
+      currentHeading: vi.fn(() => 0),
+      cursor: vi.fn(() => null),
+      revealHeading: vi.fn(() => api.getPanel('editor')!.api.isVisible),
+      snapshot: vi.fn(() => () => {}),
+    };
+    registerMarkdownOutline(MD, 'editor', handle);
+    cover('terminal');
+    render(<OutlineSection />);
+    await waitFor(() => expect(items()).toHaveLength(4));
+    fireEvent.click(item('Usage'), { detail: 1 });
+    await waitFor(() => expect(handle.revealHeading).toHaveBeenCalledWith(3, expect.objectContaining({ focus: false })));
+    expect(handle.revealHeading).toHaveLastReturnedWith(true);
   });
 });
 

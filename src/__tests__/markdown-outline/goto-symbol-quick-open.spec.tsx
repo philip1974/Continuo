@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // BDD: markdown-outline 第 3 条(测试环境界面语言为中文)—— Quick Open `@` 模式:列表 / 分组标签 / 初始选中 / 过滤 / 预览 / Enter / Esc /
 // 提示;源码(CodeMirror)与编辑 / 预览(Milkdown 视图句柄)。见同目录 README。
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DockviewApi } from 'dockview-react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { EditorSelection, EditorState, StateEffect, type Extension } from '@codemirror/state';
@@ -32,6 +33,10 @@ import {
   type MarkdownOutlineHandle,
 } from '../../panels/Editor/markdown-outline-registry';
 import { rangeHighlightOf } from '../../panels/Editor/codemirror-symbol-reveal';
+import { setDockApi } from '../../shell/dock/dock-api-ref';
+import { trackGroupMru } from '../../shell/dock/group-mru';
+import { bootCorePlugins, shutdownCorePlugins } from '../../core-plugins';
+import { createDock } from '../dock-terminal-vscode-focus/dock-fixtures';
 
 const MD = '/w/notes.md';
 const DOC = [
@@ -328,5 +333,81 @@ describe('编辑 / 预览模式(Milkdown 视图句柄)', () => {
     await nextFrame();
     expect(handle.revealHeading).toHaveBeenLastCalledWith(1, { focus: true, select: 'start', reveal: 'center' });
     expect(restore).not.toHaveBeenCalled();
+  });
+});
+
+// 第 268 轮:编辑器组被同 dock 组的面板挡住。设置 / 欢迎 / 差异 tab = 编辑器(VSCode 活动编辑器是它们)→ 不列符号,提示先打开
+// 文本编辑器;终端 / 输出 = 视图 → 照常列出,Enter 先露出编辑器组再跳转(dockview 把看不见的面板 DOM 摘下)
+describe('编辑器组被同 dock 组的面板挡住', () => {
+  beforeAll(() => bootCorePlugins());
+  afterAll(() => shutdownCorePlugins());
+  let mru: { dispose(): void } | null = null;
+  afterEach(() => {
+    mru?.dispose();
+    setDockApi(null);
+    vi.unstubAllGlobals();
+  });
+
+  function dockCoveredBy(component: string, v?: EditorView) {
+    const api = createDock().api as DockviewApi;
+    setDockApi(api);
+    mru = trackGroupMru(api); // 「被挡住」按同 dock 组里面板的激活先后判(isEditorGroupCoveredByEditorArea)
+    const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'editor' });
+    if (v) {
+      const parent = v.dom.parentElement!;
+      editor.api.onDidVisibilityChange(({ isVisible }) => {
+        if (isVisible) document.body.appendChild(parent);
+        else parent.remove();
+      });
+    }
+    api.addPanel({ id: `cover-${component}`, component, title: component, position: { referencePanel: 'editor', direction: 'within' } });
+    return { editorVisible: () => api.getPanel('editor')!.api.isVisible };
+  }
+
+  for (const mode of ['source', 'edit'] as const) {
+    it.each(['settings', 'welcome', 'conflict-diff'])(`${mode}:%s 挡住 → 不列符号,提示先打开文本编辑器`, (component) => {
+      useEditorStore.setState({ mode });
+      if (mode === 'source') mountEditor();
+      else {
+        useEditorStore.getState().openTab(createTab(MD, DOC));
+        registerMarkdownOutline(MD, 'editor', { currentHeading: () => 0, cursor: () => null, revealHeading: () => true, snapshot: () => () => {} });
+      }
+      dockCoveredBy(component);
+      openGotoSymbol();
+      render(<QuickOpenModal />);
+      expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe('若要转到符号，请先打开包含符号信息的文本编辑器。');
+      expect(optionTexts()).toEqual([]);
+    });
+  }
+
+  it.each(['terminal', 'output'])('源码模式:%s 挡住 → 照常列出;Enter 先露出编辑器组再跳转', async (component) => {
+    const v = mountEditor();
+    const dock = dockCoveredBy(component, v);
+    expect(v.dom.isConnected).toBe(false);
+    openGotoSymbol();
+    render(<QuickOpenModal />);
+    await waitFor(() => expect(optionTexts()).toHaveLength(5));
+    type('@appendix');
+    await waitFor(() => expect(optionTexts()).toHaveLength(1));
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await nextFrame();
+    await waitFor(() => expect(cursorLine(v)).toBe(29));
+    expect(dock.editorVisible()).toBe(true);
+  });
+
+  it('编辑模式:终端挡住 → 照常列出;Enter 先露出编辑器组再按标题序号跳转', async () => {
+    useEditorStore.setState({ mode: 'edit' });
+    useEditorStore.getState().openTab(createTab(MD, DOC));
+    const dock = dockCoveredBy('terminal');
+    const revealHeading = vi.fn(() => dock.editorVisible());
+    registerMarkdownOutline(MD, 'editor', { currentHeading: () => 0, cursor: () => null, revealHeading, snapshot: () => () => {} });
+    openGotoSymbol();
+    render(<QuickOpenModal />);
+    type('@setup');
+    await waitFor(() => expect(optionTexts()).toHaveLength(1));
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await nextFrame();
+    expect(revealHeading).toHaveBeenLastCalledWith(1, { focus: true, select: 'start', reveal: 'center' });
+    expect(revealHeading).toHaveLastReturnedWith(true);
   });
 });

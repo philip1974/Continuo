@@ -1,7 +1,8 @@
 // 在终端中运行所选文本 / 活动文件(VSCode workbench.action.terminal.runSelectedText / runActiveFile,
 // src/vs/workbench/contrib/terminal/browser/terminalActions.ts):
 // - 所选文本:触发窗口活动编辑器的主选区;选区为空 → 光标所在行(去首尾空白)。Markdown 编辑模式(Milkdown)取 ProseMirror
-//   选区的纯文本 / 光标所在行(markdown-selection-registry 的近似)。终端程序开了 bracketed paste 时包上
+//   选区的纯文本 / 光标所在行(markdown-selection-registry 的近似)。冲突比较差异 tab 活动 → 其「你的版本」一侧;编辑器组被
+//   设置页 / 欢迎页等编辑器区面板挡住 → 不执行,被终端 / 输出挡住 → 照常作用于该组。终端程序开了 bracketed paste 时包上
 //   `\x1b[200~ … \x1b[201~`(多行作为一次粘贴,不被逐行执行),换行统一成回车,末尾不是回车就补一个(= 执行)。
 // - 活动文件:活动编辑器的文件路径按该终端 shell 的引号规则引用后发送并回车(VSCode sendPath:只发路径,不经 bracketed
 //   paste;PowerShell 前加调用运算符 `&`;脏文件不先保存,运行磁盘上的版本);含控制字符等无法安全引用的路径 → 提示;无标题(未落盘)→ 提示「只能在终端中运行磁盘上的文件」。
@@ -16,13 +17,16 @@
 // BDD: src/__tests__/terminal-run-in-terminal/
 
 import type { IDockviewPanel } from 'dockview-react';
+import type { EditorView } from '@codemirror/view';
 import { coApi } from '@/lib/co-api';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { quoteDropPaths } from '@/lib/terminal-drop-quote';
 import { TERMINAL_PANEL_TYPE } from '@/panels/Terminal/constants';
 import { readTerminalPanelBracketedPasteMode } from '@/panels/Terminal/terminal-panel-handles';
-import { commandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
+import { commandEditorGroupId, isEditorGroupCoveredByEditorArea } from '@/panels/Editor/editor-groups-actions';
+import { conflictDiffMineViewOf } from '@/panels/Editor/conflict-diff-mine-view';
+import { conflictDiffParamsOf } from '@/panels/Editor/conflict-diff-constants';
 import { groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
 import { getIndexedTerminalSessionById, getShellFamily, useTerminalStore } from '@/stores/terminal.store';
 import { isUntitledPath } from '../../../electron/shared/untitled';
@@ -147,26 +151,33 @@ async function writeToTerminal(target: RunTarget, data: string): Promise<void> {
   notify.error(t('errors.terminal.run_write_failed'));
 }
 
+/** CodeMirror 主选区文本;空选区 → 光标所在行去首尾空白。 */
+function codeMirrorSelectedText(view: EditorView): string {
+  const { state } = view;
+  const sel = state.selection.main;
+  return sel.empty ? state.doc.lineAt(sel.head).text.trim() : state.sliceDoc(sel.from, sel.to);
+}
+
 /**
  * 触发窗口编辑器组里活动 tab 的文本编辑器:CodeMirror 视图,或 Markdown 编辑模式(Milkdown)视图;读出所选文本与文件路径。
  * 没有 → null(Markdown 预览 / 图片等非文本编辑器同 VSCode no-op)。
  */
 function activeTextEditor(): { readonly filePath: string; readonly selectedText: () => string | null } | null {
+  // 冲突比较差异 tab 是活动面板 → 其「你的版本」一侧(VSCode getActiveCodeEditor 对差异编辑器取修改侧)
+  const api = getDockApi();
+  const active = api ? activePanelInDocument(api, getCommandDocument()) : undefined;
+  const diff = active ? conflictDiffParamsOf(active) : null;
+  if (active && diff) {
+    const mine = conflictDiffMineViewOf(active);
+    return mine ? { filePath: diff.tabId, selectedText: () => codeMirrorSelectedText(mine) } : null;
+  }
+  // 被设置页 / 欢迎页等编辑器区面板挡住 → 不是活动编辑器,不执行;被终端 / 输出挡住 → 照常(视图 DOM 摘下也从状态取)
   const groupId = commandEditorGroupId();
-  if (groupId === undefined) return null;
+  if (groupId === undefined || isEditorGroupCoveredByEditorArea(groupId)) return null;
   const tabId = groupActiveTabIdOf(useEditorStore.getState(), groupId);
   if (tabId === null) return null;
   const view = liveEditorViewOf(tabId, groupId);
-  if (view?.dom.isConnected) {
-    return {
-      filePath: tabId,
-      selectedText: () => {
-        const { state } = view;
-        const sel = state.selection.main;
-        return sel.empty ? state.doc.lineAt(sel.head).text.trim() : state.sliceDoc(sel.from, sel.to);
-      },
-    };
-  }
+  if (view) return { filePath: tabId, selectedText: () => codeMirrorSelectedText(view) };
   const markdown = markdownSelectionTextOf(tabId, groupId);
   return markdown ? { filePath: tabId, selectedText: markdown } : null;
 }

@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { EDITOR_MODE_EDIT, TERMINAL_INPUT, TERMINAL_PANEL_TAB, editorModeButton, openWorkspaceFile } from './helpers/editor';
+import { SETTINGS_NAV } from './helpers/settings';
 
 const RUN_SELECTION = 'workbench.action.terminal.runSelectedText';
 const RUN_FILE = 'workbench.action.terminal.runActiveFile';
@@ -204,6 +205,36 @@ test('Markdown 编辑模式(Milkdown)的选区运行到终端', async ({ window,
   await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('echo MD-$((40+2))');
   expect(await execute(window, RUN_SELECTION)).toBe(true);
   await expectTerminalLine(window, 'MD-42');
+});
+
+// 第 268 轮:编辑器组被同 dock 组的面板挡住。设置页 = 编辑器(VSCode 活动编辑器是它)→ 不执行(此前在看不见的文件里取内容
+// 新建终端执行);终端 = 视图 → 照常作用于后面的组(此前 dockview 摘下编辑器 DOM 后什么都不发生)
+test('设置页挡住编辑器组(Markdown 编辑模式):运行所选文本 / 活动文件都不执行(不新建终端)', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'set.md'), '# Title\n\necho r268set\n');
+  await waitForTestHooks(window);
+  await openWorkspaceFile(window, ['set.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror');
+  await expect(pm).toBeVisible({ timeout: 10_000 });
+  await pm.getByText('r268set').click();
+  expect(await execute(window, 'workbench.action.openSettings')).toBe(true);
+  await expect(window.getByRole('navigation', { name: SETTINGS_NAV })).toBeVisible({ timeout: 10_000 });
+  await expect(pm).toHaveCount(0); // 编辑器 DOM 被摘下(挡住)
+  expect(await execute(window, RUN_SELECTION)).toBe(true);
+  expect(await execute(window, RUN_FILE)).toBe(true);
+  await window.waitForTimeout(1_000);
+  await expect(window.getByRole('tab', { name: TERMINAL_PANEL_TAB })).toHaveCount(0);
+});
+
+test('终端挡住编辑器组:运行所选文本照常作用于后面的文件', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'src', 'probe.sh'), 'echo r268b$((40+2))probe\n');
+  await newTerminal(window);
+  await openWorkspaceFile(window, ['src', 'probe.sh']);
+  await expect(window.locator('.cm-content').first()).toBeVisible({ timeout: 10_000 });
+  await window.locator('[role=tab][data-panel-id^="terminal-"]').first().click();
+  await expect(window.locator('.cm-content')).toHaveCount(0); // 终端与编辑器同 dock 组,编辑器被挡住
+  expect(await execute(window, RUN_SELECTION)).toBe(true);
+  await expectTerminalLine(window, 'r268b42probe');
 });
 
 test('没有终端时运行活动 .py 文件:新建终端并执行该文件', async ({ window, workspaceRoot }) => {
