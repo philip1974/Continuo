@@ -215,6 +215,42 @@ test('mac:⌘K 清空屏幕与滚动缓冲', async ({ window }) => {
   expect(await terminalText(window)).not.toContain('line-1');
 });
 
+// 清除同时清空 main 端回放缓冲(BDD: src/__tests__/terminal-clear-buffer/;VSCode TerminalInstance.clearBuffer):重新加载窗口后
+// 回放不再带回清除前的输出,清除后的输出照常回放。
+test('mac:⌘K 清除后重新加载窗口,清除前的输出不再回放', async ({ window, electronApp }) => {
+  test.skip(process.platform !== 'darwin', 'terminal.clear 仅 mac 有默认键');
+  const tab = await newTerminal(window);
+  await run(window, 'echo SECRET$((6*7))MARK');
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('SECRET42MARK');
+  await window.keyboard.press('Meta+KeyK');
+  await expect.poll(() => terminalText(window), { timeout: 5_000 }).not.toContain('SECRET42MARK');
+  await run(window, 'echo AFTER$((6*7))CLEAR');
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('AFTER42CLEAR');
+
+  await window.evaluate(() => {
+    (globalThis as unknown as { __beforeReload?: boolean }).__beforeReload = true;
+  });
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
+  await window.waitForFunction(() => !(globalThis as unknown as { __beforeReload?: boolean }).__beforeReload, undefined, {
+    timeout: 15_000,
+  });
+  await waitForTestHooks(window);
+  // 重载后恢复的活动 tab 取决于布局写盘时机:点回这个终端(按面板 id,会话跨重载保留)。
+  await tab.click();
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('AFTER42CLEAR');
+  expect(await terminalText(window)).not.toContain('SECRET42MARK');
+});
+
+// 前台程序切换不伴随输出时 tab 标题也跟随(BDD: terminal-title 第 3 条;程序在跑时 main 低频轮询前台进程名)。
+test('sleep 结束后无输出地启动 cat → tab 标题变为 cat', async ({ window }) => {
+  test.skip(process.platform === 'win32', 'node-pty 在 Windows 上前台进程名恒为 shell');
+  const tab = await newTerminal(window);
+  await run(window, 'sleep 2; cat');
+  await expect(tab).toContainText('sleep', { timeout: 5_000 });
+  await expect(tab).toContainText('cat', { timeout: 4_000 });
+  await window.keyboard.press('Control+KeyD'); // 结束 cat
+});
+
 // 新建终端后焦点直接进 xterm(VSCode):焦点在编辑器时 ⌘T / Ctrl+T 后无需点击即可键入(BDD:dock-terminal-vscode-focus 第 2 条)。
 test('焦点在编辑器时 mod+T 新建终端 → 直接键入进终端', async ({ window }) => {
   await waitForTestHooks(window);

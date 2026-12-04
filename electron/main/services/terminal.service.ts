@@ -58,19 +58,31 @@ function flushPending(id: string, inst: Instance): void {
 }
 
 /**
- * 前台进程名刷新间隔(VSCode TerminalProcess 在非 Windows 上每 200ms 轮询 `ptyProcess.process`)。这里只在有输出后
- * 节流刷新:启动 / 退出前台程序都伴随输出(回车回显、程序首屏、shell 提示符),空闲终端不唤醒主进程。
+ * 前台进程名刷新间隔(VSCode TerminalProcess 在非 Windows 上每 200ms 轮询 `ptyProcess.process`)。有输出后按此节流刷新;
+ * 前台是 shell 以外的程序时另按 PROCESS_TITLE_POLL_MS 低频轮询,直到回到 shell(程序切换不一定伴随输出,如
+ * `sleep 2; cat`:sleep 退出、cat 启动都没有输出)。shell 空闲时不轮询,空闲终端不唤醒主进程。
  */
 export const PROCESS_TITLE_REFRESH_MS = 200;
+export const PROCESS_TITLE_POLL_MS = 1_000;
 
-function scheduleProcessTitleRefresh(id: string, inst: Instance): void {
-  if (inst.processTitleTimer) return;
+function scheduleProcessTitleRefresh(id: string, inst: Instance, delay = PROCESS_TITLE_REFRESH_MS): void {
+  const due = monotonicNow() + delay;
+  if (inst.processTitleTimer) {
+    // 已有更早的刷新 → 不动;只有低频轮询在等 → 换成更早的这次。
+    if (inst.processTitleDue <= due) return;
+    clearTimeout(inst.processTitleTimer);
+  }
+  inst.processTitleDue = due;
   inst.processTitleTimer = setTimeout(() => {
     inst.processTitleTimer = null;
     if (instances.get(id) !== inst) return;
     // tab 标题 `${process}`:前台进程名,shell 空闲时即 shell 名;读不到(pty 已关闭等)保留 shell 名。
-    terminalSessions.setTitleField(id, 'processName', processDisplayName(foregroundProcess(id) ?? inst.shell));
-  }, PROCESS_TITLE_REFRESH_MS);
+    const name = foregroundProcess(id);
+    terminalSessions.setTitleField(id, 'processName', processDisplayName(name ?? inst.shell));
+    if (name !== null && !isShellProcessName(name, inst.shell)) {
+      scheduleProcessTitleRefresh(id, inst, PROCESS_TITLE_POLL_MS);
+    }
+  }, delay);
 }
 
 /**
@@ -219,13 +231,21 @@ export function getBufferSnapshot(id: string): TerminalHistorySnapshot {
   }
   try {
     const snapshot = sm.getBufferSnapshot(id);
-    const data = snapshot.truncated ? '\x1b[0m' + snapshot.data : snapshot.data;
+    if (!inst) return { data: snapshot.truncated ? RESET_PREFIX + snapshot.data : snapshot.data, truncated: snapshot.truncated };
+    let raw = snapshot.data;
+    let truncated = snapshot.truncated;
+    // 清除过:只回放清除点(光标所在行的行首)之后的部分;从行首起,无需 reset 前缀。
+    const cleared = inst.clearedThrough - (inst.receivedChars - raw.length);
+    if (inst.clearedThrough > 0 && cleared > 0) {
+      raw = raw.slice(cleared);
+      truncated = false;
+    }
+    const data = truncated ? RESET_PREFIX + raw : raw;
     // startOffset:快照首字符的累计偏移(ring buffer 挤掉最旧数据后不从 0 开始;reset 前缀不计入)。
-    if (!inst) return { data, truncated: snapshot.truncated };
-    const startOffset = inst.receivedChars - snapshot.data.length;
+    const startOffset = inst.receivedChars - raw.length;
     return {
       data,
-      truncated: snapshot.truncated,
+      truncated,
       endOffset: inst.receivedChars,
       startOffset,
       dimensions: dimensionsWithin(inst.dimensions, startOffset, inst.receivedChars),
@@ -277,6 +297,44 @@ function retainExitedHistory(id: string): void {
 }
 
 export const MAX_EXITED_HISTORIES_FOR_TEST = MAX_EXITED_HISTORIES;
+
+/** 光标所在行(最后一个换行之后)的长度。 */
+function cursorLineLength(data: string): number {
+  return data.length - (data.lastIndexOf('\n') + 1);
+}
+
+/**
+ * 清除终端(⌘K / 右键「清除」):回放缓冲同步清空,只留光标所在行(提示符)—— 同 VSCode TerminalInstance.clearBuffer →
+ * ptyService clearBuffer → 回放用的序列化 xterm `clear()`(保留光标行)。之后的输出照常追加。在途批次先发出,清除点含它。
+ * 只作用于回放(getBufferSnapshot,含已退出会话保留的快照);MCP terminal.read_output 按 since_seq 游标读 server-node 缓冲,
+ * 不受影响(agent 不因用户清屏丢输出)。未知会话 no-op。BDD: src/__tests__/terminal-clear-buffer/
+ */
+export function clearBuffer(id: string): void {
+  const inst = instances.get(id);
+  if (inst) {
+    flushPending(id, inst);
+    let data: string;
+    try {
+      data = getSessionManager().getBufferSnapshot(id).data;
+    } catch {
+      return; // pty 已退出(SESSION_NOT_FOUND)
+    }
+    inst.clearedThrough = inst.receivedChars - cursorLineLength(data);
+    return;
+  }
+  const retained = exitedHistories.get(id);
+  if (retained?.endOffset === undefined) return;
+  const raw = retained.truncated ? retained.data.slice(RESET_PREFIX.length) : retained.data;
+  const tail = raw.slice(raw.length - cursorLineLength(raw));
+  const startOffset = retained.endOffset - tail.length;
+  exitedHistories.set(id, {
+    data: tail,
+    truncated: false,
+    endOffset: retained.endOffset,
+    startOffset,
+    dimensions: dimensionsWithin(retained.dimensions ?? [], startOffset, retained.endOffset),
+  });
+}
 
 /**
  * Async line-based read for MCP terminal.read_output tool:入参出参就是兄弟包的协议类型(与工具契约同形,不做命名转换)。
@@ -383,8 +441,12 @@ interface Instance {
   receivedChars: number;
   flushTimer: NodeJS.Timeout | null;
   killTimer: NodeJS.Timeout | null;
-  /** 前台进程名节流刷新(见 scheduleProcessTitleRefresh)。 */
+  /** 前台进程名节流刷新 / 低频轮询(见 scheduleProcessTitleRefresh)。 */
   processTitleTimer: NodeJS.Timeout | null;
+  /** processTitleTimer 的到期时刻(monotonicNow 坐标)。 */
+  processTitleDue: number;
+  /** 回放从此累计偏移起(清除终端时置为光标所在行的行首,见 clearBuffer);0 = 未清除过。 */
+  clearedThrough: number;
   /** 当前 1s 吞吐窗口内累计 UTF-8 字节数(窗口起点 windowStart,惰性滚动)。 */
   bytesPerSecond: number;
   /** 当前吞吐窗口起点(ms,以创建时刻对齐,每格 THROTTLE_RESET_INTERVAL_MS)。 */
@@ -620,6 +682,8 @@ export async function createTerminal(
     flushTimer: null,
     killTimer: null,
     processTitleTimer: null,
+    processTitleDue: 0,
+    clearedThrough: 0,
     bytesPerSecond: 0,
     windowStart: monotonicNow(),
     mcpToken: meta?.mcpToken ?? '',

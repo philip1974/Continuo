@@ -177,6 +177,39 @@ describe('输出后节流刷新前台进程名', () => {
     vi.advanceTimersByTime(terminalService.PROCESS_TITLE_REFRESH_MS);
     expect(get('a').processName).toBe('node');
     expect(reads).toBeLessThanOrEqual(3); // 400ms / 200ms + 尾随一次,而不是每批一次(40)
+  });
+
+  it('前台程序在跑时无输出也低频轮询(`sleep 2; cat`:sleep → cat 不伴随输出);回到 shell 后停止,空闲不留定时器', async () => {
+    await open('-zsh');
+    emit('$ ');
+    vi.advanceTimersByTime(5 + terminalService.PROCESS_TITLE_REFRESH_MS);
+    expect(get('a').processName).toBe('zsh');
+    expect(vi.getTimerCount()).toBe(0); // shell 空闲:不轮询
+
+    sm.sessions.get('a')!.pty.process = 'sleep';
+    emit('\r\n'); // 回车回显
+    vi.advanceTimersByTime(5 + terminalService.PROCESS_TITLE_REFRESH_MS);
+    expect(get('a').processName).toBe('sleep');
+
+    sm.sessions.get('a')!.pty.process = 'cat'; // 无任何输出
+    vi.advanceTimersByTime(terminalService.PROCESS_TITLE_POLL_MS);
+    expect(get('a').processName).toBe('cat');
+
+    sm.sessions.get('a')!.pty.process = 'zsh';
+    vi.advanceTimersByTime(terminalService.PROCESS_TITLE_POLL_MS);
+    expect(get('a').processName).toBe('zsh');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('轮询等待中有输出 → 仍按 PROCESS_TITLE_REFRESH_MS 刷新(不被低频轮询推迟)', async () => {
+    await open('vim');
+    emit('x');
+    vi.advanceTimersByTime(5 + terminalService.PROCESS_TITLE_REFRESH_MS);
+    expect(get('a').processName).toBe('vim');
+    sm.sessions.get('a')!.pty.process = 'zsh';
+    emit('$ ');
+    vi.advanceTimersByTime(5 + terminalService.PROCESS_TITLE_REFRESH_MS);
+    expect(get('a').processName).toBe('zsh');
     expect(vi.getTimerCount()).toBe(0);
   });
 

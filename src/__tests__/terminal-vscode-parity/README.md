@@ -17,6 +17,7 @@
    事件所在文档有打开的 Modal → 不让出(见 `hotkey-modal-suppression`)。
 2. **⌘K 清屏**:命令 `terminal.clear`(三语标题)清空当前活动终端的屏幕与滚动缓冲(VSCode
    `workbench.action.terminal.clear`),经 terminal-panel-handles 的 `clear` 句柄执行;活动面板不是终端 → no-op。
+   同时清空 main 端回放缓冲,重新加载窗口后不再回放清除前的输出(见 `terminal-clear-buffer`)。
    默认键同 VSCode(`primary: 0, mac: Cmd+K`):**仅 mac ⌘K**;Windows / Linux 不设默认键,Ctrl+K 照常进 shell
    (readline 删到行尾),全局分发也不再拦 Ctrl+K;用户自行绑定后按绑定让出。
    **键只在终端获焦时分发**(第 147 轮;VSCode `when: TerminalContextKeys.focus`,即 xterm 获焦):焦点在资源管理器树、终端查找框

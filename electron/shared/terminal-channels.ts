@@ -12,6 +12,9 @@ export const TERMINAL_CHANNELS = {
   // topic-07: dockview lazy-mount inactive panel 错过初始 PTY 输出。
   // renderer mount 时调此接口从 main 端 buffer replay 历史 chunks。
   READ_HISTORY: 'terminal:read_history',
+  // 清除终端(⌘K / 右键「清除」):回放缓冲同步清空,重挂载 / 重新加载窗口后不再回放清除前的输出
+  //(VSCode TerminalInstance.clearBuffer → processManager.clearBuffer)。
+  CLEAR_BUFFER: 'terminal:clear_buffer',
   // 关闭终端前确认(VSCode confirmOnKill):查询前台是否有 shell 以外的子程序在运行。
   RUNNING_PROCESS: 'terminal:running_process',
   // 拆分终端继承目录(VSCode splitCwd: inherited):OSC 7 上报的目录,否则 shell 进程的真实当前目录。

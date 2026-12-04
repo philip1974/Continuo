@@ -406,6 +406,15 @@ export function makeRunningProcessHandler(deps?: {
   };
 }
 
+/** 清除终端:清空本窗口会话的回放缓冲(见 termService.clearBuffer)。BDD: src/__tests__/terminal-clear-buffer/ */
+export function makeClearBufferHandler(deps?: { service?: Pick<typeof termService, 'clearBuffer'> }) {
+  const service = deps?.service ?? termService;
+  return (input: IdOnlyInput, win: BrowserWindow): void => {
+    assertOwnedSession(terminalSessions, input.id, win);
+    service.clearBuffer(input.id);
+  };
+}
+
 /**
  * 终端当前目录(拆分终端继承,VSCode splitCwd: inherited):shell 用 OSC 7 上报过 → 会话 cwd;否则 shell 进程的真实当前目录
  *(macOS 默认 zsh 不上报 OSC 7,`cd` 后会话 cwd 仍是初始目录);取不到 → 会话 cwd(初始目录,同 VSCode 回退 initialCwd)。
@@ -582,6 +591,8 @@ export function registerTerminalIpc(): void {
       return termService.getBufferSnapshot(input.id);
     },
   );
+
+  ownerScopedHandle(TERMINAL_CHANNELS.CLEAR_BUFFER, idOnlyInputSchema, makeClearBufferHandler());
 
   ownerScopedHandle(SESSION_UPDATE_CWD_CHANNEL, updateCwdInputSchema, makeUpdateCwdHandler());
 

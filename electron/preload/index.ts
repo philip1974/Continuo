@@ -478,6 +478,9 @@ const api = {
       id: string,
     ): Promise<IpcResult<TerminalHistorySnapshot>> =>
       ipcRenderer.invoke(TERMINAL_CHANNELS.READ_HISTORY, { id }),
+    /** 清除终端:清空 main 端回放缓冲(只留光标所在行),之后的输出照常追加。 */
+    clearBuffer: (id: string): Promise<IpcResult<void>> =>
+      ipcRenderer.invoke(TERMINAL_CHANNELS.CLEAR_BUFFER, { id }),
     /** 订阅 main 推的 snapshot;返回 unsubscribe。payload 未经校验(renderer filterByOwnerWindow 校验),如实标 unknown。 */
     onSessionsChanged: (cb: (sessions: unknown) => void): (() => void) => {
       const listener = (_: unknown, sessions: unknown) => cb(sessions);

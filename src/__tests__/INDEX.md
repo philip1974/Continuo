@@ -2615,6 +2615,11 @@
 
 - [`fonts-css.spec.ts`](./terminal-bundled-font/fonts-css.spec.ts)
 
+## [terminal-clear-buffer — 清除终端同时清空回放缓冲](./terminal-clear-buffer/README.md)
+
+- [`clear-buffer-main.spec.ts`](./terminal-clear-buffer/clear-buffer-main.spec.ts)
+- [`clear-buffer-renderer.spec.tsx`](./terminal-clear-buffer/clear-buffer-renderer.spec.tsx)
+
 ## [关终端 / 退出应用时挂断 shell(后台作业不成孤儿)](./terminal-close-hangup/README.md)
 
 - [`terminal-close-hangup.spec.ts`](./terminal-close-hangup/terminal-close-hangup.spec.ts)

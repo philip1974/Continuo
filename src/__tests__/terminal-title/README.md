@@ -19,8 +19,10 @@
    因此开发者 dotfiles 不再左右 tab 标题,e2e 启动环境也不再需要 `DISABLE_AUTO_TITLE`。
 3. **前台进程名**(VSCode 初始标题 = shell 可执行文件名;TerminalProcess 非 Windows 每 200ms 轮询 `ptyProcess.process`):
    - 会话登记时即为 spawn 的 shell 名(`/bin/zsh` → `zsh`),首个快照就带上,不先闪「终端 N」;
-   - main 每批输出后节流 `PROCESS_TITLE_REFRESH_MS`(200ms)读一次 node-pty 前台进程名,变化才广播;空闲终端不唤醒主进程
-     (启动 / 退出程序都伴随输出);读不到(pty 已关闭等)保留 shell 名;
+   - main 每批输出后节流 `PROCESS_TITLE_REFRESH_MS`(200ms)读一次 node-pty 前台进程名,变化才广播;读不到(pty 已关闭等)保留 shell 名;
+   - 前台是 shell 以外的程序时,另按 `PROCESS_TITLE_POLL_MS`(1s)低频轮询直到回到 shell —— 程序切换不一定伴随输出
+     (`sleep 2; cat`:sleep 退出、cat 启动都没有输出,此前标题停在 sleep);期间有输出仍按 200ms 刷新。shell 空闲时不轮询,
+     空闲终端不唤醒主进程(刻意差异:VSCode 始终每 200ms 轮询);
    - 显示名 = 进程名 basename,去掉登录 shell 的 `-` 前缀与 `.exe` 后缀(`-zsh` → `zsh`,`pwsh.exe` → `pwsh`),截到 `LABEL_MAX`;
    - 进程退出 → 清除。Windows 上 node-pty 的 `process` 恒为 shell 文件名 → 显示 shell 名。
    - 关闭确认(confirmOnKill)另行判定(`runningChildProcess`:前台程序或 shell 的子进程,见 `terminal-vscode-parity` 第 4 条),与标题无关。
@@ -36,5 +38,5 @@
 ## 规范文件
 
 - `title-priority.spec.ts` — 1
-- `title-main.spec.ts` — 2 的通道表、3 的 main 侧(登记即 shell 名、输出后节流刷新、显示名规整)、4 的 IPC handler、5 的 ingress
+- `title-main.spec.ts` — 2 的通道表、3 的 main 侧(登记即 shell 名、输出后节流刷新、程序在跑时低频轮询、显示名规整)、4 的 IPC handler、5 的 ingress
 - `title-renderer.spec.tsx` — 2 的 renderer 侧(不订阅 onTitleChange)、4 的 tab 菜单与重命名框

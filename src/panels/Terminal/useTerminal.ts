@@ -1314,10 +1314,14 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     termRef.current?.focus();
   }, []);
 
-  // terminal.clear / 右键菜单「清除」:清空屏幕与滚动缓冲(xterm clear 保留当前提示行,同 VSCode)。
+  // terminal.clear / 右键菜单「清除」:清空屏幕与滚动缓冲(xterm clear 保留当前提示行,同 VSCode),并清空 main 端回放缓冲
+  //(VSCode TerminalInstance.clearBuffer 先 processManager.clearBuffer),否则重新加载窗口 / 重挂载时清除前的输出整段回放回来。
+  // 清空失败只影响之后的回放(屏幕已清),不提示。BDD: src/__tests__/terminal-clear-buffer/
   const clear = useCallback(() => {
-    termRef.current?.clear();
-  }, []);
+    if (!termRef.current) return;
+    termRef.current.clear();
+    void coApi.terminal.clearBuffer(termId).catch(() => undefined);
+  }, [termId]);
 
   // 终端滚动命令(TERMINAL_SCROLL_COMMANDS):同 VSCode xterm.scrollToTop / scrollToBottom / scrollUpPage(scrollPages)/ scrollUpLine。
   const scroll = useCallback((action: TerminalScrollAction) => {
