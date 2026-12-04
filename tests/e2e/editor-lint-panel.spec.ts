@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
-import { openWorkspaceFile } from './helpers/editor';
+import { EDITOR_MODE_EDIT, editorModeButton, openWorkspaceFile } from './helpers/editor';
 
 const content = (window: Page) => window.locator('main .cm-content').first();
 const panel = (window: Page) => window.locator('main .cm-panel-lint');
@@ -61,4 +61,39 @@ test('诊断面板:列表焦点环;× / ⇧⌘M 关闭后焦点回编辑器', as
   await window.keyboard.press('ControlOrMeta+Shift+KeyM');
   await expect(panel(window)).toHaveCount(0);
   await expectTypingIntoEditor(window, 'z');
+});
+
+// 第 242 轮 A1:Markdown 代码块里 Tab 到 × 再 ⇧Tab 回列表(键盘焦点,:focus-visible 命中),焦点环同代码编辑器内嵌 -1px;
+// 此前 milkdown-font-override.css 正文可聚焦元素的外扩规则(offset 1px)特异性更高,盖过诊断列表的内嵌焦点环。
+test('诊断面板:Markdown 代码块与代码编辑器键盘回到列表,焦点环均内嵌 -1px', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'a.ts'), 'export const a = 1;\n');
+  writeFileSync(path.join(workspaceRoot, 'code.md'), '# Code\n\n```js\nconst b = 2;\n```\n');
+  const listRing = async (root: string) => {
+    const p = window.locator(`${root} .cm-panel-lint`);
+    await window.keyboard.press('ControlOrMeta+Shift+KeyM');
+    const list = p.locator('ul[role=listbox]');
+    await expect(list).toBeFocused();
+    await window.keyboard.press('Tab');
+    await expect(p.locator('button[name=close]')).toBeFocused();
+    await window.keyboard.press('Shift+Tab');
+    await expect(list).toBeFocused();
+    return list.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { fv: el.matches(':focus-visible'), style: s.outlineStyle, width: s.outlineWidth, offset: s.outlineOffset };
+    });
+  };
+  const expected = { fv: true, style: 'solid', width: '1px', offset: '-1px' };
+
+  await openWorkspaceFile(window, ['a.ts']);
+  await expect(content(window)).toBeVisible({ timeout: 10_000 });
+  await content(window).click();
+  expect(await listRing('main')).toEqual(expected);
+  await window.keyboard.press('Escape');
+
+  await openWorkspaceFile(window, ['code.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const block = window.locator('main .milkdown .milkdown-code-block .cm-content');
+  await expect(block).toContainText('const b = 2;', { timeout: 10_000 });
+  await block.click();
+  expect(await listRing('main .milkdown .milkdown-code-block')).toEqual(expected);
 });
