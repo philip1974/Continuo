@@ -64,23 +64,24 @@ function outputFilter(state: EditorState, text: string): string {
 
 /**
  * 去掉重叠的删除:按结束位置从后往前排,相邻两个重叠(后者起点 < 前者终点)→ 丢掉序号(选区顺序)较大的那个,回退一步再比。
- * 每个选区至多一个删除,序号即数组下标。剪贴板文本不受影响(VSCode 先按全部选区复制,再执行剪切)。
+ * 每个选区至多一个改动,序号即数组下标;返回留下的改动(原对象)。剪贴板文本不受影响(VSCode 先按全部选区复制,再执行剪切)。
+ * mac ⌃T(codemirror-transpose)同用。
  * Ported from microsoft/vscode src/vs/editor/common/cursor/cursor.ts(CommandExecutor._getLoserCursorMap),MIT License,
  * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
  */
-function dropOverlappingLosers(ranges: readonly { from: number; to: number }[]): { from: number; to: number }[] {
-  const ops = ranges.map((r, major) => ({ ...r, major }));
-  ops.sort((a, b) => b.to - a.to || b.from - a.from);
+export function dropOverlappingLosers<T extends { readonly from: number; readonly to: number }>(edits: readonly T[]): T[] {
+  const ops = edits.map((edit, major) => ({ edit, major }));
+  ops.sort((a, b) => b.edit.to - a.edit.to || b.edit.from - a.edit.from);
   for (let i = 1; i < ops.length; i++) {
     const prev = ops[i - 1]!;
     const cur = ops[i]!;
-    if (prev.from < cur.to) {
+    if (prev.edit.from < cur.edit.to) {
       const loser = prev.major > cur.major ? i - 1 : i;
       ops.splice(loser, 1);
       i = loser === i ? i - 1 : Math.max(i - 2, 0);
     }
   }
-  return ops.map(({ from, to }) => ({ from, to }));
+  return ops.map((o) => o.edit);
 }
 
 /**

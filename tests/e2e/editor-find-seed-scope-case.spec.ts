@@ -153,3 +153,58 @@ test('⌘F 带入单词;⌥⌘L 在选区中查找 / 全部替换只改选区;�
     rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test('在选区中查找开着时编辑区 ⇧⌘L 只选范围内的匹配;关掉范围后选全篇(VSCode MultiCursorSession.selectAll(searchScope))', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui843-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui843-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'scope.txt'), 'foo 1\nfoo 2\nfoo 3\nfoo 4\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      const cdp = await win.context().newCDPSession(win);
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+      const content = win.locator('.cm-content');
+      const search = win.locator('.cm-search [name="search"]');
+      const inSelection = win.locator('.cm-search input[name="inSelection"]');
+      const line2 = win.locator('.cm-content .cm-line').nth(1);
+
+      await openFile(win, 'scope.txt');
+      await win.keyboard.press('ArrowDown');
+      await win.keyboard.press('Shift+ArrowDown');
+      await win.keyboard.press('Shift+ArrowDown'); // 第 2、3 行
+      await win.keyboard.press('ControlOrMeta+Alt+KeyF');
+      await search.click();
+      await win.keyboard.press(IN_SELECTION_KEY);
+      await expect(inSelection).toBeChecked();
+      // 编辑区第 2 行 foo 里放空光标 ⇧⌘L:只选第 2、3 行的 foo(此前 4 个)
+      await line2.click({ position: { x: 3, y: 5 } });
+      await expect(content).toBeActiveElement();
+      await win.keyboard.press('ControlOrMeta+Shift+KeyL');
+      await expect.poll(() => selections(content)).toEqual([
+        [6, 9],
+        [12, 15],
+      ]);
+      // 关掉范围后照旧选全篇
+      await search.click();
+      await win.keyboard.press(IN_SELECTION_KEY);
+      await expect(inSelection).not.toBeChecked();
+      await line2.click({ position: { x: 3, y: 5 } });
+      await win.keyboard.press('ControlOrMeta+Shift+KeyL');
+      await expect.poll(() => selections(content)).toEqual([
+        [0, 3],
+        [6, 9],
+        [12, 15],
+        [18, 21],
+      ]);
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});

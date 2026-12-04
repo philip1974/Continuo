@@ -282,6 +282,11 @@ export function findScopeFromSelection(state: EditorState): ScopeRange[] {
   return out;
 }
 
+/** 在选区中查找的范围(VSCode findState.searchScope;没开 → null;关闭查找面板即清掉)。⇧⌘L 只在其中选匹配。 */
+export function findScopeRanges(state: EditorState): readonly ScopeRange[] | null {
+  return state.field(findScopeField, false)?.ranges ?? null;
+}
+
 /** 当前是否在选区中查找(测试 / 面板 toggle 同步用)。 */
 export function findInSelectionActive(state: EditorState): boolean {
   return !!state.field(findScopeField, false);

@@ -372,6 +372,32 @@ describe('mac ⌃T(VSCode editor.action.transposeLetters)', () => {
     expect(sel(v)).toEqual([[2, 2], [5, 5]]);
   });
 
+  it('多光标对调范围重叠:位置靠后的光标落败 —— 不编辑、被去掉(VSCode _getLoserCursorMap;此前重叠改动合并后字符重复)', () => {
+    const v = mount('abcd\n', [cur(2), cur(4)]);
+    ctrlT()(v);
+    expect(text(v)).toBe('acbd\n'); // 此前 acbdc
+    expect(sel(v)).toEqual([[3, 3]]);
+    const w = mount('ab\n', [cur(1), cur(2)], javascript(), '/w/b.js');
+    ctrlT()(w);
+    expect(text(w)).toBe('ba\n'); // 此前 baba
+    expect(sel(w)).toEqual([[2, 2]]);
+    const x = mount('abcd', [cur(1), cur(2)], javascript(), '/w/c.js');
+    ctrlT()(x);
+    expect(text(x)).toBe('bacd'); // 此前 bacbd
+    expect(sel(x)).toEqual([[2, 2]]);
+    // 主光标落败(位置靠后)→ 主光标改为前面留下的光标
+    const m = mount('abcd\n', [cur(2), cur(4)], javascript(), '/w/d.js');
+    m.dispatch({ selection: EditorSelection.create([cur(2), cur(4)], 1) });
+    ctrlT()(m);
+    expect(text(m)).toBe('acbd\n');
+    expect(m.state.selection.mainIndex).toBe(0);
+    // 只相接不重叠:各自对调
+    const y = mount('abcd', [cur(1), cur(3)], javascript(), '/w/e.js');
+    ctrlT()(y);
+    expect(text(y)).toBe('badc');
+    expect(sel(y)).toEqual([[2, 2], [4, 4]]);
+  });
+
   it('行中间:对调光标两侧字符、光标右移一格;行首(非第 1 行)对调换行与首字符;有选区不动', () => {
     const v = mount('abc', [cur(1)]);
     ctrlT()(v);

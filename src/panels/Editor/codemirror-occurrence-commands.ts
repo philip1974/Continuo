@@ -25,6 +25,7 @@ import {
 } from '@codemirror/state';
 import { getSearchQuery, selectNextOccurrence } from '@codemirror/search';
 import { literalCursor, wordBoundaryTest } from './literal-search';
+import { findScopeRanges } from './codemirror-find';
 
 /** 每个时间片(与 ⌘F 计数的 SCAN_SLICE_MS 一致)。 */
 const SLICE_MS = 8;
@@ -378,6 +379,7 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
 
 /**
  * 选中 [from, to) 文本的全部出现处(超过 1000 个不做;word = 单个空光标时取的光标处单词,此时不做也要选中该词,同原命令先选词)。
+ * 在选区中查找开着时只取范围内的匹配(VSCode MultiCursorSession.selectAll(searchScope));范围内没有 → 选区不变。
  * 非用户事务的文档变化:改动全在已扫过的部分之后 → 接着扫;否则对新文档从头重扫(同一文本)。非用户事务的选区变化不作废(结果
  * 整体替换选区);用户事务作废。
  */
@@ -396,6 +398,9 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
         const m = matches.next(deadline, now);
         if (m === undefined) return undefined;
         if (m === null) return found;
+        // 在选区中查找开着 → 只要范围内的匹配(VSCode MultiCursorSession.selectAll(findState.searchScope))
+        const scope = findScopeRanges(view.state);
+        if (scope && !scope.some((r) => m.from >= r.from && m.to <= r.to)) continue;
         if (found.length > SELECT_ALL_MAX) return null;
         if (m.from === target.from) main = found.length;
         found.push(EditorSelection.range(m.from, m.to));

@@ -19,6 +19,7 @@ import {
   openReplacePanel,
   preserveCaseActive,
 } from '../../panels/Editor/codemirror-find';
+import { selectHighlights } from '../../panels/Editor/codemirror-occurrence-commands';
 import { ThemeContext } from '../../theme/ThemeProvider';
 import { setLocale, t } from '../../i18n';
 
@@ -204,6 +205,25 @@ describe('在选区中查找(VSCode toggleFindInSelection)', () => {
     select(view, view.state.doc.length); // 末尾空行:重新打开不带入新词
     open(view);
     expect(countText(view)).toBe(t('editor.find.match_total_other', { count: 4 }));
+  });
+
+  it('编辑区 ⇧⌘L(selectHighlights)只在范围内选匹配(VSCode MultiCursorSession.selectAll(searchScope));关掉范围后选全篇', async () => {
+    const view = await mount(TEXT);
+    open(view);
+    type(view, 'search', 'foo');
+    select(view, 8, 14); // 范围 = 第 2、3 行整行
+    pressIn(view, 'search', ALT_L);
+    act(() => view.focus());
+    select(view, 7); // 空光标在第 2 行的 foo 里
+    act(() => void selectHighlights(view));
+    expect(ranges(view)).toEqual([[6, 9], [12, 15]]);
+    select(view, 12, 15); // 已有选区同理
+    act(() => void selectHighlights(view));
+    expect(ranges(view)).toEqual([[6, 9], [12, 15]]);
+    pressIn(view, 'search', ALT_L); // 关掉范围
+    select(view, 12, 15);
+    act(() => void selectHighlights(view));
+    expect(ranges(view)).toEqual([[0, 3], [6, 9], [12, 15], [18, 21]]);
   });
 });
 

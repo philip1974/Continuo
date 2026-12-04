@@ -93,7 +93,10 @@
    - **mac ⌃T 对调字符**(VSCode `editor.action.transposeLetters`):在行尾对调光标前两个字符,光标留在行尾(`ab|⏎cd|⏎` → `ba|⏎dc|⏎`;
      此前 CodeMirror transposeChars 把末字符与换行对调 → `a⏎bc⏎d`);行中间对调光标两侧字符、光标右移一格,行首(非第 1 行)对调换行
      与首字符(同前);文档末尾同行尾(`ab|` → `ba|`,同前:此前 CodeMirror 不处理、落到系统 ⌃T);有选区的跳过;文档开头、第 1 行
-     只有一个字符时的行尾不动(按键照样吃掉)。代码编辑器与 Markdown 代码块同。
+     只有一个字符时的行尾不动(按键照样吃掉)。代码编辑器与 Markdown 代码块同。多光标的对调范围重叠时靠后的光标落败:不改、被去掉
+     (VSCode `CommandExecutor._getLoserCursorMap`):`abcd⏎` 光标 2、4 → `acb|d⏎`(此前 `acbdc⏎`),`ab⏎` 光标 1、2 → `ba|⏎`(此前
+     `baba⏎`),`abcd` 光标 1、2 → `ba|cd`(此前 `bacbd`);只相接不重叠的各自对调。与 VSCode 的差异:胜负按文档顺序(VSCode 按光标
+     创建顺序,主光标最先)。
    - **在上方插入行**(⇧⌘Enter;VSCode `cursorTypeEditOperations.lineInsertBefore`):第 1 行 → 在行首插一个无缩进的空行;
      其余行 → 等于在上一行行尾回车,新行缩进按语言规则算(与回车自动缩进同一算法,算不出时沿用上一行缩进)——
      `function f() {⏎    foo();⏎}` 光标在 `}` 行 → 新行缩进 4 格。此前沿用光标所在行的缩进(`}` 行上方落在第 0 列)。
@@ -168,6 +171,9 @@
      (默认不区分大小写、不限整词)。此前多选区时 ⇧⌘L 无反应(沿用 CodeMirror selectSelectionMatches)。⌘D 在空光标与非空选区
      混合时只把空光标扩成所在单词、非空选区不变、不搜索(`foo bar⏎baz qux` 选中 `foo bar`、`baz` 里放空光标 ⌘D →
      `foo bar`、`baz`);此前经 CodeMirror selectWord 把所有选区都换成头部单词(`bar`、`baz`)。
+   - **⇧⌘L / ⌘F2 在「在选区中查找」开着时只在范围内选**(VSCode `MultiCursorSession.selectAll(findState.searchScope)`):查找面板
+     ⌥⌘L 把范围定为第 2、3 行后,编辑区 ⇧⌘L 只选这两行里的匹配(此前扫全篇);范围内没有匹配 → 选区不变;关掉范围(或关闭查找面板,
+     范围随之清掉)后照旧选全篇。规范见 `editor-find-widget/find-seed-scope-case.spec.tsx`。
 
 7. **⌘D / ⇧⌘L 在大文档里不卡**(添加下一个匹配 / 选择所有匹配;⌘F2 同后者):搜索按块分片,与 ⌘F 匹配计数同一时间片(8ms)——
    按键当下先扫一个时间片,小文档就此扫完,行为与 CodeMirror 原命令逐项相同(同一结果、同一事务:整词、绕回、跳过已选、滚到新匹配、

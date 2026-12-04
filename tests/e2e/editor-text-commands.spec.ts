@@ -422,6 +422,33 @@ test('mac ⌃T 两行行尾各一光标:对调各自行尾前两个字符(不再
   await expect.poll(() => lines(win)).toEqual(['xy', 'ba']);
 });
 
+test('mac ⌃T 多光标对调范围重叠:靠后的光标不改、被去掉,字符不重复(VSCode _getLoserCursorMap)', async () => {
+  test.skip(process.platform !== 'darwin', '⌃T 只在 mac 绑定');
+  test.setTimeout(90_000);
+  const win = await launch();
+  const content = win.locator('.cm-content').first();
+  const cases: [doc: string, cols: [number, number], after: string[], cursor: string][] = [
+    ['abcd\n', [2, 4], ['acbd', ''], '1:3'], // 此前 acbdc
+    ['ab\n', [1, 2], ['ba', ''], '1:2'], // 此前 baba
+    ['abcd', [1, 2], ['bacd'], '1:2'], // 此前 bacbd
+  ];
+  for (const [doc, [a, b], after, cursor] of cases) {
+    await win.keyboard.press('Escape');
+    await win.keyboard.press('ControlOrMeta+a');
+    await win.keyboard.insertText(doc);
+    await win.keyboard.press('ControlOrMeta+Home');
+    for (let i = 0; i < a; i++) await win.keyboard.press('ArrowRight');
+    const p = await charPoint(win, 0, b);
+    await win.keyboard.down('Alt');
+    await win.mouse.click(p.x, p.y);
+    await win.keyboard.up('Alt');
+    await expect.poll(() => cmRanges(content).then((r) => r.ranges), doc).toEqual([`1:${a}`, `1:${b}`]);
+    await win.keyboard.press('Control+t');
+    await expect.poll(() => lines(win), doc).toEqual(after);
+    await expect.poll(() => cmRanges(content).then((r) => r.ranges), doc).toEqual([cursor]);
+  }
+});
+
 test('Markdown 代码块里同样:⌘/ 多光标各自切换注释、mac ⌃T 行尾对调前两个字符', async () => {
   test.setTimeout(90_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'ui838-ud-'));
