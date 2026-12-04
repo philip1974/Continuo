@@ -10,6 +10,7 @@ import {
   EDITOR_MODE_EDIT,
   EDITOR_MODE_SOURCE,
   EDITOR_TABS,
+  FLOATING_EDITOR_LAYOUT,
   editorModeButton,
   floatEditorOverTerminal,
   openWorkspaceFile,
@@ -167,16 +168,20 @@ test('Markdown 源码 / 编辑视图:拖入 txt → 打开、文档不变;源码
 });
 
 // 编辑器组浮动盖在终端上:落点是最上层的浮动组,不是下面的终端(VSCode 终端只收落在终端自身 DOM 上的拖放)。
-test('编辑器组浮在终端上 → 拖到浮动组在浮动组打开,不插进下面的终端', async ({ window }) => {
-  await openWorkspaceFile(window, ['README.md']);
-  await waitForTestHooks(window);
-  const at = await floatEditorOverTerminal(window);
-  const notes = path.join(outside, 'notes.txt');
-  await finderDrop(window, groups(window).first(), [notes], { at });
-  await expect.poll(() => tabNames(window)).toEqual(['README.md', 'notes.txt']);
-  await window.waitForTimeout(300);
-  const flat = (await window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '')).replace(/\n/g, '');
-  expect(flat).not.toContain(notes);
+// 浮动组只来自旧布局恢复(dock 已关掉浮动入口),用预置布局构造。
+test.describe(() => {
+  test.use({ dockLayout: FLOATING_EDITOR_LAYOUT });
+  test('编辑器组浮在终端上 → 拖到浮动组在浮动组打开,不插进下面的终端', async ({ window }) => {
+    await openWorkspaceFile(window, ['README.md']);
+    await waitForTestHooks(window);
+    const at = await floatEditorOverTerminal(window);
+    const notes = path.join(outside, 'notes.txt');
+    await finderDrop(window, groups(window).first(), [notes], { at });
+    await expect.poll(() => tabNames(window)).toEqual(['README.md', 'notes.txt']);
+    await window.waitForTimeout(300);
+    const flat = (await window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? '')).replace(/\n/g, '');
+    expect(flat).not.toContain(notes);
+  });
 });
 
 // 终端右键菜单(Radix 模态菜单)开着时 body pointer-events:none,该点命中只剩 <html>:此前终端据此不接管,

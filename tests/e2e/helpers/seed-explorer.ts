@@ -12,20 +12,30 @@ export interface ExplorerSeed {
   readonly expandedPaths?: readonly string[];
   /** 缺省按名称升序。 */
   readonly sort?: { readonly by: 'name' | 'mtime'; readonly reverse: boolean };
+  /** 主窗上次保存的 dock 布局(dockview toJSON 形状);给出时写 v3 格式(v1 没有布局字段),启动按它恢复。 */
+  readonly layout?: unknown;
 }
 
 export function seedExplorerJson(userDataDir: string, seed: ExplorerSeed): void {
+  const workspace = { recentRoots: seed.recentRoots ?? [seed.root] };
+  const explorer = {
+    activePath: null,
+    expandedPaths: seed.expandedPaths ?? [seed.root],
+    sort: seed.sort ?? { by: 'name', reverse: false },
+  };
+  const pinned = { paths: [] };
   writeFileSync(
     path.join(userDataDir, 'explorer.json'),
-    JSON.stringify({
-      version: 1,
-      workspace: { root: seed.root, recentRoots: seed.recentRoots ?? [seed.root] },
-      explorer: {
-        activePath: null,
-        expandedPaths: seed.expandedPaths ?? [seed.root],
-        sort: seed.sort ?? { by: 'name', reverse: false },
-      },
-      pinned: { paths: [] },
-    }),
+    JSON.stringify(
+      seed.layout === undefined
+        ? { version: 1, workspace: { root: seed.root, ...workspace }, explorer, pinned }
+        : {
+            version: 3,
+            workspace,
+            pinned,
+            nextWindowSeq: 1,
+            windows: [{ windowSeq: 0, workspace: { root: seed.root }, explorer, layout: seed.layout }],
+          },
+    ),
   );
 }

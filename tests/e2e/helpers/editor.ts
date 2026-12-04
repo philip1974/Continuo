@@ -77,7 +77,33 @@ export async function openWorkspaceFile(
 }
 
 /**
- * 新建终端(与编辑器同 dock 组),再 ⇧ 按编辑器的 dock tab 把编辑器组浮动出来盖在终端上。
+ * 旧版本保存的主窗 dock 布局:编辑器组是浮动组,网格里是 Output。dock 已关掉浮动入口(disableFloatingGroups,
+ * BDD: dock-no-floating-groups),浮动组只会来自这种旧布局的恢复(fromJSON)。配合 with-workspace 的
+ * `test.use({ dockLayout: FLOATING_EDITOR_LAYOUT })` 与 floatEditorOverTerminal 使用。
+ */
+export const FLOATING_EDITOR_LAYOUT = {
+  grid: {
+    root: {
+      type: 'branch',
+      data: [{ type: 'leaf', data: { views: ['output'], activeView: 'output', id: '1' }, size: 1000 }],
+      size: 700,
+    },
+    width: 1000,
+    height: 700,
+    orientation: 'HORIZONTAL',
+  },
+  panels: {
+    output: { id: 'output', contentComponent: 'output', title: 'Output' },
+    editor: { id: 'editor', contentComponent: 'editor', title: 'Editor', params: { titleKey: 'panels.editor.title' } },
+  },
+  activeGroup: '1',
+  floatingGroups: [
+    { data: { views: ['editor'], activeView: 'editor', id: '2' }, position: { left: 60, top: 60, width: 480, height: 360 } },
+  ],
+};
+
+/**
+ * 浮动编辑器组(布局按 FLOATING_EDITOR_LAYOUT 恢复)下新建终端:终端进网格里的组,浮动的编辑器组盖在它上面。
  * 返回浮动编辑器组与终端的重叠区中心(页面坐标),拖放落在这里 = 落在浮动组上、坐标也在终端范围内。
  */
 export async function floatEditorOverTerminal(window: Page): Promise<{ x: number; y: number }> {
@@ -86,17 +112,11 @@ export async function floatEditorOverTerminal(window: Page): Promise<{ x: number
   await expect
     .poll(() => window.evaluate(() => globalThis.__continuoTest!.readActiveTerminalText() ?? ''), { timeout: 15_000 })
     .not.toBe('');
-  const dockTab = window.locator('.dv-tab').filter({ hasText: /^(编辑器|Editor|편집기)$/ });
-  const tabBox = (await dockTab.boundingBox())!;
-  await window.mouse.move(tabBox.x + tabBox.width / 2, tabBox.y + tabBox.height / 2);
-  await window.keyboard.down('Shift');
-  await window.mouse.down();
-  await window.mouse.up();
-  await window.keyboard.up('Shift');
   const floating = window.locator('.dv-resize-container [data-editor-panel-root]');
   await expect(floating).toHaveCount(1);
   const host = window.locator('[data-testid=terminal-panel-view-xterm-host]');
   await expect(host).toBeVisible();
+  await expect(window.locator('.dv-resize-container [data-testid=terminal-panel-view-xterm-host]')).toHaveCount(0);
   const [f, t] = [(await floating.boundingBox())!, (await host.boundingBox())!];
   const left = Math.max(f.x, t.x);
   const right = Math.min(f.x + f.width, t.x + t.width);
