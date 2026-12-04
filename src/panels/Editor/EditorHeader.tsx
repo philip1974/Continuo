@@ -21,6 +21,7 @@ import {
   type EditorTab,
 } from '@/stores/editor.store';
 import { useEditorGroupId } from './editor-group-context';
+import { focusEditorNow } from './editor-focus-registry';
 import { useEditorGroupNumber } from './editor-group-number';
 import { moveEditor, splitEditor } from './editor-groups-actions';
 import { useEditorTabBarDrop } from '@/shell/dock/explorer-editor-drop';
@@ -649,6 +650,12 @@ export const EditorHeader = memo(function EditorHeader({
     },
     [onCloseTabsRequest, tabsChrome, t, groupId, keepTab, pinEditor, unpinEditor],
   );
+  // 菜单关闭后焦点回本组活动编辑器(VSCode onTabContextMenu `onHide: () => this.groupsView.activeGroup.focus()`;右键按下已让
+  // 本组成为活动组)。同步聚焦:随后执行的菜单项(如关闭)看到的焦点已在编辑器。BDD: src/__tests__/tab-context-menu/
+  const focusGroupEditor = useCallback((): boolean => {
+    const id = groupActiveTabIdOf(useEditorStore.getState(), groupId);
+    return id !== null && focusEditorNow(id, groupId);
+  }, [groupId]);
   const closeTitle = withHotkey(t('shell.tab.close_tooltip'), useRegisteredCommandHotkeyText(coApp.commands, CLOSE_ACTIVE_EDITOR_COMMAND.id));
   // 图钉(取消固定)同关闭按钮:「取消固定 (键位)」,键位取 workbench.action.unpinEditor 当前生效绑定(默认无键)
   const unpinTitle = withHotkey(t('shell.tab.unpin_tooltip'), useRegisteredCommandHotkeyText(coApp.commands, UNPIN_EDITOR_COMMAND_ID));
@@ -815,7 +822,7 @@ export const EditorHeader = memo(function EditorHeader({
           if (!onCloseTabsRequest) return <Fragment key={tab.id}>{item}</Fragment>;
           return (
             // display:contents 包装:design TabNavItem 不转发 ref / 事件,右键与 Shift+F10 从 tab 冒泡到这里。
-            <TabContextMenu key={tab.id} entries={menuEntriesFor(tab)}>
+            <TabContextMenu key={tab.id} entries={menuEntriesFor(tab)} focusOnClose={focusGroupEditor}>
               <div className="contents">{item}</div>
             </TabContextMenu>
           );

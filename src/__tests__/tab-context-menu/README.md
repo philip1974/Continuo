@@ -44,28 +44,36 @@
 
 ## 焦点(`tab-context-menu-focus.spec.tsx`)
 
-- **所有菜单项**都在菜单先关闭、焦点按需还原到打开菜单前的 tab **之后**才执行(VSCode 同:菜单动作在菜单关闭后运行)。
+- **所有菜单项**都在菜单先关闭、焦点按需还原(见下)**之后**才执行(VSCode 同:菜单动作在菜单关闭后运行)。
   - 关闭类项(编辑器 tab 的关闭 / 关闭其他 / 关闭右侧 / 关闭已保存 / 全部关闭;dock tab 的关闭 / 关闭其他 / 关闭右侧 / 全部关闭):
     否则 Radix 在菜单卸载后(setTimeout)才还原,抢走刚弹出的确认框的初始焦点(焦点留在背后 tab,Tab 进 CodeMirror)。期望同
     VSCode:确认框模态,初始焦点在「全部保存」/「保存」(dock:终端运行中程序的关闭确认同理)。
   - 动作同步移动焦点的项(「在资源管理器视图中显示」:父目录已加载时文件树在同一次渲染里就聚焦定位到的行;快捷键页「重置」聚焦
     该行的编辑按钮):否则模态菜单的焦点圈把焦点拉回菜单项、关闭后又还原到 tab。期望:焦点留在动作移去的地方(文件树的行)。
-- 不弹框(无脏文件)时同 ⌘W / 点 ×:动作看到的焦点在本面板的 tab 上 → 关掉活动 tab 后焦点进(全部关完后)新的活动编辑器;
-  只关掉非活动 tab:被右键的 tab 随之移除(关闭 / 关闭已保存)→ 焦点不落 body,留在该组活动编辑器(VSCode 同点 ×);
-  被右键的 tab 还在(关闭其他 / 关闭右侧只关了别的非活动 tab)→ 焦点没丢,留在该 tab 上(只在焦点丢失时补)。
-  dock 面板 tab 同理:右键「关闭」非活动面板后焦点进同组活动面板(`wrap-panel-close`)。
-- 菜单关闭后,**只在焦点已丢失**(随菜单卸载落到 body / 脱离文档)时回到**触发 tab**(右键 / Shift+F10 时的那个 tab),
-  popout 子窗里同样回到子窗里的 tab(外壳自己还原:Radix FocusScope 按全局 document = 主窗记录 / 还原,子窗里会落到 body);
-  随后确认框「取消」/ Esc → 焦点回该 tab(VSCode 辅助窗口同)。通用规则,不逐项标注:
+- 不弹框(无脏文件)时同 ⌘W / 点 ×:动作看到的焦点已在本组活动编辑器 / 面板(见下条)→ 关掉活动 tab 后焦点进(全部关完后)
+  新的活动编辑器;只关掉非活动 tab(关闭 / 关闭已保存 / 关闭其他 / 关闭右侧)→ 焦点留在该组活动编辑器(VSCode 同点 ×)。
+  dock 面板 tab 同理:右键「关闭」非活动面板后焦点在同组活动面板(`wrap-panel-close`)。
+- 菜单关闭后,**只在焦点已丢失**(随菜单卸载落到 body / 脱离文档)时补焦点:
+  - **编辑器 / dock tab**(`focusOnClose`,`tab-context-menu.spec.tsx` dock 用例):打开前焦点在被右键的 tab 上(右键按下 /
+    Shift+F10)→ 回**该 tab 所在组的活动编辑器 / 活动面板内容**(VSCode editorTabsControl onTabContextMenu
+    `onHide: () => this.groupsView.activeGroup.focus()`;右键按下让该组成为活动组)。此前还原到被右键的 tab(roving
+    tabIndex=-1),之后键入落在 tab 上、不进编辑器。按本组,不跨窗口:popout 子窗里回子窗自己的组。该组没有可聚焦的编辑器 /
+    面板(空组)→ 回 tab。打开前焦点不在 tab 上(macOS ⌃+单击 tab 按下被取消、不移焦,见 `shared-tab`)→ 回原处
+    (VSCode ⌃+单击不激活组,activeGroup 仍是原来的)。
+  - **列表行**(搜索结果、设置项、快捷键行)与无 `focusOnClose` 的用法:回到打开前的焦点(右键 / Shift+F10 时的那一行;
+    VSCode 列表菜单关闭后焦点回列表)。popout 子窗里同样回到子窗里的元素(外壳自己还原:Radix FocusScope 按全局
+    document = 主窗记录 / 还原,子窗里会落到 body);随后确认框「取消」/ Esc → 焦点回那里(VSCode 辅助窗口同)。
+  通用规则,不逐项标注:
   - 动作自己移动了焦点 → 以它为准:「向右拆分 / 向下拆分」新组的编辑器获焦、成为活动组(同 ⌘\,VSCode 同);
-  - 不移动焦点的项(复制路径 / 复制相对路径 / 在 Finder 中显示)、Esc → 回到 tab;
+  - 不移动焦点的项(复制路径 / 复制相对路径 / 在 Finder 中显示)、Esc → 编辑器 / dock tab 回该组活动编辑器 / 面板,列表行回该行;
   - 点菜单外部:被点处拿到了焦点(主窗点编辑器正文)→ 以它为准;没拿到(popout 子窗:菜单打开期间子窗 body 是
     `pointer-events:none`(Radix 模态菜单,菜单卸载即还原、无残留),mousedown 落到 `<html>`,Chromium 不把焦点给被点处)
-    → 回到 tab,键入不丢;再点正文即进编辑器。
+    → 同上补焦点,键入不丢。
 - **别的菜单开着时右键本 tab / 行**(`context-menu-reopen-focus.spec.ts`,e2e `context-menu-reopen-focus`):模态菜单令 body
   `pointer-events:none`,按下不移动焦点,打开前的焦点是旧菜单的项(随之卸载)或 body → 新菜单关闭后焦点会落到 body、键盘失灵。
   打开前(contextmenu,Radix 打开菜单之前)焦点已丢失或还在另一个菜单里时,把焦点给右键处最近的可聚焦元素(须在触发区内,
-  `focusContextMenuTargetIfLost`);焦点在别处(右键按下已决定)不动。VSCode:右键 tab / 行焦点移到该处,菜单关闭后回到它。
+  `focusContextMenuTargetIfLost`);焦点在别处(右键按下已决定)不动。VSCode:右键行焦点移到该处,菜单关闭后回到它;右键 tab
+  菜单关闭后回组的活动编辑器(见上)。
   本外壳(编辑器 / dock tab、搜索结果、设置项、快捷键行)与资源管理器右键菜单共用;终端正文菜单关闭后总把焦点交回终端,不涉及。
 - 「重命名…」等随后打开自聚焦输入框的项仍是 `opensFocusedInput`(跳过还原);资源管理器右键「移到废纸篓」的确认框已由其
   `skipOnce` + FolderTree 接管焦点,不属本外壳。

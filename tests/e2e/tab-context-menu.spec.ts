@@ -150,6 +150,40 @@ test('dock tab 右键「关闭」非活动面板 → 焦点进同组活动的编
   await expect(cm).toContainText('dock-inactive');
 });
 
+// 右键按下把焦点移到被右键的 tab(roving tabIndex=-1)上;菜单关闭后曾还原到它,之后键入落在 tab 上、不进编辑器。
+// VSCode editorTabsControl onTabContextMenu `onHide: () => this.groupsView.activeGroup.focus()`:回活动编辑器。
+test('右键非活动编辑器 tab / dock tab 后 Esc → 焦点回活动编辑器,可直接键入', async ({ window }) => {
+  await window.locator('text=README.md').first().dblclick();
+  await window.locator('text=src').first().click();
+  await window.locator('text=a.ts').first().dblclick();
+  const tabs = window.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab');
+  await expect(tabs).toHaveCount(2, { timeout: 10_000 });
+  const cm = window.locator('.cm-content');
+  await expect(cm).toContainText('export const a', { timeout: 10_000 });
+  await cm.click();
+
+  await tabs.filter({ hasText: 'README.md' }).click({ button: 'right' });
+  await expect(window.getByRole('menuitem', { name: CLOSE })).toBeVisible();
+  await window.keyboard.press('Escape');
+  await expect(window.getByRole('menu')).toHaveCount(0);
+  await expect(cm).toBeFocused({ timeout: 5_000 });
+  await window.keyboard.type('esc-editor-tab');
+  await expect(cm).toContainText('esc-editor-tab');
+
+  await window.getByRole('button', { name: SETTINGS }).click();
+  const settingsTab = window.locator('.dv-tab [role=tab]', { hasText: /^(设置|Settings|설정)/ });
+  await expect(settingsTab).toBeVisible({ timeout: 10_000 });
+  await window.locator('.dv-tab [role=tab]', { hasText: /^(编辑器|Editor|편집기)$/ }).click();
+  await expect(cm).toBeFocused({ timeout: 5_000 });
+  await settingsTab.click({ button: 'right' });
+  await expect(window.getByRole('menuitem', { name: CLOSE })).toBeVisible();
+  await window.keyboard.press('Escape');
+  await expect(window.getByRole('menu')).toHaveCount(0);
+  await expect(cm).toBeFocused({ timeout: 5_000 });
+  await window.keyboard.type('esc-dock-tab');
+  await expect(cm).toContainText('esc-dock-tab');
+});
+
 test('dock tab 右键:Shift+F10 打开菜单,「关闭其他」只留当前面板', async ({ window }) => {
   await window.locator('text=README.md').first().dblclick();
   await window.getByRole('button', { name: SETTINGS }).click();
@@ -165,8 +199,8 @@ test('dock tab 右键:Shift+F10 打开菜单,「关闭其他」只留当前面�
 });
 
 // popout 子窗:Radix 右键菜单按全局 document(主窗)记录 / 还原焦点,子窗里关闭菜单 / 取消确认后焦点曾落到子窗 body。
-// 期望同主窗(VSCode 辅助窗口):焦点回到右键的那个 tab。
-test('popout 子窗里 tab 右键「关闭」遇脏文件 → Esc 取消确认 → 焦点回到该 tab;菜单直接 Esc 同样回到 tab', async ({
+// 期望同主窗(VSCode 辅助窗口 onHide → activeGroup.focus()):焦点回子窗里该组的编辑器。
+test('popout 子窗里 tab 右键「关闭」遇脏文件 → Esc 取消确认 → 焦点回子窗编辑器;菜单直接 Esc 同样回编辑器', async ({
   electronApp,
   window,
 }) => {
@@ -192,19 +226,20 @@ test('popout 子窗里 tab 右键「关闭」遇脏文件 → Esc 取消确认 �
   await expect(dialog.getByRole('button', { name: SAVE })).toBeFocused({ timeout: 5_000 });
   await child.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(tab).toBeFocused({ timeout: 5_000 });
+  const childCm = child.locator('.cm-content');
+  await expect(childCm).toBeFocused({ timeout: 5_000 });
 
   await tab.click({ button: 'right' });
   await expect(child.getByRole('menuitem', { name: CLOSE })).toBeVisible();
   await child.keyboard.press('Escape');
   await expect(child.getByRole('menu')).toHaveCount(0);
-  await expect(tab).toBeFocused({ timeout: 5_000 });
+  await expect(childCm).toBeFocused({ timeout: 5_000 });
 });
 
 // popout 子窗:菜单打开期间子窗 body 是 pointer-events:none(Radix 模态菜单),点编辑器正文只关菜单、编辑器拿不到焦点
-// (主窗 Chromium 会把焦点给被点处,子窗不会)→ 曾落到子窗 body、键入丢失。期望:回到打开前的焦点(tab),键入不丢;
-// 菜单关闭后子窗随即可点(pointer-events 已还原),再点正文即进编辑器。
-test('popout 子窗里 tab 右键菜单点编辑器正文关闭 → 焦点不落 body(回到 tab);再点正文可输入', async ({ electronApp, window }) => {
+// (主窗 Chromium 会把焦点给被点处,子窗不会)→ 曾落到子窗 body、键入丢失。期望:同 Esc 回子窗该组编辑器,键入不丢;
+// 菜单关闭后子窗随即可点(pointer-events 已还原),再点正文照常。
+test('popout 子窗里 tab 右键菜单点编辑器正文关闭 → 焦点不落 body(回编辑器);再点正文可输入', async ({ electronApp, window }) => {
   await window.locator('text=src').first().click();
   await window.locator('text=a.ts').first().dblclick();
   await expect(window.locator('.cm-content')).toContainText('export const a', { timeout: 10_000 });
@@ -222,7 +257,7 @@ test('popout 子窗里 tab 右键菜单点编辑器正文关闭 → 焦点不落
   await expect(child.getByRole('menuitem', { name: CLOSE })).toBeVisible();
   await cm.click({ force: true }); // 菜单打开时 body pointer-events:none,跳过可操作性检查
   await expect(child.getByRole('menu')).toHaveCount(0);
-  await expect(tab).toBeFocused({ timeout: 5_000 });
+  await expect(cm).toBeFocused({ timeout: 5_000 });
   expect(await child.evaluate(() => document.body.style.pointerEvents)).toBe('');
   await cm.click();
   await expect(cm).toBeFocused();

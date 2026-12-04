@@ -49,7 +49,9 @@ test('编辑器 tab 菜单开着时右键资源管理器行 → Esc 后焦点在
   await expect(src).toBeActiveElement();
 });
 
-test('资源管理器菜单开着时右键编辑器 tab → Esc 后焦点在该 tab', async ({ window, workspaceRoot }) => {
+// 新菜单打开前焦点给到被右键的 tab(不掉 body);关闭后同直接右键 tab:焦点回该组活动编辑器(VSCode onTabContextMenu
+// onHide → activeGroup.focus())。
+test('资源管理器菜单开着时右键编辑器 tab → Esc 后焦点在该组编辑器', async ({ window, workspaceRoot }) => {
   await row(window, path.join(workspaceRoot, 'README.md')).dblclick();
   const tabs = window.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab');
   await expect(tabs).toHaveCount(1, { timeout: 10_000 });
@@ -62,5 +64,5 @@ test('资源管理器菜单开着时右键编辑器 tab → Esc 后焦点在该 
   await expect(menu).toHaveCount(1);
   await window.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(tabs.first()).toBeFocused();
+  await expect(window.locator('.cm-content, .ProseMirror').first()).toBeFocused();
 });

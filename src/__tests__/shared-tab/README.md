@@ -41,6 +41,10 @@ VSCode 参考:tab 强调条是每个 tab 自己的 `.tab-border-top-container`(`
 - 中键按下(pointerdown / mousedown)preventDefault(VSCode `multiEditorTabsControl.ts` 同):焦点不移到被按的 tab 上、不起
   中键自动滚动。否则中键关闭**别的组**的 tab 时焦点先跳进那个组,关闭后交给那组的活动面板(键入写进别的文件)/ 随组移除掉到
   body;不拦时焦点留在原处(原组的编辑器 / 终端)。左键不拦(拖拽 / 激活照常)。
+- macOS ⌃ + 左键 = 右键(弹 tab 菜单):按下(pointerdown)在 tab 自身的原生监听里 preventDefault —— dockview 在外层
+  `.dv-tab` / tab 栏的原生 pointerdown 里按 `button === 0` 激活面板 / 组(只认 defaultPrevented,早于 React 在根上的委托),
+  取消后不激活该 tab、不移焦;contextmenu 照常派发、照常开菜单(VSCode `multiEditorTabsControl.ts`
+  `button !== 0 || (isMacintosh && e.ctrlKey)` 直接返回)。其它平台 ⌃ + 左键照常激活。
 - Shift + 左键与普通单击相同(只激活,不弹成浮动组):由 DockShell 关掉 dockview 浮动组实现,见 `../dock-no-floating-groups/`。
 
 ### 键盘关闭

@@ -150,11 +150,31 @@ describe('tab 右键菜单关闭,无脏文件(不弹框)→ 同 ⌘W', () => {
     expect(screen.getByTestId('code-editor').dataset.tab).toBe(A);
   });
 
-  it('在非活动 tab 上关闭右侧(被右键的 tab 还在)→ 焦点不丢,留在该 tab 上(只在焦点丢失时才补)', async () => {
+  // 右键按下把焦点移到了 tab 上;菜单关闭后焦点回该组活动编辑器(VSCode onHide → activeGroup.focus()),不留在 tab 上
+  // (tab 是 roving tabIndex=-1,留在那里之后键入不进编辑器)。
+  it('在非活动 tab 上关闭右侧(被右键的 tab 还在)→ 焦点回该组活动编辑器,不留在被右键的 tab 上', async () => {
     await mount([tab(A), tab(B), tab(C)]);
     await fromMenu('b.ts', 'Close to the Right');
     expect(useEditorStore.getState().tabs.map((x) => x.id)).toEqual([A, B]);
-    expect(document.activeElement).toBe(tabEl('b.ts'));
+    expect(document.activeElement).toBe(screen.getByTestId('code-editor'));
+    expect(screen.getByTestId('code-editor').dataset.tab).toBe(A);
+  });
+
+  it('右键非活动 tab 后 Esc / 选不移动焦点的项(复制路径)→ 焦点回该组活动编辑器', async () => {
+    await mount([tab(A), tab(B), tab(C)]);
+    const el = tabEl('c.ts');
+    el.focus();
+    fireEvent.contextMenu(el);
+    const item = screen.getByRole('menuitem', { name: 'Copy Path' });
+    item.focus();
+    fireEvent.keyDown(item, { key: 'Escape' });
+    await settle();
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('code-editor'));
+    expect(screen.getByTestId('code-editor').dataset.tab).toBe(A);
+    await fromMenu('b.ts', 'Copy Path');
+    expect(document.activeElement).toBe(screen.getByTestId('code-editor'));
+    expect(screen.getByTestId('code-editor').dataset.tab).toBe(A);
   });
 
   it('在最右 tab 上关闭其他(活动 tab 与中间 tab 一起关)→ 留下的 tab 的编辑器获焦', async () => {

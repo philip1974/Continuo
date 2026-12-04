@@ -645,6 +645,27 @@ describe('SharedTab — 中键关闭', () => {
     expect(fireEvent.mouseDown(root, { button: 0 })).toBe(true);
   });
 
+  // VSCode multiEditorTabsControl:`button !== 0 || (isMacintosh && e.ctrlKey)` 直接返回(macOS ⌃+单击 = 右键菜单),不激活 tab。
+  // dockview 在外层 .dv-tab 的原生 pointerdown 里(早于 React 在根上的委托)按 button === 0 激活,只认 defaultPrevented →
+  // 须在 tab 自身的原生监听里取消。这里在 tab 根上后登记一个原生监听,模拟祖先 .dv-tab 看到的状态。
+  it('macOS ⌃+左键按下:在 dockview 外层监听之前取消(不激活 tab、不移焦);普通左键与其它平台 ⌃+左键不拦', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      const api = makeApi();
+      const { container } = renderTab(api);
+      const root = container.querySelector('.group\\/tab') as HTMLElement;
+      const seen: boolean[] = [];
+      root.addEventListener('pointerdown', (e) => seen.push(e.defaultPrevented));
+      fireEvent.pointerDown(root, { button: 0, ctrlKey: true });
+      fireEvent.pointerDown(root, { button: 0 });
+      platform.mockReturnValue('Win32');
+      fireEvent.pointerDown(root, { button: 0, ctrlKey: true });
+      expect(seen).toEqual([true, false, false]);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it('中键 down 后 pointerleave → 抬起不再触发 close', () => {
     const api = makeApi();
     const { container } = renderTab(api);

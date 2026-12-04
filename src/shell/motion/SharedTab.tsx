@@ -19,6 +19,7 @@ import { groupSizeMenuEntries, toggleExpandGroup } from '@/shell/dock/group-size
 import { commandHotkeyText, useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { coApp } from '@/plugins/co-app';
 import { useEditorStore } from '@/stores/editor.store';
+import { isMacRuntime } from '@/lib/path-cross';
 import { conflictDiffDirtyOf } from '@/panels/Editor/conflict-diff-constants';
 import { scheduleSharedLayoutRelease } from './shared-layout-release';
 
@@ -226,6 +227,19 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
     [],
   );
 
+  // macOS ⌃+左键 = 右键(弹 tab 菜单):不激活该 tab / 组、不移焦(VSCode multiEditorTabsControl `isMacintosh && e.ctrlKey`
+  // 直接返回)。dockview 在外层 .dv-tab / tab 栏的原生 pointerdown 里激活(只认 defaultPrevented),早于 React 在根上的委托 →
+  // 在本元素上挂原生监听取消。contextmenu 照常派发、照常开菜单。
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const onPointerDown = (event: globalThis.PointerEvent): void => {
+      if (event.button === 0 && event.ctrlKey && isMacRuntime()) event.preventDefault();
+    };
+    root.addEventListener('pointerdown', onPointerDown);
+    return () => root.removeEventListener('pointerdown', onPointerDown);
+  }, []);
+
   const handleMouseDown = useCallback((event: MouseEvent<HTMLDivElement>) => {
     if (event.button === 1) event.preventDefault();
   }, []);
@@ -390,8 +404,15 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
     ];
   }, [api, containerApi, t]);
 
+  // 菜单关闭后焦点回本组活动面板的内容(同编辑器 tab,VSCode onTabContextMenu onHide → activeGroup.focus();右键按下把焦点移到了
+  // tab 上,还原到 tab 则之后键入不进面板)。按本 tab 所在组,不跨窗口(popout 子窗里的菜单不把焦点送回主窗)。
+  const focusGroupContent = useCallback((): boolean => {
+    const shown = api.group.activePanel;
+    return shown ? focusPanelContent(shown.api) : false;
+  }, [api]);
+
   return (
-    <TabContextMenu entries={menuEntries}>
+    <TabContextMenu entries={menuEntries} focusOnClose={focusGroupContent}>
     <div
       ref={rootRef}
       // a11y(A119):Dock tab 须有 tab 语义 + 键盘模型。role=tab + aria-selected 暴露选中态;

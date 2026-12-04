@@ -20,7 +20,8 @@
 - 刻意不做:重启(⇧⌘F5)—— 会话由 agent 启动并归它控制,重新 launch 会换会话 id、脱离 agent。popout 子窗里 F5 被主进程拦截
   (防子窗刷新),F5 继续只在主窗有效;其余键在子窗同样分发。
 - 编辑器断点 gutter(行号左侧红点列)左键单击切换该行断点(VSCode 单击 glyph margin):已有红点 → 删除(含 adapter 校正到该行的
-  断点),否则新增。只有能设断点的文件(JS / TS:`.js .mjs .cjs .jsx .ts .mts .cts .tsx`,不分大小写;`canSetBreakpointsIn`)
+  断点),否则新增。macOS 上 ⌃+单击是右键(弹菜单),不切换(VSCode `rightButton || (isMacintosh && leftButton && ctrlKey)`
+  交给 gutter 右键菜单;其它平台 ⌃+单击照常切换)。只有能设断点的文件(JS / TS:`.js .mjs .cjs .jsx .ts .mts .cts .tsx`,不分大小写;`canSetBreakpointsIn`)
   gutter 才显示手形指针、点击才切换 —— VSCode `debug.allowBreakpointsEverywhere` 默认 false,只有调试器声明了 breakpoints 的语言
   能设(js-debug 声明 javascript / typescript / javascriptreact / typescriptreact,另有 html / wat / c / cpp / rust / zig / fsharp
   属浏览器 / wasm 调试,Continuo 不启动,刻意不收)。Markdown / JSON / CSS 等无操作。main 同一判定:别的文件

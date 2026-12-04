@@ -12,6 +12,7 @@ import { nextBatchCloseStep } from '@/panels/Editor/tab-batch-close';
 import { EditorHeader } from '@/panels/Editor/EditorHeader';
 import { SharedTab } from '@/shell/motion/SharedTab';
 import { closePanelsInOrder, wrapPanelClose } from '@/shell/dock/wrap-panel-close';
+import { __resetTerminalPanelHandlesForTest, registerTerminalPanelHandles } from '@/panels/Terminal/terminal-panel-handles';
 import { useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { setLocale } from '@/i18n';
@@ -221,14 +222,14 @@ interface FakePanel {
   api: { id: string; close: ReturnType<typeof vi.fn> };
 }
 
-function renderDockTab(targetId: string, ids: readonly string[]) {
+function renderDockTab(targetId: string, ids: readonly string[], activeId?: string) {
   const panels: FakePanel[] = ids.map((id) => ({ id, api: { id, close: vi.fn() } }));
   const api = {
     id: targetId,
     title: targetId,
     isActive: true,
     isVisible: true,
-    group: { id: 'g1', api: { isMaximized: () => false }, panels },
+    group: { id: 'g1', api: { isMaximized: () => false }, panels, activePanel: panels.find((p) => p.id === activeId) },
     close: panels.find((p) => p.id === targetId)!.api.close,
     setActive: vi.fn(),
     onDidActiveChange: () => ({ dispose: vi.fn() }),
@@ -285,6 +286,45 @@ describe('dock 面板 tab 右键菜单', () => {
     await act(async () => {});
     expect(panels[0]!.api.close).toHaveBeenCalledTimes(1);
     expect(focusAtClose).toBe(tab);
+  });
+
+  // VSCode editorTabsControl onTabContextMenu `onHide: () => this.groupsView.activeGroup.focus()`:右键按下把焦点移到了 tab 上,
+  // 菜单关闭后焦点回组的活动面板内容(此前还原到被右键的 tab,之后键入落在 tab 上)。
+  it('右键非活动 tab 后 Esc → 焦点回本组活动面板(终端走其 focus 句柄),不留在 tab 上', async () => {
+    const focus = vi.fn();
+    registerTerminalPanelHandles('t1', { focus, openSearch: vi.fn(), clear: vi.fn(), scroll: vi.fn(), clipboard: vi.fn(), readText: vi.fn(() => ''), readViewport: vi.fn(() => null) });
+    try {
+      const { tab } = renderDockTab('t2', ['t1', 't2'], 't1');
+      tab.focus();
+      fireEvent.contextMenu(tab);
+      item('Close').focus();
+      fireEvent.keyDown(item('Close'), { key: 'Escape' });
+      await afterMenuClose();
+      expect(focus).toHaveBeenCalledTimes(1);
+    } finally {
+      __resetTerminalPanelHandlesForTest();
+    }
+  });
+
+  // macOS ⌃+单击 tab 不移焦(按下被取消,见 shared-tab):打开前焦点不在 tab 上 → 关闭后回原处,不改去组的活动面板。
+  it('打开菜单时焦点不在 tab 上(macOS ⌃+单击)→ Esc 后焦点回原处', async () => {
+    const focus = vi.fn();
+    registerTerminalPanelHandles('t1', { focus, openSearch: vi.fn(), clear: vi.fn(), scroll: vi.fn(), clipboard: vi.fn(), readText: vi.fn(() => ''), readViewport: vi.fn(() => null) });
+    const outside = document.createElement('input');
+    document.body.appendChild(outside);
+    try {
+      const { tab } = renderDockTab('t2', ['t1', 't2'], 't1');
+      outside.focus();
+      fireEvent.contextMenu(tab);
+      item('Close').focus();
+      fireEvent.keyDown(item('Close'), { key: 'Escape' });
+      await afterMenuClose();
+      expect(focus).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      outside.remove();
+      __resetTerminalPanelHandlesForTest();
+    }
   });
 
   it('单个面板:「关闭其他」「关闭右侧」禁用;Shift+F10 打开菜单', () => {

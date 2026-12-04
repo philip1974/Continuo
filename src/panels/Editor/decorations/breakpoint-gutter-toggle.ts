@@ -9,6 +9,7 @@ import { EditorView, ViewPlugin } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { t } from '@/i18n';
 import { announce } from '@/lib/announce';
+import { isMacRuntime } from '@/lib/path-cross';
 import { isUserBreakpointOf, useDebugStore } from '@/stores/debug.store';
 import { liveEditorViewsOf, useEditorStore } from '@/stores/editor.store';
 import { canSetBreakpointsIn, DEBUG_USER_BREAKPOINTS_MAX } from '../../../../electron/shared/debug-view-channels';
@@ -55,7 +56,8 @@ const toggleOnGutterMouseDown = ViewPlugin.fromClass(
     }
 
     private readonly onMouseDown = (event: MouseEvent): void => {
-      if (event.button !== 0) return;
+      // macOS ⌃+单击 = 右键(弹菜单),不切换(VSCode `rightButton || (isMacintosh && leftButton && ctrlKey)`;同行号栏)
+      if (event.button !== 0 || (isMacRuntime() && event.ctrlKey)) return;
       const target = event.target as Element | null;
       if (typeof target?.closest !== 'function' || target.closest('.cm-breakpoint-gutter') === null) return;
       const view = this.view;

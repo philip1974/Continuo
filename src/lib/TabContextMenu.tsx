@@ -46,6 +46,7 @@ function openFromKeyboard(
 export function TabContextMenu({
   entries,
   keyboardAnchor,
+  focusOnClose,
   children,
 }: {
   /** 打开时调用一次,构建菜单项。 */
@@ -55,6 +56,12 @@ export function TabContextMenu({
    * 如搜索结果树焦点在树容器上(aria-activedescendant)→ 定位到活动行;设置项 → 行上的「更多操作」按钮(VSCode 同)。
    */
   readonly keyboardAnchor?: (target: HTMLElement) => HTMLElement | null;
+  /**
+   * 菜单关闭、焦点已丢失、且打开前焦点在触发区(tab)上时把焦点交给这里(返回是否聚焦成功;失败退回打开前的焦点)。编辑器 / dock tab 传「该组的活动编辑器 /
+   * 面板」:VSCode editorTabsControl onTabContextMenu `onHide: () => this.groupsView.activeGroup.focus()`(右键按下已把焦点移到
+   * tab 上,还原到 tab 则之后键入不进编辑器)。缺省 = 回打开前的焦点(列表行:VSCode 列表菜单关闭后焦点回列表)。
+   */
+  readonly focusOnClose?: () => boolean;
   /** 触发区(单个元素,Radix asChild 合并 contextmenu / keydown 处理)。 */
   readonly children: ReactElement;
 }) {
@@ -63,6 +70,8 @@ export function TabContextMenu({
   const skipFocusRestoreRef = useRef(false);
   const pendingActionRef = useRef<(() => void) | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  // 打开前的焦点就在触发区(右键按下 / Shift+F10 时在 tab 上)→ 关闭时交给 focusOnClose;否则(macOS ⌃+单击不移焦)回原处
+  const prevOnTriggerRef = useRef(false);
   // 外部拖入 / 窗口失焦关闭:只卸载内容(见 menu-surface),Radix 内部 open 留作 true → 触发区 data-state 按本组件的 open
   //(设置项行的「更多操作」按钮靠 group-data-[state=open] 显示)。
   const dismissContextMenu = useDismissContextMenu(useCallback(() => setOpen(false), []));
@@ -94,6 +103,7 @@ export function TabContextMenu({
           // 不用 instanceof HTMLElement:子窗元素属子窗 realm。
           const active = e.currentTarget.ownerDocument.activeElement as HTMLElement | null;
           restoreFocusRef.current = active !== null && typeof active.focus === 'function' ? active : null;
+          prevOnTriggerRef.current = active !== null && e.currentTarget.contains(active);
           setPortalHost(e.currentTarget.ownerDocument.body);
         }}
         onKeyDown={(e) => openFromKeyboard(e, keyboardAnchor)}
@@ -120,7 +130,11 @@ export function TabContextMenu({
               skipFocusRestoreRef.current = false;
               const prev = restoreFocusRef.current;
               restoreFocusRef.current = null;
-              if (!skip && prev?.isConnected && focusWithinOrLost(prev.ownerDocument, null)) prev.focus({ preventScroll: true });
+              const prevOnTrigger = prevOnTriggerRef.current;
+              prevOnTriggerRef.current = false;
+              if (!skip && prev?.isConnected && focusWithinOrLost(prev.ownerDocument, null)) {
+                if (!(prevOnTrigger && focusOnClose?.())) prev.focus({ preventScroll: true });
+              }
               // 选中的项:焦点回到 tab 后(同一任务内的微任务)再执行。
               const pending = pendingActionRef.current;
               if (pending) {
