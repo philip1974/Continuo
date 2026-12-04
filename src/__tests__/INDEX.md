@@ -1098,6 +1098,7 @@
 ## [explorer-batch-transfer(重构:Explorer 批量移动/复制的单一实现)](./explorer-batch-transfer/README.md)
 
 - [`batch-transfer.spec.ts`](./explorer-batch-transfer/batch-transfer.spec.ts)
+- [`copy-unsaved.spec.ts`](./explorer-batch-transfer/copy-unsaved.spec.ts)
 - [`drop-overwrite-confirm.spec.ts`](./explorer-batch-transfer/drop-overwrite-confirm.spec.ts)
 - [`paste-select-open.spec.tsx`](./explorer-batch-transfer/paste-select-open.spec.tsx)
 - [`transfer-progress.spec.tsx`](./explorer-batch-transfer/transfer-progress.spec.tsx)

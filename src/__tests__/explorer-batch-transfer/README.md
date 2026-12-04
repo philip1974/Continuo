@@ -100,6 +100,19 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
     刻意差异:VSCode `explorer.autoReveal` 关闭时只选中不滚动;这里总是滚动入视野(与新建后定位同一机制)。Continuo 没有二进制占位
     编辑器(不是缺陷修复范围),打不成文本时不打开。
 
+### 复制带上未保存修改(`copy-unsaved.spec.ts`、`paste-select-open.spec.tsx`;e2e `tests/e2e/copy-paste-unsaved.spec.ts`)
+
+12a. 第 230 轮:照 VSCode `textFileEditorModelManager.ts` `onWillRunWorkingCopyFileOperation` / `onDidRunWorkingCopyFileOperation`(MOVE 与
+    COPY 同一处理):复制(粘贴 / ⌥ 拖复制,含复制整个文件夹)成功一项时,对源本身及其下每个**有未保存修改**的已开 tab 记下内容快照与编码
+    (`snapshotUnsavedCopies`,按 `rewriteMovedPath` 算出副本路径);整批写完后、粘贴后自动打开 / 拖放复制打开之前,按副本路径读盘(源
+    选定过编码则按它解码,记为选定;源有待写编码则副本同样记下)建立 tab 并把内容换成快照 → 副本 tab 脏、含未保存内容(`restoreUnsavedCopies`)。
+    源 tab 不动(仍脏)。此前复制只 `fs.copy`,副本只有磁盘旧内容(移动早已带走未保存内容,只有复制不一致)。
+    - 建立的 tab 后台加入活动组(`activate: false`,不抢活动 tab / 焦点);单文件粘贴随后的自动打开 / 拖放复制的打开切到这个已有 tab。
+    - 刻意差异:VSCode 复制文件夹时子文件只建后台模型、不打开编辑器;Continuo 没有无编辑器的文本模型,为不丢修改,这些副本以后台 tab
+      出现在活动组(不激活)。副本路径上已有**脏** tab(副本名不重名,只可能是已删除未保存的 tab)→ 保留它、不覆盖;已有干净 tab → 按磁盘重载后换成快照。
+      读不了副本(过大 / 二进制等)→ 跳过,副本保持磁盘内容。
+    - 撤销复制(移到废纸篓)与撤销新建同一流程:副本有未保存修改时先确认(`countUnsavedUnder`)。
+
 ### 替换同名文件夹后的树刷新(`batch-transfer.spec.ts`、`paste-select-open.spec.tsx`;e2e `tests/e2e/explorer-move-conflict.spec.ts`)
 
 13. 替换(规则 1a)后目标目录的列表不变(仍是 `lib`),只刷新目标目录看不出同一路径已换成另一个目录。被替换的目标进了废纸篓

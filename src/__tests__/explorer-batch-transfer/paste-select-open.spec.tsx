@@ -61,6 +61,8 @@ vi.mock('@/lib/co-api', () => ({
         h.folders.delete(p);
         return { ok: true, data: undefined };
       }),
+      // 副本的磁盘内容 = 源的磁盘内容(规则 12a:复制带上未保存修改时按副本路径读盘)
+      readFile: vi.fn(async (p: string) => ({ ok: true, data: `disk:${nameOf(p).replace(' copy', '')}` })),
       deletePermanently: vi.fn(),
       reveal: vi.fn(),
       watchDir: vi.fn(async () => ({ ok: true })),
@@ -96,7 +98,7 @@ vi.mock('@/plugins/editor-encoding/store', async (importOriginal) => ({
 
 import { notify } from '@/notifications/notify';
 import { coApi } from '@/lib/co-api';
-import { useEditorStore } from '../../stores/editor.store';
+import { createTab, useEditorStore } from '../../stores/editor.store';
 import { useExplorerClipboardStore } from '../../panels/Explorer/clipboard-store';
 import { FolderTree } from '../../panels/Explorer/FolderTree';
 
@@ -193,6 +195,49 @@ describe('粘贴文件夹或多项', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(h.openFileByPath).not.toHaveBeenCalled();
     expect(notify.error).not.toHaveBeenCalled();
+  });
+});
+
+// 第 230 轮(规则 12a):复制带上源的未保存修改(VSCode COPY 以源脏模型快照建目标模型),源仍脏
+describe('复制有未保存修改的文件 / 文件夹', () => {
+  beforeEach(() => {
+    useEditorStore.setState({
+      tabs: [],
+      activeTabId: null,
+      groups: [{ id: 'editor', tabIds: [], activeTabId: null }],
+      activeGroupId: 'editor',
+      stickyTabs: new Map(),
+      previewTabs: new Map(),
+    });
+  });
+  const st = () => useEditorStore.getState();
+  const tabOf = (p: string) => st().tabs.find((t) => t.filePath === p);
+
+  it('单个文件 → 打开副本前已建好含未保存内容的脏 tab;源仍脏', async () => {
+    st().openTab(createTab('/work/a.txt', 'disk:a.txt'));
+    st().updateContent('/work/a.txt', 'disk:a.txt // UNSAVED');
+    let atOpen: unknown;
+    h.openFileByPath.mockImplementation(async (p: string) => {
+      atOpen = tabOf(p);
+      return { ok: true };
+    });
+    useExplorerClipboardStore.setState({ kind: 'copy', paths: ['/work/a.txt'] });
+    await pasteOn('/work/b.txt');
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledTimes(1));
+    expect(atOpen).toMatchObject({ content: 'disk:a.txt // UNSAVED', originalContent: 'disk:a.txt', dirty: true });
+    expect(tabOf('/work/a.txt')).toMatchObject({ content: 'disk:a.txt // UNSAVED', dirty: true });
+  });
+
+  it('文件夹 → 其下脏文件的副本以后台脏 tab 建立(不激活),干净的不建', async () => {
+    h.dirs.get('/work/dir')!.push('e.txt');
+    st().openTab(createTab('/work/dir/d.txt', 'disk:d.txt'));
+    st().updateContent('/work/dir/d.txt', 'disk:d.txt // UNSAVED');
+    st().openTab(createTab('/work/dir/e.txt', 'disk:e.txt'));
+    useExplorerClipboardStore.setState({ kind: 'copy', paths: ['/work/dir'] });
+    await pasteOn('/work/b.txt');
+    await waitFor(() => expect(tabOf('/work/dir copy/d.txt')).toMatchObject({ content: 'disk:d.txt // UNSAVED', dirty: true }));
+    expect(tabOf('/work/dir copy/e.txt')).toBeUndefined();
+    expect(st().activeTabId).not.toBe('/work/dir copy/d.txt');
   });
 });
 

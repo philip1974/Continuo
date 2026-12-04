@@ -91,6 +91,7 @@ import {
   type ConfirmOverwrite,
   type OverwriteChoice,
 } from './batch-transfer';
+import { restoreUnsavedCopies, snapshotUnsavedCopies, type UnsavedCopy } from './copy-unsaved';
 
 import { useFsWatcher } from './hooks/useFsWatcher';
 import { useRootPresenceRefresh } from './hooks/useRootPresenceRefresh';
@@ -1007,6 +1008,8 @@ export function FolderTree({ root }: { root: string }) {
       const moved: MovePair[] = [];
       const copied: CreatedEntry[] = [];
       const copiedPairs: MovePair[] = [];
+      // 复制出的文件带上源的未保存修改(VSCode COPY 以源脏模型快照建目标模型;BDD explorer-batch-transfer 规则 12a)
+      const unsavedCopies: UnsavedCopy[] = [];
       // 进度条只算确认(替换同名 / 顶掉未保存编辑器)之后的写盘阶段(VSCode doHandleExplorerDropOnMove 确认后才 applyBulkEdit)。
       let endBusy: (() => void) | undefined;
       const transfer = () => transferEntriesInto(
@@ -1025,6 +1028,7 @@ export function FolderTree({ root }: { root: string }) {
           onCopied: (src, dest) => {
             copied.push({ path: dest, redo: paste ? { type: 'copy', src, paste } : { type: 'copy', src } });
             copiedPairs.push({ from: src, to: dest });
+            unsavedCopies.push(...snapshotUnsavedCopies(useEditorStore.getState().tabs, src, dest));
           },
           root,
           onItemFailed: (src, code, message) => {
@@ -1046,11 +1050,13 @@ export function FolderTree({ root }: { root: string }) {
           },
         },
       ).finally(() => endBusy?.());
-      return runSerialPerKey(transferChains, destDir, transfer).then(() => {
+      return runSerialPerKey(transferChains, destDir, transfer).then(async () => {
         recordFileOp(
           root,
           kind === 'move' ? { kind: 'move', pairs: moved } : { kind: 'create', entries: copied },
         );
+        // 在调用方打开副本(粘贴后自动打开 / 拖放复制)之前建好脏 tab,打开时切到它
+        await restoreUnsavedCopies(unsavedCopies, coApi.fs).catch(notifyThrownError);
         // 实际成功的「源 → 目标」(复制拖放据此打开复制出的文件)
         return kind === 'move' ? moved : copiedPairs;
       });
