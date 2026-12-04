@@ -30,7 +30,9 @@ test('终端右键:「清除」文案;「全选」mac 显示 ⌘A,按 ⌘A 后�
   await expect(menu).toHaveCount(0);
 
   if (!isMac) return;
-  // 菜单关闭后焦点回终端;⌘A 全选 → 再开菜单「复制」可用(提示的键位确实生效)
+  // 菜单关闭后焦点回终端(Radix 在菜单卸载后的 setTimeout 里才还焦点,菜单消失的瞬间焦点仍在 body —— 先等焦点回来,
+  // 否则 ⌘A 可能落在 body 上);⌘A 全选 → 再开菜单「复制」可用(提示的键位确实生效)
+  await expect(host.locator('.xterm-helper-textarea')).toBeFocused();
   await window.keyboard.press('Meta+A');
   await window.keyboard.press('Shift+F10');
   await expect(menu.getByRole('menuitem', { name: COPY })).toBeEnabled();
