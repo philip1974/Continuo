@@ -147,9 +147,10 @@ function fakeDock(components: readonly string[], opts: { welcomeActive?: boolean
   return { api, added };
 }
 
-/** 窗口重新加载:先派发卸载前事件(本窗口当前 dock 记录状态),渲染进程会话(sessionStorage)保留。 */
+/** 窗口重新加载:页面真正卸载(beforeunload 后 pagehide,本窗口当前 dock 记录状态),渲染进程会话(sessionStorage)保留。 */
 function unloadForReload(): void {
   window.dispatchEvent(new Event('beforeunload'));
+  window.dispatchEvent(new Event('pagehide'));
   setDockApi(null);
 }
 
@@ -191,6 +192,24 @@ describe('启动时 runStartupEditor', () => {
     setDockApi(crashedWithEditor.api as never);
     runStartupEditor();
     expect(crashedWithEditor.added).toEqual([]);
+  });
+
+  it('跨文档导航被拦下(beforeunload 已跑、页面没卸载、没有 pagehide)→ 不留「重新加载」记录,之后崩溃「重新打开」仍按新启动判断', () => {
+    const first = fakeDock(['editor']);
+    setDockApi(first.api as never);
+    runStartupEditor();
+    expect(first.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE }]);
+
+    // 关掉欢迎页后,导航被 will-frame-navigate 守卫拦下:只有 beforeunload
+    setDockApi(fakeDock(['editor']).api as never);
+    window.dispatchEvent(new Event('beforeunload'));
+
+    // 崩溃(不经 pagehide)后「重新打开」:没有编辑器 → 打开
+    setDockApi(null);
+    const crashed = fakeDock(['editor']);
+    setDockApi(crashed.api as never);
+    runStartupEditor();
+    expect(crashed.added).toEqual([{ id: WELCOME_PANEL_ID, component: WELCOME_PANEL_TYPE }]);
   });
 
   it('欢迎页开着时重新加载窗口 → 重载后仍在;重载前已关闭 → 不出现;重启(会话清空)照常判断', () => {

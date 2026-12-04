@@ -34,14 +34,16 @@
   空的编辑器组面板与视图类面板 —— 搜索、运行和调试、输出、终端(VSCode 侧栏 / 面板区的视图)—— 不算,恢复出它们照样打开欢迎页。
 - 设置为 `none` → 不打开。
 - 窗口重新加载(⌘R / Ctrl+R)不做启动判断(VSCode `StartupKind.ReloadedWindow`),但**重新加载前开着的欢迎页照样在**(VSCode 重载
-  恢复编辑器,欢迎页也是编辑器):卸载前(`beforeunload`)在本窗口 sessionStorage 记下欢迎页开着与否、是否是所在组的活动 tab;
+  恢复编辑器,欢迎页也是编辑器):页面真正卸载时(`pagehide`)在本窗口 sessionStorage 记下欢迎页开着与否、是否是所在组的活动 tab;
   重载后读到(读后即删)就重新打开它(原先是活动 tab → 激活,焦点空闲时接过焦点;否则加在后台不抢活动 tab),不受
   `workbench.startupEditor` / E2E 跳过影响;重载前已关闭 → 不出现。只恢复存在性与是否活动,不恢复所在组(极简,放进主窗当前组)。
   重启 / 新窗口的 sessionStorage 是空的,照常判断(VSCode 每个窗口各自运行);每个窗口各记各的。
   「是不是重新加载」只看这条卸载前记录(启动时读后即删;重载前已关也记下「已关」):渲染进程崩溃后「重新打开」时 sessionStorage
-  还在,但崩溃不经 `beforeunload`、没有记录 → 按新启动照常判断(没有恢复出编辑器 → 打开欢迎页;有 → 不打开)。VSCode
+  还在,但崩溃不经 `pagehide`、没有记录 → 按新启动照常判断(没有恢复出编辑器 → 打开欢迎页;有 → 不打开)。VSCode
   `lifecycleService.ts` `doResolveStartupKind` 同理:只认关闭时写下的 `RELOAD` 原因,没有原因按 `NewWindow`。此前另用「本窗口已做过
   启动判断」标记判定重载,崩溃后重新打开被当成重新加载,欢迎页不见了(`welcome-page.spec.tsx`,真机 `tests/e2e/welcome-page.spec.ts`)。
+  记录不写在 `beforeunload`:跨文档导航被导航守卫(`will-frame-navigate`)拦下时 `beforeunload` 已跑、页面没卸载,残留记录会让之后的
+  崩溃「重新打开」被当成重新加载(VSCode 也只在 `onBeforeUnload` 未被否决、真正关闭时写关闭原因)。
 - E2E 默认跳过(`CONTINUO_E2E_SKIP_WELCOME=1`,对应 VSCode `--skip-welcome`;e2e 启动助手默认设置,欢迎页专项用例设为 `0`)。
 
 ### 欢迎页内容

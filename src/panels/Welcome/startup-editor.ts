@@ -7,9 +7,9 @@
 //     设置页 / 保存冲突对比 / 欢迎页,及第三方插件面板);搜索、运行和调试、输出、终端是视图(VSCode 侧栏 / 面板区),不算。
 //     同 VSCode `!editorService.activeEditor`。
 //   - 窗口重新加载(⌘R)不做启动判断(VSCode StartupKind.ReloadedWindow),但重载前开着的欢迎页照样恢复(VSCode 重载恢复编辑器):
-//     beforeunload 把欢迎页状态记进本窗口 sessionStorage,重载后读到(读后即删)即是重新加载,欢迎页原先开着就重新打开。
+//     页面真正卸载时(pagehide)把欢迎页状态记进本窗口 sessionStorage,重载后读到(读后即删)即是重新加载,欢迎页原先开着就重新打开。
 //     没有这条记录 —— 新窗口 / 重启(sessionStorage 为空)、渲染进程崩溃后「重新打开」(sessionStorage 还在但崩溃不经
-//     beforeunload)—— 照常判断(VSCode lifecycleService doResolveStartupKind 只认关闭时写下的 RELOAD 原因,没有按 NewWindow)。
+//     pagehide)、被导航守卫拦下的导航(只跑了 beforeunload)—— 照常判断(VSCode lifecycleService doResolveStartupKind 只认关闭时写下的 RELOAD 原因,没有按 NewWindow)。
 //   - E2E 默认跳过(VSCode 冒烟测试的 --skip-welcome / environmentService.skipWelcome),欢迎页专项 e2e 另行打开。
 // 欢迎页不进持久化布局(strip-terminal-layout 的 NON_PERSISTED_PANEL_TYPES):重启后有无欢迎页只由上面的判断决定,
 // 关掉后不会被恢复成空白面板,降级到不认识该面板类型的旧版本(0.2.15)也不会恢复失败。
@@ -34,7 +34,7 @@ export type StartupEditor = 'none' | 'welcomePage';
 const WELCOME_TITLE = 'Welcome';
 const WELCOME_TITLE_KEY = 'panels.welcome.title';
 /**
- * 卸载前(beforeunload)欢迎页状态(本窗口 sessionStorage):'active' = 所在组的活动 tab,'open' = 开着但在后台,'closed' = 已关。
+ * 卸载时(pagehide)欢迎页状态(本窗口 sessionStorage):'active' = 所在组的活动 tab,'open' = 开着但在后台,'closed' = 已关。
  * 启动时有这条记录 = 本次是重新加载(VSCode 关闭时写下的 lastShutdownReason)。
  */
 const WELCOME_AT_UNLOAD_KEY = 'continuo.welcome.atUnload';
@@ -86,12 +86,16 @@ function e2eSkipWelcome(): boolean {
   return (window as { __continuoE2ESkipWelcome?: boolean }).__continuoE2ESkipWelcome === true;
 }
 
-/** 卸载前(含重新加载)记下欢迎页状态;每个渲染进程只挂一次。 */
+/**
+ * 页面真正卸载时(含重新加载)记下欢迎页状态;每个渲染进程只挂一次。用 pagehide 而非 beforeunload:跨文档导航被
+ * will-frame-navigate 守卫拦下时 beforeunload 已跑、页面却没卸载,记录残留会让之后的崩溃「重新打开」被当成重新加载
+ * (VSCode 只在 onBeforeUnload 未被否决、真正关闭时写 lastShutdownReason)。
+ */
 let unloadHooked = false;
 function rememberWelcomeAtUnload(): void {
   if (unloadHooked) return;
   unloadHooked = true;
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('pagehide', () => {
     try {
       const panel = getDockApi()?.getPanel(WELCOME_PANEL_ID);
       const state: WelcomeAtUnload = panel ? (panel.group.activePanel === panel ? 'active' : 'open') : 'closed';
@@ -104,7 +108,7 @@ function rememberWelcomeAtUnload(): void {
 
 /**
  * 读出并删掉卸载前记录:只对紧接着的这次加载有效。null = 不是重新加载(新窗口 / 重启 / 崩溃后重新打开,
- * 崩溃不经 beforeunload)。
+ * 崩溃不经 pagehide)。
  */
 function consumeWelcomeAtUnload(): WelcomeAtUnload | null {
   try {

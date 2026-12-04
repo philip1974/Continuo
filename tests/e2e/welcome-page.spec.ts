@@ -6,6 +6,7 @@
 // 3. 有恢复的编辑器 tab 时不显示;退出时开着的欢迎页不进布局、不被恢复成空白面板
 // 4. 布局只恢复出搜索面板(视图,不是编辑器)时重启仍显示欢迎页
 // 5. 欢迎页开着时重新加载窗口 → 仍在;关掉后重新加载 → 不出现
+// 6. 渲染进程崩溃「重新打开」按新启动判断(含此前有被导航守卫拦下的导航)
 // 「复制 MCP 配置」会写系统剪贴板,这里不点(单测覆盖其接线)。
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -261,17 +262,10 @@ test('欢迎页开着时重新加载窗口仍在;关掉后重新加载不出现'
   await expectNoWelcome(win);
 });
 
-// 崩溃不经 beforeunload,也就没有「重新加载」记录:「重新打开」按新启动判断(VSCode doResolveStartupKind 无关闭原因 → NewWindow)。
+// 崩溃不经 pagehide,也就没有「重新加载」记录:「重新打开」按新启动判断(VSCode doResolveStartupKind 无关闭原因 → NewWindow)。
 // 此前 sessionStorage 里的「已做过启动判断」标记把它当成重新加载,欢迎页不见了。
-test('打开工作区、没有编辑器时渲染进程崩溃 →「重新打开」后欢迎页仍在', async () => {
-  test.setTimeout(90_000);
-  const ud = tempDir('ui887-ud-');
-  const ws = tempDir('ui887-ws-');
-  writeFileSync(path.join(ws, 'README.md'), '# crash\n');
-  seedExplorerJson(ud, { root: ws });
-  const { app, win } = await launch(ud);
-  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
-
+/** 渲染进程崩溃并在原生崩溃框应答「重新打开」,等工作区文件树恢复后断言新 renderer 里有欢迎页。 */
+async function expectWelcomeAfterCrashReopen(app: ElectronApplication): Promise<void> {
   // 原生崩溃框:应答「重新打开」(0)
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox;
@@ -294,4 +288,39 @@ test('打开工作区、没有编辑器时渲染进程崩溃 →「重新打开�
   await expect
     .poll(() => probe(`document.querySelectorAll('[data-welcome-page]').length`), { timeout: 10_000 })
     .toBe(1);
+}
+
+test('打开工作区、没有编辑器时渲染进程崩溃 →「重新打开」后欢迎页仍在', async () => {
+  test.setTimeout(90_000);
+  const ud = tempDir('ui887-ud-');
+  const ws = tempDir('ui887-ws-');
+  writeFileSync(path.join(ws, 'README.md'), '# crash\n');
+  seedExplorerJson(ud, { root: ws });
+  const { app, win } = await launch(ud);
+  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
+  await expectWelcomeAfterCrashReopen(app);
+});
+
+// 被导航守卫(will-frame-navigate)拦下的跨文档导航:beforeunload 已跑、页面没卸载。「重新加载」记录只在真正卸载(pagehide)
+// 时写,此前写在 beforeunload,残留的「已关」记录让之后的崩溃「重新打开」被当成重新加载,欢迎页不出现。
+test('关掉欢迎页后跨文档导航被拦下,再崩溃 →「重新打开」后欢迎页仍按启动判断出现', async () => {
+  test.setTimeout(90_000);
+  const ud = tempDir('ui891-ud-');
+  const ws = tempDir('ui891-ws-');
+  writeFileSync(path.join(ws, 'README.md'), '# crash\n');
+  seedExplorerJson(ud, { root: ws });
+  const { app, win } = await launch(ud);
+  await expect(welcome(win)).toBeVisible({ timeout: 10_000 });
+  await welcomeTab(win).getByRole('button', { name: /^(关闭 |Close |.+ 닫기$)/ }).click();
+  await expect(welcomeTab(win)).toHaveCount(0);
+
+  await win.evaluate(() => {
+    (window as { __ui891Alive?: boolean }).__ui891Alive = true;
+    location.href = location.href.split('?')[0] + '?probe=1';
+  });
+  // 导航被拦下:页面仍是原来那个(标记还在)、地址没变
+  await win.waitForTimeout(1_000);
+  expect(await win.evaluate(() => (window as { __ui891Alive?: boolean }).__ui891Alive === true && !location.search.includes('probe'))).toBe(true);
+
+  await expectWelcomeAfterCrashReopen(app);
 });
