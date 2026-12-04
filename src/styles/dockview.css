@@ -29,10 +29,13 @@
   --dv-paneview-active-outline-color: var(--md-primary);
 
   /* 其余 abyss 字面色:拖拽落点高亮(原写死半透明深灰,light 下残留;HC 另有虚线轮廓,见 high-contrast.css)、图标悬停、
-   * tab 条滚动条、浮动组 */
+   * tab 条滚动条、浮动组。
+   * tab 条滚动条是 dockview 自绘的 .dv-scrollbar(悬停 / 滚动时显示),只认 --dv-scrollbar-background-color(未设时回落白 25%,
+   * 亮色几乎看不见;无悬停 / 拖动变量),滑块色同全局 --md-scrollbar-slider(VSCode 一律 scrollbarSlider.background)。
+   * --dv-tabs-container-scrollbar-color 只给 ::-webkit-scrollbar-thumb 用,全局 scrollbar-color 下整组失效,不设。 */
   --dv-drag-over-background-color: var(--md-drop-background);
   --dv-icon-hover-background-color: var(--md-state-hover);
-  --dv-tabs-container-scrollbar-color: var(--md-outline-variant);
+  --dv-scrollbar-background-color: var(--md-scrollbar-slider);
   --dv-floating-box-shadow: var(--wm-shadow-popover);
   --dv-floating-border: 1px solid var(--md-outline-variant);
 }

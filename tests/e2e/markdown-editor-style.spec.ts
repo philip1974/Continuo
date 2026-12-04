@@ -487,7 +487,20 @@ test('dark:节点选中(分隔线)/ 选中单元格时正文 ::selection 透明;
   await window.keyboard.press('End');
   await window.keyboard.press('Shift+ArrowRight');
   await expect(pm.locator('.selectedCell').first()).toBeVisible();
+  // CellSelection 同样不可见 → hideselection 已让整篇透明
+  await expect(pm).toHaveClass(/\bProseMirror-hideselection\b/);
   expect(await selBg(pm.locator('.selectedCell p').first())).toBe(TRANSPARENT);
+  // 单独证明 .selectedCell 规则:同步去掉根元素的 hideselection 类(读完即放回)后,选中单元格内仍透明
+  expect(
+    await pm.evaluate((root) => {
+      root.classList.remove('ProseMirror-hideselection');
+      try {
+        return getComputedStyle(root.querySelector('.selectedCell p')!, '::selection').backgroundColor;
+      } finally {
+        root.classList.add('ProseMirror-hideselection');
+      }
+    }),
+  ).toBe(TRANSPARENT);
 
   // 回到普通文字选区:hideselection 去掉,段落恢复编辑器选区色
   await para.click();

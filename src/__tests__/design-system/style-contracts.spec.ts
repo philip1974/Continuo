@@ -105,6 +105,15 @@ describe('滚动条', () => {
       /scrollbar-color/,
     );
   });
+
+  // 第 240 轮 A1-1:dock tab 栏的滚动条是 dockview 自绘的 .dv-scrollbar(悬停 / 滚动时显示),颜色取
+  // --dv-scrollbar-background-color,未设时回落 rgba(255,255,255,0.25),亮色白底几乎看不见。--dv-tabs-container-scrollbar-color
+  // 只用于 ::-webkit-scrollbar-thumb,全局 scrollbar-color 下整组失效(见上),是死变量。
+  it('dockview:自绘滚动条滑块 = --md-scrollbar-slider;不设失效的 --dv-tabs-container-scrollbar-color', () => {
+    const body = ruleBody(css('src/styles/dockview.css'), '.dockview-theme-abyss').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(body).toMatch(/--dv-scrollbar-background-color:\s*var\(--md-scrollbar-slider\);/);
+    expect(body).not.toMatch(/--dv-tabs-container-scrollbar-color/);
+  });
 });
 
 describe('SegmentedControl 样式契约', () => {

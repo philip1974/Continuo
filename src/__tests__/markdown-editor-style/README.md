@@ -34,7 +34,8 @@
   不一致)。只改正文选区规则,`--crepe-color-selected` 变量本身不变(块菜单、引用竖条等仍用);强制颜色下浏览器把选区强制为系统
   Highlight,不受影响。节点选中(`.ProseMirror-selectednode`)、拖动块(`data-dragging`)、选中单元格(`.selectedCell`)与
   `ProseMirror-hideselection`(节点 / 单元格选区等不可见选区,由 ProseMirror / Crepe 自己画)时原生选区透明——写在获焦规则之后
-  (同特异性后者胜;第 239 轮 A1-1:获焦规则盖过 Crepe 的透明规则,节点选中 / 选中单元格时多出一层蓝色选区)。
+  (同特异性后者胜;第 239 轮 A1-1:获焦规则盖过 Crepe 的透明规则,节点选中 / 选中单元格时多出一层蓝色选区)。单元格选区本身
+  不可见、必带 hideselection,e2e 另在同步去掉根元素该类后断言 `.selectedCell` 内仍透明,单独钉住 `.selectedCell` 规则(第 240 轮 A1-2)。
 - 公式原文(KaTeX 未加载 / 排队补渲时)与 KaTeX 错误原文用代码字体 `--wm-editor-font-family`(缺省 `--wm-font-mono`),跟随 `editor.fontFamily`。
 - 列表序号 / 圆点 / 勾选框盒高度与行高按段落同一公式(1.5em 行高 + 上下 4px)随字号计算,任意字号下与首行文字对齐(Crepe 固定 32px 只在 16px 时对齐)。
 - 序号放不下 24px 盒宽(`123456.`)时向左伸出,不盖住正文(第 214 轮 B2;同浏览器 `list-style-position: outside` 标记、GitHub /

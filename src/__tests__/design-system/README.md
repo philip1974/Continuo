@@ -57,6 +57,10 @@
   不再写 `::-webkit-scrollbar*`。
   **刻意差异**:保留标准属性(macOS 覆盖式滚动条照常按系统「滚动时显示」淡入淡出,接近 VSCode 自绘滚动条悬停 / 滚动时才显示;
   改用 webkit 伪元素会变成常显的经典滚动条),代价是没有 VSCode `scrollbarSlider.hoverBackground` 的悬停加深。
+- **dock tab 栏自绘滚动条(第 240 轮)**:dockview 的 `.dv-scrollbar`(tab 溢出时悬停 / 滚动显示)只认
+  `--dv-scrollbar-background-color`,未设时回落 `rgba(255,255,255,0.25)`,亮色白底几乎看不见。`dockview.css` 设为
+  `var(--md-scrollbar-slider)`(同全局 / 终端滑块;dockview 无悬停 / 拖动变量,同上无悬停加深);只给 `::-webkit-scrollbar-thumb`
+  用的 `--dv-tabs-container-scrollbar-color` 在全局 `scrollbar-color` 下失效,不设。实际计算值由 e2e `dock-tab-scrollbar-color` 断言。
 - **design CSS 在 Tailwind `components` 层**:`tailwind.css` 以 `@import "../design/index.css" layer(components)` 引入,
   `index.css` 汇总 `src/design/` 全部组件 CSS,组件 `.tsx` 不再各自 `import './X.css'`(否则会打出一份 unlayered 副本)。
   Tailwind v4 层顺序 theme < base < components < utilities,而 unlayered 样式压过任何 layer —— 不在层里时调用方传给
