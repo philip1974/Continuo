@@ -143,6 +143,7 @@ import { useStableCallback } from '@/lib/use-stable-callback';
 import {
   captureForUndo,
   deleteOpFor,
+  hasFileOp,
   recordFileOp,
   redoFileOp,
   undoFileOp,
@@ -1983,8 +1984,17 @@ export function FolderTree({ root }: { root: string }) {
     },
     [root, fileUndoDeps, expandAncestors],
   );
-  const onUndo = useCallback(() => runFileUndo(true), [runFileUndo]);
-  const onRedo = useCallback(() => runFileUndo(false), [runFileUndo]);
+  // 树内 ⌘Z / ⇧⌘Z:没有可撤销 / 重做的文件操作 → 不处理(返回 false),按键交给活动编辑器(VSCode 资源管理器 undo 实现只在 canUndo 时处理)
+  const runFileUndoIfAny = useCallback(
+    (isUndo: boolean): boolean => {
+      if (!hasFileOp(root, isUndo)) return false;
+      runFileUndo(isUndo);
+      return true;
+    },
+    [root, runFileUndo],
+  );
+  const onUndo = useCallback(() => runFileUndoIfAny(true), [runFileUndoIfAny]);
+  const onRedo = useCallback(() => runFileUndoIfAny(false), [runFileUndoIfAny]);
 
   // 新建(VSCode 同款):成功 → 关输入框、展开父目录、新项选中并获得树焦点,文件随即在编辑器打开;
   // 失败(含同名冲突)→ 输入框与已输入的名字保留,下方内联显示本地化原因,可改名重试或 Esc 放弃。

@@ -18,7 +18,7 @@ import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { resolveDisplayHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
 import { isHotkeyShadowed } from '@/plugins/command-palette/useCommandHotkeys';
 import { canonicalHotkey, detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
-import { getPopoutDocuments, runInCommandDocument } from '@/shell/dock/popout-documents';
+import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { useSettingValue } from '@/plugins/settings/values-store';
 import {
   EDITOR_WORD_WRAP,
@@ -28,8 +28,13 @@ import {
   type FilesAutoSaveMode,
 } from '@/plugins/settings/core-setting-specs';
 import { useActivityBarVisible, useStatusBarVisible } from './workbench-layout';
-import { isExplorerTreeFocused } from '@/panels/Explorer/tree-keyboard';
+import { isExplorerTreeFocused, matchTreeKeyCommand } from '@/panels/Explorer/tree-keyboard';
 import { requestExplorer } from '@/panels/Explorer/explorer-requests';
+import { hasFileOp } from '@/panels/Explorer/file-undo';
+import { visibleCommandEditorGroupId } from '@/panels/Editor/editor-groups-actions';
+import { focusEditorNow } from '@/panels/Editor/editor-focus-registry';
+import { markdownFindOf } from '@/panels/Editor/markdown-find-registry';
+import { getEffectiveMode, groupActiveTabIdOf, liveEditorViewOf, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import {
   isEditUndoRedoPayload,
@@ -115,10 +120,112 @@ function runFocusedEditorSelectAll(doc: Document): boolean {
   return true;
 }
 
+type UndoRedoOp = 'undo' | 'redo';
+
+/** 焦点在编辑器正文里(ProseMirror,含其代码块;CodeMirror 的 contentDOM)。输入框 / 文本域不算(编辑器内的查找框是原生输入框)。 */
+function isEditorTextElement(el: Element | null): boolean {
+  if (!el || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return false;
+  if (el.closest('.ProseMirror')) return true;
+  const root = el.closest('.cm-editor');
+  const view = root ? EditorView.findFromDOM(root as HTMLElement) : null;
+  return view !== null && view.contentDOM.contains(el);
+}
+
 /**
- * 应用菜单「编辑 → 撤销 / 重做」被点(VSCode UndoCommand / RedoCommand 多实现,资源管理器实现优先):获焦窗口(popout 子窗获焦 →
- * 该子窗)的文件树聚焦(且没有 Modal)→ 撤销 / 重做文件操作(同树内 ⌘Z);编辑器正文聚焦 → 编辑器自己的撤销栈(同 ⌘Z / ⇧⌘Z,见
- * runFocusedEditorUndoRedo);否则请 main 对该窗口做原生撤销 / 重做(输入框 / 终端 / Modal 里照旧)。
+ * 撤销 / 重做的去向。Ported from VSCode `EditorOrNativeTextInputCommand`(microsoft/vscode
+ * `src/vs/editor/browser/coreCommands.ts`,MIT)+ 资源管理器实现(`files.contribution.ts` 的 `UndoCommand.addImplementation(110,
+ * 'explorer')`):
+ * - native:焦点在原生 input / textarea(含编辑器内查找框、文件树改名框、终端)→ 原生撤销(VSCode runDOMCommand)
+ * - none:有 Modal / 焦点在菜单里 → 不动(不能越过对话框改编辑器,也不能原生撤销别处的输入)
+ * - explorer:文件树聚焦且有可撤销 / 重做的文件操作 → 文件操作(否则交给下一个实现)
+ * - editor:编辑器正文有焦点 → 编辑器自己的撤销栈(栈空即无操作)
+ * - active-editor:其它(搜索结果树、编辑器 tab、文件树无文件操作…)→ 聚焦活动编辑器后在它上面撤销;没有活动文本编辑器 → 无操作。
+ *   不做原生撤销:Chromium 原生撤销栈整页共用,会撤掉没有焦点的输入框里的文字并把焦点拽过去
+ */
+function undoRedoRoute(doc: Document, op: UndoRedoOp): 'native' | 'none' | 'explorer' | 'editor' | 'active-editor' {
+  const active = doc.activeElement;
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return 'native';
+  if (hasOpenModalIn(doc) || isInsideMenu(active)) return 'none';
+  const root = useWorkspaceStore.getState().root;
+  if (root && isExplorerTreeFocused(doc) && hasFileOp(root, op === 'undo')) return 'explorer';
+  if (isEditorTextElement(active)) return 'editor';
+  return 'active-editor';
+}
+
+/**
+ * 活动编辑器(触发窗口可见的编辑器组的活动 tab:代码编辑器,或 Markdown 编辑模式)先获焦再撤销 / 重做(VSCode generic-dom 实现:
+ * `getActiveCodeEditor()` → `focus()` → 在编辑器上执行)。图片 / Markdown 预览等不是文本编辑器 → 无操作,焦点不动。
+ */
+function runActiveEditorUndoRedo(doc: Document, op: UndoRedoOp): void {
+  runInCommandDocument(doc, () => {
+    const groupId = visibleCommandEditorGroupId();
+    const s = useEditorStore.getState();
+    const tabId = groupId === undefined ? null : groupActiveTabIdOf(s, groupId);
+    if (groupId === undefined || tabId === null) return;
+    const tab = s.tabs.find((t) => t.id === tabId) ?? null;
+    const isText = liveEditorViewOf(tabId, groupId) !== undefined || (markdownFindOf(tabId, groupId) !== undefined && getEffectiveMode(tab) === 'edit');
+    if (isText && focusEditorNow(tabId, groupId)) runFocusedEditorUndoRedo(doc, op);
+  });
+}
+
+/** 按 undoRedoRoute 执行;去向是原生撤销 → 不执行,返回 false(调用方放行 / 请 main 原生撤销)。 */
+function routeUndoRedo(doc: Document, op: UndoRedoOp): boolean {
+  const route = undoRedoRoute(doc, op);
+  if (route === 'explorer') requestExplorer({ kind: op });
+  else if (route === 'editor') runFocusedEditorUndoRedo(doc, op);
+  else if (route === 'active-editor') runActiveEditorUndoRedo(doc, op);
+  return route !== 'native';
+}
+
+/**
+ * 撤销 / 重做键(⌘Z / ⇧⌘Z;Windows / Linux Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z,同树内键位)在冒泡到文档时还没人处理 → 按 undoRedoRoute 分派:
+ * 输入框 / 文本域 → 放行(原生撤销:macOS 经应用菜单 accelerator,其它平台 Chromium 自己处理,同原行为;终端同);其余一律
+ * preventDefault —— 编辑器正文(键表没处理,如只读的 CodeMirror)→ 交给编辑器自己的撤销栈(栈空即无操作,不落到原生);
+ * 文件树无文件操作(树内处理器不认领)/ 搜索结果树 / 编辑器 tab / 编辑器面板根(点编辑区空白处)等 → 活动编辑器撤销;Modal / 菜单 → 无操作。不 preventDefault 时 macOS 原生菜单的
+ * accelerator(main 直接原生撤销)与其它平台 Chromium 的默认撤销都作用于整页共用的原生撤销栈,会改掉没有焦点的输入框并把焦点拽过去。
+ */
+function undoRedoKeyHandler(doc: Document, platform: Platform): (e: KeyboardEvent) => void {
+  return (e) => {
+    if (e.defaultPrevented || e.isComposing) return;
+    const command = matchTreeKeyCommand(e, platform);
+    if (command !== 'undo' && command !== 'redo') return;
+    if (routeUndoRedo(doc, command)) e.preventDefault();
+  };
+}
+
+/** 在主窗与当前 popout 子窗文档上(冒泡阶段)接撤销 / 重做键(子窗随开随关对账,见 undoRedoKeyHandler)。 */
+export function trackUndoRedoKey(platform = detectPlatform()): { dispose: () => void } {
+  const attached = new Map<Document, (e: KeyboardEvent) => void>();
+  const attach = (doc: Document): void => {
+    const handler = undoRedoKeyHandler(doc, platform);
+    doc.addEventListener('keydown', handler);
+    attached.set(doc, handler);
+  };
+  const detach = (doc: Document): void => {
+    const handler = attached.get(doc);
+    if (handler) doc.removeEventListener('keydown', handler);
+    attached.delete(doc);
+  };
+  attach(document);
+  const sync = (): void => {
+    const docs = getPopoutDocuments();
+    for (const doc of [...attached.keys()]) if (doc !== document && !docs.includes(doc)) detach(doc);
+    for (const doc of docs) if (!attached.has(doc)) attach(doc);
+  };
+  const unsubscribe = subscribePopoutDocuments(sync);
+  sync();
+  return {
+    dispose: () => {
+      unsubscribe();
+      for (const doc of [...attached.keys()]) detach(doc);
+    },
+  };
+}
+
+/**
+ * 应用菜单「编辑 → 撤销 / 重做」被点(VSCode UndoCommand / RedoCommand 多实现):在获焦窗口(popout 子窗获焦 → 该子窗)按
+ * undoRedoRoute 分派 —— 文件树有文件操作 → 撤销 / 重做文件操作(同树内 ⌘Z);编辑器正文 → 编辑器自己的撤销栈(runFocusedEditorUndoRedo);
+ * 输入框 / 文本域(含终端)→ 请 main 对该窗口原生撤销;其它 → 活动编辑器;Modal 打开 → 不动。
  * 「全选」(op selectAll,VSCode editor.action.selectAll):代码编辑器正文聚焦 → 编辑器全选整篇,否则原生全选(见 runFocusedEditorSelectAll)。
  * BDD: src/__tests__/app-menu-bar/
  */
@@ -129,11 +236,7 @@ export function runEditUndoRedo(payload: unknown): void {
   if (op === 'selectAll') {
     if (!hasOpenModalIn(doc) && runFocusedEditorSelectAll(doc)) return;
   } else {
-    if (!hasOpenModalIn(doc) && isExplorerTreeFocused(doc) && useWorkspaceStore.getState().root) {
-      requestExplorer({ kind: op });
-      return;
-    }
-    if (!hasOpenModalIn(doc) && runFocusedEditorUndoRedo(doc, op)) return;
+    if (routeUndoRedo(doc, op)) return;
   }
   const popout = doc === document ? null : doc.defaultView;
   // 原生撤销失败(窗口已关等)无可提示的内容
@@ -219,6 +322,8 @@ export async function runPendingMenuCommand(commands: CommandRegistry): Promise<
 export function useMenuCommands(commands: CommandRegistry): void {
   useEffect(() => coApi.window.onMenuCommand((payload) => runMenuCommand(commands, payload)), [commands]);
   useEffect(() => coApi.window.onEditUndoRedo(runEditUndoRedo), []);
+  // ⌘Z / ⇧⌘Z 没被焦点处处理时按焦点分派(主窗与 popout 子窗;见 undoRedoKeyHandler)
+  useEffect(() => trackUndoRedoKey().dispose, []);
 
   // 命令注册 / 注销、改键 / 解绑后重算;内容不变不重复推送。
   const all = useRegistry(commands);

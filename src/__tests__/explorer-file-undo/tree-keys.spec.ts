@@ -65,6 +65,16 @@ describe('键位', () => {
     expect(c.onRedo).toHaveBeenCalledTimes(1);
   });
 
+  it('没有可撤销 / 重做的文件操作(onUndo / onRedo 返回 false)→ 不消费按键,交给活动编辑器', () => {
+    const c = ctx({ onUndo: vi.fn(() => false), onRedo: vi.fn(() => false) });
+    const e = keyEvent({ key: 'z', metaKey: true, cancelable: true });
+    expect(handleTreeKeyDown(e, c)).toBe(false);
+    expect(e.defaultPrevented).toBe(false);
+    expect(handleTreeKeyDown(keyEvent({ key: 'z', metaKey: true, shiftKey: true, cancelable: true }), c)).toBe(false);
+    expect(c.onUndo).toHaveBeenCalledTimes(1);
+    expect(c.onRedo).toHaveBeenCalledTimes(1);
+  });
+
   it('输入框(改名 / 新建)里的 ⌘Z 不处理,留给原生撤销', () => {
     const c = ctx();
     const input = document.createElement('input');

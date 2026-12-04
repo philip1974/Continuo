@@ -208,6 +208,17 @@ export function requestEditorFocus(tabId: string, groupId: string = useEditorSto
 }
 
 /**
+ * 当场(同步)聚焦该 tab 在组 groupId 里已挂载的编辑器视图;没有已挂载视图 → false。撤销 / 重做转给活动编辑器时用(VSCode
+ * EditorOrNativeTextInputCommand 的 generic-dom 实现:`activeEditor.focus()` 后在编辑器上执行)。
+ */
+export function focusEditorNow(tabId: string, groupId: string): boolean {
+  const focus = focusers.get(keyOf(tabId, groupId));
+  if (focus === undefined) return false;
+  focus();
+  return true;
+}
+
+/**
  * 确认框关闭后把焦点交还给该 tab 的编辑器(下一帧,同 requestEditorFocus 的 shouldRestoreFocus 判断)。只在此刻该 tab 已有挂载的
  * 视图时请求:请求跟着 tab 走,视图换一个(同一提交里仍然切换到编辑模式,旧 CodeEditor 随后注销、Milkdown 异步登记)仍由新视图
  * 兑现;tab 随确认被关掉 → 作废(视图注销时),之后以预览打开同一文件不被抢焦点(第 132 轮)。此刻没有已挂载的视图(确认后活动

@@ -105,20 +105,33 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
 
 - 菜单项 id `undo` / `redo`,不是 role;键位同 Electron role 默认(撤销 CmdOrCtrl+Z;重做 Windows Control+Y,其它
   Shift+CmdOrCtrl+Z)
-- 按键触发(`triggeredByAccelerator`:按键已先经 renderer 而未被处理,文件树 / CodeMirror / Milkdown 自己处理 ⌘Z)→ main 直接对获焦的
-  webContents 原生撤销 / 重做(同原 role 项;输入框 / 终端照旧)
+- 按键触发(`triggeredByAccelerator`:按键已先经 renderer 而未被处理)→ main 直接对获焦的 webContents 原生撤销 / 重做(同原 role 项)。
+  renderer 只放行焦点在原生输入框 / 文本域(含终端)的 ⌘Z / ⇧⌘Z,其余都在 renderer 处理并 preventDefault(见下「按键」),所以到这里的
+  只有输入框 / 终端
 - 鼠标点击 → 发 `window:edit-undo-redo { op, fromPopout }` 给目标主窗(popout 子窗获焦 → 打开它的主窗);DevTools 获焦 / 无可用主窗 →
   直接原生
 - macOS:没有获焦窗口,或焦点不在页面(原生保存 / 打开对话框的文本框等;DevTools 获焦除外)→ 按键与点击都
   `Menu.sendActionToFirstResponder('undo:' / 'redo:')` 交给 Cocoa 响应链(VSCode `menubar.ts` `makeContextAwareClickHandler` 的
   `inNoWindow`;`webContents.undo()` 够不到原生面板)。全选同理(`selectAll:`)。其它平台没有该分支
-- renderer:获焦窗口的文档焦点在资源管理器文件树的行 / 树容器上(改名 / 新建输入框不算,同树内 ⌘Z 的条件)、没有 Modal、有工作区 →
-  撤销 / 重做文件操作(同 `explorer.undo` / `explorer.redo`,见 `explorer-file-undo`);焦点在编辑器正文 → 用编辑器自己的撤销栈
-  (VSCode `CoreEditingCommands.Undo` / `Redo` 的 `runEditorCommand`:`editor.getModel().undo()`):代码编辑器 / Markdown 源码等
-  CodeMirror → `@codemirror/commands` 的 `undo` / `redo`;Markdown 编辑(ProseMirror,含其代码块)→ 在 ProseMirror 根上派发
-  `beforeinput` `historyUndo` / `historyRedo`(prosemirror-history 处理)。命令产生的修改(切换注释 / 缩进 / 替换 / 还原)与重做都能
-  由菜单撤销 / 重做(Chromium 原生撤销栈没有这些,栈空时不派发)。其它(输入框 / 编辑器内查找框 / 终端 / Modal)经
-  `window:view-action` 的 `undo` / `redo` 请 main 对该窗口(popout → 该子窗)做 `webContents.undo()` / `redo()`(VSCode `runDOMCommand`)
+- renderer 按焦点分派(`undoRedoRoute`,移植 VSCode `EditorOrNativeTextInputCommand`(`coreCommands.ts`)+ 资源管理器实现
+  (`files.contribution.ts`),按顺序):
+  1. 焦点在原生 input / textarea(含编辑器内查找框、文件树改名框、终端)→ 经 `window:view-action` 的 `undo` / `redo` 请 main 对该窗口
+     (popout → 该子窗)做 `webContents.undo()` / `redo()`(VSCode `runDOMCommand`)
+  2. 有 Modal / 焦点在菜单里 → 无操作
+  3. 焦点在资源管理器文件树的行 / 树容器上(改名 / 新建输入框不算)、有工作区、**且有可撤销 / 重做的文件操作**(`hasFileOp`)→
+     撤销 / 重做文件操作(同 `explorer.undo` / `explorer.redo`,见 `explorer-file-undo`);没有 → 继续往下(第 5 步:活动编辑器)
+  4. 焦点在编辑器正文 → 用编辑器自己的撤销栈(VSCode `CoreEditingCommands.Undo` / `Redo` 的 `runEditorCommand`:`editor.getModel().undo()`;
+     栈空即无操作):代码编辑器 / Markdown 源码等 CodeMirror → `@codemirror/commands` 的 `undo` / `redo`;Markdown 编辑(ProseMirror,
+     含其代码块)→ 在 ProseMirror 根上派发 `beforeinput` `historyUndo` / `historyRedo`(prosemirror-history 处理)。命令产生的修改
+     (切换注释 / 缩进 / 替换 / 还原)与重做都能由菜单撤销 / 重做(Chromium 原生撤销栈没有这些)
+  5. 其它(搜索结果树、编辑器 tab、文件树无文件操作…)→ 触发窗口可见编辑器组的活动 tab 若是文本编辑器(代码编辑器 / Markdown 编辑模式)
+     → 先聚焦它再按第 4 步撤销 / 重做(VSCode generic-dom 实现:`activeEditor.focus()` 后执行);没有(无 tab / 图片 / Markdown 预览)→
+     无操作,焦点不动。**不做原生撤销**:Chromium 原生撤销栈整页共用,会撤掉没有焦点的输入框(如侧栏搜索框)里的文字并把焦点拽过去
+- 按键(`trackUndoRedoKey`,主窗与 popout 子窗文档的冒泡阶段):⌘Z / ⇧⌘Z(Windows / Linux Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z)冒泡到文档时
+  还没人处理(CodeMirror / ProseMirror 键表、树内有文件操作时都已 preventDefault)→ 按上面同一分派;第 1 步放行(不 preventDefault,
+  原生撤销照旧:macOS 经菜单 accelerator,其它平台 Chromium 默认处理),其余 preventDefault。焦点在 ProseMirror 正文里时 ProseMirror
+  自己总会截住 Mod-z / Mod-y(`captureKeyDown`,栈空也 preventDefault),不经这里;Markdown 编辑模式里点编辑区空白处后焦点在编辑器面板根上,
+  此前 ⌘Z 落到原生撤销、清空侧栏搜索框 —— 现在走第 5 步(聚焦正文,栈空即无操作)。终端获焦时保持原行为(xterm 的 textarea)
 
 ## 与 VSCode 的差异
 
@@ -136,11 +149,15 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
 `tests/e2e/app-menu-bar.spec.ts`:E2E 模式下应用菜单为 null,经 main 的 e2e 钩子(仅 `CONTINUO_E2E=1`)读取同一模板、按菜单
 路径调用菜单项的 click(与真实点击同一路径),验证 accelerator 跟随改键、主窗 / popout 子窗里执行正确;编辑 → 撤销 / 重做在代码编辑器里
 撤销输入后可重做、打开文件后只做命令修改(切换行注释)也能撤销、popout 子窗的代码编辑器里同样生效、Markdown 编辑里撤销后可重做,
-文件树聚焦时撤销 / 重做改名;3000 行文件先选中 3–4 行再点「选择 → 全选」、输入 Z、保存后文件只剩 Z;Markdown 预览聚焦时「选择 → 全选」只选中预览内容;「关闭窗口」默认显示 ⇧⌘W,改键后跟随。
+文件树聚焦时撤销 / 重做改名,焦点在编辑器 tab / 无文件操作的文件树时撤销 / 重做活动编辑器、侧栏搜索框不变;3000 行文件先选中 3–4 行再点「选择 → 全选」、输入 Z、保存后文件只剩 Z;Markdown 预览聚焦时「选择 → 全选」只选中预览内容;「关闭窗口」默认显示 ⇧⌘W,改键后跟随。
 macOS 上撤销 / 重做 / 全选按系统焦点分派(无获焦窗口 → 原生响应链):这几条用例开头(在页面里设焦点之前)先让主窗拿到系统焦点(应用被隐藏
 则先 `app.show()`;窗口第一次成为 key window 时 Chromium 会把焦点放到页面第一个可聚焦元素,点菜单前才获焦会丢掉编辑器焦点),点这些菜单项前
 再确认目标窗口获焦;拿不到系统焦点(别的应用在前台)→ 记 focus annotation 并跳过,给出明确原因而非无关的断言失败(第 189 轮;
 `app.hide()` 后启动的用例照常通过)。
+
+`tests/e2e/undo-focus-routing.spec.ts`(第 6 条「按键」):Markdown 编辑模式无可撤销内容、点回编辑区空白处后 ⌘Z / ⇧⌘Z 不清空侧栏搜索框、焦点交给正文
+(E2E 无应用菜单:按键未被 preventDefault 时用例补上菜单 accelerator 的 `webContents.undo()`,即真实应用里的兜底);搜索结果树 / 编辑器 tab
+获焦时 ⌘Z 撤销活动编辑器、搜索框不变;搜索框里 ⌘Z 仍撤销搜索框;文件树无文件操作 → 活动编辑器,改名后 → 撤销改名。
 
 ## 模块
 
@@ -150,5 +167,5 @@ macOS 上撤销 / 重做 / 全选按系统焦点分派(无获焦窗口 → 原�
 | `electron/main/menu-keybindings.ts` | 推送键位的存储、hotkey → accelerator |
 | `electron/main/lib/menu-command.ts` | 菜单命令发往哪个窗口、payload;撤销 / 重做的分派(`runEditUndoRedo`) |
 | `electron/shared/window-channels.ts` | `MENU_COMMAND_IDS`、`SET_MENU_KEYBINDINGS`、payload 校验 |
-| `src/shell/menu-commands.ts` | renderer 执行菜单命令、推送生效键位、撤销 / 重做按焦点分派 |
+| `src/shell/menu-commands.ts` | renderer 执行菜单命令、推送生效键位、撤销 / 重做按焦点分派(菜单点击与未处理的按键 `trackUndoRedoKey`) |
 | `src/core-plugins/KeybindingsTabPlugin.ts` | 打开键盘快捷方式命令 |

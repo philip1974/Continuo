@@ -6,6 +6,7 @@ import {
   __resetFileUndoForTest,
   captureForUndo,
   deleteOpFor,
+  hasFileOp,
   recordFileOp,
   redoFileOp,
   undoFileOp,
@@ -477,6 +478,18 @@ describe('一次输入嵌套路径的新建(a/b/c.ts)', () => {
 });
 
 describe('栈', () => {
+  it('hasFileOp:有可撤销 / 重做的操作(VSCode canUndo / canRedo);没有时 ⌘Z 交给活动编辑器', async () => {
+    const w = makeWorld({ '/ws/b': 'file' });
+    expect(hasFileOp(ROOT, true)).toBe(false);
+    expect(hasFileOp(ROOT, false)).toBe(false);
+    recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a', to: '/ws/b' }] });
+    expect(hasFileOp(ROOT, true)).toBe(true);
+    expect(hasFileOp(ROOT, false)).toBe(false);
+    await undoFileOp(ROOT, w.deps);
+    expect(hasFileOp(ROOT, true)).toBe(false);
+    expect(hasFileOp(ROOT, false)).toBe(true);
+  });
+
   it('新操作入栈清空重做栈', async () => {
     const w = makeWorld({ '/ws/b': 'file' });
     recordFileOp(ROOT, { kind: 'move', pairs: [{ from: '/ws/a', to: '/ws/b' }] });

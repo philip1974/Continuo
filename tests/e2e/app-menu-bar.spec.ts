@@ -4,13 +4,13 @@
 // 2. 帮助 → 键盘快捷方式参考:打开设置的快捷键页,焦点在该页搜索框
 // 3. 编辑 → 切换行注释:焦点不在编辑器也作用于活动文本编辑器(同命令面板);popout 子窗获焦 → 作用于子窗的编辑器,主窗不动
 // 4. 编辑 → 撤销 / 重做:文件树聚焦 → 撤销 / 重做文件操作;代码编辑器 / Markdown 编辑聚焦 → 编辑器自己的撤销栈(命令产生的修改、
-//    重做都生效;popout 子窗同样)
+//    重做都生效;popout 子窗同样);焦点在编辑器 tab / 无文件操作的文件树 → 活动编辑器(侧栏搜索框不被原生撤销)
 // 5. 选择 → 全选:代码编辑器里选中整篇(长文件、原选区非空也一样);Markdown 预览只选预览内容;关闭窗口键位来自键位表
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type ElectronApplication, type Page } from '@playwright/test';
-import { DOCK_POPOUT, EDITOR_MODE_PREVIEW, editorModeButton } from './helpers/editor';
+import { DOCK_POPOUT, EDITOR_MODE_PREVIEW, editorModeButton, editorTab } from './helpers/editor';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -278,6 +278,40 @@ test('编辑 → 撤销 / 重做:Markdown 编辑模式里撤销输入后可重�
   await expect(para).toHaveText('para one', { timeout: 5_000 });
   await clickMenu(app, EDIT, 'redo');
   await expect(para).toHaveText('para one abc', { timeout: 5_000 });
+});
+
+// VSCode EditorOrNativeTextInputCommand:焦点不在编辑器也不在输入框 → 转给活动编辑器;不对没有焦点的输入框做原生撤销
+test('编辑 → 撤销 / 重做:焦点在编辑器 tab / 无文件操作的文件树 → 撤销活动编辑器,侧栏搜索框不变', async () => {
+  test.setTimeout(90_000);
+  const { app, win } = await launch();
+  const cdp = await win.context().newCDPSession(win);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await focusMainWindowForMenu(app, win);
+  await openTreeItem(win, /^main-file\.ts$/);
+  const cm = win.locator('[data-editor-panel-root] .cm-content').first();
+  await expect(cm).toContainText('let main = 1;', { timeout: 10_000 });
+  await cm.click();
+  await win.keyboard.press('ControlOrMeta+End');
+  await win.keyboard.type('zzz');
+  await expect(cm).toContainText('zzz');
+  await win.keyboard.press('ControlOrMeta+Shift+KeyF');
+  const search = win.getByRole('textbox', { name: /^(搜索|Search|검색)$/ });
+  await expect(search).toBeFocused({ timeout: 10_000 });
+  await win.keyboard.type('needle');
+  await expect(search).toHaveValue('needle');
+
+  await editorTab(win, 'main-file.ts').focus();
+  await clickMenu(app, EDIT, 'undo');
+  await expect(cm).not.toContainText('zzz', { timeout: 5_000 });
+  await expect(search).toHaveValue('needle');
+  await expect(cm).toBeActiveElement();
+
+  await win.keyboard.press('ControlOrMeta+Shift+KeyE');
+  const row = win.getByRole('treeitem', { name: /^child-file\.ts$/ });
+  await row.focus();
+  await clickMenu(app, EDIT, 'redo');
+  await expect(cm).toContainText('zzz', { timeout: 5_000 });
+  await expect(search).toHaveValue('needle');
 });
 
 test('编辑 → 撤销 / 重做:文件树聚焦时撤销 / 重做文件操作;代码编辑器里照旧撤销输入', async () => {

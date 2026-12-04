@@ -371,6 +371,15 @@ async function step(root: string, deps: FileUndoDeps, isUndo: boolean): Promise<
   }
 }
 
+/**
+ * 本工作区有没有可撤销(isUndo)/ 可重做的文件操作(执行中算有:同一栈上再触发由 step 忽略)。VSCode 资源管理器的 undo / redo 实现
+ * 只在 `undoRedoService.canUndo / canRedo(UNDO_REDO_SOURCE)` 时处理,否则交给下一个实现(活动编辑器撤销,files.contribution.ts)。
+ */
+export function hasFileOp(root: string, isUndo: boolean): boolean {
+  const s = stacksByRoot.get(root);
+  return s !== undefined && (s.busy || (isUndo ? s.undo : s.redo).length > 0);
+}
+
 export function undoFileOp(root: string, deps: FileUndoDeps): Promise<FileUndoOutcome> {
   return step(root, deps, true);
 }

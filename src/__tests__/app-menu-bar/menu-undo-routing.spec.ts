@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // BDD: app-menu-bar 第 6 条 —— 应用菜单「编辑 → 撤销 / 重做」按焦点分派(VSCode UndoCommand / RedoCommand 多实现,资源管理器
-// 实现优先):鼠标点击 → 发给目标主窗;renderer 里文件树聚焦 → 撤销 / 重做文件操作,编辑器正文聚焦 → 编辑器自己的撤销栈,否则请 main
-// 做原生撤销(作用于获焦窗口,popout 子窗获焦 → 该子窗);按键触发 / 无可用主窗 / DevTools 获焦 → 直接原生;macOS 上无获焦窗口 /
-// 焦点在原生面板(保存 / 打开对话框)→ Menu.sendActionToFirstResponder。见同目录 README。
+// 实现优先,其余按 EditorOrNativeTextInputCommand):鼠标点击 → 发给目标主窗;renderer 里文件树聚焦且有文件操作 → 撤销 / 重做文件操作,
+// 编辑器正文聚焦 → 编辑器自己的撤销栈,输入框 / 文本域 → 请 main 做原生撤销(作用于获焦窗口,popout 子窗获焦 → 该子窗),其它 → 活动
+// 编辑器;renderer 未处理的 ⌘Z / ⇧⌘Z 同样分派(trackUndoRedoKey);按键触发菜单(输入框里)/ 无可用主窗 / DevTools 获焦 → 直接原生;
+// macOS 上无获焦窗口 / 焦点在原生面板(保存 / 打开对话框)→ Menu.sendActionToFirstResponder。见同目录 README。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const electronMock = vi.hoisted(() => {
@@ -54,9 +55,12 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { WINDOW_CHANNELS } from '../../../electron/shared/window-channels';
 import { runEditUndoRedo as mainRunEditUndoRedo } from '../../../electron/main/lib/menu-command';
-import { runEditUndoRedo } from '@/shell/menu-commands';
+import { runEditUndoRedo, trackUndoRedoKey } from '@/shell/menu-commands';
 import { EXPLORER_FILE_TREE_ATTR } from '@/panels/Explorer/tree-keyboard';
 import { onExplorerRequest, __resetExplorerRequestsForTest, type ExplorerRequest } from '@/panels/Explorer/explorer-requests';
+import { __resetFileUndoForTest, recordFileOp } from '@/panels/Explorer/file-undo';
+import { registerEditorFocus } from '@/panels/Editor/editor-focus-registry';
+import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 
 describe('main:点击 / 按键', () => {
@@ -165,25 +169,171 @@ describe('renderer:按焦点分派', () => {
       return true;
     });
     coApiMock.viewAction.mockClear();
+    __resetFileUndoForTest();
     useWorkspaceStore.setState({ root: '/ws' });
+    useEditorStore.setState({
+      tabs: [],
+      activeTabId: null,
+      groups: [{ id: 'editor', tabIds: [], activeTabId: null }],
+      activeGroupId: 'editor',
+      viewRefs: new Map(),
+    });
     document.body.innerHTML = `
       <div ${EXPLORER_FILE_TREE_ATTR} role="tree" tabindex="0">
         <div role="treeitem" tabindex="0" id="row">a.ts</div>
         <div role="treeitem"><input id="rename" /></div>
       </div>
+      <div role="tab" tabindex="0" id="tab">a.ts</div>
       <input id="other" />`;
   });
   afterEach(() => {
     off();
+    for (const dispose of cleanups.splice(0)) dispose();
     document.body.innerHTML = '';
   });
 
-  it('文件树的行聚焦 → 撤销 / 重做文件操作,不做原生撤销', () => {
+  const cleanups: (() => void)[] = [];
+  /** 活动编辑器:编辑器组的活动 tab 是挂载着的代码编辑器(已输入 typed,焦点不在它里面)。 */
+  function mountActiveEditor(typed = 'let a = 1;'): EditorView {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const view = new EditorView({ state: EditorState.create({ doc: '', extensions: [history()] }), parent });
+    view.dispatch({ changes: { from: 0, insert: typed }, userEvent: 'input.type' });
+    useEditorStore.getState().openTab(createTab('/ws/a.ts', ''), { groupId: 'editor' });
+    const tabId = useEditorStore.getState().activeTabId!;
+    useEditorStore.getState().registerView(tabId, view, 'editor');
+    const offFocus = registerEditorFocus(tabId, () => view.focus(), 'editor');
+    cleanups.push(() => {
+      offFocus();
+      useEditorStore.getState().unregisterView(tabId, view);
+      view.destroy();
+    });
+    return view;
+  }
+  const flush = async (): Promise<void> => {
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  it('文件树的行聚焦且有可撤销的文件操作 → 撤销文件操作,不做原生撤销', () => {
+    recordFileOp('/ws', { kind: 'move', pairs: [{ from: '/ws/a.ts', to: '/ws/b.ts' }] });
     (document.getElementById('row') as HTMLElement).focus();
     runEditUndoRedo({ op: 'undo', fromPopout: false });
-    runEditUndoRedo({ op: 'redo', fromPopout: false });
-    expect(requests).toEqual([{ kind: 'undo' }, { kind: 'redo' }]);
+    expect(requests).toEqual([{ kind: 'undo' }]);
     expect(coApiMock.viewAction).not.toHaveBeenCalled();
+  });
+
+  // VSCode files.contribution.ts:资源管理器实现只在 canUndo / canRedo 时处理,否则交给下一个实现(活动编辑器)
+  it('文件树聚焦但没有可撤销 / 重做的文件操作 → 撤销 / 重做活动编辑器(先聚焦它),不碰文件操作、不做原生撤销', async () => {
+    const view = mountActiveEditor();
+    (document.getElementById('row') as HTMLElement).focus();
+    runEditUndoRedo({ op: 'undo', fromPopout: false });
+    expect(view.state.doc.toString()).toBe('');
+    expect(document.activeElement).toBe(view.contentDOM);
+    (document.getElementById('row') as HTMLElement).focus();
+    runEditUndoRedo({ op: 'redo', fromPopout: false });
+    expect(view.state.doc.toString()).toBe('let a = 1;');
+    await flush();
+    expect(requests).toEqual([]);
+    expect(coApiMock.viewAction).not.toHaveBeenCalled();
+  });
+
+  // VSCode EditorOrNativeTextInputCommand 的 generic-dom 实现:焦点不在编辑器、也不在输入框 → 转给活动编辑器
+  it('焦点在不可编辑的界面(编辑器 tab、搜索结果树…)→ 撤销活动编辑器,不做原生撤销(不改没有焦点的输入框)', async () => {
+    const view = mountActiveEditor();
+    (document.getElementById('tab') as HTMLElement).focus();
+    runEditUndoRedo({ op: 'undo', fromPopout: false });
+    expect(view.state.doc.toString()).toBe('');
+    expect(document.activeElement).toBe(view.contentDOM);
+    await flush();
+    expect(coApiMock.viewAction).not.toHaveBeenCalled();
+  });
+
+  it('焦点在不可编辑的界面、没有活动文本编辑器 → 无操作(不做原生撤销,焦点不动)', async () => {
+    const tab = document.getElementById('tab') as HTMLElement;
+    tab.focus();
+    runEditUndoRedo({ op: 'undo', fromPopout: false });
+    (document.getElementById('row') as HTMLElement).focus();
+    runEditUndoRedo({ op: 'redo', fromPopout: false });
+    await flush();
+    expect(coApiMock.viewAction).not.toHaveBeenCalled();
+    expect(requests).toEqual([]);
+  });
+
+  describe('按键(冒泡到文档仍没人处理的 ⌘Z / ⇧⌘Z)', () => {
+    let tracker: { dispose: () => void } = { dispose: () => undefined };
+    beforeEach(() => {
+      tracker = trackUndoRedoKey('mac');
+    });
+    afterEach(() => tracker.dispose());
+    const press = (target: Element, init: KeyboardEventInit = {}): KeyboardEvent => {
+      const e = new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(e);
+      return e;
+    };
+
+    it('输入框 / 文本域(含终端)里 → 放行给原生撤销(不 preventDefault)', () => {
+      const input = document.getElementById('other') as HTMLElement;
+      input.focus();
+      expect(press(input).defaultPrevented).toBe(false);
+      const ta = document.createElement('textarea');
+      document.body.append(ta);
+      ta.focus();
+      expect(press(ta, { shiftKey: true }).defaultPrevented).toBe(false);
+    });
+
+    it('编辑器 tab 等不可编辑处 → preventDefault 并撤销 / 重做活动编辑器', () => {
+      const view = mountActiveEditor();
+      const tab = document.getElementById('tab') as HTMLElement;
+      tab.focus();
+      expect(press(tab).defaultPrevented).toBe(true);
+      expect(view.state.doc.toString()).toBe('');
+      tab.focus();
+      expect(press(tab, { shiftKey: true }).defaultPrevented).toBe(true);
+      expect(view.state.doc.toString()).toBe('let a = 1;');
+    });
+
+    it('没有活动文本编辑器 → 仍 preventDefault(不落到原生撤销),无操作', () => {
+      const tab = document.getElementById('tab') as HTMLElement;
+      tab.focus();
+      expect(press(tab).defaultPrevented).toBe(true);
+    });
+
+    it('编辑器正文(ProseMirror)键表没处理的撤销键 → preventDefault,交给 ProseMirror 自己的撤销(不落到原生撤销)', () => {
+      const pm = document.createElement('div');
+      pm.className = 'ProseMirror';
+      pm.contentEditable = 'true';
+      pm.innerHTML = '<p tabindex="0" id="para">x</p>';
+      document.body.append(pm);
+      const seen: string[] = [];
+      pm.addEventListener('beforeinput', (e) => seen.push((e as InputEvent).inputType));
+      const para = document.getElementById('para') as HTMLElement;
+      para.focus();
+      expect(press(para).defaultPrevented).toBe(true);
+      expect(seen).toEqual(['historyUndo']);
+    });
+
+    it('焦点处已处理(preventDefault,如树内有文件操作 / CodeMirror 键表)→ 不再分派', () => {
+      const view = mountActiveEditor();
+      const tab = document.getElementById('tab') as HTMLElement;
+      tab.addEventListener('keydown', (e) => e.preventDefault());
+      tab.focus();
+      press(tab);
+      expect(view.state.doc.toString()).toBe('let a = 1;');
+    });
+
+    it('文件树聚焦:有文件操作 → 撤销文件操作;没有 → 活动编辑器', () => {
+      const view = mountActiveEditor();
+      const row = document.getElementById('row') as HTMLElement;
+      row.focus();
+      expect(press(row).defaultPrevented).toBe(true);
+      expect(view.state.doc.toString()).toBe('');
+      expect(requests).toEqual([]);
+      recordFileOp('/ws', { kind: 'move', pairs: [{ from: '/ws/a.ts', to: '/ws/b.ts' }] });
+      row.focus();
+      expect(press(row).defaultPrevented).toBe(true);
+      expect(requests).toEqual([{ kind: 'undo' }]);
+    });
   });
 
   it('焦点在别处(输入框 / 树里的改名输入框)→ 请 main 原生撤销,不碰文件操作', async () => {
@@ -305,7 +455,8 @@ describe('renderer:按焦点分派', () => {
     expect(coApiMock.viewAction).toHaveBeenCalledWith('selectAll');
   });
 
-  it('没有工作区 / 畸形 payload → 不撤销文件操作', async () => {
+  it('没有工作区 / 畸形 payload → 不撤销文件操作(也不做原生撤销)', async () => {
+    recordFileOp('/ws', { kind: 'move', pairs: [{ from: '/ws/a.ts', to: '/ws/b.ts' }] });
     useWorkspaceStore.setState({ root: null });
     (document.getElementById('row') as HTMLElement).focus();
     runEditUndoRedo({ op: 'undo', fromPopout: false });
@@ -313,6 +464,6 @@ describe('renderer:按焦点分派', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(requests).toEqual([]);
-    expect(coApiMock.viewAction).toHaveBeenCalledTimes(1);
+    expect(coApiMock.viewAction).not.toHaveBeenCalled();
   });
 });

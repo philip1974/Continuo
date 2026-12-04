@@ -122,9 +122,12 @@ export interface TreeKeyContext {
   readonly openFiles?: (paths: readonly string[]) => void;
   readonly rootPath: string;
   readonly platform: Platform;
-  /** 撤销 / 重做文件操作(见 file-undo.ts);未提供则不处理这两个键。 */
-  readonly onUndo?: () => void;
-  readonly onRedo?: () => void;
+  /**
+   * 撤销 / 重做文件操作(见 file-undo.ts);未提供则不处理这两个键。返回 false = 没有可撤销 / 重做的文件操作:不处理该键,交给活动编辑器
+   *(VSCode 资源管理器的 undo 实现只在 canUndo 时处理,见 menu-commands trackUndoRedoKey)。
+   */
+  readonly onUndo?: () => boolean | void;
+  readonly onRedo?: () => boolean | void;
   /** 键入跳转缓冲(调用方持有的可变对象)。 */
   readonly typeAhead: TypeAheadState;
   readonly now?: () => number;
@@ -619,8 +622,7 @@ export function handleTreeKeyDown(e: KeyboardEvent, ctx: TreeKeyContext): boolea
     // 撤销 / 重做不依赖焦点项(作用于本工作区的文件操作栈)
     if (command === 'undo' || command === 'redo') {
       const run = command === 'undo' ? ctx.onUndo : ctx.onRedo;
-      if (!run) return false;
-      run();
+      if (!run || run() === false) return false;
       return consume();
     }
     if (command === 'find') {
