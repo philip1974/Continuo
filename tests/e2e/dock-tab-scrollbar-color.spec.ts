@@ -19,12 +19,19 @@ test('连开 10 个终端:悬停溢出的 dock tab 栏,自绘滚动条滑块色 
     const [, h] = w.getSize();
     w.setSize(800, h!);
   });
-  // 溢出的 tab 栏:dockview 只在 scrollWidth > clientWidth 时给滑块设宽度
+  // 溢出的 tab 栏:dockview 每次计算都写滑块宽度——溢出时为滑块像素宽,不溢出时为 `width: 0px`(未计算过则无 width)
   const overflowing = window.locator('.dv-dockview .dv-tabs-and-actions-container .dv-scrollable', {
-    has: window.locator('.dv-scrollbar[style*="width"]'),
+    has: window.locator('.dv-scrollbar[style*="width"]:not([style*="width: 0px"])'),
   });
   await expect(overflowing.first()).toBeVisible({ timeout: 10_000 });
   const scrollable = overflowing.first();
+  // 前提:其 tab 容器确实溢出
+  expect(
+    await scrollable.evaluate((el) => {
+      const tabs = el.firstElementChild!;
+      return tabs.scrollWidth > tabs.clientWidth;
+    }),
+  ).toBe(true);
 
   for (const theme of ['dark', 'light', 'hcLight'] as const) {
     await window.evaluate((v) => globalThis.__continuoTest!.setSettingValue('general.theme', v), theme);
