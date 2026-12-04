@@ -37,11 +37,14 @@
   ⌥(macOS)/ ⌃(Windows / Linux)滚轮与捏合(Chromium 以 ctrlKey wheel 上报)连续缩放,⌘ 滚轮与不带修饰键的滚轮照常滚动;
   带缩放修饰键的纯横向滚动(`deltaY` 为 0)只拦默认动作、不缩放(同 VSCode);视图与右下角信息不可选中(`select-none`,
   ⌘A / 双击不选中文字);缩放以指针(键盘为视图中心)下的
-  图片点为中心;焦点在视图上时 `+` / `=` 放大、`-` 缩小、`0` 或 ⌘0(Ctrl+0)回适应。比例超过 100% `image-rendering: pixelated`;
+  图片点为中心;焦点在视图上时 `+` / `=` 放大、`-` 缩小、`0` 回适应(均不带修饰键;⌘0 / Ctrl+0 不处理、不拦默认动作,照常走全局
+  「聚焦侧栏」—— VSCode 图片预览不绑 ⌘0,第 232 轮前 ⌘0 会同时回适应并跳到资源管理器)。比例超过 100% `image-rendering: pixelated`;
   放大后图片按 `宽 × 比例` 排版,容器滚动(居中用 `margin:auto`,左 / 上侧也能滚到)。光标 zoom-in,按住缩小修饰键(macOS ⌥、其它 ⌃)时 zoom-out。
   修饰键的按下 / 松开 / 窗口失焦跟**视图所在的窗口**(VSCode 监听 webview 自己的 window):编辑器组移到 popout 子窗后
   子窗里按住缩小修饰键同样换缩小镜、主窗按键不影响;弹出 / 收回只移 DOM 不重挂,随编辑器 root 重绑(`rebindEditorRoots`,
-  见 `editor-popout-root/`)换到新窗口,换窗口时复位为 zoom-in。
+  见 `editor-popout-root/`)换到新窗口,换窗口时复位为 zoom-in。指针在视图上移动时也按该事件的修饰键更新光标
+  (VSCode `updateZoomOutCursor` 挂 mousemove)。
+  加载中 / 出错 / 图片过大等提示在视图中居中(同 `EditorEngineErrorBoundary`)。
   右下角追加当前比例:「…· 150%」,适应时为「整个图像」(en `Whole Image`,ko `전체 이미지`)。
 - 不可编辑、不变脏、不参与自动保存;⌘S 对图片 tab 是 no-op(不写盘、不报错)。
 - 外部修改:外部同步对图片 tab 只做 `stat`,指纹变化 → reloadEpoch 递增 → 视图**原地**重新读图(第 165 轮,此前按 key 重挂:

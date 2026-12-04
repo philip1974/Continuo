@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import type { ElectronApplication, Page } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, editorModeButton, editorTab, openWorkspaceFile } from './helpers/editor';
 import { EXPLORER_RENAME } from './helpers/explorer';
@@ -262,6 +262,81 @@ test('图片预览缩放:单击放大(像素化)/ ⌥单击缩小 / ⌘滚轮 / 
   await window.screenshot({ path: test.info().outputPath('img-zoom.png') });
   await viewer.press('0');
   await expect(info).toContainText(/整个图像|Whole Image|전체 이미지/);
+});
+
+// 第 232 轮:⌘0 在图片视图里回适应(还 preventDefault),全局 ⌘0「聚焦侧栏」照常 → 缩放变了、焦点又跳到资源管理器。
+// VSCode 图片预览不绑 ⌘0:只移焦点,比例不变。
+test('图片视图按 ⌘0 只把焦点移到资源管理器,比例不变;无修饰 0 回适应', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'z.png'), makePng(64, 48));
+  await openWorkspaceFile(window, ['z.png']);
+  const viewer = window.locator('[data-image-viewer]');
+  const img = viewer.locator('img');
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 }).toBe(64);
+  const info = window.getByText(/64x48 · /);
+  await viewer.focus();
+  await viewer.press('+');
+  await expect(info).toContainText('150%');
+  await window.keyboard.press('ControlOrMeta+0');
+  await expect(viewer).not.toBeFocused();
+  await expect(window.getByRole('treeitem', { name: /z\.png/ })).toBeFocused();
+  await expect(info).toContainText('150%');
+  await viewer.focus();
+  await viewer.press('0');
+  await expect(info).toContainText(/整个图像|Whole Image|전체 이미지/);
+});
+
+// 第 232 轮:拆分 / 移到别的组后缩放与滚动丢失(只转交 CodeMirror 状态)。VSCode 拆分 / 移动带视图状态。
+test.describe('图片拆分 / 移到下一组:目标组保持比例与滚动', () => {
+  const groups = (window: Page) => window.locator('[data-editor-panel-root]');
+
+  /** 组里已打开的 400x300 big.png 放到 300% 并滚到 (100, 80)。 */
+  async function zoomAndScroll(group: Locator): Promise<void> {
+    const viewer = group.locator('[data-image-viewer]');
+    await expect.poll(() => viewer.locator('img').evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 }).toBe(400);
+    await viewer.focus();
+    const info = group.getByText(/400x300 · /);
+    for (let i = 0; i < 20 && !/ 300%/.test((await info.textContent()) ?? ''); i++) await viewer.press('+');
+    await expect(info).toContainText(' 300%');
+    await viewer.evaluate((el) => {
+      el.scrollLeft = 100;
+      el.scrollTop = 80;
+      // scroll 事件随下一帧派发;测试窗口被遮挡时可能迟迟不出帧(实测约半数整文件运行在移动前仍未派发,存下的是放大时的居中位置),
+      // 这里同步补发一次,让视图立即记下滚动位置(用户滚动时早已出帧)
+      el.dispatchEvent(new Event('scroll'));
+    });
+    await expect.poll(() => viewer.evaluate((el) => [el.scrollLeft, el.scrollTop])).toEqual([100, 80]);
+  }
+
+  async function expectKept(group: Locator): Promise<void> {
+    const viewer = group.locator('[data-image-viewer]');
+    await expect(group.getByText(/400x300 · /)).toContainText(' 300%', { timeout: 10_000 });
+    await expect.poll(() => viewer.evaluate((el) => [el.scrollLeft, el.scrollTop])).toEqual([100, 80]);
+  }
+
+  test('⌘\\ 拆分:新组从源组的比例与滚动起步', async ({ window, workspaceRoot }) => {
+    writeFileSync(path.join(workspaceRoot, 'big.png'), makePng(400, 300));
+    await openWorkspaceFile(window, ['big.png']);
+    await zoomAndScroll(groups(window).nth(0));
+    await window.keyboard.press('ControlOrMeta+Backslash');
+    await expect(groups(window)).toHaveCount(2, { timeout: 10_000 });
+    await expectKept(groups(window).nth(1));
+  });
+
+  test('移到下一组:目标组接过比例与滚动', async ({ window, workspaceRoot }) => {
+    writeFileSync(path.join(workspaceRoot, 'big.png'), makePng(400, 300));
+    writeFileSync(path.join(workspaceRoot, 't.txt'), 'text\n');
+    await openWorkspaceFile(window, ['t.txt']);
+    await window.locator('.cm-content').click();
+    await window.keyboard.press('ControlOrMeta+Backslash');
+    await expect(groups(window)).toHaveCount(2, { timeout: 10_000 });
+    await window.keyboard.press('ControlOrMeta+1');
+    await openWorkspaceFile(window, ['big.png']);
+    await expect(groups(window).nth(0).locator('[data-image-viewer]')).toBeVisible({ timeout: 10_000 });
+    await zoomAndScroll(groups(window).nth(0));
+    await window.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.moveEditorToNextGroup'));
+    await expect(groups(window).nth(1).locator('[data-image-viewer]')).toBeVisible({ timeout: 10_000 });
+    await expectKept(groups(window).nth(1));
+  });
 });
 
 test('焦点不在图片视图时,第一下点击只激活(聚焦)不缩放,再点才放大(VSCode imagePreview)', async ({ window, workspaceRoot }) => {

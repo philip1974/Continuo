@@ -293,13 +293,21 @@ export function takeCodeEditorViewState(tabId: string, groupId = PRIMARY_EDITOR_
 /**
  * tab 从组 fromGroupId 移到组 toGroupId(移动编辑器 / 合并组 / 关组时移过去;目标组原先没有它):源组的视图状态 —— 挂着的视图的当前
  * 状态(live)或缓存着的 —— 连同撤销历史整体转到目标组名下(VSCode moveEditor 带视图状态,撤销栈属于 model 不受影响),Markdown 滚动
- * 位置一并转过去。源组随之不再有该文件(视图卸载时不再存回),同一步不会留在两个组的栈里。BDD: src/__tests__/editor-groups/
+ * 位置与图片缩放 / 滚动一并转过去。源组随之不再有该文件(视图卸载时不再存回),同一步不会留在两个组的栈里。
+ * BDD: src/__tests__/editor-groups/、src/__tests__/editor-view-state-groups/
  */
 export function handOverEditorViewState(tabId: string, fromGroupId: string, toGroupId: string, live: EditorView | undefined): void {
   const entry = live ? snapshotCodeEditorView(live) : takeCodeEditorViewState(tabId, fromGroupId);
   if (entry) saveCodeEditorViewState(tabId, entry, toGroupId);
   const scrollTop = markdownScrollTopOf(tabId, fromGroupId);
   if (scrollTop !== undefined) saveMarkdownScrollTop(tabId, scrollTop, toGroupId);
+  // 图片视图的状态随缩放 / 滚动即时写入,缓存即当前状态
+  const imageKey = keyOf(fromGroupId, tabId);
+  const image = imageStates.get(imageKey);
+  if (image !== undefined) {
+    imageStates.delete(imageKey);
+    saveImageViewState(tabId, image, toGroupId);
+  }
 }
 
 /** 别的组里该 tab 最近的会话内状态(该文件新挂进本组、本组没有任何状态时的回退;不取出)。 */
@@ -419,8 +427,20 @@ export function saveImageViewState(tabId: string, entry: ImageViewState, groupId
   touch(imageStates, keyOf(groupId, tabId), entry);
 }
 
-export function imageViewStateOf(tabId: string, groupId = PRIMARY_EDITOR_GROUP_ID): ImageViewState | undefined {
+/** 本组的(含上次会话留给本组的),其次不分组的回退值(会话快照按组写,不取别的组的)。 */
+function ownImageViewStateOf(tabId: string, groupId: string): ImageViewState | undefined {
   return imageStates.get(keyOf(groupId, tabId)) ?? imageStates.get(keyOf(ANY_GROUP, tabId));
+}
+
+/**
+ * 图片视图挂载时取用:本组的 → 别的组最近的(拆分 / 新挂进本组,同 otherGroupCodeEditorViewState 的回退)→ 不分组的回退值。
+ */
+export function imageViewStateOf(tabId: string, groupId = PRIMARY_EDITOR_GROUP_ID): ImageViewState | undefined {
+  return (
+    imageStates.get(keyOf(groupId, tabId)) ??
+    latestInOtherGroup(imageStates, tabId, groupId) ??
+    imageStates.get(keyOf(ANY_GROUP, tabId))
+  );
 }
 
 /** 取出并移除上次会话留给本组的 CodeMirror 摘要(只在该组该 tab 首次挂载、本会话无状态时调用)。 */
@@ -475,7 +495,7 @@ export function persistedEditorViewStateOf(
     };
   }
   const scrollTop = markdownScrollTopOf(tabId, groupId);
-  const image = imageViewStateOf(tabId, groupId);
+  const image = ownImageViewStateOf(tabId, groupId);
   if (code === undefined && scrollTop === undefined && image === undefined) return undefined;
   return {
     ...(code

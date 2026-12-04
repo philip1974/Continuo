@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 图片预览缩放(对齐 VSCode media-preview imagePreview):初始「适应」;单击放大、⌥(macOS)/ ⌃(其它)单击缩小(按档位);⌥(macOS)/ ⌃ 滚轮与
-// 触控板捏合(ctrlKey wheel)连续缩放、横向滚动不缩放;视图不可选中文字;0 / ⌘0 回适应,+ / - 按档位;放大超过 100% 像素化;比例 10%–2000%;
+// 触控板捏合(ctrlKey wheel)连续缩放、横向滚动不缩放;视图不可选中文字;0 回适应(⌘0 不处理),+ / - 按档位;放大超过 100% 像素化;比例 10%–2000%;
 // 右下角显示当前比例(适应时为本地化的「整个图像」)。行为见同目录 README。
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -186,6 +186,11 @@ describe('图片预览缩放', () => {
       expect(viewer.style.cursor).toBe('zoom-out');
       fireEvent.keyUp(window, { key: 'Control' });
       expect(viewer.style.cursor).toBe('zoom-in');
+      // mousemove 同样按平台:Ctrl 换缩小镜,Alt 不变
+      fireEvent.mouseMove(viewer, { altKey: true });
+      expect(viewer.style.cursor).toBe('zoom-in');
+      fireEvent.mouseMove(viewer, { ctrlKey: true });
+      expect(viewer.style.cursor).toBe('zoom-out');
     });
   });
 
@@ -195,7 +200,7 @@ describe('图片预览缩放', () => {
     expect(label.closest('.select-none')).not.toBeNull();
   });
 
-  it('键盘:+ / = 放大、- 缩小、0 与 ⌘0 回适应', async () => {
+  it('键盘:+ / = 放大、- 缩小、0 回适应', async () => {
     const { viewer } = await loaded();
     fireEvent.keyDown(viewer, { key: '+' });
     expect(zoomLabel()).toContain('60%');
@@ -205,9 +210,35 @@ describe('图片预览缩放', () => {
     expect(zoomLabel()).toContain('60%');
     fireEvent.keyDown(viewer, { key: '0' });
     expect(zoomLabel()).toContain(t('editor.image.zoom_fit'));
+  });
+
+  // 第 232 轮:⌘0 在视图里回适应且 preventDefault,同时全局 ⌘0(聚焦侧栏)照常 → 缩放变了、焦点又跳走。VSCode 图片预览不绑 ⌘0。
+  it('⌘0 / Ctrl+0 不处理(交给全局「聚焦侧栏」):比例不变,不拦默认动作', async () => {
+    const { viewer } = await loaded();
     fireEvent.keyDown(viewer, { key: '+' });
-    fireEvent.keyDown(viewer, { key: '0', metaKey: true, ctrlKey: true });
-    expect(zoomLabel()).toContain(t('editor.image.zoom_fit'));
+    for (const mod of [{ metaKey: true }, { ctrlKey: true }]) {
+      const notCanceled = fireEvent.keyDown(viewer, { key: '0', ...mod });
+      expect(notCanceled).toBe(true);
+      expect(zoomLabel()).toContain('60%');
+    }
+  });
+
+  // 第 232 轮:VSCode updateZoomOutCursor 也挂在 mousemove 上 —— 在别处按下修饰键后移进视图(keydown 未送达,如窗口外按下)光标也跟上。
+  it('mousemove 按事件的修饰键更新缩小镜光标', async () => {
+    const { viewer } = await loaded();
+    fireEvent.mouseMove(viewer, { altKey: true });
+    expect(viewer.style.cursor).toBe('zoom-out');
+    fireEvent.mouseMove(viewer, { altKey: false });
+    expect(viewer.style.cursor).toBe('zoom-in');
+  });
+
+  // 第 232 轮:加载中 / 出错 / 过大提示贴在左上角;与 EditorEngineErrorBoundary 一样居中。
+  it('加载中 / 出错提示在视图中居中', async () => {
+    mocks.readImage.mockReturnValue(new Promise(() => {}));
+    render(<ImageViewer tabId="/w/a.png" filePath="/w/a.png" />);
+    const msg = screen.getByText(t('common.loading'));
+    expect(msg.className).toContain('m-auto');
+    expect(msg.className).toContain('text-center');
   });
 
   it('超过 100% 像素化显示;比例封顶 2000%、下限 10%', async () => {

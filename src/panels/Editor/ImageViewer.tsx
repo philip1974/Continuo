@@ -3,7 +3,7 @@
 // 右下角显示「宽x高 · 大小 · 比例」(VSCode 在状态栏)。数据经主进程 fs:read-image 读为 data URL(不放开 file:)。
 // 缩放(同 VSCode imagePreview):单击放大 / 带缩小修饰键(macOS ⌥、其它 ⌃)单击缩小一档(ZOOM_LEVELS),⌥(macOS)/ ⌃(其它)滚轮
 // 与触控板捏合连续缩放(以指针为中心),
-// 键盘 + / - 按档、0 / ⌘0 回适应;放大超过 100% 像素化显示,容器滚动。
+// 键盘 + / - 按档、0 回适应(⌘0 不处理,留给全局「聚焦侧栏」);放大超过 100% 像素化显示,容器滚动。
 // 外部修改 / svg 保存:EditorPanel 换 reloadKey,视图原地重新读图(不重挂,同 VSCode imagePreviewEditor._reloadImage):
 // 新图先解码再替换(不闪「加载中」),比例 / 滚动 / 焦点保留;读取失败保留旧图(文件可能正写到一半),解码失败显示错误。
 // 比例与滚动位置按 tab 存进 editor-view-state-cache(VSCode webview state 保存 scale 与偏移):切 tab 重挂后恢复,
@@ -285,15 +285,13 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
     zoomTo(zoomOutModifier(e) ? zoomOutFrom : zoomInFrom, e);
   };
 
-  // 键盘(焦点在视图上):+ / = 放大、- 缩小(按档),0 / ⌘0(Ctrl+0)回适应。带其它修饰键的组合交给全局快捷键。
+  // 键盘(焦点在视图上,不带修饰键):+ / = 放大、- 缩小(按档),0 回适应。带修饰键的组合交给全局快捷键(⌘0 = 聚焦侧栏,
+  // VSCode 图片预览不绑 ⌘0)。
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!loaded || e.altKey) return;
-    const mod = e.metaKey || e.ctrlKey;
+    if (!loaded || e.altKey || e.metaKey || e.ctrlKey) return;
     if (e.key === '0') {
       e.preventDefault();
       zoomTo(() => 'fit');
-    } else if (mod) {
-      return;
     } else if (e.key === '+' || e.key === '=') {
       e.preventDefault();
       zoomTo(zoomInFrom);
@@ -346,6 +344,8 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
         style={loaded ? { cursor: zoomOutHeld ? 'zoom-out' : 'zoom-in' } : undefined}
         onKeyDown={onKeyDown}
         onMouseDown={onMouseDown}
+        // 指针移动也按事件的修饰键更新(VSCode updateZoomOutCursor 挂 mousemove:别处按下修饰键后移进来光标也跟上)
+        onMouseMove={(e) => setZoomOutHeld(zoomOutModifier(e))}
         onClick={onClick}
         onScroll={saveView}
       >
@@ -361,7 +361,8 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
             onError={() => setState({ kind: 'decode-error' })}
           />
         ) : (
-          <p className="text-sm text-fg-muted">{message}</p>
+          // 提示居中(同 EditorEngineErrorBoundary;m-auto 在 flex 容器里两向居中)
+          <p className="m-auto text-center text-sm text-fg-muted">{message}</p>
         )}
       </div>
       {state.kind === 'ok' && (

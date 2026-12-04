@@ -16,7 +16,15 @@ import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { EditorGroupIdContext } from '../../panels/Editor/editor-group-context';
 import { createTab, liveEditorViewOf, useEditorStore } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
-import { clearEditorViewStates, hasCodeEditorViewState } from '../../panels/Editor/editor-view-state-cache';
+import {
+  clearEditorViewStates,
+  handOverEditorViewState,
+  hasCodeEditorViewState,
+  imageViewStateOf,
+  persistedEditorViewStateOf,
+  saveImageViewState,
+  seedPersistedEditorViewState,
+} from '../../panels/Editor/editor-view-state-cache';
 import {
   hydrateEditorTabs,
   snapshotFromStores,
@@ -201,6 +209,37 @@ describe('同一文件在两个编辑器组:视图状态按组分别保存', () 
     useEditorStore.getState().removeGroup(G2, 'dirty');
     expect(useEditorStore.getState().groups.map((g) => g.id)).toEqual([G1]);
     expect(hasCodeEditorViewState(A, G2)).toBe(false);
+  });
+});
+
+// 第 232 轮:图片 tab 拆分 / 移到别的组后缩放与滚动丢失(只有 CodeMirror 状态转交 / 回退)。VSCode 拆分 / 移动带视图状态
+//(fillActiveEditorViewState → ImagePreviewEditor 按 options.viewState 恢复)。
+describe('图片预览的缩放与滚动:与代码编辑器同口径转交 / 回退', () => {
+  const P = '/w/pic.png';
+  const zoomed = { scale: 3, scrollLeft: 100, scrollTop: 80 } as const;
+
+  it('移到别的组(handOverEditorViewState):目标组接过源组的状态,源组不再留', () => {
+    saveImageViewState(P, zoomed, G1);
+    handOverEditorViewState(P, G1, G2, undefined);
+    expect(imageViewStateOf(P, G2)).toEqual(zoomed);
+    // 源组自己的条目已移走(会话快照按组只写本组的)
+    expect(persistedEditorViewStateOf(P, undefined, G1)).toBeUndefined();
+    expect(persistedEditorViewStateOf(P, undefined, G2)).toEqual({ image: zoomed });
+  });
+
+  it('拆分(新组本会话无状态):回退到别的组最近的状态;本组有自己的状态时用本组的', () => {
+    saveImageViewState(P, zoomed, G1);
+    expect(imageViewStateOf(P, G2)).toEqual(zoomed);
+    const own = { scale: 0.5, scrollLeft: 0, scrollTop: 0 } as const;
+    saveImageViewState(P, own, G2);
+    expect(imageViewStateOf(P, G2)).toEqual(own);
+    expect(imageViewStateOf(P, G1)).toEqual(zoomed);
+  });
+
+  it('别的组本会话的状态优先于上次会话不分组的回退值', () => {
+    seedPersistedEditorViewState(P, { image: { scale: 2, scrollLeft: 1, scrollTop: 1 } });
+    saveImageViewState(P, zoomed, G1);
+    expect(imageViewStateOf(P, G2)).toEqual(zoomed);
   });
 });
 

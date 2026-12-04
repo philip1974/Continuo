@@ -15,7 +15,8 @@
 - 会话内缓存 `src/panels/Editor/editor-view-state-cache.ts`:键 = 组 id + tab id(CodeMirror 状态、Markdown 滚动 / 切模式锚点、
   图片缩放)。取用顺序:本组本会话 → 上次会话留给本组的摘要 → 别的组本会话最近的状态 → 上次会话不分组的摘要。
   拆分 / 取用别的组的状态时不带撤销历史(各组撤销栈独立,见 `editor-groups`「共享文档方案」);tab **移到**别的组(源组不再有它)时源组的
-  状态连同撤销历史交给目标组(`handOverEditorViewState`)。
+  状态连同撤销历史交给目标组(`handOverEditorViewState`)。图片预览的缩放与滚动同口径:移动时随之转交,拆分 / 新挂进本组时
+  回退到别的组最近的状态(`imageViewStateOf`;会话快照按组只写本组的)。
 - 视图登记 `editor.store` 的 `registerView(tabId, view, groupId)`;`liveEditorViewOf(tabId, groupId)` 按组取视图。
 - 磁盘契约 `editor.viewStates[]`(`electron/shared/explorer-persistence-schema.ts`):
   - `group?`:多于一个组时每个组各写一条(组 id 随 `editor.groups` 持久化,重启原样恢复,故稳定);只有一个组时不写
@@ -33,6 +34,8 @@
 - 旧数据(无 group)+ 多个组:各组都用这一条
 - 会话内:一个组切走再切回,取回的是本组的状态,不被另一组覆盖
 - 关闭一个组 → 该组的视图状态丢弃
+- 图片预览:移到别的组 → 目标组接过缩放 / 滚动,源组不留;拆分 → 新组回退到别的组的状态,本组有自己的则用本组的;
+  别的组本会话的状态优先于上次会话不分组的回退值
 
 ### 视口跟随(未布局的视图)
 - 视图带初始滚动创建、尚未布局(所在面板隐藏 / 未显示,scrollDOM 高 0)时写快照 → 记初始滚动的首行,而不是「滚在顶部」
@@ -47,3 +50,4 @@
 ## 端到端
 - `tests/e2e/editor-view-state-groups-restart.spec.ts`:⌘\ 拆分后两组各自光标 → 连续两次重启各组都恢复且光标在视口内;
   ⌥⌘[ 折叠后重启,折叠仍在
+- `tests/e2e/editor-image-preview.spec.ts`:图片 300% 滚到 (100, 80) 后拆分 / 移到下一组,目标组保持比例与滚动
