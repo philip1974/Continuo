@@ -231,24 +231,19 @@ export function getBufferSnapshot(id: string): TerminalHistorySnapshot {
   }
   try {
     const snapshot = sm.getBufferSnapshot(id);
-    if (!inst) return { data: snapshot.truncated ? RESET_PREFIX + snapshot.data : snapshot.data, truncated: snapshot.truncated };
-    let raw = snapshot.data;
-    let truncated = snapshot.truncated;
-    // 清除过:只回放清除点(光标所在行的行首)之后的部分;从行首起,无需 reset 前缀。
-    const cleared = inst.clearedThrough - (inst.receivedChars - raw.length);
-    if (inst.clearedThrough > 0 && cleared > 0) {
-      raw = raw.slice(cleared);
-      truncated = false;
-    }
-    const data = truncated ? RESET_PREFIX + raw : raw;
+    const data = snapshot.truncated ? RESET_PREFIX + snapshot.data : snapshot.data;
     // startOffset:快照首字符的累计偏移(ring buffer 挤掉最旧数据后不从 0 开始;reset 前缀不计入)。
-    const startOffset = inst.receivedChars - raw.length;
+    if (!inst) return { data, truncated: snapshot.truncated };
+    const startOffset = inst.receivedChars - snapshot.data.length;
+    // 被 ring buffer 挤掉的清除点不再带出(之前的内容已不在快照里)。
+    const clearOffsets = inst.clearOffsets.filter((o) => o > startOffset);
     return {
       data,
-      truncated,
+      truncated: snapshot.truncated,
       endOffset: inst.receivedChars,
       startOffset,
       dimensions: dimensionsWithin(inst.dimensions, startOffset, inst.receivedChars),
+      ...(clearOffsets.length > 0 ? { clearOffsets } : {}),
     };
   } catch (err) {
     const e = err as Error & { code?: string };
@@ -298,42 +293,35 @@ function retainExitedHistory(id: string): void {
 
 export const MAX_EXITED_HISTORIES_FOR_TEST = MAX_EXITED_HISTORIES;
 
-/** 光标所在行(最后一个换行之后)的长度。 */
-function cursorLineLength(data: string): number {
-  return data.length - (data.lastIndexOf('\n') + 1);
+/** 追加清除点(之间无输出的重复清除等价于一次,不重复记)。 */
+function withClearOffset(list: readonly number[], offset: number): number[] {
+  return list[list.length - 1] === offset ? [...list] : [...list, offset];
 }
 
 /**
- * 清除终端(⌘K / 右键「清除」):回放缓冲同步清空,只留光标所在行(提示符)—— 同 VSCode TerminalInstance.clearBuffer →
- * ptyService clearBuffer → 回放用的序列化 xterm `clear()`(保留光标行)。之后的输出照常追加。在途批次先发出,清除点含它。
- * 只作用于回放(getBufferSnapshot,含已退出会话保留的快照);MCP terminal.read_output 按 since_seq 游标读 server-node 缓冲,
- * 不受影响(agent 不因用户清屏丢输出)。未知会话 no-op。BDD: src/__tests__/terminal-clear-buffer/
+ * 清除终端(⌘K / 右键「清除」):在回放里记下清除点,renderer 回放写到该处时对 xterm 调 `clear()` —— 同 VSCode
+ * TerminalInstance.clearBuffer → ptyService clearBuffer → 回放用的无界面 xterm `clear()`。不切掉清除点前的原始输出:按字节流
+ * 切片无法等价于 clear()(会丢掉之前的模式设置如备用屏幕 ?1049h,也定不出 clear() 保留的那一个光标显示行)。在途批次先发出,
+ * 清除点含它。只作用于回放(getBufferSnapshot,含已退出会话保留的快照);MCP terminal.read_output 按 since_seq 游标读
+ * server-node 缓冲,不受影响(agent 不因用户清屏丢输出)。未知会话 no-op。BDD: src/__tests__/terminal-clear-buffer/
  */
 export function clearBuffer(id: string): void {
   const inst = instances.get(id);
   if (inst) {
     flushPending(id, inst);
-    let data: string;
+    // 顺带丢掉已被 ring buffer 挤出的清除点,列表不随反复清除无界增长。
+    let startOffset = 0;
     try {
-      data = getSessionManager().getBufferSnapshot(id).data;
+      startOffset = inst.receivedChars - getSessionManager().getBufferSnapshot(id).data.length;
     } catch {
       return; // pty 已退出(SESSION_NOT_FOUND)
     }
-    inst.clearedThrough = inst.receivedChars - cursorLineLength(data);
+    inst.clearOffsets = withClearOffset(inst.clearOffsets.filter((o) => o > startOffset), inst.receivedChars);
     return;
   }
   const retained = exitedHistories.get(id);
   if (retained?.endOffset === undefined) return;
-  const raw = retained.truncated ? retained.data.slice(RESET_PREFIX.length) : retained.data;
-  const tail = raw.slice(raw.length - cursorLineLength(raw));
-  const startOffset = retained.endOffset - tail.length;
-  exitedHistories.set(id, {
-    data: tail,
-    truncated: false,
-    endOffset: retained.endOffset,
-    startOffset,
-    dimensions: dimensionsWithin(retained.dimensions ?? [], startOffset, retained.endOffset),
-  });
+  exitedHistories.set(id, { ...retained, clearOffsets: withClearOffset(retained.clearOffsets ?? [], retained.endOffset) });
 }
 
 /**
@@ -445,8 +433,8 @@ interface Instance {
   processTitleTimer: NodeJS.Timeout | null;
   /** processTitleTimer 的到期时刻(monotonicNow 坐标)。 */
   processTitleDue: number;
-  /** 回放从此累计偏移起(清除终端时置为光标所在行的行首,见 clearBuffer);0 = 未清除过。 */
-  clearedThrough: number;
+  /** 清除终端时的累计偏移(升序,见 clearBuffer);回放时 renderer 在这些位置 clear()。 */
+  clearOffsets: number[];
   /** 当前 1s 吞吐窗口内累计 UTF-8 字节数(窗口起点 windowStart,惰性滚动)。 */
   bytesPerSecond: number;
   /** 当前吞吐窗口起点(ms,以创建时刻对齐,每格 THROTTLE_RESET_INTERVAL_MS)。 */
@@ -683,7 +671,7 @@ export async function createTerminal(
     killTimer: null,
     processTitleTimer: null,
     processTitleDue: 0,
-    clearedThrough: 0,
+    clearOffsets: [],
     bytesPerSecond: 0,
     windowStart: monotonicNow(),
     mcpToken: meta?.mcpToken ?? '',

@@ -2619,6 +2619,7 @@
 
 - [`clear-buffer-main.spec.ts`](./terminal-clear-buffer/clear-buffer-main.spec.ts)
 - [`clear-buffer-renderer.spec.tsx`](./terminal-clear-buffer/clear-buffer-renderer.spec.tsx)
+- [`clear-buffer-replay.spec.ts`](./terminal-clear-buffer/clear-buffer-replay.spec.ts)
 
 ## [关终端 / 退出应用时挂断 shell(后台作业不成孤儿)](./terminal-close-hangup/README.md)
 

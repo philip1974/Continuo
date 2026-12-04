@@ -1,4 +1,4 @@
-// BDD: terminal-clear-buffer / 1-4 主进程:清除后回放只从光标所在行起;之后的输出照常追加;已退出会话同理;MCP read_output 不受影响;IPC 只允许本窗口会话
+// BDD: terminal-clear-buffer / 2-4 主进程:清除只记清除点(不切片);之后的输出照常追加;已退出会话同理;MCP read_output 不受影响;IPC 只允许本窗口会话
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeWindow } from '../migration-step1-pty-handover/fixtures';
 
@@ -57,65 +57,65 @@ afterEach(() => {
 });
 
 describe('清除终端同时清空主进程回放缓冲', () => {
-  it('清除后回放只剩光标所在行(提示符);之后的输出照常追加,清除前的内容不再回放', async () => {
+  it('回放数据不切片(保留清除前的模式设置,如进入备用屏幕 ?1049h),只记下清除点;之后的输出照常追加', async () => {
     await open();
-    emit('$ echo SECRETMARK\r\nSECRETMARK\r\n$ ');
+    emit('$ echo SECRETMARK\r\nSECRETMARK\r\n$ less f\r\n\x1b[?1049hLESSPAGE');
     terminalService.clearBuffer('a');
     const total = sm.buffer.length;
-    expect(terminalService.getBufferSnapshot('a')).toMatchObject({
-      data: '$ ',
+    expect(terminalService.getBufferSnapshot('a')).toEqual({
+      data: sm.buffer,
       truncated: false,
-      startOffset: total - 2,
+      startOffset: 0,
       endOffset: total,
+      clearOffsets: [total],
+      dimensions: expect.any(Array),
     });
-    emit('echo AFTERCLEAR\r\nAFTERCLEAR\r\n$ ');
+    emit('\x1b[?1049l$ ');
     const snap = terminalService.getBufferSnapshot('a');
-    expect(snap.data).toBe('$ echo AFTERCLEAR\r\nAFTERCLEAR\r\n$ ');
-    expect(snap.data).not.toContain('SECRETMARK');
-    expect(snap.startOffset).toBe(total - 2);
+    expect(snap.data).toBe(sm.buffer);
+    expect(snap.clearOffsets).toEqual([total]);
     expect(snap.endOffset).toBe(sm.buffer.length);
   });
 
-  it('合批窗口里尚未发出的输出先发出,一并按清除时刻处理', async () => {
+  it('未清除过 → 快照不带 clearOffsets', async () => {
+    await open();
+    emit('$ ');
+    expect(terminalService.getBufferSnapshot('a')).not.toHaveProperty('clearOffsets');
+  });
+
+  it('合批窗口里尚未发出的输出先发出,清除点含它', async () => {
     const win = makeWindow(1);
     terminalSessions.add({ id: 'a', title: 'a', cwd: '/tmp', originHint: 'user', ownerWindowId: 1 });
     await terminalService.createTerminal('a', win, '/bin/zsh', [], '/tmp');
     emit('old\r\n$ ');
     terminalService.clearBuffer('a');
     expect(win.webContents.send).toHaveBeenCalledWith(TERMINAL_CHANNELS.DATA, 'a', 'old\r\n$ ', 0);
-    expect(terminalService.getBufferSnapshot('a').data).toBe('$ ');
+    expect(terminalService.getBufferSnapshot('a').clearOffsets).toEqual([7]);
   });
 
-  it('输出以换行结尾 → 回放为空;ring buffer 曾挤掉开头 → 清除后不再标 truncated、不加 reset 前缀', async () => {
+  it('多次清除按序记录(之间无输出的重复清除只记一次);ring buffer 挤掉的清除点不再带出,截断标记 / reset 前缀照旧', async () => {
     await open();
-    emit('x'.repeat(10) + '\r\nline\r\n');
-    sm.dropped = 4;
-    expect(terminalService.getBufferSnapshot('a').truncated).toBe(true);
+    emit('one\r\n');
     terminalService.clearBuffer('a');
-    expect(terminalService.getBufferSnapshot('a')).toMatchObject({ data: '', truncated: false });
+    terminalService.clearBuffer('a');
+    emit('two\r\n');
+    terminalService.clearBuffer('a');
     emit('$ ');
-    expect(terminalService.getBufferSnapshot('a')).toMatchObject({ data: '$ ', truncated: false });
-  });
-
-  it('回放尺寸段从清除点起', async () => {
-    await open();
-    emit('a\r\n');
-    await terminalService.resize('a', 80, 24);
-    emit('b\r\n$ ');
-    terminalService.clearBuffer('a');
+    expect(terminalService.getBufferSnapshot('a').clearOffsets).toEqual([5, 10]);
+    sm.dropped = 6;
     const snap = terminalService.getBufferSnapshot('a');
-    expect(snap.dimensions).toEqual([{ offset: snap.startOffset, cols: 80, rows: 24 }]);
+    expect(snap).toMatchObject({ truncated: true, startOffset: 6, clearOffsets: [10] });
+    expect(snap.data).toBe('\x1b[0m' + sm.buffer.slice(6));
   });
 
-  it('已退出会话保留的回放同样清除(只剩光标所在行)', async () => {
+  it('已退出会话保留的回放同样记下清除点(退出时的末尾偏移)', async () => {
     await open();
     emit('SECRETMARK\r\nbye');
     terminalService.forceKill('a');
-    expect(terminalService.getBufferSnapshot('a').data).toContain('SECRETMARK');
     terminalService.clearBuffer('a');
     const snap = terminalService.getBufferSnapshot('a');
-    expect(snap.data).toBe('bye');
-    expect(snap.startOffset).toBe(snap.endOffset! - 3);
+    expect(snap.data).toBe('SECRETMARK\r\nbye');
+    expect(snap.clearOffsets).toEqual([snap.endOffset]);
   });
 
   it('MCP terminal.read_output 不受清除影响(按 since_seq 游标增量读,agent 不因用户清屏丢输出)', async () => {

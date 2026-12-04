@@ -49,6 +49,12 @@ export interface TerminalHistorySnapshot {
    * 否则窗口尺寸变了(如 popout 里的终端在崩溃恢复后回到主窗)按当前宽度回放,换行 / 光标定位全部错位。
    */
   readonly dimensions?: readonly TerminalReplayDimensions[];
+  /**
+   * 清除终端(⌘K)时的累计偏移,升序,均在 (startOffset, endOffset] 内;未清除过时缺省。renderer 回放写到每个清除点后
+   * 对 xterm 调 `clear()`,与实时清除等价(VSCode 回放用的 pty host 无界面 xterm 同样被 clear(),见 terminal-clear-buffer)。
+   * 不按清除点切掉之前的原始输出:那会丢掉其中的模式设置(备用屏幕、颜色、鼠标上报等),也无法得出 clear() 保留的光标显示行。
+   */
+  readonly clearOffsets?: readonly number[];
 }
 
 export interface TerminalReplayDimensions {

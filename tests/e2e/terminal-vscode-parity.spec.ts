@@ -1,6 +1,6 @@
 // 终端交互对齐 VSCode(BDD:src/__tests__/terminal-vscode-parity):进程退出、关闭确认、⌘K 清屏。
 // 走真实 PTY:terminal.new 命令建会话,键盘输入 shell 命令;终端文字经测试钩子读缓冲区(WebGL 渲染时 DOM 里没有文字)。
-import type { Page } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { TERMINAL_INPUT, TERMINAL_PANEL_TAB } from './helpers/editor';
@@ -227,6 +227,12 @@ test('mac:⌘K 清除后重新加载窗口,清除前的输出不再回放', asyn
   await run(window, 'echo AFTER$((6*7))CLEAR');
   await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('AFTER42CLEAR');
 
+  await reloadAndReturnTo(window, electronApp, tab);
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('AFTER42CLEAR');
+  expect(await terminalText(window)).not.toContain('SECRET42MARK');
+});
+
+async function reloadAndReturnTo(window: Page, electronApp: ElectronApplication, tab: Locator) {
   await window.evaluate(() => {
     (globalThis as unknown as { __beforeReload?: boolean }).__beforeReload = true;
   });
@@ -237,8 +243,44 @@ test('mac:⌘K 清除后重新加载窗口,清除前的输出不再回放', asyn
   await waitForTestHooks(window);
   // 重载后恢复的活动 tab 取决于布局写盘时机:点回这个终端(按面板 id,会话跨重载保留)。
   await tab.click();
-  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('AFTER42CLEAR');
-  expect(await terminalText(window)).not.toContain('SECRET42MARK');
+  await window.getByRole('textbox', { name: TERMINAL_INPUT }).focus();
+}
+
+// 回放在清除点处 clear(),与实时等价(terminal-clear-buffer 第 2 条):全屏程序(备用屏幕)里清除只清备用屏幕;
+// 回放保留清除前的 ?1049h,重载后按 q 退出 less 回到主缓冲,清除前的 shell 输出仍在。
+test('mac:less 里 ⌘K 后重新加载窗口,退出 less 后主缓冲仍有之前的输出', async ({ window, electronApp }) => {
+  test.skip(process.platform !== 'darwin', 'terminal.clear 仅 mac 有默认键');
+  const tab = await newTerminal(window);
+  await run(window, 'echo PRE$((6*7))MARK');
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('PRE42MARK');
+  // LESS 置空:不受用户环境里 -F(一屏退出)/ -X(不进备用屏幕)影响。
+  await run(window, "printf 'PAGE%s\\n' 1 2 3 | LESS= less");
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('(END)');
+  expect(await terminalText(window)).not.toContain('PRE42MARK'); // 已在备用屏幕
+  await window.keyboard.press('Meta+KeyK');
+  await expect.poll(() => terminalText(window), { timeout: 5_000 }).not.toContain('PAGE2');
+
+  await reloadAndReturnTo(window, electronApp, tab);
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('(END)');
+  await window.keyboard.press('q');
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('PRE42MARK');
+  expect(await terminalText(window)).not.toContain('PAGE2');
+});
+
+// 清除只保留光标所在的一个显示行:无结尾换行的输出(zsh PROMPT_SP 以空格折行到新的显示行)被清除后不随回放复活。
+test('mac:无结尾换行的输出 ⌘K 后重新加载窗口不再回放', async ({ window, electronApp }) => {
+  test.skip(process.platform !== 'darwin', 'terminal.clear 仅 mac 有默认键');
+  const tab = await newTerminal(window);
+  await run(window, "printf 'NOEOL%sZ' 42");
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('NOEOL42Z');
+  await window.keyboard.press('Meta+KeyK');
+  await expect.poll(() => terminalText(window), { timeout: 5_000 }).not.toContain('NOEOL42Z');
+  await run(window, 'echo AFTER$((6*7))NOEOL');
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('AFTER42NOEOL');
+
+  await reloadAndReturnTo(window, electronApp, tab);
+  await expect.poll(() => terminalText(window), { timeout: 15_000 }).toContain('AFTER42NOEOL');
+  expect(await terminalText(window)).not.toContain('NOEOL42Z');
 });
 
 // 前台程序切换不伴随输出时 tab 标题也跟随(BDD: terminal-title 第 3 条;程序在跑时 main 低频轮询前台进程名)。

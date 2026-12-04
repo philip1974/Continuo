@@ -1039,7 +1039,7 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
         }
         const endOffset = r.data.endOffset;
         // 录制时的 PTY 尺寸与当前不同(见 src/__tests__/terminal-replay-dimensions):按段以录制尺寸写入再恢复,
-        // 期间暂停 fit;暂存的实时输出等回放完再接上(衔接坐标不变)。
+        // 期间暂停 fit;用户清除过(terminal-clear-buffer)→ 在清除点处 clear()。暂存的实时输出等回放完再接上(衔接坐标不变)。
         const segments = r.data.data ? replaySegments(r.data, { cols: term.cols, rows: term.rows }) : null;
         if (!segments) {
           if (r.data.data) writeOutput(r.data.data);
@@ -1314,8 +1314,9 @@ export function useTerminal(termId: string, options?: UseTerminalOptions) {
     termRef.current?.focus();
   }, []);
 
-  // terminal.clear / 右键菜单「清除」:清空屏幕与滚动缓冲(xterm clear 保留当前提示行,同 VSCode),并清空 main 端回放缓冲
-  //(VSCode TerminalInstance.clearBuffer 先 processManager.clearBuffer),否则重新加载窗口 / 重挂载时清除前的输出整段回放回来。
+  // terminal.clear / 右键菜单「清除」:清空屏幕与滚动缓冲(xterm clear 保留当前提示行,同 VSCode),并在 main 端回放缓冲记下清除点
+  //(VSCode TerminalInstance.clearBuffer 先 processManager.clearBuffer),回放写到该处同样 clear(),否则重新加载窗口 / 重挂载时
+  // 清除前的输出整段回放回来。
   // 清空失败只影响之后的回放(屏幕已清),不提示。BDD: src/__tests__/terminal-clear-buffer/
   const clear = useCallback(() => {
     if (!termRef.current) return;
