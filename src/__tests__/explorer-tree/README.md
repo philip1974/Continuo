@@ -157,7 +157,9 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 
 ## 修饰键单击(`folder-tree-click-modifiers.spec.tsx`)
 
-- 普通单击文件 → 打开;⌘ / Ctrl / Shift + 单击文件只改选中(selectionFeature 的多选语义),不打开(VSCode 同款)
+- 普通单击文件 → 打开;⌘ / Ctrl / Shift + 单击文件只改选中(selectionFeature 的多选语义),不打开(VSCode 同款)。
+  双击不受此过滤(VSCode `listService.ts` ResourceNavigator `onMouseDblClick`):⌘ / Ctrl 双击常驻打开到侧边、⇧ 双击常驻打开到活动组,
+  见 `src/__tests__/explorer-open-to-side/`
 - Shift+单击(含 ⌘⇧ 单击)的选中集(`tree-keyboard.rangeSelectionOnClick`,VSCode `listWidget` `MouseController.changeSelection`):
   锚点到被点行的范围 ∪ 原选中里「锚点所在连续段」(原选中 ∪ {锚点} 中含锚点、行号相连的一段)以外的已选项;只在显示中的行里取
   (筛选模式下被筛掉的行不进范围;不在显示中的已选项丢弃)。如单击 a.ts → ⌘ 单击 README.md → Shift+单击 b.ts → a.ts、b.ts、

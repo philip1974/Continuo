@@ -103,6 +103,34 @@ describe('⌥ 单击文件行 → 在侧边打开', () => {
     );
   });
 
+  // VSCode ResourceNavigator onMouseDblClick:双击不按多选过滤,sideBySide = ctrl || meta || alt,固定常驻 + 聚焦。
+  it.each([
+    ['⌘', { metaKey: true }],
+    ['Ctrl', { ctrlKey: true }],
+  ] as const)('%s 双击:第一下只改选中不打开,第二下常驻打开到侧边并聚焦', async (_name, mods) => {
+    const c = await mount();
+    act(() => {
+      fireEvent.click(row(c, '/work/beta.ts')!, { detail: 1, ...mods });
+      fireEvent.click(row(c, '/work/beta.ts')!, { detail: 2, ...mods });
+    });
+    await waitFor(() =>
+      expect(h.openFilesToSide).toHaveBeenCalledWith(['/work/beta.ts'], { preview: false, preserveFocus: false }),
+    );
+    expect(h.openFilesToSide).toHaveBeenCalledTimes(1);
+    expect(h.openFileByPath).not.toHaveBeenCalled();
+  });
+
+  it('⇧ 双击:常驻打开到活动组(不到侧边)', async () => {
+    const c = await mount();
+    act(() => {
+      fireEvent.click(row(c, '/work/beta.ts')!, { detail: 1, shiftKey: true });
+      fireEvent.click(row(c, '/work/beta.ts')!, { detail: 2, shiftKey: true });
+    });
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenCalledWith('/work/beta.ts', { preview: false }));
+    expect(h.openFileByPath).toHaveBeenCalledTimes(1);
+    expect(h.openFilesToSide).not.toHaveBeenCalled();
+  });
+
   it('不按 ⌥ 单击 → 照常在活动组预览打开', async () => {
     const c = await mount();
     act(() => {

@@ -81,3 +81,38 @@ test('⌥ 单击文件 → 侧边组预览打开、焦点留在资源管理器;�
   await expect(groups(window)).toHaveCount(2);
   await expect.poll(() => window.evaluate(() => !!document.activeElement?.closest('[role=tree]'))).toBe(true);
 });
+
+// VSCode ResourceNavigator onMouseDblClick:双击不按多选过滤,sideBySide = ctrl || meta || alt,常驻 + 聚焦。
+test('⌘ 单击只多选不打开;⌘ 双击 → 侧边组常驻打开并获焦;⇧ 双击 → 活动组常驻打开并获焦', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const readme = path.join(workspaceRoot, 'README.md');
+  const a = path.join(workspaceRoot, 'src/a.ts');
+  const b = path.join(workspaceRoot, 'src/b.ts');
+  await expect(rowOf(window, readme)).toBeVisible({ timeout: 10_000 });
+  await openTreeItem(window, 'README.md');
+  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md']);
+  await expandTreeItem(window, 'src');
+
+  await rowOf(window, b).click({ modifiers: ['ControlOrMeta'] });
+  await expect(rowOf(window, b)).toHaveAttribute('aria-selected', 'true');
+  await window.waitForTimeout(300);
+  await expect(groups(window)).toHaveCount(1);
+  await expect.poll(() => tabNames(window, 0)).toEqual(['README.md']);
+
+  await rowOf(window, a).dblclick({ modifiers: ['ControlOrMeta'] });
+  await expect(groups(window)).toHaveCount(2, { timeout: 10_000 });
+  const lefts = await groupLefts(window);
+  const right = lefts[0]! < lefts[1]! ? 1 : 0;
+  await expect.poll(() => tabNames(window, right)).toEqual(['a.ts']);
+  await expect.poll(() => tabNames(window, 1 - right)).toEqual(['README.md']);
+  await expect.poll(() => focusedGroupIndex(window)).toBe(right);
+
+  // 侧边组现为活动组:⇧ 双击 b.ts 常驻打开到它(不再拆组)并聚焦
+  await rowOf(window, b).dblclick({ modifiers: ['Shift'] });
+  await expect.poll(() => tabNames(window, right)).toEqual(['a.ts', 'b.ts']);
+  await expect(groups(window)).toHaveCount(2);
+  await expect.poll(() => tabNames(window, 1 - right)).toEqual(['README.md']);
+  await expect.poll(() => focusedGroupIndex(window)).toBe(right);
+});
