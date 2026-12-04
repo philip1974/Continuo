@@ -21,10 +21,14 @@ function eventDocument(e: Event): Document | null {
   return typeof document === 'undefined' ? null : document;
 }
 
-/** 放下的编辑器组(direction:先在它那一侧拆出新组)。缺省 = 活动编辑器组。 */
+/**
+ * 放下的编辑器组(direction:先在它那一侧拆出新组;besidePanelId:新组建在该 dock 面板处 —— 单独成组的冲突比较 tab,见
+ * explorer-editor-drop editorDropTargetOfDockGroup)。缺省 = 活动编辑器组。
+ */
 export interface OsDropTarget {
   readonly groupId: string;
   readonly direction?: SplitDirection;
+  readonly besidePanelId?: string;
 }
 
 /**
@@ -40,7 +44,11 @@ export function openOsFilesDrop(e: DragEvent, target?: OsDropTarget): void {
   if (doc !== null && hasOpenModalIn(doc)) return;
   const dt = e.dataTransfer;
   if (dt === null) return; // 原生 DragEvent.dataTransfer 可空;hasFiles 已隐含非空,显式收窄
-  const open = (paths: readonly string[]): void => void openDroppedFiles(paths, target?.groupId, target?.direction);
+  const beside = target?.besidePanelId;
+  const open = (paths: readonly string[]): void =>
+    void (beside === undefined
+      ? openDroppedFiles(paths, target?.groupId, target?.direction)
+      : openDroppedFiles(paths, target?.groupId, target?.direction, { besidePanelId: beside }));
 
   // a11y(A149,A141 同族):同步判断 drop 是否含目录(webkitGetAsEntry 必须在事件回调同步读,
   // 进入 async 后 items 失效)。拖文件夹却打不开(listDir !ok/reject)与「只拖文件(暂不处理)

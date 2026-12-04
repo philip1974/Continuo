@@ -64,8 +64,9 @@
      生效)。e2e `editor-save-conflict-compare`「你的版本跟随文件缩进」。右侧 Tab 缩进 / ⇧Tab 反缩进与代码编辑器同一键表
      (第 266 轮 B 组 2;修前 Tab 把焦点移出编辑器);只读的左侧不处理 Tab(焦点照常移出)。
    - 拖放同代码编辑器(`codemirror-media-drop`;第 266 轮 B 组 3,修前资源管理器拖来的文件插入绝对路径、Finder 拖来的文件把内容
-     插到文首):拖来的文件不改两侧文档,由 dockview 在差异 tab 所在 dock 组里的编辑器组打开(见 `explorer-drag-out` 行为 2、
-     `os-file-drop`);⇧ 放到右侧插入路径(Markdown:链接);同一编辑器内拖动选中文字照常。
+     插到文首):拖来的文件不改两侧文档,由 dockview 在差异 tab 所在 dock 组里的编辑器组打开;差异 tab 单独成组时在该 dock 组里
+     新建编辑器组打开(第 267 轮 A1,修前没有任何反应;见 `explorer-drag-out` 行为 2、`os-file-drop`);⇧ 放到右侧插入路径
+     (Markdown:链接);同一编辑器内拖动选中文字照常。e2e「差异 tab 单独成组:从资源管理器 / Finder 拖文件…」。
    - `editor.scrollBeyondLastLine`(默认开,VSCode 差异编辑器两侧沿用 editor.*):最后一行可滚到顶部。内联 = 自己滚动的编辑器,
      挂 scrollPastEnd;并排两侧随内容撑高、同在 `.cm-mergeView` 里滚动(scrollPastEnd 按编辑器自身高度留白会越撑越高)→ 在公共
      容器 `.cm-mergeViewEditors` 底部留白 = 滚动容器可视高 − 一行 − 文档上下内边距(`applyMergeScrollPastEnd`,随滚动容器尺寸 /

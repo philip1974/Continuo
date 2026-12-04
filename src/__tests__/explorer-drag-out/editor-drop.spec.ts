@@ -25,6 +25,7 @@ vi.mock('@/notifications/notify', () => ({ notify: { error: mocks.notifyError, w
 
 import {
   dockTakesContentDrop,
+  editorDropTargetOfDockGroup,
   editorGroupIdOfDockGroup,
   isExplorerShiftDropInGroup,
   openDroppedFiles,
@@ -235,6 +236,52 @@ describe('接收判定与落点', () => {
     expect(editorGroupIdOfDockGroup({ activePanel: diff, panels: [editorPanel, diff] } as never)).toBe('editor:2');
     expect(editorGroupIdOfDockGroup({ activePanel: diff, panels: [diff] } as never)).toBeUndefined();
   });
+
+  // 第 267 轮 A1:差异 tab 被拖出来单独成一个 dock 组(组里没有编辑器组)→ 修前不接收,拖进去没有任何反应。VSCode 差异编辑器总在
+  // 某个编辑器组里,拖进去 = 在该组新增 tab:在差异 tab 处新建编辑器组打开(中央 = 同一 dock 组,边缘 = 那一侧),以来源组为源组
+  describe('单独成组的冲突比较 tab', () => {
+    const diff = (groupId = 'editor:2') => ({
+      id: 'conflict-diff:t',
+      view: { contentComponent: 'conflict-diff' },
+      params: { tabId: 't', groupId },
+    });
+    const lone = (groupId?: string) => ({ activePanel: diff(groupId), panels: [diff(groupId)] });
+    beforeEach(() =>
+      useEditorStore.setState({
+        groups: [
+          { id: 'editor', tabIds: [], activeTabId: null },
+          { id: 'editor:2', tabIds: [], activeTabId: null },
+        ],
+        activeGroupId: 'editor',
+      }),
+    );
+
+    it('落点:来源组 + 在差异 tab 处新建;来源组已不在 → 活动编辑器组;同组有编辑器组 → 照旧放进它', () => {
+      expect(editorDropTargetOfDockGroup(lone() as never)).toEqual({ groupId: 'editor:2', besidePanelId: 'conflict-diff:t' });
+      expect(editorDropTargetOfDockGroup(lone('editor:9') as never)).toEqual({ groupId: 'editor', besidePanelId: 'conflict-diff:t' });
+      const editorPanel = { id: 'editor:2', view: { contentComponent: 'editor' } };
+      expect(editorDropTargetOfDockGroup({ activePanel: diff(), panels: [editorPanel, diff()] } as never)).toEqual({ groupId: 'editor:2' });
+      expect(editorDropTargetOfDockGroup(terminalGroup as never)).toBeUndefined();
+      expect(editorDropTargetOfDockGroup(undefined)).toBeUndefined();
+    });
+
+    it('资源管理器 / Finder 拖来:接受;放下 → 带 besidePanelId 交给打开(中央不拆分,边缘带方向)', () => {
+      const { dragOver, dropOn, open, openOs } = setup(true);
+      const dt = dataTransfer([{ path: '/w/b.ts', isDirectory: false }]);
+      expect(dragOver({ dt, group: lone() })).toBe(true);
+      expect(dragOver({ dt: osFiles, group: lone() })).toBe(true);
+      dropOn({ dt, group: lone() });
+      expect(open).toHaveBeenLastCalledWith(['/w/b.ts'], 'editor:2', undefined, { besidePanelId: 'conflict-diff:t' });
+      dropOn({ dt, group: lone(), position: 'right' });
+      expect(open).toHaveBeenLastCalledWith(['/w/b.ts'], 'editor:2', 'right', { besidePanelId: 'conflict-diff:t' });
+      dropOn({ dt: osFiles, group: lone() });
+      expect(openOs).toHaveBeenLastCalledWith(expect.anything(), {
+        groupId: 'editor:2',
+        besidePanelId: 'conflict-diff:t',
+        direction: undefined,
+      });
+    });
+  });
 });
 
 describe('放下后的打开', () => {
@@ -309,6 +356,21 @@ describe('放下后的打开', () => {
     expect(group('editor:3').tabIds).toEqual([tabIdOf(A)]);
     expect(group('editor').tabIds).toEqual([]);
     expect(useEditorStore.getState().activeGroupId).toBe('editor:3');
+  });
+
+  it('besidePanelId(单独成组的冲突比较 tab):中央 → 在它所在 dock 组新建编辑器组(within)打开;边缘 → 在它那一侧新建', async () => {
+    mocks.splitEditor.mockImplementation((_dir: string, opts: { groupId: string; tabId: null }) =>
+      useEditorStore.getState().splitGroup(opts.groupId, 'editor:3', opts.tabId),
+    );
+    await openDroppedFiles([A], 'editor:2', undefined, { besidePanelId: 'conflict-diff:t' });
+    expect(mocks.splitEditor).toHaveBeenLastCalledWith('within', { groupId: 'editor:2', tabId: null, besidePanelId: 'conflict-diff:t' });
+    expect(group('editor:3').tabIds).toEqual([tabIdOf(A)]);
+    expect(group('editor:2').tabIds).toEqual([]);
+    expect(useEditorStore.getState().activeGroupId).toBe('editor:3');
+    mocks.splitEditor.mockReturnValue(false);
+    await openDroppedFiles([B], 'editor:2', 'down', { besidePanelId: 'conflict-diff:t' });
+    expect(mocks.splitEditor).toHaveBeenLastCalledWith('down', { groupId: 'editor:2', tabId: null, besidePanelId: 'conflict-diff:t' });
+    expect(group('editor:2').tabIds).toEqual([tabIdOf(B)]); // 建不了组 → 放进来源组
   });
 
   describe('放到 tab 栏的落点(VSCode multiEditorTabsControl onDrop → openEditors index)', () => {

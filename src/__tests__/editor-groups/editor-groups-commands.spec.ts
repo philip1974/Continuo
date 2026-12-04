@@ -220,6 +220,23 @@ describe('splitEditor', () => {
     expect(splitEditor('right')).toBe(false);
     expect(editorGroupIdsOf(useEditorStore.getState())).toEqual(['editor']);
   });
+
+  // 第 267 轮 A1:文件拖到单独成组的冲突比较 tab 上 → 新组建在差异 tab 处(中央 within = 同一 dock 组,边缘 = 那一侧)
+  it('besidePanelId:新组以该 dock 面板为位置参照(within / 方向),内容仍按源组;参照面板不在 → 不拆分', () => {
+    const dock = fakeDock(['editor', 'conflict-diff:x']);
+    setDockApi(asApi(dock));
+    expect(splitEditor('within', { groupId: 'editor', tabId: null, besidePanelId: 'conflict-diff:x' })).toBe(true);
+    expect(dock.addPanel.mock.calls[0]![0]).toMatchObject({
+      id: 'editor:2',
+      position: { referencePanel: dock.getPanel('conflict-diff:x'), direction: 'within' },
+    });
+    expect(groupTabsOf(useEditorStore.getState(), 'editor:2')).toEqual([]);
+    expect(splitEditor('right', { groupId: 'editor', tabId: null, besidePanelId: 'conflict-diff:x' })).toBe(true);
+    expect(dock.addPanel.mock.calls[1]![0]).toMatchObject({
+      position: { referencePanel: dock.getPanel('conflict-diff:x'), direction: 'right' },
+    });
+    expect(splitEditor('within', { groupId: 'editor', tabId: null, besidePanelId: 'conflict-diff:gone' })).toBe(false);
+  });
 });
 
 describe('focusEditorGroup(⌘1 / ⌘2 / ⌘3)', () => {

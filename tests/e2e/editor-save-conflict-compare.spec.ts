@@ -587,6 +587,68 @@ test('文件拖到「你的版本」:不改文档,在差异 tab 所在编辑器�
   expect(await readFile(a, 'utf8')).toBe(THEIRS);
 });
 
+// 第 267 轮 A1:差异 tab 拖到右边缘单独成一个 dock 组(组里没有编辑器组)→ 修前拖进去的文件没有任何反应(dockview 不接收)。
+// VSCode 差异编辑器总在某个编辑器组里,拖进去 = 在该组新增 tab:这里在差异 tab 所在 dock 组新建编辑器组打开,不改文档。
+for (const source of ['资源管理器', 'Finder'] as const) {
+  test(`差异 tab 单独成组:从${source}拖文件放到差异视图上 → 在同一 dock 组打开且可见,文档不变`, async ({ window, workspaceRoot }) => {
+    test.setTimeout(60_000);
+    await window.setViewportSize({ width: 1600, height: 900 });
+    const a = path.join(workspaceRoot, 'src/a.ts');
+    await dirtyATs(window);
+    await conflictThenCompare(window, a, THEIRS);
+    // 差异 tab 拖到所在 dock 组内容区的右边缘 → 拆出新 dock 组(只有差异 tab)
+    const content = window.locator('.dv-groupview', { has: diffDockTab(window) }).locator('.dv-content-container');
+    const cb = (await content.boundingBox())!;
+    await diffDockTab(window).dragTo(content, { targetPosition: { x: cb.width - 8, y: cb.height / 2 } });
+    const diffGroup = window.locator('.dv-groupview', { has: diffDockTab(window) });
+    await expect(diffGroup.locator('.dv-tab')).toHaveCount(1);
+    await expect(diffGroup.locator('[data-editor-panel-root]')).toHaveCount(0);
+    await expect(diffPanel(window)).toBeVisible();
+    const mine = diffPanel(window).locator('.cm-content').last();
+    await expect.poll(() => docOf(mine)).toContain('// mine');
+    const before = await docOf(mine);
+
+    const body = (await diffPanel(window).locator('[data-conflict-diff-body]').boundingBox())!;
+    const point = { x: body.x + body.width / 2, y: body.y + body.height / 2 };
+    const name = source === 'Finder' ? 'README.md' : 'b.ts';
+    if (source === '资源管理器') {
+      const m = (await mine.boundingBox())!;
+      await window
+        .locator(`[role=treeitem][title="${path.join(workspaceRoot, 'src/b.ts')}"]`)
+        .dragTo(mine, { targetPosition: { x: point.x - m.x, y: point.y - m.y } });
+    } else {
+      await window.evaluate(() => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.id = 'e2e-finder-drop';
+        input.style.display = 'none';
+        document.body.append(input);
+      });
+      await window.locator('#e2e-finder-drop').setInputFiles([path.join(workspaceRoot, name)]);
+      await window.evaluate(({ x, y }) => {
+        const input = document.getElementById('e2e-finder-drop') as HTMLInputElement;
+        const dt = new DataTransfer();
+        for (const f of Array.from(input.files!)) dt.items.add(f);
+        input.remove();
+        const init = { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true };
+        const hit = document.elementFromPoint(x, y)!;
+        hit.dispatchEvent(new DragEvent('dragenter', init));
+        hit.dispatchEvent(new DragEvent('dragover', init));
+        hit.dispatchEvent(new DragEvent('drop', init));
+      }, point);
+    }
+    // 同一 dock 组里新增编辑器组,文件在其中打开并显示(差异 tab 留在组里,不再活动)
+    const selected = diffGroup.locator('[data-editor-panel-root]').getByRole('tab', { selected: true });
+    await expect.poll(async () => (await selected.getAttribute('title'))?.split(/[\\/]/).pop()).toMatch(new RegExp(`^${name.replace('.', '\\.')}`));
+    await expect(diffGroup.locator('[data-editor-panel-root]')).toBeVisible();
+    await expect(diffPanel(window)).toBeHidden();
+    await diffDockTab(window).click();
+    await expect(diffPanel(window)).toBeVisible();
+    expect(await docOf(mine)).toBe(before);
+    expect(await readFile(a, 'utf8')).toBe(THEIRS);
+  });
+}
+
 test('终端挡住编辑器组时 ⌘S 遇冲突:编辑器组切到前台弹覆盖确认框(不藏起来);⌥⌘S 提示的「按 ⌘S 选择覆盖」在终端里能完成', async ({
   window,
   workspaceRoot,

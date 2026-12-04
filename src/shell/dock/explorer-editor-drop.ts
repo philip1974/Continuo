@@ -17,7 +17,7 @@ import { useCallback, useState, type DragEvent as ReactDragEvent } from 'react';
 import type { DockviewApi, DockviewGroupPanel, Position } from 'dockview-react';
 import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { readExplorerDragData, hasExplorerDrag } from '@/lib/explorer-drag';
-import { groupTabsOf, useEditorStore } from '@/stores/editor.store';
+import { editorGroupIdsOf, groupTabsOf, useEditorStore } from '@/stores/editor.store';
 import { openFileByPath } from '@/panels/Editor/editor-file-actions';
 import { editorFileDeps } from '@/panels/Editor/editor-file-deps';
 import { findEditorFileTabByPath } from '@/panels/Editor/editor-tab-lookup';
@@ -81,6 +81,30 @@ export function editorGroupIdOfDockGroup(
   return group?.panels?.find(isEditorGroupPanel)?.id;
 }
 
+/** 放下的落点组(besidePanelId:新组建在这个 dock 面板处,见 OpenInGroupOptions)。 */
+export interface EditorDropTarget {
+  readonly groupId: string;
+  readonly besidePanelId?: string;
+}
+
+/**
+ * 拖放落点:dock 组里有编辑器组 → 它(见 editorGroupIdOfDockGroup);dock 组里只有冲突比较 tab(被拖出来单独成组)→ 在差异 tab 处
+ * 新建编辑器组打开(VSCode 差异编辑器总在某个编辑器组里,拖进去 = 在该组新增 tab;落在边缘 = 在那一侧拆分),新组以差异 tab 的
+ * 来源组为源组(已不在 → 活动编辑器组)。其余 undefined(不接收)。第 267 轮 A1:修前不接收,拖进去没有任何反应。
+ */
+export function editorDropTargetOfDockGroup(group: Parameters<typeof editorGroupIdOfDockGroup>[0]): EditorDropTarget | undefined {
+  const groupId = editorGroupIdOfDockGroup(group);
+  if (groupId !== undefined) return { groupId };
+  const panel = group?.activePanel;
+  const diff = panel ? conflictDiffParamsOf(panel) : null;
+  if (!panel || !diff) return undefined;
+  const store = useEditorStore.getState();
+  return {
+    groupId: editorGroupIdsOf(store).includes(diff.groupId) ? diff.groupId : store.activeGroupId,
+    besidePanelId: panel.id,
+  };
+}
+
 /** 落点 → 拆分方向(中央 / tab 栏 = 不拆分,放进该组)。 */
 export function splitDirectionOfDrop(position: Position): SplitDirection | undefined {
   switch (position) {
@@ -110,6 +134,11 @@ export interface OpenInGroupOptions {
    * EditorGroupModel:index 在固定区内即固定)。缺省:新 tab 按默认位置,已在组里的不动。给了 direction(拆分)时不用。
    */
   readonly index?: number;
+  /**
+   * 新组建在这个 dock 面板处(见 editorDropTargetOfDockGroup):direction 缺省 → 放进它所在的 dock 组;给了 → 在它那一侧拆分。
+   * 新组以 groupId 为源组。
+   */
+  readonly besidePanelId?: string;
 }
 
 /**
@@ -129,10 +158,17 @@ export async function openDroppedFiles(
   const focusIntent = opts.preserveFocus === true ? null : captureEditorFocusIntent();
   const activeBefore = useEditorStore.getState().activeGroupId;
   let target = groupId;
+  const beside = opts.besidePanelId;
+  const split = direction ?? (beside === undefined ? undefined : 'within');
   if (
     groupId !== undefined &&
-    direction !== undefined &&
-    splitEditor(direction, opts.preserveFocus === true ? { groupId, tabId: null, focus: false } : { groupId, tabId: null })
+    split !== undefined &&
+    splitEditor(split, {
+      groupId,
+      tabId: null,
+      ...(opts.preserveFocus === true ? { focus: false } : {}),
+      ...(beside === undefined ? {} : { besidePanelId: beside }),
+    })
   ) {
     target = useEditorStore.getState().activeGroupId;
   }
@@ -240,9 +276,14 @@ export function takeSideEditorGroup(focus = true): string | undefined {
     : side.groupId;
 }
 
-export type OpenDroppedFiles = (paths: readonly string[], groupId: string, direction?: SplitDirection) => unknown;
-/** 从 Finder / 桌面拖来的文件放到编辑器组(direction:先在那一侧拆出新组)。见 os-files-drop-open。 */
-export type OpenOsFilesDrop = (event: DragEvent, target: { readonly groupId: string; readonly direction?: SplitDirection }) => unknown;
+export type OpenDroppedFiles = (
+  paths: readonly string[],
+  groupId: string,
+  direction?: SplitDirection,
+  opts?: Pick<OpenInGroupOptions, 'besidePanelId'>,
+) => unknown;
+/** 从 Finder / 桌面拖来的文件放到编辑器组(direction:先在那一侧拆出新组;besidePanelId 见 OpenInGroupOptions)。见 os-files-drop-open。 */
+export type OpenOsFilesDrop = (event: DragEvent, target: EditorDropTarget & { readonly direction?: SplitDirection }) => unknown;
 
 /**
  * 从 Finder 拖来的图片放到 Markdown 文本里:编辑器把图片存到文档旁并插入引用(无需 ⇧,见 os-file-drop README),不打开 ——
@@ -308,18 +349,19 @@ export function trackExplorerEditorDrop(
       const os = openOs !== undefined && isOsFileDrop(dt);
       if (!os && !hasExplorerDrag(dt)) return;
       if (event.target === 'content' && !dockTakesContentDrop(event.nativeEvent)) return;
-      if (editorGroupIdOfDockGroup(event.group) === undefined) return;
+      if (editorDropTargetOfDockGroup(event.group) === undefined) return;
       event.accept();
     }),
     api.onDidDrop((event) => {
       if (event.getData() !== undefined) return;
       if (isShiftDropIntoText(event.nativeEvent)) return;
-      const groupId = editorGroupIdOfDockGroup(event.group);
-      if (groupId === undefined) return;
+      const target = editorDropTargetOfDockGroup(event.group);
+      if (target === undefined) return;
+      const { groupId, besidePanelId } = target;
       if (openOs !== undefined && isOsFileDrop(event.nativeEvent.dataTransfer)) {
         // dockview 接收的放下已 stopPropagation:窗口级监听收不到(编辑器面板先收到但留给这里,见 dockTakesContentDrop),
         // 文件夹(打开为工作区)也在这里处理
-        void openOs(event.nativeEvent, { groupId, direction: splitDirectionOfDrop(event.position) });
+        void openOs(event.nativeEvent, { ...target, direction: splitDirectionOfDrop(event.position) });
         return;
       }
       const data = readExplorerDragData(event.nativeEvent.dataTransfer);
@@ -327,7 +369,8 @@ export function trackExplorerEditorDrop(
       const files: string[] = [];
       for (const entry of data.entries) if (!entry.isDirectory) files.push(entry.path);
       if (files.length === 0) return;
-      void open(files, groupId, splitDirectionOfDrop(event.position));
+      const direction = splitDirectionOfDrop(event.position);
+      void (besidePanelId === undefined ? open(files, groupId, direction) : open(files, groupId, direction, { besidePanelId }));
     }),
   ];
   return {

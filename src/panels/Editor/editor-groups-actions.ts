@@ -56,9 +56,14 @@ export function visibleCommandEditorGroupId(): string | undefined {
 /** 命令只用 right / down;left / up 供把资源管理器的文件拖到组的左 / 上边缘(VSCode 按落点四向拆分)。 */
 export type SplitDirection = 'right' | 'down' | 'left' | 'up';
 
-const DOCK_DIRECTION = { right: 'right', down: 'below', left: 'left', up: 'above' } as const;
+const DOCK_DIRECTION = { right: 'right', down: 'below', left: 'left', up: 'above', within: 'within' } as const;
 
 export interface SplitEditorOptions {
+  /**
+   * 新组的位置参照这个 dock 面板(缺省源组面板):资源管理器 / Finder 的文件拖到单独成组的冲突比较 tab 上,新组建在差异 tab 处
+   *(见 explorer-editor-drop editorDropTargetOfDockGroup)。
+   */
+  readonly besidePanelId?: string;
   /** 源组(缺省触发窗口的编辑器组,见 commandEditorGroupId)。 */
   readonly groupId?: string;
   /** 拆分哪个文件(缺省源组的活动文件);null = 新建空组(⌘N 聚焦尚不存在的下一个组)。 */
@@ -69,15 +74,16 @@ export interface SplitEditorOptions {
 
 /**
  * 在源组的右侧 / 下方新建编辑器组并打开该文件(同一文档,共享内容与脏状态),新组成为活动组并获焦。
+ * 'within':新组作为参照面板所在 dock 组里的另一个面板(不分栏)。
  * 源组没有可拆分的文件 / 源组面板不在 dock 里 / 组数已达上限 → false。
  */
-export function splitEditor(direction: SplitDirection, opts: SplitEditorOptions = {}): boolean {
+export function splitEditor(direction: SplitDirection | 'within', opts: SplitEditorOptions = {}): boolean {
   const api = getDockApi();
   if (!api) return false;
   const store = useEditorStore.getState();
   const source = opts.groupId ?? commandEditorGroupId();
-  const sourcePanel = source === undefined ? undefined : api.getPanel(source);
-  if (source === undefined || !sourcePanel) return false;
+  const refPanel = source === undefined ? undefined : api.getPanel(opts.besidePanelId ?? source);
+  if (source === undefined || !refPanel) return false;
   const tabId = opts.tabId === undefined ? groupActiveTabIdOf(store, source) : opts.tabId;
   const newId = nextEditorGroupId([...editorGroupIdsOf(store), ...api.panels.map((p) => p.id)]);
   // 新组的视图从源组视图的当前状态起步(VSCode 拆分复制视图状态:光标 / 滚动 / 折叠):源组的 CodeMirror 视图
@@ -97,12 +103,12 @@ export function splitEditor(direction: SplitDirection, opts: SplitEditorOptions 
   };
   if (!api.getPanel(newId)) {
     // 新组与源组对半分源组的尺寸(那一排原本等宽则等分;VSCode splitSizing 'auto',见 group-split-sizing)
-    noteSplitReference(sourcePanel.group.id);
+    if (direction !== 'within') noteSplitReference(refPanel.group.id);
     try {
-      api.addPanel({ ...options, position: { referencePanel: sourcePanel, direction: DOCK_DIRECTION[direction] } });
+      api.addPanel({ ...options, position: { referencePanel: refPanel, direction: DOCK_DIRECTION[direction] } });
     } catch {
       // popout / 浮动组不能再分栏:作为同一 dock 组里的另一个面板
-      api.addPanel({ ...options, position: { referencePanel: sourcePanel, direction: 'within' } });
+      api.addPanel({ ...options, position: { referencePanel: refPanel, direction: 'within' } });
     }
   }
   if (opts.focus === false) return true;

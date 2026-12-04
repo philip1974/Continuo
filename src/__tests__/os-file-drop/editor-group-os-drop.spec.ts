@@ -49,6 +49,9 @@ describe('Finder 文件放到编辑器组', () => {
     expect(h.open).toHaveBeenLastCalledWith(['/outside/a.txt'], 'editor', undefined);
     openOsFilesDrop(drop([file('a.txt')]));
     expect(h.open).toHaveBeenLastCalledWith(['/outside/a.txt'], undefined, undefined);
+    // 第 267 轮 A1:落在单独成组的冲突比较 tab 上 → 新组建在差异 tab 处(见 explorer-drag-out editorDropTargetOfDockGroup)
+    openOsFilesDrop(drop([file('a.txt')]), { groupId: 'editor:2', besidePanelId: 'conflict-diff:t' });
+    expect(h.open).toHaveBeenLastCalledWith(['/outside/a.txt'], 'editor:2', undefined, { besidePanelId: 'conflict-diff:t' });
   });
 
   it('编辑器内容已认领(插入)的 → 不再打开;全部认领 → 什么都不打开', () => {
