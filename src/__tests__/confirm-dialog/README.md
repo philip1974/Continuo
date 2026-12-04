@@ -13,6 +13,7 @@
 ## 规范文件
 
 - `confirm-dialog.spec.tsx`:组件行为(渲染 / 文案 / variant / 初始焦点 / 回调)。
+- `confirm-dialog-keyboard.spec.tsx`:← / → 焦点循环、macOS ⌘D 触发「不保存」。
 - `overwrite-confirm-focus.spec.tsx`:EditorPanel 显式保存遇外部修改 →「仍然覆盖」确认框弹出后立即按回车 / 空格不 force 写盘(焦点在取消);显式点「仍然覆盖」照常覆盖。
 
 ## 关键行为
@@ -28,4 +29,10 @@
 - 点取消 → onCancel
 - Esc → Modal 内部触发 onClose,该 hook 接到 onCancel
 - 说明区经 `aria-describedby` 关联、destructive 为 `role="alertdialog"`:见 `dialog-accessible-description` 主题
+- 键盘(`confirm-dialog-keyboard.spec.tsx`;e2e `modal-drop-block.spec.ts`;Ported from VSCode `dialog.ts` `Dialog.show`):
+  - 焦点不在可编辑元素时 → / ← 在可聚焦元素间循环(同 Tab / ⇧Tab,首尾回绕;焦点在容器上时 → 到第一个、← 到最后一个);
+    带修饰键不处理
+  - macOS ⌘D → 「不保存」(alternative,VSCode index 1 的按钮);没有 alternative 的两按钮框不触发任何按钮(按键照样被消费);
+    刻意差异:带 extraActions 的框(保存冲突 [比较, 放弃更改并重新加载, 取消, 覆盖])不触发 —— 按钮顺序与 VSCode 不对应,
+    不让 ⌘D 丢掉更改
 - 打开期间父组件重渲换新 onCancel 引用 → Modal 焦点/键盘 effect 不重跑(焦点留在用户所在按钮),Esc 调最新 onCancel

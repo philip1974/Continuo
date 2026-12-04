@@ -51,6 +51,10 @@ VSCode:外部拖入的文件一律在编辑器里打开(`ResourcesDropHandler` �
   同一 ref 也在菜单所在窗口失焦时关闭,见 `hotkey-menu-suppression`)。
   规范 `menu-open-drag.spec.tsx`;e2e `os-file-drop.spec.ts`(终端右键菜单开着拖到终端、资源管理器右键菜单开着拖到树的文件夹行、
   查找条开着时同样拖入 → 查找条与查找词保留)。
+- **对话框打开时**(第 255 轮 B1;`modal-open-drop.spec.tsx`,e2e `modal-drop-block.spec.ts`):拖到遮罩上的由 design Modal 拦下
+  (见 `design-system-modal`「拖放」);`openOsFilesDrop`(窗口级与编辑器组放置区共用)在落点所在文档(主窗 / popout 子窗)有
+  Modal 打开时只 `preventDefault`,不打开文件、不切换工作区(兜住落在遮罩之上的层冒泡到窗口级的情况)。VSCode:对话框遮挡层
+  盖住工作台,拖入什么都不发生。
 - 工作区外的文件按现有模型打开(编辑器读文件不限工作区,同资源管理器 / 最近打开)。
 - 资源管理器内部拖动(`explorer-drag-out`)、终端拖入(`terminal-drag-drop`)、资源管理器文件树接收拖入(复制进目录)不变。
 - 一次拖放谁处理:编辑器内容先收到事件,插入了哪些文件就「认领」哪些(`claimDroppedFiles`);落点由 dockview 放置区接收时

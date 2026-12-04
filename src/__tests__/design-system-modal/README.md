@@ -44,12 +44,24 @@ Shift+Tab 在第一个上循环到最后一个;overlay click 调 onClose;关闭�
 - 容器自身(调用方经 props 传 `data-autofocus`)→ 初始焦点就是 role=dialog 容器,不落在任何按钮上(授权弹窗:出现时机由对方
   决定,用户打字中的空格 / 回车不能点下按钮);Tab 进第一个 focusable,Shift+Tab 回绕到最后一个(不逃出弹窗)
 - 打开后、用户按键 / 点按之前,焦点被程序移到弹窗外(如资源管理器拖放后 headless-tree 在定时器里聚焦源行,
-  晚于打开时的初始聚焦)→ 拉回初始焦点(对齐 VSCode Dialog 焦点离开即拉回);用户操作之后不管;落到另一个 Modal
-  (叠加弹出)或本 Modal 不在栈顶时不管
+  晚于打开时的初始聚焦)→ 拉回初始焦点(对齐 VSCode Dialog 焦点离开即拉回);落到另一个 Modal
+  (叠加弹出)、菜单 / 弹出层(`role=menu` / `listbox` / Radix popper)或本 Modal 不在栈顶时不管
+- 用户按键 / 点按之后焦点被移到弹窗外(第 255 轮 A1:拖放移动确认框弹出后立刻按 Tab,树的轮询聚焦晚到,之后的 ↓ / ⌘⌫ / Enter
+  作用于背后的树、叠出删除确认框删掉文件)→ 推迟到本轮任务结束再判断:弹窗仍开着 → 送回弹窗里最后获焦的元素(VSCode Dialog
+  `focusout` 无「用户已操作」豁免,送回失去焦点的元素);对话框按钮的处理里先关框、命令再把焦点移到别处(关闭 tab 后聚焦新的
+  活动编辑器)→ 弹窗已随同一次事件卸载,焦点以命令为准
 - 卸载时:把焦点还给 prevFocus
 - prevFocus 已被移除(如资源管理器重命名输入框:命令面板打开时失焦即提交重命名并卸载)→ 沿打开时记下的祖先链找第一个
   仍在文档里的祖先,聚焦其中的当前行(roving `tabindex="0"`),没有则聚焦该祖先自身(带 tabindex 时);不越过 body,
   不落到 body(VSCode QuickInputController.hide 沿父链找可见元素;`src/design/focus-return.ts`)
+
+### 拖放(`modal-drag-block.spec.tsx`;e2e `modal-drop-block.spec.ts`)
+
+- 打开期间,遮罩 / 内容上的 `dragenter` / `dragover` / `drop` 不冒泡到背后的界面(编辑器组 / dockview 放置区 / 资源管理器 /
+  窗口级的原生与 React 监听):VSCode 对话框遮挡层盖住工作台,拖到遮罩上什么都不发生
+- 从 Finder 拖来的文件(`Files`):`preventDefault` + `dropEffect='none'`(显示不可放置,也不触发浏览器默认的打开文件);
+  其它拖动(文字)不改默认行为,对话框里的输入框照常可放入
+- Quick Open / 命令面板同为 Modal(带遮罩,点遮罩关闭),同样拦下;刻意差异:VSCode quick input 非模态,拖到背后的编辑器照常打开
 
 ### Tab 循环
 

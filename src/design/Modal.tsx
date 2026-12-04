@@ -127,6 +127,7 @@ export function Modal({
   ...rest
 }: ModalProps) {
   const contentRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const prevFocusRef = useRef<FocusReturn | null>(null);
   const keyIdRef = useRef<symbol | null>(null);
   const overlayPressedRef = useRef(false);
@@ -160,19 +161,47 @@ export function Modal({
     const focusInitial = () => focusModalInitial(contentRef.current);
     modalFocusInitials.set(keyId, focusInitial);
 
-    // 打开后、用户还没按键 / 点按之前,焦点被程序移出弹窗(如 headless-tree 拖放后在定时器里轮询聚焦源行,
-    // 晚于打开时的初始聚焦)→ 拉回初始焦点(对齐 VSCode Dialog:焦点离开对话框即拉回)。只管用户操作前:之后
-    // 焦点去向以用户为准;落到另一个 Modal(叠加弹出,含其 commit 期 autoFocus)或本 Modal 已不在栈顶时不管。
+    // 焦点被移出弹窗(如 headless-tree 拖放后在定时器里轮询聚焦源行,晚于打开时的初始聚焦)→ 拉回(对齐 VSCode Dialog
+    // focusout:焦点去向不在对话框内即送回失去焦点的元素)。落到另一个 Modal(叠加弹出,含其 commit 期 autoFocus)、菜单 /
+    // 弹出层(portal 到 body 的 role=menu / listbox / Radix popper)或本 Modal 已不在栈顶时不管。
+    // 用户按键 / 点按之前:同步拉回到初始焦点。之后:推迟到本轮任务结束再判断 —— 对话框按钮的处理里先关框再执行的命令会同步把焦点
+    // 移到别处(关闭 tab 后聚焦新的活动编辑器),那时本框已随同一次事件卸载(清理取消计时),焦点以命令为准;框仍开着(焦点是被背后
+    // 的界面抢走的,如拖放移动确认框弹出后用户立刻按 Tab)→ 送回框里最后获焦的元素,按键不落到背后的树上。
     let userActed = false;
     const markUserActed = () => {
       userActed = true;
     };
+    let lastInside: HTMLElement | null = null;
+    let pullBackTimer: ReturnType<typeof setTimeout> | undefined;
+    const isAllowedOutside = (el: Element | null): boolean =>
+      el == null ||
+      typeof el.closest !== 'function' ||
+      el.closest('.wm-modal-content, [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]') != null;
+    const pullBack = () => {
+      const root = contentRef.current;
+      if (lastInside != null && lastInside.isConnected && root?.contains(lastInside) === true) lastInside.focus();
+      else focusInitial();
+    };
     const handleFocusIn = (e: FocusEvent) => {
-      if (userActed || modalKeyStack[modalKeyStack.length - 1] !== keyId) return;
+      if (modalKeyStack[modalKeyStack.length - 1] !== keyId) return;
       const target = e.target as Element | null;
       if (target == null || typeof target.closest !== 'function') return;
-      if (target.closest('.wm-modal-content') != null) return;
-      focusInitial();
+      if (contentRef.current?.contains(target) === true) {
+        lastInside = target as HTMLElement;
+        return;
+      }
+      if (isAllowedOutside(target)) return;
+      if (!userActed) {
+        focusInitial();
+        return;
+      }
+      clearTimeout(pullBackTimer);
+      pullBackTimer = setTimeout(() => {
+        if (modalKeyStack[modalKeyStack.length - 1] !== keyId) return;
+        const active = doc.activeElement;
+        if (active == null || active === doc.body || isAllowedOutside(active)) return;
+        pullBack();
+      }, 0);
     };
 
     const handleKey = (e: globalThis.KeyboardEvent) => {
@@ -215,6 +244,20 @@ export function Modal({
       }
     };
 
+    // 拖放不穿透遮罩(VSCode 对话框遮挡层盖住工作台,拖到遮罩上什么都不发生):遮罩 / 内容上的拖动事件不冒泡到背后的界面
+    //(编辑器组 / dockview 放置区 / 资源管理器 / 窗口级的原生与 React 监听都在祖先上);从 Finder 拖来的文件显示「不可放置」、
+    // 不触发 drop(也不触发浏览器默认的打开文件)。其它拖动(文字)不改默认行为,对话框里的输入框照常可放入。
+    const overlay = overlayRef.current;
+    const blockDrag = (e: DragEvent) => {
+      e.stopPropagation();
+      const types = e.dataTransfer?.types;
+      if (types == null || !Array.prototype.includes.call(types, 'Files')) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = 'none';
+    };
+    const dragTypes = ['dragenter', 'dragover', 'drop'] as const;
+    for (const type of dragTypes) overlay?.addEventListener(type, blockDrag);
+
     doc.addEventListener('keydown', handleKey);
     doc.addEventListener('focusin', handleFocusIn, true);
     doc.addEventListener('keydown', markUserActed, true);
@@ -234,6 +277,8 @@ export function Modal({
 
     return () => {
       cancelAnimationFrame(raf);
+      clearTimeout(pullBackTimer);
+      for (const type of dragTypes) overlay?.removeEventListener(type, blockDrag);
       doc.removeEventListener('keydown', handleKey);
       doc.removeEventListener('focusin', handleFocusIn, true);
       doc.removeEventListener('keydown', markUserActed, true);
@@ -266,6 +311,7 @@ export function Modal({
 
   return (
     <div
+      ref={overlayRef}
       className="wm-modal-overlay"
       data-placement={placement}
       // 只有「按下与松开都在遮罩本身」才算点遮罩:在内容区按下(拖选输入框文字)、拖到遮罩上松开时,

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { useState } from 'react';
 import { fireEvent, render, cleanup, act } from '@testing-library/react';
 import { Modal, getTopModalContent, hasOpenModal, subscribeOpenModals } from '../../design/Modal';
 
@@ -428,9 +429,74 @@ describe('Modal — 打开后焦点被程序抢走 → 拉回初始焦点', () =
     }
   });
 
-  it('用户按键或点按之后,焦点移到弹窗外不再拉回', () => {
+  // 第 255 轮 A1:拖放移动确认框弹出后用户立刻按 Tab,树的轮询聚焦晚到 → 焦点落到背后的树行,之后的 ↓ / ⌘⌫ / Enter 作用于树。
+  // VSCode Dialog focusout 无「用户已操作」豁免:焦点去向不在对话框内即送回失去焦点的元素。
+  it('用户按键或点按之后,焦点被移到弹窗外 → 本轮任务结束后送回弹窗里最后获焦的元素', async () => {
     const raf = syncRaf();
     const outside = outsideButton();
+    try {
+      render(
+        <Modal visible>
+          <button type="button">cancel</button>
+          <button type="button" data-autofocus>
+            ok
+          </button>
+        </Modal>,
+      );
+      const cancel = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'cancel')!;
+      fireEvent.keyDown(document, { key: 'Tab' });
+      cancel.focus();
+      outside.focus();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(document.activeElement).toBe(cancel);
+    } finally {
+      raf.mockRestore();
+      outside.remove();
+    }
+  });
+
+  it('对话框按钮的处理里关闭弹窗并把焦点移到别处(命令聚焦新的编辑器)→ 不拉回', async () => {
+    const raf = syncRaf();
+    const outside = outsideButton();
+    try {
+      function Host() {
+        const [open, setOpen] = useState(true);
+        return (
+          <Modal visible={open}>
+            <button
+              type="button"
+              data-autofocus
+              onClick={() => {
+                setOpen(false);
+                outside.focus();
+              }}
+            >
+              ok
+            </button>
+          </Modal>
+        );
+      }
+      render(<Host />);
+      const ok = document.querySelector<HTMLButtonElement>('[data-autofocus]')!;
+      fireEvent.pointerDown(ok);
+      fireEvent.click(ok);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(document.querySelector('.wm-modal-content')).toBeNull();
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      raf.mockRestore();
+      outside.remove();
+    }
+  });
+
+  it('焦点进入菜单 / 弹出层(portal 到 body 的 role=menu)→ 不拉回', async () => {
+    const raf = syncRaf();
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    const item = document.createElement('button');
+    item.setAttribute('role', 'menuitem');
+    menu.appendChild(item);
+    document.body.appendChild(menu);
     try {
       render(
         <Modal visible>
@@ -439,12 +505,16 @@ describe('Modal — 打开后焦点被程序抢走 → 拉回初始焦点', () =
           </button>
         </Modal>,
       );
-      fireEvent.pointerDown(document.body);
-      outside.focus();
-      expect(document.activeElement).toBe(outside);
+      item.focus();
+      expect(document.activeElement).toBe(item);
+      fireEvent.keyDown(document, { key: 'ArrowDown' });
+      item.blur();
+      item.focus();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(document.activeElement).toBe(item);
     } finally {
       raf.mockRestore();
-      outside.remove();
+      menu.remove();
     }
   });
 

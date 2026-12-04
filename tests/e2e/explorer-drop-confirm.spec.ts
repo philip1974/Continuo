@@ -126,6 +126,35 @@ test('树内拖动的移动确认框:弹出即聚焦「移动」(树的焦点回
   expect(await exists(readme)).toBe(false);
 });
 
+// 第 255 轮 A1:确认框弹出后用户立刻按键(Tab),树的焦点回写晚到 → 焦点曾落到背后的树行,之后 ↓ / ⌘⌫ 叠出删除确认框、
+// Enter 删掉文件。VSCode Dialog:焦点离开对话框即送回(不论用户是否已操作)。
+test('树内拖动的移动确认框:弹出后立刻 Tab / ↓ / ⌘⌫ → 焦点留在对话框、不叠出删除确认框、文件不被删', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const readme = path.join(workspaceRoot, 'README.md');
+  const src = rowOf(window, path.join(workspaceRoot, 'src'));
+  await expect(rowOf(window, readme)).toBeVisible({ timeout: 10_000 });
+
+  await rowOf(window, readme).dragTo(src);
+  const dialog = window.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await window.keyboard.press('Tab');
+  await window.waitForTimeout(TREE_FOCUS_WRITEBACK_MS);
+  const inDialog = () => window.evaluate(() => document.activeElement?.closest('.wm-modal-content') != null);
+  expect(await inDialog()).toBe(true);
+  await window.keyboard.press('ArrowDown');
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Backspace' : 'Delete');
+  await window.waitForTimeout(300);
+  expect(await inDialog()).toBe(true);
+  await expect(window.locator('.wm-modal-content')).toHaveCount(1);
+  await expect(window.getByRole('alertdialog')).toHaveCount(0);
+  await dialog.getByRole('button', { name: CANCEL }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await exists(readme)).toBe(true);
+  expect(await exists(path.join(workspaceRoot, 'src', 'README.md'))).toBe(false);
+});
+
 test('Finder 拖到目录行上遇同名:询问框弹出即聚焦初始按钮(取消),树的焦点回写之后仍在对话框里', async ({
   window,
   workspaceRoot,

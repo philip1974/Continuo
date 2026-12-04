@@ -1,6 +1,9 @@
-import { useId } from 'react';
+import { useId, type KeyboardEvent } from 'react';
 import { revealInvisibleChars } from '@/lib/untrusted-text';
 import { Button, Modal } from '@/design';
+import { FOCUSABLE_SELECTOR } from '@/design/Modal';
+import { isEditableTarget } from '@/lib/context-menu-key';
+import { isMacRuntime } from '@/lib/path-cross';
 import { useT } from '@/i18n';
 import { useStableCallback } from '@/lib/use-stable-callback';
 
@@ -71,10 +74,37 @@ function ConfirmDialogBody({
   // 键盘 effect 依赖 onClose,父组件每次重渲换新引用会让它 cleanup 再重跑 → 焦点被拉回
   // [data-autofocus] 确认(危险)按钮、键盘栈重排。Esc / overlay 仍调最新的。
   const handleClose = useStableCallback(onCancel);
+  // Ported from microsoft/vscode src/vs/base/browser/ui/dialog/dialog.ts (Dialog.show 的 keydown 处理,MIT):
+  // macOS ⌘D 触发 index 1 的按钮(「不保存」= alternative;两按钮框的 index 1 是取消,不触发);
+  // 焦点不在可编辑元素时 → / ← 在可聚焦元素间循环(同 Tab / ⇧Tab,首尾回绕;无焦点项时 → 到第一个、← 到最后一个)。
+  // 刻意差异:带 extraActions 的框(保存冲突 [比较, 放弃更改并重新加载, 取消, 覆盖])不绑 ⌘D —— 其按钮顺序与 VSCode
+  // 不对应,index 1 语义不明,不让 ⌘D 丢掉更改。
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const noShiftAlt = !e.shiftKey && !e.altKey;
+    if (isMacRuntime() && e.metaKey && !e.ctrlKey && noShiftAlt && (e.key === 'd' || e.key === 'D')) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (alternativeLabel !== undefined && onAlternative !== undefined && extraActions === undefined) onAlternative();
+      return;
+    }
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    if (e.metaKey || e.ctrlKey || !noShiftAlt || isEditableTarget(e.target)) return;
+    const focusables = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)];
+    if (focusables.length === 0) return;
+    const focusedIndex = focusables.indexOf(e.currentTarget.ownerDocument.activeElement as HTMLElement);
+    const next =
+      e.key === 'ArrowRight'
+        ? (focusedIndex + 1) % focusables.length
+        : (focusedIndex <= 0 ? focusables.length : focusedIndex) - 1;
+    e.preventDefault();
+    e.stopPropagation();
+    focusables[next]!.focus();
+  };
   return (
     <Modal
       visible
       onClose={handleClose}
+      onKeyDown={handleKeyDown}
       // destructive(可能丢数据、须立即决定)用 alertdialog;Modal 的 role 可由调用方覆盖。
       role={destructive ? 'alertdialog' : 'dialog'}
       aria-labelledby={titleId}

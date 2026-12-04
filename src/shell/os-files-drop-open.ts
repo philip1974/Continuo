@@ -2,6 +2,7 @@
 // 两个入口共用:窗口级 drop(App,落在编辑区以外 / 编辑器没处理的 → 活动编辑器组)与编辑器组的 dockview 放置区
 // (explorer-editor-drop:落在组的中央 → 该组,边缘 → 在那一侧拆出新组;VSCode editorDropTarget 对桌面文件同样按落点拆分)。
 // dockview 接收的放下会 stopPropagation,窗口级监听收不到,所以文件夹也要在这里处理。BDD: src/__tests__/os-file-drop/
+import { hasOpenModalIn } from '@/design/Modal';
 import { coApi } from '@/lib/co-api';
 import { captureDropCandidates, hasFiles, MAX_DROP_FILES, resolveDroppedWorkspace } from '@/lib/window-drop';
 import { workspaceRootSelectionGuard } from '@/lib/workspace-root-guard';
@@ -12,6 +13,13 @@ import { basenamePreserveTrailing } from '@/panels/Explorer/path-utils';
 import { takeUnclaimedDroppedPaths } from '@/panels/Editor/editor-media-drop';
 import type { SplitDirection } from '@/panels/Editor/editor-groups-actions';
 import { openDroppedFiles } from './dock/explorer-editor-drop';
+
+function eventDocument(e: Event): Document | null {
+  const target = e.target as Node | null;
+  if (target?.ownerDocument != null) return target.ownerDocument;
+  if (target?.nodeType === 9) return target as Document;
+  return typeof document === 'undefined' ? null : document;
+}
 
 /** 放下的编辑器组(direction:先在它那一侧拆出新组)。缺省 = 活动编辑器组。 */
 export interface OsDropTarget {
@@ -26,6 +34,10 @@ export interface OsDropTarget {
 export function openOsFilesDrop(e: DragEvent, target?: OsDropTarget): void {
   if (!hasFiles(e.dataTransfer)) return; // 边界(E224):共享 hasFiles 早停遍历
   e.preventDefault();
+  // 落点所在文档(主窗或 popout 子窗)有对话框开着 → 不处理(VSCode 对话框遮挡工作台,拖入什么都不发生)。遮罩本身已拦下
+  // 拖放(design Modal);这里兜住落在遮罩之上的层(如通知)冒泡到窗口级的情况。
+  const doc = eventDocument(e);
+  if (doc !== null && hasOpenModalIn(doc)) return;
   const dt = e.dataTransfer;
   if (dt === null) return; // 原生 DragEvent.dataTransfer 可空;hasFiles 已隐含非空,显式收窄
   const open = (paths: readonly string[]): void => void openDroppedFiles(paths, target?.groupId, target?.direction);

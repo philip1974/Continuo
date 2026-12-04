@@ -430,6 +430,7 @@
 
 ## [ConfirmDialog(通用确认对话框)](./confirm-dialog/README.md)
 
+- [`confirm-dialog-keyboard.spec.tsx`](./confirm-dialog/confirm-dialog-keyboard.spec.tsx)
 - [`confirm-dialog.spec.tsx`](./confirm-dialog/confirm-dialog.spec.tsx)
 - [`overwrite-confirm-focus.spec.tsx`](./confirm-dialog/overwrite-confirm-focus.spec.tsx)
 
@@ -494,6 +495,7 @@
 
 ## [design Modal — focus trap / overlay / escape / tab cycle](./design-system-modal/README.md)
 
+- [`modal-drag-block.spec.tsx`](./design-system-modal/modal-drag-block.spec.tsx)
 - [`modal-sync-initial-focus.spec.tsx`](./design-system-modal/modal-sync-initial-focus.spec.tsx)
 - [`modal-viewport.spec.ts`](./design-system-modal/modal-viewport.spec.ts)
 - [`modal.spec.tsx`](./design-system-modal/modal.spec.tsx)
@@ -1859,6 +1861,7 @@
 - [`editor-group-os-drop.spec.ts`](./os-file-drop/editor-group-os-drop.spec.ts)
 - [`editor-os-drop.spec.tsx`](./os-file-drop/editor-os-drop.spec.tsx)
 - [`menu-open-drag.spec.tsx`](./os-file-drop/menu-open-drag.spec.tsx)
+- [`modal-open-drop.spec.tsx`](./os-file-drop/modal-open-drop.spec.tsx)
 - [`window-os-drop.spec.ts`](./os-file-drop/window-os-drop.spec.ts)
 
 ## [path-cross](./path-cross/)
