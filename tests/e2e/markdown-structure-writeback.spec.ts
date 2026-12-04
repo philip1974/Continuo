@@ -534,8 +534,11 @@ test.describe('写不出的块原地改之后 ⌘S:先前存盘的别段改动�
     await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible();
   });
 
-  // 第一百零一轮审计 A 组 1:写不出的段落并进下一块里嵌套的段落(引用的首段),此前仍判原地、按块写回原文,并进来的那段从磁盘消失
-  test('段落写不出期间,下面引用的首段段首退格并进它', async ({ window, workspaceRoot }) => {
+  // 第一百零一轮审计 A 组 1:写不出的段落之后紧接引用,引用首段段首退格的结构改动此前仍判原地、按块写回原文,那段从磁盘消失。
+  // 第 214 轮起这一退格把引用首段提升出引用(milkdown-writing-keys 的 liftQuoteStart,ProseMirror joinBackward / Typora 同),不再并进
+  // 上一块;「并进写不出的上一块」的写回由 structure-writeback.spec 直接执行 joinTextblockBackward 守护。这里在真实 Electron 里守护
+  // 提升(拆开引用的结构改动)发生在写不出期间:⌘S 后文件仍是先前存盘的内容、保持未保存,编辑器里那段不丢也不重复
+  test('段落写不出期间,下面引用的首段段首退格提升出引用', async ({ window, workspaceRoot }) => {
     const doc = 'Intro para\n\n> quote one\n>\n> quote two\n\nTail para\n';
     const file = await openInEdit(window, workspaceRoot, 'join-nested-into-lossy.md', doc);
     await caretAt(window, 'Intro para', true);
@@ -546,8 +549,14 @@ test.describe('写不出的块原地改之后 ⌘S:先前存盘的别段改动�
     await caretAt(window, 'quote one', false);
     await window.keyboard.press('Backspace');
     await expect
-      .poll(() => window.evaluate((sel) => [...document.querySelectorAll(`${sel} > p`)].map((p) => p.textContent), PM))
-      .toEqual(['Intro para.quote one', 'Tail paraX']);
+      .poll(() =>
+        window.evaluate(
+          (sel) =>
+            [...document.querySelectorAll(`${sel} > p, ${sel} > blockquote`)].map((el) => `${el.tagName}:${el.textContent}`),
+          PM,
+        ),
+      )
+      .toEqual(['P:Intro para.', 'P:quote one', 'BLOCKQUOTE:quote two', 'P:Tail paraX']);
     await window.keyboard.press('ControlOrMeta+KeyS');
     await window.waitForTimeout(1_500); // 保存落盘(写回的是先前写出的内容,没有可等的变化)
     expect(await readFile(file, 'utf8')).toBe('Intro para\n\n> quote one\n>\n> quote two\n\nTail paraX\n');
