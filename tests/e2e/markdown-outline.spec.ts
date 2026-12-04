@@ -514,6 +514,34 @@ test('侧栏隐藏期间换了活动文档 → ⇧⌘E / ⌘0 仍回到大纲树
   }
 });
 
+// 第 274 轮 A1:同上路径但换到的文档没有标题 —— 解析完树被空状态替换、卸载,焦点回退文件树(确定无内容 → 文件树),不落 body
+test('侧栏隐藏期间换到没有标题的 Markdown → ⇧⌘E 回退文件树', async ({ window, workspaceRoot }) => {
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  writeFileSync(path.join(workspaceRoot, 'n.md'), 'just body text\n');
+  await openDoc(window, workspaceRoot);
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('outline.focus'));
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree).toBeActiveElement({ timeout: 5_000 });
+  const cm = window.locator('.cm-content');
+  const sidebar = window.locator('[data-workbench-part="sidebar"]');
+
+  await window.keyboard.press('ControlOrMeta+Digit1');
+  await expect(cm).toBeActiveElement();
+  await window.keyboard.press('ControlOrMeta+B');
+  await expect(sidebar).toBeHidden();
+  await window.keyboard.press('ControlOrMeta+P');
+  await pickerInput(window).fill('n.md');
+  await expect(options(window).first()).toContainText('n.md');
+  await window.keyboard.press('Enter');
+  await expect(cm).toContainText('just body text');
+  await window.keyboard.press('ControlOrMeta+Shift+E');
+  await expect(sidebar).toBeVisible();
+  await expect(tree).toHaveCount(0);
+  await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
+  await expect(window.locator('[data-workbench-part="sidebar"] [data-sidebar-view="explorer"] :focus')).toHaveCount(1);
+});
+
 test('大纲视图:折叠 / 过滤词按文档分别记(VSCode _treeStates)—— 换到同名标题的文档不受影响,换回时折叠恢复、过滤词清空', async ({
   window,
   workspaceRoot,

@@ -35,6 +35,7 @@ import { treeRowClassName } from '@/plugins/picker/picker-row';
 import { isVirtualIndexRendered } from '@/plugins/picker/use-picker-list';
 import { getPopoutDocuments, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { subscribeDockPanelVisibility } from '@/shell/dock/visible-panel-type';
+import { focusWorkbenchPart } from '@/shell/focus-parts';
 import { isEditorGroupCoveredByEditorArea } from '@/panels/Editor/editor-groups-actions';
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
 import { ExplorerVisibleContext } from '@/panels/Explorer/visibility';
@@ -404,16 +405,25 @@ function OutlineBody({ id }: { readonly id: string }) {
   // 解析失败 / 无大纲(非 Markdown 或没有标题:既无树也无过滤框)→ 请求作废、焦点不动(VSCode outlinePane.focus():
   // `_editorControlChangePromise.then(() => { super.focus(); this._tree?.domFocus(); })` —— 建不出大纲时 `_tree` 为 undefined,
   // 无符号时树 display:none;`super.focus()` = ViewPane.focus → `.pane` 元素 focus(),它没有 tabindex,不获焦)。
+  // 例外:请求来自解析中被聚焦的树(⇧⌘E / ⌘0 / F6 回到上次获焦的大纲,见树的 onFocus)而结果确定无内容 / 解析失败 → 树被空状态
+  // 替换、卸载,焦点仍在它上面或已随卸载落 body 时回退侧栏落点(文件树;同 focus-parts lastViewTarget「确定无内容 → 文件树」),
+  // 焦点已被移走则不动。
   const loading = data.status === 'loading';
   const failed = data.status === 'error';
+  const busyFocusRef = useRef<{ readonly request: number; readonly tree: HTMLElement } | null>(null);
   useEffect(() => {
     if (loading || focusRequest === useOutlineStore.getState().focusHandled) return;
     useOutlineStore.getState().cancelFocusRequest();
-    if (failed) return;
-    if (rows.length > 0) {
+    const busy = busyFocusRef.current?.request === focusRequest ? busyFocusRef.current : null;
+    busyFocusRef.current = null;
+    let target: HTMLElement | null = null;
+    if (!failed && rows.length > 0) {
       if (activeIndex < 0) useOutlineStore.getState().setActiveId(rows[0]!.id);
-      treeRef.current?.focus();
-    } else filterRef.current?.focus();
+      target = treeRef.current;
+    } else if (!failed) target = filterRef.current;
+    target?.focus();
+    const lost = document.activeElement;
+    if (!target && busy && (lost === null || lost === document.body || lost === busy.tree)) focusWorkbenchPart('sidebar');
   }, [focusRequest, loading, failed, rows, activeIndex]);
 
   // VSCode documentSymbolsOutline.reveal:光标到标题开头(双击 = 选中整节 symbol.range),NearTopIfOutsideViewport
@@ -520,12 +530,16 @@ function OutlineBody({ id }: { readonly id: string }) {
           aria-activedescendant={activeRendered ? rowDomId(activeIndex) : undefined}
           onKeyDown={onTreeKeyDown}
           onMouseDown={onTreeMouseDown}
-          onFocus={() => {
+          onFocus={(e) => {
             // 指针按下引起的获焦不设默认行:否则滚到第一行,click 落到别处(由点到的行设活动行;同搜索结果树)
             if (pointerDownRef.current) return;
             // 解析中被聚焦(回到上次获焦的大纲)→ 走「聚焦到大纲视图」的兑现机制:解析完聚焦树(VSCode outlinePane.focus() 等
-            // _editorControlChangePromise 再 domFocus);解析失败 / 换文档 / 收起 / 隐藏侧栏时作废,不永远挂起
-            if (loading) useOutlineStore.getState().requestFocus();
+            // _editorControlChangePromise 再 domFocus);解析失败 / 换文档 / 收起 / 隐藏侧栏时作废,不永远挂起;确定无内容 /
+            // 解析失败回退文件树(见上方兑现 effect)
+            if (loading) {
+              useOutlineStore.getState().requestFocus();
+              busyFocusRef.current = { request: useOutlineStore.getState().focusRequest, tree: e.currentTarget };
+            }
             if (activeIndex < 0 && rows.length > 0) useOutlineStore.getState().setActiveId(rows[0]!.id);
           }}
           className="relative min-h-0 flex-1 overflow-auto outline-none focus-visible:outline-solid focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-focus-ring"

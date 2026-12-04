@@ -34,7 +34,9 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    (命令面板开着则关掉);popout 子窗里按键 → 选择器画在该子窗,目标是该子窗的编辑器组。
    另有 `outline.focus`「资源管理器: 聚焦到大纲视图」(VSCode 同,无默认键):显示侧栏、展开大纲分区、焦点进大纲树。
    大纲获焦后离开,⌘0 / F6 / ⇧F6 回到侧栏 → 回到大纲树(VSCode lastFocusedPane;收起后回退文件树,见 `keyboard-focus-parity` 第 10 条);
-   回来时大纲还在解析 → 焦点先落到解析中的树(`aria-busy`),获焦即发出下述聚焦请求,解析完聚焦树(第 273 轮 A1)。
+   回来时大纲还在解析 → 焦点先落到解析中的树(`aria-busy`),获焦即发出下述聚焦请求,解析完聚焦树(第 273 轮 A1);
+   新文档确定无内容(没有标题)/ 解析失败 → 树被空状态替换、卸载,焦点仍在它上面或已随卸载落 body 时回退文件树(同「确定无内容 →
+   文件树」,第 274 轮 A1),焦点已被移走则不动。
    大纲收起(默认)/ 侧栏隐藏时同样聚焦(VSCode `viewsService.openView(id, true)`):已兑现到的请求序号记在 store(`focusHandled`,
    同搜索面板),展开后新挂载的正文兑现尚未兑现的请求,解析中先等结果;手动收起再展开、重挂载不重复聚焦。
    请求是一次性的(第 137 轮 A1;第 138 轮去掉超时;第 139 轮 A2 改回失败不聚焦。VSCode `outlinePane.focus()` =

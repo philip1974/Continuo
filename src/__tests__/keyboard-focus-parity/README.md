@@ -140,8 +140,10 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
   大纲还在解析(侧栏隐藏时大纲不解析,隐藏期间换了活动文档 → 显示后的下一帧新文档还没解析完;第 273 轮 A1)→ 落到解析中的大纲树
   (`aria-busy`,无行 tabindex=-1),其获焦转成「聚焦到大纲视图」请求,解析完聚焦树(VSCode `outlinePane.focus()` 等
   `_editorControlChangePromise` 再 `domFocus`);不清记录、不回退文件树。解析失败 / 换文档 / 收起 / 隐藏侧栏照该请求的规则作废
-  (见 `markdown-outline` 第 2 条),不永远挂起。
+  (见 `markdown-outline` 第 2 条),不永远挂起;解析结果确定无内容(没有标题)/ 解析失败 → 树卸载,焦点仍在它上面或已落 body
+  时回退文件树(第 274 轮 A1),焦点已被移走不动。
   e2e:`tests/e2e/markdown-outline.spec.ts`「大纲获焦后 ⌘0 / F6 / ⇧F6 …」「⇧⌘E / 侧栏隐藏时 ⌘0 …」「侧栏隐藏期间换了活动文档 …」
+  「侧栏隐藏期间换到没有标题的 Markdown …」
 - ⌘0 归它:重置缩放只剩 VSCode 的 ⌘Numpad0(菜单「显示 › 重置缩放」把 ⌘NumPad0 写进标签、不设 accelerator —— macOS 上 `num0`
   accelerator 会被主键盘 ⌘0 触发;见 `src/__tests__/window-zoom/`、`src/__tests__/app-menu-bar/` 第 2 条)
 - 终端里 ⌘0 让出(带 Meta),Win/Linux 的 Ctrl+0 照常进 shell(不在 VSCode commandsToSkipShell 默认列表)

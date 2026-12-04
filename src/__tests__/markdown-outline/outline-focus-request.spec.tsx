@@ -231,6 +231,53 @@ describe('「聚焦到大纲视图」请求的兑现与作废', () => {
     await waitFor(() => expect(requestSettled()).toBe(true));
   });
 
+  // 第 274 轮 A1:回到解析中的大纲树后,新文档确定无内容(没有标题)/ 解析失败 → 树被空状态替换、卸载,焦点不留在 body,
+  // 回退文件树(同 lastViewTarget「确定无内容 → 文件树」);焦点已被用户移走 → 不抢
+  describe.each([
+    ['没有标题', true],
+    ['解析失败', false],
+  ] as const)('回到解析中的大纲后新文档%s', (_label, ok) => {
+    async function setup() {
+      mountEditor('/w/a.md');
+      useOutlineStore.getState().setExpanded(true);
+      render(
+        <aside data-workbench-part="sidebar">
+          <div role="treeitem" tabIndex={0} aria-selected="false" data-testid="file-row">
+            a.md
+          </div>
+          <Sidebar />
+        </aside>,
+      );
+      await settle();
+      await waitFor(() => expect(items()).toHaveLength(3));
+      const tree = screen.getByRole('tree');
+      tree.focus();
+      noteSidebarFocus(tree);
+      const n = mountEditor('/w/n.md', 'plain text\n');
+      n.focus();
+      await waitFor(() => expect(pending).toHaveLength(1));
+      act(() => expect(focusLastSidebarView()).toBe(true));
+      expect(document.activeElement?.getAttribute('aria-busy')).toBe('true');
+      return n;
+    }
+
+    it('焦点仍在解析中的树 → 解析完回退文件树(不落 body)', async () => {
+      await setup();
+      await settle(ok);
+      await waitFor(() => expect(requestSettled()).toBe(true));
+      expect(document.querySelector('[data-outline-empty]')).not.toBeNull();
+      expect(document.activeElement).toBe(screen.getByTestId('file-row'));
+    });
+
+    it('解析期间焦点已移回编辑器 → 解析完不抢焦点', async () => {
+      const n = await setup();
+      n.focus();
+      await settle(ok);
+      await waitFor(() => expect(requestSettled()).toBe(true));
+      expect(n.hasFocus).toBe(true);
+    });
+  });
+
   it('无超时:请求发出后很久(1 分钟)才解析完 → 照样聚焦树(VSCode 只等 promise,大文档首次解析可超过数秒)', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
     const v = mountEditor('/w/a.md');
