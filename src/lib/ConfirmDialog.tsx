@@ -2,7 +2,7 @@ import { useId, type KeyboardEvent } from 'react';
 import { revealInvisibleChars } from '@/lib/untrusted-text';
 import { Button, Modal } from '@/design';
 import { FOCUSABLE_SELECTOR } from '@/design/Modal';
-import { isEditableTarget } from '@/lib/context-menu-key';
+import { isNativeTextInput } from '@/lib/native-text-input';
 import { isMacRuntime } from '@/lib/path-cross';
 import { useT } from '@/i18n';
 import { useStableCallback } from '@/lib/use-stable-callback';
@@ -79,6 +79,8 @@ function ConfirmDialogBody({
   // 焦点不在可编辑元素时 → / ← 在可聚焦元素间循环(同 Tab / ⇧Tab,首尾回绕;无焦点项时 → 到第一个、← 到最后一个)。
   // 刻意差异:带 extraActions 的框(保存冲突 [比较, 放弃更改并重新加载, 取消, 覆盖])不绑 ⌘D —— 其按钮顺序与 VSCode
   // 不对应,index 1 语义不明,不让 ⌘D 丢掉更改。
+  // 「可编辑」只认文本类输入框 / 文本域 / contenteditable:VSCode 的勾选框是 div(toggle.ts),不算可编辑,
+  // 勾选框获焦(移动确认的「不再询问」)时 ← / → 照样循环。
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const noShiftAlt = !e.shiftKey && !e.altKey;
     if (isMacRuntime() && e.metaKey && !e.ctrlKey && noShiftAlt && (e.key === 'd' || e.key === 'D')) {
@@ -88,7 +90,8 @@ function ConfirmDialogBody({
       return;
     }
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    if (e.metaKey || e.ctrlKey || !noShiftAlt || isEditableTarget(e.target)) return;
+    const editable = isNativeTextInput(e.target) || (e.target as HTMLElement).isContentEditable === true;
+    if (e.metaKey || e.ctrlKey || !noShiftAlt || editable) return;
     const focusables = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)];
     if (focusables.length === 0) return;
     const focusedIndex = focusables.indexOf(e.currentTarget.ownerDocument.activeElement as HTMLElement);

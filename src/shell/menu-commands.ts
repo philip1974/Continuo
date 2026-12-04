@@ -9,6 +9,7 @@ import { coApi } from '@/lib/co-api';
 import { tWithFallback } from '@/i18n';
 import { hasOpenModalIn } from '@/design/Modal';
 import { isInsideMenu } from '@/lib/menu-focus';
+import { isNativeTextInput } from '@/lib/native-text-input';
 import { isTerminalElement, whenHoldsInDocument } from '@/lib/editor-text-focus';
 import { TERMINAL_KEPT_COMMAND_IDS } from '@/panels/Terminal/terminal-hotkeys';
 import { runRegisteredCommand } from '@/lib/run-contributed-action';
@@ -121,16 +122,6 @@ function runFocusedEditorSelectAll(doc: Document): boolean {
 }
 
 type UndoRedoOp = 'undo' | 'redo';
-
-// 有原生文本撤销的 input 类型(另加无 type:其 type 为 text)。勾选框 / 单选框 / 按钮 / 滑块等没有可撤销的文字,原生撤销作用于
-// 整页共用的撤销栈,会改掉别处的输入框并把焦点拽过去
-const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'password', 'email', 'number']);
-
-/** 原生文本输入框 / 文本域(含编辑器内查找框、文件树改名框、终端的 textarea)。 */
-function isNativeTextInput(el: Element | null): boolean {
-  if (el?.tagName === 'TEXTAREA') return true;
-  return el?.tagName === 'INPUT' && TEXT_INPUT_TYPES.has((el as HTMLInputElement).type);
-}
 
 /** 焦点在编辑器正文里(ProseMirror,含其代码块;CodeMirror 的 contentDOM)。输入框 / 文本域不算(编辑器内的查找框是原生输入框)。 */
 function isEditorTextElement(el: Element | null): boolean {

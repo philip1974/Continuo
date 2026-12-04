@@ -155,6 +155,33 @@ test('树内拖动的移动确认框:弹出后立刻 Tab / ↓ / ⌘⌫ → 焦�
   expect(await exists(path.join(workspaceRoot, 'src', 'README.md'))).toBe(false);
 });
 
+// 第 256 轮 A1:「不再询问」勾选框获焦时 ← / → 曾不动(勾选框被当成可编辑元素);VSCode 的勾选框是 div,照样循环。
+test('树内拖动的移动确认框:焦点在「不再询问」勾选框上 → / ← 在按钮间循环,勾选状态不变', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const readme = path.join(workspaceRoot, 'README.md');
+  const src = rowOf(window, path.join(workspaceRoot, 'src'));
+  await expect(rowOf(window, readme)).toBeVisible({ timeout: 10_000 });
+
+  await rowOf(window, readme).dragTo(src);
+  const dialog = window.getByRole('dialog');
+  const box = dialog.getByRole('checkbox', { name: DONT_ASK });
+  await expect(dialog.getByRole('button', { name: MOVE })).toBeFocused();
+  await window.waitForTimeout(TREE_FOCUS_WRITEBACK_MS);
+  await box.focus();
+  await window.keyboard.press('ArrowRight');
+  await expect(dialog.getByRole('button', { name: CANCEL })).toBeFocused();
+  await window.keyboard.press('ArrowLeft');
+  await expect(box).toBeFocused();
+  await window.keyboard.press('ArrowLeft');
+  await expect(dialog.getByRole('button', { name: MOVE })).toBeFocused();
+  await expect(box).not.toBeChecked();
+  await dialog.getByRole('button', { name: CANCEL }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await exists(readme)).toBe(true);
+});
+
 test('Finder 拖到目录行上遇同名:询问框弹出即聚焦初始按钮(取消),树的焦点回写之后仍在对话框里', async ({
   window,
   workspaceRoot,

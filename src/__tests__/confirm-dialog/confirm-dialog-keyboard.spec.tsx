@@ -71,6 +71,47 @@ describe('ConfirmDialog — ← / → 在按钮间循环', () => {
     fireEvent.keyDown(content, { key: 'ArrowLeft' });
     expect(label()).toBe('保存');
   });
+
+  // 第 256 轮:VSCode 的勾选框是 div(toggle.ts),不算可编辑 → 勾选框获焦时 ← / → 照样循环;只有文本类输入框 / 文本域 /
+  // contenteditable 把方向键留给光标移动。
+  function renderWithControl(control: React.ReactNode) {
+    render(
+      <ConfirmDialog
+        open
+        title="移动"
+        description={<label>{control}不再询问</label>}
+        confirmLabel="移动"
+        cancelLabel="取消"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+  }
+
+  it('焦点在「不再询问」勾选框上 → / ← 循环到按钮,勾选状态不变', () => {
+    renderWithControl(<input type="checkbox" data-testid="dont-ask" />);
+    const box = document.querySelector<HTMLInputElement>('[data-testid="dont-ask"]')!;
+    box.focus();
+    fireEvent.keyDown(box, { key: 'ArrowRight' });
+    expect(label()).toBe('取消');
+    box.focus();
+    fireEvent.keyDown(box, { key: 'ArrowLeft' });
+    expect(label()).toBe('移动'); // 勾选框是第一个可聚焦项 → 回绕到最后
+    expect(box.checked).toBe(false);
+  });
+
+  it.each([
+    ['无 type 的 input', <input key="i" data-testid="field" />],
+    ['type=search', <input key="i" type="search" data-testid="field" />],
+    ['textarea', <textarea key="t" data-testid="field" />],
+  ])('焦点在文本类控件(%s)上 → / ← 留给光标,不移动焦点', (_name, control) => {
+    renderWithControl(control);
+    const field = document.querySelector<HTMLElement>('[data-testid="field"]')!;
+    field.focus();
+    fireEvent.keyDown(field, { key: 'ArrowRight' });
+    fireEvent.keyDown(field, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(field);
+  });
 });
 
 describe('ConfirmDialog — macOS ⌘D 触发「不保存」', () => {
