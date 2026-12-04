@@ -26,6 +26,7 @@ import { useWorkspaceStore } from '../../stores/workspace.store';
 import { openGotoLine } from '../../panels/Editor/editor-commands';
 import { rangeHighlightOf } from '../../panels/Editor/codemirror-symbol-reveal';
 import { registerTextCommandRunner } from '../../panels/Editor/editor-text-commands';
+import { registerSearchEditorHandle } from '../../panels/SearchEditor/search-editor-open';
 import { TEXT_EDITOR_ATTR } from '../../lib/editor-text-focus';
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { setDockApi } from '@/shell/dock/dock-api-ref';
@@ -322,6 +323,34 @@ describe('Quick Open `:` 模式', () => {
       expect(useQuickOpenStore.getState().isOpen).toBe(false);
       await waitFor(() => expect(cursorLine(v)).toBe(20));
       expect(dock.editorVisible()).toBe(true);
+    });
+
+    // 第 270 轮 A1:活动 tab 是搜索编辑器 → 目标是其结果区(VSCode SearchEditor.getControl(),与焦点无关);此前只认文本编辑器视图,提示先打开文本编辑器
+    it('终端挡住搜索编辑器 → 提示当前行;输入 8 回车 → 先露出编辑器组,结果区光标落到第 8 行', async () => {
+      const parent = document.createElement('div');
+      document.body.appendChild(parent);
+      const r = new EditorView({ state: EditorState.create({ doc: lines(30) }), parent });
+      const SEARCH = '/w/s.code-search';
+      useEditorStore.getState().openTab(createTab(SEARCH, ''));
+      const unregister = registerSearchEditorHandle(SEARCH, 'editor', { focusNextResult: () => {}, resultView: () => r });
+      try {
+        const dock = dockCoveredBy(r, 'terminal');
+        expect(r.dom.isConnected).toBe(false);
+        openGotoLine();
+        render(<QuickOpenModal />);
+        expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe(
+          '当前行：1，字符：1。键入要导航到的行号（介于 1 和 30 之间）。',
+        );
+        type(':8');
+        fireEvent.keyDown(input(), { key: 'Enter' });
+        expect(useQuickOpenStore.getState().isOpen).toBe(false);
+        await waitFor(() => expect(cursorLine(r)).toBe(8));
+        expect(dock.editorVisible()).toBe(true);
+      } finally {
+        unregister();
+        r.dom.parentElement?.remove();
+        r.destroy();
+      }
     });
 
     it.each([['settings'], ['settings', 'terminal']])('%s 挡住(最后一个在最前)→ 提示先打开文本编辑器', (...covers) => {

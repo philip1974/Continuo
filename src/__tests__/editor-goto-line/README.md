@@ -16,7 +16,8 @@
      位置项、查询框里 ⌃G)→ 目标为其结果区(第 262 轮 A1;VSCode getActiveCodeEditor 取 SearchEditor.getControl();此前提示「请先打开
      文本编辑器」);编辑器组被同 dock 组的**终端 / 输出**挡住 → 照常作用于其活动文本编辑器(视图 DOM 摘下也从编辑器状态取),
      Enter 先露出编辑器组再定位,预览期间不露出(与大纲 / ⇧⌘O 同一规则 `isEditorGroupCoveredByEditorArea`;VSCode 转到行作用于
-     活动编辑器,与焦点在终端无关;第 269 轮 A1,此前提示「请先打开文本编辑器」、输入行号无反应);被设置页等编辑器区面板挡住
+     活动编辑器,与焦点在终端无关;第 269 轮 A1,此前提示「请先打开文本编辑器」、输入行号无反应;活动 tab 是搜索编辑器时同样
+     取其结果区并先露出编辑器组,第 270 轮 A1);被设置页等编辑器区面板挡住
      (同组终端在更前面也算)→ 提示先打开文本编辑器(`gotoLineTextTarget`);
    - `:N` / `:N:C`(也认 `N,C`、`N#C`;负数行从末尾数,`:-1` = 最后一行)→ 列表只有一行「转到第 N 行。」/「转到第 N 行第 C 个
      字符。」,**实时预览**:目标居中、该行加 `.cm-rangeHighlight` 整行淡底,焦点留在输入框;预览**不移动光标**(VSCode
@@ -56,5 +57,5 @@
 - `goto-line-parse.spec.ts`:解析与夹取
 - `goto-line-command.spec.ts`:命令注册、执行、⌃G 分发、终端不让出
 - `goto-line-quick-open.spec.tsx`:Quick Open `:` 模式(预览 / Enter / Esc / 越界 / 无编辑器 / 折叠不被预览展开 / 编辑器组被挡住);e2e
-  `tests/e2e/goto-line.spec.ts`「终端挡住编辑器组…」
+  `tests/e2e/goto-line.spec.ts`「终端挡住编辑器组…」、`tests/e2e/search-editor.spec.ts`「终端挡住搜索编辑器…」
 - `codemirror-keys.spec.ts`:CodeMirror 键位去冲突

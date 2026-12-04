@@ -208,36 +208,45 @@ function activeTabTarget(): { readonly groupId: string; readonly tabId: string }
 export interface CommandTextTarget {
   readonly view: EditorView;
   readonly tab?: { readonly groupId: string; readonly tabId: string };
+  /** 视图是编辑器组活动搜索编辑器的结果区时为该组(转到行确认时露出该组;不记导航,故不放进 tab)。 */
+  readonly searchEditorGroupId?: string;
+}
+
+/**
+ * 编辑器组活动 tab 的 CodeMirror 视图(不论 DOM 是否接在文档上):文本编辑器 → 其视图(带 tab);搜索编辑器 → 其结果区
+ *(VSCode getActiveCodeEditor 取 SearchEditor.getControl());都不是 → undefined。
+ */
+function activeTabTextTarget(tab: { readonly groupId: string; readonly tabId: string }): CommandTextTarget | undefined {
+  const view = liveEditorViewOf(tab.tabId, tab.groupId);
+  if (view) return { view, tab };
+  const results = searchEditorHandleOf(tab.tabId, tab.groupId)?.resultView();
+  return results ? { view: results, searchEditorGroupId: tab.groupId } : undefined;
 }
 
 /**
  * 命令作用的文本视图(文本命令与转到行同一规则):触发窗口里获焦的文本编辑器视图,否则编辑器组(可见时)活动 tab 的
- * CodeMirror 视图 —— 活动 tab 是搜索编辑器时为其结果区(VSCode getActiveCodeEditor 取 SearchEditor.getControl();如点状态栏
- * 位置项、查询框里 ⌃G);都没有 → undefined。
+ * CodeMirror 视图 —— 活动 tab 是搜索编辑器时为其结果区(如点状态栏位置项、查询框里 ⌃G);都没有 → undefined。
  */
 export function commandTextTarget(): CommandTextTarget | undefined {
   const tab = activeTabTarget();
-  const active = tab && liveEditorViewOf(tab.tabId, tab.groupId);
-  const activeView = active?.dom.isConnected ? active : undefined;
+  const own = tab && activeTabTextTarget(tab);
+  const active = own?.view.dom.isConnected ? own : undefined;
   const focused = focusedTextView();
-  if (focused && focused !== activeView) return { view: focused };
-  if (activeView && tab) return { view: activeView, tab };
-  const results = tab && searchEditorHandleOf(tab.tabId, tab.groupId)?.resultView();
-  return results?.dom.isConnected ? { view: results } : undefined;
+  if (focused && focused !== active?.view) return { view: focused };
+  return active;
 }
 
 /**
- * 转到行(⌃G)的目标:同 commandTextTarget;另外编辑器组只被终端 / 输出等视图挡住(视图 DOM 已摘下)时仍取其活动 tab 的视图 ——
- * 与大纲 / ⇧⌘O 同一规则(isEditorGroupCoveredByEditorArea;VSCode 转到行作用于活动编辑器,与焦点在终端无关),确认时先露出该组
- *(revealEditorGroupPanel)。被设置页 / 差异 tab 等编辑器区面板挡住 → 没有(第 269 轮)。
+ * 转到行(⌃G)的目标:同 commandTextTarget;另外编辑器组只被终端 / 输出等视图挡住(视图 DOM 已摘下)时仍取其活动 tab 的视图
+ *(含搜索编辑器结果区,第 270 轮)—— 与大纲 / ⇧⌘O 同一规则(isEditorGroupCoveredByEditorArea;VSCode 转到行作用于活动编辑器,
+ * 与焦点在终端无关),确认时先露出该组(revealEditorGroupPanel)。被设置页 / 差异 tab 等编辑器区面板挡住 → 没有(第 269 轮)。
  */
 export function gotoLineTextTarget(): CommandTextTarget | undefined {
   const target = commandTextTarget();
   if (target) return target;
   const tab = activeTabTarget();
   if (!tab || isEditorGroupCoveredByEditorArea(tab.groupId)) return undefined;
-  const view = liveEditorViewOf(tab.tabId, tab.groupId);
-  return view ? { view, tab } : undefined;
+  return activeTabTextTarget(tab);
 }
 
 /** 活动 tab 是 Markdown 编辑 / 预览(Milkdown)→ 查找类命令转给其查找条;其余命令(含替换)静默。 */

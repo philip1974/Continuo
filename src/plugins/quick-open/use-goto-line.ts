@@ -109,7 +109,8 @@ export function useGotoLine(
     const { view } = target;
     close();
     // 编辑器组被终端 / 输出挡住 → 先露出(同 ⇧⌘O;预览期间视图不可见,预览不生效)
-    if (target.tab) revealEditorGroupPanel(target.tab.groupId);
+    const groupId = target.tab?.groupId ?? target.searchEditorGroupId;
+    if (groupId !== undefined) revealEditorGroupPanel(groupId);
     void loadScrollToLine().then(
       (scrollToLine) => {
         if (!view.dom.isConnected) return;

@@ -177,6 +177,36 @@ test('搜索编辑器:状态栏行列 / 统计按结果区,无编码 / 行尾项
   }
 });
 
+// 第 270 轮 A1:终端挡住搜索编辑器(同 dock 组、终端在前,结果区 DOM 被摘下)→ 转到行照常作用于其结果区,Enter 先露出编辑器组
+//(VSCode GotoLineQuickAccessProvider 取活动编辑器 SearchEditor.getControl(),与焦点在终端无关);此前提示「请先打开文本编辑器」
+test('终端挡住搜索编辑器:转到行输入 3 回车 → 露出搜索编辑器,结果区光标落到第 3 行', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui876-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui876-ws-'));
+  writeFileSync(path.join(ws, 'c.ts'), FILE);
+  const { app, win } = await launch(ud, ws);
+  try {
+    await searchViewOpenInEditor(win, 'needle');
+    await expect.poll(() => resultsText(win), { timeout: 10_000 }).toContain('c.ts:\n');
+    expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+    await expect(win.locator('[role=tab][data-panel-id^="terminal-"]').first()).toBeVisible({ timeout: 15_000 });
+    await expect(win.locator(`${SE} .cm-content`)).toHaveCount(0); // 终端与编辑器同 dock 组,搜索编辑器被挡住
+    expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.gotoLine'))).toBe(true);
+    const input = win.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
+    await expect(input).toHaveValue(':');
+    await win.keyboard.type('3');
+    await expect(win.getByRole('option')).toContainText('3');
+    await win.keyboard.press('Enter');
+    await expect(input).toBeHidden();
+    await expect(win.locator(`${SE} .cm-content`)).toBeVisible();
+    await expect.poll(() => resultsCursorLine(win), { timeout: 5_000 }).toBe(3);
+  } finally {
+    await closeDiscardingUnsaved(app);
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 test('⌘S 另存为 .code-search;关掉重开 / 重启恢复查询与结果;再搜索变脏、⌘S 存回', async () => {
   test.setTimeout(120_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'ui268-ud-'));
