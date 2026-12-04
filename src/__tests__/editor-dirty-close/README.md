@@ -26,3 +26,6 @@
   覆盖框取消 → tab 保持打开且仍脏
 - 保存失败 → tab 保持打开(仍脏)+ 错误提示
 - 不保存 → 不写盘,tab 关闭
+- 关闭的脏 tab 不是活动 tab(点它的 × / 中键):确认框弹出前先切到该 tab(编辑区显示它),取消后停在该 tab;单个与批量同
+  (VSCode editorGroupView.doHandleCloseConfirmation:询问前 `!activeEditor.matches(editor)` 则 doOpenEditor)。
+  `tests/e2e/editor-tab-close-no-reveal.spec.ts`

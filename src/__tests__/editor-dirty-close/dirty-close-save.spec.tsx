@@ -127,6 +127,29 @@ describe('关闭脏 tab:保存 / 不保存 / 取消', () => {
     expect(mocks.error).toHaveBeenCalledTimes(1);
   });
 
+  // VSCode editorGroupView.doHandleCloseConfirmation:询问前被关的不是活动编辑器 → 先 doOpenEditor 切过去(单个与批量同);
+  // 取消后停在该 tab。
+  it('点非活动脏 tab 的 × → 确认框弹出前先切到该 tab;取消后停在该 tab', async () => {
+    const B = '/work/b.ts';
+    useEditorStore.setState({
+      tabs: [
+        { id: PATH, filePath: PATH, content: 'mine', originalContent: 'orig', dirty: true },
+        { id: B, filePath: B, content: 'bee', originalContent: 'bee', dirty: false },
+      ],
+      activeTabId: B,
+    });
+    render(<EditorPanel />);
+    expect((await screen.findByTestId('code-editor')).textContent).toBe('bee');
+    fireEvent.click(screen.getByRole('button', { name: t('shell.tab.close', { title: 'a.ts' }) }));
+    expect(screen.getByText(TITLE())).toBeTruthy();
+    expect(useEditorStore.getState().activeTabId).toBe(PATH);
+    expect((await screen.findByTestId('code-editor')).textContent).toBe('mine');
+    await click(screen.getByRole('button', { name: t('panels.explorer.confirm.cancel') }));
+    expect(screen.queryByText(TITLE())).toBeNull();
+    expect(useEditorStore.getState().tabs).toHaveLength(2);
+    expect(useEditorStore.getState().activeTabId).toBe(PATH);
+  });
+
   it('不保存 → 不写盘,关闭 tab', async () => {
     await openCloseDialog();
     await click(dontSaveButton());

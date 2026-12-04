@@ -653,9 +653,12 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       notifyThrownError(err);
     }
   });
-  // 弹单文件「保存 / 不保存 / 取消」确认框;批量时先切到该 tab(VSCode 同)。
+  // 弹单文件「保存 / 不保存 / 取消」确认框;先切到该 tab(单个与批量同,取消后停在该 tab —— VSCode doHandleCloseConfirmation
+  // 询问前被关的不是活动编辑器就先 doOpenEditor)。
   const askCloseCandidate = useStableCallback((candidate: TabChrome & { readonly batch: BatchClose }) => {
-    if (candidate.batch.closeIds.length > 1) useEditorStore.getState().switchTab(candidate.id, { groupId });
+    if (candidate.batch.closeIds.length > 1 || groupActiveTabIdOf(useEditorStore.getState(), groupId) !== candidate.id) {
+      useEditorStore.getState().switchTab(candidate.id, { groupId });
+    }
     setCloseCandidate(candidate);
   });
   // 关闭时按生效自动保存模式直接保存、不弹框(VSCode doHandleCloseConfirmation,见 auto-save-config.savesOnClose)。
@@ -694,7 +697,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     askCloseCandidate(candidate);
   });
   // 关闭 tab(单个 × / ⌘W / 中键,与右键「关闭其他 / 关闭右侧 / 关闭已保存 / 全部关闭」同一路径):只有 1 个脏 tab → 确认它
-  // (保存 / 不保存 / 取消;批量时先切到该 tab,VSCode 同);多于 1 个 → onTabsCloseRequest 先弹合并框,选「全部保存」
+  // (保存 / 不保存 / 取消;先切到该 tab,VSCode 同);多于 1 个 → onTabsCloseRequest 先弹合并框,选「全部保存」
   // (saveAll)后不再逐个确认,按顺序保存(saveAndAdvance)。全部处理完才一起关闭;任一处取消 / 失败 → 整批不关。
   // closeCandidate 声明在 useAutoSave 之前,确认框开着时暂停 autosave。BDD: src/__tests__/tab-context-menu/
   const advanceBatchClose = useCallback(

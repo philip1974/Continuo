@@ -88,6 +88,16 @@
   按 tab 与 tab 栏的可视矩形直接设 tab 栏 `scrollLeft` —— 在左侧外左缘贴齐、在右侧外右缘贴齐、已可见不动;两侧各让出渐隐遮罩宽度
   (24px,滚动量夹在 [0, 最大] 内,到头时该侧遮罩本就不显示),滚入后关闭按钮不被遮罩盖住,落在遮罩下的 tab 也算不可见
   (VSCode 无侧边渐隐,贴边对齐;`tests/e2e/editor-many-tabs-active-visible.spec.ts`)。不用 `scrollIntoView`(会连带滚动 dock 等外层容器,且尺寸变化后不再校正)
+- 不滚入的时机(用户把 tab 栏滚开后不被拉回;VSCode multiEditorTabsControl):
+  - 点 tab 的 × / 中键关闭(`source = pointer`):跳过紧接着的一次滚入时机后复位(VSCode tab 关闭按钮 `onWillRun` / `AUXCLICK` 先
+    `blockRevealActiveTabOnce`,连续点关时不每关一个就跳回活动 tab)。关闭非活动脏 tab 时先切到它再问(见 `editor-dirty-close/`),
+    这次切换消耗该次跳过(同 VSCode:询问前 doOpenEditor 的 layout 消耗 block),确认关闭后照常滚入接替的 tab。Delete 键、右键「关闭」、⌘W 不跳过
+  - 脏标记翻转(含首个字符变脏):强制滚入只随激活 tab 与 tab 集合 / 顺序变化,脏状态等只重绘的 chrome 变化不触发(VSCode
+    `updateEditorDirty` 只重绘、不 layout)
+  - ResizeObserver 回调只在 tab 栏可视宽 / 内容宽确实变了时滚入;开始观察时的初次回调(tab 增删后重建观察集合)不算(VSCode
+    doLayoutTabsNonWrapping:尺寸未变且非强制不滚入)
+  - 已知:点脏的活动 tab 的 × 后在确认框取消,跳过标记留到下一次滚入时机(VSCode block 同样留到下一次 layout)
+  - `tests/e2e/editor-tab-close-no-reveal.spec.ts`
 - 标签栏隐藏(`workbench.editor.showTabs` = none)再显示:tab 栏是新挂的 DOM、tab 列表没变 —— 滚入与渐隐绑在实际挂载的
   tab 栏元素上(外层容器以回调 ref 存进 state 作 effect 依赖,同 `useRovingTabStops`):重新挂上即滚入激活 tab(含隐藏期间
   ⌃Tab / 快速打开切过去的)、渐隐按新 tab 栏的滚动与尺寸更新(VSCode 重建标签控件后 layout 滚入)

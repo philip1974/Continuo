@@ -478,6 +478,92 @@ describe('EditorHeader — tab 栏溢出', () => {
       act(() => useSettingsValuesStore.getState().reset(WORKBENCH_EDITOR_SHOW_TABS.id));
     }
   });
+
+  // VSCode multiEditorTabsControl:点 tab 的 × / 中键关闭前 blockRevealActiveTabOnce(连续点关时不每关一个就跳回活动 tab);
+  // updateEditorDirty 只重绘、不 layout(脏标记翻转不滚入)。右键「关闭」/ ⌘W 不阻止,照常滚入。
+  describe('点 × / 中键关闭、脏标记翻转不把 tab 栏滚回活动 tab', () => {
+    /** 20 个 tab,激活第 1 个;用户把 tab 栏滚到 1000(激活 tab 在左侧外)。onCloseRequest 从 store 移除被关的 tab。 */
+    function setup() {
+      const tabs = Array.from({ length: 20 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
+      useEditorStore.setState({ tabs, activeTabId: tabs[0]!.id });
+      const onCloseRequest = vi.fn((closed: { id: string }) =>
+        useEditorStore.setState((s) => ({
+          tabs: s.tabs.filter((x) => x.id !== closed.id),
+          chromeVersion: s.chromeVersion + 1,
+        })),
+      );
+      const { container } = render(<EditorHeader onCloseRequest={onCloseRequest} />);
+      const nav = layout(container, { current: 300 });
+      nav.scrollLeft = 1000;
+      const itemOf = (id: string) =>
+        [...container.querySelectorAll<HTMLElement>('.wm-tab-nav-item')].find((el) => el.getAttribute('title') === id)!;
+      return { tabs, nav, itemOf, onCloseRequest };
+    }
+
+    it('点非活动 tab 的 × 关闭 → scrollLeft 不变', () => {
+      const { nav, itemOf, onCloseRequest } = setup();
+      fireEvent.click(itemOf('/f12.ts').querySelector('.wm-tab-nav-item__close')!);
+      expect(onCloseRequest).toHaveBeenCalledTimes(1);
+      expect(nav.scrollLeft).toBe(1000);
+    });
+
+    // 浏览器 ResizeObserver 开始观察时总会先回调一次:tab 增删后重建观察集合的这次回调不是尺寸变化(VSCode 只在
+    // tab 栏可视宽 / 内容宽变了或强制时滚入),不能借它把 tab 栏滚回去。
+    it('× 关闭后 ResizeObserver 的初次回调(尺寸未变)也不滚动;tab 栏真变窄才滚入', () => {
+      const { observers, restore } = installTargetedResizeObserver();
+      try {
+        const { nav, itemOf } = setup();
+        fireEvent.click(itemOf('/f12.ts').querySelector('.wm-tab-nav-item__close')!);
+        act(() => observers.forEach((o) => o.cb()));
+        expect(nav.scrollLeft).toBe(1000);
+        Object.defineProperty(nav, 'clientWidth', { configurable: true, get: () => 250 });
+        act(() => observers.forEach((o) => o.cb()));
+        expect(nav.scrollLeft).toBe(0);
+      } finally {
+        restore();
+      }
+    });
+
+    it('中键关闭非活动 tab → scrollLeft 不变', () => {
+      const { nav, itemOf, onCloseRequest } = setup();
+      fireEvent(itemOf('/f12.ts'), new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+      expect(onCloseRequest).toHaveBeenCalledTimes(1);
+      expect(nav.scrollLeft).toBe(1000);
+    });
+
+    it('只阻止一次:× 关闭后再切换活动 tab 照常滚入', () => {
+      const { tabs, nav, itemOf } = setup();
+      fireEvent.click(itemOf('/f12.ts').querySelector('.wm-tab-nav-item__close')!);
+      expect(nav.scrollLeft).toBe(1000);
+      act(() => useEditorStore.setState({ activeTabId: tabs[1]!.id }));
+      // 第 2 个 tab [100, 200] 在左侧外 → 左缘停在可视区左缘内 24px
+      expect(nav.scrollLeft).toBe(76);
+    });
+
+    it('活动 tab 变脏 → scrollLeft 不变', () => {
+      const { tabs, nav } = setup();
+      act(() =>
+        useEditorStore.setState((s) => ({
+          tabs: s.tabs.map((x) => (x.id === tabs[0]!.id ? { ...x, dirty: true } : x)),
+          chromeVersion: s.chromeVersion + 1,
+        })),
+      );
+      expect(nav.scrollLeft).toBe(1000);
+    });
+
+    it('非指针关闭(⌘W / 右键「关闭」等经 store 关掉 tab)仍把新的活动 tab 滚入', () => {
+      const { tabs, nav } = setup();
+      act(() =>
+        useEditorStore.setState((s) => ({
+          tabs: s.tabs.filter((x) => x.id !== tabs[0]!.id),
+          activeTabId: tabs[1]!.id,
+          chromeVersion: s.chromeVersion + 1,
+        })),
+      );
+      // 第 2 个 tab 仍按原 DOM 坐标 [100, 200](layout 模拟按初次渲染的元素序号)→ 滚入
+      expect(nav.scrollLeft).toBe(76);
+    });
+  });
 });
 
 describe('EditorHeader — 与 VSCode 对齐:无保存按钮 + 不再持有 mode 切换', () => {

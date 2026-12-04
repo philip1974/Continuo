@@ -220,24 +220,47 @@ function revealActiveTab(list: HTMLElement): void {
 }
 
 /**
- * 激活 tab 变化(切换 / 新开 / 关闭后落到别的 tab)、tab 栏尺寸变化(窗口 / 面板缩放)以及 tab 宽度变化(git 装饰、语言切换)
- * 时把激活 tab 滚入可见区(已完全可见不动);tab 栏重新挂上(标签栏隐藏后再显示)时同样滚入(VSCode 重建标签控件后 layout 滚入)。
+ * 激活 tab 变化(切换 / 新开 / 关闭后落到别的 tab)、tab 增删 / 换序时把激活 tab 滚入可见区(已完全可见不动);tab 栏重新挂上
+ *(标签栏隐藏后再显示)时同样滚入(VSCode 重建标签控件后 layout 滚入)。ResizeObserver 回调只在 tab 栏可视宽 / 内容宽真的变了
+ *(窗口 / 面板缩放、git 装饰与语言切换让 tab 变宽)时滚入 —— 开始观察时的初次回调不算(VSCode doLayoutTabsNonWrapping:
+ * 尺寸未变且非强制不滚入)。tabsKey 只随 tab 集合 / 顺序变化:脏标记翻转不滚入(VSCode updateEditorDirty 只重绘、不 layout)。
+ * blockOnce:点 × / 中键关闭时置位,下一次滚入时机被跳过并复位(VSCode blockRevealActiveTabOnce)。
  */
 function useRevealActiveTab(
   host: HTMLDivElement | null,
   activeTabId: string | null,
   tabsKey: unknown,
   hostWindow: Window | null | undefined,
+  blockOnce: { current: boolean },
 ) {
+  // 上次布局时 tab 栏的可视宽 / 内容宽
+  const dims = useRef({ width: -1, scrollWidth: -1 });
   useLayoutEffect(() => {
     const list = host?.querySelector<HTMLElement>('[role=tablist]');
-    if (list) revealActiveTab(list);
-  }, [host, activeTabId, tabsKey, hostWindow]);
+    if (list) layoutTabBar(list, true, dims, blockOnce);
+  }, [host, activeTabId, tabsKey, hostWindow, blockOnce]);
   useEffect(() => {
     const list = host?.querySelector<HTMLElement>('[role=tablist]');
     if (!list) return;
-    return observeTabBarSizes(list, () => revealActiveTab(list));
-  }, [host, tabsKey, hostWindow]);
+    return observeTabBarSizes(list, () => layoutTabBar(list, false, dims, blockOnce));
+  }, [host, tabsKey, hostWindow, blockOnce]);
+}
+
+function layoutTabBar(
+  list: HTMLElement,
+  force: boolean,
+  dims: { current: { width: number; scrollWidth: number } },
+  blockOnce: { current: boolean },
+): void {
+  const width = list.clientWidth;
+  const scrollWidth = list.scrollWidth;
+  const changed = width !== dims.current.width || scrollWidth !== dims.current.scrollWidth;
+  dims.current = { width, scrollWidth };
+  if (blockOnce.current) {
+    blockOnce.current = false;
+    return;
+  }
+  if (force || changed) revealActiveTab(list);
 }
 
 /**
@@ -465,8 +488,11 @@ export const EditorHeader = memo(function EditorHeader({
     [tabsChrome, workspaceRoot],
   );
   const [tabsWrapper, setTabsWrapper] = useState<HTMLDivElement | null>(null);
-  const fades = useTabOverflowFades(tabsWrapper, tabsChrome, hostWindow);
-  useRevealActiveTab(tabsWrapper, activeTabId, tabsChrome, hostWindow);
+  // tab 集合 / 顺序(不含脏标记等只重绘的状态):变了才重建尺寸观察、强制滚入
+  const tabIdsKey = useMemo(() => tabsChrome.map((c) => c.id).join('\n'), [tabsChrome]);
+  const fades = useTabOverflowFades(tabsWrapper, tabIdsKey, hostWindow);
+  const blockRevealOnce = useRef(false);
+  useRevealActiveTab(tabsWrapper, activeTabId, tabIdsKey, hostWindow, blockRevealOnce);
 
   // tab 右键菜单(VSCode 编辑器标签右键):关闭类 + 复制路径 / 复制相对路径 + 在系统文件管理器中显示。打开时才构建。
   // BDD: src/__tests__/tab-context-menu/
@@ -693,7 +719,16 @@ export const EditorHeader = memo(function EditorHeader({
               onMouseSelect={focusEditorContent}
               // 固定的 tab:图钉代替 ×(点它取消固定),中键 / Delete 不关它(VSCode preventPinnedEditorClose 默认 keyboardAndMouse);
               // 右键「关闭」照常关。BDD: src/__tests__/editor-tab-management/
-              onClose={tab.sticky ? undefined : (source) => onCloseRequest(tab, source)}
+              // 点 × / 中键(source = pointer)关闭:下一次滚入跳过,连续点关时 tab 栏不跳回活动 tab(VSCode tab 关闭按钮
+              // onWillRun / AUXCLICK 先 blockRevealActiveTabOnce);Delete 键照常滚入。
+              onClose={
+                tab.sticky
+                  ? undefined
+                  : (source) => {
+                      if (source === 'pointer') blockRevealOnce.current = true;
+                      onCloseRequest(tab, source);
+                    }
+              }
               pinned={tab.sticky === true}
               onUnpin={() => unpinEditor(tab.id, groupId)}
               unpinLabel={t('shell.tab.unpin', { title: tabTitle })}
