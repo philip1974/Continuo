@@ -9,6 +9,8 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { waitForTestHooks } from './helpers/app-ready';
 import { EDITOR_MODE_EDIT, editorModeButton, editorTab, openWorkspaceFile } from './helpers/editor';
+import { commandPaletteInput, openCommandPalette } from './helpers/palette';
+import { SETTINGS_NAV } from './helpers/settings';
 
 const QUERY = /^(搜索|Search|검색)$/;
 const STATUS = '[data-testid=search-panel] [data-search-status]';
@@ -122,6 +124,55 @@ test('编辑器 tab 获焦时 ⌘Z 撤销活动编辑器,搜索框不变;搜索�
   await window.keyboard.press('ControlOrMeta+KeyZ');
   await expect(search).not.toHaveValue('needle', { timeout: 5_000 });
   await expect(cm.locator('.cm-line').first()).toHaveText('export const a = 1;');
+});
+
+test('移动确认框的「不再询问」勾选框获焦时 ⌘Z 无操作:搜索框不变、编辑器不变、焦点留在对话框;对话框里的文本输入框仍原生撤销', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const cm = await typeInCodeEditor(window);
+  const search = await typeInSearch(window, 'needle');
+  await window.keyboard.press('ControlOrMeta+Shift+KeyE');
+  const rowOf = (p: string) => window.locator(`[role=treeitem][title="${p}"]`);
+  await rowOf(path.join(workspaceRoot, 'README.md')).dragTo(rowOf(path.join(workspaceRoot, 'src')));
+  const dialog = window.getByRole('dialog');
+  const dontAsk = dialog.getByRole('checkbox', { name: /(Do not ask me again|不再询问|다시 묻지 않음)/ });
+  // 等对话框的初始焦点(主按钮)落定,再把焦点移到勾选框
+  await expect(dialog.getByRole('button', { name: /^(Move|移动|이동)$/ })).toBeFocused({ timeout: 5_000 });
+  await window.waitForTimeout(500);
+  await dontAsk.focus();
+  await expect(dontAsk).toBeFocused();
+  await window.keyboard.press('ControlOrMeta+KeyZ');
+  await window.waitForTimeout(300);
+  await expect(dontAsk).toBeFocused();
+  await expect(search).toHaveValue('needle');
+  await expect(cm).toContainText('zzz');
+  await dialog.getByRole('button', { name: /^(Cancel|取消|취소)$/ }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // Modal(命令面板)里的文本输入框:原生撤销照旧(撤销的是它自己的输入)
+  await openCommandPalette(window);
+  const palette = commandPaletteInput(window);
+  await expect(palette).toBeFocused({ timeout: 5_000 });
+  await window.keyboard.type('qq');
+  await expect(palette).toHaveValue(/qq$/);
+  await window.keyboard.press('ControlOrMeta+KeyZ');
+  await expect(palette).not.toHaveValue(/qq$/, { timeout: 5_000 });
+  await expect(search).toHaveValue('needle');
+  await expect(cm).toContainText('zzz');
+});
+
+test('⌘Z 改绑给别的命令(settings.toggle)后,编辑器 tab 获焦按 ⌘Z 只执行该命令,不撤销编辑器', async ({ window }) => {
+  const cm = await typeInCodeEditor(window);
+  await window.evaluate(() => globalThis.__continuoTest!.setHotkey('settings.toggle', 'mod+z'));
+  await window.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await editorTab(window, 'a.ts').focus();
+  await window.keyboard.press('ControlOrMeta+KeyZ');
+  await expect(window.getByRole('navigation', { name: SETTINGS_NAV })).toBeVisible({ timeout: 10_000 });
+  // 再按一次 ⌘Z 收回设置(settings.toggle),编辑器里的输入始终没被撤销
+  await window.keyboard.press('ControlOrMeta+KeyZ');
+  await expect(window.getByRole('navigation', { name: SETTINGS_NAV })).toHaveCount(0, { timeout: 10_000 });
+  await expect(cm).toContainText('zzz');
 });
 
 test('文件树获焦:没有文件操作时 ⌘Z 撤销活动编辑器;改名后 ⌘Z 撤销改名(编辑器不动)', async ({ window, workspaceRoot }) => {

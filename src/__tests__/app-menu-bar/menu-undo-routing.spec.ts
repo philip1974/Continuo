@@ -50,6 +50,13 @@ vi.mock('electron', () => ({
 const coApiMock = vi.hoisted(() => ({ viewAction: vi.fn(async () => ({ ok: true, data: undefined })) }));
 vi.mock('@/lib/co-api', () => ({ coApi: { window: coApiMock } }));
 
+// 有 Modal 打开(移动确认框等):测试直接置位,其余照真实实现
+const modalMock = vi.hoisted(() => ({ open: false }));
+vi.mock('@/design/Modal', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/design/Modal')>();
+  return { ...actual, hasOpenModalIn: (doc: Document, besides?: number) => modalMock.open || actual.hasOpenModalIn(doc, besides) };
+});
+
 import { history } from '@codemirror/commands';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -190,6 +197,7 @@ describe('renderer:按焦点分派', () => {
     off();
     for (const dispose of cleanups.splice(0)) dispose();
     document.body.innerHTML = '';
+    modalMock.open = false;
   });
 
   const cleanups: (() => void)[] = [];
@@ -319,6 +327,61 @@ describe('renderer:按焦点分派', () => {
       tab.addEventListener('keydown', (e) => e.preventDefault());
       tab.focus();
       press(tab);
+      expect(view.state.doc.toString()).toBe('let a = 1;');
+    });
+
+    it('文本类输入框(无 type / search / password / number…)→ 有 Modal 也放行给原生撤销', () => {
+      modalMock.open = true;
+      for (const type of [null, 'search', 'password', 'number', 'email', 'url', 'tel']) {
+        const input = document.createElement('input');
+        if (type) input.type = type;
+        document.body.append(input);
+        input.focus();
+        expect(press(input).defaultPrevented).toBe(false);
+      }
+    });
+
+    // 勾选框 / 单选框 / 按钮等不是文本输入:原生撤销会撤掉别处输入框的文字并把焦点拽出对话框(移动确认框的「不再询问」)
+    it('非文本输入(勾选框等)获焦:有 Modal → preventDefault、无操作;没有 Modal → 撤销活动编辑器', async () => {
+      const view = mountActiveEditor();
+      modalMock.open = true;
+      for (const type of ['checkbox', 'radio', 'button', 'range']) {
+        const input = document.createElement('input');
+        input.type = type;
+        document.body.append(input);
+        input.focus();
+        expect(press(input).defaultPrevented).toBe(true);
+        runEditUndoRedo({ op: 'undo', fromPopout: false });
+      }
+      await flush();
+      expect(coApiMock.viewAction).not.toHaveBeenCalled();
+      expect(view.state.doc.toString()).toBe('let a = 1;');
+      modalMock.open = false;
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      document.body.append(box);
+      box.focus();
+      expect(press(box).defaultPrevented).toBe(true);
+      expect(view.state.doc.toString()).toBe('');
+    });
+
+    // VSCode 一个按键只分派一个命令(用户绑定优先):⌘Z 改绑给别的命令后,撤销兜底不再处理该键,交给热键分发(与注册顺序无关)
+    it('⌘Z 绑给了别的命令(用户改键)→ 不处理、不 preventDefault,活动编辑器不撤销;有 Modal 时照旧无操作', () => {
+      tracker.dispose();
+      const bound = [{ id: 'settings.toggle', title: 'Settings', hotkey: 'mod+z', fn: () => undefined }];
+      tracker = trackUndoRedoKey('mac', { getAll: () => bound });
+      const view = mountActiveEditor();
+      const tab = document.getElementById('tab') as HTMLElement;
+      tab.focus();
+      expect(press(tab).defaultPrevented).toBe(false);
+      expect(view.state.doc.toString()).toBe('let a = 1;');
+      // ⇧⌘Z 没有改绑 → 照常由撤销兜底处理
+      tab.focus();
+      expect(press(tab, { shiftKey: true }).defaultPrevented).toBe(true);
+      // 有 Modal:热键分发不执行命令 → 撤销兜底照旧拦下(不落到原生撤销)
+      modalMock.open = true;
+      tab.focus();
+      expect(press(tab).defaultPrevented).toBe(true);
       expect(view.state.doc.toString()).toBe('let a = 1;');
     });
 

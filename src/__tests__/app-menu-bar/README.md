@@ -115,8 +115,10 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
   `inNoWindow`;`webContents.undo()` 够不到原生面板)。全选同理(`selectAll:`)。其它平台没有该分支
 - renderer 按焦点分派(`undoRedoRoute`,移植 VSCode `EditorOrNativeTextInputCommand`(`coreCommands.ts`)+ 资源管理器实现
   (`files.contribution.ts`),按顺序):
-  1. 焦点在原生 input / textarea(含编辑器内查找框、文件树改名框、终端)→ 经 `window:view-action` 的 `undo` / `redo` 请 main 对该窗口
-     (popout → 该子窗)做 `webContents.undo()` / `redo()`(VSCode `runDOMCommand`)
+  1. 焦点在原生文本输入框(无 type / text / search / url / tel / password / email / number)/ textarea(含编辑器内查找框、文件树改名框、
+     终端)→ 经 `window:view-action` 的 `undo` / `redo` 请 main 对该窗口(popout → 该子窗)做 `webContents.undo()` / `redo()`
+     (VSCode `runDOMCommand`)。勾选框 / 单选框 / 按钮等非文本输入不算(按非输入框继续往下:Modal 中 → 无操作;原生撤销会撤掉别处输入框的
+     文字并把焦点拽出对话框,如移动确认框的「不再询问」)
   2. 有 Modal / 焦点在菜单里 → 无操作
   3. 焦点在资源管理器文件树的行 / 树容器上(改名 / 新建输入框不算)、有工作区、**且有可撤销 / 重做的文件操作**(`hasFileOp`)→
      撤销 / 重做文件操作(同 `explorer.undo` / `explorer.redo`,见 `explorer-file-undo`);没有 → 继续往下(第 5 步:活动编辑器)
@@ -131,7 +133,9 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
   还没人处理(CodeMirror / ProseMirror 键表、树内有文件操作时都已 preventDefault)→ 按上面同一分派;第 1 步放行(不 preventDefault,
   原生撤销照旧:macOS 经菜单 accelerator,其它平台 Chromium 默认处理),其余 preventDefault。焦点在 ProseMirror 正文里时 ProseMirror
   自己总会截住 Mod-z / Mod-y(`captureKeyDown`,栈空也 preventDefault),不经这里;Markdown 编辑模式里点编辑区空白处后焦点在编辑器面板根上,
-  此前 ⌘Z 落到原生撤销、清空侧栏搜索框 —— 现在走第 5 步(聚焦正文,栈空即无操作)。终端获焦时保持原行为(xterm 的 textarea)
+  此前 ⌘Z 落到原生撤销、清空侧栏搜索框 —— 现在走第 5 步(聚焦正文,栈空即无操作)。终端获焦时保持原行为(xterm 的 textarea)。
+  该键在热键分发表里有胜出命令(用户把 ⌘Z 改绑给别的命令)且热键分发会执行它(无 Modal、不在菜单里)→ 不处理、不 preventDefault,
+  交给热键分发:一个按键只分派一个命令,用户绑定优先(VSCode 单表裁决;与两处文档监听的注册先后无关)。默认键位表里没有绑 ⌘Z / ⇧⌘Z 的命令
 
 ## 与 VSCode 的差异
 
@@ -141,6 +145,7 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
 - 帮助 → 键盘快捷方式参考打开设置的快捷键页(VSCode 打开 PDF)
 - 选择菜单的「展开行选择」对应 `expandLineSelection`(VSCode 选择菜单是语法级「扩大选区」)
 - 编辑菜单保留「全选」(选择菜单也有)
+- 撤销 / 重做的「原生输入框」只认文本类 input / textarea(VSCode `EditorOrNativeTextInputCommand` 认任何 input,勾选框获焦也走原生撤销)
 - 「关闭窗口」各平台默认都是 ⇧⌘W / Ctrl+Shift+W(VSCode Windows / Linux 主键 Alt+F4、附加 Ctrl+Shift+W;Alt+F4 由系统关窗)。终端获焦时
   Windows / Linux 的 Ctrl+Shift+W 交给 shell(不在 commandsToSkipShell,同 VSCode;此前写死的菜单 accelerator 会抢先关窗)
 
@@ -157,7 +162,9 @@ macOS 上撤销 / 重做 / 全选按系统焦点分派(无获焦窗口 → 原�
 
 `tests/e2e/undo-focus-routing.spec.ts`(第 6 条「按键」):Markdown 编辑模式无可撤销内容、点回编辑区空白处后 ⌘Z / ⇧⌘Z 不清空侧栏搜索框、焦点交给正文
 (E2E 无应用菜单:按键未被 preventDefault 时用例补上菜单 accelerator 的 `webContents.undo()`,即真实应用里的兜底);搜索结果树 / 编辑器 tab
-获焦时 ⌘Z 撤销活动编辑器、搜索框不变;搜索框里 ⌘Z 仍撤销搜索框;文件树无文件操作 → 活动编辑器,改名后 → 撤销改名。
+获焦时 ⌘Z 撤销活动编辑器、搜索框不变;搜索框里 ⌘Z 仍撤销搜索框;文件树无文件操作 → 活动编辑器,改名后 → 撤销改名;移动确认框的「不再询问」
+勾选框获焦时 ⌘Z 无操作(搜索框 / 编辑器不变、焦点留在勾选框),命令面板(Modal)输入框里 ⌘Z 仍撤销它自己的输入;⌘Z 改绑给 `settings.toggle`
+后编辑器 tab 获焦按 ⌘Z 只开 / 关设置,编辑器输入不被撤销。
 
 ## 模块
 

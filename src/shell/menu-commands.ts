@@ -16,7 +16,7 @@ import type { CommandRegistry, CommandSpec } from '@/plugins/registries/CommandR
 import { useRegistry } from '@/plugins/registries/useRegistry';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { resolveDisplayHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
-import { isHotkeyShadowed } from '@/plugins/command-palette/useCommandHotkeys';
+import { isHotkeyShadowed, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { canonicalHotkey, detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
 import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { useSettingValue } from '@/plugins/settings/values-store';
@@ -122,6 +122,16 @@ function runFocusedEditorSelectAll(doc: Document): boolean {
 
 type UndoRedoOp = 'undo' | 'redo';
 
+// 有原生文本撤销的 input 类型(另加无 type:其 type 为 text)。勾选框 / 单选框 / 按钮 / 滑块等没有可撤销的文字,原生撤销作用于
+// 整页共用的撤销栈,会改掉别处的输入框并把焦点拽过去
+const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'password', 'email', 'number']);
+
+/** 原生文本输入框 / 文本域(含编辑器内查找框、文件树改名框、终端的 textarea)。 */
+function isNativeTextInput(el: Element | null): boolean {
+  if (el?.tagName === 'TEXTAREA') return true;
+  return el?.tagName === 'INPUT' && TEXT_INPUT_TYPES.has((el as HTMLInputElement).type);
+}
+
 /** 焦点在编辑器正文里(ProseMirror,含其代码块;CodeMirror 的 contentDOM)。输入框 / 文本域不算(编辑器内的查找框是原生输入框)。 */
 function isEditorTextElement(el: Element | null): boolean {
   if (!el || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return false;
@@ -135,7 +145,8 @@ function isEditorTextElement(el: Element | null): boolean {
  * 撤销 / 重做的去向。Ported from VSCode `EditorOrNativeTextInputCommand`(microsoft/vscode
  * `src/vs/editor/browser/coreCommands.ts`,MIT)+ 资源管理器实现(`files.contribution.ts` 的 `UndoCommand.addImplementation(110,
  * 'explorer')`):
- * - native:焦点在原生 input / textarea(含编辑器内查找框、文件树改名框、终端)→ 原生撤销(VSCode runDOMCommand)
+ * - native:焦点在原生文本输入框 / textarea(含编辑器内查找框、文件树改名框、终端)→ 原生撤销(VSCode runDOMCommand)。
+ *   刻意差异:VSCode 认任何 input(含勾选框);这里勾选框等非文本输入按非输入框往下分派
  * - none:有 Modal / 焦点在菜单里 → 不动(不能越过对话框改编辑器,也不能原生撤销别处的输入)
  * - explorer:文件树聚焦且有可撤销 / 重做的文件操作 → 文件操作(否则交给下一个实现)
  * - editor:编辑器正文有焦点 → 编辑器自己的撤销栈(栈空即无操作)
@@ -144,7 +155,7 @@ function isEditorTextElement(el: Element | null): boolean {
  */
 function undoRedoRoute(doc: Document, op: UndoRedoOp): 'native' | 'none' | 'explorer' | 'editor' | 'active-editor' {
   const active = doc.activeElement;
-  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return 'native';
+  if (isNativeTextInput(active)) return 'native';
   if (hasOpenModalIn(doc) || isInsideMenu(active)) return 'none';
   const root = useWorkspaceStore.getState().root;
   if (root && isExplorerTreeFocused(doc) && hasFileOp(root, op === 'undo')) return 'explorer';
@@ -184,20 +195,30 @@ function routeUndoRedo(doc: Document, op: UndoRedoOp): boolean {
  * 文件树无文件操作(树内处理器不认领)/ 搜索结果树 / 编辑器 tab / 编辑器面板根(点编辑区空白处)等 → 活动编辑器撤销;Modal / 菜单 → 无操作。不 preventDefault 时 macOS 原生菜单的
  * accelerator(main 直接原生撤销)与其它平台 Chromium 的默认撤销都作用于整页共用的原生撤销栈,会改掉没有焦点的输入框并把焦点拽过去。
  */
-function undoRedoKeyHandler(doc: Document, platform: Platform): (e: KeyboardEvent) => void {
+function undoRedoKeyHandler(
+  doc: Document,
+  platform: Platform,
+  commands: Pick<CommandRegistry, 'getAll'> | undefined,
+): (e: KeyboardEvent) => void {
   return (e) => {
     if (e.defaultPrevented || e.isComposing) return;
     const command = matchTreeKeyCommand(e, platform);
     if (command !== 'undo' && command !== 'redo') return;
+    // 该键绑给了命令(用户把 ⌘Z 改绑给别的命令)且热键分发会执行它(无 Modal、不在菜单里)→ 交给热键分发:一个按键只分派一个
+    // 命令,用户绑定优先于默认撤销(VSCode 单表裁决;与两处监听的注册先后无关)
+    if (commands && winningCommandFor(e, commands.getAll(), platform) && !hasOpenModalIn(doc) && !isInsideMenu(doc.activeElement)) return;
     if (routeUndoRedo(doc, command)) e.preventDefault();
   };
 }
 
 /** 在主窗与当前 popout 子窗文档上(冒泡阶段)接撤销 / 重做键(子窗随开随关对账,见 undoRedoKeyHandler)。 */
-export function trackUndoRedoKey(platform = detectPlatform()): { dispose: () => void } {
+export function trackUndoRedoKey(
+  platform = detectPlatform(),
+  commands?: Pick<CommandRegistry, 'getAll'>,
+): { dispose: () => void } {
   const attached = new Map<Document, (e: KeyboardEvent) => void>();
   const attach = (doc: Document): void => {
-    const handler = undoRedoKeyHandler(doc, platform);
+    const handler = undoRedoKeyHandler(doc, platform, commands);
     doc.addEventListener('keydown', handler);
     attached.set(doc, handler);
   };
@@ -323,7 +344,7 @@ export function useMenuCommands(commands: CommandRegistry): void {
   useEffect(() => coApi.window.onMenuCommand((payload) => runMenuCommand(commands, payload)), [commands]);
   useEffect(() => coApi.window.onEditUndoRedo(runEditUndoRedo), []);
   // ⌘Z / ⇧⌘Z 没被焦点处处理时按焦点分派(主窗与 popout 子窗;见 undoRedoKeyHandler)
-  useEffect(() => trackUndoRedoKey().dispose, []);
+  useEffect(() => trackUndoRedoKey(detectPlatform(), commands).dispose, [commands]);
 
   // 命令注册 / 注销、改键 / 解绑后重算;内容不变不重复推送。
   const all = useRegistry(commands);
