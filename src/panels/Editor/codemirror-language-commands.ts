@@ -22,6 +22,7 @@ import { languageIdentity } from './codemirror-long-line';
 import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { formatJson } from './json-format';
+import { documentChanges } from './minimal-change';
 import { revealDefinitionWithService } from './codemirror-go-to-definition';
 import { moveInChain, selectionChains } from './codemirror-smart-select';
 
@@ -32,17 +33,9 @@ export function languageIdOf(view: EditorView): string {
   return name === 'yaml-frontmatter' ? 'markdown' : name;
 }
 
-/** 首尾公共部分不动,只替换中间(光标 / 选区在未改动处保持原位)。 */
-function minimalChange(prev: string, next: string): { from: number; to: number; insert: string } | null {
-  if (prev === next) return null;
-  let p = 0;
-  const max = Math.min(prev.length, next.length);
-  while (p < max && prev.charCodeAt(p) === next.charCodeAt(p)) p++;
-  let s = 0;
-  while (s < max - p && prev.charCodeAt(prev.length - 1 - s) === next.charCodeAt(next.length - 1 - s)) s++;
-  return { from: p, to: prev.length - s, insert: next.slice(p, next.length - s) };
-}
-
+// 格式化结果按细粒度差异(行级差异后行内细化到字符)多段套用,一次派发一个撤销步:各段之间的光标 / 选区、同一文档其它编辑器组的
+// 光标与视口都按段映射、留在原内容处(VSCode formatDocumentWithProvider 先经 computeMoreMinimalEdits 求更小的编辑再
+// FormattingEdit.execute;单段「去公共前后缀」在几乎每行都改时覆盖全文,光标被甩到首个改动处 / 别组被甩到末尾,第 262 轮审计)。
 export const formatDocument: Command = (view) => {
   const { state } = view;
   if (state.readOnly) return false;
@@ -57,8 +50,8 @@ export const formatDocument: Command = (view) => {
     notify.warn(t('editor.format.json_syntax_error'));
     return false;
   }
-  const change = minimalChange(doc, formatted);
-  if (change) view.dispatch({ changes: change, userEvent: 'input.format', scrollIntoView: true });
+  const changes = documentChanges(doc, formatted);
+  if (changes.length > 0) view.dispatch({ changes, userEvent: 'input.format', scrollIntoView: true });
   return true;
 };
 

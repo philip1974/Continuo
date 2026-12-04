@@ -2,7 +2,7 @@
 // BDD: editor-language-commands —— 格式化 / 重命名 / 转到定义 / 快速修复 / 下一个问题 / 触发建议 / 扩展·收缩选区。见同目录 README。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorView, keymap } from '@codemirror/view';
-import { EditorSelection, EditorState, Text, type Extension } from '@codemirror/state';
+import { EditorSelection, EditorState, Text, type ChangeSet, type Extension } from '@codemirror/state';
 import { NodeSet, NodeType, Tree } from '@lezer/common';
 import { styleTags, tags } from '@lezer/highlight';
 import { indentUnit, forceParsing } from '@codemirror/language';
@@ -158,6 +158,33 @@ describe('格式化文档', () => {
     const v = mount('/w/a.json', doc, [json()], doc.length);
     await run('editor.action.formatDocument');
     expect(v.state.selection.main.head).toBe(v.state.doc.length);
+  });
+
+  it('几乎每行都改:细粒度多段修改,光标留在原内容处,别组的位置按段映射不被甩到文首 / 文末(VSCode computeMoreMinimalEdits)', async () => {
+    const lines = Array.from({ length: 300 }, (_, i) => `    "k${i}":${i}${i < 299 ? ',' : ''}`);
+    const doc = `{\n${lines.join('\n')}\n}\n`;
+    const lineStart = (d: Text, n: number): number => d.line(n).from;
+    const before = Text.of(doc.split('\n'));
+    let changes: ChangeSet | undefined;
+    const capture = EditorView.updateListener.of((u) => {
+      if (u.docChanged) changes = u.changes;
+    });
+    // 光标在第 20 行(k18)行首缩进之后
+    const v = mount('/w/a.json', doc, [json(), indentUnit.of('    '), capture], lineStart(before, 20) + 4);
+    await run('editor.action.formatDocument');
+    expect(text(v)).toBe(`{\n${lines.map((l) => l.replace('":', '": ')).join('\n')}\n}\n`);
+    let segments = 0;
+    changes!.iterChanges(() => segments++);
+    expect(segments).toBeGreaterThan(1);
+    const head = v.state.selection.main.head;
+    expect(v.state.doc.lineAt(head).number).toBe(20);
+    expect(head - v.state.doc.line(20).from).toBe(4);
+    // 另一组在第 150 行(k148)行首的光标:按同一份修改映射后仍在第 150 行行首
+    const other = changes!.mapPos(lineStart(before, 150), 1);
+    expect(v.state.doc.lineAt(other).number).toBe(150);
+    expect(other).toBe(v.state.doc.line(150).from);
+    undo(v);
+    expect(text(v)).toBe(doc);
   });
 
   it('JSON 语法错误 → 提示且不改文档', async () => {
