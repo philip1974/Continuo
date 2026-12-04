@@ -5,7 +5,9 @@
 
 import { Plugin } from '@/plugins/Plugin';
 import { lazyPanel, preloadableLazy } from '@/lib/lazy-panel';
-import { openOrFocusSidePanel } from '@/shell/dock/dock-api-ref';
+import { getDockApi, openOrFocusSidePanel } from '@/shell/dock/dock-api-ref';
+import { useEditorStore } from '@/stores/editor.store';
+import { revealPanelOfTypeWithoutFocus } from '@/shell/dock/dock-panel-actions';
 import { SEARCH_PANEL_ID } from '@/shell/dock/side-panel';
 import { focusNextSearchResult, useSearchStore } from '@/panels/Search/search-store';
 import { findInFilesSeed } from '@/panels/Search/editor-selection-seed';
@@ -19,6 +21,24 @@ const searchPanel = preloadableLazy(() =>
 export const preloadSearchPanel = searchPanel.preload;
 
 export const SEARCH_PANEL_TYPE = SEARCH_PANEL_ID;
+
+/**
+ * F4 / ⇧F4(VSCode searchActionsNav focusNextSearchResult):活动编辑器是搜索编辑器 → 在它的结果间跳转;否则先显示搜索视图
+ *(openSearchView(viewsService),focus 缺省 → 不聚焦视图;被同组其它视图遮住 / 已关掉时也露出来),再选下一个匹配(以预览方式
+ * 打开并聚焦编辑器)。没有结果 → 无操作(VSCode precondition HasSearchResults,不打开视图)。搜索视图被拖进活动编辑器组所在的
+ * dock 组 → 不切过去(匹配随即在该组的编辑器里打开、又盖住它,只会闪一下;VSCode 搜索视图不会与编辑器同组)。
+ */
+function nextResult(delta: 1 | -1): Promise<void> | void {
+  const editor = activeSearchEditorHandle();
+  if (editor) return editor.focusNextResult(delta < 0);
+  if (useSearchStore.getState().files.length === 0) return;
+  const api = getDockApi();
+  const view = api?.getPanel(SEARCH_PANEL_TYPE);
+  if (view === undefined || view.group !== api?.getPanel(useEditorStore.getState().activeGroupId)?.group) {
+    revealPanelOfTypeWithoutFocus(SEARCH_PANEL_TYPE);
+  }
+  return focusNextSearchResult(delta);
+}
 
 export default class SearchPlugin extends Plugin {
   onload(): void {
@@ -49,11 +69,7 @@ export default class SearchPlugin extends Plugin {
       category: 'Search',
       categoryKey: 'commands.search.category',
       hotkey: 'f4',
-      // 活动编辑器是搜索编辑器 → 在它的结果间跳转(VSCode focusNextSearchResult),否则搜索视图
-      fn: () => {
-        const editor = activeSearchEditorHandle();
-        return editor ? editor.focusNextResult(false) : focusNextSearchResult(1);
-      },
+      fn: () => nextResult(1),
     });
     this.addCommand({
       id: 'search.action.focusPreviousSearchResult',
@@ -62,10 +78,7 @@ export default class SearchPlugin extends Plugin {
       category: 'Search',
       categoryKey: 'commands.search.category',
       hotkey: 'shift+f4',
-      fn: () => {
-        const editor = activeSearchEditorHandle();
-        return editor ? editor.focusNextResult(true) : focusNextSearchResult(-1);
-      },
+      fn: () => nextResult(-1),
     });
     const st = () => useSearchStore.getState();
     const view = [

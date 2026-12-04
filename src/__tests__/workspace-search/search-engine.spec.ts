@@ -220,6 +220,23 @@ describe('大文件流式搜索', () => {
     ]);
   });
 
+  it('只用 \\r 换行、\\r\\n 被块边界切开的大文件:行号与整读一致(第 278 轮 B3)', async () => {
+    const parts: string[] = [];
+    for (let i = 1; i <= 120; i += 1) parts.push(`line ${String(i)} ${i % 25 === 0 ? 'needle' : 'filler text'}`, i % 3 === 0 ? '\r\n' : '\r');
+    const content = parts.join('');
+    expect(Buffer.byteLength(content)).toBeGreaterThan(SMALL_LIMITS.wholeReadBytes);
+    write('cr.txt', content);
+    const stream = await search(query('needle'), { fileLimits: STREAM_LIMITS });
+    const whole = await search(query('needle'));
+    expect(stream.files[0]!.matches.map((m) => [m.line, m.column])).toEqual([
+      [25, 9],
+      [50, 9],
+      [75, 9],
+      [100, 10],
+    ]);
+    expect(stream.files.map((f) => f.matches)).toEqual(whole.files.map((f) => f.matches));
+  });
+
   it('带 BOM 的 UTF-16 大文件按 BOM 解码(BOM 不计入列号);后部出现 NUL / 非法 UTF-8 的大文件整文件跳过、不计入大文件', async () => {
     write('le.txt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`${'x\n'.repeat(800)}needle\n`, 'utf16le')]));
     write('nul.txt', `needle\n${'y\n'.repeat(800)}\0`);
@@ -254,6 +271,16 @@ describe('命中:行列与预览', () => {
     expect(m0.preview).toBe('foo bar foo');
     expect(m0.preview.slice(m0.previewStart, m0.previewStart + m0.previewLength)).toBe('foo');
     expect(files[0]!.matches[1]!.previewStart).toBe(8);
+  });
+
+  it('只用 \\r 换行的文件按 \\r 拆行(同编辑器 / VSCode TextModel),行列与预览与编辑器一致(第 278 轮 B3)', async () => {
+    write('cr.txt', 'aaa\rbbb\rccc qzxneedle\rddd\r');
+    const { files } = await search(query('qzxneedle'));
+    expect(files[0]!.matches.map((m) => [m.line, m.column, m.preview])).toEqual([[3, 5, 'ccc qzxneedle']]);
+    // 已打开编辑器的内存内容同一实现
+    const q = query('qzxneedle');
+    const mem = searchOpenEditors([{ filePath: path.join(root, 'cr.txt'), content: 'aaa\rbbb\rccc qzxneedle\rddd\r' }], root, q, buildSearchRegExp(q));
+    expect(mem.files.map((f) => f.matches)).toEqual(files.map((f) => f.matches));
   });
 
   it('区分大小写 / 全词 / 正则', async () => {

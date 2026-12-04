@@ -3,6 +3,7 @@
 // BDD: src/__tests__/workspace-search/
 
 import { SEARCH_CONTEXT_LINES_MAX, SEARCH_EDITOR_LINE_TEXT_MAX } from './search-editor-lines';
+import { searchLineBreakAt } from './search-line-break';
 
 export const SEARCH_CHANNELS = {
   /**
@@ -211,7 +212,7 @@ const isHighSurrogateAt = (s: string, i: number) => {
 };
 
 /**
- * 逐行匹配(`\r\n` / `\n`),至多 budget 条;more = 还有更多命中(被截断)。列 / 长度为 UTF-16;零长度命中跳过。
+ * 逐行匹配(`\r\n` / `\r` / `\n`,同编辑器,见 search-line-break),至多 budget 条;more = 还有更多命中(被截断)。列 / 长度为 UTF-16;零长度命中跳过。
  * main worker(磁盘文件)与 renderer(已打开编辑器的内存内容,含未保存修改)共用,两边结果口径一致。
  * lineBase:text 第一行之前已有的行数(大文件流式分块匹配时传入,行号接着数)。
  */
@@ -231,10 +232,9 @@ export function matchSearchText(
   let lineNo = lineBase;
   let start = 0;
   while (start <= text.length) {
-    let end = text.indexOf('\n', start);
-    if (end < 0) end = text.length;
+    const [end, next] = searchLineBreakAt(text, start);
     lineNo += 1;
-    const line = text.charCodeAt(end - 1) === 13 ? text.slice(start, end - 1) : text.slice(start, end);
+    const line = text.slice(start, end);
     regex.lastIndex = 0;
     for (let m = regex.exec(line); m !== null; m = regex.exec(line)) {
       if (m[0].length === 0) {
@@ -245,7 +245,7 @@ export function matchSearchText(
       if (matches.length >= budget) return { matches, more: true };
       matches.push(makeMatch(line, lineNo, m.index, m[0].length));
     }
-    start = end + 1;
+    start = next;
   }
   return { matches, more: false };
 }

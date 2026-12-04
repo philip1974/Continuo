@@ -177,13 +177,13 @@ describe('搜索结果', () => {
     const tree = withResult();
     fireEvent.keyDown(tree, { key: 'Enter', ctrlKey: true });
     expect(h.takeSide).toHaveBeenCalledTimes(1);
-    expect(h.openFileInEditor).toHaveBeenCalledWith('/w/a.ts', { line: 3, column: 5, length: 3 }, { preview: false, groupId: 'editor:2' });
+    expect(h.openFileInEditor).toHaveBeenCalledWith('/w/a.ts', { line: 3, column: 5, length: 3 }, { preview: false, groupId: 'editor:2' }, { clampToDocument: true });
   });
 
   it('Enter → 活动组', () => {
     const tree = withResult();
     fireEvent.keyDown(tree, { key: 'Enter' });
     expect(h.takeSide).not.toHaveBeenCalled();
-    expect(h.openFileInEditor).toHaveBeenCalledWith('/w/a.ts', { line: 3, column: 5, length: 3 }, { preview: false });
+    expect(h.openFileInEditor).toHaveBeenCalledWith('/w/a.ts', { line: 3, column: 5, length: 3 }, { preview: false }, { clampToDocument: true });
   });
 });

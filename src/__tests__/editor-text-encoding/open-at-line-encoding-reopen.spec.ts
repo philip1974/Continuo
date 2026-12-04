@@ -59,13 +59,13 @@ beforeEach(() => {
 describe('按编码重开:同一位置与焦点去向', () => {
   it('搜索结果单击(预览、焦点留结果树):重开带同一行列、preserveFocus,只多 encoding', async () => {
     expect(await openSearchMatch(file, 0, { preview: true, preserveFocus: true })).toBe(false);
-    expect(h.openFile.mock.calls[0]).toEqual([FILE, AT, { preview: true }, { preserveFocus: true }]);
-    expect(await pickGbk()).toEqual([FILE, AT, { preview: true, encoding: 'gbk' }, { preserveFocus: true }]);
+    expect(h.openFile.mock.calls[0]).toEqual([FILE, AT, { preview: true }, { clampToDocument: true, preserveFocus: true }]);
+    expect(await pickGbk()).toEqual([FILE, AT, { preview: true, encoding: 'gbk' }, { clampToDocument: true, preserveFocus: true }]);
   });
 
   it('搜索结果双击 / Enter(常驻、焦点进编辑器):重开带同一行列与打开时记下的焦点意图', async () => {
     expect(await openSearchMatch(file, 0)).toBe(false);
-    expect(await pickGbk()).toEqual([FILE, AT, { preview: false, encoding: 'gbk' }, { focusIntent: FOCUS_INTENT }]);
+    expect(await pickGbk()).toEqual([FILE, AT, { preview: false, encoding: 'gbk' }, { clampToDocument: true, focusIntent: FOCUS_INTENT }]);
   });
 
   it('转到定义:重开带同一行列与焦点意图', async () => {
@@ -86,7 +86,7 @@ describe('搜索结果侧边打开(焦点留结果树)遇非 UTF-8', () => {
     expect(await openSearchMatchToSide(file, 0, { preview: true, preserveFocus: true })).toBe(false);
     expect(h.takeSide).toHaveBeenCalledWith(false);
     expect(useEditorStore.getState().activeGroupId).toBe('editor');
-    expect(await pickGbk()).toEqual([FILE, AT, { preview: true, groupId: 'side', encoding: 'gbk' }, { preserveFocus: true }]);
+    expect(await pickGbk()).toEqual([FILE, AT, { preview: true, groupId: 'side', encoding: 'gbk' }, { clampToDocument: true, preserveFocus: true }]);
     await vi.waitFor(() => expect(useEditorStore.getState().activeGroupId).toBe('editor'));
     // 收尾在重开结束之后(不是选编码时就做):再等一拍仍是原组
     await new Promise((r) => setTimeout(r, 0));
@@ -101,7 +101,7 @@ describe('搜索结果侧边打开(焦点留结果树)遇非 UTF-8', () => {
       return { ok: true, lineApplied: true };
     });
     expect(await openSearchMatchToSide(file, 0)).toBe(false);
-    expect(await pickGbk()).toEqual([FILE, AT, { preview: false, groupId: 'side', encoding: 'gbk' }, { focusIntent: FOCUS_INTENT }]);
+    expect(await pickGbk()).toEqual([FILE, AT, { preview: false, groupId: 'side', encoding: 'gbk' }, { clampToDocument: true, focusIntent: FOCUS_INTENT }]);
     await new Promise((r) => setTimeout(r, 0));
     expect(useEditorStore.getState().activeGroupId).toBe('side');
   });

@@ -109,17 +109,19 @@ describe('搜索结果', () => {
       '/work/beta.ts',
       { line: 3, column: 2, length: 4 },
       { preview: true },
-      { preserveFocus: true },
+      { clampToDocument: true, preserveFocus: true },
     );
+    const clamp = { clampToDocument: true };
     await openSearchMatch(file, 0);
-    expect(h.openFileInEditor).toHaveBeenLastCalledWith('/work/beta.ts', { line: 3, column: 2, length: 4 }, { preview: false });
+    expect(h.openFileInEditor).toHaveBeenLastCalledWith('/work/beta.ts', { line: 3, column: 2, length: 4 }, { preview: false }, clamp);
   });
 
   it('F4 / ⇧F4 → 以预览方式(VSCode selectNextMatch / selectPreviousMatch 用 pinned=false)', async () => {
     useSearchStore.setState({ files: [file], activeKey: null, collapsed: new Set() });
+    const clamp = { clampToDocument: true };
     await focusNextSearchResult(1);
-    expect(h.openFileInEditor).toHaveBeenLastCalledWith('/work/beta.ts', { line: 3, column: 2, length: 4 }, { preview: true });
+    expect(h.openFileInEditor).toHaveBeenLastCalledWith('/work/beta.ts', { line: 3, column: 2, length: 4 }, { preview: true }, clamp);
     await focusNextSearchResult(-1);
-    expect(h.openFileInEditor).toHaveBeenLastCalledWith('/work/beta.ts', { line: 3, column: 2, length: 4 }, { preview: true });
+    expect(h.openFileInEditor).toHaveBeenLastCalledWith('/work/beta.ts', { line: 3, column: 2, length: 4 }, { preview: true }, clamp);
   });
 });

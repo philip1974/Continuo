@@ -83,6 +83,25 @@ describe('上下文行', () => {
     expect(linesOf(`${long}\nfoo`, 'foo', 1)[0]).toEqual([1, 'c'.repeat(1000) + searchElision(500)]);
   });
 
+  it('只用 \\r 换行同样按行收集(与 matchSearchText / 编辑器拆行一致),含流式分块时前一块的末尾几行(第 278 轮 B3)', () => {
+    expect(linesOf('a\rfoo\rb\r', 'foo', 1)).toEqual([
+      [1, 'a'],
+      [2, 'foo'],
+      [3, 'b'],
+    ]);
+    for (const sep of ['\r', '\r\n']) {
+      const c = createSearchLineCollector(2);
+      c.feed(['x', 'y', 'z'].join(sep), 0, []);
+      const found = matchSearchText('foo', regex('foo'), 1000);
+      c.feed('foo', 3, found.matches.map((m) => ({ ...m, line: m.line + 3 })), true);
+      expect(c.lines(), JSON.stringify(sep)).toEqual([
+        [2, 'y'],
+        [3, 'z'],
+        [4, 'foo'],
+      ]);
+    }
+  });
+
   it('行数截到上限', () => {
     const many = Array.from({ length: 100 }, (_, i) => (i === 50 ? 'foo' : `x${String(i)}`)).join('\n');
     expect(linesOf(many, 'foo', 999)).toHaveLength(1 + 2 * SEARCH_CONTEXT_LINES_MAX);

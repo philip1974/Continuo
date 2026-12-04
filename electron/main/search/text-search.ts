@@ -15,6 +15,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { openForReadNonBlocking, readBytesCappedFromHandle } from '../lib/read-fh-capped';
 import { decodeTextFile, detectEncodingByBom } from '../lib/text-codec';
 import { createSearchLineCollector, type SearchLineCollector } from '../../shared/search-editor-lines';
+import { countSearchLines } from '../../shared/search-line-break';
 import { LIST_DIR_DEFAULT_EXCLUDE, LIST_DIR_UNLIMITED_DEPTH, SEARCH_DEFAULT_EXCLUDE } from '../../shared/fs-limits';
 import {
   buildSearchRegExp,
@@ -231,7 +232,7 @@ async function matchLargeFile(
       const found = matchSearchText(block, regex, budget - matches.length, lineBase);
       for (const m of found.matches) matches.push(m);
       collector?.feed(block, lineBase, found.matches, last);
-      lineBase += countLines(block);
+      lineBase += countSearchLines(block);
       return found.more;
     };
     for (;;) {
@@ -249,7 +250,9 @@ async function matchLargeFile(
         continue;
       }
       partial.push(piece.slice(0, cut));
-      const block = partial.join('');
+      let block = partial.join('');
+      // 切在 `\r\n` 的 `\n` 上:块尾的 `\r` 属于这个换行,不是又一个只用 `\r` 的换行(否则多数出一行)
+      if (block.endsWith('\r')) block = block.slice(0, -1);
       partial = [piece.slice(cut + 1)];
       if (matchBlock(block, false)) return { matches, more: true };
     }
@@ -268,13 +271,6 @@ async function matchLargeFile(
 function collectedLines(collector: SearchLineCollector, text: unknown, matches: readonly SearchMatch[]): [number, string][] {
   if (typeof text === 'string') collector.feed(text, 0, matches, true);
   return collector.lines();
-}
-
-/** block 含的行数(= 换行数 + 1,与 matchSearchText 的拆行一致)。 */
-function countLines(block: string): number {
-  let n = 1;
-  for (let i = block.indexOf('\n'); i >= 0; i = block.indexOf('\n', i + 1)) n += 1;
-  return n;
 }
 
 /** 按 BOM 选流式解码器(TextDecoder 会吃掉匹配编码的 BOM);无 BOM → UTF-8(同整读路径:不猜 UTF-16 / GBK)。 */

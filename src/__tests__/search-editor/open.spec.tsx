@@ -201,6 +201,9 @@ describe('F4 / ⇧F4', () => {
     expect(h.focusNextSearchResult).not.toHaveBeenCalled();
     off();
     st().openTab(createTab('/w/a.ts', 'x'));
+    // 搜索视图有结果才作用于它(VSCode precondition HasSearchResults)
+    const m = { line: 1, column: 1, length: 1, preview: 'x', previewStart: 0, previewLength: 1 };
+    useSearchStore.setState({ files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: [m] }], resultCount: 1 });
     await cmd('search.action.focusNextSearchResult')!.fn();
     expect(h.focusNextSearchResult).toHaveBeenCalledWith(1);
   });

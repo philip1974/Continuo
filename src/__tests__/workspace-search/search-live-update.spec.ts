@@ -80,7 +80,7 @@ describe('编辑已打开的结果文件 → 结果随内容更新', () => {
     expect(useSearchStore.getState().resultCount).toBe(3);
     const file = useSearchStore.getState().files[0]!;
     await openSearchMatch(file, 1);
-    expect(h.openFile).toHaveBeenCalledWith('/w/a.ts', { line: 3, column: 7, length: 3 }, { preview: false });
+    expect(h.openFile).toHaveBeenCalledWith('/w/a.ts', { line: 3, column: 7, length: 3 }, { preview: false }, { clampToDocument: true });
   });
 
   it('搜索时已打开(内存结果)的文件同样随编辑更新;未出现在结果里的文件编辑后不加入', () => {

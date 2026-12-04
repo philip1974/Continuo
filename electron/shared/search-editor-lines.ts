@@ -10,6 +10,7 @@
 //(已打开编辑器的内存内容)共用同一实现。纯函数,无 node 依赖。BDD: src/__tests__/search-editor/
 
 import type { SearchMatch } from './workspace-search';
+import { countSearchLines, searchLineBreakAt } from './search-line-break';
 
 /** 命中行预览的字符数(VSCode 搜索编辑器 previewOptions.charsPerLine)。 */
 export const SEARCH_EDITOR_CHARS_PER_LINE = 1000;
@@ -101,10 +102,9 @@ export function createSearchLineCollector(contextLines: number): SearchLineColle
       let lineNo = lineBase;
       let start = 0;
       while (start <= block.length) {
-        let end = block.indexOf('\n', start);
-        if (end < 0) end = block.length;
+        const [end, next] = searchLineBreakAt(block, start);
         lineNo += 1;
-        const text = block.charCodeAt(end - 1) === 13 ? block.slice(start, end - 1) : block.slice(start, end);
+        const text = block.slice(start, end);
         if (last && start === block.length && start > 0) break; // 末尾换行之后
         const ranges = byLine.get(lineNo);
         if (ranges) {
@@ -116,7 +116,7 @@ export function createSearchLineCollector(contextLines: number): SearchLineColle
           out.set(lineNo, contextLineText(text));
         }
         remember(lineNo, text);
-        start = end + 1;
+        start = next;
       }
     },
     lines() {
@@ -125,22 +125,21 @@ export function createSearchLineCollector(contextLines: number): SearchLineColle
   };
 }
 
-/** block 的末尾 n 行(并入 prev 里更早的行,总数至多 n);行切分同 matchSearchText(`\n`,去行尾 `\r`)。 */
+/** block 的末尾 n 行(并入 prev 里更早的行,总数至多 n);行切分同 matchSearchText(`\r\n` / `\r` / `\n`)。 */
 function lastLines(
   block: string,
   lineBase: number,
   n: number,
   prev: readonly { readonly line: number; readonly text: string }[],
 ): { line: number; text: string }[] {
-  let total = 1;
-  for (let i = block.indexOf('\n'); i >= 0; i = block.indexOf('\n', i + 1)) total += 1;
+  const total = countSearchLines(block);
   const tail: { line: number; text: string }[] = [];
   let end = block.length; // 当前行的结尾(不含)
   for (let k = 0; k < n && k < total; k += 1) {
-    const nl = end <= 0 ? -1 : block.lastIndexOf('\n', end - 1);
-    const raw = block.slice(nl + 1, end);
-    tail.unshift({ line: lineBase + total - k, text: raw.endsWith('\r') ? raw.slice(0, -1) : raw });
-    end = nl;
+    let brk = end - 1; // 本行之前的换行(-1 = 本行是第一行)
+    while (brk >= 0 && block.charCodeAt(brk) !== 10 && block.charCodeAt(brk) !== 13) brk -= 1;
+    tail.unshift({ line: lineBase + total - k, text: block.slice(brk + 1, end) });
+    end = brk > 0 && block.charCodeAt(brk) === 10 && block.charCodeAt(brk - 1) === 13 ? brk - 1 : brk;
   }
   return [...prev, ...tail].slice(-n);
 }

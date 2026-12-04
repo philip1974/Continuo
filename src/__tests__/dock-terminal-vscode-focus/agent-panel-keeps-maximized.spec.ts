@@ -188,6 +188,21 @@ describe('停下时自动打开调试视图', () => {
     expect(openPanel).not.toHaveBeenCalled();
   });
 
+  // 第 278 轮 B1(F4 显示被关掉的搜索视图同一入口):VSCode openView 不聚焦也切换侧栏显示的视图
+  it('新建的视图落进原活动面板所在的侧栏组 → 在组里切到它(可见),不被还原的原活动面板压在后面', () => {
+    const api = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    api.addPanel({ id: 'search', component: 'search', title: 'Search', position: { referencePanel: 'editor', direction: 'left' } });
+    setDockApi(api);
+    api.getPanel('search')!.api.setActive();
+
+    revealPanelOfTypeWithoutFocus('debug');
+
+    const debug = api.getPanel('debug')!;
+    expect(debug.group).toBe(api.getPanel('search')!.group);
+    expect(debug.group.activePanel).toBe(debug);
+  });
+
   it('用户自己的调试操作引起的停下:行为不变(调试视图新建后退出最大化,可见)', () => {
     const api = editorAndUserTerminal();
     setDockApi(api);

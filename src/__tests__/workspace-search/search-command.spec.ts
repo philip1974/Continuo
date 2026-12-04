@@ -9,11 +9,22 @@ import { SearchQuery, openSearchPanel, setSearchQuery } from '@codemirror/search
 import { createElement } from 'react';
 import { cleanup, render } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ openOrFocusSidePanel: vi.fn() }));
+const h = vi.hoisted(() => ({
+  openOrFocusSidePanel: vi.fn(),
+  revealPanelOfTypeWithoutFocus: vi.fn(),
+  openFileInEditorOrNotify: vi.fn(async () => true),
+  dockPanels: null as Record<string, { group: object }> | null,
+}));
 vi.mock('@/shell/dock/dock-api-ref', async (orig) => ({
   ...(await orig<typeof import('@/shell/dock/dock-api-ref')>()),
   openOrFocusSidePanel: h.openOrFocusSidePanel,
+  getDockApi: () => (h.dockPanels === null ? null : { getPanel: (id: string) => h.dockPanels![id] }),
 }));
+vi.mock('@/shell/dock/dock-panel-actions', async (orig) => ({
+  ...(await orig<typeof import('@/shell/dock/dock-panel-actions')>()),
+  revealPanelOfTypeWithoutFocus: h.revealPanelOfTypeWithoutFocus,
+}));
+vi.mock('@/plugins/open-file-in-editor-or-notify', () => ({ openFileInEditorOrNotify: h.openFileInEditorOrNotify }));
 
 import { bootCorePlugins, shutdownCorePlugins } from '@/core-plugins';
 import { coApp } from '@/plugins/co-app';
@@ -23,6 +34,7 @@ import { TerminalSearchBar } from '@/panels/Terminal/TerminalSearchBar';
 import { codeEditorFind } from '@/panels/Editor/codemirror-find';
 import type { SearchApi } from '@/panels/Terminal/useTerminal';
 import { runInCommandDocument } from '@/shell/dock/popout-documents';
+import { useEditorStore } from '@/stores/editor.store';
 
 const FIND_IN_FILES = 'workbench.action.findInFiles';
 
@@ -260,6 +272,47 @@ describe('F4 / ⇧F4', () => {
   it('注册下一个 / 上一个搜索结果命令(VSCode search.action.focusNext/PreviousSearchResult)', () => {
     expect(cmd('search.action.focusNextSearchResult')).toMatchObject({ hotkey: 'f4' });
     expect(cmd('search.action.focusPreviousSearchResult')).toMatchObject({ hotkey: 'shift+f4' });
+  });
+
+  // 第 278 轮 B1:VSCode focusNextSearchResult = openSearchView(viewsService)(focus 缺省 → 不聚焦视图)再 selectNextMatch;
+  // 搜索视图被同组的调试视图遮住 / 已关掉时也先把它显示出来,匹配照常以预览方式打开并聚焦编辑器
+  it('有结果:先显示搜索视图(不夺焦),再以预览方式打开下一个 / 上一个结果', async () => {
+    const m = (line: number) => ({ line, column: 1, length: 1, preview: 'a', previewStart: 0, previewLength: 1 });
+    useSearchStore.setState({ pattern: 'a', files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: [m(1), m(2)] }], resultCount: 2 });
+    for (const [id, line] of [
+      ['search.action.focusNextSearchResult', 1],
+      ['search.action.focusPreviousSearchResult', 2],
+    ] as const) {
+      vi.clearAllMocks();
+      await cmd(id)!.fn();
+      expect(h.revealPanelOfTypeWithoutFocus).toHaveBeenCalledWith('search');
+      expect(h.openFileInEditorOrNotify).toHaveBeenCalledWith(['/w/a.ts', { line, column: 1, length: 1 }, { preview: true }, { clampToDocument: true }], 'a.ts', undefined);
+      expect(h.revealPanelOfTypeWithoutFocus.mock.invocationCallOrder[0]!).toBeLessThan(h.openFileInEditorOrNotify.mock.invocationCallOrder[0]!);
+    }
+  });
+
+  it('搜索视图被拖进活动编辑器组所在的 dock 组:不切过去(匹配随即在该组打开),其它组照常露出', async () => {
+    const m = { line: 1, column: 1, length: 1, preview: 'a', previewStart: 0, previewLength: 1 };
+    useSearchStore.setState({ pattern: 'a', files: [{ path: '/w/a.ts', relPath: 'a.ts', matches: [m] }], resultCount: 1 });
+    const editorGroup = {};
+    try {
+      h.dockPanels = { search: { group: editorGroup }, [useEditorStore.getState().activeGroupId]: { group: editorGroup } };
+      await cmd('search.action.focusNextSearchResult')!.fn();
+      expect(h.revealPanelOfTypeWithoutFocus).not.toHaveBeenCalled();
+      expect(h.openFileInEditorOrNotify).toHaveBeenCalledTimes(1);
+      h.dockPanels = { search: { group: {} }, [useEditorStore.getState().activeGroupId]: { group: editorGroup } };
+      await cmd('search.action.focusNextSearchResult')!.fn();
+      expect(h.revealPanelOfTypeWithoutFocus).toHaveBeenCalledWith('search');
+    } finally {
+      h.dockPanels = null;
+    }
+  });
+
+  it('无结果:不显示搜索视图、不打开任何东西(VSCode precondition HasSearchResults)', async () => {
+    await cmd('search.action.focusNextSearchResult')!.fn();
+    await cmd('search.action.focusPreviousSearchResult')!.fn();
+    expect(h.revealPanelOfTypeWithoutFocus).not.toHaveBeenCalled();
+    expect(h.openFileInEditorOrNotify).not.toHaveBeenCalled();
   });
 });
 

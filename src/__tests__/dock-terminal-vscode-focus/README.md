@@ -59,4 +59,6 @@
    `isRestoringMaximizedGroup()` 为 true,DockShell 的「退出最大化后焦点拉回终端」不响应这次暂时的退出。覆盖:agent 新建终端
    (编辑器组最大化 / 用户 ⇧⌘Enter 放大自己的终端)、非用户意图补建编辑器面板、agent 引起的调试停下自动打开调试视图
    (VSCode 扩展 `createTerminal` 不 `show` 时不动布局、`openOnDebugBreak` 只在侧栏打开视图)。用户自己的调试操作引起的停下
-   传 `keepMaximized: false`,行为不变(退出最大化,调试视图可见)。
+   传 `keepMaximized: false`,行为不变(退出最大化,调试视图可见)。`revealPanelOfTypeWithoutFocus` 新建的视图落进原活动面板
+   所在的组(侧栏组里的搜索 / 调试)时,还原激活后在组里切到新视图(不激活组、不动焦点),不被压在后面(第 278 轮:F4 重开被关掉的
+   搜索视图;VSCode `openView` 不聚焦也切换侧栏显示的视图)。

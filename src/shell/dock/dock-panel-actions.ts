@@ -155,7 +155,9 @@ export function revealPanelOfTypeWithoutFocus(type: string, opts?: { readonly ke
     }
     try {
       // agent 引起的停下不退出用户的最大化(调试视图落在被藏起的组里);用户自己的调试操作引起的停下照旧(退出最大化,调试视图可见)。
-      addPanelKeepingActive(api, options, { keepMaximized: opts?.keepFocusedVisible === true });
+      const panel = addPanelKeepingActive(api, options, { keepMaximized: opts?.keepFocusedVisible === true });
+      // 原活动面板与它同组(侧栏组里的搜索 / 调试)→ 还原激活把新面板压到了后面:在组里切到它(同上方已有面板,不动焦点)
+      if (panel.group.activePanel !== panel) panel.group.model.openPanel(panel, { skipSetGroupActive: true });
     } catch (err) {
       console.warn('[dock] add panel failed', err);
     }

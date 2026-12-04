@@ -374,6 +374,56 @@ test('带 BOM 的 UTF-16 LE / BE 与 UTF-8 BOM 文件也能搜到;点击结果�
   }
 });
 
+// 第 278 轮 B1:VSCode focusNextSearchResult 先 openSearchView(不聚焦)再 selectNextMatch —— 搜索视图被同侧栏组的运行和调试
+// 遮住、或整个关掉后,F4 也把它露出来;匹配以预览方式打开并聚焦编辑器
+test('F4:搜索视图被运行和调试遮住 / 已关闭时先显示搜索视图,再打开下一个匹配', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'src', 'f4.ts'), 'f4one qzxf4needle\nf4two qzxf4needle\n');
+  const input = await openSearch(window);
+  await input.fill('qzxf4needle');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 2), { timeout: 10_000 });
+  const panel = window.locator('[data-testid=search-panel]');
+  await window.keyboard.press('ControlOrMeta+Shift+KeyD');
+  await expect(panel).toBeHidden({ timeout: 10_000 });
+  await window.keyboard.press('F4');
+  await expect(panel).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => caret(window), { timeout: 10_000 }).toBe('f4one qzxf4needle|6');
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('qzxf4needle');
+  await expect.poll(() => window.evaluate(() => !!document.activeElement?.closest('main .cm-content'))).toBe(true);
+  // 关掉搜索视图 → F4 重新打开它(结果保留),下一个匹配
+  await window.getByRole('button', { name: /^(关闭 搜索|Close Search|검색 닫기)$/ }).click();
+  await expect(panel).toHaveCount(0, { timeout: 10_000 });
+  await window.keyboard.press('F4');
+  await expect(panel).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => caret(window), { timeout: 10_000 }).toBe('f4two qzxf4needle|6');
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('qzxf4needle');
+});
+
+// 第 278 轮 B2:结果过时(文件已变短),行号超出当前行数 → 夹到最后一行(同搜索编辑器 / ⌘P「文件:行」),不停在文件开头
+test('结果行号超出文件当前行数:打开时夹到最后一行', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'src', 'shrink.ts');
+  writeFileSync(file, 'a1\na2\na3\na4\n    qzxshrink\n');
+  const input = await openSearch(window);
+  await input.fill('qzxshrink');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
+  writeFileSync(file, 'top\nend');
+  await resultsTree(window).getByRole('treeitem').nth(1).dblclick();
+  await expect.poll(() => caret(window), { timeout: 10_000 }).toBe('end|3');
+});
+
+// 第 278 轮 B3:只用 \r 换行的文件按 \r 拆行(同编辑器 / VSCode TextModel):行号、列号、预览与编辑器一致
+test('只用 \\r 换行的文件:结果行号 / 预览与编辑器一致,打开定位到命中', async ({ window, workspaceRoot }) => {
+  writeFileSync(path.join(workspaceRoot, 'src', 'cr.txt'), 'aaa\rbbb\rccc qzxcrneedle\rddd\r');
+  const input = await openSearch(window);
+  await input.fill('qzxcrneedle');
+  await expect(window.locator(STATUS)).toHaveText(summary(1, 1), { timeout: 10_000 });
+  const match = resultsTree(window).getByRole('treeitem').nth(1);
+  await expect(match).toContainText('ccc qzxcrneedle');
+  await expect(match).not.toContainText('bbb');
+  await match.dblclick();
+  await expect.poll(() => caret(window), { timeout: 10_000 }).toBe('ccc qzxcrneedle|4');
+  await expect.poll(() => window.evaluate(() => document.getSelection()?.toString())).toBe('qzxcrneedle');
+});
+
 // ⌥ 单击(VSCode sideBySide + preserveFocus):侧边打开、活动编辑器组不变。文件搜索后被外部改成 Latin-1(未打开的结果不实时移除)→
 // 打开时弹编码选择器;选定后按编码重开到侧边组 —— 此前重开把侧边组设为活动组且不再还原。BDD: src/__tests__/editor-text-encoding/
 test('⌥ 单击结果在侧边打开非 UTF-8 文件:选编码后侧边组打开它,活动编辑器仍是原来的', async ({ window, workspaceRoot }) => {

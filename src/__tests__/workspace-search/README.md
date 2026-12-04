@@ -86,7 +86,9 @@
      因过大跳过的文件计数(`done.skippedLargeCount`)并报告路径(`done.skippedLargePaths`,至多
      `SEARCH_SKIPPED_LARGE_REPORT_MAX` 个;其它原因的跳过不计 —— 过大的二进制(无 BOM、开头 8 KiB 含 NUL,ripgrep / git 同口径)
      先判二进制、静默跳过,同 VSCode),供视图提示「已跳过 N 个大文件」。
-   - 逐行匹配(`\r\n` / `\n`),每个命中一条结果:行号 / 列号 1 起(列按 UTF-16,与编辑器定位一致)、命中长度、预览行
+   - 逐行匹配(`\r\n` / `\r` / `\n`,同编辑器 CodeMirror / VSCode TextModel:只用 `\r` 换行的文件行号、列号、预览与编辑器一致,
+     已打开编辑器的内存搜索、搜索编辑器结果行、大文件流式分块同一拆行 `search-line-break`;第 278 轮。VSCode 未打开文件走 ripgrep
+     只认 `\n`,这里不分已打开与否,保持 Continuo 内部一致),每个命中一条结果:行号 / 列号 1 起(列按 UTF-16,与编辑器定位一致)、命中长度、预览行
      (`search-preview.spec.ts`,VSCode `Match.preview`:命中前文 `lcut(before, 26, '…')` —— 去前导空白,超过
      `SEARCH_PREVIEW_LEAD`(26)个字符时在「保留至少 26 个字符」的最后一个词边界处截掉并加「…」;无词边界的长前文(整行 CJK /
      base64,截后仍超 `SEARCH_PREVIEW_BEFORE_MAX`)按码点硬截到末 26 个字符;前文 + 命中 + 后文总长封顶 `SEARCH_PREVIEW_MAX`;
@@ -111,11 +113,15 @@
      `--md-list-highlight`,强制颜色下改下划线)。虚拟化渲染,`aria-activedescendant` 只指向已挂载行。
    - 键盘:查询框 ⌘↓(Windows / Linux Ctrl+↓,VSCode `search.action.focusNextInputBox`)进入结果树(详情展开时依次经过包含 / 排除框,见 5b;↓ 是翻历史);树内 ↑ / ↓ 移动、Home / End、PageDown / PageUp(先到可视区末 / 首行,再按可视行数翻页,不循环;VSCode `list.focusPageDown/Up`,共用 `src/lib/list-page-nav.ts`)、→ 展开 / 进入首个匹配、← 折叠 / 回到文件行、Enter
      常驻打开当前匹配并聚焦编辑器(VSCode `list.select`)、Space 以预览方式打开、焦点留在结果树(`list.toggleExpand` →
-     `selectElement(retainCurrentFocus)`)(文件行:两者都切换折叠);F4 / ⇧F4(面板内)下一个 / 上一个结果并以预览方式打开(VSCode pinned=false,见 editor-preview-tab),经常驻播报区
+     `selectElement(retainCurrentFocus)`)(文件行:两者都切换折叠);F4 / ⇧F4 下一个 / 上一个结果并以预览方式打开(VSCode pinned=false,见 editor-preview-tab;
+     `search-command.spec.ts`,第 278 轮:有结果时先显示搜索视图但不夺焦 —— VSCode `focusNextSearchResult` 的
+     `openSearchView(viewsService)` 不传 focus —— 被同组调试视图遮住 / 已关掉也露出来;搜索视图被拖进活动编辑器组所在的 dock
+     组时不切过去,匹配随即在那里打开;无结果无操作,VSCode precondition `HasSearchResults`),经常驻播报区
      (`src/lib/announce.ts`)polite 播报该匹配行的读屏名称(VSCode `selectNextMatch` 的 `aria.status(getAriaLabel)`)。匹配行读屏名称
      =「“{行预览}” at column {列} found {命中文本}」(VSCode `SearchAccessibilityProvider` 的 `searchResultAria`,en 引号按本项目
      catalog 风格用弯引号,zh / ko 取 VSCode 语言包;不含行号,同 VSCode)。打开 = `editor.openFile(path, { line, column, length })`
-     (公共 API,打开失败统一提示):选中匹配范围(列 / 长度为 UTF-16,与 worker 同一单位);Markdown 编辑 / 预览模式同样定位并选中
+     (公共 API,打开失败统一提示):选中匹配范围(列 / 长度为 UTF-16,与 worker 同一单位;结果过时、行号超出文件当前行数 →
+     夹到文档范围 `clampToDocument`,同搜索编辑器与 ⌘P「文件:行」,第 278 轮);Markdown 编辑 / 预览模式同样定位并选中
      (见 `search-open-markdown`)。鼠标(VSCode `ResourceNavigator`):单击匹配行以预览方式打开、定位并选中,**焦点留在结果树**
      (`onPointer` 的 `preserveFocus`,可连续点 / 用方向键继续浏览);双击常驻并聚焦编辑器(`onMouseDblClick`);⌘ / ⌃ / ⌥ 单击
      同样方式打开到侧边编辑器组(`sideBySide`;单击时活动编辑器组不变,同资源管理器 ⌥ 单击);单击文件行切换折叠。

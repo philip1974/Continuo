@@ -678,9 +678,11 @@ export function openSearchMatch(file: SearchFileResult, index: number, opts: Sea
   const preview = opts.preview === true;
   const openOpts = opts.groupId === undefined ? { preview } : { preview, groupId: opts.groupId };
   const at = { line: m.line, column: m.column, length: m.length };
+  // 结果过时(文件已变短)→ 行列夹到文档范围(越界行 → 最后一行、列不超过行尾,clampGotoLine),同搜索编辑器打开结果、⌘P「文件:行」
+  const reveal = opts.preserveFocus === true ? { clampToDocument: true, preserveFocus: true } : { clampToDocument: true };
   // 失败处理同资源管理器打开:不是 UTF-8 → 编码选择器(选定后按该编码打开并定位);二进制 / 过大按界面语言提示
   return openFileInEditorOrNotify(
-    opts.preserveFocus === true ? [file.path, at, openOpts, { preserveFocus: true }] : [file.path, at, openOpts],
+    [file.path, at, openOpts, reveal],
     name,
     opts.afterEncodingReopen,
   );

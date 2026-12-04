@@ -59,6 +59,10 @@ import {
   useSearchStore,
 } from '@/panels/Search/search-store';
 
+/** 打开结果时行列越界夹到文档范围(结果过时;第 278 轮 B2),单击 / Space 另带 preserveFocus。 */
+const CLAMP = { clampToDocument: true };
+const CLAMP_KEEP_FOCUS = { clampToDocument: true, preserveFocus: true };
+
 beforeEach(() => {
   vi.useFakeTimers();
   resetAnnouncer();
@@ -459,7 +463,7 @@ describe('结果树与计数', () => {
       fireEvent.keyDown(tree, { key: 'Enter' });
     });
     // Enter 常驻打开(单击才是预览;BDD: src/__tests__/editor-preview-tab/)
-    expect(h.openFile).toHaveBeenCalledWith('/w/src/a.ts', { line: 1, column: 7, length: 3 }, { preview: false });
+    expect(h.openFile).toHaveBeenCalledWith('/w/src/a.ts', { line: 1, column: 7, length: 3 }, { preview: false }, CLAMP);
     fireEvent.keyDown(tree, { key: 'ArrowLeft' }); // 匹配行 ← 回到文件行
     expect(active().getAttribute('aria-level')).toBe('1');
     fireEvent.keyDown(tree, { key: 'ArrowLeft' }); // 文件行 ← 折叠
@@ -522,7 +526,7 @@ describe('结果树与计数', () => {
       fireEvent.click(items[4]!);
     });
     // 单击以预览方式打开、焦点留在结果树(VSCode ResourceNavigator.onPointer preserveFocus;BDD: src/__tests__/editor-preview-tab/)
-    expect(h.openFile).toHaveBeenCalledWith('/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true }, { preserveFocus: true });
+    expect(h.openFile).toHaveBeenCalledWith('/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true }, CLAMP_KEEP_FOCUS);
     fireEvent.click(items[0]!);
     expect(screen.getAllByRole('treeitem')).toHaveLength(3);
   });
@@ -537,13 +541,13 @@ describe('结果树与计数', () => {
       fireEvent.click(items()[1]!, { detail: 1 });
       fireEvent.click(items()[1]!, { detail: 2 });
     });
-    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: false });
+    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: false }, CLAMP);
     // Space(VSCode list.toggleExpand → selectElement(retainCurrentFocus)):预览、焦点留在结果树
     fireEvent.keyDown(queryBox(), { key: 'ArrowDown', ...MOD }); // 活动行仍是刚点的匹配行
     await act(async () => {
       fireEvent.keyDown(tree, { key: ' ' });
     });
-    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true }, { preserveFocus: true });
+    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true }, CLAMP_KEEP_FOCUS);
     // 文件行上 Space 仍是切换折叠
     fireEvent.keyDown(tree, { key: 'ArrowUp' });
     fireEvent.keyDown(tree, { key: ' ' });
@@ -557,7 +561,7 @@ describe('结果树与计数', () => {
         fireEvent.click(items()[1]!, { detail: 1, ...mod });
       });
       expect(h.takeSide).toHaveBeenCalledWith(false);
-      expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true, groupId: 'side-group' }, { preserveFocus: true });
+      expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: true, groupId: 'side-group' }, CLAMP_KEEP_FOCUS);
       expect(h.restoreGroup).toHaveBeenCalledTimes(1);
     }
     // ⌘ 双击:侧边常驻并聚焦(活动组跟随到侧边组)
@@ -566,23 +570,23 @@ describe('结果树与计数', () => {
       fireEvent.click(items()[1]!, { detail: 2, metaKey: true });
     });
     expect(h.takeSide).toHaveBeenLastCalledWith(true);
-    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: false, groupId: 'side-group' });
+    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/a.ts', at, { preview: false, groupId: 'side-group' }, CLAMP);
     expect(h.restoreGroup).not.toHaveBeenCalled();
   });
 
   it('F4(下一个结果):依次以预览方式打开各匹配(VSCode pinned=false),到末尾回到第一个', async () => {
     withResults();
     for (const expected of [
-      ['/w/src/a.ts', { line: 1, column: 7, length: 3 }, { preview: true }],
-      ['/w/src/a.ts', { line: 4, column: 1, length: 3 }, { preview: true }],
-      ['/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true }],
-      ['/w/src/a.ts', { line: 1, column: 7, length: 3 }, { preview: true }],
+      ['/w/src/a.ts', { line: 1, column: 7, length: 3 }, { preview: true }, CLAMP],
+      ['/w/src/a.ts', { line: 4, column: 1, length: 3 }, { preview: true }, CLAMP],
+      ['/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true }, CLAMP],
+      ['/w/src/a.ts', { line: 1, column: 7, length: 3 }, { preview: true }, CLAMP],
     ]) {
       await act(async () => focusNextSearchResult(1));
       expect(h.openFile).toHaveBeenLastCalledWith(...expected);
     }
     await act(async () => focusNextSearchResult(-1));
-    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true });
+    expect(h.openFile).toHaveBeenLastCalledWith('/w/src/b.md', { line: 2, column: 3, length: 3 }, { preview: true }, CLAMP);
   });
 
   it('F4 / ⇧F4 播报选中匹配的读屏名称(与结果树匹配行同名,VSCode selectNextMatch aria.status)', async () => {
