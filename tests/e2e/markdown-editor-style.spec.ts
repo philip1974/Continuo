@@ -447,6 +447,54 @@ for (const theme of ['dark', 'hcDark'] as const) {
   });
 }
 
+// 第 239 轮 A1-1:上面的获焦选区规则与 Crepe「选区透明」规则同特异性、后加载,节点选中 / 选中单元格时又画出原生选区。
+test('dark:节点选中(分隔线)/ 选中单元格时正文 ::selection 透明;普通段落仍为编辑器选区色', async ({ window, workspaceRoot }) => {
+  await waitForTestHooks(window);
+  await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('general.theme', 'dark'));
+  writeFileSync(path.join(workspaceRoot, 'nodes.md'), '# T\n\nBody text here.\n\n---\n\n| A1 | B1 |\n| --- | --- |\n| A2 | B2 |\n');
+  await openWorkspaceFile(window, ['nodes.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror');
+  const para = pm.locator('p', { hasText: 'Body text here.' });
+  await expect(para).toBeVisible({ timeout: 10_000 });
+  const selBg = (loc: import('@playwright/test').Locator) => loc.evaluate((el) => getComputedStyle(el, '::selection').backgroundColor);
+  const editorSel = await window.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.background = 'var(--md-editor-selection)';
+    document.body.append(probe);
+    const c = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return c;
+  });
+  const TRANSPARENT = 'rgba(0, 0, 0, 0)';
+
+  await para.click();
+  await expect(pm).toHaveClass(/\bProseMirror-focused\b/);
+  expect(await selBg(para)).toBe(editorSel);
+
+  // 点分隔线 → 节点选中
+  const hr = pm.locator('hr');
+  await hr.click();
+  await expect(pm.locator('.ProseMirror-selectednode')).toHaveCount(1);
+  await expect(pm).toHaveClass(/\bProseMirror-focused\b/);
+  expect(await selBg(pm.locator('.ProseMirror-selectednode'))).toBe(TRANSPARENT);
+  // 节点 / 单元格选区不可见(Selection.visible = false)→ ProseMirror-hideselection,整篇不画原生选区
+  await expect(pm).toHaveClass(/\bProseMirror-hideselection\b/);
+  expect(await selBg(para)).toBe(TRANSPARENT);
+
+  // A1 末尾 ⇧→ 越过单元格边界 → 单元格选区(prosemirror-tables shiftArrow)
+  await pm.locator('td, th').filter({ hasText: 'A1' }).first().click();
+  await window.keyboard.press('End');
+  await window.keyboard.press('Shift+ArrowRight');
+  await expect(pm.locator('.selectedCell').first()).toBeVisible();
+  expect(await selBg(pm.locator('.selectedCell p').first())).toBe(TRANSPARENT);
+
+  // 回到普通文字选区:hideselection 去掉,段落恢复编辑器选区色
+  await para.click();
+  await expect(pm).not.toHaveClass(/\bProseMirror-hideselection\b/);
+  expect(await selBg(para)).toBe(editorSel);
+});
+
 // 第 142 轮 B 组 1:代码块的「当前行」底色只在该代码块获焦且可编辑时画(失焦的代码块不再每块第 1 行都带底;只读预览不画 ——
 // VSCode Markdown 预览无当前行);普通代码编辑器(此处 Source 模式)失焦照常画。高对比度同一条件(见 high-contrast-theme.spec)。
 for (const theme of ['dark', 'light'] as const) {

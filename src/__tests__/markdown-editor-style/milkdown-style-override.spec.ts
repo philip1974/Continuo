@@ -169,6 +169,28 @@ describe('Milkdown 样式覆写', () => {
     const hc = readFileSync(join(process.cwd(), 'src/styles/high-contrast.css'), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(hc).not.toMatch(/\.milkdown[^{}]*::selection/);
   });
+
+  // 第 239 轮 A1-1:上面的获焦规则与 Crepe 的「选区透明」规则同特异性(0,3,1)且后加载,节点选中 / 拖动块 / 选中单元格时又画出
+  // 原生选区;ProseMirror-hideselection(ProseMirror 自己画选区时)同样不能画。透明规则须写在获焦规则之后(同特异性后者胜)。
+  it('节点选中 / 拖动块 / 选中单元格 / hideselection 时正文 ::selection 透明,且在获焦选区规则之后', () => {
+    const rules: { selectors: string[]; body: string }[] = [];
+    const re = /([^{}]+)\{([^{}]*)\}/g;
+    for (let m = re.exec(css); m; m = re.exec(css)) rules.push({ selectors: m[1]!.split(',').map((s) => s.trim()), body: m[2]! });
+    const at = (sel: string): number => rules.findIndex((r) => r.selectors.includes(sel));
+    const focused = at('.milkdown .ProseMirror.ProseMirror-focused *::selection');
+    expect(focused).toBeGreaterThanOrEqual(0);
+    for (const sel of [
+      '.milkdown .ProseMirror.ProseMirror-hideselection *::selection',
+      '.milkdown .ProseMirror .ProseMirror-selectednode::selection',
+      '.milkdown .ProseMirror .ProseMirror-selectednode ::selection',
+      ".milkdown .ProseMirror[data-dragging='true'] *::selection",
+      '.milkdown .milkdown-table-block .selectedCell ::selection',
+    ]) {
+      const i = at(sel);
+      expect(i, sel).toBeGreaterThan(focused);
+      expect(rules[i]!.body, sel).toMatch(/background(-color)?:\s*transparent/);
+    }
+  });
 });
 
 // Crepe 的斜杠菜单分组标题 / 代码块预览标签用 on-surface 混 40% 透明:亮色 4.27:1、高对比度浅色 4.03:1(< 4.5)。

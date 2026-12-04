@@ -196,6 +196,97 @@ describe('切到有快照的文件夹:恢复', () => {
     expect(groupFindStates.size).toBe(0);
   });
 
+  // 第 239 轮 A1-2:多组时 setRoot 关掉旧写法的干净 tab 会把组删空(commitGroups 丢空组),回复到达时组不在;恢复按快照同 id
+  // 重建这些组 → 它们的查找状态也要放回(按「快照中将被恢复的组」判断,不按回复到达时的组)
+  it('多组 + 同一文件夹另一写法 → 被 setRoot 删空、按快照同 id 重建的组也保留查找状态;切换前就不在的组不复活', async () => {
+    FILES['/real/ws2/w2.ts'] = 'two\n';
+    FILES['/real/ws2/other.ts'] = 'o\n';
+    const base = startSnap();
+    const snap: ExplorerSnapshot = {
+      ...base,
+      windows: [
+        {
+          ...base.windows[0]!,
+          editor: {
+            openFilePaths: [W2, '/ws2/other.ts'],
+            activePath: W2,
+            groups: [
+              { id: 'editor', openFilePaths: [W2], activePath: W2 },
+              { id: 'editor:2', openFilePaths: ['/ws2/other.ts'], activePath: '/ws2/other.ts' },
+            ],
+            activeGroup: 'editor',
+          },
+        },
+      ],
+    };
+    const api: ExplorerPersistApi = {
+      read: async () => ({ ok: true, data: snap }),
+      write: vi.fn(async () => ({ ok: true as const, data: undefined })),
+      switchWorkspace,
+    };
+    await initExplorerPersistence(api, { fs, windowSeq: 0, onWorkspaceSnapshotRestored: onRestored });
+    expect(useEditorStore.getState().groups.map((g) => g.id)).toEqual(['editor', 'editor:2']);
+    const one = { open: true, search: 'alpha', replace: '' };
+    const two = { open: false, search: 'beta', replace: 'b' };
+    groupFindStates.clear();
+    groupFindStates.set('editor', one);
+    groupFindStates.set('editor:2', two);
+    switchWorkspace.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: {
+        workspace: { root: '/real/ws2' },
+        explorer: { activePath: null, expandedPaths: [], sort: SORT },
+        editor: {
+          openFilePaths: ['/real/ws2/w2.ts', '/real/ws2/other.ts'],
+          activePath: '/real/ws2/w2.ts',
+          groups: [
+            { id: 'editor', openFilePaths: ['/real/ws2/w2.ts'], activePath: '/real/ws2/w2.ts' },
+            { id: 'editor:2', openFilePaths: ['/real/ws2/other.ts'], activePath: '/real/ws2/other.ts' },
+            { id: 'editor:3', openFilePaths: ['/real/ws2/w2.ts'], activePath: '/real/ws2/w2.ts' },
+          ],
+          activeGroup: 'editor',
+        },
+        sameFolder: true,
+      },
+    }));
+
+    useWorkspaceStore.getState().setRoot('/real/ws2');
+    // setRoot 关掉旧写法的干净 tab:editor:2 被删空
+    expect(useEditorStore.getState().groups.map((g) => g.id)).toEqual(['editor']);
+
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(useEditorStore.getState().groups.map((g) => g.id)).toEqual(['editor', 'editor:2', 'editor:3']);
+    // editor:3 切换前不存在(没有记下的状态)→ 不凭空出现
+    expect(new Map(groupFindStates)).toEqual(new Map([['editor', one], ['editor:2', two]]));
+
+    // 快照组的文件读不出 → 组没重建,放回的状态也丢掉(之后新组复用 editor:2 不凭空弹出 beta)
+    FILES['/real/WS2/w2.ts'] = 'two\n';
+    switchWorkspace.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: {
+        workspace: { root: '/real/WS2' },
+        explorer: { activePath: null, expandedPaths: [], sort: SORT },
+        editor: {
+          openFilePaths: ['/real/WS2/w2.ts', '/real/WS2/gone.ts'],
+          activePath: '/real/WS2/w2.ts',
+          groups: [
+            { id: 'editor', openFilePaths: ['/real/WS2/w2.ts'], activePath: '/real/WS2/w2.ts' },
+            { id: 'editor:2', openFilePaths: ['/real/WS2/gone.ts'], activePath: '/real/WS2/gone.ts' },
+          ],
+          activeGroup: 'editor',
+        },
+        sameFolder: true,
+      },
+    }));
+    useWorkspaceStore.getState().setRoot('/real/WS2');
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(2));
+    expect(useEditorStore.getState().groups.map((g) => g.id)).toEqual(['editor']);
+    expect(new Map(groupFindStates)).toEqual(new Map([['editor', one]]));
+    delete FILES['/real/ws2/w2.ts'];
+    delete FILES['/real/ws2/other.ts'];
+    delete FILES['/real/WS2/w2.ts'];
+  });
+
   it('切到别的文件夹(回复不带 sameFolder)→ 旧文件夹的未保存 tab 原样保留,不改写', async () => {
     await init();
     useEditorStore.getState().updateContent(W2, 'edited\n');

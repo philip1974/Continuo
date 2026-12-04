@@ -1040,11 +1040,21 @@ function wireWorkspaceSnapshots(
     const root = useWorkspaceStore.getState().root;
     if (!parsed.success || gen !== switchGen || root === null || !pathEquals(root, to)) return;
     const { sameFolder, ...state } = parsed.data;
-    // 同一文件夹换写法(大小写 / 软链,以 main 判定为准):setRoot 按字面当作换文件夹丢了各组查找部件状态 → 放回仍存在的组的
-    //(先于下方恢复挂载视图;已关闭的组不复活,见 dropEditorViewStatesOfGroups)
+    // 同一文件夹换写法(大小写 / 软链,以 main 判定为准):setRoot 按字面当作换文件夹丢了各组查找部件状态 → 放回(先于下方恢复
+    // 挂载视图)。范围 = 仍存在的组 + 下方 restoreGroups 按快照同 id 重建的组(setRoot 关掉旧写法干净 tab 时被删空);findStates
+    // 只含切换前存在的组,切换前已关闭的组不复活(见 dropEditorViewStatesOfGroups)。
+    const revived: string[] = [];
     if (sameFolder === true) {
       const { groups } = useEditorStore.getState();
-      for (const [g, s] of findStates) if (groups.some((x) => x.id === g)) groupFindStates.set(g, s);
+      const saved = state.editor?.groups ?? [];
+      const snapGroups = extras?.fs && saved.length > 1 ? saved : [];
+      for (const [g, s] of findStates) {
+        if (groups.some((x) => x.id === g)) groupFindStates.set(g, s);
+        else if (snapGroups.some((x) => x.id === g)) {
+          groupFindStates.set(g, s);
+          revived.push(g);
+        }
+      }
     }
     // 同一文件夹换写法:setRoot 按字面判定范围,旧写法下的未保存 tab 被当作根外保留 → 改写为新写法(同改名:id / 路径换掉,
     // 未保存内容与撤销栈随 tab 走),下方恢复按 id 认出已打开、不再建第二个。
@@ -1052,6 +1062,11 @@ function wireWorkspaceSnapshots(
     const entry: ExplorerWindowEntry = { windowSeq, ...state, workspace: { root } };
     hydrateWindowSegment(entry, from);
     if (extras?.fs) await restoreEditorTabs(entry, extras.fs, extras.onRestoreEncodingFailed);
+    // 快照组的文件都读不出 → 组没重建,放回的状态丢掉(组 id 按最小空号复用,不能让之后的新组凭空弹出)
+    if (revived.length > 0) {
+      const { groups } = useEditorStore.getState();
+      for (const g of revived) if (!groups.some((x) => x.id === g)) groupFindStates.delete(g);
+    }
     extras?.onWorkspaceSnapshotRestored?.();
   };
   setBeforeWorkspaceRootSwitch((from, to) => {

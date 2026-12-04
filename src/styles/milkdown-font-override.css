@@ -53,6 +53,16 @@
 .milkdown .ProseMirror.ProseMirror-focused *::selection {
   background: var(--md-editor-selection);
 }
+/* 上面获焦规则与 Crepe 的「选区透明」规则同特异性且后加载,会盖过它们:节点选中 / 拖动块 / 选中单元格由 Crepe 自己画底色,
+ * 原生选区须透明;ProseMirror-hideselection(ProseMirror 自己画选区,prosemirror-view 的 0,1,1 规则也被盖过)同样不画。
+ * 写在获焦规则之后(同特异性后者胜)。 */
+.milkdown .ProseMirror.ProseMirror-hideselection *::selection,
+.milkdown .ProseMirror .ProseMirror-selectednode::selection,
+.milkdown .ProseMirror .ProseMirror-selectednode ::selection,
+.milkdown .ProseMirror[data-dragging='true'] *::selection,
+.milkdown .milkdown-table-block .selectedCell ::selection {
+  background: transparent;
+}
 
 /* Crepe reset 的正文内边距固定 60px 120px,窄宽下正文被挤成一窄条(表头在单词中间断行)。
  * 改为随编辑区宽度收缩(百分比相对编辑区宽度),宽屏仍封顶在原值。

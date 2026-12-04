@@ -234,6 +234,54 @@ test('WsOne 查找 secret → 同窗打开 wsone(同一文件夹另一写法)打
   }
 });
 
+// 第 239 轮 A1-2:两组时 setRoot 关掉旧写法的干净 tab 会把组删空,回复到达时组不在 → 非活动组的查找状态曾丢失
+test('两组各查找(secret / zzz)→ 同窗打开同一文件夹另一写法:两组的查找面板与查找词都保留', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'continuo-find-'));
+  const parent = mkdtempSync(path.join(tmpdir(), 'continuo-find-alias-'));
+  try {
+    const ws = path.join(parent, 'WsOne');
+    mkdirSync(ws);
+    test.skip(!existsSync(path.join(parent, 'wsone')), 'needs a case-insensitive volume');
+    writeFileSync(path.join(ws, 'a.txt'), 'foo zzz secret\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      await openTreeItem(win, /^a\.txt$/);
+      const groups = win.locator('[data-editor-panel-root]');
+      await expect(groups.first().locator('.cm-content')).toContainText('foo zzz');
+      await groups.first().locator('.cm-content').click();
+      await win.keyboard.press('ControlOrMeta+Backslash');
+      await expect(groups).toHaveCount(2, { timeout: 10_000 });
+      for (const [i, word] of [[0, 'secret'], [1, 'zzz']] as const) {
+        const g = groups.nth(i);
+        await g.locator('.cm-content').click();
+        await win.keyboard.press('ControlOrMeta+KeyF');
+        await expect(g.locator('.cm-search [name="search"]')).toBeFocused();
+        await win.keyboard.type(word);
+        await expect(g.locator('.cm-search .cm-search-count')).toHaveText(/\b1\b/);
+      }
+
+      await app.evaluate(({ dialog }, picked) => {
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [picked] })) as typeof dialog.showOpenDialog;
+      }, path.join(parent, 'wsone'));
+      expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.files.openFolder'))).toBe(true);
+      await expect(groups).toHaveCount(2, { timeout: 10_000 });
+      await expect(groups.nth(0).locator('.cm-content')).toContainText('foo zzz');
+      await expect(groups.nth(1).locator('.cm-content')).toContainText('foo zzz');
+      await expect(groups.nth(0).locator('.cm-search [name="search"]')).toHaveValue('secret');
+      await expect(groups.nth(1).locator('.cm-search [name="search"]')).toHaveValue('zzz');
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 // VSCode findController.onDidChangeModel:同组换文件后查找部件仍显示(不抢焦点),查找词带过去,区分大小写等选项共享
 test('同组切换 tab:查找面板仍开、查找词与区分大小写带到新文件,焦点留在编辑器', async () => {
   test.setTimeout(90_000);
