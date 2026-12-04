@@ -76,7 +76,7 @@ function showExplorerOrFocusEditor(): void {
 
 /**
  * 聚焦侧栏(VSCode workbench.action.focusSideBar:侧栏隐藏时先显示,再聚焦其中的视图)。侧栏已显示 → 按 F6 的侧栏落点
- *(文件树当前项 / 第一个控件);隐藏 / 还没有可聚焦的内容 → 同「显示资源管理器」(显示后等文件树就绪再聚焦)。
+ *(上次获焦的视图 —— 大纲 —— 或文件树当前项 / 第一个控件);隐藏 / 还没有可聚焦的内容 → 同「显示资源管理器」(显示后等文件树就绪再聚焦)。
  */
 export function focusSideBar(): void {
   if (useLayoutUiStore.getState().sidebarOpen) {

@@ -27,6 +27,33 @@ type Part = (typeof PARTS)[number];
 const TABBABLE =
   'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+// 侧栏里上次获焦的视图(VSCode viewPaneContainer lastFocusedPane):⌘0 / F6 / ⇧F6 进侧栏时回到它(VSCode
+// ViewPaneContainer.focus 优先 lastFocusedPane)。视图容器标 data-sidebar-view(资源管理器 / 大纲),ExplorerSidebar 的
+// focusin 调 noteSidebarFocus 记录。
+let lastSidebarView: Element | null = null;
+
+/** 记下侧栏里获焦元素所在的视图(不在任何视图里,如侧栏宽度拖拽条 → 不变)。 */
+export function noteSidebarFocus(target: EventTarget | null): void {
+  const view = target instanceof Element ? target.closest('[data-sidebar-view]') : null;
+  if (view) lastSidebarView = view;
+}
+
+/**
+ * 侧栏落点:上次获焦的是文件树以外的视图(大纲)→ 它的树(有行时 tabindex=0),没有行则其过滤框;视图已收起 / 不在了 →
+ * 忘掉它(VSCode 收起视图时清掉 lastFocusedPane),回退文件树的当前项(roving tabindex=0)。
+ */
+function sidebarTarget(root: HTMLElement): HTMLElement | null {
+  const view = lastSidebarView;
+  if (view && view.getAttribute('data-sidebar-view') !== 'explorer') {
+    const target = root.contains(view)
+      ? (view.querySelector<HTMLElement>('[role="tree"][tabindex="0"]') ?? view.querySelector<HTMLElement>('input:not([disabled])'))
+      : null;
+    if (target) return target;
+    lastSidebarView = null;
+  }
+  return root.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
+}
+
 function partElement(doc: Document, part: Part): HTMLElement | null {
   const el = doc.querySelector<HTMLElement>(`[${WORKBENCH_PART_ATTR}="${part}"]`);
   return el && !el.closest('[hidden]') ? el : null;
@@ -48,12 +75,9 @@ function focusPart(doc: Document, part: Part): boolean {
     if (panel) focusPanelContent(panel.api);
     else root.querySelector<HTMLElement>('[data-dock-empty]')?.focus();
   } else {
-    // 侧栏:Explorer 树的当前项(roving tabindex=0);状态栏 / 活动栏:roving 停靠点(上次聚焦的项,VSCode 同);没有、或它聚焦不了
-    //(窄窗口下容器查询隐藏的状态栏项)时依次退到能聚焦的第一个控件。
-    const preferred =
-      part === 'sidebar'
-        ? root.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')
-        : root.querySelector<HTMLElement>('[tabindex="0"]');
+    // 侧栏:上次获焦的视图(大纲)或 Explorer 树的当前项(sidebarTarget);状态栏 / 活动栏:roving 停靠点(上次聚焦的项,
+    // VSCode 同);没有、或它聚焦不了(窄窗口下容器查询隐藏的状态栏项)时依次退到能聚焦的第一个控件。
+    const preferred = part === 'sidebar' ? sidebarTarget(root) : root.querySelector<HTMLElement>('[tabindex="0"]');
     for (const el of [preferred, ...root.querySelectorAll<HTMLElement>(TABBABLE)]) {
       el?.focus();
       if (el && doc.activeElement === el) break;

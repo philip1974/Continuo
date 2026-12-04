@@ -1,6 +1,6 @@
 // 快捷键 Settings tab:列表 + 编辑 modal.
 import { test, expect } from './fixtures/electron-app';
-import { KEYBINDINGS_TAB, openSettingsTab } from './helpers/settings';
+import { KEYBINDINGS_TAB, SEARCH_SETTINGS, openSettingsTab } from './helpers/settings';
 import { COMMAND_LIST, COMMAND_SEARCH } from './helpers/palette';
 import { dispatchModKey } from './helpers/hotkeys';
 import { USER_KEYBINDINGS_FILE, readUserSettingsFile } from './helpers/user-settings-file';
@@ -61,6 +61,25 @@ test('搜索过滤命令(只显匹配项)', async ({ window }) => {
 
   await search.fill('');
   await expect(window.locator('main li')).toHaveCount(initial);
+});
+
+// 第 271 轮 B3:VSCode KeybindingsEditor.focus() 聚焦它自己的搜索框;此前回到设置面板落到顶部「搜索设置」框,键入跳出快捷键页。
+test('快捷键搜索框获焦 → F6 → ⇧F6 回到快捷键搜索框,键入只过滤命令、不离开快捷键页', async ({ window }) => {
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  await expect(window.locator('main li').first()).toBeVisible({ timeout: 10_000 });
+  const search = window.getByRole('textbox', { name: SEARCH_COMMANDS });
+  await search.click();
+  await expect(search).toBeActiveElement();
+  await window.keyboard.press('F6');
+  await expect(search).not.toBeActiveElement();
+  await window.keyboard.press('Shift+F6');
+  await expect(search).toBeActiveElement();
+  await window.keyboard.type('zzq');
+  await expect(search).toHaveValue('zzq');
+  await expect(window.getByText(NO_MATCHING_COMMAND)).toBeVisible();
+  await expect(window.getByRole('textbox', { name: SEARCH_SETTINGS })).toHaveValue('');
 });
 
 // VSCode splitKeybindingWords:空格与 `+` 同为段分隔(BDD: src/__tests__/keybindings-tab-content/)。

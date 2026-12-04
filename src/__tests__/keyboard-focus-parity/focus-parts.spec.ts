@@ -9,6 +9,7 @@ import {
   FOCUS_PREVIOUS_PART_COMMAND,
   focusAdjacentPart,
   focusPartCommandSpecs,
+  noteSidebarFocus,
 } from '@/shell/focus-parts';
 import { setDockApi } from '@/shell/dock/dock-api-ref';
 import { isMainWindowDockEmpty, popoutGroupOfDocument, trackGroupMru } from '@/shell/dock/group-mru';
@@ -93,6 +94,24 @@ describe('F6 / ⇧F6 区域循环', () => {
     expect(document.activeElement).toBe(el('status-mcp'));
     focusAdjacentPart(-1);
     expect(document.activeElement).toBe(el('editor'));
+  });
+
+  it('侧栏里上次获焦的是大纲 → F6 / ⇧F6 进侧栏回到大纲树,不落到文件树', () => {
+    workbench();
+    const outline = document.createElement('section');
+    outline.setAttribute('data-sidebar-view', 'outline');
+    outline.innerHTML = '<div role="tree" tabindex="0" data-x="outline-tree"></div>';
+    document.querySelector('aside')!.appendChild(outline);
+    el('outline-tree').focus();
+    noteSidebarFocus(el('outline-tree'));
+    focusAdjacentPart(1); // 侧栏 → dock
+    expect(document.activeElement).toBe(el('editor'));
+    focusAdjacentPart(-1); // dock → 侧栏
+    expect(document.activeElement).toBe(el('outline-tree'));
+    el('status-mcp').focus();
+    focusAdjacentPart(1); // 状态栏 → 侧栏
+    expect(document.activeElement).toBe(el('outline-tree'));
+    noteSidebarFocus(el('row-b')); // 焦点回到文件树之后恢复默认落点
   });
 
   it('侧栏隐藏 → 跳过', () => {

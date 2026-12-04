@@ -34,7 +34,10 @@ export function focusPanelContent(api: DockviewPanelApi): boolean {
   if (!content) return false;
   // 编辑器面板没有可编辑区(空编辑器组 / 无法编辑的文件视图)→ 落到面板根,不落到 Welcome 的「打开文件夹」等按钮
   // (VSCode:焦点进空编辑器组,水印入口不抢焦点,Tab 再进入)。
+  // 面板内容可用 data-panel-focus-preferred 指定优先落点(文档顺序之前):设置面板的快捷键页 → 快捷键搜索框,而非其上方的
+  // 「搜索设置」框(VSCode KeybindingsEditor.focus() 聚焦它自己的搜索框;否则键入跳出快捷键页)。
   const target =
+    content.querySelector<HTMLElement>('[data-panel-focus-preferred]') ??
     content.querySelector<HTMLElement>(CONTENT_FOCUS_TARGET_SELECTOR) ??
     content.querySelector<HTMLElement>('[data-editor-panel-root]') ??
     content.querySelector<HTMLElement>(EMPTY_STATE_ROOT_SELECTOR) ??

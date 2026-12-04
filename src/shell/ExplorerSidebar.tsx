@@ -17,6 +17,7 @@ import {
 } from '@/stores/layout-ui.store';
 import { useDockMinimumWidth } from '@/shell/dock/dock-minimum-width';
 import { toggleSidebarVisibility } from '@/panels/Explorer/explorer-commands';
+import { noteSidebarFocus } from '@/shell/focus-parts';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useColumnResize, clampWidth } from '@/lib/use-column-resize';
 import { observeLayout } from '@/lib/observe-layout';
@@ -64,11 +65,13 @@ export function ExplorerSidebar() {
       role="none"
       data-workbench-part="sidebar"
       hidden={!open}
+      // 记下上次获焦的视图(data-sidebar-view):⌘0 / F6 进侧栏时回到它(focus-parts noteSidebarFocus)
+      onFocus={(e) => noteSidebarFocus(e.target)}
       className="relative flex shrink-0 flex-col border-r border-line bg-canvas"
     >
       <ExplorerVisibleContext.Provider value={open}>
         {/* Explorer 是 memo 组件且无 props:shell 重渲(开关)不级联重渲文件树,只经 context 通知可见性。 */}
-        <div className="min-h-0 flex-1">
+        <div data-sidebar-view="explorer" className="min-h-0 flex-1">
           <Explorer />
         </div>
         <OutlineSection />

@@ -16,7 +16,8 @@ import { coApp } from '../../plugins/co-app';
 import { CommandRegistry } from '../../plugins/registries/CommandRegistry';
 import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store';
 import { selectShadowedBindings } from '../../plugins/command-palette/useCommandHotkeys';
-import { getLocale, setLocale } from '@/i18n';
+import { getLocale, setLocale, t } from '@/i18n';
+import { focusPanelContent } from '@/shell/dock/panel-focus';
 import { RECORDING_KEYS_ATTR } from '@/lib/context-menu-key';
 
 const announceMock = vi.hoisted(() => vi.fn());
@@ -839,6 +840,23 @@ describe('KeybindingsTabContent — 搜索框 Esc(对齐 VSCode)', () => {
     fireEvent.change(input, { target: { value: 'ㅎ' } });
     fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
     expect(input.value).toBe('ㅎ');
+  });
+});
+
+// VSCode KeybindingsEditor.focus() 聚焦它自己的搜索框(KeybindingsSearchWidget),不是设置编辑器的搜索框。
+describe('KeybindingsTabContent — 回到设置面板时的焦点落点', () => {
+  it('F6 / ⇧F6 / 点 dock tab(focusPanelContent)→ 快捷键搜索框,不是其上方的「搜索设置」框', () => {
+    const { container } = render(
+      <div>
+        <input data-x="settings-search" />
+        <KeybindingsTabContent />
+      </div>,
+    );
+    const panel = { id: 'settings', view: { content: { element: container } } };
+    expect(focusPanelContent({ id: 'settings', group: { panels: [panel] } } as never)).toBe(true);
+    const search = container.querySelectorAll('input')[1];
+    expect(search?.getAttribute('aria-label')).toBe(t('keybindings.search_placeholder'));
+    expect(document.activeElement).toBe(search);
   });
 });
 

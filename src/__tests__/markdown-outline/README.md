@@ -33,6 +33,7 @@ documentSymbolProvider(`vscode-markdown-languageservice` 的 tableOfContents / d
    经命令注册表接入快捷键页(可改键 / 解绑)、命令面板、菜单「转到 → 转到编辑器中的符号…」;执行 → 打开 Quick Open 并预填 `@`
    (命令面板开着则关掉);popout 子窗里按键 → 选择器画在该子窗,目标是该子窗的编辑器组。
    另有 `outline.focus`「资源管理器: 聚焦到大纲视图」(VSCode 同,无默认键):显示侧栏、展开大纲分区、焦点进大纲树。
+   大纲获焦后离开,⌘0 / F6 / ⇧F6 回到侧栏 → 回到大纲树(VSCode lastFocusedPane;收起后回退文件树,见 `keyboard-focus-parity` 第 10 条)。
    大纲收起(默认)/ 侧栏隐藏时同样聚焦(VSCode `viewsService.openView(id, true)`):已兑现到的请求序号记在 store(`focusHandled`,
    同搜索面板),展开后新挂载的正文兑现尚未兑现的请求,解析中先等结果;手动收起再展开、重挂载不重复聚焦。
    请求是一次性的(第 137 轮 A1;第 138 轮去掉超时;第 139 轮 A2 改回失败不聚焦。VSCode `outlinePane.focus()` =

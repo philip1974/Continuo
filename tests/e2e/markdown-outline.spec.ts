@@ -420,6 +420,34 @@ test('「聚焦到大纲视图」发出后超过 5 秒才解析完 → 照样聚
   await expect(tree).toBeActiveElement({ timeout: 5_000 });
 });
 
+// 第 271 轮 B2:VSCode FocusSideBarAction / F6 进侧栏 → ViewPaneContainer.focus() 优先 lastFocusedPane;收起的视图被忘掉
+test('大纲获焦后 ⌘0 / F6 / ⇧F6 回到侧栏 → 回到大纲树;大纲收起后回退文件树', async ({ window, workspaceRoot }) => {
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await openDoc(window, workspaceRoot);
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('outline.focus'));
+  const tree = window.getByRole('tree', { name: OUTLINE });
+  await expect(tree).toBeActiveElement({ timeout: 5_000 });
+  const cm = window.locator('.cm-content');
+
+  await window.keyboard.press('ControlOrMeta+Digit1');
+  await expect(cm).toBeActiveElement();
+  await window.keyboard.press('ControlOrMeta+Digit0');
+  await expect(tree).toBeActiveElement();
+  await window.keyboard.press('F6'); // 侧栏 → 编辑器
+  await expect(cm).toBeActiveElement();
+  await window.keyboard.press('Shift+F6'); // 编辑器 → 侧栏
+  await expect(tree).toBeActiveElement();
+
+  await window.getByRole('button', { name: OUTLINE }).click();
+  await expect(tree).toBeHidden();
+  await window.keyboard.press('ControlOrMeta+Digit1');
+  await expect(cm).toBeActiveElement();
+  await window.keyboard.press('ControlOrMeta+Digit0');
+  await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
+  await expect(window.locator('[data-workbench-part="sidebar"] [data-sidebar-view="explorer"] :focus')).toHaveCount(1);
+});
+
 test('大纲视图:折叠 / 过滤词按文档分别记(VSCode _treeStates)—— 换到同名标题的文档不受影响,换回时折叠恢复、过滤词清空', async ({
   window,
   workspaceRoot,

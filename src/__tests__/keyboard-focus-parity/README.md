@@ -61,7 +61,7 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 - `workbench.action.focusNextPart`(F6)/ `focusPreviousPart`(⇧F6),三语标题,分类「查看」
 - 顺序(VSCode `navigationActions.ts` findVisibleNeighbour:编辑器 → 面板 → 辅助栏 → 状态栏 → 活动栏 → 侧栏 → 编辑器,取 Continuo 有的):
   活动 dock 组(活动面板内容,同 `focusPanelContent`)→ 状态栏(roving 停靠点 = 上次聚焦的项,没有则第一个控件)→ 活动栏(同)→
-  侧栏(Explorer 树当前项)→ 循环;
+  侧栏(Explorer 树当前项;上次获焦的是大纲 → 大纲树,见第 10 条)→ 循环;
   ⇧F6 反向;不可聚焦 / 隐藏的区域跳过;焦点不在任何区域 → F6 / ⇧F6 都先到活动 dock 组(VSCode 同)
 - 活动面板在 popout 子窗时,主窗 F6 不跳过 dock:激活并聚焦主窗(grid / floating)最近使用的组(组 MRU)的活动面板
   (VSCode:主窗 F6 只在主窗自己的区域循环)
@@ -130,6 +130,11 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 
 - `workbench.action.focusSideBar`(VSCode `sidebarActions.ts` FocusSideBarAction,`Focus into Primary Side Bar`,⌘0 / Ctrl+0),分类「查看」,三语
 - 侧栏已显示 → 按 F6 的侧栏落点聚焦(文件树当前项 / 第一个控件);隐藏 → 先显示,再同「显示资源管理器」聚焦(树就绪后 / 无工作区时下一帧)
+- 侧栏落点记得上次获焦的视图(第 271 轮;VSCode `viewPaneContainer.ts` ViewPaneContainer.focus 优先 `lastFocusedPane`):
+  焦点最后在大纲(树 / 过滤框 / 标题栏)→ ⌘0、F6 / ⇧F6 进侧栏回到大纲树(无行时大纲过滤框);大纲已收起 / 无可聚焦内容 →
+  忘掉它(VSCode 收起视图清掉 lastFocusedPane),回退文件树当前项;焦点回到资源管理器(含其标题栏按钮)后恢复文件树落点。
+  视图容器标 `data-sidebar-view`,ExplorerSidebar 的 focusin 经 `noteSidebarFocus` 记录(宽度拖拽条不属于任何视图,不改记录)。
+  e2e:`tests/e2e/markdown-outline.spec.ts`「大纲获焦后 ⌘0 / F6 / ⇧F6 …」
 - ⌘0 归它:重置缩放只剩 VSCode 的 ⌘Numpad0(菜单「显示 › 重置缩放」把 ⌘NumPad0 写进标签、不设 accelerator —— macOS 上 `num0`
   accelerator 会被主键盘 ⌘0 触发;见 `src/__tests__/window-zoom/`、`src/__tests__/app-menu-bar/` 第 2 条)
 - 终端里 ⌘0 让出(带 Meta),Win/Linux 的 Ctrl+0 照常进 shell(不在 VSCode commandsToSkipShell 默认列表)

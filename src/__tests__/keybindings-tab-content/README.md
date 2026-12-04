@@ -108,6 +108,10 @@
 - 右键「删除快捷键」= 以空串走同一判定(无默认键且已加覆盖 → 删覆盖)
 - onResetToDefault → store.reset(cmd.id)
 - 删除 / 保存 / 弹窗「恢复默认」/ 弹窗冲突项(按该键过滤)之后焦点:见 `settings-focus-after-action`(同行编辑按钮,行被过滤掉时回搜索框)
+- 回到设置面板(F6 / ⇧F6、点 dock tab、⇧⌘E / ⇧⌘D 回编辑区,共用 `focusPanelContent`)时快捷键页的焦点落点是快捷键搜索框
+  (`data-panel-focus-preferred`,优先于文档顺序在前的「搜索设置」框;第 271 轮,VSCode `keybindingsEditor.ts` focus() 聚焦其
+  搜索框)—— 此前落到「搜索设置」,键入即切成设置搜索结果、离开快捷键页。刻意差异:VSCode 有选中条目时 focus() 选中该条目,
+  这里总是搜索框(行没有持久的选中态)。e2e:`tests/e2e/keybindings-tab.spec.ts`「快捷键搜索框获焦 → F6 → ⇧F6 …」
 
 ### hotkey 渲染
 

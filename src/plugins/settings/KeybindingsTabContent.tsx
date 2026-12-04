@@ -548,6 +548,8 @@ export function KeybindingsTabContent() {
             // 录制中打 RECORDING_KEYS_ATTR(@/lib/context-menu-key):mac 的 ⇧F10 编辑菜单入口(文档捕获阶段,先于下面
             // onKeyDown)见此标记让行,⇧F10 照常录成查询。
             data-recording-keys={recording ? '' : undefined}
+            // 设置面板重新获焦(F6 / ⇧F6、点 dock tab、⇧⌘E 回编辑区)落到这里,不落到面板顶部的「搜索设置」框(panel-focus)
+            data-panel-focus-preferred=""
             value={query}
             // 录制中不接受键入 / 粘贴的文字(VSCode 录制时 input 事件把值改回录到的组合)。
             onChange={(e) => {

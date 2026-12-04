@@ -7,7 +7,7 @@ import { coApp } from '@/plugins/co-app';
 import { winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { terminalYieldedCommandId } from '@/panels/Terminal/terminal-hotkeys';
 import { focusSideBar } from '@/panels/Explorer/explorer-commands';
-import { FOCUS_SIDEBAR_COMMAND } from '@/shell/focus-parts';
+import { FOCUS_SIDEBAR_COMMAND, noteSidebarFocus } from '@/shell/focus-parts';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { en } from '../../../electron/shared/i18n-locales/en';
@@ -59,6 +59,61 @@ describe('行为', () => {
       <div role="treeitem" tabindex="-1">a</div><div role="treeitem" tabindex="0" data-x="row">b</div></aside>`;
     focusSideBar();
     expect(document.activeElement).toBe(document.querySelector('[data-x="row"]'));
+  });
+
+  /** 侧栏两个视图:资源管理器(文件树)+ 大纲(expanded=false 时只有标题栏,同 OutlineSection 收起不挂载内容)。 */
+  function sidebarWithOutline(opts: { outlineExpanded?: boolean; outlineRows?: boolean } = {}) {
+    const { outlineExpanded = true, outlineRows = true } = opts;
+    const body = outlineExpanded
+      ? `<input data-x="outline-filter"><div role="tree" tabindex="${outlineRows ? 0 : -1}" data-x="outline-tree"></div>`
+      : '';
+    document.body.innerHTML = `<aside data-workbench-part="sidebar">
+      <div data-sidebar-view="explorer"><button data-x="new">new</button>
+        <div role="tree"><div role="treeitem" tabindex="0" data-x="row">a</div></div></div>
+      <section data-sidebar-view="outline"><button data-x="outline-header">Outline</button>${body}</section></aside>`;
+    useLayoutUiStore.setState({ sidebarOpen: true });
+  }
+  const x = (name: string) => document.querySelector<HTMLElement>(`[data-x="${name}"]`)!;
+  const focusIn = (name: string) => {
+    x(name).focus();
+    noteSidebarFocus(x(name));
+  };
+
+  it('上次获焦的是大纲 → ⌘0 回到大纲树,不落到文件树(VSCode viewPaneContainer.focus 优先 lastFocusedPane)', () => {
+    sidebarWithOutline();
+    focusIn('outline-tree');
+    document.body.focus();
+    focusSideBar();
+    expect(document.activeElement).toBe(x('outline-tree'));
+  });
+
+  it('大纲没有可显示的行(过滤无匹配)→ 落到大纲过滤框', () => {
+    sidebarWithOutline({ outlineRows: false });
+    focusIn('outline-filter');
+    document.body.focus();
+    focusSideBar();
+    expect(document.activeElement).toBe(x('outline-filter'));
+  });
+
+  it('大纲已收起 → 回退文件树,之后也不再回到大纲(VSCode 收起视图清掉 lastFocusedPane)', () => {
+    sidebarWithOutline();
+    focusIn('outline-tree');
+    sidebarWithOutline({ outlineExpanded: false });
+    focusSideBar();
+    expect(document.activeElement).toBe(x('row'));
+    sidebarWithOutline();
+    document.body.focus();
+    focusSideBar();
+    expect(document.activeElement).toBe(x('row'));
+  });
+
+  it('之后焦点回到资源管理器(含其标题栏按钮)→ ⌘0 落到文件树当前项', () => {
+    sidebarWithOutline();
+    focusIn('outline-tree');
+    focusIn('new');
+    document.body.focus();
+    focusSideBar();
+    expect(document.activeElement).toBe(x('row'));
   });
 
   it('侧栏隐藏 → 先显示,渲染出来后聚焦(无工作区:「打开文件夹」)', () => {

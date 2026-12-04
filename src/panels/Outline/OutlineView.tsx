@@ -78,6 +78,7 @@ export function OutlineSection() {
     <section
       aria-label={t('panels.outline.title')}
       data-testid="outline-view"
+      data-sidebar-view="outline"
       className={expanded ? 'flex min-h-24 basis-2/5 flex-col border-t border-line' : 'shrink-0 border-t border-line'}
     >
       <OutlineHeader bodyId={bodyId} />
