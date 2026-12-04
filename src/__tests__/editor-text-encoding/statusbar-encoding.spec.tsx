@@ -7,7 +7,9 @@ import { StatusBar } from '../../shell/StatusBar';
 import { useEditorStore, type EditorTab } from '../../stores/editor.store';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
-import { changeLineEnding, openChangeEol } from '../../plugins/editor-encoding/encoding-actions';
+import { changeLineEnding, openChangeEncoding, openChangeEol } from '../../plugins/editor-encoding/encoding-actions';
+import { defaultSearchConfig, serializeSearchEditor } from '../../panels/SearchEditor/search-editor-serialization';
+import { computeTextStats } from '../../lib/text-stats';
 import { setLocale } from '../../i18n';
 
 function renderTab(tab: Partial<EditorTab> & { filePath: string; content: string }) {
@@ -86,5 +88,25 @@ describe('状态栏编码 / 行尾', () => {
     const c = renderTab({ filePath: '/w/p.png', content: '1:2:3' });
     expect(c.querySelector('[data-statusbar-encoding]')).toBeNull();
     expect(c.querySelector('[data-statusbar-eol]')).toBeNull();
+  });
+
+  // 第二百六十一轮 B 组:搜索编辑器活动时统计 / 编码 / 行尾按存盘全文(含 `# Query` 头部)算,行尾还能改成 CRLF 使 tab 变脏、存盘却
+  // 固定 `\n`。VSCode 状态栏取结果代码编辑器;SearchEditorInput 不支持编码;结果区只读 → 无行尾项、更改行尾 / 编码不执行
+  it('搜索编辑器:统计按结果区文本,不显示编码 / 行尾项,更改行尾 / 编码不执行', () => {
+    const results = '1 result - 1 file\n\na.ts:\n  1: hello';
+    for (const path of ['untitled:Search-1', '/w/s.code-search']) {
+      const content = serializeSearchEditor({ ...defaultSearchConfig(), query: 'hello' }, results);
+      const c = renderTab({ filePath: path, content });
+      const s = computeTextStats(results);
+      expect(c.textContent).toContain(`${String(s.lines)} lines · ${String(s.words)} words · ${String(s.chars)} chars`);
+      expect(c.querySelector('[data-statusbar-encoding]')).toBeNull();
+      expect(c.querySelector('[data-statusbar-eol]')).toBeNull();
+      openChangeEol(path);
+      openChangeEncoding(path);
+      expect(useEncodingPickerStore.getState().isOpen).toBe(false);
+      changeLineEnding(path, 'CRLF');
+      expect(useEditorStore.getState().tabs[0]).toMatchObject({ content, dirty: false });
+      cleanup();
+    }
   });
 });

@@ -3,13 +3,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { runScopeHandlers, type EditorView } from '@codemirror/view';
+import { undo } from '@codemirror/commands';
 
 vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 
 import { _resetLmApiForTest, captureLmApi } from '../../lib/co-api';
 import { StatusBar } from '../../shell/StatusBar';
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
-import { createTab, useEditorStore, type EditorTab } from '../../stores/editor.store';
+import { createTab, liveEditorViewOf, useEditorStore, type EditorTab } from '../../stores/editor.store';
+import { EditorGroupIdContext } from '../../panels/Editor/editor-group-context';
 import { useWorkspaceStore } from '../../stores/workspace.store';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { useEncodingPickerStore } from '../../plugins/editor-encoding/store';
@@ -284,6 +286,19 @@ describe('命令', () => {
     expect(useEditorStore.getState().tabs[0]!.content).toBe('# a\n  b\n');
   });
 
+  // 第二百六十一轮 B 组:搜索编辑器结果区只读,tab 内容含 `# Query` 头部 —— 命令面板转换缩进不得改写它
+  it('搜索编辑器:转换 / 检测 / 选宽度 / 缩进选择器都不执行,内容不变不脏', () => {
+    const content = '# Query: x\n\n1 result - 1 file\n\na.ts:\n\t1: x';
+    setTab({ filePath: 'untitled:Search-1', content });
+    convertIndentation(true, 'untitled:Search-1');
+    detectIndentation('untitled:Search-1');
+    openIndentSizePicker(true, 'untitled:Search-1');
+    openIndentationPicker('untitled:Search-1');
+    expect(useEditorStore.getState().tabs[0]).toMatchObject({ content, dirty: false });
+    expect(tabIndentationOf('untitled:Search-1')).toBeUndefined();
+    expect(useEncodingPickerStore.getState().isOpen).toBe(false);
+  });
+
   it('转换缩进(编辑器挂着):一次撤销撤回,之后改用 tab', () => {
     const path = '/w/c.py';
     const original = 'def f():\n    if x:\n        return 1\n';
@@ -306,6 +321,52 @@ describe('命令', () => {
       runScopeHandlers(view, new KeyboardEvent('keydown', { key: 'z', metaKey: isMac, ctrlKey: !isMac }), 'editor');
     });
     expect(view.state.doc.toString()).toBe(`#${original}`);
+  });
+
+  // 第二百六十一轮 B 组:同一文件拆在两组,转换事务派发到最近登记的视图(别的组)→ 在发起的组 ⌘Z 撤不回。
+  // 与更改行尾同口径(reloadUndoGroupOf:活动组优先)
+  it('两组:转换记在活动组,活动组 ⌘Z 撤回;另一组 ⌘Z 不碰转换', () => {
+    const path = '/w/g.ts';
+    const original = 'function f() {\n\treturn 1;\n}\n';
+    useEditorStore.setState({
+      groups: [{ id: 'editor', tabIds: [], activeTabId: null }],
+      activeGroupId: 'editor',
+      groupMru: ['editor'],
+      viewRefs: new Map(),
+    });
+    useEditorStore.getState().openTab(createTab(path, original));
+    useEditorStore.getState().splitGroup('editor', 'editor:2', path);
+    const Group = ({ groupId }: { groupId: string }) => {
+      const tab = useEditorStore((s) => s.tabs.find((t) => t.id === path));
+      return (
+        <EditorGroupIdContext.Provider value={groupId}>
+          <CodeEditor
+            tabId={path}
+            value={tab?.content ?? ''}
+            reloadEpoch={tab?.reloadEpoch ?? 0}
+            fileName="g.ts"
+            onChange={(v) => useEditorStore.getState().updateContent(path, v)}
+          />
+        </EditorGroupIdContext.Provider>
+      );
+    };
+    render(
+      <div>
+        <Group groupId="editor" />
+        <Group groupId="editor:2" />
+      </div>,
+    );
+    const view1 = liveEditorViewOf(path, 'editor')!;
+    const view2 = liveEditorViewOf(path, 'editor:2')!;
+    act(() => useEditorStore.getState().setActiveGroup('editor'));
+    setTabIndentation(path, { tabSize: 4, insertSpaces: false });
+    act(() => convertIndentation(true, path));
+    const converted = 'function f() {\n    return 1;\n}\n';
+    expect(useEditorStore.getState().tabs.find((t) => t.id === path)!.content).toBe(converted);
+    act(() => void undo(view2));
+    expect(view1.state.doc.toString()).toBe(converted);
+    act(() => void undo(view1));
+    expect(useEditorStore.getState().tabs.find((t) => t.id === path)!.content).toBe(original);
   });
 
   it('设置变化 → 已打开文档重定;文档关闭 → 丢弃记录', () => {

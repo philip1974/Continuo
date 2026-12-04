@@ -14,7 +14,7 @@
    外部只改了行尾(另一组「更改行尾序列」、磁盘重载只换了换行)时视图不派发事务,也按新行尾重算已选字符数 —— 回到该组显示的是
    新行尾下的数(VSCode 激活编辑器时 `updateStatusBar` 无条件重算;单视图外部只改行尾 VSCode 不立即重算,这里一并重算,更准确)。
 4. **点击** → 转到行/列(`workbench.action.gotoLine`,同 ⌃G),悬浮提示「Go to Line/Column」/「转到行/列」/「줄/열로 이동」。
-5. **只在行编辑器里显示**:代码编辑器与 Markdown 源码模式;Markdown 编辑 / 预览模式(Milkdown)、图片 tab、终端等非编辑器面板不显示
+5. **只在行编辑器里显示**:代码编辑器、Markdown 源码模式与搜索编辑器结果区(第二百六十一轮 B 组,见 `search-editor/README.md` 契约 7);Markdown 编辑 / 预览模式(Milkdown)、图片 tab、终端等非编辑器面板不显示
   (VSCode 的 Markdown 预览同样没有该项)。窄宽时比缩进 / 编码项更晚隐藏(容器 < md;VSCode 优先级 100.5 高于缩进 100.4)。
 6. 保留原有的行数 / 词数 / 字符数统计项(本项目既有设计),位置项是新增的独立项。
 
@@ -24,6 +24,7 @@
 |---|---|
 | `src/panels/Editor/editor-selection-status.ts` | 位置 / 可视列 / 选中字符数计算(纯函数)、按「组 + tab」登记的 store、文案 key |
 | `src/panels/Editor/CodeEditor.tsx` | 选区 / 内容 / tab 宽度变化时登记,卸载时移除 |
+| `src/panels/SearchEditor/SearchEditor.tsx` | 结果区选区 / 内容变化时登记,卸载时移除 |
 | `src/shell/StatusBar.tsx` | `EditorSelectionItem` |
 
 ## 规范

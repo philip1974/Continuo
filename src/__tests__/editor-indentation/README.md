@@ -60,7 +60,8 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
   - 使用空格 / 制表符缩进 → 选宽度 1..8(初始选中当前;标注已配置 / 默认 / 当前制表符大小),对当前文档生效。
   - 检测:按当前内容推断(不看 detectIndentation 设置)。
   - 转换:整篇行首缩进转换(转空格 = 每个 tab 换成宽度个空格;转 tab = 每宽度个空格换成 tab,余下的空格保留),**一次撤销撤回**;
-    之后文档改用空格 / tab,宽度不变。
+    之后文档改用空格 / tab,宽度不变。同一文件拆在多个编辑器组:转换记在发起的活动组(同更改行尾 / 磁盘重载 `reloadUndoGroupOf`),
+    在该组 ⌘Z 撤回(第二百六十一轮 B 组:此前记进最近登记视图的组,发起组 ⌘Z 撤不回;e2e `editor-indentation.spec.ts`)。
   - 选定宽度 / 检测 / 转换后下一帧把焦点交回该 tab 的编辑器(VSCode `showIndentationPicker` 每项 run 先
     `activeTextEditorControl.focus()`;此前焦点停在状态栏按钮,第一百七十四轮 B 组);聚焦状态栏所显示的编辑器组里的编辑器(发起时记下,
     活动组在 popout 子窗时不跳过去,第一百七十五轮)。取消:第一步取消 / 命令面板直接打开的宽度选择取消 → 焦点还给打开前的元素;由第一步
@@ -71,7 +72,8 @@ IndentationToTabs)、`workbench/browser/parts/editor/editorStatus.ts`(状态栏�
 `editor.action.detectIndentation`「Detect Indentation from Content」、`editor.action.indentationToSpaces`「Convert Indentation to
 Spaces」、`editor.action.indentationToTabs`「Convert Indentation to Tabs」;作用于触发窗口编辑器组的活动 tab。
 Markdown 预览模式(只读,不是文本编辑器)与图片 tab → 五个命令与缩进选择器都不执行(VSCode 这些是文本编辑器命令,转换的
-precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预览里转换缩进直接改写文档、变脏且无法撤销)。
+precondition 含 `EditorContextKeys.writable`;第二百六十轮 B 组:此前预览里转换缩进直接改写文档、变脏且无法撤销)。搜索编辑器
+(结果区只读,tab 内容含 `# Query` 头部)同样不执行(第二百六十一轮 B 组)。
 
 ### 设置变化
 - 三个设置任一变化 → 已打开文档全部按新设置重新确定(含在选择器里选过的;VSCode ModelService 同),编辑器即时生效。

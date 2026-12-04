@@ -33,6 +33,7 @@ import { createLatestGuard } from '@/lib/latest-wins';
 import { useCopyMcpConfig } from './use-copy-mcp-config';
 import { showsImagePreview } from '@/panels/Editor/editor-image';
 import { useActiveNonEditorPanel, useMainWindowEditorGroupId } from '@/shell/dock/main-window-active-panel';
+import { isSearchEditorTabPath, parseSearchEditorContent } from '@/panels/SearchEditor/search-editor-serialization';
 import { encodingLabelShort, lineEndingOf, saveEncodingOf, type LineEnding } from '@/panels/Editor/editor-encoding';
 import { isLargeText, useLargeTextScan } from './large-text-scan';
 import { openChangeEncoding, openChangeEol } from '@/plugins/editor-encoding/encoding-actions';
@@ -493,8 +494,17 @@ export function StatusBar() {
   // 只是 string ref(不像旧 EditorHeader 的 JSON 签名 selector,这里避免序列化大文档正文)。
   // 取主窗正显示的编辑器组的活动 tab(活动编辑器组可能在 popout 子窗,主窗状态栏不显示子窗的文件)。
   const mainGroupId = useMainWindowEditorGroupId();
-  const { activeTabId, activeFilePath, activeDirty, activeContent, activeEncoding, activeMilkdown, activePreview, activeImage } =
-    useEditorStore(
+  const {
+    activeTabId,
+    activeFilePath,
+    activeDirty,
+    activeContent,
+    activeEncoding,
+    activeMilkdown,
+    activePreview,
+    activeImage,
+    activeSearchEditor,
+  } = useEditorStore(
       useShallow((s) => {
         const found = findEditorFileTabById(s.tabs, mainGroupId === null ? null : groupActiveTabIdOf(s, mainGroupId));
         return {
@@ -510,9 +520,16 @@ export function StatusBar() {
           activePreview: found ? showsMarkdownPreview(found) : false,
           // 显示图片预览(位图;svg 未「以源文本重新打开」时):不显示文本类状态项
           activeImage: found ? showsImagePreview(found, mainGroupId !== null && isSvgShownAsText(s, mainGroupId, found.id)) : false,
+          // 搜索编辑器:状态栏按结果区(只读代码编辑器)显示 —— 统计按结果文本(不含 `# Query` 头部);无编码项(VSCode SearchEditorInput
+          // 不支持编码)、无行尾项(VSCode 只读编辑器不显示行尾;结果固定 `\n` 存盘,改了也会被写回 LF)
+          activeSearchEditor: found ? isSearchEditorTabPath(found.filePath) : false,
         };
       }),
     );
+  const statsContent = useMemo(
+    () => (activeSearchEditor && activeContent !== undefined ? parseSearchEditorContent(activeContent).text : activeContent),
+    [activeSearchEditor, activeContent],
+  );
   // 主窗活动的是终端等非编辑器面板 → 编辑器专属项(文件名、统计)隐藏(VSCode 同)
   const editorHidden = useActiveNonEditorPanel() !== null;
   const statusItems = useRegistry(coApp.statusBar);
@@ -687,14 +704,14 @@ export function StatusBar() {
               )}
             </span>
             {/* 图片预览:不显示统计 / 光标 / 缩进 / 编码(位图 tab 的内容是 stat 指纹;尺寸 / 大小在图片视图里)。 */}
-            {!activeImage && <EditorStats tabId={activeTabId} content={activeContent} />}
+            {!activeImage && <EditorStats tabId={activeTabId} content={statsContent} />}
             {!activeImage && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
               <EditorSelectionItem tabId={activeTabId} groupId={mainGroupId} />
             )}
             {!activeImage && activeTabId !== null && !activeMilkdown && mainGroupId !== null && (
               <EditorIndentationItem tabId={activeTabId} groupId={mainGroupId} />
             )}
-            {!activeImage && activeTabId !== null && activeContent !== undefined && mainGroupId !== null && (
+            {!activeImage && !activeSearchEditor && activeTabId !== null && activeContent !== undefined && mainGroupId !== null && (
               <EditorEncodingItems
                 tabId={activeTabId}
                 groupId={mainGroupId}

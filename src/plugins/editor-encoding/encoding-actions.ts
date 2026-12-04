@@ -37,6 +37,7 @@ import {
   type LineEnding,
 } from '@/panels/Editor/editor-encoding';
 import { isTextEncodingId, type TextEncodingId } from '../../../electron/shared/text-encoding';
+import { isSearchEditorTabPath } from '@/panels/SearchEditor/search-editor-serialization';
 import { encodingPickItems } from './encoding-picks';
 import { showEncodingPicker as show, useEncodingPickerStore, type EncodingPickRequest } from './store';
 import { acceptIndentationPick, pickTargetGroup } from './indentation-actions';
@@ -44,11 +45,14 @@ import { acceptIndentationPick, pickTargetGroup } from './indentation-actions';
 export const CHANGE_ENCODING_COMMAND_ID = 'workbench.action.editor.changeEncoding';
 export const CHANGE_EOL_COMMAND_ID = 'workbench.action.editor.changeEOL';
 
-/** 可改编码 / 行尾的文本 tab(图片 tab 只读、内容是 stat 指纹)。 */
+/**
+ * 可改编码 / 行尾的文本 tab(图片 tab 只读、内容是 stat 指纹)。搜索编辑器不算:VSCode SearchEditorInput 不支持编码、结果区只读
+ *(changeEOL 要求可写编辑器),且存盘固定 `\n`(改了行尾也会被悄悄写回 LF)。
+ */
 function textTab(tabId: string | undefined) {
   const tab =
     tabId === undefined ? activeGroupTab() : findEditorFileTabById(useEditorStore.getState().tabs, tabId);
-  return tab && !showsImagePreviewInCommandGroup(tab) ? tab : null;
+  return tab && !showsImagePreviewInCommandGroup(tab) && !isSearchEditorTabPath(tab.filePath) ? tab : null;
 }
 
 /**

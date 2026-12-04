@@ -46,6 +46,7 @@ import { textCommandTarget } from '../Editor/codemirror-text-commands';
 import { codeMirrorContentLabel, codeMirrorPhrases } from '../Editor/codemirror-phrases';
 import { registerEditorFocus } from '../Editor/editor-focus-registry';
 import { useEditorGroupId } from '../Editor/editor-group-context';
+import { clearEditorSelectionStatus, selectionStatusOf, setEditorSelectionStatus } from '../Editor/editor-selection-status';
 import { editorWordWrap } from '../Editor/codemirror-wrapping-indent';
 import { reconfigureKeepingViewport, restoreTrackedViewport, stableViewport } from '../Editor/codemirror-stable-viewport';
 import { EDITOR_LINE_LAYOUT_THEME, editorLineNumbersAttrs, editorScrollPastEnd } from '../Editor/editor-line-layout';
@@ -56,9 +57,8 @@ import { searchRegExpFlags, searchRegExpSource } from '../../../electron/shared/
 import { defaultSearchEditorContextLines, registerSearchEditorHandle, takeInitialSearch } from './search-editor-open';
 import { runSearchEditorSearch, type SearchEditorRun } from './search-editor-search';
 import {
-  defaultSearchConfig,
   nextMatchRange,
-  parseSerializedSearchEditor,
+  parseSearchEditorContent,
   searchEditorLocationAt,
   searchEditorMarks,
   searchEditorMatchRanges,
@@ -127,16 +127,6 @@ function configOf(f: Form): SearchEditorConfig {
   };
 }
 
-/** tab 内容 → 配置 + 结果(查询串转义非法 → 默认配置,结果照常显示)。 */
-function parseContent(content: string): { config: SearchEditorConfig; text: string } {
-  try {
-    return parseSerializedSearchEditor(content);
-  } catch {
-    const end = content.indexOf('\n\n');
-    return { config: defaultSearchConfig(), text: end < 0 ? '' : content.slice(end + 2) };
-  }
-}
-
 const regexErrorOf = (f: Form): string | null =>
   f.isRegexp && f.query !== ''
     ? regexSyntaxError(
@@ -186,7 +176,7 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const groupId = useEditorGroupId();
   const { resolved } = useTheme();
   const idPrefix = useId();
-  const parsed = useMemo(() => parseContent(content), [content]);
+  const parsed = useMemo(() => parseSearchEditorContent(content), [content]);
   const matchRanges = useMemo(() => searchEditorMatchRanges(parsed.text, parsed.config), [parsed]);
   const [form, setFormState] = useState(() => formOf(parsed.config));
   const formRef = useRef(form);
@@ -391,6 +381,10 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
           codeMirrorPhrases(),
           codeMirrorContentLabel(translate('search_editor.results_label')),
           decoCompartment.current.of(EditorView.decorations.of(decorationsOf(textRef.current, rangesRef.current))),
+          // 状态栏「行 X，列 Y」取结果区(VSCode 状态栏取搜索编辑器的结果代码编辑器;结果一律 `\n` 换行)。BDD: src/__tests__/search-editor/
+          EditorView.updateListener.of((update) => {
+            if (update.selectionSet || update.docChanged) setEditorSelectionStatus(tabId, groupId, selectionStatusOf(update.state, 1));
+          }),
           // Esc → 查询框(VSCode search.action.focusQueryEditorWidget,优先于取消选区;查找面板开着时 Esc 先关面板)
           Prec.high(
             keymap.of([
@@ -430,7 +424,9 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
       }),
     });
     viewRef.current = view;
+    setEditorSelectionStatus(tabId, groupId, selectionStatusOf(view.state, 1));
     return () => {
+      clearEditorSelectionStatus(tabId, groupId);
       view.destroy();
       viewRef.current = null;
     };

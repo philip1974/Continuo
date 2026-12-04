@@ -132,6 +132,33 @@ test('从搜索视图在编辑器中打开;上下文行;改查询重搜;双击�
   }
 });
 
+// 第二百六十一轮 B 组:搜索编辑器活动时状态栏统计 / 编码 / 行尾按存盘全文(含 `# Query` 头部)算,点进结果区无「行 X，列 Y」,
+// 行尾可改 CRLF 使 tab 变脏、存盘却固定 `\n`。VSCode 状态栏取结果代码编辑器;SearchEditorInput 不支持编码 → 无编码项;
+// Continuo 结果区只读 → 无行尾项(VSCode onEOLChange 对只读编辑器不显示)
+test('搜索编辑器:状态栏行列 / 统计按结果区,无编码 / 行尾项', async () => {
+  test.setTimeout(90_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui845-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui845-ws-'));
+  writeFileSync(path.join(ws, 'c.ts'), FILE);
+  const { app, win } = await launch(ud, ws);
+  try {
+    await searchViewOpenInEditor(win, 'needle');
+    await expect.poll(() => resultsText(win), { timeout: 10_000 }).toContain('c.ts:\n');
+    const text = await resultsText(win);
+    const lines = text.split('\n').length;
+    const footer = win.locator('footer');
+    await expect(footer).toContainText(new RegExp(`(?<!\\d)${lines} ?(lines|行|줄) · \\d+ ?(words|词|단어) · ${text.length} ?(chars|字符|자)`));
+    await win.locator(`${SE} .cm-line`, { hasText: 'c.ts:' }).click();
+    await expect(footer.locator('[data-statusbar-selection]')).toHaveText(/^(Ln 3, Col \d+|行 3，列 \d+|줄 3, 열 \d+)$/);
+    await expect(footer.locator('[data-statusbar-encoding]')).toHaveCount(0);
+    await expect(footer.locator('[data-statusbar-eol]')).toHaveCount(0);
+  } finally {
+    await closeDiscardingUnsaved(app);
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 test('⌘S 另存为 .code-search;关掉重开 / 重启恢复查询与结果;再搜索变脏、⌘S 存回', async () => {
   test.setTimeout(120_000);
   const ud = mkdtempSync(path.join(tmpdir(), 'ui268-ud-'));

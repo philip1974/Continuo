@@ -142,6 +142,16 @@ export function parseSerializedSearchEditor(text: string): { config: SearchEdito
   return { config: extractSearchQueryFromLines(headerLines), text: bodyLines.join('\n') };
 }
 
+/** 搜索编辑器 tab 内容 → 配置 + 结果区文本(查询串转义非法 → 默认配置,结果照常;结果视图与状态栏共用)。 */
+export function parseSearchEditorContent(content: string): { config: SearchEditorConfig; text: string } {
+  try {
+    return parseSerializedSearchEditor(content);
+  } catch {
+    const end = content.indexOf('\n\n');
+    return { config: defaultSearchConfig(), text: end < 0 ? '' : content.slice(end + 2) };
+  }
+}
+
 /** 存盘文本 = 头部 + 空行 + 结果(VSCode SearchEditorInput.serializeForDisk)。 */
 export function serializeSearchEditor(config: Partial<SearchEditorConfig>, resultsText: string): string {
   return `${serializeSearchConfiguration(config)}\n${resultsText}`;

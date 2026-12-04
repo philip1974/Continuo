@@ -7,7 +7,7 @@
 
 import type { EditorView } from '@codemirror/view';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
-import { showsMarkdownPreview, useEditorStore } from '@/stores/editor.store';
+import { liveEditorViewOf, reloadUndoGroupOf, showsMarkdownPreview, useEditorStore } from '@/stores/editor.store';
 import { activeGroupTab, showsImagePreviewInCommandGroup } from '@/panels/Editor/editor-commands';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
 import { focusMountedEditor } from '@/panels/Editor/editor-focus-registry';
@@ -22,6 +22,7 @@ import {
   setTabIndentation,
   type IndentOptions,
 } from '@/panels/Editor/editor-indentation';
+import { isSearchEditorTabPath } from '@/panels/SearchEditor/search-editor-serialization';
 import { encodingPickItems } from './encoding-picks';
 import { showEncodingPicker as show, useEncodingPickerStore, type EncodingPickRequest } from './store';
 
@@ -31,11 +32,16 @@ export const DETECT_INDENTATION_COMMAND_ID = 'editor.action.detectIndentation';
 export const INDENTATION_TO_SPACES_COMMAND_ID = 'editor.action.indentationToSpaces';
 export const INDENTATION_TO_TABS_COMMAND_ID = 'editor.action.indentationToTabs';
 
-/** 作用的文本 tab:图片预览、Markdown 预览(只读,不是文本编辑器;VSCode 缩进命令只作用于文本编辑器)不算。 */
+/**
+ * 作用的文本 tab:图片预览、Markdown 预览(只读,不是文本编辑器;VSCode 缩进命令只作用于文本编辑器)不算;搜索编辑器
+ *(结果区只读,tab 内容含 `# Query` 头部)也不算。
+ */
 function textTab(tabId: string | undefined) {
   const tab =
     tabId === undefined ? activeGroupTab() : findEditorFileTabById(useEditorStore.getState().tabs, tabId);
-  return tab && !showsImagePreviewInCommandGroup(tab) && !showsMarkdownPreview(tab) ? tab : null;
+  return tab && !showsImagePreviewInCommandGroup(tab) && !showsMarkdownPreview(tab) && !isSearchEditorTabPath(tab.filePath)
+    ? tab
+    : null;
 }
 
 /**
@@ -95,7 +101,9 @@ export function convertIndentation(toSpaces: boolean, tabId?: string): void {
   const tab = textTab(target.id);
   if (!tab) return;
   const { tabSize } = indentationOf(tab);
-  const view = useEditorStore.getState().viewRefs.get(tab.id);
+  // 记进发起组(活动组优先)的视图的撤销栈,同更改行尾(reloadUndoGroupOf);viewRefs 只指向最近登记的那组
+  const group = reloadUndoGroupOf(useEditorStore.getState(), tab.id);
+  const view = group === null ? undefined : liveEditorViewOf(tab.id, group);
   if (view) {
     const changes = indentationConversionChanges(docLines(view), tabSize, toSpaces);
     if (changes.length > 0) view.dispatch({ changes, userEvent: 'input.indent', scrollIntoView: false });

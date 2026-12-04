@@ -2,7 +2,7 @@
 // BDD: search-editor / 6 视图:去抖 / Enter / 选项立即搜索、上下文行开关与行数、非法正则、完成才写入结果(未保存的不脏,
 // 文件型变脏)、迟到结果丢弃、双击 / ⌘ 单击转到位置(按设置)、F4 选中命中并播报、Esc 回查询框、「运行搜索」、读屏名称
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { SearchEvent, SearchQuery } from '../../../electron/shared/workspace-search';
 
 const h = vi.hoisted(() => ({
@@ -50,6 +50,7 @@ import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
 import { acceptEncodingPick } from '@/plugins/editor-encoding/encoding-actions';
 import { runTextCommand } from '@/panels/Editor/editor-text-commands';
 import { isEditorTextElement } from '@/lib/editor-text-focus';
+import { useEditorSelectionStatus } from '@/panels/Editor/editor-selection-status';
 
 const UNTITLED = 'untitled:Search-1';
 const st = () => useEditorStore.getState();
@@ -412,6 +413,19 @@ describe('结果交互', () => {
     expect(resultsText()).toBe(before);
     act(() => runTextCommand('actions.find'));
     expect(view.dom.querySelector('.cm-search')).not.toBeNull();
+  });
+
+  // 第二百六十一轮 B 组:点进结果区状态栏无「行 X，列 Y」(只有代码编辑器登记)。VSCode 状态栏取搜索编辑器的结果代码编辑器
+  it('状态栏光标位置按结果区登记(行列随选区变化),卸载后移除', () => {
+    const { unmount } = mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    const status = renderHook(() => useEditorSelectionStatus('/w/s.code-search', PRIMARY_EDITOR_GROUP_ID));
+    expect(status.result.current).toMatchObject({ line: 1, col: 1, selections: 1, chars: 0 });
+    const view = resultsView();
+    const line = view.state.doc.line(3);
+    act(() => view.dispatch({ selection: { anchor: line.from + 2, head: line.from + 5 } }));
+    expect(status.result.current).toMatchObject({ line: 3, col: 6, selections: 1, chars: 3 });
+    unmount();
+    expect(status.result.current).toBeUndefined();
   });
 
   it('读屏:结果区名「Search editor results」,外部改了内容(重读 / 另一组)→ 查询框跟随', () => {

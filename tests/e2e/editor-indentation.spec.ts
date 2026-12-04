@@ -134,6 +134,34 @@ test('状态栏切换缩进、转换缩进(一次撤销撤回;命令面板同名
   await expect.poll(() => read(workspaceRoot, 'four.ts'), { timeout: 5_000 }).toBe('function f() {\n\treturn 1;\n}\n');
 });
 
+// 第二百六十一轮 B 组:同一文件拆在两组,点回组 1 用状态栏「将缩进转换为空格」→ 转换记进了最近登记的组 2 的撤销栈,组 1 ⌘Z 撤不回。
+// 现记在发起的活动组(同更改行尾)。哪组是最近登记的视图取决于挂载顺序 → 两组各发起一次,各自 ⌘Z 撤回
+test('两组同一文件:在哪组用状态栏转换缩进,就在哪组 ⌘Z 撤回', async ({ window }) => {
+  await openWorkspaceFile(window, ['tabs.py']);
+  const groups = window.locator('[data-editor-panel-root]');
+  await window.locator('.cm-content').first().click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(groups).toHaveCount(2, { timeout: 10_000 });
+  // 文档原文(toHaveText 会把 tab 与连续空格归一成一个空格,区分不了缩进)
+  const docs = () =>
+    groups
+      .locator('.cm-content')
+      .evaluateAll((els) =>
+        els.map((el) => (el as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view.state.doc.toString()),
+      );
+  for (const g of [1, 0]) {
+    const cm = groups.nth(g).locator('.cm-content');
+    await cm.click();
+    await expect(cm).toBeFocused();
+    await indentItem(window).click();
+    await pick(window, 'editor.action.indentationToSpaces').click();
+    await expect.poll(docs).toEqual(['def f():\n    if True:', 'def f():\n    if True:']);
+    await expect(cm).toBeFocused();
+    await window.keyboard.press('ControlOrMeta+z');
+    await expect.poll(docs).toEqual(['def f():\n\tif True:', 'def f():\n\tif True:']);
+  }
+});
+
 // 第二百六十轮 B 组:Markdown 预览模式下「将缩进转换为空格」/ 状态栏改行尾直接改写了文档(变脏、无法撤销)。VSCode 这些只作用于文本
 // 编辑器(Markdown 预览不是),行尾项只对文本编辑器显示
 test('Markdown 预览模式:转换缩进命令不改文档、不显示行尾项;切回源码照常转换', async ({ window, workspaceRoot }) => {
