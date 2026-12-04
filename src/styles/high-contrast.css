@@ -309,7 +309,5 @@
   background-color: transparent;
   outline: 2px solid var(--md-contrast-active-border);
 }
-/* 文字选区(原生 ::selection):同代码编辑器选区的淡底,不改文字色(系统默认选区色在 HC 底上对比不足)。 */
-:root:is(.hc-black, .hc-light) .milkdown .ProseMirror ::selection {
-  background-color: var(--md-editor-selection);
-}
+/* 文字选区(原生 ::selection)由 milkdown-font-override.css 统一给(同代码编辑器:获焦 / 失焦两档淡底,取本主题 token),
+ * 不改文字色(系统默认选区色在 HC 底上对比不足)。 */

@@ -28,6 +28,11 @@
   都带底),只读预览不画(VSCode Markdown 预览没有当前行)。条件经编辑器根的 `cm-noActiveLine` 类(`code-editor-theme.ts`
   的 `codeBlockActiveLineGate`)表达,浅 / 深主题与 `high-contrast.css` 共用;普通代码编辑器失焦照画(VSCode
   `editor.renderLineHighlightOnlyWhenFocus` 默认 false)。
+- 正文文字选区(原生 `::selection`)同代码编辑器(源码模式 / 代码块,`code-editor-theme.ts`):编辑区获焦(`.ProseMirror-focused`)
+  `--md-editor-selection`,失焦 `--md-editor-selection-inactive`(VSCode `editor.inactiveSelectionBackground`),四主题(含高对比度)
+  取 theme.css 的值(第 238 轮 B 组 1:原用 Crepe 的 `--crepe-color-selected` = surface-container-highest,深色下几乎看不见,与源码模式
+  不一致)。只改正文选区规则,`--crepe-color-selected` 变量本身不变(块菜单、引用竖条等仍用);强制颜色下浏览器把选区强制为系统
+  Highlight,不受影响。
 - 公式原文(KaTeX 未加载 / 排队补渲时)与 KaTeX 错误原文用代码字体 `--wm-editor-font-family`(缺省 `--wm-font-mono`),跟随 `editor.fontFamily`。
 - 列表序号 / 圆点 / 勾选框盒高度与行高按段落同一公式(1.5em 行高 + 上下 4px)随字号计算,任意字号下与首行文字对齐(Crepe 固定 32px 只在 16px 时对齐)。
 - 序号放不下 24px 盒宽(`123456.`)时向左伸出,不盖住正文(第 214 轮 B2;同浏览器 `list-style-position: outside` 标记、GitHub /
@@ -55,7 +60,7 @@
 
 | File | 覆盖 |
 |---|---|
-| `milkdown-style-override.spec.ts` | 覆写 CSS 的声明契约(变量接 token、字号继承、内边距 clamp / 手柄下限 / 最长序号下限、表格 auto 布局、列表序号盒随字号、长序号向左伸出、首块前空段落只在预览隐藏与标记按首块类型下移、小号次要文字四主题对比度) |
+| `milkdown-style-override.spec.ts` | 覆写 CSS 的声明契约(变量接 token、字号继承、内边距 clamp / 手柄下限 / 最长序号下限、表格 auto 布局、列表序号盒随字号、长序号向左伸出、首块前空段落只在预览隐藏与标记按首块类型下移、小号次要文字四主题对比度、正文选区获焦 / 失焦用编辑器选区 token 且高对比度不另盖) |
 | `list-lead-empty.spec.tsx` | 真实 Crepe(jsdom):首块为标题 / 引用 / 代码块的项补的空段落带类,段落首块 / 只有空段落的项不带;类与选区 / 只读切换无关,打字后去掉;最长有序序号字符数(含嵌套、无有序列表不写、随文档更新) |
 | `floating-viewport-clamp.spec.tsx` | 斜杠菜单夹回视口中间件(放得下不动 / 右越界左移 / 超宽贴左)、接入 BlockEdit.slashMenu、浮层 max-width 兜底 |
 | `wrapper-font-size-var.spec.tsx` | 外层容器同时写入字号与 `--crepe-base-font-size` |

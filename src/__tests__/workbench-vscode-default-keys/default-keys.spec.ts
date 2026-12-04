@@ -12,7 +12,7 @@ import { terminalYieldedCommandId } from '@/panels/Terminal/terminal-hotkeys';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
 import { codeEditorTextCommands } from '@/panels/Editor/codemirror-text-commands';
 import { pickLanguage } from '@/panels/Editor/CodeEditor';
-import { registerMarkdownModeAction } from '@/panels/Editor/editor-commands';
+import { noteMarkdownModeRequest, registerMarkdownModeAction } from '@/panels/Editor/editor-commands';
 import { registerEditorFocus } from '@/panels/Editor/editor-focus-registry';
 import { createTab, useEditorStore, type EditorMode } from '@/stores/editor.store';
 import { MARKDOWN_EDITOR_ATTR, TERMINAL_ATTR } from '@/lib/editor-text-focus';
@@ -164,6 +164,8 @@ describe('⇧⌘V:Markdown 切换预览(markdown.togglePreview)', () => {
     cleanups.push(
       registerMarkdownModeAction((m) => {
         modes.push(m);
+        // 同 EditorPanel requestModeChange:任何入口进入预览都记下进入前的模式(真实面板接线见 toggle-preview-origin.spec)
+        noteMarkdownModeRequest(useEditorStore.getState().mode, m);
         useEditorStore.setState({ mode: m });
       }, 'editor'),
     );

@@ -411,6 +411,42 @@ for (const theme of ['dark', 'light', 'hcDark', 'hcLight'] as const) {
   });
 }
 
+// 第 238 轮 B 组 1:编辑模式正文选区原用 Crepe 的 --crepe-color-selected(surface-container-highest),深色下几乎看不见,且与
+// 源码模式(CodeMirror)选区色不一致。现同代码编辑器:获焦 --md-editor-selection、失焦 --md-editor-selection-inactive。
+for (const theme of ['dark', 'hcDark'] as const) {
+  test(`${theme}:编辑模式正文 ::selection 与源码模式选区色一致(获焦 / 失焦)`, async ({ window, workspaceRoot }) => {
+    await waitForTestHooks(window);
+    await window.evaluate((v) => globalThis.__continuoTest!.setSettingValue('general.theme', v), theme);
+    writeFileSync(path.join(workspaceRoot, 'sel.md'), '# T\n\nBody text here.\n');
+    await openWorkspaceFile(window, ['sel.md']);
+
+    // 源码模式:获焦 / 失焦时 CodeMirror 选区层的底色
+    await editorModeButton(window, EDITOR_MODE_SOURCE).click();
+    const content = window.locator('main .cm-content').first();
+    await expect(content).toContainText('Body text here.', { timeout: 10_000 });
+    await content.click();
+    await window.keyboard.press('ControlOrMeta+a');
+    const selBg = () => window.locator('main .cm-selectionBackground').first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    const sourceFocused = await selBg();
+    await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(window.locator('main .cm-editor').first()).not.toHaveClass(/\bcm-focused\b/);
+    const sourceBlurred = await selBg();
+    expect(sourceFocused).not.toBe(sourceBlurred);
+
+    // 编辑模式:正文段落 ::selection
+    await editorModeButton(window, EDITOR_MODE_EDIT).click();
+    const para = window.locator('main .milkdown .ProseMirror p', { hasText: 'Body text here.' });
+    await expect(para).toBeVisible({ timeout: 10_000 });
+    await para.click();
+    await expect(window.locator('main .milkdown .ProseMirror')).toHaveClass(/\bProseMirror-focused\b/);
+    const paraSel = () => para.evaluate((el) => getComputedStyle(el, '::selection').backgroundColor);
+    expect(await paraSel()).toBe(sourceFocused);
+    await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(window.locator('main .milkdown .ProseMirror')).not.toHaveClass(/\bProseMirror-focused\b/);
+    expect(await paraSel()).toBe(sourceBlurred);
+  });
+}
+
 // 第 142 轮 B 组 1:代码块的「当前行」底色只在该代码块获焦且可编辑时画(失焦的代码块不再每块第 1 行都带底;只读预览不画 ——
 // VSCode Markdown 预览无当前行);普通代码编辑器(此处 Source 模式)失焦照常画。高对比度同一条件(见 high-contrast-theme.spec)。
 for (const theme of ['dark', 'light'] as const) {

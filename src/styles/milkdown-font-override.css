@@ -43,6 +43,17 @@
   --crepe-base-font-size: inherit;
 }
 
+/* 正文文字选区(原生 ::selection)同代码编辑器(源码模式 / 代码块,code-editor-theme.ts):获焦 --md-editor-selection,
+ * 失焦 --md-editor-selection-inactive(VSCode editor.inactiveSelectionBackground)。Crepe reset 用 --crepe-color-selected
+ * (surface-container-highest,深色下几乎看不见);变量本身不改(块菜单 / 引用竖条等仍用)。四主题(含高对比度)取 theme.css 的值;
+ * 强制颜色下浏览器把选区强制为系统 Highlight,不受影响。选择器同 Crepe reset(同特异性,本文件后加载故后赢)。 */
+.milkdown .ProseMirror *::selection {
+  background: var(--md-editor-selection-inactive);
+}
+.milkdown .ProseMirror.ProseMirror-focused *::selection {
+  background: var(--md-editor-selection);
+}
+
 /* Crepe reset 的正文内边距固定 60px 120px,窄宽下正文被挤成一窄条(表头在单词中间断行)。
  * 改为随编辑区宽度收缩(百分比相对编辑区宽度),宽屏仍封顶在原值。
  * 左侧下限要放得下块手柄:Crepe 的手柄是 2 个 32px 按钮 + 2px 间距,距块左缘 16px,共 82px;

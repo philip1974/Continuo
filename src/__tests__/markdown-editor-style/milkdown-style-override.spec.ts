@@ -156,6 +156,19 @@ describe('Milkdown 样式覆写', () => {
     expect(block(':root:is(.hc-black, .hc-light) .milkdown .ProseMirror .table-wrapper:focus-visible')).toMatch(/outline-width:\s*2px/);
     expect(css).not.toMatch(/\.ProseMirror:focus-visible\s*\{[^}]*outline:\s*1px/);
   });
+
+  // 第 238 轮 B 组 1:正文选区用 Crepe 的 --crepe-color-selected(surface-container-highest),深色下几乎看不见,且与源码模式 /
+  // 代码块(CodeMirror 选区 --md-editor-selection,失焦 -inactive)不一致。只改正文 ::selection,变量本身(块菜单 / 引用竖条)不动。
+  it('正文文字选区同代码编辑器:获焦 --md-editor-selection、失焦 --md-editor-selection-inactive;--crepe-color-selected 不变', () => {
+    expect(block('.milkdown .ProseMirror *::selection')).toMatch(/background(-color)?:\s*var\(--md-editor-selection-inactive\)/);
+    expect(block('.milkdown .ProseMirror.ProseMirror-focused *::selection')).toMatch(
+      /background(-color)?:\s*var\(--md-editor-selection\)/,
+    );
+    expect(block('.milkdown')).toMatch(/--crepe-color-selected:\s*var\(--md-surface-container-highest\)/);
+    // 高对比度不另盖一条恒为获焦色的规则(否则失焦也是获焦色,与代码编辑器不一致);HC 取值由 theme.css 的 HC token 给
+    const hc = readFileSync(join(process.cwd(), 'src/styles/high-contrast.css'), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(hc).not.toMatch(/\.milkdown[^{}]*::selection/);
+  });
 });
 
 // Crepe 的斜杠菜单分组标题 / 代码块预览标签用 on-surface 混 40% 透明:亮色 4.27:1、高对比度浅色 4.03:1(< 4.5)。

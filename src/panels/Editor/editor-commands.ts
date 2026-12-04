@@ -340,19 +340,23 @@ export function registerMarkdownModeAction(fn: (mode: EditorMode) => void, group
 }
 
 /**
- * 切换预览(VSCode markdown.togglePreview,⇧⌘V / Ctrl+Shift+V,when: Markdown 编辑器获焦):活动 Markdown tab 不在预览 → 切到预览,
- * 并记下原模式;在预览 → 回到原模式(未记过 → 源码,VSCode 预览回到文本编辑器)。切换后焦点进入新视图(再按一次即切回)。
+ * 切换预览(VSCode markdown.togglePreview,⇧⌘V / Ctrl+Shift+V,when: Markdown 编辑器获焦):活动 Markdown tab 不在预览 → 切到预览;
+ * 在预览 → 回到进入预览前的模式(未记过 → 源码,VSCode 预览回到文本编辑器)。切换后焦点进入新视图(再按一次即切回)。
  * BDD: src/__tests__/workbench-vscode-default-keys/
  */
 export const MARKDOWN_TOGGLE_PREVIEW_COMMAND = { id: 'markdown.togglePreview', hotkey: 'mod+shift+v' } as const;
 let modeBeforePreview: EditorMode = 'source';
 
+/**
+ * 模式切换请求(EditorPanel requestModeChange:分段控件 / 命令面板 / ⇧⌘V 共用)时调用:从非预览进入预览 → 记下进入前的(实际显示)模式。
+ * 只在 ⇧⌘V 进入时记录会让分段控件 / 命令面板进入的预览回到更早记下的模式。模式是全局的,记录同样全局。
+ */
+export function noteMarkdownModeRequest(current: EditorMode, next: EditorMode): void {
+  if (next === 'preview' && current !== 'preview') modeBeforePreview = current;
+}
+
 function toggleMarkdownPreview(): void {
-  switchMarkdownMode((current) => {
-    if (current === 'preview') return modeBeforePreview;
-    modeBeforePreview = current;
-    return 'preview';
-  });
+  switchMarkdownMode((current) => (current === 'preview' ? modeBeforePreview : 'preview'));
 }
 
 /**

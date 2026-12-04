@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { EDITOR_MODE_PREVIEW, EDITOR_MODE_SOURCE, TERMINAL_PANEL_TAB, editorModeButton } from './helpers/editor';
+import { EDITOR_MODE_EDIT, EDITOR_MODE_PREVIEW, EDITOR_MODE_SOURCE, TERMINAL_PANEL_TAB, editorModeButton } from './helpers/editor';
 import { openTreeItem } from './helpers/explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
@@ -88,6 +88,32 @@ test('⇧⌘V:Markdown 源码 → 预览,再按回到源码', async () => {
   await expect(win.locator('main .ProseMirror')).toContainText('body text', { timeout: 10_000 });
   // 焦点进入预览 → 再按一次切回
   await expect.poll(() => win.evaluate(() => document.activeElement?.closest('[data-co-markdown-editor]') !== null)).toBe(true);
+  await win.keyboard.press('ControlOrMeta+Shift+v');
+  await expect(editorModeButton(win, EDITOR_MODE_SOURCE)).toBeChecked({ timeout: 10_000 });
+  await expect(win.locator('main .cm-content')).toContainText('body text');
+});
+
+// 第 238 轮 B 组 2:任何入口进入预览都记下进入前的模式。此前只有 ⇧⌘V 进入时记录:⇧⌘V 编辑 ⇄ 预览后,用分段控件 源码 → 预览,
+// 再 ⇧⌘V 回到了更早记下的编辑。
+test('⇧⌘V:分段控件 源码 → 预览后按 ⇧⌘V 回到源码(不是更早由 ⇧⌘V 记下的编辑)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await openTreeItem(win, /^c\.md$/);
+  const preview = win.locator('main .ProseMirror');
+  await editorModeButton(win, EDITOR_MODE_EDIT).click();
+  await expect(preview).toContainText('body text', { timeout: 10_000 });
+  await preview.click();
+  await win.keyboard.press('ControlOrMeta+Shift+v');
+  await expect(editorModeButton(win, EDITOR_MODE_PREVIEW)).toBeChecked({ timeout: 10_000 });
+  await expect.poll(() => win.evaluate(() => document.activeElement?.closest('[data-co-markdown-editor]') !== null)).toBe(true);
+  await win.keyboard.press('ControlOrMeta+Shift+v');
+  await expect(editorModeButton(win, EDITOR_MODE_EDIT)).toBeChecked({ timeout: 10_000 });
+
+  await editorModeButton(win, EDITOR_MODE_SOURCE).click();
+  await expect(win.locator('main .cm-content')).toContainText('body text', { timeout: 10_000 });
+  await editorModeButton(win, EDITOR_MODE_PREVIEW).click();
+  await expect(preview).toContainText('body text', { timeout: 10_000 });
+  await preview.click();
   await win.keyboard.press('ControlOrMeta+Shift+v');
   await expect(editorModeButton(win, EDITOR_MODE_SOURCE)).toBeChecked({ timeout: 10_000 });
   await expect(win.locator('main .cm-content')).toContainText('body text');

@@ -2987,6 +2987,7 @@
 ## [已有命令补上 VSCode 默认键(⌘J / ⇧⌘D / ⇧⌘U / ⇧⌘V)](./workbench-vscode-default-keys/README.md)
 
 - [`default-keys.spec.ts`](./workbench-vscode-default-keys/default-keys.spec.ts)
+- [`toggle-preview-origin.spec.tsx`](./workbench-vscode-default-keys/toggle-preview-origin.spec.tsx)
 
 ## [workspace-root-selection-guard](./workspace-root-selection-guard/)
 

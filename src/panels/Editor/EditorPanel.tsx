@@ -86,7 +86,7 @@ import { isOsFileDrop } from './editor-media-drop';
 import type { NotifyAction } from '@/notifications/notify';
 import { isModalOpenFor, winningCommandFor, withDefaultCommands } from '@/plugins/command-palette/useCommandHotkeys';
 import { coApp } from '@/plugins/co-app';
-import { editorCommandSpecs, focusActiveEditorGroup, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID } from './editor-commands';
+import { editorCommandSpecs, focusActiveEditorGroup, openAdjacentEditor, registerEditorPanelActions, revealNextNonStickyEditor, registerMarkdownModeAction, noteMarkdownModeRequest, saveHotkeyLabel, SAVE_AS_COMMAND, SAVE_COMMAND, NEXT_EDITOR_COMMAND_ID, PREVIOUS_EDITOR_COMMAND_ID } from './editor-commands';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 
 /** 面板就地处理的命令(保存 / 另存为 / 下一个 / 上一个编辑器)。 */
@@ -1053,6 +1053,8 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
       notePromptSource(); // 只由入口(控件 / 横幅 / 命令)同步调用
       // 按 store 里的当前内容取权威结论(防抖中的待确认结论当场解析并写回):刚打完字就切编辑模式也照样确认
       const id = activeTabIdForMode ?? null;
+      // 任何入口进入预览都记下进入前的模式(⇧⌘V 从预览切回用)
+      noteMarkdownModeRequest(getEffectiveMode(id === null ? null : findEditorFileTabById(useEditorStore.getState().tabs, id)), next);
       if (next === 'edit' && id !== null && findEditorFileTabById(useEditorStore.getState().tabs, id) !== null) {
         const unsafe = confirmMilkdownUnsafe(id);
         const tab = findEditorFileTabById(useEditorStore.getState().tabs, id)!;
