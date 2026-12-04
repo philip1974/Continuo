@@ -23,7 +23,11 @@ DOM 输出与收口前逐属性一致。
 6. 键盘:ArrowDown / ArrowUp → `moveSelection(±1, count)`;Enter → `onEnter(selectedIndex)`;PageDown / PageUp →
    按可视行数翻页(VSCode Quick Input / List `focusNextPage` / `focusPreviousPage`:先到可视区完全可见的末 / 首行;已在末行 →
    末行成为首行后的新末行,已在首行 → 向上翻整页;不循环,共用 `src/lib/list-page-nav.ts`;所有用 `usePickerList` 的选择器:命令面板 /
-   Quick Open(含转到行)/ 打开最近 / 主题选择器);以上都 `preventDefault`,其余键不拦。IME 组合中(`isComposing` / `keyCode 229`)的按键一律不处理(不执行、不移动、不拦默认)。
+   Quick Open(含转到行)/ 打开最近 / 主题选择器);以上都 `preventDefault`,其余键不拦。修饰键须匹配 VSCode `quickInputActions.ts`
+   的绑定:↑↓ 接受无修饰 / ⌃(withCtrlMod)、mac 另接受 ⌘ / ⌘⌥ / ⌘⌃ / ⌘⌥⌃、其它平台另接受 Alt / Ctrl+Alt(分隔符导航键位,
+   **刻意差异**:Continuo 选择器无分隔符,这些组合仍按一行移动);PageUp / PageDown 接受 Alt / Ctrl /(mac)⌘ 组合;**带 Shift**、
+   mac 上单独 ⌥ / ⌃⌥ 的 ↑↓、其它平台带 Win / Super 键的组合一律不处理、不 `preventDefault`,交给输入框原生处理(⇧↑ 扩选到行首、
+   ⌥↑ 移到行首)。Enter 任意修饰都触发(`quickInput.accept` 带全部修饰变体)。IME 组合中(`isComposing` / `keyCode 229`)的按键一律不处理(不执行、不移动、不拦默认)。
 7. `count` 变化 → `clampSelection(count)`;`selectedIndex` 变化且 `count>0` → `scrollToIndex`。滚动容器带 `py-1`(4px,`PICKER_SCROLL_PADDING_Y`),
    listbox 在滚动内容里下移 4px → virtualizer 以 `scrollPaddingEnd` 4px 对齐行底,滚入的行完整可见(此前 ↓ / PageDown 滚入的行底被裁 4px)。
 8. option:`id` / `role=option` / `aria-selected` / 绝对定位样式由 `getOptionProps(row)` 给出。

@@ -28,14 +28,16 @@ import { READ_EDITOR_CONTEXT_MENU_SCRIPT } from '../../../electron/shared/editor
 import { MENU_COMMAND_IDS } from '../../../electron/shared/window-channels';
 
 interface Flags {
+  canUndo: boolean;
+  canRedo: boolean;
   canCut: boolean;
   canCopy: boolean;
   canPaste: boolean;
   canSelectAll: boolean;
 }
 
-const ALL: Flags = { canCut: true, canCopy: true, canPaste: true, canSelectAll: true };
-const NONE: Flags = { canCut: false, canCopy: false, canPaste: false, canSelectAll: false };
+const ALL: Flags = { canUndo: true, canRedo: true, canCut: true, canCopy: true, canPaste: true, canSelectAll: true };
+const NONE: Flags = { canUndo: false, canRedo: false, canCut: false, canCopy: false, canPaste: false, canSelectAll: false };
 
 function makeWindow() {
   const webContents = new EventEmitter();
@@ -60,11 +62,14 @@ beforeEach(() => {
 });
 
 describe('可编辑元素右键 → 原生编辑菜单', () => {
-  it('可编辑元素:剪切 / 复制 / 粘贴 / 分隔 / 全选(role 项),弹在该窗口', () => {
+  it('可编辑元素:撤销 / 重做 / 分隔 / 剪切 / 复制 / 粘贴 / 分隔 / 全选(role 项;VSCode createTextInputActions),弹在该窗口', () => {
     const { win, rightClick } = makeWindow();
     rightClick({ isEditable: true, selectionText: 'abc', editFlags: ALL });
 
     expect(lastTemplate().map((i) => i.role ?? i.type)).toEqual([
+      'undo',
+      'redo',
+      'separator',
       'cut',
       'copy',
       'paste',
@@ -72,6 +77,8 @@ describe('可编辑元素右键 → 原生编辑菜单', () => {
       'selectAll',
     ]);
     expect(lastTemplate().map((i) => i.label).filter(Boolean)).toEqual([
+      'Undo',
+      'Redo',
       'Cut',
       'Copy',
       'Paste',
@@ -85,14 +92,14 @@ describe('可编辑元素右键 → 原生编辑菜单', () => {
     rightClick({
       isEditable: true,
       selectionText: 'x',
-      editFlags: { canCut: false, canCopy: true, canPaste: false, canSelectAll: true },
+      editFlags: { canUndo: false, canRedo: true, canCut: false, canCopy: true, canPaste: false, canSelectAll: true },
     });
     const enabled = Object.fromEntries(
       lastTemplate()
         .filter((i) => i.role)
         .map((i) => [i.role, i.enabled]),
     );
-    expect(enabled).toEqual({ cut: false, copy: true, paste: false, selectAll: true });
+    expect(enabled).toEqual({ undo: false, redo: true, cut: false, copy: true, paste: false, selectAll: true });
     expect(popup).toHaveBeenCalledTimes(1);
   });
 
@@ -124,11 +131,13 @@ describe('可编辑元素右键 → 原生编辑菜单', () => {
     const { rightClick } = makeWindow();
     localeRef.current = 'zh';
     rightClick({ isEditable: true, selectionText: 'a', editFlags: ALL });
-    expect(lastTemplate().map((i) => i.label).filter(Boolean)).toEqual(['剪切', '复制', '粘贴', '全选']);
+    expect(lastTemplate().map((i) => i.label).filter(Boolean)).toEqual(['撤销', '重做', '剪切', '复制', '粘贴', '全选']);
 
     localeRef.current = 'ko';
     rightClick({ isEditable: true, selectionText: 'a', editFlags: ALL });
     expect(lastTemplate().map((i) => i.label).filter(Boolean)).toEqual([
+      '실행 취소',
+      '다시 실행',
       '잘라내기',
       '복사',
       '붙여넣기',
@@ -279,7 +288,16 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
       const { rightClick } = editorWindow(mark);
       rightClick({ isEditable: true, selectionText: '', editFlags: ALL });
       await vi.waitFor(() => expect(popup).toHaveBeenCalledTimes(1));
-      expect(lastTemplate().map((i) => i.role ?? i.type)).toEqual(['cut', 'copy', 'paste', 'separator', 'selectAll']);
+      expect(lastTemplate().map((i) => i.role ?? i.type)).toEqual([
+        'undo',
+        'redo',
+        'separator',
+        'cut',
+        'copy',
+        'paste',
+        'separator',
+        'selectAll',
+      ]);
     }
   });
 

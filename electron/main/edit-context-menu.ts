@@ -1,4 +1,4 @@
-// 可编辑元素原生右键菜单(剪切 / 复制 / 粘贴 / 全选),对齐 VSCode / Electron 常见做法。
+// 可编辑元素原生右键菜单(撤销 / 重做 / 剪切 / 复制 / 粘贴 / 全选),对齐 VSCode 输入框右键菜单(textInputActions)。
 // 代码编辑器(CodeMirror:代码文件 / Markdown 源码模式)里右键 → VSCode 编辑器右键菜单:
 //   [转到定义 F12 / ─](TS / JS,有语言服务时)/ 更改所有匹配项 ⌘F2 / 格式化文档 ⇧⌥F(有格式化程序时)/ ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板…
 // (VSCode 编辑器右键菜单没有「全选」。)编辑器项点击 = 菜单命令(sendMenuCommand:popout 子窗 → 打开它的主窗执行,作用于该子窗),
@@ -30,7 +30,7 @@ type EditMenuParams = Pick<ContextMenuParams, 'isEditable' | 'selectionText' | '
 export type RunEditorMenuCommand = (id: MenuCommandId) => void;
 
 /**
- * 可编辑:四项(不可用置灰),全不可用 → 空;非可编辑有选区:只「复制」;否则空(不弹)。
+ * 可编辑:撤销 / 重做 / 剪切 / 复制 / 粘贴 / 全选(不可用置灰),全不可用 → 空;非可编辑有选区:只「复制」;否则空(不弹)。
  * 代码编辑器(editorKind)→ VSCode 编辑器右键菜单的分组与顺序。
  */
 export function buildEditContextMenuTemplate(
@@ -71,10 +71,21 @@ export function buildEditContextMenuTemplate(
     ];
   }
   if (params.isEditable) {
-    if (!editFlags.canCut && !editFlags.canCopy && !editFlags.canPaste && !editFlags.canSelectAll) {
+    if (
+      !editFlags.canUndo &&
+      !editFlags.canRedo &&
+      !editFlags.canCut &&
+      !editFlags.canCopy &&
+      !editFlags.canPaste &&
+      !editFlags.canSelectAll
+    ) {
       return [];
     }
+    // VSCode 输入框右键菜单(createTextInputActions):撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选。
     return [
+      { role: 'undo', label: t('menu.edit.undo'), enabled: editFlags.canUndo },
+      { role: 'redo', label: t('menu.edit.redo'), enabled: editFlags.canRedo },
+      { type: 'separator' },
       { role: 'cut', label: t('menu.edit.cut'), enabled: editFlags.canCut },
       copy,
       { role: 'paste', label: t('menu.edit.paste'), enabled: editFlags.canPaste },
@@ -133,8 +144,9 @@ export function popupEditContextMenuAt(win: BrowserWindow, req: KeyboardEditMenu
     isEditable: editable,
     selectionText: hasSelection ? ' ' : '',
     editFlags: {
-      canUndo: false,
-      canRedo: false,
+      // 键盘打开时读不到撤销栈:可编辑即可用(VSCode 输入框菜单的撤销 / 重做恒可用)
+      canUndo: editable,
+      canRedo: editable,
       canCut: editable && hasSelection,
       canCopy: hasSelection,
       canPaste: editable,

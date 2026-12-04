@@ -207,6 +207,49 @@ describe('usePickerList', () => {
     expect(onEnter).toHaveBeenCalledTimes(1);
   });
 
+  it('修饰键须匹配 VSCode quickInput 绑定:带 Shift 的方向键 / 翻页键、mac 上单独 ⌥ / ⌃⌥ 的方向键交给输入框(不移动、不拦默认);⌃ / ⌘ 组合照常', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      const moveSelection = vi.fn();
+      const { getByTestId } = render(<Harness count={5} selectedIndex={2} moveSelection={moveSelection} />);
+      const input = getByTestId('input');
+      for (const init of [
+        { key: 'ArrowUp', shiftKey: true },
+        { key: 'ArrowDown', shiftKey: true },
+        { key: 'ArrowDown', shiftKey: true, ctrlKey: true },
+        { key: 'ArrowUp', altKey: true },
+        { key: 'ArrowDown', altKey: true },
+        { key: 'ArrowDown', altKey: true, ctrlKey: true },
+        { key: 'PageUp', shiftKey: true },
+        { key: 'PageDown', shiftKey: true },
+      ]) {
+        expect(fireEvent.keyDown(input, init), JSON.stringify(init)).toBe(true);
+      }
+      expect(moveSelection).not.toHaveBeenCalled();
+      expect(fireEvent.keyDown(input, { key: 'ArrowUp', ctrlKey: true })).toBe(false);
+      expect(fireEvent.keyDown(input, { key: 'ArrowDown', metaKey: true })).toBe(false);
+      expect(fireEvent.keyDown(input, { key: 'ArrowDown', metaKey: true, altKey: true })).toBe(false);
+      expect(moveSelection.mock.calls).toEqual([
+        [-1, 5],
+        [1, 5],
+        [1, 5],
+      ]);
+      // Windows / Linux:Alt+↑↓(分隔符导航回退)与 Ctrl+↑↓ 绑定;Win / Super 键不绑
+      platform.mockReturnValue('Win32');
+      moveSelection.mockClear();
+      expect(fireEvent.keyDown(input, { key: 'ArrowDown', altKey: true })).toBe(false);
+      expect(fireEvent.keyDown(input, { key: 'ArrowUp', ctrlKey: true })).toBe(false);
+      expect(fireEvent.keyDown(input, { key: 'ArrowUp', metaKey: true })).toBe(true);
+      expect(fireEvent.keyDown(input, { key: 'ArrowUp', shiftKey: true })).toBe(true);
+      expect(moveSelection.mock.calls).toEqual([
+        [1, 5],
+        [-1, 5],
+      ]);
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it('PageDown / PageUp:先到可视区末 / 首行,再按可视行数翻页,不循环(VSCode Quick Input)', () => {
     const store = create<PickerSlice>((set) => createPickerSlice(set));
     function Live() {

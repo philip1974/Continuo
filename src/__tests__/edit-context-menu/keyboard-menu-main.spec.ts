@@ -80,17 +80,17 @@ beforeEach(() => {
 });
 
 describe('键盘打开编辑菜单(main)', () => {
-  it('普通可编辑元素:剪切 / 复制 / 粘贴 / ─ / 全选;无选区时剪切 / 复制置灰;弹在光标处(按窗口缩放换算)', () => {
+  it('普通可编辑元素:撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选;撤销 / 重做可用(读不到撤销栈,同 VSCode 恒可用);无选区时剪切 / 复制置灰;弹在光标处(按窗口缩放换算)', () => {
     const w = win(1, { zoom: 1.2 });
     expect(popupEditContextMenuAt(w as never, request, getMainT())).toBe(true);
-    expect(shape()).toEqual(['cut', 'copy', 'paste', 'separator', 'selectAll']);
-    expect(enabled()).toEqual({ cut: false, copy: false, paste: true, selectAll: true });
+    expect(shape()).toEqual(['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'separator', 'selectAll']);
+    expect(enabled()).toEqual({ undo: true, redo: true, cut: false, copy: false, paste: true, selectAll: true });
     expect(h.popup).toHaveBeenCalledWith({ window: w, x: 120, y: 48 });
   });
 
   it('有选区:剪切 / 复制可用', () => {
     popupEditContextMenuAt(win(1) as never, { ...request, hasSelection: true }, getMainT());
-    expect(enabled()).toEqual({ cut: true, copy: true, paste: true, selectAll: true });
+    expect(enabled()).toEqual({ undo: true, redo: true, cut: true, copy: true, paste: true, selectAll: true });
   });
 
   it('代码编辑器(kind)→ 与右键同一份 VSCode 编辑器菜单', () => {

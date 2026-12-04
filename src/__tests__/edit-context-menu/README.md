@@ -3,7 +3,10 @@
 只靠鼠标的用户也要能在代码编辑器(CodeMirror)、Markdown 编辑器(Milkdown)、设置搜索框、Git URL 输入框等可编辑元素里复制粘贴(对齐 VSCode / Electron 常见做法)。
 
 - main 在每个 BrowserWindow(主窗与 dockview popout 子窗,`browser-window-created` 统一挂)的 webContents 上监听 `context-menu`,按 `params` 生成原生菜单:
-  - 可编辑元素(`isEditable`):「剪切 / 复制 / 粘贴 / ─ / 全选」,用 Electron role 菜单项,可用性分别取 `editFlags.canCut / canCopy / canPaste / canSelectAll`(不可用的项置灰,不隐藏);四项都不可用则不弹。
+  - 可编辑元素(`isEditable`):「撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选」(VSCode 输入框右键菜单 `textInputActions.ts`
+    `createTextInputActions` 同顺序;文案复用应用菜单 `menu.edit.undo / redo`,与同菜单的剪切 / 全选一样取应用编辑菜单的词:中文「撤销 / 重做」,VSCode 中文包输入框菜单为「撤消 / 恢复」,英 / 韩一致),用 Electron role 菜单项,
+    可用性分别取 `editFlags.canUndo / canRedo / canCut / canCopy / canPaste / canSelectAll`(不可用的项置灰,不隐藏);全都不可用则不弹。
+    **刻意差异**:VSCode 的这六项恒可用,Continuo 按 Chromium 给的 editFlags 置灰(键盘打开时读不到撤销栈,撤销 / 重做按可编辑恒可用)。
   - 非可编辑但有选中文本(`selectionText` 非空且 `canCopy`):只给「复制」。
   - 其余(非可编辑、无选区):不弹菜单。
 - 文案按当前界面语言(en / zh / ko,`getMainT`)在每次右键时取,切换语言后立即生效。
@@ -39,7 +42,7 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
     `scrollIntoView` 事务、等它的测量 / 滚动帧过后取主选区 head 的坐标;contenteditable 逐层滚动可滚动的祖先,让选区末端进入可视区。
     菜单不弹在窗口顶 / 底边上。
 - main(`popupEditContextMenuAt`,`keyboard-menu-main.spec.ts`):按 renderer 给的「可编辑 / 有选区」换算成右键时的 editFlags
-  (可编辑:可粘贴 / 全选,有选区才可剪切 / 复制),用同一个 `buildEditContextMenuTemplate` 生成菜单,弹在发起方窗口(带 `popoutName` →
+  (可编辑:可撤销 / 重做 / 粘贴 / 全选,有选区才可剪切 / 复制),用同一个 `buildEditContextMenuTemplate` 生成菜单,弹在发起方窗口(带 `popoutName` →
   它打开的那个子窗)的光标处(CSS 像素 × 窗口缩放)。坐标非法 / 多余字段拒收;子窗已关 → 不弹。
 
 **差异(刻意)**:输入框的菜单位置是控件左下角而非光标处(DOM 不给输入框光标坐标;VSCode 的输入框没有 ⇧F10)。

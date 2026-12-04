@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { ElectronApplication } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { cmSelection } from './helpers/codemirror';
+import { commandPaletteInput, openCommandPalette } from './helpers/palette';
 
 /** 把 Menu.prototype.popup 换成记录器(不真正弹出):记下菜单项(id ?? role ?? type)与菜单本身(供点击)。 */
 async function recordMenus(app: ElectronApplication): Promise<void> {
@@ -74,6 +75,24 @@ test('JSON 文件右键多出「格式化文档」;点「更改所有匹配项�
   });
   await expect.poll(async () => (await cmSelection(cm)).ranges).toBeGreaterThanOrEqual(2);
   expect((await cmSelection(cm)).text).toBe('foo');
+});
+
+// mac 上 role 项由系统原生执行(undo: 选择器),记录器里的菜单项 click() 不生效 → 只验菜单项与可用性(Chromium editFlags)
+test('输入框(命令面板)右键:撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选(VSCode 输入框右键菜单),输入后撤销可用、重做置灰', async ({ window, electronApp }) => {
+  await recordMenus(electronApp);
+  await openCommandPalette(window);
+  const input = commandPaletteInput(window);
+  await window.keyboard.type('abc');
+  await expect(input).toHaveValue('abc');
+  await input.click({ button: 'right' });
+  await expect.poll(() => recorded(electronApp)).toEqual([
+    ['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'separator', 'selectall'],
+  ]);
+  const enabled = await electronApp.evaluate(() => {
+    const g = globalThis as { __ctxMenus?: Electron.Menu[] };
+    return g.__ctxMenus!.at(-1)!.items.filter((i) => i.role === 'undo' || i.role === 'redo').map((i) => i.enabled);
+  });
+  expect(enabled).toEqual([true, false]);
 });
 
 // 渲染层自定义菜单(Explorer 行 Radix ContextMenu)对 contextmenu 调 preventDefault → webContents 不再发 'context-menu',

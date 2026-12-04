@@ -12,6 +12,7 @@ import type React from 'react';
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { isImeComposing } from '@/design/ime';
 import { measurePageNavGeometry, pageNavTarget } from '@/lib/list-page-nav';
+import { isMacRuntime } from '@/lib/path-cross';
 
 /** 选择器滚动容器的上下 padding(py-1)。 */
 export const PICKER_SCROLL_PADDING_Y = 4;
@@ -110,6 +111,12 @@ export function usePickerList(opts: UsePickerListOptions): PickerList {
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     // IME 组合中的 Enter / 方向键属于输入法(确认 / 切换候选),不执行也不移动选择。
     if (isImeComposing(e.nativeEvent)) return;
+    // 修饰键须匹配 VSCode quickInputActions 的绑定,其余组合交给输入框原生处理(⇧↑ / ⇧PageUp 扩选、mac ⌥↑ 移到行首):
+    // ↑↓ = 无修饰 / ⌃(withCtrlMod)+ mac ⌘ / ⌘⌥ / ⌘⌃ / ⌘⌥⌃(分隔符导航)、其它平台 Alt / Ctrl+Alt;PageUp / PageDown 带 Alt / Ctrl / (mac)⌘,
+    // 都不含 Shift(其它平台也不含 Win / Super 键)。Enter 任意修饰都接受(quickInput.accept withShiftMod 等)。
+    const mac = isMacRuntime();
+    const arrow = e.key === 'ArrowDown' || e.key === 'ArrowUp';
+    if (e.key !== 'Enter' && (e.shiftKey || (mac ? arrow && e.altKey && !e.metaKey : e.metaKey))) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       moveSelection(1, count);

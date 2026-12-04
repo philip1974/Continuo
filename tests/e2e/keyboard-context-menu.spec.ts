@@ -73,14 +73,14 @@ test('代码编辑器里 ⇧F10 → 编辑器菜单弹在光标左下角(带编�
   await expect(window.locator('.cm-line').first()).toHaveText('export const a = 1;');
 });
 
-test('输入框(命令面板)里 ⇧F10 → 普通编辑菜单(剪切 / 复制 / 粘贴 / ─ / 全选)', async ({ window, electronApp }) => {
+test('输入框(命令面板)里 ⇧F10 → 普通编辑菜单(撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选)', async ({ window, electronApp }) => {
   await recordMenus(electronApp);
   await openCommandPalette(window);
   await commandPaletteInput(window).fill('abc');
   await window.keyboard.press('Shift+F10');
   await expect.poll(async () => (await popups(electronApp)).length).toBe(1);
   const [popup] = await popups(electronApp);
-  expect(popup!.items).toEqual(['cut', 'copy', 'paste', 'separator', 'selectall']);
+  expect(popup!.items).toEqual(['undo', 'redo', 'separator', 'cut', 'copy', 'paste', 'separator', 'selectall']);
   await expect(commandPaletteInput(window)).toBeFocused();
 });
 
