@@ -527,6 +527,14 @@ describe('调试控制台 REPL(VSCode Debug Console)', () => {
     });
     expect(h.getVariables).toHaveBeenCalledWith({ sessionId: 's1', variablesReference: 42 });
     expect(screen.getByRole('treeitem', { name: 'a: 1' })).toBeTruthy();
+    // 第 245 轮 A1:REPL 树 mouseSupport: false(VSCode repl.ts),repl.css 只给可展开项 cursor: pointer —— 叶子行箭头
+    const rowClasses = (name: string) =>
+      (screen.getByRole('treeitem', { name }).firstElementChild as HTMLElement).className.split(' ');
+    expect(rowClasses('Object')).toContain('cursor-pointer');
+    expect(rowClasses('a: 1')).toContain('cursor-default');
+    expect(rowClasses('a: 1')).not.toContain('cursor-pointer');
+    // 深层缩进撑宽的行横向裁掉,不撑出控制台横向滚动(VSCode horizontalScrolling 默认 false)
+    expect(screen.getByRole('tree').className.split(' ')).toContain('overflow-x-clip');
     emit({ type: 'continued', sessionId: 's1' });
     expect(screen.queryByRole('treeitem')).toBeNull();
     expect(screen.getByRole('log').textContent).toContain('Object');

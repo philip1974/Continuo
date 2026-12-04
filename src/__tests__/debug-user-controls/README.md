@@ -87,6 +87,9 @@
     原位置、新输出不拽到底;VSCode REPL 是独立视图,`refreshReplElements` 只在原本位于底部时滚到底)。
   - 求值结果是对象(evaluate 回 `variables_reference > 0`)→ 结果行是可展开的树节点(同变量树:点击 / Enter / → 展开,子变量经
     `debug:getVariables` 懒加载,同一停内缓存)。reference 只在求值时的那一停有效:继续运行 / 下一停后该行退回纯文本。
+    结果树里只有可展开项是手形光标,叶子行是箭头(VSCode REPL 树 `mouseSupport: false`,`repl.css` 只给
+    `.monaco-tl-twistie.collapsible + .monaco-tl-contents` `cursor: pointer`;变量视图每行手形)。键盘移动焦点后的最小 reveal 同变量树
+    与横向裁切同变量树(见 51-debug-breakpoint-ui);控制台跟随底部时这一滚动算用户滚动(按键在输出区捕获阶段记下),不被拉回底部。
   - 控制台工具栏「清除控制台」按钮(清当前会话的控制台,会话已结束时清保留的那份);mac 上焦点在控制台里时 ⌘K 同样清除
     (VSCode `workbench.debug.panel.action.clearReplAction`:mac ⌘K when focusedView=REPL,其它平台无默认键)—— 就地处理并拦下,
     不落到全局分发表里的终端 ⌘K「清除终端」。刻意简化:该键不进命令注册表(不可改绑)。清除后焦点交给求值输入框(VSCode

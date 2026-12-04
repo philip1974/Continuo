@@ -193,6 +193,8 @@ describe('变量页', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
     const tree = await screen.findByRole('tree', { name: 'Local' });
     expect(tree).toBeTruthy();
+    // 深层缩进撑宽的行横向裁掉,不撑出面板横向滚动(VSCode horizontalScrolling 默认 false;第 245 轮)
+    expect(tree.className.split(' ')).toContain('overflow-x-clip');
     const obj = await screen.findByRole('treeitem', { name: /obj/ });
     expect(obj.getAttribute('aria-expanded')).toBe('false');
     // 标量变量不是可展开节点
@@ -324,6 +326,95 @@ describe('变量树 · roving tabindex', () => {
     expect(tabbables()).toEqual([childA]);
     fireEvent.click(obj);
     expect(tabbables()).toEqual([obj]);
+  });
+});
+
+// 第 245 轮 B 组:键盘移动焦点后只做最小 reveal(VSCode list.reveal:出视口贴边、可见不滚),且只按节点自身那一行算
+//(不含展开的子节点)。此前原生 focus 滚动:完全不可见就居中、节点(含子节点)比视口高时不滚。
+// 布局桩:可见节点的行逐行 20px,视口 40px(两行);展开节点的整个 treeitem 高度 = 自身行 + 子节点行。
+describe('变量树 · 键盘移动后的最小 reveal', () => {
+  const ROW = 20;
+  let viewport: HTMLElement;
+  const rowsOf = () => within(screen.getByRole('tree', { name: 'Local' })).getAllByRole('treeitem');
+  const rowTop = (item: HTMLElement) => rowsOf().indexOf(item) * ROW - viewport.scrollTop;
+
+  async function renderTree(): Promise<void> {
+    render(<DebugPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Variables' }));
+    await screen.findByRole('treeitem', { name: /sum/ });
+    viewport = screen.getByRole('tree', { name: 'Local' }).closest<HTMLElement>('.wm-scroll-area')!;
+    viewport.style.overflowY = 'auto';
+    Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 2 * ROW });
+    Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 1000 });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === viewport) return new DOMRect(0, 0, 300, 2 * ROW);
+      const item = this.getAttribute('role') === 'treeitem' ? this : (this.parentElement as HTMLElement);
+      if (item?.getAttribute('role') !== 'treeitem') return new DOMRect(0, 0, 0, 0);
+      const top = rowTop(item);
+      // 整个 treeitem 含展开的子节点
+      const height = this === item ? (1 + item.querySelectorAll('[role="treeitem"]').length) * ROW : ROW;
+      return new DOMRect(0, top, 300, height);
+    });
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it('↓ 越过下沿 → 只滚一行(行底贴下沿);↑ 到已可见节点不滚;↑ 越过上沿 → 行顶贴上沿', async () => {
+    await renderTree();
+    const [sum, obj, other] = rowsOf() as [HTMLElement, HTMLElement, HTMLElement];
+    act(() => sum.focus());
+    fireEvent.keyDown(sum, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(obj);
+    expect(viewport.scrollTop).toBe(0);
+    fireEvent.keyDown(obj, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(other);
+    expect(viewport.scrollTop).toBe(ROW);
+    fireEvent.keyDown(other, { key: 'ArrowUp' });
+    expect(viewport.scrollTop).toBe(ROW);
+    fireEvent.keyDown(obj, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(sum);
+    expect(viewport.scrollTop).toBe(0);
+  });
+
+  it('只按节点自身那一行:↓ 到展开后(含子节点)比视口高的节点,行已可见 → 不滚', async () => {
+    await renderTree();
+    const obj = screen.getByRole('treeitem', { name: /obj/ });
+    fireEvent.click(obj);
+    await screen.findByRole('treeitem', { name: /^b/ });
+    const sum = screen.getByRole('treeitem', { name: /sum/ });
+    act(() => sum.focus());
+    fireEvent.keyDown(sum, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(obj);
+    expect(viewport.scrollTop).toBe(0);
+  });
+
+  it('← 回到父节点 / Home / End / → 进入子节点:焦点不触发原生滚动,目标行出视口时最小滚动到可见', async () => {
+    await renderTree();
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus');
+    const obj = screen.getByRole('treeitem', { name: /obj/ });
+    fireEvent.click(obj);
+    const childB = await screen.findByRole('treeitem', { name: /^b/ });
+    // 可见节点:sum 0 / obj 20 / a 40 / b 60 / other 80
+    viewport.scrollTop = 60;
+    act(() => childB.focus());
+    focusSpy.mockClear();
+    fireEvent.keyDown(childB, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(obj);
+    expect(viewport.scrollTop).toBe(ROW);
+
+    fireEvent.keyDown(obj, { key: 'End' });
+    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /other/ }));
+    expect(viewport.scrollTop).toBe(4 * ROW + ROW - 2 * ROW);
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+    expect(viewport.scrollTop).toBe(0);
+
+    viewport.scrollTop = 0;
+    act(() => obj.focus());
+    focusSpy.mockClear();
+    fireEvent.keyDown(obj, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: /^a/ }));
+    expect(viewport.scrollTop).toBe(ROW);
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
   });
 });
 

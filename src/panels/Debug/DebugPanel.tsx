@@ -41,6 +41,7 @@ import { stopReasonLabel } from './debug-status-announcer';
 import { useLocale, useT } from '@/i18n';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { createUserScrollIntent } from '@/lib/user-scroll-intent';
+import { revealInScrollParent } from '@/lib/reveal-in-scroll-parent';
 import { selectAllWithin } from '@/lib/select-all-within';
 import { useCopyMcpConfig } from '@/shell/use-copy-mcp-config';
 import { coApp } from '@/plugins/co-app';
@@ -404,8 +405,11 @@ function ConsoleSection({
         className="min-h-0 flex-1 rounded border border-line bg-panel-soft p-2 font-mono text-xs outline-none focus-visible:ring-1 focus-visible:ring-focus-ring"
         data-keep-scroll-bottom={stick ? '' : undefined}
         onWheel={() => intent.input()}
+        // 捕获阶段记按键:结果树节点的方向键在节点上处理并截住冒泡,其最小 reveal 引起的滚动也算用户滚动
+        //(否则跟随底部时被拉回底部)
+        onKeyDownCapture={() => intent.input()}
         onKeyDown={(e) => {
-          if (!selectAllWithin(e, e.currentTarget)) intent.input();
+          selectAllWithin(e, e.currentTarget);
         }}
         onPointerDown={(e) => intent.pointerDown(e.currentTarget.ownerDocument)}
         onScroll={(e) => {
@@ -426,8 +430,14 @@ function ConsoleSection({
             line.variablesReference !== undefined &&
             line.stopSeq !== undefined &&
             line.stopSeq === stopSeq ? (
-              <div key={line.id} data-category={line.category} role="tree" aria-label={t('panels.debug.console.expand_aria')}>
-                <VariableTreeFocusProvider>
+              <div
+                key={line.id}
+                data-category={line.category}
+                role="tree"
+                aria-label={t('panels.debug.console.expand_aria')}
+                className={VARIABLE_TREE_CLIP_CLASS}
+              >
+                <VariableTreeFocusProvider repl>
                   <VariableNode
                     sessionId={sessionId}
                     variable={{ name: '', value: line.text, variables_reference: line.variablesReference }}
@@ -721,7 +731,7 @@ function ScopeCard({
         <div
           role="tree"
           aria-label={scope.name}
-          className="mt-3 flex flex-col gap-0.5 border-t border-line pt-2"
+          className={`mt-3 flex flex-col gap-0.5 border-t border-line pt-2 ${VARIABLE_TREE_CLIP_CLASS}`}
         >
           <VariableTreeFocusProvider>
             <VariableList sessionId={sessionId} reference={reference} level={1} parentKey="" />
@@ -733,6 +743,14 @@ function ScopeCard({
 }
 
 /**
+ * 变量树 / 控制台结果树容器的横向裁切(同资源管理器树;VSCode workbench.list.horizontalScrolling 默认 false,list.css
+ * `.monaco-list-row { overflow: hidden }`):深层节点每层 12px 缩进(paddingLeft)超过面板宽时行被撑宽,裁掉超出部分,不撑出
+ * 滚动区的横向滚动、聚焦深层节点不横滚。clip 只裁横向、不可程序滚动,纵向 visible;左右各 1px 内边距(负外边距抵消位置)
+ * 让行外侧 1px 焦点环不被裁掉。
+ */
+const VARIABLE_TREE_CLIP_CLASS = '-mx-px overflow-x-clip px-px';
+
+/**
  * 变量树的 roving tabindex(APG Tree View / VSCode 变量视图):整棵树只有一个节点 tabindex=0,跟随焦点;
  * Tab 离开再回来回到上次的节点。activeKey 为 null 时第一个节点可 Tab 到。节点 key = 父 key + "/" + 序号:名称
  * (「加载更多」为父 key + "/more")。pendingFocus:异步加载后要把焦点交给的节点 key(节点渲染时认领)。
@@ -741,13 +759,15 @@ interface VariableTreeFocus {
   readonly activeKey: string | null;
   readonly setActiveKey: (key: string) => void;
   readonly pendingFocus: MutableRefObject<string | null>;
+  /** 调试控制台的求值结果树(VSCode REPL 树 mouseSupport: false):只有可展开项是手形光标。 */
+  readonly repl: boolean;
 }
 const VariableTreeFocusContext = createContext<VariableTreeFocus | null>(null);
 
-function VariableTreeFocusProvider({ children }: { readonly children: ReactNode }) {
+function VariableTreeFocusProvider({ children, repl = false }: { readonly children: ReactNode; readonly repl?: boolean }) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const pendingFocus = useRef<string | null>(null);
-  const value = useMemo(() => ({ activeKey, setActiveKey, pendingFocus }), [activeKey]);
+  const value = useMemo(() => ({ activeKey, setActiveKey, pendingFocus, repl }), [activeKey, repl]);
   return <VariableTreeFocusContext.Provider value={value}>{children}</VariableTreeFocusContext.Provider>;
 }
 
@@ -758,7 +778,7 @@ function useTreeItemFocus(key: string, first: boolean) {
   useEffect(() => {
     if (focus.pendingFocus.current !== key) return;
     focus.pendingFocus.current = null;
-    ref.current?.focus();
+    if (ref.current) focusTreeItem(ref.current);
   });
   return {
     focus,
@@ -773,6 +793,16 @@ function useTreeItemFocus(key: string, first: boolean) {
 }
 
 /**
+ * 键盘把焦点移到树节点:不用原生 focus 滚动(完全不可见时居中、比视口高时不滚,且按含展开子节点的整个节点算),
+ * 改为只按节点自身那一行做最小 reveal(VSCode list.reveal:出视口贴边,可见不滚)。
+ * 变量节点的行是第一个子元素(其后是展开的子节点 group);「加载更多」节点本身就是一行(无子元素)。
+ */
+function focusTreeItem(item: HTMLElement): void {
+  item.focus({ preventScroll: true });
+  revealInScrollParent((item.firstElementChild as HTMLElement | null) ?? item);
+}
+
+/**
  * 树节点共用的键盘:↑↓ 在可见节点间移动,Home / End 到首 / 末可见节点(VSCode list.focusFirst / focusLast),
  * ← 回到父节点;其余键交给 onKey(返回是否处理)。节点嵌套:只处理焦点所在的这一层,不冒泡到父节点。
  */
@@ -781,17 +811,20 @@ function handleTreeItemKey(e: KeyboardEvent<HTMLDivElement>, onKey: (key: string
   // 带 ⌘ / Ctrl / Alt 的方向 / 首末键不归树(VSCode 列表键位要求修饰键完全匹配):不处理、不截住,交给全局绑定(⌥⌘← / ⌥⌘→ 切编辑器)
   if ((e.metaKey || e.ctrlKey || e.altKey) && /^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(e.key)) return;
   const self = e.currentTarget;
+  const focusItem = (item: HTMLElement | null | undefined) => {
+    if (item) focusTreeItem(item);
+  };
   const move = (delta: number) => {
     const items = visibleTreeItems(self);
-    items[items.indexOf(self) + delta]?.focus();
+    focusItem(items[items.indexOf(self) + delta]);
   };
   if (e.key === 'ArrowDown') move(1);
   else if (e.key === 'ArrowUp') move(-1);
-  else if (e.key === 'Home') visibleTreeItems(self)[0]?.focus();
-  else if (e.key === 'End') visibleTreeItems(self).at(-1)?.focus();
+  else if (e.key === 'Home') focusItem(visibleTreeItems(self)[0]);
+  else if (e.key === 'End') focusItem(visibleTreeItems(self).at(-1));
   else if (!onKey(e.key)) {
     if (e.key !== 'ArrowLeft') return;
-    self.parentElement?.closest<HTMLElement>('[role="treeitem"]')?.focus();
+    focusItem(self.parentElement?.closest<HTMLElement>('[role="treeitem"]'));
   }
   e.preventDefault();
   e.stopPropagation();
@@ -936,7 +969,10 @@ function VariableNode({
     handleTreeItemKey(e, (key) => {
       if (key === 'ArrowRight') {
         if (expandable && !expanded) setOpen(true);
-        else if (expanded) self.querySelector<HTMLElement>('[role="treeitem"]')?.focus();
+        else if (expanded) {
+          const child = self.querySelector<HTMLElement>('[role="treeitem"]');
+          if (child) focusTreeItem(child);
+        }
         return true;
       }
       if (key === 'ArrowLeft' && expanded) {
@@ -973,7 +1009,9 @@ function VariableNode({
       }}
     >
       <div
-        className={`grid cursor-pointer items-center gap-x-1.5 rounded text-xs hover:bg-hover ${
+        // 变量视图(VSCode mouse-support 列表)每行手形;调试控制台结果树(REPL 树 mouseSupport: false,repl.css 只给
+        // `.monaco-tl-twistie.collapsible + .monaco-tl-contents` cursor: pointer)只有可展开项手形,叶子行箭头
+        className={`grid ${focus.repl && !expandable ? 'cursor-default' : 'cursor-pointer'} items-center gap-x-1.5 rounded text-xs hover:bg-hover ${
           hideName ? 'grid-cols-[0.75rem_minmax(0,1fr)]' : 'grid-cols-[0.75rem_minmax(0,1fr)_minmax(0,1fr)]'
         }`}
         style={{ paddingLeft: indentOf(level) }}

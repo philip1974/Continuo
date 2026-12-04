@@ -1032,3 +1032,169 @@ test('读屏播报:视图未打开时启动并停下 → 播「调试已开始�
     expect.stringMatching(/^(Debugging stopped\.|已停止调试。|디버그가 중지되었습니다\.)$/),
   );
 });
+
+// 第 245 轮(同资源管理器 f433a56c):变量树 / 控制台结果树每层缩进 12px,40 层嵌套时行被缩进撑宽(实测 scrollWidth 517 >
+// clientWidth 256)撑出滚动区横向滚动;树容器横向裁切(VSCode horizontalScrolling 默认 false)后不再有横向滚动。
+test('变量树 / 调试控制台结果树:深层嵌套键盘展开到最深节点,滚动区无横向滚动(scrollWidth ≤ clientWidth、scrollLeft 0)', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(180_000);
+  const { win, ws, ud } = await openWorkspaceWith(
+    "function run() {\n  let deep = { leaf: 'the-deepest-leaf-value-is-rather-long' };\n  for (let i = 0; i < 40; i++) deep = { child: deep };\n  return deep;\n}\nrun();\n",
+  );
+  await clickGutterAt(win, 3, '  return deep;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  await mcp.call('debug.wait_for_stop', { session_id, timeout_ms: 30_000 });
+  /** 焦点节点层级,及其最近的滚动区(.wm-scroll-area)横向尺寸。 */
+  const measure = () =>
+    win.evaluate(() => {
+      const item = document.activeElement as HTMLElement;
+      const box = item.closest<HTMLElement>('.wm-scroll-area')!;
+      return {
+        level: Number(item.getAttribute('aria-level')),
+        overflow: box.scrollWidth - box.clientWidth,
+        scrollLeft: box.scrollLeft,
+      };
+    });
+  const expectNoHorizontalScroll = async (level: number) => {
+    const m = await measure();
+    expect(m.level).toBe(level);
+    expect(m.overflow).toBeLessThanOrEqual(0);
+    expect(m.scrollLeft).toBe(0);
+  };
+  const dive = async () => {
+    for (let i = 0; i < 42; i++) {
+      await win.keyboard.press('ArrowRight');
+      await win.waitForTimeout(60);
+      await win.keyboard.press('ArrowRight');
+      await win.waitForTimeout(60);
+    }
+  };
+  await win.getByRole('tab', { name: /^(变量|Variables|변수)$/ }).click();
+  const deep = win.locator('[role=treeitem][aria-label^="deep:"]');
+  await expect(deep).toBeVisible({ timeout: 15_000 });
+  await deep.focus();
+  await dive();
+  await expectNoHorizontalScroll(42);
+  await win.keyboard.press('Home');
+  await expectNoHorizontalScroll(1);
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  const input = win.getByRole('textbox', { name: EVALUATE_INPUT });
+  await input.fill('deep');
+  await input.press('Enter');
+  const result = win.getByRole('log').locator('[role=treeitem][aria-level="1"]').last();
+  await expect(result).toBeVisible({ timeout: 15_000 });
+  await result.focus();
+  await dive();
+  await expectNoHorizontalScroll(42);
+  await win.keyboard.press('Home');
+  await expectNoHorizontalScroll(1);
+  await mcp.call('debug.disconnect', { session_id });
+});
+
+// 第 245 轮 B 组:变量树 / 调试控制台结果树键盘移动后滚动是最小 reveal(VSCode list.reveal:出视口贴边、可见不滚),只按焦点
+// 节点自身那一行算。此前原生 focus 滚动:↓ 越过下沿跳到居中(一次 228px);↑ 到已可见的节点也滚;← / Home 到展开的
+// 大节点时它(含子节点)比视口高 → 不滚,焦点行留在视口外。
+const BIG_PROGRAM = [
+  'function run() {',
+  '  const big = {};',
+  "  for (let i = 0; i < 60; i++) big['k' + i] = i;",
+  '  return big;',
+  '}',
+  'run();',
+  '',
+].join('\n');
+
+test('变量树 / 调试控制台结果树:↓ 逐行越过下沿每次只滚约一行,可见时 ↑ 不滚,← / Home 回到展开的大节点时它的行可见', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(180_000);
+  const { win, ws, ud } = await openWorkspaceWith(BIG_PROGRAM);
+  await clickGutterAt(win, 3, '  return big;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+
+  /** 焦点节点自身那一行相对最近滚动容器视口的位置,及容器 scrollTop。 */
+  const probe = () =>
+    win.evaluate(() => {
+      const item = document.activeElement as HTMLElement;
+      const row = (item.firstElementChild as HTMLElement | null) ?? item;
+      let box: HTMLElement | null = item.parentElement;
+      while (box && !(getComputedStyle(box).overflowY === 'auto' && box.scrollHeight > box.clientHeight)) {
+        box = box.parentElement;
+      }
+      const view = box!.getBoundingClientRect();
+      const r = row.getBoundingClientRect();
+      return {
+        label: item.getAttribute('aria-label') ?? '',
+        scrollTop: box!.scrollTop,
+        rowTop: r.top - (view.top + box!.clientTop),
+        rowBottom: r.bottom - (view.top + box!.clientTop),
+        viewHeight: box!.clientHeight,
+        rowHeight: r.height,
+      };
+    });
+  /** 从当前焦点逐个 ↓ 到 last 节点:每次滚动不超过约一行,焦点行始终完整可见。 */
+  async function walkDown(last: RegExp, maxSteps: number): Promise<void> {
+    let scrolled = 0;
+    for (let i = 0; i < maxSteps; i++) {
+      const before = await probe();
+      if (last.test(before.label)) break;
+      await win.keyboard.press('ArrowDown');
+      const after = await probe();
+      expect(after.label).not.toBe(before.label);
+      const delta = after.scrollTop - before.scrollTop;
+      expect(delta).toBeGreaterThanOrEqual(0);
+      expect(delta).toBeLessThanOrEqual(after.rowHeight + 4);
+      if (delta > 0) scrolled++;
+      expect(after.rowTop).toBeGreaterThanOrEqual(-1);
+      expect(after.rowBottom).toBeLessThanOrEqual(after.viewHeight + 1);
+    }
+    expect(scrolled).toBeGreaterThan(5); // 确实越过了下沿多次
+    expect(last.test((await probe()).label)).toBe(true);
+  }
+
+  // 1. 变量页:展开 big,↓ 走到 k59
+  await win.getByRole('tab', { name: /^(变量|Variables|변수)$/ }).click();
+  const big = win.locator('[role=treeitem][aria-label^="big:"]');
+  await expect(big).toBeVisible({ timeout: 15_000 });
+  await big.focus();
+  await win.keyboard.press('ArrowRight');
+  await expect(win.locator('[role=treeitem][aria-label="k59: 59"]')).toHaveCount(1, { timeout: 15_000 });
+  await expect(win.locator('[role=treeitem][aria-label="k0: 0"] > div').first()).toHaveCSS('cursor', 'pointer');
+  await walkDown(/^k59: 59$/, 80);
+  // 已可见的节点:↑ 不滚
+  const atBottom = await probe();
+  await win.keyboard.press('ArrowUp');
+  expect((await probe()).scrollTop).toBe(atBottom.scrollTop);
+  // ← 回到父节点 big:它的行(不含子节点)滚到可见、贴上沿
+  await win.keyboard.press('ArrowLeft');
+  const parent = await probe();
+  expect(parent.label).toMatch(/^big:/);
+  expect(parent.rowTop).toBeGreaterThanOrEqual(-1);
+  expect(parent.rowBottom).toBeLessThanOrEqual(parent.viewHeight + 1);
+  // End → Home:首节点行可见
+  await win.keyboard.press('End');
+  await win.keyboard.press('Home');
+  const home = await probe();
+  expect(home.rowTop).toBeGreaterThanOrEqual(-1);
+  expect(home.rowBottom).toBeLessThanOrEqual(home.viewHeight + 1);
+
+  // 2. 调试控制台:求值 big,展开结果,↓ 走到 k59(控制台跟随底部时键盘 reveal 不被拉回底部)
+  await win.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+  const input = win.getByRole('textbox', { name: EVALUATE_INPUT });
+  await input.fill('big');
+  await input.press('Enter');
+  const result = win.getByRole('log').locator('[role=treeitem][aria-level="1"]').last();
+  await expect(result).toBeVisible({ timeout: 15_000 });
+  await result.focus();
+  await win.keyboard.press('ArrowRight');
+  await expect(win.getByRole('log').locator('[role=treeitem][aria-label="k59: 59"]')).toHaveCount(1, { timeout: 15_000 });
+  // 第 245 轮 A1:REPL 树(VSCode mouseSupport: false)只有可展开项手形,叶子行箭头;变量视图的叶子行仍是手形
+  await expect(result.locator('> div').first()).toHaveCSS('cursor', 'pointer');
+  await expect(win.getByRole('log').locator('[role=treeitem][aria-label="k0: 0"] > div').first()).toHaveCSS('cursor', 'default');
+  await walkDown(/^k59: 59$/, 80);
+  await win.keyboard.press('Home');
+  const top = await probe();
+  expect(top.rowTop).toBeGreaterThanOrEqual(-1);
+  expect(top.rowBottom).toBeLessThanOrEqual(top.viewHeight + 1);
+  await mcp.call('debug.disconnect', { session_id });
+});
