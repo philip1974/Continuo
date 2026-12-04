@@ -93,6 +93,11 @@ export function isPopoutHotkeyCommand(cmd: Pick<CommandSpec, 'id' | 'when'>): bo
   return POPOUT_HOTKEY_COMMAND_IDS.has(cmd.id) || cmd.when !== undefined;
 }
 
+/** 热键分发在该文档里会不会执行此命令:主窗分发全部命令,popout 子窗只分发 isPopoutHotkeyCommand(撤销兜底让行判断共用)。 */
+export function isHotkeyDispatchedIn(cmd: Pick<CommandSpec, 'id' | 'when'>, popout: boolean): boolean {
+  return !popout || isPopoutHotkeyCommand(cmd);
+}
+
 /** 解析后的修饰键 + 主键签名(平台感知). 解析一次,匹配时纯字段比较. */
 interface ComboSignature {
   readonly wantMeta: boolean;
@@ -515,7 +520,7 @@ function createHotkeyHandler(
     // 在完整表上裁决胜者(与主窗、设置页冲突标注同一张表);限定命令集(popout 子窗)只在胜者属于其中时执行 ——
     // 先滤再匹配会让落败的命令在子窗里复活(用户把别的命令绑到 ⌘W 后,子窗 ⌘W 仍关 tab)。
     const b = firstMatchingBinding(bindings, e);
-    if (b && (!popoutOnly || isPopoutHotkeyCommand(b.cmd))) {
+    if (b && isHotkeyDispatchedIn(b.cmd, popoutOnly)) {
       // 同一事件命中的绑定签名相同(修饰键 + 主键精确比较),A64 放行对它们一致 → 只看第一条。
       // 功能键(F1–F24)不是文字输入键 → 不在放行之列:编辑器 / 输入框里 F6 照常切区域(VSCode 同)。
       if (!isEditableTarget(e.target) || b.sig.wantMeta || b.sig.wantCtrl || b.sig.wantAlt || isFunctionKey(b.sig.key)) {

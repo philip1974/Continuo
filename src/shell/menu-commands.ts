@@ -16,7 +16,7 @@ import type { CommandRegistry, CommandSpec } from '@/plugins/registries/CommandR
 import { useRegistry } from '@/plugins/registries/useRegistry';
 import { useKeybindingsStore } from '@/plugins/keybindings/keybindings-store';
 import { resolveDisplayHotkey } from '@/plugins/picker/use-picker-toggle-hotkey';
-import { isHotkeyShadowed, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
+import { isHotkeyDispatchedIn, isHotkeyShadowed, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { canonicalHotkey, detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
 import { getPopoutDocuments, runInCommandDocument, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
 import { useSettingValue } from '@/plugins/settings/values-store';
@@ -206,7 +206,9 @@ function undoRedoKeyHandler(
     if (command !== 'undo' && command !== 'redo') return;
     // 该键绑给了命令(用户把 ⌘Z 改绑给别的命令)且热键分发会执行它(无 Modal、不在菜单里)→ 交给热键分发:一个按键只分派一个
     // 命令,用户绑定优先于默认撤销(VSCode 单表裁决;与两处监听的注册先后无关)
-    if (commands && winningCommandFor(e, commands.getAll(), platform) && !hasOpenModalIn(doc) && !isInsideMenu(doc.activeElement)) return;
+    // popout 子窗的热键分发只执行子窗命令:胜者不是子窗命令 → 子窗没人执行它,照常兜底(否则落到原生菜单撤销)
+    const winner = commands ? winningCommandFor(e, commands.getAll(), platform) : undefined;
+    if (winner && isHotkeyDispatchedIn(winner, doc !== document) && !hasOpenModalIn(doc) && !isInsideMenu(doc.activeElement)) return;
     if (routeUndoRedo(doc, command)) e.preventDefault();
   };
 }

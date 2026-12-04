@@ -175,6 +175,43 @@ test('⌘Z 改绑给别的命令(settings.toggle)后,编辑器 tab 获焦按 ⌘
   await expect(cm).toContainText('zzz');
 });
 
+// popout 子窗的热键分发只执行子窗命令:⌘Z 胜出命令(settings.toggle)不是子窗命令 → 子窗没人执行它,撤销兜底照常撤销子窗的活动
+// 编辑器(修复前放行 → 落到原生菜单撤销,子窗编辑器不撤销)
+test('⌘Z 改绑给非子窗命令(settings.toggle)后,popout 子窗编辑器 tab 获焦按 ⌘Z 撤销子窗编辑器,不打开设置', async ({
+  electronApp,
+  window,
+}) => {
+  test.setTimeout(90_000);
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  await expect(window.locator(CM).first()).toContainText('export const a = 1;', { timeout: 10_000 });
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.moveEditorGroupToNewWindow'));
+  await expect.poll(() => electronApp.windows().length, { timeout: 15_000 }).toBe(2);
+  const child = electronApp.windows().find((w) => w !== window)!;
+  await child.waitForLoadState('domcontentloaded');
+  await child.bringToFront();
+  const cm = child.locator('.cm-content').first();
+  await expect(cm).toContainText('export const a = 1;', { timeout: 10_000 });
+  await cm.click();
+  await child.keyboard.press('ControlOrMeta+End');
+  await child.keyboard.type('zzz');
+  await expect(cm).toContainText('zzz');
+  // 子窗查找框里再输入(原生撤销栈最近一项):原生撤销会撤掉它而不是编辑器
+  await child.keyboard.press('ControlOrMeta+KeyF');
+  const find = child.locator('.cm-search [name="search"]');
+  await expect(find).toBeFocused({ timeout: 5_000 });
+  await child.keyboard.type('needle');
+  await expect(find).toHaveValue('needle');
+  await window.evaluate(() => globalThis.__continuoTest!.setHotkey('settings.toggle', 'mod+z'));
+  await window.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await editorTab(child, 'a.ts').focus();
+  await pressWithMenuFallback(electronApp, child, 'ControlOrMeta+KeyZ', 'undo');
+  await expect(cm).not.toContainText('zzz', { timeout: 5_000 });
+  await expect(find).toHaveValue('needle');
+  await window.waitForTimeout(300);
+  await expect(window.getByRole('navigation', { name: SETTINGS_NAV })).toHaveCount(0);
+  await expect(child.getByRole('navigation', { name: SETTINGS_NAV })).toHaveCount(0);
+});
+
 test('文件树获焦:没有文件操作时 ⌘Z 撤销活动编辑器;改名后 ⌘Z 撤销改名(编辑器不动)', async ({ window, workspaceRoot }) => {
   const cm = await typeInCodeEditor(window);
   const search = await typeInSearch(window, 'needle');

@@ -69,6 +69,8 @@ import { __resetFileUndoForTest, recordFileOp } from '@/panels/Explorer/file-und
 import { registerEditorFocus } from '@/panels/Editor/editor-focus-registry';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { trackPopoutDocuments } from '@/shell/dock/popout-documents';
+import type { DockviewApi } from 'dockview-react';
 
 describe('main:点击 / 按键', () => {
   beforeEach(() => {
@@ -383,6 +385,34 @@ describe('renderer:按焦点分派', () => {
       tab.focus();
       expect(press(tab).defaultPrevented).toBe(true);
       expect(view.state.doc.toString()).toBe('let a = 1;');
+    });
+
+    // popout 子窗的热键分发只执行子窗命令(isPopoutHotkeyCommand):胜出命令不是子窗命令时子窗没人执行它,撤销兜底照常处理,
+    // 不能放行(否则落到原生菜单撤销,改掉子窗里没有焦点的输入框)
+    it('popout 子窗:⌘Z 绑给了非子窗命令 → 撤销兜底照常处理(preventDefault);绑给子窗命令 → 交给热键分发', () => {
+      tracker.dispose();
+      const frame = document.createElement('iframe');
+      document.body.append(frame);
+      const popoutDoc = frame.contentDocument!;
+      const noop = { dispose: () => undefined };
+      const group = { api: { location: { type: 'popout', getWindow: () => frame.contentWindow }, onDidLocationChange: () => noop } };
+      const popouts = trackPopoutDocuments({ groups: [group], onDidAddGroup: () => noop, onDidRemoveGroup: () => noop } as unknown as DockviewApi);
+      cleanups.push(() => popouts.dispose());
+      let bound = [{ id: 'settings.toggle', title: 'Settings', hotkey: 'mod+z', fn: () => undefined }];
+      tracker = trackUndoRedoKey('mac', { getAll: () => bound });
+      const tab = popoutDoc.createElement('div');
+      tab.setAttribute('role', 'tab');
+      tab.tabIndex = 0;
+      popoutDoc.body.append(tab);
+      tab.focus();
+      expect(press(tab).defaultPrevented).toBe(true);
+      // 主窗分发全部命令 → 仍交给热键分发
+      const mainTab = document.getElementById('tab') as HTMLElement;
+      mainTab.focus();
+      expect(press(mainTab).defaultPrevented).toBe(false);
+      bound = [{ id: 'workbench.action.closeWindow', title: 'Close Window', hotkey: 'mod+z', fn: () => undefined }];
+      tab.focus();
+      expect(press(tab).defaultPrevented).toBe(false);
     });
 
     it('文件树聚焦:有文件操作 → 撤销文件操作;没有 → 活动编辑器', () => {

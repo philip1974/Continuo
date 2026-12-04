@@ -134,7 +134,8 @@ VSCode 菜单的撤销 / 重做是 `undo` / `redo` 多实现命令(`UndoCommand.
   原生撤销照旧:macOS 经菜单 accelerator,其它平台 Chromium 默认处理),其余 preventDefault。焦点在 ProseMirror 正文里时 ProseMirror
   自己总会截住 Mod-z / Mod-y(`captureKeyDown`,栈空也 preventDefault),不经这里;Markdown 编辑模式里点编辑区空白处后焦点在编辑器面板根上,
   此前 ⌘Z 落到原生撤销、清空侧栏搜索框 —— 现在走第 5 步(聚焦正文,栈空即无操作)。终端获焦时保持原行为(xterm 的 textarea)。
-  该键在热键分发表里有胜出命令(用户把 ⌘Z 改绑给别的命令)且热键分发会执行它(无 Modal、不在菜单里)→ 不处理、不 preventDefault,
+  该键在热键分发表里有胜出命令(用户把 ⌘Z 改绑给别的命令)且热键分发会执行它(无 Modal、不在菜单里;popout 子窗只分发子窗命令,
+  与热键分发共用 `isHotkeyDispatchedIn` 判定 —— 胜者不是子窗命令时子窗没人执行它,照常兜底)→ 不处理、不 preventDefault,
   交给热键分发:一个按键只分派一个命令,用户绑定优先(VSCode 单表裁决;与两处文档监听的注册先后无关)。默认键位表里没有绑 ⌘Z / ⇧⌘Z 的命令
 
 ## 与 VSCode 的差异
@@ -164,7 +165,8 @@ macOS 上撤销 / 重做 / 全选按系统焦点分派(无获焦窗口 → 原�
 (E2E 无应用菜单:按键未被 preventDefault 时用例补上菜单 accelerator 的 `webContents.undo()`,即真实应用里的兜底);搜索结果树 / 编辑器 tab
 获焦时 ⌘Z 撤销活动编辑器、搜索框不变;搜索框里 ⌘Z 仍撤销搜索框;文件树无文件操作 → 活动编辑器,改名后 → 撤销改名;移动确认框的「不再询问」
 勾选框获焦时 ⌘Z 无操作(搜索框 / 编辑器不变、焦点留在勾选框),命令面板(Modal)输入框里 ⌘Z 仍撤销它自己的输入;⌘Z 改绑给 `settings.toggle`
-后编辑器 tab 获焦按 ⌘Z 只开 / 关设置,编辑器输入不被撤销。
+后编辑器 tab 获焦按 ⌘Z 只开 / 关设置,编辑器输入不被撤销;同样改绑后在 popout 子窗编辑器 tab 获焦按 ⌘Z → 撤销子窗编辑器(子窗查找框
+不变),主窗不打开设置。
 
 ## 模块
 
