@@ -925,7 +925,8 @@ export function CodeEditor({
       return;
     }
     const store = useEditorStore.getState();
-    const owner = reload ? reloadUndoGroupOf(store, tabId) : null;
+    // 另存为覆盖了别的组里开着的这个文件:发起组不记(EditorTab.reloadUndoSkipGroups)
+    const owner = reload ? reloadUndoGroupOf(store, tabId, store.tabs.find((t) => t.id === tabId)?.reloadUndoSkipGroups) : null;
     const undoable = reload && (owner === null || owner === groupId);
     // 细粒度差异(文档坐标:CRLF 在 doc 里只占 1 位),只替换真正改了的区段:本视图的光标 / 选区与撤销历史按区段映射,不跳动。
     // 恰在光标 / 选区边上的插入并入选区、空光标跟到插入之后(VSCode AlwaysGrowsWhenTypingAtEdges:光标在末尾时外部追加跟随到新末尾);

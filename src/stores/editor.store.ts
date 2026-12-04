@@ -108,6 +108,11 @@ export interface EditorTab {
    */
   readonly reloadEpoch?: number;
   /**
+   * 本次 reloadEpoch 递增来自另存为覆盖了别的组里开着的这个文件(retargetTab):这些组(发起组,视图已是新内容、撤销历史是原文件的)
+   * 不记这一步,改由显示 / 缓存着它的别的组记下(reloadUndoGroupOf 的 skip)。reloadFromDisk 清除。runtime only。
+   */
+  readonly reloadUndoSkipGroups?: readonly string[];
+  /**
    * 性能 P4:派生缓存 = `isMarkdownPath(filePath) && isMilkdownUnsafe(content)`。
    * 仅在 content / filePath 变更时(createTab / updateContent / reloadFromDisk /
    * 改名)算一次,避免 getEffectiveMode 在每次渲染 / Header selector 里对
@@ -566,7 +571,7 @@ export function getStateAfterRetargetingTab(
   const idx = findEditorTabIndexById(tabs, oldId);
   if (idx < 0 || oldId === newPath) return { tabs, activeTabId };
   const t = tabs[idx]!;
-  const { orphaned: _o, realPath: _r, pluginOpenedPath: _p, savedGen: _s, ...rest } = withContentKindAt(t, newPath);
+  const { orphaned: _o, realPath: _r, pluginOpenedPath: _p, savedGen: _s, reloadUndoSkipGroups: _k, ...rest } = withContentKindAt(t, newPath);
   const moved =
     keep ??
     withMilkdownUnsafe(
@@ -1180,33 +1185,36 @@ export function groupActiveTabIdOf(
 /**
  * 磁盘重载 / 还原(reloadEpoch 递增)记入哪个组的撤销栈:正显示着 tabId 的组里最近使用的那个(活动组优先;还原由活动组发起)。
  * 只记一处:同一次重载若进了两组的撤销栈,一组撤掉后另一组栈里的那一步被映射成「再插入一遍原文」,两组各 ⌘Z 文本重复。
- * 没有组显示它 → null。BDD: src/__tests__/editor-groups/
+ * 没有组显示它 → null。skip 里的组不算(另存为覆盖别的组里开着的目标文件时的发起组,见 EditorTab.reloadUndoSkipGroups)。
+ * BDD: src/__tests__/editor-groups/
  */
 export function reloadUndoGroupOf(
   s: Pick<EditorState, 'activeTabId' | 'groups' | 'activeGroupId'> & Partial<Pick<EditorState, 'groupMru'>>,
   tabId: string,
+  skip: readonly string[] = EMPTY_IDS,
 ): string | null {
   for (const id of [s.activeGroupId, ...(s.groupMru ?? EMPTY_IDS), ...editorGroupIdsOf(s)]) {
-    if (groupActiveTabIdOf(s, id) === tabId) return id;
+    if (!skip.includes(id) && groupActiveTabIdOf(s, id) === tabId) return id;
   }
   return null;
 }
 
 /**
  * 磁盘重载 / 还原把 tabId 换成 content 后,各组缓存着的 CodeMirror 状态(文件在后台 tab)就地套用:有组正显示它 → 那个组的视图记下
- * (reloadUndoGroupOf),缓存的都不记;都在后台 → 最近使用的组的那份记下(切回后 ⌘Z 找回重载前的内容)。BDD: src/__tests__/editor-groups/
+ * (reloadUndoGroupOf),缓存的都不记;都在后台 → 最近使用的组的那份记下(切回后 ⌘Z 找回重载前的内容)。skip 里的组不记、其缓存状态
+ * 不动(同 reloadUndoGroupOf)。BDD: src/__tests__/editor-groups/
  */
-function reloadCachedEditorStates(s: EditorState, tabId: string, content: string): void {
+function reloadCachedEditorStates(s: EditorState, tabId: string, content: string, skip: readonly string[] = EMPTY_IDS): void {
   let record: string | null = null;
-  if (reloadUndoGroupOf(s, tabId) === null) {
+  if (reloadUndoGroupOf(s, tabId, skip) === null) {
     for (const id of [s.activeGroupId, ...(s.groupMru ?? EMPTY_IDS), ...editorGroupIdsOf(s)]) {
-      if (hasCodeEditorViewState(tabId, id)) {
+      if (!skip.includes(id) && hasCodeEditorViewState(tabId, id)) {
         record = id;
         break;
       }
     }
   }
-  reloadCachedCodeEditorStates(tabId, content, record);
+  reloadCachedCodeEditorStates(tabId, content, record, skip);
 }
 
 /** 文档 tabId 是否还在 groupId 之外的组里打开(关闭 / 组内批量关闭的脏确认据此跳过:文档仍在别处)。 */
@@ -2131,6 +2139,25 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       keep === undefined && gid !== undefined && findGroup(cur, gid)?.tabIds.includes(oldId) === true && isTabOpenInOtherGroup(cur, oldId, gid)
         ? gid
         : undefined;
+    // 别的组(不换的组)里开着的目标文件 tab 留下、显示新内容:覆盖作为独立一步进那些组的撤销栈(VSCode doSaveAsTextFile 目标模型已加载
+    // → modelService.updateModel:pushStackElement + 整篇替换),同磁盘重载口径 —— 递增 reloadEpoch(挂着的视图随之可撤销地套用),
+    // 缓存着的状态就地套用;换掉的组(视图已是新内容、撤销历史是原文件的)不记(reloadUndoSkipGroups)。BDD: src/__tests__/editor-groups/
+    const overwritten = keep === undefined ? cur.tabs.find((t) => t.id === newPath) : undefined;
+    const skip = materializedGroups(cur)
+      .filter((g) => (only !== undefined ? g.id === only : g.tabIds.includes(oldId)))
+      .map((g) => g.id);
+    const overwritesOthers =
+      overwritten !== undefined && materializedGroups(cur).some((g) => !skip.includes(g.id) && g.tabIds.includes(newPath));
+    const recordOverwrite = (): void => {
+      if (!overwritesOthers) return;
+      const epoch = Math.max(overwritten.reloadEpoch ?? 0, cur.tabs.find((t) => t.id === oldId)?.reloadEpoch ?? 0) + 1;
+      set((s) => {
+        const idx = findEditorTabIndexById(s.tabs, newPath);
+        return idx < 0 ? s : { tabs: replaceTabAt(s.tabs, idx, { ...s.tabs[idx]!, reloadEpoch: epoch, reloadUndoSkipGroups: skip }) };
+      });
+      const next = get().tabs.find((t) => t.id === newPath);
+      if (next) reloadCachedEditorStates(get(), newPath, next.content, skip);
+    };
     if (only !== undefined) {
       renameEditorViewStates([[oldId, newPath]], (id) => liveEditorViewsOf(id).filter((v) => v.groupId === only), (g) => g === only);
       // 发起组:原 tab 换成新 tab(组内已开着的 newPath 并入);别的组已开着的 newPath 留下,显示新内容(VSCode doSaveAsTextFile
@@ -2154,6 +2181,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
           previewTabs: remapPreviewIds(s.previewTabs ?? EMPTY_PREVIEW_TABS, retarget),
         };
       });
+      recordOverwrite();
       return;
     }
     if (keep === undefined) renameEditorViewStates([[oldId, newPath]], liveEditorViewsOf);
@@ -2190,6 +2218,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       const renamed = new Map([[oldId, newPath]]);
       return { ...base, tabMru, stickyTabs: remapStickyIds(s.stickyTabs, renamed), svgTextTabs: remapStickyIds(s.svgTextTabs, renamed) };
     });
+    recordOverwrite();
   },
 
   closeTabsOutsideRoot: (root) => {
@@ -2229,7 +2258,7 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
       }
       // 基线已不是自己写盘的内容 → 保存记录失效;读到了磁盘内容 → 文件存在,清除已删除标记
       // 换成磁盘内容 = 编辑器里没能写出的改动也一并丢弃
-      const { savedGen: _staleSave, orphaned: _exists, unsavedEdits: _dropped, ...rest } = base;
+      const { savedGen: _staleSave, orphaned: _exists, unsavedEdits: _dropped, reloadUndoSkipGroups: _skip, ...rest } = base;
       const next = withHeldSource(s.mode, cur, withMilkdownUnsafe(
         {
           ...rest,

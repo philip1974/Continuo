@@ -126,6 +126,56 @@ test('多编辑器组:另存为到别的组开着的文件 → 那个组的 tab 
   await expect(tabs(0).locator('.wm-tab-nav-item__dirty-dot')).toHaveCount(0);
 });
 
+// 第 266 轮:此前别的组里留下的目标 tab 把覆盖当作别处的修改套进来,目标文件原有的撤销历史被映射到新内容上,⌘Z 得到从未存在过的
+// 内容(`export const a = 1;\nsaved-as`);目标在后台 tab 时 ⌘Z 无操作。VSCode doSaveAsTextFile → modelService.updateModel 把整篇替换
+// 作为独立一步推入目标的撤销栈:⌘Z 回到被覆盖前的内容,再 ⌘Z 撤更早的编辑
+for (const background of [false, true]) {
+  test(`多编辑器组:另存为覆盖别的组开着的文件${background ? '(在后台 tab)' : ''} → 那个组 ⌘Z 回到被覆盖前的内容(脏),再 ⌘Z 撤更早的输入`, async ({
+    electronApp,
+    window,
+    workspaceRoot,
+  }) => {
+    const b = path.join(workspaceRoot, 'src/b.ts');
+    await stubSaveDialog(electronApp, b);
+    await openWorkspaceFile(window, ['src', 'a.ts']);
+    const groups = window.locator('[data-editor-panel-root]');
+    const cm1 = groups.nth(0).locator('.cm-content');
+    await expect(cm1).toContainText('export const a = 1;', { timeout: 10_000 });
+    await cm1.click();
+    await window.keyboard.press('ControlOrMeta+Backslash');
+    await expect(groups).toHaveCount(2, { timeout: 10_000 });
+    const cm2 = groups.nth(1).locator('.cm-content');
+    await openWorkspaceFile(window, ['src', 'b.ts']);
+    await expect(cm2).toContainText('export const b = 2;');
+    await cm2.click();
+    await window.keyboard.press('ControlOrMeta+End');
+    await window.keyboard.type('\n// QQQ');
+    await window.keyboard.press('ControlOrMeta+S');
+    await expect.poll(() => readFile(b, 'utf8'), { timeout: 10_000 }).toContain('// QQQ');
+    const tabs = (i: number) => groups.nth(i).getByRole('tablist', { name: EDITOR_TABS }).locator('div.wm-tab-nav-item');
+    if (background) await tabs(1).nth(0).click();
+    await cm1.click();
+    await window.keyboard.press('ControlOrMeta+End');
+    await window.keyboard.type('\n// saved-as');
+    await window.keyboard.press('ControlOrMeta+Shift+S');
+    await expect.poll(() => readFile(b, 'utf8'), { timeout: 10_000 }).toContain('// saved-as');
+
+    if (background) await tabs(1).nth(1).click();
+    await expect(cm2).toContainText('// saved-as');
+    await expect(tabs(1).locator('.wm-tab-nav-item__dirty-dot')).toHaveCount(0);
+    await cm2.click();
+    await window.keyboard.press('ControlOrMeta+Z');
+    await expect(cm2).toContainText('// QQQ');
+    await expect(cm2).not.toContainText('saved-as');
+    await expect(cm2).toContainText('export const b = 2;');
+    await expect(tabs(1).nth(1).locator('.wm-tab-nav-item__dirty-dot')).toHaveCount(1);
+    await window.keyboard.press('ControlOrMeta+Z');
+    await expect(cm2).not.toContainText('QQQ');
+    await expect(cm2).toContainText('export const b = 2;');
+    await expect(cm2).not.toContainText('export const a');
+  });
+}
+
 // 第 263 轮:此前另存为把各组指向原文件的导航条目都改指新路径,组 1 后退开出新文件。VSCode historyService 文件条目只随移动 / 删除改写
 test('多编辑器组:组 2 另存为后,后退回到原文件(组 2 重开 a.ts,组 1 回到 a.ts),组 1 不开新文件', async ({ electronApp, window, workspaceRoot }) => {
   const n = path.join(workspaceRoot, 'n.ts');

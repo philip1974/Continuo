@@ -398,3 +398,54 @@ describe('把 tab 移到另一组(源组不再有它):撤销历史与光标随�
     expect(undoDepth(viewIn('editor:3').state)).toBe(0); // 同一步不进两个组的栈
   });
 });
+
+// 第 266 轮:另存为覆盖别的组里开着的目标文件,此前那个组的视图把覆盖当作别处的修改套进来(不进撤销栈),目标文件原有的撤销历史被
+// 映射到新内容上,⌘Z 生成从未存在过的内容(`b1\n// Q` → 撤销得 `a1\nS`);后台时缓存状态与新内容对不上被丢弃,⌘Z 无操作。
+// VSCode textFileService.doSaveAsTextFile 目标模型已加载 → modelService.updateModel 把整篇替换作为独立一步推入目标的撤销栈
+describe('另存为覆盖别的组里开着的目标文件:覆盖自成一步撤销(VSCode updateModel)', () => {
+  const B = '/w/b.ts';
+  const contentOf = (id: string) => useEditorStore.getState().tabs.find((t) => t.id === id)!;
+
+  /** A 在 G1、G2 都开着;G2 另开 B,在 B 末尾输入 `// Q` 并保存;G1 的 A 末尾输入 `S`。 */
+  function setupSaveAs(): void {
+    setupTabs('a1\n', [G1, G2]);
+    act(() => useEditorStore.getState().openTab(createTab(B, 'b1\n'), { groupId: G2 }));
+    typeAt(viewIn(G2), 3, '// Q');
+    act(() => useEditorStore.getState().markSaved(B, 'b1\n// Q'));
+    act(() => useEditorStore.getState().setActiveGroup(G1));
+    typeAt(viewIn(G1), 3, 'S');
+  }
+
+  /** 同 saveTabAs:写盘后发起组换到 B、记保存,别的组里的 A 还原成磁盘版本。 */
+  function saveAsB(): void {
+    act(() => {
+      useEditorStore.getState().retargetTab(A, B, { groupId: G1 });
+      useEditorStore.getState().markSaved(B, 'a1\nS');
+      useEditorStore.getState().reloadFromDisk(A, 'a1\n', A, { discardChanges: true });
+    });
+  }
+
+  it('目标显示在别的组:那个组 ⌘Z 回到被覆盖前的内容(变脏),再 ⌘Z 撤更早的输入', () => {
+    setupSaveAs();
+    saveAsB();
+    expect(viewIn(G2).state.doc.toString()).toBe('a1\nS');
+    expect(contentOf(B)).toMatchObject({ content: 'a1\nS', dirty: false });
+    act(() => void undo(viewIn(G2)));
+    expect(contentOf(B)).toMatchObject({ content: 'b1\n// Q', dirty: true });
+    act(() => void undo(viewIn(G2)));
+    expect(contentOf(B).content).toBe('b1\n');
+  });
+
+  it('目标在别的组的后台 tab:切回后 ⌘Z 回到被覆盖前的内容,再 ⌘Z 撤更早的输入', () => {
+    setupSaveAs();
+    show(A, G2);
+    act(() => useEditorStore.getState().setActiveGroup(G1));
+    saveAsB();
+    show(B, G2);
+    expect(viewIn(G2).state.doc.toString()).toBe('a1\nS');
+    act(() => void undo(viewIn(G2)));
+    expect(contentOf(B)).toMatchObject({ content: 'b1\n// Q', dirty: true });
+    act(() => void undo(viewIn(G2)));
+    expect(contentOf(B).content).toBe('b1\n');
+  });
+});

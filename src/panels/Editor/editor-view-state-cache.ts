@@ -388,11 +388,17 @@ export function applyChangesToCachedCodeEditorStates(
  * recordGroupId 组的那份进撤销栈、自成一组并记下栈里有重载(切回后 ⌘Z 找回重载前的内容,更早的撤销历史保留;VSCode 后台编辑器的
  * model 同样就地 updateModel,撤销栈不丢),其余组的不进撤销栈并清空撤销历史(与挂着的视图同口径:一次重载只进一个组的撤销栈,
  * 见 editor-groups)。混合换行原文记录随之清掉(同挂着的视图:撤销重载回到的是统一行尾的旧行,不是加载时的原文,VSCode 重载是
- * 一步编辑;重挂时 value 若是混合原文再按它重新记下)。BDD: src/__tests__/editor-groups/、src/__tests__/editor-crlf-line-endings/
+ * 一步编辑;重挂时 value 若是混合原文再按它重新记下)。skip 里的组的不动(另存为覆盖目标文件时的发起组)。
+ * BDD: src/__tests__/editor-groups/、src/__tests__/editor-crlf-line-endings/
  */
-export function reloadCachedCodeEditorStates(tabId: string, next: string, recordGroupId: string | null): void {
+export function reloadCachedCodeEditorStates(
+  tabId: string,
+  next: string,
+  recordGroupId: string | null,
+  skip: readonly string[] = [],
+): void {
   for (const [key, entry] of codeStates) {
-    if (tabOfKey(key) !== tabId) continue;
+    if (tabOfKey(key) !== tabId || skip.includes(groupOfKey(key))) continue;
     const record = groupOfKey(key) === recordGroupId;
     let s = entry.state;
     const cur = s.doc.toString();
