@@ -12,7 +12,9 @@ selectionchange 监听与样式也挂在该文档上。不处理时子窗里移�
 ## 行为
 
 - `EditorPanel` 订阅面板 `api.onDidLocationChange`,移动落定后(microtask)让当前挂载的编辑器按各自 DOM 的
-  `ownerDocument` 重绑 root;面板卸载时退订。无 `api`(测试直接渲染)时不订阅。
+  `ownerDocument` 重绑 root;面板卸载时退订。无 `api`(测试直接渲染)时不订阅。保存冲突比较 tab(`ConflictDiffPanel`)
+  同样订阅自己的面板 location 变化并触发重绑(差异 tab 活动时移到新窗口,编辑器面板不一定收到;修前子窗里点「你的版本」
+  第 2 行输入落到别处,第 266 轮 B 组 1;规范在 `editor-save-conflict-compare/conflict-diff-panel.spec.tsx`)。
 - CodeEditor:`view.setRoot(ownerDocument)`(CodeMirror 同时迁移 selectionchange 监听窗口与样式)。冲突比较两侧、
   搜索编辑器结果区(第 266 轮 B 组,`search-editor/view.spec.tsx`)同一登记。
 - MilkdownEditor:ProseMirror 视图 `updateRoot()`,并把 selectionchange 监听从旧文档迁到当前文档(`updateRoot()`

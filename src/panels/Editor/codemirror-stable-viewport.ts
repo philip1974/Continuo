@@ -34,7 +34,18 @@ export function layoutScaleY(scroller: HTMLElement, box = scroller.getBoundingCl
  * 高度表仍是布局像素 —— 祖先缩放 s 时差 (1 − s) × scrollTop,文件深处达上千像素(几十行)。
  */
 export function viewportTopHeight(view: EditorView): number {
+  const scroller = scrollerOf(view);
+  // 外层滚动容器里没有自己的 scrollTop 可用:按屏幕上「滚动容器顶 − 文档顶」(祖先缩放的误差同上,并排差异视图不在缩放中)
+  if (scroller !== view.scrollDOM) return scroller.getBoundingClientRect().top - view.documentTop;
   return view.scrollDOM.scrollTop * view.scaleY - view.documentPadding.top;
+}
+
+/**
+ * 视图实际滚动的元素:@codemirror/merge 并排时两侧编辑器随内容撑高(自身 scrollDOM 不滚动),在外层 .cm-mergeView 里一起
+ * 滚动;其余为自身 scrollDOM。
+ */
+function scrollerOf(view: EditorView): HTMLElement {
+  return view.dom.parentElement?.closest<HTMLElement>('.cm-mergeView') ?? view.scrollDOM;
 }
 
 /** 屏幕上的纵向距离 → 文档高度坐标(只用于同一行块内的短距离)。 */
@@ -49,7 +60,7 @@ function isWrappedBlock(view: EditorView, block: BlockInfo): boolean {
 
 /** 记下视口顶部(布局须与 DOM 一致)。滚动在最顶时返回 null(VSCode 同:不恢复)。 */
 export function captureStableViewport(view: EditorView): StableViewport | null {
-  if (view.scrollDOM.scrollTop <= 0) return null;
+  if (scrollerOf(view).scrollTop <= 0) return null;
   const h = viewportTopHeight(view);
   const block = view.lineBlockAtHeight(h);
   if (!isWrappedBlock(view, block)) return { pos: block.from, delta: h - block.top };
@@ -160,7 +171,7 @@ export function recoverStableViewport(view: EditorView, sv: StableViewport): voi
   const wrapped = isWrappedBlock(view, block);
   const estimate = wrapped && block.to > block.from ? (block.height * (pos - block.from)) / (block.to - block.from) : 0;
   // 高度坐标的差 / scaleY = scrollTop 的差
-  view.scrollDOM.scrollTop += (block.top + estimate + sv.delta - viewportTopHeight(view)) / view.scaleY;
+  scrollerOf(view).scrollTop += (block.top + estimate + sv.delta - viewportTopHeight(view)) / view.scaleY;
   if (!wrapped) return;
   view.requestMeasure({
     read: (v) => {
@@ -168,7 +179,7 @@ export function recoverStableViewport(view: EditorView, sv: StableViewport): voi
       return off === null ? null : (v.lineBlockAt(pos).top + off + sv.delta - viewportTopHeight(v)) / v.scaleY;
     },
     write: (diff, v) => {
-      if (diff !== null && Math.abs(diff) >= 0.5) v.scrollDOM.scrollTop += diff;
+      if (diff !== null && Math.abs(diff) >= 0.5) scrollerOf(v).scrollTop += diff;
     },
   });
 }

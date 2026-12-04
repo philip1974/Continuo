@@ -227,6 +227,14 @@ describe('接收判定与落点', () => {
     expect(editorGroupIdOfDockGroup({ activePanel: undefined } as never)).toBeUndefined();
     expect(editorGroupIdOfDockGroup(undefined)).toBeUndefined();
   });
+
+  // 第 266 轮 B 组 3:冲突比较 tab 盖在编辑器组上 → 放进同一 dock 组里的编辑器组(VSCode 拖进差异编辑器 = 在其所在组打开)
+  it('活动面板是冲突比较 tab:取同一 dock 组里的编辑器组;组里没有编辑器组 → undefined', () => {
+    const editorPanel = { id: 'editor:2', view: { contentComponent: 'editor' } };
+    const diff = { id: 'conflict-diff:t', view: { contentComponent: 'conflict-diff' }, params: { tabId: 't', groupId: 'editor:2' } };
+    expect(editorGroupIdOfDockGroup({ activePanel: diff, panels: [editorPanel, diff] } as never)).toBe('editor:2');
+    expect(editorGroupIdOfDockGroup({ activePanel: diff, panels: [diff] } as never)).toBeUndefined();
+  });
 });
 
 describe('放下后的打开', () => {

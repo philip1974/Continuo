@@ -150,6 +150,31 @@ describe('恢复视口顶部', () => {
   });
 });
 
+// 第 266 轮 B 组:@codemirror/merge 并排时两侧编辑器随内容撑高(自身 scrollDOM 不滚动),在外层 .cm-mergeView 里一起滚动 →
+// 按外层滚动容器记下 / 恢复(修前 scrollTop 恒 0 不记,冲突比较切换换行后视口跳到文末 / 文首)。
+describe('外层滚动容器(@codemirror/merge 并排)', () => {
+  it('视口顶部按外层 .cm-mergeView 的位置记下,恢复时滚动外层', () => {
+    const outer = document.createElement('div');
+    outer.className = 'cm-mergeView';
+    document.body.appendChild(outer);
+    const view = new EditorView({ parent: outer, state: EditorState.create({ doc: DOC, extensions: [stableViewport] }) });
+    views.push(view);
+    let scrollTop = 530;
+    Object.defineProperty(outer, 'scrollTop', { configurable: true, get: () => scrollTop, set: (v: number) => void (scrollTop = v) });
+    vi.spyOn(outer, 'getBoundingClientRect').mockReturnValue({ top: 100, left: 0, height: 400 } as DOMRect);
+    Object.defineProperty(view, 'documentTop', { configurable: true, get: () => 100 - scrollTop });
+    const l = long(view);
+    const at = vi.spyOn(view, 'lineBlockAtHeight').mockReturnValue(block(l.from, l.to, 520, 20) as never);
+    expect(captureStableViewport(view)).toEqual({ pos: l.from, delta: 10 });
+    expect(at).toHaveBeenCalledWith(530);
+    // 关换行后行顶变了:滚外层,自身 scrollDOM 不动
+    vi.spyOn(view, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 20) as never);
+    recoverStableViewport(view, { pos: l.from, delta: 10 });
+    expect(scrollTop).toBe(610);
+    expect(view.scrollDOM.scrollTop).toBe(0);
+  });
+});
+
 // 第 157 轮:CodeMirror 只渲染超长折行(2 万字符以上)视口附近约 1 万字符,其余换成按字符比例估计高度的占位块(LineGap)。
 // 模型:第 31 行 8 万字符,真实排版每 100 字符一个 20px 视觉行(共 16000px),高度表估计 17600px;已渲染片段 = 视口顶对应字符
 // (按估计比例)前后 1 万字符(开头取整到 100),前后占位块高 = 17600 × 字符比例;占位里的位置只有占位块的坐标(同 LineGapWidget)。

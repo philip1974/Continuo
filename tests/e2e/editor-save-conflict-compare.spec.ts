@@ -426,6 +426,104 @@ test('popout 子窗里的差异 tab ⌘S:保存差异比较的文档(磁盘已�
   expect(await readFile(path.join(workspaceRoot, 'src/b.ts'), 'utf8')).toBe('export const b = 2;\n');
 });
 
+// 第 266 轮 B 组:差异 tab 活动时移到新窗口,两侧视图仍按主窗文档取选区 → 子窗里点第 2 行输入落到别处(修前 `Zexport Zconst a = 1;`)
+test('差异 tab 移到新窗口后:子窗里点「你的版本」第 2 行末尾输入,落在点击处', async ({ window, electronApp, workspaceRoot }) => {
+  test.setTimeout(90_000);
+  await dirtyATs(window);
+  await conflictThenCompare(window, path.join(workspaceRoot, 'src/a.ts'), THEIRS);
+  await window.getByRole('button', { name: DOCK_POPOUT }).first().click();
+  await expect.poll(() => electronApp.windows().length, { timeout: 10_000 }).toBe(2);
+  const child = electronApp.windows().find((w) => w !== window)!;
+  await child.waitForLoadState('domcontentloaded');
+  await expect(mineSide(child)).toBeVisible({ timeout: 10_000 });
+  await child.bringToFront();
+  const line2 = mineSide(child).locator('.cm-line').nth(1);
+  await expect(line2).toHaveText('// mine');
+  const box = (await line2.boundingBox())!;
+  await line2.click({ position: { x: box.width - 4, y: box.height / 2 } });
+  await child.keyboard.type('ZZ');
+  await expect.poll(() => docOf(mineSide(child))).toBe('export const a = 1;\n// mineZZ\n');
+});
+
+// 第 266 轮 B 组:右侧此前没有代码编辑器的 Tab 键表 → Tab 把焦点移出编辑器
+test('「你的版本」Tab 缩进当前行、⇧Tab 反缩进,焦点留在右侧', async ({ window, workspaceRoot }) => {
+  await dirtyATs(window);
+  await conflictThenCompare(window, path.join(workspaceRoot, 'src/a.ts'), THEIRS);
+  await mineSide(window).locator('.cm-line').first().click();
+  await window.keyboard.press('Home');
+  await window.keyboard.press('Tab');
+  await expect.poll(() => docOf(mineSide(window))).toBe('    export const a = 1;\n// mine\n');
+  expect(await focusedInMine(window)).toBe(true);
+  await window.keyboard.press('Shift+Tab');
+  await expect.poll(() => docOf(mineSide(window))).toBe('export const a = 1;\n// mine\n');
+  expect(await focusedInMine(window)).toBe(true);
+});
+
+// 第 266 轮 B 组:差异视图此前没有拦下 CodeMirror 内建 drop,且 dockview 不接收差异 tab 上的拖放 → 资源管理器拖来 b.ts 插入其绝对路径、
+// Finder 拖来的文件把内容插到文首。VSCode 拖进差异编辑器 = 在其所在编辑器组打开,不改文档。
+test('文件拖到「你的版本」:不改文档,在差异 tab 所在编辑器组打开', async ({ window, workspaceRoot }) => {
+  test.setTimeout(60_000);
+  const a = path.join(workspaceRoot, 'src/a.ts');
+  // 行数撑满差异区:放下点落在正文上
+  await writeFile(a, Array.from({ length: 60 }, (_, i) => `export const a${i} = ${i};\n`).join(''));
+  await dirtyATs(window);
+  await conflictThenCompare(window, a, THEIRS);
+  const mine = mineSide(window);
+  await expect.poll(() => docOf(mine)).toContain('// mine');
+  const before = await docOf(mine);
+  const at = async () => {
+    const body = (await diffPanel(window).locator('[data-conflict-diff-body]').boundingBox())!;
+    const m = (await mine.boundingBox())!;
+    return { x: 60, y: body.y + body.height / 2 - m.y };
+  };
+  const activeTab = () =>
+    window
+      .locator('[data-editor-panel-root]')
+      .first()
+      .getByRole('tab', { selected: true })
+      .getAttribute('title')
+      .then((t) => t?.split(/[\\/]/).pop());
+
+  const b = path.join(workspaceRoot, 'src/b.ts');
+  await window.locator(`[role=treeitem][title="${b}"]`).dragTo(mine, { targetPosition: await at() });
+  await expect.poll(activeTab).toMatch(/^b\.ts/);
+  // 编辑器组切到前台(差异 tab 留在 dock 组里);回到差异 tab:你的版本没被插入任何东西
+  await expect(diffPanel(window)).toBeHidden();
+  await window.locator('.dv-tab', { hasText: '↔' }).first().click();
+  await expect(diffPanel(window)).toBeVisible();
+  expect(await docOf(mine)).toBe(before);
+
+  // Finder 拖来的文件(构造 DataTransfer,同 os-file-drop e2e)
+  const notes = path.join(workspaceRoot, 'README.md');
+  await window.evaluate(() => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'e2e-finder-drop';
+    input.style.display = 'none';
+    document.body.append(input);
+  });
+  await window.locator('#e2e-finder-drop').setInputFiles([notes]);
+  const m = (await mine.boundingBox())!;
+  const p = await at();
+  await window.evaluate(({ x, y }) => {
+    const input = document.getElementById('e2e-finder-drop') as HTMLInputElement;
+    const dt = new DataTransfer();
+    for (const f of Array.from(input.files!)) dt.items.add(f);
+    input.remove();
+    const init = { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true };
+    const hit = document.elementFromPoint(x, y)!;
+    hit.dispatchEvent(new DragEvent('dragenter', init));
+    hit.dispatchEvent(new DragEvent('dragover', init));
+    hit.dispatchEvent(new DragEvent('drop', init));
+  }, { x: m.x + p.x, y: m.y + p.y });
+  await expect.poll(activeTab).toMatch(/^README\.md/);
+  await expect(diffPanel(window)).toBeHidden();
+  await window.locator('.dv-tab', { hasText: '↔' }).first().click();
+  await expect(diffPanel(window)).toBeVisible();
+  expect(await docOf(mine)).toBe(before);
+  expect(await readFile(a, 'utf8')).toBe(THEIRS);
+});
+
 test('终端挡住编辑器组时 ⌘S 遇冲突:编辑器组切到前台弹覆盖确认框(不藏起来);⌥⌘S 提示的「按 ⌘S 选择覆盖」在终端里能完成', async ({
   window,
   workspaceRoot,
@@ -785,3 +883,43 @@ test('并排跟随 editor.scrollBeyondLastLine:滚到底「你的版本」最后
   await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.scrollBeyondLastLine', false));
   await expect.poll(async () => (await lastAtEnd()).fromBottom).toBeLessThan(40);
 });
+
+// 第 266 轮 B 组:冲突比较此前没有代码编辑器的稳定视口 → 顶部在折行长行中间时 ⌥Z 关换行,并排跳到文末、内联跳到文首
+for (const [layout, width] of [
+  ['并排', 1400],
+  ['内联', 700],
+] as const) {
+  test(`冲突比较${layout}:顶部落在折行长行中间时 ⌥Z 关换行,视口顶部仍是那一行`, async ({ window, workspaceRoot }) => {
+    test.setTimeout(60_000);
+    await window.setViewportSize({ width, height: 800 });
+    const file = path.join(workspaceRoot, 'src/a.ts');
+    const body = Array.from({ length: 200 }, (_, i) => `L${String(i).padStart(3, '0')} ${'word '.repeat(80)}\n`).join('');
+    await writeFile(file, body);
+    await dirtyATs(window);
+    await conflictThenCompare(window, file, `THEIRS\n${body}`);
+    const panel = diffPanel(window);
+    await expect(panel.locator('.cm-mergeView')).toHaveCount(layout === '并排' ? 1 : 0);
+    const scroller = layout === '并排' ? '[data-conflict-diff-panel] .cm-mergeView' : '[data-conflict-diff-panel] .cm-scroller';
+    /** 视口最顶上那一像素所在行的行首标记(L000…;恢复后该行行顶在顶部之上「原偏移」处,偏移小于一行)。 */
+    const topLine = () =>
+      window.evaluate((sel) => {
+        const r = document.querySelector(sel)!.getBoundingClientRect();
+        const mine = document.querySelectorAll('[data-conflict-diff-panel] .cm-content');
+        const x = mine[mine.length - 1]!.getBoundingClientRect().left + 5;
+        return document.elementFromPoint(x, r.top + 1)?.closest('.cm-line')?.textContent?.slice(0, 4) ?? null;
+      }, scroller);
+    await panel.locator('.cm-content').last().click();
+    await window.keyboard.press('Alt+z');
+    await expect(panel.locator('.cm-lineWrapping').first()).toBeVisible();
+    await window.evaluate((sel) => {
+      const sc = document.querySelector(sel)!;
+      sc.scrollTop = sc.scrollHeight / 2 + 7;
+    }, scroller);
+    await expect.poll(topLine).toMatch(/^L\d{3}$/);
+    const before = await topLine();
+    await window.keyboard.press('Alt+z');
+    await expect(panel.locator('.cm-lineWrapping')).toHaveCount(0);
+    await window.waitForTimeout(300);
+    await expect.poll(topLine).toBe(before);
+  });
+}

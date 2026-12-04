@@ -41,6 +41,8 @@
      获焦意图在打开开始那一刻(放下 / 多选 Enter,读盘之前)记下 —— 读盘期间用户把焦点移到别处的输入框 → 打开后不抢回
      (VSCode `doOpenEditor` 在 await 之前取 activeElement);
    - 文件夹跳过(只拖文件夹 → 什么都不做);打不开的文件照常提示(同资源管理器单击打开)。
+   组里显示的是保存冲突比较 tab(盖在编辑器组上)时按同一 dock 组里的编辑器组接收:中央在该组打开、边缘拆分(VSCode 差异编辑器在该
+   编辑器组里,拖进去 = 在该组打开;第 266 轮 B 组 3,修前不接收,差异视图把路径插进「你的版本」)。
    组里显示的是终端 / 设置 / 插件面板时不接收;整个 dock 外缘不接收。dockview 自己的 tab / 组拖动不走这里;OS 文件拖放走同一放置区
    与 tab 栏落点(放下的处理见 `os-file-drop`)。
    编辑器组在 popout 子窗时同样可放(dockview 的放置监听随组进子窗)。
@@ -50,7 +52,7 @@
    编辑器组(行为 2),不插进下面的终端(VSCode `TerminalInstanceDragAndDropController` 挂在终端容器上;见 `terminal-drag-drop` S20)。
 4. 树内拖动移动、Finder 拖入树 / 终端、dock tab 拖动行为不变。
 5. **拖到编辑器内容区不改当前文档**(VSCode:拖到编辑器 = 打开;`editor.dropIntoEditor` 要按住 ⇧ 才插入):
-   - 代码文件、Markdown 源码视图(CodeMirror)、Markdown 编辑视图(ProseMirror,含其中的代码块)都拦下按 `text/plain` 插入路径的默认行为,
+   - 代码文件、Markdown 源码视图(CodeMirror)、保存冲突比较的两侧、Markdown 编辑视图(ProseMirror,含其中的代码块)都拦下按 `text/plain` 插入路径的默认行为,
      事件照常冒泡 → dockview 打开 / 按边缘拆分(行为 2);
    - **按住 ⇧ 放到文本上** → 插入,不打开、不拆分(dockview 不显示放置高亮):Markdown 插入相对文档目录的链接,图片为图片引用
      (源码:`[text](../src/a.ts) ![alt text](img/logo.png)`,同 VSCode `createUriListSnippet`;编辑视图:链接文字为文件名、图片 alt 为空);

@@ -45,7 +45,8 @@
      (@codemirror/merge `unifiedMergeView`,无逐块接受 / 拒绝按钮);宽度跨过阈值时随之切换(宽度为 0 = 隐藏 / 未布局 → 不切换)。
      切换只重建视图:你的版本内容(含未保存修改)、CRLF、光标位置不变,原先在差异编辑器里的焦点留在「你的版本」;磁盘版本更新、
      差异导航与读屏播报、接受 / 使用磁盘版本在两种布局下行为一致。两栏标题在内联时合成一行「磁盘 ↔ 你的版本」。
-     面板移到 popout 子窗后按子窗的 ResizeObserver 观察差异区宽度(面板 `onDidLocationChange` 后重建,`usePanelHostWindow`)。
+     面板移到 popout 子窗后按子窗的 ResizeObserver 观察差异区宽度(面板 `onDidLocationChange` 后重建,`usePanelHostWindow`),
+     两侧视图按子窗文档重绑 root(同 `editor-popout-root`;第 266 轮 B 组 1:修前子窗里点「你的版本」第 2 行输入落到别处)。
      (偏离:VSCode 拖动分隔条从窄拉宽时保持内联,这里只按宽度判定;VSCode 读屏模式下不自动内联,这里不区分。)
    - 工具栏窄时换行(按钮组整体靠右,仍放不下再横向滚动),按钮文字不换行(设计层 Button `white-space: nowrap`)、不盖住代码;
      状态文字截断。
@@ -53,13 +54,18 @@
    - 两侧(并排与内联,含内联的磁盘版本只读块)跟随 `editor.wordWrap`(VSCode `diffEditor.wordWrap` 默认 inherit;⌥Z 切换同样即时
      生效)、`editor.lineNumbers`(关 → 只隐藏行号,变更 gutter 照常)、`editor.lineHeight`(与代码编辑器同一来源
      `--wm-editor-line-height`,字体缩放时一并放大)、字号与字体族;设置运行时变化即时 reconfigure,不重建视图
-     (共享片段 `editor-line-layout.ts`)。
+     (共享片段 `editor-line-layout.ts`)。切换换行前后视口顶部那一视觉行不动(同代码编辑器 `editor-word-wrap-viewport`;
+     第 266 轮 B 组,修前顶部在折行长行中间时关换行,并排跳到文末、内联跳到文首)。
    - 缩进同代码编辑器(第 265 轮 B 组;此前写死 CodeMirror 默认 2 空格单位、tabSize 4):「你的版本」与原 tab 是同一文档,用同一份
      缩进记录(`editor-indentation`:按 `editor.tabSize` / `editor.insertSpaces` / `editor.detectIndentation` 与内容推断;状态栏缩进项 /
      命令 / 设置变化随之即时 reconfigure)—— 4 空格文件回车缩 4 格、⌘] 加 4 格,insertSpaces 关(不推断)时插 Tab(VSCode 修改侧与
      编辑器共用文本模型的 tabSize / insertSpaces);磁盘一侧是独立文档,按磁盘内容推断,缩进设置变化时重新推断。两侧挂
      `editor.guides.indentation` 缩进参考线与 `editor.occurrencesHighlight` 光标处单词高亮(同 `codemirror-editor-guides`,设置变化即时
-     生效)。e2e `editor-save-conflict-compare`「你的版本跟随文件缩进」。
+     生效)。e2e `editor-save-conflict-compare`「你的版本跟随文件缩进」。右侧 Tab 缩进 / ⇧Tab 反缩进与代码编辑器同一键表
+     (第 266 轮 B 组 2;修前 Tab 把焦点移出编辑器);只读的左侧不处理 Tab(焦点照常移出)。
+   - 拖放同代码编辑器(`codemirror-media-drop`;第 266 轮 B 组 3,修前资源管理器拖来的文件插入绝对路径、Finder 拖来的文件把内容
+     插到文首):拖来的文件不改两侧文档,由 dockview 在差异 tab 所在 dock 组里的编辑器组打开(见 `explorer-drag-out` 行为 2、
+     `os-file-drop`);⇧ 放到右侧插入路径(Markdown:链接);同一编辑器内拖动选中文字照常。
    - `editor.scrollBeyondLastLine`(默认开,VSCode 差异编辑器两侧沿用 editor.*):最后一行可滚到顶部。内联 = 自己滚动的编辑器,
      挂 scrollPastEnd;并排两侧随内容撑高、同在 `.cm-mergeView` 里滚动(scrollPastEnd 按编辑器自身高度留白会越撑越高)→ 在公共
      容器 `.cm-mergeViewEditors` 底部留白 = 滚动容器可视高 − 一行 − 文档上下内边距(`applyMergeScrollPastEnd`,随滚动容器尺寸 /

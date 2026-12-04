@@ -30,6 +30,7 @@ import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { basenamePreserveTrailing } from '@/panels/Explorer/path-utils';
 import { isOsFileDrop, takeUnclaimedDroppedPaths } from '@/panels/Editor/editor-media-drop';
 import { isDocumentImageMime } from '../../../electron/shared/document-image';
+import { conflictDiffParamsOf } from '@/panels/Editor/conflict-diff-constants';
 
 const EDITOR_PANEL_TYPE = 'editor';
 
@@ -61,11 +62,23 @@ export function isShiftDropIntoText(event: Pick<DragEvent, 'target' | 'shiftKey'
   return typeof target?.closest === 'function' && target.closest(TEXT_DROP_TARGET) !== null;
 }
 
-/** dock 组当前显示的是编辑器组面板 → 该编辑器组 id;否则(终端、设置、插件面板,或没有组)undefined。 */
-export function editorGroupIdOfDockGroup(group: Pick<DockviewGroupPanel, 'activePanel'> | undefined): string | undefined {
+type DockPanelLike = Pick<DockviewGroupPanel['panels'][number], 'id' | 'view' | 'params'>;
+
+const isEditorGroupPanel = (panel: DockPanelLike): boolean =>
+  isEditorGroupId(panel.id) && panel.view?.contentComponent === EDITOR_PANEL_TYPE;
+
+/**
+ * dock 组当前显示的是编辑器组面板 → 该编辑器组 id;冲突比较 tab 盖在编辑器组上 → 同一 dock 组里的编辑器组(VSCode 差异编辑器就在
+ * 该编辑器组里,拖进去 = 在该组打开);否则(终端、设置、插件面板,或没有组)undefined。
+ */
+export function editorGroupIdOfDockGroup(
+  group: (Pick<DockviewGroupPanel, 'activePanel'> & Partial<Pick<DockviewGroupPanel, 'panels'>>) | undefined,
+): string | undefined {
   const panel = group?.activePanel;
-  if (!panel || !isEditorGroupId(panel.id) || panel.view?.contentComponent !== EDITOR_PANEL_TYPE) return undefined;
-  return panel.id;
+  if (!panel) return undefined;
+  if (isEditorGroupPanel(panel)) return panel.id;
+  if (conflictDiffParamsOf(panel) === null) return undefined;
+  return group?.panels?.find(isEditorGroupPanel)?.id;
 }
 
 /** 落点 → 拆分方向(中央 / tab 栏 = 不拆分,放进该组)。 */

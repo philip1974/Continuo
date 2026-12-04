@@ -90,7 +90,10 @@ import { findEditorFileTabById } from './editor-tab-lookup';
 import { readOptionsForTab } from './editor-encoding';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
 import { rebindCodeMirrorRoots } from './codemirror-root';
-import { registerEditorRootRebind } from './editor-root-registry';
+import { rebindEditorRoots, registerEditorRootRebind } from './editor-root-registry';
+import { codeMirrorMediaDrop } from './codemirror-media-drop';
+import { indentLines, outdentLines } from './codemirror-shift-command';
+import { captureStableViewport, stableViewport, stableViewportEffect } from './codemirror-stable-viewport';
 import { resolveConflict, type ConflictResolution } from './conflict-compare';
 import { registerConflictDiffMineView } from './conflict-diff-mine-view';
 import { moveBreakpointsWithEdit } from './decorations/debug-decoration-sync';
@@ -418,6 +421,9 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       codeEditorFind,
       // 右键 = VSCode 编辑器右键菜单(只读的左侧只有复制 / 命令面板;BDD: src/__tests__/edit-context-menu/)
       codeEditorContextMenuMarker,
+      // 拖来的文件不改文档(CodeMirror 内建 drop 会插入路径 / 文件内容),事件冒泡给 dockview 在所在编辑器组打开;⇧ 放到右侧插入、
+      // 文字拖动照常 —— 同代码编辑器(BDD: src/__tests__/explorer-drag-out/、src/__tests__/os-file-drop/)
+      codeMirrorMediaDrop({ documentPath: () => filePath, markdown: md }),
       navKeys,
       themeCompartment.current.of(codeEditorTheme(resolved)),
       cursorCompartment.current.of(editorCursor(cursorRef.current)),
@@ -428,9 +434,13 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       conflictDiffTheme,
       diffLayoutTheme,
       EDITOR_LINE_LAYOUT_THEME,
+      // 切换换行前后视口顶部那一视觉行不动(同代码编辑器;并排时按外层 .cm-mergeView 滚动)
+      stableViewport,
     ];
     const mineExtensions: Extension[] = [
       ...common(),
+      // Tab 缩进 / ⇧Tab 反缩进,同代码编辑器(只读的左侧不挂:Tab 照常移出焦点)
+      keymap.of([{ key: 'Tab', run: indentLines, shift: outdentLines }]),
       labelB.current.of(codeMirrorContentLabel(t('panels.editor.conflict_diff.mine_label', { name }))),
       langB.current.of(lang()),
       indentCompartment.current.of(
@@ -699,16 +709,24 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     mvRef.current?.refreshScrollPastEnd();
   }, [scrollBeyondLastLine]);
 
+  // 换行切换:按「你的版本」记下视口顶部,两侧重配后恢复(同 CodeEditor reconfigureKeepingViewport;第 266 轮 B 组:修前并排
+  // 跳到文末、内联跳到文首)。BDD: src/__tests__/editor-word-wrap-viewport/
   useEffect(() => {
     const mv = mvRef.current;
     if (!mv) return;
-    const effects = [
-      wrapCompartment.current.reconfigure(editorWordWrap(wordWrap)),
-      lineNumbersCompartment.current.reconfigure(editorLineNumbersAttrs(lineNumbers)),
-    ];
+    const wrap = wrapCompartment.current.reconfigure(editorWordWrap(wordWrap));
+    const sv = captureStableViewport(mv.b);
+    mv.a?.dispatch({ effects: wrap });
+    mv.b.dispatch({ effects: sv ? [wrap, stableViewportEffect(sv)] : wrap });
+  }, [wordWrap]);
+
+  useEffect(() => {
+    const mv = mvRef.current;
+    if (!mv) return;
+    const effects = lineNumbersCompartment.current.reconfigure(editorLineNumbersAttrs(lineNumbers));
     mv.a?.dispatch({ effects });
     mv.b.dispatch({ effects });
-  }, [wordWrap, lineNumbers]);
+  }, [lineNumbers]);
 
   useEffect(() => {
     const mv = mvRef.current;
@@ -795,8 +813,10 @@ export function ConflictDiffPanel({ params, api }: ConflictDiffPanelProps) {
   }, []);
   // 差异区宽度 → 并排 / 内联(挂载时同步量一次,首帧即是正确布局;之后随 ResizeObserver 切换)。
   // 用所在窗口的 ResizeObserver,面板换窗口(popout)后重建:主窗的观察者观察子窗里的元素要等主窗下一次渲染才派发。
+  // 移动落定后两侧视图按所在文档重绑 root(同 EditorPanel;差异 tab 活动时编辑器面板不一定收到 location 变化,否则子窗里
+  // 仍按主窗文档取选区,点击处输入落到别处。BDD: src/__tests__/editor-popout-root/)
   const bodyRef = useRef<HTMLDivElement>(null);
-  const hostWindow = usePanelHostWindow(api, bodyRef);
+  const hostWindow = usePanelHostWindow(api, bodyRef, rebindEditorRoots);
   const [layout, setLayout] = useState<ConflictDiffLayout | null>(null);
   const hasFile = filePath !== null;
   useLayoutEffect(() => {

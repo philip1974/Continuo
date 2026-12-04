@@ -22,6 +22,7 @@ import { runTextCommand } from '@/panels/Editor/editor-text-commands';
 import { isEditorElement, isEditorTextElement } from '@/lib/editor-text-focus';
 import { notify } from '@/notifications/notify';
 import { FILE_NAME_TEXT_CLASS } from '@/lib/untrusted-text';
+import { EXPLORER_DRAG_MIME } from '@/lib/explorer-drag';
 
 const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
@@ -547,6 +548,34 @@ describe('窄宽单栏内联(VSCode useInlineViewWhenSpaceIsLimited,宽 ≤ 900)
     }
   });
 
+  // 第 266 轮 B 组 1:面板移到子窗后两侧视图仍按主窗文档取选区 → 子窗里点第 2 行输入落到别处。location 变化落定后按所在文档重绑。
+  it('面板移到 popout 子窗后:两侧视图按子窗文档重绑 root', async () => {
+    width = 1200;
+    let onLocation: (() => void) | null = null;
+    const api = {
+      onDidLocationChange: (cb: () => void) => {
+        onLocation = cb;
+        return { dispose: () => {} };
+      },
+    } as unknown as ConflictDiffPanelProps['api'];
+    const child = makeChildDocument();
+    try {
+      const { container } = renderPanel(PATH, api);
+      await flush();
+      const views = () => [...container.querySelectorAll<HTMLElement>('.cm-editor')].map((el) => EditorView.findFromDOM(el)!);
+      expect(views()).toHaveLength(2);
+      child.host.appendChild(container);
+      await act(async () => {
+        onLocation!();
+        await Promise.resolve();
+      });
+      for (const v of views()) expect(v.root).toBe(child.doc);
+    } finally {
+      cleanup();
+      child.dispose();
+    }
+  });
+
   it('宽度 0(dock tab 隐藏)不切换', async () => {
     width = 600;
     renderPanel();
@@ -686,6 +715,60 @@ describe('两侧是文本编辑器:文本命令作用于获焦的一侧', () => 
     } finally {
       info.mockRestore();
     }
+  });
+});
+
+// 第 266 轮 B 组 2 / 3:右侧与代码编辑器同一 Tab 键表;拖来的文件不改两侧文档(事件冒泡给 dockview 打开),文字拖动照常。
+describe('Tab 缩进与拖放', () => {
+  const tabKey = (s: 'a' | 'b', shiftKey = false) =>
+    runScopeHandlers(viewOf(s), new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', shiftKey }), 'editor');
+
+  it('右侧 Tab 缩进当前行、⇧Tab 反缩进,写回原 tab;只读的左侧不处理 Tab(焦点照常移出)', async () => {
+    renderPanel();
+    await flush();
+    act(() => viewOf('b').dispatch({ selection: { anchor: 0 } }));
+    let handled = false;
+    act(() => void (handled = tabKey('b')));
+    expect(handled).toBe(true);
+    expect(docOf('b')).toBe(`    ${MINE}`);
+    expect(useEditorStore.getState().tabs[0]?.content).toBe(`    ${MINE}`);
+    act(() => void tabKey('b', true));
+    expect(docOf('b')).toBe(MINE);
+    expect(tabKey('a')).toBe(false);
+    expect(docOf('a')).toBe(DISK);
+  });
+
+  function fileDrop(kind: 'explorer' | 'os'): Event {
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    const dataTransfer =
+      kind === 'explorer'
+        ? {
+            types: [EXPLORER_DRAG_MIME, 'text/plain'],
+            files: [],
+            getData: (f: string) =>
+              f === EXPLORER_DRAG_MIME ? JSON.stringify([{ path: '/work/b.ts', isDirectory: false }]) : f === 'text/plain' ? '/work/b.ts' : '',
+          }
+        : { types: ['Files'], files: [], items: [], getData: () => '' };
+    Object.defineProperties(event, { dataTransfer: { value: dataTransfer }, clientX: { value: 0 }, clientY: { value: 0 } });
+    return event;
+  }
+
+  it.each(['explorer', 'os'] as const)('%s 文件放到两侧:不改文档、阻止内建插入,事件冒泡(dockview 打开)', async (kind) => {
+    const { container } = renderPanel();
+    await flush();
+    let bubbled = 0;
+    const onDrop = () => bubbled++;
+    container.addEventListener('drop', onDrop);
+    for (const s of ['a', 'b'] as const) {
+      viewOf(s).posAtCoords = (() => 0) as never;
+      const e = fileDrop(kind);
+      act(() => void side(s).querySelector('.cm-content')!.dispatchEvent(e));
+      expect(e.defaultPrevented).toBe(true);
+    }
+    expect(bubbled).toBe(2);
+    expect(docOf('a')).toBe(DISK);
+    expect(docOf('b')).toBe(MINE);
+    container.removeEventListener('drop', onDrop);
   });
 });
 
