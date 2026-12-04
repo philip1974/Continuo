@@ -10,8 +10,9 @@
 - main-owned:renderer 整份写回(`explorer:write`)保留盘上值;`explorer:read` 返回前剥离(renderer 不需要,且含布局)。
 - **只含属于该文件夹的路径**(VSCode workspace storage 只记该工作区的编辑器):同一窗口切走时按设计保留的未保存 tab 是别的文件夹的
   文件,不能记进当前文件夹的快照(此前 ws1 的脏 tab 随 ws3 的快照进了「在新窗口打开 ws3」的窗口,同一文件两个窗口同时打开)。
-  `scopeWorkspaceSnapshot` 剔除 root 外的 tab / 各组 tab / MRU / 视图状态 / 展开路径;活动文件被剔除 → MRU 中下一个仍在的,没有 MRU
-  → 剩下的最后一个 tab(默认 MRU 顺序),一个不剩 → null;变空的组丢弃,活动组被丢弃 → 剩下的第一个组;只剩一个组 → 单组形态。
+  `scopeWorkspaceSnapshot` 剔除 root 外的 tab / 各组 tab / MRU / 固定 / 预览 / 视图状态 / 展开路径;活动文件被剔除 → MRU 中下一个仍在的,没有 MRU
+  → 剩下的最后一个 tab(默认 MRU 顺序),一个不剩 → null;变空的组丢弃,活动组被丢弃 → 剩下的第一个组;只剩一个组 → 单组形态
+  (该组的 MRU / 固定 / 预览归顶层)。多组时各组的预览 tab 保留(此前重建组对象漏掉 `previewPath`,切走再切回第二组的预览 tab 变常驻)。
   写入(窗口段转快照、同一窗口切换的 save,统一经 `upsertWorkspaceSnapshot`)与取出(旧版本写下的快照)都经过它。dock 布局不含
   文件路径,其中多出的编辑器组面板由恢复后的组 ↔ 面板对齐(`editor-groups-dock-sync`)收掉。
 - root 比较:两侧先 realpath,再按平台语义比较(与同文件夹去重 `findWindowWithWorkspace` 同一判定)。
@@ -20,6 +21,10 @@
   编码)按路径段边界改写成这次打开的写法(Windows 大小写不敏感;不在旧 root 下的原样),盘上快照不变。此前恢复出的 tab 全是旧写法,
   资源管理器里双击同一文件又开第二个 tab、reveal / 展开对不上。刻意差异:VSCode 按 URI 区分工作区(换写法 = 另一份 workspace storage,
   不恢复);这里保留用户状态、改写路径。
+  同一窗口切到同一文件夹的另一写法(如软链打开后「打开最近」选真实路径):`setRoot` 按字面判定范围,旧写法下的未保存 tab 被当作
+  根外按设计保留,快照又按新写法恢复出同一文件 → 两个 tab。`explorer:switch-workspace` 的返回值在切走的与切到的是同一文件夹
+  (同上 realpath 判定)时带 `sameFolder: true`,renderer 恢复前先把旧写法前缀下的 tab 改写为新写法(同改名 `renamePath`:id / 路径
+  换掉,未保存内容、撤销栈、视图状态随 tab 走),恢复按 id 认出已打开的,不再建第二个;保存写入同一文件。
 - 单个快照序列化超过 256 KiB 不存(并移除该 root 的旧快照),避免 20 份撑爆 explorer.json 的 16 MiB 读上限。
 
 ## 何时写快照
@@ -56,4 +61,5 @@
 - `snapshot-lifecycle.spec.ts`:新窗口按快照建段(非 fresh)/ 无快照 fresh / 去重命中不动 / 损坏当空;切换 IPC(存旧、取新、布局取盘上段)
 - `in-window-switch.spec.ts`:renderer 切换 root 前送出旧状态、按返回快照恢复、无快照保持原行为、迟到的回复作废
 - 关窗写快照在移出 `openWindowSeqs` 之前:`dock-layout-per-window-seq/close-flush.spec.ts` ›「关窗存文件夹快照」
-- 真机:`tests/e2e/workspace-snapshot.spec.ts`(复现 a:关窗后再打开该文件夹;复现 b:同窗口切走再切回)
+- 真机:`tests/e2e/workspace-snapshot.spec.ts`(复现 a:关窗后再打开该文件夹;复现 b:同窗口切走再切回;软链 → 真实路径时
+  未保存 tab 不重复;两组时第二组预览 tab 切回仍是预览)

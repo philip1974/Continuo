@@ -19,6 +19,7 @@ import {
   type WorkspaceSnapshot,
   type WorkspaceSnapshotState,
   type WorkspaceSwitchInput,
+  type WorkspaceSwitchReply,
 } from '../../shared/explorer-persistence-schema';
 
 /**
@@ -51,8 +52,14 @@ function scopedSticky(sticky: readonly string[] | undefined, open: readonly stri
   return kept === undefined || kept.length === 0 ? null : { stickyPaths: kept };
 }
 
+/** 剔除后的预览 tab(已被剔除不写)。 */
+function scopedPreview(preview: string | undefined, open: readonly string[]): { previewPath: string } | null {
+  return preview !== undefined && open.includes(preview) ? { previewPath: preview } : null;
+}
+
 function scopeEditor(editor: SnapshotEditor, inside: (p: string) => boolean): SnapshotEditor {
-  const { openFilePaths, activePath, mruPaths, viewStates, encodings, groups, activeGroup, groupMru, stickyPaths, ...rest } = editor;
+  const { openFilePaths, activePath, mruPaths, viewStates, encodings, groups, activeGroup, groupMru, stickyPaths, previewPath, ...rest } =
+    editor;
   const open = openFilePaths.filter(inside);
   const views = viewStates?.filter((v) => inside(v.path));
   // 用户选定的编码(按文件)同视图状态剔除 root 外的
@@ -67,7 +74,14 @@ function scopeEditor(editor: SnapshotEditor, inside: (p: string) => boolean): Sn
         const gOpen = g.openFilePaths.filter(inside);
         const gMru = scopedMru(g.mruPaths, gOpen);
         const gActive = scopedActive(g.activePath, gOpen, g.mruPaths);
-        return { id: g.id, openFilePaths: gOpen, activePath: gActive, ...gMru, ...scopedSticky(g.stickyPaths, gOpen) };
+        return {
+          id: g.id,
+          openFilePaths: gOpen,
+          activePath: gActive,
+          ...gMru,
+          ...scopedSticky(g.stickyPaths, gOpen),
+          ...scopedPreview(g.previewPath, gOpen),
+        };
       })
       .filter((g) => g.openFilePaths.length > 0);
     const active = kept.find((g) => g.id === activeGroup) ?? kept[0];
@@ -90,6 +104,7 @@ function scopeEditor(editor: SnapshotEditor, inside: (p: string) => boolean): Sn
       activePath: active?.activePath ?? null,
       ...(active?.mruPaths === undefined ? null : { mruPaths: active.mruPaths }),
       ...(active?.stickyPaths === undefined ? null : { stickyPaths: active.stickyPaths }),
+      ...(active?.previewPath === undefined ? null : { previewPath: active.previewPath }),
       ...viewsField,
     };
   }
@@ -99,6 +114,7 @@ function scopeEditor(editor: SnapshotEditor, inside: (p: string) => boolean): Sn
     activePath: scopedActive(activePath, open, mruPaths),
     ...scopedMru(mruPaths, open),
     ...scopedSticky(stickyPaths, open),
+    ...scopedPreview(previewPath, open),
     ...viewsField,
   };
 }
@@ -267,14 +283,14 @@ export async function seedWindowFromWorkspaceSnapshot(
 
 /**
  * 同一窗口切换 root(explorer:switch-workspace):把切走前的状态存为旧 root 的快照(dock 布局取盘上本窗段),返回切到的 root
- * 的快照(不含布局:同一窗口切换不换 dock 布局)。explorer.json 还不存在 → 不建文件、返回 null(此时建默认文件会让本窗随后的
+ * 的快照(不含布局:同一窗口切换不换 dock 布局;旧 root 与它是同一文件夹的不同写法时带 sameFolder)。explorer.json 还不存在 → 不建文件、返回 null(此时建默认文件会让本窗随后的
  * 整份写回丢掉「最近打开」)。
  */
 export async function switchWorkspaceSnapshot(
   explorerFile: string,
   seq: number,
   input: WorkspaceSwitchInput,
-): Promise<WorkspaceSnapshotState | null> {
+): Promise<WorkspaceSwitchReply | null> {
   return await withExplorerFileMutex(async () => {
     const payload = await loadExplorer(explorerFile);
     if (payload === null) return null;
@@ -287,6 +303,8 @@ export async function switchWorkspaceSnapshot(
     if (changed) await writeExplorerFile(explorerFile, payload);
     if (found === null) return null;
     const { layout: _layout, ...state } = found;
-    return state;
+    // 同一文件夹换写法(同快照查找的判定):renderer 把保留的旧写法 tab 改写为新写法
+    const sameFolder = input.save !== null && (await indexOfSnapshot([input.save], found.workspace.root)) === 0;
+    return sameFolder ? { ...state, sameFolder: true } : state;
   });
 }

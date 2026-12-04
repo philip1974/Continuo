@@ -195,6 +195,46 @@ describe('快照只含属于该文件夹的路径', () => {
     });
   });
 
+  it('预览 tab:多组各组的 previewPath 保留(被剔除则不写);只剩一个组 → 它的 previewPath 归顶层;单组顶层 previewPath 同样剔除 root 外的', () => {
+    const multi = scopeWorkspaceSnapshot({
+      ...base,
+      workspace: { root: '/ws3' },
+      editor: {
+        openFilePaths: ['/ws3/a.ts', '/ws3/b.ts', '/ws1/x.ts', '/ws3/c.ts'],
+        activePath: '/ws3/a.ts',
+        groups: [
+          { id: 'editor', openFilePaths: ['/ws3/a.ts', '/ws1/x.ts'], activePath: '/ws3/a.ts', previewPath: '/ws1/x.ts' },
+          { id: 'editor-2', openFilePaths: ['/ws3/b.ts', '/ws3/c.ts'], activePath: '/ws3/c.ts', previewPath: '/ws3/c.ts' },
+        ],
+        activeGroup: 'editor',
+      },
+    });
+    expect(multi.editor?.groups).toEqual([
+      { id: 'editor', openFilePaths: ['/ws3/a.ts'], activePath: '/ws3/a.ts' },
+      { id: 'editor-2', openFilePaths: ['/ws3/b.ts', '/ws3/c.ts'], activePath: '/ws3/c.ts', previewPath: '/ws3/c.ts' },
+    ]);
+    const merged = scopeWorkspaceSnapshot({
+      ...base,
+      workspace: { root: '/ws3' },
+      editor: {
+        openFilePaths: ['/ws1/a.ts', '/ws3/b.ts', '/ws3/c.ts'],
+        activePath: '/ws1/a.ts',
+        groups: [
+          { id: 'editor', openFilePaths: ['/ws1/a.ts'], activePath: '/ws1/a.ts', previewPath: '/ws1/a.ts' },
+          { id: 'editor-2', openFilePaths: ['/ws3/b.ts', '/ws3/c.ts'], activePath: '/ws3/c.ts', previewPath: '/ws3/c.ts' },
+        ],
+        activeGroup: 'editor',
+      },
+    });
+    expect(merged.editor).toEqual({ openFilePaths: ['/ws3/b.ts', '/ws3/c.ts'], activePath: '/ws3/c.ts', previewPath: '/ws3/c.ts' });
+    const single = scopeWorkspaceSnapshot({
+      ...base,
+      workspace: { root: '/ws3' },
+      editor: { openFilePaths: ['/ws3/b.ts', '/ws1/x.ts'], activePath: '/ws3/b.ts', previewPath: '/ws1/x.ts' },
+    });
+    expect(single.editor).toEqual({ openFilePaths: ['/ws3/b.ts'], activePath: '/ws3/b.ts' });
+  });
+
   it('全在 root 内 → 内容不变', () => {
     const input: WorkspaceSnapshot = snap('/ws3', {
       explorer: { activePath: null, expandedPaths: ['/ws3/src'], sort: SORT },

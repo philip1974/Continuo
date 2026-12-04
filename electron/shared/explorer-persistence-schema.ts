@@ -381,6 +381,13 @@ export const WorkspaceSwitchInputSchema = z
   .strict();
 export type WorkspaceSwitchInput = z.infer<typeof WorkspaceSwitchInputSchema>;
 
+/**
+ * explorer:switch-workspace 的返回值(非 null 时):切到的 root 的快照;sameFolder = 切走的与切到的是同一文件夹的不同写法
+ *(软链 / /var 别名 / 只差大小写,main realpath 判定)—— renderer 据此把按设计保留的旧写法 tab 改写为新写法,不与恢复出的重复。
+ */
+export const WorkspaceSwitchReplySchema = WorkspaceSnapshotStateSchema.extend({ sameFolder: z.literal(true).optional() }).strict();
+export type WorkspaceSwitchReply = z.infer<typeof WorkspaceSwitchReplySchema>;
+
 /** Full Explorer Schema v3(loadExplorer 返回此 shape). */
 export const ExplorerSchemaV3 = z
   .object({

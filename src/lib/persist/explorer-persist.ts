@@ -71,7 +71,7 @@ import {
   EDITOR_VIEW_STATES_MAX,
   ExplorerSchema,
   ExplorerSchemaV3,
-  WorkspaceSnapshotStateSchema,
+  WorkspaceSwitchReplySchema,
   type EditorEncodingEntry,
   type EditorViewStateEntry,
   type ExplorerPayloadV3,
@@ -1028,10 +1028,14 @@ function wireWorkspaceSnapshots(
   if (!switchWorkspace) return;
   let switchGen = 0;
   const restore = async (from: string | null, to: string, data: unknown, gen: number): Promise<void> => {
-    const parsed = WorkspaceSnapshotStateSchema.safeParse(data);
+    const parsed = WorkspaceSwitchReplySchema.safeParse(data);
     const root = useWorkspaceStore.getState().root;
     if (!parsed.success || gen !== switchGen || root === null || !pathEquals(root, to)) return;
-    const entry: ExplorerWindowEntry = { windowSeq, ...parsed.data, workspace: { root } };
+    const { sameFolder, ...state } = parsed.data;
+    // 同一文件夹换写法:setRoot 按字面判定范围,旧写法下的未保存 tab 被当作根外保留 → 改写为新写法(同改名:id / 路径换掉,
+    // 未保存内容与撤销栈随 tab 走),下方恢复按 id 认出已打开、不再建第二个。
+    if (sameFolder === true && from !== null) useEditorStore.getState().renamePath(from, root);
+    const entry: ExplorerWindowEntry = { windowSeq, ...state, workspace: { root } };
     hydrateWindowSegment(entry, from);
     if (extras?.fs) await restoreEditorTabs(entry, extras.fs, extras.onRestoreEncodingFailed);
     extras?.onWorkspaceSnapshotRestored?.();

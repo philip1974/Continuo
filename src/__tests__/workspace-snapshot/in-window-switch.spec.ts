@@ -21,7 +21,7 @@ import {
   type ExplorerPersistApi,
   type ExplorerSnapshot,
 } from '@/lib/persist/explorer-persist';
-import type { WorkspaceSnapshotState } from '../../../electron/shared/explorer-persistence-schema';
+import type { WorkspaceSwitchReply } from '../../../electron/shared/explorer-persistence-schema';
 import { flushMicrotasks } from '../_helpers/async';
 
 const SORT = { by: 'name', reverse: false } as const;
@@ -54,7 +54,7 @@ function startSnap(): ExplorerSnapshot {
 }
 
 type SwitchInput = Parameters<NonNullable<ExplorerPersistApi['switchWorkspace']>>[0];
-type SwitchReply = { ok: true; data: SwitchInput['save'] | WorkspaceSnapshotState | null };
+type SwitchReply = { ok: true; data: SwitchInput['save'] | WorkspaceSwitchReply | null };
 let switchWorkspace: ReturnType<typeof vi.fn<(input: SwitchInput) => Promise<SwitchReply>>>;
 let onRestored: ReturnType<typeof vi.fn<() => void>>;
 
@@ -140,6 +140,42 @@ describe('切到有快照的文件夹:恢复', () => {
     expect([...useExplorerStore.getState().expandedPaths]).toEqual(['/ws2/src']);
     expect(useSearchStore.getState().pattern).toBe('todo');
     expect(onRestored).toHaveBeenCalledTimes(1);
+  });
+
+  it('切到同一文件夹的另一写法(回复带 sameFolder)→ 保留的旧写法未保存 tab 改写为新写法,不与恢复出的 tab 重复,未保存内容保留', async () => {
+    FILES['/real/ws2/w2.ts'] = 'two\n';
+    FILES['/real/ws2/other.ts'] = 'o\n';
+    await init();
+    useEditorStore.getState().updateContent(W2, 'edited\n');
+    switchWorkspace.mockImplementationOnce(async () => ({
+      ok: true as const,
+      data: {
+        workspace: { root: '/real/ws2' },
+        explorer: { activePath: null, expandedPaths: [], sort: SORT },
+        editor: { openFilePaths: ['/real/ws2/other.ts', '/real/ws2/w2.ts'], activePath: '/real/ws2/w2.ts' },
+        sameFolder: true,
+      },
+    }));
+
+    useWorkspaceStore.getState().setRoot('/real/ws2');
+
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(openPaths().sort()).toEqual(['/real/ws2/other.ts', '/real/ws2/w2.ts']);
+    const w2 = useEditorStore.getState().tabs.find((t) => t.id === '/real/ws2/w2.ts');
+    expect(w2).toMatchObject({ filePath: '/real/ws2/w2.ts', dirty: true, content: 'edited\n' });
+    delete FILES['/real/ws2/w2.ts'];
+    delete FILES['/real/ws2/other.ts'];
+  });
+
+  it('切到别的文件夹(回复不带 sameFolder)→ 旧文件夹的未保存 tab 原样保留,不改写', async () => {
+    await init();
+    useEditorStore.getState().updateContent(W2, 'edited\n');
+    switchWorkspace.mockImplementationOnce(async () => ({ ok: true as const, data: { workspace: { root: '/ws3' }, explorer: { activePath: null, expandedPaths: [], sort: SORT }, editor: { openFilePaths: ['/ws3/b.ts'], activePath: '/ws3/b.ts' } } }));
+
+    useWorkspaceStore.getState().setRoot('/ws3');
+
+    await vi.waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(openPaths().sort()).toEqual(['/ws2/w2.ts', '/ws3/b.ts']);
   });
 
   it('快照里的文件已被删除 → 跳过它,其余照常恢复', async () => {

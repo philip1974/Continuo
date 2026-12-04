@@ -219,6 +219,27 @@ describe('同一窗口切换 root(explorer:switch-workspace)', () => {
     expect(disk?.workspaceSnapshots?.map((s) => s.workspace.root)).toEqual(['/ws3', '/ws2']);
   });
 
+  it('切到同一文件夹的另一写法(软链 ↔ 真实路径)→ 返回的快照改写为新写法并带 sameFolder(renderer 据此改写保留的旧写法 tab);不同文件夹不带', async () => {
+    const real = path.join(h.userData, 'real-ws');
+    const link = path.join(h.userData, 'link-ws');
+    await fs.mkdir(real);
+    await fs.symlink(real, link);
+    await writeExplorer(payload());
+    const save = {
+      workspace: { root: link },
+      explorer: { activePath: null, expandedPaths: [], sort: SORT },
+      editor: { openFilePaths: [`${link}/c.txt`, `${link}/a.txt`], activePath: `${link}/a.txt` },
+    };
+
+    const r = (await invoke('explorer:switch-workspace', { save, open: real })) as { data: Record<string, unknown> };
+
+    expect(r.data.sameFolder).toBe(true);
+    expect(r.data.workspace).toEqual({ root: real });
+    expect(r.data.editor).toEqual({ openFilePaths: [`${real}/c.txt`, `${real}/a.txt`], activePath: `${real}/a.txt` });
+    const other = (await invoke('explorer:switch-workspace', { save: saveWs3, open: real })) as { data: Record<string, unknown> };
+    expect(other.data).not.toHaveProperty('sameFolder');
+  });
+
   it('新 root 没有快照 → 返回 null(保持原有空白行为)', async () => {
     await writeExplorer(payload());
     const r = (await invoke('explorer:switch-workspace', { save: saveWs3, open: '/ws9' })) as { data: unknown };

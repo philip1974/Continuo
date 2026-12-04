@@ -330,3 +330,88 @@ test('第 228 轮:以软链打开文件夹、开文件后切到真实路径 → 
   await expect(tabs('a.txt')).toHaveCount(1);
   await expect(tabs('b.txt')).toHaveCount(1);
 });
+
+// 切换时未保存的 tab 按设计保留,但范围按字面判断:旧写法(link-ws/a.txt)的未保存 tab 被当作根外保留,快照又按新写法恢复出
+// real-ws/a.txt → 同一文件两个 tab。修复后旧写法的 tab 改写为新写法(未保存内容随 tab 走),保存写入同一文件。
+test('第 229 轮:以软链打开、a.txt 未保存 → 打开最近切到真实路径 → a.txt 只有一个 tab、未保存内容保留,保存写入该文件', async () => {
+  test.setTimeout(120_000);
+  const ud = tempDir('ui750-ud-');
+  const base = tempDir('ui750-alias-');
+  const real = path.join(base, 'real-ws');
+  const link = path.join(base, 'link-ws');
+  mkdirSync(real, { recursive: true });
+  writeFileSync(path.join(real, 'a.txt'), 'a\n');
+  writeFileSync(path.join(real, 'c.txt'), 'c\n');
+  symlinkSync(real, link);
+  seedExplorerJson(ud, { root: link, recentRoots: [link, real] });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await waitForAppReady(win);
+  await openWorkspaceFile(win, ['c.txt']);
+  await openWorkspaceFile(win, ['a.txt']);
+  await win.locator('.cm-content').first().click();
+  await win.keyboard.press('ControlOrMeta+End');
+  await win.keyboard.type('dirty-ui750\n');
+  const tabs = (name: string) =>
+    win.getByRole('tablist', { name: EDITOR_TABS }).getByRole('tab').filter({ hasText: name });
+
+  await explorerMoreActionsButton(win).click();
+  await win.getByRole('menuitem', { name: 'real-ws', exact: false }).click();
+  await expect
+    .poll(() => {
+      const w = readDisk(ud)?.windows[0];
+      return [w?.workspace.root, ...(w?.editor?.openFilePaths ?? []).sort()];
+    }, { timeout: 10_000 })
+    .toEqual([real, path.join(real, 'a.txt'), path.join(real, 'c.txt')]);
+  await expect(tabs('c.txt')).toHaveCount(1);
+  await expect(tabs('a.txt')).toHaveCount(1);
+
+  await tabs('a.txt').click();
+  await expect(win.locator('.cm-content').first()).toContainText('dirty-ui750');
+  await win.locator('.cm-content').first().click();
+  await win.keyboard.press('ControlOrMeta+S');
+  await expect.poll(() => readFileSync(path.join(real, 'a.txt'), 'utf8'), { timeout: 10_000 }).toContain('dirty-ui750');
+  await expect(tabs('a.txt')).toHaveCount(1);
+});
+
+// 多组时快照重建组对象漏掉 previewPath:切走再切回,第二组的预览 tab 变成常驻。
+test('第 229 轮:两个编辑器组、第二组预览 c.ts → 切到别的文件夹再切回 → c.ts 仍是预览', async () => {
+  test.setTimeout(120_000);
+  const ud = tempDir('ui750-ud-');
+  const ws2 = tempDir('ui750-ws2-');
+  const ws3 = tempDir('ui750-ws3-');
+  writeFileSync(path.join(ws2, 'a.ts'), '// a\n');
+  writeFileSync(path.join(ws2, 'c.ts'), '// c\n');
+  writeFileSync(path.join(ws3, 'only-in-ws3.txt'), '3\n');
+  seedExplorerJson(ud, { root: ws2, recentRoots: [ws2, ws3] });
+  const app = await launchContinuo(ud);
+  apps.push(app);
+  const win = await app.firstWindow();
+  await waitForAppReady(win);
+  await openWorkspaceFile(win, ['a.ts']);
+  await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.splitEditor'));
+  await expect(win.getByRole('tablist', { name: EDITOR_TABS })).toHaveCount(2, { timeout: 10_000 });
+  // 第二组的 a.ts 改成未保存:切走时按设计保留,两个组都不变空(组面板不被收掉),切回时按快照的组恢复
+  await win.locator('.cm-content').nth(1).click();
+  await win.keyboard.press('ControlOrMeta+End');
+  await win.keyboard.type('// dirty\n');
+  await explorerRow(win, 'c.ts').click(); // 单击 = 预览,打开在活动组(第二组)
+  const cTab = win.getByRole('tablist', { name: EDITOR_TABS }).nth(1).getByRole('tab').filter({ hasText: 'c.ts' });
+  const isPreview = () => cTab.evaluate((el) => el.querySelector('[data-preview="true"]') !== null);
+  await expect(cTab).toHaveCount(1, { timeout: 10_000 });
+  await expect.poll(isPreview).toBe(true);
+
+  const switchTo = async (dir: string): Promise<void> => {
+    await explorerMoreActionsButton(win).click();
+    await win.getByRole('menuitem', { name: path.basename(dir), exact: false }).click();
+  };
+  await switchTo(ws3);
+  await expect(explorerSidebar(win)).toContainText('only-in-ws3.txt', { timeout: 10_000 });
+  await expect(cTab).toHaveCount(0);
+  await expect(win.getByRole('tablist', { name: EDITOR_TABS })).toHaveCount(2);
+  await switchTo(ws2);
+  await expect(explorerSidebar(win)).not.toContainText('only-in-ws3.txt', { timeout: 10_000 });
+  await expect(cTab).toHaveCount(1, { timeout: 10_000 });
+  await expect.poll(isPreview).toBe(true);
+});
