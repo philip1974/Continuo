@@ -62,6 +62,7 @@ import { asDeleteRight, undoStops } from './codemirror-undo-stops';
 import { isCodeMirrorSelectionMatch, selectionMatchHighlight } from './codemirror-selection-match';
 import { deleteWordRight, withVscodeWordCommands } from './codemirror-word-operations';
 import { deleteAllLeft, deleteAllRight } from './codemirror-line-operations';
+import { lintPanelFocus } from './codemirror-lint-panel';
 
 /** 去掉 CodeMirror 自带的转到行小面板(纯函数;其余绑定原样返回)。 */
 export function withoutConflictingSearchKeys(bindings: readonly KeyBinding[]): KeyBinding[] {
@@ -246,6 +247,8 @@ function buildBasicSetup(): Extension {
   out.push(undoStops);
   // 自动闭合的「光标后字符」与有选区时包裹(VSCode autoCloseBefore / surroundingPairs;BDD: src/__tests__/editor-auto-closing/)
   out.push(autoClosing);
+  // 诊断面板(⇧⌘M)点 × 关闭后焦点回编辑器、列表获焦时 ⇧⌘M 关闭(BDD: src/__tests__/editor-language-commands/)
+  out.push(lintPanelFocus);
   return out;
 }
 

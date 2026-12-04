@@ -18,6 +18,7 @@ import { replaceBasicSetupSelectionMatch } from './codemirror-selection-match';
 import { replaceBasicSetupOccurrenceKeys } from './codemirror-occurrence-commands';
 import { replaceBasicSetupWordKeys } from './codemirror-word-operations';
 import { foldedLineClasses } from './codemirror-fold-controls';
+import { lintPanelFocus } from './codemirror-lint-panel';
 import { isDarkTheme, type ResolvedTheme } from '../../../electron/shared/window-background';
 import { FIND_MATCH_CSS } from '../../theme/find-match-colors';
 
@@ -248,6 +249,12 @@ function chromeTheme(dark: boolean): Extension {
         outline: '2px solid var(--md-focus-ring)',
         outlineOffset: '1px',
       },
+      // ⇧⌘M 诊断面板的列表(ul[role=listbox][tabindex=0]):获焦画焦点环(WCAG 2.4.7;VSCode 列表获焦 outline focusBorder,
+      // 内嵌 -1px:列表 overflow 滚动,外扩会被面板裁掉)。用 :focus 而非 :focus-visible:⇧⌘M 打开时由 openLintPanel 程序化
+      // 聚焦,:focus-visible 是否命中取决于浏览器启发式;列表是选择项的组合控件,获焦即需可见(同 VSCode .monaco-list:focus)。
+      '.cm-panel.cm-panel-lint ul:focus': { outline: '1px solid var(--md-focus-ring)', outlineOffset: '-1px' },
+      // info 诊断(含空状态「No diagnostics」行)竖条:CodeMirror 写死 #999 → 语义 info 色(VSCode editorInfo.foreground)
+      '.cm-diagnostic-info': { borderLeftColor: 'var(--md-info)' },
       '.cm-tooltip': {
         border: '1px solid var(--md-outline-variant)',
         backgroundColor: 'var(--md-surface-container)',
@@ -387,4 +394,6 @@ export const markdownCodeBlockTheme: Extension = [
   replaceBasicSetupOccurrenceKeys,
   // ⌥← / ⌥→ / ⌥⌫ / ⌥⌦ 等按词移动 / 删除换成 VSCode 规则(同 CodeEditor)
   replaceBasicSetupWordKeys,
+  // Crepe 的 basicSetup 同样带 ⇧⌘M 诊断面板:关闭后焦点回代码块(同 CodeEditor)
+  lintPanelFocus,
 ];

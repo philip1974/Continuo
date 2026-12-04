@@ -59,6 +59,16 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
    树(VSCode 由 TS 等语言服务给),有语言时也加括号候选(VSCode 只在无语言提供者时加)。
    CodeMirror 自带的「按语法选择」(mac ⌃⇧← / ⌃⇧→,
    其它 ⇧Alt+← / ⇧Alt+→)从键表去掉,这些键归扩展 / 收缩;「按语法跳」(mac ⌃← / ⌃→)保留(见 `editor-navigation-history`)。
+6. **诊断面板**(⇧⌘M / Ctrl+Shift+M,CodeMirror lint 面板;代码编辑器与 Markdown 代码块):
+   - 打开时诊断列表获焦;列表获焦画焦点环(1px `--md-focus-ring`,内嵌,同 VSCode 列表获焦 focusBorder)。用 `:focus` 而非
+     `:focus-visible`:列表由 `openLintPanel` 程序化聚焦,`:focus-visible` 是否命中取决于浏览器启发式,列表获焦即须可见。
+   - 关闭后焦点回到编辑器正文:点「×」(鼠标,或 Tab 到按钮后 Space / Enter)、Esc、列表获焦时再按 ⇧⌘M(VSCode 问题面板
+     获焦时 ⇧⌘M 关闭面板、关闭面板聚焦活动编辑器;CodeMirror 的关闭按钮原本不聚焦编辑器,焦点丢到 body)。
+   - 面板开着而焦点在编辑器 → ⇧⌘M 聚焦列表、不关闭(VSCode 问题面板可见未获焦时 ⇧⌘M 聚焦它)。
+   - info 诊断(含空状态「No diagnostics」行)左侧竖条用 `--md-info`(CodeMirror 写死 `#999`)。
+   刻意差异:⇧⌘M 不进命令注册表(快捷键页不可改):VSCode 的 ⇧⌘M 是工作台「问题」视图 `workbench.actions.view.problems`,
+   Continuo 没有问题视图;这里是每个编辑器自己的 CodeMirror 面板,按键在面板列表里(不满足 `editorTextFocus`),经注册表分发需另加
+   焦点上下文。空状态保留竖条(VSCode 问题视图空状态只有文字;CodeMirror 空状态行与诊断行同一结构,不单独去掉)。
 
 ## 模块
 
@@ -70,6 +80,8 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
 | `src/panels/Editor/codemirror-non-code.ts` | 非代码区间 / 字符串类节点判定(扩展选区、转到括号、旧式模式括号着色共用) |
 | `src/panels/Editor/json-format.ts` | 只改空白的 JSON 格式化(纯函数) |
 | `src/panels/Editor/codemirror-basic-setup.ts` | 键表去掉 ⌘I / F8 / 按语法选择 |
+| `src/panels/Editor/codemirror-lint-panel.ts` | 诊断面板关闭后聚焦编辑器、列表获焦时 ⇧⌘M 关闭 |
+| `src/panels/Editor/code-editor-theme.ts` | 诊断列表焦点环、info 竖条色 |
 
 ## 规范
 
@@ -80,3 +92,4 @@ VSCode 迁移用户在代码编辑器(CodeEditor)里按 ⌥⇧F、F2、F12、⌘
   同类型节点按上下文分别判断(合成语法,键先 / 值先两种顺序)、JSON 键 / HTML 属性值的引号内部、首尾是引号的普通文字没有
   引号内部、上一行单字符时
   「从上一行起」一级、多光标共享扫描的耗时、纯文本)
+- `lint-panel.spec.ts`:诊断面板点 × / ⇧⌘M / Esc 关闭后焦点回编辑器、编辑器获焦时 ⇧⌘M 聚焦列表、列表焦点环与 info 竖条样式

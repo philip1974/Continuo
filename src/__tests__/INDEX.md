@@ -813,6 +813,7 @@
 
 - [`json-format.spec.ts`](./editor-language-commands/json-format.spec.ts)
 - [`language-commands.spec.ts`](./editor-language-commands/language-commands.spec.ts)
+- [`lint-panel.spec.ts`](./editor-language-commands/lint-panel.spec.ts)
 
 ## [editor-language-config](./editor-language-config/README.md)
 
