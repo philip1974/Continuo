@@ -3,7 +3,7 @@
 // - dock 面板被关掉(dock tab × / 组整体关闭;移动到别的组 / popout 不算)→ 移除该组:关闭守卫(editor-group-close)已对
 //   只在该组的脏文档确认过保存 / 不保存 → 全部关闭;未经确认的关闭(守卫不在的路径)仍保守处理:干净文档关闭、脏文档移到最近
 //   使用的组。唯一的组不移除,与历史一致;
-// - dock 激活某个编辑器组面板 → 它成为活动编辑器组(打开文件落在这里)。
+// - dock 激活某个编辑器组面板 → 它成为活动编辑器组(打开文件落在这里);激活冲突比较差异 tab → 其来源组(仍在时)成为活动编辑器组。
 // 启动恢复结束后 reconcileEditorGroupsWithDock 对齐两边(没有面板的组并入有面板的组,没有文档的多余组面板关闭)。
 
 import type { DockviewApi, IDockviewPanel } from 'dockview-react';
@@ -21,6 +21,7 @@ import { mainEditorGroupOrder } from './editor-group-order';
 import { mainWindowAddPosition } from './group-mru';
 import { addPanelKeepingActive, cancelPendingPanelClose, isPanelClosing } from './wrap-panel-close';
 import { tWithFallback } from '@/i18n/translate';
+import { conflictDiffParamsOf } from '@/panels/Editor/conflict-diff-constants';
 
 const EDITOR_PANEL_TYPE = 'editor';
 
@@ -66,7 +67,14 @@ export function trackEditorGroups(api: DockviewApi): { dispose: () => void } {
       });
     }),
     api.onDidActivePanelChange((panel) => {
-      if (panel && isEditorGroupPanel(panel)) useEditorStore.getState().setActiveGroup(panel.id);
+      if (!panel) return;
+      const store = useEditorStore.getState();
+      if (isEditorGroupPanel(panel)) store.setActiveGroup(panel.id);
+      else {
+        // 冲突比较差异 tab → 其来源组(VSCode 差异编辑器在组内,点它激活该组;⌃Tab / ⌃- 等组命令作用于它)
+        const diff = conflictDiffParamsOf(panel);
+        if (diff && editorGroupIdsOf(store).includes(diff.groupId)) store.setActiveGroup(diff.groupId);
+      }
     }),
   ];
   return {

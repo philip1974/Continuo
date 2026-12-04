@@ -20,6 +20,11 @@
    [差异, a.ts, b.ts],⌃Tab 回到 a.ts。这里差异 tab 是同一 dock 组里的另一个面板 → 首按 ⌃Tab 落到被挡住组的**活动 tab**
    (冲突文件,露出并聚焦它),按住 ⌃ 再按沿组 MRU 继续(b.ts …);⌃⇧Tab 首按落到最久未用的。组里只有冲突文件时同样露出它
    (此前沿 MRU 走一步落到 b.ts,只有 a.ts 时无反应)。刻意差异:差异 tab 不在循环里(连按不会回到它)。
+   「挡住」按编辑器组面板在**它自己的 dock 组**里判定(`isEditorGroupCoveredByEditorArea`:组面板不是该 dock 组的活动面板,且同
+   dock 组里比它更近激活的是编辑器区面板),与窗口活动面板无关(第 268 轮):焦点在同组终端里、终端挡在差异 tab 前 → 同样首按
+   露出 a.ts(此前落到 b.ts,只有 a.ts 时无反应、焦点留在终端);只有终端挡着编辑器组 → 不算挡住,照常切到上一个编辑器(第 5 条)。
+   点差异 tab(激活它)→ 它的来源组成为活动编辑器组(VSCode 点差异编辑器激活其所在组;BDD: src/__tests__/editor-groups/),
+   多编辑器组时 ⌃Tab 作用于被挡住的那个组,不去动另一个可见组(第 268 轮:此前组 1 从 a.ts 切到 b.ts、组 2 未露出)。
 
 ## 模块
 
@@ -33,4 +38,5 @@
 ## 规范
 
 - `editor-recent-cycle.spec.ts`(`covered-editor-group-dock.ts`:差异 tab 挡住编辑器组的 dock 夹具,导航历史规范共用)
-- e2e `tests/e2e/conflict-diff-ctrl-tab-back.spec.ts`:差异 tab 上 ⌃Tab → a.ts → b.ts;只有 a.ts 时露出 a.ts
+- e2e `tests/e2e/conflict-diff-ctrl-tab-back.spec.ts`:差异 tab 上 ⌃Tab → a.ts → b.ts;只有 a.ts 时露出 a.ts;焦点在同组终端里
+  ⌃Tab 露出 a.ts;两个编辑器组时点差异 tab 后 ⌃Tab 露出组 2 的 a.ts、组 1 不变

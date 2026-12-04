@@ -204,6 +204,21 @@ describe('冲突比较差异 tab 挡在编辑器组前面', () => {
     openRecentlyUsedEditorInGroup(-1);
     expect(active()).toBe(B);
   });
+
+  // 第 268 轮:焦点在同组终端里(终端在最前、差异 tab 在其后)同样算挡住;此前落到 b,组里只有 a 时无反应
+  it('焦点在同组终端里(终端挡在差异 tab 前)→ ⌃Tab 同样首按露出冲突文件;组里只有它也露出', () => {
+    openInOrder(B, A);
+    const dock = coverEditorGroupWithDiffTab(A, { terminalInFront: true });
+    openRecentlyUsedEditorInGroup(1);
+    expect(active()).toBe(A);
+    expect(dock.editorShown()).toBe(true);
+    endRecentEditorNavigation();
+    st().closeTab(B);
+    const only = coverEditorGroupWithDiffTab(A, { terminalInFront: true });
+    openRecentlyUsedEditorInGroup(1);
+    expect(active()).toBe(A);
+    expect(only.editorShown()).toBe(true);
+  });
 });
 
 describe('终端与 popout 子窗', () => {

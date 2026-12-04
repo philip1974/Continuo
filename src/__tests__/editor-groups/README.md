@@ -134,7 +134,7 @@
 |---|---|
 | 打开文件(Explorer / Quick Open / 终端链接 / SDK openFile) | `openTab` / `switchTab` 缺省落到活动组 |
 | 标题栏 / 状态栏 / autoReveal | 读镜像的 `activeTabId`;非编辑器面板判定按「组 id 形态」而非固定 `'editor'` |
-| dock 面板激活 / 编辑区获焦 | 设为活动组(`setActiveGroup`) |
+| dock 面板激活 / 编辑区获焦 | 设为活动组(`setActiveGroup`);激活冲突比较差异 tab → 其来源组(仍在时)设为活动组(VSCode 差异编辑器在组内,点它激活该组;第 268 轮:此前点差异 tab 不改活动组,⌃Tab / ⌃- 改的是另一个可见组) |
 | DockShell 打开文件激活编辑器 | 激活 / 补建**活动组**的面板(主窗已有别的编辑器组面板 → 补建在其右侧) |
 | ⌘W / ⌘S / 下一个·上一个编辑器 | 作用于活动 dock 面板所在组 / 活动组(EditorPanel 动作按组登记) |
 | Markdown 自动保存 | 每个组面板各自调度其活动文件;同一文档的保存按文档串行(saveChains),两组同时到点也只写一次盘 |

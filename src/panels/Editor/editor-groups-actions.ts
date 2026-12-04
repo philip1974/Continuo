@@ -8,7 +8,7 @@ import { getDockApi } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { focusPanelContent } from '@/shell/dock/panel-focus';
 import { editorGroupsInWindowOf, mainEditorGroupOrder } from '@/shell/dock/editor-group-order';
-import { activePanelInDocument, editorGroupInDocument } from '@/shell/dock/group-mru';
+import { activePanelInDocument, editorGroupInDocument, mostRecentPanel } from '@/shell/dock/group-mru';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { noteSplitReference } from '@/shell/dock/group-split-sizing';
 import {
@@ -51,6 +51,22 @@ export function visibleCommandEditorGroupId(): string | undefined {
   const active = activePanelInDocument(api, getCommandDocument());
   if (!active || isEditorGroupId(active.id) || !isEditorAreaPanelType(active.view.contentComponent)) return groupId;
   return api.getPanel(groupId)?.api.isVisible === false ? undefined : groupId;
+}
+
+/**
+ * 编辑器组 groupId 被同一 dock 组里的编辑器区面板(冲突比较差异 tab / 设置页等,VSCode 里是组内编辑器、组的活动编辑器)挡住:
+ * 组面板不是其 dock 组的活动面板,且同 dock 组里比它更近激活的是编辑器区面板。与窗口活动面板无关:焦点在同组终端里(终端在最前、
+ * 差异 tab 在其后)也算;只有终端等视图挡着 → 不算。⌃Tab / ⌃- 的第一步据此露出组的活动 tab。
+ */
+export function isEditorGroupCoveredByEditorArea(groupId: string | undefined): boolean {
+  const api = getDockApi();
+  const panel = groupId === undefined ? undefined : api?.getPanel(groupId);
+  if (!api || !panel || panel.group.activePanel === panel) return false;
+  const front = mostRecentPanel(
+    api,
+    (p) => p.group === panel.group && (p === panel || (!isEditorGroupId(p.id) && isEditorAreaPanelType(p.view.contentComponent))),
+  );
+  return front !== undefined && front !== panel;
 }
 
 /** 命令只用 right / down;left / up 供把资源管理器的文件拖到组的左 / 上边缘(VSCode 按落点四向拆分)。 */

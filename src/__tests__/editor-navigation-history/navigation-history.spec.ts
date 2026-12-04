@@ -434,6 +434,16 @@ describe('冲突比较差异 tab 挡在编辑器组前面时后退', () => {
     expect(active()).toBe(A);
     expect(dock.editorShown()).toBe(true);
   });
+
+  // 第 268 轮:焦点在同组终端里(终端挡在差异 tab 前)同样算挡住;此前后退回到 b
+  it('焦点在同组终端里(终端挡在差异 tab 前)→ 后退同样先露出冲突文件', async () => {
+    open(B);
+    open(A);
+    const dock = coverEditorGroupWithDiffTab(A, { terminalInFront: true });
+    await navigateBack();
+    expect(active()).toBe(A);
+    expect(dock.editorShown()).toBe(true);
+  });
 });
 
 describe('文件删除 / 移动、工作区切换', () => {

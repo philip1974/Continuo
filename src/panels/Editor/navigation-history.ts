@@ -33,7 +33,7 @@ import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
 import { openFileOrNotify } from '@/notifications/notify-open-failed';
 import { basenamePreserveTrailing } from '@/panels/Explorer/path-utils';
 import type { TextEncodingId } from '../../../electron/shared/text-encoding';
-import { commandEditorGroupId, visibleCommandEditorGroupId } from './editor-groups-actions';
+import { commandEditorGroupId, isEditorGroupCoveredByEditorArea } from './editor-groups-actions';
 import { editorGroupForOpen } from './editor-open-group';
 import { captureEditorFocusIntent, type EditorFocusIntent } from './editor-focus-registry';
 import { openFileByPath } from './editor-file-actions';
@@ -357,10 +357,11 @@ async function revealLocation(
 
 /**
  * 冲突比较差异 tab 等编辑器区面板挡住了触发窗口的编辑器组 → 该组的活动 tab(后退的第一步:露出它)。VSCode 里差异编辑器是活动编辑器、
- * 在导航栈顶,后退回到冲突文件;这里差异 tab 不记入栈(前进回不到它),栈不动。
+ * 在导航栈顶,后退回到冲突文件;这里差异 tab 不记入栈(前进回不到它),栈不动。焦点在同组终端里(终端在差异 tab 前)也算挡住
+ *(isEditorGroupCoveredByEditorArea)。
  */
 function coveredEditorLocation(groupId: string | undefined): NavigationLocation | undefined {
-  if (groupId === undefined || visibleCommandEditorGroupId() !== undefined) return undefined;
+  if (groupId === undefined || !isEditorGroupCoveredByEditorArea(groupId)) return undefined;
   const path = groupActiveTabIdOf(useEditorStore.getState(), groupId);
   return path === null ? undefined : { groupId, path };
 }

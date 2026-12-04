@@ -343,6 +343,24 @@ describe('dock ↔ 编辑器组同步', () => {
     sub.dispose();
   });
 
+  // 第 268 轮:VSCode 点差异编辑器激活它所在的组;此前点差异 tab 不改活动组,⌃Tab / ⌃- 改的是另一个组
+  it('dock 激活冲突比较差异 tab → 其来源组成为活动编辑器组;来源组已不在 → 不变', () => {
+    useEditorStore.getState().openTab(createTab(A, 'a'));
+    const dock = fakeDock(['editor']);
+    setDockApi(asApi(dock));
+    const sub = trackEditorGroups(asApi(dock));
+    splitEditor('right');
+    dock.activate(dock.getPanel('editor')!);
+    const diff = (groupId: string) =>
+      ({ id: `conflict-diff:${A}`, view: { contentComponent: 'conflict-diff' }, params: { tabId: A, groupId } }) as unknown as FakePanel;
+    dock.activate(diff('editor:2'));
+    expect(useEditorStore.getState().activeGroupId).toBe('editor:2');
+    dock.activate(dock.getPanel('editor')!);
+    dock.activate(diff('editor:9'));
+    expect(useEditorStore.getState().activeGroupId).toBe('editor');
+    sub.dispose();
+  });
+
   it('单例去重不关闭编辑器组面板 editor:2', () => {
     const dock = fakeDock(['editor', 'editor:2']);
     closeDuplicateSingletonPanels(asApi(dock), { get: () => ({}) });
