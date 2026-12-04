@@ -549,6 +549,61 @@ describe('afterDelay:后台脏 tab 各自按延迟保存', () => {
       await settle(5_000);
       expect(callsFor(save, '/w/x.ts')).toBe(1);
     });
+
+    // 第 233 轮 A1:窗口失焦 / 打开自动保存的批量保存是同一族兄弟入口 —— 此前只看本组,每组各保存一次,也不看别组的暂停。
+    // 与后台计时同一口径:每个文档只由一个组负责(在任一组活动 → 该组活动 tab 的 scheduler),任一含它的组暂停 → 不保存。
+    describe('窗口失焦 / 打开自动保存的批量保存同样按文档全局一次', () => {
+      const win = settings({ mode: 'onWindowChange' });
+      const probesIn = (save: SaveTab, a1: string, a2: string, sx: AutoSaveSettings, paused1 = false) => (
+        <>
+          <Probe saveTab={save} opts={{ ...optsFor(a1, sx), groupId: 'g1', enabled: !paused1, paused: paused1 }} />
+          <Probe saveTab={save} opts={{ ...optsFor(a2, sx), groupId: 'g2' }} />
+        </>
+      );
+
+      it('两组都为后台:窗口失焦只保存一次', async () => {
+        twoGroups(['/w/a.ts', '/w/x.ts'], '/w/a.ts', ['/w/b.ts', '/w/x.ts'], '/w/b.ts');
+        const save = keepDirtySave();
+        render(probesIn(save, '/w/a.ts', '/w/b.ts', win));
+        setTab('/w/x.ts', { content: 'new', dirty: true });
+        blurWindow();
+        await settle();
+        expect(callsFor(save, '/w/x.ts')).toBe(1);
+      });
+
+      it('一组活动、一组后台:窗口失焦只保存一次', async () => {
+        twoGroups(['/w/x.ts'], '/w/x.ts', ['/w/a.ts', '/w/x.ts'], '/w/a.ts');
+        const save = keepDirtySave();
+        render(probesIn(save, '/w/x.ts', '/w/a.ts', win));
+        setTab('/w/x.ts', { content: 'new', dirty: true });
+        blurWindow();
+        await settle();
+        expect(callsFor(save, '/w/x.ts')).toBe(1);
+      });
+
+      it('含它的一组暂停(关闭确认框开着):别组窗口失焦也不保存它', async () => {
+        twoGroups(['/w/a.ts', '/w/x.ts'], '/w/a.ts', ['/w/b.ts', '/w/x.ts'], '/w/b.ts');
+        const save = keepDirtySave();
+        render(probesIn(save, '/w/a.ts', '/w/b.ts', win, true));
+        setTab('/w/x.ts', { content: 'new', dirty: true });
+        blurWindow();
+        await settle();
+        expect(callsFor(save, '/w/x.ts')).toBe(0);
+      });
+
+      it.each([
+        ['两组都为后台', ['/w/a.ts', '/w/x.ts'], '/w/a.ts', ['/w/b.ts', '/w/x.ts'], '/w/b.ts'],
+        ['一组活动、一组后台', ['/w/x.ts'], '/w/x.ts', ['/w/a.ts', '/w/x.ts'], '/w/a.ts'],
+      ] as const)('打开自动保存(%s):只保存一次', async (_name, g1, a1, g2, a2) => {
+        twoGroups([...g1], a1, [...g2], a2);
+        const save = keepDirtySave();
+        const view = render(probesIn(save, a1, a2, settings({ mode: 'off' })));
+        setTab('/w/x.ts', { content: 'new', dirty: true });
+        view.rerender(probesIn(save, a1, a2, settings({ mode: 'onFocusChange' })));
+        await settle();
+        expect(callsFor(save, '/w/x.ts')).toBe(1);
+      });
+    });
   });
 
   // 第 232 轮 A1:后台 tab 保存失败后只在它自己的内容再变化时重新计时(VSCode 只在工作副本内容 / 脏状态变化时排),不因 store 里

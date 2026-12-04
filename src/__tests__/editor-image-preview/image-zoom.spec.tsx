@@ -6,7 +6,12 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImageViewer } from '../../panels/Editor/ImageViewer';
-import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
+import {
+  clearEditorViewStates,
+  persistedEditorViewStateOf,
+  saveImageViewState,
+} from '../../panels/Editor/editor-view-state-cache';
+import { EditorGroupIdContext } from '../../panels/Editor/editor-group-context';
 import { rebindEditorRoots } from '../../panels/Editor/editor-root-registry';
 import { makeChildDocument } from '../_helpers/child-document';
 import { pinNavigatorPlatform } from '../_helpers/navigator-platform';
@@ -324,6 +329,35 @@ describe('图片预览缩放', () => {
       expect(container.querySelector('[data-image-viewer]')).toBe(viewer);
       expect(document.activeElement).toBe(viewer);
     });
+  });
+
+  // 第 233 轮:拆分后新组挂载时取用别组的状态(imageViewStateOf 回退)但不记成本组的 —— 初始比例不写、滚动 (0,0) 恢复不触发 scroll,
+  // 本组永远无条目:组 1 回适应 / 关图 / 重启后,组 2 切走切回变成组 1 的状态或适应。代码编辑器视图卸载时回写本组状态(同口径)。
+  it('拆分后新组挂载取到别组的状态 → 立即记成本组自己的(组 1 回适应后组 2 重挂仍 300%)', async () => {
+    const P = '/w/a.png';
+    const G1 = 'editor';
+    const G2 = 'editor:2';
+    const zoomed = { scale: 3, scrollLeft: 0, scrollTop: 0 } as const;
+    saveImageViewState(P, zoomed, G1);
+    const mountIn2 = async () => {
+      const r = render(
+        <EditorGroupIdContext.Provider value={G2}>
+          <ImageViewer tabId={P} filePath={P} />
+        </EditorGroupIdContext.Provider>,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      return r;
+    };
+    const first = await mountIn2();
+    expect(first.container.textContent).toContain('300%');
+    expect(persistedEditorViewStateOf(P, undefined, G2)).toEqual({ image: zoomed });
+    first.unmount();
+    // 组 1 按 0 回适应(写组 1 自己的条目)
+    saveImageViewState(P, { scale: 'fit', scrollLeft: 0, scrollTop: 0 }, G1);
+    const again = await mountIn2();
+    expect(again.container.textContent).toContain('300%');
   });
 
   it('「整个图像」三语都有', () => {

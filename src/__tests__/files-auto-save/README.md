@@ -39,13 +39,16 @@
 - `onFocusChange`:不按延迟保存;编辑器失焦(焦点移出该编辑器组面板:切到终端 / 资源管理器 / 别的编辑器组 / 命令面板)、切到同组另一个 tab、
   编辑器所在窗口失焦 → 保存(VSCode:活动编辑器切换 / 编辑器 onDidBlur / 窗口失焦 都触发 FOCUS_CHANGE 或 WINDOW_CHANGE)
 - `onWindowChange`:只在编辑器所在窗口失焦时保存;切 tab / 焦点移到同窗的终端不保存
-- 窗口失焦时保存该编辑器组里**全部**符合条件的脏 tab(VSCode saveAllDirtyAutoSaveables),不只活动 tab
+- 窗口失焦时保存该编辑器组里**全部**符合条件的脏 tab(VSCode saveAllDirtyAutoSaveables),不只活动 tab。同一文档在多个编辑器组
+  打开时与后台计时同一口径:只保存一次(在任一组是活动 tab 由该组活动 tab 负责,否则由同一窗口里第一个含它的组负责),任一含它的组
+  开着关闭确认框时不保存(第 233 轮 A1;下面「打开自动保存」同)
 - popout 子窗里的编辑器:按它所在的子窗失焦判断(子窗 → 主窗也算该子窗失焦)
 - 失焦保存前先把 Markdown 编辑视图尚未上抛的输入同步回写(否则最后 200ms 的输入不在保存内容里)
 - **打开自动保存时立即保存已有的脏文件**(VSCode `editorAutoSave.onDidChangeAutoSaveConfiguration` → `saveAllDirtyAutoSaveables`):
   自动保存设置变化(命令 / 文件菜单切换、设置页修改,含别的窗口改的)后 `files.autoSave` 不是 `off` → 每个编辑器组立即保存组内全部
   生效模式不是 off 的脏 tab(活动 tab 与后台 tab),不等延迟 / 失焦;跳过无标题、已删除、删除确认中的;磁盘冲突 / 写保护照常不覆盖、
   只提示一次。切到 `off`、`files.autoSave` 仍为 `off` 时只改 Markdown 覆盖、窗口打开时已开启(挂载)都不触发;关闭确认框开着时不保存。
+  同一文档在多个编辑器组打开时只保存一次
   多窗口各自保存自己的脏文件
 
 ### 3. 沿用既有规则(各触发方式一致)

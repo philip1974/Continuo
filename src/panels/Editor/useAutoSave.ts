@@ -106,27 +106,28 @@ function markBackgroundFailed(tabId: string, content: string | undefined, err: u
 }
 
 /**
- * 保存组内(除活动 tab,它走自己的 scheduler)生效模式满足 eligible 的脏 tab(VSCode saveAllDirtyAutoSaveables):窗口失焦 =
+ * 宿主 self 负责的后台 tab 中生效模式满足 eligible 的脏 tab 立即保存(VSCode saveAllDirtyAutoSaveables):窗口失焦 =
  * onFocusChange / onWindowChange 的;打开自动保存 = 生效模式不是 off 的。无标题(生效模式 off)/ 已删除 / 删除确认中的跳过。
+ * 与后台计时同一口径(见 reconcileBackgroundTimers):同一文档在多个组打开时只保存一次 —— 在任一组是活动 tab → 交给该组活动 tab
+ * 的 scheduler;任一含它的组暂停 → 不保存;否则由参与本次触发(participates)的第一个含它的组负责。
  */
 function saveBackgroundTabs(
-  saveTab: (tabId: string, opts?: SaveFileOptions) => Promise<unknown>,
-  groupId: string | undefined,
-  activeId: string | null,
-  settings: AutoSaveSettings,
+  self: BackgroundHost,
+  participates: (h: BackgroundHost) => boolean,
   eligible: (r: ResolvedAutoSave) => boolean,
 ): void {
   const s = useEditorStore.getState();
-  const tabs = groupId === undefined ? s.tabs : groupTabsOf(s, groupId);
-  const targets = tabs.filter(
-    (tab) =>
-      tab.id !== activeId &&
-      tab.dirty &&
-      !tab.orphaned &&
-      !isAutoSaveHeld(tab.filePath) &&
-      eligible(resolveAutoSave(tab.filePath, settings)),
-  );
-  for (const tab of targets) saveBackgroundTab(saveTab, tab.id);
+  const skip = heldBackTabs(s);
+  const claimed = new Set<string>();
+  for (const h of backgroundHosts) {
+    if (h !== self && !participates(h)) continue;
+    for (const tab of hostTabsOf(s, h)) {
+      if (skip.has(tab.id) || claimed.has(tab.id)) continue;
+      claimed.add(tab.id);
+      if (h !== self || !tab.dirty || tab.orphaned || isAutoSaveHeld(tab.filePath)) continue;
+      if (eligible(resolveAutoSave(tab.filePath, h.settings))) saveBackgroundTab(h.saveTab, tab.id);
+    }
+  }
 }
 
 /** 保存一个后台 tab(不重建已删除的文件);失败按 tab 去重提示。 */
@@ -155,8 +156,27 @@ interface BackgroundHost {
   groupId: string | undefined;
   settings: AutoSaveSettings;
   paused: boolean;
+  /** 组面板所在窗口(窗口失焦的批量保存只在同一窗口的组之间分配)。 */
+  hostWindow: Window | null;
 }
 const backgroundHosts = new Set<BackgroundHost>();
+
+type EditorStoreState = ReturnType<typeof useEditorStore.getState>;
+
+function hostTabsOf(s: EditorStoreState, h: BackgroundHost): readonly EditorTab[] {
+  return h.groupId === undefined ? s.tabs : groupTabsOf(s, h.groupId);
+}
+
+/** 不按后台保存的 tab:在任一组是活动 tab(由该组 scheduler 负责)、在任一暂停的组里(关闭确认框开着)。 */
+function heldBackTabs(s: EditorStoreState): Set<string> {
+  const skip = new Set<string>();
+  for (const h of backgroundHosts) {
+    const active = h.groupId === undefined ? s.activeTabId : groupActiveTabIdOf(s, h.groupId);
+    if (active !== null) skip.add(active);
+    if (h.paused) for (const t of hostTabsOf(s, h)) skip.add(t.id);
+  }
+  return skip;
+}
 let unsubBackgroundHosts: (() => void) | null = null;
 // 后台计时按文档(tab id)全局一份;到点后条目保留(timer 已触发),内容 / 延迟不变就不重排 —— 只有该 tab 内容再变才再计时。
 const backgroundTimers = new Map<string, { content: string | undefined; delayMs: number; timer: ReturnType<typeof setTimeout> }>();
@@ -169,16 +189,10 @@ const backgroundTimers = new Map<string, { content: string | undefined; delayMs:
  */
 function reconcileBackgroundTimers(): void {
   const s = useEditorStore.getState();
-  const tabsOf = (h: BackgroundHost): readonly EditorTab[] => (h.groupId === undefined ? s.tabs : groupTabsOf(s, h.groupId));
-  const skip = new Set<string>();
-  for (const h of backgroundHosts) {
-    const active = h.groupId === undefined ? s.activeTabId : groupActiveTabIdOf(s, h.groupId);
-    if (active !== null) skip.add(active);
-    if (h.paused) for (const t of tabsOf(h)) skip.add(t.id);
-  }
+  const skip = heldBackTabs(s);
   const keep = new Set<string>();
   for (const h of backgroundHosts) {
-    for (const t of tabsOf(h)) {
+    for (const t of hostTabsOf(s, h)) {
       if (skip.has(t.id) || keep.has(t.id) || !t.dirty || t.orphaned) continue;
       const failed = backgroundFailed.get(t.id);
       if (failed && (failed.sticky || failed.content === t.content)) continue;
@@ -413,25 +427,27 @@ export function useAutoSave(
     return () => root.removeEventListener('focusout', onFocusOut);
   }, [rootRef, saveOn]);
 
-  // 窗口失焦(onFocusChange / onWindowChange 都保存,VSCode WINDOW_CHANGE):活动 tab 经 scheduler flush,组内其余符合条件的
-  // 脏 tab 直接保存。按编辑器所在窗口判断(popout 子窗里的编辑器看子窗)。
-  const blurStateRef = useRef({ saveTab, groupId, tabId, settings, paused, saveOn });
-  blurStateRef.current = { saveTab, groupId, tabId, settings, paused, saveOn };
+  // 本组的后台保存宿主(afterDelay 后台计时、窗口失焦 / 打开自动保存的批量保存共用,见 reconcileBackgroundTimers / saveBackgroundTabs)
   const watchWindow = hostWindow ?? null;
+  const bgHostRef = useRef<BackgroundHost>({ saveTab, groupId, settings, paused, hostWindow: watchWindow });
+
+  // 窗口失焦(onFocusChange / onWindowChange 都保存,VSCode WINDOW_CHANGE):活动 tab 经 scheduler flush,其余符合条件的
+  // 脏 tab 直接保存(同一文档多组只保存一次,见 saveBackgroundTabs)。按编辑器所在窗口判断(popout 子窗里的编辑器看子窗)。
+  const blurStateRef = useRef({ paused, saveOn });
+  blurStateRef.current = { paused, saveOn };
   useEffect(() => {
     if (!watchWindow) return;
     const onBlur = (): void => {
       const st = blurStateRef.current;
       if (st.paused) return;
       if (st.saveOn !== null) flushActiveRef.current?.();
-      saveBackgroundTabs(st.saveTab, st.groupId, st.tabId, st.settings, savesOnWindowBlur);
+      saveBackgroundTabs(bgHostRef.current, (h) => h.hostWindow === watchWindow, savesOnWindowBlur);
     };
     watchWindow.addEventListener('blur', onBlur);
     return () => watchWindow.removeEventListener('blur', onBlur);
   }, [watchWindow]);
 
   // afterDelay 的后台 tab 计时(见 reconcileBackgroundTimers):本组登记为宿主,参数变化时更新并重排,卸载时注销。
-  const bgHostRef = useRef<BackgroundHost>({ saveTab, groupId, settings, paused });
   useEffect(() => {
     const host = bgHostRef.current;
     backgroundHosts.add(host);
@@ -442,22 +458,22 @@ export function useAutoSave(
     };
   }, []);
   useEffect(() => {
-    Object.assign(bgHostRef.current, { saveTab, groupId, settings, paused });
+    Object.assign(bgHostRef.current, { saveTab, groupId, settings, paused, hostWindow: watchWindow });
     reconcileBackgroundTimers();
-  }, [saveTab, groupId, tabId, settings, paused]);
+  }, [saveTab, groupId, tabId, settings, paused, watchWindow]);
 
   // 打开自动保存(VSCode editorAutoSave.onDidChangeAutoSaveConfiguration):自动保存设置变化后 files.autoSave 不是 off → 立即保存本组
   // 全部符合条件的脏 tab(活动 tab 经 scheduler flush;此 effect 在 schedule effect 之后,新模式下的排队已就绪),不等延迟 / 失焦。
-  // 挂载不算变化;设置跨窗同步,各窗口的编辑器组各自保存自己的 tab。暂停期间(关闭确认框开着)不保存。
+  // 挂载不算变化;设置跨窗同步,各窗口的编辑器组各自保存自己的 tab(同一文档多组只保存一次,见 saveBackgroundTabs)。
+  // 暂停期间(关闭确认框开着)不保存。
   const seenSettingsRef = useRef(settings);
   useEffect(() => {
     const prev = seenSettingsRef.current;
     seenSettingsRef.current = settings;
     if (sameAutoSaveSettings(prev, settings) || settings.mode === 'off') return;
-    const st = blurStateRef.current;
-    if (st.paused) return;
+    if (blurStateRef.current.paused) return;
     flushActiveRef.current?.();
-    saveBackgroundTabs(st.saveTab, st.groupId, st.tabId, st.settings, (r) => r.mode !== 'off');
+    saveBackgroundTabs(bgHostRef.current, () => true, (r) => r.mode !== 'off');
   }, [settings]);
 }
 

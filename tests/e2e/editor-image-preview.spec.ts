@@ -337,6 +337,36 @@ test.describe('图片拆分 / 移到下一组:目标组保持比例与滚动', (
     await expect(groups(window).nth(1).locator('[data-image-viewer]')).toBeVisible({ timeout: 10_000 });
     await expectKept(groups(window).nth(1));
   });
+
+  // 第 233 轮:新组取用了源组的状态却没记成自己的(初始比例不写、滚动 (0,0) 不触发 scroll)→ 源组回适应后,新组切走切回也变成适应。
+  test('小图拆分后源组回适应:新组切走切回仍是自己的 300%', async ({ window, workspaceRoot }) => {
+    writeFileSync(path.join(workspaceRoot, 'z.png'), makePng(64, 48));
+    writeFileSync(path.join(workspaceRoot, 't.txt'), 'text\n');
+    await openWorkspaceFile(window, ['z.png']);
+    const g1 = groups(window).nth(0);
+    const viewer1 = g1.locator('[data-image-viewer]');
+    await expect.poll(() => viewer1.locator('img').evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 }).toBe(64);
+    await viewer1.focus();
+    for (let i = 0; i < 3; i++) await viewer1.press('+'); // 100 → 150 200 300(小图不出滚动条)
+    await expect(g1.getByText(/64x48 · /)).toContainText(' 300%');
+    await window.keyboard.press('ControlOrMeta+Backslash');
+    await expect(groups(window)).toHaveCount(2, { timeout: 10_000 });
+    const g2 = groups(window).nth(1);
+    await expect(g2.getByText(/64x48 · /)).toContainText(' 300%', { timeout: 10_000 });
+    // 组 1 回适应
+    await viewer1.focus();
+    await viewer1.press('0');
+    await expect(g1.getByText(/64x48 · /)).toContainText(/整个图像|Whole Image|전체 이미지/);
+    // 组 2:z.png 转常驻(双击 tab),打开 t.txt 切走再点回 z.png
+    const z2 = g2.getByRole('tab').filter({ hasText: 'z.png' });
+    await z2.dblclick();
+    await g2.locator('[data-image-viewer]').focus();
+    await openWorkspaceFile(window, ['t.txt']);
+    await expect(g2.locator('.cm-content')).toBeVisible({ timeout: 10_000 });
+    await expect(z2).toHaveCount(1);
+    await z2.click();
+    await expect(g2.getByText(/64x48 · /)).toContainText(' 300%', { timeout: 10_000 });
+  });
 });
 
 test('焦点不在图片视图时,第一下点击只激活(聚焦)不缩放,再点才放大(VSCode imagePreview)', async ({ window, workspaceRoot }) => {

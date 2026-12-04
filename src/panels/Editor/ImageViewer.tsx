@@ -242,7 +242,12 @@ export function ImageViewer({ tabId, filePath, reloadKey }: ImageViewerProps) {
     if (!root || pendingScrollRef.current) return;
     saveImageViewState(tabId, { scale: scaleRef.current, scrollLeft: root.scrollLeft, scrollTop: root.scrollTop }, groupId);
   };
-  // 挂载时的比例不必再记(未缩放过的图片不留状态)
+  // 挂载时取到的状态(可能来自别的组 / 不分组的回退值,见 imageViewStateOf)立即记成本组自己的:初始比例不触发上面的记录、
+  // 滚动 (0,0) 恢复也不触发 scroll,否则本组一直没有条目,别组改动 / 关图 / 重启后切回就变了(代码编辑器卸载时同样回写本组状态)。
+  // 未缩放过的图片(取不到状态)不留状态。
+  useEffect(() => {
+    if (initialView) saveImageViewState(tabId, initialView, groupId);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const scaleSavedRef = useRef(scale);
   useEffect(() => {
     if (scaleSavedRef.current === scale) return;
