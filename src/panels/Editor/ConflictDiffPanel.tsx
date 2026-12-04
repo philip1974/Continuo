@@ -4,6 +4,7 @@
 //   宽度跨过阈值时重建视图 —— 「你的版本」就是 store 里的文档,重建只换视图,内容 / 光标 / 焦点照旧。
 // - 左:磁盘当前内容,只读(可聚焦、可选中复制);磁盘再次变化(dir-changed 命中该文件 / watcher 恢复)→ 重读并更新。
 // - 右:你的版本 = 编辑器 store 里的同一文档:这里输入即改原 tab(原 tab 同步变脏 / 变化),原 tab 里的编辑也同步过来。
+//   两向都同编辑器组之间:传原始修改、不进对方撤销栈(各自只撤自己的输入,见 CodeEditor shareDocChange)。
 // - 逐行高亮 + 行内差异(@codemirror/merge highlightChanges);上一处 / 下一处差异(工具栏按钮,编辑器内 Alt+F5 / Shift+Alt+F5,
 //   同 VSCode workbench.action.compareEditor.nextChange / previousChange),移动「你的版本」的光标,导航后读屏播报「第 n 处差异
 //   (共 m 处),第 L 行」;工具栏的差异数 / 第几处按「你的版本」的光标算,差异块变化(含磁盘版本更新)即刷新。
@@ -25,7 +26,7 @@ import {
   originalDocChangeEffect,
   unifiedMergeView,
 } from '@codemirror/merge';
-import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state';
+import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, Transaction, type Extension } from '@codemirror/state';
 import { EditorView, keymap, type ViewUpdate } from '@codemirror/view';
 import { Button, IconButton } from '@/design';
 import { useLocale, useT } from '@/i18n/react';
@@ -64,9 +65,17 @@ import {
 } from '@/plugins/settings/core-setting-specs';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from './editor-font-zoom';
 import { codeMirrorContentLabel, codeMirrorPhrases } from './codemirror-phrases';
-import { detectLineEnding, languageDescriptionFor, loadedLanguage, pickLanguage } from './CodeEditor';
+import {
+  detectLineEnding,
+  languageDescriptionFor,
+  loadedLanguage,
+  pickLanguage,
+  registerDocChangeReceiver,
+  shareDocChange,
+} from './CodeEditor';
 import { firstLineOf } from './vscode-language-config';
-import { minimalChange } from './minimal-change';
+import { documentChanges, minimalChange, selectionGrowingAtEdges } from './minimal-change';
+import { clearIfReloadTouched, clearUndoHistory } from './codemirror-undo-history';
 import { isMarkdownPath } from './editor-path-utils';
 import { findEditorFileTabById } from './editor-tab-lookup';
 import { readOptionsForTab } from './editor-encoding';
@@ -238,6 +247,9 @@ export const conflictDiffTheme = EditorView.theme({
   },
 });
 
+/** 「你的版本」不属于任何编辑器组(shareDocChange 按它排除发起组的缓存状态;不匹配任何组 → 各组缓存都套用)。 */
+const NO_GROUP = '';
+
 /** 当前视图:并排时 a = 磁盘(只读)、b = 你的版本;内联时只有 b(原文 = 磁盘版本)。 */
 interface DiffViews {
   readonly a: EditorView | null;
@@ -301,6 +313,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
   const onChunksRef = useRef(onChunksChanged);
   onChunksRef.current = onChunksChanged;
   const content = useEditorStore((s) => findEditorFileTabById(s.tabs, tabId)?.content ?? null);
+  const reloadEpoch = useEditorStore((s) => findEditorFileTabById(s.tabs, tabId)?.reloadEpoch ?? 0);
   // 字号含字体缩放(editor.action.fontZoomIn 等;BDD: src/__tests__/font-zoom/)
   const fontSize = useEditorFontSize();
   const fontStyle = useEditorFontStyle();
@@ -394,7 +407,10 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
         if (u.docChanged && !suppressEmit.current) {
           const doc = u.state.doc;
           const next = doc.sliceString(0, doc.length, eolRef.current);
+          const prev = lastSyncedRef.current;
           lastSyncedRef.current = next;
+          // 原始修改先套进各编辑器组的视图 / 缓存状态(不进它们的撤销栈;同编辑器组之间,见 CodeEditor shareDocChange)
+          if (prev !== null) shareDocChange(tabId, NO_GROUP, u.view, prev, next, u.changes);
           useEditorStore.getState().updateContent(tabId, next);
           // 该文件的断点随这次编辑移动(同 CodeEditor:发起编辑的视图做一次;各编辑器视图随后按 value 同步不再移动)
           moveBreakpointsWithEdit(tabId, u.startState.doc, u.changes, doc);
@@ -488,6 +504,26 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
       };
     }
     mvRef.current = views;
+    // 编辑器组里同一文档的修改:同编辑器组之间(CodeEditor attachView),版本对齐 → 原样套用原始修改,不进本侧撤销栈(本侧撤销只撤
+    // 本侧输入;第 262 轮 B 组:此前按单段差异进撤销栈,⌘Z 撤掉组里的输入、把组里刚撤掉的修改加回来,组里再重做就应用两次),
+    // 光标 / 选区按区段映射;对不上 → 由下面的内容同步处理
+    const mine = views.b;
+    const unregisterReceiver = registerDocChangeReceiver(tabId, mine, (prevText, nextText, changes) => {
+      if (lastSyncedRef.current !== prevText || changes.length !== mine.state.doc.length) return;
+      suppressEmit.current = true;
+      try {
+        clearIfReloadTouched(mine, changes, () =>
+          mine.dispatch({
+            changes,
+            selection: selectionGrowingAtEdges(mine.state.selection, changes),
+            annotations: Transaction.addToHistory.of(false),
+          }),
+        );
+      } finally {
+        suppressEmit.current = false;
+      }
+      lastSyncedRef.current = nextText;
+    });
     report(views.b);
     // 换布局重建:光标所在处滚回可见(新视图从顶部开始)
     if (selection) views.b.dispatch({ effects: EditorView.scrollIntoView(selection.main.head, { y: 'center' }) });
@@ -519,6 +555,7 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     const unregisterRoot = registerEditorRootRebind(rebind);
     return () => {
       unregisterRoot();
+      unregisterReceiver();
       // 换布局 / 卸载:记下「你的版本」的选区与焦点,重建时带过去
       selectionRef.current = views.b.state.selection;
       const focusedEl = host.ownerDocument.activeElement;
@@ -551,23 +588,40 @@ function MergeHost({ layout, tabId, filePath, diskText, onChunksChanged, navRef 
     mv.b.dispatch({ effects: originalDocChangeEffect(mv.b.state, ChangeSet.of(change, original.length)) });
   }, [diskText]);
 
-  // 原 tab 那边的编辑 / 程序化改内容 → 右侧套用(本视图输入的回声跳过)
+  // 原 tab 那边程序化改内容 / 磁盘重载 / 版本对不上的修改 → 右侧按细粒度差异套用(本视图输入的回声、已按原始修改套过的跳过)。
+  // 同 CodeEditor 的 value 同步:不进本侧撤销栈;重载只进某个编辑器组的撤销栈(reloadUndoGroupOf),本侧清空撤销历史。
+  // BDD: src/__tests__/editor-groups/
+  const appliedEpochRef = useRef(reloadEpoch);
   useEffect(() => {
+    const reload = reloadEpoch !== appliedEpochRef.current;
+    appliedEpochRef.current = reloadEpoch;
     const mv = mvRef.current;
     if (!mv || content === null || content === lastSyncedRef.current) return;
     eolRef.current = detectLineEnding(content);
     lastSyncedRef.current = content;
-    const cur = mv.b.state.doc.toString();
-    const next = mv.b.state.toText(content).toString();
+    const view = mv.b;
+    const cur = view.state.doc.toString();
+    const next = view.state.toText(content).toString();
     if (cur === next) return;
-    const change = minimalChange(cur, next) ?? { from: 0, to: cur.length, insert: next };
+    const changes = view.state.changes(documentChanges(cur, next));
+    const apply = (): void =>
+      view.dispatch({
+        changes,
+        selection: selectionGrowingAtEdges(view.state.selection, changes),
+        annotations: Transaction.addToHistory.of(false),
+      });
     suppressEmit.current = true;
     try {
-      mv.b.dispatch({ changes: change });
+      if (reload) {
+        apply();
+        clearUndoHistory(view);
+      } else {
+        clearIfReloadTouched(view, changes, apply);
+      }
     } finally {
       suppressEmit.current = false;
     }
-  }, [content]);
+  }, [content, reloadEpoch]);
 
   useEffect(() => {
     const mv = mvRef.current;

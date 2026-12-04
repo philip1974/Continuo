@@ -982,6 +982,7 @@
 - [`conflict-compare.spec.ts`](./editor-save-conflict-compare/conflict-compare.spec.ts)
 - [`conflict-dialog.spec.tsx`](./editor-save-conflict-compare/conflict-dialog.spec.tsx)
 - [`conflict-diff-editor-settings.spec.tsx`](./editor-save-conflict-compare/conflict-diff-editor-settings.spec.tsx)
+- [`conflict-diff-group-sync.spec.tsx`](./editor-save-conflict-compare/conflict-diff-group-sync.spec.tsx)
 - [`conflict-diff-model.spec.ts`](./editor-save-conflict-compare/conflict-diff-model.spec.ts)
 - [`conflict-diff-panel.spec.tsx`](./editor-save-conflict-compare/conflict-diff-panel.spec.tsx)
 - [`conflict-diff-persistence.spec.ts`](./editor-save-conflict-compare/conflict-diff-persistence.spec.ts)

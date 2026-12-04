@@ -16,6 +16,11 @@
    面板类型注册为 hidden(不进 Dock「⋯」菜单,插件 app.dock.openPanel 按 type 打开也忽略)+ multiInstance。
 3. 差异视图(懒加载 chunk,@codemirror/merge):
    - 左 = 磁盘当前内容,只读(可聚焦);右 = 原 tab 的同一文档:右侧输入即改原 tab(变脏、内容同步),原 tab 的编辑也同步到右侧。
+     两向同步与编辑器组之间同一机制(见 `editor-groups` README「共享文档方案」;第 262 轮 B 组):传原始修改、不进对方撤销栈 ——
+     右侧 ⌘Z 只撤右侧的输入,组里 ⌘Z 只撤组里的输入,任意撤销 / 重做序列都不把同一修改应用两次(此前右侧按单段差异把组里的修改
+     记进自己的撤销栈:组里输入 `Y` 撤掉后右侧 ⌘Z 把 `Y` 加回来,组里再重做成 `YY`;右侧 ⌘Z 撤掉组里的输入);多处编辑按区段套用,
+     对侧光标 / 选区随之映射(不被整体替换挤走)。版本对不上 / 程序化改内容按细粒度差异套用,同样不进右侧撤销栈;磁盘重载 / 还原
+     只进编辑器组的撤销栈,右侧清空撤销历史。
    - 增删指示符(VSCode `diffEditor.renderIndicators` 默认开):并排时左侧变更行 gutter「−」、右侧「+」;内联时磁盘版本的只读块
      每行一个「−」、你的版本的变更行「+」(gutter 12px 淡底 + git 装饰色遮罩字形);强制颜色下 gutter `forced-color-adjust: none`
      + `Canvas` 底 `CanvasText` 字形,不只靠红绿底色区分。
@@ -108,6 +113,7 @@
 | `conflict-dialog.spec.tsx` | 契约 1 |
 | `conflict-compare.spec.ts` | 契约 2、4、5 |
 | `conflict-diff-panel.spec.tsx` | 契约 3(含并排视口滚进未改动大段后下一帧重算对齐占位) |
+| `conflict-diff-group-sync.spec.tsx` | 契约 3(右侧与编辑器组同一文档:各自只撤自己的输入、重载不进右侧撤销栈、多处编辑光标映射) |
 | `conflict-diff-editor-settings.spec.tsx` | 契约 3(两侧跟随换行 / 行号 / 行高设置,并排与内联) |
 | `src/panels/Editor/editor-line-layout.ts` | 行高 / 行号主题片段(冲突比较、搜索编辑器共用) |
 | `conflict-diff-persistence.spec.ts` | 契约 2(标题随语言)、6 |

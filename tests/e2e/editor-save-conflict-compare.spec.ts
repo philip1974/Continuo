@@ -177,6 +177,79 @@ test('冲突 → 比较 → 使用磁盘版本(放弃我的更改)', async ({ wi
   expect(await readFile(file, 'utf8')).toBe(THEIRS);
 });
 
+// 第 262 轮 B 组:「你的版本」一侧与编辑器组之间同步走组间同一机制(原始修改、不进对方撤销栈)。BDD:
+// src/__tests__/editor-save-conflict-compare/conflict-diff-group-sync.spec.tsx
+// evaluate 的回调在页面里运行,不能引用这里的函数:每处内联取视图
+type CmView = { state: { doc: { toString(): string }; selection: { main: { head: number } } }; dispatch(spec: unknown): void };
+type CmEl = { cmTile: { root: { view: CmView } } };
+const docOf = (cm: ReturnType<typeof mineSide>): Promise<string> =>
+  cm.evaluate((el) => (el as unknown as CmEl).cmTile.root.view.state.doc.toString());
+const group1 = (window: Page) => window.locator('[data-editor-panel-root]').first().locator('.cm-content');
+
+/** a.ts ⌘\ 拆两组,组 2 输入使脏,外部改盘,⌘S →「比较」(差异 tab 叠在组 2 上,组 1 可见)。 */
+async function splitDirtyCompare(window: Page, workspaceRoot: string): Promise<void> {
+  await window.locator('text=src').first().click();
+  await window.locator('text=a.ts').first().click();
+  const cm = window.locator('.cm-content').first();
+  await expect(cm).toBeVisible({ timeout: 10_000 });
+  await cm.click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(window.locator('[data-editor-panel-root]')).toHaveCount(2, { timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('// mine\n');
+  await expect(window.locator(EDITOR_UNSAVED_CHANGES_SELECTOR).first()).toBeVisible({ timeout: 5_000 });
+  await conflictThenCompare(window, path.join(workspaceRoot, 'src/a.ts'), THEIRS);
+  await expect(group1(window)).toBeVisible();
+  await expect.poll(() => docOf(mineSide(window))).toBe('export const a = 1;\n// mine\n');
+}
+
+test('冲突比较「你的版本」不撤别组输入:组 1 输入 Y 撤掉后差异右侧 ⌘Z 不加回、组 1 重做不出现 YY;差异右侧 ⌘Z 不撤组 1 的 Q', async ({
+  window,
+  workspaceRoot,
+}) => {
+  test.setTimeout(60_000);
+  await splitDirtyCompare(window, workspaceRoot);
+  const g1 = group1(window);
+  const base = 'export const a = 1;\n// mine\n';
+  await g1.click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.type('Y');
+  await expect.poll(() => docOf(mineSide(window))).toBe(`Y${base}`);
+  await window.waitForTimeout(800);
+  await window.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => docOf(g1)).toBe(base);
+  await mineSide(window).click();
+  await window.keyboard.press('ControlOrMeta+z');
+  await window.waitForTimeout(300);
+  expect(await docOf(mineSide(window))).toBe(base); // 修复前 `Y` 回来
+  await g1.click();
+  await window.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(() => docOf(g1)).toBe(`Y${base}`); // 修复前 `YY…`
+  expect(await docOf(mineSide(window))).toBe(`Y${base}`);
+
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.type('Q');
+  await expect.poll(() => docOf(mineSide(window))).toBe(`QY${base}`);
+  await mineSide(window).click();
+  await window.keyboard.press('ControlOrMeta+z');
+  await window.waitForTimeout(300);
+  expect(await docOf(g1)).toBe(`QY${base}`); // 修复前组 1 的 Q 被撤掉
+});
+
+test('组 1 多光标多处输入:差异右侧按原始修改套用,夹在两处之间的光标留在原处', async ({ window, workspaceRoot }) => {
+  test.setTimeout(60_000);
+  await splitDirtyCompare(window, workspaceRoot);
+  // 差异右侧光标放在第 1 行中间(`export |const`)
+  await mineSide(window).evaluate((el) => (el as unknown as CmEl).cmTile.root.view.dispatch({ selection: { anchor: 7 } }));
+  const g1 = group1(window);
+  await g1.click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+ArrowDown' : 'Control+Alt+ArrowDown');
+  await window.keyboard.type('X');
+  await expect.poll(() => docOf(mineSide(window))).toBe('Xexport const a = 1;\nX// mine\n');
+  expect(await mineSide(window).evaluate((el) => (el as unknown as CmEl).cmTile.root.view.state.selection.main.head)).toBe(8); // 修复前整体替换挤到 0
+});
+
 test('Markdown 冲突 → 比较(按源码文本);磁盘再次变化 → 左侧更新', async ({ window, workspaceRoot }) => {
   await waitForTestHooks(window);
   // 拉长自动保存延迟:冲突前不让 Markdown 自动保存抢先写盘

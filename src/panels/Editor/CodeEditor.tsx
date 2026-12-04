@@ -417,13 +417,30 @@ const CODE_EDITOR_LAYOUT_THEME: Extension = EditorView.theme({
 // 修改以**原始 ChangeSet** 套进同一文档的其它视图(及别组缓存着的状态),不在接收端按文本重新求差异 —— 差异算法分不清「别组插在
 // 这里的新行」和「本组刚插的那行」,本组撤销历史随之映射错位(第 91 轮审计:两组在同一处各加一行,⌘Z 把行拼坏)。
 // 按内容版本对齐:接收方的文档就是发起方修改前的内容(prev)才套;对不上的留给 value 同步按内容差异处理。BDD: src/__tests__/editor-groups/
+// 冲突比较的「你的版本」一侧(ConflictDiffPanel)同样登记为接收方、经 shareDocChange 发出(不属于任何组)。
+// BDD: src/__tests__/editor-save-conflict-compare/conflict-diff-group-sync.spec.tsx
 
 /** 同一文档的另一个视图把内容 prev 改成 next(changes 是它的原始修改)→ 本视图套用。 */
-type DocChangeReceiver = (prev: string, next: string, changes: ChangeSet) => void;
+export type DocChangeReceiver = (prev: string, next: string, changes: ChangeSet) => void;
 /** 每个文档(tab id)挂着的视图及其接收函数。 */
 const docChangeReceivers = new Map<string, Map<EditorView, DocChangeReceiver>>();
 
-function shareDocChange(tabId: string, groupId: string, from: EditorView, prev: string, next: string, changes: ChangeSet): void {
+/** 登记 view 接收同一文档(tabId)别的视图的原始修改;返回注销函数。 */
+export function registerDocChangeReceiver(tabId: string, view: EditorView, receive: DocChangeReceiver): () => void {
+  const receivers = docChangeReceivers.get(tabId) ?? new Map<EditorView, DocChangeReceiver>();
+  docChangeReceivers.set(tabId, receivers);
+  receivers.set(view, receive);
+  return () => {
+    receivers.delete(view);
+    if (receivers.size === 0 && docChangeReceivers.get(tabId) === receivers) docChangeReceivers.delete(tabId);
+  };
+}
+
+/**
+ * view(在 groupId 组;冲突比较不属于任何组,传不匹配任何组的 id)把文档 prev 改成 next:原始修改套进同一文档的其它视图
+ * 与各组缓存着的状态(不进它们的撤销栈)。
+ */
+export function shareDocChange(tabId: string, groupId: string, from: EditorView, prev: string, next: string, changes: ChangeSet): void {
   const receivers = docChangeReceivers.get(tabId);
   if (receivers) {
     for (const [view, receive] of [...receivers]) if (view !== from) receive(prev, next, changes);
@@ -640,9 +657,7 @@ export function CodeEditor({
   const attachView = (view: EditorView) => {
     // 同一文档另一个视图的修改:版本对齐(本视图的文档就是对方修改前的内容)→ 原样套用,不进本组撤销栈(本组撤销只撤本组的输入,
     // 已有历史按原始修改精确映射);光标 / 选区随之映射,恰在边上的插入并入(同 value 同步)。对不上 → 不套,由 value 同步处理。
-    const receivers = docChangeReceivers.get(tabId) ?? new Map<EditorView, DocChangeReceiver>();
-    docChangeReceivers.set(tabId, receivers);
-    receivers.set(view, (prev, next, changes) => {
+    const unregisterReceiver = registerDocChangeReceiver(tabId, view, (prev, next, changes) => {
       if (lastSyncedValueRef.current !== prev || changes.length !== view.state.doc.length) return;
       suppressNextChange.current = true;
       // 碰到本组栈里重载改动的区段 → 清空本组撤销历史(重载落点有歧义,见 codemirror-undo-history 的 reloadRanges)
@@ -665,8 +680,7 @@ export function CodeEditor({
       unregisterRoot();
       unregisterFocus();
       useEditorStore.getState().unregisterView(tabId, view);
-      receivers.delete(view);
-      if (receivers.size === 0 && docChangeReceivers.get(tabId) === receivers) docChangeReceivers.delete(tabId);
+      unregisterReceiver();
       clearEditorSelectionStatus(tabId, groupId);
       view.destroy();
       viewRef.current = null;
