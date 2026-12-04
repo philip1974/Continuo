@@ -44,10 +44,12 @@ afterEach(() => {
 });
 
 describe('终端右键菜单', () => {
-  it('五项:拆分终端 / 复制 / 粘贴 / 全选 / 清除终端;无选区时复制不可用', () => {
+  // 「清除」:VSCode terminalMenus.ts TerminalInstanceContext 的标题 localize('workbench.action.terminal.clear', "Clear")
+  //(中文包「清除」、韩文包「지우기」),命令面板里才是「清除终端」。
+  it('五项:拆分终端 / 复制 / 粘贴 / 全选 / 清除;无选区时复制不可用', () => {
     open(actions());
     const items = screen.getAllByRole('menuitem').map((el) => el.textContent);
-    expect(items).toEqual(['拆分终端', '复制', '粘贴', '全选', '清除终端']);
+    expect(items).toEqual(['拆分终端', '复制', '粘贴', '全选', '清除']);
     expect((screen.getByRole('menuitem', { name: '复制' }) as HTMLButtonElement).disabled).toBe(true);
   });
   it('有选区时复制可用,选中执行对应动作', () => {
@@ -60,7 +62,7 @@ describe('终端右键菜单', () => {
   it.each([
     ['粘贴', 'paste'],
     ['全选', 'selectAll'],
-    ['清除终端', 'clear'],
+    ['清除', 'clear'],
   ] as const)('「%s」→ %s', (label, key) => {
     const a = actions();
     open(a);
@@ -103,14 +105,33 @@ describe('终端右键菜单', () => {
     const { zh } = await import('../../../electron/shared/i18n-locales/zh');
     const { ko } = await import('../../../electron/shared/i18n-locales/ko');
     for (const cat of [en, zh, ko] as Array<Record<string, string>>) {
-      for (const k of ['copy', 'paste', 'select_all', 'copy_failed', 'paste_failed']) {
+      for (const k of ['copy', 'paste', 'select_all', 'clear', 'copy_failed', 'paste_failed']) {
         expect(cat[`panels.terminal.ctx.${k}`]).toBeTruthy();
       }
     }
   });
 });
 
-describe('「清除终端」右侧显示键位(VSCode 终端右键同显示 ⌘K)', () => {
+// VSCode terminalActions.ts SelectAll:primary 0(Ctrl+A 留给 shell 回行首)、mac ⌘A → 菜单「全选」mac 显示 ⌘A,其它平台不显示。
+// Continuo 终端的 ⌘A 是 xterm 内置(mac ⌘A 即全选,不经命令注册表,不可改绑)→ 固定键位提示。
+describe('「全选」右侧键位:mac ⌘A,Windows / Linux 不显示', () => {
+  const shortcut = () =>
+    screen.getByRole('menuitem', { name: /^全选/ }).querySelector('.wm-menu-item__shortcut')?.textContent ?? null;
+  afterEach(() => {
+    delete (navigator as unknown as Record<string, unknown>).platform;
+  });
+  it('mac → ⌘A', () => {
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
+    open(actions());
+    expect(shortcut()).toBe('⌘A');
+  });
+  it('非 mac → 不显示', () => {
+    open(actions());
+    expect(shortcut()).toBeNull();
+  });
+});
+
+describe('「清除」右侧显示键位(VSCode 终端右键同显示 ⌘K)', () => {
   let original: CommandRegistry;
   beforeEach(() => {
     original = coApp.commands;
@@ -124,7 +145,7 @@ describe('「清除终端」右侧显示键位(VSCode 终端右键同显示 ⌘K
     useKeybindingsStore.setState({ overrides: {} });
   });
   const shortcut = () =>
-    screen.getByRole('menuitem', { name: '清除终端' }).querySelector('.wm-menu-item__shortcut')?.textContent ?? null;
+    screen.getByRole('menuitem', { name: /^清除/ }).querySelector('.wm-menu-item__shortcut')?.textContent ?? null;
 
   it('取当前生效绑定:默认 Ctrl+K(jsdom 非 mac);改键跟随;解绑不显示', () => {
     open(actions());

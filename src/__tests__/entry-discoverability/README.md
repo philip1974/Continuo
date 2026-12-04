@@ -88,7 +88,7 @@ VSCode `compositeBarActions` computeTitle 显示打开该视图的命令键位,�
 - `ui-entries.spec.tsx`:活动栏、设置筛选菜单、状态栏
 - `activity-active.spec.tsx`:活动栏「搜索」「运行和调试」激活态与再点收起(真实 dockview);「资源管理器」显示侧栏时聚焦
 
-相关:`hotkey-hints`(tab ✕「关闭 (⌘W)」、组「打开视图…」菜单的调试 / 输出键位)、`terminal-vscode-parity`(终端右键「清除终端 ⌘K」)、
+相关:`hotkey-hints`(tab ✕「关闭 (⌘W)」、组「打开视图…」菜单的调试 / 输出键位)、`terminal-vscode-parity`(终端右键「清除 ⌘K」)、
 `editor-preview-tab`(预览 tab 右键「保持打开」)、`app-menu-bar`(菜单结构总表)。
 
 ## 模块

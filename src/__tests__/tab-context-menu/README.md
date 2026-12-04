@@ -62,6 +62,11 @@
   - 点菜单外部:被点处拿到了焦点(主窗点编辑器正文)→ 以它为准;没拿到(popout 子窗:菜单打开期间子窗 body 是
     `pointer-events:none`(Radix 模态菜单,菜单卸载即还原、无残留),mousedown 落到 `<html>`,Chromium 不把焦点给被点处)
     → 回到 tab,键入不丢;再点正文即进编辑器。
+- **别的菜单开着时右键本 tab / 行**(`context-menu-reopen-focus.spec.ts`,e2e `context-menu-reopen-focus`):模态菜单令 body
+  `pointer-events:none`,按下不移动焦点,打开前的焦点是旧菜单的项(随之卸载)或 body → 新菜单关闭后焦点会落到 body、键盘失灵。
+  打开前(contextmenu,Radix 打开菜单之前)焦点已丢失或还在另一个菜单里时,把焦点给右键处最近的可聚焦元素(须在触发区内,
+  `focusContextMenuTargetIfLost`);焦点在别处(右键按下已决定)不动。VSCode:右键 tab / 行焦点移到该处,菜单关闭后回到它。
+  本外壳(编辑器 / dock tab、搜索结果、设置项、快捷键行)与资源管理器右键菜单共用;终端正文菜单关闭后总把焦点交回终端,不涉及。
 - 「重命名…」等随后打开自聚焦输入框的项仍是 `opensFocusedInput`(跳过还原);资源管理器右键「移到废纸篓」的确认框已由其
   `skipOnce` + FolderTree 接管焦点,不属本外壳。
 

@@ -1,4 +1,4 @@
-// 终端右键菜单(对齐 VSCode 终端右键菜单):拆分终端(Create 组,带键位)/ 复制(有选区才可用)/ 粘贴 / 全选 / 清除终端。
+// 终端右键菜单(对齐 VSCode 终端右键菜单):拆分终端(Create 组,带键位)/ 复制(有选区才可用)/ 粘贴 / 全选 / 清除。
 // 写法同 Explorer ContextMenu:Radix ContextMenu + design MenuItem(asChild)。终端不是可编辑元素,不走主进程通用编辑菜单。
 // 键盘 Shift+F10 / 菜单键由 useTerminal 在光标处派发 contextmenu 打开。
 // 右键行为按平台对齐 VSCode terminal.integrated.rightClickBehavior 默认值(`isMacintosh ? 'selectWord' : isWindows ? 'copyPaste' : 'default'`):
@@ -11,7 +11,8 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { MenuItem } from '@/design';
 import { useT } from '@/i18n';
 import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissContextMenu } from '@/lib/menu-surface';
-import { useRegisteredCommandHotkeyText } from '@/lib/hotkey-label';
+import { hotkeyText, useRegisteredCommandHotkeyText } from '@/lib/hotkey-label';
+import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { coApp } from '@/plugins/co-app';
 import {
   detectTerminalOs,
@@ -73,13 +74,16 @@ export function TerminalContextMenu({
 }) {
   const t = useT();
   const splitShortcut = useRegisteredCommandHotkeyText(coApp.commands, TERMINAL_SPLIT_COMMAND_ID);
-  // 「清除终端」右侧键位(VSCode 终端右键同显示 ⌘K;Windows / Linux 默认未绑定不显示),改键跟随
+  // 「清除」右侧键位(VSCode 终端右键同显示 ⌘K;Windows / Linux 默认未绑定不显示),改键跟随
   const clearShortcut = useRegisteredCommandHotkeyText(coApp.commands, TERMINAL_CLEAR_COMMAND.id);
   // 「复制」/「粘贴」右侧键位:VSCode 终端右键菜单的这两项就是 copySelection / paste 命令,显示其主键位 —— Windows / Linux
   // 复制 Ctrl+Shift+C(Windows 的 Ctrl+C 属于另一个命令 copyAndClearSelection,菜单不显示)、粘贴 Ctrl+V / Ctrl+Shift+V;
   // macOS 两命令无默认键(⌘C / ⌘V 走原生复制粘贴,见 terminal-hotkeys)→ 不显示。改键跟随。
   const copyShortcut = useRegisteredCommandHotkeyText(coApp.commands, TERMINAL_COPY_SELECTION_COMMAND_ID);
   const pasteShortcut = useRegisteredCommandHotkeyText(coApp.commands, TERMINAL_PASTE_COMMAND_ID);
+  // 「全选」右侧键位:VSCode terminalActions.ts SelectAll 只 mac 绑 ⌘A(Windows / Linux 的 Ctrl+A 留给 shell 回行首,不绑)。
+  // Continuo 终端的 mac ⌘A 是 xterm 内置全选,不经命令注册表(不可改绑)→ 固定键位提示。
+  const selectAllShortcut = detectPlatform() === 'mac' ? hotkeyText('mod+a', 'mac') : undefined;
   // 选了「拆分终端」:焦点要进新终端,关闭菜单时不把焦点交回本终端(否则本终端所在组重新变成活动组,新终端挂载时不再获焦)。
   const keepFocusAwayRef = useRef(false);
   // 打开时取一次:选区(mac 右键按下即选词,早于 contextmenu)与 portal 目标文档(popout 子窗的终端菜单画在子窗)。
@@ -153,10 +157,12 @@ export function TerminalContextMenu({
             <Item onSelect={actions.paste} shortcut={pasteShortcut}>
               {t('panels.terminal.ctx.paste')}
             </Item>
-            <Item onSelect={actions.selectAll}>{t('panels.terminal.ctx.select_all')}</Item>
+            <Item onSelect={actions.selectAll} shortcut={selectAllShortcut}>
+              {t('panels.terminal.ctx.select_all')}
+            </Item>
             <Menu.Separator className="my-1 h-px bg-line" />
             <Item onSelect={actions.clear} shortcut={clearShortcut}>
-              {t('commands.terminal.clear.title')}
+              {t('panels.terminal.ctx.clear')}
             </Item>
           </Menu.Content>
         </Menu.Portal>

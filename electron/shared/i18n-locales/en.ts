@@ -912,10 +912,11 @@ export const en = {
   'panels.terminal.rename_dialog.hint': 'Leave empty to show the name of the running program.',
   'panels.terminal.rename_dialog.confirm': 'Rename',
   'panels.terminal.rename_dialog.cancel': 'Cancel',
-  // 终端右键菜单(清除项复用 commands.terminal.clear.title)。
+  // 终端右键菜单(「清除」同 VSCode terminalMenus.ts TerminalInstanceContext 的短标题 Clear,命令面板仍是 Clear Terminal)。
   'panels.terminal.ctx.copy': 'Copy',
   'panels.terminal.ctx.paste': 'Paste',
   'panels.terminal.ctx.select_all': 'Select All',
+  'panels.terminal.ctx.clear': 'Clear',
   'panels.terminal.ctx.copy_failed': 'Could not copy to the clipboard',
   'panels.terminal.ctx.paste_failed': 'Could not read the clipboard',
   'panels.terminal.drag_drop.no_os_path':

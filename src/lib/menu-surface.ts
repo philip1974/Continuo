@@ -55,6 +55,22 @@ export function useDismissContextMenu(close: () => void): (content: HTMLElement 
   );
 }
 
+/**
+ * 挂到上下文菜单触发区的 contextmenu(在 Radix 打开菜单之前):焦点已丢失(body / 已脱离文档)或还在另一个菜单里时,把焦点给
+ * 右键处最近的可聚焦元素(须在触发区内)。菜单开着时右键别处:模态菜单令 body pointer-events:none,按下不移动焦点,打开前的
+ * 焦点是旧菜单的项(随之卸载)或 body,新菜单关闭后的焦点还原会落到 body(键盘失灵)。VSCode:右键行 / tab 焦点移到该处,
+ * 菜单关闭后回到它。焦点在别处(右键按下已决定)不动。BDD: src/__tests__/tab-context-menu/
+ */
+export function focusContextMenuTargetIfLost(e: { target: EventTarget; currentTarget: Element }): void {
+  const doc = e.currentTarget.ownerDocument;
+  const active = doc.activeElement;
+  const lost = active == null || active === doc.body || !active.isConnected || active.closest('[role="menu"]') !== null;
+  if (!lost) return;
+  // 子窗元素属子窗 realm:不用 instanceof Element
+  const target = (e.target as Partial<Element>).closest?.('[tabindex]') as HTMLElement | null | undefined;
+  if (target && e.currentTarget.contains(target)) target.focus({ preventScroll: true });
+}
+
 /** 菜单离视口底边至少留的距离(px)。 */
 export const MENU_VIEWPORT_MARGIN = 4;
 

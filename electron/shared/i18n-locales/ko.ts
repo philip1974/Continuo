@@ -893,6 +893,7 @@ export const ko: Record<TranslationKey, string> = {
   'panels.terminal.ctx.copy': '복사',
   'panels.terminal.ctx.paste': '붙여넣기',
   'panels.terminal.ctx.select_all': '모두 선택',
+  'panels.terminal.ctx.clear': '지우기',
   'panels.terminal.ctx.copy_failed': '클립보드에 복사할 수 없습니다',
   'panels.terminal.ctx.paste_failed': '클립보드를 읽을 수 없습니다',
   'panels.terminal.drag_drop.no_os_path':

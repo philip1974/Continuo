@@ -10,7 +10,7 @@ import { useCallback, useRef, useState, type KeyboardEvent, type ReactElement } 
 import { MenuItem } from '@/design';
 import { focusWithinOrLost } from '@/design/focus-within-or-lost';
 import { dispatchContextMenuAt, isContextMenuKey } from './context-menu-key';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissContextMenu } from './menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, focusContextMenuTargetIfLost, useDismissContextMenu } from './menu-surface';
 
 export type TabMenuEntry =
   | {
@@ -79,6 +79,9 @@ export function TabContextMenu({
         data-state={open ? 'open' : 'closed'}
         data-menu-open={menuActive ? '' : undefined}
         asChild
+        // 别的菜单开着时右键本处:焦点还在旧菜单 / 已丢失 → 先给到右键的 tab / 行(见 focusContextMenuTargetIfLost)。
+        // 捕获阶段:早于触发区自己的 contextmenu(搜索结果树据此设活动行,获焦时的「默认首行」不得盖过它)。
+        onContextMenuCapture={focusContextMenuTargetIfLost}
         onContextMenu={(e) => {
           // 记下打开前的焦点(右键按下 / Shift+F10 时在 tab 上),按触发区所在文档取 —— popout 子窗里全局 document 是主窗。
           // 不直接用 currentTarget:编辑器 tab 的触发区是 display:contents 包裹层,不可聚焦。

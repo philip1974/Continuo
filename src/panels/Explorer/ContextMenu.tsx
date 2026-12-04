@@ -5,7 +5,7 @@ import { ExplorerVisibleContext } from './visibility';
 import { createMenuFocusRestore, type MenuFocusRestore } from './menu-close-focus';
 import type { FileEntry } from '@/lib/fs/types';
 import { osVariantKey, useT } from '@/i18n';
-import { CONTEXT_MENU_CONTENT_CLASS_NAME, useDismissContextMenu } from '@/lib/menu-surface';
+import { CONTEXT_MENU_CONTENT_CLASS_NAME, focusContextMenuTargetIfLost, useDismissContextMenu } from '@/lib/menu-surface';
 import {
   filterVisible,
   isExplorerContextMenuItemVisible,
@@ -197,7 +197,14 @@ export function ContextMenu({
 
   return (
     <Menu.Root onOpenChange={onOpenChange}>
-      <Menu.Trigger data-state={open ? 'open' : 'closed'} data-menu-open={menuActive ? '' : undefined} asChild>
+      <Menu.Trigger
+        data-state={open ? 'open' : 'closed'}
+        data-menu-open={menuActive ? '' : undefined}
+        asChild
+        // 别的菜单开着时右键本行 / 空白处:焦点还在旧菜单 / 已丢失 → 先给到右键的行(树容器),Radix 关闭后据此还原。
+        // 捕获阶段:早于行 / 树自己的 contextmenu(同 TabContextMenu)
+        onContextMenuCapture={focusContextMenuTargetIfLost}
+      >
         {children}
       </Menu.Trigger>
       {open && (

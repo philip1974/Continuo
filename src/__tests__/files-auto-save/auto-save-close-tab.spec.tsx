@@ -125,6 +125,8 @@ async function closeTab(name: string) {
 }
 async function closeAll() {
   const first = document.querySelector<HTMLElement>('[role=tab]')!;
+  // 真实右键按下即聚焦 tab(菜单打开前焦点在 tab 上)
+  first.focus();
   fireEvent.contextMenu(first);
   await act(async () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Close All' }));
@@ -320,9 +322,19 @@ describe('批量关闭', () => {
   it('批量:前一个保存写盘期间又打了字 → 为它重新确认,选「取消」整批不关', async () => {
     setup([tab(A, true), tab(C, true)]);
     withEditorWriteBack(A);
-    mocks.typedDuringSave.set(A, 'mine more');
     await openPanel();
-    await closeAll();
+    // 右键按下即聚焦 tab(真实鼠标同),焦点随菜单打开离开编辑器 → onFocusChange 先保存一次;菜单开着时又改了
+    //(模拟),批量关闭的保存写盘期间又打了字
+    const first = document.querySelector<HTMLElement>('[role=tab]')!;
+    first.focus();
+    fireEvent.contextMenu(first);
+    await settle();
+    act(() => useEditorStore.getState().updateContent(A, 'mine again'));
+    mocks.typedDuringSave.set(A, 'mine more');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Close All' }));
+    });
+    await settle();
     expect(screen.getByText(saveTitle('a.ts'))).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: t('panels.explorer.confirm.cancel') }));

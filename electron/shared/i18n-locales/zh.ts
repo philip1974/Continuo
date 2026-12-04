@@ -885,6 +885,7 @@ export const zh: Record<TranslationKey, string> = {
   'panels.terminal.ctx.copy': '复制',
   'panels.terminal.ctx.paste': '粘贴',
   'panels.terminal.ctx.select_all': '全选',
+  'panels.terminal.ctx.clear': '清除',
   'panels.terminal.ctx.copy_failed': '无法复制到剪贴板',
   'panels.terminal.ctx.paste_failed': '无法读取剪贴板',
   'panels.terminal.drag_drop.no_os_path':
