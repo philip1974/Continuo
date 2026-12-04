@@ -3,6 +3,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { DockviewComponent, type SerializedDockview } from 'dockview-react';
 import { stripTerminalPanelsFromLayout } from '@/shell/dock/strip-terminal-layout';
+import { __resetReconcilerForTest, reconcileTerminalPanels } from '@/shell/dock/DockReconciler';
+import { panelIdFor } from '@/shell/dock/terminal-panel-id';
+import { makeSession } from '../dock-reconciler-windowid-filter/fixtures';
 
 // jsdom 无 ResizeObserver,dockview 构造时需要;布局尺寸与本规范无关,给空实现。
 class NoopResizeObserver {
@@ -76,6 +79,36 @@ describe('剥离终端后的布局交给真实 dockview fromJSON 恢复', () => 
     await dock.popoutRestorationPromise;
     await Promise.resolve();
     expect(dock.getGroupPanel('editor')?.group.id).toBe('1');
+  });
+
+  it('重载:编辑器组 [editor|t0] + 右侧拆分 [t1](活动组是 t1 的组)→ 恢复 + 重建终端后布局同重载前,再重载稳定', () => {
+    __resetReconcilerForTest();
+    const sessions = [makeSession('t0', { createdAt: 1 }), makeSession('t1', { createdAt: 2 })];
+    const term = (id: string) => ({ id: panelIdFor(id), component: 'terminal', title: id, params: { sessionId: id } });
+    const before = createDock();
+    before.layout(1000, 600, true);
+    before.addPanel({ id: 'editor', component: 'editor', title: 'README.md' });
+    before.addPanel({ ...term('t0'), position: { referencePanel: 'editor', direction: 'within' } });
+    before.addPanel({ ...term('t1'), position: { referencePanel: panelIdFor('t0'), direction: 'right' } });
+    before.getGroupPanel(panelIdFor('t1'))!.api.setActive();
+
+    /** 网格从左到右每组的面板 id(按 DOM 顺序)。 */
+    const columns = (dock: DockviewComponent) =>
+      [...dock.groups]
+        .sort((a, b) => (a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+        .map((g) => g.panels.map((p) => p.id));
+    const expected = [['editor', panelIdFor('t0')], [panelIdFor('t1')]];
+    expect(columns(before)).toEqual(expected);
+
+    let saved = before.toJSON();
+    for (let reload = 0; reload < 2; reload++) {
+      const dock = createDock();
+      dock.layout(1000, 600, true);
+      dock.fromJSON(stripTerminalPanelsFromLayout(saved)!);
+      reconcileTerminalPanels(dock.api, { previousSessions: [], nextSessions: sessions, hydrate: true });
+      expect(columns(dock)).toEqual(expected);
+      saved = dock.toJSON();
+    }
   });
 
   it('floating:grid 剪空后 editor 仍在浮动组中恢复', () => {

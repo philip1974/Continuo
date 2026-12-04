@@ -40,7 +40,13 @@ dockview 反序列化(`gridview._deserializeNode`)按**深度自动分配 orient
 - grid 被剪空但 floating / popout 仍有非终端 panel → grid root 保留为空 branch,布局照常持久化。
   (缺陷:默认布局下「+」开终端与 Editor 同组、再弹出 Editor → 旧实现整份返 `null`,重启回默认布局。)
 - `panels` map 同步剔除终端条目。
-- 悬空 `activeGroup`(指向被摘除的 group)→ 清除。
+- 悬空 `activeGroup`(指向被摘除的 group,如拆分出的终端组)→ 回退到首个可见、仍有面板的 grid 组,优先剥掉过终端的组
+  (第一个终端原先所在的组);没有这样的组(只剩浮动 / popout)才清除。
+  (缺陷:旧实现一律清除 → 恢复后没有活动组,`DockReconciler` 重建的第一个终端无参照,dockview 在网格最左新建组,
+  拆分终端随后插在它右边:重载前 `[编辑器|终端] [终端]` 重载后变成 `[终端] [终端] [编辑器]`,再重载保持错位。
+  回退后第一个终端作为 tab 回到原组、拆分终端回到其右侧,与重载前一致;VSCode 重载后布局原样恢复。)
+- `strip-terminal-layout-restore.spec.ts` 用真实 dockview `toJSON` → 剥离 → `fromJSON` → `reconcileTerminalPanels`(hydrate)
+  连续两次重载,验证上述拆分布局不变。
 - `floatingGroups` / `popoutGroups` 同样过滤 views,丢弃变空的组。
 - `tabGroups`(罕见)同步剔除终端 `panelIds`,丢弃变空的 tabGroup。
 - grid、floating、popout 三处都没有非终端 panel,或缺 `grid` 无法安全处理 → 返回 `null`(上层静默走默认布局,**不报错**)。

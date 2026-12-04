@@ -154,10 +154,21 @@ export function stripTerminalPanelsFromLayout(
     return next;
   };
 
+  // 悬空 activeGroup 的回退目标:首个可见且仍有面板的 grid 组,优先剥掉过终端的(第一个终端原先所在的组)。
+  let fallbackActiveGroupId: string | null = null;
+  let fallbackHadTerminals = false;
   const pruneNode = (node: GridNode): GridNode | null => {
     if (!node || typeof node !== 'object') return null;
     if (node.type === 'leaf') {
       const data = filterGroupData(node.data, { hidden: node.visible === false });
+      const keptViews = data?.views?.length ?? 0;
+      if (data && keptViews > 0 && node.visible !== false && typeof data.id === 'string' && !fallbackHadTerminals) {
+        const hadTerminals = keptViews < (node.data?.views?.length ?? 0);
+        if (fallbackActiveGroupId === null || hadTerminals) {
+          fallbackActiveGroupId = data.id;
+          fallbackHadTerminals = hadTerminals;
+        }
+      }
       return data ? { ...node, data } : null;
     }
     // branch:递归剪枝,丢弃变空的子节点;子节点全空则本 branch 也摘除。
@@ -243,9 +254,12 @@ export function stripTerminalPanelsFromLayout(
   // grid、floating、popout 三处都没有非终端 panel → 走默认布局。
   if (survivingViewCount === 0) return null;
 
-  // activeGroup 指向被整体摘除的 group → 清掉,避免 dockview 反序列化引用悬空 group。
+  // activeGroup 指向被整体摘除的 group(如拆分出的终端组)→ 回退到上面选出的 grid 组,没有则清掉,避免 dockview 反序列化
+  // 引用悬空 group。不能只清掉:没有活动组时 DockReconciler 重建的第一个终端无参照,dockview 在网格最左新建组,
+  // 编辑器组被挤到最右(VSCode 重载后布局原样恢复)。
   if (result.activeGroup && !survivingGroupIds.has(result.activeGroup)) {
-    delete result.activeGroup;
+    if (fallbackActiveGroupId !== null) result.activeGroup = fallbackActiveGroupId;
+    else delete result.activeGroup;
   }
 
   return result as unknown as SerializedDockview;

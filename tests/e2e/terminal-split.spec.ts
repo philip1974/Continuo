@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { TERMINAL_PANEL_TAB } from './helpers/editor';
+import { TERMINAL_PANEL_TAB, openWorkspaceFile } from './helpers/editor';
 import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
@@ -196,4 +196,53 @@ test('shell 不上报 OSC 7(macOS 默认 zsh、无用户插件):拆分仍继承�
   await expect.poll(async () => (await layout(win)).focused, { timeout: 10_000 }).toBe(newId);
   await expect.poll(() => activeText(win), { timeout: 15_000 }).not.toBe('');
   await expectCwdIsSub(win, ws);
+});
+
+/** 可见 dock 组(左到右)的全部 dock tab 面板 id。 */
+const columns = (page: Page): Promise<string[][]> =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('.dv-groupview')]
+      .map((g) => ({ g, r: g.getBoundingClientRect() }))
+      .filter(({ r }) => r.width > 0 && r.height > 0)
+      .sort((a, b) => a.r.left - b.r.left || a.r.top - b.r.top)
+      .map(({ g }) =>
+        [...g.querySelectorAll<HTMLElement>('[role=tab][data-panel-id]')].map((t) => t.getAttribute('data-panel-id')!),
+      ),
+  );
+
+/** 「重新加载窗口」(先 flush 布局再 webContents.reload),等新文档就绪。 */
+async function reloadWindow(win: Page): Promise<void> {
+  await win.evaluate(() => {
+    (window as unknown as { __beforeReload?: boolean }).__beforeReload = true;
+    void globalThis.__continuoTest!.executeCommand('workbench.action.reloadWindow');
+  });
+  await win.waitForFunction(() => !(window as unknown as { __beforeReload?: boolean }).__beforeReload, undefined, {
+    timeout: 15_000,
+  });
+  await win.waitForLoadState('domcontentloaded');
+  await expect.poll(() => win.evaluate(() => globalThis.__continuoTest !== undefined), { timeout: 15_000 }).toBe(true);
+}
+
+test('有拆分终端时重新加载窗口:编辑器组仍在左(第一个终端是其 tab),拆分终端仍在右;再重载不变', async () => {
+  test.setTimeout(120_000);
+  const { win } = await launch();
+  await openWorkspaceFile(win, ['a.ts']);
+  expect(await win.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  await expect(win.getByRole('tab', { name: TERMINAL_PANEL_TAB })).toHaveCount(1, { timeout: 20_000 });
+  const [first] = (await layout(win)).groups.flat();
+  await focusTerminal(win, first!);
+  await win.keyboard.press(SPLIT_KEY);
+  await expect.poll(async () => (await layout(win)).groups.length, { timeout: 20_000 }).toBe(2);
+  const second = (await layout(win)).groups[1]![0]!;
+  const before = await columns(win);
+  expect(before).toHaveLength(2);
+  // 左组:编辑器组面板 + 第一个终端(tab);右组:拆分终端
+  expect(before[0]).toContain(first);
+  expect(before[0]!.filter((id) => !id.startsWith('terminal-'))).toHaveLength(1);
+  expect(before[1]).toEqual([second]);
+
+  for (let reload = 0; reload < 2; reload++) {
+    await reloadWindow(win);
+    await expect.poll(() => columns(win), { timeout: 20_000 }).toEqual(before);
+  }
 });

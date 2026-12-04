@@ -366,7 +366,7 @@ describe('sanitizePersistedDockLayout terminal layout stripped (T7b)', () => {
         'terminal-1': { contentComponent: 'terminal' },
         'terminal-2': { contentComponent: 'terminal' },
       },
-      activeGroup: '2', // 指向只含终端的 group → 应被回退清除
+      activeGroup: '2', // 指向只含终端的 group → 应回退到存活的 group
     };
     const out = sanitizePersistedDockLayout(snapshot) as {
       panels: Record<string, unknown>;
@@ -384,8 +384,8 @@ describe('sanitizePersistedDockLayout terminal layout stripped (T7b)', () => {
     expect(leaf.views).toEqual(['editor']);
     // activeView 原指向 terminal-1 → 回退到 editor
     expect(leaf.activeView).toBe('editor');
-    // 悬空 activeGroup("2" 已摘除)被清除
-    expect(out.activeGroup).toBeUndefined();
+    // 悬空 activeGroup("2" 已摘除)回退到剥掉过终端的组 "1"(重建的终端回到原组,见 dock-terminal-layout-strip)
+    expect(out.activeGroup).toBe('1');
   });
 
   it('snapshot 仅含 terminal panel(无非终端残留)→ 返回 null(走默认)', async () => {

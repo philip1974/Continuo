@@ -110,14 +110,47 @@ describe('stripTerminalPanelsFromLayout', () => {
     expect(stripTerminalPanelsFromLayout(l)).toBeNull();
   });
 
-  it('悬空 activeGroup(指向被摘除的终端 group)→ 清除', () => {
+  it('悬空 activeGroup(指向被摘除的终端 group)→ 回退到首个可见的存活 grid 组(不清空:否则重建的终端落到网格最左新组,把编辑器挤到右边)', () => {
     const l = layout(
-      [leaf('1', ['editor'], 'editor'), leaf('2', ['term-1'], 'term-1')],
+      [leaf('4', []), leaf('1', ['editor'], 'editor'), leaf('2', ['term-1'], 'term-1')],
       {
         editor: { contentComponent: 'editor' },
         'term-1': { contentComponent: 'terminal' },
       },
       { activeGroup: '2' },
+    );
+    expect(out(l)!.activeGroup).toBe('1');
+  });
+
+  it('悬空 activeGroup → 优先回退到剥掉过终端的可见 grid 组(第一个终端原先所在的组)', () => {
+    const l = layout(
+      [
+        leaf('1', ['editor'], 'editor'),
+        leaf('2', ['editor-2', 'term-1'], 'term-1'),
+        leaf('3', ['term-2'], 'term-2'),
+      ],
+      {
+        editor: { contentComponent: 'editor' },
+        'editor-2': { contentComponent: 'editor' },
+        'term-1': { contentComponent: 'terminal' },
+        'term-2': { contentComponent: 'terminal' },
+      },
+      { activeGroup: '3' },
+    );
+    expect(out(l)!.activeGroup).toBe('2');
+  });
+
+  it('悬空 activeGroup 且 grid 没有可见的非空组(只剩浮动组)→ 清除', () => {
+    const l = layout(
+      [leaf('1', ['term-1'], 'term-1')],
+      {
+        editor: { contentComponent: 'editor' },
+        'term-1': { contentComponent: 'terminal' },
+      },
+      {
+        activeGroup: '1',
+        floatingGroups: [{ data: { id: '2', views: ['editor'], activeView: 'editor' }, position: {} }],
+      },
     );
     expect(out(l)!.activeGroup).toBeUndefined();
   });
