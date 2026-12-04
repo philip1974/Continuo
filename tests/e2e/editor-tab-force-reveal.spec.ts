@@ -108,3 +108,65 @@ test('两组:组 1 的 tab 栏滚开后点组 1 的编辑区激活它 → 组 1 
   await expect(cm1).toBeFocused();
   await expect.poll(async () => (await tabBar(list1)).activeInView).toBe(true);
 });
+
+/** 等两帧:同步的滚入(layout effect)与随后的尺寸观察回调都已发生。 */
+const settle = (page: Page): Promise<void> =>
+  page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+
+// VSCode:tab mousedown 直接打开该编辑器(被点的 tab 可见,不滚);标题区焦点不激活组,不会先把旧活动 tab 滚入。
+test('两组:组 2 获焦、组 1 的 tab 栏滚开后单击组 1 可见的 tab → 选中它且 tab 栏不跳', async ({
+  window,
+  workspaceRoot,
+  electronApp,
+}) => {
+  await openSixteen(window, workspaceRoot, electronApp);
+  const groups = window.locator('[data-editor-panel-root]');
+  await groups.nth(0).locator('.cm-content').click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(groups).toHaveCount(2, { timeout: 10_000 });
+  await expect(groups.nth(1).locator('.cm-content')).toBeFocused();
+  const list1 = groups.nth(0).getByRole('tablist', { name: EDITOR_TABS });
+  await expect.poll(async () => (await tabBar(list1)).max).toBeGreaterThan(0);
+
+  await scrollAway(list1);
+  const target = groups.nth(0).getByRole('tab', { name: name(2) });
+  await target.click();
+  await expect(target).toHaveAttribute('aria-selected', 'true');
+  await settle(window);
+  expect((await tabBar(list1)).scrollLeft).toBe(0);
+});
+
+// VSCode:主窗与辅助窗口的 EditorPart 各自 _activeGroup,子窗的组获焦 / 点回主窗都不让主窗唯一的组 setActive(不滚入)。
+test('组移到新窗口后,主窗 tab 栏滚开:点子窗编辑器、再点回主窗编辑区 → 主窗 tab 栏不动', async ({
+  window,
+  workspaceRoot,
+  electronApp,
+}) => {
+  test.setTimeout(120_000);
+  await openSixteen(window, workspaceRoot, electronApp);
+  const groups = window.locator('[data-editor-panel-root]');
+  const cm1 = groups.nth(0).locator('.cm-content');
+  await cm1.click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(groups).toHaveCount(2, { timeout: 10_000 });
+  await window.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.moveEditorGroupToNewWindow'));
+  await expect.poll(() => electronApp.windows().length, { timeout: 10_000 }).toBe(2);
+  const child = electronApp.windows().find((w) => w !== window)!;
+  const childCm = child.locator('.cm-content');
+  await expect(childCm).toContainText('f16 = 16', { timeout: 10_000 });
+  await expect(groups).toHaveCount(1);
+  const list = window.getByRole('tablist', { name: EDITOR_TABS });
+  await expect.poll(async () => (await tabBar(list)).max).toBeGreaterThan(0);
+
+  await childCm.click();
+  await expect(childCm).toBeFocused();
+  await scrollAway(list);
+  await cm1.click();
+  await expect(cm1).toBeFocused();
+  await settle(window);
+  expect((await tabBar(list)).scrollLeft).toBe(0);
+  await childCm.click();
+  await expect(childCm).toBeFocused();
+  await settle(window);
+  expect((await tabBar(list)).scrollLeft).toBe(0);
+});

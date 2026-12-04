@@ -91,9 +91,14 @@
 - tab 顺序不变也强制滚入的时机(VSCode multiEditorTabsControl 均 `layout(..., { forceRevealActiveTab: true })`):
   - 固定 / 取消固定(右键「固定」、点图钉;`doHandleStickyEditorChange`)
   - 打开编辑器请求,含再次打开已活动的文件(资源管理器单击 / 双击、快速打开选中当前文件;`handleOpenedEditors`)——
-    按 `editorFocusPulse`,只滚活动组;会话恢复(`requestFocus: false`)不计。svg「以文本重新打开」/ 回到预览(tab 不变、换编辑器)同此
-  - 编辑器组激活 / 失活(点另一组;`setActive`)
+    按 `editorFocusPulse`:递增时本组是全局活动组(打开落在本组)才滚;会话恢复(`requestFocus: false`)不计。svg「以文本重新打开」/
+    回到预览(tab 不变、换编辑器)同此
+  - 编辑器组激活 / 失活(点另一组;`setActive`)—— 按窗口口径(同 tab 栏 unfocused 样式,`editor-groups/` README「每窗口活动组」):
+    有 popout 子窗时,全局活动组在主窗组与子窗组间切换不让各窗自己的活动组滚动(VSCode 每窗口 EditorPart 各自 `_activeGroup`)
   - `tests/e2e/editor-tab-force-reveal.spec.ts`
+- 刻意差异:在非活动组的 tab 上按下指针时焦点进组、先激活组(VSCode 标题区焦点不激活组,tab mousedown 直接打开该编辑器)。
+  这次激活不滚入(否则 tab 栏在指针下滚走,click 落到别处、被点的 tab 选不中);随后选中被点的 tab 照常滚入(它本就可见)。
+  × / 图钉不取焦点,不在此列;松开 / 取消(拖走)时未被激活消耗的跳过撤销
 - 不滚入的时机(用户把 tab 栏滚开后不被拉回;VSCode multiEditorTabsControl):
   - 点 tab 的 × / 中键关闭(`source = pointer`):跳过紧接着的一次滚入时机后复位(VSCode tab 关闭按钮 `onWillRun` / `AUXCLICK` 先
     `blockRevealActiveTabOnce`,连续点关时不每关一个就跳回活动 tab)。关闭非活动脏 tab 时先切到它再问(见 `editor-dirty-close/`),

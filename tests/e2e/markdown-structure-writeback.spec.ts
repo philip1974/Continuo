@@ -548,11 +548,14 @@ test.describe('写不出的块原地改之后 ⌘S:先前存盘的别段改动�
     await saved(window, file, 'Intro para\n\n> quote one\n>\n> quote two\n\nTail paraX\n');
     await caretAt(window, 'quote one', false);
     await window.keyboard.press('Backspace');
+    // 所有顶层块整列比较(重复 / 丢失落在任何块类型都能看到);只排除虚拟光标挂件(空 DIV,不是文档块)
     await expect
       .poll(() =>
         window.evaluate(
           (sel) =>
-            [...document.querySelectorAll(`${sel} > p, ${sel} > blockquote`)].map((el) => `${el.tagName}:${el.textContent}`),
+            [...document.querySelectorAll(`${sel} > :not(.prosemirror-virtual-cursor)`)].map(
+              (el) => `${el.tagName}:${el.textContent}`,
+            ),
           PM,
         ),
       )

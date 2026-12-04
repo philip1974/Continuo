@@ -494,14 +494,32 @@ export const EditorHeader = memo(function EditorHeader({
   const tabIdsKey = useMemo(() => tabsChrome.map((c) => (c.sticky ? `${c.id}\n*` : c.id)).join('\n'), [tabsChrome]);
   const fades = useTabOverflowFades(tabsWrapper, tabIdsKey, hostWindow);
   const blockRevealOnce = useRef(false);
-  // 「打开编辑器」请求(含再次打开已活动的文件;会话恢复不计,见 editorFocusPulse)只让活动组滚入;组激活 / 失活(本组的
-  // pulse 在 -1 与当前值间切换,unfocused 翻转)同样强制滚入(VSCode handleOpenedEditors / setActive)。
-  const openPulse = useEditorStore((s) =>
-    s.groups.length <= 1 || s.activeGroupId === groupId ? s.editorFocusPulse : -1,
-  );
+  // 「打开编辑器」请求(含再次打开已活动的文件;会话恢复不计,见 editorFocusPulse):pulse 递增时本组是全局活动组(打开落在
+  // 本组)才计一次、强制滚入(VSCode handleOpenedEditors)。组激活 / 失活本身不计 —— 激活的滚入按窗口口径只看 unfocused
+  //(VSCode setActive;每窗口 EditorPart 各自 _activeGroup,子窗的组获焦不让主窗的组滚动)。
+  const focusPulse = useEditorStore((s) => s.editorFocusPulse);
+  const openTarget = useEditorStore((s) => s.groups.length <= 1 || s.activeGroupId === groupId);
+  const [opens, setOpens] = useState({ pulse: focusPulse, count: 0 });
+  if (opens.pulse !== focusPulse) setOpens({ pulse: focusPulse, count: opens.count + (openTarget ? 1 : 0) });
   // svg「以文本重新打开」/ 回到预览换掉编辑器但 tab 不变:同打开编辑器滚入
-  const revealKey = `${activeTabId ?? ''}\n${openPulse}\n${unfocused}\n${svgAsText}`;
+  const revealKey = `${activeTabId ?? ''}\n${opens.count}\n${unfocused}\n${svgAsText}`;
   useRevealActiveTab(tabsWrapper, revealKey, tabIdsKey, hostWindow, blockRevealOnce);
+  // 本组不是本窗口的活动组时在 tab 上按下指针(× / 图钉不取焦点,除外):焦点进组激活它,这次激活不滚入 —— 否则同一按下事件里
+  // tab 栏在指针下滚走,松开落到别的 tab、click 落空。随后选中被点的 tab 照常滚入(它本就可见)。松开 / 取消时未被激活消耗的
+  // 跳过撤销。VSCode:tab mousedown 直接打开该编辑器,标题区焦点不激活组,不会先把旧活动 tab 滚入。
+  const skipPointerActivationReveal = (e: { target: EventTarget; currentTarget: HTMLElement }) => {
+    const target = e.target as Element;
+    if (!unfocused || !target.closest?.('[role=tab]') || target.closest('[role=button]')) return;
+    blockRevealOnce.current = true;
+    const doc = e.currentTarget.ownerDocument;
+    const release = () => {
+      blockRevealOnce.current = false;
+      doc.removeEventListener('pointerup', release, true);
+      doc.removeEventListener('pointercancel', release, true);
+    };
+    doc.addEventListener('pointerup', release, true);
+    doc.addEventListener('pointercancel', release, true);
+  };
 
   // tab 右键菜单(VSCode 编辑器标签右键):关闭类 + 复制路径 / 复制相对路径 + 在系统文件管理器中显示。打开时才构建。
   // BDD: src/__tests__/tab-context-menu/
@@ -663,6 +681,7 @@ export const EditorHeader = memo(function EditorHeader({
         ref={setTabsWrapper}
         className="relative flex min-w-0 flex-1"
         onWheel={scrollTabsOnWheel}
+        onPointerDownCapture={skipPointerActivationReveal}
         // 双击空白处 → 在本组新建无标题文件(VSCode 同;BDD: src/__tests__/editor-tabbar-new-untitled/)
         onDoubleClick={(e) => {
           if (!isTabBarBlankTarget(e.target, e.currentTarget)) return;

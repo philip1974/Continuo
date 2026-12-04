@@ -15,6 +15,8 @@ import { getLocale, notifyLocaleChange, setLocale, t } from '../../i18n';
 import { useSettingsValuesStore } from '../../plugins/settings/values-store';
 import { WORKBENCH_EDITOR_SHOW_TABS } from '../../plugins/settings/core-setting-specs';
 import { makeChildDocument } from '../_helpers/child-document';
+import { setDockApi } from '../../shell/dock/dock-api-ref';
+import type { DockviewApi } from 'dockview-react';
 
 function tab(over: Partial<EditorTab>): EditorTab {
   return {
@@ -638,6 +640,119 @@ describe('EditorHeader — tab 栏溢出', () => {
         expect(nav.scrollLeft).toBe(0);
       } finally {
         cleanup();
+        useEditorStore.setState({ groups: [{ id: 'editor', tabIds: [], activeTabId: null }], activeGroupId: 'editor' });
+      }
+    });
+
+    /** 两组:组 2 渲染 20 个 tab(活动 tab = 第 20 个,在 tab 栏可视区右侧外),全局活动组 = 组 1。 */
+    function setupInactiveGroup() {
+      const tabs = Array.from({ length: 20 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
+      useEditorStore.setState({
+        tabs,
+        activeTabId: tabs[0]!.id,
+        groups: [
+          { id: 'editor', tabIds: [tabs[0]!.id], activeTabId: tabs[0]!.id },
+          { id: 'editor:2', tabIds: tabs.map((x) => x.id), activeTabId: tabs[19]!.id },
+        ],
+        activeGroupId: 'editor',
+        stickyTabs: new Map(),
+        previewTabs: new Map(),
+      });
+      const { container } = render(
+        <EditorGroupIdContext.Provider value="editor:2">
+          <EditorHeader onCloseRequest={vi.fn()} />
+        </EditorGroupIdContext.Provider>,
+      );
+      const nav = layout(container, { current: 300 });
+      nav.scrollLeft = 0;
+      const tabEls = container.querySelectorAll<HTMLElement>('[role=tab]');
+      return { tabs, nav, tabEls };
+    }
+
+    // VSCode:tab mousedown 直接打开该编辑器(被点的 tab 本就可见,不滚);标题区焦点不激活组。这里 tab 按下时焦点进组
+    // 激活它 —— 这次激活不能把旧的活动 tab 滚入,否则 tab 栏在指针下滚走,click 落到别处、被点的 tab 选不中。
+    it('非活动组:在可见 tab 上按下指针引起的组激活不滚入;选中被点的 tab 后照常(它已可见,不动)', () => {
+      const { tabs, nav, tabEls } = setupInactiveGroup();
+      try {
+        fireEvent.pointerDown(tabEls[1]!);
+        act(() => useEditorStore.getState().setActiveGroup('editor:2'));
+        expect(nav.scrollLeft).toBe(0);
+        fireEvent.pointerUp(tabEls[1]!);
+        fireEvent.click(tabEls[1]!);
+        expect(useEditorStore.getState().activeTabId).toBe(tabs[1]!.id);
+        expect(nav.scrollLeft).toBe(0);
+      } finally {
+        cleanup();
+        useEditorStore.setState({ groups: [{ id: 'editor', tabIds: [], activeTabId: null }], activeGroupId: 'editor' });
+      }
+    });
+
+    it('非活动组:tab 上按下后取消(未激活组)→ 之后别的方式激活组照常滚入', () => {
+      const { nav, tabEls } = setupInactiveGroup();
+      try {
+        fireEvent.pointerDown(tabEls[1]!);
+        fireEvent.pointerCancel(tabEls[1]!);
+        act(() => useEditorStore.getState().setActiveGroup('editor:2'));
+        expect(nav.scrollLeft).toBe(1700);
+      } finally {
+        cleanup();
+        useEditorStore.setState({ groups: [{ id: 'editor', tabIds: [], activeTabId: null }], activeGroupId: 'editor' });
+      }
+    });
+
+    // VSCode:主窗与辅助窗口的 EditorPart 各自 _activeGroup;子窗的组获焦不让主窗唯一的组 setActive,主窗 tab 栏不滚。
+    it('有 popout 子窗:全局活动组在主窗组与子窗组间切换 → 主窗组(本窗口一直是活动组)tab 栏不动;打开落在主窗组时滚入', () => {
+      const tabs = Array.from({ length: 20 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));
+      useEditorStore.setState({
+        tabs,
+        activeTabId: tabs[0]!.id,
+        groups: [
+          { id: 'editor', tabIds: tabs.map((x) => x.id), activeTabId: tabs[0]!.id },
+          { id: 'editor:2', tabIds: [tabs[0]!.id], activeTabId: tabs[0]!.id },
+        ],
+        activeGroupId: 'editor',
+        stickyTabs: new Map(),
+        previewTabs: new Map(),
+      });
+      // 最小 dock:组 1 在主窗(grid),组 2 在 popout 子窗
+      const none = () => ({ dispose: () => {} });
+      const dockGroup = (id: string, type: string) => ({ id: `g-${id}`, api: { location: { type }, onDidLocationChange: none } });
+      const panels = [
+        { id: 'editor', group: dockGroup('editor', 'grid') },
+        { id: 'editor:2', group: dockGroup('editor:2', 'popout') },
+      ];
+      setDockApi({
+        panels,
+        groups: panels.map((p) => p.group),
+        getPanel: (id: string) => panels.find((p) => p.id === id),
+        onDidAddPanel: none,
+        onDidRemovePanel: none,
+        onDidMovePanel: none,
+        onDidAddGroup: none,
+        onDidRemoveGroup: none,
+        onDidLayoutFromJSON: none,
+      } as unknown as DockviewApi);
+      const { container } = render(
+        <EditorGroupIdContext.Provider value="editor">
+          <EditorHeader onCloseRequest={vi.fn()} />
+        </EditorGroupIdContext.Provider>,
+      );
+      try {
+        const nav = layout(container, { current: 300 });
+        nav.scrollLeft = 1000;
+        act(() => useEditorStore.getState().setActiveGroup('editor:2'));
+        expect(nav.scrollLeft).toBe(1000);
+        // 子窗组里打开文件:打开不落在主窗组
+        act(() => useEditorStore.getState().openTab(tabs[0]!, { groupId: 'editor:2' }));
+        expect(nav.scrollLeft).toBe(1000);
+        act(() => useEditorStore.getState().setActiveGroup('editor'));
+        expect(nav.scrollLeft).toBe(1000);
+        // 再次打开主窗组已活动的文件 → 滚入(VSCode handleOpenedEditors)
+        act(() => useEditorStore.getState().openTab(tabs[0]!, { groupId: 'editor' }));
+        expect(nav.scrollLeft).toBe(0);
+      } finally {
+        cleanup();
+        setDockApi(null);
         useEditorStore.setState({ groups: [{ id: 'editor', tabIds: [], activeTabId: null }], activeGroupId: 'editor' });
       }
     });
