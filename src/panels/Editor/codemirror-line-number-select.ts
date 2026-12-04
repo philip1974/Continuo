@@ -2,12 +2,13 @@
 // - 单击行号 → 选中整行(含换行:光标落到下一行行首;最后一行到文末);
 // - 按住拖动 → 按行扩展(向下:起始行行首 → 当前行的下一行行首;向上:起始行的下一行行首 → 当前行行首),拖出编辑器上 / 下缘时自动滚动;
 // - ⇧ 单击 → 从当前选区起点按行扩展到所点行(紧接在行号选行之后则以那整行为起点,VSCode selectionStart 同);
-// - ⌥ 单击(多光标修饰键,VSCode multiCursorModifier 默认 alt)→ 另加一个选中该行的光标;⇧⌥ 单击 → 把最后一个光标换成选中该行;
+// - ⌥ 单击(多光标修饰键,VSCode multiCursorModifier 默认 alt)→ 另加一个选中该行的光标,主光标不变(CreateCursor);
+//   ⇧⌥ 单击 → 把最后添加的光标(没有则主光标)换成选中该行(LastCursorLineSelect / getLastAddedCursorIndex);
 // - mac 上 ⌃ 单击是右键菜单,不处理;折叠栏 / 断点栏不受影响(只挂在行号栏上)。
 // 拖动时行号文字不会被浏览器选中:按下即接管(preventDefault),gutter 另设 user-select: none(code-editor 主题)。
 // BDD: src/__tests__/editor-line-number-select/
 
-import { EditorSelection, type SelectionRange, type Text } from '@codemirror/state';
+import { EditorSelection, StateField, type EditorState, type Extension, type SelectionRange, type Text } from '@codemirror/state';
 import { lineNumbers, type BlockInfo, type EditorView } from '@codemirror/view';
 
 /** 文档区间(VSCode SingleCursorState.selectionStart:行号选行时是整行)。 */
@@ -110,6 +111,31 @@ function trackDrag(view: EditorView, start: DocRange): void {
   win.addEventListener('blur', stop);
 }
 
+/**
+ * 最后添加的光标(VSCode CursorCollection.lastAddedCursorIndex):一次选区变化恰好新出现一个选区、且选区数增加或是指针选择
+ * (⌥ 拖动逐步扩展、⇧⌥ 行号替换)→ 记下它;否则沿用(随文档改动映射),已不在选区里 → 作废(之后按主光标算)。
+ */
+const lastAddedCursor = StateField.define<SelectionRange | null>({
+  create: () => null,
+  update(value, tr) {
+    const mapped = value && tr.docChanged ? value.map(tr.changes) : value;
+    if (!tr.selection) return mapped;
+    const { ranges } = tr.selection;
+    const before = tr.startState.selection.map(tr.changes).ranges;
+    const added = ranges.filter((r) => !before.some((b) => b.eq(r)));
+    if (ranges.length > 1 && added.length === 1 && (ranges.length > before.length || tr.isUserEvent('select.pointer'))) {
+      return added[0]!;
+    }
+    return mapped && ranges.some((r) => r.eq(mapped)) ? mapped : null;
+  },
+});
+
+function lastAddedIndex(state: EditorState): number {
+  const last = state.field(lastAddedCursor, false);
+  const i = last ? state.selection.ranges.findIndex((r) => r.eq(last)) : -1;
+  return i >= 0 ? i : state.selection.mainIndex;
+}
+
 /** 行号栏 mousedown;已处理 → true(CodeMirror 随之 preventDefault:不开始浏览器原生选字)。 */
 export function handleLineNumberMouseDown(view: EditorView, block: BlockInfo, event: MouseEvent): boolean {
   if (event.button !== 0) return false;
@@ -120,10 +146,12 @@ export function handleLineNumberMouseDown(view: EditorView, block: BlockInfo, ev
   if (event.altKey) {
     const range: SelectionRange = EditorSelection.range(clicked.from, clicked.to);
     const { ranges, mainIndex } = view.state.selection;
-    // ⌥:另加一个选中该行的光标;⇧⌥:把最后一个(主)光标换成它
+    // ⌥:另加一个选中该行的光标,主光标不变(VSCode CreateCursor);⇧⌥:把最后添加的光标换成它(LastCursorLineSelect,
+    // getLastAddedCursorIndex:没有则是主光标)
+    const replace = event.shiftKey ? lastAddedIndex(view.state) : -1;
     const next = event.shiftKey
-      ? EditorSelection.create(ranges.map((r, i) => (i === mainIndex ? range : r)), mainIndex)
-      : EditorSelection.create([...ranges, range], ranges.length);
+      ? EditorSelection.create(ranges.map((r, i) => (i === replace ? range : r)), mainIndex)
+      : EditorSelection.create([...ranges, range], mainIndex);
     view.dispatch({ selection: next, userEvent: 'select.pointer' });
     return true;
   }
@@ -135,6 +163,9 @@ export function handleLineNumberMouseDown(view: EditorView, block: BlockInfo, ev
 }
 
 /** 给 basicSetup 自带的行号栏加上选行(lineNumbers 的 domEventHandlers 按 facet 合并,不会多出一列行号)。 */
-export const lineNumberSelect = lineNumbers({
-  domEventHandlers: { mousedown: (view, line, event) => handleLineNumberMouseDown(view, line, event as MouseEvent) },
-});
+export const lineNumberSelect: Extension = [
+  lineNumbers({
+    domEventHandlers: { mousedown: (view, line, event) => handleLineNumberMouseDown(view, line, event as MouseEvent) },
+  }),
+  lastAddedCursor,
+];

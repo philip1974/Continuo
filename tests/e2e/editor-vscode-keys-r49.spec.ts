@@ -137,9 +137,10 @@ test('⌥ 单击添加光标、⌘ 单击不加(只移动);⇧⌥ 拖动列选�
   await win.keyboard.up('Meta');
   await expect.poll(() => cursorCount(win)).toBe(1);
 
-  // ⇧⌥ 拖动:第 1 行行首 → 第 3 行第 2 列,三行各一个选区
+  // ⇧⌥ 拖动:第 1 行行首 → 第 3 行第 2 列,三行各一个选区(起点是已有光标:先单击放到第 1 行行首,VSCode ColumnSelect)
   const a = await line(0).boundingBox();
   const c = await line(2).boundingBox();
+  await win.mouse.click(a!.x + 1, a!.y + a!.height / 2);
   await win.keyboard.down('Shift');
   await win.keyboard.down('Alt');
   await win.mouse.move(a!.x + 1, a!.y + a!.height / 2);

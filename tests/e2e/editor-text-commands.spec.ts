@@ -10,6 +10,7 @@ import { closeDiscardingUnsaved } from './helpers/close-app';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { commandPaletteInput, COMMAND_LIST } from './helpers/palette';
+import { cmRanges } from './helpers/codemirror';
 
 const apps: Awaited<ReturnType<typeof launchContinuo>>[] = [];
 const dirs: string[] = [];
@@ -341,9 +342,11 @@ async function charPoint(win: Page, line: number, col: number): Promise<{ x: num
   );
 }
 
+/** 先单击 from 放光标(⇧⌥ 列选择的起点是已有光标),再按住 ⇧⌥ 从 from 拖到 to。 */
 async function columnDrag(win: Page, from: [number, number], to: [number, number]): Promise<void> {
   const a = await charPoint(win, ...from);
   const b = await charPoint(win, ...to);
+  await win.mouse.click(a.x, a.y);
   await win.keyboard.down('Shift');
   await win.keyboard.down('Alt');
   await win.mouse.move(a.x, a.y);
@@ -370,6 +373,42 @@ test('⇧⌥ 拖动列选择:跳过短行;从右下往左上拖 Esc 留起始行
   await win.keyboard.press('Escape'); // 只留主选区(再按一次会收拢成光标)
   await win.keyboard.type('Z');
   await expect.poll(() => lines(win)).toEqual(['abcdef', 'ab', 'abcdZ']);
+});
+
+test('⇧⌥ 单击 / 拖动的列选择从已有光标拉出,不是从按下处(VSCode ColumnSelect → getCursorColumnSelectData)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  const content = win.locator('.cm-content').first();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('abcdefgh\nabcdefgh\nabcdefgh\nabcdefgh\nabcdefgh');
+  await expect.poll(() => lines(win)).toEqual(Array(5).fill('abcdefgh'));
+  // 光标放在第 2 行第 2 列
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press('ArrowDown');
+  await win.keyboard.press('ArrowRight');
+  await win.keyboard.press('ArrowRight');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['2:2'], main: 0 });
+  // ⇧⌥ 单击第 5 行第 5 列 → 行 2–5、列 2→5,主选区在第 2 行
+  const p = await charPoint(win, 4, 5);
+  await win.keyboard.down('Shift');
+  await win.keyboard.down('Alt');
+  await win.mouse.click(p.x, p.y);
+  await win.keyboard.up('Alt');
+  await win.keyboard.up('Shift');
+  const expected = { ranges: ['2:2->2:5', '3:2->3:5', '4:2->4:5', '5:2->5:5'], main: 0 };
+  await expect.poll(() => cmRanges(content)).toEqual(expected);
+  // 接着 ⇧⌥ 从第 4 行第 7 列拖到第 3 行第 5 列:仍从第 2 行第 2 列起算
+  const a = await charPoint(win, 3, 7);
+  const b = await charPoint(win, 2, 5);
+  await win.keyboard.down('Shift');
+  await win.keyboard.down('Alt');
+  await win.mouse.move(a.x, a.y);
+  await win.mouse.down();
+  await win.mouse.move(b.x, b.y, { steps: 4 });
+  await win.mouse.up();
+  await win.keyboard.up('Alt');
+  await win.keyboard.up('Shift');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['2:2->2:5', '3:2->3:5'], main: 0 });
 });
 
 test('⇧⌥ 拖动列选择:中文按每字 2 列算,中文行不被跳过(VSCode CursorColumns)', async () => {

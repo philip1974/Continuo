@@ -133,23 +133,40 @@ describe('行号栏鼠标', () => {
     expect(sel(v)).toMatchObject({ anchor: 19, head: 4, text: 'two\nthree\nfour\n' });
   });
 
-  it('⌥ 单击另加一个选中该行的光标;⇧⌥ 单击把主光标换成该行', () => {
+  it('⌥ 单击另加一个选中该行的光标,主光标不变;⇧⌥ 单击把最后添加的光标换成该行(VSCode CreateCursor / LastCursorLineSelect)', () => {
     const v = mount();
     v.dispatch({ selection: { anchor: 1 } });
+    const ranges = () => v.state.selection.ranges.map((r) => [r.from, r.to]);
+    const main = () => [v.state.selection.main.from, v.state.selection.main.to];
     const at = pointAtLine(v, 3);
     press(v, { altKey: true });
     release(v);
-    expect(v.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-      [1, 1],
-      [8, 14],
-    ]);
+    expect(ranges()).toEqual([[1, 1], [8, 14]]);
+    expect(main()).toEqual([1, 1]);
     at(5);
     press(v, { altKey: true, shiftKey: true });
     release(v);
-    expect(v.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([
-      [1, 1],
-      [19, 23],
-    ]);
+    expect(ranges()).toEqual([[1, 1], [19, 23]]);
+    expect(main()).toEqual([1, 1]);
+    // 最后添加的是第 2 行(不是位置最靠后的第 5 行):⇧⌥ 替换它
+    at(2);
+    press(v, { altKey: true });
+    release(v);
+    expect(ranges()).toEqual([[1, 1], [4, 8], [19, 23]]);
+    at(4);
+    press(v, { altKey: true, shiftKey: true });
+    release(v);
+    expect(ranges()).toEqual([[1, 1], [14, 19], [19, 23]]);
+    expect(main()).toEqual([1, 1]);
+  });
+
+  it('⇧⌥ 单击行号:只有一个光标(或最后添加的已不在)时换掉主光标', () => {
+    const v = mount();
+    v.dispatch({ selection: { anchor: 1 } });
+    pointAtLine(v, 3);
+    press(v, { altKey: true, shiftKey: true });
+    release(v);
+    expect(v.state.selection.ranges.map((r) => [r.from, r.to])).toEqual([[8, 14]]);
   });
 
   it('右键 / 中键不处理;mac 上 ⌃ 单击(右键菜单)不处理', () => {

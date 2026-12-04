@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // BDD: editor-mouse-multicursor —— ⇧⌥ 拖动列选择照 VSCode ColumnSelection.columnSelect:列宽 > 0 跳过短行(全短则各行行尾)、
-// 锚点在按下列 / 头在鼠标列、主光标为起始行。见同目录 README。
+// 起点是已有主光标的锚点(不是按下处)、各行锚点在起点列 / 头在鼠标列、主光标为起点行。见同目录 README。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { EditorState, type EditorSelection } from '@codemirror/state';
@@ -36,11 +36,18 @@ function mount(doc: string): EditorView {
 const at = (line: number, col: number): MouseEvent =>
   new MouseEvent('mousedown', { button: 0, altKey: true, shiftKey: true, clientX: col * CHAR_W, clientY: (line - 1) * LINE_H + 1 });
 
-/** ⇧⌥ 从 from 拖到 to 时的选区(经已装的 mouseSelectionStyle)。 */
-function drag(view: EditorView, from: [number, number], to: [number, number]): EditorSelection {
-  const style = view.state.facet(EditorView.mouseSelectionStyle).map((s) => s(view, at(...from))).find((s) => s);
+/** 在 press 处按下 ⇧⌥ 拖到 to 时的选区(经已装的 mouseSelectionStyle)。 */
+function columnSelect(view: EditorView, press: [number, number], to: [number, number]): EditorSelection {
+  const style = view.state.facet(EditorView.mouseSelectionStyle).map((s) => s(view, at(...press))).find((s) => s);
   expect(style).toBeTruthy();
   return style!.get(at(...to), false, false);
+}
+
+/** 光标先放在 from(普通单击),再 ⇧⌥ 从 from 拖到 to。 */
+function drag(view: EditorView, from: [number, number], to: [number, number]): EditorSelection {
+  const e = at(...from);
+  view.dispatch({ selection: { anchor: view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
+  return columnSelect(view, from, to);
 }
 
 const pairs = (sel: EditorSelection) => sel.ranges.map((r) => [r.anchor, r.head]);
@@ -55,7 +62,7 @@ describe('⇧⌥ 拖动列选择(VSCode columnSelect)', () => {
     expect(sel.mainIndex).toBe(0);
   });
 
-  it('从右下往左上拖:锚点在按下列、头在鼠标列,短行跳过,主光标在起始(下方)行', () => {
+  it('从右下往左上拖:锚点在起点列、头在鼠标列,短行跳过,主光标在起始(下方)行', () => {
     const sel = drag(mount(DOC), [3, 6], [1, 4]);
     expect(pairs(sel)).toEqual([[6, 4], [16, 14]]);
     expect([sel.main.anchor, sel.main.head]).toEqual([16, 14]);
@@ -69,6 +76,37 @@ describe('⇧⌥ 拖动列选择(VSCode columnSelect)', () => {
   it('竖直拖(列宽 0)不跳过:短行光标落行尾', () => {
     const sel = drag(mount(DOC), [1, 4], [3, 4]);
     expect(pairs(sel)).toEqual([[4, 4], [9, 9], [14, 14]]);
+  });
+});
+
+describe('⇧⌥ 单击 / 拖动的起点是已有光标(VSCode ColumnSelect doColumnSelect=true → getCursorColumnSelectData)', () => {
+  // 行 1–5 各 'abcdefgh':行 n 起点 9(n-1)
+  const DOC5 = 'abcdefgh\nabcdefgh\nabcdefgh\nabcdefgh\nabcdefgh\n';
+
+  it('第 2 行第 2 列有光标,⇧⌥ 单击第 5 行第 5 列 → 行 2–5 列 2→5,主光标在第 2 行', () => {
+    const view = mount(DOC5);
+    view.dispatch({ selection: { anchor: 9 + 2 } });
+    const sel = columnSelect(view, [5, 5], [5, 5]);
+    expect(pairs(sel)).toEqual([[11, 14], [20, 23], [29, 32], [38, 41]]);
+    expect([sel.main.anchor, sel.main.head]).toEqual([11, 14]);
+  });
+
+  it('⇧⌥ 拖动同样从已有光标起算,按下处不是锚点', () => {
+    const view = mount(DOC5);
+    view.dispatch({ selection: { anchor: 9 + 2 } });
+    const sel = columnSelect(view, [4, 7], [3, 5]);
+    expect(pairs(sel)).toEqual([[11, 14], [20, 23]]);
+  });
+
+  it('有选区时起点是锚点(selectionStart);连续 ⇧⌥ 单击仍以首次列选的起点为锚', () => {
+    const view = mount(DOC5);
+    view.dispatch({ selection: { anchor: 9 + 6, head: 9 + 1 } }); // 第 2 行 6 → 1(反向选)
+    let sel = columnSelect(view, [3, 3], [3, 3]);
+    expect(pairs(sel)).toEqual([[15, 12], [24, 21]]);
+    view.dispatch({ selection: sel, userEvent: 'select.pointer' });
+    sel = columnSelect(view, [4, 2], [4, 2]);
+    expect(pairs(sel)).toEqual([[15, 11], [24, 20], [33, 29]]);
+    expect([sel.main.anchor, sel.main.head]).toEqual([15, 11]);
   });
 });
 

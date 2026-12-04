@@ -14,7 +14,11 @@
 5. 不加 `editor.multiCursorModifier` 设置(VSCode 可改为 ctrlCmd):先对齐默认,需要时再加。
 6. **列选择的范围照 VSCode `ColumnSelection.columnSelect`**(`codemirror-column-select.ts`;CodeMirror `rectangularSelection`
    给范围内每行都加选区、短行加在行尾,主选区是最后一行):列宽 > 0 时跳过两列都超出行尾的短行,全部被跳过 → 各行行尾一个光标;
-   竖直拖(列宽 0)不跳过,短行光标落在行尾。每行锚点在按下时的列、头在鼠标所在列;主光标是按下的那一行(从右下往左上拖,Esc
+   竖直拖(列宽 0)不跳过,短行光标落在行尾。**起点是已有主光标的锚点,不是按下处**(VSCode multiCursorModifier=alt 时 ⇧⌥ 按下 /
+   拖动都走 `_columnSelect(doColumnSelect=true)`,`ColumnSelect` 取 `getCursorColumnSelectData()`:无列选择时是主光标
+   `selectionStart`,紧接上次列选择时是那次的起点 —— 那次的主选区锚点就在该起点,结果相同):第 2 行第 2 列有光标时 ⇧⌥ 单击第 5 行
+   第 5 列 → 行 2–5 各选列 2→5;连续 ⇧⌥ 单击 / 拖动都从首次列选的起点拉。(VSCode 以按下处为起点的是中键拖动 / 开着
+   `editor.columnSelection` 的普通拖动,这里都没有。)每行锚点在起点列、头在鼠标所在列;主光标是起点行(从右下往左上拖,Esc
    留下最下面一行的选区)。列按 VSCode `CursorColumns` 的可见列算:全角 / 表情占 2 列,列落在 tab / 宽字符中间取较近一侧
    (CodeMirror `countColumn` / `findColumn` 宽字符算 1 列、tab 中间取 tab 之后 → 中文行、tab 缩进行会被当短行跳过)。按视图行
    处理:行首被折叠隐藏的行跳过(VSCode 视图行里没有它们),选区不进折叠、折叠不被展开;CodeMirror 花括号折叠把 `}` 所在行接在
@@ -27,8 +31,9 @@
 ## 规范
 
 - `multicursor-modifier.spec.ts`:单击添加选区 / 列选择的修饰键判定、⌥ 单击加光标不改主光标、十字光标不出现、Markdown 链接 ⌘ 单击仍跳转
-- `column-select.spec.ts`:列选择跳过短行、全短各行行尾、竖直拖不跳过、反向拖的锚点 / 头 / 主光标;中文 / 表情行 2 列、tab 行
-  取较近一侧;拖过折叠跳过隐藏行、折叠保持
+- `column-select.spec.ts`:列选择跳过短行、全短各行行尾、竖直拖不跳过、反向拖的锚点 / 头 / 主光标;起点是已有光标(⇧⌥ 单击 /
+  拖动、有选区取锚点、连续 ⇧⌥ 单击沿用首次起点);中文 / 表情行 2 列、tab 行取较近一侧;拖过折叠跳过隐藏行、折叠保持
 - `drag-drop-guard.spec.ts`:拖放落在被拖选区内 / 边上不执行、复制只在首尾边执行、选区外照常移动
 - e2e `tests/e2e/editor-text-commands.spec.ts`:⌥ 单击加光标后 Esc 回到原光标;⇧⌥ 拖动后键入短行不变、反向拖 Esc 留起始行;
+  ⇧⌥ 单击 / 拖动从已有光标拉出列选区;
   中文行按 2 列选中;拖过折叠后折叠仍在、只在可见行键入

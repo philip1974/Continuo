@@ -1,4 +1,5 @@
-// 行号栏鼠标选行(对齐 VSCode):单击行号选整行(含换行)、按住拖动按行扩展、⇧ 单击扩展;拖动时行号数字不被浏览器选中。
+// 行号栏鼠标选行(对齐 VSCode):单击行号选整行(含换行)、按住拖动按行扩展、⇧ 单击扩展;拖动时行号数字不被浏览器选中;
+// ⌥ / ⇧⌥ 单击行号加 / 换选行光标。
 // 真实鼠标事件(page.mouse)。BDD: src/__tests__/editor-line-number-select/
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { openWorkspaceFile } from './helpers/editor';
-import { cmSelection } from './helpers/codemirror';
+import { cmRanges, cmSelection } from './helpers/codemirror';
 
 const LINES = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n');
 
@@ -74,4 +75,34 @@ test('单击行号选整行;拖动按行扩展(向下 / 向上);⇧ 单击扩展
   await window.keyboard.type('X\n');
   await expect(content).toContainText('X');
   await expect.poll(() => content.evaluate((el) => el.textContent ?? '')).not.toContain('line 3');
+});
+
+test('⌥ 单击行号加选行光标、主光标不变;⇧⌥ 单击行号替换最后添加的光标(VSCode CreateCursor / LastCursorLineSelect)', async ({
+  window,
+}) => {
+  await openWorkspaceFile(window, ['lines.txt']);
+  const content = window.locator('.cm-content').first();
+  await expect(content).toContainText('line 12');
+  await content.click();
+  await window.keyboard.press('ControlOrMeta+Home');
+  for (let i = 0; i < 3; i++) await window.keyboard.press('ArrowRight');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['1:3'], main: 0 });
+
+  const p4 = await centerOf(window, 4);
+  await window.keyboard.down('Alt');
+  await window.mouse.click(p4.x, p4.y);
+  await window.keyboard.up('Alt');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['1:3', '4:0->5:0'], main: 0 });
+
+  const p6 = await centerOf(window, 6);
+  await window.keyboard.down('Shift');
+  await window.keyboard.down('Alt');
+  await window.mouse.click(p6.x, p6.y);
+  await window.keyboard.up('Alt');
+  await window.keyboard.up('Shift');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['1:3', '6:0->7:0'], main: 0 });
+
+  // Esc 只留主光标:回到原来的 1:3
+  await window.keyboard.press('Escape');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['1:3'], main: 0 });
 });

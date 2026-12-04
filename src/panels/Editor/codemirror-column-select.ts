@@ -2,11 +2,14 @@
 // 行序按文档顺序、主选区为最后一个新增):
 // - 列宽 > 0 时跳过两列都超出行尾的短行(从左往右拖:行尾在起始列之前;从右往左拖:行尾在鼠标列之前);全部被跳过 → 各行行尾
 //   一个光标;列宽 = 0(竖直拖)不跳过,短行光标落在行尾;
-// - 每行锚点在按下时的列、头在鼠标所在列(从右往左拖 → 头在左);主光标是起始(按下)行;
+// - 起点是当前主光标的锚点(VSCode multiCursorModifier=alt 时 ⇧⌥ 按下走 _columnSelect(doColumnSelect=true),取
+//   getCursorColumnSelectData():无列选择时是主光标 selectionStart,紧接上次列选择时是那次的起点),不是按下处;
+// - 每行锚点在起点列、头在鼠标所在列(从右往左拖 → 头在左);主光标是起点行;
 // - 按视图行:跳过被折叠隐藏的行(不展开折叠);可见列照 VSCode CursorColumns(全角 / 表情 2 列、tab / 宽字符中间取较近一侧)。
 // 拖动中的指针处理(行列取法、文档改变时映射起点)照 CodeMirror rectangularSelection。
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // src/vs/editor/common/cursor/cursorColumnSelection.ts(ColumnSelection.columnSelect)、
+// src/vs/editor/browser/coreCommands.ts(ColumnSelect)、src/vs/editor/common/cursor/cursor.ts(getCursorColumnSelectData)、
 // src/vs/editor/common/core/cursorColumns.ts(visibleColumnFromColumn / columnFromVisibleColumn,见 codemirror-text-commands.ts)。
 // Ported from codemirror/view (MIT, © Marijn Haverbeke and others; see LICENSE-3RD-PARTY.md):
 // src/rectangular-selection.ts(rectangleSelectionStyle / getPos / absoluteColumn)。
@@ -76,8 +79,20 @@ function getPos(view: EditorView, event: MouseEvent): ColumnPos & { readonly off
   return { line: line.number, col, off };
 }
 
-function columnSelectStyle(view: EditorView, event: MouseEvent): MouseSelectionStyle {
-  let start = getPos(view, event);
+/**
+ * 列选择的起点(VSCode ColumnSelect 的 doColumnSelect=true:取 getCursorColumnSelectData().from*)= 主光标的锚点
+ * (selectionStart),不是按下处。紧接上次列选择时主选区是那次起点行的选区、锚点就在那次的起点列(起点行不会被当短行跳过)
+ * → 连续 ⇧⌥ 单击同样从首次列选的起点拉。
+ */
+function columnSelectStart(view: EditorView): ColumnPos & { readonly off: number } {
+  const anchor = view.state.selection.main.anchor;
+  const line = view.state.doc.lineAt(anchor);
+  const off = anchor - line.from;
+  return { line: line.number, col: visibleColumnAt(line.text, off, view.state.tabSize), off };
+}
+
+function columnSelectStyle(view: EditorView): MouseSelectionStyle {
+  let start = columnSelectStart(view);
   let startSel = view.state.selection;
   return {
     update(update) {
@@ -96,5 +111,5 @@ function columnSelectStyle(view: EditorView, event: MouseEvent): MouseSelectionS
 
 /** 列选择(替代 CodeMirror rectangularSelection;eventFilter 决定哪些按下开始列选择)。 */
 export function columnSelection(eventFilter: (event: MouseEvent) => boolean): Extension {
-  return EditorView.mouseSelectionStyle.of((view, event) => (eventFilter(event) ? columnSelectStyle(view, event) : null));
+  return EditorView.mouseSelectionStyle.of((view, event) => (eventFilter(event) ? columnSelectStyle(view) : null));
 }
