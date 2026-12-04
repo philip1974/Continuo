@@ -6,7 +6,8 @@
 
 import { getDockApi, showEditorGroupPanel } from '@/shell/dock/dock-api-ref';
 import { activateDockPanel } from '@/shell/dock/wrap-panel-close';
-import { focusPanelContent } from '@/shell/dock/panel-focus';
+import type { IDockviewPanel } from 'dockview-react';
+import { focusDockPanelSoon, focusPanelContent } from '@/shell/dock/panel-focus';
 import { editorGroupsInWindowOf, mainEditorGroupOrder } from '@/shell/dock/editor-group-order';
 import { activePanelInDocument, editorGroupInDocument, mostRecentPanel } from '@/shell/dock/group-mru';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
@@ -61,16 +62,38 @@ export function visibleCommandEditorGroupId(): string | undefined {
  * 的激活,重启恢复后组里正显示的设置页 / 差异 tab 可能不在 MRU 里,按面板创建顺序会排在编辑器组面板之后(第 269 轮)。
  */
 export function isEditorGroupCoveredByEditorArea(groupId: string | undefined): boolean {
+  return editorAreaPanelCovering(groupId) !== undefined;
+}
+
+/** 挡住编辑器组 groupId 的编辑器区面板(规则见 isEditorGroupCoveredByEditorArea);没被挡住 → undefined。 */
+function editorAreaPanelCovering(groupId: string | undefined): IDockviewPanel | undefined {
   const api = getDockApi();
   const panel = groupId === undefined ? undefined : api?.getPanel(groupId);
   const shown = panel?.group.activePanel;
-  if (!api || !panel || !shown || shown === panel) return false;
-  if (!isEditorGroupId(shown.id) && isEditorAreaPanelType(shown.view.contentComponent)) return true;
+  if (!api || !panel || !shown || shown === panel) return undefined;
+  if (!isEditorGroupId(shown.id) && isEditorAreaPanelType(shown.view.contentComponent)) return shown;
   const front = mostRecentPanel(
     api,
     (p) => p.group === panel.group && (p === panel || (!isEditorGroupId(p.id) && isEditorAreaPanelType(p.view.contentComponent))),
   );
-  return front !== undefined && front !== panel;
+  return front !== undefined && front !== panel ? front : undefined;
+}
+
+/**
+ * 焦点回活动编辑器组(VSCode editorGroupService.activeGroup.focus();「显示资源管理器 / 运行和调试」在该视图已获焦时再按,
+ * viewsService registerOpenViewContainerAction)。组被同 dock 组的编辑器区面板挡住(VSCode 里它就是该组的活动编辑器)→ 聚焦
+ * 那个面板;只被终端 / 输出等视图挡住 → 露出编辑器组(VSCode 编辑器与面板区并存)。有活动 tab → 其编辑器;空组 → 组根。
+ * 活动编辑器组的面板不在 dock 里 → 无操作。
+ */
+export function focusActiveEditorGroupPart(): void {
+  const id = useEditorStore.getState().activeGroupId;
+  const panel = getDockApi()?.getPanel(id);
+  if (!panel) return;
+  const target = editorAreaPanelCovering(id) ?? panel;
+  showEditorGroupPanel(target);
+  const tabId = target === panel ? groupActiveTabIdOf(useEditorStore.getState(), id) : null;
+  if (tabId !== null) requestEditorFocus(tabId, id);
+  else focusDockPanelSoon(target, () => target.api.isActive);
 }
 
 /**

@@ -247,6 +247,14 @@ test('主窗只剩搜索组时打开文件 → 搜索组仍约 280 宽;窗口变
   const group = (await groupOf(main, SEARCH_PANEL).boundingBox())!;
   const details = (await main.getByRole('button', { name: /^(切换搜索详细信息|Toggle Search Details|검색 세부 정보 설정\/해제)$/ }).boundingBox())!;
   expect(details.x + details.width).toBeLessThanOrEqual(group.x + group.width + 0.5);
+  // 第 270 轮:标题栏全部按钮(含后加的「打开新的搜索编辑器」)都整个在面板内,不被裁到面板外
+  const buttons = main.locator(SEARCH_PANEL).getByRole('button');
+  expect(await buttons.count()).toBeGreaterThanOrEqual(8);
+  for (const button of await buttons.all()) {
+    const box = (await button.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(group.x - 0.5);
+    expect(box.x + box.width, await button.getAttribute('aria-label') ?? '').toBeLessThanOrEqual(group.x + group.width + 0.5);
+  }
   // 放宽后回到原宽,不随窗口按比例变化
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1600, 900));
   await expect.poll(searchWidth).toBeCloseTo(280, -1);

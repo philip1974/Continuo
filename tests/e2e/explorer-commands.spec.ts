@@ -26,6 +26,29 @@ test('⌘⇧E:编辑器里按下 → 焦点进资源管理器树;侧栏隐藏(�
   await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
 });
 
+// 第 270 轮 B1:VSCode registerOpenViewContainerAction —— 视图显示且已获焦时再按 → 焦点回编辑器(连按在视图与编辑器间切换)
+test('⌘⇧E / ⌘⇧D 连按两次:第一次聚焦视图,第二次焦点回编辑器(侧栏 / 调试视图仍显示)', async ({ window }) => {
+  await window.locator('text=src').first().click();
+  await window.locator('text=a.ts').first().dblclick();
+  const cm = window.locator('.cm-content');
+  await expect(cm).toBeActiveElement({ timeout: 10_000 });
+
+  await window.keyboard.press('ControlOrMeta+Shift+E');
+  await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
+  await window.keyboard.press('ControlOrMeta+Shift+E');
+  await expect(cm).toBeActiveElement();
+  await expect(window.locator('aside[data-workbench-part="sidebar"]')).toBeVisible();
+
+  const debugTab = window.locator('.dv-tab').filter({ hasText: /^(调试|Debug|디버그)$/ });
+  await window.keyboard.press('ControlOrMeta+Shift+D');
+  await expect(debugTab).toHaveCount(1, { timeout: 10_000 });
+  const debugGroup = window.locator('.dv-groupview').filter({ has: debugTab });
+  await expect(debugGroup.locator(':focus')).toHaveCount(1);
+  await window.keyboard.press('ControlOrMeta+Shift+D');
+  await expect(cm).toBeActiveElement();
+  await expect(debugTab).toBeVisible();
+});
+
 test('命令面板「新建文件」:焦点在 src 行 → 在 src 下创建并打开,焦点进编辑器', async ({ window, workspaceRoot }) => {
   await window.locator('text=src').first().click();
   await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');

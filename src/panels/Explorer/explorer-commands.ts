@@ -10,7 +10,7 @@
 //   - 打开文件夹 mod+O(VSCode mac ⌘O = 打开…(文件 / 文件夹),Windows / Linux Ctrl+O = 打开文件、打开文件夹是 Ctrl+K Ctrl+O 和弦;
 //     Continuo 以文件夹为中心且键位模型不支持和弦,⌘O / Ctrl+O 保留给打开文件夹)。
 //   - 打开文件…(workbench.action.files.openFile,见 open-file-dialog)无默认键(⌘O 已给打开文件夹)。
-//   - 显示资源管理器 mod+shift+E(同 VSCode)。
+//   - 显示资源管理器 mod+shift+E(同 VSCode;焦点已在侧栏 → 回编辑器,见 showExplorerOrFocusEditor)。
 //   - 打开最近的文件夹 workbench.action.openRecent:mac ⌃R(同 VSCode);Windows / Linux 不设默认键 —— VSCode 是 Ctrl+R,
 //     但 Continuo 应用菜单的「重新加载窗口」占用 CmdOrCtrl+R(菜单 accelerator 先于页面)。终端里 ⌃R 照常进 shell
 //    (反向搜索历史;VSCode commandsToSkipShell 不含它)。Quick Pick 见 src/plugins/open-recent/。
@@ -31,6 +31,8 @@ import { useOpenRecentStore } from '@/plugins/open-recent/store';
 import { focusMainWindowFromPopout } from '@/shell/dock/main-window-focus';
 import { isSameOrInsidePath, pathEquals } from '@/lib/path-cross';
 import { OPEN_FILE_COMMAND_ID, openFileFromDialog } from './open-file-dialog';
+import { getCommandDocument } from '@/shell/dock/popout-documents';
+import { focusActiveEditorGroupPart } from '@/panels/Editor/editor-groups-actions';
 
 export const NEW_FILE_COMMAND_ID = 'explorer.newFile';
 export const NEW_FOLDER_COMMAND_ID = 'explorer.newFolder';
@@ -56,6 +58,20 @@ export function showExplorer(): void {
   if (root) requestExplorer({ kind: 'focusTree', root });
   // 无工作区:等侧栏渲染出来(下一帧)再按 F6 的侧栏规则聚焦(第一个控件 =「打开文件夹」)。
   else requestAnimationFrame(() => focusWorkbenchPart('sidebar'));
+}
+
+/**
+ * ⇧⌘E(VSCode registerOpenViewContainerAction):侧栏显示且焦点在侧栏里(资源管理器树 / 大纲 —— VSCode 大纲同在资源管理器视图
+ * 容器)→ 焦点回活动编辑器组,连按在视图与编辑器间切换;否则显示资源管理器并聚焦。从 popout 子窗触发 → 侧栏没有焦点。
+ */
+function showExplorerOrFocusEditor(): void {
+  const sidebar = document.querySelector(`[${WORKBENCH_PART_ATTR}="sidebar"]`);
+  const focused =
+    getCommandDocument() === document &&
+    useLayoutUiStore.getState().sidebarOpen &&
+    sidebar?.contains(document.activeElement) === true;
+  if (focused) focusActiveEditorGroupPart();
+  else showExplorer();
 }
 
 /**
@@ -181,7 +197,7 @@ export function explorerCommandSpecs(platform: Platform = detectPlatform()): Com
       titleKey: 'commands.view.show_explorer.title',
       category: 'View',
       categoryKey: 'commands.view.category',
-      fn: showExplorer,
+      fn: showExplorerOrFocusEditor,
     },
     {
       ...FOCUS_SIDEBAR_COMMAND,

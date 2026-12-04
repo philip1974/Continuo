@@ -1856,6 +1856,7 @@
 
 - [`open-panel-focus.spec.tsx`](./open-panel-focus/open-panel-focus.spec.tsx)
 - [`panel-chunk-preload.spec.tsx`](./open-panel-focus/panel-chunk-preload.spec.tsx)
+- [`view-container-toggle-focus.spec.tsx`](./open-panel-focus/view-container-toggle-focus.spec.tsx)
 
 ## [Quick Open 与搜索结果「在侧边打开」(VSCode SIDE_GROUP)](./open-to-side-from-pickers/README.md)
 

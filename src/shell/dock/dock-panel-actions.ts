@@ -18,6 +18,7 @@ import { resetDockLayout } from './layout.default';
 import { isSidePanelType, sidePanelAddPosition } from './side-panel';
 import { sidePanelInitialWidth } from './side-panel-width';
 import { addPanelKeepingActive } from './wrap-panel-close';
+import { focusActiveEditorGroupPart } from '@/panels/Editor/editor-groups-actions';
 
 let panelCounter = 0;
 /**
@@ -62,10 +63,23 @@ export function popoutPanel(api: DockviewApi, panel: IDockviewPanel): void {
 /**
  * 显示某类面板:已有 → 在其所在窗口激活;没有 → 新建(主窗落点,同 ⌘, / app.dock.openPanel)。两者都把焦点交给面板内容
  *(VSCode openView(id, focus=true);BDD: open-panel-focus)。类型未注册 → 无操作。
+ * `focusEditorIfFocused`(侧栏视图容器命令 ⇧⌘D,VSCode registerOpenViewContainerAction):该面板正显示且焦点在它所在的 dock 组
+ * 里(触发命令的窗口)→ 焦点回活动编辑器组,连按在视图与编辑器间切换。
  */
-export function showPanelOfType(type: string): void {
+export function showPanelOfType(type: string, opts?: { readonly focusEditorIfFocused?: boolean }): void {
+  const doc = getCommandDocument();
   runWhenDockLayoutReady((api) => {
     const existing = api.panels.find((p) => p.view.contentComponent === type);
+    if (
+      existing &&
+      opts?.focusEditorIfFocused === true &&
+      existing.api.isVisible &&
+      existing.group.element.ownerDocument === doc &&
+      existing.group.element.contains(doc.activeElement)
+    ) {
+      focusActiveEditorGroupPart();
+      return;
+    }
     if (existing) {
       revealDockPanel(api, existing);
       return;
@@ -173,7 +187,7 @@ export function dockCommandSpecs(): CommandSpec[] {
       titleKey: 'commands.view.show_debug.title',
       category: 'View',
       categoryKey: 'commands.view.category',
-      fn: () => showPanelOfType('debug'),
+      fn: () => showPanelOfType('debug', { focusEditorIfFocused: true }),
     },
     {
       id: 'workbench.action.moveEditorGroupToNewWindow',

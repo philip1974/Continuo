@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+// BDD:「显示资源管理器」⇧⌘E /「运行和调试」⇧⌘D 在该视图已显示且焦点在它里面时再按 → 焦点回活动编辑器组
+//(VSCode viewsService registerOpenViewContainerAction:侧栏视图容器可见且侧栏有焦点 → editorGroupService.activeGroup.focus(),
+// 否则打开并聚焦视图;连按在视图与编辑器间切换)。见同目录 README 第 4 条。
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from '@testing-library/react';
+import { DockviewComponent, type DockviewApi } from 'dockview-react';
+import { markDockLayoutRestored, setDockApi } from '@/shell/dock/dock-api-ref';
+import { dockCommandSpecs } from '@/shell/dock/dock-panel-actions';
+import { explorerCommandSpecs, SHOW_EXPLORER_COMMAND } from '@/panels/Explorer/explorer-commands';
+import { coApp } from '@/plugins/co-app';
+import { PanelRegistry } from '@/plugins/registries/PanelRegistry';
+import { useLayoutUiStore } from '@/stores/layout-ui.store';
+import { useWorkspaceStore } from '@/stores/workspace.store';
+import { useEditorStore } from '@/stores/editor.store';
+import { requestExplorer } from '@/panels/Explorer/explorer-requests';
+
+vi.mock('@/notifications/notify', () => ({ notify: { error: vi.fn() } }));
+vi.mock('@/panels/Explorer/explorer-requests', () => ({ requestExplorer: vi.fn() }));
+// 编辑器区面板 = 设置页;终端 / 调试是视图(真实判定按内置插件的注册所有者,本测试不启动内置插件)
+vi.mock('@/panels/Welcome/startup-editor', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/panels/Welcome/startup-editor')>()),
+  isEditorAreaPanelType: (type: string) => type === 'settings',
+}));
+
+class NoopResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+/** 面板内容替身:编辑器组(空组根)、调试 / 设置(按钮)、终端(输入区)。 */
+function contentFor(name: string): HTMLElement {
+  const el = document.createElement('div');
+  if (name === 'editor') {
+    const root = document.createElement('div');
+    root.tabIndex = -1;
+    root.setAttribute('data-editor-panel-root', '');
+    el.appendChild(root);
+  } else if (name === 'terminal') {
+    el.appendChild(document.createElement('textarea'));
+  } else {
+    el.appendChild(document.createElement('button'));
+  }
+  return el;
+}
+
+function createDock(): DockviewApi {
+  vi.stubGlobal('ResizeObserver', NoopResizeObserver);
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const dock = new DockviewComponent(container, {
+    createComponent: (o) => ({ element: contentFor(o.name), init: () => {} }),
+  });
+  setDockApi(dock.api);
+  markDockLayoutRestored(dock.api);
+  return dock.api;
+}
+
+/** 侧栏(资源管理器树 + 大纲分区)替身。 */
+function sidebar(): { tree: HTMLElement; outline: HTMLElement } {
+  const aside = document.createElement('aside');
+  aside.setAttribute('data-workbench-part', 'sidebar');
+  const tree = aside.appendChild(document.createElement('button'));
+  const outline = aside.appendChild(document.createElement('button'));
+  document.body.appendChild(aside);
+  return { tree, outline };
+}
+
+const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 0)));
+const editorRoot = (api: DockviewApi) =>
+  api.getPanel('editor')!.view.content.element.querySelector('[data-editor-panel-root]');
+const runCommand = (id: string) => {
+  const spec = [...explorerCommandSpecs('mac'), ...dockCommandSpecs()].find((s) => s.id === id)!;
+  void spec.fn();
+};
+
+beforeEach(() => {
+  (coApp as { panels: PanelRegistry }).panels = new PanelRegistry();
+  coApp.panels.register({ type: 'debug', title: 'Run and Debug', factory: () => null });
+  coApp.panels.register({ type: 'terminal', title: 'Terminal', multiInstance: true, factory: () => null });
+  coApp.panels.register({ type: 'settings', title: 'Settings', editorArea: true, factory: () => null });
+  useLayoutUiStore.setState({ sidebarOpen: true });
+  useWorkspaceStore.setState({ root: '/ws' });
+  useEditorStore.setState({ activeGroupId: 'editor' });
+  vi.mocked(requestExplorer).mockClear();
+});
+afterEach(() => {
+  setDockApi(null);
+  vi.unstubAllGlobals();
+  document.body.innerHTML = '';
+});
+
+describe('显示资源管理器(⇧⌘E)', () => {
+  it('焦点在资源管理器树里 → 焦点回活动编辑器组,侧栏不收起、不再请求聚焦树', async () => {
+    const api = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const { tree } = sidebar();
+    tree.focus();
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    await flush();
+    expect(document.activeElement).toBe(editorRoot(api));
+    expect(useLayoutUiStore.getState().sidebarOpen).toBe(true);
+    expect(requestExplorer).not.toHaveBeenCalled();
+  });
+
+  it('焦点在侧栏的大纲里(VSCode 大纲在资源管理器视图容器)→ 同样回编辑器', async () => {
+    const api = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const { outline } = sidebar();
+    outline.focus();
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    await flush();
+    expect(document.activeElement).toBe(editorRoot(api));
+  });
+
+  it('焦点不在侧栏(在编辑器)→ 照常聚焦资源管理器树', async () => {
+    const api = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    sidebar();
+    (editorRoot(api) as HTMLElement).focus();
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    expect(requestExplorer).toHaveBeenCalledWith({ kind: 'focusTree', root: '/ws' });
+  });
+
+  it('编辑器组被同 dock 组的终端挡住 → 露出编辑器组并聚焦', async () => {
+    const api = createDock();
+    const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    api.addPanel({ id: 'term', component: 'terminal', title: 'zsh' });
+    const { tree } = sidebar();
+    tree.focus();
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    await flush();
+    expect(editor.api.isVisible).toBe(true);
+    expect(document.activeElement).toBe(editorRoot(api));
+  });
+
+  it('编辑器组被同 dock 组的设置页(编辑器区面板)挡住 → 焦点给设置页,不露出后面的编辑器组', async () => {
+    const api = createDock();
+    const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const settings = api.addPanel({ id: 'settings', component: 'settings', title: 'Settings' });
+    const { tree } = sidebar();
+    tree.focus();
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    await flush();
+    expect(editor.api.isVisible).toBe(false);
+    expect(settings.view.content.element.contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe('运行和调试(⇧⌘D)', () => {
+  function dockWithDebug() {
+    const api = createDock();
+    api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const debug = api.addPanel({ id: 'debug', component: 'debug', title: 'Run and Debug', position: { direction: 'left' } });
+    return { api, debug };
+  }
+
+  it('调试视图显示且焦点在里面 → 焦点回活动编辑器组,调试视图仍显示', async () => {
+    const { api, debug } = dockWithDebug();
+    debug.view.content.element.querySelector('button')!.focus();
+    runCommand('workbench.view.debug');
+    await flush();
+    expect(document.activeElement).toBe(editorRoot(api));
+    expect(debug.api.isVisible).toBe(true);
+  });
+
+  it('调试视图显示但焦点在编辑器 → 聚焦调试视图', async () => {
+    const { api, debug } = dockWithDebug();
+    api.getPanel('editor')!.api.setActive();
+    (editorRoot(api) as HTMLElement).focus();
+    runCommand('workbench.view.debug');
+    await flush();
+    expect(debug.view.content.element.contains(document.activeElement)).toBe(true);
+  });
+});

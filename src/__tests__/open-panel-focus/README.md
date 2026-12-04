@@ -9,7 +9,9 @@ VSCode:`workbench.view.output` / `workbench.view.debug` 等「显示视图」命
 |---|---|
 | `src/shell/dock/panel-focus.ts` | `focusPanelContentWhenReady`:微任务里把焦点交给面板内容;内容尚未渲染出落点(新建面板 / lazy chunk 挂起中)→ 观察内容 DOM,出现落点再聚焦;焦点已在内容里(面板自己 autoFocus / requestFocus)不再移动;面板已不是活动面板、用户按下指针、超时 → 放弃。`[data-panel-focus-root]` 是无控件面板的根落点;`[data-panel-empty-focus-root]` 是带操作按钮的空态容器(如调试空态),优先于其中的按钮(见 `51-debug-breakpoint-ui`) |
 | `src/shell/dock/dock-api-ref.ts` | 用户入口的唯一落点:`revealDockPanel`(激活已有面板,主窗 / popout 子窗都交焦点)与 `addPanelAndFocus`(新建后交焦点);`openOrFocusPanelNow` / `openOrFocusPanel` 走它们 |
-| `src/shell/dock/dock-panel-actions.ts` | `showPanelOfType`(查看:显示输出 / 显示调试)走同一落点 |
+| `src/shell/dock/dock-panel-actions.ts` | `showPanelOfType`(查看:显示输出 / 显示调试)走同一落点;`focusEditorIfFocused`(⇧⌘D)视图已获焦 → 回编辑器 |
+| `src/panels/Explorer/explorer-commands.ts` | ⇧⌘E `showExplorerOrFocusEditor`:焦点在侧栏 → 回编辑器,否则 `showExplorer` |
+| `src/panels/Editor/editor-groups-actions.ts` | `focusActiveEditorGroupPart`:焦点回活动编辑器组(被编辑器区面板挡住 → 聚焦该面板) |
 | `src/shell/dock/HeaderActions.tsx` | dock「⋯」菜单:多实例面板(输出 / 调试)新建走 `addPanelAndFocus`,单例走 `openOrFocusPanelNow` |
 | `src/panels/Output.tsx` | 空输出面板的根 `tabIndex=-1` + `data-panel-focus-root`(无任何控件时焦点仍进面板) |
 | `src/lib/lazy-panel.tsx` | `preloadableLazy`:预取完成后首次渲染直接用已加载的组件;未加载也不经 Suspense 挂起(React 挂起后至少 ~300ms 才揭示内容) |
@@ -38,3 +40,20 @@ VSCode:`workbench.view.output` / `workbench.view.debug` 等「显示视图」命
 - 搜索 / 设置面板经 `preloadableLazy`,启动后空闲时预取(与面板 lazy 共用同一加载器 → 同一 chunk)
 - 设置的分类页签内容同经 `preloadableLazy`,设置预取时一并预取(设置外壳同步挂载后,分类内容不再另挂起约 300ms)
 - 插件市场 / 插件 / 快捷键页签内容同经 `preloadableLazy`,随设置预取一并预取(见 `core-plugins/settings-chunk-parallel.spec.tsx`)
+
+### 3. 侧栏视图命令连按:视图已获焦 → 焦点回编辑器(`view-container-toggle-focus.spec.tsx`)
+
+VSCode `viewsService.ts` `registerOpenViewContainerAction`:侧栏视图容器的打开命令在容器已可见且侧栏有焦点时执行
+`editorGroupService.activeGroup.focus()`,否则打开并聚焦视图 —— 连按在视图与编辑器间切换(第 270 轮 B1)。
+
+- 「显示资源管理器」⇧⌘E(`workbench.view.explorer`):侧栏显示且焦点在侧栏里(资源管理器树,或同在侧栏的大纲 —— VSCode 大纲
+  属资源管理器视图容器)→ 焦点回活动编辑器组,侧栏不收起;焦点不在侧栏 / 侧栏隐藏 / 从 popout 子窗触发 → 照旧显示并聚焦树
+- 「显示调试」⇧⌘D(`workbench.view.debug`,VSCode 运行和调试是侧栏视图容器):调试视图正显示且焦点在它所在的 dock 组里(触发
+  命令的窗口)→ 焦点回活动编辑器组,调试视图仍显示;否则照旧激活 / 新建并聚焦
+- 「活动编辑器组」落点(`focusActiveEditorGroupPart`):被同 dock 组的编辑器区面板(设置页 / 欢迎页 / 差异 tab,VSCode 里是组的
+  活动编辑器)挡住 → 聚焦该面板,不露出后面的编辑器组(同 `isEditorGroupCoveredByEditorArea`);只被终端 / 输出挡住 → 露出编辑器组;
+  有活动 tab → 其编辑器,空组 → 组根
+- 不改的同类命令:⇧⌘F 是 `workbench.action.findInFiles`(VSCode 搜索容器自己的打开命令键位永不匹配,⇧⌘F 总是聚焦查询框,不切换);
+  ⇧⌘U 显示输出在 VSCode 是面板区容器(已获焦时关闭面板区),Continuo 无面板区、输出是 dock 面板,保持只激活 / 聚焦;Continuo
+  没有扩展视图(⇧⌘X)等其它 `workbench.view.*`
+- 真机:`tests/e2e/explorer-commands.spec.ts`「⌘⇧E / ⌘⇧D 连按两次」

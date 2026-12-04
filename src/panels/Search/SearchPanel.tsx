@@ -466,7 +466,7 @@ export function SearchPanel() {
         className="absolute inset-x-0 top-0 z-10"
       />
       <div className="flex flex-col gap-1.5 border-b border-line p-2">
-        {/* 窄宽(侧栏最窄 170)时选项按钮换到下一行靠右,不被面板右边界裁掉 */}
+        {/* 窄宽(侧栏最窄 170)时选项按钮换到下一行靠右,一行仍放不下时按钮组自身再换行(靠右),不被面板右边界裁掉 */}
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           <Input
             ref={inputRef}
@@ -480,7 +480,7 @@ export function SearchPanel() {
             title={regexError ?? undefined}
             className="min-w-24 flex-1"
           />
-          <div className="ml-auto flex shrink-0 items-center gap-1">
+          <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
             {/* 选项 toggle 组与终端 / Markdown 查找条共用(Aa / ab / .*) */}
             <FindOptionToggles
               values={{ caseSensitive: s.matchCase, wholeWord: s.wholeWord, regex: s.isRegex }}
