@@ -46,6 +46,8 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
 - renderer(`src/shell/edit-context-menu-key.ts`,DockShell 挂载;只在 mac)在主窗与各 popout 子窗文档的 keydown **捕获阶段**接住
   ⇧F10(无其它修饰键)/ 菜单键:焦点在可编辑文本控件上时截住默认行为,经 IPC `window:show-edit-context-menu` 请求 main 弹菜单
   (`keyboard-menu-renderer.spec.ts`)。组件自己 stopPropagation 不影响(设置项输入框)。终端(xterm 的 textarea)不管 —— 终端有自己的菜单。
+  焦点在「正在录制按键」的元素里(`data-recording-keys`,`RECORDING_KEYS_ATTR`;快捷键页录制中的搜索框)→ 让行,⇧F10 / 菜单键交给录制
+  (第 256 轮:此前录制中按 ⇧F10 既录成查询又弹编辑菜单)。录键弹窗(KeybindingCaptureModal)的录制区与按钮都不是可编辑控件,本来就不弹。
   - 代码编辑器(CodeMirror):位置 = 主选区 head 的左下角;装了代码编辑器右键菜单的(`codeEditorContextMenuMarker`)带菜单种类
     (`code` / `code-format` / `code-definition` / `code-readonly`,同右键),其它 CodeMirror(Milkdown 里的代码块)按普通可编辑元素。只有焦点在编辑区
     (`contentDOM`)时算代码编辑器;查找框 / 替换框等 CodeMirror 面板里的原生输入框按下面的输入框处理(VSCode
@@ -68,3 +70,5 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
   Markdown 编辑模式正文与代码块右键(没有撤销 / 重做)、Explorer 行右键不出原生菜单。
 - `tests/e2e/keyboard-context-menu.spec.ts`(mac):代码编辑器里 ⇧F10 → 弹出一次编辑器菜单(带编辑器项),位置在光标左下角、弹在主窗;
   命令面板输入框里 ⇧F10 → 普通编辑菜单(含撤销 / 重做);代码编辑器查找框里 ⇧F10 → 同一份输入框菜单;Markdown 编辑模式正文里 ⇧F10 → 普通编辑菜单但没有撤销 / 重做;光标滚出视口时 ⇧F10 → 光标先滚回视口,菜单在光标左下角。同 `edit-context-menu.spec.ts`,在 main 里把 `Menu.prototype.popup` 换成记录器(不真正弹出)。
+- `tests/e2e/keybindings-record-search.spec.ts`(mac):快捷键页录制中 ⇧F10 → 录成查询 `"shift+f10"`、不弹菜单;录键弹窗里 ⇧F10 → 录成组合、不弹菜单;
+  不录制时搜索框 ⇧F10 照常弹(同样用 `Menu.prototype.popup` 计数桩)。

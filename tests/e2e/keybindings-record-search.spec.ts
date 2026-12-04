@@ -46,6 +46,47 @@ test('录制按键:⌥Esc 被录入查询、不退出录制;无修饰 Esc 才退
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });
 
+// mac 的 ⇧F10 编辑菜单入口(edit-context-menu-key)在文档捕获阶段、先于搜索框;录制中须让行。Playwright 看不到原生菜单:
+// 同 keyboard-context-menu.spec,在 main 里把 Menu.prototype.popup 换成计数器(不真正弹出)。
+test('录制按键:⇧F10 录成查询,不弹编辑菜单;录制录键弹窗里 ⇧F10 同样只录不弹', async ({ window, electronApp }) => {
+  test.skip(!isMac, '只在 mac 由应用接管 ⇧F10');
+  await electronApp.evaluate(({ Menu }) => {
+    const g = globalThis as { __recPopups?: number };
+    g.__recPopups = 0;
+    Menu.prototype.popup = function () {
+      g.__recPopups! += 1;
+    };
+  });
+  const popupCount = () => electronApp.evaluate(() => (globalThis as { __recPopups?: number }).__recPopups ?? 0);
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const search = window.getByRole('textbox', { name: SEARCH });
+  const toggle = window.getByRole('button', { name: RECORD_KEYS });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(search).toBeFocused();
+  await window.keyboard.press('Shift+F10');
+  await expect(search).toHaveValue('"shift+f10"');
+  await window.keyboard.press('Escape');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  // 查询 "shift+f10" 没有命中行:清空后才有可编辑的行
+  await search.fill('');
+
+  await window.locator(EDIT_HOTKEY_SELECTOR).first().click();
+  const dialog = window.locator('.wm-modal-content').last();
+  const area = dialog.getByTestId('keybinding-capture-area');
+  await expect(area).toBeFocused();
+  await window.keyboard.press('Shift+F10');
+  await expect(area.locator('kbd')).toHaveText(['⇧', 'F10']);
+  await window.keyboard.press('Escape');
+  await expect(window.locator('.wm-modal-content')).toHaveCount(0);
+  expect(await popupCount()).toBe(0);
+
+  // 对照:不在录制时,搜索框里 ⇧F10 照常弹编辑菜单(计数器有效)
+  await search.focus();
+  await window.keyboard.press('Shift+F10');
+  await expect.poll(popupCount).toBe(1);
+});
+
 test('录键弹窗:⌥Esc 录成组合不关闭弹窗;⌥⌫ 录成组合不清空;无修饰 Esc 仍取消', async ({ window }) => {
   await openSettingsTab(window, KEYBINDINGS_TAB);
   await expect(window.locator('main li').first()).toBeVisible({ timeout: 10_000 });

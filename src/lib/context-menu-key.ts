@@ -17,6 +17,12 @@ export function isContextMenuKey(event: ContextMenuKeyLike): boolean {
   return event.key === 'F10' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
 }
 
+/**
+ * 「正在录制按键」的元素标记(如快捷键页录制中的搜索框):焦点在其内时 ⇧F10 / 菜单键是要录下的组合,
+ * mac 的编辑菜单键盘入口(edit-context-menu-key,文档捕获阶段、先于录制元素自己的 keydown)据此让行。
+ */
+export const RECORDING_KEYS_ATTR = 'data-recording-keys';
+
 /** 在元素左下角派发 contextmenu(Radix ContextMenu 按事件坐标定位菜单)。 */
 export function dispatchContextMenuAt(el: HTMLElement): void {
   const r = el.getBoundingClientRect();

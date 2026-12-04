@@ -1,7 +1,7 @@
 // 后退 / 前进(VSCode workbench.action.navigateBack / navigateForward;mac ⌃- / ⌃⇧-,Windows / Linux Alt+← / Alt+→):
 // ⌘P 换文件后回到原文件原光标再前进;⌃G 跳远后回到原行;后退后新导航清掉前进部分。
 // BDD: src/__tests__/editor-navigation-history/
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type Page } from '@playwright/test';
@@ -35,6 +35,8 @@ async function launch(): Promise<Page> {
   writeFileSync(path.join(ws, 'third.ts'), 'export const third = 3;\n');
   writeFileSync(path.join(ws, 'lat.txt'), Buffer.from('ligne un\nligne deux caf\xe9\n', 'latin1'));
   writeFileSync(path.join(ws, 'utf.txt'), 'plain utf8\n');
+  mkdirSync(path.join(ws, 'dir'));
+  writeFileSync(path.join(ws, 'dir', 'inner.ts'), 'export const inner = 1;\n');
   seedExplorerJson(ud, { root: ws });
   const app = await launchContinuo(ud);
   apps.push(app);
@@ -90,6 +92,26 @@ test('⌘P 换文件后 ⌃- 回到原文件的原光标,⌃⇧- 再前进;编�
   await win.keyboard.press(FORWARD);
   await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
   await expect(win.locator('.cm-content')).toBeActiveElement();
+});
+
+// 资源管理器获焦按 ⌃⇧-:只前进。headless-tree expandAllFeature 预设的 Control+Shift+Minus(递归折叠选中文件夹)已关 ——
+// 此前一键两动作:文件夹被折叠 + 编辑器前进。
+test('资源管理器获焦时 ⌃⇧- 只前进,不折叠选中的文件夹', async () => {
+  test.skip(!isMac, '⌃⇧- 是 mac 的前进键');
+  test.setTimeout(90_000);
+  const win = await launch();
+  await quickOpen(win, 'other.ts');
+  await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
+  await win.keyboard.press(BACK);
+  await expect(win.locator('.cm-content')).toContainText('const line1 = 1;');
+
+  await win.getByRole('treeitem', { name: 'dir' }).click();
+  await expect(win.getByRole('treeitem', { name: 'dir' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(win.getByRole('treeitem', { name: 'dir' })).toBeFocused();
+  await win.keyboard.press(FORWARD);
+  await expect(win.locator('.cm-content')).toContainText('export const other = 1;');
+  await expect(win.getByRole('treeitem', { name: 'dir' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(win.getByRole('treeitem', { name: /^inner\.ts/ })).toBeVisible();
 });
 
 // VSCode 换编辑器时记下新活动编辑器当前的选区(EditorPane.getSelection,视图状态已恢复):⌘P 切回后台 tab 后不动光标就关掉,

@@ -175,6 +175,16 @@ describe('按键', () => {
     expect(showEditContextMenu).not.toHaveBeenCalled();
   });
 
+  it('mac:焦点在「正在录制按键」的元素里(data-recording-keys,如快捷键页录制中的搜索框)→ 让行,⇧F10 交给录制', async () => {
+    tracker = trackEditContextMenuKey('mac');
+    document.body.innerHTML = '<input data-x="in" data-recording-keys>';
+    const input = document.querySelector<HTMLInputElement>('[data-x="in"]')!;
+    input.focus();
+    expect(shiftF10(input).defaultPrevented).toBe(false);
+    await Promise.resolve();
+    expect(showEditContextMenu).not.toHaveBeenCalled();
+  });
+
   it('Windows / Linux:不接管(Chromium 自己把 ⇧F10 变成 contextmenu,原生菜单照常弹)', async () => {
     {
       tracker = trackEditContextMenuKey('other');

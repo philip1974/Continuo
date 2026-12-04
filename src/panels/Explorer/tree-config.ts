@@ -269,7 +269,7 @@ export function finishRenamingOnBlur(tree: TreeInstance<FileEntry>): void {
 /**
  * 「全部展开」不跟随符号链接目录(VSCode 同款:链接目录可手动逐层展开,批量展开不进链接)。链接目录是可展开
  * 文件夹(listDir 浅层按目标类型标 isDirectory),指向上级 / 自身的循环链接若随 expandAll 递归会无穷展开。
- * 覆盖库 item.expandAll:链接项直接跳过(含 Ctrl+Shift+= 展开选中)。
+ * 覆盖库 item.expandAll:链接项直接跳过。
  */
 export const skipSymlinkExpandAllFeature: FeatureImplementation<FileEntry> = {
   key: 'skip-symlink-expand-all',
@@ -610,6 +610,25 @@ export function createTreeConfig(
       // 也交给 tree-keyboard → 关掉预设(同上:照抄 hotkey,isEnabled 恒 false)。
       selectAll: {
         hotkey: 'Control+KeyA',
+        isEnabled: () => false,
+        handler: () => {},
+      },
+      // VSCode 资源管理器没有的库预设一律关掉(同上照抄 hotkey):expandAllFeature 的 Ctrl+Shift+-(mac ⌃⇧- 是「前进」,
+      // 库原生 keydown 不阻止冒泡 → 一键既递归折叠又前进)/ Ctrl+Shift+小键盘+ 递归折叠 / 展开选中文件夹;selectionFeature
+      // 的 Ctrl+Space 切换选中(VSCode list.toggleSelection 是 mod+shift+Enter)。expandAllFeature 本身保留给「全部折叠」
+      // 等按钮用。
+      collapseSelected: {
+        hotkey: 'Control+Shift+Minus',
+        isEnabled: () => false,
+        handler: () => {},
+      },
+      expandSelected: {
+        hotkey: 'Control+Shift+Plus',
+        isEnabled: () => false,
+        handler: () => {},
+      },
+      toggleSelectedItem: {
+        hotkey: 'Control+Space',
         isEnabled: () => false,
         handler: () => {},
       },

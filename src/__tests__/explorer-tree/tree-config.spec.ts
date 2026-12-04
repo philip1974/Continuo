@@ -114,6 +114,59 @@ describe('createTreeConfig · 顶层配置', () => {
     });
   });
 
+  // 库预设热键里 VSCode 资源管理器没有的:Ctrl+Shift+- / Ctrl+Shift+小键盘+(expandAllFeature 递归折叠 / 展开选中)、
+  // Ctrl+Space(selectionFeature 切换选中)。⌃⇧- 在 mac 是「前进」,库原生 keydown 又不阻止冒泡 → 一键两动作。
+  describe('VSCode 资源管理器没有的库预设热键不生效', () => {
+    function mountTree() {
+      const cfg = createTreeConfig({ root: '/work', fs: makeFs(() => ok([])) });
+      const children: Record<string, string[]> = { '/work': ['/work/d'], '/work/d': ['/work/d/e'], '/work/d/e': ['/work/d/e/f.ts'] };
+      const tree = createTree<FileEntry>({
+        rootItemId: '/work',
+        getItemName: (item) => item.getItemData().name,
+        isItemFolder: (item) => item.getItemData().isDirectory,
+        dataLoader: {
+          getItem: (id) => entry(id, id !== '/work/d/e/f.ts'),
+          getChildren: (id) => children[id] ?? [],
+        },
+        initialState: { expandedItems: ['/work'], selectedItems: ['/work/d'], focusedItem: '/work/d' },
+        features: [syncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, renamingFeature, expandAllFeature],
+        hotkeys: cfg.hotkeys,
+      });
+      tree.setMounted(true);
+      tree.rebuildTree();
+      const el = document.createElement('div');
+      document.body.appendChild(el);
+      tree.registerElement(el);
+      const chord = (...codes: string[]) => {
+        for (const code of codes) el.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+        for (const code of codes) document.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+      };
+      return { tree, chord };
+    }
+
+    it('Ctrl+Shift+-(主键盘 / 小键盘)不递归折叠选中文件夹', () => {
+      const { tree, chord } = mountTree();
+      tree.getItemInstance('/work/d').expand();
+      tree.getItemInstance('/work/d/e').expand();
+      chord('ControlLeft', 'ShiftLeft', 'Minus');
+      chord('ControlLeft', 'ShiftLeft', 'NumpadSubtract');
+      expect(tree.getState().expandedItems).toEqual(expect.arrayContaining(['/work/d', '/work/d/e']));
+    });
+
+    it('Ctrl+Shift+小键盘+ 不递归展开选中文件夹', async () => {
+      const { tree, chord } = mountTree();
+      chord('ControlLeft', 'ShiftLeft', 'NumpadAdd');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(tree.getState().expandedItems).toEqual(['/work']);
+    });
+
+    it('Ctrl+Space 不切换焦点项的选中', () => {
+      const { tree, chord } = mountTree();
+      chord('ControlLeft', 'Space');
+      expect(tree.getState().selectedItems).toEqual(['/work/d']);
+    });
+  });
+
   it('indent 为 16(VSCode 默认风格)', () => {
     const fs = makeFs(() => ok([]));
     const cfg = createTreeConfig({ root: '/work', fs });

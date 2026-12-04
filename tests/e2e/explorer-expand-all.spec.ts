@@ -29,3 +29,19 @@ test('「展开全部」 → src/a.ts 出现(无须先点 src)', async ({ window
     window.locator('[role=treeitem]').filter({ hasText: /^b\.ts$/ }),
   ).toBeVisible();
 });
+
+// headless-tree expandAllFeature 预设的 Control+Shift+Plus(递归展开选中文件夹)VSCode 资源管理器没有 → 已关。
+test('树获焦按 Ctrl+Shift+小键盘+ 不展开选中的文件夹', async ({ window }) => {
+  const src = window.getByRole('treeitem', { name: 'src' });
+  await src.click();
+  await expect(src).toHaveAttribute('aria-expanded', 'true');
+  await window.keyboard.press('ArrowLeft');
+  await expect(src).toHaveAttribute('aria-expanded', 'false');
+  await expect(src).toBeFocused();
+  await window.keyboard.press('Control+Shift+NumpadAdd');
+  await window.waitForTimeout(300);
+  await expect(src).toHaveAttribute('aria-expanded', 'false');
+  await expect(
+    window.locator('[role=treeitem]').filter({ hasText: /^a\.ts$/ }),
+  ).toHaveCount(0);
+});

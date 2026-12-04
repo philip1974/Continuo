@@ -17,6 +17,7 @@ import { CommandRegistry } from '../../plugins/registries/CommandRegistry';
 import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store';
 import { selectShadowedBindings } from '../../plugins/command-palette/useCommandHotkeys';
 import { getLocale, setLocale } from '@/i18n';
+import { RECORDING_KEYS_ATTR } from '@/lib/context-menu-key';
 
 const announceMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/announce', async (importOriginal) => ({
@@ -930,6 +931,17 @@ describe('KeybindingsTabContent — 录制按键搜索', () => {
     expect(rows(container)).toEqual(['next']);
     expect(fireEvent.keyDown(input, { key: 'Tab', code: 'Tab' })).toBe(true);
     expect(input.value).toBe('"ctrl+tab"');
+  });
+
+  it('录制中搜索框带「正在录制按键」标记(mac ⇧F10 编辑菜单入口据此让行,⇧F10 录成查询);退出录制即去掉', () => {
+    const { input, toggle } = setup();
+    expect(input.hasAttribute(RECORDING_KEYS_ATTR)).toBe(false);
+    fireEvent.click(toggle);
+    expect(input.hasAttribute(RECORDING_KEYS_ATTR)).toBe(true);
+    fireEvent.keyDown(input, { key: 'F10', code: 'F10', shiftKey: true });
+    expect(input.value).toBe('"shift+f10"');
+    fireEvent.keyDown(input, { key: 'Escape', code: 'Escape' });
+    expect(input.hasAttribute(RECORDING_KEYS_ATTR)).toBe(false);
   });
 
   it('Esc 退出录制并保留查询;之后恢复文字输入与 Esc 清空', () => {

@@ -31,6 +31,12 @@ React 组件渲染 / 虚拟滚动 / 真键盘交互留 Step 7 smoke E2E。
 - `getItemName(item)` 返回 `item.getItemData().name`
 - `isItemFolder(item)` 返回 `item.getItemData().isDirectory`
 - 重命名:IME 组合中(`isComposing` / `keyCode 229`)的 Enter / Escape 不提交、不中止(覆盖 `hotkeys.completeRenaming` / `abortRenaming`,须带全 preset 字段);普通 Enter / Escape 照常
+- headless-tree 预设热键里 VSCode 资源管理器没有的关掉(照抄 hotkey、`isEnabled` 恒 false;第 256 轮):`expandAllFeature` 的
+  Ctrl+Shift+-(含小键盘 -,递归折叠选中文件夹;mac ⌃⇧- 是「前进」,库原生 keydown 不阻止冒泡 → 此前一键既折叠又前进)与
+  Ctrl+Shift+小键盘+(递归展开选中文件夹),`selectionFeature` 的 Ctrl+Space(切换选中;VSCode `list.toggleSelection` 是 mod+shift+Enter)。
+  `expandAllFeature` 本身保留(「全部展开」/「全部折叠」用)。保留的预设:↑ / ↓ / ← / Home / End / Shift+↑↓ / F2(与 VSCode list.* /
+  renameFile 一致),→ 另有覆盖,Control+A 已关(见下)。e2e:`navigate-back-forward.spec.ts`(树获焦 ⌃⇧- 只前进)、
+  `explorer-expand-all.spec.ts`(Ctrl+Shift+小键盘+ 不展开)
 
 ## FileRow 渲染隔离(perf,`folder-tree-row-memo.spec.tsx`)
 

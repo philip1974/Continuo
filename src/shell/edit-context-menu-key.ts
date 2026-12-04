@@ -8,7 +8,7 @@
 
 import { EditorView } from '@codemirror/view';
 import { coApi } from '@/lib/co-api';
-import { isContextMenuKey } from '@/lib/context-menu-key';
+import { isContextMenuKey, RECORDING_KEYS_ATTR } from '@/lib/context-menu-key';
 import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { codeEditorContextMenuKindOf } from '@/panels/Editor/codemirror-context-menu';
 import { getPopoutDocuments, subscribePopoutDocuments } from '@/shell/dock/popout-documents';
@@ -115,6 +115,8 @@ function isTextInput(el: HTMLElement): boolean {
 function keyHandler(doc: Document): (e: KeyboardEvent) => void {
   return (e) => {
     if (!isContextMenuKey(e)) return;
+    // 焦点在正在录制按键的元素里:⇧F10 / 菜单键是要录下的组合(快捷键页录制搜索框)
+    if (doc.activeElement?.closest(`[${RECORDING_KEYS_ATTR}]`)) return;
     const request = editContextMenuRequestFor(doc.activeElement);
     if (!request) return;
     e.preventDefault();
