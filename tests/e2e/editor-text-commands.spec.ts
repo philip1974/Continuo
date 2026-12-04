@@ -259,6 +259,17 @@ test('行首是全角空格:⌘] 在它前面加缩进、不删它;⌘[ 不动�
   await expect.poll(() => lines(win)).toEqual(['a', '　中文']);
 });
 
+test('⌘/ 混合缩进(tab 与 4 空格)全选:按可见列在两行缩进之后对齐插入(VSCode _normalizeInsertionPoint)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('\tfoo();\n    bar();');
+  await expect.poll(() => lines(win)).toEqual(['\tfoo();', '    bar();']);
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.press('ControlOrMeta+Slash');
+  await expect.poll(() => lines(win)).toEqual(['\t// foo();', '    // bar();']);
+});
+
 test('先选中文字再 ⌘D:不区分大小写(按查找控件默认选项)', async () => {
   test.setTimeout(90_000);
   const win = await launch();

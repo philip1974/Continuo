@@ -7,7 +7,7 @@ import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { markdownCodeBlockTheme } from '@/panels/Editor/code-editor-theme';
 import { EditorSelection, EditorState, type Extension, type SelectionRange } from '@codemirror/state';
-import { StreamLanguage, forceParsing } from '@codemirror/language';
+import { StreamLanguage, forceParsing, indentUnit } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
@@ -309,6 +309,58 @@ describe('切换行注释(⌘/)在只有块注释的语言里:光标落在「开
     const v = mount('let a = 1;', [cur(0)]);
     await run('editor.action.commentLine');
     expect(text(v)).toBe('// let a = 1;');
+  });
+});
+
+describe('切换行注释(⌘/)的缩进与空白行(VSCode LineCommentCommand._analyzeLines / _normalizeInsertionPoint)', () => {
+  const fourSpaces = [javascript(), indentUnit.of('    ')];
+
+  it('混合缩进按可见列对齐:`\\tfoo();⏎    bar();` 全选 → 两行都在第 4 列插入(此前按字符数取最小缩进,第 2 行插在行首)', async () => {
+    const doc = '\tfoo();\n    bar();';
+    const v = mount(doc, [range(0, doc.length)], fourSpaces);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('\t// foo();\n    // bar();');
+  });
+
+  it('最小缩进向下取整到缩进单位的倍数:4 空格文档两行都缩进 6 → `//` 插在第 4 列', async () => {
+    const doc = '      a\n      b';
+    const v = mount(doc, [range(0, doc.length)], fourSpaces);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('    //   a\n    //   b');
+  });
+
+  it('只把空格与 tab 当缩进:全角空格 / NBSP 开头的行注释符加在行首,`　// 中文` 不算已注释', async () => {
+    const v = mount('　中文', [cur(0)], fourSpaces);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('// 　中文');
+    const w = mount('　// 中文', [cur(0)], fourSpaces, '/w/b.js');
+    await run('editor.action.commentLine');
+    expect(text(w)).toBe('// 　// 中文');
+    const n = mount(' x', [cur(0)], fourSpaces, '/w/c.js');
+    await run('editor.action.commentLine');
+    expect(text(n)).toBe('//  x');
+  });
+
+  it('选区内全是空白行 → 都加注释(VSCode onlyWhitespaceLines;此前无变化)', async () => {
+    const doc = '  \n\n  ';
+    const v = mount(doc, [range(0, doc.length)], fourSpaces);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('//   \n// \n//   ');
+  });
+
+  it('有非空白行时空白行照旧跳过;去注释也跳过空白行', async () => {
+    const doc = '  a\n\n  b';
+    const v = mount(doc, [range(0, doc.length)], fourSpaces);
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('//   a\n\n//   b'); // 最小缩进 2 向下取整到 4 的倍数 → 第 0 列
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe(doc);
+  });
+
+  it('只有块注释的语言(CSS)按行加块注释也只把空格与 tab 当缩进', async () => {
+    const v = mount('　a {}', [cur(0)], css(), '/w/a.css');
+    await run('editor.action.commentLine');
+    expect(text(v)).toBe('/* 　a {} */');
   });
 });
 

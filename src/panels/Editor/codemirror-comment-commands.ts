@@ -1,6 +1,7 @@
 // 切换行注释(⌘/)/ 块注释(⇧⌥A):每个选区各自判断加还是去(VSCode CommentLineAction / BlockCommentAction 为每个选区各建一个
 // LineCommentCommand / BlockCommentCommand)。CodeMirror 的 toggleComment / toggleBlockComment 把所有选区合起来判断:`// a⏎x⏎b`
-// 第 1、3 行各一光标 ⌘/ 得 `// // a⏎x⏎// b`(VSCode `a⏎x⏎// b`)。单个选区的加 / 去细节照 CodeMirror。
+// 第 1、3 行各一光标 ⌘/ 得 `// // a⏎x⏎// b`(VSCode `a⏎x⏎// b`)。单个选区的行注释加 / 去照 VSCode LineCommentCommand,
+// 块注释照 CodeMirror。
 // 代码编辑器(经命令注册表,codemirror-text-commands)与 Markdown 代码块(MilkdownEditor)共用。
 // BDD: src/__tests__/editor-text-commands/
 
@@ -16,6 +17,7 @@ import {
 } from '@codemirror/state';
 import { keymap, type Command } from '@codemirror/view';
 import { blockComment, blockUncomment } from '@codemirror/commands';
+import { getIndentUnit } from '@codemirror/language';
 
 /** 块注释加在空处(插入 `/*  *\/` 整段,两个空格之间是空内容)时,光标该落的位置:开始符号 + 空格之后。 */
 function emptyBlockCommentCursors(changes: ChangeSet): Map<number, number> {
@@ -65,33 +67,64 @@ export const toggleBlockCommentAtCursor: Command = (view) => {
   return true;
 };
 
+/** 第一个不是空格 / tab 的字符的下标,全是空格 / tab → -1(VSCode strings.firstNonWhitespaceIndex:全角空格、NBSP 不算空白)。 */
+function firstNonWhitespaceIndex(text: string): number {
+  for (let i = 0; i < text.length; i++) if (text[i] !== ' ' && text[i] !== '\t') return i;
+  return -1;
+}
+
+/** 前进一个字符后的可见列:tab 跳到下一个 indentSize 的倍数(VSCode LineCommentCommand.nextVisibleColumn)。 */
+const nextVisibleColumn = (col: number, indentSize: number, isTab: boolean): number =>
+  isTab ? col + (indentSize - (col % indentSize)) : col + 1;
+
 /**
- * 一个选区的第 first – last 行切换行注释(token)的改动:有一行没注释(空行只在只有这一行时算)→ 各行在共同缩进处加 `token `,
- * 否则去掉各行的 token 及其后一个空格。
- * Ported from codemirror/commands src/comment.ts(changeLineComment 对单个选区的部分),MIT License,
- * © Marijn Haverbeke and others(见 LICENSE-3RD-PARTY.md)。
+ * 一个选区的第 first – last 行切换行注释(token)的改动:非空白行都已在缩进后以 token 开头 → 去掉 token 及其后一个空格;否则加
+ * `token `,插入点取各行缩进的最小可见列、向下取整到 indentSize 的倍数,再换算回每行的字符偏移。只有空格 / tab 的行跳过,
+ * 选区内全是这样的行时都加注释(onlyWhitespaceLines)。
+ * Ported from microsoft/vscode src/vs/editor/contrib/comment/browser/lineCommentCommand.ts(_analyzeLines、
+ * _normalizeInsertionPoint、_createRemoveLineCommentsOperations、_createAddLineCommentsOperations),MIT License,
+ * © Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
  */
-function lineCommentChanges(doc: Text, first: number, last: number, token: string, specs: ChangeSpec[]): void {
-  const lines: { from: number; text: string; comment: number; indent: number; empty: boolean }[] = [];
-  let minIndent = 1e9;
+function lineCommentChanges(doc: Text, first: number, last: number, token: string, indentSize: number, specs: ChangeSpec[]): void {
+  const lines: { from: number; text: string; offset: number; ignore: boolean }[] = [];
+  let remove = true;
+  let onlyWhitespaceLines = true;
   for (let n = first; n <= last; n++) {
     const { from, text } = doc.line(n);
-    const indent = /^\s*/.exec(text)![0].length;
-    const empty = indent === text.length;
-    if (!empty && indent < minIndent) minIndent = indent;
-    lines.push({ from, text, comment: text.slice(indent, indent + token.length) === token ? indent : -1, indent, empty });
+    const start = firstNonWhitespaceIndex(text);
+    if (start < 0) {
+      lines.push({ from, text, offset: text.length, ignore: true });
+      continue;
+    }
+    onlyWhitespaceLines = false;
+    lines.push({ from, text, offset: start, ignore: false });
+    if (!text.startsWith(token, start)) remove = false;
   }
-  if (minIndent < 1e9) for (const l of lines) if (!l.empty) l.indent = minIndent;
-  const single = lines.length === 1;
-  if (lines.some((l) => l.comment < 0 && (!l.empty || single))) {
-    for (const l of lines) if (single || !l.empty) specs.push({ from: l.from + l.indent, insert: `${token} ` });
+  if (onlyWhitespaceLines) {
+    remove = false;
+    for (const l of lines) l.ignore = false;
+  }
+  const used = lines.filter((l) => !l.ignore);
+  if (remove) {
+    for (const l of used) {
+      const from = l.from + l.offset;
+      const to = from + token.length;
+      specs.push({ from, to: l.text[to - l.from] === ' ' ? to + 1 : to });
+    }
     return;
   }
-  for (const l of lines) {
-    if (l.comment < 0) continue;
-    const from = l.from + l.comment;
-    const to = from + token.length;
-    specs.push({ from, to: l.text[to - l.from] === ' ' ? to + 1 : to });
+  let minVisibleColumn = Number.MAX_SAFE_INTEGER;
+  for (const l of used) {
+    let col = 0;
+    for (let j = 0; col < minVisibleColumn && j < l.offset; j++) col = nextVisibleColumn(col, indentSize, l.text[j] === '\t');
+    if (col < minVisibleColumn) minVisibleColumn = col;
+  }
+  minVisibleColumn = Math.floor(minVisibleColumn / indentSize) * indentSize;
+  for (const l of used) {
+    let col = 0;
+    let j = 0;
+    for (; col < minVisibleColumn && j < l.offset; j++) col = nextVisibleColumn(col, indentSize, l.text[j] === '\t');
+    specs.push({ from: l.from + (col > minVisibleColumn ? j - 1 : j), insert: `${token} ` });
   }
 }
 
@@ -126,11 +159,12 @@ export const toggleLineComment: Command = (view) => {
     if (!tokens.line) byBlock.add(i);
     if (first > last) return;
     if (tokens.line) {
-      lineCommentChanges(doc, first, last, tokens.line, specs);
+      lineCommentChanges(doc, first, last, tokens.line, getIndentUnit(state), specs);
       return;
     }
     const firstLine = doc.line(first);
-    blockLines.push({ from: firstLine.from + /^\s*/.exec(firstLine.text)![0].length, to: doc.line(last).to });
+    const start = firstNonWhitespaceIndex(firstLine.text); // VSCode _executeBlockComment:全是空白 → 行尾
+    blockLines.push({ from: firstLine.from + (start < 0 ? firstLine.text.length : start), to: doc.line(last).to });
   });
   if (blockLines.length > 0) {
     const lineRanges = EditorSelection.create(blockLines.map((l) => EditorSelection.range(l.from, l.to)));
