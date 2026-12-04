@@ -314,8 +314,9 @@ export async function init(): Promise<void> {
       windowSeq: initialWindowSeq,
       ...(initialWorkspace !== null ? { initialWorkspace } : {}),
       ...(initialFresh ? { fresh: true } : {}),
-      // 同一窗口切到有会话快照的文件夹后,恢复出的编辑器组与 dock 现有编辑器面板对齐(同启动恢复)
-      onWorkspaceSnapshotRestored: reconcileEditorGroupsAfterRestore,
+      // 同一窗口切到有会话快照的文件夹后,恢复出的编辑器组与 dock 现有编辑器面板对齐;切走时变空被收掉面板的组补建面板
+      //(VSCode 恢复目标工作区的编辑器网格),不并入活动组
+      onWorkspaceSnapshotRestored: () => reconcileEditorGroupsAfterRestore({ createMissingPanels: true }),
     },
   ).then(() => {
     // 编辑器组与 dock 里的编辑器面板对齐(会话与 dock 布局分开持久化,可能不一致;BDD: editor-groups)

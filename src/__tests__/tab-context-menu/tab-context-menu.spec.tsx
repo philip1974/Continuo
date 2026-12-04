@@ -115,6 +115,27 @@ describe('编辑器文件 tab 右键菜单', () => {
     for (const el of items()) expect(el.classList.contains('wm-menu-item')).toBe(true);
   });
 
+  // 「复制路径」起的项与分隔线
+  const seqFromCopyPath = (name: string): string[] => {
+    useEditorStore.setState({ tabs: [editorTab('/w/a.ts'), editorTab(`/w/${name}`)], activeTabId: '/w/a.ts', mode: 'edit' });
+    useWorkspaceStore.setState({ root: '/w' });
+    render(<EditorHeader onCloseRequest={vi.fn()} onCloseTabsRequest={vi.fn()} />);
+    fireEvent.contextMenu(editorTabEl(name));
+    const seq = Array.from(document.querySelector('[role=menu]')!.querySelectorAll<HTMLElement>('[role=menuitem], [role=separator]')).map(
+      (el) => (el.getAttribute('role') === 'separator' ? '─' : labelOf(el)),
+    );
+    return seq.slice(seq.indexOf('Copy Path'));
+  };
+  const tail = ['─', 'Reveal in Finder', 'Reveal in Explorer View', '─', 'Pin', '─', 'Split Right', 'Split Down', 'Move into Previous Group', 'Move into Next Group'];
+
+  it('svg tab:「以源文本重新打开」在复制路径组之后、在 Finder 中显示之前,自成一组(VSCode EditorTitleContext 1_open)', () => {
+    expect(seqFromCopyPath('logo.svg')).toEqual(['Copy Path', 'Copy Relative Path', '─', 'Reopen as Source Text', ...tail]);
+  });
+
+  it('Markdown tab:「查找文件引用」无菜单组 → 排在最后、自成一组(VSCode 无 group 的菜单项排在最后)', () => {
+    expect(seqFromCopyPath('n.md')).toEqual(['Copy Path', 'Copy Relative Path', ...tail, '─', 'Find File References']);
+  });
+
   it.each([
     ['Close', ['/w/src/b.ts']],
     ['Close Others', ['/w/a.ts', '/w/c.ts']],

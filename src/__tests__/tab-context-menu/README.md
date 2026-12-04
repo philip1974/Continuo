@@ -8,7 +8,7 @@
 
 | tab | 项(VSCode 同名同序) |
 |---|---|
-| 编辑器文件 tab | 关闭 / 关闭其他 / 关闭右侧 / 关闭已保存 / 全部关闭 ─ 复制路径 / 复制相对路径 ─ 在 Finder 中显示 / 在资源管理器视图中显示 ─ 向右拆分 / 向下拆分(见 `src/__tests__/editor-groups/`) |
+| 编辑器文件 tab | 关闭 / 关闭其他 / 关闭右侧 / 关闭已保存 / 全部关闭 ─ 复制路径 / 复制相对路径 ─ (svg)以源文本 / 图片预览重新打开 ─ 在 Finder 中显示 / 在资源管理器视图中显示 ─ (预览)保持打开 / 固定 ─ 向右拆分 / 向下拆分 / 移到上一组 / 下一组(见 `src/__tests__/editor-groups/`)─(Markdown / 图片)查找文件引用 |
 | dock 面板 tab | 关闭 / 关闭其他 / 关闭右侧 / 全部关闭(同组、无分隔线,VSCode `1_close`;面板无「已保存」概念,不列「关闭已保存」) |
 
 - 「关闭其他」只有一个 tab 时禁用;「关闭右侧」在最右 tab 上禁用。
@@ -16,6 +16,10 @@
   tab「在 Finder 中显示」禁用。
 - 「在资源管理器视图中显示」(VSCode EditorTitleContext `2_files`,排在「在 Finder 中显示」之后):只对工作区内、未删除的文件出现;
   显示侧栏并在文件树里展开、选中、聚焦该文件(同命令 `workbench.files.action.showActiveFileInExplorer`,见 `explorer-commands`)。
+- svg 的「以源文本 / 图片预览重新打开」对应 VSCode 通用的「重新打开编辑器的方式…」(EditorTitleContext `1_open`):排在复制路径组之后、
+  `2_files`「在 Finder 中显示」之前,自成一组。
+- 「查找文件引用」(VSCode markdown 扩展 `markdown.findAllFileReferences`,editor/title/context 未指定 group;VSCode 菜单无 group 的项
+  排在最后):tab 菜单最后一组(最大化组之后)。资源管理器右键仍在 `4_search`(见 `markdown-file-references/`)。
 - 文案三语(`shell.tab.ctx.*`;路径项复用 `panels.explorer.ctx.*`)。
 
 ## 关闭语义(VSCode `editorGroupView.closeEditors` / `handleCloseConfirmation`)

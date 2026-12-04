@@ -376,7 +376,8 @@ test('第 229 轮:以软链打开、a.txt 未保存 → 打开最近切到真实
 });
 
 // 多组时快照重建组对象漏掉 previewPath:切走再切回,第二组的预览 tab 变成常驻。
-test('第 229 轮:两个编辑器组、第二组预览 c.ts → 切到别的文件夹再切回 → c.ts 仍是预览', async () => {
+// 第 230 轮:切走时两组都变空、多余的组面板被收掉,切回时没有面板的组曾被并入活动组(两组合成一组)→ 补建该组面板。
+test('第 229 / 230 轮:两个编辑器组、第二组预览 c.ts → 切到别的文件夹再切回 → 两组恢复,c.ts 仍在第二组且是预览', async () => {
   test.setTimeout(120_000);
   const ud = tempDir('ui750-ud-');
   const ws2 = tempDir('ui750-ws2-');
@@ -391,13 +392,10 @@ test('第 229 轮:两个编辑器组、第二组预览 c.ts → 切到别的文�
   await waitForAppReady(win);
   await openWorkspaceFile(win, ['a.ts']);
   await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.splitEditor'));
-  await expect(win.getByRole('tablist', { name: EDITOR_TABS })).toHaveCount(2, { timeout: 10_000 });
-  // 第二组的 a.ts 改成未保存:切走时按设计保留,两个组都不变空(组面板不被收掉),切回时按快照的组恢复
-  await win.locator('.cm-content').nth(1).click();
-  await win.keyboard.press('ControlOrMeta+End');
-  await win.keyboard.type('// dirty\n');
+  const tablists = win.getByRole('tablist', { name: EDITOR_TABS });
+  await expect(tablists).toHaveCount(2, { timeout: 10_000 });
   await explorerRow(win, 'c.ts').click(); // 单击 = 预览,打开在活动组(第二组)
-  const cTab = win.getByRole('tablist', { name: EDITOR_TABS }).nth(1).getByRole('tab').filter({ hasText: 'c.ts' });
+  const cTab = tablists.nth(1).getByRole('tab').filter({ hasText: 'c.ts' });
   const isPreview = () => cTab.evaluate((el) => el.querySelector('[data-preview="true"]') !== null);
   await expect(cTab).toHaveCount(1, { timeout: 10_000 });
   await expect.poll(isPreview).toBe(true);
@@ -409,9 +407,15 @@ test('第 229 轮:两个编辑器组、第二组预览 c.ts → 切到别的文�
   await switchTo(ws3);
   await expect(explorerSidebar(win)).toContainText('only-in-ws3.txt', { timeout: 10_000 });
   await expect(cTab).toHaveCount(0);
-  await expect(win.getByRole('tablist', { name: EDITOR_TABS })).toHaveCount(2);
+  // 两组都变空:多余的组面板被收掉(等关闭动画结束、dock 组真正移除)
+  await expect(tablists).toHaveCount(0);
+  await expect(win.locator('.dv-groupview')).toHaveCount(1, { timeout: 10_000 });
   await switchTo(ws2);
   await expect(explorerSidebar(win)).not.toContainText('only-in-ws3.txt', { timeout: 10_000 });
-  await expect(cTab).toHaveCount(1, { timeout: 10_000 });
+  await expect(tablists).toHaveCount(2, { timeout: 10_000 });
+  const names = (i: number) => tablists.nth(i).getByRole('tab').evaluateAll((els) => els.map((el) => /\b[ac]\.ts\b/.exec(el.textContent ?? '')?.[0]));
+  await expect.poll(() => names(0)).toEqual(['a.ts']);
+  await expect.poll(() => names(1)).toEqual(['a.ts', 'c.ts']);
+  await expect(cTab).toHaveCount(1);
   await expect.poll(isPreview).toBe(true);
 });

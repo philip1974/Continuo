@@ -509,6 +509,22 @@ export const EditorHeader = memo(function EditorHeader({
           shortcut: commandHotkeyText(coApp.commands.get(COPY_RELATIVE_FILE_PATH_COMMAND_ID)),
         },
         'separator',
+        // svg:以源文本 / 图片预览重新打开(VSCode tab 右键是通用的「重新打开编辑器的方式…」,EditorTitleContext 1_open 组,排在复制路径
+        // 之后、2_files「在 Finder 中显示」之前;Continuo 只有这两种视图,直接给出)。BDD: src/__tests__/tab-context-menu/
+        ...(isSvgPath(tab.filePath)
+          ? ([
+              isSvgShownAsText(useEditorStore.getState(), groupId, tab.id)
+                ? {
+                    label: t('commands.image_preview.reopen_as_preview.title'),
+                    onSelect: () => reopenSvgAs(false, { tabId: tab.id, groupId }),
+                  }
+                : {
+                    label: t('commands.image_preview.reopen_as_text.title'),
+                    onSelect: () => reopenSvgAs(true, { tabId: tab.id, groupId }),
+                  },
+              'separator',
+            ] satisfies TabMenuEntry[])
+          : []),
         // 文件已删除(orphaned)无处可显示。
         {
           label: t(osVariantKey('panels.explorer.ctx.reveal_in_finder')),
@@ -528,31 +544,6 @@ export const EditorHeader = memo(function EditorHeader({
           ? { label: t('shell.tab.ctx.unpin'), onSelect: () => unpinEditor(tab.id, groupId) }
           : { label: t('shell.tab.ctx.pin'), onSelect: () => pinEditor(tab.id, groupId) },
         'separator',
-        // svg:以源文本 / 图片预览重新打开(VSCode tab 右键是通用的「重新打开编辑器的方式…」,Continuo 只有这两种视图,直接给出)
-        ...(isSvgPath(tab.filePath)
-          ? ([
-              isSvgShownAsText(useEditorStore.getState(), groupId, tab.id)
-                ? {
-                    label: t('commands.image_preview.reopen_as_preview.title'),
-                    onSelect: () => reopenSvgAs(false, { tabId: tab.id, groupId }),
-                  }
-                : {
-                    label: t('commands.image_preview.reopen_as_text.title'),
-                    onSelect: () => reopenSvgAs(true, { tabId: tab.id, groupId }),
-                  },
-              'separator',
-            ] satisfies TabMenuEntry[])
-          : []),
-        // 查找文件引用(VSCode editor/title/context markdown.findAllFileReferences;Markdown / 图片;BDD: src/__tests__/markdown-file-references/)
-        ...(supportsFileReferences(tab.filePath)
-          ? ([
-              {
-                label: t('panels.explorer.ctx.find_file_references'),
-                onSelect: () => void findFileReferences(tab.filePath),
-              },
-              'separator',
-            ] satisfies TabMenuEntry[])
-          : []),
         // VSCode 编辑器 tab 右键「向右拆分 / 向下拆分」:以该 tab 的文件拆出新组(BDD: src/__tests__/editor-groups/)
         {
           label: t('shell.tab.ctx.split_right'),
@@ -574,6 +565,17 @@ export const EditorHeader = memo(function EditorHeader({
         },
         // 「最大化组 / 取消最大化组」(VSCode toggleMaximizeEditorGroup,dock tab 菜单同一项;BDD: src/__tests__/dock-group-sizes/)
         ...dockGroupSizeMenuEntries(groupId, t),
+        // 查找文件引用(VSCode editor/title/context markdown.findAllFileReferences 无 group → 菜单最后一组;Markdown / 图片;
+        // BDD: src/__tests__/markdown-file-references/)
+        ...(supportsFileReferences(tab.filePath)
+          ? ([
+              'separator',
+              {
+                label: t('panels.explorer.ctx.find_file_references'),
+                onSelect: () => void findFileReferences(tab.filePath),
+              },
+            ] satisfies TabMenuEntry[])
+          : []),
       ];
     },
     [onCloseTabsRequest, tabsChrome, t, groupId, keepTab, pinEditor, unpinEditor],

@@ -45,7 +45,7 @@ interface FakeGroup {
   id: string;
   panels: FakePanel[];
   readonly activePanel: FakePanel | undefined;
-  readonly api: { readonly location: { type: string } };
+  readonly api: { readonly location: { type: string }; isMaximized: () => boolean };
 }
 
 function fakeDock(ids: string[]) {
@@ -63,6 +63,7 @@ function fakeDock(ids: string[]) {
         get location() {
           return panel.api.location;
         },
+        isMaximized: () => false,
       },
     };
     const panel: FakePanel = {
@@ -347,6 +348,45 @@ describe('dock ↔ 编辑器组同步', () => {
     expect(editorGroupIdsOf(s)).toEqual(['editor', 'editor:9']);
     expect(groupTabsOf(s, 'editor:9').map((t) => t.id)).toEqual([B]);
     expect(dock.getPanel('editor:8')).toBeUndefined();
+  });
+
+  it('同一窗口切回文件夹的快照恢复:没有面板的组按组顺序补建面板(前面的组右侧 / 后面的组左侧),不并入活动组;启动对齐仍并入', () => {
+    const C = '/w/c.ts';
+    const seed = () => {
+      useEditorStore.setState({
+        tabs: [],
+        activeTabId: null,
+        groups: [{ id: 'editor', tabIds: [], activeTabId: null }],
+        activeGroupId: 'editor',
+      });
+      for (const [p, c] of [[A, 'a'], [B, 'b'], [C, 'c']] as const) useEditorStore.getState().openTab(createTab(p, c));
+      useEditorStore.getState().restoreGroups(
+        [
+          { id: 'editor', tabIds: [A], activeTabId: A },
+          { id: 'editor:2', tabIds: [B], activeTabId: B },
+          { id: 'editor:3', tabIds: [C], activeTabId: C },
+        ],
+        'editor:3',
+      );
+    };
+    // 切走时 editor / editor:3 变空、面板已收掉,只剩 editor:2 的面板
+    seed();
+    const dock = fakeDock(['editor:2']);
+    reconcileEditorGroupsWithDock(asApi(dock), { createMissingPanels: true });
+    const s = useEditorStore.getState();
+    expect(editorGroupIdsOf(s)).toEqual(['editor', 'editor:2', 'editor:3']);
+    expect(groupTabsOf(s, 'editor:3').map((t) => t.id)).toEqual([C]);
+    expect(s.activeGroupId).toBe('editor:3');
+    expect(dock.addPanel.mock.calls.map((c) => [c[0].id, c[0].position])).toEqual([
+      ['editor', { referencePanel: 'editor:2', direction: 'left' }],
+      ['editor:3', { referencePanel: 'editor:2', direction: 'right' }],
+    ]);
+    // 启动对齐(dock 布局已恢复)不补建:并入活动组
+    seed();
+    const boot = fakeDock(['editor:2']);
+    reconcileEditorGroupsWithDock(asApi(boot));
+    expect(boot.addPanel).not.toHaveBeenCalled();
+    expect(editorGroupIdsOf(useEditorStore.getState())).toEqual(['editor:2']);
   });
 
   it('补建活动组面板:主窗已有别的编辑器组面板 → 拆分在空间顺序最后一个的右侧,不叠成同一 dock 组的标签', () => {

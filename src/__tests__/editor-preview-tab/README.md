@@ -31,7 +31,7 @@ tab 标题斜体;以预览方式再打开别的文件时**原位替换**它,不�
 3. **常驻打开**:资源管理器双击 / Enter、新建文件、⌘P(含 `文件:行`)、搜索结果双击 / Enter —— 新 tab 常驻;文件已是预览 tab → 转常驻。
    其它打开方式(后退 / 前进、⇧⌘T、链接、终端链接、插件 `editor.openFile`、会话恢复):新 tab 常驻,已开着的不变。
 4. **转为常驻**:内容变脏(编辑)、保存(各组)、双击预览 tab、预览 tab 右键「保持打开」(VSCode `EditorTitleContext` `3_preview`
-   组 `keepEditor`「Keep Open」,在 `2_files`「在 Finder 中显示 / 在资源管理器视图中显示」之后、同组「固定」之前,其后是拆分;常驻 tab 不显示该项 —— VSCode 是置灰;⌘K Enter 为和弦,不显示键位)、「保留编辑器」命令(`workbench.action.keepEditor`,三语标题,
+   组 `keepEditor`「Keep Open」,在 `2_files`「在 Finder 中显示 / 在资源管理器视图中显示」之后、同组「固定」之前,其后是拆分(svg 的「重新打开」属 `1_open`,在「在 Finder 中显示」之前;「查找文件引用」无组,在菜单最后);常驻 tab 不显示该项 —— VSCode 是置灰;⌘K Enter 为和弦,不显示键位)、「保留编辑器」命令(`workbench.action.keepEditor`,三语标题,
    无默认键,只进命令面板;作用于触发窗口的编辑器组的活动 tab)、资源管理器双击 / Enter、⌘P 打开该文件、
    组内移动到别的位置(左移 / 右移编辑器命令、把已打开的文件拖到本组 tab 栏的别的位置;位置没变不转;VSCode `doMoveEditorInsideGroup` 移动后 `pin`)。
    tab 右键「关闭其他」→ 被右键(留下)的 tab 转常驻;「关闭右侧」→ 本组的活动 tab 转常驻;命令「关闭组中的其他编辑器」/

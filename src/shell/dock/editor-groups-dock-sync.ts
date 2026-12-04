@@ -19,6 +19,8 @@ import { isEditorGroupId } from '../../../electron/shared/editor-group-id';
 import { getDockApi, runWhenDockLayoutReady, subscribeDockApi } from './dock-api-ref';
 import { mainEditorGroupOrder } from './editor-group-order';
 import { mainWindowAddPosition } from './group-mru';
+import { addPanelKeepingActive } from './wrap-panel-close';
+import { tWithFallback } from '@/i18n/translate';
 
 const EDITOR_PANEL_TYPE = 'editor';
 
@@ -90,12 +92,41 @@ export function editorGroupPanelAddPosition(
 }
 
 /**
+ * 为没有面板的组补建编辑器组面板(同一窗口切回文件夹:切走时组变空、面板已收掉;VSCode 恢复目标工作区的编辑器网格)。
+ * 快照没有网格布局 → 按组顺序依次拆分:排在前面且在主窗网格里的组右侧,没有则排在后面的组左侧,都没有则同补建活动组面板。
+ */
+function addMissingEditorGroupPanels(api: DockviewApi, order: readonly string[], missing: ReadonlySet<string>): void {
+  const inGrid = (id: string) => !missing.has(id) && api.getPanel(id)?.api.location.type === 'grid';
+  const added = new Set<string>();
+  for (const [i, id] of order.entries()) {
+    if (!missing.has(id)) continue;
+    const before = order.slice(0, i).reverse().find((x) => added.has(x) || inGrid(x));
+    const after = before === undefined ? order.slice(i + 1).find(inGrid) : undefined;
+    const position =
+      before !== undefined
+        ? { referencePanel: before, direction: 'right' as const }
+        : after !== undefined
+          ? { referencePanel: after, direction: 'left' as const }
+          : editorGroupPanelAddPosition(api, id);
+    addPanelKeepingActive(api, {
+      id,
+      component: EDITOR_PANEL_TYPE,
+      title: tWithFallback('panels.editor.title', 'Editor'),
+      params: { titleKey: 'panels.editor.title' },
+      ...(position ? { position } : {}),
+    });
+    added.add(id);
+  }
+}
+
+/**
  * 启动恢复(dock 布局 + 编辑器会话)结束后对齐组与面板:
- * - 没有面板的组:有空着的(不属于任何组的)编辑器面板 → 组搬到那个面板;否则文档并入活动组(不丢);
+ * - 没有面板的组:有空着的(不属于任何组的)编辑器面板 → 组搬到那个面板;否则文档并入活动组(不丢)——同一窗口切回文件夹的
+ *   快照恢复(`createMissingPanels`)改为补建该组的面板(启动时 dock 布局已恢复,不补建);
  * - 没有文档的组(恢复占位 / 会话里读盘失败)丢弃,其面板随之关闭;
  * - 不属于任何组的多余编辑器面板关闭(至少留一个编辑器面板)。
  */
-export function reconcileEditorGroupsWithDock(api: DockviewApi): void {
+export function reconcileEditorGroupsWithDock(api: DockviewApi, opts?: { readonly createMissingPanels?: boolean }): void {
   const s = useEditorStore.getState();
   const groups = editorGroupsOf(s);
   const panelIds = api.panels.filter(isEditorGroupPanel).map((p) => p.id);
@@ -103,10 +134,16 @@ export function reconcileEditorGroupsWithDock(api: DockviewApi): void {
   const orphanPanels = panelIds.filter((id) => !groupIds.has(id));
   if (s.tabs.length > 0 && (groups.length > 1 || orphanPanels.length > 0 || !panelIds.includes(groups[0]!.id))) {
     const rename = new Map<string, string>();
+    const missing = new Set<string>();
     for (const g of groups) {
       if (panelIds.includes(g.id)) continue;
       const home = orphanPanels.shift();
       if (home !== undefined) rename.set(g.id, home);
+      else if (opts?.createMissingPanels === true && g.tabIds.length > 0) missing.add(g.id);
+    }
+    if (missing.size > 0) {
+      addMissingEditorGroupPanels(api, groups.map((g) => rename.get(g.id) ?? g.id), missing);
+      for (const id of missing) panelIds.push(id);
     }
     const layout = groups
       .filter((g) => rename.has(g.id) || panelIds.includes(g.id))
@@ -148,15 +185,19 @@ export function reconcileEditorGroupsWithDock(api: DockviewApi): void {
   }
 }
 
-/** 启动恢复结束后调用:等 dock 出现并恢复布局后对齐一次(dock 尚未 onReady 时等它出现)。 */
-export function reconcileEditorGroupsAfterRestore(): void {
+/**
+ * 启动恢复结束后调用:等 dock 出现并恢复布局后对齐一次(dock 尚未 onReady 时等它出现)。同一窗口切回文件夹的快照恢复
+ * 传 createMissingPanels(没有面板的组补建面板,不并入活动组)。
+ */
+export function reconcileEditorGroupsAfterRestore(opts?: { readonly createMissingPanels?: boolean }): void {
+  const run = (api: DockviewApi) => reconcileEditorGroupsWithDock(api, opts);
   if (getDockApi()) {
-    runWhenDockLayoutReady(reconcileEditorGroupsWithDock);
+    runWhenDockLayoutReady(run);
     return;
   }
   const stop = subscribeDockApi((api) => {
     if (!api) return;
     stop();
-    runWhenDockLayoutReady(reconcileEditorGroupsWithDock);
+    runWhenDockLayoutReady(run);
   });
 }
