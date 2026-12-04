@@ -117,7 +117,17 @@ const refNextOccurrence =
   (o: RefOptions): StateCommand =>
   ({ state, dispatch }) => {
     const { ranges } = state.selection;
-    if (ranges.some((r) => r.empty)) return selectNextOccurrence({ state, dispatch });
+    if (ranges.some((r) => r.empty)) {
+      if (ranges.every((r) => r.empty)) return selectNextOccurrence({ state, dispatch });
+      // 空与非空混合(各选区文字必不相同):只把空的扩成单词(VSCode _expandEmptyToWord)
+      const next = EditorSelection.create(
+        ranges.map((r) => (r.empty ? (state.wordAt(r.head) ?? r) : r)),
+        state.selection.mainIndex,
+      );
+      if (next.eq(state.selection)) return false;
+      dispatch(state.update({ selection: next }));
+      return true;
+    }
     const norm = (s: string) => (o.caseSensitive ? s : s.toLowerCase());
     const text = state.sliceDoc(ranges[0]!.from, ranges[0]!.to);
     if (ranges.some((r) => norm(state.sliceDoc(r.from, r.to)) !== norm(text))) return false;
@@ -130,13 +140,15 @@ const refNextOccurrence =
     return true;
   };
 const refSelectAll =
-  (o: RefOptions): StateCommand =>
+  (o: RefOptions, wordOfMain = false): StateCommand =>
   ({ state, dispatch }) => {
+    // 按主选区文字(VSCode selectAll:不论选区个数);wordOfMain = 主选区为空时取其所在单词(多光标 ⇧⌘L)
     const sel = state.selection;
-    if (sel.ranges.length > 1 || sel.main.empty) return false;
-    const ms = allMatches(state, state.sliceDoc(sel.main.from, sel.main.to), o, 0, state.doc.length);
+    const target = sel.main.empty && wordOfMain ? state.wordAt(sel.main.head) : sel.main;
+    if (!target || target.empty) return false;
+    const ms = allMatches(state, state.sliceDoc(target.from, target.to), o, 0, state.doc.length);
     if (ms.length > 1001 || ms.length === 0) return false;
-    const main = Math.max(0, ms.findIndex((m) => m.from === sel.main.from));
+    const main = Math.max(0, ms.findIndex((m) => m.from === target.from));
     dispatch(state.update({ selection: EditorSelection.create(ms.map((m) => EditorSelection.range(m.from, m.to)), main) }));
     return true;
   };
@@ -220,7 +232,7 @@ describe('小文档:与不分片的参照实现逐项相同', () => {
       const cmds: StateCommand[] =
         sel.ranges.length === 1 && sel.main.empty
           ? [selectNextOccurrence, refSelectAll(WORD)]
-          : [refSelectAll(FIND_DEFAULTS)];
+          : [refSelectAll(FIND_DEFAULTS, true)];
       const ref = runOriginal(doc, sel, ...cmds);
       const b = fresh(doc, sel);
       const label = `${JSON.stringify(doc)} ${JSON.stringify(sel.toJSON())}`;
@@ -354,6 +366,78 @@ describe('小文档:与不分片的参照实现逐项相同', () => {
         [0, 3],
         [4, 7],
       ]);
+    });
+  });
+
+  describe('多选区 / 多光标(VSCode multicursor.ts selectAll / addSelectionToNextFindMatch)', () => {
+    const ranges = (v: EditorView) => v.state.selection.ranges.map((r) => [r.from, r.to]);
+
+    it('⌘D 选中两个 foo 后 ⇧⌘L / ⌘F2:按主选区文字选中全部 4 个,主选区仍是原来那个', () => {
+      const v = viewOf('foo x foo y foo z foo', EditorSelection.single(1));
+      selectNextOccurrenceSliced(v, SYNC);
+      selectNextOccurrenceSliced(v, SYNC);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [6, 9],
+      ]);
+      expect(selectHighlightsSliced(v, SYNC)).toBe(true);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [6, 9],
+        [12, 15],
+        [18, 21],
+      ]);
+      expect(v.state.selection.mainIndex).toBe(0);
+    });
+
+    it('多选区文字各不相同 → 仍按主选区文字选全部(VSCode selectAll 不要求各选区文字相同)', () => {
+      const sel = EditorSelection.create([EditorSelection.range(0, 3), EditorSelection.range(4, 7)], 1);
+      const v = viewOf('foo bar foo bar', sel);
+      expect(selectHighlightsSliced(v, SYNC)).toBe(true);
+      expect(ranges(v)).toEqual([
+        [4, 7],
+        [12, 15],
+      ]);
+      expect(v.state.selection.mainIndex).toBe(0);
+    });
+
+    it('⌥⌘↓ 加出的两行空光标 ⇧⌘L:取主光标所在单词选中全部(按查找控件选项),主选区是主光标处那个', () => {
+      const doc = 'foo x\nfoo y\nfoo z';
+      const v = viewOf(doc, EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(7)], 1));
+      expect(selectHighlightsSliced(v, SYNC)).toBe(true);
+      expect(ranges(v)).toEqual([
+        [0, 3],
+        [6, 9],
+        [12, 15],
+      ]);
+      expect(v.state.selection.mainIndex).toBe(1);
+      // 多个光标不是「单个空光标」会话:不区分大小写、不限整词(查找控件默认)
+      const w = viewOf('foo x\nfoo y\nFoo foobar', EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(7)]));
+      selectHighlightsSliced(w, SYNC);
+      expect(ranges(w)).toEqual([
+        [0, 3],
+        [6, 9],
+        [12, 15],
+        [16, 19],
+      ]);
+    });
+
+    it('主光标不在单词上 → 不动', () => {
+      const sel = EditorSelection.create([EditorSelection.cursor(4), EditorSelection.cursor(7)], 0);
+      const v = viewOf('foo   foo', sel);
+      expect(selectHighlightsSliced(v, SYNC)).toBe(false);
+      expect(v.state.selection.eq(sel)).toBe(true);
+    });
+
+    it('⌘D 空光标与非空选区混合:只把空光标扩成单词,非空选区不变(VSCode _expandEmptyToWord)', () => {
+      const sel = EditorSelection.create([EditorSelection.range(0, 7), EditorSelection.cursor(9)], 0);
+      const v = viewOf('foo bar\nbaz qux', sel);
+      expect(selectNextOccurrenceSliced(v, SYNC)).toBe(true);
+      expect(ranges(v)).toEqual([
+        [0, 7],
+        [8, 11],
+      ]);
+      expect(v.state.selection.mainIndex).toBe(0);
     });
   });
 

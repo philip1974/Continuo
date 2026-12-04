@@ -331,6 +331,19 @@ function nextOccurrenceScan(state0: EditorState, text: string, options: MatchOpt
 export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceScanOptions = {}): boolean {
   const { state } = view;
   const { ranges } = state.selection;
+  if (ranges.some((r) => r.from === r.to) && ranges.some((r) => r.from !== r.to)) {
+    // 空光标与非空选区混合(各选区文字必不相同):只把空的扩成所在单词,非空选区不动,不搜索。
+    // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+    // src/vs/editor/contrib/multicursor/browser/multicursor.ts(MultiCursorSelectionController.addSelectionToNextFindMatch /
+    // _expandEmptyToWord)。CodeMirror selectNextOccurrence → selectWord 会把非空选区也换成其头部单词。
+    const next = EditorSelection.create(
+      ranges.map((r) => (r.empty ? (state.wordAt(r.head) ?? r) : r)),
+      state.selection.mainIndex,
+    );
+    if (next.eq(state.selection)) return false;
+    view.dispatch({ selection: next, userEvent: 'select' });
+    return true;
+  }
   if (ranges.some((r) => r.from === r.to)) {
     const done = selectNextOccurrence(view);
     if (done && ranges.length === 1) recordWordSession(view);
@@ -364,14 +377,14 @@ export function selectNextOccurrenceSliced(view: EditorView, opts: OccurrenceSca
 }
 
 /**
- * 选中 [from, to) 文本的全部出现处(超过 1000 个不做;word = 空选区时取的光标处单词,此时不做也要选中该词,同原命令先选词)。
+ * 选中 [from, to) 文本的全部出现处(超过 1000 个不做;word = 单个空光标时取的光标处单词,此时不做也要选中该词,同原命令先选词)。
  * 非用户事务的文档变化:改动全在已扫过的部分之后 → 接着扫;否则对新文档从头重扫(同一文本)。非用户事务的选区变化不作废(结果
  * 整体替换选区);用户事务作废。
  */
 function selectAllMatches(view: EditorView, from: number, to: number, word: boolean, opts: OccurrenceScanOptions): boolean {
   const chunk = opts.chunk ?? CHUNK;
   const text = view.state.sliceDoc(from, to);
-  // 空光标取的单词 → 整词 + 区分大小写;已有选区 → 会话 / 查找控件选项(见文件头)
+  // 单个空光标取的单词 → 整词 + 区分大小写;已有选区 / 多个光标 → 会话 / 查找控件选项(见文件头)
   const options = word ? WORD_SESSION : selectionMatchOptions(view);
   let target = { from, to };
   let matches = new SlicedMatches(view.state, text, options, 0, view.state.doc.length, chunk);
@@ -424,26 +437,28 @@ function selectAllMatches(view: EditorView, from: number, to: number, word: bool
   );
 }
 
-/** 选中当前选区文本的全部出现处(超过 1000 个不做)。同 @codemirror/search selectSelectionMatches。 */
+/**
+ * 选中主选区文本的全部出现处(超过 1000 个不做)。同 @codemirror/search selectSelectionMatches,但多选区时不放弃:按主选区文字
+ *(各选区文字不必相同),同 VSCode MultiCursorSelectionController.selectAll(会话按主选区建立)。
+ */
 export function selectSelectionMatchesSliced(view: EditorView, opts: OccurrenceScanOptions = {}): boolean {
-  const sel = view.state.selection;
-  if (sel.ranges.length > 1 || sel.main.empty) return false;
-  return selectAllMatches(view, sel.main.from, sel.main.to, false, opts);
+  const { main } = view.state.selection;
+  if (main.empty) return false;
+  return selectAllMatches(view, main.from, main.to, false, opts);
 }
 
 /**
- * 选择所有匹配:空选区取光标处单词(VSCode 同;CodeMirror 的 selectSelectionMatches 要求已有选区),整词 + 区分大小写匹配
- *(VSCode 空光标会话;CodeMirror「选词 + selectSelectionMatches」不限整词)。不先派发选词事务:直接用单词范围开始扫描(大文档里
- * 扫描转入后台时,选区已是这个词)。
+ * 选择所有匹配:主选区为空取光标处单词(VSCode MultiCursorSession.create;CodeMirror 的 selectSelectionMatches 要求已有选区)。
+ * 单个空光标:整词 + 区分大小写匹配(VSCode 空光标会话;CodeMirror「选词 + selectSelectionMatches」不限整词);多个光标:按查找控件
+ * 选项(VSCode 只有单个空光标才是脱离查找控件的会话)。不先派发选词事务:直接用单词范围开始扫描(大文档里扫描转入后台时,选区已是
+ * 这个词)。
  */
 export function selectHighlightsSliced(view: EditorView, opts: OccurrenceScanOptions = {}): boolean {
   const { selection } = view.state;
-  if (selection.ranges.length === 1 && selection.main.empty) {
-    const word = view.state.wordAt(selection.main.head);
-    if (!word) return false;
-    return selectAllMatches(view, word.from, word.to, true, opts);
-  }
-  return selectSelectionMatchesSliced(view, opts);
+  if (!selection.main.empty) return selectSelectionMatchesSliced(view, opts);
+  const word = view.state.wordAt(selection.main.head);
+  if (!word) return false;
+  return selectAllMatches(view, word.from, word.to, selection.ranges.length === 1, opts);
 }
 
 export const addSelectionToNextFindMatch: Command = (view) => selectNextOccurrenceSliced(view);

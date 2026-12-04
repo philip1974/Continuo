@@ -272,6 +272,58 @@ test('先选中文字再 ⌘D:不区分大小写(按查找控件默认选项)', 
   await expect.poll(() => lines(win)).toEqual(['X X X']);
 });
 
+test('⌘D 选中两个 foo 后 ⇧⌘L / ⌘F2:选中全部 4 个,主选区仍是第一个(VSCode selectAll 不限选区数)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  const content = win.locator('.cm-content').first();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('foo x foo y foo z foo');
+  const all = { ranges: ['1:0->1:3', '1:6->1:9', '1:12->1:15', '1:18->1:21'], main: 0 };
+  for (const key of ['ControlOrMeta+Shift+l', 'ControlOrMeta+F2']) {
+    await win.keyboard.press('Escape');
+    await win.keyboard.press('ControlOrMeta+Home');
+    await win.keyboard.press('ArrowRight');
+    await win.keyboard.press('ControlOrMeta+d');
+    await win.keyboard.press('ControlOrMeta+d');
+    await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['1:0->1:3', '1:6->1:9'], main: 0 });
+    await win.keyboard.press(key);
+    await expect.poll(() => cmRanges(content), key).toEqual(all);
+  }
+});
+
+test('⌥⌘↓ 两行空光标 ⇧⌘L:按主光标所在单词选中全部 3 个,键入同时替换', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  const content = win.locator('.cm-content').first();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('foo x\nfoo y\nfoo z');
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press('ArrowRight');
+  await win.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['1:1', '2:1'], main: 0 });
+  await win.keyboard.press('ControlOrMeta+Shift+l');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['1:0->1:3', '2:0->2:3', '3:0->3:3'], main: 0 });
+  await win.keyboard.type('X');
+  await expect.poll(() => lines(win)).toEqual(['X x', 'X y', 'X z']);
+});
+
+test('⌘D 非空选区与空光标混合:只把空光标扩成单词,选中的 foo bar 不变(VSCode _expandEmptyToWord)', async () => {
+  test.setTimeout(90_000);
+  const win = await launch();
+  const content = win.locator('.cm-content').first();
+  await win.keyboard.press('ControlOrMeta+a');
+  await win.keyboard.insertText('foo bar\nbaz qux');
+  await win.keyboard.press('ControlOrMeta+Home');
+  await win.keyboard.press('Shift+End');
+  const p = await charPoint(win, 1, 1);
+  await win.keyboard.down('Alt');
+  await win.mouse.click(p.x, p.y);
+  await win.keyboard.up('Alt');
+  await expect.poll(async () => (await cmRanges(content)).ranges.length).toBe(2);
+  await win.keyboard.press('ControlOrMeta+d');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['1:0->1:7', '2:0->2:3'], main: 0 });
+});
+
 test('⌘Enter 从空行选到下一行中间:在光标端那一行下方插入,不删选中的正文(VSCode lineInsertAfter)', async () => {
   test.setTimeout(90_000);
   const win = await launch();
