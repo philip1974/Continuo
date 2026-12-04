@@ -70,14 +70,18 @@ export function showPanelOfType(type: string, opts?: { readonly focusEditorIfFoc
   const doc = getCommandDocument();
   runWhenDockLayoutReady((api) => {
     const existing = api.panels.find((p) => p.view.contentComponent === type);
-    if (
-      existing &&
+    // 多实例(第二个调试面板获焦)时看任一同类面板,不只第一个(第 271 轮)
+    const focusedOfType =
       opts?.focusEditorIfFocused === true &&
-      existing.api.isVisible &&
-      existing.group.element.ownerDocument === doc &&
-      existing.group.element.contains(doc.activeElement)
-    ) {
-      focusActiveEditorGroupPart();
+      api.panels.some(
+        (p) =>
+          p.view.contentComponent === type &&
+          p.api.isVisible &&
+          p.group.element.ownerDocument === doc &&
+          p.group.element.contains(doc.activeElement),
+      );
+    if (focusedOfType) {
+      focusActiveEditorGroupPart(doc);
       return;
     }
     if (existing) {

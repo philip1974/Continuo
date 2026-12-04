@@ -10,7 +10,7 @@
 | `workbench.action.splitEditor`(⌘\ / Ctrl+\) | 在活动组右侧新建组,把当前编辑器复制过去(含视图状态),新组成为活动组并获焦 |
 | `workbench.action.splitEditorDown`(⌘K ⌘\,本实现无默认键) | 同上,向下 |
 | 编辑器 tab 右键「向右拆分」 | 以该 tab 的文件拆分 |
-| `workbench.action.focusFirst…EighthEditorGroup`(⌘1 … ⌘8) | 聚焦第 N 个组(激活其面板、聚焦其活动编辑器);N 恰为「组数 + 1」时在最后一组右侧新建**空**组。只按**触发窗口自己的**编辑器组编号(多窗口时各窗口各自编号) |
+| `workbench.action.focusFirst…EighthEditorGroup`(⌘1 … ⌘8) | 聚焦第 N 个组(激活其面板、聚焦其活动编辑器;组被同 dock 组的设置页等编辑器区面板挡住 → 聚焦该面板,不露出编辑器组,见 `open-panel-focus`);N 恰为「组数 + 1」时在最后一组右侧新建**空**组。只按**触发窗口自己的**编辑器组编号(多窗口时各窗口各自编号) |
 | `workbench.editor.closeEmptyGroups`(默认 true) | 关掉组内最后一个编辑器 → 关闭该组;最后一个组保留为空编辑区 |
 | 打开文件(Explorer / Quick Open / 链接) | 落到**活动组**(最近活动的组);文件已在别的组打开也在活动组再开一个编辑器 |
 | 同一文件多组打开 | 共享 text model:编辑实时同步、脏状态共享;关闭其中一个编辑器不提示保存(文档仍在别的组打开) |

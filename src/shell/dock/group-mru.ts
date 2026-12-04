@@ -159,6 +159,21 @@ export function isMainWindowDockEmpty(api: Pick<DockviewApi, 'panels'>): boolean
 }
 
 /**
+ * 主窗空态(DockShell 在组移除后的下一次渲染才挂上)出现后聚焦它:逐帧等,限时;其间焦点已不在丢失状态(用户点了别处)/ stillWanted()
+ * 不再成立(又有了面板)就放弃。
+ */
+function focusMainDockEmptySoon(doc: Document, stillWanted: () => boolean): void {
+  const deadline = performance.now() + 1000;
+  const attempt = (): void => {
+    if (!stillWanted() || !focusWithinOrLost(doc, null)) return;
+    const empty = doc.querySelector<HTMLElement>('[data-dock-empty]');
+    if (empty) empty.focus();
+    else if (performance.now() < deadline) requestAnimationFrame(attempt);
+  };
+  requestAnimationFrame(attempt);
+}
+
+/**
  * 组内面板 MRU 的不变式:活动面板在组 MRU 的首位(VSCode EditorGroupModel:活动编辑器总是 MRU 第一个)。关掉活动面板时
  * dockview 激活组 MRU 的首个面板;而它每加入一个面板(含 fromJSON 按 tab 顺序恢复、后台加入不激活的面板)都把该面板放到 MRU
  * 首位 —— 恢复布局后不点 tab 就新建再关掉,会落到组里最后一个 tab;后台加入的终端也会插到活动面板前面。
@@ -241,6 +256,11 @@ export function trackGroupMru(api: DockviewApi): { dispose: () => void } {
         activate(candidate, focusWasInGroup);
         return;
       }
+    }
+    // 主窗最后一个组被移除(⌘W 关掉唯一的空编辑器组):焦点交给随后渲染的主窗空态(F6 / 关组回落的同一落点;VSCode 最后一个组
+    // 不移除、焦点留在空组里),不停在 body。
+    if (focusWasInGroup && windowKey === 'main' && isMainWindowDockEmpty(api)) {
+      focusMainDockEmptySoon(group.element.ownerDocument, () => !disposed && isMainWindowDockEmpty(api));
     }
   };
 

@@ -153,6 +153,19 @@ async function closeLastTabInPopout({ electronApp, window }: { electronApp: Elec
 }
 
 test('popout:⌘W 关掉主窗组里最后一个 tab、最近使用的组在子窗 → 焦点留在主窗(空态),不进子窗的编辑器', closeMainGroupWhileMruInPopout);
+
+// 第 271 轮 A1-B:⇧⌘E 回编辑器按触发窗口取组(VSCode 按活动窗口的编辑器部件);此前用全局活动组(在子窗),主窗焦点留在树里
+test('popout:用过子窗编辑器后回主窗树,⇧⌘E → 焦点回主窗编辑器', async ({ electronApp, window }) => {
+  const child = await popOutSecondGroup(electronApp, window);
+  await child.bringToFront();
+  await editorGroups(child).locator('.cm-content').click();
+  await window.bringToFront();
+  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('popout=1'))?.focus());
+  await window.locator('text=src').first().click();
+  await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
+  await window.keyboard.press('ControlOrMeta+Shift+E');
+  await expect(editorGroups(window).locator('.cm-content')).toBeFocused({ timeout: 5_000 });
+});
 test('popout:子窗里 ⌘W 关掉该组最后一个 tab(子窗随之关闭)→ 焦点回主窗最近使用的组的编辑器,可直接键入', closeLastTabInPopout);
 
 // 第一百零四轮:被关的组等 220ms 关闭动画后才从 dock 移除,此前按 30 帧限时,高刷新率 / 不限帧率下帧数先耗尽 → 焦点停 body

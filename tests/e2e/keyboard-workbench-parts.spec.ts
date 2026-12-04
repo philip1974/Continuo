@@ -243,6 +243,46 @@ test('窄窗口(460px):停靠点所在项被容器查询隐藏后 F6 仍进状�
   expect((await state()).index).toBe(start.count - 1);
 });
 
+/** 焦点在设置页里(设置 dock tab 是其组的活动 tab、焦点在该组内容里),编辑器正文不可见。 */
+const focusInSettings = (window: Page) =>
+  window.evaluate(() => {
+    const group = document.activeElement?.closest('.dv-groupview');
+    const tab = group?.querySelector('.dv-tab.dv-active-tab')?.textContent?.trim() ?? '';
+    return /^(设置|Settings|설정)/.test(tab) && document.activeElement?.closest('.dv-content-container') != null;
+  });
+
+// 第 271 轮 B1:VSCode focusFirstEditorGroup → group.focus()(聚焦组的活动编辑器 = 设置页)、toggleTerminal 隐藏后回活动编辑器;
+// 此前直接激活编辑器组面板,把设置页压到后面
+test('编辑器组被设置页挡住:⌘1 与 ⌃` 从终端返回后设置页仍在前并获焦', async ({ window }) => {
+  test.setTimeout(90_000);
+  await realFocus(window);
+  await openATs(window);
+  const cm = window.locator('.cm-content');
+  await window.keyboard.press('ControlOrMeta+Comma');
+  await expect(cm).toBeHidden({ timeout: 10_000 });
+  await window.keyboard.press('ControlOrMeta+Digit1');
+  await expect.poll(() => focusInSettings(window)).toBe(true);
+  await expect(cm).toBeHidden();
+
+  await window.keyboard.press('Control+Backquote');
+  await expect.poll(() => window.evaluate(() => document.activeElement?.closest('.xterm') != null), { timeout: 20_000 }).toBe(true);
+  await window.keyboard.press('Control+Backquote');
+  await expect.poll(() => focusInSettings(window)).toBe(true);
+  await expect(cm).toBeHidden();
+});
+
+// 第 271 轮 B4:⌘W 关掉唯一的空编辑器组 → 焦点落到主窗空态(F6 落点同),此前停在 body、随后按键无处可去
+test('⌘W 关掉最后一个空编辑器组 → 焦点在主窗空态', async ({ window }) => {
+  await realFocus(window);
+  await openATs(window);
+  await window.keyboard.press('ControlOrMeta+KeyW');
+  await expect(window.locator('[data-editor-panel-root]')).toBeFocused();
+  await window.keyboard.press('ControlOrMeta+KeyW');
+  await expect(window.locator('[data-dock-empty]')).toBeFocused({ timeout: 5_000 });
+  await window.waitForTimeout(300); // 不随后被冲掉
+  await expect(window.locator('[data-dock-empty]')).toBeFocused();
+});
+
 test('关掉最后一个文件 tab:鼠标点 ✕ 后空组不画键盘描边;⌘W 后画', async ({ window }) => {
   await realFocus(window);
   const root = window.locator('[data-editor-panel-root]');

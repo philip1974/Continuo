@@ -2,7 +2,7 @@
 // BDD:「显示资源管理器」⇧⌘E /「运行和调试」⇧⌘D 在该视图已显示且焦点在它里面时再按 → 焦点回活动编辑器组
 //(VSCode viewsService registerOpenViewContainerAction:侧栏视图容器可见且侧栏有焦点 → editorGroupService.activeGroup.focus(),
 // 否则打开并聚焦视图;连按在视图与编辑器间切换)。见同目录 README 第 4 条。
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act } from '@testing-library/react';
 import { DockviewComponent, type DockviewApi } from 'dockview-react';
 import { markDockLayoutRestored, setDockApi } from '@/shell/dock/dock-api-ref';
@@ -14,13 +14,19 @@ import { useLayoutUiStore } from '@/stores/layout-ui.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { useEditorStore } from '@/stores/editor.store';
 import { requestExplorer } from '@/panels/Explorer/explorer-requests';
+import { focusEditorGroup } from '@/panels/Editor/editor-groups-actions';
+import { toggleTerminal } from '@/shell/dock/toggle-terminal';
+import { runInCommandDocument } from '@/shell/dock/popout-documents';
+import { registerConflictDiffMineView } from '@/panels/Editor/conflict-diff-mine-view';
+import type { EditorView } from '@codemirror/view';
+import { createDock as createFixtureDock, openFakePopout } from '../dock-terminal-vscode-focus/dock-fixtures';
 
 vi.mock('@/notifications/notify', () => ({ notify: { error: vi.fn() } }));
 vi.mock('@/panels/Explorer/explorer-requests', () => ({ requestExplorer: vi.fn() }));
 // 编辑器区面板 = 设置页;终端 / 调试是视图(真实判定按内置插件的注册所有者,本测试不启动内置插件)
 vi.mock('@/panels/Welcome/startup-editor', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/panels/Welcome/startup-editor')>()),
-  isEditorAreaPanelType: (type: string) => type === 'settings',
+  isEditorAreaPanelType: (type: string) => type === 'settings' || type === 'conflict-diff',
 }));
 
 class NoopResizeObserver {
@@ -148,6 +154,45 @@ describe('显示资源管理器(⇧⌘E)', () => {
   });
 });
 
+// 第 271 轮:⌘1–⌘8(VSCode focusFirstEditorGroup → group.focus())与 ⌃` 从终端返回(toggleTerminal 隐藏后回活动编辑器)同一落点:
+// 编辑器组被同 dock 组的编辑器区面板(设置页)挡住 → 焦点给它(它就是 VSCode 组的活动编辑器),不把编辑器组翻到前面压住设置页。
+describe('⌘1 聚焦编辑器组 / ⌃` 从终端返回:编辑器组被设置页挡住', () => {
+  it('⌘1 → 设置页仍在前并获焦,编辑器组不露出', async () => {
+    const api = createDock();
+    const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const settings = api.addPanel({ id: 'settings', component: 'settings', title: 'Settings' });
+    const { tree } = sidebar();
+    tree.focus();
+    focusEditorGroup(1);
+    await flush();
+    expect(editor.api.isVisible).toBe(false);
+    expect(settings.view.content.element.contains(document.activeElement)).toBe(true);
+  });
+
+  it('⌘1:编辑器组只被终端挡住 → 露出编辑器组并聚焦', async () => {
+    const api = createDock();
+    const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    api.addPanel({ id: 'term', component: 'terminal', title: 'zsh' });
+    focusEditorGroup(1);
+    await flush();
+    expect(editor.api.isVisible).toBe(true);
+    expect(document.activeElement).toBe(editorRoot(api));
+  });
+
+  it('⌃`:焦点在终端(另一 dock 组)→ 回到设置页(编辑器组仍在其后)', async () => {
+    const api = createDock();
+    const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const settings = api.addPanel({ id: 'settings', component: 'settings', title: 'Settings' });
+    const term = api.addPanel({ id: 'term', component: 'terminal', title: 'zsh', position: { referencePanel: 'settings', direction: 'below' } });
+    term.view.content.element.querySelector('textarea')!.focus();
+    await runInCommandDocument(document, toggleTerminal);
+    await flush();
+    expect(editor.api.isVisible).toBe(false);
+    expect(settings.api.isActive).toBe(true);
+    expect(settings.view.content.element.contains(document.activeElement)).toBe(true);
+  });
+});
+
 describe('运行和调试(⇧⌘D)', () => {
   function dockWithDebug() {
     const api = createDock();
@@ -172,5 +217,70 @@ describe('运行和调试(⇧⌘D)', () => {
     runCommand('workbench.view.debug');
     await flush();
     expect(debug.view.content.element.contains(document.activeElement)).toBe(true);
+  });
+
+  // 第 271 轮 C:多实例时焦点在第二个调试面板 → 同样回编辑器(此前只看第一个调试面板,跳去聚焦它)
+  it('焦点在第二个调试面板里 → 焦点回编辑器,不跳到第一个调试面板', async () => {
+    const { api, debug } = dockWithDebug();
+    const debug2 = api.addPanel({ id: 'debug-2', component: 'debug', title: 'Run and Debug', position: { referencePanel: 'editor', direction: 'below' } });
+    debug2.view.content.element.querySelector('button')!.focus();
+    runCommand('workbench.view.debug');
+    await flush();
+    expect(document.activeElement).toBe(editorRoot(api));
+    expect(debug.view.content.element.contains(document.activeElement)).toBe(false);
+  });
+});
+
+// 第 271 轮 A:差异 tab 挡住编辑器组时焦点进「你的版本」(VSCode TextDiffEditor.focus() 聚焦 modified),不是左侧只读磁盘版本
+describe('编辑器组被冲突比较差异 tab 挡住', () => {
+  function dockWithDiff() {
+    const api = createDock();
+    const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    const diff = api.addPanel({ id: 'conflict-diff:/ws/a.ts', component: 'conflict-diff', title: 'a.ts', params: { tabId: '/ws/a.ts', groupId: 'editor' } });
+    // 差异内容替身:左侧(第一个可聚焦)= 磁盘版本,右侧 = 你的版本(登记为 mine 视图)
+    const disk = document.createElement('textarea');
+    disk.readOnly = true;
+    const mine = document.createElement('textarea');
+    diff.view.content.element.replaceChildren(disk, mine);
+    const off = registerConflictDiffMineView('/ws/a.ts', { focus: () => mine.focus() } as unknown as EditorView);
+    onTestFinished(off);
+    return { api, editor, diff, mine };
+  }
+
+  it('⇧⌘E 回编辑器 → 焦点在差异右侧「你的版本」', async () => {
+    const { editor, mine } = dockWithDiff();
+    const { tree } = sidebar();
+    tree.focus();
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    await flush();
+    expect(editor.api.isVisible).toBe(false);
+    expect(document.activeElement).toBe(mine);
+  });
+
+  it('⌘1 → 同样聚焦「你的版本」', async () => {
+    const { mine } = dockWithDiff();
+    focusEditorGroup(1);
+    await flush();
+    expect(document.activeElement).toBe(mine);
+  });
+});
+
+// 第 271 轮 B:按触发窗口取编辑器组(VSCode 按活动窗口的编辑器部件),活动编辑器组在 popout 子窗时主窗 ⇧⌘E 回主窗的组
+describe('活动编辑器组在 popout 子窗', () => {
+  it('主窗树里 ⇧⌘E → 激活主窗的编辑器组,不把焦点请求发到子窗的组', async () => {
+    const dock = createFixtureDock();
+    const api = dock.api as DockviewApi;
+    setDockApi(api);
+    markDockLayoutRestored(api);
+    api.addPanel({ id: 'editor', component: 'editor', title: 'Editor' });
+    api.addPanel({ id: 'editor:2', component: 'editor', title: 'Editor 2', position: { referencePanel: 'editor', direction: 'right' } });
+    await openFakePopout(dock, 'editor:2');
+    api.getPanel('editor:2')!.api.setActive();
+    useEditorStore.setState({ activeGroupId: 'editor:2' });
+    const { tree } = sidebar();
+    tree.focus();
+    runCommand(SHOW_EXPLORER_COMMAND.id);
+    await flush();
+    expect(api.activePanel?.id).toBe('editor');
   });
 });

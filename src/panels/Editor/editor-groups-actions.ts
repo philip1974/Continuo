@@ -26,6 +26,7 @@ import { flushEditorWriteBacks } from './editor-writeback-registry';
 import { withoutUndoHistory } from './codemirror-undo-history';
 import { requestEditorFocus } from './editor-focus-registry';
 import { isEditorAreaPanelType } from '@/panels/Welcome/startup-editor';
+import { conflictDiffMineViewOf } from './conflict-diff-mine-view';
 
 /**
  * 编辑器组类命令作用的组:触发命令的窗口(按键所在窗口 / 命令面板所在窗口)的编辑器组(VSCode:命令作用于触发它的窗口的
@@ -83,17 +84,32 @@ function editorAreaPanelCovering(groupId: string | undefined): IDockviewPanel | 
  * 焦点回活动编辑器组(VSCode editorGroupService.activeGroup.focus();「显示资源管理器 / 运行和调试」在该视图已获焦时再按,
  * viewsService registerOpenViewContainerAction)。组被同 dock 组的编辑器区面板挡住(VSCode 里它就是该组的活动编辑器)→ 聚焦
  * 那个面板;只被终端 / 输出等视图挡住 → 露出编辑器组(VSCode 编辑器与面板区并存)。有活动 tab → 其编辑器;空组 → 组根。
- * 活动编辑器组的面板不在 dock 里 → 无操作。
+ * 组 = 触发命令的窗口 doc 自己的编辑器组(VSCode 按活动窗口的编辑器部件取活动组;editorGroupInDocument):活动组在另一个窗口时
+ * 不把焦点送进那个窗口(第 271 轮)。该窗口没有编辑器组 / 组面板不在 dock 里 → 无操作。
  */
-export function focusActiveEditorGroupPart(): void {
-  const id = useEditorStore.getState().activeGroupId;
+export function focusActiveEditorGroupPart(doc: Document = getCommandDocument()): void {
+  const api = getDockApi();
+  const id = api ? editorGroupInDocument(api, doc, useEditorStore.getState().activeGroupId) : undefined;
+  if (id !== undefined) focusEditorGroupPart(id);
+}
+
+/**
+ * 焦点交给编辑器组 id(规则同 focusActiveEditorGroupPart;VSCode group.focus() 聚焦组的活动编辑器):⌘1–⌘8 聚焦第 N 个组、
+ * ⌃` 从终端回到编辑器共用(第 271 轮:此前直接激活组面板,把设置页压到后面)。组面板不在 dock 里 → 无操作。
+ */
+export function focusEditorGroupPart(id: string): void {
   const panel = getDockApi()?.getPanel(id);
   if (!panel) return;
   const target = editorAreaPanelCovering(id) ?? panel;
   showEditorGroupPanel(target);
   const tabId = target === panel ? groupActiveTabIdOf(useEditorStore.getState(), id) : null;
   if (tabId !== null) requestEditorFocus(tabId, id);
-  else focusDockPanelSoon(target, () => target.api.isActive);
+  else if (target !== panel && conflictDiffMineViewOf(target)) {
+    // 冲突比较差异 tab:聚焦「你的版本」(右侧;VSCode TextDiffEditor.focus() 聚焦 modified),不是第一个可编辑区(左侧只读磁盘版本)
+    queueMicrotask(() => {
+      if (target.api.isActive) conflictDiffMineViewOf(target)?.focus();
+    });
+  } else focusDockPanelSoon(target, () => target.api.isActive);
 }
 
 /**
@@ -173,7 +189,8 @@ export function splitEditor(direction: SplitDirection | 'within', opts: SplitEdi
 }
 
 /**
- * 聚焦第 index 个(1 起,按空间顺序 —— 网格从左到右、从上到下,同 dock 标题「编辑器 N」,VSCode GRID_APPEARANCE)编辑器组:激活其面板并聚焦其活动编辑器(空组 → 面板根)。index 恰为「组数 + 1」→
+ * 聚焦第 index 个(1 起,按空间顺序 —— 网格从左到右、从上到下,同 dock 标题「编辑器 N」,VSCode GRID_APPEARANCE)编辑器组:成为活动组,
+ * 激活其面板并聚焦其活动编辑器(空组 → 面板根;被同 dock 组的设置页等编辑器区面板挡住 → 聚焦该面板,见 focusEditorGroupPart)。index 恰为「组数 + 1」→
  * 在最后一个组右侧新建空组并聚焦(VSCode 同);更大 → no-op。
  * 只数主窗(grid / floating)里的组:⌘1/⌘2/⌘3 只在主窗分发(popout 子窗不分发),VSCode 按触发窗口自己的编辑器组编号 ——
  * 子窗里的组不计入、也不作新建组的参照(否则新组建进子窗、顶替子窗原显示的内容)。
@@ -191,13 +208,9 @@ export function focusEditorGroup(index: number): void {
     }
     return;
   }
-  const panel = api.getPanel(id);
-  if (!panel) return;
+  if (!api.getPanel(id)) return;
   store.setActiveGroup(id);
-  activateDockPanel(panel);
-  const tabId = groupActiveTabIdOf(useEditorStore.getState(), id);
-  if (tabId !== null) requestEditorFocus(tabId, id);
-  else queueMicrotask(() => focusPanelContent(panel.api));
+  focusEditorGroupPart(id);
 }
 
 /** groupId 所在窗口的编辑器组(按空间顺序,同 dock 标题「编辑器 N」);dock 未就绪 → store 的组顺序。只含 store 里存在的组。 */

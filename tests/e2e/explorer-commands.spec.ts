@@ -4,6 +4,7 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
 import { commandPaletteInput, openCommandPalette, COMMAND_LIST } from './helpers/palette';
+import { DOCK_OPEN_VIEW } from './helpers/explorer';
 
 const NEW_FILE_NAME = /^(新建文件名…|New file name…|새 파일 이름…)$/;
 const NEW_FILE_COMMAND = /(新建文件…|New File…|새 파일…)/;
@@ -47,6 +48,27 @@ test('⌘⇧E / ⌘⇧D 连按两次:第一次聚焦视图,第二次焦点回编
   await window.keyboard.press('ControlOrMeta+Shift+D');
   await expect(cm).toBeActiveElement();
   await expect(debugTab).toBeVisible();
+});
+
+// 第 271 轮 A1-C:调试面板多实例,焦点在第二个调试面板 → ⇧⌘D 回编辑器(此前只看第一个调试面板,跳去聚焦它)
+test('两个调试面板、焦点在第二个 → ⌘⇧D 焦点回编辑器', async ({ window }) => {
+  await window.locator('text=src').first().click();
+  await window.locator('text=a.ts').first().dblclick();
+  const cm = window.locator('.cm-content');
+  await expect(cm).toBeActiveElement({ timeout: 10_000 });
+  const DEBUG = /^(调试|Debug|디버그)$/;
+  const debugTab = window.locator('.dv-tab').filter({ hasText: DEBUG });
+  await window.keyboard.press('ControlOrMeta+Shift+D');
+  await expect(debugTab).toHaveCount(1, { timeout: 10_000 });
+  // 在调试面板所在 dock 组的「打开视图…」再开一个调试面板(多实例,新建后获焦)
+  const debugGroup = window.locator('.dv-groupview').filter({ has: debugTab });
+  await debugGroup.getByRole('button', { name: DOCK_OPEN_VIEW }).click();
+  await window.getByRole('menu').last().getByRole('menuitem', { name: /^(调试|Debug|디버그)(?!控制台| Console|\s*콘솔)/ }).click();
+  await expect(debugTab).toHaveCount(2, { timeout: 10_000 });
+  const second = window.locator('.dv-groupview').filter({ has: window.locator('.dv-tab.dv-active-tab').filter({ hasText: DEBUG }) });
+  await expect(second.locator('.dv-content-container :focus')).toHaveCount(1, { timeout: 5_000 });
+  await window.keyboard.press('ControlOrMeta+Shift+D');
+  await expect(cm).toBeActiveElement();
 });
 
 test('命令面板「新建文件」:焦点在 src 行 → 在 src 下创建并打开,焦点进编辑器', async ({ window, workspaceRoot }) => {

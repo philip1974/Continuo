@@ -283,6 +283,21 @@ test('唯一的编辑器组被差异 tab 盖住:工具栏按钮获焦时 ⌘Z �
   expect(await focusedInMine(window)).toBe(true);
 });
 
+// 第 271 轮 A1-A:差异 tab 挡住编辑器组时「回编辑器」落在「你的版本」(VSCode TextDiffEditor.focus() 聚焦 modified),此前落在左侧只读磁盘版本
+test('唯一的编辑器组被差异 tab 盖住:⇧⌘E 从树回编辑器、⌘1 → 焦点在差异右侧「你的版本」', async ({ window, workspaceRoot }) => {
+  await dirtyATs(window);
+  await conflictThenCompare(window, path.join(workspaceRoot, 'src/a.ts'), THEIRS);
+  await window.keyboard.press('ControlOrMeta+Shift+E');
+  await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
+  await window.keyboard.press('ControlOrMeta+Shift+E');
+  await expect.poll(() => focusedInMine(window)).toBe(true);
+  await window.locator('text=src').first().click();
+  await expect(window.locator(':focus')).toHaveAttribute('role', 'treeitem');
+  await window.keyboard.press('ControlOrMeta+1');
+  await expect.poll(() => focusedInMine(window)).toBe(true);
+  await expect(diffPanel(window)).toBeVisible();
+});
+
 test('组 1 多光标多处输入:差异右侧按原始修改套用,夹在两处之间的光标留在原处', async ({ window, workspaceRoot }) => {
   test.setTimeout(60_000);
   await splitDirtyCompare(window, workspaceRoot);

@@ -204,6 +204,54 @@ describe('组 MRU:移除活动组后激活最近使用的组', () => {
     tracker.dispose();
   });
 
+  // 第 271 轮:⌘W 关掉主窗最后一个(空)编辑器组 → 同窗无候选,此前直接 return,焦点落 body;F6 与第 103 轮都以主窗空态为落点
+  it('主窗最后一个组被移除、焦点原在组里 → 焦点落到随后渲染的主窗空态(data-dock-empty),不停在 body', async () => {
+    const dock = createDock();
+    const api = dock.api as DockviewApi;
+    api.addPanel({ id: 'a', component: 'x', title: 'a' });
+    const tracker = trackGroupMru(api);
+    api.getPanel('a')!.api.setActive();
+    const inner = document.createElement('div');
+    inner.tabIndex = -1;
+    api.getPanel('a')!.group.element.appendChild(inner);
+    inner.focus();
+
+    api.removePanel(api.getPanel('a')!);
+    const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    await nextFrame();
+    // DockShell 在下一次渲染才挂上空态
+    const empty = document.createElement('div');
+    empty.setAttribute('data-dock-empty', '');
+    empty.tabIndex = -1;
+    document.body.appendChild(empty);
+    await nextFrame();
+    await nextFrame();
+
+    expect(document.activeElement).toBe(empty);
+    tracker.dispose();
+  });
+
+  it('主窗最后一个组被移除、焦点原在组外(资源管理器)→ 不抢焦点', async () => {
+    const dock = createDock();
+    const api = dock.api as DockviewApi;
+    api.addPanel({ id: 'a', component: 'x', title: 'a' });
+    const tracker = trackGroupMru(api);
+    api.getPanel('a')!.api.setActive();
+    const outside = document.createElement('input');
+    document.body.appendChild(outside);
+    outside.focus();
+    const empty = document.createElement('div');
+    empty.setAttribute('data-dock-empty', '');
+    empty.tabIndex = -1;
+    document.body.appendChild(empty);
+
+    api.removePanel(api.getPanel('a')!);
+    await new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+    expect(document.activeElement).toBe(outside);
+    tracker.dispose();
+  });
+
   it('dispose 后不再干预(回到 dockview 默认)', () => {
     const dock = createDock();
     const api = dock.api as DockviewApi;
