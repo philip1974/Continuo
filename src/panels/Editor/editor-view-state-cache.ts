@@ -556,15 +556,18 @@ export function persistedEditorViewStateOf(
 /**
  * tab 换 id(重命名 / 移动)时迁移视图状态(各组的都迁)。旧 id 的 CodeMirror 视图还挂着(重命名的提交还没渲染)时,
  * 直接按它的当前状态存到新 id 的同一组 —— 随后它以旧 id 卸载时 tab 已不存在、不再存入。
+ * inGroup 给出时只迁这些组的(另存为只换发起组的 tab;「任意组」条目留给原 tab)。
  */
 export function renameEditorViewStates(
   pairs: ReadonlyArray<readonly [oldId: string, newId: string]>,
   liveViews: (oldId: string) => ReadonlyArray<{ readonly groupId: string; readonly view: EditorView }>,
+  inGroup?: (groupId: string) => boolean,
 ): void {
   for (const [oldId, newId] of pairs) {
     for (const map of ALL_MAPS as readonly Map<string, unknown>[]) {
       for (const [key, value] of [...map]) {
         if (tabOfKey(key) !== oldId) continue;
+        if (inGroup !== undefined && (groupOfKey(key) === ANY_GROUP || !inGroup(groupOfKey(key)))) continue;
         map.delete(key);
         const next = keyOf(groupOfKey(key), newId);
         if (map === codeSeeds) map.set(next, value);

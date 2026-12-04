@@ -4,7 +4,8 @@
 //    无标题文件 = 最近活动(有路径的)文件所在目录 → 工作区根 → 主目录下按首行推断的名字(VSCode suggestSavePath →
 //    defaultFilePath,见 lib/dialog-default-path);
 // 3. 选定路径写盘仍走 fs:write-file(原地写 / 符号链接写穿 / 插件打开路径守卫同普通保存;不比对磁盘 —— 覆盖已经确认过);
-// 4. 成功 → 原 tab 换到新路径(retargetTab:不留两个 tab,各组同位置,视图状态 / 撤销历史随迁;已开着的目标 tab 关闭 —— 有未保存
+// 4. 成功 → 原 tab 换到新路径(retargetTab:不留两个 tab,同位置,视图状态 / 撤销历史随迁;多组时只换发起组的,原文件在别的组照旧
+//    打开并还原成磁盘版本,无标题文件各组都换 —— VSCode editorService.save / textFileService.doSaveAs;已开着的目标 tab 关闭 —— 有未保存
 //    修改也关:VSCode textFileService.doSaveAsTextFile 同样用源内容替换已开目标模型的内容,不另行提示),
 //    基线 = 写入的内容(写盘期间继续输入仍脏),导航历史里的旧条目改指新路径。原文件不动。
 //    编码沿用 tab 当前的(UTF-16 LE / BE / UTF-8 BOM 带 BOM,GBK 等按该编码;行尾就在内容里,原样写),新路径的 tab 保留这个编码;
@@ -45,6 +46,8 @@ export interface SaveAsDeps {
   readonly copyFile: (src: string, dest: string) => Promise<IpcResult<void>>;
   /** 图片 tab 复制后按目标路径读盘(位图 → stat 指纹,其它 → 文本;见 readEditorFile)。 */
   readonly readFile: (path: string) => Promise<FsReadFileResult>;
+  /** 还原原文件的 tab(重读磁盘、丢弃未保存的修改;见 editor-file-actions revertFile)。 */
+  readonly revert?: (tabId: string) => Promise<unknown>;
 }
 
 /** data = 保存到的路径;null = 用户取消。 */
@@ -61,17 +64,18 @@ export function saveAsDefaultPath(filePath: string, content: string, dir: string
   return dir === null ? name : joinPath(dir, name);
 }
 
-export async function saveTabAs(tabId: string, deps: SaveAsDeps): Promise<SaveAsResult> {
+/** groupId:发起另存为的编辑器组(给出且不是无标题文件 → 只换该组的 tab,见 saveTabAsNow);省略 → 各组都换。 */
+export async function saveTabAs(tabId: string, deps: SaveAsDeps, groupId?: string): Promise<SaveAsResult> {
   if (inFlight.has(tabId)) return { ok: true, data: null };
   inFlight.add(tabId);
   try {
-    return await saveTabAsNow(tabId, deps);
+    return await saveTabAsNow(tabId, deps, groupId);
   } finally {
     inFlight.delete(tabId);
   }
 }
 
-async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResult> {
+async function saveTabAsNow(tabId: string, deps: SaveAsDeps, groupId: string | undefined): Promise<SaveAsResult> {
   flushEditorWriteBacks([tabId]);
   const store = useEditorStore;
   const before = findEditorFileTabById(store.getState().tabs, tabId);
@@ -114,9 +118,11 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   // 写盘期间 tab 被关 → 文件已写好,不再建 tab(VSCode 同:关掉的编辑器不复活)
   if (!findEditorFileTabById(store.getState().tabs, tabId)) return { ok: true, data: picked };
   const target = samePath ? tabId : picked;
+  // 只换发起组的 tab(VSCode editorService.save:非无标题文件 targetGroups = [groupId];无标题文件各组都换)
+  const onlyGroup = groupId !== undefined && !isUntitledPath(tabId) ? groupId : undefined;
   if (target !== tabId) {
     retargetNavigationHistory(tabId, target);
-    store.getState().retargetTab(tabId, target);
+    store.getState().retargetTab(tabId, target, onlyGroup === undefined ? undefined : { groupId: onlyGroup });
   }
   const savedGen = recordSavedDiskStat(target, w.data);
   store.getState().markSaved(target, content, savedGen);
@@ -124,6 +130,15 @@ async function saveTabAsNow(tabId: string, deps: SaveAsDeps): Promise<SaveAsResu
   // 原文件的保存失败提示随之失效(其「另存为… / 重试」指向的 tab 已换到新路径)
   dismissSaveFailureNotice(before.filePath);
   dismissSaveFailureNotice(target);
+  // 原文件还在别的组打开 → 还原成磁盘版本(VSCode textFileService.doSaveAs 成功后 revert(source);内容已写进新文件,不丢)。
+  // 还原失败(如原文件已不在)→ 保持原样,不影响另存为的结果(VSCode 同样只记日志)
+  if (target !== tabId && findEditorFileTabById(store.getState().tabs, tabId)) {
+    try {
+      await deps.revert?.(tabId);
+    } catch {
+      // 同上
+    }
+  }
   return { ok: true, data: target };
 }
 

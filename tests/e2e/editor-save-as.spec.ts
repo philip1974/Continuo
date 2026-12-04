@@ -9,6 +9,7 @@ import { test, expect } from './fixtures/with-workspace';
 import {
   EDITOR_DONT_SAVE,
   EDITOR_SAVE_CHANGES_TITLE,
+  EDITOR_TABS,
   editorModeButton,
   editorTab,
   openWorkspaceFile,
@@ -54,6 +55,39 @@ test('⇧⌘S 另存为:默认位置 = 原路径;写到选定路径,原 tab 换�
   expect(await readFile(a, 'utf8')).toBe('export const a = 1;\n');
   await expect(editorTab(window, /^copy\.ts/)).toBeVisible();
   await expect(editorTab(window, /^a\.ts/)).toHaveCount(0);
+});
+
+// 第 262 轮:VSCode 只替换发起组(editorService.save targetGroups = [groupId]),原文件 revert(textFileService.doSaveAs)
+test('多编辑器组:组 2 修改后另存为 → 只有组 2 换成新文件;组 1 仍是原文件,内容回到磁盘版本、干净', async ({ electronApp, window, workspaceRoot }) => {
+  const a = path.join(workspaceRoot, 'src/a.ts');
+  const c = path.join(workspaceRoot, 'c.ts');
+  await stubSaveDialog(electronApp, c);
+  await openWorkspaceFile(window, ['src', 'a.ts']);
+  const groups = window.locator('[data-editor-panel-root]');
+  const cm1 = groups.nth(0).locator('.cm-content');
+  await expect(cm1).toContainText('export const a = 1;', { timeout: 10_000 });
+  await cm1.click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(groups).toHaveCount(2, { timeout: 10_000 });
+  const cm2 = groups.nth(1).locator('.cm-content');
+  await cm2.click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('\n// saved-as');
+  await expect(cm1).toContainText('// saved-as');
+  await window.keyboard.press('ControlOrMeta+Shift+S');
+
+  await expect.poll(() => (existsSync(c) ? readFile(c, 'utf8') : ''), { timeout: 10_000 }).toContain('// saved-as');
+  const tabs = (i: number) => groups.nth(i).getByRole('tablist', { name: EDITOR_TABS }).locator('div.wm-tab-nav-item');
+  await expect(tabs(1)).toHaveCount(1);
+  await expect(tabs(1).first()).toContainText(/^c\.ts/);
+  await expect(tabs(0)).toHaveCount(1);
+  await expect(tabs(0).first()).toContainText(/^a\.ts/);
+  await expect(cm2).toContainText('// saved-as');
+  await expect(cm1).not.toContainText('// saved-as');
+  await expect(cm1).toContainText('export const a = 1;');
+  await expect(tabs(0).locator('.wm-tab-nav-item__dirty-dot')).toHaveCount(0);
+  await expect(tabs(1).locator('.wm-tab-nav-item__dirty-dot')).toHaveCount(0);
+  expect(await readFile(a, 'utf8')).toBe('export const a = 1;\n');
 });
 
 test('⌘N 新建无标题文件 → 输入 → ⌘S 走另存为(默认 = 工作区根 + 首行名字)', async ({ electronApp, window, workspaceRoot }) => {

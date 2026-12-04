@@ -23,7 +23,11 @@
 - 默认位置:已有文件 = 它自己的路径;无标题文件 = 最近活动(有路径的)文件所在目录 → 工作区根 → 主目录下按首行推断的名字
   (VSCode `textFileService.suggestSavePath` → `fileDialogService.defaultFilePath()`;与「打开文件…」共用 `src/lib/dialog-default-path.ts`;
   第 215 轮,此前只看工作区根。规范 `save-as-default-dir.spec.ts`)。
-- 成功:原 tab **换到新路径**(不留两个;各编辑器组同位置,组内最近使用顺序、视图状态 / 撤销历史随迁);已开着的目标路径
+- 成功:原 tab **换到新路径**(不留两个;同位置,组内最近使用顺序、视图状态 / 撤销历史随迁)。多编辑器组时**只换发起另存为的组**:
+  原文件还在别的组打开 → 那些组照旧显示原文件,内容还原成磁盘版本、干净(另存的内容已在新文件里,不丢);无标题文件各组都换
+  (第 262 轮核实 VSCode `editorService.ts` `save`:`targetGroups` 对无标题文件是所有组、否则 `[groupId]`;`textFileService.ts`
+  `doSaveAs` 成功后 `revert(source)`;此前各组都换到新路径)。还原读盘失败(原文件已不在等)→ 原 tab 保持原样(仍脏);刻意差异:
+  VSCode 原文件不存在时把它标成干净、内容不变,这里留脏以免关闭时不提示。已开着的目标路径
   tab 关闭(内容被这次写入取代;它有未保存修改也一样,不另行提示 —— 第 166 轮核实 VSCode
   `textfile/browser/textFileService.ts` `doSaveAsTextFile`:已解析的目标模型直接 `modelService.updateModel` 换成源内容再保存,只有
   「无标题文件关联的路径恰好就是目标」才 `confirmOverwrite`;覆盖已由系统保存对话框确认);tab 变干净(写盘期间继续输入仍脏);保存即常驻(预览 tab 转常驻);导航历史里指向原 tab
@@ -98,7 +102,8 @@
 
 ## 规范
 
-- `save-as.spec.ts`:另存为流程(换路径、取消、失败、目标已开、多组、导航历史、无标题建议名 / 默认位置、Markdown)。
+- `save-as.spec.ts`:另存为流程(换路径、取消、失败、目标已开、多组只换发起组 / 原文件还原 / 无标题各组都换、导航历史、无标题建议名 /
+  默认位置、Markdown)。
 - `untitled.spec.ts`:新建 / 编号 / 三语 tab 名 / ⌘S 走另存为 / 自动保存与持久化 / 最近关闭跳过 / 关窗名字与提示。
 - `save-dialog-ipc.spec.ts`:主进程 `fs:show-save-dialog` 的校验、发送方限制、默认位置、结果过滤。
 - `save-as-default-dir.spec.ts`:无标题文件另存为 / 打开文件… / 打开文件夹… 的默认目录(最近活动文件、工作区根、主目录)。

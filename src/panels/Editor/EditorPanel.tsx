@@ -503,7 +503,7 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
     const tab = findEditorFileTabById(useEditorStore.getState().tabs, tabId);
     if (!tab) return null;
     try {
-      const r = await saveTabAs(tabId, saveAsDeps);
+      const r = await saveTabAs(tabId, saveAsDeps, groupId);
       if (r.ok) {
         if (refocus) focusAfterSaveAs(r.data ?? tabId);
         return r.data;

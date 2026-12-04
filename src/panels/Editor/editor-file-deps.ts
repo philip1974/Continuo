@@ -3,7 +3,7 @@
 // 此前三处各拼一份且形状不一(Quick Open 只给 readFile / writeFile,漏了 stat;将来若在该路径保存会失去 stat 快路径)。
 import { coApi } from '@/lib/co-api';
 import { useEditorStore } from '@/stores/editor.store';
-import type { EditorFileDeps } from './editor-file-actions';
+import { revertFile, type EditorFileDeps } from './editor-file-actions';
 import { holdsImageFingerprint, isImagePreviewPath, readEditorFile } from './editor-image';
 import type { SaveAsDeps } from './save-as';
 import { findEditorFileTabById } from './editor-tab-lookup';
@@ -30,4 +30,5 @@ export const saveAsDeps: SaveAsDeps = {
   writeFile: (p, c, o) => (o ? coApi.fs.writeFile(p, c, o) : coApi.fs.writeFile(p, c)),
   copyFile: (src, dest) => coApi.fs.copy(src, dest, { overwrite: true }),
   readFile: (p) => readEditorFile(coApi.fs, p),
+  revert: (id) => revertFile(id, editorFileDeps),
 };

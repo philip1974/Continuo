@@ -124,7 +124,9 @@ describe('另存为已有文件', () => {
     await first;
   });
 
-  it('多编辑器组:两个组里的这个 tab 都换到新路径,各自位置不变', async () => {
+  // 第 262 轮:此前两个组里的这个 tab 都换到新路径。VSCode editorService.save:非无标题文件 targetGroups = [groupId],只替换发起组;
+  // textFileService.doSaveAs 成功后 revert(source),别的组继续显示原文件(磁盘版本、干净)
+  it('多编辑器组:只有发起组的 tab 换到新路径(带另存的内容、干净);别的组仍是原文件,还原成磁盘版本、干净', async () => {
     useEditorStore.setState({
       tabs: [tab(A, 'mine', 'orig'), tab('/work/c.ts', 'c')],
       groups: [
@@ -134,10 +136,50 @@ describe('另存为已有文件', () => {
       activeGroupId: 'editor:2',
       activeTabId: A,
     });
-    await saveTabAs(A, deps(B));
+    const revert = vi.fn(async (id: string) => {
+      useEditorStore.getState().reloadFromDisk(id, 'disk', undefined, { discardChanges: true });
+    });
+    await saveTabAs(A, { ...deps(B), revert }, 'editor:2');
+    const s = useEditorStore.getState();
+    expect(s.groups.map((g) => g.tabIds)).toEqual([['/work/c.ts', A], [B]]);
+    expect(s.groups.map((g) => g.activeTabId)).toEqual([A, B]);
+    expect(get(B)).toMatchObject({ content: 'mine', originalContent: 'mine', dirty: false });
+    expect(revert).toHaveBeenCalledWith(A);
+    expect(get(A)).toMatchObject({ content: 'disk', dirty: false });
+  });
+
+  it('多编辑器组:原文件只在发起组打开 → 照常换到新路径,不还原', async () => {
+    useEditorStore.setState({
+      tabs: [tab(A, 'mine', 'orig'), tab('/work/c.ts', 'c')],
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: ['/work/c.ts'], activeTabId: '/work/c.ts' },
+        { id: 'editor:2', tabIds: [A], activeTabId: A },
+      ],
+      activeGroupId: 'editor:2',
+      activeTabId: A,
+    });
+    const revert = vi.fn(async () => undefined);
+    await saveTabAs(A, { ...deps(B), revert }, 'editor:2');
+    const s = useEditorStore.getState();
+    expect(s.groups.map((g) => g.tabIds)).toEqual([['/work/c.ts'], [B]]);
+    expect(get(A)).toBeUndefined();
+    expect(revert).not.toHaveBeenCalled();
+  });
+
+  it('多编辑器组:无标题文件另存为 → 所有组都换到新路径(VSCode untitled replaces across all groups)', async () => {
+    const U = 'untitled:Untitled-1';
+    useEditorStore.setState({
+      tabs: [tab(U, 'hello', ''), tab('/work/c.ts', 'c')],
+      groups: [
+        { id: PRIMARY_EDITOR_GROUP_ID, tabIds: ['/work/c.ts', U], activeTabId: U },
+        { id: 'editor:2', tabIds: [U], activeTabId: U },
+      ],
+      activeGroupId: 'editor:2',
+      activeTabId: U,
+    });
+    await saveTabAs(U, deps(B), 'editor:2');
     const s = useEditorStore.getState();
     expect(s.groups.map((g) => g.tabIds)).toEqual([['/work/c.ts', B], [B]]);
-    expect(s.groups.map((g) => g.activeTabId)).toEqual([B, B]);
     expect(s.tabs.map((t) => t.id).sort()).toEqual([B, '/work/c.ts'].sort());
   });
 

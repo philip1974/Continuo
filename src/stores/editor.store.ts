@@ -931,8 +931,14 @@ type EditorState = {
    * 见 getStateAfterRetargetingTab)。不发路径变更通知 —— 原文件仍在原处(搜索结果 / 最近打开不改写)。
    * opts.keepDirtyTarget:已开着的 newPath tab 有未保存修改时不关它,而是由它替换原 tab(图片另存为只复制磁盘文件,VSCode 不替换
    * 目标的脏文本模型);视图状态不迁移(目标保留自己的)。
+   * opts.groupId:只换该组的 tab(VSCode editorService.save 对非无标题文件 targetGroups = [groupId]):原文件还在别的组打开 →
+   * 那些组保留原 tab(内容不动,由调用方还原),发起组的组内 MRU / 固定 / 视图状态迁到新 tab;newPath 照常在各组关闭。
    */
-  retargetTab: (oldId: string, newPath: string, opts?: { readonly keepDirtyTarget?: boolean }) => void;
+  retargetTab: (
+    oldId: string,
+    newPath: string,
+    opts?: { readonly keepDirtyTarget?: boolean; readonly groupId?: string },
+  ) => void;
   /**
    * 外部修改时调用:非 dirty tab 同步 content+originalContent;dirty 跳过。realPath = 本次读盘
    * 结果的符号链接真实目标(缺省 = 非链接,移除旧值)。
@@ -2117,6 +2123,37 @@ export const useEditorStore = create<EditorState>()(withTabMru((set, get, api) =
     flushEditorWriteBacks(opts?.keepDirtyTarget === true ? [oldId, newPath] : [oldId]);
     const target = opts?.keepDirtyTarget === true ? get().tabs.find((t) => t.id === newPath) : undefined;
     const keep = target?.dirty === true ? target : undefined;
+    // 只换发起组(opts.groupId)且原文件还在别的组打开:别的组留着原 tab
+    const gid = opts?.groupId;
+    const cur = get();
+    const only =
+      keep === undefined && gid !== undefined && findGroup(cur, gid)?.tabIds.includes(oldId) === true && isTabOpenInOtherGroup(cur, oldId, gid)
+        ? gid
+        : undefined;
+    if (only !== undefined) {
+      renameEditorViewStates([[oldId, newPath]], (id) => liveEditorViewsOf(id).filter((v) => v.groupId === only), (g) => g === only);
+      // 发起组:原 tab 换成新 tab;各组:已开着的 newPath 关闭(同下)
+      const retarget: MovedTabIdMap = (g, id) => (id === newPath ? null : id === oldId && g === only ? newPath : id);
+      set((s) => {
+        const src = s.tabs[findEditorTabIndexById(s.tabs, oldId)]!;
+        const moved = getStateAfterRetargetingTab(s.tabs, null, oldId, newPath).tabs;
+        const at = findEditorTabIndexById(moved, newPath);
+        const tabs = [...moved.slice(0, at), src, ...moved.slice(at)];
+        const groups = s.groups.map((g): EditorGroup => {
+          if (g.id !== only) return closeIdInGroup(g, newPath, s.tabMru?.get(g.id));
+          const r = getStateAfterRetargetingTab(groupTabsOf(s, g.id), g.activeTabId, oldId, newPath);
+          return { id: g.id, tabIds: idsOf(r.tabs), activeTabId: r.activeTabId };
+        });
+        return {
+          ...commitGroups(s, tabs, groups, s.activeGroupId, s.groups),
+          tabMru: remapGroupIdLists(s.tabMru ?? EMPTY_TAB_MRU, retarget),
+          stickyTabs: remapGroupIdLists(s.stickyTabs ?? EMPTY_STICKY_TABS, retarget),
+          svgTextTabs: remapGroupIdLists(s.svgTextTabs ?? EMPTY_SVG_TEXT_TABS, retarget),
+          previewTabs: remapPreviewIds(s.previewTabs ?? EMPTY_PREVIEW_TABS, retarget),
+        };
+      });
+      return;
+    }
     if (keep === undefined) renameEditorViewStates([[oldId, newPath]], liveEditorViewsOf);
     const change = (tabs: EditorTab[], active: string | null): CloseTabResult =>
       getStateAfterRetargetingTab(tabs, active, oldId, newPath, keep);
