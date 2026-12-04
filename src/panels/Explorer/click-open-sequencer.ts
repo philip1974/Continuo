@@ -6,13 +6,18 @@
 
 export type ClickOpen = (path: string, preview: boolean) => Promise<boolean>;
 
-/** 返回文件行 click 的处理:repeat = click.detail ≥ 2(同一手势里的第二下及之后)。结果 = 这一下之后文件是否已打开。 */
-export function createClickOpenSequencer(open: ClickOpen): (path: string, repeat: boolean) => Promise<boolean> {
+/**
+ * 返回文件行 click 的处理:repeat = click.detail ≥ 2(同一手势里的第二下及之后)。chained = 本手势的上一下也经过了这里
+ * (⇧ 双击的第一下是多选单击、不打开 → false:不能沿用更早手势留下的结果,直接常驻打开)。结果 = 这一下之后文件是否已打开。
+ */
+export function createClickOpenSequencer(
+  open: ClickOpen,
+): (path: string, repeat: boolean, chained?: boolean) => Promise<boolean> {
   let last: { readonly path: string; readonly result: Promise<boolean> } | null = null;
-  return (path, repeat) => {
+  return (path, repeat, chained = repeat) => {
     const prev = last;
     const result =
-      repeat && prev !== null && prev.path === path
+      repeat && chained && prev !== null && prev.path === path
         ? prev.result.then((ok) => (ok ? open(path, false) : false))
         : open(path, !repeat);
     last = { path, result };

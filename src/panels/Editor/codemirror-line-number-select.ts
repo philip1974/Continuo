@@ -62,6 +62,14 @@ function shiftStart(view: EditorView): DocRange {
   return { from: main.anchor, to: main.anchor };
 }
 
+/**
+ * 主选区的 selectionStart 起点(VSCode selectionStart.getStartPosition()):紧接在行号选行之后 → 进入行(起点整行)的行首;
+ * 否则主选区锚点。供 ⇧⌥ 列选择取起点(codemirror-column-select)。
+ */
+export function selectionStartPos(view: EditorView): number {
+  return shiftStart(view).from;
+}
+
 /** 拖动:在 view 所在文档(popout 子窗同样)跟踪鼠标,按行扩展;拖出滚动区上 / 下缘时每帧滚动(距离越远越快)。 */
 function trackDrag(view: EditorView, start: DocRange): void {
   const doc = view.dom.ownerDocument;

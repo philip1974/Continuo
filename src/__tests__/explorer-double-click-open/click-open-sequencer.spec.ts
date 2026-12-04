@@ -59,6 +59,17 @@ describe('createClickOpenSequencer', () => {
     ]);
   });
 
+  it('本手势第一下没经过它(chained = false,如 ⇧ 多选单击)→ 第二下不沿用更早手势的结果,直接常驻打开', async () => {
+    const open = vi.fn(async (_p: string, preview: boolean) => !preview);
+    const click = createClickOpenSequencer(open);
+    expect(await click('/w/a.ts', false)).toBe(false);
+    expect(await click('/w/a.ts', true, false)).toBe(true);
+    expect(open.mock.calls).toEqual([
+      ['/w/a.ts', true],
+      ['/w/a.ts', false],
+    ]);
+  });
+
   it('三击(detail 3)沿用同一手势', async () => {
     const open = vi.fn(async () => false);
     const click = createClickOpenSequencer(open);

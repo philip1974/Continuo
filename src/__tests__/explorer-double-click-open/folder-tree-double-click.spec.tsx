@@ -112,6 +112,22 @@ describe('资源管理器 · 双击打不开的文件', () => {
     expect(h.error).toHaveBeenCalledTimes(2);
   });
 
+  it('单击没打开(如取消编码选择)后 ⇧ 双击同一文件 → 照常常驻打开(⇧ 第一下是多选单击,不沿用上一手势的失败)', async () => {
+    const c = await mount();
+    const r = row(c, '/work/b.ts');
+    h.openFileByPath.mockImplementationOnce(async () => FAIL);
+    act(() => {
+      fireEvent.click(r, { detail: 1 });
+    });
+    await settle();
+    act(() => {
+      fireEvent.click(r, { detail: 1, shiftKey: true });
+      fireEvent.click(r, { detail: 2, shiftKey: true });
+    });
+    await waitFor(() => expect(h.openFileByPath).toHaveBeenLastCalledWith('/work/b.ts', { preview: false }));
+    expect(h.openFileByPath).toHaveBeenCalledTimes(2);
+  });
+
   it('能打开的文件双击:预览后转常驻,不提示', async () => {
     const c = await mount();
     dblClick(row(c, '/work/b.ts'));

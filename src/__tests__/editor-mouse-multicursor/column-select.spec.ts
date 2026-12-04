@@ -6,6 +6,7 @@ import { EditorView } from '@codemirror/view';
 import { EditorState, type EditorSelection } from '@codemirror/state';
 import { foldEffect, foldedRanges } from '@codemirror/language';
 import { codeEditorBasicSetup } from '@/panels/Editor/codemirror-basic-setup';
+import { handleLineNumberMouseDown } from '@/panels/Editor/codemirror-line-number-select';
 
 const CHAR_W = 10;
 const LINE_H = 20;
@@ -107,6 +108,21 @@ describe('⇧⌥ 单击 / 拖动的起点是已有光标(VSCode ColumnSelect doC
     sel = columnSelect(view, [4, 2], [4, 2]);
     expect(pairs(sel)).toEqual([[15, 11], [24, 20], [33, 29]]);
     expect([sel.main.anchor, sel.main.head]).toEqual([15, 11]);
+  });
+
+  it('行号选行后(行模式,selectionStart 是进入行整行)→ 起点取进入行行首,不是锚点', () => {
+    const view = mount(DOC5);
+    const press = (line: number, shiftKey = false) => {
+      handleLineNumberMouseDown(view, view.lineBlockAt(view.state.doc.line(line).from),
+        new MouseEvent('mousedown', { button: 0, shiftKey }));
+      document.dispatchEvent(new MouseEvent('mouseup'));
+    };
+    press(3);
+    press(2, true); // 第 3 行起按行扩展到第 2 行:锚点在第 4 行行首
+    expect([view.state.selection.main.anchor, view.state.selection.main.head]).toEqual([27, 9]);
+    const sel = columnSelect(view, [5, 3], [5, 3]);
+    expect(pairs(sel)).toEqual([[18, 21], [27, 30], [36, 39]]);
+    expect([sel.main.anchor, sel.main.head]).toEqual([18, 21]);
   });
 });
 

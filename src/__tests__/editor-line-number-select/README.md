@@ -28,4 +28,5 @@
 - `line-number-select.spec.ts`:区间计算、单击 / ⇧ 单击 / ⌥ 单击(主光标不变)/ ⇧⌥ 单击(换最后添加的光标)/ 拖动、右键与
   mac ⌃ 单击不处理、gutter 不可选
 - e2e `tests/e2e/editor-line-number-select.spec.ts`:真实鼠标在行号上单击 / 拖动 / ⇧ 单击,选中文本与光标行;⌥ / ⇧⌥ 单击行号的
-  各选区与主光标、Esc 回到原光标
+  各选区与主光标、Esc 回到原光标;行号选行后在正文 ⇧⌥ 单击,列选择从进入行行首拉出(`selectionStartPos`,见
+  `src/__tests__/editor-mouse-multicursor/`)

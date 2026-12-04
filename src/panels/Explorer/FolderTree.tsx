@@ -1734,13 +1734,13 @@ export function FolderTree({ root }: { root: string }) {
     [handleFileOpen],
   );
   const handleRowClickOpen = useCallback(
-    (path: string, focusEditor: boolean, toSide = false) => {
+    (path: string, focusEditor: boolean, toSide = false, chained = focusEditor) => {
       if (toSide) {
         handleRowFileOpen(path, focusEditor, true);
         return;
       }
       const focusIntent = focusEditor ? captureEditorFocusIntent() : null;
-      void clickOpen(path, focusEditor).then((ok) => {
+      void clickOpen(path, focusEditor, chained).then((ok) => {
         if (ok) focusIntent?.focus();
       });
     },

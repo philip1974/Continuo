@@ -19,6 +19,7 @@ import { EditorSelection, type EditorState, type Line, type SelectionRange, type
 import { foldedRanges } from '@codemirror/language';
 import { EditorView, type MouseSelectionStyle } from '@codemirror/view';
 import { indexAtVisibleColumn, visibleColumnAt } from './codemirror-text-commands';
+import { selectionStartPos } from './codemirror-line-number-select';
 
 /** 行号(1 起)与可见列(按 tab 宽度展开)。 */
 export interface ColumnPos {
@@ -80,12 +81,13 @@ function getPos(view: EditorView, event: MouseEvent): ColumnPos & { readonly off
 }
 
 /**
- * 列选择的起点(VSCode ColumnSelect 的 doColumnSelect=true:取 getCursorColumnSelectData().from*)= 主光标的锚点
- * (selectionStart),不是按下处。紧接上次列选择时主选区是那次起点行的选区、锚点就在那次的起点列(起点行不会被当短行跳过)
- * → 连续 ⇧⌥ 单击同样从首次列选的起点拉。
+ * 列选择的起点(VSCode ColumnSelect 的 doColumnSelect=true:取 getCursorColumnSelectData().from*)= 主光标
+ * selectionStart 的起点,不是按下处:普通选区是锚点;紧接行号选行(行模式)是进入行行首(见 selectionStartPos)。紧接上次
+ * 列选择时主选区是那次起点行的选区、锚点就在那次的起点列(起点行不会被当短行跳过)→ 连续 ⇧⌥ 单击同样从首次列选的起点拉。
+ * 刻意差异:CodeMirror 自带的双击选词 / 三击选行后向上拖,锚点在词尾 / 行尾且不记录进入区间,起点仍取锚点(VSCode 取词首 / 行首)。
  */
 function columnSelectStart(view: EditorView): ColumnPos & { readonly off: number } {
-  const anchor = view.state.selection.main.anchor;
+  const anchor = selectionStartPos(view);
   const line = view.state.doc.lineAt(anchor);
   const off = anchor - line.from;
   return { line: line.number, col: visibleColumnAt(line.text, off, view.state.tabSize), off };

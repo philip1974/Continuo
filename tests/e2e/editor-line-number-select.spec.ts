@@ -106,3 +106,34 @@ test('⌥ 单击行号加选行光标、主光标不变;⇧⌥ 单击行号替�
   await window.keyboard.press('Escape');
   await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['1:3'], main: 0 });
 });
+
+test('行号栏选行后 ⇧⌥ 单击正文:列选择从进入行行首拉出(VSCode selectionStart.getStartPosition)', async ({ window }) => {
+  await openWorkspaceFile(window, ['lines.txt']);
+  const content = window.locator('.cm-content').first();
+  await expect(content).toContainText('line 12');
+  // 从第 3 行行号按住拖到第 2 行 → 第 2..3 行,锚点在第 4 行行首
+  const p3 = await centerOf(window, 3);
+  const p2 = await centerOf(window, 2);
+  await window.mouse.move(p3.x, p3.y);
+  await window.mouse.down();
+  await window.mouse.move(p2.x, p2.y, { steps: 6 });
+  await window.mouse.up();
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['4:0->2:0'], main: 0 });
+  // ⇧⌥ 单击第 5 行第 3 列 → 第 3..5 行列 0→3(起点是进入行第 3 行行首,不是锚点第 4 行)
+  const p = await content.evaluate((el) => {
+    const line = el.querySelectorAll('.cm-line')[4]!;
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    const text = walker.nextNode() as Text;
+    const r = document.createRange();
+    r.setStart(text, 3);
+    r.setEnd(text, 4);
+    const rect = r.getBoundingClientRect();
+    return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+  });
+  await window.keyboard.down('Shift');
+  await window.keyboard.down('Alt');
+  await window.mouse.click(p.x, p.y);
+  await window.keyboard.up('Alt');
+  await window.keyboard.up('Shift');
+  await expect.poll(() => cmRanges(content)).toEqual({ ranges: ['3:0->3:3', '4:0->4:3', '5:0->5:3'], main: 0 });
+});

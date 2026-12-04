@@ -96,8 +96,9 @@ interface FileRowProps extends FileRowState {
    * 单击 / 双击文件触发(目录的展开仍由 headless-tree mousedown 接管)。focusEditor:双击(click.detail ≥ 2)——
    * VSCode 单击预览、焦点留在树里;双击打开后焦点交给编辑器。toSide:按住 ⌥(Alt)单击 = 在侧边打开(VSCode 列表多选键为
    * ⌘ / Ctrl 时 Alt 单击即 sideBySide;⌘ / Ctrl / ⌥ 双击同为在侧边打开;BDD: src/__tests__/explorer-open-to-side/)。
+   * chained:这一下之前、同一行上的上一下也调用了 onFileOpen(⇧ 双击的第一下是多选单击、不调用 → false;见 click-open-sequencer)。
    */
-  onFileOpen?: (path: string, focusEditor: boolean, toSide: boolean) => void;
+  onFileOpen?: (path: string, focusEditor: boolean, toSide: boolean, chained: boolean) => void;
   /** perf:文件行 pointerdown(早于 click)预热打开所需资源,如编辑引擎 chunk。 */
   onFileIntent?: (path: string) => void;
   /** 插件装饰器快照(FolderTree 一次订阅后下传,避免每行各自订阅). */
@@ -299,6 +300,8 @@ export const FileRow = memo(function FileRow({
   // 右键菜单用的选中快照:contextmenu 事件(鼠标右键 / 键盘菜单键)里读取;与 Radix 打开菜单的 setState
   // 同批提交,菜单内容首帧即用到最新选中。
   const [menuSelectedPaths, setMenuSelectedPaths] = useState<ReadonlySet<string>>(getSelectedPaths);
+  // 此行上一下 click 是否调用了 onFileOpen(双击第二下据此判断能否沿用第一下的打开结果,见 onFileOpen 的 chained)
+  const prevClickOpenedRef = useRef(false);
   // 重命名输入框挂载时聚焦并预选主名(VSCode:文件不含扩展名,目录 / 无扩展名全选)。稳定回调:内联 ref
   // 每次渲染(每次键入)都会重调,把用户的光标 / 选区打回预选。同步聚焦;从右键菜单打开时延到下一帧,让 Radix 右键菜单的
   // 焦点还原先跑完(见 focusInlineInput)。
@@ -346,8 +349,11 @@ export const FileRow = memo(function FileRow({
         // 双击不按多选键过滤:⌘ / Ctrl / ⌥ 双击常驻打开到侧边,⇧ 双击常驻打开到活动组(VSCode ResourceNavigator
         // onMouseDblClick:sideBySide = ctrl || meta || alt)。
         const isDouble = e.detail >= 2;
-        if (!isDir && !isRenaming && (isDouble || !hasSelectionModifier(e))) {
-          onFileOpen?.(data.path, isDouble, e.altKey || (isDouble && (e.metaKey || e.ctrlKey)));
+        const opens = !isDir && !isRenaming && (isDouble || !hasSelectionModifier(e));
+        const chained = prevClickOpenedRef.current;
+        prevClickOpenedRef.current = opens;
+        if (opens) {
+          onFileOpen?.(data.path, isDouble, e.altKey || (isDouble && (e.metaKey || e.ctrlKey)), chained);
         }
       }}
       onContextMenu={() => {

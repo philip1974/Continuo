@@ -1,7 +1,9 @@
 // 资源管理器「在侧边打开」(VSCode explorer.openToSide / ⌥ 单击 → SIDE_GROUP;BDD: src/__tests__/explorer-open-to-side/):
 // 右键「在侧边打开」→ 在活动编辑器组右侧拆出新组常驻打开并获焦;⌥ 单击 → 侧边组预览打开、焦点留在树,再 ⌥ 单击仍落在同一侧边组。
 // 真实鼠标右键 / ⌥ 单击。
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
+import iconv from 'iconv-lite';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { EDITOR_TABS } from './helpers/editor';
@@ -115,4 +117,24 @@ test('⌘ 单击只多选不打开;⌘ 双击 → 侧边组常驻打开并获焦
   await expect(groups(window)).toHaveCount(2);
   await expect.poll(() => tabNames(window, 1 - right)).toEqual(['README.md']);
   await expect.poll(() => focusedGroupIndex(window)).toBe(right);
+});
+
+test('单击非 UTF-8 文件后取消编码选择,再 ⇧ 双击同一文件 → 照常常驻打开(不沿用上一手势的失败)', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const gbk = path.join(workspaceRoot, 'gbk.txt');
+  writeFileSync(gbk, iconv.encode('中文内容\n', 'gbk'));
+  await expect(rowOf(window, gbk)).toBeVisible({ timeout: 10_000 });
+  const pick = window.locator('.wm-modal-content [data-encoding-pick="gbk"]');
+  await rowOf(window, gbk).click();
+  await expect(pick).toBeVisible({ timeout: 10_000 });
+  await window.keyboard.press('Escape');
+  await expect(pick).toHaveCount(0);
+  await expect.poll(() => tabNames(window, 0)).toEqual([]);
+
+  await rowOf(window, gbk).dblclick({ modifiers: ['Shift'] });
+  await expect(pick).toBeVisible({ timeout: 10_000 });
+  await pick.click();
+  await expect.poll(() => tabNames(window, 0)).toEqual(['gbk.txt']);
 });
