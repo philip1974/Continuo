@@ -57,7 +57,7 @@ let offActions: () => void;
 function fakeActions(): EditorPanelActions {
   return {
     save: vi.fn(async () => {}),
-    saveAs: vi.fn(async () => {}),
+    saveAs: vi.fn(async (): Promise<string | null> => null),
     closeActiveTab: vi.fn(() => false),
     closeTabs: vi.fn(),
     confirmCloseDocs: vi.fn(async () => true),
@@ -147,6 +147,47 @@ describe('差异 tab 里保存', () => {
     openConflictCompare(A, 'editor');
     await saveActiveEditorAs();
     expect(actions.saveAs).toHaveBeenCalledWith(A);
+  });
+
+  // VSCode editorService.save:另存为的结果是另一个编辑器 → 在本组用它替换原编辑器(差异编辑器被新文件的编辑器替换)。
+  // 原文件还开在别的组:tab id 不变,差异 tab 不会因文档消失而自动关闭 —— 仍须关掉,c.ts 在差异 tab 所在组显示并获焦。
+  it('另存为到别的文件(原文件还开在别的组)→ 差异 tab 关闭,新文件在其编辑器组显示、该组面板活动', async () => {
+    const C = '/work/c.ts';
+    useEditorStore.setState({
+      groups: [
+        { id: 'editor', tabIds: [A, B], activeTabId: B },
+        { id: 'editor:2', tabIds: [A], activeTabId: A },
+      ],
+      groupMru: ['editor', 'editor:2'],
+    });
+    dock.api.addPanel({ id: 'editor:2', component: 'editor', title: 'Editor', position: { direction: 'right' } });
+    const actions2 = fakeActions();
+    const off2 = registerEditorPanelActions(actions2, 'editor:2');
+    vi.mocked(actions.saveAs).mockImplementation(async (id) => {
+      useEditorStore.getState().retargetTab(id!, C, { groupId: 'editor' });
+      return C;
+    });
+    try {
+      openConflictCompare(A, 'editor');
+      await saveActiveEditorAs();
+      expect(actions.saveAs).toHaveBeenCalledWith(A);
+      vi.advanceTimersByTime(EXIT_DURATION_MS + 50);
+      expect(dock.api.getPanel(conflictDiffPanelId(A))).toBeUndefined();
+      expect(dock.api.activePanel?.id).toBe('editor');
+      expect(useEditorStore.getState().groups.find((g) => g.id === 'editor')?.activeTabId).toBe(C);
+    } finally {
+      off2();
+    }
+  });
+
+  it('另存为取消 / 存到原路径 → 差异 tab 保留', async () => {
+    openConflictCompare(A, 'editor');
+    vi.mocked(actions.saveAs).mockResolvedValueOnce(null);
+    await saveActiveEditorAs();
+    vi.mocked(actions.saveAs).mockResolvedValueOnce(A);
+    await saveActiveEditorAs();
+    vi.advanceTimersByTime(EXIT_DURATION_MS + 50);
+    expect(dock.api.activePanel?.id).toBe(conflictDiffPanelId(A));
   });
 
   it('全部保存:差异比较的文档按差异 tab 里的保存处理(提示,不弹框);被挡住的组里的其它脏文件不弹确认框', async () => {

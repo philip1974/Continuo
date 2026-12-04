@@ -80,7 +80,7 @@ function twoGroups(): void {
 function fakeActions(over: Partial<EditorPanelActions> = {}): EditorPanelActions {
   return {
     save: vi.fn(async () => {}),
-    saveAs: vi.fn(async () => {}),
+    saveAs: vi.fn(async () => null),
     closeActiveTab: vi.fn(() => false),
     closeTabs: vi.fn(),
     confirmCloseDocs: vi.fn(async () => true),

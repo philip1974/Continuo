@@ -89,7 +89,7 @@ import { notifyFailure } from '@/notifications/notify-thrown-error';
 import { notifyRevertFailed } from '@/notifications/notify-open-failed';
 import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import { revertFile } from './editor-file-actions';
-import { activeConflictDiff, resolveConflict, saveConflictDiffDocument } from './conflict-compare';
+import { activeConflictDiff, replaceConflictCompareWith, resolveConflict, saveConflictDiffDocument } from './conflict-compare';
 import { isUntitledPath, newUntitledFile } from './untitled';
 import { reopenClosedEditor } from './reopen-closed-editor';
 import { KEEP_EDITOR_COMMAND_ID, keepActiveEditor } from './editor-preview';
@@ -297,8 +297,8 @@ export function saveHotkeyLabel(platform: Platform = detectPlatform()): string {
 export interface EditorPanelActions {
   /** 显式保存当前活动 tab(磁盘已被外部修改 → 弹覆盖确认;其它失败按 code 提示)。 */
   readonly save: () => Promise<void>;
-  /** 另存为当前活动 tab(给 tabId → 该文档,如冲突比较差异 tab 里的另存为;无此 tab → 无操作)。 */
-  readonly saveAs: (tabId?: string) => Promise<void>;
+  /** 另存为当前活动 tab(给 tabId → 该文档,如冲突比较差异 tab 里的另存为;无此 tab → 无操作)。返回保存到的 tab id;未保存 → null。 */
+  readonly saveAs: (tabId?: string) => Promise<string | null>;
   /** 按 tab × 同一路径关闭当前活动 tab;无活动 tab → false。 */
   readonly closeActiveTab: () => boolean;
   /** 按 tab 右键「关闭其他 / 右侧 / 已保存 / 全部」同一路径关闭这些 tab(脏 tab 弹确认)。 */
@@ -422,7 +422,9 @@ export async function saveActiveEditor(): Promise<void> {
 export async function saveActiveEditorAs(): Promise<void> {
   const diff = activeConflictDiff();
   if (diff) {
-    await (panelActions.get(diff.groupId) ?? recentPanelActions())?.saveAs(diff.tabId);
+    const saved = await (panelActions.get(diff.groupId) ?? recentPanelActions())?.saveAs(diff.tabId);
+    // 存到了别的文件 → 差异 tab 换成它(VSCode editorService.save:另存为结果是另一个编辑器 → 在本组替换原编辑器)
+    if (saved != null && saved !== diff.tabId) replaceConflictCompareWith(diff, saved);
     return;
   }
   await activeGroupActions()?.saveAs();

@@ -101,6 +101,14 @@
   outline: none;
 }
 
+/* 保存冲突差异 tab 未保存(SharedTab):● 与 ✕ 同一个关闭控件,未悬停画 ●、悬停换 ✕(同编辑器 tab,TabNav.css)。 */
+.dockview-theme-abyss .dv-tab [data-tab-close]:not(:hover) > .wm-tab-nav-item__dirty-dot ~ svg {
+  display: none;
+}
+.dockview-theme-abyss .dv-tab [data-tab-close]:hover > .wm-tab-nav-item__dirty-dot {
+  display: none;
+}
+
 /* 极窄组(如十个终端并排):tab 内边距、关闭按钮(⌘W / 中键 / Delete 仍可关)与弹出按钮让出宽度,
  * 活动 tab 至少露出截断的标题,而不是只剩「⌄1 ⤢ ⋯」。 */
 .dockview-theme-abyss .dv-tabs-and-actions-container {

@@ -10,6 +10,7 @@ import { StatusBar } from '@/shell/StatusBar';
 import { useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { FILE_NAME_TEXT_CLASS } from '@/lib/untrusted-text';
+import { CONFLICT_DIFF_PANEL_TYPE, conflictDiffPanelId } from '@/panels/Editor/conflict-diff-constants';
 
 class NoopResizeObserver {
   observe() {}
@@ -104,6 +105,24 @@ describe('标题栏 / 状态栏 / 窗口标题跟随活动 dock 面板', () => {
     expect(footerText(container)).not.toContain(stats);
     expect(document.title).toContain('zsh');
     expect(document.title).not.toContain('README.md');
+  });
+
+  it('保存冲突差异 tab 活动 → 标题栏 / 窗口标题的未保存标记取它比较的文档(VSCode DiffEditorInput.isDirty 取修改侧);保存后消失', () => {
+    const api = dockWithEditorAndTerminal();
+    api.addPanel({ id: conflictDiffPanelId(README), component: CONFLICT_DIFF_PANEL_TYPE, title: 'Diff' });
+    const { container } = render(<TitleBar />);
+    act(() => api.getPanel(conflictDiffPanelId(README))!.api.setActive());
+    expect(document.title).toBe('Diff · w');
+    act(() => useEditorStore.getState().updateContent(README, '# changed\n'));
+    expect(document.title).toBe('Diff ● · w');
+    expect(titleText(container)).toContain('●');
+    act(() => useEditorStore.getState().markSaved(README, '# changed\n'));
+    expect(document.title).toBe('Diff · w');
+    expect(titleText(container)).not.toContain('●');
+    // 其它非编辑器面板(终端)不带文档的未保存标记
+    act(() => useEditorStore.getState().updateContent(README, '# again\n'));
+    act(() => api.getPanel('terminal-1')!.api.setActive());
+    expect(document.title).toBe('zsh · w');
   });
 
   it('终端改名(面板标题变化)→ 标题随之更新;切回编辑器 → 恢复文件', () => {

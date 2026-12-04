@@ -99,7 +99,13 @@
      不写盘、不弹覆盖确认框,error toast「保存失败 {name}：文件已在磁盘上被修改。请使用上方工具栏中的操作…」(三语,
      `panels.editor.conflict_diff.save_help`;VSCode textFileSaveErrorHandler 从冲突编辑器保存时再次显示 conflictEditorHelp),
      按文件只留一条、保存成功 / 还原 / tab 关闭后关掉;磁盘已不冲突 → 照常写入,差异 tab 保留;其它失败按 code 提示。
-   - 另存为 → 经原编辑器组面板另存该文档;全部保存 → 该文档同上处理,其余脏文件照常保存;还原 → 同「使用磁盘版本」。
+   - 另存为 → 经原编辑器组面板另存该文档;存到了别的文件 → 差异 tab 关闭,新文件在差异 tab 所在编辑器组显示并获焦(VSCode
+     editorService.save:另存为结果是另一个编辑器 → 在本组替换原编辑器;第 267 轮 B 组:原文件还开在别的组时 tab id 不变,
+     此前差异 tab 不关、右侧变成还原后的磁盘内容,新文件换进被挡住的组看不见);取消 / 存回原路径 → 差异 tab 保留。
+     全部保存 → 该文档同上处理,其余脏文件照常保存;还原 → 同「使用磁盘版本」。
+8. 未保存标记(VSCode DiffEditorInput.isDirty 取修改侧):差异 tab 比较的文档有未保存修改 → 差异 dock tab 显示 ●(同编辑器 tab:
+   画在关闭按钮里、悬停换 ✕、非活动也常显;读屏经 aria-describedby 报「未保存的更改」三语);差异 tab 活动时标题栏 / 窗口标题
+  (主窗与 popout 子窗)同样带 ●。保存后消失。其它非编辑器 dock 面板(终端等)不带。
    - 编辑器组被差异 tab / 设置页等编辑器区面板挡住时,作用于活动文件的命令(保存 / 另存为 / 还原 / 组内关闭 / 关闭编辑器组 /
      复制路径 / 在资源管理器中显示 / 编码 / 缩进 / Markdown 模式切换)不动被挡住组里的文件(no-op,同 visibleCommandEditorGroupId);
      全部保存仍保存所有脏文件,但被挡住的组不弹确认框(确认类失败只提示)。
@@ -136,5 +142,7 @@
 | `conflict-diff-persistence.spec.ts` | 契约 2(标题随语言)、6 |
 | `conflict-diff-model.spec.ts` | 纯逻辑单元(TDD);行高 / 视口变化后 MergeView 必重算对齐占位(真实 MergeView:已排着一帧时跳过、`scheduleMeasure(true)` 补上视口顶同步占位) |
 | `conflict-diff-save.spec.ts` | 契约 7 |
-| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);工具栏按钮获焦 ⌘Z / ⇧⌘Z 撤销 / 重做右侧、组 1 不动(两组 / 唯一组被盖住);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放;并排 + 换行两侧逐行顶端对齐(滚到 1/4 与窗口变窄后仍对齐,容差 1.5px,失败时输出两侧宽度、视口、占位与逐行顶端差) |
+| `src/shell/motion/SharedTab.tsx` / `src/shell/TitleBar.tsx` / `src/shell/dock/popout-window-titles.ts` | 契约 8(dock tab / 标题栏 / 子窗标题的 ●) |
+| `../shared-tab/shared-tab.spec.tsx`、`../chrome-active-panel/*.spec.tsx` | 契约 8 |
+| `tests/e2e/editor-save-conflict-compare.spec.ts` | 真实 Electron:冲突 → 比较 → 内容正确 → 接受 / 使用磁盘;Markdown 比较;差异 tab 里 ⌘S(主窗 / popout,契约 7);两组时差异 tab 里另存为 → 差异 tab 换成新文件(契约 7);差异 tab 与窗口标题的 ●(契约 8);工具栏按钮获焦 ⌘Z / ⇧⌘Z 撤销 / 重做右侧、组 1 不动(两组 / 唯一组被盖住);并排两侧跟随行高 40 / 关行号 / ⌥Z 换行 / 字体缩放;并排 + 换行两侧逐行顶端对齐(滚到 1/4 与窗口变窄后仍对齐,容差 1.5px,失败时输出两侧宽度、视口、占位与逐行顶端差) |
 | `tests/e2e/conflict-diff-narrow.spec.ts` | 真实 Electron:窄窗口两组 → 内联、工具栏不溢出;拉宽 → 并排,内容不丢;内联跟随行高 / 行号 / 换行 |

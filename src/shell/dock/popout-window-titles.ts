@@ -10,6 +10,7 @@ import type { DockviewApi, IDockviewPanel } from 'dockview-react';
 import { groupActiveTabIdOf, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
+import { conflictDiffDirtyOf } from '@/panels/Editor/conflict-diff-constants';
 import { basenameForChrome } from '@/lib/path-label';
 import { editorTabTitle } from '@/panels/Editor/untitled';
 import { formatWindowTitle, representedFilenameOf } from '@/shell/window-title';
@@ -31,7 +32,9 @@ function titleOf(panel: IDockviewPanel | undefined, workspace: string | null): s
     const tab = findEditorFileTabById(s.tabs, groupActiveTabIdOf(s, panel.id));
     return formatWindowTitle(tab ? editorTabTitle(tab.filePath) : null, tab?.dirty ?? false, workspace);
   }
-  return formatWindowTitle(panel?.title || null, false, workspace);
+  // 保存冲突差异 tab → 未保存标记取它比较的文档(同主窗标题栏)
+  const dirty = panel ? conflictDiffDirtyOf(useEditorStore.getState().tabs, panel.id) : false;
+  return formatWindowTitle(panel?.title || null, dirty, workspace);
 }
 
 export function trackPopoutWindowTitles(api: DockviewApi): { dispose: () => void } {

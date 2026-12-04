@@ -394,6 +394,69 @@ test('差异 tab 输入 → ⌘S 有提示;之后点回编辑器 dock tab 不会
   expect(await readFile(file, 'utf8')).toBe(THEIRS);
 });
 
+// 第 267 轮 B 组:VSCode DiffEditorInput.isDirty 取修改侧 → 差异 tab 与窗口标题显示 ●(此前都没有)
+test('差异 tab 的未保存标记:你的版本脏 → 差异 dock tab 与窗口标题有 ●;保存后消失;右侧再输入又出现', async ({
+  window,
+  workspaceRoot,
+}) => {
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, THEIRS);
+  const dot = diffDockTab(window).locator(EDITOR_UNSAVED_CHANGES_SELECTOR);
+  await expect(dot).toHaveCount(1);
+  await expect.poll(() => window.title()).toContain('●');
+
+  // 外部把磁盘改回:不再冲突,差异 tab 里 ⌘S 写入你的版本 → 干净
+  await writeFile(file, 'export const a = 1;\n');
+  await mineSide(window).click();
+  await window.keyboard.press('ControlOrMeta+s');
+  await expect.poll(() => readFile(file, 'utf8'), { timeout: 5_000 }).toContain('// mine');
+  await expect(dot).toHaveCount(0);
+  await expect.poll(() => window.title()).not.toContain('●');
+  await expect(diffPanel(window)).toBeVisible();
+
+  await mineSide(window).click();
+  await window.keyboard.press('ControlOrMeta+End');
+  await window.keyboard.type('// again\n');
+  await expect(dot).toHaveCount(1);
+  await expect.poll(() => window.title()).toContain('●');
+  await window.keyboard.press('ControlOrMeta+s');
+  await expect.poll(() => readFile(file, 'utf8'), { timeout: 5_000 }).toContain('// again');
+  await expect(dot).toHaveCount(0);
+  await expect.poll(() => window.title()).not.toContain('●');
+});
+
+// 第 267 轮 B 组:VSCode editorService.save —— 另存为的结果是另一个编辑器 → 在本组替换原编辑器(差异编辑器被 c.ts 替换)。
+// 此前原文件还开在组 1 时差异 tab 不关、右侧变成还原后的磁盘内容,c.ts 换进被挡住的组 2 看不见
+test('两组开着 a.ts、差异 tab 里另存为 c.ts:差异 tab 关闭,组 2 显示 c.ts 并获焦;组 1 仍是 a.ts', async ({
+  window,
+  electronApp,
+  workspaceRoot,
+}) => {
+  test.setTimeout(60_000);
+  const c = path.join(workspaceRoot, 'c.ts');
+  await electronApp.evaluate(({ dialog }, picked) => {
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: picked })) as typeof dialog.showSaveDialog;
+  }, c);
+  await splitDirtyCompare(window, workspaceRoot);
+  await mineSide(window).click();
+  await window.keyboard.press('ControlOrMeta+Shift+S');
+  await expect.poll(() => readFile(c, 'utf8').catch(() => ''), { timeout: 10_000 }).toContain('// mine');
+  await expect(diffPanel(window)).toHaveCount(0, { timeout: 5_000 });
+  const groups = window.locator('[data-editor-panel-root]');
+  const g2 = groups.nth(1);
+  await expect(g2.locator('.cm-content')).toBeVisible();
+  await expect(g2.locator('.cm-content')).toContainText('// mine');
+  await expect(g2.locator('div.wm-tab-nav-item[aria-selected="true"]')).toHaveText(/^c\.ts/);
+  await expect
+    .poll(() => window.evaluate(() => document.activeElement?.closest('[data-editor-panel-root]') != null))
+    .toBe(true);
+  await window.keyboard.type('Z');
+  await expect(g2.locator('.cm-content')).toContainText('Z');
+  await expect(groups.nth(0).locator('div.wm-tab-nav-item[aria-selected="true"]')).toHaveText(/^a\.ts/);
+  await expect(group1(window)).not.toContainText('Z');
+});
+
 test('popout 子窗里的差异 tab ⌘S:保存差异比较的文档(磁盘已不再冲突 → 写入你的版本)', async ({
   window,
   electronApp,

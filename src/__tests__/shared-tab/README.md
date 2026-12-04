@@ -60,6 +60,9 @@ VSCode 参考:tab 强调条是每个 tab 自己的 `.tab-border-top-container`(`
 - 两个图标按钮有与 aria-label 相同的 title 悬停提示
 - tab(role=tab)名称只是标题:`aria-labelledby` 指向标题 span(active 的 motion span / inactive span 同一 id),
   不按内容把关闭 / 退出最大化按钮的名称拼进来(修复前读屏念「编辑器 关闭 编辑器」;对齐 VSCode tab)
+- 保存冲突差异 tab(id `conflict-diff:<tabId>`)比较的文档有未保存修改 → ●(`.wm-tab-nav-item__dirty-dot`,同编辑器 tab:
+  画在关闭按钮里,未悬停只见 ●、悬停换 ✕,见 dockview.css;关闭按钮常显),tab 经 `aria-describedby` 报「未保存的更改」;
+  保存后消失。其它 dock 面板没有(VSCode DiffEditorInput.isDirty 取修改侧;BDD 契约见 `editor-save-conflict-compare/` 契约 8)
 
 ### 动画 layoutId
 

@@ -12,6 +12,7 @@ import { TitleBar } from '@/shell/TitleBar';
 import { StatusBar } from '@/shell/StatusBar';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useWorkspaceStore } from '@/stores/workspace.store';
+import { CONFLICT_DIFF_PANEL_TYPE, conflictDiffPanelId } from '@/panels/Editor/conflict-diff-constants';
 
 class NoopResizeObserver {
   observe() {}
@@ -149,6 +150,26 @@ describe('popout 子窗的原生窗口标题是子窗自己的活动文件', () 
     tracking.dispose();
     act(() => child.api.setActive());
     expect(win.document.title).toBe('Output · w');
+  });
+
+  it('子窗活动的是保存冲突差异 tab → 未保存标记取它比较的文档(VSCode DiffEditorInput.isDirty 取修改侧);保存后消失', async () => {
+    const { api, child, win } = editorGroupsInBothWindows();
+    disposers.push(trackPopoutWindowTitles(api));
+    const diff = api.addPanel({
+      id: conflictDiffPanelId(B),
+      component: CONFLICT_DIFF_PANEL_TYPE,
+      title: 'Diff',
+      position: { referencePanel: child },
+    });
+    await act(async () => {
+      diff.api.setActive();
+      await Promise.resolve();
+    });
+    expect(win.document.title).toBe('Diff · w');
+    act(() => useEditorStore.getState().updateContent(B, 'changed'));
+    expect(win.document.title).toBe('Diff ● · w');
+    act(() => useEditorStore.getState().markSaved(B, 'changed'));
+    expect(win.document.title).toBe('Diff · w');
   });
 });
 

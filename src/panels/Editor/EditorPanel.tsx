@@ -529,10 +529,10 @@ export function EditorPanel({ api }: EditorPanelProps = {}) {
   });
 
   // 另存为本组的活动文件 tab(给 tabId → 该文档,冲突比较差异 tab 里的另存为;无 → 无操作)。
-  const activePanelSaveAs = useStableCallback(async (tabId?: string): Promise<void> => {
+  const activePanelSaveAs = useStableCallback(async (tabId?: string): Promise<string | null> => {
     const s = useEditorStore.getState();
     const id = tabId ?? groupActiveTabIdOf(s, groupId);
-    if (id !== null && findEditorFileTabById(s.tabs, id)) await saveAsTab(id);
+    return id !== null && findEditorFileTabById(s.tabs, id) ? saveAsTab(id) : null;
   });
 
   // 保存失败的统一出口:无标题文件 → 另存为(来自关闭时的「保存」→ 保存成功后接着推进这批关闭);写保护 → 覆盖确认;其它 →

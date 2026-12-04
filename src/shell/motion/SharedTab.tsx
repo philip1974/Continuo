@@ -18,6 +18,8 @@ import { sessionIdFromPanel } from '@/shell/dock/terminal-panel-id';
 import { groupSizeMenuEntries, toggleExpandGroup } from '@/shell/dock/group-sizes';
 import { commandHotkeyText, useRegisteredCommandHotkeyText, withHotkey } from '@/lib/hotkey-label';
 import { coApp } from '@/plugins/co-app';
+import { useEditorStore } from '@/stores/editor.store';
+import { conflictDiffDirtyOf } from '@/panels/Editor/conflict-diff-constants';
 import { scheduleSharedLayoutRelease } from './shared-layout-release';
 
 /** ⌘W 关闭活动 tab 的命令(tab ✕ 悬停提示与右键「关闭」显示其当前生效键位)。 */
@@ -129,6 +131,9 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
   const title = useTitle(api);
   // a11y:tab 名称只取标题(aria-labelledby),不按内容把关闭 / 退出最大化按钮的名称拼进来(对齐 VSCode tab)。
   const titleId = useId();
+  // 保存冲突差异 tab:比较的文档有未保存修改 → ●(同编辑器 tab;VSCode DiffEditorInput.isDirty 取修改侧)。其它 dock 面板恒 false
+  const dirty = useEditorStore((s) => conflictDiffDirtyOf(s.tabs, api.id));
+  const dirtyId = useId();
   const isMaximized = useIsThisGroupMaximized(api, containerApi);
   // ✕ 悬停提示「关闭 (⌘W)」(VSCode tab 关闭按钮:动作名 + 当前生效键位,改键跟随)
   const closeTooltip = withHotkey(
@@ -395,6 +400,7 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
       role="tab"
       aria-selected={selected}
       aria-labelledby={titleId}
+      aria-describedby={dirty ? dirtyId : undefined}
       // 悬停显示完整标题(窄组里标题被截断;VSCode tab 悬停提示 = 编辑器标题)
       title={title}
       tabIndex={selected ? 0 : -1}
@@ -445,9 +451,13 @@ export function SharedTab(props: IDockviewPanelHeaderProps) {
         data-tab-close=""
         onPointerDown={(e) => e.preventDefault()}
         onClick={onClose}
-        // 激活 tab 常显(同编辑器 tab,TabNav);其余悬停时显示。
-        className={`wm-icon-button${active ? '' : ' opacity-0 group-hover/tab:opacity-100'}`}
+        // 激活 / 未保存的 tab 常显(同编辑器 tab,TabNav);其余悬停时显示。
+        className={`wm-icon-button${active || dirty ? '' : ' opacity-0 group-hover/tab:opacity-100'}`}
       >
+        {/* 未保存:● 与 ✕ 同一个控件,未悬停画 ●、悬停换 ✕(同 TabNav,dockview.css);读屏经 tab 的 aria-describedby 报未保存 */}
+        {dirty && (
+          <span className="wm-tab-nav-item__dirty-dot" id={dirtyId} aria-label={t('panels.editor.unsaved_indicator')} />
+        )}
         {CLOSE_TAB_ICON}
       </span>
       {active && (

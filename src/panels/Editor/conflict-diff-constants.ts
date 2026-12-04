@@ -10,6 +10,19 @@ export function conflictDiffPanelId(tabId: string): string {
   return `${CONFLICT_DIFF_PANEL_TYPE}:${tabId}`;
 }
 
+/** 差异 tab 的面板 id → 它比较的文档 tab id(标题栏 / 窗口标题 / dock tab 的未保存标记取该文档的;VSCode DiffEditorInput.isDirty
+ * 取修改侧);不是差异 tab 的 id → null。 */
+export function conflictDiffTabIdOf(panelId: string): string | null {
+  const prefix = conflictDiffPanelId('');
+  return panelId.startsWith(prefix) && panelId.length > prefix.length ? panelId.slice(prefix.length) : null;
+}
+
+/** 差异 tab 的文档是否有未保存修改(panelId 不是差异 tab → false)。 */
+export function conflictDiffDirtyOf(tabs: readonly { readonly id: string; readonly dirty: boolean }[], panelId: string): boolean {
+  const tabId = conflictDiffTabIdOf(panelId);
+  return tabId !== null && tabs.some((t) => t.id === tabId && t.dirty);
+}
+
 /** 差异 tab 标题(三语,随语言切换:useDockLocaleSync 按 titleKey + titleArgs 重算)。 */
 export const CONFLICT_DIFF_TITLE_KEY = 'panels.editor.conflict_diff.title';
 

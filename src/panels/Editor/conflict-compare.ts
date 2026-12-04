@@ -125,6 +125,18 @@ function revealOriginalEditor(api: DockviewApi, tabId: string, groupId: string):
 }
 
 /**
+ * 差异 tab 里另存为到了别的文件(savedId):关闭差异 tab,在其编辑器组显示并聚焦 savedId(VSCode editorService.save:另存为的结果
+ * 是另一个编辑器 → 在本组用它替换原编辑器,差异编辑器被新文件的编辑器替换)。原文件还开在别的组时 tab id 不变、差异 tab 不会
+ * 自动关闭,不处理则它继续比较已还原成磁盘版本的原文件,新文件换进被挡住的组里看不见。
+ */
+export function replaceConflictCompareWith(diff: Pick<ConflictDiffParams, 'tabId' | 'groupId'>, savedId: string): void {
+  const api = getDockApi();
+  if (!api) return;
+  closeConflictCompare(api, diff.tabId);
+  revealOriginalEditor(api, savedId, diff.groupId);
+}
+
+/**
  * 接受我的版本(覆盖磁盘,不再比较)/ 使用磁盘版本(放弃我的更改)。成功 → 关闭差异 tab、回到原 tab,返回 true;失败 → 按 code
  * 提示,差异 tab 保留(可重试或改选另一项),返回 false。
  */

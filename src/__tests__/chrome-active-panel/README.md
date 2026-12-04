@@ -21,6 +21,8 @@ Continuo 的编辑器(所有文件 tab)是一个 dock 面板,终端 / 设置 / D
 - 编辑器面板活动 → 标题栏「文件 ● · 工作区」,状态栏文件名 + 行 / 词 / 字符(原行为)
 - 终端 / 设置 / Debug / 插件面板活动 → 标题栏「面板名 · 工作区」(无 dirty 标记、tooltip 为工作区路径);状态栏不显示
   文件名与统计;其余项(工作区、MCP、agent、插件项)照常
+- 保存冲突差异 tab 活动 → 「差异标题 ● · 工作区」:未保存标记取它比较的文档(VSCode DiffEditorInput.isDirty 取修改侧;主窗与
+  popout 子窗同;第 267 轮 B 组,BDD 契约见 `editor-save-conflict-compare/` 契约 8)
 - 面板标题变化(终端改名、切换界面语言)→ 标题随之更新;切回编辑器 → 恢复文件
 - 窗口标题 `document.title` 与标题栏一致(「a · b」,无 workspace 且无活动项时为 `Continuo`);Electron 窗口标题随之
 - dock 尚未就绪 / 编辑器面板尚未建出 → 按活动编辑器组的活动 tab 显示(启动期不闪)

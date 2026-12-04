@@ -23,6 +23,7 @@ import { useT } from '@/i18n';
 import { SR_ONLY_STYLE } from '@/lib/sr-only';
 import { revealInvisibleChars } from '@/lib/untrusted-text';
 import { findEditorFileTabById } from '@/panels/Editor/editor-tab-lookup';
+import { conflictDiffDirtyOf } from '@/panels/Editor/conflict-diff-constants';
 import { basenameForChrome } from '@/lib/path-label';
 import { editorPathTooltip, editorTabTitle } from '@/panels/Editor/untitled';
 import { useActiveNonEditorPanel, useMainWindowEditorGroupId } from '@/shell/dock/main-window-active-panel';
@@ -144,8 +145,16 @@ export function TitleBar() {
   }, [activeTabId, chromeVersion]);
 
   const otherPanel = useActiveNonEditorPanel();
+  const otherPanelId = otherPanel?.id ?? null;
+  // 活动的是保存冲突差异 tab → 未保存标记取它比较的文档(VSCode DiffEditorInput.isDirty 取修改侧);其它非编辑器面板无
+  const otherDirty = useMemo(
+    () => otherPanelId !== null && conflictDiffDirtyOf(useEditorStore.getState().tabs, otherPanelId),
+    // chromeVersion 作失效键(文档 dirty 翻转即 bump)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [otherPanelId, chromeVersion],
+  );
   const filePath = otherPanel ? null : activeFilePath;
-  const dirty = otherPanel ? false : activeDirty;
+  const dirty = otherPanel ? otherDirty : activeDirty;
   const fileName = otherPanel ? otherPanel.title || null : filePath !== null ? editorTabTitle(filePath) : null;
   const wsLabel = root ? basenameForChrome(root) : null;
   // 拼接:[file ●] · [workspace] || Continuo。dirty ● 仅视觉(aria-hidden),

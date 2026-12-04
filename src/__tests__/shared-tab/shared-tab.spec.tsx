@@ -7,6 +7,9 @@ import { DockviewComponent } from 'dockview-react';
 import { domMax, LazyMotion, rootProjectionNode } from 'motion/react';
 import { SharedTab } from '../../shell/motion/SharedTab';
 import { setLocale, notifyLocaleChange } from '@/i18n';
+import { zh } from '@shared/i18n-locales/zh';
+import { useEditorStore } from '@/stores/editor.store';
+import { conflictDiffPanelId } from '@/panels/Editor/conflict-diff-constants';
 import {
   __resetTerminalPanelHandlesForTest,
   registerTerminalPanelHandles,
@@ -650,5 +653,40 @@ describe('SharedTab — 中键关闭', () => {
     fireEvent.pointerLeave(root);
     fireEvent.pointerUp(root, { button: 1 });
     expect(api.close).not.toHaveBeenCalled();
+  });
+});
+
+// 保存冲突差异 tab 比较的文档有未保存修改 → tab 显示 ●(同编辑器 tab:画在关闭按钮里,悬停换 ✕;读屏经 aria-describedby
+// 报「未保存的更改」);保存后消失。VSCode DiffEditorInput.isDirty 取修改侧。BDD: src/__tests__/editor-save-conflict-compare/
+describe('SharedTab — 保存冲突差异 tab 的未保存标记', () => {
+  const A = '/work/a.ts';
+  afterEach(() => useEditorStore.setState({ tabs: [] }));
+
+  it('文档脏 → ● 在关闭按钮里、tab 经 aria-describedby 报未保存;保存(dirty=false)→ 消失;非差异 tab 不显示', () => {
+    setLocale('zh');
+    useEditorStore.setState({ tabs: [{ id: A, filePath: A, content: 'x', originalContent: '', dirty: true }] });
+    const other = renderTab(makeApi({ id: 'settings', title: '设置' }));
+    expect(other.container.querySelector('.wm-tab-nav-item__dirty-dot')).toBeNull();
+    other.unmount();
+    // 非活动的差异 tab:关闭按钮(带 ●)常显
+    const { container } = renderTab(makeApi({ id: conflictDiffPanelId(A), title: 'a.ts ↔ a.ts' }));
+    const close = container.querySelector('[data-tab-close]') as HTMLElement;
+    const dot = close.querySelector('.wm-tab-nav-item__dirty-dot') as HTMLElement;
+    expect(dot).not.toBeNull();
+    expect(close.className).not.toContain('opacity-0');
+    const tab = container.querySelector('[role=tab]') as HTMLElement;
+    const describedBy = tab.getAttribute('aria-describedby');
+    expect(describedBy).toBe(dot.id);
+    expect(dot.getAttribute('aria-label')).toBe(zh['panels.editor.unsaved_indicator']);
+    act(() => useEditorStore.setState({ tabs: [{ id: A, filePath: A, content: 'x', originalContent: 'x', dirty: false }] }));
+    expect(container.querySelector('.wm-tab-nav-item__dirty-dot')).toBeNull();
+    expect(tab.hasAttribute('aria-describedby')).toBe(false);
+    expect(close.className).toContain('opacity-0');
+  });
+
+  it('样式同编辑器 tab:未悬停关闭按钮画 ●、隐藏 ✕;悬停换 ✕', () => {
+    const css = readFileSync(join(process.cwd(), 'src/styles/dockview.css'), 'utf8');
+    expect(css).toMatch(/\[data-tab-close\]:not\(:hover\)\s*>\s*\.wm-tab-nav-item__dirty-dot\s*~\s*svg\s*\{\s*display:\s*none;/);
+    expect(css).toMatch(/\[data-tab-close\]:hover\s*>\s*\.wm-tab-nav-item__dirty-dot\s*\{\s*display:\s*none;/);
   });
 });
