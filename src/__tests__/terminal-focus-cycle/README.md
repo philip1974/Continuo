@@ -17,7 +17,7 @@ dock 组(分屏)。
    | `workbench.action.terminal.focusPreviousPane` 聚焦上一个终端窗格 | ⌥⌘←(附加 ⌥⌘↑) | Alt+←(附加 Alt+↑) |
 
 2. **按键只在终端获焦时生效**(`when: terminalFocus` = 按键落在终端输入区,不含终端搜索条):同键的「下一个 / 上一个编辑器」
-   (mac ⌥⌘→ / ⌥⌘← / ⇧⌘] / ⇧⌘[,Windows / Linux Ctrl+PageDown / PageUp)在编辑器等其它地方照常生效,两者不算冲突。
+   (mac ⌥⌘→ / ⌥⌘← / ⇧⌘] / ⇧⌘[,Windows / Linux Ctrl+PageDown / PageUp)在编辑器等其它地方照常生效,快捷键页两者不标「冲突」(改键弹窗同 VSCode 列出全部同键命令,不论条件)。
    窗格命令另须该窗口有不止一个终端窗格(`when: terminalSplitFocus` = VSCode `terminalFocus && terminalSplitActive`)。
 3. **没有分屏时窗格键让给后面的同键绑定**(VSCode:窗格命令的 when 不成立,按键落到 `workbench.action.nextEditor` /
    `previousEditor`):mac 上终端里按 ⌥⌘→ / ⌥⌘← = 下一个 / 上一个编辑器 —— 在触发窗口的**编辑器组**里切文件 tab(VSCode 作用于

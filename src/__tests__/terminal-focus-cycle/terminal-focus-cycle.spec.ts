@@ -16,7 +16,7 @@ import { trackGroupMru } from '@/shell/dock/group-mru';
 import { runInCommandDocument } from '@/shell/dock/popout-documents';
 import { terminalYieldedCommandId } from '@/panels/Terminal/terminal-hotkeys';
 import { __resetTerminalPanelHandlesForTest, registerTerminalPanelHandles } from '@/panels/Terminal/terminal-panel-handles';
-import { isPopoutHotkeyCommand, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
+import { isPopoutHotkeyCommand, selectShadowedBindings, winningCommandFor } from '@/plugins/command-palette/useCommandHotkeys';
 import { selectKeybindingConflicts } from '@/plugins/keybindings/KeybindingCaptureModal';
 import { TERMINAL_ATTR, whenCoveredBy, whenOverlaps } from '@/lib/editor-text-focus';
 import { detectPlatform, type Platform } from '@/plugins/command-palette/format-hotkey';
@@ -277,16 +277,17 @@ describe('按键:终端里切终端,编辑器里仍是切编辑器 tab', () => {
     expect(focusedIn()).toBe('editor');
   });
 
-  it('快捷键页:终端命令与同键的下一个 / 上一个编辑器不算冲突', () => {
+  it('快捷键页:终端命令与同键的下一个 / 上一个编辑器不标冲突;改键弹窗同 VSCode 列出全部同键命令', () => {
     const all = coApp.commands.getAll();
+    const shadowed = selectShadowedBindings(all, detectPlatform(), {});
+    expect(shadowed.has(NEXT)).toBe(false);
+    expect(shadowed.has(NEXT_EDITOR)).toBe(false);
+    expect(shadowed.has(PREV_PANE)).toBe(false);
     const nextEditorKeys = [coApp.commands.get(NEXT_EDITOR)!.hotkey!, ...(coApp.commands.get(NEXT_EDITOR)!.secondaryHotkeys ?? [])];
     for (const hotkey of nextEditorKeys) {
-      expect(selectKeybindingConflicts(all, NEXT, hotkey).map((c) => c.id)).not.toContain(NEXT_EDITOR);
-      expect(selectKeybindingConflicts(all, NEXT_EDITOR, hotkey).map((c) => c.id)).not.toContain(NEXT);
+      expect(selectKeybindingConflicts(all, NEXT, hotkey).map((c) => c.id)).toContain(NEXT_EDITOR);
+      expect(selectKeybindingConflicts(all, NEXT_EDITOR, hotkey).map((c) => c.id)).toContain(NEXT);
     }
-    // 与限定在编辑器正文里的同键命令(Windows / Linux 上移行 Alt+↑ = 窗格附加键)条件互斥,不是冲突
-    expect(selectKeybindingConflicts(all, PREV_PANE, 'alt+up').map((c) => c.id)).not.toContain('editor.action.moveLinesUpAction');
-    expect(selectKeybindingConflicts(all, 'editor.action.moveLinesUpAction', 'alt+up').map((c) => c.id)).not.toContain(PREV_PANE);
     // 上下文关系:终端主缓冲 ⊂ 终端;终端与编辑器互斥
     expect(whenCoveredBy('terminalNormalBufferFocus', 'terminalFocus')).toBe(true);
     expect(whenCoveredBy('terminalFocus', 'terminalNormalBufferFocus')).toBe(false);

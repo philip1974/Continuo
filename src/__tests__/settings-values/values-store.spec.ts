@@ -300,6 +300,51 @@ describe('useSettingValue · number clamp (E122)', () => {
   });
 });
 
+// user-settings.json 手改成字符串的布尔 / 数字设置值按设置项类型规整(VSCode editorOptions.ts boolean():'false' → false、
+// 其余按真值;clampedInt / EditorFloatOption.float:字符串 parseInt / parseFloat,NaN → 默认)。生效值与设置页显示一致,
+// 非 React 读口径 getStoredSettingValue 同样规整(编辑器缩进等经它读)。
+describe('类型不符的值按设置项类型规整', () => {
+  const boolSpec: SettingItemSpec = { id: 'test.coerce.bool', category: 'editor', title: 'b', type: 'boolean', default: true };
+  const numSpec: SettingItemSpec = {
+    id: 'test.coerce.num',
+    category: 'editor',
+    title: 'n',
+    type: 'number',
+    default: 4,
+    min: 1,
+    max: 100,
+  };
+
+  it('布尔:字符串 "false" → false,"true" → true;数字:字符串按数值解析并夹取,解析不出 → 默认', () => {
+    expect(coerceSettingValue(boolSpec, 'false')).toBe(false);
+    expect(coerceSettingValue(boolSpec, 'true')).toBe(true);
+    expect(coerceSettingValue({ ...boolSpec, default: false }, 'true')).toBe(true);
+    expect(coerceSettingValue(numSpec, '8')).toBe(8);
+    expect(coerceSettingValue(numSpec, '2.5')).toBe(2.5);
+    expect(coerceSettingValue(numSpec, '999')).toBe(100);
+    expect(coerceSettingValue(numSpec, 'abc')).toBe(4);
+    expect(coerceSettingValue(numSpec, true)).toBe(4);
+  });
+
+  it('hook 与 getStoredSettingValue 都返回规整后的值;未存值仍是 undefined', () => {
+    const d1 = coApp.settingItems.register(boolSpec);
+    const d2 = coApp.settingItems.register(numSpec);
+    try {
+      useSettingsValuesStore.setState({ values: { [boolSpec.id]: 'false', [numSpec.id]: '8' } });
+      expect(renderHook(() => useSettingValue<boolean>(boolSpec.id, true)).result.current).toBe(false);
+      expect(renderHook(() => useSettingValue<number>(numSpec.id, 4)).result.current).toBe(8);
+      expect(getStoredSettingValue(boolSpec.id)).toBe(false);
+      expect(getStoredSettingValue(numSpec.id)).toBe(8);
+      useSettingsValuesStore.setState({ values: {} });
+      expect(getStoredSettingValue(boolSpec.id)).toBeUndefined();
+    } finally {
+      d1.dispose();
+      d2.dispose();
+      useSettingsValuesStore.setState({ values: {} });
+    }
+  });
+});
+
 // 默认值只有一个来源:已注册 spec 的 default(设置页 SettingItemRow 显示的也是它)。调用点传的 fallback
 // 只在 spec 未注册(测试 / 早期)时兜底 —— 此前未存值时一律用调用点字面量,两处一旦漂移,设置页显示的默认
 // 与实际运行值就不同。

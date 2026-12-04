@@ -117,9 +117,14 @@ export const useSettingsValuesStore = create<SettingsValueState>(() => ({
   },
 }));
 
-/** 取某 setting id 的已存储值(无 → undefined);只认自有属性,见 ownValue。 */
+/**
+ * 取某 setting id 的已存储值(无 → undefined);只认自有属性,见 ownValue。spec 已注册时按 coerceSettingValue 规整
+ *(与 useSettingValue / 设置页同一口径:手改成 "false" / "8" 的值不被 `!== false` / `typeof === 'number'` 读成别的)。
+ */
 export function getStoredSettingValue(id: string): SettingItemValue | undefined {
-  return ownValue(useSettingsValuesStore.getState().values, id);
+  const stored = ownValue(useSettingsValuesStore.getState().values, id);
+  const spec = stored === undefined ? undefined : coApp.settingItems.get(id);
+  return spec && stored !== undefined ? coerceSettingValue(spec, stored) : stored;
 }
 
 /**

@@ -32,7 +32,10 @@
 - description 存在 → 第二行
 - 类型对应控件渲染
 - 显示值 = coerceSettingValue(spec, stored ?? default),与消费者同一规整:越界 number 显示 clamp 值、
-  非法 select 显示 default(不显示原始脏值)
+  非法 select 显示 default(不显示原始脏值);user-settings.json 手改成字符串的布尔 / 数字按类型规整(VSCode
+  `editorOptions.ts` `boolean()` / `clampedInt` / `EditorFloatOption.float`:`"false"` → false、其它值按真值;数字字符串
+  parseFloat 后夹取,解析不出 → default)。非 React 读口径 `getStoredSettingValue` 同样规整(spec 已注册且有存值时),
+  生效值与设置页显示一致(第 279 轮 B2,`settings-values/values-store.spec.ts`,e2e `setting-file-type-coerce.spec.ts`)
 
 ### boolean
 

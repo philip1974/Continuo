@@ -19,7 +19,6 @@ import { eventHotkeyKey } from '@/plugins/command-palette/event-hotkey-key';
 import { useStableCallback } from '@/lib/use-stable-callback';
 import { useAnnounceText } from '@/lib/use-announce-text';
 import { renderTemplate } from '@/lib/render-template';
-import { whenOverlaps } from '@/lib/editor-text-focus';
 import {
   reservedHotkeyOfCommand,
   reservedPickerHotkeyOf,
@@ -98,15 +97,13 @@ export function selectKeybindingConflicts(
   // 两侧都归一到运行时语义(主键别名 mod+up ≡ mod+arrowup;修饰键顺序/别名 shift+mod+enter ≡
   // mod+shift+enter):运行时会触发同一次按键,不归一就会两条命令抢同一个键而不提示。
   const capturedCanonical = canonicalHotkey(captured, PLATFORM);
-  // 有条件与无条件的同键绑定各在其上下文里生效(编辑器里在上方插入行 / 其它地方终端缩放),不列为冲突;两条都限定在编辑器里
-  //(editorTextFocus / editorFocus,上下文重叠)仍是冲突;条件互斥(终端 / 编辑器)不是冲突。
-  const when = allCommands.find((c) => c.id === commandId)?.when;
-  const scoped = when !== undefined;
+  // 同键命令不论上下文条件(when)一律列出(VSCode keybindingsEditor:DefineKeybindingWidget.printExisting 按键精确查询全部条目)。
+  // 无条件的用户绑定在分发表里先于默认绑定,会在有条件默认绑定的上下文里盖住它(⌘F 绑给别的命令 → 编辑器里不再查找);
+  // 保存后谁响应由下方说明(selectSaveOutcome,与分发 / 设置页「冲突」标注同一张表)交代。
   let conflicts: CommandSpec[] | null = null;
   let conflictCount = 0;
   for (const command of allCommands) {
-    if (command.id === commandId || (command.when !== undefined) !== scoped) continue;
-    if (when !== undefined && command.when !== undefined && !whenOverlaps(when, command.when)) continue;
+    if (command.id === commandId) continue;
     // 保留键归属命令(转到文件… / 显示所有命令)的保留键与旧 override 不分发,不是冲突(保留键由上方保留键拒绝处理);
     // 其附加默认键(F1)照常分发,算冲突。多默认键命令任一键相同即冲突。
     const effective =
@@ -183,7 +180,7 @@ export interface SaveOutcome {
   readonly stillResponding: readonly CommandSpec[];
   /** 保存前是否有冲突命令(至少在部分上下文里)响应所录按键;没有 → 说明不能写「不再响应」。 */
   readonly conflictsRespondedBefore: boolean;
-  /** 保存前本命令是否(至少在部分上下文里)响应所录按键;不响应 → 不能写「仍由本命令响应」(保存前可能是列表外的命令在响应)。 */
+  /** 保存前本命令是否(至少在部分上下文里)响应所录按键;不响应 → 不能写「仍由本命令响应」。 */
   readonly selfRespondedBefore: boolean;
 }
 
@@ -226,8 +223,7 @@ const SELF_WINS_ADVICE_KEYS: Readonly<Record<HotkeyEdit, string>> = {
 
 /**
  * 本命令保存后胜出时取哪条说明:仍有冲突命令在部分上下文响应 → partial(多个命令用复数句式);
- * 本命令保存前已响应、冲突命令保存前就不响应 → still_self(不写「不再」)。本命令保存前不响应时
- *(冲突列表只收同为有 / 无条件的命令,保存前响应的可能是列表外命令)按保存分支说明。
+ * 本命令保存前已响应、冲突命令保存前就不响应 → still_self(不写「不再」)。本命令保存前不响应时按保存分支说明。
  */
 /** 按界面语言把并列项连成「A 和 B」(同 MarketplaceTab updateCheckFailure 的 Intl.ListFormat conjunction)。 */
 function formatConjunction(items: readonly string[]): string {

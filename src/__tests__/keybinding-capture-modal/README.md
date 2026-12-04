@@ -54,7 +54,8 @@
 
 ### 冲突检测
 
-- captured 非空时 → 扫 allCommands 中 effective hotkey 等于 captured 且 id≠commandId
+- captured 非空时 → 扫 allCommands 中 effective hotkey 等于 captured 且 id≠commandId,不论双方有无上下文条件(when)
+  (VSCode 按键查全部条目;无条件的用户绑定会在有条件默认绑定的上下文里盖住它,如给别的命令录 ⌘F 后编辑器里不再查找,须提示)
 - 比较前两侧都经 canonicalHotkey 归一到运行时语义:修饰键顺序无关、去重、option≡alt、
   mod 按平台映射(mac≡cmd / 其它≡ctrl)、主键别名归一 → `shift+mod+enter` 与 `mod+shift+enter` 判冲突
 - 显示「⚠️ 此组合已绑定到其它命令」

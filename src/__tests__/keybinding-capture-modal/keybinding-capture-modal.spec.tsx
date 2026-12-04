@@ -544,6 +544,28 @@ describe('KeybindingCaptureModal — 冲突检测', () => {
     expect(selectKeybindingConflicts(all, 'cmd.a', 'mod+enter')).toEqual([]);
   });
 
+  it('同键命令不论有无上下文条件都列为冲突(VSCode DefineKeybindingWidget 按键查全部条目);无条件用户绑定盖住有条件默认绑定时说明本命令优先', () => {
+    const all: CommandSpec[] = [
+      { id: 'cmd.toggle', title: 'Toggle', fn: () => {} },
+      { id: 'cmd.find', title: 'Find', hotkey: 'mod+f', when: 'editorFocus', fn: () => {} },
+      { id: 'cmd.term', title: 'Term', hotkey: 'mod+f', when: 'terminalFocus', fn: () => {} },
+      { id: 'cmd.zoom', title: 'Zoom', hotkey: 'mod+shift+enter', fn: () => {} },
+      { id: 'cmd.insert', title: 'Insert', when: 'editorTextFocus', fn: () => {} },
+    ];
+    // 无条件 → 有条件的同键命令
+    expect(selectKeybindingConflicts(all, 'cmd.toggle', 'mod+f').map((c) => c.id)).toEqual(['cmd.find', 'cmd.term']);
+    // 有条件 → 无条件的同键命令;条件互斥的同键命令同样列出
+    expect(selectKeybindingConflicts(all, 'cmd.insert', 'mod+shift+enter').map((c) => c.id)).toEqual(['cmd.zoom']);
+    expect(selectKeybindingConflicts(all, 'cmd.find', 'mod+f').map((c) => c.id)).toEqual(['cmd.term']);
+    // 弹窗显示冲突警告,保存后由本命令(用户绑定)响应
+    const props = defaultProps({ commandId: 'cmd.toggle', commandTitle: 'Toggle', allCommands: all });
+    render(<KeybindingCaptureModal {...props} />);
+    dispatchKey({ key: 'f', ctrlKey: true });
+    const text = document.querySelector('.wm-modal-content')!.textContent;
+    expect(text).toContain('此组合已绑定到其它命令');
+    expect(text).toContain('Find');
+  });
+
   it('其它命令的 effective hotkey 与 captured 相同 → 显示警告', () => {
     const all: CommandSpec[] = [
       { id: 'cmd.a', title: 'A', hotkey: 'mod+old', fn: () => {} },

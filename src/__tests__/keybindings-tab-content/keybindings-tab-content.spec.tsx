@@ -1197,7 +1197,8 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     expect(useKeybindingsStore.getState().overrides).toEqual({});
   });
 
-  it('冲突列表里的命令保存前不响应、但本命令保存前也不响应(列表外的无条件用户绑定在响应)→ 不说「仍由本命令响应」,按写覆盖说明', () => {
+  // 第 279 轮 B1:冲突列表不论条件列出全部同键命令 → 保存前在响应的无条件用户绑定也在列表里;保存后它在编辑器外仍响应(部分重叠说明)。
+  it('冲突列表里的有条件命令保存前不响应、无条件用户绑定在响应 → 两者都列出,不说「仍由本命令响应」,说明无条件命令在部分上下文仍响应', () => {
     coApp.commands.register({ id: 'a', title: 'A', hotkey: 'mod+j', when: 'editorTextFocus', fn: vi.fn() });
     coApp.commands.register({ id: 'c', title: 'Ccmd', hotkey: 'mod+k', when: 'editorTextFocus', fn: vi.fn() });
     coApp.commands.register({ id: 'u', title: 'Ucmd', fn: vi.fn() });
@@ -1207,8 +1208,9 @@ describe('KeybindingsTabContent — 保存与当前 / 默认相同的组合', ()
     pressInModal({ key: 'k', ctrlKey: true });
     const text = document.querySelector('.wm-modal-content')!.textContent;
     expect(text).toContain('Ccmd');
+    expect(text).toContain('Ucmd');
     expect(text).not.toContain('保存后仍由本命令响应');
-    expect(text).toContain('保存后由本命令响应此快捷键（用户设置的快捷键优先于默认）');
+    expect(text).toContain('保存后由本命令响应此快捷键，但「Ucmd」与本命令的生效条件只部分重叠');
     clickModalSave();
     expect(useKeybindingsStore.getState().overrides).toEqual({ u: 'mod+k', a: 'mod+k' });
   });

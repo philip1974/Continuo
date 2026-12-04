@@ -123,3 +123,23 @@ test('录到 ⌘S 点冲突项「保存」→ 查询加引号,只列 ⌘S 的绑
   await expect(window.locator('[data-keybinding-row="workbench.action.files.save"]')).toBeVisible();
   await expect(window.locator('[data-keybinding-row="workbench.action.files.saveAs"]')).toHaveCount(0);
 });
+
+// 无条件的命令录到有条件默认绑定的键(⌘F 归编辑器里的「查找」):同 VSCode 列为冲突(此前不提示,保存后「查找」静默失效)。
+test('给切换状态栏录 ⌘F → 警告列出「查找」;保存后列表里「查找」标冲突', async ({ window }) => {
+  const isMac = process.platform === 'darwin';
+  await openSettingsTab(window, KEYBINDINGS_TAB);
+  const search = window.getByRole('textbox', { name: SEARCH_COMMANDS });
+  await search.fill('workbench.action.toggleStatusbarVisibility');
+  const row = window.locator('[data-keybinding-row="workbench.action.toggleStatusbarVisibility"]');
+  await expect(row).toBeVisible({ timeout: 10_000 });
+  await row.locator(EDIT_HOTKEY_SELECTOR).click();
+  const dialog = window.locator('.wm-modal-content').last();
+  await expect(dialog.getByTestId('keybinding-capture-area')).toBeFocused();
+  await window.keyboard.press(isMac ? 'Meta+KeyF' : 'Control+KeyF');
+  await expect(dialog).toContainText(KEYBINDING_CONFLICT_WARNING, { timeout: 5_000 });
+  await expect(dialog.locator('[data-keybinding-conflicts] button').filter({ hasText: 'actions.find' })).toBeVisible();
+  await dialog.getByRole('button', { name: /^(保存|Save|저장)$/ }).click();
+  await expect(window.locator('.wm-modal-content')).toHaveCount(0);
+  await search.fill('actions.find');
+  await expect(window.locator('[data-keybinding-row="actions.find"]').getByTestId('keybinding-conflict')).toBeVisible();
+});

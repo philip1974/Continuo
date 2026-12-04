@@ -102,8 +102,16 @@ export function coerceSettingValue(
   spec: SettingItemSpec,
   value: SettingItemValue,
 ): SettingItemValue {
-  if (spec.type === 'number' && typeof value === 'number') {
-    return clampSettingNumber(spec, value);
+  // user-settings.json 可手改成类型不符的值:按设置项类型规整,生效值与设置页显示一致。
+  // Ported from microsoft/vscode src/vs/editor/common/config/editorOptions.ts(boolean():字符串 'false' → false、其余按真值;
+  // clampedInt / EditorFloatOption.float:字符串 parseInt / parseFloat,解析不出 → 默认)。设置项不分整数 / 小数,统一
+  // parseFloat,夹取同上。
+  if (spec.type === 'boolean' && typeof value !== 'boolean') {
+    return value === 'false' ? false : Boolean(value);
+  }
+  if (spec.type === 'number') {
+    const n = typeof value === 'string' ? Number.parseFloat(value) : value;
+    return typeof n === 'number' ? clampSettingNumber(spec, n) : spec.default;
   }
   if (spec.type === 'select' && spec.enum !== undefined && spec.enum.length > 0) {
     const ok =

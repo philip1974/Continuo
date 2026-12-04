@@ -176,8 +176,8 @@ describe('冲突判定不误报', () => {
     ).toThrow();
   });
 
-  it('改键弹窗:录 ⇧⌘Enter 给在上方插入行不列缩放为冲突;录 ⇧⌘K 给切换行注释列出删除行', () => {
-    expect(selectKeybindingConflicts(all(), 'editor.action.insertLineBefore', 'mod+shift+enter').map((c) => c.id)).not.toContain(ZOOM);
+  it('改键弹窗:录 ⇧⌘Enter 给在上方插入行列出缩放(不论条件,同 VSCode);录 ⇧⌘K 给切换行注释列出删除行', () => {
+    expect(selectKeybindingConflicts(all(), 'editor.action.insertLineBefore', 'mod+shift+enter').map((c) => c.id)).toContain(ZOOM);
     expect(selectKeybindingConflicts(all(), 'editor.action.commentLine', 'mod+shift+k').map((c) => c.id)).toContain(
       'editor.action.deleteLines',
     );
