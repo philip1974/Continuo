@@ -152,6 +152,24 @@ test('搜索编辑器:状态栏行列 / 统计按结果区,无编码 / 行尾项
     await expect(footer.locator('[data-statusbar-selection]')).toHaveText(/^(Ln 3, Col \d+|行 3，列 \d+|줄 3, 열 \d+)$/);
     await expect(footer.locator('[data-statusbar-encoding]')).toHaveCount(0);
     await expect(footer.locator('[data-statusbar-eol]')).toHaveCount(0);
+
+    // 第 262 轮 A1:点状态栏位置项 / 查询框里 ⌃G → 转到行作用于结果区(此前「请先打开文本编辑器」)。VSCode 状态栏位置项执行
+    // gotoLine,目标为活动编辑器 getControl() = 搜索编辑器的结果代码编辑器
+    const quickOpen = win.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
+    await footer.locator('[data-statusbar-selection]').click();
+    await expect(quickOpen).toBeVisible();
+    await win.keyboard.type('1');
+    await win.keyboard.press('Enter');
+    await expect(quickOpen).toBeHidden();
+    await expect.poll(() => resultsCursorLine(win), { timeout: 5_000 }).toBe(1);
+    await expect(win.locator(`${SE} .cm-content`)).toBeActiveElement();
+    await seQuery(win).click();
+    await win.keyboard.press('Control+g');
+    await expect(quickOpen).toBeVisible();
+    await win.keyboard.type('4');
+    await win.keyboard.press('Enter');
+    await expect(quickOpen).toBeHidden();
+    await expect.poll(() => resultsCursorLine(win), { timeout: 5_000 }).toBe(4);
   } finally {
     await closeDiscardingUnsaved(app);
     rmSync(ud, { recursive: true, force: true });

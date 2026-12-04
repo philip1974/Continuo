@@ -482,6 +482,7 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
     const offFocus = registerEditorFocus(tabId, () => queryRef.current?.focus(), groupId);
     const offHandle = registerSearchEditorHandle(tabId, groupId, {
       focusNextResult: (reverse) => handleRef.current.focusNextResult(reverse),
+      resultView: () => viewRef.current,
     });
     return () => {
       offFocus();

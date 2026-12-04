@@ -58,7 +58,9 @@
    `[search-result]: editor.lineNumbers: off`,结果行自带行号前缀)。
    结果区是文本编辑器(`textCommandTarget`,第 207 轮 B 组):⌘F / ⌘G / ⌘D / ⌘L / ⇧⌘L / 折叠等文本命令经命令注册表作用于获焦的
    结果区(此前这些键已从 CodeMirror 键表去掉而结果区没有文本编辑器标记,⌘G / ⌘D 等无效);只读 → 注释 / 移行等编辑类命令不执行
-   (见 `editor-text-commands` 契约 2)。⌃G 转到行同样作用于获焦的结果区(见 `editor-goto-line`,第 208 轮 A1)。
+   (见 `editor-text-commands` 契约 2)。⌃G 转到行同样作用于获焦的结果区(见 `editor-goto-line`,第 208 轮 A1);焦点不在结果区
+   (查询框、点状态栏位置项、命令面板)时命令目标同样取活动搜索编辑器的结果区(第 262 轮 A1,VSCode `SearchEditor.getControl()`;
+   `view.spec.tsx`、e2e `search-editor.spec.ts`)。
 7. **状态栏**(第二百六十一轮 B 组;VSCode 状态栏取搜索编辑器的结果代码编辑器):光标位置「行 X，列 Y」按结果区登记(随选区变化,
    卸载移除;`view.spec.tsx`);行 / 词 / 字符统计按结果区文本(不含 `# Query` 头部);不显示编码项(VSCode `SearchEditorInput` 不支持
    编码)与行尾项(结果区只读,VSCode `onEOLChange` 对只读编辑器不显示;存盘固定 `\n`,此前改成 CRLF 会使 tab 变脏、存盘又悄悄写回 LF);

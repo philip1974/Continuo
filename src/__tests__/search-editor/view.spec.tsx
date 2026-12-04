@@ -48,7 +48,7 @@ import { parseSerializedSearchEditor, serializeSearchEditor } from '@/panels/Sea
 import { PRIMARY_EDITOR_GROUP_ID } from '../../../electron/shared/editor-group-id';
 import { useEncodingPickerStore } from '@/plugins/editor-encoding/store';
 import { acceptEncodingPick } from '@/plugins/editor-encoding/encoding-actions';
-import { runTextCommand } from '@/panels/Editor/editor-text-commands';
+import { commandTextTarget, runTextCommand } from '@/panels/Editor/editor-text-commands';
 import { isEditorTextElement } from '@/lib/editor-text-focus';
 import { useEditorSelectionStatus } from '@/panels/Editor/editor-selection-status';
 
@@ -426,6 +426,18 @@ describe('结果交互', () => {
     expect(status.result.current).toMatchObject({ line: 3, col: 6, selections: 1, chars: 3 });
     unmount();
     expect(status.result.current).toBeUndefined();
+  });
+
+  // 第二百六十二轮 A1:焦点不在结果区(查询框 / 点状态栏位置项)时转到行等命令找不到目标(只认代码编辑器)。VSCode 状态栏位置项与
+  // ⌃G 作用于活动编辑器 getControl() —— 搜索编辑器为结果代码编辑器
+  it('焦点不在结果区:命令目标(转到行 / 文本命令)取活动搜索编辑器的结果区;卸载后没有', () => {
+    const { unmount } = mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    act(() => queryBox().focus());
+    const target = commandTextTarget();
+    expect(target?.view).toBe(resultsView());
+    expect(target?.tab).toBeUndefined();
+    unmount();
+    expect(commandTextTarget()).toBeUndefined();
   });
 
   it('读屏:结果区名「Search editor results」,外部改了内容(重读 / 另一组)→ 查询框跟随', () => {

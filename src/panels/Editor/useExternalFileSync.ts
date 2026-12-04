@@ -44,6 +44,7 @@ import { notify } from '@/notifications/notify';
 import { t } from '@/i18n';
 import { formatBinarySize, isSvgPath } from './editor-image';
 import { openReopenWithEncoding } from '@/plugins/editor-encoding/encoding-actions';
+import { isSearchEditorTabPath } from '../SearchEditor/search-editor-serialization';
 
 /** watch-restored 子树重读的最大同时在途 readFile 数(与 hydrateEditorTabs RESTORE_READ_CONCURRENCY 同口径). */
 const RESTORED_RELOAD_CONCURRENCY = 32;
@@ -81,9 +82,12 @@ function notifyUndecodable(path: string, tabId: string, code: string): void {
     notify.warn(t('editor.external_sync.binary', { name }), { replaceKey: undecodableNotifyKey(path) });
     return;
   }
+  // 搜索编辑器不支持编码(VSCode 同;openReopenWithEncoding 对它不执行)→ 只提示,不附该按钮
   notify.warn(t('editor.external_sync.undecodable', { name }), {
     replaceKey: undecodableNotifyKey(path),
-    actions: [{ label: t('encoding_picker.reopen'), run: () => openReopenWithEncoding(tabId) }],
+    ...(isSearchEditorTabPath(path)
+      ? {}
+      : { actions: [{ label: t('encoding_picker.reopen'), run: () => openReopenWithEncoding(tabId) }] }),
   });
 }
 

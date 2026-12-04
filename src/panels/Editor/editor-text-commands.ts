@@ -1,5 +1,5 @@
 // 常用文本编辑命令(对齐 VSCode 的命令 id、英文标题、默认键),作用于触发窗口里获焦的文本编辑器视图(含编辑器组之外的冲突比较两侧、
-// 搜索编辑器结果),焦点不在文本编辑器里时作用于编辑器组的活动 CodeMirror 视图(组被编辑器区面板挡住 → 不作用)。
+// 搜索编辑器结果),焦点不在文本编辑器里时作用于编辑器组的活动 CodeMirror 视图(搜索编辑器为其结果区;组被编辑器区面板挡住 → 不作用)。
 // - 按键:这些键已从 CodeMirror 键表去掉(codemirror-basic-setup),统一经命令注册表分发 → 快捷键页可改键 / 解绑;
 //   `when: 'editorTextFocus'` 限定按键落在代码编辑器正文里才执行(终端 / 输入框 / Milkdown 代码块里照常)。
 // - 执行:命令 id → CodeMirror 命令的实现在引擎 chunk(codemirror-text-commands,CodeEditor 挂载时登记);本模块在启动路径上
@@ -15,6 +15,7 @@ import { TEXT_EDITOR_ATTR, type CommandWhen } from '@/lib/editor-text-focus';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
 import { visibleCommandEditorGroupId } from './editor-groups-actions';
 import { markdownFindOf } from './markdown-find-registry';
+import { searchEditorHandleOf } from '../SearchEditor/search-editor-open';
 
 interface TextCommandDef {
   readonly id: string;
@@ -211,7 +212,8 @@ export interface CommandTextTarget {
 
 /**
  * 命令作用的文本视图(文本命令与转到行同一规则):触发窗口里获焦的文本编辑器视图,否则编辑器组(可见时)活动 tab 的
- * CodeMirror 视图;都没有 → undefined。
+ * CodeMirror 视图 —— 活动 tab 是搜索编辑器时为其结果区(VSCode getActiveCodeEditor 取 SearchEditor.getControl();如点状态栏
+ * 位置项、查询框里 ⌃G);都没有 → undefined。
  */
 export function commandTextTarget(): CommandTextTarget | undefined {
   const tab = activeTabTarget();
@@ -219,7 +221,9 @@ export function commandTextTarget(): CommandTextTarget | undefined {
   const activeView = active?.dom.isConnected ? active : undefined;
   const focused = focusedTextView();
   if (focused && focused !== activeView) return { view: focused };
-  return activeView && tab ? { view: activeView, tab } : undefined;
+  if (activeView && tab) return { view: activeView, tab };
+  const results = tab && searchEditorHandleOf(tab.tabId, tab.groupId)?.resultView();
+  return results?.dom.isConnected ? { view: results } : undefined;
 }
 
 /** 活动 tab 是 Markdown 编辑 / 预览(Milkdown)→ 查找类命令转给其查找条;其余命令(含替换)静默。 */

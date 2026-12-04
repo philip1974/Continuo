@@ -4,6 +4,7 @@
 // search.searchEditor.defaultNumberOfContextLines(默认 1)。另含 F4 / ⇧F4 的活动搜索编辑器登记(VSCode 活动编辑器是搜索编辑器时
 // F4 在其结果间跳转,否则交给搜索视图)。BDD: src/__tests__/search-editor/
 
+import type { EditorView } from '@codemirror/view';
 import { createTab, groupActiveTabIdOf, groupTabsOf, useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { getStoredSettingValue } from '@/plugins/settings/values-store';
 import { SEARCH_EDITOR_DEFAULT_CONTEXT_LINES } from '@/plugins/settings/core-setting-specs';
@@ -103,6 +104,8 @@ export function openSearchResultsInEditor(s: SearchViewInput): string | null {
 export interface SearchEditorHandle {
   /** 跳到下 / 上一个命中(选中并聚焦结果)。 */
   focusNextResult(reverse: boolean): void;
+  /** 结果区视图(VSCode SearchEditor.getControl():焦点不在结果区时转到行等命令的目标,见 commandTextTarget)。 */
+  resultView(): EditorView | null;
 }
 
 const handles = new Map<string, SearchEditorHandle>();
@@ -117,9 +120,14 @@ export function registerSearchEditorHandle(tabId: string, groupId: string, handl
   };
 }
 
+/** 该组该 tab 的搜索编辑器句柄(不是搜索编辑器 / 未挂载 → null)。 */
+export function searchEditorHandleOf(tabId: string, groupId: string): SearchEditorHandle | null {
+  return handles.get(keyOf(tabId, groupId)) ?? null;
+}
+
 /** 活动编辑器组的活动 tab 是搜索编辑器 → 它的句柄;否则 null。 */
 export function activeSearchEditorHandle(): SearchEditorHandle | null {
   const s = useEditorStore.getState();
   const tabId = groupActiveTabIdOf(s, s.activeGroupId);
-  return tabId === null ? null : (handles.get(keyOf(tabId, s.activeGroupId)) ?? null);
+  return tabId === null ? null : searchEditorHandleOf(tabId, s.activeGroupId);
 }

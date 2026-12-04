@@ -36,7 +36,7 @@
 2. **作用目标**:触发窗口里获焦的文本编辑器(焦点在带文本编辑器标记的 `.cm-editor` 里,含其查找面板)—— 包括编辑器组之外的
    冲突比较两侧与搜索编辑器结果(`textCommandTarget`;VSCode 差异编辑器两侧、搜索编辑器都是完整编辑器,第 207 轮 B 组:此前这些
    视图没有标记,键从 CodeMirror 键表去掉后全部无效);焦点不在文本编辑器里 → 触发窗口编辑器组(`visibleCommandEditorGroupId`)的
-   活动文本编辑器(CodeMirror 视图),组被冲突比较 / 设置页等编辑器区面板挡住 → 不作用(不动看不见的文件)。没有文本编辑器(无 tab、
+   活动文本编辑器(CodeMirror 视图;活动 tab 是搜索编辑器 → 其结果区,第 262 轮 A1,VSCode `SearchEditor.getControl()`),组被冲突比较 / 设置页等编辑器区面板挡住 → 不作用(不动看不见的文件)。没有文本编辑器(无 tab、
    图片、Markdown 编辑 / 预览模式)→ 静默不做任何事。从命令面板执行后焦点回到该编辑器。
    只读视图(冲突比较左侧、搜索编辑器结果)不执行编辑类命令(注释 / 移行 / 复制行 / 删行 / 插入行 / 缩进 / 触发建议 / 格式化 /
    重命名 / 快速修复 / Emmet;VSCode 这些命令的 precondition 含 `EditorContextKeys.writable`;「替换」同样不执行,VSCode

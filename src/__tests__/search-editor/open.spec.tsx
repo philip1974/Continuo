@@ -194,7 +194,7 @@ describe('F4 / ⇧F4', () => {
   it('活动编辑器是搜索编辑器 → 交给它;否则交给搜索视图', async () => {
     const next = vi.fn();
     const id = openNewSearchEditor()!;
-    const off = registerSearchEditorHandle(id, PRIMARY_EDITOR_GROUP_ID, { focusNextResult: next });
+    const off = registerSearchEditorHandle(id, PRIMARY_EDITOR_GROUP_ID, { focusNextResult: next, resultView: () => null });
     await cmd('search.action.focusNextSearchResult')!.fn();
     await cmd('search.action.focusPreviousSearchResult')!.fn();
     expect(next.mock.calls).toEqual([[false], [true]]);

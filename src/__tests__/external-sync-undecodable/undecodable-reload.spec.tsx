@@ -105,6 +105,22 @@ describe('外部改成解不了码的内容', () => {
     expect(content()).toBe('old');
   });
 
+  // 第二百六十二轮 A1:搜索编辑器不支持编码(VSCode 同;「通过编码重新打开」对它不执行)→ 只提示,不附该按钮
+  it('.code-search(搜索编辑器)改成解不了码:提示一次,不附「通过编码重新打开」', async () => {
+    useEditorStore.setState({
+      tabs: [{ id: '/w/s.code-search', filePath: '/w/s.code-search', content: 'old', originalContent: 'old', dirty: false }],
+      activeTabId: '/w/s.code-search',
+    });
+    renderHook(() => useExternalFileSync());
+    disk = { ok: false, code: 'FS_UNKNOWN_ENCODING' };
+    dirCb!('/w', ['s.code-search']);
+    await flushMicrotasks(6);
+    expect(h.warn).toHaveBeenCalledTimes(1);
+    const [message, opts] = h.warn.mock.calls[0]!;
+    expect(message).toBe(t('editor.external_sync.undecodable', { name: 's.code-search' }));
+    expect(opts).toEqual({ replaceKey: undecodableNotifyKey('/w/s.code-search') });
+  });
+
   it('其它读失败(如无权限)不提示', async () => {
     renderHook(() => useExternalFileSync());
     disk = { ok: false, code: 'FS_DENIED' };

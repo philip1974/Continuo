@@ -2,7 +2,7 @@
 // 1. 自动保存遇外部修改冲突 → 提示;⌘S 覆盖后 tab 变干净,再冲突要再次提示(此前去重只在自动保存成功时清零,之后静默失败)。
 //    BDD: src/__tests__/files-auto-save/(失败提示去重:tab 变干净后重置)
 // 2. 干净 tab 的文件被外部写成 GBK → 提示一次(附「通过编码重新打开」),不再静默停在旧内容;编辑后保存弹「磁盘已更改」确认。
-//    BDD: src/__tests__/external-sync-undecodable/
+//    BDD: src/__tests__/external-sync-undecodable/;`.code-search`(搜索编辑器不支持编码)只提示、不附该按钮。
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import iconv from 'iconv-lite';
@@ -147,4 +147,20 @@ test('解不了码的提示在文件恢复可读(tab 已刷新)后消失', async
   writeFileSync(file, 'export const restored = 3;\n');
   await expect(window.locator('.cm-content').first()).toContainText('restored', { timeout: 10_000 });
   await expect(toast(window, UNDECODABLE_B)).toHaveCount(0, { timeout: 2_000 });
+});
+
+// 第 262 轮 A1:搜索编辑器不支持编码(VSCode 同;「通过编码重新打开」对它不执行)→ 外部改坏只提示(可关闭),不附该按钮
+test('.code-search 被外部写成 GBK → 提示一次,不附「通过编码重新打开」', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 's.code-search');
+  writeFileSync(file, '# Query: needle\n\n');
+  await window.getByRole('treeitem', { name: /^s\.code-search$/ }).click({ timeout: 10_000 });
+  await expect(window.locator('[data-search-editor]').getByRole('textbox', { name: /^(搜索|Search|검색)$/ })).toHaveValue('needle', {
+    timeout: 10_000,
+  });
+  writeFileSync(file, iconv.encode('# Query: 中文\n\n', 'gbk'));
+  const UNDECODABLE_S = /s\.code-search.*(can no longer be read with the current encoding|无法按当前编码读取|현재 인코딩으로 읽을 수 없는)/;
+  const notice = window.locator('.toast', { has: toast(window, UNDECODABLE_S) });
+  await expect(notice).toHaveCount(1, { timeout: 10_000 });
+  await expect(notice.getByRole('button', { name: REOPEN_WITH_ENCODING })).toHaveCount(0);
+  await expect(notice.locator('.toast__dismiss')).toBeVisible();
 });

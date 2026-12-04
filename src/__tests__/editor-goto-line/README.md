@@ -12,7 +12,9 @@
    - 目标 = 打开 Quick Open 前获焦的文本编辑器视图(编辑器组之外的冲突比较两侧 —— 含只读的磁盘版本 —— 与搜索编辑器结果;
      VSCode 差异编辑器里转到行同样作用于获焦的一侧),否则触发窗口的编辑器组(被冲突比较 / 设置页等编辑器区面板挡住时不算)的
      活动文本编辑器(CodeMirror 视图)—— 与文本命令同一规则(`commandTextTarget`,editor-text-commands);Enter 后焦点回到该视图
-     (第 208 轮 A1:此前只看编辑器组,冲突比较 / 搜索编辑器获焦时 ⌃G 无作用);
+     (第 208 轮 A1:此前只看编辑器组,冲突比较 / 搜索编辑器获焦时 ⌃G 无作用);活动 tab 是搜索编辑器而焦点不在结果区(点状态栏
+     位置项、查询框里 ⌃G)→ 目标为其结果区(第 262 轮 A1;VSCode getActiveCodeEditor 取 SearchEditor.getControl();此前提示「请先打开
+     文本编辑器」);
    - `:N` / `:N:C`(也认 `N,C`、`N#C`;负数行从末尾数,`:-1` = 最后一行)→ 列表只有一行「转到第 N 行。」/「转到第 N 行第 C 个
      字符。」,**实时预览**:目标居中、该行加 `.cm-rangeHighlight` 整行淡底,焦点留在输入框;预览**不移动光标**(VSCode
      `gotoLineQuickAccess` updatePickerAndEditor 只 `revealRangeInCenter` + `rangeHighlight`)—— 光标不进折叠区,折叠不被展开
