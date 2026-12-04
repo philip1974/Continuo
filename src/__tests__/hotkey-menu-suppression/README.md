@@ -8,6 +8,11 @@
   不用 `instanceof`,popout 子窗的菜单同样认。
   - 全局分发(`useCommandHotkeys` 主窗 + popout 子窗):右键菜单开着按 ⌘W 不关背后的编辑器,⌘1 / ⌘\ 不执行。
   - 编辑器面板 `onKeyDown`:tab 右键菜单 portal 出去,但 React 事件沿组件树冒泡到面板 → ⌘S 不保存。
+  - 搜索视图根 `onKeyDown` / `onKeyDownCapture`(第 257 轮):结果行右键菜单开着 → ⌘Enter(Alt+Enter)不在编辑器中打开结果,
+    ⌥⌘C / ⌥⌘W / ⌥⌘R 不切换背后的搜索选项;菜单关闭后照常(规范在 `list-context-menus/search-context-menu.spec.tsx`)。
+    同类核查(组件树中右键菜单 / DropdownMenu 的祖先上的键盘处理器):资源管理器树(查找条开着时行菜单里 Esc 不关查找条)与
+    编辑器 tab 栏 tablist(菜单里方向键不把焦点移到 tab)经真机探针确认不受影响;设置项 / 快捷键行 / 终端 / 大纲 / 输出 /
+    dock tab 的菜单不在任何键盘处理器之下。
   - Quick Open / 命令面板开关键(⌘P / ⌘⇧P):不打开。
   - 应用菜单 accelerator(⌘O 等,renderer 未 preventDefault 时由 main 经 RUN_MENU_COMMAND 回到 renderer):任一文档
     焦点在菜单里 → 不执行。
@@ -28,6 +33,7 @@
 | `src/lib/menu-focus.ts` | `isInsideMenu(target)` |
 | `src/plugins/command-palette/useCommandHotkeys.ts` | 分发 handler 判菜单 |
 | `src/panels/Editor/EditorPanel.tsx` | 面板 onKeyDown 判菜单 |
+| `src/panels/Search/SearchPanel.tsx` | 视图根 onKeyDown / onKeyDownCapture 判菜单 |
 | `src/plugins/picker/use-picker-toggle-hotkey.ts` | ⌘P / ⌘⇧P 判菜单 |
 | `src/shell/menu-commands.ts` | 应用菜单命令判各文档焦点 |
 | `src/lib/dropdown-menu.tsx` | 失焦关闭 + 文档级 Esc |

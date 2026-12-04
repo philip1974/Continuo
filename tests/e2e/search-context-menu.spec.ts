@@ -52,6 +52,39 @@ test('文件行右键 → 复制路径写入剪贴板;匹配行右键 → 移除
   await expect(tree).toBeActiveElement();
 });
 
+test('菜单开着时 ⌥⌘C 不切换背后的区分大小写、⌘Enter 不打开搜索编辑器;菜单关闭后照常', async ({ window, workspaceRoot }) => {
+  test.setTimeout(60_000);
+  const mac = process.platform === 'darwin';
+  writeFileSync(path.join(workspaceRoot, 'src', 'c.ts'), 'needle1\nneedle2\n');
+  await searchFor(window, 'needle');
+  const tree = resultsTree(window);
+  await expect(tree.getByRole('treeitem')).toHaveCount(3, { timeout: 10_000 });
+  // 菜单打开期间 Radix 给菜单外节点加 aria-hidden(模态),按角色查须 includeHidden
+  const caseToggle = window
+    .locator('[data-testid=search-panel]')
+    .getByRole('button', { name: /^(区分大小写|Match Case|대\/소문자 구분)/, includeHidden: true });
+  // 不按角色查:菜单开着时背后的 tab 带 aria-hidden,按角色恒查不到
+  const searchEditorTab = window.locator('[role=tab]', { hasText: /^(搜索：|Search: |검색: )needle/ });
+
+  await tree.getByRole('treeitem').nth(1).click({ button: 'right' });
+  const menu = window.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await window.keyboard.press(mac ? 'Meta+Alt+KeyC' : 'Alt+KeyC');
+  await window.keyboard.press(mac ? 'Meta+Enter' : 'Alt+Enter');
+  await window.waitForTimeout(500); // 给错误的打开 / 切换留出发生的时间
+  await expect(menu).toBeVisible();
+  await expect(searchEditorTab).toHaveCount(0);
+  await expect(caseToggle).toHaveAttribute('aria-pressed', 'false');
+
+  await window.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(tree).toBeActiveElement();
+  await window.keyboard.press(mac ? 'Meta+Alt+KeyC' : 'Alt+KeyC');
+  await expect(caseToggle).toHaveAttribute('aria-pressed', 'true');
+  await window.keyboard.press(mac ? 'Meta+Enter' : 'Alt+Enter');
+  await expect(searchEditorTab).toBeVisible({ timeout: 10_000 });
+});
+
 test('结果树聚焦时 Shift+F10 → 活动行菜单(定位在该行);Esc → 焦点回到结果树', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'src', 'c.ts'), 'needle1\nneedle2\n');
   await searchFor(window, 'needle');

@@ -8,12 +8,17 @@ const h = vi.hoisted(() => ({
   start: vi.fn(async (_id: string, _q: unknown) => ({ ok: true })),
   cancel: vi.fn(async (_id: string) => ({ ok: true })),
   writeText: vi.fn(async (_text: string) => {}),
+  openInEditor: vi.fn((_state: unknown) => null),
 }));
 vi.mock('@/lib/co-api', () => ({
   coApi: { search: { start: h.start, cancel: h.cancel, onEvent: () => () => {} } },
 }));
 vi.mock('@/plugins/sandbox-sweep', () => ({ getCachedClipboard: () => ({ writeText: h.writeText }) }));
 vi.mock('@/plugins/co-app', () => ({ coApp: { settingItems: new Map() }, openFileInEditor: vi.fn() }));
+vi.mock('@/panels/SearchEditor/search-editor-open', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/panels/SearchEditor/search-editor-open')>()),
+  openSearchResultsInEditor: h.openInEditor,
+}));
 // jsdom 无布局:虚拟列表全量渲染
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
@@ -25,6 +30,7 @@ vi.mock('@tanstack/react-virtual', () => ({
 }));
 
 import { setLocale } from '@/i18n';
+import { detectPlatform } from '@/plugins/command-palette/format-hotkey';
 import { useWorkspaceStore } from '@/stores/workspace.store';
 import { SearchPanel } from '@/panels/Search/SearchPanel';
 import { __resetSearchForTest, useSearchStore } from '@/panels/Search/search-store';
@@ -208,6 +214,30 @@ describe('键盘', () => {
     await settle();
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(tree());
+  });
+
+  it('菜单开着时视图快捷键(⌘Enter 在编辑器中打开 / ⌥⌘C 等切换选项)不在背后执行;菜单关闭后照常', async () => {
+    // Radix 菜单 portal 出去,但 React 合成事件沿组件树冒泡到搜索面板根(VSCode 菜单开着时按键只作用于菜单)
+    const mac = detectPlatform() === 'mac';
+    const openKey = mac ? { key: 'Enter', metaKey: true } : { key: 'Enter', altKey: true };
+    const caseKey = mac ? { key: 'ç', code: 'KeyC', metaKey: true, altKey: true } : { key: 'c', code: 'KeyC', altKey: true };
+    showResults();
+    fireEvent.contextMenu(row(/^“foo\(\)” at column 1/));
+    // 鼠标右键打开时焦点在菜单容器上(Radix 不聚焦首项)
+    const menu = screen.getByRole('menu');
+    fireEvent.keyDown(menu, openKey);
+    fireEvent.keyDown(menu, caseKey);
+    expect(h.openInEditor).not.toHaveBeenCalled();
+    expect(useSearchStore.getState().matchCase).toBe(false);
+    expect(screen.getByRole('menu')).toBe(menu);
+
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await settle();
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.keyDown(tree(), caseKey);
+    expect(useSearchStore.getState().matchCase).toBe(true);
+    fireEvent.keyDown(tree(), openKey);
+    expect(h.openInEditor).toHaveBeenCalledTimes(1);
   });
 
   it('菜单键同样打开', () => {

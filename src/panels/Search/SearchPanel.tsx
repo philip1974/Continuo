@@ -13,6 +13,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useShallow } from 'zustand/react/shallow';
 import { Badge, Button, IconButton, Input, ProgressBar, TruncateStart, useDelayedActive } from '@/design';
 import { isImeComposing } from '@/design/ime';
+import { isInsideMenu } from '@/lib/menu-focus';
 import { translateCount, useT } from '@/i18n';
 import { matchFindOptionHotkey, type FindOption } from '@/lib/find-options';
 import { FindOptionToggles } from '@/lib/FindOptionToggles';
@@ -431,8 +432,9 @@ export function SearchPanel() {
   };
 
   // 三处查找共用的选项名称 / 切换键(src/lib/find-options):⌥⌘C / ⌥⌘W / ⌥⌘R(Windows / Linux Alt+C / W / R),焦点在本视图内即生效。
+  // 结果行右键菜单 portal 出去,但 React 事件沿组件树冒泡到这里:菜单开着时按键只归菜单(VSCode 同,见 hotkey-menu-suppression)。
   const onViewKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (isImeComposing(e.nativeEvent)) return;
+    if (isImeComposing(e.nativeEvent) || isInsideMenu(e.target)) return;
     const option = matchFindOptionHotkey(e.nativeEvent);
     if (!option) return;
     e.preventDefault();
@@ -442,7 +444,7 @@ export function SearchPanel() {
   };
   // ⌘Enter / Alt+Enter:有结果时在编辑器中打开(先于查询框 / 结果树自己的 Enter 处理)
   const onViewKeyDownCapture = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Enter' || isImeComposing(e.nativeEvent) || s.resultCount === 0) return;
+    if (e.key !== 'Enter' || isImeComposing(e.nativeEvent) || s.resultCount === 0 || isInsideMenu(e.target)) return;
     if (!matchesHotkey(OPEN_IN_EDITOR_HOTKEY(), e.nativeEvent)) return;
     e.preventDefault();
     e.stopPropagation();
