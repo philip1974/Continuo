@@ -55,7 +55,7 @@ test('键入 1000 不提交中途的 10、红字提示范围;键入 16 停下后
   await expect(input).toHaveAttribute('aria-invalid', 'true');
   const err = window.locator('[id="setting-error-editor.fontSize"]');
   await expect(err).toBeVisible();
-  await expect(err).toHaveText(/10.*28/);
+  await expect(err).toHaveText(/6.*100/);
   await expect(window.locator('[data-setting-row="editor.fontSize"]')).not.toHaveAttribute('data-modified', 'true');
 
   await input.press('ControlOrMeta+a');

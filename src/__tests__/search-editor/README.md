@@ -54,7 +54,9 @@
    「运行搜索」。读屏:查询区各控件有名称,结果区名为「搜索编辑器结果」,搜索中 `aria-busy`。
    结果区是代码编辑器(VSCode SearchEditor 继承 AbstractTextCodeEditor):跟随 `editor.wordWrap`(运行时变化即时生效)、
    `editor.lineHeight`、`editor.scrollBeyondLastLine`(默认开,可滚过最后一行;运行时变化即时生效,e2e
-   `search-editor-scroll-beyond-last-line`)、字号 / 字体族与字体缩放;不显示行号 gutter(VSCode search-result 扩展的语言默认
+   `search-editor-scroll-beyond-last-line`)、字号 / 字体族与字体缩放、`editor.cursorStyle` / `cursorWidth` / `cursorBlinking`
+   (同代码编辑器,默认 2px 竖线;此前结果区是 CodeMirror 默认 1px)与 `editor.tabSize`(制表符宽度;此前总按 4 列),这两类运行时
+   变化即时生效(第 265 轮 B 组,e2e `search-editor-cursor-tab-size`);不显示行号 gutter(VSCode search-result 扩展的语言默认
    `[search-result]: editor.lineNumbers: off`,结果行自带行号前缀)。
    结果区是文本编辑器(`textCommandTarget`,第 207 轮 B 组):⌘F / ⌘G / ⌘D / ⌘L / ⇧⌘L / 折叠等文本命令经命令注册表作用于获焦的
    结果区(此前这些键已从 CodeMirror 键表去掉而结果区没有文本编辑器标记,⌘G / ⌘D 等无效);只读 → 注释 / 移行等编辑类命令不执行

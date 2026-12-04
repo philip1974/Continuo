@@ -54,8 +54,9 @@ export const EDITOR_FONT_SIZE: CoreSettingSpec<number> = {
   keywordsKey: 'settings.editor.font_size.keywords',
   type: 'number',
   default: 13,
-  min: 10,
-  max: 28,
+  // VSCode EditorFontSize:schema minimum 6 / maximum 100,validate clamp(6, 100)
+  min: 6,
+  max: 100,
   step: 1,
   unit: 'px',
   priority: 1,

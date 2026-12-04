@@ -31,6 +31,7 @@ import {
   EDITOR_FONT_FAMILY,
   EDITOR_LINE_HEIGHT,
   EDITOR_SCROLL_BEYOND_LAST_LINE,
+  EDITOR_TAB_SIZE,
   EDITOR_WORD_WRAP,
   SEARCH_EDITOR_DOUBLE_CLICK,
 } from '@/plugins/settings/core-setting-specs';
@@ -51,6 +52,8 @@ import { editorWordWrap } from '../Editor/codemirror-wrapping-indent';
 import { reconfigureKeepingViewport, restoreTrackedViewport, stableViewport } from '../Editor/codemirror-stable-viewport';
 import { EDITOR_LINE_LAYOUT_THEME, editorLineNumbersAttrs, editorScrollPastEnd } from '../Editor/editor-line-layout';
 import { useEditorFontSize, useEditorFontStyle, useEditorMouseWheelZoom } from '../Editor/editor-font-zoom';
+import { editorCursor, useEditorCursorOptions } from '../Editor/codemirror-cursor';
+import { clampTabSize } from '../Editor/editor-indentation';
 import { isUntitledPath } from '../../../electron/shared/untitled';
 import { SEARCH_CONTEXT_LINES_MAX } from '../../../electron/shared/search-editor-lines';
 import { searchRegExpFlags, searchRegExpSource } from '../../../electron/shared/workspace-search';
@@ -212,6 +215,14 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
   const pastEndCompartment = useRef(new Compartment());
   const scrollBeyondLastLine = useSettingValue(EDITOR_SCROLL_BEYOND_LAST_LINE.id, EDITOR_SCROLL_BEYOND_LAST_LINE.default);
   const appliedScrollBeyondRef = useRef(scrollBeyondLastLine);
+  // 光标样式 / 宽度 / 闪烁与制表符宽度(editor.cursor* / editor.tabSize)同代码编辑器,变化时 reconfigure
+  //(BDD: src/__tests__/editor-cursor-options/、src/__tests__/search-editor/)
+  const cursorCompartment = useRef(new Compartment());
+  const cursorOptions = useEditorCursorOptions();
+  const appliedCursorRef = useRef(cursorOptions);
+  const tabSizeCompartment = useRef(new Compartment());
+  const tabSize = clampTabSize(useSettingValue(EDITOR_TAB_SIZE.id, EDITOR_TAB_SIZE.default), EDITOR_TAB_SIZE.default);
+  const appliedTabSizeRef = useRef(tabSize);
   const fontSize = useEditorFontSize();
   const fontStyle = useEditorFontStyle();
   const fontFamily = useSettingValue(EDITOR_FONT_FAMILY.id, EDITOR_FONT_FAMILY.default);
@@ -377,6 +388,8 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
           editorLineNumbersAttrs(false),
           wrapCompartment.current.of(editorWordWrap(wordWrapRef.current)),
           pastEndCompartment.current.of(editorScrollPastEnd(appliedScrollBeyondRef.current)),
+          cursorCompartment.current.of(editorCursor(appliedCursorRef.current)),
+          tabSizeCompartment.current.of(EditorState.tabSize.of(appliedTabSizeRef.current)),
           stableViewport,
           codeMirrorPhrases(),
           codeMirrorContentLabel(translate('search_editor.results_label')),
@@ -452,6 +465,21 @@ export function SearchEditor({ tabId, filePath, content }: SearchEditorProps) {
     appliedScrollBeyondRef.current = scrollBeyondLastLine;
     view.dispatch({ effects: pastEndCompartment.current.reconfigure(editorScrollPastEnd(scrollBeyondLastLine)) });
   }, [scrollBeyondLastLine]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || appliedCursorRef.current === cursorOptions) return;
+    appliedCursorRef.current = cursorOptions;
+    view.dispatch({ effects: cursorCompartment.current.reconfigure(editorCursor(cursorOptions)) });
+  }, [cursorOptions]);
+
+  // 制表符宽度变了,含 tab 的行换行位置跟着变 → 保持视口顶部那一视觉行(同换行)
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || appliedTabSizeRef.current === tabSize) return;
+    appliedTabSizeRef.current = tabSize;
+    reconfigureKeepingViewport(view, tabSizeCompartment.current.reconfigure(EditorState.tabSize.of(tabSize)));
+  }, [tabSize]);
 
   // 字体族 / 行高 / 字号经 CSS 变量变化,CodeMirror 不一定察觉 → 重新量(同 CodeEditor)
   const appliedFontRef = useRef({ fontSize, fontFamily, lineHeight });

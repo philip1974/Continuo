@@ -1,6 +1,6 @@
 # 编辑器光标样式 / 宽度 / 闪烁(VSCode editor.cursorStyle / cursorWidth / cursorBlinking)
 
-行为契约:**代码编辑器、Markdown 源码模式与冲突比较的光标默认是 2px 竖线(此前 CodeMirror 默认 1.2px,屏幕共享 / 高分屏下
+行为契约:**代码编辑器、Markdown 源码模式、冲突比较与搜索编辑器结果区的光标默认是 2px 竖线(此前 CodeMirror 默认 1.2px,屏幕共享 / 高分屏下
 几乎看不见);设置页「编辑器」可改光标样式(竖线 / 块 / 下划线 / 细竖线 / 空心块 / 细下划线)、竖线宽度(0 = 默认 2px,最宽一个字符)、
 闪烁方式(闪烁 / 平滑 / 渐隐 / 伸缩 / 不闪烁),改动即时生效。Markdown 编辑模式(原生光标)同步形状与是否闪烁。**
 
@@ -27,7 +27,7 @@ block 为 `--md-on-surface` 实心块 + `--md-surface` 重画的字,block-outlin
 |---|---|
 | `src/plugins/settings/core-setting-specs.ts` | `EDITOR_CURSOR_STYLE` / `EDITOR_CURSOR_WIDTH` / `EDITOR_CURSOR_BLINKING`(编辑器 tab 外观组) |
 | `src/panels/Editor/codemirror-cursor.ts` | `editorCursor(options)` CodeMirror 扩展(block 另挂光标层)、`blockCursorGlyph`、`lineCursorWidthPx`、`nativeCaretStyle`、`useEditorCursorOptions` |
-| `src/panels/Editor/CodeEditor.tsx` / `ConflictDiffPanel.tsx` | 光标 Compartment,设置变化 reconfigure |
+| `src/panels/Editor/CodeEditor.tsx` / `ConflictDiffPanel.tsx` / `src/panels/SearchEditor/SearchEditor.tsx` | 光标 Compartment,设置变化 reconfigure(搜索编辑器结果区:第 265 轮 B 组,规范见 `search-editor/view.spec.tsx`) |
 | `src/panels/Editor/MilkdownEditor.tsx` | 原生光标的 caret-shape / caret-animation |
 
 ## 规范文件
@@ -48,4 +48,5 @@ block 为 `--md-on-surface` 实心块 + `--md-surface` 重画的字,block-outlin
 
 `tests/e2e/presentation-mode.spec.ts`:代码编辑器光标 2px;改 cursorWidth 3 → 3px;改样式 underline → 光标层 2px 底边、CodeMirror 光标无左边框;
 block 在亮 / 暗 / 高对比度主题下像素采样:行尾空位的块与底色、块内字与块的对比度 ≥ 3:1。
+`tests/e2e/search-editor-cursor-tab-size.spec.ts`:搜索编辑器结果区光标 2px → cursorWidth 5 → 5px → block 块状光标。
 `tests/e2e/editor-gutter-selection-cursor.spec.ts`:underline / block-outline 在「文」前宽 = 「文」字宽、在 `a` 前 = `a` 字宽。

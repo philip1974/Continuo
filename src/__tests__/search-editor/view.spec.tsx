@@ -37,8 +37,12 @@ import { useWorkspaceStore } from '@/stores/workspace.store';
 import { createTab, useEditorStore } from '@/stores/editor.store';
 import { useSettingsValuesStore } from '@/plugins/settings/values-store';
 import {
+  EDITOR_CURSOR_BLINKING,
+  EDITOR_CURSOR_STYLE,
+  EDITOR_CURSOR_WIDTH,
   EDITOR_FONT_SIZE,
   EDITOR_SCROLL_BEYOND_LAST_LINE,
+  EDITOR_TAB_SIZE,
   EDITOR_WORD_WRAP,
   SEARCH_EDITOR_DOUBLE_CLICK,
 } from '@/plugins/settings/core-setting-specs';
@@ -327,6 +331,45 @@ describe('结果区跟随编辑器设置', () => {
     expect(view.contentDOM.style.paddingBottom).toBe('');
     act(() => useSettingsValuesStore.getState().setValue(EDITOR_SCROLL_BEYOND_LAST_LINE.id, true));
     expect(view.contentDOM.style.paddingBottom).not.toBe('');
+  });
+
+  /** 作用于结果视图的 CSS 规则(EditorView.theme 的作用域类在 view.dom 上)。 */
+  const resultsCss = (): string => {
+    const el = resultsView().dom;
+    const css = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n').replace(/\s+/g, ' ');
+    return Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+      .filter((m) => m[1]!.split(',').some((sel) => {
+        const cls = sel.trim().split(/\s+/)[0]!.split(/[.:>]/).filter(Boolean)[0];
+        return cls !== undefined && el.classList.contains(cls);
+      }))
+      .map((m) => `${m[1]!.trim()} { ${m[2]!.trim()} }`)
+      .join('\n');
+  };
+  const cursorLayer = () => resultsView().dom.querySelector<HTMLElement>('.cm-cursorLayer')!;
+
+  it('光标跟随 editor.cursorStyle / cursorWidth / cursorBlinking(同代码编辑器):默认 2px 竖线;运行时改宽度 / 块状 / 不闪烁即时生效(不重建视图)', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    const view = resultsView();
+    expect(resultsCss()).toMatch(/\.cm-cursor[^{]*\{[^}]*border-left-width: min\(2px, 1ch\)/);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_CURSOR_WIDTH.id, 5));
+    expect(resultsView()).toBe(view);
+    expect(resultsCss()).toMatch(/\.cm-cursor[^{]*\{[^}]*border-left-width: min\(5px, 1ch\)/);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_CURSOR_STYLE.id, 'block'));
+    expect(resultsCss()).toMatch(/\.cm-blockCursor[^{]*\{[^}]*background-color: var\(--md-on-surface\)/);
+    expect(cursorLayer().style.animationDuration).toBe('1000ms');
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_CURSOR_BLINKING.id, 'solid'));
+    expect(cursorLayer().style.animationDuration).toBe('0ms');
+  });
+
+  it('制表符宽度跟随 editor.tabSize(默认 4);运行时改即时生效(不重建视图),小数截断', () => {
+    mount('/w/s.code-search', serializeSearchEditor({ query: 'foo' }, RESULTS));
+    const view = resultsView();
+    expect(view.state.tabSize).toBe(4);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_TAB_SIZE.id, 2));
+    expect(resultsView()).toBe(view);
+    expect(view.state.tabSize).toBe(2);
+    act(() => useSettingsValuesStore.getState().setValue(EDITOR_TAB_SIZE.id, 8.7));
+    expect(view.state.tabSize).toBe(8);
   });
 });
 

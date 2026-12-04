@@ -1,5 +1,5 @@
 // 编辑器光标样式 / 宽度 / 闪烁(VSCode editor.cursorStyle / editor.cursorWidth / editor.cursorBlinking),作用于 CodeMirror 自绘光标
-//(drawSelection 的 .cm-cursorLayer):代码编辑器、Markdown 源码模式与冲突比较。
+//(drawSelection 的 .cm-cursorLayer):代码编辑器、Markdown 源码模式、冲突比较与搜索编辑器结果区。
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 //   src/vs/editor/browser/viewParts/viewCursors/viewCursor.ts —— line 默认 2px(cursorWidth 0)、> 0 取该宽且不超过一个半角字符宽,
 //     line-thin 1px;block / block-outline / underline / underline-thin 占一个字符宽,underline 2px、underline-thin 1px;

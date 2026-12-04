@@ -126,6 +126,14 @@ describe('设置项', () => {
     expect(coerceSettingValue(TERMINAL_LINE_HEIGHT, 0.5)).toBe(1);
     expect(coerceSettingValue(TERMINAL_LINE_HEIGHT, 99)).toBe(10);
   });
+
+  it('editor.fontSize 范围 6..100(VSCode EditorFontSize minimum / maximum 与 validate clamp 同):6 / 100 原样,5 / 101 夹到边界', () => {
+    expect([EDITOR_FONT_SIZE.min, EDITOR_FONT_SIZE.max]).toEqual([6, 100]);
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, 6)).toBe(6);
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, 100)).toBe(100);
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, 5)).toBe(6);
+    expect(coerceSettingValue(EDITOR_FONT_SIZE, 101)).toBe(100);
+  });
 });
 
 describe('取值规则', () => {
