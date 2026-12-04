@@ -98,7 +98,9 @@
   - `tests/e2e/editor-tab-force-reveal.spec.ts`
 - 刻意差异:在非活动组的 tab 上按下指针时焦点进组、先激活组(VSCode 标题区焦点不激活组,tab mousedown 直接打开该编辑器)。
   这次激活不滚入(否则 tab 栏在指针下滚走,click 落到别处、被点的 tab 选不中);随后选中被点的 tab 照常滚入(它本就可见)。
-  × / 图钉不取焦点,不在此列;松开 / 取消(拖走)时未被激活消耗的跳过撤销
+  × / 图钉不取焦点,不在此列;松开 / 取消(拖走)时未被激活消耗的跳过撤销。触摸点按(VSCode tab `TouchEventType.Tap` 直接
+  openEditor)的兼容 mousedown(焦点激活组)与 click 排在 pointerup 之后:撑到 click 再撤销(没有 click,如长按,兜底超时撤销);
+  触摸横滑 tab 栏(pointercancel)立即撤销,之后的组激活照常滚入(`tests/e2e/editor-tab-force-reveal.spec.ts` 触摸用例)
 - 不滚入的时机(用户把 tab 栏滚开后不被拉回;VSCode multiEditorTabsControl):
   - 点 tab 的 × / 中键关闭(`source = pointer`):跳过紧接着的一次滚入时机后复位(VSCode tab 关闭按钮 `onWillRun` / `AUXCLICK` 先
     `blockRevealActiveTabOnce`,连续点关时不每关一个就跳回活动 tab)。关闭非活动脏 tab 时先切到它再问(见 `editor-dirty-close/`),

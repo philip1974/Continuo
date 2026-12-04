@@ -506,18 +506,30 @@ export const EditorHeader = memo(function EditorHeader({
   useRevealActiveTab(tabsWrapper, revealKey, tabIdsKey, hostWindow, blockRevealOnce);
   // 本组不是本窗口的活动组时在 tab 上按下指针(× / 图钉不取焦点,除外):焦点进组激活它,这次激活不滚入 —— 否则同一按下事件里
   // tab 栏在指针下滚走,松开落到别的 tab、click 落空。随后选中被点的 tab 照常滚入(它本就可见)。松开 / 取消时未被激活消耗的
-  // 跳过撤销。VSCode:tab mousedown 直接打开该编辑器,标题区焦点不激活组,不会先把旧活动 tab 滚入。
+  // 跳过撤销。触摸点按的兼容 mousedown(焦点激活组)与 click 排在 pointerup 之后:撑到 click(没有 click 时兜底超时)再撤销;
+  // 横滑 tab 栏(pointercancel)照常立即撤销。VSCode:tab mousedown / TouchEventType.Tap 直接打开该编辑器,标题区焦点不激活组,
+  // 不会先把旧活动 tab 滚入。
   const skipPointerActivationReveal = (e: { target: EventTarget; currentTarget: HTMLElement }) => {
     const target = e.target as Element;
     if (!unfocused || !target.closest?.('[role=tab]') || target.closest('[role=button]')) return;
     blockRevealOnce.current = true;
     const doc = e.currentTarget.ownerDocument;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const release = () => {
       blockRevealOnce.current = false;
-      doc.removeEventListener('pointerup', release, true);
+      clearTimeout(timer);
+      doc.removeEventListener('pointerup', onUp, true);
       doc.removeEventListener('pointercancel', release, true);
+      doc.removeEventListener('click', release, true);
     };
-    doc.addEventListener('pointerup', release, true);
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerType !== 'touch') return release();
+      doc.removeEventListener('pointerup', onUp, true);
+      doc.removeEventListener('pointercancel', release, true);
+      doc.addEventListener('click', release, true);
+      timer = setTimeout(release, 500);
+    };
+    doc.addEventListener('pointerup', onUp, true);
     doc.addEventListener('pointercancel', release, true);
   };
 

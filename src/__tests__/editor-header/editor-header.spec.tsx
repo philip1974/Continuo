@@ -700,6 +700,48 @@ describe('EditorHeader — tab 栏溢出', () => {
       }
     });
 
+    // 触摸点按:兼容 mousedown(焦点进组激活它)与 click 排在 pointerup 之后 —— 跳过要撑到 click,否则激活照样把旧活动 tab 滚入。
+    // VSCode:tab 的 TouchEventType.Tap 直接 openEditor(被点的 tab 可见,不滚)。
+    it('非活动组:触摸点按可见 tab(激活在 pointerup 之后)→ 激活不滚入;选中被点的 tab;之后切到屏外 tab 照常滚入', () => {
+      const { tabs, nav, tabEls } = setupInactiveGroup();
+      try {
+        fireEvent.pointerDown(tabEls[1]!, { pointerType: 'touch' });
+        fireEvent.pointerUp(tabEls[1]!, { pointerType: 'touch' });
+        act(() => useEditorStore.getState().setActiveGroup('editor:2'));
+        expect(nav.scrollLeft).toBe(0);
+        fireEvent.click(tabEls[1]!);
+        expect(useEditorStore.getState().activeTabId).toBe(tabs[1]!.id);
+        expect(nav.scrollLeft).toBe(0);
+        act(() => useEditorStore.getState().switchTab(tabs[19]!.id, { groupId: 'editor:2' }));
+        expect(nav.scrollLeft).toBe(1700);
+      } finally {
+        cleanup();
+        useEditorStore.setState({ groups: [{ id: 'editor', tabIds: [], activeTabId: null }], activeGroupId: 'editor' });
+      }
+    });
+
+    it('非活动组:触摸按下后横滑(pointercancel)/ 松开后没有 click(兜底超时)→ 跳过不残留,之后激活组照常滚入', () => {
+      vi.useFakeTimers();
+      const { nav, tabEls } = setupInactiveGroup();
+      try {
+        fireEvent.pointerDown(tabEls[1]!, { pointerType: 'touch' });
+        fireEvent.pointerCancel(tabEls[1]!, { pointerType: 'touch' });
+        act(() => useEditorStore.getState().setActiveGroup('editor:2'));
+        expect(nav.scrollLeft).toBe(1700);
+        act(() => useEditorStore.getState().setActiveGroup('editor'));
+        nav.scrollLeft = 0;
+        fireEvent.pointerDown(tabEls[1]!, { pointerType: 'touch' });
+        fireEvent.pointerUp(tabEls[1]!, { pointerType: 'touch' });
+        act(() => vi.advanceTimersByTime(1000));
+        act(() => useEditorStore.getState().setActiveGroup('editor:2'));
+        expect(nav.scrollLeft).toBe(1700);
+      } finally {
+        vi.useRealTimers();
+        cleanup();
+        useEditorStore.setState({ groups: [{ id: 'editor', tabIds: [], activeTabId: null }], activeGroupId: 'editor' });
+      }
+    });
+
     // VSCode:主窗与辅助窗口的 EditorPart 各自 _activeGroup;子窗的组获焦不让主窗唯一的组 setActive,主窗 tab 栏不滚。
     it('有 popout 子窗:全局活动组在主窗组与子窗组间切换 → 主窗组(本窗口一直是活动组)tab 栏不动;打开落在主窗组时滚入', () => {
       const tabs = Array.from({ length: 20 }, (_, i) => tab({ id: `/f${i}.ts`, filePath: `/f${i}.ts` }));

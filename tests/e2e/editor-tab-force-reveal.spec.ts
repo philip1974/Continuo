@@ -170,3 +170,71 @@ test('组移到新窗口后,主窗 tab 栏滚开:点子窗编辑器、再点回�
   await settle(window);
   expect((await tabBar(list)).scrollLeft).toBe(0);
 });
+
+/** 两组(组 2 获焦),组 1 的 tab 栏滚到最左;返回组 1 的 tab 栏与已开触摸模拟的 CDP 会话。 */
+async function twoGroupsGroup1ScrolledAway(window: Page, workspaceRoot: string, electronApp: ElectronApplication) {
+  await openSixteen(window, workspaceRoot, electronApp);
+  const groups = window.locator('[data-editor-panel-root]');
+  await groups.nth(0).locator('.cm-content').click();
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(groups).toHaveCount(2, { timeout: 10_000 });
+  await expect(groups.nth(1).locator('.cm-content')).toBeFocused();
+  const list1 = groups.nth(0).getByRole('tablist', { name: EDITOR_TABS });
+  await expect.poll(async () => (await tabBar(list1)).max).toBeGreaterThan(0);
+  await scrollAway(list1);
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  const center = async (loc: Locator) => {
+    const b = (await loc.boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  return { groups, list1, cdp, center };
+}
+
+// 触摸点按:兼容 mousedown(焦点进组激活它)与 click 排在 pointerup 之后。VSCode:tab 的 TouchEventType.Tap 直接 openEditor。
+test('两组:组 2 获焦、组 1 的 tab 栏滚开后触摸点按组 1 可见的 tab → 选中它且 tab 栏不跳;之后 ⌃0 切到屏外 tab 照常滚入', async ({
+  window,
+  workspaceRoot,
+  electronApp,
+}) => {
+  const { groups, list1, cdp, center } = await twoGroupsGroup1ScrolledAway(window, workspaceRoot, electronApp);
+  const target = groups.nth(0).getByRole('tab', { name: name(2) });
+  const p = await center(target);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(target).toHaveAttribute('aria-selected', 'true');
+  await settle(window);
+  expect((await tabBar(list1)).scrollLeft).toBe(0);
+
+  await expect(groups.nth(0).locator('.cm-content')).toBeFocused();
+  await window.keyboard.press('Control+0');
+  await expect(groups.nth(0).getByRole('tab', { name: name(16) })).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(async () => (await tabBar(list1)).activeInView).toBe(true);
+});
+
+test('两组:触摸在组 1 的 tab 上横滑 tab 栏(pointercancel)→ 不残留跳过,之后点组 1 编辑区激活它照常滚入', async ({
+  window,
+  workspaceRoot,
+  electronApp,
+}) => {
+  const { groups, list1, cdp, center } = await twoGroupsGroup1ScrolledAway(window, workspaceRoot, electronApp);
+  const p = await center(groups.nth(0).getByRole('tab', { name: name(3) }));
+  await window.evaluate(() => {
+    (globalThis as { __cancels?: number }).__cancels = 0;
+    document.addEventListener('pointercancel', () => (globalThis as { __cancels?: number }).__cancels!++, true);
+  });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] });
+  for (let dx = 20; dx <= 200; dx += 20) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x - dx, y: p.y }] });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  expect(await window.evaluate(() => (globalThis as { __cancels?: number }).__cancels)).toBeGreaterThan(0);
+  await settle(window);
+  expect((await tabBar(list1)).activeInView).toBe(false);
+  await expect(groups.nth(1).locator('.cm-content')).toBeFocused();
+
+  const cm1 = groups.nth(0).locator('.cm-content');
+  await cm1.click();
+  await expect(cm1).toBeFocused();
+  await expect.poll(async () => (await tabBar(list1)).activeInView).toBe(true);
+});
