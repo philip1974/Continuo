@@ -58,40 +58,35 @@ export async function dragSidebarResize(window: Page, deltaX: number): Promise<v
   if (!box) throw new Error('sidebar resize handle box null');
   const startX = box.x + box.width / 2;
   const startY = box.y + box.height / 2;
-  await handle.evaluate(
-    (el, coords) => {
-      el.dispatchEvent(
-        new MouseEvent('mousedown', {
-          clientX: coords.startX,
-          clientY: coords.startY,
-          button: 0,
-          buttons: 1,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      document.dispatchEvent(
-        new MouseEvent('mousemove', {
-          clientX: coords.startX + coords.deltaX,
-          clientY: coords.startY,
-          button: 0,
-          buttons: 1,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      document.dispatchEvent(
-        new MouseEvent('mouseup', {
-          clientX: coords.startX + coords.deltaX,
-          clientY: coords.startY,
-          button: 0,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    },
-    { startX, startY, deltaX },
-  );
+  // 真实鼠标(分隔条听 pointer 事件;合成 MouseEvent 不产生 pointer 事件)
+  await window.mouse.move(startX, startY);
+  await window.mouse.down();
+  await window.mouse.move(startX + deltaX, startY, { steps: 4 });
+  await window.mouse.up();
+}
+
+/** 触摸拖动侧栏分隔条(CDP 触摸事件:只产生 pointer / touch 事件,没有兼容 mousemove)。 */
+export async function touchDragSidebarResize(window: Page, deltaX: number): Promise<void> {
+  const handle = sidebarResizeHandle(window);
+  await expect(handle).toBeVisible({ timeout: 10_000 });
+  const box = await handle.boundingBox();
+  if (!box) throw new Error('sidebar resize handle box null');
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + box.height / 2);
+  const cdp = await window.context().newCDPSession(window);
+  try {
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 6; i += 1) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: x + Math.round((deltaX * i) / 6), y }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await cdp.detach();
+  }
 }
 
 /**

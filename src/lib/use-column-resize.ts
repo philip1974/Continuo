@@ -25,40 +25,49 @@ export function computeNewWidth(
 export interface ColumnResizeOptions {
   /** 起拖时读当前宽度. */
   getCurrent: () => number;
-  /** mousemove 写新宽度. */
+  /** pointermove 写新宽度. */
   setCurrent: (next: number) => void;
   min: number;
   max: number;
 }
 
 /**
- * 返回 mousedown handler,绑到拖拽 div。
- * 内部注册 document mousemove/mouseup,拖动期间全局强制 col-resize 光标(forceDragCursor)、body userSelect=none 防误选文本;
- * 窗口失焦(收不到 mouseup)同样结束。
+ * 返回 pointerdown handler,绑到拖拽 div(该 div 须 `touch-action: none`,否则触摸拖动被浏览器当滚动手势 pointercancel)。
+ * 用 pointer 事件而非 mouse 事件:触摸拖动不产生兼容 mousemove(VSCode sash.ts 另走 Gesture 触摸路径,这里 pointer 事件一套覆盖)。
+ * 内部注册 document pointermove/pointerup/pointercancel,拖动期间全局强制 col-resize 光标(forceDragCursor)、body userSelect=none 防误选文本;
+ * 窗口失焦(收不到 pointerup)同样结束。
  */
 export function useColumnResize(opts: ColumnResizeOptions) {
   const optsRef = useRef(opts);
   optsRef.current = opts;
 
-  return useCallback((e: React.MouseEvent) => {
+  return useCallback((e: React.PointerEvent<HTMLElement>) => {
     e.preventDefault();
     const { getCurrent, setCurrent, min, max } = optsRef.current;
     const startX = e.clientX;
     const startW = getCurrent();
+    // 指针移出窗口也继续收到 pointermove / pointerup
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // 指针已不活动(InvalidPointerId 等):仍按 document 监听拖动
+    }
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       setCurrent(computeNewWidth(startX, startW, ev.clientX, min, max));
     };
     const releaseCursor = forceDragCursor(document, 'col-resize');
     const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.removeEventListener('pointercancel', onUp);
       window.removeEventListener('blur', onUp);
       releaseCursor();
       document.body.style.userSelect = '';
     };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onUp);
     window.addEventListener('blur', onUp);
     document.body.style.userSelect = 'none';
   }, []);

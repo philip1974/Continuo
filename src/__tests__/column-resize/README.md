@@ -1,7 +1,7 @@
 # column-resize (Sidebar 拖拽改宽)
 
 行为契约:**侧栏拖拽改宽的纯函数层**。React hook(useColumnResize)是薄壳,
-绑 mousedown / mousemove / mouseup,业务逻辑都在 `computeNewWidth` / `clampWidth`。
+绑 pointerdown / pointermove / pointerup / pointercancel,业务逻辑都在 `computeNewWidth` / `clampWidth`。
 
 ## 模块
 
@@ -23,5 +23,5 @@
 
 ## 不在本主题验证
 
-- React hook 的 mousedown / mousemove / mouseup 事件绑定(留 E2E)
+- React hook 的 pointer 事件绑定(`use-column-resize` 主题 + E2E)
 - document.body.style 副作用(同上)

@@ -156,7 +156,8 @@ function ExplorerSidebarResizer() {
       aria-valuemin={SIDEBAR_MIN_WIDTH}
       aria-valuemax={max}
       aria-valuenow={displayWidth}
-      onMouseDown={startResize}
+      // pointer 事件 + touch-none:触摸也能拖(只听 mouse 事件时触摸拖动无兼容 mousemove;同 dock 分隔条)
+      onPointerDown={startResize}
       onKeyDown={(e) => {
         // 带 ⌘ / Ctrl / Alt 的方向键交给全局绑定(如 ⌥⌘← / ⌥⌘→ 切编辑器),不调宽
         if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -171,7 +172,7 @@ function ExplorerSidebarResizer() {
         }
       }}
       title={resizeLabel}
-      className="absolute top-0 right-0 z-10 h-full w-1 cursor-col-resize bg-transparent transition-colors hover:bg-sash-hover focus-visible:bg-focus-ring/60 focus-visible:outline-none"
+      className="absolute top-0 right-0 z-10 h-full w-1 cursor-col-resize touch-none bg-transparent transition-colors hover:bg-sash-hover focus-visible:bg-focus-ring/60 focus-visible:outline-none"
     />
   );
 }

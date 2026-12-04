@@ -97,12 +97,12 @@ describe('侧栏宽度受窗口宽约束', () => {
     const { container } = render(<ExplorerSidebar />);
     setWindowWidth(640);
     const sep = container.querySelector('[role=separator]') as HTMLDivElement;
-    fireEvent.mouseDown(sep, { clientX: 100 });
-    fireEvent.mouseMove(document, { clientX: 300 });
+    fireEvent.pointerDown(sep, { clientX: 100 });
+    fireEvent.pointerMove(document, { clientX: 300 });
     expect(useLayoutUiStore.getState().sidebarWidth).toBe(640 - EDITOR_MIN_WIDTH);
-    fireEvent.mouseMove(document, { clientX: 90 });
+    fireEvent.pointerMove(document, { clientX: 90 });
     expect(useLayoutUiStore.getState().sidebarWidth).toBe(640 - EDITOR_MIN_WIDTH - 10);
-    fireEvent.mouseUp(document);
+    fireEvent.pointerUp(document);
   });
 });
 

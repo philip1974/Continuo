@@ -28,7 +28,8 @@
 
 - 渲染 <aside style={ width }>
 - 内含 <Explorer />(无 workspace 时为 EmptyWorkspace)
-- 拖拽条 div(cursor-col-resize)
+- 拖拽条 div(cursor-col-resize、`touch-none`;`onPointerDown` → useColumnResize:鼠标与触摸都能拖 —— 第 251 轮此前只听
+  mousedown,触摸拖动无兼容 mousemove、宽度不变;e2e `sidebar-drag-resize` 用 CDP 触摸拖 60px)
 
 ### 窄窗口让位(同 VSCode)
 
