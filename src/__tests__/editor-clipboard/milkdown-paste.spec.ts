@@ -49,6 +49,7 @@ afterEach(async () => {
 function paste(view: EditorView, data: Record<string, string>): void {
   const e = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
   e.clipboardData = { files: [], types: Object.keys(data), getData: (t: string) => data[t] ?? '' };
+  view.dom.focus(); // 真实粘贴时编辑区有焦点(无焦点的粘贴见下方「焦点不在编辑器」)
   view.dom.dispatchEvent(e);
 }
 
@@ -194,5 +195,64 @@ describe('复制的纯文本', () => {
     const text = copiedText(view);
     expect(text).toContain('**Bold**');
     expect(text).toContain('[link](https://x.example/p)');
+  });
+});
+
+describe('焦点不在编辑器(DOM 选区仍留在正文 / 代码块里:焦点在 tab / 树行 / Modal 按钮)', () => {
+  function clip(target: Element, type: 'copy' | 'cut' | 'paste'): { e: Event; written: Map<string, string> } {
+    const written = new Map<string, string>();
+    const e = new Event(type, { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
+    e.clipboardData = {
+      files: [],
+      types: type === 'paste' ? ['text/plain'] : [],
+      getData: (t: string) => (type === 'paste' && t === 'text/plain' ? 'P' : ''),
+      clearData: () => written.clear(),
+      setData: (t: string, v: string) => written.set(t, v),
+    };
+    target.dispatchEvent(e);
+    return { e, written };
+  }
+
+  it('正文选区:复制 / 剪切 / 粘贴都阻止默认、不写剪贴板、不改文档;焦点回到编辑区后照常', async () => {
+    const { crepe, view } = await open('# Title\n\nbody\n');
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 6)));
+    const button = document.body.appendChild(document.createElement('button'));
+    button.focus();
+    for (const type of ['copy', 'cut', 'paste'] as const) {
+      const { e, written } = clip(view.dom.querySelector('h1')!, type);
+      expect(e.defaultPrevented).toBe(true);
+      expect(written.size).toBe(0);
+    }
+    expect(crepe.getMarkdown()).toBe('# Title\n\nbody\n');
+    view.dom.focus();
+    const { written } = clip(view.dom.querySelector('h1')!, 'cut');
+    expect(written.get('text/plain')).toBe('Title');
+    expect(crepe.getMarkdown()).not.toContain('Title');
+  });
+
+  it('代码块(内嵌 CodeMirror)里的选区:同样不复制 / 剪切 / 粘贴;焦点在代码块编辑器里照常', async () => {
+    const { crepe, view } = await open('```js\nlet a = 1;\n```\n');
+    await vi.waitFor(() => expect(view.dom.querySelector('.milkdown-code-block .cm-content')).not.toBeNull());
+    const content = view.dom.querySelector<HTMLElement>('.milkdown-code-block .cm-content')!;
+    const button = document.body.appendChild(document.createElement('button'));
+    button.focus();
+    for (const type of ['copy', 'cut', 'paste'] as const) {
+      const { e, written } = clip(content, type);
+      expect(e.defaultPrevented).toBe(true);
+      expect(written.size).toBe(0);
+    }
+    expect(crepe.getMarkdown()).toBe('```js\nlet a = 1;\n```\n');
+    content.focus();
+    clip(content, 'paste');
+    expect(crepe.getMarkdown()).toContain('P');
+  });
+
+  it('只读预览不拦(预览不可获焦,复制靠选区;见上方「复制的纯文本」)', async () => {
+    const { crepe, view } = await open('# Title\n');
+    crepe.setReadonly(true);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 6)));
+    document.body.appendChild(document.createElement('button')).focus();
+    const { written } = clip(view.dom.querySelector('h1')!, 'copy');
+    expect(written.get('text/plain')).toBe('Title');
   });
 });

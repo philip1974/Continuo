@@ -381,7 +381,15 @@ for (const verbatim of [true, false]) {
       b.view.dispatch(b.view.state.tr.setSelection(TextSelection.create(b.view.state.doc, posAfter(b.view, 'See '))));
       const e = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
       e.clipboardData = { files: [], types: ['text/plain'], getData: (t: string) => (t === 'text/plain' ? 'https://example.com/x' : '') };
+      // 真实粘贴时编辑区有焦点(无焦点的粘贴不作用于文档,见 editor-clipboard)。获焦后:粘贴经上传插件的 instanceof ClipboardEvent、
+      // 虚拟光标插件量 Range 矩形 —— jsdom 都没有,补上(同 editor-milkdown-structure-writeback/harness、editor-clipboard/milkdown-paste)
+      const g = globalThis as unknown as { ClipboardEvent?: typeof Event };
+      if (!g.ClipboardEvent) g.ClipboardEvent = class ClipboardEvent extends Event {};
+      Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+      Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+      b.view.dom.focus();
       b.view.dom.dispatchEvent(e);
+      b.view.dom.blur();
       expect(links(b.view)).toEqual([['https://example.com/x', 'https://example.com/x']]);
       expect(b.crepe.getMarkdown()).toBe('See https://example.com/x now\n');
     });

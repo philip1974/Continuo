@@ -70,6 +70,7 @@ function press(view: EditorView, init: KeyboardEventInit): boolean {
 function paste(view: EditorView, data: Record<string, string>): void {
   const e = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown };
   e.clipboardData = { files: [], types: Object.keys(data), getData: (t: string) => data[t] ?? '' };
+  view.dom.focus(); // 真实粘贴时编辑区有焦点(无焦点的粘贴不作用于文档,见 editor-clipboard)
   view.dom.dispatchEvent(e);
 }
 

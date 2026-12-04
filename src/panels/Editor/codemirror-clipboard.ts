@@ -14,6 +14,8 @@
 // - 复制带语法高亮的 HTML(VSCode editor.copyWithSyntaxHighlighting 默认开;见 copy-html.ts)。
 // - 粘贴 / 剪切前后各断开撤销(VSCode 粘贴 / 剪切 shouldPushStackElementBefore / After):紧接着的输入不与它合成一次撤销。
 // 外部粘贴(无元数据)只多了撤销断点,插入位置不变。只认 clipboardData 可用的事件(Chromium 总可用),否则交还 CodeMirror 原处理。
+// - 编辑区没有焦点(焦点在 tab / 树 / Modal,DOM 选区仍留在编辑器里)→ 复制 / 剪切 / 粘贴都不作用于编辑器(VSCode 只在
+//   hasTextFocus 时执行编辑器剪贴板;见 lacksClipboardFocus)。Markdown 编辑模式(含代码块)同,见 milkdown-writing-keys。
 // BDD: src/__tests__/editor-clipboard/
 
 import {
@@ -245,15 +247,32 @@ function onPaste(view: EditorView, event: ClipboardEvent): boolean {
 }
 
 /**
+ * 剪贴板事件发生时焦点不在该编辑器(editorRoot 内):焦点已移到 tab / 树行 / Modal 按钮,或点了 user-select:none 的元素,
+ * DOM 选区仍留在编辑器里 —— Chromium 把 copy / cut / paste 派发给选区所在的可编辑元素。调用方此时阻止该事件(不复制 / 剪切 /
+ * 粘贴编辑器内容;阻止默认后剪贴板只写入空数据 = 不变)。VSCode 编辑器剪贴板只在编辑器 hasTextFocus() 时执行,否则对焦点元素
+ * 原生执行(src/vs/editor/contrib/clipboard/browser/clipboard.ts);焦点元素不可编辑 → 无作用。按所在文档(popout 子窗同)的
+ * activeElement 判断,不看窗口是否获焦(document.hasFocus)。
+ */
+export function lacksClipboardFocus(editorRoot: Element): boolean {
+  const active = editorRoot.ownerDocument.activeElement;
+  return active === null || !editorRoot.contains(active);
+}
+
+/**
  * 复制 / 剪切 / 粘贴处理(Prec.lowest:排在其它扩展的粘贴处理之后 —— 如 Markdown 粘贴图片;仍先于 CodeMirror 内建处理)。
  * 不判断 DOM 选区是否在本编辑器内:CodeMirror 内建处理那一判断是为嵌在 ProseMirror 里的情形,CodeEditor 不嵌套。
+ * 编辑区没有焦点时(见 lacksClipboardFocus)最先截下(Prec.highest;返回 true = 阻止默认、不再交给其它处理)。
  */
 export function editorClipboard(opts: EditorClipboardOptions): Extension {
-  return Prec.lowest(
-    EditorView.domEventHandlers({
-      copy: (event, view) => onCopy(view, event, opts),
-      cut: (event, view) => onCopy(view, event, opts),
-      paste: (event, view) => onPaste(view, event),
-    }),
-  );
+  const unfocused = (_event: ClipboardEvent, view: EditorView): boolean => lacksClipboardFocus(view.contentDOM);
+  return [
+    Prec.highest(EditorView.domEventHandlers({ copy: unfocused, cut: unfocused, paste: unfocused })),
+    Prec.lowest(
+      EditorView.domEventHandlers({
+        copy: (event, view) => onCopy(view, event, opts),
+        cut: (event, view) => onCopy(view, event, opts),
+        paste: (event, view) => onPaste(view, event),
+      }),
+    ),
+  ];
 }

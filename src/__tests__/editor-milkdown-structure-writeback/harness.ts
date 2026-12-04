@@ -131,6 +131,7 @@ export function paste(view: EditorView, data: { html?: string; text?: string }):
   if (!g.ClipboardEvent) g.ClipboardEvent = class ClipboardEvent extends Event {};
   const ev = new g.ClipboardEvent('paste', { bubbles: true, cancelable: true });
   Object.defineProperty(ev, 'clipboardData', { value: dt });
+  view.dom.focus(); // 真实粘贴时编辑区有焦点(无焦点的粘贴不作用于文档,见 editor-clipboard)
   view.dom.dispatchEvent(ev);
 }
 

@@ -10,7 +10,7 @@
 | `src/panels/Editor/copy-html.ts` | 带语法高亮的 HTML(格式照 VSCode getRichTextToCopy / tokenizeLineToHTML) |
 | `src/panels/Editor/codemirror-basic-setup.ts` | 把上面的处理装进 basicSetup(读设置 `editor.copyWithSyntaxHighlighting`) |
 | `src/panels/Editor/milkdown-paste.ts` | Milkdown 粘贴撤销断点、代码编辑器来的内容按 Markdown 解析、网页 HTML 的图片 title / 代码块语言 |
-| `src/panels/Editor/milkdown-writing-keys.ts` | Milkdown 复制的纯文本(预览为渲染文字、单元格为 TSV)、预览 ⌘A 只选预览 |
+| `src/panels/Editor/milkdown-writing-keys.ts` | Milkdown 复制的纯文本(预览为渲染文字、单元格为 TSV)、预览 ⌘A 只选预览、编辑模式无焦点时截下剪贴板事件 |
 | `src/panels/Editor/MilkdownEditor.tsx` | 代码块「复制」按钮改走缓存的剪贴板(捕获阶段截下 click) |
 
 ## 行为
@@ -80,3 +80,21 @@
 
 端到端 `tests/e2e/markdown-preview-copy-focus.spec.ts`:主窗口 / popout 子窗预览里点代码块「复制」剪贴板为代码内容;预览三击段落
 ⌘C 得到渲染文字,编辑模式仍为 Markdown 源码;三击含行内公式的段落 ⌘C 含 `$…$`;预览 ⌘A ⌘C 为整篇渲染文字、不含界面文字;Tab 到代码块「复制」按钮后 ⌘A ⌘C 同。
+
+### 6. 焦点不在编辑器时不作用于编辑器(`clipboard-copy-paste.spec.ts`、`milkdown-paste.spec.ts`)
+
+焦点移到编辑器 tab / 资源管理器树行 / 「是否保存」Modal 按钮(或点了 `user-select:none` 的元素)后,DOM 选区仍留在编辑区,
+Chromium 照样把 copy / cut / paste 派发给它(⌘C / ⌘X / ⌘V 与菜单「编辑 → 剪切 / 复制 / 粘贴」同路)。VSCode 编辑器剪贴板只在
+编辑器 `hasTextFocus()` 时执行,否则对焦点元素原生执行(`src/vs/editor/contrib/clipboard/browser/clipboard.ts`)—— 焦点元素不可编辑、
+无可复制内容,什么也不发生。
+
+- 判定:事件发生时所在文档(主窗 / popout 子窗)的 `activeElement` 不在编辑区内(CodeMirror 为 `contentDOM`;Milkdown 为编辑根,
+  其中代码块的 CodeMirror 与代码块工具条输入框算在内);不看窗口是否获焦
+- 代码编辑器(代码文件、Markdown 源码模式、冲突比较、搜索编辑器结果:装了 `editorClipboard` 的 CodeMirror)与 Markdown 编辑模式
+  (正文与代码块):阻止该事件 —— 复制 / 剪切不写剪贴板(剪贴板保持原样)、剪切 / 粘贴不改文档
+- Markdown 只读预览不拦(预览不可获焦,靠选区复制,见第 4 条)
+- 编辑区有焦点时照常(上面各条)
+
+端到端 `tests/e2e/editor-clipboard-unfocused.spec.ts`:代码编辑器选中一行后 tab / 树行获焦,⌘C / ⌘X / ⌘V 与菜单剪切 / 复制 / 粘贴后
+剪贴板与文档都不变;脏文件 ⌘W 的「是否保存」Modal 里 ⌘V / 菜单粘贴不改背后的文档;Markdown 编辑模式选中标题文字后 tab / 树行获焦同样不变;
+回到编辑器照常复制粘贴。

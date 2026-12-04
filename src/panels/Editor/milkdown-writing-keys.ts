@@ -50,6 +50,7 @@ import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/table
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
 import { pasteEditorCopyAsMarkdown, pasteRepairedSlice } from './milkdown-paste';
+import { lacksClipboardFocus } from './codemirror-clipboard';
 import { moveBlock, toggleTaskItem } from './milkdown-block-move';
 import {
   breaksTable,
@@ -331,6 +332,7 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
     'Mod-Alt-ArrowUp': moveBlock(-1, true),
     'Mod-Alt-ArrowDown': moveBlock(1, true),
   });
+  const CLIPBOARD_EVENTS = ['copy', 'cut', 'paste'] as const;
   // 链接框确认后 Crepe 在下一帧直接 DOM focus 编辑区(不经 view.focus,链接框聚焦期间 DOM 选区没跟着收起):这次聚焦时
   // 按 state 里已收起的选区写回 DOM 选区,否则随后的 selectionchange 把光标读成文首
   let resyncOnFocusUntil = 0;
@@ -366,13 +368,23 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
         event.clipboardData.setData('text/html', dom.innerHTML);
         event.clipboardData.setData('text/plain', text);
       };
+      // 编辑模式下焦点不在编辑器里(焦点在 tab / 树 / Modal,DOM 选区仍留在正文或代码块里,Chromium 照样把事件派给它)→
+      // 复制 / 剪切 / 粘贴不作用于文档(同代码编辑器,见 codemirror-clipboard lacksClipboardFocus)。在根上捕获:先于代码块
+      // CodeMirror 与 ProseMirror 自己的处理;焦点在代码块编辑器 / 其工具条输入框里(根内)照常。
+      const onClipboard = (event: ClipboardEvent): void => {
+        if (!view.editable || !lacksClipboardFocus(view.dom)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      };
       view.dom.addEventListener('keydown', onKeyDown, true);
       view.dom.addEventListener('copy', onCopy, true);
+      for (const type of CLIPBOARD_EVENTS) view.dom.addEventListener(type, onClipboard, true);
       return {
         update: (v, prev) => reveal.update(v, prev),
         destroy: () => {
           view.dom.removeEventListener('keydown', onKeyDown, true);
           view.dom.removeEventListener('copy', onCopy, true);
+          for (const type of CLIPBOARD_EVENTS) view.dom.removeEventListener(type, onClipboard, true);
           follower.setView(null);
         },
       };

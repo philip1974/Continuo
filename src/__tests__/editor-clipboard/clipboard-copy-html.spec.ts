@@ -97,6 +97,7 @@ function copyFrom(doc: string, ranges: [number, number][], extensions: Extension
   const data = new FakeDataTransfer();
   const e = new Event('copy', { bubbles: true, cancelable: true });
   Object.defineProperty(e, 'clipboardData', { value: data });
+  view.contentDOM.focus(); // 真实复制时编辑区有焦点(无焦点不复制,见 clipboard-copy-paste.spec)
   view.contentDOM.dispatchEvent(e);
   return data;
 }

@@ -183,8 +183,44 @@ function mount(doc: string, anchor: number, extra: Extension[] = []): EditorView
     }),
     parent: document.body,
   });
+  view.contentDOM.focus(); // 真实的复制 / 粘贴发生在编辑区有焦点时(无焦点见下方「焦点不在编辑器」)
   return view;
 }
+
+describe('焦点不在编辑器(DOM 选区仍留在编辑区:焦点在 tab / 树行 / Modal 按钮)', () => {
+  function focusElsewhere(): HTMLButtonElement {
+    const button = document.body.appendChild(document.createElement('button'));
+    button.focus();
+    return button;
+  }
+
+  it('复制 / 剪切:不写编辑器内容、不删文档,阻止默认(剪贴板不变);粘贴:不改文档', () => {
+    const v = mount('one\ntwo', 5);
+    const button = focusElsewhere();
+    for (const type of ['copy', 'cut', 'paste'] as const) {
+      const data = new FakeDataTransfer();
+      if (type === 'paste') data.setData('text/plain', 'P');
+      const e = clipboardEvent(type, data);
+      v.contentDOM.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(true);
+      expect(data.getData(EDITOR_CLIPBOARD_MIME)).toBe('');
+      expect(type === 'paste' || data.types.length === 0).toBe(true);
+    }
+    expect(v.state.doc.toString()).toBe('one\ntwo');
+    button.remove();
+  });
+
+  it('焦点回到编辑区后照常', () => {
+    const v = mount('one\ntwo', 5);
+    focusElsewhere().remove();
+    v.contentDOM.focus();
+    const data = new FakeDataTransfer();
+    data.setData('text/plain', 'P');
+    v.contentDOM.dispatchEvent(clipboardEvent('paste', data));
+    expect(v.state.doc.toString()).toMatch(/^one\n.*P/);
+    expect(v.state.doc.length).toBe('one\ntwo'.length + 1);
+  });
+});
 
 describe('DOM 事件', () => {
   it('⌘C 无选区:剪贴板 = 整行 + 换行,另带元数据;阻止默认', () => {
