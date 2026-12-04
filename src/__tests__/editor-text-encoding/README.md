@@ -70,7 +70,8 @@
 - 更改文件编码:第一步「通过编码重新打开 / 通过编码保存」,第二步选编码(重新打开不列 UTF-8 with BOM)。
   - 重新打开:脏 tab 先确认「放弃更改并重新打开」;同编码且不脏 → 无操作。「同编码」与显示的编码比(含待写编码,VSCode
     `isNewEncoding` 比 `preferredEncoding`):有待写编码时选磁盘编码 → 按它重读并丢弃待写编码(此前判为无操作,第一百三十三轮)。
-  - 保存:成功后 tab 改为该编码;写失败(写保护 `FS_READONLY` / 磁盘已被外部修改 `EDITOR_DISK_CHANGED` / 目录被删、无权限、IO 等,
+  - 保存:成功后 tab 改为该编码;写失败(写保护 `FS_READONLY` / 磁盘已被外部修改 `EDITOR_DISK_CHANGED` / 父路径不是目录(目录被删
+    会照 VSCode `fileService.writeFile` → `mkdirp` 重建而不失败,见 editor-orphaned-tab)、无权限、IO 等,
     表示不了的字符除外)照 VSCode `setEncodingInternal(Encode)`(先 `updatePreferredEncoding` 并置脏再保存),所选编码记为 tab 的待写编码
     `pendingEncoding` 并置脏,交给所在编辑器组面板走与 ⌘S 相同的保存流程(写保护 / 冲突覆盖确认框;一般写入错误提示附「另存为… /
     重试」,重试按所选编码写 —— 此前只有只读 / 冲突记下所选编码,其它失败提示无按钮、编码丢弃、tab 不脏,第一百七十四轮 B 组);

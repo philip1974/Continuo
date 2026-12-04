@@ -189,7 +189,9 @@ test('状态栏选 CRLF 后焦点回编辑器:⌘Z 撤销行尾变更、打字�
 
 // 第一百七十四轮 B 组:「通过编码保存」遇只读 / 冲突以外的失败(目录被移走)此前所选编码丢弃、tab 不脏、提示无按钮,之后 ⌘S 按旧编码写
 //(VSCode setEncodingInternal 先记新编码并置脏,一般写入错误给 Retry / Save As…)
-test('目录被移走后「通过编码保存」UTF-16 LE 失败 → 状态栏显示新编码、tab 脏、提示有重试;恢复目录后重试写出 UTF-16 LE', async ({
+// 只移走目录不够:保存时父目录缺失会照 VSCode fileService.writeFile → mkdirp 重建(第 226 轮),不再失败;
+// 移走后在原处放同名普通文件(父路径不是目录 → 仍报错),恢复时先删占位文件(同 editor-save-as failSave)。
+test('目录被移走并在原处放同名文件后「通过编码保存」UTF-16 LE 失败 → 状态栏显示新编码、tab 脏、提示有重试;恢复目录后重试写出 UTF-16 LE', async ({
   window,
   workspaceRoot,
 }) => {
@@ -201,12 +203,14 @@ test('目录被移走后「通过编码保存」UTF-16 LE 失败 → 状态栏�
   await pick(window, 'save').click();
   await expect(pick(window, 'utf16le')).toBeVisible();
   renameSync(dir, `${dir}-moved`);
+  writeFileSync(dir, '');
   await pick(window, 'utf16le').click();
   const retry = window.locator('.toast').getByRole('button', { name: /^(Retry|重试|다시 시도)$/ });
   await expect(retry).toBeVisible({ timeout: 10_000 });
   await expect(window.locator('.toast').getByRole('button', { name: /^(Save As…|另存为…|다른 이름으로 저장…)$/ })).toBeVisible();
   await expect(encodingItem(window)).toHaveText('UTF-16 LE');
   await expect(editorTabItem(window, /^n\.txt/)).toHaveAttribute('data-dirty', 'true');
+  rmSync(dir);
   renameSync(`${dir}-moved`, dir);
   await retry.click();
   await expect.poll(() => bytesOf(file), { timeout: 5_000 }).toEqual([...LE_BOM, ...utf16le('note\n')]);
