@@ -326,6 +326,13 @@ function ConsoleSection({
   const [expression, setExpression] = useState('');
   // 历史游标:consoleHistory.length = 不在历史里(正在输入新内容)。
   const historyIndexRef = useRef(consoleHistory.length);
+  // ↑ / ↓ 是否翻历史(VSCode repl.ts setHistoryNavigationEnablement):输入框为空、或内容是刚翻出未改动时才翻;
+  // 用户输入 / 改动后不翻(草稿不被覆盖,↑ / ↓ 照常移动光标)。
+  const historyNavRef = useRef(true);
+  const changeExpression = (value: string): void => {
+    historyNavRef.current = value === '';
+    setExpression(value);
+  };
   const logRef = useRef<HTMLDivElement>(null);
   // 是否跟随底部。只按用户滚动改(见 user-scroll-intent):弹出到 popout 子窗 / 收回主窗时 scrollTop 归零的 scroll 事件不算。
   // 跟随时标 data-keep-scroll-bottom,重新显示 / 搬家后由 keepScrollWhileHidden 写回到底部。
@@ -370,6 +377,7 @@ function ConsoleSection({
     historyIndexRef.current = next;
     const value = consoleHistory[next] ?? '';
     setExpression(value);
+    historyNavRef.current = true;
     if (value !== '') announce(value, { doc: getAnnouncingDocument() });
     return true;
   };
@@ -469,18 +477,18 @@ function ConsoleSection({
           value={expression}
           placeholder={t('panels.debug.console.input_placeholder')}
           aria-label={t('panels.debug.console.input_aria')}
-          onChange={(e) => setExpression(e.currentTarget.value)}
+          onChange={(e) => changeExpression(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-              if (navigateHistory(e.key === 'ArrowUp')) e.preventDefault();
+              if (historyNavRef.current && navigateHistory(e.key === 'ArrowUp')) e.preventDefault();
               return;
             }
             if (e.key !== 'Enter') return;
             const text = expression.trim();
             if (text === '') return;
             e.preventDefault();
-            setExpression('');
+            changeExpression('');
             rememberConsoleInput(text);
             historyIndexRef.current = consoleHistory.length;
             setStick(true);

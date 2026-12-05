@@ -2,6 +2,8 @@
 // BDD: plugin-output-channel(见同目录 README)。
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import { LockIcon } from '@/lib/ui-icons';
 
 vi.mock('@/lib/co-api', () => ({
   coApi: {
@@ -242,6 +244,20 @@ describe('输出面板', () => {
     expect(lock.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(lock);
     expect(view.getByRole('button', { name: 'Turn Auto Scrolling On' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  // VSCode output.contribution.ts registerToggleAutoScrollAction:未锁定 icon = lock(点了即锁上),锁定(toggled)icon = unlock。
+  it('自动滚动按钮图标:未锁定显示锁(lock),锁定后显示开锁(unlock)', () => {
+    ensureOutputChannel('a', 'Alpha', null);
+    const svgOf = (el: ReactElement) => render(el).container.querySelector('svg')!.innerHTML;
+    const lockSvg = svgOf(<LockIcon size={14} locked />);
+    const unlockSvg = svgOf(<LockIcon size={14} locked={false} />);
+    const view = render(<Output />);
+    const button = () => view.getByRole('button', { name: /Turn Auto Scrolling (On|Off)/ });
+    expect(button().querySelector('svg')!.innerHTML).toBe(lockSvg);
+    fireEvent.click(button());
+    expect(button().getAttribute('aria-pressed')).toBe('true');
+    expect(button().querySelector('svg')!.innerHTML).toBe(unlockSvg);
   });
 
   // 频道名在窄面板里被截断:悬停提示显示当前频道全名(VSCode 输出视图 selectBox 悬停显示选中项全文),切换后跟随

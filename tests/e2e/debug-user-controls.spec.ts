@@ -709,6 +709,17 @@ test('调试控制台拼接不完整行(分段写的同一行显示为一行)、
   await input.fill('1 + 2');
   await input.press('ControlOrMeta+a');
   expect(await input.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 5]);
+  // 第 294 轮:已输入内容时 ↑ / ↓ 不翻历史(草稿不被覆盖,VSCode repl.ts setHistoryNavigationEnablement);清空后照常翻
+  await input.press('Enter');
+  await expect(log).toContainText('3');
+  await expect(input).toHaveValue('');
+  await input.fill('draft');
+  await input.press('ArrowUp');
+  await input.press('ArrowDown');
+  await expect(input).toHaveValue('draft');
+  await input.fill('');
+  await input.press('ArrowUp');
+  await expect(input).toHaveValue('1 + 2');
   await mcp.call('debug.disconnect', { session_id });
 });
 

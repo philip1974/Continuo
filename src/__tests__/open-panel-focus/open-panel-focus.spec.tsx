@@ -10,6 +10,7 @@ import { focusPanelContent } from '@/shell/dock/panel-focus';
 import { HeaderActions } from '@/shell/dock/HeaderActions';
 import { toggleSettingsPanel } from '@/lib/toggle-settings-panel';
 import { Output } from '@/panels/Output';
+import { _resetOutputChannelsForTest, appendToOutputChannel, ensureOutputChannel } from '@/plugins/output/output-channels';
 import { coApp } from '@/plugins/co-app';
 import { PanelRegistry } from '@/plugins/registries/PanelRegistry';
 import { useLayoutUiStore } from '@/stores/layout-ui.store';
@@ -74,6 +75,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  _resetOutputChannelsForTest();
   setDockApi(null);
   vi.unstubAllGlobals();
   document.body.innerHTML = '';
@@ -194,5 +196,16 @@ describe('空输出面板的根落点', () => {
     const api = { id: 'output-1', group: { panels: [panel] } };
     expect(focusPanelContent(api as never)).toBe(true);
     expect(document.activeElement).toBe(container.querySelector('[data-panel-focus-root]'));
+  });
+
+  // VSCode OutputViewPane.focus() 聚焦输出编辑器:落到输出内容区,不落到标题栏的通道下拉按钮(之后 PageUp 滚动、⌘A 只选输出)。
+  it('有通道 → focusPanelContent 落到输出内容区,不落到通道下拉', () => {
+    ensureOutputChannel('c', 'C', null);
+    appendToOutputChannel('c', 'line\n');
+    const { container } = render(<Output />);
+    const panel = { id: 'output-1', view: { content: { element: container } } };
+    const api = { id: 'output-1', group: { panels: [panel] } };
+    expect(focusPanelContent(api as never)).toBe(true);
+    expect(document.activeElement).toBe(container.querySelector('[data-output-channel]'));
   });
 });

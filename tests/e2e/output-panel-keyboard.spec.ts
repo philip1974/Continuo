@@ -78,3 +78,46 @@ test('鼠标点进输出文字 → 焦点在滚动区;PageUp 往上滚并锁定�
     await closeDiscardingUnsaved(app);
   }
 });
+
+// 第 294 轮 B 组:⇧⌘U 后焦点落在标题栏通道下拉按钮(内容第一个可 Tab 控件)上,PageUp 不滚、⌘A 选中整页。VSCode
+// OutputViewPane.focus() 聚焦输出编辑器。自动滚动按钮图标同 VSCode registerToggleAutoScrollAction:未锁定显示 lock,锁定显示 unlock。
+test('⇧⌘U 显示输出 → 焦点在输出内容区;PageUp 滚动并锁定;⌘A 只选输出;锁图标随状态', async () => {
+  test.setTimeout(90_000);
+  const app = await launchContinuo(ud);
+  try {
+    const win = await app.firstWindow();
+    await waitForTestHooks(win);
+    const lockPath = () => win.locator(`${BODY}`).locator('xpath=..').locator('button[aria-pressed] svg path').getAttribute('d');
+    // 先显示一次等插件写完(之前按 ⇧⌘U 落到的是空输出面板),再让另一组(调试视图)获焦,然后按 ⇧⌘U
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.output'));
+    await expect(win.locator(BODY)).toContainText('key line 399', { timeout: 15_000 });
+    await win.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.view.debug'));
+    await expect.poll(async () => (await view(win)).focused).toBe(false);
+    await win.keyboard.press('Shift+ControlOrMeta+u');
+    await expect.poll(async () => (await view(win)).focused).toBe(true);
+    const before = await view(win);
+    expect(before.locked).toBe(false);
+    expect(before.top).toBe(before.max);
+    const unlockedPath = await lockPath();
+
+    await win.keyboard.press('PageUp');
+    await expect.poll(async () => (await view(win)).locked).toBe(true);
+    await expect.poll(async () => (await view(win)).top).toBeLessThan(before.max);
+    // 未锁定显示 lock(闭合的锁梁 …v2),锁定显示 unlock
+    expect(unlockedPath).toContain('0 0 1 5 0v2');
+    expect(await lockPath()).not.toContain('0 0 1 5 0v2');
+
+    await win.keyboard.press('ControlOrMeta+a');
+    const selection = await win.evaluate((sel) => {
+      const body = document.querySelector(sel)!;
+      const s = document.getSelection()!;
+      const range = s.rangeCount > 0 ? s.getRangeAt(0) : null;
+      return { inside: range !== null && body.contains(range.commonAncestorContainer), text: s.toString() };
+    }, BODY);
+    expect(selection.inside).toBe(true);
+    expect(selection.text).toContain('key line 0');
+    expect(selection.text).not.toContain('Out Keys');
+  } finally {
+    await closeDiscardingUnsaved(app);
+  }
+});

@@ -367,7 +367,8 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
             setOutputAutoScroll(!autoScroll);
           }}
         >
-          {autoScroll ? UNLOCKED_ICON : LOCKED_ICON}
+          {/* VSCode registerToggleAutoScrollAction:未锁定 icon = lock(点了即锁上),锁定(toggled)icon = unlock。 */}
+          {autoScroll ? LOCKED_ICON : UNLOCKED_ICON}
         </IconButton>
       </div>
       <div
@@ -381,6 +382,9 @@ export function Output({ panelApi }: { readonly panelApi?: OutputPanelVisibility
         // 滚动区自身可获焦:鼠标点进文字后焦点落在这里(不落到外层根),↑ / PageUp / Home 原生键盘滚动与 onKeyDown 锁定、⌘A 才生效
         //(VSCode 输出视图点击后编辑器获焦)。
         tabIndex={0}
+        // 面板焦点落点(⇧⌘U「显示输出」/ F6 / 点 tab,panel-focus 按 data-editor-focus-target 先于首个可 Tab 控件):落到输出内容区,
+        // 不落到标题栏的通道下拉(VSCode OutputViewPane.focus() 聚焦输出编辑器)。
+        data-editor-focus-target=""
         data-output-channel={active.id}
         // 未锁定:重新显示 / 弹出到子窗 / 收回主窗后回到底部(keepScrollWhileHidden;锁定时写回原位置);隐藏期间换了通道见上方一次性标记
         data-keep-scroll-bottom={autoScroll ? '' : undefined}

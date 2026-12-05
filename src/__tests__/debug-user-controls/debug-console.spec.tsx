@@ -494,6 +494,34 @@ describe('调试控制台 REPL(VSCode Debug Console)', () => {
     expect(input.value).toBe('');
   });
 
+  // VSCode repl.ts:onDidChangeModelContent → setHistoryNavigationEnablement(值为空);navigateHistory 后 → true。
+  // 即只有输入框为空、或内容是刚翻出未改动时 ↑ / ↓ 才翻历史,用户输入 / 改动后的草稿不被覆盖(↑ / ↓ 照常移动光标)。
+  it('↑ / ↓ 不覆盖草稿:已输入 / 改动过翻出的内容时不翻历史;清空后恢复翻历史', async () => {
+    startDebugStoreSync();
+    emit({ type: 'started', sessionId: 's1' });
+    openConsole();
+    const input = screen.getByRole('textbox', { name: 'Evaluate expression' }) as HTMLInputElement;
+    await submit(input, 'a');
+    await submit(input, 'b');
+    const key = (k: string) => fireEvent.keyDown(input, { key: k });
+    fireEvent.change(input, { target: { value: 'draft' } });
+    expect(key('ArrowUp')).toBe(true); // 未 preventDefault:原生移动光标
+    expect(input.value).toBe('draft');
+    key('ArrowDown');
+    expect(input.value).toBe('draft');
+    fireEvent.change(input, { target: { value: '' } });
+    key('ArrowUp');
+    expect(input.value).toBe('b');
+    key('ArrowUp'); // 刚翻出未改动 → 继续翻
+    expect(input.value).toBe('a');
+    fireEvent.change(input, { target: { value: 'a + 1' } });
+    key('ArrowDown');
+    expect(input.value).toBe('a + 1');
+    await submit(input, 'a + 1'); // 提交后输入框清空 → 又能翻
+    key('ArrowUp');
+    expect(input.value).toBe('a + 1');
+  });
+
   // VSCode repl.ts HistoryNavigator(Set):再次输入已有的条目 → 从原位置移到最新。
   it('输入历史去重:a、b、a → 历史为 [b, a]', async () => {
     startDebugStoreSync();

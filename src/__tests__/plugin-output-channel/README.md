@@ -52,7 +52,11 @@
   (`editor.fontFamily` / `editor.fontSize` / `editor.lineHeight`,含编辑器字体缩放;VSCode 输出视图是编辑器)。三语。
 - 滚动区本身可获焦(`tabIndex=0`,键盘焦点描边同面板根):鼠标点进输出文字后焦点落在滚动区(不落到外层根),↑ / PageUp / Home 等
   原生键盘滚动与下面的锁定才生效(VSCode 输出视图点击后编辑器获焦,PageUp 离开最后一行即锁定)。焦点在输出区时 ⌘A(其它平台
-  Ctrl+A)只选中输出内容,不选中整个页面(e2e `tests/e2e/output-panel-keyboard.spec.ts`)。
+  Ctrl+A)只选中输出内容,不选中整个页面(e2e `tests/e2e/output-panel-keyboard.spec.ts`)。滚动区标 `data-editor-focus-target`:
+  「显示输出」(⇧⌘U)/ F6 / 点输出 tab 后焦点落在滚动区,不落到标题栏的通道下拉按钮(VSCode `OutputViewPane.focus()` 聚焦输出编辑器),
+  随即 PageUp 滚动并锁定、⌘A 只选输出(BDD: open-panel-focus)。
+- 「自动滚动」按钮图标同 VSCode `registerToggleAutoScrollAction`(图标表示点了之后):未锁定显示锁(codicon lock),
+  锁定(toggled)显示开锁(unlock)。
 - 智能滚动在高频写入时同样成立(每 2ms 写 20 行):向上滚轮 / 滚动区聚焦时按 ↑ / PageUp / Home → 立即锁定(看输入事件,不等
   scroll 事件 —— Chromium 的滚轮 / 键盘滚动是动画,下一次写入的程序滚动会取消它);程序滚到底的 scroll 回声不改锁(同帧排在
   上滚之后的回声不能把锁解掉);向下滚轮 / 拖滚动条等其余滚动输入之后,scroll 事件按位置判定(滚回底部即解锁)。

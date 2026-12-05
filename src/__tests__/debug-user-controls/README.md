@@ -89,7 +89,9 @@
   - 焦点在输出区时 ⌘A(其它平台 Ctrl+A)只选中输出区内容(不选中整个页面,VSCode 同);求值输入框里照常只全选输入框文本。
   - REPL(VSCode Debug Console):输入框 ↑ / ↓ 翻输入历史(VSCode `navigateHistory`:↑ 上一条、到最早一条停住;↓ 下一条、过了最新
     一条清空;本次启动内各会话共用、最近 100 条、不重复 —— 再次输入已有的条目即移到最新(VSCode `HistoryNavigator(Set)`:
-    a、b、a → 历史 [b, a]);读屏播报取出的内容)。
+    a、b、a → 历史 [b, a]);读屏播报取出的内容)。只有输入框为空、或内容是刚翻出未改动时 ↑ / ↓ 才翻历史;用户输入 / 改动后
+    不翻(草稿不被覆盖,↑ / ↓ 照常移动光标;VSCode `repl.ts` `onDidChangeModelContent` → `setHistoryNavigationEnablement(值为空)`,
+    `navigateHistory` 后置 true)。
   - 切到调用栈等其它页签再切回控制台:同一会话保留切走前的滚动位置与是否跟随(原在底部 → 切回在底部并继续跟随;上翻过 → 停在
     原位置、新输出不拽到底;VSCode REPL 是独立视图,`refreshReplElements` 只在原本位于底部时滚到底)。
   - 求值结果是对象(evaluate 回 `variables_reference > 0`)→ 结果行是可展开的树节点(同变量树:点击 / Enter / → 展开,子变量经

@@ -13,7 +13,7 @@ VSCode:`workbench.view.output` / `workbench.view.debug` 等「显示视图」命
 | `src/panels/Explorer/explorer-commands.ts` | ⇧⌘E `showExplorerOrFocusEditor`:焦点在侧栏 → 回编辑器,否则 `showExplorer` |
 | `src/panels/Editor/editor-groups-actions.ts` | `focusActiveEditorGroupPart` / `focusEditorGroupPart`:焦点回(活动)编辑器组(被编辑器区面板挡住 → 聚焦该面板);⌘1–⌘8 `focusEditorGroup` 与 ⌃` 返回(`src/shell/dock/toggle-terminal.ts`)同用 |
 | `src/shell/dock/HeaderActions.tsx` | dock「⋯」菜单:多实例面板(输出 / 调试)新建走 `addPanelAndFocus`,单例走 `openOrFocusPanelNow` |
-| `src/panels/Output.tsx` | 空输出面板的根 `tabIndex=-1` + `data-panel-focus-root`(无任何控件时焦点仍进面板) |
+| `src/panels/Output.tsx` | 空输出面板的根 `tabIndex=-1` + `data-panel-focus-root`(无任何控件时焦点仍进面板);有通道时滚动区 `data-editor-focus-target`(焦点落内容区,不落通道下拉) |
 | `src/lib/lazy-panel.tsx` | `preloadableLazy`:预取完成后首次渲染直接用已加载的组件;未加载也不经 Suspense 挂起(React 挂起后至少 ~300ms 才揭示内容) |
 | `src/core-plugins/SearchPlugin.ts` / `SettingsPanelPlugin.ts` | 面板组件经 `preloadableLazy`,导出 `preloadSearchPanel` / `preloadSettingsPanel` |
 | `src/core-plugins/lazy-category-tab.ts` | 设置默认分类页签内容同经 `preloadableLazy`,随设置预取一并预取(外壳挂载后分类内容不再另挂起) |
@@ -31,6 +31,7 @@ VSCode:`workbench.view.output` / `workbench.view.debug` 等「显示视图」命
 - 「查看:显示输出」:新建 / 激活已有输出面板 → 焦点进输出面板
 - dock「⋯」菜单选「输出」(多实例,新建)→ 焦点进新输出面板
 - 空输出面板没有控件 → 焦点落在面板根(`data-panel-focus-root`)
+- 有通道的输出面板 → 焦点落在输出内容区(滚动区 `data-editor-focus-target`),不落到标题栏的通道下拉按钮(VSCode `OutputViewPane.focus()`)
 - 后台 / agent 建面板(MCP 建终端经 DockReconciler、会话恢复)不经这些入口,不抢焦点(既有规则不变)
 
 ### 2. 冷启动按 ⇧⌘F / ⌘, 后立刻打字不丢字(`panel-chunk-preload.spec.tsx`)

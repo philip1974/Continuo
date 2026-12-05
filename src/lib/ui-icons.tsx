@@ -149,7 +149,10 @@ export function ClearAllIcon({ size }: IconProps) {
   );
 }
 
-/** 锁(VSCode codicon lock / unlock):输出视图「自动滚动」开关 —— 锁上 = 不自动滚动。 */
+/**
+ * 锁(VSCode codicon lock / unlock):输出视图「自动滚动」开关。同 VSCode registerToggleAutoScrollAction,图标表示「点了之后」:
+ * 自动滚动中显示锁(lock,点了即锁定),已锁定(toggled)显示开锁(unlock)。
+ */
 export function LockIcon({ size, locked }: IconProps & { readonly locked: boolean }) {
   return (
     <StrokeIcon size={size}>
