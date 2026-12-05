@@ -1310,6 +1310,8 @@ describe('列表 / 脚注定义后紧接缩进围栏,只编辑列表:未改块�
       const doc = host.doc + rest;
       const o = await open(doc);
       const steps: string[] = [];
+      // 编辑动作(位置 + 退格 / 打的字),报告写不出时在只有宿主的文档上重放
+      const edits: Array<readonly [number, string | null]> = [];
       // 宿主里的文字(列表最后一项 / 脚注定义的段落):每步按位置重新找,只在其中编辑
       const start = posOf(o.view, host.text);
       let hostAt = 0;
@@ -1326,17 +1328,33 @@ describe('列表 / 脚注定义后紧接缩进围栏,只编辑列表:未改块�
         setSel(o.view, a + Math.floor(r() * (size + 1)));
         if (r() < 0.25 && o.view.state.selection.from > a) {
           steps.push(`Backspace@${o.view.state.selection.from}`);
+          edits.push([o.view.state.selection.from, null]);
           key(o.view, 'Backspace');
         } else {
           const text = Array.from({ length: 1 + Math.floor(r() * 2) }, () => pick(r, CHARS)).join('');
           steps.push(`type ${JSON.stringify(text)}@${o.view.state.selection.from}`);
+          edits.push([o.view.state.selection.from, text]);
           typeText(o.view, text);
         }
       }
       const out = o.crepe.getMarkdown();
       const label = `seed=${seed} round=${round} steps=${steps.join(', ')}\nIN : ${JSON.stringify(doc)}\nOUT: ${JSON.stringify(out)}`;
-      expect(o.blocks.lossy(), `报告写不出\n${label}`).toBe(false);
-      expect(equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
+      const lossy = o.blocks.lossy();
+      if (lossy) {
+        // 打的字经输入规则成了写不出的行内内容(`ste*]p t*` → 斜体以标点开头、前面紧挨字母,README「刻意差异」已登记):
+        // 只允许宿主自身的写不出 —— 同样的编辑在只有宿主的文档上也报告写不出,不是后面的缩进围栏引起的
+        await closeAll();
+        const alone = await open(`${host.doc}\n`);
+        for (const [at, text] of edits) {
+          setSel(alone.view, at);
+          if (text === null) key(alone.view, 'Backspace');
+          else typeText(alone.view, text);
+        }
+        alone.crepe.getMarkdown();
+        expect(alone.blocks.lossy(), `报告写不出,而只有宿主时写得出\n${label}`).toBe(true);
+      } else {
+        expect(equivalentBlock(o.parse(out), o.view.state.doc), `读回与编辑器不同\n${label}`).toBe(true);
+      }
       expect(out.endsWith(rest), `列表之后的未改块被改写\n${label}`).toBe(true);
       await closeAll();
     }
