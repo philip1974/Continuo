@@ -516,6 +516,32 @@ test('断点所在文件被外部删除后重建同名文件 → 断点不复活
   expect(JSON.stringify(result)).toMatch(/error/i);
 });
 
+// 第 310 轮 B1:VSCode 编辑器左侧从外到内 glyph margin(断点)→ 行号 → 折叠(贴正文);此前断点列在折叠右侧紧贴正文。
+test('gutter 顺序:断点列在行号左侧、折叠贴正文;点断点列切换断点,点行号选行不设断点', async () => {
+  const { win } = await openWorkspaceWith(PROGRAM);
+  await expect(win.locator('.cm-line').nth(1)).toHaveText('  const sum = a + b;');
+  const order = await win.locator('.cm-gutters').first().evaluate((el) =>
+    [...el.querySelectorAll(':scope > .cm-gutter')].map((g) => ({
+      cls: ['cm-breakpoint-gutter', 'cm-lineNumbers', 'cm-foldGutter'].find((c) => g.classList.contains(c)) ?? g.className,
+      x: g.getBoundingClientRect().x,
+    })),
+  );
+  expect(order.map((g) => g.cls)).toEqual(['cm-breakpoint-gutter', 'cm-lineNumbers', 'cm-foldGutter']);
+  expect(order[0]!.x).toBeLessThan(order[1]!.x);
+  expect(order[1]!.x).toBeLessThan(order[2]!.x);
+
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  await expect.poll(() => markedLineText(win)).toBe('  const sum = a + b;');
+  const line3 = await win.locator('.cm-line').nth(2).boundingBox();
+  const numbers = await win.locator('.cm-lineNumbers').first().boundingBox();
+  await win.mouse.click(numbers!.x + numbers!.width / 2, line3!.y + line3!.height / 2);
+  await expect(win.locator('.cm-debug-breakpoint-marker')).toHaveCount(1);
+  const gutter = await win.locator('.cm-breakpoint-gutter').first().boundingBox();
+  const line2 = await win.locator('.cm-line').nth(1).boundingBox();
+  await win.mouse.click(gutter!.x + gutter!.width / 2, line2!.y + line2!.height / 2);
+  await expect(win.locator('.cm-debug-breakpoint-marker')).toHaveCount(0);
+});
+
 // 第 293 轮 B 组:用户断点按工作区存储(VSCode debugStorage StorageScope.WORKSPACE),换文件夹后不再显示上一个文件夹的,切回恢复。
 test('wsA 设断点 → 换到 wsB 后「打开文件…」打开 wsA 的 app.js 无红点;切回 wsA 红点恢复', async () => {
   test.setTimeout(90_000);

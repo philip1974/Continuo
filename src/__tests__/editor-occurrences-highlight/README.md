@@ -31,6 +31,11 @@
 规则(Markdown 代码块的 basicSetup 带着它),与扩展排列顺序无关。刻意差异:选区高亮本身总区分大小写、不限整词(同 CodeMirror;VSCode
 findOptions 下按查找框开关匹配);VSCode 焦点在查找框时选区高亮跟随查找词(`isFindWidgetSearch`)不照搬。
 
+**失焦清除**(第 310 轮 B2;VSCode `wordHighlighter` `onDidBlurEditorWidget`:`getFocusedCodeEditor()` 为空 → `_stopAll`,
+`onDidFocusEditorText` 重算):焦点离开编辑器且不在任何代码编辑器(`.cm-editor`,含本编辑器的查找框等部件、另一个编辑器)时
+光标处单词高亮清除,正文重新获焦时重算;焦点切到另一个代码编辑器时保留。选区相同文本高亮(VSCode `SelectionHighlighter`)
+不看焦点,失焦保留。刻意差异:切到别的应用窗口(焦点元素不变)不清除。
+
 **改设置即时生效**(第五十四轮审计 A2):高亮插件(同 CodeMirror `highlightSelectionMatches`)只在选区 / 文档 / 视口变化时重算,单换配置不重算;
 重配置的同一次 dispatch 带上原选区触发重算(选区不变,光标 / 滚动不动)。关掉后已有高亮立即消失,打开后立即出现。
 
@@ -46,5 +51,7 @@ findOptions 下按查找框开关匹配);VSCode 焦点在查找框时选区高�
 ## 规范
 
 - `occurrences-highlight.spec.tsx`:默认开(含光标处、区分大小写、全词)、词尾 / 非词位置、多光标、Markdown 源码模式、设置 off
-  只关单词高亮 / 改回恢复、设置项与三语、按原文匹配(选中 e 不高亮 é、光标在 cafe 不高亮 café;Markdown 代码块 / 搜索编辑器结果视图同)
-- e2e `tests/e2e/editor-occurrences-highlight.spec.ts`:真实点击词内 → 其它出现处有高亮底色
+  只关单词高亮 / 改回恢复、设置项与三语、按原文匹配(选中 e 不高亮 é、光标在 cafe 不高亮 café;Markdown 代码块 / 搜索编辑器结果视图同)、
+  失焦清除(焦点到编辑器外清除 / 回来重现、到另一个编辑器保留、选区高亮失焦保留)
+- e2e `tests/e2e/editor-occurrences-highlight.spec.ts`:真实点击词内 → 其它出现处有高亮底色;焦点到资源管理器 → 单词高亮消失、
+  点回编辑器重现;选区高亮失焦保留

@@ -2,7 +2,9 @@
 
 本主题覆盖调试状态在 renderer 的可视化契约:
 
-- `debug.store` 的断点按文件路径匹配到 CodeMirror tab 后,显示在独立 debug gutter。
+- `debug.store` 的断点按文件路径匹配到 CodeMirror tab 后,显示在独立 debug gutter。gutter 从左到右:断点列 → 行号 → 折叠控件
+  (第 310 轮 B1;VSCode glyph margin → 行号 → 折叠,此前断点列在折叠右侧紧贴正文)。断点列用 `Prec.high` 排到 basicSetup 的
+  行号 / 折叠之前,与扩展排列顺序无关(`decorations.spec.tsx`)。
 - 最近 `stopped` 的 active session 位置按文件路径匹配到 CodeMirror tab 后,显示 exec-line。其它同时停下的会话的停止位置(各自顶帧)
   同样整行黄底,但不画 gutter 箭头(VSCode `callStackEditorContribution`:所有会话已停下线程的顶帧都加 `TOP_STACK_FRAME_DECORATION`,
   `TOP_STACK_FRAME_MARGIN` 只给聚焦的会话;第 281 轮 B 组:此前只画当前会话的);该会话继续 / 结束后随之清掉(`sync.spec.tsx`;e2e

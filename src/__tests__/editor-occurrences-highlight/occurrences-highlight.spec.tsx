@@ -251,6 +251,59 @@ describe('光标处单词的其它出现处', () => {
     });
   });
 
+  // VSCode wordHighlighter:onDidBlurEditorWidget 时焦点不在任何代码编辑器 → _stopAll;onDidFocusEditorText → 重算。
+  // 选区相同文本高亮(SelectionHighlighter)不看焦点。
+  describe('失焦(VSCode wordHighlighter onDidBlurEditorWidget / onDidFocusEditorText)', () => {
+    /** CodeMirror 焦点变化的更新延后 10ms 派发。 */
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+    const outsideButton = () => {
+      const el = document.createElement('button');
+      document.body.append(el);
+      return el;
+    };
+
+    it('焦点移到编辑器之外 → 光标处单词高亮清除;回到编辑器 → 重新出现', async () => {
+      const view = open('/w/a.ts', SRC);
+      const outside = outsideButton();
+      act(() => view.focus());
+      cursor(view, SRC.indexOf('foo') + 1);
+      await settle();
+      expect(highlighted(view)).toHaveLength(3);
+      act(() => outside.focus());
+      await settle();
+      expect(highlighted(view)).toEqual([]);
+      act(() => view.focus());
+      await settle();
+      expect(highlighted(view)).toHaveLength(3);
+      outside.remove();
+    });
+
+    it('焦点移到另一个代码编辑器 → 保留', async () => {
+      const view = open('/w/a.ts', SRC);
+      const other = open('/w/b.ts', 'bar\n');
+      act(() => view.focus());
+      cursor(view, SRC.indexOf('foo') + 1);
+      await settle();
+      act(() => other.focus());
+      await settle();
+      expect(highlighted(view)).toHaveLength(3);
+    });
+
+    it('选区相同文本高亮失焦保留', async () => {
+      const view = open('/w/a.ts', SRC);
+      const outside = outsideButton();
+      act(() => view.focus());
+      act(() => view.dispatch({ selection: EditorSelection.single(SRC.indexOf('foo'), SRC.indexOf('foo') + 3) }));
+      await settle();
+      const before = highlighted(view);
+      expect(before.length).toBeGreaterThan(0);
+      act(() => outside.focus());
+      await settle();
+      expect(highlighted(view)).toEqual(before);
+      outside.remove();
+    });
+  });
+
   it('设置项:editor.occurrencesHighlight,下拉 off / singleFile,默认 singleFile,编辑器 → 外观;三语文案', () => {
     expect(EDITOR_OCCURRENCES_HIGHLIGHT).toMatchObject({
       id: 'editor.occurrencesHighlight',

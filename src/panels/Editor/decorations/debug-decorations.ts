@@ -1,5 +1,6 @@
 import {
   ChangeSet,
+  Prec,
   RangeSet,
   RangeSetBuilder,
   StateEffect,
@@ -173,10 +174,14 @@ const debugDecorationsHostExtension: Extension = [
   breakpointLinesField,
   execLineDecorationField,
   debugGutterMarkersField,
-  gutter({
-    class: 'cm-breakpoint-gutter',
-    markers: (view) => view.state.field(debugGutterMarkersField),
-  }),
+  // gutter 按扩展优先级 / 顺序从左到右排:Prec.high 让断点列排在 basicSetup 的行号、折叠之前(VSCode 从外到内
+  // glyph margin → 行号 → 折叠),与编辑器里扩展的排列顺序无关。
+  Prec.high(
+    gutter({
+      class: 'cm-breakpoint-gutter',
+      markers: (view) => view.state.field(debugGutterMarkersField),
+    }),
+  ),
   EditorView.baseTheme({
     '.cm-breakpoint-gutter': {
       minWidth: '16px',

@@ -88,6 +88,27 @@ describe('topic51 Phase3 Op1/Op2 · debug decorations', () => {
     expect(view.dom.querySelector('.cm-debug-breakpoint-marker')).toBeTruthy();
   });
 
+  // VSCode 编辑器左侧从外到内:glyph margin(断点 / 执行箭头)→ 行号 → 折叠控件(贴正文)。
+  it('CodeEditor 的 gutter 顺序:断点列 → 行号 → 折叠', () => {
+    render(<CodeEditor tabId="t1" value="one\ntwo\nthree\n" fileName="a.ts" />);
+    const view = views.get('t1') as EditorView;
+
+    setDebugDecorations(view, { breakpointLines: [1], execLine: null });
+
+    const order = [...view.dom.querySelectorAll('.cm-gutters > .cm-gutter')].map((g) =>
+      g.classList.contains('cm-breakpoint-gutter')
+        ? 'breakpoint'
+        : g.classList.contains('cm-lineNumbers')
+          ? 'lineNumbers'
+          : g.classList.contains('cm-foldGutter')
+            ? 'fold'
+            : g.className,
+    );
+    expect(order).toEqual(['breakpoint', 'lineNumbers', 'fold']);
+    const breakpointGutter = view.dom.querySelector('.cm-breakpoint-gutter') as HTMLElement;
+    expect(breakpointGutter.querySelector('.cm-debug-breakpoint-marker')).toBeTruthy();
+  });
+
   // VSCode editor.lineNumbers: off 只隐藏行号;折叠控件(editor.folding)与断点所在的 glyph margin(editor.glyphMargin)是独立选项,照常显示。
   it('CodeEditor 关闭行号时只隐藏行号 gutter,折叠与断点 gutter 照常显示', () => {
     lineNumbersSetting = false;

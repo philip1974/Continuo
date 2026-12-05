@@ -48,7 +48,7 @@ function findShowsSameMatches(state: EditorState, text: string): boolean {
   return q.caseSensitive ? q.search === text : q.search.toLowerCase() === text.toLowerCase();
 }
 
-function getDeco(view: EditorView): DecorationSet {
+function getDeco(view: EditorView, wordBlurred: boolean): DecorationSet {
   const { state } = view;
   const sel = state.selection;
   if (sel.ranges.length > 1) return Decoration.none;
@@ -57,7 +57,7 @@ function getDeco(view: EditorView): DecorationSet {
   let check: Categorizer | null = null;
   if (range.empty) {
     // 光标处单词高亮(VSCode wordHighlighter)不看查找状态
-    if (!state.facet(wordAroundCursor)) return Decoration.none;
+    if (!state.facet(wordAroundCursor) || wordBlurred) return Decoration.none;
     const word = state.wordAt(range.head);
     if (!word) return Decoration.none;
     check = state.charCategorizer(range.head);
@@ -82,21 +82,41 @@ function getDeco(view: EditorView): DecorationSet {
   return Decoration.set(deco);
 }
 
+/**
+ * 焦点在某个代码编辑器里(本编辑器的查找框等部件,或另一个 CodeMirror 编辑器)。VSCode wordHighlighter 失焦时
+ * (onDidBlurEditorWidget:焦点离开整个编辑器部件)只在 getFocusedCodeEditor() 为空时 _stopAll,正文重新获焦
+ *(onDidFocusEditorText)时重算。
+ */
+function focusInCodeEditor(view: EditorView): boolean {
+  // 不用 instanceof Element:popout 子窗的元素属于另一个 realm
+  const active = view.root.activeElement;
+  return typeof active?.closest === 'function' && active.closest('.cm-editor') !== null;
+}
+
 const matchHighlighter = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    /** 失焦且焦点不在任何代码编辑器(含本编辑器的查找框等部件)→ 不画光标处单词高亮,直到正文重新获焦。 */
+    wordBlurred = false;
     constructor(view: EditorView) {
-      this.decorations = getDeco(view);
+      this.decorations = getDeco(view, false);
     }
     update(update: ViewUpdate) {
+      let blurChanged = false;
+      if (update.focusChanged) {
+        const blurred = !update.view.hasFocus && !focusInCodeEditor(update.view);
+        blurChanged = blurred !== this.wordBlurred;
+        this.wordBlurred = blurred;
+      }
       if (
+        blurChanged ||
         update.selectionSet ||
         update.docChanged ||
         update.viewportChanged ||
         getSearchQuery(update.state) !== getSearchQuery(update.startState) ||
         searchPanelOpen(update.state) !== searchPanelOpen(update.startState)
       )
-        this.decorations = getDeco(update.view);
+        this.decorations = getDeco(update.view, this.wordBlurred);
     }
   },
   { decorations: (v) => v.decorations },

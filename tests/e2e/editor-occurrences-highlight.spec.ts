@@ -58,6 +58,30 @@ test('改设置即时生效,不必先移光标:off → 已有高亮立即消失;
   await expect.poll(async () => (await marks(window)).length).toBe(3);
 });
 
+// 第 310 轮 B2:VSCode wordHighlighter 失焦且焦点不在任何代码编辑器 → 清除,正文重新获焦 → 重算;选区相同文本高亮失焦保留。
+test('焦点到资源管理器 → 光标处单词高亮消失,点回编辑器重现;选区相同文本高亮失焦保留', async ({ window }) => {
+  await openWorkspaceFile(window, ['w.ts']);
+  await expect(window.locator('.cm-content').first()).toContainText('console.log');
+  await window.locator('.cm-line').first().getByText('total').click();
+  await expect.poll(async () => (await marks(window)).length).toBe(3);
+
+  const treeItem = window.getByRole('treeitem', { name: /f\.txt/ });
+  await treeItem.focus();
+  await expect(treeItem).toBeFocused();
+  await expect.poll(() => marks(window)).toEqual([]);
+
+  await window.locator('.cm-line').first().getByText('total').click();
+  await expect.poll(async () => (await marks(window)).length).toBe(3);
+
+  // 双击选中 total:选区高亮不限整词(totals 里的 total 也算),不含选区本身
+  await window.locator('.cm-line').first().getByText('total').dblclick();
+  await expect.poll(async () => (await marks(window)).map((m) => m.text)).toEqual(['total', 'total', 'total']);
+  await treeItem.focus();
+  await expect(treeItem).toBeFocused();
+  await window.waitForTimeout(200);
+  expect((await marks(window)).map((m) => m.text)).toEqual(['total', 'total', 'total']);
+});
+
 // 第 137 轮 A1:VSCode SelectionHighlighter 只在查找词与选区相同时不画选区高亮;查找词不同时查找匹配里的选区高亮照样看得见
 for (const hc of [false, true]) {
   test(`⌘F 打开时:查找词 ≠ 选区 → 查找匹配里的选区高亮看得见;查找词 = 选区 → 不画选区高亮${hc ? '(高对比深色)' : ''}`, async ({
