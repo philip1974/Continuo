@@ -316,6 +316,36 @@ describe('dock ↔ 编辑器组同步', () => {
     sub.dispose();
   });
 
+  // 第 285 轮 B 组:VSCode AuxiliaryEditorPart.removeGroup —— 辅助窗口最后一个组被移除(closeEmptyGroups)即关闭整个窗口;
+  // 此前唯一组在 popout 子窗时关掉最后一个编辑器 / 关闭文件夹,子窗留成空「编辑器」窗口
+  it('唯一的组在 popout 子窗里变空(关掉最后一个编辑器 / 关闭文件夹)→ 关闭其 dock 面板(子窗随之关闭);在主窗则保留', () => {
+    useEditorStore.getState().openTab(createTab(A, 'a'));
+    const dock = fakeDock(['editor']);
+    setDockApi(asApi(dock));
+    const sub = trackEditorGroups(asApi(dock));
+    // 在主窗:唯一组保留为空编辑区(VSCode 主窗总保留一个组)
+    useEditorStore.getState().closeTab(A, 'editor');
+    expect(dock.getPanel('editor')!.api.close).not.toHaveBeenCalled();
+    // 在子窗:关掉最后一个编辑器
+    useEditorStore.getState().openTab(createTab(A, 'a'));
+    dock.popout('editor');
+    useEditorStore.getState().closeTab(A, 'editor');
+    expect(dock.getPanel('editor')).toBeUndefined();
+    sub.dispose();
+  });
+
+  it('关闭文件夹:拆分后保留下来的组在 popout 子窗里 → 关闭其 dock 面板', () => {
+    useEditorStore.getState().openTab(createTab(A, 'a'));
+    const dock = fakeDock(['editor']);
+    setDockApi(asApi(dock));
+    const sub = trackEditorGroups(asApi(dock));
+    splitEditor('right');
+    dock.popout('editor:2');
+    useEditorStore.getState().closeTabsOutsideRoot(null);
+    expect(dock.panels.filter((p) => p.api.location.type === 'popout')).toEqual([]);
+    sub.dispose();
+  });
+
   it('dock 面板被关掉 → 移除该组(脏文档移到相邻组)', async () => {
     useEditorStore.getState().openTab(createTab(A, 'a'));
     const dock = fakeDock(['editor']);

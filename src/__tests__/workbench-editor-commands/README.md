@@ -27,7 +27,8 @@
    见 `src/__tests__/editor-reopen-closed/` 第 6 条)、⌃Tab / ⌃⇧Tab(`src/__tests__/editor-recent-cycle/`)、⌃` 切换终端
   (`src/__tests__/terminal-toggle/`)、后退 / 前进(`src/__tests__/editor-navigation-history/`,子窗与主窗共用导航栈)与下一个 / 上一个编辑器按**生效绑定**在该子窗
    分发,执行同一命令(作用于**该子窗**的活动面板,见第 7 条);mac 上 ⌘W 不再因去掉菜单 `role: 'close'` 而在
-   子窗里无反应。⌃G 转到行、⌃R 打开最近、F1 显示所有命令同样在子窗分发(选择器画在该子窗,见 `src/__tests__/popout-picker/`);
+   子窗里无反应。⌃G 转到行、⌃R 打开最近、F1 显示所有命令同样在子窗分发(选择器画在该子窗,见 `src/__tests__/popout-picker/`;主进程不拦截
+   子窗的 ⌃R / F5,见 `src/__tests__/popout-contracts/`);
    放大 / 缩小 / 重置缩放也在子窗分发(只改设置值,所有窗口统一,见 `src/__tests__/window-zoom/`)。
    颜色主题 / 切换浅深(绑了键时)同样在子窗分发(见 `src/__tests__/theme-commands/`)。
    其它命令(新终端、设置等效果画在主窗)不在子窗分发。保存焦点在编辑器面板里时由面板自己的按键处理覆盖,焦点在别处

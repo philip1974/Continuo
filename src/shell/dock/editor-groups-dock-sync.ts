@@ -47,6 +47,14 @@ function closePanel(panel: IDockviewPanel): void {
 
 export function trackEditorGroups(api: DockviewApi): { dispose: () => void } {
   const unsubscribe = useEditorStore.subscribe((s, prev) => {
+    // 最后一个文档关掉(关最后一个编辑器 / 关闭文件夹):保留下来的空组在 popout 子窗里 → 关掉它的面板,子窗随之关闭
+    // (VSCode AuxiliaryEditorPart.removeGroup:辅助窗口最后一个组被移除即关窗;主窗总保留一个组,这里也只关子窗里的)。
+    if (s.tabs.length === 0 && prev.tabs.length > 0) {
+      for (const id of editorGroupIdsOf(s)) {
+        const panel = api.getPanel(id);
+        if (panel && isEditorGroupPanel(panel) && panel.api.location.type === 'popout') closePanel(panel);
+      }
+    }
     if (s.groups === prev.groups) return;
     const now = new Set(editorGroupIdsOf(s));
     for (const id of editorGroupIdsOf(prev)) {

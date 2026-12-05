@@ -29,6 +29,10 @@
 - 关闭组内 tab:只从该组移除;文档不在其它组时才从 `tabs` 移除。组因此变空且不是唯一的组 → 删除该组
   (closeEmptyGroups),活动组落到**最近使用的组**(`groupMru`,VSCode mostRecentActiveGroups;无记录才落到左邻,见
   `src/__tests__/editor-tab-management/`)。只剩一个组 → 回到单组模式(`tabs` 按该组顺序排列)。
+  唯一的组变空时组保留(主窗空编辑区);但它的面板在 **popout 子窗**里 → 关闭该面板,子窗随之关闭(关掉最后一个编辑器、关闭文件夹
+  同此;VSCode `AuxiliaryEditorPart.removeGroup`:辅助窗口最后一个组被移除即关窗,主窗编辑区总保留一个组)。主窗随后没有编辑器组
+  面板 → 同既有 dock 空态,下次打开文件在主窗补建该组面板(第 285 轮 B 组:此前子窗留成空「编辑器」窗口,之后主窗打开文件另建
+  `editor:2`;`trackEditorGroups`,e2e `popout-last-editor-group-close.spec.ts`)。
 - 删除路径 / 改名 / 切 root 对每个组按同一规则重算其列表与活动 tab(脏 tab 保留、活动 tab 落到相邻项),变空的组同样关闭。
 - dock 面板(组)被用户关掉(dock tab × / 中键 / ⌘W 关空组等所有 `api.close` 入口)且不是唯一组:**照 VSCode 先确认**只在该组
   打开的脏文档(关闭守卫 `editorGroupCloseGuard`,确认框在该组面板里):一个文件「保存 / 不保存 / 取消」,多个文件合并一个框
@@ -173,7 +177,8 @@
 | `editor-groups-undo-fuzz.spec.tsx`、`editor-groups-undo-fuzz-ambiguous-delimiter.spec.tsx`、`editor-groups-undo-fuzz-ambiguous-word.spec.tsx` | 随机操作 fuzz(见上「不变量」;三种 token 写法各一个文件) |
 | `editor-document-changes.spec.ts` | 单元:`documentChanges` 套用后恰为新内容(随机 fuzz,含代理对)、落点有歧义取最靠后、只替换改了的区段、同一对内容只算一次、1 万 / 10 万行多种改法限时 |
 | `editor-groups-close-dirty.spec.tsx` | 关闭含脏文件的组:无脏放行、单个 / 合并确认框、取消不关、不保存后脏文档随组关闭、保存后放行、别组仍打开的不确认 |
-| `editor-groups-commands.spec.ts` | ⌘\ 拆分 / 向下拆分 / ⌘1⌘2⌘3 聚焦、命令注册与默认键、dock ↔ 组同步 |
+| `editor-groups-commands.spec.ts` | ⌘\ 拆分 / 向下拆分 / ⌘1⌘2⌘3 聚焦、命令注册与默认键、dock ↔ 组同步(含唯一组在 popout 子窗变空 → 关闭其面板) |
+| `tests/e2e/popout-last-editor-group-close.spec.ts` | 真实应用:唯一编辑器组弹出到子窗,子窗 ⌘W 关掉最后一个编辑器 / 主窗关闭文件夹 → 子窗关闭;之后主窗打开文件落在主窗「编辑器」组 |
 | `editor-groups-order.spec.tsx` | 真实 dockview:空间顺序(左右 / 上下 / 叠放 / 浮动 / popout)、拖动换位后标题 / ⌘N / 重置布局 / 读屏组号跟位置走、重启恢复的 popout 子窗挂上与关闭后重新编号 |
 | `tests/e2e/editor-group-order.spec.ts` | 真实应用:dock tab 拖到最左后标题 / ⌘1 跟位置、重启保留;重启恢复的 popout 子窗关掉后编号不重名;多组读屏名称带组号 |
 | `tests/e2e/editor-split.spec.ts` | 真实应用:⌘\ 拆分后两组同一文件、一处编辑另一处同步、⌘1/⌘2 切组、Explorer 打开落到活动组、⌘W 关掉组内最后一个文件关闭该组、重启恢复两组 |

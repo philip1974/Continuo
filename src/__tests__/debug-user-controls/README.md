@@ -17,8 +17,9 @@
   `registerDebugCommandPaletteItem`:when `inDebugMode` + precondition 调试状态):无会话一条都不列;运行中只列 暂停 / 停止;停住时列
   继续 / 单步跳过 / 单步调试 / 单步跳出 / 停止(单步调试按键运行中也响应、命令面板只在停住时列,同 VSCode)。执行时仍按会话状态再判一次
   (列出后状态变了 → 无操作)。刻意差异:单步跳出不看「线程有多个栈帧」、暂停不看 noDebug 会话(VSCode 另有这两条 precondition)。
-- 刻意不做:重启(⇧⌘F5)—— 会话由 agent 启动并归它控制,重新 launch 会换会话 id、脱离 agent。popout 子窗里 F5 被主进程拦截
-  (防子窗刷新),F5 继续只在主窗有效;其余键在子窗同样分发。
+- 刻意不做:重启(⇧⌘F5)—— 会话由 agent 启动并归它控制,重新 launch 会换会话 id、脱离 agent。调试键在 popout 子窗同样分发
+  (F5 / ⇧F5 也是:主进程不在键盘层拦截子窗按键,第 285 轮 B 组;此前为防子窗刷新吞掉带任何修饰键的 F5,子窗里继续 / 停止失效。
+  e2e `debug-user-controls.spec.ts`「子窗里原生 F10 / F5 / ⇧F5」用 `sendInputEvent` 发原生键)。
 - 编辑器断点 gutter(行号左侧红点列)左键单击切换该行断点(VSCode 单击 glyph margin):已有红点 → 删除(含 adapter 校正到该行的
   断点),否则新增。macOS 上 ⌃+单击是右键(弹菜单),不切换(VSCode `rightButton || (isMacintosh && leftButton && ctrlKey)`
   交给 gutter 右键菜单;其它平台 ⌃+单击照常切换)。只有能设断点的文件(JS / TS:`.js .mjs .cjs .jsx .ts .mts .cts .tsx`,不分大小写;`canSetBreakpointsIn`)

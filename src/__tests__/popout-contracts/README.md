@@ -18,6 +18,11 @@
 
 - 关闭子窗口 → dockview 默认行为把 panel 还给主窗口最近的 group。
 - 子窗口 reload(刷新)→ 不崩溃。
+- 子窗不被刷新(刷新会清空 dockview 注入子窗的 portal → 黑屏):菜单「重新加载窗口 / 强制重新加载」与命令在子窗获焦时作用于子窗,
+  `reloadMainWindow` 对 popout 直接返回;页面自行刷新由导航守卫拦(见下)。子窗无窗口菜单(Windows / Linux `setMenu(null)`)。
+- 主进程**不在键盘层拦截**子窗按键(VSCode 辅助窗口同):⌘R / ⌃R / F5 / ⇧F5 原样到达页面 —— 子窗终端 ⌃R(shell 反向搜索)/ F5、
+  mac ⌃R「打开最近」、F5 / ⇧F5 调试继续 / 停止照常(第 285 轮 B 组:此前 `before-input-event` 吞掉所有 ⌃R / ⌘R 与带任何修饰键的
+  F5)。e2e `popout-window-keys.spec.ts`(`webContents.sendInputEvent` 发原生键;Playwright 的 CDP 合成键绕过 before-input-event)。
 - 主窗口关闭 → 所有 popout 子窗口同时关闭(dockview 内部用 beforeunload 钩)。
 
 ## 子窗能否打开(window.open 放行)

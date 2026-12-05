@@ -875,6 +875,51 @@ test('调试视图在子窗、子窗获焦:F10 停下 → 主窗编辑器获焦�
   await mcp.call('debug.disconnect', { session_id });
 });
 
+// 第 285 轮 B 组:main 曾在 popout 子窗 before-input-event 吞掉带任何修饰键的 F5(防刷新)→ 子窗里 F5 继续、⇧F5 停止失效。
+// Playwright 按键经 CDP 合成、绕过 before-input-event,这里用 webContents.sendInputEvent 发原生键。
+test('调试视图在子窗:子窗里原生 F10 / F5 / ⇧F5 单步、继续、停止', async () => {
+  test.skip(!existsSync(ADAPTER), 'js-debug adapter not fetched (node scripts/fetch-debug-adapter.mjs)');
+  test.setTimeout(120_000);
+  const { win, ws, ud } = await openWorkspaceWith(PROGRAM);
+  const app = apps[apps.length - 1]!;
+  await clickGutterAt(win, 1, '  const sum = a + b;');
+  const { mcp, session_id } = await agentLaunch(win, ud, path.join(ws, 'app.js'));
+  expect((await mcp.call<{ reason: string }>('debug.wait_for_stop', { session_id, timeout_ms: 30_000 })).reason).toBe('breakpoint');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('  const sum = a + b;');
+  await win
+    .getByRole('tab', { name: DEBUG_CONSOLE_TAB })
+    .locator('xpath=ancestor::*[contains(@class,"dv-groupview")]')
+    .getByRole('button', { name: DOCK_POPOUT })
+    .click();
+  await expect.poll(() => app.windows().length).toBeGreaterThan(1);
+  const child = app.windows().find((w) => w !== win)!;
+  await expect(child.getByRole('tab', { name: DEBUG_CONSOLE_TAB })).toBeVisible({ timeout: 10_000 });
+  const nativeKey = (keyCode: string, modifiers: readonly string[] = []) =>
+    app.evaluate(
+      ({ BrowserWindow }, { keyCode, modifiers }) => {
+        const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('popout=1'))!;
+        w.focus();
+        w.webContents.focus();
+        const mods = modifiers as never;
+        w.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: mods });
+        w.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: mods });
+      },
+      { keyCode, modifiers },
+    );
+  // 子窗的调试控制台获焦(F10 停下后焦点会去主窗编辑器,每次按键前重新聚焦子窗)
+  await child.getByRole('tab', { name: DEBUG_CONSOLE_TAB }).click();
+
+  await nativeKey('F10');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('  return sum;');
+  await nativeKey('F5');
+  await expect.poll(() => execLineText(win), { timeout: 15_000 }).toBe('  const sum = a + b;');
+  await nativeKey('F5', ['shift']);
+  await expect(win.locator('.cm-debug-exec-line')).toHaveCount(0, { timeout: 15_000 });
+  await expect
+    .poll(async () => (await mcp.call<{ sessions: unknown[] }>('debug.list_sessions', {})).sessions, { timeout: 15_000 })
+    .toEqual([]);
+});
+
 // 本目录 README 第 2 条:agent 停下「不盖住焦点所在的面板」按获焦窗口(主窗或 popout 子窗)的焦点判断。此前只读主窗 document.activeElement:
 // 用户在子窗编辑器里打字时主窗焦点残留在 body → 判为「焦点不在任何面板」→ 停止位置以预览打开进子窗正在打字的组,还把焦点交给它,
 // 后续按键落进停止位置文件。

@@ -1322,15 +1322,12 @@ function rebuildAppMenu(): void {
   setDockMenu();
 }
 
-function isReloadKey(key: string): boolean {
-  return key === 'r' || key === 'R';
-}
-
 // popout 子窗口禁止刷新。
 // 原因:dockview 用 portal 把 panel 注到子窗 body,reload 清空 portal 目标
 // 但 main 端 dockview state 还在 → 子窗黑屏。
-// did-start-navigation 是 "did" 事件不能 preventDefault,改成在键盘事件层吞掉
-// Cmd+R / Ctrl+R / F5,并去掉 popout 的菜单(避免菜单里的 Reload)。
+// 刷新入口都在别处拦下:菜单「重新加载窗口」/ 命令走 reloadMainWindow(popout 直接返回)、页面自行刷新由
+// installNavigationGuard 拦;这里只去掉 popout 的窗口菜单(Windows / Linux)。不在键盘层吞 ⌘R / ⌃R / F5:Electron 没有
+// 内建的刷新快捷键,吞掉只会让子窗终端的 ⌃R(反向搜索)/ F5、mac ⌃R「打开最近」、⇧F5「停止调试」失效(VSCode 辅助窗口不拦按键)。
 // 窗口获焦:比对该窗口工作区根的 dev / ino(固定目录上的卷卸载 / 挂回没有 fs 事件,见 checkWindowRootPresence)。
 app.on('browser-window-focus', (_evt, win) => checkWindowRootPresence(win.id));
 
@@ -1360,13 +1357,6 @@ app.on('browser-window-created', (_evt, win) => {
   win.webContents.once('did-finish-load', () => {
     if (!isPopoutUrl(win.webContents.getURL())) return;
     win.setMenu(null);
-    win.webContents.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown') return;
-      const reload = isReloadKey(input.key);
-      if ((reload && (input.meta || input.control)) || input.key === 'F5') {
-        event.preventDefault();
-      }
-    });
   });
 });
 
