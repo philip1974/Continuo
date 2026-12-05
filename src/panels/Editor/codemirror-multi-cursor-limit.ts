@@ -4,8 +4,11 @@
 // 刻意差异:
 // - 上限取 1000(同查找 / ⇧⌘L 的选中全部 SELECT_ALL_MAX),VSCode 默认 10000:CodeMirror 多光标输入走 changeByRange(逐选区映射
 //   前面所有改动,O(n²)),一万个光标输入一个字符仍冻结数秒;不加设置项。
-// - 保留哪些:VSCode 保留光标状态列表的前 N 个(主光标在首,原有光标在新加的之前 → 列选择留起始行起的 N 行、⌥⌘↓ / ⌥ 单击新加的
-//   被截掉)。CodeMirror 选区按文档位置排序、没有添加顺序 → 依次保留主选区、事务前已有的选区、按文档顺序离主选区近的,结果相同。
+// - 保留哪些:VSCode 保留光标状态列表的前 N 个(追加光标时主光标在首、原有光标在新加的之前 → ⌥⌘↓ / ⌥ 单击新加的被截掉、主光标
+//   不变;列选择等整体替换时列表从起始行起 → 留起始行起的 N 行)。CodeMirror 选区按文档位置排序、没有添加顺序 → 事务是追加(事务前
+//   的选区都还在)时,依次保留事务前的主选区、事务前已有的选区、按文档顺序离它近的新选区,且事务前的主选区仍为主(CodeMirror ⌥ 单击
+//   addRange 把新选区设为主;transactionFilter 从后往前执行,本过滤先于 keepPrimaryOnPointerAdd,不能依赖它);整体替换时从事务后
+//   的主选区起按文档顺序就近连续保留,结果相同。
 // Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // src/vs/editor/common/cursor/cursor.ts(CursorsController.setStates 的 multiCursorLimit 截断)、
 // src/vs/editor/browser/widget/codeEditor/codeEditorWidget.ts(reachedMaxCursorCount 提示)。
@@ -23,22 +26,26 @@ export const MULTI_CURSOR_LIMIT = SELECT_ALL_MAX;
 const cursorLimitReached = StateEffect.define<null>();
 
 /**
- * 截断到 limit 个选区(纯函数;未超出 → null):主选区、previous 里已有的选区优先,其余按文档顺序离主选区近的优先;保留的按原顺序。
+ * 截断到 limit 个选区(纯函数;未超出 → null)。previous 的选区都还在(追加)→ 以 previous 的主选区为锚点且仍为主,previous 里已有的
+ * 优先;否则(整体替换)以 selection 的主选区为锚点。其余按文档顺序离锚点近的优先;保留的按原顺序。
  */
 export function limitSelection(selection: EditorSelection, previous: EditorSelection, limit: number): EditorSelection | null {
-  const { ranges, mainIndex } = selection;
+  const { ranges } = selection;
   if (ranges.length <= limit) return null;
-  const old = new Set(previous.ranges.map((r) => `${r.anchor}:${r.head}`));
-  const rank = (i: number): number => (i === mainIndex ? 0 : old.has(`${ranges[i]!.anchor}:${ranges[i]!.head}`) ? 1 : 2);
-  const ranks = ranges.map((_, i) => rank(i));
+  const indexOf = new Map(ranges.map((r, i) => [`${r.anchor}:${r.head}`, i]));
+  const oldIndexes = previous.ranges.map((r) => indexOf.get(`${r.anchor}:${r.head}`));
+  const appended = oldIndexes.every((i) => i !== undefined);
+  const anchor = appended ? oldIndexes[previous.mainIndex]! : selection.mainIndex;
+  const old = new Set(appended ? oldIndexes : []);
+  const rank = (i: number): number => (i === anchor ? 0 : old.has(i) ? 1 : 2);
   const keep = ranges
     .map((_, i) => i)
-    .sort((a, b) => ranks[a]! - ranks[b]! || Math.abs(a - mainIndex) - Math.abs(b - mainIndex) || a - b)
+    .sort((a, b) => rank(a) - rank(b) || Math.abs(a - anchor) - Math.abs(b - anchor) || a - b)
     .slice(0, limit)
     .sort((a, b) => a - b);
   return EditorSelection.create(
     keep.map((i) => ranges[i]!),
-    keep.indexOf(mainIndex),
+    keep.indexOf(anchor),
   );
 }
 

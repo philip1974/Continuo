@@ -291,6 +291,76 @@ test('5001 行:⇧⌥ 单击末行列选择截断为 1000 个光标并提示,接
   }
 });
 
+// 第 288 轮:已有 1000 个光标时 ⌥ 单击加光标,修前截断以新光标(CodeMirror addRange 设为主)为中心保留,丢掉原主光标、新光标成了
+// 主光标。修后同 VSCode:新光标被截掉、主光标仍是原光标,并提示。BDD: src/__tests__/editor-mouse-multicursor/
+test('1300 行:⇧⌥ 单击第 1000 行得 1000 个光标后 ⌥ 单击第 1100 行,主光标仍在第 1 行、第 1100 行未加入并提示', async () => {
+  test.setTimeout(120_000);
+  const ud = mkdtempSync(path.join(tmpdir(), 'ui938-ud-'));
+  const ws = mkdtempSync(path.join(tmpdir(), 'ui938-ws-'));
+  try {
+    writeFileSync(path.join(ws, 'rows.txt'), Array.from({ length: 1300 }, (_, i) => `row ${i} abcdef`).join('\n') + '\n');
+    seedExplorerJson(ud, { root: ws });
+    const app = await launchContinuo(ud);
+    try {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      const cdp = await win.context().newCDPSession(win);
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+      await win.locator('text=rows.txt').first().click();
+      await expect(win.locator('.cm-content')).toBeVisible({ timeout: 30_000 });
+      await win.locator('main .cm-content .cm-line').first().click({ position: { x: 1, y: 5 } });
+      await win.keyboard.press('ControlOrMeta+Home');
+      type View = {
+        state: { selection: { ranges: { head: number }[]; main: { head: number } }; doc: { line(n: number): { from: number }; lineAt(p: number): { number: number } } };
+        scrollDOM: HTMLElement;
+        lineBlockAt(pos: number): { top: number };
+        coordsAtPos(pos: number): { left: number; top: number; bottom: number } | null;
+      };
+      /** 选区数、主光标行号、首末光标行号。 */
+      const probe = () =>
+        win.evaluate(() => {
+          const content = document.querySelector('main .cm-content') as unknown as { cmTile?: { root?: { view?: View } } } | null;
+          const view = content?.cmTile?.root?.view;
+          if (!view) return null;
+          const { selection, doc } = view.state;
+          const lineOf = (p: number) => doc.lineAt(p).number;
+          return { ranges: selection.ranges.length, mainLine: lineOf(selection.main.head), first: lineOf(selection.ranges[0]!.head), last: lineOf(selection.ranges.at(-1)!.head) };
+        });
+      /** 滚到第 n 行,取其第 2 列的坐标。 */
+      const point = (n: number) =>
+        win.evaluate((line) => {
+          const content = document.querySelector('main .cm-content') as unknown as { cmTile?: { root?: { view?: View } } } | null;
+          const view = content!.cmTile!.root!.view!;
+          const pos = view.state.doc.line(line).from + 2;
+          view.scrollDOM.scrollTop = view.lineBlockAt(pos).top - 40;
+          const c = view.coordsAtPos(pos);
+          return c ? { x: c.left + 1, y: (c.top + c.bottom) / 2 } : null;
+        }, n);
+      await expect.poll(() => point(1000), { timeout: 10_000 }).not.toBeNull();
+      const p1000 = (await point(1000))!;
+      await win.keyboard.down('Shift');
+      await win.keyboard.down('Alt');
+      await win.mouse.click(p1000.x, p1000.y);
+      await win.keyboard.up('Alt');
+      await win.keyboard.up('Shift');
+      await expect.poll(probe).toEqual({ ranges: 1000, mainLine: 1, first: 1, last: 1000 });
+      await expect(win.locator('.toast__message').filter({ hasText: /1000/ })).toHaveCount(0);
+      await expect.poll(() => point(1100), { timeout: 10_000 }).not.toBeNull();
+      const p1100 = (await point(1100))!;
+      await win.keyboard.down('Alt');
+      await win.mouse.click(p1100.x, p1100.y);
+      await win.keyboard.up('Alt');
+      await expect(win.locator('.toast__message').filter({ hasText: /1000/ })).toHaveCount(1);
+      await expect.poll(probe).toEqual({ ranges: 1000, mainLine: 1, first: 1, last: 1000 });
+    } finally {
+      await closeDiscardingUnsaved(app);
+    }
+  } finally {
+    rmSync(ud, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
 // 第七十轮:大文档里光标在词内按 ⇧⌘L / ⌘F2 —— 修前先派发「选中当前词」事务,后台分片扫描随即被任何事务(后台解析等)作废,
 // 只剩选中的那个词。修后直接用光标处单词开始扫描,扫描期间只看文档变化;日志在末尾持续追加时也能完成。
 // BDD: src/__tests__/editor-text-commands/ 第 6 条。8 万行 ≈ 8.4 MB。

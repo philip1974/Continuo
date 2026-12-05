@@ -133,6 +133,48 @@ describe('多光标数量上限(VSCode multiCursorLimit;本项目 1000)', () => 
     expect(notifyMock.warn).toHaveBeenCalledTimes(1);
   });
 
+  it('真实 ⌥ 单击(addRange 新选区为主 + keepPrimaryOnPointerAdd)在 1000 个光标时:主光标仍是原光标,新光标被截掉', () => {
+    const view = mount(DOC(1300));
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    columnDrag(view, [1, 0], [1000, 0]);
+    expect(view.state.selection.ranges).toHaveLength(1000);
+    // jsdom 无布局:按下打在另一个编辑器上只为记下「这次指针选择按着 ⌥」(同 multicursor-modifier.spec),
+    // view 的选区由 CodeMirror 鼠标添加选区的同款事务模拟(startSel.addRange,默认新选区为主)
+    const other = mount(DOC(1));
+    const pressOther = (altKey: boolean) =>
+      other.contentDOM.dispatchEvent(new MouseEvent('mousedown', { button: 0, altKey, bubbles: true }));
+    pressOther(true);
+    view.dispatch({
+      selection: view.state.selection.addRange(EditorSelection.cursor(view.state.doc.line(1100).from)),
+      userEvent: 'select.pointer',
+    });
+    pressOther(false);
+    const { ranges, main } = view.state.selection;
+    expect(ranges).toHaveLength(1000);
+    expect(lineOf(view, main.head)).toBe(1);
+    expect(lineOf(view, ranges[0]!.head)).toBe(1);
+    expect(lineOf(view, ranges[999]!.head)).toBe(1000);
+    expect(notifyMock.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('整体替换选区(⇧⌥ 列选择覆盖原有 1000 个选区)按主选区起连续保留,不因事务前已有而留下断档', () => {
+    const view = mount(DOC(2000));
+    const line = (n: number) => view.state.doc.line(n).from;
+    view.dispatch({
+      selection: EditorSelection.create(
+        [...Array.from({ length: 999 }, (_, i) => EditorSelection.range(line(i + 1), line(i + 1) + 3)), EditorSelection.cursor(line(2000))],
+        999,
+      ),
+    });
+    const style = view.state.facet(EditorView.mouseSelectionStyle).map((s) => s(view, at(2000, 0))).find((s) => s)!;
+    view.dispatch({ selection: style.get(at(1, 3), false, false), userEvent: 'select.pointer' });
+    const { ranges, main } = view.state.selection;
+    expect(ranges).toHaveLength(1000);
+    expect(lineOf(view, ranges[0]!.head)).toBe(1001);
+    expect(lineOf(view, ranges[999]!.head)).toBe(2000);
+    expect(lineOf(view, main.head)).toBe(2000);
+  });
+
   it('程序化设置几千个选区也截断;两次超限之间有未超限的选区变化 → 再次提示', () => {
     const view = mount(DOC(3000));
     view.dispatch({ selection: cursorsOnLines(view, 1, 3000) });
