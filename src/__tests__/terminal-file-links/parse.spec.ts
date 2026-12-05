@@ -191,6 +191,15 @@ describe('file:// URI(Node ESM 栈帧 / 报错头;VSCode 按 URI.parse → fsPat
     ]);
     expect(pick('file:///C:/w/a.mjs')[0]).toMatchObject({ path: 'C:/w/a.mjs', text: 'file:///C:/w/a.mjs' });
   });
+  it('file:// 路径里的 & ! * 不截断(pathToFileURL 不编码它们;VSCode 的排除字符只用于无后缀本地路径)', () => {
+    expect(pick('see file:///w/R&D/a.ts done')).toEqual([
+      { path: '/w/R&D/a.ts', line: undefined, column: undefined, text: 'file:///w/R&D/a.ts' },
+    ]);
+    expect(pick('file:///w/a!b*c.ts')).toEqual([
+      { path: '/w/a!b*c.ts', line: undefined, column: undefined, text: 'file:///w/a!b*c.ts' },
+    ]);
+    expect(pick('at file:///w/R&D/a.mjs:3:7')[0]).toMatchObject({ path: '/w/R&D/a.mjs', line: 3, column: 7 });
+  });
   it('不能转成本地路径的不算(其它主机、编码的分隔符、非法编码);其它 scheme 仍交给 WebLinksAddon', () => {
     expect(pick('file://host/w/a.mjs:1')).toEqual([]);
     expect(pick('file:///w/a%2Fb.mjs:1')).toEqual([]);
@@ -218,6 +227,15 @@ describe('排除误报', () => {
       'src/d.ts',
     ]);
     expect(pick('see https://example.com/a?next=src/x.ts&y=b/c.ts')).toEqual([]);
+  });
+  it('紧贴 URL 之后(不隔空白)的路径照常识别:URL 在 " ) > , \' 等处结束(同 WebLinksAddon 的 URL 正则)', () => {
+    const only = { path: 'src/a.ts', line: undefined, column: undefined, text: 'src/a.ts' };
+    expect(pick('{"url":"https://x.com","file":"src/a.ts"}')).toEqual([only]);
+    expect(pick('[https://x.com](src/a.ts)')).toEqual([only]);
+    expect(pick('<https://x.com>,src/a.ts')).toEqual([only]);
+    expect(pick("'https://x.com/p','src/a.ts'")).toEqual([only]);
+    // 仍在 URL 里的片段不算(逗号只在 URL 末尾才断开)
+    expect(pick('https://x.com/a,src/a.ts')).toEqual([]);
   });
   it('git diff 文件头去掉 a/ b/ 等前缀(同 VSCode detectPathsNoSuffix gitDiffLineRegex)', () => {
     expect(pick('--- a/src/multi.ts')).toEqual([

@@ -259,6 +259,39 @@ test('文件链接:路径后紧跟 ? 也是链接(`?` 不算进路径)', async (
   await modClickOpens(window, await cellCenter(window, 15, row), /src\/multi\.ts$/);
 });
 
+test('文件链接:JSON 行里紧贴 URL 之后的路径也是链接(URL 在 " 处结束)', async ({ window, workspaceRoot, electronApp }) => {
+  // 只点路径;外链打开仍换成只记录的替身,绝不真的打开浏览器
+  await electronApp.evaluate(({ shell }) => {
+    shell.openExternal = (async () => {}) as typeof shell.openExternal;
+  });
+  writeFileSync(path.join(workspaceRoot, 'src', 'multi.ts'), 'x\n');
+  await newTerminal(window);
+  const line = '{"url":"https://x.com","file":"src/multi.ts"}';
+  await run(window, `printf '%s\\n' '${line}'`);
+  const row = await rowOf(window, line);
+  await modClickOpens(window, await cellCenter(window, line.indexOf('src/') + 3, row), /src\/multi\.ts$/);
+});
+
+test('文件链接:file:// 路径含 & 不截断,打开完整路径的文件', async ({ window, workspaceRoot }) => {
+  mkdirSync(path.join(workspaceRoot, 'R&D'));
+  writeFileSync(path.join(workspaceRoot, 'R&D', 'amp.ts'), 'amp\n');
+  // 截断后的 `…/R` 若是存在的文件会被错开 → 一并建出,确认打开的是 R&D/amp.ts
+  writeFileSync(path.join(workspaceRoot, 'R'), 'wrong\n');
+  await newTerminal(window);
+  const uri = `file://${workspaceRoot.split(path.sep).map(encodeURIComponent).join('/')}/R&D/amp.ts`;
+  await run(window, `printf '%s\\n' 'see ${uri}'`);
+  // 路径较长时可能软换行:按首行找,在首行的 `file://` 上悬停 / 单击(链接范围含前缀)
+  let row = -1;
+  await expect
+    .poll(async () => {
+      const lines = (await terminalText(window)).split('\n');
+      row = lines.map((l) => l.startsWith('see file://')).lastIndexOf(true);
+      return row;
+    }, { timeout: 10_000 })
+    .toBeGreaterThanOrEqual(0);
+  await modClickOpens(window, await cellCenter(window, 6, row), /R&D\/amp\.ts$/);
+});
+
 test('文件链接:git diff 文件头 `+++ b/…` 去掉 b/ 前缀', async ({ window, workspaceRoot }) => {
   writeFileSync(path.join(workspaceRoot, 'src', 'multi.ts'), 'x\n');
   await newTerminal(window);

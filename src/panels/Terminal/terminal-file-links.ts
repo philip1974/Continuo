@@ -79,7 +79,12 @@ function isPathCandidate(path: string): boolean {
 }
 
 // 无后缀的 file:// URI(Node ESM 报错 / 栈帧):主机只能为空或 localhost;盘符冒号之外不含冒号(行列后缀交给 linksViaSuffix)。
-const FILE_URI_RE = /file:\/\/(?:localhost)?\/(?:[A-Za-z]:)?[^\0\s'"`<>()[\]{}|,;:!*&]+/gi;
+// 不排除 `& ! *`(pathToFileURL 不编码它们;VSCode 的 ExcludedPathCharactersClause 只用于无后缀本地路径)。
+const FILE_URI_RE = /file:\/\/(?:localhost)?\/(?:[A-Za-z]:)?[^\0\s'"`<>()[\]{}|,;:]+/gi;
+// Ported from xtermjs/xterm.js (MIT, © The xterm.js authors; see LICENSE-3RD-PARTY.md):
+// addon-web-links WebLinksAddon.ts 的 strictUrlRegex 字符集(URL 在空白 " ' ) > 等处结束,末字符不能是 , . ! ? ] 等);
+// scheme 放宽为任意 `scheme://`。无后缀路径的片段起点落在 URL 内(查询串 `?next=src/x.ts`)时不算。
+const URL_RE = /[A-Za-z][\w+.-]*:\/\/[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/g;
 
 /**
  * `file://` URI → 本地路径(VSCode 对 `file://` 候选 URI.parse 后用 fsPath;规则同 Node fileURLToPath):主机须为空或
@@ -160,12 +165,13 @@ export function parseTerminalFileLinks(text: string): ParsedTerminalLink[] {
   }
   const gitDiffLine = GIT_DIFF_LINE_RE.test(text);
   const gitDiffHeader = text.startsWith('diff --git');
+  const urls = [...text.matchAll(URL_RE)].map((m) => [m.index, m.index + m[0].length] as const);
   for (const m of text.matchAll(PATH_RE)) {
     let start = m.index;
     // `https://x/y` 的 `//x/y`、`foo:bar` 的 `bar`:冒号后的片段不是独立路径;URL 查询串里 `?` `&` 之后的片段同样不算
     // (URL 交给 WebLinksAddon)。
     if (start > 0 && text[start - 1] === ':') continue;
-    if (/:\/\/\S*$/.test(text.slice(0, start))) continue;
+    if (urls.some(([s, e]) => start >= s && start < e)) continue;
     // 句末标点不属于路径(`see src/a.ts.`)。
     let path = m[0].replace(/\.+$/, '');
     if ((gitDiffLine && start === 4) || (gitDiffHeader && GIT_DIFF_PREFIX_RE.test(path))) {
