@@ -857,5 +857,15 @@ describe('控制台求值后重新取变量', () => {
       await focusChildThenEvaluate({ obj: { name: 'renamed', value: '1', variables_reference: 0 }, children: [] });
       expect(tabbables()).toEqual([screen.getByRole('treeitem', { name: 'top: 0' })]);
     });
+
+    // 第 285 轮 A1:求值后重取作用域时展开的 obj 先变「加载中」、子变量暂时卸载,取回后 a 仍在 → 焦点记忆仍是 a
+    // (VSCode AsyncDataTree 刷新后按 identity 恢复焦点),不被暂时卸载永久改成父节点
+    it('子变量暂时卸载、重取后仍在 → 仍是该子变量可 Tab 到', async () => {
+      await focusChildThenEvaluate({
+        obj: { name: 'obj', value: '{a: 1}', variables_reference: 50 },
+        children: [{ name: 'a', value: '1', variables_reference: 0 }],
+      });
+      expect(tabbables()).toEqual([screen.getByRole('treeitem', { name: 'a: 1' })]);
+    });
   });
 });

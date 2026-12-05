@@ -766,13 +766,16 @@ const VARIABLE_TREE_CLIP_CLASS = '-mx-px overflow-x-clip px-px';
 
 /**
  * 变量树的 roving tabindex(APG Tree View / VSCode 变量视图):整棵树只有一个节点 tabindex=0,跟随焦点;
- * Tab 离开再回来回到上次的节点。activeKey 为 null 时第一个节点可 Tab 到。节点 key = 父 key + "/" + 序号:名称
- * (「加载更多」为父 key + "/more")。pendingFocus:异步加载后要把焦点交给的节点 key(节点渲染时认领)。
- * 记住的节点被移除(祖先收起 / 重取后改名、消失、变成不可展开)→ 回退到最近仍存在的祖先,都不在则第一个节点,
- * 否则整棵树没有可 Tab 到的节点(VSCode 列表容器本身可 Tab 到,不会进不去)。
+ * Tab 离开再回来回到上次的节点。节点 key = 父 key + "/" + 序号:名称(「加载更多」为父 key + "/more")。
+ * pendingFocus:异步加载后要把焦点交给的节点 key(节点渲染时认领)。
+ * 可 Tab 到的节点 tabStopKey 由记住的 activeKey 推出:它在树中 → 它;不在(祖先收起 / 重取后改名、消失、变成不可展开)
+ * → 最近仍存在的祖先;都不在(或 null)→ 第一个节点,否则整棵树没有可 Tab 到的节点(VSCode 列表容器本身可 Tab 到)。
+ * activeKey 本身不因节点卸载改写:求值后重取时子变量会暂时卸载(父节点「加载中」),取回后仍在就回到它
+ * (VSCode AsyncDataTree 刷新后按 identity 恢复焦点)。
  */
 interface VariableTreeFocus {
   readonly activeKey: string | null;
+  readonly tabStopKey: string | null;
   readonly setActiveKey: (key: string) => void;
   readonly pendingFocus: MutableRefObject<string | null>;
   /** 节点挂载时登记 key,返回卸载时的注销函数。 */
@@ -783,31 +786,47 @@ interface VariableTreeFocus {
 const VariableTreeFocusContext = createContext<VariableTreeFocus | null>(null);
 
 function VariableTreeFocusProvider({ children, repl = false }: { readonly children: ReactNode; readonly repl?: boolean }) {
-  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [activeKey, setActiveKeyState] = useState<string | null>(null);
+  const [tabStopKey, setTabStopKey] = useState<string | null>(null);
   const pendingFocus = useRef<string | null>(null);
   const mountedKeys = useRef(new Set<string>());
-  const activeKeyRef = useRef(activeKey);
-  useLayoutEffect(() => {
-    activeKeyRef.current = activeKey;
-  }, [activeKey]);
+  const activeKeyRef = useRef<string | null>(null);
+  const resolveScheduled = useRef(false);
+  const setActiveKey = useCallback((key: string) => {
+    activeKeyRef.current = key;
+    setActiveKeyState(key);
+    setTabStopKey(key);
+  }, []);
   const register = useCallback((key: string) => {
-    mountedKeys.current.add(key);
-    return () => {
-      mountedKeys.current.delete(key);
-      // 同一次提交里的卸载 / 挂载都完成后再判断(子孙先于或晚于祖先注销都不影响)
+    // 同一次提交里的卸载 / 挂载都完成后再统一判断一次(子孙先于或晚于祖先注销都不影响);结果不变时 setState 不重渲染
+    const scheduleResolve = () => {
+      if (resolveScheduled.current) return;
+      resolveScheduled.current = true;
       queueMicrotask(() => {
+        resolveScheduled.current = false;
         const current = activeKeyRef.current;
-        if (current === null || mountedKeys.current.has(current)) return;
+        if (current === null || mountedKeys.current.has(current)) {
+          setTabStopKey(current);
+          return;
+        }
         let fallback: string | null = null;
         for (const k of mountedKeys.current) {
           if (current.startsWith(`${k}/`) && (fallback === null || k.length > fallback.length)) fallback = k;
         }
-        activeKeyRef.current = fallback;
-        setActiveKey(fallback);
+        setTabStopKey(fallback);
       });
     };
+    mountedKeys.current.add(key);
+    scheduleResolve();
+    return () => {
+      mountedKeys.current.delete(key);
+      scheduleResolve();
+    };
   }, []);
-  const value = useMemo(() => ({ activeKey, setActiveKey, pendingFocus, register, repl }), [activeKey, register, repl]);
+  const value = useMemo(
+    () => ({ activeKey, tabStopKey, setActiveKey, pendingFocus, register, repl }),
+    [activeKey, tabStopKey, setActiveKey, register, repl],
+  );
   return <VariableTreeFocusContext.Provider value={value}>{children}</VariableTreeFocusContext.Provider>;
 }
 
@@ -826,7 +845,7 @@ function useTreeItemFocus(key: string, first: boolean) {
     focus,
     props: {
       ref,
-      tabIndex: focus.activeKey === key || (focus.activeKey === null && first) ? 0 : -1,
+      tabIndex: focus.tabStopKey === key || (focus.tabStopKey === null && first) ? 0 : -1,
       onFocus: (e: { target: EventTarget; currentTarget: EventTarget }) => {
         if (e.target === e.currentTarget) focus.setActiveKey(key);
       },
