@@ -25,8 +25,11 @@
     mac Chromium 会在 `contextmenu` 事件之后把右键处的单词选中(VSCode 注释「on macOS it selects the word under the pointer」),
     CodeMirror 随后读 DOM 选区时(selectionchange / 下一帧测量,userEvent `select` / `select.pointer` 的单一选区事务)被换回右键时定下的选区
     (右键后 300ms 内的第一笔;第 243 轮:此前右键 `export` 选中整个单词)。
-    **刻意差异**:VSCode 菜单是自绘的(对 `contextmenu` preventDefault),Continuo 用原生菜单,不能阻止 Chromium 选词,只能事后换回;
-    原生菜单的剪切 / 复制可用性按 Chromium 选词后的选区计算(光标处右键时剪切 / 复制也可用,执行时作用于光标所在行,同 VSCode 空选区剪切 / 复制整行)。
+    **刻意差异**:VSCode 菜单是自绘的(对 `contextmenu` preventDefault),Continuo 用原生菜单,不能阻止 Chromium 选词,只能事后换回。
+  - 剪切(可写编辑器)/ 复制恒可用,不按 Chromium 的 `canCut` / `canCopy` 置灰:空选区时作用于光标所在行(VSCode
+    `editor.emptySelectionClipboard` 默认开,编辑器右键的剪切 / 复制恒可用;CodeMirror copy / cut 处理同,见 `src/__tests__/editor-clipboard/`)。
+    Windows / Linux 右键不选词、mac ⇧F10 无选区时 Chromium 报不可剪切 / 复制,一律按「是否代码编辑器」而非「是否有选区」决定
+    (第 307 轮 B 组:此前空选区 ⇧F10 置灰、同一位置右键可用)。其它可编辑元素(输入框、Milkdown 正文与代码块)空选区无可复制内容,照旧按 editFlags。
   - VSCode 编辑器右键菜单没有「全选」→ 代码编辑器里不给(其它可编辑元素照旧)。
   - Markdown 编辑模式里的代码块(Milkdown 内嵌 CodeMirror)不装这份菜单(见下),右键仍是 Chromium 默认行为。
   - 编辑器项 = 菜单命令:点击经 `sendMenuCommand` 交给该窗口的主窗执行(popout 子窗 → 打开它的主窗,作用于该子窗的编辑器);
@@ -58,7 +61,7 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
     `scrollIntoView` 事务、等它的测量 / 滚动帧过后取主选区 head 的坐标;contenteditable 逐层滚动可滚动的祖先,让选区末端进入可视区。
     菜单不弹在窗口顶 / 底边上。
 - main(`popupEditContextMenuAt`,`keyboard-menu-main.spec.ts`):按 renderer 给的「可编辑 / 有选区 / 是否原生输入框(`textField`)」换算成右键时的 editFlags
-  与 formControlType(可编辑:可撤销 / 重做 / 粘贴 / 全选,有选区才可剪切 / 复制;撤销 / 重做只在原生输入框出现,同右键),用同一个 `buildEditContextMenuTemplate` 生成菜单,弹在发起方窗口(带 `popoutName` →
+  与 formControlType(可编辑:可撤销 / 重做 / 粘贴 / 全选,有选区才可剪切 / 复制 —— 代码编辑器除外,剪切 / 复制恒可用,同右键;撤销 / 重做只在原生输入框出现,同右键),用同一个 `buildEditContextMenuTemplate` 生成菜单,弹在发起方窗口(带 `popoutName` →
   它打开的那个子窗)的光标处(CSS 像素 × 窗口缩放)。坐标非法 / 多余字段拒收;子窗已关 → 不弹。
 
 **差异(刻意)**:输入框的菜单位置是控件左下角而非光标处(DOM 不给输入框光标坐标;VSCode 的输入框没有 ⇧F10)。
@@ -69,6 +72,7 @@ Windows / Linux 的 Chromium 把 ⇧F10 / 菜单键变成 `contextmenu`,上面�
   冲突对比两侧右键(你的版本 = 代码编辑器菜单,磁盘侧 = 复制 / 命令面板)、搜索编辑器结果右键(复制 / 命令面板)、命令面板输入框右键(撤销 / 重做 + 剪切 / 复制 / 粘贴 / 全选)、
   Markdown 编辑模式正文与代码块右键(没有撤销 / 重做)、Explorer 行右键不出原生菜单。
 - `tests/e2e/keyboard-context-menu.spec.ts`(mac):代码编辑器里 ⇧F10 → 弹出一次编辑器菜单(带编辑器项),位置在光标左下角、弹在主窗;
+  空选区 ⇧F10 → 剪切 / 复制可用,执行「复制」(该窗口 `webContents.copy()`,即 role copy)得光标所在整行(带换行);
   命令面板输入框里 ⇧F10 → 普通编辑菜单(含撤销 / 重做);代码编辑器查找框里 ⇧F10 → 同一份输入框菜单;Markdown 编辑模式正文里 ⇧F10 → 普通编辑菜单但没有撤销 / 重做;光标滚出视口时 ⇧F10 → 光标先滚回视口,菜单在光标左下角。同 `edit-context-menu.spec.ts`,在 main 里把 `Menu.prototype.popup` 换成记录器(不真正弹出)。
 - `tests/e2e/keybindings-record-search.spec.ts`(mac):快捷键页录制中 ⇧F10 → 录成查询 `"shift+f10"`、不弹菜单;录键弹窗里 ⇧F10 → 录成组合、不弹菜单;
   不录制时搜索框 ⇧F10 照常弹(同样用 `Menu.prototype.popup` 计数桩)。

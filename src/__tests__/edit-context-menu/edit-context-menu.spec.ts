@@ -195,7 +195,9 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
     };
   }
 
-  it('标记 code:更改所有匹配项 / ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板…(没有全选),弹在该窗口', async () => {
+  // 第 307 轮 B 组:空选区剪切 / 复制作用于整行(VSCode emptySelectionClipboard 默认开,编辑器右键的剪切 / 复制恒可用),不按 Chromium
+  // 的 canCut / canCopy(Windows / Linux 右键不选词、mac ⇧F10 时为 false)置灰
+  it('标记 code:更改所有匹配项 / ─ / 剪切 / 复制 / 粘贴 / ─ / 命令面板…(没有全选),弹在该窗口;空选区时剪切 / 复制也可用', async () => {
     const { win, rightClick, executeJavaScript } = editorWindow('code');
     rightClick({ isEditable: true, selectionText: '', editFlags: { ...ALL, canCut: false, canCopy: false } });
     await vi.waitFor(() => expect(popup).toHaveBeenCalledWith({ window: win }));
@@ -217,7 +219,7 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
       'Command Palette…',
     ]);
     const enabled = Object.fromEntries(editorTemplate().filter((i) => i.role).map((i) => [i.role, i.enabled]));
-    expect(enabled).toEqual({ cut: false, copy: false, paste: true });
+    expect(enabled).toEqual({ cut: true, copy: true, paste: true });
   });
 
   it('标记 code-format(有格式化程序:JSON)→ 更改所有匹配项之后是格式化文档', async () => {
@@ -245,6 +247,11 @@ describe('代码编辑器右键 → VSCode 编辑器右键菜单项', () => {
     rightClick({ isEditable: true, selectionText: 'a', editFlags: ALL });
     await vi.waitFor(() => expect(popup).toHaveBeenCalled());
     expect(shape()).toEqual(['copy', 'separator', 'workbench.action.showCommands']);
+    // 空选区:复制所在行,照样可用
+    popup.mockClear();
+    rightClick({ isEditable: true, selectionText: '', editFlags: { ...ALL, canCut: false, canCopy: false } });
+    await vi.waitFor(() => expect(popup).toHaveBeenCalled());
+    expect(editorTemplate().find((i) => i.role === 'copy')?.enabled).toBe(true);
   });
 
   it('点击编辑器项 → 菜单命令发给该窗口(popout 子窗由 sendMenuCommand 转给其主窗)', async () => {

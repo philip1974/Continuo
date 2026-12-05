@@ -5,6 +5,7 @@
 // BDD: src/__tests__/macos-native-integration/
 import { Menu, shell, type BrowserWindow } from 'electron';
 import path from 'node:path';
+import { unmnemonicLabel } from '../menu-mnemonic';
 
 export interface TitlePathEntry {
   readonly label: string;
@@ -62,8 +63,10 @@ export function popupTitlePathMenu(win: BrowserWindow, filePath: string): boolea
     e2eHook().last = entries;
     return true;
   }
+  // 文件 / 目录名里的 & 转义(原生菜单标签把单个 & 当助记符吞掉,见 menu-mnemonic;VSCode 原生右键菜单
+  // contextmenuService.ts 的每个标签同样经 unmnemonicLabel,provideCustomTitleContextMenu 的路径项走它)
   Menu.buildFromTemplate(
-    entries.map((e) => ({ label: e.label, click: () => shell.showItemInFolder(e.reveal) })),
+    entries.map((e) => ({ label: unmnemonicLabel(e.label), click: () => shell.showItemInFolder(e.reveal) })),
   ).popup({ window: win });
   return true;
 }

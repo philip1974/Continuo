@@ -39,6 +39,7 @@ vi.mock('../../../electron/main/lib/menu-command', () => ({
 
 import { registerWindowIpc } from '../../../electron/main/ipc/window.ipc';
 import { titlePathEntries, type TitlePathMenuE2eHook } from '../../../electron/main/lib/title-path-menu';
+import { unmnemonicLabel } from '../../../electron/main/menu-mnemonic';
 import { WINDOW_CHANNELS } from '../../../electron/shared/window-channels';
 
 function fakeWindow(name = '', owner?: unknown) {
@@ -125,6 +126,21 @@ describe('⌘ 点击标题的逐级路径菜单', () => {
     expect(electronMock.template.map((m) => m.label)).toEqual(['a.ts', 'ws', '/']);
     electronMock.template[1]!.click();
     expect(electronMock.showItemInFolder).toHaveBeenCalledWith('/ws/a.ts');
+  });
+
+  // 第 307 轮 B 组:Electron mac 菜单标签经 Chromium FixUpWindowsStyleLabel(单个 & 被删,&& → &);VSCode 路径标签走 unmnemonicLabel
+  it('文件 / 目录名里的 & 转义成 &&(原生菜单显示为 &,不被吞)', async () => {
+    vi.stubEnv('CONTINUO_E2E', '');
+    main.setRepresentedFilename('/ws/R&D/a&b.ts');
+    expect(await invoke(WINDOW_CHANNELS.SHOW_TITLE_PATH_MENU, {})).toEqual({ ok: true, data: true });
+    expect(electronMock.template.map((m) => m.label)).toEqual(['a&&b.ts', 'R&&D', 'ws', '/']);
+    electronMock.template[0]!.click();
+    expect(electronMock.showItemInFolder).toHaveBeenCalledWith('/ws/R&D/a&b.ts');
+  });
+
+  it('unmnemonicLabel:每个 & → &&(VSCode labels.ts unmnemonicLabel)', () => {
+    expect(unmnemonicLabel('a&b && c')).toBe('a&&b &&&& c');
+    expect(unmnemonicLabel('plain')).toBe('plain');
   });
 
   it('e2e:不弹原生菜单、不打开 Finder,菜单项与点击记到钩子', async () => {

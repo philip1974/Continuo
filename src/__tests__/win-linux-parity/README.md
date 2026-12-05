@@ -31,7 +31,10 @@ vscode-loc 中文 / 韩文语言包。mac 上无法实机跑 Windows / Linux:规
 4. **菜单栏助记符**(VSCode `mnemonicMenuLabel`,`window.enableMenuBarMnemonics` 默认开):顶层菜单标签在 catalog 里用 `&&`
    标助记符 —— en「&&File / &&Edit / &&Selection / &&View / &&Go / &&Terminal / &&Window / &&Help」,zh「文件(&&F)…」、
    ko「파일(&&F)…」(同 VSCode 语言包)。Windows / Linux 上 `&&` → Electron 的 `&`(Alt+F 打开「文件」),标签文本里本身的
-   `&` 转义成 `&&`;macOS 去掉 `(&&X)` 与 `&&`。子菜单项不加助记符(刻意差异:VSCode 子项也有),只做转义。
+   `&` 转义成 `&&`;macOS 去掉 `(&&X)` 与 `&&`,文本里本身的 `&` 同样转义成 `&&` —— Electron mac 的菜单标签经 Chromium
+   `l10n_util::FixUpWindowsStyleLabel`(`electron_menu_controller.mm`),单个 `&` 被删、`&&` 显示为 `&`(刻意差异:VSCode
+   `mnemonicMenuLabel` 在 mac 原样传 `&`,会被吞;第 307 轮 B 组)。子菜单项不加助记符(刻意差异:VSCode 子项也有),只做转义。
+   用户数据作原生菜单标签(标题栏路径菜单的文件 / 目录名)用 `unmnemonicLabel`:每个 `&` → `&&`(VSCode `contextmenuService.ts` 同)。
 5. **「在 Finder 中显示」/「废纸篓」按平台措辞**(VSCode `REVEAL_IN_OS_LABEL`、删除确认 `isWindows` 选 Recycle Bin 文案):
    - 资源管理器 / 编辑器 tab 右键「在 Finder 中显示」:Windows「在文件资源管理器中显示 / Reveal in File Explorer /
      파일 탐색기에 표시」,Linux「打开所在的文件夹 / Open Containing Folder / 상위 폴더 열기」;命令面板「在 Finder 中显示活动文件」同理;

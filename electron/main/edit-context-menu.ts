@@ -54,6 +54,9 @@ export function buildEditContextMenuTemplate(
     enabled: editFlags.canCopy,
   };
   if (params.isEditable && editorKind !== null) {
+    // 剪切 / 复制恒可用:空选区作用于光标所在行(VSCode editor.emptySelectionClipboard 默认开;CodeMirror 的 copy / cut 处理同),
+    // 不按 Chromium 的 canCut / canCopy(光标处为 false:Windows / Linux 右键不选词,mac ⇧F10 无选区)
+    const editorCopy: MenuItemConstructorOptions = { ...copy, enabled: true };
     const command = (id: MenuCommandId, label: string): MenuItemConstructorOptions => {
       const accelerator = acceleratorOf(id);
       return accelerator
@@ -62,7 +65,7 @@ export function buildEditContextMenuTemplate(
     };
     // 只读编辑器:VSCode 剪切 / 粘贴(clipboard.ts)与更改所有匹配项(CompatChangeAll)都要求 EditorContextKeys.writable → 不显示
     if (editorKind === 'code-readonly') {
-      return [copy, { type: 'separator' }, command('workbench.action.showCommands', t('menu.editor_context.command_palette'))];
+      return [editorCopy, { type: 'separator' }, command('workbench.action.showCommands', t('menu.editor_context.command_palette'))];
     }
     return [
       ...(editorKind === 'code-definition'
@@ -73,8 +76,8 @@ export function buildEditContextMenuTemplate(
         ? [command('editor.action.formatDocument', t('menu.editor_context.format_document'))]
         : []),
       { type: 'separator' },
-      { role: 'cut', label: t('menu.edit.cut'), enabled: editFlags.canCut },
-      copy,
+      { role: 'cut', label: t('menu.edit.cut'), enabled: true },
+      editorCopy,
       { role: 'paste', label: t('menu.edit.paste'), enabled: editFlags.canPaste },
       { type: 'separator' },
       command('workbench.action.showCommands', t('menu.editor_context.command_palette')),
@@ -142,7 +145,8 @@ function popupEditMenu(
 /**
  * 键盘打开编辑菜单(⇧F10 / 菜单键;VSCode editor.action.showContextMenu):mac 的 Chromium 不把这两个键变成 contextmenu,
  * renderer 经 IPC(window:show-edit-context-menu)请求在光标处弹同一份菜单。editable / hasSelection 由 renderer 读自焦点元素,
- * 换算成右键时 Chromium 给的 editFlags(可编辑:可粘贴 / 全选,有选区才可剪切 / 复制;只读:只可复制选区)。
+ * 换算成右键时 Chromium 给的 editFlags(可编辑:可粘贴 / 全选,有选区才可剪切 / 复制;只读:只可复制选区;代码编辑器的剪切 /
+ * 复制另按空选区整行恒可用,同右键,见 buildEditContextMenuTemplate)。
  * x / y = 发起文档里的 CSS 像素(光标左下角),按该窗口的缩放换算成窗口坐标。
  */
 export interface KeyboardEditMenuRequest {

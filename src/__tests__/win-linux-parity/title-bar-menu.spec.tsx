@@ -83,9 +83,11 @@ describe('4 菜单栏助记符(VSCode mnemonicMenuLabel)', () => {
     expect(topLabels(en, true)).toEqual(['Continuo', 'File', 'Edit', 'Selection', 'View', 'Go', 'Terminal', 'Window', 'Help']);
     expect(topLabels(zh, true)).toEqual(['Continuo', '文件', '编辑', '选择', '查看', '转到', '终端', '窗口', '帮助']);
   });
-  it('标签文本里本身的 & 转义(Windows / Linux `&&` 显示为 &);macOS 原样', () => {
+  // 第 307 轮 B 组:Electron mac 菜单标签经 Chromium l10n_util::FixUpWindowsStyleLabel —— 单个 & 被删、&& 显示为 &,mac 同样要转义
+  it('标签文本里本身的 & 转义(`&&` 显示为 &:Windows / Linux 助记符惯例,macOS 经 Chromium FixUpWindowsStyleLabel 同)', () => {
     expect(mnemonicMenuLabel('Find & Replace', false)).toBe('Find && Replace');
-    expect(mnemonicMenuLabel('Find & Replace', true)).toBe('Find & Replace');
+    expect(mnemonicMenuLabel('Find & Replace', true)).toBe('Find && Replace');
+    expect(mnemonicMenuLabel('Find & &&Replace', true)).toBe('Find && Replace');
     expect(mnemonicMenuLabel('&&File', false)).toBe('&File');
     expect(mnemonicMenuLabel('文件(&&F)', true)).toBe('文件');
   });

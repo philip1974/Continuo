@@ -113,6 +113,14 @@ describe('键盘打开编辑菜单(main)', () => {
     ]);
   });
 
+  // 第 307 轮 B 组:此前空选区 ⇧F10 剪切 / 复制置灰,而同一位置右键可用;VSCode 空选区剪切 / 复制作用于整行
+  it('代码编辑器空选区:剪切 / 复制可用(同右键;执行时作用于光标所在行),只读编辑器的复制同样可用', () => {
+    popupEditContextMenuAt(win(1) as never, { ...request, kind: 'code', textField: false }, getMainT());
+    expect(enabled()).toEqual({ cut: true, copy: true, paste: true });
+    popupEditContextMenuAt(win(2) as never, { ...request, kind: 'code-readonly', textField: false }, getMainT());
+    expect(enabled()).toEqual({ copy: true });
+  });
+
   it('只读输入框:有选区只给「复制」,无选区不弹', () => {
     popupEditContextMenuAt(win(1) as never, { ...request, editable: false, hasSelection: true, kind: 'code' }, getMainT());
     expect(shape()).toEqual(['copy']);

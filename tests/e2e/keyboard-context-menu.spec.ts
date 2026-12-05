@@ -15,6 +15,8 @@ interface Popup {
   readonly x: number | undefined;
   readonly y: number | undefined;
   readonly items: string[];
+  /** role 项的可用性(role 小写)。 */
+  readonly enabled: Record<string, boolean>;
 }
 
 async function recordMenus(app: ElectronApplication): Promise<void> {
@@ -27,6 +29,7 @@ async function recordMenus(app: ElectronApplication): Promise<void> {
         x: opts?.x,
         y: opts?.y,
         items: this.items.map((i) => (i.id && !/^\d+$/.test(i.id) ? i.id : (i.role ?? i.type))),
+        enabled: Object.fromEntries(this.items.filter((i) => i.role).map((i) => [i.role, i.enabled])),
       });
     };
   });
@@ -74,6 +77,21 @@ test('代码编辑器里 ⇧F10 → 编辑器菜单弹在光标左下角(带编�
   // 焦点与文本不受影响
   await expect(window.locator('.cm-content')).toBeFocused();
   await expect(window.locator('.cm-line').first()).toHaveText('export const a = 1;');
+});
+
+// 第 307 轮 B 组:此前空选区 ⇧F10 的剪切 / 复制置灰,同一位置右键可用;VSCode 空选区剪切 / 复制作用于整行(emptySelectionClipboard)
+test('代码编辑器空选区 ⇧F10:剪切 / 复制可用(同右键),执行菜单「复制」得光标所在整行', async ({ window, electronApp }) => {
+  await recordMenus(electronApp);
+  await openATs(window);
+  await window.keyboard.press('End');
+  await window.keyboard.press('Shift+F10');
+  await expect.poll(async () => (await popups(electronApp)).length).toBe(1);
+  const [popup] = await popups(electronApp);
+  expect(popup!.enabled).toEqual({ cut: true, copy: true, paste: true });
+  // 菜单「复制」是 role copy(= 该窗口 webContents.copy()),记录器不真弹菜单 → 直接执行
+  await electronApp.evaluate(({ clipboard }) => clipboard.writeText('sentinel'));
+  await electronApp.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id!)!.webContents.copy(), popup!.windowId);
+  await expect.poll(() => electronApp.evaluate(({ clipboard }) => clipboard.readText())).toBe('export const a = 1;\n');
 });
 
 test('输入框(命令面板)里 ⇧F10 → 普通编辑菜单(撤销 / 重做 / ─ / 剪切 / 复制 / 粘贴 / ─ / 全选)', async ({ window, electronApp }) => {

@@ -49,7 +49,9 @@ VSCode `menubar.ts`:`closedLastWindow` 时有 `fallbackMenuHandlers` 的项走�
   VSCode `window.ts updateRepresentedFilename` 按主窗 / 辅助窗各自的活动编辑器。
 - 主窗自定义标题栏:标题文字 ⌘ 点击(捕获阶段 mousedown)/ 右键 → `window:show-title-path-menu` → main 用该窗口的代理文件弹原生
   逐级路径菜单:文件在最上,往下逐级是所在目录 … `/`;点一级 = `shell.showItemInFolder`(目录项显示其下一级)。照 VSCode
-  `provideCustomTitleContextMenu` / `browserTitlebarPart`。没有代理文件 → 不弹。
+  `provideCustomTitleContextMenu` / `browserTitlebarPart`。没有代理文件 → 不弹。名字里的 `&` 转义成 `&&`(`unmnemonicLabel`,VSCode
+  原生右键菜单 `contextmenuService.ts` 同):原生菜单标签经 Chromium `FixUpWindowsStyleLabel`,否则 `R&D/a&b.ts` 显示成 `RD` / `ab.ts`
+  (第 307 轮 B 组)。
 - e2e 不弹原生菜单、不打开 Finder:菜单项记到 `globalThis.__continuoTitlePathMenu.last`,`click(i)` 记下要显示的路径。
 
 ## 5. 退出 / 关窗前的终端确认(设置项 `terminal.integrated.confirmOnExit`)
