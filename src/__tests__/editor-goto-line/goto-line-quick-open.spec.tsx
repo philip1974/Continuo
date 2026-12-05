@@ -396,6 +396,61 @@ describe('Quick Open `:` 模式', () => {
       }
     });
 
+    // 第 285 轮 A1:差异 tab 挡住编辑器组、而活动面板是终端(同组最前把差异 tab 也挡住 / 在右侧另一 dock 组获焦)→ 仍作用于「你的版本」,
+    // 被挡住时 Enter 先露出差异 tab(VSCode 焦点在终端时转到行作用于差异编辑器修改侧);此前提示先打开文本编辑器
+    it.each([
+      ['同组终端在最前', 'within'],
+      ['右侧另一 dock 组的终端获焦', 'right'],
+    ] as const)('差异 tab 挡住编辑器组、%s → 作用于「你的版本」并露出差异 tab', async (_, direction) => {
+      const v = mountEditor();
+      const api = createDock().api as DockviewApi;
+      setDockApi(api);
+      mru = trackGroupMru(api);
+      const editor = api.addPanel({ id: 'editor', component: 'editor', title: 'editor' });
+      // 同 dockview onlyWhenVisible:不可见时内容 DOM 摘下,露出时接回(编辑器与差异 tab 两侧同理)
+      const editorParent = v.dom.parentElement!;
+      editor.api.onDidVisibilityChange(({ isVisible }) => {
+        if (isVisible) document.body.appendChild(editorParent);
+        else editorParent.remove();
+      });
+      const diff = api.addPanel({
+        id: conflictDiffPanelId(TAB),
+        component: CONFLICT_DIFF_PANEL_TYPE,
+        title: 'Diff',
+        params: { tabId: TAB, groupId: 'editor', titleKey: CONFLICT_DIFF_TITLE_KEY, titleArgs: { name: 'a.ts' } },
+        position: { referencePanel: 'editor', direction: 'within' },
+      });
+      const parent = document.createElement('div');
+      document.body.appendChild(parent);
+      const mine = new EditorView({ state: EditorState.create({ doc: lines(30) }), parent });
+      diff.api.onDidVisibilityChange(({ isVisible }) => {
+        if (isVisible) document.body.appendChild(parent);
+        else parent.remove();
+      });
+      api.addPanel({ id: 'cover-terminal', component: 'terminal', title: 'terminal', position: { referencePanel: diff.id, direction } });
+      expect(api.activePanel?.id).toBe('cover-terminal');
+      expect(diff.api.isVisible).toBe(direction === 'right');
+      expect(v.dom.isConnected).toBe(false);
+      const unregister = registerConflictDiffMineView(TAB, mine);
+      try {
+        openGotoLine();
+        render(<QuickOpenModal />);
+        expect(document.querySelector('[data-picker-visible-count]')?.textContent).toBe(
+          '当前行：1，字符：1。键入要导航到的行号（介于 1 和 30 之间）。',
+        );
+        type(':12');
+        fireEvent.keyDown(input(), { key: 'Enter' });
+        expect(useQuickOpenStore.getState().isOpen).toBe(false);
+        await waitFor(() => expect(cursorLine(mine)).toBe(12));
+        expect(diff.api.isVisible).toBe(true);
+        expect(v.state.selection.main.head).toBe(3);
+      } finally {
+        unregister();
+        parent.remove();
+        mine.destroy();
+      }
+    });
+
     it.each([['settings'], ['settings', 'terminal']])('%s 挡住(最后一个在最前)→ 提示先打开文本编辑器', (...covers) => {
       const v = mountEditor();
       dockCoveredBy(v, ...covers);

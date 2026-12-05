@@ -13,7 +13,7 @@ import type { CommandSpec } from '@/plugins/registries/CommandRegistry';
 import type { Platform } from '@/plugins/command-palette/format-hotkey';
 import { TEXT_EDITOR_ATTR, type CommandWhen } from '@/lib/editor-text-focus';
 import { getCommandDocument } from '@/shell/dock/popout-documents';
-import { isEditorGroupCoveredByEditorArea, visibleCommandEditorGroupId } from './editor-groups-actions';
+import { editorAreaPanelCovering, visibleCommandEditorGroupId } from './editor-groups-actions';
 import { markdownFindOf } from './markdown-find-registry';
 import { searchEditorHandleOf } from '../SearchEditor/search-editor-open';
 import { getDockApi } from '@/shell/dock/dock-api-ref';
@@ -213,6 +213,8 @@ export interface CommandTextTarget {
   readonly tab?: { readonly groupId: string; readonly tabId: string };
   /** 视图是编辑器组活动搜索编辑器的结果区时为该组(转到行确认时露出该组;不记导航,故不放进 tab)。 */
   readonly searchEditorGroupId?: string;
+  /** 视图是挡住编辑器组的冲突比较差异 tab 的「你的版本」时为该差异 tab 面板 id(转到行确认时露出它,第 285 轮)。 */
+  readonly diffPanelId?: string;
 }
 
 /**
@@ -243,7 +245,8 @@ export function commandTextTarget(): CommandTextTarget | undefined {
  * 转到行(⌃G)的目标:同 commandTextTarget;另外编辑器组只被终端 / 输出等视图挡住(视图 DOM 已摘下)时仍取其活动 tab 的视图
  *(含搜索编辑器结果区,第 270 轮)—— 与大纲 / ⇧⌘O 同一规则(isEditorGroupCoveredByEditorArea;VSCode 转到行作用于活动编辑器,
  * 与焦点在终端无关),确认时先露出该组(revealEditorGroupPanel)。被设置页等编辑器区面板挡住 → 没有(第 269 轮);被差异 tab 挡住
- * → 「你的版本」(见下)。
+ * → 「你的版本」:差异 tab 是活动面板(见下),或差异 tab 本身又被同组终端挡住 / 终端在别的 dock 组获焦(第 285 轮;VSCode 焦点在
+ * 终端时转到行同样作用于差异编辑器修改侧),后者确认时先露出差异 tab。
  */
 export function gotoLineTextTarget(): CommandTextTarget | undefined {
   // 焦点不在文本视图里(如点状态栏光标位置项)、触发窗口的活动面板是冲突比较差异 tab → 「你的版本」(VSCode getCodeEditor 对差异
@@ -256,9 +259,13 @@ export function gotoLineTextTarget(): CommandTextTarget | undefined {
   }
   const target = commandTextTarget();
   if (target) return target;
+  const covering = editorAreaPanelCovering(visibleCommandEditorGroupId());
+  if (covering) {
+    const mine = conflictDiffMineViewOf(covering);
+    return mine ? { view: mine, diffPanelId: covering.id } : undefined;
+  }
   const tab = activeTabTarget();
-  if (!tab || isEditorGroupCoveredByEditorArea(tab.groupId)) return undefined;
-  return activeTabTextTarget(tab);
+  return tab && activeTabTextTarget(tab);
 }
 
 /** 活动 tab 是 Markdown 编辑 / 预览(Milkdown)→ 查找类命令转给其查找条;其余命令(含替换)静默。 */

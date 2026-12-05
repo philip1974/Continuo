@@ -67,7 +67,7 @@ export function isEditorGroupCoveredByEditorArea(groupId: string | undefined): b
 }
 
 /** 挡住编辑器组 groupId 的编辑器区面板(规则见 isEditorGroupCoveredByEditorArea);没被挡住 → undefined。 */
-function editorAreaPanelCovering(groupId: string | undefined): IDockviewPanel | undefined {
+export function editorAreaPanelCovering(groupId: string | undefined): IDockviewPanel | undefined {
   const api = getDockApi();
   const panel = groupId === undefined ? undefined : api?.getPanel(groupId);
   const shown = panel?.group.activePanel;
@@ -114,7 +114,7 @@ export function focusEditorGroupPart(id: string): void {
 
 /**
  * 编辑器组面板被同 dock 组里的终端 / 输出等挡住(不可见)→ 露出它(激活组面板,不把焦点交给内容;见 showEditorGroupPanel)。
- * 大纲 / 转到符号确认定位前调用(VSCode 编辑器与面板区并存,定位总看得见)。
+ * 大纲 / 转到符号确认定位前调用(VSCode 编辑器与面板区并存,定位总看得见);转到行也用它露出被挡住的冲突比较差异 tab(按面板 id)。
  */
 export function revealEditorGroupPanel(groupId: string): void {
   const panel = getDockApi()?.getPanel(groupId);

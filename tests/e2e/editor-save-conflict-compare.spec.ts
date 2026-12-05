@@ -162,6 +162,28 @@ test('差异两侧 ⌃G 转到行:右侧 3 回车 → 右侧光标到第 3 行�
   await expect(diskSide(window)).toBeFocused();
 });
 
+// 第 285 轮 A1:差异 tab 被同 dock 组的终端挡住(焦点在终端)→ 转到行仍作用于「你的版本」,Enter 先露出差异 tab(VSCode 焦点在终端时
+// 转到行作用于差异编辑器修改侧;同被终端挡住的普通编辑器,第 269 轮);此前提示「请先打开文本编辑器」
+test('终端挡住差异 tab:转到行输入 2 回车 → 露出差异 tab,你的版本光标落到第 2 行', async ({ window, workspaceRoot }) => {
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, 'export const t1 = 1;\nexport const t2 = 2;\nexport const t3 = 3;\n');
+  await waitForTestHooks(window);
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('terminal.new'))).toBe(true);
+  await expect(window.locator('[role=tab][data-panel-id^="terminal-"]').first()).toBeVisible({ timeout: 15_000 });
+  await expect(diffPanel(window)).toHaveCount(0); // 终端与差异 tab 同 dock 组,差异 tab 被挡住
+  expect(await window.evaluate(() => globalThis.__continuoTest!.executeCommand('workbench.action.gotoLine'))).toBe(true);
+  const quickOpen = window.getByRole('combobox', { name: QUICK_OPEN_SEARCH });
+  await expect(quickOpen).toHaveValue(':');
+  await window.keyboard.type('2');
+  await expect(window.getByRole('option')).toContainText('2');
+  await window.keyboard.press('Enter');
+  await expect(quickOpen).toBeHidden();
+  await expect(diffPanel(window)).toBeVisible();
+  await expect(diffPanel(window).locator('.cm-merge-b .cm-activeLine')).toHaveText('// mine');
+  await expect(mineSide(window)).toBeFocused();
+});
+
 // 第 284 轮 B 组:差异 tab 活动时状态栏照常显示「你的版本」的光标位置(VSCode getCodeEditor 对差异编辑器取修改侧),点击 = 转到行
 // 作用于右侧;标题栏的悬停提示 / macOS 代理图标是它比较的文件(此前状态栏没有位置项,标题栏清掉代理图标与路径菜单)
 test('差异 tab:状态栏显示你的版本的「行 X，列 Y」并随光标变化,点击转到行作用于右侧;标题代理文件为 a.ts', async ({

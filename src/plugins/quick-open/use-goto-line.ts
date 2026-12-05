@@ -108,9 +108,9 @@ export function useGotoLine(
     acceptedRef.current = true;
     const { view } = target;
     close();
-    // 编辑器组被终端 / 输出挡住 → 先露出(同 ⇧⌘O;预览期间视图不可见,预览不生效)
-    const groupId = target.tab?.groupId ?? target.searchEditorGroupId;
-    if (groupId !== undefined) revealEditorGroupPanel(groupId);
+    // 编辑器组 / 冲突比较差异 tab 被终端 / 输出挡住 → 先露出(同 ⇧⌘O;预览期间视图不可见,预览不生效)
+    const panelId = target.tab?.groupId ?? target.searchEditorGroupId ?? target.diffPanelId;
+    if (panelId !== undefined) revealEditorGroupPanel(panelId);
     void loadScrollToLine().then(
       (scrollToLine) => {
         if (!view.dom.isConnected) return;
