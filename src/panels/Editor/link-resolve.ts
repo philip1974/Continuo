@@ -254,7 +254,11 @@ export function resolveLink(
   // 编码的 `%3F` 解码后是文件名的一部分;`#` 之后的 `?` 属于片段
   const queryIdx = beforeHash.indexOf('?');
   const rawPathPart = queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash;
-  if (!rawPathPart) return null;
+  if (!rawPathPart) {
+    // 只有查询串 + 片段(`?q#标题`):同纯锚点,本文档内导航(VSCode resolveInternalDocumentLink:路径为空 → 当前文档)
+    if (!fragment || !currentFilePath) return null;
+    return { kind: 'file', absPath: currentFilePath, fragment };
+  }
   // markdown 链接是 URL:带空格 / 非 ASCII 的文件名写成 percent-encoding,打开文件前要解码。
   // 非法序列(字面的 `%`)会让 decodeURIComponent 抛 → 保留原样。
   let pathPart = rawPathPart;

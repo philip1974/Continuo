@@ -47,5 +47,7 @@ export async function readImage(filePath: string, allowedRoots?: readonly string
       `image too large (${read.size} > ${MAX_IMAGE_PREVIEW_BYTES}): ${filePath}`,
     );
   }
-  return { dataUrl: `data:${mime};base64,${read.text as string}`, size: read.size };
+  const dataUrl = `data:${mime};base64,${read.text as string}`;
+  // 经符号链接到达(realpath 与请求路径不同):带上真实路径,Markdown 图片按链接与目标两侧匹配外部变更(同 fs:read-file realPath)
+  return target !== filePath ? { dataUrl, size: read.size, realPath: target } : { dataUrl, size: read.size };
 }

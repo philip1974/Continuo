@@ -290,6 +290,54 @@ describe('外层滚动容器(@codemirror/merge 并排)', () => {
     expect(scrollTop).toBe(610);
     expect(view.scrollDOM.scrollTop).toBe(0);
   });
+
+  // 第 297 轮 A1 复审:冲突比较只对右侧发起恢复,复核滚动两侧共用的 .cm-mergeView;左侧的跳转(选区到文末 + scrollIntoView)、
+  // 左侧按键或共用滚动条上的滚轮都滚动这个容器,修前只看右侧视图自己 → 下一帧被拉回恢复位置
+  it.each<[string, (a: EditorView, outer: HTMLElement) => void]>([
+    ['另一侧选区移到文末 + scrollIntoView', (a) => a.dispatch({ selection: { anchor: a.state.doc.length }, scrollIntoView: true })],
+    ['另一侧按键', (a) => a.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))],
+    ['共用滚动条上的滚轮', (_a, outer) => outer.dispatchEvent(new WheelEvent('wheel', { bubbles: true }))],
+  ])('并排两侧共用滚动容器:复核期间%s → 停止复核', (_name, interrupt) => {
+    const outer = document.createElement('div');
+    outer.className = 'cm-mergeView';
+    document.body.appendChild(outer);
+    const mk = () => {
+      const v = new EditorView({ parent: outer, state: EditorState.create({ doc: DOC, extensions: [stableViewport] }) });
+      views.push(v);
+      // jsdom 无布局:不让 CodeMirror 自己的测量读文字矩形
+      vi.spyOn(v as unknown as { measure(): void }, 'measure').mockImplementation(() => {});
+      return v;
+    };
+    const a = mk();
+    const b = mk();
+    let scrollTop = 9000;
+    Object.defineProperty(outer, 'scrollTop', { configurable: true, get: () => scrollTop, set: (v: number) => void (scrollTop = v) });
+    vi.spyOn(outer, 'getBoundingClientRect').mockReturnValue({ top: 100, left: 0, height: 400 } as DOMRect);
+    Object.defineProperty(b, 'documentTop', { configurable: true, get: () => 100 - scrollTop });
+    const l = long(b);
+    vi.spyOn(b, 'lineBlockAt').mockReturnValue(block(l.from, l.to, 600, 20) as never);
+    const measure = vi.spyOn(b, 'requestMeasure').mockImplementation(() => {});
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    type Req = { read(v: EditorView): number | null; write(d: number | null, v: EditorView): void };
+    let done = 0;
+    const runPending = () => {
+      while (done < measure.mock.calls.length) {
+        const req = measure.mock.calls[done++]![0] as Req | undefined;
+        if (req?.write) req.write(req.read(b), b);
+      }
+    };
+    recoverStableViewport(b, { pos: l.from, delta: 10 });
+    runPending();
+    expect(scrollTop).toBe(610);
+    interrupt(a, outer);
+    scrollTop = 11_000;
+    for (let i = 0; i < 5; i++) {
+      frames.splice(0).forEach((cb) => cb(0));
+      runPending();
+    }
+    expect(scrollTop).toBe(11_000);
+  });
 });
 
 // 第 157 轮:CodeMirror 只渲染超长折行(2 万字符以上)视口附近约 1 万字符,其余换成按字符比例估计高度的占位块(LineGap)。

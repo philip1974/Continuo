@@ -174,18 +174,21 @@ export function recoverStableViewport(view: EditorView, sv: StableViewport): voi
   const wrapped = isWrappedBlock(view, block);
   const estimate = wrapped && block.to > block.from ? (block.height * (pos - block.from)) / (block.to - block.from) : 0;
   // 高度坐标的差 / scaleY = scrollTop 的差
-  scrollerOf(view).scrollTop += (block.top + estimate + sv.delta - viewportTopHeight(view)) / view.scaleY;
+  const scroller = scrollerOf(view);
+  scroller.scrollTop += (block.top + estimate + sv.delta - viewportTopHeight(view)) / view.scaleY;
   const token = {};
-  checking.set(view, token);
+  checking.set(scroller, token);
   checkRecovered(view, token, pos, sv.delta, 0);
 }
 
 /**
- * 正在复核的视图 → 本次恢复的标记;一旦停止永不恢复(新的恢复换新标记)。同 codemirror-mode-anchor 的
+ * 正在复核的滚动容器 → 本次恢复的标记;一旦停止永不恢复(新的恢复换新标记)。同 codemirror-mode-anchor 的
  * restoredTopLineScrollHandler:复核期间出现选区 / 文档变化、带滚动的事务、别的滚动目标或用户滚动(滚轮 / 按键 / 指针)
  * 即停止 —— 宁可差几个像素也不把用户的跳转拉回来(第 296 轮:恢复后同一帧跳到文末,下一帧被拉回原位置)。
+ * 按实际被复核滚动的容器记(不按视图):@codemirror/merge 并排时两侧共用外层 .cm-mergeView,恢复只对一侧发起,另一侧的
+ * 跳转 / 输入同样滚动这个容器,也要停止(第 297 轮 A1 复审:冲突比较左侧跳到文末被右侧的复核拉回)。
  */
-const checking = new WeakMap<EditorView, object>();
+const checking = new WeakMap<HTMLElement, object>();
 
 /**
  * 测量阶段核对包含 pos 的视觉行行顶 + delta 是否在视口顶部,不在则校正。这一轮测量末尾 CodeMirror 还会按本轮开始时的滚动
@@ -196,19 +199,20 @@ const checking = new WeakMap<EditorView, object>();
 function checkRecovered(view: EditorView, token: object, pos: number, delta: number, round: number): void {
   view.requestMeasure({
     read: (v) => {
-      if (checking.get(v) !== token) return null;
+      if (checking.get(scrollerOf(v)) !== token) return null;
       const off = visualLineOffset(v, pos);
       return off === null ? null : (v.lineBlockAt(pos).top + off + delta - viewportTopHeight(v)) / v.scaleY;
     },
     write: (diff, v) => {
-      if (checking.get(v) !== token) return;
+      const scroller = scrollerOf(v);
+      if (checking.get(scroller) !== token) return;
       const moved = diff !== null && Math.abs(diff) >= 0.5;
-      if (moved) scrollerOf(v).scrollTop += diff;
+      if (moved) scroller.scrollTop += diff;
       if ((moved || round === 0) && round + 1 < MAX_CHECKS) {
         (v.dom.ownerDocument.defaultView ?? window).requestAnimationFrame(() => {
-          if (checking.get(v) === token) checkRecovered(v, token, pos, delta, round + 1);
+          if (checking.get(scrollerOf(v)) === token) checkRecovered(v, token, pos, delta, round + 1);
         });
-      } else checking.delete(v);
+      } else checking.delete(scroller);
     },
   });
 }
@@ -251,19 +255,21 @@ export const stableViewport: Extension = [
   EditorView.scrollHandler.of((view, range) => {
     const sv = targets.get(range);
     if (!sv) {
-      checking.delete(view); // 别的滚动目标:停止复核
+      checking.delete(scrollerOf(view)); // 别的滚动目标:停止复核
       return false;
     }
     recoverStableViewport(view, sv);
     return true;
   }),
-  // 用户滚动 / 跳转的输入(滚动容器上捕获:含滚动条、行号栏、内容区按键):停止复核
+  // 用户滚动 / 跳转的输入(滚动容器上捕获:含滚动条、行号栏、内容区按键;并排差异视图为外层 .cm-mergeView,含两侧与共用
+  // 滚动条):停止复核
   ViewPlugin.define((view) => {
-    const stop = () => checking.delete(view);
-    for (const type of USER_SCROLL_EVENTS) view.scrollDOM.addEventListener(type, stop, { capture: true, passive: true });
+    const scroller = scrollerOf(view);
+    const stop = () => checking.delete(scroller);
+    for (const type of USER_SCROLL_EVENTS) scroller.addEventListener(type, stop, { capture: true, passive: true });
     return {
       destroy() {
-        for (const type of USER_SCROLL_EVENTS) view.scrollDOM.removeEventListener(type, stop, { capture: true });
+        for (const type of USER_SCROLL_EVENTS) scroller.removeEventListener(type, stop, { capture: true });
       },
     };
   }),
@@ -278,9 +284,9 @@ export const stableViewport: Extension = [
   }),
   ViewPlugin.define(() => ({
     update(update) {
-      // 复核期间的选区 / 文档变化、带滚动的事务:停止复核(恢复自己的事务在复核开始前已处理完)
+      // 复核期间的选区 / 文档变化、带滚动的事务(并排时任一侧):停止复核(恢复自己的事务在复核开始前已处理完)
       if (update.docChanged || update.selectionSet || update.transactions.some((tr) => tr.scrollIntoView)) {
-        checking.delete(update.view);
+        checking.delete(scrollerOf(update.view));
       }
       const sv = tracked.get(update.view);
       if (sv && update.docChanged) tracked.set(update.view, { pos: update.changes.mapPos(sv.pos, 1), delta: sv.delta });

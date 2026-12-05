@@ -1,5 +1,5 @@
 // 主进程读图(fs:read-image):格式白名单、50 MiB 上限、workspaceOnly 的字面 + realpath 工作区判定。行为见同目录 README。
-import { mkdir, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, symlink, truncate, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { readImage } from '../../../electron/main/ipc/fs/read-image';
@@ -85,6 +85,18 @@ describe('readImage', () => {
       const link = join(root, 'q.png');
       await symlink(target, link);
       expect(await codeOf(readImage(link, [root]))).toBe('FS_DENIED');
+    });
+
+    // 第 297 轮 A1 复审:Markdown 图片是符号链接时按目标所在目录 / 文件名另匹配外部变更(同 fs:read-file realPath)
+    it.skipIf(process.platform === 'win32')('经符号链接读取 → 带 realPath(真实路径);直接路径 → 不带', async () => {
+      const root = await realpath(await tmp.make('continuo-ws-'));
+      await mkdir(join(root, 'assets'));
+      const target = join(root, 'assets', 'q.png');
+      await writeFile(target, PNG);
+      const link = join(root, 'link.png');
+      await symlink('assets/q.png', link);
+      expect((await readImage(link, [root])).realPath).toBe(target);
+      expect((await readImage(target, [root])).realPath).toBeUndefined();
     });
   });
 });

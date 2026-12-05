@@ -233,3 +233,17 @@ export function basename(p: string): string {
   const idx = lastSeparatorIndex(trimmed);
   return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
 }
+
+/**
+ * 符号链接的 realPath 换成工作区根的写法再参与 fs:dir-changed 匹配(第 227 轮;外部文件同步的 symlink tab、Markdown 图片共用)。
+ * 根经非规范路径打开(macOS `/var` → `/private/var`、`/tmp` → `/private/tmp`:真实路径 = 某前缀 + 根的写法)时,main 解析出的
+ * realPath 是真实路径,而工作区 watcher 按根的写法上报目录 —— 链接与目标不在同一目录时目标被删 / 被改都匹配不到。realPath 已在根下、
+ * 不含「根 + 分隔符」→ 原样;根整体经符号链接换名打开(`/link/ws` → `/real/proj`)不在此列。误命中只多读 / 多 stat 一次。
+ */
+export function realPathInRootSpelling(realPath: string | undefined, root: string | null): string | undefined {
+  if (realPath === undefined || root === null || isSameOrInsidePath(root, realPath)) return realPath;
+  for (let at = realPath.indexOf(root, 1); at > 0; at = realPath.indexOf(root, at + 1)) {
+    if (isPathSeparatorCode(realPath.charCodeAt(at + root.length))) return realPath.slice(at);
+  }
+  return realPath;
+}

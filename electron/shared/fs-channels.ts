@@ -142,10 +142,14 @@ export type FsUndoBackup =
   | { readonly kind: 'file'; readonly content: Uint8Array }
   | { readonly kind: 'dir' | 'tooLarge' | 'symlink' | 'unsupported' };
 
-/** fs:read-image 的 data:dataUrl = `data:<mime>;base64,…`;size = 文件字节数. */
+/**
+ * fs:read-image 的 data:dataUrl = `data:<mime>;base64,…`;size = 文件字节数;realPath = 受限读取(workspaceOnly)时 realpath 结果与
+ * 请求路径不同(经符号链接)时的真实路径(Markdown 图片按它另匹配外部变更).
+ */
 export interface FsReadImageData {
   readonly dataUrl: string;
   readonly size: number;
+  readonly realPath?: string;
 }
 
 /** 渲染端 readFile 结果:data 仍为文件内容 string(既有调用方不变),成功时可选附 realPath. */

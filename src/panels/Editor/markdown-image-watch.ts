@@ -7,7 +7,16 @@
 // 全局只在有被监视图片时订阅一次事件;最后一个引用销毁即取消订阅。
 import { coApi } from '@/lib/co-api';
 import { onWatchRestored } from '@/lib/fs-watch-restored';
-import { basename, dirname, isPathSeparatorCode, isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import {
+  basename,
+  dirname,
+  isPathSeparatorCode,
+  isSameOrInsidePath,
+  pathEquals,
+  realPathInRootSpelling,
+  stripRootPrefix,
+} from '@/lib/path-cross';
+import { useWorkspaceStore } from '@/stores/workspace.store';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 
 /** 读取结果:data URL;null = 读不到(不存在 / 被拒 / 通道异常)。 */
@@ -21,6 +30,11 @@ interface Entry {
   readonly absPath: string;
   readonly docPath: string | null;
   readonly listeners: Set<Listener>;
+  /**
+   * 图片经符号链接到达时的真实路径(fs:read-image 带回,换成工作区根的写法):事件同时按它匹配 —— watcher 上报的是被实际修改的
+   * 目录项(链接目标),同 useExternalFileSync 对 symlink tab 按 realPath 匹配。读不到时保留上次的(目标被删后再建仍能命中)。
+   */
+  realPath: string | undefined;
   /** 最近一次读取结果(新引用直接复用);undefined = 尚未读完。 */
   last: MarkdownImageRead | undefined;
   inFlight: boolean;
@@ -52,7 +66,14 @@ function read(entry: Entry): void {
     for (const l of [...entry.listeners]) l(r);
   };
   coApi.fs.readImage(entry.absPath, opts).then(
-    (r) => done(r.ok ? r.data.dataUrl : null),
+    (r) => {
+      if (r.ok) {
+        const rp = r.data.realPath;
+        entry.realPath =
+          typeof rp === 'string' && rp.length > 0 ? realPathInRootSpelling(rp, useWorkspaceStore.getState().root) : undefined;
+      }
+      done(r.ok ? r.data.dataUrl : null);
+    },
     () => done(null),
   );
 }
@@ -82,10 +103,16 @@ function ensureSubscribed(): void {
   if (unsubscribe !== null) return;
   const offDir = coApi.fs.onDirChanged((dir, files) => {
     const names = files ? new Set(files.map(fold)) : null;
-    for (const e of entries.values()) if (dirChangeHits(e.absPath, dir, names)) schedule(e);
+    for (const e of entries.values()) {
+      if (dirChangeHits(e.absPath, dir, names) || (e.realPath !== undefined && dirChangeHits(e.realPath, dir, names))) {
+        schedule(e);
+      }
+    }
   });
   const offRestored = onWatchRestored((dir) => {
-    for (const e of entries.values()) if (isSameOrInsidePath(dir, e.absPath)) schedule(e);
+    for (const e of entries.values()) {
+      if (isSameOrInsidePath(dir, e.absPath) || (e.realPath !== undefined && isSameOrInsidePath(dir, e.realPath))) schedule(e);
+    }
   });
   unsubscribe = () => {
     offDir();
@@ -103,7 +130,16 @@ export function watchMarkdownImage(absPath: string, docPath: string | null, onRe
   const key = keyOf(absPath, docPath);
   let entry = entries.get(key);
   if (entry === undefined) {
-    entry = { absPath, docPath, listeners: new Set(), last: undefined, inFlight: false, pending: false, timer: null };
+    entry = {
+      absPath,
+      docPath,
+      listeners: new Set(),
+      realPath: undefined,
+      last: undefined,
+      inFlight: false,
+      pending: false,
+      timer: null,
+    };
     entries.set(key, entry);
     ensureSubscribed();
     entry.listeners.add(onRead);

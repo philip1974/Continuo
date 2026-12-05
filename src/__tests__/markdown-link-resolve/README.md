@@ -31,6 +31,9 @@ app 打开外链、还是不可解析(返回 null)。
 在 percent-decode 之前切,编码的 `%3F` 是文件名的一部分(`what%3F.md` → `what?.md`);`#` 之后的 `?` 属于片段(`a.md#sec?x`)。
 尖括号地址 `<./a?b.md>` 由解析器剥掉尖括号后同样按此处理(VSCode 同)。外链(有 scheme)原样。图片 `![q](./q.png?v=1)` 走同一解析
 (`resolveMarkdownImageSource`),按 `q.png` 读。e2e:`tests/e2e/markdown-link-targets.spec.ts`(第 296 轮)。
+切掉查询串后路径为空:有片段(`?q#标题`)→ 同纯锚点,当前文档 + 片段(VSCode `resolveInternalDocumentLink` 路径为空即当前文档;
+预览里同样把标题滚到顶部,e2e 见 `tests/e2e/markdown-anchor-links.spec.ts`,第 297 轮,此前什么都不做);只有查询串(`?q`)/ 片段为空
+→ 不是链接(VSCode 解析为当前文档、无片段,点击同样无效果)。
 
 ### 打开哪个目标(点击后看磁盘,三种模式同)
 

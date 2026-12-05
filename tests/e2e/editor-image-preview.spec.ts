@@ -1,6 +1,6 @@
 // 图片预览与 Markdown 相对路径图片(见 src/__tests__/editor-image-preview/README.md)。
 // 回归:打开 .png 弹「文件是二进制或非 UTF-8」;md 里 `![](./q.png)` 请求 out/renderer/q.png 显示破图。
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -163,6 +163,23 @@ test('Markdown 本地图片外部替换 / 删除 / 再建 → 全部引用原地
     writeFileSync(png, makePng(w, w));
     await expect.poll(widths, { timeout: 5_000 }).toEqual([w, w]);
   }
+});
+
+// 第 297 轮 A1 复审:图片是符号链接(link.png -> assets/q.png)时 watcher 报的是目标的目录项,此前只按链接路径匹配 → 替换目标不刷新
+//(同 useExternalFileSync 对 symlink tab 按 realPath 匹配)
+test('Markdown 图片是符号链接:替换链接目标 → 预览原地刷新', async ({ window, workspaceRoot }) => {
+  test.skip(process.platform === 'win32', 'Windows 建符号链接需管理员权限');
+  mkdirSync(path.join(workspaceRoot, 'assets'));
+  const target = path.join(workspaceRoot, 'assets', 'q.png');
+  writeFileSync(target, makePng(1, 1));
+  symlinkSync(path.join('assets', 'q.png'), path.join(workspaceRoot, 'link.png'));
+  writeFileSync(path.join(workspaceRoot, 'l.md'), '# L\n\n![a](./link.png)\n');
+  await openWorkspaceFile(window, ['l.md']);
+  await editorModeButton(window, EDITOR_MODE_PREVIEW).click();
+  const img = window.locator('main .milkdown .ProseMirror .co-md-image img');
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 10_000 }).toBe(1);
+  writeFileSync(target, makePng(4, 4));
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 5_000 }).toBe(4);
 });
 
 // 回归:Tailwind preflight 的 img { display: block } 让徽章行上下堆叠、正文行内图标截断句子;选中图片(选中类在外层 span 上)无可见标记。

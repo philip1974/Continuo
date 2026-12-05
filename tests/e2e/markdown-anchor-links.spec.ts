@@ -126,6 +126,18 @@ test('preview:同文档锚点把标题滚到滚动容器顶部(远处的与视�
   await expect.poll(() => headingOffsetFromScrollerTop(win, 'near-target')).toBe(0);
 });
 
+// 第 297 轮 A1 复审:`[x](?q#标题)` 切掉查询串后路径为空,此前什么都不做;VSCode resolveInternalDocumentLink 路径为空 → 当前文档
+test('preview:`?查询串#标题`(路径为空)同 `#标题`:标题滚到滚动容器顶部,⌃- 回到链接处', async () => {
+  test.setTimeout(90_000);
+  const win = await launch(['[qa](?plain=1#section-50)', ...DOC.split('\n').slice(1)].join('\n'));
+  await editorModeButton(win, EDITOR_MODE_PREVIEW).click();
+  await expect(heading(win, 'section-50')).toHaveCount(1, { timeout: 10_000 });
+  await clickMilkdownLink(win, 'qa', false);
+  await expect.poll(async () => Math.abs(await headingOffsetFromScrollerTop(win, 'section-50'))).toBe(0);
+  await win.keyboard.press(BACK);
+  await expect(link(win, 'qa')).toBeInViewport();
+});
+
 /** 编辑模式光标所在的块(段落 / 标题)的文字。 */
 const caretBlockText = (win: Page) =>
   win.evaluate(() => {

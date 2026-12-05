@@ -248,6 +248,29 @@ describe('Markdown 本地图片外部变更刷新', () => {
     expect(mocks.readImage).toHaveBeenCalledTimes(3);
   });
 
+  // 第 297 轮 A1 复审:图片是符号链接(link.png -> assets/q.png)时 watcher 上报的是目标所在目录 / 文件名(同 useExternalFileSync
+  // 对 symlink tab 按 realPath 匹配)。修前只按链接路径匹配 → 目标被替换不刷新
+  it('图片是符号链接:目标所在目录 / 文件名的变化 → 重读;链接路径照常', async () => {
+    mocks.readImage.mockResolvedValue({ ok: true, data: { dataUrl: DATA_URL, size: 8, realPath: '/w/assets/q.png' } });
+    const { container } = render(<MilkdownEditor tabId={MD} fileName={MD} defaultValue={'![a](./link.png)\n'} readonly />);
+    await waitMounted();
+    await flush();
+    expect(mocks.readImage).toHaveBeenCalledWith('/w/docs/link.png', expect.objectContaining({ workspaceOnly: true }));
+    mocks.readImage.mockResolvedValue({ ok: true, data: { dataUrl: NEW_URL, size: 8, realPath: '/w/assets/q.png' } });
+    await fire('/w/assets', ['other.png']);
+    expect(mocks.readImage).toHaveBeenCalledTimes(1);
+    await fire('/w/assets', ['q.png']);
+    expect(mocks.readImage).toHaveBeenCalledTimes(2);
+    expect(srcs(container)).toEqual([NEW_URL]);
+    await fire('/w/docs', ['link.png']);
+    expect(mocks.readImage).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      emitWatchRestored('/w/assets');
+      await new Promise((r) => setTimeout(r, MARKDOWN_IMAGE_RELOAD_DEBOUNCE_MS + 50));
+    });
+    expect(mocks.readImage).toHaveBeenCalledTimes(4);
+  });
+
   it('编辑器卸载 → 取消订阅', async () => {
     const { unmount } = render(<MilkdownEditor tabId={MD} fileName={MD} defaultValue={'![logo](./q.png)\n'} />);
     await waitMounted();

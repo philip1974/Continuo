@@ -88,6 +88,9 @@
   alt 占位;再建 → 恢复。编辑 / 预览模式同一 nodeView。同一文档里同一图片多处引用共用一条记录(一次读取、一次去抖,在途期间的变化
   合并为尾随一次),避免大量图片时 IPC 风暴;最后一个引用销毁即取消订阅。刻意差异:VSCode 只监视 change,删除后预览仍显示旧图;
   Continuo 删除即占位。监视范围与外部同步相同(工作区根 watcher、Explorer 展开目录、工作区外可见文档的父目录)。
+  图片经符号链接到达(`link.png -> assets/q.png`)时,`fs:read-image` 带回 realpath(`realPath`,换成工作区根的写法),事件同时按
+  链接路径与真实路径匹配(watcher 上报的是被实际修改的目录项;同外部同步对 symlink tab 按 `realPath` 匹配);读不到时保留上次的
+  真实路径。之前(第 297 轮 A1 复审):替换 `assets/q.png` 为 4×4,预览 5 秒后仍是 1×1。
 - 编辑模式键入完整图片语法 `![alt](path)`(可带 `"title"`)→ 即转成行内 image 节点(`insertImageInputRule`),同上显示;
   序列化回原样 `![alt](path)`,不再保存成转义文本 `!\[alt]\(path)`。
 - 图片行内显示(浏览器默认 / VSCode Markdown 预览同):同一段里的多张图片(徽章行)排在同一行,正文里的行内图标不把句子截断;
@@ -100,7 +103,7 @@
 | File | Role |
 |---|---|
 | `electron/shared/image-preview.ts` | 可预览扩展名 → MIME、`MAX_IMAGE_PREVIEW_BYTES` |
-| `electron/main/ipc/fs/read-image.ts` | `readImage(path, allowedRoots?)`:格式 / 允许根(字面 + realpath)/ 大小校验 → data URL |
+| `electron/main/ipc/fs/read-image.ts` | `readImage(path, allowedRoots?)`:格式 / 允许根(字面 + realpath)/ 大小校验 → data URL(realpath 与请求路径不同时带 `realPath`) |
 | `electron/main/ipc/fs.ipc.ts` | 注册 `fs:read-image`(workspaceOnly 时允许根 = 发送窗口工作区根 + 本窗口打开过的文档目录);`fs:read-file` 登记读过的 Markdown 文档 |
 | `electron/main/services/window-editor-documents.service.ts` | 每窗口打开过的 Markdown 文档登记(上限、关窗清空) |
 | `electron/preload/index.ts` | `coApi.fs.readImage(path, opts?)` |
@@ -112,9 +115,9 @@
 
 ## Specs
 
-- `read-image.spec.ts`:主进程读图(格式、上限、工作区与符号链接逃逸)
+- `read-image.spec.ts`:主进程读图(格式、上限、工作区与符号链接逃逸、经符号链接读取带 `realPath`)
 - `open-image.spec.tsx`:打开 / 视图 / 保存 no-op / 超限提示 / 外部修改重载
-- `markdown-image.spec.tsx`:解析规则 + 真实 Crepe 渲染与序列化不变 + 键入图片语法转图片 + 外部变更刷新(多处引用一次读取 / 删除占位再建恢复 / 目录改名 / 卸载取消订阅)
+- `markdown-image.spec.tsx`:解析规则 + 真实 Crepe 渲染与序列化不变 + 键入图片语法转图片 + 外部变更刷新(多处引用一次读取 / 删除占位再建恢复 / 目录改名 / 符号链接按目标匹配 / 卸载取消订阅)
 - `outside-doc-image.spec.ts`:工作区外文档的同目录图片(main 记账、伪造 documentPath / 他窗 / 关窗 / 符号链接逃逸)
 - `image-zoom.spec.tsx`:图片预览缩放
 - `markdown-image-style.spec.ts`:行内显示 / 选中外框的样式声明(含高对比);真实计算样式与位置见 `tests/e2e/editor-image-preview.spec.ts`

@@ -121,6 +121,15 @@ describe('resolveLink — 查询串', () => {
     expect(resolveLink('./what%3F.md', '/w/doc.md')).toEqual({ kind: 'file', absPath: '/w/what?.md' });
     expect(resolveLink('https://x.test/a?b=1#c', '/w/doc.md')).toEqual({ kind: 'external', url: 'https://x.test/a?b=1#c' });
   });
+
+  // 第 297 轮 A1 复审:切掉查询串后路径为空。VSCode resolveInternalDocumentLink:路径为空 → 当前文档 + 片段
+  it('只有查询串 + 片段(`?q#标题`)→ 当前文档的锚点(同 `#标题`);只有查询串 / 片段为空 / 无当前文档 → 不是链接', () => {
+    expect(resolveLink('?q#sec', '/w/doc.md')).toEqual({ kind: 'file', absPath: '/w/doc.md', fragment: 'sec' });
+    expect(resolveLink('?q#sec', '/w/doc.md')).toEqual(resolveLink('#sec', '/w/doc.md'));
+    expect(resolveLink('?q', '/w/doc.md')).toBeNull();
+    expect(resolveLink('?q#', '/w/doc.md')).toBeNull();
+    expect(resolveLink('?q#sec', null)).toBeNull();
+  });
 });
 
 describe('resolveLink — file 路径', () => {

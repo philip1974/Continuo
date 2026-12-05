@@ -1126,3 +1126,64 @@ for (const [layout, width] of [
     await expect.poll(topLine).toBe(before);
   });
 }
+
+// 第 297 轮 A1 复审:并排时恢复只对右侧发起,复核滚动两侧共用的 .cm-mergeView;左侧(磁盘版本)在恢复那一帧跳到文末
+//(选区 + scrollIntoView)被右侧的复核拉回(修前文末光标离视口 7035.8px)
+test('冲突比较并排:⌥Z 关换行恢复视口那一帧左侧跳到文末,光标留在视口内(复核不把跳转拉回)', async ({ window, workspaceRoot }) => {
+  test.setTimeout(60_000);
+  await window.setViewportSize({ width: 1400, height: 800 });
+  const file = path.join(workspaceRoot, 'src/a.ts');
+  const body = Array.from({ length: 620 }, (_, i) => `L${String(i).padStart(3, '0')} ${'word '.repeat(31)}\n`).join('');
+  await writeFile(file, body);
+  await dirtyATs(window);
+  await conflictThenCompare(window, file, `THEIRS\n${body}`);
+  const panel = diffPanel(window);
+  await expect(panel.locator('.cm-mergeView')).toHaveCount(1);
+  await panel.locator('.cm-content').last().click();
+  await window.keyboard.press('Alt+z');
+  await expect(panel.locator('.cm-lineWrapping').first()).toBeVisible();
+  type V = {
+    state: { doc: { length: number; line(n: number): { from: number } } };
+    lineBlockAt(pos: number): { top: number; height: number };
+    coordsAtPos(pos: number, side: number): { top: number; bottom: number } | null;
+    dispatch(spec: { selection: { anchor: number }; scrollIntoView: boolean }): void;
+    documentTop: number;
+  };
+  // evaluate 回调在页面里执行,不能引用外层函数:各自按 cmTile 取视图
+  type T = { cmTile: { root: { view: V } } };
+  await expect
+    .poll(() => panel.locator('.cm-merge-b .cm-content').evaluate((el) => (el as unknown as T).cmTile.root.view.lineBlockAt(0).height))
+    .toBeGreaterThan(30);
+  // 共用容器滚到右侧第 200 行
+  await panel.locator('.cm-merge-b .cm-content').evaluate((el) => {
+    const view = (el as unknown as T).cmTile.root.view;
+    const sc = el.closest<HTMLElement>('.cm-mergeView')!;
+    sc.scrollTop += view.lineBlockAt(view.state.doc.line(200).from).top + view.documentTop - sc.getBoundingClientRect().top;
+  });
+  await window.waitForTimeout(600);
+  // 恢复写 scrollTop 后的那一帧:先挪开几像素(让复核还要再校正一轮),再在左侧跳到文末
+  await panel.locator('.cm-merge-a .cm-content').evaluate((el) => {
+    const view = (el as unknown as T).cmTile.root.view;
+    const sc = el.closest<HTMLElement>('.cm-mergeView')!;
+    const top = sc.scrollTop;
+    const t0 = performance.now();
+    const tick = () => {
+      if (Math.abs(sc.scrollTop - top) >= 1) {
+        sc.scrollTop += 7;
+        view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
+      } else if (performance.now() - t0 < 5000) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await window.keyboard.press('Alt+z'); // 焦点仍在右侧
+  await expect(panel.locator('.cm-lineWrapping')).toHaveCount(0);
+  await window.waitForTimeout(1000);
+  const outside = await panel.locator('.cm-merge-a .cm-content').evaluate((el) => {
+    const view = (el as unknown as T).cmTile.root.view as V & { state: { selection: { main: { head: number } } } };
+    if (view.state.selection.main.head !== view.state.doc.length) return 'not jumped';
+    const r = view.coordsAtPos(view.state.doc.length, 1);
+    const box = el.closest<HTMLElement>('.cm-mergeView')!.getBoundingClientRect();
+    return r ? Math.max(0, r.bottom - box.bottom, box.top - r.top) : 'not rendered';
+  });
+  expect(outside).toBe(0);
+});
