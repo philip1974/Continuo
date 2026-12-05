@@ -35,21 +35,23 @@ Markdown 里的数学公式在**预览**与**编辑**模式渲染成公式(KaTeX
 
 ## 编辑体验(Crepe Latex 自带)
 
-- 点击行内公式 → 浮层里编辑公式原文,回车 / 确认按钮写回,点击别处收起;输入 `$x$` 即成公式。
+- 点击行内公式 → 浮层里编辑公式原文,回车 / 确认按钮写回,点击别处收起;输入 `$x$` 即成公式。输入规则与识别规则一致:内容首尾
+  不是空白(Crepe 自带),结尾 `$` 前不是反斜杠 —— `$e\$`、`$\$` 照常是文字(此前转成值以 `\` 结尾的公式,读不回,保存报告写不出;
+  `FUZZ_SEED=280` 结构编辑模糊测试 round 145 碰到)。规则替换 Crepe 的 `mathInlineInputRule`(同正则多排除结尾反斜杠)。
 - 公式块是语言为 LaTeX 的代码块:上方 CodeMirror 编辑原文,下方实时预览;输入 `$$` 加空格新建公式块;斜杠菜单「公式」、浮动工具条「行内公式」。
 
 ## 模块
 
 | 文件 | 角色 |
 |---|---|
-| `src/panels/Editor/milkdown-math.ts` | Pandoc 行内分词器、原文 / 围栏信息、按原文序列化、文字 `$` 转义判定、math_inline / code_block schema 覆盖 |
+| `src/panels/Editor/milkdown-math.ts` | Pandoc 行内分词器、原文 / 围栏信息、按原文序列化、文字 `$` 转义判定、math_inline / code_block schema 覆盖、行内公式输入规则(结尾 `$` 前不是反斜杠) |
 | `src/panels/Editor/katex-render.ts` | KaTeX 懒加载、选项、缓存、分帧渲染、代码块预览 |
 | `src/panels/Editor/MilkdownEditor.tsx` | 开启 `CrepeFeature.Latex`,接 `configureMarkdownMath`,斜杠菜单 / 工具条文案 |
 | `src/panels/Editor/milkdown-roundtrip-safety.ts` | 公式不再判为不安全 |
 
 ## 规范
 
-- `math-roundtrip.spec.tsx` —— 真实 Crepe / MilkdownEditor:审计用例往返、改别处字节不变、改公式输出规范、```latex 围栏、新建公式块、同段行内代码 / HTML 含 `$` 时文中 `$` 不转义(会配成公式时仍转义)
+- `math-roundtrip.spec.tsx` —— 真实 Crepe / MilkdownEditor:审计用例往返、改别处字节不变、改公式输出规范、```latex 围栏、新建公式块、同段行内代码 / HTML 含 `$` 时文中 `$` 不转义(会配成公式时仍转义)、段末输入 `$x$` 成公式而 `$e\$` / `$\$` / `$a\\$` 照常是文字且保存读回相同
 - `math-syntax.spec.ts` —— Pandoc 规则、文字 `$` 转义、随机段落「解析→保存→再解析」语义不变(生成器用 Math.imul;对照组把 `$` 换成同为标点的 `%`)
 - `math-render.spec.tsx` —— KaTeX 渲染、错误公式、trust 关闭、块级显示、懒加载、大量公式
 - e2e:`tests/e2e/markdown-math.spec.ts`

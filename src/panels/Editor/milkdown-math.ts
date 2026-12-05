@@ -15,8 +15,10 @@
 //    `$5 and $10` 原样保留;否则一律转义(Milkdown 的 text 处理器对「以空白结尾」的文字会跳过转义,这里补上)。
 
 import type { Crepe } from '@milkdown/crepe';
-import { remarkStringifyOptionsCtx } from '@milkdown/kit/core';
+import { inputRulesCtx, remarkStringifyOptionsCtx, SchemaReady } from '@milkdown/kit/core';
+import type { MilkdownPlugin } from '@milkdown/kit/ctx';
 import { codeBlockConfig } from '@milkdown/kit/component/code-block';
+import { nodeRule } from '@milkdown/kit/prose';
 import { codeBlockSchema } from '@milkdown/kit/preset/commonmark';
 import { $nodeSchema, $remark } from '@milkdown/kit/utils';
 import { renderMathInto, renderMathPreview } from './katex-render';
@@ -555,6 +557,21 @@ const mathInlineSchema = $nodeSchema(MATH_INLINE_ID, () => ({
   },
 }) as never);
 
+// 行内公式输入规则。Crepe 的规则(@milkdown/crepe 7.23.1 feature/latex/input-rule.ts mathInlineRegex)按 Pandoc 排除了首尾空白,
+// 没排除收尾 `$` 前是反斜杠:打 `$e\$` 被转成值以 `\` 结尾的公式,上面的分词器(Pandoc:结尾 `$` 前不能是反斜杠)读不回,
+// 保存报告写不出。同正则另要求最后一个字符不是反斜杠,不满足的照常作为文字输入。
+// Ported from Milkdown/milkdown(@milkdown/crepe 7.23.1 mathInlineRegex / mathInlineInputRule,MIT)。
+const CREPE_MATH_INLINE_INPUT = /\$([^\s$](?:[^$]*[^\s$])?)\$$/.source;
+const MATH_INLINE_INPUT = /\$((?:[^\s$][^$]*)?[^\s$\\])\$$/;
+const mathInlineInputRule: MilkdownPlugin = (ctx) => async () => {
+  await ctx.wait(SchemaReady);
+  const rule = nodeRule(MATH_INLINE_INPUT, mathInlineSchema.type(ctx), { getAttr: (match) => ({ value: match[1] ?? '' }) });
+  // Crepe 的规则在构造时登记(先于这里),换到它的位置(prosemirror-inputrules 的 match 是公开字段,类型声明里标了 internal)
+  const isCrepeRule = (ir: object): boolean => (ir as { match?: RegExp }).match?.source === CREPE_MATH_INLINE_INPUT;
+  ctx.update(inputRulesCtx, (irs) => irs.map((ir) => (isCrepeRule(ir) ? rule : ir)));
+  return () => ctx.update(inputRulesCtx, (irs) => irs.filter((ir) => ir !== rule));
+};
+
 function isLatexLanguage(language: unknown): boolean {
   return typeof language === 'string' && language.toLowerCase() === 'latex';
 }
@@ -616,6 +633,7 @@ export function configureMarkdownMath(crepe: Crepe): void {
   const editor = crepe.editor;
   editor.use(continuoMathRemark);
   editor.use(mathInlineSchema);
+  editor.use(mathInlineInputRule);
   editor.use(codeBlockMathSchema);
   editor.config((ctx) => {
     ctx.update(codeBlockConfig.key, (prev) => {

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Crepe } from '@milkdown/crepe';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import type { Node as PmNode } from '@milkdown/kit/prose/model';
+import { TextSelection } from '@milkdown/kit/prose/state';
 import { configureMarkdownStyle } from '../../panels/Editor/milkdown-markdown-style';
 import { configureMarkdownMath } from '../../panels/Editor/milkdown-math';
 import { MilkdownEditor } from '../../panels/Editor/MilkdownEditor';
@@ -179,6 +180,43 @@ describe('编辑模式下公式原样往返', () => {
     const codeBlock = view.state.schema.nodes.code_block!;
     view.dispatch(view.state.tr.insert(end, codeBlock.create({ language: 'LaTeX' }, view.state.schema.text('a^2'))));
     expect(crepe.getMarkdown()).toBe('start\n\n$$\na^2\n$$\n');
+  });
+
+  it('段末输入 `$x$` 转成行内公式;结尾 `$` 前是反斜杠(`$e\\$`)照常是文字,保存读回即打出的文字', async () => {
+    // 逐字交给 handleTextInput(输入规则)
+    const typeAtEnd = (view: EditorView, text: string): void => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.doc.firstChild!.nodeSize - 1)));
+      for (const ch of text) {
+        const { from, to } = view.state.selection;
+        let handled = false;
+        view.someProp('handleTextInput', (f) => {
+          if (f(view, from, to, ch, () => view.state.tr.insertText(ch, from, to))) handled = true;
+          return handled || undefined;
+        });
+        if (!handled) view.dispatch(view.state.tr.insertText(ch, from, to));
+      }
+    };
+    const maths = (doc: PmNode): string[] => {
+      const out: string[] = [];
+      doc.descendants((n) => {
+        if (n.type.name === 'math_inline') out.push(String(n.attrs.value));
+      });
+      return out;
+    };
+    const ok = await open('para\n');
+    typeAtEnd(ok.view, ' $x$');
+    expect(maths(ok.view.state.doc)).toEqual(['x']);
+    expect(ok.crepe.getMarkdown()).toBe('para $x$\n');
+    // 此前转成值以 `\` 结尾的公式:Pandoc 分词器读不回(结尾 `$` 前不能是反斜杠),保存报告写不出
+    for (const typed of [' $e\\$', ' $\\$', ' st$e\\$p', ' $a\\\\$']) {
+      const o = await open('para\n');
+      typeAtEnd(o.view, typed);
+      expect(maths(o.view.state.doc), typed).toEqual([]);
+      expect(o.view.state.doc.textContent, typed).toBe(`para${typed}`);
+      const back = await open(o.crepe.getMarkdown());
+      expect(maths(back.view.state.doc), typed).toEqual([]);
+      expect(back.view.state.doc.textContent, typed).toBe(`para${typed}`);
+    }
   });
 
   it('首个代码样结构是公式块时,之后的 ``` 代码块风格不被误判成缩进代码', async () => {
