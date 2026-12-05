@@ -117,6 +117,13 @@ FolderTree 有三个「把一批路径移动/复制进同一目录」的入口:�
       副本也含刚输入的内容且为脏(第 231 轮;e2e `copy-paste-unsaved.spec.ts`)。
     - 撤销复制(移到废纸篓)与撤销新建同一流程:副本有未保存修改时先确认(`countUnsavedUnder`)。
 
+### 换文件夹后的剪切(`cut-root-switch.spec.ts`;e2e `tests/e2e/cut-root-switch-copy.spec.ts`)
+
+12b. 第 293 轮 B 组:换文件夹(同窗切换 / 关闭文件夹,`workspace.store` `setRoot` 判定为切换时;同一文件夹重设不动)把资源管理器的
+    剪切降级为复制:资源列表保留、`kind` 改为 `copy`,剪切样式随之消失;复制不变。VSCode 切换文件夹重载窗口,`explorerService` 的
+    `cutItems` 与 `fileActions.ts` 的 `pasteShouldMove` 丢失,系统剪贴板里的资源列表仍在 → 在新文件夹粘贴为复制、原文件保留。
+    此前剪切状态跨文件夹保留:A 里剪切、切到 B 粘贴会把文件从 A 移走;A → B → A 未粘贴时剪切样式仍在。
+
 ### 替换同名文件夹后的树刷新(`batch-transfer.spec.ts`、`paste-select-open.spec.tsx`;e2e `tests/e2e/explorer-move-conflict.spec.ts`)
 
 13. 替换(规则 1a)后目标目录的列表不变(仍是 `lib`),只刷新目标目录看不出同一路径已换成另一个目录。被替换的目标进了废纸篓

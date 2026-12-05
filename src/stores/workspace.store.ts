@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { useEditorStore } from './editor.store';
 import { dropFileUndoOutsideRoot } from '@/panels/Explorer/file-undo';
+import { useExplorerClipboardStore } from '@/panels/Explorer/clipboard-store';
 import { groupFindStates } from '@/panels/Editor/editor-view-state-cache';
 import { isBlankString } from '../lib/blank-string';
 import {
@@ -139,6 +140,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     // 否则新文件夹的文件带出旧面板与查找词);窗口内共享的大小写等选项保留。同一文件夹换写法(大小写 / 软链)这里按字面也会清,
     // 由快照切换回复(main 判定 sameFolder)放回,见 explorer-persist wireWorkspaceSnapshots。BDD: src/__tests__/editor-find-widget/
     if (switching) groupFindStates.clear();
+    // 换文件夹时资源管理器的剪切降级为复制(保留资源列表、去掉剪切样式):VSCode 重载窗口丢 pasteShouldMove / cutItems,系统剪贴板
+    // 资源列表仍在 → 粘贴为复制;否则在 B 粘贴会把 A 的文件移走。BDD: src/__tests__/explorer-batch-transfer/ 规则 12b
+    if (switching) {
+      const clip = useExplorerClipboardStore.getState();
+      if (clip.kind === 'cut') clip.set('copy', clip.paths);
+    }
     // 切换/关闭 root 时同步清掉 root 外的 file tab,避免旧路径残留误导;资源管理器旧根的文件操作撤销栈一并作废
     useEditorStore.getState().closeTabsOutsideRoot(normalized);
     dropFileUndoOutsideRoot(normalized);
