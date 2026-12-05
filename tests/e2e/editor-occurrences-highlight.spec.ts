@@ -23,8 +23,8 @@ test.use({
   },
 });
 
-const marks = (window: Page) =>
-  window.locator('.cm-content').first().evaluate((content) =>
+const marks = (window: Page, content = window.locator('.cm-content').first()) =>
+  content.evaluate((content) =>
     [...content.querySelectorAll('.cm-selectionMatch')].map((el) => ({
       text: el.textContent,
       bg: getComputedStyle(el).backgroundColor,
@@ -80,6 +80,47 @@ test('焦点到资源管理器 → 光标处单词高亮消失,点回编辑器�
   await expect(treeItem).toBeFocused();
   await window.waitForTimeout(200);
   expect((await marks(window)).map((m) => m.text)).toEqual(['total', 'total', 'total']);
+});
+
+// 第 311 轮 A1:单词高亮只在拥有焦点的编辑器部件(含其查找框)里显示 —— 焦点经查找框 / 另一个编辑器再到编辑器外时同样清除
+test('焦点经查找框再到资源管理器 → 光标处单词高亮消失', async ({ window }) => {
+  await openWorkspaceFile(window, ['w.ts']);
+  await expect(window.locator('.cm-content').first()).toContainText('console.log');
+  await window.locator('.cm-line').first().getByText('total').click();
+  await expect.poll(async () => (await marks(window)).length).toBe(3);
+  await window.keyboard.press('ControlOrMeta+KeyF');
+  await expect(window.locator('.cm-search [name="search"]')).toBeFocused();
+  await window.waitForTimeout(200);
+  expect(await marks(window)).toHaveLength(3);
+
+  const treeItem = window.getByRole('treeitem', { name: /f\.txt/ });
+  await treeItem.focus();
+  await expect(treeItem).toBeFocused();
+  await expect.poll(() => marks(window)).toEqual([]);
+});
+
+test('⌘\\ 拆分后点进右侧编辑器 → 左侧光标处单词高亮消失;再到资源管理器仍无;点回左侧重现', async ({ window }) => {
+  await openWorkspaceFile(window, ['w.ts']);
+  const left = window.locator('[data-editor-panel-root]').nth(0).locator('.cm-content');
+  await expect(left).toContainText('console.log');
+  await left.locator('.cm-line').first().getByText('total').click();
+  await expect.poll(async () => (await marks(window, left)).length).toBe(3);
+  await window.keyboard.press('ControlOrMeta+Backslash');
+  await expect(window.locator('[data-editor-panel-root]')).toHaveCount(2);
+  const right = window.locator('[data-editor-panel-root]').nth(1).locator('.cm-content');
+  await expect(right).toContainText('console.log');
+  await right.locator('.cm-line').nth(1).getByText('console').click();
+  await expect.poll(() => marks(window, left)).toEqual([]);
+
+  const treeItem = window.getByRole('treeitem', { name: /f\.txt/ });
+  await treeItem.focus();
+  await expect(treeItem).toBeFocused();
+  await window.waitForTimeout(200);
+  expect(await marks(window, left)).toEqual([]);
+  expect(await marks(window, right)).toEqual([]);
+
+  await left.locator('.cm-line').first().getByText('total').click();
+  await expect.poll(async () => (await marks(window, left)).length).toBe(3);
 });
 
 // 第 137 轮 A1:VSCode SelectionHighlighter 只在查找词与选区相同时不画选区高亮;查找词不同时查找匹配里的选区高亮照样看得见

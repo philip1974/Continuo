@@ -10,7 +10,7 @@
 //(SelectionHighlighter._createState),MIT License,© Microsoft Corporation(见 LICENSE-3RD-PARTY.md)。
 // BDD: src/__tests__/editor-occurrences-highlight/
 
-import { CharCategory, Facet, Prec, type EditorState, type Extension } from '@codemirror/state';
+import { CharCategory, Facet, Prec, StateEffect, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view';
 import { getSearchQuery, highlightSelectionMatches, searchPanelOpen } from '@codemirror/search';
 import { literalCursor } from './literal-search';
@@ -82,34 +82,39 @@ function getDeco(view: EditorView, wordBlurred: boolean): DecorationSet {
   return Decoration.set(deco);
 }
 
-/**
- * 焦点在某个代码编辑器里(本编辑器的查找框等部件,或另一个 CodeMirror 编辑器)。VSCode wordHighlighter 失焦时
- * (onDidBlurEditorWidget:焦点离开整个编辑器部件)只在 getFocusedCodeEditor() 为空时 _stopAll,正文重新获焦
- *(onDidFocusEditorText)时重算。
- */
-function focusInCodeEditor(view: EditorView): boolean {
-  // 不用 instanceof Element:popout 子窗的元素属于另一个 realm
-  const active = view.root.activeElement;
-  return typeof active?.closest === 'function' && active.closest('.cm-editor') !== null;
-}
+/** 焦点离开 / 回到本编辑器部件(.cm-editor,含查找框等部件)→ 重算。 */
+const wordFocusChanged = StateEffect.define<null>();
 
+/**
+ * 光标处单词高亮只在拥有焦点的编辑器部件里显示(VSCode wordHighlighter:焦点离开编辑器部件 onDidBlurEditorWidget 且没有别的
+ * 焦点编辑器 → _stopAll;另一个编辑器正文获焦 onDidFocusEditorText → _run 先 _stopAll 清掉其它编辑器)。焦点进出 view.dom
+ * 时(focusin / focusout 冒泡,含查找框)等焦点落定再看焦点元素是否在本部件内;切到别的应用窗口焦点元素不变,不清除。
+ */
 const matchHighlighter = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
-    /** 失焦且焦点不在任何代码编辑器(含本编辑器的查找框等部件)→ 不画光标处单词高亮,直到正文重新获焦。 */
+    /** 焦点在本编辑器部件之外 → 不画光标处单词高亮,直到焦点回到本部件。 */
     wordBlurred = false;
-    constructor(view: EditorView) {
+    private timer: ReturnType<typeof setTimeout> | undefined;
+    private readonly onFocusMove = () => {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => {
+        const active = this.view.root.activeElement;
+        const blurred = !active || !this.view.dom.contains(active);
+        if (blurred === this.wordBlurred) return;
+        this.wordBlurred = blurred;
+        // 不画单词高亮的编辑器(Markdown 代码块)不必重算
+        if (this.view.state.facet(wordAroundCursor)) this.view.dispatch({ effects: wordFocusChanged.of(null) });
+      });
+    };
+    constructor(readonly view: EditorView) {
       this.decorations = getDeco(view, false);
+      view.dom.addEventListener('focusin', this.onFocusMove);
+      view.dom.addEventListener('focusout', this.onFocusMove);
     }
     update(update: ViewUpdate) {
-      let blurChanged = false;
-      if (update.focusChanged) {
-        const blurred = !update.view.hasFocus && !focusInCodeEditor(update.view);
-        blurChanged = blurred !== this.wordBlurred;
-        this.wordBlurred = blurred;
-      }
       if (
-        blurChanged ||
+        update.transactions.some((tr) => tr.effects.some((e) => e.is(wordFocusChanged))) ||
         update.selectionSet ||
         update.docChanged ||
         update.viewportChanged ||
@@ -117,6 +122,11 @@ const matchHighlighter = ViewPlugin.fromClass(
         searchPanelOpen(update.state) !== searchPanelOpen(update.startState)
       )
         this.decorations = getDeco(update.view, this.wordBlurred);
+    }
+    destroy() {
+      clearTimeout(this.timer);
+      this.view.dom.removeEventListener('focusin', this.onFocusMove);
+      this.view.dom.removeEventListener('focusout', this.onFocusMove);
     }
   },
   { decorations: (v) => v.decorations },

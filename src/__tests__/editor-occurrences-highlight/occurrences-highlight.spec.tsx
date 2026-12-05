@@ -12,7 +12,7 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { markdownCodeBlockTheme } from '../../panels/Editor/code-editor-theme';
 import { codeEditorBasicSetup } from '../../panels/Editor/codemirror-basic-setup';
-import { codeEditorFind, openFindPanel } from '../../panels/Editor/codemirror-find';
+import { clearGroupFindStates, codeEditorFind, openFindPanel } from '../../panels/Editor/codemirror-find';
 import { LiteralSearchQuery } from '../../panels/Editor/literal-search';
 import { wordOccurrencesHighlight } from '../../panels/Editor/codemirror-editor-guides';
 import { closeSearchPanel, SearchQuery, setSearchQuery } from '@codemirror/search';
@@ -35,6 +35,7 @@ beforeEach(() => {
 afterEach(() => {
   useEditorStore.setState({ tabs: [] });
   cleanup();
+  clearGroupFindStates();
 });
 
 function open(p: string, content: string, forceLanguage?: 'markdown'): EditorView {
@@ -278,15 +279,44 @@ describe('光标处单词的其它出现处', () => {
       outside.remove();
     });
 
-    it('焦点移到另一个代码编辑器 → 保留', async () => {
+    // 第 311 轮 A1:VSCode 另一个编辑器正文获焦(onDidFocusEditorText → _run)先 _stopAll 清掉其它编辑器的单词高亮
+    it('焦点移到另一个代码编辑器 → 清除;再到编辑器外仍不重现;回原编辑器重现', async () => {
       const view = open('/w/a.ts', SRC);
       const other = open('/w/b.ts', 'bar\n');
+      const outside = outsideButton();
       act(() => view.focus());
       cursor(view, SRC.indexOf('foo') + 1);
       await settle();
+      expect(highlighted(view)).toHaveLength(3);
       act(() => other.focus());
       await settle();
+      expect(highlighted(view)).toEqual([]);
+      act(() => outside.focus());
+      await settle();
+      expect(highlighted(view)).toEqual([]);
+      act(() => view.focus());
+      await settle();
       expect(highlighted(view)).toHaveLength(3);
+      outside.remove();
+    });
+
+    // 第 311 轮 A1:查找框属于编辑器部件,焦点在其中保留;从查找框离开到编辑器外(onDidBlurEditorWidget)→ 清除
+    it('焦点到本编辑器查找框 → 保留;再从查找框到编辑器外 → 清除', async () => {
+      const view = open('/w/a.ts', SRC);
+      const outside = outsideButton();
+      act(() => view.focus());
+      cursor(view, SRC.indexOf('foo') + 1);
+      await settle();
+      act(() => void openFindPanel(view));
+      const input = view.dom.querySelector<HTMLInputElement>('.cm-search [name="search"]')!;
+      act(() => input.focus());
+      await settle();
+      expect(document.activeElement).toBe(input);
+      expect(highlighted(view)).toHaveLength(3);
+      act(() => outside.focus());
+      await settle();
+      expect(highlighted(view)).toEqual([]);
+      outside.remove();
     });
 
     it('选区相同文本高亮失焦保留', async () => {
