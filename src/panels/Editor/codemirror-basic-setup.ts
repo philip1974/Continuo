@@ -54,7 +54,7 @@ import { ROUTED_KEYMAP_COMMANDS } from './codemirror-text-commands';
 import { lineNumberSelect } from './codemirror-line-number-select';
 import { unicodeHighlight } from './codemirror-unicode-highlight';
 import { editorClipboard } from './codemirror-clipboard';
-import { markerAndIndentFolding } from './codemirror-language-config';
+import { bracketEnterIndent, markerAndIndentFolding } from './codemirror-language-config';
 import { autoClosing } from './codemirror-auto-closing';
 import { getStoredSettingValue, useSettingsValuesStore } from '@/plugins/settings/values-store';
 import { editorContentLang } from '@/i18n/system-language';
@@ -290,6 +290,8 @@ function buildBasicSetup(): Extension {
   out.push(doubleClickWordSelect);
   // #region 标记折叠;语言无语法树折叠(旧式模式 / 纯文本)时按缩进折叠(VSCode 无折叠提供程序时同样如此;BDD: src/__tests__/editor-language-config/)
   out.push(markerAndIndentFolding);
+  // 语言给不出缩进(旧式模式 / Markdown / 纯文本)时回车按括号缩进(VSCode onEnter brackets;BDD: src/__tests__/editor-language-config/)
+  out.push(bracketEnterIndent);
   // 单击 / 拖动 / ⇧ 单击行号选整行(VSCode 同;BDD: src/__tests__/editor-line-number-select/)
   out.push(lineNumberSelect);
   // 不可见 / 双向控制字符补全 + 同形字加框(VSCode renderControlCharacters / unicodeHighlight;BDD: src/__tests__/editor-unicode-highlight/)

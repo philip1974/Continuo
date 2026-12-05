@@ -36,6 +36,10 @@
      行首,折叠后下一条规则的选择器接到折叠行上(`.a` 折叠吞掉 `.c`)。SCSS 仍按语法树(花括号块)折叠。
 5. **回车缩进**:YAML(与 Dockerfile)光标前的文本匹配 VSCode `increaseIndentPattern`(以 `:` / `-` 结尾,或末尾有未闭合的 `{` / `(`)
    → 下一行多缩一级(`a:` 回车 → `  `);其它情况照旧。
+   - 语言给不出缩进(无 indent 的旧式模式:Shell / PowerShell / Perl …;Markdown 源码模式;纯文本)时按 VSCode onEnter 的括号规则
+     (默认括号 `{}` `[]` `()`):光标前(忽略尾部空白)以左括号结尾 → 新行比本行多缩一级(按缩进单位);光标在 `{}` / `[]` / `()`
+     之间 → 拆成三行,中间行多缩一级、右括号保持本行缩进(`f() {|}` → `f() {` / `  |` / `}`)。字符串 / 注释 / 正则 / Markdown 行内代码里的
+     括号不算(`# {`、`echo "{` 回车不缩进;与括号匹配同一非代码口径)。语言自有缩进(JS / Lua / SQL …)与 YAML 规则给出的结果不变。所见即所得 Markdown 不涉及。
 6. **自动闭合**:VSCode `autoClosingPairs` 没有单引号的语言不再自动补 `'`:Rust(生命周期 `<'a>` / `&'a`)、F#、properties、bat;
    Markdown 按 markdown-basics 只闭合 `{} [] () <>`(`"` `'` 不闭合);其余语言不变。包裹选区(surroundingPairs)、光标后字符
   (autoCloseBefore)与退格成对删除见 `src/__tests__/editor-auto-closing/`。
@@ -46,6 +50,9 @@
 - 缩进折叠逐行求值(结果与 VSCode `computeRanges` 一致;起始 / 结束标记与缩进块交错的少见写法不做 VSCode 的整篇丢弃处理)。
 - YAML `decreaseIndentPattern`(`^\s+\}$`)由语言包 indentOnInput 在输入 `}` 时处理;increaseIndentPattern 里的 `&amp;` 原样照搬
   (VSCode 原文如此,`key: &anchor` 行尾回车不加缩进)。
+- 括号回车规则只用默认括号 `{}` `[]` `()`(不移植各语言 `brackets` 里的关键字对,如 VB `Sub` / `End Sub`),只在语言给不出缩进时
+  生效(VSCode 对所有语言先走 onEnter 再按缩进规则调整);右括号移到下一行只在光标紧挨成对括号时(CodeMirror insertNewlineAndIndent
+  的拆分条件,`{| }` / `(|}` 不拆)。
 - 首行正则 VSCode 按「后注册的先测」,此处按扩展目录名倒序近似(这些正则实际互不重叠)。
 
 ## Modules
@@ -53,13 +60,13 @@
 | File | Role |
 |---|---|
 | `src/panels/Editor/vscode-language-config.ts` | 移植的 VSCode 数据:文件名 / 模式 / 扩展名表、首行正则、折叠规则、注释符、闭合括号、YAML 缩进规则;`associationByPath` / `associationByFirstLine` |
-| `src/panels/Editor/codemirror-language-config.ts` | 接到 CodeMirror:languageData 覆盖、`markerAndIndentFolding`(foldService)、YAML 回车缩进(indentService) |
+| `src/panels/Editor/codemirror-language-config.ts` | 接到 CodeMirror:languageData 覆盖、`markerAndIndentFolding`(foldService)、YAML 回车缩进与 `bracketEnterIndent`(indentService) |
 | `src/panels/Editor/CodeEditor.tsx` | `resolveLanguage`(内置 → VSCode 表 → 日志 → 语言表 → 首行)、`pickLanguage` / `loadedLanguage` 带上语言配置 |
-| `src/panels/Editor/codemirror-basic-setup.ts` | 常驻 `markerAndIndentFolding` |
+| `src/panels/Editor/codemirror-basic-setup.ts` | 常驻 `markerAndIndentFolding`、`bracketEnterIndent` |
 
 ## Specs
 
 | File | 覆盖 |
 |---|---|
-| `language-config.spec.ts` | 文件名 / 首行识别表;各语言 ⌘/ 与 ⇧⌥A;标记与缩进折叠(offSide、嵌套、配不上、与语法树共存、Ruby 无标记、纯文本、`.sass` 按缩进不吞下一条规则、`.scss` 仍按语法树);YAML 回车缩进;Rust / F# / properties 不补 `'` |
-| `tests/e2e/editor-language-config.spec.ts` | 实机:Shell 折叠箭头 + ⌥⌘[、Python `# region`、Rust `'`、YAML `a:` 回车、tsconfig.json ⌘/、shebang 脚本 |
+| `language-config.spec.ts` | 文件名 / 首行识别表;各语言 ⌘/ 与 ⇧⌥A;标记与缩进折叠(offSide、嵌套、配不上、与语法树共存、Ruby 无标记、纯文本、`.sass` 按缩进不吞下一条规则、`.scss` 仍按语法树);YAML 回车缩进;语言无缩进时括号回车缩进(Shell / PowerShell / Perl / Markdown / 纯文本,注释 / 字符串里的括号,JS / Lua / YAML 不变);Rust / F# / properties 不补 `'` |
+| `tests/e2e/editor-language-config.spec.ts` | 实机:Shell 折叠箭头 + ⌥⌘[、Python `# region`、Rust `'`、YAML `a:` 回车、括号间 / 行尾左括号回车缩进(.sh / .ps1 / .pl / .md 源码模式 / .txt,.js 对照)、tsconfig.json ⌘/、shebang 脚本 |

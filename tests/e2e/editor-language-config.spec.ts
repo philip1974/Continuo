@@ -1,4 +1,5 @@
 // VSCode 内置语言配置对齐(实机):Shell 按缩进折叠、Python `# region` 折叠、Rust 输入 `'` 不补全、YAML `a:` 回车缩进、
+// 语言无缩进时括号回车缩进(.sh / .ps1 / .pl / .md 源码模式 / .txt,.js 对照)、
 // tsconfig.json ⌘/ 加 `//`、无扩展名的 shebang 脚本按首行认作 Shell、go.mod ⌘/ 加 `//`(不当 XML)。BDD: src/__tests__/editor-language-config/
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,14 @@ const FILES: Record<string, string> = {
   'tsconfig.json': '{\n  "a": 1\n}\n',
   deploy: '#!/bin/bash\necho hi\n',
   'go.mod': 'module example.com/x\n\ngo 1.22\n',
+  'a.sh': 'f() {}\n',
+  'b.sh': 'f() {\n',
+  'c.sh': '# {\n',
+  'g.ps1': 'function f {}\n',
+  'h.pl': 'sub f {}\n',
+  'c.md': 'x [] y\n',
+  'i.txt': 'a {}\n',
+  'k.js': 'f() {}\n',
 };
 
 let app: ElectronApplication;
@@ -88,6 +97,36 @@ test('YAML `a:` 行尾回车 → 下一行缩进', async () => {
   await expect.poll(async () => (await lines())[1]).toMatch(/^ +x$/);
   await win.keyboard.press('ControlOrMeta+z');
   await win.keyboard.press('ControlOrMeta+z');
+});
+
+// 第 302 轮 B:语言给不出缩进时回车按括号缩进(VSCode onEnter brackets);光标放在第 1 行行尾左移 left 格处
+test.describe('语言无缩进时括号间 / 行尾左括号回车缩进', () => {
+  const IND = expect.stringMatching(/^[ \t]+z$/);
+  for (const [name, left, expected] of [
+    ['a.sh', 1, [IND, '}']],
+    ['b.sh', 0, [IND]],
+    ['g.ps1', 1, [IND, '}']],
+    ['h.pl', 1, [IND, '}']],
+    ['c.md', 3, [IND, '] y']],
+    ['i.txt', 1, [IND, '}']],
+    ['k.js', 1, [IND, '}']],
+    ['c.sh', 0, ['z']], // 注释里的 `{` 不算
+  ] as const) {
+    test(`${name}`, async () => {
+      await open(name, 1);
+      if (name.endsWith('.sh') || name.endsWith('.js')) {
+        await expect.poll(() => editor().locator('.cm-content .cm-line span[class]').count(), { timeout: 10_000 }).toBeGreaterThan(0);
+      }
+      for (let i = 0; i < left; i++) await win.keyboard.press('ArrowLeft');
+      await win.keyboard.press('Enter');
+      await win.keyboard.type('z');
+      const first = FILES[name]!.split('\n')[0]!;
+      await expect.poll(lines).toEqual([first.slice(0, first.length - left), ...expected, '']);
+      await win.keyboard.press('ControlOrMeta+z');
+      await win.keyboard.press('ControlOrMeta+z');
+      await expect.poll(lines).toEqual([first, '']);
+    });
+  }
 });
 
 test('tsconfig.json ⌘/ 加 `//` 行注释', async () => {

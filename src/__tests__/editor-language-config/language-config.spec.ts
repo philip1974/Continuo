@@ -236,6 +236,35 @@ describe('回车缩进:YAML increaseIndentPattern', () => {
   });
 });
 
+// 第 302 轮 B:语言给不出缩进(旧式模式无 indent / Markdown / 纯文本)时回车按括号缩进(VSCode OnEnterSupport 的 brackets 规则)
+describe('回车缩进:语言无缩进时按括号(VSCode onEnter brackets)', () => {
+  it.each([
+    ['a.sh', 'f() {|}', 'f() {\n  \n}'],
+    ['b.sh', 'f() {|', 'f() {\n  '],
+    ['b.sh', '  f() {|', '  f() {\n    '],
+    ['b.sh', 'x=( |', 'x=( \n  '],
+    ['g.ps1', 'function f {|}', 'function f {\n  \n}'],
+    ['h.pl', 'sub f {|}', 'sub f {\n  \n}'],
+    ['c.md', 'x [|] y', 'x [\n  \n] y'],
+    ['i.txt', 'a {|}', 'a {\n  \n}'],
+    ['i.txt', 'a (|', 'a (\n  '],
+    // 注释 / 字符串里的括号不算(VSCode IndentationContextProcessor 去掉 string / comment / regex 记号里的括号)
+    ['b.sh', '# {|', '# {\n'],
+    ['b.sh', 'echo "{|"', 'echo "{\n"'],
+    ['b.sh', 'echo }|', 'echo }\n'],
+    // 语言自有缩进的不变
+    ['a.js', 'f() {|}', 'f() {\n  \n}'],
+    ['a.js', '// {|', '// {\n'],
+    ['a.lua', 'function f() {|}', 'function f() {\n    \n}'], // Lua 旧式模式自带缩进(固定 4 格)
+    ['config.yaml', 'a: {|', 'a: {\n  '],
+  ])('%s %j', async (file, marked, expected) => {
+    const at = marked.indexOf('|');
+    const doc = marked.slice(0, at) + marked.slice(at + 1);
+    const state = await stateFor(file, doc, EditorSelection.single(at), [codeEditorBasicSetup]);
+    expect(run(state, insertNewlineAndIndent)).toBe(expected);
+  });
+});
+
 describe("自动闭合:VSCode autoClosingPairs 没有单引号的语言不补 `'`", () => {
   it.each([
     ['lib.rs', "'", false],

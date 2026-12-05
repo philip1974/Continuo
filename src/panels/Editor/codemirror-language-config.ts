@@ -3,13 +3,23 @@
 //   字符对(surroundingPairs)与自动闭合的「光标后字符」(autoCloseBefore)交给 codemirror-auto-closing;
 // - 折叠:`#region` 一类标记成对折叠(与语法树折叠共存);语言没有语法树折叠(旧式模式 / 纯文本)时按缩进折叠 —— VSCode 无
 //   折叠提供程序时同样用缩进 + 标记(indentRangeProvider);
-// - YAML / Dockerfile:回车时光标前的文本匹配 increaseIndentPattern → 下一行多缩一级。
+// - YAML / Dockerfile:回车时光标前的文本匹配 increaseIndentPattern → 下一行多缩一级;
+// - 语言给不出缩进时回车按括号缩进(VSCode OnEnterSupport 的 brackets 规则)。
 // 缩进层级与缩进 / 标记折叠的规则 Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
 // src/vs/editor/common/model/utils.ts(computeIndentLevel)、src/vs/editor/contrib/folding/browser/indentRangeProvider.ts(computeRanges)。
 // BDD: src/__tests__/editor-language-config/
 
 import { EditorState, Facet, Prec, type Extension, type Line, type Text } from '@codemirror/state';
-import { foldService, getIndentUnit, indentService, language, StreamLanguage, type Language } from '@codemirror/language';
+import {
+  foldService,
+  getIndentation,
+  getIndentUnit,
+  indentService,
+  language,
+  StreamLanguage,
+  type Language,
+} from '@codemirror/language';
+import { isNonCodeAt } from './codemirror-non-code';
 import { vscodeLanguageConfig, type FoldingRules } from './vscode-language-config';
 import { autoCloseBefore, SURROUNDING_PAIRS } from './codemirror-auto-closing';
 
@@ -118,6 +128,37 @@ function increaseIndentService(pattern: RegExp): Extension {
     return cx.lineIndent(before.from, -1) + getIndentUnit(cx.state);
   });
 }
+
+let probing = false;
+
+/**
+ * 回车时语言给不出缩进(旧式模式无 indent、Markdown、纯文本 → null)→ 光标前(去掉尾部空白)以左括号结尾时新行多缩一级;
+ * 光标在 `{}` / `[]` / `()` 之间时右括号由 insertNewlineAndIndent 移到下一行、保持本行缩进。非代码区间(字符串 / 注释 / 正则 /
+ * Markdown 行内代码,codemirror-non-code 同一口径)里的括号不算。
+ * 语言自有缩进(JS / Lua …)或 YAML 的 increaseIndentPattern 给出结果时不改。
+ * Ported from microsoft/vscode (MIT, © Microsoft Corporation; see LICENSE-3RD-PARTY.md):
+ * src/vs/editor/common/languages/supports/onEnter.ts(OnEnterSupport 默认 brackets 的 IndentOutdent / Indent)、
+ * supports/indentationLineProcessor.ts(去掉 string / comment / regex 记号里的括号)。
+ */
+export const bracketEnterIndent: Extension = Prec.high(
+  indentService.of((cx, pos) => {
+    if (probing || cx.simulatedBreak !== pos) return undefined;
+    let own: number | null;
+    probing = true;
+    try {
+      own = getIndentation(cx, pos);
+    } finally {
+      probing = false;
+    }
+    if (own !== null) return own;
+    // 不用 cx.lineAt:拆括号对(simulateDoubleBreak)时它对断点处返回空行
+    const line = cx.state.doc.lineAt(pos);
+    const before = line.text.slice(0, pos - line.from);
+    const end = before.trimEnd().length - 1;
+    if (end < 0 || !'([{'.includes(before[end]!) || isNonCodeAt(cx.state, line.from + end)) return null;
+    return cx.countColumn(before, before.search(/\S|$/)) + getIndentUnit(cx.state);
+  }),
+);
 
 const EMPTY: Extension = [];
 const cache = new Map<string, Extension>();
