@@ -37,7 +37,14 @@ function mockItem(p: string, isDir: boolean, isSymlink = false): ItemInstance<Fi
   } as unknown as ItemInstance<FileEntry>;
 }
 
-function renderRow(opts: { path?: string; isDir?: boolean; kind?: GitStatusKind; color?: boolean; letter?: string }) {
+function renderRow(opts: {
+  path?: string;
+  isDir?: boolean;
+  kind?: GitStatusKind;
+  color?: boolean;
+  letter?: string;
+  self?: boolean;
+}) {
   const item = mockItem(opts.path ?? '/w/a.ts', opts.isDir ?? false);
   return render(
     <FileRow
@@ -54,6 +61,7 @@ function renderRow(opts: { path?: string; isDir?: boolean; kind?: GitStatusKind;
       gitKind={opts.kind}
       gitColor={opts.color ?? true}
       gitLetter={opts.letter ?? ''}
+      gitSelf={opts.self}
     />,
   );
 }
@@ -101,6 +109,17 @@ describe('文件', () => {
 });
 
 describe('文件夹', () => {
+  // 第 299 轮 B 组:指向目录的未跟踪符号链接 / 嵌套仓库根等目录行自身的条目 —— 同文件:字母 + 读屏 / 悬浮文案
+  it('自身条目:字母 + 状态文案;badges 关仍有文案', () => {
+    const a = renderRow({ path: '/w/linkdir', isDir: true, kind: 'untracked', letter: 'U', self: true });
+    const row = a.getByRole('treeitem');
+    expect(row.textContent).toBe(`▸linkdir, ${t('panels.explorer.git.untracked')}U`);
+    expect(row.getAttribute('title')).toBe(`/w/linkdir · ${t('panels.explorer.git.untracked')}`);
+    a.unmount();
+    const b = renderRow({ path: '/w/linkdir', isDir: true, kind: 'untracked', letter: '', self: true });
+    expect(b.getByRole('treeitem').getAttribute('title')).toBe(`/w/linkdir · ${t('panels.explorer.git.untracked')}`);
+  });
+
   it('只着色:无字母、无文案', () => {
     const { container, getByRole } = renderRow({ path: '/w/src', isDir: true, kind: 'modified' });
     expect(nameEl(container).className).toContain('text-git-modified');

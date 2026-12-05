@@ -3,7 +3,7 @@
 //(打开最近 → 子目录 / 另一仓库 / 回原仓库;关闭文件夹后从「未打开文件夹」首次打开)后装饰照常出现。
 // BDD: src/__tests__/explorer-git-decorations/
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, expect } from './fixtures/with-workspace';
@@ -20,6 +20,7 @@ import { waitForAppReady, waitForTestHooks } from './helpers/app-ready';
 import { launchContinuo } from './helpers/launch';
 import { seedExplorerJson } from './helpers/seed-explorer';
 import { closeDiscardingUnsaved } from './helpers/close-app';
+import { EDITOR_TABS } from './helpers/editor';
 import { expectPageOsFocus, markFocusUnverified } from './helpers/os-focus';
 
 function gitIn(cwd: string, ...args: string[]): void {
@@ -105,6 +106,77 @@ test('磁盘名与 git 记录只差大小写:文件照常 M、文件夹继承', 
   await expect(row(window, 'A.ts')).toContainText(/M$/);
   await expect(nameOf(window, 'Src')).toHaveClass(/\btext-git-modified\b/);
   await expect(nameOf(window, 'b.ts')).not.toHaveClass(/text-git-/);
+});
+
+// 第 299 轮 B 组:POSIX 上反斜杠是文件名里的普通字符。此前查询键把它换成 `/`:根下未改的 `a\b.ts` 挂上 `a/b.ts` 的 M
+//(资源管理器与 tab 都是),未跟踪的 `n\m.ts` 无装饰
+test('文件名含反斜杠(POSIX):装饰不挂到同形的 `a/b.ts` 上;未跟踪的照常 U(资源管理器 + tab)', async ({
+  window,
+  workspaceRoot,
+}) => {
+  test.skip(process.platform === 'win32', 'backslash is a path separator on Windows');
+  const git = (...args: string[]) => gitIn(workspaceRoot, ...args);
+  mkdirSync(path.join(workspaceRoot, 'a'));
+  writeFileSync(path.join(workspaceRoot, 'a', 'b.ts'), '1\n');
+  writeFileSync(path.join(workspaceRoot, 'a\\b.ts'), '1\n');
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-q', '-m', 'init');
+  writeFileSync(path.join(workspaceRoot, 'a', 'b.ts'), '2\n');
+  writeFileSync(path.join(workspaceRoot, 'n\\m.ts'), 'x\n');
+
+  // 文件夹 a 继承 a/b.ts 的修改色 → 快照已到
+  await expect(nameOf(window, 'a')).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
+  await expect(nameOf(window, 'n\\m.ts')).toHaveClass(/\btext-git-untracked\b/, { timeout: 10_000 });
+  await expect(row(window, 'n\\m.ts')).toContainText(/U$/);
+  await expect(nameOf(window, 'a\\b.ts')).not.toHaveClass(/text-git-/);
+  await expect(row(window, 'a\\b.ts')).not.toContainText(/M$/);
+
+  const tab = (name: string) =>
+    window
+      .getByRole('tablist', { name: EDITOR_TABS })
+      .locator('div.wm-tab-nav-item')
+      .filter({ hasText: new RegExp(`^${name.replace(/[.\\]/g, '\\$&')}`) })
+      .first();
+  await row(window, 'a\\b.ts').dblclick();
+  await expect(tab('a\\b.ts')).toBeVisible({ timeout: 10_000 });
+  await row(window, 'n\\m.ts').dblclick();
+  await expect(tab('n\\m.ts').locator('[data-git-letter]')).toHaveText('U', { timeout: 10_000 });
+  await expect(tab('a\\b.ts').locator('[data-git-letter]')).toHaveCount(0);
+  await expect(tab('a\\b.ts').locator('[data-git-title]')).toHaveCount(0);
+});
+
+// 第 299 轮 B 组:git 把指向目录的符号链接当文件列(`?? linkdir`)、嵌套仓库列成 `?? nested/`;资源管理器把它们当文件夹显示。
+// 自身就是条目、无子项冒泡 → 同文件显示 U 与「未跟踪」提示(VSCode decorationsService:非 containsChildren 用文字徽标);
+// 此前只着色,无字母、title 与读屏无状态
+test('指向目录的未跟踪符号链接 / 嵌套仓库:文件夹行显示 U 与「未跟踪」提示', async ({ window, workspaceRoot }) => {
+  test.skip(process.platform === 'win32', 'symlinks need privileges on Windows');
+  const git = (...args: string[]) => gitIn(workspaceRoot, ...args);
+  mkdirSync(path.join(workspaceRoot, 'real'));
+  writeFileSync(path.join(workspaceRoot, 'real', 'x.ts'), '1\n');
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-q', '-m', 'init');
+  symlinkSync('real', path.join(workspaceRoot, 'linkdir'));
+  const nested = path.join(workspaceRoot, 'nested');
+  mkdirSync(nested);
+  writeFileSync(path.join(nested, 'in.ts'), '1\n');
+  gitIn(nested, 'init', '-q');
+  gitIn(nested, 'add', '.');
+  gitIn(nested, 'commit', '-q', '-m', 'init');
+
+  const untracked = /· (未跟踪|Untracked|추적되지 않음)$/;
+  for (const name of ['linkdir', 'nested']) {
+    await expect(nameOf(window, name)).toHaveClass(/\btext-git-untracked\b/, { timeout: 10_000 });
+    await expect(row(window, name)).toHaveAttribute('title', untracked);
+    await expect(row(window, name).locator(':scope > [aria-hidden="true"]', { hasText: /^U$/ })).toHaveCount(1);
+    await expect(row(window, name)).toContainText(/, (未跟踪|Untracked|추적되지 않음)/);
+  }
+  // 仅子项冒泡的文件夹维持只着色
+  writeFileSync(path.join(workspaceRoot, 'real', 'x.ts'), '2\n');
+  await expect(nameOf(window, 'real')).toHaveClass(/\btext-git-modified\b/, { timeout: 10_000 });
+  await expect(row(window, 'real')).not.toHaveAttribute('title', /· /);
+  await expect(row(window, 'real').locator(':scope > [aria-hidden="true"]', { hasText: /^M$/ })).toHaveCount(0);
 });
 
 test('不触发窗口获焦地换根(打开最近 / 首次打开):新根的装饰随即出现', async () => {

@@ -70,10 +70,33 @@ describe('文件夹继承子项颜色(不显示字母)', () => {
   });
 });
 
+// 第 299 轮 B 组:目录行自身就是 git 条目(指向目录的未跟踪符号链接、子模块、嵌套仓库根)→ 同文件一样显示字母;
+// 仅有子项冒泡时才只着色无字母(VSCode decorationsService.getDecoration:containsChildren → 气泡,否则文字徽标)
+describe('目录行自身的条目', () => {
+  it('git 当文件列出的目录(指向目录的符号链接 / 子模块)→ 字母照常;忽略项无字母', () => {
+    const i = idx([
+      ['linkdir', 'untracked', 'U'],
+      ['sub', 'modified', 'M'],
+      ['out', 'ignored', ''],
+    ]);
+    expect(gitDecorationOf(i, 'linkdir', true)).toEqual({ kind: 'untracked', letter: 'U' });
+    expect(gitDecorationOf(i, 'sub', true)).toEqual({ kind: 'modified', letter: 'M' });
+    expect(gitDecorationOf(i, 'out', true)).toEqual({ kind: 'ignored', letter: '' });
+  });
+
+  it('自身有条目且子项也冒泡 → 无字母(VSCode 气泡)', () => {
+    const i = idx([
+      ['d', 'modified', 'M'],
+      ['d/x.ts', 'added', 'A'],
+    ]);
+    expect(gitDecorationOf(i, 'd', true)).toEqual({ kind: 'modified', letter: '' });
+  });
+});
+
 describe('整目录条目(`dir/`)', () => {
-  it('未跟踪目录条目(`-uall` 下即嵌套仓库):只给目录本身着色无字母,不向下展开(其内文件 / 子目录无装饰);祖先继承', () => {
+  it('未跟踪目录条目(`-uall` 下即嵌套仓库):目录本身着色 + 字母 U,不向下展开(其内文件 / 子目录无装饰);祖先继承', () => {
     const i = idx([['a/nested/', 'untracked', 'U']]);
-    expect(gitDecorationOf(i, 'a/nested', true)).toEqual({ kind: 'untracked', letter: '' });
+    expect(gitDecorationOf(i, 'a/nested', true)).toEqual({ kind: 'untracked', letter: 'U' });
     expect(gitDecorationOf(i, 'a/nested/committed.ts', false)).toBeNull();
     expect(gitDecorationOf(i, 'a/nested/sub', true)).toBeNull();
     expect(gitDecorationOf(i, 'a/nested/sub/deep.ts', false)).toBeNull();
@@ -104,9 +127,27 @@ describe('整目录条目(`dir/`)', () => {
 });
 
 describe('树行路径 → 相对路径', () => {
-  it('posix 与 Windows 分隔符都归一到 /', () => {
-    expect(gitRelPath('/w', '/w/src/a.ts')).toBe('src/a.ts');
-    expect(gitRelPath('C:\\w', 'C:\\w\\src\\a.ts')).toBe('src/a.ts');
+  describe('Windows', () => {
+    pinNavigatorPlatform('Win32');
+    it('反斜杠是分隔符,归一到 /', () => {
+      expect(gitRelPath('C:\\w', 'C:\\w\\src\\a.ts')).toBe('src/a.ts');
+    });
+  });
+
+  // 第 299 轮 B 组:POSIX 上反斜杠是文件名里的普通字符(git 输出也原样),不能当分隔符换成 /
+  describe.each(['MacIntel', 'Linux x86_64'])('POSIX(%s)', (platform) => {
+    pinNavigatorPlatform(platform);
+    it('反斜杠原样保留:根下 `a\\b.ts` 不挂 `a/b.ts` 的装饰;未跟踪 `n\\m.ts` 照常 U', () => {
+      expect(gitRelPath('/w', '/w/src/a.ts')).toBe('src/a.ts');
+      expect(gitRelPath('/w', '/w/a\\b.ts')).toBe('a\\b.ts');
+      const i = idx([
+        ['a/b.ts', 'modified', 'M'],
+        ['n\\m.ts', 'untracked', 'U'],
+      ]);
+      expect(fileGitDecoration(i, '/w', '/w/a\\b.ts')).toBeNull();
+      expect(fileGitDecoration(i, '/w', '/w/a/b.ts')).toEqual({ kind: 'modified', letter: 'M' });
+      expect(fileGitDecoration(i, '/w', '/w/n\\m.ts')).toEqual({ kind: 'untracked', letter: 'U' });
+    });
   });
 
   it('NFC 归一:磁盘上 NFD 的名字(如韩文)与 git 输出的 NFC 键对得上(文件、文件夹继承、整目录)', () => {

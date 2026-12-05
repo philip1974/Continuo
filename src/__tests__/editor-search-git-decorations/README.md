@@ -42,6 +42,8 @@
 - `workbench.editor.decorations.colors=false` → 不着色(字母仍在);`badges=false` → 无字母(颜色仍在);两项都关 → 不查询
 - 快照更新(文件被改 / 新建)后 tab 即时更新
 - 磁盘上 NFD 的文件名(如韩文;git 输出 NFC)照常着色 + 字母(查询键统一 NFC,见 `explorer-git-decorations/`);搜索结果同一函数
+- macOS / Linux 上文件名里的反斜杠是普通字符(只在 Windows 当分隔符):根下 `a\b.ts` 的 tab / 搜索行不挂 `a/b.ts` 的装饰
+  (第 299 轮 B 组;e2e 见 `tests/e2e/explorer-git-decorations.spec.ts`)
 
 ### 搜索结果(`search-file-git.spec.tsx`)
 

@@ -2,10 +2,11 @@
 // - 文件:名称按状态着色 + 右侧徽标字母(M / A / U / D / R / C / T / !);.gitignore 命中只置灰、无字母。
 // - 文件夹:继承子项颜色(VSCode FileDecoration.propagate),不显示字母;删除项不向上传播(VSCode 同款),
 //   忽略项不传播(GitIgnoreDecorationProvider 无 propagate)。整个被忽略的目录(`!! dir/`)其下各项同样置灰;未跟踪文件
-//   由 main 以 `-uall` 逐个列出,`?? dir/` 只剩嵌套仓库,只给该目录本身着色(不向下展开)。
+//   由 main 以 `-uall` 逐个列出,`?? dir/` 只剩嵌套仓库,只装饰该目录本身(不向下展开)。目录自身就是条目(嵌套仓库、
+//   指向目录的符号链接、子模块)且无子项冒泡时同文件显示字母。
 // BDD: src/__tests__/explorer-git-decorations/
 
-import { isSameOrInsidePath, pathEquals, stripRootPrefix } from '@/lib/path-cross';
+import { isSameOrInsidePath, isWindowsRuntime, pathEquals, stripRootPrefix } from '@/lib/path-cross';
 import type { GitStatusEntry, GitStatusKind } from '../../../electron/shared/git-status';
 import { lowerIfNeeded } from '../../../electron/shared/lower-if-needed';
 import { isCaseSensitiveFsRuntime } from './path-utils';
@@ -19,8 +20,8 @@ export interface GitRowDecoration {
 export interface GitDecorationIndex {
   /** 文件(及子模块等非目录条目)→ 装饰。 */
   readonly exact: ReadonlyMap<string, GitRowDecoration>;
-  /** 整目录条目(`dir/`,去掉尾部 `/`;'' = 工作区根本身)→ 种类(untracked / ignored)。 */
-  readonly wholeDirs: ReadonlyMap<string, GitStatusKind>;
+  /** 整目录条目(`dir/`,去掉尾部 `/`;'' = 工作区根本身)→ 装饰(untracked / ignored)。 */
+  readonly wholeDirs: ReadonlyMap<string, GitRowDecoration>;
   /** 文件夹继承的颜色(子项中优先级最高的种类)。 */
   readonly folders: ReadonlyMap<string, GitStatusKind>;
 }
@@ -58,15 +59,15 @@ function decorationKey(rel: string): string {
 
 export function buildGitDecorationIndex(entries: readonly GitStatusEntry[]): GitDecorationIndex {
   const exact = new Map<string, GitRowDecoration>();
-  const wholeDirs = new Map<string, GitStatusKind>();
+  const wholeDirs = new Map<string, GitRowDecoration>();
   const folders = new Map<string, GitStatusKind>();
   for (const [rawPath, kind, letter] of entries) {
     const path = decorationKey(rawPath);
     if (path === '' || path.endsWith('/')) {
       const dir = path.slice(0, -1);
-      wholeDirs.set(dir, kind);
-      // 目录本身的颜色由 wholeDirs 给,这里只向其祖先传播(拼一个子路径让 propagate 从目录本身算起)
-      if (dir !== '') propagate(folders, `${dir}/_`, kind);
+      wholeDirs.set(dir, { kind, letter });
+      // 目录本身的装饰由 wholeDirs 给,这里只向其祖先传播(folders 只记子项冒泡,目录本身不算)
+      if (dir !== '') propagate(folders, dir, kind);
       continue;
     }
     exact.set(path, { kind, letter });
@@ -78,9 +79,19 @@ export function buildGitDecorationIndex(entries: readonly GitStatusEntry[]): Git
 /**
  * 树行路径 → 相对工作区根的 `/` 分隔路径,NFC 归一。装饰索引的键是 git 输出(macOS core.precomposeunicode 默认开 → NFC;
  * main 解析时另统一成 NFC,兼容关掉 precompose 的仓库),而树行 / tab / 搜索结果用磁盘原样路径(可能是 NFD,如韩文文件名)。
+ * 反斜杠只在 Windows 是分隔符;POSIX 上是文件名里的普通字符(git 输出也原样),不转换(VSCode 同)。
  */
 export function gitRelPath(root: string, path: string): string {
-  return stripRootPrefix(root, path).replace(/\\/g, '/').normalize('NFC');
+  const rel = stripRootPrefix(root, path);
+  return (isWindowsRuntime() ? rel.replace(/\\/g, '/') : rel).normalize('NFC');
+}
+
+/**
+ * 目录行精确命中自身条目(git 当文件列出的指向目录的符号链接 / 子模块、嵌套仓库的 `?? dir/`):没有子项冒泡时同文件显示字母,
+ * 有子项冒泡时只着色(VSCode decorationsService.getDecoration:containsChildren → 气泡徽标,否则文字徽标)。
+ */
+function selfDirDecoration(index: GitDecorationIndex, rel: string, dec: GitRowDecoration): GitRowDecoration {
+  return index.folders.has(rel) ? { kind: dec.kind, letter: '' } : dec;
 }
 
 /** 某行的 git 装饰;无 → null。rel 为 gitRelPath 结果。 */
@@ -91,15 +102,16 @@ export function gitDecorationOf(
 ): GitRowDecoration | null {
   const rel = decorationKey(relPath);
   const hit = index.exact.get(rel);
-  if (hit) return isDirectory ? { kind: hit.kind, letter: '' } : hit;
+  if (hit) return isDirectory ? selfDirDecoration(index, rel, hit) : hit;
   if (index.wholeDirs.size > 0) {
-    // 自身(目录)或最近的整目录祖先。未跟踪的目录条目(`-uall` 下只有嵌套仓库)只给目录本身着色:嵌套仓库里的文件
+    // 自身(目录)或最近的整目录祖先。未跟踪的目录条目(`-uall` 下只有嵌套仓库)只给目录本身装饰:嵌套仓库里的文件
     // 不属于本仓库(其已提交文件不该标 U);被忽略的目录其下各项照常置灰(VSCode GitIgnoreDecorationProvider 逐项判定)。
     let p = rel;
     for (;;) {
-      const kind = p === rel && !isDirectory ? undefined : index.wholeDirs.get(p);
-      if (kind !== undefined && (kind !== 'untracked' || p === rel)) {
-        return { kind, letter: '' };
+      const dec = p === rel && !isDirectory ? undefined : index.wholeDirs.get(p);
+      if (dec !== undefined && p === rel) return selfDirDecoration(index, rel, dec);
+      if (dec !== undefined && dec.kind !== 'untracked') {
+        return { kind: dec.kind, letter: '' };
       }
       if (p === '') break;
       const i = p.lastIndexOf('/');

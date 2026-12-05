@@ -16,6 +16,9 @@ const fsTree = new Map<string, FileEntry[]>([
       { path: '/work/.gitignore', name: '.gitignore', isDirectory: false },
       { path: '/work/debug.log', name: 'debug.log', isDirectory: false },
       { path: '/work/new.ts', name: 'new.ts', isDirectory: false },
+      // 指向目录的未跟踪符号链接(git 当文件列 `?? linkdir`)、嵌套仓库(`?? nested/`)
+      { path: '/work/linkdir', name: 'linkdir', isDirectory: true, isSymlink: true },
+      { path: '/work/nested', name: 'nested', isDirectory: true },
       // 磁盘原样 NFD 的韩文名(git 输出 NFC)
       { path: '/work/\u1112\u1161\u11ab.ts', name: '\u1112\u1161\u11ab.ts', isDirectory: false },
     ],
@@ -34,6 +37,8 @@ vi.mock('@/lib/co-api', () => ({
             ['new.ts', 'untracked', 'U'],
             ['debug.log', 'ignored', ''],
             ['\uD55C.ts', 'modified', 'M'],
+            ['linkdir', 'untracked', 'U'],
+            ['nested/', 'untracked', 'U'],
           ],
         },
       })),
@@ -69,6 +74,7 @@ vi.mock('../../panels/Explorer/ExplorerHeader', () => ({ ExplorerHeader: () => n
 
 import { coApi } from '@/lib/co-api';
 import { FolderTree } from '../../panels/Explorer/FolderTree';
+import { t } from '../../i18n';
 
 const nameOf = (container: HTMLElement, p: string) =>
   container.querySelector(`[title^="${p}"] span.text-ellipsis`) as HTMLElement | null;
@@ -92,6 +98,27 @@ describe('文件树 git 装饰', () => {
     // NFD 文件名照常着色 + 字母
     expect(nameOf(container, '/work/\u1112\u1161\u11ab.ts')!.className).toContain('text-git-modified');
     expect(container.querySelector('[title^="/work/\u1112\u1161\u11ab.ts"]')!.textContent).toMatch(/M$/);
+  });
+
+  // 第 299 轮 B 组:目录行自身的条目(未跟踪符号链接 / 嵌套仓库)显示字母 + 状态文案;badges 关时文案仍在
+  it('目录行自身的条目:着色 + U + 状态文案', async () => {
+    const untracked = t('panels.explorer.git.untracked');
+    const { container } = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(nameOf(container, '/work/linkdir')?.className).toContain('text-git-untracked'));
+    const badge = (row: Element) => [...row.querySelectorAll('[aria-hidden="true"]')].some((e) => e.textContent === 'U');
+    for (const p of ['/work/linkdir', '/work/nested']) {
+      const row = container.querySelector(`[title^="${p}"]`)!;
+      expect(badge(row)).toBe(true);
+      expect(row.textContent).toContain(`, ${untracked}`);
+      expect(row.getAttribute('title')).toContain(untracked);
+    }
+    cleanup();
+    h.settings = { 'explorer.decorations.badges': false };
+    const b = render(<FolderTree root="/work" />);
+    await waitFor(() => expect(nameOf(b.container, '/work/nested')?.className).toContain('text-git-untracked'));
+    const row = b.container.querySelector('[title^="/work/nested"]')!;
+    expect(badge(row)).toBe(false);
+    expect(row.getAttribute('title')).toContain(untracked);
   });
 
   it('decorations.badges 关 → 只着色无字母;decorations.colors 关 → 只有字母', async () => {

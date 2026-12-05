@@ -3037,8 +3037,8 @@ function gitRowProps(
   isDir: boolean,
   colors: boolean,
   badges: boolean,
-): { gitKind?: GitStatusKind; gitColor: boolean; gitLetter: string } {
+): { gitKind?: GitStatusKind; gitColor: boolean; gitLetter: string; gitSelf: boolean } {
   const dec = index === null ? null : gitDecorationOf(index, gitRelPath(root, path), isDir);
-  if (dec === null) return { gitColor: false, gitLetter: '' };
-  return { gitKind: dec.kind, gitColor: colors, gitLetter: badges ? dec.letter : '' };
+  if (dec === null) return { gitColor: false, gitLetter: '', gitSelf: false };
+  return { gitKind: dec.kind, gitColor: colors, gitLetter: badges ? dec.letter : '', gitSelf: dec.letter !== '' };
 }

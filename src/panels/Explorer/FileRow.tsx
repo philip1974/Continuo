@@ -115,11 +115,14 @@ interface FileRowProps extends FileRowState {
   /**
    * git 状态装饰(FolderTree 按 git 快照 + explorer.decorations.* 设置算好后以 primitive 下传,不击穿 memo)。
    * gitKind:无装饰 / 两项设置都关 → undefined;gitColor:名称是否着色(decorations.colors);
-   * gitLetter:右侧徽标字母(decorations.badges 关、文件夹、忽略项 → 空串)。BDD: src/__tests__/explorer-git-decorations/
+   * gitLetter:右侧徽标字母(decorations.badges 关、仅继承颜色的文件夹、忽略项 → 空串);
+   * gitSelf:目录行的装饰来自其自身条目(未跟踪符号链接 / 嵌套仓库等,非仅子项继承)→ 同文件带状态文案。
+   * BDD: src/__tests__/explorer-git-decorations/
    */
   gitKind?: GitStatusKind;
   gitColor?: boolean;
   gitLetter?: string;
+  gitSelf?: boolean;
   /**
    * 树内查找命中时名字里命中字符的下标(高亮显示,VSCode list.highlightForeground);未命中 / 未在查找 → undefined。
    * FolderTree 在同一查找结果内复用同一数组引用,不击穿 memo。BDD: src/__tests__/explorer-tree-find/
@@ -291,6 +294,7 @@ export const FileRow = memo(function FileRow({
   gitKind,
   gitColor = false,
   gitLetter = '',
+  gitSelf = false,
   findMatches,
 }: FileRowProps) {
   // renamingValue 用于输入时校验。
@@ -325,9 +329,10 @@ export const FileRow = memo(function FileRow({
   const renameError =
     isRenaming && renamingValue !== undefined ? renameErrorFor(item, renamingValue) : null;
   const renameErrorId = useId();
-  // git 状态文案:悬浮提示 + 读屏(VSCode 装饰 tooltip「Modified」等)。只给文件:文件夹继承的颜色只是「含变更」提示,
-  // 忽略项 VSCode 也不带提示。
-  const gitLabel = gitKind !== undefined && !isDir && gitKind !== 'ignored' ? t(GIT_KIND_LABEL_KEY[gitKind]) : undefined;
+  // git 状态文案:悬浮提示 + 读屏(VSCode 装饰 tooltip「Modified」等)。只给文件与自身有条目的目录:文件夹继承的颜色
+  // 只是「含变更」提示,忽略项 VSCode 也不带提示。
+  const gitLabel =
+    gitKind !== undefined && (!isDir || gitSelf) && gitKind !== 'ignored' ? t(GIT_KIND_LABEL_KEY[gitKind]) : undefined;
 
   const row = (
     <div
