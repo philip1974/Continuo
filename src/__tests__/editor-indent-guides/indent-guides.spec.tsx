@@ -44,6 +44,16 @@ const hasGuides = (view: EditorView, n: number) => lineEl(view, n).classList.con
 const hasActiveGuide = (view: EditorView, n: number) =>
   lineEl(view, n).getAttribute('style')?.includes('--indent-marker-active-bg-color') ?? false;
 
+/** 第 n 行的参考线条数:每层渐变的宽度 = 条数 × 级宽(ch),级宽 = 渐变的重复周期。 */
+function guideCount(view: EditorView, n: number): number {
+  const style = lineEl(view, n).getAttribute('style') ?? '';
+  let count = 0;
+  for (const m of style.matchAll(/transparent \d+px (\d+)ch\) \d+\.5ch\/calc\((\d+)ch - 1px\)/g)) {
+    count += Number(m[2]) / Number(m[1]);
+  }
+  return count;
+}
+
 const TS = 'function f() {\n    if (x) {\n        return 1;\n    }\n    return 2;\n}\n';
 
 describe('缩进参考线', () => {
@@ -66,6 +76,33 @@ describe('缩进参考线', () => {
     const view = open('/w/c.go', 'func f() {\n\tif x {\n\t\treturn\n\t}\n}\n');
     expect(hasGuides(view, 2)).toBe(true);
     expect(hasGuides(view, 3)).toBe(true);
+  });
+
+  it('条数 = ⌈缩进列 ÷ 级宽⌉(VSCode getLinesIndentGuides Math.ceil):4 空格文件里 JSDoc 的 ` * doc`(5 列)两条', () => {
+    const view = open('/w/a.ts', 'class A {\n    /**\n     * doc\n     */\n    m() {}\n}\n');
+    expect([1, 2, 3, 4, 5, 6].map((n) => guideCount(view, n))).toEqual([0, 1, 2, 2, 1, 0]);
+  });
+
+  it('tab 缩进折算列后同样向上取整:`\\t  z();`(6 列)两条', () => {
+    const view = open('/w/c.js', 'function f() {\n\tif (x) {\n\t  z();\n\t}\n}\n');
+    expect(view.state.tabSize).toBe(4);
+    expect([1, 2, 3, 4, 5].map((n) => guideCount(view, n))).toEqual([0, 1, 2, 1, 0]);
+  });
+
+  it('空行(VSCode _getIndentLevelForWhitespaceLine):文件头 / 尾的空行不画;块中间、下一行更浅时非 offSide 语言延续到下一行 + 1 级', () => {
+    const view = open('/w/d.ts', '\nfunction f() {\n    if (x) {\n        y();\n\n    }\n\n    return 2;\n}\n\n');
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => guideCount(view, n))).toEqual([0, 0, 1, 2, 2, 1, 1, 1, 0, 0, 0]);
+  });
+
+  it('offSide 语言(Python):方法之间的空行与下一个方法同级(一条),文件末尾空行不画', () => {
+    const view = open('/w/b.py', 'class A:\n    def f(self):\n        return 1\n\n    def g(self):\n        return 2\n\n');
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map((n) => guideCount(view, n))).toEqual([0, 1, 2, 1, 1, 2, 0, 0]);
+  });
+
+  it('offSide 语言(YAML):下一行更浅的空行与下一行同级', () => {
+    const view = open('/w/e.yaml', 'a:\n  b:\n    c: 1\n\n  d: 2\n');
+    expect(view.state.tabSize).toBe(2);
+    expect([1, 2, 3, 4, 5].map((n) => guideCount(view, n))).toEqual([0, 1, 2, 1, 1]);
   });
 
   it('光标所在块的参考线高亮(VSCode highlightActiveIndentation),其它块不高亮;光标移动随之更新', () => {

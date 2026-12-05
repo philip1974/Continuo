@@ -17,6 +17,8 @@ test.use({
   workspaceRoot: async ({}, use) => {
     const root = mkdtempSync(path.join(tmpdir(), 'ui157-ig-ws-'));
     writeFileSync(path.join(root, 'g.ts'), NESTED);
+    writeFileSync(path.join(root, 'doc.ts'), 'class A {\n    /**\n     * doc\n     */\n    m() {}\n}\n');
+    writeFileSync(path.join(root, 'b.py'), 'class A:\n    def f(self):\n        return 1\n\n    def g(self):\n        return 2\n\n');
     // 10 万行(每 4 行一个缩进块)≈ 2.4 MB;2 MB 单行 minified
     const block = 'function f() {\n    if (x) {\n        return 1;\n    }\n';
     writeFileSync(path.join(root, 'big.ts'), block.repeat(25_000));
@@ -83,6 +85,32 @@ test('竖线落在缩进列左边缘;光标所在块那一条用 active 色,其�
   await waitForTestHooks(window);
   await window.evaluate(() => globalThis.__continuoTest!.setSettingValue('editor.guides.indentation', false));
   await expect(window.locator('.cm-indent-markers')).toHaveCount(0);
+});
+
+/** 各 .cm-line 的参考线条数(行内 --indent-markers 每层渐变宽 = 条数 × 级宽 ch,级宽 = 渐变的重复周期)。 */
+function guideCounts(window: Page): Promise<number[]> {
+  return window.locator('.cm-content').first().evaluate((content) =>
+    [...content.querySelectorAll<HTMLElement>('.cm-line')].map((el) => {
+      let count = 0;
+      const style = el.getAttribute('style') ?? '';
+      for (const m of style.matchAll(/transparent \d+px (\d+)ch\) \d+\.5ch\/calc\((\d+)ch - 1px\)/g)) {
+        count += Number(m[2]) / Number(m[1]);
+      }
+      return count;
+    }),
+  );
+}
+
+test('条数照 VSCode:4 空格文件里 JSDoc ` * doc`(5 列)两条(向上取整)', async ({ window }) => {
+  await openWorkspaceFile(window, ['doc.ts']);
+  await expect(window.locator('.cm-content').first()).toContainText('doc');
+  await expect.poll(() => guideCounts(window)).toEqual([0, 1, 2, 2, 1, 0, 0]);
+});
+
+test('条数照 VSCode:Python(offSide)方法间空行一条、文件末尾空行不画', async ({ window }) => {
+  await openWorkspaceFile(window, ['b.py']);
+  await expect(window.locator('.cm-content').first()).toContainText('def g');
+  await expect.poll(() => guideCounts(window)).toEqual([0, 1, 2, 1, 1, 2, 0, 0]);
 });
 
 test('大文件:10 万行与 2 MB 单行 minified,参考线开 / 关耗时相近', async ({ window }) => {

@@ -123,11 +123,11 @@ function chromeTheme(dark: boolean): Extension {
         '.cm-selectionMatch': { outline: '1px dotted CanvasText', outlineOffset: '-1px' },
         // (@media 块里不能写 &:EditorView.theme 会把 & 换成「@media …」,生成无效选择器)
         '.cm-matchingBracket': { outline: '1px solid CanvasText', outlineOffset: '-1px' },
-        // 缩进参考线(库用 background 渐变 + 自定义属性画线):普通线 GrayText、当前块那一条 CanvasText(VSCode HC
-        // editorIndentGuide.activeBackground1 比普通线更亮);forced-color-adjust: none 保住系统色渐变。颜色属性设在行元素本身
-        //(行内 --indent-markers 渐变在该元素上解析 var()),不与库 baseTheme 在编辑器根上的 &light / &dark 比优先级。
+        // 缩进参考线(codemirror-editor-guides 用 background 渐变 + 自定义属性画线):普通线 GrayText、当前块那一条 CanvasText
+        //(VSCode HC editorIndentGuide.activeBackground1 比普通线更亮);forced-color-adjust: none 保住系统色渐变。颜色属性设在行
+        // 元素本身(行内 --indent-markers 渐变在该元素上解析 var()),不与 baseTheme 在编辑器根上的取值比优先级。
         '.cm-indent-markers': { '--indent-marker-bg-color': 'GrayText', '--indent-marker-active-bg-color': 'CanvasText' },
-        // 库给 ::before 设 z-index:-1(画在行文字下);强制颜色下 Chromium 在行文字后垫一块 Canvas 底板(backplate),
+        // 参考线 ::before 是 z-index:-1(画在行文字下);强制颜色下 Chromium 在行文字后垫一块 Canvas 底板(backplate),
         // 把负层级的参考线盖得只剩行间小点 → 提到 0(仍在缩进空白里,不压文字)。
         '.cm-indent-markers::before': { forcedColorAdjust: 'none', zIndex: '0' },
         // 查找选项 toggle 勾选态(同 forced-colors.css 的 [aria-pressed=true]:内嵌 2px Highlight 轮廓)

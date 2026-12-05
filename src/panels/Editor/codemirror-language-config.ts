@@ -16,8 +16,13 @@ import { autoCloseBefore, SURROUNDING_PAIRS } from './codemirror-auto-closing';
 /** 当前文件语言的折叠规则(随语言配置进语言 Compartment;未给 = 无标记、非 offSide)。 */
 const foldingRules = Facet.define<FoldingRules, FoldingRules>({ combine: (values) => values[0] ?? {} });
 
+/** 当前文件语言是否 offSide(Python / YAML 一类:块尾空行归下一块;缩进参考线的空行级数也按它)。 */
+export function isOffSide(state: EditorState): boolean {
+  return state.facet(foldingRules).offSide === true;
+}
+
 /** VSCode computeIndentLevel:空白行 → -1;tab 推进到下一个 tabSize 的整数倍。 */
-function indentLevel(text: string, tabSize: number): number {
+export function indentLevel(text: string, tabSize: number): number {
   let indent = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text.charCodeAt(i);

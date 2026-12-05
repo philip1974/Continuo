@@ -7,25 +7,35 @@
    left = 缩进列 × 空格宽);顶格行不画。空行延续上下文的缩进(块中间的空行不断线)。
 2. **按文档缩进计级**:级宽 = 文档的缩进单位(打开时按内容推断 / 设置,见 `editor-indentation`;状态栏改缩进即时重算),
    tab 按 tabSize 折算列。2 空格文件里缩 2 格就是一级。
+   第 295 轮 B 组:条数照 VSCode `getLinesIndentGuides`(`guidesTextModelPart.ts`)—— 有内容的行 ⌈缩进列 ÷ 级宽⌉(4 空格
+   文件里 JSDoc ` * doc` 5 列 → 两条;tab 文件 `\t  z();` 6 列 → 两条;此前向下取整只一条)。空白行按上下最近的内容行
+   (`_getIndentLevelForWhitespaceLine`):文件头 / 尾的空行 0 条;上浅于下 → 1 + ⌊上 ÷ 级宽⌋;相等 → ⌈下 ÷ 级宽⌉;上深于下 →
+   offSide 语言(VSCode language-configuration `folding.offSide`:Python / YAML / Markdown / CoffeeScript / Pug / Clojure / F# / SQL,
+   与缩进折叠共用 `vscode-language-config`)⌈下 ÷ 级宽⌉,其它 1 + ⌊下 ÷ 级宽⌋。Python 两个方法之间的空行一条(此前沿用上一行
+   两条),文件末尾空行不画(此前两条)。
 3. **当前块高亮**:光标所在块的那一级用 `--md-indent-guide-active`,其余用 `--md-indent-guide`(VSCode
    `editorIndentGuide.background1` / `activeBackground1`;亮 / 暗都给值,`theme.css`)。光标移动随之更新。
 4. **设置 `editor.guides.indentation`**(编辑器 → 外观,布尔,默认开;三语说明照 VSCode「Controls whether the editor should
    render indent guides.」/「控制编辑器是否显示缩进参考线。」/「편집기에서 들여쓰기 가이드를 렌더링할지 여부를 제어합니다.」)。
    改设置即时生效(Compartment 重配置,不重建编辑器、不丢光标 / 撤销历史)。
-5. **大文件**:只为可见行生成行装饰(`@replit/codemirror-indentation-markers`,MIT),不随文件行数变慢;e2e 量 10 万行与
+5. **大文件**:只为可见行生成行装饰(当前块与绘制移植自 `@replit/codemirror-indentation-markers`,MIT;该库的级数规则
+   不可配置,已改为移植后自带,不再依赖),不随文件行数变慢;e2e 量 10 万行与
    2 MB 单行 minified 文件的打开 / 滚动 / 输入耗时与关掉设置时对比。
 
 ## 模块
 
 | 文件 | 职责 |
 |---|---|
-| `src/panels/Editor/codemirror-editor-guides.ts` | `indentGuides`(库 + 颜色 token + 列边缘对齐)、`editorGuides(opts)` |
+| `src/panels/Editor/codemirror-editor-guides.ts` | `indentGuides`(条数 `linesIndentGuides` + 当前块 + 绘制 + 颜色 token + 列边缘对齐)、`editorGuides(opts)` |
+| `src/panels/Editor/codemirror-language-config.ts` | `indentLevel`(VSCode computeIndentLevel)、`isOffSide`(当前语言 folding.offSide) |
 | `src/panels/Editor/CodeEditor.tsx` | 挂载与热切(与 `editor.occurrencesHighlight` 同一个 Compartment) |
 | `src/plugins/settings/core-setting-specs.ts` / `src/core-plugins/EditorTabPlugin.ts` | `EDITOR_GUIDES_INDENTATION` 定义与注册 |
 | `src/styles/theme.css` | `--md-indent-guide` / `--md-indent-guide-active`(`:root` 与 `.dark`) |
 
 ## 规范
 
-- `indent-guides.spec.tsx`:默认开 / 顶格不画、按文档缩进计级(2 空格 / tab)、当前块高亮随光标、Markdown 源码模式、设置热切、
+- `indent-guides.spec.tsx`:默认开 / 顶格不画、按文档缩进计级(2 空格 / tab)、条数向上取整(JSDoc 5 列 / tab + 2 空格)、
+  空白行规则(文件头尾、非 offSide 块中空行、Python / YAML offSide)、当前块高亮随光标、Markdown 源码模式、设置热切、
   颜色 token(亮 / 暗)、设置项注册与三语
-- e2e `tests/e2e/editor-indent-guides.spec.ts`:真实渲染的竖线位置对齐缩进列、当前块颜色不同;大文件性能
+- e2e `tests/e2e/editor-indent-guides.spec.ts`:真实渲染的竖线位置对齐缩进列、当前块颜色不同;各行参考线条数(JSDoc 5 列两条、
+  Python 方法间空行一条、文件末尾空行不画);大文件性能

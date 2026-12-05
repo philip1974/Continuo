@@ -126,6 +126,7 @@ Code and data ported or copied from <https://github.com/microsoft/vscode> (© Mi
 - `src/panels/Editor/codemirror-occurrence-commands.ts` — Add Selection to Next Find Match expanding only the empty selections to words when the selections hold different text ported from `MultiCursorSelectionController.addSelectionToNextFindMatch` / `_expandEmptyToWord` (`src/vs/editor/contrib/multicursor/browser/multicursor.ts`).
 - `src/panels/Editor/codemirror-auto-closing.ts` — when typing over a selection surrounds it (`SurroundSelectionOperation._isSurroundSelectionType`, `isQuote`) ported from `src/vs/editor/common/cursor/cursorTypeEditOperations.ts` and `src/vs/editor/common/cursorCommon.ts`.
 - `src/panels/Editor/codemirror-language-config.ts` — indentation folding (`computeIndentLevel`, the region / off-side rules of `computeRanges`) ported from `src/vs/editor/common/model/utils.ts` and `src/vs/editor/contrib/folding/browser/indentRangeProvider.ts`.
+- `src/panels/Editor/codemirror-editor-guides.ts` — the number of indent guides per line (`getLinesIndentGuides`: rounding the indent up to the indent size; whitespace-only lines from the nearest content lines above / below, with the off-side rule, `_getIndentLevelForWhitespaceLine`) ported from `src/vs/editor/common/model/guidesTextModelPart.ts`.
 - `src/panels/Editor/codemirror-diff-language.ts` — diff / patch highlighting rules ported from `extensions/diff/syntaxes/diff.tmLanguage.json` (itself converted from textmate/diff.tmbundle, see below); the `.diff` / `.patch` / `.rej` association from `extensions/diff/package.json`; the file-header color (`--md-syntax-diff-header` in `src/styles/theme.css`) from the `meta.diff.header` rule of `extensions/theme-defaults/themes/light_vs.json` / `dark_vs.json` / `hc_light.json` (high-contrast dark uses Continuo's keyword color instead).
 - `src/panels/Editor/codemirror-log-language.ts` — log-file highlighting rules ported from `extensions/log/syntaxes/log.tmLanguage.json` (itself converted from vscode-logfile-highlighter, see below); the `.log` / `*.log.?` file association from `extensions/log/package.json`.
 - `src/panels/Editor/css-color.ts` — `guessColorPresentation` (how a picked color is written back, chosen by the original text's prefix) ported from `src/vs/editor/contrib/colorPicker/browser/colorPickerModel.ts`; alpha rounding from `RGBA` (`src/vs/base/common/color.ts`).
@@ -186,6 +187,12 @@ Code ported from <https://github.com/codemirror/view> (`@codemirror/view`, © Ma
 - `src/panels/Editor/codemirror-column-select.ts` — the column-selection mouse style (`rectangleSelectionStyle`, `getPos`, `absoluteColumn`) ported from `src/rectangular-selection.ts`.
 - `src/panels/Editor/codemirror-active-line-gutter.ts` — the active line gutter marker (`activeLineGutterMarker`, `activeLineGutterHighlighter`) ported from `src/gutter.ts`, changed to mark only the main cursor's line.
 - `src/panels/Editor/codemirror-word-operations.ts` — the structure of the double-click mouse style (`doubleClickWordSelect`: start position / selection mapping, extend / add-range handling) ported from `basicMouseSelection` in `src/input.ts`.
+
+## codemirror-indentation-markers (replit/codemirror-indentation-markers) · MIT License
+
+Code ported from <https://github.com/replit/codemirror-indentation-markers> (`@replit/codemirror-indentation-markers` 6.5.3, Copyright (c) 2022 Replit). Full license text: [MIT License text (codemirror-indentation-markers)](#mit-license-text-codemirror-indentation-markers).
+
+- `src/panels/Editor/codemirror-editor-guides.ts` — the active-block highlight (`IndentationMap.findAndSetActiveLines`, `src/map.ts`), the guide drawing (`makeBackgroundCSS`, `createGradient`, the view plugin `IndentMarkersClass` and the theme `indentTheme`, `src/index.ts`), with the per-line guide count replaced by VSCode's (see above).
 
 ## vscode-logfile-highlighter · MIT License
 
@@ -456,6 +463,32 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## MIT License text (codemirror-indentation-markers)
+
+```
+MIT License
+
+Copyright (c) 2022 Replit
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## MIT License text (vscode-logfile-highlighter)
