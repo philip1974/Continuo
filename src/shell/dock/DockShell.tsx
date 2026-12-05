@@ -48,12 +48,14 @@ import {
 import { useEditorFile } from '@/panels/Editor/useEditorFile';
 import { useAutoSaveSettings, withShortAutoSaveDelay } from '@/panels/Editor/auto-save-config';
 import { saveAutoSaveTabsForClose } from '@/panels/Editor/useAutoSave';
+import { useAutoSaveHolds } from '@/panels/Editor/autosave-hold';
 import {
   countDirtyForClose,
   remainingAfterDiscard,
   remainingAfterFlush,
   saveDirtyTabsForClose,
   saveForCloseFailureMessage,
+  tabIdsOf,
 } from './dirty-close';
 import { coApi } from '@/lib/co-api';
 import { readDockLayout } from './layout-prefetch';
@@ -511,9 +513,12 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
       // 在 ack 之前同步落盘(P1-AE)。
       // 非活动的脏 tab(onWindowChange 切走未保存、afterDelay 后台计时未到点)同样先自动保存(VSCode 关窗 / 退出前以 AUTO 原因
       // 保存生效模式非 off 的脏文件,只对仍脏的弹框;关窗计数据此不计入它们,见 dirty-close.countDirtyForClose)。
+      // 「不保存」:确认框列出的 tab(main 带回 discarded)一律不自动保存 —— 确认时它因删除确认 / 组暂停列入框,之后暂停解除
+      // 此刻又符合条件,也不能把用户放弃的改动写进磁盘(VSCode 问过用户后「不保存」只撤销不写盘)。
+      const discarded = payload?.discard ? tabIdsOf(payload.discarded) : new Set<string>();
       const autosaveFlush = (async () => {
         try {
-          await Promise.all([flushPendingAutoSave(), saveAutoSaveTabsForClose()]);
+          await Promise.all([flushPendingAutoSave(discarded), saveAutoSaveTabsForClose(discarded)]);
         } catch (err) {
           console.warn('[dockview] autosave flush failed', err);
         }
@@ -568,6 +573,9 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
   );
   // 自动保存设置(files.autoSave + Markdown 覆盖):活动 tab 是否由关窗 flush 落盘按其生效模式判断。
   const autoSaveSettings = useAutoSaveSettings();
+  // 删除确认暂停开 / 关:后台脏 tab 在「关窗自动保存」与「列入确认框」之间切换,即时重新上报(编辑器组暂停经
+  // autoSaveFailureVersion 通知)。否则删除确认开着时关窗按旧上报不弹框、flush 后仍脏被静默中止。
+  const autoSaveHolds = useAutoSaveHolds();
   const lastDirtyReportRef = useRef(JSON.stringify(countDirtyForClose([], null)));
   useEffect(() => {
     const tabs = useEditorStore.getState().tabs;
@@ -577,7 +585,7 @@ export function DockShell({ onLayoutReady }: { onLayoutReady?: () => void }) {
     if (key === lastDirtyReportRef.current) return;
     lastDirtyReportRef.current = key;
     coApi.layout.reportDirtyState?.(state);
-  }, [editorChromeVersion, autoSaveSettings, autoSaveFailureVersion]);
+  }, [editorChromeVersion, autoSaveSettings, autoSaveFailureVersion, autoSaveHolds]);
 
   // Editor 自动激活:Explorer 单击文件 → editor.store activeTabId / editorFocusPulse 变
   // → 自动 setActive 'editor' panel(VSCode 行为)。

@@ -96,6 +96,11 @@ export function willAutoSaveOnClose(tabId: string): boolean {
   return owner !== null && owner.tabId === tabId && !failed;
 }
 
+/** 关窗是否自动保存某 tab 的其它条件变了(编辑器组暂停 / 恢复,见 useAutoSave closeSaveHost):通知订阅者重新上报。 */
+export function notifyAutoSaveCloseStateChanged(): void {
+  notify();
+}
+
 /** useSyncExternalStore 用:状态变化时通知。 */
 export function subscribeAutoSaveFailures(cb: () => void): () => void {
   listeners.add(cb);

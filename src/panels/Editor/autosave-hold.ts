@@ -32,6 +32,14 @@ export function useAutoSaveHeld(filePath: string | null): boolean {
   );
 }
 
+/**
+ * 暂停集合(每次变化是新引用):关窗脏态上报以它为依赖即时重新计算 —— 删除确认中的后台脏 tab 不由关窗 flush 自动保存,
+ * 须改列入确认框;取消后又回到待自动保存。
+ */
+export function useAutoSaveHolds(): unknown {
+  return useAutoSaveHoldStore((s) => s.holds);
+}
+
 /** 非 hook 版:filePath 此刻是否被暂停自动保存(窗口失焦批量保存后台 tab 时逐个判断)。 */
 export function isAutoSaveHeld(filePath: string): boolean {
   return useAutoSaveHoldStore.getState().holds.some((paths) => paths.some((p) => isSameOrInsidePath(p, filePath)));

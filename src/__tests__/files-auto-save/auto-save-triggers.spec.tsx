@@ -9,6 +9,7 @@ import { saveAutoSaveTabsForClose, useAutoSave, type UseAutoSaveOptions } from '
 import { countDirtyForClose } from '@/shell/dock/dirty-close';
 import { DEFAULT_AUTO_SAVE_SETTINGS, resolveAutoSave, type AutoSaveSettings } from '@/panels/Editor/auto-save-config';
 import { registerEditorWriteBack } from '@/panels/Editor/editor-writeback-registry';
+import { flushPendingAutoSave } from '@/panels/Editor/autosave-flush-registry';
 import { useEditorStore, type EditorTab } from '@/stores/editor.store';
 import { notify } from '@/notifications/notify';
 import { makeChildDocument } from '../_helpers/child-document';
@@ -824,5 +825,19 @@ describe('关窗 / 退出前自动保存非活动的脏 tab', () => {
       await saveAutoSaveTabsForClose();
     });
     expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  // 第 292 轮 A1 复审:用户在关窗确认框对其选了「不保存」的 tab(skip)此刻即使符合自动保存条件(删除确认 / 组暂停在确认后解除)
+  // 也不写盘 —— VSCode 问过用户后「不保存」只撤销不写盘。后台 tab 与活动持有者的落盘句柄都跳过。
+  it('skip 里的 tab(确认框选了「不保存」)关窗不自动保存,其余照常', async () => {
+    const s = settings({ mode: 'onWindowChange' });
+    useEditorStore.setState({ tabs: [tab('/w/a.ts', true), tab('/w/b.ts', true), tab('/w/c.ts', true)], activeTabId: '/w/c.ts' });
+    const save = okSave();
+    render(<Probe saveTab={save} opts={optsFor('/w/c.ts', s)} />);
+    const skip = new Set(['/w/a.ts', '/w/c.ts']);
+    await act(async () => {
+      await Promise.all([flushPendingAutoSave(skip), saveAutoSaveTabsForClose(skip)]);
+    });
+    expect(save.mock.calls).toEqual([['/w/b.ts', { recreateMissing: false }]]);
   });
 });

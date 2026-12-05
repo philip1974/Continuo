@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
           save?: boolean;
           discard?: boolean;
           pendingAutoSave?: string[];
+          discarded?: string[];
           requestId?: number;
         }) => Promise<void>)
       | null,
@@ -68,6 +69,7 @@ vi.mock('@/lib/co-api', () => ({
           save?: boolean;
           discard?: boolean;
           pendingAutoSave?: string[];
+          discarded?: string[];
           requestId?: number;
         }) => Promise<void>,
       ) => {
@@ -90,6 +92,7 @@ vi.mock('@/lib/persist/explorer-persist', () => ({
 }));
 vi.mock('@/panels/Editor/autosave-flush-registry', () => ({
   flushPendingAutoSave: vi.fn().mockResolvedValue(undefined),
+  trackInFlightAutoSave: vi.fn(),
 }));
 
 import { DockShell } from '@/shell/dock/DockShell';
@@ -101,6 +104,9 @@ import {
   registerEditorWriteBack,
 } from '@/panels/Editor/editor-writeback-registry';
 import { applyEditorWriteBack } from '@/panels/Editor/editor-file-actions';
+import { useAutoSave } from '@/panels/Editor/useAutoSave';
+import { holdAutoSave } from '@/panels/Editor/autosave-hold';
+import { DEFAULT_AUTO_SAVE_SETTINGS } from '@/panels/Editor/auto-save-config';
 import { t } from '@/i18n';
 
 beforeEach(() => {
@@ -542,5 +548,70 @@ describe('flush 回执携带最终脏态', () => {
       state: ds([]),
       requestId: 15,
     });
+  });
+});
+
+// 第 292 轮 A1 复审:后台脏 tab 是否由关窗 flush 自动保存取决于删除确认暂停(autosave-hold)与组暂停,两者变化须即时重新上报
+//(否则删除确认开着时关窗,main 按旧上报不弹框、flush 后仍脏被静默中止;删除确认取消后 main 仍按旧上报把它列进确认框)。
+// 用户在确认框对它选了「不保存」(main 随 flush 请求带回 discarded)→ 关窗 flush 不得再自动保存把改动写进磁盘。
+describe('删除确认 / 组暂停变化即时重新上报;「不保存」的 tab 关窗不自动保存', () => {
+  const BG = { ...DEFAULT_AUTO_SAVE_SETTINGS, markdownDelayMs: 600_000 };
+  const save = vi.fn(async (_id: string) => ({ ok: true }));
+  // 失败用例不把暂停泄漏给后续用例
+  const holds: (() => void)[] = [];
+  const hold = (path: string): (() => void) => {
+    let release = (): void => {};
+    act(() => {
+      release = holdAutoSave([path]);
+    });
+    holds.push(release);
+    return release;
+  };
+  afterEach(() => {
+    for (const release of holds.splice(0)) release();
+  });
+  function BgHost({ paused = false }: { paused?: boolean }): null {
+    useAutoSave(save, { enabled: !paused, delayMs: 600_000, paused, settings: BG });
+    return null;
+  }
+  // a.md 后台脏(关窗 flush 自动保存它 → pendingAutoSave),b.md 活动且干净。
+  async function setup(): Promise<ReturnType<typeof render>> {
+    save.mockClear();
+    await mountShell();
+    openDirty('/w/a.md');
+    act(() => useEditorStore.getState().openTab(createTab('/w/b.md', 'old')));
+    const view = render(React.createElement(BgHost));
+    await vi.waitFor(() =>
+      expect(h.reportDirtyState).toHaveBeenLastCalledWith({ ...ds([]), pendingAutoSave: [g('/w/a.md')] }),
+    );
+    return view;
+  }
+
+  it('后台脏 tab 的删除确认开着 → 立即改列入确认(ids);取消删除 → 立即回到 pendingAutoSave', async () => {
+    await setup();
+    const release = hold('/w/a.md');
+    await vi.waitFor(() => expect(h.reportDirtyState).toHaveBeenLastCalledWith(ds([g('/w/a.md')])));
+    act(() => release());
+    await vi.waitFor(() =>
+      expect(h.reportDirtyState).toHaveBeenLastCalledWith({ ...ds([]), pendingAutoSave: [g('/w/a.md')] }),
+    );
+  });
+
+  it('组暂停(关闭确认框开着)→ 立即把组内后台脏 tab 改列入确认(活动 tab 的自动保存此前已停也一样)', async () => {
+    const view = await setup();
+    // 活动 tab 的自动保存先因删除确认停住(持有者失败态已为 true,暂停不再改变它)
+    hold('/w/b.md');
+    view.rerender(React.createElement(BgHost, { paused: true }));
+    await vi.waitFor(() => expect(h.reportDirtyState).toHaveBeenLastCalledWith(ds([g('/w/a.md')])));
+  });
+
+  it('「不保存」:discarded 里的 tab 关窗不自动保存(活动 tab 的落盘句柄同样跳过)', async () => {
+    await setup();
+    await act(async () => {
+      await h.flushCb.current!({ windowId: 1, discard: true, discarded: [g('/w/a.md')], requestId: 21 });
+    });
+    expect(save).not.toHaveBeenCalled();
+    expect(vi.mocked(flushPendingAutoSave)).toHaveBeenLastCalledWith(new Set(['/w/a.md']));
+    expect(h.sendFlushAck).toHaveBeenLastCalledWith(1, { state: ds([g('/w/a.md')]), requestId: 21 });
   });
 });

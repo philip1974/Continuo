@@ -65,7 +65,9 @@
 **非活动的脏 tab 同样先自动保存**(onWindowChange 切走未保存、afterDelay 后台计时未到点等;VSCode `workingCopyBackupTracker`
 `onBeforeShutdownWithModified` 关窗 / 退出前先以 AUTO 原因保存生效模式非 off 的脏文件,只对仍脏的弹框):生效模式非 off 的不计入确认,
 关窗 flush 直接保存(`saveAutoSaveTabsForClose`),保存后仍脏的由最终脏检查中止关闭;无标题 / 不自动保存的 / 已删除 / 有写不进 Markdown 的
-改动 / 有自动保存失败记录 / 删除确认中 / 所在组开着关闭确认框的照常计入确认(第 291 轮 B 组 3)。
+改动 / 有自动保存失败记录 / 删除确认中 / 所在组开着关闭确认框的照常计入确认(第 291 轮 B 组 3)。删除确认 / 组暂停开关时即时重新上报;
+确认框里选了「不保存」的 tab 即使之后暂停解除也不在关窗时自动保存(第 292 轮 A1 复审;`saveAutoSaveTabsForClose(skip)` /
+`flushPendingAutoSave(skip)`,`tests/e2e/files-auto-save.spec.ts`)。
 
 ### 4. 菜单与命令(`auto-save-menu.spec.ts`)
 

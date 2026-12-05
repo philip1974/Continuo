@@ -30,7 +30,8 @@
   N 个文件的更改?」、按钮「全部保存」,detail 逐行列出文件名(最多 10 个,其余一行「…另有 N 个文件未列出」),空一行后是丢失提示。
   文件名由脏态 id(`${文件路径}#${代际}`)推出 basename,上报协议不加字段。
 - **取消** → 窗口保持打开;再次关闭会再次确认。
-- **不保存** → 照旧 hide + flush 后关闭(请求带 `discard: true`,renderer 跳过最终脏检查)。
+- **不保存** → 照旧 hide + flush 后关闭(请求带 `discard: true` 与框里列出的 `discarded`,renderer 跳过最终脏检查、不自动保存
+  `discarded` 里的 tab)。
 - **保存** → flush 请求带 `save: true`,renderer 先保存所有脏 tab 再 flush;
   回执 `saveFailed: true`、超时无回执或请求被跳过(renderer 未就绪 / send 抛错)→ 中止关闭、窗口重新显示
   (renderer 已 toast)。「不保存」时跳过仍照常关闭。
@@ -149,6 +150,11 @@ reload 换掉 renderer 文档,未落盘编辑与关窗一样会丢。View 菜单
   自动保存(`useAutoSave` `saveAutoSaveTabsForClose`;VSCode `workingCopyBackupTracker.onBeforeShutdownWithModified` 先以 AUTO
   原因保存再对仍脏的弹框;第 291 轮 B 组 3)。仍计入:有自动保存失败记录(按 tab,见下)/ 已删除 / 删除确认中 / 所在编辑器组
   开着关闭确认框 / 没有编辑器组含它。保存后仍脏(失败,含重命名后失败记录丢失的失败 tab)由最终脏检查 `remaining` 中止关闭,不丢。
+  删除确认开 / 关(`autosave-hold`)与编辑器组暂停 / 恢复会改变它属于哪一类 → 即时重新上报(第 292 轮 A1 复审:此前不重新上报,
+  删除确认开着时关窗按旧上报不弹框、flush 后仍脏被静默中止,第二次才弹框)。
+- 选「不保存」时 flush 请求另带框里列出的脏 tab 身份(`discarded`):renderer 关窗 flush 不自动保存它们(活动持有者的落盘句柄同样
+  跳过)—— 确认后删除确认取消 / 组恢复使其此刻又符合自动保存条件,也不把用户放弃的改动写盘(第 292 轮 A1 复审;VSCode 问过用户后
+  「不保存」只撤销不写盘)。
 - 活动 tab 最近一次 autosave 失败(ENOSPC / EACCES / EDITOR_DISK_CHANGED)→ 计入:失败后无 pending timer,flush
   不会重试。持有状态绑定 scheduler 实例(`src/panels/Editor/autosave-failures.ts`):切 tab / 重命名 / 关闭重开都换实例,
   新实例从「未失败」开始且 tab 仍脏时立即重新 schedule(关窗 flush 会重试)—— 但失败记录按 tab 保存,内容自失败后未变时

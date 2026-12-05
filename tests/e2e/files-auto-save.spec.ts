@@ -24,6 +24,7 @@ import {
 } from './helpers/editor';
 import { commandPaletteInput, openCommandPalette } from './helpers/palette';
 import { EDITOR_TAB, openSettingsTab } from './helpers/settings';
+import { EXPLORER_TRASH } from './helpers/explorer';
 import type { AppMenuE2eHook, MenuSnapshotItem } from '../../electron/main/app-menu-e2e';
 
 const TOGGLE_AUTO_SAVE = 'workbench.action.toggleAutoSave';
@@ -458,6 +459,60 @@ test('onWindowChange:切走的脏 tab 关主窗时直接保存,不弹「是否�
   await expect.poll(() => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), { timeout: 15_000 }).toBe(0);
   expect(await electronApp.evaluate(() => (globalThis as unknown as { __dirtyCloseCalls?: number }).__dirtyCloseCalls)).toBe(0);
   expect(await disk(workspaceRoot, 'src/a.ts')).toContain('// closed by window');
+});
+
+// 第 292 轮 A1 复审:删除确认开着的后台脏 tab 不由关窗 flush 自动保存 → 须即时列入关窗确认(此前第一次关窗无框无提示、
+// 窗口不关);确认框里对它选了「不保存」后,即使删除确认随后取消(暂停解除)也不得把改动写盘(VSCode 问过用户后只撤销不写盘)。
+test('onWindowChange:后台脏 tab 删除确认开着时关窗第一次即弹框;期间取消删除、选「不保存」→ 不写盘', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  await setSetting(window, 'files.autoSave', 'onWindowChange');
+  await openSrcFile(window, 'a.ts');
+  await openSrcFile(window, 'b.ts');
+  await editorTab(window, 'a.ts').click();
+  await typeInEditor(window, ' // discarded on close');
+  await editorTab(window, 'b.ts').click();
+  await expect(editorTab(window, 'a.ts').locator(EDITOR_UNSAVED_CHANGES_SELECTOR)).toHaveCount(1);
+  // 资源管理器对 a.ts「移到废纸篓」:确认框开着(a.ts 自动保存暂停)
+  await window.locator('[role=treeitem]').filter({ hasText: /^a\.ts$/ }).first().click({ button: 'right' });
+  await window.getByRole('menuitem', { name: EXPLORER_TRASH }).click();
+  const trashConfirm = window.getByRole('alertdialog');
+  await expect(trashConfirm).toBeVisible({ timeout: 5_000 });
+  // 原生「是否保存」框换成记录调用、挂起等测试作答;脏态上报是异步 IPC,等它到达 main
+  await electronApp.evaluate(({ dialog }) => {
+    const g = globalThis as unknown as { __dirtyCloseCalls?: number; __answerDirtyClose?: (r: unknown) => void };
+    g.__dirtyCloseCalls = 0;
+    dialog.showMessageBox = (() => {
+      g.__dirtyCloseCalls = (g.__dirtyCloseCalls ?? 0) + 1;
+      return new Promise((resolve) => {
+        g.__answerDirtyClose = resolve;
+      });
+    }) as unknown as typeof dialog.showMessageBox;
+  });
+  await window.waitForTimeout(1_000);
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.close();
+  });
+  const calls = (): Promise<number | undefined> =>
+    electronApp.evaluate(() => (globalThis as unknown as { __dirtyCloseCalls?: number }).__dirtyCloseCalls);
+  await expect.poll(calls, { timeout: 5_000 }).toBe(1);
+  // 框开着时取消删除(暂停解除,a.ts 此刻又符合关窗自动保存条件),再选「不保存」(下标 1)
+  await window.keyboard.press('Escape');
+  await expect(trashConfirm).toBeHidden();
+  await window.waitForTimeout(500);
+  await electronApp.evaluate(() => {
+    (globalThis as unknown as { __answerDirtyClose?: (r: unknown) => void }).__answerDirtyClose?.({
+      response: 1,
+      checkboxChecked: false,
+    });
+  });
+  await expect
+    .poll(() => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), { timeout: 15_000 })
+    .toBe(0);
+  expect(await calls()).toBe(1);
+  expect(await disk(workspaceRoot, 'src/a.ts')).toBe('export const a = 1;\n');
 });
 
 test('打开自动保存:多窗口各自保存自己的脏文件', async ({ electronApp, window, workspaceRoot }) => {

@@ -19,6 +19,7 @@ import {
   autoSaveOwnerTabId,
   claimAutoSave,
   clearAutoSaveFailure,
+  notifyAutoSaveCloseStateChanged,
   recordAutoSaveFailure,
   releaseAutoSave,
   setAutoSaveFailed,
@@ -192,11 +193,15 @@ export function willAutoSaveInBackgroundOnClose(tabId: string): boolean {
   return tab !== null && closeSaveHost(s, tab) !== null;
 }
 
-/** 关窗 flush 握手:自动保存所有非持有者的脏 tab(见 closeSaveHost);失败按 tab 去重提示,仍脏由最终脏检查兜住。 */
-export function saveAutoSaveTabsForClose(): Promise<unknown> {
+/**
+ * 关窗 flush 握手:自动保存所有非持有者的脏 tab(见 closeSaveHost);失败按 tab 去重提示,仍脏由最终脏检查兜住。
+ * skip:用户在关窗确认框对其选了「不保存」的 tab id —— 确认后暂停解除使其此刻符合条件也不写盘(VSCode 问过用户后只撤销不保存)。
+ */
+export function saveAutoSaveTabsForClose(skip: ReadonlySet<string> = new Set()): Promise<unknown> {
   const s = useEditorStore.getState();
   const jobs: Promise<void>[] = [];
   for (const tab of s.tabs) {
+    if (skip.has(tab.id)) continue;
     const h = closeSaveHost(s, tab);
     if (h) jobs.push(saveBackgroundTab(h.saveTab, tab.id));
   }
@@ -525,8 +530,11 @@ export function useAutoSave(
     };
   }, []);
   useEffect(() => {
+    const pausedChanged = bgHostRef.current.paused !== paused;
     Object.assign(bgHostRef.current, { saveTab, groupId, settings, paused, hostWindow: watchWindow });
     reconcileBackgroundTimers();
+    // 暂停与否决定组内后台脏 tab 是否由关窗 flush 自动保存(closeSaveHost)→ 关窗脏态即时重新上报
+    if (pausedChanged) notifyAutoSaveCloseStateChanged();
   }, [saveTab, groupId, tabId, settings, paused, watchWindow]);
 
   // 打开自动保存(VSCode editorAutoSave.onDidChangeAutoSaveConfiguration):自动保存设置变化后 files.autoSave 不是 off → 立即保存本组

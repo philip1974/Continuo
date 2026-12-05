@@ -415,8 +415,9 @@ describe('关窗:有脏文件时先确认', () => {
     win.close();
     await flushMicrotasks(10);
     expect(win.hide).toHaveBeenCalledTimes(1);
+    // discarded:用户在框里选了「不保存」的 tab,renderer 关窗 flush 不再自动保存它们(第 292 轮 A1 复审)
     expect(flushRequests(win)).toEqual([
-      { windowId: win.id, discard: true, requestId: expect.any(Number) },
+      { windowId: win.id, discard: true, discarded: ['/w/a.ts'], requestId: expect.any(Number) },
     ]);
 
     ack(win);
@@ -624,6 +625,7 @@ describe('关窗:未弹框的 flush 超时,按 pendingAutoSave 决定是否放�
         windowId: win.id,
         discard: true,
         pendingAutoSave: ['/w/a.md#1'],
+        discarded: ['/w/x.ts#1'],
         requestId: expect.any(Number),
       },
     ]);
@@ -828,7 +830,7 @@ describe('主窗 Reload / Force Reload:与关窗同一的脏确认 + flush', () 
     menuReload(win, true);
     await flushMicrotasks(10);
     expect(flushRequests(win)).toEqual([
-      { windowId: win.id, discard: true, requestId: expect.any(Number) },
+      { windowId: win.id, discard: true, discarded: ['/w/a.ts'], requestId: expect.any(Number) },
     ]);
     ack(win);
     await flushMicrotasks(10);
@@ -1054,7 +1056,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     const { done } = beforeQuit();
     await flushMicrotasks(10);
     expect(flushRequests(win)).toEqual([
-      { windowId: win.id, discard: true, requestId: expect.any(Number) },
+      { windowId: win.id, discard: true, discarded: ['/w/a.ts'], requestId: expect.any(Number) },
       { windowId: win.id, save: true, requestId: expect.any(Number) },
     ]);
     const closeReq = requestIdOf(win, 0);
@@ -1441,7 +1443,7 @@ describe('退出应用(before-quit):对每个有脏文件的主窗确认', () =>
     expect(electronMock.showMessageBox).toHaveBeenCalledTimes(2);
     expect(flushRequests(a)).toEqual([{ windowId: a.id, save: true, requestId: expect.any(Number) }]);
     expect(flushRequests(b)).toEqual([
-      { windowId: b.id, discard: true, requestId: expect.any(Number) },
+      { windowId: b.id, discard: true, discarded: ['/w/a.ts', '/w/c.ts'], requestId: expect.any(Number) },
     ]);
     expect(flushRequests(clean)).toEqual([{ windowId: clean.id, requestId: expect.any(Number) }]);
 

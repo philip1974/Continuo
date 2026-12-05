@@ -47,6 +47,11 @@ export interface FlushRequestPayload {
   readonly discard?: boolean;
   /** discard 时:确认时未列入框的待 autosave .md 身份(flush 后仍脏 → renderer 回执 remaining)。 */
   readonly pendingAutoSave?: string[];
+  /**
+   * discard 时:确认框列出、用户选了「不保存」的脏 tab 身份。renderer 关窗 flush 不自动保存它们(确认后删除确认 / 组暂停
+   * 解除使其此刻又符合自动保存条件时,也不能把用户放弃的改动写盘)。
+   */
+  readonly discarded?: string[];
   /** renderer 回执原样带回,main 只结算对应请求。 */
   readonly requestId?: number;
 }

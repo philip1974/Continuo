@@ -78,14 +78,22 @@ export function remainingAfterDiscard(
   tabs: readonly TabLike[],
   pendingAutoSaveIds: readonly string[],
 ): DirtyCloseState | null {
-  const pendingTabIds = new Set(
-    pendingAutoSaveIds.map((id) => {
-      const sep = id.lastIndexOf('#');
-      return sep < 0 ? id : id.slice(0, sep);
-    }),
-  );
+  const pendingTabIds = tabIdsOf(pendingAutoSaveIds);
   if (!tabs.some((tab) => tab.dirty && pendingTabIds.has(tab.id))) return null;
   return countDirtyForClose(tabs, null);
+}
+
+/** 关窗 flush 请求里的脏 tab 身份(`${tabId}#${变脏代际}`,来自 IPC,非字符串项忽略)→ tab id 集合。 */
+export function tabIdsOf(ids: unknown): Set<string> {
+  if (!Array.isArray(ids)) return new Set();
+  return new Set(
+    ids
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => {
+        const sep = id.lastIndexOf('#');
+        return sep < 0 ? id : id.slice(0, sep);
+      }),
+  );
 }
 
 export interface SaveForCloseResult {

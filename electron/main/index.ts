@@ -471,7 +471,7 @@ ipcMain.on(LAYOUT_CHANNELS.FLUSH_READY, (event: IpcMainEvent) => {
 /**
  * mode='save':renderer 先保存所有有路径的脏 tab 再 flush(用户在脏文件确认框选了「保存」)。
  * mode='discard':请求带 discard:true(用户已选「不保存」),renderer 只检查确认时未列入框的待 autosave .md
- * (随请求带 pendingAutoSave)是否仍脏。
+ * (随请求带 pendingAutoSave)是否仍脏;框里列出的(discarded)不自动保存。
  */
 function requestWindowFlush(
   win: BrowserWindow,
@@ -509,6 +509,8 @@ function requestWindowFlush(
                 discard: true,
                 // 确认时未列入框的待 autosave .md:renderer flush 后仍脏(保存失败)→ 回执 remaining,中止关闭。
                 ...(accepted?.pendingAutoSave ? { pendingAutoSave: [...accepted.pendingAutoSave] } : {}),
+                // 框里列出、用户选了「不保存」的:renderer 关窗 flush 不再自动保存它们。
+                ...(accepted && accepted.ids.length > 0 ? { discarded: [...accepted.ids] } : {}),
               }
             : {};
       const payload: FlushRequestPayload = { windowId: win.id, ...flag, requestId };
