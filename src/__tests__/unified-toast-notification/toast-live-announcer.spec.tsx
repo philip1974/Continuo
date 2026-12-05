@@ -53,7 +53,8 @@ describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () =
       notify.info('hi');
     });
     for (const toast of document.querySelectorAll('.toast')) {
-      expect(toast.getAttribute('role')).toBeNull();
+      // role=group(键盘聚焦时念名称),不是 alert / status 这类隐含 live region 的 role
+      expect(toast.getAttribute('role')).toBe('group');
       expect(toast.getAttribute('aria-live')).toBeNull();
       expect(toast.closest('[aria-live]')).toBeNull();
     }
@@ -84,13 +85,13 @@ describe('toast 读屏播报(全局常驻 live region,见 live-announcer)', () =
     act(() => notify.warn('w4'));
     const shown = () => [...document.querySelectorAll('.toast')].map((el) => el.querySelector('.toast__message')?.textContent);
     const all = ['w1', 'w2', 'w3', 'w4'].map((m) => said('warning', m));
-    expect(shown()).toEqual(['w2', 'w3', 'w4']);
+    expect(shown()).toEqual(['w4', 'w3', 'w2']); // 最新在最上
     expect(spoken('polite')).toEqual(all);
 
     // 关掉最新的 → 被挤掉的 w1 重新显示,不产生新的播报节点
     const toasts = document.querySelectorAll<HTMLElement>('.toast');
-    fireEvent.click(toasts[toasts.length - 1]!.querySelector('.toast__dismiss')!);
-    expect(shown()).toEqual(['w1', 'w2', 'w3']);
+    fireEvent.click(toasts[0]!.querySelector('.toast__dismiss')!);
+    expect(shown()).toEqual(['w3', 'w2', 'w1']);
     expect(spoken('polite')).toEqual(all);
   });
 

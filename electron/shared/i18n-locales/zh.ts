@@ -1217,6 +1217,7 @@ export const zh: Record<TranslationKey, string> = {
   'notifications.announce_warning': '警告：{message}',
   'notifications.dismiss': '关闭',
   'notifications.repeat_announce': '{message}（第 {count} 次）',
+  'notifications.toast_label': '{message}，通知',
   'notifications.viewport_label': '通知',
 
   'statusbar.mcp.copy': '复制 MCP 配置',

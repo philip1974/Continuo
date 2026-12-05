@@ -16,6 +16,7 @@ function iconOf(level: NotificationLevel): HTMLElement {
       notification={{ id: level, level, message: `m-${level}`, createdAt: 0 }}
       onDismiss={vi.fn()}
       dismissLabel="Dismiss"
+      label={`m-${level}, notification`}
       onPause={vi.fn()}
       onResume={vi.fn()}
     />,

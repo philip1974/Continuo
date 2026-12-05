@@ -15,6 +15,8 @@ export interface ToastProps {
   readonly notification: Notification;
   readonly onDismiss: (id: string) => void;
   readonly dismissLabel: string;
+  /** 整条 toast 的可访问名称「<等级>: <正文>, 通知」(ToastViewport 按当前语言算好传入)。 */
+  readonly label: string;
   /** 悬停 / 焦点在 toast 内时暂停自动消失,离开后恢复(provider 按剩余时间续算)。 */
   readonly onPause: (id: string) => void;
   readonly onResume: (id: string) => void;
@@ -24,6 +26,7 @@ export function Toast({
   notification,
   onDismiss,
   dismissLabel,
+  label,
   onPause,
   onResume,
 }: ToastProps): ReactNode {
@@ -78,6 +81,12 @@ export function Toast({
       // a11y:toast 自身不是 live region(不设 role=alert/status / aria-live)。播报由 ToastViewport 常驻的
       // polite / assertive live region 承担(error → assertive,A60):toast 有可见上限,被挤到后面的不在 DOM、创建时播不出;
       // role=alert/status 隐含 aria-atomic,合并时整条连「×N」「关闭」一起重读。
+      // 键盘聚焦通知 / ↑ ↓ 落在整条 toast 上(VSCode 聚焦通知列表行),读屏念它的名称「<等级>: <正文>, 通知」(VSCode
+      // NotificationAccessibilityProvider:withSeverityPrefix("{0}, notification"));Tab 再进入它的按钮。VSCode 行的 role 是
+      // dialog(vscode issue 82728);这里用 group:不被当成对话框(不触发模态相关逻辑),读屏获焦时同样念名称。
+      role="group"
+      tabIndex={-1}
+      aria-label={label}
       data-level={level}
       data-code={code}
       className={`toast toast--${level}`}

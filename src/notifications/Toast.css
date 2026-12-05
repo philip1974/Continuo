@@ -135,3 +135,9 @@
 .toast :focus-visible {
   outline-color: var(--toast-level);
 }
+/* 聚焦到整条 toast(聚焦通知命令 / ↑ ↓,见 focus-toast.ts):同一等级色焦点环,画在描边外侧。用 :focus 而非 :focus-visible:
+ * 命令可能由鼠标在命令面板里点出(此时 :focus-visible 不成立),整条 toast 获焦总要看得见(VSCode 获焦的通知行同样总画焦点框)。 */
+.toast:focus {
+  outline: 2px solid var(--toast-level);
+  outline-offset: 1px;
+}

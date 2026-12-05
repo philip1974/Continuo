@@ -321,6 +321,36 @@ describe('unified-toast-notification: NotificationsProvider', () => {
     expect(latest?.messages).toEqual(['save failed']);
   });
 
+  // VSCode common/notifications.ts NotificationViewItem.sticky:只有「error 且带按钮」常驻;warning / info 带按钮仍按时消失。
+  it('T21e 带按钮的 warning / info / success 照常按时自动消失(只有带按钮的 error 常驻)', () => {
+    vi.useFakeTimers();
+    renderProvider();
+    const actions = [{ label: 'Reopen', run: () => {} }];
+    act(() => {
+      notify.warn('w', { actions });
+      notify.info('i', { actions });
+      notify.success('s', { actions });
+      notify.error('e', { actions });
+    });
+    act(() => {
+      vi.advanceTimersByTime(10_001);
+    });
+    expect(latest?.messages).toEqual(['w', 'e']);
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(latest?.messages).toEqual(['e']);
+    // 合并时这次带按钮:warning 仍计时(不转常驻),error 转常驻
+    act(() => {
+      notify.warn('w2');
+      notify.warn('w2', { actions });
+    });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(latest?.messages).toEqual(['e']);
+  });
+
   it('T21d 合并的重复通知移到最新(被挤掉的重复报错重新可见)', () => {
     vi.useFakeTimers();
     renderProvider();

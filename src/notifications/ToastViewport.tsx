@@ -1,5 +1,5 @@
-// topic-15 unified-toast-notification: 容器层。fixed 右下,vertical stack;同时只显示最新的 MAX_VISIBLE_NOTIFICATIONS 条
-//(VSCode notificationsToasts 同),更早的隐藏(计时照常,见 NotificationsProvider)。
+// topic-15 unified-toast-notification: 容器层。fixed 右下,vertical stack(最新在最上,旧的贴底不动);同时只显示最新的
+// MAX_VISIBLE_NOTIFICATIONS 条(VSCode notificationsToasts 同),更早的隐藏(计时照常,见 NotificationsProvider)。
 // 主窗之外,还经 createPortal 渲染进每个 dockview popout 子窗(弹出面板的 notify.* 全进主窗 provider,
 // 子窗只能这样看到)。toast 本身不是 live region;读屏播报由 NotificationsProvider 写进全局播报区(src/lib/announce),
 // 此处只为主窗与每个 popout 子窗预先建好那一对常驻 live region。
@@ -13,7 +13,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { MAX_VISIBLE_NOTIFICATIONS, useNotify } from './NotificationsProvider';
+import { ANNOUNCE_KEYS, MAX_VISIBLE_NOTIFICATIONS, useNotify } from './NotificationsProvider';
 import { Toast } from './Toast';
 import type { Notification } from './types';
 import { useT } from '@/i18n';
@@ -74,7 +74,8 @@ export function layoutToastViewport(viewport: HTMLElement): void {
   const doc = viewport.ownerDocument;
   const top = (doc.querySelector('[data-titlebar]')?.getBoundingClientRect().bottom ?? 0) + TOAST_EDGE_GAP;
   const available = Math.floor(viewport.getBoundingClientRect().bottom - top);
-  const toasts = [...viewport.querySelectorAll<HTMLElement>(':scope > .toast')].reverse();
+  // DOM 顺序即从新到旧(最新在最上,见 ToastViewportContent)
+  const toasts = [...viewport.querySelectorAll<HTMLElement>(':scope > .toast')];
   // 量高度前先全部显示(display: none 量不到);同一次同步布局内完成,不会闪
   for (const toast of toasts) toast.removeAttribute(TOAST_OVERFLOW_ATTR);
   // 没有布局信息(未挂到可见窗口)→ 不限制
@@ -189,7 +190,9 @@ function ToastViewportContent({
       {/* 可用范围:从窗口上沿伸到视口底边(同视口的 bottom 规则,见 ToastViewport.css),状态栏显示 / 隐藏时随之伸缩,供上面的
           ResizeObserver 察觉(视口自身尺寸不变)。不可见、不接收指针。 */}
       <div ref={extentRef} className="toast-viewport__extent" aria-hidden="true" />
-      {visible.map((n) => (
+      {/* 最新在最上、从新到旧往下排(VSCode notificationsToasts:新 toast insertBefore(firstToast),容器底部对齐):
+          新通知出现时贴状态栏的旧通知位置不动(不会正要点旧通知的 × 时被顶上去、点到新的)。 */}
+      {[...visible].reverse().map((n) => (
         <Toast
           key={n.id}
           notification={n}
@@ -197,6 +200,8 @@ function ToastViewportContent({
           onPause={pause}
           onResume={resume}
           dismissLabel={dismissLabel}
+          // VSCode NotificationAccessibilityProvider:withSeverityPrefix("{0}, notification")(等级前缀同创建时的播报)
+          label={t(ANNOUNCE_KEYS[n.level], { message: t('notifications.toast_label', { message: n.message }) })}
         />
       ))}
     </div>

@@ -94,8 +94,9 @@
 
 ### 保存失败提示的按钮
 
-- 通知(`notify`)新增 `actions`(最多 3 个):按钮在正文下方(design `Button`),点击先关闭通知再执行;带按钮的通知不自动
-  消失(VSCode 带操作的错误通知常驻);同内容合并时按钮换成最新一次的。
+- 通知(`notify`)新增 `actions`(最多 3 个):按钮在正文下方(design `Button`),点击先关闭通知再执行;带按钮的 error 不自动
+  消失(VSCode `NotificationViewItem.sticky`:带操作的错误通知常驻;warning / info 带按钮仍按时消失,见 unified-toast-notification
+  T21e);同内容合并时按钮换成最新一次的。
 - 显式保存 / 全部保存 / 关闭时保存 / 覆盖确认后的重试遇写入类错误(`FS_NOT_FOUND` / `FS_NOT_FILE` / `FS_NOT_DIRECTORY` /
   `FS_DENIED` / `FS_READONLY_FS` / `FS_NO_SPACE` / `FS_IO`)→ 「保存失败 <名字>:<原因>」附「另存为…」「重试」(VSCode 一般写入错误
   给 Retry / Save As… / Revert;此处不给 Revert —— 已有 workbench.action.files.revert)。重试 = 同一 tab 再保存一次(带上已确认的

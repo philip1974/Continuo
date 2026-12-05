@@ -173,8 +173,9 @@ describe('popout 子窗显示 toast', () => {
     expect(document.querySelectorAll('[data-live-announcer] [aria-live]')).toHaveLength(2);
     // toast 副本本身都不是 live region
     act(() => notify.error('first'));
-    expect(document.querySelectorAll('.toast[aria-live], .toast[role]')).toHaveLength(0);
-    expect(child.doc.querySelectorAll('.toast[aria-live], .toast[role]')).toHaveLength(0);
+    const liveToast = '.toast[aria-live], .toast[role="alert"], .toast[role="status"], .toast[role="log"]';
+    expect(document.querySelectorAll(liveToast)).toHaveLength(0);
+    expect(child.doc.querySelectorAll(liveToast)).toHaveLength(0);
     const first = t('notifications.announce_error', { message: 'first' });
     expect(spokenIn(document)).toEqual([first]);
     expect(spokenIn(child.doc)).toEqual([]);

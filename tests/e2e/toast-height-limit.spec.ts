@@ -34,7 +34,7 @@ async function expectBelowTitleBar(window: Page): Promise<void> {
   for (const t of await shownToasts(window)) expect(t.top).toBeGreaterThanOrEqual(minTop - 0.5);
 }
 
-/** 显示中的 toast 的几何与 × 命中情况(从旧到新)。 */
+/** 显示中的 toast 的几何与 × 命中情况(从新到旧:最新在最上)。 */
 function shownToasts(window: Page) {
   return window.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('.toast')]
@@ -72,7 +72,7 @@ test('400×270 窗口三条错误 toast:显示的都在窗口内、× 点得到;
   await expect.poll(() => window.evaluate(() => globalThis.innerHeight)).toBeLessThan(300);
   await expect.poll(async () => (await shownToasts(window)).length).toBeLessThan(3);
   const shown = await shownToasts(window);
-  expect(shown.at(-1)?.text).toContain(names[2]);
+  expect(shown[0]?.text).toContain(names[2]);
   for (const t of shown) expect(t.dismissHit).toBe(true);
   await expectBelowTitleBar(window);
   // 隐藏的仍在 DOM(计时照常)
@@ -80,7 +80,7 @@ test('400×270 窗口三条错误 toast:显示的都在窗口内、× 点得到;
 
   // 关掉最新的 → 之前隐藏的重新显示
   await window.locator('.toast', { hasText: names[2] }).locator('.toast__dismiss').click();
-  await expect.poll(async () => (await shownToasts(window)).at(-1)?.text ?? '').toContain(names[1]);
+  await expect.poll(async () => (await shownToasts(window))[0]?.text ?? '').toContain(names[1]);
   await expectBelowTitleBar(window);
 
   // 窗口变高 → 都显示
@@ -119,9 +119,9 @@ test('键盘进到可滚动的正文区后 ↓ / ↑ 滚动正文,焦点留在�
   try {
     await expect.poll(async () => (await shownToasts(window))[0]?.bodyScrollable ?? false).toBe(true);
     await window.evaluate(() => globalThis.__continuoTest!.executeCommand('notifications.focusToasts'));
-    await expect(window.locator('.toast__dismiss')).toBeFocused();
-    // 可滚动的正文区可经 Tab 获焦(Chromium 键盘可聚焦的滚动容器)
-    await window.keyboard.press('Shift+Tab');
+    await expect(window.locator('.toast')).toBeFocused();
+    // 可滚动的正文区可经 Tab 获焦(Chromium 键盘可聚焦的滚动容器;从整条 toast Tab 进来的第一站)
+    await window.keyboard.press('Tab');
     const body = window.locator('.toast__body');
     await expect(body).toBeFocused();
     await window.keyboard.press('ArrowDown');

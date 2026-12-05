@@ -80,7 +80,7 @@ describe('ToastViewport 按窗口高度隐藏放不下的 toast', () => {
     act(() => {
       window.dispatchEvent(new Event('resize'));
     });
-    expect(shownMessages()).toEqual(['e1', 'e2', 'e3']);
+    expect(shownMessages()).toEqual(['e3', 'e2', 'e1']);
   });
 
   it('T32b 关掉最新一条后,之前因高度隐藏的旧通知重新显示', () => {
@@ -91,7 +91,7 @@ describe('ToastViewport 按窗口高度隐藏放不下的 toast', () => {
       notify.warn('b');
     });
     expect(shownMessages()).toEqual(['b']);
-    const newest = [...document.querySelectorAll<HTMLElement>('.toast')].at(-1)!;
+    const newest = document.querySelector<HTMLElement>('.toast')!; // 最新在最上(DOM 第一条)
     fireEvent.click(newest.querySelector('.toast__dismiss')!);
     expect(shownMessages()).toEqual(['a']);
   });

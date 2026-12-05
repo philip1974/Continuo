@@ -1229,6 +1229,7 @@ export const ko: Record<TranslationKey, string> = {
   'notifications.announce_warning': '경고: {message}',
   'notifications.dismiss': '닫기',
   'notifications.repeat_announce': '{message}({count}회째)',
+  'notifications.toast_label': '{message}, 알림',
   'notifications.viewport_label': '알림',
 
   'statusbar.mcp.copy': 'MCP 설정 복사',

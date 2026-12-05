@@ -1258,6 +1258,7 @@ export const en = {
   'notifications.announce_warning': 'Warning: {message}',
   'notifications.dismiss': 'Dismiss',
   'notifications.repeat_announce': '{message} ({count} times)',
+  'notifications.toast_label': '{message}, notification',
   'notifications.viewport_label': 'Notifications',
 
   'statusbar.mcp.copy': 'Copy MCP config',

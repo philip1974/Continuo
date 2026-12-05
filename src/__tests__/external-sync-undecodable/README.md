@@ -7,7 +7,8 @@
 
 - 外部同步重读干净 tab 得到 `FS_UNKNOWN_ENCODING`(不是 UTF-8)/ `FS_DECODE_FAILED`(所选编码不可逆)→ 提示一次
   「“name” 在磁盘上被改成了无法按当前编码读取的内容,编辑器仍显示之前的内容」,附「通过编码重新打开」按钮(现有编码选择器的同一步);
-  `FS_NOT_UTF8`(二进制)→ 同样提示一次(二进制文案),不附编码按钮
+  这是 warning,带按钮也按 12s 自动消失(第 303 轮,VSCode 只有带操作的 error 常驻),之后从状态栏编码项 / 命令面板「更改文件编码」
+  的第一步同样可「通过编码重新打开」;`FS_NOT_UTF8`(二进制)→ 同样提示一次(二进制文案),不附编码按钮
 - 第 262 轮 A1:`.code-search`(搜索编辑器)不支持编码(VSCode SearchEditorInput 同;`openReopenWithEncoding` 对它不执行)→ 只提示
   (可关闭),不附「通过编码重新打开」(e2e `external-change-notices.spec.ts`)
 - 按文件合并(同 `external-sync-too-large` 的做法):同一文件同一失败码不重复提示;读成功即清除记录,之后再出现再提示;tab 内容不动

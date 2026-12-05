@@ -32,8 +32,9 @@ export interface NotifyOpts {
   readonly code?: string;
   readonly mirror?: boolean;
   /**
-   * 操作按钮(至多 NOTIFY_ACTIONS_MAX 个,多余的丢弃)。带按钮的通知不自动消失(VSCode:带操作的错误通知常驻,直到用户
-   * 点按钮或 ×),同内容合并时按钮换成最新一次的。BDD: src/__tests__/editor-save-as/
+   * 操作按钮(至多 NOTIFY_ACTIONS_MAX 个,多余的丢弃)。带按钮的 error 不自动消失(VSCode NotificationViewItem.sticky:
+   * 带操作的错误通知常驻,直到用户点按钮或 ×);warning / info / success 带按钮仍按时消失,按钮的操作须另有入口。
+   * 同内容合并时按钮换成最新一次的。BDD: src/__tests__/editor-save-as/、src/__tests__/unified-toast-notification/ T21e
    */
   readonly actions?: readonly NotifyAction[];
   /**

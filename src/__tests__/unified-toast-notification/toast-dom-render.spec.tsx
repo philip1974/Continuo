@@ -116,7 +116,7 @@ describe('unified-toast-notification: DOM rendering', () => {
       notify.error('boom');
     });
     const toasts = [...document.querySelectorAll<HTMLElement>('.toast')];
-    expect(toasts.map((el) => el.dataset.level)).toEqual(['info', 'error']);
+    expect(toasts.map((el) => el.dataset.level)).toEqual(['error', 'info']); // 最新在最上
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
   });
@@ -154,7 +154,8 @@ describe('unified-toast-notification: DOM rendering', () => {
       expect(document.querySelectorAll('.toast')).toHaveLength(3);
       // 只看 toast 视口(读屏播报区里也有这些正文)
       const viewport = within(document.querySelector<HTMLElement>('.toast-viewport')!);
-      expect([...document.querySelectorAll('.toast__message')].map((el) => el.textContent)).toEqual(['boom-3', 'boom-4', 'boom-5']);
+      // 最新在最上(VSCode insertBefore(firstToast))
+      expect([...document.querySelectorAll('.toast__message')].map((el) => el.textContent)).toEqual(['boom-5', 'boom-4', 'boom-3']);
       expect(viewport.queryByText('boom-0')).toBeNull();
       expect(viewport.queryByText('boom-2')).toBeNull();
     } finally {
@@ -181,7 +182,7 @@ describe('unified-toast-notification: DOM rendering', () => {
         notify.info('n3');
       });
       const shown = () => [...document.querySelectorAll('.toast__message')].map((el) => el.textContent);
-      expect(shown()).toEqual(['n1', 'n2', 'n3']);
+      expect(shown()).toEqual(['n3', 'n2', 'n1']);
       act(() => {
         vi.advanceTimersByTime(10_001);
       });

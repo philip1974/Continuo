@@ -1,6 +1,8 @@
-// 键盘进出通知(VSCode notificationsCommands):「聚焦通知」notifications.focusToasts(无默认键,只进命令面板)把焦点交给最新
-// 一条通知的第一个可操作元素(操作按钮 / ×);通知之间 ↑ / ↓(notifications.focusPreviousToast / focusNextToast),PageUp / Home、
-// PageDown / End 到最旧 / 最新(focusFirstToast / focusLastToast);通知里 Esc 把焦点还回进入通知之前的位置(见 Toast)。
+// 键盘进出通知(VSCode notificationsCommands / notificationsToasts):「聚焦通知」notifications.focusToasts(无默认键,只进命令面板)
+// 把焦点交给最新一条通知(视口最上方,VSCode 新 toast insertBefore(firstToast))的整条 toast(读屏念「<等级>: <正文>, 通知」,
+// Tab 再进入它的按钮);通知之间 ↑ / ↓(notifications.focusPreviousToast / focusNextToast,往上 = 更新、往下 = 更旧,到头停住),
+// PageUp / Home、PageDown / End 到最上(最新)/ 最下(最旧)一条(focusFirstToast / focusLastToast);通知里 Esc 把焦点还回
+// 进入通知之前的位置(见 Toast)。
 // 「进入通知之前」按视口记(焦点从视口外进来时的 relatedTarget):通知之间移动不改写它,Esc、关掉获焦的通知(× / 操作按钮 /
 // 到时)都还给它。
 // 通知视口在触发命令的窗口(主窗 / popout 子窗各有一份)。
@@ -22,15 +24,14 @@ function toastsIn(root: ParentNode): HTMLElement[] {
 }
 
 function focusToast(toast: HTMLElement | undefined): boolean {
-  const target = toast?.querySelector<HTMLElement>('button:not([disabled])');
-  if (!target) return false;
-  target.focus();
+  if (!toast) return false;
+  toast.focus();
   return true;
 }
 
-/** 聚焦 doc 里最新一条通知(视口里最后一条,紧贴状态栏);没有通知 → false。 */
+/** 聚焦 doc 里最新一条通知(视口里第一条,在最上方;VSCode focus() 取 getToasts 从新到旧的第一条);没有通知 → false。 */
 export function focusNotificationToast(doc: Document = getCommandDocument()): boolean {
-  return focusToast(toastsIn(doc).at(-1));
+  return focusToast(toastsIn(doc)[0]);
 }
 
 /**
@@ -48,8 +49,9 @@ function bodyCanScroll(target: EventTarget, key: string): boolean {
 const TOAST_NAV_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
 
 /**
- * 视口的 onKeyDown:焦点在某条通知里时 ↑ / ↓ 移到相邻一条(循环),PageUp / Home 到第一条、PageDown / End 到最后一条
- *(VSCode focusFirstToast / focusLastToast 主键 PageUp / PageDown、次键 Home / End);可滚动的正文区先滚动。
+ * 视口的 onKeyDown:焦点在某条通知里时 ↑ / ↓ 移到上 / 下相邻一条(VSCode focusPrevious / focusNext:到头不循环,停在原处),
+ * PageUp / Home 到第一条、PageDown / End 到最后一条(VSCode focusFirstToast / focusLastToast 主键 PageUp / PageDown、
+ * 次键 Home / End);可滚动的正文区先滚动。
  */
 export function handleToastListKeyDown(e: KeyboardEvent<HTMLElement>): void {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -58,16 +60,17 @@ export function handleToastListKeyDown(e: KeyboardEvent<HTMLElement>): void {
   const toasts = [...e.currentTarget.querySelectorAll<HTMLElement>(`:scope > ${SHOWN_TOAST}`)];
   const idx = toasts.findIndex((t) => t.contains(e.target as Node));
   if (idx < 0) return;
-  const n = toasts.length;
   const next =
     e.key === 'Home' || e.key === 'PageUp'
       ? 0
       : e.key === 'End' || e.key === 'PageDown'
-        ? n - 1
+        ? toasts.length - 1
         : e.key === 'ArrowDown'
-          ? (idx + 1) % n
-          : (idx - 1 + n) % n;
-  if (focusToast(toasts[next])) e.preventDefault();
+          ? idx + 1
+          : idx - 1;
+  // 到头(没有下一条 / 上一条)也吃掉按键(VSCode 这些键在通知获焦时总归命令),焦点不动
+  e.preventDefault();
+  focusToast(toasts[next]);
 }
 
 /** 视口 → 焦点进入视口之前所在的元素(没有 / 不可聚焦 → null)。 */

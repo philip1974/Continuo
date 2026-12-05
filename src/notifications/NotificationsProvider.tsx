@@ -39,15 +39,20 @@ export const MAX_NOTIFICATIONS = 50;
 /**
  * 同时可见的 toast 上限(VSCode notificationsToasts MAX_NOTIFICATIONS 同为 3):显示**最新**的这么多条,更早的隐藏
  *(ToastViewport 按同一常量取列表末尾)。计时与是否可见无关(VSCode 同):不带按钮的从创建起计时,被挤到后面的照常到期,
- * 不会等前面的消失后才冒出来;带按钮的常驻,被挤掉时留在列表里,前面更新的消失后重新显示(不会因被挤掉而丢失)。
+ * 不会等前面的消失后才冒出来;带按钮的 error 常驻,被挤掉时留在列表里,前面更新的消失后重新显示(不会因被挤掉而丢失)。
  */
 export const MAX_VISIBLE_NOTIFICATIONS = 3;
 /** 同一条通知连续合并时,「正文(第 N 次)」播报的尾随节流窗口:窗口内只播最后的计数一次。 */
 export const REPEAT_ANNOUNCE_THROTTLE_MS = 1000;
 const EMPTY_NOTIFICATIONS: readonly Notification[] = [];
 
-function hasActions(n: Notification): boolean {
-  return n.actions !== undefined && n.actions.length > 0;
+/**
+ * 常驻(不自动消失)= error 且带按钮。Ported from VSCode src/vs/workbench/common/notifications.ts
+ * `NotificationViewItem.sticky`(MIT):带操作的错误通知常驻;warning / info 带按钮仍按时消失(其按钮的操作另有入口,
+ * 如「通过编码重新打开」在状态栏编码项 / 命令面板)。展开 / 进度两种情形 Continuo 没有。
+ */
+function isSticky(level: NotificationLevel, actions: Notification['actions']): boolean {
+  return level === 'error' && actions !== undefined && actions.length > 0;
 }
 
 function appendCappedNotification(
@@ -86,8 +91,8 @@ function removeNotificationById(
 }
 
 /**
- * 合并一次相同内容的通知:计数 +1、createdAt 刷新为本次,并移到列表末尾(成为最新,重新可见 —— VSCode 关掉旧的重复通知、
- * 新的放在最前);本次带按钮 → 按钮换成本次的。
+ * 合并一次相同内容的通知:计数 +1、createdAt 刷新为本次,并移到列表末尾(成为最新,重新可见、显示在最上方 —— VSCode 关掉
+ * 旧的重复通知、新的放在最前);本次带按钮 → 按钮换成本次的。
  */
 function mergeRepeatedNotification(
   notifications: readonly Notification[],
@@ -135,8 +140,11 @@ interface DismissTimer {
   offFocus: (() => void) | null;
 }
 
-/** 读屏播报文字:等级前缀 + 正文(VSCode notificationsAlerts doTriggerAriaAlert)。 */
-const ANNOUNCE_KEYS = {
+/**
+ * 读屏播报文字:等级前缀 + 正文(VSCode notificationsAlerts doTriggerAriaAlert);toast 的可访问名称同样带这个前缀
+ *(VSCode withSeverityPrefix,见 Toast)。
+ */
+export const ANNOUNCE_KEYS = {
   error: 'notifications.announce_error',
   warning: 'notifications.announce_warning',
   info: 'notifications.announce_info',
@@ -353,8 +361,8 @@ export function NotificationsProvider({
         const actions = opts?.actions;
         notificationsRef.current = mergeRepeatedNotification(notificationsRef.current, existingId, now, actions);
         setNotificationList((prev) => mergeRepeatedNotification(prev, existingId, now, actions));
-        // 这次带按钮 → 转为常驻(停掉计时);否则刷新计时(已是常驻的保持常驻)
-        if (actions !== undefined && actions.length > 0) clearDismissTimer(existingId);
+        // 这次是带按钮的 error → 转为常驻(停掉计时);否则刷新计时(已是常驻的保持常驻)
+        if (isSticky(level, actions)) clearDismissTimer(existingId);
         else if (timersRef.current.has(existingId)) scheduleDismiss(existingId, level);
         return;
       }
@@ -385,8 +393,8 @@ export function NotificationsProvider({
         onDrop,
       );
       setNotificationList((prev) => appendCappedNotification(prev, n, onDrop));
-      // 带按钮的通知常驻(不计时),等用户点按钮或 ×;其余从创建起计时(与是否可见无关)。
-      if (!hasActions(n)) scheduleDismiss(id, level);
+      // 带按钮的 error 常驻(不计时),等用户点按钮或 ×;其余从创建起计时(与是否可见无关)。
+      if (!isSticky(level, n.actions)) scheduleDismiss(id, level);
     },
     [clearDismissTimer, dismiss, scheduleDismiss, setNotificationList],
   );
