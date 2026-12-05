@@ -19,6 +19,8 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ resolved: 'dark' }) }));
 import { CodeEditor } from '../../panels/Editor/CodeEditor';
 import { createTab, useEditorStore } from '../../stores/editor.store';
 import { clearEditorViewStates } from '../../panels/Editor/editor-view-state-cache';
+import { coApp } from '../../plugins/co-app';
+import { useKeybindingsStore } from '../../plugins/keybindings/keybindings-store';
 
 const A = '/w/a.ts';
 const TEXT = 'line1\nline2\n';
@@ -133,6 +135,69 @@ describe('切换「Tab 移动焦点」(常驻)', () => {
     expectToggles(mount(), CTRL_M);
   });
 
+  // 字母键按布局字符认(VSCode macLinuxKeyboardMapper 把 KeyCode.KeyM 映射到当前布局打出 m 的键;同全局快捷键 event-hotkey-key)
+  it('mac AZERTY:⌃⇧ + 标着 M 的键(code Semicolon)切换;⌃⇧ + 标着「,」的键(code KeyM,key ?)不切换', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    const view = mount();
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(press(view, { key: '?', code: 'KeyM', keyCode: 188, shiftKey: true, ctrlKey: true })).toBe(false);
+    expect(spoken()).toEqual([]);
+    expectToggles(view, { key: 'M', code: 'Semicolon', keyCode: 77, shiftKey: true, ctrlKey: true });
+  });
+
+  it('Windows AZERTY:Ctrl + 标着 M 的键切换并播报(不经 basicSetup 的 Ctrl-m 静默切换),Ctrl + 标着「,」的键不切换', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    const view = mount();
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(press(view, { key: ',', code: 'KeyM', keyCode: 188, ctrlKey: true })).toBe(false);
+    expect(press(view, TAB)).toBe(true); // 仍缩进:模式未切换
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: TEXT } });
+    expect(spoken()).toEqual([]);
+    expectToggles(view, { key: 'm', code: 'Semicolon', keyCode: 77, ctrlKey: true });
+  });
+
+  it('非拉丁布局(俄文):⌃M 按物理键 KeyM 认', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    expectToggles(mount(), { key: 'ь', code: 'KeyM', keyCode: 77, ctrlKey: true });
+  });
+
+  // 用户键位优先于默认的 toggleTabFocusMode(VSCode 用户 keybindings 压过默认):让出给全局分发,不切换、不 preventDefault
+  it('用户把 ⌃⇧M 绑给别的命令:编辑器不切换、不拦截按键', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    const reg = coApp.commands.register({ id: 'test.user-ctrl-shift-m', title: 'x', fn: () => {} });
+    useKeybindingsStore.setState({ overrides: { 'test.user-ctrl-shift-m': 'ctrl+shift+m' } });
+    try {
+      const view = mount();
+      view.dispatch({ selection: { anchor: 0 } });
+      // 不看 defaultPrevented:jsdom 里 CodeMirror 按模块加载时的 navigator 判平台(非 mac),Mod-Shift-m(诊断面板)会接住 ⌃⇧M
+      press(view, MAC_CTRL_SHIFT_M);
+      expect(spoken()).toEqual([]);
+      expect(press(view, TAB)).toBe(true);
+      // ⇧⌥M 未被改绑:照常切换
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: TEXT } });
+      expectToggles(view, MAC_SHIFT_ALT_M);
+    } finally {
+      useKeybindingsStore.setState({ overrides: {} });
+      reg.dispose();
+    }
+  });
+
+  it('Windows / Linux:用户把 ⌃M 绑给别的命令 → 编辑器不切换、不 preventDefault(交给全局分发)', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    const reg = coApp.commands.register({ id: 'test.user-ctrl-m', title: 'x', fn: () => {} });
+    useKeybindingsStore.setState({ overrides: { 'test.user-ctrl-m': 'ctrl+m' } });
+    try {
+      const view = mount();
+      view.dispatch({ selection: { anchor: 0 } });
+      expect(press(view, CTRL_M)).toBe(false);
+      expect(spoken()).toEqual([]);
+      expect(press(view, TAB)).toBe(true);
+    } finally {
+      useKeybindingsStore.setState({ overrides: {} });
+      reg.dispose();
+    }
+  });
+
   it('Markdown 代码块(Crepe 自带 basicSetup):mac ⇧⌥M 切换', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
     const parent = document.body.appendChild(document.createElement('div'));
@@ -142,6 +207,21 @@ describe('切换「Tab 移动焦点」(常驻)', () => {
     });
     try {
       expectToggles(view, MAC_SHIFT_ALT_M);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  it('Markdown 代码块:Windows AZERTY Ctrl + 标着 M 的键切换并播报(basicSetup 的 Ctrl-m 不另行静默切换)', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    const parent = document.body.appendChild(document.createElement('div'));
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({ doc: TEXT, extensions: [withCodeBlockBasicSetup([basicSetup]), keymap.of([indentWithTab])] }),
+    });
+    try {
+      expectToggles(view, { key: 'm', code: 'Semicolon', keyCode: 77, ctrlKey: true });
     } finally {
       view.destroy();
       parent.remove();

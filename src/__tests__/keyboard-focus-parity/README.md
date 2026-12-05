@@ -10,7 +10,7 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 | 文件 | 职责 |
 |---|---|
 | `src/panels/Editor/CodeEditor.tsx` | Tab / ⇧Tab 键表(`indentLines` / `outdentLines`,VSCode ShiftCommand,见 `editor-indentation`):Tab / ⇧Tab 缩进;Esc 后 Tab 交给浏览器移出焦点(CodeMirror 内建 tab focus mode) |
-| `src/panels/Editor/codemirror-tab-focus-mode.ts` | 切换常驻「Tab 移动焦点」(mac ⌃⇧M / ⇧⌥M、其它 ⌃M,按物理键)+ 读屏播报;经 `codemirror-basic-setup` 挂到代码编辑器与 Markdown 代码块 |
+| `src/panels/Editor/codemirror-tab-focus-mode.ts` | 切换常驻「Tab 移动焦点」(mac ⌃⇧M / ⇧⌥M、其它 ⌃M;字母按布局字符,⌥ 变形 / 非拉丁布局按物理键;用户键位占用时让出)+ 读屏播报;经 `codemirror-basic-setup` 挂到代码编辑器与 Markdown 代码块 |
 | `src/shell/dock/HeaderActions.tsx` | 弹出到独立窗口成功 → `focusDockPanelSoon` 把焦点交给子窗里的面板内容 |
 | `src/shell/dock/group-mru.ts` | 被移除组的活动面板仍在(随组挪进 popout / 别的组)→ 只激活该面板,不回落到同窗别的面板 |
 | `src/design/TabNav.tsx` | 关闭按钮 pointerdown / mousedown 不抢焦点 |
@@ -35,9 +35,11 @@ F6 / ⇧F6(`workbench.action.focusNextPart` / `focusPreviousPart`)在工作台�
 - 按 Esc 后紧接着 Tab:编辑器不处理(浏览器默认把焦点移到下一个控件)
 - ⌃M(mac ⌃⇧M,另保留 CodeMirror 原键位 ⇧⌥M)切换常驻 Tab 移动焦点模式:开着时 Tab / ⇧Tab 一律移出焦点,再按一次恢复缩进;
   切换时读屏 alert 播报「Pressing Tab will now move focus to the next focusable element」/「Pressing Tab will now insert the
-  tab character」(VSCode `editor.action.toggleTabFocusMode`)。按物理键 KeyM 认(mac 上 ⇧⌥M 的 key 是「Â」,CodeMirror
-  basicSetup 自带的 Shift-Alt-m 绑定匹配不上);Markdown 编辑模式代码块同。刻意差异:VSCode 的模式全局共享,这里按编辑器视图,
-  重开 / 切换 tab 后为关
+  tab character」(VSCode `editor.action.toggleTabFocusMode`)。M 键同全局快捷键规则认:字母按布局字符(AZERTY 上是标着 M 的键,
+  标着「,」的键不算;VSCode macLinuxKeyboardMapper),⌥ 改写了字符(mac 上 ⇧⌥M 的 key 是「Â」)/ 非拉丁布局 / 死键时按物理键 KeyM;
+  CodeMirror basicSetup 自带的 toggleTabFocusMode 绑定(其 mac Shift-Alt-m 在真实键盘上匹配不上)去掉,切换一律经这里并播报;
+  Markdown 编辑模式代码块同。用户把同一组合绑给别的命令时让出(不切换、不拦截,交给全局分发执行该命令;VSCode 用户键位压过默认)。
+  刻意差异:VSCode 的模式全局共享,这里按编辑器视图,重开 / 切换 tab 后为关
 - Markdown「编辑」模式(Milkdown / Crepe):列表项 Tab 缩进 / ⇧Tab 反缩进(缩不进去时不动),代码块内 Tab 缩进,表格里 Tab / ⇧Tab
   换格;其余位置(普通段落、标题、引用等)Tab / ⇧Tab 不改文档也不插空格,按键被吞掉、焦点留在编辑区(离开编辑区用 F6 / ⇧F6;
   `milkdown-writing-keys.ts` 的 `plainTab` / `tableTab`,见 `editor-markdown-writing-keys` 与 `milkdown-list-keys`)—— 与 VSCode 的纯文本

@@ -7,6 +7,8 @@ import type { CDPSession } from '@playwright/test';
 import { test, expect } from './fixtures/with-workspace';
 import { DOCK_POPOUT, EDITOR_MODE_EDIT, editorModeButton } from './helpers/editor';
 import { EXPLORER_TOGGLE, openTreeItem } from './helpers/explorer';
+import { SETTINGS_NAV } from './helpers/settings';
+import { waitForTestHooks } from './helpers/app-ready';
 
 const RUN_DEBUG = /^(运行和调试|Run and Debug|실행 및 디버그)$/;
 const DEBUG_EMPTY = /^(无调试会话|No debug session|디버그 세션 없음)$/;
@@ -38,8 +40,8 @@ const TAB_FOCUS_OFF = /(Pressing Tab will now insert the tab character|现在按
  * CDP 真实按键 M(带修饰键;modifiers 位:Alt 1 / Ctrl 2 / Meta 4 / Shift 8)。mac ⇧⌥M 的 key 是「Â」并带同字符输入,
  * Playwright 的 Shift+Alt+KeyM 同样如此;这里照真实事件派发。
  */
-async function pressM(cdp: CDPSession, modifiers: number, key: string, text?: string): Promise<void> {
-  const base = { modifiers, key, code: 'KeyM', windowsVirtualKeyCode: 77, nativeVirtualKeyCode: 77 };
+async function pressM(cdp: CDPSession, modifiers: number, key: string, text?: string, code = 'KeyM', vk = 77): Promise<void> {
+  const base = { modifiers, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
   await cdp.send('Input.dispatchKeyEvent', { type: text === undefined ? 'rawKeyDown' : 'keyDown', ...base, ...(text === undefined ? {} : { text }) });
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
 }
@@ -98,6 +100,50 @@ test('Markdown 编辑模式代码块:切换「Tab 移动焦点」后 Tab 移出�
   await window.keyboard.press('Tab');
   await expect(content).not.toBeFocused();
   await expect(content.locator('.cm-line').first()).toHaveText('let a;');
+});
+
+// 模拟 AZERTY:标着 M 的键在 US 的 ; 位置(code Semicolon),code KeyM 的键标着「,」(⇧ 为 ?)。M 按布局字符认(VSCode 同)。
+test('AZERTY:⌃⇧(其它平台 ⌃)+ 标着「,」的键不切换;+ 标着 M 的键切换并播报', async ({ window }) => {
+  await window.locator('text=src').first().click();
+  await window.locator('text=a.ts').first().dblclick();
+  const cm = window.locator('.cm-content');
+  await expect(cm).toContainText('export const a', { timeout: 10_000 });
+  await expect(cm).toBeFocused({ timeout: 5_000 });
+  await window.keyboard.press('ControlOrMeta+Home');
+  const cdp = await window.context().newCDPSession(window);
+  const alerts = window.locator('[data-live-announcer] [aria-live="assertive"]');
+  const mac = process.platform === 'darwin';
+  const mods = mac ? 2 | 8 : 2;
+
+  await pressM(cdp, mods, mac ? '?' : ',', undefined, 'KeyM', 188);
+  await window.waitForTimeout(300);
+  await expect(alerts).not.toContainText(TAB_FOCUS_ON);
+  await window.keyboard.press('Tab');
+  await expect(cm).toBeFocused();
+  await expect(window.locator('.cm-line').first()).toHaveText(/^\s+export const a/);
+  await window.keyboard.press('Shift+Tab');
+
+  await pressM(cdp, mods, mac ? 'M' : 'm', undefined, 'Semicolon', 77);
+  await expect(alerts).toContainText(TAB_FOCUS_ON);
+  await window.keyboard.press('Tab');
+  await expect(cm).not.toBeFocused();
+  await expect(window.locator('.cm-line').first()).toHaveText(/^export const a/);
+});
+
+test('用户把 ⌃⇧M(其它平台 ⌃M)绑给「设置」:在代码编辑器里按下打开设置,不切换「Tab 移动焦点」', async ({ window }) => {
+  const mac = process.platform === 'darwin';
+  await waitForTestHooks(window);
+  await window.evaluate((combo) => globalThis.__continuoTest!.setHotkey('settings.toggle', combo), mac ? 'ctrl+shift+m' : 'ctrl+m');
+  await window.locator('text=src').first().click();
+  await window.locator('text=a.ts').first().dblclick();
+  const cm = window.locator('.cm-content');
+  await expect(cm).toContainText('export const a', { timeout: 10_000 });
+  await expect(cm).toBeFocused({ timeout: 5_000 });
+  const cdp = await window.context().newCDPSession(window);
+
+  await pressM(cdp, mac ? 2 | 8 : 2, mac ? 'M' : 'm');
+  await expect(window.getByRole('navigation', { name: SETTINGS_NAV })).toBeVisible({ timeout: 10_000 });
+  await expect(window.locator('[data-live-announcer] [aria-live="assertive"]')).not.toContainText(TAB_FOCUS_ON);
 });
 
 test('编辑器里 F6 → 状态栏 → 活动栏 → 侧栏(Explorer 树)→ 回编辑器;⇧F6 反向', async ({ window }) => {
