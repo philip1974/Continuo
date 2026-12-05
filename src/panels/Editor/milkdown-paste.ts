@@ -6,7 +6,8 @@
 //    否则从源码模式复制的 `# 标题` 粘回编辑模式成了普通段落。
 //  - 粘贴网页 HTML:图片的 title 只取 title 属性(上游 preset-commonmark 缺省回落到 alt,保存成 `![x](a.png "x")`);
 //    代码块语言按常见网页约定取(`<pre data-language>` / `data-lang`、`<code class="language-*">` / `lang-*`),此前只认
-//    Milkdown 自己的 data-language,别处的代码块语言丢失。只认语言名形状的值(字母数字与 + # . - _),其余忽略。
+//    Milkdown 自己的 data-language,别处的代码块语言丢失。只认语言名形状的值(字母数字与 + # . - _),其余忽略。`<pre>` 代码末尾的
+//    单个换行去掉(见 trimPreTrailingNewline);首块是非段落块时按块插入、不并入光标所在段落(见 pasteBlocksAsBlocks)。
 //  - 粘贴 HTML 表格:没有对齐的列不写成显式左对齐 `:-`(见 withCellAlignment)。
 //  - 切片开口边上的节点内容不合 schema(跨相邻子列表复制)时补全后重试,不再整体失败(见 repairOpenSlice);切片里的表格只有
 //    表头行(选区止于表头格)时补一行空数据行再粘贴,不再静默无反应(见 completeHeaderOnlyTables)。
@@ -151,6 +152,50 @@ export function pasteRepairedSlice(view: EditorView, slice: Slice): boolean {
   }
   view.dispatch(view.state.tr.replaceSelection(repaired).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'));
   return true;
+}
+
+/**
+ * 粘贴网页 HTML(不是 ProseMirror 复制的:那种自带准确的开口深度)时,ProseMirror 把切片尽量打开(Slice.maxOpen),首块的文字并入
+ * 光标所在段落 —— 首块是代码块 / 标题 / 列表 / 引用 / 表格时块就没了(代码块成了段落正文,`*` 被转义、缩进成 `&#x20;`)。
+ * 光标在非空段落里且首块不是段落 → 首块不打开,按块插入(段尾 → 段后;段中 → 拆段后插入);末块不是段落时同样不打开(不把其后
+ * 的文字并入代码块 / 标题)。首块是段落或纯文本 / 行内内容照旧并入当前段;空段里照旧由切片替换空段(handlePaste;不归自己 → false)。
+ */
+export function pasteBlocksAsBlocks(view: EditorView, event: ClipboardEvent, slice: Slice): boolean {
+  const html = event.clipboardData?.getData('text/html') ?? '';  if (!view.editable || html === '' || html.includes('data-pm-slice')) return false;
+  const paragraph = view.state.schema.nodes.paragraph;
+  const { $from } = view.state.selection;
+  const first = slice.content.firstChild;
+  const last = slice.content.lastChild;
+  if (!first || slice.openStart === 0 || first.type === paragraph) return false;
+  if ($from.parent.type !== paragraph || $from.parent.content.size === 0) return false;
+  // 列表粘进列表项照旧(首项并入当前项、其余成同级项):不打开则成了当前项的子列表
+  if ($from.depth > 1 && first.firstChild?.type === $from.node(-1).type) return false;
+  const closed = new Slice(slice.content, 0, last!.type === paragraph ? slice.openEnd : 0);
+  const repaired = repairOpenSlice(completeHeaderOnlyTables(closed)) ?? closed;
+  view.dispatch(view.state.tr.replaceSelection(repaired).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'));
+  return true;
+}
+
+/**
+ * 粘贴网页 HTML(transformPastedHTML):`<pre>` 代码文本末尾的单个换行去掉 —— 浏览器渲染 pre 时末尾换行不成空行,网页复制来的代码常以
+ * 换行结尾,原样解析则代码块多一行空行。ProseMirror 复制的(data-pm-slice:代码块末尾换行是真实的空行)与没有这样的 pre → 原样。
+ */
+export function trimPreTrailingNewline(html: string): string {
+  if (!/<pre[\s>]/i.test(html) || html.includes('data-pm-slice')) return html;
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  let changed = false;
+  for (const pre of Array.from(template.content.querySelectorAll('pre'))) {
+    let last: Node | null = pre.lastChild;
+    while (last?.lastChild) last = last.lastChild;
+    if (last?.nodeType !== Node.TEXT_NODE) continue;
+    const text = last as Text;
+    const data = text.data.replace(/\r?\n$/, '');
+    if (data === text.data) continue;
+    text.data = data;
+    changed = true;
+  }
+  return changed ? template.innerHTML : html;
 }
 
 /** 纯文本按 Markdown 解析成切片(同剪贴板插件粘贴纯文本:解析 → DOM → parseSlice);解析不了 → null。 */

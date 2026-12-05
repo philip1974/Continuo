@@ -1,6 +1,6 @@
 // 编辑器剪贴板(第六十三轮 B 组审计):无选区 ⌘C 复制整行带换行 + 编辑器元数据(换了渲染进程状态仍整行插到上方)、复制带语法
 // 高亮的 HTML、粘贴后紧接着输入不合成一次撤销;复制路径 ⌥⌘C 在资源管理器生效、编辑器里不生效;Markdown 编辑模式粘贴网页 HTML
-// 的图片 title / 代码块语言。见 src/__tests__/editor-clipboard/、src/__tests__/explorer-commands/(第 6 条)。
+// 的图片 title / 代码块语言、段尾粘代码块按块插入。见 src/__tests__/editor-clipboard/、src/__tests__/explorer-commands/(第 6 条)。
 // 系统剪贴板经 main 进程 Electron clipboard 读写;每个断言前先写入已知值。
 import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -138,4 +138,31 @@ test('Markdown 编辑模式粘贴网页 HTML:图片 title 不取 alt,代码块�
     expect(md).not.toContain('"cat"');
     expect(md).toContain('```python\nx = 1\n```');
   }).toPass({ timeout: 5_000 });
+});
+
+// 第 280 轮 B 组:首块是代码块的网页 HTML 粘到非空段落末尾,此前代码块并入段落(`paradef f(\*args, \*\*kw):` + `&#x20;` 缩进)
+test('Markdown 编辑模式在非空段落末尾粘贴网页代码块:保存为段落 + 代码块,代码原样、末尾不多空行', async ({
+  electronApp,
+  window,
+  workspaceRoot,
+}) => {
+  const file = path.join(workspaceRoot, 'paste-pre.md');
+  writeFileSync(file, 'para\n');
+  await openWorkspaceFile(window, ['paste-pre.md']);
+  await editorModeButton(window, EDITOR_MODE_EDIT).click();
+  const pm = window.locator('main .milkdown .ProseMirror');
+  await expect(pm).toBeVisible({ timeout: 10_000 });
+  await pm.getByText('para').first().click();
+  await window.keyboard.press('End');
+  const code = 'def f(*args, **kw):\n    return a_b * 2';
+  await electronApp.evaluate(
+    ({ clipboard, ClipboardItem }, text) =>
+      clipboard.write([
+        new ClipboardItem({ 'text/plain': text, 'text/html': `<pre><code>${text}\n</code></pre>` }),
+      ]),
+    code,
+  );
+  await window.keyboard.press('Meta+KeyV');
+  await window.keyboard.press('Meta+KeyS');
+  await expect.poll(() => readFile(file, 'utf8'), { timeout: 5_000 }).toBe(`para\n\n\`\`\`\n${code}\n\`\`\`\n`);
 });

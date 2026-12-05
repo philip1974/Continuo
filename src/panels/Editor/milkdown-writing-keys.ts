@@ -49,7 +49,12 @@ import { createAutolinkFollower, type ParseMarkdown } from './milkdown-autolink-
 import { goToNextCell, isInTable, selectedRect } from '@milkdown/kit/prose/tables';
 import type { EditorView } from '@milkdown/kit/prose/view';
 import { liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
-import { pasteEditorCopyAsMarkdown, pasteRepairedSlice } from './milkdown-paste';
+import {
+  pasteBlocksAsBlocks,
+  pasteEditorCopyAsMarkdown,
+  pasteRepairedSlice,
+  trimPreTrailingNewline,
+} from './milkdown-paste';
 import { lacksClipboardFocus } from './codemirror-clipboard';
 import { moveBlock, toggleTaskItem } from './milkdown-block-move';
 import {
@@ -432,9 +437,12 @@ function createWritingKeysPlugin(ctx: Ctx): Plugin {
           pasteUrlAsLink(ctx, view, event) ||
           pasteIntoTableCell(ctx, view, event) ||
           pasteEditorCopyAsMarkdown(ctx, view, event) ||
+          pasteBlocksAsBlocks(view, event, slice) ||
           pasteRepairedSlice(view, slice)
         );
       },
+      // 网页 HTML 里 `<pre>` 代码末尾的单个换行不成代码块里多出的空行(见 milkdown-paste)
+      transformPastedHTML: (html) => trimPreTrailingNewline(html),
       // 复制多个单元格:纯文本写成 TSV;只读预览:纯文本为渲染文字(VSCode Markdown 预览是网页,复制得到所见文字,不是
       // Markdown 源码;见 renderedPlainText);其余('')交给剪贴板插件(编辑模式写 Markdown)。HTML 不变
       clipboardTextSerializer: (slice, view) =>

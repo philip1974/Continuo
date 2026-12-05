@@ -9,7 +9,7 @@
 | `src/panels/Editor/codemirror-clipboard.ts` | CodeMirror copy / cut / paste 处理:整行复制、编辑器元数据、多光标分配、撤销断点 |
 | `src/panels/Editor/copy-html.ts` | 带语法高亮的 HTML(格式照 VSCode getRichTextToCopy / tokenizeLineToHTML) |
 | `src/panels/Editor/codemirror-basic-setup.ts` | 把上面的处理装进 basicSetup(读设置 `editor.copyWithSyntaxHighlighting`) |
-| `src/panels/Editor/milkdown-paste.ts` | Milkdown 粘贴撤销断点、代码编辑器来的内容按 Markdown 解析、网页 HTML 的图片 title / 代码块语言 |
+| `src/panels/Editor/milkdown-paste.ts` | Milkdown 粘贴撤销断点、代码编辑器来的内容按 Markdown 解析、网页 HTML 的图片 title / 代码块语言 / 代码末尾换行、首块非段落时按块插入 |
 | `src/panels/Editor/milkdown-writing-keys.ts` | Milkdown 复制的纯文本(预览为渲染文字、单元格为 TSV)、预览 ⌘A 只选预览、编辑模式无焦点时截下剪贴板事件 |
 | `src/panels/Editor/MilkdownEditor.tsx` | 代码块「复制」按钮改走缓存的剪贴板(捕获阶段截下 click) |
 
@@ -60,7 +60,13 @@
   粘回编辑模式仍是标题);从代码编辑器 / 其它应用拖来的纯文字同样按 Markdown 解析,见 `src/__tests__/milkdown-drag-drop/`
 - 粘贴网页 HTML:图片 `title` 只取 `title` 属性(上游缺省回落到 `alt`);代码块语言依次取 `<pre data-language>` /
   `<pre data-lang>` / `<code data-language>` / `<code data-lang>` / `<code class="language-*">` / `lang-*`(code 或 pre 上),
-  只认语言名形状的值(字母数字与 `+ # . - _`,≤ 64),取不到 → 无语言
+  只认语言名形状的值(字母数字与 `+ # . - _`,≤ 64),取不到 → 无语言;`<pre>` 代码文本末尾的单个换行去掉(浏览器渲染时末尾换行
+  不成空行;此前代码块多一行空行),`<br>` 照旧是换行;ProseMirror 复制的(`data-pm-slice`,末尾换行是代码块里真实的空行)原样
+- 粘贴网页 HTML(非 ProseMirror 复制)且首块是代码块 / 标题 / 列表 / 引用 / 表格等非段落块、光标在非空段落里:首块按块插入,不并入
+  当前段(段尾 → 插在段后;段中 → 拆段后插在两段之间;段首 → 插在段前);末块不是段落时同样不并入其后的文字。此前 ProseMirror
+  把外来切片尽量打开(`Slice.maxOpen`),代码块成了段落正文(`*` 被转义、缩进成 `&#x20;`)、标题文字接在段尾、有序列表首项并入
+  当前段(起始编号与子列表嵌套丢失)。首块是段落 / 纯文本 / 行内 HTML 照旧并入当前段;空段里照旧由切片替换空段;列表粘进列表项照旧
+  (首项并入当前项、其余成同级项 —— 按块插入会成为当前项的子列表)
 - 切片开口边上的节点内容不合 schema(跨相邻子列表复制)导致默认粘贴抛错时补全后重试,见 `src/__tests__/milkdown-list-integrity/`
 - 复制的纯文本(`milkdown-writing-keys` 的 `clipboardTextSerializer`):编辑模式为 Markdown 源码(剪贴板插件序列化);只读预览为
   渲染文字(`renderedPlainText`;无 `**`、链接地址等标记 —— VSCode Markdown 预览是网页,复制得到所见文字):块间空一行;列表

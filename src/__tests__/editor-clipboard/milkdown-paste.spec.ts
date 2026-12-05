@@ -104,6 +104,84 @@ describe('粘贴网页 HTML', () => {
     expect(crepe.getMarkdown()).toContain('```python\nx = 1\n```');
   });
 
+  it('<pre> 代码文本末尾的单个换行不成为代码块里多出的空行(同浏览器渲染)', async () => {
+    const { crepe, view } = await open('');
+    caretAtEnd(view);
+    paste(view, { 'text/html': '<pre><code>def f(*args):\n    return 1\n</code></pre>', 'text/plain': '' });
+    expect(crepe.getMarkdown().trim()).toBe('```\ndef f(*args):\n    return 1\n```');
+  });
+
+  it('ProseMirror 复制的代码块(data-pm-slice)末尾换行原样保留(那是代码块里真实的空行)', async () => {
+    const { crepe, view } = await open('');
+    caretAtEnd(view);
+    paste(view, { 'text/html': '<pre data-pm-slice="0 0 []"><code>a\n</code></pre>', 'text/plain': '' });
+    expect(crepe.getMarkdown().trim()).toBe('```\na\n\n```');
+  });
+
+  it('<pre> 里的 <br> 照旧是换行,去掉的只是末尾一个换行', async () => {
+    const { crepe, view } = await open('');
+    caretAtEnd(view);
+    paste(view, { 'text/html': '<pre><code><span>a</span><br>b\n\n</code></pre>', 'text/plain': '' });
+    expect(crepe.getMarkdown().trim()).toBe('```\na\nb\n\n```');
+  });
+
+  describe('首块是代码块 / 标题 / 列表等非段落块,光标在非空段落里:按块插入,不把首块并入当前段', () => {
+    const pre = '<pre><code>def f(*args, **kw):\n    return a_b * 2</code></pre>';
+    const code = '```\ndef f(*args, **kw):\n    return a_b * 2\n```';
+
+    it('段尾粘代码块:代码块插在段后(代码与缩进原样,不转义)', async () => {
+      const { crepe, view } = await open('para\n');
+      caretAtEnd(view);
+      paste(view, { 'text/html': pre, 'text/plain': '' });
+      expect(crepe.getMarkdown().trim()).toBe(`para\n\n${code}`);
+    });
+
+    it('段中粘代码块:拆段,代码块插在两段之间', async () => {
+      const { crepe, view } = await open('abcd\n');
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)));
+      paste(view, { 'text/html': pre, 'text/plain': '' });
+      expect(crepe.getMarkdown().trim()).toBe(`ab\n\n${code}\n\ncd`);
+    });
+
+    it('段首粘代码块:插在段前', async () => {
+      const { crepe, view } = await open('para\n');
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+      paste(view, { 'text/html': pre, 'text/plain': '' });
+      expect(crepe.getMarkdown().trim()).toBe(`${code}\n\npara`);
+    });
+
+    it('段尾粘标题 + 段落:标题成块,末块仍并入其后', async () => {
+      const { crepe, view } = await open('para\n');
+      caretAtEnd(view);
+      paste(view, { 'text/html': '<h2>Title</h2><p>body</p>', 'text/plain': '' });
+      expect(crepe.getMarkdown().trim()).toBe('para\n\n## Title\n\nbody');
+    });
+
+    it('段尾粘有序列表:起始编号与子列表嵌套保留', async () => {
+      const { crepe, view } = await open('para\n');
+      caretAtEnd(view);
+      paste(view, { 'text/html': '<ol start="3"><li>a<ul><li>b</li></ul></li><li>c</li></ol>', 'text/plain': '' });
+      expect(crepe.getMarkdown().trim()).toBe('para\n\n3. a\n   - b\n4. c');
+    });
+
+    it('首块是段落 / 行内 HTML / 纯文本:仍并入当前段', async () => {
+      const { crepe, view } = await open('para\n');
+      caretAtEnd(view);
+      paste(view, { 'text/html': '<b>x</b>', 'text/plain': 'x' });
+      paste(view, { 'text/html': '<p>y</p><h2>T</h2>', 'text/plain': '' });
+      paste(view, { 'text/plain': 'z' });
+      expect(crepe.getMarkdown().trim()).toBe('para**x**y\n\n## Tz');
+    });
+
+    it('空段里粘贴:代码块替换空段(不多空段)', async () => {
+      const { crepe, view } = await open('para\n\n\n');
+      view.dispatch(view.state.tr.insert(view.state.doc.content.size, view.state.schema.nodes.paragraph!.create()));
+      caretAtEnd(view);
+      paste(view, { 'text/html': pre, 'text/plain': '' });
+      expect(crepe.getMarkdown().trim()).toBe(`para\n\n${code}`);
+    });
+  });
+
   it('语言来源的优先次序与形状校验', () => {
     const pre = (html: string): HTMLElement => {
       const d = document.createElement('div');
